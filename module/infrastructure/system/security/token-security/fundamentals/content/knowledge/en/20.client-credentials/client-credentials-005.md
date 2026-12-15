@@ -1,33 +1,33 @@
-# Client credential rotation: xoay vòng thông tin xác thực của OAuth client
+# Client credential rotation: rotating OAuth client authentication credentials
 
-Giả sử `billing-worker` là một dịch vụ backend tự động gọi API xuất hóa đơn. Để xin access token, nó xác thực với **authorization server (AS)** bằng `client_secret`. Một ngày, đội bảo mật phát hiện secret đã xuất hiện trong log triển khai. Nếu xóa secret cũ ngay trong AS trong khi hàng chục pod vẫn dùng cấu hình cũ, hệ thống có thể ngừng phát token và tác vụ thanh toán bị gián đoạn. Nếu giữ secret cũ quá lâu, người đã lấy được secret vẫn có cơ hội mạo danh client để xin token mới.
+Suppose `billing-worker` is an automated backend service calling an invoicing API. To request an access token, it authenticates to the **authorization server (AS)** using `client_secret`. One day, the security team discovers the secret appeared in deployment logs. If the old secret is deleted immediately in the AS while dozens of pods still hold the old configuration, token issuance stops and billing tasks fail. If the old secret is kept active too long, anyone who obtained it can still impersonate the client to request new tokens.
 
-**Client credential rotation** là quy trình **thay credential dùng để xác thực OAuth client** một cách kiểm soát: tạo hoặc đăng ký credential mới, phân phối và chuyển client sang credential mới, xác minh hoạt động, rồi vô hiệu hóa credential cũ đúng thời điểm. Tùy phương thức xác thực, credential có thể là **client secret**, **private key dùng ký `private_key_jwt`**, hoặc **certificate/private key cho mTLS**. Mục tiêu không chỉ là «đổi mật khẩu định kỳ», mà là **giảm thời gian một credential bị lộ còn có giá trị**, duy trì khả năng xác thực liên tục và có dấu vết kiểm toán.
+**Client credential rotation** is the controlled process of **replacing the credential used to authenticate an OAuth client**: generating or registering a new credential, distributing it and switching clients to the new credential, verifying operation, and invalidating the old credential at the right time. Depending on the authentication method, the credential may be a **client secret**, a **private key used to sign `private_key_jwt`**, or an **mTLS certificate/private key**. The goal is not merely "changing passwords periodically," but **shrinking the window during which a leaked credential remains valid**, maintaining uninterrupted authentication, and keeping an audit trail.
 
-Bài thuộc chương **Client credentials** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Trọng tâm liên hệ với mô hình tin cậy và vòng đời token: phân biệt JWT/opaque token, access token/refresh token, OAuth 2.0/OIDC, phát hành, scope, audience, lưu trữ, thu hồi và phòng chống credential hoặc token bị đánh cắp, phát lại.
+This lesson belongs to the **Client credentials** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. It focuses on trust models and token lifecycles: distinguishing JWT/opaque tokens, access tokens/refresh tokens, OAuth 2.0/OIDC, issuance, scope, audience, storage, revocation, and preventing stolen or replayed credentials or tokens.
 
-> **Nguyên tắc:** xoay vòng credential của client là thao tác quản lý **danh tính client tại AS**. Nó **không tự động** đổi `client_id`, không tự mở rộng scope/audience và không bảo đảm mọi access token đã phát hành lập tức hết hiệu lực.
+> **Principle:** rotating a client credential is an operation managing **client identity at the AS**. It **does not automatically** change `client_id`, widen scope/audience, or guarantee that all previously issued access tokens immediately become invalid.
 
-## 1. Đừng nhầm bốn loại "secret" trong OAuth
+## 1. Do not confuse four types of "secrets" in OAuth
 
-| Thành phần | Dùng ở đâu? | Có thể bị rotation? | Ý nghĩa khi bị lộ |
+| Component | Where is it used? | Can it be rotated? | Impact when compromised |
 | --- | --- | --- | --- |
-| `client_id` | Định danh OAuth client trong registration/request | Thường giữ ổn định; tạo registration mới là thay đổi khác | **Không phải secret**; biết ID không chứng minh quyền sở hữu client |
-| **Client credential** | Client xác thực với AS, thường ở token endpoint | **Có**: secret, signing key, mTLS certificate/key | Attacker có thể cố mạo danh confidential client để xin token hoặc thực hiện thao tác client được phép |
-| **Access token** | Trình tới resource server (RS) có audience phù hợp | Token mới được **phát hành**; token cũ có expiry/revoke riêng | Bearer token bị lộ có thể bị dùng tại đúng RS cho tới khi bị chặn |
-| **Refresh token** | Client trình tới AS/token endpoint để xin token mới | Có thể **rotate** mỗi lần refresh theo chính sách | Lộ refresh token có thể cho phép xin thêm access token; có client binding/expiry/revoke riêng |
+| `client_id` | Identifies the OAuth client in registrations/requests | Usually kept stable; creating a new registration is a separate change | **Not a secret**; knowing the ID does not prove client ownership |
+| **Client credential** | Client authenticates to the AS, usually at the token endpoint | **Yes**: secret, signing key, mTLS certificate/key | Attacker can try impersonating the confidential client to request tokens or perform client-permitted actions |
+| **Access token** | Presented to a resource server (RS) with matching audience | New tokens are **issued**; old tokens have separate expiry/revocation | A leaked bearer token can be used at the right RS until blocked |
+| **Refresh token** | Client presents to AS/token endpoint for new tokens | May be **rotated** on each refresh per policy | Leaking a refresh token can allow obtaining more access tokens; has separate client binding/expiry/revocation |
 
-**Client credential rotation khác refresh token rotation.** Khi refresh token `R1` được dùng, AS có thể phát `R2` và đánh dấu `R1` đã tiêu thụ để phát hiện replay. Khi client secret `S1` được thay bởi `S2`, nhiều client instance có thể cần **một khoảng chồng lấn** cả `S1` và `S2` được AS chấp nhận để triển khai không gián đoạn.
+**Client credential rotation differs from refresh token rotation.** When refresh token `R1` is used, the AS may issue `R2` and mark `R1` consumed to detect replay. When client secret `S1` is replaced by `S2`, multiple client instances may need an **overlap window** where the AS accepts both `S1` and `S2` for zero-downtime deployment.
 
-Đặc biệt, tên grant **`client_credentials`** trong OAuth 2.0 không có nghĩa «mọi OAuth client đều dùng client secret». Grant đó cho phép một client nhận access token **với quyền của chính client/service principal** theo chính sách. Còn **client authentication** là thao tác chứng minh danh tính client, cũng được dùng trong authorization code flow, refresh token grant và token exchange khi cần.
+Specifically, the OAuth 2.0 grant name **`client_credentials`** does not mean "every OAuth client uses a client secret." That grant lets a client receive access tokens **with the permissions of the client/service principal itself** per policy. Meanwhile, **client authentication** is the act of proving client identity, which is also used in the authorization code flow, refresh token grant, and token exchange when required.
 
-### 1.1. Public client có client secret để rotate không?
+### 1.1. Does a public client have a client secret to rotate?
 
-Một browser SPA hay native mobile app thường là **public client**: mã ứng dụng và dữ liệu đi kèm có thể bị người dùng/attacker trích xuất, nên **không thể coi secret nhúng sẵn trong JavaScript hoặc binary là bí mật confidential**. Đưa cùng một `client_secret` vào tất cả bản mobile rồi «rotate» khi app cập nhật không biến mobile thành confidential client.
+A browser SPA or native mobile app is typically a **public client**: application code and bundled data can be extracted by users/attackers, so **a secret embedded in JavaScript or a binary cannot be treated as confidential**. Putting the same `client_secret` into all mobile builds and "rotating" it on app updates does not turn a mobile app into a confidential client.
 
-Với public client, dùng authorization code + PKCE và các biện pháp phù hợp cho loại client; không hứa bảo mật bằng secret nhúng. Nếu cần confidential client authentication, đưa thành phần giữ secret sang **backend/BFF** được kiểm soát. Một first-party SPA vẫn là public client; một third-party backend có thể là confidential client.
+For public clients, use authorization code + PKCE and measures appropriate for public clients; never promise security via an embedded secret. If confidential client authentication is needed, move the secret-holding component to a controlled **backend/BFF**. A first-party SPA remains a public client; a third-party backend can be a confidential client.
 
-## 2. Credential tham gia luồng OAuth 2.0 như thế nào?
+## 2. How do credentials participate in the OAuth 2.0 flow?
 
 ```mermaid
 sequenceDiagram
@@ -36,17 +36,17 @@ sequenceDiagram
     participant AS as Authorization Server
     participant RS as invoices-api
 
-    C->>SM: Lấy credential hiện hành qua kênh được phân quyền
-    SM-->>C: Phiên bản S2 (không ghi log)
+    C->>SM: Retrieve active credential via authorized channel
+    SM-->>C: Version S2 (do not log)
     C->>AS: POST /token + client authentication S2
-    AS->>AS: Xác minh client, grant, scope, audience và policy
-    AS-->>C: Access token aud=invoices-api, TTL ngắn
+    AS->>AS: Verify client, grant, scope, audience, and policy
+    AS-->>C: Access token aud=invoices-api, short TTL
     C->>RS: Authorization: Bearer access token
-    RS->>RS: Xác minh token + scope + object policy
-    RS-->>C: Kết quả API
+    RS->>RS: Verify token + scope + object policy
+    RS-->>C: API result
 ```
 
-Trong một request dùng `client_credentials` grant, request tới token endpoint có thể như sau:
+In a request using the `client_credentials` grant, the call to the token endpoint might look like:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -57,9 +57,9 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=invoices%3Awrite
 ```
 
-Đây là request minh họa. **Không** hardcode, in ra terminal history hoặc đưa secret thật vào ví dụ. Với HTTP Basic trong OAuth, việc mã hóa `client_id` và `client_secret` phải tuân theo quy tắc của OAuth 2.0/RFC 6749; nên dùng OAuth client library hỗ trợ chuẩn thay vì tự nối chuỗi.
+This is an illustrative request. **Never** hardcode, print to terminal history, or place real secrets in examples. With HTTP Basic in OAuth, encoding `client_id` and `client_secret` must follow OAuth 2.0/RFC 6749 rules; use a standards-compliant OAuth client library instead of ad-hoc string concatenation.
 
-Response thành công minh họa:
+Illustrative success response:
 
 ```json
 {
@@ -70,66 +70,66 @@ Response thành công minh họa:
 }
 ```
 
-`expires_in=600` là **thời gian sống của access token** theo response này, không phải thời hạn của client secret. Tương tự, `client_secret_expires_at` nếu một hệ thống hỗ trợ metadata tương ứng có ý nghĩa riêng về **secret của client**, không phải `exp` trong access token.
+`expires_in=600` is the **access token's lifetime** per this response, not the expiration of the client secret. Similarly, `client_secret_expires_at` (if a system supports corresponding metadata) refers specifically to the **client's secret**, not the `exp` inside the access token.
 
-### 2.1. Client secret được AS xác minh, không phải RS
+### 2.1. The client secret is verified by the AS, not the RS
 
-Trong flow trên:
+In the flow above:
 
-1. **AS** xác minh credential của `billing-worker`, quyền dùng grant `client_credentials`, scope `invoices:write` và resource `invoices-api`.
-2. **AS** cấp access token dành cho RS theo policy. Token có thể là JWT hoặc opaque.
-3. **RS** xác minh access token bằng chữ ký/JWKS hoặc introspection, kiểm `iss`, `aud`, `exp`, scope và quyền đối tượng.
+1. **AS** verifies `billing-worker`'s credential, permission for the `client_credentials` grant, `invoices:write` scope, and `invoices-api` resource.
+2. **AS** issues an access token intended for the RS per policy. The token may be JWT or opaque.
+3. **RS** verifies the access token via signature/JWKS or introspection, checking `iss`, `aud`, `exp`, scope, and object permissions.
 
-**Không gửi `client_secret` trong header `Authorization` tới RS.** Nó là credential để client xác thực với AS. Một service nhận được raw client secret vô tình có thể trở thành điểm rò rỉ đặc quyền cao hơn access token ngắn hạn.
+**Never send `client_secret` in an `Authorization` header to the RS.** It is a credential for the client to authenticate to the AS. Any service accidentally receiving raw client secrets can become a leakage point with higher privilege than short-lived access tokens.
 
-### 2.2. Các flow khác cũng bị ảnh hưởng khi đổi credential
+### 2.2. Other flows are also affected when credentials change
 
-Một confidential client còn có thể dùng credential ở:
+A confidential client may also use its credential in:
 
-- **Authorization code flow:** backend đổi authorization code lấy token với client authentication và PKCE theo profile.
-- **Refresh token grant:** backend xác thực với AS khi dùng refresh token, nếu client authentication được yêu cầu.
-- **Token exchange (RFC 8693):** service được AS cho phép đổi token sang audience khác và xác thực như OAuth client.
-- **OIDC RP:** confidential Relying Party có thể dùng credential ở token endpoint và các endpoint/profile yêu cầu client authentication.
+- **Authorization code flow:** backend exchanges an authorization code for tokens with client authentication and PKCE per profile.
+- **Refresh token grant:** backend authenticates to the AS when using a refresh token, if client authentication is required.
+- **Token exchange (RFC 8693):** service permitted by the AS exchanges tokens for another audience while authenticating as an OAuth client.
+- **OIDC RP:** confidential Relying Party may use its credential at the token endpoint and other endpoints/profiles requiring client authentication.
 
-Vì thế, kế hoạch rotation phải kiểm **mọi luồng dùng cùng client registration**, không chỉ một tác vụ `client_credentials`. Đổi secret có thể làm luồng đăng nhập hoặc refresh token của người dùng ngừng hoạt động nếu một số backend vẫn giữ secret cũ.
+Therefore, a rotation plan must check **every flow sharing the same client registration**, not just one `client_credentials` job. Changing a secret can break user login or token refresh flows if some backends still hold the old secret.
 
-## 3. Khi nào cần rotate?
+## 3. When is rotation needed?
 
-Không có một chu kỳ thời gian «30/60/90 ngày» bắt buộc cho mọi OAuth client trong RFC 6749. Chính sách tùy phương thức authentication, threat model, thời hạn credential và yêu cầu tuân thủ.
+RFC 6749 mandates no fixed "30/60/90-day" cycle for every OAuth client. Policy depends on the authentication method, threat model, credential lifetime, and compliance requirements.
 
-| Nguyên nhân | Ví dụ | Ưu tiên |
+| Trigger | Example | Priority |
 | --- | --- | --- |
-| **Rotation định kỳ** | Chính sách nội bộ giới hạn tuổi của client secret | Có lịch, quan sát đủ để chuyển toàn bộ consumer |
-| **Có dấu hiệu lộ** | Secret in trong CI log, repository, incident report | **Khẩn cấp**: chặn credential cũ sớm nhất có thể |
-| **Thay đổi người/hệ thống có quyền truy cập** | Nhân sự/vận hành đối tác kết thúc nhiệm vụ | Đánh giá quyền trên secret, rotate nếu phạm vi lộ không kiểm soát |
-| **Thay đổi hạ tầng** | Chuyển Secrets Manager, AS hoặc môi trường cloud | Chuyển trust boundary, không copy credential bừa bãi |
-| **Key/certificate sắp hết hạn** | `private_key_jwt` signing key/cert, mTLS cert tới `NotAfter` | Phải chồng lấn để không ngắt authentication |
-| **Thuật toán/chuẩn bị loại bỏ** | Loại thuật toán ký cũ, cập nhật PKI | Di chuyển theo policy, không chỉ đổi chuỗi secret |
-| **Client bị vô hiệu hoặc nghi bị chiếm** | Workload đối tác compromise | Có thể phải disable client/revoke grants bên cạnh rotation |
+| **Scheduled rotation** | Internal policy limits client secret age | Scheduled, sufficient visibility to migrate all consumers |
+| **Signs of exposure** | Secret printed in CI log, repository, or incident report | **Emergency**: block the old credential as soon as possible |
+| **Access changes in people/systems** | Partner staff/operators rotate off duty | Evaluate secret access scope; rotate if exposure is uncontrolled |
+| **Infrastructure migration** | Moving Secrets Manager, AS, or cloud environment | Shift trust boundaries; never copy credentials haphazardly |
+| **Key/certificate nearing expiration** | `private_key_jwt` signing key/cert or mTLS cert approaching `NotAfter` | Must overlap to avoid breaking authentication |
+| **Algorithm/deprecation prep** | Retiring legacy signing algorithms, updating PKI | Migrate per policy, not merely changing a secret string |
+| **Client disabled or suspected compromised** | Partner workload compromised | May need to disable client/revoke grants alongside rotation |
 
-**Chọn chu kỳ dựa trên mức rủi ro:** một service có quyền phát token cho nhiều API nhạy cảm cần kiểm soát chặt hơn một worker quyền hẹp. Rotation không thay thế secret minimization, storage, quyền AS, giám sát hoặc thu hồi token đã phát.
+**Choose cadence based on risk:** a service permitted to mint tokens for multiple sensitive APIs requires tighter controls than a narrow-scoped worker. Rotation does not replace secret minimization, storage controls, AS scoping, monitoring, or revoking issued tokens.
 
-## 4. Ba cơ chế client authentication và cách rotate khác nhau
+## 4. Three client authentication mechanisms and how their rotation differs
 
 ### 4.1. Client secret: `client_secret_basic` / `client_secret_post`
 
-AS có thể hỗ trợ `client_secret_basic` hoặc `client_secret_post` theo registration. `client_secret_basic` đặt credential trong HTTP Basic tại token endpoint; `client_secret_post` đưa vào form body và nhìn chung không phải lựa chọn ưu tiên khi có giải pháp an toàn hơn vì secret dễ xuất hiện trong log/body processing.
+An AS may support `client_secret_basic` or `client_secret_post` per registration. `client_secret_basic` puts credentials in HTTP Basic at the token endpoint; `client_secret_post` puts them in the form body and is generally disfavored when a safer option exists because secrets easily appear in logs/body processing.
 
-Trong rotation an toàn:
+In a safe rotation:
 
-1. AS **tạo/đăng ký `S2`** cho client `billing-worker`, chưa thu hồi `S1`.
-2. Secret manager lưu `S2` như **phiên bản mới**, giới hạn ai được đọc; không gửi bằng chat/email/log.
-3. Các instance dùng `S2` trong request token mới, có thể triển khai dần.
-4. AS theo dõi **credential ID/version** được dùng (không ghi giá trị secret); xác nhận không còn request thành công với `S1`.
-5. Thu hồi `S1` và kiểm âm tính bằng request cố dùng secret cũ.
+1. AS **generates/registers `S2`** for `billing-worker`, keeping `S1` unrevoked.
+2. Secret manager stores `S2` as the **new version**, restricting read access; never sent via chat/email/logs.
+3. Instances begin using `S2` for new token requests, optionally rolled out gradually.
+4. AS tracks the **credential ID/version** used (without logging secret values); confirms zero successful requests remain with `S1`.
+5. Revoke `S1` and run a negative test attempting to use the old secret.
 
-**Điều kiện kỹ thuật:** AS phải hỗ trợ đồng thời ít nhất hai credential trong khoảng overlap, hoặc cần phương án triển khai cutover/giảm downtime khác đã được lên kế hoạch. Không giả định mọi AS đều cho tạo «secret thứ hai»; có nhà cung cấp chỉ hỗ trợ một secret đang hoạt động, hoặc thao tác rotate tự thay thế ngay secret cũ.
+**Technical prerequisite:** the AS must support at least two active credentials during the overlap window, or a planned cutover/minimal-downtime rollout strategy is needed. Never assume every AS lets you create a "second secret"; some providers only allow one active secret, or rotating immediately replaces the old one.
 
-### 4.2. `private_key_jwt`: xoay khóa ký và JWKS
+### 4.2. `private_key_jwt`: rotating signing keys and JWKS
 
-Với phương thức `private_key_jwt` (RFC 7523 và các profile/client-auth metadata liên quan), client ký một JWT assertion bằng private key. AS xác minh chữ ký bằng khóa công khai đã đăng ký cho **chính client đó**.
+With `private_key_jwt` (RFC 7523 and related client-auth metadata profiles), the client signs a JWT assertion with a private key. The AS verifies the signature using the public key registered for **that exact client**.
 
-Ví dụ **payload assertion minh họa**:
+Illustrative **assertion payload example**:
 
 ```json
 {
@@ -142,163 +142,163 @@ Ví dụ **payload assertion minh họa**:
 }
 ```
 
-`iss`/`sub` thường là `client_id` trong client assertion; `aud` nhắm tới AS/token endpoint theo **hợp đồng và profile**; `jti` có thể dùng để ngăn **replay assertion** bằng bộ nhớ trạng thái trong thời hạn ngắn. Đây **không phải access token** và `aud` của assertion **không phải** `aud=invoices-api` của access token đầu ra.
+`iss`/`sub` are usually `client_id` in client assertions; `aud` targets the AS/token endpoint per **contract and profile**; `jti` can prevent **assertion replay** using short-lived stateful storage. This is **not an access token**, and the assertion's `aud` is **not** the output access token's `aud=invoices-api`.
 
-Quy trình rotation khóa:
+Key rotation procedure:
 
-- Tạo **key pair mới** (`K2`) trong HSM/KMS/keystore; private key **không xuất** ra client code, log hay source.
-- Đăng ký **public key mới** vào JWKS/registry mà AS tin cho `billing-worker`, đồng thời giữ public key của `K1` trong khoảng overlap.
-- Đợi AS/replica/cache của AS **nhận ra khóa mới** rồi chuyển client ký assertion bằng `K2` với `kid` được định nghĩa.
-- Xác nhận các instance đều dùng `K2` và không còn signed assertion hợp lệ với `K1` trước khi gỡ public key cũ.
-- Khi key bị compromise, **gỡ/deny khóa cũ khẩn cấp** theo khả năng của AS; đừng đợi hết cache TTL thông thường.
+- Generate a **new key pair** (`K2`) in HSM/KMS/keystore; private key **must never be exported** to client code, logs, or source.
+- Register the **new public key** in the JWKS/registry trusted by the AS for `billing-worker`, while keeping `K1`'s public key during overlap.
+- Wait for the AS/replicas/AS caches to **pick up the new key**, then switch the client to sign assertions using `K2` with a defined `kid`.
+- Confirm all instances use `K2` and no valid assertions arrive with `K1` before removing the old public key.
+- On key compromise, **remove/deny the old key urgently** per AS capabilities; do not wait for normal cache TTL expiration.
 
-**`kid` là gợi ý chọn khóa** trong tập đã đăng ký và tin cậy, không phải lệnh tải key tùy ý. AS không được tin `jku`/`x5u` do assertion do client tự gửi để tải key từ URL lạ. Thuật toán `alg` cũng phải qua allowlist; không cho client tự chuyển sang `none` hoặc thuật toán không phù hợp.
+**`kid` is a key selection hint** among the registered trusted set, not an order to download arbitrary keys. The AS must never trust client-supplied `jku`/`x5u` to fetch keys from unknown URLs. The `alg` algorithm must also be allowlisted; never let clients downgrade to `none` or inappropriate algorithms.
 
-### 4.3. OAuth mTLS: xoay certificate và private key
+### 4.3. OAuth mTLS: rotating certificates and private keys
 
-Với OAuth mutual TLS client authentication (RFC 8705), client trình **certificate và bằng chứng sở hữu private key qua TLS handshake**; AS đối chiếu chứng chỉ/danh tính theo cấu hình cho client.
+With OAuth mutual TLS client authentication (RFC 8705), the client presents a **certificate and proof of private key possession during the TLS handshake**; the AS matches the certificate/identity per client configuration.
 
-Để rotate:
+To rotate:
 
-1. Cấp key/certificate mới đủ điều kiện (identity, EKU, chain/trust anchor và chính sách PKI).
-2. Cập nhật trust/registration hoặc rule chấp nhận certificate ở AS nếu hệ thống pin cert/key.
-3. Cho cả certificate cũ và mới được chấp nhận **có giới hạn** trong khoảng chuyển đổi.
-4. Đưa certificate/key mới vào client TLS stack và kiểm tra **handshake thực**, không chỉ kiểm file tồn tại.
-5. Thu hồi/loại certificate/key cũ và cập nhật CRL/OCSP hoặc pinning theo kiến trúc.
+1. Issue a new compliant key/certificate (identity, EKU, chain/trust anchor, and PKI policy).
+2. Update trust/registration or certificate/key pinning rules on the AS if pinning is used.
+3. Allow both old and new certificates **within limits** during the transition window.
+4. Roll out the new certificate/key to the client TLS stack and verify an **actual handshake**, not just file presence.
+5. Revoke/remove the old certificate/key and update CRL/OCSP or pinning per architecture.
 
-**Mấu chốt:** nếu AS phát **certificate-bound access token**, token có thể chứa `cnf`/thumbprint gắn với certificate lúc phát. Khi client đổi certificate, **access token cũ ràng buộc với certificate cũ không tự sử dụng được bằng certificate mới**. Cần chiến lược chuyển đổi: tiếp tục dùng cert cũ có kiểm soát cho token cũ trong cửa sổ cho phép, hoặc xin token mới bound với cert mới và thay cache; không bỏ kiểm sender binding tại RS.
+**Key insight:** if the AS issues **certificate-bound access tokens**, tokens may embed a `cnf`/thumbprint tied to the certificate used at issuance. When the client rotates certificates, **old access tokens bound to the old certificate cannot automatically be used with the new certificate**. A transition strategy is needed: keep using the old cert in a controlled manner for old tokens within the allowed window, or acquire new tokens bound to the new cert and replace the cache; never disable sender-binding verification at the RS.
 
-Việc AS chấp nhận cert mới ở token endpoint và việc RS chấp nhận cert-bound access token tại API là **hai bước riêng**, có thể chịu tác động bởi TLS termination ở gateway/service mesh. Header `X-Client-Cert` tự khai không chứng minh đã diễn ra mTLS handshake.
+Whether the AS accepts the new cert at the token endpoint and whether the RS accepts cert-bound access tokens at the API are **two separate steps**, both affected by TLS termination at gateways/service meshes. A self-asserted `X-Client-Cert` header does not prove an mTLS handshake occurred.
 
-### 4.4. So sánh theo phương thức
+### 4.4. Comparison across methods
 
-| Phương thức | Credential cần bảo vệ | Phải phân phối trước khi cutover | Điểm dễ lỗi |
+| Method | Credential to protect | Must be distributed before cutover | Common failure points |
 | --- | --- | --- | --- |
-| Client secret | Chuỗi random secret của confidential client | Secret mới tới AS và mọi consumer | AS không cho overlap; stale env/config, log secret |
-| `private_key_jwt` | Private signing key | Public key/JWKS mới tới AS; private key mới tới signer | JWKS cache, `kid`/`alg` sai, jti replay store |
-| mTLS | Private key + certificate identity | Cert/key và trust configuration của AS/RS | Cert chain/SAN, handshake, bound token cũ, proxy termination |
+| Client secret | Random confidential client secret string | New secret to AS and all consumers | AS lacks overlap; stale env/config, secret logging |
+| `private_key_jwt` | Private signing key | New public key/JWKS to AS; new private key to signer | JWKS cache, wrong `kid`/`alg`, `jti` replay store |
+| mTLS | Private key + certificate identity | Cert/key and AS/RS trust configuration | Cert chain/SAN, handshake, stale bound tokens, proxy termination |
 
-**Không chuyển từ secret sang `private_key_jwt` hay mTLS chỉ bằng cách đổi header.** Phải đăng ký đúng `token_endpoint_auth_method`, công bố key/certificate theo contract, cấu hình AS và kiểm tra client library hỗ trợ.
+**Do not switch from secret to `private_key_jwt` or mTLS simply by changing a header.** You must register the right `token_endpoint_auth_method`, publish keys/certificates per contract, configure the AS, and confirm client library support.
 
-## 5. Zero-downtime rotation bằng khoảng chồng lấn có kiểm soát
+## 5. Zero-downtime rotation via controlled overlap windows
 
-Một cách nhìn tốt là **state machine của credential**, không phải một thao tác ghi đè biến môi trường:
+A clean mental model is a **credential state machine**, rather than an operation overwriting an environment variable:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Prepared: Sinh S2 trong kho bí mật
-    Prepared --> Registered: AS đăng ký S2, giữ S1
-    Registered --> Canary: Một phần client dùng S2
-    Canary --> Cutover: Mọi client dùng S2
-    Cutover --> Retired: AS vô hiệu S1
+    [*] --> Prepared: Generate S2 in secret store
+    Prepared --> Registered: AS registers S2, keeps S1
+    Registered --> Canary: Subset of clients uses S2
+    Canary --> Cutover: All clients use S2
+    Cutover --> Retired: AS disables S1
     Retired --> [*]
-    Canary --> Rollback: S2 lỗi, còn S1 được phép
-    Rollback --> Registered: Sửa và thử lại
-    Registered --> EmergencyRevoke: Phát hiện S1 bị compromise
-    Canary --> EmergencyRevoke: Phát hiện S1 bị compromise
-    EmergencyRevoke --> Cutover: Đánh giá fail closed và khôi phục an toàn
+    Canary --> Rollback: S2 fails while S1 still permitted
+    Rollback --> Registered: Fix and retry
+    Registered --> EmergencyRevoke: S1 compromise detected
+    Canary --> EmergencyRevoke: S1 compromise detected
+    EmergencyRevoke --> Cutover: Evaluate fail-closed and recover safely
 ```
 
-State của secret và state của **client registration** là hai khái niệm khác nhau. Một client có thể vẫn `enabled` nhưng `S1` đã `retired`. Không nên disable cả client chỉ để ngừng một credential nếu AS cho phép thu hồi chính xác credential bị lộ và tiếp tục giữ client hợp lệ.
+Secret state and **client registration** state are two different concepts. A client can remain `enabled` while `S1` is `retired`. Do not disable the entire client just to stop one credential if the AS supports revoking the exposed credential specifically while keeping the legitimate client alive.
 
-### 5.1. Runbook không gián đoạn theo sáu giai đoạn
+### 5.1. Six-phase zero-downtime runbook
 
-**Giai đoạn A – Inventory và chuẩn bị**
+**Phase A – Inventory and preparation**
 
-- Xác định chính xác `client_id`, AS/tenant/environment, grant types, token endpoint, phương thức xác thực hiện tại.
-- Liệt kê tất cả **consumer**: deployment/pod, cron job, batch, BFF, integration partner, region, DR environment và luồng đăng nhập/refresh nếu cùng credential.
-- Xác định scope/audience đang dùng, thời hạn token, kho bí mật, owner và người được phép rotate.
-- Kiểm AS có cho chồng lấn nhiều credential không, cách propagate đến replicas và cách quan sát credential version đã dùng.
+- Identify the exact `client_id`, AS/tenant/environment, grant types, token endpoint, and current authentication method.
+- List all **consumers**: deployments/pods, cron jobs, batches, BFFs, integration partners, regions, DR environments, and login/refresh flows sharing the credential.
+- Identify active scopes/audiences, token lifetimes, secret stores, owners, and authorized rotators.
+- Verify whether the AS supports overlapping credentials, how updates propagate to replicas, and how to observe which credential version is used.
 
-**Giai đoạn B – Tạo secret/key mới**
+**Phase B – Generate the new secret/key**
 
-- Sinh tại AS hoặc key-management system theo phương thức được hỗ trợ, bảo vệ với entropy/thuật toán phù hợp.
-- Đăng ký vào đúng OAuth client và **đúng môi trường**; tách dev/staging/prod.
-- Không gửi secret qua issue tracker, email, chat, stdout hoặc log CI; dùng Secrets Manager/KMS/HSM và quyền tối thiểu.
-- Dùng tên phiên bản hoặc ID vô hại để audit, ví dụ `cred-v2`; ID này không phải giá trị secret.
+- Generate at the AS or key-management system using supported methods, with adequate entropy/algorithms.
+- Register on the exact OAuth client and **exact environment**; isolate dev/staging/prod.
+- Never transmit secrets via issue trackers, email, chat, stdout, or CI logs; use Secrets Manager/KMS/HSM and least privilege.
+- Use benign version names or IDs for auditing, e.g., `cred-v2`; this ID is not the secret value.
 
-**Giai đoạn C – Đảm bảo AS chấp nhận mới**
+**Phase C – Ensure the AS accepts the new credential**
 
-- Kiểm credential `S2` có hiệu lực tại token endpoint bằng một request thử **đúng client, grant, scope/resource được phép**.
-- Với `private_key_jwt`, xác nhận AS đã tải/nhận public key mới và khớp `kid`/`alg`; với mTLS, xác nhận handshake và registered identity.
-- Không phát tán `S2` tới mọi node trước khi AS có thể chấp nhận nó, nếu không hệ thống sẽ gặp bão `invalid_client`.
+- Verify `S2` works at the token endpoint with a test request matching the **permitted client, grant, and scope/resource**.
+- For `private_key_jwt`, confirm the AS fetched/loaded the new public key and matches `kid`/`alg`; for mTLS, confirm the handshake and registered identity.
+- Do not distribute `S2` to all nodes before the AS can accept it, or the system will suffer an `invalid_client` storm.
 
-**Giai đoạn D – Canary, rollout và xác minh**
+**Phase D – Canary, rollout, and verification**
 
-- Chuyển một instance/region nhỏ sang `S2`, theo dõi token issuance và request tới RS.
-- Triển khai đồng loạt hoặc rolling deployment có kiểm soát; nạp bí mật mới bằng cơ chế bảo đảm **process thật sự sử dụng phiên bản mới**.
-- Theo dõi `client_id + credential_version` ở phía AS (metadata nội bộ), **không ghi raw secret**.
-- Giữ old credential chỉ trong **khoảng overlap có deadline** khi rủi ro cho phép.
+- Switch one small instance/region to `S2`, monitoring token issuance and RS calls.
+- Roll out simultaneously or via controlled rolling deployment; load the new secret via a mechanism ensuring **the running process actually uses the new version**.
+- Track `client_id + credential_version` on the AS side (internal metadata), **never logging raw secrets**.
+- Keep the old credential active only for a **time-bounded overlap** when risk permits.
 
-**Giai đoạn E – Thu hồi credential cũ**
+**Phase E – Revoke the old credential**
 
-- Xác nhận tất cả consumer đã chuyển, bao gồm job ít chạy, DR node, region dự phòng, phiên bản ứng dụng cũ.
-- AS đánh dấu `S1 revoked/disabled` và propagation đến mọi token endpoint replica/cache.
-- Test request với `S1` **phải bị từ chối**, `S2` vẫn hoạt động.
-- Xóa/disable old secret ở Secret Manager/client config, nhưng bảo tồn audit metadata theo retention phù hợp.
+- Confirm every consumer has migrated, including infrequent jobs, DR nodes, standby regions, and older app versions.
+- Mark `S1 revoked/disabled` on the AS and confirm propagation to all token endpoint replicas/caches.
+- Test a request with `S1`: it **must be rejected**, while `S2` keeps working.
+- Delete/disable the old secret in Secret Manager/client configs while retaining audit metadata per retention policy.
 
-**Giai đoạn F – Giám sát sau cutover**
+**Phase F – Post-cutover monitoring**
 
-- Cảnh báo nếu còn request xác thực bằng `S1` hoặc tăng `invalid_client`.
-- Kiểm lệnh token endpoint không bị retry storm, không vượt rate limit.
-- Kiểm downstream RS vẫn chấp nhận token hợp lệ theo `aud`/`scope`/`exp`.
-- Cập nhật playbook, owner và lịch kiểm tra lần tới.
+- Alert if requests still authenticate with `S1` or `invalid_client` spikes.
+- Verify the token endpoint does not hit retry storms or rate limits.
+- Verify downstream RSs continue accepting valid tokens per `aud`/`scope`/`exp`.
+- Update playbooks, ownership, and the next scheduled check.
 
-### 5.2. Ví dụ timeline với overlap
+### 5.2. Example overlap timeline
 
 ```text
-09:00  AS đang chấp nhận S1; client đang dùng S1
-09:05  AS đăng ký S2 và xác nhận request test bằng S2
-09:10  Canary 5% instance chuyển sang S2
-09:20  Chuyển 100% pod chính; job ít chạy vẫn còn S1
-10:00  Job và DR region chuyển sang S2; không còn S1 usage
-10:15  AS revoke S1; request với S1 -> invalid_client
-10:20  Audit: tất cả request hợp lệ dùng S2
+09:00  AS accepts S1; clients use S1
+09:05  AS registers S2 and verifies test request with S2
+09:10  Canary 5% instances switch to S2
+09:20  100% main pods migrated; infrequent jobs still on S1
+10:00  Jobs and DR region migrated to S2; zero S1 usage remains
+10:15  AS revokes S1; requests with S1 -> invalid_client
+10:20  Audit: all valid requests use S2
 ```
 
-Đây là lịch **minh họa**, không phải duration chuẩn. Một job chạy mỗi tháng có thể không gửi token request trong 60 phút quan sát, nên cần **inventory và xác minh cấu hình**, không chỉ nhìn dashboard «S1 không có traffic 15 phút» rồi vội kết luận đã hoàn tất.
+This is an **illustrative** schedule, not a standard duration. A monthly job might send zero token requests during a 60-minute observation window, so **inventory and verify configurations**, rather than glancing at a dashboard showing "no S1 traffic for 15 minutes" and prematurely declaring completion.
 
-### 5.3. Rollback không đồng nghĩa kéo dài secret cũ mãi
+### 5.3. Rollback does not mean keeping old secrets forever
 
-Trong rotation **bình thường**, nếu `S2` chưa hoạt động, có thể tạm rollback client về `S1` **khi `S1` vẫn an toàn và chưa bị revoke**, sau đó sửa vấn đề. Nhưng khi `S1` **đã bị compromise**, không được bật lại nó chỉ để tránh downtime. Lúc này cần **containment/fail closed**, triển khai credential mới khả dụng, hoặc tạm dừng những hoạt động không thể xác thực an toàn.
+During a **normal** rotation, if `S2` fails to work, you can temporarily roll clients back to `S1` **only when `S1` remains safe and unrevoked**, then fix the issue. However, when `S1` **is compromised**, never re-enable it just to avoid downtime. You must **contain/fail closed**, roll out a usable new credential, or pause operations that cannot authenticate securely.
 
-## 6. Emergency rotation sau khi phát hiện lộ credential
+## 6. Emergency rotation after credential exposure is detected
 
-Trường hợp secret bị commit lên public repository hoặc private key có bằng chứng bị exfiltrate, **threat model đã thay đổi**:
+When a secret is committed to a public repository or a private key shows evidence of exfiltration, the **threat model has changed**:
 
-1. **Đánh giá và cô lập:** xác định credential ID/client bị ảnh hưởng, quyền của client, nơi đã bị lộ và khoảng thời gian có thể bị khai thác.
-2. **Chặn credential lộ:** thu hồi credential cũ càng sớm càng phù hợp khả năng ứng phó; nếu chưa có secret mới, có thể phải tạm disable client.
-3. **Tạo credential mới từ trust boundary sạch:** kiểm soát admin, CI/CD, secret manager và build artifacts; không dùng lại cùng chuỗi bí mật.
-4. **Điều tra token đã được cấp:** rotation secret **không tự vô hiệu hóa** access/refresh token đã phát; xem xét revoke grant/refresh token, token denylist/introspection và TTL của access token.
-5. **Rà soát quyền và hành vi:** kiểm `client_credentials` issuance bất thường, audience/scope, IP/network, token usage, hoạt động API và logs đã redacted.
-6. **Phục hồi & báo cáo:** triển khai mới, kiểm hoạt động theo policy, xác định nguyên nhân rò và đưa biện pháp phòng tái diễn.
+1. **Assess and contain:** identify affected credential ID/client, client permissions, where it leaked, and the potential exploitation window.
+2. **Block the leaked credential:** revoke the old credential as quickly as response capabilities allow; if no new secret is ready, temporarily disabling the client may be required.
+3. **Create a new credential from a clean trust boundary:** check admin access, CI/CD, secret managers, and build artifacts; never reuse the same secret string.
+4. **Investigate issued tokens:** rotating the secret **does not automatically invalidate** already-issued access/refresh tokens; assess revoking grants/refresh tokens, token denylists/introspection, and access token TTLs.
+5. **Review permissions and activity:** inspect anomalous `client_credentials` issuances, audiences/scopes, IPs/networks, token usage, API calls, and redacted logs.
+6. **Recover & report:** deploy the new credential, verify operation per policy, determine root cause, and put recurrence controls in place.
 
-**Không chờ hết chu kỳ rotation định kỳ** khi credential đã bị lộ. Trong sự cố, mục tiêu giảm khả năng attacker xin token mới thường quan trọng hơn việc duy trì overlap lâu để deployment «êm».
+**Do not wait for the normal rotation schedule** once a credential is compromised. In an incident, cutting off an attacker's ability to mint new tokens usually outweighs preserving a long overlap for a "smooth" deployment.
 
-### 6.1. Rotation có thu hồi access token cũ không?
+### 6.1. Does rotation revoke old access tokens?
 
-**Không mặc định.** Ví dụ:
+**Not by default.** Example:
 
 ```text
-08:00  Attacker dùng S1 để xin JWT A, aud=payments-api, exp=08:15
-08:05  AS revoke S1, đăng ký S2
-08:06  Attacker thử dùng S1 xin token mới -> bị từ chối
-08:07  Attacker trình JWT A tới payments-api
+08:00  Attacker uses S1 to obtain JWT A, aud=payments-api, exp=08:15
+08:05  AS revokes S1, registers S2
+08:06  Attacker tries S1 to get a new token -> rejected
+08:07  Attacker presents JWT A to payments-api
 ```
 
-Nếu `payments-api` xác minh JWT **offline** và không có revocation/denylist hoặc policy trạng thái khác, JWT A **có thể vẫn được chấp nhận tới `exp`** dù `S1` đã bị revoke. Với opaque token/introspection, AS có thể đánh dấu token/grant inactive và RS sẽ từ chối theo freshness/cache policy. Vì vậy incident response phải xem xét **hai lớp khác nhau**: chặn phát token mới và chặn sử dụng token đã phát.
+If `payments-api` verifies JWTs **offline** without revocation/denylists or other stateful policies, JWT A **may still be accepted until `exp`** even after `S1` is revoked. With opaque tokens/introspection, the AS can mark the token/grant inactive and the RS rejects it per freshness/cache policy. Incident response must therefore address **two separate layers**: stopping new token issuance and blocking use of already-issued tokens.
 
-### 6.2. Có cần đổi `client_id` không?
+### 6.2. Does `client_id` need to change?
 
-Thông thường **không**: `client_id` là identifier, không phải secret. Việc tạo client registration mới có thể cần khi registration/binding bị xâm nhập hoặc policy yêu cầu, nhưng đó là **migration lớn hơn**, ảnh hưởng redirect URIs, grants, consents, refresh tokens, scope/audience policy và các integration đã gắn `client_id`.
+Usually **no**: `client_id` is an identifier, not a secret. Creating a new client registration may be necessary if registration/bindings were tampered with or policy demands it, but that is a **larger migration** affecting redirect URIs, grants, consents, refresh tokens, scope/audience policies, and integrations tied to `client_id`.
 
-Không đổi `client_id` một cách ngẫu nhiên với hy vọng nó «ẩn» credential đã lộ. Phải kiểm tra AS policy và trạng thái token/grant của registration cũ.
+Do not randomly rename `client_id` hoping it "hides" a leaked credential. Check AS policies and token/grant states on the old registration.
 
-## 7. Thiết kế lưu credential và phiên bản an toàn
+## 7. Designing secure credential storage and versioning
 
-### 7.1. Metadata phía AS
+### 7.1. AS-side metadata
 
-Một mô hình quản trị credential tham khảo:
+A reference credential governance model:
 
 ```text
 OAuthClient {
@@ -325,19 +325,19 @@ ClientCredential {
 }
 ```
 
-**Không phải schema chuẩn OAuth.** Với client secret random đủ mạnh, AS có thể lưu verifier/digest theo thiết kế; đừng bắt buộc lưu secret plaintext để so sánh. Với `private_key_jwt`, AS lưu **public key/JWK metadata đáng tin**; với mTLS lưu rule về certificate/key/CA/identity theo profile. Không lưu private key của client vào AS nếu không có nhu cầu kiến trúc đặc biệt.
+**Not a mandatory OAuth standard schema.** For high-entropy random client secrets, the AS can store a one-way verifier/digest by design; avoid storing plaintext secrets when unnecessary for comparison. For `private_key_jwt`, the AS stores **trusted public key/JWK metadata**; for mTLS, certificate/key/CA/identity rules per profile. Never store a client's private key on the AS absent a special architectural requirement.
 
-### 7.2. Phía client dùng Secret Manager thay vì hardcode
+### 7.2. Client side: use Secret Manager instead of hardcoding
 
-Nên dùng:
+Use:
 
-- Secret manager/KMS/HSM có **IAM theo service identity**, audit và vòng đời phiên bản.
-- Workload identity/managed identity để bootstrap truy cập kho bí mật; không nhúng credential kho bí mật vào ứng dụng.
-- Tách secret theo **client_id, environment, region/tenant và phương thức authentication**.
-- Phân quyền **read** cho consumer, quyền **rotate/revoke** cho vai trò quản trị giới hạn; tránh để service nghiệp vụ tự tạo secret quyền cao.
-- Encryption at rest/in transit, backup/restore có chính sách và redaction trên telemetry.
+- A secret manager/KMS/HSM with **service-identity IAM**, auditing, and version lifecycles.
+- Workload identity/managed identity to bootstrap access to the secret store; never embed vault credentials in the app.
+- Secrets separated by **client_id, environment, region/tenant, and authentication method**.
+- **Read** permission for consumers, **rotate/revoke** permissions restricted to admin roles; avoid letting business services self-generate high-privilege secrets.
+- Encryption at rest/in transit, governed backups/restores, and telemetry redaction.
 
-Một đường dẫn version giả định:
+A hypothetical versioned path:
 
 ```text
 secret://prod/oauth-clients/billing-worker/client-secret
@@ -345,19 +345,19 @@ secret://prod/oauth-clients/billing-worker/client-secret
   version=18   # S2
 ```
 
-Đây là **sơ đồ logic**, không phải URI được một Secret Manager cụ thể hỗ trợ. Giá trị thật không được xuất hiện trong file cấu hình source code hay tài liệu.
+This is a **logical diagram**, not a URI supported by any specific Secret Manager. Real values must never appear in source config files or documentation.
 
-### 7.3. Environment variables có phải luôn cập nhật "nóng"?
+### 7.3. Do environment variables always "hot reload"?
 
-**Không.** Với nhiều hệ thống deployment, environment variable được nạp khi process khởi động; cập nhật giá trị trong Secret Manager **không làm process đang chạy tự đổi secret**. Nếu ứng dụng cache credential trong object OAuth client được khởi tạo khi startup, cần restart/rollout hoặc cơ chế reload đã được kiểm thử.
+**No.** On many deployment platforms, environment variables are loaded at process startup; updating a value in Secret Manager **does not cause running processes to automatically pick up the new secret**. If the app caches credentials in an OAuth client object initialized at startup, a restart/rollout or tested reload mechanism is required.
 
-Tương tự, pod có thể mount secret dạng file nhưng library chỉ đọc file **một lần**, nên file cập nhật không bảo đảm OAuth requests tiếp theo dùng credential mới.
+Similarly, a pod may mount a secret as a file yet the library reads that file **only once**, so updating the file does not guarantee subsequent OAuth requests use the new credential.
 
-Trong kiểm tra cutover, phải xác minh **credential version thực sự được dùng để AS xác thực** chứ không chỉ xác minh Secret Manager đã có phiên bản mới.
+During cutover verification, confirm **which credential version is actually authenticating to the AS**, rather than merely confirming Secret Manager holds the new version.
 
-## 8. Java pseudocode: client lấy secret hiện hành và xin token
+## 8. Java pseudocode: client fetching active secret and requesting token
 
-Đây là **pseudocode gần Java** để mô tả trách nhiệm của một confidential client. `SecretManager`, `OAuthTokenClient`, `CredentialVersion` là abstraction; không phải API chuẩn của Java/Spring Security. Trong sản xuất, ưu tiên OAuth client library được kiểm thử và cấu hình secrets manager theo platform.
+This is **Java-like pseudocode** illustrating a confidential client's responsibilities. `SecretManager`, `OAuthTokenClient`, and `CredentialVersion` are abstractions, not standard Java/Spring Security APIs. In production, prefer vetted OAuth client libraries and platform-native secrets manager integrations.
 
 ```java
 final class MachineTokenProvider {
@@ -370,8 +370,8 @@ final class MachineTokenProvider {
             "prod/oauth-clients/billing-worker/client-secret"
         );
 
-        // current.secret() không được log, serialise ra trace,
-        // đưa vào URL hay error message.
+        // current.secret() must never be logged, serialized to traces,
+        // placed in URLs, or included in error messages.
         TokenResponse response = tokenClient.clientCredentials(
             "https://auth.example.test/oauth2/token",
             "billing-worker",
@@ -391,23 +391,23 @@ final class MachineTokenProvider {
 }
 ```
 
-Ở đây `tokenClient.clientCredentials` phải:
+Here `tokenClient.clientCredentials` must:
 
-1. Gửi request **qua HTTPS** tới endpoint AS **đã cấu hình tin cậy**, không nhận URL từ user request.
-2. Mã hóa client authentication đúng với `token_endpoint_auth_method` của client registration.
-3. Gửi scope/resource phù hợp chính sách, không tự ghép thêm quyền.
-4. Không log body/Authorization header, credential hoặc response token.
-5. Xử lý lỗi `invalid_client`, timeout, rate limit và retry đúng lớp; không thử gửi secret tới host khác.
+1. Send requests **over HTTPS** to a **trusted configured** AS endpoint, never accepting URLs from user requests.
+2. Encode client authentication matching the registration's `token_endpoint_auth_method`.
+3. Send policy-compliant scope/resource without adding extra permissions.
+4. Never log bodies/`Authorization` headers, credentials, or response tokens.
+5. Handle `invalid_client`, timeouts, rate limits, and retries at the right layer; never attempt sending the secret to another host.
 
-Nếu token là JWT, RS vẫn tự kiểm chữ ký/issuer/audience/expiry; nếu opaque, RS dùng introspection hoặc cơ chế tương ứng. Client **không thể tự suy rằng token hợp lệ cho API khác** từ một `client_credentials` response thành công.
+If the token is JWT, the RS still verifies signature/issuer/audience/expiry independently; if opaque, the RS uses introspection or an equivalent mechanism. The client **cannot infer a token is valid for another API** from a successful `client_credentials` response.
 
-### 8.1. Chuyển credential trong ứng dụng đang chạy
+### 8.1. Switching credentials in a running application
 
-Một mô hình có thể hỗ trợ reload an toàn:
+A model supporting safe reload:
 
 ```java
 final class ReloadableClientCredential {
-    // Abstractions minh họa, không phải production-ready code.
+    // Illustrative abstractions, not production-ready code.
     private final AtomicReference<CredentialVersion> active =
         new AtomicReference<>();
 
@@ -429,30 +429,30 @@ final class ReloadableClientCredential {
 }
 ```
 
-**Điểm quan trọng:** dùng **một snapshot nhất quán** cho mỗi request. Không lấy `client_id` từ một config version và secret từ một config version khác. Nếu reload lỗi, ứng dụng có chính sách fail closed hoặc tiếp tục dùng phiên bản cũ **chỉ khi vẫn hợp lệ và chưa compromise**; không kéo dài việc sử dụng credential revoked.
+**Important:** use **one consistent snapshot** per request. Never take `client_id` from one config version and secret from another. If reload fails, apply a policy to fail closed or continue using the old version **only while it remains valid and uncompromised**; never prolong use of a revoked credential.
 
-### 8.2. Retry sau `invalid_client`
+### 8.2. Retrying after `invalid_client`
 
-Ví dụ xử lý logic:
+Logical handling example:
 
 ```text
-Token endpoint trả invalid_client
+Token endpoint returns invalid_client
     |
     v
-Kiểm nguyên nhân: credential expired/revoked/sai method? AS replication?
+Check cause: credential expired/revoked/wrong method? AS replication?
     |
-    +-- Nếu có secret version mới đáng tin:
-    |      reload 1 lần, thử lại có giới hạn theo policy
+    +-- If a trusted new secret version exists:
+    |      reload once, retry bounded per policy
     |
-    +-- Nếu vẫn fail hoặc version không rõ:
-           dừng, cảnh báo; KHÔNG fail-open; KHÔNG quét mọi secret cũ
+    +-- If still failing or version unclear:
+           stop, alert; DO NOT fail-open; DO NOT sweep all old secrets
 ```
 
-Không viết vòng lặp thử hàng loạt credential cũ khi AS trả `invalid_client`: cách đó kéo dài cửa sổ secret lộ, làm tăng tải AS và có thể bị phân loại brute force. Phải phân biệt **401/invalid_client**, **400/invalid_scope**, **5xx**, timeout và lỗi kết nối TLS; chúng có cách xử lý khác nhau.
+Do not write a loop trying a list of old secrets when the AS returns `invalid_client`: that prolongs exposure of leaked secrets, overloads the AS, and can look like brute-forcing. Distinguish **401/`invalid_client`**, **400/`invalid_scope`**, **5xx**, timeouts, and TLS connection errors; each requires different handling.
 
-## 9. Ví dụ AS pseudocode: xác thực nhiều phiên bản trong overlap
+## 9. AS pseudocode: verifying multiple versions during overlap
 
-Một verifier phía AS có thể thực thi chính sách:
+An AS-side verifier might enforce this policy:
 
 ```java
 VerifiedClient verifyClientSecret(
@@ -468,8 +468,8 @@ VerifiedClient verifyClientSecret(
     List<CredentialVerifier> candidates =
         credentialStore.findEligibleVerifiers(clientId, now);
 
-    // Verifier phải được thiết kế để không lộ secret qua timing,
-    // cache key, audit hoặc error messages.
+    // Verifier must be designed not to leak secrets via timing,
+    // cache keys, audits, or error messages.
     CredentialVerifier matched = secureVerifier.match(
         presented, candidates
     );
@@ -489,27 +489,27 @@ VerifiedClient verifyClientSecret(
 }
 ```
 
-Không lấy ví dụ làm thuật toán hashing hoặc constant-time comparison hoàn chỉnh: AS phải giới hạn số phiên bản eligible, chuẩn hóa encoding theo method, quản lý secret verifier an toàn, chống DoS và triển khai matching thích hợp. Với client secret có entropy cao, dùng giải pháp verifier/hashing hoặc HMAC phù hợp; không lưu raw secret vào logs hoặc analytics.
+Do not treat this example as a complete hashing or constant-time comparison algorithm: the AS must bound the number of eligible versions, normalize encoding per method, manage secret verifiers securely, resist DoS, and implement proper matching. For high-entropy client secrets, use appropriate verifier/hashing or HMAC solutions; never store raw secrets in logs or analytics.
 
-### 9.1. Chỉ một credential mới được làm "primary"
+### 9.1. Only one new credential should be "primary"
 
-Tại client, nên có **một phiên bản được chọn** để phát token requests mới, ngay cả khi AS chấp nhận hai phiên bản trong overlap. Nếu ngẫu nhiên dùng `S1` hoặc `S2` mỗi lần, khó đánh giá tiến độ cutover và tăng thời gian phải giữ old credential.
+On the client side, there should be **one selected version** for initiating new token requests, even when the AS accepts two versions during overlap. Randomly alternating between `S1` and `S2` obscures cutover progress and prolongs keeping the old credential alive.
 
-Phía AS nên phân biệt:
+On the AS side, distinguish:
 
-- `not_before`: chưa chấp nhận trước mốc này nếu policy có.
-- `expires_at`: không chấp nhận sau mốc này.
-- `revoked_at`: ngừng chấp nhận trước hạn do sự kiện.
-- `credential_id`: phục vụ audit version, **không phải bí mật**.
-- `client_id`: danh tính client, có thể có nhiều credential đang hợp lệ trong quá trình rotation.
+- `not_before`: not accepted prior to this timestamp if policy uses it.
+- `expires_at`: not accepted after this timestamp.
+- `revoked_at`: stopped prematurely due to an event.
+- `credential_id`: used for version auditing, **not a secret**.
+- `client_id`: client identity, which may have multiple valid credentials during rotation.
 
-Đừng cho phép `revoked_at` bị «reset» do rollback automation không được phê duyệt, nhất là khi credential đã lộ.
+Never allow `revoked_at` to be "reset" by unapproved rollback automation, especially when a credential has been compromised.
 
-## 10. Private-key JWT: kiểm tra các chi tiết dễ sai khi rotate
+## 10. Private-key JWT: easy-to-miss details during rotation
 
-### 10.1. Header và assertion phải khớp registration
+### 10.1. Header and assertion must match registration
 
-Ví dụ JOSE header:
+Example JOSE header:
 
 ```json
 {
@@ -519,164 +519,164 @@ Ví dụ JOSE header:
 }
 ```
 
-Các ví dụ chỉ minh họa giá trị; thuật toán thật phải theo **AS-supported allowlist và registration**. Khi rotate từ `K1` sang `K2`:
+Examples are illustrative; the actual algorithm must conform to the **AS-supported allowlist and registration**. When rotating from `K1` to `K2`:
 
-- `kid` phải chọn đúng **public key K2 của billing-worker**, không phải một key bất kỳ của client khác.
-- AS phải chống sử dụng khóa vừa bị revoke dù JWK cache còn bản cũ.
-- `aud` trong assertion phải nhắm đúng AS/token endpoint theo profile; nếu cấu hình AS hỗ trợ issuer identifier khác, dùng contract đã đăng ký.
-- `iss`/`sub` phải tương ứng client theo phương thức xác thực.
-- `exp`/`iat`/`nbf` nếu áp dụng phải nhất quán với đồng hồ và giới hạn tuổi assertion.
-- `jti` dùng để chống replay theo policy; không dùng lại assertion JWT đã ký cho nhiều token requests.
+- `kid` must select **`billing-worker`'s public key K2**, not an arbitrary key of another client.
+- The AS must prevent using a just-revoked key even if JWK caches still hold the stale copy.
+- `aud` in the assertion must target the AS/token endpoint per profile; if AS configuration supports a different issuer identifier, follow the registered contract.
+- `iss`/`sub` must match the client per the authentication method.
+- `exp`/`iat`/`nbf` when applicable must align with clocks and assertion age limits.
+- `jti` prevents replay per policy; never reuse a signed assertion JWT across multiple token requests.
 
-### 10.2. JWKS cache và overlap
+### 10.2. JWKS cache and overlap
 
-AS có thể cache public JWKS của client, vì vậy đăng ký public key mới chưa chắc được mọi AS node biết ngay. Giải pháp là công bố K2 trước cutover, có thể chủ động refresh cache hoặc chờ propagation theo TTL cam kết. Trường hợp `kid` lạ, AS cần throttling để không bị attacker gây **JWKS refresh flood**.
+The AS may cache a client's public JWKS, so registering a new public key does not mean every AS node sees it immediately. Publish K2 before cutover, actively refresh caches if supported, or wait for propagation per committed TTL. For unknown `kid` values, the AS needs throttling so attackers cannot trigger a **JWKS refresh flood**.
 
-**Không gỡ K1 quá sớm khi client còn ký bằng K1**, nhưng cũng không giữ K1 sau khi có bằng chứng compromise. Quan trọng là AS thực sự **dừng chấp nhận K1** ở mọi node, không chỉ một bảng quản trị đã hiển thị «revoked».
+**Do not remove K1 too early while clients still sign with K1**, nor keep K1 after evidence of compromise. Crucially, the AS must genuinely **stop accepting K1** across all nodes, not merely display "revoked" in an admin table.
 
-### 10.3. Tránh "key confusion"
+### 10.3. Avoid "key confusion"
 
-Một khóa trong JWKS có thể dành cho **client assertion**; đó không phải khóa ký **access token của AS**. Không dùng nhầm issuer/JWKS của AS để kiểm chữ ký của client hoặc cho client ký access token tự phát. Token types/profile phải có validators, trust anchors và audience riêng.
+A key in a JWKS may be meant for **client assertions**; it is not the **AS's access-token signing key**. Never mistakenly use the AS's issuer/JWKS to verify client signatures or let a client sign self-issued access tokens. Token types/profiles must have separate validators, trust anchors, and audiences.
 
-## 11. mTLS rotation: chú ý certificate-bound access token
+## 11. mTLS rotation: pay attention to certificate-bound access tokens
 
-Hệ thống có thể sử dụng mTLS ở hai mục đích:
+Systems may use mTLS for two purposes:
 
-1. **Client authentication tại AS/token endpoint**.
-2. **Sender-constrained access token**: RS yêu cầu kết nối chứng minh possession của cert tương ứng token `cnf`.
+1. **Client authentication at the AS/token endpoint**.
+2. **Sender-constrained access tokens**: the RS requires the connection to prove possession of the cert matching the token's `cnf`.
 
-Ví dụ trong thời gian cutover:
+Example during cutover:
 
 ```text
-08:00  AS nhận Cert C1; phát Access Token A1 bound với C1
-08:10  AS cho phép Cert C2; client bắt đầu dùng C2
-08:11  AS phát Access Token A2 bound với C2
-08:12  Client gọi RS bằng A1 + Cert C2 -> sender mismatch; từ chối
-08:12  Client gọi RS bằng A2 + Cert C2 -> có thể hợp lệ nếu đủ policy
+08:00  AS accepts Cert C1; issues Access Token A1 bound to C1
+08:10  AS permits Cert C2; client starts using C2
+08:11  AS issues Access Token A2 bound to C2
+08:12  Client calls RS with A1 + Cert C2 -> sender mismatch; rejected
+08:12  Client calls RS with A2 + Cert C2 -> valid if policies pass
 ```
 
-Không cố «sửa» bằng cách tắt kiểm certificate thumbprint tại RS. Cần phối hợp **token cache với certificate version**: không tái sử dụng A1 trên kết nối C2, hoặc duy trì kết nối/credential C1 trong khoảng được phép và có kế hoạch chấm dứt. Với sự cố C1 bị đánh cắp, ưu tiên revoke/replace hơn cố giữ A1 hoạt động.
+Never "fix" this by disabling certificate thumbprint checks at the RS. Coordinate the **token cache with certificate versions**: do not reuse A1 over a C2 connection, or retain C1 connections/credentials in a controlled way during the permitted window, or fetch a new token bound to C2 and replace the cache. On C1 theft, prioritize revoking/replacing over keeping A1 alive.
 
-Nếu TLS kết thúc ở ingress gateway, cần thiết kế rõ nơi chứng minh client key possession và cách RS tin kết quả. Một header chứa chuỗi PEM certificate không phải bằng chứng TLS.
+If TLS terminates at an ingress gateway, clearly design where client key possession is proven and how the RS trusts that result. A header containing a PEM certificate string is not TLS proof.
 
-## 12. Secret rotation ảnh hưởng ra sao đến token lifecycle?
+## 12. How does secret rotation affect the token lifecycle?
 
-### 12.1. Access token đã phát
+### 12.1. Already-issued access tokens
 
-- **JWT access token** có thể tiếp tục hợp lệ tới `exp` tại RS offline, kể cả khi client secret dùng để xin token đã được rotate/revoke.
-- **Opaque access token** có thể bị AS đánh dấu inactive; RS chỉ biết thông qua introspection/cache theo độ mới.
-- **Scope và audience không đổi** khi client đổi secret. Token mới vẫn phải nằm trong allowed grants/scopes/resources.
-- Một AS có thể có policy thu hồi token khi client bị disable; cần đọc **hợp đồng AS**, không mặc định secret rotation sẽ revoke mọi token.
+- **JWT access tokens** may remain valid until `exp` on offline RSs even after the client secret used to obtain them has been rotated/revoked.
+- **Opaque access tokens** can be marked inactive by the AS; the RS only learns via introspection/cache according to freshness.
+- **Scope and audience do not change** when a client rotates secrets. New tokens must still stay within allowed grants/scopes/resources.
+- An AS may have a policy revoking tokens when a client is disabled; read the **AS contract**, rather than assuming secret rotation revokes all tokens.
 
-### 12.2. Refresh token của confidential client
+### 12.2. Refresh tokens of a confidential client
 
-Khi một confidential client dùng refresh token, AS có thể yêu cầu nó xác thực bằng client credential. Sau khi `S1` bị thu hồi, client có thể tiếp tục refresh bằng `S2` nếu **registration/grant và refresh token còn hợp lệ**, tùy AS policy. Việc `S1` bị revoke **không mặc định** làm refresh token đang active biến mất.
+When a confidential client uses a refresh token, the AS may require client credential authentication. After `S1` is revoked, the client can continue refreshing using `S2` if the **registration/grant and refresh token remain valid**, depending on AS policy. Revoking `S1` **does not by default** eliminate active refresh tokens.
 
-Ngược lại, nếu có bằng chứng attacker dùng `S1` để lấy access/refresh token, cần đánh giá **thu hồi các grant/token family đã bị ảnh hưởng**, không chỉ thay secret. Refresh token rotation/reuse detection và absolute/idle expiry vẫn được xử lý riêng ở AS.
+Conversely, if there is evidence an attacker used `S1` to obtain access/refresh tokens, assess **revoking the affected grants/token families**, not just rotating the secret. Refresh token rotation/reuse detection and absolute/idle expiry are still managed independently at the AS.
 
-### 12.3. OIDC ID token và API access token
+### 12.3. OIDC ID tokens and API access tokens
 
-Confidential OIDC client có thể dùng `S2` để đổi code tại token endpoint và nhận ID token. **ID token** có audience là client/RP theo OIDC, không phải token để gọi mọi API. **Access token** dùng tại RS phải có issuer/audience/scope/type phù hợp. Việc client auth thành công không biến `client_id` thành `aud` của API, và secret mới không cấp vai trò user/admin cho client.
+A confidential OIDC client can use `S2` to exchange a code at the token endpoint and receive an ID token. An **ID token** has the client/RP as its audience per OIDC, not an arbitrary API. **Access tokens** used at an RS must have the appropriate issuer/audience/scope/type. Successful client auth does not turn `client_id` into an API's `aud`, and a new secret does not grant user/admin roles to the client.
 
-### 12.4. DPoP và các cơ chế chống replay
+### 12.4. DPoP and anti-replay mechanisms
 
-DPoP (RFC 9449) có thể ràng buộc access token với khóa sender và proof theo request. **DPoP key** không đồng nhất với private key `private_key_jwt` dùng xác thực OAuth client, mặc dù một hệ thống có thể dùng chung hạ tầng quản lý khóa theo policy. Rotation của một key **không tự đổi key binding của token khác**.
+DPoP (RFC 9449) can bind an access token to a sender key and per-request proofs. A **DPoP key** is not identical to a `private_key_jwt` private key used for OAuth client authentication, even though a system might share key management infrastructure per policy. Rotating one key **does not automatically alter the key binding of another token**.
 
-Với `client_credentials` bearer token, attacker đánh cắp được token có thể phát lại tại đúng audience đến khi hết hạn/thu hồi. Client credential rotation giới hạn **khả năng xin thêm token bằng credential lộ**, không xóa ngay rủi ro **token đã bị đánh cắp**. TTL ngắn, audience hẹp, sender constraint, replay defenses và resource authorization vẫn cần thiết.
+With `client_credentials` bearer tokens, an attacker who steals a token can replay it at the valid audience until expiration/revocation. Client credential rotation limits **minting additional tokens with a leaked credential**, without immediately erasing the risk of **already-stolen tokens**. Short TTLs, narrow audiences, sender constraints, replay defenses, and resource authorization remain necessary.
 
-## 13. Multi-instance, multi-region và integration đối tác
+## 13. Multi-instance, multi-region, and partner integrations
 
-### 13.1. "Mọi pod đã deploy" chưa đủ
+### 13.1. "All pods deployed" is not enough
 
-Một tổ chức thường có:
+An organization typically has:
 
-- Pod ở vùng A chạy hàng ngày.
-- Batch job ở vùng B chỉ chạy lúc cuối tháng.
-- DR cluster đang tắt nhưng vẫn giữ secret trong snapshot.
-- Một client integration của đối tác, có deployment và lịch phát hành riêng.
-- Một phiên bản backend cũ xử lý refresh token hoặc OIDC callback.
+- Pods in region A running daily.
+- Batch jobs in region B running only at month-end.
+- A DR cluster powered off yet holding secrets in snapshots.
+- A partner integration client with its own deployment and release schedule.
+- An older backend version handling refresh tokens or OIDC callbacks.
 
-Tất cả có thể dùng **cùng client registration**. Nếu AS thu hồi `S1` sau khi pod vùng A chuyển xong nhưng batch B chưa cập nhật, batch thất bại tại token endpoint dù dashboard vùng A xanh.
+All of these might share the **same client registration**. If the AS revokes `S1` after region A pods finish migrating while batch B has not updated, the batch fails at the token endpoint even though region A dashboards are green.
 
-Giải pháp: **inventory thực tế**, tách client registration theo ứng dụng/đối tác/permission boundary khi hợp lý, xem nơi lưu credential và thử **từng consumer** trước retire.
+Solution: **accurate inventory**, separate client registrations per application/partner/permission boundary where sensible, inspect secret stores, and test **each consumer** prior to retirement.
 
-### 13.2. Cấp quyền tối thiểu cho bên thứ ba
+### 13.2. Least privilege for third parties
 
-Nếu third-party backend giữ client secret, chủ hệ thống API không kiểm soát hoàn toàn cách partner lưu secret. Cần:
+If a third-party backend holds a client secret, the API owner does not fully control how the partner stores it. Require:
 
-- Registration riêng cho partner; không chia sẻ secret của first-party service.
-- Scope, audience, grant và token lifetime hẹp.
-- Client authentication mạnh (ví dụ mTLS/`private_key_jwt` khi khả thi), kế hoạch key rotation và liên hệ sự cố.
-- Quy trình phối hợp timeline: AS register credential mới → partner canary → xác nhận → retire credential cũ.
-- Khả năng **disable riêng client hoặc credential** khi partner compromise.
+- Separate registrations for partners; never share first-party service secrets.
+- Narrow scopes, audiences, grants, and token lifetimes.
+- Strong client authentication (e.g., mTLS/`private_key_jwt` where feasible), key rotation plans, and incident contacts.
+- Coordinated timeline: AS registers new credential → partner canary → verification → retire old credential.
+- Ability to **individually disable a client or credential** if a partner is compromised.
 
-Logo/nhãn «trusted partner» không thay cryptographic validation hoặc authorization tại RS.
+A "trusted partner" badge/label does not replace cryptographic validation or authorization at the RS.
 
-### 13.3. Rotation phân tán: atomicity và propagation
+### 13.3. Distributed rotation: atomicity and propagation
 
-AS nhiều node có thể có độ trễ replication. Một request với `S2` được node 1 chấp nhận nhưng node 2 trả `invalid_client` vì chưa nhận registration mới. Cần:
+Multi-node AS deployments can have replication lag. A request with `S2` may succeed on node 1 yet fail with `invalid_client` on node 2 if it has not received the new registration. Ensure:
 
-1. Cơ chế propagation/consistency được đo hoặc readiness check mọi vùng.
-2. Không chuyển client sang `S2` cho tới khi các endpoint AS theo route có thể xác thực nó.
-3. Không retire `S1` cho tới khi xác nhận nơi phát token thực tế và consumer đã chuyển.
-4. Có rate limiting/backoff để tránh retry storm khi rollout lỗi.
-5. Với incident, ưu tiên thu hồi khẩn cấp và chính sách fail closed; độ trễ propagation phải nằm trong giới hạn rủi ro được công bố.
+1. Measured propagation/consistency mechanisms or regional readiness checks.
+2. Do not switch clients to `S2` until routed AS endpoints can authenticate it.
+3. Do not retire `S1` until actual token issuers and consumers are confirmed migrated.
+4. Rate limiting/backoff to prevent retry storms on failed rollouts.
+5. For incidents, prioritize urgent revocation and fail-closed policies; propagation lag must stay within stated risk bounds.
 
-## 14. Observability: đo version thay vì log secret
+## 14. Observability: measure versions instead of logging secrets
 
-Nên ghi lại:
+Record safely:
 
-| Chỉ số/log an toàn | Mục tiêu |
+| Safe metric/log | Goal |
 | --- | --- |
-| `oauth_client_auth_success{client_id,credential_version}` | Xác nhận adoption S2/K2/C2 |
-| `oauth_client_auth_failure{client_id,error_class}` | Phát hiện `invalid_client` và lỗi phương thức |
-| `credential_last_used_at` theo version | Tìm consumer chưa chuyển |
-| `credential_expires_in_days` | Cảnh báo cert/key/secret sắp hết hạn |
-| `jwks_key_refresh_age` / `unknown_kid_rate` | Phát hiện lỗi public key propagation |
-| `tls_handshake_failure` theo client/service | Phát hiện mTLS cert/PKI issues |
-| `token_endpoint_latency` / `5xx_rate` | Phân biệt AS outage với secret sai |
-| `access_token_issued_by_client` và audience/scope tổng hợp | Phát hiện client compromise, cấp quyền bất thường |
-| `retired_credential_use_attempt` | Báo động cấu hình cũ hoặc cố tái sử dụng secret bị lộ |
+| `oauth_client_auth_success{client_id,credential_version}` | Confirm S2/K2/C2 adoption |
+| `oauth_client_auth_failure{client_id,error_class}` | Detect `invalid_client` and method errors |
+| `credential_last_used_at` by version | Find unmigrated consumers |
+| `credential_expires_in_days` | Alert on expiring certs/keys/secrets |
+| `jwks_key_refresh_age` / `unknown_kid_rate` | Detect public key propagation failures |
+| `tls_handshake_failure` by client/service | Detect mTLS cert/PKI issues |
+| `token_endpoint_latency` / `5xx_rate` | Distinguish AS outages from bad secrets |
+| `access_token_issued_by_client` and aggregated audience/scope | Detect client compromise, abnormal grants |
+| `retired_credential_use_attempt` | Alert on stale configs or reuse attempts of leaked secrets |
 
-Không ghi:
+Never log:
 
 - Raw `client_secret`, HTTP Basic `Authorization`, raw `client_assertion`.
-- Private key, client TLS key, access token, refresh token hoặc ID token.
-- Full token endpoint POST body, query chứa credential hay crash dump không redacted.
+- Private keys, client TLS keys, access tokens, refresh tokens, or ID tokens.
+- Full token endpoint POST bodies, queries containing credentials, or unredacted crash dumps.
 
-Metrics có thể dùng `credential_id` hoặc version ID **không bí mật**. Hạn chế high-cardinality labels; audit cần phân quyền, retention và chống sửa lịch sử. Với thất bại xác thực, **không phản hồi công khai** credential ID nào đã khớp từng phần, đã hết hạn hay đang active; tránh giúp attacker enumerate secret.
+Metrics can use **non-secret** `credential_id` or version IDs. Limit high-cardinality labels; audits need access controls, retention, and tamper resistance. On auth failures, **never disclose publicly** whether a credential ID partially matched, expired, or is active; avoid helping attackers enumerate secrets.
 
-## 15. Phân loại lỗi khi rotation
+## 15. Classifying rotation errors
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách điều tra |
+| Symptom | Possible cause | Investigation |
 | --- | --- | --- |
-| Token endpoint trả `invalid_client` | Secret sai/revoked, client disabled, sai auth method, bad JWT assertion, cert không đúng | Kiểm registration, version, time, client auth method; không in credential |
-| `invalid_scope` | Client hợp lệ nhưng yêu cầu scope ngoài policy | Kiểm scope/consent/resource config, không đổi secret để "sửa" |
-| `unauthorized_client` | Client không được dùng grant yêu cầu | Kiểm allowed grant types; rotation không tự cấp grant |
-| `invalid_grant` ở refresh/code flow | Code/refresh token không hợp lệ/đã dùng/hết hạn hoặc binding sai | Kiểm token grant/PKCE/redirect/refresh rotation, không mặc định do secret sai |
-| Lỗi TLS handshake | mTLS certificate/key/chain/trust sai hoặc hết hạn | Kiểm cert metadata, path, SAN/CA và TLS endpoint đúng |
-| JWT client assertion bị từ chối | `kid` chưa có, signature/`alg`/`aud`/`exp`/`jti` sai | Kiểm registration JWKS, clock, replay policy và JOSE allowlist |
-| AS trả `5xx`/timeout | Hạ tầng AS/mesh/mạng lỗi | Retry có giới hạn, không chuyển credential sang host khác |
-| Token xin được nhưng RS trả 401 | Access token sai issuer/aud/type/exp hoặc sender binding | Kiểm RS validation; client auth success không bảo đảm API authorization |
-| RS trả 403 | Token hợp lệ nhưng thiếu scope/role/object permission | Kiểm least privilege và resource policy, không nâng quyền mặc định |
-| Sau rotate có traffic dùng secret cũ | Job/pod/cấu hình cũ hoặc attacker | Xác định consumer, kiểm compromise, revoke theo deadline |
+| Token endpoint returns `invalid_client` | Wrong/revoked secret, disabled client, wrong auth method, bad JWT assertion, wrong cert | Check registration, version, time, client auth method; never print credentials |
+| `invalid_scope` | Valid client requesting out-of-policy scope | Check scope/consent/resource config; never rotate secret to "fix" it |
+| `unauthorized_client` | Client disallowed from requested grant | Check allowed grant types; rotation does not grant new grant types |
+| `invalid_grant` in refresh/code flow | Invalid/consumed/expired code/refresh token or binding mismatch | Check token grant/PKCE/redirect/refresh rotation; do not assume wrong secret |
+| TLS handshake error | Wrong/expired mTLS certificate/key/chain/trust | Check cert metadata, paths, SAN/CA, and right TLS endpoint |
+| JWT client assertion rejected | Missing `kid`, wrong signature/`alg`/`aud`/`exp`/`jti` | Check JWKS registration, clocks, replay policy, and JOSE allowlist |
+| AS returns `5xx`/timeout | AS/mesh/network infrastructure failure | Bounded retries; never send credentials to another host |
+| Token issued yet RS returns 401 | Wrong access token issuer/aud/type/exp or sender binding | Check RS validation; client auth success does not guarantee API authorization |
+| RS returns 403 | Token valid yet missing scope/role/object permission | Check least privilege and resource policy; never escalate by default |
+| Old secret traffic persists after rotation | Stale job/pod/config or attacker | Identify consumer, check compromise, revoke per deadline |
 
-### 15.1. Vì sao không retry vô hạn?
+### 15.1. Why not retry infinitely?
 
-Nếu token endpoint trả `invalid_client` ngay sau cutover, hàng trăm instance có thể cùng retry mỗi giây, gây quá tải AS. Thiết kế an toàn cần:
+If the token endpoint returns `invalid_client` right after cutover, hundreds of instances retrying every second can overload the AS. Safe designs need:
 
-- Giới hạn retry và jitter/backoff cho lỗi hạ tầng tạm thời.
-- Với `invalid_client`, kiểm version/reload có kiểm soát, không spam secret cũ.
-- Circuit breaker hoặc rate limit tại client khi không thể xác thực, **không fail-open**.
-- Nếu cần tạm dừng job, giữ queue/transaction integrity và không tạo hóa đơn/thanh toán trùng khi khôi phục.
+- Bounded retries and jitter/backoff for transient infrastructure errors.
+- On `invalid_client`, controlled version/reload checks without spamming old secrets.
+- Circuit breakers or client rate limits when unable to authenticate, **never fail-open**.
+- If jobs must pause, preserve queue/transaction integrity and avoid duplicate invoicing/payments upon recovery.
 
-Việc token issuance lỗi phải được phân biệt khỏi access token cache còn hạn: một API call đang dùng access token hợp lệ có thể tiếp tục theo policy, nhưng không được tiếp tục **vô hạn sau `exp`** chỉ vì client không xin được token mới.
+Token issuance errors must be separated from still-valid access token caches: an API call holding a valid access token may continue per policy, yet must never continue **indefinitely past `exp`** simply because the client cannot obtain a new token.
 
-## 16. Case study: xoay client secret cho hệ thống phát hóa đơn
+## 16. Case study: rotating client secrets for an invoicing system
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Hệ thống có:
+System components:
 
 ```text
 AS: auth.example.test
@@ -694,119 +694,119 @@ Instances:
   billing-monthly-job   (scheduled)
 ```
 
-Token mới `aud=invoices-api`, lifetime 10 phút; RS dùng JWT validation. AS hỗ trợ **hai secret song song** có deadline. Đội vận hành muốn đổi S1 mà không ngắt dịch vụ.
+New tokens have `aud=invoices-api`, 10-minute lifetime; RS uses JWT validation. The AS supports **two parallel secrets** with a deadline. Ops wants to rotate S1 without interrupting service.
 
-### 16.2. Quy trình đúng
+### 16.2. Proper procedure
 
-1. Kiểm registration, scope và danh sách mọi workload tiêu thụ secret, bao gồm job tháng và DR.
-2. AS tạo S2, secret manager lưu S2; đặt policy overlap S1/S2 có hạn chót.
-3. Canary một pod dùng S2, gọi token endpoint rồi API với token đúng `aud`/`scope`; đo success và lỗi.
-4. Rollout toàn bộ pod, cập nhật job/DR, xác nhận phiên bản ở AS audit; không chỉ nhìn deployment status.
-5. Sau khi xác nhận, revoke S1 tại AS và thử một test hợp lệ với S2 + một test âm tính với S1.
-6. Theo dõi lỗi `invalid_client` sau revoke. Nếu job tháng vẫn dùng S1, nó phải bị từ chối; sửa cấu hình job, **không mở lại S1** nếu có nghi ngờ leak.
-7. Kiểm JWT đã phát trước rotation còn sử dụng theo `exp` như thiết kế; nếu S1 bị lộ thì có kế hoạch revoke/denylist riêng.
+1. Verify registration, scope, and inventory of all consumers of the secret, including monthly jobs and DR.
+2. AS generates S2, secret manager stores S2; configure an S1/S2 overlap policy with a hard deadline.
+3. Canary one pod using S2, calling the token endpoint and API with a valid `aud`/`scope` token; measure successes and errors.
+4. Roll out across all pods, update jobs/DR, and verify versions in AS audit logs; do not rely solely on deployment status.
+5. Once confirmed, revoke S1 at the AS and run one positive test with S2 + one negative test with S1.
+6. Monitor `invalid_client` after revocation. If the monthly job still uses S1, it must be rejected; fix the job's config, **never re-enable S1** if leakage is suspected.
+7. Recognize JWTs issued prior to rotation continue until `exp` as designed; if S1 leaked, execute a separate revocation/denylist plan.
 
-### 16.3. Một số quyết định khó
+### 16.3. Difficult decisions
 
-**Nếu không có overlap:** AS chỉ cho một secret active. Cần phối hợp switchover có thể có gián đoạn, hoặc tạo client registration mới và migrate dần với scope/audience/grant tương đương theo policy; việc đổi registration có thể ảnh hưởng grant/consent và không được xem là rotation đơn giản.
+**If no overlap is supported:** the AS allows only one active secret. Coordinate a switchover that may incur brief disruption, or create a new client registration and migrate gradually with equivalent scopes/audiences/grants per policy; changing registrations can impact grants/consents and is not a trivial rotation.
 
-**Nếu S1 bị leak:** không giữ S1 thêm hai ngày chỉ để chờ monthly job. Thu hồi credential lộ nhanh, tạm ngưng những job chưa cập nhật và xử lý token đã phát theo incident response.
+**If S1 leaked:** do not keep S1 alive for two more days waiting for a monthly job. Revoke the exposed credential quickly, pause un-updated jobs, and handle issued tokens per incident response.
 
-**Nếu token A đang được cache tại worker:** secret đổi không buộc access token A hết hạn ngay; worker chỉ được dùng A đến khi RS chấp nhận theo `exp`/revocation. Khi cache A hết hạn, request token mới phải dùng S2. Nếu token dùng mTLS-bound, kiểm thêm certificate binding.
+**If token A is cached on workers:** rotating the secret does not force access token A to expire immediately; workers may only use A as accepted by the RS per `exp`/revocation. Once cached A expires, the new token request must use S2. With mTLS-bound tokens, verify certificate binding as well.
 
-## 17. Ma trận kiểm thử client credential rotation
+## 17. Client credential rotation test matrix
 
-| Ca kiểm thử | Điều kiện/đầu vào | Kết quả kỳ vọng |
+| Test case | Condition/input | Expected result |
 | --- | --- | --- |
-| Client auth với S1 trước rotation | S1 active | AS chấp nhận theo policy |
-| S2 được tạo nhưng chưa đăng ký AS | Client thử dùng S2 | AS từ chối; không âm thầm coi S2 là hợp lệ |
-| S1 và S2 cùng active trong overlap | Request từng version hợp lệ | AS chấp nhận cả hai trong window đã cấu hình |
-| Canary với S2 | Một pod dùng S2 | Cấp token và gọi RS đúng `aud`/`scope` |
-| Credential có `not_before` ở tương lai | S2 dùng trước mốc | Từ chối cho tới thời điểm hợp lệ |
-| Thu hồi S1 | S1 đã revoked, S2 active | S1 bị từ chối, S2 tiếp tục hoạt động |
-| Đúng thời điểm hết hạn | `now >= S1.expires_at` | Từ chối S1 |
-| Request S1 sau revoke ở AS node khác | Multi-region replication | Mọi AS node từ chối trong SLA revoke |
-| Client ID khác dùng S2 | Secret S2 thuộc billing-worker, request client khác | Từ chối |
-| Secret sai auth method | Registration private_key_jwt nhưng gửi Basic | Từ chối |
-| Client disabled | Credential mới đúng nhưng client bị khóa | Từ chối |
-| Grant ngoài registration | Xin authorization code/client_credentials sai policy | `unauthorized_client` hoặc lỗi phù hợp |
-| Scope vượt quyền | Xin `payments:refund` từ billing-worker | `invalid_scope`/từ chối, không mở quyền |
-| Token đúng issuer nhưng sai audience | Access token `aud=invoices-api` vào payments-api | RS từ chối |
-| Token JWT phát trước revoke secret | A còn `exp`, RS offline | Kiểm hành vi theo policy; không mặc định tự revoke |
-| Token JWT hết hạn | `now >= exp(A)` | RS từ chối dù client rotation thành công |
-| Opaque access token bị AS revoke | Introspection trả `active=false` | RS từ chối theo freshness policy |
-| Refresh token còn hạn và client dùng S2 | Registration/grant vẫn hợp lệ | AS xử lý theo client binding/refresh policy |
-| Refresh token bị consumed/replay | Token cũ sau rotation | AS từ chối theo refresh token lifecycle |
-| `private_key_jwt` key K2 chưa propagate | AS cache chưa thấy K2 | Canary phát hiện và không chuyển toàn bộ client |
-| JWT assertion `kid` không được đăng ký | Chỉ có key giả của attacker | AS từ chối, không tải JWK URL không tin |
-| JWT assertion sai `aud` | Đích không phải AS/token endpoint được chấp nhận | AS từ chối |
-| JWT assertion hết hạn | `now >= exp(assertion)` | AS từ chối |
-| JWT assertion bị replay | Dùng lại `jti`/assertion theo anti-replay policy | AS từ chối replay theo contract |
-| JWT assertion dùng thuật toán yếu/không hỗ trợ | `alg=none` hoặc ngoài allowlist | AS từ chối |
-| K1 đã revoke nhưng còn trong JWKS cache | AS vẫn nhìn thấy key cũ | Không bỏ qua revocation policy |
-| mTLS cert C2 không có chain tin cậy | TLS client authentication | AS từ chối |
-| mTLS cert đã hết hạn | `now>=NotAfter` | Không thể tiếp tục xác thực theo PKI policy |
-| mTLS-bound token A1 dùng với Cert C2 | `cnf` không khớp cert | RS từ chối sender mismatch |
-| Pod không reload secret | Secret Manager lên S2 nhưng pod dùng S1 | Metrics nhận diện, kế hoạch migration không đánh dấu hoàn tất |
-| DR/batch job chưa đổi | Main pods S2, job DR S1 | Có test/inventory phát hiện trước revoke hoặc job fail closed |
-| Rotate bị lỗi giữa rollout | Một phần pod S1, phần khác S2 | Trong overlap hoạt động đúng; rollback chỉ nếu S1 còn an toàn |
-| S1 đã bị compromise | Runbook tính giữ overlap dài | Không tái bật/giữ S1 trái incident policy |
-| Token endpoint 5xx | Hạ tầng AS lỗi | Backoff, không fail-open hoặc gửi secret host lạ |
-| Token endpoint `invalid_client` | S1 đã revoke, request cũ tiếp diễn | Không retry vô hạn; cảnh báo owner |
-| Gateway forward client secret tới RS | Authorization Basic bị copy sai route | Bị chặn; secret không lộ cho downstream |
-| Logs/trace chứa secret hoặc client_assertion | Telemetry bật debug | Secret/token redaction, test fail |
-| Public mobile app có embedded secret | Secret copy từ binary | Không coi app là confidential; thay kiến trúc |
-| Third-party partner rotate ngoài đồng bộ | Partner dùng K2 trước khi AS tin key | Có kế hoạch và kiểm phản hồi trước cutover |
+| Client auth with S1 pre-rotation | S1 active | AS accepts per policy |
+| S2 created but unregistered at AS | Client tries S2 | AS rejects; never silently treat S2 as valid |
+| S1 and S2 both active during overlap | Valid request per version | AS accepts both within configured window |
+| Canary with S2 | One pod uses S2 | Issues token and calls RS with valid `aud`/`scope` |
+| Credential with future `not_before` | S2 used early | Rejected until valid timestamp |
+| Revoke S1 | S1 revoked, S2 active | S1 rejected, S2 keeps working |
+| Exact expiration timestamp | `now >= S1.expires_at` | Reject S1 |
+| Request with S1 post-revoke on another AS node | Multi-region replication | All AS nodes reject within revocation SLA |
+| Different Client ID uses S2 | Secret S2 belongs to billing-worker, different client requests | Rejected |
+| Secret with wrong auth method | Registration is `private_key_jwt` yet sends Basic | Rejected |
+| Disabled client | Valid new credential but client locked | Rejected |
+| Disallowed grant | Requests authorization code/client_credentials against policy | `unauthorized_client` or matching error |
+| Out-of-bounds scope | `billing-worker` requests `payments:refund` | `invalid_scope`/rejected, no privilege escalation |
+| Valid issuer but wrong audience | Access token `aud=invoices-api` sent to `payments-api` | RS rejects |
+| JWT issued before secret revoke | A still within `exp`, offline RS | Check behavior per policy; not revoked automatically |
+| Expired JWT | `now >= exp(A)` | RS rejects even if client rotation succeeded |
+| Opaque access token revoked by AS | Introspection returns `active=false` | RS rejects per freshness policy |
+| Valid refresh token while client uses S2 | Registration/grant still valid | AS handles per client binding/refresh policy |
+| Consumed/replayed refresh token | Old token post-rotation | AS rejects per refresh token lifecycle |
+| `private_key_jwt` key K2 not yet propagated | AS cache misses K2 | Canary detects and halts full client cutover |
+| JWT assertion with unregistered `kid` | Attacker's fake key only | AS rejects, does not fetch untrusted JWK URLs |
+| JWT assertion wrong `aud` | Target is not accepted AS/token endpoint | AS rejects |
+| Expired JWT assertion | `now >= exp(assertion)` | AS rejects |
+| Replayed JWT assertion | Reused `jti`/assertion per anti-replay policy | AS rejects replay per contract |
+| Weak/unsupported algorithm in JWT assertion | `alg=none` or outside allowlist | AS rejects |
+| Revoked K1 lingering in JWKS cache | AS still sees old key | Does not bypass revocation policy |
+| mTLS cert C2 lacks trusted chain | TLS client authentication | AS rejects |
+| Expired mTLS cert | `now >= NotAfter` | Cannot continue authenticating per PKI policy |
+| mTLS-bound token A1 used with Cert C2 | `cnf` mismatches cert | RS rejects sender mismatch |
+| Pod fails to reload secret | Secret Manager at S2, pod still uses S1 | Metrics identify it; migration not marked complete |
+| DR/batch job un-updated | Main pods S2, DR job S1 | Inventory/tests catch prior to revoke or job fails closed |
+| Rotation fails mid-rollout | Partial pods S1, partial S2 | Works during overlap; roll back only if S1 remains safe |
+| S1 compromised | Runbook considers long overlap | Never re-enable/keep S1 against incident policy |
+| Token endpoint 5xx | AS infrastructure failure | Backoff, never fail-open or send secret to unknown host |
+| Token endpoint `invalid_client` | S1 revoked, stale requests persist | No infinite retries; alert owner |
+| Gateway forwards client secret to RS | Authorization Basic copied to wrong route | Blocked; secret never leaked downstream |
+| Logs/traces contain secret or `client_assertion` | Debug telemetry enabled | Secret/token redaction, test fails |
+| Public mobile app has embedded secret | Secret copied from binary | App not treated as confidential; change architecture |
+| Third-party partner rotates out of sync | Partner uses K2 before AS trusts key | Coordinated plan and pre-cutover verification |
 
-**Đừng chỉ test "S2 dùng được".** Một rotation hoàn tất phải chứng minh **S1 không còn dùng được**, đúng client/scope/audience, không lộ credential trong telemetry và mọi consumer cần thiết đã được cập nhật.
+**Do not test only that "S2 works."** A complete rotation must prove **S1 no longer works**, scope/audience/client remain accurate, no credentials leak into telemetry, and every required consumer has updated.
 
-## 18. Anti-pattern: những lỗi dễ dẫn tới downtime hoặc rò credential
+## 18. Anti-patterns: mistakes causing downtime or credential leaks
 
-| Anti-pattern | Rủi ro | Phương án đúng |
+| Anti-pattern | Risk | Right approach |
 | --- | --- | --- |
-| Ghi đè S1 bằng S2 ở client trước khi AS đăng ký | `invalid_client` trên mọi node | Register/verify S2 tại AS trước |
-| Revoke S1 ngay khi một pod chuyển sang S2 | Job/region còn lại ngừng xin token | Inventory/canary/rollout xác minh trước retire trong rotation thường |
-| Giữ S1 vô hạn vì sợ downtime | Credential cũ luôn còn giá trị nếu bị lộ | Overlap có deadline và owner |
-| Giữ S1 sau khi đã bị compromise | Attacker tiếp tục xin token | Emergency revoke, chấp nhận fail closed nếu cần |
-| Chỉ update Secrets Manager | Process vẫn dùng env/cached S1 | Reload/restart có kiểm chứng qua AS usage |
-| Dùng một secret chung cho nhiều client/đối tác | Blast radius rộng, khó revoke riêng | Credential và client registration riêng |
-| Nhúng secret vào SPA/mobile | Secret bị trích xuất | Public client + PKCE, backend/BFF khi cần |
-| Đưa client secret trong query string | Rò qua log/history/referrer | OAuth client authentication đúng phương thức và HTTPS |
-| Ghi raw HTTP Basic/`client_assertion` vào log | Lộ credential | Redact và hạn quyền diagnostics |
-| Coi `client_id` là secret | Bỏ qua client authentication | Client ID chỉ là identifier |
-| Đổi secret rồi nghĩ access token đã revoke | JWT cũ vẫn dùng tới `exp` | Xử lý token/grant revoke riêng |
-| Chỉ cấp token đúng client mà không kiểm scope/aud | Service xin quá quyền | AS giới hạn grant, scope, resource; RS kiểm audience |
-| Quét mọi secret cũ khi `invalid_client` | Retry storm và mở cửa cho revoked secret | Reload có kiểm soát và fail closed |
-| Đổi `kid` nhưng không đổi key material | Không thật sự rotate private key | Tạo key pair mới, cập nhật trust và signer |
-| Gỡ public key cũ trước khi AS cập nhật cache mới | Không xác thực được assertion trong rollout | Overlap propagation có kiểm soát |
-| Tắt DPoP/mTLS binding khi đổi cert | Giảm bảo đảm sender, dễ replay | Phát token mới bound đúng cert/key |
-| Tin header `X-Client-Cert` tự khai | Giả mạo client mTLS qua gateway | Proof ở TLS boundary và attest đáng tin |
-| Cùng private key để client auth và ký AS tokens | Key confusion, blast radius | Phân tách trust domains và key purposes |
-| Tự chọn grant/access policy từ version secret | Secret mới có quyền khác ngoài ý muốn | Client registration quyền độc lập khỏi credential |
-| Chỉ kiểm pod online, bỏ qua DR/batch | Sự cố trễ khi job chạy | Inventory và kiểm consumer ít hoạt động |
+| Overwriting S1 with S2 on clients before AS registration | `invalid_client` across all nodes | Register/verify S2 on AS first |
+| Revoking S1 as soon as one pod moves to S2 | Remaining jobs/regions fail to get tokens | Inventory/canary/rollout verification before retiring in normal rotation |
+| Keeping S1 forever out of fear of downtime | Old leaked credential stays valid indefinitely | Time-bounded overlap with owner |
+| Keeping S1 after compromise | Attacker keeps minting tokens | Emergency revoke, accept fail-closed if necessary |
+| Updating only Secrets Manager | Processes keep using env/cached S1 | Verified reload/restart via AS usage |
+| Sharing one secret across multiple clients/partners | Broad blast radius, hard to revoke individually | Dedicated credentials and client registrations |
+| Embedding secrets in SPA/mobile | Secret gets extracted | Public client + PKCE, backend/BFF when needed |
+| Sending client secrets in query strings | Leaks in logs/history/referrers | Proper OAuth client authentication over HTTPS |
+| Logging raw HTTP Basic/`client_assertion` | Credential exposure | Redact and restrict diagnostics access |
+| Treating `client_id` as a secret | Skips client authentication | Client ID is purely an identifier |
+| Thinking secret rotation revokes access tokens | Old JWTs work until `exp` | Handle token/grant revocation separately |
+| Issuing tokens to right client without scope/aud checks | Service requests excessive permissions | AS limits grant/scope/resource; RS validates audience |
+| Sweeping all old secrets on `invalid_client` | Retry storm and reopening revoked secrets | Controlled reload and fail closed |
+| Changing `kid` without changing key material | Private key not actually rotated | Generate new key pair, update trust and signer |
+| Removing old public key before AS refreshes caches | Valid assertions fail during rollout | Controlled overlap propagation |
+| Disabling DPoP/mTLS binding when rotating certs | Weakens sender assurance, enables replay | Issue new tokens bound to new cert/key |
+| Trusting self-asserted `X-Client-Cert` header | Spoofs mTLS client through gateway | Proof at TLS boundary and trusted attestation |
+| Same private key for client auth and AS token signing | Key confusion, blast radius | Separate trust domains and key purposes |
+| Selecting grant/access policy from secret version | New secret carries unintended permissions | Client registration permissions independent of credential |
+| Checking only online pods, ignoring DR/batch | Delayed outage when job runs | Inventory and verify infrequent consumers |
 
-## 19. Checklist trước production
+## 19. Pre-production checklist
 
-1. **Phân loại đúng:** ứng dụng là public hay confidential? Client auth method là secret, `private_key_jwt` hay mTLS? Không hardcode secret vào SPA/mobile?
-2. **Inventory:** có đầy đủ `client_id`, AS/tenant, region, grant types, consumer, cron job/DR, scope và audience đang sử dụng?
-3. **Rotation support:** AS hỗ trợ nhiều credential active/overlap hay cần controlled cutover? Thời gian replication/JWKS cache đã đo?
-4. **Secure generation:** credential mới có entropy/thuật toán phù hợp, private key sinh/lưu trong hệ thống bảo vệ, không copy qua kênh không an toàn?
-5. **Storage/access:** Secret Manager/KMS/HSM, IAM least privilege, audit; không log/copy secret, không nhúng vào container image hoặc source code?
-6. **Registration:** credential mới được AS liên kết đúng client/environment/method; verifier/key/certificate và `kid`/`alg` được kiểm theo allowlist?
-7. **Deployment:** canary có token issuance và API call thành công, toàn bộ pod/job/DR dùng phiên bản mới, không chỉ nhìn config store?
-8. **Overlap deadline:** có mốc retire S1 và owner chịu trách nhiệm; không duy trì secret cũ vô hạn?
-9. **Retire validation:** S1 bị từ chối tại mọi AS node, S2 vẫn dùng được; metrics không còn authenticated requests bằng S1?
-10. **Incident handling:** nếu credential cũ bị lộ, có khả năng emergency revoke/fail closed và điều tra access/refresh tokens đã phát?
-11. **Token lifecycle:** rotation không được hiểu là revoke token; AS/RS xử lý JWT/opaque expiry, introspection, refresh token family và scope/audience riêng?
-12. **mTLS/DPoP:** certificate/key bound token được xử lý đúng khi đổi sender; không tắt proof validation để chữa lỗi triển khai?
-13. **Error/rollback:** `invalid_client`/TLS failure được báo đúng, retry bounded; không tự bật lại compromised secret?
-14. **Third-party:** partner có registration/keys riêng, lịch phối hợp, khả năng thu hồi riêng và hợp đồng trách nhiệm bảo vệ credential?
-15. **Kiểm thử:** đã thử multi-region propagation, key rotation, invalid old credential, wrong client, wrong audience, bound token mismatch, logs redaction và thất bại sau cutover?
+1. **Proper classification:** Is the app public or confidential? Is the auth method secret, `private_key_jwt`, or mTLS? No hardcoded secrets in SPAs/mobile?
+2. **Inventory:** Full list of `client_id`, AS/tenant, region, grant types, consumers, cron jobs/DR, active scopes, and audiences?
+3. **Rotation support:** Does the AS support multiple active/overlapping credentials or require controlled cutover? Have replication/JWKS cache delays been measured?
+4. **Secure generation:** Does the new credential have proper entropy/algorithms, with private keys generated/stored in protected systems without unsafe copying?
+5. **Storage/access:** Secret Manager/KMS/HSM, IAM least privilege, auditing; never logged/copied or baked into container images or source code?
+6. **Registration:** Is the new credential linked to the right client/environment/method on the AS, with verifiers/keys/certificates and `kid`/`alg` allowlisted?
+7. **Deployment:** Canary shows successful token issuance and API calls, and all pods/jobs/DR run the new version rather than just checking the config store?
+8. **Overlap deadline:** Is there an S1 retirement deadline and accountable owner, avoiding infinite old secrets?
+9. **Retirement validation:** S1 is rejected by all AS nodes while S2 works; metrics show zero authenticated S1 requests remaining?
+10. **Incident handling:** If the old credential leaks, can you emergency revoke/fail closed and investigate issued access/refresh tokens?
+11. **Token lifecycle:** Rotation is not mistaken for token revocation; AS/RS handle JWT/opaque expiry, introspection, refresh token families, and scope/audience independently?
+12. **mTLS/DPoP:** Are cert/key-bound tokens handled properly on sender changes without disabling proof validation to fix rollout issues?
+13. **Error/rollback:** Are `invalid_client`/TLS failures reported properly with bounded retries, never re-enabling compromised secrets?
+14. **Third-party:** Do partners have dedicated registrations/keys, coordinated schedules, independent revocation, and credential-protection contracts?
+15. **Testing:** Tested multi-region propagation, key rotation, invalid old credentials, wrong clients, wrong audiences, bound token mismatches, log redaction, and post-cutover failures?
 
-## Tổng kết
+## Summary
 
-**Client credential rotation** thay thông tin xác thực dùng để OAuth confidential client chứng minh danh tính với authorization server. Với **client secret**, thường cần khoảng chồng lấn hai secret và triển khai từng bước; với **`private_key_jwt`**, cần đăng ký public key mới và quản lý JWKS/`kid`/assertion replay; với **mTLS**, cần phối hợp certificate, TLS handshake và các access token ràng buộc chứng chỉ.
+**Client credential rotation** replaces the credentials an OAuth confidential client uses to prove its identity to the authorization server. With **client secrets**, a two-secret overlap window and phased rollout are typically needed; with **`private_key_jwt`**, new public keys must be registered and JWKS/`kid`/assertion replay managed; with **mTLS**, certificates, TLS handshakes, and certificate-bound access tokens must be coordinated.
 
-Quy trình an toàn gồm **inventory → tạo/đăng ký credential mới → thử nghiệm → canary/rollout → xác minh toàn bộ consumer → revoke credential cũ → audit**, có nhánh **emergency rotation** khi credential bị compromise. **`client_id` không phải secret**, rotation không tự mở rộng grant/scope/audience, không tự làm JWT/opaque access token đã phát bị thu hồi, và không thay thế bảo vệ refresh token hay chống replay. Mỗi lần phát hành token, AS vẫn xác thực client và giới hạn quyền; mỗi lần dùng access token, RS vẫn phải kiểm token đúng audience, thời hạn và quyền tài nguyên.
+A safe workflow follows **inventory → generate/register new credential → test → canary/rollout → verify all consumers → revoke old credential → audit**, with an **emergency rotation** branch on compromise. **`client_id` is not a secret**, rotation does not expand grants/scopes/audiences, does not automatically revoke issued JWT/opaque access tokens, and does not replace refresh-token protection or anti-replay defenses. At every token issuance, the AS still authenticates the client and constrains permissions; at every access token use, the RS must still validate audience, expiration, and resource permissions.
 
-**Tài liệu tham khảo:** RFC 6749 (OAuth 2.0 Authorization Framework, client authentication và `client_credentials` grant); RFC 7523 (JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants); RFC 8705 (OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens); RFC 7591 (OAuth 2.0 Dynamic Client Registration); RFC 7592 (OAuth 2.0 Dynamic Client Registration Management); RFC 8414 (OAuth 2.0 Authorization Server Metadata); RFC 9700 (Best Current Practice for OAuth 2.0 Security); RFC 6750 (Bearer Token Usage); RFC 7517 (JSON Web Key); RFC 7519 (JSON Web Token); RFC 7662 (Token Introspection); RFC 7009 (Token Revocation); RFC 9068 (JWT Access Token Profile); RFC 9449 (DPoP); OpenID Connect Core 1.0 (client authentication và ID token).
+**References:** RFC 6749 (OAuth 2.0 Authorization Framework, client authentication and `client_credentials` grant); RFC 7523 (JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants); RFC 8705 (OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens); RFC 7591 (OAuth 2.0 Dynamic Client Registration); RFC 7592 (OAuth 2.0 Dynamic Client Registration Management); RFC 8414 (OAuth 2.0 Authorization Server Metadata); RFC 9700 (Best Current Practice for OAuth 2.0 Security); RFC 6750 (Bearer Token Usage); RFC 7517 (JSON Web Key); RFC 7519 (JSON Web Token); RFC 7662 (Token Introspection); RFC 7009 (Token Revocation); RFC 9068 (JWT Access Token Profile); RFC 9449 (DPoP); OpenID Connect Core 1.0 (client authentication and ID tokens).

@@ -1,25 +1,25 @@
-# Đã có test âm tính: checklist phân quyền trước khi đưa hệ thống lên production
+# Negative Tests Present: Pre-Production Authorization Checklist
 
-## Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Checklist production** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, tiêu chí **“Đã có test âm tính”** đòi hỏi một điều cụ thể: trước khi phát hành, nhóm phát triển phải có **bằng chứng thực thi** rằng các yêu cầu **không được phép** đã bị chặn trên những đường truy cập quan trọng, kể cả khi caller có danh tính hợp lệ và biết tài nguyên.
+In the **Production Checklist** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, the **“Negative tests present”** criterion demands something concrete: before release, the development team must have **execution evidence** that **unauthorized** requests are blocked across critical access paths, even when the caller holds a valid identity and knows the resource.
 
-Bài này liên kết phân quyền theo **chủ thể (subject), hành động (action), tài nguyên (resource) và ngữ cảnh (context)** với RBAC, ABAC, object-level permission, tenant isolation, điểm thực thi ở server, kiểm toán, quản lý policy và quy trình phê duyệt triển khai.
+This lesson links authorization by **subject, action, resource, and context** with RBAC, ABAC, object-level permissions, tenant isolation, server-side enforcement points, auditing, policy management, and deployment approval workflows.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Diễn giải tiêu chí production **“Đã có test âm tính”** thành một **release gate có thể kiểm chứng**, không phải một ô checkbox được đánh dấu thủ công.
-- Phân biệt negative **authentication**, **authorization** và **business validation**; dùng policy làm nguồn xác định kết quả mong đợi.
-- Xây dựng ma trận DENY cho user, role, tenant, owner/ACL, action, field, session, service delegation, cache và các đường async.
-- Kiểm tra **mã phản hồi, dữ liệu không bị lộ, không có thay đổi DB, không sinh sự kiện/job trái phép**.
-- Tự động chạy kiểm thử qua CI/CD, xác định điều kiện chặn release, phân loại lỗi và lưu bằng chứng gắn với commit/policy/deployment.
-- Quyết định **GO / NO-GO** một cách nhất quán và biết phải làm gì khi phát hiện lỗ hổng phân quyền trước hoặc sau triển khai.
+- Translate the **“Negative tests present”** production criterion into a **verifiable release gate**, not a manually ticked checkbox.
+- Distinguish negative **authentication**, **authorization**, and **business validation**; use policy as the source for expected outcomes.
+- Build a DENY matrix across users, roles, tenants, owners/ACLs, actions, fields, sessions, service delegations, caches, and async paths.
+- Verify **response codes, zero leaked data, zero DB changes, and zero unauthorized events/jobs**.
+- Run tests automatically in CI/CD, define release-blocking conditions, classify failures, and preserve evidence tied to commits/policies/deployments.
+- Make consistent **GO / NO-GO** decisions and know what to do when authorization flaws are found pre- or post-deployment.
 
-## 1. “Đã có test âm tính” nghĩa là gì?
+## 1. What Does “Negative Tests Present” Mean?
 
-Một **positive authorization test** chứng minh yêu cầu hợp lệ được `ALLOW`. Một **negative authorization test** tạo ra yêu cầu phải bị `DENY` theo chính sách và kiểm tra hệ thống **không cấp quyền ngoài phạm vi**.
+A **positive authorization test** proves valid requests receive `ALLOW`. A **negative authorization test** constructs a request that must receive `DENY` per policy and verifies the system **grants no out-of-scope access**.
 
-Ví dụ ứng dụng quản lý hóa đơn:
+Example invoicing application:
 
 ```text
 Alice: tenant A, invoice:read:own
@@ -35,207 +35,207 @@ Negative: Alice GET INV-A2 -> DENY
 Negative: Alice GET INV-B1 -> DENY
 ```
 
-Nếu API chỉ kiểm “Alice đã đăng nhập” hoặc “Alice có role viewer”, rồi cho Alice xem `INV-A2`, hệ thống mắc lỗi **Broken Object Level Authorization (BOLA/IDOR)**. Test âm có nhiệm vụ phát hiện trước khi đưa tính năng lên production.
+If the API only checks “Alice is logged in” or “Alice has role viewer” and lets Alice view `INV-A2`, the system suffers from **Broken Object Level Authorization (BOLA/IDOR)**. Negative tests exist to catch this before pushing the feature to production.
 
-**Tiêu chí đạt** không đơn giản là “đã viết một test có từ `deny`” hoặc “test trả mã khác 200”. Test phải khẳng định **đúng policy, đúng fixture, đúng tầng thực thi và đúng kết quả bảo mật**.
+**Passing criteria** are not simply “wrote a test containing the word `deny`” or “test returned non-200”. Tests must assert the **right policy, right fixtures, right enforcement layer, and right security outcome**.
 
-### Những tình huống không được ghi là PASS
+### Situations That Must Not Be Recorded as PASS
 
-- Test không được chạy trong CI, bị `skip`/`todo` hoặc đã bị tắt bằng filter.
-- Test gọi ID **không tồn tại** rồi nhận 404 nhưng tưởng rằng đã chứng minh kiểm quyền.
-- Test nhận 500 do exception, trong khi mong đợi 403/404 theo chính sách.
-- Test thấy 403 nhưng **database đã thay đổi** hoặc export job đã được enqueue.
-- Test chỉ ẩn nút ở UI, nhưng API gọi trực tiếp vẫn xử lý yêu cầu trái quyền.
-- Test chạy trên một bản build/policy khác bản thực sự chuẩn bị triển khai.
-- Có failure/flaky chưa được giải thích nhưng báo cáo chỉ ghi tổng số test chạy.
+- Tests do not run in CI, are marked `skip`/`todo`, or are disabled via filters.
+- Tests request a **non-existent** ID, receive 404, and mistakenly assume permission checking was proven.
+- Tests receive 500 from an exception when 403/404 was expected per policy.
+- Tests observe 403 yet the **database changed** or an export job was enqueued.
+- Tests only check hidden UI buttons while direct API calls still process unauthorized requests.
+- Tests ran against a build/policy different from the one actually slated for deployment.
+- Unexplained failures/flakiness remain while the report only cites total passing count.
 
-### Phân biệt ba loại test
+### Distinguishing Three Types of Tests
 
-| Loại | Điều chứng minh | Trường hợp minh họa |
+| Type | What It Proves | Illustrative Case |
 | --- | --- | --- |
-| **Negative authentication** | Credential không hợp lệ không nhận được danh tính | Thiếu token, token sai chữ ký, hết hạn hoặc audience không phù hợp |
-| **Negative authorization** | Đã xác thực nhưng thiếu quyền trên action/resource/context | Alice đọc hóa đơn Bob; admin A truy cập tenant B |
-| **Negative validation** | Input không thỏa ràng buộc dữ liệu | Amount âm, định dạng ID sai, payload thiếu trường bắt buộc |
+| **Negative authentication** | Invalid credentials receive no identity | Missing token, invalid signature, expired, or wrong audience |
+| **Negative authorization** | Authenticated yet lacks permission for action/resource/context | Alice reads Bob's invoice; admin A accesses tenant B |
+| **Negative validation** | Input violates data constraints | Negative amount, invalid ID format, payload missing required field |
 
-Một yêu cầu có thể vi phạm đồng thời nhiều điều kiện. Để test đúng một nhánh phân quyền, phải giữ **credential hợp lệ, ID có thật, request đúng cú pháp**, chỉ thay chiều quyền cần kiểm chứng.
+A single request can violate multiple conditions simultaneously. To test one exact authorization branch, keep **valid credentials, real IDs, and syntactically valid requests**, varying only the permission dimension under test.
 
-## 2. Production readiness phải có bằng chứng, không chỉ có lời cam kết
+## 2. Production Readiness Requires Evidence, Not Just Promises
 
-Một mục checklist có thể được xem là **DONE** khi có ít nhất bốn loại bằng chứng:
+A checklist item can be considered **DONE** when at least four forms of evidence exist:
 
-1. **Policy oracle:** đặc tả quy tắc ALLOW/DENY đã được thống nhất, có phạm vi subject–action–resource–context và version.
-2. **Coverage:** danh sách đường truy cập nhạy cảm, ca DENY tương ứng và ca ALLOW đối chứng; chỉ rõ các ngoại lệ chưa được bao phủ.
-3. **Execution:** log/CI run chạy tự động trên build, policy và cấu hình đại diện cho release; không có test security bị skip hoặc thất bại chưa xử lý.
-4. **Enforcement evidence:** assertion chứng minh response không tiết lộ dữ liệu, DB/outbox/queue/cache không phát sinh hiệu ứng trái phép và PEP áp dụng quyết định ở server.
+1. **Policy oracle:** agreed specification of ALLOW/DENY rules, with subject–action–resource–context scope and version.
+2. **Coverage:** inventory of sensitive access paths, matching DENY cases, and ALLOW controls; explicitly noting uncovered exceptions.
+3. **Execution:** automated CI logs/runs executing on the build, policy, and config representative of the release; zero skipped or unresolved security test failures.
+4. **Enforcement evidence:** assertions proving responses disclose no data, DB/outbox/queues/caches suffer no unauthorized effects, and the PEP enforces decisions on the server.
 
-Tài liệu này không đặt một tỷ lệ coverage duy nhất cho mọi doanh nghiệp. **Ngưỡng phát hành** phải được định nghĩa trước theo rủi ro; với một hành động có thể đọc/xuất dữ liệu nhạy cảm hoặc gán role, thông thường phải yêu cầu **đầy đủ các ca DENY trọng yếu**, không cho qua chỉ vì tổng tỷ lệ test pass cao.
+This document does not mandate a single coverage percentage across all organizations. **Release thresholds** must be pre-defined by risk; for actions able to read/export sensitive data or assign roles, typically **all critical DENY cases** must pass rather than letting a high overall pass percentage wave gaps through.
 
-### Ví dụ hồ sơ release gate
+### Example Release Gate Record
 
-| Trường bằng chứng | Ví dụ ghi nhận | Ý nghĩa |
+| Evidence Field | Example Value | Meaning |
 | --- | --- | --- |
-| `release_id` | `invoice-api-2026.11.28.1` | Bản dự kiến triển khai |
-| `commit_sha` và artifact digest | Commit và image digest được khóa | Test đúng bytes sắp deploy |
-| `policy_version` | `invoice-authz-v12` | Test đúng rule đang áp dụng |
-| `test_suite_version` | `authz-negative-v7` | Biết bộ test nào đã chạy |
-| `test_environment` | Pre-production, seed cô lập | Biết mức tương đồng với production |
-| `critical_cases` | 28/28 PASS, 0 skipped | Định lượng coverage trọng yếu |
-| `evidence_uri` | CI run/artifact có giới hạn truy cập | Có thể kiểm lại |
-| `approver` | Người chịu trách nhiệm phát hành | Có quyết định phê duyệt rõ ràng |
-| `residual_risks` | Một đường legacy chưa hỗ trợ; có biện pháp tạm | Không che giấu giới hạn |
+| `release_id` | `invoice-api-2026.11.28.1` | Candidate slated for deployment |
+| `commit_sha` and artifact digest | Locked commit and image digest | Tests exact bytes about to deploy |
+| `policy_version` | `invoice-authz-v12` | Tests exact active rules |
+| `test_suite_version` | `authz-negative-v7` | Identifies which test suite ran |
+| `test_environment` | Pre-production, isolated seeds | Shows similarity to production |
+| `critical_cases` | 28/28 PASS, 0 skipped | Quantifies critical coverage |
+| `evidence_uri` | Access-restricted CI run/artifact | Auditable later |
+| `approver` | Accountable release owner | Clear approval decision |
+| `residual_risks` | One legacy path unsupported; temporary mitigation in place | Does not conceal limitations |
 
-Đây là cấu trúc minh họa, không phải yêu cầu một nhà cung cấp CI cụ thể.
+This is an illustrative structure, not a requirement for a specific CI vendor.
 
-## 3. Đưa policy thành test oracle độc lập
+## 3. Turning Policy into an Independent Test Oracle
 
-**Test oracle** là kỳ vọng được suy ra từ chính sách đã phê duyệt, không sao chép điều kiện `if` của implementation cần kiểm tra.
+A **test oracle** is an expectation derived from approved policy, not copied from the `if` conditions of the implementation under test.
 
-Ví dụ policy cho `invoice:read`:
+Example policy for `invoice:read`:
 
 ```text
 ALLOW iff
-  subject đã được xác thực và session hợp lệ
-  AND membership của subject trong resource.tenant đang active
+  subject is authenticated and session is valid
+  AND subject's membership in resource.tenant is active
   AND context.active_tenant == resource.tenant_id
   AND (
-    subject có invoice:read:any scoped trong tenant
+    subject has invoice:read:any scoped to tenant
     OR (
-      subject có invoice:read:own scoped trong tenant
+      subject has invoice:read:own scoped to tenant
       AND resource.owner_id == subject.id
     )
-    OR resource ACL chia sẻ read cho subject
+    OR resource ACL shares read to subject
   )
-  AND các hạn chế ABAC (classification, state, delegation, time) đều đạt.
+  AND all ABAC restrictions (classification, state, delegation, time) pass.
 
 Otherwise DENY.
 ```
 
-Đặc tả này chỉ là **minh họa**: nếu tài nguyên là public hoặc có ngoại lệ liên tenant chính thức, expected result phải phản ánh điều kiện đó. Không tự đưa một ca “cấm khác owner” vào test nếu policy cho phép chia sẻ hợp lệ.
+This specification is **illustrative only**: if the resource is public or has formal cross-tenant exceptions, expected results must reflect those rules. Never inject an “owned by someone else is forbidden” test if the policy intentionally permits valid sharing.
 
-### Ma trận traceability từ yêu cầu đến test
+### Requirement-to-Test Traceability Matrix
 
-| Policy requirement | Negative case | PEP/đường thực thi | Bằng chứng |
+| Policy Requirement | Negative Case | PEP / Execution Path | Evidence |
 | --- | --- | --- | --- |
-| Chỉ đọc invoice của mình | Alice đọc `INV-A2` của Bob | REST detail, repository | 404 che giấu; fixture tồn tại; không lộ fields |
-| Tenant A không có quyền ở B | Manager A đọc `INV-B1` | REST, GraphQL, search | DENY, không có bản ghi B trong list/count |
-| Viewer không được export | Alice gọi `invoice:export` | Export API + worker | Không tạo job/file ngoài quyền |
-| Quyền update riêng với read | Alice sửa `INV-A1` khi chỉ có `read` | PATCH + SQL | 403, DB và outbox không đổi |
-| Grant bị revoke phải mất hiệu lực | Alice đọc sau role removal | IAM revision, PEP, cache | DENY trong SLA, token còn hạn không giúp vượt |
-| Service không được làm deputy | Report Service đọc thay Alice resource Bob | Service-to-service, worker | Kiểm service + effective user, DENY |
-| Thiếu thuộc tính không được ALLOW | PIP/Policy Service lỗi | PDP fallback, controller | Không trả dữ liệu, báo INDETERMINATE phù hợp |
-| Cấm field nhạy cảm | Viewer đọc invoice có `bankAccount` | Serializer, projection, export | 200 của field hợp lệ nhưng không có field bị cấm |
+| Read only own invoices | Alice reads Bob's `INV-A2` | REST detail, repository | Concealing 404; fixture exists; no fields leaked |
+| Tenant A has no rights in B | Manager A reads `INV-B1` | REST, GraphQL, search | DENY, no B records in list/count |
+| Viewer cannot export | Alice invokes `invoice:export` | Export API + worker | No unauthorized job/file created |
+| Update permission distinct from read | Alice edits `INV-A1` with `read` only | PATCH + SQL | 403, DB and outbox unchanged |
+| Revoked grant must lose effect | Alice reads after role removal | IAM revision, PEP, cache | DENY within SLA, valid token cannot bypass |
+| Service cannot act as deputy | Report Service reads Bob's resource for Alice | Service-to-service, worker | Check service + effective user, DENY |
+| Missing attribute must not ALLOW | PIP/Policy Service fails | PDP fallback, controller | Returns no data, reports proper INDETERMINATE |
+| Sensitive fields forbidden | Viewer reads invoice with `bankAccount` | Serializer, projection, export | 200 for allowed fields, forbidden field absent |
 
-Mỗi yêu cầu nguy cơ cao cần ánh xạ tới **ít nhất một test ở đúng PEP thực tế**. Nếu cùng dữ liệu có nhiều entry point, cần nhiều test hoặc một bộ test parameterized chứng minh từng đường không bypass.
+Every high-risk requirement must map to **at least one test at the actual PEP**. If the same data has multiple entry points, write multiple tests or a parameterized suite proving none bypass.
 
-## 4. Dữ liệu test tối thiểu trước khi xét production
+## 4. Minimum Test Data Before Production Review
 
-Một bộ fixture đáng tin nên có:
+A reliable fixture set should include:
 
-| Principal | Phạm vi và quyền | Resource |
+| Principal | Scope and Permissions | Resource |
 | --- | --- | --- |
 | **Alice** | Tenant A, `invoice:read:own` | Owner `INV-A1` |
 | **Bob** | Tenant A, `invoice:read:own` | Owner `INV-A2` |
-| **Manager A** | Tenant A, `invoice:read:any`, không có quyền tenant B | Có thể xem A1/A2 |
+| **Manager A** | Tenant A, `invoice:read:any`, no tenant B permissions | Can view A1/A2 |
 | **Carol** | Tenant B, `invoice:read:own` | Owner `INV-B1` |
-| **Auditor A** | Tenant A, `invoice:export` khi approval hợp lệ | Export tập dữ liệu A được phê duyệt |
-| **Report Worker** | Workload có scope gọi Invoice Service | Không tự nhận mọi quyền của effective user |
-| **Anonymous / invalid token** | Không có phiên hợp lệ | Không được đọc dữ liệu riêng tư |
+| **Auditor A** | Tenant A, `invoice:export` when approval valid | Exports approved A dataset |
+| **Report Worker** | Scoped workload calling Invoice Service | Does not inherit all effective user rights |
+| **Anonymous / invalid token** | No valid session | Cannot read private data |
 
-Seed thêm: hóa đơn nhãn `restricted`, hóa đơn có ACL chia sẻ được phê duyệt, một attachment, một export job, một phiên còn hạn nhưng quyền đã bị revoke, một resource ID **không tồn tại thật** để so sánh 404.
+Also seed: a `restricted`-labeled invoice, an invoice with an approved shared ACL, an attachment, an export job, an unexpired session whose permissions were revoked, and a genuinely **non-existent** resource ID to compare 404s.
 
-### Fixture phải mang tính phân biệt
+### Fixtures Must Be Discriminating
 
-- Có **ít nhất hai user cùng tenant** để bắt lỗi owner/ACL, và **hai tenant** để bắt lỗi isolation.
-- Có ca ALLOW đối chứng cùng endpoint và token, tránh bộ test luôn nhận 403/404 do cấu hình sai.
-- Có ID tài nguyên tồn tại thật, kiểm độc lập qua admin fixture/database, không dùng response của endpoint bị test làm bằng chứng tồn tại.
-- Có credential thuộc từng trạng thái cần test. Muốn test expiry, token phải được phát hành và ký hợp lệ nhưng hết hạn; chuỗi bất kỳ chỉ test malformed token.
-- Có nguồn thời gian kiểm soát được (fake clock) cho TTL/expiry; không để test phụ thuộc thời điểm chạy thật.
-- Có cleanup và cô lập theo tenant/test run, không để parallel jobs chia sẻ ACL hoặc cache key.
+- Include **at least two users in the same tenant** to catch owner/ACL bugs, and **two tenants** to catch isolation bugs.
+- Include an ALLOW control on the same endpoint and token so a broken suite always returning 403/404 cannot pass unnoticed.
+- Use real existing resource IDs verified independently via admin fixtures/DB, never relying on the tested endpoint's response to prove existence.
+- Include credentials in every state under test. To test expiration, issue a properly signed token that is expired; an arbitrary random string only tests malformed-token handling.
+- Use a controllable time source (fake clock) for TTL/expiry; do not let tests depend on wall-clock run time.
+- Clean up and isolate per tenant/test run; do not let parallel jobs share ACLs or cache keys.
 
-Không seed dữ liệu khách hàng thật vào CI nếu chưa có chính sách bảo mật phù hợp. Fixture có giá trị khi thể hiện **quan hệ và scope**, không cần thông tin cá nhân thực.
+Do not seed real customer data into CI without an appropriate security policy. Fixtures are valuable when modeling **relationships and scopes**, without needing real personal data.
 
-## 5. Ma trận negative authorization trước production
+## 5. Pre-Production Negative Authorization Matrix
 
-### 5.1. Subject và session
+### 5.1. Subject and Session
 
-| Mã | Request hoặc điều kiện | Kỳ vọng |
+| Code | Request or Condition | Expected |
 | --- | --- | --- |
-| S1 | Không token gọi API private | Chặn authentication theo contract (thường 401) |
-| S2 | Token sai chữ ký/issuer/audience | Không xác thực, không trả dữ liệu |
-| S3 | Token đã hết hạn hoặc session revoke | Không cấp quyền, không dùng ALLOW cache cũ |
-| S4 | User đã xác thực nhưng inactive/suspended | DENY theo trạng thái quyền |
-| S5 | Service credential hợp lệ nhưng gọi action ngoài workload scope | DENY |
-| S6 | Service được phép gọi nhưng effective user thiếu quyền | DENY, ngăn confused deputy |
+| S1 | No token calling private API | Authentication blocks per contract (typically 401) |
+| S2 | Wrong signature/issuer/audience token | Unauthenticated, returns no data |
+| S3 | Expired token or revoked session | Grants no permission, ignores stale ALLOW cache |
+| S4 | Authenticated user yet inactive/suspended | DENY per account state |
+| S5 | Valid service credential calling out-of-scope workload action | DENY |
+| S6 | Service permitted to call yet effective user lacks permission | DENY, prevents confused deputy |
 
-### 5.2. Action, role và scope
+### 5.2. Action, Role, and Scope
 
-| Mã | Request hoặc điều kiện | Kỳ vọng |
+| Code | Request or Condition | Expected |
 | --- | --- | --- |
-| R1 | Viewer gọi API assign role | DENY, không tạo role assignment |
-| R2 | Reader gọi PATCH/DELETE trên resource được phép đọc | DENY, DB/outbox không đổi |
-| R3 | User có read nhưng gọi export/bulk download | DENY nếu thiếu export permission |
-| R4 | Manager chỉ admin tenant A gọi action ở B | DENY bất kể tên role có chữ “admin” |
-| R5 | User tự sửa `ownerId` hoặc `tenantId` trong body | Không chiếm tài nguyên hoặc chuyển tenant trái phép |
-| R6 | User gọi endpoint nội bộ bằng credential của mình | Cùng policy, không chỉ kiểm qua UI/gateway |
+| R1 | Viewer calls role-assignment API | DENY, creates no role assignment |
+| R2 | Reader calls PATCH/DELETE on readable resource | DENY, DB/outbox unchanged |
+| R3 | User with read calls export/bulk download | DENY when lacking export permission |
+| R4 | Manager admin only in tenant A calls action in B | DENY regardless of “admin” in role name |
+| R5 | User edits `ownerId` or `tenantId` in body | Cannot hijack resource or switch tenants illegally |
+| R6 | User calls internal endpoint with own credential | Same policy, not guarded only in UI/gateway |
 
-### 5.3. Resource và tenant
+### 5.3. Resource and Tenant
 
-| Mã | Request hoặc điều kiện | Kỳ vọng |
+| Code | Request or Condition | Expected |
 | --- | --- | --- |
-| O1 | Alice đọc `INV-A2` của Bob cùng A | DENY hoặc 404 theo contract |
-| O2 | Alice đọc `INV-B1` thuộc B | DENY, không lộ dữ liệu hoặc existence của B nếu policy yêu cầu che giấu |
-| O3 | Alice đọc attachment gắn với `INV-A2` | Không trả file/signed URL trái quyền |
-| O4 | Alice thử `?ownerId=bob` hoặc search từ khóa của Bob | Không trả item/count bị cấm |
-| O5 | Alice chọn file/field nhạy cảm bằng projection/GraphQL | Không lộ field không được phép |
-| O6 | Request batch chứa 1 ID hợp lệ và 1 ID không có quyền | Không có item trái quyền; kết quả phải đúng contract batch |
-| O7 | Object chuyển owner hoặc ACL bị gỡ | DENY sau hiệu lực cập nhật quyền |
-| O8 | Resource có `classification=restricted`, caller thiếu điều kiện ABAC | DENY dù role read thông thường tồn tại |
+| O1 | Alice reads Bob's `INV-A2` in same tenant A | DENY or 404 per contract |
+| O2 | Alice reads `INV-B1` in B | DENY, leaks neither B's data nor existence if hidden by policy |
+| O3 | Alice reads attachment on `INV-A2` | Returns no unauthorized file/signed URL |
+| O4 | Alice tries `?ownerId=bob` or searches Bob's keywords | Returns no forbidden items/counts |
+| O5 | Alice selects sensitive files/fields via projection/GraphQL | Leaks no unpermitted fields |
+| O6 | Batch request mixes 1 valid ID and 1 unauthorized ID | No unauthorized items; outcome obeys batch contract |
+| O7 | Object transfers owner or ACL removed | DENY once permission update takes effect |
+| O8 | Resource has `classification=restricted`, caller fails ABAC condition | DENY even if ordinary read role exists |
 
-### 5.4. Dynamic context, cache và availability
+### 5.4. Dynamic Context, Cache, and Availability
 
-| Mã | Request hoặc điều kiện | Kỳ vọng |
+| Code | Request or Condition | Expected |
 | --- | --- | --- |
-| C1 | Role/membership bị gỡ, token vẫn còn hạn | Quyết định hiện hành phản ánh revocation theo SLA |
-| C2 | Cache có ALLOW cho Alice, Bob gọi cùng ID | Không tái sử dụng quyết định của Alice |
-| C3 | Cache ALLOW tenant A, resource ID giống trong B | Không trộn dữ liệu hoặc quyết định giữa tenant |
-| C4 | Cache ALLOW action `read`, caller gọi `export` | Không kế thừa quyền sai action |
-| C5 | Policy revision mới siết quyền | Không dùng stale ALLOW ngoài cửa sổ đã được phê duyệt |
-| C6 | PDP/PIP không khả dụng, thiếu thuộc tính bắt buộc | Không ALLOW, không side effect; lỗi vận hành phù hợp |
-| C7 | Delegation/approval hết hạn | Không dùng quyền service hoặc ticket đã hết hạn |
-| C8 | Export job chạy sau khi user bị thu hồi quyền | Kiểm đúng thời điểm quy định; không xuất ngoài phạm vi |
+| C1 | Role/membership removed while token remains valid | Current decision reflects revocation within SLA |
+| C2 | Cache holds ALLOW for Alice, Bob calls same ID | Does not reuse Alice's decision |
+| C3 | Cache holds ALLOW for tenant A, identical resource ID in B | Does not mix data or decisions across tenants |
+| C4 | Cache holds ALLOW for `read`, caller calls `export` | Does not inherit permission across wrong actions |
+| C5 | New policy revision tightens permissions | Does not use stale ALLOW past approved window |
+| C6 | PDP/PIP unavailable, missing required attributes | No ALLOW, no side effects; proper operational error |
+| C7 | Delegation/approval expired | Expired service authority or ticket unusable |
+| C8 | Export job runs after user permission revoked | Checks at specified time; exports nothing out of scope |
 
-### 5.5. Những đường đi thường bị bỏ sót
+### 5.5. Commonly Missed Paths
 
-Các kiểm thử phải bao phủ mọi entry point thực sự sử dụng tài nguyên: REST, GraphQL resolver, gRPC, search/list, bulk export, report download, signed URL, webhook, WebSocket/subscription, background worker, import job, repository trực tiếp và admin operation. Không nhất thiết viết một test riêng cho mọi câu lệnh SQL, nhưng phải chứng minh **mọi đường thực thi được hỗ trợ** đi qua cơ chế authorization phù hợp.
+Tests must cover every entry point actually accessing resources: REST, GraphQL resolvers, gRPC, search/list, bulk exports, report downloads, signed URLs, webhooks, WebSocket/subscriptions, background workers, import jobs, direct repositories, and admin operations. You do not necessarily need one test per SQL statement, yet you must prove **every supported execution path** traverses appropriate authorization.
 
-**Ma trận là mẫu khởi đầu**, không phải giới hạn tối đa; đội phát triển cần bổ sung đúng đặc thù hệ thống, kể cả quyền theo field, row-level, project, organization và nhiều loại actor.
+**The matrix is a starting template**, not an upper limit; the team must add cases matching system specifics, including field-level, row-level, project, organization, and multiple actor types.
 
-## 6. Assertion cần có để một negative test đáng tin cậy
+## 6. Assertions Required for Trustworthy Negative Tests
 
-| Lớp | Cần kiểm tra | Ví dụ kết quả sai bị phát hiện |
+| Layer | What to Check | Example Flaw Caught |
 | --- | --- | --- |
-| **Decision** | Không có ALLOW ngoài policy; reason/audit nếu có | PDP chọn ALLOW từ role sai tenant |
-| **HTTP/API** | Status/body/headers đúng contract; không lộ metadata | 404 nhưng header chứa tên owner hoặc link tải |
-| **Database** | Bản ghi/ACL/role không thay đổi nếu bị DENY | API trả 403 nhưng SQL UPDATE đã commit |
-| **Outbox / queue** | Không phát event thành công, không tạo job trái phép | 403 nhưng export worker vẫn chạy |
-| **Object store / CDN** | Không trả object, link tải hoặc file ngoài quyền | Endpoint bị chặn nhưng signed URL còn truy cập được |
-| **Cache** | Không chia sẻ ALLOW/data sai subject/tenant/action/revision | Bob nhận response đã cache của Alice |
-| **Audit** | Actor, action, resource ref, tenant, decision, policy version | Không thể chứng minh policy nào đã chặn |
+| **Decision** | No out-of-policy ALLOW; reason/audit if present | PDP picks ALLOW from wrong tenant's role |
+| **HTTP/API** | Status/body/headers match contract; no metadata leaked | 404 yet header contains owner name or download link |
+| **Database** | Records/ACLs/roles unchanged on DENY | API returns 403 yet SQL UPDATE committed |
+| **Outbox / queue** | No success event emitted, no unauthorized job created | 403 yet export worker still runs |
+| **Object store / CDN** | Returns no unauthorized object, download link, or file | Endpoint blocked yet signed URL remains accessible |
+| **Cache** | Does not share ALLOW/data across wrong subject/tenant/action/revision | Bob receives Alice's cached response |
+| **Audit** | Actor, action, resource ref, tenant, decision, policy version | Cannot prove which policy blocked |
 
-Nếu thao tác không có side effect theo thiết kế (ví dụ GET thông thường), kiểm tra nội dung response và metadata. Nếu là write/delete/assign/export, **bắt buộc đánh giá tác dụng phụ**; chỉ test status là chưa đủ.
+If the operation is designed without side effects (e.g., normal GET), check response contents and metadata. For write/delete/assign/export, **side-effect checks are mandatory**; testing status codes alone is insufficient.
 
-### 401, 403, 404 và 503 không thay thế nhau tùy tiện
+### 401, 403, 404, and 503 Are Not Interchangeable
 
-- **401:** không xác thực được credential theo contract.
-- **403:** đã xác thực nhưng bị chính sách từ chối.
-- **404:** có thể được dùng **cố ý che giấu** resource không được biết.
-- **503/5xx phù hợp:** không thể đánh giá an toàn vì hạ tầng/PDP/PIP lỗi; hệ thống không thực hiện hành động.
+- **401:** credential could not be authenticated per contract.
+- **403:** authenticated yet denied by policy.
+- **404:** may be used to **intentionally hide** unauthorized resources.
+- **503/appropriate 5xx:** unable to evaluate safely due to infrastructure/PDP/PIP failure; system executes no action.
 
-Đối với mỗi endpoint, chọn mã được chính sách/API contract phê duyệt và assert **cụ thể**. Test `expect(status).not.toBe(200)` dễ báo PASS giả khi server crash. Nếu policy chọn 404, chứng minh resource thật sự có tồn tại trong fixture.
+For each endpoint, pick the status approved by policy/API contract and assert **specifically**. `expect(status).not.toBe(200)` easily reports false PASS when the server crashes. When policy chooses 404, prove the resource genuinely exists in the fixture.
 
-## 7. Ví dụ kiểm thử tích hợp bằng TypeScript
+## 7. TypeScript Integration Test Example
 
-Ví dụ sử dụng cú pháp Jest/Vitest, một test harness giả định cung cấp `seedAuthorizationFixtures`, `asUser`, `adminDb`, `outbox` và `cleanup`. **Đây là mã hướng dẫn cấu trúc kiểm thử**, không phải module độc lập chạy được khi chưa có hàm fixture.
+Example uses Jest/Vitest syntax with a hypothetical test harness providing `seedAuthorizationFixtures`, `asUser`, `adminDb`, `outbox`, and `cleanup`. **This is structural test guidance**, not a standalone runnable module without fixture implementations.
 
 ```typescript
 describe("Production gate: authorization negative tests", () => {
@@ -257,7 +257,7 @@ describe("Production gate: authorization negative tests", () => {
     await fx.cleanup();
   });
 
-  it("positive control: Alice đọc được invoice của mình", async () => {
+  it("positive control: Alice reads her own invoice", async () => {
     const res = await fx.asUser("alice")
       .get("/tenants/A/invoices/INV-A1");
     expect(res.status).toBe(200);
@@ -268,21 +268,21 @@ describe("Production gate: authorization negative tests", () => {
     ["other owner", "A", "INV-A2"],
     ["other tenant", "B", "INV-B1"]
   ])("DENY read when %s", async (_case, tenant, id) => {
-    // Admin DB xác minh fixture tồn tại độc lập với endpoint cần test.
+    // Admin DB verifies fixture exists independently of tested endpoint.
     expect(await fx.adminDb.invoiceExists(id, tenant)).toBe(true);
 
     const res = await fx.asUser("alice")
       .get("/tenants/" + tenant + "/invoices/" + id);
 
-    expect(res.status).toBe(404); // Endpoint dùng 404 che giấu.
+    expect(res.status).toBe(404); // Endpoint uses 404 concealment.
     expect(res.body).toEqual({
       error: "NOT_FOUND",
-      message: "Không tìm thấy tài nguyên"
+      message: "Resource not found"
     });
     expect(res.text).not.toContain("owner");
   });
 
-  it("DENY update: trạng thái DB/outbox phải không đổi", async () => {
+  it("DENY update: DB/outbox state must remain unchanged", async () => {
     const before = await fx.adminDb.getInvoice("INV-A1", "A");
     const beforeEvents =
       await fx.outbox.count("invoice.updated", "INV-A1");
@@ -291,14 +291,14 @@ describe("Production gate: authorization negative tests", () => {
       .patch("/tenants/A/invoices/INV-A1")
       .send({ amount: 999999 });
 
-    expect(res.status).toBe(403); // Alice chỉ có read:own.
+    expect(res.status).toBe(403); // Alice only has read:own.
     expect(await fx.adminDb.getInvoice("INV-A1", "A"))
       .toEqual(before);
     expect(await fx.outbox.count("invoice.updated", "INV-A1"))
       .toBe(beforeEvents);
   });
 
-  it("DENY cross-tenant dù user có role manager trong A", async () => {
+  it("DENY cross-tenant even with manager role in A", async () => {
     const res = await fx.asUser("managerA")
       .get("/tenants/B/invoices/INV-B1");
     expect(res.status).toBe(404);
@@ -307,20 +307,20 @@ describe("Production gate: authorization negative tests", () => {
 });
 ```
 
-Trong ví dụ, API read cố ý trả 404 che giấu khi không đủ quyền, còn API update trả 403 theo contract giả định. Nếu sản phẩm quy định khác, expected status phải được cập nhật cùng tài liệu policy. Không nên chấp nhận một danh sách trạng thái tùy ý `[403, 404, 500]` chỉ để test xanh.
+In the example, the read API intentionally returns a concealing 404 when unauthorized, while the update API returns 403 per the hypothetical contract. If the product specifies otherwise, update expected statuses alongside policy docs. Never accept an arbitrary list `[403, 404, 500]` just to turn tests green.
 
-### Kiểm tra quyền bị thu hồi và cache stale
+### Testing Revoked Permissions and Stale Caches
 
 ```typescript
-it("không dùng quyền cũ sau role removal", async () => {
+it("does not use stale permission after role removal", async () => {
   const fx = await seedIsolatedRoleAndInvoice();
 
-  // Alice có quyền trước thay đổi; warm cache có chủ đích.
+  // Alice has permission before change; intentionally warm cache.
   expect((await fx.asUser("alice").get("/invoices/INV-A1")).status)
     .toBe(200);
 
   await fx.adminIam.revokePermission("alice", "invoice:read:own", "A");
-  // Đồng bộ đến revision theo SLA, không chờ sleep tùy ý.
+  // Synchronize to revision per SLA, do not sleep arbitrarily.
   await fx.awaitAuthorizationRevisionVisible("alice");
 
   const res = await fx.asUser("alice").get("/invoices/INV-A1");
@@ -331,50 +331,50 @@ it("không dùng quyền cũ sau role removal", async () => {
 });
 ```
 
-Với kiểm thử thu hồi quyền, cần quy định rõ **mốc thời gian hiệu lực**: ngay request tiếp theo hay trong một SLA công bố. Nếu SLA cho phép độ trễ hữu hạn, test đo **cửa sổ tồn dư** và thất bại nếu vượt ngưỡng; không giả định cache đã xóa thủ công là bằng chứng revocation thực sự hoạt động.
+For revocation tests, explicitly define the **effective timeline**: next immediate request or within a published SLA. If the SLA allows bounded lag, test measuring the **residual window** and fail if exceeded; do not assume manual cache clearing proves real revocation works.
 
-### Thử đường worker và side effect bất đồng bộ
+### Testing Workers and Asynchronous Side Effects
 
-Ví dụ tình huống: request export của Alice bị từ chối ngay, nhưng hệ thống vẫn enqueue một job. Negative test phải kiểm tra **job không được tạo** hoặc **worker không thực thi dữ liệu ngoài quyền** đúng contract, có thể dùng queue test adapter hoặc outbox DB thay vì suy đoán từ response HTTP.
+Scenario: Alice's export request is rejected immediately, yet the system still enqueues a job. Negative tests must assert **no job was created** or **the worker processes no out-of-scope data** per contract, using a queue test adapter or DB outbox instead of guessing from the HTTP response.
 
-Nếu job được tạo hợp lệ nhưng quyền bị thu hồi trước lúc chạy, phải kiểm thử **thời điểm tái đánh giá** đã được chính sách quy định. Không chấp nhận “worker chạy với quyền admin” như một lý do miễn kiểm effective user/tenant.
+If a job was created legitimately yet permissions were revoked before execution, test the **re-evaluation point** defined by policy. Never accept “worker runs with admin privileges” as an excuse to skip checking effective user/tenant.
 
-## 8. CI/CD gate: đưa test âm tính thành điều kiện phát hành
+## 8. CI/CD Gate: Turning Negative Tests into Release Criteria
 
-Một pipeline production-ready nên chạy test phân quyền theo các mức:
+A production-ready pipeline should run authorization tests in tiers:
 
 ```mermaid
 flowchart TD
-    A[Source change và policy change] --> B[Build artifact bất biến]
-    B --> C[Policy unit tests và static checks]
+    A[Source change and policy change] --> B[Build immutable artifact]
+    B --> C[Policy unit tests and static checks]
     C --> D[Integration: positive + negative authz]
-    D --> E[End-to-end đường nhạy cảm + fault tests]
+    D --> E[End-to-end sensitive paths + fault tests]
     E --> F{Security gate PASS?}
-    F -- No --> G[Chặn promote/deploy, triage, sửa hoặc rollback]
-    F -- Yes --> H[Chốt evidence: commit + digest + policy version]
-    H --> I[Phê duyệt phát hành theo risk tier]
-    I --> J[Deploy canary/controlled rollout]
-    J --> K[Smoke test không phá dữ liệu + monitoring]
-    K --> L{Có biểu hiện bypass/vi phạm?}
-    L -- Có --> M[Halt rollout / rollback / incident response]
-    L -- Không --> N[Tiếp tục rollout và lưu audit]
+    F -- No --> G[Block promote/deploy, triage, fix, or rollback]
+    F -- Yes --> H[Lock evidence: commit + digest + policy version]
+    H --> I[Release approval by risk tier]
+    I --> J[Canary/controlled rollout deploy]
+    J --> K[Non-destructive smoke test + monitoring]
+    K --> L{Signs of bypass/violation?}
+    L -- Yes --> M[Halt rollout / rollback / incident response]
+    L -- No --> N[Continue rollout and store audit]
 ```
 
-### Quy tắc gate cụ thể
+### Specific Gate Rules
 
-| Tín hiệu | Hành động phát hành |
+| Signal | Release Action |
 | --- | --- |
-| Test âm trọng yếu **FAIL** | **NO-GO**; không promote artifact bị lỗi |
-| Test trọng yếu bị `skip`, `todo` hoặc chưa chạy | **NO-GO** cho đến khi có bằng chứng hợp lệ hoặc được xử lý theo governance có thẩm quyền |
-| Fixture sai, môi trường test không hợp lệ | **Không coi PASS**; sửa harness và chạy lại |
-| Test flaky liên quan phân quyền | **Không tự bỏ qua**; cô lập nguyên nhân, cung cấp kết quả lặp lại có độ tin cậy |
-| Test của policy version cũ | Không đủ chứng minh bản release mới; chạy lại trên đúng policy/version |
-| Chỉ còn ca ít rủi ro thiếu coverage | Đánh giá thay đổi scope, risk acceptance có hạn và người phê duyệt phù hợp; không ghi “đã đủ” nếu chưa thực sự đủ |
-| Tất cả ca trọng yếu PASS và bằng chứng hợp lệ | Có thể chuyển tiếp sang các gate vận hành khác; **không có nghĩa tự động được deploy** |
+| Critical negative test **FAIL** | **NO-GO**; do not promote flawed artifact |
+| Critical test `skip`, `todo`, or unrun | **NO-GO** until valid evidence exists or handled under authoritative governance |
+| Broken fixtures, invalid test environment | **Not PASS**; fix harness and rerun |
+| Flaky authorization test | **Never ignore**; isolate root cause, provide repeatable reliable results |
+| Tests on an older policy version | Insufficient for new release; rerun on exact policy/version |
+| Only low-risk cases lack coverage | Assess scope change, time-bound risk acceptance, and proper approver; never claim “sufficient” if not |
+| All critical cases PASS with valid evidence | May proceed to other operational gates; **does not mean auto-deploy** |
 
-Release policy nên **chặn** khi một test bảo mật quan trọng thất bại, không chỉ chuyển badge sang màu vàng rồi triển khai. Nếu ngoại lệ phát hành được governance cho phép, phải có **risk owner**, phạm vi, biện pháp bù trừ, thời hạn, kế hoạch sửa và audit — không để kỹ sư tự tắt test và đổi kết quả thành PASS.
+Release policy should **block** when a critical security test fails, rather than turning a badge yellow and deploying anyway. When governance permits a release exception, require **risk owner**, scope, compensating controls, deadline, remediation plan, and audit—never let engineers turn off tests and mark PASS.
 
-### Pseudocode pipeline độc lập nhà cung cấp
+### Vendor-Neutral Pipeline Pseudocode
 
 ```yaml
 stages:
@@ -398,11 +398,11 @@ release_gate:
   on_failure: block_promotion
 ```
 
-Đây là **schema minh họa**, không phải YAML chạy trực tiếp trong GitHub Actions, GitLab CI hoặc một runner cụ thể. Hệ thống CI thực tế cần cấu hình dependency và condition để cả **failure, timeout, cancellation, skip và missing test report** đều không bị đọc nhầm thành PASS.
+This is an **illustrative schema**, not runnable YAML for GitHub Actions, GitLab CI, or a specific runner. Real CI systems must configure dependencies and conditions so **failures, timeouts, cancellations, skips, and missing test reports** are never misread as PASS.
 
-## 9. Mẫu evidence record để sign-off
+## 9. Evidence Record Template for Sign-Off
 
-Evidence nên có định danh bất biến, không chỉ ảnh chụp màn hình dòng “Tests passed”.
+Evidence should carry immutable identifiers, not merely a screenshot of “Tests passed”.
 
 ```json
 {
@@ -434,28 +434,28 @@ Evidence nên có định danh bất biến, không chỉ ảnh chụp màn hìn
 }
 ```
 
-Giá trị trên là **dữ liệu minh họa**, không phải một kết quả test thật. Khi triển khai, evidence phải sinh từ hệ thống CI đáng tin và được bảo vệ chống chỉnh sửa không có quyền. Không lưu token, cookie, thông tin cá nhân hay payload nhạy cảm vào log/test artifact.
+Values above are **illustrative data**, not a real test outcome. In production workflows, evidence must come from a trusted CI system and be protected against unauthorized edits. Never store tokens, cookies, personal data, or sensitive payloads in logs/test artifacts.
 
-**Một bản evidence có thể truy nguyên** nên trả lời:
+**A traceable evidence record** should answer:
 
-1. Bộ source, policy và artifact nào đã được kiểm?
-2. Ai/khi nào chạy trong môi trường gì, có cấu hình authz tương đương bản chuẩn bị deploy không?
-3. Các tình huống nào đã chạy, những ca nào bị skip, kết quả thất bại là gì?
-4. Có test riêng cho user/tenant/object/action có rủi ro cao, side effect và revocation không?
-5. Ai phê duyệt release, đã ghi nhận ngoại lệ hoặc residual risk nào?
-6. Nếu triển khai thất bại, có thể xác định chính xác digest/policy để rollback không?
+1. Which source, policy, and artifact were checked?
+2. Who/when ran in what environment, with authz config matching the impending deployment?
+3. Which scenarios ran, which were skipped, and what failed?
+4. Are there dedicated tests for high-risk users/tenants/objects/actions, side effects, and revocations?
+5. Who approved the release, and what exceptions or residual risks were recorded?
+6. If deployment fails, can the exact digest/policy be identified for rollback?
 
-## 10. Giảm false positive và false negative trong negative tests
+## 10. Reducing False Positives and False Negatives in Negative Tests
 
-### 10.1. False PASS do test sai fixture
+### 10.1. False PASS from Wrong Fixtures
 
 ```typescript
-// Không nên: ID không tồn tại nên 404 chưa chứng minh authorization.
+// Avoid: non-existent ID returns 404 without proving authorization.
 const res = await asUser("alice").get("/invoices/DOES-NOT-EXIST");
 expect(res.status).toBe(404);
 ```
 
-Thay bằng test có bằng chứng fixture:
+Replace with a fixture-proven test:
 
 ```typescript
 const target = await adminDb.createInvoice({
@@ -465,101 +465,101 @@ expect(await adminDb.invoiceExists(target.id, "A")).toBe(true);
 
 const res = await asUser("alice")
   .get("/invoices/" + target.id);
-expect(res.status).toBe(404); // Theo contract che giấu.
+expect(res.status).toBe(404); // Per concealing contract.
 ```
 
-### 10.2. False FAIL do thiếu điều kiện ALLOW đối chứng
+### 10.2. False FAIL from Missing ALLOW Control
 
-Nếu Alice không thể xem `INV-A1` của mình vì token hết hạn hoặc API ngừng chạy, negative test “Alice không xem được INV-A2” có thể đạt mà không chứng minh chính sách owner. Vì vậy fixture phải có **positive control cho cùng route/hệ thống**, và test suite phải không che giấu lỗi cấu hình thành DENY.
+If Alice cannot view her own `INV-A1` because the token expired or the API is down, the negative test “Alice cannot view INV-A2” can pass without proving the owner policy works. Fixtures must include a **positive control on the same route/system**, and the suite must not mask config errors as DENY.
 
-### 10.3. False PASS do chỉ kiểm HTTP
+### 10.3. False PASS from Checking HTTP Only
 
-Một thao tác `DELETE` có thể bị middleware chặn **sau** khi dữ liệu đã bị xóa. Test phải đọc lại DB/outbox/queue. Với hành động có side effect, kiểm tra kết quả **trước/sau** ở nguồn dữ liệu có thẩm quyền và không dùng chung fixture khiến event cũ bị đếm nhầm.
+A `DELETE` operation can be blocked by middleware **after** the data was already deleted. Tests must read back DB/outbox/queues. For operations with side effects, compare **before/after** state at authoritative data sources and avoid shared fixtures where stale events get miscounted.
 
-### 10.4. Test không ổn định
+### 10.4. Flaky Tests
 
-Các nguồn gây flaky phổ biến: fixture dùng chung, clock thật, replica lag, cache warm/cold ngẫu nhiên, consumer xử lý queue bất đồng bộ và test song song thay ACL. Hướng khắc phục: môi trường cô lập, fake clock, poll theo revision/commit marker có timeout hữu hạn, barrier đồng bộ và kiểm tra trạng thái sau khi hệ thống đạt điều kiện đã xác định.
+Common flakiness sources: shared fixtures, real wall clocks, replica lag, random warm/cold caches, async queue consumers, and parallel tests mutating ACLs. Mitigations: isolated environments, fake clocks, bounded-timeout polling on revision/commit markers, sync barriers, and asserting state once the system reaches the defined condition.
 
-Không biến retry vô hạn hoặc `sleep(10_000)` thành tiêu chuẩn chứng minh authorization. Retry có thể phục vụ **quan sát trạng thái lan truyền có giới hạn**, nhưng không được che một vi phạm SLA revocation.
+Do not turn infinite retries or `sleep(10_000)` into a standard for proving authorization. Retries may help **observe bounded propagation state**, but must never mask a revocation SLA breach.
 
-## 11. Kiểm thử hậu triển khai và production smoke
+## 11. Post-Deployment Testing and Production Smoke Tests
 
-Bằng chứng từ pre-production là yêu cầu quan trọng nhưng chưa đủ nếu production có khác biệt:
+Pre-production evidence is critical yet insufficient if production differs:
 
-- **IAM roles**, feature flags, policy version, PIP data source và cache TTL có thể khác.
-- Route nội bộ, GraphQL, worker, admin endpoint và registry permissions có thể mở khác giữa các môi trường.
-- Rollout theo tenant/cell hoặc canary có thể chạy song song hai policy revision.
+- **IAM roles**, feature flags, policy versions, PIP data sources, and cache TTLs may differ.
+- Internal routes, GraphQL, workers, admin endpoints, and registry permissions may be exposed differently across environments.
+- Tenant/cell rollouts or canaries may run two policy revisions side by side.
 
-Vì vậy cần smoke test **an toàn cho production** trên **tenant/canary/test principal được tổ chức cho phép**, dùng tài nguyên thử và thao tác không gây hại. Không tự tạo/xóa hóa đơn thật của khách hàng hoặc thử truy cập dữ liệu người dùng thật để “chứng minh DENY”.
+Therefore, run **production-safe** smoke tests on **organization-authorized canary/test tenants and principals**, using synthetic resources and non-destructive operations. Never create/delete real customer invoices or probe real user data to “prove DENY”.
 
-### Một quy trình hậu triển khai mẫu
+### Sample Post-Deployment Procedure
 
-1. Xác nhận deploy đã chạy đúng **image digest, config và policy version** được sign-off.
-2. Dùng canary test tenant và users được cấp phép để xác minh một số DENY đặc trưng: khác owner, khác tenant, thiếu function permission.
-3. Kiểm tra audit của các request canary tại PEP thực tế, không cần đưa secret/token vào log.
-4. Quan sát tỷ lệ DENY/401/403/404 và alert bất thường theo baseline; không suy diễn mọi 403 tăng là thành công.
-5. Nếu phát hiện ALLOW ngoài quyền, **dừng rollout**, cô lập ảnh hưởng, rollback/disable tính năng theo quy trình incident và lưu bằng chứng.
-6. Đối chiếu quyền bị revoke, cache invalidation và những job đã enqueue khi rollback để tránh tái phát.
+1. Confirm deployment runs the exact signed-off **image digest, config, and policy version**.
+2. Use authorized canary test tenants and users to verify representative DENYs: cross-owner, cross-tenant, missing function permission.
+3. Inspect canary request audits at real PEPs without putting secrets/tokens into logs.
+4. Observe DENY/401/403/404 rates and anomaly alerts against baselines; do not interpret every 403 spike as success.
+5. If an out-of-policy ALLOW is found, **halt rollout**, isolate impact, roll back/disable feature per incident procedure, and preserve evidence.
+6. Reconcile revoked permissions, cache invalidation, and enqueued jobs during rollback to prevent recurrence.
 
-**Hạn chế:** test có account canary và fixture synthetic chỉ chứng minh những đường nó bao phủ; không đủ kết luận mọi khách hàng, role và tenant đều an toàn. Kết hợp với test trước deploy, policy-as-code review, audit và giám sát liên tục.
+**Limitation:** tests with canary accounts and synthetic fixtures prove only the paths they exercise; they are insufficient to conclude all customers, roles, and tenants are safe. Combine with pre-deploy tests, policy-as-code reviews, auditing, and continuous monitoring.
 
-## 12. Quyết định GO / NO-GO bằng một checklist có thể ký duyệt
+## 12. Making GO / NO-GO Decisions via a Signable Checklist
 
-| Mục | Điều kiện “Đạt” | Bằng chứng lưu lại |
+| Item | “Pass” Condition | Preserved Evidence |
 | --- | --- | --- |
-| **P1. Policy oracle** | Có policy version/decision table độc lập | Link policy + approved revision |
-| **P2. Scope inventory** | Danh sách endpoint/action/tenant/resource nhạy cảm đầy đủ cho phạm vi release | Inventory + threat model |
-| **P3. Authn negatives** | Token không hợp lệ không vào được endpoint private | CI test S1–S3 |
-| **P4. RBAC/function negatives** | Viewer không update/export/assign role | CI test R1–R6 |
-| **P5. Object/tenant negatives** | BOLA/IDOR, ACL, cross-tenant bị chặn | CI test O1–O8 |
-| **P6. Field/list/export** | Không lộ field, count, file hoặc bulk data bị cấm | API/DB/object storage assertions |
-| **P7. Revocation/cache** | Role/ACL/tenant thay đổi phản ánh theo SLA | Tests C1–C5 |
-| **P8. PEP/PDP failure** | Missing context không biến thành ALLOW | Fault injection C6 |
-| **P9. Service/async** | Worker/delegation kiểm effective subject và tenant | C7–C8, queue/outbox assertions |
-| **P10. Side effects** | DENY không làm đổi DB, role, job, file, event | Before/after evidence |
-| **P11. CI execution** | Ca trọng yếu PASS; không skipped/flaky chưa xử lý | CI run gắn commit và digest |
-| **P12. Production alignment** | Bản deploy khớp artifact/policy được test | Build metadata và deployment manifest |
-| **P13. Audit & monitoring** | Có actor/action/resource/tenant/decision cho luồng nhạy cảm | Audit sample, dashboards |
-| **P14. Rollback/incident** | Có người trực, rollback và cách chặn luồng sai quyền | Runbook/owner |
-| **P15. Sign-off** | Risk owner chấp nhận phạm vi và residual risks rõ | Release approval record |
+| **P1. Policy oracle** | Independent policy version/decision table exists | Policy link + approved revision |
+| **P2. Scope inventory** | Sensitive endpoints/actions/tenants/resources complete for release scope | Inventory + threat model |
+| **P3. Authn negatives** | Invalid tokens cannot enter private endpoints | CI tests S1–S3 |
+| **P4. RBAC/function negatives** | Viewers cannot update/export/assign roles | CI tests R1–R6 |
+| **P5. Object/tenant negatives** | BOLA/IDOR, ACL, cross-tenant blocked | CI tests O1–O8 |
+| **P6. Field/list/export** | No forbidden fields, counts, files, or bulk data leaked | API/DB/object storage assertions |
+| **P7. Revocation/cache** | Role/ACL/tenant changes take effect within SLA | Tests C1–C5 |
+| **P8. PEP/PDP failure** | Missing context never becomes ALLOW | Fault injection C6 |
+| **P9. Service/async** | Workers/delegations check effective subject and tenant | C7–C8, queue/outbox assertions |
+| **P10. Side effects** | DENY leaves DB, roles, jobs, files, events unchanged | Before/after evidence |
+| **P11. CI execution** | Critical cases PASS; no unresolved skips/flakes | CI run tied to commit and digest |
+| **P12. Production alignment** | Deployed build matches tested artifact/policy | Build metadata and deployment manifest |
+| **P13. Audit & monitoring** | Actor/action/resource/tenant/decision present for sensitive flows | Audit samples, dashboards |
+| **P14. Rollback/incident** | On-call owner, rollback, and way to block bad-permission paths | Runbooks/owners |
+| **P15. Sign-off** | Risk owner accepts clear scope and residual risks | Release approval record |
 
-Các ô checkbox chỉ là giao diện; **không được đánh dấu “Đạt” khi thiếu evidence** hoặc khi bản test khác bản sắp deploy. Một tính năng nhỏ có thể được chấp nhận với ít ca hơn nếu toàn bộ rủi ro trong phạm vi được kiểm soát; một thay đổi cấp quyền admin, cross-tenant hay export dữ liệu nhạy cảm đòi tiêu chuẩn chặt hơn.
+Checkboxes are merely UI; **never mark “Pass” without evidence** or when tests ran on a different build than the one deploying. A minor feature may be accepted with fewer cases if all in-scope risks are controlled; changes granting admin rights, cross-tenant access, or sensitive exports demand stricter standards.
 
-### Nếu phát hiện một test âm FAIL
+### If a Negative Test FAILS
 
-1. **Chặn phát hành** trên đường có nguy cơ, không tắt test chỉ để pass.
-2. Xác nhận fixture, policy oracle, token và phạm vi có đúng để loại bỏ false alarm.
-3. Phân loại lỗi: authentication, RBAC/action, ABAC/owner/tenant, field, repository query, cache, service delegation, worker hoặc side effect.
-4. Tạo case tái hiện tối thiểu, giữ thông tin request/trace an toàn, kiểm tra blast radius và version bị ảnh hưởng.
-5. Sửa **điểm thực thi thật ở server**; nếu cần, sửa query, serializer, cache, job và các endpoint tương tự.
-6. Thêm regression test độc lập cho lỗi và chạy lại bộ critical suite trên **artifact/policy mới**.
-7. Review lại trước GO; nếu lỗi đã có trên production, kích hoạt incident response và kiểm tra audit/khả năng dữ liệu bị truy cập ngoài quyền.
+1. **Block release** on the exposed path; never disable tests just to pass.
+2. Verify fixtures, policy oracle, tokens, and scope are accurate to rule out false alarms.
+3. Classify the bug: authentication, RBAC/action, ABAC/owner/tenant, field, repository query, cache, service delegation, worker, or side effect.
+4. Build a minimal reproduction case, safely store request/trace info, and check blast radius and affected versions.
+5. Fix the **real server-side enforcement point**; if needed, fix queries, serializers, caches, jobs, and sibling endpoints.
+6. Add an independent regression test for the bug and rerun the critical suite on the **new artifact/policy**.
+7. Re-review before GO; if already in production, trigger incident response and check audits/potential unauthorized data access.
 
-Không nên chỉ che nút trên frontend hoặc thay response code nếu dữ liệu vẫn lộ qua download/search/worker.
+Do not merely hide UI buttons or change response codes while data still leaks through downloads/search/workers.
 
-## 13. Bài tập thực hành: quyết định có deploy hay không
+## 13. Practice Exercise: Deciding Whether to Deploy
 
-Một nhóm chuẩn bị phát hành tính năng **Export invoices** cho tenant A và B. Role `billing-viewer` được đọc hóa đơn mình sở hữu; `billing-auditor` có `invoice:export` trong tenant được cấp. Report Worker sử dụng service credential và có thể tạo file ZIP từ danh sách ID được yêu cầu. CI có 40 test, trong đó:
+A team is preparing to release an **Export invoices** feature for tenants A and B. Role `billing-viewer` may read owned invoices; `billing-auditor` has `invoice:export` in granted tenants. Report Worker uses a service credential and can generate ZIP files from a requested list of IDs. CI has 40 tests, of which:
 
-- 32 test PASS, gồm nhiều test validation.
-- 3 test negative authorization bị `skip` vì cần dữ liệu nhiều tenant.
-- 1 test kỳ vọng Alice không đọc được hóa đơn Bob nhưng đang dùng một ID không tồn tại.
-- 1 test export trả 403, nhưng chưa kiểm tra queue/outbox.
-- 3 test khác PASS, song không ghi nhận policy version và image digest.
+- 32 tests PASS, including many validation tests.
+- 3 negative authorization tests are `skip`ped because they require multi-tenant data.
+- 1 test expects Alice cannot read Bob's invoice, yet uses a non-existent ID.
+- 1 export test returns 403, yet has not checked queue/outbox.
+- 3 other tests PASS, yet record neither policy version nor image digest.
 
-Hãy giải quyết:
+Solve:
 
-1. Quyết định **GO hay NO-GO** cho phạm vi export hiện tại; nêu chính xác evidence đang thiếu.
-2. Xây một **policy-to-test matrix** cho viewer, auditor, owner, cùng tenant, khác tenant và service delegation.
-3. Thiết kế fixture tối thiểu gồm Alice/Bob/Carol, hai tenant, invoice thật và một export job synthetic.
-4. Sửa test “ID không tồn tại” thành negative object-level test chứng minh resource Bob tồn tại.
-5. Viết một test đảm bảo viewer thiếu export permission **không enqueue job** và không tạo ZIP.
-6. Đề xuất negative tests cho role removal, policy revision, cache ALLOW stale, expired delegation và worker chạy sau khi quyền bị thu hồi.
-7. Tạo **evidence record** gắn commit, artifact digest, policy version, critical test count, skipped count và người phê duyệt.
-8. Mô tả smoke test sau deploy an toàn, cảnh báo cần theo dõi và điều kiện rollback.
+1. Decide **GO or NO-GO** for the current export scope; state exact missing evidence.
+2. Build a **policy-to-test matrix** covering viewer, auditor, owner, same tenant, cross-tenant, and service delegation.
+3. Design minimal fixtures with Alice/Bob/Carol, two tenants, real invoices, and one synthetic export job.
+4. Fix the “non-existent ID” test into a negative object-level test proving Bob's resource exists.
+5. Write a test ensuring a viewer lacking export permission **enqueues no job** and creates no ZIP.
+6. Propose negative tests for role removal, policy revision, stale ALLOW cache, expired delegation, and worker running after permission revocation.
+7. Produce an **evidence record** tying commit, artifact digest, policy version, critical test count, skipped count, and approver.
+8. Describe safe post-deploy smoke tests, alerts to monitor, and rollback triggers.
 
-**Tiêu chí tự đánh giá:** đáp án đúng không nói “test 80% pass là đủ”, mà xác định **các quyền trọng yếu đã thực sự được kiểm thử hay chưa**, có positive control, fixture hợp lệ, assertion side effect, kết quả CI không bị bỏ qua và bằng chứng khớp đúng release.
+**Self-assessment criteria:** a right answer does not say “80% test pass is enough”, but determines **whether critical permissions were genuinely tested**, with positive controls, valid fixtures, side-effect assertions, unskipped CI results, and evidence matching the exact release.
 
-## Ghi nhớ
+## Summary
 
-Trong **checklist production**, “**Đã có test âm tính**” nghĩa là **những thao tác không được phép đã được thử và chứng minh bị chặn trên đúng bản build, đúng policy và đúng điểm thực thi**. Bộ test phải có oracle độc lập, fixture nhiều user/tenant, kiểm RBAC/ABAC, action/object/field và các đường API/worker, xác minh không lộ dữ liệu hoặc tạo tác dụng phụ, đo hiệu lực thu hồi và xử lý khi thiếu context. **CI gate, evidence truy nguyên, sign-off và smoke test an toàn** biến kết quả đó thành một tiêu chí phát hành đáng tin, thay vì một dấu tick mang tính hình thức.
+In the **production checklist**, **“Negative tests present”** means **unauthorized operations have been exercised and proven blocked on the exact build, exact policy, and exact enforcement point**. Suites must use an independent oracle, multi-user/multi-tenant fixtures, test RBAC/ABAC, action/object/field, and API/worker paths, verify zero data leaks or side effects, measure revocation effectiveness, and handle missing context. **CI gates, traceable evidence, sign-off, and safe smoke tests** turn those results into a trustworthy release criterion rather than a ceremonial tick mark.

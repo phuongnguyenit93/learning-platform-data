@@ -1,160 +1,160 @@
-# Đối chiếu chính sách với cấu hình: Kiểm toán việc thực thi quyền riêng tư
+# Reconciling Policies with Configurations: Auditing Privacy Enforcement
 
-## 1. Vì sao “đã có chính sách” chưa đồng nghĩa “đã bảo vệ dữ liệu”?
+## 1. Why "having a policy" does not mean "data is protected"
 
-Một tổ chức công bố rằng dữ liệu phân tích hành vi chỉ được xử lý khi người dùng có lựa chọn hợp lệ và dữ liệu thô được giữ trong thời hạn đã định. Tuy nhiên, khi kiểm tra vận hành, nhóm audit thấy một SDK tự gửi sự kiện ngay lúc tải trang, một hàng đợi server-side vẫn gửi sự kiện dù người dùng phản đối, và một kho lưu trữ có quy tắc hết hạn dài hơn phạm vi đã phê duyệt. **Chính sách và hành vi hệ thống không khớp nhau**.
+An organization publishes that behavioral analytics data is processed only when users have a valid choice and raw data is kept within a defined period. However, during an operational inspection, the audit team discovers an SDK firing events immediately on page load, a server-side queue still forwarding events despite user objection, and a storage bucket with an expiration rule exceeding the approved scope. **Policy and system behavior do not match.**
 
-**Đối chiếu chính sách với cấu hình** là quá trình chuyển các cam kết, nghĩa vụ và quy định quyền riêng tư thành **yêu cầu kiểm soát có thể kiểm chứng**, rồi so sánh với cấu hình **đang thực sự có hiệu lực** tại ứng dụng, API, hạ tầng, hệ thống phân tích, nhà cung cấp và quy trình vận hành.
+**Reconciling policies with configurations** is the process of translating privacy commitments, obligations, and rules into **verifiable control requirements**, then comparing them against configurations **actually in effect** across applications, APIs, infrastructure, analytics platforms, vendors, and operational workflows.
 
-Đây là nội dung của chương **Đánh giá và audit** thuộc module **SECURITY_DATA_PROTECTION_PRIVACY**. Trong module này, quyền riêng tư được bảo vệ suốt vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, minh bạch, quyền của chủ thể, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư. Hoạt động audit phải tìm được bằng chứng rằng những nguyên tắc này **đã được chuyển thành các biện pháp thực tế**, không chỉ có mặt trong tài liệu.
+This is part of the **Assessment and Audits** chapter in the **SECURITY_DATA_PROTECTION_PRIVACY** module. In this module, privacy is protected across the personal data lifecycle: purpose specification, collection minimization, transparency, data subject rights, Privacy by Design, sharing governance, retention, data deletion, and privacy impact assessments. Audits must uncover evidence that these principles **have been translated into practical safeguards**, not merely documented.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **chính sách**, **yêu cầu kiểm soát**, **cấu hình khai báo**, **cấu hình hiệu lực** và **hành vi thực tế**.
-2. Lập ma trận truy vết từ từng yêu cầu chính sách đến nơi thực thi, người chịu trách nhiệm và bằng chứng.
-3. Kiểm toán các điểm kiểm soát về **mục đích, tối thiểu hóa, IAM, mã hóa, log, cookie/analytics, chia sẻ, retention, deletion và quyền của chủ thể**.
-4. Phát hiện sai lệch cấu hình (configuration drift), kiểm soát không bao phủ hoặc ngoại lệ không được chấp thuận.
-5. Thiết kế cách kiểm tra thủ công lẫn tự động, báo cáo phát hiện và xác minh khắc phục mà không làm lộ thêm dữ liệu cá nhân.
+1. Distinguish **policy**, **control requirements**, **declared configuration**, **effective configuration**, and **actual behavior**.
+2. Build a traceability matrix from each policy requirement to enforcement points, accountable owners, and evidence.
+3. Audit controls covering **purpose, minimization, IAM, encryption, logging, cookies/analytics, sharing, retention, deletion, and subject rights**.
+4. Detect configuration drift, incomplete control coverage, or unapproved exceptions.
+5. Design both manual and automated checks, report findings, and verify remediation without exposing additional personal data.
 
-> **Phạm vi:** Bài này trình bày kỹ thuật và phương pháp kiểm toán. Tính bắt buộc của một biện pháp cụ thể, thời hạn lưu giữ, căn cứ xử lý và điều kiện thực hiện quyền phụ thuộc pháp luật, hợp đồng, thông báo và chính sách áp dụng cho từng hoạt động. Không lấy một con số hoặc cấu hình minh họa làm chuẩn chung cho mọi tổ chức.
+> **Scope:** This lesson covers audit techniques and methodology. Whether a specific safeguard, retention limit, processing basis, or rights condition is mandatory depends on applicable laws, contracts, notices, and policies for each activity. Never treat an illustrative number or configuration as a universal standard for all organizations.
 
-## 2. Năm lớp cần phân biệt khi đối chiếu
+## 2. Five layers to distinguish when reconciling
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| **Chính sách/nghĩa vụ** | Tổ chức cam kết hoặc bị yêu cầu phải làm gì? | “Chỉ gửi sự kiện tiếp thị khi điều kiện xử lý hợp lệ được đáp ứng.” |
-| **Yêu cầu kiểm soát** | Đổi câu trên thành điều kiện nào có thể đo? | “Mọi điểm phát sự kiện marketing phải kiểm tra lựa chọn hiện hành theo mục đích.” |
-| **Cấu hình khai báo** | Tài liệu IaC, dashboard, flag hoặc cấu hình dự kiến nói gì? | Tag manager ghi trigger theo trạng thái consent; config backend có cờ opt-out. |
-| **Cấu hình hiệu lực** | Trong đúng môi trường, tenant, phiên bản và ngữ cảnh đó, quy tắc nào đang áp dụng? | Một tag hardcoded chạy trước CMP; queue worker dùng cấu hình cũ. |
-| **Hành vi quan sát được** | Khi thử đúng tình huống, dữ liệu có thực sự bị chặn hoặc xử lý theo cam kết? | Không có request marketing trên browser và không có event marketing từ backend sau khi phản đối. |
+| **Policy / obligation** | What does the organization commit to or what is required of it? | "Send marketing events only when valid processing conditions are met." |
+| **Control requirement** | How does that statement become a measurable condition? | "Every marketing event emitter must check current choice by purpose." |
+| **Declared configuration** | What do IaC, dashboards, flags, or intended configs say? | Tag manager triggers on consent state; backend config enables opt-out flag. |
+| **Effective configuration** | In that exact environment, tenant, release, and context, which rule applies? | A hardcoded tag fires before the CMP; queue worker uses stale config. |
+| **Observed behavior** | When testing the exact scenario, is data actually blocked or handled as committed? | No marketing browser requests and no backend marketing events after objection. |
 
-**Điểm dễ nhầm:** đọc file cấu hình \`analytics.enabled=false\` chưa đủ nếu một tag khác vẫn chạy. Tương tự, bucket bật mã hóa không chứng minh người dùng có quyền \`GetObject\` đã được giới hạn, hoặc việc gọi \`DELETE\` thành công không chứng minh bản sao trong queue và BI đã được xóa.
+**Common trap:** reading `analytics.enabled=false` in a config file is insufficient if another tag still runs. Similarly, an encrypted bucket does not prove `GetObject` permissions are restricted, and a successful `DELETE` call does not prove copies in queues and BI were removed.
 
-Kiểm toán đầy đủ thường cần cả **kiểm tra cấu hình tĩnh** lẫn **kiểm thử động** và đối soát nhiều nguồn.
+A thorough audit typically requires both **static configuration inspection** and **dynamic testing** across multiple sources.
 
-### 2.1. Kiểm toán chính sách khác gì với pentest?
+### 2.1. How does policy auditing differ from pentesting?
 
-Pentest thường tập trung tìm cách khai thác điểm yếu bảo mật. Kiểm toán quyền riêng tư xem thêm **mục đích xử lý, tính cần thiết của trường dữ liệu, minh bạch, lựa chọn, bên nhận, thời hạn lưu và việc thực hiện quyền**. Một API có thể không bị tấn công được nhưng vẫn gửi địa chỉ khách hàng cho đối tác không cần thông tin đó. Ngược lại, lỗi BOLA/IDOR vừa là vấn đề bảo mật vừa là bằng chứng kiểm soát quyền riêng tư không hiệu lực.
+Pentesting typically focuses on exploiting security weaknesses. Privacy auditing additionally examines **processing purposes, field necessity, transparency, choices, recipients, retention periods, and rights execution**. An API might be unexploitable yet still send customer addresses to a partner that does not need them. Conversely, a BOLA/IDOR flaw is both a security issue and proof of an ineffective privacy control.
 
-## 3. Chọn nguồn chính sách có thẩm quyền và xác định phạm vi audit
+## 3. Selecting authoritative policy sources and defining audit scope
 
-Không nên chỉ lấy một trang “Privacy Policy” công khai rồi áp lên mọi hệ thống. Tùy hoạt động, nguồn yêu cầu có thể gồm:
+Do not grab a single public "Privacy Policy" page and apply it to every system. Depending on the activity, requirement sources may include:
 
-- Thông báo quyền riêng tư cho đúng **nhóm người dùng, tính năng và phiên bản**; các cam kết về cookie, analytics và chia sẻ.
-- Hồ sơ hoạt động xử lý, bản đồ luồng dữ liệu, phân loại dữ liệu và tài liệu xác định mục đích.
-- Quy định nội bộ về IAM, dữ liệu nhạy cảm, mã hóa, backup, retention, logging, export và quản lý nhà cung cấp.
-- Quy trình thực hiện quyền của chủ thể; hồ sơ đồng ý/phản đối khi áp dụng; DPIA/PIA và biện pháp giảm rủi ro đã phê duyệt.
-- Điều khoản hợp đồng với bên xử lý, yêu cầu bảo vệ dữ liệu và quy định pháp luật áp dụng.
-- Quyết định ngoại lệ đã được phê duyệt và còn hiệu lực, nếu quy trình cho phép ngoại lệ.
+- Privacy notices tailored to the right **user group, feature, and version**; commitments on cookies, analytics, and sharing.
+- Records of processing activities, data flow maps, data classifications, and purpose specification documents.
+- Internal policies covering IAM, sensitive data, encryption, backups, retention, logging, exports, and vendor management.
+- Data subject rights procedures; consent/objection records where applicable; DPIA/PIAs and approved risk mitigations.
+- Processor contract terms, data protection requirements, and applicable statutory obligations.
+- Approved and active exception decisions, if exceptions are permitted by governance.
 
-Khi các tài liệu mâu thuẫn, nhóm kiểm toán cần nêu **mâu thuẫn và người chịu trách nhiệm giải quyết**; không tự chọn cấu hình ít nghiêm ngặt hơn vì dễ triển khai. Những nghĩa vụ pháp lý bắt buộc không thể bị hạ thấp bằng ngoại lệ nội bộ.
+When documents conflict, auditors must flag the **conflict and the accountable owner to resolve it**; never pick the less strict setting for implementation convenience. Mandatory statutory obligations cannot be lowered by internal exceptions.
 
-### 3.1. Phạm vi phải rõ đến mức có thể tái lập
+### 3.1. Scope must be clear enough to reproduce
 
-Một kế hoạch audit nên ghi:
+An audit plan should state:
 
-| Thuộc tính | Ví dụ minh họa |
+| Attribute | Illustrative example |
 |---|---|
-| Hoạt động | Phân tích học tập và gửi thông báo của nền tảng giáo dục |
-| Các hệ thống | Web, mobile app, API, event broker, data warehouse, object storage, hệ thống nhà cung cấp |
-| Môi trường | Production cho xác minh cấu hình chỉ đọc; staging cho kiểm thử có thay đổi trạng thái |
-| Tenant/khu vực | Tenant trường A, trường B; khu vực lưu được phê duyệt |
-| Nhóm chủ thể | Học sinh, người giám hộ, giáo viên, nhân viên hỗ trợ |
-| Danh mục dữ liệu | Hồ sơ học tập, thông tin liên hệ, dữ liệu thanh toán và sự kiện phân tích |
-| Thời kỳ | Cấu hình tại mốc kiểm tra, thay đổi 90 ngày gần đây nếu phù hợp mục tiêu |
-| Ngoại lệ | Endpoint/kho dữ liệu chưa thể tiếp cận, giới hạn bằng chứng từ vendor |
-| Người phụ trách | Chủ hoạt động xử lý, security, privacy, hệ thống và kiểm toán |
+| Activity | Learning analytics and notifications for an education platform |
+| Systems | Web, mobile app, APIs, event broker, data warehouse, object storage, vendor systems |
+| Environments | Production for read-only config verification; staging for state-changing tests |
+| Tenant / region | Tenant school A, school B; approved storage regions |
+| Subject groups | Students, guardians, teachers, support staff |
+| Data categories | Academic records, contact details, payment details, analytics events |
+| Period | Point-in-time configuration, plus past 90 days of changes if aligned with goals |
+| Exclusions | Inaccessible endpoints/stores, vendor evidence limitations |
+| Accountable roles | Processing activity owner, security, privacy, engineering, and audit |
 
-Một phát hiện phải được gắn với **môi trường, thời điểm, tenant, phiên bản và kịch bản**. Cấu hình đúng ở staging không bảo đảm production cũng đúng; điều kiện tại tenant A có thể khác tenant B.
+Every finding must be tied to **environment, timestamp, tenant, version, and scenario**. Correct staging configs do not guarantee production parity; conditions in tenant A may differ from tenant B.
 
-## 4. Xây ma trận truy vết chính sách → cấu hình → bằng chứng
+## 4. Building the policy → configuration → evidence traceability matrix
 
-Chuyển câu chính sách thành một hoặc nhiều tiêu chí có thể kiểm tra. Mỗi tiêu chí cần có **ID**, nguồn yêu cầu, phạm vi áp dụng, vị trí kiểm soát, kỳ vọng, bằng chứng và phương pháp xác minh.
+Translate policy statements into one or more testable criteria. Each criterion needs an **ID**, requirement source, scope, control location, expectation, evidence, and verification method.
 
-| ID | Yêu cầu chính sách | Điểm thực thi | Bằng chứng cần đối chiếu | Phép thử hành vi |
+| ID | Policy requirement | Enforcement point | Evidence to reconcile | Behavioral test |
 |---|---|---|---|---|
-| PRV-01 | Không thu analytics tùy chọn khi chưa đủ điều kiện | CMP, SDK, tag manager, API event, worker queue | Consent mapping, tag triggers, cấu hình adapter | Người chưa chọn không tạo sự kiện tùy chọn |
-| PRV-02 | Chỉ nhân sự được giao xem hồ sơ | IAM, API, DB policy, quan hệ nghiệp vụ | Role/policy, access review, API contract | User khác tenant/không được giao bị từ chối |
-| PRV-03 | Giảm trường dữ liệu khi chia sẻ | DTO, event schema, webhook, hợp đồng | Schema đã duyệt, danh sách consumer | Payload không chứa trường không cần |
-| PRV-04 | Bảo vệ định danh và thanh toán | KMS, mã hóa trường, vault, TLS, masking | Cấu hình khóa, quyền giải mã, luồng token | Người quyền thấp không nhận bản rõ |
-| PRV-05 | Giữ dữ liệu trong thời hạn đã xác định | DB, object lifecycle, queue, log, backup | Ma trận retention, TTL, lifecycle policy | Artifact được dọn đúng theo test có kiểm soát |
-| PRV-06 | Hỗ trợ yêu cầu xóa hợp lệ | API DSR, job, cache, index, BI, đối tác | Runbook, trạng thái job, bằng chứng xác nhận | Không còn bản sao thuộc phạm vi sau xử lý |
-| PRV-07 | Chỉ chuyển dữ liệu đến bên nhận được phép | Egress, webhook, DLP, vendor config | Allowlist đích, contract, credential scope | Không gửi tới đích mới chưa duyệt |
-| PRV-08 | Không lộ dữ liệu cá nhân trong log | Gateway, app logs, tracing, SIEM, DLQ | Logging config, redaction rules, schema | Canary giả không xuất hiện trong log |
-| PRV-09 | Người dùng có thể phản đối tiếp thị | Preference service, frontend, backend, queue | Policy mục đích, audit lựa chọn, SDK settings | Phản đối chặn cả client và server-side |
-| PRV-10 | Theo dõi truy cập và xuất dữ liệu có rủi ro | Audit DB, IAM, storage, SIEM | Nguồn sự kiện, coverage, alert rules | Sự kiện xuất thử có audit đúng nhưng không lộ payload |
+| PRV-01 | Do not collect optional analytics before conditions are met | CMP, SDK, tag manager, event API, worker queue | Consent mappings, tag triggers, adapter configs | Unconsented user generates no optional events |
+| PRV-02 | Only assigned personnel view records | IAM, APIs, DB policies, business relationships | Roles/policies, access reviews, API contracts | Cross-tenant / unassigned user is denied |
+| PRV-03 | Minimize fields when sharing | DTOs, event schemas, webhooks, contracts | Approved schemas, consumer lists | Payloads exclude unneeded fields |
+| PRV-04 | Protect identifiers and payment data | KMS, field encryption, vault, TLS, masking | Key configs, decryption permissions, token flows | Low-privilege role receives no plaintext |
+| PRV-05 | Retain data within defined limits | DBs, object lifecycles, queues, logs, backups | Retention matrix, TTLs, lifecycle policies | Test artifacts purged properly in controlled tests |
+| PRV-06 | Support valid deletion requests | DSR APIs, jobs, caches, indexes, BI, partners | Runbooks, job states, confirmation proof | No in-scope copies remain post-handling |
+| PRV-07 | Transfer data only to authorized recipients | Egress, webhooks, DLP, vendor configs | Destination allowlists, contracts, credential scopes | No traffic sent to unapproved destinations |
+| PRV-08 | Keep personal data out of logs | Gateways, app logs, tracing, SIEM, DLQs | Logging configs, redaction rules, schemas | Synthetic canary never appears in logs |
+| PRV-09 | Users can object to marketing | Preference service, frontend, backend, queues | Purpose policies, choice audits, SDK settings | Objection blocks both client and server-side |
+| PRV-10 | Monitor risky data access and exports | DB audits, IAM, storage, SIEM | Event sources, coverage, alert rules | Test export logged cleanly without leaking payload |
 
-Ma trận chỉ là mẫu. Đối với một yêu cầu, có thể có **nhiều cấu hình và nhiều đường dữ liệu**. Kiểm toán viên cần giữ mối liên kết: **policy_ref → control_id → system/config_ref → test/evidence_ref → finding_id**. Nếu chỉ ghi “đã có KMS” hoặc “đã có CMP” thì chưa chứng minh yêu cầu cụ thể nào được đáp ứng.
+This matrix is a template. For a single requirement, there may be **multiple configurations and multiple data paths**. Auditors must maintain the chain: **policy_ref → control_id → system/config_ref → test/evidence_ref → finding_id**. Merely noting "uses KMS" or "has a CMP" does not prove any specific requirement is met.
 
-### 4.1. Viết tiêu chí đạt/không đạt
+### 4.1. Writing pass/fail criteria
 
-Tiêu chí yếu: “Hệ thống sử dụng mã hóa.”
+Weak criterion: "The system uses encryption."
 
-Tiêu chí kiểm chứng tốt hơn: “Tại database X, trường \`government_id\` được mã hóa ở cấp trường theo thiết kế đã duyệt; workload chỉ được phép giải mã theo mục đích xác minh; role hỗ trợ thường không có quyền gọi dịch vụ giải mã; mỗi lượt giải mã thuộc loại được kiểm toán bằng metadata tối thiểu.”
+Better verifiable criterion: "In database X, the `government_id` field is field-level encrypted per approved design; only verification workloads are permitted to decrypt; standard support roles lack decryption service permissions; every decryption call of this type is audited with minimal metadata."
 
-Điều kiện đạt phải được xét trên cả **biện pháp bảo vệ**, **quyền sử dụng biện pháp** và **hành vi trong tình huống rủi ro**.
+Pass conditions must evaluate **safeguards**, **permissions to use safeguards**, and **behavior under risky scenarios**.
 
-## 5. Quy trình kiểm toán đầu cuối
+## 5. End-to-end audit workflow
 
 ~~~mermaid
 flowchart TD
-    A[Chọn phạm vi và nguồn chính sách] --> B[Chuẩn hóa yêu cầu, gán ID kiểm soát]
-    B --> C[Map nguồn dữ liệu, service, owner, nhà cung cấp]
-    C --> D[Thu cấu hình khai báo và cấu hình hiệu lực]
-    D --> E[Kiểm tra inheritance, override, runtime và kênh ngoài]
-    E --> F[Thử nghiệm hành vi bằng dữ liệu tổng hợp]
-    F --> G[Đối chiếu bằng chứng, xác định khoảng trống]
-    G --> H{Khớp yêu cầu?}
-    H -->|Có| I[PASS kèm phạm vi và thời điểm]
-    H -->|Chưa đủ bằng chứng| J[UNKNOWN, yêu cầu xác minh bổ sung]
-    H -->|Không| K[Finding, mức rủi ro, chủ sở hữu]
-    K --> L[Khắc phục, kiểm thử lại, ngăn drift]
-    I --> M[Báo cáo và lịch kiểm tra lại]
+    A[Select scope and policy sources] --> B[Standardize requirements, assign control IDs]
+    B --> C[Map data sources, services, owners, vendors]
+    C --> D[Collect declared and effective configurations]
+    D --> E[Check inheritance, overrides, runtime, bypasses]
+    E --> F[Run behavioral tests with synthetic data]
+    F --> G[Reconcile evidence, identify gaps]
+    G --> H{Matches requirement?}
+    H -->|Yes| I[PASS with scope and timestamp]
+    H -->|Insufficient evidence| J[UNKNOWN, request additional proof]
+    H -->|No| K[Finding, risk rating, owner]
+    K --> L[Remediate, retest, prevent drift]
+    I --> M[Report and schedule re-audit]
     J --> M
     L --> M
 ~~~
 
-Có thể chia thành tám bước:
+This can be broken into eight steps:
 
-1. **Chốt mục tiêu, thẩm quyền và phạm vi.** Xác định hệ thống, dữ liệu và người kiểm tra được phép tiếp cận.
-2. **Lập baseline chính sách.** Lấy phiên bản có hiệu lực; xác định yêu cầu còn mơ hồ hoặc mâu thuẫn.
-3. **Truy vết kiểm soát.** Gắn yêu cầu vào hệ thống, cấu hình, quy trình và owner.
-4. **Thu trạng thái thực tế.** Dùng API quản trị chỉ đọc, bản export cấu hình, IaC, inventory và lịch sử thay đổi.
-5. **Tính cấu hình hiệu lực.** Xem chính sách kế thừa, override, điều kiện tenant, runtime flag, cache và quyền bên thứ ba.
-6. **Kiểm thử hành vi.** Chạy các ca dương/âm an toàn bằng tài khoản và dữ liệu giả trong môi trường được phép.
-7. **Đưa kết luận có chứng cứ.** Phân biệt phù hợp, sai lệch, chưa đủ bằng chứng và ngoài phạm vi.
-8. **Giao khắc phục và xác minh lại.** Đo rủi ro trước/sau, lưu kết quả và thiết lập cảnh báo drift.
+1. **Lock objectives, authority, and scope.** Identify systems, data, and testers permitted access.
+2. **Establish policy baseline.** Gather active versions; flag ambiguous or conflicting requirements.
+3. **Trace controls.** Map requirements to systems, configurations, procedures, and owners.
+4. **Capture live state.** Use read-only admin APIs, config exports, IaC, inventories, and change histories.
+5. **Compute effective configuration.** Examine inherited policies, overrides, tenant rules, runtime flags, caches, and third-party rights.
+6. **Behavioral testing.** Run safe positive/negative cases using test accounts and synthetic data in authorized environments.
+7. **Issue evidence-based conclusions.** Distinguish compliance, discrepancies, insufficient evidence, and out-of-scope items.
+8. **Assign remediation and re-verify.** Measure pre/post risk, store outcomes, and set drift alerts.
 
-### 5.1. Bốn trạng thái kết luận
+### 5.1. Four conclusion statuses
 
-| Trạng thái | Khi sử dụng |
+| Status | When to use |
 |---|---|
-| **PASS** | Có bằng chứng phù hợp phạm vi cho thấy kiểm soát đáp ứng tiêu chí tại thời điểm kiểm tra |
-| **FAIL** | Quan sát được sai lệch rõ giữa yêu cầu và hành vi/cấu hình |
-| **UNKNOWN** | Không đủ bằng chứng hoặc độ bao phủ để kết luận; phải nêu giới hạn |
-| **NOT APPLICABLE** | Có căn cứ chứng minh yêu cầu không áp vào phạm vi cụ thể |
+| **PASS** | Scope-appropriate evidence shows the control met the criterion at check time |
+| **FAIL** | Observed a clear mismatch between requirements and behavior/configuration |
+| **UNKNOWN** | Insufficient evidence or coverage to conclude; limitations must be stated |
+| **NOT APPLICABLE** | Substantiated basis proving the requirement does not apply to the specific scope |
 
-**UNKNOWN không phải PASS.** Ví dụ nhà cung cấp chỉ thông báo “chúng tôi tuân thủ” mà không cung cấp cấu hình, hợp đồng phù hợp hoặc bằng chứng có thể xác minh: kết quả phải phản ánh đúng giới hạn của thông tin hiện có.
+**UNKNOWN is not PASS.** For example, a vendor merely stating "we are compliant" without supplying configs, proper contracts, or verifiable proof requires a conclusion reflecting the actual limits of available information.
 
-## 6. Hiểu cấu hình có hiệu lực: default, kế thừa và override
+## 6. Understanding effective configuration: defaults, inheritance, and overrides
 
-Một nguyên tắc khai báo có thể bị vô hiệu ở nhiều lớp:
+A declared rule can be bypassed across several layers:
 
-- Chính sách IAM toàn tổ chức có thể có **role cục bộ** hoặc quyền cấp trực tiếp cho một service account.
-- Cấu hình object storage ở cấp bucket có thể bị thay đổi bởi quyền object, policy khác hoặc URL chia sẻ.
-- Quy tắc \`blocked\` của consent service có thể chưa tới **queue worker** hoặc bản mobile app cũ.
-- Cơ chế retention của DB có thể không áp dụng cho **backup, file export, log hoặc kho BI**.
-- Feature flag có thể bật theo **tenant, cohort, khu vực** mà kiểm toán viên chưa kiểm tra.
-- IaC có cấu hình dự kiến, nhưng một thao tác qua console đã thay đổi production.
+- Organization-wide IAM policies may be overridden by **local roles** or direct grants to a service account.
+- Bucket-level object storage settings can be altered by object permissions, secondary policies, or signed sharing URLs.
+- A consent service's `blocked` rule might not propagate to **queue workers** or older mobile app builds.
+- Database retention mechanisms might not cover **backups, file exports, logs, or BI warehouses**.
+- Feature flags might be toggled per **tenant, cohort, or region** unseen by the auditor.
+- IaC holds the intended config, yet manual console edits changed production.
 
-Vì vậy cần đánh giá **kết quả thực thi quyền** ở đúng ngữ cảnh, không chỉ một file YAML.
+Therefore, evaluate the **effective permission/enforcement result** in the exact context, never just a single YAML file.
 
-### 6.1. Ví dụ xung đột theo môi trường
+### 6.1. Environment conflict example
 
-Giả sử tổ chức có quy tắc “chỉ người xử lý hoàn tiền được xem thông tin tài khoản nhận tiền”. Cấu hình:
+Suppose policy states "only refund operators may view payout bank account details." Configuration:
 
 ~~~yaml
-# Minh họa, không phải cấu hình IAM của một nhà cung cấp cụ thể
+# Illustrative only, not a specific vendor's IAM syntax
 privacy_policy:
   data_category: refund_bank_account
   allowed_purposes: [verified_refund]
@@ -170,176 +170,176 @@ production_overrides:
         expires_at: null
 ~~~
 
-Yêu cầu chính sách bị đe dọa bởi override cấp tenant. Để kết luận, cần xem quyền thực tế, chủ sở hữu, căn cứ nghiệp vụ, khả năng \`support_admin\` sử dụng quyền và lịch sử áp dụng. Một chuỗi \`reason: temporary_debug\` không tự chứng minh ngoại lệ được phê duyệt và có hạn.
+The policy requirement is undermined by a tenant-level override. To conclude, examine actual permissions, owners, business justification, whether `support_admin` exercised the permission, and history. A string `reason: temporary_debug` does not prove an exception was approved or time-bound.
 
-**Điều kiểm toán nên xác định:** liệu override có hiệu lực, đã tồn tại bao lâu, tài khoản nào sử dụng, dữ liệu nào có thể truy cập, và kiểm soát nào cần sửa. Không tự sửa production trong lúc thu thập bằng chứng audit nếu chưa có thẩm quyền.
+**What the audit should establish:** whether the override is active, how long it existed, which accounts used it, what data is reachable, and which controls need fixing. Never alter production during audit evidence collection without authorization.
 
-### 6.2. Phân biệt khai báo, trạng thái và hành vi
+### 6.2. Distinguishing declaration, state, and behavior
 
-Ví dụ với retention:
+For example, with retention:
 
-1. **Khai báo:** object lifecycle policy xóa bản xuất sau TTL được định nghĩa.
-2. **Trạng thái:** chính sách đang gắn vào đúng bucket và prefix, có bao phủ version cũ hay không.
-3. **Hành vi:** bản xuất kiểm thử thực sự hết quyền tải và được dọn sau chu kỳ lifecycle; bản sao ở nơi khác được xử lý theo quy định riêng.
+1. **Declaration:** object lifecycle policy deletes exports after a defined TTL.
+2. **State:** policy is attached to the exact bucket and prefix, and covers prior object versions.
+3. **Behavior:** test export actually loses download access and is purged after the lifecycle cycle; copies elsewhere are governed by their own rules.
 
-Không nên kết luận sai lệch chỉ vì xóa lifecycle **không xảy ra chính xác tới từng giây** nếu nền tảng có độ trễ được ghi nhận trong chính sách và thiết kế. Nhưng cũng không được coi việc “đã đặt TTL” là bằng chứng xóa hoàn tất.
+Do not report a discrepancy solely because lifecycle deletion **does not happen to the exact second** if platform latency is documented in policy and design. Equally, never treat "TTL is configured" as proof of completed deletion.
 
-## 7. Đối chiếu quản lý truy cập và quyền xuất dữ liệu
+## 7. Reconciling access management and export rights
 
-**Yêu cầu chính sách:** Chỉ người được ủy quyền, với mục đích và quan hệ nghiệp vụ phù hợp, có thể đọc, sửa, giải mã hoặc xuất dữ liệu cá nhân.
+**Policy requirement:** Only authorized individuals, with an appropriate purpose and business relationship, may read, modify, decrypt, or export personal data.
 
-**Điểm cấu hình:** IAM, RBAC/ABAC/ReBAC, API gateway, service-to-service token scope, database row-level security, quyền KMS, quyền object storage, dashboard và BI.
+**Configuration points:** IAM, RBAC/ABAC/ReBAC, API gateways, service-to-service token scopes, database row-level security, KMS permissions, object storage ACLs, dashboards, and BI.
 
-| Bài kiểm tra | Bằng chứng cần lấy | Sai lệch phổ biến |
+| Check | Evidence to gather | Common discrepancies |
 |---|---|---|
-| Quyền theo tenant | Role/policy và test hai tenant | Service account có quyền đọc chéo tenant |
-| Quyền theo bản ghi | Logic kiểm tra quan hệ, test IDOR/BOLA | Người hỗ trợ đọc hồ sơ không được phân công |
-| Quyền theo trường | DTO schema, masking config, kết quả API | Giao diện che nhưng API trả bản rõ |
-| Tách quyền xem và export | Policy export, giới hạn tải, phê duyệt | Người có quyền SELECT tạo export hàng loạt không kiểm soát |
-| Quyền giải mã | KMS grants, service identity, audit sử dụng khóa | Role quản trị ứng dụng giải mã mọi trường |
-| Quyền nhà cung cấp | Token scope, API endpoint, lịch sử sử dụng | Credential đối tác có scope rộng hơn hợp đồng |
-| Thu hồi quyền | Cấu hình session TTL, cache và kiểm thử lại | Token/stream còn truy cập được quá phạm vi được chấp thuận |
+| Tenant isolation | Roles/policies and dual-tenant tests | Service account can read cross-tenant |
+| Record-level access | Relationship checks, IDOR/BOLA tests | Support agent reads unassigned profiles |
+| Field-level access | DTO schemas, masking configs, API outputs | UI masks fields while API returns plaintext |
+| Separating view vs. export | Export policies, download limits, approvals | Users with SELECT create uncontrolled bulk exports |
+| Decryption rights | KMS grants, service identities, key-usage audits | App admin role can decrypt all fields |
+| Vendor permissions | Token scopes, API endpoints, usage history | Partner credentials have wider scopes than contracted |
+| Permission revocation | Session TTL configs, caches, and retests | Tokens/streams retain access past approved end |
 
-### 7.1. Kiểm tra cả truy cập gián tiếp
+### 7.1. Check indirect access too
 
-Quyền \`SELECT\` trong DB không phải đường duy nhất. Một nhân viên có thể dùng chức năng **Export CSV**, truy cập file tạm qua signed URL hoặc đọc bảng BI chứa bản sao. Mỗi đường cần kiểm tra quyền tương ứng. Đối với URL có chữ ký, ghi **metadata về việc cấp/đã tải** mà không ghi nguyên URL trong audit hoặc báo cáo kiểm toán.
+Database `SELECT` is not the sole path. Staff can use **Export CSV**, access temp files via signed URLs, or query BI tables holding replicas. Check permissions on each path. For signed URLs, record **metadata about issuance/download** without logging the full signed URL in audits or reports.
 
-### 7.2. Nguyên tắc phát hiện quyền quá rộng
+### 7.2. Principles for spotting over-privilege
 
-Đừng chỉ đếm số tài khoản có vai trò “admin”. Cần xét quyền **hiệu lực** và quyền đọc/ghi thực tế của từng principal: quyền kế thừa, membership nhóm, tài khoản máy, role được assume, điều kiện chính sách, quyền chia sẻ ở resource và quyền chuyển tiếp qua service. Khi không thể phân tích hết, đánh dấu phạm vi chưa bao phủ thay vì khẳng định “đã kiểm toán toàn bộ IAM”.
+Do not merely count accounts named "admin." Inspect each principal's **effective permissions** and actual read/write reach: inherited permissions, group memberships, machine identities, assumable roles, policy conditions, resource-level shares, and service-forwarded permissions. When exhaustive analysis isn't possible, flag uncovered scope rather than claiming "all IAM was audited."
 
-## 8. Tối thiểu hóa dữ liệu: schema, API, event và phân tích
+## 8. Data minimization: schemas, APIs, events, and analytics
 
-**Yêu cầu chính sách:** Chỉ thu thập và xử lý những trường dữ liệu cần thiết cho mục đích đã xác định, phù hợp phạm vi người gọi và người nhận.
+**Policy requirement:** Collect and process only data fields necessary for defined purposes, appropriate to the caller and recipient scope.
 
-Các nguồn cấu hình cần đối chiếu:
+Config sources to reconcile:
 
-- Biểu mẫu thu thập và validate backend: có trường bắt buộc không cần thiết không?
-- Database schema và logic ghi: có lưu raw payload hoặc trường \`extra\` vượt mục đích không?
-- API DTO/GraphQL resolver: có trả trường nhạy cảm ở nested object hoặc qua tham số \`include\` không?
-- Event schema và subscription: có phát toàn bộ object tới topic chung không?
-- ETL và dashboard: có tải định danh rõ ràng khi báo cáo chỉ cần dữ liệu tổng hợp không?
-- File export: có che/lọc trường, giới hạn bản ghi, đích nhận và thời hạn không?
+- Collection forms and backend validators: are unneeded fields marked required?
+- Database schemas and write logic: are raw payloads or `extra` blobs persisted beyond purpose?
+- API DTOs / GraphQL resolvers: are sensitive fields exposed in nested objects or via `include` parameters?
+- Event schemas and subscriptions: are whole objects broadcast to shared topics?
+- ETLs and dashboards: are explicit identifiers loaded when reports need only aggregates?
+- File exports: are fields filtered/masked, record counts capped, and destinations/expiry enforced?
 
-Ví dụ tiêu chí kiểm thử:
+Example test criterion:
 
-> “Consumer đo hiệu năng học tập chỉ được nhận \`course_ref\`, \`lesson_ref\`, \`event_type\` và dữ liệu tổng hợp được duyệt; không nhận \`national_id\`, email, số điện thoại hoặc toàn bộ hồ sơ học sinh.”
+> "The learning performance consumer may receive only `course_ref`, `lesson_ref`, `event_type`, and approved aggregate metrics; never `national_id`, email, phone number, or full student profiles."
 
-Test cần kiểm tra **payload thực tế**, không chỉ sơ đồ kiến trúc. Bản dữ liệu dẫn xuất cũng có thể giúp tái định danh khi ghép nhiều nguồn; vì vậy không mặc định một trường đã hash là dữ liệu vô danh.
+Tests must inspect **actual payloads**, not just architecture diagrams. Derived datasets can still enable re-identification when joined across sources; never assume a hashed field is anonymous.
 
-## 9. Mã hóa, tokenization, masking và quản lý khóa
+## 9. Encryption, tokenization, masking, and key management
 
-**Yêu cầu chính sách:** Dữ liệu nhạy cảm được bảo vệ phù hợp trong lúc truyền, lưu, hiển thị và khi được giải mã; khóa và quyền sử dụng được giới hạn.
+**Policy requirement:** Sensitive data is appropriately protected in transit, at rest, in display, and during decryption; keys and usage rights are restricted.
 
-| Lớp cần đối chiếu | Cấu hình/thực trạng | Vấn đề cần tránh |
+| Layer to reconcile | Configuration / state | Issues to avoid |
 |---|---|---|
-| Truyền dữ liệu | TLS ở client, gateway, service và đích đối tác | TLS tại gateway nhưng truyền nội bộ không được bảo vệ theo thiết kế |
-| Lưu trữ | DB, disk, object storage, snapshot và backup có cơ chế mã hóa phù hợp | Chỉ mã hóa DB chính, bản xuất nằm ở kho khác không được bảo vệ |
-| Field-level encryption | Thuật toán, key scope, quyền giải mã, AAD/nonce theo thiết kế | Một workload quyền rộng giải mã dữ liệu ngoài mục đích |
-| KMS/HSM | Chính sách key, grants, rotation, audit, phân tách môi trường | Khóa production dùng trong môi trường thử nghiệm |
-| Tokenization | Vault/PSP, token scope, định danh liên kết, thu hồi | Coi token là dữ liệu công khai dù vẫn có năng lực giao dịch |
-| Masking | Định dạng che, quyền xem bản rõ, nơi áp dụng | Chỉ che ở UI nhưng trả bản rõ qua API/log |
-| Quản lý bí mật | Vault, vòng đời credential, quyền đọc | Lưu khóa trong mã nguồn hoặc log lỗi |
+| Data in transit | TLS across clients, gateways, services, and partner endpoints | TLS at gateway while internal hops lack designed protection |
+| Storage | DBs, disks, object storage, snapshots, and backups properly encrypted | Encrypting only primary DB while exports sit unprotected elsewhere |
+| Field-level encryption | Algorithms, key scopes, decryption rights, AAD/nonces per design | Broadly privileged workload decrypts data out of purpose |
+| KMS / HSM | Key policies, grants, rotation, audits, environment isolation | Production keys reused in test environments |
+| Tokenization | Vault/PSP, token scopes, linkable IDs, revocation | Treating tokens as public data when they retain transactional power |
+| Masking | Mask formats, plaintext view rights, enforcement points | Masking in UI only while leaking plaintext in API/logs |
+| Secret management | Vault, credential lifecycle, read permissions | Hardcoding keys in source code or error logs |
 
-**Không nhầm mã hóa với giới hạn mục đích hoặc lưu giữ.** Một tập dữ liệu mã hóa nhưng được giữ quá thời hạn hoặc chia sẻ cho đối tác không được phép vẫn có thể vi phạm yêu cầu chính sách. Hơn nữa, “mã hóa khi lưu” không giải quyết được lộ dữ liệu sau khi một service có quyền đã giải mã rồi export.
+**Never confuse encryption with purpose or retention limits.** An encrypted dataset kept past expiration or shared with an unauthorized partner can still violate policy. Furthermore, "encryption at rest" does not stop leaks after an authorized service decrypts and exports data.
 
-### 9.1. Bằng chứng không nên yêu cầu
+### 9.1. Evidence you should not request
 
-Để kiểm toán mã hóa và KMS, thông thường cần **metadata cấu hình, phạm vi quyền và kết quả thử với dữ liệu giả**, không cần mật khẩu, khóa riêng, API token sống hoặc bản rõ hồ sơ người dùng. Nếu phải xem bí mật vì một cuộc điều tra đặc biệt, cần thủ tục tách biệt, quyền được phê duyệt và biện pháp giảm lan truyền.
+Auditing encryption and KMS typically requires **configuration metadata, permission scopes, and synthetic test outcomes**—not passwords, private keys, live API tokens, or plaintext user profiles. If accessing secrets is required for a special investigation, use separate procedures, approved authorization, and spread minimization.
 
-## 10. Retention, deletion và các bản sao bị bỏ sót
+## 10. Retention, deletion, and overlooked copies
 
-**Yêu cầu chính sách:** Các loại dữ liệu được giữ và xóa theo mục đích, nghĩa vụ lưu và quyết định hợp lệ; quyền của chủ thể được thực hiện qua các nơi xử lý thuộc phạm vi.
+**Policy requirement:** Data categories are retained and deleted per purpose, retention duties, and valid decisions; subject rights are executed across in-scope processing locations.
 
-### 10.1. Ma trận “chính sách giữ – cấu hình – bằng chứng”
+### 10.1. "Retention policy – configuration – evidence" matrix
 
-| Nơi chứa | Cấu hình cần đối chiếu | Bằng chứng hành vi |
+| Storage location | Configurations to reconcile | Behavioral evidence |
 |---|---|---|
-| DB nghiệp vụ | TTL, job xóa, trạng thái bản ghi, lịch đối soát | Bản ghi kiểm thử hết hạn theo quy trình |
-| Object storage | Lifecycle theo bucket/prefix/version; quyền tải | Artifact hết quyền và được dọn đúng chính sách |
-| Queue/dead-letter queue | TTL, retry, retention, quyền consumer | Event bị xóa/không phát lại khi không còn căn cứ |
-| Cache và search index | TTL, invalidation, delete propagation | Không còn kết quả truy xuất thuộc phạm vi xóa |
-| Analytics/BI | Raw event retention, bảng dẫn xuất, extract | Không tồn tại bản sao thô ngoài hạn; dashboard phù hợp |
-| Log/tracing | Retention theo loại log, redaction, bản sao SIEM | Log không giữ payload và được dọn theo thời hạn |
-| Backup và replica | Chu kỳ, thời hạn, restore procedure | Cơ chế ngăn dữ liệu đã xóa tái xuất hiện trái chính sách sau restore |
-| Nhà cung cấp | Hợp đồng, API xóa, xác nhận, bản xử lý phụ | Có phản hồi và bằng chứng trong phạm vi có thể xác minh |
+| Operational DB | TTLs, deletion jobs, record states, reconciliation schedules | Test records expire per workflow |
+| Object storage | Bucket/prefix/version lifecycles; download rights | Artifacts lose access and purge per policy |
+| Queues / DLQs | TTLs, retries, retention, consumer permissions | Events purged/not replayed once basis ends |
+| Caches and search indexes | TTLs, invalidation, delete propagation | No retrievable results remain within deletion scope |
+| Analytics / BI | Raw event retention, derived tables, extracts | No expired raw copies remain; dashboards compliant |
+| Logs / tracing | Per-log retention, redaction, SIEM copies | Logs omit payloads and rotate on schedule |
+| Backups and replicas | Cadence, retention, restore procedures | Controls prevent deleted data from unlawfully resurfacing on restore |
+| Vendors | Contracts, deletion APIs, confirmations, subprocessing | Responses and proof within verifiable scope |
 
-Một quy tắc lưu giữ ở nơi chính **không tự áp sang mọi bản sao**. Quy trình audit phải lấy mẫu **chuỗi dữ liệu từ tạo → sử dụng → sao chép → chia sẻ → hết hạn/xóa**, đồng thời ghi rõ các ngoại lệ có nghĩa vụ lưu riêng.
+A retention rule on the primary store **does not automatically propagate to every copy**. Audit procedures must sample **the data chain from creation → use → copying → sharing → expiration/deletion**, noting exceptions with separate retention obligations.
 
-### 10.2. Kiểm tra xóa mà không phá dữ liệu thật
+### 10.2. Testing deletion without destroying real data
 
-Trong môi trường được phép, tạo hồ sơ giả với marker riêng; gửi yêu cầu xóa hoặc đợi TTL trong test; xác minh DB, cache, search, queue và hệ thống mô phỏng đối tác. Trên production, ưu tiên xem cấu hình, nhật ký tác vụ, thống kê hoàn thành và bằng chứng vận hành được phép thay vì chủ động xóa hồ sơ cá nhân.
+In an authorized environment, create synthetic profiles with unique markers; trigger deletion or wait for test TTLs; verify DBs, caches, search, queues, and mocked partner systems. In production, rely on configs, job logs, completion statistics, and authorized operational evidence rather than actively deleting real profiles.
 
-**Không kết luận “đã xóa hoàn toàn”** nếu chỉ thấy một endpoint trả HTTP 200/202. HTTP 202 thường là tiếp nhận tác vụ; cần theo dõi trạng thái hoàn tất và ngoại lệ. Khi có nghĩa vụ giữ chứng từ hoặc bằng chứng hợp lệ, cần tách dữ liệu còn giữ theo căn cứ khỏi phần phải xóa.
+**Never conclude "completely deleted"** just because an endpoint returned HTTP 200/202. HTTP 202 typically acknowledges intake; track completion states and exceptions. Where valid duties require holding invoices or proof, segregate retained data under its basis from items due for deletion.
 
-## 11. Đồng ý, phản đối, cookies và tracking đa kênh
+## 11. Consent, objection, cookies, and omnichannel tracking
 
-**Yêu cầu chính sách:** Khi hoạt động xử lý cần điều kiện cho phép/lựa chọn cụ thể, hệ thống không thực hiện xử lý trái lựa chọn; việc phản đối hoặc rút lại đồng ý có hiệu lực đúng phạm vi.
+**Policy requirement:** Where processing requires specific permission/choice conditions, systems do not process contrary to choice; objections or consent withdrawals take effect within proper scope.
 
-Các lớp cần đối chiếu:
+Layers to reconcile:
 
-1. **Giao diện/CMP:** người dùng có biết từng mục đích và có thể thay đổi lựa chọn không?
-2. **Tag manager/SDK:** tag chỉ khởi tạo theo điều kiện phù hợp hay tải trước rồi mới đọc lựa chọn?
-3. **Browser/mobile storage:** cookie và định danh phục vụ tracking còn được tạo sau khi chặn không?
-4. **Backend/API:** sự kiện được chuyển tới analytics/advertising ngay cả khi client không gửi không?
-5. **Queue/worker:** sự kiện đang đợi có được kiểm tra lại trạng thái trước khi gửi không?
-6. **Nhà cung cấp:** thay đổi lựa chọn có được truyền và xử lý trong phạm vi hợp đồng/công nghệ hỗ trợ không?
-7. **Audit lựa chọn:** có metadata tối thiểu để giải trình mà không tạo ra tracking mới không?
+1. **UI / CMP:** are users informed of each purpose and able to change choices?
+2. **Tag manager / SDK:** do tags initialize conditionally or load first and read choices afterward?
+3. **Browser / mobile storage:** are tracking cookies and IDs still created after blocking?
+4. **Backend / API:** are events forwarded to analytics/advertising even when the client sends nothing?
+5. **Queue / worker:** do queued events re-check preference state before dispatch?
+6. **Vendors:** are choice changes propagated and honored within contractual/technical limits?
+7. **Choice audit:** is minimal metadata kept for accountability without creating new tracking?
 
-### 11.1. Tình huống kiểm thử đối chiếu
+### 11.1. Reconciliation test scenarios
 
-| Trạng thái | Hành động thử | Kỳ vọng |
+| State | Test action | Expected outcome |
 |---|---|---|
-| Chưa có lựa chọn hợp lệ cho mục đích cần đồng ý | Mở website lần đầu | Không phát sự kiện tùy chọn trước điều kiện cho phép |
-| Đã từ chối analytics | Reload, mở tab mới, thực hiện sự kiện | Không gửi dữ liệu cho mục đích bị chặn |
-| Đang tracking rồi rút đồng ý | Chặn marketing trong phiên hiện tại | Sự kiện mới ngừng; SDK/queue được xử lý phù hợp |
-| Phản đối tiếp thị có hiệu lực | Hoàn tất giao dịch | Chức năng giao dịch có thể tiếp tục trên căn cứ phù hợp; không chuyển sự kiện tiếp thị trái lựa chọn |
-| Offline rồi kết nối lại | Thay đổi lựa chọn khi offline | Không flush những sự kiện không còn được phép |
+| No valid choice for consent-based purpose | Open site for the first time | No optional events emitted before permission condition is met |
+| Analytics declined | Reload, open new tab, trigger actions | No data sent for blocked purpose |
+| Tracking active, then consent withdrawn | Block marketing mid-session | New events stop; SDK/queues handled properly |
+| Valid marketing objection | Complete transaction | Transaction continues under valid basis; no marketing events forwarded against choice |
+| Offline, then reconnect | Change choice while offline | Do not flush events that are no longer permitted |
 
-**Phản đối** và **rút lại đồng ý** không phải hai thuật ngữ luôn tương đương. Kiểm toán phải kiểm tra chính sách theo từng **mục đích, cơ sở xử lý và luật áp dụng**, thay vì đánh đồng “người dùng tắt marketing” với “mọi dữ liệu đều phải dừng”.
+**Objection** and **consent withdrawal** are not always equivalent terms. Audits must verify policy per **purpose, processing basis, and applicable law**, rather than equating "user turned off marketing" with "all data processing must halt."
 
-## 12. Chia sẻ với đối tác và nơi xử lý dữ liệu
+## 12. Partner sharing and data processing locations
 
-Đối chiếu danh sách nhà cung cấp được phê duyệt với **egress thực tế**: domain, endpoint, webhook, cloud storage, event subscription, kết nối BI, cổng thanh toán và SDK. Nhà cung cấp mới có thể được thêm thông qua cấu hình tag manager hoặc backend mà không qua review hợp đồng.
+Reconcile the approved vendor list against **actual network egress**: domains, endpoints, webhooks, cloud storage, event subscriptions, BI connectors, payment gateways, and SDKs. New vendors can slip in via tag manager or backend configs without contract review.
 
-| Chính sách | Cấu hình/bằng chứng | Câu hỏi khi đối chiếu |
+| Policy | Configuration / evidence | Reconciliation questions |
 |---|---|---|
-| Chỉ bên nhận được phép | Egress policy, danh sách vendor, webhook targets | Có domain hoặc tài khoản đích ngoài inventory không? |
-| Chỉ chia sẻ trường cần thiết | API/event schema và payload giả lập | Đối tác có nhận hồ sơ đầy đủ thay vì token hoặc kết quả không? |
-| Chỉ trong khu vực được phê duyệt | Cloud region, cấu hình backup, vendor data location | Có bản sao, subprocessor hoặc failover ngoài phạm vi không? |
-| Giữ và xóa theo hợp đồng | DPA/thoả thuận, retention settings, deletion API | Có kiểm chứng xử lý và ngoại lệ của bên nhận không? |
-| Hỗ trợ quyền chủ thể | Quy trình tiếp nhận, chuyển yêu cầu và xác nhận | Có thể tìm bản sao đã chia sẻ để thực hiện quyền hợp lệ không? |
-| Ứng phó sự cố | Đầu mối, phạm vi log, lịch sử sự kiện | Bên nhận có thể cung cấp bằng chứng đúng phạm vi khi cần không? |
+| Authorized recipients only | Egress policies, vendor register, webhook targets | Any uninventoried target domains or accounts? |
+| Only necessary fields shared | API/event schemas and synthetic payloads | Do partners get full profiles instead of tokens or outcomes? |
+| Approved regions only | Cloud regions, backup configs, vendor data locations | Any copies, subprocessors, or failovers outside scope? |
+| Retain & delete per contract | DPAs/agreements, retention settings, deletion APIs | Verified recipient handling and exceptions? |
+| Support subject rights | Intake, forwarding, and confirmation workflows | Can shared copies be located to fulfill valid rights? |
+| Incident response | Contacts, log scope, event history | Can recipients supply scoped evidence when needed? |
 
-Hợp đồng ghi “xóa theo yêu cầu” không tự chứng minh một lần xóa đã được thực hiện. Với phần nằm ngoài khả năng trực tiếp quan sát, cần đánh giá bằng chứng của bên xử lý, kiểm soát hợp đồng, kiểm toán độc lập hoặc xác nhận phù hợp, và nêu **giới hạn mức độ bảo đảm**.
+A contract saying "delete on request" does not prove a deletion happened. For parts outside direct observation, evaluate processor evidence, contractual controls, independent audits, or appropriate attestations, and document **assurance limits**.
 
-## 13. Nhật ký, giám sát và sự phù hợp với Privacy by Design
+## 13. Logging, monitoring, and Privacy by Design alignment
 
-Log vừa giúp giải trình vừa có thể trở thành kho dữ liệu cá nhân nhạy cảm. Khi audit log, đối chiếu:
+Logs support accountability yet can become sensitive personal data stores. When auditing logs, reconcile:
 
-- **Mục đích ghi log:** phát hiện sự cố, kiểm toán quyền, vận hành hay phân tích; không tự tái sử dụng log để lập hồ sơ hành vi ngoài mục đích.
-- **Độ chi tiết:** metadata theo sự kiện có đủ hay đang ghi raw payload, token, số định danh hoặc query string nhạy cảm?
-- **Phân quyền:** ai được xem log, được xuất log và cấu hình redaction; truy cập log có audit không?
-- **Retention:** các nguồn app, gateway, SIEM, APM và DLQ có cùng chính sách hoặc chính sách riêng có căn cứ không?
-- **Tính toàn vẹn:** quyền sửa/xóa log, cảnh báo collector ngừng, đồng bộ thời gian và khoảng trống sự kiện.
-- **Độ bao phủ:** những đường xuất dữ liệu qua UI, API, DB, object storage, BI và đối tác có tín hiệu phù hợp không?
+- **Logging purpose:** incident detection, access auditing, operations, or analytics; never repurpose logs for unauthorized behavioral profiling.
+- **Granularity:** is event metadata enough, or are raw payloads, tokens, ID numbers, or sensitive query strings logged?
+- **Access control:** who views logs, exports logs, and configures redaction; is log access audited?
+- **Retention:** do app, gateway, SIEM, APM, and DLQ sources share consistent policies or justified separate ones?
+- **Integrity:** log edit/delete permissions, collector-stoppage alerts, clock sync, and event gaps.
+- **Coverage:** do export paths via UI, API, DB, object storage, BI, and partners emit appropriate signals?
 
-Ví dụ phát hiện: chính sách tuyên bố **không ghi số định danh trong log**, nhưng hệ thống APM tự gắn \`http.request.body\` chứa ảnh OCR và mã giấy tờ. Nhóm kiểm toán cần ghi bằng chứng đã che, phạm vi ảnh hưởng, owner và phương án lọc tại nguồn; không sao chép toàn bộ nội dung OCR vào báo cáo audit.
+Example finding: policy declares **never log national ID numbers**, yet APM automatically attaches `http.request.body` holding OCR images and document IDs. Auditors must document redacted evidence, impact scope, owner, and source-filtering plan; never paste full OCR contents into the audit report.
 
-### 13.1. Bằng chứng audit cũng cần được bảo vệ
+### 13.1. Audit evidence itself needs protection
 
-Ảnh chụp màn hình cấu hình có thể lộ credential, tên tài khoản nội bộ hoặc hồ sơ người dùng. Ưu tiên **snapshot cấu hình đã loại bí mật, metadata từ API quản trị, mã hash/ID artifact và kết quả kiểm thử dữ liệu giả**. Bản gốc có thể được bảo vệ trong kho chứng cứ hạn quyền, còn báo cáo cho quản lý dùng trích dẫn đã che.
+Configuration screenshots can expose credentials, internal usernames, or user profiles. Prefer **secret-scrubbed config snapshots, admin API metadata, artifact hashes/IDs, and synthetic test results**. Originals can be secured in a restricted evidence vault while management reports use redacted excerpts.
 
-## 14. Tự động hóa đối chiếu bằng Policy as Code
+## 14. Automating reconciliation with Policy as Code
 
-**Policy as Code** là cách diễn đạt một phần yêu cầu kiểm soát bằng luật có cấu trúc để kiểm tra lặp lại trong CI/CD hoặc công cụ kiểm toán. Nó **không thay thế** việc đánh giá mục đích, tính cần thiết, hợp đồng và quyền của chủ thể khi những điều này cần phán đoán có bối cảnh.
+**Policy as Code** expresses a subset of control requirements as structured rules for repeatable checking in CI/CD or audit tooling. It **does not replace** assessments of purpose, necessity, contracts, and subject rights where contextual judgment is needed.
 
-### 14.1. Ví dụ khai báo kỳ vọng
+### 14.1. Example expected declaration
 
 ~~~yaml
-# Bộ quy tắc minh họa; không phải schema của một công cụ cụ thể
+# Illustrative ruleset; not any specific tool's schema
 control_id: PRV-RET-001
-title: "Artifact xuất dữ liệu chỉ được giữ trong thời hạn đã duyệt"
+title: "Data export artifacts may only be retained within approved limits"
 scope:
   environment: production
   resource_type: personal_data_export_storage
@@ -349,7 +349,7 @@ expected:
   access: private
   encryption: enabled
   lifecycle_rule: required
-  max_retention_days: 14  # Ví dụ nội bộ giả định, không phải chuẩn pháp luật
+  max_retention_days: 14  # Hypothetical internal example, not a legal standard
   deletion_on_expiry: required
 evidence:
   configuration_source: infrastructure_inventory
@@ -357,9 +357,9 @@ evidence:
 owner: data_platform_team
 ~~~
 
-Đoạn YAML giúp mô tả tiêu chí và phương pháp xác minh; công cụ thực tế còn phải định nghĩa cách lấy **cấu hình hiệu lực**, kiểm tra versioning/backup, exception hợp lệ và kết quả xóa. Con số 14 chỉ là ví dụ của một chính sách giả định.
+This YAML outlines criteria and verification methods; actual tooling must define how to fetch **effective configuration**, verify versioning/backups, check valid exceptions, and confirm deletion results. The number 14 is only an example from a hypothetical policy.
 
-### 14.2. Pseudocode đối chiếu
+### 14.2. Reconciliation pseudocode
 
 ~~~text
 for each control in approved_privacy_controls:
@@ -382,56 +382,56 @@ for each control in approved_privacy_controls:
     never_mark_PASS_if_material_evidence_is_missing()
 ~~~
 
-Lưu ý: công cụ này không nên có quyền tự thay đổi production khi nhiệm vụ chỉ là audit. Việc khắc phục có thể đi qua IaC/pull request có kiểm soát, phê duyệt và kiểm thử. Các bản dump cấu hình phải được lọc bí mật trước khi lưu.
+Note: this tool must not hold write access to alter production when its mandate is solely auditing. Remediation should flow through controlled IaC/pull requests with approvals and testing. Config dumps must have secrets stripped before storage.
 
-### 14.3. Các phép kiểm có thể tự động hóa
+### 14.3. Automatable checks
 
-| Phép kiểm | Dữ liệu đầu vào | Kết quả |
+| Check | Input data | Outcome |
 |---|---|---|
-| Bucket public access | Inventory và policy storage chỉ đọc | Cảnh báo nếu nơi chứa dữ liệu cá nhân có đường truy cập ngoài chính sách |
-| KMS grant quá rộng | Grants hiệu lực và danh sách workload được phép | Finding về quyền giải mã sai phạm vi |
-| Event schema có trường nhạy cảm mới | Schema registry và data classification | Yêu cầu review trước khi consumer nhận thêm dữ liệu |
-| Retention lệch | Chính sách retention và lifecycle/TTL của từng nơi | Finding có nơi lưu, phiên bản và mốc kiểm tra |
-| Tracking chạy trước lựa chọn | Automated browser với dữ liệu giả | Cảnh báo network request ngoài điều kiện cho phép |
-| API field exposure | Contract test theo vai trò/tenant | Báo trường cấm hoặc response thừa |
-| Log redaction | Canary giả và pipeline logging test | Phát hiện giá trị canary trong log/trace |
-| Service nhận dữ liệu ngoài scope | Event subscriber inventory và quyền đọc topic | Finding về consumer mới, quyền ngoài mục đích |
+| Bucket public access | Inventory and read-only storage policies | Alerts if personal-data storage exposes paths outside policy |
+| Overly broad KMS grants | Effective grants and allowed workload lists | Findings on out-of-scope decryption rights |
+| Event schema adds sensitive fields | Schema registry and data classification | Requires review before consumers receive extra data |
+| Retention drift | Retention policies and per-store lifecycles/TTLs | Findings citing store, version, and check timestamp |
+| Pre-choice tracking | Automated browser with synthetic data | Flags network requests firing outside permitted conditions |
+| API field exposure | Role/tenant contract tests | Flags prohibited fields or excessive responses |
+| Log redaction | Synthetic canary and logging pipeline tests | Detects canary values in logs/traces |
+| Out-of-scope service consumption | Event subscriber inventory and topic read ACLs | Findings on new consumers or out-of-purpose permissions |
 
-**Hạn chế:** scan IaC không thấy mọi thay đổi trực tiếp qua console; test staging không phản ánh mọi flag production; phép kiểm endpoint không biết hợp đồng có phù hợp nếu không được gắn nguồn yêu cầu. Vì vậy kết luận phải ghi loại bằng chứng và phạm vi bao phủ.
+**Limitations:** IaC scans miss manual console edits; staging tests miss production flags; endpoint checks do not know whether contracts fit unless tied to requirement sources. Conclusions must therefore cite evidence types and coverage scope.
 
-## 15. Lấy mẫu và bảo toàn bằng chứng kiểm toán
+## 15. Sampling and preserving audit evidence
 
-Không phải lúc nào cũng khả thi khi kiểm tra thủ công 100% tài nguyên, đối tác và tenant. Cách lấy mẫu cần phù hợp với rủi ro, có thể kết hợp:
+Manually inspecting 100% of resources, partners, and tenants is not always feasible. Sampling should align with risk and may combine:
 
-- **Chọn có chủ đích:** kho chứa dữ liệu trẻ em, tài chính, định danh hoặc đối tượng có quyền export lớn.
-- **Chọn theo thay đổi:** nguồn mới, API mới, nhà cung cấp mới, quyền IAM vừa mở rộng.
-- **Chọn ngẫu nhiên:** một số bản ghi/tenant không thuộc nhóm nổi bật để phát hiện kiểm soát thiếu nhất quán.
-- **Chọn theo sự cố:** điểm từng phát hiện sai lệch, audit log bị mất, retention job không chạy.
-- **Kiểm tra toàn bộ tự động:** những cấu hình có thể enumerate và so sánh an toàn ở quy mô lớn.
+- **Purposive selection:** stores holding children's, financial, identity data, or principals with broad export rights.
+- **Change-based selection:** new sources, APIs, vendors, or recently expanded IAM permissions.
+- **Random selection:** non-highlighted records/tenants to uncover inconsistent controls.
+- **Incident-driven selection:** areas with past discrepancies, lost audit logs, or failed retention jobs.
+- **Full automated checks:** configurations safely enumerable and comparable at scale.
 
-Một mẫu đúng không bảo đảm mọi tài nguyên chưa kiểm tra đều đúng. Báo cáo phải nêu **mẫu số, tiêu chí chọn mẫu, khoảng thời gian, vùng dữ liệu không kiểm tra và giới hạn suy rộng**.
+A clean sample does not guarantee every unchecked resource is compliant. Reports must specify **sample size, selection criteria, timeframe, unexamined regions, and extrapolation limits**.
 
-### 15.1. Một bản ghi bằng chứng cần những gì?
+### 15.1. What should an evidence record contain?
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| \`evidence_id\`, \`control_id\` | Liên kết bằng chứng với yêu cầu cụ thể |
-| \`source_ref\`, \`resource_ref\` | Xác định hệ thống và tài nguyên, không chứa bí mật |
-| \`captured_at_utc\`, \`effective_at\` | Phân biệt lúc thu với lúc cấu hình có hiệu lực |
-| \`environment\`, \`tenant_scope\`, \`version\` | Có thể tái lập và giới hạn kết luận |
-| \`collection_method\`, \`collector_role\` | Nguồn và phương pháp lấy cấu hình/bằng chứng |
-| \`expected\`, \`observed\`, \`status\` | Nội dung so sánh theo tiêu chí |
-| \`limitations\` | Nguồn chưa xem, log thiếu hoặc nhà cung cấp chưa xác nhận |
-| \`integrity_ref\` | Hash/chứng cứ toàn vẹn khi cần và phù hợp |
-| \`retention_policy_ref\` | Thời hạn lưu bằng chứng audit |
+| `evidence_id`, `control_id` | Links evidence to specific requirement |
+| `source_ref`, `resource_ref` | Identifies system and resource without containing secrets |
+| `captured_at_utc`, `effective_at` | Distinguishes capture time from when configuration took effect |
+| `environment`, `tenant_scope`, `version` | Enables reproducibility and bounds conclusions |
+| `collection_method`, `collector_role` | Origin and method used to collect configs/evidence |
+| `expected`, `observed`, `status` | Comparison details against criteria |
+| `limitations` | Unexamined sources, missing logs, or unconfirmed vendors |
+| `integrity_ref` | Integrity hashes/proof when needed and appropriate |
+| `retention_policy_ref` | Retention limit for audit evidence itself |
 
-**Chain of custody** hoặc hash có thể cần khi audit được dùng làm bằng chứng điều tra tranh chấp hay sự cố; mục tiêu và thủ tục phụ thuộc bối cảnh. Hash của một file cấu hình giúp kiểm tra byte sau khi thu, không chứng minh nội dung đã đúng từ trước. Không tự tạo kho lưu bản rõ khách hàng để tăng mức độ “bằng chứng”.
+**Chain of custody** or hashes may be required when audits support dispute or incident investigations; goals and procedures depend on context. Hashing a config file verifies bytes post-capture, not that contents were originally truthful. Never build a store of plaintext customer records just to bolster "evidence."
 
-## 16. Phân loại sai lệch, đánh giá rủi ro và xử lý ngoại lệ
+## 16. Classifying discrepancies, assessing risk, and handling exceptions
 
-Khi phát hiện sự không khớp, cần tách **sự thật quan sát được** khỏi **nguyên nhân, hậu quả và mức ưu tiên**.
+When encountering mismatches, separate **observed facts** from **root causes, consequences, and priorities**.
 
-### 16.1. Mẫu finding
+### 16.1. Finding template
 
 ~~~yaml
 finding_id: AUD-DEMO-042
@@ -455,174 +455,174 @@ remediation:
 exception_ref: null
 ~~~
 
-Dữ liệu ở trên là ví dụ, không phải phát hiện thực tế. Mức độ nghiêm trọng phải cân nhắc dữ liệu liên quan, số chủ thể, khả năng tiếp cận, rủi ro tái định danh, tính dễ bị tổn thương, mục đích, hiệu lực kiểm soát bổ sung và nghĩa vụ pháp lý áp dụng.
+The data above is illustrative, not a live finding. Severity ratings must consider involved data, subject counts, reachability, re-identification risk, vulnerability, purpose, compensating controls, and applicable legal obligations.
 
-### 16.2. Phân biệt ba trường hợp
+### 16.2. Distinguishing three cases
 
-1. **Không tuân thủ được xác minh:** cấu hình/hành vi trái yêu cầu đã xác định, có bằng chứng đủ kết luận.
-2. **Không đủ bằng chứng:** thiếu quyền xem nguồn, vendor chưa cung cấp log, data map chưa đầy đủ hoặc không quan sát được hành vi.
-3. **Ngoại lệ được xem xét:** hoạt động có căn cứ xử lý/nhu cầu đặc thù và đã được phê duyệt đúng quy trình, trong giới hạn pháp luật cho phép.
+1. **Verified non-compliance:** configuration/behavior violates defined requirements with conclusive evidence.
+2. **Insufficient evidence:** lacking source read access, missing vendor logs, incomplete data maps, or unobservable behavior.
+3. **Considered exception:** activity has a valid processing basis/specific need and formal approval within statutory bounds.
 
-Ngoại lệ phải có **cơ sở, phạm vi, chủ sở hữu, biện pháp bù trừ, hạn hiệu lực và mốc rà soát**. Không chấp nhận lý do “đang debug” nếu quyền hoặc dữ liệu được mở rộng vô thời hạn. Những yêu cầu pháp luật bắt buộc không thể bị vô hiệu bằng một ticket ngoại lệ.
+Exceptions must record **rationale, scope, owner, compensating controls, expiration, and review milestones**. Reject "temporary debug" excuses if permissions or data exposure stay open indefinitely. Mandatory statutory requirements cannot be waived via an exception ticket.
 
-### 16.3. Xác minh khắc phục
+### 16.3. Verifying remediation
 
-Sau khi engineering sửa:
+After engineering fixes:
 
-- Đọc lại **cấu hình hiệu lực**, không chỉ xem pull request đã merge.
-- Chạy lại test với trường hợp từng thất bại và các nhánh liên quan.
-- Kiểm tra tác động phụ: thay quyền, thay retention có ảnh hưởng dịch vụ thiết yếu hoặc nghĩa vụ lưu khác không?
-- Xác định sai lệch đã tồn tại bao lâu và có dữ liệu nào **đã bị thu/chia sẻ sai trước khi sửa** không. Chặn luồng mới không tự thu hồi bản sao cũ.
-- Cập nhật trạng thái finding, bằng chứng, rủi ro còn lại và quyết định đóng; nếu liên quan sự cố thì kích hoạt quy trình tương ứng.
+- Re-read **effective configurations**, not just the merged pull request.
+- Re-run tests for failed cases and adjacent branches.
+- Check side effects: did permission or retention changes break essential services or other retention duties?
+- Determine how long the drift existed and whether data was **improperly collected/shared prior to the fix**. Blocking new flows does not automatically recall old copies.
+- Update finding status, evidence, residual risk, and closure decision; trigger incident workflows if applicable.
 
-## 17. Tránh configuration drift sau kỳ kiểm toán
+## 17. Preventing configuration drift after the audit
 
-**Configuration drift** là trạng thái cấu hình thực tế dần lệch khỏi thiết kế hoặc chính sách được phê duyệt do thay đổi thủ công, cập nhật vendor, cấu hình theo tenant hoặc hệ thống mới chưa được đưa vào quản trị.
+**Configuration drift** occurs when live settings gradually diverge from approved designs or policies through manual edits, vendor updates, per-tenant tweaks, or ungoverned new systems.
 
-Các cơ chế phòng ngừa có thể gồm:
+Preventive mechanisms can include:
 
-| Biện pháp | Khi nào có ích | Điều cần chú ý |
+| Measure | When useful | Key watchpoints |
 |---|---|---|
-| Infrastructure/Policy as Code | IAM, storage, retention, network, KMS | Kiểm tra cấu hình triển khai thực tế ngoài IaC |
-| Review schema/data contract | API, event, database, webhook | Trường mới phải được phân loại và kiểm tra bên nhận |
-| CI privacy tests | Consent, field masking, API auth, log redaction | Chạy thêm test tích hợp và môi trường phù hợp |
-| Runtime configuration inventory | Cloud, SaaS, feature flag, per-tenant override | Không bỏ sót quyền kế thừa và vendor |
-| Drift alert | Retention thay đổi, bucket public, KMS grant rộng | Giảm false positive, có owner xử lý |
-| Periodic access review | Nhân sự, service account, nhà cung cấp | Quyền cũ sau đổi vai trò và tài khoản không dùng |
-| Vendor change review | SDK, subprocessor, data region, retention | Cần kiểm chứng sau cập nhật của vendor |
-| Trigger DPIA/PIA | Mục đích, nhóm dữ liệu, quy mô hoặc rủi ro thay đổi | Không chỉ cập nhật tài liệu; cần cập nhật controls và test |
+| Infrastructure / Policy as Code | IAM, storage, retention, network, KMS | Inspect live deployments outside IaC |
+| Schema / data contract reviews | APIs, events, databases, webhooks | New fields must be classified and checked for recipients |
+| CI privacy tests | Consent, field masking, API auth, log redaction | Supplement with integration and target-environment tests |
+| Runtime configuration inventory | Cloud, SaaS, feature flags, per-tenant overrides | Do not overlook inherited permissions and vendors |
+| Drift alerts | Retention changes, public buckets, broad KMS grants | Reduce false positives; assign owners to respond |
+| Periodic access reviews | Personnel, service accounts, vendors | Stale permissions after role changes and unused accounts |
+| Vendor change reviews | SDKs, subprocessors, data regions, retention | Re-verify following vendor updates |
+| DPIA/PIA triggers | Changes in purpose, data types, scale, or risk | Do not just edit docs; update controls and tests |
 
-Kiểm soát **liên tục** không có nghĩa xuất toàn bộ cấu hình nhạy cảm mỗi phút. Chọn lịch theo rủi ro, phát hiện thay đổi có ý nghĩa, giảm dữ liệu bằng chứng và bảo vệ kho kiểm toán.
+**Continuous** control checks do not mean exporting every sensitive config every minute. Schedule based on risk, detect meaningful changes, minimize evidence data, and protect the audit store.
 
-## 18. Tình huống xuyên suốt: Nền tảng giáo dục đổi nhà cung cấp analytics
+## 18. End-to-end scenario: Education platform switches analytics vendor
 
-### 18.1. Cam kết và thay đổi
+### 18.1. Commitments and changes
 
-Một nền tảng giáo dục có người dùng là học sinh, giáo viên và người giám hộ. Chính sách nêu rằng thống kê sản phẩm chỉ dùng những dữ liệu cần thiết, xử lý theo lựa chọn hợp lệ, không sử dụng thông tin giấy tờ để quảng cáo, và dữ liệu cá nhân được giữ theo ma trận retention được duyệt.
+An education platform serves students, teachers, and guardians. Its policy states product analytics uses only necessary data, respects valid choices, never uses ID document info for advertising, and retains personal data per the approved retention matrix.
 
-Nhóm phát triển thay công cụ analytics, bổ sung event từ backend và chuyển kho báo cáo sang dịch vụ đám mây khác. Đội kiểm toán cần đối chiếu **chính sách hiện hành với cấu hình mới** trên cả client lẫn server.
+The engineering team swaps analytics tools, adds backend events, and migrates reporting to another cloud service. The audit team must reconcile **current policy against the new configuration** on both client and server.
 
-### 18.2. Kế hoạch đối chiếu
+### 18.2. Reconciliation plan
 
-| Kiểm soát | Nguồn yêu cầu | Cấu hình/đường dữ liệu | Phép thử và bằng chứng |
+| Control | Requirement source | Config / data path | Test and evidence |
 |---|---|---|---|
-| Theo dõi tùy chọn | Thông báo tracking và quy tắc lựa chọn | CMP, SDK, tag manager, event worker | Tài khoản giả chưa cho phép không phát analytics |
-| Giảm trường | Data inventory, hợp đồng chia sẻ | Event schema, adapter, warehouse ingestion | Không có tên, số giấy tờ, email hoặc payload học tập không cần |
-| Bên nhận | Danh sách vendor, hợp đồng đã duyệt | Egress destination, SDK endpoint, webhook | Đích thực tế khớp inventory, không có shadow integration |
-| Retention | Ma trận thời hạn theo mục đích | Data lake TTL, partition cleanup, backup, DLQ | Đối soát cấu hình và test dọn artifact giả |
-| Quyền truy cập | IAM và quy tắc vai trò | BI, data lake, service account, export | Giáo viên/nhân viên không được đọc sai phạm vi |
-| Quyền của chủ thể | DSR runbook và cam kết minh bạch | Job xóa, partner API, log trạng thái | Yêu cầu giả được xử lý và có xác nhận phù hợp |
-| Log | Logging policy | API gateway, APM, event pipeline | Canary giả không xuất hiện trong trace hoặc alert |
+| Choice tracking | Tracking notice and choice rules | CMP, SDK, tag manager, event worker | Synthetic unconsented account emits no analytics |
+| Field minimization | Data inventory, sharing contracts | Event schemas, adapters, warehouse ingestion | No names, ID numbers, emails, or unneeded learning payloads |
+| Recipients | Approved vendor register, contracts | Egress destinations, SDK endpoints, webhooks | Live destinations match inventory; no shadow integrations |
+| Retention | Purpose-based retention matrix | Data lake TTLs, partition cleanup, backups, DLQs | Config reconciliation and synthetic artifact cleanup tests |
+| Access controls | IAM and role rules | BI, data lake, service accounts, exports | Teachers/staff cannot read outside authorized scope |
+| Subject rights | DSR runbook and transparency promises | Deletion jobs, partner APIs, status logs | Synthetic request processed with proper confirmation |
+| Logging | Logging policy | API gateway, APM, event pipelines | Synthetic canary absent from traces and alerts |
 
-### 18.3. Phát hiện mẫu
+### 18.3. Sample findings
 
-Giả sử các quan sát trong môi trường được phép cho thấy:
+Suppose authorized environment observations show:
 
-1. Tag manager áp đúng trạng thái “analytics blocked” trên trình duyệt.
-2. Backend queue **không kiểm tra lại lựa chọn** và vẫn gửi sự kiện phân tích đã xếp hàng.
-3. Event schema mới mang thêm \`guardian_email\` dù báo cáo không cần trường đó.
-4. Lifecycle rule của kho analytics chỉ áp lên dữ liệu mới; các partition cũ không được quản lý bởi cùng quy tắc.
-5. Phần dashboard cho giáo viên vẫn chỉ hiển thị kết quả của lớp phụ trách.
+1. Tag manager enforces "analytics blocked" properly in the browser.
+2. Backend queue **fails to re-check preferences** and still dispatches already-queued analytics events.
+3. New event schema carries `guardian_email` even though reports do not need it.
+4. Analytics store lifecycle rules apply only to new data; legacy partitions are not governed by the same rule.
+5. Teacher dashboards still show results strictly for assigned classes.
 
-**Không được kết luận PASS toàn bộ** vì mục 1 và 5 đạt. Cần tạo finding riêng cho mục 2–4, ghi phạm vi và rủi ro đối với trẻ/người giám hộ, đồng thời xác định dữ liệu đã chuyển/lưu trước thời điểm sửa.
+**Do not conclude overall PASS** just because items 1 and 5 pass. Create separate findings for items 2–4, documenting scope and risks to children/guardians, while identifying data transferred or stored prior to fixes.
 
-### 18.4. Cách khắc phục theo từng phát hiện
+### 18.4. Remediation per finding
 
-**Backend tracking:** áp kiểm tra lựa chọn theo mục đích ngay trước thời điểm gửi, bao gồm retry/offline queue; test trạng thái thay đổi khi event đang chờ. 
+**Backend tracking:** enforce purpose-based preference checks immediately before dispatch, including retry/offline queues; test preference changes while events sit in queue.
 
-**Overcollection:** đổi event schema sang allowlist, cập nhật contract nhà cung cấp, đánh giá dữ liệu \`guardian_email\` đã được gửi trước đó và xử lý bản sao theo nghĩa vụ phù hợp.
+**Overcollection:** switch event schemas to allowlists, update vendor contracts, assess previously transmitted `guardian_email` data, and handle copies per applicable duties.
 
-**Retention:** rà soát phạm vi partition, dữ liệu lịch sử, backup và khả năng xóa; xác minh job dọn với dữ liệu giả và có bằng chứng xử lý. Không kéo dài lưu trữ toàn bộ chỉ vì chưa có job migration.
+**Retention:** inspect partition scope, legacy data, backups, and deletion capabilities; test cleanup jobs with synthetic data and collect handling proof. Never extend retention globally merely because a migration job isn't built yet.
 
-**Điều phối:** chủ sản phẩm, privacy, security, data platform và vendor cùng xác định mốc xử lý, điều kiện tiếp tục triển khai và đánh giá tác động quyền riêng tư nếu giả định cũ đã thay đổi.
+**Coordination:** product owners, privacy, security, data platform, and vendors jointly establish remediation milestones, rollout conditions, and privacy impact reviews if prior assumptions changed.
 
-### 18.5. Báo cáo kết luận đúng
+### 18.5. Writing an accurate audit conclusion
 
-Một kết luận phù hợp là: “Kiểm soát hiển thị dashboard và chặn client đáp ứng các ca thử đã thực hiện; tuy nhiên, kiểm soát server-side tracking, lọc trường và lifecycle dữ liệu lịch sử không phù hợp với tiêu chí đã duyệt tại thời điểm kiểm tra. Cần khắc phục, đánh giá dữ liệu đã xử lý và kiểm thử lại trước khi đóng phát hiện.”
+An appropriate conclusion is: "Dashboard display controls and client-side blocking passed the executed test cases; however, server-side tracking controls, field filtering, and historical data lifecycles did not align with approved criteria at the time of inspection. Remediation, assessment of already-processed data, and retesting are required before closing findings."
 
-Không dùng câu “đã bảo vệ quyền riêng tư” một cách tuyệt đối khi còn nguồn hoặc tenant chưa được kiểm tra.
+Never use absolute statements like "privacy is fully protected" while untested sources or tenants remain.
 
-## 19. Báo cáo kiểm toán và chỉ số theo dõi
+## 19. Audit reporting and tracking metrics
 
-### 19.1. Báo cáo cần có
+### 19.1. What a report needs
 
-Một báo cáo audit dễ tái kiểm nên trình bày:
+An easily retestable audit report should present:
 
-1. **Phạm vi và nguồn yêu cầu:** policy version, hệ thống, thời kỳ, tenant và loại dữ liệu.
-2. **Phương pháp:** cấu hình được trích xuất như thế nào, test gì, mẫu bao nhiêu.
-3. **Kết quả theo control ID:** PASS, FAIL, UNKNOWN, NOT APPLICABLE kèm bằng chứng liên kết.
-4. **Phát hiện và tác động:** nguyên nhân kỹ thuật, nhóm dữ liệu/chủ thể, nguy cơ cụ thể.
-5. **Giới hạn:** nguồn chưa kiểm chứng, bên nhận chưa cung cấp thông tin, test chỉ chạy staging.
-6. **Khắc phục:** hành động, owner, hạn mục tiêu, ưu tiên, phép test lại và rủi ro còn lại.
-7. **Ngoại lệ:** quyết định, người có thẩm quyền, phạm vi và ngày cần xem lại.
-8. **Đóng vòng:** trạng thái kiểm chứng sau sửa và các trigger đánh giá tiếp theo.
+1. **Scope and requirement sources:** policy versions, systems, period, tenants, and data types.
+2. **Methodology:** how configs were extracted, what tests ran, sample sizes.
+3. **Results by control ID:** PASS, FAIL, UNKNOWN, NOT APPLICABLE with linked evidence.
+4. **Findings and impact:** technical causes, affected data/subject groups, specific harms.
+5. **Limitations:** unverified sources, unresponsive recipients, staging-only tests.
+6. **Remediation:** actions, owners, target dates, priorities, retest methods, and residual risks.
+7. **Exceptions:** decisions, competent authorities, scopes, and review dates.
+8. **Loop closure:** post-fix verification states and follow-up review triggers.
 
-### 19.2. Chỉ số hữu ích
+### 19.2. Useful metrics
 
-| Chỉ số | Ý nghĩa | Cảnh báo khi diễn giải |
+| Metric | Meaning | Interpretation warning |
 |---|---|---|
-| Coverage theo data flow | Bao nhiêu nguồn, API, kho, bên nhận trong phạm vi đã đối chiếu | Tỷ lệ cao không nói lên nguồn chưa có trong inventory |
-| Truy vết yêu cầu | Tỷ lệ yêu cầu có control và evidence ref rõ ràng | “Đã gắn control” chưa chứng minh control đạt |
-| Cấu hình lệch | Số finding theo loại và mức rủi ro | Tăng số phát hiện có thể vì giám sát tốt hơn |
-| Thời gian phát hiện drift | Từ lúc đổi cấu hình đến khi ghi nhận sai lệch | Cần biết chính xác thời điểm cấu hình đổi |
-| Thời gian khắc phục | Từ finding đến khi chứng minh đã sửa | Không tính đóng ticket khi chưa test lại |
-| Tỷ lệ kiểm thử lại đạt | Finding đã được retest thành công | Phải kiểm tra rủi ro ở kênh liên quan |
-| Ngoại lệ quá hạn | Số ngoại lệ còn hiệu lực quá thời gian duyệt | Không mặc định gia hạn bằng cách đổi ngày |
-| UNKNOWN/thiếu bằng chứng | Tỷ lệ kiểm soát chưa thể kết luận | Nên giảm bằng tăng độ bao phủ hoặc chất lượng chứng cứ |
-| Quyền chủ thể và retention | Tỷ lệ xử lý đúng vòng đời dữ liệu trong phạm vi | Xóa nguồn không tự bao gồm backup và bên nhận |
+| Coverage by data flow | How many sources, APIs, stores, and recipients in scope were reconciled | High rates hide sources missing from inventory |
+| Requirement traceability | Percentage of requirements with clear controls and evidence refs | "Control mapped" does not prove control passes |
+| Configuration drift | Finding counts by type and risk level | Rising counts may reflect better monitoring |
+| Time to detect drift | From config change to discrepancy detection | Requires knowing exact config change timestamps |
+| Time to remediate | From finding to proven fix | Exclude tickets closed without retesting |
+| Retest pass rate | Findings retested successfully | Must verify risks across related channels |
+| Overdue exceptions | Active exceptions past approved expiration | Never auto-renew merely by changing dates |
+| UNKNOWN / missing evidence | Percentage of inconclusive controls | Reduce by improving coverage or evidence quality |
+| Subject rights & retention | Percentage of proper lifecycle handling in scope | Deleting the source does not automatically include backups and recipients |
 
-**Số lượng PASS không phải điểm tuân thủ tuyệt đối.** Một kiểm soát còn FAIL ở đường xuất dữ liệu có rủi ro cao có thể quan trọng hơn nhiều kiểm soát cấu hình ít tác động đang PASS.
+**PASS count is not an absolute compliance score.** One FAIL on a high-risk data export path can outweigh dozens of low-impact passing config checks.
 
-## 20. Checklist thực hiện một kỳ audit
+## 20. Audit execution checklist
 
-- [ ] Đã xác định nguồn chính sách có thẩm quyền, phiên bản áp dụng và những yêu cầu phải được giải thích thêm.
-- [ ] Đã chốt phạm vi **môi trường, tenant, hệ thống, nhóm chủ thể, thời kỳ và các ngoại lệ**.
-- [ ] Đã có inventory và sơ đồ luồng dữ liệu đến API, DB, log, backup, queue, analytics và bên thứ ba.
-- [ ] Mỗi yêu cầu có **control ID, owner, tiêu chí đạt, điểm cấu hình và evidence reference**.
-- [ ] Đã kiểm tra **cấu hình hiệu lực**: default, kế thừa, override, feature flag, runtime và đường vòng.
-- [ ] Quyền đọc, sửa, giải mã, export, chia sẻ được xác minh theo bản ghi, trường, tenant và mục đích.
-- [ ] API, event schema và phân tích chỉ xử lý các trường dữ liệu cần thiết; dữ liệu dẫn xuất cũng được đánh giá.
-- [ ] Mã hóa, tokenization, masking, KMS grants, backup và bí mật được kiểm tra theo phạm vi dữ liệu.
-- [ ] Retention/deletion được đối chiếu với **DB, storage, queue, cache, BI, log, backup và đối tác**.
-- [ ] Consent/objection được thử ở cả client, backend, queue và nơi nhận, với trạng thái chưa chọn/đã chặn.
-- [ ] Đích chia sẻ, cấu hình vendor và cơ chế thực hiện quyền của chủ thể khớp chính sách đã phê duyệt.
-- [ ] Log/tracing/audit không lưu bản rõ nhạy cảm quá cần thiết; bằng chứng kiểm toán được bảo vệ.
-- [ ] Đã phân biệt PASS, FAIL, UNKNOWN, NOT APPLICABLE, không coi thiếu bằng chứng là đạt.
-- [ ] Finding có tác động quyền riêng tư, owner, thời hạn, phép kiểm tra lại và phạm vi dữ liệu đã bị ảnh hưởng.
-- [ ] Ngoại lệ được phê duyệt theo đúng thẩm quyền, có phạm vi và thời hạn; không thay thế nghĩa vụ pháp lý.
-- [ ] Báo cáo ghi rõ phương pháp, mẫu, giới hạn và trạng thái ở thời điểm kiểm tra.
-- [ ] Có trigger kiểm toán lại khi thay schema, IAM, retention, SDK, vendor, mục đích hoặc có sự cố.
+- [ ] Identified authoritative policy sources, active versions, and requirements needing further clarification.
+- [ ] Locked scope across **environments, tenants, systems, subject groups, timeframe, and exclusions**.
+- [ ] Obtained inventory and data flow diagrams covering APIs, DBs, logs, backups, queues, analytics, and third parties.
+- [ ] Mapped each requirement to **control ID, owner, pass criteria, configuration point, and evidence reference**.
+- [ ] Checked **effective configurations**: defaults, inheritance, overrides, feature flags, runtime, and bypasses.
+- [ ] Verified read, write, decryption, export, and sharing rights by record, field, tenant, and purpose.
+- [ ] Confirmed APIs, event schemas, and analytics process only necessary fields; evaluated derived data too.
+- [ ] Checked encryption, tokenization, masking, KMS grants, backups, and secrets per data scope.
+- [ ] Reconciled retention/deletion across **DBs, storage, queues, caches, BI, logs, backups, and partners**.
+- [ ] Tested consent/objection across clients, backends, queues, and recipients under unchosen/blocked states.
+- [ ] Verified sharing destinations, vendor configs, and rights execution mechanisms match approved policies.
+- [ ] Confirmed logs/tracing/audits do not retain unnecessary plaintext sensitive data; protected audit evidence.
+- [ ] Distinguished PASS, FAIL, UNKNOWN, NOT APPLICABLE, never equating missing evidence with passing.
+- [ ] Findings include privacy impact, owner, deadline, retest case, and scope of previously affected data.
+- [ ] Exceptions approved under proper authority with scope and expiration; never substitute for legal duties.
+- [ ] Report documents methodology, sampling, limitations, and point-in-time status.
+- [ ] Configured re-audit triggers for schema, IAM, retention, SDK, vendor, purpose changes, or incidents.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-**Câu 1.** Chính sách quy định số định danh phải được che khi nhân viên hỗ trợ xem. Giao diện đã che, nhưng API vẫn trả đầy đủ số định danh. Kiểm soát đạt hay chưa?
+**Question 1.** Policy mandates ID numbers be masked when support staff view profiles. The UI masks them, yet the API returns full ID numbers. Does the control pass?
 
-**Gợi ý:** Chưa. Hành vi API và quyền field-level không khớp chính sách, dù UI trông đúng. Cần xác định caller/role, áp chính sách phía server và retest.
+**Hint:** No. API behavior and field-level permissions violate policy despite UI appearance. Identify callers/roles, enforce server-side policy, and retest.
 
-**Câu 2.** IaC ghi bucket riêng tư và đã bật mã hóa. Đủ để kết luận không thể tải dữ liệu trái quyền chưa?
+**Question 2.** IaC declares a bucket private with encryption enabled. Is that enough to conclude data cannot be downloaded unauthorized?
 
-**Gợi ý:** Chưa. Cần đánh giá cấu hình hiệu lực, quyền IAM/resource policy, signed URL, phiên bản thực tế và đường truy cập khác; mã hóa không thay thế phân quyền.
+**Hint:** No. Evaluate effective configs, IAM/resource policies, signed URLs, live object versions, and alternate paths; encryption does not replace access control.
 
-**Câu 3.** Một đối tác nói đã xóa dữ liệu sau 30 ngày, nhưng không có bằng chứng hoặc cấu hình để xác minh. Báo cáo audit nên ghi gì?
+**Question 3.** A partner states data is deleted after 30 days, yet provides no evidence or config to verify. What should the audit report record?
 
-**Gợi ý:** Nêu rõ chưa đủ bằng chứng để kết luận, yêu cầu thông tin hợp đồng/cấu hình/xác nhận phù hợp và đánh giá rủi ro còn lại. Không tự đánh PASS.
+**Hint:** Clearly note insufficient evidence to conclude; request contracts/configs/proper confirmations and assess residual risk. Never default to PASS.
 
-**Câu 4.** Một nhân viên đã bị gỡ role nhưng vẫn đọc được file export cũ qua đường tải. Cấu hình IAM đã đúng chưa?
+**Question 4.** An employee's role was removed, yet they still download old export files via a direct URL. Is the IAM configuration fixed?
 
-**Gợi ý:** Có thể policy chính đã đổi nhưng artifact/URL hoặc cache quyền chưa được thu hồi. Cần kiểm tra **hành vi thực tế** và đường xuất dữ liệu, không chỉ danh sách role.
+**Hint:** Main policies may have changed while artifacts/URLs or permission caches were not revoked. Inspect **actual behavior** and export paths, not just role lists.
 
-**Câu 5.** Nhóm sửa retention của DB nhưng không đổi DLQ và kho analytics. Chính sách lưu giữ đã được thực thi đủ chưa?
+**Question 5.** The team updated DB retention but left DLQs and the analytics warehouse unchanged. Is the retention policy fully enforced?
 
-**Gợi ý:** Chưa thể kết luận. Các bản sao và hệ thống dẫn xuất cần kiểm tra độc lập theo phạm vi chính sách.
+**Hint:** Cannot conclude passed. Copies and derived systems require independent inspection within policy scope.
 
-**Câu 6.** Vì sao không nên dùng luôn dữ liệu khách hàng thật và copy toàn bộ response vào ticket để chứng minh lỗi?
+**Question 6.** Why avoid testing with real customer data and pasting full responses into tickets to prove a bug?
 
-**Gợi ý:** Điều đó có thể tạo rủi ro lộ lần hai. Dùng dữ liệu giả, metadata, tham chiếu bằng chứng hạn quyền và chỉ trích xuất bản rõ khi thật sự cần, được phép và có bảo vệ.
+**Hint:** That creates a secondary exposure risk. Use synthetic data, metadata, restricted evidence references, and extract plaintext only when strictly necessary, authorized, and protected.
 
-**Câu 7.** Một control được ghi PASS hôm nay có bảo đảm vẫn PASS sau ba tháng không?
+**Question 7.** Does a control marked PASS today guarantee it remains PASS three months from now?
 
-**Gợi ý:** Không. Cấu hình có thể drift do deploy, thay đổi vendor, override hoặc quyền mới. Cần giám sát thay đổi và lịch rà soát phù hợp.
+**Hint:** No. Configurations can drift via deploys, vendor changes, overrides, or new grants. Change monitoring and appropriate review schedules are essential.
 
-## 22. Ghi nhớ
+## 22. Takeaways
 
-**Đối chiếu chính sách với cấu hình** không chỉ kiểm tra rằng một cài đặt “đang bật”. Đó là chuỗi kiểm toán từ **cam kết và nghĩa vụ → yêu cầu cụ thể → cấu hình thực sự có hiệu lực → hành vi quan sát được → bằng chứng và quyết định**. Muốn kết luận có giá trị, phải bao phủ đủ đường dữ liệu từ thu thập đến chia sẻ, lưu giữ và xóa; đánh giá quyền theo ngữ cảnh; kiểm thử lựa chọn của người dùng trên cả client/backend; và bảo vệ chính dữ liệu kiểm toán. Khi kết hợp ma trận truy vết, thử nghiệm, quản lý sai lệch và phát hiện configuration drift, tổ chức có thể biến các nguyên tắc **Privacy by Design** thành những kiểm soát quyền riêng tư có thể kiểm chứng và cải thiện liên tục.
+**Reconciling policies with configurations** goes beyond checking whether a setting is "turned on." It is an audit chain from **commitments and obligations → specific requirements → effective configuration → observed behavior → evidence and decisions**. Valid conclusions require covering data paths from collection through sharing, retention, and deletion; assessing permissions in context; testing user choices on both client and backend; and protecting audit data itself. Combining traceability matrices, testing, discrepancy management, and configuration drift detection enables organizations to turn **Privacy by Design** principles into verifiable, continuously improving privacy controls.

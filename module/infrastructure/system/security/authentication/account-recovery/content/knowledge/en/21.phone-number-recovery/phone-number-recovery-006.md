@@ -1,100 +1,100 @@
-# Phone number collision handling — Xử lý xung đột số điện thoại khi khôi phục tài khoản
+# Phone number collision handling in account recovery
 
-## 1. Mục tiêu và phạm vi
+## 1. Goal and scope
 
-Trong chương **Phone Number Recovery** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, một số điện thoại có thể vừa là thông tin liên hệ, vừa là tên đăng nhập, kênh nhận mã MFA hoặc kênh khôi phục tài khoản. Vì vậy, thông báo “số điện thoại đã được sử dụng” không chỉ là một lỗi dữ liệu. Xử lý sai xung đột có thể chuyển quyền đặt lại mật khẩu hoặc quyền đăng nhập sang người không có quyền với tài khoản.
+In the **Phone Number Recovery** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, a phone number can simultaneously serve as contact info, username, MFA code channel, or account recovery channel. Therefore, a "phone number already in use" error is not merely a data validation error. Handling collisions poorly can transfer password reset or sign-in privileges to someone who has no authority over the account.
 
-Người dùng có thể mất mật khẩu, MFA, passkey, thiết bị xác thực hoặc SIM. Trong các tình huống đó, hệ thống cần kết hợp xác minh quyền với tài khoản, xác nhận số mới, đánh giá rủi ro, token dùng một lần và kiểm soát session.
+Users may lose their password, MFA, passkey, authentication device, or SIM. In those situations, the system must combine account authority verification, new-number confirmation, risk assessment, one-time tokens, and session control.
 
-Bài học tập trung vào **phone number collision handling**: xử lý trường hợp một số điện thoại được chuẩn hóa trùng với một ràng buộc hoặc một yêu cầu khác trong cùng phạm vi chính sách. Mục tiêu là bảo vệ tài khoản hiện có và vẫn có đường xử lý cho người đang sử dụng số một cách hợp lệ.
+This lesson focuses on **phone number collision handling**: handling cases where a normalized phone number collides with another binding or another request within the same policy scope. The goal is to protect existing accounts while preserving a resolution path for someone legitimately using the number.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-- Phân biệt xung đột biểu diễn, số dùng chung, số được cấp lại và tranh chấp quyền sử dụng trong hệ thống.
-- Xác định phạm vi duy nhất phù hợp với vai trò của số điện thoại.
-- Thiết kế luồng phát hiện, giữ để xem xét và giải quyết xung đột mà không làm lộ tài khoản khác.
-- Ngăn hai yêu cầu đồng thời cùng chiếm một ràng buộc độc quyền.
-- Tách việc thu hồi một kênh điện thoại khỏi việc cấp quyền trên tài khoản.
+- Distinguish representation collisions, shared numbers, recycled numbers, and in-system usage disputes.
+- Define a uniqueness scope matching the phone number's role.
+- Design detection, hold-for-review, and collision resolution flows without leaking another account.
+- Prevent two concurrent requests from simultaneously seizing an exclusive binding.
+- Separate revoking a phone channel from granting privileges on an account.
 
-Các trạng thái, cấu trúc dữ liệu và endpoint dưới đây là thiết kế minh họa. Chúng không tự xác lập mức AAL hoặc một chính sách duy nhất cho mọi sản phẩm.
+The states, data structures, and endpoints below are illustrative designs. They do not by themselves establish an AAL level or a single universal policy for every product.
 
-## 2. Vì sao số điện thoại có thể xung đột?
+## 2. Why can phone numbers collide?
 
-Một số điện thoại không phải định danh bất biến của một cá nhân. Mối liên hệ giữa số, thuê bao, thiết bị và tài khoản có thể thay đổi theo thời gian.
+A phone number is not an immutable identifier of an individual. The relationship among number, subscriber, device, and account can change over time.
 
-| Loại xung đột | Ví dụ | Cách nhìn đúng |
+| Collision type | Example | Proper perspective |
 | --- | --- | --- |
-| Khác biểu diễn, cùng số | Dạng trong nước và dạng quốc tế chuẩn hóa về cùng giá trị | Xử lý chuẩn hóa và tính idempotent |
-| Cùng tài khoản, nhiều yêu cầu | Người dùng bấm gửi lại hoặc mở hai tab | Tranh chấp phiên bản và trạng thái giao dịch |
-| Dùng chung hợp lệ | Thành viên gia đình hoặc người dùng chung số trực cơ quan | Cần chính sách chia sẻ rõ ràng theo mục đích |
-| Số được cấp lại | Thuê bao cũ bỏ số, nhà mạng cấp số cho người mới | Người nhận SMS hiện tại không có quyền với tài khoản cũ |
-| Chuyển mạng giữ số | Số không đổi nhưng nhà cung cấp thay đổi | Tín hiệu thay đổi hạ tầng, không tự chứng minh đổi chủ |
-| SIM swap hoặc chiếm kênh | Đối tượng tấn công nhận được SMS của số nạn nhân | OTP đúng vẫn có thể đến tay kẻ tấn công |
-| Dữ liệu cũ hoặc nhập sai | Số đã bỏ từ lâu vẫn là recovery channel | Cần quản lý vòng đời liên kết |
-| Hai tài khoản cùng yêu cầu | Hai giao dịch cùng định gắn một số độc quyền | Cần bảo đảm ở thời điểm commit |
-| Trùng giữa tenant | Một số xuất hiện ở hai tổ chức | Xác định đúng phạm vi duy nhất và bảo vệ dữ liệu giữa tenant |
+| Different format, same number | Domestic and international formats normalize to the same value | Handle normalization and idempotency |
+| Same account, multiple requests | User clicks resend or opens two tabs | Version and transaction-state contention |
+| Legitimate sharing | Family members or on-call staff sharing a duty phone | Requires explicit sharing policy per purpose |
+| Recycled number | Old subscriber drops number; carrier assigns it to a new person | Current SMS recipient has no authority over the old account |
+| Number porting | Number stays unchanged while carrier changes | Infrastructure change signal; does not prove ownership change by itself |
+| SIM swap or channel hijack | Attacker receives victim's SMS | A valid OTP can still land in an attacker's hands |
+| Stale data or typo | Long-abandoned number remains a recovery channel | Requires binding lifecycle management |
+| Two accounts requesting together | Two transactions both attempt to bind an exclusive number | Must be enforced at commit time |
+| Cross-tenant overlap | One number appears in two organizations | Define exact uniqueness scope and protect cross-tenant data |
 
-Không được kết luận mọi xung đột đều là gian lận. Cũng không được mặc định người trình OTP mới nhất là người có quyền trên mọi tài khoản từng gắn với số đó.
+Do not conclude every collision is fraud. Nor should you assume the latest OTP presenter has authority over every account ever bound to that number.
 
-## 3. Ba loại quyền phải tách biệt
+## 3. Three types of authority that must be separated
 
-Xét số N đang gắn với tài khoản A. Người dùng của tài khoản B muốn dùng N.
+Consider number N currently bound to account A. A user of account B wants to use N.
 
-Có ba câu hỏi khác nhau:
+There are three distinct questions:
 
-1. Người yêu cầu có quyền thực hiện thay đổi trên **B** hay không?
-2. Người yêu cầu có thể nhận thử thách gửi đến **N tại thời điểm hiện tại** hay không?
-3. Hệ thống có căn cứ để chấm dứt hoặc thay đổi liên kết **A–N** hay không?
+1. Does the requester have authority to make changes on **B**?
+2. Can the requester receive a challenge sent to **N at the current time**?
+3. Does the system have grounds to terminate or alter the **A–N** binding?
 
-Trình đúng OTP gửi đến N chỉ hỗ trợ câu hỏi thứ hai. Nó không tự trả lời câu hỏi thứ nhất hoặc thứ ba.
+Presenting the correct OTP sent to N only supports the second question. It does not automatically answer the first or third.
 
 ```text
-Quyền với tài khoản B
+Authority over account B
     !=
-Quyền tiếp cận số N hiện tại
+Current access to number N
     !=
-Quyền với tài khoản A từng gắn số N
+Authority over account A previously bound to N
 ```
 
-Ngay cả khi quy trình có căn cứ cho phép giải phóng số N khỏi A, dữ liệu, mật khẩu, passkey, session và tài sản của A vẫn thuộc phạm vi bảo vệ của A. Không chuyển chúng sang B và không tự hợp nhất hai tài khoản.
+Even if the process has grounds to release number N from A, A's data, passwords, passkeys, sessions, and assets remain within A's protection boundary. Never transfer them to B and never automatically merge the two accounts.
 
-NIST SP 800-63B-4 coi thiết lập hoặc thay số điện thoại đăng ký trước cho out-of-band authentication là một hành động gắn authenticator mới. Tiêu chuẩn cũng xem PSTN là kênh bị hạn chế và yêu cầu cân nhắc tín hiệu như SIM change, device swap hoặc number porting. Điều này nhấn mạnh rằng thay số bảo mật cần được xử lý như thay đổi quyền xác thực. [NIST SP 800-63B-4, mục 3.1.3.3](https://pages.nist.gov/800-63-4/sp800-63b.html)
+NIST SP 800-63B-4 treats setting or changing a pre-registered phone number for out-of-band authentication as binding a new authenticator. The standard also views PSTN as a restricted channel and requires considering signals such as SIM change, device swap, or number porting. This underscores that changing a security phone number must be treated as an authentication authority change. [NIST SP 800-63B-4, section 3.1.3.3](https://pages.nist.gov/800-63-4/sp800-63b.html)
 
-## 4. Chuẩn hóa số trước khi phát hiện xung đột
+## 4. Normalizing numbers before collision detection
 
-### 4.1. Khóa so sánh thống nhất
+### 4.1. Unified comparison key
 
-Không so sánh trực tiếp chuỗi người dùng nhập. Những biểu diễn khác nhau có thể chỉ cùng một số:
+Never compare raw user-entered strings directly. Different representations can refer to the same number:
 
 ```text
-Dữ liệu minh họa, không thực hiện gửi tin:
+Illustrative data, no messages sent:
 
 +1 202 555 0123
 +1 (202) 555-0123
-202-555-0123 với region được chọn rõ là US
+202-555-0123 with explicitly selected region US
 
-Khóa chuẩn hóa:
+Normalized key:
 +12025550123
 ```
 
-Cần dùng cùng chính sách chuẩn hóa tại đăng ký, thêm số liên hệ, đổi MFA, đăng nhập và khôi phục. Nếu một endpoint so sánh chuỗi thô còn endpoint khác dùng E.164, hệ thống có thể vừa cho tạo trùng vừa định tuyến sai tài khoản.
+Use the exact same normalization policy across registration, contact addition, MFA updates, sign-in, and recovery. If one endpoint compares raw strings while another uses E.164, the system can both allow duplicates and misroute accounts.
 
-Google libphonenumber phân biệt việc một số phù hợp với dải số hợp lệ và việc số đó đang được cấp cho ai hoặc có thể liên lạc được. Kiểm tra bằng thư viện không xác nhận quyền kiểm soát thực tế. Tài liệu cũng lưu ý bộ phân tích có thể trích xuất hoặc diễn giải ký tự trong đầu vào, nên parse thành công không đồng nghĩa toàn bộ chuỗi đầu vào đáp ứng chính sách sản phẩm. [Google libphonenumber FAQ](https://github.com/google/libphonenumber/blob/master/FAQ.md)
+Google libphonenumber distinguishes between a number matching a valid numbering range and who that number is currently assigned to or whether it is reachable. Library validation does not confirm real-world control. The documentation also notes the parser may extract or interpret characters from input, so successful parsing does not automatically mean the entire input string meets product policy. [Google libphonenumber FAQ](https://github.com/google/libphonenumber/blob/master/FAQ.md)
 
-### 4.2. Những điều không nên suy đoán
+### 4.2. Things not to guess
 
-- Không tự đoán region từ IP rồi coi đó là lựa chọn chắc chắn của người dùng.
-- Không bỏ mọi ký tự không phải chữ số rồi mặc định kết quả là một số quốc tế.
-- Không xóa số 0 đầu của mọi quốc gia bằng một quy tắc thủ công.
-- Không dùng nhà mạng hiện tại như một phần của khóa định danh số; chuyển mạng có thể giữ nguyên số.
-- Không coi hai số khác nhau là một chỉ vì có cùng các chữ số cuối.
-- Không tự gắn extension vào khóa SMS nếu kênh SMS không hỗ trợ ý nghĩa đó.
+- Never infer region from IP and treat it as the user's definitive selection.
+- Never strip all non-digit characters and assume the result is an international number.
+- Never strip leading zeros for every country with a manual rule.
+- Never use the current carrier as part of the number identifier key; porting preserves the number.
+- Never treat two different numbers as one merely because their trailing digits match.
+- Never automatically attach extensions to an SMS key if the SMS channel does not support that semantics.
 
-Sản phẩm cần xác định rõ có chấp nhận số máy lẻ, số dịch vụ, số dùng chung hoặc các loại số khác không. Loại số theo metadata cũng không bảo đảm số đó nhận được SMS trong mọi điều kiện.
+The product must explicitly define whether extensions, service numbers, shared numbers, or other number types are accepted. Metadata line type also does not guarantee the number can receive SMS under all conditions.
 
-### 4.3. Ví dụ Java minh họa
+### 4.3. Illustrative Java example
 
-Đoạn mã dưới đây minh họa việc tạo khóa E.164 cho một luồng SMS có đầu vào giới hạn. Đây không phải verifier quyền sở hữu số hoặc service khôi phục hoàn chỉnh.
+The snippet below illustrates generating an E.164 key for an SMS flow with bounded input. It is not a number-ownership verifier or a complete recovery service.
 
 ```java
 import com.google.i18n.phonenumbers.NumberParseException;
@@ -115,7 +115,7 @@ public final class PhoneCanonicalizer {
 
         String value = input.strip();
 
-        // Chính sách ví dụ: chỉ nhận số và ký tự trình bày cơ bản.
+        // Example policy: accept only digits and basic formatting characters.
         if (!value.matches("[+0-9() .-]+")) {
             throw new IllegalArgumentException("Unsupported phone format");
         }
@@ -146,161 +146,161 @@ public final class PhoneCanonicalizer {
 }
 ```
 
-Sau chuẩn hóa vẫn cần kiểm tra phạm vi sản phẩm hỗ trợ, khả năng gửi qua nhà cung cấp, chống lạm dụng và thử thách xác nhận. Metadata thư viện có thể thay đổi; không tự diễn giải một thay đổi kết quả validation thành bằng chứng người dùng đã đổi số.
+After normalization, still check product-supported scope, provider deliverability, anti-abuse limits, and confirmation challenges. Library metadata can change; never interpret a validation outcome change as proof the user changed numbers.
 
-## 5. Chọn chính sách duy nhất theo mục đích
+## 5. Choosing uniqueness policy by purpose
 
-### 5.1. Không dùng một cờ duy nhất cho mọi vai trò
+### 5.1. Do not use one uniqueness flag for all roles
 
-Một số có thể được dùng cho:
+A number may be used for:
 
-- Liên hệ vận hành.
-- Nhận thông báo không cấp quyền.
-- Định danh đăng nhập.
-- Nhận mã MFA.
-- Nhận mã khôi phục.
+- Operational contact.
+- Non-privileged notifications.
+- Sign-in identifier.
+- Receiving MFA codes.
+- Receiving recovery codes.
 
-Nếu cùng trường `phone_number` phục vụ tất cả vai trò, một chỉnh sửa liên hệ bình thường có thể vô tình thay kênh lấy lại tài khoản. Cần tách vai trò và những quyền tương ứng.
+If the same `phone_number` field serves all roles, a routine contact edit could accidentally alter the account recovery channel. Separate the roles and their corresponding privileges.
 
-| Vai trò | Có thể cho chia sẻ không? | Điều kiện cần làm rõ |
+| Role | Can sharing be allowed? | Conditions to clarify |
 | --- | --- | --- |
-| Liên hệ thông thường | Có thể, tùy sản phẩm | Không tự cấp quyền đăng nhập hoặc reset |
-| Nhận cảnh báo | Có thể, có kiểm soát dữ liệu | Tránh gửi thông tin riêng của nhiều người đến số dùng chung |
-| Tên đăng nhập duy nhất | Thường cần duy nhất trong phạm vi chọn | Không được chọn ngẫu nhiên một tài khoản khi có nhiều kết quả |
-| Kênh MFA hoặc recovery | Có thể độc quyền hoặc được chia sẻ theo chính sách riêng | Mô hình assurance và định tuyến phải được thiết kế phù hợp |
+| General contact | Possibly, depending on product | Must not automatically grant sign-in or reset authority |
+| Receiving alerts | Possibly, with data controls | Avoid sending private info of multiple people to a shared number |
+| Unique sign-in alias | Usually needs uniqueness within chosen scope | Never pick a random account when multiple match |
+| MFA or recovery channel | Can be exclusive or shared per dedicated policy | Assurance model and routing must be designed accordingly |
 
-Cho phép chia sẻ không có nghĩa một OTP trở thành đủ để khôi phục mọi tài khoản dùng chung số.
+Allowing sharing does not mean a single OTP becomes sufficient to recover every account sharing the number.
 
-### 5.2. Mô hình độc quyền
+### 5.2. Exclusive model
 
-Một sản phẩm có thể quy định:
+A product may specify:
 
 ```text
-Trong mỗi scope:
-mỗi số chuẩn hóa có tối đa một security binding chưa được giải phóng.
+Within each scope:
+each normalized number has at most one unreleased security binding.
 ```
 
-Ưu điểm là giảm mơ hồ khi định tuyến. Đổi lại, cần đường giải quyết cho số tái cấp và người dùng dùng chung số.
+The advantage is reducing routing ambiguity. In return, resolution paths are needed for recycled numbers and users sharing numbers.
 
-Số đang tranh chấp hoặc bị tạm ngừng vì rủi ro có thể vẫn chiếm vị trí độc quyền. Việc ngừng dùng số để xác thực và việc giải phóng số cho tài khoản khác là hai thao tác khác nhau.
+A disputed number or one suspended due to risk may still occupy the exclusive slot. Halting a number's use for authentication and releasing the number for another account are two distinct operations.
 
-### 5.3. Mô hình chia sẻ
+### 5.3. Shared model
 
-Nếu sản phẩm cho phép nhiều tài khoản dùng cùng số:
+If the product allows multiple accounts to use the same number:
 
-- Người yêu cầu phải chỉ ra đúng tài khoản hoặc ngữ cảnh tài khoản qua một luồng được bảo vệ.
-- Challenge được ràng buộc với tài khoản, hồ sơ, mục đích và binding cụ thể.
-- Không trả danh sách tài khoản dùng số sau khi nhập OTP.
-- Không dùng câu lệnh kiểu “lấy tài khoản đầu tiên có phone = N”.
-- Không tự coi số dùng chung là yếu tố đủ mạnh cho mọi hành động khôi phục.
+- The requester must point to the exact account or account context through a protected flow.
+- Challenges are bound to the specific account, case, purpose, and binding.
+- Never return the list of accounts using the number after entering an OTP.
+- Never use logic like "pick the first account with phone = N."
+- Never automatically treat a shared number as strong enough for every recovery action.
 
-Nếu sản phẩm chỉ có trường đăng nhập là số điện thoại và cấp toàn quyền ngay sau một OTP, mô hình đó không thể đồng thời phân biệt an toàn nhiều tài khoản độc lập dùng chung số. Cần thiết kế lại định danh hoặc yêu cầu bổ sung.
+If the product only has a phone number login field and grants full access right after one OTP, that model cannot simultaneously distinguish multiple independent accounts sharing a number safely. Redesign identifiers or add requirements.
 
-### 5.4. Phạm vi tenant
+### 5.4. Tenant scope
 
-Nếu xác thực tập trung trên toàn nền tảng, có thể cần duy nhất toàn hệ thống. Nếu mỗi tenant là một miền danh tính độc lập, có thể chọn duy nhất theo tenant.
+If authentication is centralized platform-wide, system-wide uniqueness may be needed. If each tenant is an independent identity domain, per-tenant uniqueness can be chosen.
 
-Không áp dụng ràng buộc toàn cục chỉ để thuận tiện lập trình rồi tiết lộ cho tenant X rằng số đang thuộc một người ở tenant Y. Dù khóa duy nhất nằm toàn cục, thông tin về tài khoản đang giữ số vẫn phải được bảo vệ.
+Never enforce a global constraint solely for coding convenience and then leak to tenant X that the number belongs to someone in tenant Y. Even when the unique index is global, information about the account holding the number must stay protected.
 
-Phần còn lại của bài dùng mô hình **security binding độc quyền trong một scope** để minh họa xử lý xung đột.
+The remainder of this lesson uses the **exclusive security binding within a scope** model to illustrate collision handling.
 
-## 6. Các bất biến bảo mật
+## 6. Security invariants
 
-1. **Account ID ổn định là chủ thể quyền.** Số điện thoại là thuộc tính hoặc kênh có vòng đời.
-2. **Proof số hiện tại không cấp quyền trên tài khoản cũ.**
-3. **Không chuyển tài khoản hoặc hợp nhất dữ liệu khi giải quyết xung đột số.**
-4. **OTP và proof có phạm vi rõ ràng.** Chúng thuộc đúng account, case, purpose, số chuẩn hóa và revision.
-5. **Mỗi binding độc quyền chỉ có một bên giữ trong cùng scope.**
-6. **Tạm ngừng binding không tự giải phóng nó.**
-7. **Thay đích hoặc thay binding làm vô hiệu kết quả không còn đúng phạm vi.**
-8. **Xác nhận số và giải quyết xung đột là hai bước riêng.**
-9. **Request chưa được cấp quyền không làm hỏng khả năng đăng nhập của tài khoản khác.**
-10. **Trạng thái lỗi và thông báo không làm lộ thông tin tài khoản đang giữ số.**
+1. **Stable Account ID is the subject of authority.** Phone numbers are attributes or channels with lifecycles.
+2. **Current number proof grants no authority over an old account.**
+3. **Never transfer accounts or merge data when resolving number collisions.**
+4. **OTPs and proofs have explicit scope.** They belong to the exact account, case, purpose, normalized number, and revision.
+5. **Each exclusive binding has only one holder within the same scope.**
+6. **Suspending a binding does not automatically release it.**
+7. **Changing the target or binding invalidates outcomes no longer matching scope.**
+8. **Number confirmation and collision resolution are two separate steps.**
+9. **Unauthorized requests must not disrupt another account's ability to sign in.**
+10. **Error states and notifications must not leak info about the account holding the number.**
 
-Các bất biến cần thể hiện trong dữ liệu, transaction và các đường định tuyến mã. Một màn hình cảnh báo hoặc nút bị vô hiệu không bảo vệ được API nếu client gọi trực tiếp.
+Invariants must be embodied in data, transactions, and code routing paths. A warning screen or disabled button does not protect the API if a client calls directly.
 
-## 7. Mô hình dữ liệu và vòng đời
+## 7. Data model and lifecycle
 
-### 7.1. Tách binding khỏi yêu cầu thay đổi
+### 7.1. Separating bindings from change requests
 
-| Đối tượng | Dữ liệu chính | Vai trò |
+| Entity | Core data | Role |
 | --- | --- | --- |
-| `PhoneSecurityBinding` | Scope, account ID, số chuẩn hóa, trạng thái, version, thời điểm xác nhận | Kênh bảo mật đang có hiệu lực hoặc bị ngừng |
-| `PhoneRecoveryCase` | Account đích, phạm vi quyền, trạng thái, thời hạn, phiên bản bảo mật | Quản lý một giao dịch khôi phục |
-| `PhoneCandidate` | Case ID, revision, số chuẩn hóa, proof và hạn sử dụng proof | Địa chỉ điện thoại đang đề xuất |
-| `CollisionReview` | Binding xung đột, bằng chứng, quyết định có phạm vi, thời hạn | Quản lý giải quyết xung đột |
-| `PhoneChallenge` | Case, candidate revision, purpose, digest mã, hạn, generation | Xác nhận quyền tiếp cận số |
+| `PhoneSecurityBinding` | Scope, account ID, normalized number, status, version, verified timestamp | Active or suspended security channel |
+| `PhoneRecoveryCase` | Target account, privilege scope, status, deadline, security version | Manages a single recovery transaction |
+| `PhoneCandidate` | Case ID, revision, normalized number, proof and proof expiration | Proposed phone address |
+| `CollisionReview` | Colliding binding, evidence, scoped decision, deadline | Manages collision resolution |
+| `PhoneChallenge` | Case, candidate revision, purpose, code digest, expiration, generation | Confirms number access |
 
-Một bản ghi ứng viên không được tự trở thành binding đang có hiệu lực chỉ vì vừa phát hành hoặc xác nhận OTP.
+A candidate record must not automatically become an active binding merely because an OTP was issued or verified.
 
-### 7.2. Trạng thái binding
+### 7.2. Binding states
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Tạo liên kết sau commit được phép
-    ACTIVE --> SUSPENDED: Có căn cứ ngừng dùng kênh
-    SUSPENDED --> ACTIVE: Được khôi phục theo chính sách
-    ACTIVE --> RETIRED: Chấm dứt liên kết được phê duyệt
-    SUSPENDED --> RETIRED: Giải phóng sau xử lý phù hợp
+    [*] --> ACTIVE: Binding created after authorized commit
+    ACTIVE --> SUSPENDED: Grounds to halt channel use
+    SUSPENDED --> ACTIVE: Restored per policy
+    ACTIVE --> RETIRED: Approved binding termination
+    SUSPENDED --> RETIRED: Released after appropriate handling
     RETIRED --> [*]
 ```
 
-Trong mô hình minh họa:
+In the illustrative model:
 
-- `ACTIVE`: binding có thể được dùng theo các quyền đã cấp.
-- `SUSPENDED`: không dùng để phát hành hoặc chấp nhận bằng chứng bảo mật mới, nhưng chưa được tái gán.
-- `RETIRED`: liên kết cũ đã chấm dứt; bản ghi lịch sử không tạo quyền.
+- `ACTIVE`: binding can be used per granted privileges.
+- `SUSPENDED`: not used to issue or accept new security evidence, yet not yet reassigned.
+- `RETIRED`: old binding terminated; historical record grants no authority.
 
-Khi cần dùng lại số cho một liên kết mới, nên tạo binding ID mới thay vì sửa account ID của bản ghi lịch sử. Điều này giúp phân biệt hai giai đoạn sử dụng và thu hồi challenge đúng phạm vi.
+When reusing a number for a new binding, create a new binding ID rather than mutating the historical record's account ID. This separates the two usage periods and revokes challenges within exact scope.
 
-### 7.3. Trạng thái hồ sơ
+### 7.3. Case states
 
 ```text
 OPEN
   -> AUTHORITY_VERIFIED
   -> PHONE_PROVED
-  -> READY_TO_COMMIT                  nếu không có xung đột
-  -> COLLISION_REVIEW                 nếu có binding khác
-       -> READY_TO_COMMIT             khi đã có quyết định phù hợp
+  -> READY_TO_COMMIT                  if no collision
+  -> COLLISION_REVIEW                 if another binding exists
+       -> READY_TO_COMMIT             once appropriate decision exists
        -> ALTERNATIVE_REQUIRED
        -> REJECTED
 
 READY_TO_COMMIT -> COMPLETED
 
-Mọi trạng thái chưa hoàn tất có thể CANCELED hoặc EXPIRED.
+Any incomplete state can transition to CANCELED or EXPIRED.
 ```
 
-Thứ tự thu proof và phát hiện xung đột có thể khác tùy chính sách chống spam và quyền riêng tư. Trạng thái công khai không cần ánh xạ một đối một với mã nguyên nhân nội bộ.
+The order of collecting proofs and detecting collisions can vary by anti-spam and privacy policy. Public statuses need not map one-to-one to internal reason codes.
 
-## 8. Phân loại kết quả tra cứu
+## 8. Classifying lookup outcomes
 
-Sau khi chuẩn hóa, server tra cứu binding thuộc đúng scope và đối chiếu với account đang có quyền thao tác.
+After normalization, the server looks up bindings in the exact scope and compares against the authorized account.
 
-| Kết quả | Cách xử lý |
+| Outcome | Handling approach |
 | --- | --- |
-| Chưa có binding giữ số | Có thể tiếp tục xác nhận và kiểm tra commit |
-| Binding đang giữ thuộc cùng account | Xử lý idempotent hoặc xác nhận lại theo mục tiêu; không tạo tài khoản mới |
-| Binding `ACTIVE` thuộc account khác | Tạo trạng thái xung đột; không tự ghi đè |
-| Binding `SUSPENDED` thuộc account khác | Vẫn là xung đột chưa giải phóng |
-| Chỉ có lịch sử `RETIRED` | Không tự giữ số mãi, nhưng xem xét lịch sử theo chính sách |
-| Có nhiều binding đang giữ dù chính sách độc quyền | Lỗi dữ liệu cần xử lý; không chọn một bản ghi bất kỳ |
-| Không xác định được scope hoặc trạng thái | Chưa cho commit; xử lý lỗi có kiểm soát |
+| No binding holds the number | Can proceed with confirmation and commit checks |
+| Holding binding belongs to the same account | Handle idempotently or re-verify per goal; never create a new account |
+| `ACTIVE` binding belongs to another account | Create collision state; never auto-overwrite |
+| `SUSPENDED` binding belongs to another account | Still an unreleased collision |
+| Only `RETIRED` history exists | Does not hold the number forever, yet review history per policy |
+| Multiple holding bindings exist despite exclusive policy | Data error requiring handling; never pick a record arbitrarily |
+| Scope or status undetermined | Do not allow commit; handle error under control |
 
-Cần kiểm tra lại tại commit. Kết quả tra cứu “chưa có” chỉ đúng ở thời điểm đọc; một giao dịch khác có thể gắn số trước khi request hiện tại ghi dữ liệu.
+Re-check at commit time. A "none found" lookup is only true at read time; another transaction may bind the number before the current request writes data.
 
-Nếu người dùng nhập lại số đang thuộc chính họ, một endpoint có thể trả thành công mà không thay đổi dữ liệu. Tuy nhiên, hành động “xác nhận lại quyền tiếp cận hiện tại” vẫn cần thử thách mới nếu chính sách yêu cầu. Idempotency không biến kết quả xác nhận cũ thành proof mới.
+If a user re-enters a number already belonging to themselves, an endpoint may return success without changing data. However, a "re-confirm current access" action still requires a fresh challenge if policy demands it. Idempotency does not turn an old verification result into a fresh proof.
 
-## 9. Luồng xử lý khi số đang gắn với tài khoản khác
+## 9. Handling flow when the number is bound to another account
 
-### Bước 1: Xác minh quyền với tài khoản đang được thay đổi
+### Step 1: Verify authority over the account being modified
 
-Đối với người dùng B muốn thêm hoặc khôi phục số trên B, cần có bằng chứng quyền thực hiện thay đổi trên B. Có thể là xác thực lại bằng phương tiện còn tin cậy hoặc một nhánh khôi phục được chấp nhận.
+For user B wanting to add or recover a number on B, proof of authority to modify B is required. This can be re-authentication with a still-trusted method or an accepted recovery branch.
 
-Nếu người dùng chưa có tài khoản và đang đăng ký, quyền họ nhận được là quyền với hồ sơ đăng ký mới, không phải quyền truy cập tài khoản A từng dùng số.
+If the user has no account yet and is registering, the authority they receive applies to the new registration case, not access to account A that previously used the number.
 
-### Bước 2: Thu proof quyền tiếp cận số
+### Step 2: Gather proof of number access
 
-Nếu chính sách cho phép phát hành thử thách ở trạng thái này, gửi OTP đến số ứng viên và kiểm tra:
+If policy allows issuing challenges in this state, send an OTP to the candidate number and check:
 
 ```text
 account_id
@@ -313,121 +313,121 @@ expires_at
 consumed_at
 ```
 
-Không dùng số điện thoại làm khóa duy nhất để tìm OTP. Hai tài khoản hoặc hai hồ sơ có thể cùng chờ xác nhận một số.
+Never use phone number as the sole key to look up OTPs. Two accounts or two cases may be waiting to confirm the same number simultaneously.
 
-### Bước 3: Giữ binding cũ và tách quyết định xung đột
+### Step 3: Preserve the old binding and separate the collision decision
 
-Proof thành công không tự sửa A. Hồ sơ B chuyển sang chờ xem xét hoặc được hướng dẫn dùng phương thức khác.
+Successful proof does not automatically modify A. Case B moves to review or guides the user toward another method.
 
-Một phản hồi phù hợp có thể là:
+An appropriate response could be:
 
-> Chưa thể sử dụng số này cho thay đổi bảo mật. Bạn có thể chọn phương thức khác hoặc tiếp tục quy trình hỗ trợ được cung cấp.
+> This number cannot yet be used for security changes. You can choose another method or continue with the provided support process.
 
-Không nêu tên, email, tenant hoặc dữ liệu của A.
+Never mention A's name, email, tenant, or data.
 
-### Bước 4: Chọn một hướng giải quyết được phê duyệt
+### Step 4: Choose an approved resolution path
 
-Các hướng có thể gồm:
+Possible paths include:
 
-- Người dùng chọn số khác hoặc một phương thức bảo mật khác.
-- Người có quyền trên A tự tháo số bằng quy trình được bảo vệ, sau đó B thực hiện gắn số theo chính sách.
-- Sản phẩm chấp nhận mô hình chia sẻ cho vai trò phù hợp; việc chuyển mô hình phải có chính sách rõ ràng.
-- Một quy trình xác minh và xử lý số được cấp lại cho phép chấm dứt binding cũ rồi tạo binding mới.
-- Hồ sơ bị từ chối hoặc chưa đủ căn cứ để giải quyết an toàn.
+- User chooses a different number or another security method.
+- Someone authorized on A removes the number themselves via a protected flow, after which B binds the number per policy.
+- Product permits a shared model for the appropriate role; switching models requires explicit policy.
+- A verification and recycled-number reclamation workflow authorizes terminating the old binding and then creating a new binding.
+- Case is rejected or lacks sufficient grounds to resolve safely.
 
-Không được tự chuyển sang mô hình chia sẻ chỉ vì gặp lỗi unique constraint.
+Never automatically switch to a shared model simply because a unique constraint error occurred.
 
-### Bước 5: Kiểm tra lại và commit
+### Step 5: Re-check and commit
 
-Nếu có quyết định cho phép giải phóng số:
+If a decision permits releasing the number:
 
-1. Quyết định phải chỉ rõ binding cũ, version, scope, hồ sơ mới và hành động được phép.
-2. Chỉ chấm dứt kênh điện thoại được nêu; không chuyển dữ liệu tài khoản A.
-3. Thu hồi challenge và quyền còn tồn tại liên quan đến binding cũ.
-4. Tạo binding mới cho B sau khi kiểm tra lại quyền B và proof số.
-5. Áp dụng thông báo, kiểm soát session và lịch sử theo chính sách.
+1. Decision must specify exact old binding, version, scope, new case, and permitted action.
+2. Terminate only the stated phone channel; never transfer account A's data.
+3. Revoke remaining challenges and grants tied to the old binding.
+4. Create the new binding for B after re-checking B's authority and number proof.
+5. Apply notifications, session controls, and history per policy.
 
 ```mermaid
 sequenceDiagram
-    participant B as Người yêu cầu trên B
+    participant B as Requester on B
     participant R as Recovery Service
     participant D as Binding Store
-    participant P as Số điện thoại N
-    participant V as Quy trình giải quyết
-    B->>R: Đề xuất N trong ngữ cảnh có quyền trên B
-    R->>D: Tra cứu số chuẩn hóa trong scope
-    D-->>R: N đang gắn với A
-    R->>P: Thử thách có phạm vi nếu chính sách cho phép
-    B->>R: Trình OTP của hồ sơ B
-    R->>D: Ghi proof cho ứng viên B
-    Note over R,D: Không cấp quyền trên A, không tự chuyển binding
-    R->>V: Đề nghị giải quyết xung đột
-    V-->>R: Từ chối, yêu cầu phương án khác hoặc quyết định có hạn
-    R->>D: Kiểm tra lại và commit khi đủ điều kiện
+    participant P as Phone Number N
+    participant V as Resolution Process
+    B->>R: Propose N within authorized context for B
+    R->>D: Look up normalized number in scope
+    D-->>R: N currently bound to A
+    R->>P: Scoped challenge if policy allows
+    B->>R: Submit OTP for case B
+    R->>D: Record proof for candidate B
+    Note over R,D: Grant no authority on A, do not auto-transfer binding
+    R->>V: Request collision resolution
+    V-->>R: Reject, require alternative, or bounded decision
+    R->>D: Re-check and commit when eligible
 ```
 
-## 10. Số được cấp lại: giải phóng kênh mà không trao tài khoản
+## 10. Recycled numbers: releasing the channel without handing over the account
 
-### 10.1. Không đồng nhất cấp lại với SIM swap
+### 10.1. Do not equate reassignment with SIM swap
 
-Trong cấp lại hợp lệ, người mới có số nhưng không có quyền với tài khoản cũ. Trong SIM swap, kẻ tấn công có thể đang tạm thời nhận SMS của một thuê bao vẫn thuộc nạn nhân.
+In legitimate reassignment, a new person holds the number yet has no authority over the old account. In a SIM swap, an attacker may temporarily receive SMS for a subscription still belonging to the victim.
 
-Chuyển mạng giữ số có thể là hoạt động hợp lệ của cùng người dùng. Tín hiệu “vừa port” hoặc “vừa đổi SIM” là thông tin rủi ro, không phải kết luận chắc chắn về quyền sở hữu hoặc gian lận.
+Number porting can be a legitimate action by the same user. Signals of "recently ported" or "recently swapped SIM" are risk inputs, not conclusive rulings on ownership or fraud.
 
-### 10.2. Dữ liệu nhà mạng có giới hạn
+### 10.2. Carrier data has limits
 
-Sản phẩm có thể tích hợp nguồn cung cấp tín hiệu reassignment, disconnection hoặc SIM change khi có phạm vi và quyền sử dụng phù hợp. Cần lưu nguồn, thời điểm tra cứu, phạm vi phủ và ý nghĩa chính xác của kết quả.
+Products can integrate sources providing reassignment, disconnection, or SIM change signals when scope and usage rights permit. Store the source, lookup timestamp, coverage scope, and exact meaning of the result.
 
-Ví dụ, RND tại Hoa Kỳ lưu thông tin ngắt kết nối vĩnh viễn của các số thuộc phạm vi dịch vụ. Tài liệu phân biệt ngắt kết nối vĩnh viễn với chuyển mạng giữ số. Đây không phải cơ sở dữ liệu chứng minh danh tính chủ thuê bao trên toàn cầu. [Reassigned Numbers Database FAQ](https://reassigned.us/resources/faq)
+For example, the RND in the United States stores permanent disconnection info for numbers in its service scope. Documentation distinguishes permanent disconnection from number porting. It is not a global database proving subscriber identity. [Reassigned Numbers Database FAQ](https://reassigned.us/resources/faq)
 
-Với một truy vấn như vậy:
+For such a query:
 
-- Kết quả cho thấy có thay đổi có thể làm binding cũ cần xem xét.
-- Kết quả không có dữ liệu không đồng nghĩa số chưa từng được cấp lại.
-- Kết quả không đổi không tự chứng minh người nhận OTP là chủ tài khoản cũ.
-- Một ảnh chụp hóa đơn nhà mạng không thay thế việc kiểm tra nguồn và liên kết với giao dịch.
+- A result showing a change can flag the old binding for review.
+- A no-data result does not mean the number has never been reassigned.
+- A no-change result does not by itself prove the OTP recipient is the old account owner.
+- A screenshot of a carrier bill does not replace checking the source and linking to the transaction.
 
-Không sao chép quy định thời gian chờ của một thị trường thành thời gian chờ bảo mật mặc định cho mọi quốc gia.
+Never copy one market's waiting-period rule as the default security waiting time for every country.
 
-### 10.3. Tách hai quyết định
+### 10.3. Separate two decisions
 
-Quy trình reclaim số nên tạo hai quyết định rõ ràng:
+A number reclamation workflow should produce two explicit decisions:
 
 ```text
-D1: Có được chấm dứt binding A–N không?
-D2: Có được tạo binding B–N không?
+D1: Is terminating binding A–N permitted?
+D2: Is creating binding B–N permitted?
 ```
 
-D1 bảo vệ A khỏi tiếp tục dùng một kênh không còn đáng tin cậy. D2 đòi hỏi quyền với B, proof số N còn mới và các điều kiện của chính sách.
+D1 protects A from continuing to use an untrustworthy channel. D2 requires authority on B, fresh number proof for N, and policy conditions.
 
-Có thể D1 được chấp nhận nhưng D2 chưa được chấp nhận. Ví dụ, hệ thống có căn cứ ngừng kênh cũ nhưng người yêu cầu chưa chứng minh đủ quyền với B. Khi đó không cần tiếp tục giữ N là kênh xác thực của A chỉ để chờ B, nhưng cũng không được cấp N cho B một cách tự động.
+D1 may be approved while D2 is not yet approved. For instance, the system has grounds to halt the old channel while the requester has not yet proved sufficient authority on B. In that case, do not keep N as A's auth channel just to wait for B, yet do not grant N to B automatically either.
 
-Việc thực thi D1 riêng cần quy trình được cấp quyền riêng và đánh giá ảnh hưởng đến khả năng truy cập A. Nó không phải tác dụng phụ của một yêu cầu thêm số chưa được xác minh.
+Executing D1 independently requires a separately authorized workflow and impact assessment for A's access. It is not a side effect of an unverified add-number request.
 
-### 10.4. Thời gian chờ và phản hồi của bên cũ
+### 10.4. Waiting periods and response from the old party
 
-Khoảng chờ có thể tạo cửa sổ thông báo hoặc giải quyết tranh chấp. Chờ đủ lâu không tự chứng minh D1 hoặc D2.
+A waiting period can create a notification or dispute window. Waiting long enough does not prove D1 or D2 on its own.
 
-Không có phản đối từ A có thể do A không nhận được cảnh báo. Một phản đối ẩn danh cũng không được tự giữ số mãi. Chính sách phải xác định ai có quyền phản đối, bằng chứng cần thiết và cách giải quyết trong thời hạn phù hợp.
+Lack of objection from A could be because A never received the alert. An anonymous objection also must not hold the number forever. Policy must define who has dispute rights, required evidence, and how conflicts resolve within an appropriate deadline.
 
-Cần có đường xử lý cho người dùng số tái cấp hợp lệ mà không buộc họ phải lấy được OTP từ chính tài khoản cũ hoặc liên hệ trực tiếp người dùng cũ.
+A path is needed for legitimate holders of recycled numbers without forcing them to obtain an OTP from the old account or contact the previous user directly.
 
-## 11. Dữ liệu và transaction chống tranh chấp đồng thời
+## 11. Data and transactions preventing concurrent contention
 
-### 11.1. Ràng buộc duy nhất ở cơ sở dữ liệu
+### 11.1. Database-level unique constraints
 
-Kiểm tra kiểu sau không đủ:
+Checks like the following are insufficient:
 
 ```text
 if noBindingExists(scope, phone):
     createBinding(account, phone)
 ```
 
-Hai request có thể cùng đọc “chưa có” và cùng tạo liên kết.
+Two requests can both read "none exists" and both create bindings.
 
-Trong PostgreSQL có thể dùng partial unique index để áp dụng tính duy nhất trên tập bản ghi thỏa điều kiện. [PostgreSQL, Partial Indexes](https://www.postgresql.org/docs/current/indexes-partial.html)
+In PostgreSQL, a partial unique index can enforce uniqueness over the qualifying subset of rows. [PostgreSQL, Partial Indexes](https://www.postgresql.org/docs/current/indexes-partial.html)
 
-Ví dụ lược đồ cho mô hình độc quyền:
+Schema example for an exclusive model:
 
 ```sql
 CREATE TABLE phone_security_binding (
@@ -447,62 +447,62 @@ CREATE UNIQUE INDEX uq_phone_security_holder
     WHERE status IN ('ACTIVE', 'SUSPENDED');
 ```
 
-`SUSPENDED` vẫn nằm trong tập giữ chỗ vì ngừng sử dụng kênh không tự cho phép người khác lấy số. Các bản ghi `RETIRED` được giữ cho lịch sử nhưng không chiếm vị trí độc quyền.
+`SUSPENDED` remains in the slot-holding set because halting channel use does not automatically permit someone else to take the number. `RETIRED` records are kept for history without occupying the exclusive slot.
 
-Ví dụ chỉ thể hiện cấu trúc. Dữ liệu điện thoại vẫn cần bảo vệ, phân quyền và chính sách giữ dữ liệu; tính duy nhất không thay thế những kiểm soát đó. Thông tin liên hệ không có quyền bảo mật nên nằm trong mô hình riêng nếu được phép dùng chung.
+The example illustrates only structure. Phone data still requires protection, access control, and retention policies; uniqueness does not replace those controls. Non-security contact details should reside in a separate model if sharing is permitted.
 
-Nếu dùng blind index HMAC để tra cứu số được mã hóa, cần thiết kế cách xoay khóa mà không tạo hai miền uniqueness song song. Đổi khóa HMAC mà giữ unique riêng theo key version có thể cho phép cùng số được gắn hai lần.
+If using an HMAC blind index to look up encrypted numbers, design key rotation without creating two parallel uniqueness domains. Rotating HMAC keys while keeping uniqueness partitioned by key version could allow the same number to be bound twice.
 
-### 11.2. Transaction giải quyết xung đột
+### 11.2. Collision resolution transaction
 
-Pseudocode cho trường hợp đã có quyết định D1 và D2:
+Pseudocode when both D1 and D2 decisions exist:
 
 ```text
 BEGIN
 
-Khóa các account liên quan theo thứ tự ID thống nhất
-Khóa hồ sơ và quyết định
-Khóa binding cũ theo binding ID
+Lock involved accounts in a consistent ID order
+Lock case and decision
+Lock old binding by binding ID
 
-Kiểm tra:
-    người gọi có quyền thực hiện thao tác
-    quyết định đúng scope, account B, case và candidate revision
-    binding cũ đúng ID, account A, số chuẩn hóa và version
-    quyền trên B và proof số còn hợp lệ
-    D1 cho phép chấm dứt binding cũ
-    D2 cho phép tạo binding mới
-    không có hold hoặc thay đổi bảo mật làm quyết định mất hiệu lực
-    các hạn thời gian và điều kiện chờ đã đáp ứng
+Verify:
+    caller is authorized to perform operation
+    decision matches scope, account B, case, and candidate revision
+    old binding matches ID, account A, normalized number, and version
+    authority on B and number proof remain valid
+    D1 authorizes terminating old binding
+    D2 authorizes creating new binding
+    no hold or security change invalidated the decision
+    all deadlines and waiting conditions are met
 
-Đặt binding cũ thành RETIRED và tăng version
-Thu hồi challenge/quyền chưa dùng phụ thuộc binding cũ
-Tạo binding ID mới ở trạng thái ACTIVE cho B
-Đánh dấu quyết định đã sử dụng và hồ sơ hoàn tất
-Cập nhật phiên bản bảo mật/session theo các quyền đã phê duyệt
-Ghi audit và công việc thông báo/thu hồi qua outbox
+Set old binding to RETIRED and increment version
+Revoke unused challenges/grants depending on old binding
+Create new binding ID in ACTIVE state for B
+Mark decision consumed and case completed
+Update security version/sessions per approved grants
+Write audit and notification/revocation jobs via outbox
 
 COMMIT
 ```
 
-Nếu insert binding mới gặp unique violation do một giao dịch khác vừa chiếm số, rollback cả transaction. Không để binding cũ bị giải phóng một nửa rồi coi việc gắn số đã thành công.
+If inserting the new binding hits a unique violation because another transaction just claimed the number, roll back the entire transaction. Never leave the old binding half-released and treat the new binding as succeeded.
 
-Với một quyết định D1 riêng nhằm chấm dứt kênh cũ vì rủi ro, dùng transaction riêng có phạm vi và trạng thái phù hợp. Không nhầm nhánh đó với transaction chuyển số nguyên vẹn vừa mô tả.
+For a separate D1 decision terminating an old channel due to risk, use a dedicated transaction with appropriate scope and states. Never confuse that branch with the full transfer transaction just described.
 
-Khóa một hàng đang có không giải quyết được mọi trường hợp “chưa có hàng”. Unique constraint là lớp bảo vệ cuối cùng cho việc tạo mới. Mọi luồng thay binding, kể cả công cụ quản trị, phải tuân thủ cùng bất biến.
+Locking an existing row does not cover every "no row yet" case. Unique constraints are the final safeguard for inserts. Every path editing bindings, including admin tools, must obey the same invariants.
 
-### 11.3. Retry và phiên bản
+### 11.3. Retries and versioning
 
-Client có thể mất response sau commit. Dùng idempotency key gắn với người gọi, hồ sơ và nội dung thao tác hoặc trả trạng thái hồ sơ đã lưu.
+Clients can lose responses after commit. Use an idempotency key bound to caller, case, and operation payload, or return the persisted case status.
 
-Không dùng lại phê duyệt cũ khi binding version thay đổi. Cũng không tự cập nhật `expected_version` trong quyết định cũ để nó khớp trạng thái hiện tại.
+Never reuse an old approval when `binding_version` changes. Nor should you mutate `expected_version` inside an old decision to make it match current state.
 
-Nếu hai tài khoản đồng thời yêu cầu cùng số chưa có binding, chỉ một transaction được tạo binding giữ số. Transaction còn lại phải xử lý xung đột hiện tại; không tự thu hồi binding của bên vừa thành công.
+If two accounts concurrently request the same unbound number, only one transaction succeeds in creating the holding binding. The other transaction must handle the current collision; never auto-revoke the winner's binding.
 
-## 12. OTP, challenge và trạng thái sau thay đổi
+## 12. OTPs, challenges, and post-change states
 
-### 12.1. Không định tuyến mã chỉ theo số
+### 12.1. Do not route codes solely by number
 
-Một bản ghi mã nên có ngữ cảnh cụ thể:
+A code record should carry explicit context:
 
 ```text
 challenge_id
@@ -510,7 +510,7 @@ scope_id
 account_id
 case_id
 purpose
-candidate_revision hoặc binding_id + binding_version
+candidate_revision or binding_id + binding_version
 phone_reference
 generation
 expires_at
@@ -518,35 +518,35 @@ consumed_at
 revoked_at
 ```
 
-Với thử thách ứng viên, dùng revision. Với thử thách dựa trên binding đang hoạt động, dùng binding ID và version.
+For candidate challenges, use revision. For challenges based on an active binding, use binding ID and version.
 
-Nếu A và B có các luồng khác nhau cùng gửi đến N, một mã của hồ sơ B không được dùng để reset A. Không tra kiểu “lấy OTP gần nhất của phone N” rồi suy ra tài khoản từ số.
+If A and B have separate flows both sending to N, a code for case B must never reset A. Never query "latest OTP for phone N" and infer the account from the number.
 
-### 12.2. Ràng buộc phiên bản khi chấp nhận
+### 12.2. Version binding upon acceptance
 
-Một OTP đã gửi trước khi binding A–N bị ngừng hoặc giải phóng có thể vẫn nằm trong SMS đến muộn. Server phải kiểm tra binding còn được phép dùng và version vẫn phù hợp.
+An OTP sent before binding A–N was suspended or released may arrive in a delayed SMS. The server must verify the binding is still usable and the version still matches.
 
-Thu hồi binding không chỉ là ngừng gửi mã mới. Nó còn phải làm những challenge hoặc quyền dựa trên binding cũ mất hiệu lực theo chính sách.
+Revoking a binding is not merely stopping new code sends. It must also invalidate challenges or grants relying on the old binding per policy.
 
-Tương tự, khi người dùng đổi số ứng viên từ N sang M, proof N không được xác nhận M và các mã N phải được thu hồi.
+Similarly, when a user changes the candidate number from N to M, N's proof must not confirm M and N's codes must be revoked.
 
-### 12.3. Chống đoán và gửi hàng loạt
+### 12.3. Preventing guessing and mass messaging
 
-Mã cần được sinh ngẫu nhiên mật mã, có thời hạn, tiêu thụ một lần và lưu bằng cơ chế phù hợp. Với mã ngắn, phải kiểm soát thử trực tuyến và tránh để lộ vật liệu có thể dò ngoại tuyến.
+Codes must be cryptographically random, time-limited, single-use, and stored securely. For short codes, enforce online attempt controls and avoid exposing material susceptible to offline brute-forcing.
 
-Áp dụng hạn mức theo challenge, hồ sơ, account, số đích, scope và nguồn truy cập. Gửi lại không đặt lại toàn bộ ngân sách thử. Hai hồ sơ trùng số cũng không được cộng thành một nguồn SMS không giới hạn.
+Apply rate limits per challenge, case, account, destination number, scope, and access source. Resending does not reset the entire attempt budget. Two cases sharing a colliding number must not add up to an unlimited SMS source.
 
-Dùng cooldown và hạn mức chi phí để ngăn SMS pumping, spam và việc quấy rối người đang giữ số. Nhận được proof không cho phép người yêu cầu xem thông tin về tài khoản khác nhằm “chứng minh số đã bị dùng”.
+Use cooldowns and cost caps to prevent SMS pumping, spam, and harassment of the current number holder. Obtaining proof does not permit the requester to view info about another account to "prove the number was already used."
 
-### 12.4. Bằng chứng còn hạn nhưng hồ sơ hết hạn
+### 12.4. Valid evidence when case expired
 
-Token hoặc OTP còn hạn không tự làm recovery session sống lại. Mỗi lớp có thời hạn và phạm vi riêng. Nếu cần tiếp tục trên thiết bị khác, dùng cơ chế tiếp tục được thiết kế riêng thay vì cấp quyền chỉ bằng case ID và số điện thoại.
+Unexpired tokens or OTPs do not revive an expired recovery session. Each layer has its own lifetime and scope. If continuation on another device is needed, use a purpose-built continuation mechanism rather than granting authority solely via case ID and phone number.
 
-## 13. Quyền riêng tư và trải nghiệm người dùng
+## 13. Privacy and user experience
 
-### 13.1. Không làm lộ tài khoản đang giữ số
+### 13.1. Do not leak the account holding the number
 
-Một API không nên trả:
+An API must never return:
 
 ```json
 {
@@ -556,11 +556,11 @@ Một API không nên trả:
 }
 ```
 
-Ngay cả email được che một phần, số lượng tài khoản hoặc tenant cũng có thể là thông tin không cần tiết lộ.
+Even partially masked emails, account counts, or tenants can be unnecessary disclosures.
 
-Trong ngữ cảnh chưa có quyền phù hợp, thông báo nên thống nhất và không tiết lộ kết quả tra cứu chi tiết. Sau khi đã xác minh quyền trên tài khoản B, có thể cung cấp hướng dẫn hành động cho B mà vẫn giữ kín dữ liệu A.
+In contexts lacking appropriate authorization, responses must be uniform without leaking detailed lookup outcomes. Once authority on account B is verified, actionable guidance for B can be provided while keeping A's data secret.
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -570,54 +570,54 @@ Ví dụ response:
 }
 ```
 
-Mã nguyên nhân nội bộ có thể chi tiết hơn, nhưng chỉ hiển thị cho vai trò được phép.
+Internal reason codes can be more detailed, yet shown strictly to authorized roles.
 
-### 13.2. Không dùng số tranh chấp làm kênh cảnh báo mặc định cho A
+### 13.2. Do not use a disputed number as A's default alert channel
 
-Nếu N có thể đã được cấp lại, gửi cảnh báo chi tiết về tài khoản A đến N có thể làm lộ thông tin cho người mới.
+If N may have been reassigned, sending detailed alerts about account A to N can leak information to the new holder.
 
-Ưu tiên kênh phù hợp đã thiết lập từ trước như email còn tin cậy, ứng dụng đã xác thực hoặc phương thức thông báo khác. Chính sách thông báo cần xét tình trạng kênh, đặc biệt khi N đang bị nghi không còn thuộc người dùng A.
+Prefer established suitable channels such as a still-trusted email, authenticated app, or other notification methods. Notification policy must consider channel status, especially when N is suspected of no longer belonging to user A.
 
-Nếu phải gửi thông điệp đến N để xử lý yêu cầu, nội dung cần tối thiểu, chỉ nói về giao dịch hiện tại và không tiết lộ danh tính hoặc dữ liệu của tài khoản cũ.
+If a message must be sent to N to process the request, keep content minimal—referring only to the current transaction without revealing the old account's identity or data.
 
-### 13.3. Không ép người dùng nhận lại số cũ
+### 13.3. Never force users to reclaim an old number
 
-Nếu người dùng đã mất hoặc bỏ số, yêu cầu họ nhận OTP ở số đó có thể không khả thi và có thể đưa bí mật cho người khác. Cần đường khôi phục bằng bằng chứng khác đã được phê duyệt.
+If a user lost or abandoned a number, demanding an OTP on that number may be impossible and could deliver secrets to someone else. Approved alternative evidence paths are required.
 
-Tương tự, người được cấp lại số hợp lệ không nên được yêu cầu tìm người dùng cũ để xin mật khẩu hoặc OTP. Bộ phận hỗ trợ cũng không được đề nghị hai bên chia sẻ dữ liệu đăng nhập.
+Likewise, someone legitimately assigned a recycled number must never be told to track down the previous user for passwords or OTPs. Support must never suggest two parties share login credentials.
 
-### 13.4. Tách các hành động sản phẩm
+### 13.4. Separate product actions
 
-Giao diện nên phân biệt:
+The UI should distinguish:
 
-- “Xác nhận số có thể nhận mã.”
-- “Yêu cầu sử dụng số cho tài khoản này.”
-- “Đang xử lý điều kiện sử dụng.”
-- “Số đã được cập nhật làm kênh bảo mật.”
+- "Confirm the number can receive codes."
+- "Request using this number for this account."
+- "Processing usage eligibility."
+- "Number updated as security channel."
 
-Một proof thành công không nên hiển thị “đã khôi phục tài khoản” khi xung đột còn chưa giải quyết.
+A successful proof must not display "account recovered" while a collision remains unresolved.
 
-## 14. Kiểm soát session và các quyền còn tồn tại
+## 14. Controlling sessions and remaining grants
 
-Chấm dứt binding A–N không tự chuyển session của A cho B. Đồng thời, cần xem xét những quyền đã được cấp dựa trên kênh N:
+Terminating binding A–N does not transfer A's sessions to B. At the same time, review privileges previously granted based on channel N:
 
-- OTP đang chờ và reset token chưa dùng.
-- Recovery session có mức quyền phát sinh từ binding cũ.
-- Session hoặc refresh token được tạo trong giai đoạn nghi ngờ chiếm kênh.
-- Các đường đăng nhập khác còn tra cứu số theo dữ liệu cache cũ.
-- Hệ thống liên kết ngoài đã nhận số điện thoại như thuộc tính đăng nhập.
+- Pending OTPs and unused reset tokens.
+- Recovery sessions holding privilege levels derived from the old binding.
+- Sessions or refresh tokens created during the suspected channel-hijack period.
+- Other sign-in paths still looking up the number from stale cache data.
+- External linked systems that received the phone number as a sign-in attribute.
 
-Không bắt buộc mọi yêu cầu thêm số của B đều đăng xuất A. Chỉ hành động đã được cấp quyền hoặc đánh giá sự cố phù hợp mới được thay đổi session của A. Nếu không, kẻ tấn công có thể dùng xung đột số để gây từ chối dịch vụ.
+Not every request by B to add a number must log out A. Only authorized actions or appropriate incident reviews may alter A's sessions. Otherwise, attackers could exploit number collisions to cause denial of service.
 
-Khi đã có căn cứ rằng kênh cũ bị chiếm hoặc không còn đáng tin cậy, chính sách có thể yêu cầu thu hồi quyền phát sinh từ kênh đó, xác thực lại hoặc áp dụng kiểm soát rộng hơn. Phạm vi tác động cần gắn với quyết định và audit.
+When grounds exist that the old channel is compromised or untrustworthy, policy may require revoking privileges derived from it, re-authenticating, or applying broader controls. Blast radius must bind to decisions and audits.
 
-Nếu access token được kiểm tra ngoại tuyến, việc cập nhật binding trong cơ sở dữ liệu không tự làm token đã phát hành hết hiệu lực ngay. Cần cơ chế session version, revocation, kiểm tra trạng thái hoặc giới hạn thời gian sống phù hợp với kiến trúc.
+If access tokens are validated offline, updating a binding in the database does not immediately invalidate issued tokens. Session versioning, revocation, status checks, or lifetimes suited to the architecture are required.
 
-Cũng phải ngăn job chạy chậm hoặc sự kiện cũ kích hoạt lại binding đã chấm dứt. Sự kiện và consumer nên kiểm tra binding ID, version và quy tắc idempotent thay vì cập nhật chỉ theo số điện thoại.
+Slow jobs or old events must also be prevented from reactivating a terminated binding. Events and consumers should verify binding ID, version, and idempotency rules rather than updating solely by phone number.
 
-## 15. Nhật ký, hỗ trợ và dữ liệu cũ
+## 15. Logging, support, and legacy data
 
-### 15.1. Sự kiện cần theo dõi
+### 15.1. Events to track
 
 ```text
 PHONE_CANDIDATE_SET
@@ -631,89 +631,89 @@ PHONE_COLLISION_DECISION_REJECTED
 PHONE_RECOVERY_COMPLETED
 ```
 
-Sự kiện nên chứa case ID, scope, binding ID và version, candidate revision, loại quyết định, policy version và reason code. Việc nối dữ liệu giữa hai tài khoản chỉ dành cho người có thẩm quyền xử lý xung đột.
+Events should carry case ID, scope, binding ID and version, candidate revision, decision type, policy version, and reason code. Cross-referencing data between two accounts is reserved strictly for roles authorized to handle collisions.
 
-Không ghi OTP, token thô, cookie hoặc toàn bộ số điện thoại vào log phổ thông. Số điện thoại có không gian đoán tương đối nhỏ; hash không khóa không đủ để biến nó thành dữ liệu vô danh. Nếu cần chỉ mục có khóa, vẫn phải kiểm soát truy cập và khả năng liên kết dữ liệu.
+Never write OTPs, raw tokens, cookies, or full phone numbers to general logs. Phone numbers have a relatively small guessing space; unkeyed hashes do not suffice to anonymize them. Even with keyed indices, access and linkability must be controlled.
 
-### 15.2. Nhân viên hỗ trợ
+### 15.2. Support agents
 
-Nhân viên hỗ trợ cần thấy:
+Support agents need visibility into:
 
-- Họ đang xử lý quyền trên tài khoản nào.
-- Proof nào đã kiểm tra và còn hiệu lực.
-- Binding cũ nào có thể bị tác động.
-- Quyết định nào cho phép ngừng hoặc giải phóng số.
-- Hành động nào không nằm trong phạm vi yêu cầu.
+- Which account's authority they are acting on.
+- Which proofs were verified and remain valid.
+- Which old bindings might be affected.
+- Which decision authorizes halting or releasing a number.
+- Which actions lie outside the request's scope.
 
-Không để một nút “transfer number” tự đổi account ID của binding rồi cấp reset mật khẩu của tài khoản cũ cho người mới.
+Never allow a "transfer number" button to swap a binding's account ID and grant password reset on the old account to the new person.
 
-Đối với ngoại lệ hoặc tài khoản đặc quyền, có thể cần phê duyệt độc lập và quyền tác nghiệp giới hạn. Nhân viên không được yêu cầu người dùng đọc OTP hoặc gửi recovery code qua ticket.
+For exceptions or privileged accounts, independent approval and bounded operational permissions may be required. Staff must never ask users to read OTPs or send recovery codes via tickets.
 
-### 15.3. Dữ liệu đã trùng trước khi có ràng buộc
+### 15.3. Legacy data colliding before constraints existed
 
-Khi dữ liệu cũ có nhiều binding độc quyền trùng số, không tự chọn bản ghi mới nhất, hoạt động nhiều nhất hoặc nhận OTP thành công gần nhất để giữ tài khoản.
+When legacy data has multiple exclusive bindings sharing a number, never auto-pick the newest, most active, or most recently OTP-verified record to keep the account.
 
-Cần một quy trình riêng:
+A dedicated workflow is needed:
 
-1. Phát hiện và phân loại các nhóm trùng.
-2. Ngăn đường xác thực mơ hồ tiếp tục cấp quyền sai.
-3. Xác minh quyền của từng tài khoản qua phương thức phù hợp.
-4. Chọn chính sách giữ, chia sẻ hoặc chấm dứt từng binding.
-5. Lưu dấu vết và thông báo qua kênh phù hợp.
-6. Chỉ áp dụng unique constraint sau khi dữ liệu đáp ứng bất biến.
+1. Detect and classify duplicate groups.
+2. Prevent ambiguous authentication paths from continuing to grant wrong access.
+3. Verify each account's authority via appropriate methods.
+4. Apply policy to retain, share, or terminate each binding.
+5. Preserve audit trails and notify via appropriate channels.
+6. Apply unique constraints only once data satisfies the invariants.
 
-Không tự xóa tài khoản hoặc hợp nhất lịch sử để làm migration qua được. Nếu cần tạm ngừng kênh điện thoại mơ hồ, phải giữ đường xác thực thay thế và hỗ trợ phù hợp cho người dùng hợp lệ.
+Never auto-delete accounts or merge histories to force a migration through. If an ambiguous phone channel must be suspended, maintain alternative authentication methods and support for legitimate users.
 
-## 16. Ví dụ và các tình huống cần kiểm chứng
+## 16. Examples and scenarios to verify
 
-### 16.1. Số được cấp lại cho người mới
+### 16.1. Number recycled to a new user
 
-An từng dùng N cho tài khoản A rồi bỏ số. Bình hiện có N và muốn dùng cho tài khoản B.
+An previously used N for account A and later dropped the number. Bình now has N and wants to use it for account B.
 
-1. Bình xác minh quyền trên B bằng phương thức được chính sách chấp nhận.
-2. Bình nhận OTP tại N, tạo proof cho ứng viên của B.
-3. Hệ thống phát hiện N vẫn có binding với A.
-4. Hồ sơ chuyển sang xử lý xung đột; Bình không nhận thông tin đăng nhập của A.
-5. Quy trình được phê duyệt đánh giá điều kiện chấm dứt A–N và điều kiện tạo B–N.
-6. Nếu được phép, hệ thống chấm dứt binding cũ, thu hồi quyền liên quan và tạo binding mới theo giao dịch phù hợp.
-7. A vẫn là một tài khoản độc lập. An tiếp tục hoặc khôi phục A bằng những phương thức hợp lệ khác.
+1. Bình verifies authority on B using a policy-accepted method.
+2. Bình receives an OTP at N, creating proof for B's candidate.
+3. The system detects N still has a binding to A.
+4. The case routes to collision handling; Bình receives no login info for A.
+5. An approved process evaluates conditions for terminating A–N and conditions for creating B–N.
+6. If permitted, the system terminates the old binding, revokes related privileges, and creates the new binding in an appropriate transaction.
+7. A remains an independent account. An continues or recovers A through other valid methods.
 
-Nếu bước 5 chưa đủ căn cứ, hệ thống có thể yêu cầu Bình dùng phương thức khác. Nhận đúng OTP ở bước 2 không bỏ qua bước 5.
+If step 5 lacks sufficient grounds, the system may require Bình to use another method. Receiving the right OTP in step 2 does not bypass step 5.
 
-### 16.2. Hai request cùng chiếm số chưa có binding
+### 16.2. Two requests racing for an unbound number
 
-C và D cùng xác nhận được số N trong hai ngữ cảnh hợp lệ của mô hình sản phẩm. Khi commit:
+C and D both confirm number N in two valid contexts under the product model. At commit:
 
-- C thành công tạo binding trước.
-- Insert của D gặp ràng buộc duy nhất.
-- D được đưa về nhánh xử lý xung đột hoặc phương án khác.
-- Không tự chấm dứt binding của C vì D đã có proof.
+- C succeeds in creating the binding first.
+- D's insert hits the unique constraint.
+- D is routed to collision handling or another option.
+- Never auto-terminate C's binding just because D had a proof.
 
-Proof tiếp cận số là một điều kiện, không phải quyền vượt qua chính sách độc quyền.
+Number-access proof is a prerequisite, not authority to override exclusivity policy.
 
-### 16.3. Các tình huống cần kiểm chứng
+### 16.3. Scenarios to verify
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Hai chuỗi khác định dạng nhưng chuẩn hóa cùng số | Phát hiện là cùng số trong cùng scope |
-| Thiếu region cho số dạng trong nước | Không tự đoán để tạo binding |
-| Metadata cho biết số hợp lệ | Vẫn cần proof và quyền tài khoản |
-| Người dùng nhập lại số đang gắn với chính họ | Không tạo bản ghi trùng; xác nhận lại nếu hành động yêu cầu |
-| OTP đúng nhưng số đang gắn với tài khoản khác | Chỉ ghi proof hiện tại, không cấp quyền tài khoản cũ |
-| Binding khác đang `SUSPENDED` | Không xem số là đã tự do |
-| Hai transaction tạo binding độc quyền cùng lúc | Tối đa một bên giữ số thành công |
-| Lỗi sau khi định chấm dứt binding cũ trong transaction chuyển | Rollback cả chuyển đổi, không thành công một phần |
-| Có D1 nhưng chưa có D2 | Không tự tạo binding mới cho người yêu cầu |
-| Binding version thay đổi sau khi phê duyệt | Quyết định cũ bị chặn hoặc đánh giá lại |
-| OTP cũ đến sau khi binding bị chấm dứt | Bị từ chối theo binding ID/version và trạng thái |
-| OTP của B được trình để reset A | Bị từ chối do sai account, case hoặc purpose |
-| Thay số ứng viên N thành M | Thu hồi proof và challenge không còn đúng đích |
-| API công khai gặp số đang được giữ | Không tiết lộ tên, email, tenant hoặc danh sách tài khoản |
-| Người dùng báo xung đột không có quyền | Không tự làm A mất session hoặc mất kênh bảo mật |
-| Tra cứu reassignment trả không có dữ liệu | Không coi đó là chứng minh số chưa đổi người dùng |
-| Số vừa chuyển mạng | Đánh giá như tín hiệu rủi ro, không mặc định đổi chủ |
-| Response commit bị mất | Retry không chuyển số hoặc phát sinh quyền lần hai |
-| Job hoặc sự kiện cũ đến muộn | Không kích hoạt lại binding đã chấm dứt |
-| Dữ liệu cũ có nhiều binding độc quyền | Không chọn ngẫu nhiên tài khoản để đăng nhập hoặc reset |
+| Two differently formatted strings normalize to same number | Detected as the same number within the same scope |
+| Missing region for domestic format number | Does not guess to create a binding |
+| Metadata reports number valid | Still requires proof and account authority |
+| User re-enters number already bound to themselves | Does not create duplicate row; re-verifies if action requires |
+| Valid OTP yet number bound to another account | Records current proof only; grants no old-account authority |
+| Other binding is `SUSPENDED` | Does not treat the number as free |
+| Two transactions create exclusive bindings concurrently | At most one side claims the number successfully |
+| Failure after attempting to retire old binding in transfer tx | Rolls back entire transition; no partial success |
+| D1 exists without D2 | Does not auto-create new binding for requester |
+| Binding version changes after approval | Old decision blocked or re-evaluated |
+| Old OTP arrives after binding retired | Rejected by binding ID/version and status |
+| B's OTP submitted to reset A | Rejected due to wrong account, case, or purpose |
+| Candidate number changed from N to M | Revokes proofs and challenges no longer matching target |
+| Public API encounters held number | Does not leak name, email, tenant, or account list |
+| Unprivileged user reports collision | Does not auto-strip A's sessions or security channel |
+| Reassignment lookup returns no data | Not treated as proof the number never changed users |
+| Number recently ported | Evaluated as risk signal; not assumed ownership change |
+| Commit response lost | Retry neither transfers number nor issues grants twice |
+| Old job or event arrives late | Does not reactivate retired binding |
+| Legacy data has multiple exclusive bindings | Never picks a random account for sign-in or reset |
 
-Kết quả cần đạt của xử lý xung đột là một liên kết điện thoại có phạm vi, nguồn phê duyệt và vòng đời rõ ràng. Người đang giữ số chỉ nhận những quyền đã được chứng minh trên tài khoản của họ; tài khoản từng dùng số tiếp tục được bảo vệ độc lập.
+The desired outcome of collision handling is a phone binding with clear scope, approval provenance, and lifecycle. The current holder of a number receives only the privileges proved on their own account; accounts that previously used the number remain independently protected.

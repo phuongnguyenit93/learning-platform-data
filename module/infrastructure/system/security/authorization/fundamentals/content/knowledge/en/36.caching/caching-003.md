@@ -1,163 +1,163 @@
-# Cache TTL — Thời gian sống của bộ nhớ đệm trong hệ thống phân quyền
+# Cache TTL — Cache Time-to-Live in Authorization Systems
 
-> **Chương:** Caching  
-> **Học phần:** `SECURITY_AUTHORIZATION_FUNDAMENTALS` — nền tảng phân quyền theo chủ thể, hành động, tài nguyên và ngữ cảnh; phân biệt xác thực với quyết định cấp quyền; áp dụng RBAC, ABAC, quyền cấp đối tượng và tenant tại server, cùng quản lý chính sách, kiểm toán và kiểm thử truy cập.
+> **Chapter:** Caching  
+> **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS` — foundations of authorization by subject, action, resource, and context; distinguishing authentication from authorization decisions; applying RBAC, ABAC, object- and tenant-level permissions on the server, along with policy management, auditing, and access testing.
 
-**TTL (Time To Live)** là khoảng thời gian một mục trong cache được phép tồn tại trước khi bị xem là hết hạn. TTL giúp giới hạn tuổi dữ liệu lưu đệm, nhưng **không tự bảo đảm dữ liệu còn đúng, quyết định phân quyền còn hợp lệ hoặc quyền vừa bị thu hồi được áp dụng ngay**. Khi cache chứa quyền truy cập, chọn TTL trở thành một quyết định bảo mật: phải cân bằng độ trễ, khả năng chịu tải, mức độ nhạy cảm và thời gian thu hồi quyền được chấp nhận.
+**TTL (Time To Live)** is the duration a cache entry is allowed to exist before being considered expired. TTL helps bound the age of cached data, but **does not by itself guarantee that data is still accurate, that an authorization decision is still valid, or that a newly revoked permission takes effect immediately**. When a cache stores access permissions, choosing a TTL becomes a security decision: it must balance latency, load capacity, sensitivity level, and acceptable permission revocation delay.
 
-Giả sử An là nhân viên của tenant A, được phép đọc báo cáo tài chính `report_57`. Ở 09:00, ứng dụng tính quyết định `allow` và cache trong 10 phút. Lúc 09:01, quản trị viên thu hồi quyền của An. Nếu API tiếp tục tin cache `allow` đến 09:10, An có thể xem báo cáo thêm gần chín phút. Với báo cáo công khai hoặc dữ liệu ít nhạy cảm, một thời gian chậm đồng bộ có thể được chấp nhận theo chính sách tổ chức; với dữ liệu nhạy cảm, hành vi đó có thể vi phạm yêu cầu thu hồi quyền.
+Suppose An is an employee of tenant A, allowed to read financial report `report_57`. At 09:00, the application computes an `allow` decision and caches it for 10 minutes. At 09:01, an administrator revokes An's permission. If the API continues trusting the cached `allow` until 09:10, An can view the report for nearly nine more minutes. For public reports or low-sensitivity data, a synchronization delay may be acceptable per organizational policy; for sensitive data, such behavior may violate permission revocation requirements.
 
-Bài này giải thích cách hiểu, tính toán, thiết kế, triển khai và kiểm thử TTL cho **cache dữ liệu**, **cache quyết định phân quyền**, **cache thuộc tính dùng trong RBAC/ABAC** và **HTTP/CDN cache**.
+This lesson explains how to understand, calculate, design, implement, and test TTL for **data caches**, **authorization decision caches**, **attribute caches used in RBAC/ABAC**, and **HTTP/CDN caches**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt TTL, thời gian hết hạn tuyệt đối, thời gian nhàn rỗi, thời hạn cache HTTP và thời hạn hiệu lực của thông tin cấp quyền.
-2. Giải thích tại sao TTL không thay thế kiểm tra quyền dựa trên **subject, action, resource, context**.
-3. Chọn TTL theo phân loại dữ liệu, khả năng thay đổi quyền, giới hạn độ trễ thu hồi và nguy cơ sử dụng dữ liệu cũ.
-4. Thiết kế khóa cache, versioning, invalidation và cơ chế đánh giá lại quyền cho hệ thống đa tenant.
-5. Nhận diện rủi ro từ sliding TTL, stale-while-revalidate, nhiều tầng cache, race condition và cache `allow` sau khi bị thu hồi quyền.
-6. Triển khai và kiểm thử việc cache hết hạn bằng các tình huống thực tế, có cả cache hit, cache miss và lỗi hạ tầng.
+1. Distinguish TTL, absolute expiration, idle expiration, HTTP cache freshness lifetime, and validity periods of authorization information.
+2. Explain why TTL does not replace permission checks based on **subject, action, resource, context**.
+3. Choose TTLs based on data classification, likelihood of permission changes, revocation latency limits, and risk of stale data usage.
+4. Design cache keys, versioning, invalidation, and permission re-evaluation mechanisms for multi-tenant systems.
+5. Identify risks from sliding TTL, stale-while-revalidate, multi-tier caching, race conditions, and cached `allow` after permission revocation.
+6. Implement and test cache expiration using realistic scenarios, including cache hits, cache misses, and infrastructure failures.
 
-## 2. TTL là gì và không phải là gì?
+## 2. What TTL is and what it is not
 
-Mỗi mục trong cache thường gồm khóa, giá trị và thời điểm hết hạn.
+Each cache entry typically consists of a key, a value, and an expiration timestamp.
 
 ```text
 key        = authz:tenantA:user42:read:report57:policy8:acl12
 value      = {"allow":true}
 createdAt  = 09:00:00
-ttl        = 30 giây
+ttl        = 30 seconds
 expiresAt  = 09:00:30
 ```
 
-Tại hoặc sau thời điểm hết hạn, cache không nên trả giá trị đó như một kết quả hợp lệ. Hệ thống phải lấy dữ liệu mới, tính toán lại hoặc từ chối yêu cầu tùy tính chất dữ liệu. Cần phân biệt:
+At or after the expiration time, the cache should not return that value as a valid result. The system must fetch fresh data, recompute, or deny the request depending on the nature of the data. Note the distinctions:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **TTL cố định (absolute expiration)** | Hết hạn sau một khoảng cố định kể từ lúc ghi/cache | Cache `allow` trong tối đa 30 giây |
-| **Sliding/idle expiration** | Mỗi lần truy cập có thể kéo dài hạn sống | Phiên cache tiếp tục tồn tại nếu được truy cập liên tục |
-| **Hard TTL** | Sau mốc này không được dùng dữ liệu cũ | Quyết định cấp quyền quá hạn phải đánh giá lại |
-| **Soft TTL / refresh-ahead** | Làm mới trước hạn hoặc chấp nhận dữ liệu cũ trong khoảng có kiểm soát | Dùng cho danh mục sản phẩm ít nhạy cảm |
-| **HTTP freshness lifetime** | Khoảng thời gian HTTP cache coi response còn mới | `Cache-Control: max-age=60` |
-| **Token/session expiration** | Thời gian credential/phiên được chấp nhận | Access token hết hạn lúc 09:05 |
-| **Policy/ACL validity** | Phạm vi và điều kiện mà quyết định cấp quyền còn đúng | ACL được sửa lúc 09:01 |
+| **Fixed TTL (absolute expiration)** | Expires after a fixed interval from write/cache time | Cache `allow` for at most 30 seconds |
+| **Sliding/idle expiration** | Each access can extend the lifetime | Cache entry stays alive if continuously accessed |
+| **Hard TTL** | Past this point stale data must not be used | Expired authorization decision must be re-evaluated |
+| **Soft TTL / refresh-ahead** | Refresh before expiration or accept stale data within controlled bounds | Used for low-sensitivity product catalogs |
+| **HTTP freshness lifetime** | Interval during which an HTTP cache considers a response fresh | `Cache-Control: max-age=60` |
+| **Token/session expiration** | Duration a credential/session is accepted | Access token expires at 09:05 |
+| **Policy/ACL validity** | Scope and conditions under which an authorization decision remains true | ACL modified at 09:01 |
 
-Các mốc này **không tương đương**. Một phiên đăng nhập còn hiệu lực không đồng nghĩa mọi quyền truy cập của người dùng còn hiệu lực; một HTTP response còn “fresh” không có nghĩa người dùng còn được phép xem nó.
+These boundaries are **not equivalent**. A valid login session does not mean all of a user's access permissions remain valid; an HTTP response that is still "fresh" does not mean the user is still permitted to view it.
 
-### 2.1. TTL ảnh hưởng thế nào tới cache hit và cache miss?
+### 2.1. How TTL affects cache hits and cache misses
 
-- **Cache hit, chưa hết TTL:** có thể dùng giá trị lưu đệm **nếu** những điều kiện bảo mật cần thiết vẫn được bảo đảm.
-- **Cache miss hoặc hết TTL:** tải lại nguồn dữ liệu hoặc tính lại quyết định; không tự chuyển thành `allow`.
-- **Cache có dữ liệu nhưng quyền đã đổi:** cần invalidation, phiên bản quyền mới hoặc kiểm tra lại quyền; không được suy ra “cache hit là hợp lệ”.
-- **Cache/PDP lỗi:** lỗi kỹ thuật không cấp thêm quyền. Nếu không xác minh được quyết định, áp dụng fail-closed cho đường phân quyền.
+- **Cache hit, TTL not expired:** cached value can be used **provided** the required security conditions are still guaranteed.
+- **Cache miss or TTL expired:** reload source data or recompute the decision; do not automatically turn into `allow`.
+- **Cache has data but permissions changed:** invalidation, a new permission version, or re-checking permissions is required; never infer "cache hit means valid."
+- **Cache/PDP failure:** technical errors do not grant extra permissions. If a decision cannot be verified, apply fail-closed on the authorization path.
 
-Trong nhiều cache, mục có thể bị loại bỏ trước TTL vì giới hạn bộ nhớ. Do đó TTL là **giới hạn tuổi theo cấu hình** của dữ liệu cache trong điều kiện bình thường, không phải bảo đảm mục sẽ sống đủ thời gian.
+In many caches, entries can be evicted before TTL due to memory limits. Thus TTL is a **configured upper age limit** for cached data under normal conditions, not a guarantee that an entry will survive the full duration.
 
-## 3. TTL trong mô hình authorization
+## 3. TTL in the authorization model
 
-Quyết định cho phép truy cập được xác định từ bốn thành phần cốt lõi:
+An access grant decision is determined by four core components:
 
-| Thành phần | Ví dụ | Điều gì có thể thay đổi trước khi TTL hết hạn? |
+| Component | Example | What can change before TTL expires? |
 |---|---|---|
-| **Subject** | `user_42`, role `analyst`, tenant A, trạng thái tài khoản | Role bị thu hồi, user bị khóa, nhóm thay đổi |
-| **Action** | `orders:read`, `orders:export`, `report:download` | Chính sách có thể yêu cầu kiểm tra nghiêm ngặt hơn theo hành động |
-| **Resource** | `report_57`, owner, tenant, ACL, mức nhạy cảm | Chủ sở hữu đổi, tài nguyên bị chuyển tenant, ACL bị sửa |
-| **Context** | MFA, thời gian, IP, mục đích sử dụng, mức rủi ro | MFA hết hiệu lực, ngữ cảnh rủi ro thay đổi |
-| **Policy** | RBAC/ABAC, phiên bản `policy-v8` | Quy tắc mới được triển khai, giới hạn dữ liệu được thu hẹp |
+| **Subject** | `user_42`, role `analyst`, tenant A, account status | Role revoked, user locked, groups changed |
+| **Action** | `orders:read`, `orders:export`, `report:download` | Policy may require stricter checks depending on action |
+| **Resource** | `report_57`, owner, tenant, ACL, sensitivity level | Owner changes, resource moves tenant, ACL modified |
+| **Context** | MFA, time, IP, usage purpose, risk level | MFA expires, risk context changes |
+| **Policy** | RBAC/ABAC, version `policy-v8` | New rules deployed, data limits narrowed |
 
-Vì vậy, key của cache quyết định tối thiểu phải phân biệt **subject, action, resource, tenant** và các thuộc tính/ngữ cảnh thực sự ảnh hưởng đến chính sách. Nếu dùng phiên bản ACL/role/policy để phân biệt kết quả, phiên bản đó cần được lấy từ nguồn tin cậy, cập nhật đủ nhanh theo yêu cầu bảo mật.
+Therefore, a decision cache key must at minimum distinguish **subject, action, resource, tenant**, and attributes/context that actually affect the policy. If ACL/role/policy versions are used to distinguish results, those versions must be obtained from a trusted source and updated fast enough for security requirements.
 
-Ví dụ **không an toàn**:
+An **unsafe** example:
 
 ```text
 permission:user42 = true
-TTL = 10 phút
+TTL = 10 minutes
 ```
 
-Key này không biết user đang đọc hay xóa, đang truy cập report nào, tenant nào hoặc policy nào. TTL ngắn cũng không cứu được lỗi dùng cùng một quyết định cho nhiều hành động và tài nguyên.
+This key does not know whether the user is reading or deleting, which report is being accessed, which tenant, or which policy. Even a short TTL cannot rescue a flaw that shares one decision across multiple actions and resources.
 
-Ví dụ cấu trúc phù hợp hơn:
+A more suitable structure example:
 
 ```text
 authz:v1:
   tenant_A:user_42:reports.read:report_57:
   entitlement_v23:acl_v12:policy_v8:context_mfa_fresh
-TTL = 20 giây
+TTL = 20 seconds
 ```
 
-Đây chỉ là **định dạng minh họa**: cache key không phải cơ chế thực thi phân quyền, và `context_mfa_fresh` chỉ hợp lệ trong thời gian trạng thái MFA thực sự còn mới. Những yếu tố ngữ cảnh biến động liên tục có thể khiến quyết định **không thích hợp để cache**.
+This is only an **illustrative format**: a cache key is not an authorization enforcement mechanism, and `context_mfa_fresh` is only valid while the MFA state is genuinely fresh. Rapidly changing context factors may make a decision **unsuitable for caching**.
 
-### 3.1. TTL của dữ liệu khác TTL của quyết định
+### 3.1. Data TTL differs from decision TTL
 
-Có hai câu hỏi riêng:
+There are two separate questions:
 
-1. **Dữ liệu có còn mới?** Ví dụ số tiền hóa đơn sau cập nhật, tên người dùng, nội dung báo cáo.
-2. **Người yêu cầu có còn quyền xem dữ liệu đó?** Ví dụ nhân viên vừa bị thu hồi vai trò hoặc báo cáo vừa thay đổi ACL.
+1. **Is the data still fresh?** E.g., invoice amount after an update, username, report content.
+2. **Does the requester still have permission to view that data?** E.g., employee just had a role revoked or report ACL just changed.
 
-Có thể cache một đối tượng theo tenant trong 5 phút để giảm tải database, đồng thời **kiểm tra quyền mới trên mỗi request** trước khi sử dụng đối tượng đó. Ngược lại, cache `allow` 5 phút trong khi dữ liệu được cập nhật sau 1 giây không giải quyết được vấn đề thu hồi quyền.
+An object can be cached per tenant for 5 minutes to reduce database load, while **checking fresh permissions on every request** before using that object. Conversely, caching `allow` for 5 minutes while data updates every 1 second does not solve permission revocation.
 
-| Loại cache | Câu hỏi TTL cần trả lời | Nguy cơ trọng tâm |
+| Cache type | TTL question to answer | Core risk |
 |---|---|---|
-| Raw data cache trên server | Dữ liệu thay đổi bao lâu một lần? | Phục vụ dữ liệu cũ hoặc phân vùng sai tenant |
-| Response cache theo user/scope | Response còn đúng với phạm vi truy cập bao lâu? | Trả dữ liệu cho user/tenant không có quyền |
-| Decision cache `allow` | Tối đa bao lâu có thể tin một quyết định cũ? | Cấp quyền sau khi bị thu hồi |
-| Decision cache `deny` | Tối đa bao lâu chấp nhận một quyết định từ chối cũ? | Quyền vừa cấp chưa được áp dụng |
-| Role/attribute cache | Bao lâu một role/nhóm/thuộc tính có thể lỗi thời? | Tính quyền từ dữ liệu nguồn đã cũ |
-| CDN/browser cache | Response cá nhân có được phép lưu ngoài server không? | Rò rỉ qua thiết bị dùng chung hoặc cache công cộng |
+| Raw data cache on server | How often does the data change? | Serving stale data or mis-partitioning tenants |
+| Response cache by user/scope | How long does the response stay valid for the access scope? | Returning data to an unauthorized user/tenant |
+| Decision cache `allow` | At most how long can an old decision be trusted? | Granting access after revocation |
+| Decision cache `deny` | At most how long is a stale denial acceptable? | Newly granted permissions not yet taking effect |
+| Role/attribute cache | How long can a role/group/attribute be stale? | Computing permissions from stale source data |
+| CDN/browser cache | Are personalized responses allowed to be stored off-server? | Leaks via shared devices or public caches |
 
-## 4. Lựa chọn TTL theo yêu cầu bảo mật
+## 4. Choosing TTL according to security requirements
 
-Không có một TTL toàn hệ thống đúng cho mọi trường hợp. TTL phải xuất phát từ chính sách nhất quán/thu hồi quyền, loại dữ liệu và rủi ro, sau đó mới cân đối tải hệ thống.
+There is no single system-wide TTL right for every case. TTL must derive from consistency/revocation policy, data type, and risk, and only then be balanced against system load.
 
-Đặt câu hỏi theo thứ tự:
+Ask questions in order:
 
-1. **Đường truy cập này có yêu cầu thu hồi tức thời không?** Nếu có, không thể dựa vào một cache `allow` không có kiểm tra hiệu lực. Cần nguồn trạng thái quyền đủ nhất quán và điểm kiểm tra quyền trên đường xử lý.
-2. **Độ trễ tối đa được chấp nhận sau khi đổi quyền là bao nhiêu?** Đó là giới hạn cần thiết kế và đo, không phải mặc định bằng TTL.
-3. **Giá trị cache phụ thuộc vào những nguồn nào?** Role, ACL, chính sách, trạng thái MFA, token/session, tenant, dữ liệu nguồn và các cache phụ trợ.
-4. **Có sự kiện invalidation hoặc versioning đáng tin cậy không?** Nếu không, phải lựa chọn TTL bảo thủ hơn hoặc bỏ caching quyết định.
-5. **Hành động có hậu quả cao không?** Ví dụ `delete-tenant`, `approve-payment`, `export-sensitive-data` hoặc cấp quyền quản trị cần đánh giá tươi tại thời điểm hành động.
+1. **Does this access path require immediate revocation?** If yes, you cannot rely on an `allow` cache without validity checks. An adequately consistent permission state source and an enforcement point on the processing path are needed.
+2. **What is the maximum acceptable delay after a permission change?** That is a limit to design and measure, not simply set equal to TTL.
+3. **Which sources does the cached value depend on?** Roles, ACLs, policies, MFA status, token/session, tenant, source data, and auxiliary caches.
+4. **Are there reliable invalidation events or versioning?** If not, choose a more conservative TTL or skip decision caching.
+5. **Is the action high-consequence?** E.g., `delete-tenant`, `approve-payment`, `export-sensitive-data`, or granting admin permissions require fresh evaluation at action time.
 
-Một bảng giả định để thảo luận chính sách, **không phải TTL chuẩn bắt buộc**:
+A hypothetical table for policy discussion, **not mandatory standard TTLs**:
 
-| Tình huống | Hướng thiết kế | Ghi chú |
+| Scenario | Design direction | Notes |
 |---|---|---|
-| Thông tin công khai, không phụ thuộc user | Có thể cache lâu theo chính sách dữ liệu | Không biến dữ liệu riêng thành công khai qua cache |
-| Dữ liệu riêng theo tenant | Cache dữ liệu; PEP kiểm tra quyền cho từng request | Cần phân vùng tenant và bảo vệ row/column scope |
-| Quyết định đọc dữ liệu nội bộ ít nhạy cảm | Có thể cache ngắn kèm versioning/invalidation | Chấp nhận độ trễ thu hồi được xác định rõ |
-| Quyết định tải dữ liệu nhạy cảm | Ưu tiên re-authorize tại thời điểm tải | TTL `allow` nhỏ không tự thay cho kiểm tra quyền |
-| Quyết định đổi role hoặc cấp quyền quản trị | Đánh giá lại trên nguồn đáng tin cậy | Ưu tiên tính đúng và khả năng audit |
-| Trạng thái MFA vừa xác thực | TTL không vượt thời gian MFA còn hiệu lực | Ngữ cảnh có thể hết hạn trước TTL mặc định |
-| Dữ liệu có lịch thay đổi nhanh | TTL ngắn hoặc event-driven invalidation | Không phụ thuộc TTL để bảo đảm consistency tuyệt đối |
+| Public info, user-independent | Can cache longer per data policy | Do not turn private data public via cache |
+| Tenant-private data | Cache data; PEP checks permissions per request | Needs tenant partitioning and row/column scope protection |
+| Read decision for low-sensitivity internal data | Can cache briefly with versioning/invalidation | Accepts clearly defined revocation delay |
+| Download decision for sensitive data | Prefer re-authorizing at download time | Small `allow` TTL does not replace permission checks |
+| Role change or admin permission grant | Re-evaluate against trusted source | Prioritize correctness and auditability |
+| Newly verified MFA state | TTL must not exceed remaining MFA validity | Context may expire before default TTL |
+| Data with rapid change schedule | Short TTL or event-driven invalidation | Do not rely on TTL to guarantee absolute consistency |
 
-### 4.1. TTL hiệu lực không được vượt điều kiện có hạn sớm hơn
+### 4.1. Effective TTL must not exceed an earlier-expiring condition
 
-Giả sử policy cho phép cache quyết định tối đa 30 giây, nhưng MFA chỉ còn hợp lệ 12 giây và một ủy quyền có thời hạn chỉ còn 18 giây. TTL hiệu lực của `allow` phải không vượt mốc sớm nhất:
+Suppose policy allows caching a decision for up to 30 seconds, but MFA is only valid for 12 more seconds and a time-bounded grant has only 18 seconds left. The effective TTL of `allow` must not exceed the earliest deadline:
 
 \[
 T_{\text{effective}} =
 \max\left(0,\min(T_{\text{policy}},T_{\text{MFA remaining}},T_{\text{grant remaining}},T_{\text{other constraints}})\right)
 \]
 
-Theo ví dụ, TTL tối đa có thể là **12 giây** nếu mọi điều kiện khác đều phù hợp. Khi không thể chứng minh mốc thời gian, nên không cache `allow` hoặc đánh giá lại điều kiện đó khi dùng cache.
+Per the example, the maximum TTL can be **12 seconds** if all other conditions fit. When a timestamp boundary cannot be proven, do not cache `allow` or re-evaluate that condition on cache use.
 
-Nếu một role/ACL có thể bị thu hồi bất cứ lúc nào, **không có TTL dương nào tự bảo đảm thu hồi tức thời**. Versioning, invalidation và kiểm tra lại trạng thái quyền mới là phần cần thiết để đạt yêu cầu đó.
+If a role/ACL can be revoked at any time, **no positive TTL alone guarantees immediate revocation**. Versioning, invalidation, and re-checking fresh permission state are necessary to meet that requirement.
 
-### 4.2. Hạn mức chậm thu hồi khi nhiều tầng cache
+### 4.2. Maximum revocation delay across multiple cache layers
 
-Giả sử trạng thái role được cache 60 giây, còn kết quả `allow` từ PDP được cache 30 giây. Việc thu hồi role có thể xảy ra ngay sau khi role cache được tạo.
+Suppose role state is cached for 60 seconds, while the `allow` result from the PDP is cached for 30 seconds. Role revocation can occur right after the role cache is populated.
 
 ```text
-t=0s       Cache role cũ (TTL 60s)
-t=1s       Thu hồi role ở nguồn dữ liệu
-t=59s      PDP vẫn đọc role cũ rồi cache allow thêm 30s
-t=89s      Decision allow vừa hết hạn
+t=0s       Old role cached (TTL 60s)
+t=1s       Role revoked at data source
+t=59s      PDP still reads old role then caches allow for another 30s
+t=89s      Allow decision finally expires
 ```
 
-Trong chuỗi phụ thuộc này, độ trễ có thể tiến gần **60 + 30 = 90 giây**, chưa tính độ trễ đồng bộ/replica và các điều kiện khác. Đây là ví dụ giải thích việc TTL ở các tầng có thể cộng dồn; không phải công thức phổ quát cho mọi kiến trúc.
+In this dependency chain, the delay can approach **60 + 30 = 90 seconds**, not counting synchronization/replica lag and other conditions. This example illustrates how TTLs across layers can compound; it is not a universal formula for every architecture.
 
-Một mô hình giới hạn lý thuyết, khi các tầng có hạn cứng, không tự gia hạn vô hạn và nguồn trở nên nhất quán trong thời gian được cam kết:
+A theoretical bounding model, when layers have hard limits, do not extend indefinitely, and the source becomes consistent within a committed time:
 
 \[
 T_{\text{stale,max}} \;\lesssim\;
@@ -165,75 +165,75 @@ T_{\text{upstream stale}} + T_{\text{decision cache}} +
 T_{\text{propagation}}
 \]
 
-Muốn có cam kết chắc chắn, cần mô tả chính xác cách từng tầng lấy version và được cập nhật, ảnh hưởng của concurrent request, TTL refresh và failover. **Không được công bố “thu hồi tối đa 30 giây” chỉ vì decision cache có TTL 30 giây** nếu role cache và hệ thống đồng bộ vẫn có thể lỗi thời lâu hơn.
+To make firm guarantees, you must specify exactly how each layer obtains versions and gets updated, plus the effects of concurrent requests, TTL refreshes, and failovers. **Never claim "max 30-second revocation" simply because the decision cache has a 30s TTL** if the role cache and synchronization pipeline can stay stale longer.
 
-## 5. Fixed TTL, sliding TTL và khả năng bị kéo dài quyền cũ
+## 5. Fixed TTL, sliding TTL, and prolonged stale permissions
 
 ### Fixed TTL
 
-Hạn sống gắn với lúc cache mục được tạo. Đọc cache không đặt lại thời điểm hết hạn. Với decision `allow`, đây thường là lựa chọn dễ đặt giới hạn tuổi quyết định hơn.
+Lifetime is anchored to when the cache entry was created. Reading the cache does not reset expiration. For `allow` decisions, this is usually the easier option for bounding decision age.
 
 ```text
-09:00  Cache allow với TTL 30 giây
-09:10  Không liên quan: mục đã hết hạn và cần đánh giá lại
+09:00  Cache allow with 30-second TTL
+09:10  Irrelevant: entry has expired and needs re-evaluation
 ```
 
 ### Sliding TTL
 
-Mỗi lần đọc lại đặt TTL mới. Với phiên đọc thường xuyên, mục có thể **không bao giờ hết hạn** nếu không có một hạn tuyệt đối.
+Each read resets a new TTL. With frequent reads, an entry may **never expire** unless there is an absolute cap.
 
 ```text
 09:00:00  allow TTL 30s
-09:00:25  cache hit, gia hạn đến 09:00:55
-09:00:50  cache hit, gia hạn đến 09:01:20
+09:00:25  cache hit, extended to 09:00:55
+09:00:50  cache hit, extended to 09:01:20
 ...
 ```
 
-Nếu dùng sliding TTL cho `allow` và không kiểm tra lại role/ACL, user đã mất quyền có thể duy trì quyền cũ bằng cách tiếp tục gọi API. Không nên áp dụng sliding TTL thuần túy cho cache quyết định cấp quyền. Nếu một ứng dụng thực sự cần cơ chế này, phải có **hard upper bound** không gia hạn được và kiểm tra hiệu lực quyền tại các thời điểm cần thiết.
+If sliding TTL is used for `allow` without re-checking roles/ACLs, a user who lost permission can retain old access by continuing to call the API. Pure sliding TTL must not be applied to authorization decision caches. If an application genuinely needs this mechanism, it must have a **non-extendable hard upper bound** and verify permission validity at required points.
 
 ### Stale-while-revalidate
 
-Kỹ thuật stale-while-revalidate cho phép trả dữ liệu cũ rồi làm mới nền. Điều này hữu ích với ảnh đại diện công khai hoặc dữ liệu ít nhạy cảm; với **quyết định phân quyền**, trả `allow` cũ trước khi xác thực lại có thể vi phạm quyền vừa thu hồi.
+Stale-while-revalidate returns stale data immediately and refreshes in the background. This is helpful for public avatars or low-sensitivity data; for **authorization decisions**, returning a stale `allow` before revalidating can violate newly revoked permissions.
 
-**Nguyên tắc:** không dùng stale `allow` trên đường quyết định quyền nếu không có một chính sách rõ ràng cho phép khoảng stale đó và các ràng buộc bảo mật đủ để thực thi. Khi quyết định hết hạn, hãy đánh giá lại hoặc từ chối an toàn. Có thể dùng kỹ thuật refresh-ahead để chủ động làm mới trước TTL, nhưng không kéo dài quyền vô điều kiện khi refresh thất bại.
+**Principle:** do not use stale `allow` on the authorization decision path without an explicit policy permitting that staleness window and sufficient security constraints to enforce it. When a decision expires, re-evaluate or safely deny. Refresh-ahead can be used to proactively refresh before TTL, but never unconditionally extend permissions when refresh fails.
 
-## 6. TTL kết hợp invalidation và versioning
+## 6. Combining TTL with invalidation and versioning
 
-TTL là một lớp giới hạn tuổi; invalidation và versioning là hai cơ chế khác giúp chặn dùng cache sau khi điều kiện truy cập thay đổi.
+TTL is an age-limiting layer; invalidation and versioning are two other mechanisms that help block cache use after access conditions change.
 
-### 6.1. Invalidate theo sự kiện
+### 6.1. Event-driven invalidation
 
-Khi quản trị viên thu hồi role hoặc thay đổi ACL:
+When an admin revokes a role or modifies an ACL:
 
-1. Ghi thay đổi vào nguồn chính thức và ghi sự kiện audit.
-2. Phát thông tin thay đổi quyền theo cách đáng tin cậy.
-3. Xóa hoặc làm mất hiệu lực các key cache liên quan.
-4. Yêu cầu có cơ chế phục hồi khi sự kiện đến trễ, bị lặp hoặc thất lạc.
+1. Write the change to the authoritative source and record an audit event.
+2. Emit the permission change notification reliably.
+3. Delete or invalidate relevant cache keys.
+4. Require recovery mechanisms when events arrive late, duplicate, or get lost.
 
-Sự kiện có thể bị chậm; việc **phát event** không đủ để bảo đảm yêu cầu kế tiếp đã thấy quyền mới. Nếu hệ thống yêu cầu thu hồi ngay sau khi thao tác admin thành công, phải bảo đảm đường đọc quyền và invalidation có độ nhất quán phù hợp trước khi xác nhận thao tác hoàn tất.
+Events can be delayed; **emitting an event** is not enough to guarantee the next request sees the new permission. If the system requires revocation immediately after an admin operation succeeds, the permission read path and invalidation must have appropriate consistency before confirming completion.
 
-### 6.2. Versioned cache key
+### 6.2. Versioned cache keys
 
-Đưa phiên bản entitlement/ACL/policy vào key để sau thay đổi, request chuyển sang key mới:
+Include entitlement/ACL/policy versions in the key so after a change, requests move to a new key:
 
 ```text
-Trước: authz:tenant_A:user_42:read:report_57:role_v4:acl_v10:policy_v7
-Sau:   authz:tenant_A:user_42:read:report_57:role_v5:acl_v10:policy_v7
+Before: authz:tenant_A:user_42:read:report_57:role_v4:acl_v10:policy_v7
+After:  authz:tenant_A:user_42:read:report_57:role_v5:acl_v10:policy_v7
 ```
 
-Key cũ có thể còn trong Redis cho đến TTL hoặc eviction, nhưng đường đọc **không được tiếp tục tìm nó** khi đã biết version mới. Rủi ro nằm ở chỗ *version hiện tại cũng có thể bị cache*: nếu user vẫn nhận `role_v4` từ một replica chậm thì key version không giải quyết được việc cấp quyền sai.
+Old keys may remain in Redis until TTL or eviction, but the read path **must stop looking them up** once the new version is known. The risk is that *the current version itself can be cached*: if a user still receives `role_v4` from a slow replica, key versioning does not solve wrong grants.
 
-Cần kiểm tra sự phù hợp của version, nhất là trên hành động nhạy cảm và trong các điều kiện race. Có thể dùng policy epoch toàn tenant hoặc scope version riêng cho từng loại đối tượng nếu kiến trúc hỗ trợ. Tránh xóa hàng loạt mọi key của tenant trong khi chỉ một ACL thay đổi nếu có thể kiểm soát invalidation chính xác hơn.
+Version validity must be checked, especially on sensitive actions and under race conditions. A tenant-wide policy epoch or separate scope versions per object type can be used if the architecture supports it. Avoid deleting all keys of a tenant en masse when only one ACL changed if more granular invalidation can be controlled.
 
-### 6.3. Trường hợp quyền thay đổi giữa lúc đọc và lúc dùng (TOCTOU)
+### 6.3. When permissions change between check and use (TOCTOU)
 
-Một request có thể kiểm tra `allow`, sau đó ACL thay đổi trước khi dữ liệu được trả hoặc thao tác được ghi. Với việc **xem** dữ liệu, cần quyết định mô hình nhất quán chấp nhận được. Với hành động có tác động lớn, có thể cần giao dịch, precondition trên phiên bản hoặc đánh giá lại ngay trước commit.
+A request may check `allow`, and then the ACL changes before data is returned or an operation is written. For **viewing** data, decide on an acceptable consistency model. For high-impact actions, transactions, version preconditions, or re-evaluation right before commit may be needed.
 
-TTL không giải quyết race condition TOCTOU. Ví dụ, kể cả `TTL=0`, việc kiểm tra quyền và cập nhật tài nguyên ở hai thời điểm khác nhau vẫn có thể bị thay đổi xen vào.
+TTL does not solve TOCTOU race conditions. For example, even with `TTL=0`, checking permissions and updating a resource at two different instants can still have a change interleaved in between.
 
-## 7. Thực hành với Redis: EX, PX, TTL và lưu đúng phiên bản
+## 7. Practicing with Redis: EX, PX, TTL, and storing the right version
 
-Redis hỗ trợ thời gian hết hạn theo giây hoặc mili giây. Ví dụ:
+Redis supports expiration in seconds or milliseconds. Example:
 
 ```redis
 SET authz:tenant_A:user_42:read:report_57:policy8:acl12 "{\"allow\":true}" EX 20
@@ -241,21 +241,21 @@ TTL authz:tenant_A:user_42:read:report_57:policy8:acl12
 GET authz:tenant_A:user_42:read:report_57:policy8:acl12
 ```
 
-Trong Redis:
+In Redis:
 
-- `SET key value EX 20`: đặt giá trị và hạn 20 giây trong một lệnh.
-- `SET key value PX 5000`: đặt hạn 5000 mili giây.
-- `TTL key`: thời gian còn lại tính bằng giây; thường trả `-2` nếu key không tồn tại, `-1` nếu key tồn tại nhưng không có hạn.
-- `PTTL key`: thời gian còn lại tính bằng mili giây, với ý nghĩa kết quả âm tương tự.
-- `EXPIRE key 20`: đặt/đổi hạn sống của key đang tồn tại; không tự động đánh giá quyền lại.
+- `SET key value EX 20`: sets value and 20-second expiration in one command.
+- `SET key value PX 5000`: sets 5000-millisecond expiration.
+- `TTL key`: remaining time in seconds; typically returns `-2` if key does not exist, `-1` if key exists with no expiration.
+- `PTTL key`: remaining time in milliseconds, with similar negative result meanings.
+- `EXPIRE key 20`: sets/changes lifetime of an existing key; does not automatically re-evaluate permissions.
 
-**Đặc biệt:** `TTL = -1` đối với một decision `allow` đáng ra phải có hạn là tín hiệu cấu hình có vấn đề; đừng coi nó là quyền còn hiệu lực vĩnh viễn. Luôn đặt TTL khi ghi giá trị và xác minh cache wrapper không làm mất hạn sống ở nhánh cập nhật.
+**Specifically:** `TTL = -1` on an `allow` decision that ought to have an expiration signals a configuration bug; never treat it as a permanently valid permission. Always set TTL when writing values and verify cache wrappers do not drop expiration on update branches.
 
-Đối với tính nhất quán sau thay đổi ACL, chỉ gọi `DEL` theo một key là chưa đủ nếu một request khác đang tính trên ACL cũ và ghi lại key đó sau khi bạn xóa. Cần thiết kế versioning, kiểm tra version ở thời điểm ghi hoặc giao thức invalidation chống race phù hợp. Quyền không được dựa trên một thao tác xóa cache đơn lẻ thiếu bảo đảm đồng bộ.
+For consistency after ACL changes, simply calling `DEL` on a single key is insufficient if another request is computing against the old ACL and writes that key back after your deletion. Versioning, write-time version checks, or an appropriate race-safe invalidation protocol must be designed. Permissions must not rely on a single unsynchronized cache delete operation.
 
-## 8. Ví dụ TypeScript: TTL theo mức độ rủi ro và hạn hiệu lực quyền
+## 8. TypeScript example: risk-based TTL and permission validity limits
 
-Đoạn mã dưới đây là **mã giả có kiểu** minh họa dịch vụ quyết định `read` tài liệu. Các hàm `authenticate`, `loadCurrentVersions`, `authorizeFromSource` và `cache` cần được hiện thực theo hệ thống thực tế. Ví dụ cố tình sử dụng **absolute TTL**, không tự gia hạn theo mỗi lần `GET`.
+The code below is **typed pseudocode** illustrating a document `read` decision service. Functions `authenticate`, `loadCurrentVersions`, `authorizeFromSource`, and `cache` must be implemented per the real system. The example deliberately uses **absolute TTL**, not auto-extending on every `GET`.
 
 ```ts
 type Subject = {
@@ -281,7 +281,7 @@ type Versions = {
 type Decision = {
   allow: boolean;
   reason?: string;
-  expiresAtMs?: number; // Ví dụ: hạn của grant riêng, nếu có.
+  expiresAtMs?: number; // Example: expiry of a specific grant, if any.
 };
 
 type CachedDecision = {
@@ -298,7 +298,7 @@ function ttlSecondsFromConstraints(
   const policyMaxMs =
     resource.classification === "restricted" ? 0 : 15_000;
 
-  // Không cache quyết định allow cho lớp dữ liệu restricted theo policy minh họa.
+  // Do not cache allow decisions for restricted data class per illustrative policy.
   if (policyMaxMs === 0) return 0;
 
   const deadlines = [
@@ -324,11 +324,11 @@ async function canReadDocument(
     return false;
   }
 
-  // Bảo đảm mọi request kiểm tra resource thuộc tenant đã xác thực.
+  // Ensure every request checks the resource belongs to the authenticated tenant.
   const resource = await loadResourceInTenant(subject.tenantId, resourceId);
   if (!resource) return false;
 
-  // Nguồn version phải đáp ứng cam kết độ nhất quán thu hồi quyền.
+  // Version source must meet the revocation consistency guarantee.
   const versions: Versions = await loadCurrentVersions(subject.id, resource.id);
   const cacheKey = [
     "authz", "v1", subject.tenantId, subject.id,
@@ -352,8 +352,8 @@ async function canReadDocument(
     context: { nowMs: Date.now() }
   });
 
-  // Chỉ cache quyết định khi đánh giá đầy đủ, hợp lệ và cho phép cache.
-  // Với deny có thể dùng chính sách TTL riêng, thường ngắn hơn.
+  // Only cache decision when evaluation is complete, valid, and cacheable.
+  // For deny, a separate TTL policy can be used, typically shorter.
   const ttl = ttlSecondsFromConstraints(
     subject, resource, decision, Date.now()
   );
@@ -370,122 +370,122 @@ async function canReadDocument(
 }
 ```
 
-### Điều kiện và giới hạn của ví dụ
+### Conditions and limitations of the example
 
-- Server **luôn xác thực subject và giới hạn tenant trước khi đọc cache**; client không được tự quyết `tenantId`, role, action hoặc version.
-- Key phân biệt tenant, subject, action, resource và phiên bản quyền/policy. Nếu policy phụ thuộc IP, thiết bị, vị trí, MFA, mục đích, thời gian hoặc thuộc tính ABAC biến động, phải đưa yếu tố đó vào cơ chế kiểm tra hiệu lực hoặc **không cache** quyết định.
-- Policy ví dụ không cache kết quả `restricted` và giới hạn loại `internal` tối đa 15 giây. Các số này là **giả định để học**, không phải yêu cầu chung.
-- `validUntilMs` là kiểm tra phòng vệ bổ sung; thời hạn thật vẫn được Redis quản lý. Khi dùng nhiều máy, cần tính đến clock skew, làm tròn thời gian và độ trễ xử lý.
-- Đoạn mã giả định phiên bản ACL/role/policy đủ mới. Nếu phiên bản đã lỗi thời, dù TTL ngắn vẫn có thể cấp quyền sai.
-- Đọc version, đọc cache và tính quyền vẫn có race condition. Với hệ thống cần bảo đảm thu hồi nghiêm ngặt, hãy dùng mô hình nhất quán/transaction phù hợp và xác định PEP ở điểm thao tác thực sự.
-- Phải xử lý lỗi hạ tầng với chính sách **fail-closed**: không tự trả `allow` vì PDP hoặc nguồn version lỗi. Nếu Redis gặp lỗi, có thể đánh giá lại từ nguồn tin cậy; nếu nguồn quyền cũng không xác định được, từ chối.
-- Nếu quyết định `deny` được cache, cần TTL riêng và invalidation khi cấp quyền mới; không nên dùng TTL `allow` mặc định để trì hoãn quyền mới quá lâu.
+- The server **always authenticates the subject and scopes the tenant before reading the cache**; the client must never determine `tenantId`, role, action, or version.
+- The key distinguishes tenant, subject, action, resource, and permission/policy versions. If the policy depends on IP, device, location, MFA, purpose, time, or dynamic ABAC attributes, include that factor in validity checks or **do not cache** the decision.
+- The example policy skips caching `restricted` results and caps `internal` at 15 seconds. These numbers are **illustrative assumptions for learning**, not general requirements.
+- `validUntilMs` is an additional defensive check; actual expiration is still managed by Redis. Across multiple machines, account for clock skew, time rounding, and processing latency.
+- The snippet assumes ACL/role/policy versions are sufficiently fresh. If versions are already stale, even a short TTL can grant unauthorized access.
+- Reading versions, reading cache, and computing permissions still have race conditions. For systems requiring strict revocation guarantees, use an appropriate consistency/transaction model and place the PEP at the actual point of operation.
+- Infrastructure errors must be handled with a **fail-closed** policy: never automatically return `allow` because the PDP or version source failed. If Redis errors, re-evaluate from the trusted source; if the permission authority is also indeterminable, deny.
+- If `deny` decisions are cached, use a dedicated TTL and invalidate on new grants; do not use the default `allow` TTL to delay newly granted permissions for too long.
 
-Ví dụ cũng giả định `authorizeFromSource` không dùng thuộc tính cũ từ một cache khác. Nếu có cache vai trò hoặc ACL phía dưới, phải tính cả thời gian lỗi thời của chúng như đã phân tích ở mục 4.
+The example also assumes `authorizeFromSource` does not use stale attributes from another cache. If there is a role or ACL cache underneath, factor in its staleness duration as analyzed in Section 4.
 
-## 9. TTL ở HTTP, CDN và cache trình duyệt
+## 9. TTL in HTTP, CDN, and browser caches
 
-TTL tại Redis không chi phối thời gian dữ liệu ở browser hoặc CDN. Cần đặt chính sách phù hợp ở **từng tầng**.
+TTL in Redis does not govern data lifetime in the browser or CDN. Appropriate policies must be set at **every layer**.
 
-### 9.1. Những header thường gặp
+### 9.1. Common headers
 
 ```http
 Cache-Control: no-store
 ```
 
-Yêu cầu cache tuân thủ HTTP không lưu request/response, thường thích hợp với dữ liệu nhạy cảm.
+Instructs HTTP-compliant caches not to store the request/response, typically suitable for sensitive data.
 
 ```http
 Cache-Control: private, max-age=30
 ```
 
-Cho phép private cache (chẳng hạn trình duyệt) lưu response tối đa theo freshness 30 giây, nhưng không cho shared HTTP cache lưu response chỉ định là `private`. Hãy đánh giá rủi ro thiết bị dùng chung, đăng xuất và chuyển tài khoản trước khi dùng.
+Allows private caches (such as browsers) to store the response up to a 30-second freshness lifetime, while forbidding shared HTTP caches from storing responses marked `private`. Evaluate risks of shared devices, logout, and account switching before using.
 
 ```http
 Cache-Control: no-cache
 ```
 
-Tên dễ gây nhầm: `no-cache` **không đồng nghĩa không được lưu**, mà yêu cầu cache phải xác nhận với server trước khi dùng lại response. Với resource riêng tư, server vẫn phải kiểm tra authorization ở bước revalidation, kể cả khi trả `304 Not Modified`.
+Misleading name: `no-cache` **does not mean "do not store"**; rather, it requires the cache to revalidate with the server before reusing a response. For private resources, the server must still check authorization during revalidation, even when returning `304 Not Modified`.
 
 ```http
 Cache-Control: public, s-maxage=300
 ```
 
-Chỉ nên dùng cho dữ liệu thực sự được phép cache trong shared cache theo chính sách sản phẩm. Không áp dụng cho response chứa dữ liệu riêng theo user/tenant nếu chưa có thiết kế quyền và phân vùng cache tương ứng.
+Should only be used for data genuinely permitted to be cached in shared caches per product policy. Do not apply to responses containing user/tenant-private data without corresponding permission and cache partitioning designs.
 
-### 9.2. Không dùng stale response để vượt kiểm tra quyền
+### 9.2. Do not use stale responses to bypass permission checks
 
-Các cơ chế `stale-while-revalidate` hoặc `stale-if-error` cho phép một số HTTP cache dùng response đã quá freshness trong điều kiện nhất định. **Không áp dụng chúng cho response chứa dữ liệu nhạy cảm hoặc kết quả phân quyền** nếu việc phục vụ response cũ có thể vi phạm quyết định quyền hiện hành.
+Mechanisms like `stale-while-revalidate` or `stale-if-error` allow some HTTP caches to serve responses past freshness under certain conditions. **Do not apply them to responses containing sensitive data or authorization results** if serving a stale response could violate current permission decisions.
 
-Một CDN có thể được cấu hình để trả response ngay từ edge trước khi request tới ứng dụng. Khi đó, middleware phân quyền trong API có thể **không được chạy** trên cache hit. Cần xác minh thực tế đường xử lý CDN/gateway và cấu hình bypass/no-store cho dữ liệu riêng tư, hoặc có cơ chế auth ở edge đáp ứng cùng chính sách.
+A CDN may be configured to serve responses directly from the edge before requests reach the application. In that case, authorization middleware in the API may **never run** on a cache hit. Verify the actual CDN/gateway processing path and configure bypass/`no-store` for private data, or have edge auth enforcing the same policy.
 
-`Vary: Authorization` hoặc `Vary: Cookie` tác động tới chọn biến thể cache; chúng không tự bảo đảm quyền cấp đối tượng, quyền theo tenant hoặc thu hồi quyền. Token bị lộ trong URL hoặc cache key cũng có thể xuất hiện trong log.
+`Vary: Authorization` or `Vary: Cookie` affects cache variant selection; they do not by themselves guarantee object-level permissions, tenant permissions, or permission revocation. Tokens exposed in URLs or cache keys can also appear in logs.
 
-### 9.3. Signed URL và TTL của liên kết tải
+### 9.3. Signed URLs and download link TTL
 
-Một signed URL thường hoạt động như bearer capability: ai có URL còn hợp lệ có thể tải theo quyền mà chữ ký cho phép. TTL của signed URL là giới hạn thời gian sử dụng capability đó, **khác TTL của dữ liệu và khác thời hạn quyền của user**.
+A signed URL typically acts as a bearer capability: anyone holding a valid URL can download according to the permissions allowed by the signature. The signed URL's TTL bounds the usage time of that capability, **different from data TTL and different from the user's permission duration**.
 
-Ví dụ API kiểm tra `reports.download` rồi phát URL có hạn 2 phút. Nếu quyền user bị thu hồi sau 10 giây, URL đã phát có thể tiếp tục hoạt động trong thời hạn còn lại, tùy hệ thống lưu trữ và cơ chế thu hồi. Nếu yêu cầu thu hồi ngay, cần phương thức phân phối có thể kiểm tra quyền lúc tải, TTL rất ngắn, hoặc cơ chế thu hồi object/chữ ký thích hợp.
+For example, an API checks `reports.download` and issues a URL valid for 2 minutes. If the user's permission is revoked after 10 seconds, the issued URL may continue working for the remaining lifetime, depending on the storage system and revocation mechanism. If immediate revocation is required, use a delivery method that can check permissions at download time, a very short TTL, or appropriate object/signature revocation.
 
-## 10. Những lỗi thường gặp khi cấu hình TTL
+## 10. Common pitfalls when configuring TTL
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Cache `allow` lâu vì ít thay đổi policy | Truy cập tiếp sau khi role/ACL bị thu hồi | Giới hạn TTL theo yêu cầu thu hồi, kết hợp version/invalidation |
-| Sliding TTL cho decision `allow` | Người truy cập liên tục kéo dài quyền cũ | Fixed TTL/hard deadline và revalidation |
-| TTL decision 30s nhưng role cache 5 phút | Cam kết thu hồi 30s không đạt | Kiểm soát toàn bộ chuỗi phụ thuộc |
-| Dùng một key cho nhiều tenant | Rò rỉ dữ liệu liên tenant | Phân vùng tenant và thực thi tenant check |
-| Key không có action/resource | Tái dùng `read=true` cho `export` hoặc tài nguyên khác | Scope key theo subject-action-resource-context |
-| Không có TTL trên key mới ghi | Decision có thể tồn tại vô hạn | Ghi TTL cùng thao tác `SET`; theo dõi `TTL=-1` |
-| Cache `deny` quá lâu | Quyền mới cấp không dùng được | TTL `deny` riêng, invalidation khi grant |
-| Dùng stale `allow` khi PDP lỗi | Fail-open, cấp quyền khi không biết trạng thái | Fail-closed hoặc kiểm tra từ nguồn tin cậy |
-| TTL HTTP/CDN công khai cho dữ liệu riêng | Trả response nhầm user/tenant | `no-store` hoặc kiểm soát private caching rõ ràng |
-| Chỉ xóa cache sau thu hồi, không xử lý race | Request cũ ghi lại decision bị xóa | Versioning/kiểm tra version khi ghi |
-| Dùng TTL để thay kiểm tra quyền ở endpoint tải | Tải được báo cáo sau khi mất quyền | Re-authorize trước khi tải, bao gồm signed URL |
-| Dùng cùng TTL cho tất cả hành động | Cache rộng quá mức cho thao tác nhạy cảm | Chính sách TTL theo dữ liệu/action/context |
+| Long `allow` cache because policy rarely changes | Continued access after role/ACL revoked | Limit TTL per revocation requirement, combine with versioning/invalidation |
+| Sliding TTL for `allow` decisions | Frequent callers continuously extend stale permissions | Fixed TTL/hard deadline and revalidation |
+| 30s decision TTL but 5-minute role cache | 30s revocation guarantee is missed | Control the entire dependency chain |
+| Sharing one key across multiple tenants | Cross-tenant data leakage | Partition by tenant and enforce tenant checks |
+| Key lacks action/resource | Reusing `read=true` for `export` or another resource | Scope keys by subject-action-resource-context |
+| No TTL on newly written keys | Decisions can live forever | Set TTL atomically with `SET`; monitor `TTL=-1` |
+| Caching `deny` too long | Newly granted permissions are unusable | Separate `deny` TTL, invalidate on grant |
+| Serving stale `allow` when PDP fails | Fail-open, granting access when state is unknown | Fail-closed or check from trusted source |
+| Public HTTP/CDN TTL for private data | Returning responses to wrong user/tenant | `no-store` or explicit private caching controls |
+| Only deleting cache after revocation, ignoring races | In-flight request writes back deleted decision | Versioning/version check on write |
+| Using TTL to replace permission checks on download endpoints | Downloading reports after losing permission | Re-authorize before download, including signed URLs |
+| Same TTL for all actions | Overly broad caching for sensitive operations | TTL policy tailored by data/action/context |
 
-## 11. Audit, đo lường và theo dõi TTL
+## 11. Auditing, measuring, and monitoring TTL
 
-Cần quan sát **hành vi bảo mật** bên cạnh cache hit ratio:
+Observe **security behavior** alongside cache hit ratio:
 
-- **Tuổi quyết định được dùng:** giá trị cache còn bao nhiêu giây khi trả `allow`.
-- **Độ trễ thu hồi thực tế:** thời gian từ lúc thay đổi quyền có hiệu lực đến khi mọi đường truy cập liên quan từ chối đúng.
-- **Tỉ lệ lỗi version/invalidation:** sự kiện đến trễ, bị mất, key vẫn phục vụ sau khi version tăng.
-- **Key không có TTL:** phát hiện quyết định `allow` bị lưu vô hạn do lỗi ghi.
-- **Số lần fail-closed:** PDP/Redis/nguồn ACL lỗi và hệ thống từ chối an toàn.
-- **Cache hit/miss theo loại quyết định:** đánh giá hiệu năng nhưng không công khai resource ID hoặc PII trên metrics.
-- **Khác biệt theo tầng:** so sánh ứng dụng, reverse proxy, CDN, browser, replica và background worker.
+- **Age of decisions used:** how many seconds remained on cached entries when returning `allow`.
+- **Actual revocation latency:** time from when a permission change takes effect until all relevant access paths properly deny.
+- **Version/invalidation failure rate:** delayed or lost events, keys still served after version increment.
+- **Keys without TTL:** detect `allow` decisions stored indefinitely due to write bugs.
+- **Fail-closed count:** PDP/Redis/ACL source failures where the system safely denied.
+- **Cache hit/miss by decision type:** evaluate performance without exposing resource IDs or PII in metrics.
+- **Cross-layer discrepancies:** compare application, reverse proxy, CDN, browser, replicas, and background workers.
 
-Audit log nên ghi subject, tenant, action, resource (hoặc định danh đã bảo vệ), decision, policy/ACL version, timestamp, correlation ID và cache hit/miss khi phù hợp. Không ghi access token, session cookie, nội dung dữ liệu nhạy cảm hoặc signed URL có hiệu lực. Đo và kiểm thử độ trễ thu hồi trong môi trường nhiều instance, thay vì giả định TTL lý thuyết đã đủ.
+Audit logs should capture subject, tenant, action, resource (or protected identifier), decision, policy/ACL version, timestamp, correlation ID, and cache hit/miss where appropriate. Do not log access tokens, session cookies, sensitive data payloads, or active signed URLs. Measure and test revocation latency in a multi-instance environment rather than assuming theoretical TTLs suffice.
 
-## 12. Ma trận kiểm thử Cache TTL và authorization
+## 12. Cache TTL and authorization testing matrix
 
-Kiểm thử phải có cả yêu cầu làm nóng cache và yêu cầu lặp sau khi quyền thay đổi. Cần chủ động kiểm soát thời gian bằng clock giả lập ở unit test, và dùng thời gian thực khi xác minh Redis/CDN, replication hoặc đường đi đa dịch vụ.
+Testing must include both cache-warming requests and repeated requests after permissions change. Actively control time with mocked clocks in unit tests, and use real time when verifying Redis/CDN, replication, or multi-service paths.
 
-| Tình huống | Cách thực hiện | Kết quả mong đợi |
+| Scenario | How to execute | Expected result |
 |---|---|---|
-| **TTL cố định** | Cache `allow`, đọc liên tục trước và sau hạn | Hit không gia hạn TTL; sau hard expiry đánh giá lại |
-| **Thu hồi role trước TTL** | Cache `allow`, admin thu hồi role ngay sau đó | Quyền mới áp dụng trong giới hạn thu hồi đã cam kết |
-| **Đổi ACL một resource** | Giữ role nhưng thu hồi quyền xem report | Resource đó bị từ chối; không ảnh hưởng vô cớ tài nguyên khác |
-| **Đổi policy** | Tăng policy version khi TTL cũ còn | Không phục vụ decision thuộc policy cũ |
-| **MFA hết hạn sớm** | Decision TTL dự kiến 30s, MFA chỉ còn 5s | Không dùng `allow` sau hạn MFA |
-| **Role cache và decision cache nhiều tầng** | Role cache 60s, decision cache 30s | Độ trễ đo được đúng cam kết tổng thể, không chỉ 30s |
-| **Sliding TTL regression** | Gọi nhiều lần cách nhau dưới TTL | Tuổi `allow` không bị kéo dài vô hạn |
-| **Khác action** | Cache `read=allow`, yêu cầu `delete` hoặc `export` | Không tái dùng decision sai action |
-| **Khác tenant** | Làm nóng key ở tenant A, dùng cùng resource ID ở tenant B | Không truy cập chéo tenant |
-| **Khác user cùng tenant** | User A có quyền, user B không có | B không nhận dữ liệu/decision của A |
-| **Cache `deny` sau grant** | `deny` được cache, admin cấp quyền | Quyền mới áp dụng đúng thời hạn đã cam kết |
-| **Redis mất kết nối** | Tạo lỗi cache ở trạng thái `allow` cũ | Không chuyển lỗi hạ tầng thành cấp quyền |
-| **Nguồn quyền không truy cập được** | PDP/ACL service lỗi lúc cache cần đánh giá lại | Fail-closed, ghi nhận sự kiện phù hợp |
-| **Redis key không có TTL** | Cố tình bỏ `EX` | Test/giám sát phát hiện key tồn tại không có hạn |
-| **CDN/HTTP `304`** | User có ETag, sau đó bị thu hồi quyền | Server không dùng `304` để né kiểm tra quyền |
-| **Race khi invalidation** | Thu hồi quyền trong lúc request cũ tính `allow` | Quyết định cũ không được ghi lại và tiếp tục phục vụ |
-| **Signed URL đã phát** | Thu hồi quyền trước khi URL hết hạn | Hành vi phù hợp mô hình thu hồi capability đã công bố |
+| **Fixed TTL** | Cache `allow`, read repeatedly before and after limit | Hits do not extend TTL; after hard expiry, re-evaluate |
+| **Role revoked before TTL** | Cache `allow`, admin revokes role right after | New permission applies within committed revocation bound |
+| **Modify ACL of one resource** | Keep role but revoke permission to view report | That resource is denied; others are not unduly affected |
+| **Policy change** | Increment policy version while old TTL remains | Decisions from old policy are not served |
+| **MFA expires early** | Expected decision TTL 30s, MFA has only 5s left | Do not use `allow` past MFA expiration |
+| **Multi-tier role and decision caches** | Role cache 60s, decision cache 30s | Measured latency matches overall guarantee, not just 30s |
+| **Sliding TTL regression** | Call multiple times within TTL intervals | `allow` age is not extended indefinitely |
+| **Different action** | Cache `read=allow`, request `delete` or `export` | Do not reuse decision for wrong action |
+| **Different tenant** | Warm key in tenant A, use same resource ID in tenant B | No cross-tenant access |
+| **Different user in same tenant** | User A has permission, user B does not | B does not receive A's data/decision |
+| **Cached `deny` after grant** | `deny` cached, admin grants permission | New permission takes effect within committed time |
+| **Redis disconnected** | Induce cache error while stale `allow` state exists | Infrastructure error does not turn into permission grant |
+| **Permission authority unreachable** | PDP/ACL service errors when cache needs re-evaluation | Fail-closed, log appropriate event |
+| **Redis key missing TTL** | Intentionally omit `EX` | Test/monitoring detects key existing without expiration |
+| **CDN/HTTP `304`** | User has ETag, then permission is revoked | Server does not use `304` to bypass permission checks |
+| **Race during invalidation** | Revoke permission while in-flight request computes `allow` | Old decision is not written back and kept serving |
+| **Already-issued signed URL** | Revoke permission before URL expires | Behavior matches published capability revocation model |
 
-### Ví dụ pseudocode test với clock giả
+### Pseudocode test example with mocked clock
 
 ```ts
-it("không gia hạn decision allow bằng cache hit", async () => {
+it("does not extend allow decision via cache hits", async () => {
   clock.set("2026-11-28T09:00:00Z");
   await grant("user_42", "reports.read", "report_57");
 
@@ -493,13 +493,13 @@ it("không gia hạn decision allow bằng cache hit", async () => {
   clock.advanceSeconds(9);
   expect(await canRead("user_42", "report_57")).toBe(true);
 
-  clock.advanceSeconds(7); // Tổng 16 giây > TTL cố định 15 giây.
+  clock.advanceSeconds(7); // Total 16 seconds > 15-second fixed TTL.
   await revoke("user_42", "reports.read", "report_57");
 
   expect(await canRead("user_42", "report_57")).toBe(false);
 });
 
-it("không tái dùng allow giữa tenant hoặc action", async () => {
+it("does not reuse allow across tenants or actions", async () => {
   await grant("user_A", "reports.read", "report_57");
   expect(await canReadAs("tenant_A", "user_A", "report_57")).toBe(true);
 
@@ -508,36 +508,35 @@ it("không tái dùng allow giữa tenant hoặc action", async () => {
 });
 ```
 
-Đây là mã giả cần fixture và clock injection phù hợp. Trong test đầu, cần cố định nguồn thời gian tại các điểm mà ứng dụng dùng, bảo đảm mô phỏng không phụ thuộc vào `Date.now()` thật. Bổ sung integration test thực tế để kiểm tra TTL Redis và kênh invalidation, vì clock giả trong unit test không kiểm chứng hành vi của hệ thống bên ngoài.
+This is pseudocode requiring appropriate fixtures and clock injection. In the first test, pin the time source wherever the application reads time, ensuring the simulation does not depend on real `Date.now()`. Supplement with real integration tests to verify Redis TTL and invalidation channels, since mocked clocks in unit tests do not verify external system behavior.
 
-## 13. Bài thực hành có hướng dẫn
+## 13. Guided practical exercise
 
-Một hệ thống SaaS có ba lớp:
+A SaaS system has three layers:
 
-- **Identity Service** cache role của user trong 60 giây.
-- **Authorization Service** cache quyết định `reports.read=allow` trong 30 giây.
-- **API Gateway/CDN** đang cấu hình response cache 120 giây cho mọi URL `GET /reports/{id}`.
+- **Identity Service** caches user roles for 60 seconds.
+- **Authorization Service** caches `reports.read=allow` decisions for 30 seconds.
+- **API Gateway/CDN** is configured with a 120-second response cache for all `GET /reports/{id}` URLs.
 
-Mục tiêu bảo mật: một user đã bị thu hồi quyền không được xem report nhạy cảm sau khi thao tác thu hồi thành công; report có thể chứa dữ liệu khác nhau theo tenant và khu vực được phân công.
+Security goal: a user whose permission was revoked must not view sensitive reports after the revocation operation succeeds; reports may contain different data depending on tenant and assigned region.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Vẽ luồng request từ user đến CDN, API, PDP, Identity Service và nguồn dữ liệu; chỉ rõ nơi cache hit có thể bỏ qua PEP.
-2. Liệt kê các yếu tố trong cache key: tenant, subject, action, resource, context, role/ACL/policy version và phạm vi dữ liệu.
-3. Xác định vì sao ba TTL 60/30/120 giây **không đáp ứng** mục tiêu thu hồi ngay, và đề xuất cơ chế phù hợp cho từng tầng.
-4. Thiết kế re-authorize on access hoặc một phương án nhất quán đủ mạnh; cấu hình HTTP cache để response riêng tư không được phục vụ nhầm.
-5. Thêm versioning/invalidation khi role, ACL và policy đổi; định nghĩa hành vi khi sự kiện trễ hoặc Redis/PDP lỗi.
-6. Viết kiểm thử gồm cache hit trước thu hồi, thu hồi khi cache còn sống, user/tenant khác, role cache còn cũ, `304`, CDN cache hit và concurrent request.
+1. Diagram the request flow from user to CDN, API, PDP, Identity Service, and data source; pinpoint where a cache hit could bypass the PEP.
+2. List the components in the cache key: tenant, subject, action, resource, context, role/ACL/policy version, and data scope.
+3. Identify why the three TTLs of 60/30/120 seconds **fail** the immediate revocation goal, and propose suitable mechanisms for each layer.
+4. Design re-authorize on access or a sufficiently strong consistency approach; configure HTTP caching so private responses are never mis-served.
+5. Add versioning/invalidation when roles, ACLs, and policies change; define behavior when events are delayed or Redis/PDP fails.
+6. Write tests covering cache hits before revocation, revocation while cache is live, different user/tenant, stale role cache, `304`, CDN cache hit, and concurrent requests.
 
-**Gợi ý đánh giá:** Không nên đề xuất đơn giản “giảm tất cả TTL xuống 1 giây” như giải pháp thu hồi tức thời. TTL dù nhỏ vẫn có khoảng sai lệch và có thể che khuất lỗi xác thực quyền; cần cơ chế kiểm tra quyền tại điểm truy cập, bảo đảm dữ liệu nguồn và các tầng cache nhất quán theo yêu cầu.
+**Assessment hint:** Do not simply propose "reduce all TTLs to 1 second" as an immediate revocation solution. Even a small TTL has a discrepancy window and can mask permission verification bugs; access-point permission checks are needed, ensuring source data and cache layers are consistent as required.
 
-## 14. Những điều cần ghi nhớ
+## 14. Things to remember
 
-1. **TTL quy định tuổi của mục cache, không phải thời hạn bảo đảm quyền truy cập.**
-2. **Cache `allow` phải được giới hạn theo subject, action, resource, tenant và những điều kiện ABAC ảnh hưởng đến quyết định.**
-3. **Quyền thay đổi trong TTL đòi hỏi đánh giá lại, invalidation, versioning hoặc một thiết kế nhất quán phù hợp**; không có TTL dương nào tự bảo đảm thu hồi ngay.
-4. **TTL của nhiều tầng có thể kéo dài tổng độ trễ thu hồi**. Hãy đo toàn bộ đường thực tế, kể cả role cache, PDP, API, CDN và các bản sao.
-5. **Sliding TTL và stale-while-revalidate rất nguy hiểm đối với quyết định `allow`** nếu có thể phục vụ quyền cũ sau khi bị thu hồi.
-6. **Dữ liệu riêng tư và quyết định phân quyền phải chịu PEP ở server**, kể cả khi cache hit; sự cố cache không được chuyển thành quyền mặc định.
-7. **Kiểm thử phải làm nóng cache rồi thay đổi quyền**, kết hợp giả lập thời gian, integration test và các tình huống mất sự kiện/race condition.
-
+1. **TTL governs the age of a cache entry, not the validity guarantee of access permissions.**
+2. **An `allow` cache must be scoped by subject, action, resource, tenant, and ABAC conditions affecting the decision.**
+3. **Permission changes within TTL require re-evaluation, invalidation, versioning, or an appropriate consistency design**; no positive TTL guarantees immediate revocation.
+4. **TTLs across multiple layers can compound total revocation latency**. Measure the entire real path, including role cache, PDP, API, CDN, and replicas.
+5. **Sliding TTL and stale-while-revalidate are very dangerous for `allow` decisions** if they can serve stale permissions after revocation.
+6. **Private data and authorization decisions must be enforced by a server-side PEP**, even on cache hits; cache failures must never turn into default grants.
+7. **Tests must warm the cache and then change permissions**, combining time simulation, integration tests, and lost-event/race-condition scenarios.

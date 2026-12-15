@@ -1,130 +1,130 @@
-# Secret backup
+# Secret Backup
 
-## 1. Vì sao HMAC shared secret phải có kế hoạch backup riêng?
+## 1. Why Does an HMAC Shared Secret Need a Dedicated Backup Plan?
 
-Trong cơ chế xác thực HTTP request bằng **HMAC với shared secret**, client ký một **canonical request** gồm HTTP method, URI, các signed headers và body hoặc body digest. Verifier phía server lấy secret tương ứng với client/key ID để tính lại HMAC, rồi kiểm tra timestamp, nonce và trạng thái credential. Khi server làm mất secret mà client vẫn đang sử dụng, request hợp lệ cũng không thể được xác minh. Ngược lại, nếu backup vô tình chứa plaintext secret, bất kỳ ai lấy được nó có thể tạo chữ ký HMAC giả cho những request mới.
+In HTTP request authentication using **HMAC with a shared secret**, the client signs a **canonical request** consisting of the HTTP method, URI, signed headers, and body or body digest. The server-side verifier retrieves the secret matching the client/key ID to recompute the HMAC, then checks the timestamp, nonce, and credential status. When the server loses a secret while the client is still using it, legitimate requests can no longer be verified. Conversely, if a backup accidentally contains plaintext secrets, anyone obtaining it can forge HMAC signatures for new requests.
 
 ```text
 Client merchant-42                        HMAC API verifier
   HMAC-SHA256(secret-A, canonical)  --->   lookup (clientId, keyId)
-                                            kiểm tra trạng thái credential
-                                            tính HMAC với secret-A
-                                            kiểm tra timestamp + nonce
+                                            check credential state
+                                            compute HMAC with secret-A
+                                            check timestamp + nonce
 
-Sự cố: credential database bị hỏng, key material không truy xuất được
+Incident: credential database corrupted, key material inaccessible
 
-Giải pháp có kiểm soát:
-  A. Restore đúng secret/version từ encrypted backup rồi xét policy hiện tại
-  B. Hoặc cấp secret/key ID mới và reprovision client an toàn
+Controlled remediation:
+  A. Restore exact secret/version from encrypted backup then apply current policy
+  B. Or issue a new secret/key ID and safely reprovision the client
 ```
 
-Bài **Secret backup** nằm trong chương *Secret management* của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Module tập trung vào xác thực HTTP bằng HMAC và canonical method/URI/header/body, anti-replay bằng timestamp/nonce, key rotation, gateway/proxy tests và phân biệt **authentication** với **authorization**. Do đó backup không phải chỉ là sao chép dữ liệu; đó là khả năng **khôi phục an toàn credential, trạng thái thu hồi, quyền decrypt và sự nhất quán của các hệ phụ thuộc**.
+The **Secret backup** lesson belongs to the *Secret management* chapter of module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. The module focuses on HTTP authentication using HMAC with canonical method/URI/headers/body, anti-replay via timestamp/nonce, key rotation, gateway/proxy testing, and distinguishing **authentication** from **authorization**. Backup is therefore not merely copying data; it is the ability to **safely recover credentials, revocation state, decryption permissions, and the consistency of dependent systems**.
 
-Mục tiêu của bài:
+Lesson goals:
 
-- Phân loại tài sản cần backup: secret material, client/key metadata, key rotation/revocation state, KMS references, audit log và những trạng thái nghiệp vụ liên quan.
-- Phân biệt **replication, encrypted backup, snapshot, secret export, disaster recovery và key rotation**.
-- Thiết kế **envelope encryption** dùng random AES-256-GCM DEK và KMS/HSM quản lý key-encryption key (KEK).
-- Ràng buộc `environment/clientId/keyId/secretVersion/backupId/KMS reference` vào encrypted secret bằng authenticated additional data (**AAD**).
-- Giải thích vì sao GCM chống sửa ciphertext nhưng **không ngăn phục hồi một backup cũ hợp lệ** để làm sống lại credential đã revoked.
-- Xây restore runbook, retention và RPO/RTO; dùng least privilege, dual control, immutable backups, cross-region readiness và restore drill.
-- Viết Java 17 minh họa encrypted envelope backup, restore vào **quarantine** và kiểm thử metadata/ciphertext tampering.
-- Kiểm thử failover, mất nonce store, idempotency store, key rotation, clock và authorization sau khôi phục.
+- Classify assets requiring backup: secret material, client/key metadata, key rotation/revocation state, KMS references, audit logs, and related business state.
+- Distinguish **replication, encrypted backup, snapshots, secret export, disaster recovery, and key rotation**.
+- Design **envelope encryption** using a random AES-256-GCM DEK and KMS/HSM-managed key-encryption key (KEK).
+- Bind `environment/clientId/keyId/secretVersion/backupId/KMS reference` to encrypted secrets using additional authenticated data (**AAD**).
+- Explain why GCM prevents ciphertext tampering yet **does not stop restoring a valid old backup** to resurrect a revoked credential.
+- Build restore runbooks, retention, and RPO/RTO; apply least privilege, dual control, immutable backups, cross-region readiness, and restore drills.
+- Write Java 17 code illustrating encrypted envelope backup, restoring into **quarantine**, and testing metadata/ciphertext tampering.
+- Test failover, lost nonce stores, idempotency stores, key rotation, clocks, and authorization after recovery.
 
-**Nguyên tắc quan trọng:** decrypt được backup **không** đồng nghĩa credential được phép trở lại `ACTIVE`. Tình trạng revoked, owner, allowed algorithm/protocol versions và security policy **hiện hành** phải được áp dụng trước khi verifier tiếp nhận secret.
+**Critical principle:** decrypting a backup **does not** mean the credential is allowed to return to `ACTIVE`. Current revocation status, owner, allowed algorithm/protocol versions, and active security policies must be applied before the verifier accepts the secret.
 
-## 2. Cần sao lưu những gì?
+## 2. What Needs to Be Backed Up?
 
-### 2.1. Danh mục tài sản
+### 2.1. Asset Inventory
 
-| Thành phần | Mục đích | Cách bảo vệ |
+| Component | Purpose | Protection |
 | --- | --- | --- |
-| **Raw HMAC shared secret** | Tính/xác minh HMAC-SHA256 request | Sao lưu bằng envelope encryption; không lưu plaintext |
-| **Client ID, key ID, version** | Chọn secret đúng client và thời kỳ rotation | Gắn chặt metadata vào secret version |
-| **Owner, algorithm, validity** | Không xác thực chéo tenant/sai thuật toán/key hết hạn | Có authoritative policy để reconcile |
-| **Revocation/rotation history** | Ngăn tái kích hoạt key bị lộ hoặc đã ngừng | Append-only/tamper-evident, chống rollback |
-| **KMS key reference, encryption context** | Unwrap encrypted DEK khi được phép | Retain đúng immutable key identity và grants |
-| **Backup catalog và provenance** | Xác định backup ID, source revision và thời điểm | Versioned/immutable, có audit và kiểm tra completeness |
-| **Nonce/replay store** | Chặn request HMAC cũ được gửi lại | Kế hoạch restore/đóng cửa sổ replay riêng |
-| **Idempotency/transaction state** | Ngăn thanh toán/đơn hàng bị thực hiện lần hai | Durable journal, unique constraints, reconciliation |
-| **Client provisioning state** | Client vẫn biết secret/key ID tương ứng | Đồng bộ qua kênh provisioning tin cậy |
+| **Raw HMAC shared secret** | Compute/verify HMAC-SHA256 requests | Back up using envelope encryption; never store plaintext |
+| **Client ID, key ID, version** | Select exact secret per client and rotation epoch | Bind metadata tightly to secret version |
+| **Owner, algorithm, validity** | Prevent cross-tenant auth, wrong algorithms, expired keys | Maintain authoritative policy for reconciliation |
+| **Revocation/rotation history** | Prevent reactivating compromised or retired keys | Append-only/tamper-evident, anti-rollback |
+| **KMS key reference, encryption context** | Unwrap encrypted DEK when authorized | Retain immutable key identity and grants |
+| **Backup catalog and provenance** | Identify backup ID, source revision, and timestamp | Versioned/immutable, audited, completeness-checked |
+| **Nonce/replay store** | Block replayed old HMAC requests | Dedicated restore or replay-window closure plan |
+| **Idempotency/transaction state** | Prevent duplicate payments/orders | Durable journal, unique constraints, reconciliation |
+| **Client provisioning state** | Client still knows matching secret/key ID | Synchronized via trusted provisioning channel |
 
-Đừng đưa raw secret vào source code, Git, email, ticket, chat, file cấu hình `.env` commit, ảnh chụp terminal, CI logs hoặc một bản dump dữ liệu plaintext vô kiểm soát. File cấu hình có thể chứa **secret reference** thay vì giá trị secret; ứng dụng dùng IAM/service identity để gọi secret manager.
+Never put raw secrets into source code, Git, email, tickets, chat, committed `.env` config files, terminal screenshots, CI logs, or uncontrolled plaintext data dumps. Config files may hold **secret references** instead of secret values; applications use IAM/service identity to call the secret manager.
 
-Nếu đã dùng secret manager có backup/replication được nhà cung cấp hỗ trợ, ưu tiên quy trình chính thức của nó. Một số KMS/HSM **không cho export raw KEK** theo thiết kế; không mặc định rằng có thể copy toàn bộ khóa gốc ra object storage.
+If you use a secret manager with vendor-supported backup/replication, prefer its official mechanisms. Some KMS/HSMs **forbid exporting raw KEKs** by design; never assume you can copy root keys out to object storage.
 
-### 2.2. Replication và backup không giống nhau
+### 2.2. Replication and Backup Are Not the Same
 
 ```text
 Primary secret store ---> synchronous/async replica
-                          (xóa nhầm hoặc dữ liệu sai có thể lan theo)
+                          (accidental deletion or bad data can replicate)
 
 Primary secret store ---> point-in-time encrypted, versioned backup
-                          (độc lập failure domain và quyền xóa)
+                          (independent failure domain and delete permissions)
 ```
 
-Replication có thể giúp giảm downtime nhưng không bảo vệ chống credential compromise, ransomware, deletion hoặc thao tác xoay khóa sai đã đồng bộ sang replica. Backup có thể cho phép quay về một snapshot cũ, **đồng thời tạo nguy cơ rollback bảo mật** nếu không kiểm tra trạng thái thu hồi hiện hành.
+Replication reduces downtime yet does not protect against credential compromise, ransomware, accidental deletion, or bad key rotations already replicated. Backups let you return to an older snapshot, **while introducing a security rollback risk** if current revocation status is not verified.
 
-Một chương trình backup đủ nghiêm túc cần **storage, KMS key lifecycle, immutable catalog, access approval và restore tests**. Việc một job ghi được `200 OK` từ object storage chưa phải bằng chứng có thể restore.
+A serious backup program requires **storage, KMS key lifecycle, an immutable catalog, access approvals, and restore tests**. A job receiving `200 OK` from object storage is not proof you can restore.
 
-### 2.3. Nonce/idempotency có phải cùng một loại backup?
+### 2.3. Are Nonce/Idempotency Records the Same Kind of Backup?
 
-**Không.** HMAC secret và credential metadata thường được lưu lâu; replay nonce có TTL ngắn nhưng cần **tính nhất quán rất mạnh** trong khoảng thời gian hiệu lực. Nếu phục hồi key material mà làm mất nonce đã claim, một request HMAC cũ có thể được phát lại dù chữ ký vẫn đúng.
+**No.** HMAC secrets and credential metadata are typically long-lived; replay nonces have short TTLs yet require **very strong consistency** within their validity windows. If recovering key material loses already-claimed nonces, an old HMAC request can be replayed with a valid signature.
 
-Idempotency/transaction records có horizon dài hơn; nếu mất chúng, client có thể retry hợp lệ bằng nonce mới và HMAC mới rồi tạo **side effect trùng**. Vì vậy sau disaster recovery cần kiểm tra thêm replay protection và business journal, không chỉ secret.
+Idempotency/transaction records have a longer horizon; losing them lets clients legitimately retry with a fresh nonce and fresh HMAC, creating **duplicate side effects**. Therefore, after disaster recovery, check replay protection and business journals as well — not just secrets.
 
-## 3. Threat model của backup
+## 3. Backup Threat Model
 
-### 3.1. Kẻ tấn công có thể kiểm soát gì?
+### 3.1. What Might an Attacker Control?
 
-Cần xem các trường hợp riêng biệt:
+Consider distinct cases separately:
 
-1. Attacker đọc được object backup nhưng **không** có KMS decrypt grant.
-2. Attacker có KMS decrypt grant nhưng **không** có quyền đọc object.
-3. Attacker sở hữu cả hai quyền do một IAM role quá đặc quyền.
-4. Attacker thay/xóa/copy ciphertext hoặc metadata.
-5. Attacker chọn một **backup cũ có AES-GCM tag hợp lệ** rồi yêu cầu restore.
-6. Attacker chiếm quyền break-glass hoặc tài khoản CI backup writer.
-7. Operator restore key sang sai environment/tenant hoặc sai secret version.
-8. Một region/cluster mất KMS key, credential store, nonce state hoặc idempotency journal.
+1. Attacker reads a backup object **without** a KMS decrypt grant.
+2. Attacker has a KMS decrypt grant **without** permission to read backup objects.
+3. Attacker holds both permissions via an over-privileged IAM role.
+4. Attacker modifies/deletes/copies ciphertext or metadata.
+5. Attacker selects an **old backup with a valid AES-GCM tag** and requests restoration.
+6. Attacker compromises break-glass access or the CI backup writer account.
+7. Operator restores a key to the wrong environment/tenant or wrong secret version.
+8. A region/cluster loses its KMS key, credential store, nonce state, or idempotency journal.
 
-| Đe dọa | Hậu quả | Kiểm soát chính |
+| Threat | Consequence | Primary control |
 | --- | --- | --- |
-| Plaintext backup bị lấy | Attacker có thể ký HTTP request giả | Encryption + hạn chế plaintext export |
-| Quyền đọc bucket và decrypt cùng một role | Lộ hàng loạt credential | Separation of duties, least privilege, approvals |
-| Ciphertext/metadata bị sửa | Khôi phục sai secret/owner/version | AES-GCM tag và AAD binding |
-| Backup cũ hợp lệ được restore | Revoked key có thể sống lại | Current revocation authority, anti-rollback |
-| KMS KEK bị xóa sớm | Wrapped DEK không mở được | KEK retention/re-wrap và restore drill |
-| Snapshot chưa nhất quán | Secret v7 bị dán nhãn v8 | Consistent read/source revision |
-| Nonce state bị mất | Replay trong timestamp window | Durable replay recovery/fail-closed |
-| Business journal mất | Chạy lại payment/payout | Transactional outbox, reconciliation, unique constraints |
-| Audit bị sửa hoặc xóa | Không chứng minh được ai restore | Append-only logs, independent access control |
+| Plaintext backup stolen | Attacker can forge HTTP requests | Encryption + prohibit plaintext exports |
+| Bucket read and decrypt on same role | Mass credential disclosure | Separation of duties, least privilege, approvals |
+| Ciphertext/metadata tampered | Wrong secret/owner/version restored | AES-GCM tag and AAD binding |
+| Valid old backup restored | Revoked key resurrected | Current revocation authority, anti-rollback |
+| KMS KEK deleted prematurely | Wrapped DEKs permanently unrecoverable | KEK retention/re-wrap and restore drills |
+| Inconsistent snapshot | Secret v7 labeled as v8 | Consistent reads/source revisions |
+| Nonce state lost | Replays inside timestamp window | Durable replay recovery / fail-closed |
+| Business journal lost | Double payments/payouts | Transactional outbox, reconciliation, unique constraints |
+| Audit modified or deleted | Cannot prove who restored | Append-only logs, independent access control |
 
-**Backup không chữa key compromise.** Nếu secret đã lộ, restore đúng secret ấy chỉ khôi phục khả năng verifier kiểm tra nhưng attacker vẫn biết secret. Cần revoke/rotate, reprovision client qua kênh an toàn, điều tra misuse và kiểm tra quyền đã cấp.
+**Backups do not cure key compromise.** If a secret leaked, restoring that secret only restores verification capability while the attacker still knows the secret. Revoke/rotate, reprovision the client over a secure channel, investigate misuse, and review granted permissions.
 
-### 3.2. Bảo mật backup là bài toán nhiều hệ thống
+### 3.2. Backup Security Spans Multiple Planes
 
-Không chỉ kiểm soát object storage ACL. Cần quan tâm:
+Controlling object-storage ACLs alone is not enough. Govern:
 
-- **Storage plane:** ai được read/write/delete/version/purge.
-- **Identity plane:** ai có thể tạo service-account credentials hoặc thay IAM grants.
-- **Cryptographic plane:** ai được KMS Encrypt/Decrypt/Unwrap với encryption context.
-- **Application plane:** ai được import/activate HMAC credential.
-- **Audit plane:** ai có thể xóa log hoặc bỏ alerts.
+- **Storage plane:** who can read/write/delete/version/purge backups and catalogs.
+- **Identity plane:** who can mint service-account credentials or modify IAM grants.
+- **Cryptographic plane:** who can call KMS Encrypt/Decrypt/Unwrap with what encryption context.
+- **Application plane:** who can import/activate HMAC credentials.
+- **Audit plane:** who can view or delete logs or disable alerts.
 
-Một bên có toàn bộ các quyền trên gần như có thể bypass mọi giới hạn của backup. Tách vai trò, dùng short-lived credentials, approvals và logging độc lập.
+A single party holding all those permissions can bypass nearly every backup control. Separate roles, use short-lived credentials, approvals, and independent logging.
 
-## 4. Envelope encryption thay cho plaintext copy
+## 4. Envelope Encryption Instead of Plaintext Copies
 
-### 4.1. Các khóa khác nhau
+### 4.1. Distinct Keys
 
 ```mermaid
 flowchart TD
-    A["HMAC shared secret từ trusted store"] --> B["Fresh random 256-bit DEK + 96-bit IV"]
+    A["HMAC shared secret from trusted store"] --> B["Fresh random 256-bit DEK + 96-bit IV"]
     C["Validated immutable metadata"] --> D["Canonical AAD bytes"]
-    B --> E["AES-256-GCM encrypt HMAC secret với AAD"]
+    B --> E["AES-256-GCM encrypt HMAC secret with AAD"]
     D --> E
-    B --> F["KMS wrap/encrypt DEK cùng encryption context"]
+    B --> F["KMS wrap/encrypt DEK with encryption context"]
     D --> F
     E --> G["IV + ciphertext + 128-bit tag"]
     F --> H["Wrapped DEK + immutable KMS ref"]
@@ -134,66 +134,66 @@ flowchart TD
     I --> J["Immutable/offsite backup store + audit catalog"]
     J --> K["Authorized restore"]
     K --> L["KMS unwrap DEK + AES-GCM verify AAD/tag"]
-    L --> M["Quarantined secret; KHÔNG auto ACTIVE"]
+    L --> M["Quarantined secret; NEVER auto ACTIVE"]
     M --> N{"Current owner, policy, revocation + approvals?"}
-    N -- "Reject" --> X["Không kích hoạt"]
+    N -- "Reject" --> X["Do not activate"]
     N -- "Approved" --> O["Controlled import/reprovision"]
 ```
 
-Khái niệm:
+Concepts:
 
-- **HMAC shared secret:** dữ liệu nhạy cảm cần backup; client và server dùng cùng secret để ký/xác minh HTTP request.
-- **DEK (Data Encryption Key):** khóa AES-256 ngẫu nhiên tạo mới để mã hóa một backup payload; **không phải** HMAC secret.
-- **KEK (Key Encryption Key):** khóa dài hạn hơn được KMS/HSM giữ và dùng wrap DEK, không xuất ra ứng dụng production.
-- **AES-GCM IV:** nonce của phép mã hóa backup (ví dụ 12 bytes). **Không phải HTTP `X-Nonce`**.
-- **AAD:** metadata cần ràng buộc với ciphertext, không được mã hóa nhưng được xác thực.
-- **Ciphertext + tag:** dữ liệu lưu trên object storage; AES-GCM verification thất bại nếu bị sửa và không biết key.
+- **HMAC shared secret:** sensitive key material to back up; client and server share it to sign/verify HTTP requests.
+- **DEK (Data Encryption Key):** fresh random AES-256 key encrypting one backup payload; **not** the HMAC secret.
+- **KEK (Key Encryption Key):** longer-lived key held by KMS/HSM used to wrap DEKs, never exported to production apps.
+- **AES-GCM IV:** encryption nonce for the backup operation (e.g., 12 bytes). **Not HTTP `X-Nonce`**.
+- **AAD:** metadata bound to the ciphertext, unencrypted yet authenticated.
+- **Ciphertext + tag:** data stored in object storage; AES-GCM verification fails if altered without the key.
 
-Với AES-GCM, **không được reuse cùng (DEK, IV)** cho hai lần encryption. Lab sinh **DEK 32 bytes mới và IV 12 bytes mới cho mỗi backup** bằng `SecureRandom`. Nếu dùng cùng DEK cho nhiều objects, phải quản lý IV uniqueness và các giới hạn sử dụng key một cách nghiêm ngặt.
+With AES-GCM, **never reuse `(DEK, IV)`** across two encryptions. The lab generates a **fresh 32-byte DEK and fresh 12-byte IV per backup** using `SecureRandom`. If reusing a DEK across multiple objects, strictly manage IV uniqueness and key-usage limits.
 
-### 4.2. Authenticated encryption bảo vệ metadata thế nào?
+### 4.2. How Authenticated Encryption Protects Metadata
 
-Một manifest khai `environment=prod`, `clientId=merchant-42`, `keyId=key-2026-b`. Nếu attacker sửa thành `clientId=merchant-73` mà không tạo lại đúng GCM tag với secret key, quá trình decrypt phải thất bại nhờ AAD mismatch.
+Suppose a manifest states `environment=prod`, `clientId=merchant-42`, `keyId=key-2026-b`. If an attacker alters it to `clientId=merchant-73` without recomputing a valid GCM tag using the secret key, decryption must fail due to AAD mismatch.
 
-**AAD không được giữ bí mật**: client/key IDs hay trạng thái credential nằm trong metadata vẫn cần access control. Thứ mà AES-GCM cung cấp là *integrity/authenticity của encrypted payload theo DEK* và AAD, **không** phải policy liệu bản backup đã được phép khôi phục hay chưa.
+**AAD is not confidential:** client/key IDs or credential states in metadata still require access controls. AES-GCM provides *integrity/authenticity of the encrypted payload under the DEK* and AAD, **not** policy authorization to restore the backup.
 
-KMS wrapping của DEK cũng cần authentication/context binding. Một interface có `wrap(dek, aad)` và `unwrap(blob, aad)` giúp biểu thị hợp đồng; production KMS adapter phải thực thi policy đúng với **key reference và encryption context** của provider.
+KMS wrapping of the DEK also needs authentication/context binding. An interface with `wrap(dek, aad)` and `unwrap(blob, aad)` expresses the contract; production KMS adapters must enforce policy against the provider's **key reference and encryption context**.
 
-### 4.3. AES-GCM không ngăn rollback
+### 4.3. AES-GCM Does Not Prevent Rollback
 
 ```text
-Monday:   secret key-a status=ACTIVE -> backup B1 hợp lệ
-Tuesday:  key-a REVOKED vì bị lộ
-Wednesday: backup B2 chứa trạng thái REVOKED
+Monday:   secret key-a status=ACTIVE -> backup B1 valid
+Tuesday:  key-a REVOKED due to compromise
+Wednesday: backup B2 records status REVOKED
 
-Attacker chọn restore B1:
-  AES-GCM decrypt thành công, vì B1 thực sự hợp lệ lúc tạo
-  NHƯNG key-a không được phép ACTIVE trở lại.
+Attacker chooses to restore B1:
+  AES-GCM decrypts cleanly, because B1 was genuinely valid when created
+  HOWEVER key-a must NEVER become ACTIVE again.
 ```
 
-GCM phát hiện **tampering** trong một envelope nhưng không biết envelope nào là bản **mới nhất**. Để chống restore rollback:
+GCM detects **tampering** within a single envelope, but cannot tell which envelope is **most recent**. To prevent restore rollbacks:
 
-- Khôi phục vào **quarantine**, không tự gán `ACTIVE`.
-- Đối chiếu **authoritative revocation registry** và thế hệ (generation/version) **không bị rollback cùng snapshot**.
-- Revocation phải thắng giá trị `captureState=ACTIVE` cũ.
-- Kiểm tra immutable/source catalog, signed manifests hoặc append-only audit log để nhận biết bản thay thế/xóa/thiếu.
-- Nếu secret đã lộ, cấp key mới thay vì mở lại một key cũ.
+- Restore into **quarantine**, never automatically setting `ACTIVE`.
+- Cross-check the **authoritative revocation registry** and generation/version **that cannot roll back with the snapshot**.
+- Revocation must override an old `captureState=ACTIVE`.
+- Inspect immutable/source catalogs, signed manifests, or append-only audit logs to spot replaced/deleted/missing backups.
+- If the secret leaked, issue a new key instead of reopening the old key.
 
-Không lấy chính `captureState` từ encrypted backup làm current truth; nó chỉ là snapshot tại thời điểm capture.
+Never treat `captureState` from an encrypted backup as current truth; it is merely a snapshot from capture time.
 
-### 4.4. KMS immutable key reference và key lifecycle
+### 4.4. Immutable KMS Key References and Key Lifecycle
 
-Wrapped DEK phải biết nó được tạo bằng **KEK nào**. Nếu record chỉ lưu một alias có thể đổi sang key khác, restore về sau có thể không xác định được key thật. Nên lưu immutable key identity/version theo provider, ngoài alias dễ dùng trong cấu hình.
+A wrapped DEK must identify **which KEK** created it. If a record stores only an alias that can be repointed to another key, future restores may fail to identify the original key. Store the provider's immutable key identity/version alongside any convenient configuration alias.
 
-**Chú ý riêng với format V1 của bài:** `kmsKeyRef` nằm trong **AES-GCM AAD**. Nếu đổi sang KEK mới và cập nhật `kmsKeyRef` trong manifest, AES-GCM tag cũ không còn hợp lệ. Vì vậy **không thể chỉ rewrap DEK rồi sửa trường key reference** mà giữ nguyên ciphertext. V1 phải tạo **envelope mới được encrypt/authenticate lại với AAD mới** trong quy trình được phê duyệt, hoặc giữ old KEK usable đến khi backup hết retention. Một thiết kế V2 muốn hỗ trợ **DEK-only rewrap** phải tách stable data AAD khỏi mutable wrapper metadata và bảo vệ phần wrapper bằng authenticated/signed manifest riêng; cần review security và golden tests trước khi áp dụng.
+**Specific note on this lesson's V1 format:** `kmsKeyRef` is included in **AES-GCM AAD**. If you rotate to a new KEK and update `kmsKeyRef` in the manifest, the old AES-GCM tag becomes invalid. Therefore, you **cannot merely rewrap the DEK and edit the key reference field** while keeping the old ciphertext. V1 requires creating a **new envelope re-encrypted/re-authenticated under the new AAD** in an approved workflow, or keeping the old KEK usable until the backup expires retention. A V2 design wanting **DEK-only rewrapping** must separate stable data AAD from mutable wrapper metadata and protect the wrapper separately via an authenticated/signed manifest; require security review and golden tests before adopting.
 
-Nếu KMS/HSM không cho export key material, **không coi đó là lỗi cần bypass**. Dùng provider-supported replication, HSM backup, key lifecycle và disaster recovery phù hợp.
+If KMS/HSM forbids exporting key material, **do not treat that as an obstacle to bypass**. Use provider-supported replication, HSM backups, key lifecycle, and disaster recovery mechanisms.
 
-## 5. Manifest HMAC-SECRET-BACKUP-V1 và golden AAD
+## 5. Manifest HMAC-SECRET-BACKUP-V1 and Golden AAD
 
-Bài định nghĩa **format minh họa** `HMAC-SECRET-BACKUP-V1` cho Java lab, không phải chuẩn bắt buộc của KMS hay HTTP.
+This lesson defines an **illustrative format** `HMAC-SECRET-BACKUP-V1` for the Java lab, not a mandatory KMS or HTTP standard.
 
-### 5.1. Trường của một encrypted envelope
+### 5.1. Fields of an Encrypted Envelope
 
 ```yaml
 formatVersion: 1
@@ -207,34 +207,34 @@ captureState: ACTIVE
 capturedAtEpochSeconds: 1790000000
 kmsKeyRef: kms-backup-prod-01
 
-# Placeholders mô tả schema, KHÔNG phải ciphertext thực:
+# Schema placeholders, NOT real ciphertext:
 dataIvB64url: "<12-byte AES-GCM IV>"
 wrappedDekB64url: "<wrapped 32-byte DEK>"
 dataCiphertextB64url: "<GCM ciphertext including tag>"
 ```
 
-**`captureState=ACTIVE` không phải quyền kích hoạt khi restore.** `secretVersion=7` là version của key material, không phải HTTP authentication Version field, key ID của KMS hay revision của backup format.
+**`captureState=ACTIVE` is not authorization to activate on restore.** `secretVersion=7` is the key material version, not an HTTP authentication Version field, a KMS key ID, or the backup format revision.
 
-| Metadata | Lab validation | Vai trò |
+| Metadata | Lab validation | Role |
 | --- | --- | --- |
-| `formatVersion` | Chính xác `1` | Chọn đúng envelope codec |
-| `backupId` | ASCII `[A-Za-z0-9._-]{1,64}` | Chọn backup object |
-| `environment` | ASCII `[A-Za-z0-9._-]{1,32}` | Chặn restore cross-environment |
-| `clientId/keyId` | ASCII `[A-Za-z0-9._-]{1,64}` | Gắn đúng owner và credential |
-| `secretVersion` | Integer dương | Chọn đúng credential generation |
-| `algorithm` | Chính xác `HmacSHA256` | Tránh algorithm confusion |
-| `captureState` | `ACTIVE` hoặc `REVOKED` | Snapshot state để đối chiếu |
-| `capturedAtEpochSeconds` | Unix epoch seconds dương | Source timestamp/audit |
+| `formatVersion` | Exact `1` | Selects exact envelope codec |
+| `backupId` | ASCII `[A-Za-z0-9._-]{1,64}` | Selects backup object |
+| `environment` | ASCII `[A-Za-z0-9._-]{1,32}` | Blocks cross-environment restore |
+| `clientId/keyId` | ASCII `[A-Za-z0-9._-]{1,64}` | Binds exact owner and credential |
+| `secretVersion` | Positive integer | Selects exact credential generation |
+| `algorithm` | Exact `HmacSHA256` | Prevents algorithm confusion |
+| `captureState` | `ACTIVE` or `REVOKED` | Snapshot state for cross-checking |
+| `capturedAtEpochSeconds` | Positive Unix epoch seconds | Source timestamp/audit |
 | `kmsKeyRef` | ASCII `[A-Za-z0-9._-]{1,64}` | Lab key identity |
-| `dataIv` | Raw 12 bytes | AES-GCM IV |
-| `wrappedDek` | Blob được KMS authentically wrap | Mở được DEK chỉ khi được phép |
-| `dataCiphertext` | Ciphertext kèm 16-byte tag | Confidentiality và integrity |
+| `dataIv` | 12 raw bytes | AES-GCM IV |
+| `wrappedDek` | Blob authentically wrapped by KMS | Unlocks DEK only when permitted |
+| `dataCiphertext` | Ciphertext with 16-byte tag | Confidentiality and integrity |
 
-KMS key identifiers thực tế có thể là ARN/URI chứa ký tự `:` hoặc `/`; production schema phải hỗ trợ đúng định dạng provider nhưng **không cho control characters/newline**, đồng thời đảm bảo AAD canonical không mơ hồ. Regex hẹp của lab không áp dụng cho mọi KMS.
+Real KMS key identifiers may be ARNs/URIs containing `:` or `/`; production schemas must allow valid provider formats while **forbidding control characters/newlines**, ensuring canonical AAD stays unambiguous. The narrow lab regex does not apply to all KMS providers.
 
-### 5.2. Canonical AAD 10 dòng
+### 5.2. 10-Line Canonical AAD
 
-Metadata trong fixture tạo thành UTF-8 string nối bằng LF `0x0A`, **không có LF cuối**:
+Metadata in the fixture forms a UTF-8 string joined by LF `0x0A`, **with no trailing LF**:
 
 ```text
 HMAC-SECRET-BACKUP-V1
@@ -249,7 +249,7 @@ captured-at:1790000000
 kms-key-ref:kms-backup-prod-01
 ```
 
-Golden vector được tính **độc lập** từ SHA-256 trên AAD bytes:
+Golden vector **independently computed** from SHA-256 over the AAD bytes:
 
 ```text
 AAD line count: 10
@@ -260,19 +260,19 @@ SHA-256(AAD), lowercase hex:
 ef974ed0db1c065934fb0e271fb14968cb2498fe6610c186b66911add294df4d
 ```
 
-Đây là golden vector cho **metadata canonicalization**, không phải encrypted HMAC secret. AES-GCM ciphertext **phải khác** giữa các lần backup vì DEK/IV mới được sinh ngẫu nhiên; không viết test đòi ciphertext lặp lại.
+This is a golden vector for **metadata canonicalization**, not the encrypted HMAC secret. AES-GCM ciphertext **must differ** across backup runs because fresh DEKs/IVs are randomly generated; never write tests expecting deterministic ciphertext.
 
-### 5.3. Consistent snapshot giữa secret và metadata
+### 5.3. Consistent Snapshot Between Secret and Metadata
 
-Một lỗi tinh vi:
+A subtle bug:
 
 ```text
-Thread 1 đọc HMAC secret của key version 7
-Thread 2 rotate key, active version thành 8
-Thread 1 đọc metadata version 8, sao lưu cùng secret v7
+Thread 1 reads HMAC secret of key version 7
+Thread 2 rotates key, active version becomes 8
+Thread 1 reads metadata version 8, backs it up with secret v7
 ```
 
-GCM vẫn xác thực **đúng metadata sai đã nhập**, vì nó không biết business consistency. Backup job phải đọc descriptor và secret từ **cùng source revision/consistent snapshot**, hoặc xác minh revision không đổi trước publish:
+GCM still authenticates **the wrong metadata it was given**, since it has no knowledge of business consistency. The backup job must read descriptor and secret from **the same source revision/consistent snapshot**, or verify revision unchanged before publishing:
 
 ```text
 read immutable descriptor version 7 + secret material version 7
@@ -281,206 +281,206 @@ encrypt/write envelope
 publish catalog pointer + audit with source revision
 ```
 
-Cần có bảo đảm nhất quán từ storage (transaction/snapshot/version token), không chỉ đọc hai API liên tiếp rồi hy vọng dữ liệu không đổi.
+Obtain consistency guarantees from storage (transactions/snapshots/version tokens), rather than making two sequential API calls and hoping nothing changed.
 
-## 6. Backup lifecycle: từ tạo snapshot đến kiểm tra khả năng phục hồi
+## 6. Backup Lifecycle: From Snapshot Creation to Restorability Drills
 
-### 6.1. Quy trình backup có thể kiểm toán
+### 6.1. Auditable Backup Workflow
 
 ```mermaid
 flowchart TD
-    A["Trusted scheduler / approved backup job"] --> B["Đọc consistent credential revision"]
-    B --> C{"Owner, environment, status, policy hợp lệ?"}
-    C -- "Không" --> X["Không export; audit reason"]
-    C -- "Có" --> D["Validate metadata và tạo backup ID"]
-    D --> E["Random fresh DEK và IV"]
-    E --> F["AES-GCM encrypt secret với canonical AAD"]
-    F --> G["KMS wrap DEK cùng encryption context"]
-    G --> H["Publish encrypted envelope ở immutable storage"]
+    A["Trusted scheduler / approved backup job"] --> B["Read consistent credential revision"]
+    B --> C{"Owner, environment, status, policy valid?"}
+    C -- "No" --> X["Do not export; audit reason"]
+    C -- "Yes" --> D["Validate metadata and generate backup ID"]
+    D --> E["Random fresh DEK and IV"]
+    E --> F["AES-GCM encrypt secret with canonical AAD"]
+    F --> G["KMS wrap DEK with encryption context"]
+    G --> H["Publish encrypted envelope to immutable storage"]
     H --> I["Publish signed/append-only catalog + audit"]
-    I --> J["Verify integrity metadata, availability và retention"]
-    J --> K["Periodic authorized restore drill vào quarantine"]
+    I --> J["Verify metadata integrity, availability, and retention"]
+    J --> K["Periodic authorized restore drill into quarantine"]
 ```
 
-Một pipeline có thể triển khai như sau:
+A pipeline can operate as follows:
 
-1. **Chọn rõ scope:** environment, client/key IDs, generation và loại secret. Backup job chỉ đọc những versions được cấp quyền; không dùng tài khoản administrator của toàn secret manager.
-2. **Đọc consistent version:** cùng revision cho descriptor, owner, status-at-capture và raw HMAC secret; nếu đang rotation cần revision token để phát hiện thay đổi đồng thời.
-3. **Validate và giới hạn:** metadata schema, raw secret size, encryption algorithm policy, backup request ID và đích lưu trữ. Không tạo filename từ input chưa được kiểm soát.
-4. **Mã hóa trong memory bảo vệ:** tạo fresh 256-bit DEK, fresh 96-bit GCM IV, canonical AAD; KMS wrap DEK theo immutable KEK identity và context. Không ghi raw DEK/secret ra disk tạm.
-5. **Đẩy encrypted envelope:** object storage với versioning, encryption-at-rest bổ sung, immutable retention/WORM khi thích hợp, backup region/account tách failure domain.
-6. **Công bố catalog** có source revision, backup ID, thời điểm, encrypted blob size, ciphertext checksum và KMS key ref; bảo vệ catalog bằng controls ngăn sửa/xóa/rollback.
-7. **Báo cáo/audit:** record actor, approvals, source version, object URI, checksum, kết quả, thời gian; tuyệt đối không log secret plaintext.
-8. **Kiểm tra thành công thực chất:** object có thể đọc, KMS key identity còn tồn tại, decrypt/restore drill trong môi trường được phê duyệt đạt kết quả, restore policy chặn revoked key.
-9. **Quản lý retention:** backup đã hết hạn được xóa theo policy, nhưng kiểm tra legal hold, forensic evidence, KEK dependencies và lịch sử client provisioning.
+1. **Define explicit scope:** environment, client/key IDs, generations, and secret types. Backup jobs read only permitted versions; never use a secret-manager-wide admin account.
+2. **Read consistent version:** same revision for descriptor, owner, status-at-capture, and raw HMAC secret; during rotation use revision tokens to detect concurrent edits.
+3. **Validate and bound:** metadata schema, raw secret size, encryption algorithm policy, backup request ID, and storage destination. Never construct filenames from untrusted input.
+4. **Encrypt in protected memory:** generate fresh 256-bit DEK, fresh 96-bit GCM IV, canonical AAD; KMS-wrap DEK under immutable KEK identity and context. Never write raw DEK/secret to temp disk.
+5. **Upload encrypted envelope:** object storage with versioning, additional encryption at rest, immutable retention/WORM where appropriate, backup region/account in an isolated failure domain.
+6. **Publish catalog** recording source revision, backup ID, timestamp, encrypted blob size, ciphertext checksum, and KMS key ref; protect catalog against tampering, deletion, or rollback.
+7. **Report/audit:** log actor, approvals, source version, object URI, checksum, result, duration; never log plaintext secrets.
+8. **Verify genuine recoverability:** object readable, KMS key identity exists, decrypt/restore drill in an approved environment succeeds, restore policy blocks revoked keys.
+9. **Manage retention:** expired backups deleted per policy, after checking legal holds, forensic evidence, KEK dependencies, and client provisioning history.
 
-**Không đánh đồng “backup upload thành công” với “backup phục hồi được”**. Một object đầy đủ nhưng KMS key đã bị xóa, encryption context thiếu hoặc catalog không còn đúng version có thể vô dụng.
+**Never equate “backup upload succeeded” with “backup is restorable.”** An intact object whose KMS key was deleted, encryption context was omitted, or catalog revision is wrong can be unusable.
 
-### 6.2. RPO và RTO là hai mục tiêu khác nhau
+### 6.2. RPO and RTO Are Two Different Targets
 
-- **RPO (Recovery Point Objective):** lượng trạng thái cập nhật tối đa có thể mất tính theo thời gian nếu khôi phục đến một bản backup.
-- **RTO (Recovery Time Objective):** khoảng thời gian mục tiêu để phục hồi dịch vụ theo định nghĩa đã chọn.
+- **RPO (Recovery Point Objective):** maximum acceptable amount of recent state lost in time if restoring to a backup.
+- **RTO (Recovery Time Objective):** target elapsed time to restore service according to defined criteria.
 
-Ví dụ học tập: backup credential metadata mỗi 15 phút, muốn **RPO 15 phút** và **RTO 60 phút**. Đây là con số minh họa, không phải SLA cố định cho mọi hệ thống HMAC.
+Learning example: backing up credential metadata every 15 minutes targeting **15-minute RPO** and **60-minute RTO**. These are illustrative numbers, not fixed SLAs for every HMAC system.
 
-| Tài sản | Rủi ro RPO | Rủi ro RTO |
+| Asset | RPO risk | RTO risk |
 | --- | --- | --- |
-| Shared secret + key versions | Key mới đã phát cho client nhưng chưa có backup | Client hợp lệ không thể ký với secret server đã mất |
-| Revocation registry | Mất lệnh thu hồi mới nhất và thấy old ACTIVE | Không được mở traffic khi chưa reconcile revoked |
-| KMS KEK + grants | Wrapped DEK nhưng không có decrypt capability | Phục hồi KMS/quyền trước khi mở envelope |
-| Nonce/replay records | Lịch sử nonce đã claim bị mất | Phải phục hồi hoặc chờ hết cửa sổ chống replay |
-| Idempotency/payment journal | Mất record side effect đã commit | Phải reconcile/rebuild trước khi xử lý lại giao dịch |
-| Gateway configuration | Vẫn dùng canonicalizer cũ hoặc secret cache stale | Policy có thể khác giữa các replicas |
+| Shared secret + key versions | New key issued to client not yet backed up | Valid client cannot sign with secret lost by server |
+| Revocation registry | Latest revocation lost, old ACTIVE visible | Traffic must stay closed until revocations reconcile |
+| KMS KEK + grants | Wrapped DEKs exist without decrypt capability | Restore KMS/permissions before opening envelopes |
+| Nonce/replay records | Claimed nonce history lost | Must recover or drain replay window |
+| Idempotency/payment journal | Committed side-effect records lost | Must reconcile/rebuild before reprocessing transactions |
+| Gateway configuration | Uses stale canonicalizer or secret cache | Policy diverges across replicas |
 
-Một chỉ số “RTO phục hồi secret = 5 phút” **không đồng nghĩa** endpoint tạo payment đã an toàn. RTO cho nghiệp vụ cần bao gồm KMS, trusted clock, replay state, authorization policy, idempotency journal và canary verification.
+A metric like “secret recovery RTO = 5 minutes” **does not mean** the payment endpoint is safe. Business RTO must include KMS, trusted clocks, replay state, authorization policy, idempotency journals, and canary verification.
 
-### 6.3. Retention và KEK lifecycle
+### 6.3. Retention and KEK Lifecycle
 
-Một backup lâu năm có thể chứa secret chưa từng bị xóa khỏi mọi môi trường. Giữ quá lâu tăng rủi ro exposure; xóa quá sớm làm mất khả năng phục hồi khi client vẫn sử dụng credential version ấy.
+Long-lived backups can retain secrets long after they were deleted from everywhere else. Keeping them too long widens exposure; deleting too early breaks recovery while clients still use those credential versions.
 
-Retention policy nên quyết định:
+Retention policy should govern:
 
-- Backup version nào còn cần khi client đang dùng secret hoặc đang trong rotation migration.
-- Backup của key đã `REVOKED` có được giữ như forensic evidence không, trong bao lâu, theo quyền nào.
-- Backup đã hết hạn có legal hold hay không; cách purge và xác nhận xóa.
-- KEK nào bảo vệ từng wrapped DEK; với format V1 có **KMS ref trong data AAD**, việc thay KEK/ref đòi hỏi re-encrypt/authenticate envelope mới thay vì chỉ sửa metadata; phải test restore trước khi retire KEK.
-- Bản sao ở DR region, staging và developer workstation có cùng quy trình dọn không.
-- Ai được phép thay retention hoặc thực hiện crypto-erasure; thao tác xóa nguy hiểm có multi-party approval không.
+- Which backup versions remain needed while clients still use or migrate away from a secret.
+- Whether backups of `REVOKED` keys are retained as forensic evidence, for how long, and under whose access.
+- Whether expired backups have legal holds; how to purge and verify deletion.
+- Which KEK protects each wrapped DEK; in format V1 with **KMS ref inside data AAD**, changing KEK/ref requires re-encrypting/re-authenticating a new envelope rather than editing metadata; test restores before retiring KEKs.
+- Whether DR regions, staging, and developer workstations follow matching cleanup procedures.
+- Who may alter retention or perform crypto-erasure; require multi-party approval for destructive deletions.
 
-**Không xóa KEK chỉ vì alias đã trỏ sang key mới**. Nếu encrypted DEK cũ vẫn được wrap bởi KEK đó và retention yêu cầu restore, các bản backup sẽ không thể giải mã sau khi KEK bị hủy.
+**Never delete a KEK merely because an alias moved to a new key.** If older encrypted DEKs remain wrapped under that KEK and retention requires restorability, those backups become undecryptable once the KEK is destroyed.
 
-## 7. Kiểm soát truy cập và audit
+## 7. Access Control and Auditing
 
-### 7.1. Phân tách vai trò
+### 7.1. Separation of Duties
 
-| Vai trò | Quyền tối thiểu điển hình | Quyền phải hạn chế |
+| Role | Typical least privilege | Permissions to restrict |
 | --- | --- | --- |
 | Backup writer | Read selected secret version, KMS wrap, append encrypted objects | Bulk decrypt/activate/delete backups |
-| Backup auditor | Đọc catalog/metrics/log đã lọc | Raw secret, KMS decrypt |
-| Restore operator | Đọc **một backup được phê duyệt**, KMS unwrap vào quarantine | Auto-ACTIVE, thay revocation authority |
-| Security approver | Xác minh mục đích restore/break-glass, duyệt hành động | Tự dump toàn bộ secret ra terminal |
-| KMS admin | Quản lý grants/key lifecycle | Toàn quyền read backup và decrypt ngoài quy trình |
-| Runtime verifier | Sử dụng active credential trong trusted secret store | Truy vấn mọi backup và all-key export |
-| Incident responder | Revoke, rotate, điều tra misuse | Mở lại revoked secret chỉ vì phục hồi dữ liệu |
+| Backup auditor | Read sanitized catalogs/metrics/logs | Raw secrets, KMS decrypt |
+| Restore operator | Read **one approved backup**, KMS unwrap into quarantine | Auto-ACTIVE, modifying revocation authority |
+| Security approver | Verify restore/break-glass justification, approve action | Dumping all secrets to terminal |
+| KMS admin | Manage grants/key lifecycle | Unrestricted backup read + decrypt outside workflow |
+| Runtime verifier | Use active credentials in trusted secret store | Querying arbitrary backups or bulk key export |
+| Incident responder | Revoke, rotate, investigate misuse | Re-enabling revoked secrets for recovery convenience |
 
-Có thể yêu cầu **dual control** cho restore production, tạo decrypt grants tạm có expiration, log độc lập, MFA/approval và policy chặn export ra ngoài environment được định nghĩa.
+Consider **dual control** for production restores, time-bound temporary decrypt grants, independent logging, MFA/approvals, and policies blocking export outside designated environments.
 
-### 7.2. Backup encryption không thay thế quyền trên storage
+### 7.2. Backup Encryption Does Not Replace Storage Access Controls
 
-Có ít nhất bốn boundary:
+There are at least four boundaries:
 
-1. **Object storage:** ai read/write/delete/overwrite/version/purge backup và catalog.
-2. **KMS/crypto:** ai unwrap DEK, theo đúng key ID/encryption context nào.
-3. **Credential lifecycle:** ai import secret, đổi trạng thái ACTIVE/REVOKED và sửa allowed auth versions.
-4. **Audit/security:** ai xem hoặc xóa logs, tắt alerts, thay retention/approval rules.
+1. **Object storage:** who can read/write/delete/overwrite/version/purge backups and catalogs.
+2. **KMS/crypto:** who can unwrap DEKs, under which exact key ID and encryption context.
+3. **Credential lifecycle:** who can import secrets, toggle ACTIVE/REVOKED, and edit allowed auth versions.
+4. **Audit/security:** who can view or delete logs, silence alerts, or change retention/approval rules.
 
-Nếu một IAM principal đọc toàn bộ backup, decrypt mọi KEK, sửa credential status và xóa log, attacker chỉ cần chiếm nó. Cần separation of duties và test **policy combinations**, không chỉ test từng quyền riêng lẻ.
+If a single IAM principal can read all backups, decrypt any KEK, edit credential status, and delete logs, compromising it bypasses all controls. Separate duties and test **permission combinations**, not only individual ACLs.
 
-### 7.3. Dữ liệu tuyệt đối không đưa vào log
+### 7.3. Data That Must Never Enter Logs
 
 ```text
 raw HMAC shared secret
-raw AES DEK hoặc raw KMS KEK
+raw AES DEK or raw KMS KEK
 plaintext backup payload
-toString() của object decrypted secret
-full Authorization header hoặc full HMAC signature
+toString() of decrypted secret objects
+full Authorization header or full HMAC signature
 KMS plaintext decrypt response
-dump bộ nhớ process sau restore
+process memory dumps after restore
 ```
 
-Có thể log backup ID, source revision, environment, KMS immutable ref, event code, actor được xác thực, approval ID và checksum **ciphertext** với quyền truy cập/retention phù hợp. Metadata tenant/client ID cũng có thể nhạy cảm, nên không tự công khai chúng trong logs.
+You may log backup ID, source revision, environment, immutable KMS ref, event code, authenticated actor, approval ID, and **ciphertext** checksums under appropriate access/retention controls. Tenant/client ID metadata can also be sensitive; do not expose them freely in logs.
 
-Metrics như `backup_last_success_age`, `backup_restore_drill_pass`, `kms_decrypt_denied_total`, `backup_integrity_failures`, `restore_blocked_revoked_total`, `revocation_propagation_lag` hữu ích hơn log raw secret. Tránh labels chứa `backupId`/`clientId` tùy ý gây high cardinality.
+Metrics like `backup_last_success_age`, `backup_restore_drill_pass`, `kms_decrypt_denied_total`, `backup_integrity_failures`, `restore_blocked_revoked_total`, and `revocation_propagation_lag` are safer than logging raw secrets. Avoid unbounded `backupId`/`clientId` labels causing high cardinality.
 
-## 8. Restore runbook: kiểm tra nhiều lớp trước khi phục hồi traffic
+## 8. Restore Runbook: Multi-Layer Checks Before Resuming Traffic
 
-### 8.1. Mười hai bước phục hồi production
+### 8.1. Twelve Production Recovery Steps
 
-1. **Xác định nguyên nhân sự cố:** mất storage, hỏng region, xóa nhầm, key compromise hay ransomware. Nếu secret đã lộ, chỉ restore old key không giải quyết compromise; ưu tiên revoke/rotate.
-2. **Đặt traffic nhạy cảm vào trạng thái fail-closed** nếu credential state, nonce/idempotency store hoặc clock không đáng tin. Không tắt HMAC để “khôi phục dịch vụ nhanh”.
-3. **Chọn backup ID và source revision cụ thể** từ authoritative catalog, xác minh provenance, owner, integrity evidence và approvals. Không chỉ lấy tên file mới nhất.
-4. **Kiểm tra KMS decrypt path**, key identity/encryption context và region đang phục hồi. Nếu KEK không thể unwrap, không đổ lỗi HMAC hay thử hard-coded fallback.
-5. **Đọc authoritative revocation/rotation registry độc lập với snapshot**. Không dùng `captureState=ACTIVE` làm bằng chứng key hiện hành còn được phép dùng.
-6. **Đối chiếu environment/tenant/key ID/version/algorithm/allowedVersions** với trusted policy và destination.
-7. **KMS unwrap DEK và AES-GCM decrypt** với AAD chính xác; nếu tag fail, dừng, báo integrity incident, không thử bỏ AAD hoặc decrypt “best effort”.
-8. **Chỉ nhận dữ liệu vào quarantine**, không cho runtime verifier dùng ngay. Hạn chế thời gian tồn tại plaintext trong memory, không ghi file tạm hoặc log.
-9. **Phê duyệt import/reprovision** theo current policy. Secret revoked/compromised phải bị chặn; trường hợp cần phục hồi client access có thể phải cấp key mới qua provisioning.
-10. **Phục hồi/reconcile replay và business state:** atomic nonce store, idempotency/transaction ledger, authoritative clock, gateway canonicalization và key revocation cache.
-11. **Chạy canary positive/negative tests:** valid HMAC từ test client, revoked key reject, duplicate header reject, replay reject, no-authz resource deny và idempotency không tạo side effect trùng.
-12. **Mở traffic từng phần và audit kết quả:** theo dõi key mismatches, unknown nonce state, failed decrypt, unauthorized requests và khả năng side effects lặp.
+1. **Determine incident cause:** storage loss, region outage, accidental deletion, key compromise, or ransomware. If the secret leaked, restoring the old key does not solve compromise; prioritize revoke/rotate.
+2. **Put sensitive traffic into fail-closed mode** if credential state, nonce/idempotency stores, or clocks are untrusted. Never disable HMAC just to “restore service fast.”
+3. **Select the exact backup ID and source revision** from the authoritative catalog; verify provenance, owner, integrity evidence, and approvals. Never just pick the newest filename.
+4. **Verify KMS decrypt path**, key identity/encryption context, and target recovery region. If KEK cannot unwrap, never blame HMAC or try hardcoded fallbacks.
+5. **Read the authoritative revocation/rotation registry independently of the snapshot**. Never treat `captureState=ACTIVE` as proof the key is currently permitted.
+6. **Cross-check environment/tenant/key ID/version/algorithm/allowedVersions** against trusted policy and destination.
+7. **KMS unwrap DEK and AES-GCM decrypt** with exact AAD; if tag fails, stop, raise an integrity incident, never drop AAD or attempt “best-effort” decryption.
+8. **Receive data into quarantine only**, never exposing it directly to runtime verifiers. Minimize plaintext memory lifetime; never write temp files or logs.
+9. **Approve import/reprovision** per current policy. Revoked/compromised secrets must be blocked; restoring client access may require issuing a new key via provisioning.
+10. **Restore/reconcile replay and business state:** atomic nonce store, idempotency/transaction ledger, authoritative clock, gateway canonicalization, and key revocation cache.
+11. **Run positive/negative canary tests:** valid HMAC from test client, revoked key rejected, duplicate header rejected, replay rejected, unauthorized resource denied, and idempotency preventing duplicate side effects.
+12. **Gradually open traffic and audit outcomes:** monitor key mismatches, unknown nonce states, decrypt failures, unauthorized requests, and potential duplicate side effects.
 
-### 8.2. Vì sao restore phải vào quarantine?
+### 8.2. Why Must Restores Go Into Quarantine?
 
-Bản backup có thể hợp lệ nhưng:
+A backup can be cryptographically valid yet:
 
-- `captureState=ACTIVE` được lưu **trước lúc key bị revoked**.
-- Owner hoặc environment của destination khác bản gốc.
-- Secret version thấp hơn generation hiện hành.
-- Key đã bị compromise dù vẫn có ciphertext/AES-GCM tag đúng.
-- Allowed algorithm/authentication version đã bị vô hiệu theo security policy mới.
-- Backup catalog bị rollback dù ciphertext nguyên vẹn.
+- `captureState=ACTIVE` was saved **before the key was revoked**.
+- Destination owner or environment differs from the original.
+- Secret version is older than the active generation.
+- Key was compromised despite valid ciphertext/AES-GCM tag.
+- Allowed algorithm/authentication version was disabled by newer security policies.
+- Backup catalog was rolled back despite intact ciphertext.
 
-Vì vậy ví dụ Java sẽ trả **`QuarantinedSecret`** chứa plaintext bytes trong phạm vi test, **không gọi credential activation**. Code thực nên dùng protected secret handle, secret manager import workflow và approval gate riêng. Không tạo một hàm tiện ích `restoreAndActivate` bỏ qua các bước an toàn.
+Therefore, the Java example returns **`QuarantinedSecret`** holding plaintext bytes strictly for testing, **without invoking credential activation**. Real code should use protected secret handles, secret manager import workflows, and dedicated approval gates. Never build a `restoreAndActivate` shortcut bypassing safety checks.
 
-### 8.3. Nếu KMS key không còn thì sao?
+### 8.3. What If the KMS Key Is Gone?
 
-Khi KEK đã bị xóa vĩnh viễn và không có key material phục hồi được theo cơ chế provider, wrapped DEK **không thể decrypt**, dù encrypted object hoàn toàn nguyên vẹn.
+When a KEK is permanently destroyed with no provider-recoverable key material, wrapped DEKs **cannot be decrypted**, even if encrypted objects are intact.
 
-Các phương án đúng là giữ KEK theo retention, dùng key replication/backup được KMS/HSM hỗ trợ, hoặc tạo **envelope backup mới dưới KEK/AAD mới** có kiểm tra integrity và restore drill trước khi retire old KEK. **Không chỉ rewrap DEK và sửa `kmsKeyRef` trong format V1**, vì trường ấy đã được AES-GCM tag bảo vệ bằng AAD. Nếu không thể mở backup, phải **reprovision/rotate HMAC credentials** với client qua kênh tin cậy.
+Proper strategies are retaining KEKs through retention, using KMS/HSM-supported key replication/backup, or generating **new envelope backups under a new KEK/AAD** verified by integrity checks and restore drills before retiring the old KEK. **Never merely rewrap DEKs and edit `kmsKeyRef` in format V1**, because that field is authenticated by the AES-GCM tag via AAD. If backups cannot be opened, **reprovision/rotate HMAC credentials** with clients over trusted channels.
 
-Không yêu cầu provider export raw master key khi điều đó bị cấm hoặc không được hỗ trợ.
+Never demand exporting raw master keys when forbidden or unsupported by the provider.
 
-### 8.4. Khôi phục secret nhưng mất nonce state: rủi ro replay
+### 8.4. Restoring Secrets While Losing Nonce State: Replay Risk
 
-Giả sử HTTP HMAC freshness policy:
+Suppose the HTTP HMAC freshness policy is:
 
 ```text
 serverNow - 300 <= signedTimestamp <= serverNow + 30
 ```
 
-Nếu nonce store mất những nonce đã claim, request trước sự cố vẫn có HMAC hợp lệ; attacker có thể gửi lại trong cửa sổ và được xem là nonce mới.
+If the nonce store loses previously claimed nonces, pre-incident requests still carry valid HMACs; attackers can replay them inside the window and appear fresh.
 
-Phương án:
+Options:
 
-- Khôi phục **durable, consistent replay state** trước khi mở traffic.
-- Hoặc fail-closed và **đợi toàn bộ signed requests trước sự cố hết hạn** dưới server clock đáng tin, cộng safety margin.
-- Hoặc rotate/revoke/invalidate key generation cũ nếu không thể kiểm soát/có rủi ro compromise.
+- Recover a **durable, consistent replay state** before opening traffic.
+- Or fail closed and **wait until all pre-incident signed requests have expired** under a trusted server clock, plus a safety margin.
+- Or rotate/revoke/invalidate old key generations if uncontrolled or compromise is possible.
 
-Với `lastPossibleAcceptedAt=t0` và các verifier trước sự cố dùng cùng policy, một request được chấp nhận tại `t0` có thể mang timestamp **tới `t0+30`**. Nó chỉ hết cửa sổ sau **`t0+30+300 = t0+330`**. Vì vậy thời gian drain an toàn cần **qua t0+330 giây cộng margin**, không phải 300 giây, và chỉ khi `t0` có thể tin cậy và không còn đường verifier cũ nhận request.
+With `lastPossibleAcceptedAt=t0` and pre-incident verifiers using the same policy, a request accepted at `t0` may carry a timestamp **up to `t0+30`**. It only exits the window after **`t0+30+300 = t0+330`**. Thus a safe drain must wait **past `t0+330` seconds plus margin**, not 300 seconds, and only if `t0` is reliable and no old verifier path remains active.
 
-Nếu không biết `t0`, clock không đáng tin hoặc vẫn có verifier cũ có thể nhận traffic song song, **không tự đoán thời gian an toàn**. Giữ fail-closed, khôi phục replay history hoặc vô hiệu credential generations liên quan.
+If `t0` is unknown, clocks are untrusted, or old verifiers may still accept traffic concurrently, **do not guess a fixed wait**. Stay fail-closed, restore replay history, or invalidate the affected credential generations.
 
-**Đợi hết timestamp window không khôi phục idempotency/payment journal.** Một client có thể ký request mới (nonce mới) cho cùng nghiệp vụ; nếu mất idempotency state, service vẫn có thể charge/payout lần hai. Phải reconcile business effects và unique references riêng.
+**Waiting out the timestamp window does not restore idempotency/payment journals.** A client can sign a new request (new nonce) for the same operation; if idempotency state is lost, the service can still double-charge or double-payout. Reconcile business effects and unique references separately.
 
-## 9. Cách thiết kế test để phân biệt backup “chạy được” với restore “an toàn”
+## 9. Designing Tests That Distinguish “Backup Works” from “Restore Is Safe”
 
-| Lớp test | Bằng chứng cần có | Ví dụ |
+| Test tier | Required evidence | Example |
 | --- | --- | --- |
-| **Schema và AAD** | Golden bytes, validation, context consistency | 10 dòng/214 bytes/SHA-256 cố định |
-| **Cryptography** | Fresh DEK/IV, AES-GCM tag và KMS wrapped DEK | Wrong AAD/ciphertext/IV fail |
-| **Access control** | KMS/storage grants áp đúng actor và environment | Writer không decrypt, auditor không lấy raw secret |
-| **Restore policy** | Quarantine, chống rollback/revoked activation | Backup B1 ACTIVE bị current registry REVOKED chặn |
-| **Distributed DR** | RPO/RTO, key rotation, replay/idempotency, gateway | Restore drill đa replica/region |
+| **Schema and AAD** | Golden bytes, validation, context consistency | 10 lines / 214 bytes / fixed SHA-256 |
+| **Cryptography** | Fresh DEK/IV, AES-GCM tag, and KMS-wrapped DEK | Wrong AAD/ciphertext/IV fails |
+| **Access control** | KMS/storage grants match exact actor and environment | Writer cannot decrypt; auditor gets no raw secret |
+| **Restore policy** | Quarantine, anti-rollback / block revoked activation | ACTIVE backup B1 blocked by current registry REVOKED |
+| **Distributed DR** | RPO/RTO, key rotation, replay/idempotency, gateway | Multi-replica/region restore drill |
 
-Cần assert không chỉ “AES decrypt ra 32 bytes” mà cả **credential active count, nonce claim behavior và business side effects** sau restore. Bài lab tiếp theo sử dụng Java 17 với key/secret test công khai, không dùng secret production và không thay thế một KMS/HSM thật.
+Assert not only that “AES decrypts 32 bytes” but also **active credential counts, nonce claim behavior, and business side effects** post-restore. The lab below uses Java 17 with public test keys/secrets, no production secrets, and does not replace a real KMS/HSM.
 
-## 10. Java 17: encrypted backup envelope với AES-256-GCM
+## 10. Java 17: Encrypted Backup Envelope with AES-256-GCM
 
-### 10.1. Thiết kế class
+### 10.1. Class Design
 
-Class `SecretBackupEnvelopeV1` minh họa:
+Class `SecretBackupEnvelopeV1` demonstrates:
 
-1. Validate metadata và tạo **canonical AAD** có đủ 10 dòng giống golden fixture.
-2. Sinh **fresh random 256-bit DEK** và **fresh 96-bit IV** cho mỗi backup.
-3. AES-256-GCM encrypt chính xác **32 byte HMAC shared secret** của fixture.
-4. Gọi interface `KmsWrapper.wrap(dek,aad)` để mã hóa DEK bằng key do KMS/HSM kiểm soát.
-5. Lưu `Envelope` gồm metadata, IV, wrapped DEK, encrypted data+tag; không lưu raw secret/DEK.
-6. Restore với metadata **được xác minh từ nguồn tin cậy độc lập**, KMS unwrap và AES-GCM verify tag/AAD.
-7. Trả `QuarantinedSecret` **không có API auto-activate**; application policy/approvals xử lý riêng.
+1. Validating metadata and building **10-line canonical AAD** matching the golden fixture.
+2. Generating a **fresh random 256-bit DEK** and **fresh 96-bit IV** per backup.
+3. AES-256-GCM encrypting exact **32-byte HMAC shared secrets** from the fixture.
+4. Calling `KmsWrapper.wrap(dek,aad)` to encrypt the DEK using a KMS/HSM-controlled key.
+5. Storing `Envelope` containing metadata, IV, wrapped DEK, and encrypted data+tag without storing raw secret/DEK.
+6. Restoring with metadata **verified from an independent trusted source**, KMS unwrap, and AES-GCM tag/AAD verification.
+7. Returning `QuarantinedSecret` with **no auto-activate API**; application policies/approvals handle activation separately.
 
-**Chỉ dùng secret thử nghiệm** trong code. Một backup production còn cần object serialization, IAM, KMS provider thật, encrypted transport, source revision consistency và durable/audited storage.
+**Use test-only secrets** in code. Production backups also require object serialization, IAM, real KMS providers, encrypted transport, source revision consistency, and durable/audited storage.
 
-### 10.2. Class SecretBackupEnvelopeV1
+### 10.2. Class `SecretBackupEnvelopeV1`
 
 ```java
 import java.nio.ByteBuffer;
@@ -497,7 +497,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 public final class SecretBackupEnvelopeV1 {
     private static final SecureRandom RANDOM = new SecureRandom();
-    private static final int SECRET_BYTES = 32; // HMAC key policy của lab
+    private static final int SECRET_BYTES = 32; // Lab HMAC key policy
     private static final int DEK_BYTES = 32;    // AES-256 DEK
     private static final int IV_BYTES = 12;     // GCM 96-bit IV
     private static final int TAG_BITS = 128;    // GCM 128-bit tag
@@ -541,8 +541,8 @@ public final class SecretBackupEnvelopeV1 {
         }
     }
 
-    // Không được dùng secret đang quarantine để ký/xác minh HTTP.
-    // Demo có phương thức copy cho TEST, không phải import API production.
+    // Quarantined secrets must NEVER sign/verify HTTP traffic.
+    // Demo exposes copy helper for TEST only, not a production import API.
     public static final class QuarantinedSecret
             implements AutoCloseable {
         private final Metadata metadata;
@@ -579,8 +579,8 @@ public final class SecretBackupEnvelopeV1 {
         }
     }
 
-    // Production adapter phải dùng KMS/HSM provider chính thức.
-    // KEK KHÔNG được xuất vào code hoặc backup artifact.
+    // Production adapter must use an official KMS/HSM provider.
+    // KEK must NEVER be exported into code or backup artifacts.
     public interface KmsWrapper {
         String immutableKeyRef();
 
@@ -602,7 +602,7 @@ public final class SecretBackupEnvelopeV1 {
         }
     }
 
-    // Một representation duy nhất, không cho newline/control injection.
+    // Single representation, forbidding newline/control injection.
     public static byte[] canonicalAad(Metadata m) {
         Objects.requireNonNull(m, "metadata");
         if (m.formatVersion() != 1
@@ -689,7 +689,7 @@ public final class SecretBackupEnvelopeV1 {
             return new Envelope(
                 metadata, iv, wrapped, encrypted);
         } finally {
-            // Best effort; JCA/heap có thể giữ thêm copies.
+            // Best effort; JCA/heap may retain extra copies.
             Arrays.fill(dek, (byte) 0);
         }
     }
@@ -700,8 +700,8 @@ public final class SecretBackupEnvelopeV1 {
             KmsWrapper kms) throws GeneralSecurityException {
         Objects.requireNonNull(backup, "envelope");
         Objects.requireNonNull(kms, "KMS");
-        // Expected metadata PHẢI đến từ independent trusted catalog
-        // và approval, không lấy nguyên backup.metadata() làm nguồn tin.
+        // Expected metadata MUST come from an independent trusted catalog
+        // and approval, never trusting backup.metadata() blindly.
         if (!backup.metadata().equals(approvedExpectedMetadata)) {
             throw new IllegalArgumentException(
                 "Backup metadata differs from approved target");
@@ -717,7 +717,7 @@ public final class SecretBackupEnvelopeV1 {
         byte[] iv = backup.dataIv();
         byte[] encrypted = backup.ciphertextWithTag();
         byte[] wrapped = backup.wrappedDek();
-        // 32 bytes secret + 16 bytes GCM tag trong lab.
+        // 32 secret bytes + 16 GCM tag bytes in lab.
         if (iv.length != IV_BYTES
                 || encrypted.length != SECRET_BYTES + TAG_BITS / 8
                 || wrapped.length == 0) {
@@ -734,14 +734,14 @@ public final class SecretBackupEnvelopeV1 {
             }
             Cipher cipher = newGcmCipher(
                 Cipher.DECRYPT_MODE, dek, iv, aad);
-            // Nếu key/AAD/IV/ciphertext/tag khác, doFinal FAIL.
+            // If key/AAD/IV/ciphertext/tag differ, doFinal FAILS.
             plaintext = cipher.doFinal(encrypted);
             if (plaintext.length != SECRET_BYTES) {
                 throw new GeneralSecurityException(
                     "Unexpected HMAC secret length");
             }
 
-            // Chỉ trả quarantine, chưa trao secret cho runtime authn.
+            // Return quarantine only; never expose directly to runtime authn.
             return new QuarantinedSecret(
                 approvedExpectedMetadata, plaintext);
         } finally {
@@ -763,24 +763,24 @@ public final class SecretBackupEnvelopeV1 {
 }
 ```
 
-### 10.3. Các giới hạn có chủ đích
+### 10.3. Intentional Limitations
 
-- Mã chỉ sao lưu **secret 32 bytes**; thực tế HMAC secret có thể dài khác, nhưng cần validation/policy rõ và tránh key yếu. Không tự cắt secret hoặc lấy password người dùng làm HMAC secret.
-- `Envelope` không tự mang đủ **nguồn tin đáng tin** về revocation/backup freshness. `approvedExpectedMetadata` phải đến từ trusted catalog/approval, không chỉ copy `backup.metadata()`.
-- `QuarantinedSecret` có bản sao plaintext trong heap **dù chưa ACTIVE**. `close()` xóa best-effort mảng nội bộ, nhưng JVM/JCA có thể đã có bản sao. Production ưu tiên protected secret handle, secret manager import API và hạn chế thời gian/địa điểm có plaintext.
-- `KmsWrapper` là interface, không tự cung cấp IAM/dual control/production key management. Provider thật cần key reference, encryption context, request authentication, permissions và audit.
-- AES-GCM xác thực integrity theo context đã chọn; **không kiểm tra trạng thái key hiện hành hay tính mới nhất của catalog**. Một ciphertext B1 cũ vẫn decrypt hợp lệ dù credential đã revoked sau B1.
-- `backup()` không tự lưu object store hoặc versioned catalog. Việc publish/copy/retention/provenance và source revision consistency thuộc orchestration layer.
+- Code backs up **32-byte secrets** only; real HMAC secrets may have different lengths, needing explicit validation/policy and avoiding weak keys. Never silently truncate secrets or use user passwords as HMAC secrets.
+- `Envelope` does not carry enough **trusted truth** about revocation or backup freshness. `approvedExpectedMetadata` must come from a trusted catalog/approval, never merely copying `backup.metadata()`.
+- `QuarantinedSecret` still holds a plaintext copy on the heap **even though not yet ACTIVE**. `close()` performs best-effort wiping of the internal array, yet JVM/JCA may hold copies. Production prefers protected secret handles, secret-manager import APIs, and minimizing when/where plaintext appears.
+- `KmsWrapper` is an interface and does not provide IAM, dual control, or production key management. Real providers require key references, encryption contexts, request authentication, permissions, and auditing.
+- AES-GCM verifies integrity for the chosen context; **it does not check current key status or catalog freshness**. An old valid B1 ciphertext still decrypts even if the credential was revoked after B1.
+- `backup()` does not persist to object storage or a versioned catalog. Publishing, copying, retention, provenance, and source revision consistency belong to the orchestration layer.
 
-## 11. Java 17: fake KMS trong lab và golden/negative tests
+## 11. Java 17: Lab Fake KMS and Golden/Negative Tests
 
-### 11.1. Vì sao cần một KMS test double?
+### 11.1. Why Use a KMS Test Double?
 
-Ứng dụng production không nên có raw KEK trong code; KMS/HSM giải quyết policy, key lifecycle và audit. Nhưng để học cách **wrapped DEK ràng buộc với metadata**, ta có thể dựng một `InProcessKmsForLab` chỉ dùng **key công khai test** và một AES-GCM wrapping step trong bộ nhớ. Nó **không thay KMS**, không có IAM/rotation/HA và không dùng trong production.
+Production applications should never contain raw KEKs in code; KMS/HSM enforces policy, key lifecycle, and auditing. Yet to study how **wrapped DEKs bind to metadata**, we can build an `InProcessKmsForLab` using **public test keys** and an in-memory AES-GCM wrapping step. It **does not replace KMS**, lacks IAM/rotation/HA, and must never run in production.
 
-Ở đây key mã hóa backup data là DEK ngẫu nhiên; key của `InProcessKmsForLab` đóng vai KEK **chỉ để test**. IV riêng cho DEK wrapping cũng được sinh mới. Một KMS thật phải đảm bảo unique IV/nonces và provider encryption-context semantics thích hợp; không nên sao chép implementation test này vào production.
+Here the key encrypting backup data is a random DEK; `InProcessKmsForLab`'s key acts as a **test-only** KEK. A dedicated IV for DEK wrapping is also freshly generated. A real KMS must ensure unique IVs/nonces and proper provider encryption-context semantics; never copy this test implementation into production.
 
-### 11.2. Class InProcessKmsForLab
+### 11.2. Class `InProcessKmsForLab`
 
 ```java
 import java.nio.ByteBuffer;
@@ -797,8 +797,8 @@ public final class InProcessKmsForLab
     private final String immutableKeyRef;
     private final SecretKeySpec labKek;
 
-    // Chỉ truyền raw KEK có thể nhìn thấy trong LAB.
-    // Production KHÔNG export KEK từ HSM/KMS.
+    // Pass visible raw KEK ONLY in LAB.
+    // Production NEVER exports KEK from HSM/KMS.
     public InProcessKmsForLab(String keyRef, byte[] rawKek) {
         if (keyRef == null || keyRef.isEmpty()
                 || rawKek == null || rawKek.length != 32) {
@@ -852,9 +852,9 @@ public final class InProcessKmsForLab
 }
 ```
 
-### 11.3. Class SecretBackupChecksV1
+### 11.3. Class `SecretBackupChecksV1`
 
-Chạy các tests với **test data công khai**. Hệ thống thực không được dùng `000102...` làm secret và không được dùng `InProcessKmsForLab` để bao backup production.
+Run tests using **public test data**. Real systems must never use `000102...` as secrets and must never use `InProcessKmsForLab` to protect production backups.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -925,7 +925,7 @@ public final class SecretBackupChecksV1 {
         var envelope = SecretBackupEnvelopeV1.backup(
             secret, metadata, kms);
 
-        // Decrypt thành QUARANTINED bytes, KHÔNG tự ACTIVE.
+        // Decrypt to QUARANTINED bytes, NEVER auto ACTIVE.
         try (var restored =
                 SecretBackupEnvelopeV1.restoreToQuarantine(
                     envelope, metadata, kms)) {
@@ -941,7 +941,7 @@ public final class SecretBackupChecksV1 {
             }
         }
 
-        // Sửa ciphertext: AEAD integrity check phải fail.
+        // Modify ciphertext: AEAD integrity check must fail.
         byte[] badCt = envelope.ciphertextWithTag();
         badCt[0] ^= 1;
         var changedCt = new SecretBackupEnvelopeV1.Envelope(
@@ -951,7 +951,7 @@ public final class SecretBackupChecksV1 {
             SecretBackupEnvelopeV1.restoreToQuarantine(
                 changedCt, metadata, kms));
 
-        // Sửa IV mã hóa data: GCM tag phải fail.
+        // Modify data encryption IV: GCM tag must fail.
         byte[] badIv = envelope.dataIv();
         badIv[0] ^= 1;
         var changedIv = new SecretBackupEnvelopeV1.Envelope(
@@ -962,7 +962,7 @@ public final class SecretBackupChecksV1 {
             SecretBackupEnvelopeV1.restoreToQuarantine(
                 changedIv, metadata, kms));
 
-        // Sửa wrapped DEK: lab KMS unwrap phải fail.
+        // Modify wrapped DEK: lab KMS unwrap must fail.
         byte[] badWrapped = envelope.wrappedDek();
         badWrapped[badWrapped.length - 1] ^= 1;
         var changedDek = new SecretBackupEnvelopeV1.Envelope(
@@ -983,8 +983,8 @@ public final class SecretBackupChecksV1 {
             SecretBackupEnvelopeV1.restoreToQuarantine(
                 envelope, wrongTenant, kms));
 
-        // Attacker thay ngay envelope metadata: AAD unwrap fail
-        // kể cả khi application ngây thơ truyền expected=wrongTenant.
+        // Attacker swaps envelope metadata directly: AAD unwrap fails
+        // even if application naively passes expected=wrongTenant.
         var relabeled = new SecretBackupEnvelopeV1.Envelope(
             wrongTenant, envelope.dataIv(),
             envelope.wrappedDek(),
@@ -993,14 +993,14 @@ public final class SecretBackupChecksV1 {
             SecretBackupEnvelopeV1.restoreToQuarantine(
                 relabeled, wrongTenant, kms));
 
-        // Wrong KEK dù key ref giống nhau cũng không mở được.
+        // Wrong KEK even with same key ref cannot open it.
         var wrongKek = new InProcessKmsForLab(
             "kms-backup-prod-01", new byte[32]);
         expectReject(() ->
             SecretBackupEnvelopeV1.restoreToQuarantine(
                 envelope, metadata, wrongKek));
 
-        // Smoke test fresh DEK/IV (không phải proof of RNG quality).
+        // Smoke test fresh DEK/IV (not a proof of RNG quality).
         var another = SecretBackupEnvelopeV1.backup(
             secret, metadata, kms);
         if (Arrays.equals(
@@ -1010,15 +1010,15 @@ public final class SecretBackupChecksV1 {
                 "Unexpected identical randomized ciphertext");
         }
 
-        // Chống hồi sinh REVOKED credential là POLICY test riêng:
-        // metadata.captureState=ACTIVE là snapshot, không current truth.
+        // Preventing resurrection of REVOKED credential is a separate POLICY test:
+        // metadata.captureState=ACTIVE is a snapshot, not current truth.
         boolean authoritativeRevoked = true;
         if (!authoritativeRevoked) {
             throw new AssertionError(
                 "Lab fixture must simulate revoked key");
         }
-        // Không có hàm activate trong API backup/restore.
-        // Production restore gate phải query authoritative registry.
+        // No activate method exists in the backup/restore API.
+        // Production restore gate must query authoritative registry.
 
         Arrays.fill(secret, (byte) 0);
         System.out.println(
@@ -1027,137 +1027,137 @@ public final class SecretBackupChecksV1 {
 }
 ```
 
-### 11.4. Những test nào chỉ là bước khởi đầu?
+### 11.4. Which Tests Are Only the Starting Point?
 
-Lab kiểm tra **mã hóa/giải mã** và input integrity, nhưng chưa kiểm chứng **IAM/KMS grants, immutable object storage, signed catalog, restore approvals hoặc anti-rollback registry**. Một bản B1 cũ có tag hợp lệ luôn có thể decrypt bằng cùng KEK; chính **security policy** mới ngăn kích hoạt credential bị revoked.
+The lab checks **encryption/decryption** and input integrity, not **IAM/KMS grants, immutable object storage, signed catalogs, restore approvals, or anti-rollback registries**. An old B1 backup with a valid tag can always be decrypted with the same KEK; **security policy** is what blocks activating a revoked credential.
 
-`SecretBackupChecksV1` dùng test KEK public in-process, nonce AES-GCM ngẫu nhiên trong phạm vi nhỏ và không có provider outage/failover. Với backup quy mô lớn, provider KMS thật phải bảo đảm encryption context, key version/ARN, IV/nonce safety, throughput/rate limits và audit.
+`SecretBackupChecksV1` uses an in-process public test KEK, small-scale random AES-GCM nonces, and no provider outages/failover. For large-scale backups, a real KMS provider must enforce encryption contexts, key versions/ARNs, IV/nonce safety, throughput/rate limits, and auditing.
 
-**Không chạy Java examples này trên secret production.** Các test về KMS/DR thật cần tài khoản staging được phê duyệt, test credentials, controlled grants và không xuất secret ra log hay local temp files.
+**Never run these Java examples on production secrets.** Real KMS/DR tests require approved staging accounts, test credentials, controlled grants, and never printing secrets to logs or local temp files.
 
-## 12. Ma trận kiểm thử Secret backup
+## 12. Secret Backup Test Matrix
 
-Một test backup đủ tốt phải ghi rõ **source key version**, **backup object ID**, **metadata/AAD**, **KMS key reference**, **quyền của actor**, **trạng thái hiện hành của credential** và **hệ quả đối với HTTP authentication**. Chỉ assert rằng `AES-GCM.decrypt(...)` trả về 32 bytes là chưa đủ.
+A thorough backup test must state the **source key version**, **backup object ID**, **metadata/AAD**, **KMS key reference**, **actor permissions**, **current credential status**, and **impact on HTTP authentication**. Merely asserting `AES-GCM.decrypt(...)` returns 32 bytes is insufficient.
 
-### 12.1. Manifest, cryptography và tamper detection
+### 12.1. Manifest, Cryptography, and Tamper Detection
 
-| Test | Input/thao tác | Kết quả bắt buộc |
+| Test | Input / action | Mandatory outcome |
 | --- | --- | --- |
-| A01 | Golden metadata trong `5.2` | AAD 10 dòng, 214 UTF-8 bytes |
-| A02 | SHA-256 của exact AAD | `ef974ed0...94df4d` |
-| A03 | Test HMAC secret raw 32 bytes | Backup thành encrypted payload, restore đúng bytes vào quarantine |
-| A04 | Cùng secret/metadata backup hai lần | Fresh random DEK + IV; smoke test encrypted outputs khác nhau |
-| A05 | Metadata thiếu `backupId` | Reject trước encryption |
-| A06 | Metadata `environment`/`clientId` có CR/LF | Reject schema, không tạo AAD ambiguous |
-| A07 | `formatVersion=2` với codec chỉ hỗ trợ V1 | Reject; không tự thử format V1 |
-| A08 | `algorithm=HmacSHA1` | Reject algorithm ngoài contract |
-| A09 | `secretVersion=0` hoặc âm | Reject metadata |
-| A10 | `captureState` không thuộc allowlist | Reject |
-| A11 | IV dài không bằng 12 bytes | Reject trước GCM decrypt |
-| A12 | Ciphertext thiếu/đổi tag | GCM authentication fail, không có plaintext usable |
-| A13 | Đổi một byte ciphertext | GCM tag fail |
-| A14 | Đổi một byte IV | GCM tag fail |
-| A15 | Đổi `clientId` trong envelope | Mismatch trusted metadata hoặc AAD/KMS authentication fail |
-| A16 | Đổi `environment` hoặc `keyId` | Không thể transplant secret sang namespace khác |
-| A17 | Sửa `capturedAt`, `secretVersion` hoặc `kmsKeyRef` | Reject metadata/AAD mismatch |
-| A18 | Wrapped DEK bị sửa | KMS unwrap fail, không thử secret/algorithm dự phòng |
+| A01 | Golden metadata in `5.2` | 10-line AAD, 214 UTF-8 bytes |
+| A02 | SHA-256 of exact AAD | `ef974ed0...94df4d` |
+| A03 | Test 32-raw-byte HMAC secret | Backed up to encrypted payload; restores exact bytes to quarantine |
+| A04 | Back up same secret/metadata twice | Fresh random DEK + IV; smoke test shows distinct encrypted outputs |
+| A05 | Metadata missing `backupId` | Rejected before encryption |
+| A06 | Metadata `environment`/`clientId` contains CR/LF | Schema rejected; no ambiguous AAD built |
+| A07 | `formatVersion=2` on codec supporting V1 only | Rejected; never silently falls back to V1 |
+| A08 | `algorithm=HmacSHA1` | Rejects out-of-contract algorithm |
+| A09 | `secretVersion=0` or negative | Rejects metadata |
+| A10 | `captureState` outside allowlist | Rejected |
+| A11 | IV length != 12 bytes | Rejected before GCM decrypt |
+| A12 | Ciphertext missing/altered tag | GCM auth fails; no usable plaintext |
+| A13 | Flip one ciphertext byte | GCM tag fails |
+| A14 | Flip one IV byte | GCM tag fails |
+| A15 | Alter `clientId` in envelope | Trusted metadata mismatch or AAD/KMS auth fails |
+| A16 | Alter `environment` or `keyId` | Cannot transplant secret across namespaces |
+| A17 | Modify `capturedAt`, `secretVersion`, or `kmsKeyRef` | Rejects metadata/AAD mismatch |
+| A18 | Modify wrapped DEK | KMS unwrap fails; never tries fallback secret/algorithm |
 
-### 12.2. KMS, quyền truy cập và lifecycle
+### 12.2. KMS, Access Control, and Lifecycle
 
-| Test | Tình huống | Kết quả bắt buộc |
+| Test | Scenario | Mandatory outcome |
 | --- | --- | --- |
-| K01 | Backup writer có quyền wrap nhưng không unwrap | Write backup được, bulk restore bị từ chối |
-| K02 | Restore operator thiếu approval | Không được KMS decrypt/import |
-| K03 | Auditor chỉ xem catalog | Không truy cập raw secret/DEK |
-| K04 | Role đọc object nhưng thiếu KMS decrypt | Không mở được backup |
-| K05 | Role decrypt nhưng không có storage read | Không enumerate toàn bộ ciphertext |
-| K06 | Một role vô tình có cả read + decrypt + activate | IAM review/test phát hiện excessive privilege |
-| K07 | KMS wrap API unavailable | Backup fail, không xuất plaintext thay thế |
-| K08 | KMS decrypt API unavailable | Restore fail-closed, không auto-activate |
-| K09 | KMS decrypt trả sai 32-byte DEK | Reject trước GCM decrypt |
-| K10 | KMS unwrap với wrong encryption context | Reject, không dùng context tùy ý |
-| K11 | KMS immutable ref không khớp metadata | Reject; không đoán theo alias |
-| K12 | KEK vừa bị retired nhưng backup còn retention | Restore drill phát hiện key-lifecycle lỗi |
-| K13 | Rotation KEK trong format V1 | Tạo envelope **mới với AAD mới**, không chỉ rewrap rồi đổi ref |
-| K14 | Old KEK bị xóa khi còn ciphertext phụ thuộc | Negative DR test/phòng ngừa bằng dependency catalog |
-| K15 | KMS grants bị mở rộng ngoài môi trường | Policy guardrails/alerts chặn cross-env decrypt |
-| K16 | Một actor tạo/restore rồi xóa audit log | Independent append-only audit ngăn hoặc ghi nhận |
-| K17 | Secrets xuất hiện trong CI/env dumps hoặc shell history | Redaction/secret scanning test phát hiện |
-| K18 | Cross-region DR với KMS chưa được provision | Readiness test fail, không tuyên bố RTO đạt |
+| K01 | Backup writer has wrap but not unwrap permission | Can write backups; bulk restore denied |
+| K02 | Restore operator lacks approval | KMS decrypt/import denied |
+| K03 | Auditor views catalog only | No access to raw secret/DEK |
+| K04 | Role reads object without KMS decrypt | Cannot open backup |
+| K05 | Role has decrypt without storage read | Cannot enumerate all ciphertexts |
+| K06 | One role accidentally holds read + decrypt + activate | IAM review/test flags excessive privilege |
+| K07 | KMS wrap API unavailable | Backup fails; never exports plaintext instead |
+| K08 | KMS decrypt API unavailable | Restore fails closed; no auto-activate |
+| K09 | KMS decrypt returns wrong-length DEK (not 32 bytes) | Rejected before GCM decrypt |
+| K10 | KMS unwrap with wrong encryption context | Rejected; never uses arbitrary context |
+| K11 | KMS immutable ref mismatches metadata | Rejected; never guesses from alias |
+| K12 | KEK retired while backup still within retention | Restore drill detects key-lifecycle defect |
+| K13 | Rotate KEK in format V1 | Creates **new envelope with new AAD**; never merely rewraps and edits ref |
+| K14 | Old KEK deleted while dependent ciphertexts remain | Negative DR test / blocked via dependency catalog |
+| K15 | KMS grants widened across environments | Policy guardrails/alerts block cross-env decrypt |
+| K16 | Actor creates/restores then deletes audit log | Independent append-only audit prevents or records attempt |
+| K17 | Secrets appear in CI/env dumps or shell history | Redaction/secret scanning test catches it |
+| K18 | Cross-region DR where KMS is not yet provisioned | Readiness test fails; never claim RTO met |
 
-### 12.3. Restore policy, revocation và key rotation
+### 12.3. Restore Policy, Revocation, and Key Rotation
 
-| Test | Setup | Kết quả bắt buộc |
+| Test | Setup | Mandatory outcome |
 | --- | --- | --- |
-| R01 | Backup ACTIVE và authoritative key vẫn ACTIVE | Có thể xét restore **sau approval**, không autoactivate |
-| R02 | Backup B1 ACTIVE nhưng registry hiện tại REVOKED | **Không** khôi phục key thành ACTIVE |
-| R03 | Secret compromise đã xác nhận | Revoke/rotate, không phục hồi secret cũ làm giải pháp |
-| R04 | `clientId` của approved restore khác backup | Reject |
-| R05 | Restore prod ciphertext vào staging | Reject trừ khi có **tách policy và re-encrypt/reprovision** được phê duyệt |
-| R06 | Secret version 7 trong backup, current generation 8 | Reject automatic downgrade |
-| R07 | Source descriptor version 8 nhưng raw secret version 7 | Backup consistent snapshot test phải phát hiện |
-| R08 | Key ID đã thuộc owner khác | Không import/cấp principal sai tenant |
-| R09 | Key đã hết hạn/not-before chưa tới | Không bỏ qua validity khi restore |
-| R10 | Backup ký theo auth version đã bị cấm | Credential allowedVersions policy tiếp tục áp dụng |
-| R11 | Operator chỉ có decrypted plaintext trong memory | Không được log/export tùy ý |
-| R12 | Restore trả `QuarantinedSecret` | Không tự tạo verified principal hoặc cấp ACTIVE |
-| R13 | Restore đã được approval nhưng current registry đổi sang revoked | Recheck policy **ngay trước activation**, reject |
-| R14 | Backup catalog bị sửa/xóa/swap object ID | Detect từ trusted provenance/audit/immutability |
-| R15 | Ciphertext B1 cũ có GCM tag hợp lệ | Anti-rollback authority vẫn chặn revive |
-| R16 | Hai key IDs đang ACTIVE trong migration | Restore đúng version, không thử mọi secret tìm tag khớp |
-| R17 | Khôi phục key A khi client đã chuyển key B | Đối chiếu provisioning; không tự buộc client về A |
-| R18 | Revocation propagation chưa hoàn tất | Không mở production traffic cho các replica stale |
-| R19 | Restore policy admin bị compromise | Dual control/approval/canary phát hiện hoặc giới hạn |
-| R20 | Quarantine test secret sau verify | Best-effort zeroization và không lưu local plaintext artifact |
+| R01 | ACTIVE backup and authoritative key still ACTIVE | Restore considered **after approval**, no auto-activation |
+| R02 | Backup B1 ACTIVE while current registry says REVOKED | **Never** restore key to ACTIVE |
+| R03 | Confirmed secret compromise | Revoke/rotate; never treat restoring old secret as remediation |
+| R04 | Approved restore `clientId` differs from backup | Rejected |
+| R05 | Restore prod ciphertext into staging | Rejected unless **separate policy and approved re-encryption/reprovisioning** |
+| R06 | Backup holds secret version 7, current generation 8 | Reject automatic downgrade |
+| R07 | Source descriptor version 8 paired with raw secret version 7 | Consistent-snapshot backup test catches mismatch |
+| R08 | Key ID already owned by another tenant | Never import/grant wrong-tenant principal |
+| R09 | Key expired or `notBefore` in the future | Do not bypass validity during restore |
+| R10 | Backup recorded under prohibited auth version | Credential `allowedVersions` policy still enforced |
+| R11 | Operator holds decrypted plaintext in memory | Must not log/export arbitrarily |
+| R12 | Restore returns `QuarantinedSecret` | Does not create verified principal or grant ACTIVE |
+| R13 | Restore approved, then current registry flips to revoked | Recheck policy **right before activation**; reject |
+| R14 | Backup catalog modified/deleted/swapped object ID | Detected via trusted provenance/audit/immutability |
+| R15 | Old B1 ciphertext has valid GCM tag | Anti-rollback authority blocks resurrection |
+| R16 | Two key IDs ACTIVE during migration | Restore exact version; never scan secrets for tag match |
+| R17 | Recover key A after client moved to key B | Reconcile provisioning; never force client back to A |
+| R18 | Revocation propagation incomplete | Keep production traffic closed on stale replicas |
+| R19 | Restore policy admin compromised | Dual control/approval/canary detects or limits damage |
+| R20 | Quarantine test secret after verification | Best-effort zeroization; zero local plaintext artifacts retained |
 
-### 12.4. Disaster recovery, replay, idempotency và gateway
+### 12.4. Disaster Recovery, Replay, Idempotency, and Gateway
 
-| Test | Tình huống | Kết quả bắt buộc |
+| Test | Scenario | Mandatory outcome |
 | --- | --- | --- |
-| D01 | Object backup tồn tại nhưng KMS unwrap thất bại | Không báo restore success |
-| D02 | Object mới nhất không có trong catalog tin cậy | Không tự chọn theo filename/listing |
-| D03 | Credential database mất sau backup gần nhất | RPO đo đúng source revision/secret provisioning impact |
-| D04 | Restore mất 5 phút nhưng replay/idempotency chưa sẵn | Không coi full service RTO đã đạt |
-| D05 | Nonce store restore được durable claim history | Đã claim nonce thì replay vẫn reject |
-| D06 | Nonce store mất, timestamp request cũ còn hợp lệ | Fail-closed, không cho replay |
-| D07 | Biết lastAccepted `t0`, past=300/future=30 | Drain qua `t0+330s+margin` trước khi mở, nếu điều kiện clock/boundary tin cậy |
-| D08 | Không biết t0 hoặc clock không đáng tin | Không tự tính một số giây cố định rồi mở |
-| D09 | Hai replicas dùng local nonce stores sau DR | Integration test phát hiện hai winner |
-| D10 | Idempotency journal mất sau payout commit | Reconciliation/unique business reference ngăn payout lần hai |
-| D11 | Request HMAC hợp lệ sau restore nhưng thiếu scope | Authorization reject |
-| D12 | Gateway restore config canonical URI sai | Golden MAC/integration test phát hiện signer/verifier mismatch |
-| D13 | Gateway proxy sửa Host/path/query/body | HMAC không được chấp nhận cho request khác semantics |
-| D14 | Backend direct access bỏ gateway | Bị chặn hoặc có verifier tương đương |
-| D15 | Attacker gửi `X-Verified-Client` sau restore | Không spoof principal |
-| D16 | HTTP/2/HTTP/3 đổi casing tên signed headers | Canonical semantic fields nhất quán |
-| D17 | Nonce store unavailable/unknown write outcome | Fail-closed, không thực thi nghiệp vụ |
-| D18 | DR failover sang region có revocation cache stale | Revoked credential bị reject ở mọi verifier |
-| D19 | Restore secrets thành công nhưng KMS key grant quá rộng | Security gates phải fail readiness |
-| D20 | Full DR rehearsal với client test + gateway + data store | Validate HMAC, replay, authz, idempotency, audit, RPO/RTO |
+| D01 | Backup object exists, yet KMS unwrap fails | Never report restore success |
+| D02 | Newest object missing from trusted catalog | Never auto-select via filename/listing |
+| D03 | Credential DB lost after last backup | RPO accurately reflects source revision/provisioning impact |
+| D04 | Restore takes 5 minutes while replay/idempotency not ready | Do not claim full service RTO met |
+| D05 | Nonce store restores durable claim history | Previously claimed nonces still rejected as replays |
+| D06 | Nonce store lost while old request timestamps remain valid | Fail closed; disallow replays |
+| D07 | Known lastAccepted `t0`, past=300/future=30 | Drain past `t0+330s+margin` before opening, if clock/boundary trusted |
+| D08 | `t0` unknown or clocks untrusted | Never assume a fixed wait time and open blindly |
+| D09 | Two replicas use local nonce stores after DR | Integration test detects two winners |
+| D10 | Idempotency journal lost after payout commit | Reconciliation/unique business reference blocks double payout |
+| D11 | Valid HMAC post-restore lacking scope | Authorization rejects |
+| D12 | Gateway restored with wrong canonical URI config | Golden MAC/integration test catches signer/verifier mismatch |
+| D13 | Gateway proxy alters Host/path/query/body | HMAC rejected for semantically altered request |
+| D14 | Direct backend access bypasses gateway | Blocked or protected by equivalent verifier |
+| D15 | Attacker sends `X-Verified-Client` post-restore | Does not spoof principal |
+| D16 | HTTP/2/HTTP/3 alters signed header casing | Canonical semantic fields stay consistent |
+| D17 | Nonce store unavailable / unknown write outcome | Fail closed; no business execution |
+| D18 | DR failover to region with stale revocation cache | Revoked credentials rejected at all verifiers |
+| D19 | Secrets restored, yet KMS key grants overly broad | Security gates fail readiness |
+| D20 | Full DR rehearsal with test client + gateway + data stores | Validates HMAC, replay, authz, idempotency, audit, RPO/RTO |
 
-**Tổng cộng: 76 ca kiểm thử được đánh số** (18 nhóm A, 18 nhóm K, 20 nhóm R, 20 nhóm D). Một test suite production cần chuyển mỗi dòng thành fixture, assertion và telemetry cụ thể, không chỉ ghi “pass/fail” thủ công.
+**Total: 76 numbered test cases** (18 in group A, 18 in group K, 20 in group R, 20 in group D). A production test suite must turn each row into concrete fixtures, assertions, and telemetry rather than manual “pass/fail” notes.
 
-### 12.5. Property-based và failure-injection tests
+### 12.5. Property-Based and Failure-Injection Tests
 
-Một số bất biến có thể kiểm tra bằng random generation và fault injection:
+Invariants verifiable via randomized generation and fault injection:
 
-- Với mỗi metadata tuple hợp lệ, `canonicalAad(metadata)` phải luôn tạo đúng một representation; thay field bảo mật làm AAD khác.
-- Với metadata cùng schema nhưng khác client/environment/version, không được decrypt envelope cũ như backup của tuple mới.
-- Với mỗi ciphertext có một byte/bit bị sửa, AEAD verification phải fail trừ xác suất giả mạo tag cực nhỏ.
-- Nếu secret được restore, kết quả phải là **quarantine**, không có state transition ACTIVE tự động.
-- Với mọi credential current state `REVOKED`, bất kể snapshot cũ ghi ACTIVE và ciphertext còn mở được, activation phải bị từ chối.
-- Với mọi KMS decrypt error/timeout/unknown outcome, không tạo raw secret giả hoặc fallback plaintext.
-- Với mọi request đã claim nonce trước sự cố và còn trong signed timestamp window, sau DR không được nhận nó lần nữa.
-- Với mọi idempotency record đã commit, các retries sau DR không được tạo thêm side effect cho cùng business intent.
-- Với mọi migration V1→V2 của backup format, không silent fallback sang parser/algorithm yếu hơn.
+- For every valid metadata tuple, `canonicalAad(metadata)` produces a unique representation; mutating any security field changes the AAD.
+- Given metadata with the same schema for a different client/environment/version, an old envelope never decrypts under the new tuple.
+- For any ciphertext with a flipped byte/bit, AEAD verification fails except with negligible tag-forgery probability.
+- Any restored secret lands in **quarantine**, with zero automatic transition to ACTIVE.
+- For any credential whose current state is `REVOKED`, regardless of snapshot `ACTIVE` and intact ciphertext, activation is denied.
+- For any KMS decrypt error/timeout/unknown outcome, never fabricate a fake raw secret or fall back to plaintext.
+- For any pre-incident request with a claimed nonce still inside the signed timestamp window, post-DR replays are never accepted.
+- For any committed idempotency record, post-DR retries produce zero additional side effects for the same business intent.
+- Across any V1→V2 backup format migration, never silently fall back to weaker parsers/algorithms.
 
-Test cryptography không nên tự dùng **một lớp encrypt/decrypt duy nhất làm oracle tuyệt đối**. Golden AAD vector được tính độc lập giúp phát hiện hai đường code cùng serialize metadata sai. Trong production cần thêm external provider integration và signed manifest checks.
+Cryptography tests must never rely on **a single encrypt/decrypt class as their sole oracle**. Independently computed golden AAD vectors catch bugs where both encode and decode serialize metadata identically wrong. Production also needs external provider integration and signed manifest verification.
 
-## 13. Các ranh giới cần được kiểm tra sau khôi phục
+## 13. Boundaries to Verify After Recovery
 
-### 13.1. Khôi phục credential rồi xác minh HTTP như thế nào?
+### 13.1. How to Verify HTTP Authentication After Credential Recovery
 
-Một bản sao lưu HMAC secret đã phục hồi thành công phải được kiểm tra **từ client đến backend**:
+A successfully restored HMAC secret backup must be verified **end-to-end from client to backend**:
 
 ```mermaid
 sequenceDiagram
@@ -1181,152 +1181,148 @@ sequenceDiagram
     B-->>C: Authorized response
 ```
 
-Đặc biệt phải chứng minh:
+Specifically verify:
 
-- **Client/server secret consistency:** client đang ký bằng đúng secret và key ID được restore. Server backup của key A không làm SDK tự quay về A nếu client đã chuyển sang B.
-- **Canonical request binding:** method, raw URI/query, trusted authority, selected headers và exact body digest vẫn được gateway/backend diễn giải giống hợp đồng.
-- **Key state:** revoked key không được xác minh, kể cả HMAC toán học đúng.
-- **Replay:** timestamp/nonce được ký, atomic claim chỉ sau MAC và time window.
-- **Authorization:** verified principal chỉ chứng minh sở hữu secret; quyền trên account, operation và resource vẫn được kiểm tra riêng.
-- **Idempotency:** request retry mới được ký với nonce mới nhưng same business key không tạo side effects lần nữa.
+- **Client/server secret consistency:** the client is signing with the exact restored secret and key ID. Server recovery of key A must not cause SDKs that moved to B to revert to A.
+- **Canonical request binding:** method, raw URI/query, trusted authority, selected headers, and exact body digest are interpreted identically by gateway and backend per contract.
+- **Key state:** revoked keys never verify, even when HMAC is mathematically right.
+- **Replay:** timestamp/nonce are signed; atomic claim runs only after MAC and time-window checks.
+- **Authorization:** verified principal proves only possession of the secret; account, operation, and resource permissions are checked separately.
+- **Idempotency:** a newly signed retry with a fresh nonce and the same business key produces no duplicate side effects.
 
-### 13.2. Backup HMAC secret không phải backup private identity của client
+### 13.2. Backing Up an HMAC Secret Is Not Backing Up a Client's Private Identity
 
-HMAC dùng **shared secret**, không dùng cặp private/public key như asymmetric digital signature. Nếu server và client còn giữ cùng secret, restore server-side có thể khôi phục interoperability. Nhưng nếu **client đã mất secret**, server restore không tự khiến client có lại bản sao. Phải có quy trình key provisioning/rotation an toàn, xác minh quyền của client trước khi chia sẻ secret mới.
+HMAC uses a **shared secret**, not a private/public key pair like asymmetric digital signatures. If both server and client still hold the same secret, server-side restore restores interoperability. However, if **the client lost its secret**, restoring on the server does not restore the client's copy. You must run a secure key provisioning/rotation workflow, verifying the client's identity before sharing a new secret.
 
-Đừng gửi secret qua public error response hoặc một endpoint `GET /debug/secrets` chỉ vì cần hỗ trợ khách hàng. Nếu app có chức năng cấp lại secret, nên phát key ID mới, ghi audit, giới hạn quyền và cân nhắc chỉ hiển thị một lần qua kênh được xác thực theo chính sách.
+Never return secrets in public error responses or a `GET /debug/secrets` endpoint for customer support convenience. If the app supports re-issuance, issue a new key ID, audit it, restrict permissions, and consider one-time display over an authenticated channel per policy.
 
-### 13.3. Quản lý đồng hồ và thời điểm sau DR
+### 13.3. Managing Clocks and Time Post-DR
 
-Trong môi trường HMAC request authentication, timestamp có thể bị reject khi server clock lệch. Restore metadata thành công nhưng clock của gateway B chậm 60 giây có thể khiến request của client đúng giờ bị coi “tương lai quá xa”.
+In HMAC request authentication, timestamps fail when server clocks drift. Metadata restores cleanly yet gateway B's clock lagging 60 seconds can make on-time client requests look “too far in the future.”
 
-Các test cần:
+Tests must:
 
-- So giờ UTC/Unix epoch seconds bằng trusted time source.
-- Dùng cùng freshness policy giữa replicas, chẳng hạn ví dụ `[-300,+30]` giây.
-- Kiểm tra time unit seconds vs milliseconds và signed timestamp representation.
-- Theo dõi NTP offset/clock-health; fail-closed nếu timestamp verification không đáng tin.
-- Không lấy `X-Received-At` hoặc timestamp do caller cung cấp để tự sửa server time.
+- Compare UTC/Unix epoch seconds against a trusted time source.
+- Enforce consistent freshness policies across replicas, such as `[-300,+30]` seconds.
+- Check seconds vs. milliseconds and signed timestamp representation.
+- Monitor NTP offset/clock health; fail closed if timestamp verification is untrusted.
+- Never trust caller-supplied `X-Received-At` or client timestamps to adjust server time.
 
-### 13.4. Kế hoạch phục hồi KMS qua region
+### 13.4. Cross-Region KMS Recovery Planning
 
-Cross-region backup không an toàn chỉ vì copy ciphertext sang region B. Cần:
+Cross-region backup is not safe merely by copying ciphertext to region B. You need:
 
-- KMS/HSM key capabilities có sẵn ở destination theo vendor-supported recovery/replication.
-- IAM grants đúng region, encryption context và immutable key ID/version.
-- Backup catalog/provenance có thể xác minh độc lập.
-- Encryption key lifecycle, retention và DRS drills được tập dượt trước sự cố.
-- Secret material chỉ xuất hiện trong protected memory/secret manager tại destination có policy phù hợp, không đi qua operator laptop.
+- KMS/HSM key capabilities ready in the destination via vendor-supported recovery/replication.
+- Region-specific IAM grants, encryption contexts, and immutable key IDs/versions.
+- Independently verifiable backup catalog/provenance.
+- Encryption key lifecycles, retention, and DR drills rehearsed prior to incidents.
+- Secret material appearing only in protected memory/secret managers at the destination under policy, never transiting an operator's laptop.
 
-Nếu region B không thể decrypt wrapped DEK, hệ thống phải báo **DR not ready** và sửa kiến trúc, không hạ chuẩn bằng cách đưa raw KEK trong backup object.
+If region B cannot decrypt wrapped DEKs, report **DR not ready** and fix the architecture — never downgrade security by embedding raw KEKs inside backup objects.
 
-## 14. Tình huống thực tế có lời giải
+## 14. Real-World Scenarios with Solutions
 
-### A. “Backup plaintext vào một bucket riêng là đủ”
+### A. “Plaintext backup into a private bucket is enough”
 
-Team xuất toàn bộ `clientId,keyId,secret` thành CSV và upload vào bucket chỉ một role có quyền đọc.
+The team exports `clientId,keyId,secret` to CSV and uploads it to a bucket readable by only one role.
 
-**Phân tích:** Bucket ACL có thể sai hoặc IAM role bị lộ. Raw secret trong backup có thể tạo chữ ký HMAC giả cho mọi client. Cần envelope encryption, KMS separate grants, encrypted immutable storage, auditing và cấm plaintext export/log.
+**Analysis:** Bucket ACLs can be misconfigured or that IAM role compromised. Raw secrets in backups enable forging HMAC signatures for every client. Require envelope encryption, separate KMS grants, encrypted immutable storage, auditing, and forbid plaintext exports/logs.
 
-### B. “Key revoked nhưng backup hôm qua ghi ACTIVE”
+### B. “Key revoked, yet yesterday's backup says ACTIVE”
 
-Một secret bị lộ hôm nay; bản backup từ hôm qua có `captureState=ACTIVE`, AES-GCM tag hợp lệ. Operator restore và bật credential ngay.
+A secret leaked today; yesterday's backup has `captureState=ACTIVE` and a valid AES-GCM tag. The operator restores and activates it immediately.
 
-**Phân tích:** Đây là **rollback**. AEAD chỉ chứng minh backup đã được mã hóa xác thực, không chứng minh status là hiện hành. Phải so authoritative revocation source độc lập, chặn autoactivate và cấp key mới nếu compromise.
+**Analysis:** This is a **rollback**. AEAD proves only authenticated encryption, not current validity status. Cross-check an independent authoritative revocation source, block auto-activation, and issue a new key after compromise.
 
-### C. “Đã copy ciphertext sang region B, DR hoàn tất”
+### C. “Ciphertext copied to region B, DR complete”
 
-Object store replication thành công nhưng KMS KEK ở region A không có khả năng sử dụng ở B; khi DR cần unwrap thì thất bại.
+Object-store replication succeeds, yet the KMS KEK in region A is unavailable in B; when DR needs unwrap, it fails.
 
-**Phân tích:** Có ciphertext không đồng nghĩa có thể decrypt. Cần KMS/HSM recovery path, grants, cross-region key policy và restore drill thực tế; RTO chưa đạt nếu unwrap unavailable.
+**Analysis:** Having ciphertext does not equal being able to decrypt it. Require KMS/HSM recovery paths, grants, cross-region key policies, and real restore drills; RTO is unmet while unwrap is unavailable.
 
-### D. “Xoay KMS key chỉ cần sửa kmsKeyRef”
+### D. “Rotate KMS key by just editing `kmsKeyRef`”
 
-Operator wrap lại DEK dưới KEK mới, thay `kmsKeyRef` trong manifest và giữ nguyên data ciphertext vì “DEK không đổi”.
+The operator rewraps the DEK under a new KEK, edits `kmsKeyRef` in the manifest, and keeps the data ciphertext unchanged because “the DEK didn't change.”
 
-**Phân tích:** Format `HMAC-SECRET-BACKUP-V1` đưa `kmsKeyRef` vào **AES-GCM AAD**. Thay field này làm ciphertext/tag cũ không còn hợp lệ. V1 phải tạo envelope mới được re-encrypt/authenticate với metadata mới, hoặc thiết kế format version mới có stable data AAD và bảo vệ wrapper metadata riêng.
+**Analysis:** Format `HMAC-SECRET-BACKUP-V1` includes `kmsKeyRef` inside **AES-GCM AAD**. Altering it invalidates the old ciphertext/tag. V1 must create a newly encrypted/authenticated envelope with the updated metadata, or a newer format version must keep data AAD stable and protect wrapper metadata separately.
 
-### E. “AES-GCM decrypt được 32 bytes nên mở traffic”
+### E. “AES-GCM decrypted 32 bytes, so open traffic”
 
-Backup mở thành secret 32 bytes, verifier khởi động. Nonce store sau sự cố lại rỗng và các requests đã ký cách đó 60 giây vẫn hợp lệ.
+The backup decrypts to the 32-byte secret and the verifier starts. Yet the post-incident nonce store is empty and requests signed 60 seconds ago remain within window.
 
-**Phân tích:** Request cũ có thể replay. Cần restore consistent nonce history hoặc fail-closed đến hết signed timestamp window với clock/trust boundary rõ, hoặc rotate affected credentials. **Backup secret thành công chưa đủ**.
+**Analysis:** Old requests can be replayed. Restore consistent nonce history or fail closed until past the signed timestamp window under clear clock/trust boundaries, or rotate affected credentials. **Restoring the secret alone is not enough.**
 
-### F. “Mất idempotency record nhưng HMAC và nonce đúng”
+### F. “Idempotency record lost while HMAC and nonce are valid”
 
-Một payout đã commit trước sự cố. Sau restore, client retry với idempotency key cũ nhưng timestamp/nonce/HMAC mới. Record nghiệp vụ không còn, server định tạo payout thứ hai.
+A payout committed before the outage. Post-restore, the client retries with the old idempotency key and a fresh timestamp/nonce/HMAC. The business record is gone, so the server is about to issue a second payout.
 
-**Phân tích:** Nonce chống replay cùng request/nonce, không tự chặn retry hợp lệ với nonce mới. Cần restore/reconcile idempotency journal, business unique reference, provider idempotency và transaction audit trước khi mở payout processing.
+**Analysis:** Nonces block replaying the exact same request/nonce, not valid retries with new nonces. Restore/reconcile idempotency journals, unique business references, provider idempotency, and transaction audits before enabling payout processing.
 
-### G. “Revoke tất cả keys khi backup lỗi?”
+### G. “Revoke all keys when backup fails?”
 
-Backup job thất bại vì KMS wrap tạm thời unavailable, nhưng runtime credential store vẫn hoạt động đúng.
+A backup job fails because KMS wrap is temporarily unavailable, while the runtime credential store works fine.
 
-**Phân tích:** Backup failure là **availability/recovery risk**, không đồng nghĩa secret đang compromise. Phải alert, theo policy hạn chế provisioning nếu không có backup, kiểm tra RPO và phục hồi backup service. Không tự động revoke mọi client chỉ vì một job backup thất bại; ngược lại, khi restore/replay state không đáng tin phải fail-closed theo threat model.
+**Analysis:** A backup failure is an **availability/recovery risk**, not a secret compromise. Alert, optionally restrict new provisioning without backups per policy, track RPO, and restore backup operations. Do not revoke every client simply because a backup job failed; conversely, fail closed when restore or replay state is untrusted per threat model.
 
-### H. “Một role vừa decrypt vừa xóa log để thao tác nhanh”
+### H. “One role can decrypt and delete logs for convenience”
 
-Một tài khoản administrator có quyền đọc mọi encrypted backup, KMS Decrypt, active credentials và xóa audit logs.
+An admin account can read all encrypted backups, call KMS Decrypt, activate credentials, and delete audit logs.
 
-**Phân tích:** Blast radius quá lớn. Cần least privilege, separation of duties, short-lived grants, dual approval và independent/tamper-evident audit. Kiểm thử IAM phải bao gồm kết hợp các quyền, không chỉ kiểm tra bucket ACL.
+**Analysis:** Excessive blast radius. Enforce least privilege, separation of duties, short-lived grants, dual approval, and independent/tamper-evident auditing. IAM tests must check permission combinations, not isolated bucket ACLs.
 
-### I. “Đã xoay client sang key B, nhưng restore key A”
+### I. “Client rotated to key B, yet key A restored”
 
-Client `merchant-42` đã dùng `key-2026-b`, server phục hồi version của `key-2026-a` vì bản backup cũ hơn.
+Client `merchant-42` already uses `key-2026-b`, while the server restores `key-2026-a` from an older backup.
 
-**Phân tích:** HMAC request hiện tại sẽ fail hoặc phục hồi sai trạng thái bảo mật. Phải kiểm tra key ID, credential generation, client provisioning và rotation policy. Không cố chạy try-all secrets để cứu những request không khớp.
+**Analysis:** Current HMAC requests fail or restore the wrong security state. Check key ID, credential generation, client provisioning, and rotation policy. Never run try-all-secrets loops to rescue mismatched requests.
 
-### J. “Restore về staging để debug bằng secret production”
+### J. “Restore to staging to debug with production secrets”
 
-Team copy encrypted backup prod vào staging rồi xin Decrypt grant để tái hiện một bug.
+The team copies a prod encrypted backup to staging and requests a Decrypt grant to reproduce a bug.
 
-**Phân tích:** Đó là cách mở rộng blast radius của production shared secret. Không dùng production secret ở môi trường ít tin cậy. Tạo **test credentials và dữ liệu mô phỏng** hoặc dùng môi trường forensic/quarantine đặc biệt có approval và audit, không cho staging tùy tiện truy xuất prod key.
+**Analysis:** This widens the blast radius of production shared secrets. Never use production secrets in lower-trust environments. Create **test credentials and synthetic data** or use an isolated, approved, audited forensic/quarantine environment — never casually expose prod keys to staging.
 
-### K. “Restore xong thì Authorization header tự đáng tin”
+### K. “Once restored, the Authorization header is automatically trusted”
 
-Gateway có HMAC verifier phục hồi secret đúng nhưng backend chấp nhận `X-Verified-Client: admin` từ caller ngoài và bỏ qua scope.
+The gateway verifier restores the secret accurately, yet the backend accepts `X-Verified-Client: admin` from external callers and ignores scopes.
 
-**Phân tích:** Backup không sửa được security boundary. Verified principal phải xuất phát từ kết quả xác thực được bảo vệ giữa gateway/backend; service phải kiểm tra authorization theo action/resource. Không tin forwarded identity headers do caller tự gửi.
+**Analysis:** Backups cannot fix broken security boundaries. The verified principal must come from a protected authentication channel between gateway and backend; the service must check authorization per action/resource. Never trust caller-supplied forwarded identity headers.
 
-### L. “Một bản snapshot còn nguyên là bằng chứng backup tốt”
+### L. “An intact snapshot proves backup works”
 
-Object backup vẫn tồn tại, có checksum và AES-GCM tag, nhưng thử restore chưa từng được thực hiện; old KEK đã bị scheduled for deletion.
+The backup object exists with a valid checksum and AES-GCM tag, yet restore was never tested; the old KEK is already scheduled for deletion.
 
-**Phân tích:** Checksum/object existence chỉ là một phần. Cần **restore drill, KMS grant/key lifecycle verification, authoritative state reconciliation và canary HMAC tests** để có bằng chứng backup thực sự phục hồi được.
+**Analysis:** Checksums and object presence are only part of the picture. Require **restore drills, KMS grant/key lifecycle checks, authoritative state reconciliation, and canary HMAC tests** to prove real restorability.
 
-## 15. Checklist nghiệm thu Secret backup
+## 15. Secret Backup Acceptance Checklist
 
-- [ ] Có inventory HMAC shared secrets, client/key IDs, key versions, validity, status và owner/tenant mapping.
-- [ ] Backup policy xác định rõ scope, lịch, RPO/RTO, retention, DR region, legal hold và recovery owner.
-- [ ] Không lưu plaintext HMAC secret trong Git, file cấu hình, debug logs, spreadsheet, email, object dumps hoặc shell history.
-- [ ] Sử dụng **envelope encryption** hoặc secret-manager/HSM backup chính thức; KMS KEK không export plaintext.
-- [ ] Mỗi encrypted payload có **fresh random DEK 256-bit** và GCM IV theo nonce-uniqueness requirements; GCM tag đủ mạnh.
-- [ ] AAD bảo vệ environment, client/key IDs, secret version, backup ID, algorithm, capture state, capturedAt và KMS immutable reference theo versioned schema.
-- [ ] Golden AAD bytes/format có cross-implementation tests; không tự normalize Unicode/newline/field order khi restore.
-- [ ] Source secret và metadata được đọc từ **cùng consistent revision**, không dán nhãn version mới lên secret cũ.
-- [ ] Encrypted envelope, wrapped DEK, IV, metadata và catalog được lưu trong immutable/versioned/off-site storage phù hợp threat model.
-- [ ] Catalog/provenance và audit history có controls chống sửa, xóa hoặc rollback; AES-GCM tag không tự làm nhiệm vụ anti-rollback.
-- [ ] Storage read, KMS decrypt, credential activation, approval và audit admin được **phân tách quyền**; không một role có mọi quyền tùy ý.
-- [ ] Restore là workflow được approval, KMS key/context rõ, decrypt vào **quarantine**, không tự ACTIVE.
-- [ ] Current authoritative revocation/rotation/allowed-version policy được kiểm tra độc lập; old ACTIVE backup không revive REVOKED credential.
-- [ ] Secret compromise dẫn đến revoke/rotate và reprovision client an toàn; không coi restore secret cũ là giải pháp.
-- [ ] KMS immutable key reference và key lifecycle còn hợp lệ hết retention; không xóa KEK khi backup còn phụ thuộc.
-- [ ] Với format V1 chứa `kmsKeyRef` trong AAD, KEK rotation phải tạo envelope/ciphertext authenticated phù hợp; **không chỉ rewrap rồi sửa ref**.
-- [ ] DR region có KMS grants, backup catalog, protected secret store và canary tests được kiểm chứng.
-- [ ] Nonce replay history được restore nhất quán hoặc traffic nhạy cảm fail-closed đến hết window với trusted clock/margin.
-- [ ] Idempotency/payment journal, business unique constraints và provider reconciliation được kiểm tra trước mở transaction processing.
-- [ ] Gateway/proxy/HTTP versions vẫn dùng cùng canonical method, URI, signed headers/body và principal propagation đáng tin.
-- [ ] HMAC verifier chỉ dùng key đúng owner/algorithm/ACTIVE/expiry; revoked key bị reject ở mọi replica.
-- [ ] Authentication HMAC không thay thế authorization; kiểm tra scope/action/resource trước business side effect.
-- [ ] Đã có test encrypt/decrypt, wrong AAD, tampered IV/ciphertext/wrapped DEK, wrong KMS key, wrong environment và anti-rollback.
-- [ ] Restore drill có **negative security tests**: revoked key reject, duplicate header reject, replay nonce reject, unauthorized operation deny.
-- [ ] Không công bố RTO đạt chỉ vì giải mã được secret; phải xác minh toàn bộ security/data dependencies và nghiệp vụ.
-- [ ] Public errors không lộ secret/key state; audit/metrics có quyền kiểm soát, redaction và giới hạn cardinality.
-- [ ] Trước release/DR, lưu evidence của tested backup ID, key reference, source revision, approvals và RPO/RTO thực đo.
-- [ ] STEP kiểm thử nghiệp vụ xác nhận **không tạo giao dịch trùng** sau mất response, failover hoặc restore cũ.
+- [ ] Inventory all HMAC shared secrets, client/key IDs, key versions, validity windows, states, and owner/tenant mappings.
+- [ ] Backup policy explicitly defines scope, schedule, RPO/RTO, retention, DR regions, legal holds, and recovery owners.
+- [ ] Plaintext HMAC secrets never live in Git, config files, debug logs, spreadsheets, email, object dumps, or shell history.
+- [ ] Uses **envelope encryption** or official secret-manager/HSM backups; KMS KEKs never export in plaintext.
+- [ ] Each encrypted payload uses a **fresh random 256-bit DEK** and GCM IV meeting nonce-uniqueness requirements; strong GCM tag.
+- [ ] AAD binds environment, client/key IDs, secret version, backup ID, algorithm, capture state, capturedAt, and immutable KMS reference under a versioned schema.
+- [ ] Golden AAD bytes/format have cross-implementation tests; never silently normalize Unicode/newlines/field order during restore.
+- [ ] Source secret and metadata are read from the **same consistent revision**, never labeling an old secret with a new version.
+- [ ] Encrypted envelopes, wrapped DEKs, IVs, metadata, and catalogs reside in immutable/versioned/off-site storage suited to the threat model.
+- [ ] Catalog/provenance and audit history prevent alteration, deletion, or rollback; AES-GCM tags alone do not enforce anti-rollback.
+- [ ] Storage read, KMS decrypt, credential activation, approvals, and audit admin are **separated**; no single role holds all privileges arbitrarily.
+- [ ] Restore is an approved workflow with explicit KMS key/context, decrypting into **quarantine**, never auto-ACTIVE.
+- [ ] Current authoritative revocation/rotation/allowed-version policies are checked independently; old ACTIVE backups never revive REVOKED credentials.
+- [ ] Secret compromise triggers revocation/rotation and secure client reprovisioning; restoring old secrets is not treated as remediation.
+- [ ] Immutable KMS key references and key lifecycles stay valid throughout retention; never delete a KEK while dependent backups exist.
+- [ ] For V1 format containing `kmsKeyRef` in AAD, KEK rotation creates a newly encrypted/authenticated envelope; **never merely rewrap and edit ref**.
+- [ ] DR regions have verified KMS grants, backup catalogs, protected secret stores, and canary tests.
+- [ ] Nonce replay history restores consistently, or sensitive traffic fails closed past the window with trusted clocks/margins.
+- [ ] Idempotency/payment journals, unique business constraints, and provider reconciliation are verified before reopening transaction processing.
+- [ ] Gateways/proxies/HTTP versions preserve the exact canonical method, URI, signed headers/body, and trusted principal propagation.
+- [ ] HMAC verifier uses only keys matching owner/algorithm/ACTIVE/expiry; revoked keys are rejected across all replicas.
+- [ ] HMAC authentication does not replace authorization; check scope/action/resource before business side effects.
+- [ ] Tests cover encrypt/decrypt, wrong AAD, tampered IV/ciphertext/wrapped DEK, wrong KMS key, wrong environment, and anti-rollback.
+- [ ] Restore drills include **negative security tests**: revoked key reject, duplicate header reject, replay nonce reject, unauthorized operation deny.
+- [ ] Never declare RTO achieved merely because secrets decrypted; verify all security/data dependencies and business flows.
+- [ ] Public errors leak neither secrets nor key state; audit/metrics enforce access control, redaction, and bounded cardinality.
+- [ ] Before release/DR, record evidence of tested backup IDs, key references, source revisions, approvals, and measured RPO/RTO.
+- [ ] End-to-end business tests confirm **no duplicate transactions** after lost responses, failovers, or old restores.
 
-**Kết luận:** *Secret backup* cho HTTP HMAC authentication là một **quy trình bảo toàn cả tính bí mật lẫn tính đúng đắn khi phục hồi**. Raw shared secret phải được mã hóa bằng DEK/KEK được quản lý, ràng buộc với credential metadata bằng AAD và lưu cùng catalog có thể kiểm chứng. Khi restore, **decrypt thành công mới là bước đầu**: phải chặn rollback/revoked key, kiểm tra key rotation và owner, khôi phục nonce/idempotency state, đồng bộ gateway/clock và xác thực **authorization độc lập** trước khi mở traffic. Bản backup chỉ thực sự có giá trị khi hệ thống đã **thử khôi phục an toàn** với cả positive và negative tests trong các ranh giới được công bố.
-
-
-
-
+**Conclusion:** *Secret backup* for HTTP HMAC authentication is a **process preserving both confidentiality and correctness during recovery**. Raw shared secrets must be encrypted with managed DEKs/KEKs, bound to credential metadata via AAD, and stored alongside verifiable catalogs. On restore, **successful decryption is only the first step**: block rollbacks/revoked keys, verify key rotation and ownership, recover nonce/idempotency state, align gateways/clocks, and enforce **independent authorization** before opening traffic. A backup has genuine value only once the system has **safely rehearsed recovery** with both positive and negative tests across all published boundaries.

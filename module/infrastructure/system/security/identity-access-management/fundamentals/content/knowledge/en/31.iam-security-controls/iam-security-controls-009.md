@@ -1,89 +1,89 @@
 # Audit security event
 
-## 1. Sự kiện bảo mật cần trả lời được điều gì?
+## 1. What must a security event answer?
 
-**Audit security event** là bản ghi có cấu trúc về một hoạt động có ý nghĩa bảo mật, đủ thông tin để truy vết, kiểm tra và phân tích sau đó. Trong IAM, những hoạt động này bao gồm xác thực, quản lý phiên, thay đổi danh tính, cấp hoặc thu hồi quyền, sử dụng đặc quyền và thay đổi chính sách truy cập.
+An **audit security event** is a structured record of a security-relevant activity containing sufficient information for subsequent tracing, inspection, and analysis. In IAM, these activities include authentication, session management, identity changes, granting or revoking permissions, privilege usage, and access policy changes.
 
-Ví dụ, câu log `User updated successfully` không giúp biết ai đã sửa người dùng nào, thuộc tenant nào, thay đổi điều gì và quyền nào cho phép thao tác đó. Một audit event được thiết kế tốt cần biểu diễn rõ các thông tin này mà không đưa mật khẩu, token hay secret vào log.
+For example, a log line like `User updated successfully` fails to show who modified which user, in which tenant, what changed, and which permission authorized the operation. A well-designed audit event clearly expresses these details without putting passwords, tokens, or secrets into logs.
 
-Audit phục vụ nhiều mục tiêu: phát hiện hành vi bất thường, điều tra sự cố, giải thích quyền hiệu lực, đối soát thay đổi và xác minh các kiểm soát IAM đã hoạt động. Nó là một lớp kiểm soát phát hiện và trách nhiệm giải trình, không thay thế authorization.
+Auditing serves multiple purposes: detecting anomalous behavior, investigating incidents, explaining effective permissions, reconciling changes, and verifying that IAM controls functioned. It is a detection and accountability layer, not a substitute for authorization.
 
-NIST SP 800-92 xem quản lý log bảo mật là một hoạt động xuyên suốt từ tạo, truyền, lưu đến phân tích và xử lý vòng đời dữ liệu. Vì vậy, bật một logger ở ứng dụng mới chỉ là một phần của hệ thống audit. [NIST: Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final).
+NIST SP 800-92 treats security log management as an end-to-end activity spanning generation, transmission, storage, analysis, and data lifecycle handling. Thus, simply enabling an application logger is only one part of an audit system. [NIST: Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final).
 
-## 2. Phân biệt audit, log kỹ thuật và kết quả nghiệp vụ
+## 2. Distinguishing audit logs, technical logs, and business outcomes
 
-| Loại bản ghi | Mục đích chính | Ví dụ |
+| Record type | Primary purpose | Example |
 |---|---|---|
-| Log kỹ thuật | Chẩn đoán hoạt động của phần mềm | Lỗi kết nối database, thời gian xử lý request |
-| Audit bảo mật | Ghi lại hoạt động và thay đổi có ý nghĩa truy cập | Admin cấp role cho một thành viên |
-| Sự kiện nghiệp vụ | Mô tả thay đổi trong nghiệp vụ | Báo cáo được phê duyệt, đơn hàng được giao |
-| Cảnh báo bảo mật | Nêu kết quả phát hiện cần xử lý | Nhiều lần cấp đặc quyền bất thường trong một phiên |
+| Technical log | Diagnose software operation | Database connection error, request processing time |
+| Security audit | Record access-relevant activities and changes | Admin grants a role to a member |
+| Business event | Describe changes in business domain | Report approved, order shipped |
+| Security alert | Surface detected findings requiring action | Multiple unusual privilege grants in one session |
 
-Các loại này có thể liên kết với nhau nhưng không đồng nhất. Một cảnh báo có thể được suy ra từ nhiều audit event. Một HTTP response `200` có thể chỉ báo job đã được nhận, chưa chứng minh export hoặc thay đổi quyền đã hoàn thành.
+These types can link together but are not identical. An alert may be derived from multiple audit events. An HTTP `200` response might indicate only that a job was accepted, not prove that an export or permission change completed.
 
-Cần phân biệt các mốc:
+Milestones must be distinguished:
 
 ```text
-Yêu cầu được nhận
-    -> quyết định quyền cho phép hoặc từ chối
-    -> thao tác được thực hiện hoặc không thực hiện
-    -> thay đổi được commit hoặc thất bại
+Request received
+    -> authorization decision permits or denies
+    -> operation executed or not executed
+    -> change committed or failed
 ```
 
-`PERMIT` là kết quả đánh giá quyền, không phải bằng chứng một assignment đã được tạo. Nếu database lỗi sau Permit, audit của thao tác phải thể hiện thất bại hoặc không có sự kiện tạo thành công, tùy thiết kế sự kiện. Không dùng một nhãn `SUCCESS` chung cho tất cả các mốc.
+`PERMIT` is an authorization evaluation result, not proof that an assignment was created. If the database fails after Permit, the operation's audit must reflect failure or omit a successful-creation event, depending on event design. Do not use a generic `SUCCESS` label across all milestones.
 
-Tương tự, `logout.requested`, `session.revocation.requested` và `session.revocation.completed` có thể mang ý nghĩa khác nhau. Tên và outcome phải phản ánh điều thành phần phát sự kiện thực sự biết.
+Similarly, `logout.requested`, `session.revocation.requested`, and `session.revocation.completed` can carry distinct meanings. Event names and outcomes must reflect what the emitting component actually knows.
 
-## 3. Những hoạt động IAM nên được xem xét ghi nhận
+## 3. IAM activities to consider recording
 
-Danh mục cần xuất phát từ mô hình hệ thống và nhu cầu điều tra, không chỉ từ những gì thư viện mặc định đã ghi.
+The catalog should originate from the system model and investigation needs, not merely what default libraries happen to log.
 
-| Nhóm sự kiện | Ví dụ | Giá trị điều tra |
+| Event category | Examples | Investigative value |
 |---|---|---|
-| Xác thực | Thành công, thất bại, challenge, phương thức sử dụng | Dựng lại quá trình truy cập danh tính |
-| Đăng ký và recovery | Thêm MFA, đổi email khôi phục, reset credential | Phát hiện thay đổi đường kiểm soát tài khoản |
-| Vòng đời danh tính | Tạo, đình chỉ, kích hoạt lại, chấm dứt membership | Biết tài khoản có hợp lệ tại thời điểm truy cập không |
-| Phiên và token | Tạo phiên, refresh bị từ chối, yêu cầu thu hồi | Theo dõi sử dụng và chấm dứt phiên |
-| Phân quyền | Tạo hoặc xóa assignment, sửa role, đổi membership nhóm | Giải thích quyền được hình thành qua đường nào |
-| Ứng dụng và workload | Tạo client, cấp consent, thêm hoặc thu hồi credential | Nhận diện truy cập máy-máy và đường duy trì quyền |
-| Đặc quyền | Kích hoạt quyền tạm thời, dùng tài khoản khẩn cấp, impersonation | Kiểm tra thao tác có ảnh hưởng lớn |
-| Chính sách | Đổi SSO, federation, điều kiện truy cập, cấu hình audit | Phát hiện thay đổi làm suy yếu kiểm soát |
-| Tài nguyên nhạy cảm | Export, tải dữ liệu đặc biệt, thao tác bị từ chối | Đối chiếu hành vi truy cập với quyền và phạm vi |
+| Authentication | Success, failure, challenge, method used | Reconstruct identity access sequence |
+| Enrollment and recovery | Add MFA, change recovery email, credential reset | Detect changes to account control paths |
+| Identity lifecycle | Create, suspend, reactivate, terminate membership | Know whether the account was valid at access time |
+| Sessions and tokens | Session creation, refresh denied, revocation request | Track usage and session termination |
+| Authorization | Create or delete assignment, edit role, change group membership | Explain through which path permissions formed |
+| Applications and workloads | Create client, grant consent, add or revoke credential | Identify machine-to-machine access and persistence paths |
+| Privileges | Activate temporary privilege, emergency account usage, impersonation | Inspect high-impact operations |
+| Policies | Change SSO, federation, access conditions, audit configuration | Detect changes weakening controls |
+| Sensitive resources | Export, special data download, denied operations | Reconcile access behavior with permissions and scope |
 
-Không chỉ ghi hoạt động thành công. Các lần bị từ chối, lỗi xác minh hoặc thay đổi thất bại có thể cho thấy thử vượt quyền hoặc lạm dụng tự động. Tuy nhiên, cần phân loại nguyên nhân để không coi mọi lỗi mật khẩu hoặc lỗi mạng là sự cố đã được xác nhận.
+Do not log only successful activities. Denials, verification failures, or failed changes can indicate unauthorized escalation attempts or automated abuse. Still, classify causes so that every password typo or network glitch is not treated as a confirmed incident.
 
-Tài khoản dịch vụ, quản trị viên, công cụ monitoring và tài khoản hỗ trợ cũng phải nằm trong mô hình ghi nhận phù hợp. Gắn nhãn một chủ thể là nội bộ không khiến hoạt động của nó mất ý nghĩa bảo mật.
+Service accounts, administrators, monitoring tools, and support accounts must also be included in an appropriate logging model. Labeling a subject as internal does not strip its activities of security significance.
 
-Việc thay đổi thành viên nhóm có thể quan trọng ngang thao tác gán role trực tiếp. Nếu role được cấp qua nhóm, chỉ ghi bảng assignment sẽ bỏ sót đường thực tế làm quyền xuất hiện hoặc biến mất.
+Changing group membership can matter just as much as directly assigning a role. If roles are granted via groups, logging only the assignment table misses the actual path causing permissions to appear or disappear.
 
-## 4. Các trường cần có trong một audit event
+## 4. Required fields in an audit event
 
-OWASP khuyến nghị log ứng dụng có đủ thông tin về thời điểm, nơi xảy ra, chủ thể và hoạt động. Ứng dụng thường biết ngữ cảnh quyền và đối tượng mà log hạ tầng không có. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+OWASP recommends application logs include sufficient information on when, where, who, and what occurred. Applications typically know permission and object context that infrastructure logs lack. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Một schema IAM có thể chuẩn hóa như sau:
+An IAM schema can be standardized as follows:
 
-| Nhóm trường | Ý nghĩa | Điểm cần chú ý |
+| Field group | Meaning | Attention points |
 |---|---|---|
-| `eventId`, `schemaVersion` | Định danh sự kiện và phiên bản schema | Event ID phải ổn định khi gửi lại cùng sự kiện |
-| `eventType` | Loại hoạt động có ngữ nghĩa thống nhất | Tránh chỉ dùng thông điệp tự do |
-| `eventTime` | Thời điểm nguồn quan sát hoạt động | Phân biệt với thời điểm hệ thống log tiếp nhận |
-| `producer` | Dịch vụ hoặc thành phần tạo sự kiện | Cần kiểm chứng nguồn phát |
-| `tenantId` | Tenant mà hoạt động tác động | Không lấy tùy tiện từ header chưa xác minh |
-| `actor` | Chủ thể thực hiện thao tác | Con người, workload hoặc hệ thống tự động |
-| `targetPrincipal` | Danh tính bị tác động, nếu có | Khác actor trong thao tác quản trị người khác |
-| `resource`, `action` | Tài nguyên và hành động liên quan | Phải đủ xác định scope của thay đổi |
-| `authorization` | Quyết định quyền và căn cứ liên quan | Không đồng nhất với kết quả thực hiện |
-| `operationOutcome`, `reasonCode` | Kết quả thao tác và nguyên nhân có cấu trúc | Phân biệt bị từ chối, lỗi và hoàn thành |
-| `change` | Phần thay đổi đã được phép ghi nhận | Chỉ giữ các trường cần thiết, không serialize secret |
-| `requestId`, `correlationId` | Liên kết hoạt động qua nhiều thành phần | Phải biết trường nào do client cung cấp |
+| `eventId`, `schemaVersion` | Event identifier and schema version | Event ID must remain stable when resending the same event |
+| `eventType` | Activity type with consistent semantics | Avoid relying solely on free-form messages |
+| `eventTime` | Timestamp when the source observed the activity | Distinguish from ingestion time at the log system |
+| `producer` | Service or component generating the event | Source authenticity must be verified |
+| `tenantId` | Tenant affected by the operation | Do not read arbitrarily from unverified headers |
+| `actor` | Subject performing the operation | Human, workload, or automated system |
+| `targetPrincipal` | Affected identity, if any | Differs from actor when administering someone else |
+| `resource`, `action` | Related resource and action | Must sufficiently identify the scope of change |
+| `authorization` | Authorization decision and related basis | Do not conflate with execution outcome |
+| `operationOutcome`, `reasonCode` | Operation result and structured reason | Distinguish denied, failed, and completed |
+| `change` | Permitted change details recorded | Keep only needed fields; do not serialize secrets |
+| `requestId`, `correlationId` | Link activities across components | Must know which fields are client-supplied |
 
-Nếu một ứng dụng hành động thay mặt người dùng, cần giữ quan hệ giữa workload thực thi và người khởi tạo hoặc subject được ủy quyền. Trường `producer` nói dịch vụ nào phát event; nó không tự trả lời người nào đã yêu cầu hành động.
+If an application acts on behalf of a user, preserve the relationship between the executing workload and the initiator or delegated subject. The `producer` field states which service emitted the event; it does not by itself answer who requested the action.
 
-Nếu chưa xác thực được người gọi, không gán username người dùng nhập vào thành actor đã được chứng minh. Có thể lưu một định danh mục tiêu được bảo vệ hoặc trường claimed identity với ngữ nghĩa rõ ràng. Điều tra phải phân biệt dữ liệu được xác minh và dữ liệu người gọi tự khai.
+If the caller is not yet authenticated, do not assign the user-entered username as a proven actor. You can store a protected target identifier or a `claimedIdentity` field with clear semantics. Investigations must distinguish verified data from caller-asserted data.
 
-## 5. Ví dụ một sự kiện tạo role assignment
+## 5. Example of a role assignment creation event
 
-Ví dụ sau là schema minh họa của ứng dụng, không phải định dạng bắt buộc của một nhà cung cấp IAM:
+The following example is an illustrative application schema, not a mandatory format from a specific IAM vendor:
 
 ```json
 {
@@ -126,31 +126,31 @@ Ví dụ sau là schema minh họa của ứng dụng, không phải định d�
 }
 ```
 
-Event này khẳng định assignment đã được commit trong hệ thống phát sự kiện. Nó không tự khẳng định mọi cache quyền đã nhận thay đổi hoặc một hệ thống ngoài đã đồng bộ thành công. Nếu cần theo dõi propagation, phải có bằng chứng hoặc event riêng tại thành phần nhận.
+This event asserts that the assignment was committed in the emitting system. It does not by itself assert that every permission cache has picked up the change or that an external system has synced successfully. If propagation tracking is required, separate evidence or events at the receiving components are needed.
 
-Role ID cần liên kết được với định nghĩa quyền ở thời điểm xảy ra thao tác. Nếu role definition có thể thay đổi, phiên bản role hoặc lịch sử thay đổi giúp giải thích quyền thực tế khi đó. Chỉ giữ tên role hiện tại có thể làm sai diễn giải sự kiện cũ.
+The role ID must link back to the permission definition at the time of the operation. If role definitions can change, role versions or change history help explain actual permissions at that point. Keeping only the current role name can misinterpret historical events.
 
-Với việc sửa credential, `change` nên mô tả credential ID, loại và trạng thái cần thiết; không ghi giá trị secret mới hoặc cũ. Không đưa toàn bộ entity người dùng vào audit chỉ để thuận tiện lập trình.
+For credential edits, `change` should describe credential ID, type, and needed status; never record old or new secret values. Do not dump entire user entities into audit logs merely for coding convenience.
 
-## 6. Ghi sự kiện tại đúng ranh giới thực hiện
+## 6. Recording events at the exact execution boundary
 
-Audit cần nằm ở nơi biết được ngữ nghĩa và kết quả thao tác. Web server biết request tới URL nào, nhưng có thể không biết project nào được cấp quyền hoặc transaction có commit hay không.
+Auditing must sit where semantics and operation outcomes are known. A web server knows which URL a request hit, but may not know which project received permissions or whether a transaction committed.
 
-Với thay đổi IAM được lưu trong một database, transactional outbox là một cách liên kết thay đổi và sự kiện cần phát. Ý tưởng là ghi bản thay đổi cùng bản ghi outbox trong một transaction, rồi một publisher gửi event sau khi transaction commit.
+For IAM changes stored in a database, a transactional outbox is one way to couple changes and emitted events. The idea is writing the state change and the outbox record within one transaction, after which a publisher delivers the event once the transaction commits.
 
 ```text
-Transaction trong database
-  1. Kiểm tra trạng thái và điều kiện thay đổi cần thiết.
-  2. Tạo hoặc sửa role assignment.
-  3. Ghi event thành công vào outbox.
-  4. Commit cả thay đổi lẫn outbox, hoặc rollback cả hai.
+Database transaction
+  1. Check state and required change conditions.
+  2. Create or modify role assignment.
+  3. Write success event to outbox.
+  4. Commit both change and outbox, or roll back both.
 
-Publisher sau commit
-  5. Đọc outbox, gửi tới pipeline audit.
-  6. Retry với cùng eventId khi chưa có xác nhận phù hợp.
+Post-commit publisher
+  5. Read outbox, send to audit pipeline.
+  6. Retry with the same eventId until appropriate acknowledgment.
 ```
 
-Mã giả Java minh họa:
+Illustrative Java pseudocode:
 
 ```java
 RoleAssignment grantRole(VerifiedActor actor, GrantRoleCommand command) {
@@ -168,120 +168,120 @@ RoleAssignment grantRole(VerifiedActor actor, GrantRoleCommand command) {
 }
 ```
 
-Đây là mô hình minh họa, không phải mã có thể chạy nguyên trạng. Tính nguyên tử chỉ có khi thay đổi assignment và append outbox thực sự cùng phạm vi transaction. Gọi một API log từ xa bên trong transaction không tự tạo ra transaction phân tán an toàn.
+This is an illustrative model, not runnable code verbatim. Atomicity exists only when the assignment change and outbox append genuinely share the same transaction scope. Calling a remote log API inside a transaction does not automatically create a safe distributed transaction.
 
-Nếu transaction rollback, bản ghi outbox thành công cũng phải rollback. Một sự kiện về lần thử bị từ chối hoặc lỗi cần đường ghi riêng thích hợp, vì transaction không commit sẽ không giữ bản ghi nằm trong nó. Tránh phát event thành công ra ngoài trước rồi mới phát hiện thao tác nghiệp vụ thất bại.
+If the transaction rolls back, the success outbox record must roll back too. Events for denied attempts or errors need an appropriate separate write path, since an uncommitted transaction will not persist records written inside it. Avoid emitting success events externally before discovering the business operation failed.
 
-Outbox giúp hạn chế khoảng trống giữa commit và phát event, nhưng không tự bảo đảm publisher luôn chạy. Phải theo dõi backlog, tuổi event chưa gửi, retry và lỗi không phục hồi. Nếu bản ghi outbox bị xóa trước khi gửi hoặc không có cơ chế đối soát, bằng chứng vẫn có thể mất.
+An outbox narrows the gap between commit and event emission, yet does not guarantee the publisher is always running. Monitor backlog, age of unsent events, retries, and unrecoverable failures. If outbox records are purged before delivery or lack reconciliation, evidence can still be lost.
 
-## 7. Pipeline audit phải giữ được ý nghĩa sự kiện
+## 7. The audit pipeline must preserve event meaning
 
 ```mermaid
 flowchart LR
-    A[IdP và ứng dụng IAM] --> B[Phát event hoặc outbox bền vững]
-    B --> C[Collector xác minh nguồn và schema]
-    C --> D[Kho audit được bảo vệ]
-    D --> E[Tìm kiếm và tương quan]
-    E --> F[Cảnh báo và điều tra]
-    F --> G[Ứng phó và đối soát]
+    A[IdP and IAM apps] --> B[Emit event or durable outbox]
+    B --> C[Collector verifies source and schema]
+    C --> D[Protected audit store]
+    D --> E[Search and correlation]
+    E --> F[Alerting and investigation]
+    F --> G[Response and reconciliation]
 ```
 
-Tại collector, cần kiểm chứng nguồn gửi, tenant được phép phát, schema và kích thước dữ liệu. Không để một dịch vụ chỉ có quyền gửi event của A tự gắn `tenantId=B` để tạo bằng chứng giả hoặc làm nhiễu dữ liệu của B.
+At the collector, validate the sender source, permitted tenant, schema, and payload size. Do not let a service authorized only to emit events for A self-attach `tenantId=B` to forge evidence or pollute B's data.
 
-Event đến từ client, hệ thống ngoài hoặc vùng tin cậy khác không tự có độ tin cậy như event được phát từ backend kiểm soát thao tác. Cần lưu provenance và trạng thái xác minh phù hợp, không âm thầm nâng dữ liệu tự khai thành kết luận nội bộ.
+Events arriving from clients, external systems, or different trust zones do not inherently carry the same trustworthiness as events emitted by the backend controlling the operation. Store appropriate provenance and verification status rather than silently promoting self-asserted data into internal conclusions.
 
-Pipeline có thể gửi trùng khi retry. Consumer nên có cơ chế deduplicate bằng định danh event cùng namespace nguồn hoặc tenant đã xác minh. Event ID do người gọi tùy ý chọn không nên được dùng trực tiếp để loại bỏ các event bảo mật khác.
+Pipelines may deliver duplicates during retries. Consumers should deduplicate using the event identifier scoped by verified source namespace or tenant. Arbitrary event IDs chosen by callers should not be used directly to deduplicate other security events.
 
-Không giả định thứ tự tiếp nhận là thứ tự xảy ra. Một event thu hồi quyền có thể đến sau hoặc trước event liên quan do khác đường truyền. Dùng timestamp, phiên bản đối tượng, correlation và trạng thái hệ thống khi đối soát; không dựa duy nhất vào thứ tự dòng log.
+Do not assume arrival order equals occurrence order. A permission revocation event may arrive before or after related events due to different transport paths. Use timestamps, object versions, correlations, and system state during reconciliation; do not rely solely on log line order.
 
-Schema nên có chính sách tiến hóa: ý nghĩa trường, kiểu dữ liệu và enum phải rõ ràng. Thay đổi tên field mà không cập nhật rule phát hiện có thể khiến log vẫn được lưu nhưng cảnh báo ngừng hoạt động.
+Schemas should have an evolution policy: field semantics, types, and enums must remain clear. Renaming a field without updating detection rules can leave logs stored while alerts silently stop firing.
 
-## 8. Bảo vệ tính toàn vẹn và quyền truy cập audit
+## 8. Protecting integrity and access to audit data
 
-Audit có thể chứa thông tin nhạy cảm về cấu trúc tổ chức, đặc quyền, hoạt động quản trị và tài nguyên được sử dụng. Cần bảo vệ cả tính bí mật, toàn vẹn và khả dụng của nó.
+Audit data can contain sensitive details on organizational structure, privileges, admin activities, and accessed resources. Protect its confidentiality, integrity, and availability.
 
-**Tách quyền ghi, đọc và quản trị.** Ứng dụng cần phát event nhưng không nhất thiết được sửa hoặc xóa lịch sử. Người có quyền vận hành ứng dụng không mặc nhiên cần quyền xóa kho audit. Các thao tác truy vấn, export và thay cấu hình log cũng cần phạm vi phù hợp.
+**Separate write, read, and admin permissions.** Applications need to emit events without necessarily editing or deleting history. Application operators do not implicitly need permission to wipe the audit store. Querying, exporting, and modifying log config also require appropriate scopes.
 
-**Bảo vệ lưu trữ.** Có thể sử dụng cơ chế append-only, retention lock, bản sao tách biệt hoặc các biện pháp khác phù hợp hệ thống. Phải biết tài khoản đặc quyền nào vẫn có thể thay đổi retention, khóa mã hóa hoặc đường thu thập.
+**Storage protection.** Mechanisms such as append-only storage, retention locks, isolated replicas, or other system-appropriate measures can be used. Know which privileged accounts can still alter retention, encryption keys, or collection paths.
 
-**Phát hiện chỉnh sửa.** Hash chain hoặc chữ ký có thể hỗ trợ chứng minh một số thay đổi, nhưng cần bảo vệ khóa, điểm neo và quy trình kiểm tra. Nếu người tấn công có thể sửa toàn bộ chuỗi rồi tính lại hash và thay cả điểm neo, chỉ có hash chain trong cùng một nơi chưa đủ bảo vệ.
+**Tamper detection.** Hash chains or signatures can help prove certain alterations, provided keys, anchors, and verification procedures are protected. If an attacker can rewrite the whole chain, recompute hashes, and replace the anchor, a hash chain stored in the same location alone is insufficient.
 
-**Giữ metadata điều tra.** Khi xuất event cho điều tra, lưu phạm vi truy vấn, mốc thời gian, nguồn dữ liệu và checksum của bản xuất khi cần. Checksum giúp kiểm tra bản sao có thay đổi sau khi xuất; nó không tự chứng minh event ban đầu đã phản ánh đúng sự thật.
+**Preserve investigative metadata.** When exporting events for investigation, record query scope, time range, data source, and export checksums where needed. Checksums verify whether a copy changed after export; they do not by themselves prove the original events told the truth.
 
-**Cách ly tenant.** Người quản trị của một khách hàng chỉ được xem các event thuộc phạm vi được cấp. Bộ tìm kiếm, API audit và file export đều cần thực thi ranh giới này; lọc đúng ở trang giao diện chưa đủ.
+**Tenant isolation.** A customer's administrator may view only events within their granted scope. Search engines, audit APIs, and export files must all enforce this boundary; filtering only on the UI page is insufficient.
 
-Mã hóa log khi lưu không ngăn một tài khoản đã được cấp quyền hợp lệ sửa hoặc đọc dữ liệu quá rộng. Phân quyền và thiết kế quản trị vẫn là những kiểm soát riêng cần được thực thi.
+Encrypting logs at rest does not stop a legitimately authorized account from editing or over-reading data. Authorization and governance design remain separate controls that must be enforced.
 
-## 9. Giảm dữ liệu nhạy cảm và chống log injection
+## 9. Minimizing sensitive data and preventing log injection
 
-Nguyên tắc thực tế là ghi đủ để giải thích hoạt động, không ghi mọi dữ liệu nhìn thấy. Có thể dùng principal ID nội bộ thay cho email hoặc tên đầy đủ khi không cần thông tin trực tiếp định danh.
+The practical principle is recording enough to explain the activity without logging every visible piece of data. Internal principal IDs can replace emails or full names when direct identifiers are unnecessary.
 
-Không ghi raw access token, refresh token, session cookie, mật khẩu, private key, client secret, recovery code hoặc chuỗi kết nối chứa credential. Đối với dữ liệu nhạy cảm cần liên kết, cân nhắc định danh tham chiếu hoặc cơ chế pseudonymization phù hợp; một hash đơn giản của dữ liệu dễ đoán không tự làm dữ liệu đó vô danh.
+Never record raw access tokens, refresh tokens, session cookies, passwords, private keys, client secrets, recovery codes, or connection strings containing credentials. For sensitive data needing linkage, consider reference IDs or appropriate pseudonymization; a simple hash of predictable data does not automatically anonymize it.
 
-Dữ liệu do người dùng cung cấp có thể chứa xuống dòng, ký tự phân cách hoặc nội dung có ý đánh lừa trình xem log. Sử dụng structured logging và serialization đúng, giới hạn chiều dài và xử lý ký tự điều khiển. Nếu trình xem audit hiển thị HTML, nó vẫn cần encode đầu ra để event không trở thành nội dung thực thi.
+User-supplied data can contain newlines, delimiters, or content meant to mislead log viewers. Use structured logging and proper serialization, limit field lengths, and handle control characters. If an audit viewer renders HTML, it must still encode output so events cannot become executable content.
 
-Một trường không hợp lệ không nhất thiết là lý do xóa toàn bộ dấu vết. Có thể thay trường lỗi bằng giá trị an toàn, ghi mã lỗi xác minh và giữ ngữ cảnh tối thiểu đã kiểm chứng. Nhưng không đưa nguyên payload độc hại hoặc secret vào phần “validation error” rồi làm mất tác dụng redaction.
+An invalid field is not necessarily a reason to drop the entire trail. Replace the malformed field with a safe value, record a validation error code, and retain minimal verified context. However, do not dump raw malicious payloads or secrets into "validation error" details and defeat redaction.
 
-IP, thông tin thiết bị và vị trí chỉ nên thu thập theo nhu cầu đã xác định. Khi dùng để kết luận danh tính hoặc điều tra, phải hiểu proxy, NAT, thiết bị dùng chung và những giới hạn của dữ liệu đó.
+IP addresses, device details, and locations should be collected only per defined needs. When using them to conclude identity or investigate, account for proxies, NAT, shared devices, and the limitations of such data.
 
-## 10. Lỗi logging là một tình huống phải thiết kế trước
+## 10. Logging failures must be designed for in advance
 
-Audit có thể gặp đầy ổ đĩa, mất kết nối, hết quota, lỗi schema hoặc publisher dừng. Cần biết hệ thống sẽ làm gì trong từng trường hợp.
+Auditing can encounter full disks, lost connectivity, exhausted quotas, schema errors, or stopped publishers. Know what the system will do in each case.
 
-| Tình huống | Hướng xử lý cần xác định |
+| Situation | Handling strategy to define |
 |---|---|
-| Collector từ xa không sẵn sàng | Buffer hoặc outbox bền vững có giới hạn, retry và cảnh báo |
-| Không ghi được event bắt buộc cho thay đổi đặc quyền | Chặn hoặc tạm hoãn thay đổi theo chính sách đã định |
-| Event không qua schema validation | Cách ly an toàn, giữ bằng chứng tối thiểu và báo lỗi producer |
-| Nhận trùng event | Deduplicate có namespace và theo dõi tỷ lệ retry |
-| Lượng event tăng đột biến | Backpressure, giới hạn tài nguyên và ưu tiên theo hợp đồng |
-| Không có event từ một nguồn vốn hoạt động | Kiểm tra sức khỏe đường thu thập, không tự kết luận không có sự cố |
+| Remote collector unavailable | Bounded durable buffer or outbox, retries, and alerts |
+| Unable to record mandatory event for privileged change | Block or defer the change per defined policy |
+| Event fails schema validation | Quarantine safely, retain minimal evidence, and alert producer |
+| Duplicate event received | Deduplicate with namespace and monitor retry rates |
+| Event volume spike | Backpressure, resource limits, and contract-based prioritization |
+| No events from an active source | Check collection pipeline health; do not assume no incidents occurred |
 
-Không xử lý mọi lỗi bằng `catch` rồi bỏ qua và tiếp tục ghi nhận “audit thành công”. Với thao tác cần bảo đảm lưu dấu vết, phải xác định điểm xác nhận bền vững và hành vi khi chưa đạt điểm đó.
+Do not handle every error with `catch`, ignore it, and continue reporting "audit succeeded". For operations requiring guaranteed trails, define the durable acknowledgment point and behavior when that point is not reached.
 
-Ngược lại, pipeline log cũng không nên là công cụ dễ làm cạn tài nguyên ứng dụng. Cần buffer có giới hạn, giới hạn kích thước event và chính sách tải rõ ràng. Đối với những loại event bắt buộc giữ đầy đủ, sampling không được âm thầm làm mất lịch sử; nếu có giảm dữ liệu hoặc gián đoạn, phải có chỉ báo và cơ chế đối soát.
+Conversely, the logging pipeline must not easily exhaust application resources. Use bounded buffers, event size limits, and clear load policies. For event types required to be retained completely, sampling must not silently drop history; if data reduction or gaps occur, provide indicators and reconciliation mechanisms.
 
-Kẻ tấn công có thể tạo nhiều request lỗi để gây quá tải log hoặc cảnh báo. Giữ khả năng phát hiện chuỗi hoạt động này, đồng thời tránh một rule tự động khóa tài khoản người khác chỉ dựa trên dữ liệu chưa đủ tin cậy.
+Attackers may generate numerous failed requests to flood logs or alerts. Maintain visibility into that sequence while avoiding automated rules that lock other people's accounts based solely on untrusted data.
 
-## 11. Từ sự kiện đến phát hiện và điều tra
+## 11. From events to detection and investigation
 
-Một event riêng lẻ thường chưa đủ để kết luận tài khoản đã bị xâm phạm. Giá trị nằm ở việc liên kết những sự kiện có ngữ nghĩa và thời gian phù hợp.
+A single event is rarely enough to conclude an account was compromised. Value comes from correlating events with appropriate semantics and timing.
 
-Ví dụ một chuỗi cần được xem xét:
+Example of a sequence warranting review:
 
 ```text
-Thay phương thức recovery
-    -> thêm phương thức xác thực mới
-    -> kích hoạt đặc quyền
-    -> tạo workload credential
-    -> xuất dữ liệu nhạy cảm
+Change recovery method
+    -> add new authentication method
+    -> activate privilege
+    -> create workload credential
+    -> export sensitive data
 ```
 
-Chuỗi này có thể có lý do hợp lệ, nhưng mức ảnh hưởng đủ lớn để cần đối chiếu chủ thể, thiết bị, phê duyệt và ticket liên quan. Không coi tất cả các event là cùng một người chỉ vì cùng IP.
+This sequence might have a valid explanation, yet its impact warrants reconciling subject, device, approvals, and related tickets. Do not assume all events came from the same person merely because they share an IP.
 
-Các trường hợp phát hiện khác có thể gồm tăng quyền ngoài quy trình, cấp role ở tenant bất thường, thay đổi policy rồi tắt logging, hoặc nhiều lần bị từ chối trên các object thuộc khách hàng khác.
+Other detection cases include out-of-process privilege escalation, role grants in unusual tenants, changing policies followed by disabling logging, or repeated denials across another customer's objects.
 
-Alert cần có người hoặc hệ thống chịu trách nhiệm, mức ưu tiên, dữ liệu hỗ trợ và quy trình xử lý. Trạng thái cảnh báo đã được đóng phải có lý do; không xóa audit gốc chỉ để làm bảng cảnh báo sạch hơn.
+Alerts need an accountable person or system, priority level, supporting data, and response workflow. Closing an alert must include a reason; never delete underlying audit logs just to tidy up an alert dashboard.
 
-Nên đo độ trễ từ phát event tới tìm kiếm và cảnh báo, tỷ lệ nguồn hoạt động, backlog chưa gửi, lỗi parsing, event bị mất hoặc trùng và thời gian phản ứng. Dung lượng log lớn không chứng minh khả năng phát hiện tốt.
+Measure latency from event emission to search and alerting, active source ratios, unsent backlogs, parsing errors, lost or duplicate events, and response times. High log volume does not prove strong detection capability.
 
-## 12. Kiểm chứng audit như một kiểm soát IAM
+## 12. Verifying auditing as an IAM control
 
-Một bộ kiểm chứng nên bao phủ cả ngữ nghĩa sự kiện lẫn độ bền và quyền truy cập:
+A verification suite should cover event semantics, durability, and access control:
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What to demonstrate |
 |---|---|
-| Tạo role assignment thành công | Event xác định đúng actor, target, tenant, scope và kết quả commit |
-| Authorization Permit nhưng transaction rollback | Không ghi thành thay đổi thành công đã commit |
-| Thao tác bị từ chối | Có dấu vết phù hợp và nguyên nhân không bị nhầm thành lỗi thực thi |
-| Actor quản trị người khác | Phân biệt người thực hiện và danh tính bị tác động |
-| Retry gửi cùng event | Không tạo nhiều thay đổi giả trong báo cáo hoặc rule phát hiện |
-| Producer giả tenant hoặc source | Collector và quyền ingest chặn hoặc cách ly đúng |
-| Payload có xuống dòng, HTML hoặc secret | Không tạo event giả, không thực thi nội dung, không lộ bí mật |
-| Collector lỗi hoặc outbox bị tồn đọng | Không mất event im lặng; hành vi nghiệp vụ theo chính sách |
-| Admin tenant A truy vấn event tenant B | Bị từ chối ở API và export, không chỉ ở giao diện |
-| Có thay đổi quyền hoặc cấu hình pipeline audit | Có lịch sử và cảnh báo phù hợp với mức ảnh hưởng |
+| Role assignment created successfully | Event accurately identifies actor, target, tenant, scope, and commit outcome |
+| Authorization Permit followed by transaction rollback | Not recorded as a committed successful change |
+| Denied operation | Appropriate trail exists and reason is not confused with execution error |
+| Actor administers someone else | Distinguishes acting principal from affected identity |
+| Retry sends the same event | Does not produce duplicate phantom changes in reports or detection rules |
+| Producer spoofs tenant or source | Collector and ingest permissions block or quarantine properly |
+| Payload contains newlines, HTML, or secrets | Does not forge events, execute content, or leak secrets |
+| Collector outage or outbox backlog | No silent event loss; business behavior follows policy |
+| Tenant A admin queries tenant B events | Denied at API and export, not only in UI |
+| Audit permissions or pipeline config changed | History and alerts match impact level |
 
-Kiểm tra thêm khả năng truy vấn dữ liệu đã lưu theo thời hạn vận hành, khôi phục bản sao, quản lý khóa mã hóa và theo dõi sức khỏe từng nguồn. Retention phải có mục tiêu cụ thể; giữ mãi mọi dữ liệu hoặc xóa quá sớm đều có thể làm tăng rủi ro và chi phí.
+Also test querying stored data across operational retention windows, backup restoration, encryption key management, and per-source health monitoring. Retention needs specific goals; keeping everything forever or deleting too early can both increase risk and cost.
 
-Một hệ thống audit IAM có giá trị khi ghi đúng sự thật mà thành phần nguồn biết, giữ được bối cảnh chủ thể và phạm vi, chuyển event đáng tin qua pipeline có thể quan sát và cho phép người có thẩm quyền sử dụng bằng chứng. Chất lượng không nằm ở số dòng log, mà ở khả năng giải thích ai đã làm gì, bằng quyền nào, kết quả ra sao và điều gì cần xử lý tiếp.
+An IAM audit system delivers value when it records the truth known to the source component, preserves subject and scope context, carries trustworthy events through an observable pipeline, and enables authorized personnel to use the evidence. Quality does not lie in log line counts, but in the ability to explain who did what, under which permissions, with what outcome, and what requires follow-up.

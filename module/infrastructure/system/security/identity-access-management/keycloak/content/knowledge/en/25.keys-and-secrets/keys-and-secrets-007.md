@@ -1,88 +1,88 @@
-# Bí mật SMTP, LDAP và nhà cung cấp danh tính
+# SMTP, LDAP, and Identity Provider Secrets
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Keycloak cần giao tiếp với các hệ thống bên ngoài để gửi email, tìm người dùng trong thư mục và chuyển tiếp đăng nhập tới nhà cung cấp danh tính. Những kết nối đó thường dùng thông tin xác thực của chính hệ thống Keycloak. Nếu quản lý không tốt, một mật khẩu SMTP hoặc LDAP bị lộ có thể mở rộng sự cố từ đăng nhập sang email doanh nghiệp và dữ liệu danh tính.
+Keycloak needs to communicate with external systems to send emails, look up users in directories, and broker logins to external identity providers. Those connections typically use credentials belonging to the Keycloak system itself. If managed poorly, a leaked SMTP or LDAP password can expand an incident from login into corporate email and identity data.
 
-Trong chương **Khóa và bí mật**, bài học này giúp bạn:
+In the **Keys and Secrets** chapter, this lesson helps you:
 
-- Xác định đúng bí mật của SMTP, LDAP và nhà cung cấp danh tính, cùng phạm vi quyền mà mỗi bí mật trao cho Keycloak.
-- Tách giá trị bí mật khỏi cấu hình có thể đưa vào Git, bản xuất realm và quy trình triển khai.
-- Sử dụng tham chiếu Vault tại các trường Keycloak hỗ trợ, bảo vệ đường cung cấp bí mật tới từng node.
-- Xoay, thu hồi và kiểm chứng bí mật mà không nhầm thành công của phiên cũ với thành công của thông tin xác thực mới.
+- Accurately identify SMTP, LDAP, and identity provider secrets, along with the scope of permissions each secret grants to Keycloak.
+- Separate secret values from configurations that may enter Git, realm exports, and deployment workflows.
+- Use Vault references in fields supported by Keycloak, protecting the secret delivery path to each node.
+- Rotate, revoke, and verify secrets without mistaking old-session success for new-credential success.
 
-Các ví dụ dùng một realm `learning`, kết nối SMTP gửi email cho học viên, LDAP doanh nghiệp và một IdP OIDC bên ngoài. Nội dung áp dụng cho hạ tầng bảo mật chung, độc lập ngôn ngữ lập trình và framework ứng dụng. Các giá trị tên người dùng, domain, đường dẫn và phiên bản bí mật trong bài đều là dữ liệu minh họa.
+Examples use a `learning` realm, an SMTP connection emailing learners, an enterprise LDAP directory, and an external OIDC IdP. The content applies to general security infrastructure, independent of programming languages and application frameworks. Usernames, domains, paths, and secret versions in this article are illustrative data.
 
-## 1. Ba kết nối, ba loại quyền khác nhau
+## 1. Three Connections, Three Different Permission Sets
 
-### 1.1. Keycloak không chỉ là nơi phát hành token
+### 1.1. Keycloak Is Not Only a Token Issuer
 
-Khi đóng vai trò máy chủ danh tính, Keycloak phát hành token cho ứng dụng. Khi kết nối ra ngoài, Keycloak lại đóng vai trò **bên sử dụng dịch vụ** và phải chứng minh danh tính với hệ thống đích.
+When acting as an identity server, Keycloak issues tokens to applications. When connecting outbound, Keycloak acts as a **service consumer** and must prove its identity to the target system.
 
 ```mermaid
 flowchart LR
-    S[Kho quản lý bí mật] -->|Cấp đúng bí mật cho workload| K[Keycloak]
-    K -->|Tài khoản hoặc credential gửi thư| M[SMTP]
-    K -->|Bind DN và bind credential| L[LDAP]
-    K -->|Client ID và client secret| I[IdP OIDC bên ngoài]
-    I -->|Kết quả xác thực theo giao thức| K
-    K -->|Phiên và token của realm| A[Ứng dụng]
+    S[Secret management store] -->|Supply right secret to workload| K[Keycloak]
+    K -->|Mail-sending account or credential| M[SMTP]
+    K -->|Bind DN and bind credential| L[LDAP]
+    K -->|Client ID and client secret| I[External OIDC IdP]
+    I -->|Protocol authentication result| K
+    K -->|Realm sessions and tokens| A[Application]
 ```
 
-Không dùng một mật khẩu chung cho cả ba kết nối. Mỗi hệ thống đích cần một danh tính kỹ thuật riêng, phạm vi quyền phù hợp và lịch thu hồi độc lập.
+Do not share a single password across all three connections. Each target system needs a dedicated technical identity, appropriate permission scope, and an independent revocation schedule.
 
-| Kết nối | Danh tính thường gặp | Bí mật thường gặp | Quyền cần giới hạn |
+| Connection | Common identity | Common secret | Permissions to restrict |
 |---|---|---|---|
-| SMTP dùng xác thực bằng mật khẩu | Tài khoản gửi thư hoặc username SMTP | Mật khẩu dịch vụ, app password hoặc SMTP credential | Gửi từ các địa chỉ được cho phép, giới hạn đích/tần suất nếu dịch vụ hỗ trợ |
-| SMTP dùng cơ chế token | OAuth client được máy chủ mail chấp nhận | Client credential để lấy token, cùng access token ngắn hạn lúc chạy | Quyền gửi thư đúng tài khoản hoặc phạm vi ứng dụng cần thiết |
-| LDAP simple bind | Bind DN của tài khoản kỹ thuật | Bind credential | Đọc/tìm kiếm thuộc tính và nhánh thư mục cần thiết; chỉ cấp quyền ghi khi có yêu cầu |
-| IdP OIDC bên ngoài | Client được đăng ký tại IdP ngoài cho Keycloak | Client secret khi chọn phương thức xác thực dùng shared secret | Chỉ phục vụ tích hợp, redirect URI và scope đã xác định |
+| Password-authenticated SMTP | Mail-sending account or SMTP username | Service password, app password, or SMTP credential | Send from permitted addresses; limit recipients/rates if supported by service |
+| Token-based SMTP | OAuth client accepted by mail server | Client credential to fetch tokens, plus short-lived runtime access tokens | Mail-sending rights for the exact account or application scope needed |
+| LDAP simple bind | Bind DN of technical account | Bind credential | Read/search required attributes and directory branches; grant write only when required |
+| External OIDC IdP | Client registered at external IdP for Keycloak | Client secret when using shared-secret auth method | Dedicated solely to integration, defined redirect URIs, and scopes |
 
-Một username, Bind DN hay client ID thường là định danh cấu hình, không có tính bí mật tương đương mật khẩu. Tuy vậy, chúng vẫn là dữ liệu hạ tầng cần được quản lý, tránh công bố cùng chi tiết mạng và tài khoản không cần thiết.
+A username, Bind DN, or client ID is usually a configuration identifier without secret sensitivity equal to a password. Even so, they remain infrastructure data to manage carefully, avoiding unnecessary public disclosure alongside network and account details.
 
-### 1.2. Những bí mật dễ bị nhầm lẫn
+### 1.2. Easily Confused Secrets
 
-**Mật khẩu bind LDAP khác mật khẩu của người dùng LDAP.** Tài khoản bind giúp Keycloak thực hiện các thao tác được cấp quyền trong thư mục. Việc đổi mật khẩu bind không phải thao tác đổi mật khẩu toàn bộ nhân viên.
+**LDAP bind password differs from LDAP user passwords.** The bind account lets Keycloak execute authorized operations in the directory. Changing the bind password is not changing all employees' passwords.
 
-**Client secret của IdP bên ngoài khác client secret của ứng dụng đăng ký trong Keycloak.** Trong tích hợp broker OIDC, Keycloak là client tại máy chủ IdP ngoài. Bí mật phải khớp với bản đăng ký ở máy chủ đó. Đổi secret của một client ứng dụng phía Keycloak không tự cập nhật kết nối tới IdP ngoài.
+**External IdP client secret differs from client secrets of apps registered inside Keycloak.** In OIDC brokering, Keycloak is a client at the external IdP server. The secret must match the registration on that external server. Changing an application client's secret inside Keycloak does not update the outbound connection to the external IdP.
 
-**Chứng thư công khai không phải shared secret.** Với SAML hoặc phương thức xác thực bằng chữ ký, cần quản lý khóa riêng và tập chứng thư tin cậy theo cơ chế tương ứng. Không tự điền một client secret OIDC vào tích hợp SAML vì hai bên đều được gọi là nhà cung cấp danh tính.
+**Public certificates are not shared secrets.** For SAML or signature-based authentication methods, private keys and trusted certificate sets must be managed per their mechanisms. Do not enter an OIDC client secret into a SAML integration merely because both sides are called identity providers.
 
-**Khóa ký realm khác credential kết nối ra ngoài.** Thay mật khẩu SMTP không xoay khóa ký access token. Thay client secret của IdP ngoài cũng không tự vô hiệu hóa mọi token mà Keycloak đã phát hành cho các ứng dụng.
+**Realm signing keys differ from outbound connection credentials.** Changing the SMTP password does not rotate access token signing keys. Changing an external IdP client secret also does not automatically invalidate tokens Keycloak already issued to applications.
 
-## 2. Bí mật có thể lộ ở đâu?
+## 2. Where Can Secrets Leak?
 
-Một trường có dấu chấm che mật khẩu trong Admin Console chỉ giảm việc nhìn thấy trên màn hình. Nó không chứng minh giá trị được mã hóa trong mọi nơi lưu trữ, không chứng minh mọi API đều che giống nhau và không ngăn người có quyền thực thi trong tiến trình đọc bí mật lúc sử dụng.
+A masked field showing dots in the Admin Console only reduces on-screen visibility. It does not prove the value is encrypted across all storage locations, does not prove every API masks identically, and does not stop someone with execution access inside the process from reading the secret at use time.
 
-Các điểm cần xét trong mô hình đe dọa:
+Exposure points to examine in a threat model:
 
-| Điểm tiếp xúc | Tình huống rò rỉ | Kiểm soát cần có |
+| Exposure point | Leak scenario | Required control |
 |---|---|---|
-| Git và file cấu hình | Commit mật khẩu, kể cả xóa ở commit sau | Chỉ lưu tham chiếu; phát hiện bí mật và thu hồi giá trị đã lộ |
-| Admin API, bản xuất realm, công cụ quản trị | Lưu response, request body hoặc dữ liệu xuất vào thư mục chia sẻ | Giới hạn quyền, xem đầu ra là dữ liệu nhạy cảm cho đến khi xác minh |
-| CI/CD | In biến, chạy chế độ shell tracing, lưu toàn bộ artifact triển khai | Truyền bí mật qua cơ chế được quản lý, che log và hạn chế người đọc artifact |
-| Container hoặc máy chủ | Nhúng secret vào image, file quyền rộng, mount chung quá nhiều | Cấp quyền tối thiểu cho workload và giới hạn đường cung cấp |
-| Log và tracing | Ghi mật khẩu bind, header Authorization, token hoặc URL có credential | Ghi mã lỗi và metadata cần thiết; lọc dữ liệu trước khi gửi hệ thống log |
-| Bản sao lưu và bộ nhớ chẩn đoán | Database backup, snapshot, crash dump chứa dữ liệu nhạy cảm | Mã hóa, phân quyền, thời hạn lưu và quy trình tiêu hủy phù hợp |
-| Đầu kết nối được cấu hình | Đổi SMTP host hoặc token endpoint sang máy chủ do kẻ tấn công kiểm soát | Bảo vệ quyền sửa cấu hình, kiểm soát egress, xác minh endpoint và TLS |
+| Git and config files | Committing passwords, even if deleted in a later commit | Store references only; detect secrets and revoke exposed values |
+| Admin API, realm exports, admin tools | Saving responses, request bodies, or exports into shared folders | Restrict permissions; treat output as sensitive until verified |
+| CI/CD | Printing variables, running shell tracing, saving full deployment artifacts | Inject secrets via managed mechanisms, mask logs, restrict artifact readers |
+| Containers or hosts | Baking secrets into images, overly broad file permissions, over-shared mounts | Grant least privilege to workloads and narrow delivery paths |
+| Logs and tracing | Logging bind passwords, Authorization headers, tokens, or URLs with credentials | Log error codes and required metadata; scrub data before shipping to log systems |
+| Backups and diagnostic memory | Database backups, snapshots, crash dumps holding sensitive data | Encryption, access control, retention limits, and proper destruction procedures |
+| Configured target endpoints | Changing SMTP host or token endpoint to an attacker-controlled server | Protect config-modification permissions, control egress, verify endpoints and TLS |
 
-Đặc biệt, quyền **thay đổi nơi Keycloak gửi thông tin xác thực** là quyền nhạy cảm. Một endpoint do kẻ tấn công quản lý có thể có chứng thư TLS hợp lệ. TLS không tự xác nhận rằng đó là hệ thống mà tổ chức cho phép nhận bí mật.
+In particular, permission to **change where Keycloak sends credentials** is a sensitive privilege. An attacker-controlled endpoint can hold a valid TLS certificate. TLS does not verify that a server is an organization-approved recipient for credentials.
 
-Các nguyên tắc chung về vòng đời, phân quyền, kiểm toán và phân phối bí mật được trình bày trong [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html). Phần tiếp theo áp dụng chúng vào ba luồng cụ thể của Keycloak.
+General principles for secret lifecycles, authorization, auditing, and distribution are covered in the [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html). The sections below apply them to three specific Keycloak flows.
 
-## 3. Tách cấu hình khỏi giá trị bí mật
+## 3. Separating Configuration from Secret Values
 
-### 3.1. Hai mặt phẳng cần quản lý
+### 3.1. Two Planes to Manage
 
-Có thể tách thành:
+You can separate into:
 
-- **Cấu hình tích hợp:** realm, alias của provider, hostname, port, Bind DN, client ID, TLS, scope và tên tham chiếu bí mật.
-- **Giá trị bí mật:** mật khẩu hoặc client secret thật, phiên bản, thời điểm hết hạn, quyền truy cập và trạng thái thu hồi.
+- **Integration configuration:** realm, provider alias, hostname, port, Bind DN, client ID, TLS, scopes, and secret reference names.
+- **Secret values:** actual passwords or client secrets, versions, expiration timestamps, access rights, and revocation status.
 
-Ví dụ bản ghi triển khai được phép đưa vào kho cấu hình nội bộ:
+Example deployment record allowed inside an internal config repository:
 
 ```yaml
-# Mô tả ý định triển khai, không phải schema import realm của Keycloak.
+# Describes deployment intent, not Keycloak's realm import schema.
 realm: learning
 connections:
   smtp:
@@ -98,356 +98,356 @@ connections:
     secretRef: learning/corporate-idp-secret
 ```
 
-`secretRef` ở ví dụ là tên tham chiếu trong quy trình triển khai, không phải một trường chuẩn mà Keycloak tự hiểu ở mọi cấu hình. Pipeline hoặc cơ chế Vault phải ánh xạ nó sang đúng cách tiêu thụ được hỗ trợ.
+`secretRef` in this example is a reference name in deployment tooling, not a standard field Keycloak automatically understands across configs. Pipelines or Vault mechanisms must map it to a supported consumption method.
 
-Bản ghi quản lý bí mật có thể chứa metadata sau mà không cần chứa giá trị:
+A secret management record can store the following metadata without storing the value:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
-| Mục đích | LDAP bind của realm learning |
-| Chủ sở hữu | Nhóm quản lý danh tính |
-| Hệ thống đích | ldap.example.org |
-| Tài khoản hoặc client | keycloak-reader |
-| Tham chiếu kho | learning/ldap-bind-password |
-| Phiên bản đang dùng | v12 |
-| Thời hạn/đợt xoay kế tiếp | Theo chính sách và hạn của hệ thống đích |
-| Nơi tiêu thụ | Các node Keycloak của production |
-| Cách xác minh | Tạo kết nối bind mới và thử truy vấn hợp lệ |
-| Cách thu hồi | Đổi mật khẩu hoặc vô hiệu hóa tài khoản tại LDAP |
+| Purpose | LDAP bind for realm learning |
+| Owner | Identity management team |
+| Target system | ldap.example.org |
+| Account or client | keycloak-reader |
+| Vault reference | learning/ldap-bind-password |
+| Active version | v12 |
+| Expiration / next rotation | Per policy and target system expiration |
+| Consumers | Production Keycloak nodes |
+| Verification method | Open new bind connection and test valid query |
+| Revocation method | Change password or disable account in LDAP |
 
-Không dùng hash thô của mật khẩu ngắn làm mã phiên bản hiển thị công khai: nó có thể hỗ trợ dò đoán ngoại tuyến. Nên dùng định danh phiên bản không suy ra giá trị do kho quản lý bí mật cung cấp.
+Do not use a raw hash of a short password as a publicly displayed version identifier: it can aid offline guessing. Use an opaque version identifier supplied by the secret manager.
 
-### 3.2. Cất ở Vault không tự giải quyết mọi vấn đề
+### 3.2. Putting Secrets in a Vault Does Not Solve Everything Automatically
 
-Một kho quản lý bí mật giúp tập trung cấp quyền, phiên bản và kiểm toán. Đường từ kho đến Keycloak vẫn phải được bảo vệ:
+A secret manager centralizes authorization, versioning, and auditing. The path from the store to Keycloak must still be protected:
 
 ```text
-Kho bí mật -> bộ phân phối/agent/volume -> file hoặc provider -> Keycloak -> hệ thống đích
+Secret store -> distributor/agent/volume -> file or provider -> Keycloak -> target system
 ```
 
-Ở mỗi chặng cần biết:
+At every hop, know:
 
-1. Ai được đọc giá trị?
-2. Giá trị được ghi ra ổ đĩa hoặc log ở đâu?
-3. Cập nhật mất bao lâu và có nguyên tử không?
-4. Node nào còn giữ phiên bản cũ?
-5. Khi kho tạm không khả dụng, hành vi là gì?
+1. Who can read the value?
+2. Where is the value written to disk or logs?
+3. How long do updates take and are they atomic?
+4. Which nodes still hold an old version?
+5. When the store is temporarily unavailable, what is the behavior?
 
-Tài khoản workload dùng để lấy secret cũng là một phần của chuỗi tin cậy. Nếu nó được đọc toàn bộ kho sản xuất, việc tách ba mật khẩu không còn giới hạn được phạm vi truy cập khi workload bị xâm phạm.
+The workload identity used to retrieve secrets is also part of the trust chain. If it can read the entire production store, separating three passwords no longer bounds access scope if the workload is compromised.
 
-## 4. Tham chiếu Vault trong Keycloak
+## 4. Vault References in Keycloak
 
-### 4.1. Chỉ dùng tại trường được hỗ trợ
+### 4.1. Use Only in Supported Fields
 
-Keycloak hỗ trợ sử dụng Vault cho các trường liên quan trong bài này, gồm mật khẩu SMTP, LDAP Bind Credential và Client Secret của IdP OIDC. Cú pháp tham chiếu có dạng:
+Keycloak supports Vault usage for the relevant fields in this article, including SMTP password, LDAP Bind Credential, and OIDC IdP Client Secret. Reference syntax takes the form:
 
 ```text
-${vault.<ten-bi-mat>}
+${vault.<secret-name>}
 ```
 
-Ví dụ các giá trị điền vào trường tương ứng của realm `learning`:
+Example values entered into corresponding fields of realm `learning`:
 
-| Trường cấu hình | Giá trị tham chiếu minh họa |
+| Configuration field | Illustrative reference value |
 |---|---|
-| Mật khẩu SMTP | `${vault.smtpPassword}` |
+| SMTP Password | `${vault.smtpPassword}` |
 | LDAP Bind Credential | `${vault.ldapBindPassword}` |
 | OIDC IdP Client Secret | `${vault.corporateIdpSecret}` |
 
-Không suy rộng rằng mọi trường chứa chữ `password` hay `secret` đều tự xử lý biểu thức này. Khả năng trường, provider, resolver và tùy chọn bật Vault cần đối chiếu với phiên bản triển khai. Xem [Keycloak: Using a vault](https://www.keycloak.org/server/vault).
+Do not generalize that every field containing `password` or `secret` automatically resolves this expression. Field capability, providers, resolvers, and Vault enablement options must be verified against the deployed version. See [Keycloak: Using a vault](https://www.keycloak.org/server/vault).
 
-Biểu thức trên là giá trị cấu hình nguyên văn. Nếu đi qua shell, template engine hoặc công cụ nội suy biến, cần bảo đảm công cụ đó không thay `${vault...}` trước khi Keycloak nhận được.
+The expression above is a literal configuration value. If passed through shells, template engines, or variable interpolation tools, ensure those tools do not substitute `${vault...}` before Keycloak receives it.
 
-### 4.2. Ví dụ với file-based vault
+### 4.2. Example with File-Based Vault
 
-File-based vault cho phép Keycloak đọc giá trị từ các file trong thư mục được cấu hình. Nó phù hợp khi hạ tầng đã có cơ chế cung cấp secret dưới dạng file. Đây vẫn là file chứa văn bản bí mật, không phải mã hóa tự động nhờ đổi tên thư mục thành `vault`.
+File-based vault lets Keycloak read values from files inside a configured directory. It fits when infrastructure already delivers secrets as files. These are still files containing secret plaintext, not automatically encrypted simply because the directory is named `vault`.
 
-Với resolver mặc định kết hợp realm và tên khóa, tên file minh họa là:
+With the default resolver combining realm and key name, an illustrative filename is:
 
 ```text
 Realm:       learning
-Tham chiếu:  ${vault.ldapBindPassword}
+Reference:   ${vault.ldapBindPassword}
 File:        learning_ldapBindPassword
-Nội dung:    giá trị bind credential thật, chỉ cấp qua kênh bí mật
+Content:     actual bind credential value, supplied only via secret channel
 ```
 
-Tên realm và tên khóa có dấu gạch dưới cần tuân thủ quy tắc escaping của resolver. Ví dụ `sso_realm` và `ldap_credential` tương ứng tên file `sso__realm_ldap__credential` khi dùng `REALM_UNDERSCORE_KEY`. Không tự nối chuỗi theo quy tắc khác rồi sửa tham chiếu ngẫu nhiên khi không tìm thấy file. Các quy tắc này được mô tả trong [hướng dẫn Vault của Keycloak](https://www.keycloak.org/server/vault).
+Realm names and key names containing underscores must follow resolver escaping rules. For instance, `sso_realm` and `ldap_credential` correspond to filename `sso__realm_ldap__credential` when using `REALM_UNDERSCORE_KEY`. Do not invent ad-hoc concatenation rules and tweak references randomly when files are not found. These rules are documented in [Keycloak Vault documentation](https://www.keycloak.org/server/vault).
 
-Khi vận hành bằng file, cần thiết kế:
+When operating with files, design for:
 
-- File chỉ được workload và thành phần phân phối được cấp quyền đọc; workload không cần quyền sửa kho nguồn.
-- Dữ liệu không nằm trong image, thư mục mã nguồn, log build hay gói hỗ trợ chẩn đoán chung.
-- Đường mount và quyền file nhất quán trên mọi node; không mở quyền đọc toàn hệ thống để xử lý lỗi tạm thời.
-- Cập nhật giữ nguyên tính toàn vẹn giá trị; tránh để tiến trình đọc đúng lúc file đang bị ghi dở.
-- Kiểm tra cách công cụ tạo file xử lý ký tự xuống dòng cuối file, encoding và ký tự đặc biệt. Không mặc định mọi provider tự cắt khoảng trắng.
+- Files readable only by authorized workloads and distribution components; workloads need no write access to source stores.
+- Data excluded from images, source directories, build logs, and general diagnostic bundles.
+- Consistent mount paths and file permissions across all nodes; never open world-read permissions to work around temporary errors.
+- Atomic updates preserving value integrity; avoid processes reading mid-write.
+- Checking how file-creation tooling handles trailing newlines, encoding, and special characters. Do not assume every provider trims whitespace.
 
-Tên theo realm giúp ánh xạ secret, nhưng không phải biên cách ly hệ điều hành. Nếu một tiến trình có thể đọc toàn bộ thư mục mount của nhiều realm, một sự cố trong tiến trình có thể làm lộ các giá trị đó. Đánh giá cách ly tenant ở cấp workload và quyền kho, bên cạnh cách đặt tên.
+Per-realm naming helps map secrets, not establish OS isolation boundaries. If one process can read an entire mount directory across multiple realms, a flaw in that process can expose those values. Evaluate tenant isolation at the workload and store-permission levels alongside naming conventions.
 
-### 4.3. Nếu dùng Kubernetes hoặc một hệ thống phân phối tương tự
+### 4.3. When Using Kubernetes or Similar Distribution Systems
 
-Kubernetes Secret là cơ chế cung cấp cấu hình nhạy cảm, nhưng base64 không phải mã hóa. Cần cấu hình bảo vệ dữ liệu lưu trữ, RBAC và quyền tạo workload có thể mount Secret. Secret được đưa vào biến môi trường không tự cập nhật trong tiến trình đang chạy; volume có cơ chế cập nhật riêng và mount bằng `subPath` không nhận cập nhật tự động. Xem [Kubernetes: Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+Kubernetes Secrets deliver sensitive config, yet base64 is not encryption. Configure encryption at rest, RBAC, and Pod creation permissions restricting who can mount Secrets. Secrets injected as environment variables do not update automatically inside running processes; volumes have their own update behavior and `subPath` mounts do not receive automatic updates. See [Kubernetes: Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Ngay cả khi file đã đổi, còn phải xác minh Keycloak và kết nối đang dùng giá trị nào. Không đồng nhất ba mốc sau:
+Even when files change, you must verify which value Keycloak and its connections are actually using. Do not equate these three milestones:
 
 ```text
-Giá trị mới đã có trong kho
-    != giá trị mới đã tới mọi node
-    != mọi kết nối mới đã xác thực bằng giá trị mới
+New value is in the store
+    != new value has reached every node
+    != all new connections authenticate with the new value
 ```
 
-Nếu phiên bản hoặc provider yêu cầu restart để áp dụng theo cách triển khai đang dùng, đưa restart có kiểm soát vào kế hoạch. Không khẳng định có hot reload chỉ vì nền tảng đã cập nhật nội dung volume.
+If your version or provider requires a restart to take effect under the active deployment method, include controlled restarts in the plan. Never claim hot reload merely because the platform updated volume contents.
 
-## 5. SMTP: bảo vệ quyền gửi email
+## 5. SMTP: Protecting Email-Sending Privileges
 
-### 5.1. Chọn tài khoản đúng mục đích
+### 5.1. Choose Accounts Fit for Purpose
 
-Email từ Keycloak có thể phục vụ xác minh địa chỉ và khôi phục tài khoản. Mất quyền gửi email có thể làm người dùng không hoàn tất đăng ký hoặc đặt lại mật khẩu; lộ credential có thể bị lợi dụng gửi thư giả mạo trong phạm vi tài khoản được cấp.
+Emails from Keycloak can handle address verification and account recovery. Losing email-sending capability can block user registration or password resets; leaking credentials can allow sending spoofed mail within the account's allowed scope.
 
-Nên tạo tài khoản hoặc credential dành riêng cho Keycloak và môi trường. Không dùng hộp thư cá nhân của quản trị viên, tài khoản quản trị mail hay cùng credential cho staging và production.
+Create dedicated accounts or credentials per Keycloak deployment and environment. Never use an administrator's personal mailbox, mail admin account, or the same credential across staging and production.
 
-Tại **Realm settings → Email**, các phiên bản hiện hành cung cấp cấu hình máy chủ và xác thực. Nếu sử dụng kiểu mật khẩu, Password là bí mật cần quản lý. Nếu triển khai hỗ trợ xác thực bằng token, cần quản lý cả client credential lấy token, URL và scope phù hợp dịch vụ mail. Khả năng của nhà cung cấp mail phải được xác minh riêng; không suy ra từ việc giao diện có một lựa chọn. Tham khảo [Keycloak Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/).
+Under **Realm settings → Email**, current versions provide server and authentication settings. When using password authentication, Password is the secret to manage. When deployments support token-based authentication, manage the client credential fetching tokens, URLs, and scopes matching the mail service. Mail provider capabilities must be verified independently; do not infer support solely from a UI option existing. Refer to the [Keycloak Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/).
 
-Phạm vi ví dụ bên dưới dùng **SMTP xác thực bằng mật khẩu** để thể hiện quy trình xoay. Nếu dùng token, thay điểm cấp credential bằng nhà cung cấp OAuth tương ứng và thử cả việc lấy token mới, không chỉ gửi bằng một access token đã cache.
+Examples below use **password-authenticated SMTP** to illustrate rotation steps. When using tokens, swap credential issuance to the corresponding OAuth provider and test acquiring a fresh token rather than merely sending with a cached access token.
 
-### 5.2. TLS và mật khẩu giải quyết hai lớp khác nhau
+### 5.2. TLS and Passwords Protect Two Different Layers
 
-Cấu hình cơ chế TLS theo dịch vụ đích: TLS ngay khi kết nối hoặc STARTTLS. Xác minh tên máy chủ và chuỗi tin cậy của chứng thư; không tắt xác minh để vượt lỗi. Không bật mọi lựa chọn TLS cùng lúc chỉ vì nghĩ càng nhiều càng an toàn.
+Configure TLS according to the target service: implicit TLS on connect or STARTTLS. Verify hostname and certificate trust chain; never disable verification to bypass errors. Do not enable every TLS option simultaneously thinking more flags equal more security.
 
-Mật khẩu đúng không bảo vệ được nếu nó được gửi tới một máy chủ giả mà bạn đã cấu hình tin cậy. Ngược lại, TLS đúng không sửa được quyền gửi quá rộng của một tài khoản SMTP.
+The right password gives no protection if sent to a rogue server you configured as trusted. Conversely, proper TLS does not fix overly broad sending permissions on an SMTP account.
 
-Không nhúng username/password vào URL hoặc lệnh kiểm tra để rồi lưu trong lịch sử shell. Với công cụ chẩn đoán, dùng cách nhập tương tác hoặc nguồn bí mật được bảo vệ, và tắt chế độ ghi lại dữ liệu xác thực.
+Never embed username/password in URLs or test commands where they persist in shell history. For diagnostic tools, use interactive prompts or protected secret inputs, and disable logging of authentication data.
 
-### 5.3. Kiểm tra SMTP phải đi đến kết quả gửi
+### 5.3. SMTP Checks Must Verify Actual Delivery
 
-Sau khi cập nhật bí mật:
+After updating the secret:
 
-1. Tạo một phiên SMTP mới từ node đang kiểm tra.
-2. Xác minh kết nối và xác thực thành công với phiên bản credential mới.
-3. Gửi thư thử đến hộp thư kiểm soát được.
-4. Kiểm tra dịch vụ mail đã nhận và thư đến nơi phù hợp, không chỉ một thao tác lưu cấu hình thành công.
-5. Chạy một luồng email đại diện của realm bằng tài khoản thử, với giới hạn tần suất hợp lý.
+1. Open a new SMTP session from the node under test.
+2. Verify connection and authentication succeed with the new credential version.
+3. Send a test email to a controlled test mailbox.
+4. Confirm the mail service accepted it and the message arrived properly, not just that saving config succeeded.
+5. Run a representative realm email flow with a test account under reasonable rate limits.
 
-Không gửi liên kết khôi phục hoặc mã xác minh thật tới địa chỉ của người vận hành để tiện quan sát. Dùng tài khoản thử và hộp thư thử được kiểm soát.
+Do not send real recovery links or verification codes to operators' addresses for observational convenience. Use test accounts and controlled test mailboxes.
 
-Nếu SMTP hỗ trợ nhiều credential hoạt động đồng thời, tạo credential mới trước, chuyển Keycloak, kiểm chứng rồi thu hồi credential cũ. Nếu không hỗ trợ, cần cửa sổ phối hợp để đổi tại máy chủ mail và cập nhật mọi node trong khoảng gián đoạn đã chấp nhận.
+If SMTP supports multiple active credentials simultaneously, create the new credential first, switch Keycloak, verify, and then revoke the old credential. If unsupported, schedule a coordinated window to change at the mail server and update every node within an accepted interruption window.
 
-## 6. LDAP: giới hạn quyền của tài khoản bind
+## 6. LDAP: Restricting Bind Account Permissions
 
-### 6.1. Cấp quyền theo nhu cầu federation
+### 6.1. Grant Permissions Based on Federation Needs
 
-Với nhu cầu tìm và đọc người dùng, bind account chỉ nên được đọc những nhánh và thuộc tính cần thiết. Không cấp quyền quản trị domain hoặc ghi toàn bộ thư mục chỉ để việc kiểm tra kết nối dễ thành công.
+For reading and searching users, the bind account should only read required branches and attributes. Never grant domain admin rights or full-directory write access merely to make connection tests pass easily.
 
-Nếu yêu cầu thực tế bao gồm ghi thuộc tính hoặc cập nhật mật khẩu, phải cấp đúng quyền cho các thao tác đó, thử riêng và ghi rõ lý do. Chế độ chỉnh sửa trong Keycloak không thay thế ACL ở LDAP. Một tài khoản có quyền ghi rộng vẫn có thể bị lạm dụng bên ngoài Keycloak nếu credential bị lộ.
+If actual requirements include writing attributes or updating passwords, grant permissions strictly for those operations, test separately, and document why. Edit mode settings in Keycloak do not replace ACLs in LDAP. An account with broad write rights can still be abused outside Keycloak if its credential leaks.
 
-Tại **User federation → provider LDAP**, Bind DN xác định tài khoản và Bind Credential là bí mật tương ứng. Kết nối LDAP qua TLS cần cấu hình tin cậy chứng thư ở phía máy chủ Keycloak. Cách cấu hình federation và TLS được mô tả trong [Keycloak Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/).
+Under **User federation → LDAP provider**, Bind DN identifies the account and Bind Credential holds its secret. LDAP connections over TLS require configuring certificate trust on the Keycloak server side. Configuring federation and TLS is described in the [Keycloak Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/).
 
-Không coi simple bind qua kết nối không được bảo vệ là chấp nhận được chỉ vì LDAP nằm trong mạng nội bộ. Với LDAPS hoặc STARTTLS, thử lỗi chứng thư, tên máy chủ và trường hợp không thiết lập được bảo vệ đường truyền theo chính sách đã chọn.
+Do not treat simple bind over unprotected connections as acceptable merely because LDAP sits on an internal network. With LDAPS or STARTTLS, test certificate errors, hostname mismatches, and failure to establish transport protection per policy.
 
-### 6.2. Test connection khác test authentication
+### 6.2. Test Connection Differs from Test Authentication
 
-Có thể kết nối được TCP tới LDAP nhưng bind thất bại vì mật khẩu sai. Có thể bind thành công nhưng không tìm được người dùng vì ACL hoặc base DN sai. Vì vậy, phân tách kết quả:
+TCP connectivity to LDAP may succeed while bind fails due to a wrong password. Bind may succeed while user lookup fails due to ACLs or wrong base DN. Therefore, separate results:
 
-| Kiểm tra | Chứng minh được gì? | Chưa chứng minh được gì? |
+| Check | What does it prove? | What does it not prove? |
 |---|---|---|
-| DNS/TCP/TLS | Tìm được máy chủ, thiết lập kết nối và tin cậy đường truyền | Bind credential đúng |
-| Bind mới bằng tài khoản dịch vụ | Credential được LDAP chấp nhận tại endpoint đó | Đủ quyền tìm kiếm hoặc ghi |
-| Truy vấn người dùng thử | Base DN, bộ lọc và quyền đọc phù hợp cho trường hợp thử | Toàn bộ nhánh thư mục đều hoạt động |
-| Đăng nhập bằng người dùng thử | Luồng federation cần thiết hoạt động | Mọi node đều đã dùng credential mới |
-| Đồng bộ có phạm vi kiểm soát | Tác vụ đồng bộ vẫn thực hiện được | Không có lỗi ở những nhóm chưa thử |
+| DNS/TCP/TLS | Server reachable, connection established, transport trusted | Bind credential is valid |
+| New bind with service account | Credential accepted by LDAP at that endpoint | Sufficient search or write permissions |
+| Query test user | Base DN, filter, and read rights work for test case | All directory branches work |
+| Login with test user | Necessary federation flow works | All nodes use the new credential |
+| Controlled-scope sync | Sync tasks still run | No errors in untested groups |
 
-Dùng chức năng kiểm tra kết nối/xác thực của provider nếu phiên bản có hỗ trợ, nhưng vẫn thử một hành vi nghiệp vụ đại diện. Người dùng đã có phiên SSO hoặc dữ liệu cache có thể tiếp tục hoạt động khi bind credential mới đang sai, nên việc họ mở được trang ứng dụng không đủ làm bằng chứng.
+Use the provider's test connection/authentication buttons if supported by your version, yet still test a representative business action. Users with active SSO sessions or cached data can continue working even while the new bind credential is broken, so seeing them open application pages is not evidence.
 
-### 6.3. Chú ý connection pool và bản sao thư mục
+### 6.3. Watch Out for Connection Pools and Directory Replicas
 
-Một kết nối đã bind trước khi đổi mật khẩu có thể tiếp tục tồn tại tùy hành vi của máy chủ và pool. Nếu chỉ thử trên kết nối cũ, bạn có thể bỏ sót việc mọi kết nối mới đều thất bại.
+A connection bound before a password change may stay open depending on server and pool behavior. Testing only on stale connections can miss that every new connection fails.
 
-Kế hoạch xác minh cần tạo kết nối mới, áp dụng phương án làm mới pool hoặc restart có kiểm soát nếu cần, rồi thử trên các node. Nếu có nhiều máy chủ LDAP, xem xét thời gian sao chép thay đổi credential và cách failover chọn endpoint. Credential hợp lệ tại máy chủ A chưa chứng minh đã hợp lệ tại máy chủ B.
+Verification plans must force new connections, refresh pools or perform controlled restarts as needed, and test across nodes. With multiple LDAP servers, account for credential replication lag and failover endpoint selection. A credential valid on server A is not yet proven valid on server B.
 
-Nếu thư mục chỉ cho một mật khẩu hoạt động cho tài khoản hiện tại, một phương án chuyển tiếp là dùng tài khoản bind kỹ thuật thứ hai với quyền tương đương đã được duyệt, khi chính sách cho phép. Cần cập nhật **cả Bind DN lẫn Bind Credential** đúng cặp. Không tạo tài khoản mới với quyền cao hơn để rút ngắn việc kiểm tra ACL.
+If the directory permits only one active password for the current account, one transition pattern is using a second technical bind account with equivalent approved permissions when policy permits. Both **Bind DN and Bind Credential** must be updated as a matching pair. Never create a second account with higher privileges to shortcut ACL checks.
 
-## 7. IdP bên ngoài: xoay bí mật của client broker
+## 7. External IdP: Rotating Broker Client Secrets
 
-### 7.1. Xác định nơi sở hữu bí mật
+### 7.1. Identify Secret Ownership
 
-Trong tích hợp OIDC:
+In OIDC integration:
 
 ```text
-Người dùng -> Keycloak -> IdP bên ngoài
-                         -> trả kết quả tới callback của Keycloak
-Keycloak -> token endpoint của IdP, dùng client authentication theo cấu hình
-Keycloak -> tạo hoặc tiếp tục phiên của realm theo chính sách broker
+User -> Keycloak -> External IdP
+                      -> returns result to Keycloak callback
+Keycloak -> IdP token endpoint, using configured client authentication
+Keycloak -> creates or continues realm session per broker policy
 ```
 
-Client ID và secret phải thuộc bản đăng ký của Keycloak tại IdP ngoài. Chủ sở hữu IdP ngoài cấp hoặc thu hồi credential; Keycloak là nơi tiêu thụ. Phân công rõ hai bên trước lần xoay, tránh tình trạng một bên chỉ thay giá trị trong giao diện mà bên còn lại chưa tạo credential tương ứng.
+Client ID and secret belong to Keycloak's registration at the external IdP. The external IdP owner issues or revokes credentials; Keycloak is the consumer. Assign responsibilities clearly across both parties before rotation, avoiding one side updating UI values while the other has not generated the matching credential.
 
-Với phương thức client authentication bằng secret, tham chiếu Vault được đặt tại trường **Client Secret** của provider OIDC. Với phương thức dùng khóa/chữ ký, cần quy trình quản lý khóa tương ứng; không tự suy diễn rằng thay Client Secret sẽ thay mọi phương thức xác thực khác.
+For secret-based client authentication, place the Vault reference in the OIDC provider's **Client Secret** field. For key/signature-based methods, follow corresponding key management workflows; do not assume changing Client Secret changes other authentication methods.
 
-### 7.2. Một lần đăng nhập thành công có thể chưa dùng secret mới
+### 7.2. One Successful Login Might Not Exercise the New Secret
 
-Nếu người dùng đang có phiên SSO ở Keycloak, quay lại ứng dụng có thể không đi qua IdP ngoài. Ngay cả khi trình duyệt vẫn có phiên tại IdP ngoài, luồng phải thực sự đi qua các bước broker và xác thực client cần kiểm chứng.
+If a user holds an active SSO session at Keycloak, returning to an app may bypass the external IdP. Even if the browser holds a session at the external IdP, the flow must genuinely execute broker steps and client authentication being verified.
 
-Sau cập nhật:
+After updating:
 
-1. Dùng tài khoản thử, khởi tạo luồng đăng nhập qua đúng alias của IdP ngoài.
-2. Bảo đảm thực hiện callback và bước trao đổi cần client authentication theo flow đang dùng.
-3. Quan sát kết quả ở Keycloak và nhật ký phía IdP ngoài bằng mã tương quan an toàn.
-4. Xác nhận đúng bản đăng ký client, endpoint, phương thức xác thực và credential/version mới nếu nhà cung cấp có thông tin đó.
-5. Thử trên các node hoặc vùng triển khai đại diện, sau đó thu hồi credential cũ.
+1. Using a test account, initiate login via the exact external IdP alias.
+2. Ensure callback and token exchange requiring client authentication run per the active flow.
+3. Observe results in Keycloak and external IdP logs using safe correlation IDs.
+4. Confirm the right client registration, endpoint, auth method, and new credential/version if reported by the provider.
+5. Test across representative nodes or regions, then revoke the old credential.
 
-Không ghi authorization code, client secret, upstream access token hoặc ID token đầy đủ vào log chỉ để đối chiếu. Khi cần debug tăng mức log, phải biết trường nào có thể xuất hiện và giới hạn thời gian cũng như người truy cập.
+Never log authorization codes, client secrets, upstream access tokens, or full ID tokens merely for correlation. When raising log levels to debug, know which fields might appear and bound duration and access.
 
-### 7.3. Thu hồi credential không đồng nghĩa kết thúc mọi phiên
+### 7.3. Revoking Credentials Does Not End Every Session
 
-Thu hồi client secret tại IdP ngoài chặn việc sử dụng credential đó theo chính sách nhà cung cấp, nhưng không mặc nhiên xóa:
+Revoking a client secret at the external IdP blocks further use of that credential per provider policy, yet does not inherently delete:
 
-- Phiên Keycloak đã tạo trước đó.
-- Token mà Keycloak đã phát hành cho ứng dụng.
-- Token hoặc phiên phía IdP ngoài được cấp trước khi thu hồi.
+- Previously created Keycloak sessions.
+- Tokens Keycloak already issued to applications.
+- Upstream IdP tokens or sessions issued before revocation.
 
-Khi xử lý sự cố, xác định riêng có cần kết thúc phiên, thu hồi token hoặc xử lý tài khoản liên kết hay không. Không chọn một hành động chỉ vì tên gọi đều chứa từ “secret” hoặc “token”.
+During incident response, decide separately whether to terminate sessions, revoke tokens, or handle linked accounts. Never assume identical behavior merely because items share the word "secret" or "token".
 
-Nếu nhà cung cấp hỗ trợ nhiều secret cùng hoạt động cho cùng client, ưu tiên cửa sổ chuyển tiếp ngắn: thêm mới, cập nhật mọi node, xác minh, rồi thu hồi cũ. Nếu chỉ có một secret, lập lịch phối hợp và dự kiến ảnh hưởng đến đăng nhập mới qua provider đó. Những phiên đang tồn tại không phải bằng chứng không có gián đoạn.
+If the provider supports multiple active secrets per client, prefer a short transition window: add new, update all nodes, verify, then revoke old. If only one secret is allowed, coordinate scheduling and anticipate impact on new logins via that provider. Existing sessions are not evidence of zero disruption.
 
-## 8. Runbook xoay bí mật cho cả ba loại kết nối
+## 8. Secret Rotation Runbook for All Three Connections
 
-### Bước 1: Chuẩn bị
+### Step 1: Prepare
 
-Xác định mục đích lần xoay: định kỳ, sắp hết hạn, thay đổi chủ sở hữu hay nghi ngờ rò rỉ. Kiểm kê realm, tài khoản/client, phiên bản đang dùng, node tiêu thụ và hệ thống đích.
+Identify the rotation trigger: routine, upcoming expiry, ownership change, or suspected leak. Inventory realm, account/client, current version, consuming nodes, and target systems.
 
-Trước khi thay đổi, làm rõ:
+Before changing anything, clarify:
 
-- Hệ thống đích có chấp nhận đồng thời hai credential hoặc hai tài khoản tương đương không?
-- Giá trị mới được phân phối bằng cách nào và mất tối đa bao lâu?
-- Keycloak/provider cần tạo kết nối mới, làm mới cấu hình hay restart không?
-- Có tài khoản quản trị khẩn cấp và đường truy cập quản trị không phụ thuộc chính kết nối đang thay đổi không?
-- Điều kiện dừng, rollback và thời điểm thu hồi cũ là gì?
+- Does the target system accept two credentials or two equivalent accounts simultaneously?
+- How is the new value distributed and what is the maximum propagation delay?
+- Does Keycloak/provider need new connections, config refresh, or restarts?
+- Are emergency admin accounts and admin access paths independent of the connection being changed?
+- What are abort conditions, rollback steps, and old-credential revocation timing?
 
-Tài khoản khẩn cấp phải được bảo vệ chặt, kiểm toán và thử theo lịch, không biến thành một tài khoản dùng hằng ngày để né IdP doanh nghiệp.
+Emergency accounts must be tightly protected, audited, and tested on schedule rather than becoming daily accounts to bypass enterprise IdPs.
 
-### Bước 2: Cấp giá trị mới ở nguồn sở hữu
+### Step 2: Issue the New Value at the Owning Source
 
-Tạo credential bằng cơ chế được nhà cung cấp hỗ trợ. Chọn entropy, thời hạn và phạm vi theo chính sách; không tự đặt một mật khẩu dễ nhớ để gửi qua chat cho người triển khai.
+Create credentials via provider-supported mechanisms. Pick entropy, lifetime, and scope per policy; never invent memorable passwords and paste them in chat to deployers.
 
-Nếu dùng cơ chế chồng lấn, giữ credential cũ trong khoảng được phê duyệt. Nếu nguồn chỉ có một credential, việc thay đổi bắt đầu cửa sổ có khả năng gián đoạn; cần đồng bộ thời điểm với bên vận hành Keycloak.
+If using overlap, keep the old credential for the approved window. If the source allows only one credential, changing it begins a potential interruption window; synchronize timing with Keycloak operators.
 
-### Bước 3: Cập nhật kho và phân phối
+### Step 3: Update Store and Distribute
 
-Tạo phiên bản mới trong kho, giữ metadata tham chiếu thay đổi và cấp quyền đọc đúng workload. Cập nhật ánh xạ hoặc alias nếu quy trình dùng bí mật có phiên bản bất biến.
+Create a new version in the store, maintain change-reference metadata, and grant read access to the right workloads. Update mappings or aliases if processes reference immutable secret versions.
 
-Theo dõi từng node đã nhận phiên bản nào bằng metadata của bộ phân phối, không bằng cách in giá trị bí mật. Nếu cần thay thế cặp định danh/credential, bảo đảm hai trường chuyển nhất quán. Một node dùng username mới với mật khẩu cũ có thể tạo ra lỗi và khóa tài khoản ngoài ý muốn.
+Track which nodes received which version using distributor metadata rather than printing secret values. When swapping an identity/credential pair, ensure both fields transition atomically. A node pairing a new username with an old password can cause failures and unintended account lockouts.
 
-### Bước 4: Kiểm chứng bằng kết nối và luồng mới
+### Step 4: Verify with Fresh Connections and Flows
 
-| Loại kết nối | Phép thử tối thiểu có ý nghĩa |
+| Connection type | Minimum meaningful test |
 |---|---|
-| SMTP | Phiên xác thực mới, gửi thư thử và xác nhận nhận thư |
-| SMTP lấy token | Lấy access token mới bằng credential mới rồi gửi thư |
-| LDAP | Bind trên kết nối mới, truy vấn được người dùng thử, đăng nhập hoặc tác vụ federation đại diện |
-| IdP OIDC | Luồng broker mới có trao đổi token và client authentication đúng cấu hình |
+| SMTP | New auth session, send test mail, confirm receipt |
+| Token-based SMTP | Acquire fresh access token with new credential then send mail |
+| LDAP | Bind on fresh connection, query test user, representative login or federation task |
+| OIDC IdP | Fresh broker flow executing token exchange and configured client auth |
 
-Kiểm tra thêm khởi động lại một node đại diện nếu phù hợp môi trường. Một tiến trình đang giữ credential cũ trong bộ nhớ có thể hoạt động, trong khi node được tạo mới không đọc được file hoặc tham chiếu.
+Also test restarting a representative node if appropriate for the environment. A running process holding old credentials in memory can succeed while newly spawned nodes fail to read files or references.
 
-### Bước 5: Thu hồi cũ rồi xác minh lại
+### Step 5: Revoke Old Credential and Re-Verify
 
-Khi mọi nơi tiêu thụ đã chuyển và phép thử đạt, thu hồi credential cũ tại **hệ thống cấp credential**. Xóa bản sao khỏi kho tiêu thụ không tự vô hiệu hóa mật khẩu vẫn được SMTP, LDAP hoặc IdP ngoài chấp nhận.
+Once all consumers have switched and tests pass, revoke the old credential at the **issuing system**. Deleting copies from consumer stores does not invalidate passwords still accepted by SMTP, LDAP, or external IdPs.
 
-Sau thu hồi, thực hiện lại phép thử bằng kết nối mới. Nếu có cách kiểm thử an toàn, xác nhận credential cũ không còn được nguồn chấp nhận. Không lặp lại thử mật khẩu sai nhiều lần đến mức kích hoạt khóa tài khoản hoặc cảnh báo tràn ngập.
+After revocation, re-run verification with fresh connections. If a safe test exists, confirm the old credential is no longer accepted by the source. Do not repeat bad-password attempts enough to trigger account lockouts or alert floods.
 
-Cập nhật tồn kho, hạn tiếp theo và bằng chứng đóng thay đổi. Xử lý phiên bản cũ trong backup theo chính sách giữ dữ liệu; không khẳng định bí mật đã biến mất khỏi mọi bản sao chỉ vì đã xóa một entry trong kho.
+Update inventory, next expiry, and closure evidence. Handle old versions in backups per retention policy; never claim a secret vanished from all copies merely because an entry was deleted from the store.
 
-## 9. Rollback, sự cố rò rỉ và phục hồi
+## 9. Rollback, Leak Incidents, and Recovery
 
-### 9.1. Rollback phải khớp trạng thái ở hai phía
+### 9.1. Rollback Must Match State on Both Sides
 
-Quay lại cấu hình Keycloak cũ chỉ có tác dụng nếu hệ thống đích còn chấp nhận credential cũ. Nếu nó đã bị thu hồi hoặc mật khẩu nguồn đã đổi, khôi phục file cũ sẽ làm lỗi kéo dài.
+Reverting Keycloak configuration works only if the target system still accepts the old credential. If it was revoked or the source password changed, restoring old files prolongs outages.
 
-Với xoay định kỳ dùng hai credential, rollback có thể quay về giá trị cũ còn an toàn trong cửa sổ đã định. Với mô hình một credential, thường cần phối hợp đặt lại ở nguồn hoặc cấp một giá trị mới khác. Ghi rõ hành động tại kho và tại nhà cung cấp; không mô tả rollback bằng một câu chung “restore config”.
+With dual-credential routine rotation, rollback can revert to the still-safe old value within the defined window. With single-credential models, rollback usually requires coordinating a reset at the source or issuing another new value. Document actions at both store and provider; never summarize rollback as "restore config".
 
-### 9.2. Bí mật đã lộ cần được thu hồi, không chỉ xóa dấu vết
+### 9.2. Leaked Secrets Must Be Revoked, Not Just Scrubbed
 
-Nếu một secret bị commit vào Git hoặc xuất hiện trong log:
+If a secret was committed to Git or appeared in logs:
 
-1. Xác định credential, môi trường, quyền và thời gian có thể bị sử dụng.
-2. Thu hồi hoặc thay thế tại hệ thống đích, phân phối giá trị mới và kiểm chứng các luồng cần thiết.
-3. Điều tra hành vi sử dụng bất thường tại SMTP, LDAP hoặc IdP ngoài.
-4. Xử lý các bản sao trong Git, artifact, log hoặc kênh chia sẻ theo chính sách tổ chức.
-5. Sửa nguyên nhân rò rỉ để lần xoay tiếp theo không lặp lại.
+1. Identify credential, environment, permissions, and potential exposure window.
+2. Revoke or replace at target system, distribute new value, and verify required flows.
+3. Audit for anomalous usage at SMTP, LDAP, or external IdPs.
+4. Handle copies in Git, artifacts, logs, or shared channels per organizational policy.
+5. Fix the leak vector so subsequent rotations do not repeat it.
 
-Xóa dòng khỏi nhánh Git hiện tại không làm credential mất hiệu lực. Khi credential cũ có khả năng bị kẻ khác sử dụng, không kéo dài cửa sổ chồng lấn chỉ để tránh một chút gián đoạn. Đồng thời, không rollback về giá trị đã bị lộ.
+Deleting lines from the current Git branch does not invalidate the credential. When an old credential may be used by outsiders, do not prolong an overlap window merely to avoid brief disruption. Likewise, never roll back to a compromised value.
 
-Hậu quả cần đánh giá theo từng quyền: SMTP có thể bị lạm dụng gửi thư; LDAP có thể bị đọc hoặc thay đổi dữ liệu trong phạm vi ACL; client secret của IdP có thể bị dùng ở những flow và điều kiện mà bản đăng ký client cho phép. Không khẳng định lộ bất kỳ một secret nào cũng tự động cho phép đăng nhập thành mọi người dùng.
+Consequences must be assessed per permission set: SMTP may be abused to send spam; LDAP may be read or modified within ACL bounds; IdP client secrets may be used across allowed flows and conditions. Never claim leaking any secret automatically grants login access as every user.
 
-### 9.3. Sao lưu realm chưa đủ để khôi phục kết nối
+### 9.3. Realm Backups Alone Cannot Restore Connections
 
-Một bản sao cấu hình chỉ giữ `${vault.ldapBindPassword}` cần kho ngoài và mapping tương ứng mới hoạt động. Ngược lại, bản sao có giá trị cũ có thể không dùng được vì hệ thống đích đã thu hồi nó.
+A config backup containing only `${vault.ldapBindPassword}` requires the external store and matching mappings to function. Conversely, a backup containing old raw values may fail because target systems already revoked them.
 
-Kịch bản phục hồi phải kiểm tra:
+Recovery scenarios must verify:
 
-- Quyền workload lấy secret ở môi trường phục hồi.
-- Tên realm, resolver, alias và đường mount còn khớp nhau.
-- Hệ thống đích chấp nhận đúng credential được khôi phục hoặc cấp lại.
-- Truststore/chứng thư và DNS/egress vẫn đúng.
-- Không hồi sinh một giá trị đã bị thu hồi vì sự cố.
+- Workload permissions to fetch secrets in the recovery environment.
+- Realm names, resolvers, aliases, and mount paths still match.
+- Target systems accept the restored or re-issued credentials.
+- Truststores/certificates and DNS/egress remain correct.
+- No value previously revoked due to an incident is resurrected.
 
-Thử phục hồi bằng một luồng mới của từng kết nối. Trạng thái tiến trình “running” không chứng minh gửi email, bind LDAP và đăng nhập broker đã hoạt động.
+Test recovery with a fresh flow for each connection. A process status of "running" does not prove email sending, LDAP binding, and broker logins work.
 
-## 10. Quan sát và phân quyền vận hành
+## 10. Observability and Operational Access Control
 
-### 10.1. Thu thập kết quả, không thu thập bí mật
+### 10.1. Collect Outcomes, Not Secrets
 
-Những dữ liệu quan sát hữu ích gồm:
+Useful observability data includes:
 
-- Kết quả kết nối theo loại provider, realm và vùng/node.
-- Mã lỗi hoặc nhóm lỗi: DNS, TLS, timeout, xác thực, thiếu quyền, bị giới hạn tần suất.
-- Phiên bản bí mật theo metadata được quản lý.
-- Thời điểm đổi cấu hình, người hoặc workload thực hiện, tham chiếu thay đổi.
-- Số lần gửi email lỗi, bind mới lỗi và đăng nhập broker lỗi sau thay đổi.
+- Connection results by provider type, realm, and region/node.
+- Error codes or categories: DNS, TLS, timeout, auth, missing permissions, rate limiting.
+- Secret version via managed metadata.
+- Config change timestamp, acting user/workload, change reference.
+- Failed emails, failed fresh binds, and failed broker logins post-change.
 
-Tránh dùng user email, token hoặc secret làm nhãn metrics; ngoài rò rỉ dữ liệu, cách đó còn có thể tạo số lượng nhãn quá lớn. Một dashboard xanh cho CPU và health endpoint không thay thế kiểm tra các phụ thuộc xác thực này.
+Avoid using user emails, tokens, or secrets as metric labels; besides leaking data, that creates high cardinality. A green dashboard for CPU and health endpoints does not replace checking these authentication dependencies.
 
-### 10.2. Tách các quyền có tác động khác nhau
+### 10.2. Separate Privileges with Distinct Blast Radii
 
-| Vai trò vận hành | Quyền cần cân nhắc | Giới hạn cần có |
+| Operational role | Permissions to consider | Necessary boundary |
 |---|---|---|
-| Quản trị cấu hình realm | Sửa endpoint, provider, tham chiếu | Không mặc định có quyền đọc toàn bộ kho secret |
-| Quản trị kho bí mật | Cấp phiên bản và quyền tiêu thụ | Không mặc định có quyền thay flow đăng nhập hoặc client |
-| Workload Keycloak | Đọc các secret cần dùng | Không được ghi hoặc đọc mọi môi trường |
-| Pipeline triển khai | Phân phối tham chiếu/cấu hình | Hạn chế khả năng xuất giá trị thật vào log và artifact |
-| Người ứng cứu | Thao tác khẩn cấp theo phạm vi sự cố | Có kiểm toán và thời hạn quyền phù hợp |
+| Realm config admin | Edit endpoints, providers, references | Not granted read access to all secret stores by default |
+| Secret store admin | Issue versions and grant consumer access | Not granted rights to alter login flows or clients by default |
+| Keycloak workload | Read needed secrets | Cannot write or read across all environments |
+| Deployment pipeline | Distribute references/configs | Restricted from outputting raw values to logs and artifacts |
+| Incident responder | Emergency actions scoped to incident | Audited and time-bounded privileges |
 
-Sự tách biệt này giảm thao tác nhầm và phạm vi lộ lọt. Nó không tạo cách ly tuyệt đối nếu một người vẫn có quyền điều khiển tiến trình Keycloak hoặc thay endpoint tùy ý. Đánh giá quyền hiệu lực, không chỉ tên role trong giao diện.
+This separation reduces accidental edits and exposure scope. It does not create absolute isolation if one person holds full control over the Keycloak process or can freely redirect endpoints. Evaluate effective permissions, not just role names in the UI.
 
-## 11. Bài tập tình huống
+## 11. Scenario Exercise
 
-Realm `learning` có ba node Keycloak. SMTP cho phép hai app password hoạt động đồng thời. LDAP chỉ cho một mật khẩu hiện hành của tài khoản bind. IdP ngoài cho phép hai client secret với hạn dùng riêng.
+Realm `learning` runs three Keycloak nodes. SMTP allows two app passwords active simultaneously. LDAP permits only one active password for the bind account. External OIDC IdP allows two client secrets with separate expirations.
 
-Đội vận hành cập nhật file secret trên hai node, nhưng node thứ ba không nhận bản mới. Dashboard hệ thống vẫn xanh. Đăng nhập của quản trị viên vẫn thành công vì đã có phiên SSO.
+Operations updates secret files on two nodes, while the third node misses the new version. System health dashboards remain green. Admin logins still succeed because of existing SSO sessions.
 
-**Cần giải quyết:**
+**Tasks to solve:**
 
-1. Vì sao các dấu hiệu đang quan sát chưa đủ để đóng lần xoay?
-2. Cần thử gì cho từng kết nối?
-3. Xử lý LDAP thế nào nếu không có cửa sổ chấp nhận mật khẩu cũ và mới?
-4. Khi nào được thu hồi credential SMTP và IdP cũ?
+1. Why are observed signals insufficient to close the rotation?
+2. What must be tested for each connection?
+3. How do you handle LDAP without a dual-password overlap window?
+4. When may old SMTP and IdP credentials be revoked?
 
-**Hướng phân tích:**
+**Analysis approach:**
 
-- Health của tiến trình và phiên SSO hiện hữu không chứng minh credential mới được dùng. Node thứ ba có thể tiếp tục dùng giá trị cũ, hoặc sẽ lỗi khi phải tạo kết nối mới.
-- Với SMTP, thử một phiên xác thực và gửi thư mới trên các node. Với LDAP, tạo bind mới và truy vấn phù hợp. Với IdP, thực hiện luồng broker thật tới bước client authentication cần kiểm chứng.
-- Với LDAP, có thể phối hợp cửa sổ ngắn để đổi đồng thời hoặc dùng bind account thứ hai có quyền đúng phạm vi nếu chính sách cho phép. Phải cập nhật đúng cặp Bind DN/credential và kiểm tra các LDAP replica.
-- Chỉ thu hồi SMTP và IdP cũ khi các node đã nhận phiên bản mới và các luồng mới đạt. Sau thu hồi phải thử lại, vì giai đoạn chồng lấn có thể che việc một node vẫn dùng giá trị cũ.
+- Process health and existing SSO sessions do not prove new credentials are in use. The third node may keep using old values or fail once it must open new connections.
+- For SMTP, test a new authenticated session and email delivery across nodes. For LDAP, open a new bind and run an appropriate query. For IdP, execute a genuine broker flow through the client authentication step under verification.
+- For LDAP, coordinate a short cutover window for simultaneous update or use a second bind account with matching scoped permissions if policy allows. Update the exact Bind DN/credential pair and check LDAP replicas.
+- Revoke old SMTP and IdP credentials only after all nodes receive new versions and fresh flows pass. Re-test post-revocation, since overlap can mask a node still using old values.
 
-Mẫu biên bản hoàn thành có thể chỉ chứa metadata:
+A completion record template containing metadata only:
 
 ```text
-Realm và tích hợp: learning / loại kết nối
-Credential identity: tài khoản hoặc client ID
-Kho/alias và phiên bản mới: tham chiếu, không có giá trị
-Các node đã nhận: danh sách và thời điểm
-Phép thử kết nối mới: kết quả, mã tương quan
-Phép thử nghiệp vụ: gửi thư / federation / broker
-Thu hồi credential cũ: thời điểm và hệ thống thực hiện
-Kiểm chứng sau thu hồi: kết quả
-Hạn tiếp theo, chủ sở hữu, tham chiếu thay đổi: theo quy trình
+Realm and integration: learning / connection type
+Credential identity: account or client ID
+Store/alias and new version: reference, no value
+Nodes updated: list and timestamps
+New connection test: result, correlation ID
+Business flow test: email / federation / broker
+Old credential revocation: timestamp and system
+Post-revocation verification: result
+Next expiry, owner, change reference: per process
 ```
 
-Quản lý tốt bí mật tích hợp đòi hỏi theo dõi cả **nơi cấp**, **nơi lưu**, **nơi phân phối**, **nơi dùng** và **nơi thu hồi**. Chỉ khi một kết nối mới được xác thực đúng bằng phiên bản mới và giá trị cũ đã mất quyền tại hệ thống đích, lần xoay mới có bằng chứng hoàn thành phù hợp.
+Properly managing integration secrets requires tracking **issuance**, **storage**, **distribution**, **consumption**, and **revocation**. Only when fresh connections authenticate cleanly with the new version and the old value loses access at the target system does a rotation have proper proof of completion.

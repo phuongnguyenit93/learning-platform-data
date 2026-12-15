@@ -1,182 +1,182 @@
-# Password policy — Xây dựng chính sách mật khẩu an toàn và dễ sử dụng
+# Password policy — Building a secure and usable password policy
 
-**Password policy** là tập hợp quy tắc và kiểm soát xác định cách người dùng tạo, chọn, lưu trữ, sử dụng, thay đổi và khôi phục mật khẩu. Một chính sách tốt cần giảm khả năng đoán, tái sử dụng và đánh cắp mật khẩu, đồng thời hỗ trợ người dùng sử dụng mật khẩu dài, độc nhất và password manager. Chỉ yêu cầu thêm chữ hoa, chữ số và ký tự đặc biệt không đủ để bảo vệ tài khoản.
+A **password policy** is the set of rules and controls that define how users create, choose, store, use, change, and recover passwords. A good policy must reduce the likelihood of password guessing, reuse, and theft while supporting users in using long, unique passwords and password managers. Simply requiring uppercase letters, digits, and special characters is not enough to protect accounts.
 
-Trong hệ thống authentication, mật khẩu là credential thuộc nhóm **điều người dùng biết (knowledge)**. Máy chủ kiểm tra mật khẩu để xác thực tài khoản, sau đó tạo phiên hoặc token theo chính sách. Mật khẩu không tự chứng minh danh tính pháp lý, không quyết định quyền truy cập và không chống phishing. Chính sách phải kết hợp kiểm soát ở thời điểm tạo mật khẩu, lưu trữ verifier, đăng nhập, thay đổi, phát hiện lạm dụng, MFA và recovery.
+In an authentication system, a password is a credential in the **something you know (knowledge)** category. The server checks the password to authenticate the account, then creates a session or token according to policy. A password does not prove legal identity on its own, does not determine authorization, and does not resist phishing. The policy must combine controls at password creation, verifier storage, login, password change, abuse detection, MFA, and recovery.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Thiết kế quy tắc độ dài, danh sách mật khẩu bị cấm, kiểm tra mật khẩu đã lộ và hỗ trợ password manager.
-2. Giải thích vì sao độ dài và tính độc nhất quan trọng hơn quy tắc thành phần cứng nhắc.
-3. Chọn cách lưu password verifier bằng thuật toán dẫn xuất mật khẩu có salt và chi phí phù hợp.
-4. Thiết kế luồng đăng ký, đăng nhập, đổi mật khẩu, reset mật khẩu và thu hồi phiên.
-5. Phòng chống brute force, password spraying, credential stuffing, phishing và rò rỉ thông tin tài khoản.
-6. Phân biệt chính sách mật khẩu cho SFA với mật khẩu là một phần của MFA.
-7. Viết tiêu chí kiểm thử và vận hành chính sách mật khẩu mà không làm người dùng hợp lệ bị khóa ngoài.
+1. Design length rules, banned password lists, breached-password checks, and password manager support.
+2. Explain why length and uniqueness matter more than rigid composition rules.
+3. Choose how to store password verifiers using a password derivation algorithm with salt and appropriate cost.
+4. Design registration, login, password change, password reset, and session revocation flows.
+5. Defend against brute force, password spraying, credential stuffing, phishing, and account information disclosure.
+6. Distinguish password policies for SFA from passwords used as one part of MFA.
+7. Write test and operational criteria for password policies without locking out legitimate users.
 
-## 2. Password policy giải quyết vấn đề gì?
+## 2. What problems does a password policy solve?
 
-Mật khẩu được dùng rộng rãi vì dễ triển khai và không đòi hỏi thiết bị chuyên biệt. Nhưng người dùng thường phải ghi nhớ quá nhiều mật khẩu, dẫn tới những hành vi có thể dự đoán:
+Passwords are widely used because they are easy to deploy and require no specialized hardware. However, users often have to remember too many passwords, leading to predictable behaviors:
 
-- Dùng một mật khẩu cho nhiều dịch vụ.
-- Chọn chuỗi ngắn, phổ biến, tên riêng hoặc mẫu bàn phím.
-- Thêm một ký tự hoặc thay số theo mùa khi hệ thống bắt đổi định kỳ.
-- Ghi mật khẩu vào nơi không an toàn hoặc chia sẻ qua tin nhắn.
-- Dễ bị lừa nhập mật khẩu vào website giả mạo.
-- Dùng mật khẩu đã lộ trong một vụ vi phạm ở dịch vụ khác.
+- Reusing a single password across many services.
+- Choosing short, common strings, proper names, or keyboard patterns.
+- Appending one character or rotating seasonal numbers when forced to change periodically.
+- Writing passwords down in insecure places or sharing them via messaging apps.
+- Being tricked into entering passwords on fake websites.
+- Using passwords already exposed in a breach at another service.
 
-Kẻ tấn công cũng có nhiều cách thử: đoán trực tuyến, dùng danh sách mật khẩu rò rỉ, thử một mật khẩu phổ biến trên nhiều tài khoản, hoặc lấy password verifier từ database để đoán ngoại tuyến. Chính sách cần xác định **mối đe dọa nào được xử lý ở từng lớp**.
+Attackers also have many ways to probe: online guessing, using leaked password lists, testing one common password across many accounts, or obtaining password verifiers from a database for offline guessing. The policy must define **which threat is addressed at each layer**.
 
-| Mối đe dọa | Mục tiêu của chính sách |
+| Threat | Policy objective |
 | --- | --- |
-| Mật khẩu yếu/dễ đoán | Khuyến khích mật khẩu dài, chặn mật khẩu phổ biến và dễ dự đoán. |
-| Tái sử dụng mật khẩu | Hỗ trợ password manager và kiểm tra mật khẩu đã bị lộ. |
-| Brute force/password spraying | Giới hạn tốc độ, phát hiện hành vi và bảo vệ endpoint đăng nhập. |
-| Credential stuffing | Phát hiện credential đã lộ, giảm khả năng dùng lại và áp dụng MFA. |
-| Database bị đánh cắp | Lưu verifier bằng KDF phù hợp, salt riêng và tham số chi phí cao. |
-| Phishing | Khuyến khích passkey/phương thức chống phishing; mật khẩu đơn lẻ không thể tự chống phishing. |
-| Recovery bị lạm dụng | Bảo vệ reset token, xác minh yêu cầu và thu hồi phiên thích hợp. |
+| Weak/guessable passwords | Encourage long passwords and block common, predictable passwords. |
+| Password reuse | Support password managers and check against breached passwords. |
+| Brute force/password spraying | Rate limiting, behavioral detection, and login endpoint protection. |
+| Credential stuffing | Detect compromised credentials, reduce reuse, and enforce MFA. |
+| Stolen database | Store verifiers with an appropriate KDF, unique salt, and high cost parameters. |
+| Phishing | Encourage passkeys/phishing-resistant methods; a standalone password cannot resist phishing. |
+| Recovery abuse | Protect reset tokens, verify requests, and revoke sessions appropriately. |
 
-## 3. Nguyên tắc cốt lõi: dài, độc nhất và dễ dùng
+## 3. Core principles: long, unique, and usable
 
-### 3.1. Ưu tiên độ dài
+### 3.1. Prioritize length
 
-Mật khẩu dài làm tăng không gian tìm kiếm nếu được chọn đủ ngẫu nhiên. Một chuỗi ngắn nhưng có nhiều loại ký tự vẫn có thể dễ đoán nếu theo mẫu phổ biến, ví dụ một từ điển cộng với năm sinh và dấu chấm than.
+Long passwords increase the search space when chosen with sufficient randomness. A short string with many character classes can still be easy to guess if it follows a common pattern, such as a dictionary word plus a birth year and an exclamation mark.
 
-**Độ dài không đồng nghĩa với độ khó đoán tuyệt đối.** Một câu dài trích từ lời bài hát hoặc thông tin công khai vẫn có thể xuất hiện trong danh sách từ điển. Cần kết hợp độ dài với danh sách chặn, kiểm tra mật khẩu bị lộ và hướng dẫn người dùng chọn mật khẩu độc nhất.
+**Length does not automatically mean absolute unpredictability.** A long sentence taken from song lyrics or public information can still appear in dictionary lists. Combine length with blocklists, breached-password checks, and guidance encouraging users to pick unique passwords.
 
-Theo **NIST SP 800-63B-4 (2025)**, khi hệ thống áp dụng bộ hướng dẫn này, verifier phải yêu cầu mật khẩu dài ít nhất **15 ký tự** nếu mật khẩu là yếu tố duy nhất; verifier **có thể** cho phép tối thiểu **8 ký tự** nếu mật khẩu chỉ được dùng như một phần của MFA. Verifier cũng phải hỗ trợ độ dài tối đa ít nhất **64 ký tự**. Mốc 8 ký tự là quyền cho phép trong ngữ cảnh MFA, không phải khuyến nghị hạ mọi mật khẩu xuống mức đó. Có thể đặt yêu cầu nghiêm hơn theo rủi ro và quy định áp dụng. **Luôn xác định đúng phiên bản và phạm vi tiêu chuẩn trước khi tuyên bố tuân thủ.**
+According to **NIST SP 800-63B-4 (2025)**, when a system applies this guideline, verifiers must require passwords of at least **15 characters** if the password is the sole factor; verifiers **may** allow a minimum of **8 characters** if the password is used only as part of MFA. Verifiers must also support a maximum length of at least **64 characters**. The 8-character threshold is a permission in the MFA context, not a recommendation to lower all passwords to that level. Stricter requirements can be set based on risk and applicable regulations. **Always verify the exact standard version and scope before claiming compliance.**
 
-### 3.2. Cho phép mật khẩu dài và passphrase
+### 3.2. Allow long passwords and passphrases
 
-Cho phép người dùng tạo passphrase gồm nhiều từ, dấu cách và ký tự Unicode nếu nền tảng hỗ trợ an toàn. Hệ thống không nên từ chối một mật khẩu dài chỉ vì nó vượt giới hạn ngắn tùy tiện của giao diện.
+Allow users to create passphrases made of multiple words, spaces, and Unicode characters if the platform supports them safely. Systems should not reject a long password just because it exceeds an arbitrary short UI limit.
 
-Cần xác định rõ cách đo độ dài:
+Clearly define how length is measured:
 
-- Dùng cùng một quy tắc đo ở giao diện, API và verifier; tránh một thành phần đếm byte UTF-8 trong khi thành phần khác đếm code point.
-- Không cắt cụt mật khẩu ở một độ dài cố định mà không thông báo; xác minh toàn bộ giá trị đã nhận.
-- Giới hạn trên phải đủ lớn để ngăn request quá tải hoặc lạm dụng tài nguyên, nhưng không được biến thành giới hạn thấp làm giảm chất lượng mật khẩu.
-- Nếu chuẩn hóa Unicode, phải áp dụng nhất quán trong đăng ký, xác minh, đổi và reset; không tự ý thay đổi mật khẩu cũ khi chưa có kế hoạch tương thích.
-- Không trim hoặc đổi chữ hoa/chữ thường của mật khẩu trừ khi một quy tắc chuẩn hóa được công bố và áp dụng nhất quán. Mật khẩu thường phân biệt chữ hoa/chữ thường.
+- Use the same measurement rule across the UI, API, and verifier; avoid having one component count UTF-8 bytes while another counts code points.
+- Do not truncate passwords at a fixed length without notice; verify the entire received value.
+- The upper limit must be large enough to prevent oversized requests or resource abuse, without turning into a low cap that degrades password quality.
+- If Unicode normalization is performed, apply it consistently during registration, verification, change, and reset; do not arbitrarily alter legacy passwords without a compatibility plan.
+- Do not trim or change the case of passwords unless a documented normalization rule is published and applied consistently. Passwords are generally case-sensitive.
 
-### 3.3. Tránh quy tắc thành phần cứng nhắc
+### 3.3. Avoid rigid composition rules
 
-Yêu cầu mọi mật khẩu phải có ít nhất một chữ hoa, một chữ thường, một số và một ký tự đặc biệt thường khiến người dùng chọn mẫu dễ đoán như Password1! hoặc thay ký tự theo quy luật. Các quy tắc này không đảm bảo entropy và có thể cản trở password manager tạo chuỗi ngẫu nhiên tốt.
+Requiring every password to contain at least one uppercase letter, one lowercase letter, one digit, and one special character often drives users toward predictable patterns like `Password1!` or systematic character substitutions. These rules do not guarantee entropy and can interfere with password managers generating strong random strings.
 
-Nên tập trung vào:
+Focus instead on:
 
-- Độ dài tối thiểu theo mức rủi ro và chuẩn áp dụng.
-- Danh sách chặn mật khẩu phổ biến, dễ đoán hoặc đã bị lộ.
-- Hỗ trợ passphrase, khoảng trắng và password manager.
-- Kiểm tra mật khẩu mới có trùng mật khẩu hiện tại hoặc lịch sử theo chính sách.
-- Kiểm soát đăng nhập và MFA phù hợp.
+- Minimum length aligned with risk and applicable standards.
+- Blocklists of common, guessable, or breached passwords.
+- Support for passphrases, spaces, and password managers.
+- Checking whether the new password matches the current password or history per policy.
+- Appropriate login controls and MFA.
 
-### 3.4. Không bắt đổi mật khẩu định kỳ nếu không có lý do
+### 3.4. Do not force periodic password rotation without cause
 
-Ép đổi mật khẩu sau mỗi 30/60/90 ngày có thể khiến người dùng chỉ thay đổi rất nhỏ, ghi mật khẩu ra giấy hoặc lặp lại chu kỳ dễ đoán. Nên yêu cầu đổi khi có bằng chứng hoặc lý do hợp lý, chẳng hạn:
+Forcing password changes every 30/60/90 days can lead users to make minimal variations, write passwords down on paper, or repeat predictable cycles. Require changes when there is evidence or valid cause, such as:
 
-- Có dấu hiệu mật khẩu bị lộ hoặc được sử dụng trái phép.
-- Mật khẩu xuất hiện trong danh sách credential đã bị xâm phạm.
-- Người dùng chủ động đổi hoặc nghi ngờ tài khoản bị chiếm.
-- Quản trị viên cần xử lý sự cố có căn cứ.
-- Chính sách pháp lý/hợp đồng áp dụng yêu cầu cụ thể.
+- Signs that the password was exposed or used without authorization.
+- The password appears in a compromised credential list.
+- The user proactively changes it or suspects account takeover.
+- An administrator needs to handle a substantiated incident.
+- Specific legal/contractual policies require it.
 
-Nếu phải đổi do sự cố, cần hướng dẫn người dùng tạo mật khẩu mới độc nhất và cân nhắc thu hồi phiên/token hiện có. Đổi mật khẩu không tự động thu hồi mọi access token đã phát hành nếu kiến trúc không hỗ trợ điều đó.
+When a change is required due to an incident, guide the user to create a new unique password and consider revoking existing sessions/tokens. Changing a password does not automatically revoke all issued access tokens if the architecture does not support it.
 
-## 4. Định nghĩa chính sách cụ thể
+## 4. Defining concrete policy rules
 
-Một chính sách nên được ghi thành quy tắc có thể kiểm thử, thay vì câu chung chung như “mật khẩu phải mạnh”.
+A policy should be written as testable rules rather than vague statements like "passwords must be strong."
 
-| Thuộc tính | Quy tắc thiết kế gợi ý | Lý do |
+| Attribute | Suggested design rule | Rationale |
 | --- | --- | --- |
-| Độ dài tối thiểu | Theo NIST SP 800-63B-4: 15 ký tự khi là yếu tố duy nhất; có thể là 8 khi chỉ là một phần của MFA; đánh giá thêm yêu cầu pháp lý và rủi ro. | Độ dài giúp tăng chi phí đoán. |
-| Độ dài tối đa | Hỗ trợ độ dài tối đa ít nhất 64 ký tự theo NIST SP 800-63B-4, đồng thời đặt giới hạn request chống DoS hợp lý. | Không loại bỏ password manager và chuỗi ngẫu nhiên dài. |
-| Bộ ký tự | Hỗ trợ Unicode và khoảng trắng nếu stack xử lý nhất quán. | Cho phép người dùng chọn passphrase tự nhiên. |
-| Composition rules | Tránh bắt buộc mẫu chữ hoa/số/ký tự đặc biệt theo khuôn. | Tránh mẫu dễ đoán và trải nghiệm kém. |
-| Blocklist | Chặn mật khẩu phổ biến, dễ đoán, mặc định của tổ chức và đã bị lộ. | Giảm mật khẩu yếu dù đủ độ dài. |
-| Password reuse | Khuyến khích mật khẩu độc nhất; cân nhắc kiểm tra lịch sử theo yêu cầu tổ chức. | Giảm tác động credential stuffing. |
-| Password manager | Cho phép paste, autofill và công cụ tạo mật khẩu. | Giúp người dùng tạo và quản lý bí mật độc nhất. |
-| Thay đổi định kỳ | Không ép đổi theo lịch nếu không có căn cứ. | Tránh thay đổi hình thức và hành vi ghi chép không an toàn. |
-| Reset | Token ngẫu nhiên, thời hạn ngắn, dùng một lần, giới hạn gửi/thử. | Tránh biến recovery thành lối tắt chiếm tài khoản. |
-| Lưu trữ | KDF chuyên dụng, salt riêng, chi phí phù hợp và nâng cấp tham số. | Giảm tốc độ đoán ngoại tuyến khi database bị lộ. |
-| Đăng nhập | Rate limit đa chiều, phát hiện lạm dụng, thông báo lỗi không tiết lộ tài khoản. | Giảm tấn công trực tuyến và enumeration. |
+| Minimum length | Per NIST SP 800-63B-4: 15 characters when sole factor; may be 8 when part of MFA; also evaluate legal and risk requirements. | Length raises the cost of guessing. |
+| Maximum length | Support a maximum of at least 64 characters per NIST SP 800-63B-4, while setting reasonable request limits against DoS. | Avoids blocking password managers and long random strings. |
+| Character set | Support Unicode and spaces if the stack handles them consistently. | Allows users to choose natural passphrases. |
+| Composition rules | Avoid enforcing rigid uppercase/number/special-character templates. | Avoids predictable patterns and poor UX. |
+| Blocklist | Block common, predictable, organization-default, and breached passwords. | Reduces weak passwords even when length is met. |
+| Password reuse | Encourage unique passwords; consider history checks per organizational requirements. | Reduces credential stuffing impact. |
+| Password manager | Allow paste, autofill, and password generators. | Helps users create and manage unique secrets. |
+| Periodic rotation | Do not force scheduled rotation without cause. | Avoids token changes and insecure note-taking. |
+| Reset | Random token, short lifetime, single-use, send/attempt limits. | Prevents recovery from becoming an account takeover shortcut. |
+| Storage | Dedicated KDF, unique salt, appropriate cost, and parameter upgrades. | Slows offline guessing if the database is leaked. |
+| Login | Multi-dimensional rate limiting, abuse detection, errors that do not reveal accounts. | Reduces online attacks and enumeration. |
 
-### 4.1. Blocklist mật khẩu
+### 4.1. Password blocklist
 
-Blocklist nên bao gồm:
+A blocklist should include:
 
-- Mật khẩu phổ biến, ví dụ các chuỗi mặc định thường gặp.
-- Mật khẩu quá dễ đoán theo tên dịch vụ hoặc tên tổ chức.
-- Mật khẩu chứa tên đăng nhập, tên miền, tên công ty hoặc thông tin công khai dễ liên hệ.
-- Mật khẩu xuất hiện trong dữ liệu vi phạm đã biết, nếu có thể kiểm tra theo cách bảo vệ quyền riêng tư.
-- Mẫu thay đổi nhỏ từ mật khẩu phổ biến, ví dụ thêm năm hiện tại hoặc một ký tự dấu câu.
+- Common passwords, such as frequently encountered default strings.
+- Passwords easily guessed from the service name or organization name.
+- Passwords containing the login name, domain name, company name, or easily associated public information.
+- Passwords appearing in known breach data, if checkable in a privacy-preserving manner.
+- Minor variations of common passwords, such as appending the current year or a punctuation character.
 
-Không cần tải toàn bộ danh sách mật khẩu bị lộ vào client. Có thể kiểm tra phía server hoặc dùng cơ chế truy vấn bảo vệ riêng tư, nhưng cần đánh giá rò rỉ qua API, log, cache và bên cung cấp. Không gửi mật khẩu rõ tới dịch vụ bên thứ ba tùy tiện.
+There is no need to download the entire breached-password list to the client. Checks can be performed server-side or via a privacy-preserving lookup mechanism, while evaluating leaks through APIs, logs, caches, and providers. Never send plaintext passwords arbitrarily to third-party services.
 
-### 4.2. Kiểm tra mật khẩu bị lộ
+### 4.2. Checking breached passwords
 
-Khi người dùng chọn mật khẩu mới, hệ thống có thể kiểm tra xem mật khẩu có xuất hiện trong danh sách bị xâm phạm. Mục tiêu là ngăn bí mật đã phổ biến trong các vụ rò rỉ được dùng lại.
+When a user chooses a new password, the system can check whether it appears in compromised lists. The goal is to prevent secrets already common in breaches from being reused.
 
-Nếu dùng dịch vụ tra cứu theo prefix/hash hoặc giải pháp tương tự, hãy hiểu rõ mô hình riêng tư: không truyền mật khẩu rõ; hạn chế thông tin có thể suy ra; không log dữ liệu tra cứu nhạy cảm; xử lý lỗi dịch vụ ngoài theo chính sách. Không nên từ chối mọi mật khẩu chỉ vì một dịch vụ tra cứu đang tạm thời không sẵn sàng, trừ khi policy rủi ro yêu cầu fail closed.
+If using a prefix/hash lookup service or similar solution, understand the privacy model clearly: do not transmit plaintext passwords; minimize inferable data; do not log sensitive lookup data; and handle external service failures per policy. Do not reject every password simply because an external lookup service is temporarily unavailable, unless risk policy requires fail-closed behavior.
 
-### 4.3. Mật khẩu độc nhất và password manager
+### 4.3. Unique passwords and password managers
 
-Mỗi dịch vụ nên có mật khẩu riêng. Password manager giúp tạo chuỗi ngẫu nhiên, lưu trữ và điền tự động. Vì vậy ứng dụng cần:
+Each service should have its own password. Password managers help generate random strings, store them, and autofill them. Therefore, the application should:
 
-- Cho phép paste vào trường mật khẩu.
-- Không chặn autofill bằng thuộc tính hoặc JavaScript không cần thiết.
-- Có nút hiển thị/ẩn mật khẩu khi người dùng cần kiểm tra nội dung.
-- Dùng nhãn trường và autocomplete phù hợp như current-password, new-password.
-- Không buộc người dùng nhập lại mật khẩu nhiều lần trong một quy trình không cần thiết.
-- Không yêu cầu ghi nhớ hoặc trả lời câu hỏi bí mật như phương thức thay thế yếu.
+- Allow pasting into password fields.
+- Not block autofill using unnecessary attributes or JavaScript.
+- Provide a show/hide password toggle when users need to inspect input.
+- Use proper field labels and `autocomplete` values such as `current-password` and `new-password`.
+- Not force users to re-enter passwords repeatedly in unnecessary workflows.
+- Not require memorizing or answering secret questions as a weak alternative method.
 
-## 5. Phân biệt chính sách SFA và MFA
+## 5. Distinguishing SFA and MFA policies
 
-Mật khẩu có thể là **yếu tố duy nhất** trong SFA hoặc là một phần của MFA. Điều này ảnh hưởng cách đặt độ dài tối thiểu và mức bảo đảm cần đạt, nhưng **không làm cho mật khẩu tự trở nên chống phishing**.
+A password can be the **sole factor** in SFA or one part of MFA. This affects how minimum length and target assurance levels are set, but **does not make a password inherently phishing-resistant**.
 
-| Kịch bản | Mật khẩu đóng vai trò | Hệ quả chính sách |
+| Scenario | Role of password | Policy implication |
 | --- | --- | --- |
-| Đăng nhập chỉ bằng mật khẩu | Yếu tố knowledge duy nhất | Cần chính sách mật khẩu mạnh và kiểm soát endpoint chặt; cân nhắc nâng lên MFA. |
-| Mật khẩu + TOTP | Một yếu tố trong MFA | Mật khẩu vẫn phải được bảo vệ; TOTP có thể bị phishing thời gian thực. |
-| Mật khẩu + passkey/khóa bảo mật | Có thể là nhiều yếu tố hoặc một authenticator đa yếu tố tùy cách xác minh | Xác định rõ UV, chính sách authenticator và cách kiểm tra bằng chứng. |
-| Passkey không cần mật khẩu | Passwordless | Không suy ra SFA/MFA từ việc không nhập mật khẩu; đánh giá authenticator thực tế. |
-| Mật khẩu + CAPTCHA | Vẫn là một yếu tố | CAPTCHA giảm tự động hóa, không phải yếu tố danh tính độc lập. |
+| Password-only login | Sole knowledge factor | Requires strong password policy and tight endpoint controls; consider upgrading to MFA. |
+| Password + TOTP | One factor in MFA | Password must still be protected; TOTP can be phished in real time. |
+| Password + passkey/security key | May be multiple factors or a multi-factor authenticator depending on verification | Clarify UV, authenticator policy, and evidence verification. |
+| Passwordless passkey | Passwordless | Do not infer SFA/MFA from the absence of password entry; evaluate the actual authenticator. |
+| Password + CAPTCHA | Still a single factor | CAPTCHA reduces automation; it is not an independent identity factor. |
 
-Đối với tài khoản quản trị hoặc dữ liệu nhạy cảm, mật khẩu đơn lẻ thường không đủ. Cân nhắc passkey/WebAuthn chống phishing hoặc phương thức MFA phù hợp. Việc thêm MFA không làm mất nhu cầu kiểm soát mật khẩu: mật khẩu vẫn có thể bị dùng để chiếm tài khoản, khởi tạo giao dịch hoặc lạm dụng recovery.
+For administrative accounts or sensitive data, a standalone password is usually insufficient. Consider phishing-resistant passkeys/WebAuthn or appropriate MFA methods. Adding MFA does not remove the need for password controls: passwords can still be used to take over accounts, initiate transactions, or abuse recovery.
 
-## 6. Lưu mật khẩu an toàn: chỉ lưu password verifier
+## 6. Secure password storage: store only a password verifier
 
-Máy chủ cần kiểm tra mật khẩu mà không phải lưu bản rõ. Không mã hóa mật khẩu để có thể giải mã lại, và không chỉ dùng hàm băm nhanh thông thường.
+The server needs to verify a password without storing the plaintext. Do not encrypt passwords in a reversible way, and do not simply use a general-purpose fast hash function.
 
-### 6.1. Salt và password KDF
+### 6.1. Salt and password KDF
 
-**Salt** là giá trị ngẫu nhiên riêng cho mỗi mật khẩu, được lưu cùng verifier. Salt khiến hai tài khoản dùng cùng mật khẩu vẫn có giá trị verifier khác nhau và làm giảm hiệu quả bảng tra cứu tiền tính toán.
+A **salt** is a random value unique to each password, stored with the verifier. Salt ensures two accounts using the same password still have different verifier values and reduces the effectiveness of precomputed lookup tables.
 
-Dùng **password-based key derivation function (password KDF)** có chi phí tính toán/bộ nhớ được điều chỉnh để làm chậm việc đoán mật khẩu ngoại tuyến. Lựa chọn phổ biến tùy nền tảng:
+Use a **password-based key derivation function (password KDF)** whose computational/memory cost is tuned to slow offline password guessing. Common choices depending on platform:
 
-- **Argon2id:** lựa chọn mạnh cho nhiều hệ thống mới khi thư viện và môi trường hỗ trợ.
-- **scrypt:** KDF có chi phí bộ nhớ, phù hợp khi được hỗ trợ và cấu hình đúng.
-- **bcrypt:** còn gặp ở hệ thống hiện hữu; cần chọn cost phù hợp và lưu ý giới hạn độ dài đầu vào của triển khai.
-- **PBKDF2:** có thể cần trong môi trường yêu cầu thuật toán được phê duyệt/FIPS; chọn PRF và số vòng lặp theo chuẩn hiện hành.
+- **Argon2id:** a strong choice for many new systems when supported by libraries and environments.
+- **scrypt:** a memory-hard KDF suitable when properly supported and configured.
+- **bcrypt:** still found in existing systems; choose an appropriate cost and note the implementation's input length limit.
+- **PBKDF2:** may be needed in environments requiring approved/FIPS algorithms; choose PRF and iteration counts per current standards.
 
-Không tự viết thuật toán mật mã. Dùng thư viện được duy trì và định dạng lưu trữ có phiên bản để biết thuật toán, salt và tham số.
+Do not write your own cryptographic algorithm. Use a maintained library and a versioned storage format so the algorithm, salt, and parameters are known.
 
-### 6.2. Quy trình đăng ký và xác minh
+### 6.2. Registration and verification flow
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng gửi mật khẩu mới qua HTTPS"] --> B["Kiểm tra policy và blocklist"]
-    B --> C{"Đạt chính sách?"}
-    C -->|Không| D["Trả hướng dẫn sửa mật khẩu"]
-    C -->|Có| E["Tạo salt ngẫu nhiên riêng"]
-    E --> F["Chạy password KDF với tham số cấu hình"]
-    F --> G["Lưu verifier + salt + thuật toán + tham số"]
-    G --> H["Không lưu mật khẩu rõ"]
+    A["User sends new password over HTTPS"] --> B["Check policy and blocklist"]
+    B --> C{"Meets policy?"}
+    C -->|No| D["Return password correction guidance"]
+    C -->|Yes| E["Generate unique random salt"]
+    E --> F["Run password KDF with configured parameters"]
+    F --> G["Store verifier + salt + algorithm + parameters"]
+    G --> H["Do not store plaintext password"]
 ~~~
 
-Ví dụ cấu trúc khái niệm:
+Conceptual schema example:
 
 ~~~text
 account_id
@@ -189,28 +189,28 @@ updated_at
 credential_version
 ~~~
 
-Thực tế, nhiều thư viện lưu thuật toán, salt và tham số trong một chuỗi verifier đã chuẩn hóa. Điều quan trọng là dữ liệu đủ để xác minh và nâng cấp, không lưu mật khẩu rõ.
+In practice, many libraries store the algorithm, salt, and parameters inside a single standardized verifier string. What matters is having sufficient data to verify and upgrade without storing the plaintext password.
 
-### 6.3. Pepper và bảo vệ database
+### 6.3. Pepper and database protection
 
-**Pepper** là bí mật bổ sung dùng chung hoặc theo phạm vi, được lưu tách khỏi database (ví dụ secret manager/HSM). Pepper có thể tăng lớp bảo vệ khi database bị lộ, nhưng tạo thêm yêu cầu quản lý, rotation, backup và khôi phục. Nếu mất pepper, verifier có thể không xác minh được; nếu pepper bị lộ cùng database, lợi ích giảm đáng kể. Không coi pepper là thay thế salt hoặc KDF.
+**Pepper** is an additional shared or scoped secret stored separately from the database (e.g., in a secret manager/HSM). Pepper can add a defense layer when the database is leaked, but introduces operational requirements for management, rotation, backup, and recovery. If the pepper is lost, verifiers may fail to verify; if the pepper is leaked alongside the database, its benefit drops significantly. Do not treat pepper as a substitute for salt or a KDF.
 
-Cần hạn chế quyền đọc database, mã hóa ổ đĩa/backup, audit truy cập, bảo vệ môi trường chạy KDF và tránh ghi dữ liệu đầu vào vào log, crash dump hoặc telemetry.
+Restrict database read permissions, encrypt disks/backups, audit access, protect the environment running the KDF, and avoid writing input data to logs, crash dumps, or telemetry.
 
-### 6.4. Nâng cấp tham số theo thời gian
+### 6.4. Upgrading parameters over time
 
-Phần cứng ngày càng nhanh; cost đã phù hợp hôm nay có thể yếu sau vài năm. Lưu thuật toán và tham số để có thể **rehash khi người dùng đăng nhập thành công**:
+Hardware grows faster; a cost that is appropriate today may become weak in a few years. Store the algorithm and parameters so the system can **rehash when the user logs in successfully**:
 
-1. Xác minh mật khẩu với verifier hiện tại.
-2. Kiểm tra verifier có dùng thuật toán/chi phí cũ không.
-3. Nếu cần, tính verifier mới với salt mới và tham số mới.
-4. Cập nhật nguyên tử, không làm mất khả năng đăng nhập nếu có lỗi giữa chừng.
+1. Verify the password against the current verifier.
+2. Check whether the verifier uses an outdated algorithm/cost.
+3. If needed, compute a new verifier with a new salt and updated parameters.
+4. Update atomically without breaking login capability if an error occurs mid-process.
 
-Có thể chạy quy trình migration cho tài khoản ít hoạt động, nhưng không nên yêu cầu người dùng gửi lại mật khẩu rõ qua email hoặc hỗ trợ.
+A migration process can be run for inactive accounts, but users should not be asked to resend plaintext passwords via email or support.
 
-## 7. Luồng đăng ký, đăng nhập và đổi mật khẩu
+## 7. Registration, login, and password change flows
 
-### 7.1. Đăng ký
+### 7.1. Registration
 
 ~~~text
 POST /accounts
@@ -225,226 +225,226 @@ POST /accounts
   never log request body or password
 ~~~
 
-Đăng ký cần xử lý trùng định danh, xác minh địa chỉ liên lạc nếu sản phẩm yêu cầu và chống bot. Không để việc xác minh email biến thành bằng chứng duy nhất cho tài khoản nhạy cảm nếu policy yêu cầu mức bảo đảm cao hơn.
+Registration must handle duplicate identifiers, verify contact addresses if required by the product, and prevent bots. Do not allow email verification alone to become the sole proof for sensitive accounts if policy requires higher assurance.
 
-### 7.2. Đăng nhập
+### 7.2. Login
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant C as Client
     participant A as Authentication service
     participant DB as Credential store
     participant S as Session manager
-    U->>C: Nhập identifier và password
-    C->>A: POST /login qua HTTPS
-    A->>A: Rate limit và kiểm tra tín hiệu lạm dụng
-    A->>DB: Tra cứu verifier theo account
+    U->>C: Enter identifier and password
+    C->>A: POST /login over HTTPS
+    A->>A: Rate limit and check abuse signals
+    A->>DB: Look up verifier by account
     DB-->>A: Verifier + salt + KDF parameters
-    A->>A: Verify bằng password KDF
-    alt Sai hoặc tài khoản không đủ điều kiện
-        A-->>C: Lỗi đăng nhập chung
-    else Đúng mật khẩu
-        A->>A: Kiểm tra yêu cầu MFA/step-up
-        A->>S: Tạo session mới sau khi đủ điều kiện
-        S-->>A: Session ID mới
-        A-->>C: Cookie phiên được bảo vệ
+    A->>A: Verify using password KDF
+    alt Incorrect or account ineligible
+        A-->>C: Generic login error
+    else Password correct
+        A->>A: Check MFA/step-up requirement
+        A->>S: Create new session once requirements are met
+        S-->>A: New session ID
+        A-->>C: Protected session cookie
     end
 ~~~
 
-Các điểm bắt buộc:
+Mandatory points:
 
-- Dùng HTTPS/TLS; không nhận mật khẩu qua query string hoặc URL.
-- Giới hạn request và bảo vệ KDF khỏi bị lạm dụng gây cạn CPU/bộ nhớ.
-- Tránh thông báo khác nhau dễ bị lợi dụng để dò tài khoản tồn tại.
-- Không phát hành session đầy đủ nếu MFA chưa hoàn tất.
-- Xoay session ID sau đăng nhập hoặc thay đổi mức đặc quyền.
-- Không lưu mật khẩu trong local storage, analytics, crash report hoặc log.
-- Sau đăng nhập thành công, có thể nâng cấp password verifier theo chính sách.
+- Use HTTPS/TLS; never accept passwords in query strings or URLs.
+- Limit requests and protect the KDF from abuse causing CPU/memory exhaustion.
+- Avoid distinct messages that can be exploited to probe account existence.
+- Do not issue a full session if MFA is not complete.
+- Rotate the session ID after login or privilege level changes.
+- Do not store passwords in local storage, analytics, crash reports, or logs.
+- After successful login, upgrade the password verifier according to policy.
 
-### 7.3. Đổi mật khẩu khi người dùng còn truy cập
+### 7.3. Password change while the user still has access
 
-Luồng đổi mật khẩu cần yêu cầu xác thực lại phù hợp với rủi ro, đặc biệt khi phiên đã cũ hoặc thiết bị mới. Sau khi xác minh, kiểm tra policy cho mật khẩu mới, cập nhật verifier nguyên tử, thông báo cho chủ tài khoản và quyết định thu hồi phiên/token cũ.
+The password change flow must require reauthentication commensurate with risk, especially when the session is old or from a new device. After verification, check the new password against policy, update the verifier atomically, notify the account owner, and decide whether to revoke old sessions/tokens.
 
-Không nên chỉ dựa vào một request có cookie để cho đổi mật khẩu nếu thao tác có thể chiếm quyền lâu dài. Với tài khoản dùng MFA/passkey, yêu cầu xác thực lại bằng phương thức tương xứng; nhập lại chính mật khẩu hiện tại không giải quyết được tình huống mật khẩu đã bị phishing.
+Do not rely solely on a cookie-authenticated request to allow changing a password if the operation can establish long-term takeover. For accounts using MFA/passkeys, require reauthentication with an appropriate method; re-entering the current password does not address cases where the password has already been phished.
 
-## 8. Phòng chống tấn công vào endpoint đăng nhập
+## 8. Defending against login endpoint attacks
 
 ### 8.1. Brute force
 
-Kẻ tấn công thử nhiều mật khẩu cho một tài khoản. Rate limit theo tài khoản và nhiều tín hiệu, có delay tăng dần hoặc cơ chế challenge phù hợp. Khóa tài khoản cứng sau vài lần sai có thể bị lợi dụng để gây DoS cho nạn nhân; thiết kế cần cân bằng giữa giảm đoán và duy trì khả dụng.
+Attackers try many passwords against one account. Apply rate limiting by account and multiple signals, with progressive delays or appropriate challenges. Hard account lockouts after a few failures can be abused to cause DoS for victims; designs must balance reducing guessing with maintaining availability.
 
 ### 8.2. Password spraying
 
-Kẻ tấn công thử một số mật khẩu phổ biến trên nhiều tài khoản để tránh ngưỡng giới hạn theo từng tài khoản. Cần theo dõi theo IP/ASN/thiết bị/tập tài khoản và tín hiệu hành vi, nhưng tránh phụ thuộc một IP duy nhất vì nhiều người dùng hợp lệ có thể chung NAT hoặc mạng doanh nghiệp.
+Attackers try a few common passwords across many accounts to evade per-account thresholds. Monitor by IP/ASN/device/account cohort and behavioral signals, while avoiding reliance on a single IP because legitimate users may share NAT or corporate networks.
 
 ### 8.3. Credential stuffing
 
-Kẻ tấn công dùng cặp username/password bị lộ từ dịch vụ khác. Phòng vệ gồm mật khẩu độc nhất, kiểm tra mật khẩu đã lộ, MFA, phát hiện đăng nhập bất thường, rate limit và cảnh báo khi có dấu hiệu. CAPTCHA hoặc IP reputation có thể là tín hiệu phụ, không phải giải pháp cốt lõi.
+Attackers use username/password pairs leaked from other services. Defenses include unique passwords, breached-password checks, MFA, anomalous login detection, rate limiting, and alerts when indicators appear. CAPTCHA or IP reputation can serve as secondary signals, not the core solution.
 
 ### 8.4. Enumeration
 
-Phản hồi “tài khoản không tồn tại” khác “mật khẩu sai” có thể giúp dò danh sách tài khoản. Dùng thông báo lỗi chung và kiểm soát chênh lệch thời gian xử lý có thể quan sát. Không cần cố làm mọi đường xử lý giống nhau tuyệt đối, nhưng không được tạo khác biệt rõ ràng có ích cho attacker.
+Returning "account does not exist" differently from "wrong password" can help probe account lists. Use generic error messages and control observable processing time differences. It is not necessary to make every code path strictly identical, but avoid creating clear differences useful to attackers.
 
 ### 8.5. KDF exhaustion / denial of service
 
-Password KDF được thiết kế tốn tài nguyên. Attacker có thể gửi số lượng lớn request đăng nhập để ép server tiêu thụ CPU/RAM. Giới hạn request trước bước KDF, kiểm soát concurrency, đặt timeout, giám sát hàng đợi và kiểm thử tải. Không giảm cost KDF toàn hệ thống chỉ để xử lý spike mà không đánh giá rủi ro.
+Password KDFs are intentionally resource-intensive. Attackers may send large volumes of login requests to force the server to consume CPU/RAM. Limit requests before the KDF step, control concurrency, set timeouts, monitor queues, and run load tests. Do not lower the system-wide KDF cost just to absorb spikes without evaluating risk.
 
-### 8.6. Credential stuffing và MFA fatigue
+### 8.6. Credential stuffing and MFA fatigue
 
-MFA giảm rủi ro khi mật khẩu bị lộ nhưng có thể bị tấn công qua OTP phishing, push fatigue hoặc recovery yếu. Dùng phương thức chống phishing cho tài khoản có rủi ro cao, giới hạn yêu cầu push, hiển thị ngữ cảnh đăng nhập và giám sát sự kiện. Không tự động coi một lần nhập OTP thành công là bằng chứng chống phishing.
+MFA reduces risk when a password is exposed, yet can be attacked via OTP phishing, push fatigue, or weak recovery. Use phishing-resistant methods for high-risk accounts, limit push requests, display login context, and monitor events. Do not automatically treat a single successful OTP entry as phishing-resistant proof.
 
-## 9. Reset và recovery mật khẩu
+## 9. Password reset and recovery
 
-Reset password là một luồng authentication nhạy cảm vì có thể thay thế credential hiện tại. Thiết kế yếu có thể vô hiệu mọi kiểm soát ở màn hình đăng nhập.
+Password reset is a sensitive authentication flow because it can replace the current credential. Weak design can nullify all controls on the login screen.
 
-### 9.1. Token reset
+### 9.1. Reset tokens
 
-Một token reset nên:
+A reset token should:
 
-- Được sinh bằng bộ sinh số ngẫu nhiên mật mã, entropy cao.
-- Gắn với đúng account và mục đích reset; không dùng chung với token phiên hoặc token xác minh email khác mục đích.
-- Có thời hạn ngắn theo policy và chỉ dùng một lần.
-- Lưu bản kiểm tra an toàn (ví dụ hash token) thay vì token rõ khi phù hợp.
-- Bị vô hiệu khi đã sử dụng, hết hạn hoặc có yêu cầu reset mới theo chính sách.
-- Không ghi token vào log, analytics hoặc referrer.
-- Có giới hạn gửi và thử để ngăn spam, enumeration và brute force.
+- Be generated with a cryptographic random number generator, with high entropy.
+- Be bound to the specific account and reset purpose; never shared with session tokens or email verification tokens for other purposes.
+- Have a short lifetime per policy and be single-use.
+- Store a secure verification representation (e.g., token hash) rather than plaintext token where appropriate.
+- Be invalidated upon use, expiration, or when a new reset request supersedes it per policy.
+- Never be logged or leaked to analytics or referrers.
+- Have send and attempt limits to prevent spam, enumeration, and brute force.
 
-### 9.2. Quy trình reset
+### 9.2. Reset workflow
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant A as Ứng dụng
-    participant E as Kênh liên lạc đã đăng ký
+    actor U as User
+    participant A as Application
+    participant E as Registered contact channel
     participant DB as Credential store
-    U->>A: Yêu cầu reset
-    A->>A: Phản hồi chung, rate limit
-    A->>E: Gửi token ngẫu nhiên có thời hạn
-    E-->>U: Nhận link reset
-    U->>A: Trình token và mật khẩu mới
-    A->>A: Kiểm tra token, TTL, trạng thái một lần
-    A->>A: Kiểm tra policy và blocklist
-    A->>DB: Tạo verifier mới, cập nhật nguyên tử
-    A->>A: Tiêu thụ token, xử lý phiên cũ, gửi thông báo
-    A-->>U: Hoàn tất theo chính sách
+    U->>A: Request reset
+    A->>A: Generic response, rate limit
+    A->>E: Send time-limited random token
+    E-->>U: Receive reset link
+    U->>A: Present token and new password
+    A->>A: Verify token, TTL, single-use state
+    A->>A: Check policy and blocklist
+    A->>DB: Create new verifier, update atomically
+    A->>A: Consume token, handle old sessions, send notification
+    A-->>U: Complete per policy
 ~~~
 
-Khi yêu cầu reset, phản hồi nên chung chung để không tiết lộ tài khoản có tồn tại hay không. Với email/SMS, việc nhận được thông điệp chứng minh quyền kiểm soát kênh tại thời điểm đó; nó không tự động đáp ứng mọi mức assurance. Tài khoản quản trị hoặc tài khoản nhạy cảm có thể cần recovery mạnh hơn.
+On a reset request, the response should be generic so it does not reveal whether the account exists. With email/SMS, receiving the message proves control of the channel at that time; it does not automatically satisfy every assurance level. Admin or sensitive accounts may require stronger recovery.
 
-### 9.3. Sau reset
+### 9.3. Post-reset actions
 
-Sau khi đổi mật khẩu qua recovery:
+After changing a password through recovery:
 
-- Thông báo cho chủ tài khoản qua kênh đã đăng ký.
-- Thu hồi hoặc yêu cầu đánh giá lại các phiên và refresh token hiện tại theo policy.
-- Cân nhắc yêu cầu đăng nhập lại và xác thực MFA nếu cần.
-- Ghi sự kiện an ninh nhưng không ghi token hoặc mật khẩu.
-- Theo dõi thay đổi email, MFA, passkey hoặc quyền xảy ra ngay sau recovery.
-- Không tự động liên kết tài khoản IdP mới chỉ vì email khớp.
+- Notify the account owner via registered channels.
+- Revoke or require re-evaluation of active sessions and refresh tokens per policy.
+- Consider requiring fresh login and MFA verification as needed.
+- Record a security event without logging the token or password.
+- Monitor changes to email, MFA, passkeys, or permissions occurring immediately after recovery.
+- Do not automatically link a new IdP account solely based on matching email.
 
-## 10. Mật khẩu trong hệ thống nhiều dịch vụ
+## 10. Passwords in multi-service systems
 
-Trong kiến trúc nhiều service, cần xác định **thành phần nào thực sự nhận mật khẩu**. Thông thường chỉ authentication service xử lý mật khẩu và credential store; các resource service nhận session hoặc access token đã được phát hành theo cơ chế tin cậy.
+In a multi-service architecture, define **which component actually receives passwords**. Typically only the authentication service handles passwords and the credential store; resource services accept sessions or access tokens issued through trusted mechanisms.
 
-Không truyền mật khẩu từ frontend tới nhiều API hoặc lưu lại ở service nghiệp vụ. Không dùng password của người dùng làm shared secret giữa các service. Với machine-to-machine, dùng credential/workload identity phù hợp như chứng chỉ, khóa hoặc token có vòng đời; quản lý secret riêng.
+Do not forward passwords from the frontend across multiple APIs or store them in business services. Do not use a user's password as a shared secret between services. For machine-to-machine communication, use appropriate credentials/workload identities such as certificates, keys, or lifecycle-managed tokens; manage secrets separately.
 
-Nếu tích hợp IdP bên ngoài, RP không nhận mật khẩu của người dùng tại IdP. RP phải kiểm tra kết quả OIDC/SAML theo cấu hình, issuer, audience, chữ ký, thời hạn và mapping danh tính; không tạo một form giả để thu mật khẩu của nhà cung cấp khác.
+When integrating an external IdP, the RP must not collect the user's IdP password. The RP must verify OIDC/SAML results against configuration, issuer, audience, signature, expiration, and identity mapping; never build a fake form to capture another provider's password.
 
-## 11. Vận hành và giám sát chính sách
+## 11. Operating and monitoring the policy
 
-Một chính sách tốt cần có khả năng vận hành và thay đổi theo bằng chứng.
+A good policy must be operable and adaptable based on evidence.
 
-### 11.1. Chỉ số nên theo dõi
+### 11.1. Metrics to monitor
 
-- Tỷ lệ đăng ký thất bại do mật khẩu không đạt policy.
-- Tỷ lệ đăng nhập thất bại theo nhóm nguyên nhân và nguồn.
-- Tín hiệu brute force, spraying và credential stuffing.
-- Tỷ lệ reset, số lần gửi token và tỷ lệ token hết hạn/dùng lại.
-- Tỷ lệ đăng nhập yêu cầu MFA/step-up và kết quả.
-- Tỷ lệ người dùng bị khóa nhầm hoặc phải liên hệ hỗ trợ.
-- Thời gian xác minh KDF, CPU/RAM và độ trễ endpoint đăng nhập.
-- Số verifier được nâng cấp thuật toán/tham số.
-- Sự kiện đổi mật khẩu, đổi kênh khôi phục và thu hồi phiên.
+- Registration failure rate due to passwords failing policy.
+- Login failure rate by reason category and source.
+- Signals of brute force, spraying, and credential stuffing.
+- Reset rate, token send counts, and expired/reused token rates.
+- Rate of logins requiring MFA/step-up and their outcomes.
+- Rate of legitimate users falsely blocked or contacting support.
+- KDF verification duration, CPU/RAM usage, and login endpoint latency.
+- Number of verifiers upgraded to newer algorithms/parameters.
+- Events for password changes, recovery channel updates, and session revocations.
 
-Không log mật khẩu, password verifier nếu không cần, token reset, OTP, session ID hoặc nội dung request nhạy cảm. Log nên có correlation ID, account ID nội bộ khi đã xác định, thời gian, loại sự kiện, kết quả và nguồn ở mức tối thiểu cần thiết; giới hạn quyền đọc và thời gian lưu.
+Do not log passwords, unnecessary password verifiers, reset tokens, OTPs, session IDs, or sensitive request payloads. Logs should include a correlation ID, internal account ID when identified, timestamp, event type, outcome, and minimum necessary source details; restrict read access and retention.
 
-### 11.2. Quản trị thay đổi policy
+### 11.2. Governing policy changes
 
-Khi đổi độ dài tối thiểu, blocklist hoặc KDF parameters:
+When changing minimum length, blocklists, or KDF parameters:
 
-1. Xác định tác động với tài khoản hiện có và client cũ.
-2. Thử nghiệm trên nhóm nhỏ hoặc môi trường staging.
-3. Theo dõi tỷ lệ từ chối và liên hệ hỗ trợ.
-4. Có kế hoạch migration/re-hash cho verifier cũ.
-5. Cập nhật tài liệu hướng dẫn và thông báo phù hợp.
-6. Có phương án rollback cấu hình mà không hạ thấp kiểm soát một cách âm thầm.
+1. Assess impact on existing accounts and older clients.
+2. Test on a small cohort or staging environment.
+3. Monitor rejection rates and support inquiries.
+4. Have a migration/re-hash plan for legacy verifiers.
+5. Update documentation and issue appropriate notices.
+6. Have a configuration rollback plan without silently weakening controls.
 
-Không thay đổi cách chuẩn hóa hoặc cắt cụt mật khẩu mà không đánh giá tương thích, vì có thể khiến người dùng không đăng nhập được với credential đã đăng ký.
+Do not change normalization or truncation behavior without compatibility review, as it can prevent users from logging in with already registered credentials.
 
-## 12. Bài thực hành: thiết kế Password policy cho StudyHub
+## 12. Lab exercise: designing a Password policy for StudyHub
 
-**Bối cảnh:** StudyHub có học viên, giảng viên và quản trị viên. Học viên dùng mật khẩu và có thể bật TOTP/passkey. Giảng viên truy cập dữ liệu điểm; quản trị viên quản lý quyền và cấu hình hệ thống. Dịch vụ authentication lưu password verifier; các API nghiệp vụ chỉ nhận session/token.
+**Context:** StudyHub has students, instructors, and administrators. Students use passwords and can enable TOTP/passkeys. Instructors access grade data; administrators manage permissions and system configuration. The authentication service stores password verifiers; business APIs accept only sessions/tokens.
 
-### 12.1. Hãy viết policy có thể kiểm thử
+### 12.1. Write a testable policy
 
-Điền các quyết định cụ thể cho hệ thống giả định:
+Fill in concrete decisions for the hypothetical system:
 
-| Câu hỏi | Quyết định cần ghi |
+| Question | Decision to document |
 | --- | --- |
-| Độ dài tối thiểu cho mật khẩu SFA? | Chọn số ký tự và giải thích căn cứ chuẩn/rủi ro. |
-| Độ dài tối thiểu khi mật khẩu là một phần của MFA? | Xác định có khác SFA không và căn cứ nào cho phép. |
-| Độ dài tối đa và Unicode? | Chọn giới hạn đủ lớn, quy tắc đếm và xử lý chuẩn hóa. |
-| Blocklist gồm những gì? | Nguồn dữ liệu, cập nhật và cách bảo vệ riêng tư. |
-| Có ép đổi định kỳ không? | Nêu trường hợp ngoại lệ có căn cứ. |
-| KDF và tham số? | Chọn thuật toán, salt, cost, cách nâng cấp. |
-| Rate limit? | Phân biệt giới hạn theo tài khoản, nguồn và toàn hệ thống. |
-| Recovery? | Loại token, TTL, một lần, thông báo và thu hồi phiên. |
-| Tài khoản quản trị? | Mức MFA/phương thức chống phishing và step-up. |
+| Minimum length for SFA passwords? | Choose a character count and explain standard/risk rationale. |
+| Minimum length when password is part of MFA? | Specify whether it differs from SFA and what basis permits it. |
+| Maximum length and Unicode? | Choose a sufficiently large limit, counting rule, and normalization handling. |
+| What is in the blocklist? | Data sources, updates, and privacy protection method. |
+| Is periodic rotation enforced? | State justified exception cases. |
+| KDF and parameters? | Choose algorithm, salt, cost, and upgrade approach. |
+| Rate limiting? | Distinguish limits by account, source, and system-wide. |
+| Recovery? | Token type, TTL, single-use, notifications, and session revocation. |
+| Admin accounts? | MFA level/phishing-resistant methods and step-up. |
 
-### 12.2. Ca kiểm thử chấp nhận
+### 12.2. Acceptance test cases
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Mật khẩu ngắn hơn mức tối thiểu | Đăng ký/đổi mật khẩu bị từ chối với hướng dẫn rõ ràng. |
-| Mật khẩu phổ biến hoặc có trong blocklist | Bị từ chối, không lưu verifier. |
-| Mật khẩu dài hợp lệ có khoảng trắng/Unicode | Được xử lý nhất quán theo quy tắc đã công bố. |
-| Mật khẩu vượt giới hạn request | Bị từ chối an toàn trước khi tiêu thụ quá nhiều tài nguyên. |
-| Password manager paste/autofill | Hoạt động bình thường; không bị chặn vô lý. |
-| Hai tài khoản dùng cùng mật khẩu | Salt riêng tạo verifier khác nhau. |
-| Database verifier bị lộ trong môi trường thử | Không có mật khẩu rõ; tham số KDF và salt được lưu đúng. |
-| Mật khẩu đúng nhưng tài khoản yêu cầu MFA | Chưa cấp session đầy đủ trước khi MFA hoàn tất. |
-| Sai mật khẩu nhiều lần | Rate limit/giám sát kích hoạt; không làm lộ tài khoản tồn tại. |
-| Password spraying trên nhiều account | Hệ thống phát hiện theo nhiều tín hiệu, không chỉ ngưỡng từng account. |
-| Reset token hết hạn hoặc dùng lại | Bị từ chối; không thay đổi credential. |
-| Reset token hợp lệ nhưng request thay account ID | Bị từ chối vì token gắn với đúng account. |
-| Reset thành công | Verifier mới được lưu; phiên/token cũ được xử lý theo policy và có thông báo. |
-| Người dùng đổi mật khẩu khi phiên cũ | Xác thực lại/step-up theo rủi ro; không chỉ tin cookie cũ. |
-| KDF parameters đã lỗi thời | Verifier được nâng cấp theo quy trình sau lần xác thực thành công. |
-| Log/analytics thu nhận request đăng nhập | Không chứa mật khẩu, token hoặc dữ liệu bí mật. |
+| Password shorter than minimum | Registration/change rejected with clear guidance. |
+| Common or blocklisted password | Rejected, no verifier stored. |
+| Valid long password with spaces/Unicode | Handled consistently per published rules. |
+| Password exceeding request limit | Safely rejected before consuming excessive resources. |
+| Password manager paste/autofill | Works normally; not unreasonably blocked. |
+| Two accounts using the same password | Unique salts produce different verifiers. |
+| Verifier database leaked in test environment | No plaintext passwords; KDF parameters and salts properly stored. |
+| Correct password on MFA-enabled account | Full session not issued until MFA completes. |
+| Multiple wrong password attempts | Rate limit/monitoring triggers; does not expose account existence. |
+| Password spraying across many accounts | System detects across multiple signals, not just per-account thresholds. |
+| Expired or reused reset token | Rejected; credentials remain unchanged. |
+| Valid reset token with altered account ID in request | Rejected because the token is bound to the specific account. |
+| Successful reset | New verifier saved; old sessions/tokens handled per policy with notification. |
+| User changes password on an old session | Reauthentication/step-up required per risk; do not trust old cookie alone. |
+| Outdated KDF parameters | Verifier upgraded per process after successful authentication. |
+| Logs/analytics capturing login requests | Contain no passwords, tokens, or secrets. |
 
-### 12.3. Câu hỏi tự đánh giá
+### 12.3. Self-assessment questions
 
-1. Vì sao độ dài thường có ích hơn việc bắt buộc mọi nhóm ký tự?
-2. Khi nào nên yêu cầu người dùng đổi mật khẩu?
-3. Salt và pepper khác nhau ở đâu? Vì sao không dùng một salt chung?
-4. Vì sao SHA-256 đơn lẻ không phải password storage scheme phù hợp?
-5. Argon2id, scrypt, bcrypt và PBKDF2 khác nhau ở những điểm nào cần cân nhắc?
-6. Vì sao rate limit chỉ theo IP không đủ cho password spraying?
-7. CAPTCHA có làm mật khẩu thành MFA không?
-8. Tại sao reset password là một trust boundary và token phải dùng một lần?
-9. Sau reset, cần xem xét phiên và refresh token như thế nào?
-10. Nếu một ứng dụng hỗ trợ passkey, password policy còn cần thiết trong những đường nào?
+1. Why is length usually more useful than requiring every character class?
+2. When should users be required to change their password?
+3. How do salt and pepper differ? Why not use a single shared salt?
+4. Why is standalone SHA-256 not an appropriate password storage scheme?
+5. What key differences among Argon2id, scrypt, bcrypt, and PBKDF2 need consideration?
+6. Why is IP-only rate limiting insufficient against password spraying?
+7. Does CAPTCHA turn a password into MFA?
+8. Why is password reset a trust boundary and why must tokens be single-use?
+9. After a reset, how should existing sessions and refresh tokens be handled?
+10. If an application supports passkeys, in which paths is a password policy still needed?
 
-**Tiêu chí hoàn thành:** Người học có thể viết policy có con số và quy tắc rõ ràng, giải thích căn cứ, vẽ được luồng credential lifecycle, xác định cách lưu verifier và chứng minh bằng test rằng mật khẩu yếu, replay, lạm dụng đăng nhập và recovery không an toàn bị xử lý đúng.
+**Completion criteria:** Learners can write a policy with concrete numbers and rules, explain its rationale, diagram the credential lifecycle, specify how verifiers are stored, and prove via tests that weak passwords, replay, login abuse, and insecure recovery are handled properly.
 
-## 13. Tài liệu nên đọc tiếp
+## 13. Further reading
 
-- **NIST SP 800-63B** (Digital Identity Guidelines — Authentication and Authenticator Management): yêu cầu hiện hành về mật khẩu, authenticator và mức bảo đảm; cần xác định đúng phiên bản và phạm vi.
-- **OWASP Authentication Cheat Sheet**: thiết kế đăng nhập, lỗi, rate limiting và xác thực lại.
-- **OWASP Password Storage Cheat Sheet**: lựa chọn KDF, salt, pepper và nâng cấp tham số.
-- **OWASP Forgot Password Cheat Sheet**: token reset và quy trình recovery.
-- **OWASP ASVS**: chuyển yêu cầu mật khẩu, session và authentication thành tiêu chí xác minh.
-- **Tài liệu chính thức của Argon2, scrypt, bcrypt hoặc PBKDF2** và thư viện triển khai được duy trì: để cấu hình tham số đúng môi trường.
+- **NIST SP 800-63B** (Digital Identity Guidelines — Authentication and Authenticator Management): current requirements for passwords, authenticators, and assurance levels; verify the exact version and scope.
+- **OWASP Authentication Cheat Sheet**: login design, errors, rate limiting, and reauthentication.
+- **OWASP Password Storage Cheat Sheet**: KDF selection, salt, pepper, and parameter upgrades.
+- **OWASP Forgot Password Cheat Sheet**: reset tokens and recovery workflows.
+- **OWASP ASVS**: translating password, session, and authentication requirements into verification criteria.
+- **Official documentation for Argon2, scrypt, bcrypt, or PBKDF2** and maintained implementation libraries: to configure parameters properly for the target environment.
 
-Khi áp dụng vào sản phẩm thật, hãy kiểm tra phiên bản tiêu chuẩn hiện hành, yêu cầu pháp lý/hợp đồng, năng lực nền tảng và dữ liệu tấn công thực tế. Chính sách phải được đánh giá định kỳ dựa trên sự cố, khả năng sử dụng và chất lượng kiểm soát ở toàn bộ vòng đời credential.
+When applying to a real product, check current standard versions, legal/contractual requirements, platform capabilities, and real attack data. Policies must be reviewed periodically based on incidents, usability, and control quality across the entire credential lifecycle.

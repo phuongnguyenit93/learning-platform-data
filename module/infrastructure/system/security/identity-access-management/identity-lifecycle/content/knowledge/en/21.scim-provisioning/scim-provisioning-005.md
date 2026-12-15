@@ -1,42 +1,42 @@
-# Update operation trong SCIM provisioning
+# Update Operation in SCIM Provisioning
 
-**Update operation** là thao tác cập nhật tài nguyên đã tồn tại trên hệ thống đích thông qua **System for Cross-domain Identity Management (SCIM)**. Trong SCIM 2.0, client có thể dùng **HTTP PUT** để gửi biểu diễn tài nguyên cập nhật hoặc **HTTP PATCH** để thay đổi có chọn lọc các thuộc tính. Đối tượng điển hình là `User` và `Group`, nhưng SCIM cũng cho phép mở rộng schema và loại tài nguyên theo khả năng triển khai.
+An **update operation** updates an existing resource on a target system through **System for Cross-domain Identity Management (SCIM)**. In SCIM 2.0, a client can use **HTTP PUT** to send an updated resource representation or **HTTP PATCH** to selectively modify attributes. Typical resources are `User` and `Group`, though SCIM also allows extending schemas and resource types depending on implementation capabilities.
 
-Trong quản lý vòng đời danh tính **Identity and Access Management (IAM)**, update operation giúp đưa hệ thống đích về **trạng thái mong muốn** sau sự kiện **Joiner–Mover–Leaver (JML)**: sửa tên/bộ phận, thay đổi nhóm, cập nhật thông tin quản lý hoặc đặt `active=false` để vô hiệu hóa tài khoản khi Leaver. Tuy vậy, **SCIM update không phải thao tác đăng nhập SSO**, không mặc nhiên thu hồi mọi phiên/token và không tự bảo đảm quyền **RBAC/ABAC** ở ứng dụng đã thực sự đúng.
+In **Identity and Access Management (IAM)** lifecycle governance, update operations help bring target systems to the **desired state** following **Joiner–Mover–Leaver (JML)** events: updating a name/department, changing groups, updating manager information, or setting `active=false` to disable an account on Leaver. However, **a SCIM update is not an SSO sign-in operation**, does not automatically revoke all sessions/tokens, and does not by itself guarantee that **RBAC/ABAC** permissions in the application are actually correct.
 
-## 1. Vai trò của update trong SCIM
+## 1. Role of Updates in SCIM
 
-SCIM định nghĩa giao thức quản lý vòng đời tài nguyên qua HTTP và mô hình dữ liệu có schema. Trong một tích hợp điển hình, **SCIM client** là thành phần IAM/IdP/connector gửi yêu cầu; **SCIM service provider** là ứng dụng đích tiếp nhận, kiểm tra và cập nhật tài nguyên.
+SCIM defines an HTTP-based resource lifecycle management protocol and a schema-backed data model. In a typical integration, the **SCIM client** is the IAM/IdP/connector component sending requests; the **SCIM service provider** is the target application receiving, validating, and updating the resource.
 
-| Hoạt động | HTTP và URI minh họa | Mục tiêu |
+| Activity | Illustrative HTTP and URI | Goal |
 | --- | --- | --- |
-| Tạo người dùng | `POST /scim/v2/Users` | Provision một account mới |
-| Đọc một người dùng | `GET /scim/v2/Users/{id}` | Quan sát trạng thái thực tế |
-| Cập nhật toàn phần | `PUT /scim/v2/Users/{id}` | Thay đổi tài nguyên theo biểu diễn được gửi |
-| Cập nhật một phần | `PATCH /scim/v2/Users/{id}` | Thêm, thay thế hoặc xóa thuộc tính được chỉ định |
-| Xóa tài nguyên | `DELETE /scim/v2/Users/{id}` | Xóa theo hợp đồng của service provider |
-| Cập nhật nhóm | `PATCH /scim/v2/Groups/{id}` | Thêm hoặc gỡ thành viên nhóm |
+| Create user | `POST /scim/v2/Users` | Provision a new account |
+| Read a user | `GET /scim/v2/Users/{id}` | Observe actual state |
+| Full update | `PUT /scim/v2/Users/{id}` | Modify the resource according to the sent representation |
+| Partial update | `PATCH /scim/v2/Users/{id}` | Add, replace, or remove specified attributes |
+| Delete resource | `DELETE /scim/v2/Users/{id}` | Delete according to the service provider's contract |
+| Update group | `PATCH /scim/v2/Groups/{id}` | Add or remove group members |
 
-Các URI trên là ví dụ; base path thực tế phụ thuộc nhà cung cấp. Khi thiết kế cần phân biệt **SCIM resource ID** do service provider quản lý với **`externalId`** do client cấp để hỗ trợ liên kết. **Không dùng email làm khóa duy nhất** vì email có thể đổi hoặc được tái sử dụng.
+The URIs above are examples; the actual base path depends on the provider. When designing an integration, distinguish the **SCIM resource ID** managed by the service provider from the **`externalId`** supplied by the client to support correlation. **Do not use email as the sole unique key** because email addresses can change or be recycled.
 
-## 2. PUT và PATCH: khác nhau ở mức độ thay đổi
+## 2. PUT vs. PATCH: Differing in Scope of Change
 
-| Tiêu chí | PUT | PATCH |
+| Criterion | PUT | PATCH |
 | --- | --- | --- |
-| Ý định | Thay thế/cập nhật trạng thái tài nguyên qua một biểu diễn đầy đủ theo hợp đồng | Áp dụng các thay đổi được mô tả rõ |
-| Body | Resource object theo schema SCIM | PatchOp với danh sách thao tác |
-| Nguy cơ | Bỏ sót thuộc tính trong body có thể làm mất dữ liệu được phép ghi | Chọn sai `path` có thể sửa nhầm thuộc tính/phần tử |
-| Phù hợp | Đồng bộ tập thuộc tính client quản lý khi hiểu rõ schema và quy tắc replace | Điều chỉnh `active`, `department`, nhóm hoặc phần tử đa trị cụ thể |
-| Tính nhất quán | Nên phối hợp version/ETag khi được hỗ trợ | Tương tự; cần xử lý xung đột và đọc lại |
-| Hỗ trợ | Phụ thuộc cấu hình resource type và provider | Phụ thuộc `patch.supported` và cách triển khai |
+| Intent | Replace/update resource state via a full representation per contract | Apply explicitly described changes |
+| Body | Resource object following the SCIM schema | PatchOp with a list of operations |
+| Risk | Omitting attributes in the body may cause loss of writable data | Choosing the wrong `path` may modify the wrong attribute/element |
+| Best fit | Syncing a client-managed attribute set when schema and replace rules are well understood | Adjusting `active`, `department`, groups, or specific multi-valued elements |
+| Consistency | Should coordinate with version/ETag when supported | Same; requires conflict handling and readback |
+| Support | Depends on resource type configuration and provider | Depends on `patch.supported` and implementation details |
 
-Với **PUT theo SCIM**, không nên áp dụng nguyên xi trực giác rằng mọi trường thiếu đều bị xóa. Hành vi của các thuộc tính còn chịu ràng buộc **mutability**, thuộc tính `readOnly`, giá trị mặc định, đặc tính provider và quy tắc giao thức. Trước khi thay tài nguyên, phải hiểu schema và hợp đồng tích hợp; không gửi PUT thiếu dữ liệu của ứng dụng nếu có nguy cơ ghi đè thuộc tính mà client không thực sự sở hữu.
+With **SCIM PUT**, do not blindly apply the intuition that every omitted field is deleted. Attribute behavior is also governed by **mutability** constraints, `readOnly` attributes, default values, provider specifics, and protocol rules. Before replacing a resource, understand the schema and integration contract; do not send a PUT missing application data if there is a risk of overwriting attributes the client does not actually own.
 
-**PATCH** thường phù hợp với cập nhật lifecycle có phạm vi hẹp. Dù vậy, các nhà cung cấp có thể chỉ hỗ trợ tập con của biểu thức `path` hoặc thao tác trên nhóm; cần đọc tài liệu và kiểm chứng kết quả.
+**PATCH** is usually better suited for narrow lifecycle updates. Even so, providers may only support a subset of `path` expressions or group operations; read the documentation and verify the outcome.
 
-## 3. Cấu trúc SCIM PATCH
+## 3. SCIM PATCH Structure
 
-Theo SCIM 2.0 (RFC 7644), một yêu cầu PATCH sử dụng media type `application/scim+json`, schema `PatchOp`, và trường `Operations` gồm một hoặc nhiều thao tác.
+Under SCIM 2.0 (RFC 7644), a PATCH request uses the `application/scim+json` media type, the `PatchOp` schema, and an `Operations` field containing one or more operations.
 
 ```http
 PATCH /scim/v2/Users/2819c223-7f76-453a-919d-413861904646 HTTP/1.1
@@ -58,21 +58,21 @@ Accept: application/scim+json
 }
 ```
 
-**Chỉ là yêu cầu minh họa**, không dùng token thật trong ví dụ. Tài khoản trong body được cập nhật thông qua **resource ID trên URL**; `active=false` có ý nghĩa vô hiệu hóa theo trạng thái SCIM User khi được provider hỗ trợ và thực thi đúng. Nó **không bảo đảm tức thời** mọi session SSO, access token hoặc credential độc lập đều bị thu hồi.
+**This is an illustrative request only**; do not use real tokens in examples. The account in the body is updated via the **resource ID in the URL**; `active=false` signals deactivation under the SCIM User state when supported and enforced properly by the provider. It **does not immediately guarantee** that all SSO sessions, access tokens, or standalone credentials are revoked.
 
-Các thuộc tính của mỗi operation:
+Attributes of each operation:
 
-- `op`: loại thao tác, một trong `add`, `replace`, `remove`.
-- `path`: đường dẫn thuộc tính hoặc bộ lọc phần tử đa trị; có thể được bỏ qua trong những trường hợp `add`/`replace` tác động trên tập thuộc tính của resource.
-- `value`: giá trị dùng khi thêm hoặc thay thế; `remove` thường không cần `value`.
+- `op`: operation type, one of `add`, `replace`, `remove`.
+- `path`: attribute path or multi-valued element filter; may be omitted in cases where `add`/`replace` acts on a set of resource attributes.
+- `value`: value used when adding or replacing; `remove` typically does not require `value`.
 
-Tên operation không phân biệt hoa/thường theo quy tắc SCIM. Khi thao tác có nhiều operation, service provider phải áp dụng theo thứ tự và xử lý **nguyên tử** đối với yêu cầu PATCH: nếu một thao tác thất bại, không được để lại cập nhật một phần như thể toàn bộ yêu cầu thành công.
+Operation names are case-insensitive under SCIM rules. When a request has multiple operations, the service provider must apply them in order and treat the PATCH request **atomically**: if one operation fails, partial updates must not be persisted as if the entire request succeeded.
 
-## 4. Ba thao tác: add, replace, remove
+## 4. The Three Operations: add, replace, remove
 
-### 4.1. `add`: bổ sung thuộc tính hoặc giá trị
+### 4.1. `add`: Adding Attributes or Values
 
-Ví dụ thêm một thành viên vào nhóm:
+Example adding a member to a group:
 
 ```json
 {
@@ -89,13 +89,13 @@ Ví dụ thêm một thành viên vào nhóm:
 }
 ```
 
-Khi cập nhật **Group**, trường `members[].value` tham chiếu ID thành viên theo cách provider quản lý. Không nên tự giả định SCIM sẽ cập nhật ngay mọi role trong ứng dụng; một nhóm có thể chỉ là dữ liệu đầu vào để ứng dụng tính quyền.
+When updating a **Group**, `members[].value` references the member ID as managed by the provider. Do not assume SCIM will immediately update every role in the application; a group may only serve as input data for the application to compute permissions.
 
-Đối với thuộc tính đa trị, `add` phải tuân theo quy tắc SCIM về thêm phần tử và tránh trùng lặp theo cách provider kiểm soát. Client cần thử lặp yêu cầu trong môi trường kiểm thử để bảo đảm connector không tạo kết quả ngoài dự kiến khi retry.
+For multi-valued attributes, `add` must follow SCIM rules for adding elements and avoiding duplicates as controlled by the provider. The client should test repeating requests in a test environment to ensure the connector does not produce unexpected results on retry.
 
-### 4.2. `replace`: thay thế giá trị
+### 4.2. `replace`: Replacing Values
 
-Ví dụ sau **Mover**, IAM cập nhật department trong enterprise extension:
+Example after a **Mover** event, where IAM updates `department` in the enterprise extension:
 
 ```json
 {
@@ -110,11 +110,11 @@ Ví dụ sau **Mover**, IAM cập nhật department trong enterprise extension:
 }
 ```
 
-Đường dẫn extension phải dùng đúng URN và thuộc tính trong schema hỗ trợ. Nếu provider không khai báo enterprise extension hoặc không cho ghi `department`, không được suy rằng yêu cầu sẽ thành công. Với **attribute mutability**, thuộc tính `readOnly` không thể sửa tùy ý, còn thuộc tính `immutable` có ràng buộc riêng.
+Extension paths must use the exact URN and attribute in a supported schema. If the provider does not declare the enterprise extension or does not allow writing `department`, do not assume the request will succeed. Regarding **attribute mutability**, `readOnly` attributes cannot be arbitrarily modified, and `immutable` attributes carry specific constraints.
 
-### 4.3. `remove`: gỡ giá trị hoặc phần tử
+### 4.3. `remove`: Removing Values or Elements
 
-Ví dụ gỡ chính xác một user khỏi nhóm, dùng bộ lọc SCIM trong `path`:
+Example removing a specific user from a group using a SCIM filter in `path`:
 
 ```json
 {
@@ -128,11 +128,11 @@ Ví dụ gỡ chính xác một user khỏi nhóm, dùng bộ lọc SCIM trong `
 }
 ```
 
-Ở một số hệ thống, khả năng xử lý **filtered path** còn hạn chế. Phải kiểm tra provider có hỗ trợ biểu thức này không và xác minh **user đã rời nhóm** sau thao tác. Không dùng `remove` trên cả `members` nếu mục tiêu chỉ là gỡ một thành viên: có thể làm mất quyền của tất cả thành viên trong nhóm.
+In some systems, support for **filtered paths** is limited. Verify whether the provider supports this expression and confirm that **the user has left the group** afterward. Do not run `remove` on the entire `members` attribute if the goal is only to remove one member: doing so can strip permissions from everyone in the group.
 
-## 5. Tình huống cập nhật nhiều thuộc tính
+## 5. Multi-Attribute Update Scenarios
 
-Một yêu cầu PATCH có thể gồm nhiều operation thực hiện tuần tự, ví dụ đổi bộ phận và trạng thái quản lý:
+A single PATCH request can contain multiple operations executed sequentially, such as changing department and job title:
 
 ```json
 {
@@ -152,30 +152,30 @@ Một yêu cầu PATCH có thể gồm nhiều operation thực hiện tuần t�
 }
 ```
 
-**Không đồng nhất thao tác cập nhật thuộc tính với việc cấp hoặc gỡ role.** Ứng dụng có thể dùng nhóm SCIM, mapping role riêng hoặc **ABAC** đánh giá department. Vì vậy, sau PATCH cần kiểm chứng **trạng thái quyền hiệu lực**, không chỉ đọc lại trường `department`.
+**Do not equate updating an attribute with granting or removing a role.** An application may use SCIM groups, separate role mappings, or **ABAC** evaluating `department`. Therefore, after PATCH, verify the **effective permission state**, not just read back the `department` field.
 
-Nếu một operation trong yêu cầu không hợp lệ, service provider phải báo lỗi theo giao thức và không ghi thành công một phần các operation còn lại. Tuy vậy, nhiều yêu cầu HTTP PATCH độc lập trong một workflow **không tạo thành một giao dịch phân tán**; nếu cần tính nhất quán liên ứng dụng, IAM phải thiết kế bù trừ, retry và reconciliation.
+If one operation in a request is invalid, the service provider must report an error per the protocol and must not persist partial success for the remaining operations. Even so, multiple independent HTTP PATCH requests within a workflow **do not form a distributed transaction**; if cross-application consistency is needed, IAM must design compensation, retry, and reconciliation.
 
-## 6. Đọc capability và schema trước khi cập nhật
+## 6. Reading Capabilities and Schemas Before Updating
 
-SCIM cung cấp các tài nguyên khám phá khả năng, bao gồm **ServiceProviderConfig**, **ResourceTypes** và **Schemas**.
+SCIM provides capability discovery resources, including **ServiceProviderConfig**, **ResourceTypes**, and **Schemas**.
 
-| Cấu hình | Mục đích |
+| Configuration | Purpose |
 | --- | --- |
-| `/ServiceProviderConfig` | Kiểm tra khả năng hỗ trợ PATCH, bulk, filter, etag và cấu hình liên quan |
-| `/ResourceTypes` | Xác định loại tài nguyên `User`, `Group` và schema extension |
-| `/Schemas` | Hiểu thuộc tính, kiểu dữ liệu, `mutability`, `returned`, `required` và các ràng buộc |
-| Tài liệu provider | Xác định những giới hạn triển khai ngoài mô tả cơ bản |
+| `/ServiceProviderConfig` | Check support for PATCH, bulk, filter, etag, and related settings |
+| `/ResourceTypes` | Identify `User`, `Group` resource types, and extension schemas |
+| `/Schemas` | Understand attributes, data types, `mutability`, `returned`, `required`, and constraints |
+| Provider documentation | Identify implementation limits beyond basic descriptions |
 
-Ví dụ một capability response có thể cho biết `patch.supported=true`, nhưng **không chứng minh** nhà cung cấp hỗ trợ mọi filtered path hoặc mọi extension. Client phải thử với tài nguyên kiểm thử và quản lý khác biệt phiên bản.
+For example, a capability response might indicate `patch.supported=true`, yet **does not prove** the provider supports every filtered path or every extension. The client must test against a test resource and manage version differences.
 
-Đặc biệt, **`id`** là định danh do service provider cấp và không được sửa qua update; **`externalId`** là định danh do client cấp nhưng cần quản trị ánh xạ và tránh trùng. Các thuộc tính metadata như `meta.version` hoặc `meta.lastModified` do provider duy trì, không phải nơi client tự ghi lại để làm đẹp báo cáo.
+In particular, **`id`** is an identifier assigned by the service provider and must not be modified via updates; **`externalId`** is a client-supplied identifier whose mapping must be governed and kept free of duplicates. Metadata attributes such as `meta.version` or `meta.lastModified` are maintained by the provider, not fields for the client to overwrite to make reports look clean.
 
-## 7. Version, ETag và tránh ghi đè thay đổi đồng thời
+## 7. Versions, ETag, and Avoiding Concurrent Overwrites
 
-Khi nhiều hệ thống cùng cập nhật một tài nguyên, có thể xảy ra **lost update**: client A đọc trạng thái cũ, client B thay đổi trước, client A ghi sau và vô tình xóa kết quả của B.
+When multiple systems update the same resource, a **lost update** can occur: client A reads an old state, client B makes a change first, and client A writes later, accidentally erasing B's update.
 
-Một provider hỗ trợ versioning có thể cung cấp **ETag** qua header và/hoặc `meta.version`. Client có thể dùng điều kiện `If-Match` để cập nhật chỉ khi phiên bản còn khớp:
+A provider that supports versioning may supply an **ETag** via headers and/or `meta.version`. The client can use an `If-Match` condition to update only when the version still matches:
 
 ```http
 PATCH /scim/v2/Users/user-782 HTTP/1.1
@@ -190,155 +190,155 @@ Content-Type: application/scim+json
 }
 ```
 
-ETag và `W/"v17"` chỉ minh họa. Hệ thống đích quyết định có hỗ trợ ETag/conditional update hay không, cùng định dạng giá trị và mã lỗi xung đột. Khi nhận **412 Precondition Failed**, client nên đọc lại tài nguyên, tính lại desired state và giải quyết xung đột thay vì lặp vô hạn cùng một yêu cầu cũ.
+ETag and `W/"v17"` are illustrative only. The target system decides whether ETag/conditional updates are supported, along with the value format and conflict status code. Upon receiving **412 Precondition Failed**, the client should re-read the resource, recompute the desired state, and resolve the conflict instead of looping endlessly with the same stale request.
 
-**PATCH không mặc nhiên loại bỏ mọi race condition.** Các update song song vẫn cần phối hợp quyền sở hữu thuộc tính, phiên bản và reconciliation.
+**PATCH does not automatically eliminate all race conditions.** Concurrent updates still require coordinating attribute ownership, versioning, and reconciliation.
 
-## 8. Xử lý phản hồi, retry và lỗi
+## 8. Handling Responses, Retries, and Errors
 
-Một update thành công có thể trả **200 OK** cùng resource body hoặc **204 No Content**, tùy thao tác và quy tắc/triển khai giao thức. Client cần xử lý theo hợp đồng thay vì giả định luôn có body JSON.
+A successful update may return **200 OK** with a resource body or **204 No Content**, depending on the operation and protocol rules/implementation. The client must handle responses according to the contract rather than assuming a JSON body is always present.
 
-| Mã/trạng thái | Ý nghĩa thường gặp | Cách xử lý |
+| Code/Status | Common Meaning | Handling |
 | --- | --- | --- |
-| `200` / `204` | Yêu cầu đã được chấp nhận/xử lý thành công | Readback theo yêu cầu kiểm chứng IAM |
-| `400` | Dữ liệu hoặc biểu thức PATCH không hợp lệ | Kiểm tra path, schema, mutability và response SCIM error |
-| `401` / `403` | Chưa xác thực hoặc thiếu quyền gọi SCIM API | Kiểm tra credential, scope, phân quyền connector |
-| `404` | Resource ID không tồn tại hoặc không tìm được | Đối soát mapping, tránh tạo nhầm account |
-| `409` | Xung đột theo quy tắc uniqueness/trạng thái | Xem mã lỗi chi tiết và xử lý dữ liệu |
-| `412` | Điều kiện phiên bản không khớp | Đọc lại, tính lại thay đổi |
-| `429` | Rate limit (nếu provider áp dụng) | Backoff theo hướng dẫn, không tạo bão retry |
-| `5xx` / timeout | Lỗi hệ thống hoặc chưa rõ yêu cầu đã áp dụng chưa | Kiểm tra trạng thái trước khi retry |
+| `200` / `204` | Request accepted/processed successfully | Readback per IAM verification requirements |
+| `400` | Invalid payload or PATCH expression | Check path, schema, mutability, and SCIM error response |
+| `401` / `403` | Unauthenticated or lacking permission to call SCIM API | Check connector credentials, scopes, and authorization |
+| `404` | Resource ID does not exist or cannot be found | Reconcile mapping; avoid accidentally creating an account |
+| `409` | Conflict under uniqueness/state rules | Inspect detailed error code and resolve data issue |
+| `412` | Version condition mismatch | Re-read and recompute changes |
+| `429` | Rate limit (if enforced by provider) | Back off per guidance; do not create retry storms |
+| `5xx` / timeout | System error or unclear whether request was applied | Check target state before retrying |
 
-Timeout có thể xảy ra **sau khi provider đã thực hiện cập nhật nhưng trước khi client nhận phản hồi**. Do đó retry phải được thiết kế an toàn theo tính idempotent của thao tác và trạng thái quan sát. Đặc biệt, một PATCH `add` trên thuộc tính đa trị nên được đối soát trước khi gửi lại.
+A timeout can occur **after the provider has applied the update but before the client receives the response**. Thus, retries must be designed safely around operation idempotency and observed state. In particular, a PATCH `add` on a multi-valued attribute should be reconciled before resending.
 
-Một quy trình đáng tin:
+A reliable flow:
 
 ```mermaid
 flowchart TD
-    A[Sự kiện JML / thay đổi chính sách] --> B[Tính desired state]
-    B --> C[Đọc account và version ở đích]
-    C --> D[So sánh observed với desired]
-    D --> E{Có sai lệch?}
-    E -->|Không| F[Ghi kết quả reconciliation]
-    E -->|Có| G[Tạo PUT/PATCH phù hợp schema]
-    G --> H[Gửi update với bảo vệ đồng thời nếu hỗ trợ]
-    H --> I{Kết quả rõ ràng?}
-    I -->|Không| C
-    I -->|Có| J[Readback từ đích]
+    A[JML event / policy change] --> B[Compute desired state]
+    B --> C[Read target account and version]
+    C --> D[Compare observed vs. desired]
+    D --> E{Drift detected?}
+    E -->|No| F[Record reconciliation result]
+    E -->|Yes| G[Build schema-compliant PUT/PATCH]
+    G --> H[Send update with concurrency guard if supported]
+    H --> I{Clear outcome?}
+    I -->|No| C
+    I -->|Yes| J[Readback from target]
     J --> D
 ```
 
-Luồng này cần giới hạn vòng lặp, phân loại lỗi không thể retry và cảnh báo khi quá thời hạn. Mỗi lần lặp phải có correlation ID và dấu vết giải thích **vì sao** tài nguyên được cập nhật.
+This flow needs loop limits, classification of non-retryable errors, and alerts when deadlines are exceeded. Every iteration should carry a correlation ID and a trail explaining **why** the resource was updated.
 
-## 9. Update operation trong Joiner–Mover–Leaver
+## 9. Update Operations in Joiner–Mover–Leaver
 
-### Joiner: hoàn thiện thông tin sau provisioning
+### Joiner: Completing Details After Provisioning
 
-Account đã được tạo có thể cần bổ sung `title`, `department`, `manager` hoặc nhóm sau khi dữ liệu HR/chính sách hoàn tất. Update operation cho phép đồng bộ các thuộc tính ấy mà không phải xóa rồi tạo lại user.
+A newly created account may need `title`, `department`, `manager`, or groups populated after HR/policy data is finalized. Update operations allow syncing these attributes without deleting and recreating the user.
 
-Lưu ý: **tạo tài khoản trước ngày bắt đầu không đồng nghĩa được phép đăng nhập trước ngày hiệu lực**. IAM phải phối hợp trạng thái `active` và quyền ứng dụng theo chính sách Joiner.
+Note: **creating an account before the start date does not mean sign-in is permitted before the effective date**. IAM must coordinate the `active` status and application permissions under the Joiner policy.
 
-### Mover: sửa nhóm, chức danh và quyền
+### Mover: Updating Groups, Titles, and Permissions
 
-Ví dụ Hà chuyển từ Finance sang Analytics. IAM tính lại desired state: bỏ vai trò `invoice-approver`, thêm `analytics-reader`, thay `department`. Một PATCH vào User có thể cập nhật department, trong khi các PATCH khác trên Group cập nhật membership.
+For example, Ha transfers from Finance to Analytics. IAM recomputes the desired state: remove the `invoice-approver` role, add `analytics-reader`, and change `department`. One PATCH on the User can update `department`, while other PATCHes on Groups update membership.
 
-Nếu ứng dụng ERP còn quyền `invoice-approver` **gán trực tiếp tại giao diện nội bộ**, cập nhật SCIM Group chưa đủ. Phải đọc entitlement thực tế ở ERP và gỡ theo cơ chế do ứng dụng hỗ trợ.
+If the ERP application still has an `invoice-approver` permission **assigned directly via its internal UI**, updating the SCIM Group is not enough. You must read effective entitlements in the ERP and remove it through the mechanism supported by the application.
 
-**Mover không nên chỉ cộng quyền mới.** Cần ưu tiên phát hiện quyền cũ tồn dư và xác minh quyền mới đúng phạm vi dự án/dữ liệu theo RBAC/ABAC.
+**Mover must not merely add new permissions.** Prioritize detecting residual old permissions and verifying that new permissions match the right project/data scope under RBAC/ABAC.
 
-### Leaver: đặt trạng thái không hoạt động
+### Leaver: Setting Inactive Status
 
-Khi nhân viên nghỉ việc, một SCIM client có thể gửi PATCH `replace active=false` hoặc cập nhật tương ứng theo hợp đồng. Mục tiêu là ngăn tài khoản đích tiếp tục được dùng sau thời điểm chấm dứt.
+When an employee leaves, a SCIM client may send a PATCH `replace active=false` or an equivalent update per the contract. The goal is to prevent the target account from continuing to be used after termination.
 
-Tuy nhiên cần phân biệt:
+However, distinguish carefully:
 
-- **Account SCIM `active=false`**: trạng thái tài khoản theo mô hình SCIM; ý nghĩa enforcement thực tế phụ thuộc provider.
-- **IdP disable**: thường ngăn đăng nhập mới qua IdP.
-- **Ứng dụng session**: có thể tồn tại độc lập với trạng thái IdP hoặc SCIM.
-- **Refresh/access token**: có chính sách thu hồi và hạn hiệu lực riêng.
-- **Role, ACL, API key**: có thể cần deprovision hoặc revoke bằng API riêng.
+- **SCIM account `active=false`**: account status in the SCIM model; actual enforcement depends on the provider.
+- **IdP disable**: typically blocks new sign-ins through the IdP.
+- **Application sessions**: may persist independently of IdP or SCIM state.
+- **Refresh/access tokens**: have their own revocation policies and lifetimes.
+- **Roles, ACLs, API keys**: may need to be deprovisioned or revoked via separate APIs.
 
-**Không báo Leaver hoàn tất chỉ vì SCIM trả 200/204.** Phải đọc lại tài khoản tại đích và khi phù hợp kiểm tra người đã nghỉ không thể thực hiện hành động trái chính sách.
+**Do not mark a Leaver as complete merely because SCIM returned 200/204.** Re-read the account at the target and, where appropriate, verify that the departed user cannot perform actions against policy.
 
-## 10. IdP, SSO và cập nhật SCIM không phải một thao tác
+## 10. IdP, SSO, and SCIM Updates Are Not a Single Operation
 
-| Thành phần | Công việc | Không bảo đảm điều gì |
+| Component | Job | What It Does Not Guarantee |
 | --- | --- | --- |
-| **IdP** | Xác thực, MFA, trạng thái đăng nhập | Không thay đổi mọi role cục bộ ở ứng dụng |
-| **SSO/OIDC/SAML** | Cung cấp kết quả xác thực cho RP/SP | Không tạo/thu hồi tài khoản đích trong mọi trường hợp |
-| **SCIM UPDATE** | Đồng bộ trạng thái user/group và thuộc tính | Không tự thu hồi mọi session/token |
-| **RBAC/ABAC** | Quy định quyền thao tác và phạm vi dữ liệu | Không thay thế việc xác minh danh tính |
-| **IAM/IGA** | Tính desired state, phê duyệt, đối soát và xử lý JML | Không có bằng chứng hoàn tất nếu chưa readback |
+| **IdP** | Authentication, MFA, sign-in state | Does not change all local roles in applications |
+| **SSO/OIDC/SAML** | Delivers authentication results to RP/SP | Does not create/revoke target accounts in all cases |
+| **SCIM UPDATE** | Syncs user/group state and attributes | Does not automatically revoke all sessions/tokens |
+| **RBAC/ABAC** | Defines action permissions and data scope | Does not replace identity verification |
+| **IAM/IGA** | Computes desired state, approvals, reconciliation, and JML handling | Has no proof of completion without readback |
 
-Ví dụ IdP gửi SCIM PATCH gỡ nhóm `finance`, nhưng CRM đã tạo cookie phiên với claim nhóm cũ. Nếu CRM sử dụng thông tin cache mà không kiểm tra thay đổi quyền, user vẫn có thể xem dữ liệu cũ trong một khoảng thời gian. Giải pháp phải phối hợp **update, kiểm tra quyền tại thời điểm truy cập và quản lý phiên**.
+For example, the IdP sends a SCIM PATCH removing the `finance` group, yet the CRM has already issued a session cookie with the old group claims. If the CRM relies on cached data without checking permission changes, the user can still view old data for a period of time. The solution must combine **updates, access-time authorization checks, and session management**.
 
-## 11. Quyền sở hữu thuộc tính và nguồn chân lý
+## 11. Attribute Ownership and Source of Truth
 
-Một cập nhật đúng cú pháp vẫn có thể sai nghiệp vụ. Ví dụ:
-- HRIS có thẩm quyền với `department`, `manager` và tình trạng lao động.
-- IAM/IGA tính role theo chính sách và những phê duyệt có thời hạn.
-- Ứng dụng đích quản lý một số thuộc tính riêng như preference, cấu hình cục bộ hoặc quyền do data owner cấp.
-- Workload catalog quản lý owner của service account, không phải HRIS cho mọi tài khoản phi con người.
+A syntactically valid update can still be wrong for the business. For example:
+- HRIS is authoritative for `department`, `manager`, and employment status.
+- IAM/IGA computes roles based on policy and time-bound approvals.
+- Target applications manage certain local attributes such as preferences, local settings, or permissions granted by data owners.
+- A workload catalog manages service account owners, rather than HRIS managing every non-human account.
 
-Nếu SCIM client ghi đè thuộc tính do ứng dụng tự quản lý, người dùng có thể mất cấu hình hoặc quyền nghiệp vụ. Cần **attribute ownership matrix**: nguồn nào được sửa trường nào, tần suất đồng bộ, điều kiện ngoại lệ, và cách xử lý khi hai nguồn mâu thuẫn.
+If a SCIM client overwrites application-managed attributes, users can lose settings or business permissions. Establish an **attribute ownership matrix**: which source may modify which field, sync frequency, exception conditions, and how conflicts between two sources are resolved.
 
-Không dùng `replace` trên một thuộc tính nhiều giá trị nếu ý định chỉ cập nhật một phần tử mà không hiểu tác động tới các giá trị còn lại.
+Do not use `replace` on a multi-valued attribute if the intent is only to update a single element without understanding the impact on the remaining values.
 
-## 12. Service account và workload identity
+## 12. Service Accounts and Workload Identities
 
-Một số ứng dụng cho phép quản lý account kỹ thuật qua SCIM, nhưng không nên mặc định mọi workload dùng schema User hoặc tuân theo logic HR. Những account này cần **owner, môi trường, ứng dụng sử dụng, quyền API, credential lifecycle và ngày hết hạn** riêng.
+Some applications allow managing technical accounts via SCIM, but you should not assume every workload uses the User schema or follows HR logic. These accounts need their own **owner, environment, consuming application, API permissions, credential lifecycle, and expiration date**.
 
-Khi chủ sở hữu nhân sự của workload chuyển vai trò hoặc nghỉ việc, IAM có thể cập nhật owner, nhóm quản trị hoặc entitlement của account kỹ thuật. **Không xóa ngay service account đang vận hành** chỉ vì người tạo account đã Leaver. Cần xác minh phụ thuộc, chuyển ownership, xoay bí mật có rủi ro và thu hồi quyền cá nhân liên quan.
+When the human owner of a workload changes roles or leaves, IAM can update the owner, administrative group, or entitlements of the technical account. **Do not immediately delete a running service account** just because its creator became a Leaver. Verify dependencies, transfer ownership, rotate exposed/risky secrets, and revoke associated personal permissions.
 
-SCIM PATCH không thay thế rotation của secret, private key hay token. Những thao tác credential phải dùng cơ chế chuyên biệt của nền tảng và lưu dấu vết kiểm toán phù hợp.
+SCIM PATCH does not replace secret, private key, or token rotation. Credential operations must use platform-specific mechanisms and leave an appropriate audit trail.
 
-## 13. Bảo mật API SCIM update
+## 13. Securing the SCIM Update API
 
-SCIM API có thể thay đổi quyền truy cập trên diện rộng nên cần được xem là **API quản trị nhạy cảm**.
+The SCIM API can alter access on a broad scale and must be treated as a **sensitive administrative API**.
 
-Các kiểm soát quan trọng:
+Key controls:
 
-1. Dùng **HTTPS/TLS** và xác thực client phù hợp, thường bằng token có scope và thời hạn giới hạn.
-2. Phân quyền **least privilege** cho connector: không cho sửa mọi tài nguyên nếu chỉ được quản lý một tập account.
-3. Kiểm tra **tenant isolation** và quyền sửa đúng resource, tránh client tenant A cập nhật user tenant B.
-4. Không chấp nhận đường dẫn/attribute vượt schema hoặc bỏ qua ràng buộc mutability.
-5. Áp dụng rate limiting, retry có backoff, theo dõi lỗi và dấu hiệu cập nhật hàng loạt bất thường.
-6. Bảo vệ credential provisioning trong vault/secret manager; không đưa access token vào log/ticket.
-7. Kiểm toán ai/connector nào cập nhật, resource nào, trước–sau, lý do JML và kết quả readback.
-8. Với xóa hoặc gỡ quyền trên diện rộng, yêu cầu chính sách phê duyệt và khả năng phục hồi tương xứng.
+1. Use **HTTPS/TLS** and strong client authentication, typically via scoped, time-bound tokens.
+2. Enforce **least privilege** for the connector: do not allow modifying all resources if it only manages a subset of accounts.
+3. Enforce **tenant isolation** and authorization to modify the right resource, preventing a tenant A client from updating tenant B users.
+4. Reject paths/attributes outside the schema or attempts to bypass mutability constraints.
+5. Apply rate limiting, backoff retries, error monitoring, and detection of anomalous bulk updates.
+6. Protect provisioning credentials in a vault/secret manager; never put access tokens in logs or tickets.
+7. Audit which actor/connector updated which resource, before/after values, JML reason, and readback results.
+8. For broad deletions or permission removals, require approval policies and appropriate recoverability.
 
-**API SCIM không nên tin `userName` hoặc `externalId` từ client để bỏ qua kiểm tra quyền truy cập**. Provider phải xác định tài nguyên theo ID/path và kiểm tra scope quản trị của caller.
+**A SCIM API must not trust `userName` or `externalId` from the client to bypass access checks.** The provider must identify the resource by ID/path and validate the caller's administrative scope.
 
-## 14. Checklist triển khai và kiểm thử
+## 14. Implementation and Testing Checklist
 
-| Kiểm tra | Kết quả mong muốn |
+| Check | Expected Outcome |
 | --- | --- |
-| PATCH hỗ trợ theo ServiceProviderConfig | Client biết capability thực tế |
-| PUT/PATCH tôn trọng schema và mutability | Không sửa `readOnly`/`id` |
-| PATCH `replace active=false` | Account đích được vô hiệu hóa theo chính sách |
-| PATCH đổi department | Thuộc tính đúng và phản ánh vào policy phù hợp |
-| PATCH thêm/gỡ membership | Không ảnh hưởng thành viên khác |
-| Nhiều operation, một operation lỗi | Không để lại cập nhật một phần |
-| ETag/If-Match khi hỗ trợ | Không ghi đè thay đổi đồng thời |
-| Timeout/retry | Không tạo quyền hoặc giá trị trùng ngoài dự kiến |
-| Tenant và credential không hợp lệ | Bị từ chối, không rò dữ liệu |
-| Leaver với phiên đã tồn tại | Không còn hành động trái quyền sau kiểm soát bổ sung |
-| Đối soát sau Mover | Quyền cũ mất, quyền mới đúng phạm vi |
+| PATCH support per ServiceProviderConfig | Client knows actual capabilities |
+| PUT/PATCH respects schema and mutability | Does not modify `readOnly`/`id` |
+| PATCH `replace active=false` | Target account disabled per policy |
+| PATCH changing department | Attribute accurate and reflected in appropriate policy |
+| PATCH adding/removing membership | Does not affect other members |
+| Multiple operations, one fails | No partial update persisted |
+| ETag/If-Match when supported | Does not overwrite concurrent changes |
+| Timeout/retry | No unexpected duplicate permissions or values |
+| Invalid tenant and credentials | Rejected with no data leakage |
+| Leaver with existing session | No unauthorized actions after supplemental controls |
+| Reconciliation after Mover | Old permissions gone, new permissions properly scoped |
 
-Một test quan trọng là gửi `remove members[value eq "..."]` cho **một** thành viên và xác minh các thành viên khác **không bị xóa**. Một test khác là thay đổi group trong SCIM rồi kiểm tra entitlement thật tại ứng dụng, bởi cập nhật thuộc tính nhóm có thể thành công nhưng mapping quyền ứng dụng vẫn lỗi.
+An important test is sending `remove members[value eq "..."]` for **one** member and verifying that other members are **not deleted**. Another test is changing a group in SCIM and then checking actual entitlements in the application, because a group attribute update can succeed while the application's role mapping remains broken.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Tình huống A:** Cần đổi `department` của một người, còn các thuộc tính khác do ứng dụng tự quản lý. Nên cân nhắc PUT hay PATCH? **PATCH** thường phù hợp hơn vì giới hạn trường bị thay đổi, nhưng vẫn phải kiểm tra schema và provider hỗ trợ.
+**Scenario A:** You need to change one person's `department`, while other attributes are managed by the application. Should you consider PUT or PATCH? **PATCH** is usually more appropriate because it limits which fields change, though you must still verify schema and provider support.
 
-**Tình huống B:** Muốn gỡ một user khỏi Group, nhưng gửi `remove path=members`. Rủi ro là gì? **Có thể xóa toàn bộ membership**. Nên dùng đường dẫn lọc đúng phần tử khi được hỗ trợ và readback.
+**Scenario B:** You want to remove one user from a Group, but send `remove path=members`. What is the risk? **It can delete the entire membership.** Use a filtered path targeting the exact element when supported, followed by readback.
 
-**Tình huống C:** PATCH `active=false` thành công, nhưng access token cũ vẫn gọi API được. Leaver hoàn tất chưa? **Chưa.** SCIM update không tự giải quyết token và phiên.
+**Scenario C:** PATCH `active=false` succeeds, yet an old access token can still call the API. Is the Leaver complete? **No.** A SCIM update does not by itself resolve tokens and sessions.
 
-**Tình huống D:** Client nhận 412 sau khi dùng `If-Match`. Có nên retry ngay bằng cùng ETag? **Không.** Cần đọc lại resource và giải quyết xung đột/version.
+**Scenario D:** The client receives 412 after using `If-Match`. Should it immediately retry with the same ETag? **No.** Re-read the resource and resolve the conflict/version.
 
-**Tình huống E:** Client timeout khi thêm thành viên nhóm. Có nên gửi `add` lặp vô hạn? **Không.** Trước tiên kiểm tra trạng thái và áp dụng retry có giới hạn phù hợp.
+**Scenario E:** The client times out while adding a group member. Should it send `add` infinitely? **No.** Check the state first and apply bounded retries appropriately.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Update operation trong SCIM** cho phép IAM đồng bộ account và group đã tồn tại qua **PUT** hoặc **PATCH**; PATCH cung cấp ba thao tác **add, replace, remove** trên thuộc tính theo schema. Cập nhật an toàn đòi hỏi hiểu **mutability, resource ID, filtered path, ETag/version, retry, atomicity và readback**. Trong **Joiner–Mover–Leaver**, SCIM phối hợp **IdP/SSO, RBAC/ABAC, quản lý service identity và audit**, nhưng không tự thu hồi mọi phiên/token hoặc chứng minh quyền đích đã đúng nếu chưa đối soát.
+**Update operations in SCIM** allow IAM to synchronize existing accounts and groups via **PUT** or **PATCH**; PATCH provides three operations—**add, replace, remove**—on schema-defined attributes. Safe updates require understanding **mutability, resource IDs, filtered paths, ETag/versioning, retries, atomicity, and readback**. In **Joiner–Mover–Leaver**, SCIM works alongside **IdP/SSO, RBAC/ABAC, service identity management, and audit**, but does not by itself revoke all sessions/tokens or prove target permissions are accurate without reconciliation.

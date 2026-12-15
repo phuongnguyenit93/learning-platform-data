@@ -1,227 +1,227 @@
 # API administrative scope
 
-Một API quản trị có thể tạo tài khoản, đổi quyền, luân chuyển credential, sửa chính sách truy cập hoặc triển khai mã mới. Nếu ứng dụng gọi API được cấp quyền quá rộng, một lỗi ứng dụng hoặc credential bị lộ có thể trở thành đường chiếm quyền trên nhiều hệ thống.
+An administrative API can create accounts, change permissions, rotate credentials, edit access policies, or deploy new code. If an API-calling application is granted overly broad permissions, an application bug or leaked credential can become a takeover path across multiple systems.
 
-**API administrative scope** là phạm vi quyền quản trị mà một danh tính được phép thực hiện qua API. Trong bài học này, khái niệm được dùng theo nghĩa thiết kế kiểm soát: hành động nào, trên tài nguyên nào, trong môi trường hoặc tenant nào, với điều kiện gì và trong khoảng thời gian nào. Một chuỗi scope nằm trong token chỉ là một phần biểu diễn của phạm vi đó, không thay thế toàn bộ quyết định cấp quyền.
+**API administrative scope** is the scope of administrative permissions an identity is allowed to perform via an API. In this lesson, the concept is used in the control-design sense: which action, on which resource, in which environment or tenant, under what conditions, and during what time window. A scope string inside a token is only one partial representation of that boundary, not a replacement for the entire authorization decision.
 
-Trong Privileged Access Management (PAM), mục tiêu là biến quyền quản trị API thành quyền có thể kiểm kê, giới hạn, cấp có điều kiện, giám sát và thu hồi. Không nên coi tài khoản ứng dụng là ít nhạy cảm hơn tài khoản quản trị viên chỉ vì nó không đăng nhập qua giao diện.
+In Privileged Access Management (PAM), the goal is to turn API administrative permissions into permissions that can be inventoried, bounded, granted conditionally, monitored, and revoked. Application accounts should not be treated as less sensitive than human administrator accounts merely because they do not log in through a UI.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện thao tác API có tác động quản trị trực tiếp hoặc gián tiếp.
-- Phân biệt scope của token với role, quyền trên đối tượng và chính sách thực thi tại API.
-- Thiết kế quyền theo hành động, tài nguyên, tenant, môi trường và thời gian.
-- Phân biệt ứng dụng tự hoạt động với ứng dụng gọi thay mặt người dùng.
-- Xác định vị trí phải kiểm tra cấp quyền trong API đồng bộ, hàng đợi và tác vụ nền.
-- Thiết kế JIT, phê duyệt và thu hồi phù hợp cho thao tác API đặc biệt.
-- Xây dựng kiểm thử âm tính và bằng chứng đối soát cho truy cập quản trị.
+- Identify API operations with direct or indirect administrative impact.
+- Distinguish token scopes from roles, object-level permissions, and API-enforced policies.
+- Design permissions by action, resource, tenant, environment, and time.
+- Distinguish autonomous applications from applications calling on behalf of a user.
+- Identify where authorization checks must be placed in synchronous APIs, queues, and background tasks.
+- Design appropriate JIT, approvals, and revocation for privileged API operations.
+- Build negative tests and reconciliation evidence for administrative access.
 
-Các scope, endpoint và cấu hình trong bài là ví dụ minh họa, không phải tên quyền chuẩn chung hoặc cấu hình áp dụng trực tiếp cho một nhà cung cấp.
+The scopes, endpoints, and configurations in this lesson are illustrative examples, not universal standard permission names or configurations applicable directly to a specific vendor.
 
-## 2. Thế nào là một quyền quản trị qua API?
+## 2. What counts as an administrative permission via API?
 
-### 2.1. Phân loại theo tác động, không chỉ theo URL
+### 2.1. Classify by impact, not just by URL
 
-Một endpoint không cần có tiền tố `/admin` để mang đặc quyền. Ví dụ:
+An endpoint does not need an `/admin` prefix to carry privilege. Examples:
 
-- Tạo hoặc vô hiệu hóa tài khoản.
-- Gắn danh tính vào một workload.
-- Tạo khóa truy cập hoặc thay credential.
-- Cấp role, sửa policy hoặc quan hệ tin cậy.
-- Thay cấu hình triển khai.
-- Sửa đường nhận bản sao lưu.
-- Tắt audit hoặc thay đích gửi log.
-- Đọc hàng loạt dữ liệu nhạy cảm.
-- Cho phép gọi thay mặt một danh tính khác.
+- Creating or disabling accounts.
+- Attaching an identity to a workload.
+- Creating access keys or changing credentials.
+- Granting roles, editing policies, or modifying trust relationships.
+- Changing deployment configurations.
+- Editing backup destinations.
+- Disabling auditing or changing log destinations.
+- Bulk reading sensitive data.
+- Allowing calls on behalf of another identity.
 
-Ngược lại, một endpoint dưới `/admin` có thể chỉ đọc trạng thái không nhạy cảm. Phân loại phải dựa trên tài nguyên và hậu quả thực tế.
+Conversely, an endpoint under `/admin` might only read non-sensitive status. Classification must be based on resources and actual consequences.
 
-Quyền đọc cũng có thể là quyền đặc biệt. API xuất toàn bộ dữ liệu khách hàng, lấy cấu hình chứa tham chiếu hạ tầng hoặc đọc secret không trở nên an toàn chỉ vì dùng phương thức GET.
+Read permissions can also be privileged permissions. An API that exports all customer data, retrieves configurations containing infrastructure references, or reads secrets does not become safe merely because it uses the GET method.
 
-### 2.2. Quyền gián tiếp có thể mạnh hơn tên gọi
+### 2.2. Indirect permissions can be stronger than their names suggest
 
-Một ứng dụng không có quyền đọc secret nhưng được sửa cấu hình triển khai có thể thay mã để workload khác đọc secret cho nó.
+An application without permission to read secrets that is allowed to modify deployment configurations can change the code so another workload reads the secret for it.
 
-Tương tự:
-
-~~~text
-Sửa trust policy
-    -> cho phép danh tính do mình kiểm soát nhận quyền
-    -> gọi API quản trị
-
-Gắn danh tính đặc quyền vào workload
-    -> chạy mã dưới danh tính đó
-    -> sử dụng quyền trên tài nguyên
-
-Sửa đường xuất dữ liệu
-    -> chuyển dữ liệu nhạy cảm tới đích khác
-~~~
-
-Vì vậy, inventory phải ghi cả quyền cấp quyền, quyền sửa đường thực thi và quyền làm suy yếu kiểm soát. Chỉ thống kê các endpoint có tên “delete” hoặc “administrator” sẽ bỏ sót các đường tác động quan trọng.
-
-### 2.3. Bản ghi quyền phải trả lời được nhiều chiều
-
-Một mô hình tư duy:
+Similarly:
 
 ~~~text
-Phạm vi quản trị =
-  danh tính bên gọi
-  + danh tính được đại diện nếu có
-  + hành động
-  + tập tài nguyên
-  + tenant / môi trường
-  + điều kiện và thời gian
+Edit trust policy
+    -> allow a self-controlled identity to receive permissions
+    -> call administrative API
+
+Attach privileged identity to workload
+    -> run code under that identity
+    -> use permissions on resources
+
+Edit data export path
+    -> transfer sensitive data to another destination
 ~~~
 
-Ví dụ, “được luân chuyển credential” chưa đủ rõ. Cần biết ứng dụng nào được phép luân chuyển credential nào, trong môi trường nào, theo yêu cầu được phê duyệt nào, và có được nhận giá trị secret mới hay chỉ kích hoạt một quy trình quản lý.
+Therefore, the inventory must record permission-granting permissions, execution-path modification permissions, and control-weakening permissions. Listing only endpoints named "delete" or "administrator" will miss critical impact paths.
 
-## 3. Scope, role và quyền trên đối tượng
+### 2.3. Permission records must answer multiple dimensions
 
-### 3.1. Scope là nhãn quyền theo hợp đồng của hệ thống
+A mental model:
 
-Các tên như `credential.rotate`, `identity.read` hoặc `policy.write` chỉ có ý nghĩa khi bên phát hành, ứng dụng gọi và API thống nhất cách diễn giải.
+~~~text
+Administrative scope =
+  caller identity
+  + delegated identity if any
+  + action
+  + resource set
+  + tenant / environment
+  + conditions and time
+~~~
 
-Không có quy tắc chung rằng:
+For example, "allowed to rotate credentials" is not clear enough. You need to know which application may rotate which credentials, in which environment, under which approved request, and whether it may receive the new secret value or only trigger a managed workflow.
 
-- `write` tự bao gồm `read`.
-- `admin` tự bao gồm mọi scope khác.
-- Dấu chấm biểu thị quan hệ kế thừa.
-- Một chuỗi có dấu sao sẽ được mọi API hiểu là wildcard.
-- Hai API dùng cùng tên scope có cùng quyền.
+## 3. Scopes, roles, and object-level permissions
 
-Cần mô tả từng scope bằng hành động thực tế, tài nguyên và những điều không được phép. Một tên ngắn dễ đọc không đủ làm hợp đồng bảo mật.
+### 3.1. Scope is a permission label under the system's contract
 
-### 3.2. Role là cách tập hợp hoặc gắn quyền
+Names like `credential.rotate`, `identity.read`, or `policy.write` only have meaning when the issuer, calling application, and API agree on their interpretation.
 
-Một role như “Credential Operator” có thể bao gồm nhiều quyền. Role cũng có thể bị giới hạn theo tenant hoặc tập tài nguyên khi gắn cho một principal.
+There is no universal rule that:
 
-Quan hệ role–scope không bắt buộc một-một. Có hệ thống biểu diễn quyền ứng dụng bằng role hoặc permission riêng thay vì claim scope. Không nên ép mọi nền tảng vào một định dạng token duy nhất.
+- `write` automatically includes `read`.
+- `admin` automatically includes every other scope.
+- Dots indicate inheritance relationships.
+- A string with an asterisk will be interpreted as a wildcard by every API.
+- Two APIs using the same scope name grant the same permissions.
 
-Điều cần kiểm soát là quyền hiệu lực tại API, bất kể nó được phát hành dưới tên gọi nào.
+Each scope must be described by actual actions, resources, and what is disallowed. A short readable name is insufficient as a security contract.
 
-### 3.3. Scope không thay thế kiểm tra đối tượng
+### 3.2. Roles are a way to group or attach permissions
 
-Giả sử client có `credential.rotate`. API nhận:
+A role such as "Credential Operator" may bundle multiple permissions. A role can also be scoped to a tenant or resource set when assigned to a principal.
+
+The role–scope relationship does not have to be one-to-one. Some systems represent application permissions using separate roles or permissions instead of scope claims. Do not force every platform into a single token format.
+
+What needs to be controlled is the effective permission at the API, regardless of the name under which it is issued.
+
+### 3.3. Scope does not replace object checks
+
+Suppose a client has `credential.rotate`. The API receives:
 
 ~~~http
 POST /v1/tenants/tenant-a/credentials/cred-017:rotate
 ~~~
 
-API vẫn phải kiểm tra client có quyền đối với `cred-017` trong `tenant-a`. Nếu chỉ kiểm tra scope rồi dùng ID người gọi truyền vào để tìm credential, client có thể đổi ID sang đối tượng của dịch vụ hoặc tenant khác.
+The API must still check that the client has permission on `cred-017` in `tenant-a`. If it only checks the scope and then uses the caller-supplied ID to look up the credential, the client could swap the ID for an object belonging to another service or tenant.
 
-Có hai câu hỏi riêng:
+There are two separate questions:
 
-1. Bên gọi có được thực hiện loại hành động này không?
-2. Bên gọi có được thực hiện hành động đó trên đúng đối tượng này không?
+1. Is the caller permitted to perform this type of action?
+2. Is the caller permitted to perform that action on this exact object?
 
-Cả hai phải được trả lời trước khi gây tác động. Mã định danh khó đoán không thay thế kiểm tra cấp quyền.
+Both must be answered before causing side effects. Hard-to-guess identifiers do not replace authorization checks.
 
-### 3.4. Scope được cấp không nhất thiết là toàn bộ quyền hiệu lực
+### 3.4. Granted scopes are not necessarily full effective permissions
 
-API có thể cần kết hợp:
+An API may need to combine:
 
-- Quyền được hệ thống danh tính cấp cho ứng dụng.
-- Quyền của người dùng được đại diện.
-- Chính sách tại tài nguyên.
-- Ranh giới tenant.
-- Trạng thái phê duyệt.
-- Thời gian hoặc cửa sổ thay đổi.
-- Điều kiện bảo mật và quy tắc từ chối.
+- Permissions granted to the application by the identity system.
+- Permissions of the delegated user.
+- Resource-level policies.
+- Tenant boundaries.
+- Approval status.
+- Time or change windows.
+- Security conditions and deny rules.
 
-Không nên mô tả quyết định như phép hợp đơn giản của mọi quyền tìm được. Cách kết hợp và ưu tiên phải rõ ràng, nhất quán, đặc biệt khi có điều kiện từ chối.
+A decision should not be described as a simple union of every permission found. Combination and precedence rules must be clear and consistent, especially when deny conditions exist.
 
-## 4. Ứng dụng tự hoạt động và ứng dụng đại diện người dùng
+## 4. Autonomous applications and user-delegated applications
 
-### 4.1. Quyền ứng dụng tự hoạt động
+### 4.1. Autonomous application permissions
 
-Một dịch vụ tự động có thể xác thực bằng danh tính riêng và thực hiện công việc không gắn với phiên tương tác của một người.
+An automated service can authenticate with its own identity and perform work unconnected to a human interactive session.
 
-Ví dụ:
+Examples:
 
-- Job luân chuyển credential.
-- Dịch vụ đồng bộ inventory.
-- Pipeline triển khai.
-- Agent thu thập cấu hình.
+- Credential rotation jobs.
+- Inventory sync services.
+- Deployment pipelines.
+- Configuration collection agents.
 
-Quyền này phải được cấp cho danh tính ứng dụng và giới hạn theo công việc. Việc một kỹ sư từng phê duyệt tạo ứng dụng không có nghĩa mỗi lời gọi về sau mang quyền cá nhân của kỹ sư đó.
+These permissions must be granted to the application identity and bounded to the job. The fact that an engineer once approved creating the application does not mean every subsequent call carries that engineer's personal permissions.
 
-Nếu một credential dài hạn của ứng dụng có quyền quản trị toàn tổ chức, bật MFA cho tài khoản người tạo ứng dụng không tự bảo vệ credential lúc chạy. Cần kiểm soát chính danh tính ứng dụng, nguồn credential, quyền và đường gọi.
+If a long-lived application credential has organization-wide administrative permissions, enabling MFA on the creator's account does not protect the credential at runtime. The application identity itself, credential source, permissions, and call paths must be controlled.
 
-### 4.2. Quyền được ủy quyền từ người dùng
+### 4.2. User-delegated permissions
 
-Ứng dụng có thể gọi API trong ngữ cảnh một người dùng đã xác thực. Khi đó, quyết định cần xét cả ứng dụng và người dùng theo mô hình ủy quyền của nền tảng.
+An application may call an API in the context of an authenticated user. In that case, the decision needs to evaluate both the application and the user according to the platform's delegation model.
 
-Ví dụ, một cổng vận hành được phép gọi thao tác vô hiệu hóa tài khoản, nhưng người đang sử dụng cổng chỉ được quản lý nhóm tài khoản của dịch vụ mình phụ trách.
+For example, an operations portal is allowed to invoke the account-disable operation, but the person using the portal may only manage accounts for the service they oversee.
 
-Không nên lấy toàn bộ quyền của ứng dụng làm quyền cho mọi người dùng của cổng. Cũng không nên bỏ qua giới hạn ứng dụng chỉ vì người dùng có role cao.
+Do not treat the application's full permissions as permissions for every portal user. Nor should you ignore application limits merely because the user holds a high role.
 
-### 4.3. Không tin danh tính người dùng từ một header tùy ý
+### 4.3. Do not trust user identity from an arbitrary header
 
-Một API nhận `X-Requested-By: alice` không được coi đó là bằng chứng rằng Alice đã xác thực và ủy quyền.
+An API receiving `X-Requested-By: alice` must not treat that as proof that Alice authenticated and authorized the action.
 
-Danh tính được đại diện phải đến từ cơ chế ủy quyền và chuỗi tin cậy đã xác minh. Nếu một gateway truyền thông tin danh tính, hệ thống phải bảo vệ đường truyền, xác định gateway được tin cậy và ngăn người gọi bên ngoài tự chèn thông tin tương tự.
+Delegated identity must come from verified delegation mechanisms and trust chains. If a gateway forwards identity information, the system must protect the transport path, identify trusted gateways, and prevent external callers from injecting similar headers.
 
-Log nên phân biệt:
+Logs should distinguish:
 
-- Principal trực tiếp gọi API.
-- Ứng dụng hoặc client.
-- Người dùng được đại diện nếu có.
-- Danh tính hiệu lực tại tài nguyên.
-- Yêu cầu phê duyệt liên quan.
+- The principal directly calling the API.
+- The application or client.
+- The delegated user, if any.
+- The effective identity at the resource.
+- The related approval request.
 
-Gộp tất cả thành một cột “user” sẽ làm khó điều tra khi một dịch vụ gọi thay mặt người khác.
+Collapsing everything into a single "user" column makes investigation difficult when one service calls on behalf of another.
 
-## 5. Thiết kế bộ quyền quản trị
+## 5. Designing an administrative permission set
 
-### 5.1. Tách quyền theo chức năng có ý nghĩa
+### 5.1. Separate permissions by meaningful functions
 
-Một bộ quyền minh họa:
+An illustrative permission set:
 
-| Quyền | Ý nghĩa | Không mặc nhiên bao gồm |
-| --- | --- | --- |
-| `identity.read` | Đọc metadata danh tính trong phạm vi được cấp | Đọc credential hoặc dữ liệu nghiệp vụ |
-| `identity.disable` | Vô hiệu hóa danh tính được phép quản lý | Tạo mới hoặc sửa quyền |
-| `credential.metadata.read` | Đọc loại, trạng thái và hạn của credential | Đọc giá trị secret |
-| `credential.rotate` | Khởi động quy trình luân chuyển được hỗ trợ | Nhận plaintext secret hoặc đổi mọi credential |
-| `role.assignment.write` | Thay đổi việc gắn role trong phạm vi được cấp | Sửa định nghĩa role hoặc tự cấp mọi quyền |
-| `policy.write` | Sửa chính sách được chỉ định | Tắt audit hoặc sửa mọi quan hệ tin cậy |
-| `audit.read` | Đọc bằng chứng được phép | Xóa log hoặc thay cấu hình thu thập |
-| `workload.deploy` | Triển khai workload trong phạm vi được cấp | Tự động có quyền đọc dữ liệu runtime |
+| Permission | Meaning | Does not implicitly include |
+|---|---|---|
+| `identity.read` | Read identity metadata within granted scope | Read credentials or business data |
+| `identity.disable` | Disable manageable identities | Create new ones or edit permissions |
+| `credential.metadata.read` | Read credential type, status, and expiration | Read secret value |
+| `credential.rotate` | Initiate supported rotation workflow | Receive plaintext secret or change all credentials |
+| `role.assignment.write` | Modify role assignments within granted scope | Edit role definitions or self-grant all permissions |
+| `policy.write` | Edit designated policies | Disable auditing or edit all trust relationships |
+| `audit.read` | Read permitted evidence | Delete logs or alter collection configuration |
+| `workload.deploy` | Deploy workloads within granted scope | Automatically gain permission to read runtime data |
 
-Bộ quyền thực tế cần theo chức năng và khả năng kiểm soát của API. Chia nhỏ tới mức khó vận hành cũng có thể dẫn tới cấp cả bộ quyền để tránh lỗi. Mục tiêu là đủ rõ để ra quyết định, thử nghiệm và rà soát.
+The actual permission set must match the API's functionality and enforcement capabilities. Splitting too granularly to operate can also lead to granting entire permission bundles to avoid errors. The goal is clarity sufficient for decision-making, testing, and review.
 
-### 5.2. Tách đọc metadata khỏi đọc secret
+### 5.2. Separate reading metadata from reading secrets
 
-Ứng dụng kiểm kê thường chỉ cần metadata. Nếu scope `credential.read` vừa cho đọc trạng thái vừa trả giá trị secret, rất nhiều consumer sẽ được cấp quyền vượt nhu cầu.
+Inventory applications typically only need metadata. If a `credential.read` scope both allows reading status and returns the secret value, many consumers will be granted excessive permissions.
 
-Một thiết kế tốt có thể cung cấp:
+A good design can provide:
 
-- API đọc metadata riêng.
-- API yêu cầu thao tác quản lý credential.
-- Luồng nhận secret riêng khi thật sự cần, với điều kiện và bằng chứng phù hợp.
+- A separate metadata read API.
+- An API to request credential management operations.
+- A separate secret retrieval flow when truly needed, with appropriate conditions and evidence.
 
-Việc trả secret là hành động nhạy cảm độc lập. Không coi nó là tác dụng phụ bình thường của một API quản trị.
+Returning a secret is an independent sensitive action. Do not treat it as an ordinary side effect of an administrative API.
 
-### 5.3. Tách quyền dùng khỏi quyền cấp quyền
+### 5.3. Separate usage permissions from permission-granting permissions
 
-Quyền luân chuyển một credential không nên tự động cho phép:
+Permission to rotate a credential should not automatically allow:
 
-- Gán credential cho chủ thể khác.
-- Sửa trust policy.
-- Tạo role mới có quyền cao hơn.
-- Tự mở rộng tập tài nguyên.
-- Tắt kiểm tra phê duyệt.
+- Assigning the credential to another principal.
+- Editing trust policies.
+- Creating new roles with higher permissions.
+- Self-expanding the resource set.
+- Disabling approval checks.
 
-Các thao tác quản trị hệ thống cấp quyền cần được nhận diện riêng. Nếu một role được quyền sửa chính định nghĩa role của nó mà không có giới hạn, quyền hiệu lực có thể vượt xa danh sách scope ban đầu.
+Administrative operations on the authorization system itself must be identified separately. If a role can modify its own role definition without limits, effective permissions can far exceed the original scope list.
 
-### 5.4. Ràng buộc tập tài nguyên
+### 5.4. Constrain the resource set
 
-Có thể giới hạn bằng tập ID cụ thể hoặc thuộc tính được quản lý đáng tin cậy. Ví dụ:
+Permissions can be bounded by specific ID sets or trusted managed attributes. Example:
 
 ~~~yaml
-# Chính sách khái niệm, không phải schema của một sản phẩm.
+# Conceptual policy, not a product-specific schema.
 principal_ref: app/invoice-credential-operator
 allowed_actions:
   - credential.rotate
@@ -243,88 +243,88 @@ excluded_capabilities:
   - trust_policy_write
 ~~~
 
-Nếu dựa trên nhãn tài nguyên, cần kiểm soát ai được sửa nhãn. Một ứng dụng có thể tự gắn nhãn “thuộc phạm vi của tôi” rồi truy cập tài nguyên sẽ làm mất ý nghĩa ranh giới.
+If relying on resource tags, control who can edit the tags. An application that can tag any resource as "within my scope" and then access it defeats the boundary.
 
-## 6. Ranh giới tenant và môi trường
+## 6. Tenant and environment boundaries
 
-### 6.1. Tenant trong URL không phải bằng chứng quyền
+### 6.1. Tenant in the URL is not proof of permission
 
-Người gọi có thể đổi:
+Callers can alter:
 
-- Tenant trong đường dẫn.
-- Tenant trong request body.
-- ID tài nguyên.
-- Header chỉ định tổ chức.
-- Tham số lọc hoặc nguồn dữ liệu.
+- Tenant in the path.
+- Tenant in the request body.
+- Resource ID.
+- Organization-specifying headers.
+- Filter parameters or data sources.
 
-API phải lấy ngữ cảnh được phép từ danh tính và chính sách đã xác minh, rồi đối chiếu với tenant và tài nguyên được yêu cầu.
+The API must derive the allowed context from verified identity and policy, and then match it against the requested tenant and resource.
 
-Có trường hợp một principal quản trị hợp lệ nhiều tenant. Khi đó, tập tenant được cấp phải được ghi và kiểm tra rõ; không mặc định principal chỉ có một tenant hoặc được truy cập tất cả.
+In some cases, one principal validly administers multiple tenants. Then, the granted tenant set must be explicitly recorded and checked; do not assume a principal has only one tenant or can access all tenants.
 
-### 6.2. Tra cứu tài nguyên phải giữ ranh giới
+### 6.2. Resource lookup must preserve boundaries
 
-Một mẫu thiết kế an toàn hơn về mặt ý tưởng:
+A conceptually safer design pattern:
 
 ~~~text
-Xác minh principal
-    -> xác định tập tenant được phép
-    -> xác định tenant của yêu cầu
-    -> kiểm tra tenant thuộc tập được phép
-    -> tải tài nguyên trong đúng tenant đó
-    -> kiểm tra hành động và điều kiện trên tài nguyên
+Verify principal
+    -> determine allowed tenant set
+    -> determine requested tenant
+    -> verify tenant belongs to allowed set
+    -> load resource within that exact tenant
+    -> check action and conditions on the resource
 ~~~
 
-Không nên tải tài nguyên chỉ bằng ID toàn cục rồi dựa vào tham số người gọi để gắn tenant sau đó.
+Do not load a resource solely by a global ID and then rely on a caller parameter to attach the tenant afterward.
 
-Nếu hệ thống dùng cache quyết định hoặc cache dữ liệu, khóa cache phải giữ những chiều liên quan như principal, tenant, tài nguyên, hành động và phiên bản chính sách khi cần. Dùng lại kết quả cho một tenant khác có thể phá vỡ việc kiểm tra đúng ở lớp trước.
+If the system uses decision caching or data caching, cache keys must preserve relevant dimensions such as principal, tenant, resource, action, and policy version as needed. Reusing a result for a different tenant can break correct checks at earlier layers.
 
-### 6.3. Tách production khỏi môi trường khác
+### 6.3. Separate production from other environments
 
-Một ứng dụng thử nghiệm không nên nhận quyền production chỉ vì dùng cùng mã nguồn hoặc cùng tên dịch vụ.
+A test application should not receive production permissions merely because it shares the same source code or service name.
 
-Tách danh tính, quyền, quan hệ tin cậy và credential theo ranh giới thích hợp. Đối chiếu cả quyền sửa cấu hình: nếu pipeline thử nghiệm có thể đổi endpoint hoặc gắn danh tính production, sự tách biệt trên giấy chưa đủ.
+Separate identities, permissions, trust relationships, and credentials along appropriate boundaries. Reconcile configuration modification permissions as well: if a test pipeline can change endpoints or attach production identities, separation on paper is insufficient.
 
-## 7. Đặt kiểm tra cấp quyền tại đâu?
+## 7. Where should authorization checks be placed?
 
-### 7.1. Gateway không thay thế kiểm tra tại dịch vụ
+### 7.1. A gateway does not replace service-level checks
 
-Gateway có thể kiểm tra token, giới hạn lưu lượng hoặc chặn một số route. Dịch vụ xử lý tài nguyên vẫn cần bảo đảm kiểm tra hành động và đối tượng phù hợp.
+A gateway can validate tokens, rate-limit traffic, or block certain routes. The service handling the resource still needs to ensure appropriate action and object checks.
 
-Lý do:
+Reasons:
 
-- Có thể có đường gọi nội bộ khác.
-- Gateway không có đủ trạng thái đối tượng.
-- Một route có nhiều thao tác nghiệp vụ.
-- Phiên bản API mới có thể bị cấu hình khác.
-- Quyền có thể phụ thuộc tenant hoặc dữ liệu chỉ dịch vụ biết.
+- Alternate internal call paths may exist.
+- The gateway lacks sufficient object state.
+- One route may cover multiple business operations.
+- Newer API versions might be configured differently.
+- Permissions may depend on tenants or data known only to the service.
 
-Ẩn nút trên giao diện cũng không phải kiểm soát API. Người gọi có thể tạo request trực tiếp.
+Hiding a button in the UI is also not an API control. Callers can craft requests directly.
 
-### 7.2. Bao phủ mọi đường thực hiện cùng một hành động
+### 7.2. Cover every path that performs the same action
 
-Một hành động có thể xuất hiện qua:
+One action may be exposed via:
 
-- Endpoint đơn lẻ.
-- Endpoint batch.
-- API phiên bản cũ.
-- RPC hoặc mutation trong một giao diện khác.
-- Công cụ nội bộ.
-- Job nền.
-- Luồng import cấu hình.
+- Single-item endpoints.
+- Batch endpoints.
+- Legacy API versions.
+- RPCs or mutations in another interface.
+- Internal tools.
+- Background jobs.
+- Configuration import flows.
 
-Nếu route mới kiểm tra đầy đủ nhưng API batch chỉ kiểm tra quyền tổng quát, người gọi có thể đi vòng qua đường batch.
+If the new route performs full checks while the batch API only checks a general permission, callers can bypass controls via the batch path.
 
-Cần lập bản đồ **hành động nghiệp vụ → mọi điểm vào → điểm thực thi → kiểm tra cấp quyền**. Bản đồ này hữu ích hơn một danh sách route có middleware bảo mật.
+Map **business action -> every entry point -> execution point -> authorization check**. This map is more useful than a list of routes with security middleware.
 
-### 7.3. Mặc định từ chối khi chưa có quy tắc rõ
+### 7.3. Deny by default when no explicit rule exists
 
-Một hành động mới chưa được gắn chính sách không nên tự kế thừa quyền quản trị chung chỉ vì nằm trong cùng controller hoặc service.
+A new action not yet attached to a policy should not inherit general administrative permissions merely because it resides in the same controller or service.
 
-Quy tắc mặc định phải rõ và có kiểm thử. Các lớp framework hoặc annotation giúp thực thi, nhưng không tự chứng minh rằng mọi hành động đã được ánh xạ đúng.
+Default rules must be explicit and tested. Framework layers or annotations aid enforcement, but do not by themselves prove every action is mapped correctly.
 
-## 8. Ví dụ kiểm tra một thao tác luân chuyển credential
+## 8. Example: checking a credential rotation operation
 
-API minh họa:
+Illustrative API:
 
 ~~~http
 POST /v1/tenants/tenant-finance/credentials/cred-invoice-export:rotate
@@ -336,9 +336,9 @@ Content-Type: application/json
 }
 ~~~
 
-Ý định là yêu cầu hệ thống quản lý luân chuyển credential, không trả secret mới cho người gọi.
+The intent is to request the system to manage credential rotation without returning the new secret to the caller.
 
-### 8.1. Pseudocode của quyết định
+### 8.1. Decision pseudocode
 
 ~~~text
 function requestRotation(request):
@@ -377,99 +377,99 @@ function requestRotation(request):
     return metadataOnly(job)
 ~~~
 
-Đây là pseudocode để thể hiện trách nhiệm, không phải triển khai hoàn chỉnh của xác thực, transaction hoặc chống replay.
+This is pseudocode to demonstrate responsibilities, not a complete implementation of authentication, transactions, or replay protection.
 
-### 8.2. Những điều phải kiểm tra thêm
+### 8.2. Additional things to verify
 
-- Credential thực sự thuộc tenant được chỉ định.
-- Principal có quyền trên credential đó, không chỉ có scope tổng quát.
-- Phê duyệt đến từ nguồn tin cậy, còn hiệu lực và gắn với đúng hành động, tài nguyên.
-- Người gọi không tự khai “đã phê duyệt” trong request rồi được tin.
-- Thao tác được bảo vệ khỏi thực hiện lặp ngoài ý muốn.
-- Phiên bản tài nguyên và chính sách không bị thay đổi theo cách làm mất điều kiện đã kiểm tra.
-- Job nền không dùng một tài khoản toàn quyền để thực hiện mọi nội dung người gọi có thể đưa vào.
-- Kết quả trả về không chứa secret nếu người gọi không có nhu cầu và quyền nhận secret.
+- The credential actually belongs to the specified tenant.
+- The principal has permissions on that specific credential, not just a general scope.
+- The approval comes from a trusted source, is still valid, and is bound to the exact action and resource.
+- The caller does not self-assert "approved" in the request and get trusted.
+- The operation is protected against unintended repeated execution.
+- Resource versions and policies cannot change in ways that invalidate checked conditions.
+- Background jobs do not use an all-privileged account to execute arbitrary caller-supplied content.
+- Returned results do not contain secrets if the caller has no need or permission to receive them.
 
-Lưu bản ghi job và sự kiện audit cần có tính nhất quán phù hợp. Chỉ ghi “đã yêu cầu” rồi mất dấu việc thực thi không đủ chứng minh thao tác quản trị đã được kiểm soát.
+Storing the job record and audit event requires appropriate consistency. Recording only "requested" and losing track of execution is insufficient to prove an administrative operation was controlled.
 
-## 9. API bất đồng bộ và thao tác batch
+## 9. Asynchronous APIs and batch operations
 
-### 9.1. Phê duyệt lúc gửi không giải quyết mọi quyết định lúc chạy
+### 9.1. Approval at submission does not resolve every decision at runtime
 
-Một request được nhận lúc 10:00 nhưng job chạy lúc 10:30. Trong khoảng đó:
+A request is received at 10:00, but the job runs at 10:30. In that interval:
 
-- Quyền của ứng dụng có thể bị thu hồi.
-- Phê duyệt có thể hết hạn.
-- Đối tượng có thể đổi owner.
-- Chính sách có thể thay đổi.
-- Yêu cầu có thể bị hủy.
+- The application's permissions may be revoked.
+- The approval may expire.
+- The object may change owners.
+- The policy may change.
+- The request may be canceled.
 
-Hệ thống cần quy định rõ một trong các mô hình phù hợp:
+The system must clearly specify one of the appropriate models:
 
-- Kiểm tra lại điều kiện cần thiết khi thực thi.
-- Hoặc chấp nhận một quyền thực hiện bền vững đã được tạo hợp lệ, với hành động, tài nguyên, hạn và điều kiện hủy được ràng buộc rõ.
+- Re-check necessary conditions at execution time.
+- Or accept a durably created valid execution authorization with clearly bound action, resource, expiration, and cancellation conditions.
 
-Không nên âm thầm để worker chạy mọi job đã vào hàng đợi bất kể thay đổi bảo mật. Cũng không nên giả định hết hạn token bắt buộc hủy ngược mọi giao dịch nghiệp vụ đã được chấp nhận. Đây là quyết định thiết kế cần ghi và thử nghiệm.
+Workers must not silently run every queued job regardless of security changes. Nor should it be assumed that token expiration necessarily rolls back every accepted business transaction. This is a design decision that must be documented and tested.
 
-### 9.2. Ràng buộc nội dung đã được phê duyệt
+### 9.2. Bind approved content
 
-Phê duyệt cho “luân chuyển credential A” không được dùng để:
+Approval for "rotate credential A" must not be used to:
 
-- Luân chuyển credential B.
-- Đọc secret thay vì luân chuyển.
-- Đổi tenant.
-- Mở rộng thành batch toàn bộ tài khoản.
-- Thay đổi tham số quan trọng sau khi duyệt.
+- Rotate credential B.
+- Read the secret instead of rotating.
+- Switch tenants.
+- Expand into a batch across all accounts.
+- Alter critical parameters after approval.
 
-Có thể cần lưu snapshot hoặc biểu diễn bất biến của yêu cầu cùng phiên bản và định danh phê duyệt. Cơ chế cụ thể phụ thuộc hệ thống, nhưng nội dung được thực hiện phải khớp nội dung được cho phép.
+It may be necessary to store an immutable snapshot or representation of the request along with version and approval identifiers. Specific mechanisms depend on the system, but executed content must match permitted content.
 
-### 9.3. Mỗi phần tử batch cần nằm trong phạm vi
+### 9.3. Every batch item must be within scope
 
-Một batch gồm 100 tài nguyên không trở nên hợp lệ chỉ vì phần tử đầu tiên được phép.
+A batch of 100 resources does not become valid merely because the first item is allowed.
 
-Cần xác định:
+Determine:
 
-- Kiểm tra cấp quyền cho từng phần tử.
-- Batch thất bại toàn bộ hay xử lý từng phần.
-- Kết quả có làm lộ tài nguyên không được phép hay không.
-- Giới hạn số lượng và phạm vi.
-- Cách ghi bằng chứng thành công, thất bại và retry.
+- Per-item authorization checks.
+- Whether the batch fails as a whole or processes partially.
+- Whether results leak unauthorized resources.
+- Quantity and scope limits.
+- How success, failure, and retry evidence are recorded.
 
-Giới hạn lưu lượng và kích thước batch giúp giảm tác động vận hành, nhưng không thay thế quyền trên từng tài nguyên.
+Rate limits and batch size limits reduce operational impact, but do not replace per-resource permissions.
 
-### 9.4. Idempotency không phải quyền truy cập
+### 9.4. Idempotency is not access permission
 
-Một idempotency key giúp tránh thực hiện lặp theo hợp đồng API. Nó không chứng minh người gọi có quyền, và kết quả cũ không được trả cho principal hoặc tenant khác chỉ vì họ gửi cùng key.
+An idempotency key prevents duplicate execution per the API contract. It does not prove the caller has permission, and previous results must not be returned to another principal or tenant merely because they send the same key.
 
-Phạm vi lưu và tra cứu idempotency phải giữ các ranh giới danh tính, tenant và nội dung quan trọng của thao tác.
+The storage and lookup scope of idempotency must preserve identity, tenant, and critical operation content boundaries.
 
-## 10. JIT và phê duyệt cho quyền API
+## 10. JIT and approvals for API permissions
 
-### 10.1. Tách quyền thường trực và quyền theo nhu cầu
+### 10.1. Separating standing permissions from on-demand permissions
 
-Một ứng dụng kiểm kê có thể cần quyền đọc metadata thường xuyên. Quyền sửa policy hoặc vô hiệu hóa nhiều tài khoản có thể chỉ được cấp trong một cửa sổ công việc cụ thể.
+An inventory application may need standing permission to read metadata. Permission to edit policies or disable multiple accounts may only be granted during a specific work window.
 
-Một luồng JIT có thể gồm:
+A JIT flow can include:
 
 ~~~text
-Yêu cầu công việc
-    -> kiểm tra owner và phạm vi
-    -> phê duyệt khi cần
-    -> cấp grant hoặc quyền có hạn
-    -> phát hành credential phù hợp
-    -> API kiểm tra grant cùng quyền
-    -> hết hạn / thu hồi
-    -> đối soát kết quả
+Work request
+    -> check owner and scope
+    -> approve when required
+    -> issue bounded grant or permission
+    -> issue appropriate credential
+    -> API checks grant alongside permissions
+    -> expire / revoke
+    -> reconcile results
 ~~~
 
-Cấp token mới có ít scope hơn không tự thu hẹp token cũ còn hiệu lực. Cơ chế JIT phải tính cả quyền đang tồn tại và cách API nhận biết grant hết hiệu lực.
+Issuing a new token with fewer scopes does not automatically narrow an existing valid token. A JIT mechanism must account for existing permissions and how the API recognizes expired grants.
 
-### 10.2. Thời hạn và phạm vi đều phải được giới hạn
+### 10.2. Both duration and scope must be bounded
 
-Một grant minh họa:
+An illustrative grant:
 
 ~~~yaml
-# Mô hình dữ liệu ý tưởng.
+# Conceptual data model.
 grant_id: grant-rotation-2048
 principal_ref: app/invoice-credential-operator
 action: credential.rotate
@@ -483,250 +483,250 @@ maximum_accepted_operations: 1
 secret_return_allowed: false
 ~~~
 
-Nếu hệ thống có giới hạn số lần sử dụng, việc kiểm tra và tiêu thụ grant phải xử lý được các request đồng thời. Một cột “còn 1 lượt” được đọc rồi cập nhật không nguyên tử có thể cho phép nhiều thao tác cùng vượt qua.
+If the system limits usage count, checking and consuming the grant must handle concurrent requests. A "1 use remaining" column read and updated non-atomically can allow multiple operations to slip through concurrently.
 
-Không phải mọi nền tảng hỗ trợ đầy đủ mô hình này. Phải mô tả những ràng buộc nào được thực thi kỹ thuật và những ràng buộc nào còn dựa vào quy trình.
+Not every platform supports this full model. Document which constraints are technically enforced and which still rely on process.
 
-### 10.3. Phân tách trách nhiệm theo mức rủi ro
+### 10.3. Separation of duties by risk level
 
-Có thể cần tách:
+It may be necessary to separate:
 
-- Người tạo yêu cầu và người duyệt.
-- Bên sửa role và bên gán role.
-- Bên vận hành workload và bên cấp danh tính đặc quyền.
-- Bên thực hiện thao tác và bên quản lý bằng chứng.
+- Requester and approver.
+- Role editor and role assigner.
+- Workload operator and privileged identity issuer.
+- Operation executor and evidence manager.
 
-Mức tách phụ thuộc nhu cầu và rủi ro. Với tác vụ tự động lặp thường xuyên, có thể phê duyệt chính sách hoặc kế hoạch trong phạm vi hẹp thay vì yêu cầu một người duyệt mọi API call. Tuy nhiên, thay đổi vượt phạm vi đã duyệt phải được xử lý riêng.
+The degree of separation depends on need and risk. For frequently recurring automated tasks, a policy or plan can be approved within a narrow scope instead of requiring a human to approve every API call. However, changes exceeding the approved scope must be handled separately.
 
-## 11. Credential, token và thu hồi
+## 11. Credentials, tokens, and revocation
 
-### 11.1. Xác thực đúng loại credential
+### 11.1. Validate the right type of credential
 
-API phải chấp nhận loại access credential được thiết kế cho nó. Không tự coi token đăng nhập người dùng hoặc token dành cho dịch vụ khác là bằng chứng hợp lệ.
+The API must accept the type of access credential designed for it. Do not treat user login tokens or tokens meant for another service as valid proof.
 
-Với token có thể tự xác minh hoặc credential cần kiểm tra qua dịch vụ khác, phải áp dụng cơ chế phù hợp: nguồn phát hành, đối tượng nhận, hiệu lực, danh tính và trạng thái cần thiết. Giải mã payload không phải xác minh.
+For self-verifiable tokens or credentials requiring validation via another service, appropriate checks must apply: issuer, audience, expiration, identity, and required status. Decoding the payload is not verification.
 
-Ứng dụng nên dùng cơ chế nhận credential được quản lý, có thời hạn khi phù hợp, và tránh đưa credential vào mã nguồn hoặc log. Kho lưu trữ được quản lý giúp bảo vệ secret dài hạn còn cần cho hệ thống cũ, nhưng không thay thế việc giới hạn quyền API.
+Applications should use managed, time-bounded credential retrieval mechanisms when appropriate, and avoid putting credentials in source code or logs. Managed vaults help protect long-lived secrets still needed for legacy systems, but do not substitute for limiting API permissions.
 
-### 11.2. Tắt ứng dụng chưa chắc chấm dứt mọi token ngay
+### 11.2. Disabling an application does not necessarily end all tokens immediately
 
-Tùy kiến trúc, việc ngừng cấp token mới có thể không làm token cũ hoặc phiên đã thiết lập bị từ chối ngay.
+Depending on architecture, stopping issuance of new tokens may not cause old tokens or established sessions to be denied immediately.
 
-Muốn có mục tiêu thu hồi rõ, cần xem xét:
+To achieve clear revocation objectives, consider:
 
-- API có kiểm tra trạng thái hiện tại hay chỉ kiểm tra dữ liệu trong token.
-- Thời hạn credential.
-- Cache quyền và cache trạng thái.
-- Grant tại server.
-- Tác vụ đã được chấp nhận.
-- Kết nối hoặc phiên downstream.
+- Whether the API checks current state or only data inside the token.
+- Credential lifetime.
+- Permission and status caches.
+- Server-side grants.
+- Already accepted tasks.
+- Downstream connections or sessions.
 
-Không cam kết “thu hồi tức thì” nếu chỉ có bằng chứng đã chặn phát hành token mới.
+Do not promise "immediate revocation" if you only have evidence that new token issuance was blocked.
 
-### 11.3. Luân chuyển credential không làm giảm scope
+### 11.3. Rotating credentials does not reduce scope
 
-Một ứng dụng có quyền quản trị quá rộng vẫn có quyền đó sau khi đổi khóa. Hai hoạt động cần được quản lý riêng:
+An application with overly broad administrative permissions still has those permissions after rotating keys. Two activities must be managed separately:
 
-- Bảo vệ và đổi phương tiện xác thực.
-- Rà soát và giảm phạm vi quyền.
+- Protecting and changing the authentication factor.
+- Reviewing and reducing permission scope.
 
-Nếu credential bị lộ, có thể phải vừa thu hồi credential, vừa xem xét quyền bị sử dụng, grant được tạo và thay đổi chính sách do kẻ tấn công thực hiện.
+If a credential is compromised, it may be necessary to revoke the credential as well as review used permissions, created grants, and policy changes performed by the attacker.
 
-## 12. Bằng chứng và giám sát
+## 12. Evidence and monitoring
 
-### 12.1. Ghi quyết định, không chỉ mã trạng thái HTTP
+### 12.1. Log decisions, not just HTTP status codes
 
-Một sự kiện kiểm toán có ích nên cho biết:
+A useful audit event should indicate:
 
-- Thời điểm và ID tương quan.
-- Principal trực tiếp, ứng dụng và người được đại diện nếu có.
-- Hành động nghiệp vụ.
-- Tenant và tài nguyên.
-- Kết quả xác thực và cấp quyền.
-- Lý do cho phép hoặc từ chối ở mức phù hợp.
-- Grant, yêu cầu thay đổi hoặc phê duyệt liên quan.
-- Phiên bản chính sách hoặc cấu hình khi có.
-- ID job và kết quả thực thi.
-- Thay đổi quan trọng trước và sau, đã loại bỏ secret.
+- Timestamp and correlation ID.
+- Direct principal, application, and delegated user if any.
+- Business action.
+- Tenant and resource.
+- Authentication and authorization outcome.
+- Allow or deny reason at an appropriate level.
+- Related grant, change request, or approval.
+- Policy or configuration version when available.
+- Job ID and execution outcome.
+- Significant before-and-after changes, with secrets removed.
 
-Mã 200 chỉ cho biết API trả một kết quả thành công theo hợp đồng, không giải thích ai đã được phép làm gì. Mã lỗi cũng cần được diễn giải theo thiết kế API; không nên dùng riêng một mã HTTP để kết luận chính sách đã hoạt động đúng.
+A 200 code only indicates the API returned a successful result per contract; it does not explain who was allowed to do what. Error codes must also be interpreted per API design; do not use an HTTP status code alone to conclude a policy worked properly.
 
-### 12.2. Không ghi bí mật vào audit
+### 12.2. Do not log secrets into audit
 
-Không ghi access token, header xác thực, private key, mật khẩu hoặc plaintext secret. Request body của API quản trị có thể chứa dữ liệu nhạy cảm, vì vậy cần thiết kế bộ trường được phép ghi và quy tắc che dữ liệu.
+Do not log access tokens, authorization headers, private keys, passwords, or plaintext secrets. Administrative API request bodies may contain sensitive data, so design an allowlist of loggable fields and data masking rules.
 
-Bằng chứng về thay đổi credential có thể ghi ID credential, phiên bản, kết quả và consumer liên quan, thay vì giá trị mới.
+Evidence of credential changes can log credential ID, version, outcome, and related consumers, rather than the new value.
 
-Log cũng là tài nguyên cần giới hạn quyền đọc, sửa, xóa và thời gian lưu. Nếu ứng dụng quản trị có thể tự xóa toàn bộ bằng chứng của mình, khả năng đối soát sẽ yếu.
+Logs are also a resource requiring restrictions on read, modify, delete permissions, and retention periods. If an administrative application can delete all of its own evidence, accountability will be weak.
 
-### 12.3. Tín hiệu cần điều tra
+### 12.3. Signals to investigate
 
-Ví dụ:
+Examples:
 
-- Ứng dụng gọi hành động chưa từng được giao.
-- Nhiều lần thử tài nguyên hoặc tenant ngoài phạm vi.
-- Thay đổi trust policy rồi ngay sau đó phát sinh quyền mới.
-- Tăng đột biến thao tác hàng loạt.
-- Hoạt động sau khi grant đã hết hiệu lực theo chính sách.
-- Tác vụ nền chạy dưới principal khác với ngữ cảnh đã được phê duyệt.
-- Cấu hình audit hoặc nơi lưu bằng chứng bị thay đổi.
+- Application calls an action never previously assigned to it.
+- Repeated attempts on out-of-scope resources or tenants.
+- Trust policy changes immediately followed by new permissions arising.
+- Sudden spike in bulk operations.
+- Activity after a grant expired per policy.
+- Background task running under a different principal than the approved context.
+- Audit configuration or evidence storage destination modified.
 
-Các tín hiệu là đầu vào điều tra, chưa tự chứng minh có xâm phạm. Cần đối chiếu triển khai, công việc hợp lệ và chất lượng nguồn.
+Signals are inputs for investigation, not self-proving compromise. Correlate with deployments, legitimate work, and source quality.
 
-## 13. Kế hoạch triển khai quyền tối thiểu
+## 13. Plan for implementing least privilege
 
-### Bước 1: Kiểm kê hành động quản trị
+### Step 1: Inventory administrative actions
 
-Liệt kê hành động nghiệp vụ, không chỉ route. Với mỗi hành động, ghi điểm vào, tài nguyên, tác động trực tiếp và đường tác động gián tiếp.
+List business actions, not just routes. For each action, record entry points, resources, direct impacts, and indirect impact paths.
 
-### Bước 2: Kiểm kê principal đang gọi
+### Step 2: Inventory calling principals
 
-Xác định ứng dụng, service account, owner, môi trường, credential và cách sử dụng. Phân biệt app-only với gọi thay mặt người dùng.
+Identify applications, service accounts, owners, environments, credentials, and usage patterns. Distinguish app-only from calling on behalf of users.
 
-### Bước 3: Đối chiếu quyền được cấp và nhu cầu
+### Step 3: Reconcile granted permissions against needs
 
-Kết hợp tài liệu công việc, cấu hình, log và xác nhận owner. Không thấy một quyền được dùng trong cửa sổ ngắn chưa đủ để kết luận không cần, nhất là quyền phục hồi hoặc tác vụ cuối kỳ.
+Combine work documentation, configuration, logs, and owner confirmation. Seeing no use of a permission in a short window is insufficient to conclude it is unneeded, especially for recovery permissions or end-of-period tasks.
 
-### Bước 4: Thiết kế scope và ranh giới tài nguyên
+### Step 4: Design scopes and resource boundaries
 
-Tách chức năng có ý nghĩa, định nghĩa rõ quyền bao gồm gì và loại trừ gì. Đặt giới hạn tenant, môi trường và khả năng cấp quyền.
+Separate meaningful functions, clearly define what permissions include and exclude. Set limits on tenants, environments, and permission-granting capabilities.
 
-### Bước 5: Đặt điểm thực thi
+### Step 5: Place enforcement points
 
-Bảo đảm mọi đường gọi đều tới kiểm tra phù hợp. Bao phủ batch, job nền, công cụ nội bộ và phiên bản API còn được hỗ trợ.
+Ensure all call paths reach appropriate checks. Cover batches, background jobs, internal tools, and still-supported API versions.
 
-### Bước 6: Kiểm thử và chuyển đổi
+### Step 6: Test and transition
 
-Chạy cả phép thử được phép và bị cấm. Chuyển principal sang quyền hẹp hơn có kế hoạch, theo dõi lỗi và giữ khả năng khôi phục phù hợp.
+Run both allowed and denied tests. Transition principals to narrower permissions with a plan, monitor errors, and maintain appropriate recovery capability.
 
-### Bước 7: Thu hồi quyền rộng cũ
+### Step 7: Revoke old broad permissions
 
-Kiểm tra role, grant, credential hoặc đường gọi cũ. Quyền mới đã đúng nhưng quyền quản trị chung cũ vẫn còn thì mục tiêu chưa đạt.
+Check old roles, grants, credentials, or call paths. New permissions being correct while old general administrative permissions remain means the goal is not yet achieved.
 
-### Bước 8: Duy trì
+### Step 8: Maintain
 
-Rà soát khi thêm endpoint, đổi owner, đổi môi trường, thay cách ủy quyền hoặc phát hiện đường tác động mới. Một scope được định nghĩa đúng hôm nay có thể rộng lên nếu API gắn thêm chức năng vào nó mà không đánh giá.
+Review when adding endpoints, changing owners, changing environments, altering delegation methods, or discovering new impact paths. A scope defined properly today can broaden if an API attaches new functionality to it without evaluation.
 
-## 14. Bài thực hành: ứng dụng vận hành credential
+## 14. Practical exercise: credential operation application
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Ứng dụng Atlas Operator hiện có quyền `platform.admin` để:
+The Atlas Operator application currently has `platform.admin` permission to:
 
-- Đọc trạng thái credential của dịch vụ hóa đơn.
-- Khởi động luân chuyển hai credential production.
-- Theo dõi kết quả job.
+- Read credential status of the billing service.
+- Initiate rotation of two production credentials.
+- Monitor job results.
 
-Thực tế quyền hiện tại còn cho phép tạo tài khoản, gán role, đọc secret và đổi cấu hình audit. Ứng dụng được triển khai cả staging và production. Một endpoint batch nhận danh sách credential ID và một trường `tenantId` từ request.
+In practice, the current permission also allows creating accounts, assigning roles, reading secrets, and modifying audit configuration. The application is deployed in both staging and production. A batch endpoint accepts a list of credential IDs and a `tenantId` field from the request.
 
-### 14.2. Yêu cầu
+### 14.2. Requirements
 
-Thiết kế lại quyền sao cho:
+Redesign permissions so that:
 
-1. Ứng dụng đọc được metadata cần thiết.
-2. Chỉ principal production được yêu cầu luân chuyển đúng hai credential.
-3. Không được nhận plaintext secret.
-4. Không được sửa role, trust policy hoặc audit.
-5. Mọi phần tử batch đều được kiểm tra.
-6. Yêu cầu luân chuyển gắn với một thay đổi được phê duyệt.
-7. Có cách chặn cấp mới và xử lý request hoặc job đang tồn tại.
-8. Có bằng chứng danh tính, phạm vi và kết quả thực thi.
+1. The application reads necessary metadata.
+2. Only the production principal can request rotation of the exact two credentials.
+3. Plaintext secrets cannot be received.
+4. Roles, trust policies, or auditing cannot be modified.
+5. Every batch item is checked.
+6. Rotation requests bind to an approved change.
+7. There is a way to block new issuances and handle existing requests or jobs.
+8. There is evidence of identity, scope, and execution outcome.
 
-### 14.3. Ma trận kiểm thử tham khảo
+### 14.3. Reference test matrix
 
-| Tình huống | Kết quả mong đợi |
-| --- | --- |
-| Principal production đọc metadata credential được cấp | Cho phép |
-| Principal production luân chuyển đúng credential với phê duyệt hợp lệ | Cho phép và trả metadata job |
-| Principal staging yêu cầu thao tác production | Từ chối |
-| Đổi tenant trong URL hoặc body sang tenant khác | Từ chối theo ranh giới tenant |
-| Có scope luân chuyển nhưng đổi sang credential ngoài tập cho phép | Từ chối |
-| Batch gồm một đối tượng hợp lệ và một đối tượng ngoài phạm vi | Xử lý theo hợp đồng batch, đối tượng ngoài phạm vi không được thực hiện |
-| Dùng phê duyệt của credential A cho credential B | Từ chối |
-| Yêu cầu đọc giá trị secret | Từ chối |
-| Thử gán role hoặc tắt audit | Từ chối |
-| Gửi lại request cùng idempotency key hợp lệ | Không tạo thao tác lặp trái hợp đồng |
-| Principal khác dùng cùng idempotency key | Không được nhận kết quả hoặc thực hiện ngoài quyền |
-| Quyền bị thu hồi trước khi job chạy | Thực hiện đúng chính sách đã định cho job đang chờ |
+| Scenario | Expected result |
+|---|---|
+| Production principal reads metadata of assigned credential | Allow |
+| Production principal rotates exact credential with valid approval | Allow and return job metadata |
+| Staging principal requests production operation | Deny |
+| Change tenant in URL or body to another tenant | Deny by tenant boundary |
+| Has rotation scope but switches to credential outside allowed set | Deny |
+| Batch contains one valid object and one out-of-scope object | Handle per batch contract; out-of-scope object is not executed |
+| Use approval of credential A for credential B | Deny |
+| Request to read secret value | Deny |
+| Attempt to assign role or disable audit | Deny |
+| Resend request with same valid idempotency key | Does not create duplicate operation violating contract |
+| Another principal uses the same idempotency key | Does not receive result or execute outside permission |
+| Permission revoked before job runs | Execute defined policy for pending jobs |
 
-Một kết quả từ chối do lỗi mạng không đủ để chứng minh quyền bị chặn. Bằng chứng phải cho thấy yêu cầu đã tới đúng điểm kiểm tra và bị từ chối vì điều kiện mong đợi.
+A denial due to a network error is insufficient to prove a permission was blocked. Evidence must show the request reached the exact checkpoint and was denied for the expected condition.
 
-### 14.4. Đầu ra cần nộp
+### 14.4. Required deliverables
 
-- Danh sách hành động và scope minh họa.
-- Ranh giới principal, tenant, môi trường và tài nguyên.
-- Sơ đồ điểm kiểm tra từ API tới worker.
-- Chính sách phê duyệt và hành vi job sau thay đổi quyền.
-- Ma trận kiểm thử và kết quả mong đợi.
-- Mẫu sự kiện audit không có secret.
-- Kế hoạch thu hồi `platform.admin` và các credential hoặc grant cũ liên quan.
+- List of illustrative actions and scopes.
+- Principal, tenant, environment, and resource boundaries.
+- Diagram of checkpoints from API to worker.
+- Approval policy and job behavior after permission changes.
+- Test matrix and expected results.
+- Audit event template without secrets.
+- Plan to revoke `platform.admin` and related legacy credentials or grants.
 
-Bài thực hành đạt khi người rà soát giải thích được vì sao mỗi đường được phép là cần thiết và vì sao đường ngoài phạm vi sẽ bị từ chối.
+The exercise passes when a reviewer can explain why each allowed path is necessary and why out-of-scope paths will be denied.
 
-## 15. Chỉ số đánh giá kiểm soát
+## 15. Metrics for evaluating controls
 
-Không nên chỉ đếm số scope đã tách. Một hệ thống có nhiều scope vẫn có thể cấp tất cả cho mọi ứng dụng.
+Do not merely count the number of separated scopes. A system with many scopes can still grant all of them to every application.
 
-Các chỉ số có ích:
+Useful metrics:
 
-- Số principal còn quyền quản trị rộng và lý do.
-- Tỷ lệ principal có owner, mục đích và ranh giới tài nguyên được xác nhận.
-- Tỷ lệ hành động quản trị có kiểm thử cấp quyền ở mọi điểm vào đã biết.
-- Số ngoại lệ quyền rộng quá hạn.
-- Số thao tác đặc biệt có thể liên kết tới grant hoặc phê duyệt phù hợp.
-- Khoảng thời gian từ quyết định thu hồi tới khi thao tác mới bị từ chối.
-- Số phát hiện khác biệt giữa quyền khai báo và quyền hiệu lực.
+- Number of principals still holding broad administrative permissions and justification.
+- Percentage of principals with confirmed owners, purposes, and resource boundaries.
+- Percentage of administrative actions with authorization tests across all known entry points.
+- Number of overdue broad-permission exceptions.
+- Number of privileged operations linkable to appropriate grants or approvals.
+- Elapsed time from revocation decision until new operations are denied.
+- Number of detected discrepancies between declared permissions and effective permissions.
 
-Mẫu số và phạm vi phải rõ. Ví dụ, “100% API có kiểm thử” chỉ có ý nghĩa nếu danh sách API đã bao gồm batch, phiên bản cũ, job và đường gọi nội bộ trong phạm vi cam kết.
+The denominator and scope must be clear. For example, "100% of APIs tested" is only meaningful if the API list includes batches, legacy versions, jobs, and internal call paths within the committed scope.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**1. Token có scope quản trị là đủ để cho phép thao tác trên mọi tài nguyên không?**
+**1. Is a token with an administrative scope sufficient to allow operations on any resource?**
 
-Không. API phải kiểm tra đúng hành động, đối tượng, tenant, môi trường và điều kiện liên quan. Scope tổng quát không thay thế quyền trên tài nguyên.
+No. The API must check the exact action, object, tenant, environment, and relevant conditions. General scopes do not replace resource-level permissions.
 
-**2. Có thể tin tenant do client gửi trong body không?**
+**2. Can a client-supplied tenant in the request body be trusted?**
 
-Có thể dùng nó để biểu đạt đối tượng yêu cầu, nhưng không dùng như bằng chứng quyền. Phải đối chiếu với principal và chính sách đã xác minh.
+It can be used to express the requested target, but not as proof of permission. It must be reconciled against the verified principal and policy.
 
-**3. Vì sao quyền triển khai ứng dụng có thể là quyền đặc biệt?**
+**3. Why can application deployment permissions be privileged permissions?**
 
-Người sửa mã hoặc cấu hình có thể làm workload thực hiện hành động bằng danh tính runtime. Cần đánh giá đường tác động gián tiếp này.
+Someone who modifies code or configuration can cause the workload to act using its runtime identity. This indirect impact path must be evaluated.
 
-**4. Đổi khóa ứng dụng có thu hẹp quyền quản trị không?**
+**4. Does rotating application keys narrow administrative permissions?**
 
-Không. Đổi credential và giảm quyền là hai việc riêng. Quyền cũ vẫn còn nếu role, grant hoặc policy chưa thay đổi.
+No. Rotating credentials and reducing permissions are two separate things. Old permissions remain if roles, grants, or policies have not changed.
 
-**5. Vì sao cần kiểm tra từng phần tử batch?**
+**5. Why must each batch item be checked?**
 
-Mỗi đối tượng có thể thuộc tenant, owner hoặc ranh giới khác nhau. Một phần tử hợp lệ không cho phép toàn bộ danh sách.
+Each object may belong to a different tenant, owner, or boundary. One valid item does not authorize the entire list.
 
-**6. Token hết hạn có bắt buộc hủy mọi job đã được nhận không?**
+**6. Does token expiration necessarily cancel all accepted jobs?**
 
-Không có một quy tắc chung cho mọi hệ thống. Cần thiết kế rõ việc kiểm tra lúc nhận, lúc thực thi và cơ chế quyền bền vững hoặc hủy job, rồi thử nghiệm hành vi đó.
+There is no single rule for every system. Checks at receipt, execution, and persistent authorization or job cancellation mechanisms must be clearly designed and tested.
 
-**7. API đọc metadata có nên được cấp quyền đọc secret cho tiện không?**
+**7. Should a metadata-reading API be granted secret-reading permission for convenience?**
 
-Không. Hai nhu cầu có mức rủi ro khác nhau và cần được tách khi hệ thống hỗ trợ. Cấp quyền vượt nhu cầu làm tăng phạm vi ảnh hưởng.
+No. The two needs carry different risk levels and should be separated when the system supports it. Granting permissions beyond need increases blast radius.
 
-**8. Vì sao một request bị từ chối vẫn cần được đối chiếu bằng chứng?**
+**8. Why must even denied requests be reconciled with evidence?**
 
-Để biết nó bị chặn do chính sách đúng hay chỉ do lỗi hạ tầng. Chỉ kết quả cuối không đủ chứng minh điểm kiểm soát mong muốn hoạt động.
+To know whether it was blocked by the right policy or merely by an infrastructure error. The final result alone does not prove the intended control point worked.
 
-## 17. Checklist áp dụng
+## 17. Implementation checklist
 
-- Đã kiểm kê hành động quản trị trực tiếp và gián tiếp.
-- Có owner và mục đích cho từng principal gọi API.
-- Phân biệt app-only và gọi thay mặt người dùng.
-- Scope, role và quyền trên đối tượng có ý nghĩa được mô tả rõ.
-- Tenant, môi trường và tập tài nguyên được thực thi tại API phù hợp.
-- Quyền đọc secret được phân biệt với metadata và thao tác quản lý.
-- Quyền dùng, quyền cấp quyền và quyền sửa kiểm soát được đánh giá riêng.
-- Gateway, dịch vụ, batch và worker không tạo đường bỏ qua.
-- Phê duyệt gắn với đúng nội dung, tài nguyên và thời gian.
-- Có chính sách cho job khi quyền hoặc trạng thái thay đổi.
-- Credential và quyền rộng cũ được thu hồi theo kế hoạch.
-- Audit liên kết được principal, quyết định và kết quả mà không chứa secret.
-- Kiểm thử bao gồm trường hợp ngoài scope, ngoài tài nguyên và ngoài tenant.
+- Direct and indirect administrative actions inventoried.
+- Owner and purpose established for each API-calling principal.
+- App-only distinguished from calling on behalf of users.
+- Meaningful scopes, roles, and object-level permissions clearly described.
+- Tenant, environment, and resource sets enforced at appropriate APIs.
+- Secret reading distinguished from metadata and management operations.
+- Usage permissions, permission-granting permissions, and control-modification permissions evaluated separately.
+- Gateways, services, batches, and workers do not create bypass paths.
+- Approvals bind to exact content, resources, and time.
+- Policies exist for jobs when permissions or state change.
+- Old credentials and broad permissions revoked per plan.
+- Audit links principal, decision, and outcome without containing secrets.
+- Testing covers out-of-scope, out-of-resource, and cross-tenant cases.
 
-Phạm vi quản trị API có thể kiểm soát được khi nó được mô tả bằng hành động cụ thể và được thực thi trên đúng tài nguyên, đúng ngữ cảnh. Trong PAM, việc đó cần đi cùng quản lý danh tính ứng dụng, quyền có hạn khi phù hợp, giám sát và bằng chứng thu hồi, thay vì chỉ dựa vào một nhãn “admin” trong token.
+API administrative scope is governable when described by concrete actions and enforced on exact resources in the exact context. In PAM, this must go alongside application identity management, time-bounded permissions when appropriate, monitoring, and revocation evidence, rather than relying solely on an "admin" label in a token.

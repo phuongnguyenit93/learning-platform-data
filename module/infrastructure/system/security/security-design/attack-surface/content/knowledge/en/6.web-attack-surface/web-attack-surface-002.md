@@ -1,273 +1,273 @@
-# Public page: kiểm kê trang web công khai và bề mặt tương tác
+# Public page: inventorying public web pages and the interactive surface
 
-**Public page** là trang hoặc tuyến nội dung web mà người dùng có thể truy cập từ Internet mà không cần được cấp quyền nội bộ trước. Trang công khai có thể là trang giới thiệu, trang sản phẩm, tài liệu, trang trạng thái, trang đăng nhập, biểu mẫu liên hệ, trang tìm kiếm, trang tải tệp hoặc một phần cổng dịch vụ dành cho khách hàng. Một số trang cho phép xem nội dung tự do nhưng có chức năng gửi dữ liệu hoặc khởi tạo quy trình nghiệp vụ.
+A **public page** is a web page or route that users can access from the Internet without prior internal authorization. A public page can be an informational page, product page, documentation, status page, login page, contact form, search page, file upload page, or part of a customer service portal. Some pages allow open viewing of content while providing functions to submit data or initiate business workflows.
 
-Trong quản lý bề mặt tấn công web, kiểm kê public page giúp xác định những trang đang được công bố, cách người dùng tương tác, dữ liệu được nhận hoặc hiển thị, dịch vụ phía sau và thành phần bên thứ ba được tải vào trình duyệt. Trang công khai không chỉ là nội dung HTML. Một trang có thể gọi nhiều API, tải script từ CDN, gửi biểu mẫu đến backend, lưu cookie, chuyển hướng đến nhà cung cấp danh tính hoặc nhúng nội dung bên ngoài.
+In web attack surface management, inventorying public pages helps identify which pages are published, how users interact with them, what data is received or displayed, which backend services sit behind them, and which third-party components are loaded into the browser. A public page is not just HTML content. A single page can invoke multiple APIs, load scripts from CDNs, submit forms to backends, set cookies, redirect to identity providers, or embed external content.
 
-**Public page inventory** là danh mục có cấu trúc về các trang và tuyến web công khai, kèm URL, mục đích, owner, loại nội dung, hành vi tương tác, dữ liệu, cơ chế bảo vệ, phụ thuộc và trạng thái vòng đời. Danh mục này giúp đội ngũ hiểu bề mặt mà người dùng Internet có thể nhìn thấy và tương tác, phát hiện trang cũ hoặc chức năng chưa được quản lý, đồng thời ưu tiên kiểm tra các điểm có thể ảnh hưởng đến dữ liệu và dịch vụ.
+A **public page inventory** is a structured catalog of public web pages and routes along with their URLs, purposes, owners, content types, interactive behaviors, data, protective controls, dependencies, and lifecycle status. This catalog helps teams understand the surface visible to and interactive for Internet users, discover legacy pages or unmanaged functionality, and prioritize reviewing points that can affect data and services.
 
-## 1. Vì sao cần kiểm kê public page?
+## 1. Why inventory public pages?
 
-Trang công khai thường là điểm tiếp xúc đầu tiên giữa người dùng và hệ thống. Một trang chỉ hiển thị thông tin có thể có rủi ro thấp hơn biểu mẫu nhận dữ liệu, chức năng tải tệp hoặc trang đăng nhập. Tuy vậy, ngay cả trang nội dung tĩnh cũng có thể tải script bên thứ ba, đặt cookie, chuyển hướng người dùng hoặc tiết lộ thông tin qua metadata và cấu hình cache.
+Public pages are often the first point of contact between users and the system. A page that only displays information may carry lower risk than a form accepting input, a file upload function, or a login page. Even so, a static content page can load third-party scripts, set cookies, redirect users, or leak information through metadata and cache configurations.
 
-Kiểm kê public page giúp tổ chức:
+Inventorying public pages helps an organization:
 
-- Biết trang và tuyến URL nào đang được công bố trên Internet.
-- Tìm trang thử nghiệm, trang cũ, bản sao chiến dịch hoặc hostname chưa có owner.
-- Xác định biểu mẫu, chức năng tìm kiếm, tải tệp, đăng nhập và các điểm nhận dữ liệu.
-- Nối trang với API, backend, CDN, CMS, cơ sở dữ liệu và dịch vụ bên thứ ba.
-- Đánh giá dữ liệu hiển thị, dữ liệu được gửi đi và thông tin có thể bị lưu trong trình duyệt.
-- Rà soát cấu hình bảo mật web như HTTPS, cookie, security headers, CSP và cache.
-- Theo dõi nội dung, script, thư viện và endpoint thay đổi theo thời gian.
-- Giao trách nhiệm cho đúng nhóm khi phát hiện trang hoặc chức năng không còn cần thiết.
+- Know which pages and URL routes are published on the Internet.
+- Find test pages, legacy pages, campaign microsites, or hostnames without owners.
+- Identify forms, search functions, file uploads, logins, and data-intake points.
+- Link pages to APIs, backends, CDNs, CMSs, databases, and third-party services.
+- Assess displayed data, transmitted data, and information that may be stored in the browser.
+- Review web security configurations such as HTTPS, cookies, security headers, CSP, and caching.
+- Track content, scripts, libraries, and endpoints changing over time.
+- Assign responsibility to the right team when obsolete pages or features are discovered.
 
-Một website có thể có hàng trăm trang nhưng chỉ một số ít trang tạo ra tương tác nhạy cảm. Vì vậy, danh mục cần ghi nhận cả phạm vi trang lẫn chức năng của trang để ưu tiên dựa trên tác động, thay vì chỉ đếm số URL.
+A website may have hundreds of pages, yet only a handful create sensitive interactions. Therefore, the catalog must record both page scope and page functionality to prioritize by impact rather than merely counting URLs.
 
-## 2. Phân loại trang và tuyến công khai
+## 2. Classifying public pages and routes
 
-Trước khi thu thập chi tiết, hãy phân loại trang theo mục đích và cách người dùng tương tác. Một URL có thể thuộc nhiều nhóm; ví dụ trang đăng nhập vừa là trang công khai vừa là điểm khởi đầu cho quy trình xác thực.
+Before collecting fine-grained details, classify pages by purpose and how users interact with them. A single URL may belong to multiple categories; for instance, a login page is both a public page and the starting point of an authentication workflow.
 
-| Nhóm trang | Ví dụ | Điểm cần chú ý |
+| Page category | Examples | Points of attention |
 |---|---|---|
-| Nội dung giới thiệu | Trang chủ, giới thiệu công ty, trang sản phẩm | Nội dung công bố, liên kết ngoài, script và metadata |
-| Nội dung biên tập | Tin tức, blog, bài viết, trang chiến dịch | CMS, nội dung do người dùng tạo, file media và lịch sử xuất bản |
-| Tài liệu công khai | Tài liệu API, hướng dẫn, FAQ, knowledge base | Thông tin kỹ thuật, phiên bản cũ, ví dụ chứa dữ liệu nhạy cảm |
-| Tài khoản và xác thực | Đăng nhập, đăng ký, quên mật khẩu, xác minh email | Xác thực, session, token, chống tự động hóa và khôi phục tài khoản |
-| Biểu mẫu | Liên hệ, yêu cầu báo giá, đăng ký nhận tin, phản hồi | Dữ liệu đầu vào, lưu trữ, chống spam và chuyển tiếp đến hệ thống khác |
-| Giao dịch và thao tác | Đặt hàng, thanh toán, đặt lịch, tra cứu | Phân quyền, tính toàn vẹn, chống gửi lặp và dữ liệu nghiệp vụ |
-| Tìm kiếm và lọc | Tìm sản phẩm, tra cứu nội dung, lọc danh mục | Tham số URL, truy vấn backend, dữ liệu trả về và giới hạn tài nguyên |
-| Tải lên / tải xuống | Upload tài liệu, tải báo cáo, tải phần mềm | Loại tệp, kích thước, lưu trữ, quyền truy cập và nội dung phân phối |
-| Trạng thái và hỗ trợ | Status page, trang trợ giúp, cổng hỗ trợ | Thông tin vận hành, dữ liệu ticket và tích hợp hỗ trợ |
-| Chuyển hướng và callback | OAuth callback, redirect, liên kết xác minh | Đích chuyển hướng, trạng thái giao dịch và xác minh nguồn |
+| Informational content | Home page, company overview, product pages | Published content, external links, scripts, and metadata |
+| Editorial content | News, blog, articles, campaign pages | CMS, user-generated content, media files, and publishing history |
+| Public documentation | API docs, guides, FAQs, knowledge bases | Technical details, old versions, examples containing sensitive data |
+| Account and authentication | Login, registration, forgot password, email verification | Authentication, sessions, tokens, anti-automation, and account recovery |
+| Forms | Contact, quote request, newsletter signup, feedback | Input data, storage, anti-spam, and forwarding to other systems |
+| Transactions and actions | Ordering, checkout, scheduling, lookups | Authorization, integrity, duplicate submission protection, and business data |
+| Search and filtering | Product search, content lookup, category filtering | URL parameters, backend queries, returned data, and resource limits |
+| Upload / download | Document upload, report download, software download | File types, sizes, storage, access permissions, and distributed content |
+| Status and support | Status pages, help pages, support portals | Operational information, ticket data, and support integrations |
+| Redirects and callbacks | OAuth callbacks, redirects, verification links | Redirect targets, transaction state, and source verification |
 
-Phân loại nên mô tả chức năng thực tế. Một trang có tên `/contact` có thể chỉ hiển thị địa chỉ email, hoặc có biểu mẫu lưu dữ liệu vào CRM. Hai trường hợp có bề mặt tương tác và yêu cầu bảo vệ khác nhau.
+Classification should describe actual functionality. A page named `/contact` may merely display an email address, or it may host a form storing data in a CRM. The two cases have different interactive surfaces and protection requirements.
 
-## 3. Xác định phạm vi và nguồn phát hiện
+## 3. Defining scope and discovery sources
 
-Trước khi kiểm kê, xác nhận domain, subdomain, website, ứng dụng web và môi trường nằm trong phạm vi. Cần phân biệt tài sản do tổ chức quản lý trực tiếp với trang được lưu trữ hoặc vận hành bởi nhà cung cấp. Việc một trang được liên kết từ website chính không tự chứng minh rằng mọi thành phần phía sau thuộc phạm vi kiểm thử.
+Before inventorying, confirm which domains, subdomains, websites, web applications, and environments are in scope. Distinguish assets directly managed by the organization from pages hosted or operated by vendors. A page being linked from the main website does not automatically prove that every component behind it falls within testing scope.
 
-### 3.1. Nguồn nội bộ
+### 3.1. Internal sources
 
-Các nguồn nên được sử dụng gồm:
+Sources that should be used include:
 
-- Service catalog, CMDB, danh mục ứng dụng và sơ đồ kiến trúc.
-- DNS zone, CDN, load balancer, reverse proxy, WAF và API gateway.
-- CMS, repository nội dung, static site generator và cấu hình routing.
-- IaC, manifest triển khai, pipeline CI/CD và artifact registry.
-- Sitemap do website công bố hoặc được tạo trong quy trình build.
-- Log truy cập web, analytics và telemetry đã được phê duyệt.
-- Hồ sơ chiến dịch, ticket phát hành và danh sách owner nội dung.
+- Service catalogs, CMDBs, application inventories, and architecture diagrams.
+- DNS zones, CDNs, load balancers, reverse proxies, WAFs, and API gateways.
+- CMSs, content repositories, static site generators, and routing configurations.
+- IaC, deployment manifests, CI/CD pipelines, and artifact registries.
+- Sitemaps published by the website or generated during the build process.
+- Approved web access logs, analytics, and telemetry.
+- Campaign records, release tickets, and content owner lists.
 
-Nguồn nội bộ giúp xác định mục đích, trạng thái và owner. Tuy nhiên, cấu hình khai báo có thể không phản ánh các trang được tạo thủ công trong CMS hoặc các route động được sinh ra bởi ứng dụng.
+Internal sources help determine purpose, status, and ownership. However, declarative configs may not reflect pages created manually in a CMS or dynamic routes generated by the application.
 
-### 3.2. Quan sát từ phía người dùng
+### 3.2. User-perspective observation
 
-Có thể bắt đầu từ trang chủ, menu, footer, sitemap và liên kết điều hướng để lập danh sách URL. Việc duyệt trang trong phạm vi được phép giúp nhận diện hành vi thực tế như biểu mẫu, liên kết tải xuống, chuyển hướng, nội dung nhúng và yêu cầu API. Ghi lại trạng thái đăng nhập cần thiết để xem trang; không thử truy cập dữ liệu hoặc khu vực riêng tư ngoài phạm vi.
+You can start from the home page, menus, footers, sitemaps, and navigation links to compile a URL list. Browsing pages within permitted scope helps identify real behaviors such as forms, download links, redirects, embedded content, and API calls. Record the authentication state required to view a page; do not attempt to access private areas or data outside scope.
 
-### 3.3. Log và dữ liệu sử dụng
+### 3.3. Logs and usage data
 
-Access log và analytics có thể cho biết URL nào được truy cập, phương thức HTTP, mã phản hồi, referrer và xu hướng sử dụng. Cần xử lý dữ liệu cá nhân theo chính sách nội bộ, giảm thiểu thông tin nhận dạng và chỉ dùng dữ liệu cần thiết. URL có thể chứa token hoặc thông tin nhạy cảm trong query string; không sao chép nguyên giá trị đó vào inventory hoặc báo cáo thông thường.
+Access logs and analytics can show which URLs are accessed, HTTP methods, response codes, referrers, and usage trends. Personal data must be handled per internal policy, minimizing identifying details and using only necessary data. URLs may contain tokens or sensitive data in query strings; do not copy raw values into the inventory or routine reports.
 
-Log không có lượt truy cập không chứng minh trang không tồn tại. Trang có thể ít được dùng, chỉ xuất hiện theo chiến dịch hoặc được truy cập qua liên kết không có trong menu. Hãy đối chiếu với CMS, routing và owner trước khi kết luận.
+Absence of hits in logs does not prove a page does not exist. A page may be rarely used, appear only during campaigns, or be accessed via links absent from menus. Reconcile with the CMS, routing, and owners before drawing conclusions.
 
-### 3.4. Sitemap và robots.txt
+### 3.4. Sitemaps and robots.txt
 
-Sitemap XML có thể liệt kê URL mà website muốn công cụ tìm kiếm khám phá. `robots.txt` đưa ra chỉ dẫn cho crawler về đường dẫn nên hoặc không nên thu thập. Hai tệp này hữu ích như nguồn manh mối nhưng không phải danh mục đầy đủ và không phải cơ chế kiểm soát truy cập.
+XML sitemaps list URLs the website wants search engines to discover. `robots.txt` gives instructions to crawlers on which paths should or should not be crawled. Both files are useful as clue sources, but neither is a complete catalog nor an access control mechanism.
 
-Không đặt bí mật hoặc thông tin nhạy cảm vào sitemap. Không dùng `Disallow` trong `robots.txt` để bảo vệ trang quản trị hoặc dữ liệu riêng tư; tài nguyên cần được bảo vệ bằng xác thực và phân quyền ở phía máy chủ.
+Do not place secrets or sensitive information in sitemaps. Do not rely on `Disallow` in `robots.txt` to protect administrative pages or private data; resources must be protected with server-side authentication and authorization.
 
-## 4. Thu thập và chuẩn hóa URL
+## 4. Collecting and normalizing URLs
 
-Một trang có thể có nhiều URL tương đương do query string, chữ hoa/thường, dấu gạch cuối, ngôn ngữ, tham số chiến dịch hoặc alias. Trước khi thống kê, cần chuẩn hóa URL để giảm bản ghi trùng mà vẫn giữ lại khác biệt có ý nghĩa.
+A single page can have multiple equivalent URLs due to query strings, letter casing, trailing slashes, languages, campaign parameters, or aliases. Before aggregating metrics, normalize URLs to reduce duplicate records while preserving meaningful differences.
 
-Các trường nên xem xét:
+Fields to consider:
 
-- Scheme và hostname, bao gồm HTTPS và subdomain.
-- Path và route pattern, ví dụ `/products/{productId}`.
-- Query parameter có ảnh hưởng đến nội dung hoặc hành vi.
-- HTTP method nếu URL đại diện cho endpoint tương tác.
-- Ngôn ngữ, phiên bản hoặc tenant nếu ứng dụng hỗ trợ nhiều phạm vi.
-- Trạng thái phản hồi, redirect chain và thời điểm quan sát.
-- Nguồn phát hiện và owner hoặc dịch vụ liên quan.
+- Scheme and hostname, including HTTPS and subdomains.
+- Path and route pattern, for example `/products/{productId}`.
+- Query parameters that affect content or behavior.
+- HTTP method if the URL represents an interactive endpoint.
+- Language, version, or tenant if the application supports multiple scopes.
+- Response status, redirect chains, and observation timestamp.
+- Discovery source and associated owner or service.
 
-Không loại bỏ mọi query parameter một cách máy móc. `utm_source` có thể chỉ phục vụ analytics, trong khi `page`, `sort`, `category` hoặc `returnUrl` có thể làm thay đổi hành vi. Tham số có thể chứa dữ liệu nhạy cảm cần được che hoặc loại bỏ khi lưu mẫu URL.
+Do not strip all query parameters mechanically. `utm_source` may serve analytics only, whereas `page`, `sort`, `category`, or `returnUrl` can alter behavior. Parameters that may contain sensitive data must be masked or removed when saving sample URLs.
 
-### 4.1. Route tĩnh và route động
+### 4.1. Static and dynamic routes
 
-Trang tĩnh có URL cố định như `/about` hoặc `/privacy`. Trang động có thể được tạo từ template và dữ liệu, ví dụ `/products/12345`, `/articles/security-basics` hoặc `/users/{id}`. Với route động, nên lưu mẫu route và ví dụ đã được làm sạch thay vì tạo một bản ghi riêng cho mọi ID.
+Static pages have fixed URLs such as `/about` or `/privacy`. Dynamic pages can be generated from templates and data, such as `/products/12345`, `/articles/security-basics`, or `/users/{id}`. For dynamic routes, store the route pattern and sanitized examples rather than creating a separate record for every ID.
 
-Đối với route theo đối tượng, cần xác định dữ liệu nào được hiển thị công khai và dữ liệu nào yêu cầu xác thực. Không suy luận rằng một URL khó đoán là riêng tư. Quyền truy cập cần được thực thi ở phía máy chủ cho từng đối tượng và hành động.
+For object-based routes, determine which data is publicly displayed and which requires authentication. Do not assume an unguessable URL is private. Access permissions must be enforced server-side for every object and action.
 
-### 4.2. Ứng dụng trang đơn và nội dung được tải động
+### 4.2. Single-page applications and dynamically loaded content
 
-Single-page application (SPA) có thể hiển thị nhiều màn hình qua client-side routing mà không tải lại tài liệu HTML. Một số trang chỉ xuất hiện sau khi gọi API hoặc sau khi người dùng chọn trạng thái cụ thể. Vì vậy, inventory cần ghi nhận route phía trình duyệt, API được gọi và điều kiện để hiển thị nội dung.
+A single-page application (SPA) can display multiple screens via client-side routing without reloading the HTML document. Some views only appear after calling an API or selecting a specific state. Therefore, the inventory must record browser-side routes, invoked APIs, and conditions for rendering content.
 
-Với nội dung tải động, cần phân biệt route công khai với API yêu cầu xác thực. Một trang HTML công khai có thể gọi API trả dữ liệu riêng tư nếu backend kiểm tra quyền không đầy đủ. Ngược lại, API có thể được bảo vệ đúng dù route phía trình duyệt hiển thị khung giao diện chung.
+For dynamically loaded content, distinguish public routes from APIs requiring authentication. A public HTML page could call an API returning private data if backend permission checks are incomplete. Conversely, an API may be properly protected even when the browser route displays a generic UI shell.
 
-## 5. Kiểm kê điểm tương tác và dữ liệu
+## 5. Inventorying interactive points and data
 
-Điểm tương tác là thành phần cho phép người dùng gửi dữ liệu, thay đổi trạng thái hoặc yêu cầu hệ thống thực hiện hành động. Những điểm này thường cần đánh giá kỹ hơn trang chỉ đọc.
+Interactive points are components that allow users to submit data, change state, or trigger system actions. These points typically require deeper review than read-only pages.
 
-### 5.1. Biểu mẫu và trường nhập
+### 5.1. Forms and input fields
 
-Với mỗi biểu mẫu, ghi nhận mục đích, trường dữ liệu, phương thức gửi, đích xử lý, yêu cầu xác thực, cơ chế chống spam và thông báo sau khi gửi. Các ví dụ gồm liên hệ, đăng ký, tìm kiếm, phản hồi, đặt hàng và yêu cầu hỗ trợ.
+For each form, record its purpose, data fields, submission method, target destination, authentication requirement, anti-spam mechanism, and post-submission messaging. Examples include contact, signup, search, feedback, ordering, and support requests.
 
-Đặc biệt chú ý dữ liệu cá nhân, dữ liệu thanh toán, tệp đính kèm, thông tin đăng nhập và trường tự do. Kiểm tra dữ liệu được xác thực ở phía máy chủ, giới hạn kích thước, loại dữ liệu và tần suất gửi. Việc ẩn một trường trong giao diện không thay thế kiểm tra ở backend.
+Pay special attention to personal data, payment data, file attachments, login credentials, and free-text fields. Check whether data is validated server-side along with size limits, data types, and submission rates. Hiding a field in the UI does not replace backend validation.
 
-### 5.2. Tìm kiếm, bộ lọc và tham số URL
+### 5.2. Search, filters, and URL parameters
 
-Ghi nhận tham số có thể ảnh hưởng đến truy vấn hoặc phản hồi, ví dụ từ khóa tìm kiếm, mã danh mục, bộ lọc, sắp xếp và phân trang. Xác định giới hạn số lượng kết quả, xử lý đầu vào, quyền truy cập dữ liệu và cách hiển thị nội dung. Những tham số chuyển hướng như `next`, `return` hoặc `redirect` cần có quy tắc xác minh đích đến để tránh chuyển người dùng đến website không được tin cậy.
+Record parameters that can affect queries or responses, such as search keywords, category codes, filters, sorting, and pagination. Identify result count limits, input handling, data access permissions, and content rendering. Redirect parameters such as `next`, `return`, or `redirect` require target validation rules to avoid sending users to untrusted websites.
 
-### 5.3. Tải tệp và nội dung do người dùng tạo
+### 5.3. File uploads and user-generated content
 
-Trang upload hoặc bình luận có thể nhận tệp, hình ảnh, nội dung HTML hoặc văn bản do người dùng cung cấp. Inventory cần ghi loại tệp được chấp nhận, giới hạn kích thước, nơi lưu, cách quét và xử lý nội dung, quyền tải xuống và thời gian lưu giữ.
+Upload or comment pages can accept files, images, HTML content, or user-supplied text. The inventory must record accepted file types, size limits, storage location, scanning and processing methods, download permissions, and retention duration.
 
-Nội dung người dùng tạo có thể được hiển thị lại trên trang công khai. Cần xác định cách mã hóa đầu ra theo ngữ cảnh, kiểm duyệt nội dung phù hợp, quyền sửa/xóa và cơ chế xử lý nội dung độc hại. Không hiển thị trực tiếp nội dung không đáng tin cậy trong ngữ cảnh HTML hoặc script.
+User-generated content may be rendered back onto public pages. Identify context-appropriate output encoding, appropriate content moderation, edit/delete permissions, and mechanisms to handle malicious content. Do not render untrusted content directly in HTML or script contexts.
 
-### 5.4. Đăng nhập, đăng ký và khôi phục tài khoản
+### 5.4. Login, registration, and account recovery
 
-Các trang đăng nhập, đăng ký, xác minh email, đặt lại mật khẩu và callback xác thực là những điểm vào quan trọng. Ghi nhận nhà cung cấp danh tính, giao thức, redirect URI, cookie, session, token và các bước khôi phục. Kiểm tra thông báo lỗi có tiết lộ tài khoản tồn tại hay không, cơ chế giới hạn thử lại và khả năng thu hồi phiên.
+Login, registration, email verification, password reset, and authentication callback pages are critical entry points. Record the identity provider, protocol, redirect URI, cookies, sessions, tokens, and recovery steps. Check whether error messages disclose account existence, rate/retry limiting mechanisms, and session revocation capabilities.
 
-Trang đăng nhập công khai không có nghĩa chức năng phía sau là công khai. Inventory cần tách phần hiển thị, endpoint xử lý xác thực và tài nguyên người dùng có thể truy cập sau khi đăng nhập.
+A public login page does not mean the functionality behind it is public. The inventory must separate the presentation layer, authentication endpoints, and resources accessible to users after login.
 
-## 6. Tài nguyên phía trình duyệt và phụ thuộc bên thứ ba
+## 6. Browser-side resources and third-party dependencies
 
-Trang web thường tải nhiều thành phần ngoài HTML chính. Những phụ thuộc này cũng ảnh hưởng đến bề mặt tấn công vì mã chạy trong trình duyệt có thể truy cập DOM, nhận dữ liệu trang và thực hiện yêu cầu mạng theo quyền của origin.
+Web pages typically load many components beyond the primary HTML. These dependencies also affect the attack surface because code running in the browser can access the DOM, read page data, and issue network requests with the origin's privileges.
 
-Ghi nhận các nhóm sau:
+Record the following categories:
 
-- JavaScript bundle, thư viện frontend và framework.
-- CSS, font, hình ảnh, video và tài liệu tải xuống.
-- Script analytics, quảng cáo, chat, bản đồ và widget nhúng.
-- Tag manager và công cụ theo dõi chiến dịch.
-- CDN, API bên thứ ba và dịch vụ xác minh hoặc chống bot.
-- iframe, embed và nội dung từ nguồn bên ngoài.
+- JavaScript bundles, frontend libraries, and frameworks.
+- CSS, fonts, images, videos, and downloadable documents.
+- Analytics, advertising, chat, map scripts, and embedded widgets.
+- Tag managers and campaign tracking tools.
+- CDNs, third-party APIs, and verification or anti-bot services.
+- iframes, embeds, and content from external sources.
 
-Với mỗi phụ thuộc quan trọng, ghi domain, mục đích, owner nội bộ, dữ liệu được gửi, cách tải và quy trình cập nhật. Hạn chế script không cần thiết; ưu tiên nguồn tin cậy, phiên bản được quản lý và kiểm soát thay đổi. Với script bên thứ ba, xem xét Content Security Policy (CSP), Subresource Integrity (SRI) khi phù hợp và yêu cầu đánh giá nhà cung cấp.
+For each critical dependency, record the domain, purpose, internal owner, transmitted data, loading mechanism, and update process. Minimize unnecessary scripts; prefer trusted sources, managed versions, and change controls. For third-party scripts, evaluate Content Security Policy (CSP), Subresource Integrity (SRI) where appropriate, and vendor assessment requirements.
 
-Một script được tải từ domain bên ngoài có thể thay đổi mà không cần phát hành lại website chính. Vì vậy, cần biết ai có quyền quản lý tag manager, tài khoản nhà cung cấp và cấu hình nhúng. Không đưa secret hoặc dữ liệu nhạy cảm vào biến phía trình duyệt vì người dùng có thể xem được.
+A script loaded from an external domain can change without redeploying the main website. Therefore, know who manages tag managers, vendor accounts, and embed configurations. Do not place secrets or sensitive data in browser-side variables because users can inspect them.
 
-## 7. Đánh giá cấu hình bảo mật của public page
+## 7. Assessing security configuration of public pages
 
-Inventory nên ghi nhận các kiểm soát quan trọng và trạng thái xác minh. Mục tiêu là xác định những gì cần kiểm tra sâu hơn, không kết luận an toàn chỉ từ sự hiện diện của một header.
+The inventory should record critical controls and verification status. The objective is to identify what needs deeper inspection, not to conclude safety merely from the presence of a header.
 
-| Hạng mục | Nội dung cần xem xét | Ý nghĩa |
+| Item | Aspects to review | Significance |
 |---|---|---|
-| HTTPS và TLS | Chứng thư hợp lệ, chuyển hướng HTTP sang HTTPS, cấu hình TLS phù hợp | Bảo vệ dữ liệu trên đường truyền và xác minh máy chủ |
-| Security headers | HSTS, CSP, frame-ancestors hoặc X-Frame-Options, X-Content-Type-Options, Referrer-Policy | Giảm một số rủi ro trình duyệt và hạn chế hành vi ngoài ý muốn |
-| Cookie | Secure, HttpOnly, SameSite, phạm vi Domain/Path, thời hạn | Giảm nguy cơ lộ hoặc gửi cookie sai ngữ cảnh |
-| Cache | Cache-Control, CDN policy, nội dung cá nhân hóa | Tránh cache nhầm dữ liệu riêng tư hoặc nhạy cảm |
-| CORS | Origin được phép và credential policy | Giới hạn nguồn web được phép đọc phản hồi từ API |
-| CSP và script | Nguồn script, inline code, nonce/hash, bên thứ ba | Giảm nguy cơ thực thi script không được phép |
-| Error handling | Thông báo lỗi, stack trace, debug data | Tránh tiết lộ cấu hình và chi tiết nội bộ |
-| Nội dung và metadata | Source map, comment, metadata tệp, dữ liệu mẫu | Tránh công bố thông tin kỹ thuật hoặc dữ liệu ngoài ý muốn |
-| Redirect | Đích chuyển hướng và callback | Hạn chế chuyển hướng đến nguồn không đáng tin |
-| Logging | Log truy cập và hành động nhạy cảm, che dữ liệu | Hỗ trợ phát hiện mà không lưu thông tin bí mật không cần thiết |
+| HTTPS and TLS | Valid certificates, HTTP-to-HTTPS redirects, appropriate TLS configuration | Protects data in transit and authenticates the server |
+| Security headers | HSTS, CSP, frame-ancestors or X-Frame-Options, X-Content-Type-Options, Referrer-Policy | Reduces certain browser risks and restricts unintended behavior |
+| Cookies | Secure, HttpOnly, SameSite, Domain/Path scope, lifetime | Reduces risk of leaking or sending cookies in wrong contexts |
+| Cache | Cache-Control, CDN policy, personalized content | Prevents inadvertently caching private or sensitive data |
+| CORS | Allowed origins and credential policy | Restricts which web origins can read API responses |
+| CSP and scripts | Script sources, inline code, nonces/hashes, third parties | Reduces risk of unauthorized script execution |
+| Error handling | Error messages, stack traces, debug data | Prevents disclosing configuration and internal details |
+| Content and metadata | Source maps, comments, file metadata, sample data | Prevents publishing technical details or unintended data |
+| Redirects | Redirect targets and callbacks | Restricts redirecting to untrusted sources |
+| Logging | Access and sensitive-action logs, data masking | Supports detection without storing unnecessary secrets |
 
-Các header cần được đánh giá theo loại trang và kiến trúc. Ví dụ, CSP phù hợp với trang có script phức tạp cần được triển khai và kiểm thử để không làm hỏng chức năng; CORS chỉ kiểm soát việc trình duyệt cho phép đọc phản hồi giữa origin, không phải cơ chế xác thực API. `robots.txt` và việc ẩn liên kết cũng không thay thế xác thực hoặc phân quyền.
+Headers must be evaluated according to page type and architecture. For example, a CSP suitable for a page with complex scripts must be deployed and tested so it does not break functionality; CORS only controls whether browsers allow cross-origin response reads and is not an API authentication mechanism. `robots.txt` and hiding links likewise do not replace authentication or authorization.
 
-## 8. Nối public page với API và tài sản phía sau
+## 8. Linking public pages to backend APIs and assets
 
-Một trang có thể gọi nhiều API, dùng dịch vụ định danh, ghi dữ liệu vào CMS hoặc database và chuyển yêu cầu đến nhà cung cấp. Nếu chỉ lưu URL trang, đội ngũ khó hiểu tác động của một lỗi hoặc thay đổi.
+A single page may call multiple APIs, use identity services, write data to a CMS or database, and forward requests to vendors. Storing only the page URL makes it difficult for teams to understand the impact of a defect or change.
 
-Hãy mô hình hóa quan hệ theo các hướng:
+Model relationships across these dimensions:
 
-- Trang hoặc route được phục vụ bởi CDN, web server, CMS hay ứng dụng nào.
-- Script hoặc form gửi yêu cầu đến endpoint/API nào.
-- API sử dụng danh tính, quyền và dữ liệu nào.
-- Tệp tải lên được lưu ở đâu và ai có thể đọc lại.
-- Nội dung nhúng đến từ domain hoặc nhà cung cấp nào.
-- Trang phụ thuộc vào DNS, chứng thư, WAF, API gateway và dịch vụ xác thực nào.
-- Nhóm nào quản lý nội dung, mã nguồn, cấu hình và phát hành.
+- Which CDN, web server, CMS, or application serves the page or route.
+- Which endpoints/APIs scripts or forms send requests to.
+- Which identities, permissions, and data the APIs use.
+- Where uploaded files are stored and who can read them back.
+- Which domains or vendors provide embedded content.
+- Which DNS, certificates, WAFs, API gateways, and authentication services the page depends on.
+- Which teams manage content, source code, configuration, and releases.
 
-Ví dụ luồng của một trang yêu cầu báo giá:
+Example flow of a quote request page:
 
 ```mermaid
 flowchart LR
-    VISITOR[Khách truy cập] --> PAGE[Public quote page]
-    PAGE --> FORM[Biểu mẫu và xác thực đầu vào]
+    VISITOR[Visitor] --> PAGE[Public quote page]
+    PAGE --> FORM[Form and input validation]
     FORM --> API[Quote API]
     API --> CRM[(CRM / Lead database)]
     API --> NOTIFY[Notification service]
     PAGE --> TAG[Analytics / Tag manager]
-    PAGE --> CDN[CDN và static assets]
-    API --> LOG[Audit và application log]
+    PAGE --> CDN[CDN and static assets]
+    API --> LOG[Audit and application log]
 ```
 
-Sơ đồ cho thấy trang công khai có thể gửi dữ liệu đến API và CRM, đồng thời tải script analytics và tài nguyên từ CDN. Khi đánh giá, cần xác định dữ liệu nào được gửi đến từng đích, có được phê duyệt không và ai chịu trách nhiệm cho mỗi thành phần.
+The diagram shows that a public page can submit data to an API and CRM while loading analytics scripts and assets from a CDN. During assessment, determine what data is sent to each destination, whether it is approved, and who is accountable for each component.
 
-## 9. Ưu tiên trang và chức năng cần rà soát
+## 9. Prioritizing pages and functionality for review
 
-Không phải mọi public page đều có mức rủi ro giống nhau. Có thể ưu tiên theo các yếu tố sau:
+Not all public pages carry equal risk. You can prioritize using the following factors:
 
-- **Khả năng tiếp cận:** trang có thể truy cập từ Internet, có route ẩn hoặc endpoint cũ không?
-- **Tương tác:** trang nhận dữ liệu, tải tệp, thực hiện giao dịch hoặc thay đổi trạng thái không?
-- **Dữ liệu:** trang xử lý dữ liệu cá nhân, thông tin tài khoản, thanh toán hoặc dữ liệu nội bộ không?
-- **Quyền và tác động:** trang có thể kích hoạt hành động nghiệp vụ, gọi API đặc quyền hoặc ảnh hưởng nhiều người dùng không?
-- **Phụ thuộc:** trang có dùng script bên thứ ba, CMS, plugin hoặc API quan trọng không?
-- **Trạng thái kiểm soát:** có HTTPS, xác thực/phân quyền phù hợp, security headers, logging và owner rõ ràng không?
-- **Vòng đời:** trang có phiên bản cũ, không còn owner, chiến dịch đã kết thúc hoặc backend đã ngừng không?
+- **Reachability:** Is the page accessible from the Internet, and are there hidden routes or legacy endpoints?
+- **Interactivity:** Does the page accept input, upload files, execute transactions, or alter state?
+- **Data:** Does the page handle personal data, account information, payment data, or internal data?
+- **Privileges and impact:** Can the page trigger business actions, call privileged APIs, or affect multiple users?
+- **Dependencies:** Does the page use third-party scripts, a CMS, plugins, or critical APIs?
+- **Control status:** Are HTTPS, appropriate authentication/authorization, security headers, logging, and clear ownership present?
+- **Lifecycle:** Does the page have old versions, no owner, an ended campaign, or a retired backend?
 
-Ví dụ, trang đăng nhập và biểu mẫu tải tệp thường cần được xem xét kỹ hơn trang giới thiệu tĩnh. Một trang tài liệu công khai có thể có tác động đáng kể nếu chứa endpoint nội bộ, token mẫu còn hiệu lực hoặc thông tin vận hành không được phép công bố. Mức ưu tiên phải dựa trên bằng chứng và bối cảnh thực tế.
+For example, login pages and file upload forms typically warrant closer review than static informational pages. A public documentation page can have significant impact if it contains internal endpoints, valid sample tokens, or operational details not approved for publication. Prioritization must be based on evidence and real context.
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential impact | Initial remediation direction |
 |---|---|---|
-| Trang quản trị hoặc debug công khai ngoài dự kiến | Lộ chức năng đặc quyền hoặc thông tin vận hành | Xác minh owner, exposure và quyền; giới hạn truy cập theo thiết kế |
-| Form nhận dữ liệu nhưng thiếu kiểm tra phía máy chủ | Dữ liệu sai hoặc hành động không hợp lệ đi vào backend | Rà soát validation, rate limit, chống spam và xử lý dữ liệu |
-| Trang cá nhân hóa có cache công khai | Dữ liệu người dùng có thể bị phân phối nhầm | Kiểm tra cache key, Cache-Control và cấu hình CDN |
-| Script bên thứ ba không rõ owner | Mã ngoài có thể thay đổi hành vi trang | Xác minh nguồn, mục đích, quyền quản lý và nhu cầu tồn tại |
-| Trang cũ còn endpoint hoặc biểu mẫu hoạt động | Backend không còn được duy trì nhưng vẫn nhận yêu cầu | Xác minh phụ thuộc, ngừng route và thu hồi tích hợp theo quy trình |
-| Thông tin debug hoặc source map công khai | Có thể tiết lộ cấu trúc và chi tiết triển khai | Đánh giá nội dung công bố và điều chỉnh quy trình build |
-| Redirect nhận đích tùy ý | Người dùng có thể bị chuyển đến website không tin cậy | Giới hạn đích theo allowlist hoặc cơ chế xác minh phù hợp |
+| Unexpectedly public admin or debug page | Exposure of privileged functionality or operational details | Verify owner, exposure, and permissions; restrict access as designed |
+| Form accepting data without server-side validation | Malformed data or invalid actions reaching the backend | Review validation, rate limits, anti-spam, and data handling |
+| Personalized page with public caching | User data may be delivered to the wrong user | Check cache keys, Cache-Control, and CDN configuration |
+| Third-party script without a clear owner | External code could alter page behavior | Verify source, purpose, administrative permissions, and necessity |
+| Old page with active endpoints or forms | Unmaintained backend still accepting requests | Verify dependencies, retire routes, and revoke integrations per process |
+| Public debug info or source maps | May disclose structure and implementation details | Review published content and adjust the build process |
+| Arbitrary-target redirect | Users could be sent to untrusted websites | Restrict targets using an allowlist or appropriate verification mechanism |
 
-## 10. Kiểm tra và xác minh có phạm vi
+## 10. Scoped testing and verification
 
-Việc kiểm tra public page phải tuân theo phạm vi domain, hostname, môi trường và quyền được phê duyệt. Trước khi thực hiện, xác định người phê duyệt, thời gian, phương pháp, giới hạn tải, dữ liệu thử nghiệm và đầu mối ứng phó nếu phát sinh sự cố.
+Testing public pages must follow approved domains, hostnames, environments, and permissions. Before executing, confirm the approver, schedule window, methodology, load limits, test data, and incident contact.
 
-Các bước xác minh an toàn có thể gồm:
+Safe verification steps may include:
 
-1. Đối chiếu danh sách URL với sitemap, CMS, routing, DNS và service catalog.
-2. Duyệt các trang trong phạm vi bằng tài khoản hoặc trạng thái truy cập được phê duyệt.
-3. Ghi nhận route, biểu mẫu, liên kết, chuyển hướng, tài nguyên tải và endpoint được gọi.
-4. Kiểm tra header, cookie, TLS, cache và cấu hình trình duyệt bằng yêu cầu đọc phù hợp.
-5. Xác minh owner và mục đích của script, iframe, API và tích hợp bên thứ ba.
-6. Dùng dữ liệu thử nghiệm cho biểu mẫu và thao tác có thể tạo bản ghi hoặc gửi thông báo.
-7. Đối chiếu kết quả với cấu hình và log, ghi rõ giới hạn cùng thời điểm quan sát.
+1. Reconcile the URL list against sitemaps, CMS, routing, DNS, and the service catalog.
+2. Browse pages in scope using approved accounts or access states.
+3. Record routes, forms, links, redirects, loaded assets, and invoked endpoints.
+4. Inspect headers, cookies, TLS, caching, and browser configuration via appropriate read requests.
+5. Verify owners and purposes of scripts, iframes, APIs, and third-party integrations.
+6. Use test data for forms and actions that could create records or trigger notifications.
+7. Compare observations against configurations and logs, noting limitations and observation timestamps.
 
-Không gửi dữ liệu thật, thực hiện giao dịch, tải tệp nguy hiểm hoặc tạo lượng lớn yêu cầu trên production nếu chưa có phê duyệt và phương án kiểm soát. Không thử truy cập dữ liệu cá nhân của người dùng khác để chứng minh lỗi phân quyền. Nếu phát hiện dữ liệu nhạy cảm bị công bố, chỉ thu thập bằng chứng tối thiểu và chuyển theo quy trình xử lý sự cố.
+Do not submit real user data, execute real transactions, upload dangerous files, or generate high request volumes in production without prior approval and safeguards. Do not attempt to access other users' personal data to prove authorization defects. If sensitive data exposure is discovered, collect only minimal evidence and escalate via the incident handling process.
 
-## 11. Vòng đời và theo dõi thay đổi
+## 11. Lifecycle and change tracking
 
-Public page thay đổi khi nhóm nội dung xuất bản bài mới, nhóm phát triển thêm route, marketing mở chiến dịch hoặc nhà cung cấp cập nhật widget. Inventory cần được cập nhật cùng quy trình xuất bản và phát hành.
+Public pages change when content teams publish new posts, development teams add routes, marketing launches campaigns, or vendors update widgets. The inventory must be updated alongside publishing and release workflows.
 
-Một vòng đời tham khảo gồm:
+A reference lifecycle includes:
 
-1. **Đề xuất:** xác định mục đích trang, audience, owner và loại dữ liệu.
-2. **Thiết kế:** ghi route, form, API, script, redirect, nội dung và yêu cầu bảo mật.
-3. **Phê duyệt:** xác nhận quyền công bố, phụ thuộc bên thứ ba và phạm vi dữ liệu.
-4. **Phát hành:** liên kết URL với bản build, cấu hình CDN/WAF và dịch vụ phía sau.
-5. **Vận hành:** theo dõi truy cập, lỗi, thay đổi nội dung và hành vi bất thường.
-6. **Rà soát:** xác nhận owner, chức năng, endpoint và phụ thuộc còn cần thiết.
-7. **Ngừng sử dụng:** gỡ route, nội dung, form, token, DNS và tích hợp liên quan; xử lý dữ liệu theo chính sách lưu giữ.
+1. **Proposal:** define page purpose, audience, owner, and data types.
+2. **Design:** document routes, forms, APIs, scripts, redirects, content, and security requirements.
+3. **Approval:** confirm publication authorization, third-party dependencies, and data scope.
+4. **Release:** link the URL to build artifacts, CDN/WAF configuration, and backend services.
+5. **Operation:** monitor traffic, errors, content changes, and anomalous behavior.
+6. **Review:** confirm whether the owner, functionality, endpoints, and dependencies are still needed.
+7. **Decommissioning:** remove routes, content, forms, tokens, DNS, and related integrations; handle data per retention policy.
 
-Các thay đổi cần theo dõi gồm URL mới, route bị xóa, biểu mẫu mới, trường dữ liệu mới, API đích thay đổi, script bên thứ ba mới, CSP thay đổi, redirect mới, cache policy thay đổi và hostname chuyển sang public. So sánh theo thời gian giúp phát hiện thay đổi ngoài quy trình hoặc trang cũ chưa được ngừng.
+Changes to track include new URLs, removed routes, new forms, new data fields, changed target APIs, new third-party scripts, CSP changes, new redirects, cache policy changes, and hostnames becoming public. Comparing snapshots over time helps detect out-of-band changes or unretired legacy pages.
 
-Chỉ số có thể dùng để theo dõi chất lượng:
+Metrics that can track quality:
 
-- Tỷ lệ public page quan trọng có owner xác nhận.
-- Tỷ lệ route quan trọng có phân loại tương tác và dữ liệu.
-- Số trang hoặc endpoint công khai chưa có trong inventory.
-- Số biểu mẫu và điểm upload đã được rà soát.
-- Số script hoặc tích hợp bên thứ ba chưa có owner.
-- Số trang cũ hoặc không còn cần thiết vẫn hoạt động.
-- Thời gian từ khi route mới xuất hiện đến khi được kiểm kê.
-- Tỷ lệ thay đổi public page có hồ sơ và phê duyệt phù hợp.
+- Percentage of critical public pages with confirmed owners.
+- Percentage of critical routes with interaction and data classification.
+- Number of public pages or endpoints missing from the inventory.
+- Number of forms and upload points reviewed.
+- Number of third-party scripts or integrations without an owner.
+- Number of obsolete or unnecessary pages still active.
+- Time from new route appearance to inventory recording.
+- Percentage of public page changes with appropriate documentation and approvals.
 
-Chỉ số cần có phạm vi, nguồn dữ liệu và mẫu số rõ ràng. Nếu sitemap chỉ bao phủ một phần website, tỷ lệ URL đã rà soát dựa trên sitemap không thể đại diện cho toàn bộ public page.
+Metrics require clear scope, data sources, and denominators. If a sitemap covers only part of a website, the percentage of reviewed URLs based on the sitemap cannot represent all public pages.
 
-## 12. Ví dụ bản ghi public page
+## 12. Example public page record
 
-Ví dụ dưới đây mô tả trang yêu cầu báo giá. Các giá trị chỉ nhằm minh họa cấu trúc inventory.
+The example below describes a quote request page. Values are solely for illustrating inventory structure.
 
 ```yaml
 public_page:
@@ -310,25 +310,25 @@ public_page:
     validation_status: owner-confirmed
 ```
 
-Khi xác minh, cần kiểm tra biểu mẫu thực sự gửi đến API nào, dữ liệu nào được chuyển đến CRM, script analytics nhận thông tin gì và phản hồi có bị cache ngoài ý muốn không. Các giá trị trong bản ghi cần được đối chiếu với cấu hình runtime; trường `reviewed` không thay thế bằng chứng cụ thể.
+During verification, check which API the form actually submits to, what data is passed to the CRM, what information analytics scripts receive, and whether responses are cached unintentionally. Values in the record must be checked against runtime configurations; a `reviewed` field does not substitute for concrete evidence.
 
-## 13. Checklist kiểm kê public page
+## 13. Public page inventory checklist
 
-- [ ] Domain, subdomain, website và môi trường nằm trong phạm vi đã được xác nhận.
-- [ ] Trang nội dung, tài liệu, đăng nhập, biểu mẫu, tìm kiếm, upload và giao dịch đã được phân loại.
-- [ ] Mỗi route quan trọng có URL hoặc route pattern, mục đích và owner.
-- [ ] Query parameter và redirect có ảnh hưởng đến hành vi được ghi nhận.
-- [ ] Biểu mẫu, trường nhập, dữ liệu nhận và backend đích được xác định.
-- [ ] API, CDN, CMS, storage và dịch vụ phụ thuộc được liên kết.
-- [ ] Script, iframe, tag manager và tích hợp bên thứ ba có owner cùng mục đích.
-- [ ] HTTPS, cookie, security headers, CSP, CORS và cache được xem xét phù hợp.
-- [ ] Trang quản trị, debug, staging và endpoint cũ được nhận diện.
-- [ ] Sitemap và robots.txt chỉ được dùng làm nguồn manh mối, không thay thế kiểm soát truy cập.
-- [ ] Log và analytics được sử dụng theo nguyên tắc giảm thiểu dữ liệu nhạy cảm.
-- [ ] Kiểm tra chủ động có phạm vi, phê duyệt và giới hạn tác động rõ ràng.
-- [ ] Thay đổi URL, nội dung, form, API và script được cập nhật theo vòng đời.
-- [ ] Trang không còn cần thiết được ngừng theo quy trình và xử lý phụ thuộc liên quan.
+- [ ] In-scope domains, subdomains, websites, and environments are confirmed.
+- [ ] Content, documentation, login, form, search, upload, and transactional pages are categorized.
+- [ ] Each critical route has a URL or route pattern, purpose, and owner.
+- [ ] Query parameters and redirects affecting behavior are recorded.
+- [ ] Forms, input fields, received data, and backend targets are identified.
+- [ ] Dependent APIs, CDNs, CMSs, storage, and services are linked.
+- [ ] Scripts, iframes, tag managers, and third-party integrations have owners and purposes.
+- [ ] HTTPS, cookies, security headers, CSP, CORS, and caching are reviewed appropriately.
+- [ ] Admin, debug, staging pages, and legacy endpoints are identified.
+- [ ] Sitemaps and robots.txt are used only as clue sources, not as access controls.
+- [ ] Logs and analytics are used according to sensitive data minimization principles.
+- [ ] Active testing has clear scope, approvals, and impact limits.
+- [ ] Changes to URLs, content, forms, APIs, and scripts are updated across the lifecycle.
+- [ ] Obsolete pages are retired per process with related dependencies addressed.
 
-## Kết luận
+## Conclusion
 
-Public page inventory mô tả các trang web công khai cùng route, điểm tương tác, dữ liệu, phụ thuộc và chủ sở hữu. Việc kết hợp nguồn CMS, routing, DNS, CDN, API gateway, log và quan sát từ phía người dùng giúp phát hiện những trang đã biết lẫn endpoint bị bỏ sót. Khi phân loại theo chức năng và mức độ tác động, nối trang với API cùng dịch vụ phía sau, kiểm tra cấu hình trình duyệt và theo dõi thay đổi theo vòng đời, tổ chức có thể ưu tiên bảo vệ những điểm tiếp xúc web quan trọng và duy trì bề mặt công khai chính xác.
+A public page inventory describes public web pages along with their routes, interaction points, data, dependencies, and owners. Combining CMS sources, routing, DNS, CDNs, API gateways, logs, and user-side observations helps uncover both known pages and overlooked endpoints. By classifying by functionality and impact, linking pages to backend APIs and services, inspecting browser configurations, and tracking lifecycle changes, organizations can prioritize protecting critical web touchpoints and maintain an accurate public surface.

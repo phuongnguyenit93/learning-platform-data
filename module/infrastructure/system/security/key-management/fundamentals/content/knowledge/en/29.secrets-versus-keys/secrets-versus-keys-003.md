@@ -1,25 +1,25 @@
-# API credential
+# API Credentials
 
-API credential là thông tin xác thực mà một ứng dụng, dịch vụ hoặc workload gửi khi gọi API để chứng minh danh tính hoặc quyền truy cập được cấp. Credential có thể là API key, client secret, access token, khóa dùng để ký request hoặc cặp chứng thư và khóa riêng cho mutual TLS. Mỗi loại có cách phát hành, lưu trữ, kiểm tra và thu hồi khác nhau.
+An API credential is authentication information that an application, service, or workload sends when calling an API to prove its identity or granted access rights. Credentials can be API keys, client secrets, access tokens, request-signing keys, or certificate-and-private-key pairs for mutual TLS. Each type has different issuance, storage, verification, and revocation mechanisms.
 
-Trong quản lý khóa mật mã, cần phân biệt credential với khóa mật mã. Một API key thường là bí mật có entropy cao, được dùng như mật khẩu của một client. Nó không tự động là khóa AES, khóa RSA hay khóa ký số. Khóa mật mã là đầu vào có cấu trúc cho một thuật toán mật mã và thường có mục đích sử dụng, thuật toán, độ dài, quyền truy cập cùng vòng đời được kiểm soát riêng. Phân biệt đúng hai khái niệm giúp tránh dùng sai vật liệu bí mật và chọn đúng cơ chế bảo vệ.
+In cryptographic key management, credentials must be distinguished from cryptographic keys. An API key is often a high-entropy secret used like a client password. It is not automatically an AES key, RSA key, or digital signing key. A cryptographic key is structured input to a cryptographic algorithm and typically has its own controlled purpose, algorithm, length, access rights, and lifecycle. Properly distinguishing the two concepts prevents misusing secret material and ensures the right protection mechanisms are selected.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích API credential dùng để xác thực client và liên hệ giữa xác thực với phân quyền.
-- Phân biệt API key, client secret, access token, khóa ký HMAC và khóa riêng của chứng thư.
-- Chọn cách cấp phát credential theo loại client, thời gian sống và mức độ nhạy cảm.
-- Thiết kế nơi lưu trữ, truyền tải, kiểm tra, xoay vòng và thu hồi credential.
-- Nhận diện rủi ro khi đưa credential vào mã nguồn, log, URL, ứng dụng phía người dùng hoặc môi trường dùng chung.
-- Kết nối việc quản lý API credential với KMS, secret manager, HSM, kiểm soát truy cập và kiểm toán.
+- Explain how API credentials authenticate clients and the relationship between authentication and authorization.
+- Distinguish API keys, client secrets, access tokens, HMAC signing keys, and certificate private keys.
+- Choose credential provisioning approaches based on client type, lifetime, and sensitivity level.
+- Design storage, transmission, verification, rotation, and revocation for credentials.
+- Identify risks when placing credentials in source code, logs, URLs, client-side applications, or shared environments.
+- Connect API credential management with KMS, secret managers, HSMs, access control, and auditing.
 
-## 2. API credential là gì?
+## 2. What Is an API Credential?
 
-API credential là bằng chứng mà bên gọi API trình ra để hệ thống nhận biết client hoặc xác minh rằng client đang nắm giữ một quyền truy cập. Credential thường gắn với một bản ghi quản lý ở phía máy chủ, trong đó có thông tin như chủ sở hữu, ứng dụng, môi trường, phạm vi quyền, thời điểm hết hạn và trạng thái.
+An API credential is evidence presented by an API caller so the system can identify the client or verify that the client holds an access right. A credential is typically tied to a server-side management record containing metadata such as owner, application, environment, permission scopes, expiration time, and status.
 
-Ví dụ, một dịch vụ thanh toán gọi API của nhà cung cấp:
+For example, a payment service calls a provider's API:
 
 ~~~http
 POST /v1/payments HTTP/1.1
@@ -30,202 +30,202 @@ Content-Type: application/json
 {"amount": 250000, "currency": "VND"}
 ~~~
 
-Access token trong header là credential. Máy chủ nhận token, kiểm tra chữ ký hoặc tra cứu trạng thái token, sau đó đánh giá quyền của token đối với thao tác tạo thanh toán. Việc token hợp lệ chỉ cho biết request có bằng chứng xác thực phù hợp; hệ thống vẫn phải kiểm tra token có quyền tạo thanh toán cho đúng tài khoản, tenant và môi trường hay không.
+The access token in the header is the credential. The server receives the token, verifies its signature or looks up its status, and then evaluates the token's permissions for the payment creation operation. A valid token only indicates that the request carries valid authentication evidence; the system must still verify whether the token is authorized to create payments for the correct account, tenant, and environment.
 
-Một credential có thể đại diện cho:
+A credential can represent:
 
-- Một ứng dụng hoặc project gọi API.
-- Một workload chạy trong môi trường máy chủ.
-- Một client OAuth đã đăng ký.
-- Một phiên truy cập có thời hạn và các scope cụ thể.
-- Một chủ thể nắm giữ khóa riêng có thể ký request hoặc hoàn tất bắt tay TLS.
+- An application or project calling an API.
+- A workload running in a server environment.
+- A registered OAuth client.
+- A time-bounded access session with specific scopes.
+- A principal holding a private key capable of signing requests or completing a TLS handshake.
 
-Credential không nhất thiết nhận diện một con người. API key của một backend thường nhận diện ứng dụng hoặc workload. Nếu cần xác định người dùng cuối, hệ thống phải có cơ chế danh tính người dùng riêng và liên kết hành động của người dùng với request của dịch vụ.
+Credentials do not necessarily identify a human user. A backend's API key typically identifies an application or workload. If end users must be identified, the system needs a separate user identity mechanism and must bind user actions to the service's requests.
 
-## 3. Phân biệt secret, API credential và khóa mật mã
+## 3. Distinguishing Secrets, API Credentials, and Cryptographic Keys
 
-Các thuật ngữ này có liên quan nhưng không đồng nghĩa.
+These terms are related but not synonymous.
 
-| Khái niệm | Ý nghĩa | Ví dụ | Cách quản lý tiêu biểu |
+| Concept | Meaning | Examples | Typical Management Approach |
 |---|---|---|---|
-| Secret | Dữ liệu cần giữ kín vì người có được nó có thể tạo ra quyền truy cập hoặc làm lộ thông tin | Mật khẩu, token, client secret, chuỗi kết nối | Secret manager, mã hóa khi lưu, giới hạn người được đọc, xoay vòng |
-| API credential | Bằng chứng được API chấp nhận để nhận diện hoặc xác minh client | API key, access token, client secret | Gắn với client, scope, hạn dùng, trạng thái và chính sách thu hồi |
-| Khóa mật mã | Vật liệu đầu vào cho thuật toán mật mã, có mục đích sử dụng xác định | AES key, HMAC key, private key của RSA hoặc EC | KMS/HSM, kiểm soát thao tác mật mã, phiên bản, chu kỳ xoay vòng và hủy |
-| Public identifier | Giá trị dùng để tìm bản ghi hoặc nhận diện credential, không cần giữ bí mật | Key ID, client ID, token prefix | Có thể lưu và hiển thị, nhưng không được xem nó là bằng chứng xác thực |
+| Secret | Data that must be kept confidential because obtaining it can grant access or expose information | Passwords, tokens, client secrets, connection strings | Secret manager, encryption at rest, restricted read access, rotation |
+| API credential | Evidence accepted by an API to identify or verify a client | API keys, access tokens, client secrets | Bound to client, scopes, expiration, status, and revocation policy |
+| Cryptographic key | Input material for a cryptographic algorithm with a defined usage purpose | AES keys, HMAC keys, RSA or EC private keys | KMS/HSM, cryptographic operation controls, versioning, rotation cycles, and destruction |
+| Public identifier | Value used to look up a record or identify a credential, not requiring secrecy | Key IDs, client IDs, token prefixes | Can be stored and displayed, but must not be treated as authentication proof |
 
-API key thường là một chuỗi ngẫu nhiên bí mật. Trong trường hợp đó, nó là một loại secret và có thể đóng vai trò credential kiểu bearer: ai nắm giữ chuỗi hợp lệ có thể sử dụng quyền được gắn với nó. Tuy nhiên, chuỗi này không trở thành khóa mã hóa chỉ vì tên gọi có từ “key”.
+An API key is often a secret random string. In that case, it is a type of secret and can act as a bearer credential: anyone holding the valid string can exercise the privileges attached to it. However, this string does not become an encryption key merely because its name contains the word "key".
 
-Một khóa HMAC có thể được dùng làm credential khi client chứng minh quyền sở hữu bằng cách ký request. Khi ấy khóa vừa là vật liệu mật mã vừa tham gia cơ chế xác thực. Khóa AES dùng để mã hóa dữ liệu không nên được gửi cho API như một API key. Mỗi khóa cần được giới hạn đúng mục đích sử dụng.
+An HMAC key can serve as a credential when a client proves possession by signing requests. In that role, the key is both cryptographic material and part of the authentication mechanism. An AES key used to encrypt data should never be sent to an API as an API key. Every key must be restricted to its intended purpose.
 
-Client ID thường là mã định danh công khai của ứng dụng; client secret là phần bí mật dùng để xác thực client. Hai giá trị thường đi cùng nhau trong OAuth nhưng có vai trò khác nhau. Tương tự, access token thường được xem là bearer credential, trong khi refresh token có khả năng tạo access token mới và do đó cần được bảo vệ với mức độ rất cao.
+A client ID is typically an application's public identifier; a client secret is the confidential part used to authenticate the client. Both values commonly appear together in OAuth but serve distinct roles. Similarly, an access token is usually treated as a bearer credential, whereas a refresh token can mint new access tokens and therefore requires very high protection.
 
-## 4. Các loại API credential thường gặp
+## 4. Common Types of API Credentials
 
-### 4.1. API key tĩnh
+### 4.1. Static API Keys
 
-API key tĩnh là chuỗi được cấp cho ứng dụng và gửi trong mỗi request. Nhà cung cấp có thể dùng nó để nhận diện project, áp dụng quota, giới hạn API hoặc cấp quyền ở mức dịch vụ.
+A static API key is a string issued to an application and sent with each request. Providers may use it to identify a project, enforce quotas, restrict APIs, or grant service-level access.
 
-Ưu điểm của API key là dễ triển khai và dễ kiểm tra. Nhược điểm là credential thường sống lâu, dễ bị sao chép và khó ràng buộc với một phiên hoặc một người dùng. Nếu key bị lộ, người khác có thể sử dụng nó cho đến khi key bị thu hồi hoặc hết hạn.
+The advantages of API keys are ease of implementation and verification. The drawbacks are that the credential is typically long-lived, easy to copy, and hard to bind to a single session or user. If a key is exposed, others can use it until it is revoked or expires.
 
-API key tĩnh phù hợp với tích hợp đơn giản khi nhà cung cấp không hỗ trợ cơ chế danh tính workload tốt hơn. Nên cấp một key riêng cho từng ứng dụng, môi trường và mục đích; giới hạn quyền, quota và nguồn sử dụng nếu nền tảng hỗ trợ.
+Static API keys suit simple integrations when the provider does not support better workload identity mechanisms. Issue a separate key per application, environment, and purpose; restrict permissions, quotas, and allowed origins if the platform supports them.
 
-### 4.2. Client ID và client secret
+### 4.2. Client ID and Client Secret
 
-Trong OAuth 2.0, client ID nhận diện ứng dụng đã đăng ký. Client secret là bí mật mà confidential client dùng để chứng minh danh tính với authorization server. Client secret không phải access token và không nên được gửi đến API tài nguyên thay cho access token.
+In OAuth 2.0, the client ID identifies a registered application. The client secret is the secret that a confidential client uses to prove its identity to the authorization server. A client secret is not an access token and should not be sent to resource APIs in place of an access token.
 
-Với luồng Client Credentials, dịch vụ máy chủ xác thực client bằng phương thức được cấu hình, sau đó nhận access token có thời hạn và scope cụ thể. API tài nguyên kiểm tra access token. Cách này tách credential dài hạn của client khỏi token ngắn hạn được dùng trong request.
+With the Client Credentials flow, a server-side service authenticates the client using a configured method and then receives an access token with a specific lifetime and scope. Resource APIs validate the access token. This separates long-lived client credentials from short-lived tokens used in requests.
 
-Ứng dụng chạy hoàn toàn trong trình duyệt hoặc ứng dụng di động phân phối cho người dùng thường không thể giữ client secret an toàn. Mã và cấu hình của ứng dụng có thể bị người dùng trích xuất. Không nhúng client secret dùng chung vào các ứng dụng public client; hãy dùng luồng OAuth phù hợp với public client, chẳng hạn Authorization Code với PKCE khi phù hợp.
+Applications running entirely in a browser or mobile applications distributed to users generally cannot keep a client secret secure. Application code and configuration can be extracted by users. Do not embed shared client secrets into public-client applications; use an OAuth flow suited for public clients, such as Authorization Code with PKCE where appropriate.
 
-### 4.3. Access token và refresh token
+### 4.3. Access Tokens and Refresh Tokens
 
-Access token là credential được gửi đến API tài nguyên. Token có thể là chuỗi opaque cần tra cứu tại máy chủ hoặc token có cấu trúc như JWT được xác minh bằng chữ ký và các claim.
+An access token is the credential sent to resource APIs. A token can be an opaque string requiring server-side lookup or a structured token such as a JWT verified via signature and claims.
 
-Refresh token dùng để xin access token mới mà không yêu cầu người dùng hoặc client thực hiện lại toàn bộ quy trình cấp quyền. Vì refresh token có vòng đời và khả năng tạo quyền truy cập tiếp theo, cần lưu trữ chặt chẽ, giới hạn nơi sử dụng, hỗ trợ thu hồi và cân nhắc refresh token rotation.
+A refresh token is used to obtain new access tokens without requiring the user or client to repeat the full authorization process. Because refresh tokens have extended lifetimes and the ability to generate further access, they must be tightly stored, usage-restricted, revocable, and considered for refresh token rotation.
 
-Không giả định mọi JWT đều an toàn chỉ vì có chữ ký. Resource server vẫn phải kiểm tra thuật toán được phép, chữ ký, issuer, audience, thời hạn, thời điểm bắt đầu hiệu lực, scope và các điều kiện thu hồi hoặc phiên bản chính sách. Không chấp nhận thuật toán do token tự chọn ngoài danh sách được cấu hình.
+Never assume a JWT is secure simply because it is signed. Resource servers must still verify allowed algorithms, signature, issuer, audience, expiration, not-before time, scopes, and revocation conditions or policy versions. Never accept an algorithm chosen by the token outside a configured allowlist.
 
-### 4.4. Credential ký request bằng HMAC
+### 4.4. HMAC Request-Signing Credentials
 
-Một số API yêu cầu client ký nội dung request bằng khóa bí mật dùng chung. Máy chủ tính lại chữ ký và so sánh với chữ ký nhận được. Khóa HMAC trong mô hình này là khóa mật mã đối xứng và đồng thời là thành phần xác thực client.
+Some APIs require clients to sign request contents using a shared secret key. The server recomputes the signature and compares it with the received signature. The HMAC key in this model is a symmetric cryptographic key and simultaneously serves to authenticate the client.
 
-Chữ ký nên bao phủ các thành phần có ý nghĩa bảo mật như HTTP method, đường dẫn chuẩn hóa, hash của body, timestamp và nonce. Máy chủ kiểm tra timestamp trong cửa sổ cho phép và lưu hoặc phát hiện nonce đã dùng để giảm nguy cơ phát lại request. Hai bên phải thống nhất chính xác cách chuẩn hóa request; khác biệt về encoding, thứ tự tham số hoặc khoảng trắng có thể làm chữ ký không khớp.
+The signature should cover security-relevant components such as HTTP method, canonicalized path, body hash, timestamp, and nonce. The server validates the timestamp within an allowed window and stores or detects previously used nonces to mitigate replay attacks. Both parties must agree precisely on request canonicalization; differences in encoding, parameter ordering, or whitespace can cause signature mismatches.
 
-### 4.5. Chứng thư client và mutual TLS
+### 4.5. Client Certificates and Mutual TLS
 
-Với mutual TLS (mTLS), client trình chứng thư trong quá trình bắt tay TLS và chứng minh quyền sở hữu khóa riêng tương ứng. Máy chủ xác minh chuỗi chứng thư, thời hạn, mục đích sử dụng, danh tính trong chứng thư và chính sách tin cậy.
+With mutual TLS (mTLS), the client presents a certificate during the TLS handshake and proves possession of the corresponding private key. The server verifies the certificate chain, validity period, intended key usage, identity in the certificate, and trust policy.
 
-Khóa riêng cần được bảo vệ trong keystore phù hợp, KMS hoặc HSM tùy mức độ rủi ro. Chứng thư công khai có thể được phân phối để xác minh; khóa riêng không được gửi cho máy chủ. Việc gia hạn hoặc thay chứng thư phải đi cùng kế hoạch triển khai và thu hồi chứng thư cũ.
+The private key must be protected in an appropriate keystore, KMS, or HSM depending on risk level. The public certificate can be distributed for verification; the private key must never be sent to the server. Certificate renewal or replacement must be accompanied by a deployment and old-certificate revocation plan.
 
-### 4.6. Public key dành cho ứng dụng phía người dùng
+### 4.6. Public Keys for Client-Side Applications
 
-Một số nhà cung cấp gọi một giá trị là publishable key hoặc public API key vì nó được phép xuất hiện trong mã phía trình duyệt. Giá trị này chỉ an toàn để công khai khi nhà cung cấp thiết kế nó như một định danh công khai và giới hạn quyền phù hợp. Nó không được phép cấp quyền truy cập dữ liệu riêng tư hoặc thao tác nhạy cảm chỉ dựa trên việc người gọi biết giá trị đó.
+Some providers call a value a publishable key or public API key because it is allowed to appear in browser-side code. This value is safe to publish only when the provider designs it as a public identifier with appropriately restricted permissions. It must never grant access to private data or sensitive operations solely based on the caller knowing that value.
 
-Các giới hạn như domain allowlist, bundle identifier, quota và API allowlist giúp giảm lạm dụng nhưng không biến một bí mật bị nhúng trong ứng dụng thành bí mật an toàn. Mọi thao tác nhạy cảm cần được kiểm soát ở backend.
+Restrictions such as domain allowlists, bundle identifiers, quotas, and API allowlists help reduce abuse, but do not turn an embedded secret in a client app into a secure secret. All sensitive operations must be controlled on the backend.
 
-| Loại credential | Thời gian sống thường gặp | Rủi ro chính | Kiểm soát nên có |
+| Credential Type | Typical Lifetime | Primary Risk | Recommended Controls |
 |---|---|---|---|
-| API key tĩnh | Dài hạn hoặc đến khi thu hồi | Bị sao chép và dùng lại | Key riêng cho từng client, scope hẹp, quota, hạn dùng, rotation |
-| Client secret | Dài hạn hơn access token | Lộ danh tính client | Secret manager, xác thực client phù hợp, rotation |
-| Access token | Ngắn hạn | Bị đánh cắp trong thời gian hiệu lực | TLS, scope, audience, expiry, kiểm tra issuer và chữ ký |
-| Refresh token | Trung hoặc dài hạn | Có thể tạo access token mới | Lưu trữ bảo vệ, rotation, phát hiện tái sử dụng, thu hồi |
-| HMAC signing key | Theo phiên bản khóa | Lộ khóa cho phép giả mạo chữ ký | KMS/HSM, key ID, chống replay, rotation |
-| Khóa riêng mTLS | Theo vòng đời chứng thư | Giả mạo client nếu khóa bị lộ | Keystore/HSM, cấp chứng thư, thu hồi và kiểm toán |
+| Static API key | Long-lived or until revoked | Copied and reused | Dedicated key per client, narrow scopes, quotas, expiration, rotation |
+| Client secret | Longer-lived than access token | Exposure of client identity | Secret manager, appropriate client authentication, rotation |
+| Access token | Short-lived | Stolen during validity window | TLS, scopes, audience, expiry, issuer and signature verification |
+| Refresh token | Medium or long-lived | Can mint new access tokens | Protected storage, rotation, reuse detection, revocation |
+| HMAC signing key | Per key version | Key exposure allows signature forgery | KMS/HSM, key ID, replay protection, rotation |
+| mTLS private key | Per certificate lifecycle | Client impersonation if key is exposed | Keystore/HSM, certificate issuance, revocation, and auditing |
 
-Tên gọi và hành vi thực tế phụ thuộc nhà cung cấp. Luôn đọc hợp đồng API và tài liệu xác thực của dịch vụ thay vì suy luận từ tên “API key”, “secret” hoặc “token”.
+Exact names and actual behavior depend on the provider. Always read the service's API contract and authentication documentation rather than inferring from names like "API key", "secret", or "token".
 
-## 5. Mối đe dọa và lỗi thiết kế phổ biến
+## 5. Common Threats and Design Mistakes
 
-Credential là mục tiêu hấp dẫn vì nó có thể biến quyền truy cập của một ứng dụng thành quyền truy cập của kẻ tấn công. Các tình huống thường gặp gồm:
+Credentials are attractive targets because they can turn an application's privileges into an attacker's privileges. Common scenarios include:
 
-- Commit API key hoặc client secret vào Git, kể cả trong repository riêng. Lịch sử commit, fork, cache và bản sao CI có thể giữ lại giá trị sau khi xóa file.
-- Đưa token vào URL query string. URL có thể xuất hiện trong access log, proxy log, browser history, analytics, referer hoặc hệ thống giám sát.
-- Ghi toàn bộ Authorization header, cookie hoặc payload nhạy cảm vào log, trace, exception hay ticket hỗ trợ.
-- Dùng chung một credential cho nhiều dịch vụ, tenant, môi trường hoặc nhân viên. Khi có sự cố sẽ khó xác định phạm vi và thu hồi mà không làm gián đoạn các bên khác.
-- Cấp quyền quản trị cho key chỉ cần đọc một tập dữ liệu. Credential bị lộ sẽ gây thiệt hại lớn hơn mức cần thiết.
-- Nhúng secret vào JavaScript, ứng dụng di động, image container hoặc file cấu hình được đóng gói. Người nhận artifact có thể trích xuất giá trị.
-- Không đặt hạn dùng, không ghi nhận chủ sở hữu và không biết key nào đang được sử dụng. Credential cũ dễ tồn tại lâu hơn nhu cầu thực tế.
-- Chỉ mã hóa database nhưng cho phép quá nhiều dịch vụ giải mã secret. Mã hóa khi lưu không thay thế kiểm soát quyền đọc và sử dụng.
-- Xoay vòng key nhưng không kiểm tra các consumer, job nền, bản sao triển khai hoặc cache còn dùng key cũ.
-- Coi API key là danh tính người dùng cuối. Một key của backend có thể đại diện cho cả hệ thống, nên không đủ để chứng minh người dùng cụ thể đã thực hiện thao tác.
+- Committing API keys or client secrets to Git, even in private repositories. Commit history, forks, caches, and CI copies can retain values after a file is deleted.
+- Passing tokens in URL query strings. URLs can appear in access logs, proxy logs, browser history, analytics, referer headers, or monitoring systems.
+- Logging full `Authorization` headers, cookies, or sensitive payloads in logs, traces, exceptions, or support tickets.
+- Sharing a single credential across multiple services, tenants, environments, or staff members. During an incident, it becomes difficult to determine scope and revoke without disrupting other parties.
+- Granting administrative privileges to a key that only needs to read a dataset. Exposed credentials cause far greater damage than necessary.
+- Embedding secrets in JavaScript, mobile apps, container images, or packaged configuration files. Anyone receiving the artifact can extract the value.
+- Omitting expiration, failing to record owners, and not knowing which keys are actively used. Stale credentials easily outlive actual need.
+- Encrypting the database alone while allowing too many services to decrypt secrets. Encryption at rest does not replace read and usage access controls.
+- Rotating keys without checking consumers, background jobs, deployment replicas, or caches still using the old key.
+- Treating an API key as an end-user identity. A backend key may represent an entire system, and is therefore insufficient to prove that a specific user performed an action.
 
-Mô hình đe dọa cần xem xét cả nơi credential được tạo, truyền, lưu, sử dụng, sao lưu và thu hồi. Kẻ tấn công có thể lấy credential từ máy phát triển, pipeline, artifact, máy chủ, log, trình duyệt hoặc nhà cung cấp bên thứ ba.
+The threat model must consider everywhere a credential is created, transmitted, stored, used, backed up, and revoked. Attackers can obtain credentials from developer machines, pipelines, artifacts, servers, logs, browsers, or third-party providers.
 
-## 6. Cấp phát credential an toàn
+## 6. Secure Credential Provisioning
 
-Credential bí mật nên được tạo bằng bộ sinh số ngẫu nhiên mật mã (CSPRNG). Không dùng timestamp, tên dịch vụ, số thứ tự, UUID tự chế hoặc dữ liệu có thể dự đoán làm secret. Với bearer token do hệ thống tự phát hành, có thể dùng ít nhất 128 bit entropy và thường chọn 256 bit để có biên an toàn rộng. Độ dài thực tế cần phù hợp định dạng và giới hạn của giao thức.
+Secret credentials should be generated using a cryptographically secure pseudorandom number generator (CSPRNG). Never use timestamps, service names, sequential numbers, custom UUIDs, or predictable data as secrets. For system-issued bearer tokens, use at least 128 bits of entropy, and commonly 256 bits for a wide security margin. Actual length must fit protocol formats and limits.
 
-Một định dạng dễ vận hành có thể gồm phần nhận diện công khai và phần bí mật:
+An operationally friendly format can combine a public identifier part and a secret part:
 
 ~~~text
 ak_live_<key-id>.<random-secret>
 ~~~
 
-Phần prefix giúp xác định môi trường hoặc loại credential; key ID giúp tra cứu bản ghi. Chúng không được dùng làm bằng chứng xác thực. Phần secret phải được sinh ngẫu nhiên, đủ dài và chỉ hiển thị cho người tạo tại thời điểm cấp phát nếu hệ thống không có nhu cầu hiển thị lại.
+The prefix helps identify the environment or credential type; the key ID helps look up the record. Neither should be used as authentication proof. The secret portion must be randomly generated, sufficiently long, and displayed to the creator only once at issuance if the system has no requirement to display it again.
 
-Mỗi credential nên có metadata tối thiểu:
+Each credential should have minimum metadata:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Credential ID | Định danh bản ghi, không chứa secret |
-| Owner và service | Xác định nhóm chịu trách nhiệm |
-| Consumer hoặc client | Xác định ứng dụng được phép sử dụng |
-| Environment | Tách development, staging và production |
-| Scopes và resource | Giới hạn hành động, dữ liệu và tenant |
-| Created at, expires at | Theo dõi vòng đời |
-| Status | Active, suspended, revoked hoặc expired |
-| Version hoặc key ID | Hỗ trợ nhiều phiên bản trong quá trình rotation |
-| Last used at | Phát hiện credential không còn cần thiết |
-| Created by và approved by | Truy vết quyết định cấp quyền |
+| Credential ID | Record identifier, containing no secret |
+| Owner and service | Identifies the responsible team |
+| Consumer or client | Identifies the application permitted to use it |
+| Environment | Separates development, staging, and production |
+| Scopes and resources | Restricts actions, data, and tenants |
+| Created at, expires at | Tracks lifecycle |
+| Status | Active, suspended, revoked, or expired |
+| Version or key ID | Supports multiple versions during rotation |
+| Last used at | Detects credentials no longer needed |
+| Created by and approved by | Traces authorization decisions |
 
-Không đưa giá trị secret vào metadata, tên file, tag, URL hoặc nội dung audit. Chỉ lưu fingerprint hoặc định danh không thể dùng để xác thực khi cần đối chiếu.
+Never put secret values into metadata, filenames, tags, URLs, or audit contents. Store only a fingerprint or non-authenticating identifier when correlation is needed.
 
-Quy trình cấp phát nên xác định chủ sở hữu, mục đích, scope, môi trường, thời hạn và người phê duyệt trước khi phát hành. Credential cho production cần có kiểm soát chặt hơn credential thử nghiệm. Cấp một credential riêng cho từng consumer để có thể giới hạn sự cố và thu hồi độc lập.
+The provisioning process should establish owner, purpose, scopes, environment, lifetime, and approver before issuance. Production credentials require stricter controls than test credentials. Issue a separate credential per consumer so incidents can be isolated and revoked independently.
 
-## 7. Truyền credential qua mạng
+## 7. Transmitting Credentials Over the Network
 
-Luôn dùng TLS đã được cấu hình đúng khi truyền credential. TLS bảo vệ dữ liệu trên đường truyền và xác thực máy chủ theo cấu hình chứng thư; nó không bảo vệ credential khỏi log, malware trên endpoint, extension trình duyệt hoặc quyền truy cập trái phép ở đầu cuối.
+Always use properly configured TLS when transmitting credentials. TLS protects data in transit and authenticates the server according to certificate configuration; it does not protect credentials from logs, endpoint malware, browser extensions, or unauthorized endpoint access.
 
-Đặt credential trong header theo giao thức của nhà cung cấp, ví dụ:
+Place credentials in headers per the provider's protocol, for example:
 
 ~~~http
 Authorization: Bearer <access-token>
 ~~~
 
-Hoặc một header riêng theo hợp đồng API:
+Or a dedicated header per the API contract:
 
 ~~~http
 X-API-Key: <api-key>
 ~~~
 
-Không gửi credential trong query string, path, tên host hoặc thông báo lỗi. Không gửi cùng một secret qua nhiều kênh khi không cần thiết. Nếu API hỗ trợ, ưu tiên token ngắn hạn, ràng buộc audience và scope cụ thể.
+Never send credentials in query strings, paths, hostnames, or error messages. Avoid sending the same secret across multiple channels unnecessarily. Where supported by the API, prefer short-lived tokens bound to a specific audience and scope.
 
-Ở phía server, proxy và API gateway cần có chính sách che hoặc loại bỏ các header nhạy cảm trước khi ghi log. Cần kiểm tra cả log ứng dụng, access log, distributed trace, APM, crash report và hệ thống analytics; che header ở một tầng không đảm bảo các tầng còn lại đã an toàn.
+On the server side, proxies and API gateways must have policies to mask or strip sensitive headers before logging. Inspect application logs, access logs, distributed traces, APM, crash reports, and analytics systems; masking headers at one layer does not guarantee the remaining layers are safe.
 
-## 8. Lưu trữ và bảo vệ credential
+## 8. Storing and Protecting Credentials
 
-Cách lưu trữ phụ thuộc việc hệ thống có cần lấy lại secret gốc hay chỉ cần xác minh secret do client gửi.
+Storage depends on whether the system needs to retrieve the original secret or only verify the secret sent by the client.
 
-### 8.1. Credential do hệ thống phát hành và chỉ cần xác minh
+### 8.1. System-Issued Credentials That Only Require Verification
 
-Nếu máy chủ chỉ cần so sánh API token do client gửi với token đã cấp, không cần lưu plaintext. Với token ngẫu nhiên có entropy cao, có thể lưu hash mật mã của token. Khi nhận request, máy chủ tính hash của token được gửi và so sánh với giá trị lưu. Có thể dùng HMAC với một khóa pepper được giữ riêng trong KMS để tăng khả năng chống lại việc sử dụng trực tiếp bản sao database.
+If the server only needs to compare an API token sent by a client against an issued token, plaintext storage is unnecessary. For high-entropy random tokens, you can store a cryptographic hash of the token. Upon receiving a request, the server hashes the presented token and compares it with the stored value. An HMAC with a pepper key held separately in a KMS can be used to increase resistance against direct use of a leaked database copy.
 
-Một cách tổ chức là lưu key ID, trạng thái, scope và hash/HMAC; khi request đến, dùng key ID để tìm bản ghi, tính giá trị kiểm tra từ secret nhận được rồi so sánh bằng phép so sánh thời gian ổn định. Không ghi token gốc vào database hoặc log.
+One organizational approach is to store key ID, status, scopes, and hash/HMAC; when a request arrives, use the key ID to look up the record, compute the verification value from the received secret, and compare using a constant-time comparison. Never write the raw token to the database or logs.
 
-Với token có entropy thấp hoặc do người dùng tự chọn, hash nhanh như SHA-256 không đủ để chống dò đoán ngoại tuyến. Khi đó cần cơ chế băm mật khẩu phù hợp hoặc thay thế bằng credential ngẫu nhiên có entropy cao. Password hashing chậm không cần thiết cho token ngẫu nhiên đủ mạnh, nhưng phù hợp hơn với bí mật do con người chọn.
+For low-entropy or user-chosen tokens, a fast hash like SHA-256 is insufficient against offline guessing. In those cases, use an appropriate password hashing mechanism or replace it with a high-entropy random credential. Slow password hashing is unnecessary for sufficiently strong random tokens, but is more suitable for human-chosen secrets.
 
-### 8.2. Secret bên thứ ba mà hệ thống cần gửi lại
+### 8.2. Third-Party Secrets That the System Must Re-Send
 
-Một dịch vụ tích hợp có thể cần giữ API key của nhà cung cấp để gửi request về sau. Vì hệ thống phải khôi phục secret gốc, hash một chiều không đáp ứng được. Hãy lưu secret trong secret manager hoặc mã hóa bằng envelope encryption với khóa mã hóa được quản lý bởi KMS/HSM.
+An integration service may need to retain a provider's API key to send requests later. Because the system must recover the original secret, one-way hashing does not work. Store the secret in a secret manager or encrypt it using envelope encryption with encryption keys managed by a KMS/HSM.
 
-Envelope encryption thường dùng một data encryption key (DEK) để mã hóa secret, sau đó bảo vệ DEK bằng key encryption key (KEK) do KMS quản lý. Ứng dụng chỉ được phép yêu cầu giải mã khi danh tính workload và chính sách truy cập cho phép. Không đưa KEK hoặc plaintext secret vào repository hay file cấu hình đóng gói.
+Envelope encryption typically uses a data encryption key (DEK) to encrypt the secret, then protects the DEK with a key encryption key (KEK) managed by the KMS. Applications are permitted to request decryption only when workload identity and access policies allow it. Never place KEKs or plaintext secrets in repositories or packaged configuration files.
 
-### 8.3. Biến môi trường và file cấu hình
+### 8.3. Environment Variables and Configuration Files
 
-Biến môi trường có thể là phương thức truyền secret từ nền tảng triển khai đến tiến trình, nhưng bản thân biến môi trường không phải một vault. Giá trị có thể bị lộ qua dump tiến trình, cấu hình chẩn đoán, quyền truy cập máy chủ, script khởi chạy hoặc log nếu vận hành sai.
+Environment variables can serve as a mechanism to pass secrets from a deployment platform to a process, but environment variables themselves are not a vault. Values can leak via process dumps, diagnostic configurations, server access, startup scripts, or logs if mismanaged.
 
-Ưu tiên workload identity hoặc tích hợp secret manager để workload lấy secret khi chạy. Nếu buộc phải dùng biến môi trường, giới hạn quyền đọc tiến trình và cấu hình triển khai, không in môi trường ra log, không lưu secret vào image và kiểm soát quyền truy cập hệ thống orchestration.
+Prefer workload identity or secret manager integration so workloads fetch secrets at runtime. If environment variables must be used, restrict process and deployment configuration read permissions, never print environments to logs, never bake secrets into images, and control access to the orchestration system.
 
-### 8.4. Phân quyền đọc và sử dụng
+### 8.4. Read and Usage Authorization
 
-Tách quyền quản trị metadata khỏi quyền đọc secret. Dịch vụ chỉ cần gọi một API nên được cấp quyền lấy đúng credential đó, trong đúng môi trường và trong thời gian cần thiết. Người phát triển không mặc nhiên cần quyền đọc secret production. Quyền giải mã hoặc sử dụng khóa nên được giới hạn theo danh tính workload, thao tác và resource.
+Separate metadata administration permissions from secret read permissions. A service that only needs to call an API should only be granted access to retrieve that exact credential, in the right environment, for the required duration. Developers do not inherently need read access to production secrets. Decryption or key usage permissions should be restricted by workload identity, operation, and resource.
 
-HSM phù hợp khi cần bảo vệ khóa riêng hoặc khóa mật mã có yêu cầu cao và thực hiện thao tác mật mã trong ranh giới phần cứng được kiểm soát. Không phải mọi API key đều cần đưa vào HSM; secret manager kết hợp KMS và IAM có thể phù hợp hơn cho nhiều loại credential ứng dụng.
+An HSM is appropriate when high-assurance protection for private keys or cryptographic keys is needed and cryptographic operations must occur within a controlled hardware boundary. Not every API key needs to be placed in an HSM; a secret manager combined with KMS and IAM may be more suitable for many types of application credentials.
 
-## 9. Xác minh credential ở phía API
+## 9. Verifying Credentials on the API Side
 
-Một quy trình xác minh nên thực hiện các bước sau:
+A verification workflow should execute the following steps:
 
-1. Nhận credential từ vị trí được giao thức cho phép và từ chối request thiếu credential khi endpoint yêu cầu xác thực.
-2. Phân tích định dạng, lấy key ID hoặc client ID nếu có. Không tin các trường do client gửi nếu chưa được xác minh.
-3. Tìm bản ghi credential theo định danh công khai.
-4. Xác minh secret, chữ ký hoặc chứng thư bằng cơ chế tương ứng. Với giá trị bí mật, dùng phép so sánh phù hợp để tránh rò rỉ thông tin qua thời gian xử lý.
-5. Kiểm tra trạng thái active, thời hạn, issuer, audience, thời điểm bắt đầu hiệu lực và phiên bản chính sách khi áp dụng.
-6. Kiểm tra scope, tenant, resource, hành động và các điều kiện ràng buộc khác.
-7. Áp dụng rate limit, quota và phát hiện hành vi bất thường.
-8. Ghi audit event không chứa credential gốc.
+1. Extract the credential from the location permitted by the protocol and reject requests missing a credential when the endpoint requires authentication.
+2. Parse the format, extracting key ID or client ID if present. Do not trust client-supplied fields before verification.
+3. Look up the credential record using the public identifier.
+4. Verify the secret, signature, or certificate using the corresponding mechanism. For secret values, use an appropriate comparison to prevent timing side-channel leaks.
+5. Check active status, expiration, issuer, audience, not-before time, and policy version where applicable.
+6. Check scopes, tenant, resource, action, and other binding constraints.
+7. Apply rate limits, quotas, and anomaly detection.
+8. Record an audit event without including the raw credential.
 
-Ví dụ logic kiểm tra API token:
+Example API token verification logic:
 
 ~~~text
 record = lookupByKeyId(keyId)
@@ -245,165 +245,165 @@ if requestedAction is not allowed by record.scopes:
 allow request and attach authenticated client identity
 ~~~
 
-Đoạn mã chỉ mô tả luồng xử lý. Trong triển khai thực tế, cần xử lý an toàn lỗi tra cứu, giới hạn thời gian, cache trạng thái, đồng bộ thu hồi và quản lý phiên bản pepper. Không trả về thông báo cho biết key ID có tồn tại hay secret sai nếu việc phân biệt đó giúp kẻ tấn công dò credential.
+This snippet only illustrates the processing flow. In production implementations, safely handle lookup errors, timeouts, status caching, revocation synchronization, and pepper versioning. Do not return error messages indicating whether the key ID exists or the secret is wrong if that distinction helps attackers enumerate credentials.
 
-Nếu dùng JWT, kiểm tra chữ ký bằng khóa tin cậy và thuật toán nằm trong allowlist của hệ thống. Kiểm tra tối thiểu issuer, audience, expiration và các claim quyền cần thiết. Nếu dùng token opaque, tra cứu trạng thái và quyền tại authorization server hoặc kho dữ liệu được tin cậy. Không mặc định token hợp lệ về cú pháp là token hợp lệ về quyền.
+If using JWTs, verify signatures with trusted keys and algorithms from the system's allowlist. Verify at minimum issuer, audience, expiration, and required privilege claims. If using opaque tokens, look up status and privileges at the authorization server or a trusted data store. Never assume a syntactically valid token is valid in terms of permissions.
 
-## 10. Tách xác thực và phân quyền
+## 10. Separating Authentication and Authorization
 
-Xác thực trả lời câu hỏi “request đến từ client nào hoặc chủ thể nào?”. Phân quyền trả lời “chủ thể đó được phép làm gì trên resource nào?”. Hai bước phải được thực hiện riêng.
+Authentication answers the question "which client or principal sent the request?" Authorization answers "what is that principal allowed to do on which resource?" Both steps must be performed separately.
 
-Một API key hợp lệ có thể xác thực project A nhưng project A chỉ được đọc dữ liệu của tenant A. Nếu request yêu cầu xóa dữ liệu, hệ thống phải kiểm tra scope và chính sách cho thao tác xóa. Không suy ra quyền quản trị chỉ từ việc credential được xác thực thành công.
+A valid API key may authenticate project A, yet project A may only read data for tenant A. If a request attempts to delete data, the system must check scopes and policies for the delete operation. Never infer administrative rights solely from successful credential authentication.
 
-Áp dụng nguyên tắc quyền tối thiểu:
+Apply the principle of least privilege:
 
-- Chỉ cấp scope cần thiết cho công việc của client.
-- Tách quyền đọc, ghi, quản trị và thao tác nhạy cảm.
-- Ràng buộc credential với tenant, project, audience hoặc resource phù hợp.
-- Tách credential theo môi trường và không dùng credential production trong thử nghiệm.
-- Đặt quota và rate limit theo client để hạn chế lạm dụng.
-- Ưu tiên danh tính workload và token ngắn hạn thay cho secret tĩnh dài hạn khi nền tảng hỗ trợ.
+- Grant only the scopes required for the client's job.
+- Separate read, write, administrative, and sensitive operations.
+- Bind credentials to the appropriate tenant, project, audience, or resource.
+- Isolate credentials by environment and never use production credentials in testing.
+- Enforce per-client quotas and rate limits to curb abuse.
+- Prefer workload identities and short-lived tokens over long-lived static secrets where supported by the platform.
 
-Nếu một API key dùng chung cho nhiều người dùng cuối, backend cần xác thực người dùng và kiểm tra quyền của người dùng trước khi thực hiện thao tác. Audit log nên ghi nhận cả danh tính người dùng đã xác thực và danh tính workload đã gọi dịch vụ, nếu cả hai có liên quan.
+If an API key is shared across multiple end users, the backend must authenticate the user and check the user's permissions before executing operations. Audit logs should record both the authenticated user identity and the workload identity that called the service, when both are relevant.
 
-## 11. Xoay vòng credential
+## 11. Credential Rotation
 
-Rotation thay thế credential đang sử dụng bằng credential mới theo lịch hoặc theo sự kiện. Mục tiêu là giảm thời gian một secret bị lộ có thể được sử dụng và hỗ trợ thay khóa khi có thay đổi nhân sự, nhà cung cấp hoặc chính sách.
+Rotation replaces an active credential with a new credential on a schedule or in response to an event. The goal is to reduce the window during which an exposed secret can be used and to support credential replacement upon personnel, vendor, or policy changes.
 
-Một quy trình rotation ít gián đoạn thường gồm:
+A low-disruption rotation workflow typically includes:
 
-1. Xác định owner, consumer, scope, môi trường và tất cả nơi đang sử dụng credential cũ.
-2. Tạo credential mới với quyền tương đương hoặc hẹp hơn, thời hạn và metadata rõ ràng.
-3. Lưu credential mới vào secret manager và cấp quyền đọc cho đúng workload.
-4. Triển khai consumer để đọc phiên bản mới. Nếu API hỗ trợ hai credential đồng thời, giữ credential cũ hoạt động trong một khoảng chuyển tiếp có giới hạn.
-5. Xác minh request mới dùng credential mới qua metric hoặc audit event đã che secret.
-6. Thu hồi credential cũ sau khi xác nhận consumer đã chuyển đổi.
-7. Kiểm tra job nền, worker, bản triển khai cũ, cache và tác vụ khôi phục có còn tham chiếu credential cũ hay không.
-8. Ghi lại thời điểm, người thực hiện, phiên bản mới và kết quả kiểm tra.
+1. Identify owner, consumers, scopes, environment, and all locations using the old credential.
+2. Create a new credential with equivalent or narrower permissions, clear expiration, and metadata.
+3. Store the new credential in the secret manager and grant read access to the right workloads.
+4. Roll out consumers to read the new version. If the API supports two concurrent credentials, keep the old credential active during a bounded transition period.
+5. Verify new requests use the new credential via metrics or masked audit events.
+6. Revoke the old credential after confirming consumers have migrated.
+7. Check whether background jobs, workers, old deployments, caches, and recovery tasks still reference the old credential.
+8. Record the timestamp, operator, new version, and verification results.
 
-Không nên để khoảng chuyển tiếp kéo dài vô thời hạn. Nếu nhà cung cấp chỉ cho phép một key hoạt động, cần phối hợp lịch triển khai và thời điểm thay key để tránh gián đoạn. Với HMAC key hoặc khóa ký, dùng key ID để máy chủ có thể xác minh chữ ký bằng phiên bản hiện hành và phiên bản chuyển tiếp trong một khoảng thời gian đã định.
+Do not let the transition window extend indefinitely. If the provider only allows one active key, coordinate the deployment schedule and key-change timing to avoid disruption. For HMAC keys or signing keys, use a key ID so the server can verify signatures using both the current and transitional versions during a defined period.
 
-Tần suất rotation phụ thuộc loại credential, thời hạn, mức độ rủi ro, khả năng tự động hóa và yêu cầu của nhà cung cấp. Rotation thường xuyên nhưng triển khai lỗi có thể gây sự cố; cần có quan sát, kế hoạch rollback và quy trình thu hồi rõ ràng.
+Rotation frequency depends on credential type, lifetime, risk level, automation capability, and provider requirements. Frequent rotation that is poorly executed can cause outages; observability, a rollback plan, and clear revocation procedures are essential.
 
-## 12. Thu hồi và xử lý khi credential bị lộ
+## 12. Revocation and Compromised Credential Response
 
-Thu hồi vô hiệu hóa credential trước thời hạn dự kiến. Các lý do thường gặp gồm nhân viên hoặc nhà cung cấp kết thúc quyền truy cập, ứng dụng ngừng hoạt động, credential không còn owner, nghi ngờ bị lộ hoặc phát hiện hành vi bất thường.
+Revocation invalidates a credential prior to its scheduled expiration. Common triggers include employee or vendor offboarding, application decommissioning, orphaned credentials lacking an owner, suspected exposure, or anomalous activity detection.
 
-Khi nghi ngờ credential bị lộ:
+When credential exposure is suspected:
 
-1. Xác định credential, owner, consumer, scope và tài nguyên có thể bị truy cập.
-2. Thu hồi hoặc tạm khóa credential theo mức độ khẩn cấp. Không chờ hoàn tất điều tra nếu nguy cơ đang diễn ra.
-3. Cấp credential thay thế qua kênh được kiểm soát và cập nhật consumer hợp lệ.
-4. Kiểm tra log, audit event, quota, địa chỉ nguồn và hành động được thực hiện trong khoảng thời gian có nguy cơ.
-5. Xác định nguồn rò rỉ: repository, pipeline, log, máy trạm, artifact, secret manager hoặc bên thứ ba.
-6. Xóa hoặc hạn chế bản sao bị lộ ở những nơi có thể kiểm soát; nhớ rằng xóa file không xóa lịch sử Git hoặc bản sao đã tải xuống.
-7. Đánh giá dữ liệu và tài nguyên bị truy cập, thực hiện biện pháp khắc phục và thông báo theo quy trình sự cố của tổ chức.
-8. Ghi nhận nguyên nhân, thời gian phát hiện, thời gian thu hồi và bằng chứng xử lý.
+1. Identify the credential, owner, consumers, scopes, and potentially accessed resources.
+2. Revoke or suspend the credential based on urgency. Do not wait for a full investigation to finish if risk is ongoing.
+3. Issue a replacement credential through a controlled channel and update legitimate consumers.
+4. Inspect logs, audit events, quotas, source addresses, and actions executed during the exposure window.
+5. Identify the leak source: repository, pipeline, logs, workstation, artifacts, secret manager, or third party.
+6. Remove or restrict exposed copies where controllable; remember that deleting a file does not erase Git history or downloaded copies.
+7. Assess accessed data and resources, perform remediation, and notify according to the organization's incident procedure.
+8. Document root cause, time to detect, time to revoke, and remediation evidence.
 
-Thu hồi cần có hiệu lực trên các lớp cache và replica. Với JWT tự chứa, resource server có thể tiếp tục chấp nhận token cho đến khi token hết hạn nếu không có cơ chế kiểm tra thu hồi hoặc denylist. Có thể giảm rủi ro bằng access token ngắn hạn, kiểm tra phiên bản hoặc trạng thái khi cần, và giới hạn audience. Với token opaque, trạng thái thu hồi thường được kiểm tra tại máy chủ hoặc introspection endpoint.
+Revocation must take effect across cache layers and replicas. With self-contained JWTs, resource servers may continue accepting a token until it expires if there is no revocation check or denylist mechanism. Risk can be mitigated with short-lived access tokens, version or status checks where needed, and audience restrictions. With opaque tokens, revocation status is typically checked at the server or introspection endpoint.
 
-Không đưa secret bị lộ vào báo cáo sự cố, ticket hoặc kênh trao đổi để minh họa. Dùng credential ID, fingerprint đã được kiểm soát hoặc giá trị đã che.
+Never include the exposed secret in incident reports, tickets, or communication channels as an illustration. Use the credential ID, a controlled fingerprint, or a masked value.
 
-## 13. Log, giám sát và kiểm toán
+## 13. Logging, Monitoring, and Auditing
 
-Audit log cần cho biết ai đã cấp, phê duyệt, đọc, sử dụng, xoay vòng, vô hiệu hóa hoặc thu hồi credential; hành động diễn ra khi nào, từ workload nào và theo yêu cầu nào. Log phải hỗ trợ điều tra mà không làm lộ chính credential.
+Audit logs must show who issued, approved, read, used, rotated, disabled, or revoked a credential; when the action occurred, from which workload, and under which request. Logs must support investigation without exposing the credential itself.
 
-Các trường hữu ích có thể gồm:
+Useful fields can include:
 
-- Credential ID hoặc key ID không bí mật.
-- Client, owner, service và environment.
-- Hành động được thực hiện và kết quả.
-- Thời điểm, request ID và nguồn gọi ở mức phù hợp.
-- Scope hoặc policy version có liên quan.
-- Người hoặc workload thực hiện thay đổi.
+- Non-secret credential ID or key ID.
+- Client, owner, service, and environment.
+- Action performed and outcome.
+- Timestamp, request ID, and caller source at an appropriate level of detail.
+- Relevant scopes or policy version.
+- User or workload performing the change.
 
-Không ghi plaintext token, client secret, private key, Authorization header hoặc request body nhạy cảm. Nếu cần liên kết sự kiện theo credential, dùng ID ổn định hoặc fingerprint được thiết kế để không thể dùng làm credential.
+Never log plaintext tokens, client secrets, private keys, `Authorization` headers, or sensitive request bodies. If events must be correlated by credential, use a stable ID or a fingerprint designed so it cannot be used as a credential.
 
-Theo dõi các tín hiệu như key không dùng trong thời gian dài, request tăng đột biến, lỗi xác thực bất thường, sử dụng từ môi trường hoặc vùng không mong đợi, hành động ngoài scope và việc sử dụng credential sau thời điểm dự kiến thu hồi. Cảnh báo cần gắn với owner để có thể xử lý.
+Monitor signals such as keys unused for long periods, sudden request spikes, anomalous authentication failures, usage from unexpected environments or regions, out-of-scope actions, and credential usage after expected revocation. Alerts must be routed to an owner for action.
 
-Kiểm toán định kỳ danh sách credential để tìm secret không có owner, credential không có hạn dùng, scope quá rộng, key trùng giữa môi trường, key cũ không còn sử dụng và tài khoản có quyền đọc secret vượt nhu cầu.
+Periodically audit the credential inventory to find ownerless secrets, non-expiring credentials, overly broad scopes, keys duplicated across environments, unused legacy keys, and accounts with excessive secret read permissions.
 
-## 14. Tích hợp với KMS, secret manager và HSM
+## 14. Integration with KMS, Secret Manager, and HSM
 
-Các hệ thống này giải quyết những phần khác nhau của bài toán:
+These systems address different parts of the problem:
 
-| Thành phần | Vai trò trong quản lý API credential |
+| Component | Role in API Credential Management |
 |---|---|
-| Secret manager | Lưu, phân phối, kiểm soát quyền đọc và theo dõi vòng đời của API key, client secret hoặc token cần khôi phục |
-| KMS | Quản lý khóa dùng để mã hóa secret, tạo HMAC, ký hoặc giải mã theo chính sách |
-| HSM | Bảo vệ khóa mật mã nhạy cảm và thực hiện thao tác mật mã trong ranh giới phần cứng được kiểm soát |
-| IAM/workload identity | Xác định workload nào được phép lấy secret hoặc gọi thao tác KMS |
-| API gateway | Xác thực request, áp dụng quota, rate limit, policy và che dữ liệu nhạy cảm trong log |
-| Audit platform | Thu thập sự kiện quản trị và sử dụng để điều tra, cảnh báo và kiểm toán |
+| Secret manager | Stores, distributes, controls read access, and tracks lifecycle of API keys, client secrets, or tokens requiring retrieval |
+| KMS | Manages keys used to encrypt secrets, compute HMACs, sign, or decrypt under policy |
+| HSM | Protects sensitive cryptographic keys and executes cryptographic operations within a controlled hardware boundary |
+| IAM/workload identity | Determines which workloads are permitted to fetch secrets or invoke KMS operations |
+| API gateway | Authenticates requests, enforces quotas, rate limits, policies, and masks sensitive data in logs |
+| Audit platform | Collects administrative and usage events for investigation, alerting, and auditing |
 
-Không phải mọi credential cần được mã hóa trực tiếp bằng KMS hoặc lưu trong HSM. Một API token ngẫu nhiên chỉ cần xác minh thường có thể lưu hash/HMAC; secret bên thứ ba cần gửi lại thường cần secret manager hoặc mã hóa có quản lý khóa. Khóa HMAC, khóa ký và khóa riêng có yêu cầu mật mã cần được quản lý theo chính sách khóa tương ứng.
+Not every credential needs to be encrypted directly by a KMS or stored inside an HSM. A random API token that only needs verification can often be stored as a hash/HMAC; third-party secrets that must be re-sent typically require a secret manager or key-managed encryption. HMAC keys, signing keys, and private keys with cryptographic requirements must be managed under their corresponding key policies.
 
-Một mô hình tham khảo:
+A reference model:
 
 ~~~mermaid
 flowchart TD
-    A[Client hoặc workload] -->|Credential qua TLS| B[API Gateway]
-    B --> C[Xác minh credential]
-    C --> D[Kiểm tra trạng thái và scope]
+    A[Client or workload] -->|Credential over TLS| B[API Gateway]
+    B --> C[Verify credential]
+    C --> D[Check status and scopes]
     D --> E[API service]
     C --> F[Credential metadata]
-    C --> G[KMS hoặc secret manager]
-    F --> H[Audit và monitoring]
+    C --> G[KMS or secret manager]
+    F --> H[Audit and monitoring]
     G --> H
     E --> H
 ~~~
 
-Trong mô hình này, gateway hoặc service xác minh credential dựa trên metadata và cơ chế mật mã phù hợp. Secret manager cung cấp secret cho workload đã được cấp quyền; KMS thực hiện thao tác mã hóa hoặc HMAC khi được yêu cầu. Audit ghi nhận sự kiện mà không thu thập giá trị secret.
+In this model, the gateway or service verifies the credential based on metadata and an appropriate cryptographic mechanism. The secret manager supplies secrets to authorized workloads; the KMS performs encryption or HMAC operations when requested. Auditing captures events without collecting secret values.
 
-## 15. Ví dụ thiết kế API token cho một dịch vụ nội bộ
+## 15. Example: Designing an API Token for an Internal Service
 
-Giả sử dịch vụ Inventory cung cấp API cho dịch vụ Order. Hai dịch vụ chạy trong cùng tổ chức nhưng có vòng đời triển khai độc lập.
+Suppose an Inventory service exposes an API to an Order service. Both services run within the same organization but have independent deployment lifecycles.
 
-Một thiết kế hợp lý có thể thực hiện như sau:
+A sound design can proceed as follows:
 
-1. Đăng ký Order như một workload client riêng trong môi trường production.
-2. Cấp token ngẫu nhiên có entropy cao, gắn với client ID, owner, scope chỉ đọc và cập nhật tồn kho cần thiết, cùng thời hạn cụ thể.
-3. Chỉ hiển thị token một lần khi cấp. Ghi key ID và metadata vào kho quản lý; lưu HMAC của secret để xác minh.
-4. Đưa token vào secret manager và cấp quyền đọc cho workload Order thông qua workload identity.
-5. Order gửi token trong Authorization header qua TLS khi gọi Inventory.
-6. Inventory tìm bản ghi theo key ID, xác minh secret, trạng thái và thời hạn, sau đó kiểm tra scope và tenant của request.
-7. Gateway giới hạn tốc độ và ghi audit event với client ID, credential ID, request ID và kết quả, không ghi token.
-8. Theo dõi lần sử dụng cuối và cảnh báo khi token được dùng ngoài hành vi dự kiến.
-9. Khi rotation, cấp token mới, cập nhật Order, xác nhận request đã chuyển sang token mới rồi thu hồi token cũ.
+1. Register Order as a distinct workload client in the production environment.
+2. Issue a high-entropy random token bound to client ID, owner, only the necessary inventory read and update scopes, and a specific expiration.
+3. Display the token only once at issuance. Store the key ID and metadata in the management store; store an HMAC of the secret for verification.
+4. Place the token in the secret manager and grant read permission to the Order workload via workload identity.
+5. Order sends the token in the `Authorization` header over TLS when calling Inventory.
+6. Inventory looks up the record by key ID, verifies the secret, status, and expiration, and then checks request scopes and tenant.
+7. The gateway enforces rate limits and logs audit events with client ID, credential ID, request ID, and outcome, without logging the token.
+8. Monitor last-used timestamps and alert when the token is used outside expected behavior.
+9. Upon rotation, issue a new token, update Order, confirm requests have switched to the new token, and then revoke the old token.
 
-Nếu nền tảng hỗ trợ workload identity và cấp token ngắn hạn tự động, nên cân nhắc phương án đó để giảm số lượng secret tĩnh. Nếu cần dùng token tĩnh, việc tách credential theo client và môi trường giúp giới hạn phạm vi khi một token bị lộ.
+If the platform supports workload identity and automatic short-lived token issuance, consider that option to reduce static secrets. When static tokens are necessary, separating credentials per client and environment limits blast radius if a token is exposed.
 
-## 16. Những quyết định cần ghi rõ trong thiết kế
+## 16. Decisions to Document Clearly in Design
 
-Trước khi đưa API credential vào production, thiết kế cần trả lời được:
+Before bringing API credentials into production, the design should answer:
 
-- Credential xác thực ứng dụng, workload hay người dùng cuối?
-- Loại credential nào phù hợp với giao thức và khả năng của nhà cung cấp?
-- Credential có phải secret hay chỉ là public identifier?
-- Secret được sinh ở đâu, có bao nhiêu entropy và được hiển thị cho ai?
-- Hệ thống có cần khôi phục secret gốc hay chỉ cần xác minh?
-- Secret được truyền qua TLS và header nào? Những tầng nào phải che log?
-- Workload nào được đọc hoặc sử dụng credential? Quyền được giới hạn theo môi trường, scope và resource ra sao?
-- Credential hết hạn khi nào, rotation theo lịch hay theo sự kiện, và có thể duy trì hai phiên bản trong lúc chuyển đổi không?
-- Thu hồi có hiệu lực nhanh đến đâu trên cache, replica, gateway và resource server?
-- Ai chịu trách nhiệm xử lý credential không còn owner hoặc có dấu hiệu bị lộ?
-- Audit log có đủ thông tin điều tra mà không chứa secret hay không?
+- Does the credential authenticate an application, a workload, or an end user?
+- Which credential type suits the protocol and provider capabilities?
+- Is the credential a secret or only a public identifier?
+- Where is the secret generated, how much entropy does it have, and to whom is it displayed?
+- Does the system need to recover the original secret or only verify it?
+- Over what TLS configuration and header is the secret transmitted? Which layers must mask logs?
+- Which workloads can read or use the credential? How are permissions restricted by environment, scopes, and resources?
+- When does the credential expire, is rotation scheduled or event-driven, and can two versions coexist during transition?
+- How fast does revocation take effect across caches, replicas, gateways, and resource servers?
+- Who is responsible for handling orphaned credentials or signs of compromise?
+- Do audit logs contain sufficient investigative data without containing secrets?
 
-## 17. Checklist vận hành
+## 17. Operational Checklist
 
-- [ ] Mỗi credential có owner, consumer, mục đích và môi trường rõ ràng.
-- [ ] Secret được tạo bằng CSPRNG và có entropy phù hợp.
-- [ ] Mỗi client và môi trường có credential riêng.
-- [ ] Scope, quota, audience và resource được giới hạn theo nhu cầu.
-- [ ] Credential không xuất hiện trong source code, Git history, image, URL hoặc log.
-- [ ] Secret được lưu trong secret manager hoặc được mã hóa bằng khóa do KMS quản lý.
-- [ ] Quyền đọc secret và quyền sử dụng khóa được cấp cho workload cần thiết.
-- [ ] API xác minh trạng thái, thời hạn, chữ ký hoặc secret và quyền của request.
-- [ ] Có quy trình rotation với thời gian chuyển tiếp hữu hạn.
-- [ ] Có thể thu hồi credential và kiểm tra hiệu lực thu hồi trên các lớp cache.
-- [ ] Có audit event cho cấp phát, truy cập, rotation và thu hồi.
-- [ ] Có quy trình phản ứng khi credential bị lộ và kiểm tra credential không còn sử dụng.
+- [ ] Each credential has a clear owner, consumer, purpose, and environment.
+- [ ] Secrets are generated using a CSPRNG with sufficient entropy.
+- [ ] Each client and environment has its own credential.
+- [ ] Scopes, quotas, audience, and resources are restricted to actual needs.
+- [ ] Credentials do not appear in source code, Git history, images, URLs, or logs.
+- [ ] Secrets are stored in a secret manager or encrypted using KMS-managed keys.
+- [ ] Secret read permissions and key usage permissions are granted only to required workloads.
+- [ ] The API verifies status, expiration, signature or secret, and request permissions.
+- [ ] A rotation procedure exists with a bounded transition window.
+- [ ] Credentials can be revoked and revocation effectiveness verified across cache layers.
+- [ ] Audit events exist for issuance, access, rotation, and revocation.
+- [ ] An incident response procedure exists for exposed credentials and checks for unused credentials.
 
-## Kết luận
+## Conclusion
 
-API credential là một phần của cơ chế nhận diện và kiểm soát truy cập API. API key, client secret, access token, khóa HMAC và khóa riêng mTLS có thể cùng xuất hiện trong một hệ thống nhưng có vai trò và yêu cầu bảo vệ khác nhau. Thiết kế an toàn cần chọn đúng loại credential, tạo giá trị khó đoán, giới hạn quyền, truyền qua TLS, lưu trữ theo nhu cầu xác minh hoặc khôi phục, đồng thời hỗ trợ rotation, thu hồi và kiểm toán. Khi credential dựa trên khóa mật mã, cần quản lý khóa bằng KMS hoặc HSM theo đúng mục đích sử dụng; khi credential là secret ứng dụng, cần kiểm soát nó qua secret manager và danh tính workload.
+API credentials are part of API identification and access control mechanisms. API keys, client secrets, access tokens, HMAC keys, and mTLS private keys may coexist in a system yet serve different roles and require distinct protections. A secure design selects the right credential type, generates unpredictable values, restricts permissions, transmits over TLS, stores according to verification or recovery needs, and supports rotation, revocation, and auditing. When credentials rely on cryptographic keys, manage the keys with KMS or HSM according to their intended usage; when credentials are application secrets, control them via a secret manager and workload identity.

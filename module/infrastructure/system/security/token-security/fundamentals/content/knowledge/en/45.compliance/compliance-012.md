@@ -1,319 +1,319 @@
-# Đánh giá nhà cung cấp identity
+# Evaluating Identity Providers
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Xác định phạm vi dịch vụ identity mà tổ chức đang mua hoặc tích hợp: Identity Provider (IdP), Customer Identity and Access Management (CIAM), workforce identity, federation broker hay dịch vụ phát hành token.
-- Đánh giá khả năng bảo vệ vòng đời token, khóa ký, refresh token, session và luồng OAuth 2.0/OIDC của nhà cung cấp.
-- Kiểm tra bằng chứng bảo mật, quyền riêng tư, tuân thủ, vận hành và khả năng ứng phó sự cố.
-- Thiết kế proof of concept (PoC), tiêu chí nghiệm thu và thang điểm dựa trên rủi ro.
-- Đưa các yêu cầu kỹ thuật vào hợp đồng, SLA và kế hoạch giám sát trong suốt thời gian sử dụng.
-- Chuẩn bị phương án chuyển đổi hoặc rời nhà cung cấp mà không làm mất khả năng kiểm soát danh tính và token.
+- Define the scope of identity services your organization is procuring or integrating: Identity Provider (IdP), Customer Identity and Access Management (CIAM), workforce identity, federation broker, or token issuance service.
+- Evaluate a provider's protections for token lifecycles, signing keys, refresh tokens, sessions, and OAuth 2.0/OIDC flows.
+- Inspect security, privacy, compliance, operational, and incident response evidence.
+- Design a proof of concept (PoC), acceptance criteria, and risk-weighted scoring rubric.
+- Translate technical requirements into contracts, SLAs, and ongoing monitoring plans throughout the relationship.
+- Prepare transition or exit plans without losing control over identities and tokens.
 
-## 1. Vì sao phải đánh giá nhà cung cấp identity?
+## 1. Why Evaluate Identity Providers?
 
-Nhà cung cấp identity thường nằm trên đường đi của đăng nhập, phát hành token và xác minh danh tính. Nếu dịch vụ này bị gián đoạn hoặc cấu hình sai, người dùng có thể không đăng nhập được; nếu tài khoản quản trị, khóa ký hoặc hệ thống phát hành token bị xâm phạm, kẻ tấn công có thể giả mạo danh tính và truy cập nhiều ứng dụng.
+An identity provider typically sits directly on the critical path of login, token issuance, and identity verification. If the service suffers an outage or misconfiguration, users cannot sign in; if administrative accounts, signing keys, or token issuance infrastructure are compromised, attackers can impersonate identities and access multiple applications.
 
-Với module bảo mật token, đánh giá nhà cung cấp không dừng ở câu hỏi “có hỗ trợ OAuth/OIDC không?”. Cần xác minh cách họ thực hiện các kiểm soát quan trọng:
+Within the token security module, vendor evaluation goes well beyond asking "do you support OAuth/OIDC?" You must verify how critical controls are implemented:
 
-- Token được ký, xác minh, giới hạn audience và scope ra sao?
-- Khóa ký được tạo, lưu, xoay vòng và thu hồi thế nào?
-- Refresh token có rotation, reuse detection và revoke không?
-- Khi một token, client secret hoặc signing key bị lộ, thời gian chặn truy cập là bao lâu?
-- Tổ chức có thể lấy log, điều tra, xuất dữ liệu và chuyển sang nhà cung cấp khác không?
-- Dữ liệu danh tính và consent được lưu ở đâu, ai có thể truy cập và được giữ trong bao lâu?
+- How are tokens signed, verified, and restricted by audience and scope?
+- How are signing keys generated, stored, rotated, and revoked?
+- Do refresh tokens enforce rotation, reuse detection, and revocation?
+- When a token, client secret, or signing key leaks, how long does it take to block access?
+- Can the organization retrieve logs, investigate, export data, and migrate to another provider?
+- Where are identity data and consents stored, who can access them, and how long are they kept?
 
-Một nhà cung cấp có chứng nhận hoặc tài liệu tiếp thị tốt vẫn cần được kiểm tra theo kiến trúc và mức rủi ro cụ thể của tổ chức. Chứng nhận là một phần bằng chứng trong phạm vi được đánh giá; nó không tự chứng minh mọi tính năng, cấu hình tenant hoặc cách tích hợp của khách hàng đều an toàn.
+A vendor with impressive certifications or marketing materials still requires verification against your organization's specific architecture and risk profile. Certifications serve as partial evidence within their evaluated scope; they do not automatically guarantee every feature, tenant configuration, or customer integration is secure.
 
-## 2. Xác định đúng phạm vi nhà cung cấp
+## 2. Defining the Provider Scope Correctly
 
-“Identity provider” có thể chỉ nhiều loại dịch vụ khác nhau. Trước khi so sánh, hãy xác định hệ thống sẽ giao phần trách nhiệm nào cho nhà cung cấp.
+"Identity provider" can refer to several distinct service categories. Before comparing vendors, clarify which responsibilities your system will delegate to the provider.
 
-| Loại dịch vụ | Trách nhiệm thường gặp | Câu hỏi cần làm rõ |
+| Service Type | Common Responsibilities | Questions to Clarify |
 | --- | --- | --- |
-| Workforce IdP | Đăng nhập nhân viên, MFA, SSO tới ứng dụng nội bộ | Quản lý vòng đời nhân viên, thiết bị, tài khoản đặc quyền thế nào? |
-| CIAM | Đăng ký, đăng nhập và quản lý người dùng khách hàng | Có hỗ trợ lưu lượng lớn, account recovery và chống account takeover không? |
-| Authorization server | Phát hành access/refresh token và quản lý grant | Token policy, consent, revocation và custom authorization ra sao? |
-| Federation broker | Kết nối nhiều IdP hoặc domain | Ánh xạ subject, issuer, claims và trust boundary thế nào? |
-| Identity verification service | Xác minh danh tính hoặc thuộc tính | Dữ liệu giấy tờ/sinh trắc học được xử lý, lưu và xóa ra sao? |
-| Managed directory | Lưu trữ account, group và thuộc tính | Đồng bộ, export, backup và phân quyền quản trị thế nào? |
+| Workforce IdP | Employee login, MFA, SSO to internal apps | How are employee lifecycles, devices, and privileged accounts managed? |
+| CIAM | Customer registration, sign-in, and user management | Does it handle high traffic, account recovery, and account takeover defense? |
+| Authorization server | Issuing access/refresh tokens and managing grants | How are token policies, consent, revocation, and custom authorization handled? |
+| Federation broker | Connecting multiple IdPs or domains | How are subjects, issuers, claims, and trust boundaries mapped? |
+| Identity verification service | Verifying real-world identity or attributes | How are ID documents/biometrics processed, stored, and deleted? |
+| Managed directory | Storing accounts, groups, and attributes | How are syncing, exports, backups, and admin permissions handled? |
 
-Một nhà cung cấp có thể cung cấp nhiều loại dịch vụ. Hãy lập sơ đồ ranh giới trách nhiệm giữa vendor, tổ chức và các hệ thống tích hợp. Ví dụ, IdP có thể xác thực người dùng và phát hành token, nhưng resource server của tổ chức vẫn phải kiểm tra audience, scope, tenant và quyền trên từng tài nguyên.
+A single vendor may offer several of these services. Draw a clear responsibility boundary across the vendor, your organization, and integrated systems. For example, the IdP authenticates users and issues tokens, while your organization's resource servers must still enforce audience, scope, tenant, and per-resource permissions.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / Workload"] --> I["Nhà cung cấp Identity"]
-    I -->|ID Token / Access Token| C["Ứng dụng / API Gateway"]
+    U["User / Workload"] --> I["Identity Provider"]
+    I -->|ID Token / Access Token| C["Application / API Gateway"]
     C --> R["Resource Server"]
-    R --> D["Dữ liệu và nghiệp vụ"]
+    R --> D["Data and Business Logic"]
     I --> L["Audit / Event / Admin API"]
-    L --> M["SIEM và hệ thống giám sát của tổ chức"]
+    L --> M["Organization's SIEM & Monitoring"]
     K["KMS / HSM / JWKS"] --> I
 ~~~
 
-Sơ đồ chỉ là mô hình khái quát. Trong một số kiến trúc, tổ chức tự quản lý KMS/HSM hoặc signing key; trong kiến trúc khác, nhà cung cấp quản lý toàn bộ. Hãy ghi rõ ai kiểm soát từng khóa, ai có quyền thay đổi cấu hình và ai chịu trách nhiệm khi xảy ra sự cố.
+This diagram is a conceptual model only. In some architectures, the organization manages KMS/HSM or signing keys itself; in others, the vendor manages everything. Document clearly who controls each key, who can change configurations, and who is accountable during incidents.
 
-## 3. Đánh giá giao thức và khả năng tương thích
+## 3. Evaluating Protocols and Interoperability
 
-### 3.1 OAuth 2.0 và OpenID Connect
+### 3.1 OAuth 2.0 and OpenID Connect
 
-Xác minh nhà cung cấp hỗ trợ đúng các luồng cần dùng, không chỉ có checkbox “OAuth 2.0”:
+Verify the provider properly supports the exact flows you need, not merely an "OAuth 2.0" marketing checkbox:
 
-- Authorization Code Flow với PKCE cho ứng dụng người dùng và public client.
-- OIDC ID Token validation, discovery metadata và JWKS endpoint.
-- Client authentication phù hợp với loại client; ưu tiên cơ chế mạnh như private_key_jwt hoặc mTLS khi kiến trúc hỗ trợ.
-- Audience/resource restriction và scope có ý nghĩa rõ.
-- Refresh token rotation, reuse detection và revoke.
-- Token introspection/revocation khi dùng opaque token hoặc khi cần trạng thái tập trung.
-- PAR, JAR, mTLS hoặc DPoP nếu mô hình rủi ro và profile yêu cầu.
+- Authorization Code Flow with PKCE for user-facing apps and public clients.
+- OIDC ID Token validation, discovery metadata, and JWKS endpoints.
+- Client authentication matched to client type; prefer strong mechanisms like `private_key_jwt` or mTLS where architecture allows.
+- Audience/resource restriction and clear scope semantics.
+- Refresh token rotation, reuse detection, and revocation.
+- Token introspection/revocation when using opaque tokens or needing centralized state.
+- PAR, JAR, mTLS, or DPoP if required by your risk profile and security standards.
 
-Không chấp nhận Implicit Flow hoặc Resource Owner Password Credentials cho một triển khai mới nếu không có ngoại lệ được đánh giá và phê duyệt theo tiêu chuẩn hiện hành. Với ứng dụng browser/mobile, cần đánh giá redirect URI chính xác, PKCE, state/nonce, deep link và cách lưu token trên thiết bị.
+Do not accept Implicit Flow or Resource Owner Password Credentials for new deployments without an exception evaluated and approved under current standards. For browser/mobile apps, evaluate exact redirect URIs, PKCE, state/nonce, deep linking, and on-device token storage.
 
-### 3.2 Kiểm tra metadata và token contract
+### 3.2 Inspecting Metadata and Token Contracts
 
-Yêu cầu vendor cung cấp discovery document, ví dụ OIDC discovery metadata, và mẫu token đã loại bỏ dữ liệu thật. Kiểm tra:
+Request the vendor's discovery document (such as OIDC discovery metadata) and sample tokens stripped of real data. Check:
 
-| Thành phần | Câu hỏi đánh giá |
+| Component | Evaluation Questions |
 | --- | --- |
-| Issuer | Giá trị issuer có ổn định, duy nhất và được tài liệu hóa không? |
-| JWKS | Endpoint có TLS, hỗ trợ nhiều key khi rotation và công bố kid rõ ràng không? |
-| Signing algorithm | Có allowlist thuật toán an toàn và từ chối thuật toán không được phép không? |
-| Audience | Có phát hành token riêng theo API/resource không? |
-| Scope | Có giới hạn scope theo client, user, tenant và grant không? |
-| Claims | Có thể kiểm soát claim cần thiết, tránh phát hành PII dư thừa không? |
-| Expiration | Access token, ID Token và refresh token có lifetime policy riêng không? |
-| Clock tolerance | Clock skew được cấu hình và giới hạn ra sao? |
-| Token type | Có phân biệt ID Token, access token và token dành cho mục đích khác không? |
-| Key ID | Có hỗ trợ rotation và hành vi rõ khi `kid` không còn tin cậy không? |
+| Issuer | Is the issuer value stable, unique, and documented? |
+| JWKS | Does the endpoint enforce TLS, support multiple keys during rotation, and publish clear `kid` values? |
+| Signing algorithms | Does it allowlist strong algorithms and reject disallowed ones? |
+| Audience | Does it issue separate tokens per API/resource? |
+| Scope | Can scopes be restricted per client, user, tenant, and grant? |
+| Claims | Can required claims be controlled while avoiding excess PII issuance? |
+| Expiration | Do access tokens, ID tokens, and refresh tokens have separate lifetime policies? |
+| Clock tolerance | How is clock skew configured and bounded? |
+| Token type | Does it distinguish ID tokens, access tokens, and tokens for other purposes? |
+| Key ID | Does it support rotation and define behavior when a `kid` is no longer trusted? |
 
-Kiểm tra ứng dụng có thể xác minh chữ ký, issuer, audience, thời hạn và loại token theo contract mà không cần dựa vào claim không được bảo đảm. Không dùng ID Token thay cho access token khi gọi API.
+Verify applications can validate signatures, issuers, audiences, lifetimes, and token types per contract without relying on unguaranteed claims. Never use ID tokens in place of access tokens when calling APIs.
 
-### 3.3 Federation và liên kết tài khoản
+### 3.3 Federation and Account Linking
 
-Nếu kết nối nhiều IdP, đánh giá:
+If connecting multiple IdPs, evaluate:
 
-- Cách ánh xạ subject ổn định và tránh ghép nhầm hai tài khoản.
-- Cách xử lý issuer mới, issuer bị thu hồi và thay đổi domain.
-- Chính sách xác minh email/phone trước khi liên kết account.
-- Quy tắc account linking, unlinking và recovery.
-- Kiểm soát claim transformation, group mapping và role mapping.
-- Khả năng ngăn một IdP bên ngoài tự cấp quyền quản trị nội bộ qua claim không được tin cậy.
+- How subjects are mapped stably without accidentally merging two accounts.
+- How new issuers, revoked issuers, and domain changes are handled.
+- Email/phone verification policies prior to account linking.
+- Rules for account linking, unlinking, and recovery.
+- Controls over claim transformations, group mappings, and role mappings.
+- Protections preventing an external IdP from granting internal admin roles via untrusted claims.
 
-## 4. Đánh giá bảo mật token và khóa ký
+## 4. Evaluating Token Security and Signing Keys
 
-Đây là phần trọng tâm đối với hệ thống xác thực và phân quyền.
+This is the core evaluation area for authentication and authorization systems.
 
-### 4.1 Signing key và key management
+### 4.1 Signing Keys and Key Management
 
-Yêu cầu nhà cung cấp mô tả:
+Ask the provider to document:
 
-- Key được tạo trong KMS/HSM hay tạo bên ngoài rồi import?
-- Private key có thể export không? Ai có quyền export hoặc sử dụng key?
-- Có phân tách key theo tenant, môi trường, issuer hoặc mục đích không?
-- Rotation có overlap key, thông báo trước và lịch retire cụ thể không?
-- Có emergency revoke khi key bị compromise không?
-- JWKS cache được cập nhật thế nào và có cơ chế xác nhận verifier đã nhận key mới không?
-- Có audit event cho create, rotate, disable, delete và policy change không?
+- Are keys generated inside KMS/HSM or generated externally and imported?
+- Can private keys be exported? Who holds export or usage permissions?
+- Are keys isolated by tenant, environment, issuer, or purpose?
+- Do rotations include key overlap, advance notice, and explicit retirement schedules?
+- Is emergency revocation supported if a key is compromised?
+- How are JWKS caches updated and can verifiers confirm receipt of new keys?
+- Are audit events emitted for create, rotate, disable, delete, and policy edits?
 
-Đừng chỉ hỏi vendor có “HSM” hay không. Hãy hỏi key boundary, quyền quản trị, separation of duties, backup/recovery, audit và cách phản ứng khi key bị lộ. Nếu vendor không cho khách hàng kiểm soát private key, cần hiểu rõ đây là mô hình trust và trách nhiệm chấp nhận.
+Never stop at asking whether the vendor "uses HSM." Probe key boundaries, admin privileges, separation of duties, backup/recovery, auditing, and compromise response. If the vendor withholds customer control over private keys, clearly understand that trust model and the accepted responsibility.
 
-### 4.2 Access token và refresh token
+### 4.2 Access Tokens and Refresh Tokens
 
-Kiểm tra:
+Check:
 
-- Access token có lifetime phù hợp với mức rủi ro và khả năng revoke không?
-- Có ràng buộc audience/resource để giảm nguy cơ token bị dùng sai API không?
-- Scope có thể giới hạn theo client, user, tenant và loại grant không?
-- Refresh token có rotation và phát hiện reuse không?
-- Có thể revoke một token, một token family, một session, một client hoặc toàn bộ grant không?
-- Token có thể được sender-constrain bằng mTLS hoặc DPoP nếu cần không?
-- Token endpoint có rate limit và chống brute force/replay phù hợp không?
+- Do access token lifetimes align with risk and revocation capabilities?
+- Can audiences/resources be bound to reduce token misuse across APIs?
+- Can scopes be constrained by client, user, tenant, and grant type?
+- Do refresh tokens enforce rotation and reuse detection?
+- Can you revoke an individual token, token family, session, client, or entire grant?
+- Can tokens be sender-constrained via mTLS or DPoP if needed?
+- Does the token endpoint enforce rate limits and brute-force/replay defenses?
 
-Hỏi rõ semantics của revoke: endpoint trả thành công có nghĩa token đã bị vô hiệu hóa ở authorization server, hay tất cả resource server cũng đã từ chối? Nếu có cache, thời gian tối đa để trạng thái revoke lan tới mọi verifier là bao lâu?
+Clarify revocation semantics: does a successful revocation endpoint response mean only that the token is invalidated at the authorization server, or that all resource servers reject it too? Where caches exist, what is the maximum time before revocation state reaches every verifier?
 
-### 4.3 Claims và dữ liệu nhạy cảm
+### 4.3 Claims and Sensitive Data
 
-Yêu cầu cấu hình claim allowlist. Chỉ phát hành thông tin cần cho mục đích xác thực/phân quyền. Tránh đưa địa chỉ, số điện thoại, dữ liệu nhạy cảm hoặc thông tin hồ sơ đầy đủ vào access token nếu resource server không cần.
+Require claim allowlist configuration. Issue only attributes needed for authentication/authorization. Avoid putting addresses, phone numbers, sensitive attributes, or full profiles into access tokens if resource servers do not need them.
 
-Đánh giá:
+Evaluate:
 
-- Claim `sub` có ổn định và không tái sử dụng ngoài ý muốn không?
-- Claim tenant/role/group có được kiểm soát nguồn và freshness không?
-- Có thể phân biệt user, service principal và actor trong delegated flow không?
-- Có custom claim namespace để tránh xung đột không?
-- Claim thay đổi hoặc membership bị thu hồi được phản ánh tới token hiện hành như thế nào?
+- Is the `sub` claim stable and protected from unintended reuse?
+- Are tenant/role/group claims checked for provenance and freshness?
+- Can user, service principal, and actor be distinguished in delegated flows?
+- Are custom claims namespaced to prevent collisions?
+- How do claim changes or revoked memberships reflect in currently active tokens?
 
-### 4.4 Tenant isolation và phân quyền quản trị
+### 4.4 Tenant Isolation and Admin Permissions
 
-Với dịch vụ multi-tenant, kiểm tra:
+For multi-tenant services, check:
 
-- Tenant administrator chỉ quản trị tenant của mình.
-- API quản trị không thể đọc hoặc thay đổi user, client, key hay consent của tenant khác.
-- Log, export, support tooling và backup không trộn dữ liệu tenant.
-- Support engineer của vendor có quyền truy cập theo nguyên tắc least privilege và có audit.
-- Cấu hình issuer, domain, callback, branding và policy được cô lập đúng tenant.
+- Tenant administrators can administer only their own tenant.
+- Admin APIs cannot read or modify users, clients, keys, or consents of other tenants.
+- Logs, exports, support tooling, and backups never commingle tenant data.
+- Vendor support engineers access tenants strictly under least privilege with auditing.
+- Issuer configs, domains, callbacks, branding, and policies are properly isolated per tenant.
 
-## 5. Đánh giá xác thực người dùng và account lifecycle
+## 5. Evaluating User Authentication and Account Lifecycles
 
-Token chỉ an toàn nếu danh tính được xác thực và duy trì đúng. Đánh giá các chức năng:
+Tokens are only as trustworthy as the underlying authentication and account management. Evaluate these capabilities:
 
-| Chủ đề | Bằng chứng cần yêu cầu |
+| Topic | Evidence to Request |
 | --- | --- |
-| MFA | Phương thức hỗ trợ, policy bắt buộc, step-up và chống bypass |
-| Phishing resistance | Hỗ trợ passkey/WebAuthn hoặc cơ chế tương đương cho tài khoản rủi ro cao |
-| Account recovery | Kiểm soát reset password, mất thiết bị, đổi email/phone và recovery code |
-| Provisioning | SCIM/API đồng bộ user/group và xử lý disable/deprovision |
-| Privileged access | Role quản trị, MFA bắt buộc, approval và audit |
-| Session management | Session lifetime, idle timeout, logout và revoke all sessions |
-| Risk detection | Phát hiện đăng nhập bất thường, credential stuffing và account takeover |
-| Service identity | Workload identity, client authentication và vòng đời machine credential |
+| MFA | Supported methods, enforcement policies, step-up auth, and bypass protections |
+| Phishing resistance | Passkey/WebAuthn or equivalent support for high-risk accounts |
+| Account recovery | Controls on password resets, lost devices, email/phone changes, and recovery codes |
+| Provisioning | SCIM/API user/group syncing and disable/deprovision handling |
+| Privileged access | Admin roles, mandatory MFA, approvals, and auditing |
+| Session management | Session lifetimes, idle timeouts, logout, and revoke-all-sessions |
+| Risk detection | Anomalous login detection, credential stuffing, and account takeover defenses |
+| Service identity | Workload identity, client authentication, and machine credential lifecycles |
 
-Đặc biệt kiểm thử trường hợp nhân viên nghỉ việc hoặc người dùng bị khóa: tài khoản bị disable có ngăn refresh token, session và token issuance mới không? Các access token đã cấp còn dùng được bao lâu? Có cách thu hồi khẩn cấp và xác minh trên các API không?
+Specifically test offboarding or locked-user scenarios: does disabling an account block refresh tokens, sessions, and new token issuance? How long do already-issued access tokens remain usable? Is emergency revocation supported and verifiable across APIs?
 
-## 6. Đánh giá bảo mật, tuân thủ và bằng chứng
+## 6. Evaluating Security, Compliance, and Assurance Evidence
 
-### 6.1 Tài liệu assurance
+### 6.1 Assurance Documentation
 
-Yêu cầu tài liệu phù hợp với quy mô và mức rủi ro:
+Request documentation commensurate with scale and risk:
 
-- SOC 2 Type II report hoặc báo cáo assurance tương đương, kèm phạm vi, kỳ đánh giá, ngoại lệ và subservice organizations.
-- ISO/IEC 27001 certificate và Statement of Applicability hoặc phạm vi ISMS liên quan.
-- Báo cáo penetration test gần đây, phạm vi, mức độ phát hiện và trạng thái khắc phục.
-- Vulnerability management policy, SLA xử lý lỗ hổng và quy trình disclosure.
-- Secure development lifecycle, code review, dependency scanning và software supply chain controls.
-- Business continuity/disaster recovery test và kết quả khôi phục.
-- Chính sách quản lý nhân sự, background screening và quyền truy cập production.
+- SOC 2 Type II report or equivalent assurance report, including scope, period, exceptions, and subservice organizations.
+- ISO/IEC 27001 certificate and Statement of Applicability or relevant ISMS scope.
+- Recent penetration test reports, including scope, severity of findings, and remediation status.
+- Vulnerability management policy, remediation SLAs by severity, and disclosure processes.
+- Secure development lifecycle, code review, dependency scanning, and software supply chain controls.
+- Business continuity / disaster recovery tests and recovery outcomes.
+- Personnel security policies, background screening, and production access controls.
 
-Đọc kỹ scope và thời gian. Một chứng nhận của công ty mẹ không mặc nhiên bao phủ dịch vụ, region, data center hoặc tính năng mà tổ chức đang mua. Một penetration test chỉ có giá trị cho phạm vi và thời điểm được kiểm thử.
+Read scope and dates carefully. A parent company's certification does not automatically cover the specific service, region, data center, or feature you are procuring. A penetration test only speaks to its tested scope and point in time.
 
-### 6.2 Privacy và data processing
+### 6.2 Privacy and Data Processing
 
-Kiểm tra:
+Check:
 
-- Vai trò controller/processor và thỏa thuận xử lý dữ liệu (DPA).
-- Vị trí lưu trữ, backup, replication và data residency.
-- Danh sách subprocessor và quy trình thông báo thay đổi.
-- Mục đích sử dụng dữ liệu, telemetry và dữ liệu phục vụ analytics.
-- Retention, export, deletion và xác minh xóa khi chấm dứt hợp đồng.
-- Cơ chế xử lý data subject request và hỗ trợ nghĩa vụ pháp lý.
-- Chuyển dữ liệu xuyên biên giới và cơ chế pháp lý liên quan nếu áp dụng.
+- Controller/processor roles and Data Processing Agreement (DPA).
+- Data storage, backup, replication locations, and data residency.
+- Subprocessor list and change-notification procedures.
+- Purposes for processing data, telemetry, and analytics data.
+- Retention, export, deletion, and deletion verification upon contract termination.
+- Handling of data subject requests and support for legal obligations.
+- Cross-border data transfers and applicable legal mechanisms if relevant.
 
-Không chỉ hỏi dữ liệu được lưu ở quốc gia nào. Hỏi cả nơi xử lý support ticket, log, backup, telemetry, disaster recovery và subprocessor.
+Do not ask solely which country primary data sits in. Ask where support tickets, logs, backups, telemetry, disaster recovery, and subprocessors process data.
 
-### 6.3 Incident notification và trách nhiệm
+### 6.3 Incident Notification and Accountability
 
-Hợp đồng nên xác định:
+Contracts should specify:
 
-- Thời hạn vendor phải thông báo khi có sự cố ảnh hưởng dữ liệu hoặc credential.
-- Kênh liên lạc khẩn cấp 24/7 và escalation path.
-- Nội dung thông báo ban đầu và các bản cập nhật điều tra.
-- Trách nhiệm phối hợp revoke token, rotate key, cung cấp log và bảo toàn evidence.
-- Cách xác định phạm vi khách hàng/tenant bị ảnh hưởng.
-- Trách nhiệm thông báo cho cơ quan quản lý hoặc chủ thể dữ liệu theo phân công pháp lý.
+- Notification deadline when an incident affects data or credentials.
+- 24/7 emergency contact channels and escalation paths.
+- Contents of initial notifications and investigative updates.
+- Responsibilities to coordinate token revocation, key rotation, log delivery, and evidence preservation.
+- How affected customers/tenants are scoped.
+- Responsibility for notifying regulators or data subjects per legal allocation.
 
-Không dùng câu “thông báo trong thời gian hợp lý” nếu hệ thống cần phản ứng nhanh. Đặt mốc thời gian cụ thể theo mức rủi ro và nghĩa vụ pháp lý của tổ chức.
+Avoid vague language like "notify within a reasonable timeframe" if your system requires rapid containment. Specify concrete timeframes aligned with risk and legal obligations.
 
-## 7. Đánh giá vận hành và độ tin cậy dịch vụ
+## 7. Evaluating Operations and Service Reliability
 
-Identity là dependency quan trọng. Một outage có thể ngăn đăng nhập mới, refresh token hoặc kiểm tra introspection. Đánh giá:
+Identity is a critical dependency. An outage can halt logins, token refreshes, or introspection checks. Evaluate:
 
-- SLA availability cho login, token endpoint, discovery, JWKS, introspection và revoke.
-- Latency theo percentile, throughput và giới hạn rate.
-- Khu vực triển khai, multi-region failover và data replication.
-- Lịch bảo trì, thông báo thay đổi và deprecation policy.
-- Backup, RTO/RPO, disaster recovery test và bằng chứng khôi phục.
-- Status page, incident history và post-incident report.
-- Hỗ trợ kỹ thuật, thời gian phản hồi và escalation cho sự cố nghiêm trọng.
+- Endpoint-level availability SLAs for login, token endpoint, discovery, JWKS, introspection, and revocation.
+- Percentile latencies, throughput, and rate limits.
+- Deployment regions, multi-region failover, and data replication.
+- Maintenance windows, change notices, and deprecation policies.
+- Backups, RTO/RPO, disaster recovery tests, and recovery evidence.
+- Status pages, incident history, and post-incident reports.
+- Technical support, response times, and critical incident escalation.
 
-SLA chung của nền tảng không nhất thiết áp dụng giống nhau cho mọi endpoint. Hãy yêu cầu số liệu riêng cho token issuance, JWKS, introspection và revocation vì mỗi endpoint có tác động khác nhau.
+Platform-wide SLAs do not necessarily apply equally to every endpoint. Require distinct figures for token issuance, JWKS, introspection, and revocation since each has different operational impact.
 
-### Failure mode cần thử
+### Failure Modes to Test
 
-| Sự cố | Câu hỏi vận hành |
+| Failure | Operational Question |
 | --- | --- |
-| Authorization server unavailable | Ứng dụng xử lý login/refresh ra sao? |
-| JWKS endpoint timeout | Verifier dùng cache trong bao lâu và khi nào fail closed? |
-| Introspection unavailable | Resource server từ chối hay dùng cache theo policy nào? |
-| Revoke endpoint unavailable | Có retry, queue hoặc trạng thái pending để xác minh không? |
-| Region outage | Token/issuer có tiếp tục được xác minh ở region khác không? |
-| Clock drift | Token validation có dung sai được cấu hình và giám sát không? |
-| Key rotation lỗi | Có rollback an toàn và quy trình emergency key change không? |
+| Authorization server unavailable | How do applications handle login/refresh? |
+| JWKS endpoint timeout | How long do verifiers cache keys and when do they fail closed? |
+| Introspection unavailable | Do resource servers reject or use cached results under policy? |
+| Revocation endpoint unavailable | Are there retries, queues, or pending states to verify? |
+| Region outage | Can tokens/issuers still be verified in alternate regions? |
+| Clock drift | Does token validation enforce configured and monitored skew bounds? |
+| Failed key rotation | Are safe rollback and emergency key change procedures available? |
 
-Không chấp nhận fallback “fail open” cho mọi lỗi identity. Nếu hệ thống có chế độ degraded, phải xác định tài nguyên nào được phép truy cập, thời hạn, điều kiện và audit.
+Never accept a blanket "fail open" fallback for identity failures. If degraded modes exist, explicitly define permitted resources, duration, conditions, and auditing.
 
-## 8. Thực hiện PoC và kiểm thử nghiệm thu
+## 8. Running a PoC and Acceptance Testing
 
-Tài liệu vendor không thay thế thử nghiệm. Dựng sandbox với client, issuer, resource server và dữ liệu giả. Không dùng tài khoản, token hoặc dữ liệu production trong PoC.
+Vendor documentation never replaces testing. Stand up a sandbox with synthetic clients, issuers, resource servers, and dummy data. Never use production accounts, tokens, or data in a PoC.
 
-### 8.1 Bộ test kỹ thuật tối thiểu
+### 8.1 Minimum Technical Test Suite
 
-1. **Discovery/JWKS:** lấy metadata, xác minh issuer và tải key; thử key rotation và verifier cache.
-2. **Signature validation:** token hợp lệ được chấp nhận; chữ ký sai, thuật toán không được phép và `kid` không tin cậy bị từ chối.
-3. **Audience/scope:** token dành cho API A không gọi được API B; scope thiếu bị từ chối.
-4. **Expiration:** token hết hạn và token có `nbf` ở tương lai bị từ chối; clock skew khớp policy.
-5. **Refresh rotation:** refresh token cũ bị từ chối sau rotation; reuse detection hoạt động theo contract.
-6. **Revocation:** revoke opaque token/refresh family; đo thời gian resource server từ chối.
-7. **Client authentication:** secret/certificate/key sai bị từ chối; credential cũ không còn dùng được sau rotation.
-8. **Tenant isolation:** admin/user tenant A không đọc hoặc thay đổi tenant B.
-9. **MFA/recovery:** thử bypass MFA, reset và recovery theo các đường biên.
-10. **Audit:** log đủ actor, client, event và timestamp nhưng không chứa raw token hoặc secret.
+1. **Discovery/JWKS:** fetch metadata, verify issuer, and load keys; test key rotation and verifier caching.
+2. **Signature validation:** valid tokens succeed; bad signatures, disallowed algorithms, and untrusted `kid` values are rejected.
+3. **Audience/scope:** tokens for API A cannot call API B; missing scopes are rejected.
+4. **Expiration:** expired tokens and future `nbf` tokens are rejected; clock skew matches policy.
+5. **Refresh rotation:** old refresh tokens are rejected after rotation; reuse detection fires per contract.
+6. **Revocation:** revoke opaque tokens / refresh families; measure time until resource servers reject.
+7. **Client authentication:** invalid secrets/certificates/keys are rejected; old credentials stop working after rotation.
+8. **Tenant isolation:** tenant A admins/users cannot read or edit tenant B.
+9. **MFA/recovery:** test MFA bypass, reset, and recovery edge cases.
+10. **Auditing:** logs capture actor, client, event, and timestamp without raw tokens or secrets.
 
-### 8.2 Test sự cố
+### 8.2 Failure Injection Tests
 
-Mô phỏng các tình huống có kiểm soát:
+Simulate controlled scenarios:
 
-- Thu hồi refresh token family trong khi access token descendant còn hạn.
-- Gỡ signing key khỏi JWKS và kiểm tra mọi verifier sau cache refresh.
-- Disable client đang có session và grant.
-- Tắt tạm thời introspection endpoint.
-- Mất kết nối tới một region.
-- Gửi sự kiện revoke trùng lặp hoặc đến sai thứ tự.
+- Revoke a refresh token family while descendant access tokens remain unexpired.
+- Remove a signing key from JWKS and test all verifiers after cache refresh.
+- Disable a client holding active sessions and grants.
+- Temporarily disable the introspection endpoint.
+- Sever connectivity to one region.
+- Send duplicate or out-of-order revocation events.
 
-Ghi kết quả, thời gian phát hiện, thời gian revoke, thời gian lan truyền và hành vi fallback. Nếu vendor không cho mô phỏng một tình huống trong sandbox, yêu cầu bằng chứng test độc lập và ghi rõ giới hạn xác minh.
+Record outcomes, detection times, revocation times, propagation delays, and fallback behaviors. If the vendor restricts simulating a scenario in sandbox, require independent test evidence and document verification limits.
 
-### 8.3 Tiêu chí nghiệm thu
+### 8.3 Acceptance Criteria
 
-Trước PoC, định nghĩa expected result cho từng test. Ví dụ:
+Before the PoC, define expected results per test. For example:
 
-| Tiêu chí | Điều kiện nghiệm thu minh họa |
+| Criterion | Illustrative Acceptance Condition |
 | --- | --- |
-| Issuer/audience validation | Mọi token sai issuer hoặc audience bị từ chối |
-| Key rotation | Verifier nhận key mới trước khi token mới được sử dụng; key cũ bị loại theo lịch |
-| Revoke propagation | Tất cả verifier từ chối token trong SLA đã thống nhất |
-| Refresh reuse | Token family bị xử lý theo policy đã công bố |
-| Audit | Có thể truy vết ai đã đổi policy/key/revoke token |
-| Tenant isolation | Không có truy cập chéo tenant trong API và admin console |
-| Incident support | Có kênh khẩn cấp và quy trình cung cấp evidence |
+| Issuer/audience validation | All tokens with wrong issuer or audience are rejected |
+| Key rotation | Verifiers obtain new keys before new tokens are used; old keys retired on schedule |
+| Revocation propagation | All verifiers reject tokens within the agreed SLA |
+| Refresh reuse | Token families are handled per published policy |
+| Auditing | Who changed policies/keys or revoked tokens is traceable |
+| Tenant isolation | Zero cross-tenant access in APIs and admin consoles |
+| Incident support | Emergency channels and evidence-delivery processes exist |
 
-Các giá trị thời gian và ngưỡng phải được tổ chức xác định theo rủi ro. Không dùng các con số minh họa làm chuẩn mặc định cho mọi triển khai.
+Exact thresholds and durations must be set by your organization based on risk. Never treat illustrative examples as universal defaults across every deployment.
 
-## 9. Scorecard đánh giá nhà cung cấp
+## 9. Vendor Assessment Scorecard
 
-Có thể dùng thang điểm 0–5:
+A 0–5 scoring scale can be used:
 
-- **0:** Không có khả năng hoặc không cung cấp bằng chứng.
-- **1:** Có tuyên bố nhưng chưa có bằng chứng đủ.
-- **2:** Có chức năng cơ bản, còn khoảng trống đáng kể.
-- **3:** Đáp ứng yêu cầu, có tài liệu và bằng chứng phù hợp.
-- **4:** Kiểm soát tốt, có test độc lập và vận hành đo lường được.
-- **5:** Kiểm soát trưởng thành, bằng chứng cập nhật, có kiểm thử và cải tiến liên tục.
+- **0:** No capability or no evidence provided.
+- **1:** Claimed capability without sufficient evidence.
+- **2:** Basic capability with significant gaps.
+- **3:** Meets requirements with documentation and adequate evidence.
+- **4:** Strong controls with independent testing and measurable operations.
+- **5:** Mature controls with current evidence, continuous testing, and ongoing improvement.
 
-Ví dụ trọng số dưới đây chỉ là điểm khởi đầu:
+Sample weights below are a starting point only:
 
-| Nhóm đánh giá | Trọng số gợi ý |
+| Assessment Category | Suggested Weight |
 | --- | ---: |
-| Token security, key management và revocation | 25% |
-| Authentication, account lifecycle và privileged access | 15% |
-| Tenant isolation, API security và audit | 15% |
-| Privacy, data processing và compliance evidence | 15% |
-| Availability, resilience và incident response | 15% |
-| Integration, portability và exit strategy | 10% |
-| Support, documentation và product governance | 5% |
+| Token security, key management, and revocation | 25% |
+| Authentication, account lifecycle, and privileged access | 15% |
+| Tenant isolation, API security, and auditing | 15% |
+| Privacy, data processing, and compliance evidence | 15% |
+| Availability, resilience, and incident response | 15% |
+| Integration, portability, and exit strategy | 10% |
+| Support, documentation, and product governance | 5% |
 
-Điểm tổng có thể tính bằng tổng của điểm nhóm nhân trọng số. Tuy nhiên, không để điểm cao ở nhóm dễ bù cho một lỗ hổng nghiêm trọng ở nhóm token/key. Nên đặt **hard gate**: ví dụ không có khả năng revoke credential quan trọng, không kiểm soát signing key, không bảo đảm tenant isolation hoặc không có thông báo sự cố phù hợp thì không đạt, dù điểm tổng cao.
+An overall score can sum category scores times weights. However, never let high scores in easier categories mask a critical flaw in token/key security. Establish **hard gates**: for example, inability to revoke critical credentials, lack of signing-key controls, weak tenant isolation, or inadequate incident notification results in failure regardless of total score.
 
-### Mẫu scorecard
+### Sample Scorecard
 
 ~~~yaml
 providerAssessment:
@@ -365,81 +365,81 @@ providerAssessment:
   decision: PENDING
 ~~~
 
-Không điền điểm dựa trên marketing. Mỗi điểm phải liên kết tới bằng chứng cụ thể: tài liệu, report, kết quả PoC, cấu hình quan sát được hoặc điều khoản hợp đồng. Ghi rõ bằng chứng đã kiểm tra độc lập hay chỉ do vendor tự khai.
+Never populate scores from marketing claims. Tie every score to concrete evidence: documentation, reports, PoC outputs, observable configurations, or contract clauses. Explicitly note whether evidence was independently verified or vendor self-asserted.
 
-## 10. Hợp đồng, SLA và trách nhiệm chung
+## 10. Contracts, SLAs, and Shared Responsibility
 
-Trước khi ký, chuyển các yêu cầu quan trọng thành điều khoản có thể đo lường:
+Before signing, convert critical requirements into measurable clauses:
 
-- Endpoint, protocol, feature và phiên bản được cam kết hỗ trợ.
-- SLA riêng cho token endpoint, JWKS, introspection và revocation.
-- Thời gian thông báo sự cố, kênh escalation và nội dung evidence.
-- Thời hạn vá lỗ hổng theo mức độ nghiêm trọng và quy trình disclosure.
-- Thông báo thay đổi API, claim, signing algorithm, issuer, key và deprecation.
-- Quyền audit hoặc nhận assurance report định kỳ.
-- DPA, subprocessor, data residency, retention và deletion.
-- Quyền sở hữu dữ liệu, khả năng export và hỗ trợ chuyển đổi.
-- Trách nhiệm khi vendor hoặc tổ chức cấu hình sai.
-- Quy trình chấm dứt dịch vụ, thu hồi credential và xác minh xóa dữ liệu.
+- Committed endpoints, protocols, features, and versions.
+- Endpoint-specific SLAs for token endpoint, JWKS, introspection, and revocation.
+- Incident notification timelines, escalation paths, and evidence contents.
+- Vulnerability patching SLAs by severity and disclosure processes.
+- Advance notice for API, claim, signing algorithm, issuer, key changes, and deprecations.
+- Audit rights or periodic assurance report delivery.
+- DPA, subprocessors, data residency, retention, and deletion.
+- Data ownership, export capabilities, and migration assistance.
+- Accountability when vendor or customer misconfigures the service.
+- Service offboarding, credential revocation, and deletion verification workflows.
 
-Phân định trách nhiệm shared responsibility. Vendor có thể bảo vệ hạ tầng và authorization server, nhưng tổ chức vẫn chịu trách nhiệm cấu hình redirect URI, audience, scope, role mapping, resource server validation, tenant authorization và cách lưu token ở client.
+Clarify shared responsibility boundaries. While the vendor secures infrastructure and the authorization server, your organization remains accountable for redirect URIs, audiences, scopes, role mappings, resource server validation, tenant authorization, and client-side token storage.
 
-## 11. Exit strategy và khả năng chuyển đổi
+## 11. Exit Strategy and Portability
 
-Phụ thuộc identity vendor có thể tạo lock-in vì user ID, group, policy, federation, consent, custom claims và ứng dụng đã tích hợp sâu. Đánh giá trước:
+Identity vendor dependency creates lock-in because user IDs, groups, policies, federation, consents, custom claims, and applications integrate deeply. Assess upfront:
 
-- Có thể export user, group, client metadata, federation config và audit log ở định dạng có cấu trúc không?
-- Có thể ánh xạ subject ổn định sang issuer mới không?
-- Có thể chuyển password credential không, hay cần người dùng đặt lại mật khẩu?
-- Passkey/WebAuthn credential có thể di chuyển theo tiêu chuẩn và policy bảo mật không?
-- Consent/grant history có thể export mà vẫn giữ audit trail không?
-- Ứng dụng có hỗ trợ nhiều issuer trong giai đoạn chuyển đổi không?
-- Có kế hoạch chuyển JWKS, issuer, redirect URI và audience mà không chấp nhận token cũ ngoài ý muốn không?
-- Khi chấm dứt hợp đồng, vendor xóa dữ liệu chính, backup và subprocessor theo lịch nào?
+- Can users, groups, client metadata, federation configs, and audit logs be exported in structured formats?
+- Can subjects be mapped stably to a new issuer?
+- Can password credentials migrate, or must users reset passwords?
+- Can passkey/WebAuthn credentials migrate per standards and security policies?
+- Can consent/grant histories be exported while preserving audit trails?
+- Can applications support multiple issuers during migration windows?
+- Is there a plan to transition JWKS, issuers, redirect URIs, and audiences without unintentionally accepting old tokens?
+- Upon contract termination, on what schedule does the vendor purge primary data, backups, and subprocessors?
 
-Không giả định mọi credential đều có thể export. Private key không export có thể là một kiểm soát bảo mật hợp lý; password hash hoặc passkey có thể bị giới hạn di chuyển. Exit plan cần xác định cách tái xác thực hoặc onboarding lại người dùng thay vì làm suy yếu bảo mật để đạt portability.
+Do not assume every credential can be exported. Non-exportable private keys are often a sound security control; password hashes or passkeys may face portability constraints. Exit plans must address user re-authentication or re-onboarding rather than weakening security for portability.
 
-Một kế hoạch migration nên có giai đoạn chạy song song, mapping subject, kiểm thử federation, chuyển client, xử lý token đang còn hiệu lực, thông báo người dùng và tiêu chí rollback. Token do issuer cũ phát hành phải được chấp nhận hoặc từ chối theo một thời hạn và policy có chủ đích.
+Migration plans should cover parallel-run phases, subject mapping, federation testing, client cutovers, handling unexpired tokens, user communications, and rollback criteria. Tokens issued by the old issuer must be accepted or rejected under deliberate deadlines and policies.
 
-## 12. Những dấu hiệu cảnh báo
+## 12. Red Flags
 
-1. Vendor không giải thích được ai kiểm soát private signing key hoặc không có quy trình emergency revoke.
-2. Không có bằng chứng về refresh token rotation/reuse detection dù use case yêu cầu.
-3. Không thể giới hạn audience hoặc scope theo resource/client.
-4. Revoke endpoint trả thành công nhưng không mô tả trạng thái ở resource server và cache.
-5. Không cung cấp audit log cho thay đổi key, client, admin role hoặc policy.
-6. Tenant administrator có thể xem dữ liệu hoặc cấu hình của tenant khác.
-7. Chỉ đưa chứng nhận công ty mẹ mà không chứng minh phạm vi dịch vụ/region được mua.
-8. Không có thời hạn thông báo sự cố hoặc kênh liên lạc khẩn cấp.
-9. Không công bố subprocessor, vị trí xử lý dữ liệu hoặc retention.
-10. Không có export/exit plan hoặc yêu cầu phí/điều kiện khiến tổ chức không thể rời dịch vụ.
-11. Marketing khẳng định “compliant” nhưng không chỉ ra tiêu chuẩn, phạm vi, kỳ đánh giá và bằng chứng.
-12. Không cho phép kiểm thử các hành vi bảo mật cơ bản trong sandbox và không cung cấp báo cáo độc lập thay thế.
+1. Vendor cannot explain who controls private signing keys or lacks an emergency revocation process.
+2. No evidence of refresh token rotation/reuse detection despite use-case requirements.
+3. Cannot restrict audiences or scopes per resource/client.
+4. Revocation endpoint returns success without explaining resource-server state and cache behavior.
+5. No audit logs for changes to keys, clients, admin roles, or policies.
+6. Tenant administrators can view another tenant's data or configuration.
+7. Provides only parent-company certifications without proving coverage of the procured service/region.
+8. Lacks defined incident notification deadlines or emergency communication channels.
+9. Does not disclose subprocessors, processing locations, or retention periods.
+10. Lacks an export/exit plan or imposes fees/terms preventing departure.
+11. Marketing claims "compliant" without naming standards, scope, assessment period, and evidence.
+12. Blocks testing basic security behaviors in a sandbox without offering independent test reports instead.
 
-Một red flag không tự động có nghĩa vendor chắc chắn không an toàn. Nó là lý do cần làm rõ, yêu cầu bằng chứng, áp điều kiện hợp đồng hoặc loại khỏi shortlist nếu rủi ro không thể chấp nhận.
+A red flag does not automatically prove a vendor is insecure. It signals an area requiring clarification, evidence, contractual protections, or disqualification from the shortlist if risk is unacceptable.
 
-## 13. Checklist quyết định
+## 13. Decision Checklist
 
-- [ ] Đã xác định loại dịch vụ identity và ranh giới trách nhiệm vendor/tổ chức.
-- [ ] OAuth/OIDC flow phù hợp với loại client và use case.
-- [ ] Issuer, audience, scope, claims, expiration và JWKS có contract rõ.
-- [ ] Signing key được bảo vệ, audit, rotate và emergency revoke.
-- [ ] Refresh token rotation, reuse detection, session revoke và grant revoke được kiểm chứng.
-- [ ] MFA, account recovery, provisioning và privileged access đáp ứng yêu cầu.
-- [ ] Tenant isolation được kiểm tra trên API, admin console, log và support process.
-- [ ] Có assurance report, penetration test, vulnerability SLA và phạm vi chứng nhận rõ.
-- [ ] DPA, subprocessor, residency, retention và deletion đã được xem xét.
-- [ ] SLA endpoint, DR, incident notification và escalation được định nghĩa.
-- [ ] PoC có test token, key, revoke, failure mode, audit và tenant boundary.
-- [ ] Scorecard dựa trên evidence và có hard gate cho rủi ro nghiêm trọng.
-- [ ] Hợp đồng quy định trách nhiệm shared responsibility và quyền audit.
-- [ ] Có export, migration, issuer transition và exit strategy.
+- [ ] Defined identity service type and vendor/organization responsibility boundaries.
+- [ ] Verified OAuth/OIDC flows match client types and use cases.
+- [ ] Established clear contracts for issuer, audience, scope, claims, expiration, and JWKS.
+- [ ] Verified signing key protection, auditing, rotation, and emergency revocation.
+- [ ] Validated refresh token rotation, reuse detection, session revocation, and grant revocation.
+- [ ] Confirmed MFA, account recovery, provisioning, and privileged access meet requirements.
+- [ ] Verified tenant isolation across APIs, admin consoles, logs, and support processes.
+- [ ] Reviewed assurance reports, penetration tests, vulnerability SLAs, and certification scopes.
+- [ ] Reviewed DPA, subprocessors, residency, retention, and deletion.
+- [ ] Defined endpoint SLAs, DR, incident notifications, and escalation paths.
+- [ ] Completed PoC tests covering tokens, keys, revocation, failure modes, audits, and tenant boundaries.
+- [ ] Built evidence-backed scorecard with hard gates for critical risks.
+- [ ] Captured shared responsibility and audit rights in the contract.
+- [ ] Prepared export, migration, issuer transition, and exit strategies.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Đánh giá nhà cung cấp identity là đánh giá cả khả năng kiểm soát danh tính, token, khóa và vận hành trong suốt vòng đời hợp tác.** Xác minh giao thức bằng PoC, kiểm tra bằng chứng độc lập, đo revocation và failure behavior, xem xét quyền riêng tư/hợp đồng, rồi lập exit strategy trước khi phụ thuộc sâu. Chọn nhà cung cấp dựa trên bằng chứng phù hợp với rủi ro và kiến trúc thực tế, không dựa riêng vào danh sách tính năng hoặc logo chứng nhận.
+**Evaluating an identity provider means evaluating governance across identities, tokens, keys, and operations throughout the entire partnership lifecycle.** Verify protocols via PoC, inspect independent evidence, measure revocation and failure behavior, review privacy/contracts, and establish an exit strategy before creating deep dependencies. Select providers based on evidence aligned with real risk and architecture—never solely on feature checklists or certification logos.
 
-### Tài liệu tham khảo
+### References
 
 - IETF RFC 9700 — Best Current Practice for OAuth 2.0 Security: https://www.rfc-editor.org/rfc/rfc9700
 - OpenID Connect Core 1.0: https://openid.net/specs/openid-connect-core-1_0.html

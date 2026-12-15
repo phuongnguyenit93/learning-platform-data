@@ -1,238 +1,238 @@
-# Đánh giá supply chain surface: bài thực hành kiểm kê, phân tích và giảm rủi ro chuỗi cung ứng
+# Assessing Supply Chain Surface: Hands-On Practice in Inventorying, Analyzing, and Reducing Supply Chain Risk
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Xác định phạm vi chuỗi cung ứng phần mềm từ source code tới artifact, triển khai và vận hành.
-- Kiểm kê các tài sản, danh tính, công cụ, nhà cung cấp và trust relationship tham gia vào quá trình tạo phần mềm.
-- Thu thập bằng chứng an toàn từ repository, dependency manifest, pipeline, registry, cloud và hệ thống triển khai.
-- Vẽ sơ đồ luồng source, package, artifact, credential và quyền giữa các thành phần.
-- Nhận diện entry point và attack path có thể dẫn tới thay đổi mã, thay thế artifact hoặc triển khai trái phép.
-- Đánh giá rủi ro theo exposure, quyền, khả năng khai thác, phạm vi ảnh hưởng và khả năng phát hiện.
-- Chọn control phù hợp ở từng giai đoạn của chuỗi cung ứng.
-- Xây dựng kế hoạch khắc phục, tiêu chí kiểm chứng và hồ sơ bằng chứng.
+- Define the software supply chain scope from source code through artifacts, deployment, and operations.
+- Inventory assets, identities, tools, vendors, and trust relationships participating in software delivery.
+- Safely gather evidence from repositories, dependency manifests, pipelines, registries, cloud environments, and deployment systems.
+- Diagram flows of source, packages, artifacts, credentials, and privileges across components.
+- Identify entry points and attack paths capable of altering code, substituting artifacts, or triggering unauthorized deployments.
+- Evaluate risk based on exposure, privileges, exploitability, blast radius, and detection capability.
+- Select appropriate controls at each stage of the supply chain.
+- Build a remediation plan, verification criteria, and an evidence package.
 
-## 2. Bối cảnh bài thực hành
+## 2. Practice Context
 
-### 2.1. Hệ thống giả định
+### 2.1. Hypothetical System
 
-Công ty Orchid Commerce phát triển nền tảng quản lý đơn hàng và thanh toán. Hệ thống được xây dựng từ nhiều repository, sử dụng thư viện bên ngoài, container image và pipeline tự động. Artifact được lưu trong registry riêng rồi triển khai lên Kubernetes production.
+Orchid Commerce develops an order management and payment platform. The system is built across multiple repositories using external libraries, container images, and automated pipelines. Artifacts are stored in a private registry and deployed to production Kubernetes.
 
-Chuỗi cung ứng hiện tại gồm:
+The current supply chain comprises:
 
-- Git repository lưu source code và cấu hình.
-- Tài khoản developer, maintainer và bot thực hiện commit, review và merge.
-- CI runner thực thi test, build và package.
-- Package registry công khai và registry nội bộ cung cấp dependency.
-- Base image và build action được lấy từ nhà cung cấp bên ngoài.
-- Container registry lưu image đã build.
-- Hệ thống ký artifact và lưu metadata build.
-- Deployment pipeline sử dụng cloud identity để triển khai.
-- Kubernetes cluster chạy workload.
-- Vendor cung cấp payment gateway, monitoring agent và thư viện tích hợp.
-- Secret manager lưu token, API key và thông tin xác thực của workload.
+- Git repositories storing source code and configurations.
+- Developer, maintainer, and bot accounts committing, reviewing, and merging code.
+- CI runners executing tests, builds, and packaging.
+- Public and internal package registries supplying dependencies.
+- Base images and build actions pulled from external providers.
+- Container registries storing built images.
+- Artifact signing systems and build metadata stores.
+- Deployment pipelines using cloud identities to roll out workloads.
+- Kubernetes clusters running workloads.
+- Vendors supplying payment gateways, monitoring agents, and integration libraries.
+- A secret manager holding workload tokens, API keys, and credentials.
 
-Nhóm bảo mật nhận được ba tín hiệu:
+The security team receives three signals:
 
-1. Một package trong dependency graph có advisory mới.
-2. Một pipeline dùng token có quyền đọc registry và triển khai nhiều namespace.
-3. Một container image production không có SBOM gắn với digest được triển khai.
+1. A package in the dependency graph has a new security advisory.
+2. A pipeline uses a token authorized to read the registry and deploy across multiple namespaces.
+3. A production container image was deployed without an SBOM bound to its digest.
 
-Mục tiêu là đánh giá bề mặt tấn công chuỗi cung ứng, xác định các đường có thể dẫn tới production và đề xuất control theo mức rủi ro.
+The goal is to assess the supply chain attack surface, identify paths capable of reaching production, and propose controls prioritized by risk.
 
-### 2.2. Phạm vi đánh giá
+### 2.2. Assessment Scope
 
-Phạm vi bao gồm:
+Scope includes:
 
-- Source repository, branch protection, pull request và quyền maintainer.
-- Dependency trực tiếp, dependency bắc cầu, package registry và base image.
-- CI workflow, runner, plugin, action và build environment.
-- Secret, token, signing key và workload identity.
-- Artifact, image registry, SBOM, signature và provenance.
-- Deployment pipeline, cloud role và Kubernetes permission.
-- Nhà cung cấp, dịch vụ SaaS và tích hợp có quyền truy cập dữ liệu hoặc môi trường.
-- Monitoring, audit log và quy trình xử lý khi phát hiện compromise.
+- Source repositories, branch protection, pull requests, and maintainer privileges.
+- Direct dependencies, transitive dependencies, package registries, and base images.
+- CI workflows, runners, plugins, actions, and build environments.
+- Secrets, tokens, signing keys, and workload identities.
+- Artifacts, image registries, SBOMs, signatures, and provenance.
+- Deployment pipelines, cloud roles, and Kubernetes permissions.
+- Vendors, SaaS services, and integrations with access to data or environments.
+- Monitoring, audit logs, and compromise response procedures.
 
-Không tự ý thay đổi repository, pipeline, quyền cloud hoặc production trong bài thực hành. Các bước kiểm kê và xác minh được thực hiện theo quyền đọc đã cấp; thử nghiệm kiểm soát chỉ diễn ra trong môi trường được phê duyệt.
+Do not arbitrarily modify repositories, pipelines, cloud permissions, or production during this practice. Inventory and verification steps use granted read permissions; control testing occurs strictly in approved environments.
 
-### 2.3. Kết quả cần tạo
+### 2.3. Required Deliverables
 
-Cuối bài thực hành, nhóm cần có:
+By the end of the practice, the team should produce:
 
-1. Supply chain asset inventory.
-2. Sơ đồ trust relationship và luồng artifact.
-3. Danh sách entry point và attack path.
-4. Risk register có owner và mức ưu tiên.
-5. Ma trận control hiện có, control còn thiếu và bằng chứng.
-6. Kế hoạch khắc phục theo giai đoạn.
-7. Kết quả xác minh và các rủi ro còn lại.
+1. A supply chain asset inventory.
+2. Diagrams of trust relationships and artifact flows.
+3. A list of entry points and attack paths.
+4. A risk register with owners and priorities.
+5. A matrix of existing controls, missing controls, and evidence.
+6. A phased remediation plan.
+7. Verification results and residual risks.
 
-## 3. Bước 1 — Xác định tài sản trong chuỗi cung ứng
+## 3. Step 1 — Identifying Assets in the Supply Chain
 
-### 3.1. Chia chuỗi thành các giai đoạn
+### 3.1. Breaking the Chain into Stages
 
-| Giai đoạn | Tài sản và hoạt động | Rủi ro điển hình |
+| Stage | Assets and Activities | Typical Risks |
 |---|---|---|
-| Plan | Yêu cầu, thiết kế, backlog, vendor selection | Yêu cầu hoặc nguồn cung không được đánh giá |
-| Source | Repository, branch, commit, developer identity | Chiếm tài khoản, sửa source, bypass review |
-| Dependency | Manifest, lockfile, package registry, base image | Package độc hại, dependency confusion, version bị ảnh hưởng |
-| Build | CI runner, action, plugin, compiler, secret | Runner compromise, token lộ, build bị sửa |
-| Package | Binary, container image, package archive | Artifact bị thay thế hoặc đóng gói thành phần không mong muốn |
-| Verify | SBOM, signature, provenance, test report | Thiếu bằng chứng nguồn gốc hoặc xác minh sai |
-| Release | Release approval, deployment identity, registry | Deploy nhầm digest hoặc dùng quyền quá rộng |
-| Operate | Runtime, cluster, vendor integration, update channel | Runtime compromise, vendor access bị lạm dụng |
-| Respond | Audit, incident process, revocation, rebuild | Không truy xuất được artifact và phạm vi ảnh hưởng |
+| Plan | Requirements, design, backlog, vendor selection | Unvetted requirements or supply sources |
+| Source | Repositories, branches, commits, developer identities | Account compromise, source tampering, review bypass |
+| Dependency | Manifests, lockfiles, package registries, base images | Malicious packages, dependency confusion, vulnerable versions |
+| Build | CI runners, actions, plugins, compilers, secrets | Runner compromise, token leakage, build tampering |
+| Package | Binaries, container images, package archives | Artifact substitution or bundling unwanted components |
+| Verify | SBOMs, signatures, provenance, test reports | Missing origin proof or flawed verification |
+| Release | Release approvals, deployment identities, registries | Deploying wrong digest or overprivileged identity |
+| Operate | Runtime, clusters, vendor integrations, update channels | Runtime compromise, abused vendor access |
+| Respond | Audits, incident processes, revocation, rebuilds | Inability to trace artifacts and blast radius |
 
-Một chuỗi cung ứng có thể có nhiều nhánh. Ví dụ, frontend và backend dùng repository khác nhau nhưng cùng chia sẻ runner, package registry hoặc cloud deployment role. Cần nhận diện các thành phần dùng chung vì chúng có thể tạo blast radius lớn.
+A supply chain may span multiple branches. For example, frontend and backend use separate repositories yet share runners, package registries, or cloud deployment roles. Identify shared components because they can create a large blast radius.
 
-### 3.2. Lập inventory tài sản
+### 3.2. Building the Asset Inventory
 
-Ghi các thuộc tính tối thiểu:
+Capture minimal attributes:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Asset ID | Định danh nội bộ duy nhất |
-| Asset name | Repository, runner, registry, image, service hoặc vendor |
-| Stage | Source, dependency, build, package, release hoặc runtime |
-| Owner | Nhóm chịu trách nhiệm |
+| Asset ID | Unique internal identifier |
+| Asset name | Repository, runner, registry, image, service, or vendor |
+| Stage | Source, dependency, build, package, release, or runtime |
+| Owner | Responsible team |
 | Environment | Development, staging, production |
-| Identity | User, bot, service principal hoặc workload |
-| Privileges | Quyền đọc, ghi, ký, phát hành hoặc triển khai |
-| Trust source | Nguồn code, package, action, image hoặc vendor |
-| Exposure | Public, internal, restricted hoặc isolated |
-| Criticality | Tác động nếu tài sản bị chiếm |
-| Evidence | Nguồn và thời điểm kiểm kê |
-| Review date | Ngày cần xác minh lại |
+| Identity | User, bot, service principal, or workload |
+| Privileges | Read, write, sign, release, or deploy permissions |
+| Trust source | Origin of code, package, action, image, or vendor |
+| Exposure | Public, internal, restricted, or isolated |
+| Criticality | Impact if asset is compromised |
+| Evidence | Source and timestamp of inventory |
+| Review date | Next scheduled verification date |
 
-### 3.3. Ví dụ inventory ban đầu
+### 3.3. Sample Initial Inventory
 
-| Asset ID | Tài sản | Owner | Quyền hoặc vai trò | Mức quan trọng |
+| Asset ID | Asset | Owner | Role or Privileges | Criticality |
 |---|---|---|---|---|
-| SC-01 | Repository orders-api | Orders team | Source và release definition | Cao |
-| SC-02 | Shared CI runner | DevOps | Build nhiều repository | Cao |
-| SC-03 | Internal package registry | Platform team | Read/write package | Cao |
-| SC-04 | Public package registry | External provider | Dependency source | Cao |
-| SC-05 | Container registry | Platform team | Store và distribute image | Cao |
-| SC-06 | Signing service | Security platform | Ký artifact | Rất cao |
-| SC-07 | Deployment identity | SRE | Deploy vào production | Rất cao |
-| SC-08 | Kubernetes production | Platform team | Runtime workload | Rất cao |
-| SC-09 | Payment provider | Vendor owner | Xử lý giao dịch | Cao |
-| SC-10 | Secret manager | Security platform | Cấp credential | Rất cao |
+| SC-01 | Repository `orders-api` | Orders team | Source and release definition | High |
+| SC-02 | Shared CI runner | DevOps | Builds multiple repositories | High |
+| SC-03 | Internal package registry | Platform team | Read/write packages | High |
+| SC-04 | Public package registry | External provider | Dependency source | High |
+| SC-05 | Container registry | Platform team | Stores and distributes images | High |
+| SC-06 | Signing service | Security platform | Signs artifacts | Very High |
+| SC-07 | Deployment identity | SRE | Deploys to production | Very High |
+| SC-08 | Production Kubernetes | Platform team | Runtime workloads | Very High |
+| SC-09 | Payment provider | Vendor owner | Processes transactions | High |
+| SC-10 | Secret manager | Security platform | Issues credentials | Very High |
 
-Bảng này là dữ liệu giả định. Khi đánh giá thật, cần thay bằng asset ID, owner và quyền được xác minh từ hệ thống quản lý tương ứng.
+This table uses hypothetical data. In real assessments, replace with verified asset IDs, owners, and privileges from authoritative management systems.
 
-### 3.4. Tìm tài sản bị bỏ sót
+### 3.4. Uncovering Overlooked Assets
 
-Kiểm tra các nhóm sau:
+Inspect these categories:
 
-- Repository archive, fork và mirror.
-- Personal access token, deploy key và bot account.
-- Runner tạm thời hoặc runner tự quản lý.
-- Pipeline action, plugin và reusable workflow.
-- Package được kéo qua dependency bắc cầu.
-- Base image và image được tham chiếu bằng tag có thể thay đổi.
-- Registry cache, artifact retention và release mirror.
-- Signing key, certificate và key management service.
-- Deployment credential, cloud role và Kubernetes service account.
-- Vendor account, support access và integration token.
-- Backup của source, artifact và secret configuration.
+- Archived repositories, forks, and mirrors.
+- Personal access tokens, deploy keys, and bot accounts.
+- Ephemeral or self-hosted runners.
+- Pipeline actions, plugins, and reusable workflows.
+- Packages pulled as transitive dependencies.
+- Base images and images referenced by mutable tags.
+- Registry caches, artifact retention stores, and release mirrors.
+- Signing keys, certificates, and key management services.
+- Deployment credentials, cloud roles, and Kubernetes service accounts.
+- Vendor accounts, support access, and integration tokens.
+- Backups of source, artifacts, and secret configurations.
 
-Một tài sản chỉ được đánh dấu retired khi owner xác nhận và các trust relationship liên quan đã được gỡ hoặc chuyển giao.
+An asset may be marked retired only once the owner confirms and associated trust relationships have been removed or transferred.
 
-## 4. Bước 2 — Thu thập bằng chứng theo từng giai đoạn
+## 4. Step 2 — Gathering Evidence by Stage
 
-### 4.1. Source repository
+### 4.1. Source Repositories
 
-Kiểm tra bằng chứng:
+Inspect evidence:
 
-- Repository owner và danh sách collaborator.
-- Quyền admin, write, maintain và read.
-- Branch protection và yêu cầu review.
-- Commit signing hoặc cơ chế xác minh danh tính commit nếu áp dụng.
-- Quyền tạo tag, release và sửa workflow.
-- Bot account, deploy key và token.
-- Audit log của thay đổi quyền và repository setting.
-- Quy trình xử lý tài khoản nhân sự rời tổ chức.
+- Repository owners and collaborator lists.
+- Admin, write, maintain, and read permissions.
+- Branch protections and review requirements.
+- Commit signing or commit identity verification mechanisms, if applied.
+- Permissions to create tags, releases, and edit workflows.
+- Bot accounts, deploy keys, and tokens.
+- Audit logs of permission and repository setting changes.
+- Offboarding procedures for departing personnel.
 
-Câu hỏi cần trả lời:
+Questions to answer:
 
-- Ai có thể thay đổi source và pipeline?
-- Có thể merge code mà không cần review không?
-- Ai có thể tạo release hoặc thay tag?
-- Có token nào dùng chung hoặc không có owner?
-- Thay đổi nhạy cảm có audit và cảnh báo không?
+- Who can alter source code and pipelines?
+- Can code be merged without review?
+- Who can create releases or move tags?
+- Are any tokens shared or unowned?
+- Are sensitive changes audited and alerted?
 
-### 4.2. Dependency và package registry
+### 4.2. Dependencies and Package Registries
 
-Kiểm tra:
+Inspect:
 
-- Manifest và lockfile của từng module.
-- Dependency trực tiếp và bắc cầu.
-- Package name, namespace, version và nguồn tải.
-- Registry priority, proxy và mirror.
-- Package publish permission.
-- Lifecycle script hoặc build hook.
-- Version pinning và checksum verification.
-- SBOM và advisory scan.
+- Manifests and lockfiles per module.
+- Direct and transitive dependencies.
+- Package names, namespaces, versions, and download sources.
+- Registry priorities, proxies, and mirrors.
+- Package publish permissions.
+- Lifecycle scripts or build hooks.
+- Version pinning and checksum verification.
+- SBOMs and advisory scans.
 
-Cần phân biệt package được khai báo với package thực sự được đóng gói. Source scan có thể bỏ sót package hệ điều hành hoặc dependency được thêm trong build stage; vì vậy cần đối chiếu artifact và image cuối.
+Distinguish declared packages from packages actually bundled. Source scans can miss OS packages or dependencies added during build stages; therefore, reconcile final artifacts and images.
 
-### 4.3. CI/CD và build environment
+### 4.3. CI/CD and Build Environments
 
-Kiểm tra:
+Inspect:
 
-- Workflow definition và quyền sửa workflow.
-- Runner image, version, patch level và isolation.
-- Action, plugin và reusable workflow.
-- Token permission mặc định và permission theo job.
-- Secret injection và thời gian tồn tại.
-- Cache, artifact transfer và workspace cleanup.
-- Approval gate cho production.
-- Network egress từ runner.
-- Log, audit và build provenance.
+- Workflow definitions and permissions to edit workflows.
+- Runner images, versions, patch levels, and isolation.
+- Actions, plugins, and reusable workflows.
+- Default token permissions and per-job permissions.
+- Secret injection and secret lifetimes.
+- Caches, artifact transfers, and workspace cleanup.
+- Approval gates for production.
+- Network egress from runners.
+- Logs, audits, and build provenance.
 
-Câu hỏi cần trả lời:
+Questions to answer:
 
-- Job build có quyền deploy production không?
-- Runner có dùng chung giữa code tin cậy và code chưa tin cậy không?
-- Token có thể đọc secret ngoài phạm vi job không?
-- Workflow có tải script hoặc action không pin version?
-- Artifact có thể bị thay thế sau khi kiểm thử không?
+- Do build jobs have production deployment permissions?
+- Are runners shared between trusted and untrusted code?
+- Can tokens read secrets outside job scope?
+- Do workflows pull unpinned scripts or actions?
+- Can artifacts be substituted after testing?
 
-### 4.4. Artifact và release
+### 4.4. Artifacts and Releases
 
-Kiểm tra:
+Inspect:
 
-- Artifact name, version và immutable digest.
-- Registry permission và retention.
-- SBOM gắn với đúng digest.
-- Signature và verification policy.
-- Provenance có liên kết source commit, workflow và builder không?
-- Release approval và deployment record.
-- Image tag có thể bị ghi đè hay không?
-- Artifact được promote giữa môi trường theo cách nào?
+- Artifact names, versions, and immutable digests.
+- Registry permissions and retention.
+- SBOMs bound to the exact digest.
+- Signatures and verification policies.
+- Whether provenance links source commit, workflow, and builder.
+- Release approvals and deployment records.
+- Whether image tags can be overwritten.
+- How artifacts are promoted across environments.
 
-Một chữ ký hợp lệ chỉ chứng minh artifact được ký bởi một key được chấp nhận. Cần xác minh key đó có thuộc builder được tin cậy, quy trình build có được bảo vệ và chữ ký gắn với đúng digest.
+A valid signature only proves an artifact was signed by an accepted key. Verify that the key belongs to a trusted builder, the build process was protected, and the signature binds to the exact digest.
 
-### 4.5. Vendor và dịch vụ bên ngoài
+### 4.5. Vendors and External Services
 
-Kiểm kê:
+Inventory:
 
-- Dịch vụ và chức năng vendor cung cấp.
-- Dữ liệu tổ chức gửi hoặc nhận.
-- API key, OAuth grant, certificate và account được cấp.
-- Quyền truy cập support hoặc remote administration.
-- Cơ chế cập nhật agent, SDK và package.
-- Thông báo security advisory và incident.
-- SLA, retention, deletion và notification obligation.
-- Subprocessor hoặc nhà cung cấp phụ thuộc.
+- Services and functions provided by vendors.
+- Data sent or received by the organization.
+- Issued API keys, OAuth grants, certificates, and accounts.
+- Support access or remote administration privileges.
+- Update mechanisms for agents, SDKs, and packages.
+- Security advisory and incident notifications.
+- SLAs, retention, deletion, and notification obligations.
+- Subprocessors or upstream dependencies.
 
-Không mặc định vendor có chứng chỉ hoặc báo cáo kiểm toán là không có rủi ro. Cần xác định quyền truy cập thực tế, dữ liệu chia sẻ, cơ chế xác thực và khả năng thu hồi tích hợp.
+Never assume a vendor holding certifications or audit reports poses zero risk. Determine actual access rights, shared data, authentication mechanisms, and integration revocation capability.
 
-## 5. Bước 3 — Vẽ trust relationship và luồng cung ứng
+## 5. Step 3 — Diagramming Trust Relationships and Supply Flows
 
-### 5.1. Sơ đồ chuỗi cung ứng
+### 5.1. Supply Chain Diagram
 
 ~~~mermaid
 flowchart LR
@@ -254,338 +254,338 @@ flowchart LR
     X --> Q
 ~~~
 
-Sơ đồ cần được mở rộng bằng các luồng credential và quyền. Ví dụ, runner có thể đọc secret manager, signing service chỉ được gọi từ job đã xác minh, còn deployment identity chỉ được phép triển khai artifact đã qua policy check.
+Expand the diagram with credential and privilege flows. For example, runners may read from the secret manager, the signing service may only be called by verified jobs, and the deployment identity may deploy only policy-verified artifacts.
 
-### 5.2. Ghi trust relationship
+### 5.2. Recording Trust Relationships
 
-| Trust relationship | Nguồn tin cậy | Quyền được cấp | Bằng chứng cần có |
+| Trust Relationship | Trust Anchor | Granted Privileges | Required Evidence |
 |---|---|---|---|
-| Developer → Repository | Danh tính nhân viên | Read, review, merge hoặc admin | Access list, MFA, audit |
-| Repository → Runner | Workflow được phê duyệt | Kích hoạt build | Workflow policy, branch protection |
-| Runner → Registry | Build identity | Pull dependency, push artifact | Token scope, registry audit |
-| Runner → Signing service | Builder identity | Yêu cầu ký artifact | Signing policy, provenance |
-| Registry → Deployment | Artifact identity | Pull image theo digest | Signature verification, digest record |
-| Deployment → Cluster | Deployment identity | Cập nhật namespace | IAM/RBAC policy, audit |
-| Vendor → Service | Vendor identity | API hoặc support access | Contract, token scope, access log |
+| Developer → Repository | Employee identity | Read, review, merge, or admin | Access list, MFA, audit logs |
+| Repository → Runner | Approved workflow | Trigger builds | Workflow policy, branch protection |
+| Runner → Registry | Build identity | Pull dependencies, push artifacts | Token scope, registry audit |
+| Runner → Signing service | Builder identity | Request artifact signing | Signing policy, provenance |
+| Registry → Deployment | Artifact identity | Pull image by digest | Signature verification, digest record |
+| Deployment → Cluster | Deployment identity | Update namespaces | IAM/RBAC policy, audit logs |
+| Vendor → Service | Vendor identity | API or support access | Contract, token scope, access logs |
 
-Mỗi trust relationship cần có owner, mục đích, quyền tối thiểu, thời hạn và cách thu hồi.
+Every trust relationship requires an owner, purpose, least privilege, expiration, and revocation procedure.
 
-### 5.3. Tìm trust boundary có rủi ro cao
+### 5.3. Identifying High-Risk Trust Boundaries
 
-Ưu tiên xem xét nơi:
+Prioritize inspecting where:
 
-- Dữ liệu hoặc artifact đi từ Internet vào hệ thống nội bộ.
-- Code không tin cậy được thực thi trên runner có secret.
-- Token có quyền vượt qua nhiều môi trường.
-- Artifact được chuyển giữa registry mà không xác minh digest.
-- Một service identity có thể tạo hoặc cấp credential khác.
-- Vendor có quyền truy cập production hoặc dữ liệu nhạy cảm.
-- Signing key có thể được gọi từ pipeline không được cô lập.
+- Data or artifacts enter internal systems from the Internet.
+- Untrusted code executes on runners holding secrets.
+- Tokens hold permissions spanning multiple environments.
+- Artifacts move between registries without digest verification.
+- A service identity can create or mint additional credentials.
+- Vendors hold access to production or sensitive data.
+- Signing keys can be invoked from unisolated pipelines.
 
-## 6. Bước 4 — Xác định entry point và attack path
+## 6. Step 4 — Identifying Entry Points and Attack Paths
 
-### 6.1. Attack path A: dependency độc hại
+### 6.1. Attack Path A: Malicious Dependency
 
-1. Attacker kiểm soát hoặc phát hành package có tên gần giống dependency nội bộ.
-2. Package manager chọn nguồn public do registry configuration không chặt.
-3. Pipeline tải package trong lúc build.
-4. Script cài đặt hoặc mã trong package chạy trong build environment.
-5. Runner có quyền đọc secret hoặc ghi artifact.
-6. Credential hoặc artifact có thể bị lạm dụng để tác động tới release.
+1. Attacker controls or publishes a package with a name resembling an internal dependency.
+2. Package manager selects the public source due to loose registry configuration.
+3. Pipeline downloads the package during build.
+4. Install scripts or package code executes inside the build environment.
+5. Runner holds permissions to read secrets or write artifacts.
+6. Credentials or artifacts can be abused to impact releases.
 
-Câu hỏi đánh giá:
+Assessment questions:
 
-- Package name và namespace có được xác định rõ không?
-- Registry source có được ưu tiên và giới hạn không?
-- Dependency có được pin và lock không?
-- Lifecycle script có được review hoặc giới hạn không?
-- Runner có secret và quyền vượt quá nhu cầu build không?
+- Are package names and namespaces clearly scoped?
+- Are registry sources prioritized and restricted?
+- Are dependencies pinned and locked?
+- Are lifecycle scripts reviewed or disabled/restricted?
+- Do runners hold secrets and permissions beyond build requirements?
 
-### 6.2. Attack path B: chiếm quyền repository
+### 6.2. Attack Path B: Repository Compromise
 
-1. Tài khoản maintainer bị phishing hoặc token bị lộ.
-2. Attacker thay đổi workflow hoặc dependency manifest.
-3. Review gate bị bypass hoặc reviewer không nhận ra thay đổi nhạy cảm.
-4. Pipeline build source đã bị thay đổi.
-5. Artifact được phát hành với metadata hợp lệ về mặt kỹ thuật.
-6. Release được triển khai nếu không có kiểm tra provenance và approval độc lập.
+1. Maintainer account is phished or a token leaks.
+2. Attacker alters workflows or dependency manifests.
+3. Review gates are bypassed or reviewers overlook sensitive changes.
+4. Pipeline builds the tampered source.
+5. Artifact is released with technically valid metadata.
+6. Release deploys if provenance checks and independent approvals are absent.
 
-Cần kiểm tra branch protection, quyền workflow, review policy, token, audit log và cơ chế xác minh source commit.
+Inspect branch protections, workflow permissions, review policies, tokens, audit logs, and source commit verification mechanisms.
 
-### 6.3. Attack path C: runner compromise
+### 6.3. Attack Path C: Runner Compromise
 
-1. Runner dùng chung thực thi job từ nhiều repository.
-2. Một job không tin cậy khai thác quyền hoặc cấu hình runner.
-3. Attacker truy cập workspace, cache hoặc secret được cấp cho job khác.
-4. Token có thể được dùng để push package hoặc artifact.
-5. Artifact bị thay đổi hoặc deployment identity bị lạm dụng.
+1. A shared runner executes jobs across multiple repositories.
+2. An untrusted job exploits runner permissions or configuration.
+3. Attacker accesses workspaces, caches, or secrets provisioned for other jobs.
+4. Tokens can be used to push packages or artifacts.
+5. Artifacts are tampered with or deployment identities abused.
 
-Cần đánh giá isolation, ephemeral runner, job permission, cache boundary, secret injection và network egress.
+Evaluate isolation, ephemeral runners, job permissions, cache boundaries, secret injection, and network egress.
 
-### 6.4. Attack path D: artifact substitution
+### 6.4. Attack Path D: Artifact Substitution
 
-1. Artifact được build và kiểm thử.
-2. Image được push lên registry bằng tag có thể thay đổi.
-3. Một principal khác có quyền ghi đè tag hoặc manifest.
-4. Deployment pipeline tham chiếu tag thay vì immutable digest.
-5. Production tải image khác với image đã kiểm thử.
+1. Artifact is built and tested.
+2. Image is pushed to the registry using a mutable tag.
+3. Another principal holds permission to overwrite the tag or manifest.
+4. Deployment pipeline references the tag instead of an immutable digest.
+5. Production pulls a different image than the one tested.
 
-Control cần liên kết test result, SBOM, signature và deployment với cùng digest. Không chỉ kiểm tra tên tag hoặc version string.
+Controls must bind test results, SBOMs, signatures, and deployments to the exact same digest—not merely a tag name or version string.
 
-### 6.5. Attack path E: lạm dụng vendor integration
+### 6.5. Attack Path E: Vendor Integration Abuse
 
-1. Vendor account hoặc token bị compromise.
-2. Token có scope rộng và thời hạn dài.
-3. Attacker gọi API hoặc sử dụng support access.
-4. Dữ liệu được truy cập hoặc cấu hình tích hợp bị thay đổi.
-5. Tổ chức không phát hiện vì log vendor không được kết nối hoặc owner không rõ.
+1. Vendor account or token is compromised.
+2. Token holds broad scope and long lifetime.
+3. Attacker invokes APIs or uses support access.
+4. Data is accessed or integration configs altered.
+5. The organization fails to detect because vendor logs are uncollected or ownership is unclear.
 
-Cần giới hạn scope, dùng credential riêng, theo dõi hoạt động, định kỳ review quyền và có quy trình revoke.
+Constrain scopes, issue dedicated credentials, monitor activity, review permissions periodically, and maintain revocation workflows.
 
-## 7. Bước 5 — Đánh giá rủi ro chuỗi cung ứng
+## 7. Step 5 — Assessing Supply Chain Risk
 
-### 7.1. Các yếu tố đánh giá
+### 7.1. Assessment Factors
 
-Với mỗi attack path, đánh giá:
+For each attack path, evaluate:
 
-- **Exposure:** điểm vào có public, partner-facing hay chỉ nội bộ?
-- **Trust:** nguồn hoặc danh tính được tin cậy dựa trên cơ chế nào?
-- **Privilege:** quyền có thể đọc secret, ghi artifact hoặc deploy tới đâu?
-- **Reachability:** thành phần dễ bị ảnh hưởng có được build hoặc triển khai không?
-- **Integrity:** source, package và artifact có thể bị sửa hoặc thay thế không?
-- **Traceability:** có thể xác định artifact đến từ commit, builder và workflow nào không?
-- **Detection:** hành vi bất thường có được ghi log và cảnh báo không?
-- **Recovery:** có thể revoke, rebuild, re-sign và redeploy nhanh không?
+- **Exposure:** is the entry point public, partner-facing, or internal-only?
+- **Trust:** on what mechanism are trusted sources or identities verified?
+- **Privilege:** how far do permissions extend for reading secrets, writing artifacts, or deploying?
+- **Reachability:** is the affected component actually built or deployed?
+- **Integrity:** can source, packages, and artifacts be altered or substituted?
+- **Traceability:** can artifacts be traced back to commit, builder, and workflow?
+- **Detection:** are anomalous behaviors logged and alerted?
+- **Recovery:** how rapidly can you revoke, rebuild, re-sign, and redeploy?
 
-### 7.2. Risk register mẫu
+### 7.2. Sample Risk Register
 
-| ID | Finding | Attack path | Tác động | Ưu tiên |
+| ID | Finding | Attack Path | Impact | Priority |
 |---|---|---|---|---|
-| SC-R01 | Shared runner có quyền đọc nhiều secret | Runner compromise | Lộ credential và mở rộng sang service khác | Cao |
-| SC-R02 | Image deploy theo mutable tag | Artifact substitution | Production chạy artifact chưa được xác minh | Cao |
-| SC-R03 | Thiếu SBOM gắn với image digest | Advisory mới không xác định được phạm vi | Chậm đánh giá và khắc phục | Trung bình / Cao |
-| SC-R04 | Package registry source chưa pin | Dependency confusion | Mã không tin cậy vào build | Cao |
-| SC-R05 | Vendor token scope rộng | Vendor credential compromise | Truy cập dữ liệu hoặc API ngoài nhu cầu | Cao |
-| SC-R06 | Branch protection chưa bắt buộc review | Repository compromise | Thay đổi source hoặc workflow trái phép | Cao |
+| SC-R01 | Shared runner can read multiple secrets | Runner compromise | Credential leakage and lateral spread to other services | High |
+| SC-R02 | Images deployed by mutable tag | Artifact substitution | Production runs unverified artifacts | High |
+| SC-R03 | Missing SBOM bound to image digest | New advisory cannot scope impact | Slow assessment and remediation | Medium / High |
+| SC-R04 | Package registry source unpinned | Dependency confusion | Untrusted code enters builds | High |
+| SC-R05 | Vendor token broadly scoped | Vendor credential compromise | Access to data or APIs beyond need | High |
+| SC-R06 | Branch protection lacks required reviews | Repository compromise | Unauthorized source or workflow edits | High |
 
-Mức ưu tiên là giả định ban đầu. Khi đánh giá thật, cần gắn finding với asset criticality, bằng chứng, exploitability và khả năng kiểm soát bù đắp.
+Priorities are initial assumptions. In real assessments, tie findings to asset criticality, evidence, exploitability, and compensating controls.
 
-### 7.3. Xác định blast radius
+### 7.3. Determining Blast Radius
 
-Đối với mỗi principal hoặc thành phần bị compromise, xác định:
+For each compromised principal or component, determine:
 
-- Repository, package và artifact có thể bị thay đổi.
-- Secret, token và key có thể được đọc.
-- Registry và namespace có thể ghi.
-- Cluster hoặc môi trường có thể deploy.
-- Tenant, dữ liệu và dịch vụ có thể bị tác động.
-- Credential mới có thể được tạo.
-- Các vendor hoặc đối tác có thể bị ảnh hưởng.
+- Repositories, packages, and artifacts that can be altered.
+- Secrets, tokens, and keys that can be read.
+- Registries and namespaces that can be written to.
+- Clusters or environments that can be deployed to.
+- Tenants, data, and services that can be impacted.
+- New credentials that can be minted.
+- Vendors or partners that could be affected.
 
-Một runner dùng chung có thể là rủi ro lớn hơn một package riêng lẻ vì runner kết nối tới nhiều nguồn tin cậy và giữ quyền thực thi trong pipeline.
+A shared runner may pose greater risk than a single package because the runner bridges multiple trust anchors and holds pipeline execution rights.
 
-## 8. Bước 6 — Chọn control theo từng lớp chuỗi cung ứng
+## 8. Step 6 — Selecting Controls per Supply Chain Layer
 
-### 8.1. Source và danh tính developer
+### 8.1. Source and Developer Identities
 
-- Bật MFA chống phishing cho tài khoản có quyền ghi hoặc quản trị.
-- Bảo vệ branch và yêu cầu review cho thay đổi nhạy cảm.
-- Tách quyền repository admin khỏi quyền merge thông thường.
-- Hạn chế token và deploy key theo repository, scope và thời hạn.
-- Yêu cầu review riêng cho workflow, dependency manifest và pipeline permission.
-- Ghi audit và cảnh báo thay đổi quyền hoặc branch protection.
+- Enable phishing-resistant MFA for accounts with write or admin access.
+- Protect branches and require reviews for sensitive changes.
+- Separate repository admin privileges from routine merge permissions.
+- Scope tokens and deploy keys by repository, permission, and lifetime.
+- Require dedicated reviews for workflows, dependency manifests, and pipeline permissions.
+- Log audits and alert on permission or branch protection changes.
 
-### 8.2. Dependency và package
+### 8.2. Dependencies and Packages
 
-- Dùng registry nội bộ hoặc proxy có kiểm soát.
-- Khóa package source, namespace và version.
-- Duy trì lockfile và kiểm tra thay đổi dependency.
-- Quét CVE, package malware và license.
-- Review package mới, maintainer và lifecycle script theo rủi ro.
-- Kiểm tra checksum hoặc signature khi có hỗ trợ.
-- Loại bỏ dependency không còn dùng và package không có owner.
+- Use controlled internal registries or proxies.
+- Pin package sources, namespaces, and versions.
+- Maintain lockfiles and inspect dependency changes.
+- Scan for CVEs, package malware, and licenses.
+- Review new packages, maintainers, and lifecycle scripts based on risk.
+- Verify checksums or signatures where supported.
+- Remove unused dependencies and unowned packages.
 
-### 8.3. CI/CD và runner
+### 8.3. CI/CD and Runners
 
-- Dùng ephemeral runner cho job có mức tin cậy khác nhau.
-- Tách runner development, pull request không tin cậy và production release.
-- Giới hạn token permission theo từng job.
-- Không cấp secret production cho job build hoặc test không cần.
-- Dùng workload identity hoặc token ngắn hạn.
-- Giới hạn egress của runner theo nhu cầu.
-- Bảo vệ cache và artifact transfer giữa job.
-- Review workflow và action version trước khi chạy.
+- Use ephemeral runners for jobs with differing trust levels.
+- Separate development, untrusted pull-request, and production release runners.
+- Scope token permissions per job.
+- Never expose production secrets to build or test jobs that do not need them.
+- Use workload identities or short-lived tokens.
+- Restrict runner egress to necessary destinations.
+- Protect caches and artifact transfers between jobs.
+- Review workflows and action versions prior to execution.
 
-### 8.4. Artifact và provenance
+### 8.4. Artifacts and Provenance
 
-- Tạo SBOM cho artifact quan trọng.
-- Gắn SBOM với immutable digest.
-- Tạo provenance mô tả source commit, builder và workflow.
-- Ký artifact bằng signing service được kiểm soát.
-- Xác minh signature và provenance trước khi promote hoặc deploy.
-- Giới hạn quyền ghi registry.
-- Dùng digest trong deployment manifest thay vì mutable tag.
-- Lưu build log và release approval có thể truy xuất.
+- Generate SBOMs for critical artifacts.
+- Bind SBOMs to immutable digests.
+- Generate provenance linking source commit, builder, and workflow.
+- Sign artifacts using a controlled signing service.
+- Verify signatures and provenance before promoting or deploying.
+- Restrict registry write permissions.
+- Reference immutable digests rather than mutable tags in deployment manifests.
+- Retain traceable build logs and release approvals.
 
-### 8.5. Deployment và runtime
+### 8.5. Deployment and Runtime
 
-- Dùng deployment identity riêng cho từng môi trường.
-- Giới hạn quyền theo namespace và loại thao tác.
-- Tách build permission khỏi deploy permission.
-- Chỉ cho phép deploy artifact đã qua policy verification.
-- Theo dõi image digest đang chạy.
-- Kiểm tra workload identity và secret access.
-- Áp dụng network policy và runtime monitoring.
-- Có quy trình rollback hoặc redeploy artifact sạch khi phát hiện compromise.
+- Use distinct deployment identities per environment.
+- Scope permissions by namespace and operation type.
+- Separate build permissions from deploy permissions.
+- Permit deployment only of policy-verified artifacts.
+- Monitor running image digests.
+- Audit workload identities and secret access.
+- Enforce network policies and runtime monitoring.
+- Maintain rollback or clean-artifact redeploy procedures upon compromise.
 
-### 8.6. Vendor và dịch vụ bên ngoài
+### 8.6. Vendors and External Services
 
-- Lập inventory vendor, service, data flow và owner.
-- Dùng credential riêng cho từng integration.
-- Giới hạn scope, audience, thời hạn và nguồn truy cập.
-- Bật audit log và alert cho quyền hoặc token nhạy cảm.
-- Yêu cầu thông báo sự cố và quy trình phối hợp.
-- Review subprocessor, update channel và remote support.
-- Thu hồi quyền khi hợp đồng hoặc integration kết thúc.
-- Đánh giá lại vendor khi phạm vi dữ liệu hoặc quyền thay đổi.
+- Inventory vendors, services, data flows, and owners.
+- Issue distinct credentials per integration.
+- Restrict scope, audience, lifetime, and access sources.
+- Enable audit logging and alerts for sensitive privileges or tokens.
+- Require incident notification and coordination procedures.
+- Review subprocessors, update channels, and remote support.
+- Revoke privileges when contracts or integrations end.
+- Re-assess vendors when data scope or privileges change.
 
-## 9. Bước 7 — Thực hành kiểm tra repository và pipeline
+## 9. Step 7 — Hands-On Inspection of Repositories and Pipelines
 
-### 9.1. Chuẩn bị phạm vi
+### 9.1. Preparing Scope
 
-Chọn một repository và một pipeline đại diện. Ghi:
+Select one representative repository and pipeline. Record:
 
-- Repository ID và owner.
-- Branch chính và branch release.
-- Build workflow và runner.
-- Package registry và base image.
-- Artifact name, digest và deployment target.
-- Vendor hoặc dịch vụ ngoài có liên quan.
+- Repository ID and owner.
+- Main branch and release branch.
+- Build workflows and runners.
+- Package registries and base images.
+- Artifact names, digests, and deployment targets.
+- Relevant vendors or external services.
 
-Chỉ sử dụng quyền đọc và môi trường được phê duyệt. Không thử lấy secret, bypass approval hoặc thay đổi pipeline trong bài thực hành.
+Use only read permissions and approved environments. Do not attempt to extract secrets, bypass approvals, or alter pipelines during this practice.
 
-### 9.2. Kiểm tra source
+### 9.2. Inspecting Source
 
-Thu thập:
+Collect:
 
-- Branch protection.
-- Pull request review requirement.
-- CODEOWNERS hoặc cơ chế review tương đương.
-- Danh sách collaborator và bot.
-- Quyền sửa workflow.
-- Audit log thay đổi repository.
+- Branch protections.
+- Pull request review requirements.
+- `CODEOWNERS` or equivalent review rules.
+- Collaborator and bot lists.
+- Permissions to edit workflows.
+- Audit logs of repository changes.
 - Secret scanning status.
 
-Ghi lại các câu hỏi chưa có bằng chứng. Ví dụ, một setting hiển thị enabled chưa chứng minh mọi branch release đều được bảo vệ; cần xác định đúng branch và phạm vi áp dụng.
+Document questions lacking evidence. For example, seeing a setting enabled does not prove every release branch is protected; verify the exact branches and enforcement scope.
 
-### 9.3. Kiểm tra dependency
+### 9.3. Inspecting Dependencies
 
-Đọc manifest và lockfile trong phạm vi được cấp:
+Read manifests and lockfiles within authorized scope:
 
-- Xác định package trực tiếp và bắc cầu.
-- Ghi package source và version.
-- Kiểm tra lockfile có được commit không.
-- Xác định package nào chỉ dùng trong build hoặc development.
-- Liên kết finding với artifact nếu có SBOM.
-- Kiểm tra registry policy và namespace resolution.
+- Identify direct and transitive packages.
+- Record package sources and versions.
+- Verify whether lockfiles are committed.
+- Identify packages used only in build or development.
+- Link findings to artifacts if an SBOM exists.
+- Inspect registry policies and namespace resolution.
 
-Không kết luận package không tồn tại chỉ vì không thấy trong manifest chính. Package có thể được kéo qua plugin, build script, image layer hoặc vendored source.
+Do not conclude a package is absent merely because it is missing from the primary manifest. Packages can enter via plugins, build scripts, image layers, or vendored code.
 
-### 9.4. Kiểm tra workflow
+### 9.4. Inspecting Workflows
 
-Đánh giá:
+Evaluate:
 
-- Trigger nào có thể chạy workflow.
-- Ai có quyền sửa workflow.
-- Job nào nhận token hoặc secret.
-- Permission có được khai báo rõ theo job không.
-- Runner có được cô lập không.
-- Action và plugin có version hoặc immutable reference không.
-- Artifact được truyền giữa job ra sao.
-- Approval có áp dụng cho production không.
+- Which triggers can launch workflows.
+- Who has permission to edit workflows.
+- Which jobs receive tokens or secrets.
+- Whether permissions are explicitly scoped per job.
+- Whether runners are isolated.
+- Whether actions and plugins use pinned versions or immutable references.
+- How artifacts pass between jobs.
+- Whether approvals guard production deployments.
 
-Tập trung vào quyền hiệu lực. Một workflow có thể có permission mặc định rộng hơn quyền mà job thực sự cần.
+Focus on effective permissions. A workflow may grant broader default permissions than any job actually requires.
 
-### 9.5. Kiểm tra artifact
+### 9.5. Inspecting Artifacts
 
-Đối chiếu các trường:
+Reconcile these fields:
 
-| Trường | Câu hỏi |
+| Field | Question |
 |---|---|
-| Source commit | Artifact được tạo từ commit nào? |
-| Builder identity | Builder nào thực hiện build? |
-| Workflow | Workflow và revision nào đã chạy? |
-| Artifact digest | Digest có cố định và được ghi nhận không? |
-| SBOM | SBOM có gắn với cùng digest không? |
-| Signature | Ai hoặc dịch vụ nào ký? |
-| Provenance | Có thể xác minh nguồn và quy trình build không? |
-| Deployment | Production đang chạy digest nào? |
+| Source commit | From which commit was the artifact built? |
+| Builder identity | Which builder executed the build? |
+| Workflow | Which workflow and revision ran? |
+| Artifact digest | Is the digest immutable and recorded? |
+| SBOM | Is the SBOM bound to the exact digest? |
+| Signature | Who or which service signed it? |
+| Provenance | Can origin and build process be verified? |
+| Deployment | Which digest is production running? |
 
-Nếu một trường chưa có, ghi nhận là khoảng trống bằng chứng. Không tự suy luận artifact đã được xác minh chỉ vì registry có tag release.
+If any field is missing, log it as an evidence gap. Never infer an artifact is verified merely because the registry carries a `release` tag.
 
-## 10. Bước 8 — Thực hành xây dựng attack path và control plan
+## 10. Step 8 — Hands-On Building of Attack Paths and Control Plans
 
-### 10.1. Worksheet attack path
+### 10.1. Attack Path Worksheet
 
-Với mỗi đường tấn công, ghi:
+For each attack path, record:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Attack path ID | Mã đường tấn công |
-| Entry point | Repository, package, runner, registry, vendor hoặc deployment |
-| Initial trust | Danh tính hoặc nguồn được tin cậy |
-| Weakness | Quyền, cấu hình hoặc kiểm soát còn thiếu |
-| Pivot | Thành phần hoặc quyền tiếp theo có thể bị lạm dụng |
-| Target | Artifact, production, secret hoặc dữ liệu |
-| Evidence | Log, config, inventory hoặc test result |
-| Existing controls | Kiểm soát hiện có |
-| Proposed control | Kiểm soát cần bổ sung |
-| Owner | Nhóm chịu trách nhiệm |
-| Validation | Cách kiểm chứng hiệu quả |
+| Attack path ID | Attack path code |
+| Entry point | Repository, package, runner, registry, vendor, or deployment |
+| Initial trust | Trusted identity or source |
+| Weakness | Missing privilege bound, config, or control |
+| Pivot | Next component or privilege open to abuse |
+| Target | Artifact, production, secrets, or data |
+| Evidence | Logs, configs, inventory, or test results |
+| Existing controls | Current safeguards |
+| Proposed control | Controls to add |
+| Owner | Responsible team |
+| Validation | How effectiveness is verified |
 
-### 10.2. Ví dụ attack path được ghi nhận
+### 10.2. Example Recorded Attack Path
 
-**SC-AP-01: runner dùng chung dẫn tới production**
+**SC-AP-01: shared runner leading to production**
 
-- Entry point: CI runner dùng chung.
-- Initial trust: workflow được phép chạy trên runner.
-- Weakness: runner có quyền đọc secret và deploy nhiều namespace.
-- Pivot: lấy token hoặc thay đổi artifact.
-- Target: container registry và Kubernetes production.
-- Impact: phát hành artifact trái phép hoặc truy cập dữ liệu.
-- Proposed controls: runner isolation, token ngắn hạn, scope theo namespace, artifact verification.
-- Validation: build job không thể deploy production; deploy job chỉ cập nhật namespace được giao; image digest phải qua verification.
+- Entry point: shared CI runner.
+- Initial trust: workflow permitted to run on runner.
+- Weakness: runner can read secrets and deploy across multiple namespaces.
+- Pivot: steal tokens or tamper with artifacts.
+- Target: container registry and production Kubernetes.
+- Impact: unauthorized artifact release or data access.
+- Proposed controls: runner isolation, short-lived tokens, namespace scoping, artifact verification.
+- Validation: build jobs cannot deploy to production; deploy jobs only update assigned namespaces; image digests must pass verification.
 
-### 10.3. Chọn control theo nguyên nhân
+### 10.3. Selecting Controls by Root Cause
 
-Không chọn control chỉ vì nó phổ biến. Hãy liên kết control với nguyên nhân:
+Never choose controls merely because they are popular. Map controls to root causes:
 
-| Nguyên nhân | Control phù hợp | Bằng chứng xác minh |
+| Root Cause | Appropriate Control | Verification Evidence |
 |---|---|---|
-| Tài khoản developer có quyền quá rộng | Least privilege, MFA, review quyền | Access list và audit |
-| Dependency source không rõ | Registry policy, lockfile, provenance | Resolved dependency và source metadata |
-| Runner dùng chung | Ephemeral runner và isolation | Runner config, job permission, test boundary |
-| Token có scope rộng | Short-lived identity và scope hạn chế | Token policy và audit |
-| Artifact có thể bị thay tag | Immutable digest và signature verification | Digest, signature và deployment record |
-| Vendor access không có owner | Vendor inventory và access review | Contract, owner, token scope, review record |
+| Developer accounts hold broad permissions | Least privilege, MFA, access reviews | Access lists and audits |
+| Unclear dependency source | Registry policy, lockfiles, provenance | Resolved dependencies and source metadata |
+| Shared runners | Ephemeral runners and isolation | Runner configs, job permissions, boundary tests |
+| Broadly scoped tokens | Short-lived identities and tight scopes | Token policies and audits |
+| Mutable artifact tags | Immutable digests and signature verification | Digests, signatures, and deployment records |
+| Unowned vendor access | Vendor inventory and access reviews | Contracts, owners, token scopes, review records |
 
-## 11. Bước 9 — Lập kế hoạch remediation
+## 11. Step 9 — Creating a Remediation Plan
 
-### 11.1. Xếp hạng theo rủi ro và phụ thuộc
+### 11.1. Ranking by Risk and Dependencies
 
-Ưu tiên xử lý:
+Prioritize remediation:
 
-1. Credential hoặc signing key có bằng chứng bị lộ hoặc bị lạm dụng.
-2. Đường có thể triển khai artifact trái phép vào production.
-3. Runner hoặc identity có quyền rộng và kết nối nhiều môi trường.
-4. Dependency hoặc package source có nguy cơ bị thay thế.
-5. Thiếu khả năng truy xuất artifact, SBOM và provenance.
-6. Vendor access không rõ owner hoặc không có thời hạn.
-7. Khoảng trống inventory và monitoring.
+1. Credentials or signing keys with evidence of leakage or abuse.
+2. Paths able to deploy unauthorized artifacts into production.
+3. Broadly privileged runners or identities bridging multiple environments.
+4. Dependencies or package sources vulnerable to substitution.
+5. Lack of artifact traceability, SBOMs, and provenance.
+6. Unowned or non-expiring vendor access.
+7. Inventory and monitoring gaps.
 
-Thứ tự có thể thay đổi theo bằng chứng incident. Nếu phát hiện compromise đang diễn ra, chuyển sang quy trình ứng phó sự cố và containment trước khi triển khai kế hoạch cải tiến dài hạn.
+Order may shift based on incident evidence. If an active compromise is detected, pivot to incident response and containment before executing long-term improvements.
 
-### 11.2. Mẫu remediation plan
+### 11.2. Sample Remediation Plan
 
 ~~~yaml
 supply_chain_remediation:
@@ -622,183 +622,183 @@ supply_chain_remediation:
         - sbom-digest-matches-release-digest
 ~~~
 
-Đây là mẫu kế hoạch minh họa. Trong môi trường thật, bổ sung deadline, change ID, dependencies, approver, rollback và bằng chứng từ công cụ đang sử dụng.
+This is an illustrative plan. In real environments, add deadlines, change IDs, dependencies, approvers, rollback plans, and evidence from active tooling.
 
-### 11.3. Chia giai đoạn triển khai
+### 11.3. Phasing Rollout
 
-**Giai đoạn A — Containment và kiểm soát quyền**
+**Phase A — Containment and Privilege Control**
 
-- Thu hồi token bị lộ.
-- Tách runner có mức tin cậy khác nhau.
-- Giới hạn quyền registry và deployment.
-- Bảo vệ signing service.
-- Kiểm tra artifact và release có dấu hiệu bị thay đổi.
+- Revoke exposed tokens.
+- Separate runners with differing trust levels.
+- Restrict registry and deployment permissions.
+- Protect signing services.
+- Inspect artifacts and releases showing signs of tampering.
 
-**Giai đoạn B — Tăng tính toàn vẹn và truy xuất**
+**Phase B — Strengthening Integrity and Traceability**
 
-- Pin dependency và action.
-- Tạo SBOM.
-- Liên kết provenance với source và builder.
-- Ký và xác minh artifact.
-- Deploy bằng immutable digest.
+- Pin dependencies and actions.
+- Generate SBOMs.
+- Link provenance to source and builder.
+- Sign and verify artifacts.
+- Deploy using immutable digests.
 
-**Giai đoạn C — Quản trị liên tục**
+**Phase C — Continuous Governance**
 
-- Theo dõi advisory và package.
-- Review quyền định kỳ.
-- Giám sát vendor access.
-- Phát hiện drift trong pipeline và registry.
-- Diễn tập quy trình revoke, rebuild và redeploy.
+- Monitor advisories and packages.
+- Conduct periodic access reviews.
+- Monitor vendor access.
+- Detect drift in pipelines and registries.
+- Rehearse revoke, rebuild, and redeploy procedures.
 
-## 12. Bước 10 — Kiểm chứng hiệu quả control
+## 12. Step 10 — Verifying Control Effectiveness
 
-### 12.1. Test cho source và identity
+### 12.1. Source and Identity Tests
 
-- Người không có quyền không thể merge hoặc tạo release.
-- Thay đổi workflow nhạy cảm yêu cầu review phù hợp.
-- Token không thể truy cập repository ngoài phạm vi.
-- Thay đổi quyền được audit và cảnh báo.
-- Tài khoản rời tổ chức bị thu hồi đúng quy trình.
+- Unauthorized users cannot merge or create releases.
+- Sensitive workflow edits require appropriate reviews.
+- Tokens cannot access out-of-scope repositories.
+- Permission changes are audited and alerted.
+- Departing accounts are revoked per procedure.
 
-### 12.2. Test cho dependency
+### 12.2. Dependency Tests
 
-- Package manager dùng đúng registry và namespace đã cấu hình.
-- Lockfile phản ánh dependency được resolve.
-- Package ngoài policy bị phát hiện hoặc chặn theo quy tắc.
-- Advisory mới có thể liên kết tới component trong SBOM.
-- Package không rõ nguồn được chuyển sang trạng thái review.
+- Package managers use configured registries and namespaces.
+- Lockfiles reflect resolved dependencies.
+- Out-of-policy packages are detected or blocked per rules.
+- New advisories can be mapped to components inside SBOMs.
+- Packages of unknown origin are routed to review.
 
-### 12.3. Test cho CI/CD
+### 12.3. CI/CD Tests
 
-- Job build không thể truy cập production secret nếu không cần.
-- Runner của pull request không tin cậy không chia sẻ credential với release runner.
-- Token chỉ có permission theo job.
-- Runner bị hủy sau job nếu kiến trúc yêu cầu ephemeral.
-- Egress ngoài allowlist bị chặn và ghi nhận.
+- Build jobs cannot access production secrets unless required.
+- Untrusted pull-request runners share no credentials with release runners.
+- Tokens hold only per-job permissions.
+- Runners are destroyed post-job if architecture mandates ephemeral execution.
+- Out-of-allowlist egress is blocked and logged.
 
-### 12.4. Test cho artifact và deployment
+### 12.4. Artifact and Deployment Tests
 
-- Artifact có digest bất biến.
-- SBOM và provenance tham chiếu cùng digest.
-- Signature verification thất bại khi artifact bị thay đổi trong môi trường kiểm thử.
-- Deployment từ tag không được chấp nhận nếu policy yêu cầu digest.
-- Production record trùng với digest đã được phê duyệt.
-- Có thể truy xuất source commit, builder, workflow và approval.
+- Artifacts carry immutable digests.
+- SBOMs and provenance reference the same digest.
+- Signature verification fails when an artifact is altered in test environments.
+- Deployments by tag are rejected if policy mandates digests.
+- Production records match approved digests.
+- Source commit, builder, workflow, and approval are traceable.
 
-### 12.5. Test cho vendor
+### 12.5. Vendor Tests
 
-- Credential của integration có scope tối thiểu.
-- Token hết hạn hoặc bị revoke không còn được chấp nhận.
-- Quyền support được cấp theo thời hạn và có audit.
-- Có owner và quy trình thông báo sự cố.
-- Khi kết thúc hợp đồng, quyền và credential được thu hồi.
+- Integration credentials carry minimal scopes.
+- Expired or revoked tokens are rejected.
+- Support access is time-bound and audited.
+- Owners and incident notification workflows exist.
+- Upon contract termination, permissions and credentials are revoked.
 
-## 13. Bước 11 — Đo lường và báo cáo
+## 13. Step 11 — Measuring and Reporting
 
-### 13.1. Chỉ số bao phủ
+### 13.1. Coverage Metrics
 
-- Tỷ lệ repository có owner và branch protection.
-- Tỷ lệ pipeline có runner identity riêng.
-- Tỷ lệ artifact production có SBOM.
-- Tỷ lệ artifact được xác minh signature và provenance.
-- Tỷ lệ deployment tham chiếu immutable digest.
-- Tỷ lệ vendor integration có owner và access review.
-- Tỷ lệ secret có inventory và thời hạn.
+- Percentage of repositories with owners and branch protection.
+- Percentage of pipelines with dedicated runner identities.
+- Percentage of production artifacts with SBOMs.
+- Percentage of artifacts with verified signatures and provenance.
+- Percentage of deployments referencing immutable digests.
+- Percentage of vendor integrations with owners and access reviews.
+- Percentage of secrets inventoried with expiration dates.
 
-### 13.2. Chỉ số rủi ro và remediation
+### 13.2. Risk and Remediation Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Unowned supply chain assets | Tài sản chuỗi cung ứng chưa có owner |
-| Overprivileged identities | Danh tính có quyền vượt nhu cầu |
-| Unverified production artifacts | Artifact production thiếu bằng chứng xác minh |
-| Dependency findings | Lỗ hổng hoặc package risk chưa xử lý |
-| Runner isolation coverage | Tỷ lệ runner đáp ứng ranh giới tin cậy |
-| Token revocation time | Thời gian thu hồi credential khi có sự cố |
-| Remediation SLA compliance | Tỷ lệ finding xử lý đúng hạn |
-| Provenance coverage | Tỷ lệ artifact truy xuất được source và builder |
-| Vendor access review coverage | Tỷ lệ tích hợp vendor đã review quyền |
+| Unowned supply chain assets | Supply chain assets lacking owners |
+| Overprivileged identities | Identities holding privileges exceeding need |
+| Unverified production artifacts | Production artifacts lacking verification evidence |
+| Dependency findings | Unresolved vulnerabilities or package risks |
+| Runner isolation coverage | Percentage of runners meeting trust boundaries |
+| Token revocation time | Time required to revoke credentials during incidents |
+| Remediation SLA compliance | Percentage of findings resolved on schedule |
+| Provenance coverage | Percentage of artifacts traceable to source and builder |
+| Vendor access review coverage | Percentage of vendor integrations with reviewed access |
 
-Không chỉ đo số lượng finding. Một chuỗi cung ứng có ít finding nhưng thiếu inventory, provenance và audit vẫn có thể có rủi ro cao.
+Do not measure finding counts alone. A supply chain reporting few findings while lacking inventory, provenance, and audits may still harbor severe risk.
 
-### 13.3. Báo cáo cho các nhóm
+### 13.3. Reporting to Stakeholders
 
-- **Development:** dependency, source, review và hướng sửa.
-- **DevOps / Platform:** runner, registry, artifact, deployment identity và policy.
-- **Security / SOC:** attack path, dấu hiệu compromise, token và audit.
-- **Vendor owner:** quyền truy cập, dữ liệu chia sẻ và nghĩa vụ thông báo.
-- **Management:** rủi ro trọng yếu, owner, thời hạn và quyết định cần phê duyệt.
+- **Development:** dependencies, source, reviews, and fix guidance.
+- **DevOps / Platform:** runners, registries, artifacts, deployment identities, and policies.
+- **Security / SOC:** attack paths, compromise indicators, tokens, and audits.
+- **Vendor owners:** access rights, shared data, and notification obligations.
+- **Management:** material risks, owners, deadlines, and decisions needing approval.
 
-## 14. Kết quả thực hành và hồ sơ bàn giao
+## 14. Practice Outcomes and Handover Package
 
-Một đánh giá hoàn chỉnh cần bàn giao:
+A complete assessment should deliver:
 
-- Inventory tài sản và danh tính.
-- Sơ đồ luồng source, dependency, artifact và deployment.
-- Danh sách trust relationship và quyền được cấp.
-- Attack path có bằng chứng và tác động.
-- Risk register có mức ưu tiên và owner.
-- Ma trận control hiện có và khoảng trống.
-- Remediation plan có deadline và validation criteria.
-- Bằng chứng test, audit và trạng thái ngoại lệ.
+- Asset and identity inventory.
+- Flow diagrams of source, dependencies, artifacts, and deployment.
+- List of trust relationships and granted privileges.
+- Attack paths with evidence and impacts.
+- Risk register with priorities and owners.
+- Matrix of existing controls and gaps.
+- Remediation plan with deadlines and validation criteria.
+- Test evidence, audit evidence, and exception statuses.
 
-### 14.1. Tiêu chí hoàn tất
+### 14.1. Completion Criteria
 
-Đánh giá được coi là hoàn tất khi:
+The assessment is considered complete when:
 
-- Phạm vi và nguồn dữ liệu đã được ghi.
-- Tài sản trọng yếu có owner.
-- Các luồng artifact và credential chính được mô tả.
-- Attack path có thể dẫn tới production được phân tích.
-- Finding có bằng chứng và mức ưu tiên.
-- Control đề xuất có liên hệ với nguyên nhân.
-- Kế hoạch có owner, thời hạn và cách kiểm chứng.
-- Rủi ro còn lại và ngoại lệ được ghi nhận.
+- Scope and data sources are documented.
+- Critical assets have owners.
+- Primary artifact and credential flows are described.
+- Attack paths capable of reaching production are analyzed.
+- Findings carry evidence and priorities.
+- Proposed controls tie directly to root causes.
+- Plans assign owners, deadlines, and verification methods.
+- Residual risks and exceptions are documented.
 
-## 15. Checklist đánh giá supply chain surface
+## 15. Supply Chain Surface Assessment Checklist
 
-- [ ] Đã xác định repository, developer identity và quyền maintainer.
-- [ ] Đã kiểm tra branch protection và review policy.
-- [ ] Đã kiểm kê dependency trực tiếp, bắc cầu và nguồn package.
-- [ ] Đã kiểm tra base image, action, plugin và build tool.
-- [ ] Đã đánh giá runner isolation, token permission và egress.
-- [ ] Đã kiểm kê secret, signing key và deployment identity.
-- [ ] Đã liên kết artifact với source commit và builder.
-- [ ] SBOM và provenance gắn với immutable digest.
-- [ ] Artifact được ký và xác minh trước deploy theo policy.
-- [ ] Production deploy chỉ dùng identity có quyền tối thiểu.
-- [ ] Vendor access có owner, scope, audit và quy trình revoke.
-- [ ] Attack path và blast radius được ghi bằng bằng chứng.
-- [ ] Remediation có owner, deadline và validation.
-- [ ] Có monitoring cho thay đổi source, runner, registry và deployment.
-- [ ] Có quy trình ứng phó khi package, key, builder hoặc vendor bị compromise.
+- [ ] Identified repositories, developer identities, and maintainer privileges.
+- [ ] Checked branch protections and review policies.
+- [ ] Inventoried direct/transitive dependencies and package sources.
+- [ ] Checked base images, actions, plugins, and build tools.
+- [ ] Evaluated runner isolation, token permissions, and egress.
+- [ ] Inventoried secrets, signing keys, and deployment identities.
+- [ ] Linked artifacts to source commits and builders.
+- [ ] Bound SBOMs and provenance to immutable digests.
+- [ ] Signed and verified artifacts prior to deployment per policy.
+- [ ] Restricted production deployments to least-privilege identities.
+- [ ] Ensured vendor access has owners, scopes, audits, and revocation workflows.
+- [ ] Documented attack paths and blast radii with evidence.
+- [ ] Assigned owners, deadlines, and validation to remediation items.
+- [ ] Enabled monitoring for source, runner, registry, and deployment changes.
+- [ ] Prepared incident procedures for compromised packages, keys, builders, or vendors.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Bài tập 1 — Runner dùng chung**
+**Exercise 1 — Shared Runner**
 
-Một runner chạy cả pull request từ nhánh chưa tin cậy và release production. Runner có thể đọc secret deploy. Hãy mô tả attack path và chọn ít nhất ba control để giảm blast radius.
+A runner executes both pull requests from untrusted branches and production releases. The runner can read deployment secrets. Describe the attack path and choose at least three controls to shrink the blast radius.
 
-**Gợi ý:** xem xét runner isolation, ephemeral runner, token theo job, secret chỉ cấp cho release workflow và tách build khỏi deploy. Xác minh bằng test permission và audit log.
+**Hint:** consider runner isolation, ephemeral runners, per-job tokens, scoping secrets strictly to release workflows, and separating build from deploy. Verify via permission tests and audit logs.
 
-**Bài tập 2 — Artifact không có provenance**
+**Exercise 2 — Artifact Lacking Provenance**
 
-Một image đang chạy production có chữ ký hợp lệ nhưng không có provenance gắn với source commit. Hãy xác định những gì chữ ký chứng minh và những bằng chứng còn thiếu.
+An image running in production has a valid signature yet lacks provenance linking it to a source commit. Identify what the signature proves and which evidence remains missing.
 
-**Gợi ý:** chữ ký gắn với digest và key ký. Cần xác minh key, builder identity, workflow, source commit, approval và artifact digest trước khi kết luận nguồn gốc đáng tin cậy.
+**Hint:** a signature binds to the digest and signing key. Verify the key, builder identity, workflow, source commit, approval, and artifact digest before trusting origin.
 
-**Bài tập 3 — Vendor access**
+**Exercise 3 — Vendor Access**
 
-Một vendor có API token không thời hạn và quyền đọc dữ liệu nhiều tenant. Hãy xây dựng kế hoạch giảm quyền mà không làm gián đoạn tích hợp.
+A vendor holds a non-expiring API token with read access across multiple tenants' data. Build a plan to reduce privileges without disrupting the integration.
 
-**Gợi ý:** xác định API và dữ liệu thực sự cần, tạo credential mới có scope giới hạn, chuyển consumer, kiểm thử, revoke token cũ, giám sát và cập nhật hợp đồng hoặc access review.
+**Hint:** determine required APIs and data, issue a new tightly scoped credential, migrate consumers, test, revoke the old token, monitor, and update contracts or access reviews.
 
-**Bài tập 4 — Lỗ hổng dependency**
+**Exercise 4 — Dependency Vulnerability**
 
-Một package bắc cầu có advisory nghiêm trọng nhưng chưa rõ có nằm trong artifact production hay không. Hãy xác định bằng chứng cần thu thập trước khi đóng hoặc ưu tiên finding.
+A transitive package carries a critical advisory, yet it is unclear whether it resides in production artifacts. Identify the evidence required before closing or prioritizing the finding.
 
-**Gợi ý:** đối chiếu lockfile, dependency graph, SBOM, image digest, runtime inventory, dải phiên bản bị ảnh hưởng và đường thực thi. Không đóng finding chỉ vì package không được khai báo trực tiếp.
+**Hint:** reconcile lockfiles, dependency graphs, SBOMs, image digests, runtime inventories, affected version ranges, and execution paths. Never close a finding solely because the package is not declared directly.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Đánh giá supply chain surface cần nhìn toàn bộ đường đi từ danh tính developer, source, dependency và build tới artifact, deployment, runtime và vendor. Inventory giúp xác định tài sản và owner; sơ đồ trust relationship cho thấy nơi quyền và dữ liệu đi qua; attack path giúp đánh giá blast radius; còn control phải được chọn theo nguyên nhân và kiểm chứng bằng bằng chứng. Việc kết hợp least privilege, runner isolation, dependency governance, SBOM, provenance, signature verification và vendor access review giúp giảm khả năng chuỗi cung ứng trở thành đường vào production và cải thiện khả năng ứng phó khi một mắt xích bị compromise.
+Assessing supply chain surface requires viewing the entire path from developer identities, source, dependencies, and builds through artifacts, deployments, runtime, and vendors. Inventories identify assets and owners; trust relationship diagrams reveal where privileges and data flow; attack paths gauge blast radius; and controls must align with root causes and be verified with evidence. Combining least privilege, runner isolation, dependency governance, SBOMs, provenance, signature verification, and vendor access reviews reduces the chance of the supply chain becoming an entry path to production and strengthens incident response when any link is compromised.

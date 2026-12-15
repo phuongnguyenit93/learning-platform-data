@@ -1,278 +1,278 @@
-# Permission theo màn hình: thiết kế quyền giao diện mà không bỏ quên quyền dữ liệu
+# Screen-Based Permissions: Designing UI Permissions Without Forgetting Data Permissions
 
-Một ứng dụng quản lý hóa đơn có các màn hình **Danh sách hóa đơn**, **Chi tiết hóa đơn**, **Duyệt hóa đơn**, **Báo cáo xuất dữ liệu** và **Quản lý thành viên**. Nhân viên kế toán có thể mở danh sách nhưng không được duyệt. Người phê duyệt được thấy nút **Duyệt** cho hóa đơn phù hợp nhưng không được tự duyệt hóa đơn do chính mình tạo. Quản trị viên tenant có thể mở màn hình phân quyền của tenant mình nhưng không được thay quyền tenant khác.
+An invoice management application has screens for **Invoice List**, **Invoice Detail**, **Approve Invoice**, **Export Reports**, and **Member Management**. Accounting staff can open the list but cannot approve. Approvers see the **Approve** button for eligible invoices but cannot self-approve invoices they created. Tenant administrators can open the permission screen for their own tenant but cannot alter permissions for another tenant.
 
-Nếu ứng dụng chỉ ẩn menu hoặc nút bấm để “phân quyền theo màn hình”, người dùng vẫn có thể tự nhập URL, dùng công cụ HTTP hoặc gọi API trực tiếp. Vì vậy, **permission theo màn hình** là một cách biểu diễn quyền và điều khiển trải nghiệm người dùng, **không phải ranh giới bảo mật duy nhất**.
+If an application merely hides menus or buttons as "screen-based authorization," users can still type URLs directly, use HTTP tools, or call APIs directly. Therefore, **screen-based permissions** are a way to represent permissions and control user experience, **not the sole security boundary**.
 
-Bài học thuộc chương **Permission model**, module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Nội dung kết nối việc điều khiển UI với mô hình authorization **subject – action – resource – context**, RBAC, ABAC, quyền trên từng đối tượng, tenant, thực thi ở server, quản lý policy, audit và kiểm thử truy cập.
+This lesson belongs to the **Permission model** chapter, module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. It connects UI control with the **subject – action – resource – context** authorization model, RBAC, ABAC, object-level permissions, multi-tenancy, server-side enforcement, policy governance, auditing, and access testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích permission theo màn hình và phân biệt nó với quyền truy cập API, quyền thực hiện hành động và quyền đọc/sửa tài nguyên.
-2. Phân biệt **navigation visibility**, **route access**, **component/action visibility** và **data authorization**.
-3. Xây dựng ánh xạ từ màn hình → hành động nghiệp vụ → API/worker → permission → phạm vi dữ liệu.
-4. Thiết kế quyền hiển thị theo role (RBAC) nhưng không bỏ qua thuộc tính tài nguyên (ABAC), owner, quan hệ chia sẻ và tenant.
-5. Thực hiện kiểm tra phía frontend để điều hướng và hiển thị đúng trạng thái, đồng thời bảo vệ backend bằng quyết định quyền bắt buộc.
-6. Xử lý deep link, refresh, SSR, nhiều tab, cache quyền, quyền bị thu hồi và PDP/role store unavailable.
-7. Kiểm tra các đường REST/GraphQL/export/bulk/job để tránh lỗ hổng truy cập dù UI đã ẩn chức năng.
-8. Xây dựng ma trận kiểm thử permission từ menu và route đến phản hồi HTTP, dữ liệu thực tế và audit.
+1. Explain screen-based permissions and distinguish them from API access rights, action execution rights, and resource read/write permissions.
+2. Distinguish **navigation visibility**, **route access**, **component/action visibility**, and **data authorization**.
+3. Build a mapping from screen -> business action -> API/worker -> permission -> data scope.
+4. Design display permissions by role (RBAC) without neglecting resource attributes (ABAC), ownership, sharing relationships, and tenants.
+5. Implement frontend checks for navigation and proper state display while protecting the backend with mandatory authorization decisions.
+6. Handle deep links, refreshes, SSR, multiple tabs, permission caching, revoked permissions, and PDP/role store unavailability.
+7. Inspect REST/GraphQL/export/bulk/job paths to prevent access vulnerabilities even when the UI hides features.
+8. Build a permission test matrix spanning menus and routes down to HTTP responses, actual data, and audit logs.
 
-## 2. Permission theo màn hình là gì?
+## 2. What Are Screen-Based Permissions?
 
-**Permission theo màn hình (screen-level permission)** là quy tắc xác định một chủ thể có được **nhìn thấy, truy cập hoặc sử dụng một trang/vùng chức năng giao diện** hay không. Một màn hình có thể là trang, tab, route, dashboard, module hoặc một phần ứng dụng.
+**Screen-level permission** is a rule determining whether a subject is allowed to **see, access, or use a UI page or functional region**. A screen may be a page, tab, route, dashboard, module, or section of an application.
 
-Các câu hỏi thường gặp:
+Common questions:
 
-- User có thấy mục **Hóa đơn** trong menu không?
-- User truy cập URL **/app/invoices/approval** có được mở trang không?
-- User có được nhìn nút **Export**, **Approve**, **Delete**?
-- Bảng trên trang hiển thị những hàng và cột nào?
-- Nút **Approve** có hoạt động với hóa đơn này hay không?
-- Nếu đang mở trang rồi bị thu hồi role, ứng dụng phản ứng thế nào?
+- Does the user see the **Invoices** item in the menu?
+- When visiting URL **/app/invoices/approval**, is the user allowed to open the page?
+- Can the user see the **Export**, **Approve**, or **Delete** button?
+- Which rows and columns appear in the table on the page?
+- Is the **Approve** button active for this specific invoice?
+- If a role is revoked while the page is open, how does the app respond?
 
-Các câu hỏi **không cùng một mức** và có thể đòi hỏi các policy khác nhau. Ví dụ, có quyền mở trang **Danh sách hóa đơn** không đồng nghĩa đọc được mọi hóa đơn của tenant; có quyền xem chi tiết không đồng nghĩa được xuất toàn bộ dữ liệu.
+These questions are **not at the same level** and may require different policies. For instance, permission to open the **Invoice List** page does not mean reading every invoice in the tenant; permission to view details does not mean exporting all data.
 
-### 2.1. Từ “màn hình” đến “tài nguyên” trong authorization
+### 2.1. From "Screen" to "Resource" in Authorization
 
-Trong UI, ta thường đặt tên màn hình theo khả năng điều hướng: **invoices.list**, **invoices.detail**, **invoices.approval**, **reports.export**, **settings.members**. Nhưng tài nguyên cần bảo vệ ở server có thể là:
+In UI design, screens are often named by navigation capabilities: **invoices.list**, **invoices.detail**, **invoices.approval**, **reports.export**, **settings.members**. Yet the real resources requiring protection on the server may be:
 
-| Bề mặt UI | Resource thật được xử lý | Action quan trọng |
+| UI surface | Actual resource handled | Key action |
 |---|---|---|
-| Danh sách hóa đơn | InvoiceCollection | invoice:list |
-| Chi tiết hóa đơn | Invoice I-500 | invoice:read |
-| Nút Duyệt | Invoice I-500 | invoice:approve |
-| Nút Xuất CSV | InvoiceCollection / ExportJob | invoice:export |
-| Màn hình thành viên | TenantMembershipCollection | member:list |
-| Nút gán role | RoleAssignment trong tenant | role:assign:tenant |
+| Invoice list | InvoiceCollection | invoice:list |
+| Invoice detail | Invoice I-500 | invoice:read |
+| Approve button | Invoice I-500 | invoice:approve |
+| Export CSV button | InvoiceCollection / ExportJob | invoice:export |
+| Members screen | TenantMembershipCollection | member:list |
+| Assign role button | RoleAssignment in tenant | role:assign:tenant |
 
-**Màn hình thường là một “điểm vào” chứa nhiều hành động**, không phải chính tài nguyên nghiệp vụ. Mỗi hành động có thể cần một quyền riêng và có thể trả dữ liệu thuộc phạm vi khác nhau.
+**A screen is usually an "entry point" containing multiple actions**, not the business resource itself. Each action may require its own permission and return differently scoped data.
 
-### 2.2. Vì sao không nên biến mọi màn hình thành một quyền duy nhất?
+### 2.2. Why Not Turn Every Screen Into a Single Permission?
 
-Một permission **screen:invoices:open** chỉ trả lời được câu hỏi vào màn hình. Nếu trên trang đó có nút **Duyệt**, **Xóa**, **Xuất**, cấp quyền mở màn hình không tự cấp những action này.
+A permission like **screen:invoices:open** only answers the question of entering the screen. If that page contains **Approve**, **Delete**, and **Export** buttons, granting screen open access does not automatically grant those actions.
 
-Ngược lại, người dùng có permission **invoice:read** có thể được API phục vụ dữ liệu cho ứng dụng di động hoặc workflow khác, dù sản phẩm web không hiển thị một route cụ thể. Thiết kế phải phân biệt **quyền nghiệp vụ** và **khả năng điều hướng của từng client**.
+Conversely, a user with **invoice:read** permission might be served data via API for a mobile app or another workflow even if the web product does not display a specific route. The design must distinguish **business permissions** from **navigation capabilities of individual clients**.
 
-## 3. Bốn lớp quyền trên một màn hình
+## 3. Four Permission Layers on a Screen
 
-Một thiết kế hữu ích phân tách thành bốn lớp:
+A useful design separates permissions into four layers:
 
-| Lớp | Câu hỏi | Ví dụ | Ranh giới bảo mật |
+| Layer | Question | Example | Security boundary |
 |---|---|---|---|
-| **1. Menu/navigation** | Có hiện lối vào không? | Ẩn menu Báo cáo | Chủ yếu là trải nghiệm |
-| **2. Route/screen access** | Có cho xem trang và tải module UI không? | Chặn route /app/settings/members | Hỗ trợ điều hướng; cần server bảo vệ dữ liệu |
-| **3. Action/component access** | Có hiện/cho bấm chức năng không? | Ẩn hoặc disable nút Approve | Hỗ trợ UX; server phải kiểm tra action |
-| **4. Data/resource access** | Có đọc/sửa dữ liệu cụ thể không? | Chỉ thấy Invoice cùng tenant và trong quyền | **Bắt buộc thực thi tại server/nguồn dữ liệu tin cậy** |
+| **1. Menu/navigation** | Show the entry link? | Hide Reports menu | Primarily UX |
+| **2. Route/screen access** | Allow viewing page and loading UI module? | Block route /app/settings/members | Navigation aid; server must protect data |
+| **3. Action/component access** | Show/enable the feature button? | Hide or disable Approve button | UX aid; server must check the action |
+| **4. Data/resource access** | Read/edit specific data? | Only see Invoices in same tenant and within permission | **Mandatory enforcement at server/trusted data source** |
 
 ~~~mermaid
 flowchart TD
-    A["Principal đã xác thực"] --> B["Menu: màn hình có hiển thị?"]
-    B --> C["Route: có thể truy cập trang?"]
-    C --> D["Action: nút/tab có hiển thị?"]
-    D --> E["PEP tại API/Service"]
-    E --> F{"Policy trên action + resource + context"}
-    F -- "Permit" --> G["Trả dữ liệu/thực thi thao tác trong scope"]
-    F -- "Deny/Indeterminate" --> H["Không tiết lộ hoặc thay đổi dữ liệu"]
+    A["Authenticated principal"] --> B["Menu: is screen visible?"]
+    B --> C["Route: can access page?"]
+    C --> D["Action: is button/tab visible?"]
+    D --> E["PEP at API/Service"]
+    E --> F{"Policy on action + resource + context"}
+    F -- "Permit" --> G["Return data/execute operation within scope"]
+    F -- "Deny/Indeterminate" --> H["Do not reveal or alter data"]
 ~~~
 
-**Quan trọng:** Nút không hiển thị không chứng minh API an toàn. Ngược lại, một API có authorization tốt vẫn phải hoạt động an toàn ngay khi client là ứng dụng không có menu, như CLI, mobile app hoặc background worker.
+**Important:** A hidden button does not prove an API is secure. Conversely, an API with good authorization must still work safely even when the client has no menu at all, such as a CLI, mobile app, or background worker.
 
-### 3.1. “Ẩn”, “vô hiệu hóa” và “từ chối” khác nhau
+### 3.1. "Hide," "Disable," and "Deny" Are Different
 
-- **Ẩn (hide):** Không render một phần UI. Phù hợp khi người dùng không có bất kỳ tác vụ nào liên quan; không phải biện pháp bảo mật.
-- **Vô hiệu hóa (disable):** Hiển thị chức năng nhưng không thể bấm; có thể kèm lý do như “chỉ hóa đơn pending mới được duyệt”. Không nên công khai lý do tiết lộ thông tin nhạy cảm.
-- **Chặn route (route guard):** Hiển thị trang 403 hoặc điều hướng tới nơi phù hợp. Không thay thế policy ở API.
-- **Từ chối tại server:** Trả 403/404 hoặc lỗi tương ứng trước khi thực thi, không tiết lộ dữ liệu hay tạo side effect.
+- **Hide:** Do not render a UI element. Appropriate when the user has no related tasks; not a security measure.
+- **Disable:** Show the control as unclickable; may include a reason such as "only pending invoices can be approved." Avoid exposing reasons that leak sensitive information.
+- **Route guard:** Display a 403 page or redirect appropriately. Does not replace API policies.
+- **Server-side denial:** Return 403/404 or an appropriate error before execution, leaking no data and creating no side effects.
 
-Tùy sản phẩm, không có một chuẩn duy nhất buộc mọi quyền thiếu phải ẩn hay disable. Quyết định UX phải nhất quán, dễ tiếp cận và tránh đưa thông tin không được phép vào DOM, source HTML hoặc payload.
+Depending on the product, there is no single standard dictating whether missing permissions should hide or disable UI elements. UX choices should be consistent, accessible, and avoid putting unauthorized data into the DOM, HTML source, or payloads.
 
-## 4. Ví dụ một ứng dụng SaaS nhiều tenant
+## 4. Example: A Multi-Tenant SaaS Application
 
-Giả sử SaaS có hai tenant **T-ALPHA** và **T-BETA**. Các role được gán theo tenant:
+Suppose a SaaS has two tenants **T-ALPHA** and **T-BETA**. Roles are assigned per tenant:
 
-| Principal | Role | Tenant | Tác vụ |
+| Principal | Role | Tenant | Task |
 |---|---|---|---|
-| An / U-17 | InvoiceViewer | T-ALPHA | Xem hóa đơn theo phạm vi được cấp |
-| Bình / U-29 | InvoiceApprover | T-ALPHA | Xem và duyệt hóa đơn hợp lệ |
-| Chi / U-34 | InvoiceExporter | T-ALPHA | Xuất tập hóa đơn được phép |
-| Dũng / U-70 | TenantRoleAdmin | T-BETA | Quản lý role thành viên T-BETA |
+| An / U-17 | InvoiceViewer | T-ALPHA | View invoices within granted scope |
+| Binh / U-29 | InvoiceApprover | T-ALPHA | View and approve eligible invoices |
+| Chi / U-34 | InvoiceExporter | T-ALPHA | Export permitted invoice sets |
+| Dung / U-70 | TenantRoleAdmin | T-BETA | Manage T-BETA member roles |
 
-Định nghĩa quyền đơn giản:
+Simple permission definitions:
 
 - **InvoiceViewer:** invoice:list, invoice:read.
 - **InvoiceApprover:** invoice:list, invoice:read, invoice:approve.
 - **InvoiceExporter:** invoice:list, invoice:read, invoice:export.
 - **TenantRoleAdmin:** member:list, role:assign:tenant, role:revoke:tenant.
 
-Ứng dụng có các màn hình **Hóa đơn**, **Duyệt**, **Xuất báo cáo** và **Quản lý thành viên**.
+The application has screens **Invoices**, **Approval**, **Export Reports**, and **Member Management**.
 
-| Màn hình | An Viewer | Bình Approver | Chi Exporter | Dũng Admin T-BETA |
+| Screen | An Viewer | Binh Approver | Chi Exporter | Dung Admin T-BETA |
 |---|---|---|---|---|
-| Hóa đơn ở T-ALPHA | Có | Có | Có | Không theo assignment hiện có |
-| Duyệt ở T-ALPHA | Không | Có | Không | Không |
-| Xuất báo cáo ở T-ALPHA | Không | Không | Có | Không |
-| Quản lý thành viên T-BETA | Không | Không | Không | Có |
+| Invoices in T-ALPHA | Yes | Yes | Yes | Not under current assignments |
+| Approval in T-ALPHA | No | Yes | No | No |
+| Export Reports in T-ALPHA | No | No | Yes | No |
+| Member Management T-BETA | No | No | No | Yes |
 
-Đây mới là **ma trận chức năng theo assignment**. Mỗi hóa đơn vẫn phải trải qua kiểm tra tenant, owner, trạng thái, quyền chia sẻ và điều kiện ABAC liên quan. Ví dụ Bình có quyền mở màn hình **Duyệt**, nhưng **không được tự duyệt** hóa đơn do Bình tạo.
+This is only the **functional matrix by assignment**. Each invoice must still go through tenant, owner, status, sharing permission, and relevant ABAC checks. For instance, Binh can open the **Approval** screen, yet **cannot self-approve** an invoice created by Binh.
 
-### 4.1. Cùng một user có nhiều tenant
+### 4.1. Same User Across Multiple Tenants
 
-Nếu Bình cũng được gán Viewer ở T-BETA thì khi chuyển active tenant:
+If Binh is also assigned Viewer in T-BETA, when switching active tenants:
 
-- Ở **T-ALPHA**, Bình có quyền duyệt theo policy.
-- Ở **T-BETA**, Bình chỉ có thể xem hóa đơn theo quyền Viewer.
-- Không được gộp **invoice:approve** của T-ALPHA vào T-BETA chỉ vì token chứa cả hai assignment.
+- In **T-ALPHA**, Binh has approval rights per policy.
+- In **T-BETA**, Binh can only view invoices under Viewer rights.
+- **invoice:approve** from T-ALPHA must not bleed into T-BETA just because a token carries both assignments.
 
-Mọi navigation capability trả về frontend phải được tính theo **tenant đã được xác minh**, không phải một tenantId bất kỳ do client gửi.
+All navigation capabilities returned to the frontend must be computed for the **verified active tenant**, not an arbitrary tenantId sent by the client.
 
-## 5. Thiết kế permission cho màn hình: hai mô hình
+## 5. Designing Screen Permissions: Two Models
 
-Có hai cách thiết kế hay gặp. Cần chọn có chủ đích thay vì trộn không kiểm soát.
+Two common design patterns exist. Choose intentionally rather than mixing uncontrollably.
 
-### 5.1. Mô hình A: Màn hình suy ra từ permission nghiệp vụ
+### 5.1. Model A: Screens Derived from Business Permissions
 
-Ví dụ:
+Example:
 
-| Screen ID | Điều kiện cho hiện route/menu |
+| Screen ID | Condition to show route/menu |
 |---|---|
-| invoices.list | Có invoice:list |
-| invoices.detail | Có invoice:read, nhưng vẫn phải kiểm tra từng invoice |
-| invoices.approval | Có invoice:approve trong tenant hiện hành |
-| reports.export | Có invoice:export |
-| settings.members | Có member:list |
+| invoices.list | Has invoice:list |
+| invoices.detail | Has invoice:read, yet still checks each invoice |
+| invoices.approval | Has invoice:approve in current tenant |
+| reports.export | Has invoice:export |
+| settings.members | Has member:list |
 
-Ưu điểm: giảm trùng lặp giữa cấu hình UI và quyền nghiệp vụ; đổi permission dễ phản ánh trên màn hình. Nhược điểm: một số màn hình có nhiều tính năng và không có một permission nào đại diện đầy đủ.
+Advantage: reduces duplication between UI configuration and business permissions; permission changes easily reflect on screen. Disadvantage: some screens combine many features with no single representative permission.
 
-Đối với các trang tổng hợp, có thể định nghĩa điều kiện **any-of** hoặc **all-of** rõ ràng:
+For composite pages, explicit **any-of** or **all-of** conditions can be defined:
 
-- Trang có tab Xem và Duyệt: có thể mở nếu có **invoice:read hoặc invoice:approve**.
-- Trang cấu hình hành động nguy hiểm: chỉ mở khi có **policy:read và policy:manage:tenant** nếu nghiệp vụ yêu cầu đủ cả hai.
+- Page with View and Approve tabs: opens if user has **invoice:read or invoice:approve**.
+- Dangerous configuration page: opens only if user has **policy:read and policy:manage:tenant** when business requires both.
 
-Không dùng một phép OR thiếu kiểm soát để mở rộng quyền ở các API phía sau.
+Do not use an unchecked OR condition to broaden permissions on backend APIs.
 
-### 5.2. Mô hình B: Permission giao diện riêng
+### 5.2. Model B: Dedicated UI Permissions
 
-Ví dụ:
+Example:
 
-- ui:invoices:open — Cho vào trang hóa đơn.
-- ui:billing-dashboard:open — Cho vào dashboard.
-- ui:tenant-settings:open — Cho vào trang cấu hình tenant.
+- ui:invoices:open — Allows entering the invoices page.
+- ui:billing-dashboard:open — Allows entering the dashboard.
+- ui:tenant-settings:open — Allows entering the tenant settings page.
 
-Ưu điểm: tách mục đích điều hướng khỏi quyền thao tác dữ liệu, hữu ích cho sản phẩm có nhiều client hoặc workflow riêng. Nhược điểm: dễ tạo hai nguồn sự thật lệch nhau nếu người dùng có quyền mở trang nhưng không có quyền đọc nội dung, hoặc ngược lại.
+Advantage: decouples navigation intent from data operation permissions, useful for products with multiple clients or custom workflows. Disadvantage: easy to create two diverging sources of truth where a user can open a page but lacks permission to read its contents, or vice versa.
 
-**Quy tắc không được phá:** **ui:invoices:open không tự cấp invoice:read**; cũng không cho phép invoice:approve, export hoặc quyền truy cập cross-tenant.
+**Unbreakable rule:** **ui:invoices:open does not automatically grant invoice:read**; nor does it grant invoice:approve, export, or cross-tenant access.
 
-Nếu chọn mô hình B, cần tài liệu hóa quan hệ giữa quyền mở trang và action/data. Khi cấp quyền UI, hãy kiểm tra sản phẩm sẽ hiển thị trạng thái nào nếu user không có permission nghiệp vụ tương ứng.
+If choosing Model B, document the relationship between screen-open permissions and actions/data. When granting UI permissions, check what state the product displays if a user lacks the corresponding business permission.
 
-## 6. Ma trận ánh xạ Screen → Action → API → Resource
+## 6. Screen -> Action -> API -> Resource Mapping Matrix
 
-Để không bỏ sót lỗ hổng, mỗi màn hình nên có một **permission map**.
+To avoid missing vulnerabilities, each screen should have a **permission map**.
 
-| Screen/Component | Action nghiệp vụ | API/đường thực thi | Resource / scope | PEP bắt buộc |
+| Screen/Component | Business action | API/execution path | Resource / scope | Mandatory PEP |
 |---|---|---|---|---|
-| Hóa đơn / Bảng danh sách | invoice:list | GET /api/invoices | Tập hóa đơn được phép | Query service phải lọc tenant/item |
-| Hóa đơn / Xem chi tiết | invoice:read | GET /api/invoices/:id | Invoice cụ thể | Server kiểm tra object |
-| Duyệt / Nút Approve | invoice:approve | POST /api/invoices/:id/approve | Invoice pending | Handler + cập nhật có điều kiện |
-| Báo cáo / Nút Export | invoice:export | POST /api/invoices/export | InvoiceCollection + ExportJob | Service và worker |
-| Thành viên / Danh sách | member:list | GET /api/tenants/:id/members | TenantMembershipCollection | Chặn cross-tenant |
-| Thành viên / Gán role | role:assign:tenant | POST /api/tenants/:id/roles | RoleAssignment | Kiểm tra actor, target role và tenant |
+| Invoices / List table | invoice:list | GET /api/invoices | Permitted set of invoices | Query service must filter tenant/item |
+| Invoices / View detail | invoice:read | GET /api/invoices/:id | Specific Invoice | Server checks object |
+| Approval / Approve button | invoice:approve | POST /api/invoices/:id/approve | Pending Invoice | Handler + conditional update |
+| Reports / Export button | invoice:export | POST /api/invoices/export | InvoiceCollection + ExportJob | Service and worker |
+| Members / List | member:list | GET /api/tenants/:id/members | TenantMembershipCollection | Block cross-tenant |
+| Members / Assign role | role:assign:tenant | POST /api/tenants/:id/roles | RoleAssignment | Check actor, target role, and tenant |
 
-Bảng này cần được cập nhật khi thêm route, mutation GraphQL hoặc worker mới. **Không chỉ có kiểm tra permission trên route web**; mỗi API thực hiện một action phải có chính sách tương ứng.
+This table must be updated whenever adding new routes, GraphQL mutations, or workers. **Do not only check permissions on web routes**; every API executing an action must have a corresponding policy.
 
-### 6.1. Mỗi màn hình có thể chứa nhiều “vùng dữ liệu”
+### 6.1. One Screen Can Contain Multiple "Data Regions"
 
-Ví dụ trang Chi tiết hóa đơn gồm:
+For example, the Invoice Detail page includes:
 
-- Header: mã hóa đơn, trạng thái, tên khách hàng.
-- Tab Chi tiết dòng hàng.
-- Tab Ghi chú nội bộ.
-- Nút Tải chứng từ.
-- Nút Duyệt và Xóa.
+- Header: invoice code, status, customer name.
+- Line Items tab.
+- Internal Notes tab.
+- Download Supporting Document button.
+- Approve and Delete buttons.
 
-Không thể suy rằng user có **invoice:read** thì được xem ghi chú nội bộ, file đính kèm nhạy cảm hoặc thực hiện approve/delete. Có thể cần các permission **invoice:read:internal_notes**, **invoice:attachment:download**, **invoice:approve**, **invoice:delete** hoặc policy theo trường.
+Do not infer that a user with **invoice:read** can view internal notes, sensitive attachments, or perform approve/delete. Separate permissions like **invoice:read:internal_notes**, **invoice:attachment:download**, **invoice:approve**, **invoice:delete**, or field-level policies may be needed.
 
-**Frontend chỉ nên nhận những trường đã được server cho phép.** Không gửi toàn bộ JSON rồi ẩn vài field bằng CSS, vì dữ liệu đã nằm trong response/DOM.
+**The frontend should receive only fields already permitted by the server.** Do not send the entire JSON and hide a few fields via CSS, as the data is already inside the response/DOM.
 
-## 7. Luồng kiểm tra quyền cho một màn hình
+## 7. Permission Verification Flow for a Screen
 
-Mô hình hợp lý khi người dùng mở màn hình:
+Reasonable flow when a user opens a screen:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant UI as Frontend
     participant API as Backend/PEP
     participant P as PDP/Policy
     participant DB as Database
 
-    U->>UI: Mở /app/invoices
-    UI->>API: GET /api/me/capabilities (đã xác thực)
-    API->>P: Tính capability trong active tenant
-    P-->>API: Permission ứng viên có scope
-    API-->>UI: Những màn hình/action được hiển thị
-    UI->>UI: Render menu và route phù hợp
+    U->>UI: Open /app/invoices
+    UI->>API: GET /api/me/capabilities (authenticated)
+    API->>P: Compute capabilities in active tenant
+    P-->>API: Scoped candidate permissions
+    API-->>UI: Screens/actions to display
+    UI->>UI: Render appropriate menus and routes
     UI->>API: GET /api/invoices
-    API->>DB: Truy vấn với tenant và item policy
-    DB-->>API: Dữ liệu được phép
-    API-->>UI: Danh sách + metadata đã lọc
-    U->>UI: Nhấn Approve trên I-500
+    API->>DB: Query with tenant and item policy
+    DB-->>API: Permitted data
+    API-->>UI: Filtered list + metadata
+    U->>UI: Click Approve on I-500
     UI->>API: POST /api/invoices/I-500/approve
     API->>P: Check subject, approve, I-500, context
-    P-->>API: Permit hoặc Deny
-    API-->>UI: Kết quả sau thực thi có kiểm soát
+    P-->>API: Permit or Deny
+    API-->>UI: Result after controlled execution
 ~~~
 
-**Capability dùng cho UI là một gợi ý đã được server tính toán**, không phải một **ủy quyền vĩnh viễn**. Một yêu cầu API sau đó vẫn phải kiểm tra quyền hiện hành của chủ thể, tài nguyên và ngữ cảnh.
+**Capabilities used by the UI are a server-computed hint**, not a **permanent authorization**. A subsequent API call must still evaluate current permissions of the subject, resource, and context.
 
-Không suy rằng **/api/me/capabilities** chứa sẵn tất cả quyết định theo từng object. Với số lượng hóa đơn lớn, quyền từng hóa đơn thường được đánh giá trong truy vấn hoặc khi thao tác cụ thể.
+Do not assume **/api/me/capabilities** pre-computes every per-object decision. With large numbers of invoices, per-invoice permissions are usually evaluated during queries or upon specific operations.
 
-### 7.1. PEP, PDP, PAP và PIP
+### 7.1. PEP, PDP, PAP, and PIP
 
-- **PEP:** API handler, service hoặc database boundary chặn thao tác khi chưa được phép.
-- **PDP:** Đánh giá quyền theo subject, action, resource, context.
-- **PAP:** Nơi quản lý và phát hành policy/role definitions, có review/version.
-- **PIP:** Nguồn thuộc tính như membership, owner, status, tenant, classification.
+- **PEP:** API handler, service, or database boundary blocking operations when unauthorized.
+- **PDP:** Evaluates permissions given subject, action, resource, context.
+- **PAP:** Manages and publishes policies/role definitions with review/versioning.
+- **PIP:** Source of attributes such as membership, owner, status, tenant, classification.
 
-Các thành phần có thể cùng nằm trong một ứng dụng. Trách nhiệm phải rõ: **UI không được thay PEP**, và PDP trả Permit cho action nào thì PEP chỉ thực thi action đó trong phạm vi đã quyết định.
+These components may reside within a single application. Responsibilities must be clear: **the UI must not replace the PEP**, and whichever action the PDP returns Permit for, the PEP executes only that action within the decided scope.
 
-## 8. Ví dụ cấu hình menu và capability
+## 8. Menu Configuration and Capability Examples
 
-Một bản cấu hình menu minh họa:
+An illustrative menu configuration:
 
 ~~~yaml
 screens:
   - id: invoices.list
     route: /app/invoices
-    label: Hóa đơn
+    label: Invoices
     visibleIfAny:
       - invoice:list
 
   - id: invoices.approval
     route: /app/invoices/approval
-    label: Duyệt hóa đơn
+    label: Approve Invoices
     visibleIfAll:
       - invoice:approve
 
   - id: reports.export
     route: /app/reports/export
-    label: Xuất báo cáo
+    label: Export Reports
     visibleIfAll:
       - invoice:export
 
   - id: settings.members
     route: /app/settings/members
-    label: Quản lý thành viên
+    label: Member Management
     visibleIfAll:
       - member:list
 ~~~
 
-Đây là **định dạng minh họa cho UI**, không phải DSL mặc định của một thư viện. Danh sách **visibleIfAny/visibleIfAll** thể hiện điều kiện điều hướng. Điều kiện item-level như “không được tự duyệt” phải được kiểm tra **khi có invoice thực tế**, không gói gọn trong cấu hình menu.
+This is an **illustrative format for the UI**, not a default DSL of any specific library. **visibleIfAny/visibleIfAll** lists express navigation conditions. Item-level conditions such as "no self-approval" must be checked **when an actual invoice is present**, not packed into menu config.
 
-### 8.1. Capability response từ backend
+### 8.1. Capability Response from Backend
 
-Ví dụ server trả về khả năng UI của U-29 trong T-ALPHA:
+Example of the server returning UI capabilities for U-29 in T-ALPHA:
 
 ~~~json
 {
@@ -290,13 +290,13 @@ Ví dụ server trả về khả năng UI của U-29 trong T-ALPHA:
 }
 ~~~
 
-Response chỉ nhằm giúp frontend chọn màn hình và action để hiển thị. Nó không chứa danh sách ID các hóa đơn mà user được phép duyệt, vì quyết định còn tùy resource.createdBy, trạng thái và điều kiện tenant.
+The response only helps the frontend decide which screens and actions to render. It does not contain the list of invoice IDs the user is allowed to approve, because decisions also depend on resource.createdBy, status, and tenant conditions.
 
-**Đừng tin một capability object từ client trong API nghiệp vụ.** Nếu client gửi **actions: ["invoice:approve"]** trong body, đó không phải bằng chứng quyền.
+**Never trust a capability object sent by the client in business APIs.** If a client sends **actions: ["invoice:approve"]** in the request body, that is not proof of permission.
 
-## 9. Ví dụ frontend TypeScript/React: ẩn menu và bảo vệ route
+## 9. TypeScript/React Frontend Example: Hiding Menus and Guarding Routes
 
-Giả định UI nhận capability response từ API đã xác thực. Mọi action được server kiểm tra lại.
+Assume the UI receives the capability response from an authenticated API. Every action is re-checked by the server.
 
 ~~~tsx
 type ScreenId =
@@ -319,20 +319,20 @@ type MenuItem = {
 };
 
 const menu: readonly MenuItem[] = [
-  { id: "invoices.list", label: "Hóa đơn", path: "/app/invoices" },
+  { id: "invoices.list", label: "Invoices", path: "/app/invoices" },
   {
     id: "invoices.approval",
-    label: "Duyệt hóa đơn",
+    label: "Approve Invoices",
     path: "/app/invoices/approval"
   },
   {
     id: "reports.export",
-    label: "Xuất báo cáo",
+    label: "Export Reports",
     path: "/app/reports/export"
   },
   {
     id: "settings.members",
-    label: "Thành viên",
+    label: "Members",
     path: "/app/settings/members"
   }
 ];
@@ -350,7 +350,7 @@ function Navigation({
   capabilities: ScreenCapabilities;
 }) {
   return (
-    <nav aria-label="Điều hướng chính">
+    <nav aria-label="Main navigation">
       {menu
         .filter((item) => canOpenScreen(capabilities, item.id))
         .map((item) => (
@@ -371,24 +371,24 @@ function ProtectedScreen({
   screen: ScreenId;
   children: React.ReactNode;
 }) {
-  // null: quyền chưa tải. Không hiển thị dữ liệu bảo vệ.
-  if (!capabilities) return <p>Đang kiểm tra quyền...</p>;
+  // null: permissions not yet loaded. Do not show protected data.
+  if (!capabilities) return <p>Checking permissions...</p>;
   if (!canOpenScreen(capabilities, screen)) {
-    return <p>Không có quyền mở màn hình này.</p>;
+    return <p>You do not have permission to open this screen.</p>;
   }
   return <>{children}</>;
 }
 ~~~
 
-**Ý nghĩa ví dụ:** Frontend dùng danh sách screen từ backend để quyết định menu/route. Tuy nhiên, người dùng vẫn có thể sửa JavaScript, tự điều hướng hoặc gọi API. **Kiểm tra frontend chỉ phục vụ UX; không phải một bước quyết định quyền bắt buộc của tài nguyên**.
+**Point of the example:** The frontend uses the screen list from the backend to decide menus/routes. However, a user can still modify JavaScript, navigate manually, or call APIs. **Frontend checks only serve UX; they are not a mandatory authorization decision step for resources**.
 
-### 9.1. Ẩn nút Approve theo capability và trạng thái
+### 9.1. Hiding the Approve Button by Capability and State
 
 ~~~tsx
 type InvoicePreview = {
   id: string;
   status: "pending" | "approved" | "paid";
-  canApprove: boolean; // Hint do backend tính cho object hiện hành
+  canApprove: boolean; // Hint computed by backend for the current object
 };
 
 function InvoiceActions({
@@ -399,37 +399,37 @@ function InvoiceActions({
   onApprove: (id: string) => void;
 }) {
   return (
-    <section aria-label="Thao tác hóa đơn">
+    <section aria-label="Invoice actions">
       {invoice.canApprove ? (
         <button onClick={() => onApprove(invoice.id)}>
-          Duyệt
+          Approve
         </button>
       ) : (
-        <span>Không có thao tác duyệt khả dụng</span>
+        <span>No approval action available</span>
       )}
     </section>
   );
 }
 ~~~
 
-Trong ví dụ này, **canApprove** do backend tính trên invoice tại thời điểm trả dữ liệu, nhưng chỉ là **hint có thể lỗi thời**. Khi người dùng nhấn nút, API **POST approve** phải đánh giá lại permission, tenant, creator/status và các rule mới nhất; không được tin field canApprove gửi từ client.
+In this example, **canApprove** is computed by the backend on the invoice when returning data, but it is only a **potentially stale hint**. When the user clicks the button, the **POST approve** API must re-evaluate permission, tenant, creator/status, and the latest rules; never trust a canApprove field sent from the client.
 
-Nếu UI hiện nút sau khi permission bị thu hồi, backend phải vẫn Deny. Frontend có thể làm mới dữ liệu/quyền và hiển thị thông điệp phù hợp.
+If the UI shows the button after a permission was revoked, the backend must still Deny. The frontend can refresh data/permissions and display an appropriate message.
 
-### 9.2. Phân biệt Loading, Forbidden và Error
+### 9.2. Distinguishing Loading, Forbidden, and Error
 
-Không nên mặc định **capabilities = []** khi chưa tải xong rồi hiện một trang 403 giả. Có ít nhất bốn trạng thái:
+Do not default **capabilities = []** before loading finishes and flash a fake 403 page. There are at least four states:
 
-1. **Loading:** Đang xác minh phiên/tenant và tải khả năng.
-2. **Allowed:** Có capability UI hợp lệ cho active tenant.
-3. **Forbidden:** Đã đánh giá thành công và không có quyền mở màn hình.
-4. **Unavailable/Error:** Không lấy được capability vì mạng hoặc policy service lỗi.
+1. **Loading:** Verifying session/tenant and loading capabilities.
+2. **Allowed:** Valid UI capability exists for active tenant.
+3. **Forbidden:** Evaluated successfully and lacks permission to open the screen.
+4. **Unavailable/Error:** Failed to fetch capabilities due to network or policy service error.
 
-Khi Loading/Error, không render nội dung nhạy cảm. Với Error, cho phép thử lại hoặc hiển thị trang tạm thời; **không đoán quyền**. Chức năng công khai có policy riêng có thể tiếp tục hoạt động độc lập.
+During Loading/Error, do not render sensitive content. On Error, allow retry or show a temporary page; **do not guess permissions**. Public features with separate policies can continue operating independently.
 
-## 10. Backend vẫn phải quyết định trên từng API
+## 10. Backend Must Still Decide on Every API
 
-Giả định U-29 là Approver ở T-ALPHA. Một người có thể bypass route guard bằng lệnh HTTP gọi trực tiếp:
+Suppose U-29 is an Approver in T-ALPHA. Someone can bypass the route guard by issuing an HTTP request directly:
 
 ~~~http
 POST /api/invoices/I-500/approve HTTP/1.1
@@ -439,14 +439,14 @@ Content-Type: application/json
 {"tenantId":"T-BETA","approvedBy":"U-29"}
 ~~~
 
-Nếu backend tin **tenantId/approvedBy** trong body và chỉ kiểm tra UI capability, có thể xảy ra truy cập trái phép. Server cần lấy principal đã xác thực, tenant đang hoạt động được xác minh và invoice từ nguồn dữ liệu tin cậy.
+If the backend trusts **tenantId/approvedBy** in the body and checks only UI capabilities, unauthorized access can occur. The server must obtain the authenticated principal, verified active tenant, and invoice from trusted data sources.
 
-### 10.1. Ví dụ API TypeScript/Express (minh họa)
+### 10.1. TypeScript/Express API Example (Illustrative)
 
 ~~~ts
 type Principal = {
   userId: string;
-  activeTenantId: string; // Membership đã xác minh từ server
+  activeTenantId: string; // Server-verified membership
 };
 
 type Invoice = {
@@ -468,7 +468,7 @@ app.post(
   async (req, res) => {
     const subject = req.principal as Principal;
 
-    // Resource lookup được giới hạn bằng tenant đã xác minh.
+    // Resource lookup is scoped by the verified tenant.
     const invoice: Invoice | null = await invoices.findMetadata({
       id: req.params.id,
       tenantId: subject.activeTenantId
@@ -498,7 +498,7 @@ app.post(
       return res.status(403).json({ code: "ACCESS_DENIED" });
     }
 
-    // UPDATE điều kiện ngăn hành động trên trạng thái tài nguyên cũ.
+    // Conditional UPDATE prevents acting on stale resource state.
     const updated = await invoices.approvePending({
       id: invoice.id,
       tenantId: subject.activeTenantId,
@@ -514,15 +514,15 @@ app.post(
 );
 ~~~
 
-**Giới hạn:** Đây là cấu trúc giảng giải, không phải ứng dụng chạy ngay. **authorization.decide** phải đánh giá quyền ở đúng tenant, trạng thái và rule không tự duyệt; **invoices.approvePending** cần hiện thực bằng truy vấn có điều kiện hoặc transaction. Cần bổ sung audit, xác thực đầu vào, chống replay/idempotency và ràng buộc những thuộc tính có thể thay đổi giữa lúc kiểm tra và cập nhật.
+**Limitations:** This is a pedagogical structure, not a drop-in application. **authorization.decide** must evaluate permissions for the right tenant, status, and anti-self-approval rule; **invoices.approvePending** must be implemented via conditional queries or transactions. Auditing, input validation, anti-replay/idempotency, and constraints on attributes that may change between check and update must be added.
 
-Đoạn code vẫn phải an toàn khi client **không hề gọi trang UI**. Quyết định Permit từ API không được phụ thuộc vào việc nút Approve có đang hiện trên màn hình hay không.
+This code must still be safe when the client **never visits the UI page**. A Permit decision from the API must not depend on whether the Approve button is currently visible on screen.
 
-### 10.2. API danh sách: lọc trước khi phân trang
+### 10.2. List APIs: Filter Before Pagination
 
-Có permission **invoice:list** không mặc định cho phép xem toàn bộ invoice trong tenant. Nếu user chỉ được xem hóa đơn do họ phụ trách, server phải tạo một **visibility scope** từ principal và policy, rồi query trong phạm vi đó.
+Having **invoice:list** permission does not by default allow viewing every invoice in the tenant. If a user may only view invoices they are responsible for, the server must construct a **visibility scope** from the principal and policy, then query within that scope.
 
-Ví dụ SQL minh họa cho user chỉ đọc invoice của mình trong tenant:
+Illustrative SQL for a user reading only their own invoices in a tenant:
 
 ~~~sql
 SELECT i.id, i.status, i.created_at, i.amount
@@ -534,283 +534,283 @@ ORDER BY i.created_at DESC, i.id DESC
 LIMIT :page_size;
 ~~~
 
-Hai biến **:verified_tenant_id** và **:verified_user_id** phải đến từ principal hoặc ngữ cảnh server đã xác minh, không từ query string có thể giả mạo. Nếu role cho phép đọc invoice được chia sẻ, query thực tế phải bổ sung quan hệ chia sẻ đúng scope.
+Both **:verified_tenant_id** and **:verified_user_id** must come from the verified principal or server context, not from spoofable query strings. If a role allows reading shared invoices, the real query must add properly scoped sharing relationships.
 
-**COUNT, facet, search, autocomplete, export và pagination** cũng phải dùng tập đã được cấp quyền; đừng tính **total** trên toàn tenant rồi chỉ lọc items vì metadata có thể làm lộ sự tồn tại của tài nguyên bị ẩn.
+**COUNT, facets, search, autocomplete, export, and pagination** must also operate on the authorized set; do not compute **total** across the whole tenant and only filter items, as metadata can leak the existence of hidden resources.
 
-## 11. Deep link, refresh và server-side rendering
+## 11. Deep Links, Refreshes, and Server-Side Rendering
 
-Một người dùng không nhất thiết đi qua menu. Họ có thể:
+Users do not necessarily enter through the menu. They may:
 
-- Nhập thẳng URL **/app/invoices/approval**.
-- Mở bookmark cũ.
-- Nhận một link chia sẻ từ đồng nghiệp.
-- Refresh trang đang xem.
-- Dùng nhiều tab với active tenant khác nhau.
-- Truy cập một route SSR trước khi JavaScript trên client chạy.
+- Type the URL **/app/invoices/approval** directly.
+- Open an old bookmark.
+- Receive a shared link from a colleague.
+- Refresh the page they are viewing.
+- Use multiple tabs with different active tenants.
+- Hit an SSR route before client-side JavaScript runs.
 
-**Route guard cần hoạt động với mọi cách điều hướng**, nhưng vẫn chỉ là lớp trình bày. Các API/data loader phía server phải thực hiện authorization độc lập.
+**Route guards must handle all navigation paths**, yet remain strictly a presentation layer. Server-side APIs/data loaders must perform independent authorization.
 
-### 11.1. Direct navigation
+### 11.1. Direct Navigation
 
-Nếu user thiếu quyền mở màn hình, frontend router có thể hiện trang **Không có quyền** hoặc chuyển về khu vực họ được sử dụng. Không được để route trực tiếp tải dữ liệu nhạy cảm rồi mới ẩn sau khi nhận capability.
+If the user lacks permission to open the screen, the frontend router can show a **Forbidden** page or redirect to an area they are allowed to use. Never let a direct route load sensitive data and only hide it after receiving capabilities.
 
-### 11.2. SSR và hydration
+### 11.2. SSR and Hydration
 
-Với server-side rendering, tránh nhúng toàn bộ dữ liệu riêng tư vào HTML ban đầu khi chưa xác định quyền. Dù component React có ẩn một phần DOM sau hydration, dữ liệu đã nằm trong source HTML hoặc JSON serialized vẫn có thể bị đọc.
+With server-side rendering, avoid embedding private data in the initial HTML before checking permissions. Even if a React component hides part of the DOM after hydration, data already present in the HTML source or serialized JSON can still be read.
 
-Data loader hoặc server component phải kiểm tra session/tenant/action/resource **trước khi đưa dữ liệu vào HTML**. Nếu dùng caching HTML, cấu hình phân vùng theo danh tính/tenant hoặc không cache response riêng tư công khai.
+Data loaders or server components must check session/tenant/action/resource **before putting data into HTML**. If HTML caching is used, partition caches by identity/tenant or avoid caching private responses publicly.
 
-### 11.3. Tab và đổi active tenant
+### 11.3. Tabs and Switching Active Tenant
 
-Nếu người dùng chuyển từ T-ALPHA sang T-BETA trong một tab, quyền của màn hình phải được làm mới. Cache UI gắn với T-ALPHA không được dùng để mở nút Approve tại T-BETA. Backend tiếp tục xác thực scope trên mỗi request, bất kể UI đang hiển thị tenant nào.
+If a user switches from T-ALPHA to T-BETA in one tab, screen permissions must be refreshed. UI caches bound to T-ALPHA must not be used to enable the Approve button in T-BETA. The backend continues validating scope on every request regardless of which tenant the UI is displaying.
 
-### 11.4. Code splitting và microfrontend
+### 11.4. Code Splitting and Microfrontends
 
-Tách code theo route giúp giảm payload nhưng **không phải cơ chế bảo mật**. Người dùng có thể tải bundle của một màn hình đã bị ẩn, và các đoạn JavaScript không nên chứa secret hay dữ liệu riêng tư. Microfrontend cũng cần chung hợp đồng action/scope và kiểm tra backend; không thể giả định một module khác đã cấp quyền đúng.
+Route-based code splitting reduces payload size but **is not a security mechanism**. Users can download the JS bundle of a hidden screen, and JavaScript chunks should never contain secrets or private data. Microfrontends must also share action/scope contracts and backend checks; never assume another module already authorized correctly.
 
-## 12. Thiết kế quyền theo RBAC, ABAC và đối tượng
+## 12. Designing Permissions with RBAC, ABAC, and Object-Level Rules
 
-Một **role** là gói permission tương đối ổn định; những điều kiện động nên được xử lý riêng.
+A **role** is a relatively stable bundle of permissions; dynamic conditions should be handled separately.
 
-| Yêu cầu | Cách biểu diễn phù hợp | Ví dụ |
+| Requirement | Appropriate representation | Example |
 |---|---|---|
-| Chức năng được sử dụng | RBAC permission | invoice:approve |
-| Phạm vi tổ chức | Scoped role/tenant policy | Approver tại T-ALPHA |
-| Trạng thái dữ liệu | ABAC | status = pending |
-| Người tạo không tự duyệt | ABAC/SoD | subject.id != createdBy |
-| Quyền trên một tài liệu | Object-level/ACL/ReBAC | owner, collaborator |
-| Dữ liệu mật | ABAC/field policy | clearance >= classification |
-| Worker xuất báo cáo | Workload identity + job scope | invoice:export trên job được giao |
+| Feature usability | RBAC permission | invoice:approve |
+| Organizational boundary | Scoped role/tenant policy | Approver in T-ALPHA |
+| Data state | ABAC | status = pending |
+| Creator cannot self-approve | ABAC/SoD | subject.id != createdBy |
+| Permission on a document | Object-level/ACL/ReBAC | owner, collaborator |
+| Confidential data | ABAC/field policy | clearance >= classification |
+| Report export worker | Workload identity + job scope | invoice:export on assigned job |
 
-**Tránh role explosion:** Không tạo role ApproverInvoice500 hoặc EditorProject10User29 cho từng bản ghi. Role trả lời chức năng; resource attributes và relationship trả lời **đối tượng cụ thể**.
+**Avoid role explosion:** Do not create roles like ApproverInvoice500 or EditorProject10User29 per record. Roles answer functionality; resource attributes and relationships answer **specific objects**.
 
-### 12.1. Một màn hình có thể được mở nhưng dữ liệu không có hàng nào
+### 12.1. A Screen May Be Openable Yet Have Zero Rows of Data
 
-Nếu user có permission invoice:list nhưng không có hóa đơn nào được cấp quyền đọc, trang có thể hiển thị danh sách rỗng. **Danh sách rỗng** không tự chứng minh có lỗi authorization; nó có thể là kết quả đúng của visibility scope.
+If a user has invoice:list permission but no invoices are readable, the page can render an empty list. **An empty list** does not itself indicate an authorization bug; it can be the accurate result of visibility scoping.
 
-Ngược lại, nếu user không có permission invoice:list, endpoint list có thể trả 403 thay vì trả [] để không nhầm lẫn về quyền chức năng. Hợp đồng này cần nhất quán giữa backend và UI.
+Conversely, if a user lacks invoice:list permission, the list endpoint can return 403 instead of `[]` to avoid confusion over functional permissions. This contract must be consistent between backend and UI.
 
-### 12.2. Trường dữ liệu nhạy cảm
+### 12.2. Sensitive Data Fields
 
-Một màn hình Invoice Detail có thể có phần công khai trong tenant và phần ghi chú nội bộ chỉ cho nhóm bảo mật. UI cần biết khi nào hiển thị tab, nhưng **server phải loại bỏ trường nhạy cảm khỏi response** nếu user không có quyền. Không trả full invoice rồi dùng CSS hidden trên frontend.
+An Invoice Detail screen may have a section visible within the tenant and an internal notes section only for the security team. The UI needs to know when to display the tab, yet **the server must strip sensitive fields from the response** if the user lacks permission. Never return the full invoice and rely on CSS `hidden` in the frontend.
 
-## 13. Thao tác hàng loạt, export và background jobs
+## 13. Bulk Operations, Exports, and Background Jobs
 
-Một màn hình có nhiều nút nhưng hậu quả của các action khác nhau đáng kể.
+A screen has many buttons, but the consequences of their actions differ substantially.
 
-### 13.1. Export là quyền riêng
+### 13.1. Export Is a Separate Permission
 
-**invoice:read** không tương đương **invoice:export**. Một file có thể chứa hàng nghìn invoice, nhiều cột hoặc dữ liệu đã xử lý. Export API phải kiểm tra permission export, visibility của tập dữ liệu và field-level policy; worker tạo file phải xác minh job scope.
+**invoice:read** is not equivalent to **invoice:export**. A file may contain thousands of invoices, numerous columns, or processed data. Export APIs must check export permission, dataset visibility, and field-level policies; file-generating workers must verify job scope.
 
-Nếu quyền thay đổi trong lúc job chờ, hệ thống cần đặc tả thời điểm re-authorization, giới hạn dữ liệu xuất, thời hạn link download và ai được tải file. Worker token hợp lệ không có nghĩa được xuất mọi invoice.
+If permissions change while a job is queued, the system must specify re-authorization timing, exported data limits, download link expiration, and who may download the file. A valid worker token does not grant exporting all invoices.
 
-### 13.2. Bulk action kiểm tra từng item
+### 13.2. Bulk Actions Check Each Item
 
-Nếu client gửi ID các invoice để duyệt hàng loạt, server cần kiểm tra:
+If a client sends invoice IDs for bulk approval, the server must verify:
 
-- Caller có quyền bulk approve không?
-- Mỗi invoice có thuộc tenant và tập được phép không?
-- Mỗi invoice có pending và không do caller tạo không?
-- Thao tác **atomic all-or-nothing** hay **partial success** được định nghĩa thế nào?
-- Kết quả có vô tình tiết lộ ID tồn tại ở tenant khác không?
+- Does the caller have bulk approve permission?
+- Does each invoice belong to the tenant and permitted set?
+- Is each invoice pending and not created by the caller?
+- Is **atomic all-or-nothing** or **partial success** clearly defined?
+- Could the response inadvertently reveal IDs existing in another tenant?
 
-Không dùng mỗi capability **invoices.approval** để chấp nhận mọi ID từ client.
+Never use the **invoices.approval** capability alone to accept arbitrary IDs from the client.
 
-### 13.3. Job nền là một PEP khác
+### 13.3. Background Jobs Are Another PEP
 
-API tạo job và worker chạy job có thể ở hai thời điểm khác nhau. Cần bảo vệ cả hai, theo nguyên tắc workload identity tối thiểu, quyền của người khởi tạo, phạm vi tenant, các resource ID được phép và chính sách thu hồi.
+The job-creating API and the job-executing worker may run at different times. Both must be protected according to least-privilege workload identity, initiator permissions, tenant scope, permitted resource IDs, and revocation policies.
 
-Một UI có nút Export bị ẩn cũng không ngăn được một job được đưa trực tiếp vào queue nếu worker không tự kiểm tra nguồn tin cậy.
+Hiding an Export button in the UI does not stop a job from being pushed directly onto the queue if the worker does not independently verify trusted sources.
 
-## 14. Quyền thay đổi theo thời gian và cache frontend
+## 14. Time-Varying Permissions and Frontend Caching
 
-Capability của user là dữ liệu **có thể thay đổi**. Nguyên nhân gồm:
+User capabilities are **mutable** data. Causes include:
 
-- User được gán hoặc bị thu hồi role.
-- Role definition được thêm/bớt permission.
-- User rời tenant, project hoặc nhóm chia sẻ.
-- Resource chuyển từ draft sang approved.
-- Admin cập nhật policy Deny hoặc giới hạn mới.
-- Token hết hạn, session bị vô hiệu hóa hoặc PDP unavailable.
+- User is assigned or revoked a role.
+- Role definition adds/removes permissions.
+- User leaves a tenant, project, or sharing group.
+- Resource transitions from draft to approved.
+- Admin updates Deny policies or new restrictions.
+- Token expires, session is invalidated, or PDP becomes unavailable.
 
-### 14.1. Đừng coi capability UI là vĩnh viễn
+### 14.1. Do Not Treat UI Capabilities as Permanent
 
-Nếu UI cache capability theo user nhưng quên tenant, người dùng có thể nhìn thấy chức năng của tenant trước đó. Cache cần scope theo **principal, active tenant, policy/permission version** và thời hạn phù hợp.
+If the UI caches capabilities per user without tenant, the user might see features from a previous tenant. Caches must be scoped by **principal, active tenant, policy/permission version**, and an appropriate expiration.
 
-Một số chiến lược:
+Some strategies:
 
-- Làm mới capability khi đăng nhập và đổi tenant.
-- Re-fetch khi chuyển route nhạy cảm hoặc sau khi gặp 403.
-- Invalidate khi nhận sự kiện thay đổi role/policy.
-- Dùng TTL ngắn theo mức rủi ro; không coi một TTL chung an toàn cho mọi action.
-- Với action nhạy cảm, backend luôn quyết định lại trước thao tác.
+- Refresh capabilities on login and tenant switch.
+- Re-fetch when navigating to sensitive routes or after encountering 403.
+- Invalidate upon receiving role/policy change events.
+- Use short TTLs matched to risk level; do not assume one global TTL is safe for all actions.
+- For sensitive actions, the backend always re-evaluates prior to execution.
 
-Ngay cả capability được ký hoặc cấp từ server vẫn có thể lỗi thời. Nó hỗ trợ UI, không thay thế việc kiểm tra quyền tại thời điểm thao tác.
+Even server-signed or server-issued capabilities can become stale. They assist the UI, never replacing authorization checks at execution time.
 
-### 14.2. Mẫu phản ứng khi bị thu hồi quyền
+### 14.2. Response Pattern When Permissions Are Revoked
 
-Giả sử Bình đang mở màn hình Approve khi quản trị viên thu hồi role. Frontend có thể còn nút Duyệt đến lần refresh tới. Khi Bình nhấn:
+Suppose Binh has the Approve screen open when an administrator revokes his role. The frontend might still display the Approve button until the next refresh. When Binh clicks it:
 
-1. API đánh giá role/permission hiện hành và trả **403**.
-2. Không có invoice nào bị đổi trạng thái.
-3. UI hiển thị thông báo thích hợp, làm mới capability và ẩn/disable nút.
-4. Audit ghi nhận quyết định từ chối và phiên bản policy liên quan.
+1. The API evaluates current roles/permissions and returns **403**.
+2. No invoice changes state.
+3. The UI displays an appropriate notice, refreshes capabilities, and hides/disables the button.
+4. The audit log records the denial decision and relevant policy version.
 
-Đây là hành vi an toàn dù UI chưa cập nhật tức thời.
+This is safe behavior even if the UI did not update instantaneously.
 
-### 14.3. PDP unavailable
+### 14.3. PDP Unavailable
 
-Nếu server không tính được capability do PIP/PDP lỗi, frontend nên hiển thị trạng thái tạm thời, không tự bật tất cả màn hình. API nghiệp vụ phải **fail closed**: chỉ thực thi khi có Permit hợp lệ. Có thể trả 503 cho lỗi không thể quyết định và 403 cho Deny thật; đừng nhầm mọi lỗi thành thiếu role.
+If the server cannot compute capabilities due to a PIP/PDP failure, the frontend should show a temporary state rather than enabling all screens. Business APIs must **fail closed**: execute only with a valid Permit. Return 503 for inability to decide and 403 for true Deny; never conflate every error with a missing role.
 
-## 15. 401, 403, 404 và các trạng thái UI
+## 15. 401, 403, 404, and UI States
 
-| Tình huống | Hành vi gợi ý | Điều cần đảm bảo |
+| Situation | Suggested behavior | What to ensure |
 |---|---|---|
-| Chưa đăng nhập, route cần session | Điều hướng đăng nhập; API thường 401 | Không tải dữ liệu riêng tư trước AuthN |
-| Đã đăng nhập, thiếu screen capability | Trang Forbidden hoặc điều hướng phù hợp | API vẫn kiểm tra action độc lập |
-| Có màn hình, thiếu quyền trên invoice cụ thể | API 403 hoặc 404 theo policy | Không lộ owner/tenant/resource nhạy cảm |
-| Không tìm thấy resource | 404 | Phản hồi không làm lộ ID ngoài scope |
-| PDP/permission store lỗi | UI error/retry; API có thể 503 | Không cấp Permit từ lỗi |
-| Quyền vừa bị thu hồi | Cập nhật capability, vô hiệu hóa action | Không có side effect sau Deny |
-| Chưa tải quyền | Loading/skeleton | Không flash dữ liệu nhạy cảm |
+| Not logged in, route requires session | Redirect to login; API usually 401 | Load no private data before AuthN |
+| Logged in, lacks screen capability | Forbidden page or suitable redirect | API still checks action independently |
+| Has screen, lacks permission on specific invoice | API 403 or 404 per policy | Do not leak owner/tenant/sensitive resource |
+| Resource not found | 404 | Response does not disclose out-of-scope IDs |
+| PDP/permission store error | UI error/retry; API may return 503 | Do not infer Permit from errors |
+| Permission recently revoked | Refresh capabilities, disable action | No side effects after Deny |
+| Permissions not yet loaded | Loading/skeleton | Do not flash sensitive data |
 
-Chọn 404 thay 403 để che sự tồn tại resource phải áp dụng nhất quán, kể cả thông báo, metadata và thời gian trả lời khi phù hợp. **Screen-level gating không được tiết lộ vì sao một ID ngoài tenant đang bị ẩn**.
+Choosing 404 over 403 to conceal resource existence must be applied consistently, including messages, metadata, and response timing where relevant. **Screen-level gating must not reveal why an out-of-tenant ID is hidden**.
 
-### 15.1. Trải nghiệm dễ hiểu nhưng không rò rỉ
+### 15.1. Clear UX Without Leakage
 
-Một màn hình có thể hiển thị “Bạn không có quyền sử dụng chức năng này” thay vì “Tài liệu bí mật X thuộc tenant Y”. Đối với các trường hợp thiếu quyền tác vụ, UI có thể giới thiệu quy trình xin quyền, nhưng yêu cầu cấp quyền phải được xử lý qua policy/approval riêng, không do client tự sửa role.
+A screen can display "You do not have permission to use this feature" instead of "Confidential document X belongs to tenant Y." For missing task permissions, the UI can point to an access request workflow, but grant requests must go through separate policy/approval processes, never self-modified roles from the client.
 
-## 16. Quản trị permission và policy cho màn hình
+## 16. Governing Permissions and Policies for Screens
 
-Permission screen và business action cần có **nguồn sự thật được quản trị**. Nếu mỗi frontend tự hardcode một tập role và mỗi API tự kiểm tra bằng chuỗi khác nhau, việc đổi role dễ gây lệch chính sách.
+Screen permissions and business actions need a **governed source of truth**. If each frontend hardcodes a set of roles and each API checks arbitrary strings, role updates easily cause policy drift.
 
-Một vòng đời quản trị phù hợp:
+An appropriate governance lifecycle:
 
-1. Product xác định use case và màn hình/chức năng mới.
-2. Security/owner định nghĩa action, resource type và tenant scope.
-3. PAP hoặc hệ thống quản lý policy phát hành định nghĩa permission/role.
-4. Frontend cập nhật screen map và test khả năng điều hướng.
-5. Backend cập nhật PEP trên các endpoint, worker, export và data queries.
-6. CI chạy unit/integration/e2e cho Permit/Deny và dữ liệu.
-7. Review tác động Deny → Permit và Permit → Deny.
-8. Phát hành có version, quan sát policy drift và audit.
-9. Thu hồi quyền cũ và kiểm tra cache hoặc session còn dùng permission lỗi thời.
+1. Product identifies a new use case and screen/feature.
+2. Security/owner defines action, resource type, and tenant scope.
+3. PAP or policy management system publishes permission/role definitions.
+4. Frontend updates the screen map and tests navigation behavior.
+5. Backend updates PEPs across endpoints, workers, exports, and data queries.
+6. CI runs unit/integration/e2e tests for Permit/Deny and data isolation.
+7. Review impact of Deny -> Permit and Permit -> Deny transitions.
+8. Release with versioning, monitor policy drift and audit logs.
+9. Retire legacy permissions and check caches or sessions holding stale permissions.
 
-### 16.1. Permission theo màn hình có thể tạo “hai nguồn sự thật”
+### 16.1. Screen-Based Permissions Can Create "Two Sources of Truth"
 
-Ví dụ frontend hardcode **InvoiceApprover → hiện nút Duyệt**, nhưng backend đổi role name thành **BillingReviewer** hoặc tách permission. Người dùng hợp lệ không thấy nút dù API có thể Permit.
+For instance, the frontend hardcodes **InvoiceApprover -> show Approve button**, while the backend renames the role to **BillingReviewer** or splits permissions. Legitimate users will not see the button even though the API would Permit them.
 
-Thiết kế tốt hơn là backend trả **capability theo action/scope**, hoặc frontend dùng danh mục permission có version được kiểm soát. Tuy vậy, việc render theo capability vẫn không phải authorization cuối cùng.
+A better design has the backend return **capabilities by action/scope**, or the frontend uses a version-controlled permission catalog. Still, capability-based rendering is never the final authorization.
 
-### 16.2. Audit hai loại hoạt động
+### 16.2. Auditing Two Types of Activity
 
-- **Thay đổi policy/role:** Ai thêm quyền mở màn hình hoặc quyền approve? Version, scope, người duyệt là gì?
-- **Quyết định runtime:** Ai gọi action nào trên resource nào trong tenant nào; kết quả Permit/Deny/Indeterminate, policyVersion và requestId?
+- **Policy/role changes:** Who added screen-open permission or approve permission? What were the version, scope, and approver?
+- **Runtime decisions:** Who called which action on which resource in which tenant; what were the Permit/Deny/Indeterminate result, policyVersion, and requestId?
 
-Không cần log mọi lần menu được render nếu không phục vụ mục tiêu vận hành; đặc biệt không log token, cookie, secret hoặc nội dung nhạy cảm. Những hành động đọc/xuất/duyệt quan trọng cần dấu vết phù hợp chính sách kiểm toán.
+There is no need to log every menu render unless required operationally; specifically never log tokens, cookies, secrets, or sensitive content. Important read/export/approval actions require audit trails matching auditing policy.
 
-## 17. Những lỗi phổ biến khi phân quyền theo màn hình
+## 17. Common Pitfalls in Screen-Based Authorization
 
-### Lỗi 1: Ẩn menu là đủ bảo mật
+### Pitfall 1: Hiding the Menu Is Enough Security
 
-Người dùng không thấy menu “Quản lý thành viên” nhưng gọi thẳng API role assignment và được cập nhật. **Giải pháp:** Backend phải kiểm tra permission và tenant/target role.
+A user does not see the "Member Management" menu item, yet calls the role assignment API directly and succeeds. **Fix:** The backend must verify permissions, tenant, and target roles.
 
-### Lỗi 2: Chỉ chặn route
+### Pitfall 2: Guarding Only the Route
 
-Router trả trang Forbidden nhưng endpoint **GET /api/invoices** vẫn trả dữ liệu. **Giải pháp:** PEP độc lập tại API và data/query layer.
+The router displays a Forbidden page, yet **GET /api/invoices** still returns data. **Fix:** Independent PEPs at the API and data/query layers.
 
-### Lỗi 3: Dùng role thay vì permission/action
+### Pitfall 3: Using Roles Instead of Permissions/Actions
 
-Code chỉ cho role Admin mở mọi màn hình, dù Admin chỉ ở tenant khác hoặc không cần chức năng đó. **Giải pháp:** Kiểm tra permission có scope; role là dữ liệu đầu vào.
+Code lets the Admin role open every screen, even if Admin is only in another tenant or does not need that feature. **Fix:** Check scoped permissions; roles are merely input data.
 
-### Lỗi 4: Tin capability do client gửi
+### Pitfall 4: Trusting Client-Sent Capabilities
 
-API nhận body **canApprove=true** hoặc role=Approver rồi cho UPDATE. **Giải pháp:** Tính quyết định từ principal, policy và resource tin cậy tại server.
+The API accepts **canApprove=true** or role=Approver in the body and allows an UPDATE. **Fix:** Compute decisions from trusted principal, policy, and resource on the server.
 
-### Lỗi 5: Trả toàn bộ dữ liệu rồi ẩn bằng CSS
+### Pitfall 5: Returning All Data and Hiding with CSS
 
-Các trường nhạy cảm vẫn có trong network response, SSR HTML hoặc state devtools. **Giải pháp:** Server lọc item, cột và field trước khi trả.
+Sensitive fields remain visible in network responses, SSR HTML, or devtools state. **Fix:** Server filters items, columns, and fields prior to returning.
 
-### Lỗi 6: Quên deep link và refresh
+### Pitfall 6: Forgetting Deep Links and Refreshes
 
-Menu được ẩn nhưng nhập URL trực tiếp vẫn render dữ liệu trước khi kiểm tra quyền. **Giải pháp:** Route loader có trạng thái loading/forbidden, server kiểm tra quyền trước dữ liệu.
+Menus are hidden, but entering the URL directly renders data before permissions are checked. **Fix:** Route loaders maintain loading/forbidden states, and the server checks permissions before serving data.
 
-### Lỗi 7: Quyền bị trộn giữa tenant
+### Pitfall 7: Mixing Permissions Across Tenants
 
-Một user có Approver ở T-ALPHA và Viewer ở T-BETA, nhưng UI vẫn hiện nút Approve khi chuyển T-BETA. **Giải pháp:** Gắn capability với active tenant đã được xác minh, làm mới khi đổi tenant; API vẫn chặn.
+A user is Approver in T-ALPHA and Viewer in T-BETA, yet the UI still displays Approve when switching to T-BETA. **Fix:** Bind capabilities to the verified active tenant, refresh on tenant switch; API still enforces.
 
-### Lỗi 8: Quyền theo role không xét object và trạng thái
+### Pitfall 8: Role Permissions Ignoring Object and State
 
-Approver nhìn thấy nút trên hóa đơn chính mình tạo hoặc hóa đơn đã paid. **Giải pháp:** Có hint theo từng item và quyết định server tại thời điểm approve.
+Approvers see the button on invoices they created themselves or already-paid invoices. **Fix:** Provide per-item hints and enforce server decisions at approval time.
 
-### Lỗi 9: API list an toàn nhưng COUNT/export không an toàn
+### Pitfall 9: Safe List API, Unsafe COUNT/Export
 
-Danh sách lọc dữ liệu nhưng tổng số, facet và file CSV lộ dữ liệu khác tenant. **Giải pháp:** Áp dụng cùng scope hoặc scope chặt hơn cho mọi đường truy cập.
+The list filters records, yet totals, facets, and CSV exports expose other tenants' data. **Fix:** Apply identical or stricter scoping across all access paths.
 
-### Lỗi 10: Cached permission gây false Permit
+### Pitfall 10: Cached Permissions Causing False Permits
 
-Role bị thu hồi nhưng UI và API tiếp tục dùng quyền cũ quá thời gian cho phép. **Giải pháp:** Cache invalidation/version, re-authorization tại backend và theo dõi hiệu lực thu hồi.
+A role is revoked, yet UI and API continue using stale permissions beyond the allowed window. **Fix:** Cache invalidation/versioning, backend re-authorization, and tracking revocation latency.
 
-### Lỗi 11: Đồng nhất UI screen với database permission
+### Pitfall 11: Equating UI Screen Access with Database Permissions
 
-Được mở màn hình hóa đơn không có nghĩa database role hoặc user được SQL SELECT mọi row. **Giải pháp:** Tách UI capability, business policy và database privileges/RLS.
+Being able to open the invoices screen does not mean the database role or user can SQL SELECT every row. **Fix:** Separate UI capabilities, business policies, and database privileges/RLS.
 
-### Lỗi 12: Bỏ qua authorization trên worker
+### Pitfall 12: Skipping Authorization on Workers
 
-Người dùng không có nút Export nhưng vẫn kích hoạt được worker bằng job ID tự tạo. **Giải pháp:** Worker xác minh workload, nguồn job, tenant và phạm vi dữ liệu.
+A user lacks the Export button yet triggers the worker with a crafted job ID. **Fix:** Workers verify workload identity, job provenance, tenant, and data scope.
 
-## 18. Ma trận kiểm thử permission theo màn hình
+## 18. Screen-Based Permission Test Matrix
 
-Dữ liệu test gồm hai tenant T-ALPHA/T-BETA, An Viewer, Bình Approver, Chi Exporter và Dũng TenantRoleAdmin. Có Invoice I-101 (T-ALPHA, pending, người khác tạo), I-102 (T-ALPHA, pending, do Bình tạo), I-103 (T-ALPHA, paid), I-201 (T-BETA, pending).
+Test data includes two tenants T-ALPHA/T-BETA, An Viewer, Binh Approver, Chi Exporter, and Dung TenantRoleAdmin. Invoices are I-101 (T-ALPHA, pending, created by another), I-102 (T-ALPHA, pending, created by Binh), I-103 (T-ALPHA, paid), and I-201 (T-BETA, pending).
 
-| # | Tình huống | Kỳ vọng |
+| # | Scenario | Expected |
 |---|---|---|
-| 1 | User chưa đăng nhập truy cập màn hình hóa đơn | UI chuyển AuthN; API không trả dữ liệu |
-| 2 | Viewer T-ALPHA mở danh sách hóa đơn | Menu/route có thể hiển thị |
-| 3 | Viewer T-ALPHA mở màn hình Duyệt | Không có capability, UI chặn |
-| 4 | Viewer gọi trực tiếp POST approve | Backend Deny, không UPDATE |
-| 5 | Approver T-ALPHA mở màn hình Duyệt | UI cho vào theo capability |
-| 6 | Approver duyệt I-101 đủ điều kiện | Permit khi policy và trạng thái đều thỏa |
-| 7 | Bình cố duyệt I-102 do chính mình tạo | Deny dù màn hình Approve mở |
-| 8 | Bình cố duyệt I-103 đã paid | Deny do trạng thái |
-| 9 | Bình cố duyệt I-201 của T-BETA | Không vượt tenant, không side effect |
-| 10 | Chi Exporter thấy chức năng export | Có theo policy role T-ALPHA |
-| 11 | An Viewer cố gọi trực tiếp API export | 403, không tạo file |
-| 12 | Exporter gửi filter lấy hóa đơn ngoài tenant | Không xuất resource trái phép |
-| 13 | Dũng Admin T-BETA mở màn hình thành viên T-BETA | Có thể mở theo permission |
-| 14 | Dũng cố gán role tại T-ALPHA | Deny |
-| 15 | Dũng cố gán GlobalAdmin | Deny trừ khi có policy đặc biệt đã duyệt |
-| 16 | User tự chỉnh actions trong capability JSON | Không ảnh hưởng authorization API |
-| 17 | User giả header X-Role: Approver | Backend bỏ qua giả mạo |
-| 18 | User nhập deep link vào route bị cấm | UI chặn, API không lộ dữ liệu |
-| 19 | Reload/refresh route có dữ liệu riêng tư | Không flash SSR/data trước xác minh quyền |
-| 20 | Menu ẩn nhưng client tải JS chunk của màn hình | Chunk không chứa secret/dữ liệu riêng tư |
-| 21 | User chuyển T-ALPHA sang T-BETA | Capability được làm mới, không trộn quyền |
-| 22 | User mở hai tab khác tenant | API vẫn kiểm tra đúng tenant của mỗi request |
-| 23 | Approver bị thu hồi role khi đang mở trang | API Deny, UI cập nhật capability |
-| 24 | Role definition thay đổi permission | Menu/action phản ánh version mới khi cập nhật |
-| 25 | PDP hoặc role store không hoạt động | Không tự bật màn hình/action nhạy cảm |
-| 26 | GET list có tài liệu user không được đọc | Chỉ trả item theo visibility scope |
-| 27 | COUNT/facet/search theo bộ lọc | Không tiết lộ số liệu ngoài phạm vi |
-| 28 | UI không hiển thị trường confidential | API cũng không trả trường chưa được phép |
-| 29 | GraphQL mutation gọi action không qua REST route | Cùng policy được thực thi |
-| 30 | Worker xử lý job xuất chưa có Permit hợp lệ | Không tạo file dữ liệu |
-| 31 | Bulk approve chứa một ID T-BETA | Không sửa ID trái phép |
-| 32 | Nút Approve hiện do hint cũ nhưng invoice đã paid | API vẫn Deny/Conflict đúng hợp đồng |
-| 33 | UI hiển thị 403 do chưa tải capability xong | Test phát hiện nhầm loading và forbidden |
-| 34 | API trả 403 nhưng DB đã UPDATE | Test thất bại, phải không side effect |
-| 35 | Audit lần gán/thu hồi role | Có actor, target, role, scope, thời điểm |
-| 36 | Audit lần bị từ chối approve cross-tenant | Có decision/reason nội bộ, không lộ dữ liệu cho caller |
+| 1 | Unauthenticated user accesses invoice screen | UI redirects to AuthN; API returns no data |
+| 2 | Viewer T-ALPHA opens invoice list | Menu/route may display |
+| 3 | Viewer T-ALPHA opens Approval screen | No capability, UI blocks |
+| 4 | Viewer calls POST approve directly | Backend Denies, no UPDATE |
+| 5 | Approver T-ALPHA opens Approval screen | UI allows entry per capability |
+| 6 | Approver approves eligible I-101 | Permit when policy and status hold |
+| 7 | Binh tries to approve self-created I-102 | Denied even though Approval screen is open |
+| 8 | Binh tries to approve already-paid I-103 | Denied due to state |
+| 9 | Binh tries to approve I-201 in T-BETA | Cannot cross tenant, no side effects |
+| 10 | Chi Exporter sees export feature | Visible per T-ALPHA role policy |
+| 11 | An Viewer calls export API directly | 403, no file generated |
+| 12 | Exporter sends filter for invoices outside tenant | No unauthorized resources exported |
+| 13 | Dung Admin T-BETA opens T-BETA members screen | Openable per permission |
+| 14 | Dung tries to assign roles in T-ALPHA | Denied |
+| 15 | Dung tries to assign GlobalAdmin | Denied unless special approved policy exists |
+| 16 | User edits actions in capability JSON | No effect on API authorization |
+| 17 | User spoofs header X-Role: Approver | Backend ignores spoofing |
+| 18 | User enters deep link to forbidden route | UI blocks, API leaks no data |
+| 19 | Reload/refresh route with private data | No SSR/data flash before authorization check |
+| 20 | Menu hidden, but client downloads screen's JS chunk | Chunk contains no secrets/private data |
+| 21 | User switches T-ALPHA to T-BETA | Capabilities refreshed, no permission mixing |
+| 22 | User opens two tabs for different tenants | API still checks each request's exact tenant |
+| 23 | Approver's role revoked while page is open | API Denies, UI updates capabilities |
+| 24 | Role definition changes permissions | Menus/actions reflect new version on update |
+| 25 | PDP or role store unavailable | Sensitive screens/actions not auto-enabled |
+| 26 | GET list includes documents user cannot read | Returns only items within visibility scope |
+| 27 | COUNT/facet/search with filters | Discloses no out-of-scope figures |
+| 28 | UI hides confidential fields | API also omits unauthorized fields |
+| 29 | GraphQL mutation calls action bypassing REST route | Same policy enforced |
+| 30 | Worker processes export job without valid Permit | No data file created |
+| 31 | Bulk approve contains one T-BETA ID | Unauthorized ID is not modified |
+| 32 | Approve button shown due to stale hint while invoice is paid | API still Denies/Conflicts per contract |
+| 33 | UI shows 403 because capabilities haven't finished loading | Test catches conflating loading with forbidden |
+| 34 | API returns 403 yet DB was UPDATED | Test fails; must have zero side effects |
+| 35 | Audit role grant/revocation | Captures actor, target, role, scope, timestamp |
+| 36 | Audit denied cross-tenant approve | Captures internal decision/reason, leaks no data to caller |
 
-### 18.1. Kiểm thử hai chiều
+### 18.1. Two-Way Testing
 
-Đừng chỉ test **user không thấy nút**. Với mỗi action nhạy cảm, hãy test cả hai mặt:
+Do not test only that **the user cannot see the button**. For every sensitive action, test both sides:
 
-1. **Frontend:** Menu, route, tab, nút và trạng thái loading/error có đúng không?
-2. **Backend:** Gửi HTTP trực tiếp với cùng principal, kể cả khi UI không có nút; API có thực sự Deny và không có side effect không?
+1. **Frontend:** Are menus, routes, tabs, buttons, and loading/error states correct?
+2. **Backend:** Send direct HTTP requests as the same principal even when the UI has no button; does the API actually Deny with zero side effects?
 
-Với resource-level permission, chạy thêm bộ test theo owner khác, trạng thái khác, tenant khác, thuộc tính thiếu và policy thay đổi giữa các request.
+For resource-level permissions, run additional tests varying owner, state, tenant, missing attributes, and mid-flight policy changes.
 
 ~~~text
 principal      screen              action             target         expected
@@ -823,18 +823,18 @@ Exporter T-A   reports.export      invoice:export     T-ALPHA set    Permit with
 Admin T-B      settings.members    role:assign        T-ALPHA        Deny
 ~~~
 
-Những kỳ vọng này thuộc chính sách giả định; trong sản phẩm thật phải thay bằng permission và giới hạn dữ liệu đã được phê duyệt.
+These expectations belong to the hypothetical policy; in a real product, substitute approved permissions and data limits.
 
-## 19. Bài tập tình huống
+## 19. Scenario Exercise
 
-Một SaaS đa tenant định nghĩa role:
+A multi-tenant SaaS defines roles:
 
 - Viewer: invoice:list, invoice:read.
 - Approver: Viewer + invoice:approve.
 - Exporter: Viewer + invoice:export.
 - TenantAdmin: member:list, role:assign:tenant.
 
-Frontend có mã tương tự:
+The frontend has code similar to:
 
 ~~~ts
 function showApprove(user: { roles: string[] }) {
@@ -846,47 +846,47 @@ if (showApprove(currentUser)) {
 }
 ~~~
 
-Backend hiện xử lý **POST /api/invoices/:id/approve** bằng cách kiểm tra token còn hạn, sau đó cập nhật invoice. Nó không kiểm tra permission, tenant, trạng thái hoặc người tạo.
+The backend currently handles **POST /api/invoices/:id/approve** by checking token expiration, then updating the invoice. It does not check permissions, tenant, status, or creator.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Chỉ ra ít nhất sáu lỗi hoặc rủi ro của thiết kế.
-2. Thiết kế permission map cho menu và API.
-3. Mô tả bước kiểm tra đúng khi Approver của T-ALPHA duyệt invoice.
-4. Đề xuất cách cập nhật UI nếu role bị thu hồi trong lúc user đang mở trang.
-5. Viết tối thiểu năm test, gồm direct HTTP, cross-tenant và self-approval.
-6. Giải thích vì sao hide button không thay thế authorization, ngay cả khi role đến từ JWT đã ký.
+1. Point out at least six bugs or risks in this design.
+2. Design a permission map for menus and APIs.
+3. Describe the proper check steps when an Approver in T-ALPHA approves an invoice.
+4. Propose how to update the UI if the role is revoked while the user has the page open.
+5. Write at least five tests, covering direct HTTP, cross-tenant, and self-approval.
+6. Explain why hiding a button does not replace authorization, even if roles come from a signed JWT.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-1. Rủi ro: so role không theo tenant; không kiểm tra action trong backend; không kiểm tra invoice tenant; không kiểm tra status; không cấm tự duyệt; có thể gọi HTTP trực tiếp; thiếu audit; dữ liệu/role có thể lỗi thời.
-2. Menu Approve dựa trên capability **invoice:approve** trong active tenant. API approve thực hiện policy **invoice:approve** trên Invoice cụ thể. Các màn hình list/export/role manager có permission riêng.
-3. Xác thực principal, xác minh membership tenant, lấy invoice đúng tenant từ DB, đánh giá role permission, kiểm tra trạng thái pending, creator khác subject và mọi rule Deny, sau đó mới UPDATE có điều kiện và ghi audit.
-4. Re-fetch capability khi phát hiện policy/role version đổi hoặc nhận 403; ẩn/disable nút. Backend luôn từ chối action sau thu hồi quyền theo hợp đồng hiệu lực.
-5. Test Viewer gọi trực tiếp approve phải 403; Approver tự duyệt phải Deny; Approver T-ALPHA duyệt invoice T-BETA phải Deny/404; invoice paid phải bị chặn; khi PDP unavailable không được UPDATE; export không được sinh file ngoài phạm vi.
-6. Token hợp lệ giúp xác thực các claim trong phạm vi issuer/expiry, không chứng minh quyền nghiệp vụ hiện hành trên resource. Client có thể bỏ qua giao diện, còn role/capability có thể đã bị thu hồi.
+1. Risks: checking roles without tenant scope; no backend action check; no invoice tenant check; no status check; no self-approval ban; direct HTTP calls bypass UI; missing audit; stale data/roles.
+2. Approve menu relies on **invoice:approve** capability in active tenant. Approve API enforces **invoice:approve** policy on the specific Invoice. List/export/role management screens have separate permissions.
+3. Authenticate principal, verify tenant membership, fetch invoice in the right tenant from DB, evaluate role permission, check pending status, creator != subject, and all Deny rules, only then perform conditional UPDATE and record audit.
+4. Re-fetch capabilities upon detecting policy/role version changes or receiving 403; hide/disable button. Backend always denies the action post-revocation per effectiveness contract.
+5. Test Viewer calling approve directly must return 403; Approver self-approving must Deny; Approver T-ALPHA approving T-BETA invoice must Deny/404; paid invoice must be blocked; when PDP is unavailable no UPDATE occurs; export must not produce out-of-scope files.
+6. A valid token authenticates claims within issuer/expiry bounds, not current business permissions on a resource. Clients can bypass the UI, and roles/capabilities may have been revoked.
 
-## 20. Checklist triển khai permission theo màn hình
+## 20. Screen-Based Permission Implementation Checklist
 
-- [ ] Xác định màn hình, tab, nút và action nghiệp vụ tương ứng.
-- [ ] Phân biệt rõ quyền navigation/route với business action và data authorization.
-- [ ] Có permission map từ screen → API/worker → resource → scope.
-- [ ] Role RBAC có scope tenant/project rõ, không tin role do client tự khai báo.
-- [ ] Quyền cấp đối tượng/ABAC kiểm tra owner, trạng thái, classification và quan hệ khi cần.
-- [ ] Backend thực thi mọi action nhạy cảm dù frontend đã ẩn nút hay chặn route.
-- [ ] Dữ liệu được lọc ở server trước khi gửi, kể cả field, list/count/search và export.
-- [ ] Direct URL, refresh, SSR và GraphQL không bỏ qua chính sách.
-- [ ] Capability API được server tính, chỉ dùng làm UX hint, gắn đúng tenant/version.
-- [ ] UI phân biệt Loading, Forbidden, Unavailable và Allowed; không flash dữ liệu nhạy cảm.
-- [ ] Nút action theo item chỉ là gợi ý, backend vẫn re-authorize khi thực hiện.
-- [ ] Worker, job export và bulk actions có kiểm tra quyền phù hợp.
-- [ ] Cache, session và capability được làm mới khi đổi tenant, role hoặc policy.
-- [ ] Khi PDP/PIP lỗi hoặc không có Permit, PEP fail closed và không có side effect.
-- [ ] 401/403/404/503 được dùng nhất quán, không lộ dữ liệu ngoài phạm vi.
-- [ ] Role/policy có review/version/audit; người quản trị cũng bị giới hạn scope.
-- [ ] Có test cả UX và direct API, cùng tenant/khác tenant, self-approval và revoke.
-- [ ] Mọi ca Deny được xác minh bằng trạng thái dữ liệu và log, không chỉ status code.
+- [ ] Identify screens, tabs, buttons, and corresponding business actions.
+- [ ] Clearly distinguish navigation/route visibility from business actions and data authorization.
+- [ ] Maintain a permission map from screen -> API/worker -> resource -> scope.
+- [ ] Scope RBAC roles explicitly to tenant/project, never trusting client-declared roles.
+- [ ] Check object-level permissions/ABAC for owner, state, classification, and relationships as needed.
+- [ ] Enforce every sensitive action on the backend even when the frontend hides buttons or guards routes.
+- [ ] Filter data on the server before sending, including fields, list/count/search, and export.
+- [ ] Ensure direct URLs, refreshes, SSR, and GraphQL do not bypass policies.
+- [ ] Compute capability APIs on the server, use strictly as UX hints, bound to exact tenant/version.
+- [ ] Distinguish Loading, Forbidden, Unavailable, and Allowed in UI; do not flash sensitive data.
+- [ ] Treat per-item action buttons solely as hints; backend still re-authorizes at execution.
+- [ ] Enforce appropriate permission checks in workers, export jobs, and bulk actions.
+- [ ] Refresh caches, sessions, and capabilities on tenant, role, or policy changes.
+- [ ] On PDP/PIP errors or missing Permit, PEP fails closed with zero side effects.
+- [ ] Use 401/403/404/503 consistently, without leaking out-of-scope data.
+- [ ] Govern roles/policies with review/versioning/auditing; restrict administrators' scope too.
+- [ ] Test both UX and direct APIs, same-tenant/cross-tenant, self-approval, and revocation.
+- [ ] Verify every Deny case via data state and logs, not merely HTTP status codes.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Permission theo màn hình giúp người dùng thấy đúng chức năng nhưng không tự bảo vệ tài nguyên.** Một thiết kế tốt tách **menu visibility**, **route access**, **action availability** và **authorization trên dữ liệu**, ánh xạ rõ screen–permission–API–resource. Frontend chỉ dùng capability để điều hướng và hiển thị; **server phải quyết định Permit/Deny theo subject, action, resource và context** trên mỗi đường truy cập. Kết hợp RBAC theo tenant với ABAC/quyền từng đối tượng, fail closed khi thiếu quyết định, audit và kiểm thử HTTP trực tiếp để đảm bảo việc ẩn giao diện không che lấp lỗ hổng phân quyền.
+**Screen-based permissions help users see the right features, but do not protect resources on their own.** A sound design separates **menu visibility**, **route access**, **action availability**, and **data authorization**, clearly mapping screen–permission–API–resource. The frontend only uses capabilities for navigation and display; **the server must decide Permit/Deny by subject, action, resource, and context** across every access path. Combine tenant-scoped RBAC with ABAC/object-level permissions, fail closed when decisions are missing, audit, and run direct HTTP tests so hiding UI elements never masks authorization flaws.

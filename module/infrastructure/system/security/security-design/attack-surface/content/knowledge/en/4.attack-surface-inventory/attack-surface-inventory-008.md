@@ -1,298 +1,298 @@
-# Identity inventory: kiểm kê danh tính và quyền truy cập
+# Identity Inventory: Inventorying Identities and Access Permissions
 
-**Identity inventory** là danh mục có cấu trúc về các danh tính có thể truy cập hệ thống, dữ liệu hoặc tài nguyên của tổ chức. Danh tính ở đây bao gồm con người, tài khoản quản trị, tài khoản dịch vụ, workload identity, ứng dụng, bot, khóa truy cập và danh tính liên kết từ đối tác hoặc nhà cung cấp. Danh mục cần cho biết danh tính thuộc về ai hoặc thành phần nào, được xác thực bằng cách nào, có quyền gì, truy cập tài sản nào và còn cần tồn tại hay không.
+An **identity inventory** is a structured catalog of identities capable of accessing an organization's systems, data, or resources. Identities here include humans, administrative accounts, service accounts, workload identities, applications, bots, access keys, and federated identities from partners or vendors. The catalog must show whom or what component each identity belongs to, how it is authenticated, what permissions it holds, which assets it accesses, and whether it still needs to exist.
 
-Trong quản lý bề mặt tấn công, danh tính là một loại tài sản và đồng thời là con đường để tiếp cận những tài sản khác. Một API có thể không mở quyền truy cập trực tiếp cho Internet nhưng vẫn có thể bị tác động nếu token của ứng dụng bị lộ. Một tài khoản nhân viên có thể có quyền truy cập qua SSO vào nhiều ứng dụng SaaS. Một service account có quyền rộng có thể cho phép workload truy cập database hoặc thay đổi tài nguyên cloud. Vì vậy, kiểm kê máy chủ, endpoint và ứng dụng mà không kiểm kê danh tính cùng quyền sẽ bỏ sót nhiều đường tấn công quan trọng.
+In attack surface management, an identity is both an asset type and a pathway to reach other assets. An API might not expose direct access to the Internet yet can still be impacted if an application's token leaks. An employee account may hold SSO access into many SaaS applications. A service account with broad permissions can allow a workload to access databases or modify cloud resources. Consequently, inventorying servers, endpoints, and applications without inventorying identities and permissions misses many critical attack paths.
 
-Mục tiêu của identity inventory là trả lời được: có những danh tính nào; danh tính nào đang hoạt động; ai chịu trách nhiệm; chúng được cấp quyền ở đâu và theo phạm vi nào; thông tin xác thực được quản lý ra sao; và điều gì xảy ra khi danh tính không còn cần thiết. Inventory tốt giúp phát hiện tài khoản mồ côi, quyền dư thừa, thông tin xác thực tồn tại quá lâu và quan hệ tin cậy có thể mở rộng phạm vi truy cập.
+The goal of an identity inventory is to answer: which identities exist; which ones are active; who is accountable; where and with what scope they are granted permissions; how credentials are managed; and what happens when an identity is no longer needed. A good inventory helps uncover orphaned accounts, excess permissions, long-lived credentials, and trust relationships that can broaden access scope.
 
-## Danh tính trong phạm vi kiểm kê
+## Identities Within Inventory Scope
 
-Không nên giới hạn inventory ở tài khoản người dùng trong hệ thống đăng nhập tập trung. Mỗi loại danh tính có mục đích, vòng đời và cách kiểm soát riêng.
+The inventory should not be limited to user accounts in a centralized login directory. Each identity type has its own purpose, lifecycle, and control approach.
 
-| Loại danh tính | Ví dụ | Nội dung cần chú ý |
+| Identity Type | Examples | Details to Pay Attention To |
 |---|---|---|
-| Danh tính con người | Nhân viên, quản trị viên, nhà thầu, cộng tác viên | Chủ thể, trạng thái công việc, MFA, nhóm, quyền, lần đăng nhập gần nhất |
-| Danh tính đặc quyền | Tài khoản quản trị hệ điều hành, cloud, database hoặc nền tảng | Phạm vi quyền, cơ chế cấp quyền tạm thời, phê duyệt và nhật ký thao tác |
-| Tài khoản dịch vụ | Service account dùng bởi ứng dụng hoặc tiến trình | Chủ sở hữu kỹ thuật, workload sử dụng, quyền, secret và lịch luân chuyển |
-| Workload identity | Danh tính gắn với VM, container, pod, function hoặc workload cloud | Cách cấp danh tính tự động, audience, scope, thời hạn token và tài nguyên đích |
-| Danh tính ứng dụng | OAuth client, service principal, ứng dụng tích hợp SaaS | Người đăng ký, quyền API, redirect URI, secret/certificate và consent |
-| Bot và tài khoản tự động hóa | Bot cập nhật mã, agent CI/CD, tài khoản đồng bộ | Repository hoặc workflow được phép, quyền ghi, token và điều kiện kích hoạt |
-| Danh tính liên kết | Người dùng hoặc workload từ tổ chức đối tác qua federation | Issuer, subject mapping, trust policy, audience và điều kiện chấp nhận |
-| Khóa và thông tin xác thực | SSH key, API key, access key, certificate, refresh token | Chủ sở hữu, nơi sử dụng, phạm vi, thời hạn, trạng thái và quy trình thu hồi |
+| Human identities | Employees, administrators, contractors, collaborators | Principal, employment status, MFA, groups, permissions, last sign-in |
+| Privileged identities | OS, cloud, database, or platform admin accounts | Permission scope, just-in-time provisioning, approvals, and action logs |
+| Service accounts | Service accounts used by applications or processes | Technical owner, consuming workload, permissions, secrets, and rotation schedule |
+| Workload identities | Identities bound to VMs, containers, pods, functions, or cloud workloads | Automated issuance method, audience, scope, token lifetime, and target resources |
+| Application identities | OAuth clients, service principals, SaaS integrations | Registrant, API permissions, redirect URIs, secrets/certificates, and consent |
+| Bots and automation accounts | Code-update bots, CI/CD agents, sync accounts | Allowed repositories or workflows, write permissions, tokens, and trigger conditions |
+| Federated identities | Users or workloads from partner organizations via federation | Issuer, subject mapping, trust policy, audience, and acceptance conditions |
+| Keys and credentials | SSH keys, API keys, access keys, certificates, refresh tokens | Owner, usage locations, scope, expiration, status, and revocation process |
 
-Một tài khoản dịch vụ không phải lúc nào cũng là một người dùng trong thư mục danh tính. Nó có thể tồn tại trong IAM của cloud, Kubernetes, database, CI/CD hoặc một ứng dụng riêng. Do đó, cần kết hợp nhiều nguồn để có bức tranh đầy đủ.
+A service account is not always a user entry in an identity directory. It may exist in cloud IAM, Kubernetes, databases, CI/CD, or an individual application. Therefore, multiple sources must be combined for a complete picture.
 
-## Phân biệt danh tính, thông tin xác thực và quyền
+## Distinguishing Identity, Credential, and Permission
 
-Ba khái niệm này liên quan chặt chẽ nhưng không thể dùng thay thế cho nhau:
+These three concepts are closely related but cannot be used interchangeably:
 
-- **Danh tính (identity/principal):** chủ thể mà hệ thống nhận diện, chẳng hạn một nhân viên, ứng dụng hoặc workload.
-- **Thông tin xác thực (credential):** bằng chứng được dùng để chứng minh danh tính, chẳng hạn mật khẩu, khóa, chứng thư, token hoặc cơ chế xác thực liên kết.
-- **Quyền (permission/entitlement):** hành động hoặc tài nguyên mà danh tính được phép sử dụng, chẳng hạn đọc một bucket, triển khai một dịch vụ hoặc quản trị một tenant.
+- **Identity (principal):** the subject recognized by the system, such as an employee, application, or workload.
+- **Credential:** proof used to verify an identity, such as a password, key, certificate, token, or federated authentication mechanism.
+- **Permission (entitlement):** actions or resources an identity is permitted to use, such as reading a bucket, deploying a service, or administering a tenant.
 
-Một danh tính có thể có nhiều thông tin xác thực và nhiều tập quyền ở các hệ thống khác nhau. Thu hồi một API key không nhất thiết vô hiệu hóa các phiên đăng nhập khác của cùng ứng dụng. Xóa tài khoản khỏi một nhóm cũng chưa chắc thu hồi quyền được cấp trực tiếp trong một ứng dụng SaaS. Inventory cần thể hiện các mối quan hệ này để tránh đánh giá thiếu.
+One identity can have multiple credentials and multiple permission sets across different systems. Revoking an API key does not necessarily invalidate other login sessions for the same application. Removing an account from a group does not guarantee revocation of permissions granted directly inside a SaaS application. The inventory must reflect these relationships to avoid incomplete assessments.
 
-Không lưu mật khẩu, private key, access token hoặc giá trị secret nguyên văn trong identity inventory. Chỉ lưu metadata cần thiết như định danh credential, loại, nơi lưu, chủ sở hữu, phạm vi, thời điểm tạo/hết hạn, dấu vân tay hoặc tham chiếu an toàn đến secret manager. Giá trị bí mật phải được bảo vệ trong hệ thống chuyên dụng.
+Never store plaintext passwords, private keys, access tokens, or secret values in the identity inventory. Store only necessary metadata such as credential identifier, type, storage location, owner, scope, creation/expiration timestamps, fingerprint, or a safe reference to a secret manager. Secret values must be protected inside dedicated systems.
 
-## Vì sao identity inventory là một phần của attack surface?
+## Why Is an Identity Inventory Part of the Attack Surface?
 
-Danh tính có thể tạo đường truy cập xuyên qua nhiều lớp hạ tầng. Một danh tính bị chiếm quyền có thể cho phép tác nhân:
+Identities can create access paths across multiple infrastructure layers. A compromised identity can enable an actor to:
 
-- Đăng nhập vào cổng quản trị hoặc ứng dụng nội bộ.
-- Đọc, sửa hoặc xuất dữ liệu qua API và ứng dụng SaaS.
-- Truy cập cloud resource bằng IAM role hoặc access key.
-- Thực thi workflow, đọc secret hoặc xuất bản artifact qua CI/CD.
-- Di chuyển giữa các hệ thống nhờ nhóm dùng chung, quyền kế thừa hoặc quan hệ federation.
-- Duy trì quyền truy cập sau khi người dùng rời tổ chức nếu tài khoản, token hoặc phiên không được thu hồi đầy đủ.
+- Sign in to administrative portals or internal applications.
+- Read, modify, or export data through APIs and SaaS applications.
+- Access cloud resources using IAM roles or access keys.
+- Execute workflows, read secrets, or publish artifacts via CI/CD.
+- Move laterally across systems via shared groups, inherited permissions, or federation relationships.
+- Retain access after a user leaves the organization if accounts, tokens, or sessions are not fully revoked.
 
-Các tình huống cần chú ý gồm:
+Situations requiring attention include:
 
-- **Tài khoản mồ côi:** nhân viên, nhà thầu hoặc ứng dụng đã ngừng hoạt động nhưng danh tính vẫn tồn tại.
-- **Quyền dư thừa:** danh tính có quyền cao hơn nhu cầu, quyền được cấp trực tiếp ngoài quy trình hoặc thành viên của nhóm đặc quyền không còn cần thiết.
-- **Credential tồn tại lâu:** API key, access key hoặc token không có thời hạn phù hợp, không rõ chủ sở hữu hoặc không được luân chuyển.
-- **Danh tính dùng chung:** nhiều người hoặc nhiều tiến trình dùng cùng một tài khoản khiến khó quy trách nhiệm và thu hồi quyền riêng lẻ.
-- **Ứng dụng được cấp consent rộng:** OAuth client hoặc tích hợp SaaS có quyền đọc dữ liệu hay thao tác trên nhiều tài nguyên.
-- **Trust relationship quá rộng:** một tổ chức, tenant hoặc workload bên ngoài được chấp nhận mà thiếu điều kiện giới hạn issuer, subject, audience hoặc scope.
-- **Tài khoản đặc quyền thường trực:** quyền quản trị luôn được giữ dù chỉ cần cho một nhiệm vụ ngắn hạn.
+- **Orphaned accounts:** employees, contractors, or applications that have ceased activity while the identity still exists.
+- **Excess permissions:** identities holding more rights than needed, out-of-band direct grants, or membership in unneeded privileged groups.
+- **Long-lived credentials:** API keys, access keys, or tokens lacking appropriate expiration, clear owners, or rotation.
+- **Shared identities:** multiple people or processes using the same account, obscuring accountability and individual revocation.
+- **Broadly consented applications:** OAuth clients or SaaS integrations granted permission to read data or act across many resources.
+- **Overly broad trust relationships:** external organizations, tenants, or workloads accepted without conditions constraining issuer, subject, audience, or scope.
+- **Standing privileged accounts:** administrative rights held permanently despite being needed only for short-lived tasks.
 
-Không phải mọi quyền rộng hoặc tài khoản lâu năm đều là lỗ hổng. Cần xác minh mục đích, khả năng sử dụng, kiểm soát bù trừ và tác động nếu danh tính bị xâm phạm.
+Not every broad permission or long-lived account is a vulnerability. Purpose, usability, compensating controls, and impact if the identity is compromised must be verified.
 
-## Thiết kế bản ghi identity inventory
+## Designing an Identity Inventory Record
 
-Trước khi tổng hợp dữ liệu, cần thống nhất các trường chung và trường riêng theo loại danh tính. Định danh ổn định giúp liên kết cùng một principal qua nhiều nguồn mà không nhầm với tên hiển thị.
+Before aggregating data, standardize common fields and type-specific fields. Stable identifiers allow linking the same principal across multiple sources without confusion with display names.
 
-| Trường | Nội dung cần ghi | Mục đích |
+| Field | Content to Record | Purpose |
 |---|---|---|
-| Identity ID | ID nội bộ hoặc ID gốc từ hệ thống cấp | Định danh và đối soát bản ghi |
-| Tên hiển thị | Tên tài khoản, ứng dụng hoặc workload | Giúp người vận hành nhận biết |
-| Loại principal | Human, admin, service, workload, application, bot, federated | Chọn quy trình và kiểm soát phù hợp |
-| Issuer / directory | IdP, tenant, cloud account hoặc hệ thống phát hành danh tính | Xác định nơi quản lý danh tính |
-| Chủ sở hữu | Người, nhóm hoặc nhóm kỹ thuật chịu trách nhiệm | Xác nhận mục đích và xử lý khi có vấn đề |
-| Mục đích | Công việc hoặc workload cần danh tính này | Phát hiện danh tính không còn nhu cầu |
-| Trạng thái vòng đời | Đề xuất, hoạt động, tạm khóa, hết hạn, thu hồi | Theo dõi trạng thái sử dụng |
-| Phương thức xác thực | SSO, MFA, certificate, workload federation, key hoặc token | Hiểu cách danh tính được xác minh |
-| Credential metadata | Loại, ID tham chiếu, nơi lưu, thời hạn, lần luân chuyển gần nhất | Quản lý credential mà không lưu bí mật |
-| Nhóm và vai trò | Nhóm, role, policy, entitlement và quyền trực tiếp | Hiểu quyền được cấp |
-| Phạm vi tài nguyên | Ứng dụng, API, project, subscription, database hoặc dữ liệu có thể truy cập | Xác định tác động và đường truy cập |
-| Quan hệ tin cậy | Federation, delegated access, consent, role assumption hoặc service binding | Xác định danh tính nào có thể đại diện cho danh tính khác |
-| Hoạt động gần nhất | Lần đăng nhập hoặc lần sử dụng gần nhất theo nguồn có sẵn | Phát hiện danh tính không hoạt động |
-| Nguồn và độ tin cậy | Hệ thống nguồn, thời điểm đồng bộ, trạng thái xác minh | Đánh giá độ mới và độ chính xác |
-| Ngày rà soát tiếp theo | Hạn xác nhận quyền và mục đích | Duy trì vòng đời |
+| Identity ID | Internal ID or native ID from issuing system | Identify and reconcile records |
+| Display name | Account, application, or workload name | Help operators recognize it |
+| Principal type | Human, admin, service, workload, application, bot, federated | Select appropriate workflows and controls |
+| Issuer / directory | IdP, tenant, cloud account, or identity-issuing system | Identify where the identity is managed |
+| Owner | Person, team, or technical team accountable | Confirm purpose and handle issues |
+| Purpose | Job function or workload requiring this identity | Detect unneeded identities |
+| Lifecycle status | Proposed, active, suspended, expired, revoked | Track usage state |
+| Authentication method | SSO, MFA, certificate, workload federation, key, or token | Understand how identity is verified |
+| Credential metadata | Type, reference ID, storage location, expiration, last rotation | Manage credentials without storing secrets |
+| Groups and roles | Groups, roles, policies, entitlements, and direct permissions | Understand granted rights |
+| Resource scope | Applications, APIs, projects, subscriptions, databases, or data reachable | Determine impact and access paths |
+| Trust relationships | Federation, delegated access, consent, role assumption, or service binding | Identify which identities can act on behalf of others |
+| Recent activity | Last sign-in or last use per available sources | Detect inactive identities |
+| Source and confidence | Source system, sync time, verification status | Assess freshness and accuracy |
+| Next review date | Deadline for confirming permissions and purpose | Maintain lifecycle |
 
-Các trường chuyên biệt có thể bổ sung cho từng loại. Danh tính con người có thể cần mã nhân sự, trạng thái hợp đồng và người quản lý; service account cần workload sử dụng; OAuth application cần client ID, redirect URI và consent; federated identity cần issuer, subject và audience. Chỉ lưu thông tin cần thiết cho quản trị và bảo mật.
+Specialized fields can be added per type. Human identities may need employee ID, contract status, and manager; service accounts need consuming workloads; OAuth applications need client ID, redirect URIs, and consent; federated identities need issuer, subject, and audience. Store only information necessary for governance and security.
 
-## Nguồn dữ liệu để khám phá danh tính
+## Data Sources for Discovering Identities
 
-Không có một hệ thống nào luôn chứa mọi danh tính và mọi quyền. Cần chọn nguồn theo loại thông tin cần xác minh.
+No single system always holds every identity and every permission. Select sources based on the type of information needing verification.
 
-| Nguồn | Dữ liệu thường cung cấp | Giới hạn cần xem xét |
+| Source | Typical Data Provided | Limitations to Consider |
 |---|---|---|
-| HR và hệ thống quản lý nhà thầu | Trạng thái nhân sự, bộ phận, quản lý, ngày bắt đầu/kết thúc | Không thể hiện đầy đủ quyền kỹ thuật đã cấp |
-| Identity Provider / directory | Người dùng, nhóm, đăng nhập, MFA, federation, ứng dụng | Có thể không phản ánh quyền cấp trực tiếp trong từng SaaS hoặc cloud |
-| Cloud IAM | User, role, service principal, policy, access key, workload identity | Chỉ bao phủ tài khoản, project hoặc tenant được kết nối |
-| SaaS administration | Tài khoản, nhóm, role, API token, ứng dụng tích hợp | Mỗi nền tảng có mô hình quyền và cách xuất dữ liệu khác nhau |
-| Kubernetes và nền tảng container | Service account, role binding, workload và quyền API | Có thể không phản ánh đầy đủ quyền cloud bên ngoài cluster |
-| CI/CD và repository | Bot, deploy key, runner identity, token và quyền workflow | Một số credential được lưu trong secret store hoặc hệ thống ngoài |
-| Secret manager / PKI | Metadata secret, certificate, key, thời hạn và lần luân chuyển | Không nên xuất giá trị bí mật vào inventory |
-| API gateway và log | Client identity, token issuer, scope, hoạt động truy cập | Log có thể thiếu hoặc đã hết thời hạn lưu |
-| Database và hệ thống dữ liệu | User, role, grant, account và quyền truy cập dữ liệu | Có thể tồn tại tài khoản cục bộ không đồng bộ với IdP |
-| Hồ sơ nhà cung cấp và dự án | Đầu mối đối tác, mục đích tích hợp, thời hạn hợp đồng | Cần đối chiếu với tài khoản và quyền thực tế |
+| HR and contractor management systems | Personnel status, department, manager, start/end dates | Does not fully show granted technical permissions |
+| Identity Provider / directory | Users, groups, sign-ins, MFA, federation, applications | May not reflect direct permissions inside individual SaaS or cloud tools |
+| Cloud IAM | Users, roles, service principals, policies, access keys, workload identities | Covers only connected accounts, projects, or tenants |
+| SaaS administration | Accounts, groups, roles, API tokens, integrated apps | Each platform has a different permission model and export method |
+| Kubernetes and container platforms | Service accounts, role bindings, workloads, and API permissions | May not fully reflect cloud permissions outside the cluster |
+| CI/CD and repositories | Bots, deploy keys, runner identities, tokens, and workflow permissions | Some credentials reside in secret stores or external systems |
+| Secret manager / PKI | Secret metadata, certificates, keys, expirations, and rotation history | Should not export secret values into the inventory |
+| API gateways and logs | Client identities, token issuers, scopes, access activity | Logs may be incomplete or past retention |
+| Databases and data systems | Users, roles, grants, accounts, and data access permissions | Local accounts not synced with the IdP may exist |
+| Vendor and project records | Partner contacts, integration purpose, contract dates | Must be reconciled with actual accounts and permissions |
 
-Ưu tiên API quản trị hoặc báo cáo có thẩm quyền từ hệ thống nguồn. Nhật ký hoạt động giúp xác nhận việc sử dụng nhưng không thay thế danh sách quyền đã cấp. Ngược lại, danh sách quyền không cho biết chắc danh tính có còn được sử dụng hay không. Kết hợp cấu hình, hoạt động và xác nhận của chủ sở hữu để đưa ra kết luận.
+Prioritize management APIs or authoritative reports from source systems. Activity logs help confirm usage but do not replace lists of granted permissions. Conversely, permission lists do not prove an identity is still actively used. Combine configuration, activity, and owner confirmation to reach conclusions.
 
-## Quy trình xây dựng identity inventory
+## Process for Building an Identity Inventory
 
-### 1. Xác định phạm vi
+### 1. Define Scope
 
-Ghi rõ tổ chức, tenant, cloud account, ứng dụng, môi trường, nhóm người dùng, nhà cung cấp và hệ thống thuộc phạm vi. Xác định loại danh tính cần kiểm kê: con người, đặc quyền, workload, ứng dụng, bot, khóa và quan hệ federation. Ghi lại hệ thống nằm ngoài phạm vi cùng lý do và người chịu trách nhiệm.
+Specify organizations, tenants, cloud accounts, applications, environments, user groups, vendors, and systems in scope. Define identity types to inventory: human, privileged, workload, application, bot, keys, and federation relationships. Record out-of-scope systems along with rationale and accountable contacts.
 
-### 2. Thu thập danh tính và quyền từ nguồn gốc
+### 2. Collect Identities and Permissions from Source Systems
 
-Lấy danh sách principal, nhóm, role, policy, credential metadata và quan hệ tin cậy từ các nguồn phù hợp. Ghi thời điểm đồng bộ, phạm vi tài khoản, quyền truy vấn và lỗi kết nối. Nếu một nguồn không thể đọc được quyền hiệu lực, ghi rõ giới hạn đó thay vì giả định rằng dữ liệu nhóm đã bao quát toàn bộ quyền.
+Pull principals, groups, roles, policies, credential metadata, and trust relationships from appropriate sources. Record sync timestamps, account scope, query permissions, and connection errors. If a source cannot read effective permissions, document that limitation rather than assuming group membership covers all rights.
 
-### 3. Chuẩn hóa và liên kết
+### 3. Normalize and Link
 
-Chuẩn hóa loại principal, issuer, tenant, trạng thái và định dạng định danh. Liên kết tài khoản với hồ sơ nhân sự, ứng dụng với chủ sở hữu kỹ thuật, workload với tài nguyên chạy và credential với secret manager. Tránh hợp nhất hai danh tính chỉ vì tên hiển thị giống nhau; dùng ID gốc, issuer và tenant để phân biệt.
+Normalize principal types, issuers, tenants, statuses, and identifier formats. Link accounts to HR records, applications to technical owners, workloads to running resources, and credentials to secret managers. Avoid merging two identities solely because display names match; use native IDs, issuers, and tenants to distinguish them.
 
-### 4. Xác định quyền hiệu lực
+### 4. Determine Effective Permissions
 
-Tổng hợp quyền trực tiếp, quyền qua nhóm, role kế thừa, policy, scope token và quyền được ủy quyền. Xác định tài nguyên mà principal có thể truy cập và hành động có thể thực hiện. Khi hệ thống không hỗ trợ tính toán quyền hiệu lực đầy đủ, ghi nhận phần đã biết và đánh dấu phần chưa xác minh.
+Aggregate direct permissions, group permissions, inherited roles, policies, token scopes, and delegated rights. Identify which resources a principal can access and which actions it can execute. When a system cannot compute full effective permissions, record what is known and flag the remainder as unverified.
 
-### 5. Gắn chủ sở hữu và mục đích
+### 5. Assign Owner and Purpose
 
-Mỗi danh tính cần có người hoặc nhóm chịu trách nhiệm. Với tài khoản con người, đối chiếu trạng thái công việc và quản lý. Với service account, xác định ứng dụng hoặc workload sử dụng. Với ứng dụng bên thứ ba, xác định người đăng ký, chủ sở hữu tích hợp và lý do cấp consent. Danh tính không rõ chủ sở hữu phải được đưa vào hàng đợi xác minh.
+Every identity needs an accountable person or team. For human accounts, cross-check employment status and manager. For service accounts, identify the consuming application or workload. For third-party apps, identify the registrant, integration owner, and consent rationale. Identities without known owners must enter a verification queue.
 
-### 6. Đánh giá hoạt động và vòng đời
+### 6. Assess Activity and Lifecycle
 
-Đối chiếu thời điểm đăng nhập hoặc sử dụng, thời hạn credential, ngày hết hạn hợp đồng và trạng thái workload. Không tự động xóa chỉ vì không thấy hoạt động trong một khoảng thời gian: có tài khoản dùng theo mùa vụ, tác vụ định kỳ hoặc quy trình khẩn cấp. Xác minh với chủ sở hữu trước khi khóa hoặc thu hồi.
+Cross-check sign-in or usage timestamps, credential lifetimes, contract expiration dates, and workload state. Do not delete automatically simply because no activity was observed over a window: some accounts serve seasonal tasks, periodic jobs, or emergency procedures. Verify with the owner before locking or revoking.
 
-### 7. Phân tích quan hệ tin cậy và đường truy cập
+### 7. Analyze Trust Relationships and Access Paths
 
-Nối principal với ứng dụng, API, tài nguyên, dữ liệu và danh tính khác mà nó có thể đại diện. Xem xét federation, delegated consent, role assumption, group nesting và quyền truy cập chéo tenant. Những quan hệ này có thể tạo đường từ một tài khoản ít quan trọng đến tài nguyên có tác động lớn.
+Connect principals to applications, APIs, resources, data, and other identities they can impersonate or assume. Inspect federation, delegated consent, role assumption, group nesting, and cross-tenant access. These relationships can create paths from a low-criticality account to high-impact resources.
 
-### 8. Xác minh, ưu tiên và cập nhật
+### 8. Verify, Prioritize, and Update
 
-Xác nhận các danh tính có quyền cao, quyền truy cập dữ liệu nhạy cảm hoặc trust relationship rộng với chủ sở hữu. Ghi lại bằng chứng, độ tin cậy, người xử lý và thời hạn. Cập nhật inventory khi có thay đổi nhân sự, ứng dụng, workload, quyền, credential hoặc nhà cung cấp.
+Confirm identities holding high privileges, sensitive data access, or broad trust relationships with owners. Record evidence, confidence, handler, and deadlines. Update the inventory whenever personnel, applications, workloads, permissions, credentials, or vendors change.
 
-## Mô hình quan hệ danh tính và tài sản
+## Identity and Asset Relationship Modeling
 
-Identity inventory có giá trị hơn khi thể hiện được danh tính kết nối với tài sản nào và thông qua quan hệ gì. Có thể biểu diễn các quan hệ này bằng đồ thị:
+An identity inventory is far more valuable when it shows which assets an identity connects to and through which relationships. These relationships can be represented as a graph:
 
 ```mermaid
 flowchart TD
-    HUMAN[Nhân viên] -->|SSO / MFA| IDP[Identity Provider]
-    IDP -->|Token / claim| APP[Ứng dụng SaaS]
-    APP -->|API permission| DATA[(Dữ liệu khách hàng)]
-    DEV[Nhà phát triển] -->|Commit| REPO[Repository]
+    HUMAN[Employee] -->|SSO / MFA| IDP[Identity Provider]
+    IDP -->|Token / claim| APP[SaaS application]
+    APP -->|API permission| DATA[(Customer data)]
+    DEV[Developer] -->|Commit| REPO[Repository]
     REPO -->|Workflow| CI[CI runner identity]
     CI -->|Federated role| CLOUD[Cloud deployment role]
     CLOUD -->|Deploy permission| PROD[Production workload]
     PROD -->|Workload identity| DB[(Database)]
-    VENDOR[Đối tác] -->|Federation| EXT[External principal]
+    VENDOR[Partner] -->|Federation| EXT[External principal]
     EXT -->|Scoped access| API[Partner API]
 ```
 
-Mỗi cạnh cần được hiểu rõ: ai khởi tạo, danh tính nào được xác minh, quyền nào được sử dụng, tài nguyên đích là gì và bằng chứng nằm ở đâu. Ví dụ, quan hệ “CI runner sử dụng cloud role” cần ghi issuer, subject condition, audience, policy và tài nguyên có thể thay đổi. Chỉ ghi “CI có quyền cloud” sẽ không đủ để đánh giá mức tác động.
+Every edge must be understood: who initiates, which identity is verified, which permissions are exercised, what the target resource is, and where the evidence resides. For example, the relationship "CI runner assumes cloud role" must record issuer, subject condition, audience, policy, and modifiable resources. Simply writing "CI has cloud permissions" is insufficient to evaluate impact.
 
-Các quan hệ quan trọng thường gồm:
+Important relationships typically include:
 
-- Người dùng là thành viên của nhóm hoặc vai trò nào.
-- Ứng dụng nhận consent hoặc delegated permission từ ai.
-- Workload sử dụng service account hoặc cloud role nào.
-- Danh tính ngoài tổ chức được federation vào tenant nào.
-- Credential được lưu trong secret manager nào và được workload nào tham chiếu.
-- Principal có quyền truy cập ứng dụng, API, database, storage hoặc môi trường nào.
+- Which groups or roles a user belongs to.
+- Who granted consent or delegated permissions to an application.
+- Which service account or cloud role a workload uses.
+- Into which tenant external identities are federated.
+- In which secret manager a credential is stored and which workloads reference it.
+- Which applications, APIs, databases, storage, or environments a principal can access.
 
-## Ví dụ: kiểm kê danh tính của pipeline triển khai
+## Example: Identity Inventory for a Deployment Pipeline
 
-Một nhóm phát triển có repository mã nguồn, CI runner và workload chạy trên cloud. Pipeline cần tạo artifact và triển khai phiên bản mới lên production. Thay vì dùng access key cố định có quyền quản trị rộng, tổ chức sử dụng danh tính liên kết để CI nhận một role trong thời gian ngắn.
+A development team has a source repository, CI runners, and workloads running in the cloud. The pipeline builds artifacts and deploys new versions to production. Instead of using static access keys with broad admin permissions, the organization uses federated identity so CI assumes a short-lived role.
 
-Inventory nên ghi nhận các principal và quyền liên quan:
+The inventory should record the involved principals and permissions:
 
-| Principal | Loại | Chủ sở hữu | Quyền / phạm vi | Câu hỏi cần xác minh |
+| Principal | Type | Owner | Permissions / Scope | Questions to Verify |
 |---|---|---|---|---|
-| Dev user | Human | Nhóm phát triển | Đọc repository, tạo pull request | Có MFA và quyền ghi phù hợp vai trò không? |
-| Repository bot | Automation | Nhóm DevOps | Cập nhật dependency hoặc tạo release theo workflow | Token có giới hạn repository và thời hạn không? |
-| CI runner identity | Workload | Nhóm DevOps | Chạy job build và yêu cầu role liên kết | Job từ nguồn chưa tin cậy có bị tách khỏi job phát hành không? |
-| Cloud deploy role | Federated role | Nhóm Platform | Cập nhật workload trong phạm vi production được chỉ định | Điều kiện issuer, subject và audience có giới hạn đúng không? |
-| Runtime service account | Workload | Nhóm ứng dụng | Truy cập database và secret cần cho ứng dụng | Có quyền đọc/ghi đúng phạm vi không? |
+| Dev user | Human | Development Team | Read repository, create pull requests | Are MFA and write permissions aligned with role? |
+| Repository bot | Automation | DevOps Team | Update dependencies or create releases per workflow | Are tokens scoped to repository and time-bounded? |
+| CI runner identity | Workload | DevOps Team | Run build jobs and request federated role | Are jobs from untrusted sources isolated from release jobs? |
+| Cloud deploy role | Federated role | Platform Team | Update workloads in designated production scope | Are issuer, subject, and audience conditions properly constrained? |
+| Runtime service account | Workload | Application Team | Access database and secrets required by the application | Are read/write permissions properly scoped? |
 
-Một luồng truy cập có thể diễn ra như sau:
+An access flow might proceed as follows:
 
-1. Nhà phát triển gửi thay đổi vào repository.
-2. Workflow được kích hoạt theo điều kiện nhánh và quy tắc phê duyệt.
-3. CI runner nhận danh tính workload phù hợp với job.
-4. Hệ thống liên kết danh tính xác minh issuer, subject và audience trước khi cấp role tạm thời.
-5. Role chỉ cho phép triển khai các workload được chỉ định.
-6. Ứng dụng đang chạy sử dụng service account riêng để truy cập database.
+1. A developer pushes changes to the repository.
+2. The workflow triggers according to branch rules and approval policies.
+3. The CI runner receives a workload identity appropriate to the job.
+4. Identity federation validates issuer, subject, and audience before issuing a temporary role.
+5. The role permits deploying only designated workloads.
+6. The running application uses a separate service account to access the database.
 
-Nếu CI runner bị chiếm quyền, mức tác động phụ thuộc vào điều kiện cấp role và quyền của job. Vì vậy, inventory cần nối workflow với principal, principal với role, role với tài nguyên và tài nguyên với dữ liệu. Việc chỉ ghi nhận tên tài khoản cloud sẽ bỏ qua phần lớn đường truy cập.
+If the CI runner is hijacked, impact depends on the role-assumption conditions and job permissions. Therefore, the inventory must connect workflows to principals, principals to roles, roles to resources, and resources to data. Recording only cloud account names misses most of the access path.
 
-## Ưu tiên rủi ro danh tính
+## Prioritizing Identity Risk
 
-Không nên xếp hạng chỉ dựa vào loại tài khoản hoặc số lượng quyền. Cần xét khả năng bị chiếm quyền, phạm vi tài nguyên có thể truy cập và hậu quả nếu quyền bị lạm dụng.
+Ranking should not rely solely on account type or permission count. Consider compromise likelihood, reachable resource scope, and consequences if permissions are abused.
 
-Các yếu tố nên xem xét:
+Factors to consider:
 
-- **Mức đặc quyền:** quyền quản trị tenant, cloud, danh tính, mạng, dữ liệu hoặc triển khai.
-- **Phạm vi truy cập:** một tài nguyên cụ thể hay nhiều ứng dụng, tài khoản và môi trường.
-- **Độ nhạy tài sản đích:** dữ liệu cá nhân, tài chính, bí mật, khóa ký hoặc hệ thống trọng yếu.
-- **Khả năng tiếp cận credential:** credential có nằm trên thiết bị người dùng, trong pipeline, trong log hay trong secret store được kiểm soát.
-- **Cơ chế xác thực:** MFA, phishing-resistant authentication, certificate hoặc federation có điều kiện.
-- **Thời hạn và hoạt động:** credential lâu không luân chuyển, principal không hoạt động hoặc phiên còn hiệu lực.
-- **Quan hệ tin cậy:** quyền đại diện, federation hoặc consent có thể mở rộng sang tenant hay dịch vụ khác.
-- **Khả năng giám sát:** có log đăng nhập, cấp quyền, sử dụng credential và thao tác đặc quyền hay không.
-- **Chủ sở hữu và mục đích:** danh tính có người chịu trách nhiệm và lý do sử dụng còn hợp lệ không.
+- **Privilege level:** administrative permissions over tenants, cloud, identities, networks, data, or deployments.
+- **Access scope:** one specific resource versus many applications, accounts, and environments.
+- **Target asset sensitivity:** personal data, financial data, secrets, signing keys, or critical systems.
+- **Credential exposure:** whether credentials sit on user devices, in pipelines, in logs, or in controlled secret stores.
+- **Authentication mechanisms:** MFA, phishing-resistant authentication, certificates, or conditional federation.
+- **Lifetime and activity:** credentials unrotated for long periods, inactive principals, or active sessions.
+- **Trust relationships:** delegation, federation, or consent capable of extending into other tenants or services.
+- **Monitoring capability:** whether sign-in, privilege grant, credential usage, and privileged action logs exist.
+- **Owner and purpose:** whether the identity has an accountable owner and a still-valid business reason.
 
-Một service account không đăng nhập tương tác vẫn có thể có rủi ro cao nếu nó có quyền quản trị rộng và credential lâu dài. Một tài khoản nhân viên có quyền cơ bản có thể có mức rủi ro thấp hơn, trừ khi tài khoản đó là thành viên của nhóm đặc quyền hoặc có quyền truy cập dữ liệu nhạy cảm.
+A non-interactive service account can still carry high risk if it holds broad administrative permissions and long-lived credentials. An employee account with basic permissions may be lower risk unless it belongs to a privileged group or accesses sensitive data.
 
-| Mức ưu tiên | Dấu hiệu gợi ý | Hướng xử lý |
+| Priority Level | Suggested Signals | Remediation Direction |
 |---|---|---|
-| Khẩn cấp | Credential có dấu hiệu bị lộ hoặc sử dụng trái phép; principal có quyền lớn tới tài sản trọng yếu | Kích hoạt quy trình ứng phó, xác minh phiên và thu hồi quyền/credential theo kế hoạch |
-| Cao | Quyền quản trị rộng, trust relationship rộng, thiếu MFA hoặc không rõ chủ sở hữu | Rà soát ngay, giới hạn quyền và gán người chịu trách nhiệm |
-| Trung bình | Quyền vượt nhu cầu ở phạm vi hẹp, credential hoặc review đã quá hạn | Lập kế hoạch giảm quyền, luân chuyển và xác minh |
-| Thấp | Danh tính có mục đích rõ, quyền giới hạn và kiểm soát phù hợp | Duy trì giám sát và rà soát theo chu kỳ |
+| Urgent | Signals of leaked or unauthorized credential use; principal holding major access to critical assets | Activate response procedure, verify sessions, and revoke permissions/credentials per plan |
+| High | Broad administrative rights, wide trust relationships, missing MFA, or unknown owner | Review immediately, restrict permissions, and assign accountable owner |
+| Medium | Permissions exceeding need in a narrow scope, overdue credential rotation, or overdue review | Plan privilege reduction, rotation, and verification |
+| Low | Identity with clear purpose, constrained permissions, and proper controls | Maintain monitoring and periodic reviews |
 
-Các mức trên là hướng dẫn tham khảo. Khi có dấu hiệu xâm nhập, cần theo quy trình ứng phó sự cố của tổ chức; không chờ đến kỳ rà soát inventory.
+These levels are reference guidelines. When signs of intrusion appear, follow the organization's incident response procedure immediately rather than waiting for an inventory review cycle.
 
-## Quản lý vòng đời danh tính
+## Identity Lifecycle Management
 
-Identity inventory phải phản ánh vòng đời từ lúc tạo đến khi thu hồi. Quy trình cần khác nhau giữa con người và danh tính máy.
+The identity inventory must reflect the lifecycle from creation through revocation. Processes must differ between human and machine identities.
 
-### Danh tính con người
+### Human Identities
 
-- **Tiếp nhận:** tạo tài khoản từ nguồn nhân sự có thẩm quyền, xác định người quản lý, nhóm và quyền theo vai trò.
-- **Thay đổi công việc:** rà soát quyền cũ khi chuyển nhóm, thay nhiệm vụ hoặc nhận trách nhiệm mới; tránh tích lũy quyền qua nhiều vị trí.
-- **Truy cập đặc quyền:** cấp quyền theo nhiệm vụ, có phê duyệt, thời hạn và ghi nhận hoạt động; ưu tiên quyền tạm thời khi phù hợp.
-- **Nghỉ việc hoặc kết thúc hợp đồng:** khóa hoặc thu hồi danh tính theo thời điểm hiệu lực, thu hồi phiên, token, khóa và quyền ở các hệ thống liên quan.
-- **Tài khoản khẩn cấp:** lưu riêng, giới hạn người được sử dụng, giám sát và kiểm tra định kỳ.
+- **Onboarding:** create accounts from an authoritative HR source, defining manager, groups, and role-based permissions.
+- **Role changes:** review legacy permissions when transferring teams, changing duties, or taking new responsibilities; avoid accumulating permissions across roles.
+- **Privileged access:** grant task-specific permissions with approval, time limits, and activity logging; prefer temporary (just-in-time) access where appropriate.
+- **Offboarding or contract end:** lock or revoke identities at effective termination times; revoke sessions, tokens, keys, and permissions across connected systems.
+- **Emergency (break-glass) accounts:** store separately, restrict authorized users, monitor closely, and test periodically.
 
-### Danh tính phi con người
+### Non-Human Identities
 
-- Tạo danh tính cho một ứng dụng hoặc workload cụ thể, tránh dùng chung giữa nhiều hệ thống.
-- Ưu tiên workload identity hoặc federation thay cho secret tĩnh khi nền tảng hỗ trợ.
-- Giới hạn quyền theo nhiệm vụ, tài nguyên, môi trường và thời hạn.
-- Ghi rõ workload, repository, pipeline hoặc dịch vụ sử dụng principal.
-- Luân chuyển credential theo chính sách và thu hồi khi workload ngừng hoạt động.
-- Xóa role, key, token, certificate và trust policy không còn cần thiết sau khi xác minh phụ thuộc.
+- Create an identity per specific application or workload; avoid sharing across multiple systems.
+- Prefer workload identity or federation over static secrets where platforms support it.
+- Constrain permissions by task, resource, environment, and lifetime.
+- Explicitly record the workload, repository, pipeline, or service using the principal.
+- Rotate credentials per policy and revoke when the workload retires.
+- Delete unneeded roles, keys, tokens, certificates, and trust policies after verifying dependencies.
 
-### Kiểm soát thay đổi quyền
+### Permission Change Control
 
-Mỗi yêu cầu cấp hoặc thay đổi quyền nên có người yêu cầu, chủ sở hữu tài sản, mục đích, phạm vi, thời hạn và người phê duyệt phù hợp. Các quyền đặc quyền hoặc quyền truy cập dữ liệu nhạy cảm cần có bằng chứng và rà soát độc lập. Khi quyền được cấp qua nhóm, policy hoặc federation, cần đánh giá cả đường cấp quyền gián tiếp.
+Every request to grant or modify permissions should include a requester, asset owner, purpose, scope, expiration, and appropriate approver. Privileged rights or sensitive data access require evidence and independent review. When permissions are granted via groups, policies, or federation, assess indirect grant paths as well.
 
-## Kiểm soát bảo mật cho identity inventory
+## Security Controls for the Identity Inventory
 
-Inventory là dữ liệu nhạy cảm vì nó mô tả ai có thể truy cập tài sản nào. Cần bảo vệ cả hệ thống lưu danh mục và quy trình đồng bộ:
+The inventory itself is sensitive data because it describes who can access which assets. Protect both the catalog system and synchronization pipelines:
 
-- Giới hạn quyền đọc và sửa theo vai trò; không công khai danh sách tài khoản, quyền và quan hệ tin cậy cho người không có nhiệm vụ.
-- Bảo vệ API kết nối nguồn bằng danh tính riêng và quyền đọc tối thiểu.
-- Không lưu giá trị secret, private key, mật khẩu hoặc token nguyên văn trong danh mục.
-- Ghi log việc truy cập, xuất, sửa, hợp nhất và xóa bản ghi.
-- Bảo vệ tính toàn vẹn của dữ liệu chủ sở hữu, quyền, trạng thái và quan hệ federation.
-- Mã hóa dữ liệu khi truyền và khi lưu theo chính sách của tổ chức.
-- Theo dõi lỗi đồng bộ, phạm vi nguồn bị mất kết nối và thời điểm dữ liệu cuối cùng được xác nhận.
-- Dùng kênh xử lý riêng cho các phát hiện liên quan đến credential bị lộ hoặc nghi ngờ xâm nhập.
+- Restrict read and write access by role; do not expose account, permission, and trust-relationship lists to unauthorized personnel.
+- Protect source-connecting APIs with dedicated identities and least-privilege read permissions.
+- Never store plaintext secrets, private keys, passwords, or tokens in the catalog.
+- Log reads, exports, edits, merges, and deletions of records.
+- Protect integrity of owner, permission, status, and federation relationship fields.
+- Encrypt data in transit and at rest per organizational policy.
+- Monitor sync failures, disconnected source scopes, and when data was last confirmed.
+- Use a dedicated handling channel for findings involving exposed credentials or suspected compromise.
 
-Khi inventory được dùng để tự động thu hồi quyền, cần có kiểm tra và xác nhận phù hợp trước thao tác có tác động lớn. Dữ liệu lỗi thời hoặc ghép nhầm danh tính có thể khiến hệ thống khóa nhầm tài khoản đang phục vụ nghiệp vụ.
+When the inventory feeds automated permission revocation, enforce verification and confirmation checks prior to high-impact actions. Stale data or mis-merged identities can cause systems to lock business-critical accounts accidentally.
 
-## Chỉ số quản lý identity inventory
+## Identity Inventory Management Metrics
 
-Các chỉ số nên đo cả độ bao phủ, chất lượng dữ liệu và mức độ rủi ro:
+Metrics should measure coverage, data quality, and risk levels:
 
-- Tỷ lệ danh tính có chủ sở hữu và mục đích đã xác minh.
-- Tỷ lệ tài khoản con người thuộc phạm vi có MFA hoặc phương thức xác thực mạnh theo chính sách.
-- Số danh tính đặc quyền thường trực và số quyền đặc quyền được cấp tạm thời.
-- Số service account, application identity hoặc bot không có chủ sở hữu rõ ràng.
-- Số credential quá hạn, không rõ nơi lưu hoặc chưa luân chuyển theo chính sách.
-- Số principal không hoạt động vượt ngưỡng cần rà soát.
-- Số quyền trực tiếp hoặc quyền kế thừa chưa được xác nhận.
-- Số trust relationship, consent hoặc federation có phạm vi rộng cần đánh giá.
-- Thời gian từ khi nhân sự kết thúc hoặc workload ngừng hoạt động đến khi thu hồi quyền liên quan.
-- Tỷ lệ nguồn danh tính được đồng bộ thành công và thời gian từ lần đồng bộ gần nhất.
+- Percentage of identities with verified owners and purposes.
+- Percentage of in-scope human accounts with MFA or strong authentication per policy.
+- Count of standing privileged identities versus temporarily granted privileged access.
+- Count of service accounts, application identities, or bots lacking clear owners.
+- Count of overdue credentials, credentials with unknown storage, or credentials unrotated per policy.
+- Count of inactive principals exceeding review thresholds.
+- Count of unconfirmed direct or inherited permissions.
+- Count of overly broad trust relationships, consents, or federations needing review.
+- Time from personnel offboarding or workload retirement to revocation of associated permissions.
+- Percentage of identity sources synced successfully and time since last sync.
 
-Chỉ số phải có định nghĩa và mẫu số rõ ràng. Ví dụ, “tỷ lệ MFA” cần nêu rõ nhóm tài khoản nằm trong phạm vi, cách xử lý tài khoản dịch vụ và nguồn xác nhận. Không nên so sánh các nhóm nếu cách tính khác nhau.
+Metrics must have clear definitions and denominators. For instance, "MFA rate" must specify which account populations are in scope, how service accounts are treated, and the confirming source. Do not compare teams if calculation methods differ.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-- **Chỉ tài khoản con người mới là danh tính.** Workload, bot, ứng dụng, service account và danh tính liên kết cũng có thể truy cập tài nguyên.
-- **Có tài khoản trong IdP nghĩa là đã kiểm kê đủ quyền.** Ứng dụng SaaS, cloud, database và repository có thể cấp quyền trực tiếp hoặc qua cơ chế riêng.
-- **Một danh tính chỉ có một credential.** Một principal có thể có nhiều key, token, certificate hoặc phiên; thu hồi một credential không nhất thiết kết thúc mọi đường truy cập.
-- **Không đăng nhập gần đây nghĩa là có thể xóa ngay.** Tài khoản có thể phục vụ tác vụ định kỳ hoặc quy trình khẩn cấp; cần xác minh mục đích và phụ thuộc.
-- **Tên service account cho biết chủ sở hữu.** Tên có thể cũ hoặc không rõ nghĩa; cần gắn nhóm chịu trách nhiệm và workload sử dụng.
-- **Quyền qua nhóm không cần kiểm kê riêng.** Quyền kế thừa, lồng nhóm, role assumption và delegated consent có thể làm phạm vi truy cập rộng hơn dự kiến.
-- **Inventory nên lưu cả secret để dễ tra cứu.** Giá trị bí mật phải nằm trong secret manager hoặc hệ thống chuyên dụng; inventory chỉ lưu metadata và tham chiếu an toàn.
-- **Rà soát danh tính mỗi năm là đủ.** Nhân sự, workload, quyền và credential có thể thay đổi liên tục; cần cập nhật theo sự kiện và theo mức rủi ro.
+- **Only human accounts are identities.** Workloads, bots, applications, service accounts, and federated identities can also access resources.
+- **Having an account in the IdP means permissions are fully inventoried.** SaaS, cloud, databases, and repositories can grant permissions directly or through separate mechanisms.
+- **One identity has only one credential.** A principal can hold multiple keys, tokens, certificates, or sessions; revoking one credential does not necessarily terminate all access paths.
+- **No recent sign-in means it can be deleted immediately.** An account may serve periodic jobs or emergency procedures; verify purpose and dependencies.
+- **A service account's name indicates its owner.** Names can be outdated or ambiguous; attach accountable teams and consuming workloads.
+- **Group-based permissions do not need separate inventorying.** Inherited rights, nested groups, role assumptions, and delegated consents can expand access scope beyond expectations.
+- **The inventory should store secrets for easy lookup.** Secret values belong in secret managers or dedicated systems; the inventory stores only metadata and safe references.
+- **Annual identity reviews are enough.** Personnel, workloads, permissions, and credentials change continuously; update on events and by risk level.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Phân biệt identity, credential và permission. Vì sao inventory cần thể hiện cả ba?
-2. Những loại danh tính phi con người nào thường xuất hiện trong CI/CD và cloud?
-3. Vì sao danh sách người dùng từ IdP chưa đủ để xác định quyền hiệu lực trên một ứng dụng SaaS?
-4. Cần ghi nhận những thuộc tính nào của một quan hệ federation để đánh giá phạm vi tin cậy?
-5. Vì sao không nên lưu giá trị API key hoặc private key trong identity inventory?
-6. Những sự kiện nào cần kích hoạt rà soát hoặc thu hồi danh tính và quyền?
+1. Distinguish identity, credential, and permission. Why must an inventory capture all three?
+2. Which types of non-human identities commonly appear in CI/CD and cloud environments?
+3. Why is a user list from the IdP insufficient to determine effective permissions in a SaaS application?
+4. Which attributes of a federation relationship must be recorded to assess trust scope?
+5. Why should API keys or private key values not be stored in an identity inventory?
+6. Which events should trigger a review or revocation of identities and permissions?
 
-## Kết luận
+## Conclusion
 
-Identity inventory ghi nhận danh tính con người và phi con người, credential metadata, quyền hiệu lực, tài nguyên có thể truy cập, chủ sở hữu và quan hệ tin cậy. Để danh mục phản ánh đúng bề mặt tấn công, cần tổng hợp dữ liệu từ IdP, cloud IAM, SaaS, CI/CD, secret manager và hệ thống vận hành; sau đó chuẩn hóa, liên kết, xác minh và duy trì theo vòng đời. Khi hiểu rõ principal nào có thể làm gì, ở đâu và thông qua đường tin cậy nào, tổ chức có thể giảm quyền dư thừa, thu hồi danh tính không còn cần thiết và ưu tiên bảo vệ những đường truy cập có tác động lớn.
+An identity inventory records human and non-human identities, credential metadata, effective permissions, reachable resources, owners, and trust relationships. To reflect the attack surface accurately, aggregate data from IdPs, cloud IAM, SaaS, CI/CD, secret managers, and operational systems; then normalize, link, verify, and maintain it across the lifecycle. Understanding clearly which principal can do what, where, and via which trust paths allows organizations to reduce excess permissions, revoke unneeded identities, and prioritize protection of high-impact access paths.

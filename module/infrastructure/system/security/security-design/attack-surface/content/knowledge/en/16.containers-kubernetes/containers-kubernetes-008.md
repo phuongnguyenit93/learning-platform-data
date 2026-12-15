@@ -1,16 +1,16 @@
 # ConfigMap
 
-ConfigMap là tài nguyên Kubernetes dùng để lưu cấu hình không bí mật dưới dạng key-value hoặc file, rồi cung cấp cấu hình đó cho container. Ứng dụng có thể nhận giá trị ConfigMap qua environment variable, tham số command/argument, volume mount hoặc projected volume. Cách này tách cấu hình khỏi container image, giúp cùng một image được triển khai ở nhiều môi trường với giá trị cấu hình khác nhau.
+A ConfigMap is a Kubernetes resource used to store non-confidential configuration as key-value pairs or files and provide that configuration to containers. Applications can receive ConfigMap values via environment variables, command/argument parameters, volume mounts, or projected volumes. This decouples configuration from container images, enabling the same image to deploy across multiple environments with different configuration values.
 
-Trong quản lý attack surface của container và Kubernetes, ConfigMap là một phần của đường cấu hình từ control plane đến workload. Một giá trị bị sửa có thể thay đổi endpoint, feature flag, proxy, logging, TLS behavior, đường dẫn file hoặc hành vi khởi động của ứng dụng. ConfigMap không phải kho bí mật: người có quyền đọc object, tạo workload có thể mount object hoặc truy cập node/backup liên quan có thể tiếp cận dữ liệu cấu hình. Vì vậy, cần phân biệt rõ dữ liệu cấu hình công khai với credential, giới hạn quyền đọc và sửa, kiểm soát nguồn triển khai, theo dõi thay đổi và xác minh cách ứng dụng tiêu thụ giá trị.
+In container and Kubernetes attack surface management, a ConfigMap is part of the configuration path from the control plane to workloads. Modifying a value can change endpoints, feature flags, proxies, logging, TLS behavior, file paths, or application startup behavior. A ConfigMap is not a secret store: anyone with permission to read the object, create workloads that can mount it, or access related nodes/backups can access the configuration data. Therefore, clearly separate public configuration data from credentials, restrict read and write permissions, control deployment sources, monitor changes, and verify how applications consume values.
 
-Mục tiêu là kiểm kê ConfigMap theo namespace và workload, phân loại nội dung, xác định consumer và cách mount, áp dụng RBAC least privilege, quản lý vòng đời và update semantics, bảo vệ GitOps/CI/CD, ngăn config injection, và phát hiện thay đổi ngoài quy trình. Inventory cần liên kết ConfigMap với owner, namespace, application, keys, data classification, Pod/Deployment consumer, service account, source repository, policy và bằng chứng xác minh.
+The goal is to inventory ConfigMaps by namespace and workload, classify contents, identify consumers and mount methods, apply RBAC least privilege, manage lifecycle and update semantics, protect GitOps/CI/CD, prevent config injection, and detect out-of-process changes. Inventory should link ConfigMaps to owners, namespaces, applications, keys, data classification, Pod/Deployment consumers, service accounts, source repositories, policies, and verification evidence.
 
-## 1. ConfigMap là gì?
+## 1. What is a ConfigMap?
 
-ConfigMap là Kubernetes API object thuộc namespace, được thiết kế để lưu dữ liệu cấu hình không nhạy cảm. Nó cho phép container đọc giá trị cấu hình mà không cần đóng cứng chúng vào image.
+A ConfigMap is a namespaced Kubernetes API object designed to hold non-sensitive configuration data. It allows containers to read configuration values without baking them into images.
 
-Ví dụ cấu hình ứng dụng:
+Application configuration example:
 
 ```yaml
 apiVersion: v1
@@ -30,45 +30,45 @@ data:
       port: 5432
 ```
 
-ConfigMap có thể lưu:
+A ConfigMap can store:
 
-- Giá trị cấu hình đơn giản như log level, port, feature flag và tên môi trường.
-- File cấu hình như YAML, JSON, INI hoặc cấu hình web server.
-- Endpoint hoặc hostname của dịch vụ không chứa credential.
-- Tham số ứng dụng không bí mật và dữ liệu mặc định.
-- Nội dung binary phù hợp với trường binaryData, nếu thực sự cần lưu dưới dạng ConfigMap.
+- Simple configuration values such as log levels, ports, feature flags, and environment names.
+- Configuration files such as YAML, JSON, INI, or web server configurations.
+- Non-credential service endpoints or hostnames.
+- Non-secret application parameters and defaults.
+- Binary contents suitable for the `binaryData` field, if genuinely needed as a ConfigMap.
 
-Không dùng ConfigMap để lưu password, access token, private key, database connection string có credential, signing key hoặc dữ liệu bí mật khác. Dùng Kubernetes Secret hoặc secret manager phù hợp, đồng thời cấu hình encryption at rest và quyền truy cập cho Secret theo yêu cầu.
+Never use ConfigMaps to store passwords, access tokens, private keys, database connection strings containing credentials, signing keys, or other confidential data. Use Kubernetes Secrets or an appropriate secret manager, and configure encryption at rest and access controls for Secrets as required.
 
-## 2. ConfigMap nằm ở đâu trong Kubernetes attack surface?
+## 2. Where does ConfigMap sit in the Kubernetes attack surface?
 
-ConfigMap đi qua nhiều thành phần của control plane và data plane:
+ConfigMaps traverse multiple control-plane and data-plane components:
 
-| Thành phần | Vai trò | Rủi ro cần xem xét |
+| Component | Role | Risks to consider |
 |---|---|---|
-| Kubernetes API server | Nhận, xác thực và phân quyền thao tác ConfigMap | RBAC quá rộng, API access trái phép |
-| etcd | Lưu trạng thái cluster | Backup hoặc quyền truy cập etcd làm lộ cấu hình |
-| Git repository | Nguồn khai báo cấu hình | Thay đổi trái phép, lộ dữ liệu, supply-chain compromise |
-| CI/CD hoặc GitOps controller | Render và apply manifest | Pipeline identity quá quyền, drift hoặc deploy sai |
-| Admission controller | Kiểm tra object trước khi lưu | Policy thiếu hoặc bị bypass |
-| kubelet | Lấy ConfigMap và cung cấp cho Pod | Node compromise, cache và quyền node |
-| Pod/Container | Đọc env, argument hoặc file mount | Config exposure, config poisoning, hành vi ứng dụng thay đổi |
-| Service account | Danh tính workload khi gọi Kubernetes API | Quyền đọc/list/watch ConfigMap không cần thiết |
-| Operator/controller | Tạo hoặc cập nhật ConfigMap tự động | Controller compromise hoặc reconcile ngoài ý muốn |
-| Audit/logging | Ghi nhận thay đổi và truy cập | Không có bằng chứng hoặc log chứa dữ liệu nhạy cảm |
+| Kubernetes API server | Receives, authenticates, and authorizes ConfigMap operations | Overly broad RBAC, unauthorized API access |
+| etcd | Stores cluster state | Backups or etcd access exposing configuration |
+| Git repository | Declarative configuration source | Unauthorized changes, data leaks, supply-chain compromise |
+| CI/CD or GitOps controller | Renders and applies manifests | Over-privileged pipeline identity, drift, or mis-deployment |
+| Admission controller | Validates objects before persistence | Missing or bypassed policies |
+| kubelet | Fetches ConfigMaps and provides them to Pods | Node compromise, caches, and node permissions |
+| Pod/Container | Reads env, arguments, or mounted files | Config exposure, config poisoning, altered app behavior |
+| Service account | Workload identity when calling the Kubernetes API | Unnecessary read/list/watch ConfigMap permissions |
+| Operator/controller | Creates or updates ConfigMaps automatically | Controller compromise or unintended reconciliation |
+| Audit/logging | Records changes and accesses | Missing evidence or logs containing sensitive data |
 
-Một thay đổi nhỏ trong ConfigMap có thể tác động nhiều Pod nếu object được dùng chung. Cần xác định mọi consumer, kể cả Job, CronJob, StatefulSet, DaemonSet, init container, sidecar và operator.
+A small change in a ConfigMap can affect multiple Pods if the object is shared. Identify all consumers, including Jobs, CronJobs, StatefulSets, DaemonSets, init containers, sidecars, and operators.
 
-## 3. Cấu trúc dữ liệu: data, binaryData và giới hạn
+## 3. Data structure: data, binaryData, and limits
 
-ConfigMap có hai trường dữ liệu chính:
+ConfigMaps have two primary data fields:
 
-- data: map các key và value dạng chuỗi UTF-8.
-- binaryData: map key và nội dung binary được biểu diễn dạng base64 trong API serialization.
+- `data`: map of keys and UTF-8 string values.
+- `binaryData`: map of keys and binary contents represented as base64 in API serialization.
 
-Key phải tuân theo quy tắc tên của Kubernetes và một key không được xuất hiện đồng thời trong cả data lẫn binaryData. Tổng kích thước dữ liệu của một ConfigMap bị giới hạn khoảng 1 MiB. Với cấu hình lớn, hãy chia theo domain hoặc dùng cơ chế phân phối cấu hình phù hợp thay vì tạo object quá lớn.
+Keys must follow Kubernetes naming rules, and a single key cannot appear in both `data` and `binaryData`. The total size of a ConfigMap is limited to roughly 1 MiB. For large configurations, split by domain or use an appropriate configuration distribution mechanism instead of creating oversized objects.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: v1
@@ -83,35 +83,35 @@ binaryData:
   public-profile.bin: "AAECAwQ="
 ```
 
-Base64 trong binaryData là cách biểu diễn dữ liệu binary, không phải mã hóa bảo mật. Người có quyền đọc object vẫn có thể giải mã nội dung. Không dùng base64 để che giấu secret.
+Base64 in `binaryData` is a binary encoding representation, not security encryption. Anyone permitted to read the object can decode its contents. Never use base64 to hide secrets.
 
-## 4. ConfigMap và Secret khác nhau thế nào?
+## 4. How ConfigMaps differ from Secrets
 
-| Tiêu chí | ConfigMap | Secret |
+| Criterion | ConfigMap | Secret |
 |---|---|---|
-| Mục đích | Cấu hình không bí mật | Credential và dữ liệu nhạy cảm |
-| Nội dung API | Chuỗi hoặc binary | Giá trị nhạy cảm, thường được biểu diễn base64 |
-| Mặc định về tính bí mật | Không có cơ chế bảo mật nội dung riêng | Cũng cần cấu hình quyền và encryption at rest; base64 không phải encryption |
-| RBAC | Cần giới hạn get/list/watch/create/update/patch/delete | Cần giới hạn chặt hơn do chứa dữ liệu nhạy cảm |
-| Sử dụng trong Pod | env, args, volume, projected volume | env, volume, projected volume |
-| Quản lý ngoài cluster | GitOps/config repository thường phù hợp với dữ liệu không bí mật | Nên dùng secret manager hoặc cơ chế mã hóa/sealed workflow phù hợp |
+| Purpose | Non-secret configuration | Credentials and sensitive data |
+| API contents | Strings or binary | Sensitive values, typically base64-represented |
+| Confidentiality defaults | No dedicated content confidentiality mechanism | Also requires RBAC and encryption at rest; base64 is not encryption |
+| RBAC | Must restrict `get`/`list`/`watch`/`create`/`update`/`patch`/`delete` | Must restrict even more tightly due to sensitive data |
+| Usage in Pod | `env`, `args`, `volume`, projected volume | `env`, `volume`, projected volume |
+| Off-cluster management | GitOps/config repositories often fit non-secret data | Should use a secret manager or appropriate encrypted/sealed workflow |
 
-Không chuyển secret sang ConfigMap chỉ để thuận tiện cho template hoặc GitOps. Nếu một file cấu hình chứa cả giá trị thường và credential, hãy tách thành phần không bí mật vào ConfigMap và secret vào Secret/secret manager; ứng dụng ghép chúng ở runtime bằng cơ chế được kiểm soát.
+Never move secrets into ConfigMaps just for templating or GitOps convenience. If a configuration file contains both ordinary values and credentials, separate non-secret parts into a ConfigMap and secrets into a Secret/secret manager; have the application combine them at runtime through a controlled mechanism.
 
-## 5. Cách Pod tiêu thụ ConfigMap
+## 5. How Pods consume ConfigMaps
 
-Pod có thể sử dụng ConfigMap theo một số cách. Mỗi cách có hành vi cập nhật và bề mặt lộ dữ liệu khác nhau.
+Pods can consume ConfigMaps in several ways. Each method has different update behavior and exposure surfaces.
 
-| Cách sử dụng | Cách hoạt động | Điểm cần lưu ý |
+| Usage method | How it works | Points to note |
 |---|---|---|
-| env với configMapKeyRef | Đưa một key vào environment variable | Giá trị cố định khi container khởi động |
-| envFrom | Đưa nhiều key thành environment variable | Có thể đưa nhiều cấu hình hơn mức ứng dụng cần |
-| command/args | Dùng giá trị làm tham số tiến trình | Không diễn giải dữ liệu thành shell/code |
-| Volume mount | Cung cấp key dưới dạng file | Volume cập nhật dần khi object thay đổi |
-| Projected volume | Kết hợp ConfigMap với các nguồn volume khác | Cần xác định toàn bộ nguồn dữ liệu và quyền |
-| Init container/sidecar | Đọc hoặc biến đổi cấu hình trước/sát ứng dụng | Có thể tạo thêm bản sao và đường truy cập |
+| `env` with `configMapKeyRef` | Injects one key as an environment variable | Value fixed when container starts |
+| `envFrom` | Injects multiple keys as environment variables | Can pass more configuration than the app needs |
+| `command`/`args` | Uses values as process arguments | Never interpret data as shell/code |
+| Volume mount | Exposes keys as files | Volume updates gradually when the object changes |
+| Projected volume | Combines ConfigMap with other volume sources | Must identify all data sources and permissions |
+| Init container/sidecar | Reads or transforms config before/alongside the app | Can create extra copies and access paths |
 
-Ví dụ đưa một key vào environment variable:
+Example injecting a single key into an environment variable:
 
 ```yaml
 apiVersion: v1
@@ -131,7 +131,7 @@ spec:
               key: LOG_LEVEL
 ```
 
-Ví dụ mount file cấu hình:
+Example mounting configuration files:
 
 ```yaml
 apiVersion: v1
@@ -158,78 +158,78 @@ spec:
             path: renderer.yaml
 ```
 
-Chỉ mount những key ứng dụng cần. Không mount toàn bộ ConfigMap vào mọi container nếu chỉ một container cần một file.
+Mount only the keys the application requires. Do not mount an entire ConfigMap into every container if only one container needs a single file.
 
-## 6. ConfigMap là dữ liệu cấu hình, không phải code tin cậy
+## 6. ConfigMaps are configuration data, not trusted code
 
-Giá trị ConfigMap thường ảnh hưởng đến hành vi ứng dụng. Một số ứng dụng đọc cấu hình rồi sử dụng làm command-line argument, shell variable, template, policy, URL hoặc đoạn cấu hình cho proxy/web server. Nếu dữ liệu bị sửa bởi principal không phù hợp, tác động có thể vượt quá việc đổi một giá trị hiển thị.
+ConfigMap values often influence application behavior. Some applications read configuration and use it as command-line arguments, shell variables, templates, policies, URLs, or proxy/web server snippets. If modified by an unauthorized principal, the impact can go far beyond changing a display value.
 
-Ví dụ cấu hình có thể điều khiển:
+Examples of controllable configuration:
 
-- Endpoint của API hoặc database.
-- Proxy, DNS resolver hoặc upstream service.
-- Feature flag và đường xử lý nghiệp vụ.
-- CORS origin, redirect URL hoặc callback host.
-- Logging destination và mức log.
-- TLS mode, CA bundle hoặc hostname validation.
-- Plugin, module, script path hoặc file được load.
-- Command/argument mà entrypoint sử dụng.
+- API or database endpoints.
+- Proxies, DNS resolvers, or upstream services.
+- Feature flags and business logic paths.
+- CORS origins, redirect URLs, or callback hosts.
+- Logging destinations and log levels.
+- TLS modes, CA bundles, or hostname validation.
+- Plugins, modules, script paths, or loaded files.
+- Commands/arguments used by the entrypoint.
 
-Phân loại từng key theo tác động. Một key LOG_LEVEL có thể ít rủi ro; một key UPSTREAM_URL, AUTH_MODE, PLUGIN_PATH hoặc STARTUP_COMMAND có thể thay đổi đường dữ liệu, ranh giới tin cậy hoặc hành vi thực thi.
+Classify individual keys by impact. A `LOG_LEVEL` key may be low risk; an `UPSTREAM_URL`, `AUTH_MODE`, `PLUGIN_PATH`, or `STARTUP_COMMAND` key can alter data paths, trust boundaries, or execution behavior.
 
-Không giả định cấu hình trong cluster là đáng tin chỉ vì nó không đến trực tiếp từ HTTP request. Nguồn cấu hình có thể bị tác động bởi Git account, CI/CD token, controller, operator, cluster admin hoặc người có quyền sửa object.
+Never assume in-cluster configuration is trustworthy solely because it does not come directly from an HTTP request. Configuration sources can be affected by Git accounts, CI/CD tokens, controllers, operators, cluster admins, or users permitted to modify objects.
 
-## 7. Config injection và config poisoning
+## 7. Config injection and config poisoning
 
-Config injection xảy ra khi dữ liệu cấu hình được diễn giải trong một context có cú pháp hoặc quyền đặc biệt. Config poisoning là việc thay đổi cấu hình nhằm khiến ứng dụng hoạt động sai, gửi dữ liệu đến đích không mong muốn hoặc bỏ qua kiểm soát.
+Config injection occurs when configuration data is interpreted in a context with special syntax or privileges. Config poisoning is altering configuration to make an application malfunction, send data to unintended destinations, or bypass controls.
 
-Ví dụ rủi ro:
+Risk examples:
 
-- Đổi upstream URL để chuyển traffic sang endpoint do attacker kiểm soát.
-- Sửa CORS allowlist hoặc redirect host để mở rộng origin tin cậy.
-- Tắt TLS verification hoặc đổi CA reference.
-- Bật debug mode và làm lộ stack trace hoặc dữ liệu nhạy cảm.
-- Đổi log destination hoặc telemetry endpoint để chuyển dữ liệu ra ngoài.
-- Chỉnh file cấu hình proxy để mở route nội bộ.
-- Đưa chuỗi cấu hình vào shell script dùng eval hoặc command substitution không an toàn.
-- Thay plugin/module path để ứng dụng nạp thành phần ngoài dự kiến.
+- Changing an upstream URL to divert traffic to an attacker-controlled endpoint.
+- Editing CORS allowlists or redirect hosts to expand trusted origins.
+- Disabling TLS verification or swapping CA references.
+- Enabling debug mode and exposing stack traces or sensitive data.
+- Changing log destinations or telemetry endpoints to exfiltrate data.
+- Editing proxy config files to open internal routes.
+- Passing configuration strings into shell scripts using unsafe `eval` or command substitution.
+- Changing plugin/module paths so the application loads unexpected components.
 
-Biện pháp:
+Measures:
 
-- Chỉ cho phép người và controller có owner sửa ConfigMap.
-- Review thay đổi theo rủi ro của từng key, không chỉ theo diff tổng quát.
-- Validate schema, kiểu dữ liệu, enum, URL scheme/host và range.
-- Không thực thi hoặc evaluate nội dung ConfigMap như code.
-- Dùng API/argument binding an toàn thay vì nối chuỗi vào shell command.
-- Giới hạn endpoint theo allowlist và xác minh TLS.
-- Tách cấu hình vận hành nhạy cảm khỏi cấu hình ứng dụng thông thường.
-- Theo dõi thay đổi bất thường và có quy trình rollback.
+- Allow only designated owners and controllers to modify ConfigMaps.
+- Review changes by individual key risk, not just high-level diffs.
+- Validate schemas, data types, enums, URL schemes/hosts, and ranges.
+- Never execute or evaluate ConfigMap contents as code.
+- Use safe API/argument binding instead of string concatenation into shell commands.
+- Restrict endpoints by allowlist and verify TLS.
+- Separate sensitive operational configuration from ordinary application config.
+- Monitor anomalous changes and maintain rollback procedures.
 
-## 8. RBAC: quyền đọc và sửa ConfigMap
+## 8. RBAC: read and write permissions on ConfigMaps
 
-ConfigMap được bảo vệ bởi Kubernetes RBAC. Các quyền cần xem xét gồm get, list, watch, create, update, patch và delete.
+ConfigMaps are protected by Kubernetes RBAC. Relevant verbs include `get`, `list`, `watch`, `create`, `update`, `patch`, and `delete`.
 
-Rủi ro của từng quyền:
+Risks of individual verbs:
 
-- get: đọc một ConfigMap cụ thể.
-- list: liệt kê object và có thể nhận nội dung nhiều ConfigMap trong phạm vi được cấp.
-- watch: nhận cập nhật object liên tục; có thể quan sát thay đổi cấu hình.
-- create: tạo object mới có thể được workload khác tham chiếu nếu tên/namespace phù hợp.
-- update/patch: thay đổi hành vi workload đang dùng object.
-- delete: làm workload không thể khởi tạo hoặc reload cấu hình, gây outage.
+- `get`: reads a specific ConfigMap.
+- `list`: enumerates objects and can retrieve contents of multiple ConfigMaps within granted scope.
+- `watch`: receives continuous object updates; can observe configuration changes.
+- `create`: creates new objects that other workloads may reference if name/namespace matches.
+- `update`/`patch`: changes behavior of workloads using the object.
+- `delete`: prevents workloads from starting or reloading configuration, causing outages.
 
-Nguyên tắc least privilege:
+Least privilege principles:
 
-- Chỉ cấp quyền đọc cho service account thực sự cần gọi Kubernetes API.
-- Không cấp list hoặc watch toàn namespace nếu ứng dụng chỉ cần một object cụ thể.
-- Tách quyền đọc ConfigMap khỏi quyền tạo/sửa/xóa.
-- Giới hạn Role/RoleBinding trong namespace cần thiết.
-- Dùng tên resource cụ thể trong resourceNames khi phù hợp; lưu ý giới hạn của resourceNames với các thao tác collection như list/watch tùy cách request được gửi.
-- Không cấp quyền quản lý ConfigMap cho mọi developer hoặc mọi workload.
-- Review ClusterRoleBinding và RoleBinding định kỳ.
-- Xóa binding và service account không còn owner.
+- Grant read permissions only to service accounts that genuinely need to call the Kubernetes API.
+- Do not grant namespace-wide `list` or `watch` if the app only needs one specific object.
+- Separate ConfigMap read permissions from create/modify/delete permissions.
+- Scope `Role`/`RoleBinding` to the required namespace.
+- Use explicit resource names in `resourceNames` where appropriate; note `resourceNames` limitations for collection operations like `list`/`watch` depending on request construction.
+- Do not grant ConfigMap management rights to all developers or all workloads.
+- Periodically review `ClusterRoleBinding` and `RoleBinding`.
+- Remove bindings and service accounts that no longer have an owner.
 
-Ví dụ Role chỉ cho phép đọc một ConfigMap cụ thể:
+Example `Role` permitting reads on only one specific ConfigMap:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -244,127 +244,127 @@ rules:
     verbs: ["get"]
 ```
 
-Ví dụ này chỉ minh họa quyền đọc qua API. Pod dùng ConfigMap bằng env hoặc volume không nhất thiết cần service account có quyền get ConfigMap; kubelet lấy object để cung cấp cho Pod. Không cấp quyền API cho workload chỉ vì Pod đang tham chiếu ConfigMap.
+This example illustrates API read permission only. Pods consuming a ConfigMap via `env` or `volume` do not necessarily need a service account with `get` permission on ConfigMaps; kubelet fetches the object for the Pod. Never grant API permissions to a workload solely because its Pod references a ConfigMap.
 
-## 9. Pod creation là đường truy cập ConfigMap gián tiếp
+## 9. Pod creation as an indirect ConfigMap access path
 
-Chỉ kiểm tra ai có quyền get configmaps là chưa đủ. Một principal có thể không đọc ConfigMap trực tiếp nhưng có quyền tạo Pod, Deployment, Job hoặc workload tùy ý trong namespace. Nếu principal đó có thể chỉ định image/command và tham chiếu ConfigMap, workload do họ tạo có thể đọc giá trị qua environment variable hoặc volume rồi gửi dữ liệu ra ngoài.
+Checking only who can `get configmaps` is insufficient. A principal may lack direct ConfigMap read permission yet have permission to create arbitrary Pods, Deployments, Jobs, or workloads in the namespace. If that principal can specify the image/command and reference the ConfigMap, their workload can read values via environment variables or volumes and exfiltrate them.
 
-Đây là đường truy cập gián tiếp cần đưa vào threat model:
+This indirect access path must be included in the threat model:
 
-1. Principal có quyền tạo workload trong namespace.
-2. Principal tạo Pod tham chiếu ConfigMap mà workload được phép dùng.
-3. Container đọc cấu hình qua env hoặc file mount.
-4. Nếu workload được kiểm soát tùy ý và có network egress, dữ liệu có thể được đưa ra ngoài.
+1. A principal has permission to create workloads in a namespace.
+2. The principal creates a Pod referencing a ConfigMap usable by workloads.
+3. The container reads configuration via `env` or mounted files.
+4. If the workload is arbitrarily controlled and has network egress, data can be exfiltrated.
 
-Kiểm soát:
+Controls:
 
-- Hạn chế quyền tạo Pod/Deployment/Job trong namespace chứa cấu hình nhạy cảm.
-- Admission policy giới hạn image registry, command, hostPath, privileged mode và egress theo baseline.
-- Tách namespace theo trust boundary và ứng dụng; tránh đặt ConfigMap có phạm vi rộng trong namespace dùng chung.
-- Kiểm soát pods/exec, ephemeral containers và debug access.
-- Giới hạn egress của workload và kiểm soát service account.
-- Không lưu dữ liệu nhạy cảm trong ConfigMap ngay cả khi namespace được coi là private.
+- Restrict Pod/Deployment/Job creation permissions in namespaces holding sensitive configurations.
+- Admission policies restrict image registries, commands, `hostPath`, privileged mode, and baseline egress.
+- Separate namespaces by trust boundary and application; avoid placing broad ConfigMaps in shared namespaces.
+- Control `pods/exec`, ephemeral containers, and debug access.
+- Restrict workload egress and govern service accounts.
+- Never store sensitive data in ConfigMaps even if the namespace is considered private.
 
-Namespace là ranh giới tổ chức và RBAC, không phải ranh giới cô lập tuyệt đối. Quyền tạo workload, quyền node và quyền cluster-admin có thể mở đường tiếp cận dữ liệu trong namespace.
+Namespaces are organizational and RBAC boundaries, not absolute isolation boundaries. Workload creation rights, node privileges, and `cluster-admin` permissions can cross namespace data access assumptions.
 
-## 10. Namespace và phạm vi tham chiếu
+## 10. Namespaces and reference scope
 
-ConfigMap là namespaced resource. Pod tham chiếu ConfigMap trong cùng namespace của Pod; không thể tham chiếu trực tiếp ConfigMap ở namespace khác bằng cách ghi tên namespace trong Pod spec.
+ConfigMaps are namespaced resources. Pods reference ConfigMaps in the Pod's own namespace; a Pod spec cannot directly reference a ConfigMap in another namespace by specifying a namespace name.
 
-Điều này giúp phân tách cấu hình theo ứng dụng và môi trường, nhưng không thay thế RBAC hay network isolation.
+This separates configuration by application and environment, but does not replace RBAC or network isolation.
 
-Thực hành:
+Practices:
 
-- Tạo ConfigMap trong namespace của workload tiêu thụ nó.
-- Dùng namespace riêng cho production, staging và development khi cần ranh giới rõ.
-- Không gom cấu hình của nhiều ứng dụng có mức tin cậy khác nhau vào một object dùng chung.
-- Gán label/annotation để nhận diện owner, app, environment và source.
-- Hạn chế cross-namespace controller hoặc automation có quyền đọc/sửa hàng loạt.
-- Kiểm soát quyền tạo Pod và RoleBinding trong namespace.
-- Dùng network policy để giới hạn kết nối workload; namespace đơn lẻ không chặn network traffic.
+- Create ConfigMaps in the namespace of the consuming workload.
+- Use separate namespaces for production, staging, and development when clear boundaries are needed.
+- Do not bundle configurations of multiple applications with different trust levels into one shared object.
+- Apply labels/annotations identifying owner, app, environment, and source.
+- Restrict cross-namespace controllers or automation with bulk read/write privileges.
+- Control Pod creation and `RoleBinding` permissions in namespaces.
+- Use network policies to limit workload connectivity; a namespace alone does not block network traffic.
 
-Nếu cần chia sẻ cùng một cấu hình cho nhiều namespace, hãy phân phối qua pipeline/controller có identity riêng, kiểm tra nội dung và ghi nhận từng bản sao. Không cấp một ClusterRole đọc mọi ConfigMap chỉ để tránh quản lý bản sao.
+If the same configuration must be shared across namespaces, distribute it via a pipeline/controller with a dedicated identity, inspect contents, and track each copy. Never grant a `ClusterRole` reading all ConfigMaps just to avoid managing copies.
 
-## 11. Environment variable và rủi ro lộ cấu hình
+## 11. Environment variables and config exposure risks
 
-ConfigMap có thể đưa giá trị vào environment variable thông qua env hoặc envFrom. Đây là cách tiện lợi cho ứng dụng nhưng làm giá trị trở thành một phần environment của tiến trình container.
+ConfigMaps can inject values into environment variables via `env` or `envFrom`. This is convenient for applications, but makes values part of the container process environment.
 
-Các rủi ro:
+Risks:
 
-- Environment có thể xuất hiện trong diagnostic output, crash dump hoặc công cụ debug.
-- Ứng dụng có thể vô tình ghi toàn bộ environment vào log.
-- Một số thư viện hiển thị cấu hình khi khởi động hoặc khi lỗi.
-- Quyền exec hoặc debug vào container có thể cho phép đọc environment.
-- envFrom có thể đưa nhiều key không cần thiết vào container.
-- Key trùng hoặc tên không hợp lệ có thể gây hành vi khó dự đoán giữa ứng dụng và runtime.
+- Environment variables can appear in diagnostic outputs, crash dumps, or debug tools.
+- Applications may inadvertently print the entire environment to logs.
+- Some libraries display configuration at startup or on error.
+- `exec` or debug permissions into a container can allow reading the environment.
+- `envFrom` can inject many unnecessary keys into the container.
+- Key collisions or invalid names can cause unpredictable behavior between application and runtime.
 
-Nguyên tắc:
+Principles:
 
-- Chỉ map key cần thiết thay vì import toàn bộ ConfigMap khi có thể.
-- Không đặt secret trong environment lấy từ ConfigMap.
-- Không log toàn bộ environment hoặc dump cấu hình đầy đủ.
-- Hạn chế pods/exec, debug endpoint và quyền đọc process metadata.
-- Dùng prefix để tránh xung đột tên nếu phù hợp.
-- Kiểm tra tên key và giá trị trước khi đưa vào environment.
-- Tài liệu hóa precedence giữa env từ image, Pod spec và ConfigMap.
+- Map only required keys instead of importing an entire ConfigMap whenever possible.
+- Never place secrets in environment variables sourced from ConfigMaps.
+- Never log the entire environment or dump full configurations.
+- Restrict `pods/exec`, debug endpoints, and process metadata read access.
+- Use prefixes to avoid naming collisions where appropriate.
+- Validate key names and values before injecting into the environment.
+- Document precedence across env from image, Pod spec, and ConfigMap.
 
-Environment variable được đọc khi container khởi động. Thay đổi ConfigMap không tự cập nhật environment của tiến trình đang chạy; cần tạo Pod mới hoặc rollout phù hợp.
+Environment variables are read when the container starts. Updating a ConfigMap does not automatically update the environment of running processes; new Pods or a rollout are required.
 
-## 12. Volume mount và file permission
+## 12. Volume mounts and file permissions
 
-Khi mount ConfigMap dưới dạng volume, Kubernetes cung cấp key thành file trong container. Volume ConfigMap được mount read-only; tuy vậy, process vẫn có thể đọc nội dung và ứng dụng có thể sao chép file sang nơi khác nếu có quyền.
+When a ConfigMap is mounted as a volume, Kubernetes exposes keys as files inside the container. ConfigMap volumes are mounted read-only; however, processes can still read contents and applications can copy files elsewhere if permitted.
 
-Rà soát:
+Review:
 
-- Chỉ mount key cần thiết bằng items.
-- Chọn mountPath không ghi đè thư mục chứa file quan trọng của image.
-- Dùng defaultMode phù hợp và kiểm tra user/group của process có thể đọc file.
-- Không mount toàn bộ ConfigMap vào mọi container trong Pod.
-- Tránh mount cấu hình nhạy cảm vào sidecar không cần dữ liệu.
-- Kiểm tra init container có copy file sang shared volume hay không.
-- Không để ứng dụng ghi ngược vào nguồn ConfigMap; dùng volume writable riêng cho runtime state.
-- Không dùng hostPath để chia sẻ file cấu hình giữa workload nếu không có yêu cầu rõ.
+- Mount only needed keys via `items`.
+- Choose a `mountPath` that does not overwrite directories containing critical image files.
+- Set an appropriate `defaultMode` and verify process UID/GID can read the file.
+- Do not mount the entire ConfigMap into every container in a Pod.
+- Avoid mounting sensitive configuration into sidecars that do not need the data.
+- Check whether init containers copy files into shared volumes.
+- Do not let applications write back to ConfigMap sources; use dedicated writable volumes for runtime state.
+- Do not use `hostPath` to share configuration files between workloads without clear requirements.
 
-ConfigMap volume không phải vùng lưu bí mật. File có thể được đọc bởi process trong container và các principal có quyền debug hoặc node-level access phù hợp.
+ConfigMap volumes are not secret storage. Files can be read by container processes and principals with appropriate debug or node-level access.
 
-## 13. Projected volume, init container và sidecar
+## 13. Projected volumes, init containers, and sidecars
 
-Projected volume có thể kết hợp ConfigMap với Secret, Downward API hoặc service account token. Đây là cách tiện lợi nhưng cần kiểm tra từng nguồn dữ liệu và container được mount.
+Projected volumes can combine ConfigMaps with Secrets, Downward API, or service account tokens. This is convenient, but each data source and mounted container must be checked.
 
-Các câu hỏi:
+Questions:
 
-- Volume có chứa cả ConfigMap và Secret không?
-- Container nào được mount volume và có thật sự cần tất cả file không?
-- Init container có copy hoặc biến đổi cấu hình vào emptyDir không?
-- Sidecar có quyền đọc cấu hình chính của ứng dụng không?
-- File output sau khi ghép có thể chứa secret nhưng được lưu trên volume chia sẻ không?
-- Token service account có được mount vào container không cần gọi API không?
+- Does the volume contain both ConfigMaps and Secrets?
+- Which containers mount the volume and do they truly need all files?
+- Do init containers copy or transform configs into an `emptyDir`?
+- Can a sidecar read the main application's configuration?
+- Can merged output files contain secrets while sitting on a shared volume?
+- Are service account tokens mounted into containers that do not need API access?
 
-Không gộp dữ liệu bí mật và không bí mật thành một file duy nhất nếu điều đó buộc nhiều container phải đọc cả hai. Tách mount theo container và đường dẫn, chỉ cấp nguồn dữ liệu cần thiết.
+Do not merge confidential and non-confidential data into a single file if doing so forces multiple containers to read both. Separate mounts by container and path, supplying only required data sources.
 
-## 14. Cập nhật ConfigMap và hành vi rollout
+## 14. ConfigMap updates and rollout behavior
 
-Khi ConfigMap thay đổi, cách workload nhận giá trị mới phụ thuộc phương thức tiêu thụ:
+When a ConfigMap changes, how workloads receive new values depends on the consumption method:
 
-| Cách tiêu thụ | Hành vi khi ConfigMap thay đổi |
+| Consumption method | Behavior when ConfigMap changes |
 |---|---|
-| Environment variable | Không tự cập nhật trong container đang chạy; cần tạo container/Pod mới |
-| command/args | Giá trị được xác định khi Pod được tạo; cần rollout để áp dụng |
-| ConfigMap volume | Kubelet cập nhật nội dung sau một khoảng trễ theo cơ chế đồng bộ/cache |
-| Volume mount qua subPath | Không nhận bản cập nhật ConfigMap tự động |
-| Ứng dụng đọc file một lần khi startup | File có thể được cập nhật nhưng ứng dụng vẫn dùng giá trị cũ |
-| Ứng dụng theo dõi file và reload | Có thể áp dụng thay đổi sau khi volume được cập nhật và ứng dụng xử lý đúng |
+| Environment variables | Not automatically updated in running containers; requires new container/Pod |
+| `command`/`args` | Values resolved at Pod creation; requires rollout to take effect |
+| ConfigMap volume | Kubelet updates contents after a propagation delay via sync/cache |
+| Volume mount via `subPath` | Does not receive automatic ConfigMap updates |
+| App reads file once at startup | File may update, but app continues using old values |
+| App watches file and reloads | Can apply changes after volume updates and app handles reload cleanly |
 
-Thay đổi ConfigMap không tự động làm Deployment rollout. Nếu ứng dụng dùng environment variable hoặc chỉ đọc file khi startup, cần kích hoạt rollout. Một mẫu phổ biến là thêm hash/checksum của nội dung ConfigMap vào Pod template annotation để thay đổi cấu hình tạo ReplicaSet mới.
+Updating a ConfigMap does not automatically trigger a Deployment rollout. If the application uses environment variables or reads files only at startup, trigger a rollout. A common pattern adds a hash/checksum of ConfigMap contents into Pod template annotations so configuration changes create a new ReplicaSet.
 
-Không giả định tất cả Pod đổi cấu hình cùng một thời điểm. Trong rollout, có thể tồn tại đồng thời Pod cũ và mới; cần bảo đảm hai phiên bản tương thích với backend và schema trong khoảng chuyển đổi.
+Do not assume all Pods switch configuration simultaneously. During a rollout, old and new Pods can coexist; ensure both versions remain compatible with backends and schemas across the transition.
 
-## 15. Immutable ConfigMap và versioned configuration
+## 15. Immutable ConfigMaps and versioned configuration
 
-ConfigMap hỗ trợ trường immutable: true. Khi đặt immutable, dữ liệu của object không thể bị thay đổi; muốn đổi nội dung cần tạo object mới và cập nhật workload tham chiếu. Cách này giảm nguy cơ sửa đổi ngoài ý muốn và giúp cấu hình có tính bất biến trong vòng đời triển khai.
+ConfigMaps support `immutable: true`. When set to immutable, the object's data cannot be modified; changing contents requires creating a new object and updating workload references. This reduces unintended modifications and provides immutability across the deployment lifecycle.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: v1
@@ -378,195 +378,195 @@ data:
   FEATURE_NEW_CHECKOUT: "false"
 ```
 
-Thực hành:
+Practices:
 
-- Dùng tên/version hoặc content hash để phân biệt các bản cấu hình.
-- Đặt immutable khi mô hình triển khai cho phép.
-- Cập nhật Pod template để tham chiếu ConfigMap version mới.
-- Giữ bản cũ trong khoảng rollback được phê duyệt.
-- Xóa bản cũ sau khi xác minh không còn workload tham chiếu.
-- Không tạo object mới với tên cố định rồi xóa/tạo liên tục nếu có thể dùng versioned name.
+- Use versioned names or content hashes to distinguish configuration revisions.
+- Set `immutable` when the deployment model allows.
+- Update the Pod template to reference the new ConfigMap version.
+- Retain old versions for the approved rollback window.
+- Delete old versions after confirming no workloads reference them.
+- Do not repeatedly delete and recreate a fixed-name object if versioned names can be used.
 
-Immutable không ngăn người có quyền xóa object, tạo object khác hoặc sửa Deployment để trỏ sang cấu hình khác. RBAC và admission policy vẫn cần thiết.
+Immutability does not stop someone with permissions from deleting the object, creating another object, or editing the Deployment to point to a different configuration. RBAC and admission policies remain essential.
 
-## 16. ConfigMap update race và consistency
+## 16. ConfigMap update races and consistency
 
-Nếu nhiều Pod cùng dùng một ConfigMap có thể thay đổi, các Pod có thể quan sát giá trị mới ở thời điểm khác nhau. Ứng dụng có thể đọc file trong khi cấu hình đang được thay đổi hoặc reload nhiều key không đồng bộ theo logic nghiệp vụ.
+If multiple Pods share a mutable ConfigMap, Pods may observe new values at different times. Applications may read files mid-update or reload multiple keys out of sync with business logic.
 
-Rủi ro:
+Risks:
 
-- Một phần cấu hình mới được áp dụng trong khi phần còn lại vẫn cũ.
-- Các Pod trong cùng Deployment xử lý request với config version khác nhau.
-- Backend hoặc schema đã đổi nhưng một số Pod vẫn dùng cấu hình cũ.
-- Controller cập nhật object nhiều lần trong thời gian ngắn.
-- Ứng dụng reload không atomic hoặc giữ state cũ trong memory.
+- Part of the new configuration takes effect while the rest remains old.
+- Pods within the same Deployment process requests with different config versions.
+- Backend or schema has changed while some Pods still use old configuration.
+- Controllers update objects multiple times in quick succession.
+- Application reloads are non-atomic or retain stale in-memory state.
 
-Kiểm soát:
+Controls:
 
-- Ưu tiên ConfigMap immutable và versioned rollout cho thay đổi quan trọng.
-- Nhóm các key cần tính nhất quán vào một file/config version.
-- Ứng dụng validate toàn bộ config trước khi reload.
-- Dùng reload atomic hoặc restart có kiểm soát.
-- Ghi config version/hash trong log và metric, không ghi toàn bộ giá trị.
-- Rollout có readiness check và khả năng rollback.
-- Tránh thay đổi nhiều object liên quan theo cách không có transaction hoặc orchestration.
+- Prefer immutable ConfigMaps and versioned rollouts for critical changes.
+- Group keys requiring consistency into one versioned file/config.
+- Applications validate the entire config before reloading.
+- Use atomic reloads or controlled restarts.
+- Log config version/hash in logs and metrics without logging full values.
+- Perform rollouts with readiness checks and rollback capability.
+- Avoid updating multiple coupled objects without transaction or orchestration.
 
-## 17. ConfigMap và command, shell, template
+## 17. ConfigMaps and commands, shells, templates
 
-Một số image dùng entrypoint script để đọc biến môi trường hoặc file cấu hình rồi tạo command. Nếu script diễn giải giá trị như shell code, nội dung ConfigMap có thể trở thành nguồn injection.
+Some images use entrypoint scripts that read environment variables or config files to assemble commands. If scripts interpret values as shell code, ConfigMap contents become an injection vector.
 
-Ví dụ thiết kế rủi ro:
+Risky design example:
 
 ```sh
-# Không dùng dữ liệu cấu hình không tin cậy làm shell code.
+# Do not interpret untrusted configuration data as shell code.
 eval "$APP_EXTRA_OPTIONS"
 ```
 
-Ưu tiên truyền tham số qua array hoặc API phù hợp, xác minh giá trị theo allowlist và không gọi eval. Không ghép chuỗi cấu hình vào câu lệnh shell, SQL, template engine hoặc expression language mà không có parser/encoder phù hợp.
+Prefer passing parameters via arrays or structured APIs, validate values against an allowlist, and never call `eval`. Never concatenate configuration strings into shell commands, SQL, template engines, or expression languages without proper parsers/encoders.
 
-Với file cấu hình của Nginx, Envoy, application server hoặc agent, hãy kiểm tra khả năng cấu hình có thể tạo route, listener, upstream, plugin hay lệnh mở rộng. ConfigMap được quản lý như code: review diff, validate bằng parser chính thức, test trong staging và phê duyệt trước production.
+For Nginx, Envoy, application server, or agent config files, check whether configuration can define routes, listeners, upstreams, plugins, or extension commands. Manage ConfigMaps like code: review diffs, validate with official parsers, test in staging, and approve before production.
 
-## 18. ConfigMap và network/security policy
+## 18. ConfigMaps and network/security policies
 
-Một số key cấu hình có thể tác động trực tiếp đến network attack surface:
+Certain configuration keys can directly affect the network attack surface:
 
-- Upstream host/port và service discovery.
-- Proxy URL, egress destination hoặc webhook target.
-- CORS allowed origins và redirect URI.
-- TLS mode, certificate path, CA bundle và hostname validation.
-- Bind address, listener port và debug interface.
-- DNS resolver và proxy bypass list.
-- Authentication mode hoặc feature flag liên quan đến access control.
+- Upstream hosts/ports and service discovery.
+- Proxy URLs, egress destinations, or webhook targets.
+- CORS allowed origins and redirect URIs.
+- TLS modes, certificate paths, CA bundles, and hostname validation.
+- Bind addresses, listener ports, and debug interfaces.
+- DNS resolvers and proxy bypass lists.
+- Authentication modes or access-control feature flags.
 
-Rà soát những key này như thay đổi network/security policy. Dùng allowlist hostname/IP theo nhu cầu, yêu cầu TLS verification, tránh cấu hình wildcard ngoài ý muốn, và kiểm tra thay đổi có làm workload gửi dữ liệu đến endpoint ngoài tổ chức không.
+Review these keys like network/security policy changes. Use hostname/IP allowlists as required, enforce TLS verification, avoid unintended wildcards, and check whether changes could cause workloads to send data to external endpoints.
 
-Không để ConfigMap tắt kiểm tra certificate, mở debug/admin endpoint hoặc giảm authentication mà không có exception được phê duyệt và thời hạn rõ ràng.
+Never allow a ConfigMap to disable certificate checks, open debug/admin endpoints, or weaken authentication without an approved, time-bound exception.
 
-## 19. GitOps, Helm, Kustomize và nguồn cấu hình
+## 19. GitOps, Helm, Kustomize, and configuration sources
 
-ConfigMap thường được tạo từ manifest, Helm chart, Kustomize generator, GitOps controller hoặc pipeline CI/CD. Vì vậy, bảo vệ nguồn cấu hình và quá trình render quan trọng ngang với bảo vệ object trong cluster.
+ConfigMaps are commonly generated from manifests, Helm charts, Kustomize generators, GitOps controllers, or CI/CD pipelines. Protecting configuration sources and rendering pipelines is therefore just as important as protecting objects in the cluster.
 
-Rà soát:
+Review:
 
-- Repository có owner, branch protection, review và audit không?
-- Ai có quyền merge hoặc tag release cấu hình production?
-- Pipeline identity có thể sửa ConfigMap ở namespace nào?
-- Helm values hoặc Kustomize overlay có chứa dữ liệu nhạy cảm không?
-- Template có render nhầm secret vào ConfigMap hoặc log không?
-- Có kiểm tra manifest sau render thay vì chỉ kiểm tra source template không?
-- GitOps controller có quyền cluster-wide vượt nhu cầu không?
-- Drift giữa Git và runtime có được phát hiện và xử lý không?
-- Rollback có xác định được config version trước đó không?
+- Does the repository have owners, branch protection, reviews, and audits?
+- Who can merge or tag production configuration releases?
+- In which namespaces can pipeline identities edit ConfigMaps?
+- Do Helm values or Kustomize overlays contain sensitive data?
+- Can templates accidentally render secrets into ConfigMaps or logs?
+- Are rendered manifests inspected rather than checking only source templates?
+- Does the GitOps controller hold excessive cluster-wide permissions?
+- Is drift between Git and runtime detected and resolved?
+- Can rollbacks identify the exact previous config version?
 
-Không commit secret vào Git chỉ vì repository private. Git history, artifact, pull request và build log có thể tồn tại lâu hoặc được nhiều người truy cập. Dùng secret manager và cơ chế tích hợp được kiểm soát cho dữ liệu bí mật.
+Never commit secrets to Git just because the repository is private. Git history, artifacts, pull requests, and build logs can persist for a long time or be accessible to many users. Use a secret manager and controlled integration for confidential data.
 
-## 20. Admission policy và validation
+## 20. Admission policies and validation
 
-Admission controller có thể kiểm tra ConfigMap và workload trước khi được lưu vào API server. Đây là nơi phù hợp để thực thi baseline và ngăn một số cấu hình nguy hiểm từ đầu.
+Admission controllers can inspect ConfigMaps and workloads before persistence in the API server. This is an effective place to enforce baselines and block dangerous configurations upfront.
 
-Policy có thể kiểm tra:
+Policies can check:
 
-- Namespace và label owner/environment bắt buộc.
-- Tên và prefix của ConfigMap theo convention.
-- Không cho phép key có tên gợi ý chứa credential hoặc secret nếu policy tổ chức yêu cầu.
-- Giới hạn kích thước và số lượng object.
-- Ngăn workload tham chiếu ConfigMap không thuộc allowlist của namespace/team khi phù hợp.
-- Không cho phép container chạy command/entrypoint tùy ý từ ConfigMap trong workload nhạy cảm.
-- Yêu cầu image registry, securityContext và egress policy cho workload đọc cấu hình nhạy cảm.
-- Kiểm soát immutable, version và annotation checksum.
+- Required namespace and owner/environment labels.
+- ConfigMap naming and prefix conventions.
+- Disallowing key names suggesting credentials or secrets if required by organizational policy.
+- Object size and count limits.
+- Preventing workloads from referencing ConfigMaps outside the namespace/team allowlist where appropriate.
+- Disallowing containers from running arbitrary commands/entrypoints sourced from ConfigMaps in sensitive workloads.
+- Requiring approved image registries, `securityContext`, and egress policies for workloads reading sensitive configs.
+- Enforcing immutability, versioning, and checksum annotations.
 
-Policy tên key chỉ là kiểm tra hỗ trợ; không thể xác định mọi secret bằng regex hoặc từ khóa. Cần secret scanning và data classification trong pipeline. Admission policy cũng cần được test để tránh chặn nhầm rollout hợp lệ hoặc tạo đường bypass qua controller khác.
+Key-name policies are only a supporting check; regexes or keywords cannot catch every secret. Combine with secret scanning and data classification in pipelines. Test admission policies to avoid blocking legitimate rollouts or leaving bypasses through other controllers.
 
-## 21. Encryption at rest, etcd và backup
+## 21. Encryption at rest, etcd, and backups
 
-ConfigMap được lưu trong Kubernetes API storage, thường là etcd do control plane quản lý. Nội dung ConfigMap không có tính bí mật mặc định. Nếu cluster có encryption at rest cho các resource phù hợp, dữ liệu có thể được bảo vệ khi lưu trên storage; phạm vi và cách cấu hình phụ thuộc cluster/provider.
+ConfigMaps are stored in Kubernetes API storage, usually etcd managed by the control plane. ConfigMap contents have no inherent confidentiality. If the cluster enables encryption at rest for relevant resources, stored data can be protected at the storage layer; scope and configuration depend on cluster/provider.
 
-Rà soát:
+Review:
 
-- Encryption at rest của API data/etcd có được bật theo baseline không?
-- Cấu hình encryption có bao phủ loại resource cần thiết không?
-- KMS key và quyền decrypt có được giới hạn và audit không?
-- Backup etcd/cluster state được lưu ở đâu, mã hóa và ai có quyền tải?
-- Snapshot hoặc backup có được copy sang account/project/region khác không?
-- Restore procedure có giữ policy và quyền phù hợp không?
-- Quyền node/control plane có thể truy cập dữ liệu cấu hình nào?
+- Is encryption at rest for API data/etcd enabled per baseline?
+- Does encryption configuration cover required resource types?
+- Are KMS keys and decrypt permissions restricted and audited?
+- Where are etcd/cluster state backups stored, are they encrypted, and who can download them?
+- Are snapshots or backups copied to other accounts/projects/regions?
+- Do restore procedures preserve appropriate policies and permissions?
+- What configuration data can node/control-plane privileges access?
 
-Encryption at rest không thay thế RBAC. Người có quyền đọc ConfigMap qua API vẫn có thể nhận nội dung đã giải mã. Không lưu secret trong ConfigMap với giả định etcd encryption sẽ làm nó trở thành Secret.
+Encryption at rest does not replace RBAC. Anyone authorized to read a ConfigMap via the API still receives decrypted contents. Never store secrets in ConfigMaps assuming etcd encryption turns them into Secrets.
 
-## 22. Service account, kubelet và node-level access
+## 22. Service accounts, kubelet, and node-level access
 
-Kubelet chịu trách nhiệm cung cấp ConfigMap cho Pod theo Pod specification. Node compromise hoặc quyền quản trị node có thể làm lộ dữ liệu được mount cho workload trên node đó.
+Kubelet is responsible for delivering ConfigMaps to Pods per the Pod specification. Node compromise or node administrative access can expose data mounted for workloads on that node.
 
-Các điểm cần xem xét:
+Points to consider:
 
-- Pod chạy trên node nào và có dữ liệu cấu hình nào được mount?
-- Node admin, SSH access hoặc debug agent có thể đọc volume/runtime data không?
-- Kubelet credentials và quyền API có được bảo vệ không?
-- Workload có cần service account token để gọi Kubernetes API không?
-- automountServiceAccountToken có thể tắt cho Pod không cần token không?
-- Service account có RoleBinding đọc ConfigMap ngoài nhu cầu không?
-- Ephemeral container hoặc pods/exec có thể đọc file cấu hình không?
-- Node log, diagnostic bundle và crash dump có thể chứa config không?
+- Which nodes do Pods run on and what configuration data is mounted?
+- Can node admins, SSH access, or debug agents read volume/runtime data?
+- Are kubelet credentials and API permissions protected?
+- Does the workload need a service account token to call the Kubernetes API?
+- Can `automountServiceAccountToken` be disabled for Pods not needing tokens?
+- Does the service account have unnecessary `RoleBinding`s reading ConfigMaps?
+- Can ephemeral containers or `pods/exec` read configuration files?
+- Can node logs, diagnostic bundles, and crash dumps contain configs?
 
-Không cấp quyền API đọc ConfigMap cho ứng dụng chỉ để lấy cấu hình đã được mount. Nếu ứng dụng cần watch ConfigMap qua API để reload, hãy tạo service account và Role giới hạn vào đúng namespace/object, đồng thời xác minh cách client watch/list hoạt động với policy.
+Do not grant API read permissions on ConfigMaps to applications just to fetch already mounted configuration. If an application needs to watch ConfigMaps via API to reload, create a scoped service account and Role limited to the exact namespace/object, and verify how the client handles `watch`/`list` under policy.
 
-## 23. ConfigMap trong sidecar, operator và controller
+## 23. ConfigMaps in sidecars, operators, and controllers
 
-Sidecar hoặc operator có thể đọc ConfigMap để điều khiển proxy, agent, service mesh, logging hoặc certificate reload. Một controller có quyền đọc nhiều namespace có thể trở thành điểm truy cập tập trung đến nhiều cấu hình.
+Sidecars or operators can read ConfigMaps to drive proxies, agents, service meshes, logging, or certificate reloads. A controller with read permissions across many namespaces can become a centralized access point to many configurations.
 
-Rà soát:
+Review:
 
-- Controller nào tạo/sửa ConfigMap và nguồn desired state là gì?
-- Service account của controller có quyền list/watch toàn cluster không?
-- Sidecar có thực sự cần mọi key trong object không?
-- ConfigMap được đồng bộ giữa namespace hoặc cluster bằng cơ chế nào?
-- Controller có xác thực nguồn và xử lý conflict không?
-- Thay đổi từ operator có được audit và gắn owner không?
-- Nếu controller bị compromise, phạm vi ConfigMap có thể bị đọc/sửa là bao nhiêu?
+- Which controller creates/modifies the ConfigMap and what is the desired-state source?
+- Does the controller's service account have cluster-wide `list`/`watch` permissions?
+- Does the sidecar genuinely need every key in the object?
+- By which mechanism are ConfigMaps synced across namespaces or clusters?
+- Does the controller authenticate sources and handle conflicts?
+- Are operator changes audited and tied to an owner?
+- If the controller is compromised, what scope of ConfigMaps can be read/modified?
 
-Tách controller theo domain hoặc namespace nếu phù hợp. Tránh cấp ClusterRole rộng cho một controller chỉ vì tiện triển khai; nếu cần quyền rộng, ghi nhận lý do, giảm capability và giám sát.
+Isolate controllers by domain or namespace where appropriate. Avoid granting broad `ClusterRole`s to a controller merely for deployment convenience; if broad access is necessary, document justification, reduce capabilities, and monitor.
 
-## 24. Logging, audit và monitoring
+## 24. Logging, auditing, and monitoring
 
-ConfigMap chứa cấu hình có thể tiết lộ topology, endpoint, feature flag và chi tiết vận hành. Log thay đổi rất hữu ích, nhưng không nên ghi toàn bộ giá trị nếu có nguy cơ lộ dữ liệu.
+ConfigMaps hold configuration that can disclose topology, endpoints, feature flags, and operational details. Logging changes is valuable, but avoid logging full values if data exposure is a risk.
 
-Sự kiện nên theo dõi:
+Events to monitor:
 
-- ConfigMap create, update, patch và delete.
-- Principal, user agent, source identity và namespace.
-- Resource name, labels, annotation, timestamp và request ID.
-- Workload rollout hoặc restart sau thay đổi.
-- ConfigMap được tạo bởi controller/CI identity nào.
-- RBAC Role/RoleBinding thay đổi liên quan đến ConfigMap.
-- Pod/Deployment mới tham chiếu ConfigMap nhạy cảm.
-- Service account được cấp get, list hoặc watch rộng hơn.
-- ConfigMap bị xóa khi workload vẫn đang tham chiếu.
-- GitOps drift hoặc object thay đổi ngoài source of truth.
+- ConfigMap `create`, `update`, `patch`, and `delete`.
+- Principal, user agent, source identity, and namespace.
+- Resource name, labels, annotations, timestamp, and request ID.
+- Workload rollouts or restarts following changes.
+- Which controller/CI identity created the ConfigMap.
+- RBAC `Role`/`RoleBinding` changes related to ConfigMaps.
+- New Pods/Deployments referencing sensitive ConfigMaps.
+- Service accounts granted broader `get`, `list`, or `watch`.
+- ConfigMaps deleted while workloads still reference them.
+- GitOps drift or objects modified outside the source of truth.
 
-Không log secret hoặc toàn bộ nội dung object một cách mặc định. Dùng audit policy ghi metadata cần thiết và bảo vệ quyền truy cập log. Với các key có rủi ro cao, có thể lưu checksum/version và reference đến diff trong repository được kiểm soát thay vì phát tán giá trị trong alert.
+Do not log secrets or full object contents by default. Use audit policies that capture necessary metadata and restrict log read access. For high-risk keys, store checksums/versions and references to diffs in controlled repositories rather than broadcasting values in alerts.
 
-Alert nên tập trung vào thay đổi bất thường: ConfigMap production bị sửa bởi identity lạ, key liên quan đến endpoint/TLS/auth thay đổi, object được tạo bởi user không thuộc owner, hoặc Pod mới mount ConfigMap nhạy cảm.
+Alerts should focus on anomalous changes: production ConfigMaps modified by unfamiliar identities, keys controlling endpoints/TLS/auth changing, objects created by non-owners, or new Pods mounting sensitive ConfigMaps.
 
-## 25. Thiết kế inventory cho ConfigMap
+## 25. Designing an inventory for ConfigMaps
 
-Inventory cần mô tả cả object và cách workload tiêu thụ. Chỉ liệt kê tên ConfigMap không cho biết ai đọc được, giá trị được dùng ở đâu hoặc thay đổi có thể gây tác động gì.
+Inventory must describe both the object and how workloads consume it. Listing ConfigMap names alone does not show who can read them, where values are used, or what impact changes could cause.
 
-| Nhóm trường | Trường gợi ý | Mục đích |
+| Field group | Suggested fields | Purpose |
 |---|---|---|
-| Định danh | ConfigMap name, namespace, cluster ID | Xác định object |
-| Ownership | Business owner, application owner, platform owner | Giao trách nhiệm |
-| Context | Environment, application, data classification | Xác định mức quan trọng |
-| Content | Key names, value type, size, binaryData presence | Phân loại cấu hình |
-| Sensitivity | Secret scan result, sensitive-key review | Phát hiện dữ liệu không phù hợp |
-| Consumers | Pod, Deployment, StatefulSet, Job, CronJob, sidecar | Xác định workload phụ thuộc |
-| Consumption | env, envFrom, args, volume, projected volume | Xác định đường phân phối |
-| Access | RBAC get/list/watch/create/update/patch/delete | Xác định principal truy cập |
-| Source | Git repo, Helm/Kustomize, controller, manual | Truy vết nguồn thay đổi |
-| Lifecycle | Immutable, version/hash, created/updated, expiry | Quản lý update và cleanup |
-| Policy | Admission result, namespace policy, egress impact | Ghi nhận kiểm soát |
-| Evidence | Audit reference, test date, observed_at | Truy vết và độ mới |
+| Identification | ConfigMap name, namespace, cluster ID | Identify the object |
+| Ownership | Business owner, application owner, platform owner | Assign accountability |
+| Context | Environment, application, data classification | Determine criticality |
+| Content | Key names, value types, size, `binaryData` presence | Classify configuration |
+| Sensitivity | Secret scan result, sensitive-key review | Detect misplaced data |
+| Consumers | Pod, Deployment, StatefulSet, Job, CronJob, sidecar | Identify dependent workloads |
+| Consumption | `env`, `envFrom`, `args`, `volume`, projected volume | Identify delivery paths |
+| Access | RBAC `get`/`list`/`watch`/`create`/`update`/`patch`/`delete` | Identify accessing principals |
+| Source | Git repo, Helm/Kustomize, controller, manual | Trace change origins |
+| Lifecycle | `immutable`, version/hash, created/updated, expiry | Manage updates and cleanup |
+| Policy | Admission result, namespace policy, egress impact | Record controls |
+| Evidence | Audit reference, test date, `observed_at` | Traceability and freshness |
 
-Ví dụ bản ghi:
+Record example:
 
 ```yaml
 configmap_id: orders-api-config-v3
@@ -602,160 +602,160 @@ review:
   audit_reference: recorded-in-evidence
 ```
 
-Các giá trị chỉ minh họa. Không sao chép nội dung cấu hình nhạy cảm hoặc credential vào inventory. Lưu tên key, classification và reference đến source có quyền truy cập phù hợp.
+Values are illustrative only. Never copy sensitive configuration contents or credentials into inventory. Store key names, classification, and references to appropriately access-controlled sources.
 
-## 26. Kiểm thử ConfigMap có phạm vi
+## 26. Scoped ConfigMap testing
 
-Kiểm thử cần xác định cluster, namespace, ConfigMap, workload, principal và loại thao tác được phép. Không đọc hoặc export cấu hình của namespace/ứng dụng ngoài phạm vi.
+Testing must define cluster, namespace, ConfigMap, workload, principals, and permitted actions. Never read or export configurations from out-of-scope namespaces/applications.
 
-Kế hoạch nên ghi:
+The plan should record:
 
-- Cluster ID, namespace và môi trường.
-- ConfigMap name/version và owner.
-- Workload consumer và phương thức mount.
-- User/service account thử nghiệm và quyền RBAC.
-- Các key được phép quan sát; key nhạy cảm bị loại trừ.
-- Kiểm tra control plane, data plane hay GitOps pipeline.
-- Giới hạn thao tác create/update/delete và rollout.
-- Điều kiện dừng, người liên hệ và cách rollback.
-- Audit reference, config hash và cách lưu bằng chứng.
+- Cluster ID, namespace, and environment.
+- ConfigMap name/version and owner.
+- Workload consumers and mount methods.
+- Test users/service accounts and RBAC permissions.
+- Keys permitted for observation; excluded sensitive keys.
+- Scope across control plane, data plane, or GitOps pipeline.
+- Limits on `create`/`update`/`delete` and rollout actions.
+- Stop conditions, contacts, and rollback methods.
+- Audit references, config hashes, and evidence storage.
 
-Các bước xác minh an toàn:
+Safe verification steps:
 
-1. Đối chiếu ConfigMap inventory với object runtime và GitOps source.
-2. Xác minh namespace, owner, labels và classification.
-3. Kiểm tra nội dung có credential hoặc dữ liệu nhạy cảm bị đặt sai chỗ không; chỉ dùng scanner được phê duyệt.
-4. Xác minh Role/RoleBinding cho get, list, watch, create, update, patch và delete.
-5. Kiểm tra quyền tạo Pod/Deployment/Job và khả năng mount ConfigMap gián tiếp.
-6. Xác minh workload chỉ nhận key cần thiết qua env hoặc volume.
-7. Kiểm tra mount path, mode, subPath và container nào có thể đọc file.
-8. Xác minh update behavior: env, volume, reload và rollout.
-9. Kiểm tra immutable/versioning và rollback trong staging.
-10. Đối chiếu audit log với thay đổi GitOps/CI identity.
-11. Kiểm tra admission policy và drift detection.
-12. Sau khắc phục, lặp lại test và cập nhật inventory.
+1. Reconcile ConfigMap inventory against runtime objects and GitOps sources.
+2. Verify namespace, owner, labels, and classification.
+3. Check contents for misplaced credentials or sensitive data; use only approved scanners.
+4. Verify `Role`/`RoleBinding` for `get`, `list`, `watch`, `create`, `update`, `patch`, and `delete`.
+5. Check Pod/Deployment/Job creation rights and indirect ConfigMap mount paths.
+6. Verify workloads receive only needed keys via `env` or `volume`.
+7. Inspect mount paths, modes, `subPath`, and which containers can read files.
+8. Verify update behavior: `env`, `volume`, reloads, and rollouts.
+9. Test immutability/versioning and rollback in staging.
+10. Reconcile audit logs against GitOps/CI identities.
+11. Check admission policies and drift detection.
+12. After remediation, re-test and update inventory.
 
-Không sửa ConfigMap production hoặc xóa object đang được workload dùng trong bài kiểm thử thông thường. Dùng namespace thử nghiệm, giá trị giả lập và workload disposable; nếu cần kiểm tra update/rollout, có owner phê duyệt và kế hoạch rollback.
+Do not modify production ConfigMaps or delete objects in active use during routine tests. Use test namespaces, synthetic values, and disposable workloads; if testing updates/rollouts, obtain owner approval and have a rollback plan.
 
-## 27. Khắc phục và ứng phó khi ConfigMap bị thay đổi trái phép
+## 27. Remediation and response to unauthorized ConfigMap changes
 
-Khi phát hiện ConfigMap bị sửa, bị đọc ngoài ý muốn hoặc chứa credential, cần xác định phạm vi từ nguồn cấu hình đến mọi workload consumer.
+When a ConfigMap is found altered, unexpectedly read, or holding credentials, determine scope from configuration source to every workload consumer.
 
-Quy trình xử lý:
+Handling procedure:
 
-1. Xác định cluster, namespace, ConfigMap, resource version, timestamp và principal thực hiện.
-2. Bảo toàn audit event, Git commit, pipeline run và controller log.
-3. Xác định Pod/Deployment/Job/sidecar đang tiêu thụ object và thời điểm chúng nhận cấu hình.
-4. So sánh runtime object với desired state và phiên bản đã phê duyệt.
-5. Nếu cấu hình có thể chuyển traffic hoặc tắt kiểm soát, áp dụng rollback/containment theo quy trình thay đổi khẩn cấp.
-6. Thu hồi quyền hoặc token của principal/controller bị nghi ngờ.
-7. Nếu phát hiện credential trong ConfigMap, coi credential đã lộ: chuyển sang secret manager, rotate/revoke và xóa bản sao khỏi các nơi có thể truy cập.
-8. Kiểm tra log, egress, DNS, proxy và ứng dụng để tìm hành vi phát sinh từ cấu hình bị thay đổi.
-9. Tạo ConfigMap version mới hoặc khôi phục bản đã xác minh; rollout workload và xác minh hành vi.
-10. Cập nhật RBAC, admission policy, inventory và alert để ngăn tái diễn.
+1. Identify cluster, namespace, ConfigMap, resource version, timestamp, and acting principal.
+2. Preserve audit events, Git commits, pipeline runs, and controller logs.
+3. Identify consuming Pods/Deployments/Jobs/sidecars and when they received the configuration.
+4. Compare the runtime object against desired state and approved versions.
+5. If configuration could divert traffic or disable controls, execute rollback/containment under the emergency change procedure.
+6. Revoke permissions or tokens of suspected principals/controllers.
+7. If credentials are found in a ConfigMap, treat them as exposed: migrate to a secret manager, rotate/revoke, and purge accessible copies.
+8. Inspect logs, egress, DNS, proxies, and applications for behavior triggered by the altered configuration.
+9. Create a new ConfigMap version or restore the verified version; roll out workloads and verify behavior.
+10. Update RBAC, admission policies, inventory, and alerts to prevent recurrence.
 
-Không chỉ sửa object trong cluster nếu Git hoặc controller vẫn chứa giá trị sai; reconciliation có thể ghi đè lại. Cần xử lý nguồn desired state, pipeline identity và mọi bản sao ở namespace khác.
+Do not fix only the in-cluster object if Git or a controller still holds the wrong value; reconciliation may overwrite it. Address the desired-state source, pipeline identities, and any copies in other namespaces.
 
-## 28. Ưu tiên rủi ro và chỉ số quản lý
+## 28. Risk prioritization and management metrics
 
-Ưu tiên dựa trên khả năng đọc/sửa, tác động của từng key, số workload tiêu thụ và quyền của các principal có thể thay đổi cấu hình.
+Prioritize based on read/write reachability, individual key impact, number of consuming workloads, and privileges of principals able to alter configuration.
 
-| Yếu tố | Câu hỏi đánh giá |
+| Factor | Evaluation question |
 |---|---|
-| Sensitivity | ConfigMap có chứa credential hoặc dữ liệu nhạy cảm không? |
-| Exposure | Ai có get, list, watch hoặc quyền tạo workload trong namespace? |
-| Integrity | Ai có create, update, patch hoặc quyền sửa nguồn GitOps? |
-| Consumer scope | Bao nhiêu Pod/service phụ thuộc vào object? |
-| Behavior impact | Key có điều khiển endpoint, TLS, auth, proxy, command hoặc feature không? |
-| Delivery | Cấu hình đi qua env, volume, projected volume, sidecar hay controller? |
-| Update semantics | Thay đổi có tự reload, cần restart hay có thể gây mixed version? |
-| Supply chain | Git, CI/CD, Helm, Kustomize và controller có được bảo vệ không? |
-| Runtime access | Node, kubelet, exec và debug principal có thể đọc file không? |
-| Confidence | Runtime object và consumer đã được đối chiếu với desired state chưa? |
+| Sensitivity | Does the ConfigMap contain credentials or sensitive data? |
+| Exposure | Who has `get`, `list`, `watch`, or workload creation rights in the namespace? |
+| Integrity | Who has `create`, `update`, `patch`, or GitOps source edit rights? |
+| Consumer scope | How many Pods/services depend on the object? |
+| Behavior impact | Do keys control endpoints, TLS, auth, proxies, commands, or features? |
+| Delivery | Is configuration delivered via `env`, `volume`, projected volume, sidecar, or controller? |
+| Update semantics | Do changes auto-reload, require restarts, or risk mixed versions? |
+| Supply chain | Are Git, CI/CD, Helm, Kustomize, and controllers protected? |
+| Runtime access | Can nodes, kubelet, `exec`, and debug principals read the files? |
+| Confidence | Have runtime objects and consumers been reconciled against desired state? |
 
-Các trường hợp thường cần ưu tiên cao:
+Cases typically needing high priority:
 
-- ConfigMap chứa password, token, private key hoặc connection string có credential.
-- Production ConfigMap có nhiều principal ngoài owner được quyền sửa.
-- Service account có list/watch ConfigMap toàn namespace hoặc cluster mà không cần.
-- Principal có thể tạo workload tùy ý trong namespace chứa cấu hình nhạy cảm.
-- ConfigMap điều khiển upstream, TLS verification, auth mode hoặc startup command.
-- GitOps/CI identity có quyền cluster-wide và secret nằm trong repository.
-- Một ConfigMap mutable được nhiều workload quan trọng dùng chung mà không có rollout/rollback rõ.
-- Audit log không ghi nhận thay đổi hoặc không xác định được người sửa.
+- ConfigMap contains passwords, tokens, private keys, or connection strings with credentials.
+- Production ConfigMap can be edited by many principals outside the owner.
+- Service account holds unnecessary namespace- or cluster-wide `list`/`watch` on ConfigMaps.
+- Principals can create arbitrary workloads in namespaces holding sensitive configuration.
+- ConfigMap controls upstreams, TLS verification, auth modes, or startup commands.
+- GitOps/CI identity has cluster-wide privileges while secrets sit in the repository.
+- A mutable ConfigMap is shared by multiple critical workloads without clear rollout/rollback.
+- Audit logs fail to capture changes or cannot identify the modifier.
 
-Chỉ số có thể theo dõi:
+Trackable metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ ConfigMap có owner, namespace và consumer inventory | Đo độ bao phủ tài sản |
-| Tỷ lệ ConfigMap qua secret scanning | Phát hiện dữ liệu nhạy cảm đặt sai chỗ |
-| Số principal có quyền list/watch rộng | Đo mức phơi lộ qua API |
-| Số workload có thể tạo Pod trong namespace nhạy cảm | Theo dõi đường truy cập gián tiếp |
-| Tỷ lệ ConfigMap production immutable/versioned | Đo kiểm soát thay đổi |
-| Tỷ lệ object được quản lý qua source có review | Đo supply-chain governance |
-| Số thay đổi runtime không khớp desired state | Phát hiện drift |
-| Tỷ lệ ConfigMap có audit coverage | Đo khả năng truy vết |
-| Số ConfigMap chứa secret hoặc key nhạy cảm | Theo dõi misconfiguration |
-| Thời gian rollback/rotate sau thay đổi trái phép | Đo hiệu quả ứng phó |
+| Percentage of ConfigMaps with owner, namespace, and consumer inventory | Measures asset coverage |
+| Percentage of ConfigMaps passing secret scanning | Detects misplaced sensitive data |
+| Count of principals with broad `list`/`watch` rights | Measures API exposure |
+| Count of workloads able to create Pods in sensitive namespaces | Tracks indirect access paths |
+| Percentage of production ConfigMaps immutable/versioned | Measures change control |
+| Percentage of objects managed via reviewed sources | Measures supply-chain governance |
+| Count of runtime changes mismatched with desired state | Detects drift |
+| Percentage of ConfigMaps with audit coverage | Measures traceability |
+| Count of ConfigMaps containing secrets or sensitive keys | Tracks misconfiguration |
+| Time to rollback/rotate after unauthorized changes | Measures response effectiveness |
 
-Mỗi chỉ số cần định nghĩa phạm vi, mẫu số, nguồn dữ liệu và chu kỳ. Không đánh giá an toàn chỉ bằng số ConfigMap immutable; cần xem quyền sửa, quyền tạo workload và tác động của consumer.
+Each metric needs a clear scope, denominator, data source, and cadence. Do not measure security solely by the number of immutable ConfigMaps; examine write permissions, workload creation rights, and consumer impact.
 
-## 29. Ví dụ thực hành: cấu hình upstream của API trong production
+## 29. Practical example: production API upstream configuration
 
-Một Deployment orders-api đọc UPSTREAM_HOST, LOG_LEVEL và FEATURE_NEW_CHECKOUT từ ConfigMap. Object được quản lý qua GitOps. Khi rà soát, nhóm phát hiện một developer có quyền patch ConfigMap production trực tiếp, service account của một công cụ hỗ trợ có quyền list toàn bộ ConfigMap trong namespace và Pod mount toàn bộ object dù chỉ cần hai key.
+An `orders-api` Deployment reads `UPSTREAM_HOST`, `LOG_LEVEL`, and `FEATURE_NEW_CHECKOUT` from a ConfigMap. The object is managed via GitOps. During review, the team finds that a developer can directly patch production ConfigMaps, a helper tool's service account has `list` across all ConfigMaps in the namespace, and the Pod mounts the entire object despite needing only two keys.
 
-| Quan sát | Rủi ro | Hướng xử lý |
+| Observation | Risk | Remediation direction |
 |---|---|---|
-| Developer có quyền patch trực tiếp | Thay đổi endpoint hoặc feature ngoài review | Chuyển quyền ghi sang GitOps identity, developer chỉ đọc theo nhu cầu |
-| Service account có list toàn namespace | Có thể đọc cấu hình của ứng dụng khác | Thu hẹp Role và bỏ list nếu không cần |
-| Pod nhận toàn bộ ConfigMap | Lộ thêm key không cần thiết | Dùng configMapKeyRef hoặc items cho key cụ thể |
-| ConfigMap mutable và không có rollout hash | Pod có thể chạy config version không đồng nhất | Dùng immutable/versioned name và checksum rollout |
-| Audit không gắn với Git commit | Khó xác định nguồn thay đổi | Liên kết audit event với pipeline identity và commit |
+| Developer has direct patch rights | Alter endpoints or features bypassing review | Move write rights to GitOps identity; developers read-only as needed |
+| Service account has namespace-wide `list` | Can read configurations of other applications | Narrow Role and remove `list` if unneeded |
+| Pod receives entire ConfigMap | Exposes extra unneeded keys | Use `configMapKeyRef` or `items` for specific keys |
+| Mutable ConfigMap without rollout hash | Pods may run inconsistent config versions | Use immutable/versioned names and checksum rollouts |
+| Audits not tied to Git commit | Hard to trace origin of change | Correlate audit events with pipeline identity and commit |
 
-Nhóm tạo ConfigMap version mới với immutable: true, giới hạn key được mount, cập nhật Pod template bằng checksum, thu hẹp Role và loại bỏ quyền patch trực tiếp. CI kiểm tra schema và secret scanning; GitOps controller apply thay đổi đã review. Kiểm thử trong staging xác nhận rollout tạo Pod mới, rollback về version trước hoạt động và audit event truy được về commit.
+The team creates a new ConfigMap version with `immutable: true`, restricts mounted keys, updates the Pod template with a checksum, narrows the Role, and removes direct patch permissions. CI runs schema checks and secret scanning; the GitOps controller applies reviewed changes. Staging tests confirm the rollout creates new Pods, rollback to the prior version works, and audit events trace back to the commit.
 
-Ví dụ cho thấy một ConfigMap không chứa password vẫn có thể tác động lớn nếu nó điều khiển upstream hoặc feature behavior. Bảo vệ cả tính bí mật, tính toàn vẹn và nguồn cung cấp cấu hình là cần thiết.
+This example demonstrates that a ConfigMap without passwords can still carry high impact if it controls upstreams or feature behavior. Protecting confidentiality, integrity, and configuration provisioning sources is essential.
 
-## 30. Sai lầm thường gặp
+## 30. Common mistakes
 
-- **Dùng ConfigMap lưu secret vì base64 hoặc repository private:** dữ liệu vẫn có thể đọc qua API, Pod hoặc backup.
-- **Chỉ giới hạn quyền get:** bỏ qua list, watch, quyền tạo workload và node access.
-- **Cho mọi workload đọc toàn namespace:** mở rộng phạm vi lộ cấu hình.
-- **Cho rằng Pod tham chiếu ConfigMap cần RBAC get:** kubelet cung cấp object; chỉ cấp API permission khi ứng dụng thực sự gọi API.
-- **Dùng envFrom cho mọi cấu hình:** đưa key không cần thiết vào environment của container.
-- **Tin update ConfigMap tự restart ứng dụng:** environment không tự đổi và ứng dụng có thể không reload file.
-- **Dùng subPath rồi mong file tự cập nhật:** mount kiểu này không nhận update tự động.
-- **Chia sẻ ConfigMap giữa nhiều ứng dụng:** một thay đổi có thể tác động consumer không được biết.
-- **Coi namespace là ranh giới tuyệt đối:** Pod creation, cluster-admin và node access có thể vượt giả định.
-- **Đưa giá trị vào shell bằng eval:** biến cấu hình thành code có thể thực thi.
-- **Quản lý bằng console ngoài GitOps:** tạo drift và mất khả năng truy vết.
-- **Chỉ audit API object mà không inventory consumer:** không biết Pod nào đã nhận cấu hình bị thay đổi.
-- **Không version hóa hoặc rollback:** khó khôi phục cấu hình tốt sau sự cố.
-- **Cho rằng immutable giải quyết mọi thay đổi:** object vẫn có thể bị xóa hoặc workload có thể tham chiếu object khác.
+- **Using ConfigMaps for secrets because of base64 or private repositories:** data can still be read via API, Pods, or backups.
+- **Restricting only `get`:** overlooks `list`, `watch`, workload creation rights, and node access.
+- **Letting every workload read the whole namespace:** widens configuration exposure.
+- **Assuming a Pod referencing a ConfigMap needs RBAC `get`:** kubelet supplies the object; grant API permissions only when the app actually calls the API.
+- **Using `envFrom` for everything:** injects unneeded keys into container environments.
+- **Believing ConfigMap updates automatically restart apps:** environment variables do not update automatically and apps may not reload files.
+- **Using `subPath` and expecting automatic file updates:** this mount style does not receive automatic updates.
+- **Sharing ConfigMaps across multiple applications:** one change can affect unknown consumers.
+- **Treating namespaces as absolute boundaries:** Pod creation, `cluster-admin`, and node access can bypass assumptions.
+- **Passing values into shells with `eval`:** turns configuration into executable code.
+- **Managing via console outside GitOps:** causes drift and breaks traceability.
+- **Auditing only API objects without inventorying consumers:** cannot tell which Pods received altered configuration.
+- **Not versioning or supporting rollback:** slows recovery of good configurations after incidents.
+- **Assuming `immutable` prevents all changes:** objects can still be deleted or workloads pointed to different objects.
 
-## 31. Checklist quản lý ConfigMap
+## 31. ConfigMap management checklist
 
-- [ ] Đã kiểm kê ConfigMap theo cluster, namespace, owner và workload consumer.
-- [ ] Nội dung chỉ chứa cấu hình không bí mật; credential được chuyển sang Secret/secret manager.
-- [ ] data và binaryData được dùng đúng mục đích; không coi base64 là encryption.
-- [ ] Kích thước object và số lượng ConfigMap được giới hạn phù hợp.
-- [ ] Mỗi workload chỉ nhận key cần thiết qua env, args hoặc volume.
-- [ ] Volume mount có path, mode và container scope phù hợp; không dùng mount writable không cần thiết.
-- [ ] RBAC cho get/list/watch/create/update/patch/delete được giới hạn theo namespace và resource.
-- [ ] Quyền tạo Pod/Deployment/Job, exec và ephemeral container được tính vào đường truy cập gián tiếp.
-- [ ] Service account không có quyền đọc ConfigMap qua API nếu không cần.
-- [ ] Namespace và network policy phản ánh đúng trust boundary.
-- [ ] ConfigMap điều khiển endpoint, TLS, auth, proxy hoặc command có validation/allowlist.
-- [ ] Không diễn giải ConfigMap như shell code, template code hoặc SQL.
-- [ ] Update semantics của env, volume và subPath được hiểu và kiểm thử.
-- [ ] Production config quan trọng dùng immutable/versioned rollout khi phù hợp.
-- [ ] GitOps/CI/CD source có branch protection, review, least privilege và audit.
-- [ ] Admission policy kiểm tra metadata, workload và cấu hình quan trọng.
-- [ ] etcd/backup có encryption at rest và quyền truy cập phù hợp.
-- [ ] Node/kubelet, debug và log không làm lộ cấu hình ngoài nhu cầu.
-- [ ] Audit ghi nhận ai tạo/sửa/xóa object và workload nào bị ảnh hưởng.
-- [ ] Có quy trình rollback, rotate credential và xử lý config poisoning.
-- [ ] Inventory có evidence, review date, exception và lifecycle status.
+- [ ] Inventoried ConfigMaps by cluster, namespace, owner, and workload consumers.
+- [ ] Contents include only non-secret configuration; credentials moved to Secrets/secret managers.
+- [ ] `data` and `binaryData` used appropriately; base64 not treated as encryption.
+- [ ] Object sizes and ConfigMap counts appropriately bounded.
+- [ ] Each workload receives only needed keys via `env`, `args`, or `volume`.
+- [ ] Volume mounts have proper paths, modes, and container scope; no unnecessary writable mounts.
+- [ ] RBAC for `get`/`list`/`watch`/`create`/`update`/`patch`/`delete` scoped by namespace and resource.
+- [ ] Pod/Deployment/Job creation, `exec`, and ephemeral container permissions accounted for as indirect access paths.
+- [ ] Service accounts lack API ConfigMap read rights unless needed.
+- [ ] Namespaces and network policies reflect trust boundaries.
+- [ ] ConfigMaps controlling endpoints, TLS, auth, proxies, or commands have validation/allowlists.
+- [ ] ConfigMaps are never interpreted as shell code, template code, or SQL.
+- [ ] Update semantics for `env`, `volume`, and `subPath` understood and tested.
+- [ ] Critical production configs use immutable/versioned rollouts where appropriate.
+- [ ] GitOps/CI/CD sources have branch protection, reviews, least privilege, and audits.
+- [ ] Admission policies validate metadata, workloads, and critical configurations.
+- [ ] etcd/backups have encryption at rest and appropriate access controls.
+- [ ] Nodes/kubelet, debugging, and logs do not expose configurations unnecessarily.
+- [ ] Audits record who created/modified/deleted objects and which workloads are affected.
+- [ ] Rollback, credential rotation, and config poisoning response procedures exist.
+- [ ] Inventory includes evidence, review dates, exceptions, and lifecycle status.
 
-ConfigMap là cơ chế phân phối cấu hình thuận tiện nhưng cũng là một đường điều khiển hành vi workload. Khi nội dung được phân loại đúng, quyền đọc/sửa và quyền tạo Pod được giới hạn, nguồn GitOps được bảo vệ, update được version hóa và consumer được kiểm kê, tổ chức có thể giảm nguy cơ lộ cấu hình, config poisoning và thay đổi trái phép trong Kubernetes.
+ConfigMaps are a convenient configuration delivery mechanism, yet also a control path over workload behavior. When contents are properly classified, read/write and Pod creation rights are restricted, GitOps sources are protected, updates are versioned, and consumers are inventoried, organizations reduce the risk of configuration leaks, config poisoning, and unauthorized changes in Kubernetes.

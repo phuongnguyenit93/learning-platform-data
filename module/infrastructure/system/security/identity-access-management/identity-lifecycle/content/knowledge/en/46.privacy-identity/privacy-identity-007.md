@@ -1,159 +1,159 @@
-# Privacy access request: Xử lý yêu cầu truy cập dữ liệu cá nhân trong IAM
+# Privacy access request: Handling personal data access requests in IAM
 
-> **Chương:** Privacy và identity  
+> **Chapter:** Privacy and identity  
 > **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`  
-> **Phạm vi:** Tiếp nhận, xác minh, tìm kiếm, rà soát và cung cấp dữ liệu danh tính liên quan đến một cá nhân theo yêu cầu truy cập dữ liệu cá nhân (*privacy access request*). Bài học đặt yêu cầu này trong vòng đời **Joiner–Mover–Leaver (JML)** và mối liên hệ với IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán, bảo vệ dữ liệu và thu hồi quyền tồn dư.
+> **Scope:** Receiving, verifying, locating, reviewing, and delivering identity data relating to an individual under a *privacy access request*. This lesson situates such requests within the **Joiner–Mover–Leaver (JML)** lifecycle and their connections to IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, data protection, and revoking residual access.
 
-## 1. Privacy access request là gì?
+## 1. What is a privacy access request?
 
-**Privacy access request** là yêu cầu của một cá nhân, hoặc đại diện có thẩm quyền theo quy định áp dụng, nhằm được biết và/hoặc nhận thông tin về **dữ liệu cá nhân liên quan đến mình** mà một tổ chức đang xử lý. Trong nhiều quy trình, đây là một loại **data subject access request (DSAR/SAR)**.
+A **privacy access request** is a request from an individual, or an authorized representative under applicable rules, to learn about and/or receive information regarding **personal data relating to them** that an organization processes. In many workflows, this is a form of **data subject access request (DSAR/SAR)**.
 
-Yêu cầu có thể bao gồm việc xác nhận có xử lý dữ liệu hay không, các loại dữ liệu liên quan, bản sao hoặc thông tin được quyền nhận, mục đích xử lý, bên nhận, nguồn dữ liệu và các thông tin liên quan khác theo pháp luật áp dụng. **Phạm vi, ngoại lệ, thời hạn phản hồi và hình thức đáp ứng khác nhau theo khu vực pháp lý và quan hệ xử lý**; không có một mẫu trả lời bắt buộc chung cho mọi quốc gia.
+The request may cover confirming whether data is processed, categories of data involved, a copy or permitted details, processing purposes, recipients, data sources, and other information under applicable law. **Scope, exceptions, response deadlines, and fulfillment formats vary by jurisdiction and processing relationship**; there is no single mandatory reply template across all countries.
 
-Ví dụ: sau khi chuyển bộ phận, nhân viên An muốn biết bộ phận mới đang sử dụng những thuộc tính nào để tính quyền truy cập, ứng dụng nào nhận email công việc và những lịch sử đăng nhập nào vẫn được lưu. Yêu cầu ấy liên quan tới dữ liệu cá nhân được xử lý trong IAM.
+For example: after transferring departments, employee An wants to know which attributes the new department uses to calculate access permissions, which apps receive work email, and which login histories remain stored. That request concerns personal data processed in IAM.
 
-Điểm khó là dữ liệu không nằm ở một bảng duy nhất. Nó có thể hiện diện tại HRIS, Identity Provider (IdP), các ứng dụng dùng SSO, hệ thống provisioning qua SCIM, bảng entitlement RBAC/ABAC, log xác thực, công cụ kiểm toán, kho dữ liệu phân tích và bản sao của bên cung cấp.
+The difficulty is that data does not live in a single table. It can reside in HRIS, the Identity Provider (IdP), SSO-enabled apps, SCIM provisioning systems, RBAC/ABAC entitlement tables, authentication logs, auditing tools, analytics warehouses, and vendor replicas.
 
-### 1.1. Vì sao chủ đề này cần một quy trình riêng?
+### 1.1. Why does this topic need a dedicated workflow?
 
-Yêu cầu truy cập dữ liệu phải đáp ứng đồng thời bốn điều kiện:
+A data access request must satisfy four conditions simultaneously:
 
-1. **Đúng người:** xác minh requester hoặc người đại diện và liên kết họ với subject cần tra cứu.
-2. **Đúng phạm vi:** xác định những dữ liệu và thông tin mà requester có quyền nhận, không bỏ sót nguồn phù hợp.
-3. **Đúng ranh giới bảo mật:** bảo vệ bí mật xác thực, dữ liệu người thứ ba, thông tin điều tra và các giới hạn tiết lộ hợp lệ.
-4. **Đúng cách bàn giao:** cung cấp thông tin chính xác, có thể hiểu và qua kênh an toàn, với bằng chứng xử lý và thời hạn phù hợp.
+1. **Right person:** verify the requester or representative and link them to the target subject.
+2. **Right scope:** identify the data and details the requester is entitled to receive, without missing relevant sources.
+3. **Right security boundary:** protect authentication secrets, third-party data, investigative info, and valid disclosure restrictions.
+4. **Right delivery:** supply accurate, understandable information over a secure channel, with processing evidence and timely fulfillment.
 
-Một quy trình làm tốt ba điều đầu nhưng gửi bản xuất qua email bị cấu hình sai vẫn có thể gây rò rỉ dữ liệu. Một quy trình bảo mật tốt nhưng chỉ tìm theo email hiện tại cũng có thể bỏ sót hoặc trộn nhầm dữ liệu lịch sử.
+A workflow that nails the first three yet sends the export to a misconfigured email still leaks data. A well-secured workflow that searches only by current email can miss or mix historical data.
 
-## 2. Phân biệt privacy access request và IAM access request
+## 2. Distinguishing privacy access requests from IAM access requests
 
-Cụm từ **access request** trong IAM thường có nghĩa **xin quyền truy cập tài nguyên**, trong khi privacy access request nói về **quyền của cá nhân đối với dữ liệu liên quan tới mình**.
+In IAM, the phrase **access request** usually means **requesting access to a resource**, whereas a privacy access request concerns **an individual's rights regarding data relating to them**.
 
-| Tiêu chí | IAM access request | Privacy access request |
+| Criterion | IAM access request | Privacy access request |
 |---|---|---|
-| Câu hỏi chính | “Tôi có được phép dùng hệ thống hoặc dữ liệu này để làm việc không?” | “Tổ chức đang xử lý thông tin nào về tôi và tôi có quyền nhận thông tin gì?” |
-| Mục tiêu | Cấp hoặc điều chỉnh entitlement | Xác định, rà soát và cung cấp dữ liệu/thông tin được quyền nhận |
-| Đầu vào | Role, tài nguyên, tác vụ, owner, phê duyệt | Người yêu cầu, subject scope, loại thông tin, căn cứ và phạm vi |
-| Quyết định | RBAC/ABAC, SoD, least privilege | Quy định về quyền dữ liệu, xác minh requester, privacy review và ngoại lệ áp dụng |
-| Kết quả | Grant, deny, revoke hoặc time-bound access | Phản hồi, bản sao/giải thích phù hợp, quyết định giới hạn một phần, bằng chứng đã xử lý |
-| Rủi ro | Cấp thừa quyền hoặc giữ quyền tồn dư | Gửi nhầm người, bỏ sót dữ liệu, tiết lộ bên thứ ba hoặc secret |
-| Chủ sở hữu quy trình | IAM/IT, tài nguyên và người phê duyệt | Privacy/DSR owner phối hợp IAM, HRIS, security và ứng dụng |
+| Core question | "Am I allowed to use this system or dataset to do my job?" | "What information about me is the organization processing, and what am I entitled to receive?" |
+| Objective | Grant or adjust entitlements | Identify, review, and supply authorized data/information |
+| Inputs | Role, resource, action, owner, approval | Requester, subject scope, info categories, basis, and scope |
+| Decision | RBAC/ABAC, SoD, least privilege | Data-rights regulations, requester verification, privacy review, and applicable exceptions |
+| Outcome | Grant, deny, revoke, or time-bound access | Response, appropriate copy/explanation, partial-restriction decision, fulfillment evidence |
+| Risk | Over-granting privileges or retaining residual access | Sending to the wrong person, missing data, exposing third parties or secrets |
+| Workflow owner | IAM/IT, resource owners, and approvers | Privacy/DSR owner coordinating with IAM, HRIS, security, and app teams |
 
-**Tình huống:** An đã nghỉ việc và không còn SSO. An gửi privacy access request. Tổ chức có thể cần trả lời qua một kênh xác minh an toàn **mà không cấp lại tài khoản công ty hoặc role cũ**. Việc một người được nhận bản sao dữ liệu theo quyền áp dụng không tạo ra quyền truy cập trực tiếp vào cơ sở dữ liệu IAM.
+**Scenario:** An left the company and no longer has SSO. An submits a privacy access request. The organization may need to reply over a verified secure channel **without re-granting a corporate account or old roles**. Being entitled to receive a copy of data under applicable rights never confers direct access to IAM databases.
 
-### 2.1. Ba hành động không được đánh đồng
+### 2.1. Three actions that must never be conflated
 
-- **Cấp quyền truy cập ứng dụng:** thay đổi quyền kỹ thuật của account.
-- **Tra cứu dữ liệu để xử lý DSAR:** nhân viên hoặc dịch vụ được phân công tìm dữ liệu theo một case, trong phạm vi được phép.
-- **Cung cấp kết quả cho data subject:** trả thông tin hoặc bản sao đã được kiểm tra về phạm vi, ngoại lệ và thông tin của người khác.
+- **Granting application access:** changing technical privileges of an account.
+- **Searching data to fulfill a DSAR:** an assigned operator or service querying records for a case within permitted scope.
+- **Delivering outcomes to the data subject:** returning information or copies already vetted for scope, exceptions, and third-party data.
 
-Ba hành động cần **chính sách và audit riêng**; một yêu cầu được phê duyệt ở hành động cuối không nên tự động mở quyền ở hai hành động đầu.
+These three actions require **separate policies and audits**; approval for the final action must never automatically unlock the first two.
 
-## 3. Data subject là người, account chỉ là biểu diễn kỹ thuật
+## 3. The data subject is a person; an account is only a technical representation
 
-**Data subject** là cá nhân mà dữ liệu cá nhân liên quan tới, trong phạm vi định nghĩa của luật áp dụng. Người này có thể có nhiều digital identities hoặc account: tài khoản HRIS, hồ sơ IdP, account ứng dụng, account đặc quyền, thông tin trong audit và các bản ghi do dịch vụ tạo.
+A **data subject** is the individual to whom personal data relates under applicable statutory definitions. That person may hold multiple digital identities or accounts: an HRIS record, an IdP profile, application accounts, privileged accounts, audit entries, and service-generated records.
 
 ```mermaid
 flowchart LR
     P["Data subject: An"] --> C["Core identity / personId"]
-    C --> H["HRIS / nguồn nhân sự"]
+    C --> H["HRIS / HR source"]
     C --> I["IdP: issuer + subject"]
     C --> M["Account mapping"]
     M --> S["SCIM SaaS account"]
     M --> L["Legacy local account"]
-    C --> R["RBAC/ABAC và entitlement history"]
-    I --> O["SSO claims và login/security events"]
+    C --> R["RBAC/ABAC and entitlement history"]
+    I --> O["SSO claims and login/security events"]
     C --> A["JML / approval / audit events"]
 ```
 
-Một người có thể có **hai account đặc quyền** và một account thường. Ngược lại, hai người có thể dùng **cùng một địa chỉ email ở những thời điểm khác nhau**. Vì vậy, yêu cầu phải được liên kết đến **đúng con người** rồi mở rộng theo các ánh xạ được xác minh, thay vì chạy tìm kiếm toàn cục bằng email.
+One person may have **two privileged accounts** and one standard account. Conversely, two individuals might use **the same email address at different times**. Therefore, requests must resolve to the **exact person** and expand across verified mappings rather than running a global email search.
 
-### 3.1. Những định danh nên hiểu đúng
+### 3.1. Identifiers to interpret accurately
 
-| Thuộc tính | Nguồn/phạm vi | Ý nghĩa đối với truy tìm dữ liệu |
+| Attribute | Source/scope | Relevance to data discovery |
 |---|---|---|
-| `personId` | Miền IAM nội bộ | Khóa gốc ổn định nếu tổ chức thiết kế như vậy |
-| `employeeNumber` | HRIS | Có thể thay đổi, cấp lại hoặc khác khi tái tuyển dụng |
-| OIDC `iss` + `sub` | Một IdP issuer | Cặp định danh liên kết; không dùng `sub` đơn lẻ xuyên issuer |
-| SAML `NameID` | Federation theo cấu hình | Đánh giá định dạng và tính ổn định theo service provider |
-| SCIM `id` | Do ứng dụng/server SCIM cấp | Khóa của resource trong một dịch vụ |
-| SCIM `externalId` | Do provisioning client gán | Ánh xạ record của ứng dụng về nguồn, cần scope ứng dụng/tenant |
-| Email / `userName` | Thuộc tính liên lạc hoặc đăng nhập | Có thể đổi, trùng hoặc được tái sử dụng |
-| `serviceIdentityId` | Miền workload/service | Không phải data subject, nhưng metadata owner có thể liên quan người thật |
+| `personId` | Internal IAM domain | Stable root key if designed that way by the organization |
+| `employeeNumber` | HRIS | May change, be reissued, or differ on rehire |
+| OIDC `iss` + `sub` | One IdP issuer | Linked identifier pair; never use `sub` alone across issuers |
+| SAML `NameID` | Configured federation | Assess format and stability per service provider |
+| SCIM `id` | Issued by SCIM app/server | Resource key within a single service |
+| SCIM `externalId` | Assigned by provisioning client | Maps app record to source; needs app/tenant scope |
+| Email / `userName` | Contact or login attribute | Can change, collide, or be recycled |
+| `serviceIdentityId` | Workload/service domain | Not a data subject, though owner metadata can relate to a real person |
 
-Nếu cùng `sub` được trả từ hai issuer khác nhau, không được mặc định chúng cùng chỉ một người. Khi dùng ID pairwise của OIDC, các sector khác nhau có thể nhận subject ID khác nhau; hệ thống IAM phải quản lý ánh xạ nội bộ có quyền truy cập hạn chế.
+If the same `sub` arrives from two different issuers, never assume they point to the same person. When using OIDC pairwise IDs, different sectors can receive distinct subject IDs; IAM must manage restricted-access internal mappings.
 
-## 4. Yêu cầu truy cập có thể bao gồm những loại thông tin nào?
+## 4. What categories of information can an access request cover?
 
-Một yêu cầu không chỉ là xuất cột `name` và `email`. Tùy phạm vi quyền áp dụng, phải đánh giá cả dữ liệu nhận được, dữ liệu phát sinh khi vận hành, thông tin do bên thứ ba cung cấp và bản ghi lịch sử.
+A request is not merely exporting `name` and `email` columns. Depending on applicable rights scope, evaluate received data, operationally generated data, third-party-supplied data, and historical records.
 
-| Nhóm | Ví dụ trong IAM | Nguồn cần khảo sát |
+| Category | IAM examples | Sources to examine |
 |---|---|---|
-| Hồ sơ danh tính | Tên, email, `personId`, trạng thái account | HRIS, IAM registry, IdP |
-| Thuộc tính phục vụ phân quyền | Bộ phận, vai trò, nhóm, thời điểm hiệu lực | HRIS, PDP, RBAC/ABAC store |
-| Tài khoản ứng dụng | Account ID, SaaS profile, `active`, nhóm đích | SCIM target, local directory |
-| Kết quả xác minh | Trạng thái proofing, mức bảo đảm, thời điểm | Proofing provider, IdP |
-| Lịch sử quyền | Yêu cầu cấp quyền, phê duyệt, thu hồi | ITSM, entitlement history, audit |
-| Hoạt động đăng nhập | Thời điểm, IP, thiết bị, sự kiện thất bại | IdP logs, SIEM, app logs |
-| Dữ liệu suy ra hoặc quan sát | Risk signals, kết quả policy, sự kiện security | Policy engine, fraud/security tools |
-| Thông tin xử lý | Mục đích, loại bên nhận, thời hạn dự kiến, nguồn | Data inventory, privacy notices, hợp đồng |
-| Dữ liệu từ vendor | Thuộc tính ứng dụng lưu, sự kiện, trạng thái | SaaS/provider theo hợp đồng và phạm vi trách nhiệm |
+| Identity profile | Name, email, `personId`, account status | HRIS, IAM registry, IdP |
+| Authorization attributes | Department, role, groups, effective timestamps | HRIS, PDP, RBAC/ABAC stores |
+| Application accounts | Account ID, SaaS profile, `active`, target groups | SCIM targets, local directories |
+| Verification results | Proofing status, assurance level, timestamp | Proofing provider, IdP |
+| Access history | Access requests, approvals, revocations | ITSM, entitlement history, audits |
+| Login activity | Timestamps, IP, device, failure events | IdP logs, SIEM, app logs |
+| Inferred or observed data | Risk signals, policy outcomes, security events | Policy engine, fraud/security tools |
+| Processing info | Purposes, recipient categories, intended retention, sources | Data inventory, privacy notices, contracts |
+| Vendor-held data | App-stored attributes, events, state | SaaS/providers per contracts and accountability scope |
 
-Điều được quyền cung cấp và ngoại lệ cần được xét **theo từng loại thông tin**. Ví dụ không thể mặc định mọi security event đều được miễn cung cấp, cũng không thể mặc định data subject được nhận toàn bộ chi tiết cơ chế phát hiện gian lận hoặc thông tin riêng tư của đồng nghiệp.
+What is disclosable and what qualifies for exceptions must be evaluated **per information type**. For example, you cannot exempt all security events by default, nor assume the data subject is entitled to full fraud-detection logic or coworkers' private data.
 
-### 4.1. Personal data khác với security secret
+### 4.1. Personal data differs from security secrets
 
-Mật khẩu, refresh token, recovery code, API secret và private key có thể liên quan một account nhưng việc tiết lộ nguyên giá trị có thể dẫn tới chiếm quyền. Quy trình cần phân loại và đánh giá **căn cứ giữ bí mật/giới hạn tiết lộ phù hợp**, không tự xuất tất cả token bằng lệnh truy vấn database.
+Passwords, refresh tokens, recovery codes, API secrets, and private keys may tie to an account, yet disclosing their raw values can enable account takeover. Workflows must classify and assess **valid confidentiality/disclosure-restriction grounds**, rather than dumping all tokens via a database query.
 
-Khi cần mô tả phương thức xác thực, có thể trả thông tin phù hợp như “account có đăng ký passkey” hoặc “MFA được bật”, tùy phạm vi pháp lý, mà không cung cấp vật liệu khóa hoặc secret.
+When describing authentication methods, appropriate information such as "account has passkey enrolled" or "MFA enabled" may be returned depending on legal scope, without supplying key material or secrets.
 
-### 4.2. Dữ liệu đã ẩn tên vẫn có thể liên quan đến cá nhân
+### 4.2. De-identified data may still relate to an individual
 
-Một mã giả `subject-8e2c` hoặc IP/time pattern vẫn có thể liên kết về An. Việc pseudonymize không mặc nhiên khiến dữ liệu nằm ngoài phạm vi quyền dữ liệu cá nhân. Ngược lại, dữ liệu đã được **ẩn danh thực sự** theo tiêu chuẩn áp dụng có thể không còn liên kết tới một người; cần đánh giá khả năng tái nhận diện và các nguồn liên kết sẵn có.
+A pseudonym `subject-8e2c` or an IP/timestamp pattern can still link back to An. Pseudonymization does not automatically place data outside personal data rights. Conversely, data **truly anonymized** under applicable standards may no longer link to an individual; assess re-identification risk and available linkage sources.
 
-## 5. Phạm vi quyền, trách nhiệm và thời hạn phải được xác định từ đầu
+## 5. Scope of rights, responsibilities, and deadlines must be defined upfront
 
-**Privacy access request không có quy tắc toàn cầu duy nhất.** Các quyền và nghĩa vụ có thể thay đổi theo nơi cư trú, nơi xử lý, vai trò của tổ chức, loại quan hệ (nhân viên, khách hàng, nhà thầu), mục đích xử lý và phạm vi pháp luật điều chỉnh.
+**Privacy access requests have no single global rule.** Rights and obligations vary by residence, processing location, organizational role, relationship type (employee, customer, contractor), processing purpose, and governing law.
 
-Khi tiếp nhận, nên ghi nhận:
+At intake, record:
 
-1. **Đối tượng yêu cầu:** cá nhân, đại diện được ủy quyền hay cơ quan có thẩm quyền.
-2. **Nội dung yêu cầu:** truy cập, giải thích xử lý, bản sao dữ liệu, hoặc kèm quyền đính chính/xóa.
-3. **Pháp lý/chính sách áp dụng:** quy tắc về quyền, ngoại lệ, thời hạn, cách xác minh và giao tiếp.
-4. **Vai trò tổ chức:** đơn vị quyết định mục đích/phương tiện hay đơn vị xử lý theo chỉ dẫn.
-5. **Dữ liệu và hệ thống thuộc phạm vi:** HRIS, IdP, SaaS, audit, service metadata và bên nhận.
-6. **Thời điểm tiếp nhận và mốc xử lý:** theo quy định thực tế, có cơ chế gia hạn/thông báo nếu được phép.
-7. **Chủ sở hữu case:** người điều phối, người duyệt và bên vận hành theo từng hệ thống.
+1. **Requester type:** individual, authorized representative, or competent authority.
+2. **Request contents:** access, processing explanation, data copy, or paired with rectification/erasure.
+3. **Applicable law/policy:** rules on rights, exceptions, deadlines, verification, and communication.
+4. **Organizational role:** entity deciding purposes/means or processing on instruction.
+5. **In-scope data and systems:** HRIS, IdP, SaaS, audits, service metadata, and recipients.
+6. **Receipt timestamp and milestones:** per actual rules, with extension/notice mechanisms where allowed.
+7. **Case owners:** coordinator, approvers, and system-by-system operators.
 
-Không nên hard-code một thời hạn như “30 ngày cho mọi yêu cầu” vào toàn bộ hệ thống: phải dựa trên quy định áp dụng. Một số khuôn khổ, ví dụ GDPR, có quy định cụ thể về giao tiếp và thời hạn; hệ thống nội bộ nên quản lý bằng **policy có thể cấu hình theo phạm vi**.
+Never hard-code a single limit like "30 days for all requests" across the entire system: base deadlines on applicable rules. Some frameworks, such as GDPR, specify concrete communication rules and timelines; internal systems should manage them via **scope-configurable policies**.
 
-### 5.1. Khi yêu cầu quá rộng hoặc thiếu thông tin
+### 5.1. When requests are overly broad or lack detail
 
-Không tự động kết luận một yêu cầu là vô hiệu chỉ vì người dùng nói “cho tôi xem mọi dữ liệu đang có về tôi”. Người xử lý có thể cần làm rõ phạm vi theo quy định thích hợp, đồng thời triển khai tìm kiếm hợp lý dựa trên những dữ liệu và hệ thống đã biết.
+Never automatically deem a request invalid just because the user asks "show me all data you have about me." Handlers may need to clarify scope per appropriate rules while executing a reasonable search across known systems and datasets.
 
-Người xử lý cũng không nên buộc requester phải biết tên bảng, account ID, tên phần mềm hoặc mã nguồn để thực hiện yêu cầu. Tổ chức là bên biết hệ thống của mình.
+Handlers should also never force requesters to know table names, account IDs, software names, or internal codes to exercise rights. The organization is the party that knows its own systems.
 
-## 6. Quy trình xử lý end-to-end
+## 6. End-to-end processing workflow
 
 ```mermaid
 flowchart TD
-    A["Tiếp nhận yêu cầu / caseId"] --> B["Phân loại quyền, jurisdiction, deadline"]
-    B --> C["Xác minh requester và thẩm quyền đại diện"]
-    C --> D{"Xác minh đạt?"}
-    D -- "Chưa" --> E["Bổ sung bằng chứng tương xứng"]
+    A["Intake request / caseId"] --> B["Classify right, jurisdiction, deadline"]
+    B --> C["Verify requester and representative authority"]
+    C --> D{"Verification passed?"}
+    D -- "No" --> E["Supplement proportionate evidence"]
     E --> C
-    D -- "Đạt" --> F["Giải quyết identity / account mapping"]
-    F --> G["Khám phá nguồn và phát yêu cầu đến owners"]
-    G --> H["Thu thập kết quả từng nguồn"]
-    H --> I["Rà soát phạm vi, dữ liệu người khác, ngoại lệ"]
-    I --> J["Chuẩn hóa, kiểm tra, redaction được phê duyệt"]
-    J --> K["Bàn giao an toàn và giải thích"]
-    K --> L["Audit tối thiểu, đóng case, lưu/xóa bản xuất"]
+    D -- "Yes" --> F["Resolve identity / account mappings"]
+    F --> G["Discover sources and dispatch to owners"]
+    G --> H["Collect results per source"]
+    H --> I["Review scope, others' data, exceptions"]
+    I --> J["Normalize, verify, approved redaction"]
+    J --> K["Secure delivery and explanation"]
+    K --> L["Minimal audit, close case, retain/delete export"]
 ```
 
-Các bước có thể chạy song song giữa nhiều hệ thống, nhưng **quyết định phản hồi** phải dựa trên các kết quả đã thu thập và trạng thái xử lý thực tế. Với hệ thống không phản hồi hoặc bên nhận chưa xác nhận, cần workflow theo dõi ngoại lệ và phản hồi theo nghĩa vụ áp dụng.
+Steps can run in parallel across systems, yet **response decisions** must rest on collected outcomes and actual processing states. For unresponsive systems or unconfirmed recipients, run exception-tracking workflows and respond per applicable obligations.
 
-### 6.1. State machine cho một case
+### 6.1. State machine for a case
 
 ```text
 RECEIVED
@@ -166,17 +166,17 @@ RECEIVED
   -> DELIVERED
   -> CLOSED
 
-Nhánh: NEEDS_INFORMATION, PARTIAL_RESULT, ON_HOLD,
-       EXCEPTION_REVIEW, DELIVERY_FAILED, REOPENED
+Branches: NEEDS_INFORMATION, PARTIAL_RESULT, ON_HOLD,
+          EXCEPTION_REVIEW, DELIVERY_FAILED, REOPENED
 ```
 
-Không chỉ có một cờ `completed=true`. Có thể **hoàn tất một phần** trong khi một vendor đang điều tra, hoặc có quyết định giữ lại một phần dữ liệu có căn cứ; trạng thái phải phản ánh chính xác điều đang xảy ra.
+Never rely on a single `completed=true` flag. A case can be **partially fulfilled** while a vendor investigates, or involve a justified partial retention decision; status must accurately reflect what is happening.
 
-## 7. Tiếp nhận yêu cầu: bảo mật ngay từ bước đầu
+## 7. Request intake: security from the first step
 
-Các kênh tiếp nhận có thể gồm cổng privacy, form nội bộ, email chuyên trách hoặc hỗ trợ khách hàng. Khi có yêu cầu được gửi tới đầu mối không chuyên, cần cơ chế chuyển tiếp an toàn đến người phụ trách.
+Intake channels may include privacy portals, internal forms, dedicated email addresses, or customer support. When a request lands at a non-specialist desk, ensure a secure forwarding mechanism to the responsible team.
 
-Một case nên có tối thiểu:
+A case should minimally track:
 
 ```yaml
 caseId: par-2026-0142
@@ -195,35 +195,35 @@ requestedScope:
 assignedOwnerTeam: privacy-operations
 ```
 
-Đây là cấu trúc nội bộ minh họa; **không phải mẫu pháp lý chuẩn**. Trong thực tế nên có lịch sử trao đổi, deadline, loại bằng chứng, quy tắc bảo vệ dữ liệu, người xử lý và tham chiếu chính sách.
+This is an illustrative internal structure; **not a statutory legal template**. In production, include communication history, deadlines, evidence types, data protection rules, handlers, and policy references.
 
-### 7.1. Tránh thu thập quá mức ở form tiếp nhận
+### 7.1. Avoiding excessive collection on intake forms
 
-Không yêu cầu mọi requester phải tải ảnh giấy tờ, ảnh mặt trước/sau hoặc ngày sinh nếu có phương thức xác minh tương xứng khác. Không đặt trường bắt buộc “mật khẩu tài khoản công ty” hoặc “mã OTP” vào form DSR.
+Do not force every requester to upload document photos, front/back scans, or date of birth when other proportionate verification methods exist. Never place mandatory fields for "corporate account password" or "OTP code" on a DSR form.
 
-Form có thể ban đầu chỉ cần cách liên hệ an toàn, mô tả yêu cầu và phương thức xác minh sẽ dùng sau đó. Dữ liệu chứng minh quyền đại diện phải có purpose và retention riêng.
+Initial forms may need only a secure contact method, request description, and planned verification method. Evidence proving representative authority requires its own purpose and retention.
 
-### 7.2. Chống lộ thông tin qua phản hồi ban đầu
+### 7.2. Preventing information leaks via initial acknowledgments
 
-Hệ thống tiếp nhận không nên công khai rằng email X có account ở dịch vụ Y trước khi xác minh requester, vì đó có thể là hành vi **account enumeration**. Trả thông điệp tiếp nhận trung tính và chỉ tiết lộ chi tiết về subject sau bước xác minh phù hợp.
+Intake systems must not publicly confirm that email X has an account on service Y before verifying the requester, as that enables **account enumeration**. Return a neutral acknowledgment and disclose subject-specific details only after appropriate verification.
 
-## 8. Xác minh requester: mạnh vừa đủ, không tạo kho chứng từ mới
+## 8. Verifying the requester: strong enough without creating a new document vault
 
-Quy trình cần xác minh quyền kiểm soát danh tính của requester tương xứng với độ nhạy của dữ liệu sắp cấp.
+The workflow must verify the requester's identity control commensurate with the sensitivity of the data to be released.
 
-| Tình huống | Biện pháp cần đánh giá | Rủi ro |
+| Scenario | Measures to evaluate | Risk |
 |---|---|---|
-| Nhân viên đang có phiên IdP hợp lệ | Phiên + step-up MFA cho bản xuất nhạy cảm | Session hijack hoặc chia sẻ thiết bị |
-| Leaver đã mất SSO | Kênh ngoài công ty với xác minh thay thế được duyệt | Không thể dùng IdP cũ |
-| Khách hàng không còn email đăng ký | Quy trình khôi phục/xác minh không phụ thuộc email cũ | Email tái sử dụng hoặc mailbox bị chiếm |
-| Đại diện hợp lệ | Xác minh danh tính và phạm vi ủy quyền | Gửi dữ liệu vượt quyền đại diện |
-| Dữ liệu đặc biệt nhạy cảm | Tăng mức xác minh, kênh cung cấp được bảo vệ | Rò rỉ diện rộng nếu sai người |
+| Employee with active IdP session | Session + step-up MFA for sensitive exports | Session hijack or shared device |
+| Leaver without SSO | Off-company channel with approved alternative verification | Cannot use former IdP |
+| Customer lacking registered email | Recovery/verification flow independent of old email | Recycled email or compromised mailbox |
+| Valid representative | Verify identity and delegation scope | Disclosing data beyond representative authority |
+| Highly sensitive data | Elevated verification, protected delivery channel | Broad exposure if sent to wrong person |
 
-**Không dùng riêng việc người gửi kiểm soát một email để suy ra họ sở hữu mọi lịch sử gắn với email ấy.** Một địa chỉ có thể được chuyển chủ. Cũng không yêu cầu xác minh bằng một tài khoản đã bị chính tổ chức vô hiệu hóa trong quy trình Leaver.
+**Never infer ownership of all historical data attached to an email solely because the sender controls that email.** Addresses can change hands. Likewise, never demand verification using an account the organization itself disabled during Leaver.
 
-### 8.1. Lưu kết quả xác minh có kiểm soát
+### 8.1. Storing verification outcomes under control
 
-Một metadata record có thể là:
+A metadata record might look like:
 
 ```json
 {
@@ -237,11 +237,11 @@ Một metadata record có thể là:
 }
 ```
 
-Không cần lưu mã OTP, passkey private key hoặc bản scan giấy tờ trong case nếu nguồn xác minh có thể cung cấp **kết quả đáng tin và bằng chứng tham chiếu**. Nếu bắt buộc giữ chứng cứ, phải có kho, ACL, thời hạn và mục đích riêng.
+There is no need to store OTP codes, passkey private keys, or document scans inside the case if the verification source supplies a **trusted outcome and reference evidence**. If keeping evidence is mandatory, maintain a dedicated store, ACLs, retention, and purpose.
 
-## 9. Identity resolution: ghép đúng subject trước khi tìm dữ liệu
+## 9. Identity resolution: match the right subject before searching data
 
-Một hệ thống IAM cần duy trì ánh xạ có kiểm soát giữa người thật, danh tính IdP và tài khoản ứng dụng.
+An IAM system must maintain controlled mappings among real individuals, IdP identities, and application accounts.
 
 ```text
 CoreIdentity(personId, lifecycleState, sourceRef)
@@ -252,80 +252,80 @@ EntitlementHistory(personId, resourceId, roleId, validFrom, validTo)
 PrivacyRequest(caseId, requesterVerificationRef, personId, scope)
 ```
 
-Những nguyên tắc quan trọng:
+Key principles:
 
-- Dùng khóa nội bộ **ổn định và không tái sử dụng** theo chính sách để ngăn lẫn người.
-- Scope mọi `scimId` theo ứng dụng và tenant; SCIM ID không phải ID toàn cục.
-- Scope OIDC subject theo issuer; SAML `NameID` theo miền federation phù hợp.
-- Ghi thời điểm hiệu lực khi email, username, số nhân viên hoặc account ownership thay đổi.
-- Đánh dấu **uncertain match** để kiểm tra thủ công; không tự gộp hai cá nhân chỉ vì giống tên.
-- Tách account của con người với workload do người đó sở hữu; không giả định owner có quyền nhận toàn bộ dữ liệu/secret của workload.
+- Use a **stable, non-reusable** internal key per policy to prevent confusing individuals.
+- Scope every `scimId` by application and tenant; SCIM IDs are not global IDs.
+- Scope OIDC subjects by issuer; SAML `NameID` by the appropriate federation domain.
+- Record effective timeframes whenever emails, usernames, employee numbers, or account ownership change.
+- Flag **uncertain matches** for manual review; never merge two individuals merely because names match.
+- Separate human accounts from workloads they own; never assume an owner is entitled to all workload data/secrets.
 
-### 9.1. Ví dụ email tái sử dụng
+### 9.1. Reused email example
 
-An dùng `an@example.invalid` trong hai năm, sau đó nghỉ việc. Một nhân viên khác được cấp lại cùng alias. Nếu privacy access request chỉ tìm `email='an@example.invalid'`, bản xuất có thể lẫn dữ liệu của người mới.
+An used `an@example.invalid` for two years, then departed. Another employee received the same alias. If a privacy access request searches solely `email='an@example.invalid'`, the export can mix in the new hire's data.
 
-Quy trình đúng cần dùng `personId` và lịch sử account mapping có `validFrom`/`validTo`; kiểm tra liên kết với IdP subject và nguồn HRIS ở từng giai đoạn.
+The proper workflow uses `personId` and account mapping history with `validFrom`/`validTo`; it checks links to IdP subjects and HRIS sources at each period.
 
-### 9.2. Ví dụ tái tuyển dụng
+### 9.2. Rehire example
 
-Người cũ quay lại với employee number mới. Tổ chức phải xác minh danh tính, chính sách nối hồ sơ và các mốc hoạt động. Không được lấy tất cả dữ liệu lịch sử của bất kỳ record trùng tên nào, và **không khôi phục quyền cũ** chỉ vì trong kho DSR tìm thấy entitlement history.
+A former member returns with a new employee number. The organization must verify identity, profile-linking policy, and active periods. Never pull all historical data from every name-matching record, and **never restore old access rights** merely because entitlement history appeared during DSAR discovery.
 
-## 10. Lập phạm vi hệ thống và yêu cầu truy tìm theo nguồn
+## 10. Scoping systems and dispatching discovery per source
 
-Một data inventory giúp biết **tìm ở đâu và ai chịu trách nhiệm**:
+A data inventory clarifies **where to search and who is accountable**:
 
-| Nguồn | Dữ liệu có thể liên quan | Owner/kiểm soát |
+| Source | Potentially relevant data | Owner/control |
 |---|---|---|
-| HRIS | Thuộc tính nhân sự, trạng thái và lịch sử quan hệ | HRIS/data owner |
+| HRIS | HR attributes, status, and relationship history | HRIS/data owner |
 | IAM identity registry | Core ID, account mappings, lifecycle events | IAM team |
-| IdP | SSO subject, phương thức xác thực, trạng thái | Identity/security team |
-| SCIM provisioning log | Thay đổi User, Group, trạng thái đích | IAM/integration owner |
-| SaaS application | Profile, local account, role trực tiếp, activity | Application owner/vendor |
-| Policy engine | Role evaluation, attribute-based access decision | Authorization owner |
-| ITSM/access workflow | Yêu cầu cấp quyền, phê duyệt, ngoại lệ | Workflow owner |
-| Security/audit platform | Sự kiện xác thực, rủi ro, sự cố | SOC/audit owner |
-| Data warehouse/export | Bản sao dùng thống kê hoặc vận hành | Analytics owner |
-| Proofing provider | Bằng chứng và trạng thái xác minh | Proofing service owner |
-| Service registry | Owner, creator, approval liên quan cá nhân | Platform team |
-| Backup/archives | Bản sao thời điểm cũ | Storage/DR owner |
+| IdP | SSO subject, authentication factors, status | Identity/security team |
+| SCIM provisioning logs | User/Group changes, target states | IAM/integration owner |
+| SaaS applications | Profiles, local accounts, direct roles, activity | Application owner/vendor |
+| Policy engine | Role evaluation, attribute-based access decisions | Authorization owner |
+| ITSM/access workflows | Access requests, approvals, exceptions | Workflow owner |
+| Security/audit platforms | Auth events, risk signals, incidents | SOC/audit owner |
+| Data warehouses/exports | Replicas used for stats or operations | Analytics owner |
+| Proofing providers | Proofing evidence and verification states | Proofing service owner |
+| Service registry | Owners, creators, approvals tied to individuals | Platform team |
+| Backups/archives | Point-in-time historical copies | Storage/DR owner |
 
-**Không có nghĩa** phải tập trung mọi dữ liệu vào một hồ sơ DSR vĩnh viễn. Có thể dùng truy vấn liên thông được xác thực, chỉ lấy kết quả thực sự cần để rà soát và phản hồi.
+**This does not mean** centralizing all data into a permanent DSR warehouse. Use authenticated federated queries, pulling only results truly needed for review and response.
 
-### 10.1. “Có dữ liệu ở đâu?” và “được phép tiết lộ gì?” là hai việc khác nhau
+### 10.1. "Where does data exist?" and "what may be disclosed?" are two separate steps
 
-Giai đoạn **discovery** nên bao phủ nguồn nằm trong phạm vi trách nhiệm của tổ chức. Giai đoạn **disclosure review** mới xác định thông tin nào được cung cấp, che hoặc hạn chế theo quy định. Nếu chỉ tìm những bảng đã biết là “dễ xuất”, có thể bỏ sót dữ liệu cá nhân tại audit hoặc hệ thống đích.
+The **discovery** phase should cover sources within the organization's scope of responsibility. The **disclosure review** phase determines which details are supplied, masked, or restricted per regulations. Searching only tables known as "easy to export" risks missing personal data in audits or target systems.
 
-## 11. Thu thập từ IdP, SSO, OIDC và SAML
+## 11. Collecting from IdP, SSO, OIDC, and SAML
 
-**IdP** có thể lưu thông tin chủ thể, yếu tố xác thực, login history và dữ liệu phát hành tới ứng dụng. **SSO** cho phép liên kết đăng nhập, không đồng nghĩa mọi ứng dụng dùng cùng bản ghi profile.
+The **IdP** may store subject info, authenticators, login history, and application release data. **SSO** enables federated login; it does not mean every application uses the exact same profile record.
 
-### 11.1. OIDC subject và claims
+### 11.1. OIDC subjects and claims
 
-Trong OpenID Connect, định danh subject được hiểu theo `iss` + `sub`. Một ID token chuẩn chứa các trường giao thức như `iss`, `sub`, `aud`, `exp`, `iat`; claims khác có thể gồm tên, email hoặc thuộc tính hồ sơ theo chính sách.
+In OpenID Connect, subject identifiers are scoped by `iss` + `sub`. Standard ID tokens include protocol fields like `iss`, `sub`, `aud`, `exp`, `iat`; additional claims may include name, email, or profile attributes per policy.
 
-Khi xử lý privacy access request:
+When handling a privacy access request:
 
-1. Tìm đúng IdP subject cho người đã xác minh.
-2. Xác định những **thuộc tính được IdP xử lý** trong phạm vi.
-3. Xác định relying parties đã được phát hành loại claim nào theo cấu hình, log hoặc hồ sơ chứng cứ phù hợp; không hứa có lịch sử mọi token nếu hệ thống không lưu.
-4. Xem xét thông tin login/session liên quan.
-5. Tách thông tin có thể giải thích/cung cấp khỏi material như session secret hoặc recovery code.
-6. Kiểm tra ứng dụng đích có giữ **bản sao local** từ claims hay không.
+1. Locate the exact IdP subject for the verified person.
+2. Identify **attributes processed by the IdP** within scope.
+3. Determine which relying parties received which claim types via configs, logs, or appropriate evidence records; never promise complete history of every token if the system does not store them.
+4. Review related login/session details.
+5. Separate explainable/disclosable details from materials like session secrets or recovery codes.
+6. Check whether target applications retain **local copies** derived from claims.
 
-### 11.2. JWT ký số không giấu payload
+### 11.2. Signed JWTs do not hide payloads
 
-Một JWT có chữ ký bảo vệ tính toàn vẹn và nguồn phát hành; payload thường có thể đọc được khi không mã hóa riêng. Nếu token hoặc debug trace chứa email, nhóm đặc quyền, IP hay identifier, các bản sao đó cần được khảo sát trong data inventory. Không đưa access token nguyên trạng vào bản phản hồi, vì có thể gây lộ bearer credential.
+A signed JWT protects integrity and issuer authenticity; its payload is normally readable unless separately encrypted. If tokens or debug traces hold emails, privileged groups, IPs, or identifiers, those replicas must be covered in the data inventory. Never include raw access tokens in responses, as that exposes bearer credentials.
 
-### 11.3. SAML và tên định danh
+### 11.3. SAML and NameIDs
 
-SAML `NameID` có format và tính ổn định phụ thuộc cấu hình. Một assertion có thể chứa attribute statement về người dùng. Đừng chỉ tìm OIDC `sub` rồi kết luận không có dữ liệu khi một ứng dụng cũ dùng SAML hoặc local account.
+SAML `NameID` format and stability depend on configuration. Assertions can carry attribute statements about the user. Do not search only OIDC `sub` and conclude no data exists when a legacy app uses SAML or local accounts.
 
-## 12. Thu thập từ SCIM và SaaS: account data không đồng nghĩa đầy đủ dữ liệu cá nhân
+## 12. Collecting from SCIM and SaaS: account data is not all personal data
 
-**System for Cross-domain Identity Management (SCIM) 2.0** hỗ trợ quản lý User và Group. `id` của resource do server cấp; `externalId` do provisioning client có thể cung cấp; `userName` là thuộc tính bắt buộc của User trong core schema.
+**System for Cross-domain Identity Management (SCIM) 2.0** supports User and Group management. Resource `id` is issued by the server; `externalId` may be supplied by the provisioning client; `userName` is a required User attribute in the core schema.
 
-Một record minh họa từ hệ thống đích:
+Illustrative target record:
 
 ```json
 {
@@ -339,109 +339,109 @@ Một record minh họa từ hệ thống đích:
 }
 ```
 
-Không kết luận tất cả giá trị này là hồ sơ cá nhân được phép tiết lộ nguyên trạng: `groups` có thể chứa thông tin vận hành nhạy cảm hoặc liên quan người khác, và lịch sử quyền có thể nằm ngoài schema User.
+Do not conclude all of these values are automatically disclosable personal profile fields: `groups` can reveal sensitive operational structures or relate to others, and entitlement history may sit outside the User schema.
 
-### 12.1. Ba lớp dữ liệu cần khảo sát ở SaaS
+### 12.1. Three data layers to examine in SaaS
 
-1. **Provisioned profile:** trường SCIM đồng bộ từ IAM/IdP.
-2. **Application-generated data:** thời điểm truy cập, hành động, cấu hình, lịch sử thay đổi của subject.
-3. **Locally-managed access:** quyền trực tiếp, nhóm tại app, API token hoặc local account không theo provisioning tập trung.
+1. **Provisioned profile:** SCIM fields synced from IAM/IdP.
+2. **Application-generated data:** access timestamps, actions, configs, subject change history.
+3. **Locally-managed access:** direct permissions, in-app groups, API tokens, or local accounts outside central provisioning.
 
-Đặc biệt với Leaver, một ứng dụng có thể giữ dữ liệu sau khi `active=false`, còn app khác đã xóa profile nhưng vẫn giữ audit. Cần quy tắc truy vấn và phản hồi theo từng bên nhận, không suy đoán dựa trên lệnh deactivate.
+Especially for Leavers, one app may retain data after `active=false`, while another deleted profiles yet kept audits. Query and response rules must fit each recipient rather than guessing from deactivation commands.
 
-### 12.2. Bên cung cấp và hợp đồng xử lý
+### 12.2. Vendors and processing agreements
 
-Khi dùng vendor, xác định vai trò và trách nhiệm của tổ chức/bên xử lý theo pháp lý và hợp đồng. Cần biết:
+When using vendors, clarify organizational/processor roles and responsibilities per law and contract. Know:
 
-- Bên nào tiếp nhận và trả lời yêu cầu.
-- Vendor có API hoặc kênh yêu cầu truy xuất dữ liệu không.
-- Có dữ liệu do vendor tự tạo hoặc subprocessor giữ không.
-- Vendor có thể xác nhận tìm kiếm đầy đủ và phản hồi ở mức nào.
-- Cách xử lý giới hạn, từ chối hợp lệ, lỗi và thời hạn đáp ứng.
+- Which party receives and responds to requests.
+- Whether the vendor offers APIs or channels for data retrieval.
+- Whether vendor-generated data or subprocessors hold records.
+- To what extent the vendor can confirm comprehensive search and response.
+- How limits, valid denials, errors, and response SLAs are handled.
 
-Không tự ghi “không có dữ liệu tại app X” nếu app chưa xác nhận hoặc chỉ mới trả lời rằng SCIM User đã bị disable.
+Never record "no data in app X" before the app confirms or when it only reported that the SCIM User was disabled.
 
-## 13. RBAC/ABAC: phân quyền người xử lý và dữ liệu dùng để quyết định
+## 13. RBAC/ABAC: authorizing handlers and evaluating decision data
 
-Có **hai phạm vi authorization khác nhau** trong privacy access request:
+There are **two distinct authorization scopes** in privacy access requests:
 
-- Quyền truy cập **hệ thống IAM của operator** để tìm dữ liệu theo case.
-- Dữ liệu **role/attribute/decision** liên quan tới data subject có thể nằm trong phạm vi yêu cầu.
+- Access rights of **IAM operators** to search data for a case.
+- **Role/attribute/decision** data concerning the data subject that may fall within request scope.
 
-**RBAC (Role-Based Access Control)** giúp cấp quyền theo vai trò như `privacy-intake`, `privacy-reviewer`, `system-custodian`. **ABAC (Attribute-Based Access Control)** bổ sung case ID, tenant, assigned owner, phân loại record, purpose, trạng thái requester verification và time-bound scope.
+**RBAC (Role-Based Access Control)** grants access via roles such as `privacy-intake`, `privacy-reviewer`, and `system-custodian`. **ABAC (Attribute-Based Access Control)** adds case ID, tenant, assigned owner, record classification, purpose, requester verification status, and time-bound scope.
 
-Ví dụ chính sách kiểm soát truy vấn nội bộ:
+Example internal query control policy:
 
 ```text
-permit(operator, action, record, case) khi:
+permit(operator, action, record, case) when:
     operator.lifecycleState == "active"
-    AND operator.assignedCases chứa case.caseId
+    AND operator.assignedCases contains case.caseId
     AND case.verificationStatus == "verified"
-    AND record.tenantId thuộc case.authorizedTenantScope
-    AND record.subjectRef thuộc case.verifiedSubjectScope
-    AND action thuộc permissionsFor(operator.role, record.classification)
+    AND record.tenantId in case.authorizedTenantScope
+    AND record.subjectRef in case.verifiedSubjectScope
+    AND action in permissionsFor(operator.role, record.classification)
     AND requestedPurpose == "privacy-access-response"
 ```
 
-`requestedPurpose` phải được backend ràng buộc với client/case/workflow đáng tin. Không tin một request header do người dùng tự đặt để vượt qua privacy policy.
+`requestedPurpose` must be bound on the backend to a trusted client/case/workflow. Never trust a user-supplied request header to bypass privacy policies.
 
-### 13.1. Quyền cấp cho operator nên giới hạn theo thời gian
+### 13.1. Operator access should be time-bound
 
-Khi case được đóng, operator không nên tiếp tục có quyền tự do tra cứu subject đã xử lý. Dùng **temporary access**, case assignment, approval, audit truy vấn và kiểm soát bulk export khi dữ liệu nhạy cảm.
+Once a case closes, operators should no longer hold open query permissions for processed subjects. Use **temporary access**, case assignments, approvals, query audits, and bulk-export controls for sensitive data.
 
-### 13.2. Quyền của subject không phải quyền tự sửa role
+### 13.2. A subject's rights are not permission to self-edit roles
 
-Trong quá trình trả thông tin, có thể phát hiện subject từng có role `finance-reader` hoặc bị từ chối do `orgUnitId`. Việc requester có quyền nhận thông tin nào đó **không cho phép họ tự đặt `isAdmin=true`** hoặc thay quyền hiện tại; yêu cầu sửa dữ liệu hoặc khiếu nại quyết định cần workflow riêng với nguồn có thẩm quyền.
+While reviewing disclosed info, a subject might see they once held `finance-reader` or were denied due to `orgUnitId`. Being entitled to receive information **never lets them set `isAdmin=true`** or alter current privileges; rectification requests or decision appeals follow separate workflows with authoritative sources.
 
-## 14. Joiner: quyền truy cập dữ liệu có thể phát sinh trước ngày có account
+## 14. Joiner: data access rights can arise before an account exists
 
-Ở giai đoạn **Joiner**, tổ chức có thể xử lý thông tin của ứng viên/nhà thầu trước khi IdP account được tạo. Những bản ghi như chứng cứ xác minh, thông tin liên hệ, hồ sơ onboarding hoặc account đã pre-provision cũng cần được xem xét khi có yêu cầu hợp lệ.
+During **Joiner**, organizations may process candidate or contractor info before an IdP account is created. Records such as proofing evidence, contact details, onboarding dossiers, or pre-provisioned accounts must also be reviewed on valid requests.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Ứng viên đã cung cấp dữ liệu nhưng việc tuyển dụng không thành.
-- Nhân viên mới chưa kích hoạt SSO nhưng muốn biết dữ liệu đang được chia sẻ với SaaS.
-- Joiner được tạo nhầm hai identity records.
-- Một proofing service đã giữ bản scan giấy tờ; IAM chỉ có `proofingStatus`.
-- Tài khoản thử nghiệm đã được tạo trước ngày bắt đầu, sau đó onboarding bị hủy.
+- A candidate supplied data, then hiring did not proceed.
+- A new hire has not activated SSO yet wants to know what data is shared with SaaS tools.
+- A Joiner accidentally got two identity records.
+- A proofing service retained document scans while IAM holds only `proofingStatus`.
+- A test account was created before the start date, then onboarding was canceled.
 
-Privacy access request cần tìm theo **subject identity và nguồn dữ liệu có thẩm quyền**, không phụ thuộc điều kiện “đã từng đăng nhập SSO”.
+Privacy access requests must search by **subject identity and authoritative data sources**, independent of "has ever logged in via SSO."
 
-### 14.1. Onboarding thất bại không làm dữ liệu tự biến mất
+### 14.1. Failed onboarding does not erase data automatically
 
-Nếu account bị hủy sau một tuần, HRIS, IdP invitation, SCIM target và log có thể vẫn giữ thông tin. Phạm vi DSAR cần xét cả bản ghi đã deactivate và dữ liệu xử lý trước khi quan hệ chính thức bắt đầu.
+If an account is canceled after one week, HRIS, IdP invitations, SCIM targets, and logs may still hold records. DSAR scope must cover deactivated records and data processed prior to official relationship start.
 
-## 15. Mover: thay đổi thuộc tính nhưng không xóa lịch sử hợp lệ
+## 15. Mover: changing attributes without erasing valid history
 
-Khi nhân viên chuyển vai trò, những thuộc tính như `orgUnitId`, `managerId` hoặc group membership thay đổi. Yêu cầu truy cập phải phân biệt:
+When an employee changes roles, attributes like `orgUnitId`, `managerId`, or group memberships change. Access requests must distinguish:
 
-| Thành phần | Trạng thái hiện tại | Dữ liệu lịch sử |
+| Component | Current state | Historical data |
 |---|---|---|
-| `orgUnitId` | Dùng để tính quyền theo vai trò mới | Có thể giữ record cũ phục vụ audit theo chính sách |
-| SSO claim | Phản ánh trạng thái sau Mover, theo cơ chế làm mới | Token cũ có thể còn trong log nếu đã được lưu hợp lệ |
-| Nhóm SCIM | Thành viên nhóm mới | Event thêm/gỡ nhóm nếu app hoặc IAM lưu |
-| Entitlement | Chỉ những quyền còn hợp lệ | Bằng chứng vì sao đã cấp hoặc thu hồi quyền |
-| Approval | Người phê duyệt theo workflow hiện hành | Ai đã phê duyệt quyết định cũ |
+| `orgUnitId` | Used to compute permissions under the new role | Old records may be retained for audit per policy |
+| SSO claims | Reflects post-Mover state per refresh mechanisms | Old tokens may stay in logs if validly retained |
+| SCIM groups | New group memberships | Group add/remove events if stored by app or IAM |
+| Entitlements | Only currently valid rights | Evidence of why past rights were granted or revoked |
+| Approvals | Approver under active workflows | Who approved past decisions |
 
-Privacy access request có thể cần **lịch sử được quyền xem** chứ không chỉ giá trị hiện tại. Tuy nhiên, giữ lịch sử để trả lời không có nghĩa policy engine được dùng thuộc tính cũ để cấp quyền mới.
+A privacy access request may require **permitted historical views**, not solely current values. Still, keeping history to answer requests never lets the policy engine use stale attributes to grant new access.
 
-### 15.1. Yêu cầu phát hiện lỗi dữ liệu
+### 15.1. Requests uncovering inaccurate data
 
-Nếu An phát hiện audit cho thấy `orgUnitId` sai, quy trình có thể phát sinh **rectification request** riêng. Bộ phận IAM phải kiểm tra nguồn HRIS, `effectiveAt`, source version và quyết định quyền. Đừng sửa ngầm log bất biến để “đồng bộ” mọi thứ với trạng thái hiện tại; cần cơ chế correction event và phân biệt dữ liệu lịch sử với dữ liệu bị nhập sai.
+If An discovers an audit showing a wrong `orgUnitId`, the workflow may spawn a separate **rectification request**. IAM must inspect HRIS sources, `effectiveAt`, source versions, and access decisions. Never silently alter immutable logs to "sync" everything with current state; use correction events and distinguish historical records from mis-entered data.
 
-## 16. Leaver: tiếp nhận yêu cầu khi quyền đăng nhập đã bị thu hồi
+## 16. Leaver: receiving requests after login access is revoked
 
-**Leaver** là điểm giao nhau quan trọng giữa privacy và security. Khi quan hệ làm việc kết thúc:
+**Leaver** is a crucial intersection between privacy and security. When an employment relationship ends:
 
-- IdP có thể khóa account và chặn xác thực mới.
-- Session/refresh token/API credential cần được thu hồi theo hệ thống.
-- SaaS có thể deactivate qua SCIM hoặc quy trình riêng.
-- Account mapping và audit có thể được giữ có kiểm soát để chứng minh thu hồi và xử lý nghĩa vụ.
-- Chủ thể vẫn có thể liên quan tới dữ liệu lịch sử còn được tổ chức lưu.
+- The IdP may lock the account and block new authentication.
+- Sessions/refresh tokens/API credentials must be revoked per system.
+- SaaS accounts may be deactivated via SCIM or dedicated workflows.
+- Account mappings and audits may be kept under control to prove revocation and meet obligations.
+- The subject may still relate to historical records retained by the organization.
 
-Do đó, **một cựu nhân viên có thể cần kênh xác minh ngoài SSO** để gửi privacy access request, tùy phạm vi quyền. Không mở lại tài khoản và role cũ chỉ để họ tự tải dữ liệu: việc này tạo nguy cơ **residual access**.
+Consequently, **a former employee may need an off-SSO verification channel** to submit a privacy access request, depending on rights scope. Never reopen old accounts and roles merely so they can self-download data: that creates **residual access** risk.
 
-### 16.1. Tách xử lý access request khỏi deprovision
+### 16.1. Separating access request handling from deprovisioning
 
 ```mermaid
 sequenceDiagram
@@ -453,25 +453,25 @@ sequenceDiagram
     H->>IAM: Leaver event
     IAM->>APP: Disable / revoke
     APP-->>IAM: Confirmation / pending
-    S->>P: Privacy access request qua kênh riêng
+    S->>P: Privacy access request via separate channel
     P->>P: Verify requester
-    P->>IAM: Tìm identity và account mapping có scope
+    P->>IAM: Locate scoped identity and account mappings
     IAM-->>P: Identifiers, source/target references
-    P->>APP: Yêu cầu dữ liệu theo policy
-    APP-->>P: Kết quả có kiểm soát
-    P->>P: Review và redaction
-    P-->>S: Phản hồi qua kênh bảo mật
+    P->>APP: Request data per policy
+    APP-->>P: Controlled results
+    P->>P: Review and redaction
+    P-->>S: Response via secure channel
 ```
 
-Hai luồng có thể tồn tại đồng thời. Đích chưa xác nhận thu hồi cần tiếp tục được theo dõi bởi IAM; yêu cầu privacy không nên khiến các credential đã revoked được kích hoạt lại.
+Both flows can run concurrently. Targets lacking revocation confirmation must remain tracked by IAM; privacy requests must never cause revoked credentials to reactivate.
 
-### 16.2. Rehire và email cũ
+### 16.2. Rehire and old emails
 
-Nếu người nghỉ được tái tuyển dụng hoặc email được cấp lại, phải dùng lịch sử person/account mapping đã xác minh. Việc có quyền nhận dữ liệu từ một giai đoạn cũ không tự động cấp quyền xem dữ liệu của lần làm việc mới nếu subject identity hoặc phạm vi pháp lý khác.
+If a departed person is rehired or an email is reassigned, use verified person/account mapping history. Being entitled to data from a past employment period does not automatically grant views into a new period if subject identity or legal scope differs.
 
-## 17. Bảo vệ dữ liệu của bên thứ ba trong bản phản hồi
+## 17. Protecting third-party data in responses
 
-Một bản ghi IAM có thể chứa nhiều data subjects:
+One IAM record can involve multiple data subjects:
 
 ```json
 {
@@ -485,96 +485,96 @@ Một bản ghi IAM có thể chứa nhiều data subjects:
 }
 ```
 
-Ở đây dữ liệu liên quan tới người được cấp quyền, người phê duyệt và chủ hệ thống. Không phải toàn bộ record mặc nhiên được cung cấp nguyên trạng cho một requester; cần xem xét quyền của những người khác, nghĩa vụ bảo mật và các quy định áp dụng.
+Here data pertains to the grantee, the approver, and the system owner. Not every record is automatically disclosed verbatim to one requester; evaluate other people's rights, confidentiality duties, and applicable rules.
 
-### 17.1. Quy tắc rà soát theo field
+### 17.1. Field-level review rules
 
-| Trường hợp | Cách đánh giá |
+| Case | How to evaluate |
 |---|---|
-| `subjectId` của requester | Liên quan trực tiếp, xem phạm vi cung cấp |
-| `approvedByPersonId` | Dữ liệu người thứ ba; xem có cần tiết lộ và căn cứ phù hợp |
-| Comment chứa tên đồng nghiệp | Xem xét ngữ cảnh, redaction hoặc cách mô tả |
-| Log có nhiều account/IP chia sẻ | Không gán mọi hoạt động cho requester |
-| Role nhạy cảm | Có thể liên quan subject nhưng cũng tiết lộ cấu trúc hệ thống |
-| Mã secret hoặc token | Bảo vệ credential, không xuất giá trị thô một cách máy móc |
-| Dữ liệu proofing của người khác trong một hồ sơ | Tách hoặc che theo quyền và quy định |
+| Requester's `subjectId` | Directly relevant; evaluate disclosure scope |
+| `approvedByPersonId` | Third-party data; check necessity to disclose and valid basis |
+| Comments naming coworkers | Review context, redaction, or summarization |
+| Logs with multiple accounts/shared IPs | Never attribute all activity to the requester |
+| Sensitive roles | May relate to subject yet expose system topology |
+| Secrets or tokens | Protect credentials; never export raw values mechanically |
+| Others' proofing data in a shared file | Separate or mask per rights and regulations |
 
-Redaction cần **có lý do và được review**. Không dùng bộ lọc “xóa mọi trường có hậu tố Id” vì có thể khiến phản hồi không chính xác hoặc không đầy đủ; cũng không xuất nguyên log chưa kiểm tra.
+Redaction must be **justified and reviewed**. Never run a blind filter like "strip all fields ending in Id," which can make responses inaccurate or incomplete; equally, never export unvetted raw logs.
 
-### 17.2. Dữ liệu liên quan nhiều người
+### 17.2. Records involving multiple people
 
-Một ticket hỗ trợ khách hàng có thể nói về nhân viên support, khách hàng, người phê duyệt và chủ tài khoản. Khi xác định thông tin liên quan requester, phải xét **ngữ cảnh và quyền của các bên**, không chỉ tìm chuỗi tên.
+A customer support ticket may mention support staff, customers, approvers, and account owners. When identifying info relevant to the requester, examine **context and each party's rights**, not just string matching on names.
 
-## 18. Privacy review: đầy đủ, chính xác, dễ hiểu và bảo mật
+## 18. Privacy review: complete, accurate, understandable, and secure
 
-Sau discovery, mỗi record cần được xem xét:
+Post-discovery, evaluate every record:
 
-1. Có thực sự liên quan tới data subject đã xác minh?
-2. Có thuộc **hệ thống, thời kỳ, mục đích** và phạm vi yêu cầu không?
-3. Có ngoại lệ hoặc hạn chế được phép áp dụng không?
-4. Có thông tin của người thứ ba hoặc bí mật bảo mật phải bảo vệ không?
-5. Dữ liệu có lỗi thời, thiếu ngữ cảnh hoặc cần giải thích nguồn không?
-6. Có nguồn trùng khiến cùng một record bị xuất lặp nhiều lần không?
-7. Có thông tin về mục đích/bên nhận/retention cần giải thích ngoài bản sao raw data không?
+1. Does it genuinely relate to the verified data subject?
+2. Is it within the **system, timeframe, purpose**, and scope of the request?
+3. Do any permitted exceptions or restrictions apply?
+4. Does it contain third-party info or security secrets requiring protection?
+5. Is the data stale, lacking context, or in need of source explanation?
+6. Do duplicate sources cause the same record to repeat unnecessarily?
+7. Are purpose/recipient/retention explanations needed alongside raw data copies?
 
-Một phản hồi tốt không chỉ gồm JSON khổng lồ khó đọc. Có thể dùng **phần giải thích bằng ngôn ngữ dễ hiểu** cùng bảng hoặc bản xuất có cấu trúc khi cần.
+A good response is not just a massive unreadable JSON blob. Combine **plain-language explanations** with structured tables or exports where appropriate.
 
-### 18.1. Nguồn gốc dữ liệu và nhãn thời gian
+### 18.1. Data provenance and timestamps
 
-Nếu một ứng dụng giữ dữ liệu `department=engineering` nhưng nguồn hiện tại ghi `finance`, cần xem đó là dữ liệu lịch sử, cache cũ hay lỗi đồng bộ. Khi cung cấp thông tin phù hợp, nên phân biệt:
+If an app holds `department=engineering` while the current source says `finance`, determine whether it is historical data, a stale cache, or a sync error. When supplying appropriate information, distinguish:
 
-- **Giá trị tại thời điểm ghi nhận.**
-- **Giá trị có hiệu lực hiện tại.**
-- **Nguồn của giá trị.**
-- **Ngày cập nhật gần nhất.**
-- **Trạng thái xác thực/đối soát.**
+- **Value at the time recorded.**
+- **Currently effective value.**
+- **Source of the value.**
+- **Last updated timestamp.**
+- **Verification/reconciliation status.**
 
-Giữ sự khác biệt này giúp subject hiểu dữ liệu và có căn cứ gửi yêu cầu đính chính nếu cần.
+Preserving this distinction helps subjects understand data and provides a clear basis if they submit a rectification request.
 
-### 18.2. Không cung cấp dữ liệu đoán định
+### 18.2. Never supply guessed data
 
-Nếu connector không hỗ trợ truy xuất log hoặc vendor chưa trả lời, không tự tạo ra một danh sách “ước lượng”. Ghi rõ hệ thống nào đã kiểm tra, hệ thống nào còn chờ và hành động tiếp theo theo quy trình thực tế.
+If a connector cannot query logs or a vendor has not replied, never fabricate an "estimated" list. State explicitly which systems were checked, which remain pending, and next actions under real workflows.
 
-## 19. Xuất dữ liệu an toàn và cung cấp cho requester
+## 19. Safe data export and delivery to the requester
 
-Đầu ra có thể là một bản giải thích, tập tin có cấu trúc, dữ liệu trong cổng bảo mật hoặc kết hợp các hình thức theo quy định áp dụng.
+Outputs may be explanations, structured files, secure portal views, or combinations thereof per applicable rules.
 
-### 19.1. Nguyên tắc xuất dữ liệu
+### 19.1. Data export principles
 
-- Chỉ người đã xác minh và được phép mới nhận bản xuất.
-- Giới hạn dữ liệu theo quyết định review, redaction và purpose.
-- Dùng **kênh bảo mật**, kiểm soát người nhận, thời hạn truy cập và xác thực bổ sung khi thích hợp.
-- Không dùng URL đoán được hoặc token tải xuống quá dài hạn.
-- Cấu hình **không index**, không thu thập nội dung bản xuất vào analytics, logs hoặc email thông thường.
-- Có cơ chế hết hạn và xử lý bản sao export sau khi giao thành công.
-- Ghi lại thời điểm giao/nhận được phép, nhưng không log toàn bộ nội dung bản xuất.
+- Only verified and authorized individuals receive exports.
+- Scope data per review, redaction, and purpose decisions.
+- Use **secure channels**, recipient controls, access expirations, and step-up auth where appropriate.
+- Never use guessable URLs or overly long-lived download tokens.
+- Configure **no-index**, and avoid capturing export contents in analytics, logs, or routine emails.
+- Enforce expiration and cleanup of export copies after confirmed delivery.
+- Log authorized delivery/receipt timestamps without logging full export contents.
 
-### 19.2. Phòng CSV formula injection
+### 19.2. Defending against CSV formula injection
 
-Nếu dữ liệu người dùng nhập được xuất CSV và mở bằng phần mềm bảng tính, ô bắt đầu bằng ký tự công thức có thể bị diễn giải thành lệnh/công thức khi mở. Cần dùng cách xuất và escaping đã kiểm thử cho ứng dụng đích; không tự cho rằng thêm dấu ngoặc kép CSV là đủ để vô hiệu hóa mọi công thức.
+If user-entered data is exported to CSV and opened in spreadsheet software, cells starting with formula characters can be interpreted as commands/formulas upon opening. Use tested export and escaping methods suited to target tools; never assume CSV quoting alone neutralizes every formula.
 
-Đối với JSON, cần kiểm tra encoding, loại bỏ nội dung ngoài phạm vi và tránh chứa access token hoặc secret tham chiếu có thể sử dụng trực tiếp.
+For JSON, verify encoding, exclude out-of-scope contents, and prevent directly usable access tokens or secret references.
 
-### 19.3. Kiểm tra trước giao
+### 19.3. Pre-delivery checks
 
-Một bước kiểm tra bản xuất nên xác nhận:
+An export review step should confirm:
 
-| Kiểm tra | Mục tiêu |
+| Check | Objective |
 |---|---|
-| Case và subject IDs khớp | Không gửi dữ liệu của người khác |
-| Đúng tenant/ứng dụng | Không trộn dữ liệu liên tổ chức |
-| Redaction đã được duyệt | Bảo vệ thông tin bên thứ ba và secret |
-| Không có bearer token/password/recovery code | Giảm rủi ro account takeover |
-| File mở được, encoding đúng | Đảm bảo phản hồi có thể sử dụng |
-| Kênh và người nhận đã xác minh | Ngăn gửi nhầm |
-| Thời hạn truy cập hợp lý | Hạn chế tồn tại bản sao nhạy cảm |
-| Audit bản giao có metadata đủ | Chứng minh xử lý mà không sao chép raw data |
+| Case and subject IDs match | Never send another person's data |
+| Correct tenant/applications | Never mix cross-organization data |
+| Redactions approved | Protect third-party info and secrets |
+| No bearer tokens/passwords/recovery codes | Reduce account takeover risk |
+| File opens cleanly, proper encoding | Ensure response is usable |
+| Channel and recipient verified | Prevent misdelivery |
+| Reasonable access window | Limit persistence of sensitive copies |
+| Delivery audit holds sufficient metadata | Prove fulfillment without copying raw data |
 
-## 20. Logging, audit và bằng chứng xử lý privacy access request
+## 20. Logging, auditing, and evidence of handling privacy access requests
 
-Một case phải có lịch sử đủ để biết **đã xử lý những gì**, nhưng bản thân audit không nên trở thành kho thông tin nhạy cảm thứ hai.
+A case needs enough history to show **what was processed**, yet audit logs themselves must never become a second sensitive-data warehouse.
 
-Ví dụ event:
+Event example:
 
 ```json
 {
@@ -591,39 +591,39 @@ Ví dụ event:
 }
 ```
 
-Không cần gắn tất cả hồ sơ HRIS, passport photo, raw session log hay token vào event này.
+Never attach complete HRIS records, passport photos, raw session logs, or tokens to this event.
 
-### 20.1. Bằng chứng nên có theo từng đích
+### 20.1. Per-target evidence to maintain
 
-- `targetSystemId` và owner.
-- Trạng thái tìm kiếm: `pending`, `found`, `no-match`, `not-accessible`, `failed`.
-- Thời điểm, phương thức, phạm vi subject/tenant của truy vấn.
-- Quyết định review và lý do giới hạn nếu được phép lưu.
-- Phiên bản policy và người phê duyệt.
-- Reference đến bản phản hồi đã được bảo vệ.
-- Retry/error và người chịu trách nhiệm nếu chưa hoàn thành.
+- `targetSystemId` and owner.
+- Search status: `pending`, `found`, `no-match`, `not-accessible`, `failed`.
+- Timestamp, method, and subject/tenant scope of the query.
+- Review decisions and restriction rationales if permitted to store.
+- Policy version and approver.
+- Reference to the protected response package.
+- Retries/errors and accountable owner if incomplete.
 
-### 20.2. Retention của case và bản xuất
+### 20.2. Case and export retention
 
-DSAR tạo dữ liệu cá nhân mới: thông tin requester, phương thức xác minh, lịch sử trao đổi, bản xuất, lý do giới hạn và audit. Cần xác định retention riêng theo mục đích, luật và chính sách. Bản xuất tập trung có thể đặc biệt nhạy cảm vì gom dữ liệu từ nhiều hệ thống; không giữ vĩnh viễn “để tiện hỗ trợ”.
+DSARs generate new personal data: requester info, verification method, correspondence, export files, restriction rationales, and audits. Define separate retention per purpose, law, and policy. Consolidated exports can be especially sensitive by aggregating multi-system data; never keep them forever "for support convenience."
 
-## 21. Xử lý những trường hợp khó
+## 21. Handling difficult cases
 
-### 21.1. Có legal hold hoặc nghĩa vụ bảo tồn chứng cứ
+### 21.1. Legal holds or evidence-preservation duties
 
-Một record có thể đang được giữ để phục vụ kiểm toán, tranh chấp hoặc điều tra phù hợp. **Việc được giữ** không tự quyết định record có được cung cấp nguyên trạng hay không. Cần xem xét riêng quyền truy cập, ngoại lệ, thông tin của người khác và việc tiết lộ có ảnh hưởng hoạt động được bảo vệ hay không.
+A record may be held for audits, disputes, or proper investigations. **Being retained** does not automatically decide whether the record is supplied verbatim. Assess access rights, exceptions, others' information, and whether disclosure impairs protected activities separately.
 
-### 21.2. Dữ liệu của security monitoring
+### 21.2. Security monitoring data
 
-Log IdP hoặc SIEM có thể chứa IP, thời điểm, thiết bị và kết quả đăng nhập liên quan subject. Phải xét phạm vi quyền tiếp cận và hạn chế hợp lệ. Không mặc định toàn bộ security logs không phải dữ liệu cá nhân; cũng không xuất toàn bộ rule phát hiện, token hoặc bí mật điều tra.
+IdP or SIEM logs can contain IPs, timestamps, devices, and login outcomes linked to a subject. Assess access scope and valid restrictions. Never assume all security logs are non-personal data; equally, never export full detection rules, tokens, or investigative secrets.
 
-### 21.3. Dữ liệu trong backup
+### 21.3. Data in backups
 
-Backup có thể giữ bản sao cũ mà database vận hành đã xóa. Chính sách xử lý quyền truy cập đối với dữ liệu backup phụ thuộc khả năng truy xuất, trách nhiệm và nghĩa vụ áp dụng. Cần có quy trình review và xử lý khi phục hồi, tránh xóa/thu hồi đã hoàn tất bị đảo ngược.
+Backups may preserve old copies erased from operational databases. Access-rights policies for backup data depend on retrieval feasibility, accountability, and applicable duties. Establish review and restore workflows so completed deletions/revocations are never reversed.
 
-### 21.4. Dữ liệu trong service account
+### 21.4. Data in service accounts
 
-Service identity không phải cá nhân, nhưng record có thể ghi:
+A service identity is not an individual, yet records may say:
 
 ```json
 {
@@ -634,17 +634,17 @@ Service identity không phải cá nhân, nhưng record có thể ghi:
 }
 ```
 
-Nếu An là `ownerPersonId`, metadata owner có thể liên quan An. Nhưng bản xuất không nên kèm secret workload hoặc toàn bộ dữ liệu riêng tư của người phê duyệt. Đối chiếu owner và người tạo qua source có thẩm quyền.
+If An is `ownerPersonId`, owner metadata may relate to An. Exports must still exclude workload secrets or all private info of the approver. Reconcile owners and creators via authoritative sources.
 
-### 21.5. Một email chỉ định nhiều cá nhân
+### 21.5. One email mapping to multiple individuals
 
-Khi mailbox dùng chung hoặc email được cấp lại, tìm kiếm theo email có thể thu thập dữ liệu của người khác. Dừng export tự động, kiểm tra identity mapping và phạm vi thời gian.
+With shared mailboxes or recycled emails, email searches can pull other people's data. Halt automated exports, verify identity mappings, and check time windows.
 
-### 21.6. Requester gửi nhiều yêu cầu trùng nhau
+### 21.6. Requester submits duplicate requests
 
-Cần phát hiện case liên quan và tránh trùng export nguy hiểm, đồng thời áp xử lý quyền và thời hạn theo quy định. Không tự từ chối yêu cầu chỉ vì “đã hỏi trước đó” nếu tình trạng dữ liệu hoặc quyền yêu cầu đã thay đổi.
+Detect linked cases to avoid risky duplicate exports while honoring rights and deadlines per regulations. Never automatically deny a request merely because "you asked earlier" if data state or request rights have changed.
 
-## 22. Thiết kế hệ thống điều phối privacy access request
+## 22. Designing a privacy access request orchestration system
 
 ```mermaid
 flowchart TD
@@ -670,25 +670,25 @@ flowchart TD
     DEL --> AUD["Case audit and retention"]
 ```
 
-**Restricted staging** chỉ là vùng làm việc tạm có mã hóa và phân quyền phù hợp, không phải hồ sơ tổng hợp vĩnh viễn. Các source collectors chỉ nên trả đúng dữ liệu trong phạm vi tìm kiếm đã được chứng thực.
+**Restricted staging** is solely an encrypted, access-controlled temporary workspace, not a permanent consolidated profile. Source collectors should return only data within verified search scopes.
 
-### 22.1. Các ranh giới tin cậy
+### 22.1. Trust boundaries
 
-1. **Giữa requester và intake:** không tin claim danh tính do requester tự khai.
-2. **Giữa workflow và source collectors:** mỗi connector có credential và scope riêng; không dùng super-admin token chung khi tránh được.
-3. **Giữa collectors và staging:** không tự nhận raw log/credential ngoài phạm vi.
-4. **Giữa staging và reviewer:** RBAC/ABAC giới hạn dữ liệu/field theo case.
-5. **Giữa reviewer và export:** chỉ dữ liệu đã được quyết định mới vào bản phản hồi.
-6. **Giữa export và người nhận:** xác thực, kênh truyền, token truy cập có hạn và audit.
-7. **Sau khi hoàn thành:** áp retention và xóa vùng staging/export theo policy.
+1. **Between requester and intake:** never trust self-asserted identity claims from the requester.
+2. **Between workflow and source collectors:** each connector uses dedicated credentials and scopes; avoid shared super-admin tokens whenever possible.
+3. **Between collectors and staging:** never pull out-of-scope raw logs or credentials.
+4. **Between staging and reviewers:** RBAC/ABAC restricts data/fields per case.
+5. **Between reviewers and export:** only decided data enters the response package.
+6. **Between export and recipient:** authentication, transport channel, time-limited access tokens, and auditing.
+7. **Post-completion:** enforce retention and purge staging/export zones per policy.
 
-### 22.2. Tính nhất quán và xử lý lỗi
+### 22.2. Consistency and error handling
 
-Hệ thống cần hỗ trợ **idempotency**, retry, phân quyền theo tenant, version source, correlation ID và trạng thái từng đích. API của hai vendor không nằm trong cùng một transaction; một phần thành công và một phần thất bại phải được ghi nhận rõ.
+Systems must support **idempotency**, retries, tenant isolation, source versioning, correlation IDs, and per-target status. Two vendor APIs do not sit inside a single transaction; partial successes and failures must be recorded explicitly.
 
-Không tự biến kết quả “không tìm thấy” thành “đích đã xác nhận không có dữ liệu” nếu connector bị lỗi hoặc thiếu quyền đọc.
+Never convert "not found" into "target confirmed no data" if a connector errored or lacked read permissions.
 
-## 23. Ví dụ hợp đồng kết quả từ một source collector
+## 23. Example contract for a source collector result
 
 ```json
 {
@@ -717,9 +717,9 @@ Không tự biến kết quả “không tìm thấy” thành “đích đã x�
 }
 ```
 
-Contract này chỉ mô tả **metadata của lần thu thập**; không đính kèm secret hoặc dữ liệu thô vào message status. Dữ liệu gốc đặt trong storage tạm được bảo vệ, có reference và retention phù hợp.
+This contract describes only **collection metadata**; never attach secrets or raw data to status messages. Raw retrieved data sits in protected temporary storage with references and appropriate retention.
 
-### 23.1. Pseudocode kiểm tra phạm vi collector
+### 23.1. Pseudocode for collector scope checking
 
 ```java
 CollectionResult collectForPrivacyAccess(
@@ -752,146 +752,146 @@ CollectionResult collectForPrivacyAccess(
 }
 ```
 
-Đây là **pseudocode Java**, không phải đoạn mã đầy đủ có thể chạy. Triển khai thực tế còn cần kiểm soát token/service identity, điều kiện pháp lý, bảo vệ người thứ ba, rate limit, timeout, schema, exception handling, encryption, chống replay, log an toàn và kiểm soát vùng staging. Collector **không được tự quyết định dữ liệu cuối cùng được tiết lộ** nếu chưa qua privacy review.
+This is **Java pseudocode**, not a complete runnable snippet. Production systems also require token/service-identity checks, legal conditions, third-party protections, rate limits, timeouts, schema validation, exception handling, encryption, anti-replay, safe logging, and staging controls. Collectors **must never unilaterally decide final disclosable data** without passing through privacy review.
 
-## 24. Tình huống thực tế: privacy request sau Mover và Leaver
+## 24. Practical scenario: privacy request after Mover and Leaver
 
-Giả sử An làm Engineering, chuyển sang Finance rồi nghỉ việc. An yêu cầu biết các account liên kết và thông tin IAM vẫn được lưu.
+Suppose An worked in Engineering, moved to Finance, and then departed. An requests to know linked accounts and IAM information still stored.
 
-| Bước | Hoạt động | Kết quả cần xác minh |
+| Step | Activity | Outcome to verify |
 |---|---|---|
-| 1 | Nhận yêu cầu từ An qua kênh ngoài SSO | Ghi case ID và chính sách thời hạn |
-| 2 | Xác minh requester | Liên kết được với đúng `personId`, không dựa vào email đơn lẻ |
-| 3 | Dò HRIS và identity registry | Tìm giai đoạn Engineering, Finance, Leaver |
-| 4 | Dò IdP/SSO | Tìm subject, hồ sơ, login events liên quan theo phạm vi |
-| 5 | Dò SaaS qua account mapping | Tìm user đã deactivate và dữ liệu app còn giữ |
-| 6 | Dò entitlement/audit | Phân biệt quyền hiện tại và sự kiện quyền cũ |
-| 7 | Review dữ liệu người khác, secret và ngoại lệ | Không gửi OTP, token, thông tin riêng của người phê duyệt |
-| 8 | Chuẩn hóa phản hồi | Giải thích dữ liệu, nguồn, mục đích, bên nhận khi thuộc phạm vi |
-| 9 | Bàn giao qua kênh xác minh | Không kích hoạt lại account, giới hạn thời hạn tải |
-| 10 | Đóng và lưu chứng cứ tối thiểu | Bản xuất/temporary staging được xử lý theo retention |
+| 1 | Receive request from An via off-SSO channel | Log case ID and deadline policy |
+| 2 | Verify requester | Link to exact `personId`, not email alone |
+| 3 | Query HRIS and identity registry | Find Engineering, Finance, and Leaver periods |
+| 4 | Query IdP/SSO | Locate subject, profile, and scoped login events |
+| 5 | Query SaaS via account mappings | Find deactivated users and app-retained data |
+| 6 | Query entitlements/audits | Separate current rights from historical entitlement events |
+| 7 | Review others' data, secrets, and exceptions | Exclude OTPs, tokens, and approvers' private details |
+| 8 | Format response | Explain data, sources, purposes, and recipients when in scope |
+| 9 | Deliver via verified channel | Do not reactivate accounts; enforce download expiry |
+| 10 | Close and retain minimal evidence | Exports/temporary staging processed per retention |
 
-**Lưu ý:** Nếu một SaaS còn tài khoản hoạt động của An sau Leaver, đó là **sự cố deprovisioning cần IAM xử lý**. Privacy access request có thể giúp phát hiện sai lệch, nhưng không được thay thế runbook thu hồi quyền.
+**Note:** If a SaaS still holds an active account for An post-Leaver, that is a **deprovisioning incident requiring IAM remediation**. A privacy access request may expose drift, yet must never replace access-revocation runbooks.
 
-### 24.1. Trường hợp phát hiện dữ liệu sai
+### 24.1. When inaccurate data is discovered
 
-Giả sử An thấy role Finance được ghi hoạt động trước ngày chuyển bộ phận. Kết quả privacy access request có thể cho An biết có vấn đề, nhưng **yêu cầu đính chính** cần được chuyển sang quy trình đánh giá nguồn HRIS/policy/audit. Không sửa trực tiếp entitlement history bất biến theo một email trao đổi.
+Suppose An sees Finance roles recorded as active prior to the transfer date. The privacy access request outcome may alert An to the issue, yet **rectification requests** must route to workflows evaluating HRIS/policy/audit sources. Never edit immutable entitlement history directly over an email thread.
 
-### 24.2. Trường hợp bản xuất có data của manager
+### 24.2. When exports contain manager data
 
-Nếu một approval record ghi nội dung riêng của người quản lý, reviewer cần quyết định cung cấp, che hoặc giải thích ở mức nào theo căn cứ áp dụng. Không tự quyết toàn bộ audit record là dữ liệu duy nhất của An.
+If an approval record contains private manager notes, reviewers must decide how much to disclose, mask, or summarize per valid bases. Never automatically treat the entire audit record as solely An's data.
 
-## 25. Kiểm thử workflow trước khi triển khai
+## 25. Testing the workflow before deployment
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected outcome |
 |---|---|
-| Requester chưa xác minh nhưng biết email | Không tiết lộ sự tồn tại/chi tiết account |
-| Leaver không còn SSO | Có phương thức xác minh ngoài IdP an toàn |
-| Đại diện thiếu quyền hợp lệ | Không phát hành dữ liệu; có luồng bổ sung thẩm quyền |
-| Email đã được tái sử dụng | Không trộn subject cũ và người mới |
-| Một người có nhiều account/tenant | Tìm đúng account được liên kết có xác minh |
-| OIDC `sub` trùng nhưng issuer khác | Không coi là cùng identity |
-| Subject có pairwise IDs ở nhiều client | Đối chiếu mapping hợp lệ, không suy đoán bằng email |
-| SaaS chỉ trả SCIM User | Không tuyên bố bao phủ mọi app-generated data |
-| App trả timeout khi thu thập | Trạng thái failed/pending, không coi là không có dữ liệu |
-| Audit record có approver và subject | Review dữ liệu người thứ ba |
-| Export có refresh token hoặc secret | Chặn/redact theo quyết định chính sách |
-| Export CSV chứa chuỗi bắt đầu bằng `=` | Chống formula injection |
-| Operator thử đọc case không được phân công | RBAC/ABAC từ chối và ghi audit |
-| Operator đổi purpose string ở client | Backend kiểm tra case/consumer, không tin giá trị tự khai |
-| Mover có giá trị HRIS mới | Phân biệt current và historical attributes |
-| Leaver có account đích còn active | Báo IAM xử lý quyền tồn dư, không cấp lại SSO |
-| Legal hold trên một số record | Đánh giá quyền tiết lộ riêng với quyền giữ |
-| Backup chứa bản ghi cũ | Áp quy trình retention/restore và không hồi sinh quyền |
-| Vendor chưa xác nhận | Có trạng thái và owner theo dõi từng đích |
-| Trùng hai request liên tiếp | Quản lý case liên quan, không bỏ qua quyền hợp lệ |
-| File phản hồi hết thời hạn | Không còn tải được, audit metadata còn theo policy |
-| Dữ liệu owner của service identity | Không xuất secret workload hoặc dữ liệu người khác |
+| Unverified requester knows an email | Never disclose account existence or details |
+| Leaver has no SSO | Secure verification method outside IdP exists |
+| Representative lacks valid authority | No data released; flow to supplement authority exists |
+| Email was recycled | Old subject and new hire never mixed |
+| One person holds multiple accounts/tenants | Verified linked accounts located accurately |
+| Same OIDC `sub` across different issuers | Not treated as the same identity |
+| Subject has pairwise IDs across clients | Reconcile valid mappings; never guess by email |
+| SaaS returns only SCIM User | Do not claim coverage of all app-generated data |
+| App times out during collection | Status failed/pending, never treated as "no data" |
+| Audit record has approver and subject | Third-party data reviewed |
+| Export contains refresh token or secret | Blocked/redacted per policy decision |
+| CSV export has cell starting with `=` | Formula injection mitigated |
+| Operator attempts to open unassigned case | RBAC/ABAC denies and logs |
+| Operator swaps purpose string on client | Backend validates case/consumer; ignores self-declared value |
+| Mover has new HRIS values | Current and historical attributes distinguished |
+| Leaver has active target account | Escalate to IAM for residual access; never re-enable SSO |
+| Legal hold on certain records | Disclosure rights evaluated separately from retention hold |
+| Backup holds old records | Retention/restore rules enforced; permissions not resurrected |
+| Vendor has not confirmed | Per-target status and owner tracking exist |
+| Two consecutive duplicate requests | Linked cases managed without dropping valid rights |
+| Response file expires | No longer downloadable; audit metadata kept per policy |
+| Service identity owner metadata | Workload secrets and others' data excluded |
 
-### 25.1. Chỉ số vận hành
+### 25.1. Operational metrics
 
-- **Verified request ratio:** tỷ lệ requester được xác minh đủ để xử lý.
-- **Identity matching exceptions:** số trường hợp thiếu chắc chắn khi nối người và account.
-- **Discovery coverage:** tỷ lệ nguồn thuộc scope được tra cứu có kết quả hợp lệ.
-- **Per-target success rate:** tỷ lệ collector phản hồi đầy đủ theo hợp đồng.
-- **Pending vendor responses:** số đích chưa xác nhận hoặc đang có lỗi.
-- **Third-party redaction review:** lượng bản ghi cần xét quyền người khác.
-- **Secure delivery success:** tỷ lệ bàn giao đến đúng người nhận qua kênh được duyệt.
-- **Overdue requests:** yêu cầu vượt mốc theo policy luật áp dụng.
-- **Residual access discovered:** phát hiện account/quyền còn hoạt động sau Leaver.
-- **Temporary export retention violations:** bản xuất/staging chưa được xử lý sau khi hết mục đích.
+- **Verified request ratio:** proportion of requesters adequately verified to proceed.
+- **Identity matching exceptions:** uncertain cases when linking people and accounts.
+- **Discovery coverage:** percentage of in-scope sources queried with valid outcomes.
+- **Per-target success rate:** rate of collectors responding fully per contract.
+- **Pending vendor responses:** targets unconfirmed or failing.
+- **Third-party redaction review:** volume of records requiring third-party rights assessment.
+- **Secure delivery success:** rate of delivery to the right recipient over approved channels.
+- **Overdue requests:** requests exceeding applicable policy/statutory deadlines.
+- **Residual access discovered:** active accounts/rights spotted post-Leaver.
+- **Temporary export retention violations:** exports/staging unprocessed after purpose expires.
 
-Các chỉ số phải gắn với rủi ro và chất lượng kết quả. “Đóng case nhanh” không phải bằng chứng đáp ứng đúng nếu bản xuất bỏ sót dữ liệu hoặc gửi nhầm người.
+Metrics must align with risk and output quality. "Fast case closure" is no proof of proper fulfillment if exports missed data or went to the wrong recipient.
 
-## 26. Những hiểu nhầm cần tránh
+## 26. Common pitfalls to avoid
 
-**“Privacy access request là xin role để vào hệ thống.”** Đây là quy trình xem xét quyền liên quan dữ liệu cá nhân; không tự động cấp quyền đăng nhập, database hoặc hệ thống nội bộ.
+**"A privacy access request is requesting a role to enter the system."** It is a workflow addressing rights over personal data; it never automatically grants login, database, or internal system access.
 
-**“Cứ có email người gửi là đủ xác minh.”** Email có thể bị chiếm hoặc được tái sử dụng; dữ liệu cần được liên kết với chủ thể đã xác minh.
+**"Sender email alone suffices for verification."** Emails can be compromised or recycled; data must tie to a verified subject.
 
-**“Data subject đã nghỉ việc thì không còn quyền gì.”** Quyền đối với dữ liệu có thể vẫn được áp dụng theo pháp luật và hoàn cảnh dù IdP account đã bị disable.
+**"Departed data subjects have no remaining rights."** Data rights may still apply depending on law and circumstances even after IdP accounts are disabled.
 
-**“Đã disable IdP nên ứng dụng không giữ dữ liệu nữa.”** SSO, provisioning, local account, activity log, backup và dữ liệu vendor có vòng đời riêng.
+**"Once IdP is disabled, apps no longer retain data."** SSO, provisioning, local accounts, activity logs, backups, and vendor data follow independent lifecycles.
 
-**“Chỉ export user profile là xong.”** Audit, entitlements, login events, app-generated data và bản sao có thể thuộc phạm vi cần tìm kiếm hoặc đánh giá.
+**"Exporting the user profile is enough."** Audits, entitlements, login events, app-generated data, and replicas may fall within search or review scope.
 
-**“Tất cả dữ liệu trong một log về subject đều được xuất nguyên trạng.”** Log có thể chứa thông tin người khác, secrets hoặc dữ liệu thuộc phạm vi hạn chế hợp lệ.
+**"Everything in a log about a subject gets exported verbatim."** Logs may include third-party details, secrets, or validly restricted operational data.
 
-**“JWT ký số nên có thể gửi raw token trong bản xuất.”** JWT có thể đọc payload và bearer token có khả năng truy cập; phải bảo vệ credential.
+**"JWTs are signed, so raw tokens can go into exports."** JWT payloads are readable and bearer tokens grant access; credentials must be protected.
 
-**“Bỏ email là record đã ẩn danh.”** Mã giả, event time và quyền có thể vẫn liên kết tới cá nhân.
+**"Stripping email anonymizes records."** Pseudonyms, event timestamps, and permissions can still identify individuals.
 
-**“Quyền truy cập dữ liệu cho phép người dùng tự chỉnh role.”** Yêu cầu đính chính khác việc tự cấp entitlement; cần nguồn có thẩm quyền và policy.
+**"Data access rights let users edit their own roles."** Rectification differs from self-granting entitlements; authoritative sources and policy govern.
 
-**“SCIM PATCH trả 200 chứng minh đã tìm hoặc xóa toàn bộ dữ liệu.”** PATCH user chỉ xử lý resource theo API; SaaS có thể giữ nhiều dữ liệu khác.
+**"SCIM PATCH returning 200 proves all data was searched or deleted."** User PATCH operates only on the API resource; SaaS may retain much else.
 
-**“Có legal hold thì được từ chối toàn bộ privacy request.”** Phải đánh giá phạm vi, quyền và ngoại lệ cụ thể; lưu giữ và tiết lộ là hai quyết định khác nhau.
+**"A legal hold lets us deny the entire privacy request."** Evaluate specific scope, rights, and exceptions; retention and disclosure are distinct decisions.
 
-**“Gửi yêu cầu tới vendor là có thể đóng case.”** Kết quả phải phản ánh tình trạng thực tế, lỗi và ngoại lệ theo mỗi nguồn.
+**"Sending a request to a vendor lets us close the case."** Outcomes must reflect actual state, errors, and exceptions per source.
 
-**“Lưu bản xuất mãi để lần sau khỏi tìm lại.”** Bản xuất tổng hợp làm tăng rủi ro và cần retention riêng theo purpose.
+**"Keep exports forever so we do not search twice."** Consolidated exports heighten risk and need dedicated purpose-bound retention.
 
-## 27. Checklist triển khai privacy access request trong IAM
+## 27. Checklist for implementing privacy access requests in IAM
 
-| Câu hỏi kiểm tra | Bằng chứng nên có |
+| Check question | Recommended evidence |
 |---|---|
-| Có phân biệt IAM access request và privacy access request? | Tài liệu intake và workflow riêng |
-| Đã xác định đúng luật/phạm vi quyền/thời hạn? | Case classification và policy version |
-| Có kênh tiếp nhận cho người trước Joiner và sau Leaver? | Secure intake ngoài SSO khi cần |
-| Đã xác minh requester và đại diện? | Verification workflow và kết quả |
-| Có khóa identity ổn định và mapping theo thời gian? | `personId`, `iss`/`sub`, app ID + tenant |
-| Có xử lý email tái sử dụng/rehire? | Matching exceptions và quy trình xác minh |
-| Có data inventory đầy đủ cho scope? | Danh sách source, owner và vendor |
-| Có phân biệt raw data, generated data và audit? | Collector contracts và review rules |
-| Có kiểm soát quyền của operator theo case/purpose? | RBAC/ABAC, access expiry, audit |
-| Có phân biệt current state với lịch sử Mover? | Source version, `effectiveAt` và label |
-| Có kiểm tra account tồn dư ở Leaver? | IAM reconciliation riêng |
-| Có kiểm tra dữ liệu bên thứ ba? | Field-level review/redaction decision |
-| Có xử lý secrets và thông tin security? | Export allowlist và chính sách bảo vệ |
-| Có cung cấp ngữ cảnh dễ hiểu? | Response template kèm nguồn và giải thích |
-| Có giới hạn xuất dữ liệu và kênh bàn giao? | Secure download, auth, expiry |
-| Có chống lỗi CSV/JSON và nhầm recipient? | Output validation và recipient check |
-| Có per-target status, retry và lỗi? | Collector confirmations và owner xử lý |
-| Có quản lý vendor response? | Hợp đồng, kênh xử lý, scope |
-| Có retention cho staging/export và case? | Retention schedule, delete confirmation |
-| Có audit đủ mà không lưu lại raw data quá mức? | Decision ID, policy, target, time, outcome |
-| Có kiểm thử legal hold và privacy exceptions? | Review workflow và lý do quyết định |
-| Có kiểm thử restore và dữ liệu đã deprovision? | Revocation ledger và reconciliation |
-| Có review khi hệ thống hoặc luật thay đổi? | Policy version, owner, approval, tests |
+| Are IAM access requests and privacy access requests separated? | Separate intake docs and workflows |
+| Are law, rights scope, and deadlines identified accurately? | Case classification and policy version |
+| Are intake channels provided pre-Joiner and post-Leaver? | Secure off-SSO intake when needed |
+| Are requesters and representatives verified? | Verification workflow and outcomes |
+| Are stable identity keys and time-bounded mappings used? | `personId`, `iss`/`sub`, app ID + tenant |
+| Are reused emails and rehires handled? | Matching exceptions and verification flow |
+| Is a complete data inventory scoped? | List of sources, owners, and vendors |
+| Are raw data, generated data, and audits distinguished? | Collector contracts and review rules |
+| Is operator access controlled by case and purpose? | RBAC/ABAC, access expiry, auditing |
+| Is current state separated from Mover history? | Source version, `effectiveAt`, and labels |
+| Is Leaver residual access checked? | Separate IAM reconciliation |
+| Is third-party data reviewed? | Field-level review/redaction decisions |
+| Are secrets and security info protected? | Export allowlists and protection policies |
+| Is clear context provided? | Response templates with sources and explanations |
+| Are exports restricted and channels secured? | Secure downloads, auth, expiration |
+| Are CSV/JSON issues and misdelivery prevented? | Output validation and recipient checks |
+| Are per-target statuses, retries, and errors tracked? | Collector confirmations and handling owners |
+| Are vendor responses managed? | Contracts, handling channels, scope |
+| Is retention defined for staging, exports, and cases? | Retention schedules, deletion confirmations |
+| Is auditing adequate without storing excessive raw data? | Decision IDs, policy, target, time, outcome |
+| Are legal holds and privacy exceptions tested? | Review workflows and decision rationales |
+| Are restores and deprovisioned data tested? | Revocation ledger and reconciliation |
+| Are workflows reviewed on system or law changes? | Policy version, owner, approval, tests |
 
-## 28. Ghi nhớ
+## 28. Takeaways
 
-**Privacy access request** là quy trình đáp ứng yêu cầu của một cá nhân được biết hoặc nhận thông tin về dữ liệu cá nhân liên quan đến mình theo các quyền và điều kiện áp dụng. Trong IAM, việc đáp ứng đòi hỏi **tìm đúng người, bao phủ đúng nguồn và cung cấp đúng phạm vi** mà vẫn bảo vệ quyền của người khác và dữ liệu bảo mật.
+A **privacy access request** is the workflow fulfilling an individual's request to know about or receive personal data relating to them under applicable rights and conditions. In IAM, fulfillment demands **locating the right person, covering the right sources, and supplying the right scope** while protecting others' rights and security data.
 
-Với **Joiner**, dữ liệu có thể xuất hiện trước khi account hoạt động. Với **Mover**, cần phân biệt thuộc tính hiện tại, quyền mới và lịch sử cũ. Với **Leaver**, account và credential phải được thu hồi nhưng yêu cầu quyền dữ liệu vẫn có thể được xử lý qua kênh ngoài SSO. Các nguồn **IdP/SSO, SCIM, RBAC/ABAC, audit, SaaS và service identity** phải có cơ chế truy vấn, review, xác nhận và retention tương ứng.
+For **Joiner**, data may exist before an account becomes active. For **Mover**, separate current attributes, new rights, and old history. For **Leaver**, accounts and credentials must be revoked while data-rights requests remain processable over an off-SSO channel. Sources across **IdP/SSO, SCIM, RBAC/ABAC, audits, SaaS, and service identities** require matching query, review, confirmation, and retention mechanisms.
 
-Nguyên tắc thực hành là **không biến một privacy access request thành quyền truy cập trực tiếp vào hệ thống nội bộ**. Tổ chức phải điều phối việc tìm kiếm có scope, kiểm tra dữ liệu, bảo vệ thông tin người thứ ba, bàn giao an toàn và ghi nhận kết quả thực tế; đồng thời tiếp tục thu hồi mọi quyền truy cập tồn dư nếu được phát hiện.
+The operational rule is **never turn a privacy access request into direct access to internal systems**. Orchestrate scoped discovery, inspect data, protect third-party details, deliver securely, and record true outcomes—while continuing to revoke any residual access uncovered along the way.
 
-### Tài liệu tham khảo
+### References
 
-- [GDPR, Article 12 — Transparent information and communication](https://gdpr-info.eu/art-12-gdpr/) và [Article 15 — Right of access](https://gdpr-info.eu/art-15-gdpr/): ví dụ về quyền truy cập dữ liệu và cách phản hồi trong một khuôn khổ pháp lý cụ thể; kiểm tra phạm vi áp dụng và ngoại lệ.
-- [GDPR, Article 4 — Definitions](https://gdpr-info.eu/art-4-gdpr/): khái niệm data subject, controller và processor theo khuôn khổ này.
-- [IETF RFC 7643 — SCIM Core Schema](https://www.rfc-editor.org/rfc/rfc7643) và [RFC 7644 — SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644): thuộc tính User/Group và API provisioning.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): định danh `iss`/`sub`, claims, pairwise subject và cơ chế federation.
-- [NIST Digital Identity Guidelines](https://pages.nist.gov/800-63-4/): khung tham chiếu về identity proofing, authentication và federation.
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html), [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): kiểm soát quyền truy cập và giảm dữ liệu nhạy cảm trong log.
+- [GDPR, Article 12 — Transparent information and communication](https://gdpr-info.eu/art-12-gdpr/) and [Article 15 — Right of access](https://gdpr-info.eu/art-15-gdpr/): examples of data access rights and response rules in a specific legal framework; verify applicability and exceptions.
+- [GDPR, Article 4 — Definitions](https://gdpr-info.eu/art-4-gdpr/): concepts of data subject, controller, and processor under that framework.
+- [IETF RFC 7643 — SCIM Core Schema](https://www.rfc-editor.org/rfc/rfc7643) and [RFC 7644 — SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644): User/Group attributes and provisioning APIs.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): `iss`/`sub` identifiers, claims, pairwise subjects, and federation mechanisms.
+- [NIST Digital Identity Guidelines](https://pages.nist.gov/800-63-4/): reference framework for identity proofing, authentication, and federation.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html), [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): access control and reducing sensitive data in logs.

@@ -1,81 +1,81 @@
-# Trust store
+# Trust Store
 
-Trong chương **Certificate và public key** của module `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS`, bài học này giải thích trust store và vai trò của nó trong việc xác minh danh tính bằng chứng thư số. Trust store cung cấp các điểm tin cậy mà ứng dụng dùng để đánh giá chứng thư của máy chủ, người dùng hoặc dịch vụ khác. Cấu hình trust store sai có thể khiến ứng dụng chấp nhận chứng thư giả mạo, từ chối dịch vụ hợp lệ hoặc tiếp tục tin cậy một CA đã bị xâm phạm.
+Within the **Certificates and Public Keys** chapter of the `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` module, this lesson explains trust stores and their role in identity verification using digital certificates. A trust store provides the trust points an application uses to evaluate certificates of servers, users, or other services. Misconfiguring a trust store can cause an application to accept forged certificates, reject legitimate services, or continue trusting a compromised CA.
 
-## 1. Trust store là gì?
+## 1. What Is a Trust Store?
 
-**Trust store** là kho lưu trữ các chứng thư số hoặc khóa công khai được một ứng dụng, hệ điều hành hay môi trường thực thi xem là đáng tin cậy. Các mục tin cậy thường là chứng thư CA gốc (root CA) hoặc một điểm tin cậy được tổ chức cấu hình trực tiếp. Chúng được dùng làm cơ sở để kiểm tra chuỗi chứng thư mà một bên kết nối trình bày.
+A **trust store** is a repository of digital certificates or public keys regarded as trusted by an application, operating system, or runtime environment. Trusted entries are typically root CA certificates or trust points directly configured by an organization. They serve as the basis for validating certificate chains presented by a connecting party.
 
-Ví dụ, khi một ứng dụng Java kết nối HTTPS tới `api.example.com`, máy chủ gửi chứng thư của nó và có thể gửi thêm các chứng thư CA trung gian. Ứng dụng kiểm tra chuỗi này để xác định có thể xây dựng đường dẫn hợp lệ từ chứng thư máy chủ tới một trust anchor có trong trust store hay không. Nếu các kiểm tra khác cũng đạt, ứng dụng mới có cơ sở chấp nhận chứng thư.
+For example, when a Java application makes an HTTPS connection to `api.example.com`, the server sends its certificate and may also send intermediate CA certificates. The application checks this chain to determine whether a valid path can be constructed from the server certificate to a trust anchor present in the trust store. Only if other checks also pass does the application have grounds to accept the certificate.
 
-Trust store thường chứa chứng thư CA, nhưng một trust store cũng có thể được cấu hình với chứng thư tự ký hoặc điểm tin cậy nội bộ theo chính sách. Trust store không phải danh sách mọi chứng thư mà ứng dụng sẽ chấp nhận một cách vô điều kiện: chứng thư vẫn phải vượt qua các kiểm tra về chữ ký, thời hạn, mục đích sử dụng, tên máy chủ, trạng thái thu hồi và các ràng buộc khác.
+A trust store usually holds CA certificates, though a trust store can also be configured with self-signed certificates or internal trust points per policy. A trust store is not a list of every certificate an application will accept unconditionally: certificates must still pass checks for signatures, validity, intended usage, hostname, revocation status, and other constraints.
 
-## 2. Trust store, keystore và trust anchor
+## 2. Trust Store, Keystore, and Trust Anchor
 
-Các thuật ngữ này có liên quan nhưng phục vụ những vai trò khác nhau.
+These terms are related but serve distinct roles.
 
-| Khái niệm | Nội dung thường lưu | Mục đích chính |
+| Concept | Typical Contents | Primary Purpose |
 |---|---|---|
-| Trust store | Chứng thư CA gốc, chứng thư CA nội bộ hoặc các trust anchor | Xác định những điểm tin cậy dùng để kiểm tra chứng thư bên đối tác |
-| Keystore | Khóa riêng cùng chứng thư tương ứng và chuỗi chứng thư; tùy định dạng có thể chứa nhiều loại entry | Giữ danh tính mật mã của chính ứng dụng hoặc chủ thể để ký số, giải mã hay xác thực hai chiều |
-| Trust anchor | Điểm gốc mà tại đó quá trình xác minh chuỗi chứng thư được neo vào một miền tin cậy | Là cơ sở để quyết định chuỗi chứng thư có dẫn tới một nguồn tin cậy được cấu hình hay không |
-| Certificate chain | Chứng thư máy chủ/chủ thể và các chứng thư CA trung gian nối tới trust anchor | Cung cấp đường dẫn để kiểm tra chữ ký và quan hệ phát hành giữa các chứng thư |
+| Trust store | Root CA certificates, internal CA certificates, or trust anchors | Defines the trust points used to validate peer certificates |
+| Keystore | Private keys along with corresponding certificates and certificate chains; depending on format, may contain multiple entry types | Holds the cryptographic identity of the application or subject itself for signing, decryption, or mutual authentication |
+| Trust anchor | Root point at which certificate chain validation is anchored to a trust domain | Serves as the basis for deciding whether a certificate chain leads to a configured trusted source |
+| Certificate chain | Server/subject certificate and intermediate CA certificates leading to a trust anchor | Provides the path to verify signatures and issuance relationships among certificates |
 
-Trong Java, `KeyStore` là API và định dạng lưu trữ có thể chứa nhiều loại entry. Tên `truststore` mô tả cách ứng dụng sử dụng một keystore để lấy trust anchors; nó không phải một định dạng tệp riêng. Một tệp JKS hoặc PKCS#12 có thể được dùng làm trust store hoặc keystore tùy nội dung và cách cấu hình.
+In Java, `KeyStore` is both an API and a storage format capable of holding multiple entry types. The name `truststore` describes how an application uses a keystore to obtain trust anchors; it is not a separate file format. A JKS or PKCS#12 file can be used as a trust store or a keystore depending on its contents and configuration.
 
-Không nên đưa khóa riêng của ứng dụng vào trust store chỉ vì cả hai đều được gọi là kho khóa. Khóa riêng cần được bảo vệ như bí mật có quyền thực hiện thao tác mật mã. Trust store dùng cho xác minh thường chỉ cần chứng thư và khóa công khai tương ứng.
+Do not place an application's private key into a trust store merely because both are called key stores. Private keys must be protected as secrets granting the ability to perform cryptographic operations. A trust store used for verification normally needs only certificates and corresponding public keys.
 
-## 3. Trust store tham gia xác minh chứng thư như thế nào?
+## 3. How Does a Trust Store Participate in Certificate Verification?
 
-Khi thiết lập kết nối TLS, bên xác minh nhận chứng thư của peer và xây dựng một đường dẫn chứng thư tới một trust anchor phù hợp. Quá trình xác minh thường bao gồm:
+When establishing a TLS connection, the verifier receives the peer's certificate and constructs a certificate path to a matching trust anchor. The verification process typically includes:
 
-1. **Xây dựng chuỗi:** xác định chứng thư nào được CA nào phát hành, tìm các chứng thư trung gian cần thiết và nối đường dẫn tới trust anchor.
-2. **Kiểm tra chữ ký:** xác minh chữ ký của các chứng thư trong đường dẫn bằng khóa công khai của issuer tương ứng. Trust anchor là điểm neo được cấu hình cho quá trình xác minh, không nhất thiết phải được kiểm tra như một chứng thư thông thường trong chuỗi.
-3. **Kiểm tra thời hạn:** xác nhận thời điểm hiện tại nằm trong khoảng `Not Before` và `Not After` của các chứng thư liên quan.
-4. **Kiểm tra ràng buộc CA:** xác nhận chứng thư CA có `Basic Constraints` phù hợp, `Key Usage` cho phép ký chứng thư và các giới hạn path length hoặc name constraints được tuân thủ.
-5. **Kiểm tra mục đích sử dụng:** kiểm tra `Extended Key Usage` và `Key Usage` của chứng thư cuối có phù hợp với vai trò, chẳng hạn TLS server authentication hoặc client authentication.
-6. **Kiểm tra chính sách và trạng thái thu hồi:** áp dụng certificate policy, CRL hoặc OCSP theo cấu hình và yêu cầu của hệ thống.
-7. **Kiểm tra danh tính peer:** với HTTPS/TLS server, xác minh hostname hoặc địa chỉ được yêu cầu khớp với Subject Alternative Name (SAN) của chứng thư.
+1. **Chain building:** identify which CA issued which certificate, locate required intermediate certificates, and connect the path to a trust anchor.
+2. **Signature verification:** verify signatures of certificates in the path using the corresponding issuer public keys. The trust anchor is the configured anchor point for verification and does not necessarily need to be checked like an ordinary certificate in the chain.
+3. **Validity checking:** confirm the current time falls within the `Not Before` and `Not After` range of the relevant certificates.
+4. **CA constraint checking:** confirm CA certificates have appropriate `Basic Constraints`, `Key Usage` allows certificate signing, and path length or name constraints are respected.
+5. **Usage purpose checking:** verify `Extended Key Usage` and `Key Usage` of the end-entity certificate match the role, such as TLS server authentication or client authentication.
+6. **Policy and revocation status checking:** enforce certificate policies, CRL, or OCSP according to configuration and system requirements.
+7. **Peer identity checking:** for HTTPS/TLS servers, verify that the requested hostname or address matches the certificate's Subject Alternative Name (SAN).
 
-Trust store cung cấp điểm tin cậy cho bước xây dựng và xác minh đường dẫn. Nó không tự thực hiện mọi kiểm tra nêu trên. Đặc biệt, xác minh hostname là bước kiểm tra danh tính dịch vụ riêng; một chứng thư có chuỗi hợp lệ nhưng SAN không khớp hostname vẫn phải bị từ chối.
+The trust store provides trust points for the path-building and validation step. It does not perform all the checks above by itself. In particular, hostname verification is a separate service identity check; a certificate with a valid chain whose SAN does not match the hostname must still be rejected.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng nhận chứng thư peer] --> B[Thu thập chứng thư trung gian]
-    B --> C[Xây dựng certificate chain]
+    A[Application receives peer certificate] --> B[Collect intermediate certificates]
+    B --> C[Build certificate chain]
     D[Trust store] --> E[Trust anchors]
-    C --> F[Kiểm tra đường dẫn tới trust anchor]
+    C --> F[Validate path to trust anchor]
     E --> F
-    F --> G[Kiểm tra chữ ký, thời hạn và ràng buộc]
-    G --> H[Kiểm tra mục đích, thu hồi và hostname]
-    H --> I{Tất cả kiểm tra đạt?}
-    I -->|Có| J[Chấp nhận chứng thư và tiếp tục TLS]
-    I -->|Không| K[Từ chối kết nối]
+    F --> G[Verify signatures, validity, and constraints]
+    G --> H[Verify purpose, revocation, and hostname]
+    H --> I{All checks pass?}
+    I -->|Yes| J[Accept certificate and continue TLS]
+    I -->|No| K[Reject connection]
 ```
 
-Một số thư viện TLS có thể tải chứng thư trung gian từ máy chủ hoặc kho chứng thư ngoài trust store. Điều đó không có nghĩa các chứng thư trung gian tự động trở thành trust anchor. Điểm neo tin cậy vẫn phải được xác định theo chính sách xác minh.
+Some TLS libraries may retrieve intermediate certificates from the server or certificate repositories outside the trust store. That does not mean intermediate certificates automatically become trust anchors. Trust anchors must still be determined by verification policy.
 
-## 4. Trust store trong các môi trường phổ biến
+## 4. Trust Stores in Common Environments
 
-Trust store có thể thuộc hệ điều hành, runtime, trình duyệt hoặc từng ứng dụng. Mỗi môi trường có thể có nguồn trust anchor và cơ chế cập nhật riêng.
+Trust stores can belong to an operating system, runtime, browser, or individual application. Each environment may have its own trust anchor source and update mechanism.
 
-| Môi trường | Cách sử dụng thường gặp | Điều cần lưu ý |
+| Environment | Common Usage | Things to Note |
 |---|---|---|
-| Windows | Certificate Store theo các scope như Current User và Local Computer; ứng dụng có thể dùng Windows certificate APIs | Cài chứng thư vào đúng store và scope; kiểm soát quyền sửa đổi và Group Policy |
-| macOS | Keychain và trust settings của hệ thống hoặc người dùng | Cấu hình trust có thể khác theo keychain và chính sách quản trị thiết bị |
-| Linux | CA bundle hoặc thư mục chứng thư do bản phân phối quản lý | Cách cập nhật và đường dẫn bundle khác nhau theo distro; ứng dụng có thể dùng bundle riêng |
-| Java | Một `KeyStore` được cung cấp qua cấu hình hoặc API, thường dùng JKS/PKCS#12 | Java runtime có thể có `cacerts`; ứng dụng có thể nạp trust store riêng và bỏ qua cấu hình mặc định |
-| Trình duyệt | Danh sách CA tích hợp hoặc trust store của hệ điều hành, tùy trình duyệt và nền tảng | Không nên giả định mọi trình duyệt dùng cùng một nguồn chứng thư |
-| Container | CA bundle được cài trong image hoặc mount từ môi trường triển khai | Image cũ có thể chứa trust anchors lỗi thời; cập nhật image và runtime cần được quản lý |
-| Ứng dụng doanh nghiệp | Trust store riêng chứa CA nội bộ hoặc CA đối tác | Cần quản lý phiên bản, phân phối, quyền truy cập và quy trình thu hồi |
+| Windows | Certificate Store across scopes such as Current User and Local Computer; applications can use Windows certificate APIs | Install certificates into the right store and scope; control modification permissions and Group Policy |
+| macOS | System or user Keychain and trust settings | Trust configuration may vary by keychain and device management policies |
+| Linux | Distribution-managed CA bundle or certificate directory | Update methods and bundle paths vary by distro; applications may use custom bundles |
+| Java | A `KeyStore` supplied via configuration or API, commonly JKS/PKCS#12 | Java runtime may include `cacerts`; applications may load a custom trust store and ignore default config |
+| Browsers | Built-in CA list or OS trust store, depending on browser and platform | Do not assume all browsers use the same certificate source |
+| Containers | CA bundle installed in the image or mounted from the deployment environment | Old images may contain outdated trust anchors; image and runtime updates must be managed |
+| Enterprise apps | Custom trust store containing internal or partner CAs | Requires version management, distribution, access control, and revocation workflows |
 
-Một ứng dụng có thể dùng trust store riêng thay vì trust store của hệ điều hành. Ví dụ, một Java service chạy trong container có thể dùng `cacerts` của JRE trong image, một tệp PKCS#12 do nhóm vận hành mount vào, hoặc một trust store được nạp trực tiếp trong mã nguồn. Khi điều tra lỗi TLS, cần xác định chính xác trust manager nào đang được ứng dụng sử dụng.
+An application may use a custom trust store rather than the operating system's trust store. For example, a Java service running in a container might use the JRE's `cacerts` inside the image, a PKCS#12 file mounted by operations, or a trust store loaded directly in source code. When troubleshooting TLS errors, identify the exact trust manager the application is using.
 
-## 5. Ví dụ trust store trong Java
+## 5. Trust Store Example in Java
 
-### Liệt kê chứng thư trong trust store
+### Listing Certificates in a Trust Store
 
-Lệnh sau liệt kê các entry của một trust store PKCS#12:
+The following command lists entries in a PKCS#12 trust store:
 
 ```bash
 keytool -list -v \
@@ -83,9 +83,9 @@ keytool -list -v \
   -storetype PKCS12
 ```
 
-Kết quả cho biết alias, loại entry, subject, issuer, thời hạn và fingerprint. Cần kiểm tra fingerprint bằng một kênh đáng tin cậy khác trước khi chấp nhận một CA mới.
+The output displays alias, entry type, subject, issuer, validity, and fingerprint. Verify the fingerprint via another trusted channel before accepting a new CA.
 
-### Thêm chứng thư CA đã xác minh
+### Adding a Verified CA Certificate
 
 ```bash
 keytool -importcert \
@@ -95,11 +95,11 @@ keytool -importcert \
   -storetype PKCS12
 ```
 
-Lệnh import chỉ đưa chứng thư vào kho. Trước khi thực hiện, quản trị viên phải xác minh nguồn phát hành, fingerprint hoặc hash của chứng thư qua kênh độc lập và phê duyệt theo chính sách. Không chấp nhận một CA chỉ vì hộp thoại `keytool` hỏi có tin cậy hay không.
+The import command only places the certificate into the store. Before running it, the administrator must verify the issuing source, fingerprint, or hash of the certificate through an independent channel and obtain approval per policy. Do not accept a CA merely because the `keytool` prompt asks whether to trust it.
 
-### Nạp trust store tường minh trong Java
+### Explicitly Loading a Trust Store in Java
 
-Ví dụ sau tạo `TrustManagerFactory` từ một trust store riêng:
+The following example creates a `TrustManagerFactory` from a custom trust store:
 
 ```java
 import java.io.InputStream;
@@ -128,15 +128,15 @@ public final class TlsTrustConfiguration {
 }
 ```
 
-Đoạn mã trên cấu hình trust managers cho `SSLContext`; nó không thay thế các yêu cầu xác minh danh tính hostname của HTTPS client. Ứng dụng phải dùng HTTP/TLS client có hostname verification được bật và không cài một verifier chấp nhận mọi hostname. Mật khẩu trust store cần được lấy từ cơ chế quản lý bí mật phù hợp, không hard-code vào source code hoặc log.
+The snippet above configures trust managers for `SSLContext`; it does not replace HTTPS client hostname identity verification requirements. Applications must use an HTTP/TLS client with hostname verification enabled and must not install a verifier that accepts all hostnames. The trust store password must be retrieved from a proper secrets management mechanism, not hardcoded in source code or logs.
 
-Java cũng hỗ trợ cấu hình trust store mặc định bằng các thuộc tính như `javax.net.ssl.trustStore` và `javax.net.ssl.trustStorePassword`. Cách này ảnh hưởng tới các thành phần dùng JSSE default context; thư viện tự tạo `SSLContext` hoặc `TrustManager` riêng có thể không sử dụng các thuộc tính đó. Cần xác minh hành vi của ứng dụng thay vì cho rằng đặt system property sẽ thay đổi mọi kết nối TLS.
+Java also supports configuring the default trust store using properties such as `javax.net.ssl.trustStore` and `javax.net.ssl.trustStorePassword`. This affects components using the JSSE default context; libraries that create their own `SSLContext` or `TrustManager` may not use those properties. Verify the application's actual behavior rather than assuming setting system properties will alter every TLS connection.
 
-## 6. Trust anchor và certificate chain
+## 6. Trust Anchors and Certificate Chains
 
-Trong mô hình PKI phân cấp, CA gốc thường tự ký chứng thư của chính nó và được phân phối như trust anchor. CA trung gian được CA cấp cao hơn ký, rồi CA trung gian phát hành chứng thư cho máy chủ hoặc người dùng.
+In a hierarchical PKI model, the root CA typically self-signs its own certificate and is distributed as a trust anchor. Intermediate CAs are signed by higher-level CAs, and intermediate CAs issue certificates to servers or users.
 
-Ví dụ một chuỗi đơn giản:
+Example of a simple chain:
 
 ```text
 Root CA (trust anchor)
@@ -146,140 +146,140 @@ Root CA (trust anchor)
             +-- api.example.com (server certificate)
 ```
 
-Trust store thường giữ Root CA. Máy chủ gửi chứng thư của `api.example.com` cùng chứng thư Intermediate CA. Bên xác minh kiểm tra chữ ký và các ràng buộc của chuỗi cho tới Root CA đã được cấu hình làm trust anchor.
+The trust store usually holds the Root CA. The server sends the `api.example.com` certificate along with the Intermediate CA certificate. The verifier validates signatures and constraints along the chain up to the Root CA configured as a trust anchor.
 
-Không nhất thiết phải đưa mọi chứng thư trung gian vào trust store. Máy chủ TLS thường cần gửi đầy đủ các chứng thư trung gian để client xây dựng chain. Nếu thiếu intermediate, một số client có thể tìm được từ cache hoặc nguồn khác, nhưng ứng dụng không nên dựa vào hành vi không nhất quán này.
+It is not necessary to put every intermediate certificate into the trust store. TLS servers usually need to send all intermediate certificates so clients can build the chain. If an intermediate is missing, some clients may find it in caches or other sources, but applications should not depend on such inconsistent behavior.
 
-Một trust anchor có thể là chứng thư CA gốc hoặc một khóa công khai/định danh tin cậy được cấu hình trực tiếp theo cơ chế của nền tảng. Khi tin cậy một anchor, tổ chức đang chấp nhận phạm vi chứng thư mà anchor đó có thể xác nhận theo các ràng buộc áp dụng. Vì vậy, cài một CA gốc rộng quyền có thể mở rộng đáng kể tập máy chủ hoặc chủ thể mà ứng dụng chấp nhận.
+A trust anchor can be a root CA certificate or a public key/trusted identity configured directly through a platform mechanism. When trusting an anchor, the organization accepts the scope of certificates that anchor can certify under applicable constraints. Therefore, installing a broadly authorized root CA can significantly expand the set of servers or subjects the application accepts.
 
-## 7. Trust store và các loại xác minh khác
+## 7. Trust Stores and Other Verification Types
 
-Trust store là một phần của quá trình xác minh, không phải cơ chế duy nhất.
+A trust store is part of the verification process, not the sole mechanism.
 
-| Cơ chế | Câu hỏi được trả lời | Quan hệ với trust store |
+| Mechanism | Question Answered | Relationship to Trust Store |
 |---|---|---|
-| Certificate path validation | Chuỗi chứng thư có hợp lệ và dẫn tới trust anchor được chấp nhận không? | Dùng trust anchors từ trust store |
-| Hostname verification | Chứng thư có đại diện đúng hostname mà client kết nối không? | Là bước riêng, phải thực hiện ngoài việc chỉ tìm thấy trust anchor |
-| Revocation checking | Chứng thư có bị thu hồi không? | Thường kiểm tra qua CRL/OCSP hoặc cơ chế trạng thái tương ứng |
-| Certificate pinning | Chứng thư hoặc public key có khớp giá trị đã ghim cho dịch vụ không? | Là ràng buộc bổ sung; không thay thế đầy đủ path validation trong mọi thiết kế |
-| Mutual TLS (mTLS) | Chứng thư client có được bên server chấp nhận không, và ngược lại? | Mỗi bên có thể dùng trust store riêng để xác minh peer |
-| Application authorization | Danh tính đã xác thực có được phép thực hiện hành động không? | Xảy ra sau xác thực; trust store không quyết định quyền nghiệp vụ |
+| Certificate path validation | Is the certificate chain valid and does it lead to an accepted trust anchor? | Uses trust anchors from the trust store |
+| Hostname verification | Does the certificate represent the exact hostname the client is connecting to? | A separate step that must run in addition to finding a trust anchor |
+| Revocation checking | Has the certificate been revoked? | Typically checked via CRL/OCSP or corresponding status mechanisms |
+| Certificate pinning | Does the certificate or public key match a value pinned for the service? | An additional constraint; does not replace full path validation in all designs |
+| Mutual TLS (mTLS) | Is the client certificate accepted by the server, and vice versa? | Each side can use its own trust store to verify the peer |
+| Application authorization | Is the authenticated identity permitted to perform the action? | Occurs after authentication; the trust store does not determine business permissions |
 
-Một chứng thư có thể hợp lệ về chữ ký và chain nhưng vẫn không đại diện đúng máy chủ. Tương tự, một client certificate có chain hợp lệ không tự động cho phép người dùng truy cập API; ứng dụng còn phải kiểm tra danh tính và quyền.
+A certificate can have a valid signature and chain yet still fail to represent the right server. Likewise, a client certificate with a valid chain does not automatically grant a user API access; the application must still check identity and permissions.
 
-## 8. Quản lý và cập nhật trust store
+## 8. Managing and Updating Trust Stores
 
-Trust store là cấu hình bảo mật quan trọng, cần được quản lý theo vòng đời. Các thay đổi thường phát sinh khi:
+A trust store is critical security configuration and must be lifecycle-managed. Changes typically arise when:
 
-- Tổ chức triển khai CA nội bộ mới hoặc kết nối với đối tác mới.
-- CA gốc hoặc CA trung gian được thay thế, hết hạn hoặc chuyển sang thuật toán mới.
-- CA bị compromise hoặc bị cơ quan có thẩm quyền tuyên bố không còn đáng tin cậy.
-- Ứng dụng được chuyển sang runtime, container image hoặc hệ điều hành mới.
-- Một môi trường cần trust policy khác với môi trường khác.
+- The organization deploys a new internal CA or integrates with a new partner.
+- A root CA or intermediate CA is replaced, expires, or migrates to a new algorithm.
+- A CA is compromised or declared untrustworthy by an authority.
+- An application migrates to a new runtime, container image, or operating system.
+- One environment requires a different trust policy than another.
 
-Quy trình cập nhật nên gồm:
+An update process should include:
 
-1. Xác định ứng dụng, môi trường và trust store chịu ảnh hưởng.
-2. Thu thập chứng thư CA từ nguồn chính thức hoặc kênh đã xác thực.
-3. Xác minh fingerprint, subject, issuer, thời hạn, Basic Constraints và mục đích sử dụng.
-4. Đánh giá phạm vi tin cậy mà CA sẽ cấp cho ứng dụng.
-5. Phê duyệt thay đổi và thử nghiệm trên môi trường kiểm soát.
-6. Phân phối trust store theo phiên bản có thể truy vết, kiểm soát quyền ghi và bảo vệ tính toàn vẹn.
-7. Triển khai theo đợt, theo dõi lỗi TLS và có phương án rollback phù hợp.
-8. Ghi audit log về chứng thư được thêm, thay thế hoặc loại bỏ.
+1. Identify affected applications, environments, and trust stores.
+2. Obtain the CA certificate from an official source or authenticated channel.
+3. Verify fingerprint, subject, issuer, validity, Basic Constraints, and intended usage.
+4. Assess the trust scope the CA will grant to the application.
+5. Approve the change and test in a controlled environment.
+6. Distribute the trust store as a traceable versioned artifact with write-access control and integrity protection.
+7. Roll out in stages, monitor TLS errors, and maintain a proper rollback plan.
+8. Record audit logs of added, replaced, or removed certificates.
 
-Không nên thêm toàn bộ CA có sẵn từ một nguồn không được kiểm soát vào trust store của mọi ứng dụng. Mỗi ứng dụng nên chỉ tin cậy các CA cần thiết cho mục đích kết nối của nó. Phạm vi trust nhỏ giúp giảm khả năng một CA bị xâm phạm ảnh hưởng tới các dịch vụ không liên quan.
+Do not add every available CA from an uncontrolled source into every application's trust store. Each application should trust only the CAs necessary for its intended connections. A narrow trust scope reduces the likelihood that a compromised CA affects unrelated services.
 
-## 9. Thay thế CA và chuyển đổi trust anchor
+## 9. Replacing CAs and Transitioning Trust Anchors
 
-Khi CA gốc sắp hết hạn hoặc tổ chức chuyển sang CA mới, việc thay đổi trust store cần phối hợp với việc triển khai chứng thư phía máy chủ và client.
+When a root CA nears expiration or an organization migrates to a new CA, trust store changes must be coordinated with server and client certificate deployments.
 
-Một cách chuyển đổi thường dùng là giai đoạn overlap:
+A common transition approach is an overlap period:
 
-1. Phân phối CA mới vào trust store của client trước khi dịch vụ bắt đầu dùng chain mới.
-2. Kiểm tra client đã nhận và tin cậy CA mới.
-3. Triển khai chứng thư máy chủ được phát hành bởi CA mới.
-4. Theo dõi các client cũ, thiết bị ngoại tuyến và hệ thống tích hợp chưa cập nhật.
-5. Sau khi không còn dịch vụ cần chain cũ, loại bỏ CA cũ theo kế hoạch.
+1. Distribute the new CA into clients' trust stores before services begin using the new chain.
+2. Verify clients have received and trust the new CA.
+3. Deploy server certificates issued by the new CA.
+4. Monitor legacy clients, offline devices, and integrated systems that have not yet updated.
+5. Once no services require the old chain, remove the old CA as planned.
 
-Nếu CA cũ bị compromise, không thể mặc định giữ CA đó trong giai đoạn overlap. Cần đánh giá sự cố, loại bỏ trust anchor bị ảnh hưởng hoặc áp dụng distrust theo cơ chế phù hợp, đồng thời chuyển dịch vụ sang chain mới. Việc thay CA cần có kế hoạch khẩn cấp vì có thể làm gián đoạn nhiều kết nối cùng lúc.
+If the old CA is compromised, you cannot by default retain that CA during an overlap window. You must assess the incident, remove the affected trust anchor or apply distrust via an appropriate mechanism, and migrate services to the new chain. Replacing a CA requires an emergency plan because it can disrupt many connections simultaneously.
 
-## 10. Thu hồi và loại bỏ CA không còn đáng tin cậy
+## 10. Revoking and Removing Untrusted CAs
 
-Khi CA bị compromise, tổ chức có thể cần loại bỏ root hoặc intermediate CA khỏi trust store, cập nhật chính sách distrust, chặn chứng thư cụ thể hoặc áp dụng cơ chế thu hồi thích hợp. Chỉ xóa chứng thư CA khỏi một máy chủ không bảo đảm mọi client đều ngừng tin cậy CA đó.
+When a CA is compromised, an organization may need to remove the root or intermediate CA from trust stores, update distrust policies, block specific certificates, or apply appropriate revocation mechanisms. Deleting the CA certificate from a single server does not guarantee all clients will stop trusting that CA.
 
-Các bước xử lý nên gồm:
+Remediation steps should include:
 
-- Xác định CA, fingerprint, serial number, chain và các dịch vụ đang phụ thuộc.
-- Xác định phạm vi ảnh hưởng: chứng thư nào đã được CA phát hành, trong thời gian nào và cho hệ thống nào.
-- Cập nhật trust store, certificate denylist hoặc cơ chế distrust của nền tảng theo chính sách.
-- Thu hồi và cấp lại chứng thư cho các dịch vụ bị ảnh hưởng.
-- Phân phối cấu hình mới tới máy chủ, client, container, thiết bị và môi trường ngoại tuyến.
-- Xác minh các client đã ngừng chấp nhận chain bị ảnh hưởng.
-- Lưu bằng chứng, thời điểm triển khai và các ngoại lệ chưa cập nhật.
+- Identify the CA, fingerprint, serial number, chain, and dependent services.
+- Determine scope of impact: which certificates were issued by the CA, during what period, and for which systems.
+- Update trust stores, certificate denylists, or platform distrust mechanisms per policy.
+- Revoke and reissue certificates for affected services.
+- Distribute updated configurations to servers, clients, containers, devices, and offline environments.
+- Verify clients have stopped accepting the affected chain.
+- Retain evidence, deployment timestamps, and un-updated exceptions.
 
-CRL và OCSP thường kiểm tra trạng thái thu hồi của chứng thư cuối hoặc chứng thư trung gian theo mô hình PKI. Chúng không thay thế việc quản lý trust anchor. Nếu chính CA gốc không còn được tin cậy, tổ chức cần xử lý trust store hoặc chính sách distrust, không chỉ dựa vào việc kiểm tra trạng thái thu hồi của chứng thư máy chủ.
+CRLs and OCSP typically check revocation status of end-entity or intermediate certificates under the PKI model. They do not replace trust anchor management. If the root CA itself is no longer trusted, the organization must update trust stores or distrust policies, rather than relying solely on checking the revocation status of server certificates.
 
-## 11. Bảo vệ trust store
+## 11. Protecting Trust Stores
 
-Trust store có thể không chứa khóa riêng, nhưng thay đổi nội dung của nó có thể thay đổi những danh tính mà ứng dụng chấp nhận. Kẻ tấn công thêm một CA không đáng tin cậy vào trust store có thể tạo điều kiện cho tấn công trung gian hoặc giả mạo chứng thư.
+While a trust store may not contain private keys, modifying its contents changes which identities the application accepts. An attacker adding an untrusted CA to a trust store can enable man-in-the-middle attacks or certificate spoofing.
 
-Các biện pháp bảo vệ quan trọng gồm:
+Key protective measures include:
 
-- Giới hạn quyền ghi trust store cho nhóm quản trị được ủy quyền.
-- Bảo vệ tệp, thư mục, certificate store và cơ chế cập nhật khỏi sửa đổi trái phép.
-- Phân phối trust store qua kênh xác thực, có kiểm tra chữ ký hoặc checksum được xác minh độc lập.
-- Quản lý phiên bản, nguồn gốc chứng thư, fingerprint và lịch sử thay đổi.
-- Không đặt mật khẩu trust store trong source code, image layer hoặc log.
-- Giám sát thay đổi bất thường, CA mới được thêm và trust anchor bị xóa.
-- Tách trust store theo môi trường, tenant hoặc nhóm ứng dụng khi yêu cầu tin cậy khác nhau.
-- Có quy trình khôi phục cấu hình đã được kiểm chứng nhưng không tự động phục hồi CA đã bị distrust.
+- Restrict write permissions on trust stores to authorized administrators.
+- Protect files, directories, certificate stores, and update mechanisms against unauthorized modification.
+- Distribute trust stores over authenticated channels with independently verified signatures or checksums.
+- Manage versions, certificate provenance, fingerprints, and change history.
+- Do not place trust store passwords in source code, image layers, or logs.
+- Monitor for anomalous modifications, newly added CAs, and removed trust anchors.
+- Separate trust stores by environment, tenant, or application group when trust requirements differ.
+- Maintain a verified configuration recovery procedure that does not automatically restore distrusted CAs.
 
-Quyền đọc trust store thường ít nhạy cảm hơn quyền ghi, nhưng danh sách CA tin cậy vẫn có thể tiết lộ cấu trúc nội bộ hoặc chính sách kết nối. Cần bảo vệ tính toàn vẹn và giới hạn việc công bố thông tin theo nhu cầu.
+Read permissions on a trust store are usually less sensitive than write permissions, yet a list of trusted CAs can still reveal internal structure or connectivity policies. Protect integrity and restrict information disclosure on a need-to-know basis.
 
-## 12. Lỗi thường gặp khi sử dụng trust store
+## 12. Common Mistakes When Using Trust Stores
 
-- **Trust store rỗng hoặc sai đường dẫn:** TLS handshake thất bại vì không tìm được trust anchor phù hợp.
-- **Ứng dụng dùng trust store khác dự kiến:** runtime, container hoặc thư viện tạo `SSLContext` riêng bỏ qua cấu hình hệ điều hành.
-- **Thiếu intermediate certificate:** client không xây dựng được chain dù root CA đã được tin cậy.
-- **Thêm nhầm CA:** ứng dụng chấp nhận một miền tin cậy rộng hơn chính sách cho phép.
-- **Không kiểm tra fingerprint:** chứng thư giả mạo hoặc chứng thư lấy từ nguồn không xác thực bị import.
-- **Bỏ qua hostname verification:** chain hợp lệ nhưng kết nối tới sai máy chủ vẫn có thể được chấp nhận.
-- **Không cập nhật CA mới:** chứng thư máy chủ chuyển sang chain mới khiến client cũ không kết nối được.
-- **Giữ CA đã compromise:** các kết nối có thể tiếp tục tin cậy chứng thư do CA đó phát hành.
-- **Cài CA vào sai scope:** người dùng hoặc dịch vụ khác không nhận được cấu hình mong muốn, hoặc phạm vi tin cậy rộng hơn dự kiến.
-- **Coi import thành công là kiểm thử hoàn tất:** ứng dụng thực tế có thể không dùng trust store vừa cập nhật.
+- **Empty or misconfigured trust store path:** TLS handshakes fail because no matching trust anchor can be found.
+- **Application uses a different trust store than expected:** runtime, container, or library creates a custom `SSLContext` bypassing OS configuration.
+- **Missing intermediate certificate:** client cannot build the chain even though the root CA is trusted.
+- **Adding the wrong CA:** application accepts a broader trust domain than policy allows.
+- **Not verifying fingerprints:** forged certificates or certificates from unverified sources get imported.
+- **Skipping hostname verification:** chain is valid, yet connections to the wrong server can still be accepted.
+- **Failing to update new CAs:** server certificates switch to a new chain, preventing older clients from connecting.
+- **Retaining a compromised CA:** connections may continue trusting certificates issued by that CA.
+- **Installing a CA in the wrong scope:** other users or services fail to receive the intended config, or trust scope becomes broader than planned.
+- **Treating successful import as completed testing:** the actual application may not be using the newly updated trust store.
 
-## 13. Ví dụ thực tế: ứng dụng nội bộ kết nối API doanh nghiệp
+## 13. Practical Example: Internal Application Connecting to an Enterprise API
 
-Một doanh nghiệp có API nội bộ được cấp chứng thư bởi CA riêng. Các Java service chạy trong container cần kết nối HTTPS tới API đó.
+An enterprise has an internal API issued a certificate by a private CA. Java services running in containers need to make HTTPS connections to that API.
 
-Quy trình triển khai có thể như sau:
+A deployment workflow might look like:
 
-1. Nhóm PKI cung cấp chứng thư root CA và fingerprint qua kênh quản trị đã xác thực.
-2. Nhóm nền tảng xác minh fingerprint, thời hạn và thuộc tính CA, sau đó tạo trust store PKCS#12 riêng cho dịch vụ.
-3. Trust store được lưu như một artifact có phiên bản, chỉ nhóm quản trị được phép cập nhật.
-4. Container mount trust store ở đường dẫn được cấu hình; mật khẩu được lấy từ secret manager.
-5. Java service nạp trust store bằng `TrustManagerFactory` và dùng TLS client có hostname verification.
-6. Kiểm thử kết nối với chứng thư hợp lệ, chứng thư không được tin cậy, chứng thư hết hạn và hostname không khớp.
-7. Khi CA mới được triển khai, trust store mới được phân phối trước; sau đó máy chủ chuyển sang chain mới.
-8. Khi chuyển đổi hoàn tất, CA cũ được loại bỏ theo kế hoạch và các instance còn dùng phiên bản cũ được theo dõi.
+1. The PKI team provides the root CA certificate and fingerprint via an authenticated administrative channel.
+2. The platform team verifies the fingerprint, validity, and CA attributes, then builds a dedicated PKCS#12 trust store for the service.
+3. The trust store is stored as a versioned artifact that only administrators can update.
+4. Containers mount the trust store at the configured path; the password is retrieved from a secret manager.
+5. The Java service loads the trust store using `TrustManagerFactory` and uses a TLS client with hostname verification enabled.
+6. Test connections against a valid certificate, untrusted certificate, expired certificate, and mismatched hostname.
+7. When a new CA is rolled out, the new trust store is distributed first; then servers switch to the new chain.
+8. Once transition completes, the old CA is removed as planned and instances still using the old version are monitored.
 
-Nếu chỉ thêm CA mới nhưng ứng dụng vẫn nạp trust store mặc định trong JRE, thay đổi có thể không có hiệu lực. Nếu tắt hostname verification để khắc phục lỗi kết nối, ứng dụng có thể chấp nhận nhầm máy chủ. Cần kiểm tra cấu hình runtime và TLS client thực tế trong môi trường triển khai.
+If you only add the new CA while the application still loads the JRE's default trust store, the change may have no effect. If you disable hostname verification to resolve connection errors, the application may accept the wrong server. Verify actual runtime configuration and TLS client behavior in the deployment environment.
 
-## 14. Checklist vận hành trust store
+## 14. Trust Store Operations Checklist
 
-- [ ] Đã xác định trust store cụ thể mà ứng dụng hoặc runtime đang sử dụng.
-- [ ] Đã phân biệt trust store với keystore chứa khóa riêng.
-- [ ] Đã xác định trust anchors và phạm vi tin cậy của từng CA.
-- [ ] Đã xác minh fingerprint và nguồn gốc của chứng thư trước khi import.
-- [ ] Đã kiểm tra certificate chain, thời hạn, Basic Constraints, Key Usage và EKU.
-- [ ] Đã bật hostname verification cho TLS server authentication.
-- [ ] Đã xác định cơ chế CRL/OCSP hoặc chính sách revocation phù hợp.
-- [ ] Đã quản lý phiên bản và phân phối trust store qua kênh có xác thực.
-- [ ] Đã có quy trình thêm, thay thế và loại bỏ CA.
-- [ ] Đã kiểm thử chuyển CA và xử lý CA bị compromise.
-- [ ] Đã bảo vệ quyền ghi, lưu audit log và giám sát thay đổi.
-- [ ] Đã kiểm tra backup/rollback không làm sống lại trust anchor đã bị distrust.
+- [ ] Identify the exact trust store used by the application or runtime.
+- [ ] Distinguish the trust store from keystores containing private keys.
+- [ ] Define trust anchors and the trust scope of each CA.
+- [ ] Verify the fingerprint and provenance of certificates before importing.
+- [ ] Verify certificate chain, validity, Basic Constraints, Key Usage, and EKU.
+- [ ] Enable hostname verification for TLS server authentication.
+- [ ] Define CRL/OCSP mechanisms or appropriate revocation policies.
+- [ ] Version and distribute trust stores over authenticated channels.
+- [ ] Maintain procedures to add, replace, and remove CAs.
+- [ ] Test CA transitions and handling of compromised CAs.
+- [ ] Protect write access, maintain audit logs, and monitor changes.
+- [ ] Verify backups/rollbacks do not resurrect distrusted trust anchors.
 
-Trust store là nền tảng để ứng dụng quyết định chứng thư của bên kết nối có thể được tin cậy hay không. Quản lý tốt trust store đòi hỏi xác định đúng trust anchor, kiểm tra đầy đủ certificate chain và danh tính peer, bảo vệ quyền thay đổi, đồng thời cập nhật hoặc loại bỏ CA theo vòng đời. Khi trust store được quản lý có kiểm soát, ứng dụng có thể xác minh chứng thư nhất quán và giảm nguy cơ chấp nhận danh tính giả mạo.
+A trust store is the foundation upon which an application decides whether a peer's certificate can be trusted. Effective trust store management requires defining the right trust anchors, thoroughly checking certificate chains and peer identities, protecting modification permissions, and updating or removing CAs throughout their lifecycle. When trust stores are managed with proper controls, applications can verify certificates consistently and reduce the risk of accepting forged identities.

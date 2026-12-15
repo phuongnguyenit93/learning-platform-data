@@ -1,56 +1,56 @@
-# Admin CLI và tự động hóa tác vụ
+# Admin CLI and Task Automation
 
-## 1. Admin CLI là một HTTP client quản trị, không phải đường bỏ qua quyền
+## 1. Admin CLI Is an Administrative HTTP Client, Not a Permission Bypass
 
-Keycloak cung cấp Admin CLI, thường được gọi qua `kcadm.sh` trên môi trường shell phù hợp hoặc `kcadm.bat` trên Windows. Công cụ giúp đăng nhập, lấy token và thực hiện các thao tác quản trị mà không phải viết từng HTTP request thủ công.
+Keycloak provides the Admin CLI, typically invoked via `kcadm.sh` on POSIX-compatible shells or `kcadm.bat` on Windows. The tool helps authenticate, obtain tokens, and execute administrative operations without writing every HTTP request manually.
 
-CLI vẫn chịu kiểm tra quyền của Keycloak. Một lệnh chạy trên máy chủ không tự có quyền quản trị nếu danh tính dùng để xác thực chưa được cấp quyền tương ứng.
+The CLI remains subject to Keycloak permission checks. A command executed on the server host does not automatically possess administrative rights if the authenticating identity has not been granted corresponding permissions.
 
-Có thể dùng Admin CLI cho:
+Admin CLI can be used to:
 
-- Đọc cấu hình và kiểm tra trạng thái.
-- Tạo hoặc cập nhật user, client, role, group theo tác vụ.
-- Thực hiện những thay đổi quản trị lặp lại được.
-- Tích hợp vào job hoặc pipeline khi có kiểm soát danh tính, phạm vi và lỗi.
+- Read configurations and check status.
+- Create or update users, clients, roles, and groups per task.
+- Perform repeatable administrative changes.
+- Integrate into jobs or pipelines when identity, scope, and error controls are in place.
 
-Tự động hóa tốt không chỉ là thay thao tác click bằng một chuỗi lệnh. Nó phải biết tài nguyên nào thuộc quyền quản lý của job, trạng thái mong muốn là gì và xử lý ra sao khi một bước chỉ thành công một phần.
+Good automation is not merely replacing clicks with a sequence of commands. It must know which resources belong to the job's management scope, what the desired state is, and how to handle partial completion.
 
-## 2. Chọn đúng công cụ và phiên bản
+## 2. Choose the Right Tool and Version
 
-Admin CLI thường nằm trong thư mục `bin` của bản phân phối Keycloak. Ví dụ đường gọi:
+Admin CLI typically resides in the `bin` directory of the Keycloak distribution. Invocation paths:
 
 ```text
 bin/kcadm.sh
 bin\kcadm.bat
 ```
 
-Dùng phiên bản công cụ đã được kiểm chứng tương thích với server. Khi nâng cấp Keycloak, kiểm tra lại các lệnh, representation JSON và hành vi mà automation dựa vào.
+Use a tool version verified compatible with the server. When upgrading Keycloak, re-verify commands, JSON representations, and behaviors that automation relies on.
 
-Không suy rằng mọi option trong một ví dụ trên Internet đều có ở bản đang dùng. Kiểm tra trợ giúp của đúng công cụ, chẳng hạn:
+Do not assume every flag found in an online example exists in your running version. Check the help output of the exact binary, for example:
 
 ```bash
 ./bin/kcadm.sh help
 ./bin/kcadm.sh get --help
 ```
 
-Các ví dụ tiếp theo dùng cú pháp shell kiểu Bash và `kcadm.sh`. Trên Windows, dùng `kcadm.bat` cùng quy tắc quoting của shell thực tế; không sao chép nguyên cách escape dấu nháy giữa các shell.
+Subsequent examples use Bash-style shell syntax and `kcadm.sh`. On Windows, use `kcadm.bat` with the quoting rules of your actual shell; do not copy quote-escaping rules verbatim across shells.
 
-Với JSON phức tạp, truyền một file UTF-8 đã kiểm tra thường rõ ràng hơn việc ghép rất nhiều tham số có escape.
+For complex JSON, passing a validated UTF-8 file is usually clearer than chaining many heavily escaped parameters.
 
-## 3. Tách realm đăng nhập khỏi realm đích
+## 3. Separate Authentication Realm from Target Realm
 
-Một phiên CLI có hai ngữ cảnh cần phân biệt:
+A CLI session involves two contexts to distinguish:
 
-| Ngữ cảnh | Ý nghĩa |
+| Context | Meaning |
 | --- | --- |
-| Realm xác thực | Nơi danh tính quản trị xin token |
-| Realm đích | Realm mà lệnh đọc hoặc thay đổi |
+| Authentication realm | Where the administrative identity requests tokens |
+| Target realm | Realm that the command reads or modifies |
 
-Ví dụ, một service account của realm `training` có thể chỉ quản trị tài nguyên trong `training`. Một danh tính ở master có thể quản trị các realm khác nếu được cấp quyền phù hợp.
+For example, a service account in the `training` realm may only administer resources inside `training`. An identity in `master` can administer other realms if granted appropriate permissions.
 
-Không suy rằng đăng nhập master tự cấp mọi quyền, hoặc rằng mọi danh tính trong realm thường đều là admin của realm đó.
+Do not assume logging into `master` automatically grants all permissions, or that every identity in a regular realm is an admin of that realm.
 
-Trong script, chỉ rõ realm đích bằng option phù hợp như `-r training` cho từng thao tác. Không dựa vào giá trị mặc định hoặc ngữ cảnh còn sót lại từ một lần chạy trước.
+In scripts, specify the target realm explicitly with the appropriate option such as `-r training` on each operation. Do not rely on defaults or leftover context from a prior run.
 
 ```text
 Server: https://sso.example.com
@@ -59,13 +59,13 @@ Target realm: training
 Execution identity: realm-automation
 ```
 
-Một job sản xuất nên kiểm tra server và realm nằm trong tập mục tiêu được phép trước khi ghi. Cùng một tên realm trên hai môi trường không làm chúng trở thành cùng một hệ thống.
+A production job should verify that both server and realm lie within an allowed target set before writing. Sharing a realm name across two environments does not make them the same system.
 
-## 4. Chọn danh tính cho thao tác thủ công và automation
+## 4. Choosing Identities for Manual Operations and Automation
 
-### Danh tính cá nhân cho công việc tương tác
+### Personal Identities for Interactive Work
 
-CLI có thể hỗ trợ xác thực bằng tài khoản quản trị theo cơ chế của công cụ và cấu hình realm. Ví dụ cú pháp đăng nhập tương tác:
+The CLI can support authenticating with an administrative account according to the tool's mechanisms and realm configuration. Example interactive login syntax:
 
 ```bash
 ./bin/kcadm.sh config credentials \
@@ -75,15 +75,15 @@ CLI có thể hỗ trợ xác thực bằng tài khoản quản trị theo cơ c
   --user operator
 ```
 
-Cách nhập mật khẩu, yếu tố bổ sung và grant thực tế phải phù hợp với phiên bản và chính sách. Không mặc định luồng username/password của CLI tương đương mọi bước đăng nhập bằng trình duyệt, hoặc có thể dùng với mọi tổ hợp MFA và required action.
+Password entry, additional factors, and actual grants must align with the version and policies. Do not assume the CLI username/password flow is equivalent to every browser login step or works with all combinations of MFA and required actions.
 
-Nếu cơ chế không phù hợp chính sách, chọn một luồng hoặc phương thức được hỗ trợ. Không tắt kiểm soát xác thực của quản trị viên chỉ để một lệnh CLI chạy được.
+If the mechanism conflicts with policy, choose a supported flow or method. Never disable administrator authentication controls just to make a CLI command run.
 
-### Service account cho tác vụ máy
+### Service Accounts for Machine Tasks
 
-Automation nên dùng client và service account riêng cho tác vụ, với quyền tối thiểu. Không lưu mật khẩu admin toàn hệ thống trong pipeline.
+Automation should use a dedicated client and service account for the task with least privilege. Never store a system-wide admin password in pipelines.
 
-Cú pháp minh họa cho client xác thực bằng secret:
+Illustrative syntax for a client authenticating with a secret:
 
 ```bash
 ./bin/kcadm.sh config credentials \
@@ -94,26 +94,26 @@ Cú pháp minh họa cho client xác thực bằng secret:
   --config '/run/keycloak-admin-job/kcadm.config'
 ```
 
-Đây là minh họa cấu trúc lệnh, không phải hướng dẫn ghi secret thật vào script. Giá trị truyền qua `--secret` có thể xuất hiện trong danh sách tham số tiến trình hoặc log của runner. Việc đổi literal thành biến shell không tự loại bỏ rủi ro này.
+This illustrates command structure, not guidance to hardcode real secrets into scripts. Values passed via `--secret` can appear in process argument lists or runner logs. Switching a literal to a shell variable does not automatically eliminate this risk.
 
-Dùng phương thức cấp thông tin xác thực được phiên bản công cụ và môi trường hỗ trợ, cùng runner cô lập và cơ chế quản lý secret phù hợp. Nếu cách truyền credential của CLI không đáp ứng yêu cầu, cân nhắc một client Admin REST có cơ chế xác thực và kênh cấp bí mật phù hợp hơn.
+Use credential-supply mechanisms supported by the tool version and environment alongside isolated runners and proper secret management. If the CLI's credential-passing options do not meet requirements, consider an Admin REST client with better-suited authentication and secret delivery channels.
 
-Service account cũng cần đúng role quản trị và role scope mapping. Lấy token thành công không chứng minh lệnh quản trị sẽ được phép.
+The service account also needs proper administrative roles and role scope mappings. Obtaining a token does not prove administrative commands will be permitted.
 
-## 5. File cấu hình CLI chứa dữ liệu nhạy cảm
+## 5. CLI Configuration Files Contain Sensitive Data
 
-CLI có thể lưu server, realm và dữ liệu token phục vụ những lệnh tiếp theo trong file cấu hình. File đó phải được đối xử như dữ liệu xác thực, không phải một file cấu hình vô hại để đưa vào kho mã.
+The CLI can persist server, realm, and token data for subsequent commands in a configuration file. Treat that file as authentication material, not a harmless configuration file to commit to a repository.
 
-Với automation:
+For automation:
 
-1. Tạo thư mục làm việc có quyền truy cập giới hạn.
-2. Dùng file config riêng cho lần chạy hoặc danh tính theo thiết kế.
-3. Chỉ rõ `--config` để tránh dùng nhầm dữ liệu của người khác.
-4. Không chia sẻ cùng file cho những job đồng thời có thể ghi token lên nhau.
-5. Không xuất file vào artifact hoặc log.
-6. Dọn dữ liệu xác thực khi kết thúc theo chính sách và loại lưu trữ.
+1. Create a working directory with restricted access permissions.
+2. Use a separate config file per run or identity as designed.
+3. Specify `--config` explicitly to avoid accidentally using someone else's data.
+4. Do not share the same file across concurrent jobs that could overwrite each other's tokens.
+5. Do not export the file into artifacts or logs.
+6. Clean up authentication material on completion per policy and storage type.
 
-Ví dụ các biến không chứa giá trị secret:
+Example variables containing no secret values:
 
 ```bash
 KCADM='./bin/kcadm.sh'
@@ -121,13 +121,13 @@ CLI_CONFIG='/run/keycloak-admin-job/kcadm.config'
 TARGET_REALM='training'
 ```
 
-Thư mục `/run/keycloak-admin-job` trong ví dụ phải được chuẩn bị với quyền phù hợp. Không giả định đặt một file ở đường dẫn tạm tự làm nó bí mật.
+The `/run/keycloak-admin-job` directory in the example must be prepared with appropriate permissions. Do not assume placing a file in a temp path automatically makes it private.
 
-Tắt shell tracing và kiểm tra cách hệ thống CI lưu command line, environment, standard output và standard error.
+Disable shell tracing and verify how the CI system records command lines, environment variables, standard output, and standard error.
 
-## 6. Đọc tài nguyên và hiểu các loại ID
+## 6. Reading Resources and Understanding ID Types
 
-Ví dụ tìm user theo username:
+Example finding a user by username:
 
 ```bash
 "$KCADM" get users \
@@ -138,9 +138,9 @@ Ví dụ tìm user theo username:
   --config "$CLI_CONFIG"
 ```
 
-Không lấy phần tử đầu tiên rồi cập nhật ngay. Kiểm tra kết quả có đúng một đối tượng theo hợp đồng, đúng username đã chuẩn hóa và đúng phạm vi quản lý của job.
+Do not grab the first element and update immediately. Verify the result contains exactly one object per contract, matches the normalized username, and falls within the job's management scope.
 
-Ví dụ tìm client:
+Example finding a client:
 
 ```bash
 "$KCADM" get clients \
@@ -150,20 +150,20 @@ Ví dụ tìm client:
   --config "$CLI_CONFIG"
 ```
 
-`clientId` mà ứng dụng sử dụng và `id` nội bộ dùng trong nhiều đường dẫn quản trị là hai giá trị khác nhau.
+The `clientId` used by applications and the internal `id` used in many administrative paths are two distinct values.
 
 ```text
 clientId: sample-web
-id nội bộ: một định danh của tài nguyên client
+internal id: an identifier of the client resource
 ```
 
-Những lệnh thao tác đường dẫn `clients/<id>` thường cần ID nội bộ. Không đưa clientId vào vị trí đó chỉ vì hai giá trị đều là chuỗi.
+Commands operating on `clients/<id>` paths typically require the internal ID. Do not pass `clientId` there merely because both values are strings.
 
-Tương tự, username và user ID không thay thế nhau. Sau khi xác định đúng tài nguyên, giữ ID rõ ràng trong ngữ cảnh xử lý và kiểm tra lại khi cần.
+Similarly, username and user ID are not interchangeable. After resolving the right resource, keep the ID explicit in processing context and re-verify when needed.
 
-## 7. Tạo tài nguyên bằng JSON có chủ đích
+## 7. Creating Resources with Intentional JSON
 
-Một representation cho user thử nghiệm có thể là:
+A representation for a test user might be:
 
 ```json
 {
@@ -176,7 +176,7 @@ Một representation cho user thử nghiệm có thể là:
 }
 ```
 
-Giả sử dữ liệu đó được lưu trong `desired-user.json` của job, lệnh tạo có thể là:
+Assuming that data is saved in the job's `desired-user.json`, the creation command can be:
 
 ```bash
 "$KCADM" create users \
@@ -186,17 +186,17 @@ Giả sử dữ liệu đó được lưu trong `desired-user.json` của job, l
   --config "$CLI_CONFIG"
 ```
 
-Option trả ID giúp automation sử dụng dữ liệu có cấu trúc hơn so với việc phân tích một câu thông báo thành công. Hãy kiểm tra hành vi đúng của phiên bản công cụ.
+An option returning the ID provides structured data for automation rather than parsing a success message sentence. Verify the exact behavior of your tool version.
 
-File mẫu không chứa mật khẩu. Nếu tác vụ cần thao tác credentials, phải có quy trình bảo vệ riêng, không nhét bí mật thật vào một JSON sẽ được commit hoặc tải lên artifact.
+The sample file contains no password. If a task must handle credentials, use a dedicated protected workflow; never stuff real secrets into a JSON file that will be committed or uploaded as an artifact.
 
-Attribute `automation-owner` chỉ là ví dụ đánh dấu. Nó không tự là bằng chứng quyền sở hữu nếu người dùng có thể sửa attribute đó. Có thể cần registry quản lý riêng hoặc cấu hình bảo vệ nguồn dữ liệu này.
+The `automation-owner` attribute is just a tagging example. It does not prove ownership if users can edit that attribute themselves. A separate governance registry or protection configuration for that data source may be required.
 
-Không nhận một JSON tùy ý từ nguồn không tin cậy rồi truyền thẳng vào CLI bằng danh tính quản trị. Chỉ chấp nhận field, giá trị và loại tài nguyên trong hợp đồng của job.
+Never take arbitrary JSON from an untrusted source and pass it straight to the CLI using an administrative identity. Accept only fields, values, and resource types within the job's contract.
 
-## 8. Cập nhật, role mapping và thao tác phá hủy
+## 8. Updates, Role Mappings, and Destructive Operations
 
-Ví dụ cập nhật một field của user đã được xác định đúng:
+Example updating one field of a properly resolved user:
 
 ```bash
 "$KCADM" update "users/$USER_ID" \
@@ -205,11 +205,11 @@ Ví dụ cập nhật một field của user đã được xác định đúng:
   --config "$CLI_CONFIG"
 ```
 
-`USER_ID` phải đến từ bước phân giải đã kiểm tra, không phải dữ liệu caller tùy ý.
+`USER_ID` must come from a verified resolution step, not arbitrary caller input.
 
-Không mặc định lệnh `update` là một HTTP PATCH nguyên tử chỉ thay đúng field theo mọi endpoint. CLI có thể có hành vi đọc và merge trước khi gửi cập nhật, tùy lệnh, option và phiên bản. Cần hiểu request thực tế và nguy cơ ghi đè khi nhiều bên cùng quản lý tài nguyên.
+Do not assume the `update` command is an atomic HTTP PATCH changing only the specified field across all endpoints. The CLI may perform a read-and-merge before sending the update depending on command, options, and version. Understand actual requests and overwrite risks when multiple actors manage a resource.
 
-Ví dụ gán một client role nghiệp vụ theo cú pháp hỗ trợ:
+Example assigning a business client role using supported syntax:
 
 ```bash
 "$KCADM" add-roles \
@@ -220,61 +220,61 @@ Ví dụ gán một client role nghiệp vụ theo cú pháp hỗ trợ:
   --config "$CLI_CONFIG"
 ```
 
-Phải phân biệt role nghiệp vụ của `sample-api` với role quản trị Keycloak. Kiểm tra hiệu lực composite và quyền kế thừa nếu job quản lý role mapping.
+Distinguish business roles of `sample-api` from Keycloak administrative roles. Inspect effective composites and inherited permissions if the job manages role mappings.
 
-Với xóa, disable hoặc thay thông tin xác thực, cần kiểm tra chặt hơn: target realm, ID, phạm vi job quản lý, ảnh hưởng tới tài khoản dùng chung và trạng thái hiện tại. Không dùng kết quả tìm kiếm gần đúng để xóa tài nguyên.
+For deletion, disabling, or changing credentials, enforce stricter checks: target realm, ID, job management scope, impact on shared accounts, and current state. Never use fuzzy search results to delete resources.
 
-Không coi việc tài nguyên không nằm trong một file input là lý do tự động xóa nó. Quyền quản lý và ý nghĩa của việc thiếu bản ghi phải được xác định trước.
+Never treat a resource's absence from an input file as automatic grounds to delete it. Management authority and the meaning of missing records must be defined beforehand.
 
-## 9. Idempotency: chạy lại không tạo tài nguyên hoặc quyền ngoài ý muốn
+## 9. Idempotency: Re-Running Without Creating Unintended Resources or Privileges
 
-Một script chỉ chứa lệnh create thường thất bại hoặc tạo hành vi khó đoán khi chạy lại. Automation nên có vòng hòa giải trạng thái:
+A script containing only `create` commands typically fails or produces unpredictable behavior when re-run. Automation should follow a state reconciliation loop:
 
 ```text
-Đọc trạng thái mong muốn
-Đọc trạng thái quan sát được
-Xác định đúng đối tượng và quyền quản lý của job
-Tính khác biệt trên những field job sở hữu
-Lập kế hoạch thay đổi
-Áp dụng các thay đổi cần thiết
-Đọc lại và xác nhận trạng thái
+Read desired state
+Read observed state
+Identify exact object and job management authority
+Compute diff on job-owned fields
+Plan changes
+Apply necessary changes
+Read back and confirm state
 ```
 
-Ví dụ tạo user theo username:
+Example creating a user by username:
 
-- Không có đối tượng phù hợp: tạo nếu hợp đồng cho phép.
-- Có đúng đối tượng thuộc phạm vi quản lý: chỉ cập nhật field job sở hữu.
-- Có đối tượng trùng tên nhưng không xác định được quyền quản lý: dừng và báo xung đột.
-- Có nhiều kết quả hoặc dữ liệu không nhất quán: không chọn ngẫu nhiên một đối tượng.
+- No matching object: create if permitted by contract.
+- Exact object within management scope: update only job-owned fields.
+- Duplicate-named object where management authority is undetermined: stop and report conflict.
+- Multiple results or inconsistent data: do not pick an object at random.
 
-Nếu lệnh create trả conflict, đọc lại và xác định nguyên nhân. Không tự xóa đối tượng hiện có rồi tạo lại chỉ để script tiếp tục.
+If `create` returns a conflict, read back and identify the cause. Do not automatically delete an existing object and recreate it just to let the script proceed.
 
-Việc xóa và tạo lại có thể đổi ID, làm hỏng liên kết, membership, token hoặc cấu hình ở hệ thống khác. Nó không phải cách cập nhật tương đương.
+Deleting and recreating can change IDs and break external links, memberships, tokens, or configurations in other systems. It is not equivalent to an update.
 
-## 10. Dry run là trách nhiệm của lớp automation
+## 10. Dry Run Is the Automation Layer's Responsibility
 
-Không giả định Admin CLI có một option dry run dùng chung cho mọi thao tác. Nếu cần review trước khi áp dụng, automation phải có chế độ tính kế hoạch mà chưa gửi lệnh ghi.
+Do not assume the Admin CLI has a universal dry-run flag for all operations. If pre-apply review is needed, the automation must provide a planning mode that sends no write commands.
 
-Một kế hoạch có thể gồm:
+A plan might include:
 
 ```text
 Target: training / user cli-demo-user
 Observed: firstName = Old
 Desired:  firstName = Demo
-Action:   update field do job quản lý
+Action:   update job-managed field
 ```
 
-Không đưa token, secret hoặc nội dung credentials vào diff. Nếu có thay đổi nhạy cảm, mô tả loại thay đổi và tham chiếu phiên bản secret thay vì giá trị thật.
+Do not include tokens, secrets, or credential contents in diffs. For sensitive changes, describe the change type and a secret version reference rather than the actual value.
 
-Dry run cũng không bảo đảm trạng thái sẽ giữ nguyên tới lúc apply. Trước khi ghi, kiểm tra lại các tiền điều kiện cần thiết và phát hiện thay đổi đồng thời.
+Dry run also does not guarantee state remains unchanged until apply time. Before writing, re-check required preconditions and detect concurrent modifications.
 
-Giữ ranh giới field ownership rõ ràng. Một job đồng bộ hồ sơ không nên ghi đè role hoặc cấu hình do nhóm khác quản lý chỉ vì nó đọc được một representation đầy đủ.
+Keep field ownership boundaries crisp. A profile-sync job should not overwrite roles or configurations managed by another team merely because it read a full representation.
 
-## 11. Phân trang và dữ liệu thay đổi trong khi quét
+## 11. Pagination and Data Changing During Scans
 
-Danh sách user hoặc tài nguyên có thể được phân trang. Không suy rằng một response đã chứa toàn bộ dữ liệu.
+User or resource lists can be paginated. Do not assume a single response contains all data.
 
-Ví dụ:
+Example:
 
 ```bash
 "$KCADM" get users \
@@ -285,95 +285,95 @@ Ví dụ:
   --config "$CLI_CONFIG"
 ```
 
-Một job quét nhiều trang cần có điều kiện dừng, giới hạn tải và xử lý lỗi rõ ràng. Dùng dữ liệu có cấu trúc để đếm bản ghi, không đếm dòng văn bản JSON.
+A job scanning multiple pages needs clear termination conditions, load limits, and error handling. Count records using structured data, not JSON text lines.
 
-Phân trang theo offset không tự là một snapshot nhất quán khi user được tạo hoặc xóa đồng thời. Có thể xảy ra lặp hoặc bỏ sót giữa các trang. Tùy yêu cầu, cần checkpoint, loại trùng theo ID, chạy hòa giải lại hoặc chọn cửa sổ vận hành phù hợp.
+Offset pagination does not automatically produce a consistent snapshot when users are concurrently created or deleted. Duplicates or skipped items can occur across pages. Depending on requirements, use checkpoints, ID deduplication, re-reconciliation runs, or suitable operational windows.
 
-Không tăng kích thước trang vô hạn chỉ để tránh viết vòng lặp. Xem cả giới hạn server, user federation và tải của môi trường.
+Do not increase page size indefinitely just to avoid writing a loop. Account for server limits, user federation, and environment load.
 
-Đặc biệt, không thực hiện xóa hàng loạt dựa trên một lần quét chưa hoàn chỉnh rồi kết luận những đối tượng chưa thấy đã biến mất khỏi nguồn.
+In particular, never perform bulk deletions based on an incomplete scan by concluding unseen objects vanished from the source.
 
-## 12. Xử lý lỗi theo ngữ nghĩa thao tác
+## 12. Error Handling by Operation Semantics
 
-| Tín hiệu | Hướng xử lý |
+| Signal | Handling direction |
 | --- | --- |
-| Exit code thất bại hoặc dữ liệu đầu ra không hợp lệ | Dừng bước phụ thuộc; không đánh dấu thành công |
-| `401` hoặc lỗi thông tin xác thực | Kiểm tra token, client và cơ chế xác thực; khôi phục có giới hạn |
-| `403` | Kiểm tra quyền của danh tính và target realm; không retry bằng cách thêm quyền rộng tùy tiện |
-| `404` | Xác minh ID, realm và vòng đời resource; không mặc định có thể bỏ qua mọi trường hợp |
-| `409` | Đọc lại, xác định trùng hoặc thay đổi đồng thời và hòa giải |
-| `429` | Tôn trọng giới hạn và chỉ dẫn phù hợp, giảm tải |
-| `5xx` hoặc timeout | Có thể thử lại có giới hạn nếu ngữ nghĩa và trạng thái cho phép |
+| Non-zero exit code or invalid output data | Halt dependent steps; do not mark successful |
+| `401` or authentication errors | Inspect token, client, and authentication mechanism; recover within limits |
+| `403` | Inspect identity permissions and target realm; do not retry by arbitrarily adding broad permissions |
+| `404` | Verify ID, realm, and resource lifecycle; do not assume all cases are ignorable |
+| `409` | Read back, identify duplicate or concurrent change, and reconcile |
+| `429` | Respect rate limits and appropriate guidance; reduce load |
+| `5xx` or timeout | May retry within bounds if semantics and state permit |
 
-Không chỉ kiểm tra một câu trong standard output. Thu thập exit code và phân tích response hoặc lỗi theo cách công cụ hỗ trợ.
+Do not check only a phrase in standard output. Capture exit codes and parse responses or errors as supported by the tool.
 
-Retry phải có số lần và tổng thời gian tối đa, backoff phù hợp và điều kiện dừng. Lỗi cấu hình dứt khoát không được thử lại vô hạn.
+Retries must have maximum attempt counts, total time caps, appropriate backoff, and stop conditions. Definitive configuration errors must never retry indefinitely.
 
-Với create hoặc tác vụ có tác dụng phụ, timeout có thể xảy ra sau khi Keycloak đã xử lý. Trước khi gửi lại, đối chiếu trạng thái bằng khóa nghiệp vụ và ID đáng tin cậy theo thiết kế. Không giả định POST là idempotent chỉ vì được gọi qua CLI.
+For creation or side-effecting tasks, timeouts can occur after Keycloak has already processed the request. Before resending, reconcile state using reliable business keys and IDs per design. Do not assume POST is idempotent merely because it is invoked via CLI.
 
-Nếu cần khôi phục credential, không dùng cơ chế “mọi lỗi đều đăng nhập lại” gây vòng lặp và tăng tải token endpoint.
+If credential recovery is needed, do not implement "re-login on every error", which causes loops and spikes load on the token endpoint.
 
-## 13. Thay đổi nhiều bước không tự là một giao dịch
+## 13. Multi-Step Changes Are Not Automatically a Transaction
 
-Một tác vụ có thể gồm:
+A task may involve:
 
 ```text
-Tạo user
-Thêm vào group
-Gán role
-Gửi bước tiếp theo của quy trình
+Create user
+Add to group
+Assign role
+Send next workflow step
 ```
 
-Nếu bước thứ ba thất bại, hai bước trước có thể đã tồn tại. Một chuỗi lệnh CLI không tự cung cấp rollback nguyên tử.
+If step three fails, the first two steps may already exist. A sequence of CLI commands does not automatically provide atomic rollback.
 
-Cần thiết kế:
+You must design:
 
-- Trạng thái của từng bước và checkpoint cần thiết.
-- Cách chạy lại tiếp tục từ trạng thái đã quan sát.
-- Bước nào có thể bù trừ an toàn.
-- Bước nào phải dừng để xử lý riêng.
-- Cách báo cáo kết quả từng phần.
+- Per-step state and necessary checkpoints.
+- How re-runs resume from observed state.
+- Which steps can be safely compensated.
+- Which steps must halt for manual intervention.
+- How partial outcomes are reported.
 
-Không xóa user như một rollback mặc định nếu user có thể đã được hệ thống khác liên kết hoặc có hoạt động sau khi tạo. Bù trừ cũng là một thao tác có quyền và tác dụng phụ.
+Do not delete the user as a default rollback if other systems may have linked to the user or activity occurred after creation. Compensation is itself an operation with permissions and side effects.
 
-Chỉ báo thành công khi đã đọc lại hoặc xác minh trạng thái cuối cùng theo hợp đồng. Exit code của bước cuối không đại diện cho toàn bộ job nếu những bước trước đã bị bỏ qua hoặc che lỗi.
+Report success only after reading back or verifying the final state per contract. The exit code of the final step does not represent the entire job if earlier steps were skipped or masked errors.
 
-## 14. Kiểm thử automation trước khi dùng rộng
+## 14. Testing Automation Before Broad Rollout
 
-| Ca thử | Kết quả mong muốn |
+| Test case | Expected result |
 | --- | --- |
-| Chạy trên trạng thái rỗng | Tạo đúng những tài nguyên thuộc hợp đồng |
-| Chạy lần hai cùng input | Không tạo bản sao hoặc thay đổi không cần thiết |
-| Đối tượng trùng tên ngoài quyền quản lý | Báo xung đột, không chiếm hoặc xóa |
-| Sai server hoặc realm đích | Dừng trước thao tác ghi |
-| Danh tính chỉ đọc thử ghi | Bị từ chối, không có tác dụng phụ |
-| Secret hoặc token không còn hợp lệ | Có điểm dừng và lỗi rõ |
-| Dữ liệu nhiều trang | Quét đúng phạm vi, không suy danh sách đầu là toàn bộ |
-| Job dừng giữa các bước | Chạy lại hòa giải đúng trạng thái từng phần |
-| Hai job cùng tác động một resource | Phát hiện hoặc xử lý cạnh tranh theo thiết kế |
-| Timeout sau create | Không tạo đối tượng trùng do retry mù quáng |
-| Role hoặc schema thay đổi sau nâng cấp | Kiểm thử lại, không giả định tương thích |
-| File config hoặc log được thu thập | Không lộ dữ liệu xác thực vào artifact |
+| Run against empty state | Creates exact in-contract resources |
+| Second run with identical input | Creates no duplicates or unnecessary changes |
+| Duplicate-named object outside management authority | Reports conflict; does not hijack or delete |
+| Wrong server or target realm | Stops before any write operation |
+| Read-only identity attempts write | Denied with no side effects |
+| Invalid secret or token | Clear stop point and explicit error |
+| Multi-page dataset | Scans exact scope; does not treat first page as complete |
+| Job halts mid-steps | Re-run reconciles partial state accurately |
+| Two jobs touch same resource concurrently | Contention detected or handled per design |
+| Timeout after create | No duplicate object created by blind retry |
+| Role or schema changes after upgrade | Re-tested; compatibility not assumed |
+| Config file or logs collected | No authentication data leaked into artifacts |
 
-Dùng tài nguyên thử nghiệm và profile quyền gần với vận hành thật. Chạy mọi ca bằng admin toàn quyền sẽ che lỗi thiếu hoặc quá rộng quyền của danh tính automation thực tế.
+Use test resources and permission profiles close to production operations. Running all tests as a full-privilege admin hides missing or excessive permissions of the real automation identity.
 
-## 15. Audit và kết quả của một lần chạy
+## 15. Auditing and Single-Run Output
 
-Một báo cáo job nên có:
+A job report should include:
 
 ```text
-Mã lần chạy
-Phiên bản công cụ và cấu hình automation
-Server và realm đích
-Danh tính thực thi, không ghi token hoặc secret
-Số đối tượng đã đọc, tạo, cập nhật, bỏ qua và lỗi
-Các thay đổi đã xác minh
-Những bước còn dang dở hoặc cần xử lý
-Correlation ID hoặc mốc thời gian để đối chiếu sự kiện
+Run ID
+Tool version and automation configuration
+Target server and realm
+Executing identity (without logging tokens or secrets)
+Counts of objects read, created, updated, skipped, and failed
+Verified changes
+Incomplete steps or items needing follow-up
+Correlation ID or timestamps for event matching
 ```
 
-Admin Events tại Keycloak có thể giúp xác nhận thao tác được ghi nhận. Tuy nhiên, không mặc định mọi lần đọc đều có cùng mức audit. Job cần lưu dấu vết phù hợp của chính nó, với dữ liệu tối thiểu và quyền truy cập được kiểm soát.
+Admin Events in Keycloak help confirm operations were recorded. However, do not assume all reads carry the same audit coverage. The job should keep its own appropriate trail with minimal data and controlled access.
 
-Nếu automation được một người yêu cầu, có thể cần giữ cả actor khởi tạo lẫn service account thực thi. Không lấy `requestedBy` do nguồn không tin cậy tự khai làm bằng chứng duy nhất.
+If automation is requested by a human, recording both the initiating actor and executing service account may be required. Never rely on a self-reported `requestedBy` from an untrusted source as sole proof.
 
-Admin CLI giúp chuẩn hóa thao tác quản trị khi đi cùng một lớp automation có kỷ luật: danh tính hẹp, target rõ, dữ liệu có cấu trúc, hòa giải trạng thái, retry có giới hạn và kiểm tra kết quả. Giá trị của công cụ nằm ở khả năng lặp lại một hành vi đã được kiểm chứng, chứ không chỉ ở việc chạy được nhiều lệnh liên tiếp.
+Admin CLI helps standardize administrative operations when paired with a disciplined automation layer: narrow identities, clear targets, structured data, state reconciliation, bounded retries, and outcome verification. The tool's value lies in repeating verified behavior reliably, not simply executing consecutive commands.

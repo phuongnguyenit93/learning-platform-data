@@ -1,495 +1,495 @@
-# Thu thập từ bên thứ ba
+# Third-Party Data Collection
 
-Một trường đối tác gửi cho nền tảng học trực tuyến tệp CSV chứa danh sách học viên: họ tên, email, số điện thoại, ngày sinh, điểm kỳ trước và ghi chú tư vấn. Trường chỉ muốn đăng ký học viên vào khóa bồi dưỡng, nhưng đội sản phẩm đề xuất nhập toàn bộ tệp vào CRM để gửi quảng cáo khóa mới. Nhóm kỹ thuật cho rằng “đối tác đã chuyển dữ liệu nên có thể sử dụng”. **Đây là một suy luận nguy hiểm:** quyền được *nhận* một tập dữ liệu, quyền được *lưu* nó và quyền được *sử dụng* cho từng mục đích không tự phát sinh chỉ vì một bên khác có sẵn bản sao.
+A partner school sends an online learning platform a CSV file containing a list of learners: full name, email, phone number, date of birth, prior-term grades, and advisor notes. The school only wants to enroll learners in a refresher course, yet the product team proposes importing the entire file into the CRM to send promotions for new courses. The engineering team assumes "the partner transferred the data, so we can use it." **This is a dangerous inference:** the right to *receive* a dataset, the right to *store* it, and the right to *use* it for each purpose do not automatically arise just because another party holds a copy.
 
-Bài thuộc chương **Thu thập dữ liệu** của module **SECURITY_DATA_PROTECTION_PRIVACY**. Trọng tâm là **thu thập dữ liệu cá nhân từ bên thứ ba** (*third-party data collection / indirect collection*): xác định nguồn, phân biệt vai trò, kiểm tra điều kiện pháp lý, mục đích, sự đồng ý khi áp dụng, thông báo minh bạch, chất lượng dữ liệu, kiểm soát kỹ thuật, nhà cung cấp, quyền của chủ thể và vòng đời lưu giữ–xóa. Những nguyên tắc này kết nối với *Privacy by Design*, giảm thu thập, quản trị chia sẻ, lawful basis, xử lý yêu cầu quyền và đánh giá tác động quyền riêng tư.
+This lesson belongs to the **Data Collection** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. Its focus is **third-party / indirect personal data collection**: identifying provenance, distinguishing roles, verifying legal conditions, purpose, consent where applicable, transparency notices, data quality, technical controls, providers, data subject rights, and the retention–deletion lifecycle. These principles connect with *Privacy by Design*, data minimization, sharing governance, lawful basis, rights request handling, and privacy impact assessments.
 
-> **Nguyên tắc:** “Bên cung cấp nói rằng dữ liệu hợp lệ” **không đủ để kết luận bên nhận được phép xử lý**. Hãy trả lời và lưu bằng chứng cho năm câu hỏi: **Dữ liệu của ai? Từ nguồn nào và qua chuỗi nào? Bên nào có trách nhiệm? Dùng cho mục đích cụ thể nào theo điều kiện pháp lý nào? Chủ thể có thể được thông tin và thực hiện quyền ra sao?**
+> **Principle:** "The provider says the data is valid" **is not enough to conclude the recipient is permitted to process it**. Answer and retain evidence for five questions: **Whose data is it? From which source and through what chain? Which party is accountable? Used for which specific purpose under which legal condition? How can the data subject be informed and exercise their rights?**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt thu thập trực tiếp từ chủ thể, thu thập từ bên thứ ba, chuyển dữ liệu giữa các bên kiểm soát và thuê bên xử lý thu thập theo chỉ dẫn.
-2. Nhận diện các nguồn dữ liệu gián tiếp: trường học, đối tác tuyển sinh, nhà cung cấp dịch vụ, API tích hợp, dữ liệu công khai, dữ liệu mua từ broker, dữ liệu suy luận và hồ sơ chuyển giao.
-3. Xác định **nguồn gốc (*provenance*)**, chuỗi chuyển giao, vai trò từng bên, mục đích ban đầu và mục đích tiếp nhận.
-4. Phân tích điều kiện thu thập theo Luật Bảo vệ dữ liệu cá nhân Việt Nam và đối chiếu GDPR, đặc biệt nghĩa vụ thông tin khi không thu trực tiếp.
-5. Kiểm tra một tuyên bố “đã có consent”: phạm vi, mục đích, bên nhận, thời điểm, tính xác minh, thay đổi/rút đồng ý và giới hạn.
-6. Thiết kế **data intake gate** kiểm tra pháp lý–nghiệp vụ–kỹ thuật trước khi cho dữ liệu đi vào hệ thống chính.
-7. Thực hiện giảm thu thập, phân loại dữ liệu, xác minh độ chính xác, xử lý bản ghi trùng và ngăn ghép nhầm người.
-8. Xây hợp đồng chia sẻ/tiếp nhận, tiêu chí vendor due diligence, dữ liệu kiểm toán và lịch xử lý ngoại lệ.
-9. Thiết kế API, schema, staging/quarantine có giới hạn, idempotency, lineage, retention, kiểm soát quyền và đồng bộ trạng thái consent.
-10. Kiểm thử trường hợp file hợp lệ về cú pháp nhưng sai mục đích, sai chủ thể, thiếu chứng cứ, nhà cung cấp không đáng tin hoặc nguồn công khai bị hiểu nhầm.
+1. Distinguish direct collection from the subject, third-party collection, data transfers between controllers, and engaging a processor to collect under instructions.
+2. Identify indirect data sources: schools, enrollment partners, service providers, API integrations, public data, broker-purchased data, inferred data, and migrated records.
+3. Determine **provenance**, transfer chains, each party's role, original purpose, and receiving purpose.
+4. Analyze collection conditions under Vietnam's Personal Data Protection Law and compare with GDPR, especially information obligations when not collected directly.
+5. Audit a "consent already obtained" claim: scope, purpose, recipients, timestamp, verifiability, consent change/withdrawal, and limitations.
+6. Design a **data intake gate** checking legal–business–technical criteria before admitting data into core systems.
+7. Execute data minimization, data classification, accuracy verification, duplicate handling, and preventing mis-merging individuals.
+8. Build sharing/intake agreements, vendor due diligence criteria, audit records, and exception handling schedules.
+9. Design APIs, schemas, bounded staging/quarantine, idempotency, lineage, retention, access control, and consent-state synchronization.
+10. Test scenarios where a file is syntactically valid yet wrong in purpose, wrong in subject, lacking evidence, from an untrustworthy provider, or based on misunderstood public sources.
 
-## 2. Thu thập từ bên thứ ba là gì?
+## 2. What Is Third-Party Collection?
 
-**Thu thập trực tiếp**: tổ chức nhận dữ liệu do chính chủ thể cung cấp qua form, cuộc gọi, bài nộp hoặc tương tác trong sản phẩm. **Thu thập từ bên thứ ba**: tổ chức nhận dữ liệu liên quan một cá nhân từ một chủ thể khác, chẳng hạn trường đối tác, đơn vị tổ chức thi, nhà tuyển dụng, đối tác thanh toán, nhà cung cấp dữ liệu hoặc một hệ thống khác đã xử lý dữ liệu trước đó.
+**Direct collection**: the organization receives data provided by the subject themselves via forms, calls, submissions, or in-product interactions. **Third-party collection**: the organization receives data relating to an individual from another entity—such as a partner school, exam organizer, employer, payment partner, data provider, or another system that previously processed the data.
 
-Ví dụ điển hình:
+Typical examples:
 
-- Trường A gửi danh sách học viên để nền tảng B tạo tài khoản khóa học.
-- Đơn vị khảo thí gửi kết quả đã xác minh để B xét điều kiện cấp chứng chỉ.
-- Doanh nghiệp tài trợ gửi thông tin người được hỗ trợ học phí.
-- Đối tác tuyển dụng gửi dữ liệu ứng viên để mời tham gia chương trình.
-- Nhà cung cấp CRM chuyển lịch sử liên hệ sau khi tổ chức di chuyển hệ thống.
-- B nhập thông tin từ trang hồ sơ công khai của một giảng viên.
-- Một AI service trả về nhãn dự đoán gắn với ID học viên từ dữ liệu đã nhận.
+- School A sends a learner roster so Platform B can create course accounts.
+- An examination body sends verified results so B can assess certificate eligibility.
+- A sponsoring company sends details of tuition-funded recipients.
+- A recruiting partner sends candidate data for program invitations.
+- A CRM vendor migrates contact history when the organization switches systems.
+- B imports information from an instructor's public profile page.
+- An AI service returns predicted labels linked to learner IDs from received data.
 
-**Thu thập không chỉ là “tải một tệp xuống”.** Gọi API, nhận webhook, subscribe topic, đồng bộ danh bạ, sao chép từ SaaS hoặc nhập dữ liệu vào warehouse đều có thể là hoạt động xử lý. Cùng một file có thể chứa thông tin do nhiều chủ thể khác nhau tạo ra.
+**Collection is not merely "downloading a file."** Calling an API, receiving a webhook, subscribing to a topic, syncing contacts, copying from SaaS, or loading data into a warehouse can all constitute processing activities. A single file may contain information created by multiple different subjects.
 
-### 2.1. Phân biệt chiều dữ liệu
+### 2.1. Distinguishing Data Directions
 
-| Chiều xử lý | Ví dụ | Câu hỏi trọng tâm |
+| Processing Direction | Example | Key Question |
 | --- | --- | --- |
-| Người học → Nền tảng | Người học điền email | Minh bạch và điều kiện thu trực tiếp |
-| Trường đối tác → Nền tảng | Trường gửi danh sách học viên | Hai bên có quyền chia sẻ/nhận và dùng cho mục đích nào? |
-| Nền tảng → Email processor | Nền tảng gửi danh sách nhận email dịch vụ | Chỉ dẫn xử lý, phạm vi, bảo mật, lưu giữ |
-| Processor → Nền tảng | Processor gửi dữ liệu theo hợp đồng | Có thực hiện đúng chỉ dẫn và phạm vi không? |
-| Nền tảng → Controller khác | Nền tảng chia sẻ điểm cho đơn vị tuyển dụng | Bên nhận có trách nhiệm độc lập gì? |
-| Bên thứ ba → AI/warehouse của nền tảng | Kết quả khảo thí được dùng suy luận | Phát sinh mục đích, dữ liệu dẫn xuất và rủi ro nào? |
+| Learner → Platform | Learner enters email | Transparency and direct collection conditions |
+| Partner school → Platform | School sends learner list | Do both parties have rights to share/receive, and for which purpose? |
+| Platform → Email processor | Platform sends service email recipient list | Processing instructions, scope, security, retention |
+| Processor → Platform | Processor sends data per contract | Executed strictly per instructions and scope? |
+| Platform → Another controller | Platform shares scores with recruiters | What independent responsibilities does the recipient have? |
+| Third party → Platform's AI/warehouse | Exam results used for inference | Which new purposes, derived data, and risks arise? |
 
-Bài này tập trung vào **chiều nhận dữ liệu**, nhưng phải kiểm tra cả **quyền chuyển của bên gửi** và **quyền xử lý tiếp theo của bên nhận**.
+This lesson focuses on the **data-receiving direction**, while still requiring checks on **the sender's right to transfer** and **the recipient's right to process further**.
 
-## 3. Tại sao dữ liệu từ nguồn khác dễ tạo rủi ro?
+## 3. Why Do Third-Party Sources Create Risk Easily?
 
-Khi chủ thể tự cung cấp dữ liệu trên một form minh bạch, nền tảng có cơ hội giải thích trước khi thu. Với dữ liệu gián tiếp, bên nhận có thể:
+When a subject provides data on a transparent form, the platform has a chance to explain before collecting. With indirect data, the recipient may:
 
-- Không biết dữ liệu được thu ban đầu bằng cách nào;
-- Không rõ cá nhân đã được thông báo về những bên nhận nào;
-- Không biết sự đồng ý hoặc điều kiện xử lý hiện còn hiệu lực không;
-- Được cấp nhiều trường hơn nhu cầu của mục đích;
-- Gặp bản ghi sai, cũ, trùng hoặc gắn nhầm người;
-- Nhận dữ liệu của trẻ em, dữ liệu nhạy cảm hoặc người không thuộc chương trình;
-- Không có kênh để người dùng truy cập, sửa, hạn chế hoặc yêu cầu xóa;
-- Tự ý mở rộng mục đích từ tuyển sinh sang quảng cáo/phân loại;
-- Dễ sao chép dữ liệu qua file, log, backup, nhiều consumer trước khi phê duyệt.
+- Not know how the data was originally collected;
+- Not know which recipients the individual was informed about;
+- Not know whether consent or processing conditions remain valid;
+- Be given more fields than the purpose requires;
+- Encounter inaccurate, stale, duplicate, or mis-attributed records;
+- Receive children's data, sensitive data, or out-of-program individuals;
+- Lack a channel for users to access, rectify, restrict, or request erasure;
+- Unilaterally expand purposes from enrollment to advertising/profiling;
+- Easily copy data across files, logs, backups, and multiple consumers prior to approval.
 
-**Nguồn bên thứ ba làm tăng khoảng cách giữa người có dữ liệu và người dùng dữ liệu.** Để giảm khoảng cách đó, phải thiết kế **provenance, trách nhiệm giải trình và thông tin đến chủ thể** ngay từ đầu.
+**Third-party sources widen the gap between the person the data is about and the data user.** To close that gap, design **provenance, accountability, and subject communication** from the start.
 
-## 4. Phân loại nguồn thu thập trước khi thiết kế tích hợp
+## 4. Classifying Collection Sources Before Designing Integrations
 
-| Nguồn | Ví dụ ở nền tảng học tập | Rủi ro cần phân tích |
+| Source | Example in a Learning Platform | Risks to Analyze |
 | --- | --- | --- |
-| Tổ chức giáo dục | Danh sách lớp, kết quả thi | Phạm vi nhiệm vụ, độ chính xác, dữ liệu trẻ |
-| Nhà tuyển dụng/đơn vị tài trợ | Danh sách nhân viên được cấp học bổng | Mục đích, quan hệ quyền lực, phạm vi chia sẻ |
-| Đối tác tuyển sinh | Danh sách người quan tâm khóa | Chứng cứ về cách thu và mục đích tiếp thị |
-| Nhà cung cấp dịch vụ | Contact/ticket export từ CRM cũ | Vai trò processor, hợp đồng và quyền của chủ thể |
-| Đơn vị khảo thí/chứng chỉ | Kết quả, mã chứng thực | Nguồn có thẩm quyền, lịch sử và sửa kết quả |
-| Data broker | Bộ hồ sơ thương mại | Khó xác minh lawful provenance/consent, nguy cơ phóng đại phạm vi |
-| Nguồn công khai | Website trường, hồ sơ giảng viên | Công khai không đồng nghĩa được dùng mọi mục đích |
-| Dữ liệu hệ sinh thái | API đối tác, webhook, event | ID, mục đích, người nhận và bản sao |
-| Dữ liệu dẫn xuất | Điểm dự đoán do bên ngoài tính | Có thể có sai lệch, thiếu giải thích, tác động đáng kể |
-| Chính cá nhân qua trung gian | Form đăng ký được bên trung gian vận hành | Vai trò, notice và cách chứng minh điều kiện thu |
+| Educational institution | Class rosters, exam scores | Task scope, accuracy, children's data |
+| Employer/sponsor | Scholarship recipient employee roster | Purpose, power imbalance, sharing scope |
+| Enrollment partner | Course prospect list | Evidence of collection manner and marketing purpose |
+| Service provider | Contact/ticket export from legacy CRM | Processor role, contract, and subject rights |
+| Exam/certification body | Results, verification codes | Authoritative source, history, result correction |
+| Data broker | Commercial profile datasets | Hard to verify lawful provenance/consent, scope-inflation risk |
+| Public source | School website, instructor profile | Publicly visible does not equal usable for all purposes |
+| Ecosystem data | Partner APIs, webhooks, events | IDs, purposes, recipients, and copies |
+| Derived data | Externally calculated prediction scores | Potential bias, lack of explainability, significant impact |
+| Individual via intermediary | Registration form operated by an intermediary | Roles, notice, and how collection conditions are proven |
 
-Một nguồn có độ tin cậy cao về **chất lượng** (ví dụ điểm thi do đơn vị khảo thí chính thức cấp) chưa chắc chứng minh **quyền sử dụng** cho mọi mục đích.
+A source trusted for **quality** (e.g., exam scores issued by an official exam body) does not automatically prove **usage rights** for every purpose.
 
-## 5. Chủ thể, bên kiểm soát, bên xử lý và bên thứ ba
+## 5. Subject, Controller, Processor, and Third Party
 
-Trước khi nhận dữ liệu, phải mô tả **vai trò thực** của các bên; tên gọi trong hợp đồng không đủ nếu hoạt động thực tế khác.
+Before receiving data, describe the **actual roles** of the parties; contract labels are insufficient if actual operations differ.
 
-| Vai trò trong bối cảnh | Ví dụ | Trách nhiệm cần làm rõ |
+| Role in Context | Example | Responsibilities to Clarify |
 | --- | --- | --- |
-| Chủ thể dữ liệu | Học viên hoặc giảng viên | Được biết/quyền phù hợp theo luật áp dụng |
-| Bên kiểm soát dữ liệu | Trường quyết định mục đích quản lý lớp | Quyết định cơ sở, mục đích, phạm vi cung cấp |
-| Bên kiểm soát và xử lý | Nền tảng vừa quyết định mục đích, vừa trực tiếp xử lý | Kiểm soát điều kiện, hoạt động, quyền và rủi ro |
-| Bên xử lý theo chỉ dẫn | SaaS nhập danh sách thay trường | Phạm vi chỉ dẫn, hỗ trợ quyền và bảo mật |
-| Bên kiểm soát độc lập | Đối tác dùng dữ liệu cho mục đích riêng | Cần căn cứ/điều kiện và trách nhiệm độc lập |
-| Nhiều bên cùng quyết định | Hai đơn vị cùng xác định mục đích/chương trình | Xác định quan hệ phối hợp, thông tin và trách nhiệm theo luật |
+| Data subject | Learner or instructor | To be informed / applicable statutory rights |
+| Data controller | School deciding class-management purposes | Determines basis, purpose, disclosure scope |
+| Controller and processor | Platform both decides purposes and directly processes | Controls conditions, activities, rights, and risks |
+| Processor acting on instructions | SaaS importing rosters on behalf of the school | Instruction scope, rights support, and security |
+| Independent controller | Partner using data for its own purposes | Needs independent basis/conditions and accountability |
+| Joint decision-makers | Two entities jointly determining program/purposes | Define joint relationship, notice, and statutory responsibilities |
 
-### 5.1. Hai tình huống có giao diện giống nhau nhưng nghĩa vụ khác nhau
+### 5.1. Two Situations with Identical UIs but Different Obligations
 
-**Tình huống A — nền tảng là processor:** Trường chọn học viên, khóa, mục đích; nền tảng chỉ xử lý theo chỉ dẫn đã thỏa thuận. Nếu nền tảng tự dùng danh sách để quảng cáo khóa riêng, nó có thể vượt khỏi vai trò đó.
+**Situation A — platform is processor:** The school selects learners, courses, and purposes; the platform processes solely under agreed instructions. If the platform unilaterally uses the list to advertise its own courses, it may exceed that role.
 
-**Tình huống B — nền tảng là controller cho mục đích riêng:** Nền tảng chủ động chọn cách dùng danh sách để phát triển sản phẩm; cần đánh giá điều kiện và nghĩa vụ đối với mục đích ấy độc lập. Không thể dựa đơn thuần vào hợp đồng “cung cấp dịch vụ cho trường” để hợp thức hóa mục đích mới.
+**Situation B — platform is controller for its own purpose:** The platform actively chooses to use the list for product development; conditions and obligations for that purpose must be assessed independently. One cannot rely merely on a "provide services to school" contract to legitimize the new purpose.
 
-**Không tự gán nhãn tất cả bên ngoài là processor.** Cần xem ai quyết định mục đích và phương tiện thiết yếu, ai được phép xử lý tiếp và ai trả lời chủ thể.
+**Do not label all external parties as processors.** Examine who determines essential purposes and means, who may process further, and who answers data subjects.
 
-## 6. Dòng dữ liệu: từ nguồn đến nơi sử dụng
+## 6. Data Flow: From Source to Point of Use
 
 ```mermaid
 flowchart LR
-    S["Trường / Đối tác / Vendor"] --> G["Intake Gateway"]
+    S["School / Partner / Vendor"] --> G["Intake Gateway"]
     G --> E{"Provenance + Legal + Purpose Gate"}
-    E -->|"Không đạt"| R["Từ chối / xử lý theo quy trình phù hợp"]
-    E -->|"Cần kiểm chứng thêm"| Q["Vùng cách ly được phép, TTL và quyền hạn hẹp"]
-    E -->|"Đạt"| V["Schema + Quality + Identity Review"]
+    E -->|"Failed"| R["Reject / handle per appropriate process"]
+    E -->|"Needs further verification"| Q["Permitted quarantine with TTL and narrow access"]
+    E -->|"Passed"| V["Schema + Quality + Identity Review"]
     Q --> E
     V --> C[("Canonical Record / Source Registry")]
     C --> L["Learning Operations"]
-    C --> W["Warehouse theo mục đích đã duyệt"]
-    C --> N["Notification Processor nếu cần"]
+    C --> W["Approved-Purpose Warehouse"]
+    C --> N["Notification Processor if needed"]
     C --> D["Rights / Retention Orchestrator"]
     D --> L
     D --> W
     D --> N
 ```
 
-**Cổng kiểm tra phải xuất hiện trước khi dữ liệu được phát tán.** Chỉ đưa tệp vào “quarantine” cũng là xử lý và lưu trữ dữ liệu; vùng đó **không tự tạo quyền pháp lý** để nhận một tệp không có cơ sở. Nếu không được phép nhận, cần từ chối ở điểm trước tiếp nhận hoặc xử lý hoàn trả/xóa phù hợp theo quy trình.
+**The verification gate must come before data is propagated.** Putting a file into "quarantine" is already processing and storing data; that zone **does not create legal authority** to receive a file lacking a legal basis. If receipt is not permitted, reject pre-intake or handle return/deletion per procedure.
 
-### 6.1. Những điểm cần ghi trong sơ đồ
+### 6.1. Items to Document in the Diagram
 
-- Nguồn gốc và chủ sở hữu ban đầu;
-- Tổ chức chuyển dữ liệu và phương thức xác thực;
-- Mục đích ban đầu, mục đích tiếp nhận;
-- Bản ghi chứa trường gì, dữ liệu nhạy cảm hoặc trẻ em không;
-- Các lần biến đổi, ghép, gán ID, tạo dữ liệu dẫn xuất;
-- Kho dữ liệu, region, bản sao, retention và backup;
-- Processor, subprocessor và controller độc lập có liên quan;
-- Những hành động quyền có thể thực hiện ở từng đích.
+- Provenance and original owner;
+- Transferring organization and authentication method;
+- Original purpose and receiving purpose;
+- Fields contained in records, presence of sensitive or children's data;
+- Transformations, merges, ID assignments, derived data creation;
+- Data stores, regions, copies, retention, and backups;
+- Involved processors, subprocessors, and independent controllers;
+- Rights actions executable at each destination.
 
-## 7. Việt Nam: quy định trọng tâm khi thu thập gián tiếp
+## 7. Vietnam: Key Rules for Indirect Collection
 
-**Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15**, có hiệu lực từ **01/01/2026**, là một căn cứ quan trọng để rà soát hoạt động nhận dữ liệu từ đối tác tại Việt Nam.
+**Personal Data Protection Law No. 91/2025/QH15**, effective from **01/01/2026**, is an important reference for reviewing partner data intake in Vietnam.
 
-- **Điều 9** quy định về sự đồng ý của chủ thể: phải tự nguyện, biết rõ thông tin theo luật, được thể hiện rõ ràng, cụ thể, kiểm chứng được và **theo từng mục đích**; im lặng hoặc không phản hồi **không được coi là đồng ý**.
-- **Khoản 1 Điều 11** quy định dữ liệu cá nhân được thu thập phải có sự đồng ý của chủ thể **trước khi thu thập, trừ trường hợp pháp luật có quy định khác**.
-- **Khoản 3 Điều 11** liên quan việc cơ quan/tổ chức/cá nhân không thuộc nhóm cơ quan có thẩm quyền ở khoản 2 được phân tích, tổng hợp dữ liệu cá nhân từ nguồn dữ liệu **được phép xử lý theo pháp luật**.
-- **Điều 15** quy định các trường hợp cung cấp dữ liệu cá nhân, trong đó việc bên kiểm soát hoặc bên kiểm soát và xử lý cung cấp cho tổ chức/cá nhân khác có điều kiện về sự đồng ý của chủ thể, **trừ trường hợp pháp luật quy định khác**.
-- **Điều 19** quy định những trường hợp xử lý dữ liệu cá nhân không cần sự đồng ý theo điều kiện pháp luật; không được tự mở rộng ngoại lệ chỉ vì có hợp đồng với bên cung cấp.
-- Các quyền của chủ thể, nghĩa vụ bảo vệ và trường hợp chuyên biệt cần đối chiếu thêm khi hoạt động thực tế phát sinh.
+- **Article 9** governs subject consent: it must be voluntary, informed as prescribed by law, expressed clearly, specifically, verifiably, and **by individual purpose**; silence or non-response **does not constitute consent**.
+- **Clause 1 Article 11** provides that personal data collection must have the subject's consent **prior to collection, except as otherwise provided by law**.
+- **Clause 3 Article 11** addresses organizations/individuals outside the competent authorities in Clause 2 analyzing and synthesizing personal data from data sources **permitted to be processed under law**.
+- **Article 15** governs cases of providing personal data, where disclosure by a controller or controller-and-processor to another organization/individual is subject to subject consent conditions, **except as otherwise provided by law**.
+- **Article 19** specifies cases where personal data processing does not require consent under statutory conditions; exceptions cannot be arbitrarily expanded simply because a contract exists with the provider.
+- Subject rights, protection obligations, and specialized cases require further cross-checking when actual activities arise.
 
-**Nghị định 356/2025/NĐ-CP**, có hiệu lực cùng ngày, hướng dẫn một số điều và biện pháp thi hành Luật. Việc thu thập từ bên thứ ba cũng có thể liên quan quy định về consent, hồ sơ đánh giá tác động, xử lý/chia sẻ/chuyển dữ liệu, quyền chủ thể và bảo vệ dữ liệu nhạy cảm tùy tình huống.
+**Decree 356/2025/NĐ-CP**, effective on the same date, guides certain articles and enforcement measures of the Law. Third-party collection may also involve rules on consent, impact assessment dossiers, processing/sharing/transfer, subject rights, and sensitive data protection depending on the situation.
 
-### 7.1. Điều gì không được suy từ luật?
+### 7.1. What Must Not Be Inferred from the Law?
 
-- **Không** có quy tắc “mọi tập dữ liệu từ đối tác đều hợp lệ khi hai bên ký hợp đồng”.
-- **Không** dùng một checkbox đồng ý mơ hồ từ nguồn để suy ra đồng ý mọi mục đích ở bên nhận.
-- **Không** mặc định mọi hoạt động luôn cần consent nếu pháp luật có ngoại lệ áp dụng; ngoại lệ phải được xác định và chứng minh đúng điều kiện.
-- **Không** đồng nhất cơ chế pháp lý của Việt Nam với sáu căn cứ tại GDPR.
-- **Không** biến việc đã được nhận danh sách thành căn cứ để bán, quảng cáo hoặc chuyển tiếp tùy ý.
+- **There is no rule** that "every partner dataset is valid once both parties sign a contract."
+- **Do not** use a vague consent checkbox at the source to infer consent for all purposes at the recipient.
+- **Do not** assume every activity always requires consent if statutory exceptions apply; exceptions must be identified and proven under exact conditions.
+- **Do not** equate Vietnam's legal mechanisms with the six lawful bases under GDPR.
+- **Do not** turn already receiving a roster into a basis to sell, advertise, or forward arbitrarily.
 
-Khi nguồn nói “đã được pháp chế duyệt”, bên nhận cần **bằng chứng kiểm tra được theo scope và hoạt động**, không chỉ một email khẳng định chung.
+When a source claims "approved by legal," the recipient needs **verifiable evidence scoped to the activity**, not just a generic confirmation email.
 
-## 8. GDPR: khi dữ liệu không được thu trực tiếp từ chủ thể
+## 8. GDPR: When Data Is Not Collected Directly from the Subject
 
-Trong **GDPR** của Liên minh châu Âu:
+Under the EU **GDPR**:
 
-- **Điều 5**: nguyên tắc hợp pháp, công bằng, minh bạch, giới hạn mục đích, tối thiểu hóa, chính xác, lưu giữ giới hạn, bảo mật và trách nhiệm giải trình.
-- **Điều 6**: xử lý phải có một căn cứ pháp lý phù hợp; điều kiện và tính cần thiết được đánh giá theo từng mục đích.
-- **Điều 9**: với các nhóm dữ liệu đặc biệt, cần thêm điều kiện riêng nếu áp dụng.
-- **Điều 14**: khi dữ liệu cá nhân **không được lấy từ chính chủ thể**, controller phải cung cấp thông tin tương ứng, gồm danh tính, mục đích/căn cứ, loại dữ liệu, bên nhận, quyền và **nguồn dữ liệu**, trừ những ngoại lệ được quy định.
-- **Điều 26, 28**: nghĩa vụ liên quan đến các controller cùng quyết định hoặc processor theo trường hợp.
-- **Điều 30, 35**: hồ sơ hoạt động xử lý và DPIA theo điều kiện áp dụng.
-- **Chương V**: quy tắc chuyển dữ liệu cá nhân ra ngoài EEA trong trường hợp thuộc phạm vi GDPR.
+- **Article 5**: principles of lawfulness, fairness, transparency, purpose limitation, data minimization, accuracy, storage limitation, integrity/confidentiality, and accountability.
+- **Article 6**: processing must have an appropriate lawful basis; conditions and necessity are assessed per purpose.
+- **Article 9**: special categories of data require additional specific conditions if applicable.
+- **Article 14**: where personal data **have not been obtained from the data subject**, the controller must provide corresponding information—including identity, purposes/basis, data categories, recipients, rights, and **the source of the data**—unless prescribed exceptions apply.
+- **Articles 26, 28**: obligations regarding joint controllers or processors as applicable.
+- **Articles 30, 35**: records of processing activities and DPIAs under applicable conditions.
+- **Chapter V**: rules for transferring personal data outside the EEA when within GDPR scope.
 
-### 8.1. Mốc cung cấp thông tin theo Điều 14(3)
+### 8.1. Information Timing Under Article 14(3)
 
-Khi Điều 14 áp dụng, thông tin phải được cung cấp trong thời gian hợp lý sau khi nhận dữ liệu, **chậm nhất một tháng**, xét hoàn cảnh cụ thể; nếu dùng dữ liệu để liên lạc với chủ thể thì **chậm nhất lúc liên lạc đầu tiên**, hoặc nếu dự kiến tiết lộ cho người nhận khác thì **chậm nhất khi tiết lộ đầu tiên**, theo các tình huống quy định.
+When Article 14 applies, information must be provided within a reasonable period after obtaining data, **at the latest within one month**, considering specific circumstances; if data is used for communication with the subject, **at the latest at the time of the first communication**, or if disclosure to another recipient is envisaged, **at the latest when the personal data are first disclosed**, per the prescribed situations.
 
-Điều 14(5) có các ngoại lệ **giới hạn** như người đó đã có thông tin hoặc các điều kiện đặc thù do luật quy định. Không tự mặc định “có dữ liệu trong danh sách đối tác” hoặc “dữ liệu công khai” là được miễn thông báo. Cần xem nội dung, mốc, bằng chứng và ngoại lệ thực sự áp dụng.
+Article 14(5) contains **narrow** exceptions such as the subject already having the information or specific statutory conditions. Do not assume "data is on a partner list" or "public data" exempts notice. Check content, timing, evidence, and truly applicable exceptions.
 
-### 8.2. Không tự chuyển lawful basis theo đường truyền dữ liệu
+### 8.2. Lawful Basis Does Not Automatically Travel Along the Data Pipeline
 
-Ví dụ trường có căn cứ phục vụ tuyển sinh chưa chứng minh nền tảng B có thể dùng hồ sơ học viên để tiếp thị cho một doanh nghiệp C. Mỗi bên quyết định mục đích riêng phải **đánh giá căn cứ tương ứng** và tính minh bạch; còn processor cần tuân thủ chỉ dẫn/phạm vi. Trong GDPR, có thể có những hoạt động không dựa trên consent, nhưng **“legitimate interests” cũng không phải ngoại lệ mặc định cho mọi hoạt động mua danh sách**.
+For example, a school having an enrollment basis does not prove Platform B may use learner profiles for marketing to Company C. Each party deciding its own purposes must **assess its corresponding basis** and transparency; processors must adhere to instructions/scope. Under GDPR, some activities may not rely on consent, yet **"legitimate interests" is likewise not a blanket exception for all list buying**.
 
-## 9. Năm phép kiểm tra trước khi tiếp nhận
+## 9. Five Pre-Intake Checks
 
-| Phép kiểm | Câu hỏi cần trả lời | Khi chưa đủ thông tin |
+| Check | Questions to Answer | When Information Is Insufficient |
 | --- | --- | --- |
-| **Nguồn gốc** | Ai thu ban đầu, từ đâu, vào lúc nào, qua trung gian nào? | Không chấp nhận tuyên bố “nguồn sạch” không thể kiểm chứng |
-| **Vai trò** | Bên chuyển và bên nhận là controller, processor hay quan hệ khác? | Review hợp đồng và thực tế quyết định mục đích |
-| **Điều kiện pháp lý** | Hoạt động thu/cho/nhận và xử lý tiếp dựa trên điều kiện nào? | Dừng phạm vi chưa đủ điều kiện, chuyển đánh giá |
-| **Mục đích/giảm dữ liệu** | Trường nào cần và cho hoạt động nào? | Loại trường thừa, tách mục đích, từ chối nếu không phù hợp |
-| **Quyền/vòng đời** | Chủ thể được thông tin, sửa, phản đối, rút, xóa, tra nguồn thế nào? | Bổ sung cơ chế trước khi vận hành, theo luật áp dụng |
+| **Provenance** | Who originally collected it, where, when, via which intermediaries? | Reject unverifiable "clean source" claims |
+| **Roles** | Are sender and receiver controllers, processors, or another relationship? | Review contract and actual purpose decision-making |
+| **Legal conditions** | On what conditions do collection/disclosure/receipt and onward processing rest? | Halt unsubstantiated scope, escalate for assessment |
+| **Purpose/minimization** | Which fields are needed and for which activity? | Drop excess fields, separate purposes, reject if unsuitable |
+| **Rights/lifecycle** | How are subjects informed, and how do they rectify, object, withdraw, erase, trace source? | Add mechanisms before operation, per applicable law |
 
-**Quy tắc vận hành:** Một kiểm tra “đã ký DPA” không thể thay thế bốn kiểm tra còn lại. Những quyết định không chắc phải có owner, mốc và kết luận trước khi cho dữ liệu vào luồng xử lý không được đánh giá.
+**Operational rule:** Checking "DPA signed" cannot replace the other four checks. Uncertain decisions must have an owner, deadline, and conclusion before admitting data into unassessed processing flows.
 
-## 10. Phân biệt mục đích thu ban đầu và mục đích sau khi nhận
+## 10. Distinguishing Initial Collection Purpose from Post-Receipt Purpose
 
-Một tập dữ liệu không mang theo giấy phép sử dụng vô hạn.
+A dataset does not carry an unlimited license.
 
-| Mục đích ở nguồn | Mục đích bên nhận đề xuất | Đánh giá |
+| Purpose at Source | Proposed Recipient Purpose | Assessment |
 | --- | --- | --- |
-| Tạo tài khoản khóa học tài trợ | Ghi danh chính khóa đó | Kiểm tra vai trò, dữ liệu cần, điều kiện tiếp nhận |
-| Quản lý thi kết thúc khóa | Cấp chứng chỉ theo kết quả | Kiểm tra tính liên quan, độ chính xác và điều kiện |
-| Ghi nhận đăng ký tham dự hội thảo | Gửi quảng cáo cá nhân hóa nhiều năm | Không mặc định hợp lệ; cần đánh giá mục đích mới |
-| Xử lý yêu cầu hỗ trợ | Huấn luyện mô hình AI của vendor | Không suy ra từ việc có ticket; kiểm tra riêng |
-| Tạo bảng liên hệ nghề nghiệp công khai | Mua để gửi thư quảng cáo hàng loạt | Công khai không tự cấp quyền dùng |
-| Phục vụ thanh toán | Nối lịch sử giao dịch với điểm học | Cần đánh giá tính cần thiết/mục đích và quyền |
+| Create sponsored course account | Enroll in that exact course | Check roles, needed data, intake conditions |
+| Manage final course exam | Issue certificate from results | Check relevance, accuracy, and conditions |
+| Record seminar registration | Send multi-year personalized ads | Not valid by default; requires assessing new purpose |
+| Handle support request | Train vendor AI model | Cannot infer from having tickets; separate check |
+| Build public professional directory | Buy to send bulk ad mailers | Public availability does not grant usage rights |
+| Process payment | Join transaction history with course grades | Must assess necessity/purpose and rights |
 
-### 10.1. Thử nghiệm tính cần thiết
+### 10.1. Necessity Test
 
-Hỏi: “Nếu không nhận trường này, tính năng cụ thể có hoạt động được không?” Nếu vẫn được, nên bỏ trường. Ví dụ để tạo tài khoản lớp học, có thể cần **ID học viên theo phạm vi, tên dùng trong lớp và địa chỉ liên lạc cần thiết**, nhưng không tự nhiên cần ngày sinh đầy đủ, điểm của toàn bộ các khóa trước hay ghi chú cá nhân của tư vấn viên.
+Ask: "Without receiving this field, can the specific feature still operate?" If yes, drop the field. For example, to create a class account, **scoped learner ID, classroom display name, and necessary contact address** may be needed, but full date of birth, grades from all prior courses, or personal advisor notes are not naturally needed.
 
-**Đánh giá tính cần thiết phải được làm trước khi import**, không đợi một tháng rồi mới lọc bỏ cột thừa trong warehouse.
+**Necessity assessment must happen before import**, not a month later by filtering out excess columns in the warehouse.
 
-## 11. Chứng minh consent: kiểm tra chứ không nhận nhãn “yes”
+## 11. Proving Consent: Verify Rather Than Trusting a "Yes" Label
 
-Một file CSV có cột `consent=true` không tự chứng minh đồng ý hợp lệ cho hoạt động của bên nhận. Khi nguồn dựa trên consent, bộ chứng cứ cần đánh giá:
+A CSV file with a `consent=true` column does not by itself prove valid consent for the recipient's activity. When a source relies on consent, the evidence set to evaluate includes:
 
-| Thành phần | Câu hỏi xác minh |
+| Element | Verification Question |
 | --- | --- |
-| Chủ thể | Bằng cách nào sự đồng ý được liên kết tới đúng cá nhân? |
-| Thời điểm | Đồng ý được ghi nhận lúc nào, trước hoạt động nào? |
-| Nội dung hiển thị | Người đó đã được cho biết những gì ở phiên bản notice/consent nào? |
-| Mục đích | Có nêu rõ mục đích cụ thể bên nhận dự kiến thực hiện không? |
-| Bên liên quan | Chủ thể có biết bên chịu trách nhiệm/bên nhận theo luật áp dụng không? |
-| Loại dữ liệu | Có phù hợp với nhóm dữ liệu thực tế trong file không? |
-| Cách thể hiện | Có hành động rõ, cụ thể, tự nguyện, kiểm chứng được không? |
-| Lựa chọn khác | Có bị gộp các mục đích độc lập hoặc bị ép chọn không? |
-| Trạng thái hiện tại | Có bị rút/đổi hoặc hết phạm vi hiệu lực không? |
-| Bằng chứng nguồn | Nguồn có thể cung cấp bản đối chiếu/biên bản theo quy định không? |
-| Quy định áp dụng | Consent có phải điều kiện phù hợp, hay phải xem ngoại lệ/căn cứ khác? |
+| Subject | How is consent linked to the exact individual? |
+| Timestamp | When was consent recorded, prior to which activity? |
+| Displayed content | What was the individual told, in which notice/consent version? |
+| Purpose | Was the specific purpose the recipient intends clearly stated? |
+| Parties involved | Did the subject know the responsible party/recipients per applicable law? |
+| Data categories | Do they match the actual data groups in the file? |
+| Manner of expression | Was there a clear, specific, voluntary, verifiable action? |
+| Separate choice | Were independent purposes bundled or was selection coerced? |
+| Current status | Has it been withdrawn/changed or expired in scope? |
+| Source evidence | Can the source provide verifiable records/audit logs as required? |
+| Applicable law | Is consent the appropriate condition, or must exceptions/other bases be reviewed? |
 
-Nếu danh sách được xây từ form “Nhận email về hội thảo A”, không tự đổi thành consent cho “Trường B chia sẻ điểm cho doanh nghiệp C để tuyển dụng”.
+If a list was built from a "Receive emails about Seminar A" form, it cannot automatically become consent for "School B shares grades with Company C for hiring."
 
-### 11.1. Không sao chép toàn bộ giấy tờ để “chứng minh”
+### 11.1. Do Not Copy Entire ID Documents as "Proof"
 
-Evidence có thể chứa dữ liệu cá nhân. Nên dùng **reference, version, thời điểm, purpose, status và người chứng nhận** thay vì tạo một kho lưu mọi ảnh căn cước, bản ghi màn hình và thông tin nhạy cảm. Khi cần kiểm tra nội dung gốc, truy cập theo thẩm quyền và lưu bằng chứng tối thiểu có hạn.
+Evidence itself can contain personal data. Use **reference, version, timestamp, purpose, status, and certifier** instead of building a store of ID photos, screen recordings, and sensitive details. When source-content verification is needed, access under authorization and store minimal bounded evidence.
 
-## 12. Thông báo cho chủ thể khi nhận dữ liệu gián tiếp
+## 12. Notifying Subjects on Indirect Collection
 
-Một trải nghiệm minh bạch giúp chủ thể biết:
+A transparent experience helps the subject know:
 
-1. **Ai nhận và quyết định dùng dữ liệu?** Tên/đầu mối tổ chức theo pháp luật áp dụng.
-2. **Dữ liệu từ đâu đến?** Ví dụ trường đối tác, đơn vị khảo thí hoặc nguồn công khai, trong phạm vi phải nêu.
-3. **Nhóm dữ liệu nào?** Hồ sơ liên hệ, ghi danh, chứng chỉ, kết quả, sự kiện hoặc dữ liệu dẫn xuất.
-4. **Mục đích nào?** Tạo tài khoản, xác nhận học tập, tư vấn học, tiếp thị, báo cáo...
-5. **Điều kiện xử lý nào?** Căn cứ/điều kiện theo pháp luật được xác định.
-6. **Ai có thể nhận tiếp?** Processor và bên nhận có mục đích độc lập khi liên quan.
-7. **Lưu thế nào, bao lâu?** Thời hạn/tiêu chí, backup và quyền tương ứng.
-8. **Chủ thể làm gì?** Xem, sửa, yêu cầu cung cấp, thay đổi/rút, phản đối, hạn chế, xóa hoặc quyền khác khi áp dụng.
-9. **Liên hệ ở đâu?** Kênh có thật và quy trình để xử lý yêu cầu.
+1. **Who receives and decides how to use the data?** Organization name/contact per applicable law.
+2. **Where did the data come from?** E.g., partner school, exam body, or public source, within required disclosure scope.
+3. **Which data categories?** Contact profile, enrollment, certificates, results, events, or derived data.
+4. **Which purposes?** Account creation, study verification, academic advising, marketing, reporting...
+5. **Which processing conditions?** Identified legal basis/conditions under law.
+6. **Who else may receive it?** Processors and recipients with independent purposes where relevant.
+7. **How and how long is it kept?** Retention period/criteria, backups, and corresponding rights.
+8. **What can the subject do?** Access, rectify, request copy, change/withdraw, object, restrict, erase, or other applicable rights.
+9. **Where to contact?** A real channel and workflow to handle requests.
 
-### 12.1. Mẫu thông báo ngắn cho trường hợp ghi danh qua trường
+### 12.1. Short Notice Template for School-Mediated Enrollment
 
-> **Vì sao chúng tôi có thông tin của bạn?** Trường **[đơn vị cung cấp]** đã chuyển một số thông tin liên quan đến việc ghi danh khóa **[tên chương trình]** cho **[đơn vị vận hành]** để tạo tài khoản và quản lý việc tham gia khóa học theo điều kiện áp dụng. Những thông tin chúng tôi nhận có thể gồm **[nhóm dữ liệu thực tế]**. Xem chi tiết về mục đích, bên xử lý, thời hạn lưu và cách thực hiện quyền tại **[đường dẫn hoạt động]**. Nếu có điều gì không chính xác hoặc bạn muốn hỏi về nguồn dữ liệu, hãy liên hệ **[kênh thực tế]**.
+> **Why do we have your information?** **[Providing institution]** transferred certain information related to your enrollment in **[program name]** to **[operating entity]** to create your account and manage course participation under applicable conditions. Information we receive may include **[actual data categories]**. See details on purposes, processors, retention periods, and how to exercise your rights at **[active link]**. If something is inaccurate or you have questions about the data source, contact **[actual channel]**.
 
-Đây là mẫu học tập, **không dùng nguyên xi với placeholder**. Nếu dữ liệu được dùng thêm cho tiếp thị, AI hoặc chuyển tiếp độc lập, phải công bố và đánh giá riêng thay vì ẩn sau chữ “quản lý khóa học”. Với GDPR, áp dụng mốc và nội dung Điều 14 khi đáp ứng điều kiện; không dùng mẫu này để thay thông báo đầy đủ bắt buộc.
+This is a learning template—**never publish verbatim with placeholders**. If data is also used for marketing, AI, or independent onward transfers, disclose and evaluate those separately rather than hiding them behind "course management." Under GDPR, apply Article 14 timelines and content when conditions apply; do not use this template to replace mandatory full notices.
 
-## 13. Data provenance: biết dữ liệu từ đâu, qua tay ai
+## 13. Data Provenance: Knowing Where Data Came From and Whose Hands It Passed Through
 
-**Provenance** là khả năng truy vết nguồn, cách thu, các lần biến đổi/chuyển giao và phiên bản. Đây là yếu tố quan trọng khi:
+**Provenance** is the ability to trace source, collection method, transformations/transfers, and versions. It is vital when:
 
-- Chủ thể nói “Tôi chưa bao giờ cho tổ chức này email của mình.”
-- Học viên phản ánh điểm được gửi không chính xác.
-- Một đối tác thu hồi quyền chia sẻ danh sách.
-- Có cuộc điều tra nguồn dữ liệu bị rò rỉ.
-- Phát hiện bản ghi từ hai người bị ghép sai.
-- Một trường dữ liệu bị dùng ngoài mục đích ban đầu.
-- Có yêu cầu xóa hoặc hạn chế xử lý phải lan tới các bản sao.
+- A subject says "I never gave this organization my email."
+- A learner reports an inaccurate score was sent.
+- A partner revokes list-sharing authorization.
+- A leaked-data source investigation occurs.
+- Records from two individuals were mistakenly merged.
+- A data field is used outside its initial purpose.
+- An erasure or processing-restriction request must propagate to copies.
 
-### 13.1. Mô hình lineage cơ bản
+### 13.1. Basic Lineage Model
 
 ```mermaid
 flowchart LR
-    U["Học viên"] --> F["Form tại trường đối tác"]
-    F --> SRC[("Hồ sơ của trường")]
-    SRC --> X["Bản xuất có mã lô"]
-    X --> I["Intake theo mục đích đã duyệt"]
+    U["Learner"] --> F["Form at Partner School"]
+    F --> SRC[("School Records")]
+    SRC --> X["Batch-Coded Export"]
+    X --> I["Approved-Purpose Intake"]
     I --> ID[("Identity/Enrollment")]
-    ID --> OP["Vận hành khóa"]
-    ID -. "Chỉ khi đủ điều kiện" .-> AN["Analytics"]
-    ID -. "Không tự mở rộng" .-> CRM["Marketing CRM"]
+    ID --> OP["Course Operations"]
+    ID -. "Only when conditions met" .-> AN["Analytics"]
+    ID -. "No auto-expansion" .-> CRM["Marketing CRM"]
     I --> P["Provenance & Rights Registry"]
     P --> OP
     P --> AN
 ```
 
-Dữ liệu dòng chấm không phải luồng mặc định được phép. Mỗi nhánh mới cần đánh giá riêng.
+Dotted-line flows are not default-permitted paths. Every new branch requires independent assessment.
 
-### 13.2. Metadata provenance nên có gì?
+### 13.2. What Should Provenance Metadata Include?
 
-| Trường | Tại sao cần | Lưu ý |
+| Field | Why Needed | Note |
 | --- | --- | --- |
-| `sourceOrgId` | Ai cung cấp bản ghi | Chủ thể pháp lý và vai trò |
-| `sourceSystemId` | Nguồn kỹ thuật | Có thể có nhiều nguồn trong một tổ chức |
-| `datasetId/batchId` | Tra đúng lô nhập | Tránh dùng dữ liệu cá nhân làm mã lô |
-| `collectedAt` | Dữ liệu được tạo/thu khi nào | Phân biệt với lúc nhận |
-| `receivedAt` | Khi nào bên nhận bắt đầu xử lý | Đối chiếu điều kiện/thông báo |
-| `sourcePurposeIds` | Mục đích phía nguồn | Không tự coi là mục đích phía nhận |
-| `receivingPurposeIds` | Mục đích được đánh giá bên nhận | Có owner/phê duyệt |
-| `lawfulAssessmentRef` | Tham chiếu căn cứ/điều kiện | Không gắn “approved” tùy tiện |
-| `consentEvidenceRef` nếu áp dụng | Nguồn chứng minh tình trạng consent | Không lưu payload nhạy cảm thừa |
-| `subjectKeyType` | Phương thức định danh | Kiểm tra scope/tenant |
-| `schemaVersion` | Diễn giải cột đúng phiên bản | Chống schema drift |
-| `transformHistory` | Biến đổi/tái gán dữ liệu | Hỗ trợ sửa/xóa/giải trình |
-| `retentionRuleRef` | Hạn lưu và hành động kết thúc | Có rule ở sink |
-| `qualityStatus` | Chất lượng/bằng chứng nguồn | Không nhầm xác suất với kết luận |
-| `lastRightsSyncAt` | Kết quả đồng bộ quyền mới nhất | Tránh dùng trạng thái cũ |
+| `sourceOrgId` | Who supplied the record | Legal entity and role |
+| `sourceSystemId` | Technical source | Multiple sources may exist in one org |
+| `datasetId/batchId` | Trace exact import batch | Avoid using personal data as batch ID |
+| `collectedAt` | When data was created/collected | Distinguish from receipt time |
+| `receivedAt` | When recipient began processing | Cross-check conditions/notices |
+| `sourcePurposeIds` | Purpose at source | Do not automatically treat as recipient purpose |
+| `receivingPurposeIds` | Assessed purposes at recipient | Has owner/approval |
+| `lawfulAssessmentRef` | Reference to basis/conditions | Do not attach "approved" arbitrarily |
+| `consentEvidenceRef` if applicable | Source proving consent state | Do not store excess sensitive payload |
+| `subjectKeyType` | Identification method | Check scope/tenant |
+| `schemaVersion` | Interpret columns per version | Prevent schema drift |
+| `transformHistory` | Data transformations/remappings | Support rectification/erasure/accountability |
+| `retentionRuleRef` | Retention limit and end action | Enforced at sinks |
+| `qualityStatus` | Source quality/evidence | Do not confuse probability with conclusion |
+| `lastRightsSyncAt` | Latest rights sync outcome | Avoid acting on stale state |
 
-Metadata cũng có thể là dữ liệu cá nhân nếu liên kết được với người; phải có phân quyền và thời hạn riêng.
+Metadata itself can be personal data if linkable to a person; it requires its own access controls and retention.
 
-## 14. Chất lượng dữ liệu: nguồn có quyền vẫn có thể sai
+## 14. Data Quality: An Authorized Source Can Still Be Wrong
 
-Ngay cả nguồn được phép chia sẻ, dữ liệu có thể không còn đúng vì:
+Even when a source is authorized to share, data may no longer be accurate because:
 
-- Email đã đổi chủ; số điện thoại bị tái sử dụng.
-- Trường nhập nhầm tên hoặc điểm.
-- Một người có nhiều `studentId`; hai người trùng tên.
-- Đơn vị nguồn dùng timezone hoặc schema khác.
-- File CSV được xuất từ cache cũ.
-- Điểm thi là dữ liệu đang tranh chấp.
-- Có thông tin từ người thứ ba trong ghi chú tự do.
-- Bản ghi được tổng hợp từ nhiều nguồn mà không còn nguồn gốc trường.
+- Email changed owners; phone numbers were recycled.
+- School mistyped a name or grade.
+- One person has multiple `studentId`s; two people share a name.
+- Source entity used a different timezone or schema.
+- CSV file was exported from a stale cache.
+- Exam score is currently disputed.
+- Third-party info appears inside free-text notes.
+- Records were aggregated from multiple sources without field-level provenance.
 
-### 14.1. Kiểm tra trước khi nhập
+### 14.1. Pre-Import Checks
 
-| Kiểm tra | Ví dụ | Hướng xử lý |
+| Check | Example | Handling |
 | --- | --- | --- |
-| Schema | Có cột `personal_notes` không khai báo | Chặn/đánh giá, không tự ingest |
-| Format | Ngày tháng không thống nhất | Chuẩn hóa có kiểm soát, không suy đoán |
-| Uniqueness | Hai bản ghi cùng email | Không tự coi là cùng người |
-| Referential integrity | `schoolId` không tồn tại | Từ chối/đối soát với nguồn |
-| Freshness | File xuất 18 tháng trước | Kiểm tra còn phù hợp mục đích không |
-| Accuracy | Điểm khác kết quả có chữ ký | Escalate tới nguồn có thẩm quyền |
-| Tenant scope | Có học viên ngoài tổ chức A | Loại/chặn, kiểm tra lỗi chia sẻ |
-| Sensitive fields | Có sức khỏe/hoàn cảnh gia đình | Xem nhu cầu, điều kiện và bảo vệ bổ sung |
-| Lineage | Không rõ dữ liệu do ai thu | Không khẳng định lawful provenance |
+| Schema | Undeclared `personal_notes` column present | Block/assess, do not auto-ingest |
+| Format | Inconsistent dates | Controlled normalization, no guessing |
+| Uniqueness | Two records share an email | Do not automatically treat as same person |
+| Referential integrity | Non-existent `schoolId` | Reject/reconcile with source |
+| Freshness | File exported 18 months ago | Check if still fit for purpose |
+| Accuracy | Score differs from signed result | Escalate to authoritative source |
+| Tenant scope | Contains learners outside Org A | Drop/block, investigate sharing error |
+| Sensitive fields | Health or family situation present | Review necessity, conditions, and added safeguards |
+| Lineage | Unclear who collected the data | Do not assert lawful provenance |
 
-Đừng dùng một thuật toán “match tên và email giống 80%” để tự ghép hai hồ sơ và phát sinh sai quyền truy cập. **Identity resolution cần nguồn và độ tin cậy**, đặc biệt khi một danh sách được nhập từ nhiều trường.
+Never use an "80% similar name and email" heuristic to auto-merge two profiles and cause mis-assigned access rights. **Identity resolution requires provenance and confidence**, especially when importing rosters from multiple schools.
 
-## 15. Giảm thu thập trước điểm nhập
+## 15. Minimize Before the Point of Intake
 
-Một nguyên tắc thực hành: **cho đối tác gửi ít hơn ngay từ đầu**, thay vì nhận tất cả rồi xóa bớt sau.
+A practical rule: **have the partner send less from the start**, rather than receiving everything and deleting excess later.
 
-Ví dụ yêu cầu ghi danh:
+Example enrollment request:
 
-| Trường phía đối tác muốn gửi | Có cần không? | Phương án |
+| Field Partner Wants to Send | Needed? | Alternative |
 | --- | --- | --- |
-| `external_student_ref` | Có thể cần | Mã theo trường/chương trình, không dùng ID quốc gia mặc định |
-| Tên hiển thị | Có thể cần | Chỉ mức đủ cho lớp học |
-| Email liên lạc | Tùy phương thức đăng nhập/liên hệ | Không thu nếu dùng mã mời không cần email |
-| Số điện thoại | Không đương nhiên | Chỉ thêm khi mục đích và điều kiện rõ |
-| Ngày sinh đầy đủ | Không đương nhiên | Dùng thông tin độ tuổi/điều kiện cần thiết thay vì full date |
-| Điểm của tất cả năm học | Không cho việc tạo tài khoản | Không truyền |
-| Kết quả điều kiện đầu vào | Có thể cần | Dùng cờ đạt/chưa đạt nếu phù hợp thay vì bảng điểm chi tiết |
-| Ghi chú tư vấn tự do | Không cần cho ghi danh | Không gửi |
-| Ảnh giấy tờ tùy thân | Rủi ro cao | Chỉ khi có căn cứ và sự cần thiết được xem xét riêng |
+| `external_student_ref` | Possibly needed | School/program-scoped ID, not national ID by default |
+| Display name | Possibly needed | Only at level sufficient for classroom |
+| Contact email | Depends on login/contact method | Do not collect if invite codes suffice without email |
+| Phone number | Not automatically | Add only when purpose and conditions are clear |
+| Full date of birth | Not automatically | Use age/eligibility flag instead of full date |
+| Grades from all prior years | Not for account creation | Do not transmit |
+| Entry-requirement outcome | Possibly needed | Pass/fail flag where appropriate instead of full transcript |
+| Free-text advisor notes | Not needed for enrollment | Do not send |
+| ID document photo | High risk | Only with separately reviewed basis and necessity |
 
-### 15.1. Nguyên tắc “định nghĩa schema trước khi yêu cầu file”
+### 15.1. Principle: "Define Schema Before Requesting Files"
 
-Thay vì nói “gửi danh sách học viên”, bên nhận phát hành **hợp đồng schema** có whitelist trường, mức độ định danh, purpose, thời hạn và phương thức truyền. Đối tác không thể thêm cột tùy ý mà pipeline vẫn âm thầm lưu vào bảng raw vô thời hạn.
+Instead of saying "send the student roster," the recipient publishes a **schema contract** with a field allowlist, identification level, purpose, retention, and transmission method. Partners cannot arbitrarily add columns that the pipeline silently dumps into a raw table forever.
 
-## 16. Thỏa thuận chia sẻ và quản trị bên cung cấp
+## 16. Sharing Agreements and Provider Governance
 
-Hợp đồng nên phản ánh **mô hình xử lý thực tế**, không phải một mẫu DPA áp dụng cho tất cả.
+Contracts should reflect **the actual processing model**, not a one-size-fits-all DPA template.
 
-Những nội dung cần làm rõ theo trường hợp:
+Items to clarify per case:
 
-1. Danh tính pháp lý và vai trò mỗi bên.
-2. Mục đích, loại dữ liệu, nhóm chủ thể và nguồn.
-3. Điều kiện để bên cung cấp có thể chia sẻ và bên nhận có thể nhận/xử lý.
-4. Thông tin đã cung cấp cho chủ thể, cơ chế consent hoặc ngoại lệ nếu áp dụng.
-5. Quyền hạn dùng tiếp, cấm bán/chuyển tiếp ngoài phạm vi.
-6. Phương thức truyền, xác thực, phân quyền, mã hóa và kiểm soát file.
-7. Độ chính xác, thời điểm cập nhật và sửa lỗi.
-8. Cơ chế thông báo rút đồng ý, hạn chế, phản đối, chỉnh sửa và xóa.
-9. Thời hạn lưu, trả, hủy và xử lý khi chấm dứt hợp đồng.
-10. Subprocessor, địa điểm xử lý/chuyển dữ liệu nếu liên quan.
-11. Kiểm tra/audit, xử lý sự cố, trách nhiệm và đầu mối phối hợp.
-12. Chứng cứ cần có mà không tiết lộ dữ liệu cá nhân ngoài nhu cầu.
+1. Legal identities and each party's role.
+2. Purposes, data categories, subject groups, and sources.
+3. Conditions enabling the provider to share and the recipient to receive/process.
+4. Information provided to subjects, consent mechanism, or applicable exceptions.
+5. Further-use restrictions, prohibition on selling/onward transfer out of scope.
+6. Transmission method, authentication, authorization, encryption, and file controls.
+7. Accuracy, update cadence, and error correction.
+8. Mechanisms to communicate consent withdrawal, restriction, objection, rectification, and erasure.
+9. Retention, return, destruction, and end-of-contract handling.
+10. Subprocessors, processing locations/transfers if relevant.
+11. Audit/inspection, incident handling, liability, and coordination contacts.
+12. Required evidence without disclosing personal data beyond need.
 
-**Lưu ý phân loại:** với processor theo GDPR có các yêu cầu hợp đồng theo Điều 28; giữa hai controller độc lập không thể chỉ dùng các điều khoản processor rồi giả định một bên không còn trách nhiệm riêng.
+**Classification note:** GDPR imposes specific contractual requirements on processors under Article 28; between two independent controllers, one cannot simply apply processor clauses and assume one party has no independent obligations.
 
-## 17. Due diligence đối tác: hỏi và kiểm chứng
+## 17. Partner Due Diligence: Question and Verify
 
-| Chủ đề | Câu hỏi dành cho bên cung cấp | Bằng chứng nên có |
+| Topic | Questions for the Provider | Evidence to Obtain |
 | --- | --- | --- |
-| Nguồn | Dữ liệu ban đầu do ai cung cấp/thu? | Mô tả nguồn và chuỗi xử lý |
-| Mục đích | Thu ban đầu để làm gì? | Thông báo/biên bản mục đích |
-| Căn cứ/điều kiện | Vì sao được cung cấp cho chúng ta? | Đánh giá có thể đối chiếu, không chỉ khẳng định |
-| Consent nếu áp dụng | Chủ thể có biết bên nhận/mục đích này? | Version, scope, thời điểm và phương thức |
-| Quyền | Có cơ chế xử lý rút/chỉnh sửa/xóa? | Runbook, kênh thông báo hai chiều |
-| Chất lượng | Dữ liệu mới đến đâu, được kiểm tra thế nào? | Quy tắc quality, timestamp |
-| Dữ liệu nhạy cảm/trẻ | Có loại nào? Có bảo vệ bổ sung? | Phân loại và kiểm soát |
-| Bên nhận tiếp | Đã chia sẻ cho ai khác? | Recipient/data-flow map |
-| Region/transfer | Dữ liệu sẽ ở đâu? | Map về khu vực và bên xử lý |
-| Bảo mật | Ai được truy cập và xuất? | IAM/assurance tương ứng |
-| Retention | Khi hết mục đích xử lý ra sao? | Rule/hợp đồng, kết quả nếu có |
-| Sự cố | Cơ chế phản hồi và phối hợp? | Contact, thời gian và kịch bản đã tập |
+| Source | Who originally supplied/collected the data? | Description of source and processing chain |
+| Purpose | What was it originally collected for? | Notice/purpose records |
+| Basis/conditions | Why is it permitted to be provided to us? | Verifiable assessment, not mere assertions |
+| Consent if applicable | Did subjects know this recipient/purpose? | Version, scope, timestamp, and method |
+| Rights | Is there a mechanism for withdrawal/rectification/erasure? | Runbook, two-way notification channel |
+| Quality | How fresh is the data, how is it checked? | Quality rules, timestamps |
+| Sensitive/children | Any present? Additional safeguards? | Classification and controls |
+| Onward recipients | Who else has it been shared with? | Recipient/data-flow map |
+| Region/transfer | Where will the data reside? | Map of regions and processors |
+| Security | Who can access and export? | Appropriate IAM/assurance |
+| Retention | What happens when the processing purpose ends? | Rule/contract, completion evidence if any |
+| Incidents | Response and coordination mechanism? | Contacts, timelines, tested playbooks |
 
-### 17.1. Cờ đỏ
+### 17.1. Red Flags
 
-- “Tất cả người dùng trên internet đều đã đồng ý” nhưng không có bằng chứng.
-- “Dữ liệu công khai nên không áp dụng privacy”.
-- “Chúng tôi mua từ đối tác khác, không biết nguồn ban đầu”.
-- “Đồng ý chia sẻ với các bên liên kết hiện tại và tương lai, mọi mục đích”.
-- Không cho biết loại dữ liệu cụ thể hoặc ai là controller.
-- Không có cơ chế thông báo đã rút đồng ý, khiếu nại hoặc dữ liệu sai.
-- Bán dữ liệu nhạy cảm/người chưa thành niên không rõ căn cứ.
-- Không có khả năng hoàn trả/xóa/hạn chế sau hợp đồng.
-- Đề nghị gửi file qua tài khoản cá nhân hoặc chat công khai.
+- "All internet users already consented" with no evidence.
+- "Data is public so privacy doesn't apply."
+- "We bought it from another partner and don't know the original source."
+- "Consent to share with current and future affiliates for all purposes."
+- Refusal to specify concrete data types or who the controller is.
+- No mechanism to communicate consent withdrawal, complaints, or erroneous data.
+- Selling sensitive/minor data with unclear basis.
+- Inability to return/delete/restrict post-contract.
+- Proposing to send files via personal accounts or public chat.
 
-**Không nên kết luận “đã rà soát vendor” chỉ bằng một biểu mẫu tự khai chưa được đánh giá.**
+**Never conclude "vendor reviewed" based solely on an unevaluated self-attestation form.**
 
-## 18. Dữ liệu công khai và data broker: công khai không phải giấy phép vô hạn
+## 18. Public Data and Data Brokers: Public Is Not an Unlimited License
 
-Một giảng viên có trang công khai ghi tên, email làm việc và chuyên môn. Có thể dễ tìm các thông tin này, nhưng việc thu thập để **đăng hồ sơ giảng viên với sự phối hợp chính thức** khác với việc scrape hàng nghìn email để bán danh sách quảng cáo.
+An instructor has a public page listing name, work email, and specialty. While easily found, collecting this to **publish an instructor profile with official coordination** differs from scraping thousands of emails to sell advertising lists.
 
-Cần phân biệt:
+Distinguish:
 
-- **Công khai:** có thể xem được bởi công chúng trong một ngữ cảnh cụ thể.
-- **Được phép thu thập:** hoạt động thu có điều kiện pháp luật phù hợp.
-- **Được phép xử lý tiếp:** mục đích, dữ liệu, vai trò và điều kiện riêng đã được đánh giá.
-- **Được phép chia sẻ lại:** còn phải xét bên nhận và giới hạn tương ứng.
-- **Đã ẩn danh:** cần đánh giá khả năng nhận diện, không chỉ xóa tên.
+- **Publicly accessible:** viewable by the public in a specific context.
+- **Permitted to collect:** collection activity meets legal conditions.
+- **Permitted to process further:** purpose, data, role, and specific conditions assessed.
+- **Permitted to re-share:** must also assess recipients and respective limits.
+- **Anonymized:** must assess identifiability, not merely deleting names.
 
-Nếu tổ chức dùng công cụ tự động để lấy dữ liệu công khai, cần đánh giá nguồn, điều kiện pháp luật, mức độ rủi ro, tác động và tính minh bạch. **Không mặc định dữ liệu public-domain về mặt truy cập là dữ liệu được dùng tự do cho mọi hoạt động cá nhân hóa.**
+If an organization uses automated tools to gather public data, assess source, legal conditions, risk level, impact, and transparency. **Do not assume access-level public-domain data is free to use for all personalization activities.**
 
-### 18.1. Trường hợp mua danh sách tiếp thị
+### 18.1. Purchasing Marketing Lists
 
-Trước khi xem giá hay số lượng lead, hỏi:
+Before looking at price or lead volume, ask:
 
-- Nguồn đã giải thích mục đích và người nhận nào cho cá nhân?
-- Có chứng cứ hợp lệ cho việc bên nhận cụ thể sử dụng dữ liệu?
-- Danh sách có trẻ em hoặc dữ liệu nhạy cảm không?
-- Có trạng thái từ chối/rút cập nhật không?
-- Có thể phân biệt người thực sự quan tâm với bản ghi do suy luận?
-- Nếu bị yêu cầu xóa, nguồn và bên nhận có điều phối được không?
+- Which purposes and recipients did the source explain to the individuals?
+- Is there valid evidence for this specific recipient's use?
+- Does the list contain children or sensitive data?
+- Are opt-out/withdrawal statuses updated?
+- Can genuinely interested people be distinguished from inferred records?
+- If erasure is requested, can source and recipient coordinate?
 
-Nếu thiếu những yếu tố căn bản, **không nên nhập vào CRM chỉ để “kiểm tra thử”**.
+If these fundamentals are missing, **do not import into CRM just to "test it out."**
 
-## 19. API, webhook và file batch: cùng nguyên tắc, khác kiểm soát
+## 19. APIs, Webhooks, and Batch Files: Same Principles, Different Controls
 
-| Phương thức | Rủi ro nổi bật | Kiểm soát đề xuất |
+| Method | Prominent Risks | Recommended Controls |
 | --- | --- | --- |
-| CSV qua upload portal | Cột thừa, file sai tenant, phát tán bản sao | Schema allowlist, xác thực nguồn, TTL, kiểm soát tệp |
-| API pull từ đối tác | Lấy quá nhiều trường, phân trang thiếu, token rộng | Scoped token, field filtering, rate limit, audit |
-| Webhook push | Giả mạo nguồn, replay, payload lạ | Signature, timestamp/nonce, schema/version |
-| Event subscription | Consumer mới, retention topic, DLQ | ACL, purpose binding, data contracts, TTL |
-| Data warehouse share | Join ngoài mục đích, quyền BI rộng | Row/column-level policy, lineage, retention |
-| SaaS export/import | Mất provenance, định danh không khớp | Migration plan, mapping và đối soát |
-| Secure file transfer | Không có khả năng revoke bản đã tải | Mã hóa, checksum, quyền, hạn xóa và xác nhận |
+| CSV via upload portal | Extra columns, wrong tenant file, copy sprawl | Schema allowlist, source auth, TTL, file controls |
+| API pull from partner | Fetching too many fields, incomplete pagination, overly broad tokens | Scoped tokens, field filtering, rate limits, audit |
+| Webhook push | Source spoofing, replay, unexpected payloads | Signatures, timestamp/nonce, schema/version |
+| Event subscription | New consumers, topic retention, DLQ | ACLs, purpose binding, data contracts, TTL |
+| Data warehouse share | Out-of-purpose joins, broad BI permissions | Row/column-level policies, lineage, retention |
+| SaaS export/import | Lost provenance, mismatched IDs | Migration plan, mapping, and reconciliation |
+| Secure file transfer | Inability to revoke already downloaded copies | Encryption, checksums, access rights, deletion limits, confirmation |
 
-**Chứng thực API** chỉ nói request đến từ nguồn xác định, **không tự chứng minh** mọi trường trong payload được phép dùng cho mục đích bên nhận.
+**API authentication** only proves a request came from an identified source; it **does not prove** every field in the payload is permitted for the recipient's purpose.
 
-## 20. Thiết kế *intake gate* theo lớp
+## 20. Designing a Layered *Intake Gate*
 
-Một luồng thu an toàn có thể có các trạng thái:
+A secure ingestion flow may have these states:
 
 ```mermaid
 flowchart TD
-    A["Đề xuất nguồn và mục đích nhận dữ liệu"] --> B["Rà soát vai trò, provenance, lawful conditions"]
-    B --> C{"Có được phép tiếp nhận không?"}
-    C -->|"Không"| D["Không thu / từ chối và xử lý theo quy trình"]
-    C -->|"Cần làm rõ"| E["Yêu cầu bằng chứng hoặc thay thiết kế trước thu"]
+    A["Propose data source and intake purpose"] --> B["Review roles, provenance, lawful conditions"]
+    B --> C{"Intake permitted?"}
+    C -->|"No"| D["Do not collect / reject and handle per workflow"]
+    C -->|"Needs clarification"| E["Request evidence or redesign before collection"]
     E --> B
-    C -->|"Có"| F["Cấu hình endpoint + whitelist schema"]
-    F --> G["Nhận an toàn, gắn source/batch/purpose"]
-    G --> H{"Dữ liệu đúng schema, tenant, chất lượng?"}
-    H -->|"Không"| I["Từ chối, sửa tại nguồn hoặc xử lý cách ly có giới hạn"]
-    I --> J["Thông báo lỗi không tiết lộ dữ liệu thừa"]
-    H -->|"Có"| K["Gắn provenance + hạn lưu + trạng thái quyền"]
-    K --> L["Đưa vào đúng sink/purpose đã duyệt"]
-    L --> M["Giám sát drift, rights sync và đối soát"]
+    C -->|"Yes"| F["Configure endpoint + schema allowlist"]
+    F --> G["Securely receive, attach source/batch/purpose"]
+    G --> H{"Data passes schema, tenant, quality?"}
+    H -->|"No"| I["Reject, fix at source, or bounded quarantine"]
+    I --> J["Error notice without leaking excess data"]
+    H -->|"Yes"| K["Attach provenance + retention + rights state"]
+    K --> L["Route to approved sink/purpose only"]
+    L --> M["Monitor drift, rights sync, and reconciliation"]
 ```
 
-### 20.1. Các lớp không thể thay thế nhau
+### 20.1. Non-Interchangeable Layers
 
-1. **Legal/purpose gate:** xem hoạt động được phép hay không và đúng phạm vi.
-2. **Identity/source gate:** biết ai chuyển và bản ghi thuộc ai, tenant nào.
-3. **Schema gate:** chỉ trường được phép, đúng kiểu/version.
-4. **Quality gate:** độ mới, nguồn có thẩm quyền, trùng, sai lệch.
-5. **Security gate:** xác thực, quyền, kênh và log.
-6. **Lifecycle gate:** consent/rights status, retention, xóa và processor.
-7. **Runtime monitoring:** kiểm tra sau triển khai để phát hiện drift.
+1. **Legal/purpose gate:** checks whether the activity is permitted and within scope.
+2. **Identity/source gate:** knows who transferred and which person/tenant records belong to.
+3. **Schema gate:** only permitted fields, proper types/versions.
+4. **Quality gate:** freshness, authoritative source, duplicates, discrepancies.
+5. **Security gate:** authentication, authorization, channels, and logs.
+6. **Lifecycle gate:** consent/rights status, retention, deletion, and processors.
+7. **Runtime monitoring:** post-deployment checks to detect drift.
 
-Không chuyển một lỗi `no lawful basis` thành lỗi “thiếu cột” rồi tự sửa file để chấp nhận. **Kiểm tra kỹ thuật không hợp thức hóa nguồn không hợp lệ**.
+Never turn a `no lawful basis` failure into a "missing column" error and edit the file to accept it. **Technical checks do not legitimize an invalid source.**
 
-## 21. Mẫu hồ sơ tiếp nhận dữ liệu có phiên bản
+## 21. Versioned Data Intake Record Template
 
-Ví dụ sau dùng thông tin hoàn toàn giả lập:
+The following example uses purely synthetic information:
 
 ```yaml
 intakeId: PARTNER-COURSE-ENROLLMENT-DEMO
@@ -545,26 +545,26 @@ governance:
     - retention_change
 ```
 
-**Đây là mô hình quản trị, không phải giấy phép pháp lý.** Một field `status: approved` do client cung cấp hoặc có sẵn trong file không thể thay thế quyết định phê duyệt có chứng cứ. Khi có dữ liệu thật, các tham chiếu đến danh tính, hồ sơ consent và nguồn phải được bảo vệ.
+**This is a governance model, not a legal license.** A `status: approved` field supplied by a client or present in a file cannot replace an evidence-backed approval decision. With real data, references to identities, consent records, and sources must be protected.
 
-## 22. Data contracts: kiểm tra schema trước khi import
+## 22. Data Contracts: Checking Schema Before Import
 
-Một data contract nên gồm:
+A data contract should contain:
 
-- Tên và phiên bản tập dữ liệu;
-- Source owner và recipient owner;
-- Purpose IDs và legal assessment refs;
-- Danh sách trường cho phép, kiểu, ràng buộc, ý nghĩa;
-- Định danh và tenant scope;
-- Phân loại dữ liệu cá nhân/nhạy cảm;
-- Quy tắc từ chối trường mới;
-- Độ mới, chất lượng, chống trùng;
-- Retention và deletion hooks;
-- Cơ chế phối hợp quyền/chỉnh sửa/rút đồng ý;
-- Quyền truy cập ở mỗi sink và nghĩa vụ bên nhận;
-- Thay đổi schema phải qua review trước khi mở rộng luồng.
+- Dataset name and version;
+- Source owner and recipient owner;
+- Purpose IDs and legal assessment refs;
+- Allowed field list, types, constraints, meanings;
+- Identifiers and tenant scope;
+- Personal/sensitive data classification;
+- Rules rejecting new fields;
+- Freshness, quality, deduplication;
+- Retention and deletion hooks;
+- Mechanisms coordinating rights/rectification/consent withdrawal;
+- Access permissions at each sink and recipient obligations;
+- Schema changes must undergo review before expanding the flow.
 
-### 22.1. Ví dụ JSON Schema rút gọn
+### 22.1. Concise JSON Schema Example
 
 ```json
 {
@@ -588,29 +588,29 @@ Một data contract nên gồm:
 }
 ```
 
-Schema này **không tự chứng minh email đã được thu hợp lệ**, không xác thực email đang thuộc về đúng người và không thay thế backend tenant authorization. Trong sản phẩm thật, việc nhận/chuyển trường còn phụ thuộc purpose và điều kiện xử lý.
+This schema **does not prove the email was validly collected**, does not verify the email belongs to the right person, and does not replace backend tenant authorization. In real products, receiving/transferring fields also depends on purpose and processing conditions.
 
-## 23. Staging và quarantine: để kiểm tra, không để tích trữ
+## 23. Staging and Quarantine: For Inspection, Not Hoarding
 
-Một khu vực staging có thể hữu ích **sau khi có cơ sở hợp lệ để tiếp nhận và kiểm tra**. Thiết kế tốt cần:
+A staging area can be useful **after a valid basis exists to receive and inspect**. Good design requires:
 
-- Mã hóa và phân quyền rất hẹp;
-- TTL mặc định và cơ chế tự xóa/hoàn trả;
-- Không cho kết nối thẳng sang CRM, AI hoặc warehouse;
-- Log **metadata tối thiểu** thay vì toàn bộ payload;
-- Tách tài khoản production/data science khỏi vùng kiểm tra;
-- Không đưa file thật vào ticket/chat hoặc laptop cá nhân;
-- Có quy trình xử lý tệp sai nguồn, sai người, quá nhiều trường, bị phát hiện ngoài scope;
-- Bằng chứng trạng thái và kết quả kiểm tra.
+- Encryption and very narrow access rights;
+- Default TTL and automated deletion/return mechanisms;
+- No direct connections to CRM, AI, or warehouse;
+- Logging **minimal metadata** instead of full payloads;
+- Separating production/data-science accounts from inspection zones;
+- Never putting real files in tickets/chat or on personal laptops;
+- Procedures for wrong-source, wrong-person, over-fielded, or out-of-scope files;
+- Evidence of status and inspection results.
 
-**Quarantine không phải giải pháp giữ vô hạn một bộ dữ liệu chưa rõ điều kiện.** Nếu nguồn bị từ chối, cần xử lý bản đã nhận theo quy trình và nghĩa vụ áp dụng, không âm thầm chuyển sang “test dataset”.
+**Quarantine is not a solution for holding a dataset with unclear conditions indefinitely.** If a source is rejected, handle the received copy per workflow and applicable obligations—never quietly convert it into a "test dataset."
 
-## 24. Ví dụ SQL: nhập có scope và chống ghi trùng
+## 24. SQL Example: Scoped Ingestion and Duplicate Prevention
 
-Ví dụ PostgreSQL minh họa một bước **ghi metadata** vào bảng ingestion sau khi những điều kiện nghiệp vụ/pháp lý đã được duyệt. Không dùng SQL để tự phán định rằng nguồn hợp pháp.
+PostgreSQL example illustrating **metadata recording** into an ingestion table after business/legal conditions are approved. Do not use SQL to unilaterally judge that a source is lawful.
 
 ```sql
--- Bảng/khóa giả lập. Không ghi email hay dữ liệu nhạy cảm vào audit.
+-- Hypothetical table/keys. Do not write emails or sensitive data to audit.
 INSERT INTO authorized_partner_imports (
     intake_id,
     partner_id,
@@ -635,15 +635,15 @@ ON CONFLICT (intake_id, source_batch_id)
 DO NOTHING;
 ```
 
-**Điều kiện giả định:** khóa `intake_id` có bản review hợp lệ, token đối tác được xác thực, tenant và purpose đến từ server, source batch không bị tái sử dụng cho nội dung khác. `ON CONFLICT DO NOTHING` giúp hạn chế nhập lặp nhưng không chứng minh toàn bộ quy trình đã idempotent nếu các sink khác đã nhận dữ liệu.
+**Assumed conditions:** `intake_id` has a valid review record, partner token is authenticated, tenant and purpose originate from the server, and `source_batch_id` is not reused for different content. `ON CONFLICT DO NOTHING` helps limit duplicate imports but does not prove the entire pipeline is idempotent if downstream sinks already received data.
 
-### 24.1. Không dùng SQL để ép mọi dữ liệu vào một người
+### 24.1. Do Not Use SQL to Force Everything onto One Person
 
-Khi hai bản ghi chia sẻ email, không chạy `UPDATE accounts SET ... WHERE email = ...` mà không xác minh identity. Cần có khóa theo nguồn/tenant, mapping có chứng cứ và xử lý conflict, không phỏng đoán ghép danh tính.
+When two records share an email, do not run `UPDATE accounts SET ... WHERE email = ...` without identity verification. Require source/tenant-scoped keys, evidence-backed mapping, and conflict handling—not guessed identity merging.
 
-## 25. Ví dụ TypeScript: chính sách tiếp nhận mặc định không mở rộng scope
+## 25. TypeScript Example: Default Deny Scope Expansion Intake Policy
 
-Mã sau minh họa một **cổng kỹ thuật**: chỉ cho qua khi đã có quyết định được chứng thực từ backend và payload phù hợp whitelist. Nó **không tự tạo căn cứ pháp lý** hoặc kết luận của con người.
+The code below illustrates a **technical gate**: allowing through only when an authenticated backend decision exists and the payload matches the allowlist. It **does not create a legal basis** or human conclusion.
 
 ```ts
 type ApprovedIntake = {
@@ -698,17 +698,17 @@ function checkIntake(
 }
 ```
 
-**Giới hạn:**
+**Limitations:**
 
-- `ApprovedIntake` phải được lấy từ registry có chữ ký/quyền nội bộ, không do đối tác tự gửi.
-- `authenticatedSourceOrgId` phải được xác minh qua kênh tin cậy (ví dụ token mTLS/OAuth phù hợp), không chỉ tên trong JSON.
-- `batch.fieldNames` cần được xác nhận từ payload được parse an toàn, không chỉ metadata bên gửi.
-- Chưa kiểm tra nội dung, loại dữ liệu nhạy cảm, giới hạn dung lượng, consent/exception evidence, subject mapping, quality, version schema và retention thực tế.
-- Không dùng thời hạn `expiresAt` thay thế điều kiện pháp lý, thời hạn lưu hay mốc hợp lệ của sự đồng ý.
-- Việc “approved” cho mục đích A không cho phép consumer B dùng data cho mục đích mới.
-- Điều kiện xử lý không cần consent (nếu có và hợp lệ) vẫn cần assessment; không biến cổng này thành “consent=true thì cho mọi trường”.
+- `ApprovedIntake` must be fetched from a signed/internally authorized registry, never submitted by the partner.
+- `authenticatedSourceOrgId` must be verified via a trusted channel (e.g., appropriate mTLS/OAuth token), not just a name in JSON.
+- `batch.fieldNames` must be extracted from a safely parsed payload, not just sender metadata.
+- Does not yet check content, sensitive data types, size limits, consent/exception evidence, subject mapping, quality, schema version, and actual retention.
+- Do not use `expiresAt` as a substitute for legal conditions, retention periods, or consent validity windows.
+- Being "approved" for purpose A does not allow consumer B to use data for a new purpose.
+- Processing conditions not requiring consent (if present and valid) still require assessment; never turn this gate into "if consent=true, allow all fields."
 
-### 25.1. Kiểm thử unit minh họa
+### 25.1. Illustrative Unit Tests
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -765,392 +765,392 @@ describe("third-party intake checks", () => {
 });
 ```
 
-Những test này chỉ kiểm tra **phần nhỏ của cổng kỹ thuật**. Test end-to-end phải xem dữ liệu có thực sự đến đúng sink, không có trường thừa trong log, không tự chia sẻ tới CRM, và có thể sửa/xóa/hạn chế theo quyền được áp dụng.
+These tests verify only a **small slice of the technical gate**. End-to-end tests must confirm data reaches only the right sink, no extra fields appear in logs, nothing auto-shares to CRM, and rectification/erasure/restriction work under applicable rights.
 
-## 26. Đồng bộ cập nhật, rút đồng ý và quyền sau khi đã nhận
+## 26. Synchronizing Updates, Consent Withdrawal, and Rights After Receipt
 
-Một bộ dữ liệu được phép nhận vào thời điểm T có thể không còn được tiếp tục dùng cho cùng hoạt động vào thời điểm T+1.
+A dataset permitted at time T may no longer be usable for the same activity at time T+1.
 
-Ví dụ:
+Example:
 
-1. Trường đối tác gửi thông tin học viên để lập tài khoản.
-2. Học viên phát hiện email sai và gửi yêu cầu chỉnh sửa.
-3. Trường sửa tại nguồn, nền tảng phải đánh giá và thực thi theo vai trò.
-4. Một chiến dịch hoặc hoạt động tùy chọn mà học viên đã đồng ý có thay đổi/rút consent.
-5. Dữ liệu vẫn đang ở queue và processor; nếu chỉ sửa nguồn mà không thông báo các đích, hoạt động có thể tiếp tục dùng trạng thái cũ.
+1. Partner school sends learner details for account provisioning.
+2. Learner discovers an email error and requests rectification.
+3. School fixes it at the source; platform must assess and execute per role.
+4. A campaign or optional activity the learner consented to experiences a consent change/withdrawal.
+5. Data remains in queues and processors; updating only the source without notifying destinations leaves activities running on stale state.
 
-### 26.1. Hợp đồng đồng bộ quyền
+### 26.1. Rights Sync Contract
 
-| Sự kiện | Tác động cần đánh giá |
+| Event | Impact to Evaluate |
 | --- | --- |
-| `SourceDataCorrected` | Cập nhật canonical record và bản sao cần thiết |
-| `SubjectRightRequested` | Tiếp nhận/xác minh, phân loại quyền và scope |
-| `ConsentChanged` | Đánh giá hiệu lực theo mục đích/căn cứ; cập nhật điểm dùng |
-| `ProcessingRestricted` | Hạn chế những pipeline thuộc phạm vi được áp dụng |
-| `ErasureApproved` | Xóa/hạn chế/retention exception trên các đích tương ứng |
-| `SourceDatasetRevoked` | Đánh giá quyền nhận/dùng tiếp, ngừng luồng chưa đủ điều kiện |
-| `PartnerContractEnded` | Đóng kết nối, trả/xóa dữ liệu và xử lý retention hợp lệ |
+| `SourceDataCorrected` | Update canonical record and necessary copies |
+| `SubjectRightRequested` | Receive/verify, classify right and scope |
+| `ConsentChanged` | Assess validity by purpose/basis; update points of use |
+| `ProcessingRestricted` | Restrict pipelines within applicable scope |
+| `ErasureApproved` | Delete/restrict/retention exception on corresponding destinations |
+| `SourceDatasetRevoked` | Assess ongoing receipt/use rights, halt unsubstantiated flows |
+| `PartnerContractEnded` | Close connections, return/delete data, and handle valid retention |
 
-Tên sự kiện là gợi ý kỹ thuật; không dùng event name để kết luận rằng luật bắt buộc xóa toàn bộ dữ liệu trong mọi trường hợp. **Cần phân tích quyền, mục đích và nghĩa vụ độc lập**.
+Event names are technical suggestions; do not use an event name to conclude law mandates deleting all data in every case. **Independent analysis of rights, purposes, and obligations is required.**
 
-### 26.2. Trạng thái cũ từ queue và snapshot
+### 26.2. Stale State from Queues and Snapshots
 
-Một job gửi tin tạo trước lúc rút consent có thể chạy muộn; một import cũ có thể ghi đè trạng thái đã sửa. Cần dùng **phiên bản, thời điểm có hiệu lực, kiểm tra tại điểm dùng, replay controls và idempotency** để ngăn hồi sinh việc xử lý không phù hợp.
+A messaging job queued before consent withdrawal can run late; an old import can overwrite corrected status. Use **versions, effective timestamps, point-of-use checks, replay controls, and idempotency** to prevent resurrecting improper processing.
 
-## 27. Quyền của chủ thể khi không biết bên nhận
+## 27. Subject Rights When Recipients Are Unknown
 
-Khi người dùng hỏi “Các anh lấy số điện thoại của tôi ở đâu?”, hệ thống cần tránh phản hồi chung chung “từ đối tác”. Một hồ sơ provenance cho phép:
+When a user asks "Where did you get my phone number?", avoid a vague answer like "from a partner." A provenance record enables:
 
-- Xác định nguồn/lô và mục đích tiếp nhận;
-- Cung cấp thông tin theo quyền và luật áp dụng;
-- Xác minh bản ghi có đúng người trước khi tiết lộ;
-- Xác định người chịu trách nhiệm nếu dữ liệu sai;
-- Thực hiện quyền xem, cung cấp, sửa, hạn chế, phản đối, rút hoặc xóa khi đáp ứng điều kiện;
-- Chuyển yêu cầu tới processor/bên liên quan theo đúng vai trò;
-- Không tiết lộ thông tin của chủ thể khác trong cùng tệp.
+- Identifying source/batch and receiving purpose;
+- Providing info per statutory rights and applicable law;
+- Verifying the record belongs to the right person before disclosure;
+- Identifying the responsible party if data is wrong;
+- Fulfilling access, copy, rectification, restriction, objection, withdrawal, or erasure when conditions are met;
+- Forwarding requests to processors/relevant parties per roles;
+- Not disclosing other subjects' data from the same file.
 
-### 27.1. Cảnh giác với dữ liệu nhiều người
+### 27.1. Beware Multi-Subject Files
 
-Một trường gửi “Danh sách lớp” có cột tên và email của 40 học viên. Khi A yêu cầu truy cập, không tự xuất lại toàn bộ CSV cho A. Chỉ xác định dữ liệu về A và các thông tin liên quan mà luật cho phép; cân nhắc thông tin người khác, bảo mật và hình thức phản hồi.
+A school sends a "Class Roster" containing names and emails of 40 learners. When A requests access, do not export the entire CSV back to A. Identify only data about A and permissible related information; account for others' data, security, and response format.
 
-### 27.2. Không có provenance là lỗ hổng cần khắc phục
+### 27.2. Missing Provenance Is a Gap to Remediate
 
-Nếu không còn biết nguồn của một batch, không nên tự điền “nguồn đối tác đáng tin” vào audit. Hãy ghi **unresolved**, giảm/hạn chế xử lý khi cần, điều tra trong phạm vi hợp pháp và cập nhật biện pháp kiểm soát. Không thể chứng minh nguồn khác với chứng minh nguồn hợp lệ.
+If a batch's source is unknown, do not fill in "trusted partner source" in the audit log. Record **unresolved**, reduce/restrict processing when needed, investigate lawfully, and update controls. Being unable to prove the source differs from proving a valid source.
 
-## 28. Lưu giữ, sao lưu và chấm dứt nguồn
+## 28. Retention, Backups, and Source Termination
 
-Nguồn bên thứ ba thường tạo thêm nhiều bản sao:
+Third-party sources commonly create extra copies:
 
-- File nhận ở portal;
+- File received at portal;
 - Staging/import table;
 - Canonical record;
-- Search index và cache;
+- Search index and cache;
 - Analytics warehouse/feature store;
-- File export cho hỗ trợ/BI;
-- Queue, dead-letter queue và log;
-- Backup/snapshot;
-- Nhà cung cấp tiếp nhận ở downstream.
+- Export files for support/BI;
+- Queues, dead-letter queues, and logs;
+- Backups/snapshots;
+- Downstream receiving providers.
 
-### 28.1. Vòng đời của một batch dữ liệu
+### 28.1. Lifecycle of a Data Batch
 
-| Giai đoạn | Kiểm soát |
+| Stage | Controls |
 | --- | --- |
-| Trước nhận | Căn cứ, mục đích, schema, hợp đồng, retention |
-| Nhận | Xác thực nguồn, kiểm tra chống tệp độc hại, quota |
-| Xác minh | Chất lượng, provenance, tenant và dữ liệu thừa |
-| Sử dụng | Quyền, purpose binding, notice và kiểm soát tiếp |
-| Đồng bộ | Sửa/rút/xóa/hạn chế theo điều kiện |
-| Kết thúc | Xóa/hoàn trả/hạn chế phần phải xử lý; giữ phần có nghĩa vụ |
-| Sao lưu/khôi phục | Restore không làm quay lại dữ liệu đã xử lý quyền sai phạm vi |
-| Kiểm toán | Bằng chứng tối thiểu, retention của bằng chứng riêng |
+| Pre-receipt | Basis, purpose, schema, contract, retention |
+| Receipt | Source auth, malware checks, quotas |
+| Verification | Quality, provenance, tenant, and excess data |
+| Use | Access control, purpose binding, notice, downstream controls |
+| Sync | Rectify/withdraw/erase/restrict per conditions |
+| Termination | Delete/return/restrict what must be handled; retain obliged parts |
+| Backup/restore | Restore does not reintroduce out-of-scope rights-processed data |
+| Audit | Minimal evidence, separate retention for evidence |
 
-**Đừng lưu vô thời hạn file gốc chỉ để “có bằng chứng”.** Bằng chứng có thể là thông tin về batch/schema/source/policy và bản xác nhận có kiểm soát, thay vì giữ mọi bản ghi cá nhân. Nhưng cũng không tự hủy phần cần giữ theo nghĩa vụ hợp lệ; phải xét từng loại dữ liệu và mục đích.
+**Do not retain raw source files indefinitely just "for proof."** Evidence can be batch/schema/source/policy metadata and controlled confirmations rather than keeping every personal record. Conversely, do not destroy data required to be kept under valid obligations; evaluate each data category and purpose.
 
-## 29. Chuyển dữ liệu xuyên biên giới và bên nhận tiếp theo
+## 29. Cross-Border Transfers and Onward Recipients
 
-Một tổ chức tại Việt Nam có thể nhận dữ liệu từ đối tác ở nước khác hoặc xử lý qua vendor/cloud ở nước ngoài. Cần kiểm tra:
+An organization in Vietnam may receive data from overseas partners or process via foreign vendors/clouds. Check:
 
-- Nơi chủ thể cư trú và luật có phạm vi áp dụng;
-- Ai là bên cung cấp, bên nhận, processor/controller độc lập;
-- Vị trí lưu, xử lý, backup và hỗ trợ từ xa;
-- Bên nhận tiếp theo/subprocessor và quyền truy cập xuyên biên giới;
-- Điều kiện, hồ sơ, ngoại lệ hoặc bảo đảm chuyển dữ liệu theo luật áp dụng;
-- Minh bạch với chủ thể, quyền và phối hợp khi cần;
-- Cơ chế xử lý yêu cầu/xóa khi hợp đồng kết thúc.
+- Where subjects reside and which laws apply in scope;
+- Who acts as provider, recipient, processor/independent controller;
+- Storage, processing, backup, and remote support locations;
+- Onward recipients/subprocessors and cross-border access permissions;
+- Transfer conditions, dossiers, exceptions, or safeguards under applicable law;
+- Transparency to subjects, rights, and coordination when needed;
+- Request/erasure handling when contracts terminate.
 
-**Không suy từ việc sử dụng TLS, data center “có chứng nhận” hoặc hợp đồng DPA rằng đã đáp ứng mọi điều kiện chuyển dữ liệu.** GDPR Chương V và pháp luật Việt Nam có cơ chế/điều kiện riêng; việc cần hồ sơ hoặc thủ tục cụ thể phải được đánh giá theo hoạt động thực tế.
+**Do not infer from using TLS, "certified" data centers, or a DPA that all data transfer conditions are satisfied.** GDPR Chapter V and Vietnamese law have distinct mechanisms/conditions; specific dossiers or procedures must be assessed against actual operations.
 
-## 30. Đánh giá tác động quyền riêng tư khi thu từ nguồn thứ ba
+## 30. Privacy Impact Assessment for Third-Party Sources
 
-Một đánh giá có cấu trúc nên được kích hoạt khi:
+A structured assessment should be triggered when:
 
-- Nhận tập dữ liệu mới hoặc có nguồn chưa từng được kiểm tra;
-- Mở rộng từ tài khoản học sang điểm, sức khỏe, trẻ em hoặc dữ liệu nhạy cảm;
-- Mua dữ liệu từ broker hoặc scrape quy mô lớn;
-- Kết hợp thông tin từ nhiều trường/đối tác để xây hồ sơ chung;
-- Dùng dữ liệu nguồn để huấn luyện AI hoặc đưa ra quyết định ảnh hưởng đáng kể;
-- Thêm processor, controller nhận dữ liệu hoặc chuyển vùng xử lý;
-- Thay đổi mục đích, thời hạn lưu hoặc cơ chế thực hiện quyền;
-- Dữ liệu có chất lượng kém nhưng ảnh hưởng điều kiện học bổng/chứng chỉ;
-- Nguồn/consent không thể chứng minh hoặc đã có khiếu nại.
+- Receiving a new dataset or previously unvetted source;
+- Expanding from learning accounts to grades, health, children, or sensitive data;
+- Buying broker data or conducting large-scale scraping;
+- Combining data from multiple schools/partners to build unified profiles;
+- Using source data to train AI or make decisions with significant impact;
+- Adding processors, receiving controllers, or changing processing regions;
+- Changing purposes, retention periods, or rights-fulfillment mechanisms;
+- Data quality is poor yet affects scholarship/certificate eligibility;
+- Provenance/consent cannot be proven or complaints have occurred.
 
-Ở Việt Nam, xem nghĩa vụ **hồ sơ đánh giá tác động xử lý dữ liệu cá nhân** theo Luật 91/2025 và Nghị định 356/2025 trong các trường hợp áp dụng. Với GDPR, đánh giá yêu cầu **DPIA theo Điều 35** khi loại hoạt động có khả năng tạo rủi ro cao; không coi hai thủ tục là một.
+In Vietnam, review obligations for a **Personal Data Processing Impact Assessment dossier** under Law 91/2025 and Decree 356/2025 where applicable. Under GDPR, evaluate **DPIA requirements under Article 35** when processing is likely to result in high risk; do not treat the two procedures as identical.
 
-### 30.1. Ma trận rủi ro minh họa
+### 30.1. Illustrative Risk Matrix
 
-| Rủi ro | Hậu quả với chủ thể | Biện pháp giảm |
+| Risk | Consequence to Subject | Mitigation |
 | --- | --- | --- |
-| Nguồn không chứng minh được điều kiện | Dữ liệu bị dùng khi chưa có cơ sở | Từ chối đầu vào, nguồn/chứng cứ review |
-| Mục đích thứ cấp không công bố | Mất kiểm soát, quảng cáo ngoài kỳ vọng | Purpose registry, notice, gate ở sink |
-| Dữ liệu trẻ em/nhạy cảm thừa | Tác động nặng, tăng khả năng lộ | Whitelist và bảo vệ theo trường hợp |
-| Ghép nhầm định danh | Lộ điểm/tài khoản người khác | Tenant-scoped identity, manual conflict |
-| Dữ liệu cũ/sai | Quyết định học vụ không chính xác | Source-of-truth, quality/correction flow |
-| Không đồng bộ rút đồng ý | Tiếp tục xử lý ngoài phạm vi | Event/version, point-of-use checks |
-| File gốc bị sao chép | Bản sao không kiểm soát | Upload portal, TTL, hạn quyền |
-| Vendor không phối hợp quyền | Không sửa/xóa đủ đích | Contract, evidence và reconciliation |
-| Backfill làm dữ liệu tái sinh | Yêu cầu quyền mất hiệu lực thực tế | Deletion/restriction registry, restore test |
+| Source cannot prove conditions | Data used without basis | Reject intake, source/evidence review |
+| Undisclosed secondary purpose | Loss of control, unexpected ads | Purpose registry, notice, sink gates |
+| Excess children's/sensitive data | Severe impact, increased exposure risk | Allowlists and case-specific safeguards |
+| Mis-merged identity | Exposure of someone else's grades/account | Tenant-scoped identity, manual conflicts |
+| Stale/inaccurate data | Inaccurate academic decisions | Source-of-truth, quality/correction flow |
+| Unsynchronized consent withdrawal | Continued out-of-scope processing | Events/versions, point-of-use checks |
+| Raw file copied widely | Uncontrolled copies | Upload portal, TTL, access limits |
+| Vendor uncooperative on rights | Incomplete edit/deletion across targets | Contracts, evidence, and reconciliation |
+| Backfill resurrects data | Rights requests rendered ineffective | Deletion/restriction registry, restore tests |
 
-Một bảng rủi ro không đủ nếu chưa có **owner, deadline, bằng chứng và quyết định rủi ro còn lại**.
+A risk table is insufficient without **owners, deadlines, evidence, and residual-risk decisions**.
 
-## 31. Giám sát sau khi mở kết nối
+## 31. Post-Connection Monitoring
 
-Ngay cả tích hợp được duyệt có thể thay đổi: đối tác thêm cột mới, SDK thay payload, schema version không khớp, consent registry đổi hoặc nguồn mở rộng đối tượng.
+Even approved integrations can drift: partners add columns, SDKs change payloads, schema versions mismatch, consent registries change, or sources expand audiences.
 
-Theo dõi:
+Monitor:
 
-- Số batch theo nguồn và purpose;
-- Số lần bị từ chối vì trường ngoài whitelist;
-- Dữ liệu ngoài tenant và bản ghi trùng/không xác minh được;
-- Thay đổi loại dữ liệu hoặc độ nhạy;
-- Số nguồn thiếu metadata hoặc legal review hết hiệu lực;
-- Những trường hợp consent/status bị lệch;
-- Tỷ lệ bản ghi có provenance có thể kiểm chứng;
-- Yêu cầu quyền không tra lại được nguồn;
-- Số recipient/region mới hoặc thời hạn lưu thay đổi;
-- Thời gian xử lý ngoại lệ và bằng chứng khắc phục.
+- Batch counts by source and purpose;
+- Rejections due to out-of-allowlist fields;
+- Out-of-tenant data and duplicate/unverified records;
+- Changes in data types or sensitivity;
+- Sources missing metadata or with expired legal reviews;
+- Consent/status mismatches;
+- Percentage of records with verifiable provenance;
+- Rights requests untraceable to source;
+- New recipients/regions or retention changes;
+- Exception handling times and remediation evidence.
 
-**Tránh dùng giám sát privacy để thu thêm nội dung cá nhân vào log.** Ưu tiên thống kê metadata, dữ liệu thử nghiệm, sampling có phân quyền và audit kết quả.
+**Avoid using privacy monitoring to log extra personal content.** Favor metadata statistics, synthetic test data, permissioned sampling, and audit outcomes.
 
-### 31.1. Quy tắc dừng kết nối
+### 31.1. Connection Kill-Switch Rules
 
-Nên có owner và điều kiện **pause/suspend** nếu phát hiện:
+Have an owner and **pause/suspend** conditions upon detecting:
 
-- Một nguồn đưa dữ liệu chưa có điều kiện hợp lệ;
-- Xuất hiện trường nhạy cảm trái contract;
-- Nhà cung cấp phát dữ liệu sang bên nhận chưa được review;
+- A source sending data without valid conditions;
+- Sensitive fields violating the contract;
+- Provider sending data to an unreviewed recipient;
 - Cross-tenant leakage;
-- Không còn cơ chế thực hiện quyền trong phạm vi bắt buộc;
-- Mục đích xử lý đã thay đổi nhưng dataflow tiếp tục chạy;
-- Chứng cứ quan trọng không thể xác minh và rủi ro cần chặn theo quy trình.
+- Loss of rights-fulfillment mechanisms within mandatory scope;
+- Processing purpose changed while data flow keeps running;
+- Critical evidence unverifiable and risk requires blocking per process.
 
-Dừng đúng luồng cần thiết và giữ bằng chứng tối thiểu; không tùy ý xóa dữ liệu cần bảo toàn để điều tra hoặc nghĩa vụ khác.
+Halt the necessary flow and preserve minimal evidence; never arbitrarily delete data needed for investigation or other obligations.
 
-## 32. Ma trận kiểm thử thu thập từ bên thứ ba
+## 32. Third-Party Collection Test Matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| THIRD-01 | Đối tác gửi danh sách đúng scope, nguồn đã duyệt | Chỉ trường đã duyệt đi vào sink phù hợp |
-| THIRD-02 | Không có hồ sơ provenance | Không nhập vào luồng production; mở review |
-| THIRD-03 | Có hợp đồng nhưng mục đích chưa rõ | Không suy hợp đồng là lawful condition |
-| THIRD-04 | CSV thêm cột sức khỏe không khai báo | Chặn trường/batch, đánh giá rủi ro |
-| THIRD-05 | Người nhận có `consent=true` nhưng không có version/scope | Không tự cho phép xử lý dựa trên cờ đó |
-| THIRD-06 | Consent cho hội thảo A được dùng tiếp thị khóa B | Chặn purpose mismatch, review riêng |
-| THIRD-07 | Chủ thể đã rút consent mục đích đang xét | Áp dụng trạng thái có hiệu lực |
-| THIRD-08 | Nguồn chia sẻ theo ngoại lệ pháp lý | Có đánh giá đúng điều kiện/giới hạn, không giả yêu cầu consent nếu không áp dụng |
-| THIRD-09 | Im lặng được nguồn gắn `agreed` | Không tự công nhận đồng ý hợp lệ |
-| THIRD-10 | Đối tác đưa dữ liệu của trẻ | Kiểm tra điều kiện bảo vệ và quyền đại diện |
-| THIRD-11 | File chứa ngày sinh/điểm không cần ghi danh | Giảm data ở nguồn, không nhập trường thừa |
-| THIRD-12 | Một batch lẫn hai tenant | Từ chối/tách theo quy trình được duyệt; không import chéo |
-| THIRD-13 | Cùng email của hai học viên | Không tự merge danh tính |
-| THIRD-14 | Email cũ được gán cho người mới | Kiểm tra độ mới và nguồn có thẩm quyền |
-| THIRD-15 | Điểm nhận từ đối tác khác nguồn chứng chỉ | Ghi conflict, yêu cầu đối soát |
-| THIRD-16 | Dữ liệu trong ghi chú tự do chứa thông tin người khác | Không tự đưa cả ghi chú vào hồ sơ học viên |
-| THIRD-17 | API token đối tác bị giả mạo | Từ chối nguồn không xác thực |
-| THIRD-18 | Webhook lặp lại cùng batch | Không tạo hàng trùng/bản sao không cần |
-| THIRD-19 | Webhook replay quá hạn | Phát hiện timestamp/nonce/signature nếu áp dụng |
-| THIRD-20 | API chỉ lấy trang đầu, bỏ phần còn lại | Trạng thái partial, không tuyên bố đồng bộ xong |
-| THIRD-21 | Schema version mới thêm field | Gate yêu cầu review trước |
-| THIRD-22 | Worker tự đổi purpose từ ghi danh sang CRM | Policy phía server chặn |
-| THIRD-23 | Consumer mới đọc topic nguồn mà không review | ACL/purpose policy chặn |
-| THIRD-24 | Dữ liệu gửi qua vendor không rõ region | Bắt buộc đánh giá vị trí/transfer liên quan |
-| THIRD-25 | Bản nhập đi vào staging không có TTL | Kiểm thử retention fail |
-| THIRD-26 | Payload bị ghi đầy đủ vào error log | Giới hạn log/redaction trước gửi |
-| THIRD-27 | Một trường công khai được dùng để mua lead | Kiểm tra nguồn/mục đích/điều kiện, không mặc định hợp lệ |
-| THIRD-28 | Data broker không biết nguồn gốc | Không đưa vào production, rà soát/loại nguồn |
-| THIRD-29 | Chủ thể hỏi lấy số điện thoại từ đâu | Tra provenance và phản hồi đúng phạm vi |
-| THIRD-30 | Yêu cầu xem dữ liệu của một học viên | Không xuất toàn bộ danh sách lớp |
-| THIRD-31 | Chủ thể sửa email ở nguồn | Đồng bộ theo trách nhiệm, không ghi lại email sai |
-| THIRD-32 | Source thay đổi consent, queue chưa cập nhật | Point-of-use guard kiểm tra trạng thái hợp lệ |
-| THIRD-33 | Yêu cầu xóa đã hoàn tất ở nguồn nhưng còn CRM | Đối soát các đích được áp dụng trước kết luận |
-| THIRD-34 | Restore backup tái tạo dữ liệu đã xóa/hạn chế | Khôi phục có rule áp dụng quyền sau snapshot |
-| THIRD-35 | Bên gửi báo “đã gửi yêu cầu xóa” | Không nhầm với bên nhận đã hoàn tất |
-| THIRD-36 | Processor và controller độc lập bị gộp vai trò | Review chính xác trách nhiệm từng bên |
-| THIRD-37 | Hợp đồng vendor chấm dứt | Ngừng endpoint, xử lý trả/xóa/giữ theo điều kiện |
-| THIRD-38 | Điều 14 GDPR áp dụng mà không có nguồn trong notice | Phát hiện thiếu thông tin và thời điểm cung cấp |
-| THIRD-39 | Mục đích mới được phê duyệt nhưng file cũ có nguồn không phù hợp | Đánh giá lại khả năng tiếp tục dùng, không suy mở rộng |
-| THIRD-40 | Đã pass unit test nhưng network cho thấy chia sẻ ngoài scope | Runtime test fail; chặn và khắc phục |
-| THIRD-41 | Đối tác gửi sai checksum hoặc file không toàn vẹn | Từ chối, điều tra không tự sửa bằng đoán |
-| THIRD-42 | Bên nhận không thể tìm bản ghi theo subject ID khi có yêu cầu | Yêu cầu giải pháp mapping/rights trước vận hành |
-| THIRD-43 | Data warehouse chỉ có pseudonym | Đánh giá khả năng liên kết, không mặc định là ẩn danh |
-| THIRD-44 | Nội dung dữ liệu bị huấn luyện AI cho mục đích khác | Chặn/đánh giá riêng dataflow, vendor và quyền |
-| THIRD-45 | Một lô có hàng trùng nhưng idempotency dùng email | Sửa dedupe theo source/batch/tenant và version |
-| THIRD-46 | Tổ chức tiếp nhận file chưa đủ điều kiện rồi để “quarantine vĩnh viễn” | Không chấp nhận cách xử lý tiếp nhận ngoài điều kiện |
-| THIRD-47 | Một yêu cầu quyền liên quan dữ liệu nhiều bên | Phối hợp đúng vai trò, không tiết lộ người khác |
-| THIRD-48 | Báo cáo tổng hợp số batch thành công 100% nhưng 1 nguồn không rõ provenance | Không tuyên bố đủ compliance; xử lý điểm mù |
+| THIRD-01 | Partner sends in-scope roster from approved source | Only approved fields enter appropriate sink |
+| THIRD-02 | Missing provenance record | Do not ingest to production; open review |
+| THIRD-03 | Contract exists but purpose unclear | Do not treat contract as lawful condition |
+| THIRD-04 | CSV adds undeclared health column | Block field/batch, assess risk |
+| THIRD-05 | Record has `consent=true` without version/scope | Do not allow processing on that flag alone |
+| THIRD-06 | Consent for Seminar A used to market Course B | Block purpose mismatch, separate review |
+| THIRD-07 | Subject withdrew consent for target purpose | Apply effective state |
+| THIRD-08 | Source shares under statutory exception | Assess exact conditions/limits, do not fake consent requirement if inapplicable |
+| THIRD-09 | Silence marked `agreed` by source | Do not recognize as valid consent |
+| THIRD-10 | Partner supplies children's data | Check protective conditions and representative authority |
+| THIRD-11 | File contains DOB/grades unneeded for enrollment | Minimize at source, do not import excess fields |
+| THIRD-12 | One batch mixes two tenants | Reject/split per approved process; no cross-import |
+| THIRD-13 | Two learners share same email | Do not auto-merge identities |
+| THIRD-14 | Old email reassigned to a new person | Verify freshness and authoritative source |
+| THIRD-15 | Score from partner conflicts with certifier source | Record conflict, require reconciliation |
+| THIRD-16 | Free-text notes contain third-party info | Do not dump entire note into learner profile |
+| THIRD-17 | Partner API token spoofed | Reject unauthenticated source |
+| THIRD-18 | Webhook repeats same batch | No duplicate rows/unneeded copies |
+| THIRD-19 | Expired webhook replay | Detect timestamp/nonce/signature where applicable |
+| THIRD-20 | API fetches only first page, drops rest | Mark partial status, do not declare sync complete |
+| THIRD-21 | New schema version adds field | Gate requires prior review |
+| THIRD-22 | Worker switches purpose from enrollment to CRM | Server-side policy blocks |
+| THIRD-23 | New consumer reads source topic without review | ACL/purpose policy blocks |
+| THIRD-24 | Data sent via vendor with unclear region | Require assessment of location/relevant transfers |
+| THIRD-25 | Import enters staging with no TTL | Retention test fails |
+| THIRD-26 | Full payload logged in error log | Limit logs/redaction before emission |
+| THIRD-27 | Public directory used to buy leads | Check source/purpose/conditions, not valid by default |
+| THIRD-28 | Data broker does not know original source | Keep out of production, review/drop source |
+| THIRD-29 | Subject asks where phone number came from | Trace provenance and reply within scope |
+| THIRD-30 | Access request for one learner | Do not export entire class roster |
+| THIRD-31 | Subject updates email at source | Sync per responsibility, do not overwrite with old email |
+| THIRD-32 | Source updates consent, queue not yet updated | Point-of-use guard checks current valid state |
+| THIRD-33 | Erasure completed at source but remains in CRM | Reconcile applicable sinks before concluding |
+| THIRD-34 | Backup restore resurrects erased/restricted data | Restore applies post-snapshot rights rules |
+| THIRD-35 | Sender reports "deletion request sent" | Do not confuse with recipient completion |
+| THIRD-36 | Processor and independent controller roles conflated | Accurately review each party's responsibilities |
+| THIRD-37 | Vendor contract terminates | Close endpoints, return/delete/retain per conditions |
+| THIRD-38 | GDPR Art. 14 applies without source in notice | Flag missing info and delivery timing |
+| THIRD-39 | New purpose approved but old file lacks suitable source | Reassess ongoing usability, do not infer expansion |
+| THIRD-40 | Unit tests pass yet network shows out-of-scope sharing | Runtime test fails; block and remediate |
+| THIRD-41 | Partner sends wrong checksum or corrupted file | Reject, investigate rather than guessing fixes |
+| THIRD-42 | Recipient cannot look up records by subject ID on request | Require mapping/rights solution pre-launch |
+| THIRD-43 | Data warehouse holds only pseudonyms | Assess linkability, do not assume anonymous |
+| THIRD-44 | Data content trained into AI for another purpose | Block/assess dataflow, vendor, and rights separately |
+| THIRD-45 | Batch has duplicates but idempotency keys on email | Fix dedupe by source/batch/tenant and version |
+| THIRD-46 | Org accepts unqualified file and leaves in "permanent quarantine" | Reject unconditioned intake practice |
+| THIRD-47 | Rights request spans multi-party data | Coordinate per roles, do not expose others |
+| THIRD-48 | Report claims 100% batch success while 1 source lacks provenance | Do not declare full compliance; fix blind spot |
 
-**Cách thực hiện:** test bằng dữ liệu tổng hợp và các tenant giả lập, ghi điều kiện trước, policy/version, expected sink, runtime flow, evidence và bước khắc phục. Một mã HTTP 200 hoặc kết quả parse CSV đúng **không chứng minh lawful intake**.
+**How to execute:** test using synthetic data and mock tenants, documenting preconditions, policy/version, expected sink, runtime flow, evidence, and remediation steps. An HTTP 200 code or valid CSV parse **does not prove lawful intake**.
 
-## 33. Case study: trường gửi danh sách học viên để tạo khóa bồi dưỡng
+## 33. Case Study: School Sends Learner Roster to Provision a Refresher Course
 
-### 33.1. Bối cảnh
+### 33.1. Context
 
-Một trường X ký hợp đồng sử dụng nền tảng học trực tuyến A cho khóa kỹ năng. Trường gửi tệp gồm:
+School X contracts with online learning platform A for a skills course. The school sends a file containing:
 
 - `schoolStudentId`;
-- Họ tên, email và số điện thoại;
-- Ngày sinh đầy đủ;
-- Điểm các môn năm trước;
-- Ghi chú về sức khỏe và hoàn cảnh gia đình;
-- Cột “đã đồng ý chia sẻ = YES”.
+- Full name, email, and phone number;
+- Full date of birth;
+- Prior-year subject grades;
+- Notes on health and family circumstances;
+- A column "shared consent = YES."
 
-Yêu cầu nghiệp vụ chính của nền tảng: **tạo tài khoản, ghi danh khóa học, gửi thông báo lịch và cấp chứng chỉ**. Marketing muốn dùng số điện thoại/email để gửi ưu đãi. Data Team muốn ghép điểm với hồ sơ quảng cáo để dự đoán khả năng mua khóa mới.
+The platform's primary business need: **create accounts, enroll in the course, send schedule notices, and issue certificates**. Marketing wants to use phone/email to send promo offers. The Data Team wants to join grades with ad profiles to predict future course purchases.
 
-### 33.2. Phân tích đúng phạm vi
+### 33.2. Properly Scoped Analysis
 
-| Thành phần | Câu hỏi | Quyết định đề xuất để đánh giá |
+| Element | Question | Proposed Decision for Assessment |
 | --- | --- | --- |
-| Vai trò | A xử lý theo chỉ dẫn X hay quyết định mục đích riêng? | Phân định từng hoạt động; không gộp chung |
-| Mục đích ghi danh | Cần những trường nào? | Chỉ mã theo trường, tên/email nếu thực sự cần |
-| Ngày sinh | Cần tuổi hay ngày tháng đầy đủ? | Không nhận full DOB nếu không có nhu cầu/điều kiện |
-| Điểm năm trước | Có cần cấp tài khoản khóa kỹ năng? | Không truyền cho mục đích ghi danh |
-| Ghi chú sức khỏe | Có thuộc dữ liệu nhạy cảm? | Không gửi mặc định; đánh giá trường hợp riêng nếu cần |
-| Consent = YES | Ai đồng ý, nội dung gì, lúc nào? | Chưa đủ bằng chứng; kiểm tra chứng cứ/ngoại lệ phù hợp |
-| Tiếp thị | Có phải mục đích riêng? | Không dùng mặc định từ file nhập |
-| AI/analytics | Có cần dữ liệu cá nhân chi tiết? | Tách purpose, dùng dữ liệu giả lập/tổng hợp khi thử |
-| Thông báo | Học viên biết ai nhận dữ liệu không? | Xác minh minh bạch/kênh quyền theo luật |
-| Vòng đời | Khi hết khóa, dữ liệu xử lý sao? | Retention/rights theo mục đích và hợp đồng |
+| Role | Does A process under X's instructions or decide its own purposes? | Differentiate per activity; do not lump together |
+| Enrollment purpose | Which fields are needed? | Only school-scoped ID, name/email if truly needed |
+| Date of birth | Is age or full date needed? | Do not accept full DOB without need/conditions |
+| Prior-year grades | Needed to provision a skills-course account? | Do not transmit for enrollment purpose |
+| Health notes | Sensitive data? | Do not send by default; evaluate separately if needed |
+| Consent = YES | Who consented, to what, when? | Insufficient evidence; verify proper proof/exceptions |
+| Marketing | Separate purpose? | Do not use by default from imported file |
+| AI/analytics | Detailed personal data needed? | Separate purpose, use mock/synthetic data for testing |
+| Notice | Do learners know who receives data? | Verify transparency/rights channels per law |
+| Lifecycle | When course ends, how is data handled? | Retention/rights per purpose and contract |
 
-### 33.3. Thiết kế cải tiến
+### 33.3. Improved Design
 
-1. X nhận **schema** chỉ chứa trường phục vụ khóa, kèm purpose và tenant.
-2. Hai bên xác định vai trò, điều kiện chuyển–nhận và chứng cứ cần thiết.
-3. A xây cổng tiếp nhận yêu cầu, **không cấp quyền cho Marketing đọc raw import**.
-4. Nếu file có trường sức khỏe hoặc ngoài chương trình, chặn/không nhập và ghi xử lý phù hợp.
-5. Bản ghi được gắn provenance, khóa theo nguồn và tenant; không tự merge theo email.
-6. Thông tin chủ thể và kênh quyền được tổ chức theo luật thực sự áp dụng.
-7. Vendor gửi email nếu có chỉ nhận trường cần thiết và nghĩa vụ tương ứng.
-8. Dữ liệu tiếp thị/AI chỉ được thêm nếu có **đánh giá và điều kiện riêng**.
-9. X/A có quy trình đồng bộ sửa, thay đổi lựa chọn, hạn chế, xóa/giữ theo trách nhiệm.
-10. Có test runtime, backup/restore và đối soát khi khóa kết thúc.
+1. X receives a **schema** containing only course-serving fields, plus purpose and tenant.
+2. Both parties define roles, transfer–receipt conditions, and required evidence.
+3. A builds an intake gate and **does not grant Marketing read access to raw imports**.
+4. If the file has health or out-of-program fields, block/exclude from import and record proper handling.
+5. Records carry provenance, keyed by source and tenant; no auto-merging by email.
+6. Subject notices and rights channels are organized per truly applicable law.
+7. Email vendor (if used) receives only necessary fields under corresponding obligations.
+8. Marketing/AI data is added only upon **separate assessment and conditions**.
+9. X and A maintain sync workflows for rectification, choice changes, restriction, and erasure/retention per responsibilities.
+10. Runtime, backup/restore, and end-of-course reconciliation tests are in place.
 
-### 33.4. Khi nào được kết luận intake sẵn sàng?
+### 33.4. When Can Intake Be Declared Ready?
 
-**Không phải** khi file “import không lỗi”. Cần bằng chứng rằng **nguồn, mục đích, vai trò, điều kiện xử lý, schema, nơi dùng, thông báo, quyền và lưu giữ** đã được xem xét và những điểm bắt buộc đã đạt. Những mục đích mới như quảng cáo hoặc AI không được “ăn theo” quyết định cho ghi danh.
+**Not** when the file "imports without errors." Evidence is needed that **source, purpose, roles, processing conditions, schema, destinations, notices, rights, and retention** were reviewed and mandatory gates passed. New purposes like ads or AI must not "piggyback" on the enrollment decision.
 
-## 34. Phản mẫu cần tránh
+## 34. Anti-Patterns to Avoid
 
-| Phản mẫu | Hậu quả | Thay bằng |
+| Anti-Pattern | Consequence | Replace With |
 | --- | --- | --- |
-| “Partner gửi tức là được phép” | Bỏ qua nguồn và quyền tiếp nhận | Provenance và legal/purpose review |
-| “Có DPA nghĩa là được marketing” | Lẫn processor với controller/mục đích | Phân vai và đánh giá từng hoạt động |
-| “Đối tác đã hỏi consent đâu đó” | Không biết phạm vi/thời điểm | Chứng cứ consent nếu sử dụng căn cứ đó |
-| “Consent=true là đủ” | Dễ giả/lỗi thời hoặc thiếu mục đích | Notice version, scope, status, mapping |
-| “Dữ liệu công khai thì miễn quản lý” | Thu và tái dùng ngoài bối cảnh | Phân tích mục đích/điều kiện/notice |
-| “Mua dữ liệu đã làm sạch là ẩn danh” | Có thể còn liên kết đến cá nhân | Đánh giá định danh và kỹ thuật |
-| “Nhận hết để phòng cần” | Overcollection và retention | Schema whitelist ở nguồn |
-| “Quarantine thì xử lý gì cũng hợp lệ” | Giữ dữ liệu không có căn cứ | Kiểm tra trước tiếp nhận; TTL khi được phép |
-| “Đã mã hóa file nên không phải dữ liệu cá nhân” | Bỏ qua trách nhiệm và quyền | Phân loại đúng, giảm dữ liệu |
-| “Email là ID duy nhất” | Ghép sai người và cross-tenant | Scoped ID, mapping có xác minh |
-| “File nhập xong có thể giữ mãi” | Bản sao vô hạn và lộ dữ liệu | Retention/return/delete policy |
-| “Sửa ở bảng chính là xong” | Cache/warehouse/vendor còn sai | Data lineage và reconciliation |
-| “Nút tắt consent ở UI là đủ” | Queue/worker tiếp tục dùng | Policy enforcement tại điểm dùng |
-| “Vendor thông báo đã nhận = đã xóa” | Kết luận sai trạng thái | Xác nhận và đối soát |
-| “Luật GDPR Điều 14 áp dụng như nhau ở mọi nước” | Nhầm khung pháp lý | Ánh xạ luật và điều kiện áp dụng |
-| “Chỉ kiểm tra file hợp schema” | Thiếu tính hợp pháp và công bằng | Multi-layer intake gate |
+| "Partner sent it so it's permitted" | Ignores provenance and intake rights | Provenance and legal/purpose review |
+| "Having a DPA means we can market" | Confuses processor with controller/purposes | Role separation and per-activity review |
+| "Partner asked consent somewhere" | Unknown scope/timing | Consent evidence if relying on that basis |
+| "Consent=true suffices" | Easily forged/stale or lacks purpose | Notice version, scope, status, mapping |
+| "Public data is exempt from governance" | Collected and reused out of context | Purpose/condition/notice analysis |
+| "Purchased clean data is anonymous" | May remain linkable to individuals | Identifiability and technical assessment |
+| "Take everything just in case" | Overcollection and retention | Schema allowlist at source |
+| "Quarantine permits any handling" | Holding data without basis | Pre-intake checks; TTL when permitted |
+| "Encrypted file isn't personal data" | Ignores obligations and rights | Proper classification, data minimization |
+| "Email is a unique ID" | Mis-merging people and cross-tenant leaks | Scoped ID, verified mapping |
+| "Imported files can stay forever" | Unbounded copies and exposure | Retention/return/delete policy |
+| "Fixing the main table is enough" | Cache/warehouse/vendors stay wrong | Data lineage and reconciliation |
+| "Turning off UI consent toggle suffices" | Queues/workers keep using data | Policy enforcement at point of use |
+| "Vendor acknowledged = deleted" | Wrong status conclusion | Verification and reconciliation |
+| "GDPR Art. 14 applies identically everywhere" | Confuses legal frameworks | Map applicable law and conditions |
+| "Check only schema validity" | Lacks lawfulness and fairness | Multi-layer intake gate |
 
-## 35. Checklist trước khi thu thập dữ liệu từ bên thứ ba
+## 35. Checklist Before Third-Party Data Collection
 
-- [ ] Xác định loại hoạt động và chiều truyền dữ liệu: nhận từ nguồn nào, về tổ chức nào.
-- [ ] Xác minh nguồn gốc ban đầu và chuỗi chuyển giao theo mức cần thiết.
-- [ ] Phân định vai trò controller/processor/bên kiểm soát và bên nhận độc lập.
-- [ ] Đánh giá riêng điều kiện **bên gửi được chia sẻ** và **bên nhận được thu/xử lý**.
-- [ ] Xác định mục đích cụ thể, tính cần thiết và khác biệt với mục đích của nguồn.
-- [ ] Kiểm tra consent đúng phạm vi hoặc ngoại lệ/căn cứ khác khi áp dụng, không tự suy.
-- [ ] Có thông tin cho chủ thể theo pháp luật, nguồn dữ liệu và kênh liên hệ.
-- [ ] Dữ liệu nhạy cảm, trẻ em và nhóm dễ bị tổn thương được đánh giá bổ sung khi liên quan.
-- [ ] Chỉ yêu cầu trường cần thiết; có whitelist schema và từ chối cột mới.
-- [ ] Có data contract, source ID, tenant ID, version và provenance.
-- [ ] Kiểm tra sự chính xác, độ mới, liên kết danh tính và bản ghi trùng.
-- [ ] Kênh truyền có xác thực nguồn, quyền, mã hóa và chống replay khi thích hợp.
-- [ ] Không đưa dữ liệu ngoài scope vào log, ticket, laptop hoặc kho phân tích.
-- [ ] Staging/quarantine chỉ hoạt động khi hợp lệ, phân quyền hẹp và có TTL.
-- [ ] Các đích sử dụng tiếp được duyệt theo purpose, không tự mở sang CRM/AI.
-- [ ] Có cơ chế quyền truy cập, chỉnh sửa, hạn chế, phản đối, rút và xóa/giữ theo điều kiện.
-- [ ] Hợp đồng với nguồn/vendor nêu cooperation, sự cố, retention và chuyển tiếp.
-- [ ] Nơi lưu, region, backup và dữ liệu xuyên biên giới được xem xét khi liên quan.
-- [ ] Có khả năng truy ngược một bản ghi từ request quyền đến source/batch.
-- [ ] Có sự kiện/phiên bản đồng bộ thay đổi quyền và dữ liệu ở downstream.
-- [ ] Có runbook cho nguồn không rõ, chứng cứ thiếu hoặc payload sai phạm vi.
-- [ ] Có privacy risk assessment/hồ sơ tác động khi pháp luật hoặc rủi ro yêu cầu.
-- [ ] Runtime monitoring phát hiện schema drift, bên nhận mới và sử dụng sai mục đích.
-- [ ] Các ngoại lệ và điểm chưa rõ có owner, trạng thái và quyết định trước phát hành.
-- [ ] Có test cross-tenant, unknown field, consent scope, vendor, restore và DSAR.
+- [ ] Identify activity type and data flow direction: from which source, to which organization.
+- [ ] Verify original provenance and transfer chain to the required depth.
+- [ ] Delineate controller/processor/independent controller and recipient roles.
+- [ ] Separately assess conditions for **sender to share** and **receiver to collect/process**.
+- [ ] Define specific purpose, necessity, and distinction from source purpose.
+- [ ] Verify appropriately scoped consent or statutory exceptions/other bases where applicable, without guessing.
+- [ ] Provide subject information per law, data source, and contact channels.
+- [ ] Perform additional assessment for sensitive data, children, and vulnerable groups where relevant.
+- [ ] Request only necessary fields; enforce schema allowlist and reject new columns.
+- [ ] Maintain data contract, source ID, tenant ID, version, and provenance.
+- [ ] Check accuracy, freshness, identity linkage, and duplicate records.
+- [ ] Secure transmission channel with source auth, authorization, encryption, and replay protection where suitable.
+- [ ] Keep out-of-scope data out of logs, tickets, laptops, and analytics stores.
+- [ ] Staging/quarantine operates only when valid, with narrow permissions and TTL.
+- [ ] Downstream destinations approved per purpose; no auto-opening to CRM/AI.
+- [ ] Support access, rectification, restriction, objection, withdrawal, and erasure/retention per conditions.
+- [ ] Contracts with sources/vendors cover cooperation, incidents, retention, and onward transfers.
+- [ ] Review storage locations, regions, backups, and cross-border data where relevant.
+- [ ] Able to trace a record backward from a rights request to its source/batch.
+- [ ] Events/versions synchronize rights and data changes downstream.
+- [ ] Runbook exists for unknown sources, missing evidence, or out-of-scope payloads.
+- [ ] Privacy risk assessment / impact dossier exists when law or risk requires.
+- [ ] Runtime monitoring detects schema drift, new recipients, and purpose misuse.
+- [ ] Exceptions and uncertainties have owners, status, and decisions pre-launch.
+- [ ] Tests cover cross-tenant, unknown fields, consent scope, vendors, restore, and DSAR.
 
-## 36. Câu hỏi tự kiểm tra và bài tập
+## 36. Self-Check Questions and Exercises
 
-### Câu hỏi
+### Questions
 
-1. Điểm khác nhau giữa thu trực tiếp và thu từ bên thứ ba là gì? Vì sao không thể chỉ kiểm tra form ở bên nhận?
-2. Một hợp đồng giữa trường học và nền tảng có tự cho phép dùng danh sách học viên để quảng cáo không?
-3. Điều 11 Luật 91/2025/QH15 yêu cầu gì về thu thập dữ liệu cá nhân, và có ngoại lệ theo luật không?
-4. Tại sao cột `consent=true` không chứng minh đầy đủ quyền dùng dữ liệu?
-5. Trong GDPR, Điều 14 khác Điều 13 ở khía cạnh nguồn dữ liệu như thế nào?
-6. Khi Điều 14 GDPR áp dụng, mốc thời gian cơ bản và các tình huống liên lạc/cung cấp là gì?
-7. Vì sao dữ liệu công khai trên website không tự có nghĩa được dùng để mua bán danh sách?
-8. Phân biệt vai trò processor với controller độc lập ở một dịch vụ nhận dữ liệu từ trường.
-9. Metadata provenance nào giúp tìm nguồn khi học viên hỏi “anh lấy số điện thoại ở đâu?”?
-10. Một bản ghi đúng định dạng nhưng có điểm thi lỗi thời. Đây là lỗi gì?
-11. Vì sao hạn chế trường trong schema tốt hơn nhận tất cả rồi xóa sau?
-12. Quarantine có tự cho phép lưu dữ liệu không có điều kiện thu hợp lệ không?
-13. Tại sao cần kiểm tra tenant khi nhập danh sách lớp từ hai trường?
-14. Học viên rút đồng ý tiếp thị sau khi job đã xếp hàng. Cơ chế nào bảo vệ ở điểm dùng?
-15. Cần xem gì khi dữ liệu đối tác được đưa vào AI hoặc feature store?
-16. Vì sao xóa ở import table không đủ nếu warehouse và backup còn dữ liệu?
-17. Có nên tự xóa chứng từ hợp lệ khi người dùng chỉ yêu cầu không gửi quảng cáo không?
-18. Nêu ba rủi ro khi dùng data broker nhưng không kiểm chứng được nguồn ban đầu.
-19. Làm sao thiết kế bằng chứng đúng mà không giữ toàn bộ hồ sơ cá nhân trong audit?
-20. Khi hợp đồng với bên gửi kết thúc, những hệ thống và bên nhận nào phải được xem xét?
+1. What is the difference between direct collection and third-party collection? Why can't you inspect only the recipient's form?
+2. Does a contract between a school and a platform automatically allow using the learner roster for advertising?
+3. What does Article 11 of Law 91/2025/QH15 require for personal data collection, and are there statutory exceptions?
+4. Why does a `consent=true` column fail to fully prove data usage rights?
+5. In GDPR, how does Article 14 differ from Article 13 regarding data source?
+6. When GDPR Article 14 applies, what are the baseline timeframe and communication/disclosure triggers?
+7. Why does data being public on a website not automatically mean it can be used to buy/sell lists?
+8. Distinguish a processor from an independent controller at a service receiving data from a school.
+9. Which provenance metadata helps locate the source when a learner asks "Where did you get my phone number?"
+10. A record matches the schema format yet has outdated exam scores. What type of error is this?
+11. Why is restricting fields in the schema better than ingesting everything and deleting later?
+12. Does quarantine automatically authorize storing data that lacks valid collection conditions?
+13. Why must tenant scope be checked when importing class rosters from two schools?
+14. A learner withdraws marketing consent after a job is already queued. What mechanism protects at point of use?
+15. What must be examined when partner data is fed into AI or a feature store?
+16. Why is deleting from the import table insufficient if warehouse and backups still hold data?
+17. Should valid accounting records be deleted automatically when a user only asks to stop receiving ads?
+18. Name three risks of using a data broker whose original source cannot be verified.
+19. How can proper evidence be designed without retaining entire personal records in audit logs?
+20. When a provider contract ends, which systems and recipients must be reviewed?
 
-### Bài tập thực hành
+### Practical Exercise
 
-Nền tảng A chuẩn bị nhận dữ liệu từ **hai trường đối tác**, một nhà khảo thí và một nhà cung cấp CRM. Các dữ liệu đề xuất gồm:
+Platform A is preparing to receive data from **two partner schools**, an examination provider, and a CRM vendor. Proposed data includes:
 
-- Danh sách ghi danh với `externalStudentId`, tên, email, ngày sinh, số điện thoại;
-- Điểm thi và mã chứng chỉ;
-- Ghi chú tư vấn, có thể chứa thông tin sức khỏe;
-- CRM lead với cột `consent=true` nhưng không có phiên bản thông báo;
-- Một warehouse chứa mã giả danh liên kết tới hoạt động học.
+- Enrollment roster with `externalStudentId`, name, email, date of birth, phone number;
+- Exam scores and certificate codes;
+- Advisor notes, possibly containing health info;
+- CRM leads with a `consent=true` column lacking notice version;
+- A warehouse containing pseudonymous IDs linked to learning activity.
 
-Nhóm Marketing muốn chạy quảng cáo ngay, đội Data muốn nạp tất cả vào một kho để thử mô hình dự đoán, còn Product chỉ cần tạo tài khoản cho một khóa học.
+Marketing wants to run ads immediately, Data wants to load everything into one store to test predictive models, while Product only needs to provision accounts for one course.
 
-Hãy:
+Perform the following:
 
-1. Vẽ **sơ đồ nguồn → intake → kiểm tra → hệ thống đích**, chỉ rõ chiều dữ liệu và vai trò từng bên.
-2. Lập bảng **source → data class → original purpose → receiving purpose → lawful assessment → owner**.
-3. Phân biệt ba mục đích: vận hành khóa, kiểm chứng thành tích và quảng cáo/AI; chỉ ra những trường tối thiểu cho từng mục đích.
-4. Nêu chứng cứ cần hỏi trường/CRM về nguồn, notice, consent hoặc điều kiện khác.
-5. Thiết kế data contract chỉ cho phép trường phù hợp, chặn cột sức khỏe không được duyệt.
-6. Lập quy trình identity mapping khi hai người dùng chung email hoặc một người có hai ID.
-7. Vẽ workflow xử lý sửa email, rút đồng ý và yêu cầu xóa theo những đích liên quan.
-8. Viết ít nhất **tám test cases**, bao gồm sai tenant, nguồn giả, mục đích quảng cáo, GDPR Article 14 khi áp dụng, batch trùng, dữ liệu nhạy cảm, vendor không phản hồi và restore.
-9. Thiết kế chứng cứ provenance tối thiểu, thời hạn xử lý tệp nhập và audit.
-10. Nêu điều kiện để **tiếp nhận trong phạm vi giới hạn**, **tạm dừng** hoặc **từ chối toàn bộ lô** khi chưa đủ bằng chứng.
-11. Viết thông báo ngắn cho học viên giải thích vì sao nền tảng có dữ liệu của họ, cách liên hệ và phạm vi sử dụng.
-12. Đề xuất một thay đổi *Privacy by Design* để ngăn trường hợp một nguồn mới tự động được dùng cho mọi consumer.
+1. Draw a **source → intake → validation → target systems** diagram showing data direction and each party's role.
+2. Build a table of **source → data class → original purpose → receiving purpose → lawful assessment → owner**.
+3. Separate three purposes: course operations, achievement verification, and ads/AI; indicate minimal fields for each.
+4. List evidence to request from the schools/CRM regarding source, notice, consent, or other conditions.
+5. Design a data contract permitting only appropriate fields and blocking unapproved health columns.
+6. Define an identity mapping workflow when two users share an email or one user has two IDs.
+7. Diagram workflows for email rectification, consent withdrawal, and erasure requests across relevant destinations.
+8. Write at least **eight test cases**, including wrong tenant, spoofed source, marketing purpose, GDPR Article 14 where applicable, duplicate batch, sensitive data, unresponsive vendor, and restore.
+9. Design minimal provenance evidence, import file retention limits, and audit structure.
+10. State conditions for **bounded acceptance**, **hold**, or **full batch rejection** when evidence is insufficient.
+11. Draft a short notice for learners explaining why the platform holds their data, how to contact, and usage scope.
+12. Propose one *Privacy by Design* change preventing a newly connected source from automatically becoming available to all consumers.
 
-**Tiêu chí đánh giá:** Lời giải phải cho thấy **nguồn và mục đích được chứng minh, dữ liệu được giảm trước thu, chủ thể được thông tin và có cơ chế quyền, bên nhận có giới hạn rõ, việc xử lý tiếp theo được thực thi và có bằng chứng kiểm tra được**.
+**Evaluation Criteria:** Solutions must demonstrate **provenance and purpose are proven, data is minimized pre-collection, subjects are informed with rights mechanisms, recipients are clearly bounded, subsequent processing is enforced, and verifiable evidence exists**.
 
-## 37. Ghi nhớ và nguồn tham khảo
+## 37. Key Takeaways and Reference Sources
 
-- **Thu từ bên thứ ba vẫn là xử lý dữ liệu cá nhân.** Không thể lấy việc đã nhận tệp làm bằng chứng được phép sử dụng.
-- **Hai chiều phải được đánh giá:** quyền chuyển của nguồn và quyền nhận/dùng tiếp của bên nhận.
-- **Nguồn gốc, mục đích và vai trò quan trọng hơn nhãn “đối tác uy tín”.** Có hợp đồng chưa đủ để dùng cho mục đích mới.
-- **Consent không tự mang theo quyền vô hạn.** Khi dựa trên consent, cần chứng cứ về mục đích, bên, thời điểm và trạng thái có hiệu lực.
-- **Đối với Việt Nam, Điều 9, 11 và 15 Luật 91/2025/QH15 là điểm xuất phát quan trọng** để kiểm tra consent, thu thập và cung cấp dữ liệu.
-- **Đối với GDPR, Điều 14 có nghĩa vụ thông tin đặc thù** khi không thu từ chủ thể, theo mốc và ngoại lệ được quy định.
-- **Công khai không đồng nghĩa tự do tái sử dụng.** Data broker và dữ liệu nguồn công khai cần review độc lập.
-- **Giảm dữ liệu ở nguồn và gắn provenance từ đầu** giúp giảm rủi ro chất lượng, chia sẻ và thực hiện quyền.
-- **Quarantine không là giấy phép pháp lý; mã hóa không làm dữ liệu hết tính cá nhân.**
-- **Kiểm chứng phải bao trùm downstream:** CRM, queue, analytics, AI, processor, backup và restore.
+- **Third-party collection is still personal data processing.** Already receiving a file cannot be treated as proof of permission to use it.
+- **Both directions must be assessed:** the source's right to transfer and the recipient's right to receive/use further.
+- **Provenance, purpose, and roles matter more than a "trusted partner" label.** Having a contract is not enough for new purposes.
+- **Consent does not carry unlimited rights.** When relying on consent, require evidence of purpose, parties, timing, and active status.
+- **For Vietnam, Articles 9, 11, and 15 of Law 91/2025/QH15 are key starting points** to examine consent, collection, and data provision.
+- **For GDPR, Article 14 imposes specific information obligations** when not collected from the subject, per prescribed timeframes and exceptions.
+- **Public does not mean free to reuse.** Data brokers and public-source data require independent review.
+- **Minimizing data at the source and attaching provenance from the start** reduces quality, sharing, and rights-fulfillment risks.
+- **Quarantine is not a legal license; encryption does not strip data of its personal nature.**
+- **Verification must span downstream:** CRM, queues, analytics, AI, processors, backups, and restores.
 
-**Nguồn pháp lý và hướng dẫn để đối chiếu:**
+**Legal and Guidance References:**
 
-1. [Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15](https://vanban.chinhphu.vn/?docid=214590&pageid=27160) — đặc biệt Điều 9 (sự đồng ý), Điều 11 (thu thập, phân tích, tổng hợp), Điều 15 (cung cấp dữ liệu) và Điều 19 (trường hợp xử lý không cần đồng ý).
-2. [Nghị định 356/2025/NĐ-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160) — văn bản hướng dẫn thi hành Luật Bảo vệ dữ liệu cá nhân.
-3. [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/) — đặc biệt Điều 5, 6, 9, 12–14, 26, 28, 30, 35 và Chương V.
-4. [European Data Protection Board — Transparency guidelines](https://www.edpb.europa.eu/our-work-tools/general-guidance/gdpr-guidelines-recommendations-best-practices_en) — tra cứu hướng dẫn và văn bản chính thức có liên quan đến nghĩa vụ thông tin, tính công bằng và chia sẻ.
-5. [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — khung quản trị rủi ro privacy theo hệ thống và vòng đời.
+1. [Personal Data Protection Law No. 91/2025/QH15](https://vanban.chinhphu.vn/?docid=214590&pageid=27160) — especially Article 9 (consent), Article 11 (collection, analysis, synthesis), Article 15 (provision of data), and Article 19 (cases processed without consent).
+2. [Decree 356/2025/NĐ-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160) — implementing regulations for the Personal Data Protection Law.
+3. [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/) — especially Articles 5, 6, 9, 12–14, 26, 28, 30, 35, and Chapter V.
+4. [European Data Protection Board — Transparency guidelines](https://www.edpb.europa.eu/our-work-tools/general-guidance/gdpr-guidelines-recommendations-best-practices_en) — official guidelines and instruments relating to information obligations, fairness, and sharing.
+5. [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — system- and lifecycle-based privacy risk management framework.
 
-Đây là nội dung học tập/thiết kế, **không thay thế đánh giá pháp lý cho nguồn, hoạt động hoặc nhà cung cấp cụ thể**. Khi triển khai thật cần xác minh văn bản hiện hành, thẩm quyền các bên, điều kiện riêng cho nhóm dữ liệu và nghĩa vụ theo ngành.
+This is educational/design content and **does not replace legal assessment for specific sources, activities, or providers**. In real deployments, verify current enactments, party authorities, category-specific conditions, and sectoral obligations.
 
-Hãy tự hỏi trước khi bấm “Import”: **“Nếu ngày mai một học viên hỏi tại sao chúng ta có dữ liệu của họ, chúng ta có thể chứng minh nguồn, mục đích, điều kiện xử lý, người nhận và cách thực hiện quyền mà không phải đoán không?”**
+Ask yourself before clicking "Import": **"If tomorrow a learner asks why we hold their data, can we prove the source, purpose, processing conditions, recipients, and how to exercise rights without guessing?"**

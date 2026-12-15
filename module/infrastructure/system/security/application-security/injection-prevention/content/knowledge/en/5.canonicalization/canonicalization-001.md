@@ -1,74 +1,74 @@
-# Canonicalization là gì? Chuẩn hóa biểu diễn trước khi ra quyết định bảo mật
+# What Is Canonicalization? Normalizing Representations Before Making Security Decisions
 
-> **Chương:** Canonicalization  
+> **Chapter:** Canonicalization  
 > **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`  
-> **Phạm vi:** Cách đưa những biểu diễn khác nhau của cùng một giá trị về dạng nhất quán, các lỗi bảo mật do giải mã/chuẩn hóa khác nhau giữa các tầng, và vai trò của canonicalization trong phòng ngừa SQL/NoSQL injection, OS command injection, LDAP/XPath, template injection, XSS và prompt injection.
+> **Scope:** How to convert different representations of the same value into a consistent form, security flaws caused by inconsistent decoding/normalization across layers, and the role of canonicalization in preventing SQL/NoSQL injection, OS command injection, LDAP/XPath, template injection, XSS, and prompt injection.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **canonicalization (đưa về dạng chuẩn/canonical form)** là gì và tại sao một giá trị có thể có nhiều cách biểu diễn.
-2. Phân biệt canonicalization với **decoding**, **normalization**, **input validation**, **sanitization** và **output encoding**.
-3. Nhận diện rủi ro khi proxy, WAF, framework, ứng dụng và dịch vụ phía sau giải mã/chuẩn hóa theo các cách khác nhau.
-4. Thiết kế quy trình diễn giải dữ liệu có chủ đích: parse theo giao thức, áp dụng phép biến đổi cần thiết, validate trên dạng sẽ được sử dụng và phòng vệ ở từng đích tiêu thụ.
-5. Đánh giá các trường hợp percent encoding, Unicode, đường dẫn tệp, URL/hostname, HTML entity và chuỗi được mã hóa nhiều lớp.
-6. Viết các ca kiểm thử cho đường đi dữ liệu có nhiều biểu diễn mà không dựa vào việc xóa một danh sách ký tự “nguy hiểm”.
+1. Explain what **canonicalization (converting to canonical form)** is and why a single value can have multiple representations.
+2. Distinguish canonicalization from **decoding**, **normalization**, **input validation**, **sanitization**, and **output encoding**.
+3. Identify risks when proxies, WAFs, frameworks, applications, and downstream services decode/normalize differently.
+4. Design an intentional data interpretation pipeline: parse according to protocol, apply necessary transformations, validate on the form that will actually be used, and defend at each consuming sink.
+5. Evaluate cases involving percent encoding, Unicode, file paths, URLs/hostnames, HTML entities, and multi-layer encoded strings.
+6. Write test cases for data paths with multiple representations without relying on stripping a list of “dangerous” characters.
 
-## 1. Canonicalization là gì?
+## 1. What Is Canonicalization?
 
-**Canonicalization** là quá trình đưa một đối tượng hoặc giá trị có thể được biểu diễn dưới nhiều dạng về **một dạng quy ước nhất quán** để xử lý, lưu trữ, so sánh hoặc đưa ra quyết định. Phép biến đổi nào được xem là đúng phụ thuộc vào *miền dữ liệu* và *quy tắc của ứng dụng*.
+**Canonicalization** is the process of converting an object or value that can be represented in multiple ways into **one consistent agreed-upon form** for processing, storage, comparison, or decision-making. Which transformation is considered correct depends on the *data domain* and *application rules*.
 
-Ví dụ, trong một ứng dụng coi tên đăng nhập không phân biệt chữ hoa/chữ thường, `Alice`, `ALICE` và `alice` có thể được quy về một khóa đăng nhập là `alice`. Nhưng nếu đó là mật khẩu hoặc token phân biệt chữ hoa/chữ thường, tự ý chuyển `Alice` thành `alice` sẽ **đổi giá trị** và có thể phá tính đúng đắn hoặc tính toàn vẹn.
+For example, in an application that treats usernames as case-insensitive, `Alice`, `ALICE`, and `alice` can be normalized to a single login key `alice`. However, if it is a password or a case-sensitive token, arbitrarily converting `Alice` to `alice` will **alter the value** and may break correctness or integrity.
 
-Một ví dụ khác liên quan Unicode: ký tự hiển thị là “é” có thể được biểu diễn bằng code point `U+00E9`, hoặc chữ `e` (`U+0065`) kết hợp dấu sắc (`U+0301`). Với chính sách Unicode NFC, cả hai có thể có cùng dạng chuẩn. Điều này hữu ích khi so sánh một số loại tên hoặc nhãn, nhưng không phải mọi chuỗi đều nên được NFC/NFKC một cách tự động.
+Another example involves Unicode: the displayed character “é” can be represented by the code point `U+00E9`, or the letter `e` (`U+0065`) combined with an acute accent (`U+0301`). Under a Unicode NFC policy, both can share the same canonical form. This is useful when comparing certain types of names or labels, but not every string should automatically undergo NFC/NFKC.
 
-### Một giá trị có thể đi qua nhiều biểu diễn
+### A Single Value Can Pass Through Multiple Representations
 
-| Giá trị/ý nghĩa dự kiến | Biểu diễn có thể gặp | Điều cần xem xét |
+| Intended Value / Meaning | Possible Representations | Considerations |
 |---|---|---|
-| Ký tự `/` trong URL | `/` hoặc `%2F` | URL parser hoặc router sẽ giải mã ở tầng nào? Dấu phân cách đường dẫn có được phép xuất hiện trong một segment không? |
-| Đường dẫn cha | `../` hoặc `%2e%2e%2f` | Bộ lọc có xem dữ liệu sau khi giải mã giống với tầng truy cập tệp không? |
-| Chuỗi chữ có dấu | `\u00E9` hoặc `e\u0301` | Có áp dụng Unicode normalization cho miền dữ liệu này không? |
-| Tên đăng nhập | `Alice` / `ALICE` / `alice` | Có chính sách không phân biệt hoa thường không? |
-| HTML text | `<` hoặc `&lt;` trong nguồn HTML | Nội dung đang là văn bản, HTML markup hay giá trị đã giải mã? |
-| Hostname | `EXAMPLE.COM` và `example.com` | Khi kiểm tra host có dùng parser/chuẩn so sánh hostname thống nhất không? |
+| `/` character in a URL | `/` or `%2F` | At which layer will the URL parser or router decode it? Is a path separator allowed inside a segment? |
+| Parent path | `../` or `%2e%2e%2f` | Does the filter see the post-decode data the same way as the file access layer? |
+| Accented letter string | `\u00E9` or `e\u0301` | Is Unicode normalization applied for this data domain? |
+| Username | `Alice` / `ALICE` / `alice` | Is there a case-insensitive policy? |
+| HTML text | `<` or `&lt;` in HTML source | Is the content plain text, HTML markup, or an already-decoded value? |
+| Hostname | `EXAMPLE.COM` and `example.com` | When checking the host, is a uniform parser/hostname comparison standard used? |
 
-Không phải các chuỗi trên luôn tương đương trong mọi ngữ cảnh. Ví dụ `%2F` chỉ có nghĩa đặc biệt khi được diễn giải là phần của một URL; trong một chuỗi văn bản bình thường, nó chỉ là ba ký tự phần trăm, số 2 và chữ F.
+The strings above are not always equivalent in every context. For example, `%2F` only has special meaning when interpreted as part of a URL; in an ordinary text string, it is simply three characters: percent, digit 2, and letter F.
 
-## 2. Canonicalization khác những thao tác nào?
+## 2. How Does Canonicalization Differ from Other Operations?
 
-Có nhiều thuật ngữ dễ bị dùng thay nhau, nhưng chúng có mục đích khác nhau:
+Several terms are easily used interchangeably, but they serve different purposes:
 
-| Hoạt động | Mục đích | Ví dụ | Giới hạn |
+| Operation | Purpose | Example | Limitations |
 |---|---|---|---|
-| **Decoding** (giải mã) | Chuyển biểu diễn theo định dạng/giao thức về dữ liệu được biểu thị | Percent-decode `%2F` thành `/` khi parsing URL; giải mã JSON escape `\u0061` thành `a` | Giải mã sai tầng hoặc nhiều lần có thể tạo ra cú pháp bất ngờ. |
-| **Normalization** (chuẩn hóa) | Áp dụng quy tắc chuẩn biểu diễn trong một miền | Unicode NFC; chuẩn hóa phân cách trong đường dẫn tùy hệ điều hành | Có thể làm mất khác biệt có ý nghĩa nếu dùng tùy tiện. |
-| **Canonicalization** | Chọn một dạng nhất quán cho việc xử lý/so sánh đối tượng | Lưu khóa username ở dạng lowercase ASCII theo policy | Chỉ có ý nghĩa khi định nghĩa rõ thế nào là “cùng một giá trị”. |
-| **Validation** (kiểm tra tính hợp lệ) | Xác định dữ liệu có đáp ứng hợp đồng/miền giá trị hay không | ID hợp lệ; số lượng 1–20; path thuộc thư mục được phép | Không thay thế phòng vệ ở SQL, shell, HTML hoặc template. |
-| **Sanitization** (làm sạch theo chính sách) | Loại bỏ/biến đổi thành phần không được cho phép ở một định dạng cụ thể | Sanitize HTML khi cho phép người dùng soạn một tập thẻ giới hạn | Sanitizer phải đúng ngữ cảnh; làm sạch tổng quát không bảo đảm an toàn. |
-| **Output encoding** (mã hóa đầu ra) | Biểu diễn dữ liệu sao cho không bị hiểu thành cú pháp tại nơi xuất | HTML-escape dữ liệu khi đưa vào HTML text | Phải làm theo **đích xuất**; HTML escape không thay SQL parameterization. |
+| **Decoding** | Convert a format/protocol-encoded representation back into the underlying data | Percent-decode `%2F` to `/` during URL parsing; decode JSON escape `\u0061` to `a` | Decoding at the wrong layer or multiple times can produce unexpected syntax. |
+| **Normalization** | Apply standard representation rules within a domain | Unicode NFC; OS-specific path separator normalization | Can lose meaningful distinctions if applied arbitrarily. |
+| **Canonicalization** | Choose one consistent form for processing/comparing objects | Store username keys as lowercase ASCII per policy | Only meaningful when “the same value” is clearly defined. |
+| **Validation** | Determine whether data satisfies the contract/value domain | Valid ID; quantity 1–20; path belongs to an allowed directory | Does not replace defenses at SQL, shell, HTML, or template sinks. |
+| **Sanitization** | Remove/transform disallowed components in a specific format | Sanitize HTML when allowing users to author a limited set of tags | Sanitizer must match context; generic cleaning does not guarantee safety. |
+| **Output encoding** | Represent data so it is not interpreted as syntax at the output destination | HTML-escape data when placing it into HTML text | Must match the **output sink**; HTML escaping does not replace SQL parameterization. |
 
-Một phép biến đổi như `toLowerCase()` có thể thuộc chính sách canonicalization của *username*, nhưng không phù hợp với mật khẩu, mã xác thực, chữ ký, hash, opaque identifier hoặc nội dung người dùng cần giữ nguyên. Việc **định nghĩa dạng chuẩn** phải dựa trên chức năng của field, không dựa trên mong muốn “biến mọi input thành an toàn”.
+A transformation such as `toLowerCase()` may belong to a *username* canonicalization policy, but it is inappropriate for passwords, verification codes, signatures, hashes, opaque identifiers, or user content that must be preserved verbatim. **Defining a canonical form** must be based on the field's function, not on a wish to “turn every input into a safe one.”
 
-## 3. Vì sao canonicalization có liên quan đến injection?
+## 3. Why Does Canonicalization Relate to Injection?
 
-Nhiều ứng dụng có chuỗi xử lý gồm gateway/WAF, reverse proxy, framework, middleware, logic nghiệp vụ và driver hoặc dịch vụ khác. Mỗi tầng có thể đọc và chuyển đổi dữ liệu khác nhau.
+Many applications have a processing chain consisting of a gateway/WAF, reverse proxy, framework, middleware, business logic, and drivers or downstream services. Each layer may read and transform data differently.
 
 ```mermaid
 flowchart LR
-    A["Request gốc<br/>%2e%2e%2f"] --> B["Proxy / WAF<br/>kiểm tra dữ liệu"]
-    B --> C["Router / framework<br/>giải mã URL"]
-    C --> D["Ứng dụng<br/>validate / xử lý"]
-    D --> E["File API hoặc<br/>dịch vụ downstream"]
-    E --> F["Tác động lên tài nguyên"]
+    A["Original request<br/>%2e%2e%2f"] --> B["Proxy / WAF<br/>inspects data"]
+    B --> C["Router / framework<br/>decodes URL"]
+    C --> D["Application<br/>validates / processes"]
+    D --> E["File API or<br/>downstream service"]
+    E --> F["Impact on resource"]
 ```
 
-Nếu bộ lọc an ninh kiểm tra chuỗi **trước giải mã**, còn ứng dụng bên dưới sử dụng chuỗi **sau giải mã**, hai tầng có thể quyết định khác nhau về cùng request. Kẻ tấn công có thể lợi dụng khoảng cách đó để vượt qua kiểm tra. Đây là lỗi **canonicalization mismatch** (không thống nhất cách biểu diễn giữa các tầng).
+If a security filter inspects the string **before decoding**, while the underlying application uses the string **after decoding**, the two layers may make different decisions on the same request. An attacker can exploit that gap to bypass checks. This is a **canonicalization mismatch** flaw (inconsistent representation across layers).
 
-### 3.1. Kiểm tra đường dẫn trước khi percent-decode
+### 3.1. Checking Paths Before Percent-Decoding
 
-Giả sử một endpoint tải tài liệu nhận tên file từ URL. Code giả nguy hiểm:
+Suppose a document download endpoint accepts a filename from the URL. Dangerous pseudocode:
 
 ```ts
 const rawPath = req.query.file as string;
@@ -77,107 +77,107 @@ if (rawPath.includes("../")) {
   throw new Error("Forbidden");
 }
 
-// Một hàm khác lại giải mã sau khi kiểm tra.
+// Another function decodes after the check.
 const decoded = decodeURIComponent(rawPath);
 return readFileFromStorage(decoded);
 ```
 
-Input minh họa `%2e%2e%2f` có thể biến thành `../` sau percent-decoding. Kiểm tra chuỗi trước khi giải mã có thể bỏ qua một cấu trúc đường dẫn chỉ xuất hiện ở bước sử dụng. Trong framework thực tế, tham số query có thể **đã được percent-decode** trước khi tới code route; ví dụ trên minh họa bất đồng giữa các tầng, không hàm ý mọi framework đều trả chuỗi thô.
+The illustrative input `%2e%2e%2f` can turn into `../` after percent-decoding. Checking the string before decoding can miss a path structure that only appears at the usage step. In real-world frameworks, query parameters may **already be percent-decoded** before reaching route code; the example above illustrates disagreement between layers, not an implication that every framework returns raw strings.
 
-Cách xử lý tốt hơn là tránh để người dùng tự chọn đường dẫn hệ thống: client gửi ID tài liệu, server tra bản ghi và xác minh quyền. Nếu buộc phải xử lý tên/path do người dùng gửi, cần parse/giải mã theo **một hợp đồng nhất quán**, kiểm tra dạng path được hệ thống tệp thực sự sử dụng và ràng buộc tài nguyên trong thư mục được phép.
+A better approach is to avoid letting users choose system paths directly: the client sends a document ID, and the server looks up the record and verifies permissions. If handling user-supplied names/paths is unavoidable, parse/decode according to **one consistent contract**, check the path form actually used by the filesystem, and confine resources within an allowed directory.
 
-### 3.2. Double decoding: một lần hay hai lần?
+### 3.2. Double Decoding: Once or Twice?
 
-Xét một chuỗi URL được mã hóa hai lớp:
+Consider a URL string encoded in two layers:
 
 ```text
-%252e%252e%252f  --giải mã một lần-->  %2e%2e%2f
-%2e%2e%2f       --giải mã lần nữa-->  ../
+%252e%252e%252f  --decoded once-->   %2e%2e%2f
+%2e%2e%2f        --decoded again-->  ../
 ```
 
-Nếu tầng bảo mật giải mã một lần còn tầng sử dụng lại giải mã thêm lần nữa, dấu `../` có thể chỉ xuất hiện sau khi vượt qua kiểm tra. Cách phòng vệ **không phải** là giải mã đệ quy tất cả input cho đến khi “không còn thay đổi”: điều đó có thể biến dữ liệu hợp lệ thành một giá trị khác, gây lỗi logic và mở rộng bề mặt tấn công.
+If the security layer decodes once while the consuming layer decodes a second time, `../` may only appear after passing checks. The defense is **not** to recursively decode all inputs until they “stop changing”: doing so can turn valid data into a different value, cause logic bugs, and expand the attack surface.
 
-Thay vào đó, hãy:
+Instead:
 
-1. Xác định rõ **tầng nào chịu trách nhiệm giải mã** từng dạng dữ liệu.
-2. Không tự gọi hàm decode lần nữa lên giá trị mà framework đã giải mã, trừ khi giao thức của field yêu cầu thêm một lớp encoding.
-3. Nếu hợp đồng không cho phép dữ liệu encoded lồng nhau, từ chối dạng nhập mơ hồ theo chính sách đã định.
-4. Validate trên giá trị cuối **được chính nghiệp vụ sử dụng**, không chỉ trên chuỗi trung gian.
-5. Khi truyền sang dịch vụ khác, thống nhất hợp đồng dữ liệu để dịch vụ đó không tự diễn giải thêm một lớp khác ngoài dự kiến.
+1. Clearly define **which layer is responsible for decoding** each data format.
+2. Do not call a decode function again on a value the framework has already decoded, unless the field's protocol specifies an additional encoding layer.
+3. If the contract does not allow nested encoded data, reject ambiguous input forms according to a defined policy.
+4. Validate on the final value **actually used by the business logic**, not only on an intermediate string.
+5. When forwarding to another service, align on the data contract so that service does not unexpectedly interpret an additional layer.
 
-### 3.3. Chuẩn hóa Unicode và các chuỗi trông giống nhau
+### 3.3. Unicode Normalization and Visually Similar Strings
 
-Unicode có các chuẩn như **NFC, NFD, NFKC và NFKD**:
+Unicode defines forms such as **NFC, NFD, NFKC, and NFKD**:
 
-- **NFC/NFD** áp dụng tương đương canonical; NFC thường chọn dạng ghép code point khi có thể, còn NFD thường tách các thành phần. Đây là khác biệt biểu diễn, không phải quy tắc kiểm tra ký tự an toàn.
-- **NFKC/NFKD** áp dụng thêm tương đương compatibility: một số ký tự có thể được thay bằng dạng khác để thống nhất việc so sánh, nhưng thay đổi có thể ảnh hưởng ý nghĩa hoặc cách trình bày gốc.
-- **Case folding** phục vụ so sánh không phân biệt hoa/thường theo một chính sách nhất định; `toLowerCase()` trong từng ngôn ngữ lập trình không tự động tương đương thuật toán Unicode case folding đầy đủ.
-- **Confusable characters** là các ký tự trông giống nhau nhưng không nhất thiết có cùng dạng chuẩn Unicode. NFC/NFKC không giải quyết mọi nguy cơ tên giả mạo (homograph).
+- **NFC/NFD** apply canonical equivalence; NFC generally chooses composed code points where possible, whereas NFD decomposes components. These are representation differences, not character-safety rules.
+- **NFKC/NFKD** additionally apply compatibility equivalence: some characters may be replaced with other forms to unify comparison, but the changes can affect original meaning or presentation.
+- **Case folding** supports case-insensitive comparison under a specific policy; `toLowerCase()` in a programming language is not automatically equivalent to the full Unicode case folding algorithm.
+- **Confusable characters** are characters that look alike but do not necessarily share the same Unicode canonical form. NFC/NFKC does not solve all impersonation (homograph) risks.
 
-Ví dụ JavaScript:
+JavaScript example:
 
 ```js
-const composed = "\u00E9";          // é dưới dạng một code point
-const decomposed = "e\u0301";       // e kết hợp dấu sắc
+const composed = "\u00E9";          // é as a single code point
+const decomposed = "e\u0301";       // e combined with acute accent
 
 console.log(composed === decomposed);                  // false
 console.log(composed.normalize("NFC") ===
             decomposed.normalize("NFC"));              // true
 ```
 
-Nếu ứng dụng xác định username theo một khóa canonical, hãy áp dụng cùng chính sách ở đăng ký, đăng nhập, tìm kiếm, kiểm tra trùng và ràng buộc uniqueness trong database. Không dùng chuẩn hóa Unicode như một bộ lọc “chặn injection”, và không áp dụng NFKC cho những field cần giữ nguyên ký tự.
+If the application identifies usernames by a canonical key, apply the same policy across registration, login, search, duplicate checks, and database uniqueness constraints. Do not use Unicode normalization as an “anti-injection” filter, and do not apply NFKC to fields where exact characters must be preserved.
 
-## 4. Không có một thuật toán canonicalization dùng được cho mọi field
+## 4. No Single Canonicalization Algorithm Fits Every Field
 
-Cách chuẩn hóa đúng phụ thuộc vào ý nghĩa dữ liệu:
+The right normalization depends on data semantics:
 
-| Miền dữ liệu | Chính sách có thể phù hợp | Điều không nên giả định |
+| Data Domain | Potentially Suitable Policy | What Not to Assume |
 |---|---|---|
-| Username/định danh đăng nhập do ứng dụng tạo | Chỉ cho phép bộ ký tự nhất định; NFC/case policy có chủ đích; một khóa duy nhất trong DB | Không dùng chính sách của username để biến đổi password hoặc token. |
-| Tên hiển thị/bình luận | Giữ nguyên nội dung cần thiết; NFC nếu sản phẩm có lý do so sánh | Không xóa hàng loạt dấu nháy, dấu ngoặc hoặc ký tự HTML chỉ vì “chống SQL/XSS”. |
-| Email | Parse và validate theo hợp đồng; chính sách riêng cho domain và địa chỉ trong sản phẩm | Không mặc định toàn bộ local-part của mọi email đều không phân biệt hoa/thường. |
-| URL ngoài | Dùng URL parser chuẩn; kiểm tra protocol, hostname, port, quyền truy cập/redirect | Chuẩn hóa URL không tự bảo vệ khỏi SSRF hoặc redirect độc hại. |
-| Path hệ thống | Dùng quy tắc path của OS, xử lý symlink và kiểm tra thư mục gốc thực | Không dựa vào `startsWith(root)` dạng chuỗi đơn thuần. |
-| Dữ liệu ký số hoặc opaque token | Giữ nguyên byte/biểu diễn theo giao thức ký số; chỉ canonicalize theo chính đặc tả đó nếu có | Không trim, lowercase, Unicode-normalize hoặc serialize lại tùy ý trước khi verify. |
-| Đầu vào số/đơn vị | Parse định dạng chấp nhận; đưa về kiểu số và đơn vị được quy định | Không tự suy đoán dấu thập phân, locale hoặc đơn vị. |
-| Nội dung HTML | Quyết định text hay HTML được phép; sanitize/escape theo ngữ cảnh output | Giải mã entity rồi đưa vào HTML không bảo đảm an toàn. |
+| Application-created username/login ID | Allow only a specific character set; intentional NFC/case policy; one unique key in DB | Do not apply username policy to transform passwords or tokens. |
+| Display name / comment | Preserve necessary content; NFC if the product has comparison reasons | Do not strip quotes, brackets, or HTML characters en masse just to “prevent SQL/XSS.” |
+| Email | Parse and validate per contract; product-specific policy for domain and address | Do not assume the local-part of every email is case-insensitive. |
+| External URL | Use a standard URL parser; verify protocol, hostname, port, access rights/redirect | URL normalization does not by itself protect against SSRF or malicious redirects. |
+| System path | Use OS path rules, handle symlinks, and check the real root directory | Do not rely on plain string `startsWith(root)`. |
+| Signed data or opaque token | Preserve bytes/representation per signing protocol; canonicalize only per that specification if applicable | Do not arbitrarily trim, lowercase, Unicode-normalize, or re-serialize before verification. |
+| Numeric/unit input | Parse accepted format; convert to specified numeric type and unit | Do not guess decimal separators, locales, or units. |
+| HTML content | Decide between plain text or allowed HTML; sanitize/escape per output context | Decoding entities before inserting into HTML does not guarantee safety. |
 
-Canonicalization tốt giúp **nhiều biểu diễn được đối xử nhất quán theo đúng quy tắc**. Canonicalization sai có thể làm mất tính toàn vẹn dữ liệu, gây lỗi xác thực, tạo xung đột khóa, hoặc khiến hệ thống kiểm tra một giá trị nhưng sử dụng giá trị khác.
+Good canonicalization ensures **multiple representations are treated consistently according to the right rules**. Wrong canonicalization can break data integrity, cause authentication failures, create key collisions, or cause the system to validate one value while using another.
 
-## 5. Thiết kế pipeline xử lý dữ liệu an toàn
+## 5. Designing a Safe Data-Processing Pipeline
 
-Một quy trình tổng quát với field đầu vào không tin cậy:
+A general pipeline for untrusted input fields:
 
 ```mermaid
 flowchart TD
-    S[Byte từ client / nguồn ngoài] --> B[Giới hạn kích thước, phương thức, media type]
-    B --> P[Parse theo giao thức ở tầng xác định]
-    P --> C[Canonicalize field khi hợp đồng yêu cầu]
-    C --> V[Validate cấu trúc và ngữ nghĩa trên giá trị sẽ dùng]
-    V --> A[Kiểm tra danh tính và quyền trên tài nguyên]
-    A --> U[Logic nghiệp vụ]
-    U --> D{Đưa dữ liệu vào đâu?}
-    D -->|SQL / NoSQL| Q[Tham số hóa / cấu trúc query do server tạo]
-    D -->|HTML / template| H[Render text, escape hoặc sanitize theo context]
-    D -->|Shell / file / LDAP / XPath| O[API và kiểm soát cấu trúc theo từng sink]
-    D -->|LLM / tool| M[Phân tách dữ liệu, giới hạn quyền]
+    S[Bytes from client / external source] --> B[Limit size, method, media type]
+    B --> P[Parse per protocol at a defined layer]
+    P --> C[Canonicalize field when required by contract]
+    C --> V[Validate structure and semantics on value to be used]
+    V --> A[Check identity and permissions on resource]
+    A --> U[Business logic]
+    U --> D{Where does data go?}
+    D -->|SQL / NoSQL| Q[Parameterize / server-built query structure]
+    D -->|HTML / template| H[Render text, escape, or sanitize per context]
+    D -->|Shell / file / LDAP / XPath| O[Sink-specific API and structural controls]
+    D -->|LLM / tool| M[Separate data/instructions, restrict permissions]
 ```
 
-Lưu ý: mô hình trên thể hiện trách nhiệm, không bắt buộc mọi endpoint phải chạy middleware theo đúng thứ tự minh họa. Ví dụ, xác thực có thể diễn ra trước parse body để giới hạn tài nguyên đối với client chưa đăng nhập.
+Note: this model illustrates responsibilities, not a requirement that every endpoint run middleware in the exact order shown. For instance, authentication may happen before body parsing to limit resource usage for unauthenticated clients.
 
-Các quyết định quan trọng:
+Key decisions:
 
-**Một chủ sở hữu cho mỗi bước diễn giải.** Trước khi gọi `decodeURIComponent`, cần biết router đã percent-decode chưa. Trước khi `JSON.parse`, cần biết body parser đã tạo object chưa. Chỉ canonicalize field khi hợp đồng cần.
+**One owner per interpretation step.** Before calling `decodeURIComponent`, know whether the router already percent-decoded it. Before calling `JSON.parse`, know whether the body parser already produced an object. Canonicalize a field only when the contract requires it.
 
-**Kiểm tra trên dữ liệu được dùng thực sự.** Nếu ứng dụng dùng path đã được resolve, kiểm tra phải xét path sau resolve, không chỉ path raw. Nếu username sẽ được lưu ở dạng lowercase ASCII, uniqueness phải dựa vào khóa đó.
+**Validate on the data actually used.** If the application uses a resolved path, checks must examine the post-resolve path, not only the raw path. If usernames are stored as lowercase ASCII, uniqueness must be enforced on that key.
 
-**Không để downstream âm thầm đổi nghĩa giá trị.** Phần mềm khác, DB collation, OS path API hoặc proxy có thể áp dụng chính sách riêng. Phải hiểu các chính sách có thể ảnh hưởng đến so sánh và phân quyền.
+**Do not let downstream silently alter value semantics.** Other software, DB collations, OS path APIs, or proxies may apply their own policies. Understand which policies can affect comparisons and authorization.
 
-**Canonicalization không tự “gỡ độc” cú pháp.** Dữ liệu sau normalize vẫn không đáng tin cậy: SQL cần tham số hóa; HTML cần output encoding; OS command cần API không qua shell; XSS, LDAP, XPath, template và prompt injection cần phòng vệ đúng ngữ cảnh.
+**Canonicalization does not “disarm” syntax by itself.** Normalized data remains untrusted: SQL requires parameterization; HTML requires output encoding; OS commands require non-shell APIs; XSS, LDAP, XPath, templates, and prompt injection require context-appropriate defenses.
 
-## 6. Ví dụ: canonical username trong API
+## 6. Example: Canonical Username in an API
 
-Giả sử sản phẩm quy định **ID đăng nhập chỉ gồm chữ cái ASCII, chữ số và dấu gạch dưới**, độ dài 3–30 ký tự, **không phân biệt hoa/thường**. Đây là chính sách cụ thể, nên ta có thể định nghĩa một khóa canonical nhất quán.
+Suppose a product specifies that **login IDs consist only of ASCII letters, digits, and underscores**, 3–30 characters long, **case-insensitive**. This is a concrete policy, so we can define a consistent canonical key.
 
 ```ts
 import { z } from "zod";
@@ -200,8 +200,8 @@ const displayNameSchema = z.string()
 function validateRegisterBody(body: unknown) {
   const raw = rawBodySchema.parse(body);
 
-  // Quy tắc ứng dụng: username phân biệt bằng khóa ASCII lowercase.
-  // Không áp dụng quy tắc này cho mật khẩu, token hay displayName.
+  // Application rule: usernames are distinguished by an ASCII lowercase key.
+  // Do not apply this rule to passwords, tokens, or displayName.
   const usernameKey = usernameKeySchema.parse(
     raw.username.toLowerCase()
   );
@@ -212,35 +212,35 @@ function validateRegisterBody(body: unknown) {
 }
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-| username nhận vào | usernameKey | Kết quả |
+| Incoming `username` | `usernameKey` | Result |
 |---|---|---|
-| `Alice_01` | `alice_01` | Hợp lệ |
-| `ALICE_01` | `alice_01` | Cùng khóa; không tạo tài khoản thứ hai trùng tên |
-| `a` | — | Không hợp lệ: ngắn hơn 3 ký tự |
-| `alice admin` | — | Không hợp lệ: có khoảng trắng |
-| `a/b` | — | Không hợp lệ theo allowlist |
-| `éloise` | — | Không hợp lệ vì chính sách chỉ chấp nhận ASCII |
+| `Alice_01` | `alice_01` | Valid |
+| `ALICE_01` | `alice_01` | Same key; does not create a second duplicate account |
+| `a` | — | Invalid: shorter than 3 characters |
+| `alice admin` | — | Invalid: contains whitespace |
+| `a/b` | — | Invalid per allowlist |
+| `éloise` | — | Invalid because policy accepts ASCII only |
 
-Ví dụ này không yêu cầu Unicode normalization vì policy **chỉ chấp nhận ASCII** sau biến đổi lowercase. Nếu sản phẩm hỗ trợ username Unicode, cần thiết kế chính sách NFC/case folding, confusables và uniqueness riêng trước khi triển khai. **Giữ một unique constraint trên cột `username_key` trong database** để ngăn hai request đồng thời tạo trùng khóa, ngoài việc kiểm tra ở tầng ứng dụng.
+This example does not require Unicode normalization because the policy **accepts ASCII only** after lowercasing. If the product supports Unicode usernames, design dedicated NFC/case-folding, confusables, and uniqueness policies before implementation. **Maintain a unique constraint on the `username_key` column in the database** to prevent two concurrent requests from creating duplicate keys, in addition to application-layer checks.
 
-Một điểm dễ sai: `displayName` có thể chứa dấu nháy hoặc ký tự `<`, `>` hoàn toàn hợp lệ theo quy định sản phẩm. Chuỗi này phải được lưu bằng truy vấn tham số hóa, rồi escape/render đúng ngữ cảnh khi hiển thị. Không đưa `displayName` qua quy tắc canonicalization của `usernameKey`.
+A common mistake: `displayName` may legitimately contain quotes or `<`, `>` characters under product rules. This string must be stored using parameterized queries and escaped/rendered appropriately for the display context. Do not pass `displayName` through `usernameKey`'s canonicalization rules.
 
-## 7. Ví dụ: đường dẫn file và kiểm tra thư mục gốc
+## 7. Example: File Paths and Root Directory Containment
 
-Đường dẫn là nơi canonicalization có hệ quả bảo mật trực tiếp. `a/../b`, đường dẫn tương đối, đường dẫn tuyệt đối và symlink có thể trỏ tới những vị trí khác với hình thức chuỗi ban đầu.
+Paths are where canonicalization has direct security consequences. `a/../b`, relative paths, absolute paths, and symlinks can point to locations different from the initial string appearance.
 
-Một lỗi thường thấy:
+A common mistake:
 
 ```ts
-// KHÔNG đủ an toàn: tiền tố chuỗi có thể trùng một cách đánh lừa.
+// NOT sufficiently safe: string prefix can match misleadingly.
 if (candidatePath.startsWith("/srv/files")) {
-  // Ví dụ /srv/files-backup cũng bắt đầu bằng /srv/files.
+  // For example, /srv/files-backup also starts with /srv/files.
 }
 ```
 
-Với hệ thống cho phép đọc **tệp đã tồn tại** dưới một thư mục cố định, có thể dùng cả đường dẫn thực và quan hệ thư mục. Ví dụ Node.js trên hệ điều hành kiểu Unix:
+For systems that allow reading **existing files** under a fixed directory, both real paths and directory relationships can be used. Node.js example on a Unix-like OS:
 
 ```ts
 import path from "node:path";
@@ -256,7 +256,7 @@ async function resolveExistingAttachment(userPath: string) {
   const root = await realpath(STORAGE_ROOT);
   const candidate = path.resolve(root, userPath);
 
-  // Xử lý cả symbolic link của target đang tồn tại.
+  // Also resolves symbolic links of an existing target.
   const resolved = await realpath(candidate);
   const relative = path.relative(root, resolved);
 
@@ -273,31 +273,31 @@ async function resolveExistingAttachment(userPath: string) {
 }
 ```
 
-Điều cần hiểu:
+Things to understand:
 
-- `path.resolve` xử lý `.` và `..` theo cách hệ điều hành hiểu, còn `realpath` giải quyết symlink của đường dẫn tồn tại.
-- `path.relative` giúp kiểm tra quan hệ thư mục theo ranh giới của segment; khác với `startsWith(root)` thuần chuỗi.
-- Đoạn mã chỉ minh họa kiểm tra **tại thời điểm resolve**. Nếu attacker có thể thay symlink hoặc cấu trúc thư mục giữa kiểm tra và mở file, vẫn có thể xảy ra **TOCTOU race** (time-of-check/time-of-use). Cần quyền hệ thống tệp phù hợp, tránh vùng chứa bị ghi bởi bên không tin cậy hoặc dùng API mở tệp theo directory handle / no-follow tương ứng nền tảng.
-- Đoạn mã chưa thực hiện xác thực người dùng hoặc phân quyền trên attachment. Kiểm tra “nằm trong thư mục” không có nghĩa người gọi được đọc file.
-- Đường dẫn đến từ URL có thể đã được percent-decode ở router. Tránh decode lần nữa. Trên Windows, các quy tắc separator, drive letter, UNC và tên thiết bị khác với POSIX.
+- `path.resolve` handles `.` and `..` according to OS conventions, while `realpath` resolves symlinks on existing paths.
+- `path.relative` checks directory containment along segment boundaries, unlike plain string `startsWith(root)`.
+- The snippet only illustrates checking **at resolution time**. If an attacker can alter symlinks or directory structure between check and open, a **TOCTOU race** (time-of-check/time-of-use) can still occur. Proper filesystem permissions, avoiding writable directories controlled by untrusted parties, or using platform-appropriate directory-handle / no-follow file-opening APIs are needed.
+- The snippet does not yet authenticate the user or authorize access to the attachment. Checking “inside directory” does not mean the caller is allowed to read the file.
+- Paths arriving from URLs may already have been percent-decoded by the router. Avoid decoding again. On Windows, rules for separators, drive letters, UNC paths, and device names differ from POSIX.
 
-**Thiết kế được ưu tiên cho ứng dụng:** client gửi ID tài liệu; server kiểm tra quyền với bản ghi rồi ánh xạ ID đó tới một đường dẫn do server quản lý. Điều này giảm nhu cầu cho người dùng điều khiển path tùy ý.
+**Preferred application design:** the client sends a document ID; the server checks permissions on the record and maps that ID to a server-managed path. This reduces the need for user-controlled arbitrary paths.
 
-## 8. Canonicalization URL và giới hạn truy cập tài nguyên
+## 8. URL Canonicalization and Resource Access Restrictions
 
-Khi ứng dụng nhận URL từ client, so sánh hostname bằng cách tìm substring là nguy hiểm:
+When an application receives a URL from a client, checking hostnames via substring search is dangerous:
 
 ```ts
-// KHÔNG an toàn: host giả hoặc userinfo có thể khiến chuỗi chứa
-// tên domain được tin cậy nhưng thực chất trỏ tới nơi khác.
+// UNSAFE: fake host or userinfo can make the string contain
+// a trusted domain name while actually pointing elsewhere.
 if (inputUrl.includes("trusted.example")) {
-  // Cho phép truy xuất!
+  // Allow fetch!
 }
 ```
 
-Ví dụ `https://trusted.example@other.example/resource` có hostname thực là `other.example`; phần `trusted.example` đứng trước `@` là **userinfo**.
+For example, `https://trusted.example@other.example/resource` has the real hostname `other.example`; the `trusted.example` portion before `@` is **userinfo**.
 
-Nên dùng parser chuẩn và kiểm tra các thành phần đã parse:
+Use a standard parser and validate the parsed components:
 
 ```ts
 function parseAllowedUrl(value: string): URL {
@@ -324,27 +324,27 @@ function parseAllowedUrl(value: string): URL {
 }
 ```
 
-Parser URL giúp có một cách hiểu nhất quán về protocol, hostname, userinfo, port và path. Nhưng nếu backend **thực sự gửi HTTP request tới URL này**, phòng SSRF còn cần kiểm tra DNS/IP đích, mạng riêng/nội bộ/metadata, chuyển hướng, DNS rebinding và chính sách egress phù hợp. Các check đó độc lập với canonicalization. Bộ parser URL có thể tự chuẩn hóa một số thành phần như hostname và default port; test phải bám hành vi thư viện thực tế thay vì so sánh chuỗi tự viết.
+A URL parser provides a consistent interpretation of protocol, hostname, userinfo, port, and path. However, if the backend **actually sends an HTTP request to this URL**, SSRF prevention also requires checking destination DNS/IPs, private/internal/metadata networks, redirects, DNS rebinding, and appropriate egress policies. Those checks are independent of canonicalization. The URL parser may normalize certain components such as hostname and default port; tests should follow actual library behavior rather than hand-rolled string comparisons.
 
-## 9. Các tình huống injection liên quan đến nhiều lớp biểu diễn
+## 9. Injection Scenarios Involving Multiple Representation Layers
 
-### 9.1. HTML entities và XSS
+### 9.1. HTML Entities and XSS
 
-Giả sử văn bản người dùng có ký tự `<` hoặc nguồn HTML chứa `&lt;`. Một công cụ HTML parser có thể giải entity theo ngữ cảnh HTML. Nếu ứng dụng giải entity thủ công rồi đưa kết quả vào `innerHTML`, dữ liệu ban đầu chỉ là text có thể bị diễn giải như markup.
+Suppose user text contains `<` or HTML source contains `&lt;`. An HTML parser can decode entities according to HTML context. If an application manually decodes entities and then assigns the result to `innerHTML`, data that was originally plain text can be interpreted as markup.
 
 ```js
-// Không an toàn nếu dữ liệu chưa tin cậy.
+// Unsafe if data is untrusted.
 element.innerHTML = userContent;
 
-// An toàn khi yêu cầu chỉ hiển thị văn bản.
+// Safe when only plain text display is required.
 element.textContent = userContent;
 ```
 
-Khi sản phẩm cho phép một tập HTML, dùng HTML sanitizer được duy trì phù hợp với **ngữ cảnh đó**, và không thêm các lớp decode sau sanitize làm thay đổi ý nghĩa của kết quả. Content Security Policy có thể hỗ trợ giảm tác động XSS, nhưng không thay cơ chế render an toàn.
+When the product permits a subset of HTML, use a maintained HTML sanitizer tailored to **that context**, and do not add post-sanitization decode layers that change the meaning of the result. Content Security Policy can help reduce XSS impact, but does not replace safe rendering mechanisms.
 
-### 9.2. SQL và NoSQL
+### 9.2. SQL and NoSQL
 
-Canonicalization tên hoặc bộ lọc **không phải** cách chống SQL injection. Đầu vào `O'Neil` là tên hợp lệ, dù chứa dấu nháy. SQL an toàn nhờ bind tham số:
+Name canonicalization or filtering is **not** how SQL injection is prevented. The input `O'Neil` is a valid name despite containing a quote. SQL is safe through parameter binding:
 
 ```ts
 await db.query(
@@ -353,124 +353,124 @@ await db.query(
 );
 ```
 
-Với NoSQL, không truyền raw body làm object filter/update có quyền quyết định toán tử:
+For NoSQL, do not pass the raw body as a filter/update object capable of specifying operators:
 
 ```js
-// Có thể nguy hiểm nếu client đưa object chứa toán tử đặc biệt.
+// Dangerous if the client supplies an object containing special operators.
 await users.findOne(req.body);
 
-// Dựng cấu trúc truy vấn trong code sau khi validate đúng kiểu.
+// Build the query structure in code after validating exact types.
 await users.findOne({ email: parsed.email });
 ```
 
-Dữ liệu đã normalize vẫn phải đáp ứng schema. Đối với tên cột, hướng sort hay identifier SQL không thể bind như giá trị trong nhiều driver, hãy ánh xạ từ các lựa chọn client sang **allowlist cố định**.
+Normalized data must still conform to a schema. For column names, sort directions, or SQL identifiers that cannot be bound as values in many drivers, map client choices to a **fixed allowlist**.
 
-### 9.3. OS command, LDAP, XPath và template
+### 9.3. OS Command, LDAP, XPath, and Templates
 
-Sau canonicalization, chuỗi vẫn có thể chứa ký tự có ý nghĩa trong shell, LDAP, XPath hoặc template. Nếu dùng trực tiếp dữ liệu để tạo một lệnh hoặc biểu thức, lỗi injection vẫn tồn tại.
+After canonicalization, a string can still contain characters meaningful in shells, LDAP, XPath, or templates. If data is used directly to construct a command or expression, injection vulnerabilities remain.
 
-- **OS command:** ưu tiên thư viện; nếu cần chạy executable, tránh shell và truyền argument tách biệt; chú ý chương trình có thể hiểu một argument như option.
-- **LDAP/XPath:** sử dụng API tham số hóa hoặc cơ chế escape đúng loại biểu thức khi không có tham số hóa; không lấy HTML escaping làm biện pháp thay thế.
-- **Template injection:** sử dụng template do ứng dụng kiểm soát, truyền nội dung user như dữ liệu; không compile chuỗi do client gửi thành template source.
+- **OS command:** prefer libraries; if running an executable is necessary, avoid a shell and pass separate arguments; watch out for programs interpreting an argument as an option.
+- **LDAP/XPath:** use parameterized APIs or expression-specific escaping when parameterization is unavailable; do not substitute HTML escaping.
+- **Template injection:** use application-controlled templates and pass user content as data; do not compile client-supplied strings as template source.
 
-### 9.4. Prompt injection
+### 9.4. Prompt Injection
 
-Một hệ thống AI có thể nhận dữ liệu từ tài liệu, webpage, email hoặc request body. Biến đổi Unicode, decode hay chuẩn hóa khoảng trắng có thể hỗ trợ **việc xử lý định dạng** theo hợp đồng, nhưng không biến văn bản đó thành chỉ thị đáng tin. Nội dung không tin cậy vẫn có thể chứa yêu cầu trái với chính sách hệ thống.
+An AI system may ingest data from documents, webpages, emails, or request bodies. Unicode transformations, decoding, or whitespace normalization can support **format handling** per contract, but they do not turn that text into trusted instructions. Untrusted content can still contain requests violating system policy.
 
-Cần giữ sự phân biệt nguồn dữ liệu/chỉ thị, giới hạn quyền của tool, kiểm tra tham số trước khi thực hiện hành động, và xác nhận các hành động nhạy cảm phù hợp. Việc canonicalize hay xóa từ khóa riêng lẻ không đủ phòng prompt injection.
+Maintain data/instruction source separation, limit tool permissions, validate parameters before executing actions, and confirm sensitive actions appropriately. Canonicalizing or stripping isolated keywords is insufficient to prevent prompt injection.
 
-## 10. Chỗ dễ mắc lỗi khi triển khai
+## 10. Common Implementation Pitfalls
 
-### 10.1. Canonicalize quá sớm hoặc sai nơi
+### 10.1. Canonicalizing Too Early or in the Wrong Place
 
-Áp dụng `trim()` lên token ký số, lowercase mật khẩu hoặc chuyển đổi Unicode không theo giao thức có thể làm mất khả năng xác minh đúng. Với webhook có chữ ký, đôi khi phải kiểm tra chữ ký trên **raw bytes** trước khi parse hoặc serialize lại; tuân theo đặc tả ký số của nhà cung cấp.
+Applying `trim()` to signed tokens, lowercasing passwords, or performing Unicode conversions outside the protocol can break proper verification. For signed webhooks, signatures must sometimes be verified on **raw bytes** before parsing or re-serializing; follow the provider's signature specification.
 
-### 10.2. So sánh một giá trị rồi dùng giá trị khác
+### 10.2. Comparing One Value and Using Another
 
-Một lớp lọc kiểm tra `rawInput`, trong khi logic truy cập dùng `decode(rawInput)`. Hoặc kiểm tra quyền với document ID dạng A, nhưng resolver dùng ID dạng B sau normalization. Để tránh, hãy đưa ra quyết định trên **cùng đối tượng đã diễn giải** mà thao tác cuối sử dụng.
+A filter layer checks `rawInput`, while access logic uses `decode(rawInput)`. Or permissions are checked on document ID form A, while the resolver uses ID form B after normalization. To avoid this, make decisions on **the same interpreted object** that the final operation uses.
 
-### 10.3. Normalization collision
+### 10.3. Normalization Collision
 
-Hai đầu vào khác nhau có thể cùng trở thành một khóa canonical. Điều này có thể là mong muốn với username không phân biệt hoa/thường, nhưng cần kiểm tra trùng và ràng buộc unique ở DB. Không âm thầm ghi đè dữ liệu hiện có hoặc cho phép hai tài khoản sở hữu cùng khóa sau chuẩn hóa.
+Two different inputs can resolve to the same canonical key. This may be desirable for case-insensitive usernames, but requires duplicate checks and DB unique constraints. Do not silently overwrite existing data or allow two accounts to own the same post-normalization key.
 
-### 10.4. Dùng `decodeURIComponent` nhiều lần theo phản xạ
+### 10.4. Reflexively Calling `decodeURIComponent` Multiple Times
 
-Nếu router đã decode query/path parameter thì decode lần nữa là không đúng hợp đồng. Nếu URL có phần trăm không hợp lệ, một số decoder sẽ ném lỗi; cần xử lý như input sai thay vì cho exception lộ stack trace.
+If the router has already decoded query/path parameters, decoding again violates the contract. If a URL contains invalid percent sequences, some decoders throw errors; handle these as malformed input rather than letting exceptions leak stack traces.
 
-### 10.5. Phụ thuộc một bộ lọc ký tự
+### 10.5. Relying on a Character Filter
 
-Cấm `'`, `<`, `/` hoặc từ khóa `SELECT` không xử lý được cấu trúc ngữ cảnh, có thể làm mất dữ liệu hợp lệ và tạo cảm giác an toàn giả. Xác định mục đích field và dùng cơ chế bảo vệ đúng sink.
+Banning `'`, `<`, `/`, or the keyword `SELECT` does not handle context structure, can break legitimate data, and creates a false sense of security. Define the field's purpose and apply defenses appropriate to the sink.
 
-### 10.6. Khác biệt giữa hệ điều hành và các thư viện
+### 10.6. OS and Library Differences
 
-`path` trên Linux/Windows, URL parsers, proxy và DB collation có thể diễn giải dấu phân cách, chữ hoa/thường, Unicode và đường dẫn theo cách khác nhau. Hãy test trên đúng platform triển khai và các đường đi qua nhiều service; không giả định một phép `replace` trong code áp dụng giống nhau ở mọi môi trường.
+`path` on Linux/Windows, URL parsers, proxies, and DB collations may interpret separators, casing, Unicode, and paths differently. Test on the actual deployment platform and across multi-service paths; do not assume a single `replace` in code behaves identically across all environments.
 
-## 11. Kiểm thử canonicalization
+## 11. Testing Canonicalization
 
-Kiểm thử phải bao gồm **các biểu diễn tương đương, gần giống, không tương đương** và các trường hợp lỗi cú pháp. Quan sát cả phản hồi lẫn tài nguyên thực tế được truy cập.
+Testing must cover **equivalent, similar-looking, non-equivalent representations**, and syntax error cases. Observe both responses and the actual resources accessed.
 
-| Trường hợp kiểm thử | Ví dụ | Kỳ vọng |
+| Test Case | Example | Expectation |
 |---|---|---|
-| Unicode canonical equivalence | `\u00E9` và `e\u0301` | Field có chính sách NFC: cùng dạng chuẩn; field giữ nguyên byte: không tự biến đổi. |
-| Chữ hoa/thường username | `Alice` và `ALICE` | Nếu quy định không phân biệt: cùng khóa, unique constraint ngăn đăng ký trùng. |
-| Unicode không thuộc allowlist | Username ASCII nhận `é` hoặc ký tự giống ASCII | Từ chối theo chính sách; không nhầm với username hợp lệ. |
-| Percent-encoded separator | `%2F`, `%2e%2e%2f` | Router và business logic dùng quy ước decode nhất quán; không truy cập ra ngoài thư mục/quyền. |
-| Double encoding | `%252e%252e%252f` | Không bị tự decode nhiều lần ngoài hợp đồng; không vượt validation. |
-| URL userinfo | `https://trusted.example@other.example` | Host được xác định bằng URL parser; không cho qua allowlist vì substring. |
-| Đường dẫn gần giống prefix | `/srv/files-backup` khi root là `/srv/files` | Kiểm tra quan hệ thư mục, không chỉ tiền tố chuỗi. |
-| Symlink trong thư mục | Link trong root trỏ ra ngoài | Resolve đường dẫn thực và từ chối truy cập ngoài phạm vi. |
-| HTML entity | Chuỗi chứa `&lt;`, `<` | Render đúng text/HTML policy; không thực thi script ngoài ý muốn. |
-| Dấu nháy trong giá trị hợp lệ | `O'Neil` | Không làm thay đổi SQL nhờ bind tham số; dữ liệu không bị cắt bỏ tùy tiện. |
-| Token nhạy cảm | Token có ký tự hoa/thường và khoảng trắng có ý nghĩa | Giữ nguyên và xác minh theo đặc tả, không tự trim/lowercase. |
-| Đầu vào lỗi encoding | Percent-escape sai, byte UTF-8 lỗi | Trả lỗi có kiểm soát; không có trạng thái xử lý mơ hồ. |
-| Khác biệt gateway/app | Một chuỗi qua proxy, router, middleware | Các tầng thống nhất cách parse; kiểm tra thực thi trên giá trị được dùng cuối cùng. |
+| Unicode canonical equivalence | `\u00E9` and `e\u0301` | Fields with an NFC policy: same canonical form; byte-preserving fields: not altered arbitrarily. |
+| Username casing | `Alice` and `ALICE` | If defined as case-insensitive: same key, unique constraint prevents duplicate registration. |
+| Disallowed Unicode | ASCII username receiving `é` or ASCII lookalike | Reject per policy; do not confuse with a valid username. |
+| Percent-encoded separator | `%2F`, `%2e%2e%2f` | Router and business logic use a consistent decode convention; no access outside directory/permissions. |
+| Double encoding | `%252e%252e%252f` | Not automatically decoded multiple times outside the contract; does not bypass validation. |
+| URL userinfo | `https://trusted.example@other.example` | Host determined by URL parser; not allowed through allowlist due to substring match. |
+| Prefix-similar path | `/srv/files-backup` when root is `/srv/files` | Check directory relationship, not just string prefix. |
+| Symlink inside directory | Link inside root pointing outside | Resolve real path and deny out-of-scope access. |
+| HTML entity | Strings containing `&lt;`, `<` | Render per text/HTML policy; no unintended script execution. |
+| Quotes in valid values | `O'Neil` | Does not alter SQL due to parameter binding; data not arbitrarily truncated. |
+| Sensitive token | Token with meaningful case and whitespace | Preserved and verified per specification; not arbitrarily trimmed/lowercased. |
+| Malformed encoding input | Invalid percent-escape, invalid UTF-8 bytes | Return controlled error; no ambiguous processing state. |
+| Gateway/app discrepancy | Same string passing through proxy, router, middleware | Layers agree on parsing; checks enforced on the final used value. |
 
-Một quy trình kiểm thử hữu ích:
+A useful testing workflow:
 
-1. Ghi rõ **dạng raw**, dạng sau parser, dạng canonical (nếu có) và giá trị cuối đi vào thao tác. Dùng log test có kiểm soát, không lộ token hoặc dữ liệu nhạy cảm.
-2. Viết test tại ranh giới HTTP thực thay vì chỉ unit test một hàm normalize; kiểm tra cách framework và proxy xử lý encoding.
-3. Với ứng dụng có nhiều service, test dữ liệu qua cả đường đi thực tế và thử những biến thể encoding được hợp đồng hỗ trợ.
-4. Kiểm tra side effect: file thực sự được đọc, bản ghi được thay đổi, resource được cấp quyền, hoặc nội dung được render.
-5. Với dữ liệu có tính duy nhất, kiểm tra tạo tài khoản/trùng khóa đồng thời và các trường hợp một khóa canonical có nhiều đầu vào.
+1. Record the **raw form**, post-parser form, canonical form (if any), and the final value entering the operation. Use controlled test logging without exposing tokens or sensitive data.
+2. Write tests at real HTTP boundaries rather than only unit-testing a normalize function; verify how the framework and proxy handle encoding.
+3. For multi-service applications, test data along the actual path and try encoding variants supported by the contract.
+4. Check side effects: which file is actually read, which record is modified, which resource is authorized, or how content is rendered.
+5. For unique fields, test concurrent account creation/key collisions and cases where one canonical key maps from multiple inputs.
 
-## 12. Bài tập tình huống
+## 12. Scenario Exercise
 
-Một dịch vụ lưu trữ tài liệu có endpoint:
+A document storage service has an endpoint:
 
 ```http
 GET /download?file=%252e%252e%252fsecrets.txt HTTP/1.1
 Host: files.example
 ```
 
-Pipeline giả định:
+Hypothetical pipeline:
 
-- Gateway percent-decode một lần rồi kiểm tra chuỗi xem có `../` không.
-- Ứng dụng lấy giá trị gateway chuyển tiếp, gọi `decodeURIComponent` lần nữa.
-- Ứng dụng nối kết quả với đường dẫn lưu trữ mà không kiểm tra đường dẫn thực và quyền truy cập.
+- The gateway percent-decodes once and checks whether the string contains `../`.
+- The application takes the value forwarded by the gateway and calls `decodeURIComponent` again.
+- The application concatenates the result onto the storage path without checking the real path or access permissions.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Chuỗi `file` có giá trị gì sau bước decode đầu tiên? Sau bước thứ hai?
-2. Vì sao gateway có thể bỏ qua chuỗi `../` nhưng ứng dụng vẫn dùng đường dẫn cha?
-3. Nếu đổi gateway sang decode lặp đến khi không đổi nữa, điều đó có đủ giải quyết vấn đề?
-4. Thiết kế nào giúp hạn chế lỗi tốt hơn nếu client chỉ cần tải tệp được cấp quyền?
-5. Sau khi kiểm tra path đã nằm trong thư mục, còn những rủi ro nào?
+1. What is the value of `file` after the first decode step? After the second?
+2. Why might the gateway miss `../` while the application still uses a parent path?
+3. If the gateway is changed to decode repeatedly until it stops changing, is that enough to solve the problem?
+4. What design better limits errors if the client only needs to download authorized files?
+5. Even after verifying a path is inside the directory, what risks remain?
 
-**Gợi ý đáp án:** sau một lần decode là `%2e%2e%2fsecrets.txt`, sau hai lần là `../secrets.txt`. Sự khác biệt giữa các tầng khiến validation được thực hiện trên một biểu diễn khác với biểu diễn được sử dụng. Đổi sang decode lặp không phải giải pháp tổng quát; hệ thống nên có hợp đồng decode nhất quán, dùng document ID do server ánh xạ tới tài nguyên, kiểm tra quyền theo ID và dùng API đường dẫn an toàn nếu thật sự cần path. Sau kiểm tra path vẫn có rủi ro symlink/TOCTOU, quyền truy cập trái phép và cách lưu trữ cấu hình sai.
+**Suggested answers:** after one decode it is `%2e%2e%2fsecrets.txt`; after two decodes it is `../secrets.txt`. The mismatch across layers causes validation to run on a different representation than the one used. Switching to repeated decoding is not a general solution; the system should have a consistent decode contract, use server-mapped document IDs to resources, check permissions by ID, and use safe path APIs if paths are truly needed. After path checks, risks remain from symlinks/TOCTOU, unauthorized access, and misconfigured storage permissions.
 
-## 13. Checklist thiết kế và review
+## 13. Design and Review Checklist
 
-- [ ] Đã xác định **dạng chuẩn theo từng field** và lý do cần canonicalization.
-- [ ] Đã phân biệt byte raw, giá trị parser trả về và giá trị được nghiệp vụ thực sự dùng.
-- [ ] Mỗi lớp decode/normalization có chủ sở hữu; không decode lặp ngoài hợp đồng.
-- [ ] Validation diễn ra trên dạng được sử dụng; các tầng proxy, WAF, framework và service có quy ước nhất quán.
-- [ ] Không thay đổi mật khẩu, token, chữ ký hoặc opaque ID bằng normalization tùy tiện.
-- [ ] Có chính sách rõ cho Unicode/case folding/uniqueness khi so sánh định danh.
-- [ ] Đường dẫn/URL được parse bằng thư viện chuẩn, kiểm tra đúng tài nguyên đích và quyền truy cập.
-- [ ] Các trường hợp encoded, double-encoded, Unicode, symlink, URL userinfo và input lỗi được kiểm thử.
-- [ ] Không dùng canonicalization như phương pháp duy nhất chống SQL/NoSQL, shell, LDAP/XPath, template, XSS hay prompt injection.
-- [ ] Áp dụng parameterization, output encoding và các biện pháp bảo vệ sink tương ứng.
+- [ ] Defined **canonical form per field** and the reason canonicalization is needed.
+- [ ] Distinguished raw bytes, parser-returned values, and values actually used by business logic.
+- [ ] Assigned an owner for each decode/normalization layer; no repeated decoding outside the contract.
+- [ ] Validation runs on the form actually used; proxy, WAF, framework, and service layers share consistent conventions.
+- [ ] Do not alter passwords, tokens, signatures, or opaque IDs with arbitrary normalization.
+- [ ] Clear policies exist for Unicode/case folding/uniqueness when comparing identifiers.
+- [ ] Paths/URLs are parsed with standard libraries, checking the actual target resource and access permissions.
+- [ ] Tested encoded, double-encoded, Unicode, symlink, URL userinfo, and malformed inputs.
+- [ ] Canonicalization is not used as the sole defense against SQL/NoSQL, shell, LDAP/XPath, template, XSS, or prompt injection.
+- [ ] Parameterization, output encoding, and sink-appropriate protections are applied.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Canonicalization giải quyết vấn đề “cùng một giá trị được biểu diễn như thế nào?”** Nó giúp so sánh và kiểm tra nhất quán khi được định nghĩa theo đúng miền dữ liệu. Trong bảo mật ứng dụng, điểm nguy hiểm xuất hiện khi một tầng kiểm tra biểu diễn A nhưng tầng sử dụng lại diễn giải thành B. Phòng chống injection cần kết hợp **diễn giải nhất quán → validation đúng hợp đồng → xác thực/phân quyền → sử dụng dữ liệu bằng API và encoding an toàn theo ngữ cảnh**. Canonicalization làm rõ dữ liệu; nó không tự biến dữ liệu không tin cậy thành lệnh hoặc truy vấn an toàn.
+**Canonicalization solves the question: “How is the same value represented?”** It enables consistent comparison and validation when defined for the right data domain. In application security, danger arises when one layer inspects representation A while the consuming layer interprets it as B. Injection prevention requires combining **consistent interpretation → contract-based validation → authentication/authorization → context-safe APIs and encoding**. Canonicalization clarifies data; it does not by itself turn untrusted data into safe commands or queries.

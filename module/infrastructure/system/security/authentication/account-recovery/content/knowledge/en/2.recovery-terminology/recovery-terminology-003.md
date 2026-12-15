@@ -1,174 +1,174 @@
-# Recovery factor meaning: yếu tố khôi phục là gì?
+# Recovery Factor Meaning: What Is a Recovery Factor?
 
-Khi người dùng mất mật khẩu, ứng dụng MFA, passkey hoặc thiết bị xác thực, hệ thống cần một căn cứ khác để quyết định có cho phép lấy lại quyền truy cập hay không. Căn cứ đó thường được gọi là **recovery factor — yếu tố khôi phục**.
+When a user loses a password, MFA app, passkey, or authentication device, the system needs an alternative basis to decide whether to allow regaining access. That basis is often called a **recovery factor**.
 
-Tuy nhiên, một địa chỉ email, một mã OTP và một thiết bị quen thuộc không có cùng ý nghĩa bảo mật. Muốn sử dụng đúng thuật ngữ này, cần xác định bằng chứng đang chứng minh điều gì, vì sao nó liên quan đến tài khoản và quyền nào có thể được cấp sau khi kiểm tra.
+However, an email address, an OTP code, and a familiar device do not carry the same security meaning. To use this term accurately, you must determine what the evidence proves, why it relates to the account, and what permissions can be granted after checking it.
 
-## 1. Định nghĩa theo vai trò trong luồng khôi phục
+## 1. Definition by Role in the Recovery Flow
 
-Trong bài học này, **yếu tố khôi phục** là một phương tiện hoặc thông tin mà hệ thống chấp nhận để kiểm chứng quyền khôi phục một tài khoản, theo một chính sách và phạm vi thao tác xác định.
+In this lesson, a **recovery factor** is a means or piece of information accepted by the system to verify the right to recover an account, according to a defined policy and operation scope.
 
-Ví dụ, người dùng đã lưu một mã khôi phục do hệ thống cấp trước. Khi mất ứng dụng MFA, họ trình mã đó. Nếu mã hợp lệ và đáp ứng chính sách, máy chủ có thể cho phép đăng ký một yếu tố MFA thay thế.
+For example, a user saved a recovery code previously issued by the system. When they lose their MFA app, they present that code. If the code is valid and meets policy, the server may allow registering a replacement MFA factor.
 
-Điểm cần chú ý là **vai trò được chính sách giao cho bằng chứng**, không chỉ hình thức của nó:
+The key point is **the role assigned to the evidence by policy**, not just its form:
 
-- Một passkey còn hợp lệ có thể phục vụ đăng nhập thông thường.
-- Cũng passkey đó có thể được dùng để xác thực lại trước khi thay một yếu tố bị mất.
-- Một liên kết email có thể chỉ cho phép đặt lại mật khẩu, trong khi hệ thống vẫn yêu cầu MFA để đăng nhập.
-- Một mã khôi phục được cấp trước có thể cho phép xử lý tình huống mất MFA, nhưng không đương nhiên cho phép đổi chủ sở hữu tài khoản.
+- A still-valid passkey can serve regular login.
+- That same passkey can be used to re-authenticate before replacing a lost factor.
+- An email link might only allow resetting a password, while the system still requires MFA to log in.
+- A pre-issued recovery code might allow handling a lost-MFA scenario, without automatically allowing an account owner change.
 
-Thuật ngữ “recovery factor” không nên được hiểu là một nhãn bảo đảm rằng mọi cơ chế mang tên đó có cùng độ mạnh. Từng sản phẩm cần mô tả rõ nó chấp nhận loại bằng chứng nào và cho mục đích gì.
+The term "recovery factor" should not be understood as a label guaranteeing that all mechanisms bearing that name have equal strength. Each product must clearly describe what types of evidence it accepts and for what purpose.
 
-### 1.1. Một yếu tố có ý nghĩa khi có quan hệ tin cậy với tài khoản
+### 1.1. A Factor Has Meaning Only with a Trusted Relationship to the Account
 
-Biết một địa chỉ email không chứng minh quyền sở hữu tài khoản. Kiểm soát một địa chỉ email mới vừa nhập cũng không tự tạo ra quan hệ với tài khoản cũ.
+Knowing an email address does not prove account ownership. Controlling a newly entered email address does not automatically create a relationship with the old account either.
 
-Một quan hệ tin cậy có thể xuất phát từ việc người dùng đăng ký và xác minh kênh khôi phục trước đó trong một ngữ cảnh được phép. Với một số hệ thống tổ chức, quan hệ này có thể dựa vào cơ chế quản trị được ủy quyền từ trước. Nếu cần thiết lập lại quan hệ qua một quy trình đặc biệt, quy trình đó phải có căn cứ kiểm chứng riêng.
+A trusted relationship may arise from the user previously registering and verifying a recovery channel in an authorized context. In some organizational systems, this relationship may rely on a pre-authorized administrative mechanism. If a relationship must be re-established through a special procedure, that procedure must have its own verification basis.
 
-Vì vậy, câu hỏi không chỉ là “người này có nhận được mã không?”, mà còn là “vì sao quyền kiểm soát nơi nhận mã được chấp nhận làm căn cứ cho tài khoản đang cần khôi phục?”.
+Thus, the question is not just "did this person receive the code?", but also "why is control over where the code was sent accepted as a basis for the account needing recovery?"
 
-### 1.2. Không phải mọi dữ liệu hỗ trợ recovery đều là yếu tố khôi phục
+### 1.2. Not All Data Supporting Recovery Is a Recovery Factor
 
-Địa chỉ IP gần nơi người dùng thường đăng nhập có thể làm giảm mức nghi ngờ. Lịch sử đơn hàng có thể hỗ trợ điều tra. Một nhân viên hỗ trợ có thể ghi nhận thông tin trình bày của người yêu cầu.
+An IP address near where the user usually logs in can reduce suspicion. Order history can assist an investigation. A support agent can record information presented by the claimant.
 
-Những dữ liệu đó không tự trở thành yếu tố đủ để cấp quyền thay mật khẩu hoặc gỡ MFA. Cần phân biệt bằng chứng được chính sách chấp nhận với dữ liệu chỉ hỗ trợ đánh giá rủi ro.
+That data does not by itself become a factor sufficient to grant permission to change passwords or remove MFA. You must distinguish evidence accepted by policy from data that only supports risk evaluation.
 
-## 2. Phân biệt factor, method, channel, token và signal
+## 2. Distinguishing Factor, Method, Channel, Token, and Signal
 
-Các từ này thường xuất hiện trong cùng một luồng, nhưng chỉ những phần khác nhau của hệ thống.
+These words often appear in the same flow, yet refer to different parts of the system.
 
-| Thuật ngữ | Ý nghĩa trong recovery | Ví dụ |
+| Term | Meaning in recovery | Example |
 | --- | --- | --- |
-| Recovery factor — yếu tố khôi phục | Căn cứ được chấp nhận để kiểm chứng quyền thực hiện một thao tác khôi phục | Mã khôi phục đã cấp trước; quyền kiểm soát kênh đã đăng ký khi chính sách cho phép |
-| Recovery method — phương thức khôi phục | Quy trình sử dụng một hoặc nhiều bằng chứng, cùng các điều kiện và bước xử lý | Nhập mã dự phòng, xác minh yếu tố còn lại rồi đăng ký lại MFA |
-| Recovery channel — kênh khôi phục | Đường truyền hoặc điểm nhận thông điệp dùng trong quy trình | Email đã đăng ký, số điện thoại đã xác minh |
-| Recovery token — token khôi phục | Giá trị bí mật hoặc vật mang quyền được phát hành cho một mục đích và thời hạn cụ thể | Bí mật trong liên kết đặt lại mật khẩu |
-| Authenticator — phương tiện xác thực | Phương tiện dùng để tạo hoặc trình bằng chứng xác thực theo cơ chế của hệ thống | Khóa bảo mật chứa passkey; ứng dụng tạo mã MFA |
-| Risk signal — tín hiệu rủi ro | Dữ liệu hỗ trợ đánh giá khả năng lạm dụng | Thiết bị lạ, nhịp thử mã bất thường, thay đổi kênh liên lạc gần đây |
-| Recovery authorization — quyền khôi phục | Quyền được cấp sau khi các điều kiện được đáp ứng | Chỉ thay mật khẩu cho một tài khoản trong một giao dịch |
+| Recovery factor | Accepted basis for verifying the right to perform a recovery operation | Pre-issued recovery code; control of a registered channel when permitted by policy |
+| Recovery method | Procedure using one or more pieces of evidence, along with conditions and processing steps | Enter backup code, verify remaining factor, then re-enroll MFA |
+| Recovery channel | Transmission path or receiving endpoint used in the procedure | Registered email, verified phone number |
+| Recovery token | Secret value or bearer artifact issued for a specific purpose and lifetime | Secret in a password reset link |
+| Authenticator | Means used to generate or present authentication evidence per system mechanism | Security key holding a passkey; app generating MFA codes |
+| Risk signal | Data supporting evaluation of potential abuse | Unfamiliar device, abnormal code attempt rate, recent contact channel change |
+| Recovery authorization | Permission granted after conditions are satisfied | Only change password for one account within one transaction |
 
-Ví dụ với email:
+Example with email:
 
 ```text
-Email đã đăng ký
-    -> kênh nhận liên kết
+Registered email
+    -> channel receiving the link
 
-Bí mật trong liên kết
-    -> token cho một giao dịch
+Secret in the link
+    -> token for one transaction
 
-Kiểm tra token theo chính sách
-    -> bằng chứng về việc sở hữu bí mật đã gửi qua kênh đó
+Checking the token per policy
+    -> evidence of possessing the secret sent via that channel
 
-Quyết định của máy chủ
-    -> có cấp quyền đặt lại mật khẩu hay không
+Server decision
+    -> whether to grant permission to reset the password
 ```
 
-Không nên viết “email là token” hoặc “có token là đã chứng minh danh tính”. Token hợp lệ chỉ là một phần của lập luận dẫn đến quyết định cấp quyền.
+Do not write "email is the token" or "having a token proves identity." A valid token is only one part of the reasoning leading to an authorization decision.
 
-Một mã khôi phục cấp trước có thể đồng thời là bí mật mà người dùng lưu giữ và bằng chứng được trình khi recovery. Việc các vai trò đôi khi nằm trong cùng một đối tượng không làm chúng trở thành cùng một khái niệm.
+A pre-issued recovery code can simultaneously be a secret stored by the user and evidence presented during recovery. The fact that roles sometimes reside in the same object does not make them the same concept.
 
-## 3. “Yếu tố” trong recovery không tự đồng nghĩa với một yếu tố MFA độc lập
+## 3. A "Factor" in Recovery Is Not Automatically an Independent MFA Factor
 
-Khi nói về xác thực nhiều yếu tố, người ta thường phân biệt bằng chứng dựa trên điều người dùng biết, vật người dùng có hoặc đặc điểm gắn với người dùng. Cách phân loại này có ích, nhưng không đủ để đánh giá mọi thiết kế recovery.
+When discussing multi-factor authentication, people commonly distinguish evidence based on something you know, something you have, or something you are. This taxonomy is useful, yet insufficient for evaluating every recovery design.
 
-Một sản phẩm có thể gọi email là “recovery factor” dù việc truy cập hộp thư phụ thuộc vào một mật khẩu và chính luồng khôi phục của nhà cung cấp email. Mã dự phòng có thể được lưu trên giấy, trong trình quản lý mật khẩu hoặc ngay trong hộp thư đó. Rủi ro thay đổi theo cách lưu giữ và các quan hệ phụ thuộc.
+A product might call email a "recovery factor" even though accessing the mailbox depends on a password and the email provider's own recovery flow. Backup codes might be stored on paper, in a password manager, or inside that very mailbox. Risk changes depending on storage practices and dependency relationships.
 
-Do đó:
+Consequently:
 
-- Hai thao tác kiểm tra không tự tạo thành hai yếu tố độc lập.
-- Hai kênh có tên khác nhau chưa chắc bị tấn công theo hai con đường khác nhau.
-- Việc sử dụng một yếu tố khôi phục không tự chứng minh rằng người dùng đã hoàn thành MFA theo chính sách đăng nhập thông thường.
+- Two verification actions do not automatically create two independent factors.
+- Two differently named channels are not necessarily attacked along two different paths.
+- Using a recovery factor does not automatically prove the user completed MFA under regular login policy.
 
-Ví dụ, gửi hai mã liên tiếp đến cùng một hộp thư vẫn chủ yếu dựa vào quyền kiểm soát cùng kênh. Nếu hộp thư đã bị chiếm đoạt, kẻ tấn công có thể nhận cả hai mã.
+For example, sending two consecutive codes to the same mailbox still relies primarily on control over that same channel. If the mailbox is compromised, an attacker can receive both codes.
 
-Tương tự, một mã PIN dùng để mở ứng dụng lưu mã khôi phục không mặc nhiên là một yếu tố bổ sung mà máy chủ đã xác minh. Muốn kết luận có thêm bằng chứng, cần hiểu cơ chế kiểm tra, ràng buộc và mức tin cậy mà máy chủ thực sự nhận được.
+Similarly, a PIN used to unlock an app storing recovery codes is not implicitly an additional factor verified by the server. To conclude that additional evidence exists, you must understand the verification mechanism, bindings, and level of trust the server actually receives.
 
-## 4. Các loại bằng chứng có thể được dùng cho recovery
+## 4. Types of Evidence That Can Be Used for Recovery
 
-### 4.1. Mã khôi phục được cấp trước
+### 4.1. Pre-Issued Recovery Code
 
-Recovery code hoặc backup code thường là một bí mật được hệ thống cấp cho người dùng lưu giữ để sử dụng khi không còn phương tiện thông thường.
+A recovery code or backup code is typically a secret issued by the system for the user to store and use when ordinary authenticators are unavailable.
 
-Giá trị của mã đến từ việc nó đã được tạo, gắn với tài khoản và bảo vệ như một bí mật. Người kiểm tra cần xác định mã có thuộc đúng tài khoản, còn hiệu lực, đã bị thu hồi hay đã sử dụng hay chưa.
+The code's value comes from having been generated, bound to the account, and protected as a secret. The verifier must check whether the code belongs to the right account, is still valid, has been revoked, or has already been used.
 
-Thiết kế thường dùng từng mã một lần. Một bộ mã có thể chứa nhiều phần tử; dùng một mã không có nghĩa là toàn bộ bộ mã đã hết hiệu lực, trừ khi chính sách quy định như vậy. Khi phát hành một bộ thay thế, cần quy định rõ các mã cũ còn được chấp nhận hay bị hủy.
+Designs commonly make each code single-use. A code set may contain multiple items; using one code does not invalidate the entire set unless policy dictates so. When issuing a replacement set, clearly specify whether old codes remain accepted or are invalidated.
 
-Mã bị sao chép hoặc lộ ra vẫn có thể được sử dụng bởi người khác. Vì vậy, “mã đúng” là bằng chứng sở hữu bí mật, không phải bằng chứng rằng bí mật chưa từng bị đánh cắp.
+Copied or leaked codes can still be used by someone else. Therefore, a "correct code" is proof of possessing the secret, not proof that the secret was never stolen.
 
-### 4.2. Email hoặc số điện thoại đã đăng ký
+### 4.2. Registered Email or Phone Number
 
-Kênh đã đăng ký có thể hỗ trợ recovery khi hệ thống chấp nhận việc kiểm soát kênh đó làm một căn cứ phù hợp với thao tác yêu cầu.
+A registered channel can support recovery when the system accepts control over that channel as an appropriate basis for the requested operation.
 
-Một mã hoặc liên kết gửi qua kênh giúp kiểm tra việc sở hữu bí mật đã gửi. Nó không bảo đảm người nhập mã chính là chủ tài khoản hợp pháp. Bí mật có thể bị chuyển tiếp, bị lừa cung cấp hoặc bị đọc khi kênh nhận đã bị xâm nhập.
+A code or link sent through the channel tests possession of the delivered secret. It does not guarantee the person entering the code is the legitimate account owner. The secret can be forwarded, phished, or read if the receiving channel was compromised.
 
-Rủi ro cần xét gồm:
+Risks to consider include:
 
-- Hộp thư hoặc tài khoản viễn thông bị chiếm đoạt.
-- Số điện thoại đổi người sử dụng hoặc bị chuyển quyền trái phép.
-- Kênh khôi phục đã cũ, không còn do người dùng kiểm soát.
-- Kênh vừa được thay đổi trong một phiên không đủ tin cậy.
-- Người dùng bị lừa cung cấp mã cho bên khác.
+- Compromised mailbox or telecom account.
+- Phone number reassigned to a new user or unauthorized SIM swap.
+- Stale recovery channel no longer controlled by the user.
+- Channel recently changed in an insufficiently trusted session.
+- User tricked into providing the code to another party.
 
-Email và số điện thoại không có cùng đặc tính, cũng không mặc nhiên phù hợp với mọi loại tài khoản. Chính sách phải xác định chúng được dùng riêng lẻ, kết hợp với bằng chứng khác hay chỉ làm kênh thông báo.
+Email and phone numbers do not share the same properties, nor are they automatically suitable for every account type. Policy must define whether they are used standalone, combined with other evidence, or used solely as notification channels.
 
-### 4.3. Một phương tiện xác thực còn lại
+### 4.3. A Remaining Authenticator
 
-Người dùng mất điện thoại nhưng còn khóa bảo mật hoặc passkey khác có thể vẫn đăng nhập theo chính sách thông thường. Trong trường hợp đó, không cần mặc định rằng họ phải đi qua recovery.
+A user who loses their phone but still has a security key or another passkey may still be able to log in under regular policy. In that case, there is no need to force them through recovery by default.
 
-Nếu phương tiện còn lại được dùng để cho phép thay thế yếu tố đã mất, nó tham gia vào quyết định khôi phục hoặc thay đổi thông tin xác thực. Hệ thống cần kiểm tra phạm vi quyền và độ mới của lần xác thực.
+If the remaining authenticator is used to authorize replacing a lost factor, it participates in a recovery or credential-change decision. The system must check the permission scope and recency of that authentication.
 
-Passkey đồng bộ cũng cần được xét theo khả năng truy cập thực tế. Mất một thiết bị không nhất thiết làm mất mọi bản passkey; ngược lại, có tên tài khoản đồng bộ không có nghĩa người dùng vẫn truy cập được khóa cần thiết.
+Synced passkeys must also be evaluated for practical accessibility. Losing one device does not necessarily lose all copies of a passkey; conversely, having a sync account name does not guarantee the user can still access the required key.
 
-### 4.4. Thiết bị được tin cậy
+### 4.4. Trusted Device
 
-Một thiết bị có khóa bí mật đã đăng ký và có thể trả lời thử thách được ràng buộc đúng có thể cung cấp bằng chứng mật mã về quyền kiểm soát khóa đó.
+A device holding a registered private key and capable of answering a properly bound challenge can provide cryptographic proof of control over that key.
 
-Điều này khác với việc máy chủ nhận ra trình duyệt qua dấu vết thiết bị, địa chỉ IP hoặc một nhãn “máy tính quen thuộc”. Các dấu vết đó có thể hỗ trợ đánh giá rủi ro nhưng không chứng minh quyền kiểm soát một khóa đã đăng ký.
+This differs from a server recognizing a browser via device fingerprint, IP address, or a "familiar computer" label. Those traces can support risk evaluation, but do not prove control over a registered key.
 
-Cookie của một phiên đang tồn tại cũng cần được đánh giá theo chính sách riêng. Việc mang theo cookie không tự chứng minh người đang thao tác là chủ tài khoản, đặc biệt khi recovery có thể thay đổi toàn bộ phương tiện đăng nhập.
+An existing session cookie must also be evaluated under a separate policy. Presenting a cookie does not by itself prove the actor is the account owner, especially when recovery can change all login authenticators.
 
-### 4.5. Cơ chế tổ chức và kiểm tra danh tính bổ sung
+### 4.5. Organizational Mechanisms and Additional Identity Checks
 
-Trong hệ thống doanh nghiệp, một quản trị viên được ủy quyền có thể tham gia quy trình khôi phục. Căn cứ ở đây là quyền quản trị đã được thiết lập và kiểm soát, không phải một yếu tố cá nhân mà người dùng đang sở hữu.
+In enterprise systems, an authorized administrator may participate in the recovery process. The basis here is established and controlled administrative authority, not a personal factor possessed by the user.
 
-Cần gọi đúng tên cơ chế để tránh đánh đồng “người dùng đã cung cấp yếu tố” với “người có thẩm quyền đã chấp thuận”. Quy trình có thể cần xác thực của người phê duyệt, giới hạn phạm vi quản trị, phân tách trách nhiệm và nhật ký.
+Name the mechanism accurately to avoid equating "user provided a factor" with "authorized party approved." The workflow may require approver authentication, administrative scope limits, separation of duties, and audit logs.
 
-Giấy tờ danh tính hoặc dữ liệu hồ sơ có thể hỗ trợ kiểm tra bổ sung, nhưng vẫn phải xác lập mối liên hệ với tài khoản. Một bản chụp giấy tờ không tự trở thành bí mật sở hữu, và thông tin cá nhân dễ biết không nên được coi như mật khẩu thay thế.
+Identity documents or profile data can support supplementary checks, yet must still establish a link to the account. A photo of an ID does not automatically become a secret of possession, and easily obtainable personal details should not be treated as substitute passwords.
 
-## 5. Luôn viết rõ mệnh đề mà bằng chứng chứng minh
+## 5. Always State Explicitly the Proposition Proved by the Evidence
 
-Một cách thực hành tốt là mô tả kết luận hẹp nhất có thể rút ra từ mỗi lần kiểm tra.
+A good practice is to describe the narrowest conclusion that can be drawn from each check.
 
-| Bằng chứng được kiểm tra | Mệnh đề có thể ghi nhận | Điều không tự suy ra |
+| Checked evidence | Proposition that can be recorded | What must not be assumed |
 | --- | --- | --- |
-| Mã khôi phục hợp lệ, chưa dùng | Yêu cầu trình được một bí mật khôi phục đang được chấp nhận cho tài khoản | Người trình là chủ hợp pháp hoặc mã chưa bị sao chép |
-| Token gửi đến email đã đăng ký | Yêu cầu sở hữu bí mật được gửi qua kênh đó, theo cơ chế kiểm tra đã chọn | Người yêu cầu có quyền gỡ mọi yếu tố khác |
-| Chữ ký hợp lệ từ khóa đã đăng ký, trên thử thách đúng | Yêu cầu chứng minh quyền sử dụng khóa tương ứng trong giao thức đó | Mọi thay đổi tài khoản đều đã được phép |
-| Cookie phiên hợp lệ | Yêu cầu mang theo một phiên được máy chủ nhận diện | Chủ thể vừa xác thực lại hoặc đủ quyền thay yếu tố |
-| Thiết bị và vị trí quen thuộc | Một số tín hiệu phù hợp với lịch sử quan sát | Có bằng chứng sở hữu tài khoản đủ mạnh |
+| Valid, unused recovery code | Request presented an accepted recovery secret for the account | Presenter is the rightful owner or code was never copied |
+| Token sent to registered email | Request possesses secret sent via that channel, under chosen check mechanism | Claimant has authority to remove all other factors |
+| Valid signature from registered key on right challenge | Request proved ability to use corresponding key in that protocol | All account changes are now permitted |
+| Valid session cookie | Request presents a session recognized by the server | Subject just re-authenticated or has permission to change factors |
+| Familiar device and location | Some signals match observed history | Sufficiently strong proof of account ownership exists |
 
-Phân biệt mệnh đề đã kiểm tra với quyền được cấp giúp tránh nhảy từ “mã đúng” sang “được toàn quyền”.
+Distinguishing the verified proposition from the granted permission prevents jumping from "correct code" to "full authority."
 
-Có thể biểu diễn quyết định ở mức khái niệm như sau:
+At a conceptual level, the decision can be represented as:
 
 ```text
-Bằng chứng hợp lệ
-    + ràng buộc đúng với tài khoản và mục đích
-    + chính sách cho phép
-    + trạng thái giao dịch còn phù hợp
-    + các điều kiện bổ sung đã được đáp ứng
-    -> quyền thực hiện một thao tác khôi phục xác định
+Valid evidence
+    + proper binding to account and purpose
+    + allowed by policy
+    + transaction state still appropriate
+    + supplementary conditions satisfied
+    -> permission to perform a specific recovery operation
 ```
 
-Đây không phải công thức cộng điểm bảo đảm. Một bằng chứng rất mạnh vẫn có thể không hợp lệ cho mục đích đang yêu cầu, hoặc đã bị thu hồi trước thời điểm chốt thay đổi.
+This is not an assurance point-addition formula. A very strong piece of evidence may still be invalid for the requested purpose, or may have been revoked before the change is committed.
 
-## 6. Hồ sơ yếu tố, thử thách và quyền khôi phục là ba đối tượng khác nhau
+## 6. Factor Record, Challenge, and Recovery Authorization Are Three Distinct Objects
 
-Tách ba đối tượng này giúp mô hình dữ liệu và API diễn đạt đúng ý nghĩa.
+Separating these three objects helps data models and APIs express exact meanings.
 
-### 6.1. Hồ sơ yếu tố khôi phục
+### 6.1. Recovery Factor Record
 
-Hồ sơ lưu quan hệ lâu dài hoặc thông tin tham chiếu của yếu tố với tài khoản. Ví dụ dưới đây chỉ minh họa metadata phía máy chủ, không chứa bí mật và không phải một chuẩn dữ liệu bắt buộc:
+The record stores the persistent relationship or reference information of the factor with the account. The example below only illustrates server-side metadata, contains no secrets, and is not a mandatory data standard:
 
 ```json
 {
@@ -178,157 +178,157 @@ Hồ sơ lưu quan hệ lâu dài hoặc thông tin tham chiếu của yếu t�
   "state": "ACTIVE",
   "version": 3,
   "allowedPurposes": ["REPLACE_LOST_MFA"],
-  "enrolledAt": "<thoi-diem-dang-ky>",
-  "verifierReference": "<tham-chieu-du-lieu-kiem-chung>",
+  "enrolledAt": "<enrollment-timestamp>",
+  "verifierReference": "<verification-data-reference>",
   "consumedAt": null
 }
 ```
 
-Dữ liệu kiểm chứng phải được bảo vệ theo loại yếu tố. Với bí mật ngẫu nhiên có entropy đủ cao, có thể dùng dạng kiểm chứng phù hợp thay vì giữ bản rõ. Với mã ngắn hoặc giá trị dễ đoán, cần xét thêm khả năng dò ngoại tuyến, giới hạn thử và cách bảo vệ nơi lưu trữ; chỉ nói “đã băm” chưa đủ để kết luận an toàn.
+Verification data must be protected according to the factor type. For high-entropy random secrets, an appropriate verifier representation can be used rather than storing plaintext. For short codes or guessable values, offline brute-force risk, attempt limits, and storage protection must also be considered; merely saying "hashed" is insufficient to conclude it is secure.
 
-### 6.2. Thử thách hoặc bằng chứng trong một giao dịch
+### 6.2. Challenge or Evidence Within a Transaction
 
-Một kênh email có thể còn được đăng ký trong thời gian dài, nhưng mỗi liên kết khôi phục phải có vòng đời riêng. Hệ thống cần biết token thuộc giao dịch nào, có mục đích gì, hết hạn khi nào và đã được dùng hay chưa.
+An email channel may remain registered for a long time, yet each recovery link must have its own lifecycle. The system needs to know which transaction a token belongs to, its purpose, when it expires, and whether it has already been used.
 
 ```text
-Yếu tố/kênh đã đăng ký: tồn tại theo vòng đời cấu hình tài khoản
-Thử thách/token: tồn tại cho một lần kiểm tra cụ thể
-Quyền recovery: tồn tại cho phạm vi thao tác đã được chấp thuận
+Registered factor/channel: exists for the account configuration lifecycle
+Challenge/token: exists for one specific verification attempt
+Recovery permission: exists for the approved operation scope
 ```
 
-Một token hết hạn không có nghĩa địa chỉ email đã bị xóa khỏi tài khoản. Ngược lại, việc email vẫn còn trong cấu hình không làm một token cũ được phép sử dụng lại.
+An expired token does not mean the email address was deleted from the account. Conversely, the email remaining in the configuration does not allow an old token to be reused.
 
-### 6.3. Quyền sau khi kiểm tra
+### 6.3. Permission After Verification
 
-Sau khi kiểm tra thành công, máy chủ có thể cấp một ngữ cảnh chỉ cho phép thay thế yếu tố MFA của đúng tài khoản trong đúng giao dịch.
+After a successful check, the server may issue a context allowing only replacement of the MFA factor for the exact account in the exact transaction.
 
-Quyền đó cần có thời hạn và điều kiện sử dụng. API đọc dữ liệu, đổi email hoặc chuyển tiền không nên chấp nhận nó chỉ vì nó là một token do máy chủ phát hành.
+That permission needs an expiration and usage conditions. APIs for reading data, changing emails, or transferring funds should not accept it simply because it is a server-issued token.
 
-Máy chủ phải kiểm tra ngữ cảnh, tài khoản, mục đích và trạng thái. Không tin một trường do máy khách gửi lên như `recoveryVerified: true` mà không có căn cứ phía máy chủ.
+The server must verify context, account, purpose, and state. Never trust a client-sent field like `recoveryVerified: true` without server-side backing.
 
-## 7. Vòng đời của một yếu tố khôi phục
+## 7. Lifecycle of a Recovery Factor
 
-Độ tin cậy của yếu tố phụ thuộc cả quá trình đăng ký, sử dụng và thu hồi.
+A factor's trustworthiness depends on the entire process of enrollment, use, and revocation.
 
 ```mermaid
 flowchart LR
-    A["Bắt đầu đăng ký"] --> B["Xác minh và gắn với tài khoản"]
-    B --> C["Có hiệu lực"]
-    C --> D["Tham gia một giao dịch recovery"]
-    D --> E["Kiểm tra và cấp quyền theo chính sách"]
-    E --> F["Tiêu thụ nếu là bí mật dùng một lần"]
-    C --> G["Thu hồi hoặc thay thế"]
+    A["Start enrollment"] --> B["Verify and bind to account"]
+    B --> C["Active"]
+    C --> D["Participate in a recovery transaction"]
+    D --> E["Verify and authorize per policy"]
+    E --> F["Consume if single-use secret"]
+    C --> G["Revoke or replace"]
 ```
 
-Sơ đồ mô tả các bước logic. Trạng thái cụ thể tùy loại yếu tố: email có thể tiếp tục dùng cho các giao dịch khác, trong khi một mã khôi phục dùng một lần phải chuyển sang trạng thái không còn được chấp nhận.
+The diagram shows logical steps. Specific states depend on the factor type: an email can continue to be used for other transactions, whereas a single-use recovery code must transition to a state where it is no longer accepted.
 
-### 7.1. Đăng ký
+### 7.1. Enrollment
 
-Việc thêm yếu tố recovery là thay đổi bảo mật. Nếu kẻ tấn công có thể thêm email của mình chỉ bằng một phiên yếu, họ có thể quay lại chiếm tài khoản qua kênh vừa thêm.
+Adding a recovery factor is a security change. If an attacker can add their own email using only a weak session, they can come back and take over the account through the newly added channel.
 
-Cần xác định ai có quyền đăng ký, có cần xác thực lại hay không và bằng cách nào yếu tố được gắn với tài khoản. Xác minh quyền truy cập email mới và cho phép dùng nó để khôi phục tài khoản là hai quyết định liên quan nhưng khác nhau.
+You must define who is allowed to enroll, whether re-authentication is required, and how the factor is bound to the account. Verifying access to a new email and authorizing it for account recovery are two related yet distinct decisions.
 
-Với mã dự phòng, quy trình cần truyền đạt cách lưu giữ và quyền mà mã mở ra. Không nên gửi hoặc lưu bí mật trong một nơi mà hệ thống không có ý định coi là một phần của mô hình tin cậy.
+For backup codes, the workflow should communicate how to store them and what permissions the codes unlock. Do not send or store secrets in a place the system does not intend to treat as part of the trust model.
 
-### 7.2. Duy trì
+### 7.2. Maintenance
 
-Người dùng có thể đổi số điện thoại, ngừng dùng email hoặc mất nơi lưu mã. Hệ thống cần cho phép xem và quản lý các yếu tố bằng một quy trình được bảo vệ.
+Users may change phone numbers, stop using an email, or lose where codes were stored. The system should allow viewing and managing factors through a protected process.
 
-Các thông tin hiển thị nên đủ để người dùng nhận ra kênh, đồng thời hạn chế lộ dữ liệu không cần thiết. Nhật ký và công cụ hỗ trợ không nên hiển thị bí mật khôi phục để tiện tra cứu.
+Displayed information should be enough for the user to recognize the channel while limiting unnecessary data exposure. Logs and support tools must not display recovery secrets for lookup convenience.
 
-### 7.3. Sử dụng
+### 7.3. Use
 
-Khi có yêu cầu recovery, cần kiểm tra yếu tố có đúng tài khoản, đúng mục đích, còn hiệu lực và phù hợp với chính sách hiện tại hay không.
+When a recovery request arrives, verify that the factor matches the account, matches the purpose, is still valid, and complies with current policy.
 
-Nếu dùng thử thách, thử thách cần gắn với giao dịch. Với bí mật dùng một lần, phải ngăn hai yêu cầu đồng thời cùng tiêu thụ thành công. Một bước kiểm tra ở đầu luồng không loại bỏ nhu cầu kiểm tra trạng thái tại ranh giới cấp quyền hoặc chốt thay đổi.
+If a challenge is used, it must be bound to the transaction. For single-use secrets, two concurrent requests must be prevented from both succeeding in consuming it. A check at the start of the flow does not eliminate the need to re-check state at the authorization or commit boundary.
 
-### 7.4. Thu hồi và thay thế
+### 7.4. Revocation and Replacement
 
-Thu hồi yếu tố cần có tác dụng đối với những giao dịch đang dựa vào nó theo chính sách đã chọn. Nếu máy chủ đã hủy một mã nhưng vẫn cho phép một giao dịch chưa hoàn tất sử dụng kết quả cũ mà không kiểm soát, hiệu quả thu hồi có thể không như dự kiến.
+Revoking a factor must take effect on active transactions relying on it according to the chosen policy. If the server invalidates a code yet still allows an unfinished transaction to use an old result unchecked, revocation may fail to achieve its intended effect.
 
-Có thể dùng phiên bản của yếu tố hoặc cơ chế kiểm tra trạng thái để nhận biết thay đổi. Cách triển khai cụ thể phải bảo đảm rằng quyền còn tồn tại sau thu hồi là một quyết định có chủ đích.
+Factor versioning or state checks can be used to detect changes. The specific implementation must ensure that any permission surviving revocation is an intentional decision.
 
-Không nên cho phép loại bỏ yếu tố cuối cùng một cách vô tình rồi mới thông báo người dùng không còn đường recovery. Ngược lại, nếu yếu tố đã bị lộ, nhu cầu thu hồi có thể quan trọng hơn việc giữ một đường truy cập tiện lợi.
+Users should not be allowed to accidentally remove their last factor and only then be informed they have no recovery path left. Conversely, if a factor is compromised, the need to revoke it may outweigh keeping a convenient access path.
 
-## 8. Đánh giá tính độc lập và phạm vi ảnh hưởng khi bị mất
+## 8. Evaluating Independence and Blast Radius on Loss
 
-Một yếu tố có ích cho recovery cần tồn tại trong những sự cố mà nó được thiết kế để xử lý.
+A useful recovery factor must survive the incidents it is designed to handle.
 
-Giả sử người dùng lưu mọi thứ trên một điện thoại:
+Suppose a user stores everything on one phone:
 
 ```text
-Điện thoại
-├── Ứng dụng MFA
-├── Phiên email
-├── Ảnh chụp mã khôi phục
-└── Quyền truy cập nơi đồng bộ passkey
+Phone
+├── MFA app
+├── Email session
+├── Screenshot of recovery codes
+└── Access to passkey sync location
 ```
 
-Mất quyền truy cập điện thoại có thể làm nhiều đường cùng không khả dụng. Điện thoại bị xâm nhập cũng có thể làm lộ nhiều bằng chứng cùng lúc, tùy cách ứng dụng và dữ liệu được bảo vệ.
+Losing access to the phone can render multiple paths unavailable at once. Compromising the phone can also expose multiple pieces of evidence simultaneously, depending on how apps and data are protected.
 
-Hai vấn đề cần đánh giá riêng là:
+Two separate questions must be evaluated:
 
-- **Tính sẵn sàng:** yếu tố còn dùng được khi xảy ra sự cố nào?
-- **Tính độc lập trước tấn công:** kẻ kiểm soát một tài sản có thể lấy thêm những bằng chứng nào?
+- **Availability:** under which incidents does the factor remain usable?
+- **Independence against attack:** if an adversary controls one asset, what other evidence can they obtain?
 
-Một bản mã khôi phục được giữ ở nơi khác có thể giúp khi mất điện thoại. Nhưng nếu bản đó được tải lên cùng hộp thư đang nhận liên kết recovery, nó vẫn có quan hệ phụ thuộc với hộp thư.
+A copy of recovery codes kept elsewhere can help when a phone is lost. Yet if that copy is uploaded into the same mailbox that receives recovery links, it still shares a dependency with that mailbox.
 
-Không phải mọi sự phụ thuộc đều có thể loại bỏ. Mục tiêu là nhận biết và chấp nhận chúng có chủ đích, thay vì đếm số kênh rồi mặc định hệ thống đã có nhiều lớp độc lập.
+Not every dependency can be eliminated. The goal is to recognize and accept them intentionally, rather than counting channels and assuming the system has multiple independent layers.
 
-## 9. Yếu tố hợp lệ phải đi cùng quyền giới hạn và kiểm soát session
+## 9. Valid Factors Must Pair with Scoped Permissions and Session Controls
 
-Một recovery factor là đầu vào của quyết định, không phải giấy phép truy cập mọi chức năng.
+A recovery factor is an input to a decision, not a license to access every function.
 
-| Mục đích được chấp thuận | Quyền có thể cấp | Điều cần quyết định riêng |
+| Approved purpose | Permission that may be granted | What must be decided separately |
 | --- | --- | --- |
-| Đặt lại mật khẩu | Thay mật khẩu trong đúng giao dịch | Có yêu cầu MFA khi đăng nhập tiếp không; phiên cũ được xử lý thế nào |
-| Thay yếu tố MFA bị mất | Đăng ký và xác nhận yếu tố thay thế | Có gỡ yếu tố cũ không; khi nào giao dịch kết thúc |
-| Khôi phục khả năng dùng passkey | Cho phép đăng ký passkey theo chính sách | Passkey cũ nào bị thu hồi; bằng chứng nào cho phép việc đăng ký |
-| Xử lý nghi ngờ bị chiếm đoạt | Thực hiện tập thao tác khôi phục được xác định | Phiên, refresh token, thiết bị tin cậy và các kênh vừa thay đổi có cần bị thu hồi không |
+| Password reset | Change password within the exact transaction | Whether MFA is required on next login; how old sessions are handled |
+| Replace lost MFA factor | Enroll and confirm replacement factor | Whether to remove old factor; when the transaction ends |
+| Recover passkey usage | Allow passkey registration per policy | Which old passkeys are revoked; what evidence permits registration |
+| Handle suspected compromise | Perform defined set of recovery operations | Whether sessions, refresh tokens, trusted devices, and recently changed channels must be revoked |
 
-Không nên ghi nhận một phiên là “vừa xác thực bằng passkey” nếu bằng chứng thực tế chỉ là token email. Cũng không nên cho rằng thay mật khẩu tự động thu hồi mọi phiên; hệ thống cần cơ chế thực thi quyết định đó.
+Do not record a session as "recently authenticated with passkey" if the actual evidence was only an email token. Nor should you assume changing a password automatically revokes all sessions; the system needs a mechanism to enforce that decision.
 
-Chống lạm dụng cũng cần đi cùng kiểm tra yếu tố. Cần xét giới hạn gửi mã, giới hạn thử, chống dò tài khoản và khả năng quấy rối qua thông báo. Một yếu tố bí mật mạnh không ngăn được việc kẻ tấn công liên tục gửi yêu cầu làm phiền nạn nhân.
+Abuse controls must also accompany factor checks. Consider send rate limits, attempt limits, anti-account-enumeration, and notification harassment. A strong secret factor does not prevent an attacker from repeatedly sending requests to annoy a victim.
 
-## 10. Ví dụ hoàn chỉnh: mất ứng dụng MFA nhưng còn mã khôi phục
+## 10. Complete Example: Lost MFA App While Holding a Recovery Code
 
-Lan có tài khoản yêu cầu mật khẩu và MFA. Cô mất điện thoại chứa ứng dụng MFA nhưng vẫn còn một mã khôi phục được cấp trước.
+Lan has an account requiring a password and MFA. She loses the phone containing her MFA app, but still has a pre-issued recovery code.
 
-### 10.1. Những đối tượng trong tình huống
+### 10.1. Objects in the Scenario
 
-| Đối tượng | Vai trò |
+| Object | Role |
 | --- | --- |
-| Mật khẩu Lan còn nhớ | Một phần bằng chứng xác thực thông thường |
-| Ứng dụng MFA trên điện thoại đã mất | Phương tiện thông thường không còn khả dụng |
-| Mã khôi phục Lan lưu trước đó | Bí mật được chính sách chấp nhận để xử lý việc mất MFA |
-| Giao dịch thay MFA | Nơi ràng buộc tài khoản, mục đích, trạng thái và kết quả kiểm tra |
-| Quyền đăng ký MFA mới | Quyền giới hạn được cấp sau khi đủ điều kiện |
-| Email thông báo | Kênh thông báo sự kiện; không mặc định là bằng chứng thứ hai |
+| Password Lan remembers | Part of regular authentication evidence |
+| MFA app on lost phone | Regular authenticator no longer available |
+| Recovery code Lan saved earlier | Secret accepted by policy to handle lost MFA |
+| MFA replacement transaction | Place binding account, purpose, state, and check results |
+| Permission to enroll new MFA | Narrow permission granted after meeting conditions |
+| Notification email | Event notification channel; not implicitly a second factor |
 
-### 10.2. Diễn tiến theo chính sách giả định
+### 10.2. Progression Under Hypothetical Policy
 
-1. Lan bắt đầu yêu cầu thay yếu tố MFA bị mất. Máy chủ tạo giao dịch và áp dụng kiểm soát chống lạm dụng.
-2. Lan cung cấp mật khẩu và mã khôi phục. Máy chủ kiểm tra mã thuộc tài khoản nào, còn hiệu lực không và có được dùng cho mục đích này không.
-3. Khi đủ điều kiện, hệ thống chuyển mã sang trạng thái đã tiêu thụ và cấp một ngữ cảnh recovery giới hạn theo một cơ chế nhất quán. Nếu giao dịch bị bỏ dở, chính sách phải quy định cách tiếp tục hoặc bắt đầu lại; không âm thầm tái kích hoạt mã đã dùng.
-4. Lan đăng ký phương tiện MFA mới. Máy chủ yêu cầu bằng chứng phù hợp để xác nhận việc đăng ký, thay vì chỉ chấp nhận một nhãn do máy khách gửi.
-5. Máy chủ kiểm tra lại quyền của giao dịch, chốt thay đổi và xử lý yếu tố cũ theo chính sách.
-6. Hệ thống kết thúc quyền recovery, xử lý các phiên liên quan và gửi thông báo qua kênh phù hợp đã đăng ký.
+1. Lan initiates a request to replace the lost MFA factor. The server creates a transaction and applies abuse controls.
+2. Lan provides her password and recovery code. The server checks which account the code belongs to, whether it is still valid, and whether it may be used for this purpose.
+3. Once conditions are met, the system transitions the code to consumed state and issues a narrow recovery context via a consistent mechanism. If the transaction is abandoned, policy must define how to resume or restart; never silently re-activate a consumed code.
+4. Lan enrolls a new MFA authenticator. The server requires appropriate evidence to confirm enrollment, rather than merely accepting a client-sent label.
+5. The server re-checks the transaction's permissions, commits the change, and handles the old factor per policy.
+6. The system terminates the recovery permission, handles related sessions, and sends a notification through an appropriate registered channel.
 
-Trong ví dụ này, mã khôi phục có ý nghĩa vì nó đã được cấp trước, còn được chấp nhận và được dùng cho một thao tác xác định. Mã không cho phép Lan thay email hoặc nâng quyền quản trị ngoài phạm vi đó.
+In this example, the recovery code has meaning because it was pre-issued, remains accepted, and is used for a specific operation. The code does not allow Lan to change her email or escalate administrative privileges outside that scope.
 
-Email thông báo không làm quy trình có thêm một bằng chứng đã được kiểm tra. Nhận hoặc không nhận thông báo là sự kiện khác với việc máy chủ đã xác minh một yếu tố.
+The notification email does not give the process an additional verified piece of evidence. Receiving or not receiving a notification is a different event from the server having verified a factor.
 
-## 11. Những cách diễn đạt dễ gây hiểu sai
+## 11. Phrasing That Easily Causes Misunderstanding
 
-| Cách nói mơ hồ | Cách mô tả chính xác hơn |
+| Vague phrasing | More accurate description |
 | --- | --- |
-| “Email là danh tính của người dùng.” | “Kênh email này đã được gắn với tài khoản và được chính sách cho phép dùng cho mục đích cụ thể.” |
-| “Có hai mã nên có hai yếu tố.” | “Có hai lần kiểm tra; cần xét nguồn bằng chứng và sự phụ thuộc giữa chúng.” |
-| “Mã recovery đã xác minh toàn bộ tài khoản.” | “Mã hợp lệ đã đáp ứng điều kiện cho thao tác recovery được chỉ định.” |
-| “Thiết bị quen thuộc là yếu tố sở hữu.” | “Cần phân biệt dấu vết nhận diện thiết bị với bằng chứng sử dụng một khóa đã đăng ký.” |
-| “Token đúng thì được đăng nhập.” | “Token cần đúng mục đích, tài khoản, trạng thái và phạm vi trước khi máy chủ quyết định cấp quyền.” |
-| “Đổi mật khẩu xong là đã lấy lại hoàn toàn quyền kiểm soát.” | “Cần xử lý thêm phiên, yếu tố và kênh bị ảnh hưởng theo tình huống.” |
+| "Email is the user's identity." | "This email channel is bound to the account and permitted by policy for a specific purpose." |
+| "There are two codes so there are two factors." | "There are two checks; the evidence sources and dependencies between them must be examined." |
+| "The recovery code verified the entire account." | "The valid code satisfied conditions for the designated recovery operation." |
+| "A familiar device is a possession factor." | "Must distinguish device recognition traces from proof of using a registered key." |
+| "Valid token means allowed to log in." | "The token must match purpose, account, state, and scope before the server decides to grant access." |
+| "Password changed means full control regained." | "Affected sessions, factors, and channels must also be handled per the situation." |
 
-Khi đặc tả một yếu tố khôi phục, hãy viết được một câu đủ cụ thể: **“Hệ thống chấp nhận bằng chứng nào, gắn với tài khoản bằng cách nào, để cho phép thao tác gì, trong điều kiện và thời hạn nào?”**
+When specifying a recovery factor, make sure you can write a sufficiently concrete sentence: **"Which evidence does the system accept, how is it bound to the account, to permit which operation, under what conditions and expiration?"**
 
-Nếu câu trả lời chỉ là “gửi OTP cho người dùng”, thiết kế vẫn chưa làm rõ yếu tố khôi phục có ý nghĩa gì và vì sao nó đủ để bảo vệ tài khoản trong tình huống mất phương tiện xác thực.
+If the answer is simply "send an OTP to the user," the design has not yet clarified what the recovery factor means or why it is sufficient to protect the account when authenticators are lost.

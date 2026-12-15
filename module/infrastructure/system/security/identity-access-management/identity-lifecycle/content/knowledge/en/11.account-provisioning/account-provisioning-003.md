@@ -1,211 +1,211 @@
-# Tạo account thủ công trong Account provisioning: quy trình, kiểm soát và xác minh
+# Manual Account Provisioning: Processes, Controls, and Verification
 
-Trong **Identity and Access Management (IAM)**, **tạo account thủ công** (*manual account provisioning*) là việc một người vận hành được ủy quyền dùng giao diện quản trị hoặc thủ tục được phê duyệt để tạo tài khoản trên một hệ thống đích. Cách này thường áp dụng khi ứng dụng chưa hỗ trợ **SCIM**, API quản trị phù hợp hoặc kết nối provisioning tự động; đôi khi được dùng cho trường hợp đặc biệt cần xử lý có kiểm soát.
+In **Identity and Access Management (IAM)**, **manual account provisioning** is the act of an authorized operator using an administrative interface or approved procedure to create an account on a target system. This approach is typically applied when an application does not yet support **SCIM**, suitable administrative APIs, or automated provisioning connectors; occasionally it is used for special cases requiring controlled handling.
 
-**Thủ công không có nghĩa là cấp quyền tùy ý.** Mỗi account vẫn phải liên kết với đúng danh tính, có căn cứ nghiệp vụ, được cấp đúng quyền, có dấu vết về người phê duyệt và người thực hiện, được kiểm tra sau khi tạo và tiếp tục được quản lý khi chủ thể thay đổi vai trò hoặc rời tổ chức.
+**Manual does not mean arbitrary access granting.** Every account must still be linked to the right identity, have business justification, receive the right permissions, maintain an audit trail of approvers and executors, be verified after creation, and continue to be governed when the subject changes roles or leaves the organization.
 
-Bài thuộc chương **Account provisioning** trong module quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**. Nội dung kết nối nguồn dữ liệu nhân sự, xác minh danh tính, IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán, đối soát và giảm quyền truy cập tồn dư. Mục tiêu là thiết kế một quy trình **có thể vận hành và kiểm toán** cho bước tạo account thủ công, kể cả khi công cụ IAM không thể trực tiếp thao tác trên hệ thống đích.
+This lesson belongs to the **Account provisioning** chapter in the **Joiner–Mover–Leaver (JML)** identity lifecycle management module. The content connects HR data sources, identity verification, IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, reconciliation, and reducing residual access. The goal is to design an **operable and auditable** process for manual account creation, even when the IAM tool cannot directly act on the target system.
 
-## 1. Tạo account thủ công là gì?
+## 1. What Is Manual Account Provisioning?
 
-**Account** là một thực thể do ứng dụng hoặc nền tảng cụ thể quản lý: ví dụ tài khoản trong ERP, CRM, dịch vụ thư mục, công cụ quản lý mã nguồn hoặc hệ thống vận hành cũ. Một **identity** đại diện cho người hoặc workload có thể liên kết với nhiều account khác nhau.
+An **account** is an entity managed by a specific application or platform: for example, an account in an ERP, CRM, directory service, source code management tool, or legacy operational system. One **identity** representing a human or workload can link to many different accounts.
 
-Ở bước provisioning tự động, connector thường gửi API/SCIM và nhận kết quả. Ở bước provisioning thủ công, hệ thống IAM có thể tạo **ticket hoặc task**, còn quản trị viên ứng dụng mở giao diện đích để thao tác. Dù thao tác bằng tay, quyết định có được cấp tài khoản hay không vẫn phải xuất phát từ **nguồn có thẩm quyền, chính sách và phê duyệt hợp lệ**.
+In automated provisioning, a connector typically sends API/SCIM calls and receives results. In manual provisioning, the IAM system may create a **ticket or task**, while an application administrator opens the target UI to perform the operation. Despite manual execution, the decision on whether to grant the account must still originate from **authoritative sources, policies, and valid approvals**.
 
-| Nội dung | Tạo account thủ công | Provisioning tự động |
+| Aspect | Manual Account Provisioning | Automated Provisioning |
 | --- | --- | --- |
-| Ai tạo account tại hệ thống đích? | Quản trị viên hoặc người vận hành được phân quyền, thông qua UI/quy trình đã duyệt. | Connector/IAM service qua SCIM, API hoặc cơ chế tích hợp. |
-| Đầu vào | Yêu cầu được xác minh, phê duyệt và kế hoạch quyền. | Sự kiện, chính sách và dữ liệu đã qua kiểm soát tương ứng. |
-| Rủi ro đặc trưng | Nhập sai định danh, bỏ qua một bước, cấp thừa role, quên ghi kết quả. | Mapping sai, lỗi API, xử lý sự kiện trùng hoặc không đồng bộ hoàn tất. |
-| Bằng chứng tối thiểu | Request/approval, actor thực hiện, target account ID, entitlement, thời điểm, readback. | Event/policy, API result, account mapping và readback/reconciliation. |
-| Trách nhiệm vòng đời | Phải có chủ sở hữu để cập nhật, rà soát và thu hồi về sau. | Cũng phải có owner, giám sát và đối soát; tự động không bảo đảm đúng hoàn toàn. |
+| Who creates the account at the target system? | Authorized administrator or operator, via UI/approved procedure. | Connector/IAM service via SCIM, API, or integration mechanism. |
+| Inputs | Verified request, approval, and access plan. | Events, policies, and correspondingly controlled data. |
+| Typical risks | Entering wrong identifier, skipping a step, over-assigning roles, forgetting to record results. | Wrong mapping, API failures, duplicate event processing, or incomplete sync. |
+| Minimum evidence | Request/approval, executing actor, target account ID, entitlements, timestamp, readback. | Event/policy, API result, account mapping, and readback/reconciliation. |
+| Lifecycle responsibility | Must have an owner to update, review, and revoke later. | Also must have an owner, monitoring, and reconciliation; automation does not guarantee 100% accuracy. |
 
-**Ví dụ:** ứng dụng ERP cũ chỉ có màn hình “User Administration”. HR xác nhận nhân viên mới; IAM tính quyền cơ bản và sinh yêu cầu; application owner phê duyệt quyền cần thiết; quản trị viên ERP tạo account, gán role rồi ghi lại **ID tài khoản tại ERP** cùng bằng chứng kiểm tra. Sau đó IAM lưu mapping giữa identity và ERP account để xử lý **Mover/Leaver**. Nếu về sau ứng dụng hỗ trợ SCIM, quy trình có thể được tự động hóa, nhưng vẫn cần bảo toàn các kiểm soát và lịch sử.
+**Example:** A legacy ERP application only has a "User Administration" screen. HR confirms a new employee; IAM calculates baseline access and generates a request; the application owner approves the required permissions; the ERP administrator creates the account, assigns the role, and records the **ERP account ID** alongside verification evidence. IAM then stores the mapping between the identity and ERP account to handle **Mover/Leaver**. If the application later supports SCIM, the process can be automated while preserving controls and history.
 
-### 1.1. Phân biệt các khái niệm liên quan
+### 1.1. Distinguishing Related Concepts
 
-| Khái niệm | Câu hỏi chính | Không nên đánh đồng |
+| Concept | Key Question | Should Not Be Equated |
 | --- | --- | --- |
-| **Identity enrollment** | Đã xác minh và lập bản ghi danh tính cho đúng chủ thể chưa? | Có identity không đồng nghĩa đã có account trong mọi ứng dụng. |
-| **Account provisioning** | Account ở hệ thống đích đã được tạo/cập nhật để dùng chưa? | Có account không đồng nghĩa có mọi quyền cần thiết. |
-| **Entitlement provisioning** | Role, group, license hoặc permission nào đã được cấp? | Có thể diễn ra cùng lúc hoặc sau khi tạo account. |
-| **Authentication (AuthN)** | Chủ thể chứng minh danh tính khi đăng nhập thế nào? | SSO/MFA không tự quyết định entitlement nghiệp vụ. |
-| **Authorization (AuthZ)** | Hành động lên tài nguyên có được cho phép không? | Tồn tại account không tự động cho phép mọi hành động. |
-| **Reconciliation** | Trạng thái account và quyền thực tế có khớp trạng thái mong muốn không? | “Đã bấm Save” chưa phải bằng chứng quyền đúng. |
-| **Deprovisioning** | Quyền/tài khoản được thu hồi, vô hiệu hóa hoặc xóa theo chính sách thế nào? | Khóa account tại IdP không nhất thiết khóa mọi đường đăng nhập ứng dụng. |
+| **Identity enrollment** | Has the identity been verified and a profile established for the right subject? | Having an identity does not mean having accounts in all applications. |
+| **Account provisioning** | Has the account at the target system been created/updated for use? | Having an account does not mean having all needed permissions. |
+| **Entitlement provisioning** | Which roles, groups, licenses, or permissions were granted? | Can occur simultaneously with or after account creation. |
+| **Authentication (AuthN)** | How does the subject prove identity at sign-in? | SSO/MFA does not independently decide business entitlements. |
+| **Authorization (AuthZ)** | Is the action on the resource permitted? | Account existence does not automatically permit all actions. |
+| **Reconciliation** | Do actual account and permission states match desired state? | "Clicked Save" is not proof that permissions are accurate. |
+| **Deprovisioning** | How are permissions/accounts revoked, disabled, or deleted per policy? | Locking the account at the IdP does not necessarily lock all app login paths. |
 
-**Lưu ý về thuật ngữ “manual”:** tài khoản được **tạo thủ công** vẫn có thể đăng nhập bằng **SSO**. Ngược lại, một ứng dụng dùng SSO chưa chắc có cơ chế tạo tài khoản tự động. Nếu ứng dụng hỗ trợ **Just-in-Time (JIT) user provisioning** khi người dùng đăng nhập lần đầu, việc tạo user có thể diễn ra tự động ở ứng dụng; đó là cơ chế khác với quy trình tạo account thủ công. **JIT user provisioning** cũng khác **JIT privileged access** (cấp quyền đặc quyền tạm thời).
+**Note on the term "manual":** a **manually created** account can still sign in via **SSO**. Conversely, an application using SSO does not necessarily have automated account creation. If an application supports **Just-in-Time (JIT) user provisioning** on first sign-in, user creation can occur automatically in the app; that is a different mechanism from manual account provisioning. **JIT user provisioning** also differs from **JIT privileged access** (granting temporary elevated privileges).
 
-## 2. Khi nào cần tạo account thủ công?
+## 2. When Is Manual Account Provisioning Needed?
 
-Các tình huống thường gặp:
+Common situations:
 
-1. **Ứng dụng legacy** chỉ hỗ trợ tạo user qua màn hình quản trị, không có SCIM/API quản lý tài khoản.
-2. **Kết nối tự động chưa sẵn sàng** nhưng tổ chức vẫn phải triển khai quyền đã được phê duyệt trong phạm vi kiểm soát.
-3. **Quyền đặc thù** cần kiểm tra bổ sung trước khi account được kích hoạt, như ứng dụng tài chính, hệ thống vận hành hoặc hệ thống quản trị nhạy cảm.
-4. **Khối lượng thấp và có owner rõ**: một ứng dụng ít người dùng, có quy trình tạo/thu hồi thủ công được quản lý chặt.
-5. **Trường hợp ngoại lệ** như tài khoản nhà thầu, tài khoản kỹ thuật có lý do riêng hoặc giai đoạn chuyển đổi hệ thống.
+1. **Legacy applications** that only support user creation via an administrative UI, lacking SCIM/account management APIs.
+2. **Automated connector not yet ready**, yet the organization still must deploy approved access within a controlled scope.
+3. **Specialized permissions** requiring additional checks before account activation, such as financial applications, operational systems, or sensitive admin platforms.
+4. **Low volume with clear ownership**: an app with few users and a tightly governed manual creation/revocation procedure.
+5. **Exception cases** such as contractor accounts, technical accounts with specific justifications, or system transition periods.
 
-Nếu cần thực hiện thủ công, việc đánh giá phải xét **toàn bộ vòng đời**, không chỉ nỗ lực tạo mới. Ứng dụng có thể chỉ có vài yêu cầu Joiner mỗi tháng nhưng phát sinh rất nhiều Mover, Leaver, thay đổi nhóm và rà soát quyền; không có owner cho các bước tiếp theo sẽ làm tăng quyền tồn dư.
+When manual execution is needed, evaluation must consider the **entire lifecycle**, not just creation effort. An application might have only a few Joiner requests per month yet generate many Movers, Leavers, group changes, and access reviews; lacking an owner for subsequent steps increases residual access.
 
-### 2.1. Những trường hợp phải thận trọng hơn
+### 2.1. Cases Requiring Greater Caution
 
-- **Tài khoản đặc quyền:** yêu cầu thẩm quyền phê duyệt, bảo vệ credential, kiểm soát phiên và khả năng thu hồi phù hợp mức rủi ro.
-- **Ứng dụng quản lý dữ liệu nhạy cảm:** role cần gắn với phạm vi tài nguyên, phê duyệt của data/application owner và kiểm soát SoD nếu liên quan.
-- **Tài khoản có xác thực local:** tạo account đồng thời tạo đường đăng nhập riêng; phải quản lý mật khẩu, MFA, khóa account và phiên độc lập với IdP.
-- **Shared account:** khó quy trách nhiệm cho từng cá nhân; ưu tiên account riêng, chỉ dùng account chung khi có lý do và kiểm soát bổ sung.
-- **Service account:** phải có định danh workload, owner, mục đích, phạm vi quyền, cơ chế cấp/thu hồi secret và vòng đời riêng.
-- **Truy cập khẩn cấp:** không thể dựa vào “cần gấp” để bỏ qua việc ghi nhận, theo dõi, hạn chế quyền và rà soát sau sự kiện.
+- **Privileged accounts:** require appropriate approval authority, credential protection, session controls, and revocation capabilities commensurate with risk.
+- **Applications managing sensitive data:** roles should bind to resource scopes, data/application owner approvals, and SoD checks where relevant.
+- **Accounts with local authentication:** creating the account also creates an independent login path; passwords, MFA, lockouts, and sessions must be managed independently of the IdP.
+- **Shared accounts:** hard to attribute actions to individuals; prefer individual accounts, using shared accounts only with justification and compensating controls.
+- **Service accounts:** must have a workload identifier, owner, purpose, permission scope, secret issuance/revocation mechanism, and dedicated lifecycle.
+- **Emergency access:** "urgency" cannot justify skipping logging, monitoring, access restrictions, and post-event review.
 
-## 3. Điều kiện đầu vào trước khi tạo account
+## 3. Input Prerequisites Before Creating an Account
 
-Quản trị viên chỉ nên thao tác khi yêu cầu đã đủ căn cứ và dữ liệu có thể đối chiếu.
+Administrators should only act when the request has sufficient justification and reconcilable data.
 
-| Nhóm thông tin | Nội dung cần có | Mục đích |
+| Information Group | Required Content | Purpose |
 | --- | --- | --- |
-| **Chủ thể** | Identity ID, loại đối tượng (nhân viên, nhà thầu, workload), tham chiếu HR/contractor phù hợp. | Xác định đúng người hoặc hệ thống sở hữu account. |
-| **Nguồn có thẩm quyền** | Trạng thái quan hệ, ngày bắt đầu/kết thúc hoặc quyết định cấp quyền. | Ngăn tạo hoặc kích hoạt account khi chưa được phép. |
-| **Ứng dụng đích** | Tên/ID hệ thống, tenant, môi trường, loại account. | Tránh tạo trong nhầm môi trường production/test hoặc sai tenant. |
-| **Mục đích nghiệp vụ** | Công việc cần làm, sponsor/manager, yêu cầu hoặc ticket ID. | Có lý do cấp tài khoản và người chịu trách nhiệm. |
-| **Entitlement mong muốn** | Role/group/license/scope cụ thể, thời hạn, điều kiện RBAC/ABAC. | Giới hạn quyền theo least privilege. |
-| **Phê duyệt** | Người có thẩm quyền, quyết định, thời điểm, ngoại lệ/SoD nếu có. | Chứng minh quyền được cấp hợp lệ. |
-| **Thông tin account** | Quy tắc username, khóa account có sẵn, yêu cầu liên kết SSO và MFA. | Tránh tạo trùng hoặc liên kết sai người. |
-| **Kế hoạch bàn giao** | Thời điểm cho phép truy cập, cách mời/kích hoạt, owner hỗ trợ. | Không mở đường đăng nhập trước khi đủ điều kiện. |
-| **Kế hoạch vòng đời** | Quy trình xử lý Mover/Leaver, ngày hết hạn và cách kiểm tra. | Bảo đảm account không bị bỏ quên sau khi tạo. |
+| **Subject** | Identity ID, subject type (employee, contractor, workload), appropriate HR/contractor reference. | Identifies the exact person or system owning the account. |
+| **Authoritative source** | Relationship status, start/end dates, or access grant decision. | Prevents creating or activating accounts before authorized. |
+| **Target application** | System name/ID, tenant, environment, account type. | Avoids creating in the wrong production/test environment or wrong tenant. |
+| **Business purpose** | Work to perform, sponsor/manager, request or ticket ID. | Establishes rationale for the account and accountable person. |
+| **Desired entitlements** | Specific roles/groups/licenses/scopes, duration, RBAC/ABAC conditions. | Constrains access per least privilege. |
+| **Approval** | Authorized approver, decision, timestamp, exceptions/SoD if applicable. | Proves access was validly granted. |
+| **Account details** | Username rules, existing account keys, SSO linking and MFA requirements. | Avoids duplicates or mislinking people. |
+| **Handover plan** | Permitted access start time, invite/activation method, support owner. | Prevents opening sign-in paths before prerequisites are met. |
+| **Lifecycle plan** | Mover/Leaver handling process, expiration date, and verification method. | Ensures the account is not forgotten after creation. |
 
-**Nguồn có thẩm quyền** không nhất thiết là một hệ thống cho tất cả thuộc tính. HRIS có thể chuẩn cho trạng thái lao động, hệ thống quản lý đối tác chuẩn cho hợp đồng nhà thầu, còn application owner mới quyết định vai trò nhạy cảm của ERP. Quy trình cần chỉ rõ trường nào lấy từ đâu.
+The **authoritative source** is not necessarily a single system for all attributes. HRIS may be authoritative for employment status, a vendor management system authoritative for contractor engagements, and the application owner authoritative for sensitive ERP roles. The process must specify which field comes from where.
 
-### 3.1. Người mới chưa có employee identifier
+### 3.1. New Hires Without an Employee Identifier Yet
 
-Nếu HR chưa cấp employee number, IAM có thể dùng **identity ID nội bộ** hoặc tham chiếu được phê duyệt để theo dõi yêu cầu đang chờ; không nên gán mã giả chung cho nhiều người. Có thể chuẩn bị account **chưa hoạt động** theo chính sách, nhưng kích hoạt và cấp quyền phải dựa trên điều kiện có hiệu lực.
+If HR has not yet issued an employee number, IAM can use an **internal identity ID** or approved reference to track the pending request; do not assign a shared placeholder code to multiple people. An **inactive** account can be prepared per policy, but activation and permission granting must rely on effective conditions.
 
-Không nên chỉ dựa vào tên, email hoặc số điện thoại để kết luận một account đã tồn tại thuộc đúng người. Khi phát hiện trùng, cần kiểm tra **account correlation** dựa trên các khóa và bằng chứng được tổ chức công nhận.
+Do not rely solely on name, email, or phone number to conclude an existing account belongs to the right person. When duplicates are found, check **account correlation** based on keys and evidence recognized by the organization.
 
-### 3.2. Ma trận trách nhiệm tham khảo
+### 3.2. Reference Responsibility Matrix
 
-| Hoạt động | Người/nhóm thường thực hiện | Trách nhiệm giải trình cần xác định |
+| Activity | Typical Executor | Accountability to Define |
 | --- | --- | --- |
-| Xác nhận người mới/nhà thầu | HR hoặc sponsor theo phạm vi. | Chủ sở hữu bản ghi nhân sự/hợp đồng. |
-| Xác định nhu cầu và role | Manager, business owner. | Owner của quyền nghiệp vụ và phạm vi truy cập. |
-| Phê duyệt quyền nhạy cảm | Application/data owner và bên liên quan theo policy. | Người có thẩm quyền đối với entitlement đó. |
-| Tạo account thủ công | Application admin/operator được phân quyền. | Owner vận hành và người thực hiện cụ thể. |
-| Kiểm tra việc tạo/quyền | Operator khác, IAM hoặc reviewer độc lập theo rủi ro. | Người chịu trách nhiệm chấp nhận bằng chứng hoàn thành. |
-| Rà soát, thu hồi, khắc phục lỗi | Application owner, IAM, service desk, security tùy công việc. | Chủ quy trình và owner của từng target. |
+| Confirm new hire/contractor | HR or sponsor within scope. | Owner of HR/contract record. |
+| Determine need and roles | Manager, business owner. | Owner of business permissions and access scope. |
+| Approve sensitive access | Application/data owner and stakeholders per policy. | Authority over that entitlement. |
+| Manually create account | Authorized application admin/operator. | Operational owner and specific executor. |
+| Verify creation/permissions | Another operator, IAM, or independent reviewer per risk. | Person responsible for accepting completion evidence. |
+| Review, revoke, remediate errors | Application owner, IAM, service desk, security depending on task. | Process owner and each target's owner. |
 
-Đây là ví dụ phân vai, không phải một RACI bắt buộc. Với account nhạy cảm, nên tách **người yêu cầu**, **người phê duyệt**, **người thực hiện** và **người kiểm tra** phù hợp với yêu cầu **Segregation of Duties (SoD)**. Một người thao tác trong UI không được tự tạo ra thẩm quyền phê duyệt cho chính mình chỉ vì họ có quyền quản trị kỹ thuật.
+This is an illustrative role split, not a mandatory RACI. For sensitive accounts, separate the **requester**, **approver**, **executor**, and **verifier** in alignment with **Segregation of Duties (SoD)** requirements. Someone operating in the UI must not self-grant approval authority merely because they hold technical admin rights.
 
-## 4. Quy trình tạo account thủ công đầu cuối
+## 4. End-to-End Manual Account Creation Process
 
 ~~~mermaid
 flowchart TD
-    A["HRIS / sponsor: Joiner hoặc access request"] --> B["IAM xác minh identity, trạng thái, effective date"]
-    B --> C{"Account đã tồn tại?"}
-    C -->|Có, khớp| D["Liên kết account; rà soát quyền cần thay đổi"]
-    C -->|Có, không chắc| E["Dừng và xử lý trùng / conflict"]
-    C -->|Chưa có| F["Tính quyền cần thiết, owner và thời hạn"]
-    F --> G{"Policy, approval, SoD đạt?"}
-    G -->|Không| H["Chờ duyệt / từ chối"]
-    G -->|Có| I["Tạo ticket có scope và điều kiện kích hoạt"]
-    I --> J["Operator tạo account ở ứng dụng"]
-    J --> K["Gán role tối thiểu, thiết lập xác thực phù hợp"]
-    K --> L["Readback account ID, trạng thái và entitlement"]
+    A["HRIS / sponsor: Joiner or access request"] --> B["IAM verifies identity, status, effective date"]
+    B --> C{"Account already exists?"}
+    C -->|Yes, matches| D["Link account; review permissions needing change"]
+    C -->|Yes, uncertain| E["Stop and resolve duplicate / conflict"]
+    C -->|Does not exist| F["Compute needed rights, owner, and duration"]
+    F --> G{"Policy, approval, SoD pass?"}
+    G -->|No| H["Await approval / reject"]
+    G -->|Yes| I["Create ticket with scope and activation conditions"]
+    I --> J["Operator creates account in application"]
+    J --> K["Assign minimal roles, configure proper authentication"]
+    K --> L["Read back account ID, state, and entitlements"]
     D --> L
-    L --> M{"Khớp desired state?"}
-    M -->|Không| N["Giao owner khắc phục, cập nhật ticket"]
+    L --> M{"Matches desired state?"}
+    M -->|No| N["Assign owner to remediate, update ticket"]
     N --> L
-    M -->|Có| O["Ghi binding, audit evidence, đóng yêu cầu"]
+    M -->|Yes| O["Persist binding, audit evidence, close request"]
 ~~~
 
-### Bước 1 — Tiếp nhận và xác minh yêu cầu
+### Step 1 — Intake and Verify the Request
 
-Một ticket hợp lệ cần gắn với sự kiện nhân sự, yêu cầu truy cập hoặc nhiệm vụ được phê duyệt. Xác minh **identityId**, nguồn, quan hệ đang có hiệu lực, thời điểm kích hoạt và ứng dụng đích. Nếu dữ liệu mâu thuẫn, người vận hành phải chuyển về **cần xác minh** thay vì đoán.
+A valid ticket must tie to an HR event, access request, or approved task. Verify **identityId**, source, active relationship, activation time, and target application. If data conflicts, the operator must return it to **needs verification** rather than guessing.
 
-Ví dụ, HR đã ghi nhận nhân viên bắt đầu ngày 01/10; ngày 25/09 bộ phận hỗ trợ đề nghị chuẩn bị ERP. Có thể tạo account ở trạng thái khóa/chờ nếu nền tảng cho phép, nhưng không nên mở quyền thao tác giao dịch trước ngày có hiệu lực chỉ vì ticket đã được tạo.
+For example, HR recorded an employee starting October 1; on September 25 the support team requests preparing ERP. The account can be created in a locked/pending state if the platform allows, but transactional permissions must not be opened before the effective date merely because the ticket was created.
 
-### Bước 2 — Kiểm tra account hiện có và chống tạo trùng
+### Step 2 — Check Existing Accounts and Prevent Duplicates
 
-Trước khi bấm **Create User**, tra cứu theo tiêu chí được phép: target account ID đã lưu, mã định danh liên kết với HR/IAM, username hiện tại và lịch sử account của ứng dụng. Xác định kết quả thuộc một trong ba trường hợp:
+Before clicking **Create User**, look up by permitted criteria: stored target account ID, HR/IAM-linked identifier, current username, and application account history. Classify the result into one of three cases:
 
-1. **Đã tồn tại, liên kết chắc chắn:** cập nhật mapping và quyền nếu cần; không tự tạo account thứ hai.
-2. **Chưa tồn tại:** tiếp tục tạo mới theo quy tắc username và tenant.
-3. **Có bản ghi giống hoặc không rõ chủ sở hữu:** tạm dừng và chuyển xử lý identity collision; không tự merge hoặc cấp quyền cho account chưa xác minh.
+1. **Exists, confidently linked:** update mapping and permissions if needed; do not create a second account.
+2. **Does not exist:** proceed with creation per username and tenant rules.
+3. **Similar record exists or unclear owner:** pause and route to identity collision handling; do not merge or grant permissions to an unverified account.
 
-Nhiều ứng dụng không có khóa thống nhất với IdP. Vì vậy, cần lưu **identity ID + hệ thống đích + target account ID** làm binding sau thao tác. Username/email có thể thay đổi và có thể được tái sử dụng, không nên là căn cứ duy nhất cho các quyết định có rủi ro.
+Many applications lack a unified key with the IdP. Therefore, persist **identity ID + target system + target account ID** as a binding after the operation. Username/email can change and be recycled, and should not be the sole basis for risky decisions.
 
-### Bước 3 — Xác định entitlement và phê duyệt
+### Step 3 — Determine Entitlements and Approvals
 
-Trước khi tạo, ghi rõ tập quyền mong muốn. Phân biệt:
+Before creation, explicitly document the desired permission set. Distinguish:
 
-- **Baseline access:** quyền cơ bản được phép tự cấp theo chính sách đã duyệt.
-- **Business role:** trách nhiệm nghiệp vụ dùng để chọn quyền.
-- **Technical entitlement:** group/role/license/permission cụ thể của ứng dụng.
-- **Temporary/exception access:** quyền có lý do, owner, thời điểm hết hạn và kiểm tra bổ sung.
-- **Privileged access:** quyền quản trị nhạy cảm, thường cần bảo vệ/giám sát mạnh hơn.
+- **Baseline access:** basic permissions permitted for auto-grant under approved policy.
+- **Business role:** business responsibility used to select permissions.
+- **Technical entitlement:** application-specific group/role/license/permission.
+- **Temporary/exception access:** access with justification, owner, expiration time, and additional checks.
+- **Privileged access:** sensitive administrative rights, usually needing stronger protection/monitoring.
 
-**RBAC** gắn quyền với role; **ABAC** có thể xét thêm đơn vị, địa điểm, dự án, mức nhạy cảm và ngữ cảnh khi thực thi. Account được tạo thủ công vẫn phải nằm trong phạm vi chính sách RBAC/ABAC chung. Nếu người vận hành không hiểu ứng dụng đang ánh xạ role sang permission nào, nên yêu cầu application owner xác nhận trước khi chọn role rộng.
+**RBAC** binds permissions to roles; **ABAC** may additionally evaluate unit, location, project, sensitivity level, and context at execution time. Manually created accounts must still fall within general RBAC/ABAC policy. If the operator does not understand how the application maps roles to permissions, they should require the application owner to confirm before selecting a broad role.
 
-**SoD** có thể ngăn một người cùng có quyền tạo và duyệt thanh toán. Kiểm tra nên xét **quyền đang có trong các ứng dụng liên quan**, không chỉ role sắp cấp trong ticket.
+**SoD** may prevent one person from holding both payment creation and approval rights. Checks should examine **existing permissions across related applications**, not just the role being granted in the ticket.
 
-### Bước 4 — Tạo account trong đúng ứng dụng và môi trường
+### Step 4 — Create the Account in the Right Application and Environment
 
-Người được giao nhiệm vụ vào UI quản trị **đúng tenant/môi trường** và thao tác theo runbook đã được quản trị. Những điểm cần bảo đảm:
+The assigned operator enters the admin UI for the **exact tenant/environment** and follows a governed runbook. Key assurances:
 
-1. Chọn chính xác loại account: human, contractor, service hay privileged theo khả năng ứng dụng.
-2. Nhập thông tin định danh đã được kiểm tra, dùng username theo quy tắc được duyệt; tránh dùng email làm khóa danh tính bất biến.
-3. Liên kết với **IdP/SSO** nếu ứng dụng được cấu hình hỗ trợ và quy trình yêu cầu; kiểm tra mapping subject/account.
-4. Chọn trạng thái phù hợp ngày hiệu lực, ví dụ disabled/staged cho tài khoản chuẩn bị sớm nếu ứng dụng hỗ trợ.
-5. Gán **role, group, phạm vi dữ liệu** đúng quyết định đã phê duyệt; không để role mặc định quá rộng không được xem xét.
-6. Ghi nhận **target account ID** mà ứng dụng trả về hoặc hiển thị, thời điểm thao tác và danh tính operator.
-7. Không gửi thông tin xác thực nhạy cảm vào ticket/chat/email không bảo vệ; dùng cơ chế mời người dùng hoặc kênh cấp phát credential phù hợp.
+1. Select the exact account type: human, contractor, service, or privileged per application capabilities.
+2. Enter verified identity information, using usernames per approved rules; avoid using email as an immutable identity key.
+3. Link to **IdP/SSO** if the application is configured to support it and the process requires it; verify subject/account mapping.
+4. Choose a status matching the effective date, such as disabled/staged for pre-prepared accounts if supported.
+5. Assign **roles, groups, and data scopes** matching the approved decision; do not leave overly broad default roles unexamined.
+6. Record the **target account ID** returned or displayed by the application, operation timestamp, and operator identity.
+7. Do not send sensitive credentials into unprotected tickets/chat/email; use user invitation mechanisms or appropriate credential provisioning channels.
 
-Trong nhiều sản phẩm, tạo user sẽ tự gán role, license hoặc kích hoạt quyền mặc định. Vì thế **trước khi bấm lưu** và **sau khi lưu**, cần kiểm tra default groups/roles. Không được coi “màn hình tạo chỉ có một checkbox” là bằng chứng ứng dụng không tự cấp thêm quyền.
+In many products, creating a user automatically assigns default roles, licenses, or permissions. Therefore, **before clicking save** and **after saving**, check default groups/roles. Never treat "the creation screen only has one checkbox" as proof that the app does not auto-grant extra rights.
 
-### Bước 5 — Thiết lập đường đăng nhập an toàn
+### Step 5 — Configure Secure Sign-In Paths
 
-**Hai mô hình đăng nhập khác nhau cần được kiểm soát riêng:**
+**Two different sign-in models require separate controls:**
 
-| Mô hình | Việc cần kiểm tra |
+| Model | Items to Check |
 | --- | --- |
-| **SSO qua IdP** | Account ứng dụng có liên kết với subject đúng người không? Người dùng có MFA/chính sách AuthN tại IdP không? Ứng dụng có login local độc lập cần khóa hoặc giám sát không? |
-| **Xác thực local tại ứng dụng** | Cơ chế mời/kích hoạt hoặc đặt credential có an toàn không? MFA có hỗ trợ/bắt buộc không? Password reset, lockout, session và thu hồi credential do ai chịu trách nhiệm? |
+| **SSO via IdP** | Does the application account link to the right person's subject? Does the user have MFA/AuthN policy at the IdP? Does the app have an independent local login that must be locked or monitored? |
+| **Local authentication at the app** | Is the invitation/activation or credential setup mechanism secure? Is MFA supported/enforced? Who is responsible for password resets, lockouts, sessions, and credential revocation? |
 
-Ưu tiên **invitation/activation link có giới hạn thời gian** hoặc quy trình tự thiết lập mật khẩu qua kênh chính thức khi ứng dụng hỗ trợ. Nếu hệ thống buộc dùng mật khẩu tạm, cần tạo theo chính sách mạnh, chuyển qua kênh bảo mật, yêu cầu thay đổi khi dùng lần đầu nếu có thể và xóa/hạn chế bản sao không cần thiết. **Không ghi mật khẩu tạm, secret, API key hoặc token đầy đủ trong ticket** để chứng minh account đã tạo.
+Prefer **time-limited invitation/activation links** or self-service password setup via official channels when supported. If the system forces a temporary password, generate it under a strong policy, transmit over a secure channel, require change on first use if possible, and delete/restrict unnecessary copies. **Never record temporary passwords, secrets, API keys, or full tokens in tickets** as proof of account creation.
 
-**MFA** nên áp dụng theo mức nhạy cảm và khả năng ứng dụng. Một account được tạo nhưng chưa đăng ký yếu tố xác thực bắt buộc có thể ở trạng thái **chờ hoàn tất onboarding**, thay vì được coi là sẵn sàng sử dụng.
+**MFA** should apply according to sensitivity and application capability. An account created without enrolling mandatory authentication factors can remain in an **awaiting onboarding completion** state rather than being considered ready for use.
 
-### Bước 6 — Đọc lại từ ứng dụng và kiểm chứng
+### Step 6 — Read Back from the Application and Verify
 
-Người kiểm tra phải xác nhận **actual state** từ nguồn đáng tin ở hệ thống đích:
+The verifier must confirm the **actual state** from a trustworthy source in the target system:
 
-| Đối tượng kiểm tra | Câu hỏi |
+| Verification Item | Question |
 | --- | --- |
-| **Account identity** | Target account ID và username có liên kết với đúng IAM identity không? |
-| **Status** | Account active/disabled/staged có khớp ngày hiệu lực và quyết định không? |
-| **Role/group/license** | Đúng quyền mong muốn? Có role mặc định, quyền kế thừa hoặc direct grant không được duyệt? |
-| **Data scope** | Quyền xem/sửa có giới hạn theo đúng đơn vị, khách hàng, môi trường hoặc tài nguyên không? |
-| **Login path** | SSO/local login được cấu hình đúng; MFA và yêu cầu kích hoạt có đạt không? |
-| **Expiration** | Nếu là nhà thầu/quyền tạm, ngày hết hạn hoặc tác vụ thu hồi có được ghi nhận không? |
-| **Evidence** | Ai thực hiện, ai kiểm tra, lúc nào, bằng chứng nào xác nhận kết quả? |
+| **Account identity** | Do target account ID and username link to the right IAM identity? |
+| **Status** | Does account active/disabled/staged state match the effective date and decision? |
+| **Role/group/license** | Exact desired permissions? Any unapproved default roles, inherited rights, or direct grants? |
+| **Data scope** | Are view/edit rights limited to the exact unit, customer, environment, or resource? |
+| **Login path** | Is SSO/local login configured properly; are MFA and activation requirements met? |
+| **Expiration** | If contractor/temporary access, is expiration date or revocation task recorded? |
+| **Evidence** | Who executed, who verified, when, and what evidence confirms the outcome? |
 
-Với quyền nhạy cảm, một người khác operator có thể kiểm tra độc lập theo chính sách. Ảnh chụp màn hình có thể hỗ trợ, nhưng nên hạn chế dữ liệu cá nhân/secret và ưu tiên log/export trạng thái có thời điểm, account ID và nguồn rõ ràng nếu công cụ cho phép.
+For sensitive permissions, someone other than the operator may perform independent verification per policy. Screenshots can assist, but should minimize personal data/secrets and prefer status logs/exports with clear timestamps, account IDs, and sources if tools allow.
 
-**Lưu ý:** thao tác “Save successful” chỉ cho biết ứng dụng nhận thao tác. Nó không chứng minh tất cả quyền đã được áp dụng đúng hoặc account đang bị chặn đúng trạng thái. Nếu hệ thống xử lý bất đồng bộ, cần đọc lại sau khi đồng bộ ổn định theo điều kiện được định nghĩa.
+**Note:** "Save successful" only indicates the application accepted the operation. It does not prove all permissions were applied correctly or that the account is blocked in the right state. If the system processes asynchronously, read back after synchronization stabilizes under defined conditions.
 
-### Bước 7 — Ghi binding, hoàn tất và bàn giao vòng đời
+### Step 7 — Record Binding, Complete, and Hand Over to Lifecycle
 
-Sau khi kiểm chứng:
+After verification:
 
-- Lưu mapping **IAM identity ID → application/tenant → target account ID** với trạng thái có hiệu lực.
-- Ghi entitlement được cấp, căn cứ phê duyệt, owner ứng dụng, ngày bắt đầu/kết thúc và **correlation/ticket ID**.
-- Ghi kết quả kiểm chứng tại đích, lỗi còn tồn tại hoặc ngoại lệ đã được chấp thuận.
-- Bảo đảm account xuất hiện trong nguồn kiểm kê để xử lý **Mover/Leaver** và **access review**.
-- Chỉ đóng ticket ở trạng thái **verified complete** khi các điều kiện bắt buộc đã đạt.
+- Persist the **IAM identity ID → application/tenant → target account ID** mapping with effective state.
+- Record granted entitlements, approval basis, application owner, start/end dates, and **correlation/ticket ID**.
+- Record verification results at the target, remaining errors, or approved exceptions.
+- Ensure the account appears in the inventory source to handle **Mover/Leaver** and **access reviews**.
+- Close the ticket as **verified complete** only when mandatory criteria are met.
 
-Account tạo thủ công không nằm trong inventory IAM là một nguy cơ tạo **orphaned account**: về sau không xác định được account thuộc ai để thu hồi.
+A manually created account absent from IAM inventory poses an **orphaned account** risk: later it becomes impossible to tell whom the account belongs to for revocation.
 
-## 5. Mẫu ticket và bằng chứng cho thao tác thủ công
+## 5. Ticket and Evidence Templates for Manual Operations
 
-Dưới đây là **schema minh họa nội bộ**, không phải một chuẩn SCIM hay API cố định. Trong hệ thống thực tế, trường thông tin phải theo chính sách tổ chức và khả năng service desk/IAM.
+Below is an **internal illustrative schema**, not a fixed SCIM or API standard. In real systems, fields must follow organizational policy and service desk/IAM capabilities.
 
 ~~~yaml
 requestId: IAM-REQ-4821
@@ -242,9 +242,9 @@ workflow:
   requireAccountBinding: true
 ~~~
 
-Các giá trị ID, ngày và role chỉ để minh họa. Ticket không nên chứa bản sao giấy tờ proofing, password hoặc thông tin cá nhân không cần cho người thao tác. Nếu yêu cầu bị sửa sau phê duyệt, phải kiểm tra **phê duyệt còn bao phủ đúng role/scope đã sửa hay không**; không dùng approval cũ để hợp thức hóa quyền mới rộng hơn.
+IDs, dates, and roles are purely illustrative. Tickets should not contain copies of proofing documents, passwords, or personal information unnecessary for the operator. If the request is modified after approval, verify **whether the approval still covers the modified role/scope**; do not use an old approval to legitimize broader new permissions.
 
-### 5.1. Ví dụ bản ghi hoàn tất
+### 5.1. Example Completion Record
 
 ~~~json
 {
@@ -276,158 +276,158 @@ Các giá trị ID, ngày và role chỉ để minh họa. Ticket không nên ch
 }
 ~~~
 
-Đây là dữ liệu **minh họa kết quả**, có thể được tổng hợp từ ticket và log đích; không nhất thiết ứng dụng ERP tự xuất ra đúng một đối tượng JSON như trên. Trường **observedRoles** chứng minh quyền đã được kiểm tra, còn **accountId** phục vụ đối soát và thu hồi sau này.
+This is **illustrative result data**, which may be aggregated from the ticket and target logs; the ERP app does not necessarily export this exact JSON object itself. The **observedRoles** field proves permissions were checked, while **accountId** serves reconciliation and future revocation.
 
-### 5.2. Trạng thái workflow nên phân biệt
+### 5.2. Workflow States That Should Be Distinguished
 
-| Trạng thái | Ý nghĩa | Có thể đóng như đã cấp hoàn tất? |
+| State | Meaning | Can Close as Provisioned Complete? |
 | --- | --- | --- |
-| **REQUESTED** | Đã nhận yêu cầu nhưng chưa đủ kiểm tra. | Không. |
-| **PENDING_APPROVAL** | Đang chờ thẩm quyền phê duyệt. | Không. |
-| **READY_FOR_OPERATOR** | Dữ liệu và approval hợp lệ; có người được giao thao tác. | Không. |
-| **IN_PROGRESS** | Operator đang thao tác, có thể đã tạo một phần. | Không. |
-| **PENDING_ACTIVATION** | Account có thể đã được tạo nhưng chưa đến ngày hiệu lực/chưa hoàn tất MFA. | Không, nếu điều kiện kích hoạt là bắt buộc. |
-| **PENDING_VERIFICATION** | Đã nhập thao tác; chưa đọc lại account/entitlement. | Không. |
-| **FAILED / NEEDS_REMEDIATION** | Có lỗi hoặc trạng thái thực tế không khớp. | Không; phải có owner và hành động xử lý. |
-| **VERIFIED** | Account, quyền, trạng thái và bằng chứng đã khớp điều kiện phải kiểm tra. | Có, theo tiêu chí đóng của quy trình. |
-| **CANCELLED / REJECTED** | Yêu cầu không còn hợp lệ hoặc không được duyệt. | Đóng theo lý do từ chối/hủy, không báo đã cấp. |
+| **REQUESTED** | Request received but checks incomplete. | No. |
+| **PENDING_APPROVAL** | Awaiting authorized approval. | No. |
+| **READY_FOR_OPERATOR** | Data and approval valid; operator assigned. | No. |
+| **IN_PROGRESS** | Operator is executing; may be partially created. | No. |
+| **PENDING_ACTIVATION** | Account may exist but effective date not reached/MFA incomplete. | No, if activation conditions are mandatory. |
+| **PENDING_VERIFICATION** | Operation entered; account/entitlements not yet read back. | No. |
+| **FAILED / NEEDS_REMEDIATION** | Error occurred or actual state mismatches. | No; must have owner and remediation action. |
+| **VERIFIED** | Account, permissions, state, and evidence match required checks. | Yes, per process closure criteria. |
+| **CANCELLED / REJECTED** | Request no longer valid or denied. | Close with rejection/cancellation reason; do not report provisioned. |
 
-Nên tách **kết quả tạo account** với **kết quả cấp entitlement** nếu sản phẩm cho phép theo dõi từng bước. Ví dụ account đã tạo nhưng không gán được role; để trạng thái chung là “Success” sẽ che giấu lỗi chưa xử lý.
+Separate **account creation outcome** from **entitlement granting outcome** if the product allows step-level tracking. For example, an account was created but the role failed to assign; leaving an overall status of "Success" conceals unresolved errors.
 
-## 6. Liên hệ IdP, SSO, SCIM và phân quyền
+## 6. Relationship to IdP, SSO, SCIM, and Authorization
 
-### 6.1. SSO không đồng nghĩa có account ở ứng dụng
+### 6.1. SSO Does Not Mean an Application Account Exists
 
-**Identity Provider (IdP)** xác thực một người dùng và có thể phát hành SAML assertion hoặc OIDC ID token cho ứng dụng tin cậy. **Single Sign-On (SSO)** là cơ chế/luồng giúp truy cập nhiều ứng dụng dựa trên thông tin đăng nhập tập trung.
+An **Identity Provider (IdP)** authenticates a user and can issue a SAML assertion or OIDC ID token to a trusting application. **Single Sign-On (SSO)** is the mechanism/flow enabling access to multiple applications based on centralized sign-in credentials.
 
-Một ERP hỗ trợ đăng nhập SAML nhưng **không hỗ trợ SCIM** vẫn có thể yêu cầu quản trị viên **tạo user trước trong ERP** và ánh xạ với subject/NameID của IdP. Nếu tên đăng nhập ở ERP không khớp cấu hình nhận dạng, người dùng có thể đăng nhập IdP thành công nhưng ứng dụng từ chối hoặc ánh xạ nhầm account.
+An ERP supporting SAML login yet **not supporting SCIM** may still require an administrator to **pre-create the user in the ERP** and map it to the IdP's subject/NameID. If the ERP username does not match the identity configuration, the user may sign in to the IdP successfully yet be rejected by the application or mapped to the wrong account.
 
-Do đó, một bước tạo account thủ công phải kiểm tra **định danh được ứng dụng sử dụng để liên kết SSO**, không mặc nhiên đồng nhất với email hoặc employee number. Khi đổi username, domain hoặc IdP, cần giữ mapping có lịch sử và kiểm chứng lại.
+Thus, a manual account creation step must verify the **identifier the application uses to bind SSO**, rather than assuming it equals email or employee number. When changing usernames, domains, or IdPs, preserve historical mappings and re-verify.
 
-### 6.2. SCIM xử lý provisioning, không tự phê duyệt quyền
+### 6.2. SCIM Handles Provisioning, Not Automatic Permission Approval
 
-**SCIM 2.0** cung cấp mô hình User/Group và giao thức để quản lý danh tính giữa các hệ thống. Một ứng dụng không hỗ trợ SCIM có thể cần thao tác thủ công hoặc API riêng. Nếu chỉ có **một phần** chức năng được SCIM hỗ trợ, tổ chức có thể tự động tạo User nhưng vẫn gán một số entitlement bằng tay; mỗi bước phải có owner và bằng chứng riêng.
+**SCIM 2.0** provides a User/Group model and protocol for managing identities across systems. An app lacking SCIM support may require manual operations or custom APIs. If only **part** of the functionality is supported by SCIM, an organization may automate User creation while manually assigning certain entitlements; each step must have its own owner and evidence.
 
-SCIM không tự thay thế **decision engine** của IAM. Việc user tồn tại trong SCIM chưa chứng minh business owner đã duyệt quyền. Ngược lại, lỗi SCIM chưa chắc cho phép operator tự tạo account ngoài quy trình mà không kiểm tra bản ghi đã tồn tại, vì có thể ứng dụng đã tạo user nhưng response thất lạc.
+SCIM does not replace the IAM **decision engine**. A user existing in SCIM does not prove the business owner approved permissions. Conversely, a SCIM error does not authorize an operator to manually create an account out-of-band without checking existing records, as the app might have created the user while the response was lost.
 
-### 6.3. RBAC/ABAC và quyền mặc định
+### 6.3. RBAC/ABAC and Default Permissions
 
-- **RBAC:** gán role đã định nghĩa theo trách nhiệm công việc, ví dụ “Finance Report Reader”.
-- **ABAC:** ứng dụng có thể xét thêm thuộc tính department, resource owner, tenant hoặc độ nhạy dữ liệu khi người dùng thực hiện hành động.
-- **Least privilege:** cấp đúng quyền và phạm vi cần thiết trong đúng thời gian.
-- **SoD:** đánh giá tổ hợp role có thể tạo xung đột, như người vừa tạo vừa tự phê duyệt thanh toán.
-- **Access review:** sau khi cấp, owner định kỳ xác nhận quyền còn cần.
+- **RBAC:** assigns predefined roles per job responsibilities, e.g., "Finance Report Reader".
+- **ABAC:** the application may further evaluate department, resource owner, tenant, or data sensitivity when the user acts.
+- **Least privilege:** grant only the needed permissions and scope for the exact duration.
+- **SoD:** evaluate role combinations that create conflicts, such as someone both creating and self-approving payments.
+- **Access review:** after granting, owners periodically certify that access is still needed.
 
-Khi tạo account bằng tay, admin dễ chọn một role “Power User” vì nó chắc chắn làm chức năng hoạt động. Cách này có thể vượt quyền đã được duyệt. Nếu role nhỏ nhất không đáp ứng nghiệp vụ, quy trình phải ghi thiếu quyền và xin quyết định mở rộng theo policy, không tự nâng đặc quyền rồi quên thu hồi.
+When manually creating accounts, admins are tempted to pick a "Power User" role because it guarantees functionality works. This can exceed approved access. If the smallest role fails business needs, the process must log the missing permission and request an expansion decision per policy, rather than self-elevating privileges and forgetting to revoke them.
 
-### 6.4. Provisioning thủ công không làm mất nghĩa vụ deprovisioning
+### 6.4. Manual Provisioning Does Not Remove Deprovisioning Obligations
 
-Một account không được tạo qua SCIM **vẫn phải được IAM nhìn thấy**. Khi HR báo nhân viên nghỉ việc, quy trình phải tạo ticket vô hiệu hóa/gỡ quyền cho đúng account. Nếu chỉ quản lý những account được tạo tự động, các account thủ công dễ trở thành đường truy cập tồn dư.
+An account not created via SCIM **must still be visible to IAM**. When HR reports an employee leaving, the process must generate a disable/revoke task for that exact account. Governing only automatically created accounts leaves manual accounts as residual access paths.
 
-## 7. Vòng đời Joiner–Mover–Leaver với account thủ công
+## 7. Joiner–Mover–Leaver Lifecycle with Manual Accounts
 
-### 7.1. Joiner: tạo đúng và chỉ kích hoạt khi hợp lệ
+### 7.1. Joiner: Create Accurately and Activate Only When Eligible
 
-Quy trình Joiner phải xác minh người/quan hệ, lựa chọn account cần có theo role, phê duyệt quyền đặc biệt, tạo account và thiết lập xác thực. Nếu ngày vào làm chưa đến, lựa chọn **staged/disabled** được ưu tiên khi hệ thống hỗ trợ và chính sách yêu cầu. Nếu không hỗ trợ trạng thái chờ, cần một phương án tránh truy cập sớm được owner phê duyệt, chẳng hạn chỉ thực hiện tạo gần ngày hiệu lực.
+The Joiner process must verify the person/relationship, select required accounts per role, approve special permissions, create accounts, and configure authentication. If the start date has not arrived, **staged/disabled** is preferred when supported by the system and required by policy. If pending states are unsupported, an owner-approved plan to prevent early access is needed, such as executing creation close to the effective date.
 
-**Mục tiêu kiểm tra:** không có account trùng, username thuộc đúng identity, entitlement khớp approval và ứng dụng có thể xác thực theo luồng dự kiến sau khi kích hoạt.
+**Verification goal:** no duplicate accounts, username belongs to the right identity, entitlements match approval, and the app can authenticate via the expected flow once activated.
 
-### 7.2. Mover: giữ account nhưng thay đổi quyền
+### 7.2. Mover: Retain Account While Updating Permissions
 
-Khi người dùng chuyển từ vận hành sang tài chính, nhiều ứng dụng vẫn giữ cùng account ID; **quyền bên trong account** cần cập nhật. Với ứng dụng manual, IAM phải tạo ticket:
+When a user transfers from operations to finance, many apps keep the same account ID; **permissions inside the account** must be updated. For manual apps, IAM must create a ticket:
 
-1. Xác định quyền cũ phải gỡ và quyền mới cần cấp theo business role/ABAC.
-2. Kiểm tra xung đột SoD và phê duyệt quyền mới nhạy cảm.
-3. Gỡ group/role/direct entitlement cũ theo thời điểm hiệu lực, có kiểm tra quyền qua đường khác.
-4. Cấp quyền mới được phê duyệt, tránh cấp quá sớm khi tạo xung đột.
-5. Readback tập quyền thực tế; chỉ đóng Mover khi mọi đích bắt buộc khớp chính sách.
+1. Identify old permissions to remove and new permissions to grant per business role/ABAC.
+2. Check SoD conflicts and approve sensitive new permissions.
+3. Remove old groups/roles/direct entitlements at effective time, checking alternative grant paths.
+4. Grant approved new permissions, avoiding premature grants that create conflicts.
+5. Read back the actual permission set; close Mover only when all mandatory targets match policy.
 
-**Tạo thêm account mới** cho cùng người chỉ vì đổi role có thể tạo account không được quản lý hoặc dư quyền cũ. Quyết định tạo account riêng phải dựa vào chính sách phân tách nhiệm vụ và ứng dụng cụ thể.
+**Creating another new account** for the same person solely due to a role change can create unmanaged accounts or retain old rights. Deciding to create a separate account must rely on segregation-of-duties and application-specific policies.
 
-### 7.3. Leaver: thu hồi account thủ công cũng là việc bắt buộc
+### 7.3. Leaver: Revoking Manual Accounts Is Also Mandatory
 
-Khi nguồn nhân sự hoặc người bảo trợ xác nhận kết thúc quan hệ, IAM phải xác định mọi account liên quan, bao gồm **ứng dụng không hỗ trợ provisioning tự động**. Với từng target, lập tác vụ theo policy:
+When HR or sponsor confirms relationship termination, IAM must identify all related accounts, including **applications without automated provisioning**. For each target, create tasks per policy:
 
-- **Disable/lock account** để chặn đăng nhập mới, xác minh trạng thái.
-- **Revoke entitlement** hoặc xóa nhóm/quyền truy cập theo hợp đồng ứng dụng.
-- **Thu hồi session/token/credential** khi có cơ chế và yêu cầu, lưu ý local login có thể độc lập IdP.
-- **Xử lý ownership và dữ liệu** theo chính sách bàn giao, lưu giữ và xóa sau này.
-- **Đối soát và lưu bằng chứng**: người thao tác, thời điểm hiệu lực, kết quả tại đích, lỗi và ticket khắc phục.
+- **Disable/lock account** to block new sign-ins; verify state.
+- **Revoke entitlements** or remove groups/access rights per application contract.
+- **Revoke sessions/tokens/credentials** when mechanisms and requirements exist, noting local logins may be independent of the IdP.
+- **Handle ownership and data** per handover, retention, and subsequent deletion policies.
+- **Reconcile and preserve evidence**: executor, effective time, target outcome, errors, and remediation tickets.
 
-**Disable tài khoản tại IdP chưa chắc disable account local trong ERP.** SSO có thể đang dùng phiên đã tạo; một số ứng dụng cho phép fallback local password. Với leaver, phải xem các đường truy cập thực tế để quyết định bước thu hồi thích hợp.
+**Disabling an account at the IdP does not guarantee disabling local accounts in the ERP.** SSO may have active sessions; some apps permit local password fallback. For leavers, examine actual access paths to determine appropriate revocation steps.
 
-### 7.4. Tài khoản nhà thầu và thời hạn truy cập
+### 7.4. Contractor Accounts and Access Expiration
 
-Nhà thầu thường có **sponsor**, hợp đồng và ngày hết hạn riêng. Account thủ công phải có owner và expiration/renewal task. Nếu ứng dụng không có tính năng tự hết hạn, IAM cần lên lịch thu hồi và cảnh báo trước ngày hết hạn, thay vì để trạng thái active vô thời hạn.
+Contractors usually have a **sponsor**, contract, and separate expiration date. Manual accounts must have an owner and expiration/renewal tasks. If the app lacks automatic user expiration, IAM must schedule revocation and pre-expiration alerts rather than leaving active status indefinitely.
 
-Nếu nhà thầu được gia hạn, yêu cầu mới phải có quyết định hợp lệ và thời hạn rõ ràng. Việc **gia hạn account** không mặc nhiên gia hạn toàn bộ đặc quyền cũ.
+If a contractor is extended, the new request requires a valid decision and clear duration. **Extending an account** does not implicitly extend all prior privileges.
 
-## 8. Tài khoản dịch vụ, đặc quyền và trường hợp ngoại lệ
+## 8. Service Accounts, Privileged Accounts, and Exception Cases
 
-### 8.1. Service account được tạo thủ công
+### 8.1. Manually Created Service Accounts
 
-Một hệ thống legacy có thể cần account **batch-reporter** để chạy tác vụ định kỳ. Không nên gán employee identifier của lập trình viên như thể workload là nhân viên. Hồ sơ cần:
+A legacy system may require a **batch-reporter** account to run periodic jobs. Do not assign a developer's employee identifier as if the workload were an employee. The profile needs:
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 | --- | --- | --- |
-| Workload/service ID | batch-reporter | Xác định workload sử dụng account. |
-| Owner/team | reporting-platform | Nhóm chịu trách nhiệm vòng đời. |
-| Purpose | Xuất báo cáo nội bộ hằng đêm | Có căn cứ để đánh giá quyền. |
-| Target resource | legacy-erp/report-api | Hạn chế phạm vi truy cập. |
-| Entitlement | REPORT_READ_ONLY | Tránh dùng role admin cho job đọc dữ liệu. |
-| Credential handling | Vault hoặc cơ chế workload identity phù hợp | Tránh lưu mật khẩu/secret trong mã nguồn và ticket. |
-| Review/expiry | Theo chính sách rủi ro và vòng đời dịch vụ | Phát hiện account không còn dùng. |
+| Workload/service ID | batch-reporter | Identifies the workload using the account. |
+| Owner/team | reporting-platform | Team responsible for the lifecycle. |
+| Purpose | Export internal reports nightly | Basis for evaluating permissions. |
+| Target resource | legacy-erp/report-api | Limits access scope. |
+| Entitlement | REPORT_READ_ONLY | Avoids using admin roles for data-reading jobs. |
+| Credential handling | Vault or appropriate workload identity mechanism | Avoids storing passwords/secrets in source code and tickets. |
+| Review/expiry | Per risk policy and service lifecycle | Detects unused accounts. |
 
-Khi owner chuyển vai trò hoặc nghỉ việc, phải bàn giao ownership, đánh giá người từng biết secret và luân chuyển credential nếu cần. Không xóa service account đang phục vụ workload chỉ vì owner cá nhân rời tổ chức; cũng không để account không có owner.
+When an owner changes roles or leaves, transfer ownership, evaluate who previously knew the secret, and rotate credentials if needed. Do not delete a service account serving an active workload merely because an individual owner left; nor leave an account ownerless.
 
-### 8.2. Privileged và break-glass account
+### 8.2. Privileged and Break-Glass Accounts
 
-Với account quản trị, xác định rõ:
+For administrative accounts, clearly establish:
 
-- Có lý do sử dụng account riêng biệt và quyền đặc biệt không?
-- Ai phê duyệt, ai thao tác, ai kiểm tra độc lập?
-- Có thể dùng **PAM/JIT privileged access** để giảm quyền thường trực không?
-- Có giới hạn phiên, ghi audit, MFA hoặc biện pháp kiểm soát credential không?
-- Khi hết thời hạn hoặc kết thúc khẩn cấp, ai thu hồi/đổi credential và kiểm tra?
+- Is there justification for a separate account and elevated privileges?
+- Who approves, who executes, and who independently verifies?
+- Can **PAM/JIT privileged access** be used to reduce standing privileges?
+- Are session limits, audit recording, MFA, or credential controls in place?
+- When the duration or emergency ends, who revokes/rotates credentials and verifies?
 
-**Break-glass account** cần phục vụ tình huống khẩn cấp theo quy trình đặc biệt, có owner, phạm vi, log và kiểm tra sau sử dụng. Không dùng quy trình khẩn cấp thường xuyên như đường vòng để tạo account bình thường mà không có approval.
+**Break-glass accounts** must serve emergency situations under special procedures, with owners, scope, logs, and post-use reviews. Do not routinely use emergency procedures as a bypass to create normal accounts without approval.
 
-### 8.3. Shared account và attribution
+### 8.3. Shared Accounts and Attribution
 
-Nếu nhiều người cùng dùng một account, nhật ký ứng dụng có thể chỉ ghi tên account chung. Điều này gây khó **accountability** (trách nhiệm giải trình). Ưu tiên tài khoản cá nhân; nếu không tránh được, dùng biện pháp như PAM broker, phê duyệt theo phiên, lưu người nhận quyền sử dụng, giới hạn thời gian và theo dõi phiên theo chính sách.
+If multiple people use one account, application logs may record only the shared account name. This undermines **accountability**. Prefer personal accounts; if unavoidable, apply measures such as a PAM broker, per-session approval, logging who checked out access, time limits, and session monitoring per policy.
 
-## 9. Quản lý lỗi, tác vụ trùng và kết quả một phần
+## 9. Error Management, Duplicate Tasks, and Partial Results
 
-Tạo account thủ công đặc biệt dễ phát sinh **partial completion**: user đã tạo nhưng role chưa gán, MFA chưa hoàn tất, hoặc có hai operator cùng nhận một yêu cầu.
+Manual account creation is particularly prone to **partial completion**: user created but role unassigned, MFA incomplete, or two operators picking up the same request.
 
-### 9.1. Chống thao tác trùng
+### 9.1. Preventing Duplicate Operations
 
-Trước khi thao tác lại sau lỗi hoặc mất phiên:
+Before re-acting after an error or lost session:
 
-1. Đọc ticket hiện tại và xác nhận trạng thái, operator đang sở hữu, event/request ID.
-2. Kiểm tra trực tiếp target account đã tồn tại chưa; không tạo lại chỉ vì UI không hiện thông báo thành công.
-3. Nếu account tồn tại, xác minh identity binding và trạng thái quyền; tiếp tục phần còn thiếu.
-4. Nếu account không tồn tại, mới thực hiện tạo theo approval còn hiệu lực.
-5. Ghi rõ event retry và kết quả; không xóa dấu vết thao tác trước.
+1. Read the current ticket and confirm status, owning operator, and event/request ID.
+2. Check directly whether the target account already exists; do not re-create simply because the UI did not show a success message.
+3. If the account exists, verify identity binding and permission state; proceed with missing parts.
+4. Only if the account does not exist, create it under valid approval.
+5. Clearly record retry events and results; do not erase trails of prior operations.
 
-Để giảm race condition, mỗi yêu cầu nên có **một owner vận hành đang nhận task**, khóa/đánh dấu xử lý phù hợp và quy trình bàn giao khi chuyển người. Account correlation phải được kiểm tra ở đúng ứng dụng/tenant, không dựa duy nhất vào username.
+To reduce race conditions, each request should have **one active operational owner**, proper locking/claim markers, and a handover process when reassigning. Account correlation must be checked in the right application/tenant, not solely by username.
 
-### 9.2. Xử lý lỗi theo trạng thái thực tế
+### 9.2. Handling Errors Based on Actual State
 
-| Lỗi / phát hiện | Hành động phù hợp |
+| Error / Finding | Appropriate Action |
 | --- | --- |
-| Approval thiếu hoặc sai scope | Dừng cấp quyền, chuyển phê duyệt hợp lệ. |
-| Trùng username hoặc nghi ngờ account của người khác | Không tạo mới/ghi đè; điều tra identity/account linking. |
-| Account đã tạo nhưng role gán sai | Gỡ/sửa quyền ngoài phê duyệt và xác minh; ghi audit/incident nếu cần. |
-| Account đã tạo nhưng chưa thể bật MFA | Giữ trạng thái hạn chế/khóa nếu cần; theo dõi cho đến khi điều kiện hoàn tất. |
-| Không thấy tài khoản sau khi Save | Kiểm tra hệ thống đích và audit trước khi thử tạo lần nữa. |
-| Ticket bị hủy sau khi user đã tạo | Đánh giá/thu hồi account và entitlement vừa phát sinh; lưu kết quả. |
-| HR sửa ngày bắt đầu hoặc thay đổi vai trò | Đánh giá lại approval, account status và role trước khi kích hoạt. |
-| Không thể disable account khi Leaver | Cảnh báo mức rủi ro, owner xử lý, áp dụng biện pháp chặn đường truy cập khả thi và kiểm chứng sau khắc phục. |
+| Missing or wrong-scope approval | Halt access grant; route for valid approval. |
+| Duplicate username or suspected other person's account | Do not create new/overwrite; investigate identity/account linking. |
+| Account created but wrong role assigned | Remove/fix unapproved permissions and verify; log audit/incident if needed. |
+| Account created but MFA cannot be enabled yet | Keep restricted/locked state if needed; monitor until condition is met. |
+| Account not visible after clicking Save | Check target system and audit logs before attempting creation again. |
+| Ticket cancelled after user was created | Evaluate/revoke newly created account and entitlements; persist result. |
+| HR modifies start date or changes role | Re-evaluate approval, account status, and roles before activation. |
+| Unable to disable account on Leaver | Raise risk alert, owner handles, apply feasible access-blocking controls, and verify post-remediation. |
 
-Một hệ thống SaaS và service desk không tự có **transaction nguyên tử chung**. Nếu bước thứ hai lỗi, không thể mặc nhiên rollback mọi thay đổi bước một. Quy trình phải có trạng thái riêng cho thao tác đã hoàn thành, trạng thái thực tế và **compensating action** được kiểm soát, như disable account vừa tạo nếu yêu cầu không còn hợp lệ.
+A SaaS system and service desk do not automatically share an **atomic transaction**. If step two fails, step one changes cannot be implicitly rolled back. The process needs distinct states for completed actions, actual state, and controlled **compensating actions**, such as disabling a newly created account if the request becomes invalid.
 
-### 9.3. Pseudocode minh họa một workflow thủ công
+### 9.3. Illustrative Pseudocode for a Manual Workflow
 
 ~~~text
 requestManualAccount(identity, target, requestedAccess):
@@ -475,69 +475,69 @@ verifyAndClose(task):
     return VERIFIED
 ~~~
 
-Đây là **pseudocode mô tả ý tưởng**, không phải một chương trình có thể chạy nguyên trạng. Triển khai cần kiểm soát lỗi nghiệp vụ, quyền tác vụ, trạng thái bất đồng bộ, đồng thời và cơ chế xác minh của từng ứng dụng. Quy trình có thể dùng hệ thống ticket và UI, nhưng phải bảo đảm các bước quan trọng đều có **owner và bằng chứng**.
+This is **conceptual pseudocode**, not an executable program. Implementation must handle business errors, task permissions, asynchronous states, concurrency, and per-application verification mechanisms. The process may use ticketing systems and UIs, but must ensure key steps have **owners and evidence**.
 
-## 10. Đối soát và kiểm toán các account tạo thủ công
+## 10. Reconciliation and Auditing of Manually Created Accounts
 
-### 10.1. Inventory là cầu nối từ tạo đến thu hồi
+### 10.1. Inventory Is the Bridge from Creation to Revocation
 
-Account được tạo trực tiếp trong UI mà không ghi về IAM/inventory dễ biến thành **orphaned account**. Một bản ghi kiểm kê nên có:
+Accounts created directly in the UI without recording back to IAM/inventory easily become **orphaned accounts**. An inventory record should include:
 
-- IAM identity ID hoặc workload identity ID; target application/tenant/account ID.
-- Account owner, sponsor, loại account, trạng thái active/disabled.
-- Role/group/entitlement được phép, phạm vi dữ liệu và ngày hết hạn khi có.
-- Request/approval reference, người thực hiện, thời điểm và nguồn bằng chứng.
-- Đường đăng nhập: SSO hay local, MFA/credential owner theo mức cần thiết.
-- Ngày review tiếp theo và cách tạo task khi Mover/Leaver.
+- IAM identity ID or workload identity ID; target application/tenant/account ID.
+- Account owner, sponsor, account type, active/disabled state.
+- Permitted roles/groups/entitlements, data scope, and expiration date when applicable.
+- Request/approval reference, executor, timestamp, and evidence source.
+- Login path: SSO or local, MFA/credential owner per required level.
+- Next review date and how tasks are generated on Mover/Leaver.
 
-**Access review** xác định quyền hiện tại còn cần hay không. **Reconciliation** so sánh **desired state** với **actual state** để tìm thiếu/thừa quyền hoặc account ngoài quản lý. Một account tạo đúng hôm nay vẫn có thể trở thành quyền tồn dư sau khi người dùng chuyển vai trò.
+**Access review** determines whether current access is still needed. **Reconciliation** compares **desired state** with **actual state** to find missing/excess rights or unmanaged accounts. An account accurately created today can still become residual access after the user changes roles.
 
-### 10.2. Các nguồn sai lệch thường gặp
+### 10.2. Common Sources of Discrepancy
 
-| Desired state | Actual state | Phát hiện |
+| Desired State | Actual State | Finding |
 | --- | --- | --- |
-| Nhân viên chỉ được đọc ERP theo bộ phận. | Admin ERP gán thêm role ghi toàn cục. | Entitlement vượt chính sách; cần điều tra và sửa. |
-| Nhà thầu đã hết hợp đồng. | Account local vẫn active. | Leaver/expiry chưa được thực hiện hoặc kiểm chứng. |
-| Nhân viên đã chuyển vai trò. | Group/role của nhóm cũ vẫn còn. | Mover thiếu bước gỡ entitlement hoặc bị lỗi. |
-| Một identity có một account được duyệt. | Ứng dụng có hai account trùng người. | Account correlation hoặc tạo trùng có lỗi. |
-| Workload đã ngừng hoạt động. | Service account vẫn có credential và quyền. | Non-human identity chưa được deprovision. |
+| Employee only allowed department-level ERP read. | ERP admin also assigned global write role. | Entitlement exceeds policy; investigate and remediate. |
+| Contractor's contract expired. | Local account still active. | Leaver/expiry not executed or verified. |
+| Employee changed roles. | Old team's groups/roles remain. | Mover missed entitlement removal step or failed. |
+| One identity has one approved account. | Application has two accounts for the same person. | Account correlation or duplicate creation error. |
+| Workload stopped operating. | Service account still has credentials and permissions. | Non-human identity not deprovisioned. |
 
-Không nên “sửa” tự động một sai lệch nếu IAM chưa đủ dữ liệu hoặc nếu có sự kiện khẩn cấp/ngoại lệ cần xác minh. Tuy nhiên, mọi sai lệch phải có **người nhận xử lý, hạn đánh giá và kết quả được kiểm tra**, đặc biệt khi liên quan đặc quyền.
+Do not auto-"fix" a discrepancy if IAM lacks sufficient data or if an emergency/exception requiring verification exists. However, every discrepancy must have an **assigned handler, evaluation deadline, and verified outcome**, especially when privileges are involved.
 
-### 10.3. Đo chất lượng quy trình
+### 10.3. Measuring Process Quality
 
-Một số chỉ số tham khảo:
+Reference metrics:
 
-| Chỉ số | Cách tính / diễn giải |
+| Metric | Calculation / Interpretation |
 | --- | --- |
-| **Verified manual provisioning rate** | Ticket tạo account thủ công có readback đầy đủ ÷ ticket đã hoàn tất trong phạm vi. |
-| **Approval coverage** | Account/entitlement yêu cầu phê duyệt có bằng chứng hợp lệ ÷ tổng account/entitlement thuộc diện đó. |
-| **Unlinked account rate** | Account không có binding/owner hợp lệ ÷ tổng account được kiểm kê. |
-| **Manual provisioning latency** | Thời gian từ mốc yêu cầu hợp lệ đến khi account/quyền được xác minh. |
-| **Manual deprovisioning latency** | Thời gian từ mốc phải chặn truy cập đến lúc actual access được xác minh đã bị chặn. |
-| **Rework / correction rate** | Ticket phải sửa account/role do thao tác sai hoặc dữ liệu thiếu ÷ ticket đã xử lý. |
-| **Overdue review / expiry tasks** | Số account thủ công quá hạn review hoặc thu hồi theo policy. |
+| **Verified manual provisioning rate** | Manual account creation tickets with complete readback ÷ completed tickets in scope. |
+| **Approval coverage** | Accounts/entitlements requiring approval with valid evidence ÷ total accounts/entitlements in that category. |
+| **Unlinked account rate** | Accounts lacking valid binding/owner ÷ total inventoried accounts. |
+| **Manual provisioning latency** | Time from valid request milestone until account/permissions are verified. |
+| **Manual deprovisioning latency** | Time from required access-block milestone until actual access is verified blocked. |
+| **Rework / correction rate** | Tickets requiring account/role fixes due to operator error or missing data ÷ processed tickets. |
+| **Overdue review / expiry tasks** | Number of manual accounts overdue for review or policy revocation. |
 
-Chỉ số phải ghi rõ mẫu số, loại ứng dụng và mức rủi ro. Một account quản trị production chưa thu hồi có thể nghiêm trọng hơn hàng chục account ít quyền đã được xử lý đúng.
+Metrics must specify denominator, application type, and risk level. One unrevoked production admin account can be more severe than dozens of low-privilege accounts handled properly.
 
-## 11. Tình huống thực tế: tạo user trên ERP không hỗ trợ SCIM
+## 11. Real-World Scenario: Creating a User in a Non-SCIM ERP
 
-**Bối cảnh:** Ngân bắt đầu làm nhân viên phân tích tài chính ngày 01/10. HRIS có identity ID **person-2048** và trạng thái đã được xác nhận. Công ty dùng IdP cho SSO nhưng ERP legacy không hỗ trợ SCIM. Người dùng ERP phải do application admin tạo trong UI. Role đúng theo công việc là **FINANCE_REPORT_READER** chỉ đọc báo cáo thuộc đơn vị được phân công.
+**Context:** Ngan starts as a financial analyst on October 1. HRIS holds identity ID **person-2048** with confirmed status. The company uses an IdP for SSO, but the legacy ERP does not support SCIM. ERP users must be created by an application admin in the UI. The job-appropriate role is **FINANCE_REPORT_READER**, reading only reports of the assigned unit.
 
-| Bước | Diễn biến | Trạng thái/bằng chứng cần có |
+| Step | Event | Required State / Evidence |
 | --- | --- | --- |
-| 1. HR xác nhận | Quan hệ lao động và ngày vào làm được nguồn chuẩn ghi nhận. | HR event, identity ID, effective time. |
-| 2. IAM quyết định | Tính baseline access; role reader được phép theo chính sách, không có quyền duyệt thanh toán. | Policy ID/version, scope, yêu cầu approval nếu có. |
-| 3. Chuyển task | Ticket gửi application admin, ghi rõ tenant production và mốc kích hoạt. | Request ID, assignee, policy, dữ liệu tối thiểu. |
-| 4. Operator thao tác | Tra account trước, tạo user nếu chưa có, liên kết SSO đúng subject và gán role reader. | Target account ID, operator, thời điểm, admin audit log. |
-| 5. Kiểm chứng | Đọc lại trạng thái, role, scope; xác minh không có role mặc định quá rộng. | Verified actual state, reviewer, thời điểm. |
-| 6. Đăng ký vòng đời | Lưu account binding và owner để hỗ trợ Mover/Leaver. | Inventory record, review/expiry rule. |
+| 1. HR confirms | Employment relationship and start date recorded by authoritative source. | HR event, identity ID, effective time. |
+| 2. IAM decides | Computes baseline access; reader role permitted per policy, no payment approval rights. | Policy ID/version, scope, approval requirement if any. |
+| 3. Dispatch task | Ticket sent to application admin, specifying production tenant and activation milestone. | Request ID, assignee, policy, minimal data. |
+| 4. Operator acts | Looks up existing account first, creates user if absent, links SSO to right subject, assigns reader role. | Target account ID, operator, timestamp, admin audit log. |
+| 5. Verify | Reads back status, role, scope; confirms no overly broad default roles exist. | Verified actual state, reviewer, timestamp. |
+| 6. Register lifecycle | Stores account binding and owner to support Mover/Leaver. | Inventory record, review/expiry rule. |
 
-**Biến thể Mover:** ba tháng sau Ngân chuyển sang đội vận hành, ERP không còn cần thiết. IAM tạo task **remove role/disable account** (tùy chính sách và nhu cầu giữ dữ liệu), operator thực hiện, reviewer đối soát. Việc Ngân vẫn đăng nhập được IdP không cho phép giữ lại quyền ERP.
+**Mover variant:** three months later Ngan transfers to operations; ERP is no longer needed. IAM creates a **remove role/disable account** task (depending on policy and data retention needs), the operator executes, and the reviewer reconciles. Ngan still being able to sign in to the IdP does not permit retaining ERP access.
 
-**Biến thể Leaver:** HR xác nhận Ngân nghỉ việc. Tắt IdP account là một phần, nhưng admin ERP còn phải kiểm tra account local, session/token và mọi quyền còn hoạt động. Nếu ERP offline hoặc UI quản trị lỗi, ticket phải giữ trạng thái chưa hoàn tất, có owner và biện pháp giảm rủi ro phù hợp cho đến khi xác minh được quyền đã chặn.
+**Leaver variant:** HR confirms Ngan leaves employment. Disabling the IdP account is one part, but the ERP admin must also check local accounts, sessions/tokens, and any active permissions. If the ERP is offline or the admin UI fails, the ticket must stay incomplete, with an owner and appropriate risk-mitigation measures until access is verified blocked.
 
-### 11.1. Một sơ đồ bản ghi xuyên suốt
+### 11.1. An End-to-End Record Diagram
 
 ~~~text
 HRIS event JOINER-2026-1284
@@ -550,60 +550,60 @@ HRIS event JOINER-2026-1284
                  -> Account inventory / access review / JML follow-up
 ~~~
 
-Mỗi mũi tên cần có khóa hoặc tham chiếu đủ để truy vết, không chỉ một câu ghi chú “đã cấp”. Khi role đổi hoặc quan hệ chấm dứt, hệ thống cần đi ngược theo binding để tìm đúng account cần sửa/khóa.
+Each arrow needs keys or references sufficient for traceability, not just a note saying "granted". When roles change or relationships end, the system must traverse back along the binding to locate the exact account to modify/lock.
 
-## 12. Những lỗi thiết kế dễ mắc
+## 12. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách kiểm soát |
+| Mistake | Consequence | Control |
 | --- | --- | --- |
-| Tạo account theo lời nhắn mà không kiểm tra request/approval. | Cấp quyền ngoài thẩm quyền, khó giải trình. | Bắt buộc ticket và chính sách duyệt đúng scope. |
-| Lấy email làm khóa duy nhất, không lưu target account ID. | Đổi email hoặc trùng tên gây cập nhật nhầm. | Liên kết identity với ID account thực tế ở target. |
-| Operator tự chọn role mạnh để tránh thiếu quyền. | Vi phạm least privilege và có thể SoD conflict. | Role mapping được owner duyệt, từ chối nâng quyền không có approval. |
-| Không kiểm tra role mặc định sau khi tạo. | Account có quyền ngoài mong muốn. | Readback status, group, role và data scope. |
-| Gửi mật khẩu tạm, API key hoặc token trong ticket. | Lộ credential và mất kiểm soát truy cập. | Kênh kích hoạt an toàn, MFA, vault/secret management khi thích hợp. |
-| Account tồn tại nhưng không ghi về IAM inventory. | Không được Mover/Leaver tìm thấy để thu hồi. | Bắt buộc binding và ownership trước khi đóng yêu cầu. |
-| Tạo lại khi UI mất phản hồi mà không kiểm tra target. | Account trùng, permission phân tán. | Kiểm tra target, ticket idempotency, owner độc nhất cho task. |
-| Chỉ tắt IdP rồi xem ERP đã khóa. | Local login hoặc phiên ứng dụng vẫn có thể hoạt động. | Deprovision trực tiếp theo target, kiểm tra session/token. |
-| Nhà thầu không có expiration owner. | Account tồn tại sau ngày hết hạn hợp đồng. | Sponsor, expiration task, alert và review. |
-| Xóa toàn bộ service account khi nhân viên owner chuyển vai trò. | Workload đang chạy bị gián đoạn. | Tách owner con người khỏi workload lifecycle, bàn giao và xoay vòng secret khi cần. |
-| Ticket hoàn tất ngay sau khi bấm Save. | Thực tế thiếu role, sai scope hoặc chưa kích hoạt MFA. | Readback và tiêu chí verified completion. |
-| Không có owner cho lỗi tạo/khóa account. | Quyền truy cập tồn dư kéo dài. | Phân công, deadline, retry/khắc phục và đối soát. |
+| Creating accounts from chat messages without checking request/approval. | Unauthorized access grants, hard to justify. | Mandate tickets and scoped approval policies. |
+| Using email as unique key without saving target account ID. | Email changes or name collisions cause wrong updates. | Bind identity to actual target account ID. |
+| Operator picks powerful roles to avoid missing access. | Violates least privilege and risks SoD conflicts. | Owner-approved role mappings; reject unapproved privilege escalation. |
+| Not checking default roles after creation. | Account holds unintended permissions. | Readback status, groups, roles, and data scope. |
+| Sending temporary passwords, API keys, or tokens in tickets. | Credential exposure and loss of access control. | Secure activation channels, MFA, vault/secret management as appropriate. |
+| Account exists without recording in IAM inventory. | Missed by Mover/Leaver for revocation. | Mandate binding and ownership before closing request. |
+| Re-creating when UI stops responding without checking target. | Duplicate accounts, fragmented permissions. | Check target, ticket idempotency, single task owner. |
+| Disabling only IdP and assuming ERP is locked. | Local login or app sessions may still work. | Deprovision directly per target; check sessions/tokens. |
+| Contractors without expiration owner. | Account persists past contract end date. | Sponsor, expiration tasks, alerts, and reviews. |
+| Deleting all service accounts when employee owner changes roles. | Running workloads disrupted. | Separate human owner from workload lifecycle; hand over and rotate secrets when needed. |
+| Closing ticket immediately upon clicking Save. | Actually missing roles, wrong scope, or MFA unactivated. | Readback and verified completion criteria. |
+| No owner for account creation/lock failures. | Prolonged residual access. | Assignment, deadlines, retry/remediation, and reconciliation. |
 
-## 13. Checklist vận hành và bài tập
+## 13. Operational Checklist and Exercises
 
-### 13.1. Checklist cho người thực hiện và người kiểm tra
+### 13.1. Checklist for Operators and Verifiers
 
-- [ ] Yêu cầu có identity ID và nguồn có thẩm quyền, loại quan hệ và ngày hiệu lực hợp lệ.
-- [ ] Ứng dụng, tenant, môi trường và loại account được xác định chính xác.
-- [ ] Đã tra cứu account cũ/trùng; mọi collision đều được giải quyết có bằng chứng.
-- [ ] Role, entitlement, scope, thời hạn và phê duyệt đúng với chính sách; SoD được xét khi cần.
-- [ ] Operator có quyền thực hiện; quyền yêu cầu/phê duyệt/thao tác được phân tách theo rủi ro.
-- [ ] Đã tạo/liên kết account đúng identity, áp dụng trạng thái kích hoạt theo thời điểm hiệu lực.
-- [ ] SSO hoặc local authentication, MFA và đường cấp credential được thiết lập an toàn.
-- [ ] Không có role/default group/direct grant ngoài phạm vi đã duyệt.
-- [ ] Đã đọc lại account ID, trạng thái, entitlement và scope từ ứng dụng đích.
-- [ ] Đã lưu bằng chứng, người thao tác/người kiểm tra, thời điểm, approval và target account binding.
-- [ ] Account đã được đưa vào inventory và workflow Mover/Leaver/access review.
-- [ ] Mọi lỗi hoặc ngoại lệ chưa giải quyết có owner và trạng thái theo dõi, chưa bị báo hoàn tất.
+- [ ] Request has an identity ID and authoritative source, relationship type, and valid effective date.
+- [ ] Application, tenant, environment, and account type are accurately identified.
+- [ ] Checked for existing/duplicate accounts; all collisions resolved with evidence.
+- [ ] Roles, entitlements, scope, duration, and approvals match policy; SoD considered as needed.
+- [ ] Operator is authorized to act; request/approval/execution duties separated per risk.
+- [ ] Created/linked account to right identity, applying activation state per effective time.
+- [ ] SSO or local authentication, MFA, and credential delivery path configured securely.
+- [ ] No roles/default groups/direct grants outside approved scope.
+- [ ] Read back account ID, status, entitlements, and scope from target application.
+- [ ] Stored evidence, operator/verifier, timestamp, approval, and target account binding.
+- [ ] Account entered into inventory and Mover/Leaver/access review workflows.
+- [ ] Any unresolved errors or exceptions have an owner and tracking state, not falsely marked complete.
 
-### 13.2. Tình huống A — Trùng tài khoản khi tạo
+### 13.2. Scenario A — Duplicate Account at Creation
 
-Ticket yêu cầu tạo ERP account cho nhân viên có email mới, nhưng hệ thống đã có một account cùng họ tên và email cũ. Làm thế nào để phân biệt đây là account của cùng người, account của người khác hay một account mồ côi? Khi nào được liên kết thay vì tạo mới?
+A ticket requests creating an ERP account for an employee with a new email, yet the system already has an account with the same full name and an old email. How do you distinguish whether this is the same person's account, someone else's account, or an orphaned account? When is linking permitted instead of creating anew?
 
-### 13.3. Tình huống B — SSO đã có nhưng ứng dụng chưa có user
+### 13.3. Scenario B — SSO Exists but App Lacks User
 
-Người dùng đăng nhập IdP thành công qua SAML, song ERP báo “user not found”. Hãy phân biệt vấn đề **AuthN/SSO** với **manual provisioning/account mapping**, và liệt kê các thông tin operator cần kiểm chứng mà không tiết lộ credential.
+A user signs in to the IdP successfully via SAML, yet the ERP reports "user not found". Distinguish the **AuthN/SSO** issue from **manual provisioning/account mapping**, and list the information the operator must verify without exposing credentials.
 
-### 13.4. Tình huống C — Role admin không nằm trong approval
+### 13.4. Scenario C — Admin Role Not in Approval
 
-Application admin thấy role “Reader” không thể xuất báo cáo theo mong muốn; role “Administrator” thì dùng được. Có được tự nâng quyền không? Hãy đề xuất cách ghi thiếu permission, xác minh scope thực sự cần và xin phê duyệt theo least privilege/SoD.
+The application admin notices the "Reader" role cannot export reports as expected, whereas the "Administrator" role works. May they self-elevate permissions? Propose how to document the missing permission, verify the actually needed scope, and request approval per least privilege/SoD.
 
-### 13.5. Tình huống D — Tạo account cho nhà thầu
+### 13.5. Scenario D — Creating a Contractor Account
 
-Một nhà thầu chỉ tham gia dự án hai tuần, ứng dụng không hỗ trợ tự hết hạn user. Hãy thiết kế ticket tạo, task thu hồi, owner, review và cách đối soát để không còn quyền truy cập sau hợp đồng.
+A contractor joins a project for two weeks, and the application does not support automatic user expiration. Design the creation ticket, revocation task, owner, review, and reconciliation method so no access remains after the contract.
 
-### 13.6. Tình huống E — ERP ngừng phản hồi sau khi bấm Save
+### 13.6. Scenario E — ERP Stops Responding After Clicking Save
 
-Operator bấm “Save User”, trình duyệt báo timeout. Ticket chưa có target account ID. Hãy mô tả các bước kiểm tra target trước khi thử lại, cách xử lý account đã tạo một phần và bằng chứng để không phát sinh duplicate account.
+The operator clicks "Save User" and the browser times out. The ticket has no target account ID yet. Describe the steps to inspect the target before retrying, handling partially created accounts, and evidence to prevent duplicate accounts.
 
-**Điểm cần ghi nhớ:** Tạo account thủ công là một **cách thực thi account provisioning**, vẫn phải tuân theo chính sách IAM về **xác minh danh tính, phê duyệt, quyền tối thiểu, bảo vệ xác thực, kiểm toán và trách nhiệm giải trình**. Thành công kỹ thuật chỉ được xác nhận sau khi **đọc lại trạng thái account và entitlement tại hệ thống đích**, lưu binding với identity, đưa account vào kiểm kê và bảo đảm có đường **Mover/Leaver để cập nhật, thu hồi và đối soát quyền** trong suốt vòng đời.
+**Key Takeaway:** Manual account creation is an **execution method for account provisioning** that must still obey IAM policies on **identity verification, approvals, least privilege, authentication protection, auditing, and accountability**. Technical success is confirmed only after **reading back account state and entitlements at the target system**, persisting the identity binding, registering the account in inventory, and ensuring **Mover/Leaver paths exist to update, revoke, and reconcile access** throughout the lifecycle.

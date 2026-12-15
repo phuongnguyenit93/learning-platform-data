@@ -1,89 +1,89 @@
-# Sinh key pair — Tạo cặp khóa công khai và bí mật an toàn
+# Key Pair Generation — Creating Public and Private Key Pairs Securely
 
-## 1. Key pair là gì và vì sao phải sinh đúng cách?
+## 1. What Is a Key Pair and Why Must It Be Generated Properly?
 
-**Key pair (cặp khóa)** trong mật mã bất đối xứng gồm **public key (khóa công khai)** và **private key (khóa bí mật/khóa riêng)** có quan hệ toán học theo thuật toán. Public key có thể được phân phối rộng rãi qua một cơ chế đáng tin cậy; private key phải được bảo vệ để chỉ chủ thể được phép mới có thể thực hiện thao tác nhạy cảm.
+A **key pair** in asymmetric cryptography consists of a **public key** and a **private key** mathematically related according to an algorithm. The public key can be distributed widely through a trusted mechanism; the private key must be protected so only an authorized subject can perform sensitive operations.
 
-Ví dụ, hệ thống Java phát hành chứng từ điện tử cần ký bằng private key và cho đối tác xác minh bằng public key. Việc **sinh key pair** là lúc tạo ra vật liệu khóa và các tham số cần thiết. Nhưng tạo ra hai đối tượng trong Java chỉ mới là **bước khởi đầu**: ứng dụng còn phải xác định mục đích, thuật toán, độ mạnh, nguồn ngẫu nhiên, nơi lưu private key, cách phân phối và xác thực public key, quyền sử dụng, xoay vòng và thu hồi.
+For example, a Java system issuing electronic documents needs to sign with a private key and let partners verify with a public key. **Key pair generation** is the step of creating the key material and required parameters. However, creating two objects in Java is only the **first step**: the application must also define purpose, algorithm, strength, randomness source, private key storage location, public key distribution and authentication, usage permissions, rotation, and revocation.
 
-Trong mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, thuộc chương **Key generation**, sinh key pair là bước đầu trong vòng đời khóa **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**. Nếu khóa được sinh yếu, bị sao chép trái phép hoặc dùng sai mục đích, các lớp bảo vệ ở phía sau như **KMS/HSM, chữ ký số, TLS, envelope encryption và audit** không thể tự sửa mọi hậu quả.
+In the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, within the **Key generation** chapter, key pair generation is the initial step in the key lifecycle **generation → provisioning → storage → usage → rotation → revocation → destruction**. If a key is generated weakly, copied without authorization, or used for the wrong purpose, downstream protections such as **KMS/HSM, digital signatures, TLS, envelope encryption, and auditing** cannot automatically fix all consequences.
 
-**Ba nguyên tắc cốt lõi:**
+**Three core principles:**
 
-1. **Private key là bí mật:** Không ghi vào log, source code, ticket, bản build hay message; nếu cần lưu hoặc chuyển, dùng cơ chế bảo vệ được phê duyệt.
-2. **Public key có thể công khai nhưng phải xác thực nguồn:** Việc public key parse thành công không chứng minh nó thuộc đúng người nhận hoặc người ký.
-3. **Sinh đúng theo key usage:** Một cặp khóa để **Sign/Verify**, một cặp để **Encrypt/Decrypt**, và cặp cho **key agreement** không có cùng giao diện hoặc giả định an toàn.
+1. **The private key is a secret:** Never write it into logs, source code, tickets, builds, or messages; when storing or transferring it, use an approved protection mechanism.
+2. **Public keys may be shared, yet their source must be authenticated:** Successfully parsing a public key does not prove it belongs to the right recipient or signer.
+3. **Generate according to key usage:** A key pair for **Sign/Verify**, one for **Encrypt/Decrypt**, and one for **key agreement** do not share the same interface or security assumptions.
 
-### 1.1. Khóa công khai và khóa bí mật làm gì?
+### 1.1. What Do Public and Private Keys Do?
 
-| Nhiệm vụ | Private key dùng để | Public key dùng để | Điều không tự được bảo đảm |
+| Task | Private Key Used To | Public Key Used To | What Is Not Automatically Guaranteed |
 | --- | --- | --- | --- |
-| **Chữ ký số** | Ký thông điệp/tài liệu | Xác minh chữ ký | Verify đúng không tự xác định người ký có quyền nghiệp vụ |
-| **Mã hóa bất đối xứng** | Giải mã bí mật được mã hóa cho mình | Mã hóa hoặc encapsulate bí mật cho người nhận | Public key phải đúng chủ thể nhận; không tự chống replay |
-| **Thỏa thuận khóa** | Kết hợp với public key đối tác để tính shared secret | Được trao cho đối tác trong giao thức | DH/ECDH thuần túy không tự xác thực peer |
+| **Digital signatures** | Sign messages/documents | Verify signatures | Valid verification does not automatically establish signer's business authorization |
+| **Asymmetric encryption** | Decrypt secrets encrypted to it | Encrypt or encapsulate secrets for recipient | Public key must belong to true recipient; does not prevent replay by itself |
+| **Key agreement** | Combine with peer's public key to compute shared secret | Exchanged with peer in protocol | Plain DH/ECDH does not authenticate the peer |
 
-**Không có một phép toán chung “mã hóa bằng private key, giải mã bằng public key” cho mọi hệ mật mã.** Chữ ký số là primitive riêng với xác minh chữ ký, chứ không phải cách mã hóa dữ liệu nhạy cảm bằng private key.
+**There is no universal "encrypt with private key, decrypt with public key" operation across all cryptosystems.** Digital signatures are a distinct primitive with signature verification, not a way to encrypt sensitive data using a private key.
 
-### 1.2. Key pair khác DEK/KEK đối xứng
+### 1.2. Key Pairs Differ from Symmetric DEKs/KEKs
 
-- **DEK (Data Encryption Key)** thường là khóa đối xứng như AES, dùng mã hóa dữ liệu lớn bằng AEAD, ví dụ AES-GCM.
-- **KEK (Key Encryption Key)** bảo vệ DEK hoặc khóa con bằng key wrapping hay cơ chế thích hợp.
-- **Key pair bất đối xứng** có thể giúp xác thực, bảo vệ một bí mật nhỏ hoặc thiết lập shared secret để dẫn xuất khóa đối xứng.
+- **DEKs (Data Encryption Keys)** are typically symmetric keys like AES, used to encrypt large data using AEAD such as AES-GCM.
+- **KEKs (Key Encryption Keys)** protect DEKs or subkeys using key wrapping or an appropriate mechanism.
+- **Asymmetric key pairs** provide authentication, protect a small secret, or establish a shared secret to derive symmetric keys.
 
-Trong **hybrid/envelope encryption**, một ứng dụng có thể tạo DEK AES mới, mã hóa dữ liệu bằng DEK, rồi bảo vệ DEK bằng khóa phù hợp ở KMS/HSM hoặc public key người nhận. **Không dùng RSA để mã hóa trực tiếp file lớn**; và **không coi ECDH là hàm mã hóa dữ liệu**.
+In **hybrid/envelope encryption**, an application can generate a fresh AES DEK, encrypt data with the DEK, and protect the DEK using an appropriate KMS/HSM key or the recipient's public key. **Never use RSA to directly encrypt large files**; and **never treat ECDH as a data encryption function**.
 
-## 2. Chọn thuật toán trước khi sinh key pair
+## 2. Selecting the Algorithm Before Generating a Key Pair
 
-Một API tên **KeyPairGenerator** chưa cho biết khóa dùng để làm gì. Cần chọn primitive dựa trên mục tiêu và tiêu chuẩn bảo mật hiện hành của tổ chức.
+An API named **KeyPairGenerator** does not tell you what the key is for. You must pick the primitive based on the goal and your organization's current security standards.
 
-| Thuật toán / họ | Mục đích điển hình | Cặp khóa tạo ra | Lưu ý triển khai |
+| Algorithm / Family | Typical Purpose | Generated Key Pair | Implementation Notes |
 | --- | --- | --- | --- |
-| **RSA** | RSA-PSS để ký; RSA-OAEP để bảo vệ bí mật nhỏ | RSA public modulus/exponent và private key | Dùng padding/parameters chuẩn; tách key usage nếu chính sách yêu cầu |
-| **ECDSA trên P-256/P-384** | Chữ ký số | EC public point và private scalar | Cần curve hợp lệ; nonce ký ECDSA phải đúng, ưu tiên provider uy tín |
-| **Ed25519** | Chữ ký số hiện đại | Ed25519 signing key pair | **Không phải X25519** và không dùng trực tiếp cho ECDH |
-| **ECDH trên P-256/P-384** | Thỏa thuận khóa | EC private key và public point | Cần xác thực peer và sử dụng KDF |
-| **X25519** | Thỏa thuận khóa kiểu Montgomery | Private scalar và public X25519 | Không phải Ed25519 signing; kiểm tra shared secret toàn số 0 |
-| **X448** | Thỏa thuận khóa | Key pair X448 | Tương thích provider/giao thức và độ mạnh khác X25519 |
-| **ML-KEM** | KEM hậu lượng tử để thiết lập bí mật | Encapsulation/public key và decapsulation/private key | Không phải Diffie-Hellman; cần thư viện, tiêu chuẩn và giao thức tương thích |
-| **ML-DSA/SLH-DSA** | Chữ ký số hậu lượng tử | Cặp khóa ký/xác minh tương ứng | Không dùng như khóa ECDH hoặc RSA-OAEP |
+| **RSA** | RSA-PSS for signing; RSA-OAEP for protecting small secrets | RSA public modulus/exponent and private key | Use standard padding/parameters; separate key usage if policy requires |
+| **ECDSA on P-256/P-384** | Digital signatures | EC public point and private scalar | Requires valid curve; ECDSA signing nonce must be right, prefer vetted providers |
+| **Ed25519** | Modern digital signatures | Ed25519 signing key pair | **Not X25519** and not used directly for ECDH |
+| **ECDH on P-256/P-384** | Key agreement | EC private key and public point | Requires peer authentication and a KDF |
+| **X25519** | Montgomery-style key agreement | Private scalar and X25519 public key | Not Ed25519 signing; reject all-zero shared secrets |
+| **X448** | Key agreement | X448 key pair | Different provider/protocol compatibility and strength than X25519 |
+| **ML-KEM** | Post-quantum KEM for secret establishment | Encapsulation/public key and decapsulation/private key | Not Diffie-Hellman; requires compatible libraries, standards, and protocols |
+| **ML-DSA/SLH-DSA** | Post-quantum digital signatures | Corresponding sign/verify key pair | Do not use as ECDH or RSA-OAEP keys |
 
-**Lưu ý về hậu lượng tử:** Việc JDK hoặc KMS/HSM có hỗ trợ ML-KEM/ML-DSA hay không **phụ thuộc phiên bản và provider**. Không viết mã giả định mọi Java runtime đều có các thuật toán đó. Chọn tiêu chuẩn và giao thức theo chính sách **crypto agility** của tổ chức.
+**Note on post-quantum algorithms:** Whether a JDK or KMS/HSM supports ML-KEM/ML-DSA **depends on version and provider**. Never write code assuming every Java runtime ships them. Choose standards and protocols aligned with your organization's **crypto agility** policy.
 
-### 2.1. Độ dài khóa không thể so theo số byte đơn thuần
+### 2.1. Key Lengths Cannot Be Compared Simply by Byte Count
 
-| Ví dụ cấu hình | Mức bảo mật cổ điển gần đúng | Ghi chú |
+| Example Configuration | Approximate Classical Security Level | Notes |
 | --- | --- | --- |
-| **RSA-2048** | Khoảng 112 bit | Một số môi trường chấp nhận cho tương thích; đánh giá vòng đời và chính sách |
-| **RSA-3072** | Khoảng 128 bit | Lựa chọn minh họa cho hệ thống RSA hiện đại |
-| **P-256 / X25519 / Ed25519** | Khoảng 128 bit | Khác nhau về phép toán và key usage, không phải khóa AES-256 |
-| **P-384** | Khoảng 192 bit | Trade-off hiệu năng/tương thích khác P-256 |
+| **RSA-2048** | Roughly 112 bits | Accepted in some environments for compatibility; assess lifecycle and policy |
+| **RSA-3072** | Roughly 128 bits | Illustrative choice for modern RSA systems |
+| **P-256 / X25519 / Ed25519** | Roughly 128 bits | Differ in operations and key usage; not equivalent to AES-256 |
+| **P-384** | Roughly 192 bits | Different performance/compatibility trade-off than P-256 |
 
-Các con số là **ước lượng sức mạnh tấn công cổ điển**, không phải cam kết trước tấn công lượng tử. **AES-256** có key length 256 bit nhưng không có nghĩa public key 32 byte X25519 cho 256 bit security. Khóa RSA dài hàng nghìn bit cũng không thể so trực tiếp với khóa elliptic curve ngắn hơn.
+These numbers are **estimates of classical attack resistance**, not guarantees against quantum attacks. **AES-256** has a 256-bit key length, yet a 32-byte X25519 public key does not offer 256-bit security. Nor can multi-thousand-bit RSA keys be compared directly by bit count to shorter elliptic-curve keys.
 
-### 2.2. Không dùng một cặp khóa tùy tiện cho mọi mục đích
+### 2.2. Do Not Reuse One Key Pair Arbitrarily for Every Purpose
 
-Một cặp RSA có thể có nhiều primitive toán học liên quan, nhưng **dùng cùng private key cho ký và giải mã** làm phức tạp chính sách, phân quyền, rotation và phân tích an toàn. Nên tách key usage theo mục đích, nhất là đối với private key quan trọng.
+An RSA pair supports related mathematical primitives, yet **using the same private key for both signing and decryption** complicates policy, access control, rotation, and security analysis. Separate key usage by purpose, especially for critical private keys.
 
-**Ed25519 dùng ký**, **X25519 dùng thỏa thuận khóa**: chúng không thể thay thế cho nhau chỉ vì cùng liên quan đến họ Curve25519. Không tự chuyển đổi định dạng giữa private keys để tái sử dụng nếu không có một giao thức đã được đánh giá riêng.
+**Ed25519 is for signing**, **X25519 is for key agreement**: they are not interchangeable merely because both relate to the Curve25519 family. Never convert formats between private keys for reuse without a separately evaluated protocol.
 
-## 3. Đặc tả yêu cầu trước khi sinh khóa
+## 3. Specifying Requirements Before Key Generation
 
-Trước một thao tác GenerateKeyPair, cần có **key generation request** mô tả rõ:
+Before calling GenerateKeyPair, create a **key generation request** explicitly describing:
 
-1. **Owner/tenant/environment:** Ai sở hữu, khóa dùng cho production hay test, vùng KMS nào và phạm vi dữ liệu.
-2. **Purpose/allowed operations:** Sign, Verify, Decrypt, DeriveKey hoặc một phép toán khác. Hạn chế thao tác theo chính sách.
-3. **Algorithm/parameters:** RSA 3072 với public exponent phù hợp, EC P-256, Ed25519 hoặc X25519; tránh mặc định provider mơ hồ.
-4. **Security level/lifetime:** Độ mạnh, thời hạn hiệu lực và thời hạn dữ liệu cần bảo vệ. Khóa ký tài liệu cần xét khả năng xác minh lâu dài.
-5. **Storage boundary:** Private key có thể xuất hay phải **non-exportable** trong HSM/KMS? Có backup được kiểm soát không?
-6. **Provisioning/authentication:** Ai nhận public key, qua certificate/CSR, trusted JWKS hay pinning? Ai có quyền dùng private key?
-7. **Rotation/revocation:** Bao giờ thay, ứng dụng xử lý key ID/version và chứng chỉ/keys cũ thế nào?
-8. **Recovery/destruction:** Trường hợp mất private key, còn dữ liệu nào cần giải mã hoặc chữ ký nào cần Verify?
-9. **Evidence/audit:** Làm sao biết khóa đã được sinh từ nguồn được duyệt và chỉ được sử dụng đúng phạm vi?
+1. **Owner/tenant/environment:** Who owns it, production vs. test, which KMS region, and data scope.
+2. **Purpose/allowed operations:** Sign, Verify, Decrypt, DeriveKey, or another operation. Restrict operations per policy.
+3. **Algorithm/parameters:** RSA 3072 with suitable public exponent, EC P-256, Ed25519, or X25519; avoid ambiguous provider defaults.
+4. **Security level/lifetime:** Strength, validity period, and required data protection lifetime. Document-signing keys require considering long-term verification.
+5. **Storage boundary:** Can the private key be exported, or must it be **non-exportable** inside an HSM/KMS? Are controlled backups permitted?
+6. **Provisioning/authentication:** Who receives the public key—via certificate/CSR, trusted JWKS, or pinning? Who may use the private key?
+7. **Rotation/revocation:** When to rotate, how applications handle key IDs/versions and legacy certs/keys.
+8. **Recovery/destruction:** If the private key is lost, what data still needs decryption or which signatures need verification?
+9. **Evidence/audit:** How to prove the key was generated from an approved source and used solely within scope?
 
-### 3.1. Ví dụ bản mô tả chính sách
+### 3.1. Example Policy Specification
 
 ~~~yaml
-# Mẫu minh họa, không phải schema của một KMS cụ thể.
+# Illustrative sample, not a specific KMS schema.
 keyGenerationRequest:
   owner: billing-platform
   environment: production
@@ -103,68 +103,68 @@ keyGenerationRequest:
     neverLogPrivateKey: true
 ~~~
 
-Phải hiểu **tính không xuất khóa** theo khả năng thực tế của dịch vụ; không phải nhà cung cấp nào cũng hỗ trợ Ed25519 hoặc private key non-exportable với cùng API. Nếu lựa chọn này không được hỗ trợ, thiết kế phải thay đổi phù hợp, không chuyển private key sang một file không được bảo vệ rồi giữ nguyên nhãn “HSM”.
+**Non-exportability** must be understood against actual service capabilities; not every provider supports Ed25519 or non-exportable private keys with identical APIs. If an option is unsupported, adapt the design accordingly rather than moving the private key to an unprotected file while keeping an "HSM" label.
 
-## 4. Nguồn ngẫu nhiên và entropy
+## 4. Randomness Source and Entropy
 
-Private key không nên được chọn từ các giá trị dễ dự đoán. **Cryptographically Secure Pseudorandom Number Generator (CSPRNG)** hoặc **DRBG** được thẩm định là thành phần quan trọng khi sinh key pair.
+Private keys must never be chosen from predictable values. A vetted **Cryptographically Secure Pseudorandom Number Generator (CSPRNG)** or **DRBG** is critical when generating key pairs.
 
-### 4.1. Vì sao khóa mới có thể yếu ngay khi vừa tạo?
+### 4.1. Why Can a Newly Created Key Be Weak from Birth?
 
-Một cặp khóa có thể đúng kích thước nhưng không đạt bảo mật nếu:
+A key pair may have the right size yet fail security if:
 
-- Private key được tạo bằng **Math.random**, **java.util.Random**, timestamp hoặc một seed ngắn đoán được.
-- Hệ thống tạo nhiều khóa bằng **cùng trạng thái RNG bị khôi phục từ snapshot** không được quản lý đúng.
-- Generator/provider đã cấu hình sai hoặc thiếu nguồn entropy đáng tin cậy.
-- Private exponent bị lưu vào log, crash dump hoặc CI artifact ngay trong quá trình tạo.
-- Cặp khóa được **nhân bản sang nhiều tenant/môi trường** nhưng inventory ghi như các khóa độc lập.
+- The private key was created using **Math.random**, **java.util.Random**, timestamps, or a short predictable seed.
+- The system generates multiple keys from **the same RNG state restored from a snapshot** without proper management.
+- The generator/provider is misconfigured or lacks a trustworthy entropy source.
+- The private exponent is written to logs, crash dumps, or CI artifacts during generation.
+- The key pair is **cloned across tenants/environments** while inventory lists them as independent keys.
 
-**Không tự seed SecureRandom bằng thời gian hệ thống rồi coi đó là entropy tốt.** Trong Java hiện đại, để provider/hệ điều hành thực hiện việc khởi tạo RNG theo thiết kế; môi trường yêu cầu FIPS/HSM phải tuân thủ chính sách và tài liệu của provider được phê duyệt.
+**Never seed SecureRandom with system time and treat it as good entropy.** In modern Java, let the provider/OS initialize the RNG per design; environments requiring FIPS/HSM must follow the approved provider's policy and documentation.
 
-### 4.2. CSPRNG tốt không thay kiểm soát private key
+### 4.2. A Good CSPRNG Does Not Replace Private Key Controls
 
-Ngay cả khi KeyPairGenerator tạo private key khó đoán, một debug log ghi **private.getEncoded()** vẫn có thể làm lộ toàn bộ khóa. An toàn cần kết hợp **generation, storage, distribution, access control và audit**.
+Even if KeyPairGenerator produces an unpredictable private key, a debug log printing **private.getEncoded()** still leaks the entire key. Security requires combining **generation, storage, distribution, access control, and auditing**.
 
-### 4.3. Test có cần khóa cố định không?
+### 4.3. Do Tests Need Fixed Keys?
 
-Một unit test có thể dùng **public test fixture** được quản lý riêng khi thật sự cần test vector tái lập. Tuy nhiên:
+A unit test may use a separately managed **public test fixture** when reproducible test vectors are truly necessary. However:
 
-- Không đưa private key test vào production; không dùng khóa demo làm khóa thật.
-- Không đưa custom deterministic RNG yếu vào code sinh khóa production.
-- Kiểm thử đúng hơn là kiểm tra **API, key usage, generation errors, verification và rotation**, thay vì khẳng định hai lần chạy phải tạo cùng một private key.
-- Không dùng **private key mới mỗi lần test** như bằng chứng duy nhất cho entropy. Đánh giá RNG/provider phải theo tiêu chuẩn và thiết kế thực tế.
+- Never put test private keys into production; never use demo keys as real keys.
+- Never put a weak custom deterministic RNG into production key generation code.
+- Better testing verifies **APIs, key usage, generation errors, verification, and rotation**, rather than asserting two runs produce the same private key.
+- Never use "a different private key on each test run" as sole proof of entropy. RNG/provider evaluation must follow standards and actual design.
 
-## 5. Quy trình tạo và kích hoạt một key pair
+## 5. Workflow for Creating and Activating a Key Pair
 
-Một key pair được sinh **không tự động trở thành khóa đang hoạt động**. Cần tách các bước tạo, xác minh, đăng ký và kích hoạt:
+A generated key pair **does not automatically become an active key**. Separate the generation, verification, registration, and activation steps:
 
 ~~~mermaid
 flowchart TD
-    REQ["Yêu cầu sinh key pair<br/>owner, purpose, algorithm, environment"] --> REVIEW["Kiểm tra policy, provider,<br/>KMS/HSM và quyền phê duyệt"]
-    REVIEW --> GEN["CSPRNG / KMS-HSM tạo key pair"]
-    GEN --> PROTECT["Bảo vệ private key;<br/>chỉ công bố public material"]
-    PROTECT --> TEST["Kiểm tra cấu trúc, self-test,<br/>key ID và key usage"]
-    TEST --> REGISTER["Key inventory + trạng thái PRE_ACTIVE<br/>audit metadata"]
-    REGISTER --> TRUST["Cấp phát public key có xác thực:<br/>certificate/JWKS/trusted registry"]
-    TRUST --> ACT["Phê duyệt và ACTIVE<br/>cho đúng workload/operation"]
-    ACT --> MON["Theo dõi usage, rotation,<br/>revocation và destruction"]
+    REQ["Key pair generation request<br/>owner, purpose, algorithm, environment"] --> REVIEW["Check policy, provider,<br/>KMS/HSM, and approvals"]
+    REVIEW --> GEN["CSPRNG / KMS-HSM generates key pair"]
+    GEN --> PROTECT["Protect private key;<br/>publish public material only"]
+    PROTECT --> TEST["Check structure, self-test,<br/>key ID, and key usage"]
+    TEST --> REGISTER["Key inventory + PRE_ACTIVE state<br/>audit metadata"]
+    REGISTER --> TRUST["Distribute authenticated public key:<br/>certificate/JWKS/trusted registry"]
+    TRUST --> ACT["Approve and set ACTIVE<br/>for right workload/operation"]
+    ACT --> MON["Monitor usage, rotation,<br/>revocation, and destruction"]
 ~~~
 
-### 5.1. Sinh, kiểm tra, công bố, kích hoạt
+### 5.1. Generate, Verify, Publish, Activate
 
-**Sinh khóa:** KMS/HSM hoặc provider tạo cặp khóa theo thuật toán được chọn. Private key **không gửi qua đường mạng** nếu thiết kế non-exportable.
+**Generate:** KMS/HSM or provider creates the key pair per the selected algorithm. Private keys **never cross the network** in a non-exportable design.
 
-**Kiểm tra:** Xác minh thuật toán/curve, độ mạnh, key usage, khả năng thực hiện thử nghiệm Sign/Verify hoặc KeyAgreement và tính hợp lệ theo API. Không tự kiểm tra bằng cách xuất raw key khỏi HSM nếu HSM có API thử nghiệm phù hợp.
+**Verify:** Confirm algorithm/curve, strength, key usage, ability to execute test Sign/Verify or KeyAgreement, and API validity. Do not test by exporting raw keys out of the HSM if the HSM offers suitable test APIs.
 
-**Công bố:** Public key được đăng ký qua **kênh tin cậy**, có thể thành một CSR rồi được CA cấp chứng chỉ, hoặc được đưa vào JWKS/trust registry do issuer quản lý.
+**Publish:** Register the public key via a **trusted channel**, perhaps via a CSR signed into a CA certificate or published into an issuer-managed JWKS/trust registry.
 
-**Kích hoạt:** Chỉ workload được phép mới có thể Sign/Derive/Decrypt. Việc kích hoạt có thể gắn với chứng chỉ hợp lệ, phiên bản ứng dụng và mốc chuyển đổi.
+**Activate:** Only authorized workloads may Sign/Derive/Decrypt. Activation can be tied to valid certificates, application rollouts, and cutover timestamps.
 
-**Ghi nhận:** Key inventory lưu **key ID/version, algorithm, environment, owner, state, resource reference, createdAt và policy**; không ghi raw private key hoặc shared secret.
+**Record:** Key inventory stores **key ID/version, algorithm, environment, owner, state, resource reference, createdAt, and policy**; never store raw private keys or shared secrets.
 
-## 6. Java 17: sinh RSA, EC, Ed25519 và X25519 key pair
+## 6. Java 17: Generating RSA, EC, Ed25519, and X25519 Key Pairs
 
-Java cung cấp **Java Cryptography Architecture (JCA)** với **KeyPairGenerator**, **KeyPair**, **PublicKey** và **PrivateKey**. Với các provider hỗ trợ, ứng dụng có thể sinh cặp khóa trong bộ nhớ. Ví dụ sử dụng **Java 17+** để minh họa các loại khóa khác nhau; kiểm tra runtime/provider thực tế trước khi triển khai.
+Java provides the **Java Cryptography Architecture (JCA)** with **KeyPairGenerator**, **KeyPair**, **PublicKey**, and **PrivateKey**. With supporting providers, applications can generate key pairs in memory. The example uses **Java 17+** to demonstrate key types; check your actual runtime/provider before deploying.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -199,13 +199,13 @@ public final class GenerateKeyPairsDemo {
     }
 
     static KeyPair createEd25519() throws Exception {
-        // Chữ ký số Ed25519; provider quản lý việc sinh seed thích hợp.
+        // Ed25519 digital signatures; provider manages proper seed generation.
         return KeyPairGenerator.getInstance("Ed25519")
                 .generateKeyPair();
     }
 
     static KeyPair createX25519() throws Exception {
-        // Thỏa thuận khóa X25519, KHÔNG dùng như key ký Ed25519.
+        // X25519 key agreement; DO NOT use as an Ed25519 signing key.
         return KeyPairGenerator.getInstance("X25519")
                 .generateKeyPair();
     }
@@ -242,51 +242,51 @@ public final class GenerateKeyPairsDemo {
         System.out.println("Ed25519: " + ed.getPublic().getAlgorithm());
         System.out.println("X25519: " + x.getPublic().getAlgorithm());
 
-        byte[] message = "Hoa don so 42"
+        byte[] message = "Invoice number 42"
                 .getBytes(StandardCharsets.UTF_8);
         System.out.println("Ed25519 verify: " +
                 signAndVerify(ed, message));
 
-        // Chỉ fingerprint PUBLIC KEY. Không log private key/seed.
+        // Fingerprint PUBLIC KEY only. Never log private key/seed.
         System.out.println("Public key fingerprint: " +
                 publicKeyFingerprint(ed));
     }
 }
 ~~~
 
-**Kết quả minh họa:** Chương trình sinh bốn cặp khóa, thao tác **Ed25519 Verify trả true**, in tên thuật toán do provider biểu diễn và một fingerprint public key có thể khác mỗi lần chạy. Không có giá trị private key nào được in ra.
+**Illustrative output:** The program generates four key pairs, **Ed25519 Verify returns true**, prints provider-reported algorithm names, and prints a public key fingerprint that varies per run. No private key value is printed.
 
-### 6.1. Giải thích từng API
+### 6.1. Explaining Each API
 
-1. **KeyPairGenerator.getInstance("RSA")** chọn dịch vụ sinh RSA key pair của provider.
-2. **RSAKeyGenParameterSpec(3072, F4)** chỉ rõ kích thước RSA và public exponent thông dụng; không để mặc định kích thước theo provider.
-3. **ECGenParameterSpec("secp256r1")** chọn **P-256**; không nhầm độ dài điểm public key với độ mạnh bảo mật.
-4. **Ed25519** tạo cặp signing key dùng cho chữ ký số; đối với Java 17 phổ biến, provider nền tảng có hỗ trợ. Với FIPS hoặc HSM phải xác minh thuật toán được cho phép.
-5. **X25519** tạo key pair cho key agreement, **không thay Ed25519 trong Signature**.
-6. **Signature.initSign** dùng private Ed25519 key, **initVerify** dùng public key. Không tự lấy private bytes rồi ký bằng một phép băm tự chế.
-7. **PublicKey.getEncoded()** thường tạo **SubjectPublicKeyInfo (SPKI)** cho các kiểu khóa JCA này. Đây là **định dạng vận chuyển public key**, không phải chứng chỉ hoặc bằng chứng ownership.
-8. **SHA-256 fingerprint** giúp so sánh public key theo quy tắc encoding xác định, nhưng chỉ đáng tin nếu giá trị tham chiếu đã được lấy qua **kênh tin cậy**.
+1. **KeyPairGenerator.getInstance("RSA")** selects the provider's RSA key-pair generation service.
+2. **RSAKeyGenParameterSpec(3072, F4)** fixes RSA size and the standard public exponent; never leave size to provider defaults.
+3. **ECGenParameterSpec("secp256r1")** selects **P-256**; never confuse public-key point byte size with security strength.
+4. **Ed25519** creates a signing key pair for digital signatures; on standard Java 17, the platform provider supports it. For FIPS or HSMs, verify the algorithm is permitted.
+5. **X25519** creates a key pair for key agreement; **never substitute for Ed25519 in Signature**.
+6. **Signature.initSign** takes the Ed25519 private key, **initVerify** takes the public key. Never extract private bytes and sign with a homemade hash.
+7. **PublicKey.getEncoded()** typically produces **SubjectPublicKeyInfo (SPKI)** for these JCA key types. This is a **public key transport format**, not a certificate or proof of ownership.
+8. **SHA-256 fingerprint** aids comparing public keys under deterministic encoding rules, yet is trustworthy only if the reference value came over a **trusted channel**.
 
-### 6.2. Ví dụ không được dùng như hệ thống cấp phát khóa production
+### 6.2. The Example Must Not Be Used as a Production Key-Provisioning System
 
-Đoạn code minh họa sinh private key **trong process memory** để học API. Với production, nếu policy yêu cầu **non-exportable signing key**, hãy sinh khóa **ngay trong HSM/KMS** qua API hoặc provider thích hợp; ứng dụng chỉ giữ **key handle/resource ID** và quyền Sign, không lấy raw private key để ghi file.
+The snippet illustrates generating private keys **in process memory** to learn the API. In production, if policy mandates a **non-exportable signing key**, generate it **directly inside an HSM/KMS** via appropriate APIs or providers; the application holds only the **key handle/resource ID** and Sign rights, never reading raw private keys into files.
 
-Không sử dụng **getPrivate().getEncoded()** để in ra, lưu cấu hình YAML hoặc gửi cho client. PrivateKey được giữ trong JVM vẫn có thể bị lộ qua heap dump, debug, lỗi phân quyền hoặc backup nếu ứng dụng tự lưu.
+Never use **getPrivate().getEncoded()** to print, store in YAML configs, or send to clients. A `PrivateKey` held inside the JVM can still leak via heap dumps, debugging, permission bugs, or backups if persisted by the app.
 
-### 6.3. Không so sánh hai private key bằng cách in bytes
+### 6.3. Do Not Compare Private Keys by Printing Bytes
 
-Nếu muốn kiểm tra sinh khóa thành công:
+To verify successful key generation:
 
-- Với **signing key**, thực hiện **Sign/Verify** trên dữ liệu thử.
-- Với **X25519**, thực hiện một vòng KeyAgreement với một cặp thứ hai được tạo hợp lệ.
-- Kiểm tra **thuật toán, curve, key usage, định dạng public key và key ID/version** theo chính sách.
-- Với KMS/HSM, dùng API **key metadata, test operation và attestation** nếu nhà cung cấp có hỗ trợ.
+- For **signing keys**, run **Sign/Verify** on test data.
+- For **X25519**, run a KeyAgreement round against a second valid test pair.
+- Check **algorithm, curve, key usage, public key format, and key ID/version** against policy.
+- With KMS/HSM, use **key metadata APIs, test operations, and attestation** if vendor-supported.
 
-**Không cần xuất raw private key để chứng minh cặp khóa đúng.** Một kiểm thử sử dụng API đúng thường an toàn và phù hợp ranh giới hơn.
+**You do not need to export a raw private key to prove a key pair works.** Testing through the proper API is safer and respects boundaries.
 
-## 7. Java 17: kiểm thử cặp khóa X25519 bằng KeyAgreement
+## 7. Java 17: Checking an X25519 Key Pair with KeyAgreement
 
-Sinh X25519 key pair chỉ mới tạo ra public/private vật liệu. Cần hiểu kết quả **KeyAgreement** là một **shared secret trung gian**, không phải khóa AES sẵn dùng và cũng **không tự xác thực đối tác**.
+Generating an X25519 key pair only creates public/private material. Understand that the **KeyAgreement** output is an **intermediate shared secret**, neither a ready-to-use AES key nor **peer authentication**.
 
 ~~~java
 import java.security.KeyPair;
@@ -305,8 +305,8 @@ public final class X25519KeyPairCheck {
         ka.doPhase(theirs, true);
         byte[] secret = ka.generateSecret();
 
-        // Một số provider đã từ chối điểm đặc biệt này.
-        // Kiểm tra bổ sung giúp không dùng shared secret toàn 0.
+        // Some providers already reject this special point.
+        // An extra check prevents using an all-zero shared secret.
         int nonzero = 0;
         for (byte b : secret) {
             nonzero |= b & 0xff;
@@ -337,45 +337,45 @@ public final class X25519KeyPairCheck {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 Same shared secret: true
 ~~~
 
-### 7.1. Vì sao ví dụ chưa phải một giao thức an toàn?
+### 7.1. Why Is This Example Not Yet a Secure Protocol?
 
-**Nguy cơ man-in-the-middle:** Nếu attacker thay public key của Bob bằng public key do mình tạo, Alice vẫn có thể tính shared secret, nhưng khóa đó thực chất dành cho Alice–attacker. Vì vậy, giao thức phải xác thực peer bằng **chứng chỉ/chữ ký/PSK** hoặc cơ chế đã chuẩn hóa.
+**Man-in-the-middle risk:** If an attacker swaps Bob's public key for one they generated, Alice still computes a shared secret, yet it is actually shared between Alice and the attacker. Therefore, protocols must authenticate peers with **certificates/signatures/PSKs** or standardized mechanisms.
 
-**Cần KDF:** Không dùng trực tiếp raw X25519 shared secret như AES key. Giao thức chuẩn thường dùng **HKDF** hoặc key schedule để dẫn xuất khóa, có **domain separation, transcript binding và nhãn hướng truyền**.
+**Requires a KDF:** Never use a raw X25519 shared secret directly as an AES key. Standard protocols use **HKDF** or a key schedule to derive keys with **domain separation, transcript binding, and direction labels**.
 
-**Cần xử lý kết quả đặc biệt:** X25519 có các public input đặc biệt khiến shared secret toàn số 0. Không chấp nhận secret đó làm bí mật phiên; provider có thể báo lỗi trước khi trả về.
+**Requires handling special outputs:** X25519 has special public inputs yielding an all-zero shared secret. Never accept that secret as a session secret; providers may throw an error beforehand.
 
-**Cần nonce AEAD:** Nếu khóa phiên được dẫn xuất dùng với AES-GCM hoặc ChaCha20-Poly1305, phải quản lý nonce/IV đúng thuật toán. KDF đúng không tự sửa lỗi tái sử dụng nonce.
+**Requires AEAD nonces:** If derived session keys are used with AES-GCM or ChaCha20-Poly1305, manage nonces/IVs per algorithm rules. A proper KDF does not fix nonce reuse.
 
-**Cần lifecycle:** Với ephemeral DH, private key tạm thời nên có thời gian sống ngắn theo giao thức. **Arrays.fill** chỉ xóa những byte arrays do ứng dụng kiểm soát; JVM/provider có thể giữ bản sao khác, không bảo đảm zeroization toàn bộ private key.
+**Requires lifecycle management:** With ephemeral DH, temporary private keys should be short-lived per protocol. **`Arrays.fill`** only clears byte arrays controlled by the app; the JVM/provider may retain other copies, offering no full private-key zeroization guarantee.
 
-Khi xây hệ thống thật, ưu tiên **TLS 1.3, HPKE hoặc một giao thức authenticated key establishment được thẩm định** thay vì tự ghép các đoạn KeyPairGenerator, KeyAgreement, SHA-256 và AES thành giao thức mới.
+When building real systems, prefer **TLS 1.3, HPKE, or an evaluated authenticated key establishment protocol** rather than stitching together KeyPairGenerator, KeyAgreement, SHA-256, and AES into a custom protocol.
 
-## 8. Public key được phân phối và xác thực như thế nào?
+## 8. How Are Public Keys Distributed and Authenticated?
 
-**Public key không cần giữ bí mật**, nhưng không có nghĩa chấp nhận bất kỳ public key nào nhận được từ mạng. Nếu ứng dụng mã hóa DEK cho một public key do attacker thay, attacker có thể nhận được bí mật; nếu verifier tin public key giả, chữ ký giả có thể được chấp nhận.
+**Public keys need not be kept secret**, yet that does not mean accepting any public key received off the network. If an app encrypts a DEK to an attacker-substituted public key, the attacker obtains the secret; if a verifier trusts a fake public key, forged signatures get accepted.
 
-### 8.1. Các định dạng phổ biến
+### 8.1. Common Formats
 
-| Dạng public key | Ý nghĩa | Điều cần nhớ |
+| Public Key Format | Meaning | Things to Remember |
 | --- | --- | --- |
-| **SPKI / X.509 SubjectPublicKeyInfo** | Cấu trúc thuật toán và public key bytes | Không tự là chứng chỉ hoặc bằng chứng danh tính |
-| **X.509 Certificate** | Public key gắn với subject và thông tin do CA ký | Phải kiểm tra chain, danh tính, validity, usage, trust/revocation |
-| **JWK/JWKS** | Public key trong cấu trúc JSON theo tiêu chuẩn phù hợp | Phải ràng buộc issuer, key ID, thuật toán được phép và nguồn JWKS tin cậy |
-| **SSH public key** | Public key theo định dạng và hệ sinh thái SSH | Kiểm tra host/user identity và nguồn/cách tin cậy |
-| **Fingerprint** | Giá trị băm ngắn gọn của encoding public key | Chỉ là thông tin so khớp; nguồn fingerprint phải đáng tin |
+| **SPKI / X.509 SubjectPublicKeyInfo** | Algorithm structure and public key bytes | Not itself a certificate or proof of identity |
+| **X.509 Certificate** | Public key bound to a subject and signed by a CA | Must verify chain, identity, validity, usage, trust/revocation |
+| **JWK/JWKS** | Public key in JSON structure per standard | Must bind issuer, key ID, allowed algorithms, and trusted JWKS source |
+| **SSH public key** | Public key in SSH format and ecosystem | Check host/user identity and trust source/method |
+| **Fingerprint** | Short hash of public key encoding | Comparison aid only; fingerprint source must be trustworthy |
 
-Một public key **parse thành công không có nghĩa được cấp phát bởi đúng người**. Nếu certificate được ký hợp lệ nhưng danh tính/Key Usage/Extended Key Usage không phù hợp, ứng dụng vẫn phải từ chối.
+A public key **parsing cleanly does not mean it was issued by the right party**. Even if a certificate is validly signed, if its identity/Key Usage/Extended Key Usage mismatches, the application must still reject it.
 
-### 8.2. CSR và quá trình xin chứng chỉ
+### 8.2. CSRs and Certificate Issuance
 
-**Certificate Signing Request (CSR)** thường chứa public key và thông tin yêu cầu cấp chứng chỉ, được chứng minh bằng chữ ký theo quy trình. Một luồng đơn giản:
+A **Certificate Signing Request (CSR)** typically contains the public key and certificate request details, proved by a signature per workflow. A simplified flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -383,80 +383,80 @@ sequenceDiagram
     participant HSM as HSM/KMS
     participant CA as Certificate Authority
     participant PEER as Verifier / peer
-    APP->>HSM: Sinh private/public signing key pair
+    APP->>HSM: Generate private/public signing key pair
     HSM-->>APP: Public key + key ID/handle
-    APP->>HSM: Ký CSR/chứng minh sở hữu khóa khi API hỗ trợ
-    APP->>CA: CSR + yêu cầu danh tính
-    CA->>CA: Xác minh danh tính và chính sách cấp phát
+    APP->>HSM: Sign CSR/proof-of-possession when API supports
+    APP->>CA: CSR + identity request
+    CA->>CA: Verify identity and issuance policy
     CA-->>APP: X.509 certificate
-    APP->>PEER: Public certificate/chain qua kênh giao thức
-    PEER->>PEER: Verify chain, identity, purpose và revocation
+    APP->>PEER: Public certificate/chain over protocol channel
+    PEER->>PEER: Verify chain, identity, purpose, and revocation
 ~~~
 
-Không phải mọi KMS hỗ trợ **ký CSR** hoặc mọi public key đều được cấp chứng chỉ X.509. Với JWT/JWKS, issuer có thể phân phối public key từ một endpoint được tin cậy mà không dùng cơ chế CSR/CA tương tự.
+Not every KMS supports **signing CSRs**, nor does every public key receive an X.509 certificate. With JWT/JWKS, an issuer may serve public keys from a trusted endpoint without a CSR/CA flow.
 
-### 8.3. Trust source và key substitution
+### 8.3. Trust Sources and Key Substitution
 
-Ứng dụng cần biết **public key được tin vì sao**:
+Applications must know **why a public key is trusted**:
 
-- **PKI:** Chứng chỉ có chain hợp lệ tới trust anchor được cấu hình tin cậy; đúng hostname/identity và key usage.
-- **Pinning/trusted registry:** Public key được cấp phát qua quy trình có xác thực và thay đổi có audit.
-- **JWKS/OIDC:** Endpoint và issuer được tin cậy được cấu hình trước; không để một JWT chưa xác thực chỉ định URL public key tùy ý.
-- **SSH known_hosts:** Bên kết nối phải biết hoặc xác minh host public key qua cơ chế tin cậy phù hợp.
+- **PKI:** Certificate chains validly to a configured trust anchor; matches hostname/identity and key usage.
+- **Pinning/trusted registry:** Public key provisioned via an authenticated workflow with audited changes.
+- **JWKS/OIDC:** Trusted endpoint and issuer are preconfigured; never let an unverified JWT specify an arbitrary public-key URL.
+- **SSH known_hosts:** Connecting party must know or verify the host public key via an appropriate trust mechanism.
 
-Một **fingerprint** được truyền qua cùng kênh đang bị tấn công MITM **không tự bảo vệ trước MITM**. Cần kênh tham chiếu tin cậy hoặc một giao thức trust phù hợp.
+A **fingerprint** transmitted over the very channel under MITM attack **cannot defend against MITM**. You need a trusted reference channel or proper trust protocol.
 
-## 9. Private key được sinh và lưu ở đâu?
+## 9. Where Are Private Keys Generated and Stored?
 
-Đây là một **quyết định kiến trúc** quan trọng hơn việc chỉ chọn câu lệnh Java. Sinh private key ở đâu quyết định **ai từng có khả năng đọc raw key**, có thể sao chép bao nhiêu lần và bằng chứng nào hỗ trợ điều tra.
+This is a more critical **architectural decision** than choosing a Java method call. Where a private key is generated determines **who could ever read the raw key**, how many copies may exist, and what evidence supports investigations.
 
-| Cách sinh/lưu | Đặc điểm | Phù hợp hoặc cần lưu ý |
+| Generation / Storage Method | Characteristics | Fit or Caveats |
 | --- | --- | --- |
-| **Java process memory** | KeyPairGenerator trả về PrivateKey/PublicKey cho JVM | Thuận tiện khi học hoặc key ephemeral; cần quản lý memory dumps, persistence và lifecycle |
-| **Java KeyStore / PKCS#12** | Lưu private key có bảo vệ bằng mật khẩu và file permissions | Có thể phù hợp trong một số môi trường nhưng đòi hỏi bảo vệ file, mật khẩu, backups và quyền truy cập |
-| **Secret manager** | Lưu/cấp phát secret theo danh tính và chính sách | Kiểm tra quyền export, versioning, cache và rotation; không mặc nhiên đạt non-exportable |
-| **Managed KMS asymmetric key** | Dịch vụ sinh và giữ private key, cung cấp key ID và API Sign/Decrypt/Derive nếu hỗ trợ | Cần đối chiếu thuật toán, giới hạn operation, IAM, vùng và trạng thái khóa |
-| **HSM / PKCS#11** | Sinh key pair trong ranh giới HSM; private key có thể non-exportable theo cấu hình | Cần quản trị partition, PIN/role, backup, HA, attestation và audit |
-| **Cloud/vault key import** | Nhập key material được tạo ở bên ngoài | Chỉ dùng khi có yêu cầu và quy trình an toàn; key đã xuất hiện ngoài HSM có phạm vi tin cậy rộng hơn |
+| **Java process memory** | KeyPairGenerator returns PrivateKey/PublicKey to JVM | Convenient for learning or ephemeral keys; manage memory dumps, persistence, and lifecycle |
+| **Java KeyStore / PKCS#12** | Stores private keys protected by passwords and file permissions | May fit some environments yet requires protecting files, passwords, backups, and access rights |
+| **Secret manager** | Stores/distributes secrets by identity and policy | Check export permissions, versioning, caching, and rotation; not automatically non-exportable |
+| **Managed KMS asymmetric key** | Service generates and retains private key, exposing key ID and Sign/Decrypt/Derive APIs if supported | Verify algorithms, operation limits, IAM, regions, and key states |
+| **HSM / PKCS#11** | Generates key pairs inside HSM boundary; private key can be non-exportable per config | Manage partitions, PINs/roles, backups, HA, attestation, and audits |
+| **Cloud/vault key import** | Imports externally created key material | Use only with clear requirements and secure workflows; keys that existed outside HSM have a wider trust scope |
 
-### 9.1. Non-exportable có nghĩa gì?
+### 9.1. What Does Non-Exportable Mean?
 
-**Non-exportable private key** là private key mà cơ chế lưu giữ **không cung cấp đường xuất vật liệu bí mật dạng rõ trong phạm vi bảo đảm của hệ thống**. Thay vì lấy private key bytes, ứng dụng sử dụng **key handle hoặc resource identifier** để yêu cầu HSM/KMS thực hiện phép toán được phép.
+A **non-exportable private key** is one whose custody mechanism **provides no path to export plaintext secret material within the system's assurance scope**. Rather than retrieving private key bytes, the application uses a **key handle or resource identifier** to ask the HSM/KMS to execute authorized operations.
 
-Tuy nhiên:
+However:
 
-- Một **key object có getEncoded() trả null** có thể biểu thị không có encoding export qua API đó, nhưng không tự chứng minh mọi đường export trên thiết bị đều bị cấm.
-- Một **HSM key non-exportable** vẫn có thể bị **lạm dụng qua API Sign/Decrypt/Derive** nếu principal được cấp quyền bị chiếm.
-- **Backup/replication** có thể tuân theo cơ chế quản lý đặc biệt của nhà cung cấp, không giống xuất raw key qua API thông thường.
-- Cần xác minh **hợp đồng bảo mật và key attributes** của dịch vụ, chứ không chỉ tên một trường cấu hình.
+- A **key object whose getEncoded() returns null** may indicate no export encoding via that API, yet does not by itself prove all device export paths are blocked.
+- A **non-exportable HSM key** can still be **abused via Sign/Decrypt/Derive APIs** if an authorized principal is compromised.
+- **Backup/replication** may follow vendor-specific managed mechanisms unlike normal API raw-key exports.
+- Verify the service's **security contract and key attributes**, not merely a config field name.
 
-### 9.2. Sinh khóa trong HSM khác đưa khóa vào HSM sau khi sinh
+### 9.2. Generating in an HSM vs. Importing After Generation
 
-Nếu Java tự sinh private key và sau đó **import** vào HSM, private key **đã từng tồn tại trong JVM**, có thể bị ghi vào dump, snapshot hoặc artifact. Bật chế độ non-exportable sau import không xóa sự thật rằng đã có **bản sao trước đó**.
+If Java generates a private key and later **imports** it into an HSM, the private key **previously existed in the JVM** and could have entered dumps, snapshots, or artifacts. Enabling non-exportable mode after import does not erase the fact that a **prior copy existed**.
 
-Nếu mục tiêu yêu cầu **private key chưa từng rời khỏi HSM**, phải dùng **generate inside HSM** theo cơ chế và quy trình được phê duyệt. Khi không có tính năng này, cần đánh giá lại mô hình đe dọa và lưu bằng chứng về xuất xứ của key material.
+If the goal requires that the **private key never left the HSM**, you must use **generate inside HSM** via an approved mechanism and workflow. When unavailable, re-evaluate your threat model and record material provenance evidence.
 
-### 9.3. Đừng giả định tất cả KMS đều giống nhau
+### 9.3. Never Assume All KMS Offerings Are Identical
 
-Một số KMS hỗ trợ RSA/ECC asymmetric signing, một số có key agreement, một số chỉ cho các thao tác mã hóa hoặc MAC nhất định. API tạo **symmetric DEK** thường khác API tạo **asymmetric key pair**.
+Some KMSs support RSA/ECC asymmetric signing, some support key agreement, and some permit only specific encryption or MAC operations. APIs to create **symmetric DEKs** usually differ from APIs creating **asymmetric key pairs**.
 
-Nếu một nhà cung cấp trả về **public key** cùng **key resource ID** và giữ **private key non-exportable**, ứng dụng nên sử dụng đúng hai đối tượng đó. **Không viết code buộc KMS phải trả raw private key** chỉ để có thể dùng KeyPair theo kiểu JCA nếu chính sách cấm xuất.
+If a provider returns a **public key** plus a **key resource ID** while keeping the **private key non-exportable**, use those exact artifacts. **Never write code forcing a KMS to emit a raw private key** just to fit a JCA-style KeyPair if policy forbids export.
 
-### 9.4. Khóa trong file và bảo vệ mật khẩu
+### 9.4. Keys in Files and Password Protection
 
-Nếu kiến trúc được phê duyệt sử dụng keystore:
+If an approved architecture uses a keystore:
 
-- Đặt **file permissions, mã hóa at rest, quản lý mật khẩu qua secret manager**, và backup phù hợp.
-- Phân biệt **keystore password**, private key protection password và IAM của tiến trình đọc file.
-- Không lưu keystore hoặc password trong source repository/container image công khai.
-- Kiểm tra đường truy cập qua backup, snapshot, crash dump và công cụ hỗ trợ vận hành.
-- Không coi một tệp **PKCS#12 có mật khẩu yếu** tương đương HSM non-exportable.
+- Enforce **file permissions, encryption at rest, password management via secret manager**, and appropriate backups.
+- Distinguish **keystore password**, private-key protection password, and IAM of the process reading the file.
+- Never store keystores or passwords in source repositories/public container images.
+- Inspect access paths via backups, snapshots, crash dumps, and operations tooling.
+- Never equate a **weakly password-protected PKCS#12 file** with a non-exportable HSM.
 
-**Không lưu private key dưới dạng Base64 trong cấu hình YAML/JSON rồi gọi đó là mã hóa.** Base64 chỉ là encoding.
+**Never store a Base64-encoded private key in YAML/JSON config and call it encrypted.** Base64 is merely encoding.
 
-## 10. Tích hợp key pair với key inventory và chính sách sử dụng
+## 10. Integrating Key Pairs with Key Inventory and Usage Policies
 
-Ngay khi sinh key pair, hệ thống cần một **metadata record** mô tả vật liệu khóa, owner và trạng thái. Inventory được thiết kế để **truy xuất và điều phối**, không chứa private key.
+Upon generating a key pair, the system needs a **metadata record** describing key material, owner, and state. Inventory exists for **traceability and orchestration**, and must not contain private keys.
 
 ~~~json
 {
@@ -479,138 +479,138 @@ Ngay khi sinh key pair, hệ thống cần một **metadata record** mô tả v�
 }
 ~~~
 
-**Đây là mẫu nội bộ minh họa**, không phải schema chuẩn của KMS/HSM. Trường **type** nên phản ánh key usage thật. Nếu khóa dùng với RSA-PSS, hệ thống phải ghi rõ thuật toán/padding/parameters phù hợp; một tên chung “RSA” chưa đủ diễn đạt toàn bộ cách ký.
+**This is an illustrative internal template**, not a standard KMS/HSM schema. The **type** field should reflect true key usage. If a key is used with RSA-PSS, record exact algorithm/padding/parameters; a generic "RSA" label does not capture the full signing profile.
 
-### 10.1. Key ID, version, public key và private key handle
+### 10.1. Key ID, Version, Public Key, and Private Key Handle
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 | --- | --- |
-| **Key ID** | Định danh logic hoặc resource ID gắn với một vật liệu khóa/phiên bản theo thiết kế |
-| **Key version** | Phân biệt các lần thay material; quan trọng khi dữ liệu/chữ ký cũ vẫn tồn tại |
-| **Alias** | Tên tham chiếu có thể đổi mục tiêu; không nên coi alias là chứng cứ duy nhất về key material |
-| **Public key bytes/certificate** | Vật liệu dùng để Verify/mã hóa theo thuật toán; phải có nguồn tin cậy |
-| **Private key handle** | Tham chiếu đến vật liệu private key trong HSM/KMS |
+| **Key ID** | Logical identifier or resource ID tied to key material/version per design |
+| **Key version** | Distinguishes material rotations; critical when legacy data/signatures persist |
+| **Alias** | Mutable reference name; should not serve as sole proof of key material |
+| **Public key bytes/certificate** | Material for Verify/encryption per algorithm; requires trusted source |
+| **Private key handle** | Reference to private key material inside HSM/KMS |
 | **State/usage policy** | ACTIVE, RETIRED, REVOKED, allowed operations, environment, owner |
-| **Audit ID/change reference** | Liên kết với yêu cầu, phê duyệt, rotation và incident |
+| **Audit ID/change reference** | Links to request, approval, rotation, and incidents |
 
-### 10.2. Khi nào public key được coi là active?
+### 10.2. When Is a Public Key Considered Active?
 
-**Không kích hoạt một public verification key** chỉ vì nó đã được sinh. Phải chắc chắn:
+**Do not activate a public verification key** simply because it was generated. Ensure:
 
-1. Đúng **algorithm/curve, purpose, issuer/owner**.
-2. Private key tương ứng thuộc ranh giới được quản lý đúng.
-3. Các consumer đã nhận public key qua **trusted channel**.
-4. Có mốc kích hoạt rõ cho producer và verifier.
-5. Policy về key ID/version/cert và hiệu lực được cập nhật.
+1. Right **algorithm/curve, purpose, issuer/owner**.
+2. Corresponding private key resides inside the proper managed boundary.
+3. Consumers received the public key over a **trusted channel**.
+4. Clear activation milestones for producers and verifiers.
+5. Policies for key ID/version/certs and validity are updated.
 
-Với **planned signing-key rotation**, verifier có thể được cấp public key mới **trước** khi producer bắt đầu Sign bằng key mới. Đó là chiến lược giúp tránh gián đoạn nhưng phải có mốc trust/activation và giới hạn chấp nhận key cũ.
+For **planned signing-key rotation**, verifiers may receive the new public key **before** the producer starts signing with the new key. This strategy prevents outages, yet requires trust/activation cutoffs and bounds on accepting old keys.
 
-## 11. Vòng đời key pair sau khi sinh
+## 11. Key Pair Lifecycle After Generation
 
-Sinh khóa là một hành động tại thời điểm ban đầu; **an toàn của khóa phải được duy trì trong các hoạt động sau**.
+Key generation is a point-in-time action; **key security must be maintained across subsequent operations**.
 
-| Giai đoạn | Private key / public key cần kiểm soát gì? | Ví dụ sai lầm |
+| Stage | Private Key / Public Key Controls Needed | Example Mistakes |
 | --- | --- | --- |
-| **Generation** | CSPRNG/HSM phù hợp, thuật toán và độ mạnh, key usage | Seed yếu, tạo RSA nhỏ hoặc curve không được duyệt |
-| **Provisioning** | Chỉ public key được phân phối công khai có xác thực; private key qua handle/quyền đúng | Gửi private key trong email để “triển khai nhanh” |
-| **Storage** | HSM/KMS/keystore theo policy, backup, audit, không ghi log raw key | Copy private key vào Git hoặc container image |
-| **Usage** | Phép Sign/Decrypt/Derive đúng purpose, IAM và authorization nghiệp vụ | Signing service có quyền Decrypt hoặc Delete không cần thiết |
-| **Rotation** | Sinh cặp mới, key ID/version mới, tương thích consumer và dữ liệu cũ | Thay public key trước khi verifier có nguồn tin cậy |
-| **Revocation** | Chặn Sign/Decrypt/Derive; thu hồi chứng chỉ/trust/credentials theo thiết kế | Disable HSM key nhưng JWKS cache vẫn tin token cũ |
-| **Destruction** | Xác nhận hết dữ liệu/chữ ký phụ thuộc, backup và retention | Xóa private decryption key khi ciphertext cũ vẫn cần đọc |
+| **Generation** | Proper CSPRNG/HSM, algorithm and strength, key usage | Weak seed, generating small RSA or unapproved curve |
+| **Provisioning** | Only public key distributed publicly with authentication; private key via proper handle/permissions | Emailing private keys for "fast deployment" |
+| **Storage** | HSM/KMS/keystore per policy, backups, audits, never log raw keys | Committing private keys into Git or container images |
+| **Usage** | Sign/Decrypt/Derive matches purpose, IAM, and business authorization | Signing service unnecessarily holding Decrypt or Delete |
+| **Rotation** | Generate new pair, new key ID/version, consumer and legacy data compatibility | Swapping public keys before verifiers have a trusted source |
+| **Revocation** | Block Sign/Decrypt/Derive; revoke certificates/trust/credentials per design | Disabling HSM key while JWKS cache still trusts old tokens |
+| **Destruction** | Confirm zero dependent data/signatures, backups, and retention | Deleting private decryption key while old ciphertexts still need reading |
 
-### 11.1. Rotation của signing key
+### 11.1. Signing Key Rotation
 
-Ví dụ từ private signing key **v1** sang **v2**:
+Example transitioning from private signing key **v1** to **v2**:
 
-1. Sinh **key pair v2** trong đúng ranh giới lưu giữ.
-2. Đăng ký **public key v2** qua trust registry/certificate/JWKS được xác thực.
-3. Chuẩn bị verifier nhận v2; cần kiểm soát cache và versioning.
-4. Chuyển Sign mới sang v2 sau mốc kích hoạt.
-5. Theo dõi chữ ký/token v1 còn cần xác minh; planned rotation có thể cho phép giai đoạn chuyển tiếp.
-6. Retire/revoke key v1 tùy chính sách và đánh giá compromise; hủy private v1 sau khi hết phụ thuộc được phép.
+1. Generate **key pair v2** inside the proper custody boundary.
+2. Register **public key v2** via authenticated trust registry/certificate/JWKS.
+3. Prepare verifiers to accept v2; manage caching and versioning.
+4. Switch new Sign operations to v2 after activation milestone.
+5. Monitor v1 signatures/tokens still needing verification; planned rotation may allow a transition window.
+6. Retire/revoke key v1 per policy and compromise assessment; destroy private v1 once authorized dependencies end.
 
-**Chữ ký được tạo bởi private v1 không tự biến thành chữ ký v2 khi rotate.** Với chứng từ dài hạn, có thể cần lưu public verification material, chứng chỉ, thông tin thời gian và bằng chứng tin cậy theo retention.
+**Signatures created by private v1 do not automatically become v2 signatures upon rotation.** For long-lived documents, public verification material, certificates, timestamps, and trust evidence may need retention.
 
-### 11.2. Rotation của private decryption key
+### 11.2. Private Decryption Key Rotation
 
-Nếu dùng RSA-OAEP mã hóa DEK cho public v1, dữ liệu cũ có thể chỉ được giải bằng **private v1**. Trước khi hủy v1, phải:
+If RSA-OAEP encrypted DEKs to public v1, old data may only be decryptable using **private v1**. Before destroying v1, you must:
 
-- Giải bọc DEK bằng v1 trong ranh giới được phép và **rewrap/encapsulate** cho public v2 phù hợp.
-- Ghi key ID/version của envelope mới.
-- Kiểm thử đọc dữ liệu và DR/backups.
-- Thu hồi quyền decrypt v1 sau khi hết nghĩa vụ, hoặc giữ đường recovery có phê duyệt nếu vẫn cần.
+- Unwrap DEKs with v1 within an authorized boundary and **rewrap/encapsulate** for public v2 appropriately.
+- Record the new envelope key ID/version.
+- Test data reads and DR/backups.
+- Revoke v1 decryption permissions once obligations end, or retain an approved recovery path if still needed.
 
-**Không chỉ đổi public key ở phía gửi và hủy private key cũ** khi còn ciphertext gửi cho v1.
+**Never simply change the sender's public key and destroy the old private key** while ciphertexts encrypted to v1 still exist.
 
-### 11.3. Ephemeral X25519 và tính bí mật chuyển tiếp
+### 11.3. Ephemeral X25519 and Forward Secrecy
 
-Khi sinh cặp khóa X25519 **ephemeral**, mục tiêu là dùng cho một phiên/handshake. Trong một giao thức **authenticated ephemeral Diffie-Hellman** được thiết kế đúng, lộ private signing key dài hạn về sau **không tự giải mã các phiên cũ chỉ từ transcript đã ghi lại** (forward secrecy).
+When generating an **ephemeral** X25519 key pair, the goal is single-session/handshake use. In a properly designed **authenticated ephemeral Diffie-Hellman** protocol, subsequent compromise of the long-term private signing key **does not automatically decrypt past sessions from recorded transcripts alone** (forward secrecy).
 
-Điều kiện FS còn phụ thuộc **cách xác thực handshake, việc bảo vệ private ephemeral, session secret, RNG và giao thức**. KeyPairGenerator tạo ephemeral key không tự chứng minh ứng dụng có FS.
+FS also depends on **handshake authentication, ephemeral private-key protection, session secrets, RNG, and protocol details**. Calling KeyPairGenerator for ephemeral keys does not by itself prove an application achieves FS.
 
-### 11.4. Revocation không đồng nghĩa xóa bí mật đã lộ
+### 11.4. Revocation Does Not Erase Leaked Secrets
 
-Nếu raw private key đã rò ra ngoài, **disable tại KMS/HSM không thu hồi bản sao đã bị lấy**. Với signing key, đối thủ có thể tạo chữ ký nếu verifier vẫn tin public key đó. Với decryption key, đối thủ có thể giải mã bản ciphertext cũ đã thu thập. Phải xử lý **trust propagation, rotation, dữ liệu và phạm vi sự cố**, không chỉ đổi một trạng thái.
+If a raw private key leaked externally, **disabling it in KMS/HSM does not revoke copies already taken**. For signing keys, an adversary can forge signatures as long as verifiers still trust that public key. For decryption keys, an adversary can decrypt previously captured ciphertexts. You must handle **trust propagation, rotation, data impact, and incident scope**, not merely toggle a status flag.
 
-## 12. Quan hệ giữa key pair và KMS/HSM, DEK/KEK, envelope encryption
+## 12. Relationship Between Key Pairs and KMS/HSM, DEK/KEK, Envelope Encryption
 
-Cặp khóa bất đối xứng có thể bảo vệ một bí mật để mã hóa lai; nhưng không phải mọi ứng dụng đều cần key pair cho việc mã hóa dữ liệu tại chỗ.
+Asymmetric key pairs can protect a secret for hybrid encryption; however, not every application needs a key pair for encrypting data at rest.
 
 ~~~mermaid
 flowchart TD
-    USER["Chính sách dữ liệu và quyền"] --> DEK["Sinh DEK đối xứng bằng KMS/CSPRNG"]
-    DEK --> AEAD["Mã hóa dữ liệu bằng AEAD<br/>AES-GCM + nonce mới"]
-    AEAD --> STORE["Lưu ciphertext, tag, IV và metadata"]
-    DEK --> WRAP{"Cách bảo vệ DEK"}
-    WRAP --> KMS["KEK trong KMS/HSM<br/>key wrapping được phép"]
-    WRAP --> PUB["Public key RSA/HPKE<br/>đã xác thực người nhận"]
+    USER["Data policy and permissions"] --> DEK["Generate symmetric DEK via KMS/CSPRNG"]
+    DEK --> AEAD["Encrypt data with AEAD<br/>AES-GCM + fresh nonce"]
+    AEAD --> STORE["Store ciphertext, tag, IV, and metadata"]
+    DEK --> WRAP{"How to protect DEK"}
+    WRAP --> KMS["KEK in KMS/HSM<br/>authorized key wrapping"]
+    WRAP --> PUB["Recipient's authenticated<br/>RSA/HPKE public key"]
     KMS --> STORE
     PUB --> STORE
-    STORE --> UNWRAP["Đọc đúng key ID/version<br/>giải bọc DEK theo quyền"]
-    UNWRAP --> CHECK["Xác minh AAD/tag và authorization"]
+    STORE --> UNWRAP["Read exact key ID/version<br/>unwrap DEK per permissions"]
+    UNWRAP --> CHECK["Verify AAD/tag and authorization"]
 ~~~
 
-### 12.1. Sinh key pair có cần thiết để bảo vệ dữ liệu trong DB?
+### 12.1. Is Key Pair Generation Necessary to Protect Database Data?
 
-Không nhất thiết. Nếu ứng dụng mã hóa dữ liệu at rest cho chính nó, **DEK/KEK đối xứng qua KMS** thường là mô hình phù hợp. Cặp khóa RSA/EC có thể có ích khi **bên gửi không cùng ranh giới tin cậy với bên nhận**, khi xác thực bằng chữ ký số hoặc trong giao thức thỏa thuận khóa.
+Not necessarily. If an application encrypts data at rest for itself, **symmetric DEK/KEK via KMS** is usually the right model. RSA/EC key pairs help when **the sender lies outside the recipient's trust boundary**, for digital signature authentication, or in key-agreement protocols.
 
-Phải phân biệt **GenerateDataKey** (tạo vật liệu khóa đối xứng) với **GenerateKeyPair/CreateAsymmetricKey** (tạo cặp public/private) theo API của nhà cung cấp. Không áp dụng quy trình quản lý raw DEK giống private signing key non-exportable một cách máy móc.
+Distinguish **GenerateDataKey** (creates symmetric key material) from **GenerateKeyPair/CreateAsymmetricKey** (creates public/private pairs) per provider APIs. Never mechanically apply raw DEK management workflows to non-exportable private signing keys.
 
-### 12.2. Mã hóa bằng public key phải chọn primitive đúng
+### 12.2. Public-Key Encryption Must Pick the Right Primitive
 
-- **RSA-OAEP:** Có thể mã hóa một bí mật nhỏ như DEK dưới public RSA đã xác thực; giới hạn kích thước plaintext theo modulus và hàm băm OAEP. Không dùng RSA thô hoặc PKCS#1 v1.5 encryption trong thiết kế mới khi chính sách không cho phép.
-- **ECDH/HPKE:** Thông thường thiết lập shared secret, dùng KDF và AEAD theo đặc tả. Không có thao tác “EC public key.encrypt(file)” chung.
-- **KEM hậu lượng tử:** Có cơ chế encapsulate/decapsulate khác DH, phải chọn giao thức và key usage tương ứng.
-- **AES-GCM:** Mã hóa payload, có nonce/IV và authentication tag, không được tái sử dụng nonce dưới cùng DEK.
+- **RSA-OAEP:** Can encrypt a small secret like a DEK under an authenticated RSA public key; plaintext size is bounded by modulus and OAEP hash. Never use textbook RSA or PKCS#1 v1.5 encryption in new designs when policy forbids it.
+- **ECDH/HPKE:** Typically establishes a shared secret, applies a KDF, and uses AEAD per spec. There is no generic "EC public key.encrypt(file)" operation.
+- **Post-quantum KEM:** Uses encapsulate/decapsulate mechanisms distinct from DH; choose matching protocols and key usage.
+- **AES-GCM:** Encrypts payloads with nonce/IV and authentication tag; never reuse nonces under the same DEK.
 
-### 12.3. KMS/HSM không thay lớp authorization
+### 12.3. KMS/HSM Does Not Replace the Authorization Layer
 
-Một private key được bảo vệ trong HSM có thể vẫn bị lạm dụng qua **Sign API** nếu workload identity bị chiếm. Một quyền Unwrap/Decrypt tại KMS không tự chứng minh người dùng có quyền đọc bản ghi của tenant khác.
+A private key protected inside an HSM can still be abused through the **Sign API** if the workload identity is compromised. KMS Unwrap/Decrypt permissions do not prove a user is authorized to read another tenant's records.
 
-Cần đồng thời kiểm soát **principal, environment, tenant, purpose, trạng thái key, dữ liệu và nơi sử dụng**. Bản ghi audit nên có key ID, operation, caller, thời điểm và kết quả, không có private key hoặc plaintext.
+Simultaneously enforce controls over **principal, environment, tenant, purpose, key state, data, and usage location**. Audit records should capture key ID, operation, caller, timestamp, and outcome—never private keys or plaintext.
 
-## 13. Tình huống thực tế: sinh key pair cho dịch vụ ký hóa đơn Java
+## 13. Practical Scenario: Generating a Key Pair for a Java Invoice-Signing Service
 
-Một nền tảng thương mại điện tử có:
+An e-commerce platform operates:
 
-- **Billing Service** chạy trên Java, phát hành sự kiện hóa đơn cho đối tác.
-- **Signing Service** có private key trong HSM để ký nội dung hóa đơn.
-- **Verification Gateway** và các đối tác kiểm tra chữ ký qua public key đã được xác thực.
-- **KMS** riêng để bọc DEK mã hóa dữ liệu hóa đơn at rest; **DEK/KEK không trùng private signing key**.
-- **Security** quản lý chuẩn mật mã và sự cố; **Application owner** quản lý key inventory, tính tương thích và retention.
+- **Billing Service** running on Java, emitting invoice events to partners.
+- **Signing Service** holding a private key in an HSM to sign invoice payloads.
+- **Verification Gateway** and partners verifying signatures with an authenticated public key.
+- Separate **KMS** wrapping DEKs that encrypt invoice data at rest; **DEKs/KEKs are distinct from the private signing key**.
+- **Security** governing cryptographic standards and incidents; **Application owner** managing key inventory, compatibility, and retention.
 
-### 13.1. Quyết định trước khi triển khai
+### 13.1. Pre-Implementation Decisions
 
-1. **Chọn signing algorithm:** Ví dụ **Ed25519** nếu HSM, SDK và bên xác minh đều hỗ trợ và policy cho phép. Nếu hệ sinh thái dùng RSA-PSS/ECDSA, chọn cấu hình được phê duyệt thay vì đổi tùy ý.
-2. **Chọn key boundary:** Sinh private signing key bên trong HSM; không yêu cầu raw private key cho Billing Service.
-3. **Định nghĩa purpose:** Chỉ Signing Service được gọi **Sign** đối với loại thông điệp đã kiểm tra authorization; không có quyền Export hoặc Destroy.
-4. **Thiết kế public key trust:** Registry được bảo vệ hoặc chứng chỉ, định danh issuer, key ID/version và mốc kích hoạt.
-5. **Thiết kế input ký:** Canonical bytes, serialization, version, tenant, invoice ID, purpose và các trường có thể bị thay đổi phải được xác định rõ. Chữ ký trên byte không bao phủ một trường nghiệp vụ quan trọng sẽ không xác thực được trường đó.
-6. **Đặt rotation policy:** Thời điểm thay signing key, cách tiêu thụ v1/v2, cache invalidation và chữ ký lịch sử.
-7. **Đặt incident plan:** Khi principal Sign bị chiếm, có thể chặn quyền, điều tra các chữ ký đã phát hành, cấp signer mới và làm verifier ngừng tin key cũ theo policy.
+1. **Choose signing algorithm:** e.g., **Ed25519** if HSM, SDK, and verifiers all support it and policy permits. If the ecosystem uses RSA-PSS/ECDSA, pick an approved profile rather than switching arbitrarily.
+2. **Choose key boundary:** Generate the private signing key inside the HSM; do not send raw private keys to Billing Service.
+3. **Define purpose:** Only Signing Service may call **Sign** on authorization-checked message types; no Export or Destroy permissions.
+4. **Design public key trust:** Protected registry or certificates identifying issuer, key ID/version, and activation milestone.
+5. **Design signed input:** Canonical bytes, serialization, version, tenant, invoice ID, purpose, and mutable fields must be clearly specified. A signature over bytes excluding a critical business field cannot authenticate that field.
+6. **Set rotation policy:** When to replace signing keys, v1/v2 consumption, cache invalidation, and historical signatures.
+7. **Set incident plan:** If the Sign principal is compromised, revoke access, investigate issued signatures, provision a new signer, and stop verifiers from trusting the old key per policy.
 
-### 13.2. Luồng tạo khóa và chuẩn bị phát hành
+### 13.2. Key Creation and Issuance Preparation Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -621,222 +621,222 @@ sequenceDiagram
     participant APP as Billing / Signing Service
     participant V as Verifier
     AO->>SEC: Key request: purpose, algorithm, prod, version
-    SEC->>HSM: Generate key pair theo policy
+    SEC->>HSM: Generate key pair per policy
     HSM-->>SEC: Key handle + public key + metadata
-    SEC->>REG: Đăng ký public key, key ID và trust context
-    AO->>APP: Rollout key reference mới
-    V->>REG: Nhận trusted public key + version
-    REG-->>V: Key metadata được xác thực
-    AO->>APP: Kích hoạt Sign sau khi verifier sẵn sàng
-    APP->>HSM: Sign canonical invoice bytes bằng key ID
+    SEC->>REG: Register public key, key ID, and trust context
+    AO->>APP: Roll out new key reference
+    V->>REG: Fetch trusted public key + version
+    REG-->>V: Authenticated key metadata
+    AO->>APP: Activate Sign after verifiers are ready
+    APP->>HSM: Sign canonical invoice bytes by key ID
     HSM-->>APP: Digital signature
     APP->>V: Invoice, signature, key ID/version
-    V->>V: Chọn trusted key, kiểm tra quyền + Verify
+    V->>V: Select trusted key, check authz + Verify
 ~~~
 
-### 13.3. Những điểm phải xác minh trong kiến trúc
+### 13.3. Points to Verify in the Architecture
 
-| Câu hỏi | Kết quả an toàn mong muốn |
+| Question | Desired Secure Outcome |
 | --- | --- |
-| Billing Service có private key bytes không? | **Không**, nếu thiết kế HSM non-exportable; chỉ có quyền gọi Sign cần thiết |
-| AI có thể thêm một public key vào registry? | Chỉ quy trình có danh tính/phê duyệt được kiểm soát và audit |
-| Verifier có tin public key do invoice tự khai báo không? | **Không**; chọn từ nguồn tin cậy đã cấu hình, kiểm tra issuer/key ID |
-| Một signature hợp lệ có chứng minh hóa đơn đúng giá? | Chỉ khi đúng bytes được ký và validation/authorization nghiệp vụ cũng đúng |
-| Signing key v1 bị lộ thì sao? | Chặn Sign, update trust, đánh giá chữ ký v1, không chỉ tạo key v2 |
-| Private key bị mất khi HSM lỗi? | Cơ chế HA/backup/recovery được phê duyệt; không có file raw key bí mật nằm ngoài kiểm soát |
-| Sinh signer mới có làm mất dữ liệu hóa đơn không? | Không nếu mã hóa at rest dùng DEK/KEK riêng; việc Verify lịch sử phải được tính tới |
+| Does Billing Service hold private key bytes? | **No**, in a non-exportable HSM design; only required Sign permissions |
+| Who can add a public key to the registry? | Only identity-verified, approval-controlled, audited workflows |
+| Should Verifier trust a public key self-declared in the invoice? | **No**; fetch from configured trusted source, verify issuer/key ID |
+| Does a valid signature prove the invoice price is valid? | Only if the exact right bytes were signed and business validation/authorization also passed |
+| What if signing key v1 is compromised? | Block Sign, update trust, audit v1 signatures, don't just create key v2 |
+| What if the private key is lost in an HSM failure? | Approved HA/backup/recovery mechanism; no uncontrolled secret raw key files |
+| Does generating a new signer lose invoice data? | No if encryption at rest uses separate DEKs/KEKs; historical verification must be accounted for |
 
-### 13.4. Khi nào có thể dùng key pair tự sinh trong Java?
+### 13.4. When Can Self-Generated Key Pairs in Java Be Used?
 
-**Ephemeral X25519 key** trong một giao thức phù hợp có thể được tạo trong process memory với thời gian sống ngắn. **Key pair demo/test** có thể dùng JCA tại runtime. Còn với **private signing key dài hạn của hệ thống production**, tổ chức thường đánh giá việc sinh và giữ key trong KMS/HSM hoặc keystore được bảo vệ mạnh.
+**Ephemeral X25519 keys** in a suitable protocol can be generated in process memory with short lifetimes. **Demo/test key pairs** can use JCA at runtime. For **long-lived production private signing keys**, organizations generally evaluate generating and retaining keys inside a KMS/HSM or strongly protected keystore.
 
-Mức bảo vệ **không chỉ phụ thuộc câu lệnh sinh khóa** mà còn phụ thuộc độ nhạy cảm, thời gian sống, quyền, ranh giới tin cậy và hậu quả nếu private key bị lộ.
+Protection levels **depend not just on the key-generation call**, but on sensitivity, lifetime, permissions, trust boundaries, and the consequences of private key compromise.
 
-## 14. Những bài kiểm thử phải có trước khi đưa key pair vào production
+## 14. Required Tests Before Taking a Key Pair to Production
 
-Kiểm thử nên xem xét cả **chức năng mật mã**, **chính sách sử dụng** và **khả năng vận hành**.
+Testing should cover **cryptographic functionality**, **usage policy**, and **operational resilience**.
 
-### 14.1. Kiểm thử chức năng
+### 14.1. Functional Tests
 
-| Bài kiểm thử | Kết quả kỳ vọng |
+| Test Case | Expected Outcome |
 | --- | --- |
-| Sinh key pair theo thuật toán/curve được phép | API thành công, key metadata đúng, private key được bảo vệ |
-| Dùng private Ed25519 ký và public Ed25519 verify | Verify thành công với đúng message |
-| Sửa một byte message hoặc signature | Verify thất bại |
-| Verify bằng public key khác | Verify thất bại |
-| X25519 hai bên sinh key pair hợp lệ | Raw shared secret khớp, không phải toàn số 0 |
-| Thay public key bên thứ hai trong key agreement | Không được coi phiên xác thực thành công chỉ vì KeyAgreement chạy |
-| Sinh RSA với tham số được phê duyệt | Đúng độ dài modulus, exponent và cấu hình thuật toán |
-| Xuất SPKI public key, import lại từ trust source | Kết quả Verify/metadata đúng; nguồn vẫn phải xác thực |
-| Gọi thuật toán không được provider hỗ trợ | Báo lỗi rõ, **không fallback** sang thuật toán yếu |
+| Generate key pair per allowed algorithm/curve | API succeeds, key metadata accurate, private key protected |
+| Sign with private Ed25519 and Verify with public Ed25519 | Verification succeeds for exact message |
+| Flip one byte of message or signature | Verification fails |
+| Verify with a different public key | Verification fails |
+| Two parties generate valid X25519 key pairs | Raw shared secrets match and are non-all-zero |
+| Swap second party's public key in key agreement | Session must not be treated as authenticated just because KeyAgreement ran |
+| Generate RSA with approved parameters | Matches modulus length, exponent, and algorithm config |
+| Export SPKI public key, re-import from trust source | Verify/metadata results match; source still requires authentication |
+| Request algorithm unsupported by provider | Clear error, **no fallback** to weak algorithm |
 
-### 14.2. Kiểm thử policy và vòng đời
+### 14.2. Policy and Lifecycle Tests
 
-| Bài kiểm thử | Kết quả kỳ vọng |
+| Test Case | Expected Outcome |
 | --- | --- |
-| Dev workload gọi Sign bằng private key production | Bị IAM/KMS/HSM từ chối |
-| Workload chỉ có Sign thử Export/Destroy | Không có quyền |
-| Một tenant chọn key ID của tenant khác | Bị từ chối bởi authorization/policy |
-| Key đang PRE_ACTIVE được gọi Sign | Bị từ chối đến khi kích hoạt |
-| Key đã REVOKED được gọi Sign/Derive | Bị từ chối; không fallback sang key cũ |
-| Private key non-exportable bị gọi API export | Bị từ chối theo hợp đồng provider/key attributes |
-| Signer v2 kích hoạt, verifier chưa có v2 | Phát hiện trong readiness; tránh rollout gây mất khả năng Verify |
-| Restore backup cũ sau khi thu hồi v1 | Không hồi sinh key policy/trust cũ |
-| KMS/HSM gặp lỗi | Fail closed, cảnh báo; không dùng private key hardcode |
-| Xóa private decryption key trong lúc còn DEK cũ | Destruction preflight chặn hoặc yêu cầu migration |
+| Dev workload calls Sign using production private key | Denied by IAM/KMS/HSM |
+| Sign-only workload attempts Export/Destroy | Denied lack of permission |
+| One tenant picks another tenant's key ID | Denied by authorization/policy |
+| PRE_ACTIVE key receives Sign call | Denied until activated |
+| REVOKED key receives Sign/Derive call | Denied; no fallback to old key |
+| Export API called on non-exportable private key | Denied per provider contract/key attributes |
+| Signer v2 activates before verifier has v2 | Caught in readiness check; prevents verification outage |
+| Restore old backup after revoking v1 | Does not resurrect old key policy/trust |
+| KMS/HSM outage | Fail closed, alert; never fall back to hardcoded private key |
+| Delete private decryption key while old DEKs remain | Destruction preflight blocks or requires migration |
 
-### 14.3. Không đánh giá entropy chỉ bằng cách sinh 100 khóa khác nhau
+### 14.3. Do Not Assess Entropy Just by Generating 100 Distinct Keys
 
-**Các cặp khóa tạo ra khác nhau trong một số lần chạy** là kiểm tra chức năng hữu ích, nhưng **không chứng minh** CSPRNG có entropy hoặc DRBG đạt bảo mật trong mọi môi trường. Cần đánh giá **provider, cấu hình, entropy source, trạng thái khi restart, key provenance và bằng chứng của nhà cung cấp**.
+**Generated key pairs differing across multiple runs** is a useful sanity check, yet **does not prove** the CSPRNG has sufficient entropy or DRBG security in every environment. You must assess **provider, configuration, entropy source, restart behavior, key provenance, and vendor evidence**.
 
-### 14.4. Kiểm thử lỗi và ranh giới bí mật
+### 14.4. Failure and Secret-Boundary Tests
 
-Thử trường hợp lỗi khi:
+Test failure scenarios when:
 
-- Sinh key pair thất bại hoặc HSM hết khả năng cấp khóa.
-- PrivateKey handle không truy cập được sau failover.
-- Certificate/CSR bị từ chối hoặc public key không đúng thuật toán.
-- Có phiên bản khóa bị cache sai trong JWKS/truststore.
-- Audit service tạm không sẵn sàng, hoặc người dùng không đủ quyền Sign.
-- Có yêu cầu dùng private key sai purpose, sai môi trường, sai tenant.
+- Key pair generation fails or HSM runs out of key slots.
+- PrivateKey handle becomes unreachable after failover.
+- Certificate/CSR is rejected or public key uses the wrong algorithm.
+- Stale key version is cached in JWKS/truststore.
+- Audit service is temporarily unavailable, or caller lacks Sign permission.
+- Request attempts to use private key for wrong purpose, wrong environment, or wrong tenant.
 
-Xác minh **logs/metrics không chứa private key, seed, session secret hoặc password** kể cả khi provider ném exception.
+Verify **logs/metrics contain no private keys, seeds, session secrets, or passwords**, even when the provider throws exceptions.
 
-## 15. Khi sinh khóa hoặc private key bị xâm phạm: ứng phó ra sao?
+## 15. When Key Generation or a Private Key Is Compromised: How to Respond
 
-Một sự cố tại **thời điểm sinh key pair** thường có phạm vi nghiêm trọng vì mọi phép toán về sau đều phụ thuộc private key đó.
+An incident during **key pair generation** usually has broad impact because every subsequent operation relies on that private key.
 
-### 15.1. Các tình huống cần phân biệt
+### 15.1. Scenarios to Distinguish
 
-| Tình huống | Nguy cơ | Biện pháp cần cân nhắc |
+| Scenario | Risk | Measures to Consider |
 | --- | --- | --- |
-| Key pair sinh bằng RNG yếu | Private key có thể bị suy ra | Dừng dùng key, tạo key mới bằng RNG tin cậy, đánh giá toàn bộ key đã sinh trong khoảng |
-| Private key được commit vào Git | Key material có thể đã bị sao chép | Coi là exposure, chặn dùng, thay key, điều tra lịch sử và bản sao |
-| Private key ở HSM nhưng principal Sign bị chiếm | Kẻ tấn công có thể ký sai trái phép, chưa chắc raw key bị xuất | Thu hồi credential/grants, chặn Sign, điều tra chữ ký, cập nhật trust |
-| Trusted public key registry bị thay | Verifier có thể chấp nhận signer của đối thủ | Khôi phục nguồn tin cậy, kiểm tra signature/token đã chấp nhận |
-| RSA private decryption key bị lộ | Ciphertext/DEK đã mã hóa cho public key đó có thể bị đọc | Thay key pair, rewrap DEK, đánh giá dữ liệu đã bị sao chép |
-| Static DH private key bị lộ | Shared secrets và phiên có thể bị ảnh hưởng theo giao thức | Chặn key, thay khóa và đánh giá phiên/lịch sử; không giả định FS |
-| Ephemeral DH private key lộ trong một phiên | Bí mật và dữ liệu phiên có thể bị lộ | Cô lập phiên, tạo handshake mới, điều tra dump/log |
+| Key pair generated with weak RNG | Private key may be deducible | Stop using key, generate new key with trusted RNG, assess all keys created in window |
+| Private key committed to Git | Key material may have been copied | Treat as exposure, block use, replace key, audit history and copies |
+| Private key in HSM yet Sign principal compromised | Attacker can sign unauthorized payloads without raw key export | Revoke credentials/grants, block Sign, audit signatures, update trust |
+| Trusted public key registry altered | Verifiers may accept attacker's signer | Restore trust source, inspect accepted signatures/tokens |
+| RSA private decryption key leaked | Ciphertexts/DEKs encrypted to that public key may be read | Replace key pair, rewrap DEKs, assess copied data |
+| Static DH private key leaked | Shared secrets and sessions may be affected per protocol | Block key, replace key, assess historical sessions; never assume FS |
+| Ephemeral DH private key leaked in one session | Session secret and data exposed | Isolate session, establish fresh handshake, investigate dumps/logs |
 
-### 15.2. Playbook phản ứng
+### 15.2. Response Playbook
 
-1. **Xác định khóa:** Key ID/version, owner, purpose, thuật toán, environment, thời điểm tạo và public key tương ứng.
-2. **Cô lập:** Dừng thao tác mới bằng khóa nghi bị lộ hoặc quyền bị chiếm; revoke principal/grant và bảo toàn bằng chứng.
-3. **Khoanh vùng:** Tìm các chữ ký/certificate, ciphertext, wrapped DEK, phiên DH và các dịch vụ phụ thuộc.
-4. **Sinh key pair mới:** Từ nguồn và ranh giới đáng tin cậy; không tái sử dụng seed hoặc bản sao private key cũ.
-5. **Phân phối public key mới có xác thực:** Đồng bộ certificate/JWKS/truststore, key ID/version và các bên xác minh.
-6. **Chuyển dữ liệu và thao tác:** Rewrap DEK hoặc re-encrypt theo loại khóa và mức ảnh hưởng; không nhầm công việc kỹ thuật với phục hồi dữ liệu đã rò.
-7. **Kiểm tra hiệu lực thu hồi:** Negative test cho Sign/Decrypt/Derive cũ và Verify/trust mới, kiểm tra cache và DR.
-8. **Hủy key material cũ có kiểm soát:** Sau khi xử lý retention, backup và phụ thuộc; lưu audit, root cause và rủi ro tồn dư.
+1. **Identify the key:** Key ID/version, owner, purpose, algorithm, environment, creation time, and corresponding public key.
+2. **Contain:** Halt new operations using the suspected key or compromised privilege; revoke principal/grant and preserve evidence.
+3. **Scope:** Locate dependent signatures/certificates, ciphertexts, wrapped DEKs, DH sessions, and services.
+4. **Generate new key pair:** From a trusted source and boundary; never reuse old seeds or private key copies.
+5. **Distribute authenticated new public key:** Sync certificates/JWKS/truststores, key ID/version, and verifiers.
+6. **Migrate data and operations:** Rewrap DEKs or re-encrypt per key type and impact; never confuse technical remediation with recovering leaked data.
+7. **Verify revocation effectiveness:** Negative tests for old Sign/Decrypt/Derive and new Verify/trust; inspect caches and DR.
+8. **Controlled destruction of old material:** After handling retention, backups, and dependencies; retain audit, root cause, and residual risk.
 
-**Thu hồi khóa không làm đối thủ mất bản sao đã giữ.** Nếu họ có private signing key cũ, chữ ký giả có thể tiếp tục hợp lệ về mặt toán học; chỉ các bên Verify áp dụng **trust/revocation policy** mới có thể từ chối theo yêu cầu.
+**Revoking a key does not remove copies the adversary already holds.** If they hold the old private signing key, forged signatures remain mathematically valid; only verifiers enforcing **trust/revocation policies** will reject them as required.
 
-## 16. Kiểm toán hoạt động sinh key pair
+## 16. Auditing Key Pair Generation
 
-Một hệ thống không nên chỉ biết “có key pair”. Cần trả lời **ai yêu cầu tạo, ai phê duyệt, thuật toán nào đã dùng, khóa sinh ở đâu và điều gì đã xảy ra sau khi sinh**.
+A system must not merely know "a key pair exists." It must answer **who requested creation, who approved it, which algorithm was used, where the key was generated, and what happened afterward**.
 
-### 16.1. Bằng chứng nên ghi
+### 16.1. Evidence to Record
 
-| Thông tin | Mục tiêu |
+| Field | Objective |
 | --- | --- |
-| **keyId/keyVersion** | Định vị chính xác khóa và phiên bản |
-| **owner/environment/tenant/purpose** | Xác minh phạm vi trách nhiệm và sự tách biệt |
-| **algorithm/parameters/provider** | Xác định khóa có đáp ứng security policy hay không |
-| **keyStorageBoundary** | Biết private key sinh trong HSM/KMS hay process memory |
-| **requestedBy/approvedBy** | Tách trách nhiệm và nhận diện hành động trái phép |
-| **createdAt/activatedAt** | Liên kết việc tạo với chu kỳ phát hành và sự cố |
-| **privateKeyExportPolicy** | Kiểm tra non-exportable/allowed operations theo chính sách |
-| **publicKeyFingerprint** | Hỗ trợ nhận diện public key khi có nguồn tin cậy |
-| **keyState/rotationPolicy** | Giúp kiểm soát hoạt động sau này |
-| **requestId/changeId/incidentId** | Liên kết yêu cầu, approval, audit và sự cố |
+| **keyId/keyVersion** | Locate exact key and version |
+| **owner/environment/tenant/purpose** | Verify scope of responsibility and isolation |
+| **algorithm/parameters/provider** | Confirm key satisfies security policy |
+| **keyStorageBoundary** | Know whether private key was generated in HSM/KMS or process memory |
+| **requestedBy/approvedBy** | Segregation of duties and detecting unauthorized actions |
+| **createdAt/activatedAt** | Correlate creation with release cycles and incidents |
+| **privateKeyExportPolicy** | Check non-exportable/allowed operations per policy |
+| **publicKeyFingerprint** | Aid public key identification with a trusted source |
+| **keyState/rotationPolicy** | Support ongoing operational control |
+| **requestId/changeId/incidentId** | Link requests, approvals, audits, and incidents |
 
-**Không ghi raw private key, seed, password hoặc raw shared secret** vào audit log. Việc tạo chứng cứ không được tạo ra một sự cố rò rỉ mới.
+**Never write raw private keys, seeds, passwords, or raw shared secrets** into audit logs. Collecting evidence must never create a new leakage incident.
 
-### 16.2. Các cảnh báo hữu ích
+### 16.2. Useful Alerts
 
-- Production key pair được sinh **ngoài KMS/HSM được duyệt**, hoặc được import từ một môi trường không rõ nguồn.
-- Private key export được bật bất ngờ sau khi khóa đã kích hoạt.
-- Một principal vốn chỉ Verify bỗng được cấp quyền Sign hoặc key admin.
-- Thuật toán hoặc độ dài không đáp ứng policy, ví dụ RSA nhỏ hơn mức được phê duyệt.
-- Nhiều cặp khóa được sinh bất thường trong một khoảng ngắn, không có change record.
-- Khóa được sinh trong **test** nhưng được phân phối như **production signing key**.
-- Public key registry/JWKS đổi không qua workflow.
-- Có raw secret, PEM private key hay keystore password xuất hiện trong log hoặc artifact.
-- Key cũ vẫn được dùng sau mốc revoked/retired, hoặc DR restore khôi phục trust cũ.
+- Production key pair generated **outside approved KMS/HSM**, or imported from an unknown source.
+- Private key export enabled unexpectedly after key activation.
+- A Verify-only principal suddenly granted Sign or key-admin rights.
+- Algorithm or length fails policy, e.g., RSA smaller than approved minimum.
+- Abnormal burst of key pairs generated without a change record.
+- Key generated in **test** distributed as a **production signing key**.
+- Public key registry/JWKS changed outside workflow.
+- Raw secrets, PEM private keys, or keystore passwords appearing in logs or artifacts.
+- Old keys still used after revoked/retired milestone, or DR restore resurrecting stale trust.
 
-### 16.3. Hành vi fail closed khi generation lỗi
+### 16.3. Fail-Closed Behavior on Generation Failures
 
-Nếu provider không hỗ trợ curve, KMS/HSM không thể sinh key pair, entropy subsystem lỗi hoặc policy từ chối, hệ thống nên **báo lỗi và dừng đường sử dụng nhạy cảm**. Không tự:
+If the provider lacks curve support, KMS/HSM cannot generate the key pair, the entropy subsystem fails, or policy rejects the request, the system should **raise an error and halt the sensitive path**. Never automatically:
 
-- Chuyển sang RSA key size nhỏ.
-- Dùng key pair test có sẵn.
-- Copy private key giữa tenant/môi trường.
-- Đổi thuật toán ký sang một cơ chế yếu không được phê duyệt.
-- Bỏ kiểm tra chữ ký hoặc trust anchor để tiếp tục hoạt động.
+- Drop to a smaller RSA key size.
+- Use a pre-existing test key pair.
+- Copy private keys across tenants/environments.
+- Switch signing algorithms to an unapproved weak mechanism.
+- Skip signature verification or trust-anchor checks to keep running.
 
-Khả năng sẵn sàng cần được thiết kế từ trước bằng **provider redundancy, KMS/HSM HA, rotation schedule và DR** phù hợp; không khắc phục outage bằng cách giảm yêu cầu bảo mật một cách im lặng.
+Availability must be designed upfront via **provider redundancy, KMS/HSM HA, rotation schedules, and DR**, never by silently lowering security requirements during outages.
 
-## 17. Những lỗi thường gặp khi sinh key pair
+## 17. Common Mistakes When Generating Key Pairs
 
-| Sai lầm | Vì sao nguy hiểm? | Cách xử lý |
+| Mistake | Why Dangerous? | Remediation |
 | --- | --- | --- |
-| Dùng **Random/Math.random/timestamp** để tạo private key | Giá trị bí mật có thể bị dự đoán | Dùng CSPRNG/provider/HSM đáng tin cậy |
-| Không chỉ rõ RSA key size hoặc EC curve | Phụ thuộc mặc định, có thể không đáp ứng policy | Chỉ định tham số được duyệt và xác minh provider |
-| Coi public key 32 byte là bảo mật 256 bit | Nhầm kích thước encoding với security strength | So độ mạnh theo primitive và tiêu chuẩn |
-| Dùng **Ed25519 key** như X25519 key agreement | Trộn primitive ký và trao đổi khóa | Dùng đúng thuật toán/khóa và giao thức tương ứng |
-| Dùng RSA không padding hoặc padding sai | Dễ dẫn tới lỗi mật mã | Chọn RSA-PSS/RSA-OAEP theo mục đích và đặc tả |
-| Dùng cùng key pair cho mọi operation | Tăng blast radius và khó phân quyền/rotation | Tách key usage và hạn chế allowed operations |
-| Sinh private key trong JVM rồi coi là HSM-non-exportable sau khi import | Đã có bản sao trong JVM/dump | Sinh trong HSM nếu chính sách yêu cầu |
-| In **private.getEncoded()** để debug | Lộ raw key vào log/CI/ticket | Chỉ log key ID, fingerprint public key và audit metadata |
-| Lưu private key Base64 trong YAML | Encoding không phải mã hóa | Dùng KMS/HSM hoặc keystore được bảo vệ |
-| Tin public key từ request mà không xác thực | Key substitution/MITM/chấp nhận chữ ký giả | Chứng chỉ/JWKS/trusted registry với identity validation |
-| Parse SPKI rồi kết luận peer hợp lệ | Parser chỉ kiểm tra encoding | Xác thực nguồn, danh tính và key usage |
-| Dùng raw DH secret làm AES key | Thiếu KDF, domain separation và transcript binding | Dùng key schedule/giao thức chuẩn |
-| Coi KeyAgreement thành công là đủ chống MITM | Attacker có thể thay public keys | Authenticated key establishment |
-| Không kiểm tra X25519 shared secret toàn số 0 | Có thể dùng đầu ra không an toàn | Provider/check theo đặc tả và từ chối |
-| Không xác định key ID/version trong metadata | Khó rotation, Verify/Decrypt sai key | Inventory, versioning, key selection đúng |
-| Dùng chung signing key cho test/prod | Sự cố non-prod lan sang prod | Tách material, HSM partition/role và trust |
-| Không kiểm tra IAM grants Sign/Decrypt | HSM vẫn có thể bị lạm dụng qua API | Least privilege, key policy và audit |
-| Rotate signer nhưng không cập nhật verifier | Chữ ký mới không thể xác minh | Phân phối public key trước, theo dõi cache/ack |
-| Destroy private RSA key khi còn encrypted DEK | Không mở được dữ liệu cần giữ | Rewrap/migration và restore test trước |
-| Coi revoke KMS đã xóa private key bị lấy | Attacker vẫn có bản sao ngoài KMS | Thay key, xử lý trust và dữ liệu phụ thuộc |
-| Khôi phục DR từ snapshot chứa key policy cũ | Khóa revoked có thể được tin lại | Trạng thái/tombstone và đối soát khi restore |
-| Chỉ test key generation happy path | Bỏ qua lỗi provider, quyền, cache và migration | Kiểm thử tiêu cực, khả dụng và sự cố |
+| Using **Random/Math.random/timestamp** to create private keys | Secret values can be predicted | Use trusted CSPRNG/provider/HSM |
+| Leaving RSA key size or EC curve unspecified | Relies on defaults, may violate policy | Specify approved parameters and verify provider |
+| Treating a 32-byte public key as 256-bit security | Confuses encoding size with security strength | Compare strength by primitive and standard |
+| Using an **Ed25519 key** as an X25519 key-agreement key | Mixes signing and key-exchange primitives | Use separate algorithm-appropriate keys and protocols |
+| Using textbook RSA or wrong padding | Leads to cryptographic vulnerabilities | Pick RSA-PSS/RSA-OAEP per purpose and spec |
+| Using one key pair for all operations | Expands blast radius and complicates permissions/rotation | Separate key usage and limit allowed operations |
+| Generating private key in JVM then calling it HSM-non-exportable after import | Copy already existed in JVM/dumps | Generate directly inside HSM when policy requires |
+| Printing **private.getEncoded()** to debug | Exposes raw keys in logs/CI/tickets | Log only key ID, public key fingerprint, and audit metadata |
+| Storing Base64 private keys in YAML | Encoding is not encryption | Use KMS/HSM or protected keystores |
+| Trusting public keys from requests without authentication | Key substitution/MITM/accepting forged signatures | Certificates/JWKS/trusted registries with identity validation |
+| Parsing SPKI and concluding peer is valid | Parsers only validate encoding | Authenticate source, identity, and key usage |
+| Using raw DH secret as AES key | Lacks KDF, domain separation, and transcript binding | Use standard key schedules/protocols |
+| Treating KeyAgreement success as sufficient MITM defense | Attacker can swap public keys | Authenticated key establishment |
+| Failing to reject all-zero X25519 shared secrets | Can produce insecure output | Provider/spec check and reject |
+| Omitting key ID/version in metadata | Hard to rotate; Verify/Decrypt picks wrong key | Inventory, versioning, proper key selection |
+| Sharing signing keys across test/prod | Non-prod incident spills into prod | Separate material, HSM partitions/roles, and trust |
+| Neglecting IAM grants for Sign/Decrypt | HSM can still be abused via APIs | Least privilege, key policies, and audits |
+| Rotating signer without updating verifiers | New signatures fail verification | Pre-distribute public keys, monitor caches/acks |
+| Destroying private RSA key while encrypted DEKs remain | Data needing retention becomes unreadable | Rewrap/migrate and test restores first |
+| Assuming KMS revoke deletes stolen private keys | Attacker still holds off-KMS copy | Replace key, update trust, assess dependent data |
+| Restoring DR from snapshots holding old key policies | Revoked keys may be trusted again | Tombstone/state tracking and post-restore reconciliation |
+| Testing only the key generation happy path | Misses provider, permission, cache, and migration bugs | Negative, availability, and incident testing |
 
-## 18. Checklist đánh giá quy trình sinh key pair
+## 18. Key Pair Generation Review Checklist
 
-Trước khi đưa cơ chế tạo và sử dụng key pair vào production, hãy trả lời:
+Before taking key pair creation and usage to production, verify:
 
-1. **Mục đích:** Cặp khóa dùng Sign/Verify, Encrypt/Decrypt hay key agreement? Có tách rõ key usage?
-2. **Thuật toán:** Đã chọn RSA-PSS/RSA-OAEP, ECDSA, Ed25519, ECDH, X25519 hoặc KEM đúng với mục tiêu và policy?
-3. **Độ mạnh:** RSA modulus, EC curve và security strength có đáp ứng thời gian bảo vệ dữ liệu?
-4. **Nguồn ngẫu nhiên:** Private key được sinh qua CSPRNG/provider/KMS/HSM phù hợp, không seed yếu hoặc khôi phục RNG sai?
-5. **Môi trường:** Dev/test/prod/DR có key material và quyền tách biệt, ngoại lệ được phê duyệt?
-6. **Ranh giới sinh:** Private key có cần non-exportable và sinh **ngay trong HSM/KMS** không? Có xuất hiện ngoài ranh giới đó?
-7. **Key attributes:** Key ID, version, algorithm, purpose, owner, state và allowed operations đã được ghi vào inventory?
-8. **Bảo vệ private key:** File, memory, dump, backup, secret manager và IAM đã được đánh giá?
-9. **Public key trust:** Bên nhận xác thực public key qua PKI/certificate/JWKS/pinning/trusted registry, không tin key từ input tùy ý?
-10. **Self-test:** Có Sign/Verify, KeyAgreement và kiểm tra định dạng/tham số phù hợp mà không xuất raw private key?
-11. **KDF và giao thức:** Với DH/ECDH, có authenticated handshake, KDF, transcript và khóa riêng theo hướng/mục đích?
-12. **Authorization:** Workload được phép thực hiện operation nào? Có kiểm soát quyền tenant/resource ở ứng dụng?
-13. **Rotation:** Có lịch thay key pair, public key rollout, compatibility, key version và test cache?
-14. **Revocation:** Nếu private key bị lộ hoặc API Sign bị lạm dụng, có thể cô lập, thay key và làm verifier ngừng tin không?
-15. **Dữ liệu phụ thuộc:** Nếu private decryption key bị hủy, đã xử lý ciphertext/wrapped DEK và retention?
-16. **Backup/DR:** Có phục hồi hợp lệ mà không đưa raw key vào nơi không được phép và không hồi sinh revoked trust?
-17. **Audit:** Có metadata, requester, approval, API result, key ID/version và incident link mà không ghi raw key?
-18. **Kiểm thử lỗi:** Provider outage, thuật toán không hỗ trợ, public key sai, key revoked, cross-tenant và restore snapshot đã được thử?
-19. **Crypto agility:** Có kế hoạch nâng thuật toán/độ mạnh hoặc tích hợp hậu lượng tử nếu yêu cầu tương lai thay đổi?
-20. **Destruction:** Có bằng chứng hết phụ thuộc và trạng thái hủy thực thi đúng, không nhầm scheduled với destroyed?
+1. **Purpose:** Is the pair for Sign/Verify, Encrypt/Decrypt, or key agreement? Is key usage strictly separated?
+2. **Algorithm:** Are RSA-PSS/RSA-OAEP, ECDSA, Ed25519, ECDH, X25519, or KEM chosen per goal and policy?
+3. **Strength:** Do RSA modulus, EC curve, and security strength cover the data protection lifetime?
+4. **Randomness:** Are private keys generated via suitable CSPRNG/provider/KMS/HSM without weak seeds or bad RNG restores?
+5. **Environments:** Are dev/test/prod/DR key material and permissions separated, with exceptions approved?
+6. **Generation boundary:** Must the private key be non-exportable and generated **directly inside HSM/KMS**? Can it appear outside that boundary?
+7. **Key attributes:** Are key ID, version, algorithm, purpose, owner, state, and allowed operations registered in inventory?
+8. **Private key protection:** Are files, memory, dumps, backups, secret managers, and IAM evaluated?
+9. **Public key trust:** Do recipients authenticate public keys via PKI/certificates/JWKS/pinning/trusted registries rather than arbitrary inputs?
+10. **Self-test:** Are Sign/Verify, KeyAgreement, and format/parameter checks performed without exporting raw private keys?
+11. **KDF and protocol:** For DH/ECDH, are authenticated handshakes, KDFs, transcripts, and directional/purpose keys enforced?
+12. **Authorization:** Which operations may workloads invoke? Are tenant/resource permissions checked at the application layer?
+13. **Rotation:** Are there rotation schedules, public-key rollouts, compatibility plans, key versions, and cache tests?
+14. **Revocation:** If a private key leaks or Sign APIs are abused, can you isolate, replace keys, and stop verifiers from trusting old keys?
+15. **Dependent data:** Before destroying a private decryption key, are ciphertexts/wrapped DEKs and retention handled?
+16. **Backup/DR:** Can recovery work without exposing raw keys into unapproved locations or resurrecting revoked trust?
+17. **Auditing:** Are metadata, requester, approvals, API results, key IDs/versions, and incident links recorded without raw keys?
+18. **Failure tests:** Have provider outages, unsupported algorithms, wrong public keys, revoked keys, cross-tenant attempts, and snapshot restores been tested?
+19. **Crypto agility:** Is there a plan to upgrade algorithms/strengths or adopt post-quantum cryptography if future requirements shift?
+20. **Destruction:** Is there evidence of cleared dependencies and confirmed destruction states without confusing scheduled deletion with destroyed?
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- **Sinh key pair** tạo một **private key** và **public key** có quan hệ toán học; public key có thể phân phối nhưng **phải xác thực nguồn**, còn private key cần được bảo vệ.
-- **Chọn đúng primitive trước khi sinh:** RSA, ECDSA/Ed25519 và ECDH/X25519 có mục đích, tham số và API khác nhau. Không dùng một loại khóa tùy tiện cho mọi hoạt động.
-- **CSPRNG, entropy source, provider và độ mạnh khóa** quyết định chất lượng vật liệu khóa từ bước đầu. Tăng key size không sửa được private key bị lộ hay RNG yếu.
-- **KeyPairGenerator trong Java 17** thuận tiện để minh họa; production key dài hạn có thể cần sinh **trong KMS/HSM** để giới hạn việc xuất private key.
-- **KMS/HSM non-exportable không miễn trừ IAM và audit:** kẻ chiếm workload vẫn có thể lạm dụng quyền Sign/Decrypt/Derive đã được cấp.
-- **Public key không tự xác thực danh tính.** Phải dùng chứng chỉ, trust registry, JWKS issuer đáng tin cậy hoặc cơ chế chuẩn phù hợp để ngăn thay public key.
-- **Key pair phải có vòng đời hoàn chỉnh:** key ID/version, purpose, owner, provisioning, activation, rotation, revocation, destruction, backup/DR và kiểm toán.
-- **Hybrid/envelope encryption** thường dùng DEK đối xứng để mã hóa dữ liệu; key pair có thể dùng cho xác thực, bảo vệ bí mật nhỏ hoặc key agreement, không thay thế AEAD cho payload lớn.
+- **Key pair generation** produces a mathematically paired **private key** and **public key**; the public key may be distributed **yet its source must be authenticated**, while the private key must be protected.
+- **Pick the right primitive before generating:** RSA, ECDSA/Ed25519, and ECDH/X25519 differ in purpose, parameters, and APIs. Never reuse one key type arbitrarily across all operations.
+- **CSPRNG, entropy source, provider, and key strength** determine key-material quality from the start. Increasing key size cannot fix a leaked private key or weak RNG.
+- **KeyPairGenerator in Java 17** is great for learning; long-lived production keys may require generation **inside KMS/HSM** to prevent private key export.
+- **Non-exportable KMS/HSM keys do not waive IAM and auditing:** an attacker compromising a workload can still abuse granted Sign/Decrypt/Derive permissions.
+- **Public keys do not authenticate identity by themselves.** Use certificates, trust registries, trusted JWKS issuers, or appropriate standards to block key substitution.
+- **Key pairs need a complete lifecycle:** key ID/version, purpose, owner, provisioning, activation, rotation, revocation, destruction, backup/DR, and auditing.
+- **Hybrid/envelope encryption** typically uses symmetric DEKs to encrypt data; key pairs authenticate, protect small secrets, or perform key agreement rather than replacing AEAD for large payloads.
 
-Để đánh giá một quy trình **sinh key pair** an toàn, hãy hỏi ba câu: **“Cặp khóa này được sinh từ nguồn và tham số nào, để phục vụ phép toán gì?”, “Ai có thể sử dụng private key và bên nhận xác thực public key bằng cách nào?”, “Nếu phải thay, thu hồi hoặc hủy khóa, những chữ ký, phiên và bản mã nào sẽ chịu ảnh hưởng?”** Trả lời được bằng policy, inventory, cơ chế KMS/HSM và kết quả kiểm thử mới cho thấy việc tạo khóa thực sự an toàn trong hệ thống.
+To evaluate a secure **key pair generation** process, ask three questions: **"From which source and parameters was this key pair generated, and for which operation?", "Who can use the private key and how do recipients authenticate the public key?", and "If we must replace, revoke, or destroy the key, which signatures, sessions, and ciphertexts will be affected?"** Being able to answer through policies, inventory, KMS/HSM mechanisms, and test results demonstrates that key creation in the system is genuinely secure.

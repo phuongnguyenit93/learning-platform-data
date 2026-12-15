@@ -1,98 +1,98 @@
-# CSS sanitizer: kiểm soát stylesheet và style không tin cậy bằng parser, allowlist và policy
+# CSS Sanitizer: Controlling Untrusted Stylesheets and Styles with Parsers, Allowlists, and Policies
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **CSS sanitizer** với **CSS escaping**, **HTML sanitization**, **CSS validation** và **Content Security Policy (CSP)**.
-2. Xác định đúng những đầu vào CSS mà ứng dụng cần hỗ trợ: một **giá trị có kiểu**, một **declaration list** trong `style` attribute hay cả **stylesheet** với selector và at-rule.
-3. Giải thích vì sao dùng **regex xóa từ khóa, HTML escaping hoặc `CSS.escape()`** không thể thay một sanitizer CSS theo ngữ pháp.
-4. Xây dựng chính sách **allowlist property, value grammar, selector, at-rule và URL**, từ chối những cấu trúc không được thiết kế.
-5. Sử dụng **CSS parser/AST** để kiểm tra thành phần cú pháp, sau đó **tái tạo CSS chuẩn hóa từ giá trị được phê duyệt**, không ghép lại raw input.
-6. Thực hành một sanitizer rất hạn chế cho **inline declaration list** bằng Python `tinycss2`, hiểu giới hạn và cách mở rộng an toàn.
-7. Áp dụng một thiết kế thay thế an toàn hơn bằng **theme token, dữ liệu có kiểu và CSSOM** khi không thực sự cần người dùng tự viết CSS.
-8. Phân tích rủi ro **CSS URL, @import, custom properties, selector vượt scope, UI manipulation, exfiltration có điều kiện, PDF/email rendering và nhiều tenant**.
-9. Lập checklist và test matrix cho cả cấu trúc CSS, HTML parser, quyền dữ liệu, tải tài nguyên, khả năng tương thích và giới hạn CPU/RAM.
+1. Distinguish **CSS sanitizers** from **CSS escaping**, **HTML sanitization**, **CSS validation**, and **Content Security Policy (CSP)**.
+2. Identify the exact CSS inputs an application must support: a **typed value**, a **declaration list** inside a `style` attribute, or a full **stylesheet** with selectors and at-rules.
+3. Explain why **keyword-stripping regexes, HTML escaping, or `CSS.escape()`** cannot replace a grammar-aware CSS sanitizer.
+4. Build policies allowlisting **properties, value grammars, selectors, at-rules, and URLs**, rejecting constructs outside design bounds.
+5. Use a **CSS parser/AST** to inspect syntactic components, then **reconstruct normalized CSS from approved values** rather than reassembling raw input.
+6. Implement a tightly scoped sanitizer for **inline declaration lists** using Python `tinycss2`, understanding its limits and safe extension paths.
+7. Apply safer alternatives using **theme tokens, typed data, and CSSOM** whenever users do not genuinely need to author CSS.
+8. Analyze risks from **CSS URLs, `@import`, custom properties, out-of-scope selectors, UI manipulation, conditional exfiltration, PDF/email rendering, and multi-tenancy**.
+9. Create checklists and test matrices covering CSS structure, HTML parsers, data permissions, resource loading, compatibility, and CPU/RAM budgets.
 
-## 1. CSS sanitizer giải quyết vấn đề gì?
+## 1. What Problem Does a CSS Sanitizer Solve?
 
-**CSS sanitizer** là một cơ chế nhận CSS từ nguồn chưa đủ tin cậy và cố gắng tạo ra **một tập CSS bị giới hạn theo chính sách ứng dụng**. Mục tiêu không chỉ là CSS có cú pháp hợp lệ, mà là CSS **không có các cấu trúc, thuộc tính, nguồn tài nguyên hoặc tác dụng ngoài phạm vi được cho phép**.
+A **CSS sanitizer** takes CSS from an insufficiently trusted source and produces **a subset of CSS constrained by application policy**. The goal is not merely syntactically valid CSS, but CSS **free of constructs, properties, resource sources, or effects outside permitted scope**.
 
-Ví dụ người dùng được phép đổi **màu chữ** và **cỡ chữ** trong phần mô tả. Ứng dụng **không** có lý do cho phép họ:
+For example, users may be allowed to change **text color** and **font size** inside a description block. The application has **no** reason to allow them to:
 
-- Ẩn thông báo bảo mật hoặc nút xác nhận bằng thay đổi layout.
-- Tạo rule cho `body` hoặc các thành phần giao diện ngoài mô tả.
-- Tải stylesheet/font/ảnh từ những máy chủ tùy ý.
-- Điều chỉnh `position`, `z-index` hoặc `pointer-events` để làm lệch thao tác.
-- Dùng selector quan sát trạng thái, thuộc tính hoặc nội dung DOM ngoài vùng được phép.
-- Tạo lượng lớn rule và vòng animation gây tốn tài nguyên.
+- Hide security warnings or confirmation buttons by altering layout.
+- Write rules targeting `body` or UI components outside the description.
+- Load arbitrary stylesheets/fonts/images from external servers.
+- Adjust `position`, `z-index`, or `pointer-events` to distort interactions.
+- Use selectors observing DOM state, attributes, or content outside permitted regions.
+- Generate vast rule counts or animations consuming excessive resources.
 
-Nếu một sản phẩm chỉ cần màu `#RRGGBB`, hướng tốt nhất là **không nhận CSS source**, mà nhận một trường `accentColor` có kiểu. Chỉ khi nghiệp vụ thật sự đòi **mã CSS do người dùng viết** mới cần một sanitizer/policy có khả năng hiểu một phần ngữ pháp CSS.
+If a product only needs a `#RRGGBB` color, the best path is **not accepting CSS source**, instead taking a typed `accentColor` field. Only when business requirements genuinely call for **user-authored CSS code** is a grammar-aware sanitizer/policy needed.
 
-### CSS sanitizer không phải “làm cho mọi CSS đều an toàn”
+### A CSS Sanitizer Does Not "Make All CSS Safe"
 
-CSS là ngôn ngữ trình bày có nhiều tính năng; browser có cơ chế parse, khôi phục lỗi và tải tài nguyên. Một sanitizer phù hợp cho **màu chữ trong chữ ký email** không nhất thiết phù hợp cho **stylesheet của một CMS**. Một stylesheet phù hợp cho trang web có thể không phù hợp cho **PDF renderer** có quyền đọc file hoặc truy cập mạng nội bộ.
+CSS is an expressive presentation language; browsers feature parsing, error recovery, and resource fetching. A sanitizer appropriate for **text color in an email signature** does not automatically fit a **CMS stylesheet**. A stylesheet acceptable for web pages may be unsafe for a **PDF renderer** with file-read or internal network access.
 
-Vì vậy, “an toàn” phải luôn gắn với:
+Therefore, "safe" must always specify:
 
-- **Ngữ cảnh sử dụng:** inline style, stylesheet, rich HTML hay CSS-in-JS.
-- **Policy cho phép:** property, value, selector, URL và các tính năng khác.
-- **Đích render:** browser, email client, WebView, PDF/HTML converter.
-- **Người được cấp quyền:** ai tạo, sửa, publish và xem nội dung.
-- **Nguồn dữ liệu:** raw request, database, cấu hình tenant, import hoặc nội dung đã qua xử lý.
+- **Usage context:** inline style, stylesheet, rich HTML, or CSS-in-JS.
+- **Permitted policy:** properties, values, selectors, URLs, and other features.
+- **Render target:** browser, email client, WebView, PDF/HTML converter.
+- **Authorized actors:** who creates, edits, publishes, and views content.
+- **Data provenance:** raw requests, databases, tenant configs, imports, or pre-processed content.
 
-## 2. Phân biệt encoding, validation, sanitization và isolation
+## 2. Distinguishing Encoding, Validation, Sanitization, and Isolation
 
-| Cơ chế | Nó xử lý gì? | Ví dụ đúng | Điều nó không tự đảm bảo |
+| Mechanism | What does it handle? | Correct example | What it does not guarantee on its own |
 | --- | --- | --- | --- |
-| **CSS identifier escaping** | Biểu diễn một identifier literal trong selector | `CSS.escape(id)` | Không lọc stylesheet, không kiểm soát property |
-| **CSS string serialization** | Biểu diễn literal string theo cú pháp CSS | String serializer phù hợp CSS Syntax | Không quyết định nội dung có được phép hay không |
-| **Typed validation** | Kiểm tra giá trị đúng miền cho phép | `#RRGGBB`, size 12–20 px | Không xử lý toàn bộ stylesheet source |
-| **CSS sanitizer** | Parse và lọc CSS theo policy, tái tạo output | Chỉ cho phép `color` và `font-size` | Không tự phân quyền hoặc bảo vệ browser khỏi mọi bug |
-| **HTML sanitizer** | Lọc HTML tag, attribute và URL theo policy | Loại event handler, tag cấm | Không mặc nhiên có CSS parser/allowlist đầy đủ |
-| **CSP** | Hạn chế một số nguồn style/script/resource | `style-src`, `img-src`, `font-src` | Không xác minh CSS có đúng ý nghĩa nghiệp vụ |
-| **Isolation** | Giới hạn tác động của nội dung render | Iframe/origin riêng, network policy cho PDF worker | Không làm selector/property ngoài policy trở nên hợp lệ |
+| **CSS identifier escaping** | Representing a literal identifier in a selector | `CSS.escape(id)` | Does not filter stylesheets or restrict properties |
+| **CSS string serialization** | Representing a literal string in CSS syntax | CSS-Syntax-compliant string serializer | Does not decide whether content is permitted |
+| **Typed validation** | Checking values against allowed domains | `#RRGGBB`, size 12–20 px | Does not handle full stylesheet source |
+| **CSS sanitizer** | Parsing and filtering CSS per policy, regenerating output | Allowing only `color` and `font-size` | Does not enforce authorization or protect browsers from every bug |
+| **HTML sanitizer** | Filtering HTML tags, attributes, and URLs per policy | Stripping event handlers, banned tags | Does not automatically include a full CSS parser/allowlist |
+| **CSP** | Restricting certain style/script/resource sources | `style-src`, `img-src`, `font-src` | Does not verify CSS fits business semantics |
+| **Isolation** | Bounding impact of rendered content | Separate iframe/origin, network policy for PDF workers | Does not make out-of-policy selectors/properties valid |
 
-**Không có một hàm `sanitize(input)` dùng chung cho HTML, CSS, URL, JavaScript, SQL hay XPath.** Mỗi ngôn ngữ có grammar và sink riêng.
+**There is no universal `sanitize(input)` shared across HTML, CSS, URLs, JavaScript, SQL, and XPath.** Each language has its own grammar and sinks.
 
-Đặc biệt, một rule CSS **hoàn toàn hợp lệ về cú pháp** như `display: none` có thể vi phạm policy vì nó ẩn thành phần quan trọng. Việc escape dấu ngoặc hoặc dấu chấm phẩy không giải quyết **ngữ nghĩa** này.
+Notably, a **syntactically completely valid** CSS rule such as `display: none` can violate policy by hiding critical elements. Escaping brackets or semicolons does not resolve that **semantic** issue.
 
-## 3. Threat model: input đi qua những parser nào?
+## 3. Threat Model: Which Parsers Does Input Traverse?
 
-Giả sử nền tảng cho tenant nhập HTML mô tả có style:
+Suppose a platform lets tenants input styled description HTML:
 
 ```text
 POST /pages { html: "<p style='color: ...'>...</p>" }
 ```
 
-Dữ liệu có thể qua các tầng:
+Data can pass through these layers:
 
 ```mermaid
 flowchart TD
     A["HTTP / CMS / file import / database"] --> B["Parse + schema validation"]
     B --> C["Authentication + tenant authorization"]
-    C --> D{"Loại dữ liệu style?"}
-    D -- "Theme token/màu/size" --> E["Typed validator + CSSOM/template cố định"]
-    D -- "Style attribute / CSS source" --> F["CSS parser tạo AST/tokens"]
+    C --> D{"Type of style data?"}
+    D -- "Theme token/color/size" --> E["Typed validator + fixed CSSOM/template"]
+    D -- "Style attribute / CSS source" --> F["CSS parser produces AST/tokens"]
     F --> G["Policy: property, value, selector, at-rule, URL"]
-    G --> H["Serialize output chỉ từ giá trị được phép"]
+    G --> H["Serialize output solely from permitted values"]
     H --> I["HTML context-safe rendering"]
     E --> I
     I --> J["Browser / WebView / email / PDF"]
     J --> K["DOM, layout, network request, output"]
 ```
 
-Có **ba ranh giới độc lập** thường bị gộp làm một:
+Three **independent boundaries** are frequently conflated:
 
-1. **Input → CSS syntax:** một string có được phép tạo thêm declaration, selector hoặc at-rule không?
-2. **CSS → tài nguyên/hành vi:** CSS được chấp nhận có thể thay layout, che thành phần hoặc tải URL ngoài policy không?
-3. **CSS/HTML → trình render:** nội dung có thể thoát khỏi `style` attribute hoặc `<style>` element khi HTML parser xử lý không; trình render có quyền file/network nào?
+1. **Input → CSS syntax:** can a string introduce extra declarations, selectors, or at-rules?
+2. **CSS → resources/behavior:** can accepted CSS alter layouts, hide elements, or load out-of-policy URLs?
+3. **CSS/HTML → renderer:** can content break out of `style` attributes or `<style>` elements during HTML parsing, and what file/network access does the renderer possess?
 
-Một sanitizer CSS chỉ có ý nghĩa nếu nó được đặt **đúng trước nơi dữ liệu trở thành CSS source** và tích hợp với HTML/URL policy và quyền render phù hợp.
+A CSS sanitizer is meaningful only when placed **right before data becomes CSS source** and integrated with appropriate HTML/URL policies and renderer privileges.
 
-## 4. Trước hết hãy giảm năng lực của API
+## 4. First, Reduce API Expressiveness
 
-Thay vì API cho sửa CSS tùy ý:
+Instead of an API accepting arbitrary CSS:
 
 ```json
 {
@@ -100,7 +100,7 @@ Thay vì API cho sửa CSS tùy ý:
 }
 ```
 
-hãy hỏi nghiệp vụ cần những gì. Với chức năng “chọn màu thương hiệu”:
+ask what business functionality requires. For "choose brand colors":
 
 ```json
 {
@@ -110,23 +110,23 @@ hãy hỏi nghiệp vụ cần những gì. Với chức năng “chọn màu th
 }
 ```
 
-Server/frontend chọn template và áp giá trị có kiểu.
+Server/frontend selects a template and applies typed values.
 
-| Yêu cầu | Hợp đồng nên ưu tiên | Có cần CSS sanitizer tổng quát? |
+| Requirement | Preferred contract | General CSS sanitizer needed? |
 | --- | --- | --- |
-| Đổi theme | Theme ID enum → stylesheet được review | Không |
-| Đổi màu chủ đạo | Màu `#RRGGBB` hoặc token đã phê duyệt | Không |
-| Đổi cỡ chữ | Số giới hạn → `px`/`rem` do app quyết định | Không |
-| Hiển thị rich text cơ bản | AST editor → HTML tags/classes từ allowlist | Thường không cần nhận CSS source |
-| Cho phép vài inline styles | Declaration-list parser + property/value allowlist | Cần policy rất hẹp nếu nhận chuỗi |
-| Cho tenant tự viết stylesheet | Stylesheet parser, AST policy, sandbox/render isolation | Có; độ phức tạp đáng kể |
-| Trình chỉnh sửa CSS chuyên nghiệp | User-authored source trong môi trường riêng | Có thể cần cách ly mạnh hơn chỉ sanitizer |
+| Switch themes | Theme ID enum → reviewed stylesheet | No |
+| Pick brand color | `#RRGGBB` color or approved token | No |
+| Pick font size | Bounded number → app-chosen `px`/`rem` | No |
+| Basic rich text | AST editor → allowlisted HTML tags/classes | Usually no CSS source needed |
+| Few inline styles | Declaration-list parser + property/value allowlist | Very narrow policy if accepting strings |
+| Tenant-authored stylesheets | Stylesheet parser, AST policy, sandbox/render isolation | Yes; substantial complexity |
+| Professional CSS editor | User-authored source in isolated environment | Likely needs stronger isolation beyond sanitization |
 
-**Quy tắc thiết kế:** càng ít quyền biểu đạt trong input, càng dễ xác minh việc không có **CSS injection**. Không mở một trường `customCss` chỉ để tránh thêm vài property có kiểu vào API.
+**Design rule:** the less expressive power in inputs, the easier it is to verify the absence of **CSS injection**. Do not expose a `customCss` field merely to avoid adding a few typed properties to an API.
 
-## 5. Tại sao không thể sanitizer CSS bằng regex?
+## 5. Why Cannot Regexes Sanitize CSS?
 
-Một bộ lọc dựa trên chuỗi thường cố xóa:
+String-based filters often try to strip:
 
 ```text
 @import
@@ -137,54 +137,54 @@ display:
 !important
 ```
 
-Cách này không đáng tin cho một ngôn ngữ có:
+This is unreliable for a language featuring:
 
-- Whitespace và comment giữa các token.
-- Backslash escape và escaped identifier.
-- Chuỗi có ký tự đặc biệt nhưng không phải dấu kết thúc declaration.
-- Hàm lồng nhau, dấu ngoặc và các giá trị gồm nhiều token.
-- At-rule, custom property, CSS nesting và những cú pháp được mở rộng.
-- Parser recovery khi CSS lỗi: trình duyệt có thể bỏ một phần nhưng vẫn nhận phần sau.
-- Khác biệt giữa browser, engine phiên bản cũ và trình render HTML/PDF/email.
+- Whitespace and comments between tokens.
+- Backslash escapes and escaped identifiers.
+- Strings containing special characters that do not terminate declarations.
+- Nested functions, parentheses, and multi-token values.
+- At-rules, custom properties, CSS nesting, and extended syntax.
+- Parser error recovery: browsers may discard one broken part while still applying later parts.
+- Differences across browsers, older engines, and HTML/PDF/email renderers.
 
-Ví dụ một phép tách đơn giản:
+Example of naive splitting:
 
 ```python
-# KHÔNG AN TOÀN cho raw CSS:
+# UNSAFE for raw CSS:
 declarations = raw_style.split(";")
 for item in declarations:
     name, value = item.split(":", 1)
 ```
 
-Dấu `;` hay `:` có thể xuất hiện trong **string/function/URL**. Việc tách bằng ký tự đơn không hiểu ngữ cảnh token.
+`;` or `:` can occur inside **strings/functions/URLs**. Splitting on single characters ignores token context.
 
-Một blacklist tên thuộc tính cũng dễ bỏ sót đường qua **custom property, shorthand, nested rule hoặc extension**. Trái lại, một **allowlist nhỏ** nêu rõ property và **grammar của value** dễ kiểm tra hơn.
+A property-name blocklist also easily misses paths via **custom properties, shorthands, nested rules, or extensions**. By contrast, a **small allowlist** explicitly specifying properties and **value grammars** is far easier to verify.
 
-**Parser/AST là điều kiện cần khi xử lý raw CSS phức tạp, không phải điều kiện đủ.** Một parser chỉ giúp hiểu cấu trúc; ứng dụng vẫn phải quyết định phần nào được phép.
+**A parser/AST is a necessary condition when handling complex raw CSS, not a sufficient one.** A parser only reveals structure; the application still must decide what is allowed.
 
-## 6. Hai loại dữ liệu cần chính sách khác nhau
+## 6. Two Data Formats Requiring Different Policies
 
-### 6.1. Declaration list trong HTML style attribute
+### 6.1. Declaration List in HTML `style` Attributes
 
-Ví dụ:
+Example:
 
 ```html
-<p style="color: #334455; font-size: 16px">Nội dung</p>
+<p style="color: #334455; font-size: 16px">Content</p>
 ```
 
-Ngữ cảnh này là một **danh sách declaration**, không có selector và không cần at-rule. Policy có thể cho phép đúng:
+This context is a **declaration list**, with no selectors or at-rules needed. Policy might permit only:
 
 ```text
-color: <màu trong tập cho phép>
-background-color: <màu trong tập cho phép>
-font-size: <số nguyên 12..20>px
+color: <color in allowed set>
+background-color: <color in allowed set>
+font-size: <integer 12..20>px
 ```
 
-Các property khác, `!important`, `url()`, `var()`, CSS function tùy ý, comment ngoài dự kiến hoặc token không hợp lệ có thể bị từ chối theo hợp đồng.
+Other properties, `!important`, `url()`, `var()`, arbitrary CSS functions, unexpected comments, or invalid tokens can be rejected per contract.
 
-### 6.2. Stylesheet gồm rule, selector và at-rule
+### 6.2. Stylesheets Containing Rules, Selectors, and At-Rules
 
-Ví dụ:
+Example:
 
 ```css
 .card {
@@ -196,121 +196,121 @@ Ví dụ:
 }
 ```
 
-Policy lúc này còn phải quyết định:
+Policy now must also decide:
 
-- Rule nào được phép có **selector nào**?
-- Selector có thể chọn node ngoài vùng preview không?
-- Có cho phép `@media`, `@supports`, `@container`, `@layer` hay `@import` không?
-- Nested rule và selector list xử lý ra sao?
-- Có được khai báo `@font-face`, `@keyframes`, `@property` không?
-- Có thể tải URL hoặc ghi đè các style toàn trang không?
-- Khi serializer xuất CSS mới, có bảo đảm cấu trúc scope theo policy không?
+- Which rules may use **which selectors**?
+- Can selectors match nodes outside the preview region?
+- Are `@media`, `@supports`, `@container`, `@layer`, or `@import` permitted?
+- How are nested rules and selector lists handled?
+- Are `@font-face`, `@keyframes`, or `@property` declarations permitted?
+- Can rules load URLs or override page-wide styles?
+- When the serializer emits new CSS, does it preserve scoping per policy?
 
-**Không dùng một sanitizer declaration list như thể nó đã xử lý một stylesheet hoàn chỉnh.** Hai grammar có cấp và khả năng khác nhau.
+**Do not treat a declaration-list sanitizer as sufficient for an entire stylesheet.** The two grammars operate at different levels and capabilities.
 
-## 7. Mẫu kiến trúc sanitizer dùng CSS AST
+## 7. Sanitizer Architecture Pattern Using a CSS AST
 
-Một pipeline chuyên biệt:
+A specialized pipeline:
 
 ```text
 raw CSS bytes
-  -> kiểm tra kích thước, charset và loại input
-  -> CSS tokenizer/parser đáng tin, version đã quản lý
+  -> check size, charset, and input type
+  -> trusted CSS tokenizer/parser, version-pinned
   -> AST/rule/declaration tree
-  -> validate theo policy và phạm vi được phép
+  -> validate against policy and permitted scope
       - selector
       - property
-      - value types/function
+      - value types/functions
       - at-rule
-      - URL/resource origin
+      - URL/resource origins
       - nesting/important/custom properties
-  -> tạo AST mới chỉ chứa node được duyệt
-  -> serialize CSS chuẩn hóa từ AST mới
-  -> output được dùng đúng HTML/CSS context
-  -> test trên browser/renderer thật
+  -> construct new AST containing only approved nodes
+  -> serialize canonical CSS from the new AST
+  -> consume output in exact HTML/CSS context
+  -> test on real browsers/renderers
 ```
 
-Một số nguyên tắc quan trọng:
+Key principles:
 
-1. **Không chỉ xóa chuỗi bị cấm** rồi dùng lại raw source.
-2. **Không tin parse thành công = an toàn**; parser thường chấp nhận rất nhiều tính năng CSS.
-3. Nếu có parse error hoặc node không hỗ trợ, xác định policy **fail closed**. Với use case bảo mật cao, từ chối toàn bộ input thay vì giữ phần còn lại.
-4. **Tạo output mới** từ các property/value/selector đã được phê duyệt, không serialize lại AST raw nếu còn node, comment hoặc token không được kiểm soát.
-5. Nếu hỗ trợ URL, parse và kiểm tra **URL theo ngữ nghĩa**, không chỉ token CSS.
-6. Khi dùng HTML sanitizer cho rich text, tích hợp lớp CSS vào quá trình xử lý `style` attribute và `<style>` theo policy tương ứng; không mặc định thư viện HTML giải quyết toàn bộ CSS grammar.
-7. Kiểm thử **chính serializer và browser**: một giá trị có thể có nhiều biểu diễn tương đương; output canonical giúp giảm sai lệch.
+1. **Never just strip forbidden substrings** and reuse the raw source.
+2. **Never equate successful parsing with safety**; parsers accept a huge range of CSS features.
+3. On parse errors or unsupported nodes, make the policy **fail closed**. For high-security use cases, reject the whole input instead of keeping partial remnants.
+4. **Build fresh output** from approved properties/values/selectors, never re-serializing raw ASTs holding unvetted nodes, comments, or tokens.
+5. If URLs are supported, parse and check **URL semantics**, not merely CSS tokens.
+6. When using an HTML sanitizer for rich text, integrate CSS handling for `style` attributes and `<style>` per policy; never assume an HTML library handles full CSS grammar.
+7. Test **both the serializer and browsers**: equivalent values have multiple representations; canonical output reduces discrepancies.
 
-**Quan trọng:** “Parse → whitelist property name → ghép lại raw value” vẫn không đủ khi giá trị chứa `url()`, `var()`, function hoặc các cấu trúc mà policy không định nghĩa.
+**Important:** "Parse → allowlist property name → reassemble raw value" remains insufficient if values can contain `url()`, `var()`, functions, or constructs outside policy.
 
-## 8. Property allowlist: chọn khả năng thật sự cần
+## 8. Property Allowlist: Choose Only What Is Truly Needed
 
-Một allowlist ví dụ dành cho rich text chỉ cần định dạng nhẹ:
+An example allowlist for rich text needing only light formatting:
 
-| Property | Miền giá trị cho phép | Rủi ro cần cân nhắc |
+| Property | Allowed value domain | Risks to consider |
 | --- | --- | --- |
-| `color` | Màu hex sáu chữ số hoặc một số tên màu | Contrast, theme access |
-| `background-color` | Tập màu hữu hạn | Che thông tin, contrast |
-| `font-size` | Số nguyên từ 12 đến 20 px | Layout, accessibility |
-| `font-weight` | Enum `normal`, `bold` | Rủi ro tương đối nhỏ khi scope hẹp |
-| `text-align` | Enum `left`, `center`, `right` | Chỉ trong phần nội dung được phép |
+| `color` | Six-digit hex color or limited color names | Contrast, theme access |
+| `background-color` | Finite color set | Obscuring text, contrast |
+| `font-size` | Integer from 12 to 20 px | Layout, accessibility |
+| `font-weight` | Enum `normal`, `bold` | Relatively low risk when tightly scoped |
+| `text-align` | Enum `left`, `center`, `right` | Within permitted content region only |
 
-Một policy khác có thể cố ý **không cho phép**:
+Another policy might intentionally **disallow**:
 
-- `position`, `z-index`, `inset`, `top`, `left`: tạo lớp phủ hoặc làm lệch layout.
-- `display`, `visibility`, `opacity`: ẩn nội dung hay trạng thái.
-- `pointer-events`, `cursor`: ảnh hưởng tương tác.
-- `content`: chèn nội dung trình bày hoặc tham chiếu dữ liệu.
-- `background-image`, `list-style-image`, `border-image` và các nguồn tài nguyên: tải URL.
-- `animation`, `transition`, `filter`, `backdrop-filter`: hiệu ứng, tài nguyên, chi phí render.
-- `--custom`: có thể đưa token vào property khác qua `var()`.
-- Các property ngoài danh sách, bao gồm vendor-specific extensions.
+- `position`, `z-index`, `inset`, `top`, `left`: creating overlays or distorting layout.
+- `display`, `visibility`, `opacity`: hiding content or status.
+- `pointer-events`, `cursor`: altering interaction.
+- `content`: inserting presentational content or referencing data.
+- `background-image`, `list-style-image`, `border-image`, and resource properties: loading URLs.
+- `animation`, `transition`, `filter`, `backdrop-filter`: effects, resources, rendering cost.
+- `--custom`: passing tokens into other properties via `var()`.
+- Properties outside the list, including vendor-specific extensions.
 
-Danh sách trên **không phải định nghĩa vĩnh viễn về “property nguy hiểm”**. Chúng có tác động tùy context. Ví dụ `display: none` hữu ích trong code ứng dụng đáng tin, nhưng không có lý do được trao qua input của rich-text editor chỉ có chức năng đổi màu.
+This list is **not a permanent definition of "dangerous properties."** Impact depends on context. `display: none` is useful in trusted app code, yet has no reason to appear in user input for a color-picking rich-text editor.
 
-**Hãy dùng allowlist thay blacklist**, vì property mới và chức năng mới có thể được bổ sung theo thời gian.
+**Use allowlists rather than blocklists**, because new properties and features continue to be added over time.
 
-## 9. Value grammar: whitelist property chưa đủ
+## 9. Value Grammar: Allowlisting Properties Is Insufficient
 
-Nếu sanitizer chỉ kiểm tra `property == "color"` rồi chấp nhận mọi `value`, nó có thể cho phép những giá trị hợp lệ nhưng ngoài chính sách; đối với các property khác có thể có URL, hàm hoặc biến tham chiếu.
+If a sanitizer only checks `property == "color"` and accepts any `value`, it can admit valid yet out-of-policy values; on other properties, values could carry URLs, functions, or variable references.
 
-Một kiểm tra đúng nên gắn với **mỗi property**:
+Proper checks bind to **each property**:
 
 ```text
 Policy color:
-  value = "#RRGGBB" hoặc enum màu
-  reject: var(), currentColor nếu không có policy, function tùy ý
+  value = "#RRGGBB" or color enum
+  reject: var(), currentColor unless in policy, arbitrary functions
 
 Policy font-size:
-  value = integer(px) trong [12,20]
-  reject: calc(), clamp(), var(), tỷ lệ % nếu không hỗ trợ
+  value = integer(px) in [12,20]
+  reject: calc(), clamp(), var(), % units if unsupported
 
 Policy text-align:
   value ∈ {left, center, right}
-  reject: bất kỳ token khác
+  reject: any other token
 
 Policy background-image:
-  không có trong allowlist
-  => mọi value đều bị từ chối
+  not in allowlist
+  => all values rejected
 ```
 
-Cần quyết định rõ xử lý:
+Explicitly decide how to handle:
 
-- `!important`: bỏ hoặc từ chối, tránh ép độ ưu tiên vượt rule an toàn.
-- Shorthand: có thể mở rộng thành nhiều longhand; không chấp nhận nếu policy không hiểu đầy đủ.
-- Function calls: `calc()`, `min()`, `max()`, `var()`, `env()`, `attr()` và các extension cần quy tắc riêng, không mặc định vô hại.
-- Escape sequences: phải so sánh giá trị **sau khi parser chuẩn hóa token**, không dựa chỉ vào raw text.
-- Multiple values: `margin`, `box-shadow`, font families và gradients có grammar phức tạp; chỉ hỗ trợ nếu thật sự cần.
-- Case-insensitive names/keywords: chuẩn hóa theo quy tắc CSS.
-- Units: `px`, `em`, `rem`, `%` không đồng nhất về ý nghĩa và phạm vi.
-- CSS-wide keywords: `inherit`, `initial`, `unset`, `revert`, `revert-layer` có thể thay đổi style ngoài giá trị đơn mà nghiệp vụ cho phép.
+- `!important`: strip or reject to prevent overriding safety rules.
+- Shorthands: can expand into multiple longhands; reject unless policy fully understands them.
+- Function calls: `calc()`, `min()`, `max()`, `var()`, `env()`, `attr()`, and extensions need explicit rules—never assume harmless.
+- Escape sequences: compare values **after parser token normalization**, never raw text alone.
+- Multiple values: `margin`, `box-shadow`, font families, and gradients have complex grammars; support only if strictly required.
+- Case-insensitive names/keywords: normalize per CSS rules.
+- Units: `px`, `em`, `rem`, `%` differ in meaning and bounds.
+- CSS-wide keywords: `inherit`, `initial`, `unset`, `revert`, `revert-layer` can change styles beyond single business-allowed values.
 
-Một validator trả “CSS.supports(property, value) = true” **chỉ chứng minh browser công nhận cú pháp trong môi trường đó**, không chứng minh giá trị phù hợp policy về bảo mật hoặc nghiệp vụ.
+A validator returning `CSS.supports(property, value) = true` **proves only that the browser recognizes the syntax in that runtime**, not that the value satisfies security or business policy.
 
-## 10. Python tinycss2: sanitizer giới hạn cho inline declaration list
+## 10. Python `tinycss2`: Bounded Sanitizer for Inline Declaration Lists
 
-Ví dụ này minh họa **một sanitizer nhỏ, từ chối theo chính sách**, chỉ dành cho **giá trị bên trong `style` attribute**; không hỗ trợ stylesheet với selector hoặc at-rule.
+This example illustrates a **small, fail-closed sanitizer** strictly for **`style` attribute values**; it does not support stylesheets with selectors or at-rules.
 
-Giả sử ứng dụng cho phép ba property: `color`, `background-color` và `font-size`. Màu chỉ nhận `#RRGGBB` hoặc tên trong tập cố định; cỡ chữ là số nguyên 12–20 px. Các thành phần khác bị từ chối.
+Suppose the app allows three properties: `color`, `background-color`, and `font-size`. Colors accept only `#RRGGBB` or a fixed set of names; font sizes are integers 12–20 px. Anything else is rejected.
 
 ```python
 import math
@@ -322,7 +322,7 @@ COLOR_PROPERTIES = {"color", "background-color"}
 
 def sanitize_inline_style(raw: str) -> str:
     if not isinstance(raw, str) or len(raw) > 512:
-        raise ValueError("Inline style sai kiểu hoặc quá dài")
+        raise ValueError("Inline style has wrong type or exceeds length")
 
     declarations = tinycss2.parse_declaration_list(
         raw,
@@ -334,25 +334,25 @@ def sanitize_inline_style(raw: str) -> str:
     seen_properties = set()
 
     for decl in declarations:
-        # ParseError, AtRule, Qualification... đều không được chấp nhận.
+        # ParseError, AtRule, QualifiedRule... are all rejected.
         if decl.type != "declaration":
-            raise ValueError("Không phải CSS declaration hợp lệ")
+            raise ValueError("Not a valid CSS declaration")
 
         prop = decl.lower_name
         if prop in seen_properties:
-            raise ValueError("Property bị lặp")
+            raise ValueError("Duplicate property")
         seen_properties.add(prop)
 
         if decl.important:
-            raise ValueError("Không hỗ trợ !important")
+            raise ValueError("!important is not supported")
 
-        # Chỉ chấp nhận đúng một token giá trị có ý nghĩa.
+        # Accept exactly one meaningful value token.
         tokens = [
             token for token in decl.value
             if token.type not in ("whitespace", "comment")
         ]
         if len(tokens) != 1:
-            raise ValueError("Value không đúng grammar")
+            raise ValueError("Value does not match grammar")
 
         token = tokens[0]
 
@@ -364,11 +364,11 @@ def sanitize_inline_style(raw: str) -> str:
             elif token.type == "ident" and token.value.lower() in COLORS:
                 canonical_value = token.value.lower()
             else:
-                raise ValueError("Màu không thuộc miền cho phép")
+                raise ValueError("Color outside permitted domain")
 
         elif prop == "font-size":
             if token.type != "dimension":
-                raise ValueError("font-size cần đơn vị px")
+                raise ValueError("font-size requires px unit")
             number = token.value
             if (
                 token.unit.lower() != "px"
@@ -376,26 +376,26 @@ def sanitize_inline_style(raw: str) -> str:
                 or number != int(number)
                 or not (12 <= number <= 20)
             ):
-                raise ValueError("font-size ngoài phạm vi")
+                raise ValueError("font-size out of range")
             canonical_value = str(int(number)) + "px"
 
         else:
-            raise ValueError("CSS property không được phép")
+            raise ValueError("CSS property not permitted")
 
-        # Không serialize lại raw value từ client.
+        # Do not re-serialize raw client values.
         result.append(prop + ": " + canonical_value)
 
     return "; ".join(result)
 ```
 
-Ví dụ kết quả:
+Example outcomes:
 
 ```python
 assert sanitize_inline_style(
     "color: #1122AA; font-size: 16px"
 ) == "color: #1122aa; font-size: 16px"
 
-# Các input sau dự kiến phải bị từ chối:
+# The following inputs are expected to be rejected:
 # "background-image: url(https://example.test/a.png)"
 # "color: #112233 !important"
 # "color: var(--unknown)"
@@ -403,75 +403,75 @@ assert sanitize_inline_style(
 # "color: red; position: fixed"
 ```
 
-### Phân tích tính chất bảo vệ
+### Defensive Properties Analysis
 
-- `tinycss2.parse_declaration_list` giúp phân biệt **declaration/token** theo CSS Syntax, không tách chuỗi bằng dấu `;`.
-- `decl.lower_name` so sánh tên property đã được parser phân tích; tránh phụ thuộc hoàn toàn raw spelling.
-- Một property được phép **không đồng nghĩa value được phép**: code xét **token type và nội dung**.
-- Value chỉ được chấp nhận khi đúng **một token** thuộc dạng đã quy định, nên `url()`, `var()`, hàm lồng, chuỗi thêm dấu phân cách không lọt qua.
-- `!important` và property lặp đều bị từ chối, tránh thay đổi ngữ nghĩa cascade không được thiết kế.
-- Output được **tạo mới** từ tên property cố định và giá trị canonical, không sao chép toàn bộ raw CSS.
-- Nếu một declaration lỗi, toàn bộ đầu vào bị từ chối (**fail closed**), phù hợp use case bảo mật cao.
+- `tinycss2.parse_declaration_list` separates **declarations/tokens** per CSS Syntax rather than splitting strings on `;`.
+- `decl.lower_name` checks the parser-resolved property name rather than relying solely on raw spelling.
+- An allowed property **does not mean an allowed value**: code inspects **token type and content**.
+- Values are accepted only when matching **one exact token** of the specified type, blocking `url()`, `var()`, nested functions, and delimiter-injecting strings.
+- `!important` and duplicate properties are rejected, avoiding unintended cascade alterations.
+- Output is **reconstructed from scratch** using fixed property names and canonical values rather than copying raw CSS.
+- If any declaration fails, the entire input is rejected (**fail closed**), fitting high-assurance use cases.
 
-### Những giới hạn bắt buộc ghi nhớ
+### Mandatory Limitations to Remember
 
-1. **Đây không phải CSS sanitizer tổng quát.** Nó chỉ xử lý declaration list với đúng ba property và grammar cực nhỏ.
-2. Code cần dependency `tinycss2` phù hợp phiên bản được kiểm chứng; phải kiểm thử chính token API/behavior trong deployment.
-3. Những giá trị hợp lệ khác của CSS như `rgb(...)`, `rem` hoặc CSS variables đều bị từ chối có chủ đích, không phải vì chúng luôn nguy hiểm.
-4. Sanitizer không xác minh **ai có quyền thay màu**, nội dung thuộc tenant nào hoặc style có gây contrast kém không.
-5. Với HTML string, output `"color: #...; font-size: ..."` vẫn phải được **đưa vào HTML attribute bằng renderer/escaping phù hợp**, không ghép raw input quanh dấu nháy.
-6. Parser có thể tiêu thụ tài nguyên; `len(raw)` chỉ là một giới hạn ký tự minh họa. Với dịch vụ có nguy cơ DoS cần giới hạn cả byte, request size và resource budget.
-7. Khi CSS source thay đổi, không tự thêm support cho property/function mới mà chưa mở rộng policy và test.
-8. Nếu sản phẩm chỉ cần màu/cỡ chữ theo schema, **không cần parse CSS text**; nhận JSON có kiểu sẽ đơn giản hơn.
+1. **This is not a general-purpose CSS sanitizer.** It handles only declaration lists with three properties and a tiny grammar.
+2. Code requires a vetted, versioned `tinycss2` dependency; verify its exact token API/behavior in deployment.
+3. Other valid CSS values like `rgb(...)`, `rem`, or CSS variables are intentionally rejected, not because they are always dangerous.
+4. The sanitizer does not verify **who is authorized to change colors**, which tenant owns the content, or whether styles yield poor contrast.
+5. In HTML strings, output `"color: #...; font-size: ..."` still must be **placed into the HTML attribute by an escaping renderer**, never raw concatenation around quotes.
+6. Parsers consume resources; `len(raw)` is only an illustrative character cap. Services exposed to DoS need byte limits, request limits, and resource budgets.
+7. When CSS requirements evolve, never add support for new properties/functions without extending policies and tests.
+8. If the product only needs schema-constrained colors/sizes, **skip CSS text parsing entirely**; accepting typed JSON is simpler.
 
-## 11. Khi dùng HTML style attribute, phải bảo vệ cả HTML context
+## 11. When Using HTML `style` Attributes, Protect HTML Context Too
 
-Một HTML fragment:
+An HTML fragment:
 
 ```html
-<span style="color: #223344">Tên khách hàng</span>
+<span style="color: #223344">Customer Name</span>
 ```
 
-đi qua **HTML attribute parser** trước khi thuộc tính `style` được CSS parser diễn giải. Nếu ứng dụng ghép HTML source:
+passes through the **HTML attribute parser** before the `style` attribute is interpreted by the CSS parser. If the application concatenates HTML source:
 
 ```python
-# KHÔNG AN TOÀN: đây là ví dụ path cần sửa.
+# UNSAFE: illustrative bad path to fix.
 html = '<span style="' + untrusted_style + '">' + username + "</span>"
 ```
 
-thì có ít nhất hai vấn đề:
+at least three issues arise:
 
-1. `untrusted_style` có thể làm hỏng **HTML attribute boundary** nếu không được xử lý theo ngữ cảnh HTML.
-2. Dù vẫn nằm bên trong attribute, CSS declarations có thể tạo hành vi ngoài policy.
-3. `username` cũng cần HTML text encoding nếu được chèn thành HTML source.
+1. `untrusted_style` can break the **HTML attribute boundary** if not handled per HTML context.
+2. Even within the attribute, CSS declarations can trigger out-of-policy behavior.
+3. `username` also requires HTML text encoding when inserted into HTML source.
 
-Quy trình phù hợp với server template:
+Proper workflow for server templates:
 
 ```text
 raw style input
   -> CSS parse + allowlist + canonical serializer
-  -> HTML attribute encoding trong template engine
+  -> HTML attribute encoding in template engine
   -> browser HTML parser
   -> browser CSS parser
 ```
 
-Nếu dùng frontend DOM API, có thể bỏ hẳn việc tạo HTML string:
+With frontend DOM APIs, avoid building HTML strings entirely:
 
 ```javascript
 const label = document.createElement("span");
 label.textContent = username;
 
-// Giá trị style đã được parse/validate trước đó theo policy;
-// không cho client chọn nguyên set of CSS declarations.
+// Style value already parsed/validated per policy;
+// never let clients pick an arbitrary set of CSS declarations.
 label.style.setProperty("color", validatedColor);
 container.appendChild(label);
 ```
 
-Đừng dùng `setAttribute("style", rawCss)` hoặc `element.style.cssText = rawCss` cho input không tin cậy chỉ để “bỏ qua HTML escaping”; những API đó vẫn cho **CSS declaration source** được phân tích.
+Never use `setAttribute("style", rawCss)` or `element.style.cssText = rawCss` on untrusted input just to "skip HTML escaping"; those APIs still parse **CSS declaration source**.
 
-## 12. JavaScript CSSOM: áp typed style không cần sanitizer tổng quát
+## 12. JavaScript CSSOM: Applying Typed Styles Without a General Sanitizer
 
-Một API hỗ trợ giao diện cá nhân có thể nhận:
+An API supporting personal styling can accept:
 
 ```json
 {
@@ -486,14 +486,14 @@ Frontend:
 function requireHexColor(value) {
   if (typeof value !== "string"
       || !/^#[0-9a-fA-F]{6}$/.test(value)) {
-    throw new TypeError("Màu không hợp lệ");
+    throw new TypeError("Invalid color");
   }
   return value.toLowerCase();
 }
 
 function requireFontSize(value) {
   if (!Number.isInteger(value) || value < 12 || value > 20) {
-    throw new RangeError("Cỡ chữ ngoài phạm vi");
+    throw new RangeError("Font size out of range");
   }
   return value;
 }
@@ -502,59 +502,59 @@ function applyAppearance(element, config) {
   const color = requireHexColor(config.accentColor);
   const fontSize = requireFontSize(config.fontSizePx);
 
-  // Property names là hằng của ứng dụng.
+  // Property names are application constants.
   element.style.setProperty("color", color);
   element.style.setProperty("font-size", String(fontSize) + "px");
 }
 ```
 
-Ở đây:
+Here:
 
-- Không có CSS source do người dùng gửi.
-- Tên property được code quyết định.
-- Giá trị có format/miền rõ ràng.
-- CSSOM xử lý từng property, giảm nguy cơ một string được parse thành nhiều declaration.
-- Không dùng regex để “sanitize CSS tổng quát”; regex chỉ **validate một kiểu dữ liệu rất hẹp** là mã màu hex.
-- Nếu muốn nhiều lựa chọn style, dùng **mapping allowlist** từ tên nghiệp vụ tới hàm setter cụ thể.
+- There is no user-submitted CSS source.
+- Property names are chosen by code.
+- Values have explicit formats/ranges.
+- CSSOM sets individual properties, reducing the chance of one string parsing into multiple declarations.
+- Regex is not used to "generally sanitize CSS"; it validates a **very narrow data type** (hex color codes).
+- For multiple style options, use an **allowlist mapping** from business names to specific setter functions.
 
-**Lưu ý:** `style.setProperty(propertyName, value)` không phải một cơ chế bảo mật đủ nếu `propertyName` và `value` đều lấy raw từ request. CSS parser có thể chặn một số value malformed, nhưng vẫn có hàng loạt property hợp lệ có tác động không được phép.
+**Note:** `style.setProperty(propertyName, value)` is not a sufficient security boundary if both `propertyName` and `value` come raw from requests. The CSS parser may block malformed values, yet numerous valid properties still produce unpermitted effects.
 
-## 13. CSS.escape() và CSS.supports() không phải sanitizer
+## 13. `CSS.escape()` and `CSS.supports()` Are Not Sanitizers
 
-### CSS.escape()
+### `CSS.escape()`
 
-`CSS.escape(value)` dành cho **một CSS identifier**, ví dụ khi tạo selector tìm phần tử theo ID:
+`CSS.escape(value)` escapes a **CSS identifier**, such as building a selector to look up an element by ID:
 
 ```javascript
 const node = document.querySelector("#" + CSS.escape(userId));
 ```
 
-Nó **không** bảo vệ an toàn cho:
+It does **not** make these safe:
 
-- Nguyên một CSS rule hoặc stylesheet.
-- Nhiều declarations ngăn bằng `;`.
-- CSS string literal được đặt giữa dấu nháy.
-- URL bên trong `url()`.
-- Tên property/value tự do, at-rule hoặc toàn selector structure.
+- A full CSS rule or stylesheet.
+- Multiple declarations separated by `;`.
+- CSS string literals inside quotes.
+- URLs inside `url()`.
+- Arbitrary property names/values, at-rules, or full selector structures.
 
-Nếu chỉ cần truy cập ID, `document.getElementById(userId)` thậm chí tránh tạo selector text.
+When looking up an ID, `document.getElementById(userId)` avoids constructing selector strings altogether.
 
-### CSS.supports()
+### `CSS.supports()`
 
-`CSS.supports("color", candidate)` có thể cho biết browser **hiểu và hỗ trợ** một property/value. Nó **không** cho biết:
+`CSS.supports("color", candidate)` reports whether the browser **parses and supports** a property/value. It does **not** tell you:
 
-- User có quyền thay property hay không;
-- Giá trị có thuộc format/màu/size mà ứng dụng cho phép không;
-- Một URL, layout, animation hoặc giá trị ngoài policy có nguy cơ gây tác động hay không;
-- Tất cả browser/renderer sẽ diễn giải giống nhau hay không.
+- Whether the user is authorized to change that property;
+- Whether the value matches the app's allowed formats/colors/sizes;
+- Whether an out-of-policy URL, layout, animation, or value poses a risk;
+- Whether all browsers/renderers interpret it identically.
 
-Ví dụ `display: none` là CSS hợp lệ nhưng thường phải bị cấm nếu người dùng chỉ được chọn màu chữ.
+For instance, `display: none` is valid CSS yet normally must be forbidden if users may only pick text colors.
 
-**Không thay sanitizer bằng một vòng lặp “nếu CSS.supports trả true thì cho qua”**. API đó kiểm tra mức hỗ trợ cú pháp, không phải chính sách bảo mật.
+**Never replace a sanitizer with "if `CSS.supports` returns true, allow it."** That API checks syntax support, not security policy.
 
-## 14. Selector policy: vì sao sanitize declarations thôi chưa đủ
+## 14. Selector Policies: Sanitizing Declarations Alone Is Not Enough
 
-Với **toàn bộ stylesheet**, một selector ngoài phạm vi có thể tác động tới thành phần không liên quan:
+In a **full stylesheet**, an out-of-scope selector can affect unrelated elements:
 
 ```css
 .invoice-preview .note {
@@ -562,7 +562,7 @@ Với **toàn bộ stylesheet**, một selector ngoài phạm vi có thể tác 
 }
 ```
 
-Đây có thể là selector được mong muốn trong preview. Nhưng nếu client được đặt:
+That may be the intended preview selector. Yet if the client can write:
 
 ```css
 body, .security-warning, button {
@@ -570,19 +570,19 @@ body, .security-warning, button {
 }
 ```
 
-thì thay đổi giao diện có thể ảnh hưởng toàn trang, kể cả các nút/cảnh báo không thuộc quyền tùy chỉnh.
+style changes can hit the entire page, including buttons and warnings outside customization rights.
 
-**Selector scoping** phải là một phần của policy khi sản phẩm chấp nhận stylesheet không tin cậy:
+**Selector scoping** must be part of the policy whenever accepting untrusted stylesheets:
 
-1. Xác định chính xác **root** được phép style, ví dụ một subtree preview.
-2. Dùng selector parser/AST; không chỉ kiểm tra raw selector bắt đầu bằng `.preview`.
-3. Cấm selector chọn ngoài root, selector list có nhánh ngoài root, combinator hoặc pseudo không được policy hỗ trợ.
-4. Quy định rõ có cho phép `:is()`, `:where()`, `:has()`, `:not()`, `:host`, `::part`, `::slotted` hoặc attribute selectors không.
-5. Nếu hỗ trợ CSS nesting, bảo đảm **mọi nested rule** được kiểm tra theo đúng phạm vi cuối cùng.
-6. Không cho phép selectors tham chiếu trạng thái/thuộc tính nhạy cảm của DOM ngoài phạm vi.
-7. Thay vì “prefix mọi selector bằng một class” thủ công, có thể chỉ cho phép **một tập selector token đã định nghĩa**.
+1. Define the exact permitted **root**, such as a preview subtree.
+2. Use a selector parser/AST; never merely check whether raw selector strings start with `.preview`.
+3. Disallow selectors targeting outside the root, selector lists with out-of-root branches, or unsupported combinators/pseudos.
+4. Decide explicitly whether `:is()`, `:where()`, `:has()`, `:not()`, `:host`, `::part`, `::slotted`, or attribute selectors are allowed.
+5. If CSS nesting is supported, ensure **every nested rule** is checked against its final resolved scope.
+6. Disallow selectors querying sensitive DOM state/attributes outside scope.
+7. Instead of manually "prefixing every selector with a class," consider allowing only **a predefined set of selector tokens**.
 
-Ví dụ một registry rất hẹp:
+Example of a very narrow registry:
 
 ```json
 {
@@ -591,34 +591,34 @@ Ví dụ một registry rất hẹp:
 }
 ```
 
-Ứng dụng ánh xạ `target="note"` sang selector cố định `.invoice-preview .note`. Nó không nhận raw selector và vì vậy không phải giải quyết toàn bộ selector grammar.
+The app maps `target="note"` to the fixed selector `.invoice-preview .note`. It never takes raw selectors, avoiding the need to parse full selector grammar.
 
-**Scoping bằng selector không phải isolation bảo mật tuyệt đối.** Cascade, kế thừa CSS, pseudo-element, custom property và các cơ chế Shadow DOM có những ngoại lệ/đường tương tác cần được kiểm tra. Với user-authored stylesheet nhiều khả năng, một document/iframe cách ly ở origin riêng có thể phù hợp hơn.
+**Selector scoping is not absolute security isolation.** Cascade, CSS inheritance, pseudo-elements, custom properties, and Shadow DOM mechanisms have edge interactions that must be tested. For rich user-authored stylesheets, an isolated document/iframe on a separate origin may be more appropriate.
 
-## 15. At-rules: quyết định rõ được phép gì
+## 15. At-Rules: Explicitly Decide What Is Permitted
 
-CSS không chỉ có các rule với selector. **At-rules** có thể có ảnh hưởng đặc biệt:
+CSS includes more than selector rules. **At-rules** can carry special capabilities:
 
-| At-rule/nhóm | Khả năng | Chính sách thường cân nhắc |
+| At-rule / group | Capability | Typical policy consideration |
 | --- | --- | --- |
-| `@import` | Nạp stylesheet khác | Thường cấm với CSS không tin cậy |
-| `@font-face` | Định nghĩa font và URL resource | Cấm hoặc chỉ dùng font registry được phê duyệt |
-| `@keyframes` | Animation có thể tốn tài nguyên | Cấm nếu chỉ cần style tĩnh |
-| `@media` | Rule theo môi trường/kích thước viewport | Chỉ hỗ trợ khi parser/policy xử lý nested rules |
-| `@supports` | Rule theo tính năng browser | Không tự biến nội dung bên trong thành an toàn |
-| `@container` | Rule theo container | Cần kiểm tra selector/declaration bên trong |
-| `@layer` | Thay quan hệ ưu tiên cascade | Chỉ cho phép khi có lý do rõ |
-| `@property` | Đăng ký kiểu custom property | Không cho phép nếu ngoài yêu cầu |
-| `@scope` | Quy định phạm vi style | Không thay việc kiểm tra root đáng tin |
-| CSS nesting và extension | Sinh cấu trúc rule sâu | Đặt giới hạn và hỗ trợ parser chính xác |
+| `@import` | Loads another stylesheet | Usually forbidden in untrusted CSS |
+| `@font-face` | Defines fonts and resource URLs | Forbidden or restricted to approved font registries |
+| `@keyframes` | Animations that can consume resources | Forbid if only static styles are needed |
+| `@media` | Environment/viewport-conditional rules | Support only if parser/policy checks nested rules |
+| `@supports` | Browser-feature-conditional rules | Does not make inner contents safe |
+| `@container` | Container-conditional rules | Inner selectors/declarations still need inspection |
+| `@layer` | Alters cascade priority relationships | Allow only with clear justification |
+| `@property` | Registers custom property types | Disallow unless required |
+| `@scope` | Defines style scope | Does not replace verifying trusted roots |
+| CSS nesting and extensions | Creates deep rule structures | Cap depth and ensure accurate parser support |
 
-Một ứng dụng dùng sanitizer cho **inline declarations** thường có thể **từ chối tất cả at-rules**. Với standalone stylesheet, đừng chấp nhận `@media` chỉ vì bản thân nó trông vô hại: mọi rule **bên trong** vẫn cần kiểm tra.
+An app sanitizing **inline declarations** can usually **reject all at-rules**. For standalone stylesheets, never allow `@media` just because the outer rule looks harmless: every rule **inside** still requires validation.
 
-Quy tắc an toàn cho tình huống cần nhiều theme: **không cho tenant soạn at-rule**, mà chọn một trong các stylesheet đã được đội phát triển review.
+A safe approach for multi-theme support: **do not let tenants author at-rules**; select among developer-reviewed stylesheets instead.
 
-## 16. URL trong CSS: parse, giới hạn và kiểm tra resource policy
+## 16. URLs in CSS: Parse, Bound, and Check Resource Policy
 
-Một URL CSS có thể xuất hiện ở nhiều nơi như `background-image`, `@import`, `@font-face`, `list-style-image`, `cursor` hoặc bên trong các hàm phức tạp.
+CSS URLs can appear in many places such as `background-image`, `@import`, `@font-face`, `list-style-image`, `cursor`, or inside complex functions.
 
 ```css
 .card {
@@ -626,40 +626,40 @@ Một URL CSS có thể xuất hiện ở nhiều nơi như `background-image`, 
 }
 ```
 
-Nếu ứng dụng cho phép URL động, một sanitizer cần nhiều hơn là “xóa chuỗi `javascript:`”:
+If an app allows dynamic URLs, a sanitizer needs far more than "stripping `javascript:`":
 
-1. **Xác định property nào được phép nhận URL.** Với rich text chỉ đổi màu, tốt nhất là **không cho URL** trong CSS.
-2. **Phân tích CSS token/function** để xác định chính xác URL, kể cả quoted/unquoted và escape. Không dùng regex chỉ tìm `url(`.
-3. Parse URL bằng URL parser phù hợp với **base URL thực tế** khi render; URL tương đối có thể đổi đích tùy document.
-4. Chỉ cho những scheme cần thiết (ví dụ HTTPS), origin/hostname/path hoặc **asset ID do server cấp**.
-5. Kiểm tra redirect, CDN mapping, authentication/tenant scope và chính sách cache khi dữ liệu nhạy cảm.
-6. Từ chối protocol không cần như `file:`, `data:`, `blob:` theo yêu cầu (không mặc định chúng an toàn hoặc nguy hiểm trong mọi context).
-7. Nếu rendering diễn ra **ở server** như PDF generator, hạn chế network/file của worker để tránh SSRF hoặc local file access.
-8. Giới hạn số URL, kích thước resource, timeout và tổng thời gian render.
-9. Kiểm tra CSP browser phù hợp với loại tài nguyên (`style-src`, `img-src`, `font-src`).
-10. Chỉ serialize output CSS URL từ kết quả parse/validation đã phê duyệt, không ghép raw URL vào `url(...)`.
+1. **Decide which properties may accept URLs.** For color-only rich text, **disallow URLs** in CSS altogether.
+2. **Parse CSS tokens/functions** to extract URLs accurately, covering quoted/unquoted forms and escapes. Never use regexes matching only `url(`.
+3. Parse URLs with a parser matching the **actual base URL** at render time; relative URLs change targets by document.
+4. Permit only required schemes (e.g., HTTPS), origins/hostnames/paths, or **server-issued asset IDs**.
+5. Verify redirects, CDN mappings, auth/tenant scopes, and cache policies for sensitive data.
+6. Reject unneeded protocols such as `file:`, `data:`, `blob:` per requirements (never assume they are universally safe or unsafe in every context).
+7. If rendering occurs **server-side** (such as PDF generation), restrict worker network/file access to prevent SSRF or local file reads.
+8. Cap URL counts, resource sizes, timeouts, and total render time.
+9. Verify browser CSP matches resource types (`style-src`, `img-src`, `font-src`).
+10. Serialize CSS URL output strictly from approved parse/validation results—never concatenate raw URLs into `url(...)`.
 
-**URL được escape đúng CSS vẫn có thể trỏ tới origin ngoài policy.** Encoding giữ cú pháp; URL policy kiểm soát **đích và hành vi**.
+**A properly CSS-escaped URL can still point to an out-of-policy origin.** Escaping preserves syntax; URL policy controls **destination and behavior**.
 
-### Vì sao asset ID thường tốt hơn URL?
+### Why Asset IDs Are Often Better Than URLs
 
-Thay vì:
+Instead of:
 
 ```json
 { "backgroundUrl": "https://anywhere.example.test/image.png" }
 ```
 
-chỉ nhận:
+accept only:
 
 ```json
 { "backgroundAssetId": "asset-123" }
 ```
 
-Server kiểm tra asset thuộc người dùng/tenant, loại nội dung được phép, rồi ánh xạ sang URL nội bộ/CDN đã kiểm soát. Khi đó CSS value được sinh từ cấu hình đáng tin, không cần cho user tạo một chuỗi `url(...)` bất kỳ.
+The server checks that the asset belongs to the user/tenant and has an allowed content type, then maps it to a controlled internal/CDN URL. CSS values are built from trusted configuration without letting users supply arbitrary `url(...)` strings.
 
-## 17. CSS custom properties và var(): kiểm tra cả điểm tiêu thụ
+## 17. CSS Custom Properties and `var()`: Check Consumption Sites Too
 
-Custom property có dạng:
+Custom properties look like:
 
 ```css
 .card {
@@ -668,64 +668,64 @@ Custom property có dạng:
 }
 ```
 
-Dễ xuất hiện lập luận “giá trị nằm trong `--accent` nên không phải CSS source”. Trên thực tế, custom property có thể lưu một dãy CSS token và được tiêu thụ trong **property khác**. Nếu cho input tùy ý:
+It is tempting to argue "the value sits in `--accent`, so it isn't CSS source." In reality, custom properties can store arbitrary CSS token sequences consumed in **other properties**. If arbitrary input is allowed:
 
 ```javascript
 card.style.setProperty("--user-value", rawCssValue);
 ```
 
-thì cần biết `--user-value` được dùng vào đâu. Nếu một chỗ dùng nó cho `background-image`, chính sách khác với khi chỉ dùng cho `color`.
+you must know everywhere `--user-value` is used. If one rule uses it in `background-image`, the policy differs from using it only in `color`.
 
-**Quy tắc:**
+**Rules:**
 
-- Chỉ cho phép custom property có tên cố định đã review.
-- Validate **giá trị theo kiểu của điểm tiêu thụ**, không chỉ theo tên bắt đầu bằng `--`.
-- Không coi `var()` là parameter binding kiểu prepared statement.
-- Cấm hoặc giới hạn `var()`/`env()` trong CSS không tin cậy nếu policy không hỗ trợ theo dõi giá trị.
-- Test fallback và giá trị kế thừa từ ancestor; custom property có thể chịu ảnh hưởng của cascade.
-- Không cho client điều khiển những custom property dùng cho security warning, visibility hoặc layout ngoài phạm vi.
+- Allow only fixed, reviewed custom property names.
+- Validate **values per the consuming property's type**, not merely because the name starts with `--`.
+- Never treat `var()` like SQL prepared-statement binding.
+- Forbid or restrict `var()`/`env()` in untrusted CSS unless the policy tracks resolved values.
+- Test fallbacks and inherited ancestor values; custom properties follow the cascade.
+- Never let clients control custom properties used for security warnings, visibility, or out-of-scope layout.
 
-Một cách đơn giản cho đổi theme là **typed color value → CSSOM `setProperty("--accent", validatedHexColor)`**. Nếu domain chỉ cho màu hex, không cần nhận toàn bộ CSS declaration list.
+A clean pattern for theme colors is **typed color value → CSSOM `setProperty("--accent", validatedHexColor)`**. When only hex colors are allowed, parsing full CSS declaration lists is unnecessary.
 
-## 18. HTML sanitizer và CSS sanitizer phải phối hợp
+## 18. HTML Sanitizers and CSS Sanitizers Must Coordinate
 
-Với rich HTML:
+For rich HTML:
 
 ```html
-<p style="color: #225588">Xin chào</p>
+<p style="color: #225588">Hello</p>
 ```
 
-Một **HTML sanitizer** có thể quyết định giữ hay bỏ tag `p` và attribute `style`. Nếu cho phép `style`, còn cần chính sách xử lý **giá trị CSS bên trong**. Không thể suy luận thư viện HTML sanitizer nào cũng phân tích, whitelist và canonicalize đầy đủ mọi CSS property/value.
+An **HTML sanitizer** decides whether to keep or strip the `p` tag and `style` attribute. If `style` is kept, a policy must also process **the CSS value inside**. Never assume an arbitrary HTML sanitizer fully parses, allowlists, and canonicalizes every CSS property/value.
 
-Lựa chọn an toàn thường là:
+Typical safe options:
 
-1. Chỉ cho tags cần thiết: `p`, `strong`, `em`, `ul`, `li`...
-2. **Bỏ hoàn toàn `style` attribute và `<style>` element** nếu nghiệp vụ không cần CSS tùy chỉnh.
-3. Thay tính năng “màu chữ” bằng **class token** từ editor có schema rồi render class được review.
-4. Nếu bắt buộc giữ inline style, chạy **CSS declaration-list sanitizer chuyên biệt** trên mỗi attribute `style` được giữ.
-5. Nếu cho phép `<style>`, cần **stylesheet sanitizer** và chính sách parser HTML raw-text riêng; tốt nhất tách nguồn template/stylesheet.
-6. Kiểm tra `href`, `src`, `srcset` và các URL trong HTML **riêng** với CSS URL.
-7. Không tự viết một regex “xóa `onerror` và `javascript:`” thay cho HTML sanitizer.
+1. Allow only necessary tags: `p`, `strong`, `em`, `ul`, `li`...
+2. **Strip `style` attributes and `<style>` elements completely** if custom CSS is unneeded.
+3. Replace "text color" features with schema-backed **class tokens** from the editor mapped to reviewed classes.
+4. If inline styles must be retained, run a **dedicated CSS declaration-list sanitizer** on every kept `style` attribute.
+5. If `<style>` is allowed, a **stylesheet sanitizer** and raw-text HTML parser policy are required; separating templates/stylesheets is usually better.
+6. Validate HTML `href`, `src`, `srcset`, and URLs **separately** from CSS URLs.
+7. Never write a regex to "strip `onerror` and `javascript:`" in place of an HTML sanitizer.
 
-### Một lỗi tích hợp thường gặp
+### Common Integration Mistake
 
 ```text
-HTML sanitizer giữ attribute style
+HTML sanitizer keeps style attribute
     ↓
-Ứng dụng nghĩ HTML đã "sạch"
+App assumes HTML is "clean"
     ↓
-Browser CSS parser nhận value tự do
+Browser CSS parser receives free-form value
     ↓
-Rule/value có tác dụng ngoài policy
+Rule/value triggers out-of-policy effect
 ```
 
-Giải pháp là **kiểm tra cấu hình sanitizer và output thực tế**, không chỉ kiểm tra tên thư viện đã được cài.
+The fix is **inspecting sanitizer configuration and actual output**, not merely checking that a sanitizer library is installed.
 
-Ngược lại, một CSS sanitizer tốt cũng **không thay được HTML sanitization**: HTML còn event handlers, script tags, URL attributes, DOM clobbering, namespace SVG/MathML và những bề mặt khác.
+Conversely, a strong CSS sanitizer **does not replace HTML sanitization**: HTML still involves event handlers, script tags, URL attributes, DOM clobbering, SVG/MathML namespaces, and other surfaces.
 
-## 19. <style> là HTML raw-text context: không ghép source tùy ý
+## 19. `<style>` Is an HTML Raw-Text Context: Never Concatenate Arbitrary Source
 
-Một stylesheet khi được chèn vào `<style>` nằm trong một **HTML raw-text element**:
+A stylesheet embedded in `<style>` sits inside an **HTML raw-text element**:
 
 ```html
 <style>
@@ -733,200 +733,200 @@ Một stylesheet khi được chèn vào `<style>` nằm trong một **HTML raw-
 </style>
 ```
 
-Nếu ứng dụng dựng HTML string:
+If an application builds an HTML string:
 
 ```javascript
-// RỦI RO: CSS source do client kiểm soát được nhúng vào HTML raw-text.
+// RISKY: client-controlled CSS source embedded in HTML raw-text.
 const html = "<style>" + userProvidedCss + "</style>";
 ```
 
-thì có một ranh giới quan trọng: **HTML parser có thể nhận một chuỗi kết thúc style element trong nội dung trước khi CSS parser xử lý**. Không thể chỉ dựa vào một hàm escape token CSS để khẳng định đã bảo vệ HTML raw-text context.
+there is a crucial boundary: **the HTML parser may encounter a closing style-element sequence inside the content before the CSS parser ever sees it**. One cannot rely solely on a CSS token escaper to claim the HTML raw-text context is safe.
 
-Thiết kế tốt hơn:
+Better design:
 
-- Không cho user gửi CSS source nếu chỉ cần theme.
-- Giữ stylesheet do server đóng gói/duyệt, chọn bằng enum/ID đã phân quyền.
-- Nếu có user-authored CSS, **không ghép raw source vào HTML template**; cần hệ thống sanitizer/serializer phù hợp cả HTML và CSS, cân nhắc stylesheet độc lập với namespace và quyền rõ.
-- Với nội dung có rủi ro cao, render trong **document được cách ly** với origin/network policy phù hợp.
-- Kiểm thử chính HTML parser và DOM cuối, không chỉ AST CSS.
+- Disallow user-submitted CSS source if only themes are needed.
+- Keep server-bundled/approved stylesheets selected via authorized enum/ID.
+- If user-authored CSS exists, **never concatenate raw source into HTML templates**; use coordinated HTML/CSS sanitization/serialization, or consider separate stylesheets with clear namespacing and permissions.
+- For high-risk content, render inside an **isolated document** with appropriate origin/network policies.
+- Test the real HTML parser and final DOM, not only the CSS AST.
 
-**Một CSS AST “hợp lệ” không tự chứng minh nội dung an toàn để nội suy trực tiếp vào mọi HTML context.**
+**A "valid" CSS AST does not prove the text is safe to interpolate directly into every HTML context.**
 
-## 20. CSP và network policy: defense in depth
+## 20. CSP and Network Policies: Defense in Depth
 
-**Content Security Policy** có thể giảm khả năng tải style/resource ngoài nguồn được phép:
+**Content Security Policy** can curb loading styles/resources from unauthorized origins:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; object-src 'none'
 ```
 
-Với browser hỗ trợ, có thể tách chính sách qua `style-src-elem` và `style-src-attr` khi cần. Chính sách thực tế phải xem cách framework áp inline style, nonce/hash, CSSOM, external stylesheet và browser compatibility.
+In supporting browsers, policies can be split via `style-src-elem` and `style-src-attr` as needed. Actual policies must account for how frameworks apply inline styles, nonces/hashes, CSSOM, external stylesheets, and browser compatibility.
 
-CSP là lớp bổ sung, **không phải CSS sanitizer**:
+CSP is an additional layer, **not a CSS sanitizer**:
 
-- Nếu source CSS không tin cậy được đặt **ngay trong một stylesheet được cho phép**, CSP không quyết định các rule đó có đổi layout hoặc ẩn cảnh báo hay không.
-- CSP có thể giảm request tài nguyên tới origin lạ, nhưng không thay **URL policy, asset authorization hoặc network sandbox của server-side renderer**.
-- Một số cách render nội dung HTML/CSS như email client hoặc PDF generator có cơ chế khác browser thông thường.
-- Nới `'unsafe-inline'` chỉ để “cho qua lỗi” có thể làm suy yếu chính sách; phải đánh giá threat model, reporting và đường render thật.
-- CSP không tự quyết định user A có quyền chỉnh theme của tenant B.
+- If untrusted CSS source lands **inside an allowed stylesheet**, CSP cannot judge whether those rules distort layout or hide warnings.
+- CSP can curtail resource requests to unknown origins, yet does not replace **URL policies, asset authorization, or server-side renderer network sandboxes**.
+- Non-browser renderers such as email clients or PDF generators behave differently from standard browsers.
+- Loosening `'unsafe-inline'` just to "silence errors" weakens policy; evaluate threat models, reporting, and real rendering paths first.
+- CSP never decides whether user A is permitted to edit tenant B's theme.
 
-Có thể triển khai CSP qua Report-Only để quan sát vi phạm, sau đó enforce khi tương thích, nhưng **việc thiếu CSP violations không chứng minh CSS đã an toàn**.
+Deploy CSP via Report-Only to observe violations before enforcing, yet remember **the absence of CSP violations does not prove CSS is safe**.
 
-## 21. CSS injection có tác động gì nếu không chạy JavaScript?
+## 21. What Impact Can CSS Injection Have Without JavaScript Execution?
 
-Một quan niệm sai phổ biến là “CSS không thực thi JavaScript trong browser hiện đại nên không cần sanitizer”. Thực tế CSS vẫn có thể tạo hậu quả:
+A common misconception is "CSS doesn't execute JavaScript in modern browsers, so no sanitizer is needed." In practice, CSS still creates significant consequences:
 
-| Khả năng bị điều khiển | Tác động | Biện pháp |
+| Controllable capability | Impact | Control |
 | --- | --- | --- |
-| Layout/visibility | Che cảnh báo, nút xác nhận, thông tin quan trọng | Property/selector allowlist |
-| Overlay/UI redressing | Tạo vùng chồng lớp hoặc làm lệch tương tác | Cấm position/z-index/pointer-events ngoài nhu cầu |
-| Network resource loading | Tải image/font/stylesheet bên ngoài | URL/resource policy, CSP/network isolation |
-| Dò trạng thái qua selector + URL | Trong một số tình huống DOM và browser phù hợp, tạo request phụ thuộc selector match | Giới hạn selector, URL, không expose DOM nhạy cảm |
-| Content presentation | Đổi nội dung hiển thị qua pseudo-element/content | Cấm `content` nếu không cần |
-| Resource exhaustion | Nhiều rule, selector phức tạp, animation hoặc ảnh lớn | CSS size/AST quotas, worker limits |
-| Lộ dữ liệu giữa tenant | Stylesheet/render/caches của tenant này bị dùng cho tenant khác | Object authorization và cache scoping |
-| Downstream SSRF | PDF/email renderer tải URL hoặc file | Server-side network/file sandbox |
+| Layout/visibility | Hiding warnings, confirm buttons, critical notices | Property/selector allowlists |
+| Overlay/UI redressing | Creating overlays or misdirecting clicks | Disallow unneeded `position`/`z-index`/`pointer-events` |
+| Network resource loading | Loading external images/fonts/stylesheets | URL/resource policy, CSP/network isolation |
+| State probing via selectors + URLs | In suitable DOM/browser conditions, issuing selector-matched requests | Limit selectors, URLs; avoid exposing sensitive DOM |
+| Content presentation | Altering displayed text via pseudo-elements/`content` | Forbid `content` when unneeded |
+| Resource exhaustion | Excessive rules, complex selectors, heavy animations/images | CSS size/AST quotas, worker budgets |
+| Cross-tenant data exposure | Stylesheets/renders/caches from one tenant served to another | Object authorization and cache scoping |
+| Downstream SSRF | PDF/email renderers fetching URLs or files | Server-side network/file sandbox |
 
-**CSS injection ≠ XSS trong mọi trường hợp.** XSS liên quan đến việc thực thi script ngoài ý định trong security context của trang; CSS injection có thể dẫn tới UI manipulation, tải tài nguyên, side channels hoặc góp phần vào chuỗi khai thác. Nếu dữ liệu CSS phá được ranh giới HTML `style`/`<style>`, nguy cơ HTML injection/XSS có thể xuất hiện qua một parser khác.
+**CSS injection != XSS in all cases.** XSS involves unintended script execution in the page's security context; CSS injection can cause UI manipulation, resource loading, side channels, or assist exploit chains. If CSS data breaks out of HTML `style`/`<style>` boundaries, HTML injection/XSS can still arise via a different parser.
 
-Không nên đánh giá rủi ro chỉ bằng câu hỏi “có chạy alert() không?”. Cần xem **dữ liệu nào bị lộ, thành phần nào bị ảnh hưởng và request nào được browser/renderer phát ra**.
+Never evaluate risk merely by asking "does `alert()` run?". Assess **what data can leak, which UI components are affected, and which requests browsers/renderers emit**.
 
-## 22. Isolation khi doanh nghiệp thật sự cần user-authored stylesheet
+## 22. Isolation When Business Logic Genuinely Needs User-Authored Stylesheets
 
-Một số sản phẩm như website builder hoặc trình tạo báo cáo có nhu cầu cho người dùng soạn CSS. Khi không thể giảm thành theme token, cần cân nhắc **cô lập môi trường render**.
+Products like website builders or report designers may require letting users write CSS. When requirements cannot be reduced to theme tokens, consider **isolating the rendering environment**.
 
-Các lựa chọn tùy threat model:
+Options depending on threat model:
 
-- **Subtree với policy selector nghiêm ngặt:** phù hợp CSS rất hạn chế, nhưng phải kiểm tra cascade, inheritance, pseudo/at-rule và parser thực.
-- **Shadow DOM:** có thể giới hạn phạm vi một số stylesheet, nhưng không phải boundary bảo mật tuyệt đối; `:host`, `::part`, `::slotted` và custom properties có những tương tác cần đánh giá.
-- **Sandboxed iframe:** có thể giúp tách document/DOM/interaction, nhưng cần kiểm soát `sandbox` flags, origin, postMessage, frame policy, resource loading và quyền parent/child. Không đặt tổ hợp flags làm mất ý nghĩa isolation mà không đánh giá.
-- **Separate origin:** tách preview không tin cậy khỏi origin có cookies/tokens hoặc dữ liệu nhạy cảm; dùng channel giao tiếp có kiểm tra origin và message schema.
-- **Server-side render worker:** xử lý HTML/CSS/PDF trong process/container/VM riêng với network deny-by-default, filesystem mount hạn chế, timeout, CPU/RAM/output quotas, không mang app credentials.
-- **Approval/version:** chỉ publish CSS đã được xét duyệt theo policy; lưu nội dung/version/hash, có đường thu hồi.
+- **Strict selector-scoped subtree:** works for very limited CSS, yet still requires verifying cascade, inheritance, pseudos/at-rules, and real parsers.
+- **Shadow DOM:** limits scope of some stylesheets, yet is not a watertight security boundary; `:host`, `::part`, `::slotted`, and custom properties introduce interactions requiring review.
+- **Sandboxed iframe:** helps separate document/DOM/interaction, yet requires governing `sandbox` flags, origins, `postMessage`, frame policies, resource loads, and parent/child access. Never enable flag combinations that defeat isolation without review.
+- **Separate origin:** isolates untrusted previews from origins holding sensitive cookies/tokens or data; communicate over origin- and schema-checked channels.
+- **Server-side render worker:** renders HTML/CSS/PDF inside dedicated processes/containers/VMs with deny-by-default networking, restricted filesystem mounts, timeouts, CPU/RAM/output quotas, and zero app credentials.
+- **Approval/versioning:** publish only policy-reviewed CSS; store content/version/hash with revocation support.
 
-Cô lập không chữa một stylesheet bất hợp lệ hoặc làm CSS trở thành “an toàn về UX”. Nó **giảm tác động** nếu chính sách CSS bị bỏ sót hoặc engine có bug.
+Isolation does not repair an invalid stylesheet or make CSS "UX-safe." It **limits blast radius** if a CSS policy has a gap or an engine has a bug.
 
-## 23. Email và PDF renderer: policy phải theo đích sử dụng
+## 23. Email and PDF Renderers: Policies Must Match Target Environments
 
-Một HTML fragment được hiển thị trong browser có thể được chuyển sang **email** hoặc **PDF**. Đây là các môi trường với trình phân tích và quyền tài nguyên khác:
+An HTML fragment rendered in a browser may also be sent to **email** or **PDF**. These environments use different parsers and possess different resource privileges:
 
 ### Email
 
-- Email client hỗ trợ CSS khác nhau; có thể bỏ hoặc diễn giải khác một số property/selector.
-- Inline styles thường được dùng vì tương thích, nhưng điều đó không có nghĩa chấp nhận CSS do user viết tùy ý.
-- URL image/font ngoài ý định có thể liên quan theo dõi và quyền riêng tư người nhận.
-- Nếu chỉ cần mẫu thông báo, nên có **template được review + theme tokens**; không cho sender chèn stylesheet đầy đủ.
+- Email clients vary in CSS support and may drop or misinterpret properties/selectors.
+- Inline styles are common for compatibility, yet that does not justify accepting arbitrary user-written CSS.
+- Unintended image/font URLs create recipient tracking and privacy risks.
+- For notification templates, use **reviewed templates + theme tokens**; never let senders inject full stylesheets.
 
 ### PDF/HTML-to-PDF
 
-- Renderer có thể chạy trên server có quyền file/network; CSS `url()` và HTML resource URLs cần **network/file policy**.
-- Không cho renderer tải resource từ internal IP/service hoặc đường file tùy ý chỉ vì input đã qua một CSS parser.
-- Giới hạn thời gian, dung lượng ảnh/font, số trang, số node, bộ nhớ và số job đồng thời.
-- Đầu ra PDF có thể chứa link/resource/action tùy công cụ; cần kiểm tra output theo yêu cầu.
-- Renderer và version cụ thể có thể hiểu CSS khác browser; test bằng chính engine triển khai.
+- Renderers often run on servers with file/network access; CSS `url()` and HTML resource URLs require **network/file policies**.
+- Never let a renderer fetch internal IPs/services or arbitrary file paths merely because input passed a CSS parser.
+- Cap execution time, image/font sizes, page counts, node counts, memory, and concurrent jobs.
+- PDF outputs can contain links/resources/actions depending on the tool; inspect generated PDFs per requirements.
+- Specific renderers and versions interpret CSS differently from browsers; test against the exact deployed engine.
 
-Một CSS sanitizer chỉ cho `color`/`font-size` có thể phù hợp email cơ bản. Nếu sản phẩm cần in biểu đồ/tài liệu phức tạp, dùng stylesheet trusted hoặc PDF library chuyên dụng thường dễ bảo vệ hơn chạy CSS tùy ý trên worker có nhiều quyền.
+A CSS sanitizer permitting only `color`/`font-size` may suit basic email. If the product must print complex charts/reports, trusted stylesheets or dedicated PDF libraries are far easier to secure than running arbitrary CSS on a privileged worker.
 
-## 24. Authorization, provenance và second-order CSS injection
+## 24. Authorization, Provenance, and Second-Order CSS Injection
 
-Một chuỗi CSS đã lưu trong database không tự trở thành tin cậy:
+A CSS string stored in a database does not automatically become trusted:
 
 ```text
-Bước 1:
-  Client gửi customStyle.
-  Backend dùng parameterized SQL để lưu.
-  => Không có SQL injection tại thao tác lưu.
+Step 1:
+  Client submits customStyle.
+  Backend saves using parameterized SQL.
+  => No SQL injection on write.
 
-Bước 2:
-  Background renderer lấy customStyle từ DB.
-  Gắn nó vào <style> hoặc style attribute.
-  => Có thể sinh CSS/HTML injection ở lần sử dụng sau.
+Step 2:
+  Background renderer reads customStyle from DB.
+  Embeds it into <style> or a style attribute.
+  => Can cause CSS/HTML injection at render time.
 ```
 
-Đây là **second-order injection**: chuỗi được xử lý như data khi lưu rồi trở thành cú pháp có quyền khi render.
+This is **second-order injection**: a string is treated as plain data when saved, then becomes privileged syntax when rendered.
 
-Đồng thời, phải tách **an toàn cú pháp** khỏi **quyền thay đổi/nhìn thấy dữ liệu**:
+Meanwhile, keep **syntactic safety** separate from **permissions to modify/view data**:
 
-1. Lấy principal từ authentication context đã xác minh.
-2. Kiểm tra quyền `appearance.update` hoặc `templates.publish` đối với tenant/document cụ thể.
-3. Không coi `X-Tenant-Id`, `role` hoặc `approved` do client gửi là bằng chứng quyền.
-4. Kiểm tra owner/tenant của image/font asset và đường xuất tài liệu.
-5. Version hóa theme/style, ghi nguồn thay đổi và phê duyệt khi cần.
-6. Khi render, dùng cấu hình thuộc tenant/đối tượng đúng quyền; cache key theo tenant + artifact version.
-7. Không cho một CSS/style token đã sanitize của tenant B được hiển thị cho tenant A nếu chứa dữ liệu hoặc URL riêng.
-8. Nếu policy/sanitizer version thay đổi, xác định rõ có cần **re-sanitize** nội dung cũ trước khi publish/render không.
+1. Obtain the principal from a verified authentication context.
+2. Check `appearance.update` or `templates.publish` permissions against the specific tenant/document.
+3. Never treat client-supplied `X-Tenant-Id`, `role`, or `approved` flags as proof of authorization.
+4. Check owner/tenant on image/font assets and document export paths.
+5. Version themes/styles, track change provenance, and require approval where appropriate.
+6. When rendering, load only the configuration belonging to the authorized tenant/object; scope cache keys by tenant + artifact version.
+7. Never display tenant B's sanitized CSS/style tokens to tenant A if they contain private data or private URLs.
+8. When policies/sanitizer versions change, decide explicitly whether legacy content requires **re-sanitization** before publishing/rendering.
 
-**Sanitization không phải authorization.** Một màu có format hợp lệ vẫn có thể bị user không đủ quyền dùng để sửa giao diện của tổ chức khác.
+**Sanitization is not authorization.** A properly formatted color can still be used by an unauthorized user to alter another organization's interface.
 
-## 25. Resource limits và chính sách lỗi
+## 25. Resource Limits and Error Policies
 
-Sanitizer và renderer đều có thể bị lạm dụng tài nguyên nếu xử lý dữ liệu quá lớn:
+Both sanitizers and renderers are vulnerable to resource abuse on oversized inputs:
 
-- CSS source cực dài, nhiều comment/token, selector list lớn.
-- Nested at-rules, CSS nesting hoặc các rule lặp lại.
-- Tập URL ảnh/font lớn khiến trình render gửi nhiều request.
-- CSS hợp lệ nhưng tạo layout/animation tốn CPU.
-- Một stylesheet nạp nhiều resource kích thước lớn.
-- Nhiều request render/sanitize đồng thời.
-- Lỗi parser bị retry vô hạn hoặc fallback sang code kém hạn chế.
+- Extremely long CSS source, excessive comments/tokens, huge selector lists.
+- Deeply nested at-rules, CSS nesting, or repetitive rules.
+- Large sets of image/font URLs causing renderers to fire excessive requests.
+- Valid CSS producing CPU-heavy layouts/animations.
+- Single stylesheets importing massive resources.
+- High concurrency of sanitize/render jobs.
+- Parser errors triggering infinite retries or falling back to less-restricted code paths.
 
-Nên đặt các giới hạn **theo chức năng**, ví dụ:
+Set **feature-aligned limits**, for example:
 
-| Tài nguyên | Kiểm soát |
+| Resource | Control |
 | --- | --- |
-| Request body | Byte/character limit trước parser |
-| CSS tokens/AST nodes | Giới hạn số declaration, rule, selector và nesting depth |
-| Property list | Số lượng declaration tối đa |
-| URL resources | Số URL cho phép và quota tải |
-| CPU/memory | Worker/container resource budget |
-| Render wall time | Timeout có khả năng dừng process |
-| Output size | Giới hạn CSS canonical output và HTML/PDF output |
-| Concurrency | Queue và quota theo tenant |
-| Error policy | Từ chối không hợp lệ, không retry bằng raw CSS |
-| Logging | Không log secret hoặc toàn bộ nội dung nhạy cảm |
+| Request body | Byte/character limit before the parser |
+| CSS tokens/AST nodes | Caps on declarations, rules, selectors, and nesting depth |
+| Property list | Maximum declaration count |
+| URL resources | Permitted URL count and download quotas |
+| CPU/memory | Worker/container resource budgets |
+| Render wall time | Enforceable process timeouts |
+| Output size | Caps on canonical CSS and HTML/PDF outputs |
+| Concurrency | Per-tenant queues and quotas |
+| Error policy | Reject invalid input; never retry with raw CSS |
+| Logging | Never log secrets or sensitive full contents |
 
-**Không “fail open”** bằng cách trả lại raw CSS khi sanitizer báo lỗi hoặc khi một CSS property chưa được nhận diện. Nếu ứng dụng muốn tương thích tốt hơn, hãy thay bằng một **theme mặc định được review**, không âm thầm cho CSS không kiểm tra đi qua.
+**Never "fail open"** by returning raw CSS when the sanitizer throws or encounters an unrecognized property. If better compatibility is desired, substitute a **reviewed default theme**, never silently passing unchecked CSS through.
 
-Có thể chọn **drop từng declaration** thay vì reject toàn bộ trong một editor rich text, nhưng phải xác định rõ chính sách, tính nhất quán và test. Đối với hệ thống bảo mật cao hoặc CSS dùng trong email/PDF có quyền lớn, **reject toàn bộ input bất thường** thường dễ đánh giá hơn.
+In a rich-text editor, you may choose to **drop individual declarations** rather than rejecting the whole input, provided that behavior is explicitly specified, consistent, and tested. For high-security systems or CSS rendered by privileged email/PDF workers, **rejecting the entire malformed input** is usually easier to reason about.
 
-## 26. Ma trận kiểm thử CSS sanitizer
+## 26. CSS Sanitizer Test Matrix
 
-Kiểm thử trong môi trường được phép, dùng HTML/CSS fixture giả; không cố tải resource ngoài quyền thật. Cần kiểm tra **canonical CSS output, DOM/CSSOM, network requests và quyền tenant**.
+Test in authorized environments using mock HTML/CSS fixtures; never attempt to fetch unauthorized live resources. Inspect **canonical CSS output, DOM/CSSOM, network requests, and tenant permissions**.
 
-| Ca thử | Input hoặc hoàn cảnh | Kỳ vọng |
+| Test case | Input or condition | Expectation |
 | --- | --- | --- |
-| Màu hex hợp lệ | `color: #AABBCC` | Chấp nhận, chuẩn hóa thành `#aabbcc` |
-| Tên màu allowlisted | `color: navy` | Chấp nhận |
-| Tên màu ngoài allowlist | `color: red` nếu policy không hỗ trợ | Từ chối |
-| Cỡ chữ hợp lệ | `font-size: 16px` | Chấp nhận |
-| Cỡ chữ ngoài phạm vi | `font-size: 99px` | Từ chối |
-| Unit không hỗ trợ | `font-size: 1rem` | Từ chối theo policy minh họa |
-| Một property nguy hiểm | `position: fixed` | Từ chối |
-| Property lặp | Hai declaration `color` | Từ chối trong policy strict |
-| Important | `color: navy !important` | Từ chối |
-| Value phức tạp | `color: var(--x)` | Từ chối nếu chưa hỗ trợ |
-| CSS function | `font-size: calc(10px + 10px)` | Từ chối |
-| URL | `background-image: url(...)` | Từ chối nếu rich text không cần URL |
-| CSS escape | Escaped property/function names | Parser chuẩn hóa; policy vẫn áp theo token |
-| Comment/whitespace | Comment ở vị trí hợp lệ | Parser/serializer xử lý nhất quán |
-| Parse error | CSS chưa đóng quote/dấu ngoặc | Từ chối |
-| CSS at-rule | `@import`, `@font-face` | Từ chối trong declaration-list policy |
-| Selector tự do | `body`, `*`, `.security-warning` | Không có quyền đổi toàn trang |
-| Nested selector | `:is(...)`, `:has(...)` | Từ chối ngoài grammar nếu không hỗ trợ |
-| Custom property | `--user-style`/`var()` | Không được dùng để vượt value policy |
-| HTML attribute quote | Giá trị có ký tự dấu nháy | Không thoát `style` attribute |
-| Style element boundary | Chuỗi giống thẻ kết thúc | Không đưa raw source vào HTML |
-| HTML sanitizer | Rich text có `style` không hợp lệ | Loại/từ chối theo chính sách CSS |
-| Server-side render | CSS có resource ngoài policy | PDF worker không tải URL/file không cho phép |
-| CSS injection tác động UX | Cố ẩn warning/nút bằng property | Property/selector bị từ chối |
-| DoS | CSS quá dài/rất nhiều rule | Bị giới hạn trước/ở parser |
-| Tenant khác | User A sửa theme B | Từ chối trước lưu |
-| Cache chéo tenant | A/B có styles khác nhau | Không lẫn kết quả |
-| Version thay đổi | CSS cũ dưới sanitizer policy mới | Revalidate hoặc chặn theo quy định |
-| Error handling | Parser thất bại | Không trả lại raw CSS |
-| Log | Input chứa dữ liệu nhạy cảm giả | Không ghi lộ bí mật |
+| Valid hex color | `color: #AABBCC` | Accepted, normalized to `#aabbcc` |
+| Allowlisted color name | `color: navy` | Accepted |
+| Out-of-allowlist color name | `color: red` if unsupported by policy | Rejected |
+| Valid font size | `font-size: 16px` | Accepted |
+| Out-of-range font size | `font-size: 99px` | Rejected |
+| Unsupported unit | `font-size: 1rem` | Rejected per illustrative policy |
+| Dangerous property | `position: fixed` | Rejected |
+| Duplicate property | Two `color` declarations | Rejected in strict policy |
+| Important flag | `color: navy !important` | Rejected |
+| Complex value | `color: var(--x)` | Rejected if unsupported |
+| CSS function | `font-size: calc(10px + 10px)` | Rejected |
+| URL | `background-image: url(...)` | Rejected if rich text forbids URLs |
+| CSS escapes | Escaped property/function names | Parser normalizes; policy enforces on tokens |
+| Comments/whitespace | Comments in valid positions | Parser/serializer handles consistently |
+| Parse error | Unclosed quotes/brackets | Rejected |
+| CSS at-rule | `@import`, `@font-face` | Rejected in declaration-list policy |
+| Arbitrary selector | `body`, `*`, `.security-warning` | Cannot alter whole page |
+| Nested selector | `:is(...)`, `:has(...)` | Rejected outside supported grammar |
+| Custom property | `--user-style`/`var()` | Cannot bypass value policy |
+| HTML attribute quote | Value containing quotes | Does not break out of `style` attribute |
+| Style element boundary | String resembling closing tag | Never puts raw source into HTML |
+| HTML sanitizer | Rich text with invalid `style` | Stripped/rejected per CSS policy |
+| Server-side render | CSS with out-of-policy resource | PDF worker fetches no disallowed URLs/files |
+| UX-impacting CSS injection | Attempting to hide warnings/buttons | Property/selector rejected |
+| DoS | Very long CSS or massive rule counts | Stopped before/at parser |
+| Cross-tenant | User A edits tenant B's theme | Rejected before saving |
+| Cross-tenant cache | A/B have different styles | Outputs never mix |
+| Version change | Legacy CSS under updated sanitizer policy | Revalidated or blocked per rules |
+| Error handling | Parser fails | Raw CSS never returned |
+| Logging | Input containing mock sensitive data | Secrets not exposed in logs |
 
-### Test unit theo ví dụ tinycss2
+### Unit Tests for the `tinycss2` Example
 
 ```python
 import pytest
@@ -951,70 +951,70 @@ def test_rejects_outside_policy(raw):
         sanitize_inline_style(raw)
 ```
 
-Đoạn test này giả định hàm `sanitize_inline_style` đã được import trong test project và `pytest` sẵn có; đó là minh họa cho **kiểm thử chính sách**, không phải một bộ test chứng minh mọi CSS parser/browser đã an toàn.
+These tests assume `sanitize_inline_style` is imported in the test project and `pytest` is available; they illustrate **policy testing**, not proof that all CSS parsers or browsers are safe.
 
-### Property-based và integration tests
+### Property-Based and Integration Tests
 
-Khi cần hỗ trợ CSS phức tạp hơn, nên bổ sung:
+When supporting more complex CSS, add:
 
-- Generate các CSS token/escape/comment/invalid syntax và kiểm tra sanitizer không crash.
-- So sánh AST output với **policy**: không có property/at-rule/selector/function bị cấm.
-- Parse **output canonical** lần nữa để bảo đảm không tạo syntax ngoài dự kiến.
-- Render HTML trong browser hỗ trợ và kiểm tra computed style/DOM; không chỉ so sánh text.
-- Kiểm tra requests thực tế; browser/PDF worker không được fetch URL ngoài whitelist.
-- Thử hai tenant có cùng tên template và khác style; bảo đảm không lẫn cache.
-- Kiểm tra performance với input lớn, nesting sâu, nhiều rule và job song song.
-- Kiểm tra sau khi cập nhật parser, serializer, HTML sanitizer hoặc browser engine.
+- Generated CSS tokens/escapes/comments/invalid syntax confirming the sanitizer does not crash.
+- Assertions comparing the output AST against **policy**: no forbidden properties/at-rules/selectors/functions.
+- Re-parsing **canonical output** to confirm no unexpected syntax was emitted.
+- Rendering HTML in supported browsers and inspecting computed styles/DOM rather than comparing strings alone.
+- Monitoring actual requests; browsers/PDF workers must never fetch out-of-allowlist URLs.
+- Testing two tenants with identical template names and different styles to ensure cache isolation.
+- Performance testing with large inputs, deep nesting, high rule counts, and concurrent jobs.
+- Re-running tests whenever updating parsers, serializers, HTML sanitizers, or browser engines.
 
-**Một test chỉ chứng minh “không chạy JavaScript” không đủ** để đánh giá CSS sanitizer: tác động còn gồm layout, resources, privacy và authorization.
+**A test proving only "JavaScript didn't execute" is insufficient** for evaluating a CSS sanitizer: impacts also cover layout, resources, privacy, and authorization.
 
-## 27. Ngộ nhận thường gặp
+## 27. Common Misconceptions
 
-| Ngộ nhận | Thực tế | Cách làm đúng |
+| Misconception | Reality | Proper practice |
 | --- | --- | --- |
-| “CSS không phải code nên vô hại” | CSS có selector, rule, URL, effects và tác động UI | Threat model theo quyền và sink |
-| “Chỉ cần HTML escape là sạch CSS” | HTML và CSS có grammar khác nhau | HTML context + CSS policy riêng |
-| “CSS.escape() sanitize nguyên stylesheet” | Chỉ dùng để serialize identifier | Dùng parser + AST allowlist |
-| “CSS.supports=true nghĩa là an toàn” | Nó kiểm tra syntax/support, không kiểm tra policy | Typed validation và allowlist |
-| “Xóa @import và url( bằng regex là đủ” | Escape, comment, function, parser recovery phức tạp | Parser/AST và URL policy |
-| “Whitelisted property thì nhận value tùy ý” | Value có thể chứa function/URL/token ngoài policy | Grammar theo từng property |
-| “Custom property là data an toàn” | `var()` tiêu thụ token theo property khác | Kiểm tra nơi tiêu thụ |
-| “Có CSP nên raw CSS được phép” | CSP không kiểm tra hành vi rule hợp lệ | Sanitize/allowlist và isolation |
-| “DOMPurify mặc định là CSS sanitizer tổng quát” | HTML sanitization và CSS sanitization khác nhau | Kiểm tra cấu hình/style policy thực |
-| “Đã parse thành AST là đã sạch” | AST còn chứa khả năng nguy hiểm | Lọc policy và tái tạo CSS |
-| “Chỉ prefix selector bằng .preview là cô lập” | CSS selector/cascade có cấu trúc phức tạp | Scoped AST policy hoặc origin riêng |
-| “CSS sanitizer ngăn đọc dữ liệu tenant khác” | Không kiểm tra object ownership | Authorization và cache scope |
-| “PDF giống browser nên test một nơi là đủ” | Renderer có quyền/behavior khác nhau | Test đúng engine + network/file sandbox |
-| “Lỗi sanitizer thì trả lại raw CSS” | Fail-open tạo đường bypass | Từ chối hoặc dùng theme trusted mặc định |
+| "CSS isn't code, so it's harmless" | CSS has selectors, rules, URLs, effects, and UI impact | Threat-model by permissions and sinks |
+| "HTML escaping makes CSS clean" | HTML and CSS have different grammars | Separate HTML context + CSS policy |
+| "`CSS.escape()` sanitizes stylesheets" | Only serializes identifiers | Use parser + AST allowlist |
+| "`CSS.supports=true` means safe" | Checks syntax/support, not policy | Typed validation and allowlists |
+| "Regex stripping `@import` and `url(` suffices" | Escapes, comments, functions, parser recovery are complex | Parser/AST and URL policy |
+| "Allowlisted property accepts any value" | Values can hold functions/URLs/out-of-policy tokens | Per-property value grammar |
+| "Custom properties are safe data" | `var()` feeds tokens into other properties | Check consumption sites |
+| "With CSP, raw CSS is safe" | CSP doesn't inspect valid rule behavior | Sanitize/allowlist and isolate |
+| "Default DOMPurify is a complete CSS sanitizer" | HTML sanitization and CSS sanitization differ | Check real config/style policies |
+| "Parsed into an AST means clean" | AST still contains dangerous constructs | Filter by policy and rebuild CSS |
+| "Prefixing selectors with `.preview` isolates them" | CSS selectors/cascade are complex | Scoped AST policy or separate origin |
+| "CSS sanitizer blocks reading other tenants' data" | Does not verify object ownership | Authorization and cache scoping |
+| "PDF matches browser, so testing one suffices" | Renderers have different privileges/behaviors | Test exact engine + network/file sandbox |
+| "On sanitizer error, return raw CSS" | Fail-open creates a bypass | Reject or use trusted default theme |
 
-## 28. Checklist code review và triển khai
+## 28. Code Review and Deployment Checklist
 
-1. Dữ liệu thực sự cần đi vào CSS source, hay có thể thay bằng theme tokens/typed values?
-2. Source là HTML `style` attribute, `<style>`, stylesheet, CSSOM, CSS-in-JS hoặc template sinh CSS?
-3. Input đến từ client, database, webhook, file import hay nội dung đã lưu lâu ngày?
-4. Có parser CSS thực sự không, hay code tự tách bằng regex/dấu `;` và `:`?
-5. AST parser có được pin/test theo version và xử lý lỗi theo chính sách không?
-6. Có allowlist **property names** và **value grammar theo từng property** không?
-7. Có kiểm tra `!important`, shorthand, keyword, CSS function, escape, comments và duplicate declaration không?
-8. Nếu có selector, scope có được kiểm tra trên AST thay vì string prefix không?
-9. Có cho phép at-rule/nested rule? Từng loại được phân tích và kiểm tra chưa?
-10. Có CSS URL, image/font/@import hay custom property ảnh hưởng resource khác không?
-11. URL đã được parse, kiểm tra scheme/origin/resource owner, redirect và base URL chưa?
-12. Nếu output vào HTML, có bảo vệ đúng **HTML attribute/raw-text context** bên ngoài CSS parser không?
-13. HTML sanitizer có bỏ `style` khi không cần, hoặc có CSS policy rõ khi cho phép không?
-14. Output được **tạo mới từ AST/value đã duyệt**, không đưa raw CSS qua fallback chứ?
-15. CSSOM/CSS-in-JS có cho client chọn property hoặc whole style text tùy ý không?
-16. CSP, browser support, PDF/email renderer và network sandbox đã được test theo môi trường thật chưa?
-17. Có hạn mức input bytes, token/node count, nesting, URL, CPU/RAM/time/output không?
-18. Có kiểm tra principal, tenant, action, asset quyền và cache scoping không?
-19. Có xử lý second-order data từ DB/template/theme version cũ không?
-20. Nếu sanitizer lỗi, có fail closed và báo mã lỗi ổn định mà không lộ input/secret không?
-21. Có test lỗi CSS parser, CSS escapes, URL, selectors, DOM/UX, performance và các engine render không?
-22. Mọi ngoại lệ “cho user viết CSS tự do” có owner, approval, sandbox và quy trình thu hồi không?
+1. Does data truly need to enter CSS source, or can theme tokens/typed values replace it?
+2. Is the source an HTML `style` attribute, `<style>`, stylesheet, CSSOM, CSS-in-JS, or CSS-generating template?
+3. Does input come from clients, databases, webhooks, file imports, or legacy stored content?
+4. Is a real CSS parser used, rather than splitting via regex or `;` and `:`?
+5. Is the AST parser version-pinned/tested and configured to handle errors per policy?
+6. Are **property names** and **per-property value grammars** allowlisted?
+7. Are `!important`, shorthands, keywords, CSS functions, escapes, comments, and duplicate declarations handled?
+8. If selectors exist, is scoping enforced on the AST rather than string prefixes?
+9. Are at-rules/nested rules permitted, and is every nested construct parsed and checked?
+10. Do CSS URLs, images/fonts/`@import`, or custom properties affect other resources?
+11. Have URLs been parsed and checked for scheme/origin/resource owner, redirects, and base URL?
+12. When outputting to HTML, are **HTML attribute/raw-text contexts** protected outside the CSS parser?
+13. Does the HTML sanitizer strip `style` when unneeded, or enforce explicit CSS policies when kept?
+14. Is output **reconstructed from approved ASTs/values** without falling back to raw CSS?
+15. Do CSSOM/CSS-in-JS paths prevent clients from selecting arbitrary properties or full style text?
+16. Have CSP, browser support, PDF/email renderers, and network sandboxes been tested in real environments?
+17. Are caps set on input bytes, token/node counts, nesting, URLs, CPU/RAM/time/output?
+18. Are principal, tenant, action, asset permissions, and cache scoping verified?
+19. Is second-order data from DBs/templates/legacy theme versions handled?
+20. If the sanitizer errors, does it fail closed with stable error codes without leaking input/secrets?
+21. Do tests cover CSS parser errors, CSS escapes, URLs, selectors, DOM/UX, performance, and all render engines?
+22. Does any exception allowing "free-form user CSS" have an owner, approval, sandbox, and revocation process?
 
-## 29. Bài tập tình huống: trang hồ sơ cho phép CSS tùy chỉnh
+## 29. Case Study: Profile Page Allowing Custom CSS
 
-Một nền tảng SaaS cho tenant đổi giao diện trang hồ sơ. Client gửi:
+A SaaS platform lets tenants customize profile pages. The client sends:
 
 ```json
 {
@@ -1024,17 +1024,17 @@ Một nền tảng SaaS cho tenant đổi giao diện trang hồ sơ. Client g�
 }
 ```
 
-Backend hiện tại:
+Current backend:
 
 ```python
-# KHÔNG AN TOÀN: minh họa nhiều trust boundary bị trộn.
+# UNSAFE: illustrates multiple mixed trust boundaries.
 tenant_id = request_json["tenantId"]
 css = request_json["customCss"]
 background = request_json["backgroundUrl"]
 
-db.save_theme(tenant_id, css, background)  # SQL dùng parameters.
+db.save_theme(tenant_id, css, background)  # SQL uses parameters.
 
-# Về sau trong một job render:
+# Later in a render job:
 html = (
     "<style>" + css + "</style>"
     + '<div style="background-image: url(' + background + ')">'
@@ -1044,26 +1044,26 @@ html = (
 pdf_service.render(html)
 ```
 
-Trong hệ thống này, web worker/PDF renderer chạy có network access tới nhiều dịch vụ nội bộ; người gọi chỉ có quyền ở tenant A nhưng có thể tự gửi `tenantId` bất kỳ.
+In this system, the web worker/PDF renderer has network access to internal services; the caller is only authorized for tenant A yet can submit any `tenantId`.
 
-**Câu hỏi:** Có những lỗi độc lập nào? Nếu business chỉ cần đổi màu, phông và background đã được upload, nên thiết kế lại thế nào? Nếu thật sự cần CSS tự do, bổ sung kiểm soát nào?
+**Questions:** What independent flaws exist? If business needs only changing colors, fonts, and uploaded backgrounds, how should it be redesigned? If free-form CSS is truly required, what additional controls are needed?
 
-### Gợi ý lời giải: phân tích lỗi
+### Suggested Solution: Flaw Analysis
 
-1. **Authorization:** `tenantId` tự khai, chưa đối chiếu principal; người ở A có thể sửa style của B.
-2. **CSS source injection:** `customCss` được lưu như data rồi đưa vào `<style>` lúc render; parameterized SQL không bảo vệ sink CSS/HTML.
-3. **HTML raw-text boundary:** ghép trực tiếp `css` vào `<style>` tạo rủi ro cho HTML parser, không chỉ CSS parser.
-4. **CSS URL/resource:** `backgroundUrl` từ client có thể làm PDF worker tải tài nguyên ngoài policy hoặc nội bộ, tùy engine và network.
-5. **Thiếu selector/property/value policy:** user có thể thêm rule thay đổi vùng ngoài trang profile hoặc che cảnh báo.
-6. **Thiếu resource limits:** CSS lớn, URL ảnh/font và quá trình render có thể tốn CPU/RAM.
-7. **Thiếu isolation:** PDF renderer có network/file access rộng; tác động lớn nếu input khiến engine tải nguồn không mong đợi.
-8. **Dữ liệu profile:** `profile_html` cũng phải được tạo từ template/HTML sanitizer đúng ngữ cảnh; CSS sanitizer không thay XSS protection.
-9. **Không có version/approval:** cần định nghĩa quyền tạo draft, publish và rollback theme, kiểm tra cache theo tenant.
-10. **Second-order injection:** input lưu trong DB vẫn không trusted khi job nền sử dụng.
+1. **Authorization:** `tenantId` is self-asserted without checking the principal; someone in A can alter B's styling.
+2. **CSS source injection:** `customCss` is saved as data then placed into `<style>` on render; parameterized SQL does not protect CSS/HTML sinks.
+3. **HTML raw-text boundary:** concatenating `css` straight into `<style>` creates risk at the HTML parser, not only the CSS parser.
+4. **CSS URL/resource:** client-supplied `backgroundUrl` can make the PDF worker fetch out-of-policy or internal resources, depending on engine and network.
+5. **Missing selector/property/value policies:** users can write rules modifying areas outside the profile or hiding warnings.
+6. **Missing resource limits:** huge CSS, image/font URLs, and rendering can exhaust CPU/RAM.
+7. **Missing isolation:** the PDF renderer has broad network/file access; high impact if input steers the engine to fetch unintended sources.
+8. **Profile data:** `profile_html` must also be produced by context-appropriate templates/HTML sanitizers; CSS sanitizers do not replace XSS protection.
+9. **No versioning/approval:** need roles for drafting, publishing, and rolling back themes, plus per-tenant cache scoping.
+10. **Second-order injection:** DB-stored input remains untrusted when consumed by background jobs.
 
-### Thiết kế khi chỉ cần theme có cấu trúc
+### Design When Only Structured Themes Are Needed
 
-Client chỉ gửi:
+The client sends only:
 
 ```json
 {
@@ -1075,22 +1075,22 @@ Client chỉ gửi:
 }
 ```
 
-Luồng xử lý:
+Processing flow:
 
 ```text
 HTTP request
   -> authenticate principal
-  -> authorize appearance.update đối với requested tenant
-  -> parse/validate theme enum, màu hex và font size range
-  -> check backgroundAssetId thuộc tenant, type và trạng thái
-  -> lưu cấu hình có schema, không lưu CSS source
-  -> render trusted HTML template + theme CSS từ registry
-  -> chỉ cấp URL asset được phê duyệt
-  -> PDF renderer có network/file restrictions và resource quotas
-  -> output thuộc đúng tenant, có audit/version/cache key
+  -> authorize appearance.update for requested tenant
+  -> parse/validate theme enum, hex color, and font size range
+  -> verify backgroundAssetId belongs to tenant, valid type and status
+  -> store schema-validated config, never store CSS source
+  -> render trusted HTML template + theme CSS from registry
+  -> issue only approved asset URLs
+  -> PDF renderer runs with network/file restrictions and resource quotas
+  -> output scoped to right tenant, with audit/version/cache key
 ```
 
-Ví dụ áp dụng một phần style ở frontend:
+Example applying part of the styles on the frontend:
 
 ```javascript
 function applyTheme(root, config) {
@@ -1099,39 +1099,38 @@ function applyTheme(root, config) {
     neutral: "profile-theme-neutral",
   };
   if (!Object.hasOwn(themes, config.theme)) {
-    throw new Error("Theme không được phép");
+    throw new Error("Theme not permitted");
   }
   root.className = "profile " + themes[config.theme];
 
   if (!/^#[0-9a-fA-F]{6}$/.test(config.accentColor)) {
-    throw new Error("Màu không hợp lệ");
+    throw new Error("Invalid color");
   }
   root.style.setProperty("color", config.accentColor);
 }
 ```
 
-Đoạn này chưa xác thực tenant, asset hoặc nguồn `config` — các kiểm tra đó phải do backend thực hiện trước khi cấp cấu hình cho client. Mục đích là minh họa **typed value + property cố định**, không phải một CSS sanitizer tổng quát.
+This snippet does not verify tenant, asset, or provenance of `config`—those checks must be enforced on the backend before delivering config to the client. Its purpose is illustrating **typed value + fixed property**, not a general CSS sanitizer.
 
-### Khi business thật sự cần raw CSS
+### When Business Logic Truly Requires Raw CSS
 
-Cần thêm **một chức năng riêng** với:
+Add a **separate capability** featuring:
 
-- Parser/AST cho stylesheet, allowlist có phạm vi và canonical serializer.
-- Selector scope, at-rule, property/value, custom property và URL policy rõ.
-- Giới hạn số rule/node/nesting/URL và thời gian render.
-- Preview cách ly khỏi DOM có dữ liệu/credential nhạy cảm.
-- PDF worker không mang app secrets và bị hạn chế network/file.
-- Versioning, approval, revoke, tenant scoping và audit.
-- Regression tests trên đúng CSS parser, browser, email/PDF renderer.
-- Fail closed khi sanitizer hoặc validator không hiểu CSS syntax mới.
+- Stylesheet parser/AST, scoped allowlists, and canonical serializer.
+- Explicit selector scope, at-rule, property/value, custom property, and URL policies.
+- Limits on rules/nodes/nesting/URLs and render duration.
+- Previews isolated from DOM holding sensitive data/credentials.
+- PDF workers stripped of app secrets and restricted in network/file access.
+- Versioning, approval, revocation, tenant scoping, and auditing.
+- Regression tests across the real CSS parser, browsers, and email/PDF renderers.
+- Fail closed whenever the sanitizer or validator encounters unfamiliar CSS syntax.
 
-### Ca kiểm thử tối thiểu
+### Minimum Test Cases
 
-Yêu cầu ít nhất: user A không sửa B; theme lạ bị từ chối; mã màu ngoài format; raw stylesheet không có trong API mới; background asset của tenant khác bị từ chối; PDF worker không tải URL ngoài policy; HTML content không thoát context; output không lẫn cache; CSS sanitizer strict từ chối `@import`, `url()`, `!important` và selector ngoài scope khi các tính năng ấy bị cấm.
+Require at least: user A cannot edit B; unknown themes rejected; invalid color formats rejected; raw stylesheets absent from new API; another tenant's background assets rejected; PDF worker fetches no out-of-policy URLs; HTML content never breaks context; outputs never mix caches; strict CSS sanitizer rejects `@import`, `url()`, `!important`, and out-of-scope selectors when disallowed.
 
-## 30. Ghi nhớ
+## 30. Takeaways
 
-**CSS sanitizer không chỉ là escaping chuỗi, mà là một policy hạn chế cú pháp và khả năng của CSS.** Nếu chỉ cần một màu, cỡ chữ hay theme, hãy **không nhận raw CSS**: dùng enum, typed values, CSSOM và stylesheet do ứng dụng quản lý. Nếu buộc phải nhận declaration hoặc stylesheet, hãy **parse đúng grammar, kiểm tra AST theo allowlist property/value/selector/at-rule/URL, giới hạn tài nguyên và tạo CSS canonical mới**. Không dùng regex blacklist, `CSS.escape()`, `CSS.supports()`, HTML sanitizer mặc định hoặc CSP như phương án thay thế toàn bộ.
+**A CSS sanitizer is not merely string escaping, but a policy constraining CSS syntax and capabilities.** If you only need a color, font size, or theme, **do not accept raw CSS**: use enums, typed values, CSSOM, and app-managed stylesheets. When accepting declarations or stylesheets is unavoidable, **parse exact grammar, inspect the AST against property/value/selector/at-rule/URL allowlists, bound resources, and synthesize fresh canonical CSS**. Never treat regex blocklists, `CSS.escape()`, `CSS.supports()`, default HTML sanitizers, or CSP as complete substitutes.
 
-Bảo vệ đồng thời **HTML attribute/`<style>` context**, quyền dữ liệu/tenant, URL và network access, source từ database, các engine browser/email/PDF và isolation khi cần. Chỉ đánh dấu CSS được chấp nhận khi bạn biết rõ **nó được phép biểu đạt những gì**, **nó tác động tới DOM và tài nguyên nào**, và **ai có quyền sử dụng nội dung đó**.
-
+Protect **HTML attribute/`<style>` contexts**, data/tenant permissions, URLs and network access, database provenance, browser/email/PDF engines, and isolation simultaneously. Accept CSS only when you know **what it is permitted to express**, **which DOM and resources it affects**, and **who is authorized to use that content**.

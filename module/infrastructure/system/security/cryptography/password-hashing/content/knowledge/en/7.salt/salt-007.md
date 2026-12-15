@@ -1,185 +1,185 @@
-# Salt không thay thế work factor
+# Salt Does Not Replace Work Factor
 
-## 1. Một hiểu nhầm phổ biến khi lưu mật khẩu
+## 1. A Common Misconception When Storing Passwords
 
-Giả sử một dịch vụ lưu mật khẩu theo công thức:
+Suppose a service stores passwords using the formula:
 
 ```text
-salt = 16 byte ngẫu nhiên, sinh riêng cho mỗi tài khoản
+salt = 16 random bytes, generated uniquely per account
 password_hash = SHA256(salt || password)
 ```
 
-Người phát triển nhận xét: «Chúng ta đã dùng salt ngẫu nhiên. Dù database bị lộ, kẻ tấn công sẽ không thể đoán mật khẩu nhanh được».
+A developer remarks: "We already used a random salt. Even if the database leaks, attackers won't be able to guess passwords quickly."
 
-**Nhận xét đó không đúng.** Salt bảo vệ trước việc nhận diện các mật khẩu giống nhau và việc tái sử dụng một số kết quả tính sẵn, nhưng **không làm SHA-256 trở thành thuật toán chậm**. Sau khi lấy được bản sao database, kẻ tấn công thường đọc được cả salt. Họ có thể thử từng mật khẩu ứng viên với salt của tài khoản mục tiêu và đối chiếu hash bằng thiết bị do họ kiểm soát.
+**That remark is wrong.** Salt protects against identifying identical passwords and reusing certain precomputed results, yet **does not make SHA-256 a slow algorithm**. After obtaining a copy of the database, attackers usually read the salt too. They can test candidate passwords against the target account's salt and compare hashes using hardware they control.
 
-Trong chương **Salt** của mô-đun **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, bài học này giải thích hai trách nhiệm riêng biệt:
+In the **Salt** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, this lesson explains two separate responsibilities:
 
-1. **Salt riêng, ngẫu nhiên** làm các bản ghi khác nhau khó chia sẻ công việc dò đoán hoặc để lộ việc dùng chung mật khẩu.
-2. **Work factor** (chi phí tính toán) làm mỗi lần kiểm tra một ứng viên trở nên tốn tài nguyên, giúp giảm tốc độ dò đoán ngoại tuyến.
+1. **Unique, random salt** makes it difficult for different records to share guessing work or expose password reuse.
+2. **Work factor** (computational cost) makes each check of a candidate resource-intensive, helping reduce offline guessing speed.
 
-Để bảo vệ mật khẩu thật sự, hệ thống cần **cả hai** cùng với mật khẩu khó đoán, phương thức xác thực mạnh và quy trình đăng nhập an toàn.
+To truly protect passwords, a system needs **both**, together with hard-to-guess passwords, strong authentication methods, and a secure login workflow.
 
-## 2. Mô hình đe dọa: kẻ tấn công đã có bản sao database
+## 2. Threat Model: The Attacker Already Has a Database Copy
 
-Xét bảng `users` gồm `user_id`, `salt` và `password_hash`. Kẻ tấn công lấy được toàn bộ dữ liệu qua bản sao lưu công khai, tài khoản database bị chiếm hoặc lỗi đọc dữ liệu. Trong tình huống này, họ có thể thử mật khẩu **ngoại tuyến (offline)** mà không gọi API đăng nhập.
+Consider a `users` table containing `user_id`, `salt`, and `password_hash`. An attacker acquires all data via a public backup, compromised database account, or data-read vulnerability. In this situation, they can test passwords **offline** without calling the login API.
 
 ```mermaid
 flowchart TD
-    A["Database bị lộ: hash, salt, tham số"] --> B["Chọn tài khoản mục tiêu"]
-    B --> C["Lấy một mật khẩu ứng viên từ danh sách"]
-    C --> D["Tính hash với salt và tham số của tài khoản"]
-    D --> E{"Ứng viên khớp hash?"}
-    E -->|Không| F["Chọn ứng viên tiếp theo"]
+    A["Database leaked: hash, salt, parameters"] --> B["Select target account"]
+    B --> C["Take a candidate password from list"]
+    C --> D["Compute hash with account's salt and parameters"]
+    D --> E{"Candidate matches hash?"}
+    E -->|No| F["Pick next candidate"]
     F --> C
-    E -->|Có| G["Tìm được một mật khẩu được chấp nhận"]
+    E -->|Yes| G["Found an accepted password"]
 ```
 
-Điểm cần hiểu:
+Key points to understand:
 
-- **Salt không cần giữ bí mật.** Một định dạng password hash chuẩn thường lưu cả salt, thuật toán và tham số trong cùng chuỗi hash.
-- **Rate limit của API không áp dụng trực tiếp** lên chương trình đang kiểm tra hash trong bản sao database. Tốc độ thử phụ thuộc thuật toán, tham số, phần cứng và số tài khoản mục tiêu.
-- **MFA vẫn quan trọng** để ngăn truy cập tài khoản khi mật khẩu bị đoán, nhưng MFA không làm cho các phép thử trên hash đã lộ trở nên chậm hơn.
-- **Password hashing không phải mã hóa có thể giải mã.** Kẻ tấn công không «giải mã» hash; họ đoán đầu vào rồi kiểm tra kết quả. Dịch vụ cũng không nên lưu mật khẩu có thể khôi phục để phục vụ chức năng quên mật khẩu.
+- **Salt does not need to be kept secret.** A standard password hash format usually stores salt, algorithm, and parameters together in the same hash string.
+- **API rate limits do not directly apply** to a program testing hashes inside a copied database. Trial speed depends on algorithm, parameters, hardware, and number of target accounts.
+- **MFA remains important** to prevent account access when a password is guessed, yet MFA does not make trials against already-leaked hashes slower.
+- **Password hashing is not decryptable encryption.** Attackers do not "decrypt" a hash; they guess inputs and check outputs. A service should also never store recoverable passwords to support forgotten-password features.
 
-Nếu kẻ tấn công đồng thời chiếm quyền ứng dụng, đọc được pepper hay theo dõi mật khẩu khi người dùng đăng nhập, đây là tình huống rộng hơn. Bài học trước hết phân tích tình huống **chỉ có dữ liệu lưu trữ bị đọc**.
+If the attacker simultaneously compromises the application, reads a pepper, or intercepts passwords during login, that is a broader scenario. This lesson first analyzes the scenario where **only stored data is read**.
 
-## 3. Salt giải quyết vấn đề gì?
+## 3. What Problem Does Salt Solve?
 
-### 3.1. Hai tài khoản dùng cùng mật khẩu không nên có cùng hash
+### 3.1. Two Accounts Using the Same Password Should Not Share the Same Hash
 
-Nếu dùng một hàm hash xác định mà **không có salt**:
+If a deterministic hash function is used **without salt**:
 
 ```text
 H("MatKhauChung")  -> digest_X
 H("MatKhauChung")  -> digest_X
 ```
 
-Kẻ tấn công so các digest là biết hai tài khoản có **cùng đầu vào**; hơn nữa, nếu đã tính `H("MatKhauChung")` một lần, họ có thể đối chiếu kết quả cho rất nhiều bản ghi.
+An attacker comparing digests immediately knows two accounts share the **same input**; moreover, having computed `H("MatKhauChung")` once, they can match the result across vast numbers of records.
 
-Nếu mỗi bản ghi có salt độc lập:
+If each record has an independent salt:
 
 ```text
 PasswordHash("MatKhauChung", salt_A, cost) -> digest_A
 PasswordHash("MatKhauChung", salt_B, cost) -> digest_B
 salt_A != salt_B
-digest_A thường != digest_B
+digest_A typically != digest_B
 ```
 
-Từ hai digest khác nhau, kẻ tấn công không thể đơn giản suy ra rằng mật khẩu giống nhau. Để kiểm tra cùng một ứng viên cho từng bản ghi, họ phải dùng **salt tương ứng** và thực hiện phép tính riêng.
+From two differing digests, an attacker cannot simply conclude the passwords are identical. To test the same candidate for each record, they must use its **corresponding salt** and run a separate computation.
 
-Lưu ý: salt ngẫu nhiên không bảo đảm tuyệt đối mỗi lần sinh sẽ khác nhau, nhưng với salt đủ dài, xác suất trùng ngẫu nhiên giữa số lượng bản ghi thông thường là cực nhỏ. Cách làm phổ biến là dùng **ít nhất 16 byte (128 bit) ngẫu nhiên từ CSPRNG**, hoặc để thư viện password hashing đáng tin cậy tự chọn salt theo cấu hình.
+Note: random salt does not mathematically guarantee every generation differs, yet with a sufficiently long salt, accidental collision probability across typical record volumes is negligible. Common practice is **at least 16 random bytes (128 bits) from a CSPRNG**, or letting a trusted password hashing library pick the salt per configuration.
 
-### 3.2. Hạn chế bảng hash tính sẵn và khả năng tái sử dụng công việc
+### 3.2. Limiting Precomputed Hash Tables and Work Reuse
 
-Với dữ liệu **không salt**, kẻ tấn công có thể xây một bảng nối mật khẩu phổ biến với hash trước khi nhìn thấy database. Khi có nhiều bản ghi dùng cùng thuật toán, bảng đó có thể được dùng lại nhiều lần.
+With **unsalted** data, attackers can build a table mapping common passwords to hashes before ever seeing the database. When many records use the same algorithm, that table can be reused repeatedly.
 
-Salt ngẫu nhiên khiến một bảng tính sẵn cho một salt thường không áp dụng cho salt khác. Kẻ tấn công muốn kiểm tra ứng viên `"123456"` trên nhiều tài khoản có salt khác nhau phải tính lại với từng salt; họ khó dùng một digest duy nhất để so với tất cả tài khoản.
+Random salts ensure a precomputed table for one salt usually does not apply to another salt. An attacker wanting to test candidate `"123456"` across many accounts with different salts must recompute for each salt; they cannot easily compare a single digest against all accounts.
 
-**Giới hạn quan trọng:** salt **không ngăn** kẻ tấn công thử `"123456"` cho từng tài khoản sau khi đã có salt. Salt không phải một bí mật bổ sung và không thay thế cơ chế làm chậm mỗi phép thử.
+**Important limitation:** salt **does not prevent** an attacker from testing `"123456"` for each account individually once they have the salt. Salt is not an additional secret and does not replace a mechanism that slows down each trial.
 
-### 3.3. Salt phải ngẫu nhiên, không phải một quy ước đặt tên
+### 3.3. Salt Must Be Random, Not a Naming Convention
 
-| Cách chọn salt | Đánh giá | Giải thích |
+| Salt choice | Assessment | Explanation |
 | --- | --- | --- |
-| CSPRNG tạo salt mới cho mỗi hash | **Đúng hướng** | Khó dự đoán trước, xác suất trùng thấp |
-| Thư viện Argon2id/scrypt/bcrypt tự tạo salt chuẩn | **Nên ưu tiên** | Giảm nguy cơ sai định dạng hoặc quên salt |
-| Một salt cố định cho toàn bộ database | **Sai** | Cùng mật khẩu vẫn cho cùng kết quả; có thể tái sử dụng tính toán trên mọi tài khoản |
-| `user_id` hoặc email làm salt | **Không phù hợp** | Dễ đoán và có thể lặp lại; không đáp ứng yêu cầu ngẫu nhiên độc lập |
-| Timestamp hoặc bộ đếm | **Không phù hợp** | Dự đoán được và không thay thế CSPRNG |
-| Salt dài hơn nhưng dùng SHA-256 trực tiếp | **Vẫn thiếu work factor** | SHA-256 vẫn quá nhanh để chống thử mật khẩu ngoại tuyến |
+| CSPRNG generating a new salt per hash | **Right direction** | Hard to predict in advance, low collision probability |
+| Argon2id/scrypt/bcrypt library auto-generating standard salt | **Preferred** | Reduces risk of format mistakes or missing salt |
+| One fixed salt for the entire database | **Wrong** | Identical passwords still yield identical outputs; computation can be reused across all accounts |
+| `user_id` or email as salt | **Unsuitable** | Predictable and repeatable; fails independent randomness requirement |
+| Timestamp or counter | **Unsuitable** | Predictable and no substitute for a CSPRNG |
+| Longer salt but direct SHA-256 | **Still lacks work factor** | SHA-256 remains too fast to resist offline password guessing |
 
-Thông thường **salt có thể lưu cùng hash**. Không nên thiết kế hệ thống dựa trên giả định «giấu salt đi thì hash mới an toàn». Giá trị cần bảo vệ ở nơi khác, nếu được sử dụng, là **pepper**, có tính chất khác với salt.
+Normally **salt can be stored alongside the hash**. Do not design a system assuming "hiding the salt makes the hash safe." Any value protected elsewhere, if used, is **pepper**, which has different properties from salt.
 
-## 4. Work factor là gì?
+## 4. What Is Work Factor?
 
-**Work factor** là tham số hoặc tập tham số điều khiển lượng tài nguyên cần để tính/xác minh một password hash. Mục tiêu là làm mỗi phép đoán mật khẩu đủ tốn kém đối với kẻ tấn công, trong giới hạn hệ thống vẫn phục vụ người dùng thật.
+**Work factor** is a parameter or set of parameters controlling the amount of resources needed to compute/verify a password hash. The goal is to make every password guess sufficiently expensive for an attacker while keeping the system responsive for legitimate users.
 
-Ví dụ, có thể hình dung:
+For example, conceptually:
 
 ```text
 stored_hash = PasswordHash(
     password,
     salt,
-    algorithm_parameters  # work factor: thời gian, bộ nhớ, song song...
+    algorithm_parameters  # work factor: time, memory, parallelism...
 )
 ```
 
-Một phép xác minh hợp lệ cũng phải trả chi phí ấy. Work factor vì thế là **đánh đổi giữa khả năng chịu tấn công và tài nguyên vận hành**, không phải con số càng lớn càng tốt trong mọi bối cảnh.
+A legitimate verification must also pay that same cost. Work factor is therefore a **trade-off between attack resistance and operational resources**, not a number where higher is unconditionally better in every context.
 
-### 4.1. Salt và work factor tác động lên hai trục khác nhau
+### 4.1. Salt and Work Factor Act Along Two Different Axes
 
-| Câu hỏi | Salt | Work factor |
+| Question | Salt | Work factor |
 | --- | --- | --- |
-| Làm hai tài khoản có cùng mật khẩu thường tạo hash khác nhau? | Có, nếu salt độc lập | Không phải chức năng chính |
-| Làm bảng hash tính sẵn khó tái sử dụng trên các bản ghi? | Có | Có thể làm việc tạo bảng tốn hơn, nhưng cần salt để tách bản ghi |
-| Tăng chi phí của **một phép thử** với salt đã biết? | Không đáng kể về mặt thiết kế | **Có**, đây là mục tiêu trực tiếp |
-| Có cần giữ bí mật không? | Không | Không; tham số nên lưu cùng hash |
-| Có thể thay cho mật khẩu khó đoán? | Không | Không |
-| Cần cấu hình dựa trên phần cứng hệ thống? | Thường chỉ cần entropy và độ dài salt phù hợp | **Có**, dựa vào benchmark và tải đồng thời |
+| Causes two accounts with the same password to typically yield different hashes? | Yes, if salts are independent | Not its primary function |
+| Makes precomputed hash tables hard to reuse across records? | Yes | Can make table building costlier, yet salt is needed to separate records |
+| Increases the cost of **a single trial** given a known salt? | Negligible by design | **Yes**, this is its direct goal |
+| Needs to be kept secret? | No | No; parameters should be stored with the hash |
+| Can replace hard-to-guess passwords? | No | No |
+| Needs tuning based on system hardware? | Usually only needs adequate entropy and salt length | **Yes**, based on benchmarks and concurrent load |
 
-Để thấy rõ khác biệt, xét bốn cấu hình:
+To see the difference clearly, examine four configurations:
 
-| Cấu hình | Bảo vệ trước hash trùng/bảng tính sẵn | Chi phí đoán mật khẩu ngoại tuyến |
+| Configuration | Protection against duplicate hashes / precomputed tables | Offline password guessing cost |
 | --- | --- | --- |
-| `SHA256(password)` | Yếu | Rất thấp |
-| `SHA256(random_salt || password)` | Có cải thiện nhờ salt | **Vẫn rất thấp** |
-| Password hashing chậm nhưng dùng chung một salt cố định | Phải trả chi phí cao hơn cho mỗi phép tính | Tăng chi phí mỗi thử, nhưng lộ trùng mật khẩu và dễ chia sẻ công việc giữa bản ghi |
-| **Argon2id với salt riêng và work factor phù hợp** | Bảo vệ tốt hơn trước trùng và tính sẵn | Mỗi phép thử cần tài nguyên có chủ đích |
+| `SHA256(password)` | Weak | Very low |
+| `SHA256(random_salt || password)` | Improved thanks to salt | **Still very low** |
+| Slow password hashing but sharing one fixed salt | Higher cost per computation | Increases cost per guess, yet exposes matching passwords and allows work sharing across records |
+| **Argon2id with unique salt and appropriate work factor** | Better protection against duplicates and precomputation | Every trial requires deliberate resources |
 
-Không nên kết luận bằng cách nhìn số bit của digest. SHA-256 tạo digest 256 bit nhưng **vẫn là hàm hash nhanh**; độ dài digest không cho biết mỗi phép dò đoán mất bao lâu.
+Do not draw conclusions by looking at the digest bit length. SHA-256 produces a 256-bit digest yet **remains a fast hash function**; digest length says nothing about how long each guess takes.
 
-### 4.2. Ví dụ định lượng chỉ để hiểu nguyên lý
+### 4.2. Quantitative Example Solely to Illustrate the Principle
 
-Giả sử một kẻ tấn công cần thử 10 triệu ứng viên trên **một** hash mục tiêu. Trong một mô hình giả định đơn giản:
+Suppose an attacker needs to test 10 million candidates against **one** target hash. In a simplified hypothetical model:
 
-- Với phép hash nhanh cho phép kiểm tra 1 triệu ứng viên/giây: cần khoảng **10 giây**.
-- Với thuật toán và tham số khiến hạ tầng đó chỉ kiểm tra được 100 ứng viên/giây: cần khoảng **100.000 giây, tức gần 28 giờ**.
+- With a fast hash allowing 1 million candidates/second: takes about **10 seconds**.
+- With an algorithm and parameters limiting that hardware to 100 candidates/second: takes about **100,000 seconds, or nearly 28 hours**.
 
-Hai tốc độ trên **hoàn toàn giả định**, không phải benchmark SHA-256, Argon2id hay phần cứng thực. Kẻ tấn công có thể dùng nhiều thiết bị và tối ưu hóa tập ứng viên; mật khẩu phổ biến có thể bị tìm thấy ngay ở những lượt đầu. Ví dụ chỉ minh họa rằng **chi phí mỗi phép thử** mới làm thay đổi thời gian dò đoán đối với hash mục tiêu.
+These two speeds are **purely hypothetical**, not benchmarks of SHA-256, Argon2id, or real hardware. Attackers can use multiple devices and optimize candidate sets; common passwords can be found in the very first tries. The example merely illustrates that **cost per trial** is what changes guessing time against a target hash.
 
-## 5. Các thuật toán và tham số điều chỉnh chi phí
+## 5. Algorithms and Cost-Tuning Parameters
 
-Không phải mọi hàm băm đều cung cấp work factor thích hợp cho mật khẩu do con người chọn.
+Not every hash function provides a work factor suited for human-chosen passwords.
 
-| Phương pháp | Salt và tham số | Bản chất chi phí | Lưu ý |
+| Method | Salt and parameters | Nature of cost | Notes |
 | --- | --- | --- | --- |
-| **Argon2id** | Salt riêng; `m` (bộ nhớ), `t` (số lượt), `p` (mức song song) | *Memory-hard*, tiêu tốn CPU và RAM | Lựa chọn ưu tiên phổ biến cho hệ thống mới khi thư viện và hạ tầng hỗ trợ |
-| **scrypt** | Salt riêng; `N`, `r`, `p` | *Memory-hard*, điều chỉnh CPU/RAM | Phương án thay thế tốt khi Argon2id chưa khả dụng |
-| **bcrypt** | Salt riêng; `cost` hay `log_rounds` | Chi phí tính toán tăng theo tham số cost; không có mức memory-hard như Argon2id | Cần lưu ý giới hạn thường gặp **72 byte** đầu vào và khác biệt thư viện |
-| **PBKDF2-HMAC** | Salt riêng; `iterations`, PRF/HMAC được chọn | Tính HMAC nhiều lượt để tăng chi phí CPU | Dùng khi môi trường/chuẩn yêu cầu, ví dụ ràng buộc FIPS; không memory-hard |
-| **SHA-256 / SHA-512 đơn lẻ** | Có thể tự nối salt, không có work factor được thiết kế cho password hashing | Tính rất nhanh | Không dùng trực tiếp để lưu mật khẩu |
+| **Argon2id** | Unique salt; `m` (memory), `t` (iterations), `p` (parallelism) | *Memory-hard*, consumes CPU and RAM | Widely preferred choice for new systems when supported by libraries and infrastructure |
+| **scrypt** | Unique salt; `N`, `r`, `p` | *Memory-hard*, tunes CPU/RAM | Good alternative when Argon2id is unavailable |
+| **bcrypt** | Unique salt; `cost` or `log_rounds` | Computational cost scales with cost parameter; not memory-hard like Argon2id | Watch out for common **72-byte** input limit and library differences |
+| **PBKDF2-HMAC** | Unique salt; `iterations`, chosen PRF/HMAC | Runs HMAC for many iterations to raise CPU cost | Used when environment/standards require it, e.g., FIPS constraints; not memory-hard |
+| **Standalone SHA-256 / SHA-512** | Can concatenate salt manually, no work factor designed for password hashing | Computes very fast | Never use directly to store passwords |
 
-Argon2id và scrypt có thể yêu cầu nhiều bộ nhớ cho mỗi phép thử, làm việc triển khai nhiều phép thử song song trên phần cứng chuyên dụng khó hơn. Tuy vậy, cách cấu hình tốt còn phụ thuộc **băng thông bộ nhớ, số lõi, khả năng song song và tài nguyên của chính máy chủ**.
+Argon2id and scrypt can require substantial memory per trial, making massive parallelization on specialized hardware harder. Still, good configuration also depends on **memory bandwidth, core count, parallelism capabilities, and the server's own resources**.
 
-Một cấu hình Argon2id để *minh họa định dạng tham số*:
+An Argon2id configuration to *illustrate parameter format*:
 
 ```text
 algorithm    = Argon2id
 memory_cost  = 65536 KiB  # 64 MiB
-time_cost    = 3          # số lượt
-parallelism  = 1          # số lane
-salt_len     = 16 byte    # ngẫu nhiên
-hash_len     = 32 byte
+time_cost    = 3          # iterations
+parallelism  = 1          # lanes
+salt_len     = 16 bytes   # random
+hash_len     = 32 bytes
 ```
 
-Đây **không phải giá trị bắt buộc** cho mọi dịch vụ. Khi chọn tham số, hãy dựa vào khuyến nghị bảo mật hiện hành và benchmark trên hạ tầng thật, bao gồm tải cao điểm.
+These are **not mandatory values** for every service. When choosing parameters, rely on current security recommendations and benchmarks on real infrastructure, including peak load.
 
-### 5.1. Tại sao không tự tăng vòng lặp SHA-256?
+### 5.1. Why Not Manually Loop SHA-256?
 
-Một số hệ thống tự viết `SHA256(SHA256(...SHA256(salt || password)))` với số vòng lớn rồi coi đó là KDF. Cách này dễ sai trong xử lý định dạng, biểu diễn đầu vào, cập nhật tham số và đánh giá an toàn; bản thân nó cũng không có cơ chế memory-hard như Argon2id/scrypt.
+Some systems write `SHA256(SHA256(...SHA256(salt || password)))` with a large loop and treat it as a KDF. This is prone to errors in format handling, input representation, parameter updates, and security analysis; it also lacks memory-hard properties like Argon2id/scrypt.
 
-Thay vì tự thiết kế vòng lặp, dùng **PBKDF2-HMAC đã được chuẩn hóa** khi cần password-based KDF dựa trên số vòng lặp, hoặc dùng Argon2id/scrypt khi phù hợp. Không dùng HKDF đơn lẻ để làm chậm việc đoán mật khẩu yếu: HKDF phục vụ mục tiêu dẫn xuất khóa từ vật liệu khóa có tính chất phù hợp, không phải password hashing tốn kém.
+Instead of inventing a custom loop, use **standardized PBKDF2-HMAC** when an iteration-based password KDF is needed, or Argon2id/scrypt where appropriate. Do not use standalone HKDF to slow down weak password guessing: HKDF is intended for deriving keys from suitable key material, not expensive password hashing.
 
-### 5.2. Work factor quá cao cũng tạo rủi ro
+### 5.2. Excessively High Work Factors Also Create Risk
 
-Mỗi lần đăng nhập đúng hoặc sai thường yêu cầu máy chủ tính hash. Nếu một phép xác minh dùng nhiều RAM hoặc CPU, lượng request đồng thời quá lớn có thể làm tăng độ trễ hoặc gây **từ chối dịch vụ (DoS)**.
+Every valid or invalid login attempt usually requires the server to compute a hash. If a single verification consumes high RAM or CPU, excessive concurrent requests can increase latency or cause **denial of service (DoS)**.
 
-Vì vậy cần giới hạn song song, áp dụng rate limit, dùng kiểm soát tài nguyên và theo dõi tải thật. Đừng đặt chi phí tối đa theo phép thử đơn lẻ mà bỏ qua hệ thống khi hàng trăm người dùng đăng nhập cùng lúc.
+Therefore, enforce concurrency limits, apply rate limiting, use resource controls, and monitor real load. Never set maximum cost based on a single isolated trial while ignoring what happens when hundreds of users log in simultaneously.
 
-## 6. Thực hành: để thư viện quản lý salt, cấu hình work factor rõ ràng
+## 6. Practice: Let the Library Manage Salt, Configure Work Factor Explicitly
 
-Ví dụ Python dùng `argon2-cffi`, một API chuyên dụng để **tạo và xác minh password hash**. Thư viện tự sinh salt bằng nguồn ngẫu nhiên phù hợp; người phát triển không cần tự nối salt vào chuỗi mật khẩu.
+Python example using `argon2-cffi`, a dedicated API for **creating and verifying password hashes**. The library generates salts from an appropriate random source; developers do not need to manually concatenate salt with the password string.
 
 ```python
 from argon2 import PasswordHasher
@@ -187,7 +187,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 
 password_hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB; ví dụ 64 MiB, cần benchmark
+    memory_cost=65536,  # KiB; e.g., 64 MiB, must benchmark
     parallelism=1,
     hash_len=32,
     salt_len=16,
@@ -195,8 +195,8 @@ password_hasher = PasswordHasher(
 
 
 def create_password_hash(password: str) -> str:
-    # Mỗi lần gọi tạo một salt ngẫu nhiên mới.
-    # Chỉ lưu chuỗi được trả về, không lưu/log mật khẩu rõ.
+    # Each call creates a new random salt.
+    # Store only the returned string; never store/log plaintext password.
     return password_hasher.hash(password)
 
 
@@ -208,8 +208,8 @@ def verify_and_maybe_rehash(
     except (VerificationError, InvalidHashError):
         return False, None
 
-    # Sau khi xác minh đúng, tạo hash với cấu hình mới nếu cần.
-    # Hash mới cũng có một salt ngẫu nhiên mới.
+    # After valid verification, generate a hash with new config if needed.
+    # The new hash also receives a new random salt.
     updated_hash = (
         password_hasher.hash(candidate_password)
         if password_hasher.check_needs_rehash(stored_hash)
@@ -218,7 +218,7 @@ def verify_and_maybe_rehash(
     return True, updated_hash
 ```
 
-Để minh họa rằng salt được tạo mới mỗi lần băm:
+To illustrate that salt is generated fresh on each hash:
 
 ```python
 password = "ViDu!MotMatKhauDuDaiVaRieng"
@@ -231,115 +231,115 @@ assert verify_and_maybe_rehash(second, password)[0]
 assert not verify_and_maybe_rehash(first, "khong-phai-mat-khau")[0]
 ```
 
-Hai chuỗi hash khác nhau **không có nghĩa** mật khẩu thay đổi; chúng thường khác nhau do salt. Khi xác minh, thư viện đọc salt và tham số từ **chính hash đã lưu** rồi kiểm tra đầu vào. Salt và chi phí đều có thể công khai.
+Two differing hash strings **do not mean** the password changed; they typically differ because of the salt. When verifying, the library reads the salt and parameters from the **stored hash itself** and checks the input. Both salt and cost can be public.
 
-### 6.1. Ví dụ định dạng hash
+### 6.1. Hash Format Example
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$[salt-base64]$[hash-base64]
 ```
 
-Đây chỉ là mẫu cấu trúc PHC, **không phải hash hợp lệ** để dùng thực tế. Với cấu trúc này:
+This is solely a PHC structural template, **not a valid hash** for real use. In this structure:
 
-- `argon2id` xác định thuật toán.
-- `v=19` biểu thị phiên bản định dạng/thuật toán tương ứng.
-- `m=65536,t=3,p=1` ghi các tham số chi phí.
-- Phần salt chứa dữ liệu ngẫu nhiên; phần hash chứa kết quả để xác minh.
+- `argon2id` identifies the algorithm.
+- `v=19` indicates the corresponding format/algorithm version.
+- `m=65536,t=3,p=1` records the cost parameters.
+- The salt part holds random data; the hash part holds the verification digest.
 
-Hãy dùng thư viện tạo và parse định dạng thay vì tự cắt chuỗi, tự tính công thức hoặc tự so sánh digest.
+Use the library to create and parse formats rather than slicing strings manually, computing formulas yourself, or comparing digests manually.
 
-### 6.2. Lưu ý khi gắn code vào luồng đăng nhập
+### 6.2. Notes When Integrating Code into Login Flows
 
-Ví dụ trên chỉ minh họa hashing. Một dịch vụ thực tế còn cần:
+The example above only illustrates hashing. A real service also needs to:
 
-1. Kiểm tra chính sách mật khẩu ở bước đăng ký/đổi/reset, chặn mật khẩu phổ biến hoặc đã lộ, cho phép passphrase và password manager.
-2. Chuẩn hóa/biểu diễn đầu vào nhất quán theo chính sách đã chọn; không cắt chuỗi hoặc `trim()` mật khẩu tùy tiện. Cần xử lý lịch sử encoding của hash cũ.
-3. Xác minh theo đúng hash và tham số đã lưu khi đăng nhập; không áp dụng điều kiện tạo mật khẩu mới để từ chối người dùng cũ **trước khi verify**.
-4. Nếu tạo hash nâng cấp, cập nhật bản ghi bằng điều kiện hash cũ vẫn là giá trị vừa xác minh, tránh ghi đè một lần đổi mật khẩu đồng thời.
-5. Xử lý MFA, rate limit, thông báo đăng nhập thất bại chung, session và logging an toàn; không đưa mật khẩu hoặc token nhạy cảm vào telemetry.
+1. Enforce password policies at registration/change/reset, block common or breached passwords, and allow passphrases and password managers.
+2. Normalize/encode inputs consistently per chosen policy; avoid arbitrarily truncating or calling `trim()` on passwords. Handle historical encodings of legacy hashes.
+3. Verify against the exact stored hash and parameters at login; never apply new-password creation rules to reject existing users **before verification**.
+4. If generating an upgraded hash, update the record conditioned on the old hash still matching the just-verified value, preventing overwriting a concurrent password change.
+5. Handle MFA, rate limiting, generic login failure messages, sessions, and secure logging; never put passwords or sensitive tokens into telemetry.
 
-Đặc biệt với **bcrypt**, giới hạn 72 **byte**, không phải 72 ký tự, có thể gây hành vi tương đương không mong muốn nếu thư viện cắt đầu vào. Phải kiểm tra thư viện/phiên bản và thiết kế nâng cấp trước khi chấp nhận mật khẩu dài hoặc Unicode.
+Especially with **bcrypt**, the 72-**byte** limit—not 72 characters—can cause unintended equivalence if the library truncates input. Verify library/version behavior and design an upgrade path before accepting long or Unicode passwords.
 
-## 7. Đo và nâng cấp work factor
+## 7. Measuring and Upgrading Work Factor
 
-Một cấu hình Argon2id phù hợp không chỉ «có salt và ba tham số». Cần đo chi phí trong điều kiện sát với sản xuất.
+A proper Argon2id setup is not just "having a salt and three parameters." Cost must be measured under production-like conditions.
 
-### 7.1. Các bước benchmark
+### 7.1. Benchmarking Steps
 
-1. **Chọn thuật toán đã được kiểm chứng** (ưu tiên Argon2id khi khả dụng) và đặt điểm khởi đầu từ khuyến nghị bảo mật đang được duy trì.
-2. **Đo thời gian tạo và xác minh hash** trên phần cứng mục tiêu; dùng đủ số lượt đo để xem độ dao động, phân vị độ trễ và trường hợp tải cao.
-3. **Đo RAM/CPU khi có nhiều yêu cầu đồng thời**. Với Argon2id, bộ nhớ sử dụng cho nhiều phép verify có thể cộng dồn; cần giới hạn số công việc chạy song song.
-4. **Thử tải và tình huống lạm dụng** đăng nhập thất bại, đảm bảo rate limit, timeout và quản lý tài nguyên vận hành đúng.
-5. **Lưu thuật toán, tham số và phiên bản cùng hash** để server xác minh được hash cũ, theo dõi tỷ lệ tài khoản đã nâng cấp và thiết lập chính sách chuyển đổi.
-6. **Đánh giá lại định kỳ** khi phần cứng, lượng truy cập, mô hình rủi ro hoặc khuyến nghị chuyên môn thay đổi.
+1. **Choose a vetted algorithm** (prefer Argon2id when available) and pick a starting point from maintained security recommendations.
+2. **Measure hash creation and verification time** on target hardware; run enough iterations to inspect variance, latency percentiles, and high-load behavior.
+3. **Measure RAM/CPU under many concurrent requests**. With Argon2id, memory allocated across concurrent verifications adds up; cap concurrent jobs.
+4. **Load-test and simulate abuse** with failed logins, ensuring rate limits, timeouts, and resource controls operate properly.
+5. **Store algorithm, parameters, and version alongside the hash** so the server can verify old hashes, track upgrade completion rates, and enforce migration policies.
+6. **Re-evaluate periodically** as hardware, traffic, threat models, or expert recommendations evolve.
 
-Không có một mục tiêu mili-giây duy nhất đúng cho mọi hệ thống. Nếu thời gian xác minh tăng quá cao hoặc bộ nhớ cấp phát đồng thời vượt giới hạn, dịch vụ có thể bị ảnh hưởng trước khi kẻ tấn công ngoại tuyến bị ngăn đáng kể.
+There is no single millisecond target right for every system. If verification time climbs too high or concurrent memory allocations exceed limits, the service can suffer impact long before offline attackers are meaningfully slowed.
 
-### 7.2. Rehash sau đăng nhập thành công
+### 7.2. Rehashing After Successful Login
 
-Giả sử hệ thống trước đây lưu:
+Suppose a system previously stored:
 
 ```text
 $argon2id$v=19$m=19456,t=2,p=1$[old-salt]$[old-hash]
 ```
 
-Và hiện tại yêu cầu cấu hình mạnh hơn, ví dụ `m=65536,t=3,p=1`. Ứng dụng phải:
+And now requires a stronger configuration, such as `m=65536,t=3,p=1`. The application must:
 
-1. **Xác minh** mật khẩu người dùng vừa nhập bằng tham số và salt **cũ** trong hash đã lưu.
-2. Nếu xác minh đúng và hash cần nâng cấp, chạy Argon2id bằng tham số mới và **salt mới**.
-3. Lưu hash mới theo cách an toàn, tránh ghi đè một cập nhật mật khẩu đồng thời.
+1. **Verify** the password the user just entered using the **old** parameters and salt in the stored hash.
+2. If verification succeeds and the hash needs an upgrade, run Argon2id with the new parameters and a **new salt**.
+3. Save the new hash safely, avoiding overwriting a concurrent password update.
 
-Không thể lấy một hash cũ, «bọc thêm salt» hoặc chạy thêm vài vòng Argon2id rồi biến nó thành hash mới tương đương với việc băm **mật khẩu gốc**. Muốn nâng cấp đúng phải có mật khẩu do người dùng cung cấp và đã được xác minh, hoặc thực hiện quy trình đặt lại mật khẩu.
+You cannot take an old hash, "wrap another salt around it," or run a few more Argon2id iterations to turn it into a new hash equivalent to hashing the **original password**. A proper upgrade requires having the user-supplied, verified password, or running a password reset flow.
 
-Với các hệ thống cũ đang dùng SHA-256 có salt riêng, bcrypt hoặc PBKDF2 có cost thấp, áp dụng trình xác minh tương thích với hash lịch sử **chỉ khi cần**, rồi nâng cấp sau đăng nhập hợp lệ. Nếu cấu hình cũ quá yếu và có bằng chứng mật khẩu đã bị lộ, có thể cần đặt lại mật khẩu và các biện pháp ứng phó sự cố; chỉ rehash sau đó không thay đổi việc một mật khẩu đã bị kẻ tấn công biết.
+For legacy systems using salted SHA-256, low-cost bcrypt, or low-cost PBKDF2, apply a verifier compatible with historical hashes **only when needed**, then upgrade upon valid login. If the old setup is too weak and there is evidence passwords leaked, password resets and incident response measures may be needed; merely rehashing afterward does not change the fact that an attacker already knows a compromised password.
 
-## 8. Salt, pepper và mã hóa: đừng đánh đồng
+## 8. Salt, Pepper, and Encryption: Do Not Conflate Them
 
-Ba thuật ngữ dễ bị trộn lẫn khi review bảo mật:
+Three terms often conflated during security reviews:
 
-| Thành phần | Có bí mật không? | Đặt ở đâu? | Vai trò |
+| Component | Secret? | Where placed? | Role |
 | --- | --- | --- | --- |
-| **Salt** | Không | Cùng bản ghi hash hoặc trong chuỗi hash | Tách các bản ghi, hạn chế đối chiếu hash trùng và tính sẵn |
-| **Work factor** | Không | Tham số trong chuỗi hash/cấu hình | Tăng CPU, RAM hoặc số lượt cần cho mỗi phép đoán |
-| **Pepper (tùy chọn)** | **Có** | Secret manager/HSM tách khỏi database | Bổ sung rào cản khi kẻ tấn công chỉ đánh cắp database, tùy thiết kế |
+| **Salt** | No | With hash record or inside hash string | Separates records, limits duplicate hash matching and precomputation |
+| **Work factor** | No | Parameters in hash string / config | Raises CPU, RAM, or iteration cost per guess |
+| **Pepper (optional)** | **Yes** | Secret manager/HSM separate from database | Adds a barrier when attackers only steal the database, depending on design |
 
-Pepper là một secret bổ sung cần cơ chế quản lý khóa, quyền truy cập và xoay vòng thích hợp. Nếu pepper cũng bị lộ khi ứng dụng bị chiếm, lợi ích đối với tình huống đó giảm. Pepper **không thay thế** salt, work factor hoặc việc người dùng chọn mật khẩu khó đoán.
+Pepper is an extra secret requiring proper key management, access control, and rotation mechanisms. If pepper also leaks when the application is compromised, its benefit for that scenario drops. Pepper **does not replace** salt, work factor, or users choosing hard-to-guess passwords.
 
-Mã hóa dữ liệu lưu trữ (encryption at rest) có thể bảo vệ file backup/ổ đĩa khi khóa không đi kèm, nhưng không giải quyết hoàn toàn trường hợp dữ liệu được đọc thông qua quyền truy vấn database. Password hashing chuyên dụng vẫn cần thiết.
+Encryption at rest can protect backup files/disks when keys are kept separate, yet does not fully address cases where data is read through database query permissions. Dedicated password hashing remains necessary.
 
-## 9. Tình huống phân tích và kiểm tra hiểu bài
+## 9. Scenario Analysis and Comprehension Check
 
-Một dịch vụ có 40.000 tài khoản, mỗi tài khoản đều có salt ngẫu nhiên 16 byte. Người phát triển chọn:
+A service has 40,000 accounts, each with a 16-byte random salt. The developer chose:
 
 ```text
 password_hash = SHA256(salt || password)
 ```
 
-Sau một sự cố, bản sao database gồm salt và hash bị tải ra ngoài. Đội vận hành nhận định: «Salt đủ dài nên mỗi mật khẩu phải tốn thời gian rất lâu mới dò ra được».
+After an incident, a database copy containing salts and hashes is exfiltrated. The operations team concludes: "The salt is long enough that every password will take a very long time to crack."
 
-### Phân tích
+### Analysis
 
-- Đội vận hành đúng ở điểm **salt ngẫu nhiên riêng** khiến hash của các tài khoản trùng mật khẩu thường khác nhau và làm kém hiệu quả việc dùng bảng tính sẵn chung.
-- Nhưng việc **mỗi phép SHA-256 vẫn tính rất nhanh** khiến các mật khẩu phổ biến dễ bị thử. Độ dài salt không làm SHA-256 thành memory-hard KDF.
-- Khác biệt giữa salt và work factor rõ nhất khi kẻ tấn công chỉ nhắm **một tài khoản cụ thể**: đã biết salt của tài khoản, họ có thể thử nhiều ứng viên liên tiếp với phép hash nhanh.
-- Giải pháp là chuyển sang password hashing chuyên dụng với salt riêng và chi phí được benchmark, đồng thời đánh giá mật khẩu yếu, MFA, luồng đăng nhập và quy trình ứng phó.
-- Không thể «chuyển trực tiếp» `SHA256(salt || password)` thành Argon2id hash chuẩn của cùng mật khẩu khi chưa có mật khẩu rõ; phải xác minh ở lần đăng nhập tiếp theo hoặc đặt lại.
+- Operations is right that **unique random salts** make hashes of accounts sharing a password typically differ and reduce the effectiveness of shared precomputed tables.
+- However, because **each SHA-256 computation remains very fast**, common passwords are easy to test. Salt length does not turn SHA-256 into a memory-hard KDF.
+- The distinction between salt and work factor is sharpest when an attacker targets **one specific account**: knowing that account's salt, they can test many candidates sequentially using the fast hash.
+- The fix is migrating to dedicated password hashing with unique salts and benchmarked cost, while evaluating weak passwords, MFA, login flows, and incident response.
+- You cannot "directly convert" `SHA256(salt || password)` into a standard Argon2id hash of the same password without the plaintext password; it must be verified at the next login or reset.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Khi database lộ cả hash và salt, tại sao salt vẫn có ích nhưng không ngăn được việc thử một mật khẩu phổ biến?
-2. Cùng một mật khẩu nhưng hai salt độc lập sẽ có kết quả hash như thế nào? Tại sao điều đó hữu ích?
-3. Tại sao `SHA256(salt || password)` không phải một thiết kế lưu mật khẩu an toàn, dù SHA-256 là hàm hash mật mã?
-4. Các tham số `m`, `t`, `p` của Argon2id điều khiển những loại tài nguyên nào?
-5. Một hệ thống tăng work factor gấp nhiều lần mà không kiểm tra tải đồng thời có thể gặp vấn đề vận hành gì?
-6. Vì sao một cơ chế pepper lưu ngoài database vẫn không được dùng thay salt và work factor?
-7. Khi nào có thể thay hash cũ bằng một hash mới với cost mạnh hơn mà không làm người dùng mất khả năng đăng nhập?
-8. Giới hạn tốc độ đăng nhập và MFA hỗ trợ ở đâu, và tại sao chúng không trực tiếp giảm tốc độ thử hash trên máy của kẻ tấn công?
+1. When a database leaks both hashes and salts, why is salt still useful yet unable to stop testing a common password?
+2. How will hash outputs behave for the same password with two independent salts? Why is that useful?
+3. Why is `SHA256(salt || password)` not a secure password storage design, even though SHA-256 is a cryptographic hash function?
+4. Which resource types do Argon2id's `m`, `t`, and `p` parameters control?
+5. What operational problem can a system hit if it multiplies the work factor many times over without testing concurrent load?
+6. Why must a pepper mechanism stored outside the database still not be used instead of salt and work factor?
+7. When can an old hash be replaced by a new hash with a stronger cost without breaking the user's ability to log in?
+8. Where do login rate limiting and MFA help, and why do they not directly slow down hash testing on an attacker's machine?
 
-**Ghi nhớ:** salt ngẫu nhiên độc lập cho từng password hash **ngăn chia sẻ trực tiếp kết quả băm giữa các tài khoản và giảm hiệu quả bảng tính sẵn**. Work factor của Argon2id, scrypt, bcrypt hoặc PBKDF2 mới **làm từng phép thử tốn kém**. Một hệ thống cần cả hai, cộng với mật khẩu khó đoán, tham số được benchmark, nâng cấp hash an toàn và bảo vệ luồng đăng nhập.
+**Key takeaway:** independent random salt per password hash **prevents direct sharing of hash results across accounts and degrades precomputed tables**. The work factor of Argon2id, scrypt, bcrypt, or PBKDF2 is what **makes each trial expensive**. A system needs both, plus hard-to-guess passwords, benchmarked parameters, safe hash upgrades, and login flow protections.
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — salt, pepper, work factor và lựa chọn thuật toán.
-- IETF, [RFC 9106 — Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications](https://www.rfc-editor.org/rfc/rfc9106.html) — nền tảng Argon2id và điều chỉnh chi phí.
-- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — hướng dẫn mật khẩu, xác minh và lưu trữ.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — salt, pepper, work factor, and algorithm selection.
+- IETF, [RFC 9106 — Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications](https://www.rfc-editor.org/rfc/rfc9106.html) — Argon2id foundations and cost tuning.
+- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — guidance on passwords, verification, and storage.

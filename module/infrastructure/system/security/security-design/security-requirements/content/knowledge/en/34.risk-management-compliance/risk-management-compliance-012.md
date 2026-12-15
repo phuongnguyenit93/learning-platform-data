@@ -1,451 +1,451 @@
 # Compliance requirement
 
-## 1. Yêu cầu tuân thủ trong thiết kế bảo mật
+## 1. Compliance requirements in security design
 
-**Compliance requirement** là yêu cầu có thể truy vết đến một nghĩa vụ tuân thủ áp dụng cho tổ chức, sản phẩm hoặc một phạm vi xử lý cụ thể. Nguồn nghĩa vụ có thể là quy định pháp luật, điều khoản hợp đồng, một bộ yêu cầu được tổ chức cam kết đáp ứng hoặc chính sách nội bộ có thẩm quyền.
+A **compliance requirement** is a requirement traceable to a compliance obligation applicable to an organization, product, or specific processing scope. Obligation sources can be legal regulations, contract clauses, a standard set the organization committed to satisfy, or an authoritative internal policy.
 
-Trong thiết kế yêu cầu bảo mật, công việc không dừng ở câu “hệ thống phải tuân thủ”. Nhóm phát triển phải xác định:
+In security requirements design, work does not stop at "the system must comply." The development team must determine:
 
-- Nghĩa vụ nào áp dụng và ai đã xác nhận cách hiểu.
-- Tài sản, dữ liệu, chủ thể, môi trường và luồng xử lý nào thuộc phạm vi.
-- Hệ thống và quy trình vận hành phải thể hiện hành vi gì.
-- Khi nào hành vi được xem là đạt hoặc không đạt.
-- Bằng chứng nào chứng minh yêu cầu đã được triển khai và đang được duy trì.
+- Which obligations apply and who confirmed their interpretation.
+- Which assets, data, actors, environments, and processing flows sit in scope.
+- What behavior the system and operational procedures must demonstrate.
+- When behavior counts as passing or failing.
+- What evidence proves the requirement was implemented and is maintained.
 
-Một yêu cầu tuân thủ tốt phải nối được nghĩa vụ với rủi ro, quyết định kiến trúc, tiêu chí kiểm thử và trách nhiệm vận hành. Việc gắn tên một tiêu chuẩn vào tài liệu chưa tạo ra mối nối đó.
+A good compliance requirement connects obligations to risks, architectural decisions, test criteria, and operational responsibilities. Putting a standard's name into a document does not create that connection.
 
-Bài học này tập trung vào phương pháp đặc tả kỹ thuật. Các điều khoản, mã nguồn nghĩa vụ, tên hệ thống và ngưỡng số trong ví dụ đều là **giả định phục vụ học tập**, không phải diễn giải một văn bản pháp luật hay ngưỡng bắt buộc của một tiêu chuẩn thực tế.
+This lesson focuses on technical specification methodology. Clauses, obligation source IDs, system names, and numeric thresholds in examples are **learning assumptions**, not legal interpretations or mandatory thresholds of any real standard.
 
-### Phân biệt các khái niệm gần nhau
+### Distinguishing closely related concepts
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 | --- | --- | --- |
-| Nghĩa vụ tuân thủ | Vì sao phải đáp ứng? | Hợp đồng yêu cầu kiểm soát người được phép xuất dữ liệu |
-| Mục tiêu kiểm soát | Kết quả bảo vệ cần đạt là gì? | Chỉ người có thẩm quyền được xuất dữ liệu của đúng khách hàng |
-| Yêu cầu bảo mật | Hệ thống phải làm gì, ở đâu và theo điều kiện nào? | API xuất dữ liệu phải kiểm tra quyền và phạm vi khách hàng ở phía máy chủ cho từng yêu cầu |
-| Biện pháp kiểm soát | Thực hiện yêu cầu bằng cách nào? | Bộ kiểm tra chính sách phân quyền, nhật ký quyết định và quy trình phê duyệt |
-| Tiêu chí chấp nhận | Quan sát điều gì để kết luận đạt? | Người có quyền của khách hàng A vẫn bị từ chối khi xuất dữ liệu của B |
-| Bằng chứng | Dựa vào đâu để kiểm chứng kết luận? | Kết quả kiểm thử gắn với bản phát hành, cấu hình triển khai và bản ghi sự kiện |
+| Compliance obligation | Why must it be met? | Contract requires controlling who may export data |
+| Control objective | What protective outcome is required? | Only authorized users may export data for the right customer |
+| Security requirement | What must the system do, where, and under what conditions? | Export API must verify permissions and customer scope server-side per request |
+| Control | How is the requirement realized? | Authorization policy checker, decision logs, and approval workflow |
+| Acceptance criteria | What do we observe to conclude passing? | A user authorized for customer A is denied when exporting B's data |
+| Evidence | On what basis do we verify the conclusion? | Release-bound test results, deployed config, and event records |
 
-Một nghĩa vụ có thể dẫn đến nhiều yêu cầu. Một yêu cầu cũng có thể phục vụ nhiều nghĩa vụ và nhiều rủi ro. Không nên ép quan hệ này thành một bảng đánh dấu một đối một.
+One obligation can produce many requirements. One requirement can also serve multiple obligations and risks. Do not force this relationship into a one-to-one checkbox table.
 
-## 2. Tuân thủ và quản lý rủi ro bổ sung cho nhau
+## 2. Compliance and risk management complement each other
 
-Yêu cầu phát sinh từ rủi ro thường bắt đầu bằng kịch bản: kẻ tấn công đánh cắp phiên đăng nhập của nhân viên hỗ trợ và xuất dữ liệu khách hàng. Yêu cầu phát sinh từ tuân thủ thường bắt đầu bằng nghĩa vụ: chỉ người được phê duyệt mới được xuất dữ liệu và phải lưu bằng chứng truy cập.
+Risk-derived requirements often start from a scenario: an attacker steals a support staff login session and exports customer data. Compliance-derived requirements often start from an obligation: only approved users may export data and access evidence must be retained.
 
-Hai cách tiếp cận có thể dẫn tới cùng biện pháp, nhưng căn cứ quyết định khác nhau:
+Both approaches can lead to the same control, yet decision grounds differ:
 
-| Tình huống | Cách xử lý trong đặc tả |
+| Situation | Handling in specification |
 | --- | --- |
-| Nghĩa vụ áp dụng đã được xác nhận | Ghi nguồn, phạm vi và tiêu chí đáp ứng bắt buộc |
-| Mô hình đe dọa cho thấy rủi ro cao hơn mức kiểm soát tối thiểu | Bổ sung yêu cầu bảo mật và ghi căn cứ rủi ro |
-| Chưa biết nghĩa vụ có áp dụng hay không | Đánh dấu chờ xác nhận, chỉ định người xử lý và thời hạn |
-| Hệ thống chưa đáp ứng một nghĩa vụ đã áp dụng | Ghi khoảng thiếu hụt, tác động và kế hoạch xử lý; không tự chuyển thành đạt |
-| Nhóm muốn chấp nhận rủi ro còn lại | Ghi quyết định theo thẩm quyền, đồng thời kiểm tra riêng nghĩa vụ tuân thủ |
+| Applicable obligation confirmed | Record source, scope, and mandatory fulfillment criteria |
+| Threat model shows risk higher than minimum controls | Add security requirements and record risk rationale |
+| Unclear whether an obligation applies | Mark pending confirmation, assign owner and deadline |
+| System fails an applicable obligation | Record gap, impact, and remediation plan; never auto-flip to met |
+| Team wants to accept residual risk | Record decision per authority, while checking compliance obligation separately |
 
-Phê duyệt chấp nhận rủi ro trong nội bộ không tự sửa một điều khoản hợp đồng hoặc làm biến mất nghĩa vụ bên ngoài. Nếu định dùng một biện pháp thay thế, phải kiểm tra nguồn nghĩa vụ có cho phép cách thay thế đó và ai có quyền chấp thuận.
+Internal risk-acceptance approval does not alter a contract clause or erase an external obligation. If planning an alternative measure, verify whether the obligation source permits that substitution and who holds authority to approve it.
 
-Ngược lại, đáp ứng đầy đủ các nghĩa vụ đã liệt kê cũng không chứng minh rằng mọi mối đe dọa đều đã được xử lý. Threat model có thể phát hiện rủi ro chưa được văn bản nguồn đề cập.
+Conversely, satisfying all listed obligations does not prove every threat is addressed. Threat models can uncover risks unmentioned in source texts.
 
-## 3. Xác định khả năng áp dụng trước khi viết yêu cầu
+## 3. Determining applicability before writing requirements
 
-Không thể xác định phạm vi tuân thủ chỉ từ tên công nghệ hoặc vị trí máy chủ. Cần mô tả hệ thống đủ rõ để người chịu trách nhiệm về nghĩa vụ đưa ra quyết định có căn cứ.
+Compliance scope cannot be determined solely from technology names or server locations. Describe the system clearly enough for obligation-accountable roles to make grounded decisions.
 
-### Thông tin đầu vào cần có
+### Required inputs
 
-1. **Chủ thể và trách nhiệm:** bên cung cấp dịch vụ, khách hàng, bên xử lý phụ, người vận hành và bên phê duyệt.
-2. **Dữ liệu:** loại dữ liệu, mục đích xử lý, mức độ nhạy cảm và dữ liệu phát sinh từ logging, backup hoặc báo cáo.
-3. **Luồng dữ liệu:** thu thập, truyền, lưu trữ, truy cập, xuất, chia sẻ, sao lưu, phục hồi và xóa.
-4. **Phạm vi triển khai:** môi trường production, môi trường thử nghiệm có dữ liệu thật, công cụ hỗ trợ và hệ thống quản trị.
-5. **Bên phụ thuộc:** nhà cung cấp định danh, lưu trữ, giám sát và các dịch vụ xử lý dữ liệu.
-6. **Thời gian:** thời điểm nghĩa vụ có hiệu lực, thời hạn hợp đồng, kỳ lưu giữ và các mốc xử lý bắt buộc.
+1. **Actors and duties:** service provider, customer, sub-processors, operators, and approvers.
+2. **Data:** data types, processing purposes, sensitivity, and derived data from logging, backups, or reports.
+3. **Data flows:** collection, transit, storage, access, export, sharing, backup, recovery, and deletion.
+4. **Deployment scope:** production, test environments holding real data, support tools, and admin systems.
+5. **Dependencies:** identity, storage, monitoring providers, and data-processing services.
+6. **Timing:** effective dates of obligations, contract terms, retention periods, and mandatory processing deadlines.
 
-Từ đó lập sổ nghĩa vụ với trạng thái rõ ràng:
+Build an obligation registry with clear states:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Mã nghĩa vụ | Định danh ổn định để liên kết yêu cầu và bằng chứng |
-| Nguồn và vị trí | Tài liệu nào, phiên bản nào, điều khoản hoặc mục nào |
-| Trạng thái áp dụng | Áp dụng, không áp dụng có căn cứ hoặc chờ xác nhận |
-| Phạm vi | Dịch vụ, dữ liệu, chủ thể, môi trường và bên phụ thuộc liên quan |
-| Người xác nhận | Vai trò có trách nhiệm xác nhận cách hiểu và khả năng áp dụng |
-| Ngày xác nhận và ngày rà soát | Mốc quyết định và điều kiện cần xem lại |
-| Điểm chưa rõ | Câu hỏi đang mở, người xử lý và hạn giải quyết |
+| Obligation ID | Stable identifier linking requirements and evidence |
+| Source and location | Which document, version, clause, or section |
+| Applicability status | Applicable, justified not-applicable, or pending confirmation |
+| Scope | Related services, data, actors, environments, and dependencies |
+| Confirming role | Role responsible for confirming interpretation and applicability |
+| Confirmation and review dates | Decision milestone and conditions requiring re-review |
+| Open questions | Unresolved questions, owners, and due dates |
 
-“Không áp dụng” cần có lý do và người xác nhận. “Chờ xác nhận” là việc còn mở, không phải cách ngầm loại một nghĩa vụ khỏi phạm vi phát hành.
+"Not applicable" needs rationale and a confirmer. "Pending confirmation" is open work, never a silent way to exclude an obligation from release scope.
 
-Nếu hợp đồng chỉ nói “xóa kịp thời”, nhóm kỹ thuật chưa được tự ghi một số ngày rồi coi đó là diễn giải đã được duyệt. Có thể đề xuất ngưỡng để thảo luận, nhưng phải giữ trạng thái đề xuất cho tới khi cách hiểu được xác nhận.
+If a contract says only "delete promptly," engineers must not pick a day count and treat it as an approved interpretation. You may propose a threshold for discussion, yet keep it proposed until confirmed.
 
-## 4. Chuỗi chuyển đổi từ nghĩa vụ đến kiểm chứng
+## 4. Transformation chain from obligation to verification
 
-Một chuỗi truy vết hữu ích gồm:
+A useful traceability chain includes:
 
 ```mermaid
 flowchart TD
-    A[Nguồn nghĩa vụ và phiên bản] --> B[Quyết định áp dụng và phạm vi]
-    B --> C[Mục tiêu kiểm soát]
-    C --> D[Yêu cầu bảo mật có mã định danh]
-    R[Rủi ro và kịch bản đe dọa] --> D
-    D --> E[Thiết kế và điểm thực thi]
-    D --> F[Tiêu chí chấp nhận]
-    E --> G[Triển khai và vận hành]
-    F --> H[Kiểm thử và đánh giá]
+    A[Obligation source and version] --> B[Applicability and scope decision]
+    B --> C[Control objective]
+    C --> D[Identified security requirement]
+    R[Risks and threat scenarios] --> D
+    D --> E[Design and enforcement points]
+    D --> F[Acceptance criteria]
+    E --> G[Implementation and operations]
+    F --> H[Testing and assessment]
     G --> H
-    H --> I[Bằng chứng gắn với phiên bản và môi trường]
-    I --> J[Rà soát thay đổi và khoảng thiếu hụt]
+    H --> I[Version- and environment-bound evidence]
+    I --> J[Review changes and gaps]
     J --> B
 ```
 
-Thực hiện lần lượt:
+Execute step by step:
 
-1. Ghi nguồn nghĩa vụ và giữ được nội dung hoặc tham chiếu có thể tra cứu.
-2. Xác nhận cách hiểu và phạm vi áp dụng.
-3. Tách nghĩa vụ tổng quát thành các kết quả bảo vệ cần đạt.
-4. Viết các yêu cầu đơn nghĩa, có chủ thể và điều kiện kiểm chứng.
-5. Chỉ ra thành phần kiến trúc chịu trách nhiệm thực thi.
-6. Thiết kế phép kiểm tra cả trường hợp được phép và bị cấm.
-7. Thu bằng chứng phù hợp với loại yêu cầu.
-8. Duy trì liên kết khi nguồn nghĩa vụ, kiến trúc hoặc phạm vi dữ liệu thay đổi.
+1. Record obligation source and keep lookupable content or references.
+2. Confirm interpretation and applicability scope.
+3. Break broad obligations into protective outcomes to achieve.
+4. Write unambiguous requirements with actors and verification conditions.
+5. Identify architectural components accountable for enforcement.
+6. Design checks for both allowed and prohibited cases.
+7. Gather evidence suited to the requirement type.
+8. Maintain links when obligation sources, architecture, or data scope change.
 
-Không chuyển thẳng từ câu chữ hợp đồng sang một sản phẩm bảo mật cụ thể. Ví dụ, mua một hệ thống quản lý danh tính chưa chứng minh rằng quyền của người nghỉ việc được thu hồi ở mọi API và tác vụ nền trong thời gian yêu cầu.
+Do not jump straight from contract wording to a specific security product. For instance, buying an identity management system does not prove departing staff permissions revoke across all APIs and background jobs within required bounds.
 
-## 5. Cấu trúc một yêu cầu tuân thủ có thể kiểm chứng
+## 5. Structure of a verifiable compliance requirement
 
-Một mẫu câu hữu ích là:
+A useful sentence template is:
 
-> Khi **điều kiện hoặc sự kiện** xảy ra, **thành phần chịu trách nhiệm** phải thực hiện **hành vi quan sát được** đối với **đối tượng trong phạm vi**, theo **ngưỡng hoặc quy tắc đã xác định**; kết quả được kiểm chứng bằng **phương pháp và bằng chứng cụ thể**.
+> When **condition or event** occurs, **responsible component** must perform **observable behavior** on **in-scope target**, per **defined threshold or rule**; outcome verified by **concrete method and evidence**.
 
-Hồ sơ yêu cầu nên chứa:
+Requirement records should hold:
 
-| Thành phần | Cần ghi cụ thể |
+| Component | Specify concretely |
 | --- | --- |
-| Mã và phiên bản | Định danh yêu cầu, phiên bản nội dung, trạng thái phê duyệt |
-| Nguồn | Mã nghĩa vụ, vị trí trong nguồn, phiên bản nguồn và quyết định áp dụng |
-| Rủi ro liên quan | Kịch bản lạm dụng hoặc hậu quả cần giảm |
-| Phạm vi | Chủ thể, dữ liệu, dịch vụ, API, giao diện quản trị và môi trường |
-| Hành vi bắt buộc | Điều hệ thống hoặc quy trình phải thực hiện |
-| Điểm thực thi | Nơi quyết định được đưa ra và nơi quyết định được áp dụng |
-| Ngưỡng | Giá trị, đơn vị, mốc bắt đầu và điều kiện kết thúc phép đo |
-| Tình huống lỗi | Hành vi khi dịch vụ phụ thuộc lỗi, timeout hoặc thiếu dữ liệu |
-| Tiêu chí chấp nhận | Điều kiện đạt, không đạt và dữ liệu thử |
-| Bằng chứng | Loại hiện vật, nơi lưu, quyền truy cập và thời gian còn giá trị |
-| Trách nhiệm | Người triển khai, xác minh, vận hành và phê duyệt |
-| Ngoại lệ | Căn cứ cho phép, phạm vi, thẩm quyền và ngày hết hiệu lực nếu có |
+| ID and version | Requirement ID, content version, approval status |
+| Source | Obligation ID, source location, source version, applicability decision |
+| Related risks | Abuse scenarios or harm to reduce |
+| Scope | Actors, data, services, APIs, admin UIs, environments |
+| Required behavior | What the system or process must execute |
+| Enforcement points | Where decisions are made and where decisions apply |
+| Thresholds | Value, unit, measurement start, completion conditions |
+| Failure cases | Behavior when dependencies fail, time out, or lack data |
+| Acceptance criteria | Pass, fail conditions, and test data |
+| Evidence | Artifact types, storage, access rights, validity window |
+| Responsibilities | Implementer, verifier, operator, approver |
+| Exceptions | Permitted basis, scope, authority, expiration date if any |
 
-### Ví dụ sửa một yêu cầu mơ hồ
+### Example fixing a vague requirement
 
-**Chưa đủ rõ:**
+**Too vague:**
 
-> Hệ thống phải thu hồi quyền nhanh chóng theo yêu cầu tuân thủ.
+> The system must revoke permissions quickly per compliance requirements.
 
-**Có thể kiểm chứng:**
+**Verifiable:**
 
-> Kể từ thời điểm dịch vụ quản trị danh tính tiếp nhận thành công yêu cầu thu hồi quyền xuất dữ liệu của một người dùng trong một khách hàng, trong tối đa 15 phút, mọi điểm thực thi thuộc phạm vi phải từ chối các lần xuất dữ liệu tiếp theo bằng quyền đã bị thu hồi. Phạm vi bao gồm API đồng bộ, phiên đang tồn tại và việc kiểm tra quyền tại thời điểm tác vụ xuất nền bắt đầu. Kiểm thử phải đo từ mốc tiếp nhận yêu cầu thu hồi đến lần kiểm tra quyết định quyền ở các điểm thực thi.
+> From the instant the identity management service successfully receives a request to revoke a user's data-export permission in a customer tenant, within 15 minutes maximum, all in-scope enforcement points must deny subsequent exports using that revoked permission. Scope covers synchronous APIs, active sessions, and permission checks when background export jobs begin. Testing must measure from revocation request intake to authorization decision checks at enforcement points.
 
-Ngưỡng 15 phút ở đây là giả định. Khi đưa vào dự án thật, phải xác nhận nó đến từ nghĩa vụ nào hoặc từ quyết định thiết kế nội bộ nào.
+The 15-minute threshold here is hypothetical. In a real project, confirm whether it comes from an obligation or an internal design decision.
 
-Yêu cầu còn cần quyết định riêng cho một tác vụ đã bắt đầu trước khi thu hồi: được hoàn thành, bị hủy hay chỉ được tiếp tục một phần. Bỏ trống trường hợp này tạo ra hai cách hiểu khác nhau giữa nhóm phát triển và nhóm kiểm thử.
+The requirement also needs a separate decision for a job already running before revocation: finish, cancel, or allow partial continuation. Leaving this blank creates two conflicting interpretations between developers and testers.
 
-## 6. Ví dụ xuyên suốt: dịch vụ quản lý bảng lương
+## 6. Running example: payroll management service
 
-Giả sử một dịch vụ SaaS quản lý bảng lương cho nhiều khách hàng. Các thành phần gồm cổng quản trị, API, worker xuất báo cáo, cơ sở dữ liệu, kho tệp, hệ thống định danh, kho nhật ký và hệ thống sao lưu.
+Suppose a multi-tenant SaaS payroll service serves multiple customers. Components include an admin portal, API, report-export worker, database, file store, identity system, log store, and backup system.
 
-Hợp đồng giả định **C-DEMO-01, bản 1** đã được các bên có trách nhiệm xác nhận cách hiểu như sau:
+Hypothetical contract **C-DEMO-01, version 1** had interpretations confirmed by accountable parties as follows:
 
-| Mã nghĩa vụ | Nội dung giả định đã xác nhận |
+| Obligation ID | Confirmed hypothetical content |
 | --- | --- |
-| OBL-01, mục 4.1 | Người dùng con người khi truy cập chức năng đặc quyền phải dùng xác thực nhiều yếu tố |
-| OBL-02, mục 4.2 | Quyền xuất bảng lương phải được phê duyệt bởi người khác người yêu cầu, giới hạn theo khách hàng và được thu hồi trong tối đa 15 phút sau khi tiếp nhận yêu cầu thu hồi hợp lệ |
-| OBL-03, mục 4.3 | Dữ liệu bảng lương phải được bảo vệ bằng mã hóa khi truyền và khi lưu, kể cả bản sao lưu, với khóa được quản lý theo phương án đã phê duyệt |
-| OBL-04, mục 5.1 | Thay đổi quyền, xuất dữ liệu và các lần thử những thao tác này phải được ghi nhận; nhật ký tối thiểu được lưu 180 ngày kể từ thời điểm sự kiện |
-| OBL-05, mục 6.1 | Dữ liệu bảng lương phải được xóa trong tối đa 30 ngày sau khi yêu cầu kết thúc dịch vụ được tiếp nhận hợp lệ, bao gồm các bản sao trong phạm vi; ngoại lệ giữ lại phải có căn cứ và phê duyệt theo quy trình đã thống nhất |
-| OBL-06, mục 7.1 | Dịch vụ quan trọng phải có RTO tối đa 4 giờ và RPO tối đa 15 phút trong kịch bản phục hồi đã thống nhất |
+| OBL-01, Sec. 4.1 | Human users accessing privileged functions must use multi-factor authentication |
+| OBL-02, Sec. 4.2 | Payroll export permissions must be approved by someone other than the requester, scoped by customer, and revoked within 15 minutes max after valid revocation intake |
+| OBL-03, Sec. 4.3 | Payroll data must be encrypted in transit and at rest, including backups, with keys managed per approved plan |
+| OBL-04, Sec. 5.1 | Permission changes, data exports, and attempts thereof must be logged; logs retained at least 180 days from event time |
+| OBL-05, Sec. 6.1 | Payroll data must be deleted within 30 days max after valid service termination intake, including in-scope copies; retention exceptions require rationale and approval per agreed process |
+| OBL-06, Sec. 7.1 | Critical services must meet max RTO 4 hours and max RPO 15 minutes in agreed recovery scenario |
 
-Phạm vi lưu giữ nhật ký tối thiểu được xác định riêng với dữ liệu bảng lương: nhật ký không chứa nội dung bảng lương. Chính sách lưu giữ đã được xác nhận cho ví dụ này yêu cầu xóa nhật ký khi đủ 180 ngày, trừ ngoại lệ giữ lại hợp lệ. Vì vậy không mặc nhiên dùng nghĩa vụ lưu nhật ký để giữ nguyên mọi dữ liệu của khách hàng.
+Minimum log retention scope is defined separately from payroll data: logs contain no payroll contents. The confirmed retention policy for this example requires deleting logs at 180 days unless a valid retention hold applies. Never automatically invoke log retention to keep all customer data intact.
 
-Các giá trị trên chỉ dùng trong ví dụ. Việc lấy chúng áp dụng cho một hệ thống khác cần quay lại bước xác định nguồn và khả năng áp dụng.
+These values apply to this example only. Adopting them for another system requires returning to source and applicability determination.
 
-### 6.1. Xác thực đặc quyền: SEC-COMP-IAM-01
+### 6.1. Privileged authentication: SEC-COMP-IAM-01
 
-**Nguồn:** OBL-01.
+**Source:** OBL-01.
 
-**Yêu cầu:** Các điểm truy cập tương tác của người dùng con người vào chức năng đặc quyền phải kiểm tra rằng ngữ cảnh xác thực đáp ứng điều kiện nhiều yếu tố đã được phê duyệt. API phải thực thi điều kiện này ở phía máy chủ; không dựa vào việc giao diện đã ẩn nút hoặc đã chuyển hướng tới trang đăng nhập.
+**Requirement:** Interactive human entry points to privileged functions must verify the authentication context meets approved multi-factor conditions. APIs must enforce this server-side; do not rely on UI button hiding or login redirects.
 
-Phạm vi bao gồm cổng quản trị và API cho các thao tác quản trị tương ứng. Các đường truy cập khẩn cấp phải được liệt kê và có yêu cầu riêng đã được phê duyệt; một tài khoản dùng chung bỏ qua kiểm tra không thể âm thầm nằm ngoài phạm vi.
+Scope includes the admin portal and APIs for corresponding admin operations. Emergency access paths must be inventoried and governed by separate approved requirements; a shared bypass account cannot quietly sit out of scope.
 
-Danh tính máy và worker không bị ghép cơ học vào quy trình MFA của con người. Chúng cần bộ yêu cầu xác thực và phân quyền riêng, đồng thời không được cung cấp đường đi thay thế để người dùng vượt qua kiểm soát đặc quyền.
+Machine identities and workers are not shoehorned into human MFA flows. They need separate authentication and authorization requirements while never offering human users an alternate route bypassing privileged controls.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Ngữ cảnh xác thực hợp lệ đáp ứng nhiều yếu tố và quyền phù hợp được phép thực hiện thao tác.
-- Phiên chỉ đáp ứng một yếu tố bị từ chối dù người dùng đã có vai trò quản trị.
-- Gọi thẳng API hoặc dùng một tuyến quản trị khác không bỏ qua điều kiện.
-- Bằng chứng xác thực hết hiệu lực hoặc không thể xác minh không được coi là đáp ứng.
+- Valid auth context meeting multi-factor conditions and right permissions succeeds.
+- Single-factor sessions deny despite the user holding an admin role.
+- Direct API calls or alternate admin routes do not bypass conditions.
+- Expired or unverifiable auth evidence does not count as met.
 
-Bằng chứng gồm ma trận đường truy cập, cấu hình chính sách và kết quả kiểm thử các tuyến tương ứng.
+Evidence includes access-path matrix, policy config, and test results across corresponding routes.
 
-### 6.2. Phân quyền và thu hồi: SEC-COMP-IAM-02
+### 6.2. Authorization and revocation: SEC-COMP-IAM-02
 
-**Nguồn:** OBL-02. **Rủi ro liên quan:** nhân viên tự cấp quyền, truy cập chéo khách hàng và quyền cũ tiếp tục hoạt động sau khi đã bị thu hồi.
+**Source:** OBL-02. **Related risks:** self-granted staff permissions, cross-customer access, and stale permissions operating post-revocation.
 
-**Yêu cầu:** Chỉ kích hoạt quyền xuất bảng lương sau phê duyệt của một người khác người yêu cầu, có quyền phê duyệt trong đúng khách hàng. Mọi yêu cầu xuất phải được kiểm tra quyền ở phía máy chủ, bao gồm quyền trên khách hàng và tập dữ liệu cụ thể.
+**Requirement:** Activate payroll export rights only after approval by someone other than the requester holding approval authority in the right customer. Every export request must check permissions server-side, including customer and dataset permissions.
 
-Mốc bắt đầu đo thu hồi là thời điểm dịch vụ quản trị tiếp nhận thành công yêu cầu hợp lệ và trả mã xác nhận. Hạn 15 phút áp dụng cho tất cả điểm thực thi đã liệt kê, kể cả cache quyền, phiên đang tồn tại và worker nhận tác vụ từ hàng đợi.
+Revocation measurement starts when the admin service successfully receives a valid request and returns a confirmation ID. The 15-minute bound applies to all listed enforcement points, including permission caches, active sessions, and workers pulling queued jobs.
 
-Để làm rõ tình huống tác vụ đang chạy, ví dụ chọn thêm **quyết định thiết kế nội bộ**: worker phải kiểm tra lại quyền trước khi công bố tệp kết quả; liên kết tải cũng phải xác minh quyền hiện hành. Nếu đã quá hạn thu hồi, kết quả không được cung cấp cho người đã mất quyền. Đây là cách thực hiện được dự án lựa chọn, không phải câu chữ bổ sung vào OBL-02.
+To clarify running-job cases, the example adds an **internal design decision**: workers must re-check permissions before publishing result files; download links must also verify current permissions. Once past the revocation deadline, do not serve results to users who lost rights. This is a project-chosen implementation approach, not extra text added to OBL-02.
 
-**Kiểm chứng:** thử tự phê duyệt, dùng người phê duyệt của khách hàng khác, tái sử dụng phiên cũ và thực thi tác vụ được đưa vào hàng đợi trước thời điểm thu hồi. Kết quả phải gắn với thời điểm phát lệnh thu hồi, mã xác nhận và quyết định quyền tại từng điểm thực thi.
+**Verification:** test self-approval, another customer's approver, reusing old sessions, and executing jobs queued before revocation. Bind results to revocation command time, confirmation ID, and authorization decisions at each enforcement point.
 
-### 6.3. Bảo vệ dữ liệu: SEC-COMP-DATA-01
+### 6.3. Data protection: SEC-COMP-DATA-01
 
-**Nguồn:** OBL-03.
+**Source:** OBL-03.
 
-**Yêu cầu:** Luồng truyền và nơi lưu dữ liệu bảng lương trong phạm vi phải sử dụng cơ chế mã hóa và quản lý khóa theo cấu hình đã được phê duyệt, bao gồm API, kết nối nội bộ mang dữ liệu, cơ sở dữ liệu, tệp xuất, vùng lưu tạm và bản sao lưu.
+**Requirement:** Payroll data transit flows and storage locations in scope must use encryption and key-management mechanisms per approved configuration, covering APIs, internal data-bearing links, databases, exports, temp storage, and backups.
 
-Hồ sơ phê duyệt phải khóa phiên bản baseline, danh sách cấu hình cho phép, phạm vi khóa, quyền sử dụng khóa và cách xử lý lỗi. Cụm từ “mã hóa theo chuẩn mới nhất” không đủ làm tiêu chí kiểm thử vì không xác định được một bộ cấu hình ổn định.
+Approval records must lock baseline version, permitted config list, key scope, key-usage permissions, and error handling. "Encrypt per latest standard" fails as test criteria because it names no stable config set.
 
-Trong một dự án thật, chưa có baseline cụ thể thì phần này vẫn là **đầu vào cần hoàn tất trước khi phê duyệt yêu cầu**, không được đánh dấu là đã kiểm chứng chỉ nhờ nhắc tới baseline.
+In an actual project, without a concrete baseline, this remains an **incomplete prerequisite before requirement approval**, never marked verified merely for mentioning a baseline.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Các tuyến truyền trong danh mục từ chối cách truy cập không được bảo vệ hoặc cấu hình nằm ngoài baseline được duyệt.
-- Tệp xuất và bản sao lưu được tạo theo cấu hình mã hóa đã xác nhận.
-- Danh tính không có quyền sử dụng khóa không đọc được dữ liệu qua luồng dịch vụ được bảo vệ.
-- Khi không thể sử dụng dịch vụ quản lý khóa, luồng xử lý dừng hoặc báo lỗi theo thiết kế; không chuyển sang ghi dữ liệu rõ để hoàn thành giao dịch.
+- Cataloged transit routes reject unprotected access or configs outside the approved baseline.
+- Exports and backups are produced under confirmed encryption configs.
+- Identities lacking key-usage permissions cannot read data via protected service flows.
+- When key management is unavailable, processing halts or errors per design; never fall back to writing plaintext to finish transactions.
 
-Bằng chứng cần kết hợp kiểm tra cấu hình, kiểm thử hành vi và đánh giá quyền sử dụng khóa. Chỉ thử đọc trực tiếp một tệp không đủ chứng minh toàn bộ các bản sao đều được bảo vệ.
+Evidence must combine config checks, behavioral tests, and key-usage permission reviews. Directly reading one file alone does not prove all copies are protected.
 
-### 6.4. Logging và khả năng truy cứu: SEC-COMP-AUD-01
+### 6.4. Logging and accountability: SEC-COMP-AUD-01
 
-**Nguồn:** OBL-04.
+**Source:** OBL-04.
 
-**Yêu cầu:** Thay đổi quyền, xuất dữ liệu và các lần thử thực hiện các thao tác đó phải sinh sự kiện có tối thiểu mã sự kiện, thời điểm, định danh chủ thể, định danh khách hàng, loại hành động, định danh đối tượng và kết quả. Mã liên kết được dùng để nối yêu cầu, tác vụ nền và kết quả thực thi.
+**Requirement:** Permission changes, data exports, and attempts thereof must emit events with at least event ID, timestamp, actor ID, customer ID, action type, target ID, and outcome. Correlation IDs link requests, background jobs, and execution results.
 
-Nội dung bảng lương, mật khẩu, token truy cập và khóa bí mật không được đưa vào nhật ký. Trường tự do phải được kiểm soát để không trở thành đường ghi dữ liệu nhạy cảm ngoài ý muốn.
+Payroll content, passwords, access tokens, and secret keys must never enter logs. Free-form fields must be controlled so they do not become unintended sensitive-data leaks.
 
-Nhật ký phải được giữ trong 180 ngày kể từ thời điểm sự kiện và được bảo vệ khỏi sửa hoặc xóa trái phép. Vai trò vận hành ứng dụng không mặc nhiên có quyền xóa kho nhật ký. Việc truy cập hoặc quản trị kho nhật ký cũng phải có cơ chế kiểm soát và bằng chứng.
+Logs must be retained for 180 days from event time and protected from unauthorized edits or deletion. Application operations roles do not automatically get log-store deletion rights. Access or administration of the log store also needs controls and evidence.
 
-Dự án bổ sung hai **ngưỡng vận hành nội bộ** cho ví dụ:
+The project adds two **internal operational thresholds** for the example:
 
-- Sự kiện phải đến kho tập trung trong tối đa 60 giây ở điều kiện vận hành đã xác định.
-- Một truy vấn điều tra thuộc bộ truy vấn chuẩn phải trả kết quả trong tối đa 10 phút trên toàn khoảng nhật ký còn phải giữ.
+- Events must reach the central store within 60 seconds max under defined operating conditions.
+- A standard investigation query must return results within 10 minutes max across the full retained log span.
 
-Các ngưỡng 60 giây và 10 phút phục vụ vận hành; nguồn của chúng là quyết định nội bộ, không phải OBL-04.
+The 60-second and 10-minute bounds serve operations; their source is an internal decision, not OBL-04.
 
-Với thao tác xuất dữ liệu, thiết kế trong ví dụ yêu cầu ghi bền vững sự kiện trước khi công bố kết quả. Nếu chưa thể bảo đảm điều đó, kết quả xuất chưa được cung cấp. Hàng đợi bền vững, thử lại, định danh chống trùng và cảnh báo tồn đọng phải được đặc tả để không mất sự kiện khi kho tập trung tạm ngừng hoạt động.
+For data exports, the example design requires durably writing the event before releasing results. Until assured, do not supply export outputs. Durable queues, retries, deduplication IDs, and backlog alerts must be specified so events are not lost when the central store pauses.
 
-**Kiểm chứng:** gây lỗi kho nhật ký, khởi động lại worker, gửi lại tác vụ, thử xóa nhật ký bằng vai trò vận hành và kiểm tra các trường nhạy cảm bằng dữ liệu thử có dấu nhận diện.
+**Verification:** inject log-store failures, restart workers, replay jobs, attempt log deletion with ops roles, and scan sensitive fields using synthetic canary test data.
 
-### 6.5. Xóa dữ liệu và bản sao: SEC-COMP-DEL-01
+### 6.5. Deleting data and copies: SEC-COMP-DEL-01
 
-**Nguồn:** OBL-05.
+**Source:** OBL-05.
 
-**Yêu cầu:** Trong tối đa 30 ngày kể từ thời điểm tiếp nhận hợp lệ yêu cầu kết thúc dịch vụ, dữ liệu bảng lương trong phạm vi phải được xóa tại các nơi lưu đang hoạt động và các bản sao thuộc phạm vi đã thống nhất. Yêu cầu phải có danh mục nơi lưu, cách xác minh và người chịu trách nhiệm đối với từng loại bản sao.
+**Requirement:** Within 30 days max from valid service-termination intake, in-scope payroll data must be deleted from active stores and agreed in-scope copies. Requirements must list storage locations, verification methods, and owners for each copy type.
 
-Phạm vi cần xem xét gồm cơ sở dữ liệu, kho tệp, tệp xuất, vùng lưu tạm, bản sao đọc, chỉ mục tìm kiếm, cache và bản sao lưu. Đánh dấu một dòng là “đã xóa” nhưng vẫn giữ nội dung ở nơi khác chưa đáp ứng yêu cầu này.
+Scope to examine includes databases, file stores, exports, temp areas, read replicas, search indexes, caches, and backups. Marking a row "deleted" while keeping content elsewhere fails this requirement.
 
-Nếu kiến trúc giữ bản sao lưu lâu hơn thời hạn đã cam kết và không có cơ chế xóa thích hợp, đó là khoảng thiếu hụt thiết kế. Không tự coi dữ liệu đã mã hóa là đã bị xóa. Nếu chọn phương án hủy khóa, cần một đặc tả và bằng chứng riêng về phạm vi khóa, mọi bản sao khóa và khả năng khôi phục còn lại; tên biện pháp không thay thế kết quả cần chứng minh.
+If architecture retains backups past committed deadlines with no suitable deletion mechanism, that is a design gap. Never treat encrypted data as already deleted. If choosing cryptographic key destruction, write a separate spec and evidence for key scope, all key copies, and remaining recoverability; naming a measure never replaces proving results.
 
-Khi có ngoại lệ giữ lại hợp lệ theo nguồn nghĩa vụ, quyết định phải chỉ rõ căn cứ, dữ liệu, phạm vi truy cập, người phê duyệt và điều kiện kết thúc. Chỉ phần dữ liệu được quyết định giữ lại mới được xử lý theo ngoại lệ.
+When a valid retention exception exists per obligation source, decisions must name basis, data, access scope, approver, and end conditions. Only the decided subset gets held under the exception.
 
-Nhật ký tối thiểu trong ví dụ có mục đích và lịch lưu giữ riêng đã được xác nhận. Phải chứng minh rằng nó không chứa dữ liệu bảng lương bị yêu cầu xóa; không thể đặt toàn bộ payload vào log rồi viện dẫn thời hạn 180 ngày.
+Minimum logs in the example have a distinct confirmed purpose and retention schedule. Prove they exclude payroll data slated for deletion; never dump full payloads into logs and cite the 180-day schedule.
 
-**Kiểm chứng:** tạo dữ liệu thử có dấu nhận diện, kích hoạt quy trình xóa, kiểm tra từng nơi lưu và kiểm tra bản sao lưu đại diện theo thiết kế. Với tập bản sao còn tồn tại trong quá trình xóa, phục hồi phải diễn ra ở vùng cách ly và áp dụng lại quyết định xóa trước khi mở truy cập nghiệp vụ. Kiểm soát phục hồi này bổ sung cho yêu cầu xóa, không thay thế nghĩa vụ hoàn tất xóa trong 30 ngày.
+**Verification:** create synthetic data with markers, trigger deletion, check every storage spot, and check representative backups per design. For backup sets outliving deletion windows, restores must run in isolated zones re-applying deletion decisions before opening business access. This restore control supplements deletion; it does not replace completing deletion within 30 days.
 
-### 6.6. Phục hồi có ràng buộc bảo mật: SEC-COMP-BCP-01
+### 6.6. Security-constrained recovery: SEC-COMP-BCP-01
 
-**Nguồn:** OBL-06.
+**Source:** OBL-06.
 
-**Yêu cầu:** Trong kịch bản phục hồi đã thống nhất, dịch vụ phải phục hồi trong RTO tối đa 4 giờ, với mức mất dữ liệu không vượt RPO 15 phút. Phạm vi phục hồi phải bao gồm các phụ thuộc cần thiết để dịch vụ hoạt động an toàn.
+**Requirement:** Under agreed recovery scenarios, the service must recover within max RTO 4 hours, with data loss not exceeding RPO 15 minutes. Recovery scope must cover dependencies needed for safe operation.
 
-Để phép đo có ý nghĩa, ví dụ thống nhất:
+To keep measurements meaningful, the example agrees:
 
-- Mốc bắt đầu RTO là thời điểm phát sinh sự cố mô phỏng.
-- Mốc kết thúc RTO là khi các giao dịch nghiệp vụ kiểm chứng chạy thành công và các kiểm soát xác thực, phân quyền, mã hóa, logging liên quan hoạt động đạt tiêu chí.
-- RPO được đánh giá bằng dữ liệu và trạng thái giao dịch đã khôi phục so với mốc sự cố, kèm kiểm tra tính nhất quán.
-- Việc chỉ khởi động được máy chủ hoặc kết nối được cơ sở dữ liệu chưa kết thúc phép đo RTO.
+- RTO starts at simulated incident occurrence time.
+- RTO ends when verification business transactions succeed and related auth, authz, encryption, and logging controls pass criteria.
+- RPO is assessed by recovered data and transaction states relative to incident time, plus consistency checks.
+- Booting servers or connecting to the database does not stop the RTO clock.
 
-Dự án chọn diễn tập mỗi quý như một yêu cầu vận hành nội bộ. Tần suất này là giả định riêng, không suy ra từ hai con số RTO và RPO trong OBL-06.
+The project picks quarterly drills as an internal operational requirement. This cadence is a separate assumption, not inferred from RTO/RPO numbers in OBL-06.
 
-**Kiểm chứng:** khôi phục từ bản sao trong kịch bản đã duyệt, đo thời gian, đối chiếu giao dịch và xác minh rằng người đã mất quyền không lấy lại quyền chỉ vì hệ thống vừa phục hồi.
+**Verification:** restore from backups in an approved scenario, time it, reconcile transactions, and confirm users who lost permissions do not regain them simply because the system restored.
 
-## 7. Ma trận truy vết giúp tránh bỏ sót
+## 7. Traceability matrix to avoid omissions
 
-Với ví dụ trên, có thể tổ chức một lát cắt của ma trận như sau:
+For the example above, organize a slice of the matrix as follows:
 
-| Nghĩa vụ | Yêu cầu | Điểm thực thi chính | Bằng chứng dự kiến | Chủ trì xác minh |
+| Obligation | Requirement | Primary enforcement points | Expected evidence | Verification lead |
 | --- | --- | --- | --- | --- |
-| OBL-01 | SEC-COMP-IAM-01 | Cổng quản trị, API, bộ kiểm tra ngữ cảnh xác thực | Ma trận tuyến truy cập, cấu hình và kiểm thử vượt qua điều kiện | Nhóm IAM và kiểm thử bảo mật |
-| OBL-02 | SEC-COMP-IAM-02 | Dịch vụ quyền, API, worker, cổng tải tệp | Lịch sử phê duyệt, phép đo thu hồi, kiểm thử chéo khách hàng | Nhóm ứng dụng |
-| OBL-03 | SEC-COMP-DATA-01 | Luồng truyền, kho dữ liệu, vùng tạm, hệ thống backup và khóa | Baseline được duyệt, cấu hình thực tế, kết quả kiểm thử lỗi khóa | Nhóm nền tảng |
-| OBL-04 | SEC-COMP-AUD-01 | Ứng dụng, hàng đợi, kho nhật ký | Sự kiện mẫu, thử nghiệm gián đoạn, cấu hình lưu giữ và quyền truy cập | Nhóm vận hành |
-| OBL-05 | SEC-COMP-DEL-01 | Mọi nơi lưu và quy trình xóa, phục hồi | Danh mục bản sao, báo cáo xóa, bằng chứng xử lý ngoại lệ | Chủ sở hữu dữ liệu |
-| OBL-06 | SEC-COMP-BCP-01 | Ứng dụng và các phụ thuộc trong phạm vi phục hồi | Biên bản diễn tập, mốc thời gian, kết quả đối chiếu dữ liệu | Nhóm vận hành dịch vụ |
+| OBL-01 | SEC-COMP-IAM-01 | Admin portal, API, auth-context checker | Access-route matrix, configs, condition-bypass tests | IAM and security testing teams |
+| OBL-02 | SEC-COMP-IAM-02 | Permission service, API, worker, file download portal | Approval history, revocation measurements, cross-customer tests | Application team |
+| OBL-03 | SEC-COMP-DATA-01 | Transit hops, data stores, temp areas, backup and key systems | Approved baseline, actual configs, key-failure test results | Platform team |
+| OBL-04 | SEC-COMP-AUD-01 | Application, queue, log store | Sample events, outage tests, retention and access configs | Operations team |
+| OBL-05 | SEC-COMP-DEL-01 | All stores and deletion, recovery workflows | Copy inventory, deletion reports, exception evidence | Data owner |
+| OBL-06 | SEC-COMP-BCP-01 | Application and dependencies in recovery scope | Drill minutes, timestamps, data reconciliation results | Service operations team |
 
-Ma trận là chỉ mục truy vết. Nó không thay thế nội dung đặc tả, kết quả kiểm thử hay quyết định phê duyệt.
+Matrices are traceability indexes. They do not replace spec details, test outputs, or approval decisions.
 
-Một dấu hiệu thiếu sót là nghĩa vụ không liên kết tới yêu cầu nào. Dấu hiệu khác là yêu cầu có mã nhưng không có tiêu chí kiểm chứng hoặc không có nơi thực thi trong kiến trúc.
+One gap indicator is an obligation linked to zero requirements. Another is a requirement ID lacking verification criteria or architectural enforcement points.
 
-Cũng cần kiểm tra chiều ngược lại: một thay đổi ở worker xuất báo cáo có thể ảnh hưởng đồng thời đến phân quyền, audit, tệp tạm và xóa dữ liệu, dù nó chỉ được xem là thay đổi tính năng xuất tệp.
+Check the reverse too: changing the export worker can impact authorization, audit, temp files, and data deletion simultaneously, even if labeled just an export feature tweak.
 
-## 8. Thiết kế phép kiểm chứng phù hợp với từng yêu cầu
+## 8. Designing verification matched to each requirement
 
-Không phải yêu cầu nào cũng chứng minh được bằng một bài kiểm thử tự động. Cần chọn phương pháp theo loại tuyên bố cần xác nhận.
+Not every requirement is proven by one automated unit test. Pick methods matching the claim to confirm.
 
-| Loại tuyên bố | Phương pháp phù hợp | Giới hạn cần ghi nhận |
+| Claim type | Suitable method | Limitations to record |
 | --- | --- | --- |
-| API từ chối truy cập không đủ quyền | Kiểm thử tích hợp và kiểm thử bảo mật trên các điểm thực thi | Đạt ở một tuyến không chứng minh các tuyến khác đều đạt |
-| Tự phê duyệt bị ngăn chặn | Kiểm thử luồng và kiểm tra quy tắc phân tách trách nhiệm | Cần xét cả sửa dữ liệu qua công cụ quản trị |
-| Nhật ký được giữ đủ 180 ngày | Kiểm tra cấu hình, quyền xóa, cơ chế hết hạn và bằng chứng vận hành theo thời gian | Mô phỏng tăng tốc chỉ xác minh logic, không thay thế lịch sử vận hành thật |
-| Mọi bản sao dữ liệu đều được xóa | Kiểm kê dữ liệu, thử nghiệm xóa và kiểm tra từng cơ chế sao chép | Một truy vấn không tìm thấy dữ liệu chưa chứng minh mọi bản sao đã biến mất |
-| Dịch vụ đáp ứng RTO và RPO | Diễn tập phục hồi có đo lường và đối chiếu giao dịch | Một lần diễn tập chỉ hỗ trợ kết luận cho phạm vi và kịch bản đã thực hiện |
-| Chỉ người được phê duyệt có quyền đặc biệt | Kiểm tra quyền thực tế, lịch sử phê duyệt và đối chiếu danh sách | Tài liệu quy trình đẹp không chứng minh quy trình đã được thực hiện |
+| API denies insufficient permissions | Integration and security tests at enforcement points | Passing on one route does not prove other routes pass |
+| Self-approval blocked | Workflow tests and separation-of-duties rule checks | Check data edits via admin tools too |
+| Logs retained full 180 days | Config checks, delete permissions, expiration mechanics, operational history | Accelerated simulation tests logic only, not real operating history |
+| All data copies deleted | Data inventory, deletion tests, per-replication-mechanism checks | One query finding zero rows does not prove all copies vanished |
+| Service meets RTO and RPO | Timed recovery drills and transaction reconciliation | One drill supports conclusions only for executed scope and scenario |
+| Only approved users hold special privileges | Actual permission checks, approval logs, list reconciliation | Clean procedure docs do not prove the procedure ran |
 
-### Bộ tình huống chấp nhận cho yêu cầu thu hồi quyền
+### Acceptance scenario set for revocation requirements
 
-Với SEC-COMP-IAM-02, nên có ít nhất các tình huống:
+For SEC-COMP-IAM-02, include at least:
 
-1. Thu hồi quyền và thử thao tác bằng một yêu cầu mới.
-2. Giữ nguyên phiên đã đăng nhập trước khi thu hồi và thử lại.
-3. Thử tại từng nút đang có cache quyền.
-4. Thử tác vụ nằm trong hàng đợi từ trước thời điểm thu hồi.
-5. Thử tải tệp đã được tạo bằng liên kết còn thời hạn.
-6. Thử trong lúc dịch vụ cung cấp quyết định quyền gặp lỗi.
-7. Phục hồi hệ thống từ bản sao rồi đối chiếu quyết định quyền hiện hành.
+1. Revoke permission and retry action with a new request.
+2. Keep a session logged in before revocation and retry.
+3. Test on every node holding a permission cache.
+4. Test a job sitting queued from before revocation.
+5. Test downloading an already-generated file using an unexpired link.
+6. Test while the authorization decision service fails.
+7. Restore from backup and reconcile against current permission decisions.
 
-Thống nhất cách đồng bộ hoặc đối chiếu đồng hồ và sai số phép đo. Nếu log của hai thành phần lệch nhau, việc trừ hai timestamp có thể tạo kết luận sai về giới hạn 15 phút.
+Agree on clock synchronization and measurement error bounds. If two components' logs drift, subtracting timestamps can falsely evaluate the 15-minute limit.
 
-Ở tình huống lỗi phụ thuộc, hành vi phải được xác định trước. Một giá trị cache không thể xác minh không được mặc nhiên trở thành quyền không thời hạn. Thiết kế phải nói rõ giới hạn hiệu lực của quyết định cũ và cách vẫn đáp ứng hạn thu hồi.
+For dependency failures, define behavior upfront. An unverifiable cached value must never default to indefinite permission. Design must state old-decision validity limits and how revocation deadlines still hold.
 
-## 9. Bằng chứng phải chứng minh đúng tuyên bố
+## 9. Evidence must prove the exact claim
 
-Một gói bằng chứng hữu ích thường trả lời được:
+A useful evidence package usually answers:
 
-- Đang chứng minh yêu cầu nào và phiên bản nào.
-- Mã nguồn, bản dựng, cấu hình, môi trường và phạm vi dữ liệu nào đã được kiểm tra.
-- Ai thực hiện, vào thời điểm nào, theo phương pháp nào.
-- Kết quả thực tế là gì, có lỗi hoặc giới hạn nào.
-- Hiện vật được lưu ở đâu và ai có quyền đọc hoặc sửa.
-- Thay đổi nào sẽ làm bằng chứng cần được đánh giá lại.
+- Which requirement and version is being proven?
+- Which source code, build, config, environment, and data scope were tested?
+- Who executed, when, and by what method?
+- What were actual outcomes, errors, or limitations?
+- Where are artifacts stored and who may read or edit them?
+- Which changes require re-evaluating this evidence?
 
-Ví dụ một kết quả “PASS” không kèm mã bản dựng không giúp xác định bản đang triển khai có phải bản đã kiểm thử. Ảnh chụp màn hình cho thấy một tùy chọn được bật cũng không chứng minh cấu hình ấy đã được áp dụng ở mọi môi trường và mọi tài nguyên.
+For example, a `PASS` without a build ID cannot tell whether the deployed build matches the tested build. A screenshot showing a toggle enabled does not prove that config applies across every environment and resource.
 
-Bằng chứng phải được bảo vệ như một tài sản: hạn chế dữ liệu nhạy cảm, phân quyền truy cập và kiểm soát sửa đổi. Không đưa token thật, khóa bí mật hay toàn bộ dữ liệu bảng lương vào báo cáo kiểm thử chỉ để làm bằng chứng.
+Protect evidence as an asset: minimize sensitive data, control access, and govern edits. Never paste live tokens, secret keys, or full payroll data into test reports just as evidence.
 
-Thời hạn lưu bằng chứng cần có căn cứ riêng. Thời hạn 180 ngày của nhật ký trong ví dụ không tự động trở thành thời hạn lưu mọi báo cáo kiểm thử, quyết định phê duyệt hay biên bản diễn tập.
+Evidence retention needs its own basis. The 180-day log retention in the example does not automatically govern retention of test reports, approvals, or drill minutes.
 
-### Đánh giá bằng chứng từ nhà cung cấp
+### Evaluating provider evidence
 
-Tài liệu hoặc báo cáo của nhà cung cấp có thể hỗ trợ việc đánh giá một phần kiểm soát. Cần kiểm tra:
+Vendor docs or reports can support assessing part of a control. Verify:
 
-- Dịch vụ, tính năng và khoảng thời gian trong báo cáo có trùng phạm vi sử dụng hay không.
-- Trách nhiệm nào thuộc nhà cung cấp, trách nhiệm nào vẫn thuộc khách hàng sử dụng dịch vụ.
-- Cấu hình, phân quyền và tích hợp của hệ thống có đáp ứng phần trách nhiệm còn lại hay không.
-- Bằng chứng có còn phù hợp sau thay đổi kiến trúc hoặc gói dịch vụ không.
+- Do the service, features, and timeframe in the report match actual usage scope?
+- Which duties belong to the provider versus the consuming customer?
+- Do the system's config, permissions, and integration fulfill remaining duties?
+- Does evidence stay valid after architecture or service-tier changes?
 
-Việc một nhà cung cấp có chứng nhận không tự chứng minh ứng dụng đã cấu hình đúng quyền, xóa dữ liệu đúng hạn hoặc phục hồi được khóa.
+A provider holding a certification does not prove the application configured permissions properly, deleted data on time, or recovered keys.
 
-## 10. Xử lý xung đột, khoảng thiếu hụt và ngoại lệ
+## 10. Handling conflicts, gaps, and exceptions
 
-Các yêu cầu có thể xung đột về phạm vi hoặc cách thực hiện. Ví dụ: cần lưu bằng chứng truy cập nhưng đồng thời phải xóa dữ liệu bảng lương; cần hỗ trợ khẩn cấp nhưng vẫn phải kiểm soát quyền đặc biệt.
+Requirements can conflict in scope or execution. For example: retain access trails while deleting payroll data; provide emergency support while controlling privileged access.
 
-Cách xử lý có trình tự:
+Structured resolution steps:
 
-1. Ghi rõ hai yêu cầu và nguồn của từng yêu cầu.
-2. So sánh phạm vi dữ liệu, chủ thể, mục đích và mốc thời gian.
-3. Xác định xung đột nằm ở nghĩa vụ, cách hiểu hay kiến trúc hiện tại.
-4. Đưa phương án tới đúng người chịu trách nhiệm xác nhận nghĩa vụ và thiết kế.
-5. Cập nhật quyết định, yêu cầu, tiêu chí kiểm thử và ma trận truy vết.
-6. Giữ trạng thái chưa đáp ứng nếu chưa có cách giải quyết hợp lệ.
+1. Record both requirements and their sources.
+2. Compare data scope, actors, purposes, and timelines.
+3. Determine whether conflict lies in obligations, interpretation, or current architecture.
+4. Escalate options to roles accountable for confirming obligations and design.
+5. Update decisions, requirements, test criteria, and traceability matrices.
+6. Keep status unmet until a valid resolution exists.
 
-Trong ví dụ nhật ký và xóa dữ liệu, phương án đã được xác nhận là log chỉ chứa trường tối thiểu cho truy cứu và có lịch lưu riêng. Nếu ứng dụng hiện ghi toàn bộ bảng lương vào log, vấn đề cần sửa là thiết kế logging; không thể chỉ đổi tên dữ liệu để coi là đã giải quyết xung đột.
+In the log vs. deletion example, the confirmed resolution is logs holding minimal investigable fields under a separate retention schedule. If the app currently logs entire payroll records, fix logging design; never merely rename data to claim conflict solved.
 
-Một hồ sơ ngoại lệ, khi nguồn nghĩa vụ và thẩm quyền cho phép, cần ghi ít nhất:
+An exception record, when permitted by obligation source and authority, needs at least:
 
-| Nội dung | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Yêu cầu và phạm vi chưa đáp ứng | Tránh ngoại lệ chung cho toàn hệ thống |
-| Căn cứ cho phép xem xét ngoại lệ | Xác nhận có cơ sở xử lý |
-| Rủi ro và tác động | Thấy rõ hậu quả trong thời gian chưa đáp ứng |
-| Biện pháp tạm thời | Giảm rủi ro với cơ chế kiểm chứng cụ thể |
-| Người có thẩm quyền phê duyệt | Bảo đảm quyết định đúng trách nhiệm |
-| Ngày kết thúc hoặc điều kiện hết hiệu lực | Ngăn ngoại lệ kéo dài không được rà soát |
-| Kế hoạch khắc phục và bằng chứng đóng | Xác định khi nào kết thúc khoảng thiếu hụt |
+| Unmet requirement and scope | Avoids blanket system-wide exceptions |
+| Basis permitting exception consideration | Confirms valid handling grounds |
+| Risk and impact | Clarifies harm while unmet |
+| Interim measures | Cuts risk with concrete verifiable mechanisms |
+| Authorizing approver | Ensures accountable decision |
+| End date or invalidation conditions | Prevents unreviewed indefinite exceptions |
+| Remediation plan and closure evidence | Defines when the gap closes |
 
-Không dùng ngoại lệ để đổi một phép kiểm thử thất bại thành “PASS”. Kết quả kỹ thuật và quyết định cho phép tiếp tục trong phạm vi nhất định là hai thông tin cần được ghi riêng.
+Never use exceptions to flip failed tests into `PASS`. Technical outcomes and authorization to continue within bounded scope are two separate records.
 
-## 11. Duy trì yêu cầu trong vòng đời phát triển
+## 11. Maintaining requirements across the development life cycle
 
-Yêu cầu tuân thủ phải đi cùng thay đổi sản phẩm và vận hành.
+Compliance requirements must move alongside product and operational changes.
 
-| Giai đoạn | Việc cần thực hiện | Đầu ra có thể xem xét |
+| Stage | Actions needed | Reviewable outputs |
 | --- | --- | --- |
-| Xác định phạm vi | Xác nhận nghĩa vụ, dữ liệu và trách nhiệm | Sổ nghĩa vụ và quyết định áp dụng |
-| Phân tích yêu cầu | Viết hành vi, ngưỡng, mốc đo và tiêu chí chấp nhận | Hồ sơ yêu cầu có mã định danh |
-| Thiết kế | Xác định điểm thực thi và phân chia trách nhiệm | Sơ đồ luồng dữ liệu, quyết định kiến trúc |
-| Phát triển | Liên kết thay đổi với yêu cầu | Mã nguồn, cấu hình, kiểm thử liên quan |
-| Trước phát hành | Xác minh tiêu chí, bằng chứng và khoảng thiếu hụt | Gói bằng chứng cho bản phát hành |
-| Vận hành | Theo dõi hiệu lực kiểm soát, lỗi và thay đổi cấu hình | Số đo, cảnh báo, lịch sử vận hành |
-| Thay đổi hoặc ngừng dịch vụ | Phân tích lại tác động, quyền và dữ liệu | Yêu cầu cập nhật, báo cáo xóa hoặc bàn giao |
+| Scoping | Confirm obligations, data, and duties | Obligation registry and applicability decisions |
+| Requirements analysis | Write behaviors, thresholds, measurements, acceptance criteria | Identified requirement records |
+| Design | Identify enforcement points and duty splits | Data-flow diagrams, architectural decisions |
+| Development | Link changes to requirements | Related source code, configs, tests |
+| Pre-release | Verify criteria, evidence, and gaps | Release evidence package |
+| Operation | Monitor control effectiveness, errors, config changes | Metrics, alerts, operational history |
+| Change or decommissioning | Re-analyze impact, permissions, and data | Updated requirements, deletion or handoff reports |
 
-Các tác nhân kích hoạt rà soát gồm thay đổi hợp đồng, loại dữ liệu, khách hàng, nhà cung cấp, khu vực xử lý, luồng xuất dữ liệu, cách sao lưu hoặc phương thức xác thực.
+Review triggers include contract changes, data types, customers, providers, processing regions, data export flows, backup methods, or authentication methods.
 
-Ví dụ, thêm chức năng gửi báo cáo qua email làm phát sinh một bản sao và một tuyến phân phối mới. Trước khi phát hành cần xem lại quyền người nhận, bảo vệ dữ liệu, logging, thời hạn lưu và quy trình xóa. Kết quả kiểm thử cho luồng tải tệp cũ không bao phủ tự động luồng email.
+For example, adding email report delivery creates a new copy and distribution channel. Before release, review recipient permissions, data protection, logging, retention, and deletion workflows. Test results from old file-download flows do not automatically cover email flows.
 
-Nên tách các trạng thái sau:
+Separate these states:
 
-- Yêu cầu đã được xác nhận.
-- Biện pháp đã được triển khai.
-- Kiểm chứng đã đạt cho một phiên bản và phạm vi.
-- Kiểm soát đang vận hành theo kết quả quan sát.
-- Kết luận tuân thủ được người có trách nhiệm chấp thuận.
+- Requirement confirmed.
+- Measure implemented.
+- Verification passed for a specific version and scope.
+- Control operating per observational evidence.
+- Compliance conclusion approved by accountable role.
 
-Không gom tất cả thành một nhãn “compliant” duy nhất mà không chỉ rõ thời điểm và căn cứ.
+Do not lump everything under a single "compliant" label without specifying time and basis.
 
-## 12. Những lỗi đặc tả thường gặp
+## 12. Common specification mistakes
 
-| Cách viết hoặc cách làm | Vì sao thiếu | Cách cải thiện |
+| Phrasing or practice | Why insufficient | Improvement |
 | --- | --- | --- |
-| “Tuân thủ đầy đủ các quy định liên quan” | Không có danh sách nghĩa vụ, phạm vi và phép kiểm chứng | Lập sổ nghĩa vụ và liên kết tới yêu cầu cụ thể |
-| “Sử dụng công nghệ bảo mật đạt chuẩn” | Không xác định hành vi hay baseline được duyệt | Chỉ rõ kết quả bảo vệ và cấu hình có phiên bản |
-| Chỉ ghi tên tiêu chuẩn trong ticket | Không biết phần nào áp dụng và ai chịu trách nhiệm | Ghi mục nguồn, quyết định áp dụng và tiêu chí chấp nhận |
-| “Có logging” | Chưa biết ghi gì, khi nào, giữ bao lâu và khi lỗi thì sao | Đặc tả sự kiện, trường dữ liệu, lưu giữ, quyền và lỗi phụ thuộc |
-| “Xóa dữ liệu trong 30 ngày” nhưng không xét backup | Có thể bỏ sót nơi giữ dữ liệu | Liệt kê bản sao, cơ chế xóa và cách kiểm chứng |
-| Chỉ kiểm tra người có quyền thao tác thành công | Chưa xác nhận điều cấm được thực thi | Thêm kiểm thử vượt quyền, chéo khách hàng và phiên cũ |
-| Đánh dấu đạt dựa trên chứng nhận của nhà cung cấp | Chưa kiểm tra phạm vi và trách nhiệm của ứng dụng | Đối chiếu kiểm soát được cung cấp với phần phải tự thực hiện |
-| Dùng bằng chứng cũ sau thay đổi lớn | Bằng chứng có thể không còn hỗ trợ kết luận hiện tại | Đánh giá lại theo thay đổi và thu bổ sung bằng chứng |
-| Dùng chấp nhận rủi ro thay cho xác nhận nghĩa vụ | Hai quyết định có căn cứ và thẩm quyền khác nhau | Ghi riêng trạng thái đáp ứng và quyết định xử lý rủi ro |
+| "Fully comply with relevant regulations" | Lacks obligation list, scope, and checks | Build obligation registry linked to concrete requirements |
+| "Use compliant security tech" | Specifies neither behavior nor approved baseline | State protection outcome and versioned config |
+| Put standard name only in tickets | Unclear which parts apply and who owns them | Record source section, applicability decision, acceptance criteria |
+| "Has logging" | Unclear what, when, how long, and failure modes | Specify events, fields, retention, rights, dependency errors |
+| "Delete data in 30 days" ignoring backups | Risks missing data-holding stores | List copies, deletion mechanisms, and verification |
+| Test authorized users succeeding only | Unproven enforcement of prohibitions | Add privilege escalation, cross-customer, stale-session tests |
+| Mark met from provider certifications | Unchecked app scope and consumer duties | Reconcile provided controls against app-owned duties |
+| Reuse old evidence after major changes | Evidence may no longer support current claims | Re-assess per changes and gather fresh evidence |
+| Use risk acceptance instead of confirming obligations | Two decisions with distinct bases and authority | Track fulfillment status and risk treatment separately |
 
-## 13. Tự thực hành chuyển đổi một nghĩa vụ
+## 13. Practice: translating an obligation yourself
 
-Xét câu giả định:
+Examine this hypothetical statement:
 
-> Chỉ nhân viên được ủy quyền mới được truy cập hồ sơ lương; mọi truy cập phải có thể truy cứu.
+> Only authorized staff may access payroll records; all access must be accountable.
 
-Trước khi viết giải pháp, hãy chỉ ra các câu hỏi còn thiếu:
+Before writing solutions, identify missing questions:
 
-1. “Nhân viên” gồm những nhóm nào, có bao gồm nhân viên nhà cung cấp không?
-2. Ai có quyền ủy quyền, quyền có giới hạn theo khách hàng và thời gian không?
-3. “Truy cập” gồm đọc từng hồ sơ, tìm kiếm, xuất tệp, xử lý nền và hỗ trợ kỹ thuật nào?
-4. Mọi truy cập thành công và các lần bị từ chối có phải ghi nhận không?
-5. Nhật ký phải chứa những trường nào, giữ bao lâu và ai được truy cập?
-6. Khi bộ kiểm tra quyền hoặc kho nhật ký gặp lỗi, thao tác phải ứng xử thế nào?
-7. Ai xác nhận các điểm trên và tài liệu nào lưu quyết định?
+1. Which groups count as "staff," including provider personnel?
+2. Who holds authority to authorize; are permissions scoped by customer and duration?
+3. Does "access" include single-record reads, search, exports, background jobs, and support?
+4. Must both successful accesses and denied attempts be logged?
+5. Which fields must logs hold, retained how long, and readable by whom?
+6. When permission checkers or log stores fail, how must operations behave?
+7. Who confirms these points and which record stores decisions?
 
-Sau khi các câu trả lời được xác nhận, tách thành các yêu cầu về cấp quyền, thực thi quyền và thu hồi; các yêu cầu về sinh sự kiện, bảo vệ nhật ký và lưu giữ. Với mỗi yêu cầu, xác định ít nhất một phép kiểm tra hành vi được phép, một phép kiểm tra hành vi bị cấm nếu có và hiện vật cần giữ làm bằng chứng.
+Once answers are confirmed, split into requirements for granting, enforcing, and revoking permissions; and requirements for emitting events, protecting logs, and retention. For each requirement, define at least one allowed-behavior check, one prohibited-behavior check where relevant, and artifacts kept as evidence.
 
-Chưa có câu trả lời về thời hạn lưu thì yêu cầu logging chưa đủ điều kiện chốt tiêu chí lưu giữ. Có thể hoàn thiện các phần đã rõ mà vẫn giữ điểm này là việc cần giải quyết.
+Without confirmed retention durations, logging requirements are unready to lock retention criteria. You can finalize clear parts while keeping that open point tracked for resolution.
 
-## 14. Tiêu chí hoàn thành bản đặc tả
+## 14. Specification completion criteria
 
-Một tập yêu cầu tuân thủ sẵn sàng cho triển khai và kiểm chứng khi:
+A compliance requirement set is ready for implementation and verification when:
 
-- Mỗi nghĩa vụ áp dụng có nguồn, phiên bản, phạm vi và người xác nhận.
-- Mỗi yêu cầu có mã định danh, hành vi quan sát được và liên kết về nguồn.
-- Mọi ngưỡng quan trọng có đơn vị, mốc đo và căn cứ rõ ràng.
-- Kiến trúc chỉ ra điểm thực thi cho API, worker, công cụ quản trị và bên phụ thuộc trong phạm vi.
-- Tiêu chí chấp nhận xét cả lỗi, đường đi bỏ qua, bản sao dữ liệu và trạng thái sau phục hồi khi có liên quan.
-- Bằng chứng dự kiến được xác định cùng người tạo, nơi lưu và điều kiện phải làm mới.
-- Các câu hỏi mở, khoảng thiếu hụt và ngoại lệ được ghi đúng trạng thái, không bị che bởi một nhãn hoàn thành chung.
+- Every applicable obligation has source, version, scope, and confirmer.
+- Every requirement has an ID, observable behavior, and source links.
+- Every key threshold has units, measurement points, and clear rationale.
+- Architecture names enforcement points across APIs, workers, admin tools, and in-scope dependencies.
+- Acceptance criteria cover errors, bypass paths, data copies, and post-recovery states where relevant.
+- Expected evidence is defined with producer, storage, and refresh triggers.
+- Open questions, gaps, and exceptions carry true statuses rather than hiding behind a generic done label.
 
-Một yêu cầu tốt cho phép người triển khai biết cần xây gì, người kiểm thử biết cách kết luận đạt hay không đạt, người vận hành biết cần duy trì điều gì và người chịu trách nhiệm tuân thủ biết kết luận đó dựa trên nguồn nghĩa vụ nào.
+A good requirement tells builders what to construct, testers how to call pass or fail, operators what to maintain, and compliance owners which obligation source supports the conclusion.

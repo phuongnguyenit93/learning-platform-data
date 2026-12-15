@@ -1,145 +1,145 @@
-# Onboard SSH key
+# Onboarding SSH Keys
 
-## 1. Mục tiêu của onboarding khóa SSH vào PAM
+## 1. Objective of Onboarding SSH Keys into PAM
 
-Khóa SSH thường được dùng để đăng nhập quản trị máy chủ, chạy tác vụ tự động, triển khai phần mềm hoặc truy cập thiết bị hạ tầng. Một private key có thể mở đường vào nhiều tài khoản trên nhiều hệ thống nếu public key tương ứng đã được cấp quyền ở những nơi đó. Khi khóa được sao chép giữa máy cá nhân, máy chạy job và thư mục cấu hình, tổ chức khó xác định ai đang có khả năng sử dụng quyền đặc biệt.
+SSH keys are commonly used for administrative server logins, running automated tasks, deploying software, or accessing infrastructure appliances. One private key can open paths into multiple accounts across multiple systems if the corresponding public key has been authorized there. When keys are copied across personal laptops, job runners, and configuration directories, an organization struggles to determine who can exercise special privileges.
 
-Onboard SSH key vào hệ thống quản lý truy cập đặc quyền (Privileged Access Management, PAM) là đưa khóa và các quan hệ cấp quyền của nó vào một vòng đời có kiểm soát. Công việc bao gồm xác định chủ sở hữu, bảo vệ private key hoặc cơ chế ký, kiểm kê public key được tin cậy ở đâu, kiểm soát bên sử dụng, xác minh đăng nhập và chuẩn bị thay thế hoặc thu hồi.
+Onboarding an SSH key into a Privileged Access Management (PAM) system means bringing the key and its authorization relationships into a controlled lifecycle. The work includes identifying the owner, protecting the private key or signing mechanism, inventorying where the public key is trusted, controlling consumers, verifying login, and preparing replacement or revocation.
 
-Chỉ tải private key vào vault chưa hoàn tất onboarding. Nếu bản sao cũ vẫn nằm ngoài kiểm soát, public key vẫn được tin cậy ở các đích chưa kiểm kê và người dùng vẫn truy cập trực tiếp, phạm vi quyền thực tế vẫn có thể rộng hơn cấu hình PAM.
+Merely uploading a private key into the vault does not complete onboarding. If old copies remain outside control, the public key remains trusted on uninventoried targets, and users still access directly, effective privilege scope may remain broader than PAM configuration.
 
-Trong bài học thuộc chương Onboarding, mục tiêu là quản lý khóa dùng cho tài khoản quản trị, danh tính dịch vụ và hạ tầng nhạy cảm. Quy trình cần hỗ trợ least privilege, cấp quyền có thời hạn khi phù hợp, giới hạn tác vụ, giám sát phiên và bằng chứng cho kiểm toán, ứng phó sự cố. Các bước dưới đây là mô hình kiến trúc và vận hành; khả năng cụ thể phải được đối chiếu với connector, máy chủ SSH và nền tảng thực tế.
+In this lesson within the Onboarding chapter, the objective is managing keys used for administrative accounts, service identities, and sensitive infrastructure. The workflow must support least privilege, time-bound access where appropriate, task restrictions, session monitoring, and evidence for auditing and incident response. The steps below represent an architectural and operational model; specific capabilities must be cross-checked against actual connectors, SSH servers, and platforms.
 
-## 2. Phân biệt các loại khóa và quan hệ tin cậy
+## 2. Distinguishing Key Types and Trust Relationships
 
-### 2.1. User key và host key
+### 2.1. User Keys and Host Keys
 
-| Thành phần | Được dùng để làm gì? | Bên cần bảo vệ hoặc xác minh |
+| Component | What Is It Used For? | Party to Protect or Verify |
 |---|---|---|
-| Private key của người dùng hoặc workload | Ký dữ liệu để chứng minh quyền sử dụng khóa khi xác thực | Người dùng, workload, vault hoặc thành phần ký giữ private key |
-| Public key tương ứng | Cho phía đích kiểm tra chữ ký và quyết định có tin khóa đó cho tài khoản hay không | Nơi lưu quy tắc cấp quyền trên máy chủ hoặc dịch vụ danh tính |
-| Host key của máy chủ SSH | Chứng minh danh tính máy chủ đối với bên kết nối | Máy chủ giữ private host key; client xác minh public host key hoặc chứng thư tương ứng |
-| Khóa của SSH CA | Ký chứng thư SSH theo chính sách | Hệ thống cấp chứng thư, với quyền ký cần được kiểm soát riêng |
+| User or workload private key | Signs data to prove authority to use the key during authentication | User, workload, vault, or signing component holding the private key |
+| Corresponding public key | Allows the target to verify the signature and decide whether to trust that key for the account | Location storing authorization rules on the server or identity service |
+| SSH server host key | Proves server identity to the connecting party | Server holds private host key; client verifies public host key or corresponding certificate |
+| SSH CA key | Signs SSH certificates per policy | Certificate-issuing system, with signing privileges requiring separate control |
 
-User key và host key là hai phía khác nhau của quá trình xác thực. Vault có đúng private user key không có nghĩa broker đã kết nối đúng máy chủ. Tắt xác minh host key để đăng nhập thành công có thể đưa credential hoặc phiên quản trị tới một điểm đích không được tin cậy.
+User keys and host keys are two different sides of authentication. The vault having the right private user key does not mean the broker connected to the right server. Disabling host key verification to make login succeed can expose credentials or administrative sessions to an untrusted destination.
 
-Public key không phải bí mật như private key, nhưng quyền sửa nơi tin cậy public key là quyền nhạy cảm: người có thể thêm khóa của mình vào tài khoản quản trị có thể tạo đường truy cập mới. Cần bảo vệ cả secret lẫn cấu hình cấp quyền.
+Public keys are not secret like private keys, yet permission to modify where public keys are trusted is a sensitive privilege: someone able to add their key to an administrative account can create a new access path. Protect both secrets and authorization configurations.
 
-### 2.2. Khóa không tự gắn với tên tài khoản
+### 2.2. Keys Do Not Automatically Bind to Account Names
 
-Một public key có thể được cấp quyền cho nhiều tài khoản; một tài khoản có thể tin nhiều public key. Quan hệ cần quản lý có dạng:
+One public key may be authorized for multiple accounts; one account may trust multiple public keys. The relationship to manage has the form:
 
 ```text
-Chủ sở hữu / bên sử dụng
-    -> khóa hoặc cơ chế ký
-    -> tài khoản đích
-    -> tài nguyên / môi trường
-    -> nguồn cấp quyền và các giới hạn
+Owner / consumer
+    -> key or signing mechanism
+    -> target account
+    -> resource / environment
+    -> authorization source and restrictions
 ```
 
-Comment ở cuối dòng public key hoặc tên file như `prod-admin` chỉ là nhãn. Chúng không chứng minh danh tính người sở hữu, môi trường được phép dùng hoặc quyền thực tế. Cần định danh khóa bằng thông tin kỹ thuật như fingerprint, rồi liên kết với hồ sơ sở hữu và danh sách đích đã xác minh.
+The comment at the end of a public key line or a filename like `prod-admin` is just a label. They do not prove owner identity, permitted environment, or effective privileges. Identify keys by technical information such as fingerprint, then link to ownership records and verified target lists.
 
-### 2.3. Passphrase không phải rotation của khóa
+### 2.3. A Passphrase Is Not Key Rotation
 
-Passphrase bảo vệ private key được lưu ở dạng mã hóa. Đổi passphrase thường chỉ thay lớp bảo vệ file private key; public key và khả năng xác thực của các bản sao private key đã bị lấy trước đó vẫn giữ nguyên.
+A passphrase protects a private key stored in encrypted form. Changing a passphrase usually only changes the protection layer of that private key file; the public key and authentication ability of previously copied private keys remain unchanged.
 
-Rotation cặp khóa là tạo hoặc tiếp nhận một cặp khóa mới, phân phối public key mới tới đúng nơi cấp quyền, chuyển bên sử dụng và loại bỏ quyền của khóa cũ. Nếu nghi private key cũ đã lộ, chỉ đổi passphrase của bản sao trong vault không giải quyết được rủi ro.
+Key pair rotation means generating or onboarding a new key pair, distributing the new public key to the right authorization points, migrating consumers, and removing privileges of the old key. If an old private key is suspected of compromise, merely changing the passphrase of the copy in the vault does not resolve the risk.
 
-## 3. Chọn mô hình quản lý phù hợp
+## 3. Selecting an Appropriate Management Model
 
-Không phải mọi khóa SSH đều có thể hoặc nên được nhập thành một file private key trong vault.
+Not every SSH key can or should be imported as a private key file into the vault.
 
-| Mô hình | PAM quản lý gì? | Điểm cần xác nhận |
+| Model | What Does PAM Manage? | Points to Confirm |
 |---|---|---|
-| Nhập khóa hiện có vào vault | Private key được bảo vệ, metadata, quyền sử dụng và quan hệ đích | Có đủ căn cứ sở hữu; có thể tồn tại bản sao ngoài kiểm soát |
-| Sinh khóa mới trong thành phần tin cậy | Vòng đời khóa mới và việc phân phối public key | Khả năng sinh, dùng, phục hồi và thay thế được hỗ trợ |
-| Broker dùng khóa để mở phiên | Ai được mở phiên tới tài khoản nào; broker sử dụng khóa | Private key có bị xuất ra cho người dùng hay không, bằng chứng gắn với phiên |
-| Workload lấy khóa hoặc gọi cơ chế ký | Danh tính workload và phạm vi được sử dụng | Quyền vault, thời hạn, cache và cách hạn chế xuất secret |
-| Khóa trong phần cứng hoặc bộ ký không cho xuất | Tham chiếu khóa và quyền yêu cầu ký | Không tự giả định có thể xuất private key; xác nhận giao thức tích hợp |
-| Chứng thư SSH ngắn hạn | Chính sách cấp chứng thư, principal, thời hạn và trust của đích | Máy chủ tin CA, ràng buộc danh tính và cơ chế thu hồi phù hợp |
+| Import existing key into vault | Protected private key, metadata, usage rights, and target bindings | Sufficient ownership basis; copies may exist outside control |
+| Generate new key in trusted component | Lifecycle of the new key and public key distribution | Generation, usage, recovery, and replacement capabilities supported |
+| Broker uses key to open sessions | Who can open sessions to which account; broker uses the key | Whether private key can be exported to users, evidence tied to sessions |
+| Workload fetches key or calls signing mechanism | Workload identity and permitted usage scope | Vault permissions, duration, cache, and how secret export is restricted |
+| Key in hardware or non-exportable signer | Key reference and permission to request signing | Do not assume private key export is possible; confirm integration protocol |
+| Short-lived SSH certificates | Certificate issuance policy, principals, lifetimes, and target trust | Servers trust CA, identity binding, and suitable revocation mechanisms |
 
-Với private key nằm trong thiết bị phần cứng hoặc một bộ ký không cho xuất, onboarding có thể là quản lý danh tính, tham chiếu và quyền sử dụng bộ ký. Không yêu cầu trích xuất private key để ép mô hình đó thành một secret thông thường.
+For private keys residing in hardware devices or non-exportable signers, onboarding may mean managing identities, references, and permissions to use the signer. Do not demand extracting the private key to force that model into a regular secret.
 
-Với chứng thư SSH, máy chủ có thể chấp nhận khóa nhờ chứng thư do CA tin cậy ký, thay vì chỉ nhờ một public key tĩnh trong danh sách. Phải phân biệt chứng thư dành cho người dùng với chứng thư dành cho host, kiểm tra principal, thời hạn và các ràng buộc liên quan. Cấp lại chứng thư cho cùng một public key không đồng nghĩa đã thay private key.
+For SSH certificates, servers can accept a key via a certificate signed by a trusted CA, rather than solely via a static public key in a list. Distinguish user certificates from host certificates, checking principals, lifetimes, and related constraints. Re-issuing a certificate for the same public key is not synonymous with replacing the private key.
 
-Private key của CA có phạm vi tác động rộng hơn một khóa đăng nhập thông thường. Việc bảo vệ và cấp quyền ký cần một thiết kế riêng; không nhập khóa CA như một credential để các nhóm vận hành tùy ý checkout.
+A CA private key has a broader blast radius than a regular login key. Protecting and granting signing permissions requires a dedicated design; do not import a CA key like an ordinary credential for operations teams to check out at will.
 
-## 4. Kiểm kê trước khi nhập
+## 4. Inventorying Before Importing
 
-Một hồ sơ onboarding cần trả lời các câu hỏi sau:
+An onboarding profile must answer the following questions:
 
-| Nhóm thông tin | Nội dung cần có |
+| Information Group | Required Content |
 |---|---|
-| Chủ thể | Chủ sở hữu, người hoặc workload dùng khóa, đầu mối chịu trách nhiệm |
-| Khóa | Fingerprint public key, loại khóa, định dạng, trạng thái mã hóa và khả năng connector sử dụng |
-| Đích | ID máy chủ hoặc nhóm đích, môi trường, tenant, tài khoản đăng nhập |
-| Nguồn cấp quyền | File, dịch vụ tra cứu public key, cấu hình tập trung hoặc trust chứng thư |
-| Phạm vi sử dụng | Shell tương tác, lệnh giới hạn, truyền file, tác vụ định kỳ hoặc tunnel được phép |
-| Phụ thuộc | Pipeline, job, agent, script, thiết bị phần cứng và các bản sao đang hoạt động |
-| Vòng đời | Người được thay khóa, cách cập nhật đích, cửa sổ chuyển đổi, thu hồi và khôi phục |
+| Subject | Owner, human or workload using the key, accountable contact |
+| Key | Public key fingerprint, key type, format, encryption state, and connector usability |
+| Target | Server ID or target group, environment, tenant, login account |
+| Authorization source | File, public key lookup service, central config, or certificate trust |
+| Usage scope | Interactive shell, restricted commands, file transfer, scheduled tasks, or allowed tunnels |
+| Dependencies | Pipelines, jobs, agents, scripts, hardware devices, and active copies |
+| Lifecycle | Who can replace keys, how targets are updated, transition window, revocation, and recovery |
 
-Không giới hạn kiểm kê vào một đường dẫn mặc định. Máy chủ có thể dùng nhiều nguồn public key hoặc cơ chế tra cứu động; tài khoản quản trị cũng có thể có cấu hình khác tài khoản thông thường. Cần xác định nguồn có hiệu lực trên nền tảng thực tế, cùng công cụ quản lý cấu hình có thể khôi phục dòng khóa sau khi bị xóa.
+Do not limit inventorying to a single default path. Servers may use multiple public key sources or dynamic lookup mechanisms; administrative accounts may also have different configurations from regular accounts. Identify the effective source on the actual platform, along with configuration management tools that might restore key lines after deletion.
 
-Một khóa từng được dùng ở nhiều môi trường không tự trở thành an toàn chỉ vì đã nhập vào vault. Có thể cần tách khóa theo danh tính và phạm vi tin cậy để giảm tác động khi lộ. Khi còn đích chưa rõ chủ sở hữu, ghi nhận giới hạn đó và chưa tuyên bố đã có khả năng thu hồi đầy đủ.
+A key previously used across multiple environments does not become safe merely by importing it into the vault. Separating keys by identity and trust scope may be necessary to reduce compromise impact. While targets with unclear owners remain, record that limitation and do not claim full revocation capability.
 
-## 5. Đối chiếu public key và private key
+## 5. Cross-Checking Public Keys and Private Keys
 
-Trước khi nhập, cần kiểm tra loại dữ liệu, định dạng và khả năng sử dụng. Không suy ra một file là public key chỉ từ phần mở rộng `.pub`; cũng không coi hai file có cùng tên gốc là một cặp đã được xác minh.
+Before importing, verify data type, format, and usability. Do not infer a file is a public key solely from the `.pub` extension; nor treat two files sharing the same base name as a verified pair.
 
-Trong môi trường lab được phép, công cụ OpenSSH có thể hiển thị fingerprint của public key:
+In an authorized lab environment, OpenSSH tools can display the fingerprint of a public key:
 
 ```bash
 ssh-keygen -lf ./lab-user-key.pub
 ```
 
-Nếu có quyền sử dụng private key, có thể suy ra public key tương ứng bằng cơ chế được hỗ trợ, chẳng hạn:
+If authorized to use the private key, the corresponding public key can be derived via a supported mechanism, such as:
 
 ```bash
 ssh-keygen -y -f ./lab-user-key
 ```
 
-Lệnh thứ hai xuất public key, không xuất private key. Nếu private key được mã hóa, công cụ có thể yêu cầu passphrase. Không truyền passphrase trong tham số dòng lệnh hoặc đưa nó vào script để tiện chạy tự động. Đây là ví dụ thao tác trong lab, không phải yêu cầu lấy khóa từ hệ thống production.
+The second command outputs the public key, not the private key. If the private key is encrypted, the tool may prompt for the passphrase. Do not pass passphrases in command-line arguments or embed them in scripts for automation convenience. This is a lab operation example, not a request to extract keys from production systems.
 
-Đối chiếu fingerprint của public key suy ra với public key đã khai báo và khóa thực sự được tin cậy trên đích. Với khóa trong phần cứng hoặc bộ ký không cho xuất, dùng cách đọc public key và chứng minh khả năng ký do hệ thống đó hỗ trợ.
+Cross-check the fingerprint of the derived public key against the declared public key and the key actually trusted on the target. For keys in hardware or non-exportable signers, use the public key reading and signing proof methods supported by that system.
 
-Việc chứng minh private key khớp public key chỉ xác nhận quan hệ kỹ thuật và khả năng sử dụng tại thời điểm kiểm tra. Nó không chứng minh người bàn giao là chủ sở hữu hợp lệ, không có bản sao khác hoặc khóa chưa từng bị lộ. Các kết luận đó cần quy trình sở hữu, lịch sử phân phối và, khi cần, thay khóa.
+Proving a private key matches a public key only confirms the technical relationship and usability at test time. It does not prove the handing-over party is the valid owner, that no other copies exist, or that the key was never exposed. Those conclusions require ownership workflows, distribution history, and, when necessary, key replacement.
 
-Loại khóa, định dạng và cơ chế mã hóa phải phù hợp chính sách mật mã của tổ chức, máy chủ đích và connector. Không âm thầm chuyển private key sang dạng không mã hóa hoặc dùng một loại khóa ngoài chính sách chỉ để connector đọc được. Nếu tích hợp chưa hỗ trợ, ghi nhận giới hạn và chọn mô hình quản lý phù hợp.
+Key type, format, and encryption mechanism must comply with organizational cryptographic policy, target servers, and connectors. Do not silently convert a private key to unencrypted form or use an out-of-policy key type merely so the connector can read it. If the integration lacks support, record the limitation and pick a suitable management model.
 
-## 6. Preflight trên đường truy cập và nguồn cấp quyền
+## 6. Preflight on Access Paths and Authorization Sources
 
-### 6.1. Đúng máy chủ và đúng tài khoản
+### 6.1. Right Server and Right Account
 
-Xác nhận endpoint, ID tài nguyên, tên tài khoản, môi trường và đường mạng broker hoặc workload sẽ dùng. Kiểm tra public host key hoặc chuỗi trust chứng thư host bằng nguồn đã được xác minh độc lập theo quy trình của tổ chức.
+Confirm endpoints, resource IDs, account names, environments, and network paths the broker or workload will use. Verify public host keys or host certificate trust chains via an independently verified source per organizational procedure.
 
-Một lần thu thập host key từ mạng chưa được tin cậy chỉ cho biết phía đầu kia đã trình khóa nào; nó chưa chứng minh máy chủ đó là đúng đích. Khi host key thay đổi, cần đối soát lý do và cập nhật trust có kiểm soát, thay vì chấp nhận tự động mọi khóa mới.
+A single host key collection over an untrusted network only shows what key the far end presented; it does not prove that server is the right target. When host keys change, reconcile the reason and update trust under control instead of automatically accepting every new key.
 
-Tài khoản có tồn tại và cho phép kiểu đăng nhập dự kiến không? Có bị khóa, bị hạn chế shell hoặc yêu cầu thêm yếu tố xác thực không? Nếu chính sách yêu cầu kết hợp public key với yếu tố khác, giữ nguyên yêu cầu đó trong thiết kế PAM; không tắt để phép thử onboarding dễ thành công hơn.
+Does the account exist and allow the expected login type? Is it locked, shell-restricted, or requiring additional authentication factors? If policy requires combining a public key with another factor, preserve that requirement in the PAM design; do not disable it to make onboarding tests pass more easily.
 
-### 6.2. Nguồn public key thực sự có hiệu lực
+### 6.2. Effective Public Key Source
 
-Với máy chủ dùng file kiểu `authorized_keys`, cần xác định đúng đường dẫn có hiệu lực, chủ sở hữu, quyền file và nguồn tạo nội dung. Với hệ thống dùng dịch vụ tra cứu khóa, phải kiểm tra dữ liệu ở nguồn đó. Với chứng thư, xác định CA được tin, principal được chấp nhận và quy tắc chứng thư.
+For servers using `authorized_keys`-style files, identify the exact effective path, file ownership, file permissions, and content generation source. For systems using key lookup services, inspect data at that source. For certificates, identify trusted CAs, accepted principals, and certificate rules.
 
-Không thay toàn bộ danh sách khóa bằng một file mới chỉ để thêm khóa PAM. Làm như vậy có thể xóa quyền của nhóm quản trị khác hoặc phá đường khôi phục hợp lệ. Thay đổi phải nhận diện đúng khóa, bảo toàn mục không liên quan và được đọc lại để xác nhận.
+Do not overwrite the entire key list with a new file just to add a PAM key. Doing so can wipe out another admin team's access or break valid recovery paths. Changes must identify exact keys, preserve unrelated entries, and be read back for confirmation.
 
-Nếu cấu hình được sinh từ công cụ quản lý tập trung, cập nhật nguồn quản lý phù hợp. Xóa dòng trên máy đích nhưng để nguyên nguồn cấu hình có thể khiến khóa cũ xuất hiện trở lại ở lần đồng bộ tiếp theo.
+If configurations are generated by a centralized management tool, update the appropriate authoritative source. Deleting a line on the target machine while leaving the config source intact may cause the old key to reappear on the next sync.
 
-### 6.3. Điều kiện trước khi thay đổi
+### 6.3. Conditions Before Making Changes
 
-Cần có người chịu trách nhiệm tại đích, cửa sổ thay đổi nếu cần và một đường quản trị độc lập đã được kiểm tra. Không xóa khóa truy cập duy nhất trước khi có cách xác minh khóa mới và khôi phục.
+An accountable target contact, a change window if required, and a tested independent administrative path are needed. Do not delete the sole access key before having a way to verify the new key and recover.
 
-Danh tính dùng để phân phối public key cần quyền hẹp theo phạm vi tài khoản và tài nguyên. Private key đăng nhập không đương nhiên cần có quyền sửa mọi nơi cấp quyền. Nếu phải dùng danh tính quản lý riêng, bảo vệ nó và giới hạn phạm vi; quyền này có thể tạo đường truy cập mới tới nhiều hệ thống.
+The identity used to distribute public keys needs narrow privileges scoped to accounts and resources. A login private key does not automatically need permission to modify all authorization locations. If a separate management identity must be used, protect it and limit its scope; this privilege can create new access paths to many systems.
 
-## 7. Nhập vào vault và cấu hình quyền sử dụng
+## 7. Importing into the Vault and Configuring Usage Permissions
 
-### 7.1. Metadata và nội dung bí mật
+### 7.1. Metadata and Secret Content
 
-Ví dụ sau là mô hình dữ liệu minh họa, không phải cấu hình của một sản phẩm cụ thể. Giá trị fingerprint là chỗ giữ chỗ, không phải một khóa có thể sử dụng:
+The following example is an illustrative data model, not a configuration for a specific product. The fingerprint value is a placeholder, not a usable key:
 
 ```yaml
 key_ref: ssh-key-reporting-prod-v2
 credential_type: ssh-user-key
-public_key_fingerprint: "SHA256:<fingerprint-da-xac-minh>"
+public_key_fingerprint: "SHA256:<verified-fingerprint>"
 owner_group: reporting-operations
 beneficiary_type: workload
 private_key_ref: protected-key-object-reference
@@ -155,21 +155,21 @@ usage_policy_ref: reporting-job-ssh-use
 onboarding_state: IMPORTED_PENDING_VERIFICATION
 ```
 
-Private key và passphrase, nếu có, nằm trong các đối tượng được bảo vệ theo mô hình vault; không đưa chúng vào metadata hoặc bằng chứng. Tham chiếu đối tượng không tự cấp quyền sử dụng. Bên gọi vẫn phải được xác thực và kiểm tra quyền theo chính sách.
+Private keys and passphrases, if any, reside in protected objects per the vault model; do not put them in metadata or evidence. Object references do not grant usage rights by themselves. Callers must still be authenticated and authorized per policy.
 
-Passphrase và private key cần được bảo vệ phù hợp với khả năng connector. Nếu cùng một danh tính có thể đọc cả hai, không coi việc lưu thành hai trường là hai lớp phân tách quyền độc lập. Nếu có chuyển đổi định dạng được phép, phải kiểm soát bản tạm, tính toàn vẹn và việc loại bỏ bản sao không còn cần thiết.
+Passphrases and private keys need protection aligned with connector capabilities. If the same identity can read both, do not treat storing them in two fields as two independent privilege-separation layers. If authorized format conversion occurs, control temporary copies, integrity, and removal of unneeded copies.
 
-### 7.2. Quyền quản lý và quyền sử dụng
+### 7.2. Management Permissions and Usage Permissions
 
-Tách các năng lực khi phù hợp: tạo bản ghi, nhập private key, xem hoặc xuất secret, mở phiên, sử dụng cơ chế ký, rotation và thay chính sách. Một người được mở phiên qua broker không nhất thiết được tải private key về máy.
+Separate capabilities where appropriate: creating records, importing private keys, viewing or exporting secrets, opening sessions, using signing mechanisms, rotating, and changing policies. Someone permitted to open a session via the broker should not necessarily be able to download the private key to their machine.
 
-Với workload, cấp danh tính riêng chỉ được sử dụng khóa hoặc đối tượng cần thiết. Không phân phối một token quản trị vault chung cho mọi job. Giới hạn thời gian, phạm vi, nguồn truy cập và cơ chế thay thế danh tính bootstrap theo thiết kế nền tảng.
+For workloads, issue a dedicated identity permitted to use only required keys or objects. Do not distribute a shared vault admin token to every job. Limit lifetimes, scopes, access sources, and bootstrap identity replacement mechanisms per platform design.
 
-Nếu broker sử dụng khóa mà không xuất cho người dùng, cần hiểu rõ thành phần nào thực tế giữ hoặc có thể giải mã khóa, cách bảo vệ bộ nhớ, dữ liệu tạm và nhật ký. Nếu khóa đã được xuất ra ngoài, PAM không thể bảo đảm người dùng đã xóa mọi bản sao chỉ bằng một thao tác check-in.
+If the broker uses a key without exporting it to users, clearly understand which component actually holds or can decrypt the key, how memory is protected, temporary data, and logs. If a key has been exported externally, PAM cannot guarantee users deleted all copies merely via a check-in operation.
 
-### 7.3. Trạng thái và chống nhập trùng
+### 7.3. States and Preventing Duplicate Imports
 
-Có thể mô hình hóa vòng đời onboarding như sau:
+The onboarding lifecycle can be modeled as follows:
 
 ```text
 INVENTORIED
@@ -180,212 +180,211 @@ INVENTORIED
     -> MANAGED
 ```
 
-Đây là mô hình nghiệp vụ tham khảo. Nếu chưa thay khóa hoặc chưa thu hồi hết quyền cũ, trạng thái phải nêu rõ giới hạn. Nhập lại cùng một khóa không được vô tình tạo nhiều bộ điều khiển rotation cạnh tranh; cần đối soát fingerprint, chủ sở hữu và quan hệ đích, thay vì chỉ dựa vào tên file.
+This is a reference business model. If the key has not yet been replaced or old privileges have not been fully revoked, the state must explicitly note the limitation. Re-importing the same key must not accidentally create multiple competing rotation controllers; reconcile by fingerprint, owner, and target relationships rather than relying solely on filename.
 
-## 8. Xác minh đầu cuối qua đường PAM
+## 8. End-to-End Verification Through the PAM Path
 
-Thực hiện phép thử bằng chính broker, connector hoặc workload sẽ dùng trong vận hành. Một lần đăng nhập thủ công từ laptop bằng khóa trong SSH agent không chứng minh private key trong vault được dùng thành công.
+Perform tests using the exact broker, connector, or workload that will run in operations. A manual login from a laptop using a key in an SSH agent does not prove the private key in the vault is used successfully.
 
-Phép thử cần xác nhận:
+Testing must confirm:
 
-1. Bên gọi được phép truy cập đúng đối tượng trong vault hoặc đúng cơ chế ký.
-2. Phía kết nối xác minh đúng danh tính host theo chính sách.
-3. Máy chủ chấp nhận đúng public key hoặc chứng thư dự kiến cho đúng tài khoản.
-4. Tác vụ kiểm tra tối thiểu được phép thực hiện và quyền ngoài phạm vi bị giới hạn như thiết kế.
-5. Kết quả được nối với key reference, fingerprint, tài nguyên, danh tính thực hiện và phiên.
+1. The caller is permitted to access the right object in the vault or the right signing mechanism.
+2. The connecting side verifies the exact host identity per policy.
+3. The server accepts the expected public key or certificate for the right account.
+4. Minimal test tasks are permitted and out-of-scope privileges are restricted as designed.
+5. Results are correlated with key reference, fingerprint, resource, acting identity, and session.
 
-Dùng một kết nối SSH mới để xác minh. Kết nối ghép kênh còn sống hoặc phiên cũ có thể bỏ qua lần xác thực mới, khiến phép thử trông như đã dùng khóa mới. Với phép thử xác định một khóa cụ thể, cũng phải kiểm soát khóa từ agent, cấu hình client và cơ chế xác thực dự phòng. Nếu máy chủ còn yêu cầu yếu tố bổ sung, phép thử phải bao gồm đầy đủ chính sách đó.
+Use a fresh SSH connection to verify. Living multiplexed connections or old sessions may bypass fresh authentication, making the test look like the new key was used. For tests verifying a specific key, also control keys from agents, client configurations, and fallback authentication mechanisms. If the server requires additional factors, testing must include that full policy.
 
-Khi có khả năng, đối chiếu fingerprint hoặc định danh chứng thư được máy chủ chấp nhận trong bằng chứng xác thực. Log thành công chỉ có tên tài khoản có thể chưa đủ để chứng minh khóa nào được dùng. Không bật mức trace làm lộ private key, passphrase hoặc dữ liệu phiên nhạy cảm.
+Where possible, cross-check the fingerprint or certificate ID accepted by the server in authentication evidence. A success log showing only the account name may be insufficient to prove which key was used. Do not enable trace levels that expose private keys, passphrases, or sensitive session data.
 
-Phép thử tác vụ cần an toàn và được chấp thuận: đọc một thông tin trạng thái hoặc chạy công việc chẩn đoán giới hạn, thay vì thử lệnh quản trị có tác động. Đăng nhập được không chứng minh tài khoản có least privilege; quyền trên đích phải được đánh giá riêng.
+Task tests must be safe and approved: read status information or run a bounded diagnostic task, rather than trying impactful administrative commands. Being able to log in does not prove the account has least privilege; target-side privileges must be evaluated separately.
 
-## 9. Thay khóa có kiểm soát sau khi nhập
+## 9. Controlled Key Replacement After Import
 
-### 9.1. Vì sao cần thay khóa hiện có?
+### 9.1. Why Replace Existing Keys?
 
-Khi private key từng được phân phối rộng, nhập một bản sao vào vault không thu hồi được những bản sao khác. Một lần chuyển sang cặp khóa mới giúp thiết lập lại phạm vi phân phối. Việc này chỉ đạt mục tiêu nếu public key cũ bị loại khỏi mọi nguồn cấp quyền trong phạm vi đã kiểm kê và các consumer chuyển sang cơ chế mới.
+When a private key was previously distributed widely, importing one copy into the vault does not revoke other copies. Transitioning to a new key pair re-establishes the distribution boundary. This only achieves its goal if the old public key is removed from all authorization sources in the inventoried scope and consumers migrate to the new mechanism.
 
-Có thể có ngoại lệ chưa thay ngay vì phụ thuộc vận hành. Ngoại lệ phải ghi rõ lý do, chủ sở hữu, phạm vi còn rủi ro và hạn xử lý. Không mô tả một khóa cũ còn dùng ngoài PAM là đã được kiểm soát hoàn toàn.
+There may be exceptions not replaced immediately due to operational dependencies. Exceptions must record clear justification, owner, remaining risk scope, and resolution deadline. Do not describe an old key still used outside PAM as fully controlled.
 
-### 9.2. Luồng thêm mới, xác minh, chuyển đổi, thu hồi
+### 9.2. Add, Verify, Transition, Revoke Flow
 
-Với mô hình public key tĩnh và nền tảng cho phép nhiều khóa được cấp quyền đồng thời, một luồng thường dùng là:
+With a static public key model where the platform allows multiple simultaneously authorized keys, a common flow is:
 
 ```mermaid
 flowchart TD
-    A[Sinh và bảo vệ cặp khóa mới] --> B[Thêm public key mới với đúng giới hạn]
-    B --> C[Xác minh bằng kết nối mới qua đường vận hành]
-    C --> D{Tất cả đích và consumer đạt?}
-    D -->|Chưa| E[Giữ trạng thái chuyển đổi và xử lý lỗi]
+    A[Generate and protect new key pair] --> B[Add new public key with right restrictions]
+    B --> C[Verify with fresh connection via operational path]
+    C --> D{All targets and consumers pass?}
+    D -->|No| E[Maintain transition state and handle errors]
     E --> C
-    D -->|Đạt| F[Chuyển bên sử dụng sang khóa mới]
-    F --> G[Loại quyền của khóa cũ tại nguồn có hiệu lực]
-    G --> H[Xác minh khóa mới và kiểm tra thu hồi khóa cũ]
-    H --> I[Đóng thay đổi và bàn giao giám sát]
+    D -->|Yes| F[Migrate consumers to new key]
+    F --> G[Remove old key privileges at effective sources]
+    G --> H[Verify new key and check old key revocation]
+    H --> I[Close change and hand over monitoring]
 ```
 
-Các bước cần được diễn giải cụ thể:
+Steps must be explicitly interpreted:
 
-1. **Chuẩn bị khóa mới:** sinh trong thành phần tin cậy được phê duyệt hoặc tiếp nhận bằng cơ chế được hỗ trợ; bảo vệ private key, xác định fingerprint và gắn operation ID. Kiểm tra khả năng phục hồi nếu đây là yêu cầu của mô hình lưu giữ.
-2. **Cấp quyền mới:** cập nhật public key hoặc nguồn cấp quyền cho đúng tài khoản, đúng đích và đúng ràng buộc. Khóa mới không được vô tình có quyền rộng hơn khóa cũ hoặc rộng hơn yêu cầu hiện tại.
-3. **Xác minh từng đích:** sử dụng phiên bản khóa mới từ vault hoặc bộ ký đã gắn, tạo kết nối mới và thực hiện phép thử tối thiểu.
-4. **Chuyển consumer:** cập nhật job, broker hoặc workload để dùng key reference mới. Xác nhận từng consumer bằng một lần xác thực mới, không chỉ bằng việc sửa cấu hình.
-5. **Thu hồi khóa cũ:** loại bỏ public key cũ hoặc quyền liên quan ở mọi nguồn có hiệu lực; cập nhật cả nguồn quản lý tập trung để tránh bị đưa trở lại.
-6. **Đối soát:** xác nhận khóa mới còn hoạt động và khóa cũ không còn được cấp quyền trong phạm vi đã cam kết. Nếu có phép thử từ chối khóa cũ, chỉ thực hiện theo kế hoạch được cho phép, với số lần có giới hạn.
-7. **Kết thúc:** xử lý các bản sao private key cũ và dữ liệu tạm theo chính sách; lưu bằng chứng, người chịu trách nhiệm và lịch rà soát tiếp theo.
+1. **Prepare new key:** generate in an approved trusted component or receive via supported mechanism; protect the private key, determine fingerprint, and attach an operation ID. Verify recoverability if required by the retention model.
+2. **Grant new authorization:** update the public key or authorization source for the right account, right target, and right constraints. The new key must not accidentally receive broader privileges than the old key or current needs.
+3. **Verify each target:** using the new key version from the vault or attached signer, open a fresh connection and perform a minimal test.
+4. **Migrate consumers:** update jobs, brokers, or workloads to use the new key reference. Confirm each consumer with a fresh authentication, not merely by editing configs.
+5. **Revoke old key:** remove the old public key or related rights at all effective sources; update centralized management sources as well to avoid re-introduction.
+6. **Reconcile:** confirm the new key still works and the old key is no longer authorized within committed scope. If testing rejection of the old key, do so only per approved plan with bounded attempts.
+7. **Conclude:** handle old private key copies and temporary data per policy; retain evidence, accountable person, and next review schedule.
 
-Không có một giao dịch nguyên tử chung bao trùm vault và mọi máy chủ SSH. Theo dõi trạng thái riêng cho từng bộ `(khóa, tài khoản, tài nguyên, nguồn cấp quyền)`. Một đích thành công không thay thế kết quả của các đích khác.
+There is no single atomic transaction spanning the vault and all SSH servers. Track state separately for each tuple `(key, account, resource, authorization source)`. One target succeeding does not substitute for other targets' results.
 
-Ví dụ, sau khi thêm public key mới vào hai máy, máy thứ nhất xác minh thành công còn máy thứ hai chưa đồng bộ nguồn khóa. Quy trình phải giữ trạng thái chuyển đổi, chẩn đoán đích thứ hai và tránh xóa khóa cũ một cách hàng loạt. Nếu chính sách cho phép hoàn tất theo từng đích độc lập, cần chỉ rõ ranh giới đó và các consumer tương ứng.
+For example, after adding the new public key to two machines, the first verifies successfully while the second has not synced the key source. The workflow must maintain transition state, diagnose the second target, and avoid deleting the old key across the board. If policy allows independent per-target completion, specify that boundary and corresponding consumers clearly.
 
-### 9.3. Idempotency và lỗi một phần
+### 9.3. Idempotency and Partial Failures
 
-Mỗi thao tác thay khóa cần có operation ID và trạng thái có thể đối soát. Nếu phản hồi cập nhật bị mất, lần thử lại phải kiểm tra trạng thái thực tế trước khi thêm một dòng public key nữa. Thao tác thêm không được tích lũy dòng trùng; thao tác xóa phải nhận diện đúng khóa và quan hệ cấp quyền, bảo toàn các mục không liên quan.
+Every key-replacement operation needs an operation ID and reconcilable state. If an update response is lost, a retry must check actual state before appending another public key line. Add operations must not accumulate duplicate lines; delete operations must identify the exact key and authorization relationship, preserving unrelated entries.
 
-Dòng public key có thể chứa tùy chọn khác nhau hoặc xuất hiện ở nhiều nguồn. Chỉ tìm theo comment hay xóa một dòng đầu tiên trùng tên không đủ để chứng minh thu hồi. Đối soát fingerprint và phạm vi cấp quyền có hiệu lực; cân nhắc cả đường chứng thư nếu khóa đó có thể được cấp chứng thư hợp lệ.
+Public key lines may contain different options or appear across multiple sources. Searching only by comment or deleting the first line matching a name is insufficient to prove revocation. Reconcile fingerprints and effective authorization scopes; also consider certificate paths if that key could obtain valid certificates.
 
-Khóa quản lý theo tài khoản hoặc phạm vi thích hợp giúp tránh hai bộ điều khiển cùng thay cấu hình. Khi chưa biết kết quả, giữ trạng thái chưa hoàn tất và đọc lại nguồn có thẩm quyền. Không sinh liên tiếp nhiều cặp khóa để thử vận may hoặc ghi đè toàn bộ cấu hình.
+Management locks scoped by account or appropriate boundary prevent two controllers from modifying configs concurrently. When outcomes are unknown, maintain incomplete state and re-read authoritative sources. Do not repeatedly generate multiple key pairs to try your luck or overwrite entire configurations.
 
-### 9.4. Khôi phục và thu hồi trong sự cố
+### 9.4. Recovery and Revocation During Incidents
 
-Nếu khóa mới chưa hoạt động mà khóa cũ vẫn được phép dùng, có thể giữ cửa sổ chuyển đổi có giới hạn để sửa lỗi. Nếu khóa cũ nghi bị lộ, không coi việc khôi phục quyền cho khóa cũ là cách quay lui mặc định. Cần đường quản trị độc lập hoặc khóa mới khác được phê duyệt để khôi phục an toàn.
+If the new key does not yet work while the old key remains allowed, a bounded transition window can be kept for troubleshooting. If the old key is suspected of compromise, do not treat restoring privileges for the old key as the default rollback. An independent administrative path or another approved new key is required to recover safely.
 
-Xóa public key thường ngăn lần xác thực mới theo đường đó, nhưng không tự chấm dứt mọi phiên đã mở. Khi cần thu hồi khẩn cấp, phải xác định và xử lý các phiên, kết nối ghép kênh, tunnel hoặc quyền đã được tạo thêm trong phiên theo chính sách ứng phó sự cố.
+Deleting a public key usually prevents new authentications along that path, but does not automatically terminate all open sessions. During emergency revocation, identify and handle open sessions, multiplexed connections, tunnels, or additional privileges created during the session per incident response policy.
 
-Chặn đọc private key trong vault chỉ ngăn lấy bản sao mới qua vault; nó không làm bản sao đã bị lấy ra mất khả năng ký. Thực thi thu hồi phải tác động tới trust trên đích, chính sách cấp chứng thư hoặc cơ chế từ chối tương ứng.
+Blocking private key reads in the vault only prevents fetching new copies through the vault; it does not remove signing capability from already extracted copies. Revocation enforcement must act on target-side trust, certificate issuance policies, or corresponding denial mechanisms.
 
-## 10. Giới hạn quyền sử dụng sau onboarding
+## 10. Restricting Usage Privileges After Onboarding
 
-### 10.1. Quyền vault và quyền đích
+### 10.1. Vault Permissions and Target Permissions
 
-Một policy vault chỉ cho đọc một private key không giới hạn lệnh mà tài khoản đích có thể thực hiện. Least privilege phải được thực thi ở tài khoản, quyền hệ điều hành, quy tắc nâng quyền và các giới hạn phiên phù hợp.
+A vault policy allowing reading a private key does not limit commands the target account can run. Least privilege must be enforced at the account, OS permissions, privilege-escalation rules, and appropriate session constraints.
 
-Tài khoản đích có shell toàn quyền hoặc khả năng nâng quyền không giới hạn có thể làm vô hiệu mục tiêu chẩn đoán hẹp. Nếu công việc chỉ cần lấy một báo cáo trạng thái, cần thiết kế tác vụ và quyền đáp ứng đúng nhu cầu thay vì cấp shell quản trị chung.
+A target account with a full shell or unrestricted privilege escalation can nullify narrow diagnostic goals. If the job only needs a status report, design tasks and permissions fitting that exact need rather than granting a generic administrative shell.
 
-### 10.2. Ràng buộc public key và phiên
+### 10.2. Public Key and Session Constraints
 
-Một số cơ chế của OpenSSH có thể hỗ trợ giới hạn theo từng khóa; nền tảng và connector cần hỗ trợ đúng cách cấu hình. Các ví dụ sau thể hiện ý nghĩa kiểm soát, không phải một dòng cấu hình có thể áp dụng cho mọi tài khoản:
+Some OpenSSH mechanisms support per-key restrictions; platforms and connectors must support proper configuration. The examples below illustrate control intent, not a configuration line applicable to every account:
 
-| Ràng buộc minh họa | Ý nghĩa | Giới hạn cần hiểu |
+| Illustrative Constraint | Meaning | Limitations to Understand |
 |---|---|---|
-| `from=` | Hạn chế địa chỉ nguồn được chấp nhận | Phải dùng địa chỉ mà máy đích thực sự quan sát, có thể là broker hoặc NAT |
-| `command=` | Buộc thực hiện một lệnh hoặc chương trình xử lý xác định | Chương trình phải kiểm tra đầu vào; không chuyển lệnh gốc tùy ý thành shell execution |
-| `no-agent-forwarding` | Không cho chuyển tiếp SSH agent qua kết nối đó | Không ngăn các cách khác nếu người dùng đã được lấy private key |
-| `no-port-forwarding` | Chặn chức năng chuyển tiếp cổng SSH theo cơ chế đó | Không tự chặn mọi truy cập mạng do chương trình trên đích tạo ra |
-| `no-pty` | Không cấp pseudo-terminal | Không đồng nghĩa cấm mọi lệnh không tương tác |
-| Giới hạn đích chuyển tiếp | Thu hẹp đích mạng của các kênh được phép | Phải phối hợp với chính sách mạng và loại tác vụ thực tế |
+| `from=` | Restricts accepted source addresses | Must use the address the target actually observes, possibly a broker or NAT |
+| `command=` | Forces running a specific command or handler | Program must validate input; do not pass arbitrary original commands to shell execution |
+| `no-agent-forwarding` | Disallows SSH agent forwarding over that connection | Does not prevent other methods if the user already obtained the private key |
+| `no-port-forwarding` | Blocks SSH port forwarding via that mechanism | Does not automatically block all network access created by programs on the target |
+| `no-pty` | Does not allocate a pseudo-terminal | Not synonymous with prohibiting all non-interactive commands |
+| Forwarding target restriction | Narrows network destinations of permitted channels | Must coordinate with network policy and actual task types |
 
-Forced command có thể ảnh hưởng truyền file, công cụ tự động và giao thức con; cần kiểm tra đúng tác vụ thay vì cho rằng khóa hoạt động là mọi giao thức đều hoạt động. Nếu có wrapper xử lý lệnh gốc, cần danh sách tác vụ cho phép và xử lý tham số an toàn, không chỉ so khớp một tiền tố chuỗi.
+Forced commands can affect file transfers, automated tools, and subsystems; test exact tasks rather than assuming a working key means all protocols work. If using a wrapper to handle original commands, an allowlist of permitted tasks and safe argument handling are needed, not just prefix string matching.
 
-Agent forwarding cũng là một quan hệ ủy quyền: máy ở phía sau có thể yêu cầu agent thực hiện xác thực trong khi đường chuyển tiếp còn hoạt động. Chỉ bật khi có nhu cầu và mô hình tin cậy rõ ràng; việc không xuất private key không tự loại bỏ rủi ro sử dụng khả năng ký.
+Agent forwarding is also a delegation relationship: downstream machines can request the agent to authenticate while the forwarding channel remains open. Enable only when needed with a clear trust model; not exporting the private key does not by itself eliminate risks of using signing capability.
 
-### 10.3. JIT/JEA và chứng thư ngắn hạn
+### 10.3. JIT/JEA and Short-Lived Certificates
 
-Một public key tĩnh thường không tự có thời hạn chỉ vì bản ghi vault được gắn ngày hết hạn. Muốn JIT cần cơ chế thực thi, chẳng hạn cấp quyền vào nguồn khóa theo cửa sổ thời gian hoặc phát chứng thư ngắn hạn với chính sách phù hợp. Khi cửa sổ kết thúc, hệ thống còn phải xử lý các phiên đang chạy theo yêu cầu.
+A static public key usually does not expire automatically merely because the vault record has an expiration date. JIT requires enforcement mechanisms, such as authorizing into the key source for a time window or issuing short-lived certificates per appropriate policy. When the window ends, the system must also handle running sessions as required.
 
-JEA đòi hỏi giới hạn tác vụ thực sự, ví dụ chương trình chẩn đoán được phép và quyền tài khoản hẹp. Tên policy `readonly` không chứng minh một phiên SSH không thể sửa cấu hình hoặc nâng quyền.
+JEA requires genuine task restrictions, such as permitted diagnostic programs and narrow account rights. A policy named `readonly` does not prove an SSH session cannot edit configs or elevate privileges.
 
-Với chứng thư, quản lý danh tính nhận chứng thư, principal, thời gian hiệu lực và các tùy chọn được phép. Chứng thư ngắn hạn giới hạn thời gian có thể bắt đầu xác thực; không tự bảo đảm phiên đang mở sẽ kết thúc đúng lúc chứng thư hết hạn.
+For certificates, manage recipient identities, principals, validity periods, and permitted options. Short-lived certificates limit when authentication can start; they do not automatically guarantee open sessions close right when the certificate expires.
 
-## 11. Ví dụ chuyển một workload sang khóa được quản lý
+## 11. Example: Migrating a Workload to a Managed Key
 
-Giả sử workload `reporting-runner` đăng nhập tài khoản `report-reader` trên hai máy báo cáo production để chạy một tác vụ đọc trạng thái. Private key cũ đang được sao chép trong cấu hình của runner. Chủ hệ thống xác nhận chỉ có hai đích thuộc phạm vi thay đổi và tác vụ không cần shell tương tác hay tunnel.
+Suppose workload `reporting-runner` logs into account `report-reader` on two production reporting servers to run a status-reading task. The old private key is copied inside the runner's configuration. The system owner confirms only two targets are in change scope and the task requires neither an interactive shell nor tunnels.
 
-Kế hoạch có thể gồm:
+A plan may include:
 
-1. Kiểm kê fingerprint cũ, nguồn cấp quyền trên hai máy, các bản sao đang hoạt động và quyền thực tế của `report-reader`.
-2. Tạo khóa mới trong thành phần được phê duyệt; bảo vệ private key, gắn chủ sở hữu và chỉ cho danh tính workload sử dụng đúng đối tượng.
-3. Thêm public key mới trên hai đích với giới hạn tác vụ và địa chỉ nguồn phù hợp đường truy cập thực tế. Giữ cấu hình không liên quan và kiểm tra nguồn quản lý tập trung.
-4. Cho workload thử một kết nối mới tới từng đích bằng khóa mới, xác minh host identity và chạy phép thử đọc trạng thái.
-5. Chuyển cấu hình vận hành sang key reference mới; chạy thử công việc đầy đủ với các kết nối mới.
-6. Loại bỏ quyền của khóa cũ trên cả hai đích và nguồn cấu hình liên quan; xác minh thu hồi theo kế hoạch.
-7. Xử lý bản sao private key cũ trong phạm vi kiểm soát, ghi nhận các giới hạn còn lại và bàn giao giám sát.
+1. Inventory the old fingerprint, authorization sources on both servers, active copies, and effective privileges of `report-reader`.
+2. Create a new key in an approved component; protect the private key, assign ownership, and permit only the workload identity to use that exact object.
+3. Add the new public key on both targets with task restrictions and source addresses matching the actual access path. Preserve unrelated configs and check centralized management sources.
+4. Have the workload test a fresh connection to each target using the new key, verify host identity, and run the status-reading test.
+5. Switch operational configuration to the new key reference; test-run the full job with fresh connections.
+6. Remove the old key's privileges on both targets and related config sources; verify revocation per plan.
+7. Handle old private key copies within control scope, record remaining limitations, and hand over monitoring.
 
-Nếu runner dùng một SSH agent hoặc cache lâu dài, bước chuyển cấu hình phải kèm kiểm tra khóa thực sự đã được dùng. Nếu chương trình cũ cố mở tunnel còn thiết kế mới cấm tunnel, cần sửa luồng công việc hoặc điều chỉnh yêu cầu đã được phê duyệt; không tự bỏ hạn chế để phép thử thành công.
+If the runner uses an SSH agent or long-lived cache, the configuration migration step must include verifying the actual key was used. If the legacy program attempts to open a tunnel while the new design prohibits tunnels, fix the workflow or adjust approved requirements; do not silently drop restrictions just to make the test pass.
 
-Hồ sơ hoàn tất cần chỉ ra từng đích đã nhận public key mới, mỗi phép thử đã dùng fingerprint nào, workload nào thực hiện và khóa cũ đã bị loại quyền ở đâu. Nếu còn một máy chưa xử lý, báo phạm vi chưa hoàn tất thay vì gộp thành một kết quả chung thành công.
+The completion record must specify each target that received the new public key, which fingerprint each test used, which workload ran it, and where the old key was deauthorized. If one server remains unprocessed, report incomplete scope rather than merging into a generic success outcome.
 
-## 12. Lỗi thường gặp khi onboard SSH key
+## 12. Common Mistakes When Onboarding SSH Keys
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xử lý theo quy trình |
+| Symptom | Causes to Check | Procedural Handling |
 |---|---|---|
-| Vault nhận file nhưng broker không dùng được | Sai định dạng, không hỗ trợ kiểu khóa, thiếu passphrase hoặc thiếu tích hợp bộ ký | Giữ trạng thái chưa xác minh; xác nhận khả năng tích hợp trước khi thay đổi định dạng |
-| Public key và private key không khớp | Nhập nhầm phiên bản hoặc dùng nhãn file làm căn cứ | Đối chiếu public key suy ra, fingerprint và hồ sơ sở hữu |
-| Kết nối thành công nhưng không phải khóa dự kiến | Agent, cấu hình client, kết nối ghép kênh hoặc xác thực dự phòng | Tạo kết nối mới có kiểm soát và đối chiếu bằng chứng xác thực |
-| Server không chấp nhận khóa đã thêm | Sai tài khoản, sai nguồn cấp quyền, quyền file hoặc chính sách xác thực không phù hợp | Chẩn đoán đúng lớp lỗi; không tự nới lỏng mọi kiểm soát |
-| Khóa mới chỉ hoạt động trên một đích | Nguồn cấu hình chưa đồng bộ hoặc thiếu một binding | Theo dõi kết quả từng đích, giữ trạng thái chuyển đổi và xử lý phần thiếu |
-| Khóa cũ xuất hiện lại sau khi xóa | Công cụ quản lý cấu hình vẫn phát dữ liệu cũ | Sửa nguồn có thẩm quyền và đối soát trạng thái sau đồng bộ |
-| Khóa cũ vẫn đăng nhập được | Còn nguồn cấp quyền khác, bản ghi trùng hoặc đường chứng thư còn hợp lệ | Kiểm kê đầy đủ các đường tin cậy và thực thi thu hồi phù hợp |
-| Khóa phần cứng không chạy được trong job | Yêu cầu tương tác hoặc giao thức ký không tương thích | Chọn tích hợp được hỗ trợ; không giả lập việc xuất private key hay bỏ yêu cầu bảo vệ |
-| Khóa mới đăng nhập được nhưng tác vụ lỗi | Forced command, giới hạn chuyển tiếp hoặc quyền tài khoản khác yêu cầu | Kiểm tra nhu cầu đã duyệt và thử đúng tác vụ, không mở rộng quyền tùy tiện |
-| Xóa public key nhưng phiên cũ vẫn hoạt động | Thu hồi đường xác thực không tự kết thúc phiên | Theo dõi và chấm dứt phiên hoặc tunnel liên quan theo chính sách |
+| Vault accepts file yet broker cannot use it | Wrong format, unsupported key type, missing passphrase, or missing signer integration | Keep unverified state; confirm integration capabilities before altering formats |
+| Public key and private key mismatch | Imported wrong version or relied on file labels | Cross-check derived public key, fingerprint, and ownership profile |
+| Connection succeeds yet not with expected key | Agent, client config, multiplexed connection, or fallback authentication | Create controlled fresh connection and cross-check auth evidence |
+| Server rejects added key | Wrong account, wrong authorization source, file permissions, or unsuitable auth policy | Diagnose exact failure layer; do not blindly relax all controls |
+| New key only works on one target | Config source out of sync or missing a binding | Track per-target results, keep transition state, and handle missing part |
+| Old key reappears after deletion | Config management tool still pushes old data | Fix authoritative source and reconcile state after sync |
+| Old key can still log in | Another authorization source, duplicate record, or valid certificate path remains | Fully inventory trust paths and execute appropriate revocation |
+| Hardware key cannot run in job | Requires interaction or incompatible signing protocol | Choose supported integration; do not emulate exporting private key or drop protections |
+| New key logs in yet task fails | Forced command, forwarding restriction, or account privileges differ from requirements | Verify approved needs and test exact tasks; do not broaden rights arbitrarily |
+| Public key deleted yet old sessions stay active | Revoking auth path does not automatically end sessions | Monitor and terminate related sessions or tunnels per policy |
 
-Không dùng một lỗi đăng nhập làm lý do tự động xóa mọi ràng buộc nguồn, bỏ xác minh host key hoặc cấp shell toàn quyền. Kết quả onboarding phải cho thấy luồng có kiểm soát hoạt động đúng, không chỉ cho thấy đã tìm được một cách vào máy chủ.
+Do not use a login error as a reason to automatically delete all source constraints, skip host key verification, or grant a full shell. Onboarding results must show the controlled flow works properly, not just that a way into the server was found.
 
-## 13. Bằng chứng và giám sát sau onboarding
+## 13. Evidence and Post-Onboarding Monitoring
 
-Một chuỗi bằng chứng hữu ích cần nối được:
+A useful evidence chain must connect:
 
 ```text
-Hồ sơ chủ sở hữu
-    -> key reference và fingerprint
-    -> tài khoản / tài nguyên / nguồn cấp quyền
-    -> quyết định cho phép sử dụng
-    -> broker, workload hoặc lần ký
-    -> kết quả xác thực và phiên
-    -> thay khóa, thu hồi và đối soát
+Owner profile
+    -> key reference and fingerprint
+    -> account / resource / authorization source
+    -> usage authorization decision
+    -> broker, workload, or signing call
+    -> authentication and session outcome
+    -> key replacement, revocation, and reconciliation
 ```
 
-Các sự kiện nên có thời điểm phía máy chủ, actor, loại thao tác, kết quả, mã lý do, key reference, fingerprint hoặc định danh chứng thư, tài nguyên, tài khoản và operation ID. Khi có phiên quản trị, bổ sung danh tính người dùng thật và session ID; không chỉ giữ tên tài khoản dùng chung trên đích.
+Events should contain server-side timestamps, actor, operation type, result, reason code, key reference, fingerprint or certificate ID, resource, account, and operation ID. When administrative sessions occur, supplement with the actual user identity and session ID; do not retain only the shared target-side account name.
 
-Không ghi private key, passphrase, nội dung đối tượng secret hoặc token truy cập vault vào log. Public key không phải secret, nhưng fingerprint thường đã đủ để đối soát và giúp giảm dữ liệu phải lưu. Nội dung phiên, tham số lệnh và metadata tài nguyên cũng có thể nhạy cảm, cần quyền xem và thời gian lưu phù hợp.
+Do not write private keys, passphrases, secret object contents, or vault access tokens to logs. Public keys are not secrets, yet fingerprints are usually enough for reconciliation and reduce stored data. Session contents, command arguments, and resource metadata may also be sensitive, requiring appropriate viewing rights and retention periods.
 
-Theo dõi các tín hiệu sau:
+Monitor the following signals:
 
-- Khóa được sử dụng ở tài nguyên hoặc tài khoản ngoài binding đã duyệt.
-- Public key được thêm, xóa hoặc đổi tùy chọn ngoài quy trình quản lý.
-- Khóa đã đánh dấu thu hồi vẫn xuất hiện tại nguồn cấp quyền có hiệu lực.
-- Nhiều lỗi xác thực liên tiếp, có thể do consumer chưa chuyển hoặc nguồn cấu hình sai.
-- Có lượt xuất private key hoặc thay đổi chính sách quyền sử dụng không phù hợp.
-- Chủ sở hữu, workload hoặc mục đích sử dụng không còn hợp lệ.
+- Key used at resources or accounts outside approved bindings.
+- Public keys added, deleted, or having options altered outside management workflows.
+- Keys marked revoked still appearing at effective authorization sources.
+- Repeated consecutive auth failures, possibly from unmigrated consumers or misconfigured sources.
+- Private key exports or inappropriate usage policy modifications.
+- Owner, workload, or usage purpose no longer valid.
 
-Khả năng phát hiện phụ thuộc vào nguồn log và điểm kiểm soát thực tế. Một sự kiện đọc secret từ vault không chứng minh secret chỉ được dùng ở một nơi; khi private key đã ra ngoài, cần phối hợp log đích, kiểm soát nguồn mạng và quản lý trust.
+Detection capability depends on actual log sources and control points. A vault secret-read event does not prove the secret is used in only one place; once a private key has left the vault, coordinate target logs, network source controls, and trust management.
 
-Với chứng thư, bổ sung thông tin cấp phát và phạm vi principal. Nếu dùng cơ chế thu hồi như danh sách từ chối hoặc KRL trên các máy chủ hỗ trợ, phải bảo đảm nó được phân phối và thực sự áp dụng ở các đích liên quan. Có bản ghi thu hồi tại dịch vụ cấp phát chưa đủ chứng minh máy đích đã nhận và thực thi nó.
+For certificates, add issuance info and principal scopes. If using revocation mechanisms like deny lists or KRLs on supported servers, ensure they are distributed and actually enforced at relevant targets. Having a revocation record at the issuing service is insufficient to prove target machines received and enforced it.
 
-## 14. Tiêu chí nghiệm thu
+## 14. Acceptance Criteria
 
-Có thể dùng checklist sau để xác định phạm vi đã hoàn tất:
+The following checklist can be used to determine scope completion:
 
-- [ ] Chủ sở hữu, mục đích sử dụng, loại danh tính và môi trường đã được xác nhận.
-- [ ] Public key và private key hoặc bộ ký đã được đối chiếu bằng cơ chế phù hợp; fingerprint gắn với hồ sơ đúng.
-- [ ] Mọi tài khoản và tài nguyên thuộc phạm vi onboarding đã được lập binding, có nguồn cấp quyền rõ ràng.
-- [ ] Đã phân biệt user key, host trust và quyền ký chứng thư; không nhập nhầm khóa CA hoặc host key như khóa người dùng.
-- [ ] Private key và passphrase, nếu có, được bảo vệ theo mô hình đã chọn; quyền xuất secret được giới hạn.
-- [ ] Danh tính broker hoặc workload có quyền hẹp; người mở phiên được nhận diện bằng danh tính riêng khi có yêu cầu.
-- [ ] Đường truy cập xác minh đúng host identity và đáp ứng đầy đủ chính sách xác thực.
-- [ ] Phép thử đầu cuối đã dùng một kết nối mới và đúng khóa hoặc chứng thư dự kiến trên từng đích.
-- [ ] Tác vụ cần thiết hoạt động, còn các quyền, tunnel hoặc khả năng nâng quyền ngoài phạm vi được giới hạn bằng cơ chế thực thi phù hợp.
-- [ ] Nếu chuyển sang khóa mới, các consumer đã đổi, quyền của khóa cũ đã được đối soát và phần chưa thu hồi được ghi nhận rõ.
-- [ ] Có cách xử lý lỗi một phần và đường quản trị độc lập; không phụ thuộc duy nhất vào khóa đang được thay.
-- [ ] Có bằng chứng, cảnh báo, đầu mối vận hành và kế hoạch rà soát hoặc thay khóa tiếp theo.
+- [ ] Owner, usage purpose, identity type, and environment are confirmed.
+- [ ] Public key and private key or signer are cross-checked via appropriate mechanism; fingerprint is tied to the right profile.
+- [ ] All accounts and resources in onboarding scope have bindings established, with clear authorization sources.
+- [ ] User keys, host trust, and certificate signing rights are distinguished; no CA keys or host keys mistakenly imported as user keys.
+- [ ] Private keys and passphrases, if any, are protected per chosen model; secret export rights are restricted.
+- [ ] Broker or workload identities hold narrow privileges; session openers are identified by personal identity when required.
+- [ ] Access paths verify exact host identity and satisfy full authentication policy.
+- [ ] End-to-end tests used a fresh connection and the exact expected key or certificate on each target.
+- [ ] Necessary tasks work, while out-of-scope privileges, tunnels, or escalation paths are constrained by appropriate enforcement mechanisms.
+- [ ] If transitioning to a new key, consumers switched, old key rights were reconciled, and unrevoked parts are clearly documented.
+- [ ] Partial-failure handling and independent administrative paths exist; not solely dependent on the key being replaced.
+- [ ] Evidence, alerts, operational contacts, and next review or key-replacement plans exist.
 
-Nghiệm thu cần ghi rõ mức kiểm soát: chỉ lưu giữ, dùng qua broker, dùng cho workload, đã thay khóa hay còn ngoại lệ. Một khóa không thể xuất trong phần cứng và một file private key đã được phân phối có rủi ro vòng đời khác nhau, dù cả hai đều dùng SSH.
+Acceptance must clearly state the control level: storage-only, brokered usage, workload usage, key-replaced, or holding exceptions. A non-exportable hardware key and a previously distributed private key file carry different lifecycle risks, even though both use SSH.
 
-Không đặt lịch rotation theo thói quen mà bỏ qua khả năng chuyển đổi an toàn. Chu kỳ và điều kiện thay khóa cần theo chính sách, rủi ro, sự kiện nghi lộ và khả năng nền tảng; mỗi lần thay vẫn phải kiểm soát binding, consumer và thu hồi.
+Do not set rotation schedules out of habit while ignoring safe transition capability. Replacement cycles and conditions must follow policy, risk, suspected compromise events, and platform capability; each replacement must still control bindings, consumers, and revocation.
 
-## 15. Bài thực hành thiết kế
+## 15. Design Exercise
 
-Trong một bài lab, giả sử có hai máy báo cáo và một workload chạy tác vụ đọc trạng thái. Sử dụng dữ liệu giả và môi trường được phép; không đưa private key thật vào tài liệu hoặc hệ thống chia sẻ.
+In a lab exercise, suppose there are two reporting servers and a workload running a status-reading job. Use dummy data and an authorized environment; do not put real private keys into documentation or shared systems.
 
-1. Vẽ quan hệ giữa chủ sở hữu, workload, key reference, hai tài khoản đích và nguồn cấp quyền của từng máy.
-2. Xác định cách đối chiếu cặp khóa và phân biệt fingerprint user key với host key. Nêu bằng chứng nào chứng minh đã tới đúng máy chủ.
-3. Thiết kế quyền vault và giới hạn trên đích cho tác vụ chỉ đọc trạng thái. Giải thích vì sao cấm PTY một mình chưa đủ giới hạn lệnh.
-4. Mô tả phép thử bằng kết nối mới, cách loại trừ việc dùng phiên cũ hoặc khóa khác và cách biết fingerprint đã được máy chủ chấp nhận.
-5. Lập bảng chuyển từ khóa cũ sang khóa mới cho từng đích: đã thêm, đã xác minh, consumer đã chuyển, đã thu hồi cũ và đã đối soát.
-6. Xử lý tình huống máy thứ nhất đã dùng khóa mới, máy thứ hai chưa đồng bộ và một job còn giữ khóa cũ trong agent.
-7. Mô tả thu hồi khi nghi private key cũ bị lộ, gồm cả phiên đang mở và các nguồn trust có thể cấp quyền lại.
+1. Diagram relationships among owner, workload, key reference, two target accounts, and each server's authorization source.
+2. Specify how to cross-check the key pair and distinguish user key fingerprints from host keys. State what evidence proves the right server was reached.
+3. Design vault permissions and target constraints for the status-read-only task. Explain why disabling PTY alone is insufficient to restrict commands.
+4. Describe a test with a fresh connection, how to rule out reusing old sessions or other keys, and how to know the fingerprint was accepted by the server.
+5. Build a transition table from old key to new key per target: added, verified, consumers migrated, old revoked, and reconciled.
+6. Handle the scenario where the first server uses the new key, the second is out of sync, and a job still keeps the old key in an agent.
+7. Describe revocation when the old private key is suspected of compromise, including open sessions and trust sources that could re-authorize it.
 
-Kết quả cần chứng minh ba điều: khóa được bảo vệ và sử dụng đúng chủ thể, quyền trên từng đích đúng phạm vi, và việc thay hoặc thu hồi có hiệu lực thực tế. Đó là cơ sở để đưa SSH key vào quản lý PAM thay vì chỉ tập trung thêm một bản sao private key.
-
+The result must prove three things: the key is protected and used by the right subject, target-side privileges are properly scoped, and replacement or revocation takes real effect. That is the basis for bringing SSH keys under PAM management rather than merely centralizing another copy of a private key.

@@ -1,220 +1,220 @@
-# Thông báo enrollment trong quản lý vòng đời danh tính IAM
+# Enrollment Notifications in IAM Identity Lifecycle Management
 
-## 1. Thông báo enrollment là gì?
+## 1. What is an enrollment notification?
 
-Trong **Identity and Access Management (IAM)**, **enrollment** là quá trình một chủ thể được ghi danh vào hệ thống danh tính, liên kết hồ sơ với tài khoản và đăng ký những thành phần cần thiết để sử dụng hệ thống: phương thức xác thực, MFA/passkey, thiết bị hoặc những bước xác minh còn thiếu. **Thông báo enrollment** là thông điệp gửi cho người đăng ký, người bảo trợ, quản trị viên hay hệ thống liên quan khi quy trình phát sinh sự kiện cần biết hoặc cần hành động.
+In **Identity and Access Management (IAM)**, **enrollment** is the process by which a principal is registered into the identity system, linked from a profile to accounts, and equipped with the components required to use systems: authentication methods, MFA/passkeys, devices, or any remaining verification steps. An **enrollment notification** is a message sent to the enrollee, sponsor, administrator, or connected system when the workflow produces an event requiring awareness or action.
 
-Ví dụ, trước ngày làm việc đầu tiên, nhân viên có thể nhận lời mời kích hoạt qua kênh liên hệ được kiểm tra. Sau khi mở cổng chính thức, người đó hoàn thành bước xác minh, đăng ký MFA và nhận xác nhận. Khi lời mời hết hạn, bị thu hồi hoặc phát sinh lỗi, hệ thống tiếp tục thông báo để các bên biết cách xử lý.
+For example, prior to Day 1, an employee may receive an activation invitation through a verified contact channel. After opening the official portal, they complete verification steps, enroll MFA, and receive confirmation. When an invitation expires, is revoked, or encounters an error, the system sends follow-up notifications so stakeholders know how to respond.
 
-Thông báo không chỉ là email giới thiệu. Nó còn giúp **đưa đúng yêu cầu tới đúng chủ thể, hạn chế enrollment trái phép, theo dõi tiến độ và tạo bằng chứng kiểm toán**.
+Notifications are more than welcome emails. They help **deliver the right request to the right principal, curb unauthorized enrollment, track progress, and generate audit evidence**.
 
-Bài này thuộc chương **Identity enrollment** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, trong phạm vi quản lý vòng đời theo **Joiner–Mover–Leaver (JML)**, từ xác minh danh tính và cấp quyền đến rà soát, thay đổi vai trò và thu hồi. Do đó, thông báo cần nhất quán với **HRIS, IAM/IGA, IdP, SSO, SCIM, RBAC/ABAC, hệ thống kiểm toán và các tài khoản phi con người**.
+This lesson belongs to the **Identity enrollment** chapter of module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, within **Joiner–Mover–Leaver (JML)** lifecycle governance—from identity proofing and access provisioning to reviews, role transfers, and revocation. Accordingly, notifications must stay consistent with **HRIS, IAM/IGA, IdP, SSO, SCIM, RBAC/ABAC, auditing systems, and non-human accounts**.
 
-### Cần phân biệt các trạng thái
+### Distinguishing states carefully
 
-| Hoạt động | Kết quả nó xác nhận | Điều không thể tự suy ra |
+| Activity | What it confirms | What cannot be inferred automatically |
 |---|---|---|
-| **Invitation issued** | Một lời mời hợp lệ đã được phát hành | Người được mời đã nhận hoặc đọc |
-| **Notification dispatched** | Đã chuyển yêu cầu đến nhà cung cấp email/SMS/push | Người nhận đã mở hoặc chấp nhận |
-| **Invitation accepted** | Một thao tác sử dụng lời mời đã được hệ thống tiếp nhận | Người sử dụng đúng danh tính pháp lý đã khai |
-| **Identity proofing completed** | Đã xác minh danh tính theo chính sách tương ứng | Người đó đã có toàn bộ quyền ứng dụng |
-| **Authenticator enrolled** | Phương thức xác thực đã đăng ký theo quy định | Ứng dụng đích đã cấp quyền |
-| **Provisioning confirmed** | Hệ thống đích xác nhận trạng thái tài khoản/quyền | Các phiên/quyền cũ khác đã được thu hồi |
-| **Account activated** | Trạng thái tài khoản cho phép hoạt động theo chính sách | Chủ thể được làm mọi thao tác nghiệp vụ |
+| **Invitation issued** | A valid invitation was generated | The invitee received or read it |
+| **Notification dispatched** | Request handed off to email/SMS/push provider | The recipient opened or accepted it |
+| **Invitation accepted** | An action using the invitation reached the system | The actor is the declared legal individual |
+| **Identity proofing completed** | Identity verified per applicable policy | The person already holds all application permissions |
+| **Authenticator enrolled** | Authentication method registered per policy | Target applications have granted access |
+| **Provisioning confirmed** | Target system confirmed account/permission state | Other stale sessions/permissions were revoked |
+| **Account activated** | Account status allows activity per policy | The principal may perform all business actions |
 
-**Đã gửi thư mời không đồng nghĩa enrollment hoàn tất; enrollment hoàn tất không tự động đồng nghĩa đã cấp quyền hợp lệ.**
+**Sending an invitation does not mean enrollment is complete; completing enrollment does not automatically mean valid permissions have been granted.**
 
-## 2. Mục đích của thông báo theo từng giai đoạn
+## 2. Purpose of notifications across stages
 
-Thông báo cần phục vụ một mục tiêu rõ ràng trong quy trình:
+Each notification should serve a clear objective in the workflow:
 
-1. **Thông báo khởi tạo:** cho chủ thể biết tổ chức đã chuẩn bị một quy trình enrollment hợp lệ, vì sao và để làm gì.
-2. **Mời hành động:** hướng dẫn truy cập cổng danh tính, xác minh hoặc đăng ký authenticator bằng kênh an toàn.
-3. **Thông báo chờ điều kiện:** cho biết hồ sơ đang thiếu tài liệu, chờ phê duyệt, chờ đồng bộ hoặc cần sự hỗ trợ của bộ phận quản lý.
-4. **Nhắc trước hạn:** tránh ảnh hưởng ngày gia nhập hoặc thời hạn truy cập, có giới hạn tần suất.
-5. **Xác nhận kết quả:** chỉ nói hoàn tất những bước hệ thống thực sự đã kiểm chứng.
-6. **Báo lỗi/hết hạn/thu hồi:** giải thích cách xử lý an toàn, không tiếp tục sử dụng lời mời không hợp lệ.
-7. **Cảnh báo bảo mật:** giúp phát hiện lời mời bất ngờ, liên kết sai người, yêu cầu enrollment đáng ngờ hoặc hành vi gian lận.
-8. **Gửi sự kiện máy–máy:** đồng bộ trạng thái cho IAM orchestrator, IdP, ticket system và công cụ kiểm toán.
+1. **Initiation notice:** inform the principal that the organization prepared a valid enrollment process, why, and for what purpose.
+2. **Action invitation:** guide access to the identity portal, verification, or authenticator enrollment via a secure channel.
+3. **Pending condition notice:** indicate missing documents, pending approvals, pending sync, or needed support from management.
+4. **Pre-expiry reminder:** avoid delaying onboarding or access deadlines, with bounded frequency.
+5. **Outcome confirmation:** confirm completion strictly for steps the system actually verified.
+6. **Error/expiry/revocation notice:** explain safe remediation and instruct against reusing invalid invitations.
+7. **Security alert:** help detect unexpected invitations, misdirected links, suspicious enrollment attempts, or fraud.
+8. **Machine-to-machine event:** sync state to IAM orchestrators, IdPs, ticketing systems, and audit tools.
 
-Có thể có những bước **không cần thông báo trực tiếp cho người dùng**, chẳng hạn một kết quả retry SCIM nội bộ chưa ảnh hưởng thao tác của họ. Ngược lại, thay đổi authenticator hoặc lời mời bất ngờ thường cần thông báo dễ nhận ra để chủ tài khoản tự phát hiện.
+Some steps **need not notify end users directly**, such as an internal SCIM retry that does not affect their actions. Conversely, authenticator modifications or unexpected invitations generally require prominent alerts so account owners can spot them.
 
-## 3. Ai là người nhận thông báo?
+## 3. Who receives enrollment notifications?
 
-| Người nhận | Cần biết | Không nên nhận |
+| Recipient | Needs to know | Must not receive |
 |---|---|---|
-| **Người được enrollment** | Mục đích, cách thực hiện, thời hạn, trạng thái và kênh hỗ trợ | Mật khẩu, recovery code, khóa bí mật và dữ liệu của người khác |
-| **HR/người bảo trợ** | Nhân viên đã đủ điều kiện bắt đầu hay chưa; lỗi cần HR xử lý | Token kích hoạt có thể dùng thay nhân viên |
-| **Manager** | Những việc bị chậm ảnh hưởng tới công việc hoặc phê duyệt của nhóm | Bản sao chứng từ định danh hoặc bí mật xác thực |
-| **IT/helpdesk** | Mã yêu cầu, bước gặp lỗi, trạng thái gửi/đăng ký, thao tác khắc phục được phép | Toàn bộ dữ liệu cá nhân nếu không cần |
-| **Chủ ứng dụng/chủ quyền** | Quyền nhạy cảm cần duyệt, điều kiện cấp quyền, kết quả liên quan | Liên kết enrollment riêng của user |
-| **Security/SOC** | Dấu hiệu truy cập trái phép, gửi nhầm, lạm dụng lời mời | Thư chứa credential thô |
-| **Hệ thống orchestration** | Event có cấu trúc, ID tương quan và trạng thái được tin cậy | Bản sao tràn lan của PII/bí mật |
+| **Enrollee** | Purpose, instructions, deadline, status, and support channel | Passwords, recovery codes, secret keys, or others' data |
+| **HR / sponsor** | Whether the worker qualifies to start; errors needing HR action | Activation tokens usable in place of the employee |
+| **Manager** | Delays impacting work or team approvals | Copies of identity documents or authentication secrets |
+| **IT / helpdesk** | Request ID, failing step, delivery/enrollment status, permitted remediation | Full personal data when unnecessary |
+| **App owner / entitlement owner** | Sensitive access needing approval, grant conditions, relevant outcomes | User's private enrollment links |
+| **Security / SOC** | Unauthorized access signs, misdeliveries, invitation abuse | Messages containing raw credentials |
+| **Orchestration systems** | Structured events, correlation IDs, trusted states | Sprawling copies of PII/secrets |
 
-Một mẫu email gửi cho **người mới gia nhập** không nên được chuyển tiếp nguyên trạng đến **manager**. Người quản lý có thể nhận trạng thái “chưa hoàn thành MFA trước ngày bắt đầu” nhưng không được sử dụng lời mời thay chủ thể.
+An email template intended for a **new hire** must never be forwarded verbatim to a **manager**. Managers may learn "MFA not yet completed prior to start date" without ever using the invitation on the principal's behalf.
 
-Với **thiết bị, service account, bot và workload identity**, người nhận thường là **owner kỹ thuật** hoặc hệ thống điều phối. Không có lý do gửi private key hay secret của workload qua email chỉ vì nó được gọi là enrollment.
+For **devices, service accounts, bots, and workload identities**, recipients are typically **technical owners** or orchestration pipelines. There is never a valid reason to email a workload's private key or secret merely because it is part of enrollment.
 
-## 4. Những loại thông báo và điều kiện kích hoạt
+## 4. Notification types and trigger conditions
 
-| Loại thông báo | Sự kiện sinh ra | Hành động mong đợi |
+| Notification type | Triggering event | Expected action |
 |---|---|---|
-| **Enrollment invitation** | Đã kiểm tra điều kiện và tạo lời mời | Người dùng truy cập cổng chính thức |
-| **Proofing action required** | Thiếu bước xác minh danh tính được yêu cầu | Hoàn tất hoặc được hỗ trợ theo quy trình |
-| **Authenticator setup required** | Chưa đăng ký MFA/passkey bắt buộc | Đăng ký phương thức qua IdP |
-| **Pending approval** | Quyền hoặc enrollment chờ người có thẩm quyền | Người duyệt đánh giá yêu cầu |
-| **Reminder** | Chưa hoàn tất và đến mốc nhắc | Tiếp tục quy trình còn hợp lệ |
-| **Delivery failure** | Địa chỉ/kênh không nhận được | HR/helpdesk kiểm tra thông tin liên hệ |
-| **Enrollment completed** | Các bước enrollment theo chính sách đã đạt | Người dùng biết bước tiếp theo |
-| **Activation confirmed** | Đã kiểm tra trạng thái cho phép truy cập đúng phạm vi | Người dùng truy cập ứng dụng qua cổng chính thức |
-| **Invitation expiring/expired** | Sắp hết hạn hoặc hết hạn | Hoàn tất trước hạn hoặc yêu cầu cấp lại |
-| **Invitation revoked/canceled** | Lời mời bị hủy do thay đổi nguồn hoặc rủi ro | Không dùng lời mời cũ |
-| **Suspicious enrollment alert** | Có tín hiệu bất thường | Xác minh qua kênh độc lập, xử lý an ninh |
-| **Deprovisioning exception** | Lỗi thu hồi liên quan tới Leaver | Chủ hệ thống/IAM xử lý quyền còn tồn dư |
+| **Enrollment invitation** | Eligibility checked and invitation created | User accesses official portal |
+| **Proofing action required** | Required identity verification step missing | Complete or receive assisted support per workflow |
+| **Authenticator setup required** | Mandatory MFA/passkey not yet enrolled | Enroll method through the IdP |
+| **Pending approval** | Access or enrollment awaiting authorized reviewer | Approver evaluates request |
+| **Reminder** | Incomplete and reminder milestone reached | Continue valid workflow |
+| **Delivery failure** | Address/channel unreachable | HR/helpdesk verifies contact details |
+| **Enrollment completed** | Policy-required enrollment steps passed | User learns next steps |
+| **Activation confirmed** | Verified account state permits scoped access | User signs into apps via official portal |
+| **Invitation expiring/expired** | Approaching or past expiration | Finish before deadline or request reissue |
+| **Invitation revoked/canceled** | Invitation canceled due to source change or risk | Do not use old invitation |
+| **Suspicious enrollment alert** | Anomalous signals detected | Verify out-of-band; handle security incident |
+| **Deprovisioning exception** | Revocation failure during Leaver | System owner/IAM resolves residual access |
 
-Cần định nghĩa **điều kiện phát** dưới dạng trạng thái được xác minh. Ví dụ, IAM đã tạo tài khoản trong IdP nhưng MFA bắt buộc chưa enroll thì thông báo đúng là **“cần hoàn tất bước bảo vệ tài khoản”**; không phải **“tài khoản đã sẵn sàng với mọi quyền”**.
+Define **trigger conditions** strictly as verified states. For example, if IAM created an IdP account while mandatory MFA remains unenrolled, the accurate notice is **"account protection setup required,"** not **"your account is ready with full access."**
 
-## 5. Luồng thông báo điển hình cho Joiner
+## 5. Typical notification flow for Joiners
 
 ~~~mermaid
 sequenceDiagram
     participant H as HRIS
     participant I as IAM / IGA
     participant N as Notification Service
-    participant U as Người dùng
+    participant U as User
     participant P as IdP / Proofing
-    participant A as Ứng dụng đích
+    participant A as Target Application
     H->>I: Joiner event + personId + effectiveAt
-    I->>I: Kiểm tra nguồn, định danh và kênh liên hệ
+    I->>I: Verify source, identity, and contact channel
     I->>N: InvitationIssued(enrollmentId)
-    N-->>U: Gửi lời mời đến kênh đã được kiểm tra
-    N-->>I: Trạng thái gửi
-    U->>P: Mở cổng chính thức, thực hiện enrollment
+    N-->>U: Send invite to verified channel
+    N-->>I: Delivery status
+    U->>P: Open official portal, execute enrollment
     P-->>I: Proofing + authenticator enrollment result
-    I->>A: Provisioning theo chính sách RBAC/ABAC
-    A-->>I: Quyền thực tế / lỗi
-    I->>N: Completed hoặc ActionRequired
-    N-->>U: Thông báo đúng trạng thái
+    I->>A: Provision per RBAC/ABAC policy
+    A-->>I: Actual permissions / errors
+    I->>N: Completed or ActionRequired
+    N-->>U: Accurate status notification
 ~~~
 
-Đây là luồng tham khảo. Trong một hệ thống thực tế, **tài khoản IdP có thể đã được tạo trước ngày bắt đầu**, nhưng bị giới hạn quyền hoặc chưa được kích hoạt. Việc provisioning đến ứng dụng có thể bất đồng bộ, và không có giao dịch nguyên tử xuyên mọi hệ thống đích.
+This is a reference flow. In real systems, **the IdP account may be pre-staged before the start date**, yet access remains restricted or inactive. Application provisioning may run asynchronously, without a single atomic transaction spanning every target system.
 
-**Mốc cần theo dõi riêng:** sự kiện HRIS hợp lệ, điều kiện enrollment đạt, lời mời phát hành, thông báo đã gửi, kết quả giao nhận, lời mời được sử dụng, proofing/MFA hoàn tất, trạng thái tài khoản kích hoạt và quyền được xác nhận ở ứng dụng đích.
+**Milestones to track separately:** valid HRIS event, enrollment eligibility met, invitation issued, notification dispatched, delivery outcome, invitation redeemed, proofing/MFA completed, account activated, and permissions confirmed in target applications.
 
-### Phân biệt thông báo và hành động thật
+### Distinguishing notifications from actual actions
 
-Nếu email gửi thất bại nhưng user đã vào cổng hợp lệ và hoàn tất enrollment, hệ thống phải phản ánh **enrollment completed** dù một delivery attempt lỗi. Ngược lại, nếu email báo gửi thành công nhưng chưa có hành động đăng ký, trạng thái vẫn là **pending**. Tránh dùng thuộc tính opened/clicked của email làm bằng chứng danh tính hay căn cứ cấp quyền.
+If email delivery fails yet the user enters the official portal and finishes enrollment, the system must reflect **enrollment completed** despite the failed delivery attempt. Conversely, if email reports delivered without any enrollment action, state remains **pending**. Never treat email opened/clicked telemetry as identity proof or authorization grounds.
 
-## 6. Cấu trúc nội dung thông báo rõ ràng và an toàn
+## 6. Structuring clear and secure notification content
 
-Một thông báo tốt phải trả lời: **Ai gửi? Vì sao tôi nhận được? Tôi cần làm gì? Bao giờ hết hạn? Nếu có vấn đề thì liên hệ ở đâu?**
+A good notification answers: **Who sent this? Why am I receiving it? What must I do? When does it expire? Where do I get help if something is wrong?**
 
-| Thành phần | Khuyến nghị |
+| Element | Recommendation |
 |---|---|
-| Đơn vị phát hành | Tên tổ chức/dịch vụ và kênh đã công bố chính thức |
-| Mục đích | Nói rõ đăng ký tài khoản, MFA, thiết bị hay hoàn tất xác minh |
-| Bối cảnh | Nêu đủ để người nhận nhận ra yêu cầu; tránh lộ bộ phận/đặc quyền nhạy cảm nếu chưa xác minh kênh |
-| Hành động | Dẫn tới cổng danh tính chính thức hoặc hướng dẫn nhập mã theo quy trình |
-| Thời hạn | Ghi thời gian cụ thể và múi giờ |
-| Tham chiếu | Request/enrollment ID không bí mật để tra cứu |
-| Chống phishing | Hướng dẫn không chia sẻ mã/password và cách kiểm chứng độc lập |
-| Hỗ trợ | Kênh helpdesk được công bố độc lập với thư mời |
+| Sender | Organization/service name and officially published domain/channel |
+| Purpose | Clearly state account, MFA, device, or verification enrollment |
+| Context | Provide enough context to recognize the request; avoid leaking sensitive roles/departments on unverified channels |
+| Action | Direct to the official identity portal or instructions for entering a workflow code |
+| Deadline | State exact date, time, and time zone |
+| Reference | Non-secret request/enrollment ID for support lookup |
+| Anti-phishing | Instruct not to share codes/passwords and how to verify independently |
+| Support | Helpdesk channel published independently of the invitation |
 
-### Mẫu mời enrollment
+### Enrollment invitation template
 
-> **Chủ đề:** Hoàn tất đăng ký tài khoản làm việc
+> **Subject:** Complete your work account enrollment
 >
-> Chào bạn,
+> Hello,
 >
-> Tổ chức đã tạo yêu cầu đăng ký tài khoản làm việc gắn với hồ sơ của bạn. Vui lòng truy cập cổng danh tính chính thức của tổ chức để thực hiện các bước được hiển thị, gồm xác minh cần thiết và đăng ký phương thức xác thực.
+> The organization has created a work account enrollment request linked to your profile. Please visit the organization's official identity portal to complete the displayed steps, including required verification and authentication method setup.
 >
-> Hạn hoàn tất: **17:00 ngày 30/11/2026 (GMT+7)**.
+> Completion deadline: **17:00 on November 30, 2026 (GMT+7)**.
 >
-> Nếu bạn không mong đợi yêu cầu này, hãy liên hệ bộ phận hỗ trợ CNTT theo kênh chính thức. Không chia sẻ mật khẩu, mã xác minh, mã khôi phục hoặc liên kết kích hoạt.
+> If you did not expect this request, contact IT support through the official channel. Never share passwords, verification codes, recovery codes, or activation links.
 >
-> **Mã tham chiếu:** ENR-1042.
+> **Reference ID:** ENR-1042.
 
-Mẫu minh họa **không tự tạo một URL cụ thể**. Trong triển khai thật, URL/cổng cần được cấu hình, phê duyệt và kiểm tra trước khi gửi. Có thể cho người dùng vào cổng bằng địa chỉ đã biết rồi xem lời mời, giảm việc phụ thuộc vào link lạ trong email.
+This illustrative template **does not invent a specific URL**. In real deployments, portal URLs must be configured, approved, and validated prior to dispatch. Letting users navigate to a known portal URL to view pending invitations reduces reliance on links inside emails.
 
-### Mẫu nhắc hoàn tất MFA
+### MFA completion reminder template
 
-> **Chủ đề:** Cần hoàn tất bước bảo vệ tài khoản
+> **Subject:** Account security setup required
 >
-> Quy trình ghi danh của bạn đang chờ đăng ký phương thức xác thực bắt buộc. Vui lòng vào cổng danh tính chính thức để kiểm tra trạng thái và hoàn tất bước còn thiếu. Tài khoản có thể bị hạn chế truy cập cho đến khi đáp ứng chính sách.
+> Your enrollment is awaiting registration of a mandatory authentication method. Please visit the official identity portal to check your status and complete the remaining step. Account access may remain restricted until policy requirements are met.
 >
-> Nếu bạn đã thực hiện hoặc không nhận ra yêu cầu, hãy kiểm tra trực tiếp trên cổng và liên hệ hỗ trợ theo kênh đã công bố.
+> If you have already completed this or do not recognize the request, check directly on the portal and contact support via published channels.
 
-Nội dung **không gửi OTP, recovery code, mật khẩu khởi tạo hoặc bí mật của authenticator**. Với dữ liệu nhạy cảm, thông báo nên cung cấp cách đăng nhập vào cổng an toàn để xem trạng thái chi tiết, thay vì nhồi thông tin vào email.
+Messages **must never contain OTPs, recovery codes, initial passwords, or authenticator secrets**. For sensitive details, point users to sign into a secure portal rather than stuffing sensitive data into emails.
 
-## 7. Chọn kênh gửi và xác minh người nhận
+## 7. Selecting delivery channels and verifying recipients
 
-| Kênh | Phù hợp | Giới hạn |
+| Channel | Suitable for | Limitations |
 |---|---|---|
-| **Email đã xác minh** | Lời mời, hướng dẫn, nhắc và xác nhận | Email có thể bị chuyển tiếp, lộ, lọc spam hoặc bị quét link |
-| **SMS** | Nhắc ngắn hoặc kênh bổ sung theo chính sách | SIM swap, đổi số, mất thiết bị, không bảo đảm danh tính pháp lý |
-| **Portal có xác thực** | Trạng thái chi tiết và thao tác nhạy cảm | Joiner có thể chưa có account để truy cập |
-| **Push** | Thông báo trên thiết bị đã liên kết đáng tin cậy | Cần bảo đảm ràng buộc đúng user/thiết bị |
-| **Helpdesk/HR** | Ngoại lệ, hỗ trợ người chưa có kênh điện tử | Cần xác minh danh tính trước khi cấp lại lời mời |
-| **Ticket/webhook/event bus** | Điều phối hệ thống, audit, chủ ứng dụng | Cần bảo vệ API, chống phát lại và kiểm soát quyền |
+| **Verified email** | Invitations, instructions, reminders, confirmations | Emails can be forwarded, leaked, spam-filtered, or link-scanned |
+| **SMS** | Short reminders or secondary channel per policy | SIM swap, number change, lost device, no proof of legal identity |
+| **Authenticated portal** | Detailed status and sensitive actions | Joiners may not have an active account yet |
+| **Push** | Alerts on reliably bound devices | Must ensure strict user/device binding |
+| **Helpdesk / HR** | Exceptions, users without electronic channels | Must verify identity before reissuing invitations |
+| **Ticket / webhook / event bus** | System orchestration, audit, app owners | Requires API protection, replay protection, and access control |
 
-### Joiner chưa có email công ty
+### Joiners without a corporate email yet
 
-Một lỗi triển khai phổ biến là gửi lời mời kích hoạt **chỉ tới email doanh nghiệp vốn chưa truy cập được vì tài khoản chưa kích hoạt**. Nguồn HR hoặc đơn vị tiếp nhận phải xác lập **kênh liên hệ ban đầu đã kiểm tra**; với các trường hợp nhạy cảm, có thể yêu cầu tiếp nhận trực tiếp hoặc qua quy trình đã được phê duyệt.
+A common implementation mistake is sending activation invites **exclusively to a corporate email address the user cannot access until their account is activated**. HR or the onboarding unit must establish a **verified initial contact channel**; sensitive cases may require in-person onboarding or an approved workflow.
 
-Không nên gửi lời mời nhạy cảm tới địa chỉ cá nhân chỉ vì người dùng tự nhập. Cần đánh giá khả năng địa chỉ đó cũ, bị chuyển giao hoặc thuộc người khác. Việc xác nhận quyền kiểm soát hộp thư chỉ kiểm tra **kênh liên hệ**, không thay thế identity proofing ở mức assurance cần thiết.
+Never send sensitive invitations to a personal address solely because a user typed it in. Assess whether the address is stale, transferred, or belongs to someone else. Confirming mailbox control tests only the **contact channel**, not identity proofing at the required assurance level.
 
-### Chọn kênh theo mục đích
+### Choosing channels by purpose
 
-Thông báo thường có thể đi qua email/SMS; nhưng thao tác **đăng ký authenticator, chuyển đổi phương thức khôi phục, phát hành credential hoặc cấp quyền đặc quyền** phải qua một luồng được bảo vệ. Nếu người dùng đổi email/điện thoại nhận lời mời, cần xác minh sự thay đổi theo chính sách thay vì cập nhật theo yêu cầu không xác thực.
+General notices can often travel via email/SMS; however, **enrolling authenticators, changing recovery methods, issuing credentials, or granting privileged access** must traverse protected flows. If a user changes the email/phone receiving invitations, verify the change per policy rather than updating on unauthenticated requests.
 
-## 8. Bảo vệ liên kết kích hoạt, mã mời và token
+## 8. Protecting activation links, invite codes, and tokens
 
-Nhiều hệ thống dùng một **invitation token**. Nếu chỉ cần có token là có thể kích hoạt tài khoản hoặc đăng ký phương thức xác thực, token là một bí mật có khả năng cấp quyền; ai có nó có thể mạo danh trong phạm vi nhất định.
+Many systems use an **invitation token**. If possessing the token alone activates an account or enrolls an authentication method, the token is a privilege-granting secret; anyone holding it can impersonate within that scope.
 
-Các kiểm soát cần quan tâm:
+Key controls to consider:
 
-1. **Khó đoán:** sinh token bằng bộ sinh số ngẫu nhiên an toàn mật mã với entropy đủ lớn cho mô hình đe dọa; ví dụ token ngẫu nhiên ít nhất 128 bit khi phù hợp.
-2. **Phạm vi hẹp:** ràng buộc token với enrollment ID, mục đích, người được mời, thời hạn và trạng thái được phép.
-3. **Hạn sử dụng:** token có ngày/giờ hết hiệu lực; cấp mới phải vô hiệu phiên bản cũ theo chính sách.
-4. **Dùng một lần khi cần:** redeem thực hiện nguyên tử, chống hai yêu cầu đồng thời cùng kích hoạt.
-5. **Lưu an toàn:** không ghi token thô vào log, analytics, ticket hay event bus; có thể lưu giá trị dẫn xuất thích hợp để so sánh, cùng trạng thái phía server.
-6. **Tránh rò rỉ qua URL:** ngăn lộ token qua referrer, redirect sang miền ngoài, nhật ký gateway, screenshot, lịch sử và telemetry không cần thiết.
-7. **Không kích hoạt qua GET:** hệ thống quét link của email có thể mở URL trước người nhận. Trang có thể hiển thị thông tin tối thiểu khi GET; thao tác đổi trạng thái phải đòi hành động có chủ ý và kiểm tra phù hợp.
-8. **Không phụ thuộc duy nhất vào possession của link** nếu rủi ro cao: có thể yêu cầu xác thực, proofing, kiểm tra kênh và/hoặc phiên đã liên kết đúng người.
-9. **Thu hồi được:** Leaver, thay đổi thông tin liên hệ, phát hiện gian lận hoặc hủy onboarding phải hủy token còn hiệu lực.
-10. **Chống dò và spam:** rate limit, giám sát yêu cầu bất thường, phản hồi lỗi không tiết lộ tài khoản tồn tại hay không.
+1. **Unpredictability:** generate tokens using a cryptographically secure random generator with sufficient entropy for the threat model—e.g., at least 128 random bits where appropriate.
+2. **Narrow scope:** bind the token to enrollment ID, purpose, invitee, expiration, and allowed state.
+3. **Expiration:** tokens have explicit expiry timestamps; reissuance invalidates prior versions per policy.
+4. **Single-use where needed:** execute redemption atomically, preventing two concurrent requests from both activating.
+5. **Secure storage:** never write raw tokens to logs, analytics, tickets, or event buses; store an appropriate derived digest for verification alongside server state.
+6. **Prevent URL leakage:** guard against token exposure via referrers, external redirects, gateway logs, screenshots, browser history, and unnecessary telemetry.
+7. **Do not activate on GET:** email security scanners often prefetch URLs before recipients click them. A GET page may display minimal info; state-changing activation must require deliberate action and proper verification.
+8. **Do not rely solely on link possession** in high-risk cases: require authentication, proofing, channel checks, and/or session binding to the right person.
+9. **Revocable:** Leaver events, contact changes, fraud detection, or canceled onboarding must invalidate active tokens.
+10. **Anti-enumeration and anti-spam:** rate limit, monitor anomalous attempts, and return non-disclosing error responses.
 
-**Ví dụ:** lời mời bị gửi nhầm cho người khác rồi được gửi lại cho nhân viên thật. Chỉ gửi lần hai chưa đủ; phải **thu hồi lời mời thứ nhất**, kiểm tra xem đã bị sử dụng chưa, đánh giá rủi ro và xử lý theo chính sách.
+**Example:** an invitation is sent to the wrong person and then resent to the real employee. Resending is not enough; **revoke the first invitation**, check whether it was redeemed, assess risk, and remediate per policy.
 
-### Lưu ý về token và quyền
+### Notes on tokens and permissions
 
-Link mời được dùng để **bắt đầu hoặc tiếp tục enrollment**. Không nên thiết kế nó thành lối tắt cấp quyền quản trị mà bỏ qua proofing, phê duyệt, RBAC/ABAC hoặc điều kiện xác thực. Đặc biệt, việc thay đổi email khôi phục hoặc đăng ký authenticator mới cho tài khoản hiện hữu cần quy trình kiểm chứng riêng.
+Invitation links exist to **start or continue enrollment**. Never design them as shortcuts granting admin privileges while bypassing proofing, approvals, RBAC/ABAC, or authentication checks. In particular, changing recovery emails or enrolling new authenticators on existing accounts demands dedicated verification.
 
-## 9. Trạng thái enrollment và trạng thái notification là hai đối tượng khác nhau
+## 9. Enrollment state and notification state are separate objects
 
-Một thiết kế dễ kiểm soát nên có **state machine cho enrollment** và **kết quả giao nhận riêng cho từng notification**.
+A controllable design separates the **enrollment state machine** from **individual notification delivery outcomes**.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Draft: Tạo yêu cầu
-    Draft --> Issued: Đủ điều kiện mời
-    Issued --> Accepted: Lời mời được dùng hợp lệ
-    Issued --> Expired: Quá hạn
-    Issued --> Revoked: Hủy / Leaver / rủi ro
+    [*] --> Draft: Create request
+    Draft --> Issued: Eligible for invite
+    Issued --> Accepted: Invite validly used
+    Issued --> Expired: Past deadline
+    Issued --> Revoked: Canceled / Leaver / risk
     Accepted --> Processing: Proofing / MFA
-    Processing --> ActionRequired: Cần bổ sung
-    ActionRequired --> Processing: Hoàn tất bước bổ sung
-    Processing --> Completed: Điều kiện enrollment đạt
-    Processing --> Revoked: Thu hồi giữa chừng
-    ActionRequired --> Revoked: Thu hồi
+    Processing --> ActionRequired: Additional step needed
+    ActionRequired --> Processing: Additional step completed
+    Processing --> Completed: Enrollment criteria met
+    Processing --> Revoked: Revoked mid-flow
+    ActionRequired --> Revoked: Revoked
     Expired --> [*]
     Revoked --> [*]
     Completed --> [*]
 ~~~
 
-**Notification attempt** có thể có những trạng thái khác như **QUEUED, SENT_TO_PROVIDER, DELIVERED, BOUNCED, FAILED, RETRYING**. Chúng không tự động chuyển enrollment từ Issued sang Completed. “Delivered” do nhà cung cấp báo không bảo đảm người nhận đã đọc.
+**Notification attempts** may have distinct states such as **`QUEUED`, `SENT_TO_PROVIDER`, `DELIVERED`, `BOUNCED`, `FAILED`, `RETRYING`**. They do not automatically advance enrollment from `Issued` to `Completed`. Provider-reported `"Delivered"` does not guarantee the recipient read the message.
 
-### Sự kiện minh họa
+### Illustrative event
 
 ~~~json
 {
@@ -237,22 +237,22 @@ stateDiagram-v2
 }
 ~~~
 
-Ví dụ này là **JSON sự kiện nội bộ giả định**, không phải schema chuẩn SCIM hay OIDC. **recipientContactRef** là tham chiếu tới dữ liệu liên hệ được bảo vệ; nếu không cần thì không sao chép địa chỉ email đầy đủ vào mọi event.
+This example is **fictional internal event JSON**, not a standard SCIM or OIDC schema. `recipientContactRef` references protected contact data; avoid copying full email addresses into every event unnecessarily.
 
-## 10. Chống gửi lặp và gửi thông báo đã lỗi thời
+## 10. Preventing duplicate and stale notifications
 
-Khi gửi qua queue, nhà cung cấp email/SMS hoặc event bus, sự kiện có thể đến trễ, bị phát lại hoặc nhận sai thứ tự. Một thiết kế đáng tin cậy phải có các đặc tính sau:
+Across queues, email/SMS providers, or event buses, events can arrive late, replay, or reorder. A reliable design requires:
 
-- **Idempotency:** dùng khóa theo enrollment, loại thông báo, người nhận, phiên bản sự kiện và đợt gửi để tránh gửi lặp do retry.
-- **Version/order:** sự kiện Mover cũ không được mở lại lời mời của người đã chuyển sang trạng thái Leaver.
-- **Kiểm tra ngay trước dispatch:** khi lấy một job từ queue, đọc trạng thái hiện tại của enrollment và token để bảo đảm vẫn được phép gửi.
-- **Thu hồi đồng thời nhiều tầng:** hủy job đang chờ, vô hiệu token và cập nhật trạng thái account khi có sự kiện quan trọng.
-- **Retry có giới hạn:** dùng backoff và phân biệt lỗi tạm thời/vĩnh viễn; lỗi địa chỉ sai không nên dẫn tới gửi vô hạn.
-- **Sự kiện đến muộn:** callback “delivery failed” xuất hiện sau khi enrollment hoàn tất không được tự mở lại quy trình.
-- **Correlation ID:** nối được sự kiện nguồn, notification request, nhà cung cấp và kết quả ở IdP/hệ thống đích.
-- **Transactional outbox hoặc cơ chế nhất quán phù hợp:** giữ quan hệ tin cậy giữa thay đổi trạng thái và yêu cầu phát thông báo khi hệ thống có nhiều bước bất đồng bộ.
+- **Idempotency:** keys combining enrollment, notification type, recipient, event version, and batch to prevent duplicate sends on retries.
+- **Version/ordering:** an old Mover event must never reopen an invitation for someone who moved to Leaver.
+- **Just-in-time dispatch checks:** when a worker pops a job, read current enrollment and token state to ensure sending is still permitted.
+- **Multi-layer revocation:** cancel queued jobs, invalidate tokens, and update account state on critical events.
+- **Bounded retries:** use backoff and distinguish transient vs. permanent errors; invalid addresses should not loop indefinitely.
+- **Late callbacks:** a `"delivery failed"` callback arriving after enrollment finishes must not reopen the flow.
+- **Correlation IDs:** tie source events, notification requests, providers, and IdP/target outcomes together.
+- **Transactional outbox or equivalent consistency:** preserve reliable linkage between state transitions and notification requests across asynchronous steps.
 
-### Giả mã kiểm tra trước khi gửi
+### Pre-dispatch check pseudocode
 
 ~~~text
 function dispatchEnrollmentNotice(job):
@@ -279,177 +279,177 @@ function dispatchEnrollmentNotice(job):
     return delivery.status
 ~~~
 
-Đây là **giả mã**, chưa bao gồm xử lý giao dịch, race condition hoặc quản lý bí mật. Triển khai thật cần bảo đảm việc kiểm tra trạng thái và ghi idempotency an toàn trong tình huống nhiều worker xử lý cùng lúc.
+This is **pseudocode**, omitting transaction handling, race conditions, and secret management. Production implementations must ensure state checks and idempotency writes remain safe under concurrent workers.
 
-## 11. Nhắc trước hạn, xử lý thất bại và escalation
+## 11. Pre-expiry reminders, failure handling, and escalation
 
-Lịch nhắc nên bám vào **mốc nghiệp vụ** và chỉ gửi khi còn hành động hợp lệ cần thực hiện.
+Reminder schedules should align with **business milestones** and fire only while valid actions remain.
 
-| Mốc | Điều kiện | Hành động |
+| Milestone | Condition | Action |
 |---|---|---|
-| Lời mời được phát hành | Kênh đã được xác minh và chủ thể đủ điều kiện | Gửi lời mời |
-| Trước ngày bắt đầu | Chưa hoàn tất, còn thời gian phù hợp | Gửi nhắc theo chính sách |
-| Gần hết hạn | Chưa sử dụng và lời mời còn hợp lệ | Nhắc thời hạn cụ thể |
-| Đã hết hạn | Thời hạn token đã qua | Khóa token, hướng dẫn xin cấp lại |
-| Bounce/lỗi kênh kéo dài | Không có địa chỉ liên hệ hợp lệ | Mở ticket cho HR/helpdesk xác minh |
-| Quá hạn nghiệp vụ | Enrollment vẫn chưa hoàn tất | Báo manager hoặc owner theo thẩm quyền |
-| Rủi ro bảo mật | Hành động bất thường, chiếm đoạt có khả năng | Thu hồi, chặn truy cập, cảnh báo Security |
+| Invitation issued | Channel verified and principal eligible | Send invitation |
+| Before start date | Incomplete, sufficient time left | Send reminder per policy |
+| Approaching expiry | Unused and invitation still valid | Remind with specific deadline |
+| Expired | Token expiry passed | Lock token, guide reissue request |
+| Prolonged bounce/channel error | No valid contact address | Open ticket for HR/helpdesk verification |
+| Business deadline missed | Enrollment still incomplete | Notify manager or owner per authority |
+| Security risk | Anomalous action, possible hijack | Revoke, block access, alert Security |
 
-Các ngày/giờ và SLA là **chính sách của từng tổ chức**, không nên tự coi một chu kỳ nhắc cố định là bắt buộc cho mọi loại nhân viên.
+Days/times and SLAs are **organization-specific policies**; do not impose one fixed reminder cadence on every worker type.
 
-Người dùng không nên nhận thư “bạn chưa đăng ký MFA” sau khi họ đã hoàn tất. Trước khi nhắc, cần xác minh **trạng thái IdP mới nhất** và cân nhắc độ trễ đồng bộ. Nếu người dùng đã hoàn tất nhưng một hệ thống chưa cập nhật, thông điệp nên đưa tới cổng hiển thị trạng thái thực tế và đường hỗ trợ, thay vì khẳng định sai.
+Users must never receive `"you haven't enrolled MFA"` emails after they already finished. Prior to reminding, check the **latest IdP state** while accounting for sync lag. If the user finished yet one system lagged, point them to a portal showing live status and support rather than making false claims.
 
-### Escalation có người chịu trách nhiệm
+### Escalation with clear ownership
 
-Không nên gửi ticket tới một hộp thư chung mà không có owner, deadline hoặc cách xử lý. Escalation cần xác định vấn đề thuộc về **HR, người dùng, helpdesk, quản trị IdP, nhà cung cấp notification hay chủ ứng dụng**. Đồng thời, không chuyển tiếp token của người dùng đến manager để “làm giúp”.
+Avoid dumping tickets into an unowned shared inbox with no deadline or playbook. Escalation must pinpoint whether ownership lies with **HR, the user, helpdesk, IdP admins, the notification provider, or the app owner**. At the same time, never forward a user's token to a manager to "do it for them."
 
-## 12. IdP, SSO, SCIM và quy tắc quyền ảnh hưởng thế nào?
+## 12. How IdP, SSO, SCIM, and access rules interact
 
-| Thành phần | Trách nhiệm liên quan | Điều thông báo cần phản ánh |
+| Component | Related responsibility | What notifications must reflect |
 |---|---|---|
-| **HRIS** | Hồ sơ và ngày hiệu lực Joiner/Mover/Leaver | Lời mời còn đúng người, đúng thời điểm |
-| **IAM/IGA** | Điều phối enrollment, phê duyệt, ghi nhận và thu hồi | Loại thông báo, người nhận, trạng thái được phép |
-| **IdP** | Tài khoản, phương thức đăng nhập, MFA/passkey, phiên | Kết quả authenticator enrollment đã được xác minh |
-| **SSO/SAML/OIDC** | Liên kết xác thực đến ứng dụng | Đăng nhập thành công không chứng minh đầy đủ quyền đích |
-| **SCIM hoặc API** | Cấp/sửa/thu hồi user và nhóm ở ứng dụng | Kết quả provisioning cần đối soát |
-| **RBAC/ABAC** | Quyền theo vai trò, thuộc tính và điều kiện | Không xác nhận quyền nếu chưa đạt chính sách |
-| **Audit/reconciliation** | Phát hiện chênh lệch và quyền còn tồn dư | Cảnh báo lỗi cấp/thu hồi sau enrollment |
+| **HRIS** | Joiner/Mover/Leaver records and effective dates | Invitations stay tied to right person and right time |
+| **IAM/IGA** | Orchestrates enrollment, approvals, logging, and revocation | Notification type, recipient, allowed status |
+| **IdP** | Accounts, login methods, MFA/passkeys, sessions | Verified authenticator enrollment results |
+| **SSO/SAML/OIDC** | Federated authentication to apps | Successful login does not prove all target permissions |
+| **SCIM or APIs** | Creates/updates/revokes users and groups in apps | Provisioning outcomes require reconciliation |
+| **RBAC/ABAC** | Role, attribute, and conditional permissions | Do not confirm access before policies pass |
+| **Audit/reconciliation** | Detects drift and residual access | Alert on grant/revocation failures post-enrollment |
 
-**SCIM không phải giao thức gửi notification**; nó hỗ trợ provisioning đối tượng theo khả năng của nhà cung cấp. Việc có SCIM không bảo đảm có thông báo sẵn cho người dùng. **SSO cũng không tự đồng bộ mọi quyền hoặc thu hồi phiên ứng dụng.**
+**SCIM is not a notification protocol**; it provisions objects per provider capabilities. Supporting SCIM does not imply built-in user notifications. **SSO also does not automatically synchronize all permissions or revoke app sessions.**
 
-Một trường hợp rất thực tế: người dùng đã enroll MFA và đăng nhập IdP, nhưng SCIM lỗi khi thêm vào nhóm ứng dụng. Hệ thống có thể thông báo **“bạn đã hoàn tất enrollment xác thực; quyền ứng dụng đang được xử lý”** thay vì **“bạn có thể sử dụng mọi ứng dụng”**.
+A very common real-world case: a user enrolls MFA and signs into the IdP, yet SCIM fails to add them to an application group. The system can state **"authentication enrollment is complete; application access is still being processed"** rather than **"you can now use all applications."**
 
-## 13. Thông báo trong Joiner–Mover–Leaver
+## 13. Notifications across Joiner–Mover–Leaver
 
-### Joiner: phát hành đúng kênh và đúng thời điểm
+### Joiner: issue via the right channel at the right time
 
-- Đọc dữ liệu nhân sự từ nguồn có thẩm quyền, chống trùng và xác định kênh ban đầu hợp lệ.
-- Phát lời mời trước ngày bắt đầu khi được chính sách cho phép; account có thể ở trạng thái chưa kích hoạt.
-- Hướng dẫn proofing, thiết lập MFA/passkey và chuẩn bị quyền baseline.
-- Chỉ xác nhận sẵn sàng khi các điều kiện bắt buộc và trạng thái hệ thống đích đạt.
-- Báo người quản lý khi chậm có ảnh hưởng công việc, không tiết lộ bí mật/chi tiết định danh không cần thiết.
+- Ingest HR data from an authoritative source, prevent duplicates, and identify a valid initial channel.
+- Issue invitations prior to the start date when policy permits; accounts may remain inactive.
+- Guide proofing, MFA/passkey setup, and baseline access preparation.
+- Confirm readiness only once mandatory checks and target-system states pass.
+- Alert managers when delays affect work without exposing unnecessary secrets or identity details.
 
-### Mover: bổ sung bước enrollment khi chính sách thay đổi
+### Mover: prompt extra enrollment when policies change
 
-Người đổi vai trò có thể cần **enroll authenticator mạnh hơn**, đăng ký thiết bị mới, xác minh danh tính tăng cường hoặc chấp thuận thêm điều kiện bảo mật. Khi đó, thông báo nên giải thích **bước mới cần làm**, thời hạn và cách truy cập cổng. Không tự khẳng định người đó đã nhận quyền quản trị chỉ vì một lời mời setup MFA vừa được phát hành.
+Role changes may require **enrolling a stronger authenticator**, registering a new device, enhanced identity verification, or accepting additional security terms. Notifications should explain the **new step required**, deadline, and portal access instructions. Never assert someone received admin privileges merely because an MFA setup invite was issued.
 
-Quan trọng hơn, Mover phải đồng thời **thu hồi quyền không còn phù hợp của vai trò cũ**. Thư thông báo vai trò mới không chứng minh quyền CRM, API token hoặc phiên cũ đã bị thu hồi.
+More importantly, Mover must simultaneously **revoke obsolete permissions from the old role**. A new-role notification does not prove CRM rights, API tokens, or old sessions were revoked.
 
-### Leaver: dừng mọi lời mời không còn hiệu lực
+### Leaver: stop all invalid invitations
 
-Khi quan hệ công việc chấm dứt:
+When an employment or work relationship ends:
 
-1. Đánh dấu lời mời còn mở là không hợp lệ theo chính sách.
-2. Thu hồi token, hủy job nhắc và chặn dispatch từ sự kiện queue cũ.
-3. Vô hiệu hóa đăng nhập, thu hồi phiên/token và quyền ứng dụng theo khả năng, kiểm tra hệ thống đích.
-4. Báo IT/owner về ngoại lệ chưa thu hồi xong, có deadline xử lý.
-5. Bảo quản hoặc xóa audit notification theo chính sách lưu trữ và nghĩa vụ áp dụng.
+1. Mark open invitations invalid per policy.
+2. Revoke tokens, cancel reminder jobs, and block dispatches from stale queue events.
+3. Disable login, revoke sessions/tokens and app permissions where supported, and check target systems.
+4. Notify IT/owners of incomplete revocation exceptions with remediation deadlines.
+5. Retain or purge notification audit logs per retention policy and applicable obligations.
 
-**Hủy thư mời không đồng nghĩa thu hồi truy cập.** Một người đã có account, session, khóa API hoặc quyền local vẫn cần được deprovision qua quy trình Leaver riêng.
+**Canceling an invitation does not revoke access.** Anyone already holding accounts, sessions, API keys, or local privileges still requires deprovisioning via a dedicated Leaver workflow.
 
-### Rejoiner: không hồi sinh enrollment cũ
+### Rejoiner: never resurrect old enrollments
 
-Nếu người từng nghỉ quay lại, hệ thống phải xác minh lại mối quan hệ hiện tại, nguồn liên hệ, trạng thái authenticator và điều kiện cấp quyền. Không nên tự tái dùng token mời cũ hoặc khôi phục tất cả quyền của lần làm việc trước.
+When a former worker returns, re-verify the current relationship, contact channel, authenticator status, and authorization conditions. Never reuse old invite tokens or restore all permissions from prior employment.
 
-## 14. Thông báo enrollment cho thiết bị và service account
+## 14. Enrollment notifications for devices and service accounts
 
-**Device account** và **service/workload identity** cũng có vòng đời enrollment nhưng không giống lời mời cho con người.
+**Device accounts** and **service/workload identities** also undergo enrollment lifecycles, though unlike human invitations.
 
-- **Thiết bị:** owner/IT được thông báo khi thiết bị enroll vào IdP/MDM, chính sách compliance chưa đạt, credential sắp hết hạn hoặc thiết bị bị thu hồi. Đăng ký thiết bị không thay thế kiểm tra quyền của người dùng đang sử dụng.
-- **Service account:** owner kỹ thuật biết khi yêu cầu account được duyệt, quyền bị đổi, credential gần hết hạn, quy trình luân chuyển thất bại hoặc account bị deprovision.
-- **Workload identity:** có thể dùng chứng chỉ và token ngắn hạn do hệ thống cấp tự động; thông báo chủ yếu là event vận hành tới pipeline, monitoring và owner.
-- **Leaver của owner:** chuyển giao trách nhiệm service identity/bot; đánh giá quyền và xoay vòng credential mà người rời đi có thể từng biết, thay vì xóa nhầm bot đang phục vụ sản xuất.
+- **Devices:** owners/IT receive alerts when devices enroll in IdP/MDM, fail compliance, approach credential expiry, or are revoked. Device enrollment does not waive user authorization checks.
+- **Service accounts:** technical owners learn when account requests are approved, permissions change, credentials near expiry, rotation fails, or accounts are deprovisioned.
+- **Workload identities:** may use automatically issued certificates and short-lived tokens; notifications are primarily operational events sent to pipelines, monitoring, and owners.
+- **Owner Leaver:** transfer accountability for service identities/bots; review permissions and rotate credentials the departing person may have known, rather than mistakenly deleting production bots.
 
-**Không gửi private key, API key, password hoặc token workload trong email/push.** Credential cần được tạo và trao đổi qua cơ chế quản lý bí mật, liên kết danh tính máy hoặc kênh bảo vệ được thiết kế cho trường hợp đó.
+**Never send private keys, API keys, passwords, or workload tokens via email/push.** Credentials must be created and exchanged through secret management, machine identity binding, or purpose-built secure channels.
 
-## 15. Phòng phishing, bảo vệ PII và khả năng tiếp cận
+## 15. Phishing prevention, PII protection, and accessibility
 
-Thông báo enrollment dễ bị lợi dụng để lừa người mới, vì họ chưa quen domain, mẫu email hay bộ phận IT của tổ chức.
+Enrollment notifications are prime targets for social engineering new hires who are unfamiliar with corporate domains, email templates, or IT teams.
 
-### Kiểm soát kỹ thuật
+### Technical controls
 
-- Dùng miền gửi và template được tổ chức phê duyệt; với email có thể áp dụng SPF, DKIM và DMARC phù hợp.
-- Xác thực và phân quyền nguồn yêu cầu gửi; tránh để người dùng bất kỳ tự tạo lời mời cho địa chỉ người khác.
-- Giới hạn tần suất và chống dò xem một email/tài khoản có tồn tại hay không.
-- Không đưa mật khẩu, OTP, mã khôi phục, ảnh giấy tờ, dữ liệu sinh trắc học hay token thô vào log, ticket, email hoặc analytics.
-- Kiểm tra link đích, hostname HTTPS, redirect và nội dung động của template để tránh link giả hoặc injection.
-- Có kênh báo cáo lời mời bất ngờ, gửi nhầm hoặc nghi mạo danh; thu hồi token nếu phát hiện nguy cơ.
-- Có cơ chế bảo vệ thông tin liên hệ và retention phù hợp, phân quyền đọc dữ liệu notification.
+- Use organization-approved sending domains and templates; apply SPF, DKIM, and DMARC appropriately for email.
+- Authenticate and authorize notification triggers; prevent arbitrary users from dispatching invitations to third-party addresses.
+- Rate limit and guard against probing whether an email/account exists.
+- Never place passwords, OTPs, recovery codes, ID document images, biometrics, or raw tokens into logs, tickets, emails, or analytics.
+- Validate target links, HTTPS hostnames, redirects, and dynamic template content to prevent spoofed links or injection.
+- Provide a reporting mechanism for unexpected, misdirected, or suspicious invitations; revoke tokens upon threats.
+- Protect contact data with proper retention and read permissions on notification records.
 
-### Hướng dẫn cho người nhận
+### Guidance for recipients
 
-Nếu nhận lời mời không mong đợi, người dùng nên **truy cập cổng IAM từ địa chỉ đã biết hoặc liên hệ helpdesk theo kênh chính thức đã công bố**, không chỉ tin đường dẫn/số liên hệ bên trong email. Không chia sẻ OTP, mật khẩu hoặc recovery code cho bất kỳ người gọi tự nhận là nhân viên IT.
+If an unexpected invitation arrives, users should **navigate to the IAM portal from a known address or contact helpdesk via officially published channels**, rather than trusting links/phone numbers inside the email. Never share OTPs, passwords, or recovery codes with callers claiming to be IT staff.
 
-### Khả năng tiếp cận và ngôn ngữ
+### Accessibility and clarity
 
-Thông báo cần dùng ngôn từ dễ hiểu, rõ thời hạn và múi giờ, không chỉ dựa vào màu sắc, tương thích thiết bị di động và trình đọc màn hình. Với người không nhận được email/SMS hoặc không thể hoàn thành bước mặc định, phải có **quy trình hỗ trợ thay thế được phê duyệt**. Tránh gửi thông báo như “HTTP 409” không giải thích người dùng cần làm gì.
+Notifications must use plain language, explicit deadlines and time zones, avoid relying solely on color, and support mobile devices and screen readers. For recipients unable to receive email/SMS or complete default steps, provide an **approved alternative support workflow**. Avoid cryptic errors like `"HTTP 409"` without explaining what the user should do.
 
-## 16. Kiểm toán và đo lường hiệu quả
+## 16. Auditing and measuring effectiveness
 
-| Chỉ số | Ý nghĩa | Không nên suy diễn |
+| Metric | Meaning | What not to infer |
 |---|---|---|
-| **Dispatch success rate** | Tỷ lệ lệnh gửi được nhà cung cấp chấp nhận | Không đồng nghĩa người nhận đã đọc |
-| **Delivery failure rate** | Bounce, số liên hệ không đúng, lỗi provider | Không nhất thiết lỗi IAM chính |
-| **Enrollment completion rate** | Quy trình đạt điều kiện enrollment | Không thể thay bằng tỷ lệ click email |
-| **Time to enroll** | Thời gian từ mốc bắt đầu đến hoàn tất | Cần tách thời gian chờ người dùng/phê duyệt |
-| **Unused expired invitations** | Số lời mời hết hạn chưa dùng | Có thể do địa chỉ sai hoặc chính sách quá gấp |
-| **Reminders per enrollment** | Mức độ nhắc một yêu cầu | Giá trị quá cao có thể là spam hoặc trạng thái lỗi |
-| **Stale notification count** | Thư gửi sau khi yêu cầu bị hủy/hoàn tất | Rất quan trọng cho Leaver |
-| **Wrong-recipient incidents** | Gửi sai người/địa chỉ | Cần điều tra khả năng token đã bị dùng |
-| **Provisioning residual issues** | Enrollment đạt nhưng quyền đích chưa đúng | Cần đối soát SCIM/API và quyền thực tế |
+| **Dispatch success rate** | Share of send commands accepted by provider | Does not mean the recipient read it |
+| **Delivery failure rate** | Bounces, bad contact info, provider errors | Not necessarily a core IAM bug |
+| **Enrollment completion rate** | Workflows meeting enrollment criteria | Cannot be replaced by email click-through rate |
+| **Time to enroll** | Duration from start milestone to completion | Separate user/approver wait time |
+| **Unused expired invitations** | Expired invitations never redeemed | Could reflect bad addresses or overly tight windows |
+| **Reminders per enrollment** | Reminder volume per request | Excessive values suggest spam or broken states |
+| **Stale notification count** | Messages sent after cancellation/completion | Critical for Leaver hygiene |
+| **Wrong-recipient incidents** | Sent to wrong person/address | Requires investigating potential token usage |
+| **Provisioning residual issues** | Enrollment passed yet target rights incorrect | Requires SCIM/API and effective-access reconciliation |
 
-Bằng chứng kiểm toán nên có **eventId, enrollmentId, loại thông báo, nguồn sự kiện, phiên bản template, kênh, tham chiếu người nhận, timestamp, delivery correlation ID, trạng thái, quyết định resend/revoke và người xử lý ngoại lệ**.
+Audit evidence should record **`eventId`, `enrollmentId`, notification type, event source, template version, channel, recipient reference, timestamp, delivery correlation ID, status, resend/revoke decisions, and exception handlers**.
 
-Không lưu token kích hoạt thô trong audit log. Nếu cần lưu nội dung thông báo đã gửi để chứng minh tuân thủ, phải bảo vệ, giới hạn người xem, hạn chế PII và đặt thời hạn lưu giữ theo chính sách.
+Never store raw activation tokens in audit logs. If retaining dispatched message content for compliance, protect it, restrict readers, minimize PII, and enforce policy retention limits.
 
-## 17. Tình huống lỗi thường gặp
+## 17. Common failure scenarios
 
-| Tình huống | Rủi ro | Cách xử lý |
+| Scenario | Risk | Remediation |
 |---|---|---|
-| Email Joiner được HR nhập sai | Link tới người không đúng | Thu hồi token, xác minh kênh và đánh giá lời mời có bị sử dụng chưa |
-| Hộp thư chặn email | Người mới không thấy lời mời | Kiểm tra trạng thái gửi, hướng dẫn qua cổng chính thức, không gửi lặp vô hạn |
-| Email security scanner mở link trước | Token một lần bị tiêu thụ ngoài ý muốn | Không kích hoạt trạng thái nhạy cảm bằng GET |
-| Lời mời hết hạn | Không thể hoàn tất onboarding | Thu hồi token cũ, cấp lại theo quy trình đã xác minh |
-| Nhận nhiều lời mời liên tiếp | Người dùng không biết link hợp lệ | Quản lý version và trạng thái, hủy lời mời cũ |
-| Hai request redeem cùng lúc | Có thể kích hoạt trùng | Xử lý nguyên tử và idempotency |
-| HR hủy onboarding | Lời mời vẫn còn hiệu lực | Hủy queue, revoke token, kiểm tra tài khoản và quyền đích |
-| MFA đã enroll nhưng SCIM lỗi | Báo nhầm tài khoản sẵn sàng | Phân biệt enrollment completed với provisioning pending |
-| Mover cần MFA mới | Ngỡ đã có quyền vai trò mới | Nêu điều kiện bảo mật và chờ duyệt/quyền thực tế |
-| Leaver rồi nhưng vẫn có thư nhắc | Lộ quy trình hoặc có khả năng truy cập cũ | Chặn send-time, thu hồi token và đối soát quyền |
-| Bot hết hạn credential | Dịch vụ ngừng | Thông báo owner và luân chuyển qua kênh bảo mật |
-| Người dùng báo thư đáng ngờ | Nguy cơ phishing | Xác minh event từ nguồn, thu hồi nếu cần và chuyển Security |
+| HR enters wrong Joiner email | Link goes to wrong person | Revoke token, verify channel, investigate whether invitation was used |
+| Mailbox blocks email | New hire misses invite | Inspect delivery status, guide to official portal, avoid infinite resends |
+| Email security scanner prefetches link | One-time token consumed prematurely | Never trigger sensitive state changes on GET |
+| Invitation expires | Onboarding stalls | Revoke old token, reissue via verified workflow |
+| Multiple consecutive invites received | User unsure which link is valid | Version and track states; cancel superseded invites |
+| Two concurrent redeem requests | Duplicate activation risk | Enforce atomic redemption and idempotency |
+| HR cancels onboarding | Invitation remains active | Cancel queue, revoke token, check target accounts/access |
+| MFA enrolled yet SCIM fails | Falsely reports account ready | Separate `enrollment completed` from `provisioning pending` |
+| Mover needs new MFA | User assumes new role rights granted | State security prerequisites; await actual approvals/access |
+| Reminders continue after Leaver | Process leak or stale access exposure | Send-time suppression, revoke tokens, reconcile access |
+| Bot credential expires | Service outage | Alert owner and rotate via secure channel |
+| User reports suspicious email | Phishing threat | Verify event at source, revoke if needed, escalate to Security |
 
-## 18. Ví dụ xuyên suốt Joiner–Mover–Leaver
+## 18. End-to-end Joiner–Mover–Leaver example
 
-Giả sử **Mai** bắt đầu làm nhân viên hỗ trợ khách hàng ngày **01/12/2026**.
+Suppose **Mai** starts as a customer support agent on **Dec 1, 2026**.
 
-**Joiner — 25/11/2026:** HRIS đã xác minh hồ sơ, gửi sự kiện gồm ID ổn định, ngày bắt đầu và kênh liên hệ. IAM kiểm tra trùng, tạo lời mời có thời hạn, bảo vệ token và gửi thông báo. Account IdP có thể được chuẩn bị sẵn, nhưng chưa tự cho phép toàn bộ quyền trước thời điểm hợp lệ. Hệ thống lưu riêng trạng thái lời mời và trạng thái giao nhận.
+**Joiner — Nov 25, 2026:** HRIS verifies the record and emits an event with a stable ID, start date, and contact channel. IAM checks for duplicates, issues a time-bounded invitation, protects the token, and sends the notification. The IdP account may be pre-staged without prematurely granting full access before the valid timestamp. The system tracks invitation state and delivery state separately.
 
-**Enrollment — 26/11/2026:** Mai vào cổng chính thức, hoàn tất các bước proofing còn thiếu và đăng ký MFA. IdP xác nhận điều kiện enrollment đạt; IAM tính quyền nền theo vai trò Support Agent và đồng bộ sang ứng dụng helpdesk. Nếu connector bị lỗi, chỉ thông báo bước đăng ký hoàn tất và trạng thái quyền đang xử lý.
+**Enrollment — Nov 26, 2026:** Mai visits the official portal, finishes remaining proofing steps, and enrolls MFA. The IdP confirms enrollment requirements pass; IAM derives baseline Support Agent permissions and syncs to the helpdesk app. If a connector fails, notify only that enrollment succeeded while access provisioning is in progress.
 
-**Kích hoạt — 01/12/2026:** Đến ngày có hiệu lực, account được kích hoạt theo chính sách, đăng nhập SSO và quyền đích được kiểm tra. Thông báo xác nhận hướng dẫn Mai đăng nhập từ cổng chính thức, không gửi mật khẩu ban đầu qua email.
+**Activation — Dec 1, 2026:** On the effective date, the account activates per policy, and SSO login plus target permissions are verified. Confirmation guides Mai to sign in via the official portal without emailing initial passwords.
 
-**Mover — 01/03/2027:** Mai chuyển sang vị trí trưởng nhóm cần đăng ký phương thức xác thực mạnh hơn và phê duyệt quyền mới. IAM gửi lời nhắc enrollment thêm authenticator, thu hồi quyền cũ không còn phù hợp và chỉ kích hoạt quyền mới khi đủ điều kiện. Không gửi “đã có quyền quản trị” khi chưa xác minh.
+**Mover — Mar 1, 2027:** Mai moves to team lead, requiring a stronger authentication method and new access approvals. IAM sends an extra authenticator enrollment prompt, revokes obsolete old permissions, and activates new rights only once eligible. Never send `"admin permissions granted"` before verification.
 
-**Leaver — 30/06/2027:** HRIS phát sự kiện kết thúc quan hệ. IAM thu hồi lời mời, hủy job nhắc đang chờ, vô hiệu tài khoản, thu hồi phiên/token và quyền hệ thống đích rồi đối soát. Nếu có email từ queue cũ, send-time check phải ngăn phát hành. Việc chặn thông báo phải diễn ra cùng **quy trình deprovision thực tế**, không thay cho deprovision.
+**Leaver — Jun 30, 2027:** HRIS emits a termination event. IAM revokes invitations, cancels queued reminders, disables the account, revokes sessions/tokens and target permissions, and reconciles. If a stale queue email surfaces, send-time checks block dispatch. Suppressing notifications must accompany **actual deprovisioning**, never replace it.
 
-Tình huống cho thấy thông báo cần phản ánh **trạng thái được kiểm chứng ngay tại thời điểm phát**, đồng thời tôn trọng các quyết định danh tính, xác thực và phân quyền độc lập.
+This scenario shows notifications must reflect **verified state at the exact moment of dispatch**, while respecting independent identity, authentication, and authorization decisions.
 
-## 19. Checklist triển khai thông báo enrollment
+## 19. Enrollment notification implementation checklist
 
-1. **Nguồn đáng tin:** sự kiện gửi có được phát từ HRIS/IAM/IdP đã xác thực và kiểm tra trạng thái chưa?
-2. **Đúng người nhận:** lời mời gắn với identity ID bền vững, kênh liên hệ đã được kiểm tra đúng mức chưa?
-3. **Đúng thông điệp:** đã nêu mục đích, hành động, thời hạn, múi giờ và kênh hỗ trợ mà không để lộ PII không cần thiết chưa?
-4. **Kênh phù hợp:** Joiner có thực sự dùng được email/portal được chọn chưa? Có phương án hỗ trợ an toàn không?
-5. **Token an toàn:** khó đoán, giới hạn phạm vi, hết hạn, thu hồi, dùng một lần theo chính sách và không lộ qua log/GET tự động chưa?
-6. **Trạng thái chính xác:** hệ thống có phân biệt đã mời, đã gửi, đã dùng, MFA hoàn tất, provisioning xác nhận và account kích hoạt chưa?
-7. **Chống gửi nhầm/cũ:** queue có idempotency, version, giới hạn retry và kiểm tra trạng thái trước khi gửi chưa?
-8. **Nhắc có kiểm soát:** lịch nhắc, escalation, owner và deadline có được xác định để không spam không?
-9. **Tôn trọng JML:** Joiner được hướng dẫn đúng thời điểm; Mover nhận yêu cầu bổ sung; Leaver thu hồi mọi lời mời cũ chưa?
-10. **Phi con người:** thông báo service/device gửi đúng owner, secret được quản lý bằng kênh chuyên dụng chưa?
-11. **Có kiểm toán:** lưu sự kiện, tham chiếu người nhận, trạng thái và kết quả mà không lưu token thô chưa?
-12. **Có đối soát:** sau enrollment có kiểm tra quyền thực tế ở IdP, SCIM/ứng dụng và các đường truy cập tồn dư không?
+1. **Trusted source:** Are notification events emitted by authenticated HRIS/IAM/IdP systems with state validation?
+2. **Right recipient:** Are invitations bound to persistent identity IDs and verified contact channels at the right assurance level?
+3. **Clear message:** Do messages specify purpose, action, deadline, time zone, and support channel without leaking unnecessary PII?
+4. **Usable channel:** Can Joiners actually reach the chosen email/portal? Is there a safe assisted fallback?
+5. **Secure tokens:** Are tokens unpredictable, narrowly scoped, expiring, revocable, single-use per policy, and protected from logs/auto-GET?
+6. **Accurate states:** Does the system distinguish invited, sent, redeemed, MFA completed, provisioning confirmed, and account activated?
+7. **Prevent duplicate/stale sends:** Do queues enforce idempotency, versioning, retry caps, and pre-dispatch state checks?
+8. **Controlled reminders:** Are reminder schedules, escalations, owners, and deadlines defined to avoid spam?
+9. **JML alignment:** Are Joiners guided on time, Movers prompted for new requirements, and Leavers stripped of stale invitations?
+10. **Non-human identities:** Do service/device alerts reach the right owners while secrets travel strictly through dedicated channels?
+11. **Auditable:** Are events, recipient references, states, and outcomes logged without raw tokens?
+12. **Reconciled:** Post-enrollment, are actual IdP, SCIM/application permissions, and residual access paths verified?
 
-### Ghi nhớ
+### Key takeaways
 
-**Thông báo enrollment là lớp giao tiếp và kiểm soát trạng thái trong quy trình ghi danh danh tính.** Nó phải được gửi đúng người, đúng thời điểm, diễn đạt rõ việc cần làm và có khả năng chống phishing, gửi nhầm hoặc phát lại sự kiện cũ. Trong IAM lifecycle, thông báo giúp **Joiner** bắt đầu an toàn, **Mover** hoàn tất điều kiện bảo mật mới và **Leaver** chấm dứt lời mời không còn hợp lệ. **Trạng thái đã gửi thông báo không thể thay thế bằng chứng xác minh danh tính, hoàn tất enrollment, cấp quyền hay thu hồi quyền trên hệ thống đích.**
+**Enrollment notifications are the communication and state-tracking layer within identity registration.** They must reach the right recipient at the right time, clearly explain required actions, and resist phishing, misdelivery, or stale-event replay. In IAM lifecycles, notifications help **Joiners** start securely, **Movers** fulfill updated security criteria, and **Leavers** invalidate obsolete invitations. **Notification delivery status can never replace evidence of identity proofing, completed enrollment, access grants, or target-system revocation.**

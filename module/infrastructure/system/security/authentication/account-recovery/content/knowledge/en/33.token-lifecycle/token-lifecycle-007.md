@@ -1,107 +1,107 @@
-# Token lifecycle audit — Dấu vết kiểm toán vòng đời token
+# Token lifecycle audit
 
-Một recovery token có thể được phát hành đúng cách nhưng vẫn trở thành điểm yếu nếu hệ thống không trả lời được: token đó phục vụ hồ sơ nào, ai cho phép phát hành, khi nào quyền bị tiêu thụ, vì sao bị thu hồi và điều gì xảy ra sau đó. Khi người dùng báo “tôi không yêu cầu khôi phục tài khoản”, một dòng log HTTP thành công không đủ để dựng lại diễn biến.
+A recovery token can be issued properly yet still become a weakness if the system cannot answer: which case the token served, who authorized issuance, when permission was consumed, why it was revoked, and what happened afterward. When a user reports "I did not request account recovery," a single successful HTTP log line is not enough to reconstruct the sequence of events.
 
-**Token lifecycle audit** là việc tạo, bảo vệ và đối chiếu bằng chứng về vòng đời token. Trong khôi phục tài khoản, bằng chứng cần liên kết được quyết định cấp quyền với thay đổi mật khẩu, MFA, passkey hoặc thiết bị xác thực, đồng thời không tạo thêm nơi lưu bí mật.
+**Token lifecycle audit** is the creation, protection, and reconciliation of evidence regarding a token's lifecycle. In account recovery, that evidence must link authorization decisions to changes in passwords, MFA, passkeys, or authenticator devices, without creating another place where secrets are stored.
 
-Bài này trình bày một thiết kế minh họa. Tên event, schema, trạng thái, truy vấn và chính sách vận hành bên dưới là đề xuất để giải thích cách thiết kế; chúng không phải một bộ mã sự kiện hay yêu cầu tuân thủ dùng chung cho mọi hệ thống.
+This lesson presents an illustrative design. The event names, schemas, states, queries, and operational policies below are proposals to explain design concepts; they are not a universal event taxonomy or compliance standard for every system.
 
-## 1. Audit cần trả lời những câu hỏi nào?
+## 1. What questions must the audit answer?
 
-Một cuộc điều tra vòng đời token thường bắt đầu từ một hồ sơ recovery hoặc một thay đổi trên tài khoản, chứ không bắt đầu từ secret của token.
+A token lifecycle investigation usually starts from a recovery case or an account change, rather than starting from the token's secret.
 
-| Câu hỏi | Bằng chứng cần có trong thiết kế |
+| Question | Evidence needed in the design |
 | --- | --- |
-| Vì sao phát hành token? | Hồ sơ recovery, purpose, quyết định và phiên bản policy |
-| Quyền gắn với đối tượng nào? | Tenant, tham chiếu tài khoản và bản ghi token |
-| Ai hoặc dịch vụ nào thực hiện? | Danh tính tác nhân đã xác minh, dịch vụ thực thi, nguồn yêu cầu |
-| Token được gửi như thế nào? | Tham chiếu kênh đã được phép, các lần gửi và kết quả tương ứng |
-| Token có bị thay thế không? | Quan hệ giữa bản ghi cũ, bản ghi mới và lý do thay thế |
-| Quyền đã được sử dụng chưa? | Chuyển trạng thái đã commit và thao tác nghiệp vụ liên quan |
-| Có ai thử sử dụng sau thu hồi hoặc hết hạn không? | Sự kiện từ chối, ngữ cảnh kiểm tra và thời điểm quan sát |
-| Sau recovery còn quyền truy cập nào? | Kết quả cưỡng chế session và thay đổi authenticator có liên quan |
-| Bằng chứng có bị thiếu hoặc sửa không? | Tình trạng thu thập, độ trễ, khoảng trống và kiểm soát toàn vẹn |
+| Why was the token issued? | Recovery case, purpose, decision, and policy version |
+| Which subject is the permission bound to? | Tenant, account reference, and token record |
+| Who or which service acted? | Verified actor identity, executing service, request origin |
+| How was the token delivered? | Authorized channel reference, delivery attempts, and outcomes |
+| Was the token replaced? | Relationship between old record, new record, and replacement reason |
+| Was the permission used? | Committed state transition and associated business operation |
+| Did anyone try using it after revocation or expiration? | Rejection events, check context, and observation timestamp |
+| What access remained after recovery? | Session enforcement outcomes and related authenticator changes |
+| Was evidence missing or tampered with? | Collection health, lag, gaps, and integrity controls |
 
-Audit không thay thế kiểm tra quyền. API hoàn tất recovery vẫn phải đọc trạng thái có thẩm quyền, kiểm tra secret, purpose, hạn dùng và policy tại điểm quyết định.
+Auditing does not replace authorization checks. The recovery completion API must still read authoritative state and verify the secret, purpose, expiration, and policy at the decision point.
 
-**Không tìm thấy event trong hệ thống tìm kiếm log không chứng minh token chưa từng được sử dụng.** Event có thể chưa được chuyển tới, bị lỗi lập chỉ mục hoặc nằm ngoài khoảng thời gian đang truy vấn.
+**Failing to find an event in a log search system does not prove a token was never used.** The event may not have been delivered yet, may have failed indexing, or may fall outside the queried time range.
 
-## 2. Phân biệt trạng thái, bằng chứng và chỉ số
+## 2. Distinguishing state, evidence, and metrics
 
-Trong thiết kế minh họa, ba lớp có trách nhiệm khác nhau:
+In the illustrative design, three layers have distinct responsibilities:
 
-| Lớp | Nội dung | Dùng để làm gì? |
+| Layer | Contents | What is it used for? |
 | --- | --- | --- |
-| Kho trạng thái token | Secret verifier, thời hạn, trạng thái, version | Quyết định token có được thực hiện hành động hiện tại không |
-| Audit trail | Sự kiện có cấu trúc về quyết định và kết quả | Dựng lại lịch sử và giải thích thay đổi |
-| Metrics | Số lượng, tỷ lệ, độ trễ tổng hợp | Phát hiện xu hướng và vận hành |
+| Token state store | Secret verifier, expiration, state, version | Deciding whether the token may execute the current action |
+| Audit trail | Structured events about decisions and outcomes | Reconstructing history and explaining changes |
+| Metrics | Counts, rates, aggregated latencies | Detecting trends and operating the system |
 
-Không đưa secret verifier sang audit trail chỉ để “đủ dữ liệu”. Người phân tích cần biết bản ghi nào được kiểm tra và kết quả ra sao; họ không cần có khả năng kiểm thử hoặc sử dụng secret.
+Do not copy the secret verifier into the audit trail just to "have complete data." Analysts need to know which record was checked and what the outcome was; they do not need the ability to test or use the secret.
 
-Tương tự, một metric `recovery_token_consumed_total` tăng lên không đủ chứng minh hồ sơ cụ thể đã hoàn tất. Metric cũng không nên dùng email, token hoặc ID hồ sơ làm nhãn có số lượng giá trị không giới hạn.
+Similarly, an increasing `recovery_token_consumed_total` metric does not prove a specific case completed. Metrics also must not use emails, tokens, or case IDs as unbounded-cardinality labels.
 
-Nếu kiến trúc dùng event sourcing, event store có thể là nguồn trạng thái chính. Khi đó cần định nghĩa rõ luồng event có thẩm quyền và cách dựng trạng thái; không mặc nhiên trao vai trò ấy cho bản sao log tại SIEM.
+If an architecture uses event sourcing, the event store may serve as the primary state source. In that case, explicitly define the authoritative event stream and how state is materialized; never implicitly assign that role to log copies in a SIEM.
 
-## 3. Xác định các mốc vòng đời cần ghi nhận
+## 3. Defining lifecycle milestones to record
 
-OWASP khuyến nghị token đặt lại mật khẩu được tạo bằng bộ sinh ngẫu nhiên an toàn, lưu trữ an toàn, chỉ dùng một lần và có hạn dùng phù hợp. Đây là các thuộc tính mà dấu vết kiểm toán cần giúp giải thích, nhưng một event “đã phát hành” riêng lẻ chưa chứng minh các thuộc tính ấy được cưỡng chế. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP recommends that password reset tokens be generated with a secure random generator, stored securely, single-use, and given an appropriate expiration. These are the properties the audit trail must help explain, though an isolated "issued" event alone does not prove those properties were enforced. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Một danh mục event minh họa:
+An illustrative event catalog:
 
-| Event | Khi nào được tạo? | Không nên suy diễn thành |
+| Event | When is it created? | What must not be inferred from it |
 | --- | --- | --- |
-| `recovery.request_observed` | Dịch vụ nhận một yêu cầu recovery | Tài khoản tồn tại hoặc người yêu cầu đã được xác minh |
-| `recovery.token_issued` | Bản ghi token và quyết định phát hành đã được lưu bền vững | Người dùng đã nhận hoặc đã đọc token |
-| `recovery.token_delivery_attempted` | Thành phần phân phối thực hiện một lần gửi | Nhà cung cấp đã tiếp nhận thành công |
-| `recovery.token_delivery_accepted` | Nhà cung cấp xác nhận tiếp nhận lần gửi | Token đã tới đúng người hoặc được người đó mở |
-| `recovery.token_check_rejected` | Một lần kiểm tra không được chấp nhận | Token chắc chắn tồn tại, hoặc đã bị tiêu thụ |
-| `recovery.token_consumed` | Quyền token đã được tiêu thụ bằng thay đổi trạng thái có thẩm quyền | Mọi bước recovery về sau đều hoàn tất |
-| `recovery.token_revoked` | Quyết định thu hồi đã có hiệu lực | Tất cả session hoặc token loại khác đã bị chặn |
-| `recovery.token_expiry_observed` | Dịch vụ quan sát token đã qua hạn | Token chỉ vừa hết hạn tại thời điểm ghi event |
-| `recovery.token_record_purged` | Dữ liệu bản ghi đã được xóa theo chính sách | Toàn bộ dấu vết ở mọi hệ thống đã bị xóa |
+| `recovery.request_observed` | Service receives a recovery request | Account exists or requester has been verified |
+| `recovery.token_issued` | Token record and issuance decision are durably saved | User has received or read the token |
+| `recovery.token_delivery_attempted` | Delivery component makes a send attempt | Provider accepted the send successfully |
+| `recovery.token_delivery_accepted` | Provider confirms accepting the send attempt | Token reached the right person or was opened by them |
+| `recovery.token_check_rejected` | A verification check is rejected | Token definitely exists or was already consumed |
+| `recovery.token_consumed` | Token permission consumed via authoritative state change | All downstream recovery steps are complete |
+| `recovery.token_revoked` | Revocation decision has taken effect | All sessions or other token types are blocked |
+| `recovery.token_expiry_observed` | Service observed the token is past expiration | Token only just expired at the time the event was written |
+| `recovery.token_record_purged` | Record data deleted per retention policy | All traces across all systems have been deleted |
 
-Các kết quả giao nhận như bounce hoặc delivery receipt, nếu có, là event riêng theo ngữ nghĩa của nhà cung cấp. Email được phần mềm quét liên kết mở không phải bằng chứng người dùng đã đọc hoặc chấp thuận recovery.
+Delivery outcomes like bounces or delivery receipts, if available, are separate events following provider semantics. An email opened by link-scanning software is not proof that the user read or approved recovery.
 
-### Trạng thái terminal và điều kiện sử dụng
+### Terminal states and usage conditions
 
-Một mô hình đơn giản có thể dùng `ACTIVE`, `CONSUMED` và `REVOKED`, đồng thời tính hết hạn từ `expiresAt`:
+A simple model can use `ACTIVE`, `CONSUMED`, and `REVOKED`, while computing expiration from `expiresAt`:
 
 ```text
-Có thể xem xét sử dụng =
+Eligible for usage evaluation =
     state == ACTIVE
-    và trustedNow < expiresAt
-    và đúng tenant, hồ sơ, purpose
-    và secret hợp lệ
-    và đủ điều kiện policy
+    and trustedNow < expiresAt
+    and matching tenant, case, purpose
+    and valid secret
+    and policy conditions satisfied
 ```
 
-Một hàng còn `state=ACTIVE` sau `expiresAt` vẫn không có quyền sử dụng. Không cần đợi job đổi hàng sang `EXPIRED` mới chặn token.
+A row still showing `state=ACTIVE` after `expiresAt` has no usage permission. Never wait for a job to mark the row `EXPIRED` before blocking the token.
 
-Nếu hệ thống lưu `EXPIRED` như trạng thái riêng, audit phải phân biệt thời điểm quyền hết hiệu lực với thời điểm job cập nhật bản ghi. Hai cách biểu diễn đều cần semantics nhất quán.
+If the system stores `EXPIRED` as an explicit state, the audit must distinguish when permission expired from when the job updated the record. Both representations require consistent semantics.
 
-## 4. Thiết kế định danh tương quan mà không dùng secret
+## 4. Designing correlation identifiers without secrets
 
-Một request chỉ là một lần tương tác. Một hồ sơ có thể kéo dài qua nhiều request, nhiều lần gửi và nhiều token.
+A request is a single interaction. A case can span multiple requests, multiple deliveries, and multiple tokens.
 
-Trong ví dụ này:
+In this example:
 
-- `requestRef`: nối các hoạt động thuộc cùng một request.
-- `caseRef`: nối các hoạt động thuộc cùng hồ sơ recovery.
-- `tokenRecordRef`: định danh nội bộ của một bản ghi token, được tạo độc lập với secret.
-- `deliveryAttemptRef`: phân biệt các lần gửi.
-- `operationRef`: nối một thao tác nghiệp vụ và kết quả bền vững của nó.
-- `eventId`: định danh của một sự kiện, được giữ nguyên khi phát lại.
-- `causationRef`: chỉ ra thao tác hoặc sự kiện trực tiếp dẫn tới sự kiện hiện tại.
+- `requestRef`: links activities belonging to the same request.
+- `caseRef`: links activities belonging to the same recovery case.
+- `tokenRecordRef`: internal identifier of a token record, generated independently of the secret.
+- `deliveryAttemptRef`: distinguishes delivery attempts.
+- `operationRef`: links a business operation and its durable outcome.
+- `eventId`: identifier of an event, preserved across replays.
+- `causationRef`: points to the operation or event that directly led to the current event.
 
-Không dùng token thô, một phần token, hoặc hash của mã ngắn làm khóa tương quan. Hash không có khóa của OTP ngắn vẫn có thể bị thử toàn bộ không gian giá trị.
+Do not use raw tokens, partial tokens, or hashes of short codes as correlation keys. An unkeyed hash of a short OTP can still be brute-forced across the entire value space.
 
-Một tham chiếu ngẫu nhiên không phải quyền truy cập. API đọc lịch sử vẫn phải kiểm tra quyền theo tenant, tài khoản, hồ sơ và vai trò; biết `caseRef` không cho phép xem bằng chứng xác minh danh tính.
+A random reference is not an access grant. History-reading APIs must still enforce permissions by tenant, account, case, and role; knowing `caseRef` must not allow viewing identity verification evidence.
 
-### Phát lại và phát hành mới
+### Redelivery and new issuance
 
-Nếu gửi lại cùng token được policy cho phép, giữ `tokenRecordRef` và tạo `deliveryAttemptRef` mới. Nếu tạo secret mới, tạo bản ghi token mới và ghi quan hệ thay thế khi thực sự có.
+If resending the same token is permitted by policy, keep `tokenRecordRef` and create a new `deliveryAttemptRef`. If generating a new secret, create a new token record and record the replacement relationship when one actually exists.
 
-Ví dụ:
+Example:
 
 ```text
 case rc_A
@@ -109,13 +109,13 @@ case rc_A
   token tr_2: ISSUED, replaces=tr_1 -> delivery d_3 -> CONSUMED
 ```
 
-Chỉ ghi `replaces=tr_1` khi thiết kế thực sự thay thế token ấy. Nếu policy cho phép hai token đồng thời, cần ghi đúng hai quyền còn hiệu lực, thay vì gắn quan hệ thay thế cho tiện hiển thị.
+Record `replaces=tr_1` only when the design actually replaces that token. If policy permits two concurrent tokens, accurately record two active permissions instead of fabricating a replacement link for display convenience.
 
-## 5. Một bản ghi audit có cấu trúc
+## 5. A structured audit record
 
-OWASP khuyến nghị log thể hiện được thời điểm, vị trí, tác nhân và sự việc; đồng thời tránh ghi trực tiếp access token, mật khẩu, session identifier và bí mật mật mã. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
+OWASP recommends that logs capture when, where, who, and what happened, while avoiding directly logging access tokens, passwords, session identifiers, and cryptographic secrets. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 
-Một event tiêu thụ token trong thiết kế minh họa:
+A token consumption event in the illustrative design:
 
 ```json
 {
@@ -151,69 +151,69 @@ Một event tiêu thụ token trong thiết kế minh họa:
 }
 ```
 
-Các giá trị trên đều là dữ liệu giả. `verifiedContextRef` trỏ tới ngữ cảnh được kiểm soát quyền; nó không chứa ảnh giấy tờ, câu trả lời xác minh hoặc secret.
+All values above are dummy data. `verifiedContextRef` points to an access-controlled context; it contains no ID images, verification answers, or secrets.
 
-Cần phân biệt **người khai báo danh tính**, **người có bằng chứng phù hợp** và **dịch vụ thực thi**. Một request nhập email của Mai không được ghi `actor=Mai` như thể Mai đã được xác thực.
+Distinguish **the identity claimant**, **the party holding appropriate evidence**, and **the executing service**. A request submitting Mai's email must not record `actor=Mai` as if Mai had been authenticated.
 
-`PASSWORD_RESET` cũng không đồng nghĩa người đó đã đủ điều kiện gỡ MFA hoặc đăng ký passkey mới. Audit cần giữ đúng phạm vi bằng chứng và quyền thực tế được cấp.
+`PASSWORD_RESET` also does not mean that party is eligible to remove MFA or register a new passkey. Audits must preserve the exact scope of evidence and actual permissions granted.
 
-### Trường nào chỉ ghi khi thực sự biết?
+### Which fields should be written only when truly known?
 
-Với một token không ánh xạ được tới bản ghi hợp lệ, có thể không có `accountRef`, `caseRef` hoặc `tokenRecordRef`. Không suy ra tài khoản từ chuỗi do client tự khai rồi ghi như một kết luận đã xác minh.
+For a token that fails to map to a valid record, there may be no `accountRef`, `caseRef`, or `tokenRecordRef`. Never infer an account from a client-supplied string and log it as a verified conclusion.
 
-`reasonCode` nên là mã hữu hạn do server chọn. Không chép nguyên exception, giá trị header hoặc request body vào trường này.
+`reasonCode` should come from a finite server-selected set of codes. Never copy raw exceptions, header values, or request bodies into this field.
 
-## 6. Gắn event với kết quả commit
+## 6. Binding events to commit outcomes
 
-Đây là điểm dễ gây sai lịch sử nhất:
-
-```text
-Ghi log "token_consumed"
-    -> cập nhật mật khẩu
-    -> transaction rollback
-```
-
-Dấu vết khi ấy tuyên bố một thay đổi không hề có hiệu lực.
-
-Chiều ngược lại cũng có vấn đề:
+This is the easiest way to corrupt history:
 
 ```text
-Commit mật khẩu và trạng thái token
-    -> gọi hệ thống log
-    -> mất kết nối trước khi event được lưu
+Log "token_consumed"
+    -> update password
+    -> transaction rolls back
 ```
 
-Thay đổi có thật nhưng bằng chứng bị mất.
+The trail then claims a change that never took effect.
 
-### Một phương án: transactional outbox
+The reverse is also problematic:
 
-Trong ví dụ, thay đổi nghiệp vụ, tiêu thụ token và bản ghi outbox nằm trong cùng một transaction cục bộ:
+```text
+Commit password and token state
+    -> call logging system
+    -> lose connection before event is persisted
+```
+
+The change is real, but the evidence is lost.
+
+### One approach: transactional outbox
+
+In the example, the business change, token consumption, and outbox record sit within the same local transaction:
 
 ```mermaid
 sequenceDiagram
     participant R as Recovery API
-    participant D as Cơ sở dữ liệu có thẩm quyền
-    participant O as Bộ chuyển outbox
-    participant A as Kho audit
-    R->>D: Bắt đầu transaction
-    R->>D: Kiểm tra và khóa trạng thái liên quan
-    R->>D: Đổi mật khẩu và tiêu thụ token
-    R->>D: Ghi event outbox cùng transaction
+    participant D as Authoritative Database
+    participant O as Outbox Relay
+    participant A as Audit Store
+    R->>D: Begin transaction
+    R->>D: Verify and lock related state
+    R->>D: Change password and consume token
+    R->>D: Write outbox event in same transaction
     R->>D: Commit
-    D-->>R: Commit đã xác nhận
-    O->>D: Đọc event đã commit
-    O->>A: Gửi eventId ổn định
-    A-->>O: Xác nhận lưu bền vững
-    O->>D: Ghi nhận đã chuyển
+    D-->>R: Commit confirmed
+    O->>D: Read committed event
+    O->>A: Send stable eventId
+    A-->>O: Confirm durable persistence
+    O->>D: Mark as dispatched
 ```
 
-Các event quan sát request bị từ chối có thể đi qua đường ghi khác. Chúng không được mang nhãn `STATE_TRANSITION/COMMITTED` khi không có chuyển trạng thái.
+Events observing rejected requests can take a separate write path. They must not be labeled `STATE_TRANSITION/COMMITTED` when no state transition occurred.
 
-Outbox trong ví dụ chỉ chứa dữ liệu audit an toàn. Nếu tác vụ gửi token cần chuyển secret tới nhà cung cấp, payload phân phối phải được bảo vệ riêng và có thời hạn giữ riêng; không nhét secret vào audit outbox.
+The outbox in the example contains only safe audit data. If a token delivery job needs to pass a secret to a provider, the delivery payload must be protected separately with its own retention period; never stuff secrets into the audit outbox.
 
-### Chống hai lần tiêu thụ cùng một quyền
+### Preventing double consumption of the same permission
 
-Pseudo-SQL sau chỉ minh họa ràng buộc cập nhật trạng thái, không phải toàn bộ logic xác minh:
+The pseudo-SQL below illustrates only the state-update constraint, not the full verification logic:
 
 ```sql
 UPDATE recovery_token
@@ -229,46 +229,46 @@ WHERE token_record_ref = :token_record_ref
   AND version = :expected_version;
 ```
 
-Secret phải được xác minh trước bằng cơ chế phù hợp. Các điều kiện nghiệp vụ có thể thay đổi đồng thời cũng phải được bảo vệ trong transaction hoặc bằng cơ chế tương đương.
+The secret must be verified beforehand using an appropriate mechanism. Business conditions that can change concurrently must also be protected within the transaction or an equivalent mechanism.
 
-Chỉ khi cập nhật đúng một hàng và toàn bộ transaction commit, event tiêu thụ mới có ý nghĩa `COMMITTED`. Nếu đổi mật khẩu thất bại thì cập nhật token và outbox phải rollback cùng nó trong mô hình này.
+Only when exactly one row is updated and the entire transaction commits does the consumption event carry `COMMITTED` semantics. If changing the password fails, the token update and outbox entry must roll back with it in this model.
 
-Nếu token được tiêu thụ để đổi lấy một recovery grant hẹp, event cần mô tả đúng hành động `TOKEN_EXCHANGED_FOR_GRANT`. Việc đổi mật khẩu xảy ra sau là một thao tác và bằng chứng riêng.
+If a token is consumed in exchange for a narrow recovery grant, the event must accurately describe `TOKEN_EXCHANGED_FOR_GRANT`. Changing the password afterward is a separate operation and separate piece of evidence.
 
-## 7. Chấp nhận giao nhận lặp, phân biệt thứ tự và thời gian
+## 7. Tolerating duplicate delivery, distinguishing order and time
 
-Bộ chuyển outbox có thể gửi event thành công rồi chết trước khi ghi nhận xác nhận. Khi chạy lại, cùng event được gửi thêm lần nữa.
+The outbox relay may send an event successfully and crash before recording acknowledgment. Upon restart, the same event is sent again.
 
-Trong thiết kế này:
+In this design:
 
-1. `eventId` được tạo và lưu cùng outbox, không tạo mới mỗi lần retry.
-2. Kho audit có ràng buộc duy nhất cho `eventId`.
-3. Nếu cùng ID nhưng nội dung khác nhau, hệ thống ghi nhận bất thường; không âm thầm ghi đè.
-4. Tác vụ downstream cũng cần chống xử lý lặp theo hợp đồng của mình.
+1. `eventId` is generated and persisted with the outbox record, never regenerated per retry.
+2. The audit store enforces a unique constraint on `eventId`.
+3. If the same ID arrives with different content, the system flags an anomaly rather than silently overwriting.
+4. Downstream tasks must also guard against duplicate processing per their contracts.
 
-Giao nhận lặp không đồng nghĩa token được dùng hai lần. Ngược lại, hai event có ID khác nhau cùng khẳng định một lần tiêu thụ cần được đối chiếu với operation và version.
+Duplicate delivery does not mean the token was used twice. Conversely, two events with different IDs both asserting a consumption must be reconciled against the operation and version.
 
-### Không sắp xếp toàn bộ lịch sử chỉ bằng timestamp
+### Never order all history solely by timestamp
 
-Trong schema minh họa:
+In the illustrative schema:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `occurredAt` | Thời điểm producer ghi nhận sự việc theo đồng hồ server |
-| `recordedAt` | Thời điểm kho audit nhận và lưu event |
-| `expiresAt` | Mốc hết quyền được lưu khi phát hành token |
-| `effectiveAt` nếu có | Mốc hiệu lực theo semantics của quyết định cụ thể |
-| `transition.version` | Thứ tự chuyển trạng thái của cùng một bản ghi |
+| `occurredAt` | Time the producer recorded the event per server clock |
+| `recordedAt` | Time the audit store received and persisted the event |
+| `expiresAt` | Permission deadline stored when issuing the token |
+| `effectiveAt` if any | Effective time per semantics of a specific decision |
+| `transition.version` | State transition sequence of the same record |
 
-Đồng hồ server cần được quản lý; timestamp không phải bằng chứng tuyệt đối về thứ tự commit giữa nhiều máy. Thời gian do trình duyệt gửi chỉ là dữ liệu khai báo nếu chưa có cơ sở tin cậy.
+Server clocks must be managed; timestamps are not absolute proof of commit order across multiple machines. Browser-supplied time is merely declarative data unless backed by a trusted basis.
 
-Version dùng để đối chiếu **chuyển trạng thái của cùng token**, không phải bộ đếm liên tục của mọi request. Giữa hai version có thể có nhiều lần gửi, kiểm tra sai hoặc truy vấn không thay đổi trạng thái.
+Version reconciles **state transitions of the same token**, not a continuous counter of all requests. Between two versions there may be multiple submissions, failed checks, or queries that did not change state.
 
-Token đã hết hạn lúc 04:20 nhưng job quan sát lúc 04:27 phải được giải thích bằng hai mốc ấy. Không ghi lịch sử giả rằng quyền vẫn còn hiệu lực trong bảy phút chờ job.
+A token that expired at 04:20 but was observed by a job at 04:27 must be explained using both timestamps. Never record false history implying permission remained valid during the seven minutes waiting for the job.
 
-## 8. Audit trạng thái không đồng nghĩa audit toàn bộ recovery đã xong
+## 8. State audit does not mean full recovery audit is complete
 
-Một chuỗi event có thể là:
+An event sequence might look like:
 
 ```text
 token_consumed: COMMITTED
@@ -277,124 +277,124 @@ session_invalidation_requested: QUEUED
 notification_requested: QUEUED
 ```
 
-Chuỗi này chưa chứng minh session cũ đã bị chặn hoặc người dùng đã được thông báo.
+This sequence does not prove old sessions have been blocked or the user has been notified.
 
-NIST SP 800-63B-4 yêu cầu thông báo cho người đăng ký hoặc người được chỉ định khi xảy ra account recovery, trong phạm vi áp dụng của hướng dẫn. Thiết kế hệ thống vì vậy cần phân biệt yêu cầu gửi thông báo với kết quả gửi được ghi nhận, không dùng một event chung để đại diện mọi giai đoạn. [NIST SP 800-63B-4, Account Recovery Notification](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
+NIST SP 800-63B-4 requires notifying the subscriber or designated party when account recovery occurs, within the applicable scope of the guidance. System designs must therefore distinguish a request to send a notification from the recorded delivery outcome, avoiding using one generic event to represent all stages. [NIST SP 800-63B-4, Account Recovery Notification](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
 
-Với session, một event `session_invalidation_effective` chỉ nên mang ý nghĩa đã đạt điều kiện cưỡng chế được định nghĩa. Nếu dùng session epoch, cần biết các điểm kiểm tra truy cập có thực sự áp dụng epoch mới; audit không biến một message đã enqueue thành bảo đảm chặn truy cập.
+For sessions, a `session_invalidation_effective` event should mean only that the defined enforcement condition has been reached. If using session epochs, know whether access checkpoints actually enforce the new epoch; auditing does not turn an enqueued message into an access-blocking guarantee.
 
-Tương tự, việc thu hồi token do nghi ngờ lộ secret không tự thu hồi passkey, refresh token hay recovery code khác. Bằng chứng phải chỉ rõ phạm vi và đối tượng.
+Similarly, revoking a token due to suspected secret compromise does not automatically revoke passkeys, refresh tokens, or other recovery codes. Evidence must specify exact scope and targets.
 
-### Thao tác từ hỗ trợ hoặc quản trị
+### Support or administrative actions
 
-Nếu nhân viên hỗ trợ thu hồi token hay cho phép bắt đầu một bước recovery, cần liên kết:
+If support staff revoke a token or authorize starting a recovery step, link:
 
-- Danh tính nhân viên và dịch vụ thực thi.
-- Ticket hoặc quyết định phê duyệt có quyền truy cập riêng.
-- Phạm vi quyền, lý do dạng mã và phiên bản policy.
-- Kết quả thay đổi thực tế.
+- Staff identity and executing service.
+- Ticket or approval decision with separate access controls.
+- Permission scope, coded reason, and policy version.
+- Actual outcome of the change.
 
-Một ticket tồn tại không có nghĩa yêu cầu đã được phê duyệt. Không cho tác nhân tự khai `approved=true` trong request rồi xem đó là bằng chứng.
+An existing ticket does not mean the request was approved. Never let an actor self-declare `approved=true` in a request and treat it as evidence.
 
-## 9. Kiểm soát dữ liệu đi vào audit
+## 9. Controlling what data enters the audit trail
 
-Trong mô hình này, producer xây event theo danh sách trường cho phép. Dữ liệu nhạy cảm bị loại trước khi event rời thành phần xử lý, thay vì chờ bộ lọc tại kho tìm kiếm.
+In this model, producers construct events from an allowlist of fields. Sensitive data is stripped before the event leaves the processing component, rather than relying on filters at the search store.
 
-Không đưa vào audit:
+Exclude from audits:
 
-- Token, OTP, recovery code hoặc liên kết chứa secret.
-- Cookie, Authorization header, recovery grant hoặc mật khẩu.
-- Secret verifier lấy từ kho token.
-- Nội dung giấy tờ, ảnh khuôn mặt hoặc câu trả lời xác minh.
-- Toàn bộ request/response body để “phòng khi cần”.
+- Tokens, OTPs, recovery codes, or links containing secrets.
+- Cookies, Authorization headers, recovery grants, or passwords.
+- Secret verifiers taken from the token store.
+- Document contents, face photos, or verification answers.
+- Full request/response bodies saved "just in case."
 
-Mã hóa cả kho log không biến việc sao chép secret vào log thành thiết kế tối thiểu dữ liệu. Người có quyền đọc log có thể vẫn xem được nội dung sau giải mã.
+Encrypting the entire log store does not make copying secrets into logs a data-minimizing design. Users with log-read permissions can still view the contents after decryption.
 
-### Dữ liệu gián tiếp cũng cần được xem xét
+### Indirect data must also be evaluated
 
-Email, số điện thoại, địa chỉ IP và User-Agent có thể hỗ trợ điều tra nhưng cũng tăng khả năng liên kết cá nhân. Với ví dụ này, ưu tiên tham chiếu nội bộ tới dữ liệu được quản lý riêng; chỉ giữ tín hiệu bổ sung khi có mục đích và quyền truy cập phù hợp.
+Email addresses, phone numbers, IP addresses, and User-Agents can aid investigations while also increasing personal linkability. In this example, prefer internal references to separately governed data; retain extra signals only with a clear purpose and appropriate access controls.
 
-Không coi pseudonymization là ẩn danh tuyệt đối. `accountRef` vẫn có thể nối tới một cá nhân qua hệ thống khác.
+Do not treat pseudonymization as absolute anonymity. `accountRef` can still link back to an individual through other systems.
 
-Trường do client kiểm soát cần giới hạn độ dài và serialize đúng định dạng. Một chuỗi chứa xuống dòng không được tạo thành event giả hoặc làm hỏng cấu trúc. Giao diện xem audit cũng phải encode nội dung khi hiển thị.
+Client-controlled fields must have length limits and proper serialization. A string containing newlines must not forge additional events or break structure. Audit viewer UIs must also encode content upon rendering.
 
-Lọc secret phải bao phủ cả reverse proxy, tracing, APM, exception reporter và payload lỗi của nhà cung cấp. Dịch vụ chính không log token vẫn chưa đủ nếu URL chứa token bị sao chép sang access log.
+Secret filtering must cover reverse proxies, tracing, APM, exception reporters, and provider error payloads. Keeping the core service from logging tokens is insufficient if URLs containing tokens are copied into access logs.
 
-## 10. Bảo vệ đường đi và thời gian lưu bằng chứng
+## 10. Protecting the pipeline and evidence retention
 
-Có thể tổ chức ba vai trò trong thiết kế minh họa:
+Three roles can be organized in the illustrative design:
 
-| Vai trò | Quyền phù hợp |
+| Role | Appropriate permissions |
 | --- | --- |
-| Producer | Gửi event thuộc loại và tenant được phép; không đọc lịch sử tùy ý |
-| Điều tra viên được phân quyền | Đọc phạm vi vụ việc; không sửa hoặc phát hành token |
-| Người quản lý lưu trữ | Thực hiện retention theo cơ chế kiểm soát; không tự phê duyệt thay đổi nghiệp vụ |
+| Producer | Emit events of authorized types and tenants; cannot read arbitrary history |
+| Authorized investigator | Read case scope; cannot modify or issue tokens |
+| Retention administrator | Execute retention under controlled mechanisms; cannot unilaterally approve business changes |
 
-OWASP lưu ý cần bảo vệ log khỏi truy cập, sửa đổi và xóa trái phép, đồng thời có khả năng phát hiện can thiệp. [OWASP Logging Cheat Sheet, Protection](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#protection)
+OWASP notes that logs must be protected against unauthorized access, modification, and deletion, with the ability to detect tampering. [OWASP Logging Cheat Sheet, Protection](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#protection)
 
-Trong ví dụ, ứng dụng không có quyền sửa hoặc xóa các audit record đã nhận. Các điều chỉnh lịch sử được thể hiện bằng event bổ sung có tham chiếu, thay vì sửa âm thầm dòng cũ.
+In the example, applications lack permission to modify or delete received audit records. Historical adjustments are expressed through supplemental referencing events rather than silently editing old rows.
 
-Nếu dùng chữ ký, chuỗi hash hoặc lưu trữ bất biến, cần nói rõ chúng bảo vệ điều gì. Chữ ký cho thấy dữ liệu được ký bằng một khóa; nó không chứng minh producer chưa bị chiếm quyền hay toàn bộ event đã được thu thập. Chuỗi hash cũng có giới hạn nếu kẻ tấn công thay được cả dữ liệu và điểm neo.
+If using signatures, hash chains, or immutable storage, state clearly what they protect. A signature shows data was signed by a key; it does not prove the producer was uncompromised or that all events were collected. Hash chains also have limits if an attacker can alter both the data and the anchor point.
 
-### Retention tách biệt với TTL của token
+### Retention separated from token TTL
 
-Token hết quyền không có nghĩa dấu vết điều tra phải bị xóa ngay. Ngược lại, nhu cầu điều tra không tự cho phép giữ mọi dữ liệu mãi mãi.
+A token losing validity does not mean investigative trails should be deleted immediately. Conversely, investigative needs do not justify keeping all data forever.
 
-NIST SP 800-63B-4 có hướng dẫn về chính sách lưu hồ sơ và đánh giá rủi ro riêng tư, bảo mật khi giữ dữ liệu ngoài các yêu cầu bắt buộc. Không có một số ngày lưu chung có thể lấy từ TTL của token. [NIST SP 800-63B-4, Records Retention Policy](https://pages.nist.gov/800-63-4/sp800-63b.html#records-retention-policy)
+NIST SP 800-63B-4 provides guidance on records retention policies and privacy/security risk assessments when retaining data beyond mandatory requirements. There is no universal retention period derivable from token TTL. [NIST SP 800-63B-4, Records Retention Policy](https://pages.nist.gov/800-63-4/sp800-63b.html#records-retention-policy)
 
-Trong thiết kế, cần xác định riêng thời gian giữ bản ghi token, outbox đã chuyển, audit chi tiết, dữ liệu liên kết định danh và bản sao lưu. Cơ chế giữ phục vụ điều tra phải có phạm vi và người chịu trách nhiệm.
+In the design, separately specify retention periods for token records, dispatched outbox entries, detailed audits, identity-linking data, and backups. Investigative legal holds must have defined scope and accountable owners.
 
-## 11. Khi đường audit gặp sự cố
+## 11. When the audit pipeline fails
 
-Một hệ thống không nên chỉ đếm lỗi recovery mà bỏ qua việc chính audit trail đang mất dữ liệu.
+A system should not count only recovery errors while ignoring that the audit trail itself is losing data.
 
-Các tín hiệu vận hành đề xuất:
+Suggested operational signals:
 
-| Tín hiệu | Vấn đề cần xem xét |
+| Signal | Issue to investigate |
 | --- | --- |
-| Tuổi của event outbox chưa chuyển lâu nhất | Kho audit hoặc bộ chuyển có thể bị gián đoạn |
-| Tỷ lệ event không được schema chấp nhận | Producer và consumer có thể lệch hợp đồng |
-| Event ID trùng nhưng payload khác | Lỗi producer hoặc dấu hiệu can thiệp |
-| Thiếu version chuyển trạng thái trong cửa sổ đã đủ độ trễ | Khả năng mất hoặc sai thứ tự bằng chứng |
-| Số thao tác đã commit nhưng chưa có event được đối soát | Khoảng trống giữa dữ liệu chính và audit |
-| Thay đổi policy không có quyết định liên quan | Khả năng bỏ qua đường kiểm soát |
-| Quá nhiều lần thử một token đã terminal | Replay, client lỗi hoặc hoạt động thăm dò |
+| Age of oldest undispatched outbox event | Audit store or relay may be disrupted |
+| Rate of schema-rejected events | Producer and consumer contracts may have drifted |
+| Duplicate event ID with different payload | Producer bug or sign of tampering |
+| Missing state transition version within an adequate latency window | Possible lost or out-of-order evidence |
+| Committed operations without reconciled events | Gap between primary store and audit |
+| Policy changes without an associated decision | Possible bypass of control paths |
+| Excessive attempts on a terminal token | Replay, buggy client, or probing activity |
 
-Các tín hiệu là đầu mối điều tra, không phải kết luận chắc chắn về tấn công. Ví dụ event đến chậm có thể giải thích một khoảng trống tạm thời.
+Signals are investigative leads, not definitive proof of attack. For instance, delayed events may explain a temporary gap.
 
-### Chính sách suy giảm cần được xác định trước
+### Degradation policies must be defined in advance
 
-Trong phương án outbox, kho audit trung tâm tạm ngừng chưa nhất thiết chặn mọi request nếu bằng chứng vẫn được lưu bền vững cục bộ và còn ngân sách lưu trữ.
+In the outbox approach, a temporary outage of the central audit store does not necessarily block every request if evidence remains durably persisted locally within storage budgets.
 
-Nếu không thể lưu bằng chứng bắt buộc cho một thay đổi nhạy cảm, thiết kế có thể từ chối thay đổi đó trước commit. Đây phải là quyết định rủi ro đã xác định, không phải việc logger tùy tiện ném exception.
+If mandatory evidence for a sensitive change cannot be persisted, the design may reject that change before commit. This must be an explicit risk decision, not a logger arbitrarily throwing an exception.
 
-Không đổi một thao tác đã commit thành “chưa thực hiện” vì event chưa xuất hiện ở kho tìm kiếm. Nếu kết quả commit chưa rõ, cần xác minh nguồn có thẩm quyền trước khi mô tả kết quả.
+Never turn a committed operation into "not executed" merely because the event has not yet appeared in a search index. When commit status is unclear, verify against the authoritative source before describing the outcome.
 
-Với lưu lượng request rác, cần giới hạn chi phí ghi nhận và mô tả rõ phần nào được tổng hợp hoặc lấy mẫu. Không âm thầm lấy mẫu các event chuyển trạng thái có thẩm quyền rồi vẫn tuyên bố audit đầy đủ.
+For junk request traffic, cap logging costs and clearly document what is aggregated or sampled. Never silently sample authoritative state-transition events while continuing to claim complete auditing.
 
-## 12. Dựng lại một hồ sơ từ dấu vết an toàn
+## 12. Reconstructing a case from a safe trail
 
-Giả sử Lan báo rằng mật khẩu đã đổi dù cô không yêu cầu. Nhân viên điều tra có quyền bắt đầu từ tài khoản, giới hạn tenant và khoảng thời gian, rồi đi tới hồ sơ recovery liên quan.
+Suppose Lan reports her password changed even though she never requested it. An authorized investigator starts from the account, scoped by tenant and time window, then navigates to the relevant recovery case.
 
-Một lịch sử minh họa:
+An illustrative timeline:
 
-| Mốc | Bằng chứng |
+| Time | Evidence |
 | --- | --- |
-| 04:00 | Policy P cho phép phát hành token `tr_A` cho hồ sơ `rc_L` |
-| 04:01 | Nhà cung cấp tiếp nhận lần gửi `d_1` |
-| 04:03 | Một lần kiểm tra bị từ chối, không thay đổi trạng thái |
-| 04:05 | `tr_A` bị thu hồi do quyết định thay thế |
-| 04:05 | `tr_B` được phát hành, liên kết với `tr_A` |
-| 04:07 | Operation `op_L` commit đổi mật khẩu và tiêu thụ `tr_B` |
-| 04:07 | Bộ chuyển gửi lại event của `op_L`; kho audit nhận biết trùng ID |
-| 04:08 | Ghi nhận kết quả cưỡng chế session theo cơ chế của hệ thống |
-| 04:09 | Một request mới dùng `tr_A` bị từ chối vì đã thu hồi |
+| 04:00 | Policy P authorizes issuing token `tr_A` for case `rc_L` |
+| 04:01 | Provider accepts delivery attempt `d_1` |
+| 04:03 | A check is rejected with no state change |
+| 04:05 | `tr_A` is revoked due to replacement decision |
+| 04:05 | `tr_B` is issued, linked to `tr_A` |
+| 04:07 | Operation `op_L` commits password change and consumes `tr_B` |
+| 04:07 | Relay resends event for `op_L`; audit store recognizes duplicate ID |
+| 04:08 | Session enforcement outcome recorded per system mechanism |
+| 04:09 | A new request using `tr_A` is rejected because it was revoked |
 
-Từ bảng này có thể xác định token nào đã tạo ra thay đổi, request nào chỉ là thử sai, và event nào là giao nhận lặp. Chưa thể kết luận người thực hiện là Lan chỉ vì token tới một địa chỉ liên hệ của cô.
+From this table, one can determine which token caused the change, which requests were failed attempts, and which event was a duplicate delivery. One cannot yet conclude Lan was the actor merely because the token went to one of her contact addresses.
 
-Điều tra tiếp cần xem căn cứ recovery, nguồn quyết định thay thế, thay đổi kênh liên hệ và quyền truy cập liên quan. Các bằng chứng đó được đọc qua quyền riêng, không yêu cầu Lan gửi token đang giữ.
+Further investigation examines the recovery basis, origin of the replacement decision, contact channel changes, and related access logs. That evidence is read under separate permissions, without asking Lan to send the token she holds.
 
-Một truy vấn minh họa trên bản chiếu audit:
+An illustrative query on an audit projection:
 
 ```sql
 SELECT event_id, event_type, occurred_at, recorded_at,
@@ -408,21 +408,21 @@ WHERE tenant_ref = :authorized_tenant
 ORDER BY occurred_at, recorded_at, event_id;
 ```
 
-Thứ tự trên hỗ trợ đọc lịch sử, không chứng minh thứ tự nhân quả tuyệt đối. Khi có xung đột, đối chiếu version của cùng token, quan hệ causation, kết quả operation và độ trễ thu thập.
+This ordering aids reading history; it does not prove absolute causal order. When conflicts arise, reconcile versions of the same token, causation links, operation outcomes, and collection lag.
 
-Không có event tiêu thụ trong truy vấn này chỉ có nghĩa chưa thấy event trong bản chiếu và cửa sổ đang đọc. Kết luận về trạng thái phải đối chiếu nguồn có thẩm quyền.
+Absence of a consumption event in this query means only that no event was seen in the projection and read window. Conclusions about state must be verified against the authoritative source.
 
-## 13. Các bất biến cần giữ trong thiết kế audit
+## 13. Invariants to preserve in audit design
 
-Các bất biến sau giúp đánh giá một thiết kế cụ thể về mặt lập luận:
+The following invariants help evaluate a specific design analytically:
 
-1. Mọi event khẳng định chuyển trạng thái đã commit phải xuất phát từ thay đổi có thẩm quyền tương ứng.
-2. Một token dùng một lần không tạo ra hai hành động mới thành công từ cùng quyền đã tiêu thụ.
-3. Event gửi token không được mang ý nghĩa người dùng đã chứng minh danh tính.
-4. Dữ liệu audit không chứa bí mật đủ để tái sử dụng hoặc kiểm thử quyền recovery.
-5. Event được giao lại giữ nguyên định danh; thao tác mới có định danh và quyền riêng.
-6. Hết hạn theo thời gian không phụ thuộc việc job đã ghi event hay chưa.
-7. Thu hồi token và cưỡng chế session là những đối tượng cần bằng chứng đúng phạm vi.
-8. Khoảng trống, độ trễ và giới hạn của dữ liệu được nêu rõ khi kết luận.
+1. Every event asserting a committed state transition originates from a corresponding authoritative change.
+2. A single-use token never produces two successful new actions from the same consumed permission.
+3. A token delivery event must never imply the user proved their identity.
+4. Audit data contains no secrets sufficient to reuse or test recovery permissions.
+5. Redelivered events keep the same identifier; new operations receive separate identifiers and authorizations.
+6. Time-based expiration does not depend on whether a job has written an event.
+7. Token revocation and session enforcement require evidence matching their exact scopes.
+8. Gaps, lag, and data limitations are stated explicitly when drawing conclusions.
 
-Dấu vết kiểm toán có ích khi giúp giải thích một quyết định bảo mật bằng bằng chứng có nguồn gốc, ngữ nghĩa và phạm vi rõ ràng. Ghi nhiều dòng hơn không tự tạo ra lịch sử đáng tin; điều quyết định là các dòng ấy mô tả đúng quyền đã được cấp, thay đổi đã có hiệu lực và những điều hệ thống chưa biết.
+An audit trail is useful when it explains a security decision using evidence with clear provenance, semantics, and scope. Logging more lines does not by itself create a trustworthy history; what matters is that those lines accurately describe granted permissions, effective changes, and what the system does not yet know.

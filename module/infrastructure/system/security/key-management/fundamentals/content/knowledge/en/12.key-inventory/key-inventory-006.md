@@ -1,20 +1,20 @@
-# Key length: Ghi nhận và đánh giá độ dài khóa trong key inventory
+# Key Length: Recording and Evaluating Key Lengths in a Key Inventory
 
-> **Chương:** Key inventory  
-> **Bài học:** Key length  
-> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — quản lý vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi đến hủy; kết nối mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, IAM và kiểm toán.
+> **Chapter:** Key inventory  
+> **Lesson:** Key length  
+> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — managing the cryptographic key lifecycle from creation, provisioning, storage, usage, rotation, and revocation to destruction; connecting symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, IAM, and auditing.
 
-## 1. Vì sao key inventory phải lưu độ dài khóa?
+## 1. Why Must a Key Inventory Record Key Length?
 
-Một doanh nghiệp vận hành nhiều dịch vụ Java:
+An enterprise runs multiple Java services:
 
-- `Order Service` mã hóa đơn hàng bằng AES-GCM.
-- `Payment Gateway` ký thông điệp với RSA-PSS.
-- `Webhook Verifier` xác thực bằng HMAC-SHA-256.
-- `Archive Service` nhận DEK bằng một cơ chế key establishment.
-- KMS/HSM bảo vệ KEK, private keys và quản lý thao tác mật mã.
+- `Order Service` encrypts orders using AES-GCM.
+- `Payment Gateway` signs messages with RSA-PSS.
+- `Webhook Verifier` authenticates requests with HMAC-SHA-256.
+- `Archive Service` receives DEKs via a key-establishment mechanism.
+- KMS/HSM safeguards KEKs and private keys and executes cryptographic operations.
 
-Khi kiểm kê khóa, một báo cáo liệt kê:
+During an inventory review, a report lists:
 
 ```text
 key-001: 256 bit
@@ -23,67 +23,67 @@ key-003: 256 bit
 key-004: 256 bit
 ```
 
-Các con số này **chưa trả lời được** khóa nào mạnh, khóa nào yếu, thuật toán nào đang dùng và khóa nào cần thay. `3072 bit` có thể là kích thước modulus RSA, trong khi `256 bit` có thể là AES key, kích thước nhóm elliptic curve, độ dài HMAC key hoặc đầu ra của một KDF. Chúng **không mang cùng ý nghĩa**.
+These numbers **cannot tell you** which keys are strong, which are weak, which algorithms are in play, or which keys need replacement. `3072 bit` could be an RSA modulus size, while `256 bit` might be an AES key, an elliptic-curve group size, an HMAC key length, or a KDF output length. They **do not mean the same thing**.
 
-**Key length** là thông tin mô tả độ dài của một loại vật liệu khóa hoặc một tham số có liên quan, thường đo bằng **bit**. Trong hệ thống kiểm kê khóa (**key inventory**), cần luôn lưu **key length cùng thuật toán, mục đích, loại khóa, tham số, phiên bản và chính sách**.
+**Key length** describes the length of a piece of key material or an associated parameter, usually measured in **bits**. In a **key inventory**, always store **key length alongside algorithm, purpose, key type, parameters, version, and policy**.
 
-> **Nguyên tắc cốt lõi:** Key length là thuộc tính cần thiết của một khóa, nhưng **không đủ để kết luận độ mạnh mật mã**. Cần đánh giá *algorithm + parameter set + security strength + entropy + lifecycle + implementation*.
+> **Core principle:** Key length is a necessary attribute of a key, yet **insufficient to determine cryptographic strength**. You must evaluate *algorithm + parameter set + security strength + entropy + lifecycle + implementation*.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Phân biệt **key length**, **key size**, **security strength**, **entropy**, **digest/tag length** và **encoding length**.
-2. Đọc đúng kích thước AES, RSA, ECC/Ed25519/X25519, HMAC và các hệ mật mã khác.
-3. Hiểu tại sao một khóa RSA 3072 bit không tương đương khóa AES 3072 bit.
-4. Thiết kế các trường inventory cho độ dài khóa, tham số và chứng cứ nguồn.
-5. Sử dụng Java 17 để kiểm tra một số metadata khóa mà **không log vật liệu bí mật**.
-6. Phát hiện khóa yếu, khóa không rõ kích thước, khóa sai mục đích hoặc gần hết vòng đời.
-7. Lập kế hoạch rotation/migration an toàn với KMS/HSM, DEK/KEK, ciphertext và chữ ký số.
-8. Áp dụng IAM, audit và quy tắc kiểm tra tự động phù hợp.
+1. Distinguish **key length**, **key size**, **security strength**, **entropy**, **digest/tag length**, and **encoding length**.
+2. Correctly interpret sizes for AES, RSA, ECC/Ed25519/X25519, HMAC, and other cryptographic families.
+3. Explain why a 3072-bit RSA key is not equivalent to a 3072-bit AES key.
+4. Design inventory fields for key length, parameters, and source evidence.
+5. Use Java 17 to inspect selected key metadata **without logging secret material**.
+6. Spot weak keys, keys with unknown sizes, mismatched purposes, or keys nearing end of life.
+7. Plan safe rotation/migration across KMS/HSM, DEK/KEK, ciphertexts, and digital signatures.
+8. Apply appropriate IAM, auditing, and automated validation rules.
 
 ---
 
-## 2. Các khái niệm dễ nhầm lẫn
+## 2. Commonly Confused Concepts
 
-### 2.1. Key length và key size
+### 2.1. Key Length vs. Key Size
 
-Trong nhiều tài liệu, hai cụm **key length** và **key size** được dùng gần nhau: độ dài hoặc kích thước tham số khóa. Tuy nhiên, đơn vị và đối tượng đo phải được làm rõ.
+In many references, **key length** and **key size** are used nearly interchangeably for the size of a key or key parameter. Still, the unit and measured target must be unambiguous.
 
-| Thuộc tính | Ví dụ | Cách hiểu đúng |
+| Attribute | Example | Proper Interpretation |
 |---|---|---|
-| `symmetricKeyBits` | 256 | Độ dài khóa AES thực tế là 256 bit (32 byte). |
-| `rsaModulusBits` | 3072 | Độ dài modulus RSA xấp xỉ 3072 bit, không phải 3072 bit độ mạnh bảo mật. |
-| `ecGroup` | `secp256r1` | Nhóm elliptic curve được sử dụng; không đơn giản là một chuỗi khóa 256-bit bất kỳ. |
-| `ecOrderBits` | 256 | Độ dài bit của bậc nhóm EC; không phải kích thước serialized key. |
-| `hmacKeyBits` | 256 | Độ dài vật liệu bí mật cho HMAC; khác độ dài tag. |
-| `digestBits` | 256 | Độ dài đầu ra SHA-256; **không phải key length**. |
-| `tagBits` | 128 | Độ dài authentication tag, ví dụ AES-GCM; **không phải key length**. |
-| `encodedBytes` | 450 | Kích thước biểu diễn PEM/DER nào đó; không suy ra security strength từ số byte này. |
+| `symmetricKeyBits` | 256 | Actual AES key length is 256 bits (32 bytes). |
+| `rsaModulusBits` | 3072 | RSA modulus length is ~3072 bits, not 3072 bits of security strength. |
+| `ecGroup` | `secp256r1` | Elliptic curve group used; not simply an arbitrary 256-bit key string. |
+| `ecOrderBits` | 256 | Bit length of the EC group order; not serialized key size. |
+| `hmacKeyBits` | 256 | Length of secret key material for HMAC; distinct from tag length. |
+| `digestBits` | 256 | SHA-256 output length; **not a key length**. |
+| `tagBits` | 128 | Authentication tag length, e.g., AES-GCM; **not a key length**. |
+| `encodedBytes` | 450 | Byte size of a PEM/DER encoding; never infer security strength from byte count. |
 
-Vì thế không nên có một cột chung `length=256` rồi coi nó mô tả đầy đủ mọi khóa. Nếu bắt buộc dùng tên `keyLengthBits`, phải có thêm `keyType`, `algorithm`, `parameterSet` và định nghĩa rõ **độ dài đó đo cái gì**.
+Therefore, avoid a single generic column `length=256` claiming to describe every key. If you must use a field named `keyLengthBits`, pair it with `keyType`, `algorithm`, `parameterSet`, and a clear definition of **what that length measures**.
 
-### 2.2. Bit và byte
+### 2.2. Bits and Bytes
 
-Một byte bằng 8 bit:
+One byte equals 8 bits:
 
 \[
 \operatorname{bits}=8\times\operatorname{bytes}
 \]
 
-Ví dụ:
+Examples:
 
-| Độ dài bit | Số byte tương ứng | Ngữ cảnh |
+| Bit Length | Corresponding Bytes | Context |
 |---:|---:|---|
-| 128 bit | 16 byte | Khóa AES-128 hoặc tag 128 bit, tùy trường |
-| 192 bit | 24 byte | Khóa AES-192 |
-| 256 bit | 32 byte | Khóa AES-256 |
-| 384 bit | 48 byte | Một đầu ra có độ dài 384 bit |
-| 512 bit | 64 byte | Độ dài digest SHA-512, không mặc nhiên là độ dài khóa |
+| 128 bits | 16 bytes | AES-128 key or 128-bit tag, depending on the field |
+| 192 bits | 24 bytes | AES-192 key |
+| 256 bits | 32 bytes | AES-256 key |
+| 384 bits | 48 bytes | A 384-bit output |
+| 512 bits | 64 bytes | SHA-512 digest length; not automatically a key length |
 
-**Đừng lưu `32` với tên `keyLength` mà không có đơn vị.** `32` có thể là 32 byte = 256 bit, hoặc 32 bit, khác biệt bảo mật rất lớn.
+**Never store `32` as `keyLength` without units.** `32` could mean 32 bytes (256 bits) or 32 bits—a massive security difference.
 
-### 2.3. Encoding length không phải security strength
+### 2.3. Encoding Length Is Not Security Strength
 
-Một public key có thể được lưu dưới dạng:
+A public key may be stored as:
 
 ```text
 -----BEGIN PUBLIC KEY-----
@@ -91,67 +91,67 @@ Một public key có thể được lưu dưới dạng:
 -----END PUBLIC KEY-----
 ```
 
-PEM thường mã hóa dữ liệu DER bằng Base64 và bổ sung phần header/footer. Dung lượng file còn chứa định danh thuật toán, cấu trúc ASN.1 và metadata. Vì thế:
+PEM typically Base64-encodes DER data and wraps it with header/footer lines. File size also includes algorithm OIDs, ASN.1 framing, and metadata. Thus:
 
 ```text
-length(PEM file) != số bit của private/public key
+length(PEM file) != bit count of private/public key
 length(Base64 string) != security strength
 length(DER data) != RSA modulus size
 ```
 
-Muốn biết kích thước RSA, lấy **modulus bit length** từ đối tượng public key/API. Muốn biết nhóm EC, đọc **tên curve và thông số nhóm**. Với KMS/HSM, dùng metadata từ API được tin cậy.
+To get RSA key size, read the **modulus bit length** from the public key object/API. For EC, read the **curve name and group parameters**. For KMS/HSM keys, rely on metadata from trusted provider APIs.
 
-### 2.4. Security strength là gì?
+### 2.4. What Is Security Strength?
 
-**Security strength** thường được diễn đạt bằng số bit bảo mật tương đương: lượng công việc tính toán xấp xỉ cần để phá một cơ chế theo mô hình tấn công và các giả định mật mã nhất định.
+**Security strength** is commonly expressed in bits of equivalent security: the approximate computational work required to break a scheme under an assumed attack model and cryptographic assumptions.
 
-Ví dụ minh họa theo bảng độ mạnh của các cơ chế cổ điển thường dùng:
+Illustrative table of classical security strength for common schemes:
 
-| Cơ chế | Key size/parameter | Security strength xấp xỉ |
+| Mechanism | Key Size / Parameter | Approximate Security Strength |
 |---|---|---|
-| AES-128 | Khóa 128 bit | 128 bit |
-| AES-192 | Khóa 192 bit | 192 bit |
-| AES-256 | Khóa 256 bit | 256 bit |
-| RSA | Modulus 2048 bit | Khoảng 112 bit |
-| RSA | Modulus 3072 bit | Khoảng 128 bit |
-| RSA | Modulus 7680 bit | Khoảng 192 bit |
-| RSA | Modulus 15360 bit | Khoảng 256 bit |
-| ECC trên nhóm phù hợp | Bậc nhóm khoảng 256 bit | Khoảng 128 bit |
-| ECC trên nhóm phù hợp | Bậc nhóm khoảng 384 bit | Khoảng 192 bit |
-| ECC trên nhóm phù hợp | Bậc nhóm khoảng 521 bit | Khoảng 256 bit |
-| Ed25519/X25519 | Parameter set riêng | Khoảng 128 bit ở mức cổ điển |
+| AES-128 | 128-bit key | 128 bits |
+| AES-192 | 192-bit key | 192 bits |
+| AES-256 | 256-bit key | 256 bits |
+| RSA | 2048-bit modulus | ~112 bits |
+| RSA | 3072-bit modulus | ~128 bits |
+| RSA | 7680-bit modulus | ~192 bits |
+| RSA | 15360-bit modulus | ~256 bits |
+| ECC on suitable group | ~256-bit group order | ~128 bits |
+| ECC on suitable group | ~384-bit group order | ~192 bits |
+| ECC on suitable group | ~521-bit group order | ~256 bits |
+| Ed25519/X25519 | Dedicated parameter set | ~128 bits classically |
 
-Đây là **quy chiếu xấp xỉ trong mô hình cổ điển và khi thuật toán/đường cong/triển khai đáp ứng giả định**; không phải cam kết an toàn tuyệt đối hoặc bảng tương thích pháp lý cho mọi tổ chức. Các yêu cầu mới, đặc biệt về hậu lượng tử, phải đánh giá theo chuẩn hiện hành và chính sách riêng.
+These are **approximate classical references assuming the algorithm, curve, and implementation meet assumptions**; they are not absolute security guarantees or universal legal compatibility tables. Emerging requirements, particularly post-quantum, must be evaluated against current standards and organizational policy.
 
-**Sai:** chọn RSA-2048 vì thấy `2048 > 256`, rồi kết luận mạnh hơn AES-256.  
-**Đúng:** so sánh *security strength và mục đích* trong hệ quy chiếu được công nhận, đồng thời xét điều kiện sử dụng.
+**Wrong:** choosing RSA-2048 because `2048 > 256` and assuming it is stronger than AES-256.  
+**Right:** comparing *security strength and purpose* within recognized frameworks while assessing deployment conditions.
 
-### 2.5. Entropy không được tăng lên chỉ bằng độ dài đầu ra
+### 2.5. Output Length Alone Does Not Increase Entropy
 
-Giả sử:
+Suppose:
 
 ```text
 passphrase = "password123"
-KEK = PBKDF2(passphrase, salt, cost, 32 byte)
+KEK = PBKDF2(passphrase, salt, cost, 32 bytes)
 ```
 
-`KEK` có thể dài 256 bit, nhưng mức khó đoán thực tế còn phụ thuộc vào passphrase, password KDF và khả năng attacker tấn công offline.
+`KEK` may be 256 bits long, yet its real unpredictability still hinges on the passphrase, the password KDF, and an attacker's offline cracking capability.
 
-**Không thể nói KEK chắc chắn chứa 256 bit entropy chỉ vì mảng đầu ra dài 32 byte.** Tương tự, băm một timestamp thành SHA-256 không tạo ra khóa AES-256 mạnh.
+**You cannot claim a KEK holds 256 bits of entropy just because the output array is 32 bytes.** Similarly, hashing a timestamp with SHA-256 does not yield a strong AES-256 key.
 
 ---
 
-## 3. Key length theo họ thuật toán
+## 3. Key Length by Algorithm Family
 
-### 3.1. Khóa đối xứng AES
+### 3.1. Symmetric AES Keys
 
-AES theo FIPS 197 sử dụng khóa:
+AES per FIPS 197 uses keys of:
 
-- **AES-128:** 128 bit (16 byte).
-- **AES-192:** 192 bit (24 byte).
-- **AES-256:** 256 bit (32 byte).
+- **AES-128:** 128 bits (16 bytes).
+- **AES-192:** 192 bits (24 bytes).
+- **AES-256:** 256 bits (32 bytes).
 
-Cả ba đều là biến thể AES được định nghĩa, nhưng mỗi biến thể có mức bảo mật và chi phí xử lý khác nhau.
+All three are defined AES variants, each with distinct security margins and performance profiles.
 
 ```text
 algorithm = AES
@@ -161,42 +161,42 @@ nonceLengthBits = 96
 tagLengthBits = 128
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `keyLengthBits=256` là độ dài **khóa AES**.
-- `nonceLengthBits=96` là kích thước nonce/IV.
-- `tagLengthBits=128` là độ dài authentication tag.
+- `keyLengthBits=256` is the **AES key** length.
+- `nonceLengthBits=96` is the nonce/IV size.
+- `tagLengthBits=128` is the authentication tag length.
 
-Không được coi `tagLengthBits` hay `nonceLengthBits` là một kiểu key length khác.
+Never treat `tagLengthBits` or `nonceLengthBits` as another type of key length.
 
-**AES-GCM không tự đảm bảo không replay.** Nó bảo vệ tính bí mật/toàn vẹn của bản mã theo DEK, nonce và AAD. Nonce phải tránh tái sử dụng dưới cùng key; bản ciphertext cũ hợp lệ vẫn có thể bị phát lại nếu thiếu trạng thái nghiệp vụ.
+**AES-GCM does not inherently prevent replay.** It protects confidentiality and integrity of a ciphertext under a DEK, nonce, and AAD. Nonces must never repeat under the same key, yet an unmodified old ciphertext can still be replayed unless business state rejects it.
 
-### 3.2. DES, 3DES và các khóa legacy
+### 3.2. DES, 3DES, and Legacy Keys
 
-Một hệ thống cũ có thể báo:
+A legacy system might report:
 
 ```text
 DES key length: 64 bit
 ```
 
-DES có **56 bit khóa hữu hiệu**, còn một số bit được dùng cho parity. Vì vậy nhìn vào 64 bit byte biểu diễn mà kết luận độ mạnh 64 bit là sai.
+DES has **56 effective key bits**, with remaining bits serving as parity. Reading a 64-bit byte representation as 64-bit strength is incorrect.
 
-Tương tự, 3DES/TDEA có kích thước vật liệu khóa và độ mạnh hữu hiệu phụ thuộc lựa chọn keying option và ràng buộc an toàn. Đây là nhóm thuật toán legacy bị hạn chế/không nên chọn cho thiết kế mới theo chính sách hiện đại.
+Likewise, 3DES/TDEA key-material size and effective strength depend on keying options and security limits. These legacy algorithms are restricted or disallowed for new designs under modern policies.
 
-Trong inventory nên ghi:
+In inventory, record:
 
 ```text
-algorithm = DES hoặc TDEA
+algorithm = DES or TDEA
 keyType = symmetric
 status = LEGACY_REMEDIATION
 policyDecision = REPLACE
 ```
 
-Cụ thể cho mỗi hệ thống, việc di chuyển phải xét khả năng giải mã ciphertext lịch sử, khả năng backup và yêu cầu tuân thủ. Không tự xóa khóa legacy đang cần cho dữ liệu chưa di chuyển.
+Migration must account for decrypting historical ciphertexts, backups, and compliance rules—never blindly delete legacy keys still needed for unmigrated data.
 
-### 3.3. Khóa RSA
+### 3.3. RSA Keys
 
-Đối với RSA, trường phổ biến là **modulus bit length**, ví dụ:
+For RSA, the standard metric is **modulus bit length**, e.g.:
 
 ```text
 RSA modulusBits = 2048
@@ -204,9 +204,9 @@ RSA modulusBits = 3072
 RSA modulusBits = 4096
 ```
 
-Độ dài RSA modulus không phải số bit entropy của private key và không ánh xạ 1:1 sang độ mạnh của AES. Theo các mốc so sánh thường dùng, RSA-2048 xấp xỉ 112-bit security; RSA-3072 khoảng 128-bit security. RSA-4096 nằm giữa các mốc chuẩn và **không mặc nhiên được gọi là 192-bit security**.
+RSA modulus length is neither private-key entropy nor 1:1 comparable with AES strength. Under standard benchmarks, RSA-2048 provides ~112-bit security and RSA-3072 provides ~128-bit security. RSA-4096 sits between standard levels and **should not casually be labeled 192-bit security**.
 
-Trong key inventory, nên lưu:
+In key inventory, store:
 
 ```yaml
 algorithm: RSA
@@ -218,50 +218,50 @@ signatureScheme: RSASSA-PSS
 hash: SHA-256
 ```
 
-Đây chỉ là ví dụ metadata. Với RSA, **kích thước modulus thôi chưa đủ**: cần đánh giá padding, hash, exponent hợp lệ, nguồn tạo khóa, khả năng export private key và cơ chế key usage.
+This is illustrative metadata. For RSA, **modulus size alone is insufficient**: evaluate padding, hash, valid exponent, key generation origin, private-key exportability, and key usage controls.
 
-Cần phân biệt:
+Distinguish:
 
-- **RSA-PSS** phục vụ chữ ký.
-- **RSA-OAEP** phục vụ mã hóa/transport vật liệu khóa nhỏ.
-- **RSA raw/NoPadding** không phù hợp cho các thiết kế bảo mật thông thường.
-- **PKCS#1 v1.5** tồn tại vì tương thích legacy và cần đánh giá rủi ro/chuẩn áp dụng.
+- **RSA-PSS** for digital signatures.
+- **RSA-OAEP** for encryption / small key-material transport.
+- **RSA raw/NoPadding** is unsuitable for general-purpose secure designs.
+- **PKCS#1 v1.5** exists for legacy compatibility and requires risk/standard evaluation.
 
-Một khóa RSA 3072 bit **không tự bảo đảm** hệ thống an toàn nếu ứng dụng dùng padding sai, public key không xác thực hoặc private key được commit trong source.
+A 3072-bit RSA key **does not secure** a system if the app uses broken padding, trusts unauthenticated public keys, or commits the private key to source control.
 
-### 3.4. ECC, ECDSA và ECDH
+### 3.4. ECC, ECDSA, and ECDH
 
-Một khóa đường cong elliptic có thể được mô tả bằng tên **nhóm/curve** thay vì một số bit đơn lẻ:
+Elliptic-curve keys are best described by **group/curve name** rather than a single integer bit count:
 
-| Tên nhóm | Thông số gần đúng | Security strength cổ điển |
+| Group Name | Approximate Parameter | Classical Security Strength |
 |---|---|---|
-| `secp256r1` / P-256 | Nhóm EC khoảng 256 bit | Khoảng 128 bit |
-| `secp384r1` / P-384 | Nhóm EC khoảng 384 bit | Khoảng 192 bit |
-| `secp521r1` / P-521 | Nhóm EC khoảng 521 bit | Khoảng 256 bit |
-| Ed25519 | EdDSA parameter set | Khoảng 128 bit |
-| X25519 | X25519 key agreement parameter set | Khoảng 128 bit |
+| `secp256r1` / P-256 | ~256-bit EC group | ~128 bits |
+| `secp384r1` / P-384 | ~384-bit EC group | ~192 bits |
+| `secp521r1` / P-521 | ~521-bit EC group | ~256 bits |
+| Ed25519 | EdDSA parameter set | ~128 bits |
+| X25519 | X25519 key-agreement parameter set | ~128 bits |
 
-**ECC key size không phải file size.** EC public key có thể lưu nén/không nén, bọc SPKI hoặc chứng thư; dung lượng serialized rất khác.
+**ECC key size is not file size.** EC public keys can be stored compressed/uncompressed or wrapped in SPKI or certificates, producing very different byte sizes.
 
-Đừng viết chính sách kiểu:
+Avoid policies like:
 
 ```text
 if keyLengthBits >= 256:
     allowEveryAlgorithm()
 ```
 
-Vì `RSA-256` không có ý nghĩa tương đương `AES-256`; `P-256` và `RSA-256` cũng khác hẳn. Phải đánh giá theo **algorithm family + named parameter set**.
+because `RSA-256` is nowhere near `AES-256`, and `P-256` differs completely from `RSA-256`. Evaluate **algorithm family + named parameter set**.
 
-### 3.5. Ed25519 và X25519
+### 3.5. Ed25519 and X25519
 
-Tên `Ed25519` hoặc `X25519` chứa con số **không được hiểu đơn giản là khóa 25519 bit**. Chúng là tên cơ chế với thông số đã định nghĩa.
+The numbers in `Ed25519` and `X25519` **must never be read as 25519-bit keys**. They are scheme names tied to defined parameters.
 
-- **Ed25519:** thuật toán chữ ký số dựa trên EdDSA.
-- **X25519:** cơ chế thỏa thuận khóa kiểu Montgomery ECDH.
+- **Ed25519:** EdDSA-based digital signature algorithm.
+- **X25519:** Montgomery-curve ECDH key-agreement scheme.
 
-Hai tên này không thể hoán đổi chỉ vì đều liên quan Curve25519. Một key pair dùng cho ký không nên mặc nhiên dùng cho thỏa thuận khóa.
+They are not interchangeable merely because both relate to Curve25519. A keypair intended for signing should not casually be used for key agreement.
 
-Inventory nên ghi:
+Inventory should record:
 
 ```text
 algorithm = Ed25519
@@ -269,7 +269,7 @@ keyPurpose = DIGITAL_SIGNATURE
 parameterSet = Ed25519
 ```
 
-hoặc:
+or:
 
 ```text
 algorithm = X25519
@@ -277,115 +277,115 @@ keyPurpose = KEY_AGREEMENT
 parameterSet = X25519
 ```
 
-**Không tự lấy kích thước của PEM/DER của Ed25519 rồi báo là key length thực sự.**
+**Never measure an Ed25519 PEM/DER file size and report it as the true key length.**
 
-### 3.6. HMAC: key length khác digest/tag length
+### 3.6. HMAC: Key Length Differs from Digest and Tag Length
 
-Một HMAC-SHA-256 có ba thông số dễ nhầm:
+HMAC-SHA-256 involves three easily confused lengths:
 
 ```text
 algorithm = HmacSHA256
-keyLengthBits = 256         # ví dụ dùng HMAC key ngẫu nhiên 32 byte
-hashOutputBits = 256       # SHA-256 digest 32 byte
-transmittedTagBits = 256   # toàn bộ tag 32 byte, nếu giao thức dùng full tag
+keyLengthBits = 256         # e.g., random 32-byte HMAC key
+hashOutputBits = 256        # 32-byte SHA-256 digest
+transmittedTagBits = 256    # full 32-byte tag, if protocol sends full tag
 ```
 
-HMAC cho phép khóa có độ dài khác nhau theo cơ chế chuẩn hóa khóa. Trong nhiều ứng dụng, **HMAC key ngẫu nhiên 256 bit** là một lựa chọn rõ ràng; không nên dùng một password ngắn rồi đệm thành 32 byte và gọi nó là khóa 256-bit mạnh.
+HMAC accepts keys of various lengths per its key-normalization rules. In many applications, a **random 256-bit HMAC key** is a clean choice; never pad a short password to 32 bytes and call it a strong 256-bit key.
 
-Một giao thức có thể rút ngắn HMAC tag theo chuẩn và chính sách, nhưng key length và tag length vẫn là **hai thuộc tính riêng**. Một tag quá ngắn có thể làm tăng khả năng giả mạo, dù secret key dài.
+Protocols may truncate HMAC tags within standard and policy bounds, yet key length and tag length remain **two separate attributes**. An overly short tag weakens forgery resistance even with a long secret key.
 
-### 3.7. DH/finite-field và key establishment
+### 3.7. Finite-Field DH and Key Establishment
 
-Với finite-field Diffie–Hellman, cần ghi nhóm được dùng và kích thước modulus, đồng thời chú ý bậc nhóm và các tham số. Một trường `dhKeyBits` đơn lẻ không đủ để đánh giá độ mạnh.
+For finite-field Diffie–Hellman, record the group and modulus size along with subgroup order and domain parameters; a lone `dhKeyBits` integer is insufficient to assess strength.
 
-Với ECDH/X25519, ghi **named group** và xác thực đúng key share, không tự kết luận bằng độ dài public key được serialize. Sự an toàn của key establishment còn phụ thuộc xác thực peer, transcript binding, freshness, replay policy và KDF.
+For ECDH/X25519, record the **named group** and validate key shares properly rather than trusting serialized public-key length. Key-establishment security also depends on peer authentication, transcript binding, freshness, replay protection, and KDF.
 
-### 3.8. Mật mã hậu lượng tử: tên parameter set không phải key length
+### 3.8. Post-Quantum Cryptography: Parameter Set Names Are Not Key Lengths
 
-Các thuật toán hậu lượng tử có kích thước **public key**, **private key**, **ciphertext/signature** rất khác với RSA/ECC. Ví dụ các họ chuẩn hóa như **ML-KEM** (FIPS 203) và **ML-DSA** (FIPS 204) dùng những parameter set và mức security category riêng.
+Post-quantum algorithms have **public key**, **private key**, and **ciphertext/signature** sizes very different from RSA/ECC. Standardized families like **ML-KEM** (FIPS 203) and **ML-DSA** (FIPS 204) define named parameter sets and security categories.
 
-**Đừng đọc một con số trong tên parameter set rồi coi nó là số bit private key hoặc security strength.** Với PQC, inventory cần lưu:
+**Never read a number inside a parameter set name as the private key bit count or exact security strength.** For PQC, inventory should capture:
 
-- Algorithm chuẩn, parameter set và phiên bản.
-- Loại key: public/private/seed hoặc key handle.
-- Kích thước serialized (nếu cần theo dõi), **tách khỏi security category**.
-- Purpose và điều kiện sử dụng; hình thức hybrid nếu có.
-- Provider/firmware hỗ trợ và cryptoperiod/policy migration.
+- Standard algorithm, parameter set, and version.
+- Key kind: public/private/seed or key handle.
+- Serialized sizes (if tracked), **kept separate from security category**.
+- Purpose and usage constraints; hybrid composition if applicable.
+- Supporting provider/firmware and cryptoperiod/migration policy.
 
-Đánh giá security strength hậu lượng tử **không đơn giản thay bằng bảng AES/RSA/ECC cổ điển**. Theo chính sách chuyển đổi, cần tham chiếu tiêu chuẩn và hướng dẫn đang có hiệu lực tại thời điểm đánh giá.
-
----
-
-## 4. Độ dài khóa và độ mạnh bảo mật: cách đưa vào policy
-
-### 4.1. Bảng phân loại thực hành
-
-Một tổ chức có thể chọn các mức yêu cầu ví dụ:
-
-| Tier | Mục tiêu minh họa | Thuật toán phù hợp trong một số bối cảnh |
-|---|---|---|
-| **Baseline hiện đại** | Xấp xỉ 128-bit classical security | AES-128; RSA-3072; P-256; Ed25519/X25519 khi phù hợp |
-| **Dữ liệu giá trị cao/giữ dài** | Có thể yêu cầu mức cao hơn theo chính sách | AES-256, EC group mạnh hơn hoặc phương án PQC/hybrid theo threat model |
-| **Legacy cần di chuyển** | Thấp hơn mức chấp nhận hoặc bị loại theo chính sách | RSA-1024, DES, nhiều cấu hình 3DES, thuật toán không còn phù hợp |
-| **Unknown/unverified** | Chưa biết kích thước, thuật toán hoặc nguồn | Cần thu thập/đối soát trước khi chứng nhận compliance |
-
-Đây là **bảng minh họa**, không phải bảng cho phép tự động cho mọi ngành, mọi luật và mọi thời điểm. Tổ chức phải chọn policy theo tiêu chuẩn, thời hạn bảo vệ, môi trường vận hành, threat model, chứng nhận và thuật toán được phép.
-
-### 4.2. Vì sao RSA-2048 không luôn bị cấm tức thì?
-
-Một số chính sách có giai đoạn chuyển tiếp hoặc cho phép legacy verification/decryption với điều kiện riêng. Phân biệt:
-
-- Tạo khóa mới.
-- Ký/mã hóa dữ liệu mới.
-- Xác minh chữ ký lịch sử.
-- Giải mã ciphertext cũ.
-- Lưu trữ hoặc hủy khóa theo retention.
-
-**Không nên lấy một ngưỡng đơn giản rồi tự động xóa tất cả RSA-2048**. Cần phân tích hệ thống phụ thuộc, thời gian giữ chứng cứ, loại thao tác được phép và kế hoạch nâng cấp.
-
-### 4.3. Không thay key length mà bỏ mode và context
-
-AES-256-CBC không có đặc tính authenticated encryption giống AES-256-GCM chỉ vì cả hai có khóa 256 bit. Tương tự:
-
-- RSA-3072 ký bằng một giao thức lỗi vẫn có rủi ro.
-- HMAC-SHA-256 với key 256 bit vẫn bị replay nếu không có nonce/operation state.
-- P-256 ECDH không xác thực có thể bị MITM.
-- AES-GCM 256 bit vẫn hỏng nếu dùng lại nonce dưới cùng key.
-
-**Key size là một trường kiểm kê, không phải bản đánh giá an toàn toàn diện.**
+Post-quantum security strength **cannot simply be swapped into classical AES/RSA/ECC tables**. Follow active standards and transition guidance in force at evaluation time.
 
 ---
 
-## 5. Những trường metadata cần có trong key inventory
+## 4. Key Length and Security Strength: Embedding into Policy
 
-### 5.1. Tập trường tối thiểu
+### 4.1. Practical Tiering Table
 
-Một bản ghi inventory có thể có:
+An organization may adopt illustrative policy tiers such as:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Tier | Illustrative Target | Contextually Suitable Algorithms |
 |---|---|---|
-| `keyId` | `orders-dek-v7` | ID duy nhất trong phạm vi hệ thống. |
-| `keyVersion` | `7` | Phiên bản vật liệu, phân biệt với alias. |
-| `algorithm` | `AES`, `RSA`, `Ed25519` | Primitive chính. |
-| `parameterSet` | `AES-256`, `secp256r1`, `ML-KEM-768` | Nhóm/tham số cụ thể, khi áp dụng. |
-| `keyType` | `SYMMETRIC`, `PUBLIC`, `PRIVATE` | Loại vật liệu/handle. |
-| `lengthKind` | `SYMMETRIC_KEY_BITS`, `RSA_MODULUS_BITS` | **Đang đo kích thước gì**. |
-| `keyLengthBits` | `256`, `3072` | Giá trị số có đơn vị bit, nếu có ý nghĩa. |
-| `securityStrengthBits` | `128` | Ước lượng **theo policy và thuật toán**; không copy từ key length. |
-| `keyPurpose` | `ENCRYPT`, `SIGN`, `HMAC`, `WRAP` | Mục đích sử dụng. |
-| `keyOrigin` | `KMS_GENERATED`, `HSM_GENERATED`, `IMPORTED` | Nguồn tạo/nhập khóa. |
-| `exportPolicy` | `NON_EXPORTABLE` | Có thể xuất raw material hay không. |
-| `owner` | `orders-team` | Đơn vị chịu trách nhiệm. |
-| `tenant/environment` | `tenant-42`, `prod` | Ranh giới sử dụng. |
-| `lifecycleState` | `ACTIVE`, `DISABLED`, `DESTROY_PENDING` | Trạng thái vòng đời. |
-| `createdAt`, `rotateBy` | UTC ISO 8601 | Thời điểm sinh và lịch rotation. |
-| `sourceRef` | KMS key ARN/URI hoặc handle | Tham chiếu metadata; **không chứa raw key**. |
-| `policyVersion` | `crypto-policy-2026-v3` | Quy tắc đã đánh giá. |
-| `lastVerifiedAt` | UTC ISO 8601 | Lần kiểm tra gần nhất. |
+| **Modern baseline** | ~128-bit classical security | AES-128; RSA-3072; P-256; Ed25519/X25519 where appropriate |
+| **High-value / long-lived data** | Higher margins per policy | AES-256, stronger EC groups, or PQC/hybrid per threat model |
+| **Legacy needing migration** | Below baseline or deprecated by policy | RSA-1024, DES, many 3DES configs, disallowed algorithms |
+| **Unknown/unverified** | Missing size, algorithm, or origin | Must collect/reconcile before asserting compliance |
 
-Không phải trường nào cũng áp dụng mọi khóa. Ví dụ một Ed25519 key có tên parameter set nhưng không nhất thiết có một integer modulus bit length như RSA. Đối với HSM key, đôi khi nhà cung cấp báo `keySizeBits` theo định nghĩa riêng; cần chuẩn hóa bằng metadata gốc và kiểu độ dài.
+This is an **illustrative table**, not an automatic approval list across all industries, laws, or timeframes. Policies must reflect standards, protection lifetimes, operating environments, threat models, certifications, and permitted algorithms.
 
-### 5.2. Ví dụ record JSON
+### 4.2. Why Isn't RSA-2048 Always Banned Immediately?
+
+Policies often include transition windows or permit legacy verification/decryption under explicit constraints. Distinguish:
+
+- Generating new keys.
+- Signing/encrypting new data.
+- Verifying historical signatures.
+- Decrypting old ciphertexts.
+- Retaining or destroying keys per retention rules.
+
+**Never take a simple threshold and auto-delete all RSA-2048 keys.** Analyze dependent systems, evidence retention lifetimes, allowed operations, and upgrade schedules.
+
+### 4.3. Never Upgrade Key Length While Ignoring Mode and Context
+
+AES-256-CBC does not gain authenticated encryption just because it shares a 256-bit key with AES-256-GCM. Similarly:
+
+- RSA-3072 signing inside a flawed protocol remains vulnerable.
+- HMAC-SHA-256 with a 256-bit key remains replayable without nonces or state.
+- Unauthenticated P-256 ECDH remains vulnerable to MITM.
+- 256-bit AES-GCM still breaks completely if a nonce is reused under the same key.
+
+**Key size is one inventory attribute, not a comprehensive security evaluation.**
+
+---
+
+## 5. Metadata Fields Needed in a Key Inventory
+
+### 5.1. Minimum Field Set
+
+An inventory record can include:
+
+| Field | Example | Meaning |
+|---|---|---|
+| `keyId` | `orders-dek-v7` | Unique ID within system scope. |
+| `keyVersion` | `7` | Material version, distinct from alias. |
+| `algorithm` | `AES`, `RSA`, `Ed25519` | Primary primitive. |
+| `parameterSet` | `AES-256`, `secp256r1`, `ML-KEM-768` | Specific group/parameter set where applicable. |
+| `keyType` | `SYMMETRIC`, `PUBLIC`, `PRIVATE` | Material/handle kind. |
+| `lengthKind` | `SYMMETRIC_KEY_BITS`, `RSA_MODULUS_BITS` | **What the measurement represents**. |
+| `keyLengthBits` | `256`, `3072` | Numeric value in bits, where meaningful. |
+| `securityStrengthBits` | `128` | Estimated **per policy and algorithm**; never copied blindly from key length. |
+| `keyPurpose` | `ENCRYPT`, `SIGN`, `HMAC`, `WRAP` | Approved usage purpose. |
+| `keyOrigin` | `KMS_GENERATED`, `HSM_GENERATED`, `IMPORTED` | Generation/import provenance. |
+| `exportPolicy` | `NON_EXPORTABLE` | Whether raw material can leave boundary. |
+| `owner` | `orders-team` | Accountable unit. |
+| `tenant/environment` | `tenant-42`, `prod` | Usage boundary. |
+| `lifecycleState` | `ACTIVE`, `DISABLED`, `DESTROY_PENDING` | Lifecycle state. |
+| `createdAt`, `rotateBy` | UTC ISO 8601 | Creation time and rotation deadline. |
+| `sourceRef` | KMS key ARN/URI or handle | Metadata reference; **never contains raw key**. |
+| `policyVersion` | `crypto-policy-2026-v3` | Evaluated policy version. |
+| `lastVerifiedAt` | UTC ISO 8601 | Most recent verification timestamp. |
+
+Not every field applies to every key. An Ed25519 key carries a parameter set name rather than an RSA-style integer modulus length. Some HSMs report `keySizeBits` under vendor conventions; normalize against raw metadata and `lengthKind`.
+
+### 5.2. Example JSON Record
 
 ```json
 {
@@ -412,13 +412,13 @@ Không phải trường nào cũng áp dụng mọi khóa. Ví dụ một Ed2551
 }
 ```
 
-Đây là **record minh họa**, không phải key thực hoặc định dạng API của một nhà cung cấp KMS. Giá trị `securityStrengthBits=128` là mức quy đổi **ước lượng** cho RSA-3072 trong ngữ cảnh cổ điển; có thể cần thêm policy, thuật toán ký và các điều kiện khác để đưa ra compliance decision.
+This is an **illustrative record**, not a real key or vendor KMS API schema. `securityStrengthBits=128` reflects an **approximate** classical equivalence for RSA-3072; compliance decisions require additional policy, signing scheme, and operational checks.
 
-### 5.3. Không lưu raw key trong inventory
+### 5.3. Never Store Raw Keys in the Inventory
 
-**Inventory là sổ quản lý metadata, không phải một bản sao kho bí mật.**
+**Inventory is a metadata catalog, not a duplicate secret store.**
 
-Không lưu những trường sau vào bảng tra cứu thông thường:
+Never store these fields in general lookup tables:
 
 ```text
 privateKeyPem
@@ -429,92 +429,92 @@ hmacSecret
 recoverySeed
 ```
 
-Thậm chí raw public key đôi khi có thể được lưu theo yêu cầu, nhưng cần kiểm soát nguồn, integrity, trust mapping và rủi ro lộ metadata. Để theo dõi khóa, thường dùng **key ID, fingerprint công khai, resource ARN/URI hoặc HSM object handle**.
+Even raw public keys, if stored where required, need source validation, integrity, trust mapping, and metadata-leakage controls. For tracking keys, stick to **key IDs, public fingerprints, resource ARNs/URIs, or HSM object handles**.
 
-### 5.4. Key ID và alias không phải key material
+### 5.4. Key ID and Alias Are Not Key Material
 
-Một alias kiểu:
+An alias such as:
 
 ```text
 alias/orders-data-prod
 ```
 
-có thể trỏ từ key version `v3` sang `v4` sau rotation. Inventory cần lưu **key version bất biến** để biết ciphertext hoặc chữ ký lịch sử thực sự phụ thuộc vào vật liệu nào.
+can repoint from key version `v3` to `v4` upon rotation. Inventory must track **immutable key versions** to know which material historical ciphertexts or signatures actually depend on.
 
-Một số KMS hỗ trợ automatic rotation nhưng không thay mọi bản DEK đã wrap bên ngoài; không được suy ra mọi dữ liệu đã chuyển khóa chỉ từ alias mới.
+Some KMSes support automatic rotation without rewrapping externally stored DEKs; never assume all data migrated just because an alias moved.
 
 ---
 
-## 6. Nguồn sự thật về key length
+## 6. Sources of Truth for Key Length
 
-### 6.1. KMS/HSM metadata
+### 6.1. KMS/HSM Metadata
 
-Nếu khóa được quản lý trong KMS/HSM:
+When keys live in a KMS/HSM:
 
-1. Truy vấn metadata qua API **read-only** với quyền tối thiểu.
-2. Lưu `algorithm`, `keySpec`, `keyUsage`, `keyState`, `origin`, `keyId/version` và các trường kích thước mà API hỗ trợ.
-3. Chuẩn hóa thành `lengthKind` và `keyLengthBits` khi có định nghĩa rõ.
-4. Lưu nguồn, thời điểm truy vấn và `policyVersion`.
-5. Không gọi `Decrypt`, `ExportKey` hoặc ghi raw key vào inventory chỉ để biết độ dài.
+1. Query metadata via **read-only** APIs under least privilege.
+2. Record `algorithm`, `keySpec`, `keyUsage`, `keyState`, `origin`, `keyId/version`, and supported size fields.
+3. Normalize into `lengthKind` and `keyLengthBits` where well-defined.
+4. Record source, query timestamp, and `policyVersion`.
+5. Never call `Decrypt`, `ExportKey`, or copy raw keys into inventory just to measure size.
 
-**Không phải mọi KMS cung cấp API/field giống nhau.** Một symmetric key có thể được biểu diễn bằng `SYMMETRIC_DEFAULT` hoặc tên spec khác thay vì literal `256`. Khi đó mapping phải dựa trên **tài liệu provider**, không đoán từ tên tùy tiện.
+**KMS APIs and fields vary widely.** Symmetric keys might appear as `SYMMETRIC_DEFAULT` or a vendor spec rather than literal `256`. Map specs strictly from **provider documentation**, never guesswork.
 
-Một non-exportable private key vẫn có thể kiểm tra thông số/metadata mà không đưa private key ra khỏi HSM.
+Non-exportable private keys can still have their parameters and metadata inspected without ever leaving the HSM.
 
-### 6.2. Public key metadata
+### 6.2. Public Key Metadata
 
-Với RSA public key, modulus bit length có thể được kiểm tra bằng JCA:
+For RSA public keys, JCA exposes modulus bit length directly:
 
 ```java
-RSAPublicKey pub = ...; // Public key đã lấy và xác thực
+RSAPublicKey pub = ...; // Retrieved and verified public key
 int modulusBits = pub.getModulus().bitLength();
 ```
 
-Đây là thông tin công khai của thuật toán, không yêu cầu private key. Tuy nhiên, **chỉ đọc bitLength không xác minh trust chain hoặc quyền sử dụng**.
+This is public algorithm metadata and needs no private key. Still, **reading `bitLength` alone does not verify trust chains or usage rights**.
 
-Với EC, có thể kiểm tra nhóm/thông số được provider hỗ trợ:
+For EC, inspect the provider-supported group/parameters:
 
 ```java
 ECPublicKey pub = ...;
 int orderBits = pub.getParams().getOrder().bitLength();
 ```
 
-Điều này chỉ phản ánh một thông số của nhóm. Đối với chính sách, cần lưu **tên nhóm/curve đáng tin**, đánh giá có thuộc danh sách cho phép hay không, và xác thực nguồn public key.
+This shows only one group parameter. Policy enforcement must store the **trusted curve/group name**, verify it against the allowlist, and authenticate the public key's origin.
 
-### 6.3. Có cần gọi `SecretKey.getEncoded()`?
+### 6.3. Should You Call `SecretKey.getEncoded()`?
 
-Trong Java, `SecretKey.getEncoded()` có thể trả raw bytes của khóa nếu provider cho phép. Một số key ở HSM/KMS hoặc provider an toàn có thể trả `null`, vì khóa **không được xuất**.
+In Java, `SecretKey.getEncoded()` can return raw key bytes if the provider allows it. HSM/KMS-backed or hardened providers return `null` because the key is **non-exportable**.
 
-**Không dùng việc đọc/xuất raw secret như đường kiểm kê mặc định.** Nó tạo thêm bản sao nhạy cảm trong heap, crash dump hoặc log, và có thể vi phạm export policy.
+**Never use raw secret extraction as a default inventory method.** It puts sensitive copies onto the heap, into crash dumps or logs, and can violate export policies.
 
-Với symmetric keys:
+For symmetric keys:
 
-- Lúc tạo khóa, ghi **kích thước đã yêu cầu** và metadata đã được provider xác nhận.
-- Với KMS/HSM, lấy size từ **key spec metadata**.
-- Đối với key nhập từ ngoài, cần kiểm tra metadata/formats ngay trong quy trình import được phép.
-- Nếu không xác minh được, đặt `sizeVerificationState=UNKNOWN`, không bịa một giá trị chỉ từ thuật toán.
+- At creation, log the **requested size** and provider-confirmed metadata.
+- In KMS/HSM, read sizes from **key spec metadata**.
+- For externally imported keys, validate metadata/formats inside the authorized import workflow.
+- If unverifiable, set `sizeVerificationState=UNKNOWN`—never guess from the algorithm name.
 
-### 6.4. Chứng thư X.509 có đủ để đo độ mạnh không?
+### 6.4. Is an X.509 Certificate Enough to Measure Strength?
 
-Chứng thư chứa public key và metadata hữu ích. Nhưng:
+Certificates hold public keys and useful metadata, yet:
 
-- Public key phải được xác thực qua chain/trust policy.
-- Key usage và mục đích certificate phải phù hợp.
-- Độ dài RSA hoặc EC group chỉ là một phần.
-- Chữ ký của CA và chính sách thu hồi/thời hạn cũng ảnh hưởng độ tin cậy.
-- Một chứng thư có khóa đủ dài **không tự chứng minh** private key đang được bảo vệ tốt trong HSM.
+- Public keys must be validated via chain and trust policy.
+- Key usage and certificate purpose must align.
+- RSA length or EC curve is only one factor.
+- CA signatures, revocation status, and validity periods also affect trust.
+- A certificate with a long key **does not prove** the private key is safely protected in an HSM.
 
 ---
 
-## 7. Java 17: Minh họa thu thập key-length metadata an toàn
+## 7. Java 17: Safely Collecting Key-Length Metadata
 
-Code sau dùng JCA Java 17 để **sinh khóa cho demo** và thu thập thông số:
+The code below uses Java 17 JCA to **generate demo keys** and collect parameters:
 
-- AES-256 bằng `KeyGenerator`, ghi kích thước **đã yêu cầu**.
-- RSA-3072 bằng `KeyPairGenerator`, đọc **modulus bit length** của public key.
-- ECDSA P-256 bằng `KeyPairGenerator` với `ECGenParameterSpec`, đọc **group order bit length**.
-- Ed25519 bằng JCA, ghi **tên parameter set** thay vì cố suy ra độ mạnh từ số byte PEM.
-- Không in/serialize/ghi raw secret key hay private key.
+- AES-256 via `KeyGenerator`, recording the **requested size**.
+- RSA-3072 via `KeyPairGenerator`, reading the public key's **modulus bit length**.
+- ECDSA P-256 via `KeyPairGenerator` with `ECGenParameterSpec`, reading **group order bit length**.
+- Ed25519 via JCA, recording the **named parameter set** rather than estimating strength from PEM byte count.
+- Never prints, serializes, or logs raw secret keys or private keys.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -537,7 +537,7 @@ public final class KeyLengthInventoryDemo {
     public static void main(String[] args)
             throws GeneralSecurityException {
 
-        // 1. Symmetric key: thông tin từ cấu hình tạo khóa.
+        // 1. Symmetric key: size comes from key-generation configuration.
         KeyGenerator aesGenerator = KeyGenerator.getInstance("AES");
         int requestedAesBits = 256;
         aesGenerator.init(requestedAesBits, RNG);
@@ -546,9 +546,9 @@ public final class KeyLengthInventoryDemo {
         System.out.println(
                 "AES algorithm=" + aesDek.getAlgorithm()
                 + ", requestedKeyBits=" + requestedAesBits);
-        // Không gọi aesDek.getEncoded() chỉ để in key material.
+        // Never call aesDek.getEncoded() just to print key material.
 
-        // 2. RSA: modulus bit length lấy qua PUBLIC key.
+        // 2. RSA: modulus bit length read from PUBLIC key.
         KeyPairGenerator rsaGen = KeyPairGenerator.getInstance("RSA");
         rsaGen.initialize(3072, RNG);
         KeyPair rsaPair = rsaGen.generateKeyPair();
@@ -567,7 +567,7 @@ public final class KeyLengthInventoryDemo {
         System.out.println("EC group=secp256r1, orderBits="
                 + ecPublic.getParams().getOrder().bitLength());
 
-        // 4. Ed25519: ghi đúng named parameter set.
+        // 4. Ed25519: record exact named parameter set.
         KeyPairGenerator edGen =
                 KeyPairGenerator.getInstance("Ed25519");
         KeyPair edPair = edGen.generateKeyPair();
@@ -580,7 +580,7 @@ public final class KeyLengthInventoryDemo {
 }
 ```
 
-### 7.1. Kết quả kỳ vọng
+### 7.1. Expected Output
 
 ```text
 AES algorithm=AES, requestedKeyBits=256
@@ -589,52 +589,52 @@ EC group=secp256r1, orderBits=256
 EdDSA parameterSet=Ed25519
 ```
 
-Các dòng trên là **kết quả kỳ vọng trên Java 17 với provider hỗ trợ đầy đủ**; không tuyên bố chương trình đã được thực thi hay kiểm thử production.
+These lines are **expected output on Java 17 with full provider support**; they do not claim production execution or testing.
 
-### 7.2. Những gì code chứng minh
+### 7.2. What the Code Demonstrates
 
-- `AES` cần có thông số số bit khi khởi tạo; inventory không bắt buộc phải xuất raw key để lấy giá trị đó.
-- `RSA` public modulus cho biết kích thước modulus.
-- Với `EC`, phải giữ tên nhóm và không đồng nhất order bits với `securityStrengthBits`.
-- `Ed25519` là tên thuật toán/parameter set; không tính key bits từ PEM length.
+- `AES` requires bit length at initialization; inventory does not need to export raw keys to retrieve it.
+- `RSA` public modulus reports modulus size.
+- For `EC`, retain the curve name and never equate order bits with `securityStrengthBits`.
+- `Ed25519` is an algorithm/parameter-set name; do not measure key bits from PEM length.
 
-### 7.3. Giới hạn của ví dụ
+### 7.3. Example Limitations
 
-- Các khóa được sinh **trong JVM**, chưa ở KMS/HSM; demo không mô tả non-exportable key.
-- Giá trị `requestedAesBits` phản ánh cấu hình yêu cầu; trong production cần **xác nhận trạng thái thành công và metadata nguồn** chứ không tin một string trong database.
-- Code không đánh giá chứng thư, key usage, cryptoperiod, IAM, security strength, PQC hoặc thuật toán bị cấm.
-- Code không lưu inventory database, không có schema validation, pagination, deduplication và reconciliation.
-- Không có rotation, key wrapping, audit KMS hoặc lifecycle event.
-- Không có yêu cầu thử `getEncoded()` cho private/secret key. **Đừng bổ sung bước xuất khóa để kiểm kê**.
-- Java provider phải hỗ trợ RSA, EC P-256 và Ed25519 trên runtime đang dùng.
-- Với HSM-backed JCA, các đối tượng key có thể là opaque handles; API lấy metadata sẽ phụ thuộc provider.
+- Keys are generated **in-JVM**, not in KMS/HSM; the demo does not model non-exportable keys.
+- `requestedAesBits` reflects requested config; production must **confirm creation success and authoritative metadata**, not trust an unverified database string.
+- The code omits certificates, key usage, cryptoperiods, IAM, security strength, PQC, and banned algorithms.
+- It omits inventory DB persistence, schema validation, pagination, deduplication, and reconciliation.
+- No rotation, key wrapping, KMS auditing, or lifecycle events.
+- Never attempts `getEncoded()` on private/secret keys. **Do not add key extraction steps for inventory.**
+- Runtime JCA providers must support RSA, EC P-256, and Ed25519.
+- With HSM-backed JCA, key objects may be opaque handles whose metadata APIs are vendor-specific.
 
-**Mẫu tốt:** kiểm kê **metadata của khóa** và nguồn chính sách, không kiểm kê **byte bí mật của khóa**.
+**Good pattern:** inventory **key metadata** and policy sources, never **secret key bytes**.
 
 ---
 
-## 8. Policy engine: đánh giá key length theo ngữ cảnh
+## 8. Policy Engine: Evaluating Key Length in Context
 
-### 8.1. Tại sao quy tắc `if length < 256` là sai?
+### 8.1. Why `if length < 256` Is Wrong
 
-Giả sử một policy engine có:
+Suppose a policy engine checks:
 
 ```text
 reject if keyLengthBits < 256
 ```
 
-Lỗi:
+Flaws:
 
-- Không nhận ra RSA-2048 (độ dài > 256 nhưng security strength chỉ ~112).
-- Không phân biệt HMAC key bits và HMAC tag bits.
-- Không hiểu Ed25519/X25519 qua named parameter set.
-- Không đánh giá thuật toán legacy.
-- Không tính được security category của PQC.
-- Không xác định khóa được dùng để **sign mới**, **verify lịch sử**, **encrypt**, hay **decrypt cũ**.
+- Misses RSA-2048 (length > 256 yet classical security strength is only ~112).
+- Fails to separate HMAC key bits from HMAC tag bits.
+- Misses Ed25519/X25519 identified by named parameter sets.
+- Fails to flag legacy algorithms properly.
+- Cannot handle PQC security categories.
+- Ignores whether the key is used to **sign new data**, **verify historical data**, **encrypt**, or **decrypt legacy records**.
 
-### 8.2. Quy tắc đúng phải theo thuật toán, mục đích và thời gian
+### 8.2. Rules Must Depend on Algorithm, Purpose, and Time
 
-Minh họa cấu hình logic:
+Illustrative policy configuration:
 
 ```yaml
 policyId: crypto-inventory-example-v1
@@ -654,45 +654,45 @@ purpose:
     requireExplicitException: true
 ```
 
-Đây chỉ là **policy minh họa cho bài học**, không phải cấu hình tiêu chuẩn/khuyến nghị đầy đủ. Việc cho phép AES-128 hay RSA-PSS tùy rủi ro, tiêu chuẩn hiện hành và thời hạn bảo vệ thực tế. Các chính sách production cần bổ sung chế độ mã hóa, hash/MGF, key usage, expiry, cryptoperiod, proof-of-origin và state.
+This is solely an **illustrative policy for learning**, not a complete standard or recommendation. Allowing AES-128 or RSA-PSS depends on your risk posture, active standards, and protection lifetimes. Production policies must add encryption modes, hash/MGF rules, key usage, expiry, cryptoperiods, proof of origin, and lifecycle states.
 
-### 8.3. Phân loại kết quả inventory
+### 8.3. Classifying Inventory Outcomes
 
-Một pipeline nên phân biệt các trạng thái:
+A pipeline should distinguish these statuses:
 
-| Trạng thái | Khi nào áp dụng | Hành động |
+| Status | When Applied | Action |
 |---|---|---|
-| `COMPLIANT` | Metadata đã xác minh và đáp ứng policy hiện hành | Theo dõi vòng đời, xem lại định kỳ |
-| `NON_COMPLIANT` | Biết rõ thuật toán/size/use không hợp lệ | Tạo kế hoạch khắc phục |
-| `LEGACY_EXCEPTION` | Khóa cũ còn cần cho verify/decrypt lịch sử | Giới hạn mục đích và thời hạn ngoại lệ |
-| `UNKNOWN` | Thiếu metadata hoặc nguồn không xác minh được | Reconcile trước khi phê duyệt |
-| `PENDING_MIGRATION` | Đã có kế hoạch nâng cấp và owner | Theo dõi deadline, dependencies |
-| `DISABLED` | Khóa không còn dùng được cho thao tác mới | Xem xét retention và xóa an toàn |
+| `COMPLIANT` | Verified metadata satisfies current policy | Monitor lifecycle and review periodically |
+| `NON_COMPLIANT` | Algorithm/size/use violates policy | Create remediation plan |
+| `LEGACY_EXCEPTION` | Old key still needed for historical verify/decrypt | Restrict purpose and set exception deadline |
+| `UNKNOWN` | Missing metadata or unverifiable source | Reconcile before approving compliance |
+| `PENDING_MIGRATION` | Upgrade plan and owner assigned | Track deadlines and dependencies |
+| `DISABLED` | Key blocked from new operations | Review retention and safe deletion |
 
-**Unknown không phải compliant.** Cũng không nên coi mọi khóa legacy là xấu và xóa ngay nếu còn ciphertext/chữ ký cần bảo toàn.
+**Unknown is never compliant.** Nor should legacy keys be treated as automatically malicious and deleted immediately while ciphertexts/signatures still depend on them.
 
 ---
 
-## 9. Tự động phát hiện và đối soát inventory
+## 9. Automated Discovery and Inventory Reconciliation
 
-### 9.1. Những nơi cần tìm key metadata
+### 9.1. Where to Discover Key Metadata
 
-Tùy kiến trúc tổ chức:
+Depending on enterprise architecture:
 
-- KMS (keys, versions, aliases, usage policy).
-- HSM partitions hoặc object handles.
-- Secrets manager: trường khóa được lưu (không đọc secret nếu không được phép).
-- Certificate inventory, PKI và trust store.
-- Java keystore metadata (JKS/PKCS12) **khi được cấp quyền**; không in private material.
-- Application configurations chỉ chứa **key reference**.
-- Cơ sở dữ liệu metadata của DEK/wrapped DEK.
-- CI/CD key provisioning và rotation logs.
-- Backup/DR catalog để biết các bản mã lịch sử còn phụ thuộc khóa nào.
-- Workload identity và endpoint TLS metadata.
+- KMS (keys, versions, aliases, usage policies).
+- HSM partitions or object handles.
+- Secrets manager: stored key records (never read secret values without authorization).
+- Certificate inventory, PKI, and trust stores.
+- Java keystore metadata (JKS/PKCS12) **when authorized**; never dump private material.
+- Application configs holding only **key references**.
+- DEK/wrapped-DEK metadata databases.
+- CI/CD key provisioning and rotation logs.
+- Backup/DR catalogs showing which historical ciphertexts depend on which keys.
+- Workload identity and TLS endpoint metadata.
 
-Không phải mọi password, OAuth token hay connection string đều là **cryptographic key** theo cùng schema. Có thể có inventory bổ sung cho secrets/credentials với thuộc tính khác.
+Not every password, OAuth token, or connection string is a **cryptographic key** fitting the same schema. Maintain complementary inventories for general secrets/credentials with appropriate attributes.
 
-### 9.2. Pipeline khái niệm
+### 9.2. Conceptual Pipeline
 
 ```mermaid
 flowchart LR
@@ -708,31 +708,31 @@ flowchart LR
     Inv --> Alerts["Rotation/migration alerts"]
 ```
 
-**Read-only collectors** nên dùng danh tính riêng với quyền tối thiểu. Chúng không cần quyền `Decrypt`, `ExportKey` hay thay `KeyPolicy` chỉ để liệt kê size.
+**Read-only collectors** should run under dedicated least-privilege identities. They never need `Decrypt`, `ExportKey`, or `UpdateKeyPolicy` merely to inventory key sizes.
 
-### 9.3. Reconciliation: phát hiện metadata mâu thuẫn
+### 9.3. Reconciliation: Spotting Conflicting Metadata
 
-Ví dụ:
+Example:
 
 ```text
-Ứng dụng khai: key=orders-prod, algorithm=AES, bits=128
+App declares:  key=orders-prod, algorithm=AES, bits=128
 KMS metadata:  key=orders-prod-v3, keySpec=SYMMETRIC_256
 ```
 
-Không tùy ý lấy giá trị lớn hơn hoặc “tự sửa” mà không biết nguồn nào đúng. Cần:
+Never arbitrarily pick the larger number or "auto-fix" without knowing which source is right. Instead:
 
-1. Xác định **key version** thay vì alias động.
-2. Xác định app dùng **đúng key ARN/handle** nào.
-3. Kiểm tra xem kích thước app khai là kích thước **DEK** hay **KEK**.
-4. Đối chiếu KMS metadata và ciphertext format đã tạo.
-5. Đánh dấu sai lệch, ghi audit và giao owner kiểm tra.
-6. Chỉ cập nhật inventory sau khi có bằng chứng nguồn.
+1. Resolve the exact **key version** rather than a mutable alias.
+2. Confirm **which key ARN/handle** the app actually calls.
+3. Check whether the app reported the **DEK** size or the **KEK** size.
+4. Reconcile KMS metadata against generated ciphertext formats.
+5. Flag the mismatch, log an audit entry, and assign to the owner to verify.
+6. Update inventory only after obtaining source evidence.
 
-Một DEK AES-128 có thể được **wrap dưới KEK AES-256**; hai kích thước khác nhau không nhất thiết là lỗi. Inventory cần phân biệt **đối tượng khóa** và **mối quan hệ bảo vệ khóa**.
+An AES-128 DEK can legitimately be **wrapped under an AES-256 KEK**; differing sizes do not automatically indicate an error. Inventory must distinguish **key objects** from **key-protection relationships**.
 
-### 9.4. SQL truy vấn ví dụ
+### 9.4. Example SQL Queries
 
-Giả sử bảng đã chuẩn hóa:
+Assuming a normalized table:
 
 ```sql
 CREATE TABLE key_inventory (
@@ -751,7 +751,7 @@ CREATE TABLE key_inventory (
 );
 ```
 
-Truy vấn tìm key không có thông tin size:
+Query finding keys lacking size data:
 
 ```sql
 SELECT key_id, key_version, algorithm, length_kind
@@ -760,7 +760,7 @@ WHERE key_length_bits IS NULL
   AND verification_state <> 'VERIFIED';
 ```
 
-Truy vấn ứng viên RSA modulus dưới 3072 bit dùng cho ký mới:
+Query finding RSA candidates below 3072-bit modulus used for new signing:
 
 ```sql
 SELECT key_id, key_version, key_length_bits
@@ -770,17 +770,17 @@ WHERE algorithm = 'RSA'
   AND key_length_bits < 3072;
 ```
 
-**Đây là truy vấn lọc ứng viên theo policy ví dụ, không phải bộ kiểm định compliance hoàn chỉnh.** Một số khóa có `key_purpose='DIGITAL_SIGNATURE'` thay cho `SIGN_NEW`; hệ thống phải có danh mục chuẩn hóa trường và quy tắc giai đoạn sử dụng.
+**These are candidate-filtering queries for an example policy, not a complete compliance suite.** Some keys may record `key_purpose='DIGITAL_SIGNATURE'` instead of `SIGN_NEW`; standardize field enums and lifecycle phase rules across your system.
 
-### 9.5. Key ID, version và alias trong kiểm kê
+### 9.5. Key ID, Version, and Alias in Inventory
 
 ```text
 alias/orders-data-prod -> key version v4
-ciphertext cũ          -> wrappedDEK under key version v2
-ciphertext mới         -> wrappedDEK under key version v4
+old ciphertext         -> wrappedDEK under key version v2
+new ciphertext         -> wrappedDEK under key version v4
 ```
 
-Nếu chỉ có một record cho alias, sẽ bỏ sót phụ thuộc vào `v2`. Cần các quan hệ:
+Maintaining only one row for the alias loses visibility into `v2` dependencies. Maintain relationships:
 
 ```text
 keyVersion -> ciphertext/wrapped DEK dependencies
@@ -788,45 +788,45 @@ keyVersion -> signing/verifying dependencies
 keyVersion -> status, owner, rotation plan
 ```
 
-Đây là điều kiện thiết yếu để rotate/hủy mà không đánh mất khả năng decrypt hoặc verify tài liệu lịch sử.
+This is essential to rotate or destroy keys without losing historical decryption or signature verification.
 
 ---
 
-## 10. Key length trong vòng đời khóa
+## 10. Key Length Across the Key Lifecycle
 
-### 10.1. Tạo khóa
+### 10.1. Key Generation
 
-**Câu hỏi:**
+**Questions:**
 
-- Chọn algorithm/parameter set nào?
-- Key length nào đáp ứng chính sách?
-- Nguồn sinh có đủ entropy không?
-- Key được tạo trong ứng dụng, KMS hay HSM?
-- Có cần non-exportable không?
-- Ai có quyền sử dụng khóa đó?
+- Which algorithm/parameter set should be chosen?
+- Which key length meets policy?
+- Does the generator have sufficient entropy?
+- Is the key generated inside the app, KMS, or HSM?
+- Must it be non-exportable?
+- Who is authorized to use it?
 
-Ví dụ ứng dụng yêu cầu AES-256 DEK:
+Example app requesting an AES-256 DEK:
 
 ```text
 KMS.GenerateDataKey(keySpec = AES_256)
 ```
 
-Ý nghĩa là **yêu cầu dịch vụ cấp DEK AES-256** theo API cụ thể. Phải kiểm tra tên field thực tế của nhà cung cấp. Không giả định mọi KMS có cùng tên `AES_256`.
+This means **requesting the service to issue an AES-256 DEK** per its API contract. Verify exact vendor field names; never assume all KMSes use `AES_256`.
 
-### 10.2. Cấp phát
+### 10.2. Provisioning
 
-Không nên cấp raw key qua chat/email/plain config. Key length đúng nhưng quy trình cấp phát sai vẫn làm bí mật bị lộ.
+Never distribute raw keys over chat, email, or plain config files. A strong key length cannot survive an insecure provisioning flow.
 
-- Public key: phân phối qua kênh xác thực/trust registry/chứng thư.
-- Symmetric key: cấp phát theo cơ chế bảo vệ và policy.
-- DEK: wrap bằng KEK, có metadata về thuật toán và key version.
-- Private signing key: nên hạn chế xuất, dùng API ký của KMS/HSM nếu phù hợp.
+- Public keys: distribute via authenticated channels, trust registries, or certificates.
+- Symmetric keys: provision under protected mechanisms and policies.
+- DEKs: wrap with a KEK, preserving algorithm and key-version metadata.
+- Private signing keys: restrict exportability and invoke KMS/HSM signing APIs where appropriate.
 
-Inventory phải theo dõi **đường phân phối** mà không sao chép vật liệu khóa.
+Inventory must track **distribution paths** without copying key material.
 
-### 10.3. Lưu trữ và sử dụng
+### 10.3. Storage and Usage
 
-Một DEK AES-256 có thể được wrap dưới một KMS KEK. Inventory nên ghi:
+An AES-256 DEK may be wrapped under a KMS KEK. Inventory should record:
 
 ```text
 DEK:
@@ -842,19 +842,19 @@ KEK:
     purpose: KEY_WRAP
 ```
 
-Không coi **key length của KEK** là key length của DEK. Một báo cáo chỉ dựa trên KMS key có thể hoàn toàn bỏ sót những DEK do ứng dụng tạo rồi wrap, do đó cần **dependency inventory**.
+Never mistake the **KEK's key length** for the **DEK's key length**. A KMS-only report can miss application-generated DEKs completely unless backed by a **dependency inventory**.
 
 ### 10.4. Rotation
 
-Khi policy thay đổi, cần xác định chính xác:
+When policy tightens, determine precisely:
 
-- Thay **DEK** hay chỉ **KEK/wrapping key**?
-- Chỉ **rewrap DEK** hay phải **re-encrypt dữ liệu**?
-- Đổi signing key mới có cần giữ public key cũ để verify chữ ký lịch sử?
-- Có kiểm tra backward compatibility, backup/DR và key identifiers?
-- Những ciphertext nào còn dùng size/algorithm cũ?
+- Replace the **DEK** or only the **KEK/wrapping key**?
+- Only **rewrap DEKs** or **re-encrypt data**?
+- When replacing a signing key, must old public keys remain to verify historical signatures?
+- Have backward compatibility, backups/DR, and key identifiers been checked?
+- Which ciphertexts still rely on legacy sizes/algorithms?
 
-Ví dụ nâng từ AES-128 DEK lên AES-256 DEK:
+Example upgrading from an AES-128 DEK to an AES-256 DEK:
 
 ```text
 C_old = AES-GCM-Encrypt(DEK_128, plaintext, ...)
@@ -862,111 +862,111 @@ DEK_256 <- CSPRNG()
 C_new = AES-GCM-Encrypt(DEK_256, plaintext, nonceNew, ...)
 ```
 
-**Chỉ bọc lại cùng `DEK_128` dưới KEK mới không biến nó thành `DEK_256`.** Muốn thay trực tiếp khóa nội dung phải tạo DEK mới và mã hóa lại dữ liệu tương ứng.
+**Rewrapping the same `DEK_128` under a new KEK does not turn it into `DEK_256`.** Upgrading the content-encryption key itself requires generating a new DEK and re-encrypting the data.
 
-### 10.5. Thu hồi và hủy
+### 10.5. Revocation and Destruction
 
-Khi khóa không còn phù hợp:
+When a key is no longer suitable:
 
-- Chặn thao tác tạo/Sign/Encrypt mới theo mục đích.
-- Giữ khả năng decrypt/verify lịch sử khi policy cho phép và dữ liệu còn phụ thuộc.
-- Xác minh tất cả bản sao, key versions, backup và DR.
-- Hủy private/secret key theo quy trình sau khi dependency được xử lý.
-- Ghi lại ngày hủy, người phê duyệt và chứng cứ vận hành.
+- Block new Encrypt/Sign operations per purpose.
+- Retain historical decrypt/verify access when policy allows and dependencies remain.
+- Verify all copies, key versions, backups, and DR sites.
+- Destroy private/secret keys per procedure after dependencies clear.
+- Log destruction date, approver, and operational evidence.
 
-**Hủy key version có thể khiến dữ liệu mã hóa không thể khôi phục.** Inventory giúp biết trước tác động để không xóa nhầm.
+**Destroying a key version can render encrypted data unrecoverable.** Inventory reveals the blast radius beforehand to avoid accidental deletion.
 
 ---
 
-## 11. Độ dài khóa và cryptoperiod
+## 11. Key Length and Cryptoperiod
 
-**Cryptoperiod** là thời gian một khóa được phép dùng cho những chức năng nhất định theo chính sách. Key length ảnh hưởng đánh giá rủi ro, nhưng không thể dùng một công thức "khóa dài gấp đôi thì sống lâu gấp đôi".
+**Cryptoperiod** is the policy-defined window during which a key is authorized for specific operations. Key length informs risk, yet there is no simplistic rule like "double the key length, double the lifetime."
 
-Các yếu tố cần xem xét:
+Factors to evaluate:
 
-- Mục đích: AES data encryption, RSA signing, HMAC, transport, KEK.
-- Khối lượng dữ liệu và số phép toán dưới cùng khóa.
-- Giới hạn nonce/IV và chế độ AEAD.
-- Độ nhạy dữ liệu và thời hạn giữ bí mật.
-- Rủi ro lộ khóa trong runtime hoặc khi cấp phát.
-- Thuật toán, môi trường tấn công và yêu cầu pháp lý.
-- Khả năng triển khai rotation mà không mất dữ liệu lịch sử.
+- Purpose: AES data encryption, RSA signing, HMAC, transport, KEK.
+- Data volume and operation count under the same key.
+- Nonce/IV limits and AEAD mode constraints.
+- Data sensitivity and secrecy retention duration.
+- Key exposure risk at runtime or during provisioning.
+- Algorithm, threat environment, and regulatory mandates.
+- Ability to execute rotation without losing historical data.
 
-**Ví dụ:** AES-256 không có nghĩa được phép dùng vô hạn nonce hoặc không cần rotation. RSA-4096 không có nghĩa private key được lưu plaintext mãi mãi. Một HMAC key mạnh vẫn cần dừng chấp nhận tag cũ nếu đối tác bị xâm nhập.
+**Example:** AES-256 does not allow infinite nonces or zero rotation. RSA-4096 does not excuse keeping plaintext private keys indefinitely. A strong HMAC key must still stop honoring old tags if a partner is breached.
 
-### 11.1. Mức bảo vệ dữ liệu lâu dài
+### 11.1. Long-Term Data Protection
 
-Dữ liệu cần giữ bí mật trong nhiều thập kỷ có thể cần đánh giá thêm rủi ro mật mã hậu lượng tử, thuật toán đã lỗi thời và năng lực đối thủ tương lai.
+Data requiring confidentiality for decades may need assessment against post-quantum threats, aging algorithms, and future adversary capabilities.
 
-Không thể chỉ đổi một trường trong database từ `128` thành `256` rồi coi như đã cải thiện mức bảo vệ dữ liệu. Cần quyết định thuật toán/kiến trúc, migration, key generation và ciphertext mới.
+Merely editing a database column from `128` to `256` does not improve data protection. You must change algorithms/architectures, generate new keys, re-encrypt, and migrate ciphertexts.
 
-### 11.2. Quản lý ngoại lệ legacy
+### 11.2. Managing Legacy Exceptions
 
-Một khóa đã hết thời hạn tạo chữ ký mới có thể vẫn cần dùng public key để **verify chữ ký cũ**. Inventory nên phân biệt:
+A key past its new-signature deadline may still need its public key to **verify old signatures**. Inventory should distinguish:
 
 ```text
 allowedOperations = [VERIFY_HISTORICAL]
 blockedOperations = [SIGN_NEW]
 ```
 
-Đây là một ví dụ policy; không tự mở quyền `Decrypt` hoặc `Sign` chỉ vì khóa tồn tại để phục vụ kiểm toán.
+This is a policy example; never leave `Decrypt` or `Sign` open merely because a key remains retained for audit history.
 
 ---
 
-## 12. IAM, KMS/HSM và audit
+## 12. IAM, KMS/HSM, and Auditing
 
-### 12.1. Read-only inventory collector
+### 12.1. Read-Only Inventory Collector
 
-| Vai trò | Nên được phép | Không cần mặc định |
+| Role | Should Be Permitted | Not Needed by Default |
 |---|---|---|
-| **Inventory Collector** | Đọc key metadata, version, algorithm, key spec, state | `Decrypt`, `Sign`, `ExportKey`, sửa policy |
-| **Key Administrator** | Tạo/rotate/disable theo phê duyệt | Đọc plaintext nghiệp vụ hoặc export raw secret tùy ý |
-| **Crypto Policy Owner** | Định nghĩa allowed algorithms, strength và exception | Thao tác hàng loạt dữ liệu doanh nghiệp |
-| **Service Workload** | Dùng đúng key cho mục đích và tenant | Quyền quản trị mọi khóa/KMS |
-| **Auditor** | Xem inventory, thay đổi, log và evidence | Chỉnh sửa audit và lấy raw private key |
-| **Recovery Operator** | Khôi phục có kiểm toán theo runbook | Quyền vĩnh viễn vượt phân tách nhiệm vụ |
+| **Inventory Collector** | Read key metadata, versions, algorithms, key specs, states | `Decrypt`, `Sign`, `ExportKey`, policy edits |
+| **Key Administrator** | Create/rotate/disable per approvals | Read business plaintext or arbitrarily export raw secrets |
+| **Crypto Policy Owner** | Define allowed algorithms, strengths, and exceptions | Bulk access to enterprise data |
+| **Service Workload** | Use exact keys for approved purpose and tenant | Admin rights across all keys/KMS |
+| **Auditor** | View inventory, changes, logs, and evidence | Modify audits or extract raw private keys |
+| **Recovery Operator** | Audited recovery per runbook | Standing privileges bypassing separation of duties |
 
-HSM non-exportable giúp hạn chế sao chép private key nhưng không ngăn workload có quyền `Sign` lạm dụng key. Key inventory phải liên kết **key length** với **permission và usage** để đánh giá đúng rủi ro.
+Non-exportable HSMs curb private key extraction, yet cannot stop a workload with `Sign` access from abusing the key. Key inventory must correlate **key length** with **permissions and usage** to assess risk accurately.
 
-### 12.2. Những sự kiện nên audit
+### 12.2. Events Worth Auditing
 
-- Khóa được tạo/nhập/đổi thuật toán hoặc key spec.
-- Key version mới xuất hiện và alias thay đổi.
-- Key bị disable, revoke, pending deletion hoặc destroyed.
-- Mức `securityStrengthBits` hoặc policy verdict bị điều chỉnh.
-- Khóa bị phát hiện legacy/unknown và quyết định ngoại lệ.
-- Thay đổi quyền `Sign`, `Encrypt`, `Decrypt`, `GenerateDataKey`.
-- Rotation hoàn tất nhưng bản ghi phụ thuộc ciphertext cũ chưa xử lý.
-- Mất liên hệ với nguồn metadata KMS/HSM hoặc lỗi collector.
+- Key created, imported, or algorithm/key spec changed.
+- New key version introduced or alias repointed.
+- Key disabled, revoked, scheduled for deletion, or destroyed.
+- `securityStrengthBits` or policy verdict updated.
+- Legacy/unknown key discovered and exception decisions recorded.
+- Permission changes to `Sign`, `Encrypt`, `Decrypt`, `GenerateDataKey`.
+- Rotation completed while old ciphertext dependencies remain open.
+- Loss of connectivity to KMS/HSM metadata sources or collector failures.
 
-Không log raw secret, DEK, private key, recovery seed hay passphrase. Ngay cả một key ID/tenant ID cũng có thể là metadata nhạy cảm, nên áp dụng kiểm soát truy cập và retention cho audit.
+Never log raw secrets, DEKs, private keys, recovery seeds, or passphrases. Even key IDs and tenant IDs can be sensitive metadata, warranting access control and retention limits on audit logs.
 
-### 12.3. Tại sao audit key length lại quan trọng?
+### 12.3. Why Auditing Key Length Matters
 
-Một cuộc điều tra sự cố có thể hỏi:
+An incident investigation may ask:
 
-> Trong tháng trước, những khóa RSA modulus dưới ngưỡng policy nào vẫn được dùng để ký payload mới?
+> Over the past month, which RSA keys below the policy modulus threshold were still used to sign new payloads?
 
-Nếu inventory lưu `algorithm`, `keyLengthBits`, `keyVersion`, `usage`, `createdAt`, `lastUsedAt` và audit theo nguồn đáng tin, nhóm bảo mật có thể khoanh vùng. Nếu chỉ có `length=2048` và alias hiện tại, rất khó biết ứng dụng hay dữ liệu nào chịu ảnh hưởng.
+If the inventory captures `algorithm`, `keyLengthBits`, `keyVersion`, `usage`, `createdAt`, `lastUsedAt`, and trusted audit trails, security can scope the impact quickly. With only `length=2048` and a mutable alias, identifying impacted apps and records is far harder.
 
 ---
 
-## 13. Case study: Chuẩn hóa key inventory tại doanh nghiệp
+## 13. Case Study: Standardizing Enterprise Key Inventory
 
-### 13.1. Bối cảnh
+### 13.1. Context
 
-Một đội Security đang kiểm kê hệ thống có:
+A Security team is inventorying a landscape with:
 
-- 40 dịch vụ Java.
-- Hàng trăm KMS keys và các HSM key handles.
-- Chứng thư mTLS cho giao tiếp nội bộ.
-- DEK lưu dưới dạng wrapped keys cạnh hàng triệu bản ghi dữ liệu.
-- Một số khóa RSA cũ và các HMAC secrets do đối tác cung cấp.
-- Backup/DR có dữ liệu mã hóa nhiều phiên bản.
+- 40 Java microservices.
+- Hundreds of KMS keys and HSM key handles.
+- mTLS certificates for internal traffic.
+- DEKs stored as wrapped keys alongside millions of records.
+- Legacy RSA keys and partner-supplied HMAC secrets.
+- Backups/DR spanning multi-version encrypted data.
 
-Nhóm nhận được bảng:
+The team receives this table:
 
-| ID | Raw key size |
+| ID | Raw Key Size |
 |---|---:|
 | `orders-kek` | 256 |
 | `payment-sign` | 2048 |
@@ -974,192 +974,192 @@ Nhóm nhận được bảng:
 | `webhook-secret` | 32 |
 | `archive-legacy` | 192 |
 
-Bảng này **chưa đủ để đánh giá** vì không biết các giá trị là bit hay byte, thuật toán và chức năng cụ thể.
+This table is **insufficient to evaluate** because it omits units (bits vs. bytes), algorithms, and exact purposes.
 
-### 13.2. Phân tích từng bản ghi
+### 13.2. Analyzing Each Record
 
-**`orders-kek = 256`:** cần xác nhận đây là AES-256 KEK hay 256 byte của một đối tượng key. Nếu là KEK KMS, phải tìm **DEK nào đang được wrap** dưới từng key version, không kết luận data key cũng 256 bit.
+**`orders-kek = 256`:** Confirm whether it is an AES-256 KEK or 256 bytes of another object. If it is a KMS KEK, trace **which DEKs are wrapped** under each key version rather than assuming data keys are also 256 bits.
 
-**`payment-sign = 2048`:** nếu là RSA modulus 2048 bit, mức security strength cổ điển khoảng 112 bit. Policy cho ký mới có thể yêu cầu khác; cần xét thuật toán ký, cryptoperiod và thời điểm migration. Đừng xóa private key khi chứng cứ lịch sử chưa có kế hoạch xác minh.
+**`payment-sign = 2048`:** If it is a 2048-bit RSA modulus, classical security strength is ~112 bits. Policy for new signatures may demand more; review signing scheme, cryptoperiod, and migration schedule. Never delete the private key before verifying historical evidence plans.
 
-**`billing-mtls = 256`:** nếu là EC P-256 thì security strength khoảng 128 bit; cũng cần certificate chain, key usage, expiry và identity trust. Không thể đánh giá chỉ từ số 256.
+**`billing-mtls = 256`:** If EC P-256, security strength is ~128 bits; also inspect certificate chain, key usage, expiration, and identity trust. Cannot assess from `256` alone.
 
-**`webhook-secret = 32`:** có thể là 32 **byte** ngẫu nhiên = 256-bit HMAC key, hoặc 32 **ký tự** password dễ đoán. Nên xác minh nguồn sinh và độ dài bằng metadata hợp lệ, không yêu cầu đối tác gửi raw secret vào bảng kiểm kê.
+**`webhook-secret = 32`:** Could be 32 random **bytes** (256-bit HMAC key) or a 32-**character** guessable password. Verify generation origin and length via valid metadata without asking partners to send raw secrets into the inventory.
 
-**`archive-legacy = 192`:** có thể là AES-192; cũng có thể là khóa 3DES biểu diễn 24 byte. Cần xem thuật toán và key usage trước khi kết luận.
+**`archive-legacy = 192`:** Might be AES-192, or a 3DES key represented as 24 bytes. Confirm algorithm and key usage before judging.
 
-### 13.3. Chuẩn hóa kết quả
+### 13.3. Standardized Results
 
-| Key | Algorithm/parameter | Length kind | Length | Đánh giá ban đầu |
+| Key | Algorithm / Parameter | Length Kind | Length | Initial Assessment |
 |---|---|---|---:|---|
-| `orders-kek` | AES | SYMMETRIC_KEY_BITS | 256 bit | Cần xem policy/usage và data dependencies |
-| `payment-sign` | RSA | RSA_MODULUS_BITS | 2048 bit | Ứng viên migration cho ký mới theo policy ví dụ |
-| `billing-mtls` | ECDSA P-256 | EC_GROUP_ORDER_BITS | Khoảng 256 bit | Mức cổ điển xấp xỉ 128; cần kiểm tra chứng thư |
-| `webhook-secret` | HMAC-SHA-256 | HMAC_KEY_BITS | **Unknown** đến khi xác minh đơn vị/nguồn | Không tự chuyển `32` thành `256` |
-| `archive-legacy` | Unknown | UNKNOWN | **Unknown** | Phải xác định thuật toán trước khi đánh giá |
+| `orders-kek` | AES | SYMMETRIC_KEY_BITS | 256 bits | Review policy/usage and data dependencies |
+| `payment-sign` | RSA | RSA_MODULUS_BITS | 2048 bits | Migration candidate for new signing per example policy |
+| `billing-mtls` | ECDSA P-256 | EC_GROUP_ORDER_BITS | ~256 bits | ~128-bit classical strength; inspect certificate |
+| `webhook-secret` | HMAC-SHA-256 | HMAC_KEY_BITS | **Unknown** until unit/origin verified | Never auto-convert `32` to `256` |
+| `archive-legacy` | Unknown | UNKNOWN | **Unknown** | Must identify algorithm before evaluating |
 
-Điểm quan trọng: **Không tự lấp giá trị không biết bằng giá trị có vẻ hợp lý**. `UNKNOWN` là trạng thái có giá trị quản trị, giúp ưu tiên thu thập bằng chứng.
+Key point: **Never backfill unknown values with plausible guesses.** `UNKNOWN` is an actionable governance state that prioritizes evidence collection.
 
-### 13.4. Lộ trình khắc phục
+### 13.4. Remediation Roadmap
 
 ```mermaid
 flowchart TD
     A["Discover key metadata"] --> B["Normalize algorithm, kind, units"]
     B --> C{"Metadata verified?"}
-    C -->|Không| D["UNKNOWN -> giao owner đối soát"]
-    C -->|Có| E["Evaluate purpose, key size, security strength"]
-    E --> F{"Compliant với policy hiện hành?"}
-    F -->|Có| G["Monitor lifecycle + usage + dependency"]
-    F -->|Không| H["Risk/exception + migration plan"]
-    H --> I["Tạo key mới + rewrap/re-encrypt/reissue phù hợp"]
-    I --> J["Kiểm thử legacy data/backup/DR"]
+    C -->|No| D["UNKNOWN -> assign owner to reconcile"]
+    C -->|Yes| E["Evaluate purpose, key size, security strength"]
+    E --> F{"Compliant with current policy?"}
+    F -->|Yes| G["Monitor lifecycle + usage + dependencies"]
+    F -->|No| H["Risk/exception + migration plan"]
+    H --> I["Create new key + rewrap/re-encrypt/reissue as appropriate"]
+    I --> J["Test legacy data/backup/DR"]
     J --> G
 ```
 
-Khắc phục không nên chỉ nâng `minKeyBits` trong config. Phải xác định **thuật toán và dữ liệu** dùng khóa, giữ khả năng decrypt/verify cần thiết và audit quá trình chuyển đổi.
+Remediation should never stop at bumping `minKeyBits` in config. Identify **algorithms and dependent data**, preserve needed decrypt/verify paths, and audit transitions.
 
-### 13.5. Kiểm thử
+### 13.5. Testing
 
-- Thêm một RSA-2048 signing key → pipeline cảnh báo theo policy cụ thể.
-- Thêm AES-256 DEK → inventory ghi `256` bit và biết KEK bảo vệ.
-- Thêm EC P-256 cert → không báo nhầm “khóa 256-bit security”.
-- Thêm Ed25519 → lưu named parameter set thay vì đo chiều dài PEM.
-- Thêm HMAC key không có size metadata → ghi `UNKNOWN`, không xuất secret.
-- Rotate alias KMS → giữ record key version cũ và dependencies.
-- Restore từ backup → inventory vẫn truy được key versions của dữ liệu cũ.
-- Collector mất quyền metadata → cảnh báo nguồn không xác minh được, không kết luận toàn bộ key đã compliant.
-- Có cipher legacy → khóa bị hạn chế theo policy, nhưng dữ liệu cũ không bị mất vì xóa key vội.
+- Add an RSA-2048 signing key → pipeline flags per policy.
+- Add an AES-256 DEK → inventory records `256` bits and links wrapping KEK.
+- Add an EC P-256 cert → does not misreport "256-bit security key."
+- Add Ed25519 → stores named parameter set instead of PEM byte length.
+- Add an HMAC key lacking size metadata → records `UNKNOWN`, never exports secret.
+- Rotate KMS alias → preserves legacy key version records and dependencies.
+- Restore from backup → inventory still resolves legacy data key versions.
+- Collector loses metadata access → flags unverifiable source instead of declaring everything compliant.
+- Legacy cipher exists → key restricted per policy without losing old data to hasty deletion.
 
 ---
 
-## 14. Những sai lầm cần tránh
+## 14. Mistakes to Avoid
 
-| Sai lầm | Tại sao sai? | Cách sửa |
+| Mistake | Why Wrong? | Fix |
 |---|---|---|
-| Lưu `keyLength=32` không có đơn vị | Có thể là 32 bit hoặc 32 byte | Lưu `keyLengthBits` và `lengthKind` |
-| So sánh RSA-3072 với AES-256 theo số lớn hơn | Các họ thuật toán có độ mạnh tương đương khác nhau | So sánh security strength theo chuẩn |
-| Dùng file PEM size làm key length | Encoding có overhead và metadata | Lấy modulus/group/spec qua API |
-| Coi SHA-256 digest length là HMAC key length | Digest và secret key khác nhau | Lưu hai trường riêng |
-| Coi GCM tag 128 bit là AES-128 key | Tag length không phải key length | Lưu key/tag/nonce riêng |
-| Coi password-derived KEK 256 bit có entropy 256 bit | KDF không tạo entropy từ password yếu | Kiểm soát passphrase và KDF policy |
-| Dùng AES-256 nhưng nonce GCM lặp | Key length không sửa lỗi nonce reuse | Thiết kế nonce uniqueness |
-| Ghi `RSA` mà không có padding/usage | Modulus length không đủ đánh giá | Thêm key purpose, OAEP/PSS params |
-| Ghi `EC-256` mà thiếu curve name | Các đường cong/parameter set khác nhau | Lưu named group và policy |
-| Đo Ed25519 bằng byte PEM | Serialization không đại diện security strength | Lưu parameter set |
-| Dùng một ngưỡng size cho mọi thuật toán | Sai với RSA, ECC, HMAC và PQC | Policy theo thuật toán/mục đích |
-| Copy alias hiện tại thành toàn bộ lịch sử | Mất key version/ciphertext dependency | Lưu immutable version và references |
-| Đọc raw key qua getEncoded để làm audit | Lộ secret, vi phạm non-exportable policy | Metadata API và nguồn đã xác minh |
-| Suy đoán `UNKNOWN` là AES-256 | Có thể che lấp dữ liệu yếu | Đánh dấu unknown và giao owner |
-| Chỉ rotate KEK rồi coi DEK được nâng cấp | DEK cũ vẫn giữ size ban đầu | Tạo DEK mới, re-encrypt nếu cần |
-| Xóa key legacy ngay khi policy thay đổi | Dữ liệu cũ có thể không decrypt/verify | Migration, backup test, retention |
-| Coi key đủ dài thì không cần IAM | Workload có quyền vẫn lạm dụng key | Least privilege, audit, approval |
-| Không cập nhật inventory sau nhập BYOK | Sai lệch key spec và origin | Verify import metadata và version |
+| Storing `keyLength=32` without units | Ambiguous between 32 bits and 32 bytes | Store `keyLengthBits` and `lengthKind` |
+| Comparing RSA-3072 vs. AES-256 by larger integer | Different families yield different security strengths | Compare standardized security strength |
+| Using PEM file size as key length | Encoding includes overhead and metadata | Read modulus/group/spec via APIs |
+| Treating SHA-256 digest length as HMAC key length | Digest and secret key are distinct | Track two separate fields |
+| Treating 128-bit GCM tag as AES-128 key | Tag length is not key length | Track key, tag, and nonce separately |
+| Assuming 256-bit password-derived KEK has 256-bit entropy | KDF adds cost, not entropy, to weak passwords | Govern passphrase and KDF policies |
+| Using AES-256 with repeated GCM nonces | Key length does not excuse nonce reuse | Enforce nonce uniqueness |
+| Recording `RSA` without padding/usage | Modulus size alone is insufficient | Add key purpose and OAEP/PSS params |
+| Recording `EC-256` without curve name | Curves and parameter sets differ | Store named group and policy |
+| Measuring Ed25519 via PEM bytes | Serialization does not reflect strength | Store parameter set |
+| Applying one bit-length threshold to all algorithms | Wrong for RSA, ECC, HMAC, and PQC | Tailor policies per algorithm/purpose |
+| Copying current alias as full history | Loses old key versions and ciphertext links | Persist immutable versions and references |
+| Calling `getEncoded()` to audit raw keys | Exposes secrets and violates non-exportable rules | Use metadata APIs and verified sources |
+| Guessing `UNKNOWN` means AES-256 | Masks weak keys | Flag unknown and assign owner |
+| Rotating KEK and assuming DEK upgraded | Old DEK keeps original size | Generate new DEK and re-encrypt if needed |
+| Deleting legacy keys immediately on policy change | Breaks legacy decryption/verification | Migration, backup tests, retention checks |
+| Assuming strong key length replaces IAM | Authorized workloads can still misuse keys | Least privilege, auditing, approvals |
+| Skipping inventory update after BYOK import | Stale key spec and origin | Verify import metadata and versions |
 
 ---
 
-## 15. Checklist production cho trường Key length
+## 15. Production Checklist for the Key Length Field
 
-### Thu thập metadata
+### Metadata Collection
 
-- [ ] Mỗi record có algorithm, key type và purpose.
-- [ ] Có `lengthKind` và đơn vị **bit** rõ ràng.
-- [ ] Phân biệt RSA modulus, EC group/parameter, symmetric key và HMAC key.
-- [ ] Ghi named parameter set cho Ed25519/X25519/PQC thay vì suy ra từ PEM size.
-- [ ] Có `sourceRef`, `lastVerifiedAt` và verification state.
-- [ ] Collector dùng API read-only, không export private/secret key.
-- [ ] Metadata UNKNOWN không bị suy đoán thành COMPLIANT.
+- [ ] Every record includes algorithm, key type, and purpose.
+- [ ] `lengthKind` and explicit **bit** units are present.
+- [ ] RSA modulus, EC group/parameters, symmetric keys, and HMAC keys are distinguished.
+- [ ] Named parameter sets are recorded for Ed25519/X25519/PQC instead of estimating from PEM size.
+- [ ] `sourceRef`, `lastVerifiedAt`, and verification state are tracked.
+- [ ] Collectors use read-only APIs and never export private/secret keys.
+- [ ] `UNKNOWN` metadata is never assumed `COMPLIANT`.
 
-### Chính sách bảo mật
+### Security Policy
 
-- [ ] Mức security strength được đánh giá theo thuật toán/tham số, không copy từ key length.
-- [ ] Policy có phiên bản và phân biệt new encrypt/sign với legacy verify/decrypt.
-- [ ] Đánh giá mode, padding, hash, nonce, KDF và implementation cùng key size.
-- [ ] Chọn cryptoperiod theo dữ liệu và số lượng sử dụng.
-- [ ] Có exception owner, deadline và lý do rõ ràng cho khóa legacy.
-- [ ] Có phương án chuyển đổi PQC/hybrid khi threat model yêu cầu.
+- [ ] Security strength is evaluated per algorithm/parameters rather than copied from key length.
+- [ ] Policies are versioned and separate new encrypt/sign from legacy verify/decrypt.
+- [ ] Mode, padding, hash, nonce, KDF, and implementation are evaluated alongside key size.
+- [ ] Cryptoperiods align with data sensitivity and usage volume.
+- [ ] Legacy keys carry explicit exception owners, deadlines, and rationales.
+- [ ] PQC/hybrid transition paths exist where threat models demand.
 
-### Vòng đời và vận hành
+### Lifecycle and Operations
 
-- [ ] Lưu key ID, version bất biến, alias và owner.
-- [ ] Liên kết DEK với KEK, ciphertext và backup dependencies.
-- [ ] Phân biệt **rewrap** với **re-encrypt** khi nâng key size.
-- [ ] Thử nghiệm rollback/DR trước khi disable/delete key cũ.
-- [ ] IAM tách quyền collector, quản trị, sign/decrypt và audit.
-- [ ] Có alert khi key không đủ strength, thiếu metadata hoặc quá hạn rotate.
-- [ ] Có audit về key creation/import/rotation/deletion và policy verdict.
-- [ ] Không lưu raw material trong inventory, báo cáo hoặc log.
-
----
-
-## 16. Câu hỏi tự kiểm tra
-
-**Câu 1.** Vì sao RSA-3072 không tương đương khóa đối xứng 3072 bit?
-
-**Gợi ý:** `3072` là modulus size của RSA, trong khi AES key bits mô tả số bit khóa đối xứng; mức security strength cổ điển của RSA-3072 xấp xỉ 128 bit.
-
-**Câu 2.** Một HMAC-SHA-256 có tag 32 byte. Có chắc HMAC key cũng dài 32 byte không?
-
-**Gợi ý:** không. Tag output length và secret key length là hai thuộc tính độc lập.
-
-**Câu 3.** Tại sao không nên dùng số byte của PEM để biết kích thước RSA key?
-
-**Gợi ý:** PEM/DER có encoding overhead và thông tin thuật toán. Cần đọc modulus của public key.
-
-**Câu 4.** AES-256-GCM có nonce 12 byte và tag 16 byte. Độ dài khóa AES là bao nhiêu?
-
-**Gợi ý:** 256 bit (32 byte). Nonce là 96 bit và tag là 128 bit; không phải key length.
-
-**Câu 5.** EC P-256 có bảo mật cổ điển xấp xỉ bao nhiêu?
-
-**Gợi ý:** khoảng 128 bit với nhóm/triển khai phù hợp, không phải 256 bit security strength.
-
-**Câu 6.** PBKDF2 sinh 32 byte từ passphrase "123456". Có đảm bảo 256 bit entropy không?
-
-**Gợi ý:** không. Entropy phụ thuộc vào độ khó đoán passphrase, salt/KDF chỉ ảnh hưởng chi phí tấn công.
-
-**Câu 7.** HSM non-exportable key không hỗ trợ `getEncoded()`. Có thể kiểm kê length không?
-
-**Gợi ý:** có thể dựa vào metadata/key specification được provider/KMS/HSM xác thực; không cần xuất raw key.
-
-**Câu 8.** Key inventory chỉ lưu alias hiện tại. Rủi ro khi rotation là gì?
-
-**Gợi ý:** mất mối liên kết với phiên bản vật liệu cũ đang bảo vệ ciphertext hoặc chữ ký lịch sử.
-
-**Câu 9.** Đổi KEK AES-128 thành KEK AES-256 có nâng DEK AES-128 lên AES-256 không?
-
-**Gợi ý:** không. Rewrap chỉ đổi lớp bảo vệ khóa; muốn đổi DEK phải sinh khóa mới và mã hóa lại dữ liệu.
-
-**Câu 10.** Tại sao `keyLengthBits >= 256` không phù hợp làm policy chung?
-
-**Gợi ý:** không phân biệt RSA modulus, EC group, HMAC key và PQC parameter sets; cũng bỏ qua mục đích, mode và strength.
-
-**Câu 11.** Một chứng thư mTLS RSA-2048 cũ vẫn dùng verify lịch sử nhưng không còn được phép tạo phiên mới. Inventory nên làm gì?
-
-**Gợi ý:** phân biệt mục đích `VERIFY_HISTORICAL` và `AUTH_NEW`, lưu policy exception và thời hạn; không xóa mọi chứng cứ công khai.
-
-**Câu 12.** Vì sao key length đủ mạnh nhưng secret key vẫn có thể bị lộ?
-
-**Gợi ý:** do IAM sai, export/log raw key, seed yếu, memory compromise hoặc lưu trữ/cấp phát không an toàn.
+- [ ] Key ID, immutable version, alias, and owner are persisted.
+- [ ] DEKs link to KEKs, ciphertexts, and backup dependencies.
+- [ ] **Rewrap** is clearly separated from **re-encrypt** when upgrading key sizes.
+- [ ] Rollback/DR tests run prior to disabling/deleting legacy keys.
+- [ ] IAM separates collectors, administrators, sign/decrypt workloads, and auditors.
+- [ ] Alerts trigger on weak strength, missing metadata, and overdue rotations.
+- [ ] Audits capture creation, import, rotation, deletion, and policy verdicts.
+- [ ] Zero raw key material appears in inventory, reports, or logs.
 
 ---
 
-## 17. Ghi nhớ
+## 16. Self-Check Questions
 
-**Key length** là thông số quan trọng trong **key inventory**, nhưng một mình nó không quyết định độ mạnh bảo mật. Cần biết **đang đo loại khóa nào**: AES secret bits, RSA modulus bits, EC named group/order, HMAC key bits, hoặc parameter set của một thuật toán hiện đại.
+**Q1.** Why is RSA-3072 not equivalent to a 3072-bit symmetric key?
 
-Độ dài phải được lưu **cùng thuật toán, mục đích, key version, security strength theo policy, nguồn sinh, trạng thái vòng đời, quyền sử dụng và dữ liệu phụ thuộc**. Một khóa đủ dài vẫn có thể không an toàn nếu nonce lặp, private key bị export, signing API lạm dụng hoặc thuật toán/format sai.
+**Hint:** `3072` is RSA's modulus size, whereas AES key bits measure symmetric secret bits; RSA-3072 provides roughly 128-bit classical security strength.
 
-Trong quản lý khóa chuyên nghiệp, mục tiêu không phải tạo danh sách những số bit lớn, mà là khả năng trả lời chính xác: **Khóa này bảo vệ dữ liệu gì? Dùng cơ chế nào? Đạt mức bảo mật nào? Ai có quyền sử dụng? Có thể rotate hoặc hủy mà không mất dữ liệu hay chứng cứ lịch sử không?**
+**Q2.** An HMAC-SHA-256 system uses 32-byte tags. Is the HMAC key guaranteed to be 32 bytes long?
 
-### Tài liệu nền
+**Hint:** No. Tag output length and secret key length are independent attributes.
 
-- **NIST SP 800-57 Part 1** — *Recommendation for Key Management*: security strength, key management, cryptoperiod và vòng đời.
-- **NIST SP 800-131A** — *Transitioning the Use of Cryptographic Algorithms and Key Lengths*: giai đoạn chuyển đổi và giới hạn thuật toán.
-- **FIPS 197** — *Advanced Encryption Standard (AES)*: các khóa AES-128, AES-192, AES-256.
-- **FIPS 186-5** — *Digital Signature Standard*: các cơ chế ký và yêu cầu mật mã tương ứng.
-- **RFC 8017** — *PKCS #1: RSA Cryptography Specifications*: RSA modulus và tham số OAEP/PSS.
+**Q3.** Why shouldn't PEM byte size be used to determine an RSA key's size?
+
+**Hint:** PEM/DER adds encoding overhead and algorithm framing. Read the public key's modulus directly.
+
+**Q4.** AES-256-GCM uses a 12-byte nonce and 16-byte tag. What is the AES key length?
+
+**Hint:** 256 bits (32 bytes). Nonce is 96 bits and tag is 128 bits; neither is key length.
+
+**Q5.** Roughly what classical security strength does EC P-256 provide?
+
+**Hint:** Around 128 bits with proper groups/implementations, not 256-bit security strength.
+
+**Q6.** PBKDF2 derives 32 bytes from passphrase `"123456"`. Does it guarantee 256 bits of entropy?
+
+**Hint:** No. Entropy depends on passphrase unpredictability; salt/KDF only increase attack cost.
+
+**Q7.** An HSM non-exportable key does not support `getEncoded()`. Can you still inventory its length?
+
+**Hint:** Yes, via provider/KMS/HSM-verified metadata and key specifications without exporting raw keys.
+
+**Q8.** A key inventory stores only the current alias. What is the rotation risk?
+
+**Hint:** Losing traceability to older material versions protecting historical ciphertexts or signatures.
+
+**Q9.** Does upgrading an AES-128 KEK to an AES-256 KEK upgrade an AES-128 DEK to AES-256?
+
+**Hint:** No. Rewrapping changes only the wrapping layer; replacing the DEK requires generating a new key and re-encrypting data.
+
+**Q10.** Why is `keyLengthBits >= 256` flawed as a universal policy?
+
+**Hint:** It conflates RSA moduli, EC groups, HMAC keys, and PQC parameter sets while ignoring purpose, mode, and security strength.
+
+**Q11.** A legacy RSA-2048 mTLS certificate is still needed for historical verification, though barred from new sessions. How should the inventory handle it?
+
+**Hint:** Separate `VERIFY_HISTORICAL` from `AUTH_NEW`, track policy exceptions and deadlines, and preserve needed public evidence.
+
+**Q12.** Why can a secret key with strong key length still be compromised?
+
+**Hint:** Weak IAM, raw key exports/logging, weak RNG seeds, memory compromise, or insecure storage/provisioning.
+
+---
+
+## 17. Takeaways
+
+**Key length** is an essential attribute in a **key inventory**, yet alone it cannot determine security strength. Always specify **what is being measured**: AES secret bits, RSA modulus bits, EC named group/order, HMAC key bits, or a modern algorithm's parameter set.
+
+Store length alongside **algorithm, purpose, key version, policy-evaluated security strength, generation origin, lifecycle state, usage permissions, and dependent data**. Even a long key fails if nonces repeat, private keys export, signing APIs are abused, or formats/algorithms are broken.
+
+In professional key management, the goal is never compiling a list of big bit numbers, but reliably answering: **What data does this key protect? With which mechanism? At what security level? Who is authorized to use it? Can it be rotated or destroyed without losing historical data or evidence?**
+
+### Foundational References
+
+- **NIST SP 800-57 Part 1** — *Recommendation for Key Management*: security strength, key management, cryptoperiods, and lifecycles.
+- **NIST SP 800-131A** — *Transitioning the Use of Cryptographic Algorithms and Key Lengths*: transition periods and algorithm limits.
+- **FIPS 197** — *Advanced Encryption Standard (AES)*: AES-128, AES-192, and AES-256 keys.
+- **FIPS 186-5** — *Digital Signature Standard*: signature schemes and cryptographic requirements.
+- **RFC 8017** — *PKCS #1: RSA Cryptography Specifications*: RSA moduli and OAEP/PSS parameters.
 - **RFC 7748** — *Elliptic Curves for Security*: X25519/X448.
 - **RFC 8032** — *Edwards-Curve Digital Signature Algorithm*: Ed25519/Ed448.
-- **RFC 2104** — *HMAC: Keyed-Hashing for Message Authentication*: cấu trúc MAC và khóa.
-- **FIPS 203** và **FIPS 204** — các tiêu chuẩn ML-KEM và ML-DSA; parameter set và security categories.
-- **OWASP Key Management Cheat Sheet** và **OWASP Cryptographic Storage Cheat Sheet** — quản trị khóa và thực hành lưu trữ an toàn.
+- **RFC 2104** — *HMAC: Keyed-Hashing for Message Authentication*: MAC and key structure.
+- **FIPS 203** and **FIPS 204** — ML-KEM and ML-DSA standards; parameter sets and security categories.
+- **OWASP Key Management Cheat Sheet** and **OWASP Cryptographic Storage Cheat Sheet** — key governance and secure storage practices.

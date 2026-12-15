@@ -1,126 +1,126 @@
-# Giới hạn thời gian xác thực tăng cường và yêu cầu xác thực lại
+# Step-Up Time Limits and Reauthentication Requirements
 
-Một nhân viên đăng nhập bằng MFA lúc 08:00 và giữ phiên làm việc đến 16:00. Nếu lúc 15:58 họ muốn thêm passkey mới, thay email khôi phục hoặc xuất dữ liệu mật, hệ thống có nên cho phép ngay vì “tài khoản đã từng dùng MFA” không? **Không nhất thiết.** Phiên đăng nhập vẫn còn hiệu lực chỉ chứng minh hệ thống tiếp tục chấp nhận một trạng thái đã xác thực; nó không tự bảo đảm **lần xác thực mạnh gần nhất còn đủ mới** cho hành động có rủi ro cao.
+An employee signs in with MFA at 08:00 and keeps a working session until 16:00. If at 15:58 they want to add a new passkey, change their recovery email, or export confidential data, should the system allow it immediately because "the account has used MFA"? **Not necessarily.** A still-valid login session only proves the system continues accepting an authenticated state; it does not automatically guarantee **the most recent strong authentication is fresh enough** for a high-risk action.
 
-**Xác thực tăng cường (step-up authentication)** là yêu cầu cung cấp bằng chứng xác thực phù hợp hơn khi hành động, tài nguyên hoặc bối cảnh cần mức bảo vệ cao hơn. **Xác thực lại (reauthentication)** là việc thực hiện một nghi thức xác thực mới thay vì chỉ dựa vào phiên cũ. Hai cơ chế liên quan nhưng không đồng nhất: reauthentication có thể chỉ làm mới bằng chứng ở mức cũ; step-up phải đạt mức bảo đảm mà hành động yêu cầu.
+**Step-up authentication** is requiring stronger authentication evidence when an action, resource, or context needs a higher level of protection. **Reauthentication** is performing a fresh authentication ceremony instead of relying solely on an old session. The two mechanisms relate but are not identical: reauthentication can merely refresh evidence at the old level; step-up must satisfy the assurance level the action demands.
 
-Bài thuộc chương **Phiên xác thực và liên kết định danh** của kiến thức **bảo mật xác thực đa yếu tố (MFA)** nói chung. Trọng tâm là thời hạn phiên, thời gian “còn mới” của MFA, khi nào phải yêu cầu lại bằng chứng, và cách ứng dụng xác minh điều đó khi đăng nhập qua hệ thống danh tính liên kết (**federation/SSO**). Nội dung độc lập với ngôn ngữ lập trình, framework và nhà cung cấp.
+This lesson belongs to the **Authentication Sessions and Identity Federation** chapter of general **multi-factor authentication (MFA) security** knowledge. The focus is session lifetimes, MFA "freshness" windows, when fresh evidence must be required, and how applications verify this when logging in via federated identity (**federation/SSO**). Content is independent of programming languages, frameworks, and vendors.
 
-> **Nguyên tắc cốt lõi:** Quyết định cho phép thao tác nhạy cảm phải dựa trên **mức bảo đảm thực sự được chứng minh, thời điểm xác thực tương ứng, tài khoản/phiên hiện tại, mục đích và chính sách của hành động**. Một cookie còn sống, token vừa được làm mới hoặc nút “Remember me” không thay thế bằng chứng MFA vừa thực hiện.
+> **Core Principle:** Decisions permitting sensitive operations must rest on **actually proven assurance level, corresponding authentication timestamp, current account/session, purpose, and action policy**. A live cookie, freshly refreshed token, or "Remember me" option does not substitute for just-performed MFA evidence.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **phiên đăng nhập**, **idle timeout**, **absolute timeout**, **token lifetime**, **authentication age** và **step-up freshness**.
-- Xác định các thao tác cần step-up, cần reauthentication hoặc phải chặn hẳn dù người dùng xác thực lại thành công.
-- Thiết kế chính sách thời gian theo **mức độ rủi ro và mức bảo đảm**, không dùng một thời hạn chung cho mọi hành động.
-- Giải thích vì sao **làm mới access token** hay mở khóa màn hình không mặc nhiên chứng minh người dùng vừa thực hiện MFA.
-- Quản lý bằng chứng xác thực lại có ràng buộc **account, session, assurance, method, purpose, thời gian và giao dịch**.
-- Hiểu vai trò `auth_time`, `max_age`, `acr`, `amr` trong OpenID Connect và `ForceAuthn`, `AuthnInstant`, `AuthnContext` trong SAML.
-- Nhận biết sự khác biệt giữa **phiên tại IdP** và **phiên tại ứng dụng phụ thuộc (RP/SP)**, bao gồm đăng xuất, thu hồi và timeout.
-- Kiểm thử các lỗi vượt quá thời hạn, sử dụng bằng chứng MFA cũ, downgrade phương thức, nhầm phiên và vượt qua step-up.
+- Distinguish **login session**, **idle timeout**, **absolute timeout**, **token lifetime**, **authentication age**, and **step-up freshness**.
+- Identify operations requiring step-up, reauthentication, or outright blocking even if the user reauthenticates successfully.
+- Design time policies based on **risk level and assurance level**, rather than using one uniform timeout for all actions.
+- Explain why **refreshing an access token** or unlocking a screen does not inherently prove the user just performed MFA.
+- Manage reauthentication evidence bound to **account, session, assurance, method, purpose, timestamp, and transaction**.
+- Understand the roles of `auth_time`, `max_age`, `acr`, `amr` in OpenID Connect and `ForceAuthn`, `AuthnInstant`, `AuthnContext` in SAML.
+- Recognize differences between **IdP sessions** and **Relying Party (RP/SP) sessions**, including logout, revocation, and timeouts.
+- Test failures involving expired windows, stale MFA evidence, method downgrades, session mix-ups, and step-up bypasses.
 
-## 2. Sáu đồng hồ không được nhầm với nhau
+## 2. Six Clocks That Must Not Be Confused
 
-| Khái niệm | Đo cái gì? | Khi hết hạn thì sao? |
+| Concept | What does it measure? | What happens on expiry? |
 | --- | --- | --- |
-| **Idle timeout** | Khoảng thời gian phiên không có hoạt động được hệ thống tính là hợp lệ | Phiên có thể bị kết thúc hoặc yêu cầu xác thực lại |
-| **Absolute/overall session timeout** | Thời gian tối đa từ mốc tạo/xác thực phiên theo chính sách, không kéo dài vô hạn chỉ do hoạt động | Phải tái xác thực hoặc khởi tạo phiên mới phù hợp |
-| **Access token lifetime** | Thời gian token truy cập còn được bên nhận chấp nhận | Token hết hạn; có thể được đổi bằng refresh token nếu hợp lệ |
-| **Refresh token lifetime** | Thời gian/điều kiện token có thể xin access token mới | Cần quy trình cấp token hoặc xác thực mới tùy chính sách |
-| **Authentication age** | Thời gian kể từ **sự kiện xác thực người dùng thực tế** được tin cậy | Có thể vượt ngưỡng để làm thao tác đòi xác thực mới |
-| **Step-up freshness** | Thời gian kể từ **sự kiện đạt đúng mức bảo đảm/phương thức** cần cho hành động | Phải step-up lại trước hành động liên quan |
+| **Idle timeout** | Period the session has no activity counted as valid by the system | Session may be terminated or require reauthentication |
+| **Absolute/overall session timeout** | Maximum time from policy-defined session creation/auth anchor, not extended indefinitely by activity | Must reauthenticate or initiate an appropriate new session |
+| **Access token lifetime** | Duration an access token remains accepted by recipients | Token expires; may be exchanged using a refresh token if valid |
+| **Refresh token lifetime** | Duration/conditions under which a token can request new access tokens | Requires new token issuance or authentication flow per policy |
+| **Authentication age** | Elapsed time since a trusted **actual user authentication event** | May exceed threshold for actions requiring fresh authentication |
+| **Step-up freshness** | Elapsed time since an **event meeting the exact assurance level/method** needed for the action | Must step-up again before the relevant action |
 
-**Ví dụ:** access token được phát lúc 15:55 từ refresh token, nhưng lần người dùng trực tiếp dùng khóa FIDO2 là 08:00. Thời điểm token mới được phát **không làm lần xác thực FIDO2 tự trở nên mới hơn**.
+**Example:** an access token is issued at 15:55 from a refresh token, while the last time the user directly used their FIDO2 key was 08:00. The issuance time of the new token **does not make the FIDO2 authentication any fresher**.
 
-Ngược lại, một người có thể vừa hoàn tất step-up lúc 15:58 trong phiên đã tạo từ 08:00. Việc đó có thể đáp ứng yêu cầu “MFA gần đây” cho hành động được phép, nhưng **không được coi là tự động xóa mọi giới hạn tuyệt đối của phiên**. Cách tái xác thực tương tác với giới hạn phiên phải tuân theo chính sách và tiêu chuẩn áp dụng.
+Conversely, someone might just complete step-up at 15:58 inside a session created at 08:00. That may satisfy "recent MFA" for the permitted action, yet **must not automatically erase all absolute session limits**. How reauthentication interacts with session limits must follow applicable policies and standards.
 
-## 3. Step-up, reauthentication và authorization có vai trò khác nhau
+## 3. Step-Up, Reauthentication, and Authorization Have Different Roles
 
-| Cơ chế | Câu hỏi | Ví dụ |
+| Mechanism | Question | Example |
 | --- | --- | --- |
-| **Authentication** | Người đang đăng nhập chứng minh quyền đối với danh tính nào? | Đăng nhập bằng passkey |
-| **Reauthentication** | Danh tính có vừa được xác thực lại theo yêu cầu không? | Yêu cầu người dùng thực hiện assertion WebAuthn mới |
-| **Step-up** | Có đủ mức bảo đảm cao hơn hoặc phương thức bắt buộc không? | Chuyển từ phiên mật khẩu sang FIDO2 có UV |
-| **Transaction confirmation** | Người dùng có phê duyệt **nội dung hành động cụ thể** không? | Xác nhận người nhận và số tiền của lệnh chuyển |
-| **Authorization** | Người dùng có quyền làm thao tác đó không? | Kiểm tra vai trò được phép thêm quản trị viên |
+| **Authentication** | Which identity does the logged-in person prove control over? | Signing in with a passkey |
+| **Reauthentication** | Was the identity just re-verified per requirements? | Requiring the user to perform a new WebAuthn assertion |
+| **Step-up** | Does it meet the higher assurance level or mandatory method? | Moving from password session to FIDO2 with UV |
+| **Transaction confirmation** | Did the user approve the **specific action details**? | Confirming recipient and amount of a transfer order |
+| **Authorization** | Does the user have permission to perform that operation? | Checking role allowed to add administrators |
 
-Người dùng vừa thực hiện FIDO2 thành công **vẫn không được** cấp quyền quản trị nếu họ không có quyền theo chính sách. Cùng lúc, một phiên quản trị hợp lệ có thể phải xác thực lại trước khi đổi phương tiện MFA hoặc truy xuất bí mật.
+A user who just passed FIDO2 **still cannot** be granted admin rights if they lack permission under policy. At the same time, a valid admin session may still have to reauthenticate before changing MFA devices or retrieving secrets.
 
-**Một lần nhập lại mật khẩu** có thể là reauthentication nhưng không phải step-up đạt chuẩn nếu chính sách yêu cầu **phishing-resistant MFA**. Hệ thống phải kiểm tra **phương thức và mức bảo đảm**, không chỉ cờ “vừa đăng nhập lại”.
+**Re-entering a password** can be reauthentication without being compliant step-up if policy requires **phishing-resistant MFA**. The system must check **method and assurance level**, not just a "just re-logged in" flag.
 
-## 4. Khi nào cần yêu cầu xác thực tăng cường?
+## 4. When Should Step-Up Authentication Be Required?
 
-Có thể nhóm các sự kiện theo rủi ro:
+Events can be grouped by risk:
 
-| Tình huống | Quyết định điển hình | Lý do |
+| Scenario | Typical decision | Reason |
 | --- | --- | --- |
-| Xem nội dung thông thường trong phiên còn hợp lệ | Chấp nhận phiên hiện tại nếu chính sách cho phép | Tránh yêu cầu MFA quá thường xuyên |
-| Xuất lượng lớn dữ liệu nhạy cảm | Step-up mạnh và đủ mới; kiểm tra quyền riêng | Giảm nguy cơ lạm dụng phiên cũ |
-| Thêm/xóa passkey, đổi số hoặc email khôi phục | Reauthentication/step-up trước thay đổi | Bảo vệ vòng đời yếu tố |
-| Cấp quyền quản trị hoặc đổi policy xác thực | Phương thức chống phishing, độ mới cao, phê duyệt bổ sung nếu cần | Hậu quả có thể lan rộng |
-| Thao tác tài chính có giá trị lớn | Step-up và xác nhận giao dịch đúng nội dung | Không chỉ cần đúng người mà còn đúng giao dịch |
-| Phiên xuất hiện dấu hiệu bất thường | Yêu cầu xác thực lại, giảm quyền hoặc chặn theo mức rủi ro | Có thể có chiếm phiên |
-| Tài khoản bị khóa hoặc bị thu hồi quyền | **Chặn** dù MFA còn mới | Xác thực không thay thế authorization |
-| Nghi kênh recovery/authenticator bị chiếm | Hạn chế truy cập và vào quy trình ứng cứu/khôi phục | Không nên tin vào bằng chứng bị nghi ngờ |
+| Viewing normal content in a valid session | Accept current session if policy allows | Avoid prompting MFA excessively |
+| Exporting large volumes of sensitive data | Strong and fresh enough step-up; check separate permissions | Reduce abuse of stale sessions |
+| Adding/removing passkeys, changing recovery phone or email | Reauthentication/step-up before change | Protect factor lifecycle |
+| Granting admin rights or changing auth policy | Phishing-resistant method, high freshness, extra approval if needed | Blast radius can be wide |
+| High-value financial operations | Step-up and exact transaction content confirmation | Need not only the right person, but the right transaction |
+| Session shows anomalous signals | Require reauthentication, reduce rights, or block per risk | Potential session hijacking |
+| Account locked or privileges revoked | **Block** even if MFA is fresh | Authentication never replaces authorization |
+| Recovery channel/authenticator suspected compromised | Restrict access and enter incident/recovery workflow | Untrusted evidence should not be relied upon |
 
-**Tín hiệu rủi ro** như IP, vị trí hoặc dấu vân tay thiết bị chỉ là dữ liệu hỗ trợ. Chúng **không tự là yếu tố xác thực** và có thể bị giả mạo hoặc thay đổi hợp lệ.
+**Risk signals** like IP, location, or device fingerprint are merely supporting data. They **are not themselves authentication factors** and can be spoofed or legitimately change.
 
-## 5. Thiết lập thời hạn theo chính sách, không theo cảm tính
+## 5. Setting Time Limits by Policy, Not Intuition
 
-Một chính sách thực tế thường gắn **tập hành động → mức bảo đảm tối thiểu → độ mới tối đa → giới hạn phiên → cách xử lý khi hết hạn**.
+A practical policy typically binds **action set → minimum assurance level → maximum age → session limits → expiry handling**.
 
-### Ví dụ bảng chính sách minh họa
+### Illustrative Policy Table Example
 
-| Nhóm hành động | Mức bảo đảm yêu cầu | Độ mới được chấp nhận | Khi vượt ngưỡng |
+| Action group | Required assurance level | Accepted freshness | When threshold exceeded |
 | --- | --- | --- | --- |
-| Đọc dữ liệu không nhạy cảm | Mức xác thực cơ sở của phiên | Theo giới hạn phiên | Đăng nhập/xác thực lại nếu phiên hết hạn |
-| Xem dữ liệu nhạy cảm | MFA được chính sách chấp nhận | Ví dụ trong **15 phút** gần nhất | Reauthentication hoặc step-up |
-| Thêm/xóa phương tiện MFA | Phương thức mạnh được quy định | Ví dụ trong **5 phút** gần nhất | Yêu cầu thử thách mới |
-| Đổi quyền quản trị | Phương thức chống phishing, đúng role | Ví dụ trong **3 phút** gần nhất | Step-up và kiểm tra/phê duyệt quyền |
-| Phê duyệt giao dịch giá trị cao | Bảo đảm mạnh, gắn giao dịch | Theo **một yêu cầu/giao dịch ngắn hạn** | Hủy phê duyệt, lập yêu cầu mới |
+| Reading non-sensitive data | Baseline session auth level | Per session limits | Sign in/reauthenticate if session expired |
+| Viewing sensitive data | Policy-accepted MFA | E.g., within last **15 minutes** | Reauthentication or step-up |
+| Adding/removing MFA factors | Designated strong method | E.g., within last **5 minutes** | Require new challenge |
+| Changing admin permissions | Phishing-resistant method, proper role | E.g., within last **3 minutes** | Step-up and permission check/approval |
+| Approving high-value transaction | Strong assurance, transaction-bound | Per **single short-lived request/transaction** | Cancel approval, create new request |
 
-**Các số 15/5/3 phút hoàn toàn là ví dụ thiết kế, không phải yêu cầu số phút của NIST hoặc quy định chung.** Hệ thống thực tế phải xác định thời hạn dựa trên **threat model, yêu cầu nghiệp vụ, khả năng sử dụng, AAL/pháp lý và tiêu chuẩn áp dụng**.
+**The 15/5/3-minute numbers are purely design examples, not NIST mandates or universal rules.** Real systems must determine limits based on **threat model, business needs, usability, AAL/legal rules, and applicable standards**.
 
-### Cần định nghĩa rõ ngưỡng thời gian
+### Time Thresholds Must Be Clearly Defined
 
-Giả sử quy tắc là “MFA trong 5 phút gần nhất”:
+Suppose the rule is "MFA within the last 5 minutes":
 
-- **Mốc bắt đầu:** thời điểm verifier/IdP chấp nhận bằng chứng đúng mức bảo đảm, không phải lúc phát token mới.
-- **Đồng hồ:** dùng thời gian đáng tin cậy ở server, xử lý lệch đồng hồ có giới hạn.
-- **Biên:** quy định rõ `age ≤ 5 phút` hay `age < 5 phút`; không để mỗi service hiểu khác nhau.
-- **Thời điểm so sánh:** trước khi cấp quyền cho **hành động nhạy cảm**, và kiểm tra lại tại cổng thực thi nếu nghiệp vụ yêu cầu.
-- **Phiên/thiết bị:** xác định bằng chứng có được phép tái sử dụng trong một phiên cụ thể hay phải hoàn toàn mới cho từng giao dịch.
+- **Start anchor:** time the verifier/IdP accepted evidence meeting the right assurance level, not when a new token was issued.
+- **Clock:** use trusted server-side time, handling bounded clock skew.
+- **Boundary:** specify clearly `age ≤ 5 minutes` vs. `age < 5 minutes`; do not let services interpret differently.
+- **Comparison moment:** before granting privilege for the **sensitive action**, and re-check at the execution gate if business logic requires.
+- **Session/device:** define whether evidence may be reused within a specific session or must be completely fresh for each transaction.
 
-**Độ mới và thời hạn phiên là hai điều kiện kết hợp.** Ví dụ: cả “session hợp lệ” **và** “step-up đạt mức yêu cầu, còn mới” đều phải đúng.
+**Freshness and session lifetime are two combined conditions.** Both "session is valid" **and** "step-up meets required level and is still fresh" must hold true.
 
-## 6. Session timeout: idle và absolute
+## 6. Session Timeout: Idle and Absolute
 
-Một phiên đăng nhập nên có chính sách rõ cho **không hoạt động** và **thời gian tồn tại tổng thể**.
+A login session should have clear policies for **inactivity** and **overall duration**.
 
-**Idle timeout** giảm rủi ro từ một phiên bị bỏ quên trên thiết bị. **Absolute timeout** giới hạn việc kéo dài phiên vô hạn dù người dùng thường xuyên nhấp hoặc ứng dụng gửi yêu cầu nền.
+**Idle timeout** reduces risk from an unattended session on a device. **Absolute timeout** caps indefinite session extension even if the user clicks regularly or the app sends background requests.
 
-Những điểm cần quy định:
+Points to specify:
 
-- “Hoạt động” có nghĩa là **tương tác của người dùng** hay mọi request, kể cả polling/refresh chạy nền?
-- Request nền **không nên tự kéo dài phiên mãi mãi** khi chính sách đòi thời gian không hoạt động của người dùng.
-- Phiên hết hạn phải bị kiểm tra tại **server**, không chỉ chuyển sang màn hình login ở client.
-- Sau khi xác thực lại, có tạo/luân chuyển session ID hoặc cập nhật mốc phiên hay không?
-- Người dùng có thể đăng xuất khỏi mọi thiết bị và thu hồi session hiện hữu không?
-- Giới hạn của phiên tại ứng dụng có phù hợp với phiên IdP hay không?
+- Does "activity" mean **user interaction** or any request, including background polling/refresh?
+- Background requests **must not extend sessions forever** when policy demands user inactivity limits.
+- Expired sessions must be enforced on the **server**, not merely by switching to a login screen on the client.
+- After reauthentication, should the session ID be rotated or session anchors updated?
+- Can users log out of all devices and revoke existing sessions?
+- Do application session limits align with IdP session limits?
 
-### Tương tác với tiêu chuẩn AAL
+### Interaction with AAL Standards
 
-NIST SP 800-63B-4 đưa ra các yêu cầu về **reauthentication và session management** theo mức bảo đảm. Khi một hệ thống tuyên bố đạt một AAL cụ thể, cần tuân thủ **giới hạn thời gian, điều kiện xác thực lại và thuộc tính session** của chính phiên bản tiêu chuẩn đó.
+NIST SP 800-63B-4 sets requirements for **reauthentication and session management** by assurance level. When a system claims a specific AAL, it must comply with the **time limits, reauthentication conditions, and session attributes** of that exact standard version.
 
-**Không tự áp một cặp số timeout “phổ biến” cho mọi AAL, mọi ngành hoặc mọi sản phẩm.** Bảng ví dụ trong bài chỉ giúp diễn giải chính sách, không thay các ngưỡng quy phạm áp dụng.
+**Do not copy a "popular" pair of timeout numbers across every AAL, industry, or product.** Example tables in this lesson illustrate policy design rather than replacing normative thresholds.
 
-## 7. Bằng chứng “MFA vừa thực hiện” phải có nội dung gì?
+## 7. What Must "Just Performed MFA" Evidence Contain?
 
-Ứng dụng không nên dùng cờ toàn cục `mfa_completed = true` mà không biết **khi nào, ở đâu và bằng phương thức nào**.
+Applications should not use a global `mfa_completed = true` flag without knowing **when, where, and by what method**.
 
-Một bản ghi khái niệm phía verifier:
+Conceptual verifier-side record:
 
 ```yaml
 subject_id: "account-42"
@@ -137,164 +137,164 @@ valid_for_action_until: "2030-05-06T09:15:00Z"
 status: "VALID"
 ```
 
-*Đây là ví dụ cấu trúc dữ liệu, không phải một token hay chuẩn trao đổi bắt buộc.*
+*This is a data structure example, not a mandatory token or exchange standard.*
 
-| Trường | Vì sao cần? |
+| Field | Why is it needed? |
 | --- | --- |
-| `subject_id` | Chứng minh sự kiện thuộc đúng danh tính |
-| `session_ref` | Giảm rủi ro lấy bằng chứng từ phiên khác |
-| `authentication_event_id` | Phân biệt các lần xác thực, hỗ trợ audit và chống dùng trùng |
-| `authenticated_at` | Tính tuổi của bằng chứng |
-| `assurance_level / methods` | Quyết định có đáp ứng chính sách không |
-| `user_verification` | Biết có xác minh người dùng khi phương thức yêu cầu |
-| `purpose` | Ngăn dùng xác thực đổi hồ sơ để thực hiện thao tác khác |
-| `valid_for_action_until` | Giới hạn độ mới cho phạm vi được phép |
-| `status` | Hủy hoặc tiêu thụ bằng chứng khi cần |
+| `subject_id` | Proves event belongs to the right identity |
+| `session_ref` | Reduces risk of borrowing evidence from another session |
+| `authentication_event_id` | Distinguishes auth attempts, aids audit, prevents reuse |
+| `authenticated_at` | Calculates age of evidence |
+| `assurance_level / methods` | Determines whether policy is satisfied |
+| `user_verification` | Knows whether user verification occurred when required by method |
+| `purpose` | Prevents using profile-edit auth to execute another operation |
+| `valid_for_action_until` | Limits freshness for the allowed scope |
+| `status` | Invalidates or consumes evidence when needed |
 
-**Mức bảo đảm không được quyết định bằng tên gọi ở client.** Ví dụ một WebAuthn assertion chỉ có UP nhưng thiếu UV không được coi là đã đạt yêu cầu UV chỉ vì ứng dụng gọi nó là passkey.
+**Assurance level must not be determined by client-side naming.** For instance, a WebAuthn assertion with UP only and no UV cannot be treated as meeting UV requirements just because the app calls it a passkey.
 
-Một phiên có thể lưu nhiều sự kiện xác thực, nhưng quyết định thao tác phải tham chiếu **đúng sự kiện phù hợp nhất còn hiệu lực**.
+A session can store multiple authentication events, yet action decisions must reference the **exact best-matching still-valid event**.
 
-## 8. Reauthentication thật sự phải có sự kiện xác thực mới
+## 8. True Reauthentication Requires a New Authentication Event
 
-Để bảo đảm “vừa xác thực lại”, cần phân biệt **hành động của người dùng** và **cập nhật trạng thái kỹ thuật**.
+To ensure "just reauthenticated," distinguish **user action** from **technical state updates**.
 
-| Sự kiện | Có chứng minh reauthentication vừa xảy ra? |
+| Event | Proves reauthentication just occurred? |
 | --- | --- |
-| Người dùng hoàn tất assertion WebAuthn mới theo policy | **Có thể**, nếu verifier xác minh đúng và ghi thời điểm |
-| Người dùng thực hiện lại MFA qua IdP, RP nhận bằng chứng mới | **Có thể**, nếu RP kiểm tra thời gian và mức bảo đảm |
-| Trang được tải lại | **Không** |
-| Access token được phát từ refresh token | **Không tự động** |
-| Phiên SSO còn hoạt động và IdP cấp token mới không hỏi người dùng | **Không tự động** |
-| Ứng dụng nhớ thiết bị và bỏ qua thử thách | **Không mặc nhiên** |
-| Người dùng mở khóa màn hình điện thoại | **Không tự chứng minh** RP đã được xác thực lại |
-| Người dùng nhập lại mật khẩu khi policy đòi FIDO2 UV | Là xác thực lại ở **mức khác**, chưa chắc đủ |
-| Người dùng vừa bấm “Xác nhận” trên hộp thoại không được bảo vệ | **Không đủ** làm bằng chứng xác thực mạnh |
+| User completes a new WebAuthn assertion per policy | **Potentially**, if verifier validates properly and records time |
+| User redoes MFA via IdP, RP receives fresh evidence | **Potentially**, if RP verifies timestamp and assurance level |
+| Page is reloaded | **No** |
+| Access token issued from refresh token | **Not automatically** |
+| SSO session active and IdP issues new token silently | **Not automatically** |
+| App remembers device and skips challenge | **Not inherently** |
+| User unlocks phone screen | **Does not prove** RP was reauthenticated |
+| User re-enters password when policy needs FIDO2 UV | Reauthentication at a **different level**, not necessarily sufficient |
+| User just clicked "Confirm" on an unprotected dialog | **Insufficient** as strong auth evidence |
 
-Một quy trình có thể **tái sử dụng kết quả MFA đủ mới** theo chính sách. Nhưng khi tác vụ **bắt buộc sự kiện xác thực mới**, hệ thống phải bảo đảm sự kiện mới thật sự diễn ra và **không chấp nhận việc IdP phát lại phiên cũ** như thể vừa có một tương tác người dùng mới.
+A workflow may **reuse fresh enough MFA results** per policy. Yet when a task **mandates a new authentication event**, the system must ensure the new event genuinely took place and **reject the IdP replaying an old session** as if new user interaction occurred.
 
-## 9. Vòng đời yêu cầu step-up
+## 9. Step-Up Request Lifecycle
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu thao tác nhạy cảm"] --> B{"Phiên còn hiệu lực?"}
-    B -->|"Không"| C["Đăng nhập/xác thực lại"]
-    B -->|"Có"| D{"Mức bảo đảm và độ mới đủ?"}
+    A["Sensitive operation requested"] --> B{"Session still valid?"}
+    B -->|"No"| C["Sign in / reauthenticate"]
+    B -->|"Yes"| D{"Assurance level and freshness sufficient?"}
     C --> D
-    D -->|"Đủ"| E["Kiểm tra quyền và giao dịch"]
-    D -->|"Thiếu / đã cũ"| F["Tạo step-up request riêng"]
-    F --> G["Người dùng xác thực bằng phương thức được phép"]
-    G --> H{"Bằng chứng hợp lệ, đủ mới, đúng request?"}
-    H -->|"Không"| I["Từ chối / thử lại có giới hạn"]
-    H -->|"Có"| E
-    E --> J{"Quyền và trạng thái còn đúng?"}
-    J -->|"Có"| K["Thực hiện đúng hành động"]
-    J -->|"Không"| I
+    D -->|"Sufficient"| E["Check permissions and transaction"]
+    D -->|"Insufficient / stale"| F["Create dedicated step-up request"]
+    F --> G["User authenticates with allowed method"]
+    G --> H{"Evidence valid, fresh enough, matches request?"}
+    H -->|"No"| I["Deny / bounded retry"]
+    H -->|"Yes"| E
+    E --> J{"Permissions and state still valid?"}
+    J -->|"Yes"| K["Execute exact action"]
+    J -->|"No"| I
 ```
 
-### Những ràng buộc phải có
+### Mandatory Bindings
 
-Một step-up request mới nên được gắn với:
+A new step-up request should be bound to:
 
-- **Account** đang được xác thực.
-- **Phiên/yêu cầu** đã khởi tạo step-up.
-- **Mức bảo đảm và phương thức** được phép.
-- **Purpose**: đổi MFA, truy cập dữ liệu, cấp quyền hoặc phê duyệt giao dịch.
-- **Challenge mới**, hạn và trạng thái dùng một lần khi giao thức yêu cầu.
-- **Transaction ID/version/snapshot** nếu đang xác nhận một giao dịch cụ thể.
+- The **account** being authenticated.
+- The **session/request** that initiated step-up.
+- Permitted **assurance level and methods**.
+- **Purpose**: changing MFA, accessing data, granting roles, or approving a transaction.
+- A **fresh challenge**, expiration, and single-use state when required by protocol.
+- **Transaction ID/version/snapshot** if confirming a specific transaction.
 
-Khi yêu cầu **hết hạn, bị hủy, quyền bị thu hồi hoặc dữ liệu giao dịch thay đổi**, bằng chứng pending phải không còn được phép dùng để hoàn tất hành động cũ.
+When a request **expires, is cancelled, permissions are revoked, or transaction data changes**, pending evidence must no longer be allowed to complete the old action.
 
-**Phân biệt lại:** Một step-up xác minh danh tính cho phép tiếp tục luồng nghiệp vụ; nó **không tự thay kiểm tra phân quyền hoặc sự đồng ý với đúng nội dung giao dịch**.
+**Reiterating the distinction:** A step-up verifies identity to continue a workflow; it **does not replace authorization checks or consent to the exact transaction contents**.
 
-## 10. Độ mới của step-up trong hệ thống nhiều phiên
+## 10. Step-Up Freshness in Multi-Session Systems
 
-Một người có thể đăng nhập đồng thời từ laptop, điện thoại và hai tab khác nhau. Nếu tài khoản vừa thực hiện MFA trên điện thoại, liệu laptop có được hưởng kết quả đó?
+Someone may be logged in simultaneously on a laptop, phone, and two different tabs. If the account just completed MFA on the phone, should the laptop enjoy that result?
 
-**Không có đáp án mặc định cho mọi hệ thống.** Chính sách cần chỉ rõ phạm vi sử dụng:
+**There is no universal default for all systems.** Policy must state the usage scope explicitly:
 
-- **Theo yêu cầu/giao dịch:** bằng chứng chỉ hoàn tất một request cụ thể.
-- **Theo phiên:** cho phép một tập hành động trong cùng session cho đến khi hết hạn.
-- **Theo thiết bị:** có thể xem xét bằng chứng từ một thiết bị nếu hệ thống có cơ chế liên kết đủ tin cậy.
-- **Theo tài khoản:** phạm vi rộng hơn, dễ mắc lỗi dùng lại bằng chứng sai phiên; chỉ cân nhắc khi có thiết kế và kiểm soát rõ ràng.
+- **Per request/transaction:** evidence only completes one specific request.
+- **Per session:** allows a set of actions within the same session until expiry.
+- **Per device:** evidence from a device may be considered if the system has trustworthy device binding.
+- **Per account:** broader scope, prone to cross-session misuse bugs; consider only with clear design and controls.
 
-Với thao tác nhạy cảm như thêm passkey hoặc thay kênh khôi phục, **nên ưu tiên ràng buộc step-up với phiên và mục đích hiện tại**, thay vì gắn một cờ MFA còn hiệu lực chung cho toàn bộ tài khoản.
+For sensitive operations like adding passkeys or changing recovery channels, **prefer binding step-up to the current session and purpose**, rather than attaching an account-wide active MFA flag.
 
-### Hai tab có thể gây lỗi gì?
+### What Bugs Can Two Tabs Cause?
 
-1. Tab A yêu cầu step-up để xem tài liệu mật.
-2. Tab B chuẩn bị xóa một khóa FIDO2.
-3. Tab A hoàn thành MFA.
-4. Nếu tab B thấy `mfa_ok=true` toàn tài khoản và tự hoàn tất việc xóa khóa, hệ thống đã mắc lỗi **cross-purpose/cross-request**.
+1. Tab A prompts step-up to view confidential documents.
+2. Tab B prepares to delete a FIDO2 key.
+3. Tab A completes MFA.
+4. If Tab B sees account-wide `mfa_ok=true` and completes deleting the key, the system suffered a **cross-purpose/cross-request** flaw.
 
-Biện pháp: yêu cầu riêng, challenge riêng hoặc phạm vi tái sử dụng được định nghĩa chặt, kiểm tra **độ mới + mức bảo đảm + đúng mục đích** tại server.
+Mitigation: separate requests, separate challenges, or tightly defined reuse scopes, verifying **freshness + assurance + exact purpose** on the server.
 
-## 11. Liên kết định danh: IdP và ứng dụng có hai phiên khác nhau
+## 11. Identity Federation: IdP and App Have Two Different Sessions
 
-Trong hệ thống **single sign-on (SSO)**:
+In **single sign-on (SSO)** systems:
 
-- **Identity Provider (IdP)** thực hiện xác thực người dùng và có thể duy trì phiên SSO của riêng mình.
-- **Relying Party (RP)/Service Provider (SP)** tin vào kết quả từ IdP rồi **tạo phiên ứng dụng riêng**.
-- **Ứng dụng/API** có thể phát access token hoặc session cookie khác với phiên IdP.
-- **Cơ chế federation** chuyển những khẳng định cần thiết về danh tính và ngữ cảnh xác thực, nhưng không tự bảo đảm mọi phiên hết hạn cùng lúc.
+- **Identity Provider (IdP)** authenticates the user and may maintain its own SSO session.
+- **Relying Party (RP)/Service Provider (SP)** trusts results from the IdP and **creates its own application session**.
+- **Apps/APIs** may issue access tokens or session cookies distinct from the IdP session.
+- **Federation mechanisms** convey necessary identity and authentication context claims, without ensuring all sessions expire together.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant APP as Ứng dụng RP
+    participant U as User
+    participant APP as RP App
     participant IDP as IdP
-    U->>APP: Xin thao tác nhạy cảm
-    APP->>APP: Phiên RP còn hiệu lực nhưng step-up đã cũ
-    APP->>IDP: Yêu cầu xác thực đủ mới + mức bảo đảm
-    IDP->>U: Yêu cầu phương thức xác thực phù hợp
-    U->>IDP: Hoàn tất xác thực
-    IDP-->>APP: Assertion / ID Token chứa ngữ cảnh xác thực
-    APP->>APP: Kiểm tra signature, issuer, audience, time, assurance, request
-    APP->>APP: Kiểm tra quyền, purpose và trạng thái giao dịch
-    APP-->>U: Cho phép / từ chối thao tác
+    U->>APP: Request sensitive operation
+    APP->>APP: RP session valid but step-up is stale
+    APP->>IDP: Request fresh enough auth + assurance level
+    IDP->>U: Prompt qualifying auth method
+    U->>IDP: Complete authentication
+    IDP-->>APP: Assertion / ID Token with auth context
+    APP->>APP: Check signature, issuer, audience, time, assurance, request
+    APP->>APP: Check permissions, purpose, and transaction state
+    APP-->>U: Allow / deny operation
 ```
 
-**Lỗi cần tránh:** RP gửi người dùng sang IdP rồi nhận về một token mới, nhưng IdP chỉ tận dụng **phiên SSO cũ** và không yêu cầu chứng thực mới. Nếu RP chỉ nhìn **thời điểm token phát hành**, nó có thể cho rằng MFA vừa xảy ra trong khi lần xác thực thật đã cũ.
+**Pitfall to avoid:** RP sends the user to the IdP and gets back a fresh token, yet the IdP merely reused an **old SSO session** without requesting fresh authentication. If the RP only checks **token issuance time**, it may believe MFA just happened when the real authentication is stale.
 
-## 12. OpenID Connect: `auth_time` và `max_age`
+## 12. OpenID Connect: `auth_time` and `max_age`
 
-**OpenID Connect (OIDC)** cung cấp cơ chế chuẩn để bên phụ thuộc yêu cầu và đọc thông tin về thời gian xác thực:
+**OpenID Connect (OIDC)** provides standard mechanisms for relying parties to request and read authentication timing info:
 
-| Tham số/claim | Vai trò |
+| Parameter/claim | Role |
 | --- | --- |
-| `max_age` | Khoảng thời gian xác thực tối đa mà RP muốn chấp nhận trong yêu cầu xác thực |
-| `auth_time` | Thời điểm **người dùng được xác thực** do IdP khẳng định, không phải thời điểm phát token |
-| `prompt=login` | Yêu cầu IdP nhắc người dùng xác thực lại; **không tự yêu cầu MFA ở một mức cụ thể** |
-| `acr_values` | Các giá trị/mức ngữ cảnh xác thực RP muốn IdP đáp ứng; cần xem hợp đồng/hỗ trợ của IdP |
-| `acr` | Ngữ cảnh/mức xác thực mà IdP khẳng định đã đạt theo hệ thống giá trị tương ứng |
-| `amr` | Thông tin về các phương thức đã sử dụng nếu IdP phát hành; không thay chính sách bảo đảm |
-| `iat` | Thời điểm phát ID Token; **khác** thời điểm người dùng xác thực |
-| `nonce` | Giá trị giúp gắn phản hồi ID Token với yêu cầu và giảm nguy cơ replay, theo đúng luồng OIDC |
+| `max_age` | Maximum elapsed authentication age the RP is willing to accept in an auth request |
+| `auth_time` | Time **the user was authenticated** asserted by the IdP, not token issuance time |
+| `prompt=login` | Requests the IdP to prompt the user to reauthenticate; **does not itself mandate a specific MFA level** |
+| `acr_values` | Authentication context values/levels RP wants IdP to satisfy; check IdP contract/support |
+| `acr` | Authentication context/level the IdP asserts was met per corresponding value system |
+| `amr` | Information on methods used if emitted by IdP; does not replace assurance policy |
+| `iat` | ID Token issuance time; **differs** from user authentication time |
+| `nonce` | Value binding the ID Token response to the request and mitigating replay per OIDC flow |
 
-### Luồng yêu cầu xác thực đủ mới
+### Flow for Requesting Fresh Enough Authentication
 
-1. RP xác định hành động yêu cầu mức bảo đảm cụ thể và độ mới tối đa.
-2. RP tạo **yêu cầu OIDC mới** kèm `max_age` theo chính sách, và các tham số ngữ cảnh như `acr_values` nếu cần.
-3. IdP kiểm tra tình trạng phiên và **phải thực hiện xác thực lại nếu thời điểm xác thực cũ vượt `max_age`** theo ngữ nghĩa OIDC.
-4. RP nhận ID Token qua luồng được bảo vệ, kiểm tra chữ ký, issuer, audience, hạn, nonce/state và các kiểm soát liên quan.
-5. RP kiểm tra `auth_time` có đủ mới cho yêu cầu, cùng `acr`/`amr` khi có và được tin cậy theo hợp đồng.
-6. RP ghi nhận kết quả **cho đúng session/purpose** rồi mới tiếp tục kiểm tra phân quyền.
+1. RP determines the action requires a specific assurance level and maximum age.
+2. RP creates a **new OIDC request** with `max_age` per policy, plus context parameters like `acr_values` if needed.
+3. IdP checks session state and **must perform reauthentication if the prior auth timestamp exceeds `max_age`** per OIDC semantics.
+4. RP receives the ID Token via a protected flow, checking signature, issuer, audience, expiry, nonce/state, and related controls.
+5. RP checks `auth_time` is fresh enough for the request, along with `acr`/`amr` when present and trusted per contract.
+6. RP records the result **for the exact session/purpose** before continuing authorization checks.
 
-Theo OIDC Core, khi RP sử dụng `max_age`, ID Token phản hồi **phải có `auth_time`** để RP biết thời điểm xác thực được IdP khẳng định. Nếu thiếu claim bắt buộc hoặc IdP không đáp ứng yêu cầu, RP **không nên mặc định cấp quyền nhạy cảm**.
+Per OIDC Core, when an RP uses `max_age`, the returned ID Token **must include `auth_time`** so the RP knows the IdP-asserted authentication timestamp. If mandatory claims are missing or the IdP fails to comply, the RP **must not default to granting sensitive privileges**.
 
-### `max_age=0` và `prompt=login`
+### `max_age=0` and `prompt=login`
 
-- `max_age=0` thường được dùng để yêu cầu IdP thực hiện **xác thực ngay ở yêu cầu này**.
-- `prompt=login` yêu cầu hiển thị luồng đăng nhập lại, nhưng **không tự chứng minh** đã dùng đúng phương thức/mức MFA cần thiết.
-- RP vẫn phải **kiểm tra ngữ cảnh thực tế trong phản hồi** và quan hệ với chính sách của mình; không coi việc gửi tham số là bằng chứng đủ.
+- `max_age=0` is typically used to require the IdP to perform **immediate authentication on this request**.
+- `prompt=login` requests displaying a re-login flow, yet **does not inherently prove** the required MFA method/level was used.
+- The RP must still **inspect actual context in the response** against its own policy; never treat sending parameters as sufficient proof.
 
-**Quan trọng:** `auth_time` mô tả thời điểm xác thực mà IdP công bố; nó **không tự có nghĩa là thời điểm step-up đạt một mức MFA cụ thể**, đặc biệt khi IdP cho nhiều loại xác thực. RP cần hợp đồng nhất quán về `acr`, sự kiện step-up và ý nghĩa timestamp tương ứng.
+**Important:** `auth_time` describes the authentication time published by the IdP; it **does not automatically mean the time of step-up reaching a specific MFA level**, especially when the IdP allows multiple authentication types. RPs need consistent contracts on `acr`, step-up events, and corresponding timestamp meanings.
 
-Tài liệu: [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html).
+Reference: [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html).
 
-## 13. `acr` và `amr`: đừng tin giá trị chỉ vì nó có tên đẹp
+## 13. `acr` and `amr`: Do Not Trust Values Just Because They Sound Good
 
-Giả sử ứng dụng cần **MFA chống phishing có UV** trước khi đổi quyền quản trị. IdP trả:
+Suppose an app requires **phishing-resistant MFA with UV** before changing admin roles. The IdP returns:
 
 ```json
 {
@@ -304,366 +304,366 @@ Giả sử ứng dụng cần **MFA chống phishing có UV** trước khi đổ
 }
 ```
 
-Đây chỉ là **ví dụ minh họa**, không phải token thật hay cách đặt tên bắt buộc.
+This is purely an **illustrative example**, not a real token or mandatory naming scheme.
 
-Các câu hỏi mà RP cần được trả lời:
+Questions the RP needs answered:
 
-- `acr = strong` ở IdP cụ thể **được định nghĩa chính xác là gì**?
-- Nó bảo đảm **phishing-resistant**, **UV**, MFA hay chỉ một mật khẩu mạnh?
-- `amr = webauthn` có thể biểu thị WebAuthn, nhưng có chứng minh **UV được enforce** không?
-- IdP phát biểu thời điểm xác thực nào? Có phải **lần step-up mới nhất đạt mức yêu cầu**?
-- IdP nào được RP tin để đưa ra mức bảo đảm này? Các IdP khác có thể dùng cùng một chuỗi với ý nghĩa khác nhau.
+- How is `acr = strong` **precisely defined** at that specific IdP?
+- Does it guarantee **phishing-resistant**, **UV**, MFA, or just a strong password?
+- `amr = webauthn` may indicate WebAuthn, yet does it prove **UV was enforced**?
+- Which authentication time is the IdP reporting? Is it the **latest step-up reaching the required level**?
+- Which IdPs are trusted by the RP to emit this assurance level? Different IdPs can use the same string with different meanings.
 
-**Không tự quy đổi `amr` hay `acr` sang AAL chỉ bằng tên.** Tổ chức phải định nghĩa **assurance mapping** và hợp đồng tin cậy giữa RP–IdP, cùng kiểm soát thay đổi cấu hình.
+**Do not convert `amr` or `acr` to AAL solely by name.** Organizations must define **assurance mappings** and RP–IdP trust contracts, alongside configuration change controls.
 
-Một ID Token được ký hợp lệ chỉ chứng minh **IdP đã phát biểu điều đó**, không đảm bảo nội dung khẳng định phù hợp với chính sách nếu RP chưa đánh giá sự tin cậy và ngữ nghĩa.
+A validly signed ID Token only proves **the IdP stated it**—not that the claim's content satisfies policy if the RP has not evaluated trust and semantics.
 
-## 14. SAML: `ForceAuthn`, `AuthnInstant` và `AuthnContext`
+## 14. SAML: `ForceAuthn`, `AuthnInstant`, and `AuthnContext`
 
-Với hệ thống liên kết sử dụng **SAML 2.0**, những khái niệm tương ứng:
+For federated systems using **SAML 2.0**, corresponding concepts include:
 
-| Thuộc tính/cơ chế | Vai trò |
+| Attribute/mechanism | Role |
 | --- | --- |
-| `ForceAuthn="true"` trong AuthnRequest | Yêu cầu IdP **xác thực lại** người dùng thay vì chỉ dựa vào phiên trước theo ngữ nghĩa SAML |
-| `AuthnInstant` trong AuthnStatement | Thời điểm IdP khẳng định sự kiện xác thực người dùng |
-| `AuthnContext` / `AuthnContextClassRef` | Ngữ cảnh hoặc lớp xác thực đã thực hiện theo profile/thoả thuận tin cậy |
-| `InResponseTo` | Liên kết phản hồi với yêu cầu SAML mà SP phát |
-| `NotBefore` / `NotOnOrAfter` | Các giới hạn hiệu lực của assertion theo phần tử áp dụng; **khác** độ mới của xác thực |
-| `SessionIndex` và các cơ chế logout | Liên quan phiên SAML và quy trình logout khi được triển khai |
+| `ForceAuthn="true"` in AuthnRequest | Requests IdP to **reauthenticate** the user rather than relying solely on a prior session per SAML semantics |
+| `AuthnInstant` in AuthnStatement | Timestamp the IdP asserts for the user authentication event |
+| `AuthnContext` / `AuthnContextClassRef` | Authentication context or class performed per profile/trust agreement |
+| `InResponseTo` | Binds response to the SAML request issued by the SP |
+| `NotBefore` / `NotOnOrAfter` | Validity bounds of the assertion per applicable element; **distinct** from authentication freshness |
+| `SessionIndex` and logout mechanisms | Related to SAML sessions and logout workflows when implemented |
 
-**`ForceAuthn=true` không tự động buộc IdP thực hiện FIDO2/MFA**; nó nói về yêu cầu **xác thực lại**, còn mức bảo đảm phải được xác định từ chính sách và `AuthnContext` đã được xác minh.
+**`ForceAuthn=true` does not automatically compel the IdP to perform FIDO2/MFA**; it addresses requesting **reauthentication**, whereas assurance level must be determined from policy and verified `AuthnContext`.
 
-SP cần xác minh chữ ký, issuer, audience, recipient/destination, điều kiện thời gian, `InResponseTo` khi áp dụng và ánh xạ subject, trước khi dùng `AuthnInstant` hay `AuthnContext`.
+The SP must check signature, issuer, audience, recipient/destination, time conditions, `InResponseTo` when applicable, and subject mapping before using `AuthnInstant` or `AuthnContext`.
 
-**Không lấy thời điểm phát assertion** thay cho thời điểm xác thực người dùng. Việc tạo một SAML assertion mới từ phiên IdP cũ không mặc nhiên làm mới mức bảo đảm.
+**Never substitute assertion issuance time** for user authentication time. Generating a new SAML assertion from an old IdP session does not inherently refresh assurance level.
 
-## 15. SSO làm bài toán thời hạn khó hơn thế nào?
+## 15. How Does SSO Make Lifetime Management Harder?
 
-Ba trường hợp khác nhau:
+Three different cases:
 
-### Trường hợp A – Phiên RP hết hạn, phiên IdP vẫn còn
+### Case A – RP Session Expired, IdP Session Remains
 
-Người dùng quay lại ứng dụng. RP chuyển sang IdP, IdP có thể cấp assertion mới dựa vào SSO session. Đây có thể là **đăng nhập liên kết lại**, nhưng **không nhất thiết là tương tác MFA mới**.
+The user returns to the app. The RP redirects to the IdP, and the IdP may issue a new assertion based on the SSO session. This may be a **new federated login**, yet **not necessarily a new MFA interaction**.
 
-Nếu RP chỉ cần xác thực cơ bản và chính sách cho phép, điều đó có thể đủ. Nếu RP yêu cầu step-up **vừa thực hiện**, phải xem thời gian và bảo đảm được IdP khẳng định.
+If the RP only needs basic authentication and policy allows, that may suffice. If the RP requires **just-performed** step-up, it must inspect the timestamp and assurance asserted by the IdP.
 
-### Trường hợp B – Phiên RP còn sống, IdP đã logout
+### Case B – RP Session Alive, IdP Logged Out
 
-RP vẫn có cookie ứng dụng còn hiệu lực. **Đăng xuất IdP không tự chấm dứt phiên RP** nếu hệ thống không hỗ trợ/cấu hình lan truyền logout hoặc thu hồi. RP phải có **giới hạn phiên và cơ chế revocation riêng**.
+The RP still holds a valid app cookie. **Logging out of the IdP does not automatically terminate RP sessions** if the system lacks/disables logout or revocation propagation. The RP must have **its own session limits and revocation mechanisms**.
 
-### Trường hợp C – Một ứng dụng đã step-up, ứng dụng khác chưa
+### Case C – One App Stepped Up, Another Did Not
 
-Ứng dụng A yêu cầu xác thực bằng passkey; IdP ghi nhận người dùng đã hoàn tất. Ứng dụng B không được tự coi **mọi hành động** của mình đều được duyệt chỉ vì IdP có một sự kiện step-up.
+App A requested passkey authentication; the IdP recorded completion. App B must not treat **all of its own actions** as approved merely because the IdP has a step-up event.
 
-B vẫn phải kiểm tra mức bảo đảm, độ mới, chính sách hành động, phiên và **giao dịch cụ thể** của B.
+B must still verify assurance level, freshness, action policy, session, and B's **specific transaction**.
 
-**Kết luận:** Federation giúp chia sẻ **kết quả xác thực**, không thay thế **trách nhiệm authorization và session management của từng RP**.
+**Conclusion:** Federation shares **authentication outcomes**, without replacing **each RP's authorization and session management responsibilities**.
 
-## 16. Refresh token và “Remember this device” không làm mới MFA
+## 16. Refresh Tokens and "Remember This Device" Do Not Refresh MFA
 
-Một số cơ chế giúp trải nghiệm mượt hơn:
+Several mechanisms smooth user experience:
 
-- **Refresh token:** xin access token mới mà không yêu cầu người dùng nhập lại yếu tố.
-- **Silent SSO:** IdP tận dụng phiên hiện hữu để cấp phản hồi mà không hiển thị thử thách.
-- **Remember device:** ghi nhớ một thiết bị theo chính sách và có thể bỏ qua một số bước.
-- **Persistent login:** duy trì phiên giữa những lần mở trình duyệt.
+- **Refresh token:** requests new access tokens without prompting the user to re-enter factors.
+- **Silent SSO:** IdP leverages an existing session to issue responses without displaying a challenge.
+- **Remember device:** remembers a device per policy and may skip some prompts.
+- **Persistent login:** maintains sessions across browser restarts.
 
-Những cơ chế này không nhất thiết sai; tuy nhiên **không được đổi thời điểm xác thực thật chỉ vì token mới xuất hiện**.
+These mechanisms are not inherently wrong; however, **true authentication time must never be altered merely because a new token appears**.
 
-### Sai lầm điển hình
+### Typical Mistake
 
 ```text
-08:00  User thực hiện MFA
-11:00  Refresh token cấp access token mới
-14:00  Refresh token cấp access token mới
-15:00  Ứng dụng kiểm tra "token.iat > 14:55" => coi MFA vừa thực hiện
-15:01  Cho đổi email khôi phục không hỏi lại yếu tố
+08:00  User performs MFA
+11:00  Refresh token issues new access token
+14:00  Refresh token issues new access token
+15:00  App checks "token.iat > 14:55" => assumes MFA just happened
+15:01  Allows changing recovery email without prompting factors again
 
-=> Sai: token vừa phát không chứng minh xác thực lại vừa diễn ra.
+=> Wrong: newly issued token does not prove reauthentication just occurred.
 ```
 
-Kiểm tra đúng phải dựa trên **thời điểm sự kiện xác thực** và thông tin bảo đảm được tin cậy, cùng policy step-up.
+Proper checks must rely on the **authentication event timestamp**, trusted assurance data, and step-up policy.
 
-**Trusted device** là thông tin về thiết bị/đánh giá rủi ro, không tự tạo yếu tố thứ hai. Một kẻ tấn công chiếm phiên trên thiết bị đã tin cậy vẫn có thể gây hại nếu thao tác nhạy cảm không yêu cầu xác thực lại đúng mức.
+**Trusted device** is device/risk assessment metadata, not an independently created second factor. An attacker hijacking a session on a trusted device can still cause harm if sensitive operations do not require appropriate reauthentication.
 
-## 17. Step-up cần giới hạn theo mục đích và phiên
+## 17. Step-Up Must Be Scoped by Purpose and Session
 
-Ngay cả khi người dùng vừa hoàn tất MFA mạnh, ứng dụng phải hạn chế **điều nó cho phép**.
+Even when a user just completed strong MFA, the application must constrain **what it permits**.
 
-### Một mô hình tốt
+### A Sound Model
 
-1. Tạo yêu cầu step-up cụ thể, gắn `subject_id`, `session_ref`, `purpose` và mức bảo đảm cần thiết.
-2. Phát challenge hoặc yêu cầu federation **mới**, giới hạn thời gian.
-3. Verifier/IdP xác thực người dùng theo chính sách, trả kết quả có thể kiểm chứng.
-4. RP đối chiếu **đúng account, đúng phiên, mức bảo đảm, thời điểm, mục đích**.
-5. Ghi nhận một **step-up grant** theo phạm vi và thời hạn đã định.
-6. Trước khi thực hiện thao tác, kiểm tra lại grant **còn hợp lệ** và quyền người dùng không bị thu hồi.
-7. Hủy grant khi phiên logout, chính sách thay đổi, thiết bị bị nghi xâm phạm hoặc yêu cầu hết hạn.
+1. Create a specific step-up request bound to `subject_id`, `session_ref`, `purpose`, and required assurance level.
+2. Issue a **fresh** challenge or federation request, time-limited.
+3. Verifier/IdP authenticates the user per policy and returns verifiable results.
+4. RP checks **exact account, exact session, assurance level, timestamp, purpose**.
+5. Record a **step-up grant** with defined scope and lifetime.
+6. Before executing the operation, re-verify the grant is **still valid** and user permissions have not been revoked.
+7. Cancel the grant on session logout, policy change, suspected device compromise, or request expiration.
 
-### Tránh cờ toàn cục
+### Avoid Global Flags
 
-Không nên lưu một biến như:
+Do not store a variable like:
 
 ```text
 user.has_recent_mfa = true
 ```
 
-rồi cho mọi tab, mọi ứng dụng và mọi thao tác dùng lại không giới hạn. Thay vào đó, lưu bằng chứng có **phạm vi rõ** và chỉ mở rộng phạm vi tái sử dụng nếu policy thực sự cho phép.
+and let every tab, every app, and every operation reuse it indefinitely. Instead, store evidence with a **clear scope** and only broaden reuse scope if policy explicitly allows.
 
-**Ví dụ:** step-up để xem bảng lương không phải bằng chứng phê duyệt thay quyền quản trị. Một lần xác thực lại cho thao tác thêm passkey cũng không tự xác nhận người dùng đồng ý với giao dịch tài chính khác.
+**Example:** stepping up to view payroll is not approval to change admin permissions. Reauthenticating to add a passkey likewise does not confirm user consent to another financial transaction.
 
-## 18. Giao dịch nhạy cảm: giới hạn thời gian chưa đủ
+## 18. Sensitive Transactions: Time Limits Alone Are Not Enough
 
-Giả sử người dùng xác thực bằng FIDO2 lúc 10:00, rồi duyệt một giao dịch lúc 10:02. Về **độ mới**, MFA có thể đủ. Nhưng nếu số tiền hoặc người nhận đã thay đổi, bằng chứng đó **không chứng minh đã chấp thuận đúng giao dịch mới**.
+Suppose a user authenticates with FIDO2 at 10:00, then approves a transaction at 10:02. Regarding **freshness**, MFA may qualify. Yet if the amount or recipient changed, that evidence **does not prove approval of the new transaction**.
 
-Để bảo vệ các thao tác đòi đồng ý với nội dung:
+To protect operations requiring consent to content:
 
-- Gắn yêu cầu xác thực/approval với **transaction ID, version và dữ liệu quan trọng**.
-- Hiển thị cho người dùng những trường phải kiểm tra: người nhận, số tiền, đồng tiền, quyền được cấp, hậu quả.
-- Nếu dữ liệu giao dịch thay đổi, **vô hiệu hóa phê duyệt cũ** và cần xác nhận lại.
-- Kiểm tra authorization và trạng thái giao dịch **ngay trước khi thực thi**.
-- Bảo đảm giao dịch chỉ được thực hiện một lần dù client gửi lại sau timeout.
+- Bind authentication/approval requests to **transaction ID, version, and critical data**.
+- Display fields the user must inspect: recipient, amount, currency, granted privileges, consequences.
+- If transaction data changes, **invalidate the old approval** and require re-confirmation.
+- Check authorization and transaction state **right before execution**.
+- Ensure the transaction executes only once even if the client retries after a timeout.
 
-**WebAuthn xác thực một challenge cho RP**, không tự chứng minh người dùng đã nhìn thấy và ký duyệt mọi nội dung giao dịch trong giao diện. Khi cần bảo đảm đồng ý với chi tiết giao dịch, phải có **cơ chế transaction authorization** đáng tin riêng.
+**WebAuthn authenticates a challenge for an RP**—it does not automatically prove the user saw and signed off on every UI transaction detail. When consent to transaction details is required, a **separate trustworthy transaction authorization mechanism** is needed.
 
-## 19. Chống lỗi thời gian và xử lý cạnh tranh
+## 19. Preventing Timing Bugs and Handling Race Conditions
 
-Một hệ thống có nhiều máy chủ cần nhất quán về **đồng hồ và trạng thái xác thực**.
+Multi-server systems require consistency in **clocks and authentication state**.
 
-### Các lỗi thường gặp
+### Common Bugs
 
-- Hai service dùng múi giờ hoặc clock lệch khiến cùng bằng chứng lúc được chấp nhận, lúc bị từ chối.
-- Bằng chứng hết hạn trong khoảng từ kiểm tra đến thực thi (**TOCTOU**).
-- Hai request đồng thời tiêu thụ một grant chỉ được dùng một lần.
-- Trạng thái xác thực lại được cập nhật ở IdP nhưng RP nhận trễ rồi dùng sai ngữ cảnh.
-- Revoke phiên hoặc authenticator xảy ra **ngay khi** ứng dụng đang chuẩn bị thực thi.
-- Client tự gửi `authenticated_at` hoặc `step_up_valid_until` và server tin nguyên.
+- Two services use different timezones or skewed clocks, causing the same evidence to intermittently pass or fail.
+- Evidence expires between check and execution (**TOCTOU**).
+- Two concurrent requests consume a single-use grant.
+- Reauthentication state updates at IdP, arrives late at RP, and gets applied to the wrong context.
+- Session or authenticator revocation occurs **right as** the app prepares to execute.
+- Client submits `authenticated_at` or `step_up_valid_until` and the server trusts it verbatim.
 
-### Kiểm soát cần có
+### Controls Needed
 
-1. Sử dụng **thời gian server** từ nguồn được quản lý, đồng bộ giờ và xác định quy tắc xử lý lệch.
-2. Lưu timestamp ở dạng nhất quán, ví dụ UTC, dùng múi giờ hiển thị chỉ ở giao diện.
-3. Phân biệt **thời gian phát token** với **thời gian hoàn tất yếu tố xác thực**.
-4. Nếu bằng chứng chỉ dùng một lần, chuyển trạng thái **pending → consumed** một cách nguyên tử.
-5. Với giao dịch nhạy cảm, kiểm tra lại **độ mới, trạng thái phiên và dữ liệu giao dịch** ngay tại cổng thực thi.
-6. Ghi lại sự kiện thu hồi hoặc thay đổi chính sách, hủy grant pending có liên quan.
-7. Không kéo dài `valid_until` chỉ vì người dùng refresh trang hoặc token được quay vòng.
+1. Use **server time** from a managed source, synchronize clocks, and define skew rules.
+2. Store timestamps in a uniform format, e.g., UTC, applying display timezones only in the UI.
+3. Distinguish **token issuance time** from **authentication factor completion time**.
+4. If evidence is single-use, transition **pending → consumed** atomically.
+5. For sensitive transactions, re-verify **freshness, session state, and transaction data** right at the execution gate.
+6. Log revocation or policy change events; cancel relevant pending grants.
+7. Never extend `valid_until` merely because the user refreshes the page or tokens rotate.
 
-**Một lần reauthentication được xử lý hợp lệ không được tự động kéo dài mãi chỉ vì các dịch vụ khác tiếp tục cấp token mới.**
+**A validly processed reauthentication must not be extended forever merely because other services keep issuing new tokens.**
 
-## 20. Bảo vệ chống chiếm phiên và thay đổi trạng thái tài khoản
+## 20. Protecting Against Session Hijacking and Account State Changes
 
-Step-up giúp giảm rủi ro lạm dụng một phiên cũ, nhưng **không chữa toàn bộ vấn đề chiếm phiên**.
+Step-up mitigates abuse of an old session, yet **does not cure all session hijacking problems**.
 
-Những kiểm soát bổ sung:
+Additional controls:
 
-- Session cookie/token được bảo vệ khi truyền và khi lưu; cookie flags phù hợp như `Secure`, `HttpOnly` và `SameSite`.
-- Chống XSS, CSRF, session fixation và kiểm tra phân quyền tại từng hành động.
-- Cơ chế **logout all devices**, thu hồi refresh token và session khi nghi ngờ chiếm tài khoản.
-- Khi thêm/xóa yếu tố, đổi email/số khôi phục, reset MFA hoặc khóa tài khoản, đánh giá việc **vô hiệu hóa những session/grant cũ**.
-- Có cảnh báo khi phát sinh xác thực lại, thêm authenticator hoặc thay đổi recovery trái phép.
-- Phát hiện hoạt động bất thường nhưng không phụ thuộc duy nhất vào vị trí IP hay user agent.
+- Session cookies/tokens protected in transit and at rest; appropriate cookie flags such as `Secure`, `HttpOnly`, and `SameSite`.
+- XSS, CSRF, session fixation defenses and per-action authorization checks.
+- **Log out all devices**, revoke refresh tokens and sessions upon suspected account compromise.
+- When adding/removing factors, changing recovery email/phone, resetting MFA, or locking accounts, evaluate **invalidating old sessions/grants**.
+- Alerts on reauthentication, authenticator addition, or unauthorized recovery changes.
+- Anomaly detection not relying solely on IP geolocation or user agent.
 
-Nếu thiết bị đang bị mã độc điều khiển, kẻ tấn công có thể lạm dụng **phiên hợp lệ hoặc hành động người dùng vừa cho phép**. Trong các hệ thống rủi ro cao, cần kết hợp bảo vệ endpoint, xác nhận giao dịch, hạn chế quyền và giám sát.
+If a device is controlled by malware, an attacker can abuse **a valid session or actions the user just authorized**. In high-risk systems, combine endpoint protection, transaction confirmation, privilege limits, and monitoring.
 
-## 21. Khôi phục tài khoản không được là đường vòng của step-up
+## 21. Account Recovery Must Not Become a Step-Up Bypass
 
-**Tình huống:** màn hình thêm passkey yêu cầu MFA vừa thực hiện, nhưng màn hình “Không còn thiết bị?” cho phép reset bằng email rồi thêm khóa mới.
+**Scenario:** the add-passkey screen requires fresh MFA, yet the "Lost your device?" screen lets someone reset via email and then add a new key.
 
-Đây là điểm yếu ở **quy trình recovery**, không phải bằng chứng rằng quy tắc step-up tại màn hình chính đã được thực thi đầy đủ.
+This is a flaw in the **recovery flow**, not proof that the main screen's step-up rule was properly enforced.
 
-Nguyên tắc:
+Principles:
 
-- Đường recovery phải được thiết kế theo **mức rủi ro của quyền sẽ được khôi phục**.
-- Nhân viên hỗ trợ có quyền reset MFA cần xác minh đúng người, tuân thủ phân quyền và ghi log/phê duyệt theo chính sách.
-- Sau recovery, đánh giá hủy phiên/token hiện có, thay đổi yếu tố đáng ngờ và thông báo qua kênh tin cậy.
-- Không tự hạ yêu cầu xác thực tăng cường xuống chỉ mật khẩu hoặc email **mà không có một quyết định bảo mật riêng, hợp lệ**.
-- Có phương án dự phòng và hỗ trợ tiếp cận cho người không dùng được sinh trắc hoặc mất thiết bị.
+- Recovery paths must be designed according to the **risk level of the privileges being recovered**.
+- Support staff authorized to reset MFA must verify the right person, follow authorization rules, and log/approve per policy.
+- Post-recovery, evaluate terminating existing sessions/tokens, suspicious factor changes, and notifying via trusted channels.
+- Never downgrade step-up requirements to password-only or email **without a separate, valid security decision**.
+- Provide fallback options and accessibility support for users unable to use biometrics or who lost devices.
 
-**Bảo vệ step-up phải nhất quán trên mọi đường thay đổi cùng một tài sản**, bao gồm ứng dụng web, mobile, API, giao diện quản trị và help desk.
+**Step-up protection must be consistent across all paths modifying the same asset**, including web app, mobile, API, admin UI, and help desk.
 
-## 22. Tình huống A: nhân viên thay phương tiện MFA
+## 22. Scenario A: Employee Changes MFA Method
 
-Một nhân viên đăng nhập ứng dụng lúc 08:15 bằng mật khẩu và TOTP; đến 15:20 muốn thêm passkey mới. Ứng dụng yêu cầu **phishing-resistant step-up** để thêm phương tiện.
+An employee logs into an app at 08:15 using password and TOTP; at 15:20 they want to add a new passkey. The app requires **phishing-resistant step-up** to add a factor.
 
-### Luồng đúng
+### Correct Flow
 
-1. Ứng dụng kiểm tra session còn hiệu lực.
-2. Xác định yêu cầu `ADD_AUTHENTICATOR` cần **mức bảo đảm mạnh hơn và xác thực gần đây**.
-3. Không lấy cờ “đã dùng TOTP sáng nay” làm đủ.
-4. Nếu dùng IdP, gửi yêu cầu mới đòi phương thức và độ mới phù hợp.
-5. Kiểm tra phản hồi về **đúng subject, auth_time, ngữ cảnh/mức bảo đảm, request/phiên**.
-6. Thực hiện **WebAuthn registration challenge riêng** cho passkey mới, xác minh đúng RP và liên kết tài khoản.
-7. Ghi sự kiện, gửi thông báo qua kênh trước thay đổi và cập nhật danh sách phương tiện.
+1. App verifies the session is still valid.
+2. Determines `ADD_AUTHENTICATOR` requires **stronger assurance and recent authentication**.
+3. Does not treat "used TOTP this morning" as sufficient.
+4. If using an IdP, sends a new request demanding the appropriate method and freshness.
+5. Verifies response for **exact subject, auth_time, context/assurance level, request/session**.
+6. Runs a **separate WebAuthn registration challenge** for the new passkey, verifying RP and account binding.
+7. Logs event, sends notification via pre-change channel, and updates the factor list.
 
-### Các kết luận sai cần tránh
+### Wrong Conclusions to Avoid
 
-- “Phiên ứng dụng chưa hết hạn nên được thêm passkey.”
-- “IdP vừa phát token lúc 15:20 nên MFA vừa được thực hiện.”
-- “Đã có TOTP trước đó nên luôn đáp ứng yêu cầu chống phishing.”
-- “Vừa step-up xong nên bỏ qua kiểm tra đăng ký credential.”
+- "App session hasn't expired so adding a passkey is allowed."
+- "IdP just issued a token at 15:20 so MFA just happened."
+- "Used TOTP earlier so phishing-resistant requirement is always met."
+- "Just completed step-up so skip credential registration checks."
 
-**Step-up chứng minh quyền yêu cầu; enrollment chứng minh phương tiện mới được gắn đúng.** Hai bước cần ràng buộc và kiểm tra riêng.
+**Step-up proves authority to request; enrollment proves the new factor is properly bound.** Both steps require separate binding and validation.
 
-## 23. Tình huống B: ứng dụng liên kết và phiên SSO cũ
+## 23. Scenario B: Federated App and Stale SSO Session
 
-Một cổng quản trị dùng OIDC. Người dùng đã đăng nhập IdP từ buổi sáng và vẫn có phiên SSO. Đến chiều, cổng cần xác thực lại trong khoảng thời gian được chính sách cho phép trước khi cấp quyền mới.
+An admin portal uses OIDC. The user logged into the IdP in the morning and still has an SSO session. In the afternoon, the portal requires reauthentication within a policy-allowed interval before granting new permissions.
 
-**Luồng cần kiểm tra:**
+**Flow checks needed:**
 
-- RP biết thời điểm xác thực mạnh gần nhất có còn đủ mới không?
-- Nếu chưa đủ, RP yêu cầu IdP thực hiện xác thực lại, ví dụ dùng `max_age` và yêu cầu mức xác thực phù hợp.
-- IdP có thực sự thực hiện phương thức cần thiết hay chỉ tận dụng SSO session?
-- ID Token có `auth_time` và thông tin bảo đảm đủ tin cậy không?
-- RP xác minh token và **không dùng `iat` thay `auth_time`**?
-- Quyền cấp mới có được kiểm tra riêng và đã có phê duyệt nếu chính sách yêu cầu không?
+- Does the RP know whether the latest strong authentication is still fresh enough?
+- If not, does the RP ask the IdP to perform reauthentication, e.g., using `max_age` and requesting the proper auth level?
+- Did the IdP actually run the needed method or merely reuse the SSO session?
+- Does the ID Token have reliable `auth_time` and assurance info?
+- Does the RP verify the token and **avoid using `iat` instead of `auth_time`**?
+- Are newly granted permissions checked separately and approved if policy requires?
 
-### Kết quả cần đạt
+### Expected Outcome
 
-Khi IdP chỉ trả một assertion từ phiên cũ **không đáp ứng độ mới hoặc mức bảo đảm**, cổng quản trị phải **yêu cầu xác thực lại đúng cách hoặc từ chối thao tác**, không âm thầm tiếp tục.
+When the IdP merely returns an assertion from an old session **failing freshness or assurance**, the admin portal must **request proper reauthentication or deny the operation**, never silently proceed.
 
-## 24. Bảng lỗi thiết kế thường gặp
+## 24. Table of Common Design Mistakes
 
-| Lỗi | Hệ quả | Hướng khắc phục |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Lấy access token `iat` làm thời điểm MFA | Token mới khiến bằng chứng cũ trông còn mới | Dùng sự kiện xác thực/`auth_time` được tin cậy |
-| Một cờ `mfa_ok` chung cho tài khoản | Dùng sai phiên và mục đích | Ràng buộc account, session, purpose, assurance và thời hạn |
-| Chỉ gửi `prompt=login` rồi mặc định đạt MFA | Có thể chỉ xác thực lại mật khẩu | Kiểm tra mức/phương thức IdP thực sự xác nhận |
-| Nhìn `amr=webauthn` rồi coi đủ UV | Không biết UV có được enforce hay không | Hợp đồng IdP/RP về assurance và kiểm tra tương ứng |
-| Không kiểm tra `auth_time` | RP có thể chấp nhận SSO cũ | Yêu cầu/kiểm tra freshness đúng chính sách |
-| Mỗi service dùng timeout khác nhau không chủ đích | Hành vi truy cập thiếu nhất quán | Chính sách chung và test tại từng RP |
-| Polling nền làm phiên sống mãi | Idle timeout mất ý nghĩa | Phân biệt user activity với request nền |
-| Reauthentication chỉ hiển thị hộp thoại | Không có chứng cứ xác thực mới | Nghi thức có bằng chứng được verifier kiểm tra |
-| Cho dùng grant step-up sau logout/revoke | Lạm dụng kết quả cũ | Hủy grant theo phiên/trạng thái tài khoản |
-| Giao dịch đổi nội dung nhưng giữ phê duyệt | Duyệt sai đối tượng/số tiền | Transaction binding và kiểm tra trước thực thi |
-| Dùng SAML assertion vừa phát như MFA vừa xảy ra | Nhầm `IssueInstant` với `AuthnInstant` | Kiểm tra ngữ cảnh và thời gian xác thực |
-| Logout IdP nhưng RP không thu hồi phiên | Truy cập còn hoạt động | Chính sách logout/revocation rõ giữa các hệ thống |
-| Recovery được bỏ qua step-up | Chiếm account qua đường vòng | Kiểm soát recovery và help desk tương xứng |
-| Bắt MFA ở mọi thao tác nhỏ | Tăng mệt mỏi, người dùng né tránh | Phân tầng rủi ro, thời gian đủ mới, usability |
+| Taking access token `iat` as MFA time | New token makes old evidence look fresh | Use trusted authentication event/`auth_time` |
+| Single account-wide `mfa_ok` flag | Wrong session and purpose reuse | Bind account, session, purpose, assurance, and expiration |
+| Sending `prompt=login` and assuming MFA met | May merely reauthenticate password | Check level/methods the IdP actually confirmed |
+| Seeing `amr=webauthn` and assuming UV | Unknown whether UV was enforced | IdP/RP assurance contract and corresponding check |
+| Failing to check `auth_time` | RP may accept stale SSO | Request/verify freshness per policy |
+| Unintended different timeouts per service | Inconsistent access behavior | Unified policy and testing at each RP |
+| Background polling keeps session alive forever | Idle timeout becomes meaningless | Separate user activity from background requests |
+| Reauthentication only displays a dialog | No new authentication proof | Protocol ceremony with verifier-checked evidence |
+| Using step-up grant after logout/revocation | Abuse of stale outcome | Invalidate grants by session/account state |
+| Transaction changes content yet keeps approval | Approves wrong recipient/amount | Transaction binding and pre-execution verification |
+| Treating freshly issued SAML assertion as fresh MFA | Confuses `IssueInstant` with `AuthnInstant` | Check authentication context and timestamp |
+| IdP logout while RP keeps session | Access remains active | Clear cross-system logout/revocation policies |
+| Recovery allowed to bypass step-up | Account takeover via side path | Commensurate recovery and help-desk controls |
+| Forcing MFA on every minor action | Increases fatigue, users work around it | Risk tiering, reasonable freshness windows, usability |
 
-## 25. Kiểm thử chấp nhận: thời hạn, mức bảo đảm và federation
+## 25. Acceptance Testing: Lifetimes, Assurance, and Federation
 
-Thực hiện trong **môi trường/tài khoản được ủy quyền**, không kiểm thử trái phép trên tài khoản khác.
+Run in **authorized environments/accounts**; never test without authorization on others' accounts.
 
-| Ca thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Session còn hiệu lực, bằng chứng step-up đúng mức và trong ngưỡng | Cho phép **nếu có quyền** |
-| Session còn hiệu lực, MFA vượt ngưỡng cho thao tác nhạy cảm | Yêu cầu step-up mới |
-| Session tuyệt đối đã hết hạn, MFA có vẻ còn mới | Áp dụng chính sách phiên; không bỏ qua timeout |
-| Refresh token cấp access token mới | Không tự làm mới `authenticated_at` |
-| Silent SSO cấp ID Token mới nhưng `auth_time` cũ | Không chấp nhận như reauthentication vừa xảy ra |
-| OIDC yêu cầu `max_age`, phản hồi thiếu `auth_time` | Từ chối hoặc xử lý lỗi theo chuẩn/chính sách |
-| IdP xác thực lại bằng mật khẩu khi cần FIDO2 UV | Không chấp nhận đạt mức cao |
-| RP gửi `prompt=login` nhưng chỉ nhìn `iat` | Bị phát hiện là kiểm tra thiếu, không cấp quyền |
-| SAML `ForceAuthn` trả xác thực cũ hoặc `AuthnContext` không đạt | Từ chối thao tác cần mức bảo đảm |
-| Phản hồi federation sai issuer/audience/signature | Từ chối |
-| Step-up của account A được gắn sang account B | Từ chối |
-| Step-up của phiên/tab A dùng cho phiên/tab B khi policy không cho | Từ chối |
-| Step-up xem dữ liệu dùng để xóa passkey | Từ chối nếu purpose không phù hợp |
-| Step-up challenge đã dùng hoặc hết hạn | Từ chối |
-| Credential bị revoke giữa khi bắt đầu và hoàn tất step-up | Từ chối |
-| Request đến đúng sát ranh giới hạn | Hành vi đúng quy tắc biên đã định |
-| Client tự sửa `authenticated_at` | Không ảnh hưởng quyết định phía server |
-| Hai request đồng thời tiêu thụ grant dùng một lần | Không cùng thành công |
-| Giao dịch thay người nhận/số tiền sau xác thực | Hủy phê duyệt, yêu cầu mới |
-| Logout IdP nhưng RP còn cookie | Áp dụng chính sách RP, kiểm tra khả năng lan truyền logout |
-| Reset MFA/recovery qua giao diện khác | Không bypass yêu cầu bảo vệ tương ứng |
-| Người dùng hủy hoặc không có phương thức đạt yêu cầu | Không tự hạ bảo đảm; có đường hỗ trợ an toàn |
-| Bằng chứng đã bị thu hồi, nhưng trình duyệt vẫn hiện UI “đã xác thực” | Server từ chối thao tác |
-| Nhiều RP dùng chung IdP nhưng mức bảo đảm khác nhau | Mỗi RP enforce đúng chính sách riêng |
+| Session valid, step-up proof at right level and within window | Allowed **if authorized** |
+| Session valid, MFA exceeds threshold for sensitive op | Requires new step-up |
+| Absolute session expired, MFA appears fresh | Enforce session policy; do not bypass timeout |
+| Refresh token issues new access token | Does not refresh `authenticated_at` |
+| Silent SSO issues new ID Token with old `auth_time` | Not accepted as just-occurred reauthentication |
+| OIDC requests `max_age`, response lacks `auth_time` | Reject or handle error per standard/policy |
+| IdP reauthenticates with password when FIDO2 UV needed | Not accepted as meeting high level |
+| RP sends `prompt=login` yet only inspects `iat` | Detected as missing check; access not granted |
+| SAML `ForceAuthn` returns stale auth or unmet `AuthnContext` | Deny operation requiring assurance level |
+| Federation response has wrong issuer/audience/signature | Rejected |
+| Account A's step-up attached to Account B | Rejected |
+| Session/tab A's step-up used for session/tab B when disallowed | Rejected |
+| Step-up for viewing data used to delete passkey | Rejected for purpose mismatch |
+| Step-up challenge already used or expired | Rejected |
+| Credential revoked between starting and finishing step-up | Rejected |
+| Request arrives right on threshold boundary | Behavior matches defined boundary rule |
+| Client tampers with `authenticated_at` | No effect on server-side decision |
+| Two concurrent requests consume single-use grant | Both cannot succeed |
+| Transaction changes recipient/amount post-auth | Invalidate approval, require new one |
+| IdP logs out while RP still holds cookie | Enforce RP policy, check logout propagation capability |
+| Reset MFA/recovery through alternate interface | Cannot bypass corresponding protection requirements |
+| User cancels or lacks qualifying method | Never silently downgrade assurance; provide safe support path |
+| Evidence revoked while browser UI still shows "authenticated" | Server rejects operation |
+| Multiple RPs share IdP with different assurance levels | Each RP enforces its own policy accurately |
 
-**Kiểm tra cả thời điểm bắt đầu và thời điểm thực thi**. Một lần step-up hợp lệ lúc người dùng mở form không tự hợp lệ sau nhiều giờ khi họ mới gửi thao tác.
+**Test both start time and execution time.** A step-up valid when the user opened a form does not automatically remain valid hours later when they submit the action.
 
-## 26. Bài tập tình huống có đáp án
+## 26. Scenario Exercises with Answers
 
-### Bài 1 – Token mới, MFA cũ
+### Exercise 1 – New Token, Old MFA
 
-Lúc 09:00 người dùng đăng nhập bằng MFA; lúc 16:00 token truy cập được làm mới. Ứng dụng kiểm tra `iat` trong vòng 5 phút và cho đổi email khôi phục.
+At 09:00 a user logged in with MFA; at 16:00 the access token was refreshed. The app checked `iat` within 5 minutes and allowed changing the recovery email.
 
-**Đáp án:** Sai. `iat` chỉ cho biết thời điểm phát token. Cần dựa vào **sự kiện xác thực thực** và mức bảo đảm, yêu cầu reauthentication/step-up theo chính sách.
+**Answer:** Incorrect. `iat` only indicates token issuance time. Must rely on the **real authentication event** and assurance level, requiring reauthentication/step-up per policy.
 
-### Bài 2 – Còn phiên nhưng mất độ mới
+### Exercise 2 – Session Alive Yet Freshness Lost
 
-Session có thời hạn tổng thể theo chính sách và vẫn hợp lệ. Lần WebAuthn UV gần nhất đã vượt quá giới hạn dành cho việc cấp quyền quản trị.
+A session's overall lifetime is within policy and still valid. The latest WebAuthn UV exceeded the limit for granting admin permissions.
 
-**Đáp án:** Giữ phiên cho những hành động cơ sở được phép nhưng **không cấp quyền quản trị** trước khi người dùng xác thực lại đúng mức.
+**Answer:** Keep the session for permitted baseline actions, yet **do not grant admin permissions** until the user reauthenticates at the right level.
 
-### Bài 3 – OIDC SSO quay về không hỏi mật khẩu
+### Exercise 3 – OIDC SSO Returns Without Prompting Password
 
-Ứng dụng yêu cầu `prompt=login`, IdP quay về với token có `acr` không đạt mức yêu cầu và `auth_time` cũ.
+An app requested `prompt=login`; the IdP returned a token with an `acr` failing requirements and an old `auth_time`.
 
-**Đáp án:** Không chấp nhận step-up. Ứng dụng phải kiểm tra **assurance + freshness** thực tế, không chỉ việc đã chuyển hướng qua IdP.
+**Answer:** Do not accept step-up. The app must check actual **assurance + freshness**, not merely that a redirect to the IdP occurred.
 
-### Bài 4 – Hai tab với mục đích khác nhau
+### Exercise 4 – Two Tabs with Different Purposes
 
-Tab A step-up để xem dữ liệu nhân sự; tab B cùng tài khoản xóa khóa FIDO ngay sau đó.
+Tab A stepped up to view HR data; Tab B on the same account deletes a FIDO key immediately afterward.
 
-**Đáp án:** Không nên dùng cờ MFA toàn cục. Phải kiểm tra **phiên/yêu cầu/mục đích và thời hạn grant**, cùng chính sách riêng cho việc xóa authenticator.
+**Answer:** Do not use a global MFA flag. Must check **session/request/purpose and grant expiration**, plus dedicated policy for removing authenticators.
 
-### Bài 5 – SAML và thời gian
+### Exercise 5 – SAML and Timestamps
 
-IdP phát SAML assertion lúc 15:00 từ phiên xác thực lúc 08:00.
+An IdP issues a SAML assertion at 15:00 from an 08:00 authentication session.
 
-**Đáp án:** `IssueInstant` (thời điểm assertion) khác **`AuthnInstant`** (thời điểm xác thực do IdP khẳng định). Nếu hành động yêu cầu xác thực gần đây, SP cần kiểm tra đúng thời gian/ngữ cảnh hoặc yêu cầu xác thực lại theo SAML.
+**Answer:** `IssueInstant` (assertion time) differs from **`AuthnInstant`** (IdP-asserted authentication time). If the action requires recent authentication, the SP must inspect the right timestamp/context or require reauthentication per SAML.
 
-### Bài 6 – Đã MFA nhưng không đủ quyền
+### Exercise 6 – MFA Passed Yet Insufficient Permissions
 
-Người dùng vừa dùng passkey có UV nhưng không có quyền xuất dữ liệu tài chính.
+A user just used a passkey with UV but lacks permission to export financial data.
 
-**Đáp án:** Từ chối. **MFA chỉ xác thực**, không cấp quyền theo nghiệp vụ. Authorization phải được kiểm tra riêng.
+**Answer:** Deny. **MFA only authenticates**; it grants no business permissions. Authorization must be checked separately.
 
-### Bài 7 – Tài khoản bị chiếm qua recovery
+### Exercise 7 – Account Takeover via Recovery
 
-Màn hình thêm passkey yêu cầu reauthentication mạnh, nhưng help desk có thể reset yếu tố chỉ bằng ngày sinh.
+The add-passkey screen requires strong reauthentication, yet the help desk can reset factors using only date of birth.
 
-**Đáp án:** Phải sửa quy trình **khôi phục/reset**, vì đó là đường vòng làm suy yếu step-up. Cần xác minh độc lập, phân quyền, audit và thông báo thay đổi.
+**Answer:** Must fix the **recovery/reset** workflow, because it is a side path weakening step-up. Independent verification, authorization, auditing, and change notifications are required.
 
-## 27. Checklist thiết kế và vận hành
+## 27. Design and Operations Checklist
 
-- [ ] Đã phân biệt **session lifetime, idle timeout, token lifetime, authentication age và step-up freshness**.
-- [ ] Mỗi hành động nhạy cảm có **mức bảo đảm yêu cầu và giới hạn độ mới**.
-- [ ] Các thời hạn minh họa không bị nhầm thành ngưỡng quy phạm; đã đối chiếu tiêu chuẩn áp dụng.
-- [ ] Mốc thời gian được lấy từ **sự kiện xác thực đáng tin**, không dùng token `iat` để giả làm MFA mới.
-- [ ] Reauthentication thực sự yêu cầu một nghi thức xác thực khi chính sách đòi, không chỉ mở lại trang.
-- [ ] Step-up kiểm tra **phương thức/mức bảo đảm**, không chỉ “người dùng đã nhập lại gì đó”.
-- [ ] Bằng chứng được gắn với **subject, session, purpose, assurance, timestamp và trạng thái**.
-- [ ] Khi cần, thử thách mới được ràng buộc với **request/giao dịch cụ thể** và chống replay.
-- [ ] RP xác minh **issuer, audience, chữ ký, thời hạn và request correlation** của assertion/token.
-- [ ] Với OIDC, dùng `max_age`/`auth_time` đúng ngữ nghĩa và kiểm tra `acr`/`amr` theo hợp đồng IdP.
-- [ ] Với SAML, kiểm tra `ForceAuthn`, `AuthnInstant` và `AuthnContext` đúng yêu cầu.
-- [ ] Không coi `prompt=login`, `ForceAuthn` hay việc gửi yêu cầu là **bằng chứng** rằng mức MFA đã được đáp ứng.
-- [ ] Phiên IdP và RP có **chính sách timeout/logout/revocation riêng và phối hợp rõ**.
-- [ ] Refresh token, remember device, silent SSO không tự làm mới bằng chứng xác thực người dùng.
-- [ ] Khi session/authenticator bị revoke, grant step-up liên quan bị hủy theo chính sách.
-- [ ] Chỉ hoạt động của người dùng được tính là hoạt động duy trì phiên nếu policy yêu cầu như vậy.
-- [ ] Các thao tác nhạy cảm được kiểm tra **độ mới và quyền tại server**, không dựa vào UI.
-- [ ] Giao dịch thay đổi nội dung làm mất hiệu lực phê duyệt, có kiểm tra ngay trước thực thi.
-- [ ] Các cập nhật grant và chống dùng lại có tính **nguyên tử** trong hệ thống nhiều node.
-- [ ] Có kiểm soát đường recovery/help desk để không bỏ qua step-up.
-- [ ] Có phương thức dự phòng hợp lệ, hạn chế MFA fatigue và hỗ trợ khả năng tiếp cận.
-- [ ] Log ghi sự kiện xác thực/step-up nhưng **không tiết lộ OTP, khóa riêng, token phiên**.
-- [ ] Đã kiểm thử các ca **token mới/MFA cũ, sai AAL, cross-session, cross-purpose, timeout, revoke, federation và TOCTOU**.
+- [ ] Distinguished **session lifetime, idle timeout, token lifetime, authentication age, and step-up freshness**.
+- [ ] Every sensitive action has a **required assurance level and freshness limit**.
+- [ ] Illustrative timeouts are not mistaken for normative thresholds; checked against applicable standards.
+- [ ] Timestamps come from **trusted authentication events**, never using token `iat` to fake fresh MFA.
+- [ ] Reauthentication truly requires an authentication ceremony when policy demands, not just reopening a page.
+- [ ] Step-up verifies **method/assurance level**, not merely "user re-entered something."
+- [ ] Evidence is bound to **subject, session, purpose, assurance, timestamp, and state**.
+- [ ] Where needed, fresh challenges bind to the **specific request/transaction** and prevent replay.
+- [ ] RP verifies **issuer, audience, signature, expiration, and request correlation** of assertions/tokens.
+- [ ] With OIDC, uses `max_age`/`auth_time` per semantics and verifies `acr`/`amr` per IdP contract.
+- [ ] With SAML, verifies `ForceAuthn`, `AuthnInstant`, and `AuthnContext` per requirements.
+- [ ] Does not treat `prompt=login`, `ForceAuthn`, or sending a request as **proof** that MFA requirements were met.
+- [ ] IdP and RP sessions have **separate timeout/logout/revocation policies and clear coordination**.
+- [ ] Refresh tokens, remembered devices, and silent SSO do not auto-refresh user authentication evidence.
+- [ ] When session/authenticator is revoked, related step-up grants are cancelled per policy.
+- [ ] Only user activity counts as session-extending activity if policy requires so.
+- [ ] Sensitive operations have **freshness and permissions checked on the server**, not reliant on UI.
+- [ ] Transaction content changes invalidate approvals, with checks right before execution.
+- [ ] Grant updates and anti-reuse checks are **atomic** in multi-node systems.
+- [ ] Recovery/help-desk paths are controlled so they cannot bypass step-up.
+- [ ] Valid fallback methods exist, limiting MFA fatigue and supporting accessibility.
+- [ ] Logs record auth/step-up events without **exposing OTPs, private keys, or session tokens**.
+- [ ] Tested **new token/old MFA, wrong AAL, cross-session, cross-purpose, timeout, revocation, federation, and TOCTOU** cases.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Phiên còn hiệu lực không đồng nghĩa MFA còn đủ mới** cho mọi thao tác.
-- **Reauthentication** tạo/kiểm tra lại bằng chứng; **step-up** đòi mức bảo đảm phù hợp hơn; **authorization** quyết định được làm gì.
-- **Thời hạn token không phải thời hạn xác thực.** Token vừa phát từ refresh token có thể dựa trên MFA cũ.
-- **Mỗi hành động nhạy cảm cần chính sách độ mới, mức bảo đảm, phiên và mục đích**, không dùng cờ MFA toàn cục.
-- Trong OIDC, **`auth_time` khác `iat`**; `max_age` giúp yêu cầu độ mới, nhưng RP còn phải xác minh ngữ cảnh và mức MFA.
-- Trong SAML, **`AuthnInstant` khác thời điểm phát assertion**; `ForceAuthn` yêu cầu xác thực lại nhưng không tự buộc phương thức MFA cụ thể.
-- **IdP và RP có phiên riêng**, và đăng xuất/thu hồi không tự lan truyền nếu hệ thống không hỗ trợ.
-- **Bảo vệ giao dịch và vòng đời MFA** còn cần kiểm tra quyền, nội dung giao dịch, recovery và session, không chỉ một lần step-up.
+- **A valid session does not mean MFA is still fresh enough** for every operation.
+- **Reauthentication** creates/re-verifies evidence; **step-up** demands a stronger assurance level; **authorization** decides what can be done.
+- **Token lifetime is not authentication lifetime.** A token just issued from a refresh token may rest on stale MFA.
+- **Every sensitive action needs freshness, assurance, session, and purpose policies**, never a global MFA flag.
+- In OIDC, **`auth_time` differs from `iat`**; `max_age` helps request freshness, yet RPs must still verify context and MFA level.
+- In SAML, **`AuthnInstant` differs from assertion issuance time**; `ForceAuthn` requests reauthentication without mandating a specific MFA method.
+- **IdP and RP have separate sessions**, and logout/revocation do not auto-propagate unless the system supports it.
+- **Protecting transactions and the MFA lifecycle** also requires checking permissions, transaction contents, recovery, and sessions—not just one step-up.
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): mức bảo đảm, xác thực lại, quản lý phiên và vòng đời authenticator.
-- [NIST SP 800-63B-4 – Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/): session, reauthentication và các giới hạn theo mức bảo đảm.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): `max_age`, `auth_time`, `prompt`, `acr`, `amr`, xác minh ID Token.
-- [OASIS – SAML 2.0 Standard](https://www.oasis-open.org/standard/saml/): AuthnRequest, `ForceAuthn`, `AuthnInstant`, `AuthnContext`, khẳng định liên kết.
-- [OWASP – Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): khi nào xác thực lại, cơ chế xác thực mạnh và bảo vệ đăng nhập.
-- [OWASP – Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): idle/absolute timeout, session fixation, logout và token.
-- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA, thay phương tiện, khôi phục và điều kiện bảo đảm.
-- [OWASP – Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html): phê duyệt giao dịch theo nội dung và chống thay đổi sau xác thực.
+- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): assurance levels, reauthentication, session management, and authenticator lifecycle.
+- [NIST SP 800-63B-4 – Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/): sessions, reauthentication, and limits by assurance level.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): `max_age`, `auth_time`, `prompt`, `acr`, `amr`, ID Token validation.
+- [OASIS – SAML 2.0 Standard](https://www.oasis-open.org/standard/saml/): AuthnRequest, `ForceAuthn`, `AuthnInstant`, `AuthnContext`, federated assertions.
+- [OWASP – Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): when to reauthenticate, strong auth mechanisms, and login protection.
+- [OWASP – Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): idle/absolute timeouts, session fixation, logout, and tokens.
+- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA, changing factors, recovery, and assurance conditions.
+- [OWASP – Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html): content-based transaction approval and preventing post-auth tampering.
 
-**Lưu ý phạm vi:** Các bảng chính sách, mốc thời gian và cấu trúc bản ghi trong bài là ví dụ học thuật, không phải tuyên bố tuân thủ cho một dịch vụ cụ thể. Khi áp dụng, hãy đối chiếu phiên bản tiêu chuẩn có hiệu lực, yêu cầu pháp lý, năng lực IdP/RP và kết quả kiểm thử trong phạm vi được ủy quyền.
+**Scope Note:** Policy tables, timestamps, and record structures in this lesson are academic examples, not compliance declarations for any specific service. When applying them, check currently effective standard versions, legal requirements, IdP/RP capabilities, and test outcomes within authorized scope.

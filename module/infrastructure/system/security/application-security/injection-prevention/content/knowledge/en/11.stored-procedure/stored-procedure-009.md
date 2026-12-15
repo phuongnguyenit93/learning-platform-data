@@ -1,32 +1,32 @@
-# Auditing procedure: kiểm toán bảo mật stored procedure để ngăn injection và vượt quyền
+# Auditing procedure: security auditing stored procedures to prevent injection and privilege bypass
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Xác định phạm vi **kiểm toán stored procedure**: những nguồn dữ liệu không tin cậy, lệnh SQL được thực thi, quyền của người gọi và quyền của procedure.
-2. Phát hiện SQL injection trong **SQL động** bên trong procedure, kể cả khi ứng dụng đã sử dụng `PreparedStatement`, `CallableStatement` hoặc API ORM có tham số.
-3. Phân biệt **SQL identifier** với **SQL value** và đánh giá cách dùng parameter binding, identifier quoting cùng allowlist trong procedure.
-4. Kiểm tra các vấn đề `SECURITY DEFINER`, `EXECUTE AS`, `search_path`, quyền `EXECUTE`, ownership, truy cập chéo tenant và những procedure gọi lẫn nhau.
-5. Đánh giá transaction, tác động phụ, ghi log/audit trail và rủi ro lộ dữ liệu từ thông báo lỗi hoặc câu truy vấn.
-6. Thiết kế bảng kiểm, bài kiểm thử và báo cáo phát hiện có bằng chứng, mức độ ảnh hưởng, phương án sửa và kiểm thử hồi quy.
+1. Define the scope of **stored procedure auditing**: untrusted data sources, executed SQL commands, caller privileges, and procedure privileges.
+2. Detect SQL injection in **dynamic SQL** inside procedures, even when the application already uses `PreparedStatement`, `CallableStatement`, or parameterized ORM APIs.
+3. Distinguish **SQL identifiers** from **SQL values** and evaluate parameter binding, identifier quoting, and allowlists inside procedures.
+4. Audit issues involving `SECURITY DEFINER`, `EXECUTE AS`, `search_path`, `EXECUTE` grants, ownership, cross-tenant access, and nested procedure calls.
+5. Evaluate transactions, side effects, logging/audit trails, and data-exposure risks from error messages or queries.
+6. Design checklists, test cases, and audit findings with evidence, impact, remediation, and regression tests.
 
-## 1. “Auditing procedure” nghĩa là kiểm tra điều gì?
+## 1. What does "Auditing procedure" inspect?
 
-**Stored procedure** là một chương trình hoặc routine được lưu và thực thi trong hệ quản trị cơ sở dữ liệu. Tùy nền tảng, nó có thể chứa các lệnh SQL tĩnh, nhánh điều kiện, vòng lặp, gọi routine khác, truy cập bảng, thực thi SQL động và xử lý ngoại lệ. Một số DBMS phân biệt *procedure* và *function*; từ **procedure** trong bài được dùng theo nghĩa kiểm toán các database routine có khả năng truy cập hoặc thay đổi dữ liệu.
+A **stored procedure** is a program or routine stored and executed inside a database management system. Depending on the platform, it may contain static SQL commands, conditional branches, loops, calls to other routines, table access, dynamic SQL execution, and exception handling. Some DBMSs distinguish *procedures* from *functions*; the term **procedure** in this lesson is used in the sense of auditing database routines capable of accessing or modifying data.
 
-**Auditing procedure** ở đây là quy trình rà soát thiết kế, mã nguồn, quyền thực thi và hành vi của các routine đó để phát hiện đường dữ liệu không tin cậy trở thành **cú pháp SQL**, cũng như những ranh giới quyền có thể bị vượt qua. Nội dung còn bao gồm kiểm tra cơ chế **ghi dấu kiểm toán** (*audit logging*), nhưng ghi log chỉ là một phần của toàn bộ hoạt động kiểm toán bảo mật.
+**Auditing procedure** here refers to the process of reviewing the design, source code, execution privileges, and runtime behavior of those routines to uncover paths where untrusted data becomes **SQL syntax**, as well as privilege boundaries that can be bypassed. It also covers reviewing **audit logging** mechanisms, though logging is only one part of the overall security audit.
 
-Một cuộc kiểm toán đủ chiều sâu không chỉ đặt câu hỏi “có nối chuỗi SQL không?”. Cần hỏi:
+An in-depth audit does not ask merely "is there SQL string concatenation?" It asks:
 
-- Ai có thể gọi routine này, qua API nào hoặc trực tiếp từ database?
-- Đầu vào đến từ client, file, job nền, bảng cấu hình hay procedure khác? Dữ liệu có từng được kiểm tra trước đó nhưng sau này bị diễn giải lại không?
-- Routine sử dụng **SQL tĩnh**, **SQL động** hay gọi code bên ngoài database?
-- Thao tác chạy theo quyền của **người gọi** hay **chủ sở hữu/role được chỉ định**?
-- Nó có thể đọc, sửa, xóa, export hoặc đổi quyền cho dữ liệu của tenant/người dùng khác không?
-- Những chứng cứ nào chứng minh đã kiểm tra và không còn đường tấn công quan trọng?
+- Who can invoke this routine, via which APIs or directly from the database?
+- Do inputs come from clients, files, background jobs, configuration tables, or other procedures? Was data validated earlier yet re-interpreted later?
+- Does the routine use **static SQL**, **dynamic SQL**, or invoke code outside the database?
+- Do operations run with **caller** privileges or **owner/designated-role** privileges?
+- Can it read, modify, delete, export, or alter permissions on another tenant's or user's data?
+- What evidence proves checks were performed and no major attack paths remain?
 
-Ví dụ, ứng dụng Java gọi:
+For example, a Java application calls:
 
 ```java
 try (CallableStatement call = connection.prepareCall(
@@ -36,84 +36,84 @@ try (CallableStatement call = connection.prepareCall(
 }
 ```
 
-Việc dùng `CallableStatement` giúp truyền tham số đúng giao thức ở **ranh giới ứng dụng → database**. Nhưng nếu `app.search_orders` lại nối `untrustedStatus` vào câu SQL động, lỗ hổng injection vẫn tồn tại **bên trong procedure**. Kiểm toán phải theo đường dữ liệu cho đến điểm thực thi cuối.
+Using `CallableStatement` passes the parameter properly across the **application → database boundary**. Yet if `app.search_orders` concatenates `untrustedStatus` into dynamic SQL, the injection vulnerability still exists **inside the procedure**. An audit must follow data flow all the way to the final execution sink.
 
-## 2. Mô hình đe dọa và luồng dữ liệu của routine
+## 2. Threat model and routine dataflow
 
 ```mermaid
 flowchart TD
-    A["HTTP, webhook, job, file, bảng dữ liệu"] --> B["API/DAO: bind tham số khi gọi procedure"]
-    B --> C["Routine trong database"]
-    C --> D{"Đầu vào đi đâu?"}
-    D --> E["SQL tĩnh / bind value"]
-    D --> F["SQL động: EXECUTE / PREPARE / sp_executesql"]
-    D --> G["Gọi routine khác / DDL / chức năng đặc quyền"]
-    E --> H["Bảng, view, tenant data"]
+    A["HTTP, webhook, job, file, data table"] --> B["API/DAO: bind parameters when calling procedure"]
+    B --> C["Routine in database"]
+    C --> D{"Where does input go?"}
+    D --> E["Static SQL / bound values"]
+    D --> F["Dynamic SQL: EXECUTE / PREPARE / sp_executesql"]
+    D --> G["Call other routines / DDL / privileged features"]
+    E --> H["Tables, views, tenant data"]
     F --> H
     G --> H
-    H --> I["Kết quả, tác động phụ, audit log"]
+    H --> I["Results, side effects, audit log"]
 ```
 
-Đánh giá cần đi qua **mỗi cạnh tin cậy** trong sơ đồ. Một giá trị từ database có thể là dữ liệu đã được người dùng lưu trước đó và không tự trở thành đáng tin. Một job chạy bằng service account cũng có thể nhận payload không tin cậy từ queue.
+Evaluation must cross **every trust edge** in the diagram. A value from the database may be user-supplied data stored earlier and does not automatically become trustworthy. A job running under a service account can also receive untrusted payloads from a queue.
 
-Đặc biệt quan trọng là phân biệt ba thuộc tính:
+It is especially important to distinguish three properties:
 
-| Thuộc tính | Ví dụ | Kiểm soát tương ứng |
+| Property | Example | Corresponding control |
 | --- | --- | --- |
-| **Tính toàn vẹn của cú pháp** | `status` không được thay đổi `WHERE` | SQL tĩnh hoặc dynamic SQL có bind tham số |
-| **Tính đúng đắn của đối tượng** | Chỉ đọc bảng/schema được phê duyệt | Allowlist identifier, API quote identifier, registry đáng tin |
-| **Tính hợp lệ của quyền** | User A không thể xem hóa đơn của B | Object-level/tenant authorization, DB role quyền tối thiểu |
+| **Syntactic integrity** | `status` cannot alter `WHERE` | Static SQL or dynamic SQL with bound parameters |
+| **Object correctness** | Read only approved tables/schemas | Identifier allowlists, identifier-quoting APIs, trusted registries |
+| **Privilege validity** | User A cannot view B's invoice | Object-level/tenant authorization, least-privilege DB roles |
 
-Một procedure có thể **không bị SQL injection** nhưng vẫn thiếu quyền truy cập; hoặc có kiểm tra quyền nghiệp vụ nhưng vẫn ghép input làm cú pháp SQL. Kiểm toán phải tìm cả hai.
+A procedure can be **free of SQL injection** yet still lack access authorization; or enforce business authorization yet concatenate input into SQL syntax. An audit must catch both.
 
-## 3. Chuẩn bị phạm vi và lập inventory
+## 3. Scoping and building an inventory
 
-Trước khi đọc từng đoạn code, cần xác định phạm vi kiểm toán được phép: DBMS, schema, môi trường kiểm thử, nhóm routine, phiên bản triển khai và các ứng dụng gọi tới. Không chạy payload phá hoại trên production; dùng dữ liệu giả lập và tài khoản thử nghiệm có quyền tối thiểu.
+Before reading individual snippets, establish the authorized audit scope: DBMS, schemas, test environment, routine groups, deployed versions, and calling applications. Never run destructive payloads on production; use synthetic data and least-privilege test accounts.
 
-Đối với mỗi routine, lập một bản ghi:
+For each routine, record an inventory entry:
 
-| Trường inventory | Nội dung cần thu thập |
+| Inventory field | Information to collect |
 | --- | --- |
-| Định danh | Schema, tên, loại function/procedure, signature và phiên bản |
-| Mục đích | Nghiệp vụ, bảng/tenant được phép truy cập, tác động phụ |
-| Điểm gọi | API, background job, scheduler, routine gọi lồng nhau |
-| Tham số | Tên, kiểu, nullable, giới hạn, nguồn giá trị, default |
-| SQL sink | SQL tĩnh, `EXECUTE`, `sp_executesql`, `PREPARE`, truy vấn ORM/raw từ nơi khác |
-| Quyền | Caller/definer, role owner, quyền `EXECUTE`, bảng và schema |
-| Phạm vi dữ liệu | Owner, tenant, trạng thái, chính sách cấp hàng |
-| Dependency | Routine khác, view, trigger, function, extension, object name động |
-| Giám sát | Log/audit event, correlation ID, cảnh báo, bảo vệ dữ liệu nhạy cảm |
-| Kiểm thử | Test hiện có, thiếu sót, dữ liệu mẫu, kết quả xác minh |
+| Identifier | Schema, name, function/procedure kind, signature, and version |
+| Purpose | Business function, allowed tables/tenants, side effects |
+| Call sites | APIs, background jobs, schedulers, nested routine calls |
+| Parameters | Names, types, nullability, bounds, value sources, defaults |
+| SQL sinks | Static SQL, `EXECUTE`, `sp_executesql`, `PREPARE`, ORM/raw queries from elsewhere |
+| Privileges | Caller/definer, owner role, `EXECUTE` grants, table and schema grants |
+| Data scope | Owner, tenant, state, row-level policies |
+| Dependencies | Other routines, views, triggers, functions, extensions, dynamic object names |
+| Monitoring | Log/audit events, correlation IDs, alerts, sensitive-data protection |
+| Testing | Existing tests, gaps, synthetic fixtures, verification results |
 
-Một routine được ứng dụng gọi qua prepared statement **không được bỏ qua khỏi danh sách**. Đặc biệt chú ý routine có tên liên quan tới tìm kiếm linh hoạt, lọc/sắp xếp, báo cáo, import/export, migration, quản trị người dùng, đổi tenant, tạo bảng hoặc chạy SQL từ cấu hình.
+A routine called by the application via prepared statements **must not be excluded from the list**. Pay special attention to routines named around flexible search, filtering/sorting, reporting, import/export, migration, user admin, tenant switching, table creation, or executing SQL from configuration.
 
-Kiểm toán theo **đồ thị lời gọi**: nếu procedure A gọi B, B lại dùng SQL động trong C, đầu vào của A vẫn có thể đi đến sink trong C. Đừng chỉ kiểm tra file hoặc định nghĩa routine ở lớp ngoài cùng.
+Audit along the **call graph**: if procedure A calls B, and B uses dynamic SQL in C, A's input can still reach the sink in C. Do not inspect only the outermost routine definition or file.
 
-## 4. Tìm nguồn không tin cậy và theo dõi đến sink SQL
+## 4. Finding untrusted sources and tracing to SQL sinks
 
-Nguồn dữ liệu cần đánh dấu trong luồng kiểm toán bao gồm:
+Data sources to mark during an audit flow include:
 
-1. Tham số procedure do API truyền từ query, path, JSON body, form, HTTP header hoặc mobile app.
-2. Giá trị từ webhook, hệ thống đối tác, file CSV/XML/JSON, hàng đợi sự kiện và công cụ tích hợp.
-3. Giá trị lấy từ bảng ứng dụng: tên báo cáo, điều kiện lọc đã lưu, template, tên cột hoặc schema do người dùng từng khai.
-4. Các giá trị từ session/database configuration, `search_path`, bảng mapping tenant, metadata thay đổi theo vai trò.
-5. Kết quả do routine khác trả về, kể cả routine đã được định danh “internal”.
+1. Procedure parameters passed by APIs from query, path, JSON body, forms, HTTP headers, or mobile apps.
+2. Values from webhooks, partner systems, CSV/XML/JSON files, event queues, and integration tools.
+3. Values fetched from application tables: report names, saved filter expressions, templates, user-supplied column or schema names.
+4. Values from session/database configuration, `search_path`, tenant mapping tables, and role-dependent metadata.
+5. Results returned by other routines, including routines labeled "internal."
 
-Đối với mỗi nguồn, ghi lại các phép chuyển đổi như `CAST`, nối chuỗi, `format`, decode, escape hoặc ánh xạ enum. Sau đó tìm nơi giá trị được **diễn giải là cú pháp hoặc quyền điều khiển**:
+For each source, note transformations such as `CAST`, string concatenation, `format`, decoding, escaping, or enum mapping. Then locate where values are **interpreted as syntax or control authority**:
 
-- PostgreSQL PL/pgSQL: `EXECUTE command_string`, `format(...)`, tên bảng/schema động, `SECURITY DEFINER`.
-- SQL Server: `EXEC(@sql)`, `sp_executesql`, `EXECUTE AS`, SQL động dựng từ `nvarchar`.
-- MySQL/MariaDB: `PREPARE`, `EXECUTE`, `SQL SECURITY DEFINER`, routine có quyền thực thi cao.
-- Ngoài SQL: thao tác filesystem, extension, external program, API có khả năng gọi hệ điều hành hoặc network, tùy DBMS và quyền đã cấp.
+- PostgreSQL PL/pgSQL: `EXECUTE command_string`, `format(...)`, dynamic table/schema names, `SECURITY DEFINER`.
+- SQL Server: `EXEC(@sql)`, `sp_executesql`, `EXECUTE AS`, dynamic SQL built from `nvarchar`.
+- MySQL/MariaDB: `PREPARE`, `EXECUTE`, `SQL SECURITY DEFINER`, routines with elevated privileges.
+- Beyond SQL: filesystem operations, extensions, external programs, APIs capable of OS or network calls, depending on DBMS and granted privileges.
 
-Đánh dấu một đường đi là **an toàn trước injection** chỉ khi dữ liệu cuối cùng được đưa vào **vị trí value đã bind**, hoặc phần cú pháp động được chọn từ tập tin cậy và quote đúng dialect. Regex kiểm tra dấu nháy không đủ để bảo đảm SQL an toàn ở mọi hoàn cảnh.
+Mark a path as **safe against injection** only when data ultimately enters a **bound value position**, or dynamic syntax parts are chosen from a trusted set and quoted per dialect. Regex checks for quotes are insufficient to guarantee SQL safety in all scenarios.
 
-## 5. Ví dụ kiểm toán PostgreSQL: EXECUTE nối dữ liệu vào SQL
+## 5. PostgreSQL audit example: EXECUTE concatenating data into SQL
 
-Xem một function minh họa:
+Examine an illustrative function:
 
 ```sql
--- KHÔNG AN TOÀN: p_status đi vào SQL text.
+-- UNSAFE: p_status enters SQL text.
 CREATE OR REPLACE FUNCTION app.count_orders_unsafe(p_status text)
 RETURNS bigint
 LANGUAGE plpgsql
@@ -131,9 +131,9 @@ END;
 $$;
 ```
 
-Tại sink `EXECUTE`, `p_status` bị đặt vào cùng chuỗi với dấu nháy SQL. Nếu input chứa dấu nháy và cú pháp SQL, database có thể hiểu phần đó như biểu thức chứ không phải chỉ một status.
+At the `EXECUTE` sink, `p_status` is placed inside the same string with SQL quotes. If input contains quotes and SQL syntax, the database may interpret it as an expression rather than just a status.
 
-### Sửa tốt nhất: không dùng SQL động nếu không cần
+### Best fix: avoid dynamic SQL when unnecessary
 
 ```sql
 CREATE OR REPLACE FUNCTION app.count_orders_safe(p_status text)
@@ -153,9 +153,9 @@ END;
 $$;
 ```
 
-Trong PL/pgSQL, câu truy vấn SQL tĩnh có thể dùng biến của function làm **giá trị** được hệ thống xử lý qua cơ chế tham số của PL/pgSQL. Cấu trúc `WHERE` do code quy định. Không cần dựng một câu SQL khác ở mỗi request.
+In PL/pgSQL, static SQL queries can use function variables as **values** handled through PL/pgSQL's parameterization mechanism. The `WHERE` structure is fixed by code. No separate SQL string needs to be constructed per request.
 
-### Khi bắt buộc dùng SQL động: EXECUTE ... USING
+### When dynamic SQL is mandatory: EXECUTE ... USING
 
 ```sql
 CREATE OR REPLACE FUNCTION app.count_orders_dynamic(p_status text)
@@ -175,23 +175,23 @@ END;
 $$;
 ```
 
-Trong câu lệnh động của PL/pgSQL, `$1` là vị trí tham số truyền qua `USING`. `p_status` không bị nối vào chuỗi SQL. Cần phân biệt cú pháp `$1` của `EXECUTE ... USING` với placeholder của driver gọi database; cả hai đều nhằm giữ **value** tách biệt khỏi cú pháp ở **ranh giới tương ứng**.
+In a PL/pgSQL dynamic statement, `$1` marks a parameter slot passed via `USING`. `p_status` is not concatenated into the SQL string. Distinguish the `$1` syntax of `EXECUTE ... USING` from the database-calling driver's placeholders; both keep **values** separate from syntax at their **respective boundaries**.
 
-Một finding kiểm toán nên ghi rõ:
+An audit finding should state clearly:
 
-| Trạng thái | Bằng chứng | Kết luận |
+| Status | Evidence | Conclusion |
 | --- | --- | --- |
-| Vulnerable | `EXECUTE` + nối `p_status` giữa dấu nháy | Dữ liệu có thể trở thành cú pháp SQL |
-| Preferred | Truy vấn PL/pgSQL tĩnh với `status = p_status` | Không cần dựng SQL động |
-| Acceptable khi cần động | `EXECUTE '... status = $1' USING p_status` | Value được bind, không đổi cấu trúc SQL |
+| Vulnerable | `EXECUTE` + concatenation of `p_status` between quotes | Data can become SQL syntax |
+| Preferred | Static PL/pgSQL query with `status = p_status` | No need to construct dynamic SQL |
+| Acceptable when dynamic needed | `EXECUTE '... status = $1' USING p_status` | Value is bound; SQL structure unchanged |
 
-Nhớ rằng ba phiên bản trên **chưa tự bảo đảm quyền truy cập**: nếu người gọi không được phép đếm đơn của toàn hệ thống, procedure vẫn cần giới hạn tenant/owner hoặc chỉ được cấp `EXECUTE` cho một role được ủy quyền.
+Remember that all three versions above **do not automatically enforce access control**: if the caller is not permitted to count orders system-wide, the procedure still needs tenant/owner bounds or `EXECUTE` restricted to an authorized role.
 
-## 6. Dynamic identifiers: không thể bind tên bảng, schema hoặc cột như value
+## 6. Dynamic identifiers: table, schema, or column names cannot be bound as values
 
-Một trường hợp cần SQL động thực sự là báo cáo theo bảng hoặc schema được lựa chọn lúc chạy. Nhưng placeholder dành cho **giá trị**, không phải identifier. Với PostgreSQL, dùng `format('%I', name)` hoặc API identifier của driver; đồng thời xác minh tên được chọn là **đối tượng được phép**.
+A genuinely valid case for dynamic SQL is reporting across tables or schemas selected at runtime. However, placeholders are for **values**, not identifiers. In PostgreSQL, use `format('%I', name)` or the driver's identifier API, while also verifying the selected name is an **authorized object**.
 
-Ví dụ function chỉ cho chọn hai cách sắp xếp từ một danh sách cố định:
+Example function allowing selection between two sort orders from a fixed list:
 
 ```sql
 CREATE OR REPLACE FUNCTION app.list_orders_checked(
@@ -223,30 +223,30 @@ END;
 $$;
 ```
 
-Trong function này, `v_order_by` là **một trong hai mảnh cú pháp hằng do server khai báo**, nên `format(... %s ...)` không nhận SQL tự do từ client. `p_status` vẫn được bind bằng `USING`. Nếu có điều kiện owner/tenant, function phải bổ sung điều kiện quyền thích hợp, không chỉ dùng một input `ownerId` do client tự khai.
+In this function, `v_order_by` is **one of two server-declared constant syntax fragments**, so `format(... %s ...)` accepts no arbitrary client SQL. `p_status` remains bound via `USING`. If owner/tenant predicates are needed, the function must add proper authorization predicates rather than trusting a client-supplied `ownerId` input.
 
-Với tên bảng động, ví dụ:
+With dynamic table names, for example:
 
 ```sql
--- v_schema_name đã được suy ra từ registry sau khi kiểm tra quyền.
+-- v_schema_name was derived from a registry after authorization checks.
 EXECUTE format(
     'SELECT COUNT(*) FROM %I.%I WHERE status = $1',
     v_schema_name, 'orders'
 ) INTO v_count USING p_status;
 ```
 
-`%I` tạo identifier được quote theo quy tắc PostgreSQL. Dấu chấm tách schema và table nằm trong SQL template, không nhận như một identifier raw. `%L` có thể tạo **SQL literal** đã quote nhưng không phải lựa chọn chính cho giá trị có thể bind: ưu tiên `USING`, tránh sinh SQL bằng cách chèn literal khi không cần.
+`%I` produces an identifier quoted according to PostgreSQL rules. The dot separating schema and table sits in the SQL template, not inside a single raw identifier. `%L` can produce a quoted **SQL literal**, yet is not the primary choice for bindable values: prefer `USING` and avoid generating SQL via literal insertion when unnecessary.
 
-**Quoting không thay authorization.** Một tên schema hợp lệ về cú pháp nhưng thuộc tenant khác vẫn không được phép truy cập. Routine phải lấy schema từ registry đáng tin, kiểm tra quyền với tenant và hạn chế DB role truy cập sai phạm vi.
+**Quoting does not replace authorization.** A syntactically valid schema name belonging to another tenant is still unauthorized. The routine must draw schemas from a trusted registry, check tenant authorization, and prevent DB roles from accessing out-of-scope schemas.
 
-## 7. Đối chiếu cú pháp SQL Server và MySQL
+## 7. Comparing SQL Server and MySQL syntax
 
-Khác biệt giữa DBMS là một mục kiểm toán quan trọng. Không được lấy escaping của PostgreSQL áp sang SQL Server hoặc MySQL.
+Differences across DBMSs are a major audit item. Never carry PostgreSQL escaping rules over to SQL Server or MySQL.
 
-### SQL Server: tham số hóa trong sp_executesql
+### SQL Server: parameterization in sp_executesql
 
 ```sql
--- @status đến từ tham số routine đã được kiểm tra.
+-- @status comes from a validated routine parameter.
 DECLARE @sql nvarchar(max) =
     N'SELECT COUNT(*) AS total FROM dbo.Orders WHERE Status = @status';
 
@@ -256,25 +256,25 @@ EXEC sys.sp_executesql
     @status = @status;
 ```
 
-`sp_executesql` cho phép truyền giá trị riêng khỏi SQL text, nhưng không cứu một câu SQL đã bị nối input vào phần cú pháp trước đó. Nếu tên bảng/cột là động, cần allowlist và API quote identifier như `QUOTENAME` đúng phạm vi hỗ trợ. `QUOTENAME` xử lý identifier, **không** cấp quyền và không phải phương pháp quote mọi kiểu literal. SQL Server cũng có `EXEC(@sql)`: nếu `@sql` chứa input nối thẳng, nguy cơ injection vẫn hiện hữu.
+`sp_executesql` allows passing values separately from SQL text, yet cannot rescue a SQL statement that already had input concatenated into syntax beforehand. If table/column names are dynamic, require an allowlist and identifier-quoting APIs like `QUOTENAME` within their supported scope. `QUOTENAME` handles identifiers, **does not** grant authorization, and is not a method for quoting arbitrary literals. SQL Server also has `EXEC(@sql)`: if `@sql` contains directly concatenated input, injection risk persists.
 
-### MySQL/MariaDB: PREPARE, EXECUTE và SQL SECURITY
+### MySQL/MariaDB: PREPARE, EXECUTE, and SQL SECURITY
 
-Các DBMS này hỗ trợ prepared statement và có cơ chế routine chạy với quyền của *definer* hoặc *invoker*. Kiểm toán cần xác định chính xác phiên bản/giới hạn bind tham số, cách tạo SQL động trong stored routine và quyền `EXECUTE`. Một câu `PREPARE` từ chuỗi đã ghép input vẫn có thể bị injection; tên bảng/schema thường không được thay bằng marker value.
+These DBMSs support prepared statements and mechanisms for routines running with *definer* or *invoker* privileges. Audits must identify the exact version and parameter-binding limits, how dynamic SQL is built in stored routines, and `EXECUTE` grants. A `PREPARE` over a string with concatenated input can still be injectable; table/schema names generally cannot be replaced by value markers.
 
-Không sao chép cú pháp `EXECUTE ... USING` giữa PostgreSQL và MySQL mà không kiểm tra tài liệu DBMS: cùng từ khóa nhưng quy tắc tham số, biến và môi trường thực thi có thể khác nhau.
+Never copy `EXECUTE ... USING` syntax between PostgreSQL and MySQL without checking DBMS documentation: identical keywords can have different parameter, variable, and execution-environment rules.
 
-### Ma trận ngắn theo DBMS
+### Short matrix by DBMS
 
-| DBMS | Sink SQL động cần rà soát | Cơ chế ràng buộc | Quyền đặc biệt |
+| DBMS | Dynamic SQL sinks to audit | Binding mechanisms | Special privileges |
 | --- | --- | --- | --- |
-| PostgreSQL | PL/pgSQL `EXECUTE`, `format`, DDL động | `EXECUTE ... USING` cho value; `%I` cho identifier | `SECURITY DEFINER`, `search_path`, `EXECUTE`, schema ACL |
-| SQL Server | `EXEC(@sql)`, `sp_executesql`, dynamic DDL | `sp_executesql` với khai báo và bind params; `QUOTENAME` cho identifier | `EXECUTE AS`, ownership chaining, module signing, permissions |
-| MySQL/MariaDB | `PREPARE`, `EXECUTE`, SQL dựng từ `CONCAT` | Parameter markers theo dialect và phiên bản; kiểm tra API hiện hành | `SQL SECURITY DEFINER/INVOKER`, `DEFINER`, quyền routine |
+| PostgreSQL | PL/pgSQL `EXECUTE`, `format`, dynamic DDL | `EXECUTE ... USING` for values; `%I` for identifiers | `SECURITY DEFINER`, `search_path`, `EXECUTE`, schema ACLs |
+| SQL Server | `EXEC(@sql)`, `sp_executesql`, dynamic DDL | `sp_executesql` with declared and bound params; `QUOTENAME` for identifiers | `EXECUTE AS`, ownership chaining, module signing, permissions |
+| MySQL/MariaDB | `PREPARE`, `EXECUTE`, SQL built with `CONCAT` | Dialect- and version-specific parameter markers; check active API | `SQL SECURITY DEFINER/INVOKER`, `DEFINER`, routine privileges |
 
-## 8. Audit quyền: caller, owner, definer và search_path
+## 8. Auditing privileges: caller, owner, definer, and search_path
 
-Một routine có thể thực thi dưới quyền **người gọi** hoặc dưới quyền **chủ sở hữu/definer**. Điều này ảnh hưởng trực tiếp tới hậu quả của injection: nếu procedure có nhiều quyền hơn caller, một lỗi có thể biến thành **leo thang đặc quyền**.
+A routine can execute under **caller** privileges or **owner/definer** privileges. This directly affects the consequences of injection: if a procedure holds more privileges than the caller, a flaw can escalate into **privilege escalation**.
 
 ### PostgreSQL SECURITY DEFINER
 
@@ -292,69 +292,69 @@ REVOKE ALL ON FUNCTION app.public_product_count() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.public_product_count() TO app_runtime;
 ```
 
-Ví dụ này cố định cả truy vấn lẫn bảng và chỉ trả số lượng sản phẩm công khai. Một function `SECURITY DEFINER` **không tự an toàn** chỉ nhờ có `SET search_path`; audit vẫn phải xác minh chủ sở hữu function, quyền tạo object trong các schema của path, quyền `EXECUTE`, cơ chế gọi và mọi function/view phụ thuộc. Nếu định nghĩa function được triển khai bằng migration, việc thu hồi/cấp quyền nên thực hiện trong cùng transaction phù hợp để tránh cửa sổ quyền ngoài dự kiến.
+This example fixes both query and table and returns only the count of published products. A `SECURITY DEFINER` function is **not automatically safe** merely by having `SET search_path`; audits must still verify the function owner, object-creation permissions in path schemas, `EXECUTE` grants, invocation paths, and any dependent functions/views. If deployed via migrations, revoking/granting privileges should run within the same appropriate transaction to prevent unexpected permission windows.
 
-Đối với function đặc quyền:
+For privileged functions:
 
-1. Ưu tiên tên object **fully qualified**, ví dụ `app.products`.
-2. Định nghĩa `search_path` chỉ bao gồm những schema đáng tin, đặt `pg_temp` phù hợp để tránh shadowing; tránh schema mà caller có quyền tạo object.
-3. Kiểm tra các lệnh không qualified, function operator lookup, extension và routine được gọi lồng nhau.
-4. Chỉ cấp `EXECUTE` cho role thực sự cần; kiểm tra các quyền mặc định khi triển khai.
-5. Không dùng owner là superuser nếu không cần thiết; tránh biến một routine thông thường thành cửa ngõ dùng quyền quản trị.
-6. Đánh giá cả SQL injection **và** lỗi lựa chọn đối tượng/tenant không đúng quyền.
+1. Prefer **fully qualified** object names, e.g. `app.products`.
+2. Set `search_path` to include only trusted schemas, placing `pg_temp` appropriately to avoid shadowing; avoid schemas where callers can create objects.
+3. Inspect unqualified statements, operator/function lookups, extensions, and nested routines.
+4. Grant `EXECUTE` only to roles that genuinely need it; inspect default privileges at deployment time.
+5. Never use a superuser owner unnecessarily; avoid turning a routine function into a gateway for administrative privileges.
+6. Assess both SQL injection **and** unauthorized object/tenant selection flaws.
 
-### SQL Server EXECUTE AS và module permissions
+### SQL Server EXECUTE AS and module permissions
 
-Với SQL Server, `EXECUTE AS`, ownership chaining và module signing ảnh hưởng tới security context. Một procedure có `EXECUTE AS OWNER` có thể truy cập tài nguyên mà caller không trực tiếp truy cập được. Khi audit, xác định role thực sự dùng ở các đoạn SQL động, quyền đối với object và đường gọi chéo database; không suy ra quyền chỉ từ tên người gọi HTTP.
+In SQL Server, `EXECUTE AS`, ownership chaining, and module signing shape the security context. A procedure with `EXECUTE AS OWNER` can access resources the caller cannot access directly. During an audit, identify the actual role active in dynamic SQL segments, object permissions, and cross-database call paths; never infer permissions solely from the HTTP caller's identity.
 
-### Quyền EXECUTE và quyền trong thân procedure
+### EXECUTE privilege and privileges inside the procedure body
 
-Trong kiểm toán, ghi lại ít nhất: ai có quyền gọi, procedure có thể đọc/sửa object nào, và DB role của ứng dụng có thể gọi procedure ngoài chức năng cho phép không. Hạn chế `PUBLIC` hoặc các role tổng quát nếu routine nhạy cảm; việc tài khoản ứng dụng có quyền `EXECUTE` không có nghĩa mọi user web được phép gọi nó theo mọi tham số.
+In an audit, record at minimum: who has invocation rights, which objects the procedure can read/modify, and whether the application DB role can invoke the procedure beyond permitted functionality. Restrict `PUBLIC` or broad roles on sensitive routines; the fact that an application account holds `EXECUTE` does not mean every web user may call it with arbitrary parameters.
 
-## 9. Authorization và dữ liệu nhiều tenant trong routine
+## 9. Authorization and multi-tenant data in routines
 
-Một function sử dụng SQL tĩnh, không có injection, vẫn có thể trả thông tin ngoài phạm vi:
+A function using static SQL with zero injection can still return out-of-scope information:
 
 ```sql
--- Có parameter binding, nhưng chưa có scope theo caller/tenant.
+-- Has parameter binding, yet lacks caller/tenant scoping.
 SELECT id, total_cents FROM app.invoices WHERE id = p_invoice_id;
 ```
 
-Nếu `p_invoice_id` thuộc tenant B và caller chỉ được truy cập tenant A, việc tìm thấy hàng đó là lỗi **Broken Object Level Authorization (BOLA)**. Do đó, audit phải xác nhận nơi kiểm tra quyền:
+If `p_invoice_id` belongs to tenant B and the caller may access only tenant A, returning that row is **Broken Object Level Authorization (BOLA)**. Audits must therefore verify where authorization is enforced:
 
-- Ứng dụng đã xác thực principal và membership trước khi gọi chưa?
-- Procedure có tự thực thi kiểm tra tenant/action hay chỉ tin `p_tenant_id` do client truyền?
-- Nếu dùng row-level security (RLS), role thực thi có bypass policy không?
-- Có code path khác gọi trực tiếp procedure mà không qua service đã kiểm tra quyền không?
-- Các câu `UPDATE`/`DELETE` có scope và điều kiện nghiệp vụ, hay chỉ dùng ID?
+- Did the application verify principal and membership before calling?
+- Does the procedure enforce tenant/action checks itself, or blindly trust client-passed `p_tenant_id`?
+- If using row-level security (RLS), can the executing role bypass policies?
+- Is there another code path calling the procedure directly without going through the authorizing service?
+- Do `UPDATE`/`DELETE` statements include scope and business predicates, rather than matching by ID alone?
 
-Một thiết kế có thể dựa vào **role database tách theo tenant**, kiểm soát tập dữ liệu bằng RLS hoặc một lớp service cung cấp tenant context đáng tin. Chọn cách nào tùy mô hình hệ thống, nhưng **routine không nên coi input `tenantId` hoặc custom session variable là bằng chứng quyền độc lập**.
+A design may rely on **per-tenant database roles**, dataset restriction via RLS, or a service layer supplying a trusted tenant context. Regardless of architecture, **routines should never treat an input `tenantId` or a custom session variable as standalone proof of authorization**.
 
-Nếu dùng session setting để truyền danh tính, phải bảo vệ cách thiết lập, vòng đời transaction và pool, vì một setting bị client SQL tùy ý thay đổi có thể phá vỡ ranh giới. Đặc biệt với `SECURITY DEFINER`, cần xem role đặc quyền có vô tình bỏ qua RLS hoặc kiểm tra owner/tenant hay không.
+If using session settings to pass identity, protect how they are set, their transaction lifecycle, and connection pooling, since a setting modifiable by arbitrary client SQL can break isolation. Especially with `SECURITY DEFINER`, check whether the privileged role inadvertently bypasses RLS or owner/tenant checks.
 
-## 10. Audit transaction, ngoại lệ và tác động phụ
+## 10. Auditing transactions, exceptions, and side effects
 
-Kiểm toán procedure không dừng ở SQL injection. Một routine có thể có nhiều bước:
+Procedure auditing does not stop at SQL injection. A routine may involve multiple steps:
 
 ```text
-1. Đọc quyền và trạng thái đơn hàng
-2. Trừ tồn kho
-3. Đổi trạng thái thanh toán
-4. Ghi lịch sử
-5. Gọi tác vụ khác
+1. Read authorization and order status
+2. Deduct inventory
+3. Update payment status
+4. Record history
+5. Trigger downstream tasks
 ```
 
-Khi kiểm tra, cần phân biệt lỗi xảy ra **trước khi có thay đổi** và **sau khi đã thay đổi một phần dữ liệu**. Xem xét:
+When auditing, distinguish errors occurring **before any change** from errors **after partial data modification**. Check:
 
-- Có transaction phù hợp để bảo đảm các thao tác liên quan không bị ghi dở dang không?
-- Exception handler có nuốt lỗi rồi trả trạng thái thành công hay không?
-- Có nhánh `WHEN OTHERS` chỉ ghi log rồi tiếp tục, khiến trạng thái dữ liệu không nhất quán?
-- Có thể gọi routine lặp lại làm trùng thanh toán, email hoặc sự kiện không? Cần idempotency key/constraint theo nghiệp vụ?
-- Có kiểm tra số hàng bị thay đổi và trạng thái trước/sau không?
-- Truy vấn kiểm tra quyền và truy vấn cập nhật có bị **TOCTOU/race condition** khi dữ liệu thay đổi giữa hai thời điểm không?
-- Có dùng khóa hoặc optimistic locking phù hợp ở các thao tác nhạy cảm không?
+- Are appropriate transactions used so related operations do not leave half-written state?
+- Do exception handlers swallow errors and return success?
+- Is there a `WHEN OTHERS` branch that only logs and continues, leaving inconsistent data state?
+- Can repeated routine calls duplicate payments, emails, or events? Are business idempotency keys/constraints needed?
+- Are affected row counts and before/after states verified?
+- Do authorization queries and update queries suffer from **TOCTOU/race conditions** when data changes in between?
+- Are appropriate locks or optimistic locking used for sensitive operations?
 
-Một `UPDATE` có điều kiện quyền và trạng thái trong cùng câu lệnh thường dễ kiểm tra hơn chuỗi “SELECT kiểm tra → UPDATE chỉ theo ID” có thể bị thay đổi trạng thái đồng thời:
+An `UPDATE` combining authorization and state conditions in a single statement is often easier to verify than a "SELECT check → UPDATE by ID only" sequence vulnerable to concurrent state changes:
 
 ```sql
 UPDATE app.orders
@@ -364,125 +364,125 @@ UPDATE app.orders
    AND status = 'pending';
 ```
 
-Ở đây `p_authorized_owner_id` phải đến từ nguồn đáng tin hoặc đã được xác minh; nếu caller tự khai ID bất kỳ thì predicate vẫn không đủ. Cần kiểm tra **số hàng bị ảnh hưởng** để phân biệt cập nhật thành công với tài nguyên sai quyền/trạng thái.
+Here `p_authorized_owner_id` must come from a trusted or verified source; if callers supply arbitrary IDs, the predicate remains insufficient. Check the **affected row count** to distinguish a successful update from unauthorized or invalid-state resources.
 
-Quy tắc transaction cụ thể phụ thuộc DBMS: không phải mọi stored function được phép `COMMIT`/`ROLLBACK` trực tiếp; một số DBMS khác nhau về savepoint, DDL transaction và cơ chế exception. Audit phải dựa trên sản phẩm và phiên bản thật.
+Exact transaction rules depend on the DBMS: not every stored function may execute `COMMIT`/`ROLLBACK` directly; DBMSs also vary in savepoints, transactional DDL, and exception semantics. Audits must reflect the real product and version.
 
-## 11. Audit logging: ghi dấu đủ điều tra nhưng không tạo sink mới
+## 11. Audit logging: recording enough for investigation without creating a new sink
 
-Để điều tra và xác minh, hệ thống nên ghi sự kiện có cấu trúc cho những thao tác nhạy cảm như cấp quyền, thay đổi cấu hình, xuất dữ liệu hoặc thất bại quyền truy cập. Nhưng **log bản thân nó cũng là sink của dữ liệu không tin cậy**.
+For investigation and verification, systems should emit structured events for sensitive actions such as privilege grants, config changes, data exports, or access denials. Yet **the log itself is also a sink for untrusted data**.
 
-Một audit event có thể gồm:
+An audit event might include:
 
-| Trường | Ý nghĩa | Lưu ý |
+| Field | Meaning | Notes |
 | --- | --- | --- |
-| `event_id` | Định danh sự kiện để đối chiếu | Do hệ thống tạo, hạn chế trùng |
-| `occurred_at` | Thời gian sự kiện | Dùng nguồn thời gian đáng tin của hệ thống |
-| `principal_id` | Danh tính đã xác thực | Không lấy từ header tự khai |
-| `tenant_id` | Phạm vi tenant đã xác minh | Phân biệt với tenant do request đề xuất |
-| `routine` và `action` | Thao tác được gọi | Tên/enum theo danh sách kiểm soát |
-| `resource_id` | Đối tượng liên quan | Không lưu dữ liệu nhạy cảm không cần thiết |
-| `outcome` | Allowed/denied/success/failure | Phân biệt yêu cầu được chấp nhận và thực thi thành công |
-| `request_id` | Liên kết từ API đến DB/job | Không thay cho cơ chế phân quyền |
-| `reason_code` | Mã lỗi hoặc policy | Không ghi stack trace/raw SQL cho người dùng |
+| `event_id` | Event identifier for correlation | System-generated, minimize collisions |
+| `occurred_at` | Event timestamp | Use a trusted system clock source |
+| `principal_id` | Verified identity | Never take from self-asserted headers |
+| `tenant_id` | Verified tenant scope | Distinguish from request-proposed tenant |
+| `routine` and `action` | Invoked operation | Controlled name/enum list |
+| `resource_id` | Target object | Avoid storing unnecessary sensitive data |
+| `outcome` | Allowed/denied/success/failure | Distinguish accepted requests from successful execution |
+| `request_id` | Trace link from API to DB/job | Does not replace authorization controls |
+| `reason_code` | Error or policy code | Never expose stack traces/raw SQL to users |
 
-**Không log** mật khẩu, token, khóa API, cookie, dữ liệu thẻ hoặc toàn bộ tham số nhạy cảm. Khi ghi JSON/text, dùng API log có cấu trúc; tránh ghép nguyên input vào log format, câu truy vấn lưu log hoặc trang dashboard không được escape.
+**Never log** passwords, tokens, API keys, cookies, card data, or full sensitive parameters. When emitting JSON/text, use structured logging APIs; avoid interpolating raw inputs into log formats, log-insertion queries, or unescaped dashboards.
 
-Chú ý đặc biệt về **rollback**: nếu bản ghi audit được tạo trong cùng transaction với nghiệp vụ, một rollback có thể xóa luôn dấu vết về yêu cầu thất bại. Nếu cần ghi nhận cả sự kiện từ chối/lỗi, nên thiết kế cơ chế log bên ngoài transaction thất bại (ví dụ log bảo mật tại service/DB auditing facility phù hợp), với kiểm soát nhất quán và bảo vệ dữ liệu. Đừng nghĩ một lệnh `INSERT INTO audit_log` bên trong procedure sẽ luôn tồn tại sau rollback.
+Pay special attention to **rollback**: if audit records are written inside the same transaction as business logic, a rollback can erase the trace of a failed request. If denials/failures must be recorded, design logging outside the failing transaction (such as security logging in the service or an appropriate DB auditing facility) with consistent controls and data protection. Never assume an `INSERT INTO audit_log` inside a procedure always survives a rollback.
 
-Audit log cần được phân quyền truy cập, chính sách retention và chống sửa/xóa không được phép; thông báo lỗi trả về client không được lộ SQL text, tên bảng nhạy cảm, dữ liệu tenant khác hay thông tin xác thực.
+Audit logs need access controls, retention policies, and protection against unauthorized tampering/deletion; error messages returned to clients must never reveal SQL text, sensitive table names, other tenants' data, or authentication internals.
 
-## 12. Quy trình audit từng bước có thể lặp lại
+## 12. Repeatable step-by-step audit workflow
 
-Một quy trình khả thi gồm bảy bước:
+A practical workflow consists of seven steps:
 
-1. **Lập inventory và phạm vi:** lấy danh sách routine đã được chủ hệ thống phê duyệt; ghi version, entry point, DBMS và các quyền đang có.
-2. **Xác định contract:** tham số, kiểu, tenant context, trạng thái nghiệp vụ, các object được phép truy cập và tác động phụ.
-3. **Lập bản đồ dataflow:** theo dữ liệu từ API/bảng/job qua các call chain tới SQL động, routine khác, DDL hoặc external facility.
-4. **Kiểm tra SQL syntax/data:** ưu tiên SQL tĩnh; nơi có SQL động thì bind value, kiểm soát identifier/operator bằng allowlist và quote đúng dialect.
-5. **Kiểm tra quyền và session:** EXECUTE grants, definer/invoker, search path, role, RLS, tenant isolation, connection pooling và khả năng bypass từ direct DB calls.
-6. **Kiểm tra hành vi:** transaction, concurrency, lỗi, log, monitoring và quản lý tài nguyên.
-7. **Kiểm thử và bàn giao:** tái hiện an toàn trên dữ liệu giả, sửa code, ghi bằng chứng readback/test, tạo test hồi quy và phân công owner.
+1. **Build inventory and scope:** obtain the system-owner-approved list of routines; record versions, entry points, DBMS, and current grants.
+2. **Identify contracts:** parameters, types, tenant context, business states, accessible objects, and side effects.
+3. **Map dataflows:** trace data from APIs/tables/jobs through call chains into dynamic SQL, other routines, DDL, or external facilities.
+4. **Inspect SQL syntax/data:** prefer static SQL; wherever dynamic SQL exists, verify value binding, allowlists for identifiers/operators, and dialect-proper quoting.
+5. **Inspect privileges and sessions:** `EXECUTE` grants, definer/invoker, `search_path`, roles, RLS, tenant isolation, connection pooling, and direct-DB bypass paths.
+6. **Inspect runtime behavior:** transactions, concurrency, errors, logs, monitoring, and resource management.
+7. **Test and hand off:** safely reproduce on synthetic data, remediate code, capture readback/test evidence, add regression tests, and assign owners.
 
-Không nên chỉ “grep EXECUTE rồi kết luận”. SQL động là một dấu hiệu cần xem xét; một lệnh `EXECUTE` với `USING`, identifier allowlist và quyền hợp lệ có thể đúng. Ngược lại, SQL hoàn toàn tĩnh vẫn có thể gây BOLA hoặc đặc quyền vượt phạm vi.
+Never simply "grep `EXECUTE` and conclude." Dynamic SQL is a signal to inspect; an `EXECUTE` with `USING`, identifier allowlists, and valid privileges can be sound. Conversely, purely static SQL can still cause BOLA or out-of-scope privilege abuse.
 
-### Bảng đánh giá mức độ ưu tiên
+### Prioritization assessment table
 
-| Dấu hiệu | Tác động có thể có | Ưu tiên xử lý |
+| Indicator | Potential impact | Remediation priority |
 | --- | --- | --- |
-| SQL động ghép input + routine chạy bằng quyền cao | SQL injection kết hợp leo thang quyền | Rất cao; khắc phục sớm |
-| Caller có thể chọn schema/tenant khác | Đọc/sửa dữ liệu chéo tenant | Cao, tùy phạm vi và dữ liệu |
-| `SECURITY DEFINER` có search path không đáng tin | Object shadowing, sử dụng quyền owner sai | Cao; cần kiểm chứng cấu hình |
-| Role ứng dụng có quyền DDL/superuser | Tác động mạnh khi có lỗi khác | Cao; giới hạn quyền |
-| Log chứa token hoặc dữ liệu bí mật | Rò rỉ thông tin từ kênh giám sát | Cao, theo tính nhạy cảm |
-| Thiếu transaction/kiểm tra affected rows | Trạng thái nghiệp vụ sai hoặc cập nhật ngoài dự kiến | Theo tác động nghiệp vụ |
-| Chưa có test payload/boundary | Khó phát hiện regression | Bổ sung test trong quy trình |
+| Dynamic SQL concatenating input + high-privilege routine | SQL injection combined with privilege escalation | Very high; fix promptly |
+| Caller can select another schema/tenant | Cross-tenant data read/modification | High, depending on scope and data |
+| `SECURITY DEFINER` with untrusted `search_path` | Object shadowing, misuse of owner rights | High; verify configuration |
+| Application role holds DDL/superuser rights | Severe impact when other flaws occur | High; restrict privileges |
+| Logs contain tokens or secret data | Information leak via monitoring channel | High, per sensitivity |
+| Missing transactions/affected-row checks | Broken business state or unintended updates | Per business impact |
+| Missing payload/boundary tests | Hard to catch regressions | Add tests in workflow |
 
-Mức độ thực tế phụ thuộc khả năng khai thác, yêu cầu xác thực, quyền của procedure, tài nguyên liên quan và các kiểm soát sẵn có. Không gán mức độ chỉ dựa vào một pattern mà chưa xác minh luồng dữ liệu.
+Actual severity depends on exploitability, authentication requirements, procedure privileges, affected resources, and existing compensating controls. Never assign severity from a single pattern without verifying the dataflow.
 
-## 13. Bộ kiểm thử thực hành cho procedure
+## 13. Practical test suite for procedures
 
-Tạo tài khoản thử nghiệm có **ít quyền**, hai principal/tenant mẫu và dữ liệu phân biệt. Kiểm thử cả qua API ứng dụng và trực tiếp qua quyền `EXECUTE` mà role thực tế có, nếu môi trường cho phép.
+Create a **low-privilege** test account, two sample principals/tenants, and distinct fixture data. Test both via the application API and directly under the `EXECUTE` privileges held by the real role, if the environment permits.
 
-| Trường hợp | Dữ liệu/hành vi thử | Kết quả mong đợi |
+| Case | Test data/behavior | Expected outcome |
 | --- | --- | --- |
-| Input thường | `status='paid'` | Truy vấn đúng trạng thái |
-| Chuỗi dấu nháy | `O'Brien` trong trường text | Không lỗi cú pháp; giá trị giữ nguyên |
-| Cấu trúc SQL trong value | `' OR '1'='1` | Không thay đổi điều kiện; được bind hoặc bị từ chối đúng contract |
-| Ký tự comment | `--` và `;` trong text | Không thay đổi số lệnh thực thi |
-| Giá trị rỗng/null | Empty string, SQL NULL | Hành vi đúng với schema; không tự đổi predicate |
-| Identifier lạ | Tên cột/schema ngoài allowlist | Bị từ chối, không truy vấn object ngoài phạm vi |
-| Input có dấu chấm/quote | Tên schema chứa ký tự đặc biệt trong registry test | Quote đúng từng identifier hoặc từ chối theo naming policy |
-| Tenant khác | User A đưa ID của tenant B | Không truy cập dữ liệu B |
-| Gọi trực tiếp qua DB role | Role runtime gọi routine nhạy cảm | Bị chặn nếu không có quyền EXECUTE/chức năng |
-| Definer và search path | Caller có quyền tạo object trong schema không tin cậy | Routine đặc quyền không resolve nhầm object |
-| SQL động lồng nhau | Procedure A gọi B có `EXECUTE` | Binding và authorization còn hiệu lực ở B |
-| Dữ liệu lưu rồi dùng lại | Tên report lưu an toàn, dùng trong job | Không second-order injection |
-| Bulk update | Request có ID hợp lệ nhưng sai chủ | Số hàng thay đổi là 0, không vượt quyền |
-| Giao dịch thất bại | Lỗi giữa hai bước cập nhật | Không để trạng thái dở dang trái contract |
-| Logging lỗi/rollback | Routine từ chối/lỗi | Có audit event theo thiết kế, không lộ bí mật |
-| Tài nguyên | Tham số dài, danh sách lớn, truy vấn nặng | Giới hạn kích thước/timeout, lỗi kiểm soát |
+| Normal input | `status='paid'` | Queries exact matching status |
+| Quoted string | `O'Brien` in a text field | No syntax error; literal value preserved |
+| SQL syntax in value | `' OR '1'='1` | Does not alter predicate; bound or rejected per contract |
+| Comment characters | `--` and `;` in text | Does not change number of executed statements |
+| Empty/null values | Empty string, SQL NULL | Matches schema behavior; does not drop predicate |
+| Unknown identifier | Out-of-allowlist column/schema name | Rejected; does not query out-of-scope object |
+| Dotted/quoted input | Schema name with special chars in test registry | Each identifier quoted properly or rejected per naming policy |
+| Different tenant | User A passes tenant B's ID | Cannot access B's data |
+| Direct call via DB role | Runtime role invokes sensitive routine | Blocked if lacking `EXECUTE`/functional right |
+| Definer and `search_path` | Caller can create objects in untrusted schema | Privileged routine does not resolve wrong object |
+| Nested dynamic SQL | Procedure A calls B containing `EXECUTE` | Binding and authorization still hold in B |
+| Stored and reused data | Safely saved report name used in job | No second-order injection |
+| Bulk update | Request with valid IDs belonging to wrong owner | 0 rows updated; no privilege bypass |
+| Failed transaction | Error between two update steps | Leaves no partial out-of-contract state |
+| Error/rollback logging | Routine denies/fails | Expected audit event emitted without leaking secrets |
+| Resources | Long parameters, large lists, heavy queries | Size/timeout bounds enforced; controlled error |
 
-Ví dụ kiểm thử function PostgreSQL trong **database thử nghiệm**:
+PostgreSQL function test example in a **test database**:
 
 ```sql
--- Chỉ minh họa việc gọi function; không chạy trên dữ liệu thật.
+-- Illustrates calling a function only; never run on real data.
 SELECT app.count_orders_safe('paid');
 SELECT app.count_orders_safe(''' OR ''1''=''1');
 ```
 
-Giá trị thứ hai là một **string literal SQL** mô phỏng nội dung `' OR '1'='1`, không phải một đoạn SQL được ghép vào procedure. Test cần xác minh kết quả không rộng hơn dự kiến và không có thay đổi ngoài ý muốn. Khi kiểm tra có quyền, sử dụng tài khoản chỉ được phép gọi function và so sánh kết quả qua nhiều principal/tenant.
+The second argument is a **SQL string literal** representing the content `' OR '1'='1`, not a SQL fragment concatenated into the procedure. Tests must verify results are no broader than expected and cause no unintended changes. When testing privileges, use an account permitted only to invoke the function and compare outcomes across multiple principals/tenants.
 
-Một test chỉ thấy HTTP `200` hoặc `400` là chưa đủ. Cần xác minh số hàng trả về, thay đổi database, side effect, audit event và role thực thi thực tế. Nếu dùng tracing, tránh thu toàn bộ giá trị tham số nhạy cảm.
+A test checking only HTTP `200` or `400` is insufficient. Verify returned row counts, database changes, side effects, audit events, and the actual executing role. If tracing, avoid capturing full sensitive parameter values.
 
-## 14. Viết finding audit rõ ràng, có thể sửa và xác minh
+## 14. Writing clear, actionable, verifiable audit findings
 
-Mẫu một phát hiện kiểm toán:
+Sample audit finding template:
 
 ```text
 ID: DB-SP-001
-Đối tượng: app.count_orders_unsafe(p_status text)
-Nguồn: p_status nhận từ HTTP request, qua repository call
-Sink: PL/pgSQL EXECUTE nối chuỗi
-Rủi ro: input có thể ảnh hưởng cú pháp SQL
-Quyền thực thi: cần xác minh role nào có EXECUTE, đặc biệt role đặc quyền
-Bằng chứng: biểu thức EXECUTE '... status = ''' || p_status || ''''
-Tác động: có thể làm sai phạm vi hàng được truy vấn; tác động cụ thể tùy quyền
-Khắc phục: dùng SQL tĩnh hoặc EXECUTE ... USING, hạn chế EXECUTE grants
-Regression: test string chứa nháy, logic OR giả, tenant B, role ít quyền
-Trạng thái: cần triển khai và kiểm thử lại trên DB/staging tương ứng
+Target: app.count_orders_unsafe(p_status text)
+Source: p_status received from HTTP request via repository call
+Sink: PL/pgSQL string-concatenated EXECUTE
+Risk: input can affect SQL syntax
+Execution privilege: verify which roles hold EXECUTE, especially privileged roles
+Evidence: expression EXECUTE '... status = ''' || p_status || ''''
+Impact: can alter queried row scope; exact impact depends on privileges
+Remediation: use static SQL or EXECUTE ... USING; restrict EXECUTE grants
+Regression: test strings with quotes, fake OR logic, tenant B, low-privilege role
+Status: requires deployment and re-verification on target DB/staging
 ```
 
-Báo cáo tốt không chỉ ghi “SQL injection: critical” mà cần chỉ ra **đường dữ liệu đến sink**, **quyền thực thi**, **dữ liệu/tác động bị ảnh hưởng**, **bản sửa cụ thể** và **bằng chứng kiểm thử**. Nếu không chứng minh được một giả định, ghi rõ “cần xác minh”, không suy diễn quyền từ tên function hay tên role.
+A strong report does not merely say "SQL injection: critical"; it documents the **data path to the sink**, **execution privileges**, **affected data/impact**, **concrete remediation**, and **test evidence**. Whenever an assumption is unverified, mark it clearly as "needs verification" rather than guessing privileges from a function or role name.
 
-Khi kiểm toán nhiều routine, có thể phân nhóm theo lỗi hệ thống: tất cả chỗ nối SQL, tất cả function definer có search path không phù hợp, tất cả procedure ghi log tham số thô, hoặc tất cả caller có quyền EXECUTE vượt chức năng. Các quy tắc kiểm tra tĩnh và code review giúp tìm ứng viên, nhưng vẫn phải phân tích theo ngữ cảnh từng routine.
+When auditing many routines, group systemic flaws: all SQL concatenation sites, all definer functions with unsafe search paths, all procedures logging raw parameters, or all callers holding excessive `EXECUTE` grants. Static rules and code review identify candidates, yet each routine still requires contextual analysis.
 
-## 15. Bài tập tình huống: procedure báo cáo có quyền cao
+## 15. Case-study exercise: high-privilege reporting procedure
 
-Giả sử một hệ thống báo cáo dùng PostgreSQL. Ứng dụng gọi procedure dưới đây sau khi người dùng chọn `tenant`, `sort` và `status`:
+Suppose a reporting system runs on PostgreSQL. The application calls the procedure below after a user chooses `tenant`, `sort`, and `status`:
 
 ```sql
--- Ví dụ cố ý KHÔNG AN TOÀN để phân tích.
+-- Intentionally UNSAFE example for analysis.
 CREATE OR REPLACE FUNCTION app.report_orders_unsafe(
     p_schema text,
     p_status text,
@@ -501,26 +501,26 @@ END;
 $$;
 ```
 
-Ứng dụng lấy `p_schema` từ header `X-Tenant-Schema`, `p_status` từ query string và `p_sort` từ URL. Function owner có quyền đọc tất cả tenant; người dùng thường có quyền `EXECUTE`.
+The application takes `p_schema` from the `X-Tenant-Schema` header, `p_status` from the query string, and `p_sort` from the URL. The function owner can read all tenants; ordinary users hold `EXECUTE`.
 
-**Câu hỏi:** Hãy xác định các lỗi chính và thiết kế thứ tự sửa theo mức độ rủi ro.
+**Question:** Identify the primary flaws and design a remediation sequence ordered by risk.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
-1. **Ba chuỗi đầu vào đều bị ghép vào SQL text.** `p_schema` và `p_sort` là cú pháp SQL; `p_status` phải là value được bind. Chỉ việc gọi function qua `CallableStatement` không sửa được SQL động bên trong.
-2. **Header tenant không đáng tin.** Server cần xác thực principal, kiểm tra membership/role với tenant được chọn và tra registry đáng tin để lấy schema. Việc quote tên schema không tự xác minh quyền.
-3. **Identifier:** dùng `format('%I.%I', v_schema, 'orders')` hoặc API identifier builder phù hợp; chọn schema từ registry đã phân quyền, không chèn `p_schema` raw.
-4. **Sort:** ánh xạ `newest`/`amount` sang biểu thức `created_at DESC`/`total_cents DESC` cố định của ứng dụng; không chèn `p_sort` raw.
-5. **Value:** chuyển SQL động sang `... WHERE status = $1` và `EXECUTE ... USING p_status`; hoặc dùng SQL tĩnh nếu không cần schema/sort động.
-6. **Đặc quyền:** xem xét bỏ `SECURITY DEFINER` nếu không thật sự cần, hoặc giới hạn owner role, `EXECUTE` grant, `search_path` và những object có thể bị caller chi phối.
-7. **Truy cập dữ liệu:** áp authorization theo tenant và hành động kể cả khi tên schema đã được quote; đánh giá database role quyền tối thiểu và cách ly giữa tenant.
-8. **Kiểm thử:** thử status có dấu nháy và cú pháp OR, sort ngoài allowlist, header trỏ tenant khác, tên schema bất thường, gọi trực tiếp với DB role, search-path shadowing và lỗi rollback. Xác minh hàng trả về không vượt phạm vi.
+1. **All three input strings are concatenated into SQL text.** `p_schema` and `p_sort` are SQL syntax; `p_status` must be a bound value. Merely calling the function via `CallableStatement` cannot fix the dynamic SQL inside.
+2. **Tenant header is untrusted.** The server must authenticate the principal, verify membership/role for the chosen tenant, and look up the schema from a trusted registry. Quoting the schema name does not verify authorization.
+3. **Identifier:** use `format('%I.%I', v_schema, 'orders')` or an appropriate identifier builder API; pick the schema from an authorized registry rather than inserting raw `p_schema`.
+4. **Sort:** map `newest`/`amount` to fixed application expressions `created_at DESC`/`total_cents DESC`; never insert raw `p_sort`.
+5. **Value:** convert dynamic SQL to `... WHERE status = $1` with `EXECUTE ... USING p_status`, or use static SQL if dynamic schema/sort is unnecessary.
+6. **Privileges:** consider removing `SECURITY DEFINER` if not genuinely required, or restrict the owner role, `EXECUTE` grants, `search_path`, and caller-influenceable objects.
+7. **Data access:** enforce tenant and action authorization even after schema names are quoted; evaluate least-privilege database roles and tenant isolation.
+8. **Testing:** test status with quotes and `OR` syntax, out-of-allowlist sort, header pointing to another tenant, unusual schema names, direct calls under DB roles, search-path shadowing, and rollback failures. Verify returned rows stay in scope.
 
-Phần xử lý SQL động **chỉ minh họa sau khi có registry và authorization đáng tin**:
+The dynamic SQL snippet **illustrates only after a trusted registry and authorization are in place**:
 
 ```sql
--- v_schema là tên lấy từ registry đã xác minh quyền (không phải header thô).
--- v_order_by chỉ là biểu thức SQL hằng chọn từ allowlist.
+-- v_schema comes from an authorization-verified registry (not a raw header).
+-- v_order_by is strictly a constant SQL expression selected from an allowlist.
 RETURN QUERY EXECUTE format(
     'SELECT id, total_cents FROM %I.%I ' ||
     'WHERE status = $1 ORDER BY %s LIMIT 100',
@@ -528,8 +528,8 @@ RETURN QUERY EXECUTE format(
 ) USING p_status;
 ```
 
-Đoạn code không thay thế phần kiểm tra quyền hoặc thiết kế `SECURITY DEFINER` an toàn. Điểm dừng kiểm toán là lúc có **bằng chứng** rằng caller không thể chọn tenant ngoài quyền, phần identifier không tạo SQL bất ngờ, status được bind và role database không có đặc quyền dư thừa.
+This snippet does not replace authorization checks or secure `SECURITY DEFINER` design. The audit stops only when **evidence** shows callers cannot select unauthorized tenants, identifiers cannot generate unexpected SQL, status is bound, and database roles hold no excessive privileges.
 
-## Ghi nhớ
+## Key takeaways
 
-**Auditing procedure phải đi từ nguồn dữ liệu đến sink SQL và đi tiếp đến quyền thực thi.** Hãy kiểm tra SQL động và parameter binding **bên trong** routine, không chỉ ở lớp gọi. Dùng SQL tĩnh khi có thể; khi cần `EXECUTE`, bind value, quote identifier và giới hạn cấu trúc động bằng allowlist. Song song, kiểm tra `SECURITY DEFINER`/`EXECUTE AS`, `search_path`, `EXECUTE` grants, tenant/owner authorization, transaction và audit trail. Một procedure không có injection vẫn có thể vượt quyền; một procedure gọi bằng API có tham số vẫn có thể injection từ bên trong. Kiểm thử với dữ liệu và role thực tế trong môi trường được phép để chứng minh cả **cấu trúc truy vấn** lẫn **phạm vi quyền** đều được bảo vệ.
+**Auditing a procedure must trace from data sources to SQL sinks and onward to execution privileges.** Inspect dynamic SQL and parameter binding **inside** the routine, not just at the call layer. Use static SQL when possible; when `EXECUTE` is needed, bind values, quote identifiers, and constrain dynamic structure with allowlists. In parallel, audit `SECURITY DEFINER`/`EXECUTE AS`, `search_path`, `EXECUTE` grants, tenant/owner authorization, transactions, and audit trails. A procedure without injection can still bypass authorization; a procedure called via a parameterized API can still suffer injection from within. Test with realistic data and roles in an authorized environment to prove both **query structure** and **privilege scope** are protected.

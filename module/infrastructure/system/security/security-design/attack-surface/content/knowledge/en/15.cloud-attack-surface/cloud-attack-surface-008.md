@@ -1,392 +1,392 @@
-# Function endpoint: kiểm kê và bảo vệ điểm gọi hàm trên cloud
+# Function Endpoint: Inventorying and Protecting Cloud Function Entry Points
 
-**Function endpoint** là điểm mà client, dịch vụ khác hoặc nền tảng cloud dùng để gọi một hàm chạy trên môi trường quản lý như serverless function, cloud function hoặc function-as-a-service (FaaS). Điểm gọi có thể là HTTP/HTTPS URL, API Gateway route, webhook, event subscription, queue trigger, object-storage notification, scheduler hoặc một giao diện invoke riêng của nhà cung cấp cloud.
+A **function endpoint** is the interface through which clients, other services, or the cloud platform invoke a function running in a managed environment such as serverless functions, cloud functions, or Function-as-a-Service (FaaS). Entry points can be HTTP/HTTPS URLs, API Gateway routes, webhooks, event subscriptions, queue triggers, object-storage notifications, schedulers, or a cloud provider's native invoke interface.
 
-Trong quản lý bề mặt tấn công cloud, function endpoint bao gồm cả đường vào trực tiếp và đường kích hoạt gián tiếp. Một hàm không có public URL vẫn có thể nhận sự kiện từ queue, bucket, event bus hoặc dịch vụ khác; nếu nguồn sự kiện có thể bị điều khiển, hàm vẫn có thể bị kích hoạt bằng dữ liệu không đáng tin cậy. Ngược lại, một function URL có thể được bảo vệ bằng IAM hoặc identity provider nhưng vẫn cần kiểm tra quyền ở cấp nghiệp vụ.
+In cloud attack surface management, function endpoints include both direct entry points and indirect activation paths. A function without a public URL can still receive events from queues, buckets, event buses, or other services; if an event source can be influenced, the function can still be invoked with untrusted data. Conversely, a function URL protected by IAM or an identity provider still requires business-level permission checks.
 
-Kiểm kê cần xác định ai có thể invoke hàm, qua endpoint hoặc trigger nào, dữ liệu đầu vào đến từ đâu, hàm chạy với execution identity nào, có thể truy cập tài nguyên nào và kết quả được chuyển đến đâu. Cần phân biệt **quyền gọi hàm** với **quyền mà hàm có khi chạy**: caller được phép invoke không có nghĩa caller được kế thừa toàn bộ quyền của execution role, nhưng một hàm có execution role quá rộng có thể trở thành cầu nối để caller tác động đến nhiều tài nguyên hơn dự kiến.
+Inventorying must identify who can invoke the function, via which endpoints or triggers, where inputs originate, which execution identity the function runs with, which resources it can access, and where results go. Distinguish **invocation permissions** from **execution role permissions**: a caller allowed to invoke does not inherit the execution role's full permissions, yet a function with an overly broad execution role can become a bridge enabling callers to affect more resources than intended.
 
-## 1. Function endpoint trong bề mặt tấn công cloud
+## 1. Function endpoints in the cloud attack surface
 
-FaaS cho phép triển khai một đơn vị xử lý mà không cần tự quản lý máy chủ nền. Nền tảng nhận request hoặc event, cấp môi trường thực thi, chạy handler và quản lý việc mở rộng theo tải. Mô hình này giúp giảm công việc vận hành hạ tầng nhưng tạo thêm các endpoint, trigger, role, policy và tích hợp cần được kiểm soát.
+FaaS allows deploying processing units without managing underlying servers. The platform receives requests or events, provisions execution environments, runs handlers, and manages load scaling. This reduces infrastructure operations overhead while introducing endpoints, triggers, roles, policies, and integrations requiring control.
 
-Một function endpoint có thể thực hiện các hành động quan trọng:
+A function endpoint can perform critical actions:
 
-- Trả dữ liệu khách hàng hoặc dữ liệu nội bộ qua HTTP API.
-- Xử lý webhook từ đối tác hoặc nền tảng SaaS.
-- Tạo, sửa hoặc xóa bản ghi trong database.
-- Đọc/ghi object storage, xử lý ảnh và tài liệu.
-- Tạo tài khoản, cấp quyền hoặc điều phối workflow.
-- Nhận message từ queue/event bus và kích hoạt tác vụ downstream.
-- Thực hiện scheduled job, đối soát, gửi thông báo hoặc xử lý thanh toán.
-- Gọi API nội bộ, dịch vụ cloud hoặc hệ thống bên thứ ba.
+- Returning customer or internal data via HTTP APIs.
+- Processing webhooks from partners or SaaS platforms.
+- Creating, modifying, or deleting database records.
+- Reading/writing object storage, processing images and documents.
+- Creating accounts, granting permissions, or orchestrating workflows.
+- Receiving messages from queues/event buses and triggering downstream tasks.
+- Running scheduled jobs, reconciliations, sending notifications, or processing payments.
+- Calling internal APIs, cloud services, or third-party systems.
 
-Nếu endpoint bị cấu hình công khai ngoài ý muốn, xác thực yếu, không giới hạn tải hoặc function có quyền quá rộng, một request nhỏ có thể dẫn đến tác động trên nhiều tài nguyên. Rủi ro không chỉ đến từ mã nguồn handler; cấu hình invocation, trigger, IAM, network, secret, deployment và logging đều nằm trong phạm vi.
+If an endpoint is unintentionally public, weakly authenticated, lacks load limits, or runs with overly broad permissions, a small request can impact many resources. Risk comes not only from handler source code; invocation settings, triggers, IAM, networking, secrets, deployment, and logging are all in scope.
 
-### 1.1. Phân biệt endpoint, trigger và function runtime
+### 1.1. Distinguishing endpoints, triggers, and function runtimes
 
-| Thành phần | Vai trò | Câu hỏi bảo mật |
+| Component | Role | Security question |
 |---|---|---|
-| Endpoint | Địa chỉ hoặc API để gửi request/invoke | Ai có thể gọi và từ đâu? |
-| Trigger/event source | Sự kiện làm hàm chạy | Ai có thể tạo hoặc sửa sự kiện? |
-| Function handler | Logic xử lý dữ liệu | Input được xác thực và kiểm tra quyền ra sao? |
-| Execution identity | Danh tính hàm dùng khi truy cập dịch vụ khác | Hàm có quyền gì trong cloud? |
-| Runtime/environment | Môi trường thực thi, biến môi trường và dependency | Secret, filesystem, network và tài nguyên được giới hạn thế nào? |
-| Downstream integration | Database, storage, queue, API hoặc SaaS được gọi | Kết quả và quyền truy cập được kiểm soát ra sao? |
+| Endpoint | Address or API to send requests/invocations | Who can call it and from where? |
+| Trigger/event source | Event causing the function to run | Who can create or alter events? |
+| Function handler | Data processing logic | How are inputs validated and authorized? |
+| Execution identity | Identity the function uses when accessing other services | What cloud permissions does the function hold? |
+| Runtime/environment | Execution environment, env vars, and dependencies | How are secrets, filesystems, networks, and resources constrained? |
+| Downstream integration | Databases, storage, queues, APIs, or SaaS called | How are outputs and access permissions controlled? |
 
-Một function có thể có nhiều trigger và nhiều phiên bản endpoint. Inventory nên ghi nhận từng đường gọi, không gộp mọi thứ thành một tên function.
+A function may have multiple triggers and endpoint versions. The inventory should capture each invocation path rather than collapsing everything into one function name.
 
-## 2. Các kiểu function endpoint và trigger
+## 2. Types of function endpoints and triggers
 
-### 2.1. HTTP endpoint và function URL
+### 2.1. HTTP endpoints and function URLs
 
-HTTP-triggered function nhận request qua URL do nền tảng hoặc gateway cung cấp. Endpoint có thể công khai trên Internet, chỉ truy cập qua private network hoặc được bảo vệ bằng IAM, API key, JWT/OIDC, mTLS hay cơ chế riêng của nhà cung cấp.
+HTTP-triggered functions receive requests via URLs supplied by the platform or a gateway. Endpoints may be exposed on the public Internet, accessible only via private networks, or protected by IAM, API keys, JWT/OIDC, mTLS, or provider-native mechanisms.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Endpoint có public, private hay internal-only?
-- Caller được xác thực bằng cơ chế nào và danh tính được ánh xạ ra sao?
-- Có route nào bỏ qua API Gateway và gọi trực tiếp function URL không?
-- Method, header, path, query, body và content type được giới hạn thế nào?
-- Có rate limit, quota, timeout, payload size và concurrency limit không?
-- CORS được cấu hình cho origin nào và có bị nhầm với authentication không?
+- Is the endpoint public, private, or internal-only?
+- By what mechanism are callers authenticated and how are identities mapped?
+- Are there routes bypassing API Gateway to hit the function URL directly?
+- How are methods, headers, paths, queries, bodies, and content types constrained?
+- Are rate limits, quotas, timeouts, payload sizes, and concurrency limits enforced?
+- Which origins is CORS configured for, and is it confused with authentication?
 
-### 2.2. API Gateway và HTTP integration
+### 2.2. API Gateway and HTTP integrations
 
-API Gateway, ingress hoặc edge service có thể đứng trước function để xử lý routing, TLS, authentication, authorization, quota, WAF, request validation và logging. Tuy nhiên, gateway chỉ tạo ranh giới tin cậy nếu function không có đường invoke trực tiếp ngoài ý muốn và backend xác minh đúng thông tin danh tính được chuyển tiếp.
+An API Gateway, ingress, or edge service can sit in front of a function to handle routing, TLS, authentication, authorization, quotas, WAF, request validation, and logging. However, a gateway only establishes a trust boundary if the function has no unintended direct invocation path and the backend properly validates forwarded identity info.
 
-Nếu gateway thêm header như user ID, tenant ID hoặc role, cần bảo đảm client bên ngoài không thể tự gửi header cùng tên để giả mạo. Gateway phải loại bỏ hoặc ghi đè header do client cung cấp, còn function chỉ tin nguồn gọi đã được xác thực. Khi có thể, dùng context/token đã ký hoặc cơ chế identity propagation do nền tảng hỗ trợ.
+If the gateway injects headers such as user ID, tenant ID, or role, ensure external clients cannot supply identical headers to spoof identity. The gateway must strip or overwrite client-supplied headers, and the function must trust only authenticated calling sources. Whenever possible, use signed contexts/tokens or platform-supported identity propagation mechanisms.
 
-### 2.3. Webhook và event-driven trigger
+### 2.3. Webhooks and event-driven triggers
 
-Webhook thường nhận request từ đối tác hoặc dịch vụ bên ngoài. Cần xác minh chữ ký, timestamp, event ID, nguồn gửi và chống replay. Không chỉ dựa vào địa chỉ IP vì nguồn có thể thay đổi hoặc request có thể đi qua proxy/CDN.
+Webhooks typically receive requests from partners or external services. Verify signatures, timestamps, event IDs, sending sources, and protect against replay. Do not rely solely on IP addresses because sources can change or requests may transit proxies/CDNs.
 
-Các trigger khác gồm:
+Other triggers include:
 
-| Trigger | Ví dụ | Rủi ro cần kiểm kê |
+| Trigger | Example | Risks to inventory |
 |---|---|---|
-| Queue/message | Queue, topic hoặc message broker | Message giả mạo, poison message, replay và retry loop |
-| Event bus | Sự kiện thay đổi tài nguyên hoặc nghiệp vụ | Quyền publish/subscribe, event spoofing và schema không hợp lệ |
-| Object storage | Upload object hoặc thay đổi metadata | Tệp độc hại, key/path không tin cậy, event lặp |
-| Scheduler | Cron hoặc lịch định kỳ | Lịch bị sửa, hàm chạy sai quyền hoặc chạy trùng |
-| Database change stream | Insert/update/delete event | Dữ liệu thay đổi liên tục, quyền đọc và xử lý thứ tự |
-| Stream | Event stream hoặc log stream | Tốc độ cao, partition, checkpoint và dữ liệu poison |
-| Cloud service integration | Auth event, audit event, notification | Quyền tạo event và trust giữa các dịch vụ |
+| Queue/message | Queues, topics, or message brokers | Spoofed messages, poison messages, replays, and retry loops |
+| Event bus | Resource or business change events | Publish/subscribe rights, event spoofing, and invalid schemas |
+| Object storage | Object uploads or metadata changes | Malicious files, untrusted keys/paths, looping events |
+| Scheduler | Cron or periodic schedules | Altered schedules, functions running with wrong rights or overlapping |
+| Database change stream | Insert/update/delete events | High-velocity data changes, read permissions, and ordering handling |
+| Stream | Event streams or log streams | High throughput, partitions, checkpoints, and poison data |
+| Cloud service integration | Auth events, audit events, notifications | Permissions to emit events and cross-service trust |
 
-Không có public HTTP URL không đồng nghĩa function không có attack surface. Một event source có thể nhận dữ liệu từ người dùng qua nhiều bước trung gian.
+Having no public HTTP URL does not mean a function lacks an attack surface. An event source can receive user-influenced data through multiple intermediate steps.
 
-## 3. Mô hình trust boundary và đường dữ liệu
+## 3. Trust boundary model and data paths
 
-Một luồng function điển hình bắt đầu từ client hoặc event source, qua gateway/trigger, đến handler, sau đó gọi database, storage hoặc API khác. Mỗi bước có thể thay đổi danh tính, định dạng và mức độ tin cậy của dữ liệu.
+A typical function flow starts from a client or event source, passes through a gateway/trigger, reaches the handler, and then calls databases, storage, or other APIs. Each step can alter identity, format, and data trust levels.
 
 ```mermaid
 flowchart LR
-    A[Client / partner / cloud event] --> B[API Gateway hoặc event source]
+    A[Client / partner / cloud event] --> B[API Gateway or event source]
     B --> C[Invocation authorization]
     C --> D[Function endpoint / handler]
-    D --> E[Input validation và business authorization]
+    D --> E[Input validation and business authorization]
     E --> F[Execution identity / IAM role]
     F --> G[Database / storage / queue / API]
-    G --> H[Response hoặc downstream event]
-    D --> I[Logs, metrics và traces]
+    G --> H[Response or downstream event]
+    D --> I[Logs, metrics and traces]
     J[Secrets manager / config] --> D
 ```
 
-Cần phân biệt ít nhất ba quyết định:
+Distinguish at least three decisions:
 
-1. **Invocation authorization:** ai được phép gọi function hoặc tạo trigger?
-2. **Business authorization:** caller đã được xác thực có được phép thực hiện hành động trên đối tượng/tenant cụ thể không?
-3. **Execution authorization:** function được phép truy cập tài nguyên cloud nào khi chạy?
+1. **Invocation authorization:** who is allowed to invoke the function or create triggers?
+2. **Business authorization:** is the authenticated caller permitted to perform the action on the specific object/tenant?
+3. **Execution authorization:** which cloud resources is the function permitted to access while running?
 
-Một request có thể vượt qua invocation policy nhưng vẫn không có quyền đọc tài khoản hoặc sửa bản ghi cụ thể. Tương tự, function có thể được gọi hợp lệ nhưng execution role lại có quyền đọc toàn bộ bucket hoặc ghi vào nhiều database không cần thiết. Ba lớp cần được đánh giá riêng.
+A request can pass the invocation policy yet still lack rights to read a specific account or edit a specific record. Similarly, a function can be legitimately invoked while its execution role holds permissions to read entire buckets or write to unnecessary databases. All three layers must be evaluated separately.
 
-### 3.1. Direct invoke và indirect invoke
+### 3.1. Direct invoke and indirect invoke
 
-Direct invoke xảy ra khi client gọi function URL hoặc API trực tiếp. Indirect invoke xảy ra khi một dịch vụ khác tạo event, message hoặc job để nền tảng kích hoạt function. Với mỗi trigger, ghi nhận principal có quyền publish, quyền cấu hình subscription và khả năng gửi payload.
+Direct invoke occurs when clients call function URLs or APIs directly. Indirect invoke occurs when another service emits an event, message, or job causing the platform to trigger the function. For each trigger, document principals permitted to publish, configure subscriptions, and supply payloads.
 
-Nếu một function nhận sự kiện từ nhiều nguồn, cần xác định nguồn nào được phép tạo event và schema nào được chấp nhận. Không mặc định mọi event có cùng độ tin cậy chỉ vì chúng đến từ cùng một event bus hoặc tài khoản cloud.
+If a function receives events from multiple sources, identify which sources are allowed to emit events and which schemas are accepted. Do not assume all events share the same trust level just because they come from the same event bus or cloud account.
 
-## 4. Kiểm kê function và endpoint
+## 4. Inventorying functions and endpoints
 
-Inventory nên có một bản ghi cho từng function cùng một bản ghi riêng cho mỗi endpoint/trigger nếu chúng có policy hoặc nguồn dữ liệu khác nhau.
+The inventory should hold a record per function along with a separate record for each endpoint/trigger if they carry differing policies or data sources.
 
-| Nhóm | Trường nên ghi nhận | Câu hỏi cần trả lời |
+| Group | Fields to capture | Questions to answer |
 |---|---|---|
-| Định danh | Function ID, tên, account/project/subscription, region | Hàm nằm ở đâu và thuộc môi trường nào? |
-| Endpoint | URL, route, method, protocol, visibility | Có thể gọi qua đường nào? |
-| Trigger | HTTP, queue, event bus, storage, schedule, stream | Sự kiện nào kích hoạt hàm? |
-| Caller | User, service principal, workload identity, partner | Ai có quyền invoke/publish? |
-| Invocation policy | IAM/resource policy, gateway authorizer, function key | Quyền gọi được áp dụng ở đâu? |
-| Runtime | Language, runtime version, architecture, timeout, memory | Hàm chạy trong môi trường nào? |
-| Code/dependency | Artifact, source repo, package, build identity | Mã và thư viện đến từ đâu? |
-| Execution identity | Role/service account/managed identity | Hàm có quyền gì khi chạy? |
-| Network | VPC/VNet, subnet, egress, private endpoint | Hàm có thể kết nối đến đâu? |
-| Data | Request schema, event schema, PII, classification | Dữ liệu đầu vào và đầu ra là gì? |
-| Secrets/config | Secret references, env vars, config source | Thông tin nhạy cảm được lấy và bảo vệ thế nào? |
-| Downstream | Database, bucket, queue, API, SaaS | Hàm có thể tác động đến hệ thống nào? |
-| Abuse controls | Rate limit, quota, concurrency, payload size | Có thể bị lạm dụng để tạo tải hoặc chi phí không? |
-| Observability | Logs, metrics, traces, audit, alert | Có thể phát hiện và điều tra không? |
-| Ownership/lifecycle | Owner, state, version, alias, review date | Ai chịu trách nhiệm và hàm còn cần thiết không? |
+| Identification | Function ID, name, account/project/subscription, region | Where does the function reside and which environment? |
+| Endpoint | URL, route, method, protocol, visibility | Via which paths can it be called? |
+| Trigger | HTTP, queue, event bus, storage, schedule, stream | Which events activate the function? |
+| Caller | Users, service principals, workload identities, partners | Who can invoke/publish? |
+| Invocation policy | IAM/resource policies, gateway authorizer, function keys | Where are call permissions enforced? |
+| Runtime | Language, runtime version, architecture, timeout, memory | In what environment does the function run? |
+| Code/dependencies | Artifacts, source repos, packages, build identities | Where do code and libraries originate? |
+| Execution identity | Role/service account/managed identity | What permissions does the function have at runtime? |
+| Network | VPC/VNet, subnets, egress, private endpoints | Where can the function connect? |
+| Data | Request schemas, event schemas, PII, classification | What are the input and output data? |
+| Secrets/config | Secret references, env vars, config sources | How is sensitive info retrieved and protected? |
+| Downstream | Databases, buckets, queues, APIs, SaaS | Which systems can the function affect? |
+| Abuse controls | Rate limits, quotas, concurrency, payload sizes | Can it be abused to generate load or cost? |
+| Observability | Logs, metrics, traces, audits, alerts | Can activities be detected and investigated? |
+| Ownership/lifecycle | Owner, state, versions, aliases, review date | Who is accountable and is the function still needed? |
 
-Nếu trường chưa xác minh, ghi `unknown` hoặc `pending-validation` và giao owner kiểm tra. Không suy luận endpoint là private chỉ vì URL khó đoán hoặc không được hiển thị trên giao diện.
+If a field is unverified, record `unknown` or `pending-validation` and assign the owner to check. Do not infer an endpoint is private merely because its URL is hard to guess or hidden from the UI.
 
-## 5. Invocation permission và execution role
+## 5. Invocation permission and execution role
 
-Đây là hai quyền khác nhau và thường bị nhầm lẫn.
+These are two distinct permissions and are frequently confused.
 
-**Invocation permission** xác định principal nào được gọi function. Quyền có thể đến từ identity policy của caller, resource-based policy của function, API Gateway authorizer, private endpoint policy hoặc cơ chế tương đương của nhà cung cấp.
+**Invocation permission** defines which principals can call the function. Permissions may stem from the caller's identity policy, the function's resource-based policy, an API Gateway authorizer, a private endpoint policy, or provider equivalents.
 
-**Execution role** là danh tính mà function sử dụng khi truy cập database, object storage, queue, secret manager, logging hoặc dịch vụ cloud khác. Execution role không nên có quyền rộng hơn nhu cầu thực tế của handler.
+**Execution role** is the identity the function uses when accessing databases, object storage, queues, secret managers, logging, or other cloud services. The execution role should not hold permissions broader than the handler's actual needs.
 
-### 5.1. Những lỗi cấu hình thường gặp
+### 5.1. Common misconfigurations
 
-- Cho phép anonymous/public invoke dù chức năng chỉ dành cho người dùng đăng nhập.
-- Resource policy cho phép principal hoặc account quá rộng.
-- API Gateway có auth nhưng function URL vẫn cho phép gọi trực tiếp.
-- Caller có thể invoke function quản trị chỉ bằng API key dùng chung.
-- Execution role có quyền `*` hoặc quyền quản trị toàn account/project.
-- Nhiều function không liên quan dùng chung một role lớn.
-- Function có thể đọc secret hoặc bucket không cần thiết.
-- Quyền publish event cho phép nguồn không tin cậy kích hoạt function nhạy cảm.
+- Allowing anonymous/public invocation when functionality is intended only for logged-in users.
+- Resource policies allowing overly broad principals or accounts.
+- API Gateway enforcing auth while the function URL remains directly callable.
+- Callers able to invoke administrative functions using only a shared API key.
+- Execution roles holding `*` permissions or account/project-wide admin rights.
+- Multiple unrelated functions sharing one oversized role.
+- Functions able to read unnecessary secrets or buckets.
+- Event publish permissions allowing untrusted sources to trigger sensitive functions.
 
-### 5.2. Nguyên tắc cấp quyền
+### 5.2. Permission granting principles
 
-- Cấp quyền invoke cho principal, route và function cụ thể.
-- Tách quyền giữa dev, staging và production.
-- Dùng execution role riêng theo function hoặc nhóm chức năng có cùng nhu cầu.
-- Chỉ cấp action và resource cần thiết; giới hạn resource ARN/ID, project, bucket, queue hoặc secret cụ thể.
-- Dùng condition theo source, VPC endpoint, organization, tenant hoặc context khi nền tảng hỗ trợ và điều kiện có thể xác minh.
-- Rà soát cả identity-based policy và resource-based policy vì quyết định truy cập có thể phụ thuộc cả hai.
-- Thu hồi trigger, role và permission khi function ngừng sử dụng.
+- Grant invoke permissions to specific principals, routes, and functions.
+- Separate permissions across dev, staging, and production.
+- Use dedicated execution roles per function or functional group sharing identical needs.
+- Grant only necessary actions and resources; constrain specific resource ARNs/IDs, projects, buckets, queues, or secrets.
+- Use conditions by source, VPC endpoint, organization, tenant, or context when supported by the platform and verifiable.
+- Review both identity-based policies and resource-based policies because access decisions can depend on both.
+- Revoke triggers, roles, and permissions when functions are retired.
 
-Không dùng tên URL bí mật hoặc function key dài hạn như biện pháp duy nhất để bảo vệ API nhạy cảm. API key có thể hữu ích cho nhận diện client và quota, nhưng không thay thế xác thực người dùng và authorization theo đối tượng.
+Do not rely on secret URLs or long-lived function keys as the sole protection for sensitive APIs. API keys can assist client identification and quotas, but do not replace user authentication and object-level authorization.
 
-## 6. Xác thực và phân quyền cho HTTP function
+## 6. Authentication and authorization for HTTP functions
 
-### 6.1. Authentication tại gateway hoặc handler
+### 6.1. Authentication at gateway or handler
 
-Có thể xác thực bằng OIDC/OAuth 2.0, JWT, mTLS, cloud IAM hoặc cơ chế identity provider được phê duyệt. Cần xác minh chữ ký hoặc introspection theo thiết kế, issuer, audience, expiry, token type và scope. Không chỉ giải mã JWT rồi tin các claim.
+Authenticate using OIDC/OAuth 2.0, JWT, mTLS, cloud IAM, or an approved identity provider mechanism. Verify signatures or introspection per design, along with issuer, audience, expiry, token type, and scope. Never merely decode a JWT and trust its claims.
 
-Nếu gateway đã xác thực, function chỉ nên tin identity context khi đường gọi trực tiếp đã bị giới hạn và dữ liệu context không thể bị client giả mạo. Nếu function URL vẫn công khai, request có thể bỏ qua gateway và gửi header giả. Hãy kiểm tra invocation permission và network path thực tế.
+If a gateway performs authentication, the function should trust the identity context only when direct calling paths are restricted and context data cannot be spoofed by clients. If the function URL remains public, requests can bypass the gateway and send forged headers. Verify actual invocation permissions and network paths.
 
-### 6.2. Authorization theo đối tượng và tenant
+### 6.2. Object- and tenant-level authorization
 
-Sau khi xác thực caller, handler vẫn phải kiểm tra caller có quyền trên từng đối tượng. Ví dụ, người dùng có scope `documents.read` chưa chắc được phép đọc mọi tài liệu. Server phải kiểm tra owner, tenant, ACL, classification và trạng thái tài nguyên.
+After authenticating the caller, the handler must still verify caller permissions on each object. For instance, a user holding scope `documents.read` is not automatically authorized to read every document. The server must check owner, tenant, ACL, classification, and resource status.
 
-Không tin `tenant_id`, `user_id`, `role`, `owner` hoặc `is_admin` do request body/header tự khai báo. Lấy danh tính từ token/context đã xác minh, sau đó đối chiếu quyền với dữ liệu server-side. Kiểm tra cả đường đọc, ghi, xóa, export và thao tác bulk.
+Do not trust `tenant_id`, `user_id`, `role`, `owner`, or `is_admin` self-declared in request bodies/headers. Derive identity from verified tokens/contexts, then check permissions against server-side data. Inspect read, write, delete, export, and bulk operation paths.
 
-### 6.3. CORS không phải authentication
+### 6.3. CORS is not authentication
 
-CORS quy định trình duyệt có được cho phép JavaScript từ origin khác đọc response hay không. CORS không chặn mọi client ngoài trình duyệt, không xác thực caller và không thay thế authorization. Không đặt `Access-Control-Allow-Origin: *` kèm credential cho API chứa dữ liệu nhạy cảm. Chỉ allowlist origin thực sự cần thiết và xác minh cookie/credential policy phù hợp.
+CORS specifies whether browsers allow JavaScript from another origin to read responses. CORS does not block non-browser clients, does not authenticate callers, and does not replace authorization. Never set `Access-Control-Allow-Origin: *` with credentials on APIs serving sensitive data. Allowlist only genuinely required origins and verify cookie/credential policies.
 
 ### 6.4. Request validation
 
-Định nghĩa schema cho method, path, query, header và body. Giới hạn kích thước, kiểu dữ liệu, độ dài, số phần tử, enum và nested depth. Từ chối content type không hỗ trợ và xử lý lỗi theo cách không tiết lộ stack trace hoặc thông tin nội bộ.
+Define schemas for methods, paths, queries, headers, and bodies. Constrain sizes, data types, lengths, element counts, enums, and nested depth. Reject unsupported content types and handle errors without exposing stack traces or internal info.
 
-Validation cú pháp không thay thế business validation. Một ID có định dạng hợp lệ vẫn có thể thuộc tenant khác; một số tiền hợp lệ về kiểu vẫn có thể vượt hạn mức hoặc không phù hợp với trạng thái giao dịch.
+Syntactic validation does not replace business validation. A validly formatted ID can still belong to another tenant; a type-valid amount can still exceed limits or violate transaction state.
 
-## 7. Webhook và bảo vệ event trigger
+## 7. Webhooks and event trigger protection
 
-Webhook và event trigger thường nhận dữ liệu từ nguồn bên ngoài hoặc dịch vụ khác. Xác minh nguồn và tính toàn vẹn trước khi thực hiện hành động.
+Webhooks and event triggers often receive data from external sources or other services. Verify source and integrity prior to taking action.
 
-Các kiểm soát cần xem xét:
+Controls to consider:
 
-- Xác minh chữ ký HMAC hoặc chữ ký bất đối xứng theo giao thức của nhà cung cấp.
-- So sánh timestamp với cửa sổ thời gian chấp nhận để giảm replay.
-- Dùng event ID/idempotency key để phát hiện sự kiện lặp.
-- Kiểm tra issuer, tenant, event type và schema version.
-- Xác minh nguồn publish bằng IAM/resource policy hoặc workload identity.
-- Không tin tên bucket, object key, queue message attribute hoặc header nếu chưa xác thực nguồn.
-- Giới hạn kích thước payload, số event và tốc độ gửi.
-- Xử lý thứ tự sự kiện, retry và duplicate theo trạng thái nghiệp vụ.
-- Dùng dead-letter queue hoặc failure destination để cách ly message lỗi.
+- Verify HMAC signatures or asymmetric signatures per the provider's protocol.
+- Compare timestamps against an accepted time window to mitigate replay.
+- Use event IDs/idempotency keys to detect duplicate events.
+- Verify issuer, tenant, event type, and schema version.
+- Verify publishing sources using IAM/resource policies or workload identity.
+- Do not trust bucket names, object keys, queue message attributes, or headers without source authentication.
+- Cap payload sizes, event counts, and sending rates.
+- Handle event ordering, retries, and duplicates according to business state.
+- Use dead-letter queues or failure destinations to isolate failing messages.
 
-Không chỉ dựa vào allowlist IP cho webhook nếu nhà cung cấp có IP thay đổi. Nếu dùng IP allowlist, kết hợp xác minh chữ ký và kiểm tra request ở tầng ứng dụng.
+Do not rely solely on IP allowlists for webhooks if the provider's IPs change. When using IP allowlists, combine them with signature verification and application-layer request checks.
 
-### 7.1. Poison message và retry loop
+### 7.1. Poison messages and retry loops
 
-Một message lỗi có thể được gửi lại nhiều lần và kích hoạt function liên tục. Cần có retry limit, backoff, visibility timeout/acknowledgement phù hợp, dead-letter queue và quy trình replay có kiểm soát. Không tự động replay toàn bộ dead-letter queue vào production khi chưa phân loại nguyên nhân và kiểm tra idempotency.
+A failing message can be redelivered repeatedly and trigger the function continuously. Enforce retry limits, backoff, appropriate visibility timeouts/acknowledgements, dead-letter queues, and controlled replay processes. Never automatically replay an entire dead-letter queue into production without classifying root causes and checking idempotency.
 
-### 7.2. Object storage trigger
+### 7.2. Object storage triggers
 
-Nếu function xử lý object mới tải lên, xác minh bucket/container, prefix, event source và quyền tạo object. Kiểm tra object version, size, content type, metadata và key path. Tránh vòng lặp khi function ghi output vào cùng prefix đang kích hoạt chính nó; tách input/output bucket hoặc prefix và áp dụng filter rõ ràng.
+If a function processes newly uploaded objects, verify bucket/container, prefix, event source, and object creation permissions. Check object version, size, content type, metadata, and key paths. Prevent loops when a function writes outputs into the same prefix that triggers it; separate input/output buckets or prefixes and apply explicit filters.
 
-## 8. Bảo vệ dữ liệu đầu vào và mã handler
+## 8. Input protection and handler code
 
-Function endpoint cần coi mọi request/event là dữ liệu không đáng tin cậy trừ khi nguồn và integrity đã được xác minh. Handler nên thực hiện validation, authorization và giới hạn tài nguyên trước khi gọi downstream.
+Function endpoints must treat all requests/events as untrusted data unless source and integrity are verified. Handlers should perform validation, authorization, and resource limiting before calling downstream systems.
 
-Các nhóm rủi ro thường gặp:
+Common risk categories:
 
-- **Injection:** SQL/NoSQL, command, template, search query hoặc expression injection.
-- **SSRF:** URL hoặc hostname do người dùng cung cấp khiến function gọi metadata service, private API hoặc endpoint nội bộ.
-- **Path/object confusion:** object key, file path hoặc tên tài nguyên có thể thoát khỏi phạm vi được phép.
-- **Deserialization:** dữ liệu serialized hoặc event object không được tin cậy có thể kích hoạt logic nguy hiểm.
-- **Mass assignment:** request map trực tiếp vào object/model làm thay đổi field nhạy cảm.
-- **Business logic abuse:** gọi lặp, thay đổi thứ tự, vượt hạn mức hoặc bỏ qua bước phê duyệt.
-- **Sensitive data exposure:** response, exception, trace hoặc log trả dữ liệu nội bộ.
+- **Injection:** SQL/NoSQL, command, template, search query, or expression injection.
+- **SSRF:** user-supplied URLs or hostnames causing functions to call metadata services, private APIs, or internal endpoints.
+- **Path/object confusion:** object keys, file paths, or resource names escaping permitted scopes.
+- **Deserialization:** untrusted serialized data or event objects triggering dangerous logic.
+- **Mass assignment:** requests mapping directly onto objects/models and altering sensitive fields.
+- **Business logic abuse:** repeated calls, out-of-order sequences, exceeding limits, or bypassing approvals.
+- **Sensitive data exposure:** responses, exceptions, traces, or logs exposing internal data.
 
-Biện pháp:
+Controls:
 
-- Dùng parameterized query và API có cấu trúc; không ghép input vào command hoặc query language.
-- Với URL do người dùng gửi, dùng allowlist hostname/scheme, chặn địa chỉ loopback, link-local và private range theo yêu cầu nghiệp vụ; kiểm tra DNS resolution và redirect để giảm DNS rebinding/SSRF.
-- Không cho phép function truy cập metadata endpoint hoặc private service không cần thiết; dùng network egress policy và cơ chế bảo vệ metadata của nền tảng.
-- Map request vào DTO/schema cho phép; không bind trực tiếp toàn bộ body vào entity nhạy cảm.
-- Kiểm tra quyền ở server cho từng đối tượng và từng hành động.
-- Chuẩn hóa lỗi và không trả stack trace, secret, internal URL hoặc raw exception.
-- Dùng idempotency cho hành động có tác động và ghi audit theo request/event ID.
+- Use parameterized queries and structured APIs; never concatenate inputs into commands or query languages.
+- For user-supplied URLs, use hostname/scheme allowlists, block loopback, link-local, and private ranges per business requirements; validate DNS resolution and redirects to mitigate DNS rebinding/SSRF.
+- Disallow functions from reaching unneeded metadata endpoints or private services; use network egress policies and platform metadata protections.
+- Map requests to allowed DTOs/schemas; do not directly bind entire bodies to sensitive entities.
+- Enforce server-side authorization checks per object and per action.
+- Standardize errors and never return stack traces, secrets, internal URLs, or raw exceptions.
+- Use idempotency for impactful actions and log audits by request/event ID.
 
-## 9. Network boundary, egress và private connectivity
+## 9. Network boundaries, egress, and private connectivity
 
-Function chạy trong cloud không mặc nhiên được cô lập khỏi mạng nội bộ. Tùy cấu hình, function có thể truy cập Internet, VPC/VNet, private endpoint, database, metadata service hoặc dịch vụ nội bộ. Cần kiểm kê cả ingress lẫn egress.
+Cloud-hosted functions are not inherently isolated from internal networks. Depending on configuration, a function may reach the Internet, VPCs/VNets, private endpoints, databases, metadata services, or internal services. Inventory both ingress and egress.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Function có gắn VPC/VNet hoặc subnet nào?
-- Ingress có thể đến từ Internet, gateway, private endpoint hay service identity nào?
-- Egress có đi Internet trực tiếp, qua NAT, firewall, proxy hay service endpoint không?
-- Function có thể truy cập database, cache, admin port, metadata endpoint hoặc control plane nào?
-- DNS resolver và route table có cho phép truy cập tài nguyên ngoài phạm vi không?
-- Có network policy/security group kiểm soát theo function hoặc nhóm function không?
-- Private endpoint có policy giới hạn principal và resource không?
+- Which VPC/VNet or subnets is the function attached to?
+- Can ingress arrive from the Internet, gateways, private endpoints, or specific service identities?
+- Does egress go straight to the Internet, or via NAT, firewalls, proxies, or service endpoints?
+- Which databases, caches, admin ports, metadata endpoints, or control planes can the function reach?
+- Do DNS resolvers and route tables allow reaching out-of-scope resources?
+- Are network policies/security groups applied per function or function group?
+- Do private endpoints have policies restricting principals and resources?
 
-Chỉ gắn function vào VPC không tự động làm endpoint private. Ingress và egress là hai hướng khác nhau; một function có thể nhận request công khai nhưng chỉ kết nối downstream qua mạng riêng. Cần kiểm tra cấu hình endpoint/gateway riêng với subnet/network attachment.
+Attaching a function to a VPC does not automatically make its endpoint private. Ingress and egress are distinct directions; a function can accept public requests while connecting downstream solely over private networks. Inspect endpoint/gateway settings separately from subnet/network attachments.
 
 ### 9.1. Egress control
 
-Function bị khai thác có thể dùng quyền mạng của nó để truy cập hệ thống khác hoặc gửi dữ liệu ra ngoài. Giới hạn egress theo destination và port cần thiết, dùng proxy/firewall hoặc service endpoint khi phù hợp, theo dõi DNS/HTTP outbound và không cho phép truy cập mọi mạng nội bộ nếu không cần.
+An exploited function can leverage its network access to reach other systems or exfiltrate data. Constrain egress to necessary destinations and ports, route through proxies/firewalls or service endpoints where appropriate, monitor outbound DNS/HTTP, and avoid permitting access to all internal networks unnecessarily.
 
-### 9.2. Metadata service và credential runtime
+### 9.2. Metadata services and runtime credentials
 
-Một số nền tảng cung cấp credential tạm thời hoặc metadata cho runtime. Không để endpoint có thể truy cập metadata bị phơi ra thông qua SSRF hoặc proxy tùy ý. Dùng cơ chế bảo vệ metadata của nền tảng, giới hạn network path và không chuyển credential runtime vào log hoặc response. Ưu tiên workload identity/managed identity thay cho credential tĩnh trong biến môi trường.
+Some platforms supply temporary credentials or metadata to the runtime. Do not expose metadata-reachable endpoints via SSRF or arbitrary proxies. Use platform metadata protections, constrain network paths, and avoid forwarding runtime credentials into logs or responses. Prefer workload identities/managed identities over static credentials in environment variables.
 
-## 10. Secrets, environment và dữ liệu nhạy cảm
+## 10. Secrets, environments, and sensitive data
 
-Function thường cần secret để gọi database, API hoặc dịch vụ bên thứ ba. Secret có thể được cấu hình qua environment variable, secret manager, mounted file hoặc runtime identity. Cần ghi nhận nguồn secret, quyền đọc, rotation và phạm vi sử dụng.
+Functions often need secrets to call databases, APIs, or third-party services. Secrets may be configured via environment variables, secret managers, mounted files, or runtime identities. Document secret sources, read permissions, rotation, and usage scopes.
 
-Nguyên tắc:
+Principles:
 
-- Ưu tiên secret manager và workload identity; tránh hard-code secret trong source, package hoặc container image.
-- Tách secret theo function, môi trường và downstream service.
-- Chỉ cấp quyền đọc secret cụ thể; không cho execution role đọc toàn bộ vault.
-- Xoay vòng credential, thu hồi secret cũ và kiểm tra phiên bản đang được sử dụng.
-- Không log environment dump, request authorization header, token hoặc secret value.
-- Hạn chế dữ liệu nhạy cảm được đưa vào event payload và function context.
-- Xác định retention và quyền truy cập đối với temporary storage, `/tmp`, cache và execution logs.
+- Prefer secret managers and workload identities; avoid hardcoding secrets in source code, packages, or container images.
+- Separate secrets by function, environment, and downstream service.
+- Grant read permissions only to specific secrets; never let an execution role read an entire vault.
+- Rotate credentials, revoke old secrets, and track active versions.
+- Do not log environment dumps, request Authorization headers, tokens, or secret values.
+- Limit sensitive data placed in event payloads and function contexts.
+- Define retention and access controls for temporary storage, `/tmp`, caches, and execution logs.
 
-Environment variable không phải kho bí mật tự động. Nếu runtime hoặc log có thể hiển thị cấu hình, cần giới hạn ai được xem function configuration và deployment artifact. Không đưa secret vào URL query string vì URL có thể xuất hiện trong log, browser history hoặc telemetry.
+Environment variables are not automatically secret vaults. If runtimes or logs can display configurations, restrict who can view function configurations and deployment artifacts. Never pass secrets in URL query strings because URLs can surface in logs, browser history, or telemetry.
 
-## 11. Resource exhaustion, concurrency và chi phí cloud
+## 11. Resource exhaustion, concurrency, and cloud costs
 
-Serverless có thể tự mở rộng khi tải tăng. Đây là lợi thế về khả năng đáp ứng nhưng cũng tạo rủi ro về chi phí, downstream overload và cạn kiệt quota. Một endpoint công khai không giới hạn có thể bị gọi lặp để làm tăng invocation, compute, log, egress hoặc chi phí dịch vụ phụ thuộc.
+Serverless scales automatically under rising load. This benefits responsiveness yet introduces risks of cost spikes, downstream overload, and quota exhaustion. An unbounded public endpoint can be invoked repeatedly to inflate invocation, compute, logging, egress, or dependent-service costs.
 
-Các giới hạn nên có:
+Limits to enforce:
 
-- Request body/payload size và số phần tử trong event.
-- Timeout và thời gian xử lý tối đa.
-- Memory, CPU, ephemeral storage và file descriptor theo runtime.
-- Reserved/provisioned concurrency hoặc giới hạn invocation tương ứng.
-- Rate limit, quota và burst control ở gateway hoặc trigger.
-- Số message xử lý đồng thời và batch size.
-- Retry count, backoff và dead-letter threshold.
-- Database connection pool, downstream concurrency và circuit breaker.
-- Chi phí theo tenant/client và cảnh báo bất thường.
+- Request body/payload sizes and element counts in events.
+- Timeouts and maximum execution duration.
+- Memory, CPU, ephemeral storage, and file descriptors per runtime.
+- Reserved/provisioned concurrency or equivalent invocation limits.
+- Rate limits, quotas, and burst controls at gateways or triggers.
+- Concurrent messages processed and batch sizes.
+- Retry counts, backoff, and dead-letter thresholds.
+- Database connection pools, downstream concurrency, and circuit breakers.
+- Per-tenant/client costs and anomaly alerts.
 
-Giới hạn function concurrency không thay thế rate limit theo caller. Nếu một function gọi database, concurrency lớn có thể làm cạn connection pool hoặc ảnh hưởng workload khác. Cần phối hợp quota ở gateway, function và downstream.
+Function concurrency caps do not replace per-caller rate limits. If a function calls a database, high concurrency can exhaust connection pools or degrade other workloads. Coordinate quotas across gateways, functions, and downstream services.
 
-## 12. Runtime, dependency và chuỗi cung ứng triển khai
+## 12. Runtimes, dependencies, and deployment supply chain
 
-Function thường được triển khai từ package, artifact hoặc container image. Dependency bị xâm phạm hoặc pipeline build không đáng tin cậy có thể đưa mã độc vào endpoint hợp lệ.
+Functions are commonly deployed from packages, artifacts, or container images. Compromised dependencies or untrusted build pipelines can inject malicious code into valid endpoints.
 
-Kiểm soát cần xem xét:
+Controls to consider:
 
-- Runtime/language version còn được hỗ trợ và có quy trình cập nhật.
-- Dependency được pin/version lock, rà soát lỗ hổng và nguồn package.
-- Build artifact có checksum/provenance và được lưu trong registry đáng tin cậy.
-- CI/CD identity có quyền tối thiểu, không dùng credential cá nhân hoặc admin rộng.
-- Quyền deploy và quyền invoke được tách biệt.
-- Production deployment cần approval phù hợp, audit và rollback.
-- Container image/base image được scan, ký hoặc xác minh theo chính sách.
-- Function version/alias/revision được quản lý; không deploy code mới mà không biết endpoint nào đang trỏ đến version đó.
-- Secret không được đóng gói trong artifact, source map hoặc build log.
+- Supported runtime/language versions with an update process.
+- Pinned/version-locked dependencies, vulnerability scanning, and vetted package sources.
+- Build artifacts with checksums/provenance stored in trusted registries.
+- CI/CD identities with least privilege, avoiding personal or broad admin credentials.
+- Separation of deployment permissions and invocation permissions.
+- Production deployments requiring appropriate approvals, auditing, and rollback.
+- Container images/base images scanned, signed, or verified per policy.
+- Managed function versions/aliases/revisions; never deploy new code without knowing which endpoints point to which versions.
+- Secrets excluded from artifacts, source maps, or build logs.
 
-### 12.1. Version và alias
+### 12.1. Versions and aliases
 
-Một function có thể có nhiều version hoặc alias, ví dụ stable, canary và production. Endpoint hoặc trigger có thể trỏ đến alias khác nhau. Inventory cần ghi nhận version thực sự được gọi, cách chuyển traffic và khả năng rollback. Một version cũ vẫn có thể tồn tại và được invoke nếu permission hoặc route chưa bị thu hồi.
+A function may have multiple versions or aliases, such as stable, canary, and production. Endpoints or triggers may point to different aliases. The inventory should capture the versions actually invoked, traffic shifting behavior, and rollback capability. Older versions can remain present and invokable if permissions or routes are not revoked.
 
-## 13. Logging, audit và giám sát
+## 13. Logging, auditing, and monitoring
 
-Log cần giúp truy vết request/event từ nguồn đến function và downstream mà không làm lộ credential hoặc payload nhạy cảm.
+Logs must trace requests/events from origin to function and downstream without leaking credentials or sensitive payloads.
 
-Các trường nên ghi nhận:
+Fields to record:
 
-- Function ID, version/alias, region và environment.
-- Request ID, trace ID, event ID hoặc idempotency key.
-- Caller principal, source type và authentication result đã được chuẩn hóa.
-- Route/method hoặc event type, tenant đã xác minh và policy decision.
-- Thời gian xử lý, memory/CPU nếu có, cold start, timeout và retry count.
-- Downstream dependency, latency, error category và kết quả nghiệp vụ.
-- Execution role hoặc service identity theo dạng định danh, không phải credential.
-- Thay đổi cấu hình endpoint, trigger, IAM, network, secret reference và deployment.
+- Function ID, version/alias, region, and environment.
+- Request ID, trace ID, event ID, or idempotency key.
+- Normalized caller principal, source type, and authentication result.
+- Route/method or event type, verified tenant, and policy decision.
+- Execution duration, memory/CPU if available, cold starts, timeouts, and retry counts.
+- Downstream dependencies, latency, error categories, and business outcomes.
+- Execution role or service identity as an identifier, never as credentials.
+- Changes to endpoint configs, triggers, IAM, networks, secret references, and deployments.
 
-Không ghi access token, function key, webhook secret, mật khẩu, toàn bộ request body hoặc dữ liệu cá nhân nếu không cần. Với log cần giữ payload để điều tra, dùng redaction, encryption, access control, retention và quy trình phê duyệt riêng.
+Do not log access tokens, function keys, webhook secrets, passwords, full request bodies, or personal data unless needed. Where logs must retain payloads for investigation, apply redaction, encryption, access controls, retention, and separate approval processes.
 
-Các cảnh báo hữu ích:
+Useful alerts:
 
-- Endpoint hoặc function chuyển từ private/authenticated sang public/anonymous.
-- Invocation tăng đột biến hoặc đến từ caller/region không dự kiến.
-- Tỷ lệ authentication failure, authorization denial hoặc schema rejection tăng.
-- Function timeout, concurrency, retry hoặc cost vượt ngưỡng.
-- Execution role hoặc resource policy được mở rộng.
-- Function bắt đầu truy cập secret, bucket, database hoặc network destination mới.
-- Dead-letter queue tăng hoặc cùng event ID được xử lý lặp.
-- Deployment mới thay đổi runtime, dependency, handler hoặc version routing.
-- Function bị gọi từ đường trực tiếp ngoài API Gateway dự kiến.
+- Endpoints or functions shifting from private/authenticated to public/anonymous.
+- Invocation spikes or calls from unexpected callers/regions.
+- Rising rates of authentication failures, authorization denials, or schema rejections.
+- Function timeouts, concurrency, retries, or costs exceeding thresholds.
+- Execution roles or resource policies expanding.
+- Functions beginning to access new secrets, buckets, databases, or network destinations.
+- Growing dead-letter queues or repeated processing of identical event IDs.
+- New deployments changing runtimes, dependencies, handlers, or version routing.
+- Functions called directly bypassing the expected API Gateway.
 
-## 14. Kiểm thử function endpoint có phạm vi
+## 14. Scoped function endpoint testing
 
-Kiểm thử cần xác định account/project/subscription, region, function, endpoint, trigger, tenant, môi trường và hành động được phép. Dùng function/test endpoint, principal và dữ liệu giả lập; tránh gửi tải lớn hoặc event có thể gây giao dịch thật.
+Testing must define the account/project/subscription, region, function, endpoint, trigger, tenant, environment, and permitted actions. Use test functions/endpoints, test principals, and mock data; avoid sending heavy load or events capable of triggering real transactions.
 
-Các bước xác minh phù hợp:
+Appropriate verification steps:
 
-1. Đối chiếu endpoint/trigger với inventory và xác nhận public/private visibility.
-2. Kiểm tra invocation permission bằng principal được phép và principal không được phép.
-3. Xác minh function URL không thể bypass gateway nếu policy yêu cầu mọi request phải qua gateway.
-4. Kiểm tra JWT/OIDC/mTLS/IAM validation, issuer, audience, expiry và scope theo thiết kế.
-5. Dùng hai tenant thử nghiệm để xác minh object-level và tenant authorization.
-6. Kiểm tra schema, content type, payload size, method và field không được phép.
-7. Kiểm tra webhook signature, timestamp, replay và duplicate event bằng fixture vô hại.
-8. Xác minh execution role chỉ truy cập tài nguyên cần thiết; thử quyền bị từ chối trong môi trường thử nghiệm.
-9. Kiểm tra egress, SSRF protections và khả năng truy cập metadata/private endpoint trong phạm vi được phê duyệt.
-10. Mô phỏng timeout, downstream failure, retry và dead-letter handling.
-11. Xác minh rate limit, concurrency và quota không gây overload downstream.
-12. Kiểm tra log/trace không chứa token, secret hoặc payload nhạy cảm.
-13. Xác minh version/alias, rollback và thu hồi permission của endpoint cũ.
+1. Reconcile endpoints/triggers with the inventory and confirm public/private visibility.
+2. Test invocation permissions with authorized and unauthorized principals.
+3. Verify function URLs cannot bypass the gateway if policy requires all requests to transit the gateway.
+4. Check JWT/OIDC/mTLS/IAM validation, issuers, audiences, expiry, and scopes per design.
+5. Use two test tenants to verify object-level and tenant authorization.
+6. Check schemas, content types, payload sizes, methods, and disallowed fields.
+7. Test webhook signatures, timestamps, replays, and duplicate events using benign fixtures.
+8. Verify the execution role accesses only necessary resources; test denied permissions in test environments.
+9. Test egress, SSRF protections, and reachability to metadata/private endpoints within approved scope.
+10. Simulate timeouts, downstream failures, retries, and dead-letter handling.
+11. Verify rate limits, concurrency, and quotas do not overload downstream services.
+12. Inspect logs/traces to ensure no tokens, secrets, or sensitive payloads appear.
+13. Verify versions/aliases, rollbacks, and revocation of old endpoint permissions.
 
-Không thử gọi function của account hoặc tenant ngoài phạm vi. Không dùng webhook thật để kích hoạt thanh toán, gửi thông báo hàng loạt hoặc thay đổi production data. Với kiểm tra resource limit, dùng ngưỡng thấp trong staging và xác nhận downstream đã được bảo vệ.
+Do not attempt to invoke functions belonging to out-of-scope accounts or tenants. Do not use live webhooks to trigger payments, send mass notifications, or alter production data. For resource limit testing, use low thresholds in staging and confirm downstream protections.
 
-## 15. Ưu tiên phát hiện và biện pháp xử lý
+## 15. Prioritizing findings and remediation
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential impact | Initial remediation |
 |---|---|---|
-| HTTP function public/anonymous ngoài nhu cầu | Người ngoài có thể invoke và tạo tải hoặc gọi nghiệp vụ | Giới hạn invocation, thêm auth và gateway phù hợp |
-| Gateway có auth nhưng function URL gọi trực tiếp được | Bypass lớp xác thực, rate limit hoặc WAF | Khóa direct invoke hoặc áp dụng cùng policy ở function |
-| Chỉ kiểm tra API key/function key | Key bị lộ có thể cho phép gọi mà không có user authorization | Dùng identity auth và quyền theo đối tượng; key chỉ là lớp client/quota nếu phù hợp |
-| Execution role quá rộng | Khai thác handler có thể tác động nhiều tài nguyên cloud | Tách role và thu hẹp action/resource |
-| Caller-controlled tenant/user ID | Truy cập dữ liệu chéo tenant hoặc đối tượng | Lấy identity từ context xác minh và kiểm tra ACL server-side |
-| Webhook không xác minh chữ ký/replay | Event giả hoặc lặp có thể kích hoạt hành động | Signature, timestamp, event ID và idempotency |
-| CORS được coi là authentication | Client ngoài browser vẫn gọi được endpoint | Xác thực và authorization độc lập với CORS |
-| Function có egress rộng và nhận URL tùy ý | SSRF hoặc truy cập dịch vụ nội bộ | Destination allowlist, network egress control và URL validation |
-| Không giới hạn concurrency/timeout/payload | Resource exhaustion, chi phí tăng và downstream overload | Quota, rate limit, concurrency, timeout và payload cap |
-| Secret hard-code hoặc env đọc quá rộng | Lộ credential qua artifact, config hoặc log | Secret manager, workload identity và quyền đọc cụ thể |
-| Retry không giới hạn hoặc không idempotent | Giao dịch lặp, queue backlog và chi phí tăng | Retry policy, idempotency và dead-letter queue |
-| Runtime/dependency hết hỗ trợ | Tăng nguy cơ khai thác lỗ hổng đã biết | Nâng cấp runtime, pin dependency và kiểm tra artifact |
-| Function version cũ vẫn invoke được | Code lỗi thời hoặc quyền cũ tiếp tục hoạt động | Rà soát route/alias và thu hồi endpoint/permission không dùng |
+| Unneeded public/anonymous HTTP function | Outsiders can invoke, generate load, or execute business actions | Restrict invocation, add auth and appropriate gateway |
+| Gateway enforces auth but function URL is directly callable | Bypasses authentication, rate limits, or WAF | Lock direct invoke or enforce identical policy at function |
+| Checking only API key/function key | Leaked key permits calls without user authorization | Use identity auth and object-level rights; use keys only for client/quotas if appropriate |
+| Overly broad execution role | Handler exploit impacts many cloud resources | Split roles and narrow actions/resources |
+| Caller-controlled tenant/user ID | Cross-tenant or cross-object data access | Derive identity from verified context and check server-side ACLs |
+| Webhooks lacking signature/replay verification | Forged or replayed events trigger actions | Signatures, timestamps, event IDs, and idempotency |
+| CORS treated as authentication | Non-browser clients still call endpoint | Enforce authentication and authorization independently of CORS |
+| Function has broad egress and accepts arbitrary URLs | SSRF or access to internal services | Destination allowlists, network egress controls, and URL validation |
+| Unbounded concurrency/timeouts/payloads | Resource exhaustion, rising costs, and downstream overload | Quotas, rate limits, concurrency, timeouts, and payload caps |
+| Hardcoded secrets or overly broad env reads | Credential leaks via artifacts, configs, or logs | Secret manager, workload identity, and specific read rights |
+| Unbounded retries or non-idempotent handlers | Duplicate transactions, queue backlogs, and rising costs | Retry policies, idempotency, and dead-letter queues |
+| Unsupported runtime/dependencies | Elevated risk of known vulnerability exploitation | Upgrade runtimes, pin dependencies, and verify artifacts |
+| Legacy function versions still invokable | Outdated code or old permissions stay active | Review routes/aliases and revoke unused endpoints/permissions |
 
-Ưu tiên cao khi endpoint công khai có thể thay đổi dữ liệu nhạy cảm, execution role có quyền rộng, gateway có thể bị bypass hoặc trigger có thể được tạo bởi principal không đáng tin. Một endpoint public không tự động là lỗ hổng nếu authentication, authorization, rate limit và business controls được thiết kế phù hợp; cần đánh giá theo tác động thực tế.
+Prioritize high when public endpoints can modify sensitive data, execution roles hold broad permissions, gateways can be bypassed, or triggers can be generated by untrusted principals. A public endpoint is not automatically a vulnerability if authentication, authorization, rate limits, and business controls are properly designed; evaluate based on actual impact.
 
-## 16. Ví dụ bản ghi function endpoint
+## 16. Example function endpoint record
 
-Ví dụ dưới đây mô tả một HTTP function xử lý yêu cầu đọc hồ sơ khách hàng qua API Gateway. Các giá trị chỉ minh họa cấu trúc inventory.
+The example below describes an HTTP function handling customer profile reads via an API Gateway. Values illustrate inventory structure only.
 
 ```yaml
 function_endpoint:
@@ -452,11 +452,11 @@ function_endpoint:
     validation_status: owner-confirmed
 ```
 
-Khi xác minh, cần kiểm tra direct function invoke thực sự bị khóa, gateway là đường gọi duy nhất, token được xác minh đúng issuer/audience/scope, `customer_id` được kiểm tra theo tenant/ACL và execution role chỉ có quyền đọc đúng tài nguyên. Các trường `policy-defined` cần được đối chiếu với cấu hình thực tế.
+During verification, confirm direct function invocation is genuinely locked, the gateway is the sole calling path, tokens are verified for issuer/audience/scope, `customer_id` is checked against tenant/ACL, and the execution role holds read permissions only on the right resources. `policy-defined` fields must be reconciled against actual configuration.
 
-## 17. Ví dụ handler HTTP với kiểm tra đầu vào và quyền
+## 17. Example HTTP handler with input and permission checks
 
-Ví dụ Python dưới đây minh họa cấu trúc xử lý; hàm xác minh token và truy vấn dữ liệu được giả định là thành phần đã triển khai bằng thư viện/SDK được duy trì. Không tự giải mã JWT rồi tin claim.
+The Python example below illustrates handler structure; token verification and data query functions are assumed to be implemented with maintained libraries/SDKs. Do not decode JWTs manually and trust claims.
 
 ```python
 def handler(event, context):
@@ -487,51 +487,51 @@ def handler(event, context):
     return response(200, serialize_allowed_profile_fields(profile))
 ```
 
-Trong triển khai thực tế, `verify_authenticated_principal`, `can_read_customer`, truy vấn và logging phải dùng cơ chế đã được tổ chức phê duyệt. Không đưa token hoặc toàn bộ event vào log. Trả `404` hay `403` cho đối tượng không được phép cần nhất quán với chính sách chống enumeration của ứng dụng.
+In real deployments, `verify_authenticated_principal`, `can_read_customer`, queries, and logging must use organization-approved mechanisms. Do not log tokens or full events. Returning `404` vs. `403` for unauthorized objects must align with the application's anti-enumeration policy.
 
-## 18. Vòng đời và quản lý ngoại lệ
+## 18. Lifecycle and exception management
 
-Function endpoint thường được tạo nhanh qua infrastructure-as-code hoặc console, sau đó ít được rà soát khi chức năng thay đổi. Cần đưa inventory vào quy trình tạo, phát hành, thay đổi và ngừng function.
+Function endpoints are often spun up rapidly via infrastructure-as-code or the console and rarely reviewed as functionality evolves. Embed inventorying into function creation, release, modification, and retirement workflows.
 
-Một vòng đời tham khảo:
+A reference lifecycle:
 
-1. **Đăng ký:** xác định mục đích, owner, endpoint, trigger, account/project và dữ liệu.
-2. **Phân loại:** đánh giá visibility, loại caller, dữ liệu và hành động nghiệp vụ.
-3. **Thiết kế:** chọn auth, authorization, execution role, network, secret và abuse controls.
-4. **Rà soát:** kiểm tra code, dependency, policy, trigger, route và downstream.
-5. **Phê duyệt:** xác nhận public access, quyền rộng, ngoại lệ và tích hợp bên ngoài.
-6. **Triển khai:** version hóa code/config, audit và kiểm tra endpoint thực tế.
-7. **Vận hành:** theo dõi invocation, error, latency, cost, role và event source.
-8. **Rà soát định kỳ:** kiểm tra caller, permission, secret, runtime và trigger còn cần thiết.
-9. **Ngừng sử dụng:** xóa route/trigger, thu hồi invoke permission, role và secret, sau đó xác minh không còn đường gọi.
+1. **Register:** define purpose, owner, endpoint, triggers, account/project, and data.
+2. **Classify:** evaluate visibility, caller types, data, and business actions.
+3. **Design:** select auth, authorization, execution role, networking, secrets, and abuse controls.
+4. **Review:** inspect code, dependencies, policies, triggers, routes, and downstream systems.
+5. **Approve:** confirm public access, broad permissions, exceptions, and external integrations.
+6. **Deploy:** version code/configs, audit, and verify live endpoints.
+7. **Operate:** monitor invocations, errors, latency, costs, roles, and event sources.
+8. **Periodic review:** verify callers, permissions, secrets, runtimes, and triggers are still needed.
+9. **Decommission:** remove routes/triggers, revoke invoke permissions, roles, and secrets, then verify no call paths remain.
 
-Ngoại lệ cần có owner, lý do, endpoint/function cụ thể, principal, thời hạn, kiểm soát thay thế và audit. Không để cờ public/anonymous hoặc quyền admin tồn tại vô thời hạn chỉ vì một lần kiểm thử hay migration.
+Exceptions need an owner, rationale, specific endpoint/function, principal, expiration date, compensating controls, and auditing. Never leave public/anonymous flags or admin permissions active indefinitely from a test or migration.
 
-Các thay đổi cần kích hoạt rà soát gồm public URL mới, trigger mới, API Gateway route mới, execution role mở rộng, secret mới, runtime/dependency thay đổi, egress mở rộng, version/alias chuyển hướng và thêm downstream integration.
+Changes triggering a review include new public URLs, new triggers, new API Gateway routes, expanded execution roles, new secrets, runtime/dependency changes, expanded egress, version/alias traffic shifts, and added downstream integrations.
 
-## 19. Checklist kiểm kê function endpoint
+## 19. Function endpoint inventory checklist
 
-- [ ] Đã liệt kê HTTP URL, API Gateway route, webhook và mọi event trigger.
-- [ ] Đã phân biệt direct invoke với indirect invoke.
-- [ ] Mỗi endpoint/trigger có caller, owner, environment, region và visibility.
-- [ ] Invocation permission được giới hạn theo principal và function cụ thể.
-- [ ] Không có đường direct invoke bypass gateway ngoài thiết kế.
-- [ ] Authentication xác minh issuer, audience, expiry, token type và scope phù hợp.
-- [ ] Authorization được kiểm tra theo tenant, đối tượng và hành động ở server.
-- [ ] CORS không bị dùng thay authentication hoặc authorization.
-- [ ] Webhook/event có signature, timestamp, replay protection và idempotency.
-- [ ] Event schema, payload size, retry và dead-letter policy được xác định.
-- [ ] Execution role/service account riêng và có quyền tối thiểu.
-- [ ] Network ingress/egress, VPC/VNet, private endpoint và metadata access được rà soát.
-- [ ] Secret lấy từ secret manager/workload identity và không nằm trong artifact/log.
-- [ ] Input được validate; injection, SSRF, deserialization và mass assignment được xem xét.
-- [ ] Timeout, memory, payload, concurrency, rate limit và quota được giới hạn.
-- [ ] Runtime, dependency, artifact, build identity và deployment approval được quản lý.
-- [ ] Version/alias cũ và permission không còn dùng được thu hồi.
-- [ ] Log, audit, trace và alert không làm lộ dữ liệu nhạy cảm.
-- [ ] Kiểm thử dùng principal, account, region và dữ liệu trong phạm vi được phê duyệt.
-- [ ] Ngoại lệ public access, role rộng hoặc trigger bên ngoài có owner và thời hạn.
+- [ ] Listed all HTTP URLs, API Gateway routes, webhooks, and event triggers.
+- [ ] Distinguished direct invocation from indirect invocation.
+- [ ] Each endpoint/trigger has caller, owner, environment, region, and visibility.
+- [ ] Invocation permissions are constrained to specific principals and functions.
+- [ ] No unintended direct invoke paths bypass the gateway.
+- [ ] Authentication verifies issuer, audience, expiry, token type, and appropriate scopes.
+- [ ] Authorization is checked server-side by tenant, object, and action.
+- [ ] CORS is not used in place of authentication or authorization.
+- [ ] Webhooks/events enforce signatures, timestamps, replay protection, and idempotency.
+- [ ] Event schemas, payload sizes, retries, and dead-letter policies are defined.
+- [ ] Execution roles/service accounts are dedicated and hold least privilege.
+- [ ] Network ingress/egress, VPC/VNet, private endpoints, and metadata access are reviewed.
+- [ ] Secrets come from secret managers/workload identities and are absent from artifacts/logs.
+- [ ] Inputs are validated; injection, SSRF, deserialization, and mass assignment are addressed.
+- [ ] Timeouts, memory, payloads, concurrency, rate limits, and quotas are capped.
+- [ ] Runtimes, dependencies, artifacts, build identities, and deployment approvals are governed.
+- [ ] Legacy versions/aliases and unused permissions are revoked.
+- [ ] Logs, audits, traces, and alerts do not expose sensitive data.
+- [ ] Testing uses principals, accounts, regions, and data within approved scope.
+- [ ] Exceptions for public access, broad roles, or external triggers have owners and expirations.
 
-## Kết luận
+## Conclusion
 
-Function endpoint là bề mặt gọi vào cloud function, bao gồm HTTP URL, API Gateway, webhook và trigger dựa trên event. Kiểm kê cần tách quyền invoke khỏi execution role, theo dõi direct và indirect invocation, xác minh danh tính caller, quyền theo tenant/đối tượng và dữ liệu đầu vào. Kết hợp gateway policy, IAM tối thiểu, network egress control, secret manager, giới hạn concurrency, xử lý event idempotent và logging an toàn giúp giảm nguy cơ function trở thành cầu nối từ endpoint công khai đến tài nguyên cloud nội bộ. Quản lý version, trigger, permission và ngoại lệ theo vòng đời bảo đảm mọi đường gọi đều có owner, phạm vi và bằng chứng kiểm soát.
+Function endpoints form the invocation surface of cloud functions, spanning HTTP URLs, API Gateways, webhooks, and event-driven triggers. Inventorying must separate invocation permissions from execution roles, track direct and indirect invocations, and verify caller identities, tenant/object permissions, and input data. Combining gateway policies, least-privilege IAM, network egress controls, secret managers, concurrency caps, idempotent event handling, and safe logging reduces the risk of functions becoming bridges from public endpoints to internal cloud resources. Managing versions, triggers, permissions, and exceptions across the lifecycle ensures every invocation path has an owner, scope, and control evidence.

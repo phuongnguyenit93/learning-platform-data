@@ -1,237 +1,237 @@
 # Purpose statement
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **purpose statement (phát biểu mục đích xử lý dữ liệu)** và vì sao một mục đích rõ ràng là đầu vào để phân loại, tối thiểu hóa, chia sẻ, retention và xóa dữ liệu.
-- Phân biệt **mục đích xử lý** với **thao tác kỹ thuật**, **căn cứ xử lý theo pháp luật áp dụng**, **thông báo quyền riêng tư** và **sự đồng ý**.
-- Viết purpose statement cụ thể, đủ để trả lời ai được xử lý dữ liệu nào, nhằm kết quả gì, trong phạm vi và thời gian nào.
-- Liên kết một mục đích với các trường dữ liệu, luồng xử lý, hệ thống, bên nhận, nhãn nhạy cảm, điều kiện truy cập và chính sách vòng đời.
-- Rà soát yêu cầu bổ sung tính năng hoặc tái sử dụng dữ liệu, phát hiện *purpose creep* và thiết kế quy trình quản trị thay đổi mục đích.
-- Thực hành sửa các phát biểu mơ hồ thành mục đích có thể kiểm chứng qua ví dụ về đơn hàng, giao hàng, hỗ trợ khách hàng và phân tích.
+- Explain a **purpose statement (data processing purpose statement)** and why a clear purpose is an input to data classification, minimization, sharing, retention, and deletion.
+- Distinguish **processing purpose** from **technical operation**, **processing basis under applicable law**, **privacy notice**, and **consent**.
+- Write a concrete purpose statement sufficient to answer who may process which data, for what outcome, within what scope and timeframe.
+- Link a purpose to data fields, processing flows, systems, recipients, sensitivity labels, access conditions, and lifecycle policies.
+- Review requests to add features or reuse data, detect *purpose creep*, and design a purpose change governance workflow.
+- Practice revising vague statements into verifiable purposes through examples covering orders, delivery, customer support, and analytics.
 
-## 1. Purpose statement là gì?
+## 1. What is a purpose statement?
 
-**Purpose statement** là mô tả rõ ràng, cụ thể về **lý do dữ liệu được thu thập, sử dụng, lưu trữ, chia sẻ hoặc xử lý** nhằm đạt một kết quả nghiệp vụ đã xác định. Trong quản trị bảo vệ dữ liệu, phát biểu mục đích phải đủ cụ thể để một người xem xét có thể quyết định **dữ liệu nào cần thiết, hành động nào phù hợp và hành động nào đi ra ngoài mục đích**.
+A **purpose statement** is a clear, concrete description of **why data is collected, used, stored, shared, or processed** to achieve a defined business outcome. In data protection governance, a purpose statement must be specific enough for a reviewer to determine **which data is necessary, which actions are appropriate, and which actions fall outside the purpose**.
 
-Ví dụ, một cửa hàng trực tuyến yêu cầu địa chỉ người mua. Phát biểu:
+For example, an online store requires a buyer's address. The statement:
 
-> “Thu thập và sử dụng tên người nhận, số liên lạc và địa chỉ giao hàng để tổ chức vận chuyển và thông báo tiến độ cho những đơn hàng mà khách đã đặt.”
+> "Collect and use recipient name, contact number, and shipping address to coordinate shipping and provide progress updates for orders placed by the customer."
 
-cho phép kiểm tra nhiều quyết định: có cần ngày sinh để giao hàng không; có được chuyển toàn bộ lịch sử mua hàng cho đối tác không; khi đơn kết thúc thì dữ liệu giao hàng cần giữ đến khi nào; có nên ghi địa chỉ vào log lỗi không. Ngược lại, “thu thập dữ liệu để phục vụ hoạt động kinh doanh” quá rộng để trả lời các câu hỏi ấy.
+enables verifying multiple decisions: is date of birth needed for delivery; may the entire purchase history be transferred to a partner; how long must delivery data be kept once the order completes; should the address be written to error logs? By contrast, "collect data to support business operations" is too broad to answer those questions.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, purpose statement là điểm nối giữa **data inventory**, **data classification**, **data minimization**, **masking**, **giới hạn chia sẻ**, **retention**, **xóa dữ liệu** và bảo vệ bản sao, log, môi trường kiểm thử. Mục đích đúng giúp xác định dữ liệu *nên tồn tại và được sử dụng ở đâu* trước khi chọn biện pháp bảo vệ.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, the purpose statement connects **data inventory**, **data classification**, **data minimization**, **masking**, **sharing limits**, **retention**, **deletion**, and the protection of copies, logs, and test environments. The right purpose determines *where data should exist and be used* before safeguards are chosen.
 
-### 1.1. Purpose statement là một ràng buộc thiết kế
+### 1.1. A purpose statement is a design constraint
 
-Một bản ghi inventory có thể nói: `customer.phone` nằm trong PostgreSQL và được đồng bộ sang Shipping Service. Purpose statement bổ sung lý do: “Liên hệ người nhận về lịch giao của đơn đang xử lý”. Từ đó nhóm phát triển có thể giới hạn điều kiện truy cập chỉ khi nhân viên hoặc hệ thống cần liên hệ giao hàng, thay vì cấp quyền đọc mọi số điện thoại cho tất cả nhân viên nội bộ.
+An inventory record may state: `customer.phone` resides in PostgreSQL and is synced to the Shipping Service. The purpose statement adds the rationale: "Contact the recipient regarding delivery scheduling for an active order." From there, engineering can restrict access conditions to when staff or systems need to coordinate delivery, rather than granting all internal staff read access to every phone number.
 
-Mục đích phải được chuyển thành **quy tắc vận hành**: trường nào được thu thập; service nào sử dụng; dữ liệu nào được chia sẻ; chức năng nào cần masking; lúc nào hết nhu cầu; và làm sao kiểm tra việc sử dụng thực tế có đúng phạm vi.
+A purpose must translate into **operational rules**: which fields are collected; which services use them; what data is shared; which views require masking; when necessity ends; and how to verify actual usage stays within scope.
 
-Mục đích **không tự động cấp quyền**. Dữ liệu vẫn cần biện pháp bảo vệ theo mức nhạy cảm, chính sách tổ chức, quy định áp dụng và quyền truy cập phù hợp.
+Purpose **does not automatically grant permission**. Data still requires protections matched to sensitivity, organizational policy, applicable rules, and appropriate access controls.
 
-### 1.2. Có thể có nhiều mục đích với cùng một dữ liệu
+### 1.2. Multiple purposes can apply to the same data
 
-Địa chỉ email có thể phục vụ gửi biên nhận, xác minh tài khoản và gửi thông tin tiếp thị, nhưng đây là các **mục đích khác nhau**. Phải phân biệt chúng trong inventory và quy trình xử lý. Việc email đã được thu thập cho biên nhận không có nghĩa mặc nhiên được sử dụng để quảng bá sản phẩm.
+An email address may serve receipt delivery, account verification, and marketing messages, yet these are **different purposes**. They must be separated in the inventory and processing workflows. Collecting an email for receipts does not imply default permission to use it for product promotions.
 
-Mỗi mục đích có thể có người phụ trách, dữ liệu cần thiết, người nhận, căn cứ xử lý, điều kiện kích hoạt, retention và quyền lựa chọn của người dùng khác nhau. Quản trị cần xem xét từng mục đích và mọi yêu cầu kết hợp dữ liệu.
+Each purpose may carry different owners, required data, recipients, processing bases, triggering conditions, retention rules, and user choice options. Governance must evaluate each purpose and any request to combine data.
 
-## 2. Phân biệt các khái niệm thường bị nhầm
+## 2. Distinguishing commonly confused concepts
 
-| Khái niệm | Trả lời câu hỏi nào? | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| **Purpose statement** | Vì sao tổ chức xử lý dữ liệu, để đạt kết quả gì? | “Gửi biên nhận điện tử cho đơn hàng mà khách đã hoàn tất.” |
-| **Processing operation** | Hệ thống thao tác gì với dữ liệu? | Thu thập email, tạo PDF, gửi qua nhà cung cấp email, lưu trạng thái gửi |
-| **Data category** | Những nhóm dữ liệu nào tham gia? | Email liên hệ, chi tiết giao dịch, địa chỉ giao hàng |
-| **Data inventory** | Dữ liệu hiện nằm ở đâu, ai giữ, truyền cho ai? | Order DB, Receipt Service, email provider, log, backup |
-| **Lawful basis / căn cứ xử lý** | Điều kiện pháp lý nào cho phép hoặc điều chỉnh hoạt động xử lý theo quy định áp dụng? | Giá trị cụ thể cần được bộ phận phụ trách pháp lý/chính sách xác định |
-| **Consent / sự đồng ý** | Chủ thể dữ liệu có thể hiện sự đồng ý trong trường hợp pháp luật và chính sách yêu cầu không? | Lựa chọn nhận bản tin quảng bá, nếu cần dựa trên cơ chế đồng ý |
-| **Privacy notice / thông báo quyền riêng tư** | Tổ chức thông báo những nội dung gì cho người có dữ liệu? | Mục đích, loại dữ liệu, cách sử dụng/chia sẻ và thông tin theo luật áp dụng |
-| **Retention rule** | Dữ liệu được giữ đến khi nào và xử lý lúc hết hạn ra sao? | Bản PDF được giữ theo chính sách đã phê duyệt, rồi hết hạn tại kho lưu |
+| **Purpose statement** | Why does the organization process the data, and to achieve what outcome? | "Send electronic receipts for orders completed by the customer." |
+| **Processing operation** | What does the system do with the data? | Collect email, generate PDF, send via email provider, store delivery status |
+| **Data category** | Which categories of data are involved? | Contact email, transaction details, shipping address |
+| **Data inventory** | Where does the data reside, who holds it, to whom is it sent? | Order DB, Receipt Service, email provider, logs, backups |
+| **Lawful basis / processing basis** | Which legal condition permits or governs processing under applicable regulations? | Specific value must be determined by legal/policy owners |
+| **Consent** | Has the data subject expressed consent where required by law and policy? | Opt-in choice to receive promotional newsletters, where consent applies |
+| **Privacy notice** | What information does the organization disclose to data subjects? | Purposes, data categories, usage/sharing practices, and disclosures per applicable law |
+| **Retention rule** | Until when is data retained and how is it handled upon expiration? | PDF retained per approved policy, then expired in the archive |
 
-**Mục đích không phải là căn cứ pháp lý.** Hai mục cùng có lý do nghiệp vụ vẫn có thể chịu điều kiện xử lý khác nhau. Cũng không nên đồng nhất “có mục đích hợp lý” với “đã có đủ căn cứ/điều kiện pháp lý”. Cách xác định sự đồng ý, căn cứ xử lý, thông báo hay quyền của chủ thể dữ liệu phụ thuộc luật và chính sách áp dụng; không thể suy ra chỉ từ câu purpose statement.
+**A purpose is not a legal basis.** Two purposes with equally valid business reasons may still be subject to different processing conditions. Nor should "having a reasonable purpose" be equated with "having a sufficient legal basis/condition." Determining consent, processing basis, notice, or data subject rights depends on applicable law and policy; it cannot be inferred solely from a purpose statement.
 
-**Mục đích cũng không phải tên chức năng.** “Dùng Kafka để đồng bộ customer” là thao tác hoặc thiết kế kỹ thuật; “đồng bộ thông tin giao hàng tối thiểu tới worker để thực hiện đơn hàng đang mở” mới mô tả lý do và phạm vi nghiệp vụ.
+**A purpose is also not a feature name.** "Use Kafka to sync customer" is a technical operation or design; "sync minimal delivery details to workers to fulfill open orders" describes the business rationale and scope.
 
-### 2.1. Mục đích nội bộ và thông báo cho chủ thể dữ liệu
+### 2.1. Internal purposes and notices to data subjects
 
-**Purpose statement nội bộ** cần đủ chi tiết để thiết kế và kiểm tra: `purpose_id`, nhóm dữ liệu, thao tác, owner, nơi nhận, các giới hạn và bản ghi bằng chứng.
+An **internal purpose statement** needs enough detail for design and auditing: `purpose_id`, data categories, operations, owner, recipients, constraints, and evidence records.
 
-**Nội dung công khai** trong thông báo quyền riêng tư cần dễ hiểu, phù hợp người đọc và đáp ứng nghĩa vụ minh bạch theo quy định áp dụng. Hai mô tả phải nhất quán về bản chất mục đích nhưng không nhất thiết dùng cùng một cấu trúc hay toàn bộ metadata kỹ thuật.
+**Public content** in a privacy notice must be intelligible, suited to readers, and satisfy transparency obligations under applicable rules. Both descriptions must be consistent regarding the substance of the purpose, though they do not need to share the exact same structure or full technical metadata.
 
-Ví dụ, thông báo cho khách hàng có thể diễn đạt: “Chúng tôi dùng thông tin liên hệ và địa chỉ để giao hàng bạn đặt”. Bản mô tả nội bộ sẽ bổ sung danh sách trường, API, đối tác, thời hạn, phương thức lưu và luồng xóa. Việc thay đổi bản mô tả nội bộ không được tạo ra thực tiễn sử dụng dữ liệu mâu thuẫn với thông báo đã cung cấp.
+For example, a customer notice may state: "We use your contact info and address to deliver the items you ordered." The internal description adds the field list, APIs, partners, durations, storage methods, and deletion flows. Changing the internal description must not create data practices that contradict disclosures already provided.
 
-## 3. Một purpose statement tốt cần có gì?
+## 3. What does a good purpose statement need?
 
-Một câu phát biểu có thể ngắn, nhưng hệ thống quản trị nên có metadata đủ để kiểm tra tính cần thiết của dữ liệu.
+A statement sentence can be brief, but governance systems should store sufficient metadata to verify data necessity.
 
-| Thành phần | Câu hỏi kiểm tra | Ví dụ cho giao hàng |
+| Component | Verification question | Delivery example |
 |---|---|---|
-| **Đối tượng hoặc ngữ cảnh** | Dữ liệu của ai hoặc của giao dịch nào? | Người nhận của đơn đặt hàng đang xử lý |
-| **Động từ xử lý và kết quả** | Tổ chức cần làm gì và để đạt mục tiêu nào? | Tổ chức vận chuyển, xác nhận tình trạng giao |
-| **Nhóm dữ liệu cần thiết** | Những trường nào phục vụ mục tiêu? | Tên nhận, địa chỉ, số liên hệ, mã đơn |
-| **Giới hạn tình huống** | Khi nào hoặc trong điều kiện nào được dùng? | Chỉ với đơn cần giao, cho hoạt động hoàn tất giao |
-| **Nơi nhận hoặc nhóm nhận** | Ai cần dữ liệu để thực hiện mục đích? | Shipping Service và đối tác vận chuyển được phê duyệt |
-| **Thời gian / sự kiện kết thúc** | Bao giờ mục đích hết hiệu lực? | Sau khi hoàn tất giao và hết thời hạn giữ có căn cứ |
-| **Owner và chính sách tham chiếu** | Ai phê duyệt, ai kiểm tra? | Logistics Operations và chính sách vòng đời |
+| **Subject or context** | Whose data or which transaction's data? | Recipient of an active purchase order |
+| **Processing verb and outcome** | What must the organization do and achieve? | Coordinate shipping, confirm delivery status |
+| **Required data categories** | Which fields serve the goal? | Recipient name, address, contact number, order ID |
+| **Situational boundary** | When or under what conditions is it used? | Only for orders requiring delivery, for delivery fulfillment |
+| **Recipients or receiving groups** | Who needs the data to fulfill the purpose? | Shipping Service and approved shipping partners |
+| **Duration / completion event** | When does the purpose cease to be active? | After delivery completion and expiration of valid retention periods |
+| **Owner and referenced policies** | Who approves, who verifies? | Logistics Operations and lifecycle policy |
 
-Không nhất thiết nhồi mọi yếu tố vào một câu dài khó đọc. Cách tốt là viết **một câu mục đích rõ ràng**, rồi lưu phần ràng buộc trong bản ghi `purpose_id` và liên kết tới data inventory. Điều kiện pháp lý, yêu cầu thông báo và quyền của chủ thể dữ liệu cần được quản lý rõ ràng ở nơi thích hợp.
+Do not cram every element into one unreadable sentence. A better approach is writing **one clear purpose sentence**, then storing constraints in a `purpose_id` record linked to the data inventory. Legal conditions, notice requirements, and data subject rights must be managed explicitly in their proper places.
 
-### 3.1. Khung viết câu
+### 3.1. Sentence framing template
 
-Có thể dùng mẫu:
+You can use this template:
 
-> “Xử lý **[nhóm dữ liệu cụ thể]** của **[đối tượng/ngữ cảnh]** để **[hành động tạo ra kết quả nghiệp vụ rõ ràng]**, trong phạm vi **[tình huống hoặc điều kiện]**, và chỉ chia sẻ tới **[nhóm người nhận cần thiết]** khi việc đó phục vụ mục đích.”
+> "Process **[specific data category]** of **[subject/context]** to **[action producing clear business outcome]**, within **[situation or condition]**, and share only with **[necessary recipient group]** when it serves the purpose."
 
-Ví dụ:
+Example:
 
-> “Sử dụng email của người mua và thông tin giao dịch cần thiết để tạo và gửi biên nhận cho đơn hàng đã hoàn tất qua dịch vụ gửi email được phê duyệt.”
+> "Use the buyer's email and necessary transaction details to generate and send a receipt for a completed order via the approved email delivery service."
 
-Phần metadata đi kèm xác định cụ thể trường dữ liệu, nhà cung cấp, thời gian giữ, đường xóa và các kiểm soát; nó có thể thay đổi khi kiến trúc triển khai thay đổi mà **mục đích nghiệp vụ vẫn giữ nguyên**.
+Accompanying metadata specifies exact data fields, providers, retention periods, deletion paths, and controls; it can evolve when implementation architecture changes while the **business purpose stays unchanged**.
 
-### 3.2. Tiêu chí kiểm tra chất lượng
+### 3.2. Quality check criteria
 
-Một purpose statement nên có các đặc điểm:
+A purpose statement should have these characteristics:
 
-1. **Cụ thể:** người xem hiểu được kết quả mong muốn, không chỉ thấy khẩu hiệu chung.
-2. **Phù hợp và có thể giải thích:** mục đích liên quan đến quy trình thật, không biện minh cho thu thập dữ liệu “để sau này dùng”.
-3. **Có giới hạn:** người xem có thể xác định một trường, nơi nhận hoặc hành động nằm **ngoài phạm vi**.
-4. **Có thể chuyển thành quyết định kỹ thuật:** đủ để thiết kế DTO, quyền, masking, retention và kiểm soát xuất.
-5. **Dễ hiểu với người liên quan:** sử dụng ngôn ngữ nghiệp vụ rõ, giải thích thuật ngữ nếu có.
-6. **Có người chịu trách nhiệm và được duy trì:** có `purpose_id`, owner, phiên bản và quy trình rà soát.
+1. **Specific:** readers understand the desired outcome, not just a generic slogan.
+2. **Relevant and explainable:** the purpose relates to a real process, not justifying collecting data "for future use."
+3. **Bounded:** readers can tell when a field, recipient, or action lies **out of scope**.
+4. **Translatable into technical decisions:** sufficient to design DTOs, permissions, masking, retention, and export controls.
+5. **Clear to stakeholders:** uses plain business language, explaining jargon if present.
+6. **Owned and maintained:** carries a `purpose_id`, owner, version, and review process.
 
-Các câu như “cải thiện trải nghiệm”, “phục vụ kinh doanh”, “tối ưu sản phẩm” có thể nêu định hướng, nhưng thường **quá rộng để dùng độc lập làm purpose statement**. Cần nói rõ hoạt động nào, dữ liệu gì và kết quả nào, ví dụ “đếm số lần thanh toán lỗi theo phiên bản ứng dụng để ưu tiên sửa lỗi thanh toán”.
+Phrases such as "improve experience," "serve the business," or "optimize product" may express direction, yet are usually **too broad to stand alone as a purpose statement**. Specify which activity, which data, and which outcome—for instance, "count payment failures by app version to prioritize payment bug fixes."
 
-## 4. Ví dụ: từ câu mơ hồ đến mục đích có thể kiểm chứng
+## 4. Examples: from vague statements to verifiable purposes
 
-| Phát biểu chưa đủ cụ thể | Vấn đề | Mẫu phát biểu có thể dùng để rà soát |
+| Insufficiently specific statement | Issue | Verifiable statement template for review |
 |---|---|---|
-| “Dùng thông tin khách hàng để phục vụ kinh doanh.” | Không biết hoạt động, giới hạn và người nhận | “Dùng tên, điện thoại và địa chỉ giao hàng để giao đúng đơn mà khách đã đặt.” |
-| “Thu thập vị trí để cải thiện dịch vụ.” | Không rõ cần vị trí chính xác hay vùng, khi nào và để làm gì | “Dùng khu vực giao hàng người dùng chọn để tính phí và dự kiến thời gian giao cho đơn hiện tại.” |
-| “Đồng bộ dữ liệu sang CRM.” | Mô tả thao tác kỹ thuật, thiếu kết quả | “Ghi nhận lịch sử tương tác hỗ trợ cần thiết để nhân viên phụ trách xử lý yêu cầu đang mở.” |
-| “Lưu log để kiểm tra.” | Không rõ loại sự cố hoặc dữ liệu cần ghi | “Ghi request ID, mã lỗi và thời gian xử lý nhằm điều tra sự cố giao dịch và kiểm tra tính sẵn sàng.” |
-| “Giữ dữ liệu để phân tích sau.” | Mục đích tương lai không xác định | “Tổng hợp số đơn thành công theo tuần và khu vực để dự báo nhu cầu vận chuyển.” |
-| “Gửi email cho người dùng.” | Không phân biệt giao dịch và quảng cáo | “Gửi xác nhận tạo tài khoản và các thông báo cần cho việc quản lý tài khoản.” |
-| “Sao lưu dữ liệu.” | Hoạt động kỹ thuật, chưa nói kết quả và phạm vi | “Duy trì bản sao lưu có kiểm soát để phục hồi dữ liệu giao dịch sau sự cố theo mục tiêu khôi phục đã phê duyệt.” |
-| “Dùng dữ liệu cho phát triển sản phẩm.” | Có thể hợp thức hóa vô hạn mục đích mới | “Tổng hợp mã lỗi và thời gian phản hồi của API để xác định những bước đặt hàng cần tối ưu.” |
+| "Use customer info for business operations." | Unclear activity, limits, and recipients | "Use name, phone, and shipping address to deliver the exact order placed by the customer." |
+| "Collect location to improve service." | Unclear whether exact coordinates or region, when, and why | "Use the delivery zone selected by the user to calculate shipping fees and estimate delivery time for the current order." |
+| "Sync data to CRM." | Describes a technical operation, lacks outcome | "Record necessary support interaction history so assigned staff can resolve open inquiries." |
+| "Store logs for inspection." | Unclear incident types or fields to log | "Record request ID, error code, and processing timestamp to investigate transaction errors and monitor availability." |
+| "Retain data for later analysis." | Unspecified future purpose | "Aggregate successful order counts by week and region to forecast shipping demand." |
+| "Send emails to users." | Does not distinguish transactional from promotional | "Send account creation confirmations and notices necessary for account management." |
+| "Back up data." | Technical activity, omits outcome and scope | "Maintain controlled backups to recover transaction data after incidents per approved recovery objectives." |
+| "Use data for product development." | Could legitimize endless new purposes | "Aggregate API error codes and response times to identify checkout steps needing optimization." |
 
-Các phát biểu ở cột cuối chỉ là **đề xuất học thuật**. Mỗi tổ chức vẫn phải kiểm tra dữ liệu và kết quả thực tế, quyền truy cập, thời gian lưu, điều kiện xử lý và thông báo phù hợp.
+Statements in the final column are **educational suggestions**. Every organization must still check actual data and outcomes, access rights, retention periods, processing conditions, and suitable notices.
 
-### 4.1. Thử nghiệm “Có nằm trong mục đích không?”
+### 4.1. The "Is this within purpose?" test
 
-Với câu “sử dụng số điện thoại để liên hệ giao hàng”, hãy thử bốn yêu cầu:
+Given "use phone number for delivery contact," test four requests:
 
-- **Nhân viên giao hàng gọi khách để xác nhận khung giờ:** có thể phù hợp nếu thuộc đơn đang giao và theo quyền/điều kiện được cho phép.
-- **Bộ phận phân tích xuất tất cả số điện thoại để dự báo đơn tuần tới:** chưa thấy cần thiết; thống kê đơn theo vùng có thể đủ.
-- **Marketing gửi quảng cáo sau khi giao xong:** là mục đích khác, phải được đánh giá độc lập.
-- **Đưa số điện thoại vào log HTTP vì tiện debug:** thường không cần để hoàn thành mục tiêu giao hàng; cần xem xét cách ghi log tối thiểu.
+- **Delivery driver calls customer to confirm time window:** may fit if tied to an active delivery and permitted by permissions/conditions.
+- **Analytics exports all phone numbers to forecast next week's orders:** no evident necessity; regional order stats may suffice.
+- **Marketing sends promotions after delivery completes:** a different purpose, must be evaluated independently.
+- **Write phone numbers to HTTP logs for debugging convenience:** usually unnecessary to complete delivery; review minimal logging design.
 
-Nếu một câu phát biểu không giúp phân biệt bốn tình huống, câu đó có thể còn quá rộng.
+If a statement cannot help distinguish these four scenarios, it may still be too broad.
 
-## 5. Quy trình xác định và phê duyệt purpose statement
+## 5. Process for defining and approving a purpose statement
 
-### Bước 1 — Xác định hoạt động nghiệp vụ cụ thể
+### Step 1 — Identify the concrete business activity
 
-Bắt đầu từ một chức năng hoặc quy trình: giao hàng, gửi biên nhận, chống gian lận, xử lý yêu cầu hỗ trợ, sao lưu khôi phục hoặc đo hiệu năng. Ghi **đầu ra có thể kiểm chứng**, ví dụ “biên nhận được gửi tới địa chỉ khách chỉ định” hoặc “sự cố API được truy vết bằng correlation ID”.
+Start from a feature or workflow: delivery, sending receipts, fraud prevention, support ticket resolution, backup recovery, or performance measurement. Record a **verifiable output**, such as "receipt sent to the customer-designated address" or "API error traced via correlation ID."
 
-Không bắt đầu bằng cách lấy mọi cột đã có trong database rồi nghĩ một mục đích chung để giữ chúng.
+Do not start by grabbing every column already in the database and inventing a generic purpose to keep them.
 
-### Bước 2 — Xác định đối tượng, dữ liệu và thao tác
+### Step 2 — Identify subjects, data, and operations
 
-Từ từng kết quả, lập bảng các nhóm dữ liệu thực sự cần, phạm vi bản ghi, thao tác thu thập–sử dụng–lưu–chia sẻ–xóa và đối tượng liên quan. Dùng data inventory và data map để xác định nguồn, các điểm xử lý và bản sao.
+From each outcome, tabulate the genuinely needed data categories, record scope, operations (collect–use–store–share–delete), and affected subjects. Use the data inventory and data map to locate sources, processing points, and copies.
 
-Ví dụ, để giao hàng có thể cần địa chỉ nhận trong đơn; không hiển nhiên cần ngày sinh, tùy chọn quảng cáo, lịch sử tìm kiếm hay toàn bộ danh sách đơn cũ.
+For example, delivery may require the order's destination address; it does not obviously require date of birth, marketing preferences, browsing history, or the full list of past orders.
 
-### Bước 3 — Xác định giới hạn và phương án ít dữ liệu hơn
+### Step 3 — Define limits and lower-data alternatives
 
-Đặt câu hỏi:
+Ask:
 
-- Có thể chỉ thu thập trường bắt buộc ở thời điểm cần không?
-- Có thể sử dụng dữ liệu người dùng đã cung cấp cho cùng mục đích, thay vì thu thập lại?
-- Có thể truyền mã đơn hoặc tham chiếu thay cho toàn bộ hồ sơ không?
-- Có thể tổng hợp hoặc giảm độ chi tiết cho nhu cầu phân tích không?
-- Có cần bản sao trên cache, queue, log, export, backup và test không? Trong bao lâu?
-- Có thể dùng dữ liệu tổng hợp cho môi trường kiểm thử thay vì sao chép production không?
+- Can required fields be collected only at the moment needed?
+- Can data already provided for the same purpose be used instead of re-collecting?
+- Can an order ID or reference be passed instead of the full profile?
+- Can data be aggregated or reduced in granularity for analytics?
+- Are copies needed in caches, queues, logs, exports, backups, and test environments? For how long?
+- Can synthetic data be used for test environments instead of copying production?
 
-Một mục đích cụ thể tạo ra **tiêu chí để từ chối dữ liệu thừa**. Nếu đội phát triển chưa thể giải thích tại sao một trường cần cho kết quả, ghi `needs_review` thay vì mặc định giữ lại.
+A specific purpose yields **criteria to reject surplus data**. If engineering cannot explain why a field is needed for the outcome, mark `needs_review` rather than retaining it by default.
 
-### Bước 4 — Xác định quyền, nơi nhận và điều kiện xử lý
+### Step 4 — Determine permissions, recipients, and processing conditions
 
-Liệt kê các vai trò và đối tác cần nhận dữ liệu để thực hiện mục đích. Phân biệt **truy cập để vận hành**, **truy cập hỗ trợ**, **chia sẻ cho bên xử lý ngoài tổ chức** và **xuất dữ liệu thủ công**.
+List roles and partners needing the data to fulfill the purpose. Distinguish **operational access**, **support access**, **external processor sharing**, and **manual data exports**.
 
-Song song, bộ phận chịu trách nhiệm chính sách/pháp lý xác định điều kiện và căn cứ xử lý phù hợp quy định áp dụng, nghĩa vụ minh bạch, lựa chọn của chủ thể dữ liệu và các ngoại lệ. Một mục đích rõ ràng **không thay thế** các bước đánh giá này.
+In parallel, policy/legal owners determine applicable conditions and bases under relevant regulations, transparency duties, data subject choices, and exceptions. A clear purpose **does not replace** these assessments.
 
-### Bước 5 — Viết câu, gắn metadata và phê duyệt
+### Step 5 — Write the statement, attach metadata, and approve
 
-Viết một câu diễn đạt đơn giản rồi lưu `purpose_id`, owner, nhóm dữ liệu, tác vụ, nơi nhận, nguồn/chính sách liên quan, trạng thái xác minh, phiên bản và thời điểm rà soát. Quyền phê duyệt thuộc quy trình của tổ chức; không mặc định rằng người viết API có thể tự cho phép mục đích mới.
+Draft a plain sentence, then store `purpose_id`, owner, data categories, operations, recipients, related sources/policies, verification state, version, and review schedule. Approval authority belongs to organizational governance; do not assume an API author can self-approve a new purpose.
 
-### Bước 6 — Chuyển thành kiểm soát thực thi
+### Step 6 — Translate into enforceable controls
 
-Liên kết purpose statement với:
+Link the purpose statement to:
 
-- **Form/API contract:** chỉ trường cần thiết, validation và điều kiện bắt buộc/tùy chọn.
-- **Authorization:** quyền và phạm vi truy vấn phù hợp mục đích đã phê duyệt.
-- **DTO/event:** chỉ gửi đúng bộ trường cho consumer và đối tác.
-- **Masking và log redaction:** ngăn lộ dữ liệu ở điểm hiển thị hoặc quan sát không cần giá trị gốc.
-- **Retention:** thời hạn theo sự kiện kết thúc mục đích và nghĩa vụ liên quan; luồng xử lý xóa.
-- **Inventory/lineage:** mọi điểm xử lý, bản sao, môi trường test, backup và bên nhận đã được ghi nhận.
+- **Form/API contracts:** required fields only, validation, and mandatory/optional conditions.
+- **Authorization:** permissions and query scopes matching the approved purpose.
+- **DTOs/events:** send only the exact field set to consumers and partners.
+- **Masking and log redaction:** prevent data exposure at display or observability points that do not need raw values.
+- **Retention:** duration tied to purpose completion events and related obligations; deletion workflows.
+- **Inventory/lineage:** all processing points, copies, test environments, backups, and recipients documented.
 
-### Bước 7 — Kiểm tra thực tế và rà soát khi thay đổi
+### Step 7 — Verify in practice and review upon change
 
-Khi thêm trường mới, consumer mới, đối tác mới, thay đổi mẫu phân tích hay muốn dùng dữ liệu cho mục đích khác, phải xem lại purpose statement và đánh giá tính phù hợp trước khi triển khai. Giữ lịch sử phiên bản và bằng chứng quyết định, nhưng tránh lưu dữ liệu khách hàng thô trong tài liệu quản trị.
+When adding new fields, new consumers, new partners, changing analytics models, or proposing data reuse for a different purpose, revisit the purpose statement and assess appropriateness prior to deployment. Keep version history and decision evidence, while avoiding storing raw customer data in governance documents.
 
-## 6. Ví dụ xuyên suốt: hệ thống bán hàng
+## 6. End-to-end example: e-commerce system
 
-Một hệ thống lưu hồ sơ khách hàng, đơn hàng, thông tin giao hàng, biên nhận và log lỗi. Đội sản phẩm đề xuất cùng lúc ba tính năng: gửi biên nhận, giao hàng và báo cáo số đơn theo vùng.
+A system stores customer profiles, orders, shipping info, receipts, and error logs. Product simultaneously proposes three features: sending receipts, delivering orders, and reporting order counts by region.
 
-### 6.1. Tách ba mục đích độc lập
+### 6.1. Separating three independent purposes
 
-| Purpose ID | Purpose statement minh họa | Dữ liệu cần thiết | Những dữ liệu/hoạt động không tự thuộc phạm vi |
+| Purpose ID | Illustrative purpose statement | Required data | Data/activities not automatically in scope |
 |---|---|---|---|
-| `P-ORDER-DELIVERY` | “Sử dụng thông tin người nhận và đơn cần giao để điều phối vận chuyển, liên hệ khi giao và cập nhật trạng thái giao hàng.” | Mã đơn/vận đơn, tên nhận, địa chỉ, số liên hệ cần thiết | Ngày sinh, quảng cáo, lịch sử duyệt web, toàn bộ đơn cũ |
-| `P-RECEIPT` | “Sử dụng email nhận biên nhận và thông tin giao dịch cần thiết để lập, gửi và hỗ trợ truy xuất biên nhận của đơn đã hoàn tất.” | Email, mã đơn, nội dung giao dịch cần thể hiện | Danh sách sản phẩm đã xem, tùy chọn marketing, token truy cập |
-| `P-OPS-METRICS` | “Tổng hợp số lượng đơn hoàn tất và thời gian xử lý theo tuần/khu vực để dự báo tải vận hành giao hàng.” | Trạng thái, mốc thời gian, vùng ở mức phù hợp | Tên, điện thoại, địa chỉ chi tiết nếu chỉ cần thống kê tổng hợp |
+| `P-ORDER-DELIVERY` | "Use recipient and deliverable order details to coordinate shipping, make delivery contact, and update delivery status." | Order/tracking ID, recipient name, address, necessary contact number | Date of birth, advertising, browsing history, all past orders |
+| `P-RECEIPT` | "Use receipt email and necessary transaction info to generate, send, and support retrieval of receipts for completed orders." | Email, order ID, transaction details needed on receipt | Viewed products list, marketing preferences, access tokens |
+| `P-OPS-METRICS` | "Aggregate completed order counts and processing durations by week/region to forecast delivery workload." | Status, timestamps, region at appropriate granularity | Name, phone, detailed address when aggregated stats suffice |
 
-Cùng một `order_id` có thể được dùng trong cả ba hoạt động, nhưng **quyền sử dụng, độ chi tiết và nơi nhận khác nhau**. Tránh ghép tất cả thành “xử lý dữ liệu đơn hàng cho mọi nhu cầu”.
+The same `order_id` may appear in all three activities, yet **usage rights, granularity, and recipients differ**. Avoid merging them into "process order data for all needs."
 
-### 6.2. Liên kết purpose statement với data map
+### 6.2. Linking purpose statements to a data map
 
 ```mermaid
 flowchart LR
-    C[Khách hàng] -->|Thông tin đặt hàng| A[Checkout API]
+    C[Customer] -->|Order details| A[Checkout API]
     A --> D[(Order DB)]
-    D -->|Trường giao hàng cần thiết| S[Shipping Service]
-    S -->|Thông tin phục vụ đơn| P[Đối tác vận chuyển]
-    D -->|Trường biên nhận| R[Receipt Service]
-    R -->|Biên nhận và email nhận| E[Email Provider]
-    D -->|Trường đo lường tối thiểu| M[Aggregation Job]
-    M --> B[(Báo cáo tổng hợp)]
-    A -->|Request ID, mã lỗi| L[(Log an toàn)]
+    D -->|Required shipping fields| S[Shipping Service]
+    S -->|Order fulfillment details| P[Shipping Partner]
+    D -->|Receipt fields| R[Receipt Service]
+    R -->|Receipt and recipient email| E[Email Provider]
+    D -->|Minimal measurement fields| M[Aggregation Job]
+    M --> B[(Aggregated Report)]
+    A -->|Request ID, error code| L[(Secured Logs)]
 ```
 
-Mỗi mũi tên cần có `flow_id`, `purpose_id`, nhóm dữ liệu, owner, nơi nhận, retention và trạng thái kiểm chứng. Nếu một pipeline nạp toàn bộ bảng `customers` vào kho phân tích cho `P-OPS-METRICS`, bản đồ cho thấy phạm vi dữ liệu vượt nhu cầu hiện tại.
+Each arrow needs `flow_id`, `purpose_id`, data category, owner, recipient, retention, and verification status. If a pipeline loads the entire `customers` table into the analytics warehouse for `P-OPS-METRICS`, the map reveals that data scope exceeds current need.
 
-### 6.3. Căn cứ để giới hạn chia sẻ
+### 6.3. Basis for limiting sharing
 
-Với `P-ORDER-DELIVERY`, đối tác vận chuyển có thể cần địa chỉ và số liên hệ của đơn được giao, nhưng không mặc nhiên được nhận toàn bộ hồ sơ khách hàng. Bộ phận marketing không có quyền sử dụng dữ liệu chỉ vì cùng tổ chức vận hành. Log và test không có lý do ghi toàn bộ thông tin giao hàng nếu mục đích kỹ thuật đạt được với metadata tối thiểu.
+For `P-ORDER-DELIVERY`, the shipping partner may need the address and contact number for the assigned order, but does not automatically gain the entire customer profile. Marketing does not gain data usage rights merely by belonging to the same company. Logs and tests have no reason to capture full delivery details if technical objectives are met with minimal metadata.
 
-Một purpose statement nên tạo ra **đường biên rõ** giữa các hành vi được phê duyệt, hành vi cần đánh giá thêm và hành vi vượt phạm vi.
+A purpose statement should establish **clear boundaries** between approved behaviors, behaviors needing further review, and out-of-scope behaviors.
 
-## 7. Metadata và quản trị purpose statement
+## 7. Metadata and governance of purpose statements
 
-Trong hệ thống nhỏ, có thể lưu purpose register bằng bảng tính có kiểm soát. Với nhiều service, có thể dùng catalog hoặc repository metadata, liên kết bằng định danh ổn định. Không có một chuẩn cấu trúc bắt buộc chung; điều quan trọng là rõ trách nhiệm và khả năng truy vết.
+In a small system, a controlled purpose register can live in a spreadsheet. With many services, a metadata catalog or repository linked by stable identifiers works better. No single universal schema is mandated; what matters is clear accountability and traceability.
 
-### 7.1. Ví dụ bản ghi YAML
+### 7.1. YAML record example
 
-Ví dụ sau minh họa một bản ghi quản trị nội bộ:
+The following example illustrates an internal governance record:
 
 ```yaml
 purpose_id: P-ORDER-DELIVERY
 title: Fulfill ordered shipments
 statement: >-
-  Su dung thong tin nguoi nhan va don can giao de dieu phoi van chuyen,
-  lien he khi giao va cap nhat trang thai cua don dang xu ly.
+  Use recipient and deliverable order information to coordinate shipping,
+  make delivery contact, and update status of active orders.
 owner: logistics-operations
 data_subject_context: order_recipient
 processing_operations:
@@ -269,35 +269,35 @@ review_triggers:
   - retention_change
 ```
 
-Đây là **metadata mô tả**, không phải cấu hình tự động áp dụng quyền, căn cứ pháp lý hoặc retention. Các trường `legal_review_reference`, `retention_reference` và `classification_reference` chỉ là liên kết tới những đánh giá và chính sách cần có. Không diễn giải `owner_reviewed` thành xác nhận rằng toàn bộ điều kiện pháp lý đã hoàn tất.
+This is **descriptive metadata**, not an automated configuration enforcing permissions, legal basis, or retention. Fields such as `legal_review_reference`, `retention_reference`, and `classification_reference` are simply links to required assessments and policies. Do not interpret `owner_reviewed` as confirmation that all legal conditions have been satisfied.
 
-Có thể lưu `lawful_basis` hoặc các trường pháp lý tương tự trong register nếu tổ chức cần, nhưng giá trị phải được xác định theo luật và quy trình phê duyệt áp dụng; không suy luận từ tên mục đích.
+`lawful_basis` or similar legal fields can be stored in the register if needed, provided their values are determined under applicable laws and approval processes—never inferred from the purpose name.
 
-### 7.2. Ánh xạ purpose với tài sản và luồng dữ liệu
+### 7.2. Mapping purposes to data assets and flows
 
-| Thành phần | Liên kết cần có | Lợi ích |
+| Component | Required link | Benefit |
 |---|---|---|
-| `purpose_id` ↔ `asset_id` | Tài sản nào phục vụ mục đích nào | Tìm dữ liệu không có mục đích hoặc bị dùng lại sai ngữ cảnh |
-| `purpose_id` ↔ `flow_id` | Luồng nào chuyển dữ liệu vì mục đích nào | Kiểm soát bên nhận, bộ trường và chia sẻ |
-| `purpose_id` ↔ `data_field` | Trường nào thực sự cần cho mục đích | Đánh giá thu thập tối thiểu và tác động schema |
-| `purpose_id` ↔ `role/service` | Ai được thực hiện thao tác nào | Thiết kế phân quyền theo nhu cầu công việc |
-| `purpose_id` ↔ `retention_rule` | Điều kiện kết thúc và thời gian giữ | Loại dữ liệu hết nhu cầu hoặc quản lý ngoại lệ |
-| `purpose_id` ↔ `notice/policy` | Cam kết, thông báo và chính sách có liên quan | Rà soát tính nhất quán trước thay đổi |
-| `purpose_id` ↔ `owner/version` | Ai phê duyệt, lần sửa nào | Kiểm tra lịch sử, phạm vi ảnh hưởng và trách nhiệm |
+| `purpose_id` ↔ `asset_id` | Which asset serves which purpose | Finds purposeless data or out-of-context reuse |
+| `purpose_id` ↔ `flow_id` | Which flow moves data for which purpose | Controls recipients, field sets, and sharing |
+| `purpose_id` ↔ `data_field` | Which fields are genuinely needed for the purpose | Assesses minimal collection and schema impact |
+| `purpose_id` ↔ `role/service` | Who may perform which operations | Designs job-scoped access control |
+| `purpose_id` ↔ `retention_rule` | End conditions and retention periods | Removes data no longer needed or manages exceptions |
+| `purpose_id` ↔ `notice/policy` | Commitments, notices, and relevant policies | Reviews consistency ahead of changes |
+| `purpose_id` ↔ `owner/version` | Who approved, which revision | Audits history, blast radius, and accountability |
 
-Một tài sản có thể liên quan đến nhiều mục đích; không nên gắn một “mục đích chung” cho cả database nếu mỗi bảng/trường phục vụ hoạt động khác nhau. Tương tự, một mục đích có thể đi qua nhiều service, log, backup và đối tác; cần ánh xạ tới tất cả nơi có dữ liệu thực tế.
+One asset may relate to multiple purposes; avoid attaching one "general purpose" to an entire database if tables/fields serve distinct activities. Likewise, one purpose can span multiple services, logs, backups, and partners; map it to every location where actual data resides.
 
-## 8. Purpose statement chi phối tối thiểu hóa và bảo vệ dữ liệu
+## 8. Purpose statements govern minimization and data protection
 
-### 8.1. Tối thiểu hóa khi thu thập
+### 8.1. Minimization at collection
 
-Phát biểu mục đích giúp phân biệt **bắt buộc**, **tùy chọn** và **không cần thiết**. Nếu ứng dụng chỉ cần khu vực để tính phí giao, không tự động yêu cầu vị trí GPS chính xác. Nếu cần ngày sinh để một nghiệp vụ hợp lệ, phải xác định chính xác mục đích đó, phạm vi độ tuổi/giá trị cần dùng và liệu có cách ít dữ liệu hơn.
+A purpose statement distinguishes **mandatory**, **optional**, and **unnecessary** data. If an app only needs a region to quote shipping fees, do not automatically ask for exact GPS coordinates. If date of birth is needed for a valid business workflow, specify that exact purpose, the age range/value needed, and whether a lower-data approach exists.
 
-Một trường “thu thập để dành cho tương lai” chưa có mục đích cụ thể cần được đánh giá lại. Lưu sẵn dữ liệu không mang lại quyền sử dụng cho một tính năng về sau.
+A field "collected for future use" lacking a concrete purpose must be re-evaluated. Pre-collecting data confers no right to use it for a later feature.
 
-### 8.2. Tối thiểu hóa khi sử dụng và chia sẻ
+### 8.2. Minimization during use and sharing
 
-Từ purpose statement, áp dụng **field projection**, giới hạn bản ghi và thời điểm truy cập. Ví dụ truy vấn chỉ lấy trường phục vụ yêu cầu giao hàng:
+From the purpose statement, apply **field projection**, record limits, and access timing. Example query fetching only fields serving a delivery request:
 
 ```sql
 SELECT shipment_id, recipient_name, recipient_phone, delivery_address
@@ -306,152 +306,152 @@ WHERE shipment_id = :shipment_id
   AND status = 'READY_FOR_DISPATCH';
 ```
 
-Ví dụ SQL giả định cho thấy cách **chỉ lấy dữ liệu trong phạm vi công việc**; nó không tự thực thi xác thực hoặc phân quyền. Trước khi truy vấn, hệ thống còn phải kiểm tra người dùng/service có quyền trên đơn và mục đích xử lý hay không.
+This hypothetical SQL example demonstrates **retrieving only data within task scope**; it does not enforce authentication or authorization by itself. Before querying, the system must also verify that the user/service is authorized for that order and processing purpose.
 
-Khi chia sẻ với đối tác, mục đích phải giải thích được **ai cần**, **tại sao cần**, **cần những trường nào** và **được sử dụng trong bao lâu**. Dữ liệu được chuyển cho đối tác cũng có thể được sao chép sang log, queue hoặc backup; các nơi này cần kiểm kê và chính sách tương ứng.
+When sharing with partners, the purpose must explain **who needs it**, **why**, **which fields**, and **for how long**. Data sent to partners may also be copied into logs, queues, or backups; these locations need corresponding inventorying and policies.
 
-### 8.3. Masking, phân loại và log
+### 8.3. Masking, classification, and logs
 
-**Data classification** xác định mức nhạy cảm và biện pháp bảo vệ; **purpose statement** giải thích khi nào việc sử dụng một trường nhạy cảm là cần thiết. Một nhân viên hỗ trợ có thể xem số điện thoại đã che trong phần lớn thao tác, và chỉ được xem đầy đủ khi quy trình được phép thực sự yêu cầu liên hệ.
+**Data classification** establishes sensitivity level and protective controls; the **purpose statement** explains when using a sensitive field is necessary. A support agent may view a masked phone number in most tasks and see the full number only when an authorized workflow truly requires making contact.
 
-Log vận hành thường có mục đích khác với nghiệp vụ giao hàng hoặc gửi biên nhận: điều tra lỗi và bảo đảm hoạt động. Vì vậy không được dùng lý do “giao hàng cần địa chỉ” để biện minh việc log toàn bộ địa chỉ. Thay vào đó, kiểm tra request ID, mã lỗi, trạng thái, độ trễ và metadata nào là đủ cho mục đích kỹ thuật. Quy tắc redaction phải áp dụng trước khi dữ liệu đi vào collector, trace hoặc hệ thống báo lỗi.
+Operational logs typically have a different purpose than delivery or sending receipts: error investigation and ensuring uptime. Therefore, "delivery needs the address" cannot justify logging full addresses. Instead, verify which request IDs, error codes, statuses, latencies, and metadata suffice for technical purposes. Redaction rules must execute before data enters collectors, traces, or error-reporting systems.
 
-### 8.4. Retention và xử lý cuối vòng đời
+### 8.4. Retention and end-of-lifecycle handling
 
-Mục đích giúp xác định **sự kiện kết thúc nhu cầu**, nhưng không tự xác định được một con số retention duy nhất. Thời hạn giữ còn chịu nghĩa vụ lưu trữ, tranh chấp, khôi phục, an ninh và quy định áp dụng. Một purpose register nên tham chiếu tới chính sách retention và nêu người phê duyệt ngoại lệ.
+Purpose helps determine the **event ending necessity**, though it does not independently yield a single retention number. Retention periods also depend on archiving obligations, disputes, recovery, security, and applicable rules. A purpose register should reference the retention policy and name exception approvers.
 
-Ví dụ, thông tin giao hàng phục vụ đơn đang xử lý có thể hết nhu cầu vận hành trực tiếp sau khi giao xong, nhưng một số dữ liệu giao dịch có thể cần giữ thêm theo nghĩa vụ phù hợp. Cần quyết định cụ thể cho database, cache, export, log, analytics, backup và dữ liệu bên thứ ba; không nên suy diễn rằng tất cả phải xóa ngay ở cùng thời điểm.
+For instance, shipping details for an active order may cease to have immediate operational need after delivery, yet certain transaction records may need to remain longer under applicable obligations. Concrete decisions are needed for databases, caches, exports, logs, analytics, backups, and third-party data; do not assume all must be deleted at the exact same instant.
 
-**Xóa tại nguồn không đồng nghĩa xóa mọi bản sao.** Nếu backup bất biến không cho phép loại bỏ từng bản ghi ngay, quy trình cần hạn chế truy cập, đặt retention theo chính sách và xử lý nguy cơ tái xuất hiện dữ liệu khi khôi phục. Bên nhận dữ liệu phải có trách nhiệm và cơ chế phối hợp xử lý phù hợp.
+**Deleting at the source does not mean deleting all copies.** Where immutable backups prevent immediate per-record removal, processes must restrict access, enforce policy-based retention, and manage re-emergence risk during restores. Data recipients must carry appropriate responsibilities and coordination mechanisms.
 
-## 9. Purpose creep: khi dữ liệu bị dùng lệch mục đích
+## 9. Purpose creep: when data is used off-purpose
 
-**Purpose creep** là tình trạng phạm vi sử dụng dữ liệu dần mở rộng khỏi mục đích ban đầu mà thiếu đánh giá và phê duyệt tương ứng.
+**Purpose creep** occurs when data usage scope gradually expands beyond the original purpose without corresponding assessment and approval.
 
-Ví dụ: cửa hàng thu thập số điện thoại để xác nhận giao hàng. Vài tháng sau, nhóm tăng trưởng đề nghị lấy toàn bộ số điện thoại từ đơn cũ để gửi tin nhắn quảng bá. Chức năng này sử dụng cùng một trường dữ liệu nhưng **đặt ra một mục đích mới**. Không được giả định mục đích giao hàng bao phủ việc tiếp thị.
+Example: a store collects phone numbers to confirm deliveries. Months later, a growth team asks to pull all phone numbers from past orders to send promotional texts. That feature uses the same field yet **introduces a new purpose**. Never assume the delivery purpose covers marketing.
 
-### 9.1. Cách đánh giá yêu cầu dùng lại dữ liệu
+### 9.1. How to evaluate data reuse requests
 
-Khi một nhóm muốn tái sử dụng dữ liệu đã có, hãy xem:
+When a team wants to reuse existing data, examine:
 
-1. **Mục đích ban đầu:** phát biểu chính xác nào đã được phê duyệt, dữ liệu được thu thập trong ngữ cảnh nào?
-2. **Mục đích đề xuất:** kết quả mới là gì, có thực sự liên quan hay là hoạt động khác biệt?
-3. **Dữ liệu và mức nhạy cảm:** trường nào cần, có dữ liệu kết hợp hoặc khả năng nhận diện lại không?
-4. **Tác động đến người có dữ liệu:** bối cảnh sử dụng mới có phù hợp với thông tin và kỳ vọng hợp lý đã cung cấp không?
-5. **Điều kiện xử lý:** quy định, chính sách, căn cứ pháp lý, thông báo hoặc lựa chọn nào cần đánh giá lại?
-6. **Thay đổi vòng đời:** bên nhận mới, bản sao mới, retention mới, quyền mới, nhu cầu xóa mới?
-7. **Biện pháp ít dữ liệu hơn:** có thể dùng dữ liệu tổng hợp hoặc thu thập lại theo quy trình phù hợp không?
+1. **Original purpose:** what exact statement was approved, and in what context was the data collected?
+2. **Proposed purpose:** what is the new outcome; is it genuinely related or a distinct activity?
+3. **Data and sensitivity:** which fields are needed; are there joined datasets or re-identification risks?
+4. **Impact on data subjects:** does the new usage context align with disclosures provided and reasonable expectations?
+5. **Processing conditions:** which rules, policies, legal bases, notices, or choices require re-assessment?
+6. **Lifecycle changes:** new recipients, new copies, new retention, new permissions, new deletion needs?
+7. **Lower-data options:** can aggregated data be used or fresh data be collected through an appropriate flow?
 
-Nếu các bước chưa được xác nhận, ghi trạng thái **pending review** và chưa mở thêm luồng xử lý. Không nên dùng một câu “vì nâng cao trải nghiệm” để hợp thức hóa mọi trường hợp tái sử dụng.
+While steps remain unconfirmed, record **pending review** and do not open additional processing paths. Do not use "to enhance experience" to legitimize every reuse case.
 
-### 9.2. Các mức thay đổi cần xem xét
+### 9.2. Levels of change to review
 
-| Thay đổi | Có thể xảy ra gì? | Hành động quản trị |
+| Change | What may occur? | Governance action |
 |---|---|---|
-| Sửa tên service nhưng cùng kết quả và bộ trường | Chủ yếu đổi cách triển khai | Cập nhật inventory, data map và metadata kỹ thuật |
-| Thêm trường email vào quy trình gửi biên nhận vốn chưa lưu email | Mở rộng dữ liệu cần thiết | Xem lại purpose statement, tính tối thiểu, điều kiện và vòng đời |
-| Gửi cùng dữ liệu giao hàng cho đối tác mới | Thay đổi bên nhận và trách nhiệm | Đánh giá chia sẻ, điều kiện, hợp đồng/chính sách và data map |
-| Dùng email biên nhận để quảng cáo | Mục đích xử lý khác | Đánh giá như mục đích mới, điều kiện xử lý và thông báo tương ứng |
-| Sao chép production sang môi trường test | Tạo bản sao cho mục đích khác | Ưu tiên dữ liệu tổng hợp/biến đổi; phê duyệt ngoại lệ và thời hạn |
-| Kéo dài thời gian giữ dữ liệu | Tăng phạm vi và rủi ro vòng đời | Xác định nhu cầu, nghĩa vụ, chính sách retention và tác động tới mọi bản sao |
+| Rename service while keeping outcome and field set identical | Primarily an implementation change | Update inventory, data map, and technical metadata |
+| Add email field to receipt workflow that did not previously store email | Expands required data | Review purpose statement, minimization, conditions, and lifecycle |
+| Send same delivery data to a new partner | Changes recipient and accountability | Assess sharing, conditions, contract/policy, and data map |
+| Use receipt emails for advertising | Different processing purpose | Assess as a new purpose, processing conditions, and corresponding notices |
+| Copy production to test environment | Creates copy for a different purpose | Prefer synthetic/transformed data; approve exceptions and durations |
+| Extend data retention period | Increases lifecycle scope and risk | Define need, obligations, retention policy, and impact on all copies |
 
-Việc phân loại thay đổi thành “mới” hay “vẫn nằm trong mục đích cũ” cần người có trách nhiệm phê duyệt với căn cứ rõ ràng, không chỉ do đội phát triển tự quyết định.
+Classifying a change as "new" versus "still within the old purpose" requires accountable approval with clear rationale—not an ad hoc decision by developers alone.
 
-## 10. Thực thi và kiểm tra trong hệ thống phần mềm
+## 10. Enforcement and verification in software systems
 
-Một purpose statement được phê duyệt cần dẫn đến thay đổi cụ thể trong thiết kế. Có thể dùng **purpose-to-control matrix** để kiểm tra sự liên kết.
+An approved purpose statement must lead to concrete design changes. A **purpose-to-control matrix** can verify alignment.
 
-| Mục đích | Dữ liệu tối thiểu | Thao tác/đối tượng nhận | Kiểm soát và bằng chứng |
+| Purpose | Minimum data | Operations / recipients | Controls and evidence |
 |---|---|---|---|
-| Giao hàng | Mã đơn, tên, địa chỉ, số liên hệ cần thiết | Shipping Service, đối tác hợp lệ | DTO giới hạn field; xác thực; quyền theo đơn; kiểm soát export |
-| Gửi biên nhận | Email nhận và dữ liệu giao dịch cần thể hiện | Receipt Service, email provider | PDF chỉ chứa nội dung cần; link tải có giới hạn; retention riêng |
-| Điều tra lỗi API | Request ID, mã lỗi, thời gian, metadata kỹ thuật | SRE có quyền phù hợp | Redaction tại nguồn; retention log; kiểm tra payload bị ghi ngoài ý muốn |
-| Phân tích hiệu năng giao hàng | Trạng thái, thời gian, khu vực ở độ chi tiết phù hợp | Analytics | Tổng hợp; hạn chế định danh; kiểm soát truy cập và thời hạn |
-| Khôi phục sau sự cố | Tập dữ liệu cần thiết để khôi phục | Đội vận hành được phê duyệt | Backup mã hóa; quyền restore; RPO/RTO; retention; xử lý xóa sau khôi phục |
+| Delivery | Order ID, name, address, required contact number | Shipping Service, valid partner | Field-restricted DTOs; authentication; order-scoped permissions; export controls |
+| Send receipt | Recipient email and transaction details to display | Receipt Service, email provider | PDF contains only needed content; bounded download links; separate retention |
+| API error investigation | Request ID, error code, timestamp, technical metadata | Authorized SREs | Redaction at source; log retention; checks for unintended logged payloads |
+| Delivery performance analytics | Status, durations, region at suitable granularity | Analytics | Aggregation; limit identifiers; access controls and duration |
+| Incident recovery | Dataset needed to recover | Approved ops team | Encrypted backups; restore permissions; RPO/RTO; post-restore deletion handling |
 
-### 10.1. Phân quyền theo mục đích cần được thiết kế cụ thể
+### 10.1. Purpose-scoped authorization must be concretely designed
 
-Một biến `purpose_id` truyền trong request có thể giúp logging, truy vết quyết định và phân tách luồng, nhưng **không đủ để chứng minh người gọi được phép**. Một consumer độc hại không thể tự khai `P-ORDER-DELIVERY` rồi được xem mọi hồ sơ. Hệ thống phải kiểm tra danh tính service/người dùng, vai trò, đối tượng dữ liệu, quan hệ với giao dịch và chính sách áp dụng.
+Passing a `purpose_id` variable in a request can help logging, decision tracing, and path separation, yet **it is insufficient to prove the caller is authorized**. A malicious consumer cannot simply assert `P-ORDER-DELIVERY` and view every record. The system must verify service/user identity, roles, target objects, relationship to the transaction, and applicable policies.
 
-Tương tự, việc thêm trường `purpose` vào catalog **không tự động thực thi** minimization, masking hay xóa. Cần triển khai controls và xác minh bằng test phù hợp, kiểm tra cấu hình và rà soát thực tế.
+Likewise, adding a `purpose` field to a catalog **does not automatically enforce** minimization, masking, or deletion. Controls must be implemented and verified through appropriate tests, configuration checks, and practical reviews.
 
-### 10.2. Kiểm tra chất lượng implementation
+### 10.2. Implementation quality checks
 
-Các phép kiểm tra nên phản ánh ràng buộc mục đích:
+Checks should reflect purpose constraints:
 
-- **API/DTO:** thử gọi endpoint giao hàng; bảo đảm response không chứa ngày sinh hoặc tùy chọn tiếp thị nếu không cần.
-- **Authorization:** kiểm tra người không phụ trách đơn không thể lấy chi tiết liên hệ qua `purpose_id` tự khai.
-- **Log:** tạo lỗi đã kiểm soát, xác nhận log chỉ có metadata cho phép, không chứa số điện thoại/địa chỉ hoặc token.
-- **Export:** kiểm tra giới hạn bộ lọc đơn, role, trường và thời hạn tệp.
-- **Test data:** xác nhận môi trường kiểm thử không có bản sao production chưa được phép.
-- **Retention:** kiểm tra job hết hạn và quy trình xử lý bản sao, queue retry, backup và đối tác theo phạm vi thực tế.
-- **Change review:** thêm field/consumer mới phải dẫn tới rà soát mapping mục đích và inventory liên quan.
+- **API/DTO:** call the delivery endpoint; ensure the response omits date of birth or marketing preferences unless needed.
+- **Authorization:** verify someone unassigned to an order cannot retrieve contact details via a self-declared `purpose_id`.
+- **Logs:** trigger controlled errors; verify logs hold only permitted metadata, without phone numbers, addresses, or tokens.
+- **Exports:** verify order filters, role checks, field restrictions, and file expiration.
+- **Test data:** confirm test environments lack unapproved production copies.
+- **Retention:** verify expiration jobs and copy handling across retry queues, backups, and partners per real scope.
+- **Change review:** adding new fields/consumers must trigger review of purpose mappings and related inventory.
 
-## 11. Những lỗi thường gặp khi viết và quản trị mục đích
+## 11. Common errors in writing and governing purposes
 
-| Sai lầm | Hậu quả | Hướng khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Viết “để cải thiện dịch vụ” cho mọi dữ liệu | Không thể đánh giá trường nào cần thiết | Tách kết quả nghiệp vụ cụ thể và tập dữ liệu tối thiểu |
-| Gọi “đồng bộ sang CRM” là mục đích | Nhầm thao tác công nghệ với lý do xử lý | Nêu đầu ra nghiệp vụ, ai phục vụ, phạm vi dữ liệu |
-| Gộp giao hàng, marketing, phân tích vào một câu | Mất ranh giới cho tái sử dụng và quyền truy cập | Tạo `purpose_id` riêng, quyền và điều kiện xử lý riêng |
-| Giả định có mục đích là đã hợp pháp | Bỏ qua đánh giá pháp lý/chính sách, thông báo và quyền chủ thể dữ liệu | Tách purpose khỏi căn cứ và điều kiện xử lý; phê duyệt theo trách nhiệm |
-| Viết mục đích sau khi đã thu thập hết dữ liệu | Khó loại bỏ dữ liệu thừa và bản sao tồn đọng | Xác định mục đích ở bước thiết kế, kiểm tra trước khi thêm field |
-| Chỉ đánh giá database chính | Log, queue, cache, export, backup, test và đối tác vẫn xử lý dữ liệu | Liên kết purpose với data map, inventory và downstream copies |
-| Coi masking hoặc mã hóa là bằng chứng có mục đích | Kỹ thuật bảo vệ không biện minh việc thu thập không cần thiết | Đánh giá nhu cầu dữ liệu trước, rồi áp dụng kiểm soát |
-| Ghi thời hạn chung cho mọi mục đích | Không phản ánh nhu cầu, nghĩa vụ và từng bản sao | Gắn mục đích với retention rule đã phê duyệt, kiểm tra ngoại lệ |
-| Tự mở rộng mục đích theo yêu cầu sản phẩm mới | Dễ tạo purpose creep, không nhất quán với thông báo | Quy trình change review, phê duyệt, cập nhật metadata |
-| Dùng câu quá chi tiết về công nghệ | Thay kiến trúc nhỏ cũng phải đổi mục đích nghiệp vụ | Viết mục đích ở mức kết quả, lưu công nghệ trong metadata/lineage |
+| Writing "to improve service" for all data | Impossible to evaluate which fields are necessary | Separate specific business outcomes and minimal datasets |
+| Calling "sync to CRM" a purpose | Confuses technical operation with processing rationale | State business output, whom it serves, and data scope |
+| Combining delivery, marketing, analytics in one sentence | Loses boundaries for reuse and access rights | Create separate `purpose_id`s, permissions, and processing conditions |
+| Assuming having a purpose equals lawfulness | Skips legal/policy checks, notices, and data subject rights | Separate purpose from processing basis/conditions; approve per accountability |
+| Writing purpose after collecting all data | Hard to remove surplus data and lingering copies | Define purpose at design time; review before adding fields |
+| Assessing only the primary database | Logs, queues, caches, exports, backups, tests, and partners still process data | Link purpose to data map, inventory, and downstream copies |
+| Treating masking or encryption as proof of purpose | Technical safeguards do not justify unnecessary collection | Assess data need first, then apply controls |
+| Setting one universal duration for all purposes | Fails to reflect needs, obligations, and copy types | Tie purpose to approved retention rules; check exceptions |
+| Expanding purposes ad hoc for new product requests | Causes purpose creep and inconsistency with notices | Change review workflow, approvals, metadata updates |
+| Over-specifying technology in the sentence | Minor architecture shifts force rewriting business purposes | Write purposes at outcome level; store technology in metadata/lineage |
 
-## 12. Bài thực hành: viết purpose statement cho tính năng mới
+## 12. Practical exercise: writing a purpose statement for a new feature
 
-**Tình huống:** Ứng dụng bán hàng chuẩn bị triển khai tính năng “Thông báo trạng thái đơn hàng”. Nhóm phát triển muốn thu thập tên, điện thoại, email, ngày sinh, địa chỉ, sở thích mua sắm và vị trí GPS. Họ định ghi toàn bộ request vào log, gửi danh sách khách hàng hàng ngày tới nhà cung cấp thông báo, lưu bản CSV để đối soát và sao chép production sang staging.
+**Scenario:** An e-commerce app is preparing to launch an "Order Status Notification" feature. The dev team wants to collect name, phone, email, date of birth, address, shopping preferences, and GPS location. They plan to log full requests, send a daily customer list to the notification provider, save reconciliation CSVs, and copy production to staging.
 
-### 12.1. Yêu cầu
+### 12.1. Tasks
 
-1. Viết **một purpose statement** cho tính năng thông báo trạng thái đơn, đủ rõ để phân biệt với mục đích gửi quảng cáo.
-2. Đề xuất tập trường tối thiểu cho thông báo bằng email hoặc SMS, nêu khi nào cần từng trường.
-3. Chỉ ra ít nhất **bốn dữ liệu hoặc bản sao** trong đề xuất chưa có lý do cần thiết rõ ràng.
-4. Xác định nguồn, nơi nhận, mục đích và cách xử lý cuối vòng đời cho request, service thông báo, log, CSV, đối tác và môi trường test.
-5. Nêu các câu hỏi cần owner/pháp lý/chính sách xác nhận trước khi triển khai, gồm điều kiện xử lý, thông báo, bên nhận, retention và quyền lựa chọn của người dùng nếu áp dụng.
-6. Giải thích vì sao việc khách đã cung cấp email để đặt hàng không tự tạo quyền dùng email cho mọi chiến dịch quảng bá.
+1. Write **one purpose statement** for the order status notification feature, clear enough to distinguish from marketing purposes.
+2. Propose the minimum field set for email or SMS notifications, stating when each field is needed.
+3. Point out at least **four data items or copies** in the proposal lacking clear necessity.
+4. Define source, recipient, purpose, and end-of-lifecycle handling for requests, notification service, logs, CSVs, partner, and test environment.
+5. List questions needing confirmation by owners/legal/policy before launch, including processing conditions, notices, recipients, retention, and user choices where applicable.
+6. Explain why a customer providing an email to place an order does not create permission to use that email for all promotional campaigns.
 
-### 12.2. Gợi ý lời giải
+### 12.2. Suggested solution
 
-**Purpose statement tham khảo:**
+**Reference purpose statement:**
 
-> “Sử dụng mã đơn, trạng thái đơn và kênh liên hệ do người mua cung cấp để gửi thông báo về các mốc xử lý quan trọng của chính đơn hàng đó.”
+> "Use order ID, order status, and the contact channel provided by the buyer to send notifications about key processing milestones of that specific order."
 
-**Ánh xạ trường dữ liệu minh họa:**
+**Illustrative field mapping:**
 
-| Trường | Quyết định ban đầu | Lý do |
+| Field | Initial decision | Reason |
 |---|---|---|
-| Mã đơn và trạng thái | Cần cho nội dung thông báo | Chỉ dùng cho đơn tương ứng |
-| Email hoặc số điện thoại | Cần tùy kênh thông báo đã lựa chọn hoặc được phép sử dụng | Tránh gửi cả hai khi chỉ dùng một kênh |
-| Tên | Có thể không cần, hoặc chỉ cần tên hiển thị tối thiểu | Rà soát nội dung thông báo trước khi thu thập |
-| Địa chỉ giao hàng | Không cần cho thông báo trạng thái chung | Chỉ xem xét nếu một nội dung cụ thể thực sự phải xác nhận địa chỉ |
-| Ngày sinh | Không có lý do rõ ràng | Loại khỏi contract tính năng này |
-| Sở thích mua sắm | Không thuộc mục đích thông báo đơn | Không tự chuyển sang marketing |
-| Vị trí GPS chính xác | Không có lý do rõ ràng | Loại nếu không có quy trình được phê duyệt cần vị trí |
+| Order ID and status | Needed for notification content | Used only for the corresponding order |
+| Email or phone number | Needed depending on selected or permitted notification channel | Avoid sending both when only one channel is used |
+| Name | May be unneeded, or minimal display name only | Review message content before collecting |
+| Shipping address | Unneeded for general status alerts | Consider only if a specific message truly must confirm address |
+| Date of birth | No clear rationale | Exclude from this feature's contract |
+| Shopping preferences | Outside order notification purpose | Do not auto-route to marketing |
+| Precise GPS location | No clear rationale | Exclude unless an approved process requires location |
 
-**Cách kiểm soát luồng minh họa:** Notification Service lấy đúng mã đơn, trạng thái và kênh liên hệ; gửi thông điệp tối thiểu tới nhà cung cấp được phê duyệt. Log chỉ ghi message ID, trạng thái, thời điểm và mã lỗi không nhạy cảm. Thay CSV toàn bộ khách bằng báo cáo tổng hợp gửi thành công/thất bại. Dùng dữ liệu tổng hợp ở staging. Thời hạn lưu từng tài sản cần được owner và bên có trách nhiệm chính sách xác nhận trước khi triển khai.
+**Illustrative flow controls:** The Notification Service fetches only the order ID, status, and contact channel; sends minimal messages to the approved provider. Logs record only message ID, status, timestamp, and non-sensitive error codes. Replace full-customer CSVs with aggregated success/failure delivery reports. Use synthetic data in staging. Retention durations per asset must be confirmed by owners and policy-accountable parties prior to launch.
 
-**Lưu ý đánh giá:** Nếu cần phát hiện gian lận, hỗ trợ khách hàng hoặc chạy marketing, đó có thể là các mục đích khác, phải được mô tả, đánh giá và liên kết dữ liệu riêng; không tự ghép vào mục đích thông báo trạng thái đơn.
+**Assessment note:** If fraud detection, customer support, or marketing is needed, those may be distinct purposes requiring separate descriptions, evaluations, and data mappings; do not merge them into order status notifications.
 
-### 12.3. Tiêu chí tự chấm
+### 12.3. Self-grading criteria
 
-Bài làm tốt phải xác định được **kết quả xử lý cụ thể**, **đối tượng và bối cảnh**, **bộ dữ liệu cần thiết**, **người nhận được cho phép**, **các hành vi ngoài phạm vi**, cùng trách nhiệm **retention/xóa và điều kiện pháp lý/chính sách cần đánh giá**. Phát biểu không nên hứa thời hạn hoặc quyền sử dụng chưa được xác minh, không dựa trên thông tin khách hàng thật để minh họa.
+A strong answer must define the **specific processing outcome**, **subject and context**, **necessary dataset**, **authorized recipients**, **out-of-scope actions**, plus **retention/deletion duties and legal/policy conditions to evaluate**. Statements should not promise unverified durations or usage permissions, nor rely on real customer details as examples.
 
-## 13. Checklist trước khi phê duyệt một purpose statement
+## 13. Pre-approval checklist for a purpose statement
 
-- [ ] Mục đích có kết quả nghiệp vụ rõ ràng, dễ hiểu và đủ hẹp để đánh giá phạm vi.
-- [ ] Đã phân biệt mục đích với thao tác kỹ thuật, căn cứ xử lý và thông báo quyền riêng tư.
-- [ ] Đã nêu đối tượng hoặc tình huống sử dụng và owner chịu trách nhiệm.
-- [ ] Đã xác định nhóm dữ liệu và trường thực sự cần; dữ liệu thừa được loại hoặc đánh dấu rà soát.
-- [ ] Đã liên kết tài sản, `flow_id` và các bản sao liên quan trong inventory/data map.
-- [ ] Đã xác định hệ thống, vai trò và đối tác nhận dữ liệu đúng mục đích.
-- [ ] Đã đánh giá phân loại, quyền truy cập, masking, log redaction và kiểm soát export.
-- [ ] Có retention rule, cơ chế hết hạn/xóa và cách xử lý bản sao/backup/test.
-- [ ] Các điều kiện pháp lý, thông báo và quyền của chủ thể dữ liệu đã được người phụ trách kiểm tra theo quy định áp dụng.
-- [ ] Có `purpose_id`, owner, phiên bản, bằng chứng phê duyệt và trigger rà soát khi thay đổi.
+- [ ] Purpose has a clear, intelligible business outcome narrow enough to assess scope.
+- [ ] Purpose is distinguished from technical operations, processing bases, and privacy notices.
+- [ ] Target subjects or usage situations and an accountable owner are stated.
+- [ ] Genuinely needed data categories and fields are identified; surplus data is removed or flagged for review.
+- [ ] Assets, `flow_id`s, and related copies are linked in the inventory/data map.
+- [ ] Purpose-aligned receiving systems, roles, and partners are identified.
+- [ ] Classification, access control, masking, log redaction, and export controls are evaluated.
+- [ ] Retention rules, expiration/deletion mechanisms, and copy/backup/test handling exist.
+- [ ] Legal conditions, notices, and data subject rights have been checked by accountable parties under applicable rules.
+- [ ] `purpose_id`, owner, version, approval evidence, and change review triggers exist.
 
-**Ghi nhớ:** Purpose statement không chỉ là câu mô tả đẹp trong tài liệu. Nó tạo ranh giới để **biết dữ liệu nào cần thu thập, sử dụng và chia sẻ cho kết quả nào**, từ đó kiểm chứng các quyết định về classification, minimization, masking, retention, xóa dữ liệu và kiểm soát bản sao trong toàn bộ vòng đời.
+**Takeaway:** A purpose statement is not merely nice prose in documentation. It establishes boundaries to **know which data to collect, use, and share for which outcome**, thereby verifying decisions on classification, minimization, masking, retention, deletion, and copy control throughout the lifecycle.

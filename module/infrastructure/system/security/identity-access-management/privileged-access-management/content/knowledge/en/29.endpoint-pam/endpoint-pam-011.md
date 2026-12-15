@@ -1,49 +1,49 @@
 # Revoke local admin
 
-## 1. Thu hồi local admin là thu hồi khả năng sử dụng quyền
+## 1. Revoking local admin means revoking the ability to use privileges
 
-Một kỹ thuật viên được cấp quyền quản trị trên máy trạm trong 30 phút để cài driver. Khi hết hạn, hệ thống xóa tài khoản khỏi nhóm Administrators và ghi nhận yêu cầu đã hoàn thành. Tuy nhiên, cửa sổ PowerShell chạy với quyền cao từ trước vẫn mở; một tác vụ đã được tạo bằng tài khoản SYSTEM cũng tiếp tục hoạt động.
+A technician was granted administrative privileges on a workstation for 30 minutes to install a driver. Upon expiration, the system removed the account from the Administrators group and marked the request complete. However, an already-elevated PowerShell window stayed open; a scheduled task created under the SYSTEM account also kept running.
 
-Trong tình huống này, một thay đổi về **thành viên nhóm** đã xảy ra, nhưng kết luận “người dùng không còn sử dụng được quyền quản trị” chưa có đủ bằng chứng.
+In this situation, a change to **group membership** occurred, yet concluding "the user can no longer exercise administrative privileges" lacks sufficient evidence.
 
-Trong Endpoint PAM, **revoke local admin** là quá trình chấm dứt một quyền quản trị đã được cấp trên endpoint, đồng thời xử lý những đường sử dụng quyền còn tồn tại trong phạm vi đã xác định. Quá trình đó có thể bao gồm:
+In Endpoint PAM, **revoke local admin** is the process of terminating a granted administrative privilege on an endpoint while also addressing remaining privilege usage paths within the defined scope. That process can include:
 
-- Kết thúc một grant JIT hoặc quyền nâng đặc quyền tạm thời.
-- Gỡ membership trực tiếp hoặc thay đổi nhóm cấp quyền theo đúng nguồn quản lý.
-- Ngăn chính sách, tác vụ hoặc hệ thống quản trị cấp lại quyền ngoài ý muốn.
-- Xử lý phiên đăng nhập, token và tiến trình còn giữ quyền.
-- Vô hiệu hóa hoặc thay đổi credential khi credential đó thuộc phạm vi cần thu hồi.
-- Kiểm chứng và lưu bằng chứng về trạng thái thực tế trên endpoint.
+- Ending a JIT grant or temporary elevation privilege.
+- Removing direct membership or updating privilege-granting groups via the authoritative management source.
+- Preventing policies, tasks, or management systems from unintentionally re-granting privileges.
+- Handling logon sessions, tokens, and processes still holding privileges.
+- Invalidating or rotating credentials when those credentials fall within the revocation scope.
+- Verifying and retaining evidence of the actual state on the endpoint.
 
-Bài học tập trung vào **thu hồi một quyền đã tồn tại**. Việc xác định danh sách local administrator hợp lệ là nền tảng; thu hồi còn cần xử lý thời điểm hết hạn, phạm vi ảnh hưởng và trạng thái chạy thực tế.
+This lesson focuses on **revoking an existing privilege**. Defining the valid local administrator list is the foundation; revocation must also handle expiration timing, impact scope, and actual runtime state.
 
-### Sau bài học, bạn có thể
+### After this lesson, you can
 
-1. Phân biệt thu hồi membership, grant, credential và phiên sử dụng quyền.
-2. Lập kế hoạch thu hồi có owner, phạm vi, thời hạn và điều kiện hoàn tất.
-3. Giải thích khác biệt giữa thay đổi cấu hình và token đang hoạt động.
-4. Tổ chức thu hồi trên endpoint trực tuyến, ngoại tuyến hoặc có dấu hiệu bị xâm nhập.
-5. Thiết kế bằng chứng để tránh báo hoàn thành khi mới gửi lệnh.
-6. Giảm rủi ro cấp lại quyền do chính sách hoặc tác vụ tự động.
+1. Distinguish revoking membership, grants, credentials, and active privilege-using sessions.
+2. Build a revocation plan with owner, scope, duration, and completion criteria.
+3. Explain the difference between configuration changes and live tokens.
+4. Orchestrate revocation across online, offline, or suspected-compromised endpoints.
+5. Design evidence to avoid reporting completion merely upon sending a command.
+6. Reduce the risk of privileges being re-granted by policies or automated tasks.
 
-## 2. Xác định chính xác đối tượng cần thu hồi
+## 2. Identifying the exact target to revoke
 
-“Thu hồi quyền admin của An” chưa đủ để thực thi. Một người có thể dùng nhiều tài khoản; một tài khoản có thể được cấp quyền bằng nhiều cơ chế và trên nhiều máy.
+"Revoke An's admin rights" is insufficient for execution. One person can use multiple accounts; one account can be granted privileges by multiple mechanisms across multiple machines.
 
-Cần mô tả một grant bằng các thuộc tính đủ rõ:
+Describe a grant with sufficiently clear attributes:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Attribute | Question to answer |
 | --- | --- |
-| Subject | Tài khoản hay nhóm nào nhận quyền? Dùng SID hoặc định danh ổn định nào? |
-| Endpoint | Máy nào, tenant/site nào, định danh thiết bị nào? |
-| Capability | Full local admin, nâng quyền theo ứng dụng hay một thao tác cụ thể? |
-| Grant source | JIT, nhóm directory, chính sách endpoint, thao tác trực tiếp hay ngoại lệ? |
-| Grant identifier | Yêu cầu cấp quyền hoặc lease nào tạo ra quyền? |
-| Validity | Quyền có hiệu lực từ khi nào và hết hạn lúc nào? |
-| Owner | Ai chịu trách nhiệm quyền, endpoint và quyết định ngoại lệ? |
-| Revocation condition | Hết giờ, hoàn thành công việc, nghỉ việc, vi phạm hay sự cố? |
+| Subject | Which account or group received privileges? Which SID or stable identifier? |
+| Endpoint | Which machine, tenant/site, and device identifier? |
+| Capability | Full local admin, app-based elevation, or a specific operation? |
+| Grant source | JIT, directory group, endpoint policy, direct operation, or exception? |
+| Grant identifier | Which grant request or lease created the privilege? |
+| Validity | When did privileges start and when do they expire? |
+| Owner | Who is accountable for the privilege, endpoint, and exception decisions? |
+| Revocation condition | Timeout, early completion, role change, offboarding, violation, or incident? |
 
-Ví dụ dữ liệu mô phỏng:
+Mock data example:
 
 ```yaml
 grant_id: jit-ep-2026-0142
@@ -61,171 +61,171 @@ revoke_mode: normal_expiry
 owner: endpoint_operations
 ```
 
-Định danh từ hệ thống quản lý phải được đối chiếu với endpoint thực tế trước khi thay đổi. Không dùng riêng tên hiển thị làm khóa thu hồi: hai tài khoản ở hai domain có thể trùng tên; tài khoản bị xóa rồi tạo lại có thể giữ tên nhưng mang định danh khác.
+Identifiers from management systems must be cross-checked against the actual endpoint before making changes. Never use display names alone as the revocation key: two accounts across two domains can share a name; a deleted and recreated account can keep the same name while carrying a different identifier.
 
-Hostname cũng có thể được tái sử dụng sau khi cài lại máy. Ghi nhận cả định danh thiết bị và định danh principal giúp hạn chế thu hồi nhầm.
+Hostnames can also be reused after reimaging a machine. Recording both device identifier and principal identifier helps prevent mistaken revocations.
 
-## 3. Bốn lớp cần kiểm tra
+## 3. Four layers to inspect
 
-### 3.1. Entitlement: ai được phép nhận quyền?
+### 3.1. Entitlement: who is eligible to receive privileges?
 
-Entitlement là điều kiện cho phép principal sử dụng hoặc yêu cầu quyền. Ví dụ:
+Entitlement is the condition permitting a principal to use or request privileges. Examples:
 
-- Người dùng thuộc nhóm directory được gán làm local administrator.
-- Policy cho phép một nhóm hỗ trợ xin nâng quyền.
-- Nhóm vận hành được phép checkout tài khoản quản trị cục bộ.
+- A user belongs to a directory group assigned as local administrator.
+- Policy lets a support group request elevation.
+- An operations team may check out local administrative accounts.
 
-Thu hồi entitlement có thể ngăn yêu cầu mới, nhưng không tự chứng minh grant đã cấp hoặc phiên đã mở đã kết thúc.
+Revoking entitlement can block new requests, yet does not prove already-issued grants or open sessions have ended.
 
-### 3.2. Grant: quyền nào đã được cấp?
+### 3.2. Grant: which specific privilege was issued?
 
-Grant là lần cấp quyền cụ thể: một lease JIT, membership tạm thời hoặc lần nâng quyền ứng dụng.
+A grant is a specific issuance: a JIT lease, temporary membership, or application elevation instance.
 
-Nếu chỉ xóa membership trên máy nhưng grant trung tâm còn hiệu lực, agent hoặc policy có thể thêm lại membership. Ngược lại, nếu chỉ đóng grant ở máy chủ mà endpoint chưa nhận được thay đổi, quyền trên máy có thể còn tồn tại.
+If only local membership on the machine is deleted while the central grant stays active, an agent or policy can re-add membership. Conversely, if only the server-side grant closes while the endpoint has not received the change, privileges may still remain on the machine.
 
-Thu hồi phải cập nhật nguồn cấp quyền và trạng thái áp dụng tại endpoint theo thiết kế của giải pháp. Với nâng quyền theo ứng dụng, có thể không tồn tại membership Administrators nào để gỡ; phải thu hồi đúng lease hoặc cơ chế nâng quyền đó.
+Revocation must update the issuing source and enforcement status on the endpoint per the solution's design. With application-based elevation, there may be no Administrators membership to remove; revoke that exact lease or elevation mechanism instead.
 
-### 3.3. Runtime: quyền nào còn nằm trong token hoặc tiến trình?
+### 3.3. Runtime: which privileges remain in tokens or processes?
 
-Trên Windows, access token mô tả ngữ cảnh bảo mật của tiến trình hoặc thread, trong đó có định danh, nhóm và đặc quyền. Token được tạo trong quá trình đăng nhập và được dùng khi hệ thống kiểm tra truy cập. Xem [Microsoft Learn: Access tokens](https://learn.microsoft.com/en-us/windows/win32/secauthz/access-tokens).
+On Windows, an access token describes the security context of a process or thread, including identities, groups, and privileges. Tokens are created at logon and used when the system checks access. See [Microsoft Learn: Access tokens](https://learn.microsoft.com/en-us/windows/win32/secauthz/access-tokens).
 
-Hệ quả vận hành là phải kiểm tra riêng token đang tồn tại. Gỡ membership không tự sửa hồi tố mọi token đã được tạo. Một tiến trình elevated chạy trước khi thu hồi có thể tiếp tục mang quyền.
+The operational consequence is that existing tokens must be checked separately. Removing membership does not retroactively modify all already-created tokens. An elevated process started before revocation can continue holding privileges.
 
-Trên Linux, tiến trình cũng có thông tin danh tính và nhóm đang được sử dụng. Thay đổi cơ sở dữ liệu nhóm không tự biến shell root đã mở thành shell không đặc quyền.
+On Linux, processes also carry active identity and group information. Updating group databases does not automatically turn an already-open root shell into an unprivileged shell.
 
-Cần phân biệt:
+Distinguish:
 
-- Cấu hình cấp quyền hiện tại.
-- Phiên đăng nhập mới sau khi cấu hình đã được áp dụng.
-- Phiên hoặc tiến trình đã tồn tại trước thời điểm thay đổi.
+- Current privilege-granting configuration.
+- Fresh logon sessions after configuration has applied.
+- Sessions or processes already existing before the change.
 
-### 3.4. Credential và dấu vết duy trì quyền
+### 3.4. Credentials and persistence traces
 
-Nếu người dùng biết mật khẩu local administrator dùng chung, gỡ membership của tài khoản cá nhân không làm mật khẩu đó mất hiệu lực.
+If a user knows a shared local administrator password, removing their personal account's membership does not invalidate that password.
 
-Nếu phiên có quyền đã tạo tài khoản khác, dịch vụ hoặc scheduled task, quyền có thể được sử dụng qua đối tượng mới. Những thay đổi này cần được xem xét theo phạm vi grant và mức độ tin cậy của endpoint.
+If a privileged session created another account, service, or scheduled task, privileges can be exercised through the new object. Those changes must be reviewed against grant scope and endpoint trustworthiness.
 
-Không phải mọi lần hết hạn JIT đều cần điều tra pháp chứng. Tuy nhiên, khi có dấu hiệu xâm nhập, kiểm tra nhóm Administrators không đủ để kết luận endpoint đã an toàn.
+Not every JIT expiration requires forensic investigation. However, when compromise is suspected, checking the Administrators group alone is insufficient to conclude the endpoint is safe.
 
-## 4. Chọn mức thu hồi theo lý do
+## 4. Choosing revocation intensity by reason
 
-| Tình huống | Mục tiêu | Hành động cần xem xét |
+| Scenario | Objective | Actions to consider |
 | --- | --- | --- |
-| Hết hạn JIT bình thường | Dừng sử dụng quyền sau cửa sổ được duyệt | Đóng grant, gỡ quyền, xử lý runtime theo policy, kiểm chứng |
-| Hoàn thành công việc sớm | Chấm dứt quyền không còn cần | Revoke trước hạn, xác nhận công việc và phiên liên quan |
-| Chuyển vai trò | Loại bỏ đường nhận quyền cũ | Thu hồi entitlement, grant đang mở và ngoại lệ liên quan |
-| Nghỉ việc hoặc đình chỉ tài khoản | Ngăn người cũ tiếp tục sử dụng quyền | Kết hợp lifecycle danh tính, phiên, credential và endpoint |
-| Credential bị lộ | Chặn đường xác thực bị lộ | Thu hồi/rotate credential, chặn grant mới, xử lý phiên |
-| Nghi endpoint bị xâm nhập | Kiềm chế sử dụng và duy trì quyền | Phối hợp ứng phó sự cố, cô lập phù hợp, thu bằng chứng, phục hồi tin cậy |
+| Normal JIT expiration | Stop privilege usage after approved window | Close grant, remove privilege, handle runtime per policy, verify |
+| Early task completion | End privileges no longer needed | Revoke ahead of deadline, confirm work and related sessions |
+| Role transfer | Remove legacy privilege paths | Revoke entitlements, open grants, and related exceptions |
+| Offboarding or suspension | Prevent former user from continuing to use privileges | Combine identity lifecycle, sessions, credentials, and endpoints |
+| Credential compromised | Block compromised auth path | Revoke/rotate credential, block new grants, handle sessions |
+| Suspected endpoint compromise | Contain usage and persistence | Coordinate incident response, isolate appropriately, collect evidence, rebuild trust |
 
-Hết hạn bình thường có thể có thông báo trước và khoảng kết thúc công việc hữu hạn nếu policy đã quy định. Thu hồi do sự cố có thể cần ngăn hoạt động ngay lập tức.
+Normal expiration may include advance notices and a finite wrap-up grace period if defined by policy. Incident-driven revocation may require immediate activity termination.
 
-Không để người bị thu hồi tự kéo dài quyền vô hạn. Gia hạn phải là quyết định riêng, có lý do và thời điểm hết hạn mới; không âm thầm sửa thời hạn grant để che việc quá hạn.
+Do not let the subject being revoked extend privileges indefinitely. Extensions must be separate decisions with justification and a new expiration time; never quietly edit grant expirations to mask overruns.
 
-## 5. Điều kiện tiên quyết
+## 5. Prerequisites
 
-### 5.1. Có đường quản trị dự phòng hợp lệ
+### 5.1. Valid backup administrative path exists
 
-Trước khi thu hồi quyền có thể là đường truy cập quản trị cuối cùng, cần xác nhận còn phương án quản trị được kiểm soát, chẳng hạn tài khoản phục hồi do vault quản lý hoặc cơ chế break-glass đã được kiểm thử.
+Before revoking what might be the last administrative access path, confirm a controlled administrative fallback remains, such as a vault-managed recovery account or a tested break-glass mechanism.
 
-Đường dự phòng phải có owner, kiểm soát truy cập và dấu vết sử dụng. Không tạo tài khoản admin bí mật để thuận tiện cho thao tác thu hồi.
+Backup paths must have an owner, access controls, and usage trails. Never create secret admin accounts for the convenience of revocation operations.
 
-### 5.2. Biết nguồn cấu hình có thẩm quyền
+### 5.2. Know the authoritative configuration source
 
-Membership trên endpoint có thể do GPO, MDM, công cụ cấu hình, agent PAM, script hoặc tác vụ tự động quản lý. Cần biết hệ thống nào quyết định trạng thái cuối.
+Membership on endpoints may be managed by GPO, MDM, configuration tools, PAM agents, scripts, or automated tasks. Know which system determines the final state.
 
-Ví dụ, thao tác gỡ thành viên thành công lúc 09:00 có thể bị policy cũ thêm lại lúc 09:05. Thu hồi bền vững cần sửa đường cấp quyền tại nguồn phù hợp, rồi đồng bộ và kiểm chứng.
+For instance, a member removal succeeding at 09:00 can be undone by a legacy policy re-adding it at 09:05. Durable revocation requires fixing the grant path at the appropriate source, then syncing and verifying.
 
-### 5.3. Đánh giá phụ thuộc nghiệp vụ
+### 5.3. Assess business dependencies
 
-Người dùng có thể đã cấu hình tác vụ bằng tài khoản cá nhân hoặc cài dịch vụ sử dụng credential họ biết. Cần ghi nhận và chuyển phụ thuộc sang cơ chế hợp lệ.
+Users may have configured tasks under personal accounts or installed services using credentials they know. Document and migrate dependencies to valid mechanisms.
 
-Không duy trì quyền cá nhân vô thời hạn vì một tác vụ nền đang phụ thuộc vào nó. Cũng không ngắt hàng loạt dịch vụ chưa xác định owner trong đợt hết hạn thông thường. Owner nghiệp vụ và vận hành phải có phương án xử lý với thời hạn rõ ràng.
+Do not preserve personal privileges indefinitely because a background task relies on them. Nor should you kill batches of unowned services during routine expiration waves. Business and operational owners must have a remediation plan with clear deadlines.
 
-### 5.4. Quy định trước cách xử lý runtime
+### 5.4. Predefine runtime handling
 
-Policy cần trả lời:
+Policy must answer:
 
-- Có chặn tạo phiên elevated mới ngay khi grant hết hạn không?
-- Phiên đang mở bị đóng ngay hay có khoảng kết thúc công việc?
-- Có bắt buộc sign-out, khởi động lại hoặc hành động cưỡng chế nào khác không?
-- Ai quyết định ngoại lệ khi công việc ở bước nhạy cảm?
-- Sau mốc nào phải cảnh báo vi phạm thời hạn thu hồi?
+- Are new elevated sessions blocked immediately upon grant expiration?
+- Are open sessions closed immediately, or is there a task wrap-up period?
+- Are sign-out, reboot, or other enforcement actions mandatory?
+- Who decides exceptions when work is at a sensitive stage?
+- Past what threshold must overdue revocation alerts fire?
 
-Khả năng cụ thể phụ thuộc sản phẩm và hệ điều hành. Không suy ra agent có thể thu hồi mọi token chỉ vì giao diện có nút Revoke.
+Specific capabilities depend on product and operating system. Do not assume an agent can revoke every token merely because the UI has a Revoke button.
 
-## 6. Quy trình thu hồi có thể kiểm chứng
+## 6. Verifiable revocation procedure
 
-### Bước 1 — Ghi nhận trạng thái trước thay đổi
+### Step 1 — Record pre-change state
 
-Thu thập thông tin tối thiểu phục vụ đối chiếu:
+Collect minimum data for reconciliation:
 
-- Grant và ticket liên quan.
-- Subject, endpoint, nguồn quyền và thời điểm hết hạn.
-- Membership hoặc policy đang cấp quyền.
-- Phiên, tiến trình đặc quyền đã biết trong phạm vi xử lý.
-- Trạng thái online và lần liên lạc gần nhất của endpoint.
-- Đường phục hồi được phê duyệt.
+- Related grant and ticket.
+- Subject, endpoint, privilege source, and expiration time.
+- Membership or policy currently granting privileges.
+- Known active sessions and privileged processes within scope.
+- Endpoint online status and last check-in time.
+- Approved recovery path.
 
-Không đưa mật khẩu, private key hay token xác thực vào log thu hồi.
+Never write passwords, private keys, or authentication tokens into revocation logs.
 
-### Bước 2 — Ngăn cấp mới hoặc cấp lại
+### Step 2 — Prevent new issuance or re-granting
 
-Đóng grant hoặc đánh dấu revoke tại nguồn có thẩm quyền. Với thay đổi vai trò, điều chỉnh entitlement liên quan. Kiểm tra yêu cầu gia hạn, grant trùng và policy có thể cấp lại cùng quyền.
+Close the grant or mark revoked at the authoritative source. For role changes, adjust corresponding entitlements. Check extension requests, overlapping grants, and policies that could re-grant the same privilege.
 
-Nếu có nhiều grant hợp lệ cho cùng principal trên cùng máy, cần quyết định rõ đang thu hồi một grant hay toàn bộ capability. Xóa membership dùng chung mà không xét grant còn hiệu lực có thể làm gián đoạn một quyền đã được duyệt khác.
+If multiple valid grants exist for the same principal on the same machine, decide clearly whether revoking one grant or the entire capability. Deleting shared membership without checking remaining active grants can disrupt another approved authorization.
 
-Thiết kế tốt duy trì quan hệ giữa capability thực tế và các grant còn hợp lệ, thay vì coi mọi lần thêm/gỡ nhóm là thao tác độc lập không có nguồn gốc.
+Good design maintains relationships between actual capabilities and valid grants, rather than treating every group add/remove as an independent originless operation.
 
-### Bước 3 — Áp dụng thay đổi lên endpoint
+### Step 3 — Apply changes to the endpoint
 
-Thực hiện hành động tương ứng với nguồn quyền:
+Execute actions matching the privilege source:
 
-- Gỡ membership trực tiếp do grant tạo ra.
-- Điều chỉnh nhóm hoặc policy cấp gián tiếp trong đúng phạm vi.
-- Thu hồi lease nâng quyền theo ứng dụng.
-- Chặn checkout credential hoặc điều chỉnh quyền truy cập vault khi đó là đường cấp quyền liên quan.
+- Remove direct membership created by the grant.
+- Adjust indirect granting groups or policies within exact scope.
+- Revoke application-based elevation leases.
+- Block credential checkout or adjust vault access when that is the relevant path.
 
-Không xóa toàn bộ thành viên Administrators để thu hồi một người dùng. Không gỡ nhóm hỗ trợ toàn tổ chức khỏi hàng nghìn máy chỉ vì một thành viên cần bị thu hồi trên một endpoint.
+Do not wipe the entire Administrators membership to revoke one user. Do not remove an organization-wide support group from thousands of machines because one member needs revocation on one endpoint.
 
-### Bước 4 — Xử lý runtime
+### Step 4 — Handle runtime
 
-Theo policy, lựa chọn kết thúc phiên liên quan, dừng tiến trình đã xác định, yêu cầu đăng xuất hoặc khởi động lại có kiểm soát.
+Per policy, choose to terminate related sessions, stop identified processes, require sign-out, or perform a controlled reboot.
 
-Dừng một tiến trình không đồng nghĩa đã tìm được mọi tiến trình con, dịch vụ hoặc tác vụ mà nó tạo ra. Cần biết độ bao phủ của cơ chế đang dùng.
+Stopping one process does not mean every child process, service, or task it created was found. Know the coverage of the mechanism in use.
 
-Khởi động lại có thể giúp loại bỏ token của các phiên tương tác cũ, nhưng không tự xóa scheduled task, dịch vụ hoặc tài khoản được tạo để duy trì quyền. Vì vậy, reboot không phải bằng chứng đầy đủ về tính sạch của endpoint trong tình huống xâm nhập.
+Rebooting can help clear tokens of old interactive sessions, yet does not automatically delete scheduled tasks, services, or accounts created for persistence. Therefore, a reboot is not complete proof of a clean endpoint in compromise scenarios.
 
-### Bước 5 — Xử lý credential khi cần
+### Step 5 — Handle credentials when needed
 
-Nếu credential bị lộ, đã được checkout hoặc còn là đường xác thực ngoài ý muốn, thực hiện vô hiệu hóa hoặc rotate theo phạm vi được duyệt.
+If credentials were exposed, checked out, or remain an unintended authentication path, invalidate or rotate within the approved scope.
 
-Cơ chế quản lý mật khẩu local administrator, chẳng hạn LAPS, giải quyết quản lý/luân chuyển mật khẩu. Đổi mật khẩu không tự thu hồi mọi token hoặc phiên đã tạo trước đó. Luân chuyển credential và xử lý runtime giải quyết những phần khác nhau của vấn đề.
+Local administrator password managers, such as LAPS, handle password management/rotation. Changing a password does not automatically revoke all previously created tokens or sessions. Credential rotation and runtime handling solve different parts of the problem.
 
-### Bước 6 — Kiểm chứng nguồn quản lý và endpoint
+### Step 6 — Verify management source and endpoint
 
-Cần hai loại bằng chứng:
+Two types of evidence are needed:
 
-1. **Nguồn quản lý:** grant hết hiệu lực, trạng thái mong muốn đúng, không còn đường cấp mới ngoài ý muốn trong phạm vi.
-2. **Endpoint:** thay đổi đã áp dụng, runtime liên quan được xử lý theo policy, kiểm tra sau thu hồi đạt yêu cầu.
+1. **Management source:** grant is inactive, desired state is accurate, no unintended new grant paths remain in scope.
+2. **Endpoint:** changes applied, relevant runtime handled per policy, post-revocation checks pass.
 
-Nếu endpoint chưa nhận lệnh, chỉ có thể kết luận “đã yêu cầu thu hồi”, chưa thể kết luận “đã thu hồi trên endpoint”.
+If the endpoint has not received the command, you can conclude only "revocation requested," not "revoked on endpoint."
 
-### Bước 7 — Đóng hồ sơ
+### Step 7 — Close the record
 
-Ghi riêng thời điểm yêu cầu, áp dụng và xác minh. Chỉ đóng hoàn tất khi các điều kiện bắt buộc đều đạt.
+Record request, enforcement, and verification timestamps separately. Mark complete only when mandatory conditions all pass.
 
-Nếu còn ngoại lệ, nêu ngoại lệ, owner, biện pháp giảm thiểu và hạn xử lý. Không dùng trạng thái thành công để che một phiên admin vẫn còn mở.
+If exceptions remain, state the exception, owner, mitigations, and resolution deadline. Do not use a success status to hide an admin session still open.
 
-## 7. Minh họa Windows: gỡ đúng membership trực tiếp
+## 7. Windows illustration: removing the exact direct membership
 
-Ví dụ minh họa việc tìm nhóm bằng SID, chọn một thành viên trực tiếp theo SID và xem trước thao tác gỡ. Nó không xử lý nhóm lồng nhau, policy tập trung, grant trung tâm hay token.
+This example illustrates locating the group by SID, selecting one direct member by SID, and previewing removal. It does not handle nested groups, centralized policies, central grants, or tokens.
 
-Ví dụ cần Windows với module `Microsoft.PowerShell.LocalAccounts` và phiên quản trị phù hợp. Trên Windows 64-bit, dùng PowerShell 64-bit vì module không khả dụng trong tiến trình PowerShell 32-bit. Cú pháp và giới hạn module được mô tả trong [Remove-LocalGroupMember](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.localaccounts/remove-localgroupmember).
+This example requires Windows with the `Microsoft.PowerShell.LocalAccounts` module and an appropriate administrative session. On 64-bit Windows, use 64-bit PowerShell because the module is unavailable in 32-bit PowerShell processes. Syntax and module limits are described in [Remove-LocalGroupMember](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.localaccounts/remove-localgroupmember).
 
 ```powershell
-# Chỉ chạy trên endpoint đã đối chiếu đúng định danh.
-# Thay SID mô phỏng bằng SID trong hồ sơ grant được duyệt.
+# Run only on an endpoint whose identity has been cross-checked.
+# Replace mock SID with the SID from the approved grant record.
 $principalSid = 'S-1-5-21-111111111-222222222-333333333-1107'
 
 $adminGroup = Get-LocalGroup -SID 'S-1-5-32-544' -ErrorAction Stop
@@ -240,17 +240,17 @@ $targetMember = @(
 )
 
 if ($targetMember.Count -eq 0) {
-    Write-Output 'Không tìm thấy membership trực tiếp tương ứng.'
-    Write-Output 'Cần kiểm tra quyền gián tiếp và policy.'
+    Write-Output 'No matching direct membership found.'
+    Write-Output 'Check indirect privileges and policies.'
 }
 elseif ($targetMember.Count -ne 1) {
-    throw 'Kết quả không duy nhất; dừng để đối chiếu định danh.'
+    throw 'Non-unique result; stopping to verify identity.'
 }
 else {
     $targetMember |
         Select-Object Name, SID, ObjectClass, PrincipalSource
 
-    # Chỉ xem trước, chưa thay đổi membership.
+    # Preview only, does not alter membership yet.
     $previewParameters = @{
         Group       = $adminGroup
         Member      = $targetMember[0]
@@ -261,14 +261,14 @@ else {
 }
 ```
 
-SID `S-1-5-32-544` xác định nhóm Administrators tích hợp, giúp tránh phụ thuộc tên nhóm theo ngôn ngữ. `Get-LocalGroup` hỗ trợ chọn nhóm bằng SID; xem [tài liệu Get-LocalGroup](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.localaccounts/get-localgroup).
+SID `S-1-5-32-544` identifies the built-in Administrators group, avoiding language-dependent group names. `Get-LocalGroup` supports selecting groups by SID; see [Get-LocalGroup documentation](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.localaccounts/get-localgroup).
 
-Sau khi đối chiếu endpoint, subject, nguồn quyền và đường phục hồi, bước thực thi trong quy trình được duyệt có thể là:
+After verifying endpoint, subject, privilege source, and recovery path, the execution step inside an approved workflow can be:
 
 ```powershell
-# Dùng các biến từ bước kiểm tra trên, trong cùng phiên thực thi.
+# Uses variables from the inspection step above, in the same execution session.
 if ($targetMember.Count -ne 1) {
-    throw 'Chưa xác định duy nhất thành viên trực tiếp cần gỡ.'
+    throw 'Exact single direct member to remove is not identified.'
 }
 
 $removeParameters = @{
@@ -290,34 +290,34 @@ $stillDirectMember = @(
 ).Count -gt 0
 
 if ($stillDirectMember) {
-    throw 'Membership trực tiếp vẫn tồn tại sau thao tác.'
+    throw 'Direct membership still exists after operation.'
 }
 
 Write-Output 'DIRECT_MEMBERSHIP_REMOVAL_VERIFIED'
 ```
 
-Lưu ý: `-Confirm` có thể được người vận hành từ chối; chỉ bước readback mới cho biết membership còn hay đã mất. Không lấy việc cmdlet kết thúc làm bằng chứng duy nhất.
+Note: `-Confirm` can be declined by the operator; only the readback step reveals whether membership remains or is gone. Do not treat cmdlet completion as the sole evidence.
 
-Kết quả `DIRECT_MEMBERSHIP_REMOVAL_VERIFIED` chỉ có nghĩa không thấy membership trực tiếp đó ở lần đọc lại. Nó chưa chứng minh principal hết quyền qua nhóm khác hoặc hết token có quyền.
+`DIRECT_MEMBERSHIP_REMOVAL_VERIFIED` only means that direct membership was not seen during readback. It does not prove the principal lacks privileges via another group or lacks privileged tokens.
 
-`Get-LocalGroupMember` trả về thành viên của nhóm cục bộ; đây không phải công cụ suy diễn toàn bộ quyền hiệu lực. Xem [tài liệu Get-LocalGroupMember](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.localaccounts/get-localgroupmember).
+`Get-LocalGroupMember` returns direct members of a local group; it is not a tool to infer all effective permissions. See [Get-LocalGroupMember documentation](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.localaccounts/get-localgroupmember).
 
-Nếu liệt kê nhóm thất bại, phải ghi nhận lỗi kiểm chứng. Không dùng cơ chế bỏ qua lỗi để biến một truy vấn thất bại thành danh sách rỗng rồi báo thành công.
+If group enumeration fails, log a verification error. Never use error suppression to turn a failed query into an empty list and report success.
 
-### Quyền qua nhóm gián tiếp
+### Privileges via indirect groups
 
-Giả sử Administrators chứa `EXAMPLE\Endpoint-Support`, còn An thuộc nhóm đó:
+Suppose Administrators contains `EXAMPLE\Endpoint-Support`, and An belongs to that group:
 
-- Không thấy tài khoản An trong danh sách trực tiếp là điều có thể dự đoán.
-- Gỡ membership trực tiếp của An, nếu có, vẫn chưa loại bỏ đường quyền qua nhóm.
-- Thay đổi nhóm directory cần xét những endpoint và dịch vụ khác đang dùng nhóm.
-- Policy có thể thêm lại nhóm hỗ trợ nếu chỉ gỡ nhóm trên máy.
+- Not seeing An's account in the direct list is expected.
+- Removing An's direct membership, if any, still leaves the group privilege path intact.
+- Changing a directory group requires assessing other endpoints and services using that group.
+- Policy can re-add the support group if removed only locally on the machine.
 
-Truy vết đường cấp quyền phải dựa trên mô hình danh tính và policy thực tế.
+Tracing privilege-granting paths must follow the actual identity model and policies.
 
-### Kiểm chứng token
+### Token verification
 
-Trong phiên mới theo quy trình kiểm thử, có thể khảo sát token:
+In a fresh session per testing procedures, inspect the token:
 
 ```powershell
 whoami
@@ -325,108 +325,108 @@ whoami /groups
 whoami /priv
 ```
 
-Không dùng cửa sổ mở từ trước làm bằng chứng duy nhất cho trạng thái sau thu hồi. Khi xem SID Administrators trong token, cần xem cả thuộc tính nhóm; token UAC bị lọc có thể thể hiện nhóm ở trạng thái deny-only.
+Do not use a previously open window as sole evidence for post-revocation state. When inspecting the Administrators SID in the token, also check group attributes; a filtered UAC token may display the group in a `deny-only` state.
 
-Microsoft mô tả sự khác nhau giữa token chuẩn, token quản trị và hành vi nâng quyền trong [How User Account Control works](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/how-it-works). Vì vậy, một bài kiểm tra cần xét cả token và đường nâng quyền, không chỉ giao diện ứng dụng.
+Microsoft describes differences between standard tokens, admin tokens, and elevation behavior in [How User Account Control works](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/how-it-works). Thus, a test must inspect both tokens and elevation paths, not just app UIs.
 
-Hộp thoại UAC yêu cầu credential không tự chứng minh người dùng vẫn là admin: credential quản trị khác được nhập có thể thuộc principal khác. Bằng chứng phải nêu ai thực sự được xác thực.
+A UAC prompt asking for credentials does not prove the user is still an admin: other admin credentials entered may belong to another principal. Evidence must state who was actually authenticated.
 
-Chỉ dùng thao tác kiểm thử quản trị đã được thiết kế cho lab hoặc môi trường được duyệt; không thử bằng cách tắt bảo vệ hay thay đổi dữ liệu nghiệp vụ.
+Use only administrative test operations designed for labs or authorized environments; never test by disabling protections or altering business data.
 
-## 8. Đối chiếu Linux: sudo và phiên root
+## 8. Linux comparison: sudo and root sessions
 
-Trên Linux, quyền quản trị có thể đến từ nhóm như `sudo` hoặc `wheel`, quy tắc sudoers, identity provider hoặc cơ chế cấp quyền khác. Tên nhóm và cấu hình phụ thuộc hệ thống.
+On Linux, administrative privileges can come from groups like `sudo` or `wheel`, sudoers rules, identity providers, or other authorization mechanisms. Group names and configs depend on the system.
 
-Các lệnh sau hỗ trợ khảo sát, không phải thủ tục thu hồi hoàn chỉnh:
+The following commands assist inspection, not complete revocation procedures:
 
 ```bash
 id example-user
 getent group sudo
 getent group wheel
 
-# Có thể cần quyền quản trị để xem quyền của người dùng khác.
+# Administrative privileges may be required to view another user's permissions.
 sudo -l -U example-user
 ```
 
-Cần phân biệt:
+Distinguish:
 
-- `id example-user` truy vấn thông tin danh tính theo cơ chế phân giải hiện tại, không liệt kê credential của mọi tiến trình đang chạy.
-- Danh sách thành viên nhóm không thay thế việc kiểm tra toàn bộ quy tắc sudo.
-- Gỡ người dùng khỏi nhóm không xóa quy tắc sudo cấp trực tiếp cho họ.
-- Shell root mở từ trước vẫn cần được xử lý.
-- Xóa cache xác thực sudo không hạ đặc quyền của tiến trình đã chạy bằng root.
+- `id example-user` queries identity info per current resolution mechanisms; it does not list credentials of all running processes.
+- Group member lists do not replace checking all sudo rules.
+- Removing a user from a group does not delete sudo rules granted directly to them.
+- Previously opened root shells still need handling.
+- Clearing sudo authentication caches does not drop privileges of processes already running as root.
 
-Thay đổi sudoers phải đi qua quy trình cấu hình và kiểm tra cú pháp bằng công cụ thích hợp, chẳng hạn `visudo`, trước khi coi cấu hình mới hợp lệ.
+Sudoers changes must go through configuration workflows and syntax checks with appropriate tools, such as `visudo`, before treating the new config as valid.
 
-Phiên mới và phép kiểm tra quyền thích hợp giúp xác minh trạng thái sau thay đổi. Nếu identity provider hoặc policy có cache, cần biết điều kiện làm mới và thời gian hội tụ; không mặc định thay đổi directory có hiệu lực ngay ở mọi máy.
+Fresh sessions and appropriate privilege checks help verify state after changes. If identity providers or policies use caches, know refresh conditions and convergence times; do not assume directory changes take effect instantly on all machines.
 
-## 9. Endpoint ngoại tuyến: hàng đợi khác với thực thi
+## 9. Offline endpoints: queued vs. enforced
 
-Grant hết hạn lúc 10:00 nhưng laptop mất mạng từ 09:50. Console ghi grant đã đóng; laptop có thể chưa nhận lệnh gỡ membership.
+A grant expires at 10:00, yet the laptop lost network at 09:50. The console marks the grant closed; the laptop may not have received the membership removal command yet.
 
-Cần theo dõi riêng các trạng thái:
+Track states separately:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Active
-    Active --> RevocationRequested: Hết hạn hoặc quyết định thu hồi
-    RevocationRequested --> PendingEndpoint: Chưa liên lạc được endpoint
-    PendingEndpoint --> Applied: Endpoint thực thi
-    RevocationRequested --> Applied: Endpoint đang online
-    Applied --> Verified: Bằng chứng đạt yêu cầu
-    Applied --> VerificationFailed: Kiểm tra không đạt
-    VerificationFailed --> RevocationRequested: Khắc phục và thử lại
-    Verified --> Closed: Lưu hồ sơ
+    Active --> RevocationRequested: Expiration or revocation decision
+    RevocationRequested --> PendingEndpoint: Endpoint unreachable
+    PendingEndpoint --> Applied: Endpoint enforces
+    RevocationRequested --> Applied: Endpoint is online
+    Applied --> Verified: Evidence meets requirements
+    Applied --> VerificationFailed: Check failed
+    VerificationFailed --> RevocationRequested: Remediate and retry
+    Verified --> Closed: Save record
 ```
 
-Tên trạng thái mang tính minh họa. Điểm quan trọng là không gộp `RevocationRequested`, `Applied` và `Verified`.
+State names are illustrative. The key is never merging `RevocationRequested`, `Applied`, and `Verified`.
 
-Thiết kế thu hồi ngoại tuyến cần trả lời:
+Offline revocation design must answer:
 
-1. Grant có cơ chế hết hạn cục bộ được thiết kế và kiểm thử không?
-2. Khi thiếu kết nối, có cho phép cấp quyền mới không?
-3. Việc hết hạn dựa vào nguồn thời gian và thành phần nào có thể tin cậy?
-4. Agent bị dừng, policy bị sửa hoặc đồng hồ bị can thiệp tạo ra tín hiệu gì?
-5. Endpoint quá hạn thu hồi bị hạn chế truy cập tài nguyên nào khi kết nối lại?
-6. Ai xử lý máy không quay lại trong thời hạn?
+1. Does the grant have a designed and tested local expiration mechanism?
+2. Without connectivity, are new grants permitted?
+3. Which time source and component can expiration reliably trust?
+4. What signals fire if the agent stops, policy is edited, or the clock is tampered with?
+5. Which resources are restricted when an overdue-revocation endpoint reconnects?
+6. Who handles machines failing to check in within the deadline?
 
-TTL ở trung tâm không tự tạo ra thu hồi trên máy ngoại tuyến. Cơ chế hết hạn cục bộ cũng cần đánh giá khả năng chống can thiệp khi người dùng đang có full local admin.
+A central TTL does not automatically enforce revocation on offline machines. Local expiration mechanisms must also be assessed for tamper resistance when the user currently holds full local admin.
 
-Nếu máy chưa được xác minh, giữ trạng thái chưa hoàn tất và độ tuổi tồn đọng. Không dùng thời điểm đóng grant làm thời điểm hoàn tất trên endpoint.
+If a machine is unverified, retain a pending state and backlog age. Do not use grant closure time as endpoint completion time.
 
-## 10. Tránh cạnh tranh và quyền bị thêm lại
+## 10. Avoiding race conditions and privilege re-addition
 
-### 10.1. Nhiều grant cùng dựa vào một membership
+### 10.1. Multiple grants relying on one membership
 
-Grant A hết hạn lúc 10:00; grant B hợp lệ đến 11:00 cho cùng principal trên cùng máy. Nếu thu hồi A bằng cách xóa membership mà không xét B, hệ thống có thể ngắt một quyền đang được duyệt.
+Grant A expires at 10:00; Grant B is valid until 11:00 for the same principal on the same machine. If revoking A deletes membership without considering B, the system can break another approved authorization.
 
-Ngược lại, nếu luôn giữ membership khi còn bất kỳ dấu vết grant nào, một grant hết hiệu lực chưa được dọn có thể giữ quyền vô hạn.
+Conversely, if membership is always kept whenever any grant trace exists, an uncleaned expired grant can preserve privileges indefinitely.
 
-Cần tính trạng thái mong muốn từ tập grant thực sự còn hiệu lực. Hành động revoke phải gắn với định danh hoặc phiên bản grant để xử lý đúng yêu cầu cũ đến muộn.
+Compute the desired state from the set of genuinely active grants. Revoke actions must bind to grant ID or version to handle stale arriving requests correctly.
 
-### 10.2. Lệnh cũ đến sau một lần cấp mới
+### 10.2. Old command arriving after a new grant
 
-Laptop mất mạng khi thu hồi A. Sau đó grant B được duyệt. Khi máy online, lệnh cũ và policy mới có thể cùng đến.
+A laptop is offline during A's revocation. Later, Grant B is approved. When the machine comes online, the old command and new policy may arrive together.
 
-Hệ thống phải phân biệt thu hồi riêng A, thu hồi capability trên endpoint và thu hồi khẩn cấp toàn bộ quyền trong phạm vi. Thông điệp chỉ có “remove user X” thiếu ngữ cảnh để quyết định đúng trong mọi trường hợp.
+The system must distinguish revoking A specifically, revoking the capability on the endpoint, and emergency-revoking all privileges in scope. A message saying only `"remove user X"` lacks context to decide right in all cases.
 
-### 10.3. Tính lặp an toàn
+### 10.3. Safe repeatability
 
-Tác vụ thu hồi có thể phải retry. Lặp lại không được xóa thêm principal ngoài mục tiêu hoặc ghi đè policy mới hợp lệ.
+Revocation tasks may need retries. Retries must not remove extra unintended principals or overwrite valid new policies.
 
-“Membership mục tiêu đã không còn” có thể là trạng thái phù hợp cho bước gỡ trực tiếp. Tuy nhiên, quy trình chỉ hoàn tất khi các lớp grant, runtime và kiểm chứng cũng đạt yêu cầu.
+"Target membership is absent" can be a valid state for direct removal. However, the workflow completes only when grant, runtime, and verification layers also pass.
 
-### 10.4. Xung đột nguồn cấu hình
+### 10.4. Conflicting configuration sources
 
-Nếu PAM gỡ quyền nhưng GPO hoặc MDM thêm lại, cần sửa xung đột ở nguồn có thẩm quyền. Chạy script gỡ liên tục có thể tạo vòng cấp/gỡ khó kiểm soát.
+If PAM removes privileges while GPO or MDM re-adds them, resolve the conflict at the authoritative source. Repeatedly running removal scripts can create an unpredictable grant/revoke oscillation loop.
 
-Sau thu hồi, kiểm tra lại sau chu kỳ đồng bộ policy phù hợp. Thời gian chờ phải dựa vào cơ chế thực tế, không áp dụng một con số cho mọi endpoint.
+After revocation, re-verify after an appropriate policy sync cycle. Wait times must reflect actual mechanisms rather than applying one number across all endpoints.
 
-## 11. Bằng chứng và điều kiện hoàn tất
+## 11. Evidence and completion criteria
 
-Hồ sơ thu hồi phải cho biết ai bị thu hồi, trên máy nào, vì sao, khi nào, đã kiểm tra điều gì và còn giới hạn nào.
+A revocation record must show who was revoked, on which machine, why, when, what was checked, and what limitations remain.
 
-Ví dụ dữ liệu mô phỏng:
+Mock data example:
 
 ```json
 {
@@ -454,155 +454,155 @@ Ví dụ dữ liệu mô phỏng:
 }
 ```
 
-Một giá trị `PASS` chỉ có ý nghĩa khi gắn với kiểm tra thực tế, thời điểm, nguồn bằng chứng và phạm vi rõ ràng. Không điền sẵn PASS vì lệnh thực thi trả exit code thành công. Nếu một kiểm tra không áp dụng, phải ghi lý do; không biến “không biết” thành “không áp dụng”.
+A `PASS` value is meaningful only when tied to an actual check, timestamp, evidence source, and clear scope. Do not pre-fill PASS because a command returned a successful exit code. If a check does not apply, record why; never turn "unknown" into "not applicable."
 
-### Tiêu chí tối thiểu trong thu hồi bình thường
+### Minimum criteria for normal revocation
 
-- Grant mục tiêu hết hiệu lực; không còn cơ chế cấp lại ngoài ý muốn trong phạm vi.
-- Cấu hình quyền trên endpoint đáp ứng trạng thái mong muốn.
-- Các đường cấp trực tiếp và gián tiếp liên quan đã được xem xét.
-- Runtime được xử lý theo policy công bố cho loại grant đó.
-- Kiểm tra sau thu hồi đạt yêu cầu, có thời điểm và bằng chứng.
-- Không còn bước bắt buộc ở trạng thái chưa biết hoặc chưa thực hiện.
+- Target grant is inactive; no unintended re-granting mechanism remains in scope.
+- Privilege configuration on the endpoint meets the desired state.
+- Related direct and indirect grant paths have been reviewed.
+- Runtime was handled per published policy for that grant type.
+- Post-revocation checks passed, with timestamps and evidence.
+- No mandatory steps remain in an unknown or unexecuted state.
 
-Trong tình huống xâm nhập, cần đáp ứng thêm tiêu chí của quy trình ứng phó sự cố. “Đã thu hồi grant PAM” không đồng nghĩa “endpoint đã sạch và có thể vận hành trở lại”.
+In compromise scenarios, also satisfy incident response workflow criteria. "PAM grant revoked" does not equate to "endpoint is clean and safe to return to service."
 
-### Chỉ số vận hành
+### Operational metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Thời gian yêu cầu đến áp dụng | Tốc độ thay đổi thực tế trên endpoint |
-| Thời gian yêu cầu đến xác minh | Thời gian đạt kết luận có bằng chứng |
-| Endpoint chờ thu hồi và độ tuổi | Tồn đọng do offline hoặc lỗi agent |
-| Số lần quyền xuất hiện lại | Dấu hiệu policy xung đột hoặc cấp lại ngoài ý muốn |
-| Số lỗi xác minh runtime | Khoảng cách giữa cấu hình và phiên đang chạy |
-| Ngoại lệ quá hạn | Quyền được giữ vượt điều kiện đã duyệt |
+| Time from request to enforcement | Actual change speed on endpoint |
+| Time from request to verification | Time to reach an evidenced conclusion |
+| Endpoints pending revocation and age | Backlog from offline devices or agent errors |
+| Privilege reappearance count | Sign of conflicting policies or unintended re-granting |
+| Runtime verification error count | Gap between config and running sessions |
+| Overdue exceptions | Privileges held past approved conditions |
 
-Khi so sánh thời gian endpoint và máy chủ, cần biết chất lượng đồng bộ đồng hồ. Sai lệch timestamp có thể tạo độ trễ âm hoặc kết luận sai thứ tự sự kiện.
+When comparing endpoint and server times, know clock-sync quality. Timestamp skew can produce negative latencies or wrong event ordering.
 
-## 12. Các lỗi phổ biến
+## 12. Common mistakes
 
-### Gỡ thành viên nhóm rồi đóng ticket
+### Removing group member then closing ticket
 
-**Vấn đề:** còn đường cấp lại, quyền gián tiếp hoặc token cũ.
+**Problem:** re-grant paths, indirect privileges, or old tokens remain.
 
-**Cách sửa:** tách thay đổi membership khỏi điều kiện hoàn tất; kiểm chứng nguồn quyền và runtime theo policy.
+**Fix:** separate membership changes from completion criteria; verify privilege sources and runtime per policy.
 
-### Disable tài khoản rồi coi mọi phiên đã kết thúc
+### Disabling an account and assuming all sessions ended
 
-**Vấn đề:** trạng thái tài khoản và vòng đời phiên không phải một cơ chế duy nhất. Tác dụng của disable phụ thuộc hệ thống xác thực và kết nối; token hoặc tiến trình đang tồn tại cần được đánh giá riêng.
+**Problem:** account state and session lifecycle are not one single mechanism. Disabling's effect depends on authentication systems and connections; existing tokens or processes need separate evaluation.
 
-**Cách sửa:** kết hợp lifecycle danh tính với xử lý phiên, credential và endpoint.
+**Fix:** combine identity lifecycle with session, credential, and endpoint handling.
 
-### Đổi mật khẩu nhưng bỏ qua phiên đang mở
+### Changing password while ignoring open sessions
 
-**Vấn đề:** credential mới không tự hủy mọi token cũ.
+**Problem:** a new credential does not automatically destroy all old tokens.
 
-**Cách sửa:** xác định riêng nhu cầu rotate credential và kết thúc runtime.
+**Fix:** address credential rotation and runtime termination separately.
 
-### Gỡ quyền tại endpoint nhưng quên policy
+### Removing privileges on the endpoint while forgetting policy
 
-**Vấn đề:** cấu hình tập trung có thể khôi phục quyền.
+**Problem:** central configuration can restore privileges.
 
-**Cách sửa:** điều chỉnh nguồn cấp phù hợp, theo dõi đồng bộ và phát hiện quyền tái xuất hiện.
+**Fix:** adjust the appropriate issuing source, monitor synchronization, and detect privilege reappearance.
 
-### Coi máy offline là đã thu hồi
+### Treating offline machines as revoked
 
-**Vấn đề:** không có bằng chứng quyền thực tế đã thay đổi.
+**Problem:** no evidence that actual privileges changed.
 
-**Cách sửa:** giữ trạng thái chờ endpoint, quản lý độ tuổi và áp dụng hạn chế truy cập phù hợp.
+**Fix:** keep pending-endpoint status, manage backlog age, and apply appropriate access restrictions.
 
-### Giữ quyền mãi để tránh ảnh hưởng công việc
+### Keeping privileges forever to avoid disrupting work
 
-**Vấn đề:** ngoại lệ mất giới hạn thời gian và làm mất ý nghĩa JIT.
+**Problem:** exceptions lose time bounds and defeat JIT.
 
-**Cách sửa:** chuyển phụ thuộc sang cơ chế hợp lệ, gia hạn theo quyết định mới và theo dõi deadline.
+**Fix:** migrate dependencies to valid mechanisms, renew via new decisions, and track deadlines.
 
-### Reboot rồi coi việc xử lý xâm nhập đã xong
+### Rebooting and assuming compromise handling is done
 
-**Vấn đề:** cấu hình duy trì quyền có thể tồn tại qua reboot.
+**Problem:** persistence configurations can survive reboots.
 
-**Cách sửa:** phối hợp điều tra và phục hồi tin cậy theo quy trình sự cố.
+**Fix:** coordinate investigation and trust recovery per incident response procedures.
 
-## 13. Thực hành: máy trạm bộ phận tài chính
+## 13. Practice: finance department workstation
 
-### Bối cảnh
+### Context
 
-An được cấp full local admin trên `WS-FIN-042` từ 09:30 đến 10:00 để cài driver đã duyệt. Lúc 09:55, An hoàn thành nhưng vẫn để terminal elevated mở.
+An was granted full local admin on `WS-FIN-042` from 09:30 to 10:00 to install an approved driver. At 09:55, An finished yet left an elevated terminal open.
 
-Policy cũ cũng chứa nhóm hỗ trợ trong Administrators. Máy mất mạng lúc 09:58. Lúc 10:00, console đóng grant JIT nhưng agent chưa phản hồi.
+A legacy policy also includes the support group in Administrators. The machine lost network at 09:58. At 10:00, the console closes the JIT grant, yet the agent has not responded.
 
-### Phân tích
+### Analysis
 
-Có ba khoảng trống:
+There are three gaps:
 
-1. **Kết nối:** chưa biết endpoint đã áp dụng thu hồi hay chưa.
-2. **Runtime:** terminal elevated có thể tiếp tục mang quyền.
-3. **Nguồn quyền khác:** nhóm hỗ trợ có thể giữ cho An đường nhận quyền.
+1. **Connectivity:** unknown whether the endpoint applied revocation.
+2. **Runtime:** the elevated terminal may continue carrying privileges.
+3. **Other privilege source:** the support group may retain a privilege path for An.
 
-Kết luận hợp lệ lúc 10:00 là “grant hết hiệu lực ở trung tâm; thu hồi trên endpoint đang chờ xác minh”.
+The valid conclusion at 10:00 is "grant expired centrally; endpoint revocation pending verification."
 
-### Cách xử lý
+### How to handle
 
-- Ghi trạng thái chờ endpoint và hạn xử lý.
-- Xác định An có thuộc nhóm hỗ trợ được policy cấp quyền không.
-- Điều chỉnh đường cấp cũ theo owner và phạm vi; tránh gỡ nhóm diện rộng tùy tiện.
-- Khi máy online, áp dụng thay đổi và nhận readback.
-- Xử lý terminal/phiên theo policy hết hạn đã công bố.
-- Kiểm tra phiên mới và kiểm tra lại sau đồng bộ policy.
-- Đóng hồ sơ khi không còn đường cấp quyền ngoài ý muốn trong phạm vi xác minh.
+- Record pending-endpoint status and handling deadline.
+- Check whether An belongs to the policy-granted support group.
+- Adjust the legacy grant path per owner and scope; avoid reckless wide-group removals.
+- When the machine comes online, apply changes and receive readback.
+- Handle the terminal/session per published expiration policy.
+- Test a fresh session and re-check after policy synchronization.
+- Close the record once no unintended privilege paths remain within verification scope.
 
-Nếu phát hiện dịch vụ SYSTEM mới không thuộc công việc đã duyệt, cần đánh giá theo quy trình sự cố; không chỉ gỡ membership rồi bỏ qua dịch vụ.
+If a new SYSTEM service outside the approved task is discovered, assess it under incident response; do not simply remove membership and ignore the service.
 
-### Bài tập
+### Exercise
 
-Lập bảng bằng chứng với các cột:
+Build an evidence table with columns:
 
-`Điều kiện cần đạt | Nguồn bằng chứng | Thời điểm | Kết quả | Owner nếu chưa đạt`.
+`Condition to meet | Evidence source | Timestamp | Outcome | Owner if unmet`.
 
-Bảng phải thể hiện riêng trạng thái grant, endpoint, quyền gián tiếp và runtime.
+The table must show grant state, endpoint state, indirect privileges, and runtime separately.
 
-Thêm biến thể: An có grant B hợp lệ đến 10:30. Xác định việc thu hồi A thay đổi capability nào, membership nào còn cần tồn tại và thông tin nào phải lưu để lần revoke cũ không làm hỏng grant mới.
+Add a variant: An holds Grant B valid until 10:30. Identify which capability revoking A alters, which membership still needs to remain, and what data must be stored so the old revocation does not break the new grant.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**1. Lệnh gỡ khỏi Administrators thành công. Có thể đóng yêu cầu chưa?**
+**1. Command to remove from Administrators succeeded. Can the request be closed?**
 
-Chưa đủ. Cần kiểm tra nguồn cấp quyền, quyền gián tiếp, runtime theo policy và bằng chứng endpoint.
+Not yet. Check privilege-granting sources, indirect privileges, runtime per policy, and endpoint evidence.
 
-**2. Terminal elevated cũ vẫn hoạt động có mâu thuẫn với readback membership không?**
+**2. Does an old elevated terminal still working contradict the membership readback?**
 
-Không. Membership hiện tại và token của tiến trình đã tồn tại là những trạng thái khác nhau.
+No. Current membership and an already-existing process's token are different states.
 
-**3. Vì sao dùng principal ID thay vì chỉ tên tài khoản?**
+**3. Why use principal ID instead of only account name?**
 
-Tên có thể trùng hoặc được tái sử dụng. Định danh ổn định giúp đối chiếu đúng đối tượng nhận grant.
+Names can collide or be reused. Stable identifiers match the exact grant recipient.
 
-**4. Grant hết hạn nhưng endpoint offline được ghi nhận ra sao?**
+**4. How is a grant that expired while the endpoint was offline recorded?**
 
-Ghi nhận grant hết hiệu lực ở trung tâm; áp dụng và xác minh trên endpoint vẫn là trạng thái riêng chưa hoàn tất.
+Record the grant as inactive centrally; endpoint enforcement and verification remain separate incomplete states.
 
-**5. Vì sao rotate mật khẩu không thay thế xử lý phiên?**
+**5. Why does password rotation not replace session handling?**
 
-Mật khẩu phục vụ xác thực; token và tiến trình đã được tạo có vòng đời riêng.
+Passwords serve authentication; already-created tokens and processes have their own lifecycles.
 
-**6. Khi nào cần phối hợp ứng phó sự cố?**
+**6. When must incident response be coordinated?**
 
-Khi có dấu hiệu credential bị lộ, sử dụng quyền trái phép, agent bị can thiệp hoặc cơ chế duy trì quyền ngoài phạm vi được duyệt.
+When signs of credential compromise, unauthorized privilege usage, agent tampering, or persistence mechanisms outside approved scope appear.
 
-## 15. Checklist cho một lần thu hồi
+## 15. Checklist for a revocation
 
-- [ ] Đối chiếu grant, principal và endpoint bằng định danh phù hợp.
-- [ ] Xác định lý do và mức khẩn cấp.
-- [ ] Xác nhận đường quản trị dự phòng được kiểm soát.
-- [ ] Kiểm tra grant trùng, quyền gián tiếp và policy có thể cấp lại.
-- [ ] Thu hồi grant tại nguồn có thẩm quyền.
-- [ ] Áp dụng thay đổi lên endpoint và đọc lại.
-- [ ] Xử lý token, phiên và tiến trình theo policy.
-- [ ] Xử lý credential nếu còn đường xác thực cần thu hồi.
-- [ ] Kiểm chứng phiên mới và hành vi đồng bộ policy.
-- [ ] Giữ trạng thái chờ cho endpoint hoặc phép kiểm tra chưa có kết quả.
-- [ ] Lưu bằng chứng, thời điểm, owner và giới hạn kết luận.
-- [ ] Chỉ đóng hoàn tất khi mọi điều kiện bắt buộc trong phạm vi đều đạt.
+- [ ] Cross-check grant, principal, and endpoint using appropriate identifiers.
+- [ ] Determine reason and urgency level.
+- [ ] Confirm a controlled backup administrative path exists.
+- [ ] Check overlapping grants, indirect privileges, and policies that could re-grant.
+- [ ] Revoke grant at the authoritative source.
+- [ ] Apply changes to the endpoint and read back.
+- [ ] Handle tokens, sessions, and processes per policy.
+- [ ] Handle credentials if authentication paths requiring revocation remain.
+- [ ] Verify a fresh session and policy synchronization behavior.
+- [ ] Retain pending states for endpoints or checks lacking results.
+- [ ] Save evidence, timestamps, owners, and conclusion limitations.
+- [ ] Close complete only when all mandatory in-scope conditions pass.
 
-Một lệnh gỡ nhóm là bước thực thi. Hồ sơ thu hồi hoàn tất phải cho thấy quyền mục tiêu đã được loại bỏ ở nguồn cấp và endpoint, runtime đã được xử lý theo policy, và kết luận được hỗ trợ bằng bằng chứng có phạm vi rõ ràng.
+A group removal command is an execution step. A complete revocation record must demonstrate the target privilege was removed at the issuing source and endpoint, runtime was handled per policy, and the conclusion is backed by clearly scoped evidence.

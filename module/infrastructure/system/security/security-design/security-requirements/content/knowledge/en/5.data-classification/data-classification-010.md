@@ -1,328 +1,328 @@
-# Dữ liệu cần xóa
+# Data Requiring Deletion
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Phân loại dữ liệu**, “dữ liệu cần xóa” là một nhóm cần được xác định bằng điều kiện và thời điểm trong vòng đời xử lý. Một bản ghi có thể đang phục vụ mục đích hợp lệ hôm nay nhưng trở thành dữ liệu cần xóa khi mục đích đó kết thúc, thời hạn lưu hết hoặc yêu cầu xóa được xác nhận. Độ nhạy cảm của bản ghi không tự biến mất khi bản ghi chuyển sang trạng thái chờ xóa.
+In the **Data Classification** chapter, "data requiring deletion" is a category identified by lifecycle conditions and timing. A record may serve a valid purpose today yet become data requiring deletion when that purpose ends, retention expires, or a deletion request is confirmed. A record's sensitivity does not vanish when it enters pending-deletion status.
 
-Mục tiêu của bài học là chuyển quyết định xóa thành **yêu cầu bảo mật cụ thể, đo được và có thể kiểm chứng**. Thiết kế phải bảo vệ cả hai phía: dữ liệu thuộc phạm vi phải được xóa đúng hạn, còn dữ liệu ngoài phạm vi phải được bảo vệ khỏi xóa nhầm hoặc xóa trái phép.
+The goal of this lesson is to translate deletion decisions into **specific, measurable, and verifiable security requirements**. Design must protect both sides: in-scope data must be deleted on time, while out-of-scope data must be protected from accidental or unauthorized deletion.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định lý do, phạm vi, thẩm quyền và mốc thời gian làm dữ liệu trở thành đối tượng cần xóa.
-- Phân biệt ngăn truy cập, xóa logic, xóa khỏi kho hoạt động và xử lý bản sao lưu.
-- Theo dõi dữ liệu qua cache, chỉ mục, hàng đợi, tệp xuất và hệ thống bên ngoài.
-- Đặc tả xác thực, phân quyền, logging và khả năng phục hồi cho quy trình xóa.
-- Xây dựng chuỗi bằng chứng đủ để kết luận đúng mức độ hoàn thành.
+- Determine the reason, scope, authority, and time milestones that make data subject to deletion.
+- Distinguish access blocking, logical deletion, active-store deletion, and backup handling.
+- Track data across caches, indexes, queues, export files, and external systems.
+- Specify authentication, authorization, logging, and recoverability for the deletion workflow.
+- Build an evidence chain sufficient to accurately conclude completion level.
 
-Các thời hạn và tên trạng thái trong bài là giả định cho ví dụ thiết kế, cần được điều chỉnh theo mục đích sử dụng, rủi ro và năng lực hệ thống. Bài học không đặt ra thời hạn pháp lý áp dụng chung.
+Durations and state names in this lesson are assumptions for design examples and must be adjusted to usage purpose, risk, and system capabilities. The lesson does not prescribe universally applicable legal deadlines.
 
-## 2. Khi nào dữ liệu được phân loại là cần xóa?
+## 2. When is data classified as requiring deletion?
 
-### 2.1. Dựa vào mục đích và điều kiện vòng đời
+### 2.1. Based on purpose and lifecycle conditions
 
-Quyết định xóa cần nêu được **dữ liệu nào, vì sao, khi nào và ai có thẩm quyền quyết định**. “Dữ liệu cũ” hoặc “dữ liệu không dùng nữa” chưa đủ rõ để tự động hóa.
+A deletion decision must state **which data, why, when, and who holds decision authority**. "Old data" or "unused data" is not clear enough to automate.
 
-| Điều kiện phát sinh | Ví dụ | Thông tin phải xác nhận |
+| Triggering condition | Example | Information to confirm |
 |---|---|---|
-| Hết thời hạn phục vụ mục đích | Tệp xuất báo cáo chỉ được giữ tạm để tải | Mốc bắt đầu tính hạn, thời gian tồn tại và các nơi có bản sao |
-| Kết thúc một quan hệ hoặc chức năng | Hồ sơ nháp không còn được người dùng sử dụng | Sự kiện kết thúc, người có quyền xác nhận và dữ liệu còn phụ thuộc |
-| Yêu cầu xóa đã được xác nhận | Người dùng đề nghị xóa nội dung thuộc quyền quản lý của mình | Danh tính, quyền trên dữ liệu, phạm vi và ngoại lệ đã được phê duyệt |
-| Thu thập sai hoặc vượt phạm vi | Payload lỗi vô tình chứa thông tin riêng trong log | Các bản sao bị ảnh hưởng và cách ngăn tiếp tục phát sinh |
-| Dữ liệu thử nghiệm đã hết nhu cầu | Hồ sơ tạm dùng cho một lần kiểm tra | Dữ liệu có thật hay giả, môi trường và thời hạn đã xác định |
-| Hết giá trị sử dụng của bí mật | Token khôi phục đã dùng hoặc hết hạn | Cách vô hiệu hóa ngay và cách xử lý bản lưu không còn cần thiết |
-| Kết thúc sử dụng một dịch vụ bên ngoài | Bản sao tài liệu tại nhà cung cấp cũ | Dữ liệu hoạt động, bản sao lưu, bên xử lý tiếp theo và bằng chứng xóa |
+| Purpose duration expires | Report export file kept temporarily for download | Timer start milestone, lifetime, and locations holding copies |
+| Relationship or function ends | Draft profile no longer used by the user | Closing event, authorized confirmer, and dependent data |
+| Confirmed deletion request | User requests deleting content under their management rights | Identity, data permissions, scope, and approved exceptions |
+| Wrongful or over-scoped collection | Error payload accidentally includes private info in logs | Affected copies and how to stop recurring emission |
+| Test data no longer needed | Temporary profile used for a test run | Real vs synthetic status, environment, and defined duration |
+| Secret utility ends | Recovery token already used or expired | Immediate invalidation method and disposal of unneeded stored copies |
+| Ending use of an external service | Document copies at an old vendor | Active data, backups, downstream processors, and deletion evidence |
 
-Một loại dữ liệu có thể có nhiều mục đích sử dụng, mỗi mục đích có điều kiện lưu giữ riêng. Nếu một phần còn cần giữ theo quyết định đã được phê duyệt, cần tách phần đó, giới hạn cách sử dụng và xác định thời điểm xem lại. Không dùng lý do “có thể cần sau này” để giữ nguyên toàn bộ dữ liệu vô thời hạn.
+One data type may serve multiple purposes, each with separate retention conditions. If part must still be kept under an approved decision, separate that part, restrict usage, and define review timing. Never use "might need it later" to keep all data indefinitely.
 
-### 2.2. Tách ba thuộc tính thường bị nhầm lẫn
+### 2.2. Separating three commonly confused attributes
 
-- **Độ nhạy cảm:** hậu quả khi dữ liệu bị lộ, bị sửa hoặc mất khả năng sử dụng.
-- **Trạng thái lưu giữ:** dữ liệu đang được phép giữ, đã đến hạn xóa hay đang có ngoại lệ giữ lại.
-- **Trạng thái thực hiện xóa:** chưa xử lý, đã chặn truy cập, đã xóa khỏi kho hoạt động hoặc đang chờ xử lý bản sao còn lại.
+- **Sensitivity:** consequences if data is exposed, altered, or loses availability.
+- **Retention state:** whether data is allowed to be kept, due for deletion, or under a retention exception.
+- **Deletion execution state:** unprocessed, access-blocked, deleted from active stores, or awaiting handling of remaining copies.
 
-Ví dụ, một tệp xuất chứa thông tin cá nhân có thể đồng thời mang nhãn “hạn chế cao”, “hết hạn lưu” và “đang chờ xóa khỏi kho tệp”. Nhãn hết hạn không làm quyền truy cập trở nên ít quan trọng hơn. Trong thời gian chờ xóa, dữ liệu vẫn cần được bảo vệ.
+For example, an export file containing personal info may simultaneously carry the labels "highly restricted," "retention expired," and "pending deletion from file store." The expired label does not make access permissions less important. While awaiting deletion, data still needs protection.
 
-### 2.3. Ngoại lệ giữ lại phải có phạm vi
+### 2.3. Retention exceptions must be scoped
 
-Một quyết định tạm giữ dữ liệu để giải quyết tranh chấp hoặc điều tra nội bộ phải được chuyển thành thông tin có thể thực thi: ai phê duyệt, phần dữ liệu nào, cho mục đích gì, ai được truy cập và khi nào đánh giá lại. Điều kiện cụ thể phải do đầu mối có thẩm quyền xác định, không để nhóm phát triển tự suy đoán.
+A decision to temporarily hold data for dispute resolution or internal investigation must translate into actionable parameters: who approved, which portion of data, for what purpose, who may access, and when to re-evaluate. Concrete conditions must be defined by an authorized party, not left for developers to guess.
 
-Ngoại lệ đối với một tập hồ sơ không mặc nhiên áp dụng cho mọi cache, tệp xuất hoặc bản sao phục vụ tiện ích. Nếu cần giữ một bản chứng cứ được kiểm soát, phải phân biệt bản đó với các bản sao không còn phục vụ mục đích nào.
+An exception on a case file does not implicitly apply to every cache, export file, or convenience copy. If a controlled evidence copy must be kept, distinguish that copy from copies no longer serving any purpose.
 
-## 3. Xác định đơn vị và phạm vi xóa
+## 3. Defining deletion unit and scope
 
-### 3.1. Đơn vị xóa không nhất thiết là cả tài khoản
+### 3.1. Deletion unit is not necessarily the whole account
 
-Một yêu cầu có thể áp dụng cho một trường, một tài liệu, một nhóm sự kiện, một khoảng thời gian hoặc toàn bộ hồ sơ của một chủ thể. Lựa chọn đơn vị xóa ảnh hưởng trực tiếp tới quyền, thao tác dữ liệu và tiêu chí kiểm thử.
+A request may apply to a field, a document, an event group, a time range, or a subject's entire profile. Choosing the deletion unit directly affects permissions, data operations, and test criteria.
 
-Ví dụ, xóa một tệp đính kèm hỗ trợ không có nghĩa xóa tài khoản người gửi. Xóa hồ sơ học tập cũng không tự động có nghĩa xóa mọi dấu vết điều tra đã được phê duyệt giữ với mục đích riêng. Phạm vi cần được mô tả bằng đối tượng và quan hệ dữ liệu, thay vì một câu “xóa toàn bộ” không có danh mục cụ thể.
+For instance, deleting a support attachment does not mean deleting the sender's account. Deleting a learning profile also does not automatically mean deleting investigation trails approved for retention under a separate purpose. Scope must be described using data objects and relationships rather than an uninventoried "delete everything."
 
-### 3.2. Theo dõi các bản sao và dữ liệu dẫn xuất
+### 3.2. Tracking copies and derived data
 
 ```text
-[Bản ghi gốc] -> [Cache / chỉ mục tìm kiếm]
-      |------> [Tệp đính kèm / phiên bản cũ của đối tượng]
-      |------> [Hàng đợi / sự kiện / tác vụ đang chạy]
-      |------> [Tệp xuất / dữ liệu phân tích]
-      |------> [Log / báo cáo sự cố]
-      |------> [Nhà cung cấp bên ngoài]
-      +------> [Bản sao lưu / ảnh chụp dữ liệu]
+[Source record] -> [Cache / search index]
+      |----------> [Attachments / old object versions]
+      |----------> [Queues / events / in-flight jobs]
+      |----------> [Export files / analytics data]
+      |----------> [Logs / incident reports]
+      |----------> [External vendors]
+      +----------> [Backups / data snapshots]
 ```
 
-Mỗi đường đi tạo ra một câu hỏi xóa riêng. Xóa bản ghi gốc không chứng minh cache đã hết dữ liệu, chỉ mục đã cập nhật hay tệp xuất đã mất khả năng tải. Một hệ thống có phiên bản đối tượng còn cần xác định thao tác xóa tác động tới phiên bản hiện tại hay cả những phiên bản trước đó.
+Each path raises a separate deletion question. Deleting the source record does not prove caches dropped the data, indexes updated, or export files lost downloadability. Systems with object versioning must also define whether deletion affects only the current version or prior versions as well.
 
-Dữ liệu dẫn xuất phải được xem xét theo khả năng còn chứa hoặc liên kết tới thông tin thuộc phạm vi xóa. Một báo cáo đã loại tên nhưng giữ mã có thể tra ngược chưa chắc đã thoát khỏi phạm vi. Ngược lại, không nên tự động xóa mọi kết quả tổng hợp nếu đã có đánh giá chứng minh kết quả không còn mang thông tin thuộc phạm vi cần xử lý.
+Derived data must be evaluated for whether it still contains or links to information in deletion scope. A report with names removed yet retaining reverse-lookup IDs may not be out of scope. Conversely, do not blindly delete every aggregate result if an assessment proves the result no longer carries in-scope information.
 
-Với dữ liệu đã chuyển cho bên khác hoặc đã được tải ra ngoài phạm vi kiểm soát, cần xác định rõ khả năng thực hiện. Hệ thống có thể xóa bản trên kho do mình quản lý nhưng không thể mặc nhiên chứng minh bản đã được người nhận tải về cũng đã bị xóa. Giới hạn này phải xuất hiện trong mô tả phạm vi và bằng chứng.
+For data transferred to third parties or downloaded outside managed control, clearly state feasibility. The system can delete copies on managed stores, yet cannot automatically prove copies already downloaded by recipients were deleted. This limit must appear in scope descriptions and evidence.
 
-### 3.3. Hồ sơ dữ liệu cần xóa
+### 3.3. Record of data requiring deletion
 
-| Trường hồ sơ | Nội dung cần có |
+| Record field | Required content |
 |---|---|
-| Mã phạm vi | Định danh tập dữ liệu, đối tượng và môi trường áp dụng |
-| Chủ thể và thẩm quyền | Ai yêu cầu, ai quyết định, ai thực hiện và ai xác nhận |
-| Điều kiện xóa | Sự kiện hoặc thời hạn làm phát sinh nghĩa vụ xử lý trong hệ thống |
-| Mốc tính thời gian | Thời điểm yêu cầu hợp lệ được tiếp nhận hoặc thời điểm hết hạn lưu |
-| Các nơi tồn tại | Kho chính, bản sao đọc, cache, chỉ mục, tệp, hàng đợi, log, bên ngoài và backup |
-| Quan hệ phụ thuộc | Dữ liệu nào phải xóa cùng, dữ liệu nào cần tách, quan hệ nào không được làm hỏng |
-| Ngoại lệ | Phần còn giữ, lý do, người phê duyệt, quyền truy cập và ngày xem lại |
-| Cách xử lý | Ngăn truy cập, xóa khỏi kho, hết hạn phiên bản, xử lý khóa hoặc yêu cầu bên ngoài |
-| Bằng chứng | Trạng thái từng nơi, thời điểm xử lý, kết quả kiểm tra và giới hạn kiểm chứng |
+| Scope ID | Identifier for dataset, objects, and applicable environments |
+| Subjects and authority | Who requests, who decides, who executes, and who verifies |
+| Deletion condition | Event or duration triggering system processing obligation |
+| Timing milestone | Receipt time of valid request or retention expiration time |
+| Storage locations | Primary store, read replicas, caches, indexes, files, queues, logs, external, and backups |
+| Dependencies | Data that must delete together, data needing separation, relationships not to break |
+| Exceptions | Retained portions, reason, approver, access rights, and review date |
+| Handling method | Access block, store deletion, version expiration, key handling, or external requests |
+| Evidence | Per-location status, processing timestamps, check results, and verification limits |
 
-Hồ sơ điều phối nên dùng mã nội bộ và tham chiếu. Không sao chép nguyên nội dung cần xóa vào vé công việc, log hoặc thông báo hoàn tất, vì chính bằng chứng có thể trở thành một bản sao mới ngoài kế hoạch.
+Coordination records should use internal IDs and references. Never copy the raw content slated for deletion into work tickets, logs, or completion notices, because the evidence itself could become an unplanned new copy.
 
-## 4. Phân biệt các mức kết quả của việc xóa
+## 4. Distinguishing levels of deletion outcomes
 
-| Mức xử lý | Có thể kết luận gì? | Chưa thể kết luận gì? |
+| Processing level | What can be concluded? | What cannot yet be concluded? |
 |---|---|---|
-| Ẩn trên giao diện | Một giao diện không còn hiển thị | API, tìm kiếm, liên kết tải hoặc người khác không còn đọc được |
-| Chặn truy cập nghiệp vụ | Các đường truy cập đã kiểm soát từ chối sử dụng dữ liệu | Dữ liệu đã được loại khỏi kho lưu trữ |
-| Xóa logic | Dữ liệu được đánh dấu không còn hoạt động theo quy tắc ứng dụng | Bản ghi hoặc tệp không còn tồn tại trong lưu trữ |
-| Xóa khỏi kho hoạt động | Các kho trong phạm vi hoạt động đã thực hiện thao tác xóa và kiểm tra tương ứng | Mọi backup, phiên bản cũ và bản sao bên ngoài cũng đã hết |
-| Xử lý hết bản sao còn lại | Các lớp lưu trữ đã khai báo hoàn tất theo cơ chế và thời hạn thống nhất | Mọi thiết bị vật lý ngoài khả năng quan sát đã được kiểm tra trực tiếp |
+| Hidden in UI | One interface no longer displays it | APIs, search, download links, or other parties can no longer read it |
+| Business access blocked | Controlled access paths reject using the data | Data has been removed from storage |
+| Logical deletion | Data is marked inactive per application rules | Records or files no longer exist in storage |
+| Deleted from active stores | In-scope active stores executed deletion and corresponding checks | All backups, old versions, and external copies are also gone |
+| Remaining copies handled | Declared storage layers completed per agreed mechanisms and deadlines | All unobservable physical media were inspected directly |
 
-Các mức này có thể là những mốc trong một quy trình, không nhất thiết là các lựa chọn thay thế nhau. Một hệ thống có thể cần chặn truy cập ngay, xóa khỏi kho hoạt động trong một ngày và chờ bản sao lưu hết hạn sau đó.
+These levels can be milestones within one workflow, not necessarily mutually exclusive choices. A system may need to block access immediately, purge active stores within one day, and await backup expiration afterward.
 
-### 4.1. Giới hạn của thao tác xóa trên kho lưu trữ
+### 4.1. Limitations of storage deletion operations
 
-Truy vấn không tìm thấy dữ liệu là bằng chứng cho đường truy vấn đã kiểm tra, không phải bằng chứng duy nhất về toàn bộ lưu trữ. Cần kết hợp kết quả thao tác của kho, cấu hình vòng đời, trạng thái phiên bản và quyền truy cập với phạm vi kiểm tra đã xác định.
+A query finding no data is evidence for the queried path tested, not sole proof covering all storage. Combine store operation results, lifecycle configurations, version states, and access permissions within the defined inspection scope.
 
-Trong dịch vụ lưu trữ được quản lý, nhóm ứng dụng thường không quan sát trực tiếp cách xử lý từng vùng lưu trữ vật lý. Yêu cầu phải nêu mức bảo đảm cần có và bằng chứng nhà cung cấp cung cấp được, thay vì tuyên bố đã xác minh vật lý chỉ từ một phản hồi API thành công.
+In managed storage services, application teams rarely observe how physical storage blocks are handled directly. Requirements must state the needed assurance level and vendor-provided evidence, rather than claiming physical verification from a single successful API response.
 
-### 4.2. Giới hạn của xóa bằng cách hủy khóa
+### 4.2. Limitations of deletion via key destruction
 
-Hủy khóa có thể là một cơ chế làm dữ liệu mã hóa không còn giải mã được, nhưng chỉ đáp ứng mục tiêu khi phạm vi và các giả định phù hợp. Cần biết khóa bảo vệ những dữ liệu nào, có bản sao khóa hay quyền khôi phục nào khác không, và có bản rõ hoặc bản mã được bảo vệ bằng khóa khác không.
+Key destruction can render encrypted data unrecoverable, yet meets goals only when scope and assumptions fit. Know which data the key protects, whether key copies or other recovery rights exist, and whether plaintext copies or copies encrypted under other keys remain.
 
-Nếu một khóa dùng chung cho nhiều người, hủy khóa để xử lý dữ liệu của một người có thể làm mất dữ liệu của những người khác. Nếu khóa vẫn tồn tại trong backup hoặc một dịch vụ khác, việc hủy một bản khóa chưa đủ. Không dùng cụm từ “đã hủy khóa” thay cho phân tích phạm vi xóa và hậu quả phục hồi.
+If one key is shared across many people, destroying it to erase one person's data destroys others' data too. If the key remains in backups or another service, destroying one key copy is insufficient. Never substitute the phrase "key destroyed" for an analysis of deletion scope and recovery consequences.
 
-## 5. Ví dụ thiết kế quy trình xóa hồ sơ học tập
+## 5. Example workflow design for deleting a learning profile
 
-### 5.1. Bối cảnh và mục tiêu
+### 5.1. Context and objectives
 
-Giả sử một nền tảng học trực tuyến cho phép người học yêu cầu xóa một hồ sơ học tập đã kết thúc sử dụng. Trong ví dụ, phạm vi đã được phê duyệt gồm bản ghi hồ sơ, tệp đính kèm, tiến độ chi tiết, chỉ mục tìm kiếm, cache và các tệp xuất do nền tảng đang quản lý. Dấu vết kiểm tra tối thiểu có thời hạn và mục đích riêng, không chứa nội dung hồ sơ.
+Suppose an online learning platform lets learners request deletion of a learning profile no longer in use. In the example, approved scope covers profile records, attachments, detailed progress, search indexes, caches, and platform-managed export files. Minimal audit trails have a separate duration and purpose and contain no profile content.
 
-Hệ thống phục vụ nhiều tổ chức, vì vậy mã hồ sơ phải luôn được ràng buộc với tổ chức và chủ thể có quyền. Một người học không được xóa hồ sơ người khác bằng cách đổi mã trên URL. Tác vụ xóa tự động cũng không được nhận phạm vi rộng hơn quyết định đã phê duyệt.
+The system serves multiple organizations, so profile IDs must always bind to organization and authorized subject. A learner must not delete another person's profile by altering IDs in the URL. Automated deletion jobs must also not receive broader scope than approved decisions.
 
-Đặt **T0** là thời điểm hệ thống tiếp nhận yêu cầu đã xác thực, đã kiểm tra quyền và xác định phạm vi được phép xóa. Các mốc minh họa là:
+Let **T0** be when the system accepts a request that is authenticated, authorized, and scoped for deletion. Illustrative milestones are:
 
-- Trong 60 giây từ T0: dữ liệu không còn được cung cấp qua các luồng nghiệp vụ thuộc phạm vi.
-- Trong 24 giờ từ T0: hoàn tất xóa khỏi các kho hoạt động đã khai báo.
-- Trong 35 ngày từ T0: hoàn tất xử lý các bản sao lưu thuộc phạm vi theo cơ chế hết hạn đã thống nhất.
+- Within 60 seconds of T0: data is no longer served through in-scope business workflows.
+- Within 24 hours of T0: deletion completes across declared active stores.
+- Within 35 days of T0: in-scope backups complete expiration handling per agreed mechanisms.
 
-Các mốc cần được kiểm tra với thiết kế backup thực tế. Cấu hình “giữ mỗi backup 35 ngày” chưa tự chứng minh mốc cuối, nếu sau T0 vẫn tiếp tục tạo backup chứa dữ liệu chờ xóa. Phải kiểm soát thời điểm tạo bản sao cuối, cơ chế hết hạn hoặc chọn thời hạn khác có thể đáp ứng và công bố chính xác.
+Milestones must be checked against real backup designs. A setting "keep each backup 35 days" does not prove the final milestone if backups containing pending-deletion data continue to be created after T0. Control final backup creation timing, expiration mechanisms, or choose an achievable and accurately stated deadline.
 
-### 5.2. Mô hình trạng thái
+### 5.2. State model
 
 ```text
 RECEIVED
    |
-   +--> REJECTED                Sai danh tính, quyền hoặc phạm vi
+   +--> REJECTED                Invalid identity, permission, or scope
    |
-   +--> HELD                   Có quyết định giữ lại cần giải quyết
-   |
-   v
-ACCEPTED                       Ghi nhận T0 và danh mục phạm vi
+   +--> HELD                    Retention hold decision must be resolved
    |
    v
-ACCESS_BLOCKED                 Chặn truy cập và việc tạo lại dữ liệu
+ACCEPTED                        Record T0 and scope manifest
    |
    v
-ACTIVE_PURGED                  Đã xử lý các kho hoạt động
+ACCESS_BLOCKED                  Block reads and recreation of data
    |
    v
-PENDING_REMAINING_COPIES        Chờ backup hoặc bên ngoài hoàn tất
+ACTIVE_PURGED                   Active stores processed
    |
    v
-COMPLETED                      Đủ bằng chứng cho phạm vi đã cam kết
+PENDING_REMAINING_COPIES        Awaiting backups or external completion
+   |
+   v
+COMPLETED                       Sufficient evidence for committed scope
 ```
 
-Lỗi kỹ thuật và số lần thử lại là thông tin gắn với từng bước. Chúng không được làm yêu cầu nhảy sang `COMPLETED` và không được đặt lại T0 để che việc quá hạn. Một yêu cầu có phần bị giữ lại và phần được xóa phải báo trạng thái từng phần, không tự coi toàn bộ yêu cầu đã hoàn tất.
+Technical errors and retry counts attach to each step. They must not jump a request to `COMPLETED` and must not reset T0 to mask overdue work. A request with part held and part deleted must report partial status rather than calling the entire request completed.
 
-Với `HELD`, cần ghi người chịu trách nhiệm và thời điểm xem lại. Việc chờ giải quyết phải được báo rõ; không được ngầm đưa một yêu cầu bị giữ vào cam kết thời gian dành cho phạm vi đã được phép xóa.
+For `HELD`, record the accountable owner and review timestamp. Pending resolution must be reported explicitly; never silently include a held request inside SLAs dedicated to deletion-eligible scope.
 
-### 5.3. Điều phối nhiều nơi lưu
+### 5.3. Orchestrating across multiple stores
 
-Khi có nhiều dịch vụ, một thao tác xóa thường không phải một giao dịch đơn bao trùm mọi nơi. Cần một bộ điều phối theo dõi danh mục đích và kết quả, có thể tiếp tục sau khi tiến trình dừng.
+Across multiple services, deletion is rarely a single atomic transaction spanning everywhere. An orchestrator is needed to track the target manifest and outcomes, capable of resuming after process crashes.
 
 ```text
-[Tiếp nhận yêu cầu hợp lệ]
+[Valid request intake]
           |
           v
-[Lưu quyết định + phạm vi + T0 + trạng thái điều phối]
+[Persist decision + scope + T0 + orchestration state]
           |
           v
-[Chặn đọc / chặn ghi lại dữ liệu thuộc phạm vi]
+[Block reads / block rewrites of in-scope data]
           |
-          +--> [Cơ sở dữ liệu và bản sao đọc]
-          +--> [Cache và chỉ mục]
-          +--> [Kho tệp và phiên bản]
-          +--> [Tác vụ nền / nhà cung cấp]
-          +--> [Theo dõi backup]
+          +--> [Database and read replicas]
+          +--> [Caches and indexes]
+          +--> [File stores and versions]
+          +--> [Background jobs / vendors]
+          +--> [Backup tracking]
           |
           v
-[Đối chiếu bằng chứng từng đích trước khi kết luận]
+[Reconcile per-target evidence before concluding]
 ```
 
-Thông tin điều phối phải được lưu bền vững trước khi báo tiếp nhận thành công. Nếu hệ thống không bảo đảm việc ghi quyết định và phát công việc cùng hoàn tất, có thể dùng một cơ chế ghi công việc bền vững cùng giao dịch dữ liệu phù hợp rồi chuyển tiếp. Tên kỹ thuật không quan trọng bằng bằng chứng rằng yêu cầu không bị mất khi tiến trình dừng giữa các bước.
+Orchestration state must be durably persisted before acknowledging intake success. If the system cannot atomically persist the decision and enqueue work together, a durable outbox-style job persistence mechanism paired with the data transaction can be used before forwarding. Technical names matter less than evidence that requests are not lost if processes crash mid-step.
 
-## 6. Đặc tả yêu cầu bảo mật có thể kiểm chứng
+## 6. Specifying verifiable security requirements
 
-### 6.1. Xác thực và chống xóa trái phép
+### 6.1. Authentication and preventing unauthorized deletion
 
-**REQ-DEL-AUTH-01:** Điểm tiếp nhận xóa chỉ chấp nhận yêu cầu từ danh tính hợp lệ. Với thao tác xóa hồ sơ đầy đủ trong ví dụ, người dùng phải xác nhận lại danh tính trong 5 phút gần nhất, gắn với tài khoản và phiên thực hiện. Yêu cầu thiếu xác thực, hết phiên hoặc xác nhận lại quá hạn không được tạo công việc xóa.
+**REQ-DEL-AUTH-01:** Deletion intake endpoints accept requests only from valid identities. For full profile deletion in the example, the user must re-verify identity within the past 5 minutes, bound to the exact account and session. Requests lacking authentication, with expired sessions, or with expired re-verification must not create deletion jobs.
 
-**REQ-DEL-AUTHZ-01:** Máy chủ phải kiểm tra người gọi có quyền xóa đúng hồ sơ trong đúng tổ chức. Danh tính và quyền được lấy từ ngữ cảnh xác thực cùng dữ liệu phân quyền phía máy chủ; mã đối tượng trong payload không phải bằng chứng sở hữu.
+**REQ-DEL-AUTHZ-01:** The server must verify the caller has permission to delete the exact profile in the exact organization. Identity and permissions derive from server-side authentication context and authorization data; payload object IDs are not proof of ownership.
 
-**REQ-DEL-AUTHZ-02:** Tác vụ nền chỉ được xử lý danh mục đã được phê duyệt cho mã yêu cầu đó. Các thao tác xóa hàng loạt hoặc vượt phạm vi người dùng thông thường phải có luồng quyền riêng và dấu vết quyết định tương ứng. Danh tính thực thi xóa không được cấp quyền quản trị toàn bộ hệ thống chỉ để thuận tiện triển khai.
+**REQ-DEL-AUTHZ-02:** Background jobs may process only the manifest approved for that request ID. Bulk deletions or deletions beyond ordinary user scope require dedicated permission workflows and decision trails. The deletion executor identity must not hold system-wide admin privileges merely for implementation convenience.
 
-Kiểm thử chấp nhận gồm đổi mã hồ sơ, đổi tổ chức, dùng quyền đã thu hồi, sửa phạm vi công việc và gọi lại yêu cầu bằng tài khoản khác. Kết quả phải cho thấy dữ liệu ngoài phạm vi không bị thay đổi và phản hồi không tiết lộ nội dung hồ sơ bị từ chối.
+Acceptance testing covers swapping profile IDs, swapping organizations, using revoked permissions, altering job scope, and replaying requests with another account. Outcomes must show out-of-scope data remains untouched and responses leak no denied profile contents.
 
-### 6.2. Xác định phạm vi, ngoại lệ và mốc thời gian
+### 6.2. Defining scope, exceptions, and timing milestones
 
-**REQ-DEL-SCOPE-01:** Mỗi yêu cầu được tiếp nhận phải có mã yêu cầu, chủ thể có quyền, tổ chức, phiên bản quy tắc lưu giữ, danh mục nhóm dữ liệu và các kho cần xử lý. Ngoại lệ giữ lại phải có quyết định riêng; công việc xóa không được tự bỏ qua ngoại lệ mà không ghi nhận.
+**REQ-DEL-SCOPE-01:** Every accepted request must record request ID, authorized subject, organization, retention-rule version, data-group manifest, and target stores. Retention exceptions require separate decisions; deletion jobs must not silently skip exceptions without logging.
 
-**REQ-DEL-SCOPE-02:** Hệ thống phải giữ nguyên T0 và các hạn xử lý qua mọi lần thử lại. Bổ sung một kho mới hoặc phát hiện thiếu phạm vi phải được ghi nhận, đánh giá ảnh hưởng và xử lý; không tạo T0 mới chỉ để yêu cầu còn trong hạn.
+**REQ-DEL-SCOPE-02:** The system must preserve the original T0 and processing deadlines across all retries. Adding a new store or discovering missed scope must be logged, assessed for impact, and processed; never mint a new T0 just to make a request appear on time.
 
-Kiểm chứng bằng yêu cầu thử có một phần được phép xóa và một phần đang giữ lại. Đối chiếu danh mục với các kho, kiểm tra phần giữ lại không bị xóa, phần được phép vẫn tiến triển và báo cáo không gọi toàn bộ yêu cầu là hoàn tất.
+Verify with a test request having one part eligible for deletion and one part held. Reconcile manifests against stores, verify held parts are untouched, eligible parts progress, and reports do not label the entire request complete.
 
-### 6.3. Ngăn truy cập trong thời gian chờ xóa
+### 6.3. Blocking access while deletion is pending
 
-**REQ-DEL-BLOCK-01:** Trong 60 giây từ T0, mọi đường đọc nghiệp vụ thuộc phạm vi phải từ chối cung cấp dữ liệu: API chi tiết, danh sách, tìm kiếm, tệp tải và tác vụ xuất. Kiểm tra phải có hiệu lực với bản sao đọc và cache, không chỉ với cơ sở dữ liệu chính.
+**REQ-DEL-BLOCK-01:** Within 60 seconds of T0, all in-scope business read paths must refuse to serve the data: detail APIs, lists, search, file downloads, and export jobs. Blocks must take effect on read replicas and caches, not solely the primary database.
 
-**REQ-DEL-BLOCK-02:** Khi một luồng ghi hoặc sự kiện cũ tham chiếu tới đối tượng đã được xác nhận xóa, hệ thống không được tạo lại dữ liệu thuộc phạm vi. Việc kiểm tra phải dựa trên trạng thái xóa hoặc dấu điều khiển có hiệu lực với đúng định danh và thế hệ dữ liệu.
+**REQ-DEL-BLOCK-02:** When a stale write flow or old event references an object confirmed for deletion, the system must not recreate in-scope data. Checks must rely on deletion state or control markers valid for the exact identifier and data generation.
 
-Nếu liên kết tải trực tiếp từ kho vẫn còn hiệu lực sau khi ứng dụng đánh dấu xóa, yêu cầu chặn đọc chưa được đáp ứng. Thiết kế có thể dùng điểm tải kiểm tra quyền và trạng thái, hoặc cơ chế thu hồi có thể kiểm chứng tại kho. Phải thử bằng chính liên kết đã cấp trước T0.
+If direct storage download links remain valid after the app marks deletion, the read-blocking requirement is unmet. Designs may use download endpoints checking permissions and state, or verifiable store-level revocation mechanisms. Test using actual links issued before T0.
 
-### 6.4. Xóa khỏi kho hoạt động và xử lý lỗi
+### 6.4. Active-store deletion and error handling
 
-**REQ-DEL-ACTIVE-01:** Trong 24 giờ từ T0, từng đích trong danh mục kho hoạt động phải hoàn tất xử lý xóa đối với phạm vi đã phê duyệt. Đích không phản hồi hoặc trả lỗi phải giữ trạng thái chưa hoàn tất và kích hoạt cơ chế thử lại có giới hạn cùng cảnh báo theo ngưỡng vận hành đã xác định.
+**REQ-DEL-ACTIVE-01:** Within 24 hours of T0, each target in the active-store manifest must complete deletion for the approved scope. Unresponsive or erroring targets must remain incomplete and trigger bounded retries plus alerts per defined operational thresholds.
 
-**REQ-DEL-ACTIVE-02:** Thực hiện lại cùng một công việc không được mở rộng phạm vi, gây lỗi nghiệp vụ mới hoặc làm dữ liệu quay lại. Khóa công việc phải gắn với mã yêu cầu và đích xử lý; bằng chứng phải phản ánh kết quả cuối của từng đích.
+**REQ-DEL-ACTIVE-02:** Re-executing the same job must not expand scope, cause new business errors, or bring data back. Job keys must bind to request ID and target store; evidence must reflect each target's final outcome.
 
-Tính lặp an toàn không có nghĩa bảo đảm thông điệp chỉ được giao đúng một lần. Hệ thống cần chịu được thông điệp trùng, tiến trình dừng sau khi xóa nhưng trước khi xác nhận, hoặc hai tác vụ xử lý đồng thời. Các điều kiện này phải được kiểm thử bằng dữ liệu giả có thể đối chiếu.
+Safe idempotency does not mean guaranteeing messages are delivered exactly once. Systems must tolerate duplicate messages, crashes after deleting but before acknowledging, or two concurrent workers. Test these conditions with reconcilable synthetic data.
 
-### 6.5. Chống dữ liệu quay lại do đồng bộ hoặc phục hồi
+### 6.5. Preventing data resurrection via sync or recovery
 
-**REQ-DEL-RECREATE-01:** Cơ chế nhập, đồng bộ và xử lý sự kiện phải kiểm tra quyết định xóa trước khi công bố lại dữ liệu của đối tượng. Dấu điều khiển xóa phải tồn tại đủ lâu để bao phủ thời gian sự kiện, bản sao hoặc nguồn nhập cũ còn có thể được đưa vào hệ thống.
+**REQ-DEL-RECREATE-01:** Ingestion, synchronization, and event processing mechanisms must check deletion decisions before republishing an object's data. Deletion control markers must persist long enough to cover the window during which stale events, copies, or ingestion feeds can still enter the system.
 
-**REQ-DEL-RECREATE-02:** Định danh đã xóa không được tái sử dụng theo cách làm công việc xóa cũ tác động vào dữ liệu mới. Nếu nghiệp vụ cho phép tạo lại một hồ sơ, phải phân biệt thế hệ hoặc định danh mới, đồng thời kiểm tra các quan hệ và công việc còn tồn tại.
+**REQ-DEL-RECREATE-02:** Deleted identifiers must not be reused in a way that causes old deletion jobs to affect new data. If business allows recreating a profile, distinguish generations or new identifiers and inspect remaining bindings and jobs.
 
-**REQ-DEL-RESTORE-01:** Một bản phục hồi chưa được mở cho người dùng cho tới khi các quyết định xóa và hạn chế truy cập phát sinh sau thời điểm backup đã được áp dụng. Sổ điều khiển xóa phải sẵn sàng từ nguồn được bảo vệ phù hợp, không bị thay thế bằng trạng thái cũ trong cùng lần phục hồi.
+**REQ-DEL-RESTORE-01:** A restored copy must not open to users until deletion decisions and access restrictions arising after the backup timestamp have been applied. The deletion control ledger must be available from a suitably protected source, never overwritten by old state during the same restore.
 
-Kiểm thử bằng cách phát lại sự kiện cũ sau xóa, chạy tác vụ xuất đã khởi động trước T0, đồng bộ từ nguồn chưa cập nhật và phục hồi backup có chứa bản ghi. Kết quả cần chứng minh dữ liệu không được cung cấp trở lại, thay vì chỉ chứng minh tác vụ xóa ban đầu đã chạy.
+Verify by replaying old events post-deletion, running export jobs started prior to T0, syncing from stale sources, and restoring backups containing the record. Results must prove data is not served again rather than merely proving the initial deletion job ran.
 
-### 6.6. Backup và khả năng phục hồi dữ liệu còn hợp lệ
+### 6.6. Backups and recoverability of valid data
 
-**REQ-DEL-BACKUP-01:** Với ví dụ này, đến T0 cộng 35 ngày, mọi backup thuộc phạm vi phải hết khả năng được sử dụng để đưa dữ liệu cần xóa trở lại theo cơ chế đã thống nhất. Hồ sơ phải ghi tập backup liên quan, cách hết hạn hoặc xử lý tương ứng, kết quả và giới hạn bằng chứng. Một lịch xóa được cấu hình nhưng chưa tới hạn chỉ chứng minh đang chờ, chưa chứng minh hoàn tất.
+**REQ-DEL-BACKUP-01:** In this example, by T0 plus 35 days, all in-scope backups must lose the ability to reintroduce deleted data per agreed mechanisms. Records must log affected backup sets, expiration or handling method, outcomes, and evidence limits. A configured deletion schedule that has not reached its deadline proves only pending status, not completion.
 
-**REQ-DEL-REC-01:** Quy trình xóa phải giữ khả năng phục hồi dữ liệu còn trong thời hạn lưu và ngoài phạm vi xóa. Mục tiêu minh họa cho dữ liệu học tập còn hợp lệ là RPO không quá 24 giờ và RTO không quá 4 giờ. RPO là mức mất dữ liệu tối đa chấp nhận được tính theo thời gian; RTO là thời gian mục tiêu khôi phục hoạt động sau gián đoạn.
+**REQ-DEL-REC-01:** Deletion workflows must preserve recoverability for data still within retention and outside deletion scope. Illustrative targets for valid learning data are RPO at most 24 hours and RTO at most 4 hours. RPO is the maximum acceptable data loss measured in time; RTO is the target time to restore operations after an outage.
 
-Thời gian áp dụng quyết định xóa trước khi mở lại dịch vụ phải được tính trong kế hoạch RTO. Không đạt yêu cầu phục hồi nếu hệ thống chỉ đáp ứng thời gian bằng cách đưa dữ liệu đã xóa trở lại. Đồng thời, không được hủy một backup dùng chung nếu việc đó làm mất khả năng phục hồi của dữ liệu khác mà chưa có quyết định phù hợp.
+Time spent applying deletion decisions before reopening service must be included in RTO planning. Recovery requirements are not met if the system hits timing targets only by bringing deleted data back. Likewise, never destroy a shared backup if doing so destroys recoverability of other data without an appropriate decision.
 
-### 6.7. Dữ liệu tại bên thứ ba
+### 6.7. Data at third parties
 
-**REQ-DEL-EXTERNAL-01:** Với mỗi bên tiếp nhận dữ liệu, yêu cầu xóa phải có phạm vi, thời hạn, cách gửi, cơ chế theo dõi và loại bằng chứng được chấp nhận. Phản hồi “đã nhận yêu cầu” không được coi là “đã xóa”. Bản hoạt động, log và backup của bên ngoài phải được phân định nếu có cơ chế hoặc lịch xử lý khác nhau.
+**REQ-DEL-EXTERNAL-01:** For each external data recipient, deletion requirements must specify scope, deadline, transmission method, tracking mechanism, and acceptable evidence types. A "request received" response does not count as "deleted." Active data, logs, and backups at external parties must be distinguished if their mechanisms or schedules differ.
 
-**REQ-DEL-EXTERNAL-02:** Nếu bên ngoài chưa xác nhận hoàn tất hoặc chỉ xác nhận một phần, trạng thái nội bộ phải phản ánh phần còn chờ. Không kết luận toàn bộ phạm vi hoàn tất chỉ vì dữ liệu trong cơ sở dữ liệu của tổ chức đã bị xóa.
+**REQ-DEL-EXTERNAL-02:** If an external party has not confirmed completion or confirmed only partially, internal status must reflect pending portions. Never conclude full scope is complete merely because internal database records were deleted.
 
-Nhóm tích hợp cần xác nhận năng lực của nhà cung cấp trước khi cam kết thời hạn với người dùng. Nếu không có khả năng đáp ứng hoặc kiểm chứng một yêu cầu quan trọng, phải ghi khoảng thiếu và quyết định xử lý rủi ro, thay vì tự điền trạng thái thành công.
+Integration teams must verify vendor capabilities before promising deadlines to users. If an important requirement cannot be met or verified, record the gap and risk decision rather than falsely marking success.
 
-### 6.8. Logging và bằng chứng hoàn tất
+### 6.8. Logging and completion evidence
 
-**REQ-DEL-LOG-01:** Dấu vết phải cho biết ai yêu cầu, ai quyết định, phạm vi, T0, hạn xử lý, đích, thời điểm, kết quả, lần thử lại và ngoại lệ. Không ghi bản sao nội dung cần xóa, token xác thực hoặc bí mật kết nối vào log.
+**REQ-DEL-LOG-01:** Audit trails must show who requested, who decided, scope, T0, processing deadlines, targets, timestamps, outcomes, retries, and exceptions. Never log copies of deleted content, authentication tokens, or connection secrets.
 
-**REQ-DEL-LOG-02:** Trong ví dụ, dấu vết điều phối tối thiểu được giữ 90 ngày từ khi yêu cầu kết thúc, với mục đích điều tra đã xác định và quyền đọc hạn chế. Dấu điều khiển phục vụ chống phục hồi có thời hạn riêng, phải bao phủ toàn bộ cửa sổ đưa dữ liệu cũ trở lại; không tự áp cùng mốc 90 ngày nếu cửa sổ đó dài hơn.
+**REQ-DEL-LOG-02:** In the example, orchestration trails are kept at least 90 days from request completion, for defined investigative purposes with restricted read permissions. Anti-recovery control markers have a separate duration that must cover the entire window capable of reintroducing old data; never apply the same 90-day cutoff if that window is longer.
 
-**REQ-DEL-COMPLETE-01:** Chỉ chuyển sang `COMPLETED` khi mọi đích bắt buộc trong phạm vi đã có bằng chứng đạt, không còn lỗi chưa xử lý hoặc bản sao đang chờ. Thông báo kết quả phải phân biệt dữ liệu hoạt động đã xóa, bản sao còn chờ và phần được giữ lại theo quyết định riêng.
+**REQ-DEL-COMPLETE-01:** Transition to `COMPLETED` only when all mandatory in-scope targets hold passing evidence, with no unresolved errors or pending copies. Outcome notices must distinguish deleted active data, pending copies, and portions retained under separate decisions.
 
-Mã nội bộ trong bằng chứng vẫn có thể liên quan tới một cá nhân. Bằng chứng phải có phân loại, quyền và vòng đời của chính nó. Chỉ giữ thông tin đủ để chứng minh việc thực hiện; không giữ nguyên hồ sơ dưới tên gọi “bằng chứng đã xóa”.
+Internal IDs in evidence can still relate to an individual. Evidence must have its own classification, permissions, and lifecycle. Retain only information sufficient to prove execution; never preserve the full profile under the name "deletion evidence."
 
-## 7. Ma trận truy vết từ rủi ro đến kiểm thử
+## 7. Traceability matrix from risk to testing
 
-| Kịch bản rủi ro | Yêu cầu liên quan | Cơ chế kiến trúc | Bằng chứng chấp nhận |
+| Risk scenario | Related requirements | Architectural mechanism | Acceptance evidence |
 |---|---|---|---|
-| Người dùng đổi mã để xóa hồ sơ người khác | REQ-DEL-AUTH-01, REQ-DEL-AUTHZ-01 | Xác thực lại; kiểm tra quyền theo đối tượng và tổ chức | Kiểm thử chéo tài khoản, chéo tổ chức; dữ liệu ngoài phạm vi còn nguyên |
-| Tác vụ nền xóa vượt phạm vi | REQ-DEL-AUTHZ-02, REQ-DEL-SCOPE-01 | Danh mục phê duyệt; danh tính thực thi giới hạn; kiểm tra phạm vi | Thử sửa payload công việc và đích; đối chiếu các bản ghi ngoài phạm vi |
-| Bản ghi bị ẩn nhưng còn tải được từ cache hoặc tệp | REQ-DEL-BLOCK-01, REQ-DEL-ACTIVE-01 | Chặn đọc có hiệu lực trên các đường; xử lý từng kho và phiên bản | Thử API, cache, tìm kiếm, liên kết cũ và kho tệp trực tiếp theo quyền kiểm thử |
-| Tiến trình dừng làm mất yêu cầu hoặc báo hoàn tất sai | REQ-DEL-SCOPE-02, REQ-DEL-ACTIVE-02, REQ-DEL-COMPLETE-01 | Điều phối bền vững; xử lý lặp an toàn; đối chiếu trạng thái từng đích | Dừng tiến trình ở các điểm; gửi trùng; tạo lỗi một đích và kiểm tra trạng thái |
-| Sự kiện cũ tạo lại dữ liệu hoặc công việc cũ xóa dữ liệu mới | REQ-DEL-BLOCK-02, REQ-DEL-RECREATE-01, REQ-DEL-RECREATE-02 | Dấu điều khiển xóa; phân biệt định danh hoặc thế hệ; kiểm tra trước ghi | Phát lại sự kiện; tạo hồ sơ mới; xử lý công việc cũ và kiểm tra phạm vi |
-| Phục hồi làm dữ liệu đã xóa xuất hiện trở lại | REQ-DEL-RESTORE-01, REQ-DEL-BACKUP-01, REQ-DEL-REC-01 | Áp dụng quyết định xóa trước mở dịch vụ; theo dõi cửa sổ backup | Diễn tập phục hồi; đo thời gian; kiểm tra cả dữ liệu đã xóa và dữ liệu còn hợp lệ |
-| Nhà cung cấp chưa xóa nhưng hệ thống báo xong | REQ-DEL-EXTERNAL-01, REQ-DEL-EXTERNAL-02 | Theo dõi xác nhận bên ngoài theo phạm vi và lớp lưu trữ | Giả lập phản hồi tiếp nhận, hoàn tất một phần, quá hạn và hoàn tất đầy đủ |
-| Log hoặc hồ sơ công việc giữ nguyên dữ liệu cần xóa | REQ-DEL-LOG-01, REQ-DEL-LOG-02 | Log tối thiểu; mã tham chiếu; quyền và thời hạn riêng | Dùng dữ liệu giả đánh dấu để kiểm tra log và thông báo ở cả luồng lỗi |
+| User swaps ID to delete another's profile | REQ-DEL-AUTH-01, REQ-DEL-AUTHZ-01 | Re-verification; object- and org-level authorization | Cross-account, cross-org tests; out-of-scope data intact |
+| Background job deletes beyond scope | REQ-DEL-AUTHZ-02, REQ-DEL-SCOPE-01 | Approved manifest; scoped executor identity; scope checks | Attempt tampering with job payload and targets; verify out-of-scope records |
+| Record hidden yet still downloadable from cache or file | REQ-DEL-BLOCK-01, REQ-DEL-ACTIVE-01 | Effective read blocks across paths; per-store and version handling | Test APIs, caches, search, old links, and direct file stores under test rights |
+| Process crash loses request or falsely reports done | REQ-DEL-SCOPE-02, REQ-DEL-ACTIVE-02, REQ-DEL-COMPLETE-01 | Durable orchestration; safe idempotency; per-target reconciliation | Kill process mid-step; send duplicates; fail one target and inspect state |
+| Old event recreates data or old job deletes new data | REQ-DEL-BLOCK-02, REQ-DEL-RECREATE-01, REQ-DEL-RECREATE-02 | Deletion control markers; ID/generation separation; pre-write checks | Replay events; create new profile; run old job and check scope |
+| Recovery brings deleted data back | REQ-DEL-RESTORE-01, REQ-DEL-BACKUP-01, REQ-DEL-REC-01 | Apply deletion decisions pre-reopen; track backup windows | Recovery drill; measure times; check both deleted and valid data |
+| Vendor hasn't deleted yet system reports done | REQ-DEL-EXTERNAL-01, REQ-DEL-EXTERNAL-02 | Track external confirmations by scope and storage layer | Simulate intake ack, partial completion, overdue, and full completion |
+| Logs or job tickets retain raw data slated for deletion | REQ-DEL-LOG-01, REQ-DEL-LOG-02 | Minimal logs; reference IDs; separate permissions and durations | Use marked synthetic data to check logs and alerts including error paths |
 
-Mỗi yêu cầu cần một nhóm thực hiện, một người chịu trách nhiệm chấp nhận, liên kết tới bằng chứng và ngày kiểm chứng. Bằng chứng của một lần thử không bao phủ kho mới, thay đổi lịch backup hoặc thay đổi cách cấp liên kết tải sau đó.
+Each requirement needs an implementing team, an acceptance owner, links to evidence, and verification dates. Evidence from one test run does not cover newly added stores, backup schedule changes, or changes to download-link issuance afterward.
 
-## 8. Thiết kế phép kiểm chứng đúng phạm vi
+## 8. Designing verification with proper scope
 
-### 8.1. Bộ dữ liệu thử có thể đối chiếu
+### 8.1. Reconcilable test dataset
 
-Tạo một bộ dữ liệu giả gồm nhiều chủ thể, ít nhất hai tổ chức và các đối tượng có quan hệ rõ ràng. Đặt các giá trị đánh dấu riêng cho dữ liệu cần xóa, dữ liệu ngoài phạm vi và dữ liệu đang giữ lại. Phân phối chúng vào những kho đã khai báo, bao gồm phiên bản tệp và một bản sao lưu dùng cho diễn tập.
+Create a synthetic dataset with multiple subjects, at least two organizations, and clearly linked objects. Assign distinct marker values for data to delete, out-of-scope data, and held data. Distribute them across declared stores, including file versions and a backup used for drills.
 
-Điều này cho phép kiểm tra đồng thời hai điều: dữ liệu cần xóa đã được xử lý và dữ liệu còn hợp lệ không bị ảnh hưởng. Chỉ xác nhận “không tìm thấy bản ghi A” có thể bỏ sót việc công việc đã xóa luôn bản ghi B.
+This lets you verify two things simultaneously: data requiring deletion was processed and valid data was untouched. Confirming only "record A not found" can miss that the job also deleted record B.
 
-### 8.2. Kiểm thử cả thời gian và trạng thái
+### 8.2. Testing both timing and state
 
-Đo từ T0 gốc, không đo từ lần thử lại thành công. Quan sát mốc chặn truy cập, mốc từng kho hoạt động hoàn tất và mốc bản sao còn lại được xử lý. Với tác vụ chạy theo lịch, phải xét trường hợp yêu cầu đến ngay sau lần chạy, không chỉ trường hợp thuận lợi ngay trước lịch xử lý.
+Measure from original T0, not from the successful retry. Observe access-block time, each active store's completion time, and remaining-copy handling time. For scheduled jobs, test requests arriving right after a run, not just favorably right before a scheduled run.
 
-Thử một đích bị lỗi trong khi các đích khác thành công. Kết quả cần cho thấy phạm vi đã hoàn tất được giữ, phần lỗi có thể thử lại, quá hạn được phát hiện và trạng thái chung chưa bị đánh dấu hoàn tất. Việc một đích trả thành công quá sớm cũng cần được đối chiếu theo loại bằng chứng mà kho đó thực sự cung cấp.
+Fail one target while other targets succeed. Results must show completed scopes are preserved, failed parts retry, overdue work triggers alerts, and overall status is not marked completed. Premature success reported by a target must also be scrutinized against the actual evidence type that store provides.
 
-### 8.3. Phân biệt bằng chứng và giới hạn
+### 8.3. Distinguishing evidence and limits
 
-| Bằng chứng | Điều hỗ trợ kết luận | Giới hạn cần ghi |
+| Evidence | What conclusions it supports | Limits to record |
 |---|---|---|
-| Kiểm thử API và truy vấn | Không còn đọc được qua đường đã thử với danh tính đã dùng | Không tự bao phủ mọi kho hoặc mọi đường truy cập |
-| Kết quả tác vụ theo từng đích | Công việc đã chạy với phạm vi và kết quả cụ thể | Cần hiểu đích xác nhận đã xóa hay chỉ đã tiếp nhận |
-| Danh mục phiên bản và cấu hình vòng đời | Các bản sao được theo dõi theo lịch xử lý | Cấu hình chưa chứng minh tác vụ đã hoàn tất tại thời điểm hiện tại |
-| Xác nhận của nhà cung cấp | Nhà cung cấp xác nhận trong phạm vi đã nêu | Không phải quan sát trực tiếp mọi lớp lưu trữ nội bộ của họ |
-| Diễn tập phục hồi | Dữ liệu không quay lại trong kịch bản đã thử; dữ liệu hợp lệ còn dùng được | Phụ thuộc phiên bản, nguồn backup và phạm vi diễn tập |
+| API and query tests | No longer readable via tested paths with tested identities | Does not automatically cover every store or access path |
+| Per-target job results | Job ran with specific scope and outcome | Must understand whether target confirmed deletion or merely intake |
+| Version inventory and lifecycle configs | Copies tracked under handling schedules | Configuration alone does not prove jobs finished currently |
+| Vendor confirmations | Vendor confirmed within stated scope | Not direct observation of all their internal storage layers |
+| Recovery drills | Data did not return in tested scenario; valid data remained usable | Depends on version, backup source, and drill scope |
 
-Không cần tuyên bố mức bảo đảm vượt quá khả năng quan sát. Nếu không đủ bằng chứng cho một đích quan trọng, phải ghi rõ phần chưa xác minh và người chịu trách nhiệm xử lý. Quyết định chấp nhận rủi ro không được làm thay đổi sự thật rằng bằng chứng còn thiếu.
+Avoid claiming assurance beyond observability. If evidence is insufficient for a critical target, clearly record the unverified gap and accountable owner. A risk-acceptance decision must not alter the fact that evidence is missing.
 
-## 9. Những sai sót thường gặp
+## 9. Common errors
 
-| Sai sót | Hệ quả | Cách điều chỉnh |
+| Error | Consequence | Adjustment |
 |---|---|---|
-| Xóa theo tuổi bản ghi mà không biết mục đích | Giữ quá lâu hoặc xóa dữ liệu vẫn cần cho chức năng hợp lệ | Gắn lịch xóa với mục đích, sự kiện và thẩm quyền |
-| Coi cờ `deleted` là đã xóa mọi nơi | Dữ liệu còn trong kho, chỉ mục, tệp và backup | Tách mốc chặn truy cập với mốc xử lý từng lớp lưu trữ |
-| Xóa bản hiện tại nhưng bỏ qua phiên bản tệp | Người có quyền phù hợp vẫn có thể đọc phiên bản cũ | Đưa phiên bản và lịch hết hạn vào danh mục phạm vi |
-| Không chặn ghi lại khi đang xóa | Đồng bộ hoặc tác vụ cũ tạo lại dữ liệu | Kiểm tra quyết định xóa trên đường nhập, xử lý nền và phục hồi |
-| Đặt lại đồng hồ khi thử lại | Che yêu cầu quá hạn | Giữ T0 và hạn xử lý xuyên suốt vòng đời |
-| Hủy khóa dùng chung để xóa một người | Mất dữ liệu ngoài phạm vi | Phân tích phạm vi khóa và khả năng phục hồi trước khi chọn cơ chế |
-| Báo hoàn tất khi mới gửi yêu cầu cho bên ngoài | Không biết dữ liệu thực sự còn ở đâu | Theo dõi xác nhận theo lớp dữ liệu và loại kết quả |
-| Giữ nguyên nội dung trong bằng chứng xóa | Tạo một bản sao mới không có vòng đời | Chỉ ghi thông tin điều phối tối thiểu và quản lý vòng đời bằng chứng |
-| Khôi phục backup rồi mới xử lý xóa khi dịch vụ đã mở | Dữ liệu đã xóa bị cung cấp lại trong khoảng chuyển tiếp | Áp dụng quyết định xóa trước khi mở truy cập |
+| Deleting by record age without knowing purpose | Over-retains or deletes data still needed for valid functions | Bind deletion schedules to purpose, events, and authority |
+| Treating a `deleted` flag as deleted everywhere | Data remains in stores, indexes, files, and backups | Separate access-block milestones from per-layer storage handling |
+| Deleting current version while ignoring file versions | Users with suitable rights can still read old versions | Put versions and expiration schedules in scope manifest |
+| Not blocking rewrites during deletion | Sync or old jobs recreate data | Check deletion decisions at ingestion, background processing, and recovery |
+| Resetting the clock on retry | Hides overdue requirements | Preserve T0 and deadlines across the entire lifecycle |
+| Destroying shared keys to delete one person | Loses out-of-scope data | Analyze key scope and recoverability before picking mechanisms |
+| Reporting done right after sending external request | Unclear where data actually remains | Track confirmations by data layer and outcome type |
+| Keeping raw content in deletion evidence | Creates an unmanaged new copy | Record minimal coordination info and manage evidence lifecycle |
+| Restoring backup and deleting only after service opens | Deleted data is served during the transition window | Apply deletion decisions before opening access |
 
-## 10. Bài tập vận dụng
+## 10. Practice exercise
 
-Một ứng dụng quản lý hồ sơ tuyển dụng cho phép xóa một hồ sơ đã kết thúc xử lý. Hồ sơ có thông tin liên hệ, tệp đính kèm với nhiều phiên bản, ghi chú nội bộ và một tệp xuất do ứng dụng tạo. Dữ liệu được lập chỉ mục tìm kiếm, chuyển qua hàng đợi để phân tích và sao lưu định kỳ. Một nhà cung cấp còn giữ bản sao tệp để xử lý; một phần ghi chú đang có quyết định giữ lại có thời hạn.
+A recruitment management app allows deleting a closed candidate profile. Profiles contain contact info, multi-version attachments, internal notes, and an app-generated export file. Data is search-indexed, queued for analytics, and backed up periodically. A vendor holds file copies for processing; part of the notes is under a time-limited retention hold.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Phân định dữ liệu được phép xóa, phần giữ lại và các bản sao ngoài phạm vi kiểm soát. Ghi rõ ai quyết định từng phạm vi.
-2. Lập hồ sơ dữ liệu cần xóa, bao gồm phiên bản tệp, hàng đợi, chỉ mục, tệp xuất, nhà cung cấp và backup.
-3. Đặt mốc chặn truy cập, xóa kho hoạt động và xử lý bản sao còn lại. Giải thích mốc bắt đầu đo và bằng chứng cho mỗi mốc.
-4. Viết yêu cầu xác thực, phân quyền và giới hạn danh tính thực thi để chống xóa nhầm hoặc xóa trái phép.
-5. Đặc tả xử lý một sự kiện phân tích đến muộn và một lần phục hồi từ backup cũ. Nêu cách tránh tạo lại dữ liệu đã xóa.
-6. Thiết kế trạng thái báo cáo khi kho chính đã xóa nhưng nhà cung cấp chưa xác nhận và phần ghi chú vẫn được giữ lại.
-7. Tạo ma trận truy vết, trong đó mỗi rủi ro có yêu cầu và phép kiểm chứng tương ứng, kể cả kiểm tra dữ liệu ngoài phạm vi còn nguyên.
+1. Partition deletable data, held portions, and copies outside managed control. State who decides each scope.
+2. Build a record for data requiring deletion, including file versions, queues, indexes, exports, vendor, and backups.
+3. Set milestones for access blocking, active-store purging, and remaining-copy handling. Explain measurement start points and evidence for each milestone.
+4. Write requirements for authentication, authorization, and restricting executor identity to prevent accidental or unauthorized deletion.
+5. Specify handling for a late-arriving analytics event and a restore from an old backup. State how recreating deleted data is prevented.
+6. Design reporting states when the primary store is purged, yet the vendor has not confirmed and notes remain held.
+7. Build a traceability matrix where every risk maps to a requirement and verification check, including checking out-of-scope data stays intact.
 
-Một phương án đạt yêu cầu phải cho biết chính xác phần nào đã được xử lý, phần nào còn chờ, vì sao được giữ và bằng chứng hỗ trợ từng kết luận. Quyết định xóa chỉ trở thành yêu cầu bảo mật có thể thực thi khi phạm vi, thời gian, trách nhiệm, hành vi khi lỗi và điều kiện hoàn tất đều đã được xác định.
+A satisfactory solution must show exactly what has been processed, what remains pending, why items are kept, and evidence supporting each conclusion. Deletion decisions become enforceable security requirements only when scope, timing, accountability, failure behavior, and completion criteria are all defined.

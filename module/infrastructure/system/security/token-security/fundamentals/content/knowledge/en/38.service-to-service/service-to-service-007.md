@@ -1,21 +1,21 @@
-# Scope theo service action
+# Scopes per Service Action
 
-Trong hệ thống microservice, một service thường gọi service khác để hoàn thành công việc: `order-service` tạo đơn, `inventory-service` giữ hàng, `payment-service` thu tiền và `notification-service` gửi thông báo. Nếu mọi lời gọi đều dùng cùng một access token có quyền như `admin` hoặc `service:*`, bất kỳ service nào bị chiếm quyền cũng có thể yêu cầu những hành động không liên quan đến chức năng của nó. **Scope theo service action** giới hạn quyền mà một token được dùng để yêu cầu, dựa trên **service đích** và **hành động được phép**.
+In a microservices system, one service frequently calls another to complete a workflow: `order-service` creates orders, `inventory-service` reserves stock, `payment-service` collects payments, and `notification-service` sends messages. If every call used the same access token carrying privileges like `admin` or `service:*`, any compromised service could request actions unrelated to its role. **Scopes per service action** restrict the permissions a token may request based on the **target service** and the **permitted action**.
 
-Đây là bài trong chương **Service to service** thuộc mô-đun **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Để áp dụng đúng, cần hiểu mô hình tin cậy và vòng đời token bảo mật, phân biệt JWT, opaque token, access token, refresh token, cơ chế xác thực và phân quyền của OAuth 2.0/OIDC; đồng thời kiểm tra claims, scope, audience, lưu trữ, thu hồi, và nguy cơ token bị đánh cắp hoặc dùng lại.
+This lesson belongs to the **Service to service** chapter in the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Applying it properly requires understanding trust models and secure token lifecycles; distinguishing JWTs, opaque tokens, access tokens, and refresh tokens; OAuth 2.0/OIDC authentication and authorization mechanisms; as well as validating claims, scopes, audiences, storage, revocation, and mitigating token theft or replay risks.
 
-Học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Thiết kế tập scope nhỏ, rõ nghĩa cho từng hành động của resource server.
-- Phân biệt **service identity**, **audience**, **scope**, **role**, **quyền trên dữ liệu** và **ủy quyền thay mặt người dùng**.
-- Quy định scope nào được cấp theo `client_credentials` và scope nào cần ngữ cảnh người dùng.
-- Ánh xạ HTTP method + route + business action đến scope tối thiểu mà downstream phải xác minh.
-- Xử lý các trường hợp scope quá rộng, token sai audience, gọi liên service nhiều hop, token hết hạn hoặc bị thu hồi.
-- Kiểm thử chính sách least privilege bằng cả ca thành công và ca từ chối.
+- Design small, well-defined scope sets for individual resource server actions.
+- Distinguish **service identity**, **audience**, **scope**, **role**, **data-level permissions**, and **delegation on behalf of a user**.
+- Specify which scopes may be granted via `client_credentials` and which require user context.
+- Map HTTP method + route + business action to the minimal scope a downstream service must verify.
+- Handle overly broad scopes, wrong-audience tokens, multi-hop service calls, and expired or revoked tokens.
+- Test least-privilege policies with both positive and negative cases.
 
-## 1. Tại sao gắn scope với service action?
+## 1. Why Bind Scopes to Service Actions?
 
-Giả sử ba lời gọi diễn ra trong một giao dịch:
+Consider three calls occurring within one transaction:
 
 ```mermaid
 sequenceDiagram
@@ -32,42 +32,42 @@ sequenceDiagram
     N-->>O: Accepted
 ```
 
-Các hành động có tác động khác nhau:
+Actions carry different levels of impact:
 
-| Hành động | Service nhận | Mức độ rủi ro minh họa | Scope minh họa |
+| Action | Receiving Service | Illustrative Risk Level | Illustrative Scope |
 |---|---|---|---|
-| Xem tồn kho | `inventory-service` | Chỉ đọc thông tin hàng | `inventory:read` |
-| Giữ số lượng hàng | `inventory-service` | Thay đổi khả năng bán hàng | `inventory:reserve` |
-| Điều chỉnh tồn kho | `inventory-service` | Thay đổi số lượng kế toán | `inventory:adjust` |
-| Tạo yêu cầu thu tiền | `payment-service` | Tác động tài chính | `payments:charge` |
-| Hoàn tiền | `payment-service` | Tác động tài chính ngược | `payments:refund` |
-| Gửi thông báo | `notification-service` | Tiết lộ thông tin hoặc gửi spam | `notifications:send` |
+| View inventory | `inventory-service` | Read-only stock data | `inventory:read` |
+| Reserve stock quantity | `inventory-service` | Modifies sellable availability | `inventory:reserve` |
+| Adjust stock count | `inventory-service` | Modifies accounting stock levels | `inventory:adjust` |
+| Create payment charge | `payment-service` | Financial impact | `payments:charge` |
+| Issue refund | `payment-service` | Reverse financial impact | `payments:refund` |
+| Send notification | `notification-service` | Data disclosure or spam | `notifications:send` |
 
-Một access token chỉ có `inventory:reserve` không thể tự động được dùng để `payments:refund`. Các scope này là **tên quy ước do hệ thống định nghĩa**, không phải danh sách hành động có sẵn của OAuth 2.0. Authorization Server (AS) và các resource server phải cùng thống nhất ý nghĩa, quyền cấp và quy tắc kiểm tra.
+An access token carrying only `inventory:reserve` cannot automatically be used for `payments:refund`. These scopes are **system-defined naming conventions**, not a built-in OAuth 2.0 action catalog. The Authorization Server (AS) and resource servers must agree on their meaning, issuance permissions, and validation rules.
 
-Mục tiêu không chỉ là tạo nhiều chuỗi scope: mỗi scope cần có **ngữ nghĩa đủ hẹp**, ranh giới tin cậy rõ, chủ thể được cấp phù hợp và đường kiểm tra thực sự tại resource server. Một scope có tên rất cụ thể nhưng không được kiểm tra ở backend sẽ không có tác dụng bảo vệ.
+The goal is not merely inventing many scope strings: each scope needs **sufficiently narrow semantics**, clear trust boundaries, appropriate subject assignment, and real enforcement paths at the resource server. A very specifically named scope that goes unchecked in the backend provides zero protection.
 
-## 2. Năm khái niệm cần tách biệt
+## 2. Five Concepts That Must Be Kept Separate
 
-| Khái niệm | Trả lời câu hỏi nào? | Ví dụ | Ai quyết định? |
+| Concept | Question It Answers | Example | Who Decides? |
 |---|---|---|---|
-| **Caller identity** | Ai/cái gì đang gọi? | OAuth client `order-worker` | AS xác thực client, API nhận danh tính đã xác minh |
-| **Audience (`aud`)** | Token được phép trình tới resource server nào? | `inventory-api` | AS phát hành; resource server xác minh |
-| **Scope** | Token mang những phạm vi quyền được cấp nào? | `inventory:reserve` | AS cấp, resource server thực thi |
-| **Role/permission** | Vai trò hoặc quyền quản trị/nội bộ của chủ thể là gì? | `stock-operator` | Hệ thống quản lý quyền, không đồng nghĩa scope |
-| **Resource-level authorization** | Chủ thể được tác động lên đối tượng này không? | Được giữ hàng của kho A nhưng không phải kho B | Backend sở hữu dữ liệu và policy |
+| **Caller identity** | Who/what is calling? | OAuth client `order-worker` | AS authenticates client; API receives verified identity |
+| **Audience (`aud`)** | Which resource server may the token be presented to? | `inventory-api` | AS issues; resource server verifies |
+| **Scope** | Which granted permission scopes does the token carry? | `inventory:reserve` | AS grants; resource server enforces |
+| **Role/permission** | What is the subject's organizational or internal role/permission? | `stock-operator` | Permission management system; not synonymous with scope |
+| **Resource-level authorization** | May the subject act on this specific object? | Allowed to reserve in warehouse A, not warehouse B | Backend owning the data and policy |
 
-**Audience khác scope.** Một token có `scope=inventory:reserve` nhưng `aud=payments-api` không được `inventory-api` chấp nhận chỉ vì scope trông có vẻ đúng. Mỗi resource server phải xác minh token thực sự dành cho mình.
+**Audience is not scope.** A token with `scope=inventory:reserve` yet `aud=payments-api` must not be accepted by `inventory-api` simply because the scope looks right. Every resource server must verify the token is actually intended for it.
 
-**Scope khác role.** `warehouse-manager` có thể là một role trong tổ chức; `inventory:adjust` là phạm vi quyền của access token. Không suy diễn tự động “có role X thì mọi token của X đều có scope Y”. Việc chuyển role thành quyền token phải được thực hiện bằng một chính sách cấp quyền rõ ràng.
+**Scope is not role.** `warehouse-manager` might be an organizational role; `inventory:adjust` is an access token permission scope. Never automatically infer “having role X means every token for X receives scope Y”. Translating roles into token scopes must go through an explicit issuance policy.
 
-**Scope không đủ để phân quyền bản ghi.** Nếu `order-service` có scope `inventory:reserve`, nó vẫn không nhất thiết được giữ hàng tại kho thuộc tenant khác, vượt số lượng được phép hoặc đặt giữ hàng cho một đơn không tồn tại. Kiểm tra tenant, đối tượng và điều kiện nghiệp vụ phải diễn ra trong `inventory-service`.
+**Scope is insufficient for record-level authorization.** Even if `order-service` holds `inventory:reserve`, it may not be allowed to reserve stock in another tenant's warehouse, exceed allowed quantities, or reserve for a nonexistent order. Tenant, object, and business-rule checks must occur inside `inventory-service`.
 
-**Danh tính service khác danh tính end user.** Token của `order-worker` sử dụng `client_credentials` chứng minh ứng dụng/máy khách được AS xác thực và cấp quyền; nó không mặc nhiên chứng minh người dùng cuối đã đồng ý thanh toán hay hoàn tiền. Các thao tác thay mặt người dùng cần luồng delegation phù hợp và backend kiểm tra ngữ cảnh người dùng khi chính sách yêu cầu.
+**Service identity is not end-user identity.** An `order-worker` token obtained via `client_credentials` proves the application/client was authenticated and authorized by the AS; it does not implicitly prove an end user approved a charge or refund. Operations acting on behalf of a user require an appropriate delegation flow and backend user-context validation when policy demands it.
 
-## 3. Đặt tên scope theo action
+## 3. Naming Scopes by Action
 
-Một quy ước dễ đọc là:
+A readable convention is:
 
 ```text
 <resource-domain>:<action>
@@ -81,33 +81,33 @@ payments:refund
 notifications:send
 ```
 
-Quy ước `domain:action` chỉ mang tính minh họa; OAuth 2.0 xem scope là một tập chuỗi do AS/resource server quy định. Có thể dùng `inventory.reservation.create` hoặc cấu trúc khác nếu toàn hệ thống áp dụng nhất quán.
+The `domain:action` convention is illustrative only; OAuth 2.0 treats scopes as a set of strings defined by the AS/resource server. You can use `inventory.reservation.create` or another structure as long as it is applied consistently across the system.
 
-Các nguyên tắc:
+Guiding principles:
 
-1. **Hành động rõ và có thể kiểm tra:** phân biệt đọc, tạo, thay đổi, hủy; tách hành động tài chính nhạy cảm như `charge` với `refund`.
-2. **Tránh scope bao trùm:** hạn chế `admin`, `*`, `inventory:*` hoặc một scope `write` chung cho tất cả API. Chỉ tạo quyền tổng hợp khi đã có policy cấp quyền và đánh giá rủi ro cụ thể.
-3. **Không nhân scope theo từng bản ghi:** `inventory:reserve:order-123` làm số lượng tên scope tăng vô hạn và khó quản lý; kiểm tra `order-123` bằng resource authorization ở backend hoặc dùng quyền bị ràng buộc theo tài nguyên khi có thiết kế riêng.
-4. **Xác định thuộc tính nhạy cảm:** hai API cùng gọi là `read` nhưng một API xuất toàn bộ dữ liệu khách hàng có thể cần scope riêng.
-5. **Giữ tính ổn định:** đổi tên scope có thể phá token/client đang triển khai; cần có kế hoạch tương thích và chuyển đổi chính sách.
-6. **Tài liệu hóa quyền:** ghi rõ ai được cấp, route/action sử dụng, audience, tác động phụ và chính sách phê duyệt.
+1. **Clear, checkable actions:** distinguish read, create, modify, and cancel; separate sensitive financial actions such as `charge` vs. `refund`.
+2. **Avoid blanket scopes:** avoid `admin`, `*`, `inventory:*`, or a single shared `write` scope across all APIs. Only create composite permissions after defining explicit issuance policies and risk assessments.
+3. **Never multiply scopes per record:** `inventory:reserve:order-123` causes scope names to grow unboundedly and become unmanageable; check `order-123` via backend resource authorization or resource-bound permissions in specialized designs.
+4. **Identify sensitive attributes:** two APIs both called `read` where one exports full customer data may require separate scopes.
+5. **Maintain stability:** renaming scopes can break deployed tokens/clients; plan compatibility and policy transitions.
+6. **Document permissions:** record who receives each scope, which routes/actions require it, its audience, side effects, and approval policy.
 
-### Bảng chính sách tối thiểu
+### Minimal Policy Table
 
-| Client/service gọi | Resource server nhận | Action | Scope cần có | Điều kiện bổ sung |
+| Calling Client/Service | Receiving Resource Server | Action | Required Scope | Additional Conditions |
 |---|---|---|---|---|
-| `order-service` | `inventory-api` | Giữ hàng | `inventory:reserve` | Đơn tồn tại; đúng tenant, kho và số lượng |
-| `order-service` | `inventory-api` | Hủy giữ hàng | `inventory:release` | Chỉ được hủy reservation tương ứng |
-| `order-service` | `payments-api` | Tạo charge | `payments:charge` | Đúng đơn, số tiền, chống charge trùng |
-| `refund-worker` | `payments-api` | Hoàn tiền | `payments:refund` | Quy tắc phê duyệt, hạn mức và idempotency |
-| `notification-service` | `profile-api` | Tra thông tin liên hệ | `profiles:contact:read` | Chỉ các trường/tenant được cho phép |
-| `order-service` | `notification-api` | Gửi thông báo | `notifications:send` | Template và người nhận được phép |
+| `order-service` | `inventory-api` | Reserve stock | `inventory:reserve` | Order exists; valid tenant, warehouse, and quantity |
+| `order-service` | `inventory-api` | Release reservation | `inventory:release` | May only release corresponding reservation |
+| `order-service` | `payments-api` | Create charge | `payments:charge` | Valid order, amount, duplicate-charge prevention |
+| `refund-worker` | `payments-api` | Issue refund | `payments:refund` | Approval rules, limits, and idempotency |
+| `notification-service` | `profile-api` | Look up contact info | `profiles:contact:read` | Permitted fields/tenants only |
+| `order-service` | `notification-api` | Send notification | `notifications:send` | Permitted templates and recipients |
 
-Hai client có cùng scope `payments:charge` vẫn có thể bị hạn chế khác nhau về merchant, số tiền, môi trường hoặc merchant account. Scope cung cấp một lớp quyền, **không phải danh sách đầy đủ mọi điều kiện để thực thi nghiệp vụ**.
+Two clients holding the same `payments:charge` scope can still face different restrictions on merchant, amount, environment, or merchant account. Scope provides one permission layer, **not a complete list of every condition needed to execute business logic**.
 
-## 4. Cấp token cho service bằng OAuth 2.0 Client Credentials
+## 4. Issuing Service Tokens via OAuth 2.0 Client Credentials
 
-Với dịch vụ gọi API bằng danh tính máy, luồng **Client Credentials** của OAuth 2.0 thường phù hợp. Giả sử `order-service` được đăng ký tại AS với client ID `order-worker`, phương thức xác thực client an toàn và quyền yêu cầu scope `inventory:reserve` trên `inventory-api`.
+For services calling APIs under a machine identity, the OAuth 2.0 **Client Credentials** flow is typically appropriate. Suppose `order-service` is registered at the AS with client ID `order-worker`, a secure client authentication method, and permission to request the `inventory:reserve` scope on `inventory-api`.
 
 ```mermaid
 sequenceDiagram
@@ -116,14 +116,14 @@ sequenceDiagram
     participant A as Authorization Server
     participant I as inventory-api
     O->>A: Token request (client_credentials + requested scope)
-    Note over A: Xác thực client, kiểm tra quyền được cấp
-    A-->>O: Access token T cho inventory-api
+    Note over A: Authenticate client, check granted permissions
+    A-->>O: Access token T for inventory-api
     O->>I: POST /reservations + Bearer T
-    Note over I: Xác minh T, audience, scope, điều kiện dữ liệu
-    I-->>O: 201 Created hoặc 401/403
+    Note over I: Verify T, audience, scope, data conditions
+    I-->>O: 201 Created or 401/403
 ```
 
-Ví dụ yêu cầu token dạng `application/x-www-form-urlencoded` (minh họa; xác thực client được thể hiện riêng theo cấu hình AS):
+Illustrative `application/x-www-form-urlencoded` token request (client authentication is handled separately per AS configuration):
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -133,9 +133,9 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=inventory%3Areserve
 ```
 
-Yêu cầu thực tế **phải xác thực client** với AS bằng phương thức đã đăng ký, chẳng hạn `private_key_jwt` hoặc mTLS; nếu dùng client secret, lưu trong secret manager và dùng kênh TLS. Đoạn HTTP đã giản lược thành phần client authentication để tránh lộ thông tin bí mật. Thông số xác định audience/resource phụ thuộc AS và chuẩn extension mà hệ thống sử dụng; **chỉ đặt scope trong token request không bảo đảm token có audience đúng**.
+Real requests **must authenticate the client** with the AS using its registered method, such as `private_key_jwt` or mTLS; if using a client secret, store it in a secret manager and use TLS. The HTTP snippet omits client authentication to avoid displaying secret material. Parameters specifying audience/resource depend on the AS and supported extensions; **putting `scope` alone in the token request does not guarantee the token carries the right audience**.
 
-Ví dụ access token theo dạng JWT đã được AS phát hành, payload minh họa:
+Illustrative JWT access token payload issued by the AS:
 
 ```json
 {
@@ -150,13 +150,13 @@ Ví dụ access token theo dạng JWT đã được AS phát hành, payload minh
 }
 ```
 
-Ở ví dụ, `sub` là định danh được AS chọn; **không giả định** tất cả AS luôn đặt `sub=client_id`. Dữ liệu minh họa không có hiệu lực thực tế nếu chưa được ký và xác minh đúng. Gateway/backend không được chỉ Base64URL-decode payload rồi xem là đã xác thực.
+In this example, `sub` is an identifier chosen by the AS; **do not assume** every AS always sets `sub=client_id`. Illustrative data has no real validity unless properly signed and verified. Gateways/backends must never merely Base64URL-decode the payload and consider it authenticated.
 
-AS nên giới hạn scope được cấp cho client ngay từ registration và policy; **scope client yêu cầu không đồng nghĩa AS đã cấp scope đó**. Trong response token, trường `scope` hoặc thông tin token đã phát hành phải được kiểm tra theo profile của AS khi scope thực cấp khác scope yêu cầu. Service gọi phải chịu được trường hợp yêu cầu quyền không được cấp.
+The AS should constrain scopes granted to the client at registration and policy time; **client-requested scopes do not mean the AS granted them**. In the token response, the `scope` field or issued token metadata must be checked per the AS profile when granted scopes differ from requested scopes. Calling services must handle cases where requested permissions are denied.
 
-### Một service gọi nhiều resource server
+### One Service Calling Multiple Resource Servers
 
-`order-service` có thể cần gọi `inventory-api` và `payments-api`, nhưng không nên dùng chung một access token chỉ vì cả hai request xuất phát từ một service. Thiết kế thận trọng là yêu cầu token phù hợp **từng audience**:
+`order-service` may need to call both `inventory-api` and `payments-api`, yet must not share a single access token just because both calls originate from one service. A prudent design requests tokens tailored to **each audience**:
 
 ```text
 order-service
@@ -168,11 +168,11 @@ order-service
               -> payments-api
 ```
 
-Cách cấp token dành riêng cho resource server khác nhau tùy AS. Có thể dùng các registration/credentials khác nhau, tham số resource/audience theo khả năng của AS, hoặc token exchange được ủy quyền khi thích hợp. Mục tiêu là mỗi API nhận đúng token dành cho nó và chỉ có quyền cần thiết.
+How resource-specific tokens are issued varies by AS. Systems can use separate registrations/credentials, resource/audience parameters supported by the AS, or authorized token exchange where appropriate. The goal is that each API receives a token intended specifically for it with only the necessary permissions.
 
-## 5. Kiểm tra scope tại resource server
+## 5. Verifying Scopes at the Resource Server
 
-Token chỉ có tác dụng bảo vệ khi resource server áp dụng đúng policy cho mỗi action. Ví dụ `inventory-api` nhận request:
+Tokens only protect APIs when the resource server enforces the right policy per action. Suppose `inventory-api` receives a request:
 
 ```http
 POST /reservations HTTP/1.1
@@ -183,29 +183,29 @@ Content-Type: application/json
 {"orderId":"ord-123","sku":"sku-7","quantity":2}
 ```
 
-Luồng kiểm tra hợp lý:
+A sound verification flow:
 
-1. Đọc một header `Authorization: Bearer ...` hợp lệ; xử lý header trùng/malformed nhất quán.
-2. Xác minh **issuer**, chữ ký và thuật toán được phép nếu token là JWT; hoặc gọi **introspection** tới AS tin cậy nếu là opaque token.
-3. Kiểm tra `aud` chứa `inventory-api`; kiểm tra `exp`, `nbf`, mục đích/loại token và trạng thái thu hồi theo policy.
-4. Kiểm tra scope **chính xác** `inventory:reserve` theo tập scope đã được chuẩn hóa và xác minh.
-5. Kiểm tra service/client identity `order-worker` có được chấp nhận cho hành động này không nếu policy yêu cầu danh sách caller riêng.
-6. Kiểm tra order, SKU, tenant, số lượng và các ràng buộc nghiệp vụ; chống xử lý lặp cho request có tác dụng ghi dữ liệu.
-7. Chỉ khi tất cả điều kiện đạt mới tạo reservation.
+1. Read a single valid `Authorization: Bearer ...` header; handle duplicate/malformed headers consistently.
+2. Verify **issuer**, signature, and permitted algorithms if the token is a JWT; or call **introspection** at a trusted AS if it is an opaque token.
+3. Verify `aud` contains `inventory-api`; verify `exp`, `nbf`, token purpose/type, and revocation status per policy.
+4. Check for the **exact** `inventory:reserve` scope in the normalized, verified scope set.
+5. Check whether the service/client identity `order-worker` is permitted for this action if policy requires a caller allowlist.
+6. Validate order, SKU, tenant, quantity, and business constraints; prevent duplicate execution on state-mutating requests.
+7. Create the reservation only when all conditions pass.
 
-### Phân biệt ba nhóm từ chối
+### Distinguishing Three Rejection Categories
 
-| Tình huống | Kết quả thường dùng | Diễn giải |
+| Situation | Typical Outcome | Interpretation |
 |---|---|---|
-| Thiếu token, token sai issuer/audience, hết hạn, không xác minh được | **401 Unauthorized** | Resource server chưa chấp nhận chứng cứ xác thực |
-| Token hợp lệ nhưng thiếu `inventory:reserve` | **403 Forbidden** | Có danh tính được xác thực nhưng quyền không đủ |
-| Token hợp lệ và có scope nhưng sai tenant/owner hoặc vượt business limit | **403** hay mã lỗi nghiệp vụ phù hợp | Phân quyền/điều kiện tài nguyên không đạt |
+| Missing token, wrong issuer/audience, expired, unverifiable | **401 Unauthorized** | Resource server has not accepted authentication proof |
+| Valid token lacking `inventory:reserve` | **403 Forbidden** | Authenticated identity lacks sufficient permissions |
+| Valid token with scope but wrong tenant/owner or exceeds business limit | **403** or appropriate business error code | Resource authorization/conditions not satisfied |
 
-Với Bearer authentication, response có thể có `WWW-Authenticate: Bearer` và thông tin lỗi giới hạn phù hợp OAuth 2.0 (RFC 6750); không đưa access token, khóa hoặc nội dung nội bộ vào thông báo lỗi.
+For Bearer authentication, responses may include `WWW-Authenticate: Bearer` with limited error details per OAuth 2.0 (RFC 6750); never include access tokens, keys, or internal details in error messages.
 
-### Kiểm tra chính xác membership
+### Exact Membership Checks
 
-Trong JWT access token theo profile RFC 9068, `scope` thường là **chuỗi phân cách bằng dấu cách**, ví dụ:
+In JWT access tokens following RFC 9068, `scope` is typically a **space-delimited string**, for example:
 
 ```json
 {
@@ -213,16 +213,16 @@ Trong JWT access token theo profile RFC 9068, `scope` thường là **chuỗi ph
 }
 ```
 
-Nếu hệ thống dùng claim `scp` dạng array hoặc claims khác, đó là convention/profile riêng; resource server phải biết đúng định dạng AS phát hành và có mapping đáng tin cậy.
+If a system uses an array `scp` claim or other claims, that is a custom convention/profile; the resource server must know the exact format emitted by the AS and have a trustworthy mapping.
 
-Tránh kiểm tra kiểu:
+Avoid checks such as:
 
 ```text
 if "reserve" in rawScopeString:
     allow()
 ```
 
-Điều kiện trên có thể khớp với scope không liên quan, chẳng hạn `inventory:reserve:preview` hoặc chuỗi chứa `reserve`. Cần parse scope theo cú pháp AS quy định và kiểm tra **phần tử chính xác** trong tập hợp:
+That condition can match unrelated scopes such as `inventory:reserve:preview` or any string containing `reserve`. Parse scopes according to the AS-defined syntax and check for **exact element membership** in the set:
 
 ```text
 required = "inventory:reserve"
@@ -230,26 +230,26 @@ granted  = {"inventory:read", "inventory:reserve"}
 allow = required in granted
 ```
 
-Scope là quyền được cấp, **không** được lấy từ request body/query/header do client tự đặt. Đừng chấp nhận `X-Scope: inventory:reserve` hoặc tham số `?scope=inventory:reserve` làm bằng chứng ủy quyền.
+Scopes are granted permissions, **never** read from client-supplied request bodies/queries/headers. Do not accept `X-Scope: inventory:reserve` or `?scope=inventory:reserve` as authorization proof.
 
-## 6. Mapping HTTP endpoint tới service action
+## 6. Mapping HTTP Endpoints to Service Actions
 
-Resource server cần policy thể hiện mỗi route/action bắt buộc scope nào. Ví dụ:
+The resource server needs a policy stating which scope each route/action requires. Example:
 
-| HTTP method + endpoint | Service action | Scope tối thiểu |
+| HTTP Method + Endpoint | Service Action | Minimum Scope |
 |---|---|---|
-| `GET /stocks/{sku}` | Đọc tồn kho | `inventory:read` |
-| `POST /reservations` | Giữ hàng | `inventory:reserve` |
-| `DELETE /reservations/{id}` | Hủy giữ hàng | `inventory:release` |
-| `PATCH /stocks/{sku}` | Điều chỉnh tồn kho | `inventory:adjust` |
-| `POST /charges` | Thu tiền | `payments:charge` |
-| `POST /refunds` | Hoàn tiền | `payments:refund` |
+| `GET /stocks/{sku}` | Read inventory | `inventory:read` |
+| `POST /reservations` | Reserve stock | `inventory:reserve` |
+| `DELETE /reservations/{id}` | Release reservation | `inventory:release` |
+| `PATCH /stocks/{sku}` | Adjust inventory | `inventory:adjust` |
+| `POST /charges` | Collect payment | `payments:charge` |
+| `POST /refunds` | Refund payment | `payments:refund` |
 
-**HTTP method là tín hiệu, không phải policy duy nhất.** Một endpoint `POST /orders/{id}/cancel` có thể yêu cầu quyền khác `POST /orders`; một `GET /export` có thể đọc dữ liệu nhạy cảm hơn `GET /summary`. API có thể thực thi action nội bộ không khớp trực tiếp với tên route; backend phải kiểm tra đúng business action.
+**HTTP method is a signal, not the entire policy.** `POST /orders/{id}/cancel` can require different permissions than `POST /orders`; `GET /export` can expose far more sensitive data than `GET /summary`. An API may execute internal actions that do not map 1:1 to route names; the backend must validate the actual business action.
 
-Các policy theo path cần xử lý path normalization, percent-encoding, route precedence và endpoint đặc biệt. Nếu một bộ lọc áp dụng `inventory:read` cho toàn bộ `/inventory/**`, request ghi dữ liệu có thể đi qua với scope chỉ đọc.
+Path-based policies must account for path normalization, percent-encoding, route precedence, and special endpoints. If a filter applies `inventory:read` to all `/inventory/**` paths, a write request could slip through with a read-only scope.
 
-### Cấu hình policy minh họa
+### Illustrative Policy Configuration
 
 ```yaml
 resourceServers:
@@ -287,13 +287,13 @@ resourceServers:
         allowedClients: [refund-worker]
 ```
 
-Đây là schema **minh họa**, không phải cấu hình mặc định của Spring Security, Kong, Envoy hoặc một sản phẩm khác. Các điều kiện `allowedClients` chỉ dùng sau khi đã xác minh danh tính client từ token hoặc ngữ cảnh AS tin cậy. Việc check scope, audience và caller identity ở gateway có thể giảm tải, nhưng resource server vẫn cần bảo vệ tài nguyên theo mô hình tin cậy của hệ thống.
+This is an **illustrative** schema, not a default configuration for Spring Security, Kong, Envoy, or another product. `allowedClients` conditions are valid only after extracting verified client identity from a trusted token or AS context. Checking scope, audience, and caller identity at the gateway can offload work, yet the resource server must still protect its resources according to the system trust model.
 
-## 7. Ví dụ Java với Spring Security Resource Server
+## 7. Java Example with Spring Security Resource Server
 
-Spring Security có thể map chuỗi `scope`/`scp` đã xác minh thành authorities dạng `SCOPE_<scope>` theo cơ chế converter được cấu hình. Với OAuth 2.0 Resource Server, endpoint có thể yêu cầu authority tương ứng.
+Spring Security can map verified `scope`/`scp` claims to authorities formatted as `SCOPE_<scope>` per the configured converter. With OAuth 2.0 Resource Server, endpoints can require the matching authority.
 
-Ví dụ Spring Boot/Spring Security dùng **Servlet SecurityFilterChain**:
+Spring Boot/Spring Security example using **Servlet SecurityFilterChain**:
 
 ```java
 @Configuration
@@ -319,13 +319,13 @@ public class InventorySecurityConfig {
 }
 ```
 
-Ví dụ chỉ thể hiện **mapping scope cho endpoint**. Ứng dụng thực tế phải thêm dependencies và import tương ứng; cấu hình `JwtDecoder` với trusted issuer, bộ khóa/chữ ký và **audience validator phù hợp `inventory-api`**, chính sách CSRF cho API dạng machine-to-machine và những endpoint public cần thiết. `oauth2ResourceServer().jwt()` không nên được hiểu là đã tự thực thi toàn bộ policy audience/caller/tenant của hệ thống.
+This example only shows **scope mapping per endpoint**. A real application must add appropriate dependencies and imports; configure `JwtDecoder` with a trusted issuer, key set/signatures, and an **audience validator matching `inventory-api`**, CSRF policy suited to machine-to-machine APIs, and any needed public endpoints. `oauth2ResourceServer().jwt()` must not be assumed to automatically enforce all audience/caller/tenant policies of the system.
 
-Ví dụ một điểm kiểm tra nghiệp vụ trong service layer (giả mã Java):
+Example business check in the service layer (Java pseudocode):
 
 ```java
 public Reservation reserve(AuthenticatedService caller, ReserveCommand cmd) {
-    // Lớp filter đã xác thực token và scope inventory:reserve.
+    // Filter layer already validated the token and inventory:reserve scope.
     requireAllowedClient(caller.clientId(), "order-worker");
     requireTenantAccess(caller, cmd.tenantId());
     requireValidOrder(cmd.orderId(), cmd.tenantId());
@@ -334,21 +334,21 @@ public Reservation reserve(AuthenticatedService caller, ReserveCommand cmd) {
 }
 ```
 
-Đây không phải các API Spring có sẵn. Các hàm `require...` là điểm policy do ứng dụng triển khai, phải dựa vào **caller identity đã được xác minh**, không lấy `clientId` hoặc `tenantId` do client tùy ý khai. Nếu yêu cầu nhiều scope, xác định rõ điều kiện **AND** hay **OR**; không áp dụng `hasAnyAuthority` khi hành động đòi đồng thời hai quyền.
+These are not built-in Spring APIs. The `require...` methods are application-implemented policy points that must rely on **verified caller identity**, never taking `clientId` or `tenantId` arbitrarily declared by the client. When multiple scopes are required, distinguish **AND** vs. **OR** explicitly; never use `hasAnyAuthority` when an action demands both permissions simultaneously.
 
-## 8. Service-to-service nhiều hop và on-behalf-of
+## 8. Multi-Hop Service-to-Service and On-Behalf-Of
 
-Luồng nghiệp vụ có thể là:
+A business flow might look like:
 
 ```text
 frontend -> api-gateway -> order-service -> inventory-service -> payment-service
 ```
 
-Hai trường hợp có ý nghĩa khác nhau:
+Two cases have distinct meanings:
 
-**Service gọi bằng danh tính của chính nó.** `order-service` dùng `client_credentials` lấy token cho `inventory-api` với `inventory:reserve`. Resource server ghi nhận hành động do `order-worker` thực hiện. Nếu nghiệp vụ cần biết người dùng nào khởi tạo đơn, định danh người dùng phải đến từ một ngữ cảnh ủy quyền được kiểm chứng, không phải chỉ là giá trị header tự khai báo.
+**Service calling under its own identity.** `order-service` uses `client_credentials` to obtain a token for `inventory-api` with `inventory:reserve`. The resource server records the action as performed by `order-worker`. If business logic needs to know which user initiated the order, the user identifier must come from a verified authorization context, not merely a self-declared header value.
 
-**Service gọi thay mặt người dùng.** `order-service` nhận token người dùng từ gateway rồi cần gọi `payment-service`. Token đầu vào có thể dành cho `order-api`, không dành cho `payments-api`. Trong hệ thống hỗ trợ **OAuth 2.0 Token Exchange (RFC 8693)** hoặc một cơ chế delegation phù hợp, service có thể xin AS cấp token mới hướng tới `payments-api`, với scope cần thiết và ngữ cảnh chủ thể/actor đã được ủy quyền.
+**Service calling on behalf of a user.** `order-service` receives a user token from the gateway and needs to call `payment-service`. The inbound token may be intended for `order-api`, not `payments-api`. In a system supporting **OAuth 2.0 Token Exchange (RFC 8693)** or a suitable delegation mechanism, the service can ask the AS to issue a new token targeting `payments-api` with the needed scope and authorized subject/actor context.
 
 ```mermaid
 sequenceDiagram
@@ -357,23 +357,23 @@ sequenceDiagram
     participant O as order-service
     participant A as Authorization Server
     participant P as payments-api
-    C->>O: Access token dành cho order-api
-    O->>A: Đổi token theo policy ủy quyền
+    C->>O: Access token intended for order-api
+    O->>A: Exchange token per authorization policy
     A-->>O: T2: aud=payments-api, scope=payments:charge
     O->>P: POST /charges + Bearer T2
-    Note over P: Kiểm tra issuer, audience, scope, actor/user policy
-    P-->>O: Kết quả hoặc từ chối
+    Note over P: Verify issuer, audience, scope, actor/user policy
+    P-->>O: Result or denial
 ```
 
-**Không chuyển nguyên token của `order-api` sang `payments-api` rồi yêu cầu backend bỏ kiểm tra `aud`.** Token relay chỉ phù hợp khi token thực sự được cấp cho service đích và cơ chế sender constraint được hỗ trợ trên hop nhận.
+**Never forward `order-api`'s token verbatim to `payments-api` and ask the backend to skip `aud` validation.** Token relay is appropriate only when the token was actually issued for the target service and sender-constraint mechanisms are supported on the receiving hop.
 
-Nếu dùng cơ chế truyền identity context (chẳng hạn header nội bộ), backend phải chỉ tin gateway/service đã xác thực, kết nối được bảo vệ và ngữ cảnh có nguồn gốc có thể kiểm chứng; tất cả header cùng tên do client gửi phải bị loại bỏ/ghi đè. Scope từ token người dùng không tự cấp cho service thêm quyền máy, và scope của client credentials không tự biến một thao tác thành hành động đã được người dùng đồng ý.
+If using an internal identity-context propagation mechanism (such as internal headers), the backend must trust only authenticated gateways/services over protected connections with verifiable context provenance; all client-supplied headers of the same name must be stripped/overwritten. Scopes from a user token do not automatically grant machine permissions to a service, and client-credentials scopes do not turn an operation into a user-consented action.
 
-## 9. Principle of least privilege trong vòng đời token
+## 9. Principle of Least Privilege in the Token Lifecycle
 
-### 9.1. Xin quyền tối thiểu
+### 9.1. Requesting Minimal Permissions
 
-Service nên xin đúng phạm vi cho tác vụ, ví dụ:
+Services should request only the scope needed for the task, for example:
 
 ```text
 T_inventory: aud=inventory-api
@@ -383,74 +383,74 @@ T_payment:   aud=payments-api
              scope=payments:charge
 ```
 
-Không phát một token cho `order-service` chứa tất cả scope của hệ thống chỉ để giảm số lần gọi AS. Token có nhiều scope và nhiều audience khiến một điểm rò rỉ gây ảnh hưởng trên nhiều resource server.
+Do not issue a single token to `order-service` containing every scope in the system just to reduce AS calls. Tokens carrying broad scopes and multiple audiences widen the impact of a single leak across multiple resource servers.
 
-Nếu AS phát hành một token mang nhiều scope cho cùng resource server, backend vẫn phải kiểm tra chính xác scope theo action. Nếu client chỉ được cấp `inventory:reserve`, nó không được tự thêm scope `inventory:adjust` vào token bằng cách sửa payload JWT: chữ ký sẽ sai, và một token do client tự ký không được xem là từ AS tin cậy.
+Even if the AS issues a token carrying multiple scopes for the same resource server, the backend must still check the exact scope per action. If a client was granted only `inventory:reserve`, it cannot add `inventory:adjust` to the token by editing the JWT payload: the signature will fail, and a client self-signed token is not treated as coming from the trusted AS.
 
-### 9.2. Access token lifetime, refresh và thu hồi
+### 9.2. Access Token Lifetime, Refresh, and Revocation
 
-- **Access token** có thời hạn được AS ấn định. JWT thường được xác minh qua `exp`/`nbf` và các claims; opaque token qua introspection hoặc cơ chế AS hỗ trợ. Gateway/backend không được chấp nhận token đã hết hạn vì cache kết quả cũ.
-- **Client Credentials** thường trả access token; không nên **mặc định** sẽ có refresh token. Service có thể xác thực lại bằng client credential được bảo vệ để xin access token mới. Xử lý dựa trên phản hồi và chính sách AS thực tế.
-- **Refresh token**, nếu có ở luồng thích hợp, chỉ được dùng với AS, không relay tới resource server. Cần quản lý rotation, thu hồi và bảo vệ token ở trạng thái lưu.
-- **Revocation** có thể không được resource server JWT kiểm tra offline nhận biết ngay. Nếu scope bị thu hồi hoặc client bị vô hiệu, token cũ có thể còn được chấp nhận cho tới `exp` trừ khi có denylist, trạng thái session/client hoặc introspection được tích hợp.
-- **Cache token/introspection** phải giới hạn bởi expiry và ngân sách chậm thu hồi; cache `active=true` không được dùng vô hạn. Mỗi request vẫn cần kiểm tra route/action, audience và các điều kiện không được cache.
+- **Access tokens** have lifetimes set by the AS. JWTs are typically validated via `exp`/`nbf` and claims; opaque tokens via introspection or an AS-supported mechanism. Gateways/backends must never accept expired tokens due to stale cached results.
+- **Client Credentials** normally returns an access token; **do not assume** a refresh token will be provided. Services can re-authenticate using protected client credentials to obtain a new access token. Handle based on actual AS responses and policies.
+- **Refresh tokens**, when present in appropriate flows, are used only with the AS and never relayed to resource servers. Manage rotation, revocation, and protection at rest.
+- **Revocation** may not be immediately visible to resource servers validating JWTs offline. If a scope is revoked or a client is disabled, old tokens may remain accepted until `exp` unless denylists, session/client state checks, or introspection are integrated.
+- **Token/introspection caches** must be bounded by expiry and acceptable revocation lag; `active=true` caches must never be valid indefinitely. Every request still requires route/action, audience, and non-cacheable condition checks.
 
-### 9.3. Phòng chống đánh cắp và replay
+### 9.3. Preventing Theft and Replay
 
-Bearer access token có thể bị kẻ cầm được token dùng lại, kể cả khi scope hẹp. Thực hành bảo vệ:
+Bearer access tokens can be reused by anyone holding the token, even when scopes are narrow. Defensive practices:
 
-1. Dùng TLS trên các hop và xác thực endpoint nội bộ; mTLS thích hợp để bảo vệ kênh và danh tính service.
-2. Lưu client secret/private key và token trong secret manager hoặc kho bảo vệ; không hardcode vào image, file cấu hình công khai hay log.
-3. Không đưa token vào URL, query string, tracing span, metrics label, exception hoặc response body lỗi.
-4. Có thể dùng **sender-constrained access token** như mTLS-bound token hoặc DPoP. Khi đó backend còn phải kiểm tra bằng chứng sở hữu khóa đúng với token; relay chuỗi token đơn thuần có thể không đủ.
-5. Với action thay đổi dữ liệu hoặc tài chính, thêm **idempotency key**, unique constraint hoặc transaction logic phù hợp. Scope không bảo vệ hệ thống khỏi thực thi hai lần khi request bị retry/replay.
-6. Giới hạn route, upstream và host nhận token. Không forward access token tới URL do client tự cung cấp hoặc redirect ngoài allowlist.
-7. Giám sát hành động bất thường theo **service identity + audience + action**, không cần thu thập nguyên token.
+1. Use TLS across hops and authenticate internal endpoints; mTLS is suited to protecting channels and service identities.
+2. Store client secrets/private keys and tokens in a secret manager or secure store; never hardcode in images, public configs, or logs.
+3. Never place tokens in URLs, query strings, tracing spans, metric labels, exceptions, or error response bodies.
+4. Consider **sender-constrained access tokens** such as mTLS-bound tokens or DPoP. The backend must then verify proof of key possession matching the token; merely relaying the token string may not suffice.
+5. For state-mutating or financial actions, add **idempotency keys**, unique constraints, or appropriate transaction logic. Scopes do not protect against duplicate execution when requests are retried/replayed.
+6. Constrain routes, upstreams, and hosts that may receive tokens. Never forward access tokens to client-supplied URLs or non-allowlisted redirects.
+7. Monitor anomalies by **service identity + audience + action** without collecting raw tokens.
 
-## 10. Sai lầm thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Sai lầm | Tác động | Cách xử lý |
+| Mistake | Impact | Mitigation |
 |---|---|---|
-| Service nào cũng dùng `admin` | Một service bị xâm nhập có quyền quá rộng | Scope theo domain/action, allowlist caller và cấp tối thiểu |
-| Chỉ kiểm tra chữ ký JWT, không kiểm tra `aud` | Token dành cho API A bị dùng ở API B | Gắn audience cụ thể cho mỗi resource server |
-| Chỉ kiểm tra `scope` ở gateway | Request vào backend qua đường khác bỏ qua quyền | Backend xác minh token/ngữ cảnh và quyền nghiệp vụ |
-| Dùng phép `contains("write")` trên scope string | Scope gần giống bị nhận nhầm | Parse tập scope và so khớp chính xác |
-| `inventory:reserve` cho phép mọi kho của mọi tenant | Vượt ranh giới dữ liệu | Backend kiểm tra tenant/resource ownership |
-| `order-service` dùng token `payments:charge` để hoàn tiền | Quyền charge bị suy diễn thành quyền refund | Scope `payments:refund` riêng và policy phê duyệt |
-| Tin `X-Client-Id` client gửi | Giả mạo service identity | Chỉ dùng claims đã xác minh hoặc kênh service identity tin cậy |
-| Dùng ID token OIDC để gọi API | Sai mục đích token | Resource server chỉ chấp nhận access token phù hợp |
-| Gửi refresh token qua `Authorization` tới backend | Lộ credential làm mới token | Refresh chỉ với AS theo grant phù hợp |
-| Relay token của user dành cho `order-api` tới `payments-api` | Dùng sai audience | Token exchange hoặc thiết kế audience/ủy quyền hợp lệ |
-| Cache `ALLOW` theo `sub` rồi dùng cho mọi action | Quyền từ request này áp dụng sai request khác | Cache theo validation context, kiểm tra action/resource mỗi lần |
-| JWT đã ký vẫn được dùng sau khi tước scope | Quyền cũ còn hiệu lực cho tới expiry nếu không có thu hồi | TTL hợp lý, revocation policy, introspection/denylist khi cần |
-| Service dùng access token trong log và URL | Rò rỉ token, bị sử dụng lại | Chỉ truyền header Bearer qua TLS, redaction và secret protection |
+| Every service uses `admin` | One compromised service gains overly broad privileges | Domain/action-based scopes, caller allowlists, and least-privilege issuance |
+| Checking JWT signature only without checking `aud` | Token meant for API A gets used at API B | Bind specific audience per resource server |
+| Checking `scope` only at the gateway | Requests reaching the backend via other paths bypass permissions | Backend validates token/context and business permissions |
+| Using `contains("write")` on the scope string | Similar-looking scopes match mistakenly | Parse scope set and perform exact matching |
+| `inventory:reserve` permits all warehouses across all tenants | Data boundary breach | Backend checks tenant/resource ownership |
+| `order-service` uses a `payments:charge` token to refund | Charge permission inferred as refund permission | Separate `payments:refund` scope + approval policy |
+| Trusting client-supplied `X-Client-Id` | Service identity spoofing | Trust only verified claims or authenticated service identity channels |
+| Using an OIDC ID token to call APIs | Wrong token purpose | Resource server accepts only proper access tokens |
+| Sending a refresh token via `Authorization` to a backend | Exposes token-renewal credential | Refresh only with the AS under the appropriate grant |
+| Relaying a user token meant for `order-api` to `payments-api` | Wrong audience usage | Token exchange or valid audience/delegation design |
+| Caching `ALLOW` by `sub` and reusing for every action | Permission from one request misapplied to another | Cache by validation context; check action/resource per request |
+| Signed JWT remains usable after scope revocation | Old permissions remain valid until expiry without revocation controls | Reasonable TTLs, revocation policies, introspection/denylists where needed |
+| Services put access tokens in logs and URLs | Token leakage and reuse | Send only via Bearer header over TLS; redact and protect secrets |
 
-## 11. Kiểm thử quyền theo service action
+## 11. Testing Permissions per Service Action
 
-Đối với `inventory-api`, tạo bộ token thử nghiệm từ AS tin cậy:
+For `inventory-api`, build a test suite of tokens issued by a trusted AS:
 
-| Ca thử | Token / yêu cầu | Kết quả mong đợi |
+| Test Case | Token / Request | Expected Result |
 |---|---|---|
-| **Đúng action** | `aud=inventory-api`, `scope=inventory:reserve`, `POST /reservations` | Qua xác thực/scope; chỉ thực thi nếu tenant/order/stock hợp lệ |
-| **Thiếu action** | `scope=inventory:read`, `POST /reservations` | 403, không tạo reservation |
-| **Scope cùng tiền tố** | `scope=inventory:reserve:preview`, `POST /reservations` | 403 nếu không có scope chính xác `inventory:reserve` |
-| **Sai audience** | `aud=payments-api`, `scope=inventory:reserve` | 401 tại inventory-api |
-| **Sai issuer** | Token do AS không tin cậy phát hành | 401, không nạp khóa do token chọn |
-| **JWT hết hạn** | `exp` đã qua | 401 kể cả khi cache JWKS còn hiệu lực |
-| **Opaque đã thu hồi** | Introspection `active=false` | 401; cache trạng thái thu hồi theo chính sách |
-| **Sai caller** | Scope hợp lệ nhưng `client_id=other-worker` không nằm trong allowlist | Từ chối theo policy, không thực thi |
-| **Cross-tenant** | Token hợp lệ, `orderId` thuộc tenant khác | Backend từ chối trước khi ghi dữ liệu |
-| **Sai HTTP method** | `inventory:read` dùng `PATCH /stocks/sku-7` | 403, không thay đổi số lượng |
-| **Replay cùng command** | Gửi lại cùng yêu cầu charge/reservation | Không tạo tác dụng phụ trùng khi idempotency policy áp dụng |
-| **Sender constraint thiếu proof** | Access token DPoP/mTLS-bound thiếu bằng chứng đúng | Từ chối theo profile |
-| **Gateway bypass** | Gọi thẳng backend không đi qua gateway | Backend vẫn yêu cầu authn/authz |
-| **AS mất kết nối** | Opaque token chưa có trạng thái hợp lệ | Fail closed, không âm thầm cho qua |
+| **Correct action** | `aud=inventory-api`, `scope=inventory:reserve`, `POST /reservations` | Passes authn/scope checks; executes only if tenant/order/stock are valid |
+| **Missing action** | `scope=inventory:read`, `POST /reservations` | 403, no reservation created |
+| **Same-prefix scope** | `scope=inventory:reserve:preview`, `POST /reservations` | 403 unless exact `inventory:reserve` scope is present |
+| **Wrong audience** | `aud=payments-api`, `scope=inventory:reserve` | 401 at `inventory-api` |
+| **Wrong issuer** | Token issued by untrusted AS | 401; never load keys chosen by the token |
+| **Expired JWT** | `exp` elapsed | 401 even if JWKS cache still holds the key |
+| **Revoked opaque token** | Introspection `active=false` | 401; cache revocation state per policy |
+| **Wrong caller** | Valid scope but `client_id=other-worker` not in allowlist | Rejected per policy; not executed |
+| **Cross-tenant** | Valid token, `orderId` belongs to another tenant | Backend rejects before writing data |
+| **Wrong HTTP method** | `inventory:read` used on `PATCH /stocks/sku-7` | 403, stock count unchanged |
+| **Replay same command** | Resend identical charge/reservation request | No duplicate side effects when idempotency policy applies |
+| **Sender constraint missing proof** | DPoP/mTLS-bound access token lacks valid proof | Rejected per profile |
+| **Gateway bypass** | Call backend directly skipping gateway | Backend still enforces authn/authz |
+| **AS disconnected** | Opaque token lacks valid cached state | Fail closed; never silently allow |
 
-Kiểm tra thêm việc xoay khóa JWKS, clock skew, encoded path, route precedence, token thiếu/nhân đôi header `Authorization`, nhiều gateway instance và sự thay đổi quyền của service khi token đã phát hành.
+Also test JWKS key rotation, clock skew, encoded paths, route precedence, missing/duplicate `Authorization` headers, multiple gateway instances, and permission changes for a service after tokens have already been issued.
 
-### Câu hỏi suy luận
+### Reasoning Exercises
 
-`order-worker` có access token JWT hợp lệ về chữ ký và thời hạn:
+`order-worker` holds a JWT access token with a valid signature and lifetime:
 
 ```json
 {
@@ -461,31 +461,31 @@ Kiểm tra thêm việc xoay khóa JWKS, clock skew, encoded path, route precede
 }
 ```
 
-**Tình huống A:** service gửi `POST /reservations` để giữ hàng trong kho được phép. Nếu đầy đủ claims/thời hạn khác đã hợp lệ và rule kiểm tra `inventory:reserve` đạt, backend **có thể** thực thi sau khi kiểm tra nghiệp vụ, tenant và idempotency.
+**Scenario A:** The service sends `POST /reservations` to reserve stock in a permitted warehouse. Provided all other claims/lifetimes are valid and the `inventory:reserve` rule passes, the backend **can** execute after checking business logic, tenant, and idempotency.
 
-**Tình huống B:** cùng token gửi `PATCH /stocks/sku-7`. Backend phải **từ chối** vì thiếu `inventory:adjust`, dù token có `inventory:reserve` và `inventory:read`.
+**Scenario B:** The same token is sent to `PATCH /stocks/sku-7`. The backend must **reject** because `inventory:adjust` is missing, even though the token carries `inventory:reserve` and `inventory:read`.
 
-**Tình huống C:** cùng token gửi `POST /charges` đến `payments-api`. Backend phải **từ chối** vì token không dành cho `payments-api` và cũng không có `payments:charge`. Không thể giải quyết bằng việc cho một API khác “tin mọi JWT cùng issuer”.
+**Scenario C:** The same token is sent to `POST /charges` on `payments-api`. The backend must **reject** because the token is not intended for `payments-api` and lacks `payments:charge`. You cannot resolve this by letting another API “trust any JWT from the same issuer”.
 
-**Tình huống D:** token còn `inventory:reserve` nhưng client `order-worker` bị cấm sử dụng quyền này tại AS sau khi token phát hành. Hệ thống chỉ xác minh JWT offline có thể chưa nhận biết ngay. Cần xác định chính sách lifetime, revocation/introspection/denylist hoặc kiểm tra trạng thái quyền bổ sung theo mức độ rủi ro.
+**Scenario D:** The token still carries `inventory:reserve`, yet `order-worker` was stripped of that permission at the AS after issuance. A system validating JWTs solely offline may not notice immediately. You need policies for token lifetime, revocation/introspection/denylists, or additional permission-state checks proportional to risk.
 
-## 12. Checklist đưa vào vận hành
+## 12. Production Operations Checklist
 
-- Scope được đặt tên nhất quán theo **hành động nghiệp vụ** và có bảng owner/allowed caller/API/route cụ thể.
-- AS cấp token dựa trên client identity, grant và policy; scope yêu cầu không được tự động xem là scope đã được cấp.
-- Mỗi resource server xác minh **issuer, audience, chữ ký/introspection, expiry, token type, scope** và các ràng buộc sender constraint khi áp dụng.
-- Backend kiểm tra **tenant, owner, resource ID, số tiền, trạng thái và ràng buộc nghiệp vụ** trước khi thực thi action.
-- Các request service-to-service có access token audience hẹp; multi-hop/user delegation có mô hình ủy quyền và token exchange phù hợp nếu cần.
-- Không dùng ID token hoặc refresh token gọi API; không tự suy diễn user identity từ client-credentials token.
-- Token/credential được bảo vệ lúc lưu và truyền; TTL, cache, refresh, thu hồi và key rotation có quy tắc rõ.
-- Có kiểm thử scope thiếu, scope gần giống, sai audience, sai client, token bị thu hồi, lối vào backend trực tiếp, replay và lỗi hệ thống danh tính.
-- Monitoring phản ánh **client → API → action → kết quả**, nhưng không tiết lộ token và dữ liệu nhạy cảm.
+- Scopes are consistently named by **business action** with explicit tables of owners, allowed callers, APIs, and routes.
+- The AS issues tokens based on client identity, grants, and policies; requested scopes are never treated as automatically granted.
+- Every resource server verifies **issuer, audience, signature/introspection, expiry, token type, scope**, and sender-constraint bindings where applicable.
+- Backends validate **tenant, owner, resource ID, amount, state, and business constraints** before executing actions.
+- Service-to-service requests carry narrow-audience access tokens; multi-hop/user delegation uses proper authorization and token exchange models where needed.
+- Never use ID tokens or refresh tokens to call APIs; never infer user identity from client-credentials tokens.
+- Tokens/credentials are protected at rest and in transit; TTL, caching, refresh, revocation, and key rotation follow clear rules.
+- Automated tests cover missing scopes, lookalike scopes, wrong audiences, wrong clients, revoked tokens, direct backend access, replay, and identity system failures.
+- Monitoring reflects **client -> API -> action -> outcome** without exposing tokens or sensitive data.
 
-**Tư duy cốt lõi:** *service identity cho biết ai đang gọi; audience giới hạn token dùng ở đâu; scope nói token cho phép yêu cầu hành động nào; resource authorization quyết định hành động đó có hợp lệ với dữ liệu cụ thể hay không.* Scope theo service action hiệu quả khi cả bốn lớp được kiểm tra nhất quán trong toàn bộ vòng đời access token.
+**Core mindset:** *service identity tells who is calling; audience restricts where the token may be used; scope states which actions the token may request; resource authorization decides whether that action is valid on the specific data.* Scopes per service action are effective when all four layers are consistently enforced throughout the access token lifecycle.
 
-### Tiêu chuẩn tham khảo
+### Standard References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749) (định nghĩa scope và `client_credentials`)
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749) (definition of scope and `client_credentials`)
 - [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750)
 - [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662)
 - [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693)

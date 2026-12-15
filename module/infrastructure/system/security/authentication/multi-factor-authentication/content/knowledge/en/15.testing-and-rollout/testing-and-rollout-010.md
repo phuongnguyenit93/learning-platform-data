@@ -1,30 +1,30 @@
-# Kiểm thử đường đăng ký, thay phương tiện và khôi phục bị chiếm dụng
+# Testing Compromised Enrollment, Factor Replacement, and Recovery Paths
 
-## 1. Vì sao vòng đời yếu tố có thể là cửa hậu
+## 1. Why the Factor Lifecycle Can Become a Backdoor
 
-Một hệ thống có thể yêu cầu passkey hoặc TOTP mạnh khi đăng nhập, nhưng lại cho phép thêm điện thoại mới chỉ bằng mật khẩu, đổi số liên lạc từ một phiên cũ hoặc reset MFA qua email vừa bị kẻ tấn công chiếm quyền. Kẻ tấn công không cần phá OTP nếu có thể **thay phương tiện xác thực** hoặc đi qua quy trình recovery yếu hơn. Vì vậy kiểm thử MFA phải bao phủ cả vòng đời, không chỉ màn hình nhập mã.
+A system may require a strong passkey or TOTP at login, yet allow adding a new phone using only a password, changing a contact number from an old session, or resetting MFA through an email account an attacker just compromised. An attacker does not need to break an OTP if they can **replace the authentication factor** or go through a weaker recovery workflow. Therefore, MFA testing must cover the entire lifecycle, not merely the code-entry screen.
 
-Bài này tập trung kiểm thử các hành động: đăng ký lần đầu, thêm factor, xác nhận sở hữu, đổi/thu hồi factor, xóa factor cuối, mất thiết bị, khôi phục tài khoản, hỗ trợ nhân viên, trusted device và thông báo sau thay đổi. Tất cả thực hiện trong môi trường thử nghiệm với danh tính giả hoặc được ủy quyền.
+This lesson focuses on testing: initial enrollment, adding factors, proof of possession, changing/revoking factors, removing the last factor, lost devices, account recovery, staff assistance, trusted devices, and post-change notifications. All tests are conducted in a test environment using synthetic or authorized identities.
 
-## 2. Chuỗi tin cậy và các bất biến
+## 2. Trust Chain and Invariants
 
-Một phương tiện mới chỉ được gắn với đúng user/tenant khi quy trình chứng minh danh tính và chính sách được thỏa. **Enrollment secret** như TOTP seed/QR phải được bảo vệ trong suốt tạo, hiển thị, xác nhận và lưu trữ. Đăng ký “pending” không được coi là factor đang hoạt động cho tới khi người dùng chứng minh sở hữu phương tiện mới.
+A new factor must bind to the exact user/tenant only when identity verification and policy requirements are satisfied. **Enrollment secrets** such as TOTP seeds/QR codes must be protected throughout generation, display, confirmation, and storage. A "pending" enrollment must never count as an active factor until the user proves possession of the new factor.
 
-Khi thay hoặc xóa phương tiện, session hiện tại có thể cần step-up bằng factor mạnh còn hợp lệ; chính sách phải xử lý trường hợp mất hoàn toàn factor qua quy trình phục hồi riêng. Thay đổi quyền truy cập phải phát sinh audit, notification ngoài kênh bị ảnh hưởng khi hợp lý và cơ chế phát hiện thay đổi bất thường.
+When changing or removing a factor, the current session may require step-up with an existing strong factor; policy must address complete factor loss through a dedicated recovery workflow. Access-control changes must emit audit events, out-of-band notifications to affected channels where appropriate, and anomaly detection triggers.
 
-Bất biến:
-- Không ai thêm hoặc đổi factor cho tài khoản B chỉ bằng sửa userId/tenantId trong API.
-- Không dùng lại enrollment challenge/QR hoặc OTP đã consumed.
-- Không lấy session chỉ có password để xóa mọi yêu cầu MFA nếu policy đòi step-up.
-- Không biến sự hiện diện của email hoặc SMS thành bằng chứng nhận dạng đủ cho mọi hoàn cảnh rủi ro cao.
-- Không dùng recovery code đã sử dụng hoặc đã thu hồi.
-- Không có cửa hỗ trợ “bỏ MFA” không cần phê duyệt/audit.
+Invariants:
+- Nobody can add or change factors for account B simply by altering `userId`/`tenantId` in the API.
+- Already-consumed enrollment challenges/QR codes or OTPs cannot be reused.
+- A password-only session cannot remove all MFA requirements when policy mandates step-up.
+- Having access to email or SMS does not become sufficient identity proof for every high-risk context.
+- Already-used or revoked recovery codes cannot be used.
+- No support backdoor allows "skipping MFA" without approval/auditing.
 
-## 3. Mô hình trạng thái cần kiểm thử
+## 3. State Model to Test
 
-Một factor có thể ở các trạng thái: NEW → PENDING_CONFIRMATION → ACTIVE → SUSPENDED/REVOKED. Recovery request có thể ở trạng thái REQUESTED → VERIFYING → APPROVED/DENIED → COMPLETED/EXPIRED. Định nghĩa rõ ai có quyền chuyển trạng thái và dữ liệu nào xác minh chuyển trạng thái.
+A factor may take states: NEW -> PENDING_CONFIRMATION -> ACTIVE -> SUSPENDED/REVOKED. A recovery request may take states: REQUESTED -> VERIFYING -> APPROVED/DENIED -> COMPLETED/EXPIRED. Clearly define who is authorized to trigger each state transition and which evidence validates the transition.
 
-Ví dụ logic hành động nhạy cảm:
+Example sensitive-action logic:
 
 ~~~text
 requestFactorChange(actor, targetAccount, newFactor):
@@ -37,63 +37,63 @@ requestFactorChange(actor, targetAccount, newFactor):
     activate only after all required checks and approvals
 ~~~
 
-Đây là pseudocode khái niệm; một số quy trình recovery được vận hành bởi nhân viên, cần xác minh theo thủ tục và phân tách vai trò. Không mặc định recovery agent có quyền không giới hạn.
+This is conceptual pseudocode; some recovery procedures are staff-operated and require procedural verification and separation of duties. Never assume recovery agents hold unlimited privileges.
 
-## 4. Ma trận kiểm thử chiếm dụng đường đăng ký
+## 4. Enrollment Hijacking Test Matrix
 
-| ID | Tình huống thử trong lab | Kết quả mong đợi |
+| ID | Lab test scenario | Expected result |
 | --- | --- | --- |
-| E01 | Password đúng, chưa có MFA, đăng ký phương tiện đầu tiên | Bắt đầu flow xác minh danh tính/enrollment đúng chính sách |
-| E02 | Truy cập QR seed qua phiên khác | Không lộ secret hoặc gán nhầm tài khoản |
-| E03 | TOTP seed ở trạng thái pending nhưng chưa xác nhận | Không dùng để đăng nhập trước khi ACTIVE |
-| E04 | Gửi mã xác nhận enrollment đã hết hạn | Từ chối, không kích hoạt |
-| E05 | Đổi userId/tenantId trong API add-factor | Không gắn factor vào chủ thể khác |
-| E06 | Session password-only cố xóa factor cuối | Từ chối nếu thiếu step-up/recovery đủ mạnh |
-| E07 | Yếu tố cũ bị revoke, thử đăng nhập lại | Bị từ chối kể cả cache replica chưa cập nhật |
-| E08 | Recovery code dùng hai lần song song | Chỉ một lần tiêu thụ hợp lệ |
-| E09 | Người dùng đổi số sau nghi ngờ SIM swap | Có policy ngăn đổi tự động qua chính số vừa đổi |
-| E10 | Help desk reset yếu tố không qua chứng cứ | Bị chặn/audit/approval theo quyền và policy |
-| E11 | Thông báo thay factor bị trì hoãn | Đến đúng kênh đã xác định, không lộ secret |
-| E12 | Tấn công đổi factor trong phiên bị cướp cookie | Yêu cầu step-up đúng mức bảo đảm và rủi ro |
+| E01 | Valid password, no MFA yet, enrolling first factor | Starts identity verification/enrollment flow per policy |
+| E02 | Access QR seed from another session | Does not expose secret or bind to the wrong account |
+| E03 | TOTP seed in pending state before confirmation | Cannot be used to sign in before ACTIVE |
+| E04 | Submit expired enrollment confirmation code | Rejected, not activated |
+| E05 | Alter `userId`/`tenantId` in add-factor API | Does not bind factor to another subject |
+| E06 | Password-only session tries to delete last factor | Rejected when lacking sufficient step-up/recovery |
+| E07 | Old factor revoked, attempt to log in again | Rejected even if replica cache is stale |
+| E08 | Recovery code used concurrently twice | Only one consumption succeeds |
+| E09 | User changes phone number after suspected SIM swap | Policy prevents auto-changing via the newly changed number itself |
+| E10 | Help desk resets factor without evidence | Blocked/audited/approval-checked per permissions and policy |
+| E11 | Factor-change notification delayed | Arrives at the defined channel without leaking secrets |
+| E12 | Attacker attempts factor swap inside a cookie-hijacked session | Enforces step-up matching assurance and risk |
 
-Tạo thêm ca kiểm thử tài khoản quản trị, người dùng mất thiết bị, thiết bị dùng chung, IdP bị gián đoạn và trường hợp ngoại lệ hết hạn.
+Add test cases for admin accounts, lost devices, shared devices, IdP outages, and expired exceptions.
 
-## 5. Kiểm thử khôi phục không làm hạ chuẩn
+## 5. Testing Recovery Without Lowering Standards
 
-Recovery thường phải xử lý trường hợp người dùng không còn factor nào. Không thể luôn yêu cầu một phương tiện đã mất, nhưng cũng không được tự cho rằng sở hữu email = chủ tài khoản. Dựng threat model cho email bị chiếm, số điện thoại bị chiếm, giấy tờ giả, nhân viên hỗ trợ bị social engineering, quyền admin quá rộng và API recovery legacy.
+Recovery often has to handle users who have zero remaining factors. You cannot always require a lost factor, yet you must not assume email ownership equals account ownership. Threat-model compromised email, compromised phone numbers, forged documents, socially engineered support staff, overly broad admin privileges, and legacy recovery APIs.
 
-Kiểm thử các lớp bảo vệ phù hợp với loại tài khoản: nhận dạng đã được thiết lập trước, nhiều chứng cứ độc lập, trì hoãn có giám sát ở tình huống rủi ro cao, thông báo kênh độc lập, phê duyệt hai người và thời hạn cho recovery token. Mỗi lớp bảo vệ phải có tiêu chí rõ ràng; tránh thêm thủ tục hình thức gây khó cho người có nhu cầu trợ năng nhưng không tăng bảo đảm.
+Test protective layers suited to the account type: previously established identity proofing, multiple independent proofs, monitored waiting periods for high-risk situations, out-of-band notifications, two-person approvals, and recovery token lifetimes. Each protective layer must have clear criteria; avoid performative procedures that burden users with accessibility needs without raising assurance.
 
-Kiểm tra sau recovery: các session/token cũ có bị thu hồi theo chính sách không, factor bị mất có còn dùng được không, quyền truy cập có bị thay đổi ngoài yêu cầu không, và sự kiện có được thông báo cho chủ thể.
+Verify post-recovery state: are old sessions/tokens revoked per policy, are lost factors still usable, were permissions altered unexpectedly, and was the subject notified of the event?
 
-## 6. Tính nguyên tử và chống race condition
+## 6. Atomicity and Race Condition Prevention
 
-Các luồng thêm/xóa factor dễ có race: hai yêu cầu cùng đặt một phương tiện làm mặc định; một phiên xóa factor trong khi phiên khác dùng factor đó; hai recovery token cùng xác nhận; người dùng revoke yếu tố đúng lúc backend cache được dùng để cấp quyền.
+Factor addition/removal flows are prone to races: two requests concurrently setting a default factor; one session deleting a factor while another session uses it; two recovery tokens confirming simultaneously; a user revoking a factor right as a backend cache is consulted to grant access.
 
-Kiểm thử thực thi đồng thời các hành động trên cùng account, quan sát version/revision của factor set và outcome. Cơ chế compare-and-swap hoặc transaction phải ngăn lost update và trạng thái nửa vời. Tài khoản cần vẫn có đường truy cập hợp lệ được phê duyệt, trừ trường hợp policy yêu cầu khóa để điều tra.
+Test concurrent actions against the same account while observing factor-set versions/revisions and outcomes. Compare-and-set or transactional controls must prevent lost updates and half-completed states. Accounts should retain an approved valid access path unless policy requires locking for investigation.
 
-Không cho phép thao tác đổi phương tiện cập nhật trực tiếp trạng thái ACTIVE nếu bước xác minh sở hữu còn pending. Nếu response bị thất lạc sau commit, retry phải idempotent, không tạo thêm factor trùng không có chủ sở hữu rõ.
+Never allow factor-replacement actions to jump directly to ACTIVE while proof-of-possession remains pending. If a response is lost after commit, retries must be idempotent without creating duplicate unowned factors.
 
-## 7. Thử nghiệm qua UI, mobile, SSO và API
+## 7. Testing Across UI, Mobile, SSO, and APIs
 
-Không dừng ở việc nút “Xóa MFA” bị ẩn. Gọi API có quyền của tài khoản thử ở các trạng thái session khác nhau, bao gồm route legacy, deep link mobile, SSO admin console và các endpoint dùng bởi help desk. Tất cả phải nhất quán với policy và audit.
+Do not stop at seeing the "Remove MFA" button hidden. Call APIs with test account privileges across varying session states, including legacy routes, mobile deep links, SSO admin consoles, and help-desk endpoints. All must enforce consistent policy and auditing.
 
-Kiểm tra CSRF/anti-replay ở hành động thay factor, cookie có thuộc tính bảo vệ, session binding, token audience/scope và quyền truy cập thao tác. Với WebAuthn, thử credential ID đã thu hồi, đăng ký origin/RP không hợp lệ và trạng thái người dùng khác; với TOTP, thử QR cũ và secret sau rotate.
+Check CSRF/anti-replay protections on factor-change actions, protective cookie attributes, session binding, token audience/scope, and operation permissions. For WebAuthn, test revoked credential IDs, invalid origin/RP registrations, and differing user states; for TOTP, test old QR codes and secrets after rotation.
 
-Khi chuyển phương thức yếu sang passkey, nên hỗ trợ enrollment an toàn mà không làm người dùng bị khóa, nhưng không mở đường ép downgrade chỉ bằng tham số client.
+When migrating users from weak methods to passkeys, support safe enrollment without locking people out, while never opening a path to force downgrades via client parameters.
 
-## 8. Dấu vết và phát hiện gian lận
+## 8. Audit Trails and Fraud Detection
 
-Audit cần các sự kiện: factor_enrollment_started, factor_verified, factor_added, factor_removed, recovery_requested, recovery_approved/denied/completed, factor_revoked, support_override và phiên bị thu hồi. Log chỉ lưu loại phương thức, actor, target, tenant, ID opaque, thời điểm, quyết định, correlation ID và kết quả; không ghi TOTP seed, OTP, recovery code, mẫu sinh trắc học hay khóa riêng.
+Audits need events: `factor_enrollment_started`, `factor_verified`, `factor_added`, `factor_removed`, `recovery_requested`, `recovery_approved`/`denied`/`completed`, `factor_revoked`, `support_override`, and revoked sessions. Logs store only method type, actor, target, tenant, opaque IDs, timestamp, decision, correlation ID, and outcome; never log TOTP seeds, OTPs, recovery codes, biometric templates, or private keys.
 
-Cảnh báo khi có nhiều lần thay factor trong thời gian ngắn, thay factor ngay sau login từ thiết bị/vùng lạ, nhiều recovery request thất bại, help desk vượt quyền hoặc khóa bảo mật bị thu hồi hàng loạt. Không dùng một tín hiệu rủi ro như IP làm “yếu tố xác thực” độc lập.
+Alert on rapid successive factor changes, factor changes immediately following logins from unfamiliar devices/regions, repeated failed recovery requests, help desk privilege overreach, or mass security key revocations. Never treat a single risk signal like IP as an independent "authentication factor."
 
-## 9. Bài thực hành
+## 9. Practical Exercise
 
-1. Dựng ba tài khoản test: nhân viên, quản trị viên và người đã mất toàn bộ thiết bị. Xác định ngưỡng xác minh khi thêm, xóa và khôi phục factor cho từng loại.
-2. Tạo state machine cho TOTP enrollment và thử dùng seed PENDING để vượt đăng nhập.
-3. Thiết kế test race hai request revoke/add-factor, chứng minh không có trạng thái factor set sai.
-4. Lập bộ bằng chứng cho trường hợp help desk nhận yêu cầu đổi số điện thoại từ kẻ giả mạo.
-5. Mô phỏng user phản hồi thông báo “bạn vừa đổi phương tiện” và quy trình khóa tài khoản khi đó là thay đổi trái phép.
+1. Set up three test accounts: employee, administrator, and user who lost all devices. Define verification thresholds when adding, deleting, and recovering factors for each type.
+2. Build a state machine for TOTP enrollment and try using a PENDING seed to bypass login.
+3. Design a race test with two concurrent revoke/add-factor requests, proving no corrupt factor-set state occurs.
+4. Assemble an evidence pack for a help desk receiving a phone-number change request from an impersonator.
+5. Simulate a user responding to a "you just changed your factor" alert and the account-lockdown workflow when the change was unauthorized.
 
-**Gate PASS:** không có đường lifecycle bypass xác thực; recovery có mức xác minh theo rủi ro và bằng chứng; mọi thay đổi factor được bind với chủ thể/phiên đúng, có audit, có khả năng revoke, và hành động bất thường được phát hiện.
+**PASS gate:** no lifecycle path bypasses authentication; recovery has risk-appropriate verification and evidence; every factor change binds to the right subject/session, is audited, can be revoked, and anomalous activity is detected.

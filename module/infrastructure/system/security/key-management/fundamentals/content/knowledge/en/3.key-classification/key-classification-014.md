@@ -1,104 +1,104 @@
-# Derived key: khóa dẫn xuất là gì, được tạo ra và quản lý như thế nào?
+# Derived Key: What Is It, How Is It Created, and How Is It Managed?
 
-## 1. Derived key trong phân loại khóa mật mã
+## 1. Derived Keys in Cryptographic Key Classification
 
-**Derived key (khóa dẫn xuất)** là khóa mật mã được tạo ra từ một hoặc nhiều đầu vào bằng một **hàm dẫn xuất khóa (Key Derivation Function, KDF)**. Đầu vào có thể là vật liệu khóa bí mật có độ ngẫu nhiên cao, bí mật chung từ giao thức thỏa thuận khóa hoặc mật khẩu do con người tạo, nhưng **mỗi loại đầu vào cần cơ chế KDF thích hợp**.
+A **derived key** is a cryptographic key computed from one or more inputs using a **Key Derivation Function (KDF)**. The input can be high-entropy secret key material, a shared secret from a key agreement protocol, or a human-created password—yet **each input type demands an appropriate KDF mechanism**.
 
-Ví dụ, một ứng dụng truyền dữ liệu an toàn đã có bí mật chung từ thỏa thuận khóa X25519. Nó cần hai khóa khác nhau: một khóa dùng để mã hóa dữ liệu theo chiều client → server và một khóa cho chiều server → client. Sử dụng trực tiếp cùng một chuỗi byte làm cả hai khóa sẽ gây khó khăn cho việc phân tách mục đích và giới hạn rủi ro. KDF cho phép dẫn xuất hai khóa với **nhãn ngữ cảnh riêng biệt**, bảo đảm các bên tham gia cùng tính ra kết quả dự kiến khi có cùng đầu vào và quy tắc.
+For instance, a secure data transport application obtains a shared secret from X25519 key agreement. It needs two distinct keys: one to encrypt client → server data and another for server → client. Using the exact same raw byte sequence for both complicates purpose separation and risk containment. A KDF lets both parties derive two keys with **distinct context labels**, ensuring both produce matching results given identical inputs and rules.
 
 ~~~text
-Bí mật đầu vào (IKM)
+Input Keying Material (IKM)
         |
         v
-KDF + salt + ngữ cảnh / nhãn mục đích
+KDF + salt + context / purpose label
         |
-        +--> Derived key A: mã hóa client → server
+        +--> Derived key A: client -> server encryption
         |
-        +--> Derived key B: mã hóa server → client
+        +--> Derived key B: server -> client encryption
         |
-        +--> Derived key C: xác thực thông điệp
+        +--> Derived key C: message authentication
 ~~~
 
-Một derived key **vẫn là khóa bí mật nếu mục đích sử dụng đòi hỏi bí mật**. Việc nó được tính ra thay vì được sinh ngẫu nhiên trực tiếp không khiến nó an toàn hơn trước việc lộ khóa, truy cập trái phép hoặc dùng sai thuật toán. Vì vậy derived key nằm trong chủ đề **phân loại key** nhưng phải được quản lý trong toàn bộ vòng đời khóa: tạo, cấp phát, lưu, sử dụng, rotation, thu hồi, hủy và kiểm toán.
+A derived key **remains a secret key whenever its intended use requires secrecy**. Being computed rather than directly randomly generated does not make it immune to exposure, unauthorized access, or algorithm misuse. Therefore, derived keys belong in **key classification** and must be governed across the full key lifecycle: generation, provisioning, storage, usage, rotation, revocation, destruction, and auditing.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **derived key**, **DEK**, **KEK**, khóa gốc và khóa phiên.
-2. Giải thích vai trò của **IKM, salt, context/info, output length, key ID và phiên bản KDF**.
-3. Lựa chọn đúng giữa **HKDF**, KDF từ mật khẩu như **Argon2id, scrypt hoặc PBKDF2**, và KDF theo giao thức.
-4. Phân tích **domain separation** (tách miền mục đích), entropy và các rủi ro khi cùng một đầu vào sinh nhiều khóa.
-5. Thiết kế vòng đời khóa dẫn xuất gắn với **KMS/HSM, envelope encryption, IAM và audit**.
-6. Hiểu ví dụ Java triển khai HKDF-SHA256 để tạo các khóa độc lập theo mục đích.
+1. Distinguish **derived keys**, **DEKs**, **KEKs**, root keys, and session keys.
+2. Explain the roles of **IKM, salt, context/info, output length, key ID, and KDF version**.
+3. Choose accurately among **HKDF**, password-based KDFs like **Argon2id, scrypt, or PBKDF2**, and protocol-specific KDFs.
+4. Analyze **domain separation**, entropy, and the risks of deriving multiple keys from one input.
+5. Design a derived key lifecycle integrated with **KMS/HSM, envelope encryption, IAM, and auditing**.
+6. Understand a Java example implementing HKDF-SHA256 to generate purpose-isolated keys.
 
-## 2. Derived key khác DEK, KEK và khóa gốc ở điểm nào?
+## 2. How Does a Derived Key Differ from a DEK, KEK, and Root Key?
 
-Một khóa có thể được phân loại **theo nguồn gốc** và **theo vai trò**. Hai chiều phân loại này không loại trừ nhau.
+A key can be classified **by origin** and **by role**. These two dimensions are not mutually exclusive.
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Derived key** | Khóa được **hình thành bằng cách nào**? | Khóa 256 bit được dẫn xuất bằng HKDF từ bí mật chung của phiên |
-| **Randomly generated key** | Khóa có được sinh ngẫu nhiên trực tiếp không? | DEK AES-256 từ CSPRNG của KMS |
-| **DEK (Data Encryption Key)** | Khóa được **dùng để làm gì**? | Khóa AES-GCM mã hóa nội dung hóa đơn |
-| **KEK (Key Encryption Key)** | Khóa được **dùng để làm gì**? | Khóa bọc DEK trong envelope encryption |
-| **Session/traffic key** | Khóa bảo vệ phiên hoặc lưu lượng nào? | Khóa mã hóa một chiều truyền trong TLS |
-| **Root/master key** | Khóa giữ vai trò gì trong phân cấp? | Bí mật có kiểm soát dùng để dẫn xuất các khóa con |
+| **Derived key** | **How** was the key formed? | A 256-bit key derived via HKDF from a session shared secret |
+| **Randomly generated key** | Was the key generated directly at random? | AES-256 DEK from a KMS CSPRNG |
+| **DEK (Data Encryption Key)** | **What** is the key used for? | AES-GCM key encrypting invoice contents |
+| **KEK (Key Encryption Key)** | **What** is the key used for? | Key wrapping DEKs in envelope encryption |
+| **Session/traffic key** | Which session or traffic does it protect? | One-direction encryption key in TLS |
+| **Root/master key** | What hierarchical role does it hold? | Controlled secret used to derive child keys |
 
-**Một derived key hoàn toàn có thể đóng vai trò DEK, KEK hoặc session key.** Từ “derived” không chỉ ra quyền sử dụng hay thuật toán mã hóa; vai trò phải được định nghĩa rõ trong metadata và chính sách.
+**A derived key can certainly serve as a DEK, KEK, or session key.** The word "derived" does not indicate permissions or encryption algorithm; the role must be defined explicitly in metadata and policies.
 
-Ví dụ: một root secret có entropy cao được dùng với KDF để sinh khóa con của dịch vụ báo cáo. Khóa con có thể dùng làm KEK để bọc các DEK. Tuy nhiên, không phải mọi hệ thống nên xuất root secret cho ứng dụng: kiến trúc an toàn thường giữ khóa nhạy cảm trong **KMS/HSM** và sử dụng API dẫn xuất (nếu có) hoặc **GenerateDataKey / Wrap / Unwrap** thay thế.
+For example, a high-entropy root secret feeds a KDF to generate a child key for a reporting service. That child key can serve as a KEK wrapping DEKs. However, not every system should export a root secret to applications: secure architectures typically hold sensitive keys inside **KMS/HSM** and use derivation APIs (if available) or **GenerateDataKey / Wrap / Unwrap** instead.
 
-### Hai thiết kế cùng sử dụng các khóa khác nhau
+### Two Designs Using Keys Differently
 
 ~~~mermaid
 flowchart TB
-    subgraph D["Dẫn xuất khóa"]
-        R["Root secret entropy cao"] --> F["KDF + salt + info"]
-        F --> A["Derived DEK cho phạm vi A"]
-        F --> B["Derived key cho xác thực B"]
+    subgraph D["Key derivation"]
+        R["High-entropy root secret"] --> F["KDF + salt + info"]
+        F --> A["Derived DEK for scope A"]
+        F --> B["Derived key for auth B"]
     end
     subgraph E["Envelope encryption"]
-        K["KEK giữ trong KMS/HSM"] --> W["Wrap/Unwrap"]
-        G["DEK ngẫu nhiên"] --> W
-        W --> WD["Wrapped DEK lưu cùng bản mã"]
-        G --> C["Mã hóa dữ liệu"]
+        K["KEK kept in KMS/HSM"] --> W["Wrap/Unwrap"]
+        G["Random DEK"] --> W
+        W --> WD["Wrapped DEK stored with ciphertext"]
+        G --> C["Encrypt data"]
     end
 ~~~
 
-Hai cách có thể được kết hợp nhưng không đồng nghĩa. **Key derivation** tính khóa mới từ vật liệu bí mật đầu vào; **key wrapping** mã hóa một khóa đã có bằng khóa bảo vệ khóa. Việc dẫn xuất một KEK và việc dùng KEK ấy để wrap DEK là **hai thao tác riêng**.
+The two approaches can be combined, yet are not identical. **Key derivation** computes a new key from secret input material; **key wrapping** encrypts an existing key using a key-protecting key. Deriving a KEK and using that KEK to wrap a DEK are **two distinct operations**.
 
-## 3. Cơ chế dẫn xuất khóa: đầu vào và tính chất bảo mật
+## 3. Key Derivation Mechanics: Inputs and Security Properties
 
-Một KDF chung có thể biểu diễn ở mức khái niệm như sau:
+A general KDF can be represented conceptually as:
 
 ~~~text
 derivedKey = KDF(secretInput, salt, context/info, outputLength, parameters)
 ~~~
 
-Tùy họ KDF, không phải tất cả tham số trên đều hiện diện hoặc có cùng ý nghĩa.
+Depending on the KDF family, not all parameters appear or carry identical semantics.
 
-| Thành phần | Ý nghĩa | Yêu cầu thực hành |
+| Component | Meaning | Practical Requirements |
 | --- | --- | --- |
-| **IKM / secret input** | Vật liệu khóa đầu vào, có thể là bí mật ngẫu nhiên hoặc bí mật chung | Cần đủ entropy, không lộ và phù hợp với loại KDF |
-| **Salt** | Giá trị bổ sung nhằm tách các lần dẫn xuất, chống việc dùng lại cùng điều kiện và hỗ trợ mục tiêu của KDF | Thường **không bí mật**; tạo và lưu theo chuẩn từng KDF; không nhầm với key |
-| **Info / context / label** | Chỉ rõ mục đích, giao thức, môi trường, vai trò, tenant hoặc phiên bản | Có cấu trúc rõ, không nhập nhằng; nên ràng buộc vào danh tính/nghiệp vụ tin cậy |
-| **Output length** | Số byte khóa cần xuất | Phù hợp thuật toán dùng khóa, ví dụ 32 byte cho AES-256 |
-| **Parameters / version** | Họ KDF, hàm băm, số vòng, chi phí bộ nhớ, tham số thuật toán | Lưu phiên bản để có thể tái tạo khóa và di chuyển an toàn |
+| **IKM / secret input** | Input keying material, such as a random secret or shared secret | Needs sufficient entropy, secrecy, and compatibility with the KDF type |
+| **Salt** | Auxiliary value separating derivations, preventing identical input reuse, and aiding KDF goals | Usually **non-secret**; generated and stored per KDF standard; never confuse with key |
+| **Info / context / label** | Specifies purpose, protocol, environment, role, tenant, or version | Well-structured, unambiguous; bind to trusted identity/business context |
+| **Output length** | Number of output key bytes | Matches consuming algorithm, e.g., 32 bytes for AES-256 |
+| **Parameters / version** | KDF family, hash function, iteration/memory cost, algorithm settings | Persist version to re-derive keys and migrate safely |
 
-**Salt không thay thế entropy của secret input.** Nếu người dùng chọn mật khẩu “123456”, thêm một salt ngẫu nhiên không biến mật khẩu đó thành bí mật 256 bit. Ngược lại, với input mật mã mạnh, một KDF được thiết kế đúng có thể tạo đầu ra phù hợp để làm khóa cho một hay nhiều mục đích, trong giới hạn bảo mật của nó.
+**Salt does not substitute for secret input entropy.** If a user picks password "123456," adding a random salt does not turn it into a 256-bit secret. Conversely, given strong cryptographic input, a properly designed KDF produces outputs suitable as keys for one or more purposes within its security guarantees.
 
-Một KDF có tính **xác định (deterministic)** với cùng đầu vào, salt và info: cùng tham số tạo cùng khóa. Tính này giúp hai phía của một giao thức tạo cùng khóa phiên và giúp hệ thống tái tạo khóa khi cần. Hậu quả là **đầu vào, salt/info và phiên bản phải được quản lý nhất quán**; thay một byte bất kỳ có thể tạo ra khóa khác, khiến bản mã cũ không giải được.
+A KDF is **deterministic** for identical input, salt, and info: identical parameters yield identical keys. This property allows two protocol peers to compute the same session key and lets systems re-derive keys when needed. As a consequence, **input, salt/info, and version must be managed consistently**; altering a single byte yields a different key, breaking decryption of old ciphertexts.
 
-### 3.1. Không “tăng entropy” bằng cách chỉ băm nhiều lần
+### 3.1. You Cannot "Increase Entropy" Merely by Hashing Repeatedly
 
-Giả sử root secret chỉ có 20 bit entropy thực tế. Việc băm nó bằng SHA-256 rồi lấy 32 byte đầu ra không tạo được bí mật 256 bit: kẻ tấn công vẫn có thể thử khoảng số trường hợp tương ứng với không gian đầu vào yếu. KDF có thể **trích xuất và phân phối độ ngẫu nhiên sẵn có** một cách phù hợp; nó không thể biến một mật khẩu dễ đoán thành bí mật mạnh tương đương khóa ngẫu nhiên.
+Suppose a root secret has only 20 bits of actual entropy. Hashing it with SHA-256 to obtain a 32-byte output does not create a 256-bit secret: an attacker can still brute-force the small weak input space. A KDF can **extract and distribute existing randomness** cleanly; it cannot turn a guessable password into a secret matching a random key.
 
-Khi nguồn bí mật là mật khẩu, phải dùng loại **password-based KDF** chống thử đoán bằng chi phí tính toán/bộ nhớ và kết hợp các kiểm soát tài khoản. Khi nguồn đã là **key material ngẫu nhiên mạnh**, HKDF thường phù hợp hơn một KDF mật khẩu tốn chi phí.
+When the secret source is a password, use a **password-based KDF** that slows guessing with compute/memory costs alongside account protections. When the source is already **strong random key material**, HKDF is usually preferable to an expensive password KDF.
 
-### 3.2. Domain separation: cùng nguồn bí mật, các mục đích riêng biệt
+### 3.2. Domain Separation: One Secret Source, Distinct Purposes
 
-Nếu dùng một khóa AES cho cả mã hóa dữ liệu và cho MAC, hoặc dùng cùng traffic key cho hai chiều mạng, mô hình bảo mật có thể bị phá bởi sự tương tác giữa các giao thức. **Domain separation** tạo miền đầu vào khác nhau để khóa con dùng cho mục đích A không trùng khóa con dùng cho B (ngoại trừ xác suất va chạm không đáng kể theo bảo đảm của KDF).
+Using one AES key for both data encryption and MACs, or sharing one traffic key across both network directions, can break security via cross-protocol interactions. **Domain separation** creates distinct input domains so child keys for purpose A never collide with those for B (barring negligible probability under KDF guarantees).
 
 ~~~text
 HKDF-Expand(PRK, info="myapp/v1|invoice|encrypt", 32) --> key A
@@ -106,33 +106,33 @@ HKDF-Expand(PRK, info="myapp/v1|invoice|mac",     32) --> key B
 HKDF-Expand(PRK, info="myapp/v1|audit|mac",       32) --> key C
 ~~~
 
-Nhãn cần chỉ rõ **giao thức/ứng dụng, mục đích, vai trò, phiên bản và ngữ cảnh** khi phù hợp. Không ghép chuỗi bằng phép nối dễ nhập nhằng. Ví dụ “ab|c” và “a|bc” không nên vô tình biến thành cùng dãy byte; có thể dùng **length-prefix**, TLV hoặc một cấu trúc byte có quy ước chuẩn.
+Labels should state **protocol/app, purpose, role, version, and context** where applicable. Never concatenate strings ambiguously. For instance, `"ab|c"` and `"a|bc"` must never collapse into identical byte sequences; use **length-prefixing**, TLV, or a canonicalized byte encoding.
 
-Tách mục đích không tự thay thế quyền truy cập. Nếu kẻ tấn công lấy được **root secret**, họ thường có thể dẫn xuất mọi khóa con mà họ biết salt và info; các giá trị đó thường không phải bí mật.
+Purpose separation does not replace access control. If an attacker steals the **root secret**, they can generally derive every child key for which they know salt and info; those parameters are usually non-secret.
 
-## 4. Những họ KDF quan trọng và thời điểm dùng
+## 4. Major KDF Families and When to Use Them
 
-| Họ/cơ chế | Nguồn đầu vào điển hình | Đặc điểm và trường hợp sử dụng |
+| Family / Mechanism | Typical Input Source | Characteristics and Use Cases |
 | --- | --- | --- |
-| **HKDF (RFC 5869)** | Vật liệu mật mã có entropy đủ tốt: shared secret từ (EC)DH, root key ngẫu nhiên | Extract rồi Expand; hỗ trợ tách miền bằng info; dùng nhiều trong giao thức và dẫn xuất khóa con |
-| **PBKDF2 (RFC 8018)** | Mật khẩu hoặc passphrase do người dùng nhập | Dùng PRF với iteration count và salt; tương thích rộng, có thể dùng khi phù hợp chính sách |
-| **Argon2id (RFC 9106)** | Mật khẩu, bí mật có entropy thấp | KDF phụ thuộc bộ nhớ, có tham số thời gian/bộ nhớ/mức song song; thường được ưu tiên cho xử lý mật khẩu mới khi nền tảng hỗ trợ |
-| **scrypt (RFC 7914)** | Mật khẩu | Có chi phí bộ nhớ và CPU điều chỉnh được; có ích ở nơi có hỗ trợ phù hợp |
-| **KDF theo NIST SP 800-108** | Khóa bí mật cho mục đích dẫn xuất | Các chế độ KDF dựa trên PRF như HMAC hoặc CMAC, với nhãn và context |
-| **KDF tích hợp trong giao thức** | Key schedule của TLS hoặc giao thức khác | Phải tuân thủ **toàn bộ đặc tả**, gồm nhãn, transcript, secret và chiều truyền |
+| **HKDF (RFC 5869)** | High-entropy cryptographic material: (EC)DH shared secrets, random root keys | Extract then Expand; supports domain separation via info; widely used in protocols and child-key derivation |
+| **PBKDF2 (RFC 8018)** | User-entered passwords or passphrases | PRF with iteration count and salt; broad compatibility when mandated by policy |
+| **Argon2id (RFC 9106)** | Passwords, low-entropy secrets | Memory-hard KDF with time/memory/parallelism parameters; often preferred for new password handling where supported |
+| **scrypt (RFC 7914)** | Passwords | Tunable memory and CPU costs; useful where appropriately supported |
+| **NIST SP 800-108 KDFs** | Secret key for derivation purposes | PRF-based KDF modes such as HMAC or CMAC, with label and context |
+| **Protocol-integrated KDF** | Key schedule of TLS or another protocol | Must follow **full specification**, including labels, transcript, secrets, and directions |
 
-Việc chọn KDF phải dựa vào **mô hình đe dọa, entropy đầu vào, mục đích, tiêu chuẩn và thư viện tin cậy**. Không tự thiết kế một “KDF” bằng cách nối password với timestamp rồi gọi SHA-256 một lần.
+Choosing a KDF must reflect **threat model, input entropy, purpose, standards, and trusted libraries**. Never invent a "KDF" by concatenating a password with a timestamp and calling SHA-256 once.
 
-Cũng không nên lấy **cùng đầu vào và cùng context** cho nhiều giao thức mà không có phân tách miền. Ngay cả khi dùng cùng HMAC-SHA256 bên dưới, quy tắc tạo khóa của TLS hoặc một API KMS cụ thể có thể khác HKDF tự triển khai cho ứng dụng.
+Likewise, never reuse **the exact same input and context** across multiple protocols without domain separation. Even when both use HMAC-SHA256 underneath, TLS key-schedule rules or a specific KMS API differ from an application's custom HKDF invocation.
 
-## 5. HKDF: Extract rồi Expand
+## 5. HKDF: Extract Then Expand
 
-HKDF được mô tả trong **RFC 5869** và có hai bước:
+HKDF is specified in **RFC 5869** and has two steps:
 
-1. **Extract:** trích xuất một khóa giả ngẫu nhiên (PRK, *pseudorandom key*) từ IKM và salt.
-2. **Expand:** mở rộng PRK thành vật liệu khóa đầu ra (OKM, *output keying material*) với info và độ dài đầu ra.
+1. **Extract:** derives a pseudorandom key (**PRK**) from IKM and salt.
+2. **Expand:** expands the PRK into output keying material (**OKM**) using info and target length.
 
-Với HKDF-SHA256:
+With HKDF-SHA256:
 
 ~~~text
 PRK = HMAC-SHA256(salt, IKM)                # Extract
@@ -144,144 +144,144 @@ T(2) = HMAC-SHA256(PRK, T(1) || info || 0x02)
 OKM  = first L bytes of T(1) || T(2) || ...
 ~~~
 
-Trong đó dấu **||** là phép nối byte, còn chỉ số block là byte đếm từ **1**. Với SHA-256, một PRK dài 32 byte, độ dài OKM theo RFC 5869 tối đa **255 × 32 = 8160 byte**. Khóa AES-256 cần **32 byte** nên chỉ cần một block đầu ra.
+Here **||** denotes byte concatenation, and block counters are single bytes starting at **1**. With SHA-256, PRK is 32 bytes and RFC 5869 limits OKM to at most **255 × 32 = 8160 bytes**. An AES-256 key needs **32 bytes**, requiring just one output block.
 
-### 5.1. Ý nghĩa của salt
+### 5.1. Role of Salt
 
-HKDF cho phép không cung cấp salt; khi đó RFC quy định giá trị mặc định gồm các byte 0 có độ dài bằng HashLen. Tuy nhiên, **nên dùng salt phù hợp nếu giao thức cho phép**, vì salt độc lập với IKM có thể nâng cao một số thuộc tính bảo mật của extract. Salt thường có thể lưu công khai cạnh metadata.
+HKDF permits omitting salt, in which case the RFC defaults to an all-zero byte string of length HashLen. Nonetheless, **supplying an appropriate salt is recommended when permitted by the protocol**, because an IKM-independent salt strengthens security properties of Extract. Salt can usually be stored publicly alongside metadata.
 
-Khác với salt của password-based KDF, salt trong HKDF không được dùng để bù đắp việc secret input dễ đoán. Nên ưu tiên IKM có entropy cao đã được tạo hoặc thỏa thuận đúng chuẩn.
+Unlike password-based KDF salts, HKDF salt must never compensate for a guessable secret input. Prefer high-entropy IKM generated or agreed upon properly.
 
-**Không coi salt là nonce của AES-GCM.** Salt tham gia quá trình tạo khóa; nonce tham gia một lần mã hóa cụ thể. Hai trường có quy tắc và nguy cơ dùng lại khác nhau. Dù mỗi bản ghi dùng derived key riêng, vẫn cần tuân thủ giới hạn nonce/IV của thuật toán mã hóa.
+**Do not confuse salt with an AES-GCM nonce.** Salt participates in key creation; a nonce participates in a single encryption call. Both have different rules and reuse hazards. Even when each record gets its own derived key, respect the encryption cipher's nonce/IV constraints.
 
-### 5.2. Ý nghĩa của info và độ dài đầu ra
+### 5.2. Role of Info and Output Length
 
-**Info** chứa thông tin theo ngữ cảnh mà bên dẫn xuất muốn ràng buộc vào khóa. Nó có thể gồm:
+**Info** holds context that the deriving party binds into the output key. It can include:
 
-- phiên bản giao thức/ứng dụng;
-- mục đích như **encrypt**, **authentication**, **KEK**;
-- chiều truyền **client-to-server** hoặc **server-to-client**;
-- định danh tenant hoặc đối tượng đã được xác thực;
-- key version hoặc một ID theo chính sách.
+- protocol/application version;
+- purpose such as **encrypt**, **authentication**, or **KEK**;
+- direction **client-to-server** or **server-to-client**;
+- authenticated tenant or object identifier;
+- key version or policy ID.
 
-Info thông thường **không bí mật**, vì vậy không nên đặt mật khẩu, private key hoặc dữ liệu nhạy cảm vào nhãn/metadata. Nếu context được xây dựng từ input không đáng tin, bên dẫn xuất phải xác minh thông tin nghiệp vụ trước.
+Info is normally **non-secret**, so never put passwords, private keys, or sensitive data into labels/metadata. If context originates from untrusted inputs, verify business authorization first.
 
-**Không dẫn xuất 32 byte rồi cắt tùy tiện làm nhiều khóa cùng mục đích** nếu không có kế hoạch phân chia theo chuẩn. Nếu một output dài được chia thành các khóa con, phải đảm bảo quy tắc phân đoạn và độ dài được thiết kế rõ; cách dễ kiểm soát hơn là **dùng info riêng** cho từng khóa.
+**Never derive 32+ bytes and slice arbitrarily into multiple keys for unrelated purposes** without a standardized splitting specification. If a long output is partitioned into subkeys, segment boundaries and lengths must be explicitly defined; a cleaner pattern is **using distinct info values** per key.
 
-## 6. Derived key từ mật khẩu: khác HKDF cho key material mạnh
+## 6. Derived Keys from Passwords vs. HKDF for Strong Key Material
 
-Một password hoặc passphrase thường có entropy thấp và có thể bị thử đoán ngoại tuyến khi kẻ tấn công lấy được salt, bản mã hoặc giá trị xác minh. Vì vậy, với mật khẩu nên dùng **KDF được thiết kế để làm quá trình thử đoán tốn kém**, chẳng hạn **Argon2id**, **scrypt**, hoặc **PBKDF2** theo yêu cầu tương thích/chính sách.
+A password or passphrase typically has low entropy and faces offline brute-force guessing if an attacker captures salts, ciphertexts, or verifiers. Hence for passwords, use a **KDF engineered to make guessing expensive**, such as **Argon2id**, **scrypt**, or **PBKDF2** depending on compatibility/policy requirements.
 
 ~~~text
-password + salt ngẫu nhiên + cost parameters
+password + random salt + cost parameters
           |
           v
 Password-based KDF
           |
-          +--> Derived key (ví dụ cho cơ chế mã hóa phù hợp)
+          +--> Derived key (e.g., for an appropriate encryption scheme)
 ~~~
 
-### 6.1. Salt và tham số có thể lưu công khai
+### 6.1. Salts and Parameters Can Be Stored Publicly
 
-Salt phải được tạo đúng quy chuẩn KDF, với giá trị riêng phù hợp để tránh những người dùng có cùng mật khẩu nhận cùng kết quả mà không cần thử lại. Cần lưu **tên thuật toán, phiên bản, salt, chi phí CPU/bộ nhớ, độ dài đầu ra** để có thể dẫn xuất lại hoặc xác minh.
+Salts must conform to the KDF standard, using unique values to prevent two users with identical passwords from getting identical outputs without re-guessing. Persist **algorithm name, version, salt, CPU/memory cost, and output length** to re-derive or verify later.
 
-Chi phí phải phù hợp ngân sách tài nguyên và khả năng chống brute force; kiểm thử trên hạ tầng thật và điều chỉnh khi chính sách an ninh thay đổi. Với thuật toán có chi phí bộ nhớ như Argon2id/scrypt, phải tính tới rủi ro **DoS** nếu cho phép tạo quá nhiều yêu cầu đồng thời.
+Tune costs to fit resource budgets and brute-force resistance; benchmark on real infrastructure and update as security policies evolve. With memory-hard algorithms like Argon2id/scrypt, guard against **DoS** if many concurrent requests are allowed.
 
-### 6.2. Mã hóa từ mật khẩu và lưu mật khẩu đăng nhập là hai bài toán khác nhau
+### 6.2. Password-Based Encryption vs. Login Password Storage Are Two Distinct Problems
 
-| Bài toán | Điều hệ thống cần | Lưu ý |
+| Problem | What the System Needs | Notes |
 | --- | --- | --- |
-| **Mã hóa tệp bằng passphrase** | Dẫn xuất khóa đối xứng để mã hóa rồi có thể dẫn xuất lại khi người dùng nhập passphrase | Dùng password-based KDF đủ chi phí, salt, AEAD; có kế hoạch mất passphrase |
-| **Xác minh mật khẩu đăng nhập** | Kiểm tra mật khẩu mà **không cần khôi phục** mật khẩu gốc | Dùng lược đồ lưu mật khẩu một chiều chuyên dụng, thường Argon2id hoặc phương án phù hợp; lưu verifier/hash có tham số |
-| **Dẫn xuất khóa phiên từ ECDH** | Tạo khóa giao thức từ bí mật chung mật mã | HKDF theo key schedule giao thức, không dùng PBKDF2 như giải pháp mặc định |
-| **Dẫn xuất khóa con từ root secret 256 bit** | Phân tách khóa theo ứng dụng, mục đích và phiên bản | HKDF hoặc KDF theo chuẩn; bảo vệ root secret như khóa cấp cao |
+| **Encrypting files with a passphrase** | Derive symmetric key to encrypt and re-derive when user enters passphrase | Use tuned password-based KDF, salt, AEAD; plan for lost passphrases |
+| **Verifying login passwords** | Check password **without recovering** original password | Use dedicated one-way password hashing, usually Argon2id or approved equivalent; store parameterized verifier/hash |
+| **Deriving session keys from ECDH** | Generate protocol keys from cryptographic shared secret | HKDF per protocol key schedule, not PBKDF2 by default |
+| **Deriving child keys from a 256-bit root secret** | Separate keys by app, purpose, and version | HKDF or standard KDF; guard root secret as a high-tier key |
 
-**PBKDF2, Argon2id, scrypt và HKDF không phải những tên gọi có thể thay thế tùy ý.** Một KDF nhanh như HKDF không có thuộc tính làm chậm tấn công thử từ điển trên mật khẩu yếu. Một KDF mật khẩu có chi phí cao cũng không thay thế tính xác thực của giao thức thỏa thuận khóa.
+**PBKDF2, Argon2id, scrypt, and HKDF are not interchangeable.** A fast KDF like HKDF provides no resistance against dictionary attacks on weak passwords. Conversely, an expensive password KDF does not replace peer authentication in a key agreement protocol.
 
-Trong thiết kế dữ liệu nhiều tenant, nếu cần mã hóa lâu dài, thường nên ưu tiên **DEK ngẫu nhiên được bọc bằng KEK quản lý qua KMS** hơn là đặt khả năng giải mã toàn hệ thống lên một mật khẩu khó kiểm soát.
+In multi-tenant data architectures requiring long-term encryption, **random DEKs wrapped with KMS-managed KEKs** are generally far preferable to basing system-wide decryption on a hard-to-control password.
 
-## 7. Derived key trong mật mã bất đối xứng và chữ ký số
+## 7. Derived Keys in Asymmetric Cryptography and Digital Signatures
 
-### 7.1. Thỏa thuận khóa (EC)DH
+### 7.1. (EC)DH Key Agreement
 
-Trong thỏa thuận khóa ECDH/X25519, hai bên dùng private key của mình và public key hợp lệ của phía kia theo thuật toán để tính **shared secret**. Thông thường, shared secret được đưa vào **KDF theo giao thức**; các khóa traffic thu được mới dùng cho mã hóa xác thực.
+In ECDH/X25519 key agreement, two sides use their own private key and the peer's valid public key to compute a **shared secret**. Typically, the shared secret feeds a **protocol KDF**; the resulting traffic keys perform authenticated encryption.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    C->>S: Public key tạm thời client
-    S->>C: Public key tạm thời server + bằng chứng xác thực
-    Note over C,S: Xác thực peer và ràng buộc transcript theo giao thức
-    C->>C: Shared secret từ private client + public server
-    S->>S: Shared secret từ private server + public client
-    C->>C: KDF(shared secret, transcript, labels) → traffic keys
-    S->>S: KDF(shared secret, transcript, labels) → traffic keys
-    Note over C,S: Dùng AEAD với traffic keys và nonce hợp lệ
+    C->>S: Ephemeral client public key
+    S->>C: Ephemeral server public key + authentication proof
+    Note over C,S: Authenticate peer and bind transcript per protocol
+    C->>C: Shared secret from client private + server public
+    S->>S: Shared secret from server private + client public
+    C->>C: KDF(shared secret, transcript, labels) -> traffic keys
+    S->>S: KDF(shared secret, transcript, labels) -> traffic keys
+    Note over C,S: Use AEAD with traffic keys and valid nonces
 ~~~
 
-Nếu không **xác thực public key/peer**, kẻ đứng giữa có thể tạo hai shared secret khác nhau với hai phía. Một KDF tốt **không tự ngăn man-in-the-middle**. Ngoài ra, key schedule của giao thức phải xử lý đầu vào bất thường/không hợp lệ theo đặc tả; không tự triển khai X25519, TLS hoặc handshake để thay thế thư viện đã được kiểm chứng.
+Without **peer/public-key authentication**, a man-in-the-middle establishes two separate shared secrets with the two parties. A strong KDF **cannot stop man-in-the-middle attacks on its own**. Furthermore, the protocol's key schedule must handle anomalous/invalid inputs per specification; never roll your own X25519, TLS, or handshake instead of vetted libraries.
 
-### 7.2. Khóa ký số không nên bị hoán đổi vai trò
+### 7.2. Signing Keys Should Not Swap Roles
 
-Public/private key dùng cho chữ ký số (ví dụ Ed25519) không được tự động coi là đầu vào cho một cơ chế ECDH hoặc wrapping. Mỗi khóa phải gắn với **algorithm, key usage, key version** và danh tính tin cậy tương ứng.
+Public/private keys meant for digital signatures (e.g., Ed25519) must not automatically be treated as inputs for ECDH or wrapping. Every key must bind to its **algorithm, key usage, key version**, and trusted identity.
 
-Nếu một hệ thống sử dụng KDF để tạo **seed của nhiều khóa ký**, cơ chế đó đòi hỏi thiết kế và chuẩn mật mã riêng. Không lấy derived key AES 32 byte rồi tùy ý coi đó là private key hợp lệ của mọi thuật toán. Các dạng khóa khác nhau có cấu trúc, điều kiện hợp lệ và yêu cầu bảo mật khác nhau.
+If a system uses a KDF to generate **seeds for multiple signing keys**, that mechanism requires dedicated cryptographic design and standards. Never take a 32-byte derived AES key and assume it is a valid private key for arbitrary algorithms. Different key types carry distinct structures, validity rules, and security requirements.
 
-## 8. Vòng đời quản lý derived key
+## 8. Derived Key Lifecycle Management
 
-Nguồn bí mật có thể nằm ở tầng cao, còn các derived key được sinh cho từng phiên, dịch vụ hoặc đối tượng. Việc quản lý **root/IKM và các khóa dẫn xuất** phải đồng bộ.
+The secret source may sit at a higher tier while derived keys serve per session, service, or object. Management of **root/IKM and derived keys** must remain coordinated.
 
-| Giai đoạn | Thực hành cần có | Nếu làm sai |
+| Stage | Required Practice | If Done Wrong |
 | --- | --- | --- |
-| **Tạo/khởi tạo** | Chọn KDF theo entropy đầu vào, thuật toán, salt, info và độ dài; tạo root/IKM an toàn | Từ mật khẩu yếu vẫn sinh được khóa dễ đoán; hai vai trò vô tình dùng cùng khóa |
-| **Cấp phát quyền** | Xác thực principal/workload trước khi cấp quyền dẫn xuất hoặc sử dụng khóa | Bị lạm dụng để dẫn xuất khóa của tenant khác hoặc mọi mục đích |
-| **Lưu trữ** | Bảo vệ IKM/root; quyết định có lưu derived key hay tái tạo; lưu metadata công khai cần thiết | Mất salt/info/version không thể giải dữ liệu; log khóa ở dạng rõ |
-| **Sử dụng** | Chỉ dùng khóa theo key usage, domain, cryptoperiod; nonce/IV và AAD theo chế độ mã hóa | Cross-protocol key reuse, nonce reuse, giải mã sai tenant |
-| **Xoay vòng** | Thay root/IKM hoặc key schedule/version có kế hoạch; giữ đường đọc dữ liệu cũ | Dữ liệu lịch sử không còn tái tạo được khóa |
-| **Thu hồi** | Vô hiệu hóa quyền dẫn xuất và sử dụng nguồn bí mật; đánh giá derived key đã cấp/cached | Bên bị chiếm vẫn giữ khóa con cũ hoặc vẫn dùng được root |
-| **Hủy và khôi phục** | Kiểm kê dữ liệu/phụ thuộc/backup; xóa root hoặc khóa con đúng lúc; thử restore | Hủy root làm mất toàn bộ khóa con chưa sao lưu/rewrap; giữ lâu gây lộ rộng |
+| **Creation / initialization** | Match KDF to input entropy, algorithm, salt, info, and length; generate root/IKM safely | Weak passwords still yield guessable keys; two roles accidentally share a key |
+| **Permission provisioning** | Authenticate principal/workload before granting derivation or key usage rights | Abused to derive keys for other tenants or unintended purposes |
+| **Storage** | Protect IKM/root; decide whether to persist derived keys or re-derive; store needed public metadata | Lost salt/info/version breaks decryption; keys logged in plaintext |
+| **Usage** | Enforce key usage, domain, cryptoperiod; follow cipher nonce/IV and AAD rules | Cross-protocol key reuse, nonce reuse, cross-tenant decryption |
+| **Rotation** | Migrate root/IKM or key schedule/version deliberately; preserve read paths for old data | Historical data can no longer reconstruct keys |
+| **Revocation** | Disable derivation and source-secret permissions; evaluate cached/issued derived keys | Compromised party retains old child keys or still uses root |
+| **Destruction and recovery** | Inventory data/dependencies/backups; erase root or child keys on schedule; test restores | Destroying root wipes out unbacked/unwrapped child keys; keeping too long widens exposure |
 
-### 8.1. Derived key có cần lưu không?
+### 8.1. Do Derived Keys Need to Be Stored?
 
-Có hai mô hình phổ biến:
+Two patterns are common:
 
-- **Tái dẫn xuất khi cần:** giữ IKM/root an toàn và lưu **salt, info, thuật toán, phiên bản**. Ưu điểm là không phải lưu mọi khóa con ở dạng rõ. Nhược điểm là lộ root có thể gây ảnh hưởng rộng và mất root có thể khiến không tạo lại được bất kỳ khóa nào.
-- **Lưu derived key dưới dạng wrapped key:** dẫn xuất một lần trong ranh giới tin cậy, sau đó bọc bằng KEK để có thể truy cập độc lập với secret gốc. Khi đó phải quản lý cả key wrapping và bản sao của derived key.
+- **Re-derive on demand:** guard IKM/root safely and store **salt, info, algorithm, version**. Pros: avoids storing every child key in plaintext. Cons: root compromise has wide blast radius, and losing root prevents recreating any child key.
+- **Store derived keys as wrapped keys:** derive once inside a trusted boundary, then wrap with a KEK so access is decoupled from the original secret. This requires managing key wrapping and copies of derived keys.
 
-Không mặc định cách thứ nhất luôn an toàn hơn. Ví dụ, việc yêu cầu ứng dụng Java cầm một **root secret dùng cho toàn bộ tenant** chỉ để tái dẫn xuất DEK có thể tạo điểm thất bại rất lớn. KMS/HSM, phân tách quyền và envelope encryption thường cho kiến trúc dễ kiểm soát hơn.
+Never assume the first approach is always safer. For example, pushing a **shared tenant-wide root secret** into Java application containers just to re-derive DEKs creates a massive single point of failure. KMS/HSM, permission isolation, and envelope encryption typically offer tighter control.
 
-### 8.2. Rotation khi root hoặc KDF version thay đổi
+### 8.2. Rotation When Root or KDF Version Changes
 
-Giả sử bản ghi A được mã hóa với:
+Suppose record A is encrypted using:
 
 ~~~text
 DEK-A = HKDF(root-v1, salt-A, info=("invoice", "tenant-42", "v1"), 32)
 ~~~
 
-Sau rotation, bản ghi mới dùng **root-v2**. Bản ghi A **không tự đổi** sang root-v2. Để đọc lại A, hệ thống vẫn cần dữ liệu đầu vào của root-v1 hoặc phải **giải mã rồi mã hóa lại** dữ liệu bằng khóa mới. Nếu bản ghi chỉ lưu ciphertext mà quên salt, info hoặc version, khả năng khôi phục sẽ bị phá vỡ.
+After rotation, new records use **root-v2**. Record A **does not automatically migrate** to root-v2. Reading A still requires inputs for root-v1, or **decrypting and re-encrypting** data under a new key. If the record stored only ciphertext without salt, info, or version, recoverability is broken.
 
-Các khái niệm khác nhau:
+Distinct operations:
 
-| Thao tác | Kết quả | Hạn chế |
+| Operation | Result | Limitation |
 | --- | --- | --- |
-| **Đổi root/IKM** | Derived key mới sẽ khác khi dẫn xuất bằng root mới | Bản mã dùng derived key cũ vẫn cần đường giải mã cũ |
-| **Đổi salt/info/KDF version** | Khóa được dẫn xuất khác dù root không đổi | Phải biết metadata cũ để giải mã dữ liệu lịch sử |
-| **Rewrap derived key/DEK đã lưu** | Thay lớp bọc KEK, giữ nguyên key value | Không xóa nguy cơ nếu chính derived key đã bị lộ |
-| **Re-encrypt dữ liệu với DEK mới** | Thay khóa bảo vệ nội dung và ciphertext | Cần triển khai an toàn, kiểm tra toàn vẹn và kế hoạch rollback/restore |
-| **Hủy root** | Không thể dẫn xuất lại các khóa con chưa được giữ độc lập | Có thể gây mất dữ liệu hàng loạt |
+| **Change root/IKM** | Newly derived keys differ when derived under the new root | Ciphertexts using old derived keys still need legacy decryption path |
+| **Change salt/info/KDF version** | Different key derived even with unchanged root | Must retain legacy metadata to decrypt historical data |
+| **Rewrap stored derived key/DEK** | Replaces KEK wrapper, keeps identical key value | Does not remove risk if the derived key itself leaked |
+| **Re-encrypt data with new DEK** | Replaces content-protecting key and ciphertext | Requires safe rollout, integrity verification, and rollback/restore plan |
+| **Destroy root** | Unable to re-derive child keys not preserved independently | Can cause mass data loss |
 
-**Lưu ý khi lộ root:** nếu kẻ tấn công đã sao chép root-v1 và salt/info công khai, họ có thể tự dẫn xuất các khóa con v1. Chuyển mọi yêu cầu mới sang root-v2 **không xóa được** bản sao cũ; cần đánh giá phạm vi và thường phải tái mã hóa dữ liệu nhạy cảm bị ảnh hưởng.
+**Note on root compromise:** if an attacker copied root-v1 along with public salt/info, they can locally re-derive v1 child keys. Routing new requests to root-v2 **does not invalidate** old copies; assess impact and usually re-encrypt affected sensitive data.
 
-### 8.3. Không coi derived key là khóa có tính forward secrecy mặc định
+### 8.3. Do Not Assume Derived Keys Inherently Have Forward Secrecy
 
-Nếu tất cả khóa phiên đều được dẫn xuất từ **một root dài hạn** cùng các tham số công khai, việc root bị lộ về sau có thể cho phép tái tạo khóa của các phiên trước và giải dữ liệu đã lưu. **Forward secrecy** phụ thuộc vào thiết kế giao thức, nguồn bí mật tạm thời, việc hủy bí mật đó và các giả định bảo mật khác, không xuất hiện chỉ vì dùng HKDF.
+If every session key is derived from **one long-term root** and public parameters, later compromise of that root enables recomputing past session keys and decrypting recorded traffic. **Forward secrecy** depends on protocol design, ephemeral secret inputs, prompt secret erasure, and other security assumptions—it does not appear merely from using HKDF.
 
-## 9. Ví dụ Java 17+: dẫn xuất hai khóa khác mục đích bằng HKDF-SHA256
+## 9. Java 17+ Example: Deriving Two Purpose-Separated Keys with HKDF-SHA256
 
-Ví dụ dưới đây tự minh họa công thức HKDF của **RFC 5869** bằng **JCA/JCE** có sẵn trong Java. Nó tạo một IKM ngẫu nhiên 32 byte, salt ngẫu nhiên 32 byte, sau đó dẫn xuất **AES-256 key** cho mã hóa hóa đơn và **HMAC key** cho xác thực sự kiện với hai nhãn riêng biệt.
+The example below illustrates **RFC 5869** HKDF directly using standard Java **JCA/JCE** APIs. It generates a random 32-byte IKM and 32-byte salt, then derives an **AES-256 key** for invoice encryption and an **HMAC key** for event authentication under two distinct labels.
 
-**Giới hạn:** mã minh họa thuật toán và cách tách miền, không phải triển khai KMS/HSM. Trong production, nên dùng thư viện HKDF đáng tin cậy hoặc API dẫn xuất của hệ thống quản lý khóa khi được hỗ trợ; tránh mang root secret độ nhạy cao từ KMS/HSM ra JVM chỉ để gọi ví dụ này.
+**Limitations:** this code illustrates the algorithm and domain separation, not a KMS/HSM deployment. In production, use a trusted HKDF library or KMS derivation API where supported; avoid pulling high-sensitivity root secrets out of KMS/HSM into the JVM solely to call this code.
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -297,8 +297,8 @@ public final class DerivedKeyHkdfDemo {
     private static final int HASH_LEN = 32; // SHA-256 output = 32 bytes
 
     public static void main(String[] args) throws Exception {
-        // Chỉ cho demo: sinh ngẫu nhiên IKM tại chỗ.
-        // Production có thể yêu cầu KMS/HSM quản lý root/IKM.
+        // Demo only: generating random IKM locally.
+        // Production may require KMS/HSM management of root/IKM.
         byte[] ikm = new byte[32];
         byte[] salt = new byte[32];
         RANDOM.nextBytes(ikm);
@@ -308,10 +308,10 @@ public final class DerivedKeyHkdfDemo {
         byte[] aesKey = null;
         byte[] authKey = null;
         try {
-            // Bước 1: Extract.
+            // Step 1: Extract.
             prk = extract(salt, ikm);
 
-            // Bước 2: Expand với info có nhãn mục đích riêng.
+            // Step 2: Expand with info carrying distinct purpose labels.
             byte[] encryptInfo =
                 encodeInfo("billing-v1", "invoice-aes-256-gcm", "tenant-42");
             byte[] authInfo =
@@ -325,8 +325,8 @@ public final class DerivedKeyHkdfDemo {
             System.out.println("Different derived keys: "
                 + !Arrays.equals(aesKey, authKey));
 
-            // Không in nội dung key. Ở hệ thống thật, dùng aesKey
-            // đúng thuật toán/chính sách và nonce AES-GCM hợp lệ.
+            // Never print key bytes. In real systems, use aesKey with
+            // approved algorithm/policy and valid AES-GCM nonces.
         } finally {
             Arrays.fill(ikm, (byte) 0);
             if (prk != null) Arrays.fill(prk, (byte) 0);
@@ -334,12 +334,12 @@ public final class DerivedKeyHkdfDemo {
             if (authKey != null) Arrays.fill(authKey, (byte) 0);
         }
 
-        // Salt là metadata công khai: nếu cần tái dẫn xuất,
-        // phải lưu salt cùng KDF version và info.
+        // Salt is public metadata: if re-derivation is needed,
+        // persist salt alongside KDF version and info.
     }
 
     // RFC 5869 HKDF-Extract(salt, IKM).
-    // Ở ví dụ này salt luôn là 32 byte ngẫu nhiên.
+    // Here salt is always 32 random bytes.
     private static byte[] extract(byte[] salt, byte[] ikm)
             throws Exception {
         Mac mac = Mac.getInstance(HMAC);
@@ -358,7 +358,7 @@ public final class DerivedKeyHkdfDemo {
         mac.init(new SecretKeySpec(prk, HMAC));
 
         byte[] output = new byte[length];
-        byte[] previous = new byte[0]; // T(0) là chuỗi rỗng.
+        byte[] previous = new byte[0]; // T(0) is empty string.
         int written = 0;
         int counter = 1;
 
@@ -384,7 +384,7 @@ public final class DerivedKeyHkdfDemo {
         }
     }
 
-    // Length-prefix từng thành phần để tránh nhãn/context nhập nhằng.
+    // Length-prefix each component to prevent ambiguous labels/contexts.
     private static byte[] encodeInfo(
             String appVersion, String purpose, String tenant) {
         byte[] a = appVersion.getBytes(StandardCharsets.UTF_8);
@@ -399,40 +399,40 @@ public final class DerivedKeyHkdfDemo {
 }
 ~~~
 
-### 9.1. Giải thích vì sao mã hoạt động
+### 9.1. Why This Code Works
 
-1. **IKM là 32 byte ngẫu nhiên**, phù hợp với ví dụ HKDF trên vật liệu mật mã mạnh. Không thay IKM bằng chuỗi mật khẩu yếu.
-2. **Extract** dùng HMAC-SHA256 với salt làm HMAC key để tạo PRK.
-3. **Expand** tính liên tiếp T(1), T(2), ... với thông tin info và bộ đếm một byte; trả đúng số byte yêu cầu, tuân thủ giới hạn 255 block.
-4. Hai giá trị **info** khác nhau tạo hai khóa riêng cho hai mục đích. Thuật toán mã hóa cụ thể và key usage vẫn phải được kiểm soát ở tầng ứng dụng.
-5. **Length-prefix** giúp nhãn rõ ràng, không bị nhập nhằng khi nối giá trị.
-6. Các mảng chứa vật liệu khóa được xóa khi có thể để giảm thời gian tồn tại. Trong JVM, đối tượng như **SecretKeySpec**, Mac provider và bản sao nội bộ có thể giữ dữ liệu; xóa mảng **không bảo đảm xóa sạch mọi bản sao**.
+1. **IKM is 32 random bytes**, fitting an HKDF example over strong cryptographic material. Never swap IKM for a weak password string.
+2. **Extract** uses HMAC-SHA256 with salt as the HMAC key to produce PRK.
+3. **Expand** iteratively computes T(1), T(2), ... with info and a one-byte counter; outputs the exact requested byte count within the 255-block limit.
+4. Two distinct **info** values yield two independent keys for two purposes. Exact cipher modes and key usage still require enforcement at the application layer.
+5. **Length-prefixing** keeps labels unambiguous when encoding multiple values.
+6. Key-bearing arrays are zeroed out where possible to shorten lifetime. Inside the JVM, objects like **SecretKeySpec**, `Mac` providers, and internal buffers can retain copies; array zeroing **cannot guarantee scrubbing all copies**.
 
-**Cảnh báo thực hành:** một lần chạy mới của ví dụ tạo IKM và salt mới nên không cho ra lại các khóa cũ. Trong hệ thống cần giải mã dữ liệu lâu dài, không được tạo IKM mới ở mỗi lần khởi động nếu chưa có chiến lược di chuyển dữ liệu/khóa. Ngoài ra, việc lấy **tenant-42** làm context trong ví dụ không phải kiểm tra quyền; tenant thật phải đến từ danh tính đã xác thực.
+**Operational warning:** each execution of this demo generates fresh IKM and salt, so it cannot reproduce previous keys. In systems needing long-term decryption, never regenerate a new IKM on every restart without a key/data migration plan. Also, hardcoding **tenant-42** as context here is not authorization; real tenant IDs must originate from authenticated identities.
 
-### 9.2. Nếu dùng derived key để mã hóa AES-GCM
+### 9.2. If Using Derived Keys for AES-GCM Encryption
 
-Nếu dẫn xuất được khóa AES-256, ứng dụng có thể dùng API Cipher của Java với AES/GCM/NoPadding, nonce theo giới hạn của GCM, tag xác thực và AAD phù hợp. **Mỗi lần mã hóa dưới cùng một AES key phải dùng nonce không trùng**; thông thường nonce 96 bit được quản lý theo chiến lược bảo đảm duy nhất. Lưu nonce và tag cùng ciphertext, kiểm tra tag trước khi chấp nhận plaintext.
+Once a 256-bit AES key is derived, the application can invoke Java's `Cipher` API with `AES/GCM/NoPadding`, GCM-compliant nonces, authentication tags, and matching AAD. **Every encryption under the same AES key must use a non-repeating nonce**; typically a 96-bit nonce is governed by a uniqueness strategy. Store nonce and tag with ciphertext, verifying the tag before accepting plaintext.
 
-Không đặt nguồn secret hoặc derived key trong log, URL, metrics label hoặc cơ sở dữ liệu bản rõ. Không dùng cùng một derived key cho nhiều thuật toán chỉ vì nó có 32 byte.
+Never place source secrets or derived keys in logs, URLs, metric labels, or plaintext databases. Never reuse one derived key across multiple algorithms merely because it happens to be 32 bytes.
 
-## 10. Kết hợp derived key với KMS, HSM và envelope encryption
+## 10. Combining Derived Keys with KMS, HSM, and Envelope Encryption
 
-Trong hạ tầng doanh nghiệp, root secret và các khóa cấp cao thường cần kiểm soát chặt hơn khóa con. Một thiết kế an toàn có thể dựa vào:
+In enterprise infrastructure, root secrets and high-tier keys demand tighter controls than child keys. A secure design can rely on:
 
-- **HSM:** quản lý vật liệu root/private key và thực hiện thao tác mật mã bên trong ranh giới phần cứng, nếu có hỗ trợ API dẫn xuất phù hợp.
-- **KMS:** kiểm soát danh tính, quyền theo key ID, key policy, version, rotation, audit và có thể cung cấp API dẫn xuất hoặc **GenerateDataKey/Wrap/Unwrap** tùy dịch vụ.
-- **Envelope encryption:** dùng DEK ngẫu nhiên để mã hóa dữ liệu; DEK được bọc dưới KEK trong KMS. Đây là cách phổ biến tránh phải xuất root key tới ứng dụng.
-- **IAM và tầng nghiệp vụ:** bảo đảm workload chỉ được tạo/dùng khóa đúng tenant, dữ liệu và mục đích. KMS không thể tự suy luận quyền đọc hóa đơn của người dùng cuối nếu ứng dụng không áp dụng quy tắc đó.
-- **Audit:** theo dõi thao tác tạo/quản trị root, derive key, unwrap, change policy, rotation và revoke, đồng thời tránh lưu vật liệu khóa hoặc ngữ cảnh bí mật.
+- **HSM:** manages root/private key material and performs cryptographic operations inside a hardware boundary where appropriate derivation APIs are supported.
+- **KMS:** enforces identity, per-key-ID permissions, key policies, versioning, rotation, auditing, and may offer derivation APIs or **GenerateDataKey/Wrap/Unwrap** depending on the service.
+- **Envelope encryption:** uses random DEKs to encrypt data, with DEKs wrapped under KMS KEKs. This is the mainstream way to avoid exporting root keys to applications.
+- **IAM and business layer:** ensures workloads only create/use keys matching the right tenant, data, and purpose. A KMS cannot infer end-user invoice read permissions unless the application enforces them.
+- **Auditing:** tracks root creation/administration, key derivation, unwrapping, policy changes, rotation, and revocation, while avoiding storing key material or secret context.
 
-Ví dụ: một thiết kế nhiều tenant muốn dẫn xuất **tenant-specific KEK** từ root secret. Trước khi chọn cách này, cần trả lời: nền tảng KMS/HSM có hỗ trợ dẫn xuất KEK **mà không xuất root** không? Làm sao ràng buộc tenant ID với danh tính được xác thực? Khi root bị lộ hoặc phải rotation, sẽ di chuyển KEK và wrapped DEK của tất cả tenant thế nào? Có phương án phân tách root theo môi trường/miền dữ liệu để hạn chế blast radius không?
+For example, a multi-tenant design wants to derive **tenant-specific KEKs** from a root secret. Before choosing this path, answer: does your KMS/HSM platform support deriving KEKs **without exporting the root**? How is tenant ID bound to an authenticated identity? When the root leaks or rotates, how will all tenants' KEKs and wrapped DEKs migrate? Is there a plan to partition roots by environment/domain to cap blast radius?
 
-Nếu không có cơ chế dẫn xuất tin cậy, **tạo các KEK độc lập bằng KMS** và bọc DEK có thể dễ phân quyền, xoay vòng và thu hồi hơn so với đưa một root chung vào nhiều ứng dụng.
+Without a trustworthy derivation mechanism, **creating independent KEKs in KMS** and wrapping DEKs is often far easier to authorize, rotate, and revoke than distributing a shared root across applications.
 
-### 10.1. Metadata của bản ghi dùng derived key
+### 10.1. Record Metadata When Using Derived Keys
 
-Giả sử một ứng dụng cố ý mã hóa một bản ghi bằng derived key được tạo từ root do KMS/HSM quản lý. Nó cần đủ metadata **không bí mật** để tái tạo đúng khóa hoặc di chuyển dữ liệu:
+Suppose an application intentionally encrypts a record using a derived key computed from a KMS/HSM-managed root. It needs enough **non-secret** metadata to re-derive the exact key or migrate data:
 
 ~~~json
 {
@@ -450,80 +450,80 @@ Giả sử một ứng dụng cố ý mã hóa một bản ghi bằng derived ke
 }
 ~~~
 
-Bản ghi minh họa không chứa ciphertext thực. **Root secret và derived key rõ không được lưu trong đó**. Metadata như tenant, invoice và key reference cần được xác thực/bảo vệ khỏi tráo đổi theo thiết kế (ví dụ gắn ngữ cảnh vào AEAD AAD và chính sách truy cập). Không coi tất cả metadata trên đều tự động an toàn khi cho phép client chỉnh sửa.
+This illustrative record holds no real ciphertext. **Plaintext root secrets and derived keys must never be stored in it.** Metadata such as tenant, invoice, and key reference must be authenticated/protected against tampering by design (e.g., binding context in AEAD AAD and access policies). Never treat all metadata fields as inherently trustworthy when clients can edit them.
 
-Nếu thiết kế thực tế dùng **wrapped DEK**, bản ghi nên lưu **wrapped DEK và KEK ID/version**, khi đó không nhất thiết cần lưu salt/info của một HKDF tự thiết kế.
+If the actual design uses **wrapped DEKs**, the record should store **wrapped DEK and KEK ID/version**, eliminating the need to store salt/info from a custom HKDF scheme.
 
-## 11. Các sai lầm và tình huống sự cố
+## 11. Common Mistakes and Incident Scenarios
 
-| Sai lầm | Vì sao nguy hiểm? | Cách xử lý |
+| Mistake | Why Dangerous? | Remediation |
 | --- | --- | --- |
-| **Dùng SHA-256(password) làm AES key** | Mật khẩu yếu vẫn dễ bị thử từ điển ngoại tuyến | Dùng password-based KDF thích hợp, salt và cost được benchmark; ưu tiên khóa ngẫu nhiên/KMS khi có thể |
-| **Dùng HKDF trực tiếp cho mật khẩu yếu** | HKDF nhanh, không được thiết kế để chống thử đoán mật khẩu | Dùng Argon2id/scrypt/PBKDF2 theo chính sách và yêu cầu |
-| **Dùng cùng info cho mọi mục đích** | Nguy cơ chia sẻ khóa giữa các miền sử dụng | Dùng nhãn domain separation có phiên bản/mục đích rõ ràng |
-| **Dùng info từ tenant do client tự khai** | Kẻ tấn công có thể chọn miền derivation trái phép | Xác thực identity, kiểm tra quyền tenant và khóa nguồn |
-| **Không lưu salt/context/version** | Không thể tái tạo derived key để giải bản mã cũ | Thiết kế metadata và migration trước khi phát hành |
-| **Đưa root dài hạn vào mọi container** | Chiếm một tiến trình có thể làm lộ toàn bộ khóa con | Dùng KMS/HSM, phân tách nguồn bí mật, hạn chế xuất root |
-| **Tưởng đổi root là dữ liệu cũ an toàn** | Kẻ đã lấy root cũ và ciphertext vẫn có thể dẫn xuất khóa cũ | Đánh giá phạm vi, phát hành DEK mới và re-encrypt nếu cần |
-| **Tin rằng derived key tự có forward secrecy** | Lộ root dài hạn có thể khôi phục khóa phiên quá khứ | Dùng giao thức có ephemeral secrets và quy trình hủy an toàn |
-| **Dùng derived key sai thuật toán** | Key 32 byte không chứng minh đủ điều kiện làm mọi loại khóa | Ràng buộc thuật toán, key usage và kiểm tra tham số |
-| **Tái sử dụng nonce AES-GCM với cùng derived key** | Có thể mất bí mật và tính toàn vẹn nghiêm trọng | Thiết kế nonce duy nhất, giới hạn số lần mã hóa trên khóa |
+| **Using SHA-256(password) as an AES key** | Weak passwords stay vulnerable to offline dictionary attacks | Use a benchmarked password-based KDF with salt and cost; prefer random/KMS keys where feasible |
+| **Feeding weak passwords straight to HKDF** | HKDF is fast and not built to resist password guessing | Use Argon2id/scrypt/PBKDF2 per policy and requirements |
+| **Using identical info across all purposes** | Risks key overlap across distinct usage domains | Use versioned, explicit domain-separation labels |
+| **Taking info tenant ID directly from client input** | Attackers can request unauthorized derivation domains | Authenticate identity, enforce tenant and source-key authorization |
+| **Forgetting to store salt/context/version** | Cannot re-derive keys to decrypt legacy ciphertexts | Design metadata and migrations before release |
+| **Distributing long-term roots into every container** | Compromising one process leaks all child keys | Use KMS/HSM, partition secret sources, restrict root export |
+| **Assuming rotating root makes old data safe** | Attackers holding old root + ciphertext can still derive old keys | Assess scope, issue new DEKs, and re-encrypt where needed |
+| **Believing derived keys give forward secrecy automatically** | Compromising a long-term root can recover past session keys | Use protocols with ephemeral secrets and secure disposal |
+| **Using derived keys with the wrong algorithm** | Having 32 bytes does not qualify a key for every key type | Bind algorithm, key usage, and validate parameters |
+| **Reusing AES-GCM nonces with the same derived key** | Severe loss of confidentiality and integrity | Guarantee unique nonces, cap encryptions per key |
 
-### Tình huống A: lộ khóa con của một tenant
+### Scenario A: Compromise of One Tenant's Child Key
 
-Giả sử hệ thống dẫn xuất khóa AES khác nhau cho tenant A và B bằng HKDF từ cùng root với info có nhãn tenant rõ ràng. Nếu kẻ tấn công chỉ lấy được **derived key của A**, các bảo đảm của KDF tốt và phân tách miền có thể khiến việc suy ngược root hoặc tính khóa của B không khả thi trong thực tế. Tuy nhiên, dữ liệu **tenant A dùng khóa bị lộ** vẫn cần được coi là có nguy cơ. Phải thu hồi quyền sử dụng khóa bị lộ, đánh giá bản mã đã sao chép và tái mã hóa khi cần.
+Suppose a system derives separate AES keys for tenants A and B via HKDF from one root with explicit tenant-labeled info. If an attacker compromises only **A's derived key**, sound KDF properties and domain separation can make recovering the root or computing B's key infeasible in practice. Nevertheless, **tenant A's data under that compromised key** remains exposed. Revoke access to the compromised key, inspect copied ciphertexts, and re-encrypt as needed.
 
-### Tình huống B: lộ root secret chung
+### Scenario B: Compromise of Shared Root Secret
 
-Nếu kẻ tấn công có root secret và biết salt/info vốn được lưu công khai, họ có thể tái tạo **nhiều derived key**. Đây là sự cố có phạm vi lớn: cần chặn các quyền nguồn, điều tra lịch sử, phát hành root mới, đánh giá từng tập dữ liệu/khóa con và xây dựng kế hoạch re-encrypt hoặc thay lớp bảo vệ phù hợp. Việc chỉ đổi chuỗi nhãn info không khắc phục được các khóa cũ đã lộ.
+If an attacker obtains the root secret along with publicly stored salt/info, they can recompute **many derived keys**. This is a high-blast-radius incident: lock down source permissions, investigate history, issue a new root, triage every dependent dataset/child key, and plan re-encryption or replacement protections. Merely changing info label strings does not fix previously exposed keys.
 
-### Tình huống C: đổi KDF nhưng quên ghi phiên bản
+### Scenario C: Changing KDF While Forgetting Versioning
 
-Một bản ghi được mã hóa bằng khóa dẫn xuất HKDF-SHA256, sau đó ứng dụng chuyển sang KDF mới và dùng mặc định đó để mở mọi bản ghi. Kết quả sẽ là sai khóa và lỗi xác thực AES-GCM. Cách xử lý là **versioning** theo bản ghi, giữ triển khai giải mã cũ trong thời gian chuyển đổi có kiểm soát và thử restore backup trước khi hủy đường truy cập cũ.
+A record was encrypted with an HKDF-SHA256 derived key; later the app switches to a new KDF and applies it by default to all records. The result is wrong keys and AES-GCM authentication failures. The solution is per-record **versioning**, retaining legacy decryption logic during controlled transitions, and testing backup restores before removing old paths.
 
-## 12. Checklist khi thiết kế derived key
+## 12. Derived Key Design Checklist
 
-1. **Nguồn:** secret input có entropy thực tế bao nhiêu, là mật khẩu, key material ngẫu nhiên hay shared secret từ giao thức?
-2. **Chọn KDF:** đã dùng HKDF cho key material mật mã mạnh và password-based KDF cho password chưa?
-3. **Mục đích:** mỗi derived key có vai trò và thuật toán dùng rõ ràng không (DEK, KEK, MAC, session key, v.v.)?
-4. **Phân tách:** info có nhãn ứng dụng/phiên bản/mục đích/chiều truyền/tenant khi cần, được mã hóa không nhập nhằng không?
-5. **Metadata:** salt, info format, KDF algorithm, cost, output length và key version có được lưu an toàn để khôi phục không?
-6. **Quyền:** ai có thể dùng root hoặc yêu cầu derive, principal đó có thể dẫn xuất khóa của tenant/mục đích khác không?
-7. **Bảo vệ:** có tránh đưa root, derived key rõ và dữ liệu nhạy cảm vào mã nguồn/log/backup chung quyền không?
-8. **Sử dụng:** có kiểm soát nonce/IV, AAD, auth tag và giới hạn thời gian sử dụng của khóa con không?
-9. **Rotation:** dữ liệu cũ và backup sẽ được giải mã ra sao khi đổi root, salt/info format hoặc phiên bản KDF?
-10. **Sự cố:** nếu root hoặc derived key lộ, có kiểm kê được các bản mã, dữ liệu và workload bị ảnh hưởng để re-encrypt/revoke không?
-11. **Sẵn sàng:** mất root hoặc mất metadata có làm dữ liệu không thể khôi phục không; phương án restore đã được kiểm thử chưa?
-12. **Audit:** thay đổi quyền derive, thay KDF, thay root, disable và destroy được ghi nhận như thế nào mà không lộ bí mật?
+1. **Source:** How much actual entropy does the secret input carry—is it a password, random key material, or a protocol shared secret?
+2. **KDF choice:** Is HKDF used for strong cryptographic key material and a password-based KDF for passwords?
+3. **Purpose:** Does each derived key have an explicit role and algorithm (DEK, KEK, MAC, session key, etc.)?
+4. **Separation:** Does `info` carry unambiguous, properly encoded app/version/purpose/direction/tenant labels where needed?
+5. **Metadata:** Are salt, info format, KDF algorithm, cost, output length, and key version persisted safely for recovery?
+6. **Permissions:** Who can use the root or request derivations; can that principal derive keys for other tenants/purposes?
+7. **Protection:** Are roots, plaintext derived keys, and sensitive data kept out of source code, logs, and co-privileged backups?
+8. **Usage:** Are nonces/IVs, AAD, auth tags, and child-key usage limits enforced?
+9. **Rotation:** How will legacy data and backups decrypt when rotating the root, salt/info format, or KDF version?
+10. **Incidents:** If a root or derived key leaks, can affected ciphertexts, data, and workloads be inventoried for re-encryption/revocation?
+11. **Availability:** Would losing the root or metadata prevent recovery; have restore procedures been tested?
+12. **Auditing:** Are derivation permission changes, KDF changes, root updates, disabling, and destruction logged without leaking secrets?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Khóa dẫn xuất có phải luôn là DEK không?
+**Question 1.** Must a derived key always be a DEK?
 
-**Đáp án:** Không. “Derived” mô tả cách tạo khóa; khóa dẫn xuất có thể đóng vai trò DEK, KEK, MAC key hoặc session key tùy thiết kế.
+**Answer:** No. "Derived" describes how the key was created; a derived key can act as a DEK, KEK, MAC key, or session key depending on design.
 
-**Câu 2.** Có nên thay mật khẩu yếu bằng HKDF(password, salt, info) để được khóa AES-256 bảo mật tương đương 256 bit không?
+**Question 2.** Should a weak password be passed to HKDF(password, salt, info) to obtain an AES-256 key with 256-bit security?
 
-**Đáp án:** Không. HKDF không làm mật khẩu có thêm entropy và không nhằm làm chậm tấn công thử đoán. Phải dùng password-based KDF phù hợp hoặc ưu tiên DEK ngẫu nhiên được quản lý an toàn.
+**Answer:** No. HKDF adds no entropy to a password and is not built to slow guessing attacks. Use a suitable password-based KDF or prefer securely managed random DEKs.
 
-**Câu 3.** Hai bên dùng cùng IKM và salt nhưng dùng info khác nhau trong HKDF. Các khóa đầu ra có giống nhau không?
+**Question 3.** Two parties use identical IKM and salt yet different info values in HKDF. Will the output keys match?
 
-**Đáp án:** Thông thường khác nhau theo thuộc tính tách miền của HKDF, với xác suất va chạm không đáng kể trong giới hạn bảo mật và cách sử dụng đúng. Info phải được quy ước rõ giữa các bên.
+**Answer:** Normally they differ due to HKDF's domain-separation property, with negligible collision probability within security bounds and proper usage. Both sides must agree explicitly on `info`.
 
-**Câu 4.** Khi root secret bị lộ, chỉ cần đổi root cho dữ liệu mới và giữ nguyên bản mã cũ?
+**Question 4.** When a root secret leaks, is switching to a new root for new data and leaving old ciphertexts untouched sufficient?
 
-**Đáp án:** Không đủ nếu cần bảo vệ bí mật dữ liệu cũ. Kẻ đã có root cũ và các tham số công khai có thể tái tạo khóa con trước đó. Phải đánh giá dữ liệu bị ảnh hưởng và thường cần mã hóa lại với khóa không bị lộ.
+**Answer:** Insufficient if old data's confidentiality must be protected. Anyone holding the old root and public parameters can re-derive prior child keys. Evaluate affected data and typically re-encrypt under uncompromised keys.
 
-**Câu 5.** Derived key có tự bảo đảm forward secrecy không?
+**Question 5.** Do derived keys automatically guarantee forward secrecy?
 
-**Đáp án:** Không. Forward secrecy phải được thiết kế trong giao thức và cách quản lý bí mật tạm thời. Dẫn xuất các khóa phiên từ một root dài hạn rồi giữ root có thể khiến các phiên cũ bị lộ sau này.
+**Answer:** No. Forward secrecy must be designed into the protocol and ephemeral secret handling. Deriving session keys from a long-term root and retaining that root can expose past sessions later.
 
-**Câu 6.** Vì sao khi thiết kế key rotation cần giữ KDF version, salt và info cho dữ liệu cũ?
+**Question 6.** Why must key rotation designs preserve KDF version, salt, and info for historical data?
 
-**Đáp án:** Vì KDF là quá trình xác định theo đầu vào. Thiếu hoặc đổi sai một tham số sẽ sinh khóa khác, làm quá trình xác thực/giải mã bản mã cũ thất bại.
+**Answer:** Because KDFs are deterministic over their inputs. Missing or altering a single parameter produces a different key, causing authentication/decryption of old ciphertexts to fail.
 
-## Kết luận
+## Conclusion
 
-**Derived key là khóa được tính ra từ vật liệu bí mật đầu vào bằng KDF, với tham số và ngữ cảnh rõ ràng.** Khi dùng đúng, KDF giúp phân tách mục đích khóa, dẫn xuất khóa phiên và quản lý phân cấp; nó không tự chữa được nguồn bí mật yếu, lỗi xác thực peer, quyền sử dụng quá rộng hoặc thiết kế nonce sai.
+**A derived key is a key computed from secret input material via a KDF with explicit parameters and context.** Used properly, KDFs enable key purpose separation, session key derivation, and hierarchical management; they cannot cure weak secret inputs, missing peer authentication, overly broad permissions, or broken nonce designs.
 
-Để sử dụng derived key an toàn trong hệ thống Java và hạ tầng doanh nghiệp, cần bảo vệ root/IKM, chọn đúng HKDF hoặc password-based KDF, áp dụng domain separation, quản lý metadata/version, thiết kế rotation và khôi phục, đồng thời kết hợp **KMS/HSM, envelope encryption, IAM và kiểm toán**. Sức mạnh thuật toán chỉ phát huy khi toàn bộ vòng đời và quyền sử dụng khóa được kiểm soát.
+Using derived keys safely in Java systems and enterprise infrastructure requires protecting roots/IKM, selecting HKDF vs. password-based KDFs accurately, enforcing domain separation, managing metadata/versioning, planning rotation and recovery, and integrating **KMS/HSM, envelope encryption, IAM, and auditing**. Algorithmic strength pays off only when the full key lifecycle and usage permissions are strictly governed.

@@ -1,51 +1,51 @@
-# Từ chối yêu cầu khôi phục tài khoản một cách an toàn
+# Rejecting account recovery requests safely
 
-Trong chương **Initiation Requests**, **Recovery request rejection** là quyết định không cho một yêu cầu khởi tạo tiến vào luồng khôi phục theo điều kiện hiện tại. Quyết định đó có thể xuất phát từ đầu vào sai, hành vi lạm dụng, chính sách tài khoản, thiếu phương thức phù hợp hoặc việc hệ thống không thể xử lý an toàn.
+In the **Initiation Requests** chapter, **Recovery request rejection** is the decision not to allow an initiation request to enter the recovery flow under current conditions. That decision may stem from invalid input, abusive behavior, account policy, lack of a suitable method, or the system's inability to process safely.
 
-Trong **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, người dùng có thể đang mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Từ chối quá dễ dãi tạo đường vòng để chiếm đoạt tài khoản; từ chối thiếu kiểm soát lại có thể làm chủ tài khoản bị khóa khỏi dịch vụ. Bài học này tập trung vào ranh giới khởi tạo: khi nào dừng yêu cầu, khi nào chờ thêm điều kiện, phải phản hồi thế nào và những tác dụng phụ nào tuyệt đối chưa được phép xảy ra.
+In **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, users may be losing a password, MFA, passkey, or authentication device. Being overly permissive creates an account-takeover bypass; rejecting without control can lock legitimate owners out of the service. This lesson focuses on the initiation boundary: when to stop a request, when to wait for further conditions, how to respond, and which side effects must strictly never occur yet.
 
-Một quyết định đúng phải giữ đồng thời ba thuộc tính: **không cấp quyền vượt bằng chứng hiện có**, **không tiết lộ thông tin tài khoản cho người chưa có quyền**, và **không biến yêu cầu vô danh thành công cụ phá luồng khôi phục của nạn nhân**.
+A sound decision must simultaneously maintain three properties: **do not grant privileges exceeding available evidence**, **do not disclose account information to unauthorized callers**, and **do not turn anonymous requests into a tool to disrupt a victim's recovery flow**.
 
-## 1. Từ chối khởi tạo có ý nghĩa gì?
+## 1. What does initiation rejection mean?
 
-Lan không thể đăng nhập vì mất điện thoại chứa ứng dụng MFA. Cô gửi yêu cầu khôi phục từ máy tính ở một mạng mới. Hệ thống thấy thiết bị chưa quen thuộc nhưng chưa có bằng chứng rằng đây là kẻ tấn công. Nếu chỉ dựa vào IP mới để từ chối vĩnh viễn, hệ thống sẽ cản đúng tình huống mà khôi phục tài khoản cần giải quyết.
+Lan cannot sign in because she lost the phone containing her MFA app. She submits a recovery request from a computer on a new network. The system sees an unfamiliar device, yet has no proof this is an attacker. Permanently rejecting based solely on a new IP would block the exact scenario account recovery is meant to solve.
 
-Trong một tình huống khác, một chương trình tự động gửi hàng nghìn yêu cầu để dịch vụ liên tục gửi thư cho Lan. Nếu hệ thống cứ coi mọi lần gọi là một ý định hợp lệ và phát hành token mới, kẻ tấn công có thể gây spam, tạo tải và làm nhiễu các yêu cầu thật.
+In another scenario, an automated script sends thousands of requests to make the service continuously email Lan. If the system treats every call as a valid intent and issues new tokens, an attacker can cause spam, generate load, and disrupt genuine requests.
 
-Vì vậy, từ chối không đơn thuần là trả một mã HTTP. Nó là một quyết định nghiệp vụ có phạm vi, lý do, hiệu lực thời gian và hậu quả được xác định rõ.
+Therefore, rejection is not merely returning an HTTP code. It is a business decision with a clearly defined scope, reason, time validity, and consequence.
 
-Cần phân biệt:
+Distinctions must be made:
 
-| Kết quả nội bộ | Ý nghĩa | Có tự cho phép đổi credential không? |
+| Internal outcome | Meaning | Does it automatically permit changing credentials? |
 |---|---|---|
-| `ACCEPTED` | Chấp nhận xử lý yêu cầu khởi tạo theo chính sách | Không; vẫn cần bằng chứng ở các bước tiếp theo |
-| `REJECTED` | Yêu cầu này không được tiếp tục theo quyết định hiện tại | Không |
-| `DEFERRED` | Tạm hoãn vì hạn mức hoặc điều kiện tạm thời | Không |
-| `REVIEW_REQUIRED` | Cần quy trình xem xét hoặc xác minh bổ sung đã được thiết kế | Không |
-| `UNAVAILABLE` | Hệ thống chưa thể đưa ra hoặc thực hiện quyết định an toàn | Không |
+| `ACCEPTED` | Accept processing the initiation request under policy | No; evidence is still required in subsequent steps |
+| `REJECTED` | This request is not allowed to continue under the current decision | No |
+| `DEFERRED` | Temporarily postponed due to rate limits or transient conditions | No |
+| `REVIEW_REQUIRED` | Requires a designed review or additional verification workflow | No |
+| `UNAVAILABLE` | The system cannot currently make or persist a safe decision | No |
 
-Các tên trạng thái trong bài là mô hình minh họa, không phải bộ trạng thái bắt buộc cho mọi sản phẩm. Một hệ thống có thể dùng tên khác, nhưng phải phân biệt việc từ chối nghiệp vụ với lỗi hạ tầng và việc cần thêm bằng chứng.
+Status names in this article are an illustrative model, not a mandatory status set for every product. A system may use different names, yet must distinguish business rejection from infrastructure errors and from needing additional evidence.
 
-`ACCEPTED` cũng không có nghĩa là người gửi đã chứng minh được quyền sở hữu tài khoản. Khởi tạo thành công không tự tạo session đăng nhập, gỡ MFA hay đăng ký passkey mới.
+`ACCEPTED` also does not mean the sender has proven account ownership. Successful initiation does not automatically create a sign-in session, remove MFA, or register a new passkey.
 
-## 2. Tách quyết định nội bộ khỏi phản hồi công khai
+## 2. Separating internal decisions from public responses
 
-Người chưa đăng nhập có thể nhập email của bất kỳ ai. Nếu API trả “không có tài khoản”, “tài khoản đang bị khóa” hoặc “bạn chưa cấu hình MFA”, endpoint khôi phục trở thành công cụ dò tài khoản và trạng thái bảo mật.
+Unauthenticated callers can enter anyone's email. If the API returns “no account exists”, “account is locked”, or “you have not configured MFA”, the recovery endpoint becomes an account and security-state enumeration tool.
 
-Mô hình nên có hai lớp:
+The model should have two layers:
 
 ```text
-Quyết định nội bộ
-  outcome + reason_code + policy_version + thời điểm + phạm vi
+Internal decision
+  outcome + reason_code + policy_version + timestamp + scope
                          |
                          v
-Bộ ánh xạ theo quyền của người nhận
+Mapper based on recipient's authority
                          |
                          v
-Phản hồi công khai an toàn hoặc hướng dẫn đã được phép
+Safe public response or permitted guidance
 ```
 
-Ví dụ, các lý do nội bộ sau có thể cùng đi đến một thông báo công khai:
+For example, the following internal reasons can map to a single public message:
 
 ```text
 ACCOUNT_NOT_FOUND
@@ -55,88 +55,88 @@ ACCOUNT_POLICY_REQUIRES_REVIEW
 IDENTIFIER_RECOVERY_THROTTLED
 ```
 
-Thông báo có thể là:
+The message might be:
 
-> Nếu thông tin phù hợp và yêu cầu đủ điều kiện, hướng dẫn sẽ được gửi qua kênh đã đăng ký. Bạn có thể xem các cách khôi phục khác tại trang trợ giúp.
+> If the information matches and the request is eligible, instructions will be sent via the registered channel. You can view other recovery options on the help page.
 
-Thông báo này không hứa chắc đã gửi thư. Trang trợ giúp công khai cần áp dụng được cho mọi người, không suy ra tài khoản đang dùng yếu tố xác thực nào từ kết quả tra cứu.
+This message does not promise that an email was sent. The public help page must apply generally to everyone, without inferring which authentication factors an account uses from lookup results.
 
-Khi người dùng đã cung cấp bằng chứng và được cấp một phiên khôi phục có phạm vi hạn chế, giao diện có thể đưa thêm hướng dẫn trong phạm vi được phép. Việc được xem một thông báo chi tiết cần dựa trên quyền cụ thể, không chỉ dựa trên việc người đó biết email hoặc một ID yêu cầu.
+Once the user has provided evidence and received a scoped recovery session, the UI can provide further guidance within the permitted scope. Viewing detailed notifications must be based on specific privileges, not merely knowing an email or a request ID.
 
-Không coi “tất cả đều trả cùng một câu” là đủ. Mã HTTP, cấu trúc JSON, độ dài phản hồi, header, redirect, trạng thái polling và thời gian xử lý đều có thể làm lộ khác biệt.
+Do not assume “returning the same sentence for all cases” is enough. HTTP codes, JSON structure, response length, headers, redirects, polling states, and processing times can all leak differences.
 
-## 3. Nhóm nguyên nhân và cách xử lý
+## 3. Categories of causes and handling
 
-### 3.1. Đầu vào không đáp ứng hợp đồng
+### 3.1. Input does not satisfy the contract
 
-Các trường hợp như body vượt kích thước, JSON sai cú pháp, thiếu trường bắt buộc hoặc mục đích khôi phục không được API hỗ trợ có thể bị từ chối trước khi tra cứu tài khoản.
+Cases such as oversized bodies, malformed JSON, missing required fields, or recovery purposes unsupported by the API can be rejected before looking up the account.
 
-Lỗi công khai phải nói về hợp đồng đầu vào, chẳng hạn “Yêu cầu thiếu trường bắt buộc”, thay vì “Email này không thuộc khách hàng của hệ thống”. Không đưa nguyên văn dữ liệu nhập vào thông báo lỗi hoặc log tự do.
+Public errors must speak about the input contract, such as “Request is missing a required field”, rather than “This email does not belong to a customer of the system”. Do not echo raw input data into error messages or free-form logs.
 
-Chuẩn hóa định danh cần theo chính sách đã xác định. Không tùy tiện biến đổi tên người dùng hoặc phần địa chỉ email theo một giả định chung rồi gộp hai tài khoản thành một. Sau khi tìm được tài khoản, dùng định danh nội bộ ổn định cho các quyết định phía server.
+Identifier normalization must follow established policy. Do not arbitrarily transform usernames or email local parts based on a generic assumption and merge two accounts into one. Once the account is found, use the stable internal identifier for server-side decisions.
 
-### 3.2. Yêu cầu bị đánh giá là lạm dụng
+### 3.2. Request is assessed as abusive
 
-Tín hiệu có thể gồm tần suất gửi cao, số lượng định danh khác nhau, nguồn gửi tự động, tốc độ đổi mục đích hoặc mức tiêu thụ ngân sách gửi thông báo. Quyết định có thể là chặn ở biên, tạm hoãn, yêu cầu một bước chống tự động hóa hoặc chuyển sang xem xét theo chính sách.
+Signals may include high submission rate, number of distinct identifiers, automated sources, rapid purpose switching, or notification budget consumption. The decision may be blocking at the edge, throttling, requiring an anti-automation step, or routing to policy-based review.
 
-CAPTCHA và cookie của trình duyệt chỉ hỗ trợ chống lạm dụng hoặc giữ ngữ cảnh. Chúng không chứng minh người gửi có quyền đặt lại mật khẩu hay gỡ MFA. Vượt qua CAPTCHA không được biến thành điều kiện duy nhất để khôi phục.
+CAPTCHAs and browser cookies only assist anti-abuse or context retention. They do not prove the sender has authority to reset a password or remove MFA. Passing a CAPTCHA must never become the sole condition for recovery.
 
-Không dựa hoàn toàn vào một IP vì nhiều người có thể dùng chung NAT; kẻ tấn công cũng có thể đổi IP. Dùng nhiều lớp hạn mức và tín hiệu, đồng thời kiểm soát chi phí của chính bộ đánh giá rủi ro.
+Do not rely solely on a single IP because many users may share NAT; attackers can also rotate IPs. Use multiple layers of limits and signals, while controlling the cost of the risk evaluator itself.
 
-### 3.3. Không có đường khôi phục phù hợp với mục đích
+### 3.3. No recovery path suits the purpose
 
-Một tài khoản có thể có email nhận thông báo nhưng chính sách không cho dùng email đó làm bằng chứng duy nhất để thay MFA. Người mất passkey cũng không mặc nhiên được chuyển sang một phương thức yếu hơn chỉ vì không còn thiết bị.
+An account may have a notification email, yet policy may forbid using that email as sole evidence to replace MFA. Someone who lost a passkey must also not automatically be downgraded to a weaker method simply because they lack the device.
 
-Khi không có đường tự phục vụ phù hợp, dừng yêu cầu hiện tại hoặc chuyển sang quy trình xác minh bổ sung đã được thiết kế. Quy trình hỗ trợ thủ công cần có tiêu chí, quyền hạn và audit; không phải ngoại lệ cho nhân viên bỏ qua mọi kiểm tra.
+When no self-service path is suitable, stop the current request or route to a designed additional verification workflow. Manual support workflows require clear criteria, authorization, and auditing; they are not an exception for staff to bypass all checks.
 
-Thông tin “không có kênh phù hợp” là kết quả nội bộ nhạy cảm. Chưa có bằng chứng thì không trả danh sách yếu tố đang được tài khoản sử dụng, số điện thoại bị che một phần hay lý do chi tiết về chính sách riêng của tài khoản.
+Information that “no eligible channel exists” is a sensitive internal outcome. Without evidence, do not return the list of factors on the account, partially masked phone numbers, or detailed reasons about account-specific policies.
 
-### 3.4. Chính sách hoặc tình trạng tài khoản không cho phép
+### 3.4. Account policy or status does not permit recovery
 
-Tài khoản thuộc tổ chức có thể phải đi qua nhà cung cấp danh tính của tổ chức. Một trường hợp đang bị điều tra chiếm đoạt có thể cần một đường xử lý chuyên biệt. Yêu cầu tự phục vụ không được tự ghi đè những chính sách đó.
+Organizational accounts may have to go through the organization's identity provider. A case under takeover investigation may require a dedicated handling path. Self-service requests must not override those policies.
 
-Tuy nhiên, phải xác định rõ khóa nào thực sự cấm khôi phục. Một tài khoản bị giới hạn đăng nhập do nhập sai mật khẩu không nhất thiết phải bị cấm bắt đầu khôi phục; nếu gộp hai trạng thái đó, kẻ tấn công có thể gây khóa rồi chặn luôn lối vào hợp lệ của nạn nhân.
+However, it must be clearly defined which locks actually forbid recovery. An account rate-limited from sign-in due to wrong passwords does not necessarily have to be blocked from initiating recovery; conflating those two states lets an attacker trigger a lockout and block the victim's legitimate recovery entry point too.
 
-### 3.5. Hệ thống không thể xử lý an toàn
+### 3.5. The system cannot process safely
 
-Nếu không thể đọc trạng thái challenge, kiểm tra hạn mức bắt buộc hoặc ghi quyết định bền vững, hệ thống không được mặc định cấp quyền tiếp tục. Có thể trả lỗi tạm thời, giữ yêu cầu để xử lý sau nếu đã có cơ chế tiếp nhận bền vững, hoặc dừng trước tác dụng phụ.
+If challenge state cannot be read, mandatory limits cannot be checked, or decisions cannot be persisted durably, the system must not default to granting continuation. It may return a transient error, hold the request for later processing if durable intake exists, or halt before side effects.
 
-Đừng ghi `REJECTED` với nghĩa “người dùng không đủ điều kiện” chỉ vì database timeout. Lỗi hạ tầng cần được phân loại để retry và vận hành xử lý đúng, đồng thời không trở thành một cách phân biệt tài khoản tồn tại hay không.
+Do not record `REJECTED` meaning “user is ineligible” just because of a database timeout. Infrastructure errors must be categorized properly for retries and operations, while not becoming a way to distinguish whether an account exists.
 
-## 4. Phạm vi từ chối phải được xác định rõ
+## 4. Rejection scope must be clearly defined
 
-Một quyết định từ chối có thể tác động đến một lần gọi HTTP, một yêu cầu nghiệp vụ, một lần phát hành challenge hoặc một khoảng thời gian hạn chế. Không nên ngầm mở rộng từ phạm vi nhỏ sang toàn bộ tài khoản.
+A rejection decision may affect one HTTP call, one business request, one challenge issuance, or a restricted time window. It should not implicitly expand from a narrow scope to the entire account.
 
-Ví dụ: một nguồn gửi đã vượt hạn mức khởi tạo. Hành vi hợp lý là dừng hoặc hoãn lần khởi tạo mới theo chính sách. Hành vi nguy hiểm là khóa tài khoản nạn nhân, thu hồi tất cả session hoặc hủy mọi token khôi phục đang hợp lệ chỉ vì nguồn gửi vô danh tiếp tục gọi API.
+For example, a sender source exceeded the initiation limit. Reasonable behavior is stopping or deferring new initiations per policy. Dangerous behavior is locking the victim's account, revoking all sessions, or invalidating all valid pending recovery tokens simply because an anonymous source kept calling the API.
 
-Các bất biến tại ranh giới khởi tạo:
+Invariants at the initiation boundary:
 
-1. Không đổi mật khẩu, gỡ MFA, thêm passkey hoặc đổi kênh khôi phục khi chưa có bằng chứng đủ mạnh cho hành động tương ứng.
-2. Không thu hồi session đang hoạt động chỉ do một yêu cầu khởi tạo chưa được chứng minh.
-3. Không để từ chối request B làm mất hiệu lực request A một cách ngầm định.
-4. Không ghi đè đích, tenant hoặc mục đích của một yêu cầu đã có chỉ dựa trên dữ liệu client gửi lại.
-5. Không tự gia hạn token hoặc đặt lại số lần thử khi xử lý retry hay từ chối.
-6. Không phát hành một đường khôi phục yếu hơn chỉ để vượt qua quyết định từ chối trước đó.
+1. Do not change passwords, remove MFA, add passkeys, or change recovery channels without sufficiently strong evidence for the corresponding action.
+2. Do not revoke active sessions solely due to an unverified initiation request.
+3. Do not let rejecting request B implicitly invalidate request A.
+4. Do not overwrite the target, tenant, or purpose of an existing request based solely on client-resent data.
+5. Do not automatically extend tokens or reset attempt counts when handling retries or rejections.
+6. Do not issue a weaker recovery path solely to bypass a prior rejection decision.
 
-Việc thu hồi một challenge đang hoạt động vẫn có thể cần thiết khi phát hiện rủi ro cụ thể. Khi đó phải là một chuyển trạng thái được chính sách cho phép, có phạm vi và căn cứ riêng, thay vì tác dụng phụ mặc định của mọi lần gọi bị từ chối.
+Revoking an active challenge may still be necessary when specific risk is detected. In that case, it must be a policy-permitted state transition with its own scope and justification, rather than a default side effect of every rejected call.
 
-## 5. Thiết kế mã HTTP và nội dung phản hồi
+## 5. Designing HTTP status codes and response bodies
 
-Không có một mã HTTP duy nhất phù hợp cho mọi nguyên nhân. Hợp đồng cần phân biệt lỗi đầu vào công khai, lỗi hệ thống và kết quả nghiệp vụ có liên quan đến tài khoản.
+No single HTTP code fits every cause. The contract must distinguish public input errors, system errors, and account-related business outcomes.
 
-| Tình huống | Cách biểu diễn có thể chọn | Điều kiện cần giữ |
+| Scenario | Possible representation | Condition to preserve |
 |---|---|---|
-| JSON không hợp lệ hoặc thiếu trường bắt buộc | `400` và lỗi đầu vào chung | Quyết định không dựa vào việc tài khoản tồn tại |
-| Body quá lớn | `413` tại ranh giới API | Không tra cứu tài khoản trước khi chặn |
-| Kiểu nội dung không hỗ trợ | `415` | Hợp đồng thống nhất cho mọi định danh |
-| Nguồn gửi vượt hạn mức công khai | `429`, có thể kèm `Retry-After` | Áp dụng hạn mức đó nhất quán, không lộ bộ đếm riêng của tài khoản |
-| Đã tiếp nhận hợp lệ để xử lý bất đồng bộ | `202` với thông báo chung | Có cơ chế tiếp nhận phù hợp; không khẳng định đã gửi thư |
-| Kết thúc xử lý endpoint theo hợp đồng phản hồi chung | `200` với thông báo chung | Không đồng nghĩa việc khôi phục được chấp thuận |
-| Hạ tầng không thể tiếp nhận hoặc xử lý tạm thời | `503` hoặc lỗi tạm thời theo hợp đồng | Không chỉ áp dụng nhánh lỗi cho tài khoản có thật |
+| Invalid JSON or missing required fields | `400` and generic input error | Decision is not based on account existence |
+| Body too large | `413` at the API boundary | Do not look up account before blocking |
+| Unsupported content type | `415` | Uniform contract for all identifiers |
+| Sender exceeds public rate limit | `429`, optionally with `Retry-After` | Apply that limit consistently; do not leak per-account counters |
+| Validly accepted for asynchronous processing | `202` with generic message | Proper intake mechanism exists; do not assert email was sent |
+| Endpoint processing completed under generic response contract | `200` with generic message | Does not mean recovery was approved |
+| Infrastructure temporarily unable to accept or process | `503` or transient error per contract | Do not apply error branch only to real accounts |
 
-Đây là các lựa chọn thiết kế minh họa. Chọn một hợp đồng nhất quán và kiểm tra toàn bộ các nhánh; không dùng bảng như một quy tắc ánh xạ cứng cho mọi sản phẩm.
+These are illustrative design choices. Pick one consistent contract and test every branch; do not treat the table as a rigid mapping rule for all products.
 
-Ví dụ phản hồi cho một yêu cầu khởi tạo đúng định dạng đã được tiếp nhận:
+Example response for an accepted, well-formed initiation request:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -144,68 +144,68 @@ Content-Type: application/json
 Cache-Control: no-store
 
 {
-  "message": "Nếu thông tin phù hợp và yêu cầu đủ điều kiện, hướng dẫn sẽ được gửi qua kênh đã đăng ký."
+  "message": "If the information matches and the request is eligible, instructions will be sent via the registered channel."
 }
 ```
 
-Không trả `202` để che việc hệ thống hoàn toàn chưa tiếp nhận được công việc rồi ngầm làm mất yêu cầu. Nếu hợp đồng chỉ xác nhận endpoint đã xử lý mà không hứa xử lý tiếp, cần mô tả rõ ý nghĩa phản hồi tương ứng.
+Do not return `202` to mask complete failure to intake work and silently drop requests. If the contract only confirms the endpoint handled the call without promising further processing, clearly document the meaning of that response.
 
-Một lỗi thường gặp là trả `429` chỉ khi bộ đếm của một tài khoản thật vượt ngưỡng, trong khi định danh không tồn tại luôn nhận `202`. Kẻ tấn công có thể gửi lặp để quan sát sự khác biệt. Với hạn mức dựa vào định danh, cần bảo vệ cả phản hồi và cách duy trì hạn mức cho đầu vào không khớp tài khoản. Có thể trì hoãn gửi nội bộ và vẫn giữ phản hồi chung, tùy kiến trúc và chính sách.
+A common mistake is returning `429` only when a real account's counter exceeds a threshold, while non-existent identifiers always receive `202`. An attacker can send repeated requests and observe the difference. For identifier-based limits, protect both the response and how limits are tracked for non-matching inputs. Internal dispatch can be deferred while keeping a generic response, depending on architecture and policy.
 
-Thông báo retry công khai không nên tiết lộ chính xác thời điểm mở khóa hoặc trạng thái điều tra của một tài khoản. Hạn mức ở mức nguồn gửi và hạn mức theo tài khoản có mục đích khác nhau, cần được thiết kế riêng.
+Public retry messages should not disclose exact unlock times or the investigation status of an account. Source-level limits and per-account limits serve different purposes and must be designed separately.
 
-## 6. Quy trình quyết định ở ranh giới khởi tạo
+## 6. Decision flow at the initiation boundary
 
-Một luồng xử lý tổng quát:
+A general processing flow:
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu khởi tạo] --> B{Đầu vào hợp lệ?}
-    B -- Không --> C[Lỗi hợp đồng công khai]
-    B -- Có --> D{Hạn mức ở biên cho phép?}
-    D -- Không --> E[Phản hồi hạn chế chung theo hợp đồng]
-    D -- Có --> F[Tiếp nhận bền vững hoặc bắt đầu xử lý đồng bộ]
-    F --> G[Định vị đích và đánh giá chính sách nội bộ]
-    G --> H{Kết quả quyết định}
-    H -- Chấp nhận --> I[Tạo request và challenge theo chính sách]
-    H -- Từ chối --> J[Ghi quyết định không cấp quyền tiếp tục]
-    H -- Tạm hoãn --> K[Ghi điều kiện chờ có giới hạn]
-    H -- Cần xem xét --> L[Chuyển quy trình xác minh được kiểm soát]
-    I --> M[Ánh xạ kết quả theo quyền người nhận]
+    A[Receive initiation request] --> B{Valid input?}
+    B -- No --> C[Public contract error]
+    B -- Yes --> D{Edge limits allow?}
+    D -- No --> E[Generic rate-limit response per contract]
+    D -- Yes --> F[Durable intake or start synchronous processing]
+    F --> G[Resolve target and evaluate internal policy]
+    G --> H{Decision outcome}
+    H -- Accept --> I[Create request and challenge per policy]
+    H -- Reject --> J[Record non-privileged continuation denial]
+    H -- Defer --> K[Record bounded wait condition]
+    H -- Review required --> L[Route to controlled verification workflow]
+    I --> M[Map outcome by recipient authority]
     J --> M
     K --> M
     L --> M
 ```
 
-Trong kiến trúc bất đồng bộ, API có thể trả thông báo chung sau khi đã tiếp nhận bền vững, còn worker đưa ra quyết định nội bộ sau đó. Trong kiến trúc đồng bộ, cần đặc biệt kiểm tra sự khác nhau về độ trễ giữa các nhánh tra cứu và gửi thông báo.
+In an asynchronous architecture, the API can return a generic message after durable intake, while a worker makes the internal decision later. In a synchronous architecture, carefully inspect latency differences across lookup and notification dispatch branches.
 
-Thêm một khoảng chờ cố định hoặc ngẫu nhiên không tự giải quyết mọi rò rỉ thời gian: các nhánh lỗi, cache, retry và tải hệ thống vẫn có thể khác nhau. Nên giảm sự phụ thuộc của đường phản hồi công khai vào kết quả nhạy cảm, rồi đo hành vi thực tế trên nhiều trường hợp.
+Adding a fixed or random delay does not by itself eliminate all timing leaks: error branches, caches, retries, and system load can still differ. Reduce the dependence of the public response path on sensitive outcomes, then measure actual behavior across many cases.
 
-Nếu trả một mã tham chiếu, phải thiết kế cả trường hợp không tìm thấy tài khoản và trường hợp bị từ chối. Endpoint tra cứu theo tham chiếu không được tiết lộ “tài khoản này chưa đăng ký email khôi phục” hoặc “đã gửi tới số điện thoại ...” khi người hỏi chưa được phép biết.
+If returning a reference code, design for both account-not-found and rejected cases. Reference lookup endpoints must not disclose “this account has not registered a recovery email” or “sent to phone number ...” when the requester is not authorized to know.
 
-## 7. Lưu quyết định và ngăn tác dụng phụ sau khi từ chối
+## 7. Persisting decisions and preventing side effects after rejection
 
-Bản ghi quyết định nội bộ có thể gồm:
+An internal decision record may include:
 
 ```text
 RecoveryInitiationDecision
   decision_id
-  recovery_request_id         có thể chưa có nếu dừng trước khi tạo request
+  recovery_request_id         may be absent if stopped before creating a request
   trusted_tenant_context
   requested_purpose
   outcome
   reason_code
   policy_version
   decided_at
-  retry_condition             nếu kết quả cho phép thử lại
-  evaluated_state_version     nếu cần kiểm soát cạnh tranh
+  retry_condition             if outcome permits retrying
+  evaluated_state_version     if concurrency control is needed
 ```
 
-Không nhất thiết tạo một thực thể tài khoản giả cho mọi định danh không tồn tại. Tuy vậy, cơ chế phản hồi và chống lạm dụng phải xử lý được cả trường hợp không có `account_id`, mà không gây rò rỉ hoặc cho phép đầu vào tùy ý làm phình dữ liệu vô hạn.
+Creating a fake account entity for every non-existent identifier is unnecessary. However, response and anti-abuse mechanisms must handle missing `account_id` cases without leaking or letting arbitrary inputs grow storage unboundedly.
 
-Khi đã có request, việc ghi quyết định và chuyển trạng thái cần được thực hiện có điều kiện. Nếu một luồng khác đã hoàn tất hoặc thay đổi trạng thái, không ghi đè bằng quyết định lấy từ dữ liệu cũ.
+Once a request exists, recording decisions and transitioning states must be conditional. If another flow already completed or changed state, do not overwrite it with a decision computed from stale data.
 
-Có thể dùng transaction và phiên bản bản ghi theo mô hình minh họa:
+Transactions and record versioning can follow an illustrative model:
 
 ```text
 begin transaction
@@ -227,113 +227,113 @@ begin transaction
 commit
 ```
 
-Đây là pseudocode biểu diễn bất biến, không phải mã triển khai đầy đủ. Nếu hệ thống không dùng khóa hàng, có thể dùng cập nhật có điều kiện theo phiên bản hoặc một cơ chế tương đương.
+This is pseudocode expressing invariants, not complete implementation code. If the system does not use row locks, conditional updates with version numbers or an equivalent mechanism can be used.
 
-Với hàng đợi, không chỉ dựa vào việc đã xóa một message để ngăn gửi thư. Consumer phải đọc lại trạng thái cần thiết trước khi xử lý tác dụng phụ. Một sự kiện cũ không được tái kích hoạt request đã bị từ chối, hết hạn hoặc bị thu hồi.
+With queues, do not rely solely on deleting a message to stop email dispatch. Consumers must re-read necessary state before executing side effects. A stale event must not reactivate a rejected, expired, or revoked request.
 
-Kiểm tra trước khi gửi không loại bỏ mọi cuộc đua: trạng thái có thể thay đổi ngay sau khi thư đã gửi. Vì vậy, bước dùng token cũng phải kiểm tra request và challenge còn hiệu lực. Nhận được thư cũ không được trở thành quyền vượt quyết định mới.
+Pre-dispatch checks do not eliminate all races: state can change right after an email is sent. Therefore, token redemption must also verify that the request and challenge remain valid. Receiving an old email must never grant authority to bypass a newer decision.
 
-Không gửi email từ bên trong một transaction database rồi giả định rollback sẽ thu hồi được thư đã gửi. Ý định gửi và dữ liệu nghiệp vụ cần phối hợp bền vững, chẳng hạn qua outbox; việc gửi thực tế vẫn cần chống lặp và kiểm tra trạng thái.
+Do not send emails inside a database transaction and assume a rollback will recall an already-sent email. Dispatch intent and business data must coordinate durably, such as via an outbox; actual sending still requires deduplication and state checks.
 
-## 8. Retry, idempotency và quyết định lỗi thời
+## 8. Retries, idempotency, and stale decisions
 
-Người dùng có thể bấm gửi lại vì mất mạng. Retry của cùng một thao tác không nên tạo thêm token, thêm email hoặc nhiều quyết định mâu thuẫn.
+Users may click send again due to network loss. Retrying the same operation should not create extra tokens, extra emails, or conflicting decisions.
 
-Nếu hỗ trợ idempotency, khóa cần gắn với phạm vi đáng tin cậy, thao tác và dấu vân tay nội dung nghiệp vụ. Khóa do client cung cấp không phải bằng chứng sở hữu tài khoản. Cùng khóa với nội dung khác không được âm thầm dùng lại quyết định của mục đích hoặc tài khoản cũ.
+If idempotency is supported, keys must bind to a trusted scope, operation, and business content fingerprint. Client-supplied keys are not proof of account ownership. Reusing the same key with different content must not silently reuse the decision of an old purpose or account.
 
-Một kết quả từ chối đã ghi có thể được trả lại cho retry của chính thao tác đó theo thời hạn hợp đồng. Điều này không có nghĩa tài khoản bị cấm khôi phục vĩnh viễn. Khi điều kiện thay đổi, việc tạo ý định mới hoặc đánh giá lại phải có một đường xử lý rõ ràng và tiếp tục chịu hạn mức.
+A recorded rejection outcome can be returned for retries of that same operation within the contract window. This does not mean the account is permanently banned from recovery. When conditions change, creating a new intent or re-evaluating must have an explicit path and remain subject to limits.
 
-Không làm các việc sau khi nhận retry:
+Do not do the following upon receiving a retry:
 
-- Kéo dài thời hạn của một token đã có.
-- Xóa số lần nhập sai để người gửi có thêm lượt đoán.
-- Hồi sinh request đã bị từ chối hoặc đã hết hạn.
-- Hủy request khác chỉ vì nó cùng email với request đang retry.
-- Tự bỏ qua kiểm tra rủi ro vì lần gọi trước bị timeout.
+- Extend the lifetime of an existing token.
+- Clear failed attempt counters so the sender gets extra guesses.
+- Resurrect a rejected or expired request.
+- Cancel another request solely because it shares an email with the retrying request.
+- Bypass risk checks simply because the previous call timed out.
 
-Nếu phản hồi bị mất sau commit, client có thể retry và nhận lại kết quả an toàn từ quyết định đã lưu. Nếu transaction chưa commit, hệ thống phải xử lý như thao tác chưa hoàn tất theo cơ chế chống lặp, không suy luận từ việc email đã hoặc chưa xuất hiện trong hộp thư.
+If the response was lost after commit, the client can retry and safely receive the result from the stored decision. If the transaction did not commit, the system must handle it as an incomplete operation via deduplication mechanisms, rather than inferring from whether an email appeared in an inbox.
 
-Các quyết định hoãn cần có điều kiện hết hạn hoặc đánh giá lại được kiểm soát. Một vòng lặp retry không giới hạn ở worker có thể gây tải kéo dài; dùng ngân sách retry và phân loại rõ lỗi tạm thời với từ chối nghiệp vụ.
+Deferral decisions require controlled expiration or re-evaluation conditions. An unbounded retry loop in workers can cause sustained load; use retry budgets and clearly distinguish transient errors from business rejections.
 
-## 9. Giữ một đường tiếp cận hợp lệ cho chủ tài khoản
+## 9. Preserving a legitimate path for the account owner
 
-Từ chối cần giúp người dùng hiểu bước tiếp theo ở mức được phép tiết lộ. Với người chưa có bằng chứng, có thể đưa hướng dẫn chung: kiểm tra thông tin nhập, chờ theo hạn mức công khai, dùng một phương thức khôi phục đã lưu hoặc truy cập kênh hỗ trợ chính thức.
+Rejections should help users understand the next step within the permitted disclosure level. For callers without evidence, generic guidance can be given: check entered information, wait per public limits, use a saved recovery method, or contact official support channels.
 
-Không hướng dẫn người dùng thử hàng loạt địa chỉ, số điện thoại hoặc tài khoản để suy ra đâu là định danh đúng. Không gợi ý gửi giấy tờ tùy ý qua email cho một nhân viên để vượt kiểm tra. Nếu có xác minh danh tính thủ công, cần chỉ rõ kênh tiếp nhận được bảo vệ, dữ liệu thật sự cần thiết và tiêu chí quyết định của quy trình đó.
+Do not instruct users to try batches of addresses, phone numbers, or accounts to deduce which identifier is valid. Do not suggest emailing arbitrary identity documents to a staff member to bypass checks. If manual identity verification exists, specify the protected intake channel, the genuinely necessary data, and the decision criteria of that workflow.
 
-Việc mở hồ sơ hỗ trợ không tự cho phép thay credential. Nhân viên hỗ trợ phải nhìn thấy đúng trạng thái và phạm vi quyền; lời khẳng định “tôi là chủ tài khoản”, một ảnh chụp màn hình hoặc kiến thức về thông tin công khai không tự trở thành bằng chứng đủ mạnh.
+Opening a support ticket does not automatically grant permission to change credentials. Support staff must see accurate state and permission scopes; claiming “I am the account owner”, a screenshot, or knowledge of public information does not automatically constitute sufficiently strong evidence.
 
-Chỉ gửi thông báo về sự kiện khôi phục đến kênh đã đăng ký phù hợp khi chính sách cho phép. Không dùng địa chỉ mới trong request làm nơi nhận thông báo bảo mật của tài khoản. Bản thân thông báo cũng cần hạn mức để tránh biến từ chối thành một cơ chế spam khác.
+Send notifications about recovery events only to eligible registered channels when policy allows. Never use a new address in the request as the destination for account security alerts. Alerts themselves need rate limits to avoid turning rejection into another spam mechanism.
 
-Một quyết định từ chối khởi tạo không tự buộc phải đăng xuất người dùng đang có session hợp lệ. Nếu hệ thống có lý do độc lập để bảo vệ session khi phát hiện chiếm đoạt, hành động đó thuộc chính sách xử lý rủi ro tương ứng và cần được ghi nhận riêng.
+An initiation rejection does not automatically require signing out users with valid active sessions. If the system has independent grounds to protect sessions upon detecting takeover, that action belongs to the corresponding risk-handling policy and must be recorded separately.
 
-## 10. Audit và quan sát mà không làm lộ bí mật
+## 10. Auditing and observability without leaking secrets
 
-Log cần trả lời được: quyết định nào đã được đưa ra, theo chính sách nào, với yêu cầu nào và có tác dụng phụ nào đã được phép hoặc bị ngăn lại.
+Logs need to answer: which decision was made, under which policy, for which request, and which side effects were permitted or prevented.
 
-Ví dụ một sự kiện có cấu trúc:
+Example of a structured event:
 
 ```json
 {
   "event_type": "RECOVERY_INITIATION_DECIDED",
-  "decision_id": "<tham-chieu-noi-bo>",
-  "request_reference": "<tham-chieu-neu-co>",
+  "decision_id": "<internal-reference>",
+  "request_reference": "<reference-if-present>",
   "outcome": "REJECTED",
   "reason_code": "SELF_SERVICE_NOT_ALLOWED",
-  "policy_version": "<phien-ban-chinh-sach>",
+  "policy_version": "<policy-version>",
   "actor_class": "UNAUTHENTICATED",
   "side_effect": "NO_RECOVERY_GRANT_CREATED"
 }
 ```
 
-Thông tin nội bộ này không phải body trả về cho người gửi vô danh. Audit cần phân quyền, thời hạn lưu và cơ chế bảo vệ tính toàn vẹn thích hợp.
+This internal information is not the body returned to an anonymous sender. Audits require access control, retention periods, and appropriate integrity protections.
 
-Không ghi token, OTP, recovery code, mật khẩu, cookie hoặc URL có bí mật. Hạn chế ghi định danh thô. Nếu cần liên kết các lần gọi theo email hoặc số điện thoại dễ đoán, một hash không có khóa không tự làm dữ liệu trở nên vô danh; cần một cách bảo vệ phù hợp, chẳng hạn dấu vân tay có khóa và quản lý quyền truy cập.
+Do not log tokens, OTPs, recovery codes, passwords, cookies, or URLs containing secrets. Minimize logging raw identifiers. If linking calls by guessable emails or phone numbers is needed, an unkeyed hash does not make data anonymous; an appropriate protection method is required, such as a keyed fingerprint with controlled access.
 
-Chỉ dùng `reason_code` có tập giá trị hữu hạn cho metric tổng hợp. Không gắn email, ID mỗi request hoặc chuỗi client nhập làm nhãn metric. Việc này vừa tránh đưa dữ liệu cá nhân vào hệ thống quan sát vừa tránh số lượng nhãn tăng không giới hạn.
+Use only finite-cardinality `reason_code` values for aggregate metrics. Do not attach emails, per-request IDs, or client-entered strings as metric labels. This avoids both pushing personal data into observability systems and unbounded label cardinality.
 
-Các chỉ số hữu ích gồm tỷ lệ chấp nhận, từ chối, tạm hoãn, lỗi hạ tầng, lượng thông báo thực sự phát ra và tỷ lệ người dùng hợp lệ phải đi qua hỗ trợ. Tỷ lệ từ chối cao không tự chứng minh hệ thống an toàn hơn; có thể phản ánh chính sách gây cản trở người dùng thật.
+Useful indicators include acceptance rates, rejection rates, deferrals, infrastructure errors, actual notifications emitted, and the rate of legitimate users routed to support. A high rejection rate does not automatically prove the system is safer; it may reflect a policy obstructing real users.
 
-## 11. Tình huống: kẻ tấn công cố hủy yêu cầu của nạn nhân
+## 11. Scenario: an attacker tries to cancel the victim's request
 
-Lan đã tạo request A và đang chờ hoàn thành bước xác minh. Một kẻ tấn công biết email của Lan, tạo liên tục request B, C và D từ nhiều nguồn. Sau khi vượt hạn mức, những request mới bị từ chối.
+Lan created request A and is waiting to finish verification. An attacker who knows Lan's email continuously creates requests B, C, and D from multiple sources. After exceeding limits, the new requests are rejected.
 
-Thiết kế sai có quy tắc: “Khi một yêu cầu bị nghi ngờ, thu hồi toàn bộ token khôi phục và khóa tài khoản”. Kẻ tấn công không cần biết token A vẫn có thể phá quá trình khôi phục của Lan. Nếu mỗi lần bị chặn lại gửi thêm thư cảnh báo, Lan còn bị ngập hộp thư.
+A flawed design has a rule: “When a request is suspected, revoke all recovery tokens and lock the account”. Without knowing token A, the attacker can still disrupt Lan's recovery process. If each blocked attempt also sends an alert email, Lan's inbox gets flooded too.
 
-Thiết kế phù hợp hơn giữ ranh giới:
+A better design preserves boundaries:
 
 ```text
-Request A: trạng thái và challenge được quản lý theo chính sách của A
-Request B/C/D: bị từ chối hoặc tạm hoãn trong phạm vi tương ứng
-Ngân sách gửi: được bảo vệ theo nhiều lớp hạn mức
-Session hiện có: chỉ thay đổi khi có căn cứ và chính sách riêng
+Request A: state and challenge managed under A's policy
+Requests B/C/D: rejected or deferred within their respective scopes
+Sending budget: protected across multiple rate-limit layers
+Existing sessions: altered only with independent grounds and policy
 ```
 
-Nếu tín hiệu mới đủ mạnh để cần thu hồi A, hệ thống thực hiện một quyết định thu hồi riêng có căn cứ và audit. Không lấy sự tồn tại của các request vô danh bị từ chối làm bằng chứng mặc định rằng A không hợp lệ.
+If new signals are strong enough to warrant revoking A, the system executes a separate revocation decision with justification and audit. Do not treat the existence of rejected anonymous requests as default evidence that A is invalid.
 
-Tình huống này cho thấy chống lạm dụng phải xét cả khả năng gửi quá nhiều yêu cầu và khả năng lạm dụng chính cơ chế từ chối để gây từ chối dịch vụ cho chủ tài khoản.
+This scenario shows that anti-abuse must account for both excessive request volume and abusing the rejection mechanism itself to cause denial of service to the account owner.
 
-## 12. Các hành vi cần kiểm chứng khi triển khai
+## 12. Behaviors to verify during implementation
 
-Bảng sau mô tả hành vi mong đợi; đây không phải kết quả kiểm thử đã chạy trong bài học.
+The following table describes expected behaviors; these are not test results run within this lesson.
 
-| Tình huống | Hành vi cần đạt |
+| Scenario | Required behavior |
 |---|---|
-| Email đúng định dạng nhưng không có tài khoản | Phản hồi công khai không tiết lộ kết quả tra cứu |
-| Tài khoản có thật nhưng không được tự phục vụ | Giữ thông tin chính sách nội bộ; đưa hướng dẫn theo quyền người nhận |
-| Hai nhánh có tài khoản và không có tài khoản | So sánh mã, body, header, redirect, thời gian và polling để tìm rò rỉ |
-| JSON sai hoặc body vượt giới hạn | Dừng ở biên theo hợp đồng, không cần truy vấn tài khoản |
-| Nguồn gửi vượt hạn mức | Chặn hoặc hoãn trong phạm vi phù hợp; không khóa tài khoản nạn nhân |
-| Hạn mức theo định danh bị vượt | Không dùng phản hồi khác biệt để lộ định danh có tồn tại |
-| Một request hợp lệ đang chờ, request khác bị từ chối | Không tự hủy request hợp lệ hoặc challenge của nó |
-| Client retry sau khi quyết định đã commit | Giữ ngữ nghĩa idempotency; không tạo thêm tác dụng phụ |
-| Cùng khóa idempotency nhưng khác mục đích | Không dùng quyết định cũ để xử lý mục đích mới |
-| Worker nhận sự kiện cũ của request đã bị thu hồi | Không phát hành quyền mới; khi dùng token vẫn kiểm tra trạng thái |
-| Không thể ghi quyết định hoặc kiểm tra chính sách bắt buộc | Không cấp quyền theo mặc định; phân loại lỗi tạm thời đúng |
-| Thiết bị hoặc IP khác với lịch sử | Đánh giá theo nhiều tín hiệu và đường khôi phục phù hợp, không suy ra chủ thể chỉ từ IP |
-| Người dùng mất MFA nhưng còn email | Chỉ chấp nhận bằng chứng theo chính sách của hành động thay MFA |
-| Người gửi hoàn thành CAPTCHA | Chỉ thay đổi đánh giá chống tự động hóa; chưa có quyền đổi credential |
-| Yêu cầu bị từ chối rồi người dùng liên hệ hỗ trợ | Quy trình hỗ trợ giữ yêu cầu bằng chứng và audit riêng |
-| Request vô danh bị từ chối | Mật khẩu, MFA, passkey, kênh khôi phục và session hiện có không tự bị đổi |
+| Validly formatted email with no account | Public response does not disclose lookup result |
+| Real account ineligible for self-service | Keep policy info internal; provide guidance matching recipient authority |
+| Existing-account vs. no-account branches | Compare status codes, body, headers, redirects, timing, and polling for leaks |
+| Malformed JSON or oversized body | Stop at the boundary per contract without querying accounts |
+| Sender source exceeds limit | Block or defer within proper scope; do not lock victim's account |
+| Per-identifier limit exceeded | Do not use differing responses to disclose identifier existence |
+| One valid request pending, another request rejected | Do not automatically invalidate the valid request or its challenge |
+| Client retries after decision commits | Preserve idempotency semantics; create no extra side effects |
+| Same idempotency key with different purpose | Do not use old decision to process new purpose |
+| Worker receives stale event for a revoked request | Issue no new privileges; token usage still checks state |
+| Cannot persist decision or check required policy | Do not grant by default; classify transient errors accurately |
+| Device or IP differs from history | Evaluate via multiple signals and eligible recovery paths, do not infer identity from IP alone |
+| User lost MFA but still has email | Only accept evidence meeting the policy for removing/replacing MFA |
+| Sender completes CAPTCHA | Only updates anti-automation assessment; no credential change authority yet |
+| Request rejected and user contacts support | Support workflow maintains separate evidence requirements and audit |
+| Anonymous request rejected | Existing password, MFA, passkey, recovery channels, and sessions are not automatically altered |
 
-Khi thiết kế từ chối yêu cầu khôi phục, hãy xác định rõ **điều gì bị dừng**, **quyết định có hiệu lực trong phạm vi nào**, **người nhận được phép biết gì** và **điều kiện nào cho phép thử lại**. Các câu trả lời đó phải thể hiện trong trạng thái, phản hồi và tác dụng phụ của hệ thống, để cơ chế bảo vệ tài khoản không trở thành một đường chiếm đoạt hoặc gây gián đoạn khác.
+When designing recovery request rejection, clearly define **what is stopped**, **within what scope the decision applies**, **what the recipient is allowed to know**, and **what conditions permit retrying**. Those answers must be reflected in the system's state, responses, and side effects so account protections do not become another path for takeover or disruption.

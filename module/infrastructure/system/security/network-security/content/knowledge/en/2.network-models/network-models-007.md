@@ -1,379 +1,379 @@
-# Control plane và data plane
+# Control plane and data plane
 
-> **Chương:** Mô hình mạng  
-> **Học phần:** SECURITY_NETWORK_SECURITY — An ninh mạng  
-> **Trọng tâm:** Phân biệt nơi mạng hình thành quyết định và nơi mạng thực thi quyết định; vận dụng sự phân biệt đó để thiết kế phân đoạn mạng, firewall, VPN, IDS/IPS, DNS, mạng không dây và hạ tầng cloud an toàn.
+> **Chapter:** Network Models  
+> **Module:** SECURITY_NETWORK_SECURITY — Network Security  
+> **Focus:** Distinguish where a network forms decisions from where it enforces them; apply that distinction to design secure network segmentation, firewalls, VPNs, IDS/IPS, DNS, wireless networks, and cloud infrastructure.
 
-Khi một gói tin đi từ máy người dùng tới dịch vụ API, thiết bị mạng phải trả lời ít nhất hai câu hỏi khác nhau: **Nên chuyển gói này đi đâu?** và **Phải thực hiện hành động gì với gói này ngay lúc nó đến?** Câu hỏi thứ nhất thường do **control plane** xây dựng câu trả lời thông qua giao thức, trạng thái mạng và chính sách. Câu hỏi thứ hai được **data plane** thực thi với từng gói hoặc từng luồng lưu lượng.
+When a packet travels from a user's machine to an API service, a network device must answer at least two different questions: **Where should this packet be sent?** and **What action must be taken on this packet right now as it arrives?** The first question is generally answered by the **control plane** via protocols, network state, and policy. The second is executed by the **data plane** on every packet or traffic flow.
 
-Sự tách biệt này giúp chúng ta hiểu vì sao một router vẫn có thể tiếp tục chuyển tiếp lưu lượng khi một tiến trình định tuyến tạm thời gặp sự cố; vì sao có đường đi hợp lệ nhưng firewall vẫn chặn truy cập; và vì sao xâm nhập vào hệ thống điều khiển mạng có thể gây hậu quả trên nhiều thiết bị cùng lúc. Đây là nền tảng để phân tích lưu lượng, giám sát xâm nhập, mô hình hóa mối đe dọa và thiết kế phòng vệ nhiều lớp.
+This separation explains why a router can keep forwarding traffic even if a routing process briefly restarts; why a valid route can exist while a firewall still blocks access; and why compromising a network control system can impact many devices at once. It is the foundation for traffic analysis, intrusion monitoring, threat modeling, and defense-in-depth design.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chức năng, đầu vào, đầu ra và quan hệ giữa **control plane**, **data plane** và **management plane**.
-2. Phân biệt **routing/route selection** với **forwarding**, **RIB** với **FIB**, và chính sách bảo mật được cấu hình với chính sách được thực thi.
-3. Theo dõi cách thông tin định tuyến, trạng thái láng giềng và quy tắc ACL/firewall ảnh hưởng đến một gói tin cụ thể.
-4. So sánh hai mặt phẳng trên router/switch truyền thống, thiết bị phần mềm, SDN và mạng cloud.
-5. Xác định các mối đe dọa đối với từng mặt phẳng, biện pháp giảm thiểu và tín hiệu giám sát phù hợp.
-6. Chẩn đoán sơ bộ sự cố bằng cách xác định lỗi nằm ở đường điều khiển, đường chuyển tiếp, hay đường quản trị.
+1. Explain the functions, inputs, outputs, and relationships among the **control plane**, **data plane**, and **management plane**.
+2. Distinguish **routing/route selection** from **forwarding**, **RIB** from **FIB**, and configured security policy from enforced policy.
+3. Trace how routing info, neighbor state, and ACL/firewall rules affect an individual packet.
+4. Compare the two planes across traditional routers/switches, software appliances, SDN, and cloud networking.
+5. Identify threats against each plane, mitigations, and appropriate monitoring signals.
+6. Perform initial fault isolation by determining whether an issue lies in the control path, forwarding path, or management path.
 
-## 2. Một mạng, nhiều mặt phẳng chức năng
+## 2. One network, multiple functional planes
 
-Trong kiến trúc mạng, *plane* (mặt phẳng) chỉ **nhóm trách nhiệm logic**, không nhất thiết là một máy chủ, một tiến trình hay một bo mạch riêng.
+In network architecture, a *plane* refers to a **logical group of responsibilities**, not necessarily a separate server, process, or hardware board.
 
-| Mặt phẳng | Câu hỏi trung tâm | Hoạt động điển hình | Kết quả tạo ra |
+| Plane | Central question | Typical activities | Produced output |
 |---|---|---|---|
-| **Control plane — mặt phẳng điều khiển** | Mạng biết những đích nào, đường đi nào nên được chọn và chính sách vận hành nào đang áp dụng? | Giao thức định tuyến, khám phá láng giềng, tính toán đường đi, xử lý một số sự kiện/topology, phân phối chính sách | Thông tin định tuyến, trạng thái điều khiển, chỉ dẫn để lập trình bảng chuyển tiếp |
-| **Data plane — mặt phẳng dữ liệu/chuyển tiếp** | Gói tin vừa đến phải được chuyển, chặn, biến đổi, xếp hàng hay chuyển tới nơi xử lý khác? | Tra bảng chuyển tiếp, switching, routing packet, ACL, NAT, QoS, tunnel, xử lý lưu lượng | Gói tin được chuyển tiếp, bị loại bỏ hoặc được xử lý theo hành động đã lập trình |
-| **Management plane — mặt phẳng quản trị** | Con người và hệ thống vận hành thay đổi, kiểm tra và giám sát thiết bị bằng cách nào? | SSH, giao diện quản lý, API cấu hình, AAA/RBAC, automation, giám sát cấu hình | Cấu hình, thao tác quản trị, nhật ký thay đổi, dữ liệu vận hành |
+| **Control plane** | Which destinations does the network know, which path should be chosen, and which operational policies apply? | Routing protocols, neighbor discovery, path computation, handling topology/control events, policy distribution | Routing information, control state, instructions to program forwarding tables |
+| **Data plane (forwarding plane)** | Should an arriving packet be forwarded, dropped, transformed, queued, or diverted for special handling? | Forwarding-table lookups, switching, packet routing, ACLs, NAT, QoS, tunneling, traffic processing | Packets forwarded, dropped, or processed per programmed actions |
+| **Management plane** | How do humans and operations systems modify, inspect, and monitor devices? | SSH, management UI, configuration APIs, AAA/RBAC, automation, configuration monitoring | Configurations, admin operations, change audit logs, operational telemetry |
 
-### 2.1. Hình dung bằng một hệ thống giao thông
+### 2.1. Traffic-system analogy
 
-- **Control plane** tương tự bộ phận tính toán các tuyến đường và cập nhật biển chỉ dẫn dựa trên bản đồ, sự cố hoặc quy định.
-- **Data plane** tương tự luồng xe đang di chuyển theo chỉ dẫn tại từng nút giao; các chốt kiểm soát có thể cho đi, đổi hướng hoặc chặn.
-- **Management plane** tương tự phòng điều hành, nơi người vận hành thay đổi quy tắc và kiểm tra trạng thái.
+- **Control plane** is like the planning department computing routes and updating road signs based on maps, incidents, or regulations.
+- **Data plane** is like vehicles moving through each intersection following the posted signs; checkpoints can let them pass, divert them, or block them.
+- **Management plane** is like the operations center where operators alter rules and inspect system health.
 
-Ẩn dụ chỉ giúp hình dung. Trong hệ thống thật, một router có thể chạy cả ba mặt phẳng trên cùng một thiết bị; một nền tảng SDN có thể đặt logic điều khiển tập trung ở controller và thực thi chuyển tiếp trên nhiều switch; một số thiết bị còn xử lý cả gói tin ngoại lệ bằng CPU.
+The analogy only helps build intuition. In real systems, a router may run all three planes on one appliance; an SDN platform may centralize control logic on a controller while enforcing forwarding across many switches; some devices also handle exception packets in CPU.
 
-### 2.2. Mô hình khái niệm
+### 2.2. Conceptual model
 
 ~~~mermaid
 flowchart TB
-    OP["Người vận hành / hệ thống quản trị"]
-    MP["Management plane<br/>Cấu hình, AAA, API, giám sát"]
+    OP["Operator / management system"]
+    MP["Management plane<br/>Config, AAA, API, monitoring"]
     CP["Control plane<br/>Routing, topology, policy"]
-    RIB["RIB / trạng thái điều khiển"]
-    FIB["FIB + bảng adjacency + quy tắc xử lý"]
+    RIB["RIB / control state"]
+    FIB["FIB + adjacency table + processing rules"]
     DP["Data plane<br/>Match → Action → Forward / Drop"]
-    NET["Lưu lượng từ người dùng và dịch vụ"]
-    OUT["Lưu lượng tới next hop / đích"]
+    NET["Traffic from users and services"]
+    OUT["Traffic to next hop / destination"]
     OP --> MP
-    MP -->|"Thay đổi cấu hình / chính sách"| CP
-    MP -. "Triển khai chính sách" .-> DP
+    MP -->|"Config / policy changes"| CP
+    MP -. "Deploy policy" .-> DP
     CP --> RIB
-    RIB -->|"Chọn và lập trình đường đi"| FIB
+    RIB -->|"Select and program paths"| FIB
     FIB --> DP
     NET --> DP
     DP --> OUT
-    DP -. "Counters / sự kiện / exception" .-> CP
+    DP -. "Counters / events / exceptions" .-> CP
     DP -. "Telemetry" .-> MP
 ~~~
 
-Sơ đồ mô tả **quan hệ chức năng**: việc lập trình FIB và cập nhật chính sách có thể có thêm tầng trung gian, driver, agent, controller hoặc phần cứng tùy hệ thống. Mũi tên phản hồi từ data plane không có nghĩa mọi gói tin đều phải đi qua control plane.
+The diagram depicts **functional relationships**: FIB programming and policy updates may involve intermediate layers, drivers, agents, controllers, or hardware depending on the system. The feedback arrow from the data plane does not mean every packet traverses the control plane.
 
-**Điểm cần nhớ:** data plane thường xử lý lưu lượng theo bảng đã được cài đặt sẵn để đạt tốc độ cao; control plane cập nhật các bảng ấy khi topology, đường đi hoặc chính sách thay đổi.
+**Key takeaway:** the data plane typically processes traffic at high speed using pre-installed tables; the control plane updates those tables when topology, paths, or policies change.
 
-## 3. Control plane: mạng học đường đi và ra quyết định như thế nào?
+## 3. Control plane: how the network learns paths and makes decisions
 
-Control plane duy trì **nhận thức về mạng**. Với một router, nhiệm vụ điển hình là tìm được các mạng đích, đánh giá các đường đi khả dụng, chọn đường thích hợp và cung cấp thông tin cần thiết cho quá trình chuyển tiếp.
+The control plane maintains **awareness of the network**. For a router, its typical job is to discover destination networks, evaluate available paths, select the appropriate path, and supply the information needed for forwarding.
 
-### 3.1. Nguồn thông tin cho quyết định
+### 3.1. Sources of decision information
 
-Một router có thể biết mạng đích thông qua:
+A router can learn destination networks via:
 
-| Nguồn | Ví dụ | Đặc điểm |
+| Source | Example | Characteristics |
 |---|---|---|
-| **Connected route** | Mạng 10.10.10.0/24 gắn trực tiếp vào interface | Hình thành từ cấu hình/trạng thái interface phù hợp |
-| **Static route** | Đến 10.20.30.0/24 qua next hop 10.10.20.2 | Do người quản trị/automation khai báo; cần quản lý khi mạng thay đổi |
-| **Dynamic routing** | OSPF, IS-IS, BGP học thông tin từ láng giềng | Thích nghi với thay đổi theo thuật toán và chính sách của giao thức |
-| **Chính sách từ hệ thống điều khiển** | SDN controller cấp route hoặc rule cho thiết bị | Phụ thuộc kiến trúc, API và cơ chế đồng bộ của nền tảng |
+| **Connected route** | Network 10.10.10.0/24 directly attached to an interface | Formed from appropriate interface config and link-up state |
+| **Static route** | Reach 10.20.30.0/24 via next hop 10.10.20.2 | Configured by admins/automation; must be maintained when topology changes |
+| **Dynamic routing** | OSPF, IS-IS, BGP learning routes from peers | Adapts to changes according to protocol algorithms and policies |
+| **Policy from a control system** | SDN controller pushes routes or rules to devices | Depends on platform architecture, APIs, and sync mechanisms |
 
-Control plane còn xử lý các hoạt động như thiết lập quan hệ láng giềng định tuyến, lựa chọn đường tốt nhất theo tiêu chí của giao thức, phân phối và rút lại route. **OSPF**, **IS-IS** và **BGP** không chọn đường theo cùng một thuật toán; không nên đồng nhất mọi “best path” với “đường ít hop nhất”.
+The control plane also handles establishing routing adjacencies, choosing best paths according to protocol metrics, and redistributing or withdrawing routes. **OSPF**, **IS-IS**, and **BGP** do not select paths using the same algorithm; never equate every "best path" with "fewest hops."
 
-Không phải trạng thái nào liên quan tới gói tin cũng đến từ giao thức routing. Chẳng hạn **ARP** (IPv4) và **Neighbor Discovery, ND** (IPv6) giúp xác định thông tin láng giềng ở đường kết nối cục bộ; quá trình này cung cấp dữ liệu cho bảng adjacency/neighbor mà data plane cần khi truyền gói tới next hop.
+Not all packet-related state comes from routing protocols. For example, **ARP** (IPv4) and **Neighbor Discovery, ND** (IPv6) resolve neighbor information on a local link; this populates the adjacency/neighbor tables that the data plane needs to transmit packets to a next hop.
 
-### 3.2. RIB khác FIB ở đâu?
+### 3.2. How does RIB differ from FIB?
 
-**RIB (Routing Information Base)** là cơ sở thông tin định tuyến do hệ thống điều khiển duy trì. Nó phản ánh các đường đi đã biết và những đường đi được lựa chọn theo cơ chế của thiết bị/hệ điều hành mạng. Trong một số hệ thống, có nhiều bảng RIB theo VRF, giao thức hoặc ngữ cảnh.
+The **RIB (Routing Information Base)** is the routing database maintained by the control system. It reflects known paths and those selected according to the device/network OS rules. On some systems, there are multiple RIBs per VRF, protocol, or context.
 
-**FIB (Forwarding Information Base)** là cơ sở tra cứu được tối ưu để xử lý lưu lượng: với địa chỉ đích hoặc một tập trường tương ứng, data plane xác định hành động chuyển tiếp hoặc loại bỏ. FIB thường được xây dựng từ các route đã chọn và có thể chứa thông tin về next hop, cổng ra, xử lý đặc biệt. Bảng neighbor/adjacency bổ sung thông tin cần thiết để đóng gói frame ở liên kết tiếp theo.
+The **FIB (Forwarding Information Base)** is a lookup table optimized for packet processing: given a destination address or matching tuple, the data plane determines the forwarding or drop action. The FIB is normally built from selected routes and may include next-hop, egress port, and special handling metadata. Neighbor/adjacency tables supply the details needed to encapsulate frames for the next link.
 
-| Khía cạnh | RIB | FIB |
+| Aspect | RIB | FIB |
 |---|---|---|
-| Chức năng chính | Duy trì và lựa chọn thông tin về các đường đi | Tra cứu nhanh để chuyển tiếp gói tin |
-| Mặt phẳng gắn với | Chủ yếu control plane | Chủ yếu data plane |
-| Hình thức xử lý | Cập nhật khi topology/chính sách thay đổi | Tra cứu rất thường xuyên khi có lưu lượng |
-| Tối ưu ưu tiên | Độ chính xác của trạng thái và quyết định tuyến | Tốc độ, khả năng mở rộng và hành động chuyển tiếp |
-| Ví dụ kiểm tra | Xem route được học từ giao thức nào, metric và next hop | Xem đích khớp entry nào, cổng ra và kiểu xử lý |
+| Primary role | Maintain and select path information | Fast lookup to forward packets |
+| Associated plane | Primarily control plane | Primarily data plane |
+| Processing pattern | Updated when topology or policy changes | Queried continuously as traffic arrives |
+| Optimization priority | Accuracy of state and route selection | Speed, scalability, and forwarding action |
+| Inspection example | Which protocol learned the route, metric, next hop | Which entry matches a destination, egress port, handling type |
 
-**RIB và FIB không phải hai bản sao bắt buộc giống hệt nhau.** Một route xuất hiện trong bảng điều khiển nhưng có thể chưa được lập trình thành công xuống phần cứng, hoặc bị ảnh hưởng bởi giới hạn tài nguyên/chính sách. Ngược lại, một số thiết bị có entry chuyển tiếp do cấu hình đặc biệt, tunnel, ACL hoặc cơ chế fast path không được biểu diễn đơn giản như một route RIB.
+**RIB and FIB are not forced to be identical copies.** A route may appear in the control table yet fail to program into hardware, or be constrained by resource limits/policies. Conversely, some devices hold forwarding entries driven by special configs, tunnels, ACLs, or fast-path mechanisms not represented simply as a RIB route.
 
-### 3.3. Từ routing decision tới forwarding decision
+### 3.3. From routing decision to forwarding decision
 
-Quá trình điển hình gồm:
+A typical flow is:
 
-1. Interface và giao thức cung cấp trạng thái kết nối, thông tin mạng đích và láng giềng.
-2. Control plane chọn route phù hợp dựa trên chính sách, administrative preference, metric và thuật toán liên quan.
-3. Hệ thống lập trình FIB hoặc các bảng chuyển tiếp tương đương.
-4. Khi gói tin đến, data plane tra cứu FIB và quy tắc xử lý để quyết định cổng ra, next hop, tunnel hoặc drop.
-5. Khi route, policy hoặc láng giềng thay đổi, control plane cập nhật trạng thái và đẩy kết quả mới xuống data plane.
+1. Interfaces and protocols supply link state, destination networks, and neighbor data.
+2. The control plane selects routes based on policy, administrative preference, metric, and relevant algorithms.
+3. The system programs the FIB or equivalent forwarding tables.
+4. When a packet arrives, the data plane looks up the FIB and processing rules to choose egress port, next hop, tunnel, or drop.
+5. When routes, policies, or neighbors change, the control plane updates state and pushes new entries down to the data plane.
 
-Trong nhiều thiết bị, xử lý gói tin thông thường ở **fast path** (ASIC, NPU, kernel forwarding hay datapath phần mềm) và không cần CPU điều khiển đánh giá lại routing protocol cho mỗi gói.
+On many devices, normal packet handling stays in the **fast path** (ASIC, NPU, kernel forwarding, or software datapath) without invoking control CPU routing logic for every packet.
 
-### 3.4. Sự kiện ngoại lệ và gói dành cho chính thiết bị
+### 3.4. Exception events and packets destined for the device itself
 
-Không phải mọi gói đều chỉ được chuyển tiếp. Một số gói cần đến chức năng của control plane hoặc tiến trình ở CPU, chẳng hạn thông điệp định tuyến gửi cho router, thông điệp điều khiển nhất định, lưu lượng truy cập trực tiếp địa chỉ quản trị, hoặc gói không xử lý được ở fast path. Thiết bị có thể thực hiện **punt** (chuyển gói lên CPU/slow path), xử lý bằng phần cứng hoặc bỏ gói tùy loại thiết bị và cấu hình.
+Not every packet is merely forwarded. Some packets require control-plane or CPU processes, such as routing protocol messages addressed to the router, certain control messages, traffic targeting management addresses, or packets the fast path cannot handle. The device may **punt** (send the packet to CPU/slow path), handle it in hardware, or drop it depending on device and configuration.
 
-Do đó, hệ thống an toàn cần bảo vệ **khả năng xử lý control plane** trước lưu lượng không cần thiết hoặc độc hại. Đây là lý do các kỹ thuật như **Control Plane Policing (CoPP)**, giới hạn lưu lượng vào CPU và chỉ cho phép các giao thức điều khiển cần thiết xuất hiện trong thiết kế.
+Consequently, a secure system must protect **control-plane processing capacity** from unwanted or malicious traffic. This is why techniques like **Control Plane Policing (CoPP)**, rate-limiting CPU-bound traffic, and permitting only required control protocols appear in secure designs.
 
-## 4. Data plane: gói tin thực sự đi qua mạng như thế nào?
+## 4. Data plane: how packets actually traverse the network
 
-Data plane thực hiện các hành động trực tiếp lên lưu lượng. Những hành động này không chỉ là chuyển tiếp: có thể bao gồm kiểm tra điều kiện, loại bỏ, gắn nhãn, dịch địa chỉ, mã hóa/giải mã tunnel, ghi bộ đếm hoặc đưa gói vào hàng đợi.
+The data plane performs direct actions on traffic. These actions are not limited to forwarding: they can include condition checks, dropping, tagging, address translation, tunnel encryption/decryption, incrementing counters, or queuing packets.
 
-### 4.1. Các bước xử lý khái niệm
+### 4.1. Conceptual processing steps
 
 ~~~mermaid
 flowchart TD
-    IN["Gói / frame đi vào interface"]
-    PARSE["Đọc header / metadata<br/>VLAN, IP, port, tunnel"]
-    MATCH["Tra bảng<br/>MAC / FIB / ACL / state / policy"]
-    DEC{"Có được phép và có đường xử lý?"}
-    ACT["Chọn hành động<br/>NAT, QoS, next hop, tunnel..."]
-    TX["Đóng gói phù hợp và gửi ra cổng"]
-    DROP["Drop / Reject / Ghi counter"]
-    EXC["Exception / punt nếu được thiết kế"]
+    IN["Packet / frame enters interface"]
+    PARSE["Parse headers / metadata<br/>VLAN, IP, port, tunnel"]
+    MATCH["Table lookups<br/>MAC / FIB / ACL / state / policy"]
+    DEC{"Permitted and valid path exists?"}
+    ACT["Select action<br/>NAT, QoS, next hop, tunnel..."]
+    TX["Encapsulate appropriately and transmit out port"]
+    DROP["Drop / Reject / Increment counter"]
+    EXC["Exception / punt if designed"]
     IN --> PARSE --> MATCH --> DEC
-    DEC -->|"Có"| ACT --> TX
-    DEC -->|"Không"| DROP
-    MATCH -. "Một số trường hợp đặc biệt" .-> EXC
+    DEC -->|"Yes"| ACT --> TX
+    DEC -->|"No"| DROP
+    MATCH -. "Certain special cases" .-> EXC
 ~~~
 
-Sơ đồ chỉ là mô hình logic. **Thứ tự thực thi thực tế** giữa ACL, NAT, routing, stateful inspection, tunnel và QoS khác nhau theo thiết bị, hướng lưu lượng, tính năng và nền tảng. Khi phân tích bảo mật, phải kiểm tra thứ tự xử lý cụ thể được nhà cung cấp công bố.
+This diagram is only a logical model. **Actual execution order** among ACLs, NAT, routing, stateful inspection, tunnels, and QoS varies by device, traffic direction, features, and platform. During security analysis, verify the exact order of operations published by the vendor.
 
-### 4.2. Chuyển mạch và định tuyến
+### 4.2. Switching and routing
 
-- **Switching ở lớp 2:** dùng thông tin như MAC đích và VLAN để chọn cổng ra trong miền L2, dựa trên bảng MAC/forwarding. Học MAC có thể được thực hiện bằng cơ chế của data plane, với các sự kiện điều khiển liên quan tới topology như STP tùy thiết bị.
-- **Routing ở lớp 3:** dùng địa chỉ IP đích và bảng chuyển tiếp để chọn next hop hoặc interface. Khi có nhiều tiền tố khớp, hành vi phổ biến là **longest prefix match** — chọn tiền tố cụ thể nhất trong bảng tra cứu phù hợp.
-- **Đóng gói ở mỗi hop:** khi chuyển qua liên kết Ethernet khác, router thường thay địa chỉ MAC nguồn/đích của frame. Địa chỉ IP nguồn/đích thường được giữ nguyên nếu không có NAT hoặc thao tác tương tự; TTL IPv4 hoặc Hop Limit IPv6 giảm ở mỗi hop L3. Một số cơ chế tunnel thay đổi cách header ngoài được xử lý.
+- **Layer 2 switching:** uses fields like destination MAC and VLAN to pick an egress port within the L2 domain, based on a MAC/forwarding table. MAC learning may occur in the data plane, with topology control events such as STP handled depending on the device.
+- **Layer 3 routing:** uses destination IP and forwarding tables to pick a next hop or interface. When multiple prefixes match, standard behavior is **longest prefix match** — selecting the most specific prefix in the relevant table.
+- **Per-hop encapsulation:** when forwarding onto another Ethernet link, a router typically rewrites source/destination MAC addresses. Source/destination IP addresses remain unchanged unless NAT or a similar operation occurs; IPv4 TTL or IPv6 Hop Limit decrements at each L3 hop. Certain tunneling mechanisms alter how outer headers are handled.
 
-### 4.3. Các hành động bảo mật trong data plane
+### 4.3. Security actions in the data plane
 
-| Biện pháp | Điều data plane thường thực hiện | Giới hạn cần nhớ |
+| Control | What the data plane typically executes | Limitations to remember |
 |---|---|---|
-| **ACL / firewall rule** | Match địa chỉ, protocol, port và điều kiện khác; allow, drop hoặc reject | Rule L3/L4 không biết toàn bộ quyền nghiệp vụ của người dùng |
-| **Stateful firewall** | Theo dõi trạng thái luồng/kết nối và quyết định xử lý gói phù hợp | Cần tài nguyên state; không thay thế xác thực, phân quyền của API |
-| **Segmentation / network policy** | Giới hạn luồng giữa VLAN, subnet, VRF, workload hoặc vùng mạng | Phân đoạn hiệu lực phụ thuộc vị trí thực thi, phạm vi và cấu hình |
-| **NAT** | Dịch địa chỉ/port theo rule và trạng thái cần thiết | NAT không mặc nhiên là chính sách bảo mật đầy đủ |
-| **QoS** | Phân loại, xếp hàng, ưu tiên/giới hạn băng thông hoặc drop khi nghẽn | QoS quản lý tài nguyên; không xác minh người dùng được truy cập dữ liệu nào |
-| **VPN/IPsec/tunnel** | Đóng gói, chuyển tiếp và có thể mã hóa/giải mã lưu lượng qua tunnel | Truy cập qua tunnel vẫn cần kiểm tra quyền ở đích |
-| **IDS/IPS** | Sensor quan sát bản sao lưu lượng; IPS đặt inline có thể chặn theo chính sách | Mức nhìn thấy payload phụ thuộc vị trí, mã hóa TLS và cách triển khai |
+| **ACL / firewall rule** | Match address, protocol, port, and other fields; allow, drop, or reject | L3/L4 rules do not know full user business permissions |
+| **Stateful firewall** | Track flow/connection state and decide packet handling accordingly | Consumes state resources; does not replace API auth/authz |
+| **Segmentation / network policy** | Restrict flows between VLANs, subnets, VRFs, workloads, or zones | Effective segmentation depends on enforcement point, scope, and config |
+| **NAT** | Translate addresses/ports per rules and required state | NAT is not inherently a complete security policy |
+| **QoS** | Classify, queue, prioritize/shape bandwidth, or drop under congestion | QoS manages resources; does not verify which data users may read |
+| **VPN/IPsec/tunnel** | Encapsulate, forward, and optionally encrypt/decrypt tunnel traffic | Access via a tunnel still requires authorization at the destination |
+| **IDS/IPS** | Sensor inspects copied traffic; inline IPS can block by policy | Payload visibility depends on placement, TLS encryption, and deployment |
 
-Một firewall hiện đại có thể thực hiện nhiều công đoạn ở data plane, trong khi control plane/management plane chịu trách nhiệm tính toán, phân phối và quản lý rule. Đừng đồng nhất **nơi lưu rule** với **nơi gói bị chặn**.
+A modern firewall may perform many steps in its data plane, while the control/management plane computes, distributes, and manages rules. Never conflate **where rules are stored** with **where packets are dropped**.
 
-### 4.4. Đường truyền mã hóa ảnh hưởng khả năng quan sát
+### 4.4. Encrypted transport affects observability
 
-Với HTTPS, router/firewall L3/L4 trung gian thường nhìn thấy metadata như IP, cổng, thời điểm và kích thước lưu lượng, nhưng **không mặc nhiên xem được nội dung HTTP** được bảo vệ bởi TLS. Muốn áp dụng chính sách tầng ứng dụng dựa trên nội dung, hệ thống cần điểm kết thúc TLS hợp lệ (ví dụ reverse proxy/API gateway) hoặc cơ chế khác được thiết kế và quản trị phù hợp.
+With HTTPS, intermediate L3/L4 routers/firewalls usually see metadata such as IPs, ports, timing, and traffic volume, but **cannot read HTTP content** protected by TLS by default. Enforcing content-based application policy requires an authorized TLS termination point (such as a reverse proxy/API gateway) or another properly designed and governed mechanism.
 
-Tương tự, một sensor IDS/NDR đặt ngoài tunnel VPN thường không quan sát được nội dung bên trong nếu nó chỉ nhìn thấy gói đã mã hóa. **Vị trí kiểm soát trên đường đi** quyết định sensor có thể thấy gì và làm gì.
+Similarly, an IDS/NDR sensor placed outside a VPN tunnel generally cannot inspect inner traffic when it sees only encrypted outer packets. **Placement along the traffic path** dictates what a sensor can see and do.
 
-## 5. Management plane: mặt phẳng thứ ba phải bảo vệ
+## 5. Management plane: the third plane that must be protected
 
-Management plane bao gồm giao diện để cấu hình, kiểm tra, cập nhật và vận hành thiết bị: SSH, web UI, API, automation, hệ thống quản lý thiết bị, cơ chế AAA và lưu nhật ký thay đổi.
+The management plane comprises interfaces for configuring, inspecting, updating, and operating devices: SSH, web UIs, APIs, automation, device management platforms, AAA mechanisms, and change audit logging.
 
-Sự khác biệt quan trọng:
+Key distinctions:
 
-- **Cấu hình route hoặc firewall policy** qua API/CLI thường là thao tác **management plane**.
-- **Tính toán hoặc phân phối trạng thái định tuyến** dựa trên cấu hình và giao thức thường là chức năng **control plane**.
-- **Chuyển tiếp hoặc chặn gói** theo bảng/rule đã được cài đặt là chức năng **data plane**.
+- **Configuring routes or firewall policies** via API/CLI is normally a **management plane** operation.
+- **Computing or distributing routing state** from configs and protocols is normally a **control plane** function.
+- **Forwarding or dropping packets** based on installed tables/rules is a **data plane** function.
 
-Ranh giới triển khai không phải lúc nào cũng tuyệt đối. Một SDN controller có thể cung cấp cả giao diện quản trị, chức năng điều khiển và dịch vụ chính sách. Cần phân tích theo **trách nhiệm**, quyền truy cập và đường truyền, không chỉ theo tên phần mềm.
+Deployment boundaries are not always strict. An SDN controller may provide management UIs, control logic, and policy services simultaneously. Analyze by **responsibility**, access rights, and transport paths, not solely by software product names.
 
-Đối với an ninh mạng, management plane cần **danh tính quản trị tách biệt**, MFA khi phù hợp, RBAC, ghi log, giới hạn IP/mạng nguồn, bảo vệ API/secret, cập nhật bản vá và lý tưởng có kênh quản trị độc lập hoặc được cô lập. Nếu một kẻ tấn công chiếm quyền quản trị, họ có thể sửa rule và route rồi làm thay đổi hoạt động của cả hai mặt phẳng còn lại.
+For network security, the management plane requires **separate admin identities**, MFA where appropriate, RBAC, logging, source IP/network restrictions, API/secret protection, patching, and ideally an isolated or out-of-band management channel. If an attacker compromises admin privileges, they can alter rules and routes and subvert both other planes.
 
-## 6. Ví dụ xuyên suốt: truy cập HTTPS qua hai router
+## 6. End-to-end example: HTTPS access across two routers
 
-Xét mạng giả định:
+Consider a hypothetical network:
 
 ~~~mermaid
 flowchart LR
-    PC["Máy khách<br/>10.10.10.25/24"]
+    PC["Client host<br/>10.10.10.25/24"]
     R1["R1<br/>LAN: 10.10.10.1<br/>Transit: 10.10.20.1/30"]
     R2["R2 + ACL<br/>Transit: 10.10.20.2/30<br/>LAN: 10.20.30.1"]
-    API["API HTTPS<br/>10.20.30.50/24"]
+    API["HTTPS API<br/>10.20.30.50/24"]
     PC -->|"Gateway 10.10.10.1"| R1
     R1 -->|"10.10.20.0/30"| R2
     R2 -->|"10.20.30.0/24"| API
 ~~~
 
-Máy khách cần gọi **https://api.example.test** ở địa chỉ 10.20.30.50, cổng TCP 443. Giả sử DNS đã phân giải tên miền thành địa chỉ này, các interface đều hoạt động, đường về được cấu hình và thiết bị được phép xử lý yêu cầu. Địa chỉ và tên miền ở đây chỉ là ví dụ dành cho học tập.
+The client needs to call **https://api.example.test** at 10.20.30.50, TCP port 443. Assume DNS already resolved the name to this address, interfaces are up, return paths are configured, and devices are authorized to process requests. Addresses and domain names here are for learning only.
 
-### 6.1. Trước khi có gói tin: control plane chuẩn bị đường đi
+### 6.1. Before packets flow: control plane prepares the path
 
-Giả sử R1 có đường tĩnh hoặc học được mạng 10.20.30.0/24 qua R2. R2 biết mạng API là mạng kết nối trực tiếp và có tuyến về mạng máy khách.
+Assume R1 has a static route or learned 10.20.30.0/24 via R2. R2 sees the API network as directly connected and has a return route to the client network.
 
-| Thiết bị | Prefix đích | Next hop / cổng ra dự kiến | Nguồn thông tin |
+| Device | Destination prefix | Expected next hop / egress port | Information source |
 |---|---|---|---|
-| R1 | 10.10.10.0/24 | Interface LAN | Connected |
-| R1 | 10.20.30.0/24 | 10.10.20.2 qua transit | Static hoặc giao thức routing |
-| R2 | 10.20.30.0/24 | Interface LAN API | Connected |
-| R2 | 10.10.10.0/24 | 10.10.20.1 qua transit | Static hoặc giao thức routing |
+| R1 | 10.10.10.0/24 | LAN interface | Connected |
+| R1 | 10.20.30.0/24 | 10.10.20.2 via transit | Static or routing protocol |
+| R2 | 10.20.30.0/24 | API LAN interface | Connected |
+| R2 | 10.10.10.0/24 | 10.10.20.1 via transit | Static or routing protocol |
 
-Các entry trên mô tả quan hệ dự kiến. Nếu hai router chạy OSPF, chúng cần hình thành quan hệ thích hợp và trao đổi thông tin topology trước khi học route; nếu sử dụng static route, không có bước học route động tương ứng.
+These entries describe expected relationships. If the two routers run OSPF, they must establish adjacencies and exchange topology information before learning routes; if using static routes, no dynamic route-learning step occurs.
 
-Sau khi route được chọn, FIB được lập trình để chuyển tiếp tới cổng/next hop. Thiết bị còn cần xác định địa chỉ lớp 2 của next hop thông qua cơ chế neighbor tương ứng (ví dụ ARP trên Ethernet IPv4).
+Once routes are chosen, the FIB is programmed to forward to the appropriate port/next hop. Devices must also resolve the next hop's Layer 2 address via neighbor mechanisms (e.g., ARP on IPv4 Ethernet).
 
-### 6.2. Khi gói tin tới: data plane thực thi
+### 6.2. When packets arrive: data plane executes
 
-1. Máy khách nhận thấy 10.20.30.50 không cùng mạng /24 nên gửi frame tới MAC của gateway R1, thông qua kết quả ARP nếu cần.
-2. R1 kiểm tra header, rule áp dụng và bảng chuyển tiếp; IP đích 10.20.30.50 khớp route 10.20.30.0/24. R1 chọn next hop 10.10.20.2.
-3. R1 giảm TTL của gói IPv4, cập nhật các trường/checksum phù hợp và đóng gói frame mới trên liên kết transit tới R2.
-4. R2 tiếp nhận gói, áp dụng ACL/firewall theo vị trí và thứ tự xử lý được cấu hình; nếu rule cho phép, R2 chuyển tới mạng 10.20.30.0/24.
-5. API nhận kết nối TCP/TLS và thực hiện xác thực/phân quyền ở lớp ứng dụng. **Cho phép qua router/ACL không đồng nghĩa cho phép đọc dữ liệu API.**
-6. Gói phản hồi cần có tuyến về và được mọi rule hoặc trạng thái firewall liên quan cho phép. Với một số firewall stateful, cơ chế xử lý chiều về phụ thuộc vào trạng thái luồng đã được thiết lập.
+1. The client sees 10.20.30.50 is outside its /24 network and sends the frame to gateway R1's MAC, using ARP if needed.
+2. R1 inspects headers, applicable rules, and forwarding tables; destination IP 10.20.30.50 matches route 10.20.30.0/24. R1 picks next hop 10.10.20.2.
+3. R1 decrements the IPv4 TTL, updates header fields/checksums as needed, and encapsulates a new frame on the transit link toward R2.
+4. R2 receives the packet and applies ACLs/firewalls per configured placement and processing order; if permitted, R2 forwards onto 10.20.30.0/24.
+5. The API accepts the TCP/TLS connection and performs application-layer authentication/authorization. **Allowing through a router/ACL does not authorize reading API data.**
+6. Return packets need a return route and must be allowed by all relevant rules or firewall state. On stateful firewalls, return handling relies on established flow state.
 
-Ví dụ một chính sách kết nối có thể phát biểu:
+An illustrative connection policy can be stated as:
 
 ~~~text
-Nguồn: 10.10.10.0/24
-Đích: 10.20.30.50/32
-Giao thức: TCP
-Cổng đích: 443
-Hành động: ALLOW
+Source: 10.10.10.0/24
+Destination: 10.20.30.50/32
+Protocol: TCP
+Destination port: 443
+Action: ALLOW
 
-Các kết nối khác: chỉ cho phép nếu có quy tắc hợp lệ khác
+Other connections: allowed only if another valid rule matches
 ~~~
 
-Đây là biểu diễn **logic**, không phải cú pháp ACL có thể copy trực tiếp vào một thiết bị. Cách đặt rule, chiều áp dụng, thứ tự match, implicit deny và cách xử lý kết nối phản hồi khác nhau giữa các hệ thống. Hệ thống thật cần quy tắc cụ thể cho lưu lượng được mong đợi và khả năng ghi log phù hợp.
+This is a **logical representation**, not ACL syntax you can paste directly into a device. Rule placement, direction, match order, implicit deny, and return-traffic handling differ across systems. Production systems require explicit rules for expected traffic and appropriate logging.
 
-### 6.3. Một route hợp lệ vẫn có thể không truy cập được
+### 6.3. A valid route can still be unreachable
 
-Giả sử R1 có FIB đúng tới 10.20.30.0/24 và R2 biết đường về, nhưng ACL trên R2 **deny TCP/443** từ 10.10.10.0/24. Lúc này:
+Suppose R1 has the correct FIB entry to 10.20.30.0/24 and R2 knows the return path, yet an ACL on R2 **denies TCP/443** from 10.10.10.0/24. In that case:
 
-- **Control plane:** route vẫn có thể được học và lựa chọn chính xác.
-- **Data plane:** lưu lượng HTTPS bị chặn theo chính sách.
-- **Ứng dụng:** không thấy request vì gói không đến được API.
+- **Control plane:** routes may still be learned and selected accurately.
+- **Data plane:** HTTPS traffic is dropped by policy.
+- **Application:** sees no requests because packets never reach the API.
 
-Ngược lại, nếu ACL cho phép nhưng route về bị thiếu, luồng có thể thất bại do bất đối xứng hoặc không có đường phản hồi. Chẩn đoán cần kiểm tra **cả route hai chiều, FIB, ACL/state, neighbor và trạng thái dịch vụ**, thay vì cho rằng “có route thì phải ping hoặc truy cập được”.
+Conversely, if the ACL permits traffic but the return route is missing, flows can fail due to asymmetry or lack of a return path. Diagnostics must check **bidirectional routes, FIB, ACLs/state, neighbors, and service health**, rather than assuming "if there's a route, ping or app access must work."
 
-### 6.4. Khi tuyến mạng thay đổi
+### 6.4. When network paths change
 
-Nếu R1 có hai đường tới 10.20.30.0/24 qua các next hop khác nhau, một giao thức định tuyến động có thể cập nhật lựa chọn sau khi phát hiện sự cố. Control plane cần thời gian phát hiện, tính toán và lập trình lại FIB; khoảng này được gọi chung là quá trình **hội tụ** (convergence).
+If R1 has two paths to 10.20.30.0/24 via different next hops, a dynamic routing protocol can switch choices after detecting a failure. The control plane needs time to detect, recompute, and reprogram the FIB; this interval is broadly called **convergence**.
 
-Tại thời điểm chuyển đổi, có thể xảy ra mất gói, loop tạm thời hoặc đường đi không nhất quán tùy topology và thiết kế. Khi FIB mới được cài đặt, data plane bắt đầu dùng đường chuyển tiếp mới. **Khả năng hồi phục phụ thuộc cả tốc độ hội tụ lẫn khả năng cập nhật FIB và trạng thái liên quan.**
+During failover, packet loss, transient loops, or inconsistent paths can happen depending on topology and design. Once the new FIB is installed, the data plane uses the new forwarding path. **Resilience depends on both convergence speed and how quickly the FIB and related state update.**
 
-## 7. So sánh thiết bị truyền thống, phần mềm, SDN và cloud
+## 7. Comparing traditional devices, software, SDN, and cloud
 
-Cặp khái niệm control/data plane được áp dụng rộng hơn router vật lý.
+The control/data plane distinction extends far beyond physical routers.
 
-| Kiến trúc | Control plane thường đặt ở đâu? | Data plane ở đâu? | Điểm cần lưu ý về bảo mật |
+| Architecture | Where control plane typically lives | Where data plane lives | Key security considerations |
 |---|---|---|---|
-| **Router/switch vật lý truyền thống** | Tiến trình định tuyến và điều khiển trên thiết bị | ASIC/NPU hoặc cơ chế forwarding của thiết bị; một số xử lý bằng CPU | Phân quyền quản trị, bảo vệ giao thức routing, giới hạn lưu lượng đến CPU, kiểm soát ACL |
-| **Linux router / virtual switch** | Routing daemon, network stack, agent hoặc controller | Kernel forwarding, bridge, vSwitch, eBPF/XDP hay user-space datapath | Cô lập tiến trình, quyền host, cấu hình firewall, kiểm soát truy cập tới agent |
-| **SDN** | Một hoặc nhiều controller logic quản lý topology/chính sách và phân phối flow/rule | Switch/router/virtual switch thực thi flow table hoặc chính sách | Bảo vệ controller và API, xác thực kênh controller–device, kiểm soát rollout, tính sẵn sàng |
-| **Cloud VPC / mạng ảo** | Dịch vụ điều khiển của nền tảng kết hợp cấu hình route, security group, policy người dùng cung cấp | Hạ tầng mạng ảo hóa phân tán, hypervisor, NIC/offload và các thành phần nhà cung cấp | Cloud IAM, cấu hình security group/route, phân đoạn workload, flow logs và shared responsibility |
+| **Traditional physical router/switch** | On-device routing and control daemons | Hardware ASIC/NPU or device forwarding engine; some CPU handling | Admin RBAC, routing protocol protection, CPU traffic limits, ACL control |
+| **Linux router / virtual switch** | Routing daemons, network stack, agents, or controllers | Kernel forwarding, bridges, vSwitch, eBPF/XDP, or user-space datapaths | Process isolation, host permissions, firewall config, securing agent access |
+| **SDN** | One or more logical controllers managing topology/policy and pushing flows/rules | Switches/routers/virtual switches executing flow tables or policies | Protecting controllers and APIs, controller–device channel auth, rollout control, HA |
+| **Cloud VPC / virtual network** | Platform control services combined with user-defined routes, SGs, policies | Distributed virtualized network fabric, hypervisors, NIC/offload, provider infra | Cloud IAM, SG/route configs, workload segmentation, flow logs, shared responsibility |
 
-### 7.1. SDN: tách biệt điều khiển và chuyển tiếp rõ hơn
+### 7.1. SDN: sharper separation of control and forwarding
 
-Trong Software-Defined Networking (**SDN**), logic điều khiển có thể được tập trung về mặt logic tại controller. Controller lập trình chính sách hoặc entry chuyển tiếp xuống thiết bị bằng giao diện tương ứng. Các giao thức cụ thể khác nhau theo nền tảng; **OpenFlow** là một ví dụ về giao thức dùng để lập trình flow table, không phải cơ chế duy nhất của SDN.
+In Software-Defined Networking (**SDN**), control logic can be logically centralized in a controller. The controller programs policies or forwarding entries down to devices via corresponding interfaces. Specific protocols vary by platform; **OpenFlow** is one example of a protocol used to program flow tables, not the sole mechanism of SDN.
 
 ~~~mermaid
 flowchart TB
-    ADM["Quản trị / Policy API"]
-    CTRL["SDN controller / cụm controller"]
+    ADM["Admin / Policy API"]
+    CTRL["SDN controller / controller cluster"]
     SW1["Switch / datapath A"]
     SW2["Switch / datapath B"]
     SW3["Switch / datapath C"]
     H1["Host / workload A"]
     H2["Host / workload B"]
     ADM --> CTRL
-    CTRL -. "Cập nhật flow/policy an toàn" .-> SW1
-    CTRL -. "Cập nhật flow/policy an toàn" .-> SW2
-    CTRL -. "Cập nhật flow/policy an toàn" .-> SW3
+    CTRL -. "Secure flow/policy updates" .-> SW1
+    CTRL -. "Secure flow/policy updates" .-> SW2
+    CTRL -. "Secure flow/policy updates" .-> SW3
     H1 --> SW1 --> SW2 --> SW3 --> H2
 ~~~
 
-Tách logic có thể giúp triển khai chính sách nhất quán và tự động hóa thay đổi. Đồng thời controller trở thành thành phần **có quyền ảnh hưởng rộng**; cần bảo vệ API, quyền quản trị, chứng thực giữa controller và thiết bị, kiểm tra cấu hình trước khi áp dụng và cơ chế khôi phục khi controller mất kết nối.
+Separating control logic can enable consistent policy rollout and automation. At the same time, the controller becomes a **high-blast-radius component**; protect its APIs, admin privileges, controller-to-device authentication, pre-deployment config checks, and disconnected-controller fallback behavior.
 
-**Mất kết nối với controller không có một kết quả cố định:** datapath có thể tiếp tục chuyển tiếp theo rule đã cài, hết hạn rule, không xử lý flow mới, fail-open hay fail-closed tùy cấu hình và nền tảng. Cần xác định hành vi mong muốn khi thiết kế mạng an toàn.
+**Losing connection to the controller has no single fixed outcome:** the datapath may keep forwarding via installed rules, expire rules, drop new flows, fail-open, or fail-closed depending on config and platform. Define desired failure behavior when designing secure networks.
 
-### 7.2. Cloud: một thay đổi policy có thể lan tới nhiều datapath
+### 7.2. Cloud: a single policy change can ripple across many datapaths
 
-Trong cloud, người quản trị cập nhật route table hoặc security group qua control/management API. Nền tảng sau đó phân phối trạng thái cần thiết đến các điểm thực thi trong hạ tầng ảo hóa. Một instance có thể chuyển tiếp qua các thành phần phần mềm/hardware mà người dùng không trực tiếp nhìn thấy.
+In the cloud, administrators update route tables or security groups via control/management APIs. The platform then distributes required state to enforcement points across the virtualized infrastructure. An instance may forward traffic through software/hardware components invisible to the user.
 
-**Ví dụ:** sửa security group để chỉ cho phép cổng 443 từ subnet ứng dụng là thay đổi chính sách; các datapath tương ứng phải thực thi chính sách đó khi gói đến. IAM kiểm soát **ai được phép sửa security group**, còn security group kiểm soát **lưu lượng nào được phép đi qua**. API của ứng dụng vẫn kiểm tra danh tính và quyền nghiệp vụ.
+**Example:** editing a security group to allow port 443 only from the application subnet is a policy change; relevant datapaths must enforce that policy as packets arrive. IAM governs **who can edit the security group**, while the security group governs **which traffic can pass**. The application API still checks identity and business authorization.
 
-Điều này giải thích vì sao quản lý thay đổi, rà soát quyền cloud, phát hiện cấu hình trôi (configuration drift) và kiểm thử đường lưu lượng đều rất quan trọng.
+This explains why change management, cloud IAM reviews, configuration-drift detection, and live traffic testing are essential.
 
-### 7.3. Kubernetes và mạng workload
+### 7.3. Kubernetes and workload networking
 
-Trong Kubernetes, các thành phần điều khiển tạo và phân phối trạng thái cho pods, services và chính sách; CNI/agent hoặc công nghệ datapath (iptables/nftables, eBPF, vSwitch...) có thể thực thi mạng tùy plugin. **Kubernetes NetworkPolicy** mô tả ý định giới hạn lưu lượng tới/từ pods, nhưng hiệu lực và tính năng phụ thuộc implementation CNI thực tế.
+In Kubernetes, control components create and distribute state for pods, services, and policies; CNIs/agents or datapath technologies (iptables/nftables, eBPF, vSwitch, etc.) implement networking depending on the plugin. **Kubernetes NetworkPolicy** expresses intent to restrict traffic to/from pods, but actual enforcement and features depend on the real CNI implementation.
 
-Không thể suy ra một NetworkPolicy đang bảo vệ workload chỉ từ việc manifest đã được lưu. Cần kiểm tra plugin có hỗ trợ chính sách, rule được triển khai và lưu lượng thực tế bị chặn/cho phép như dự kiến.
+You cannot assume a NetworkPolicy protects a workload merely because its manifest was applied. Verify that the plugin supports policies, rules are programmed, and real traffic is blocked/allowed as expected.
 
-## 8. Mối đe dọa theo từng mặt phẳng
+## 8. Threats by plane
 
-Phân biệt mặt phẳng giúp nhận biết **kẻ tấn công muốn điều khiển quyết định** hay **muốn lợi dụng đường chuyển tiếp**, cũng như cách họ có thể can thiệp vào cấu hình quản trị.
+Separating planes reveals whether **an attacker wants to manipulate decisions** or **exploit forwarding paths**, as well as how they might tamper with management configuration.
 
-| Mặt phẳng | Kịch bản rủi ro | Hậu quả có thể xảy ra | Lớp phòng vệ điển hình |
+| Plane | Risk scenario | Potential impact | Typical defense layers |
 |---|---|---|---|
-| Control | Thông tin định tuyến giả, route leak/hijack, policy/controller bị thay đổi | Lưu lượng đi sai đường, mất kết nối, bị thu hút về vùng không mong muốn | Lọc prefix/neighbor, xác thực định tuyến khi hỗ trợ, kiểm tra origin BGP bằng RPKI/ROV khi phù hợp, quản trị thay đổi |
-| Control | Lưu lượng điều khiển quá lớn hoặc bất thường làm quá tải CPU | Tiến trình định tuyến bị ảnh hưởng, cập nhật tuyến chậm hoặc mất neighbor | CoPP, giới hạn protocol, ACL bảo vệ địa chỉ thiết bị, giám sát CPU/control traffic |
-| Data | ACL/segmentation thiếu hoặc sai thứ tự rule | Truy cập trái phép giữa vùng, lateral movement, lộ dữ liệu | Default deny hợp lý, least privilege mạng, kiểm tra luồng thực tế, rule review |
-| Data | Lưu lượng DDoS hoặc số lượng state vượt khả năng thiết bị | Nghẽn băng thông, cạn bảng trạng thái, giảm hiệu năng | Rate limiting, chống DDoS, capacity planning, giám sát và điều phối |
-| Data | Thiếu lọc IP giả mạo hoặc sai cấu hình đường đi | Lạm dụng địa chỉ nguồn, khó truy vết, vượt qua một số quy tắc tin cậy theo IP | Ingress/egress filtering, anti-spoofing, uRPF nếu phù hợp với topology |
-| Management | Lộ tài khoản quản trị, API token, giao diện quản lý công khai | Kẻ xâm nhập sửa route, ACL, cấu hình VPN/IDS và giám sát | MFA, RBAC, tách vùng quản trị, secret rotation, audit và kiểm soát thay đổi |
+| Control | Forged routing info, route leak/hijack, altered policy/controller | Traffic misrouted, outage, hijacked toward unwanted zones | Prefix/neighbor filtering, routing auth where supported, BGP origin validation via RPKI/ROV where suitable, change control |
+| Control | Excessive or abnormal control traffic overloading CPU | Routing processes degraded, slow route updates or dropped neighbors | CoPP, protocol limits, ACLs protecting device addresses, CPU/control-traffic monitoring |
+| Data | Missing or misordered ACL/segmentation rules | Unauthorized cross-zone access, lateral movement, data exposure | Sensible default deny, network least privilege, real flow testing, rule reviews |
+| Data | DDoS or state-table exhaustion exceeding device limits | Bandwidth saturation, state exhaustion, degraded performance | Rate limiting, DDoS protection, capacity planning, monitoring and orchestration |
+| Data | Missing anti-spoofing or misconfigured paths | Source IP abuse, hard attribution, bypassing IP-based trust rules | Ingress/egress filtering, anti-spoofing, uRPF if topology permits |
+| Management | Compromised admin accounts, API tokens, public management UIs | Intruder alters routes, ACLs, VPN/IDS configs, and monitoring | MFA, RBAC, isolated management zone, secret rotation, auditing and change control |
 
-Các cột mô tả ví dụ điển hình, không phải phân loại tuyệt đối. Một sự cố thường băng qua nhiều mặt phẳng: tài khoản quản trị bị đánh cắp (**management**) → route/policy bị sửa (**control**) → gói tin đi qua vùng trái phép (**data**) → dữ liệu ứng dụng bị lộ.
+Columns illustrate typical examples rather than rigid categories. Incidents often span multiple planes: stolen admin credentials (**management**) → modified route/policy (**control**) → packets cross unauthorized zones (**data**) → application data compromised.
 
-### 8.1. Bảo vệ control plane
+### 8.1. Protecting the control plane
 
-**Các biện pháp quan trọng:**
+**Key controls:**
 
-1. **Giới hạn láng giềng và kênh giao thức định tuyến.** Chỉ thiết lập phiên routing với đối tác được phép; sử dụng cơ chế xác thực, lọc và bảo vệ phiên mà giao thức/nền tảng hỗ trợ.
-2. **Kiểm tra những route được chấp nhận và công bố.** Với BGP, dùng prefix filter, max-prefix, chính sách import/export, giám sát bất thường và RPKI Route Origin Validation (**ROV**) khi phù hợp. ROV giúp kiểm tra tính hợp lệ của AS nguồn so với ROA, **không xác thực toàn bộ AS path hay đảm bảo route luôn an toàn**.
-3. **Bảo vệ CPU và địa chỉ của thiết bị.** Dùng CoPP/control-plane ACL, giới hạn truy cập các giao thức điều khiển/địa chỉ loopback và tách quản trị khỏi mạng người dùng.
-4. **Giám sát tính nhất quán.** Theo dõi neighbor state, số route, thay đổi next hop, biến động topology, CPU/control traffic và độ trễ lập trình FIB.
-5. **Bảo vệ controller nếu dùng SDN.** Giới hạn quyền thay đổi chính sách, xác thực và mã hóa kết nối với datapath, thử kế hoạch xử lý khi mất controller.
+1. **Restrict routing peers and protocol channels.** Establish routing sessions only with authorized peers; use authentication, filtering, and session protection supported by the protocol/platform.
+2. **Validate accepted and advertised routes.** For BGP, apply prefix filters, max-prefix limits, import/export policies, anomaly monitoring, and RPKI Route Origin Validation (**ROV**) where appropriate. ROV verifies origin AS validity against a ROA; it **does not validate the full AS path or guarantee a route is completely safe**.
+3. **Protect device CPUs and addresses.** Use CoPP/control-plane ACLs, restrict access to control protocols/loopbacks, and separate management from user networks.
+4. **Monitor consistency.** Track neighbor state, route counts, next-hop changes, topology churn, CPU/control traffic, and FIB programming latency.
+5. **Protect SDN controllers if used.** Restrict who can change policies, authenticate and encrypt device channels, and test controller-loss plans.
 
-Không nên áp dụng cấu hình hạn chế control plane một cách mù quáng: giới hạn quá chặt có thể chặn chính các gói cần để routing hoạt động hoặc phục hồi sau sự cố. Cần dựa trên lưu lượng bình thường và kiểm chứng tác động.
+Do not apply control-plane rate limits blindly: overly tight caps can drop legitimate packets needed for routing convergence or outage recovery. Base thresholds on normal baselines and verify impact.
 
-### 8.2. Bảo vệ data plane
+### 8.2. Protecting the data plane
 
-**Các biện pháp quan trọng:**
+**Key controls:**
 
-1. **Phân đoạn theo nhu cầu thực tế.** Chỉ cho phép luồng giữa người dùng, ứng dụng, cơ sở dữ liệu, dịch vụ hạ tầng và mạng quản trị khi có nhu cầu xác định.
-2. **Thực thi chính sách ở đúng vị trí.** ACL, stateful firewall, network policy, IPS hoặc egress control phải nằm trên tuyến lưu lượng liên quan; đường vòng hoặc route bất đối xứng có thể làm chính sách mất hiệu lực.
-3. **Chống giả mạo địa chỉ.** Kiểm tra nguồn tại ranh giới phù hợp; cân nhắc uRPF theo chế độ phù hợp khi có nhiều đường đi và routing bất đối xứng.
-4. **Quản lý năng lực thiết bị.** Theo dõi băng thông, packet drops, TCAM/flow table, conntrack/state table, queue, tunnel và khả năng xử lý mã hóa khi dùng VPN.
-5. **Xác minh kết quả.** Kiểm tra traffic được phép và bị chặn trong phạm vi cho phép; đừng chỉ đối chiếu file cấu hình mà bỏ qua trạng thái rule đã được lập trình.
+1. **Segment by actual need.** Permit flows across user, application, database, infrastructure service, and management networks only with documented justification.
+2. **Enforce policies at the right points.** ACLs, stateful firewalls, network policies, IPS, or egress controls must lie on the actual traffic path; bypasses or asymmetric routes can defeat enforcement.
+3. **Prevent address spoofing.** Validate sources at appropriate boundaries; consider uRPF in suitable modes when multi-homing or asymmetric routing exists.
+4. **Manage device capacity.** Track bandwidth, packet drops, TCAM/flow tables, conntrack/state tables, queues, tunnels, and crypto throughput when using VPNs.
+5. **Verify outcomes.** Test permitted and blocked traffic within authorized scope; do not inspect config files while ignoring programmed hardware/datapath rules.
 
-### 8.3. Bảo vệ management plane
+### 8.3. Protecting the management plane
 
-Quyền cấu hình route, ACL, firewall, VPN và cloud policy cần được cấp theo **nguyên tắc quyền tối thiểu**. Thiết kế nên có danh tính cá nhân cho thao tác quản trị, quy trình phê duyệt thay đổi cần thiết, cấu hình được quản lý phiên bản, kênh quản lý riêng và log phục vụ truy vết. Đối với automation, credential ngắn hạn và phân quyền theo phạm vi công việc giúp giảm hậu quả khi token bị lộ.
+Permissions to configure routes, ACLs, firewalls, VPNs, and cloud policies must follow **least privilege**. Designs should enforce individual identities for admin actions, change-approval workflows where needed, version-controlled configs, dedicated management channels, and audit logs. For automation, short-lived credentials and tightly scoped permissions limit damage if tokens leak.
 
-## 9. Khi hai mặt phẳng không đồng bộ
+## 9. When planes fall out of sync
 
-Một điều dễ bỏ sót là trạng thái mong muốn ở control plane/management plane và trạng thái **được thực thi thực tế** ở data plane có thể khác nhau tạm thời hoặc kéo dài do lỗi.
+An easily missed failure mode is that desired state in the control/management plane and **actually enforced state** in the data plane can diverge temporarily or persistently due to bugs or limits.
 
-| Tình huống | Dấu hiệu | Điều cần kiểm tra |
+| Situation | Symptom | What to inspect |
 |---|---|---|
-| Route xuất hiện trong RIB nhưng không được cài vào FIB | Ping/traffic thất bại dù bảng route có đường phù hợp | Khả năng lập trình FIB, next hop resolution, giới hạn tài nguyên và lỗi platform |
-| FIB có route nhưng ACL từ chối | Kết nối bị drop; route trông vẫn bình thường | Counter/rule thực thi, hướng policy, nguồn/đích/port và thứ tự xử lý |
-| Control plane vừa đổi route nhưng FIB còn giá trị cũ | Lưu lượng đi đường cũ hoặc mất gói ngắn hạn | Trạng thái convergence, đồng bộ thiết bị, thời gian cập nhật phần cứng |
-| SDN/controller mất liên kết với switch | Flow đã có vẫn hoạt động nhưng lưu lượng mới có thể lỗi | Thời hạn flow, fail-open/fail-closed, hành vi khi controller unreachable |
-| Quá tải CPU/control plane | Routing neighbor mất hoặc cập nhật chậm; luồng cũ có thể còn chạy | CPU, CoPP drop, exception traffic, protocol logs |
-| Nút mạng chuyển tiếp nhưng ứng dụng không hoạt động | Kết nối TCP/TLS hoặc request HTTP thất bại ở các mức khác nhau | Listener, DNS, TLS, API gateway, authz và health của dịch vụ |
+| Route exists in RIB but is not installed in FIB | Ping/traffic fails despite valid route in routing table | FIB programming health, next-hop resolution, resource limits, platform bugs |
+| FIB has route but ACL drops traffic | Connections dropped while routing looks healthy | Enforced counters/rules, policy direction, source/dest/port, processing order |
+| Control plane changed route but FIB holds stale entry | Traffic takes old path or drops briefly | Convergence state, device sync, hardware update lag |
+| SDN/controller loses contact with switch | Existing flows work while new flows fail | Flow timeouts, fail-open/fail-closed config, controller-unreachable behavior |
+| CPU/control plane overloaded | Routing neighbors flap or update slowly; existing flows may persist | CPU usage, CoPP drops, exception traffic, protocol logs |
+| Network forwards packets yet app fails | TCP/TLS handshakes or HTTP requests fail at higher layers | Listeners, DNS, TLS, API gateway, authz, service health |
 
-**Không thể suy luận data plane hoạt động bình thường chỉ vì control plane báo “up”.** Cũng không thể kết luận control plane hoàn toàn lành mạnh chỉ vì một số luồng đã tồn tại vẫn đang chạy.
+**You cannot infer data-plane health just because the control plane says "up."** Nor can you assume the control plane is healthy merely because existing flows keep running.
 
-### 9.1. Một chuỗi kiểm tra có thể lặp lại
+### 9.1. A repeatable diagnostic sequence
 
-Khi người dùng không truy cập được một dịch vụ, hãy khoanh vùng theo thứ tự:
+When users cannot reach a service, isolate systematically:
 
-1. **Xác định 5-tuple và hướng lưu lượng:** IP nguồn, IP đích, protocol, cổng nguồn/đích; thêm VLAN, VRF, tunnel, workload và thời điểm nếu có.
-2. **Kiểm tra giải tên và trạng thái đích:** DNS có trả đúng địa chỉ dự kiến không, dịch vụ có đang lắng nghe đúng cổng không?
-3. **Kiểm tra control plane:** route hai chiều, next hop, trạng thái neighbor/adjacency, BGP/OSPF nếu có, sự thay đổi topology và policy.
-4. **Kiểm tra data plane:** FIB/forwarding lookup, ACL và firewall state, NAT, security group, counters, drops, capture phù hợp tại từng điểm.
-5. **Kiểm tra management/config:** có thay đổi policy, rollout, quyền, cấu hình hay lỗi đồng bộ trong khoảng thời gian sự cố không?
-6. **Liên hệ lớp ứng dụng và danh tính:** bắt tay TLS, phản hồi HTTP, xác thực/authorization và log API nếu gói đã đến nơi.
+1. **Identify the 5-tuple and direction:** source IP, destination IP, protocol, source/destination ports; add VLAN, VRF, tunnel, workload, and timestamp if available.
+2. **Check name resolution and target state:** did DNS return the expected IP, and is the service listening on the right port?
+3. **Check control plane:** bidirectional routes, next hops, neighbor/adjacency state, BGP/OSPF if present, recent topology or policy changes.
+4. **Check data plane:** FIB/forwarding lookups, ACLs and firewall state, NAT, security groups, counters, drops, and targeted captures.
+5. **Check management/config:** were there policy changes, rollouts, permission edits, config pushes, or sync errors around the incident window?
+6. **Correlate application and identity layers:** TLS handshake, HTTP responses, authentication/authorization, and API logs once packets arrive.
 
-Đừng dùng một kết quả ping/traceroute đơn lẻ để kết luận chắc chắn. ICMP có thể bị chặn, traceroute có thể bị ảnh hưởng bởi chính sách trả lời của router, ECMP và đường đi bất đối xứng; khả năng trả lời ICMP cũng không chứng minh API đã sẵn sàng.
+Never rely on a single ping/traceroute result to draw hard conclusions. ICMP may be filtered, and traceroute can be skewed by router response policies, ECMP, and asymmetric paths; ICMP replies also do not prove an API is healthy.
 
-### 9.2. Ví dụ quan sát trên Linux
+### 9.2. Linux observation examples
 
-Các lệnh sau chỉ nhằm minh họa cách xem bảng tuyến và láng giềng trên một máy Linux có công cụ tương ứng. Chúng không chỉnh sửa hệ thống:
+The following commands illustrate how to view routing tables and neighbors on a Linux host with the corresponding tools. They do not alter the system:
 
 ~~~bash
 ip route show
@@ -381,120 +381,120 @@ ip route get 10.20.30.50
 ip neigh show
 ~~~
 
-- **ip route show** hiển thị thông tin định tuyến của kernel ở ngữ cảnh đang dùng.
-- **ip route get** yêu cầu hệ điều hành tính kết quả tra route cho đích cụ thể, có thể cần thêm nguồn/interface/VRF khi topology phức tạp. Nó **không chứng minh** mọi gói sẽ tới đích thành công.
-- **ip neigh show** cung cấp trạng thái láng giềng ARP/ND mà việc chuyển tiếp có thể sử dụng.
+- **ip route show** displays kernel routing info in the active context.
+- **ip route get** asks the OS to compute the route lookup for a specific destination; complex topologies may require specifying source, interface, or VRF. It **does not prove** packets will reach the destination end-to-end.
+- **ip neigh show** shows ARP/ND neighbor state available to forwarding.
 
-Đối với thiết bị có ASIC, cần thêm công cụ kiểm tra **hardware FIB/ACL counters** tương ứng từ nhà cung cấp: chỉ xem route ở mặt điều khiển đôi khi chưa đủ.
+On hardware ASIC devices, also inspect vendor **hardware FIB/ACL counters**: reading control-plane routes alone is sometimes insufficient.
 
-## 10. Quan hệ với DNS, Wi-Fi, VPN, IDS/IPS và bảo mật đám mây
+## 10. Connections to DNS, Wi-Fi, VPN, IDS/IPS, and cloud security
 
-Hai mặt phẳng là cách phân tích hữu ích đối với những công nghệ sẽ gặp trong học phần bảo mật mạng.
+The two-plane model is a practical lens for technologies covered across network security.
 
 ### DNS
 
-DNS trả lời câu hỏi *tên miền nào ánh xạ tới địa chỉ/tài nguyên nào*. Việc phân giải tên có thể diễn ra **trước khi** một kết nối IP tới máy chủ được thiết lập. DNS là một hệ thống điều khiển ở **tầng ứng dụng/dịch vụ tên**, nhưng **không phải RIB/FIB của router**. Router chuyển tiếp các gói DNS như những gói IP khác, trừ khi thiết bị đóng vai trò DNS service hoặc có chính sách đặc biệt. Khi phân tích sự cố, cần tách lỗi DNS khỏi lỗi định tuyến và lỗi firewall.
+DNS answers *which domain maps to which address/resource*. Name resolution often happens **before** an IP connection to a server is established. DNS is an **application/naming-service control system**, **not a router's RIB/FIB**. Routers forward DNS packets like any IP packet unless a device acts as a DNS service or enforces special policy. When troubleshooting, separate DNS errors from routing and firewall errors.
 
 ### Wi-Fi
 
-Control plane của mạng không dây có thể xử lý khám phá, association, authentication, quản lý radio/roaming theo kiến trúc; data plane chuyển frame lưu lượng của client sau khi các điều kiện kết nối cần thiết được đáp ứng. Việc kết nối được access point chấp nhận **không** tự trao quyền vào mọi dịch vụ doanh nghiệp. VLAN, NAC/802.1X, firewall và danh tính ứng dụng vẫn cần phối hợp.
+A wireless network's control plane handles discovery, association, authentication, and radio/roaming management depending on architecture; the data plane forwards client traffic frames once required conditions are met. Being accepted by an access point **does not** automatically grant access to every enterprise service. VLANs, NAC/802.1X, firewalls, and application identities still work together.
 
-### VPN và tunnel
+### VPN and tunnels
 
-Control plane của công nghệ tunnel có thể thiết lập phiên, thương lượng khóa/chính sách hoặc phân phối tuyến tới mạng bên kia. Data plane đóng gói và chuyển gói, đồng thời mã hóa/giải mã nếu giao thức và triển khai yêu cầu. Ví dụ, IKE thường tham gia thương lượng các thông số IPsec; đường truyền IPsec bảo vệ lưu lượng thực tế theo chính sách SA được cài đặt. **Đường tunnel up không bảo đảm ứng dụng phía sau có quyền hoặc còn hoạt động.**
+A tunnel's control plane establishes sessions, negotiates keys/policies, or distributes routes to remote networks. The data plane encapsulates and forwards packets while encrypting/decrypting if required by protocol and deployment. For example, IKE commonly negotiates IPsec parameters; IPsec transport protects actual traffic according to installed Security Associations (SAs). **An "up" tunnel does not guarantee backend apps are authorized or healthy.**
 
 ### IDS/IPS
 
-Một IDS nhận traffic qua SPAN/TAP hoặc sensor phù hợp có thể phát hiện hành vi nhưng thường không trực tiếp chặn gói đang đi qua nếu hoạt động thụ động. IPS inline có thể đưa ra hành động chặn ở đường lưu lượng. Chính sách và chữ ký được cấu hình/phân phối qua các thành phần điều khiển/quản trị; kết quả phụ thuộc vào **data plane có nhìn thấy lưu lượng cần kiểm tra** và khả năng xử lý của sensor.
+An IDS receiving traffic via SPAN/TAP or suitable sensors can detect behavior but typically does not inline-block live packets when operating passively. An inline IPS can drop traffic on the wire. Policies and signatures are configured/distributed via control/management components; outcomes depend on **whether the data plane exposes the relevant traffic** and sensor capacity.
 
-### Cloud và môi trường đa vùng
+### Cloud and multi-zone environments
 
-VPC routing, cloud IAM, firewall/security group, workload identity và KMS bảo vệ những khía cạnh khác nhau. Thay đổi cloud route hoặc security group là một thao tác về cấu hình/trạng thái điều khiển, trong khi hạ tầng xử lý gói mạng phải thi hành kết quả. Danh tính workload giúp hạn chế **ai được gọi API hoặc tài nguyên cloud**, còn network policy giảm **đường nào có thể kết nối**.
+VPC routing, cloud IAM, firewalls/security groups, workload identities, and KMS protect distinct layers. Modifying a cloud route or security group is a control/config-state change, while the packet-processing infrastructure must enforce it. Workload identity restricts **who can call cloud APIs or resources**, whereas network policy reduces **which paths can connect**.
 
-## 11. Mô hình hóa mối đe dọa theo mặt phẳng
+## 11. Threat modeling by plane
 
-Khi dựng sơ đồ mối đe dọa, đừng chỉ vẽ dữ liệu từ client tới server. Hãy vẽ thêm **đường điều khiển và quản trị** vì chúng quyết định đường đi của dữ liệu.
+When building a threat diagram, do not draw only client-to-server data flows. Also map **control and management paths** because they govern where data flows.
 
 ~~~mermaid
 flowchart LR
-    USER["Người dùng"]
+    USER["User"]
     EDGE["Gateway / firewall"]
-    APP["Ứng dụng"]
-    DB["Cơ sở dữ liệu"]
+    APP["Application"]
+    DB["Database"]
     ROUTE["Routing / SDN control"]
-    ADMIN["Quản trị viên / CI"]
+    ADMIN["Administrator / CI"]
     USER -->|"Data traffic"| EDGE -->|"Allowed flows"| APP -->|"DB requests"| DB
     ADMIN -. "Config / policy" .-> ROUTE
     ADMIN -. "Firewall policy" .-> EDGE
     ROUTE -. "FIB / forwarding updates" .-> EDGE
 ~~~
 
-Đối với mỗi ranh giới, hãy hỏi:
+At each boundary, ask:
 
-- **Chủ thể nào có quyền thay đổi quyết định?** Một người quản trị, routing neighbor, SDN controller, cloud API hay agent tự động?
-- **Họ chứng minh danh tính bằng gì?** SSH key, MFA, certificate, token API hay protocol authentication?
-- **Thông tin nào có thể bị làm giả hoặc bị lỗi?** Route, prefix, next hop, policy rule, neighbor entry, lệnh cấu hình.
-- **Quyết định được thực thi ở đâu?** ASIC, kernel, virtual switch, firewall appliance, cloud datapath hay proxy?
-- **Nếu thành phần đó bị xâm nhập thì bán kính ảnh hưởng là gì?** Một VLAN, nhiều tenant, tất cả VPC, toàn bộ cụm controller hay một nhóm endpoint?
-- **Bằng chứng nào sẽ chỉ ra sự khác biệt?** Audit cấu hình, route change log, FIB counters, flow logs, telemetry IDS/IPS và log ứng dụng.
+- **Who has authority to alter decisions?** An administrator, routing neighbor, SDN controller, cloud API, or automated agent?
+- **How do they prove identity?** SSH key, MFA, certificate, API token, or protocol authentication?
+- **Which information could be forged or corrupted?** Routes, prefixes, next hops, policy rules, neighbor entries, config commands.
+- **Where is the decision enforced?** ASIC, kernel, virtual switch, firewall appliance, cloud datapath, or proxy?
+- **If that component is compromised, what is the blast radius?** One VLAN, multiple tenants, all VPCs, an entire controller cluster, or a subset of endpoints?
+- **What evidence would reveal the discrepancy?** Config audits, route change logs, FIB counters, flow logs, IDS/IPS telemetry, and application logs.
 
-### Phân biệt ba kiểu thất bại
+### Distinguishing three failure modes
 
-| Kiểu thất bại | Ví dụ | Cách tiếp cận |
+| Failure mode | Example | How to address |
 |---|---|---|
-| **Sai quyết định** | Routing policy công bố nhầm prefix và thu hút lưu lượng | Xem control plane, nguồn route, quyền thay đổi và chính sách lọc |
-| **Sai thực thi** | ACL dự kiến deny nhưng rule chưa được áp dụng ở datapath | Kiểm tra bảng thực thi, thứ tự rule, traffic test và counter |
-| **Sai quyền thay đổi** | Tài khoản automation có quyền sửa mọi route table | Giới hạn management/API permission, xác thực, audit và quy trình cấp quyền |
+| **Wrong decision** | Routing policy advertises a mistaken prefix and attracts traffic | Check control plane, route origin, change permissions, and filtering policy |
+| **Wrong enforcement** | ACL intended to deny, yet rule was not applied in datapath | Inspect programmed tables, rule ordering, traffic tests, and counters |
+| **Wrong change privilege** | Automation account can edit all route tables | Restrict management/API permissions, authentication, auditing, and approval flow |
 
-Ba kiểu có thể xảy ra đồng thời. Một cuộc kiểm tra kiến trúc tốt cần xác minh **ai được đặt chính sách**, **chính sách có đúng không** và **gói tin có bị xử lý theo chính sách không**.
+All three can occur simultaneously. A thorough architecture review checks **who can set policy**, **whether the policy is correct**, and **whether packets are actually processed according to policy**.
 
-## 12. Thực hành phân tích tình huống
+## 12. Case-study practice
 
-Giả sử một doanh nghiệp có mạng nhân viên, mạng ứng dụng, mạng cơ sở dữ liệu và mạng quản trị. Trước đây, chỉ máy ứng dụng được phép truy cập CSDL. Sau một đợt triển khai tự động, nhân viên không truy cập được ứng dụng, còn dashboard router vẫn cho biết các neighbor OSPF đang ở trạng thái bình thường.
+Suppose an enterprise has employee, application, database, and management networks. Previously, only application servers could reach the database. After an automated deployment, employees cannot reach the application, yet the router dashboard shows OSPF neighbors are healthy.
 
-**Nhiệm vụ 1 — Vẽ hai đường:** vẽ đường dữ liệu nhân viên → gateway → API → CSDL, và đường điều khiển/quản trị automation → policy → thiết bị thực thi. Đánh dấu nơi ACL/security group được lập trình.
+**Task 1 — Draw both paths:** draw the data path employee → gateway → API → DB, and the control/management path automation → policy → enforcement devices. Mark where ACLs/security groups are programmed.
 
-**Nhiệm vụ 2 — Liệt kê giả thuyết:** ít nhất một giả thuyết thuộc control plane (ví dụ route không được cài xuống FIB), một giả thuyết thuộc data plane (ACL chặn nhầm), một giả thuyết thuộc management plane (automation vừa triển khai policy sai) và một giả thuyết ngoài mạng (dịch vụ API bị lỗi).
+**Task 2 — List hypotheses:** include at least one control-plane hypothesis (e.g., route missing from FIB), one data-plane hypothesis (misconfigured blocking ACL), one management-plane hypothesis (automation pushed a bad policy), and one non-network hypothesis (API service crashed).
 
-**Nhiệm vụ 3 — Chỉ định bằng chứng:** cho mỗi giả thuyết, ghi nguồn kiểm tra: RIB, FIB, neighbor, ACL counter, flow log, nhật ký cấu hình hoặc log ứng dụng.
+**Task 3 — Specify evidence:** for each hypothesis, list the inspection source: RIB, FIB, neighbor state, ACL counters, flow logs, config change logs, or application logs.
 
-**Nhiệm vụ 4 — Lựa chọn sửa chữa:** ưu tiên thay đổi nhỏ có thể kiểm chứng và có phương án quay lại cấu hình cũ; xác minh cả kết nối được phép và kết nối phải bị chặn sau sửa chữa.
+**Task 4 — Choose remediation:** favor small, verifiable changes with rollback plans; re-verify both permitted connections and connections that must remain blocked afterward.
 
-Một bài giải hợp lý cần tránh kết luận “OSPF up thì mạng chắc chắn tốt”. OSPF neighbor bình thường chỉ là **một phần trạng thái điều khiển**; kết nối ứng dụng còn phụ thuộc FIB, policy, đường về, TLS và dịch vụ.
+A sound solution avoids concluding "OSPF is up so the network must be fine." Normal OSPF neighbors reflect only **part of control-plane state**; application reachability still depends on the FIB, policies, return paths, TLS, and services.
 
-### Ví dụ ma trận kiểm chứng
+### Example verification matrix
 
-| Luồng mong muốn | Quyết định policy | Kết quả cần xác minh |
+| Desired flow | Policy decision | Result to verify |
 |---|---|---|
-| Client → API TCP/443 | Allow tại biên ứng dụng nếu thuộc phạm vi truy cập | TCP/TLS/HTTP tới đúng dịch vụ, log tương ứng |
-| Client → Database TCP/cổng DB | Deny | Không thể tạo phiên trực tiếp; có drop/counter phù hợp |
-| API workload → Database TCP/cổng DB | Allow cho danh tính/nguồn phù hợp | Truy cập dữ liệu chỉ theo quyền DB của workload |
-| Client → thiết bị mạng qua SSH quản trị | Deny ngoài mạng quản trị | Gói bị chặn ở vị trí thích hợp |
-| Management workstation → thiết bị quản trị | Allow với xác thực và quyền phù hợp | Đăng nhập được ghi audit; quyền hạn đúng vai trò |
+| Client → API TCP/443 | Allow at app edge if within access scope | TCP/TLS/HTTP reaches the right service with matching logs |
+| Client → Database TCP/DB port | Deny | Direct session cannot be established; matching drops/counters appear |
+| API workload → Database TCP/DB port | Allow for matching identity/source | Data access scoped solely to workload's DB privileges |
+| Client → network device via admin SSH | Deny outside management network | Packets blocked at the appropriate boundary |
+| Management workstation → managed device | Allow with proper auth and privileges | Login audited; privileges match role |
 
-Sự khác biệt giữa **chính sách dự kiến** và **kết quả quan sát** chính là mục tiêu của phép kiểm thử. Cần thực hiện trên hệ thống được phép và theo quy trình thay đổi của môi trường.
+Any gap between **intended policy** and **observed outcome** is the target of verification. Conduct tests only on authorized systems following the environment's change process.
 
-## 13. Thuật ngữ cốt lõi
+## 13. Core terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **Control plane** | Nơi duy trì trạng thái, trao đổi thông tin mạng, lựa chọn và phân phối quyết định chuyển tiếp |
-| **Data plane / forwarding plane** | Nơi xử lý gói/luồng lưu lượng theo bảng và policy đã lập trình |
-| **Management plane** | Nơi quản trị, cấu hình, kiểm toán và vận hành thiết bị/hạ tầng |
-| **RIB** | Cơ sở thông tin định tuyến do control plane/hệ thống routing duy trì |
-| **FIB** | Cơ sở thông tin tối ưu cho tra cứu và hành động chuyển tiếp gói |
-| **Next hop / adjacency** | Điểm chuyển tiếp kế tiếp và thông tin cần thiết để gửi gói trên liên kết tương ứng |
-| **Longest prefix match** | Chọn entry khớp với tiền tố IP cụ thể nhất trong bảng phù hợp |
-| **Convergence** | Quá trình mạng nhận ra thay đổi và cập nhật tới trạng thái định tuyến/chuyển tiếp mới |
-| **Punt / slow path** | Đưa một số gói ngoại lệ đến CPU/đường xử lý chuyên biệt |
-| **CoPP** | Cơ chế kiểm soát/giới hạn lưu lượng đến control plane của thiết bị |
-| **SDN controller** | Thành phần điều khiển logic có thể tính toán và lập trình chính sách/flow |
-| **TCAM / flow table** | Một số cấu trúc phần cứng/bảng quy tắc dùng để xử lý match/action tốc độ cao |
-| **Ingress / egress** | Hướng lưu lượng đi vào / đi ra một interface, thiết bị hoặc vùng bảo vệ |
-| **Fail-open / fail-closed** | Hành vi cho phép tiếp tục / mặc định từ chối khi cơ chế kiểm soát không sẵn sàng, tùy chính sách |
+| **Control plane** | Where state is maintained, network info exchanged, and forwarding decisions chosen and distributed |
+| **Data plane / forwarding plane** | Where packets/flows are processed per programmed tables and policies |
+| **Management plane** | Where devices and infrastructure are administered, configured, audited, and operated |
+| **RIB** | Routing Information Base maintained by the control plane / routing system |
+| **FIB** | Forwarding Information Base optimized for packet lookup and forwarding actions |
+| **Next hop / adjacency** | Next forwarding target and link details required to transmit packets across the next hop |
+| **Longest prefix match** | Selecting the entry matching the most specific IP prefix in the relevant table |
+| **Convergence** | Process by which the network detects a change and updates to a new routing/forwarding state |
+| **Punt / slow path** | Sending certain exception packets to the CPU or specialized processing path |
+| **CoPP** | Mechanism to control/rate-limit traffic destined for a device's control plane |
+| **SDN controller** | Logical control component capable of computing and programming policies/flows |
+| **TCAM / flow table** | Hardware structures or rule tables used for high-speed match/action processing |
+| **Ingress / egress** | Direction of traffic entering / leaving an interface, device, or protected zone |
+| **Fail-open / fail-closed** | Behavior of allowing traffic vs. denying by default when a control mechanism is unavailable, depending on policy |
 
-## 14. Tổng kết
+## 14. Summary
 
-**Control plane xây dựng và cập nhật quyết định; data plane thực thi quyết định trên lưu lượng; management plane cho phép con người và hệ thống vận hành quản lý các quyết định đó.** Sự phân chia này hiện diện trên router/switch, Linux, SDN, Kubernetes và cloud, dù cách triển khai thực tế có thể rất khác nhau.
+**The control plane builds and updates decisions; the data plane enforces decisions on traffic; the management plane lets humans and operations systems administer those decisions.** This division appears across routers/switches, Linux, SDN, Kubernetes, and cloud, even though concrete implementations differ widely.
 
-Để xây dựng mạng an toàn, cần bảo vệ đồng thời **quyền thay đổi chính sách**, **độ tin cậy của thông tin định tuyến**, **tính đúng đắn của bảng chuyển tiếp**, **vị trí thực thi ACL/firewall/IDS/IPS**, và **khả năng quan sát kết quả thật trên lưu lượng**. Khi gặp sự cố, hãy đặt ba câu hỏi theo đúng thứ tự: *quyết định được tạo ra ở đâu, nó đã được triển khai ở đâu, và gói tin thực tế được xử lý ra sao?*
+To build secure networks, simultaneously protect **policy change privileges**, **integrity of routing information**, **accuracy of forwarding tables**, **placement of ACL/firewall/IDS/IPS enforcement**, and **visibility into real traffic outcomes**. When troubleshooting, ask three questions in order: *where was the decision made, where was it deployed, and how were packets actually processed?*

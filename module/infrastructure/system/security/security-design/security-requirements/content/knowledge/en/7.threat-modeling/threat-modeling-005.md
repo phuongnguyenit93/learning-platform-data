@@ -1,415 +1,415 @@
 # STRIDE
 
-## 1. STRIDE dùng để làm gì?
+## 1. What Is STRIDE Used For?
 
-**STRIDE** là cách phân nhóm đe dọa để hỗ trợ mô hình hóa an toàn thông tin. Tên gọi được ghép từ sáu nhóm: **Spoofing, Tampering, Repudiation, Information disclosure, Denial of service và Elevation of privilege**.
+**STRIDE** is a threat categorization scheme used to support security modeling. The acronym comes from six categories: **Spoofing, Tampering, Repudiation, Information disclosure, Denial of service, and Elevation of privilege**.
 
-Khi áp dụng STRIDE, nhóm phát triển xem xét hệ thống, luồng dữ liệu và ranh giới tin cậy rồi đặt những câu hỏi tương ứng: ai có thể giả danh, sửa đổi trái phép, chối bỏ hành động, làm lộ dữ liệu, gây gián đoạn hoặc vượt quyền?
+When applying STRIDE, the development team examines the system, data flows, and trust boundaries, then asks corresponding questions: who can impersonate identities, modify data without authorization, deny actions, expose data, disrupt service, or exceed privileges?
 
-Đầu ra cần đạt là các **kịch bản cụ thể**, không chỉ sáu nhãn trên một bảng. Ví dụ “có nguy cơ Information disclosure” chưa chỉ rõ phải sửa gì. Một mô tả hữu ích hơn là:
+The desired output is **concrete scenarios**, not merely six labels in a table. For instance, "risk of Information disclosure" does not specify what must be fixed. A more useful description is:
 
-> Người dùng của khách thuê A có thể đổi mã kết quả xuất báo cáo để tải tệp của B nếu đường tải chỉ kiểm tra sự tồn tại của tệp mà không kiểm tra quan hệ sở hữu và quyền hiện tại.
+> A user from tenant A can swap a report export ID to download tenant B's file if the download path checks only whether the file exists without verifying ownership and current permissions.
 
-Từ kịch bản này, nhóm có thể đặc tả kiểm tra quyền theo đối tượng, ràng buộc khách thuê, kiểm soát kho kết quả và kiểm thử tải chéo khách thuê. Đó là vai trò của STRIDE trong xây dựng yêu cầu bảo mật: chuyển câu hỏi đe dọa thành yêu cầu có phạm vi, điều kiện và bằng chứng chấp nhận.
+From this scenario, the team can specify object-level authorization checks, tenant binding, result-store controls, and cross-tenant download tests. That is STRIDE's role in building security requirements: turning threat questions into requirements with scope, preconditions, and acceptance evidence.
 
-STRIDE không tự chấm điểm rủi ro, không quyết định mọi kiểm soát cần dùng và không chứng minh hệ thống đã an toàn. Kết quả còn phụ thuộc vào độ đúng của mô hình, giả định, mức hiểu nghiệp vụ và việc kiểm chứng triển khai.
+STRIDE does not score risk by itself, does not prescribe every needed control, and does not prove a system is secure. Results still depend on model accuracy, assumptions, business understanding, and implementation verification.
 
-## 2. Sáu nhóm và thuộc tính cần bảo vệ
+## 2. The Six Categories and Properties to Protect
 
-| Nhóm | Ý nghĩa | Thuộc tính trọng tâm | Câu hỏi gợi ý |
+| Category | Meaning | Core Property | Guiding Question |
 |---|---|---|---|
-| **S — Spoofing** | Giả mạo danh tính của người, dịch vụ hoặc nguồn | Tính xác thực của danh tính và nguồn | Hệ thống có thể tin nhầm ai đang gửi yêu cầu hoặc kết quả không? |
-| **T — Tampering** | Sửa đổi dữ liệu, thông điệp, cấu hình hoặc trạng thái trái phép | Tính toàn vẹn | Ai có thể thay nội dung hoặc quan hệ làm hệ thống xử lý sai? |
-| **R — Repudiation** | Chối bỏ hành động khi không có bằng chứng đủ đáng tin | Khả năng truy vết và quy trách nhiệm trong phạm vi bằng chứng | Có thể xác định ai làm gì, trên tài nguyên nào, với kết quả gì không? |
-| **I — Information disclosure** | Tiết lộ thông tin ngoài phạm vi cho phép | Tính bí mật | Dữ liệu có đến sai người, sai hệ thống hoặc xuất hiện ở đầu ra phụ không? |
-| **D — Denial of service** | Ngăn chủ thể hợp lệ sử dụng chức năng hoặc làm cạn tài nguyên | Tính sẵn sàng | Đầu vào, lưu lượng hoặc phụ thuộc nào có thể làm dịch vụ không đáp ứng? |
-| **E — Elevation of privilege** | Thực hiện hành động vượt quyền được cấp | Thực thi phân quyền và giới hạn đặc quyền | Chủ thể có thể làm việc mà vai trò, phạm vi hoặc trạng thái không cho phép không? |
+| **S — Spoofing** | Impersonating the identity of a person, service, or source | Identity and origin authenticity | Can the system mistakenly trust who sent a request or result? |
+| **T — Tampering** | Unauthorized modification of data, messages, config, or state | Integrity | Who can alter contents or relationships to make the system process wrongly? |
+| **R — Repudiation** | Denying an action when reliable evidence is lacking | Traceability and accountability within evidence bounds | Can we establish who did what, on which resource, with what outcome? |
+| **I — Information disclosure** | Exposing information outside permitted scope | Confidentiality | Can data reach the wrong person, wrong system, or appear in secondary outputs? |
+| **D — Denial of service** | Preventing valid principals from using features or exhausting resources | Availability | Which inputs, traffic, or dependencies can make the service unresponsive? |
+| **E — Elevation of privilege** | Performing actions exceeding granted privileges | Authorization enforcement and privilege bounds | Can a principal perform work disallowed by their role, scope, or state? |
 
-Các thuộc tính trên giúp đặt câu hỏi, không tạo các ngăn tách biệt tuyệt đối. Một tác nhân có thể giả danh dịch vụ, sửa thông điệp rồi làm lộ dữ liệu. Cùng một kịch bản có thể mang nhiều nhãn để diễn tả nguyên nhân và hậu quả.
+These properties help prompt questions rather than creating mutually exclusive silos. An actor might impersonate a service, alter a message, and then expose data. One scenario can carry multiple labels to describe cause and effect.
 
-Phải phân biệt **đe dọa**, **điểm yếu** và **rủi ro**. Đe dọa là hành vi hoặc sự kiện có thể gây hại; điểm yếu là điều kiện giúp nó xảy ra; rủi ro xét khả năng và hậu quả đối với mục tiêu. Một nhãn STRIDE không tự cho biết mức ưu tiên nghiệp vụ.
+Distinguish **threat**, **weakness**, and **risk**. A threat is a harmful behavior or event; a weakness is a condition enabling it; risk considers likelihood and consequences against objectives. A STRIDE label does not by itself determine business priority.
 
-## 3. Chuẩn bị mô hình trước khi đặt câu hỏi
+## 3. Preparing the Model Before Asking Questions
 
-### 3.1. Tài sản, chủ thể và ranh giới
+### 3.1. Assets, Principals, and Boundaries
 
-Trước khi rà soát sáu nhóm, cần xác định:
+Before reviewing the six categories, identify:
 
-- Tài sản: dữ liệu báo cáo, quan hệ khách thuê, vai trò, thông tin xác thực, kết quả xuất và bằng chứng kiểm toán.
-- Chủ thể: người dùng, quản trị viên, người vận hành, dịch vụ nền và bên cung cấp danh tính.
-- Thành phần: API, cơ sở dữ liệu, hàng đợi, worker, kho tệp và kho nhật ký.
-- Luồng: yêu cầu, bằng chứng danh tính, thông điệp tác vụ, truy vấn, tệp kết quả và sự kiện.
-- Ranh giới tin cậy: nơi thay đổi quyền kiểm soát, danh tính, phạm vi sở hữu hoặc căn cứ để tin dữ liệu.
+- Assets: report data, tenant relationships, roles, credentials, export files, and audit evidence.
+- Principals: users, administrators, operators, background services, and identity providers.
+- Components: APIs, databases, queues, workers, file stores, and log stores.
+- Flows: requests, identity proofs, job messages, queries, result files, and events.
+- Trust boundaries: points where control authority, identity, ownership scope, or trust basis changes.
 
-Ranh giới không chỉ là đường mạng. Hai khách thuê trong cùng một cơ sở dữ liệu vẫn có ranh giới dữ liệu. Một API và worker trong cùng mạng vẫn có thể dùng danh tính và quyền khác nhau. Dữ liệu từ người đã đăng nhập vẫn có thể chứa giá trị không được phép.
+Boundaries are not solely network edges. Two tenants inside the same database still have a data boundary. An API and worker on the same network may still use different identities and privileges. Data from signed-in users can still contain unauthorized values.
 
-### 3.2. Mô hình ví dụ xuyên suốt
+### 3.2. Running Example Model
 
-Xét một cổng báo cáo nhiều khách thuê. Người dùng xem báo cáo, tạo tác vụ xuất và tải tệp kết quả. Quản trị viên quản lý quyền trong phạm vi được cấp.
+Consider a multi-tenant reporting portal. Users view reports, create export jobs, and download result files. Administrators manage permissions within their granted scope.
 
 ```mermaid
 flowchart LR
-    U[Trình duyệt người dùng] -->|Yêu cầu và bằng chứng danh tính| A[API báo cáo]
-    ID[Nhà cung cấp danh tính] -->|Thông tin xác minh| A
-    A -->|Dữ liệu và quyền theo khách thuê| DB[(Kho nghiệp vụ)]
-    A -->|Tác vụ xuất có phạm vi| Q[(Hàng đợi)]
-    Q --> W[Worker xuất báo cáo]
-    W -->|Truy vấn trong phạm vi được phép| DB
-    W -->|Tệp và metadata kết quả| O[(Kho kết quả riêng)]
-    A -->|Kiểm tra quyền và lấy nội dung| O
-    A -->|Báo cáo hoặc tệp được phép| U
-    A --> L[(Kho kiểm toán)]
+    U[User browser] -->|Requests and identity proof| A[Reporting API]
+    ID[Identity provider] -->|Verification info| A
+    A -->|Tenant-scoped data and permissions| DB[(Business store)]
+    A -->|Scoped export job| Q[(Queue)]
+    Q --> W[Export worker]
+    W -->|Query within allowed scope| DB
+    W -->|Result file and metadata| O[(Private result store)]
+    A -->|Check permission and fetch content| O
+    A -->|Authorized report or file| U
+    A --> L[(Audit store)]
     W --> L
 ```
 
-Các mô tả trên mũi tên là ý định thiết kế cần kiểm chứng. Sơ đồ không chứng minh API đã kiểm tra quyền hoặc kho đã được cấu hình riêng tư.
+Arrow labels represent design intent requiring verification. The diagram does not prove the API checks permissions or the store is configured privately.
 
-Để mô hình có ích, phải hỏi thêm: khách thuê lấy từ đâu, ai được tạo thông điệp, worker dùng quyền gì, đường tải có bỏ qua API không, và log có chứa bản rõ hay thông tin xác thực không?
+To make the model useful, ask further: where does tenant context come from, who can create messages, what privileges does the worker hold, can download paths bypass the API, and do logs contain plaintext or credentials?
 
-### 3.3. Dùng thành phần làm điểm đặt câu hỏi
+### 3.3. Using Components as Question Anchors
 
-Có thể rà soát theo luồng hoặc thành phần, tùy thiết kế. Với mỗi tiến trình, xem dữ liệu vào, danh tính, quyền, trạng thái, dữ liệu ra và lỗi phụ thuộc. Với mỗi kho, xem ai đọc, ai ghi, ai xóa và cách phục hồi. Với mỗi luồng, xem nguồn, đích, toàn vẹn, bí mật, phát lại và chi phí xử lý.
+You can review by flow or by component depending on the design. For each process, examine inputs, identity, privileges, state, outputs, and dependency failures. For each store, examine who reads, writes, deletes, and how recovery works. For each flow, examine origin, destination, integrity, confidentiality, replay, and processing cost.
 
-Không cần ép mọi thành phần vào sáu câu trả lời có nội dung giống nhau. Nếu một nhóm không phát sinh kịch bản đáng kể trong phạm vi đang xét, nên ghi căn cứ và giả định. Điều này khác với bỏ trống vì chưa xem xét.
+Do not force every component into six identical answers. If a category yields no meaningful scenario within the examined scope, document the rationale and assumptions. This differs from leaving it blank without examination.
 
-## 4. S — Spoofing: hệ thống đang tin ai?
+## 4. S — Spoofing: Who Does the System Trust?
 
-### 4.1. Nhận diện kịch bản
+### 4.1. Identifying Scenarios
 
-Spoofing xảy ra khi hệ thống chấp nhận sai danh tính hoặc nguồn. Tác nhân có thể mạo danh người dùng, một dịch vụ nền, bên gửi webhook hoặc nguồn phát hành thông tin xác minh.
+Spoofing occurs when the system accepts a false identity or source. An actor may impersonate a user, a background service, a webhook sender, or an issuer of verification data.
 
-Trong ví dụ, API có thể chấp nhận bằng chứng danh tính hợp lệ về hình thức nhưng không dành cho cổng báo cáo. Worker cũng có thể bị mạo danh nếu API nhận trạng thái “xuất thành công” chỉ dựa trên một trường tên dịch vụ do người gọi gửi.
+In the example, the API might accept a structurally valid identity proof not meant for the reporting portal. A worker could also be spoofed if the API accepts an "export succeeded" status based merely on a caller-supplied service-name field.
 
-Các câu hỏi cần đặt:
+Questions to ask:
 
-- Danh tính được xác minh bằng cơ chế nào và dựa trên nguồn tin cậy nào?
-- Bằng chứng có đúng thời hạn, đối tượng sử dụng và ngữ cảnh không?
-- Tài khoản hoặc thông tin xác thực có bị dùng chung khiến không phân biệt được chủ thể không?
-- Dịch vụ có chứng minh được danh tính hay chỉ gửi một chuỗi tên?
-- Luồng cấp lại thông tin xác thực có cho phép đạt cùng danh tính bằng điều kiện yếu hơn không?
+- How is identity verified and against which trusted source?
+- Are proofs checked for lifetime, intended audience, and context?
+- Are accounts or credentials shared so principals cannot be distinguished?
+- Do services cryptographically or reliably prove identity rather than passing a plain name string?
+- Do credential-reissuance flows allow reaching the same identity under weaker conditions?
 
-### 4.2. Chuyển thành yêu cầu
+### 4.2. Translating into Requirements
 
-Yêu cầu phải quy định các điều kiện chấp nhận bằng chứng và hành vi khi không xác minh được. Ví dụ: trước khi tạo tác vụ xuất, API phải xác minh danh tính theo nguồn, thời hạn và ngữ cảnh đã duyệt; không suy danh tính chỉ từ `userId` hoặc `serviceName` trong nội dung yêu cầu.
+Requirements must specify conditions for accepting proofs and behavior when verification fails. For example: before creating an export job, the API must verify identity by issuer, lifetime, and approved usage context; never derive identity solely from `userId` or `serviceName` in the request body.
 
-Danh tính dịch vụ cần được gắn với quyền được cấp cho dịch vụ đó. Xác minh đúng worker không tự cho worker quyền đọc mọi khách thuê. Đây là điểm nối giữa Spoofing và Elevation of privilege.
+Service identities must bind to permissions granted to that service. Correctly verifying the worker does not grant the worker permission to read all tenants. This bridges Spoofing and Elevation of privilege.
 
-Kiểm thử nên gồm thiếu bằng chứng, hết hạn, sai ngữ cảnh, sai nguồn và gọi bằng danh tính dịch vụ không được cấp quyền cho hành động. Đường lỗi xác minh không được chuyển sang tin giá trị tự khai.
+Tests should cover missing proof, expired proof, wrong context, wrong issuer, and calling with a service identity lacking permission for the action. Verification failure paths must never fall back to trusting self-asserted values.
 
-### 4.3. Giới hạn của kiểm soát
+### 4.3. Limits of Controls
 
-Bảo vệ đường truyền giúp giảm một số đường nghe lén hoặc sửa dữ liệu trên mạng, nhưng không làm mọi trường do bên gọi gửi trở thành sự thật. Tương tự, một tài khoản đã được xác thực có thể bị chiếm quyền hoặc bị chính người giữ lạm dụng. Mô hình phải xét quyền, phạm vi và hành vi sau xác thực.
+Transport protection reduces certain eavesdropping or in-transit tampering paths, yet does not make every caller-supplied field true. Likewise, an authenticated account can be compromised or abused by its legitimate holder. Models must address post-authentication permissions, scope, and behavior.
 
-## 5. T — Tampering: dữ liệu nào có thể bị thay trái phép?
+## 5. T — Tampering: Which Data Can Be Altered Without Authorization?
 
-### 5.1. Theo dõi cả nội dung lẫn quan hệ
+### 5.1. Tracking Both Content and Relationships
 
-Tampering bao gồm thay dữ liệu lưu trữ, thông điệp, cấu hình, chính sách, tham chiếu và trạng thái. Thay một trường nhỏ có thể làm đổi ý nghĩa toàn bộ thao tác.
+Tampering covers unauthorized alteration of stored data, messages, configs, policies, references, and state. Changing one small field can alter the meaning of an entire operation.
 
-Ví dụ, tác vụ hợp lệ chứa phạm vi khách thuê A. Nếu trường khách thuê hoặc tham chiếu dữ liệu bị sửa trước khi worker chạy, worker có thể tạo tệp của B. Nếu metadata chủ sở hữu tệp bị đổi, một tệp đúng nội dung ban đầu vẫn có thể được giao sai người.
+For example, a valid job carries tenant A's scope. If the tenant field or data reference is altered before the worker runs, the worker might generate B's file. If file-owner metadata is swapped, a file with valid initial content can still be delivered to the wrong user.
 
-Các điểm cần xem gồm:
+Checkpoints include:
 
-- Ai được ghi thông điệp và ai được sửa đối tượng sau khi đã duyệt?
-- Worker có kiểm tra nguồn gốc, phạm vi và liên hệ giữa các tham chiếu không?
-- Quyền sửa metadata có được giới hạn như quyền sửa nội dung không?
-- Có thể dùng lại một kết quả hoặc phê duyệt cũ cho phiên bản mới không?
-- Hai yêu cầu đồng thời có thể vượt qua điều kiện chuyển trạng thái không?
+- Who can publish messages and who can modify objects after approval?
+- Does the worker check origin, scope, and consistency across references?
+- Are metadata edit permissions restricted as tightly as content edit permissions?
+- Can an old result or approval be reused for a newer version?
+- Can two concurrent requests bypass state-transition rules?
 
-### 5.2. Kiểm soát phải gắn với ranh giới thay đổi
+### 5.2. Controls Must Bind to Points of Change
 
-Có thể cần quyền ghi theo đối tượng, kiểm tra đầu vào, bảo vệ toàn vẹn thông điệp, ràng buộc phiên bản và cập nhật trạng thái có điều kiện. Cơ chế cụ thể phải phù hợp với nguồn tấn công.
+You may need object-level write permissions, input validation, message integrity protection, version binding, and conditional state updates. Specific mechanisms must match the attack source.
 
-Ví dụ, phê duyệt một thay đổi quyền cần gắn với người nhận, tập quyền và phạm vi. Nếu một trường thay đổi sau duyệt, phê duyệt cũ không được tiếp tục áp dụng. Nếu giới hạn chỉ cho phép một lần thực hiện, việc kiểm tra và tiêu thụ quyền thực hiện phải xử lý được yêu cầu đồng thời.
+For example, approving a permission change must bind to recipient, permission set, and scope. If a field changes post-approval, the old approval must no longer apply. If a limit permits only one execution, checking and consuming execution rights must handle concurrent requests.
 
-Mã xác thực thông điệp hoặc chữ ký có thể hỗ trợ kiểm tra toàn vẹn và nguồn trong một thiết kế cụ thể, nhưng không chứng minh nội dung đã được phép về nghiệp vụ. Nếu bên có quyền ký gửi sai khách thuê, dữ liệu vẫn có thể gây hại dù kiểm tra mật mã thành công.
+Message authentication codes or signatures can support integrity and origin checks in a given design, yet do not prove content is business-authorized. If an authorized signer submits the wrong tenant, data can still cause harm despite passing cryptographic checks.
 
-### 5.3. Bằng chứng kiểm chứng
+### 5.3. Verification Evidence
 
-Thử thay khách thuê, mã tác vụ, tập bộ lọc, chủ sở hữu kết quả và phiên bản. Thử gửi lại kết quả cũ, sửa dữ liệu sau phê duyệt và cập nhật đồng thời. Kỳ vọng là không tạo hoặc sửa tài nguyên ngoài phạm vi, không chuyển sang trạng thái phục vụ sai và có bằng chứng về thao tác bị từ chối.
+Attempt altering tenant, job ID, filter sets, result owner, and version. Attempt replaying old results, modifying data post-approval, and updating concurrently. Expected outcome: no out-of-scope resources created or altered, no invalid serving-state transitions, and evidence of denied attempts.
 
-Chỉ kiểm tra cú pháp là chưa đủ. Hai mã đối tượng cùng đúng định dạng vẫn có thể thuộc hai khách thuê khác nhau; quan hệ giữa chúng phải được xác minh.
+Syntax validation alone is insufficient. Two object IDs with identical valid formats can belong to different tenants; the relationship between them must be verified.
 
-## 6. R — Repudiation: bằng chứng có đủ đáng tin không?
+## 6. R — Repudiation: Is Evidence Trustworthy Enough?
 
-### 6.1. Mất bằng chứng hoặc không quy được chủ thể
+### 6.1. Missing Evidence or Unattributable Principals
 
-Repudiation liên quan tới khả năng một bên chối bỏ hành động trong bối cảnh hệ thống thiếu bằng chứng đủ đáng tin để xác định chủ thể, nội dung và kết quả. Vấn đề có thể xuất phát từ không ghi sự kiện, dùng tài khoản chung, thiếu liên kết giữa các bước hoặc cho phép người thực hiện sửa bằng chứng.
+Repudiation involves a party's ability to deny an action when the system lacks trustworthy evidence establishing principal, content, and outcome. Gaps arise from unlogged events, shared accounts, broken correlation across steps, or allowing actors to alter evidence.
 
-Ví dụ, tệp báo cáo đã được tải nhưng chỉ có log “download success”, không có danh tính, khách thuê hay mã tệp. Hoặc có sự kiện cấp quyền nhưng không phân biệt người đề nghị, người phê duyệt và dịch vụ thực thi. Những bản ghi đó có thể chưa đủ để điều tra câu hỏi cần trả lời.
+For example, a report file is downloaded yet logs show only "download success" without identity, tenant, or file ID. Or a permission-grant event fails to distinguish requester, approver, and executing service. Such records may be insufficient for investigation questions.
 
-Các câu hỏi trọng tâm:
+Core questions:
 
-- Có biết chủ thể nào được xác thực, hành động gì, trên đối tượng và phạm vi nào không?
-- Sự kiện mô tả yêu cầu, quyết định cho phép hay kết quả thực hiện?
-- Có nối được các giai đoạn API–hàng đợi–worker–tải kết quả không?
-- Thời gian và nguồn sự kiện có đủ tin cậy để đối chiếu không?
-- Ai có thể sửa, xóa hoặc làm mất sự kiện?
-- Nếu ghi sự kiện thất bại hoặc dịch vụ dừng giữa chừng, khoảng trống được phát hiện thế nào?
+- Can we identify the authenticated principal, action, target object, and scope?
+- Do events record requests, authorization decisions, or execution outcomes?
+- Can stages across API–queue–worker–download be correlated?
+- Are timestamps and event sources trustworthy enough for reconciliation?
+- Who can modify, delete, or drop events?
+- If event logging fails or the service stops mid-operation, how are gaps detected?
 
-### 6.2. Yêu cầu về nội dung và toàn vẹn bằng chứng
+### 6.2. Requirements for Evidence Content and Integrity
 
-Một sự kiện có thể cần danh tính chủ thể hoặc tham chiếu được kiểm soát, khách thuê, hành động, tài nguyên, kết quả, thời gian và mã tương quan. Nguồn xác định danh tính phải đến từ ngữ cảnh đã xác minh, không chỉ từ trường tự khai.
+An event may need a controlled principal ID or reference, tenant, action, resource, outcome, timestamp, and correlation ID. Identity attribution must come from verified context, not self-asserted fields.
 
-Mã tương quan giúp nối sự kiện nhưng không thay mã sự kiện hoặc số lần thử. Một yêu cầu có thể được thử lại, còn một thao tác nghiệp vụ có thể tạo nhiều sự kiện. Thiết kế cần đủ thông tin để không đếm nhầm hoặc bỏ sót.
+Correlation IDs link events without replacing event IDs or attempt counters. One request can be retried, while one business operation can produce multiple events. Design must provide enough detail to avoid miscounting or missing events.
 
-Đối với hành động trọng yếu, có thể cần ghi sự kiện bền vững cùng thay đổi trạng thái hoặc trước khi bắt đầu trả nội dung, sau đó ghi hay đối soát kết quả. Đây là lựa chọn theo rủi ro, phải nêu hành vi khi không thể ghi. Chỉ gọi hàm log sau thao tác không tự bảo đảm có bằng chứng nếu tiến trình dừng ngay trước đó.
+For critical actions, durable event persistence may be required alongside state changes or before returning content, followed by recording or reconciling outcomes. This is a risk-based choice requiring defined behavior when logging fails. Simply calling a log function after an operation does not guarantee evidence if the process crashes right beforehand.
 
-Quyền thay đổi bằng chứng cần tách và hạn chế phù hợp. Cần có cách nhận biết thiếu thu thập, bảo vệ thời hạn lưu và kiểm tra quyền sửa hoặc xóa, thay vì chỉ có một tệp log trên máy ứng dụng.
+Evidence modification permissions require proper separation and restriction. Detect collection drops, protect retention, and audit edit/delete permissions rather than relying on a single log file on an application host.
 
-### 6.3. Không đồng nhất log với chứng minh tuyệt đối
+### 6.3. Do Not Equate Logs with Absolute Proof
 
-Một sự kiện ghi tài khoản A thực hiện hành động cho biết điều gì hệ thống quan sát trong phạm vi cơ chế danh tính. Nó chưa tự chứng minh người thật đang cầm thông tin xác thực là A, hoặc hành động phản ánh ý định của người đó.
+An event recording that account A performed an action shows what the system observed within its identity mechanism. It does not prove a specific human physically held the credentials or intended the action.
 
-Chữ ký và các cơ chế bảo vệ bằng chứng cũng có giả định về giữ khóa, nguồn thời gian, danh tính và quyền kiểm soát hệ thống. Không nên suy ra khả năng quy trách nhiệm tuyệt đối chỉ từ việc “có chữ ký” hoặc “có log”.
+Signatures and evidence-protection mechanisms also rely on assumptions about key custody, time sources, identities, and system administration. Never claim absolute non-repudiation merely from "having signatures" or "having logs."
 
-Kiểm thử nên đối chiếu thao tác biết trước với sự kiện, thử đường thất bại, gián đoạn thu thập và quyền sửa/xóa. Đồng thời phải kiểm tra log không chứa bí mật hoặc bản rõ báo cáo ngoài mục đích.
+Tests should reconcile known operations against events, test failure paths, collection outages, and edit/delete rights. Simultaneously verify logs do not store secrets or unnecessary plaintext reports.
 
-## 7. I — Information disclosure: thông tin đi tới đâu?
+## 7. I — Information Disclosure: Where Does Information Go?
 
-### 7.1. Xem cả luồng chính và đầu ra phụ
+### 7.1. Examining Both Main Flows and Secondary Outputs
 
-Information disclosure xảy ra khi thông tin được tiết lộ cho chủ thể hoặc nơi nhận ngoài phạm vi cho phép. Đường tiết lộ có thể nằm ở phản hồi nghiệp vụ, tệp xuất, metadata, lỗi, bộ nhớ đệm, log, bản sao và công cụ hỗ trợ.
+Information disclosure occurs when data reaches unauthorized principals or destinations. Exposure paths include business responses, export files, metadata, errors, caches, logs, backups, and support tools.
 
-Trong cổng báo cáo, các ví dụ gồm:
+In the reporting portal, examples include:
 
-- Thay mã kết quả để lấy tệp của khách thuê khác.
-- API trả trường nội bộ dù giao diện không hiển thị.
-- Bộ nhớ đệm dùng chung trả phản hồi đã cá nhân hóa cho người khác.
-- Thông báo lỗi tiết lộ truy vấn, thông tin xác thực hoặc chi tiết tài nguyên ngoài quyền.
-- Một đường tải trực tiếp hoặc bản sao có quyền rộng hơn API chính.
-- Tên tệp, số lượng đối tượng hoặc trạng thái phản hồi tiết lộ thông tin ngoài chính sách.
+- Swapping result IDs to obtain another tenant's file.
+- API returning internal fields hidden by the UI.
+- Shared cache serving personalized responses to another user.
+- Error messages exposing queries, credentials, or out-of-scope resource details.
+- A direct download path or backup holding broader permissions than the main API.
+- Filenames, object counts, or status codes leaking out-of-policy details.
 
-Mức nhạy cảm phải được đánh giá theo dữ liệu và ngữ cảnh. Dữ liệu đã công khai vẫn có thể tạo thông tin nhạy cảm mới khi liên kết với tài khoản, vị trí hoặc lịch sử hoạt động.
+Sensitivity must be evaluated by data and context. Public data can still yield new sensitive information when linked to accounts, locations, or activity history.
 
-### 7.2. Chọn yêu cầu phù hợp đường tiết lộ
+### 7.2. Choosing Requirements Matching Disclosure Paths
 
-Yêu cầu có thể gồm phân quyền theo tài nguyên, giới hạn trường đầu ra, bảo vệ dữ liệu khi truyền và lưu, quản lý khóa, cấu hình kho, cách phân vùng bộ nhớ đệm và tối thiểu hóa log.
+Requirements may cover resource-level authorization, output-field filtering, transit and at-rest data protection, key management, store configuration, cache partitioning, and log minimization.
 
-Ví dụ, đường tải phải kiểm tra quyền đối với đúng tệp, khách thuê và trạng thái hiện tại theo chính sách. Không được mặc định chỉ cần tệp tồn tại hoặc tham chiếu khó đoán là đủ. Nếu liên kết tải tự mang quyền, phải đặc tả người cầm liên kết được làm gì, thời hạn, khả năng chia sẻ và cách thu hồi.
+For example, download paths must check permissions against the exact file, tenant, and current state per policy. Never assume file existence or unguessable references suffice. If download links act as bearer capabilities, specify what link holders can do, lifetime, sharing rules, and revocation.
 
-Thời hạn truy cập và thời hạn giữ bản sao là hai yêu cầu khác nhau. Chặn tải sau một thời điểm không tự xóa tệp khỏi kho, log, bản sao hoặc thiết bị người đã tải.
+Access expiration and copy retention are separate requirements. Blocking downloads after a deadline does not remove files from stores, logs, backups, or devices that already downloaded them.
 
-### 7.3. Giới hạn của mã hóa và che dữ liệu
+### 7.3. Limits of Encryption and Masking
 
-Mã hóa tại nơi lưu không ngăn ứng dụng đã được cấp quyền giải mã rồi trả dữ liệu sai người. Mã hóa đường truyền không ngăn người nhận trái quyền đọc nội dung mà máy chủ đã gửi.
+Encryption at rest does not stop an authorized application from decrypting data and returning it to the wrong user. Transport encryption does not stop an unauthorized recipient from reading content sent by the server.
 
-Che một phần mã định danh hoặc băm cố định cũng không tự loại bỏ khả năng liên kết. Phải xét ai có bảng ánh xạ, nguồn dữ liệu khác và khả năng suy luận từ đầu ra.
+Partial masking of identifiers or deterministic hashing also does not eliminate linkability. Consider who holds mapping tables, other datasets, and inference from outputs.
 
-Kiểm thử nên dùng dữ liệu thử có dấu nhận diện để kiểm tra phản hồi, tệp, lỗi, trace và log. Với bộ nhớ đệm, cần luân phiên người dùng và khách thuê qua cùng lớp phân phối. Không chỉ kiểm tra màn hình vì dữ liệu có thể đã đến trình duyệt mà chưa được hiển thị.
+Tests should use tagged canary data across responses, files, errors, traces, and logs. For caches, alternate users and tenants through the same delivery layer. Never inspect only the UI screen since data may reach the browser even if hidden.
 
-## 8. D — Denial of service: tài nguyên nào có thể cạn?
+## 8. D — Denial of Service: Which Resources Can Be Exhausted?
 
-### 8.1. Xác định chi phí và phụ thuộc chung
+### 8.1. Identifying Costs and Shared Dependencies
 
-Denial of service có thể bắt nguồn từ nhiều yêu cầu, một yêu cầu tốn kém, truy vấn rộng, tệp kết quả lớn, xử lý lặp lại hoặc phụ thuộc ngừng đáp ứng. Không phải mọi kịch bản đều cần lưu lượng rất lớn.
+Denial of service can stem from high request volume, a single expensive request, broad queries, huge export files, repeated retries, or unresponsive dependencies. Not every scenario requires massive traffic.
 
-Trong ví dụ, một người có quyền xuất có thể tạo nhiều tác vụ hoặc yêu cầu tập dữ liệu khiến worker dùng nhiều bộ nhớ. Nếu mọi khách thuê dùng chung hàng đợi và nguồn dữ liệu mà không giới hạn phù hợp, hành vi của một bên có thể ảnh hưởng những bên khác.
+In the example, an export-authorized user could spawn many jobs or request datasets causing workers to consume heavy memory. If all tenants share queues and data stores without proper limits, one party's behavior degrades others.
 
-Cần hỏi:
+Ask:
 
-- Hành động tiêu tốn CPU, bộ nhớ, kết nối, băng thông, dung lượng hay chi phí dịch vụ nào?
-- Giới hạn đặt ở số yêu cầu hay cả chi phí của từng yêu cầu?
-- Có giới hạn theo chủ thể, khách thuê và toàn hệ thống không?
-- Thử lại, gọi dây chuyền hoặc tác vụ bị kẹt có khuếch đại tải không?
-- Khi giới hạn bị chạm, hệ thống từ chối, xếp hàng hay giảm chức năng như thế nào?
-- Người vận hành có thể phát hiện, dừng và phục hồi trong thời gian nào?
+- Which actions consume CPU, memory, connections, bandwidth, storage, or paid service quota?
+- Are limits set on request counts or also per-request cost?
+- Are there limits per principal, per tenant, and system-wide?
+- Can retries, cascading calls, or stuck jobs amplify load?
+- When limits trigger, does the system reject, queue, or degrade functionality?
+- How quickly can operators detect, halt, and recover?
 
-### 8.2. Kiểm soát theo ngân sách tài nguyên
+### 8.2. Resource-Budget Controls
 
-Có thể cần giới hạn số bản ghi xuất, thời gian xử lý, bộ nhớ, số tác vụ đồng thời, dung lượng giữ kết quả và số lần thử lại. Các giá trị phải dựa trên dữ liệu và năng lực của thiết kế.
+You may need limits on exported record counts, processing time, memory, concurrent jobs, result-retention size, and retry counts. Values must reflect data and design capacity.
 
-Giới hạn tốc độ theo địa chỉ IP chỉ xử lý một phần vấn đề. Nhiều người hợp lệ có thể dùng chung IP, và một tác nhân có thể xuất hiện từ nhiều nguồn. Một số đường cần giới hạn theo danh tính, khách thuê hoặc hành động, đồng thời có ngân sách toàn hệ thống.
+IP-based rate limiting addresses only part of the problem. Many valid users share IPs, and one actor can originate from many sources. Some paths require limits by identity, tenant, or action alongside a global system budget.
 
-Khi từ chối hoặc giảm tải, không được tự bỏ phân quyền, bỏ kiểm tra trạng thái hoặc lưu bản rõ để né lỗi. Thông báo và hành vi phải được đặc tả để tránh biến kiểm soát sẵn sàng thành đường tiết lộ hay nâng quyền.
+When rejecting or shedding load, never drop authorization, skip state checks, or log plaintext to bypass errors. Specify error responses and behavior so availability controls do not become disclosure or privilege-escalation paths.
 
-### 8.3. Kiểm chứng cả giới hạn lẫn phục hồi
+### 8.3. Verifying Both Limits and Recovery
 
-Kiểm thử trong môi trường được kiểm soát cần đo hành vi khi chạm giới hạn, tác vụ quá hạn, phụ thuộc lỗi và thử lại nhiều lần. Cần xác minh người dùng hoặc khách thuê khác vẫn được phục vụ theo mục tiêu đã chọn.
+Controlled tests should measure behavior at limits, timed-out jobs, dependency failures, and repeated retries. Verify other users or tenants remain served within chosen targets.
 
-Khả năng phục hồi cần xét dữ liệu, cấu hình, quyền, khóa và nguồn lực phụ thuộc. Một bản sao không sử dụng được hoặc phục hồi lại quyền cũ có thể giải quyết việc khởi động dịch vụ nhưng làm sai mục tiêu an toàn.
+Recoverability covers data, config, permissions, keys, and dependencies. An unusable backup or restoring stale permissions may restart the service while violating security objectives.
 
-## 9. E — Elevation of privilege: chủ thể có thể vượt quyền thế nào?
+## 9. E — Elevation of Privilege: How Can a Principal Exceed Privileges?
 
-### 9.1. Xác định quyền ban đầu và quyền đạt được
+### 9.1. Identifying Initial vs. Attained Privileges
 
-Elevation of privilege liên quan tới việc chủ thể thực hiện hành động vượt quá quyền được cấp. Kịch bản cần chỉ ra chủ thể ban đầu có gì và điều kiện nào giúp họ vượt ranh giới đó.
+Elevation of privilege involves a principal executing actions beyond granted privileges. Scenarios must specify initial privileges and enabling conditions for crossing that boundary.
 
-Ví dụ:
+Examples:
 
-- Người dùng thường gửi trường vai trò trong yêu cầu cập nhật hồ sơ rồi được cấp quyền quản trị.
-- Quản trị viên của A có thể cấp quyền trên B vì API chỉ kiểm tra tên vai trò.
-- Worker bị chiếm quyền có thể sử dụng tài khoản cơ sở dữ liệu toàn quyền để sửa cấu hình hoặc truy cập mọi khách thuê.
-- Luồng cấp lại quyền hoặc thao tác hỗ trợ bỏ qua điều kiện áp dụng ở luồng chính.
+- Regular users send a role field in profile-update requests and gain admin rights.
+- Admin of A grants permissions in B because the API checks only role names.
+- Compromised worker uses an overly privileged database account to alter config or access all tenants.
+- Re-issuance or support flows bypass conditions enforced in the main flow.
 
-Vượt từ vai trò thấp lên vai trò cao thường được gọi là vượt quyền theo chiều dọc. Truy cập tài nguyên của chủ thể khác cùng cấp có thể vi phạm ranh giới ngang. Với đọc dữ liệu trái quyền, nhóm có thể gắn cả nhãn vượt quyền và tiết lộ để mô tả nguyên nhân và hậu quả.
+Moving from lower to higher roles is often called vertical escalation. Accessing resources of another principal at the same tier crosses a horizontal boundary. For unauthorized data reads, teams may attach both elevation and disclosure labels to capture cause and consequence.
 
-### 9.2. Yêu cầu phải kiểm tra quyền trên hành động và phạm vi
+### 9.2. Requirements Must Check Permissions on Action and Scope
 
-Xác thực trả lời danh tính nào đang được chấp nhận; phân quyền quyết định danh tính đó được làm gì trên tài nguyên nào. Đăng nhập thành công không đủ để cấp quyền quản trị hoặc truy cập mọi khách thuê.
+Authentication establishes which identity is accepted; authorization determines what that identity may do on which resources. Successful login does not justify admin rights or cross-tenant access.
 
-Yêu cầu nên nêu vai trò, hành động, đối tượng, khách thuê, trạng thái và điều kiện bổ sung khi cần. Ngữ cảnh tin cậy phải được xác lập ở máy chủ; trường `role`, `tenantId` hoặc `isAdmin` do bên gọi gửi không tự có giá trị cấp quyền.
+Requirements should state role, action, object, tenant, state, and extra conditions as needed. Trust context must be established server-side; caller-sent `role`, `tenantId`, or `isAdmin` fields carry no authority on their own.
 
-Đối với hành động tác động lớn, có thể cần xác minh tăng cường, phê duyệt độc lập, giới hạn quyền được cấp và thời hạn hiệu lực. Những biện pháp này phải gắn với kịch bản thực tế; không áp dụng máy móc cho mọi thao tác.
+High-impact actions may require step-up verification, independent approval, bounded granted privileges, and expiration. Apply these based on real scenario risks rather than mechanically everywhere.
 
-Quyền của dịch vụ cũng cần tối thiểu theo chức năng và phạm vi. Nếu worker cần đọc dữ liệu để xuất, điều đó không tự cho phép sửa vai trò, đổi chính sách hoặc xóa bản sao.
+Service privileges must also adhere to least privilege by function and scope. If a worker reads data to export, that does not justify editing roles, changing policies, or deleting backups.
 
-### 9.3. Kiểm tra các đường vòng và thay đổi trạng thái
+### 9.3. Testing Bypass Paths and State Changes
 
-Kiểm thử bằng tài khoản đúng danh tính nhưng thiếu quyền, đúng vai trò nhưng sai phạm vi, quyền vừa bị thu hồi và danh tính dịch vụ có quyền khác mục đích. Thử cả API trực tiếp, tác vụ nền, công cụ hỗ trợ và luồng khôi phục.
+Test with accounts having valid identity but missing permissions, valid role in wrong scope, recently revoked permissions, and service identities meant for other purposes. Test direct APIs, background jobs, support tools, and recovery flows.
 
-Phải kiểm tra trạng thái không bị thay đổi sau yêu cầu bị từ chối, không chỉ nhìn mã lỗi. Với quyền bị thu hồi, cần xác định thời gian hiệu lực trên bộ nhớ đệm, phiên và tác vụ đang chạy.
+Verify state remains unchanged after denied requests rather than checking only error codes. For revoked permissions, verify effective propagation across caches, sessions, and active jobs.
 
-Xác minh tăng cường có thể giảm một số đường chiếm quyền tài khoản, nhưng không sửa được chính sách phân quyền sai. Một người đã xác minh rất mạnh vẫn có thể không được phép cấp quyền cho khách thuê khác.
+Step-up verification reduces certain account-takeover paths, yet cannot fix flawed authorization policy. A strongly verified user may still lack permission to grant access for another tenant.
 
-## 10. Quy trình áp dụng STRIDE vào một tính năng
+## 10. Process for Applying STRIDE to a Feature
 
-### 10.1. Đi từ phạm vi tới quyết định
+### 10.1. Moving from Scope to Decisions
 
-Một trình tự thực hiện có thể gồm:
+An execution sequence can include:
 
-1. **Chốt mục tiêu và phạm vi:** tính năng nào, dữ liệu nào, ai sử dụng, điều gì nằm ngoài mô hình.
-2. **Mô tả luồng hợp lệ:** chủ thể, tiến trình, kho, thông điệp, trạng thái và các đường quản trị hoặc phục hồi liên quan.
-3. **Đánh dấu ranh giới và giả định:** giá trị nào chưa tin cậy, danh tính nào được chấp nhận, quyền được kiểm tra tại đâu.
-4. **Đặt câu hỏi STRIDE:** đi theo từng luồng hoặc thành phần và ghi kịch bản có điều kiện, hành vi, tài sản, hậu quả.
-5. **Đánh giá rủi ro:** xét khả năng, tác động, phạm vi ảnh hưởng, kiểm soát hiện hữu và phần chưa biết.
-6. **Chọn cách xử lý:** thay thiết kế, bổ sung kiểm soát, giảm phạm vi hoặc quyết định rủi ro còn lại theo thẩm quyền.
-7. **Viết yêu cầu và kiểm chứng:** gắn kịch bản với tiêu chí chấp nhận, bằng chứng, chủ sở hữu và trạng thái.
-8. **Duy trì mô hình:** cập nhật khi dữ liệu, quyền, luồng hoặc giả định thay đổi.
+1. **Lock objectives and scope:** which feature, data, users, and exclusions.
+2. **Describe valid flows:** principals, processes, stores, messages, states, and related admin or recovery paths.
+3. **Mark boundaries and assumptions:** untrusted values, accepted identities, where authorization occurs.
+4. **Ask STRIDE questions:** walk each flow or component and write scenarios with preconditions, behavior, assets, and consequences.
+5. **Assess risk:** consider likelihood, impact, blast radius, existing controls, and unknowns.
+6. **Choose treatment:** redesign, add controls, narrow scope, or decide residual risk with proper authority.
+7. **Write requirements and verify:** link scenarios to acceptance criteria, evidence, owners, and status.
+8. **Maintain the model:** update when data, permissions, flows, or assumptions change.
 
-Không cần chờ mô hình hoàn hảo mới xử lý một kịch bản rõ ràng. Tuy nhiên, cần ghi phần chưa biết và không suy rằng phần chưa mô tả đã được bảo vệ.
+Do not wait for a perfect model before addressing a clear scenario. Record unknowns and never assume unmodeled parts are protected.
 
-### 10.2. Ma trận kịch bản của ví dụ
+### 10.2. Example Scenario Matrix
 
-| Mã kịch bản | Kịch bản cụ thể | Nhãn hỗ trợ | Yêu cầu liên quan |
+| Scenario ID | Concrete Scenario | Supporting Labels | Related Requirements |
 |---|---|---|---|
-| ST-01 | API chấp nhận bằng chứng danh tính không đúng ngữ cảnh sử dụng | S | SR-01 |
-| ST-02 | Thông điệp tác vụ bị thay khách thuê hoặc tham chiếu để worker xuất sai dữ liệu | T, có thể dẫn tới E và I | SR-02, SR-03 |
-| ST-03 | Thay quyền hoặc tải báo cáo không có bằng chứng đủ truy vết | R | SR-05, SR-06 |
-| ST-04 | Đường tải, bộ nhớ đệm hoặc đầu ra phụ làm lộ báo cáo ngoài quyền | I, có thể liên quan E | SR-03, SR-06, SR-07 |
-| ST-05 | Tác vụ lớn, nhiều tác vụ và thử lại làm cạn tài nguyên chung | D | SR-08, SR-09, SR-11 |
-| ST-06 | Người có quyền thấp tự cấp quyền cao hoặc cấp vượt phạm vi khách thuê | E, có thể liên quan T | SR-04, SR-10 |
+| ST-01 | API accepts identity proof in wrong usage context | S | SR-01 |
+| ST-02 | Job message tenant or reference altered so worker exports wrong data | T, possibly leading to E and I | SR-02, SR-03 |
+| ST-03 | Permission changes or report downloads lack sufficient traceable evidence | R | SR-05, SR-06 |
+| ST-04 | Download path, cache, or auxiliary output leaks reports out of scope | I, possibly involving E | SR-03, SR-06, SR-07 |
+| ST-05 | Large jobs, job floods, and retries exhaust shared resources | D | SR-08, SR-09, SR-11 |
+| ST-06 | Low-privilege user grants higher privileges or grants across tenant scope | E, possibly involving T | SR-04, SR-10 |
 
-Nhãn hỗ trợ tìm và thảo luận kịch bản. Quyết định triển khai phải dựa vào nội dung kịch bản và yêu cầu, không chỉ nhãn.
+Labels assist scenario discovery and discussion. Implementation decisions must rest on scenario details and requirements, not labels alone.
 
-## 11. Bộ yêu cầu có thể kiểm chứng từ STRIDE
+## 11. Verifiable Requirements Derived from STRIDE
 
-Các giới hạn thời gian, khối lượng và số lượng sau là **giá trị minh họa của một dự án giả định**. Dự án thật cần lựa chọn theo tác động, dữ liệu, năng lực và chính sách áp dụng.
+Time, volume, and count limits below are **illustrative values of a hypothetical project**. Real projects must choose values based on impact, data, capacity, and governing policies.
 
-| Mã | Yêu cầu | Bằng chứng chấp nhận |
+| ID | Requirement | Acceptance Evidence |
 |---|---|---|
-| SR-01 | API và đầu nhận kết quả phải xác minh danh tính theo nguồn tin cậy, thời hạn và ngữ cảnh đã duyệt; không dùng tên người dùng hoặc tên dịch vụ tự khai làm bằng chứng. | Thử thiếu bằng chứng, sai nguồn, sai ngữ cảnh, hết hạn và danh tính dịch vụ khác; không cấp quyền hay nhận kết quả trái điều kiện. |
-| SR-02 | Tác vụ xuất phải có nguồn được phép, phạm vi tài nguyên được máy chủ xác lập và tính toàn vẹn được bảo vệ; worker phải từ chối tác vụ có tham chiếu hoặc quan hệ ngoài phạm vi. | Sửa thông điệp, khách thuê, mã dữ liệu và tham chiếu kết quả; không tạo hoặc cập nhật dữ liệu ngoài phạm vi ủy quyền. |
-| SR-03 | Mọi đường đọc và tải phải kiểm tra quyền theo chủ thể, hành động, đối tượng và khách thuê; quyền tại thời điểm tải được xử lý theo chính sách hiện hành, kể cả đường trực tiếp và API cũ. | Tráo tài khoản, khách thuê, đối tượng và liên kết; thử quyền đã thay đổi; không trả nội dung ngoài quyền. |
-| SR-04 | Với hành động yêu cầu phê duyệt độc lập, phê duyệt phải ràng buộc người nhận, quyền, khách thuê và phiên bản; thay nội dung phải duyệt lại, không được phát lại để thực hiện ngoài giới hạn. | Thử tự duyệt khi bị cấm, sửa sau duyệt, dùng lại và gửi đồng thời; không cấp quyền ngoài nội dung hợp lệ. |
-| SR-05 | Thay quyền phải có sự kiện bền vững gắn với thay đổi; trước khi bắt đầu trả tệp xuất phải ghi được sự kiện yêu cầu, rồi ghi hoặc đối soát kết quả. Sự kiện phải tới kho kiểm toán trong 5 phút. | Gây lỗi ghi trước hành động, dừng giữa các bước và gián đoạn thu thập; không mất thay đổi quyền không thể đối soát, không trả tệp khi chưa ghi được sự kiện bắt buộc; đo độ trễ. |
-| SR-06 | Log, trace và thông báo lỗi không được chứa thông tin xác thực, vật liệu khóa hoặc bản rõ báo cáo; kho kiểm toán phải giới hạn quyền đọc, sửa và xóa theo vai trò đã duyệt. | Dùng dữ liệu thử có dấu nhận diện trên đường thành công và lỗi; thử quyền đọc, sửa/xóa của các vai trò không được phép. |
-| SR-07 | Mô hình đầu ra báo cáo phải giới hạn trường được công bố cho vai trò và mục đích; phản hồi riêng không được đưa vào bộ nhớ đệm dùng chung ngoài phạm vi. | Thêm trường nội bộ vào nguồn, luân phiên chủ thể/khách thuê qua lớp phân phối; không có trường hoặc phản hồi ngoài quyền. |
-| SR-08 | Mỗi tác vụ xuất của luồng minh họa tối đa 50.000 bản ghi và 60 giây xử lý; tối đa 2 tác vụ đang chạy cho mỗi khách thuê và 20 tác vụ toàn hệ thống. Vượt giới hạn phải thực hiện hành vi từ chối hoặc xếp hàng đã định. | Thử các mốc biên, nhiều tác vụ và truy vấn tốn kém; đo từ các điểm đã quy định, xác minh không vượt giới hạn thực thi hoặc bỏ kiểm soát quyền. |
-| SR-09 | Mỗi tác vụ có tối đa 3 lần thực hiện trong vòng đời, tính cả lần đầu; lỗi không được tạo vòng thử lại vô hạn hoặc tự đặt lại bộ đếm nội bộ. | Gây lỗi lặp lại, khởi động lại worker và thử gửi lại thông điệp; tổng lần thực hiện tuân thủ giới hạn, không phát sinh kết quả trùng trái quy tắc. |
-| SR-10 | Hành động cấp quyền cao phải yêu cầu mức xác minh tăng cường đã duyệt với độ mới tối đa 5 phút; sau thu hồi quyền, các điểm thực thi liên quan phải ngừng chấp nhận trong 60 giây. | Thử phiên chưa đủ mức, quá hạn, quyền vừa thu hồi, bộ nhớ đệm và tác vụ nền; không hoàn tất hành động ngoài chính sách. |
-| SR-11 | Trong kịch bản mất kho phục vụ đã duyệt, phải khôi phục chức năng trong 45 phút và đạt mốc dữ liệu mất tối đa 10 phút; áp dụng lại quyết định thu hồi có hiệu lực trước phục vụ tài nguyên liên quan. | Diễn tập với dữ liệu, quyền, khóa và phụ thuộc; kiểm tra mốc dữ liệu cùng quyền sau phục hồi, không chỉ đo lúc dịch vụ khởi động. |
+| SR-01 | API and result-intake endpoints must verify identity against trusted issuer, lifetime, and approved context; never accept self-asserted usernames or service names as proof. | Test missing proof, wrong issuer, wrong context, expired proof, and another service identity; no unauthorized access granted or results accepted. |
+| SR-02 | Export jobs must come from authorized sources with server-established resource scope and integrity protection; workers must reject jobs with out-of-scope references or relations. | Tamper with messages, tenants, data IDs, and result refs; no out-of-scope data created or updated. |
+| SR-03 | All read and download paths must enforce permissions by principal, action, object, and tenant; permissions at download time follow current policy, including direct paths and legacy APIs. | Swap accounts, tenants, objects, and links; test changed permissions; no unauthorized content returned. |
+| SR-04 | For actions requiring independent approval, approval must bind to recipient, permissions, tenant, and version; altering content requires re-approval and cannot be replayed beyond limits. | Test disallowed self-approval, post-approval edits, replay, and concurrent sends; no privileges granted outside valid content. |
+| SR-05 | Permission changes must emit durable linked events; before returning an export file, a request event must persist, followed by recording or reconciling the outcome. Events reach the audit store within 5 minutes. | Inject write failures before action, mid-step crashes, and collection outages; no untraceable permission changes, no files returned without required events; measure latency. |
+| SR-06 | Logs, traces, and error messages must not contain credentials, keys, or plaintext reports; audit store read, edit, and delete permissions must be restricted to approved roles. | Use canary data across success and error paths; test read and edit/delete rights with unauthorized roles. |
+| SR-07 | Report output models must limit exposed fields to role and purpose; personalized responses must not enter shared caches out of scope. | Add internal fields to source, alternate principals/tenants through delivery layer; no unauthorized fields or responses returned. |
+| SR-08 | Each export job in the illustrative flow is capped at 50,000 records and 60 seconds processing; max 2 active jobs per tenant and 20 system-wide. Exceeding limits triggers defined rejection or queuing behavior. | Test boundary counts, concurrent jobs, and expensive queries; measure from defined points, verify execution limits hold without dropping authorization. |
+| SR-09 | Each job executes at most 3 times in its lifecycle, including initial attempt; failures must not trigger infinite retry loops or reset internal counters. | Inject repeated errors, worker restarts, and message redeliveries; total executions obey limit with no unlawful duplicate outcomes. |
+| SR-10 | High-privilege grants require approved step-up verification fresh within 5 minutes; after revocation, relevant enforcement points stop accepting old access within 60 seconds. | Test insufficient assurance level, expired sessions, recently revoked permissions, caches, and background jobs; no out-of-policy actions complete. |
+| SR-11 | Under an approved active-store loss scenario, restore service within 45 minutes with max 10 minutes data loss; re-apply active revocations before serving related resources. | Run drills with data, permissions, keys, and dependencies; verify data point and permissions post-recovery, not only service startup. |
 
-Mục tiêu 45 phút ở SR-11 là **RTO**, thời gian phục hồi chức năng theo kịch bản. Mốc mất dữ liệu tối đa 10 phút là **RPO**, mục tiêu điểm phục hồi. Cần bằng chứng phục hồi thực tế; lịch sao lưu đơn thuần chưa đủ.
+The 45-minute target in SR-11 is **RTO**, recovery time objective for the scenario. The 10-minute max data-loss window is **RPO**, recovery point objective. Actual recovery evidence is required; backup schedules alone do not suffice.
 
-SR-08 cần định nghĩa thời điểm bắt đầu và kết thúc đo xử lý, cách hủy tác vụ quá hạn và việc dọn tài nguyên. Nếu giới hạn 60 giây chỉ áp dụng riêng một lời gọi nhưng chuỗi lời gọi vẫn chạy không giới hạn, yêu cầu chưa được thực thi đúng ý nghĩa đã chọn.
+SR-08 must define processing measurement start/end points, timeout cancellation, and resource cleanup. If a 60-second limit applies to one call while chained calls run unbounded, the requirement is not enforced as intended.
 
-SR-09 giới hạn một tác vụ, không ngăn tác nhân tạo nhiều tác vụ mới. Cần xem cùng hạn mức theo chủ thể, khách thuê và tài nguyên trong SR-08, cũng như chính sách phân bổ khả năng phục vụ khi có nhiều bên tranh chấp tài nguyên.
+SR-09 caps one job, without stopping an actor from spawning many new jobs. Combine it with per-principal, per-tenant, and resource quotas in SR-08 plus fair-capacity policies during contention.
 
-### 11.1. Ví dụ đặc tả chi tiết cho một yêu cầu
+### 11.1. Example Detailed Specification for One Requirement
 
 ```text
-Yêu cầu: SR-03 — kiểm soát tải kết quả báo cáo.
-Tài sản: nội dung tệp và quan hệ tệp–tác vụ–khách thuê.
-Chủ thể: người dùng hoặc dịch vụ được ủy quyền tải.
-Điều kiện: danh tính hợp lệ, hành động được phép, đúng phạm vi,
-           kết quả còn trong trạng thái và thời hạn phục vụ.
-Thực thi: kiểm tra ở máy chủ tại mọi đường phân phối thuộc phạm vi quản lý.
-Khi thiếu căn cứ quyền: từ chối hoặc chờ theo hợp đồng lỗi; không trả nội dung.
-Kiểm chứng: tráo tài khoản/khách thuê/tệp, thử đường trực tiếp,
-            thay quyền và thử lỗi phụ thuộc quyền.
-Kết luận: chỉ trong phạm vi đường xử lý, phiên bản và cấu hình đã kiểm tra.
+Requirement: SR-03 — controlling report result downloads.
+Asset: file content and file–job–tenant relationships.
+Actor: authorized downloading user or service.
+Preconditions: valid identity, permitted action, exact scope,
+               result still within serving state and lifetime.
+Enforcement: server-side checks at all managed delivery paths.
+When authorization lacks basis: deny or hold per error contract; return no content.
+Verification: swap account/tenant/file, test direct paths,
+              change permissions, and simulate auth-dependency failure.
+Conclusion: valid only for tested paths, version, and configuration.
 ```
 
-Mức bảo vệ phù hợp còn phụ thuộc quyền năng của cơ chế tải. Nếu dùng liên kết mang quyền độc lập, yêu cầu và kiểm thử phải mô tả đúng thiết kế đó thay vì mặc định luôn kiểm tra được quyền hiện tại từ mọi nơi tải.
+Adequate protection also depends on the download mechanism's capabilities. If bearer download links are used, requirements and tests must reflect that design instead of assuming live permissions are checked on every storage download.
 
-## 12. Xử lý kịch bản có nhiều nhãn và ưu tiên rủi ro
+## 12. Handling Multi-Label Scenarios and Prioritizing Risk
 
-### 12.1. Không đếm trùng cùng một đường gây hại
+### 12.1. Do Not Double-Count the Same Harm Path
 
-Giả sử một bên gửi giả danh worker, sửa tham chiếu tác vụ và lợi dụng quyền quá rộng để đọc báo cáo khác khách thuê. Kịch bản có thể liên quan S, T, E và I. Nếu nguồn bằng chứng không đầy đủ, còn phát sinh vấn đề R.
+Suppose an actor spoofs a worker, alters job references, and exploits broad privileges to read cross-tenant reports. This scenario involves S, T, E, and I. If evidence is lacking, R also arises.
 
-Không nên biến các nhãn đó thành năm sự kiện độc lập rồi cộng điểm hoặc tổn thất tùy ý. Có thể giữ một kịch bản chính, ghi các bước và hậu quả, rồi nối với nhiều yêu cầu kiểm soát. Chỉ tách thành kịch bản riêng khi giúp làm rõ điều kiện, tác động hoặc quyết định khác nhau.
+Do not turn those labels into five independent events and arbitrarily sum scores or losses. Keep one primary scenario, document steps and consequences, and link to multiple controls. Split scenarios only when clarifying distinct preconditions, impacts, or decisions.
 
-Ngược lại, không cần cố gắn đủ sáu nhãn cho mọi kịch bản. Làm cạn hàng đợi là đường có thể cần phân tích riêng, với điều kiện và mục tiêu khác việc đọc sai tệp.
+Conversely, do not force all six labels onto every scenario. Queue exhaustion may warrant separate analysis with different preconditions and objectives from reading the wrong file.
 
-### 12.2. Ưu tiên theo hậu quả và khả năng thực tế
+### 12.2. Prioritize by Consequences and Practical Feasibility
 
-Cần xem dữ liệu, số chủ thể hoặc khách thuê bị ảnh hưởng, quyền ban đầu, mức tiếp cận, hiệu lực kiểm soát và độ bất định. Một lỗi có nhiều nhãn không tự nghiêm trọng hơn lỗi có một nhãn.
+Evaluate data sensitivity, affected principals or tenants, initial privileges, exposure, control effectiveness, and uncertainty. A defect with multiple labels is not automatically more severe than a single-label defect.
 
-Ví dụ, tiết lộ qua một đường tải dễ tiếp cận có thể cần xử lý trước một giả thuyết giả mạo cần chiếm quyền quản trị ở tầng đã được kiểm soát mạnh. Tuy nhiên, một sự kiện ít khả năng nhưng hậu quả vượt khả năng chịu đựng vẫn cần quyết định riêng.
+For instance, disclosure via an easily reachable download path may warrant earlier attention than a spoofing hypothesis requiring admin compromise in a strongly controlled layer. Yet a low-likelihood event exceeding impact tolerance still requires an explicit decision.
 
-Thang điểm định tính là cách hỗ trợ sắp xếp, không tự là xác suất hoặc số tiền. Cần giữ kịch bản và lập luận. Nếu chưa đủ thông tin về quyền kho hoặc phạm vi worker, hãy ghi phần chưa biết và yêu cầu bằng chứng thay vì mặc định rủi ro thấp.
+Qualitative scores help ordering; they are not probabilities or monetary figures. Retain scenario context and rationale. If storage permissions or worker scope remain unknown, log the unknown and request evidence rather than assuming low risk.
 
-### 12.3. Biết giới hạn của STRIDE
+### 12.3. Knowing STRIDE's Limits
 
-STRIDE không thay thế đánh giá quyền riêng tư, mục đích sử dụng dữ liệu, rủi ro nghiệp vụ hoặc nghĩa vụ áp dụng. Một luồng hợp lệ về kỹ thuật vẫn có thể thu thập quá nhiều dữ liệu, giữ quá lâu hoặc cho phép hành vi nghiệp vụ không phù hợp.
+STRIDE does not replace privacy assessments, data-usage purpose reviews, business risks, or compliance obligations. A technically valid flow can still collect excessive data, retain it too long, or enable improper business behavior.
 
-Phương pháp cũng phụ thuộc phạm vi mô hình. Nếu sơ đồ bỏ qua công cụ hỗ trợ, bản sao, tài khoản vận hành hoặc đường phục hồi, các nhóm STRIDE không tự làm những thành phần đó xuất hiện.
+The method also depends on model scope. If diagrams omit support tools, backups, operational accounts, or recovery paths, STRIDE categories will not make them appear automatically.
 
-Cần bổ sung câu hỏi nghiệp vụ và dữ liệu, đồng thời dùng rà soát mã, kiểm thử bảo mật và quan sát vận hành để xác minh hoặc tìm kịch bản mới. Mô hình ở thiết kế không tự chứng minh cấu hình đang chạy là đúng.
+Supplement with business and data questions, alongside code review, security testing, and operational monitoring to verify controls or uncover new scenarios. A design model alone does not prove running configurations are accurate.
 
-## 13. Kiểm chứng và duy trì kết quả
+## 13. Verification and Sustaining Results
 
-### 13.1. Từ câu hỏi đến bằng chứng
+### 13.1. From Questions to Evidence
 
-Mỗi kịch bản quan trọng nên có ít nhất một đường truy vết tới yêu cầu và bằng chứng. Có thể kiểm tra theo các góc sau:
+Each significant scenario should trace to at least one requirement and evidence item. Check across these dimensions:
 
-| Góc kiểm chứng | Điều cần xác nhận |
+| Verification Angle | What to Confirm |
 |---|---|
-| Dương | Chủ thể đủ điều kiện vẫn hoàn thành đúng chức năng |
-| Phủ định | Chủ thể hợp lệ nhưng thiếu quyền, sai khách thuê hoặc sai mục đích không thực hiện được |
-| Trạng thái | Hết hạn, thu hồi, thay phiên bản, thử lại và yêu cầu đồng thời giữ đúng quy tắc |
-| Đường thay thế | API cũ, URL trực tiếp, công cụ hỗ trợ và tác vụ nền không bỏ điều kiện |
-| Lỗi phụ thuộc | Thiếu kết quả xác minh, mất kho sự kiện hoặc lỗi hàng đợi không tự mở quyền |
-| Vận hành | Quyền và cấu hình thật phù hợp mô hình; có thể phát hiện khoảng trống và xử lý |
-| Phục hồi | Dữ liệu, quyền, khóa và trạng thái thu hồi được khôi phục đúng trước khi phục vụ |
+| Positive | Eligible principals still complete valid functionality |
+| Negative | Valid principals lacking permission, wrong tenant, or wrong purpose are blocked |
+| State | Expiration, revocation, version swaps, retries, and concurrency obey rules |
+| Alternate paths | Legacy APIs, direct URLs, support tools, and background jobs enforce identical conditions |
+| Dependency failure | Missing verification results, lost event stores, or queue errors do not default-allow |
+| Operations | Real permissions and configs match model; gaps can be detected and addressed |
+| Recovery | Data, permissions, keys, and revocations restore properly before serving |
 
-Kiểm thử phải xem nội dung và tác dụng phụ chứ không chỉ mã phản hồi. Một yêu cầu trả lỗi nhưng đã tạo tệp ngoài phạm vi hoặc cấp quyền sai vẫn vi phạm mục tiêu.
+Tests must inspect content and side effects, not just status codes. Returning an error after creating an out-of-scope file or granting bad privileges still violates the objective.
 
-Bằng chứng cần gắn với phiên bản, môi trường, cấu hình và phạm vi. Không nên dùng một kết quả cũ để kết luận về đường tải hoặc danh tính dịch vụ vừa thay đổi.
+Evidence must bind to version, environment, configuration, and scope. Never reuse stale results to certify modified download paths or service identities.
 
-### 13.2. Theo dõi tới quyết định rủi ro còn lại
+### 13.2. Tracking to Residual Risk Decisions
 
-Có thể phân biệt các trạng thái: đã nhận diện, đã có phương án, đã triển khai, đã kiểm chứng và đã có quyết định về phần còn lại. Việc tạo đầu việc hoặc viết yêu cầu chưa đồng nghĩa kiểm soát đã có hiệu lực.
+Distinguish states: identified, planned, implemented, verified, and residual risk decided. Filing a ticket or writing a requirement does not mean the control is effective.
 
-Nếu chấp nhận rủi ro còn lại, cần đúng người có thẩm quyền, phạm vi, lý do, chủ sở hữu, thời hạn nếu cần và điều kiện rà soát. Không đóng kịch bản chỉ vì chưa thấy sự cố.
+When accepting residual risk, document proper authority, scope, rationale, owner, expiration if needed, and review triggers. Never close a scenario solely because no incident has occurred yet.
 
-Cập nhật mô hình khi thêm bên tích hợp, loại dữ liệu, đường phân phối, chức năng quản trị, quyền dịch vụ hoặc phương án phục hồi. Phát hiện kiểm thử và sự cố cũng phải quay lại cập nhật giả định và yêu cầu.
+Update the model when adding integrators, data types, delivery paths, admin functions, service privileges, or recovery procedures. Test findings and incidents must also feed back into assumptions and requirements.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Vấn đề | Cách làm rõ |
+| Mistake | Problem | How to Clarify |
 |---|---|---|
-| Chỉ điền đủ sáu ô | Có nhãn nhưng không có đường gây hại hay quyết định | Viết chủ thể, điều kiện, hành vi, tài sản và hậu quả |
-| Coi STRIDE là thang điểm rủi ro | Nhầm loại đe dọa với mức ưu tiên | Đánh giá khả năng, tác động và bất định riêng |
-| Một kiểm soát được coi là xử lý mọi nhóm | Không xét giới hạn của xác thực, mã hóa hoặc logging | Gắn kiểm soát với phần cụ thể của kịch bản |
-| Chỉ xem người ngoài chưa đăng nhập | Bỏ sót lạm dụng tài khoản hợp lệ và dịch vụ | Xét danh tính đã xác thực nhưng thiếu quyền hoặc bị chiếm quyền |
-| Tin dữ liệu trong mạng nội bộ | Thông điệp và tham chiếu sai vẫn đi qua nhiều tầng | Xác định nguồn, quyền và tính toàn vẹn tại ranh giới liên quan |
-| Dùng log như chứng minh tuyệt đối | Bỏ qua tài khoản chung, giả nguồn và quyền sửa bằng chứng | Nêu giới hạn quy trách nhiệm và bảo vệ nguồn, nội dung, thời gian |
-| Một kịch bản nhiều nhãn được cộng nhiều lần | Đánh giá phơi nhiễm bị sai hoặc ưu tiên lệch | Theo dõi một đường gây hại và các bước, chỉ tách khi có căn cứ |
-| Đóng mô hình trước khi kiểm tra triển khai | Sơ đồ đúng nhưng quyền hoặc cấu hình thật vẫn sai | Gắn kết quả với kiểm thử, vận hành và quyết định rủi ro còn lại |
+| Just filling in all six boxes | Labels exist without harm paths or decisions | Write actor, preconditions, behavior, assets, and consequences |
+| Treating STRIDE as a risk-scoring scale | Confuses threat category with priority | Assess likelihood, impact, and uncertainty separately |
+| Assuming one control handles every category | Ignores limits of authentication, encryption, or logging | Map controls to exact parts of a scenario |
+| Considering only unauthenticated outsiders | Misses valid-account and service abuse | Examine authenticated yet under-privileged or compromised identities |
+| Trusting data inside internal networks | Bad messages and references still traverse multiple tiers | Verify origin, permissions, and integrity at relevant boundaries |
+| Treating logs as absolute proof | Ignores shared accounts, spoofed sources, and evidence tampering | State attribution limits and protect source, content, and time |
+| Counting one multi-label scenario multiple times | Distorts exposure or skews priorities | Track one harm path and steps, splitting only with justification |
+| Closing the model before checking deployment | Diagram looks right while live permissions or config are wrong | Tie outcomes to testing, operations, and residual risk decisions |
 
-## 15. Đầu ra cần có sau khi áp dụng
+## 15. Required Outputs After Application
 
-Một kết quả STRIDE có thể chuyển giao cho kiến trúc, phát triển, kiểm thử và vận hành cần gồm:
+A deliverable STRIDE output for architecture, development, testing, and operations must include:
 
-1. **Phạm vi và mô hình:** tài sản, chủ thể, tiến trình, kho, luồng và ranh giới tin cậy.
-2. **Giả định:** điều đã xác minh, điều chưa biết và người chịu trách nhiệm làm rõ.
-3. **Kịch bản:** mã, điều kiện, hành vi, hậu quả và nhãn STRIDE hỗ trợ.
-4. **Đánh giá rủi ro:** khả năng, tác động, kiểm soát hiện có, bất định và ưu tiên.
-5. **Yêu cầu bảo mật:** hành vi, phạm vi, giới hạn và cách xử lý khi thất bại.
-6. **Bằng chứng và quyết định:** tiêu chí kiểm thử, cấu hình cần xác minh, chủ sở hữu và phần rủi ro còn lại.
-7. **Điều kiện duy trì:** phiên bản, trạng thái xử lý và tác nhân cần rà soát lại.
+1. **Scope and model:** assets, principals, processes, stores, flows, and trust boundaries.
+2. **Assumptions:** verified items, unknowns, and owners responsible for clarification.
+3. **Scenarios:** IDs, preconditions, behaviors, consequences, and supporting STRIDE labels.
+4. **Risk assessment:** likelihood, impact, existing controls, uncertainty, and priority.
+5. **Security requirements:** behaviors, scope, limits, and failure handling.
+6. **Evidence and decisions:** test criteria, configs to verify, owners, and residual risks.
+7. **Maintenance conditions:** version, handling status, and review triggers.
 
-STRIDE giúp nhóm đặt câu hỏi nhất quán về những cách hệ thống có thể bị sử dụng trái mục tiêu. Giá trị thực tế xuất hiện khi các câu hỏi được chuyển thành kịch bản rõ ràng, yêu cầu có thể kiểm chứng và bằng chứng về hiệu lực kiểm soát trong suốt vòng đời phát triển.
+STRIDE helps teams ask consistent questions about how a system can be misused against its goals. Real value emerges when those questions become clear scenarios, verifiable requirements, and evidence of control effectiveness across the development lifecycle.

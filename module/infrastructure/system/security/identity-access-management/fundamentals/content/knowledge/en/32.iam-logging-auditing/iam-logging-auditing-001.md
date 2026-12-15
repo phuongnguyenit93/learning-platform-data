@@ -1,157 +1,157 @@
 # Login success
 
-## 1. Sự kiện đăng nhập thành công chứng minh điều gì?
+## 1. What does a login success event prove?
 
-**Login success** là sự kiện ghi nhận một luồng đăng nhập đã đáp ứng các điều kiện xác thực mà thành phần phát sự kiện chịu trách nhiệm kiểm tra.
+**Login success** is an event recording that a login flow has satisfied the authentication conditions that the emitting component is responsible for verifying.
 
-Trong logging và audit IAM, sự kiện này giúp trả lời:
+In IAM logging and auditing, this event helps answer:
 
-- Danh tính nào đã được xác thực?
-- Thành phần hoặc nhà cung cấp nào xác thực danh tính đó?
-- Luồng đăng nhập nào vừa hoàn tất?
-- Thời điểm nào và qua ứng dụng nào?
-- Phương thức xác thực nào đã được sử dụng?
-- Có tạo phiên truy cập cho ứng dụng hay không?
+- Which identity was authenticated?
+- Which component or provider authenticated that identity?
+- Which login flow just completed?
+- At what time and through which application?
+- Which authentication method was used?
+- Was an access session created for the application?
 
-Ý nghĩa phải được định nghĩa theo nguồn phát sự kiện. Một IdP có thể ghi nhận xác thực thành công tại IdP, trong khi ứng dụng sử dụng SSO vẫn chưa hoàn tất kiểm tra phản hồi hoặc chưa tạo phiên cục bộ.
+The meaning must be defined according to the event source. An IdP may record a successful authentication at the IdP, while the application using SSO has not yet completed response validation or created a local session.
 
-Vì vậy, không nên đọc mọi bản ghi “success” trong toàn hệ thống như cùng một mốc.
-
-```text
-Xác thực thành công tại IdP
-  ≠ ứng dụng đã chấp nhận phản hồi SSO
-  ≠ ứng dụng đã tạo phiên cục bộ
-  ≠ người dùng được phép truy cập mọi tài nguyên.
-```
-
-Một login success cũng không chứng minh chắc chắn chủ tài khoản hợp pháp đã trực tiếp thực hiện thao tác. Credential hoặc phiên xác thực có thể bị chiếm dụng. Sự kiện ghi lại điều hệ thống đã xác minh theo cơ chế của nó, không phải một kết luận tuyệt đối về người đang ngồi trước thiết bị.
-
-## 2. Xác định đúng ranh giới thành công
-
-### 2.1. Không phát sự kiện quá sớm
-
-Giả sử ứng dụng yêu cầu mật khẩu và MFA:
+Therefore, every "success" record across the entire system should not be read as the same milestone.
 
 ```text
-Nhập mật khẩu
-  → kiểm tra mật khẩu thành công
-  → yêu cầu MFA
-  → xác minh MFA thành công
-  → hoàn tất policy đăng nhập
-  → tạo phiên theo thiết kế
-  → login success tại ứng dụng.
+Successful authentication at the IdP
+  ≠ the application has accepted the SSO response
+  ≠ the application has created a local session
+  ≠ the user is authorized to access all resources.
 ```
 
-Nếu phát login success ngay sau bước kiểm tra mật khẩu, báo cáo có thể ghi thành công cho những luồng chưa hoàn tất MFA hoặc bị chặn ở bước tiếp theo.
+A login success also does not conclusively prove that the legitimate account owner directly performed the action. Credentials or authentication sessions can be hijacked. The event records what the system verified according to its mechanism, not an absolute conclusion about the human sitting in front of the device.
 
-Có thể ghi các sự kiện trung gian riêng như `authentication.factor_verified`, nhưng phải phân biệt chúng với kết quả cuối của luồng.
+## 2. Defining the right success boundary
 
-Một số mốc dễ bị nhầm:
+### 2.1. Do not emit the event too early
 
-| Mốc quan sát | Có phải login success hoàn chỉnh không? |
+Suppose an application requires a password and MFA:
+
+```text
+Enter password
+  → password verification succeeds
+  → require MFA
+  → MFA verification succeeds
+  → complete login policy
+  → create session per design
+  → login success at the application.
+```
+
+If login success is emitted right after the password verification step, reports may record success for flows that did not complete MFA or were blocked at the next step.
+
+Separate intermediate events such as `authentication.factor_verified` can be logged, but they must be distinguished from the final outcome of the flow.
+
+Some commonly confused milestones:
+
+| Observed milestone | Is it a complete login success? |
 | --- | --- |
-| Mật khẩu đúng nhưng MFA còn đang chờ | Chưa, nếu MFA là điều kiện bắt buộc của luồng |
-| IdP trả về thông tin xác thực nhưng ứng dụng chưa kiểm tra | Chưa phải đăng nhập thành công tại ứng dụng |
-| Ứng dụng xác thực phản hồi và hoàn tất điều kiện đăng nhập | Có thể là mốc thành công theo hợp đồng đã định |
-| Phiên chưa được tạo vì lỗi lưu trữ | Không được khai là đã tạo phiên thành công |
-| Access token được làm mới từ grant hiện có | Thường là sự kiện làm mới hoặc cấp token, không phải một lần đăng nhập mới |
-| Người dùng được cho phép đọc tài liệu | Là sự kiện phân quyền hoặc truy cập tài nguyên |
-| Đăng ký phương thức xác thực mới | Là thay đổi credential, không tự là đăng nhập |
-| Khôi phục tài khoản hoàn tất | Cần loại sự kiện riêng; chỉ ghi thêm login success nếu thật sự có luồng đăng nhập tương ứng |
+| Password is correct, but MFA is still pending | Not yet, if MFA is a mandatory condition of the flow |
+| IdP returns authentication info, but the application has not verified it | Not yet a successful login at the application |
+| Application validates the response and completes login conditions | Can be the success milestone per the defined contract |
+| Session was not created due to storage error | Must not be reported as session created successfully |
+| Access token is refreshed from an existing grant | Usually a token refresh or issuance event, not a new login |
+| User is allowed to read a document | An authorization or resource access event |
+| Registering a new authentication method | A credential change, not a login by itself |
+| Account recovery completed | Requires a separate event type; only also emit login success if a corresponding login flow actually occurred |
 
-Tên sự kiện là một lựa chọn schema nội bộ. Điều cần giữ là ý nghĩa nhất quán và có thể phân biệt.
+Event naming is an internal schema choice. What must be preserved is consistent and distinguishable meaning.
 
-### 2.2. Xác thực thành công khác với cấp quyền tài nguyên
+### 2.2. Successful authentication is different from resource authorization
 
-Một ứng dụng có thể xác thực được Lan nhưng không cho Lan mở một tenant hoặc tài nguyên.
+An application may authenticate Lan, yet not allow Lan to open a tenant or resource.
 
-Ví dụ:
+For example:
 
 ```text
-Lan đăng nhập thành công vào ứng dụng.
-Lan yêu cầu mở tenant B.
-Lan không có membership tại B.
-Ứng dụng từ chối truy cập tenant B.
+Lan logs in successfully to the application.
+Lan requests to open tenant B.
+Lan does not have membership in B.
+The application denies access to tenant B.
 ```
 
-Hai sự kiện có thể cùng đúng:
+Two events can both be true:
 
 ```text
 authentication.login_succeeded
 authorization.access_denied
 ```
 
-Nếu sản phẩm quy định membership là điều kiện bắt buộc để hoàn tất đăng nhập vào một tenant cụ thể, ranh giới thành công của luồng đó sẽ khác. Hợp đồng phải nêu rõ đang ghi nhận đăng nhập toàn ứng dụng hay đăng nhập vào một phạm vi tenant đã được xác lập.
+If the product specifies that membership is a mandatory condition to complete login into a specific tenant, the success boundary of that flow will differ. The contract must state clearly whether it records application-wide login or login into an established tenant scope.
 
-Không đổi kết quả xác thực thành công thành thất bại chỉ vì một request đọc tài nguyên sau đó bị từ chối. Ngược lại, không dùng bản ghi login success làm bằng chứng người dùng có quyền trên tài nguyên.
+Do not change a successful authentication result to a failure solely because a subsequent resource read request was denied. Conversely, do not use a login success record as proof that the user has permissions on a resource.
 
-### 2.3. Ghi đúng thành phần phát sự kiện
+### 2.3. Record the correct event-emitting component
 
-Trong luồng SSO, có thể tồn tại:
+In an SSO flow, the following may exist:
 
 ```text
-IdP: xác thực principal thành công.
-Ứng dụng: chấp nhận phản hồi xác thực.
-Ứng dụng: tạo phiên cục bộ thành công.
-API: cho phép một hành động cụ thể.
+IdP: authenticates the principal successfully.
+Application: accepts the authentication response.
+Application: creates the local session successfully.
+API: allows a specific action.
 ```
 
-Không xóa các khác biệt này khi tổng hợp log. Cần giữ `source`, `event_type`, ứng dụng đích và correlation phù hợp.
+Do not erase these distinctions when aggregating logs. Appropriate `source`, `event_type`, target application, and correlation must be preserved.
 
-Ứng dụng phải xác minh phản hồi SSO theo giao thức và cấu hình tin cậy trước khi lấy danh tính làm actor đã xác thực. Dữ liệu nhận được qua callback chưa được kiểm tra không phải nguồn đáng tin để ghi “người dùng X đã đăng nhập thành công”.
+The application must verify the SSO response according to the protocol and trust configuration before taking the identity as the authenticated actor. Data received via an unverified callback is not a trusted source for logging "user X logged in successfully".
 
-## 3. Các trường audit nên có
+## 3. Audit fields to include
 
-Một bản ghi có ích cần đủ ngữ cảnh nhưng không chứa credential.
+A useful record needs sufficient context without containing credentials.
 
-| Nhóm trường | Ví dụ | Mục đích |
+| Field group | Examples | Purpose |
 | --- | --- | --- |
-| Định danh sự kiện | `event_id`, `event_type`, `schema_version` | Nhận diện, xử lý lặp và diễn giải đúng schema |
-| Thời gian | `occurred_at`, `ingested_at` | Phân biệt lúc xảy ra và lúc nhận log |
-| Nguồn | Service, environment, instance hoặc producer | Biết nơi xác minh và phát sự kiện |
-| Danh tính | Principal ID nội bộ, nguồn xác thực | Liên kết sự kiện với đúng danh tính |
-| Ứng dụng | Client hoặc application ID được xác định hợp lệ | Biết người dùng đăng nhập vào đâu |
-| Phạm vi | Tenant đã xác lập hoặc trạng thái chưa chọn tenant | Tránh suy diễn hoặc trộn dữ liệu giữa tenant |
-| Kết quả | Loại kết quả và mốc hoàn tất | Biết thành công ở bước nào |
-| Xác thực | Phương thức, mức đáp ứng policy nếu có | Phân biệt các luồng xác thực |
-| Phiên | Tham chiếu audit riêng cho phiên | Liên kết chuỗi hoạt động mà không lộ session secret |
-| Liên kết luồng | Correlation ID hoặc authentication flow ID | Theo dõi qua nhiều thành phần |
-| Ngữ cảnh nguồn truy cập | Địa chỉ mạng hoặc thiết bị khi có căn cứ | Hỗ trợ điều tra với giới hạn về nguồn và độ tin cậy |
+| Event identification | `event_id`, `event_type`, `schema_version` | Identify, deduplicate, and interpret the schema accurately |
+| Timestamps | `occurred_at`, `ingested_at` | Distinguish when it occurred from when the log was received |
+| Source | Service, environment, instance, or producer | Know where verification and event emission happened |
+| Identity | Internal principal ID, authentication source | Link the event to the right identity |
+| Application | Validated client or application ID | Know what the user logged into |
+| Scope | Established tenant or tenant-not-selected state | Avoid inferring or mixing data across tenants |
+| Outcome | Outcome type and completion milestone | Know at which step success occurred |
+| Authentication | Method, policy satisfaction level if any | Distinguish authentication flows |
+| Session | Separate audit reference for the session | Link activity chains without exposing the session secret |
+| Flow linkage | Correlation ID or authentication flow ID | Trace across multiple components |
+| Access source context | Network address or device when substantiated | Support investigation with limits on provenance and trust |
 
-Không phải mọi hệ thống đều cần đúng tập trường trên. Các field bắt buộc cần phù hợp với câu hỏi điều tra và kiến trúc thực tế.
+Not every system needs this exact set of fields. Required fields should match actual investigative questions and architecture.
 
-### 3.1. Principal đã xác thực khác với tên người dùng nhập vào
+### 3.1. Authenticated principal differs from entered username
 
-Tên đăng nhập do client gửi có thể được chuẩn hóa, ánh xạ hoặc không khớp định danh nội bộ. Actor của login success nên đến từ kết quả xác thực đã được chấp nhận.
+The login name sent by the client may be normalized, mapped, or not match the internal identifier. The actor of a login success should come from the accepted authentication result.
 
-Trong liên kết nhiều nguồn danh tính, cần lưu hoặc tham chiếu được nguồn phát hành để tránh nhầm hai subject trùng chuỗi từ hai issuer khác nhau.
+When federating multiple identity sources, the issuer must be stored or referenced to avoid confusing two identical subject strings from two different issuers.
 
-Email hiển thị có thể thay đổi và không nên là khóa duy nhất để liên kết lịch sử. Có thể cần principal ID ổn định cùng thông tin hiển thị được bảo vệ theo chính sách dữ liệu.
+Display email can change and should not be the sole key for linking history. A stable principal ID may be needed along with display information protected under data policies.
 
-### 3.2. Tenant phải phản ánh ngữ cảnh đã xác lập
+### 3.2. Tenant must reflect the established context
 
-Nếu người dùng đăng nhập xong mới chọn tenant, bản ghi không nên tự gán tenant từ một tham số chưa được xác minh.
+If a user selects a tenant only after logging in, the record should not automatically assign a tenant from an unverified parameter.
 
-Có thể biểu đạt:
+It can be expressed as:
 
 ```text
 tenant_id=null
 tenant_context=NOT_SELECTED
 ```
 
-Sau khi chọn tenant và được cấp quyền tương ứng, có thể ghi một sự kiện riêng cho thay đổi ngữ cảnh đó.
+After selecting a tenant and being granted corresponding access, a separate event can be logged for that context change.
 
-Nếu hệ thống đã xác lập tenant trước khi hoàn tất luồng, cần ghi tenant từ ngữ cảnh máy chủ đã kiểm tra. Tenant trong audit cũng là dữ liệu cần kiểm soát truy cập khi cho người quản trị khách hàng xem lịch sử.
+If the system establishes the tenant before completing the flow, it must log the tenant from the server-verified context. Tenant in audit logs is also data requiring access control when allowing customer administrators to view history.
 
-### 3.3. Tham chiếu phiên không được là session secret
+### 3.3. Session reference must not be a session secret
 
-Cookie phiên, access token hoặc refresh token có thể được dùng để truy cập tài khoản. Không đưa các giá trị này vào log chỉ để dễ tìm kiếm.
+Session cookies, access tokens, or refresh tokens can be used to access an account. Do not put these values into logs merely for easy searching.
 
-Nên dùng một tham chiếu audit riêng, không mang quyền truy cập, hoặc cơ chế biến đổi được thiết kế phù hợp. Không mặc định việc băm một secret tùy ý luôn đủ để cho phép lưu nó ở mọi nơi; vẫn phải xét khả năng suy đoán, liên kết và quyền truy cập dữ liệu.
+Use a separate audit reference that carries no access capability, or a properly designed transformation mechanism. Do not assume hashing an arbitrary secret is always sufficient to allow storing it everywhere; guessability, linkability, and data access permissions must still be evaluated.
 
-Correlation ID cũng không phải bằng chứng xác thực. Nếu nhận ID từ bên ngoài, cần giới hạn định dạng và độ dài theo hợp đồng, tránh đưa dữ liệu tùy ý vào log.
+A Correlation ID is not proof of authentication either. If accepting an ID from outside, restrict its format and length per contract to avoid injecting arbitrary data into logs.
 
-## 4. Ví dụ một sự kiện có cấu trúc
+## 4. Example of a structured event
 
 ```json
 {
@@ -184,65 +184,65 @@ Correlation ID cũng không phải bằng chứng xác thực. Nếu nhận ID t
 }
 ```
 
-Đây là schema minh họa, không phải định dạng chuẩn bắt buộc. Các phương thức và nhãn policy phải lấy từ kết quả đã được hệ thống xác minh, không sao chép nguyên từ client.
+This is an illustrative schema, not a mandatory standard format. Methods and policy labels must be taken from system-verified results, not copied verbatim from the client.
 
-Một số ý nghĩa của bản ghi:
+Some meanings of the record:
 
-- Thành phần `customer-auth` phát sự kiện sau khi hoàn tất policy đăng nhập mà nó chịu trách nhiệm.
-- Danh tính nội bộ `user_47` đã được ánh xạ từ nguồn xác thực.
-- Tenant A là phạm vi đã được xác lập theo hợp đồng của luồng.
-- Phiên cục bộ đã được tạo thành công.
-- Không có mật khẩu, OTP, cookie hoặc token trong bản ghi.
+- The `customer-auth` component emits the event after completing the login policy it is responsible for.
+- Internal identity `user_47` has been mapped from the authentication source.
+- Tenant A is the scope established according to the flow's contract.
+- The local session was created successfully.
+- There is no password, OTP, cookie, or token in the record.
 
-Nếu nguồn là IdP và không tạo phiên của ứng dụng, không nên tự thêm `session.creation_result=SUCCESS` cho phiên cục bộ của ứng dụng. Mỗi nguồn chỉ ghi điều nó thực sự biết.
+If the source is an IdP and does not create an application session, it should not add `session.creation_result=SUCCESS` for the application's local session. Each source only logs what it actually knows.
 
-Nếu mức xác thực do IdP cung cấp cần ánh xạ sang policy nội bộ, phải giữ được căn cứ ánh xạ. Không chỉ nhìn thấy hai tên phương thức rồi kết luận mọi yêu cầu xác thực của hành động nhạy cảm đều đã đạt.
+If the authentication level provided by the IdP needs to be mapped to an internal policy, the basis for mapping must be preserved. Do not simply see two method names and conclude that all authentication requirements for sensitive actions have been met.
 
-## 5. Ghi sự kiện ở đâu trong luồng đăng nhập?
+## 5. Where to log the event in the login flow?
 
-### 5.1. Xác định mốc trước khi gắn log vào code
+### 5.1. Identify the milestone before adding logging to code
 
-Với luồng có phiên cục bộ, có thể dùng mô hình:
+For a flow with a local session, the following model can be used:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant A as Dịch vụ đăng nhập
-    participant S as Kho phiên và audit bền vững
-    participant L as Hệ thống log tập trung
+    participant A as Login Service
+    participant S as Durable Session and Audit Store
+    participant L as Centralized Log System
 
-    C->>A: Bắt đầu luồng đăng nhập
-    A->>A: Hoàn tất xác thực và các điều kiện bắt buộc
-    A->>S: Lưu phiên và sự kiện theo cơ chế nhất quán
-    S-->>A: Xác nhận lưu thành công
-    A-->>C: Trả kết quả đăng nhập
-    S->>L: Chuyển sự kiện audit
-    L-->>S: Xác nhận tiếp nhận theo hợp đồng
+    C->>A: Start login flow
+    A->>A: Complete authentication and mandatory conditions
+    A->>S: Persist session and event consistently
+    S-->>A: Confirm persistence succeeded
+    A-->>C: Return login result
+    S->>L: Forward audit event
+    L-->>S: Acknowledge receipt per contract
 ```
 
-Sơ đồ thể hiện một lựa chọn kiến trúc có lưu bền vững trước khi chuyển log tập trung. Không phải mọi hệ thống đều có cùng một kho phiên và audit; cần thiết kế tính nhất quán theo công nghệ đang dùng.
+The diagram illustrates an architectural option with durable persistence before forwarding to centralized logging. Not every system shares the same store for sessions and audits; consistency must be designed according to the technology in use.
 
-Việc trả response thành công không chứng minh client đã nhận được cookie hoặc đã mở trang tiếp theo. Nếu đường truyền bị ngắt sau khi server hoàn tất tạo phiên, bản ghi có thể vẫn đúng về kết quả phía server.
+Returning a successful response does not prove the client received the cookie or opened the next page. If the connection drops after the server finishes creating the session, the record can still be accurate regarding the server-side outcome.
 
-Nếu cần biết client đã sử dụng phiên, hãy dùng sự kiện quan sát riêng như request đầu tiên đã được xác thực. Không làm một event phải khẳng định cả điều server biết lẫn điều server chưa quan sát được.
+If you need to know whether the client used the session, use a separate observation event such as the first authenticated request. Do not make one event assert both what the server knows and what the server has not yet observed.
 
-### 5.2. Tránh khoảng hở giữa tạo phiên và ghi audit
+### 5.2. Avoid gaps between session creation and audit logging
 
-Hai lỗi thường gặp:
+Two common mistakes:
 
 ```text
-Ghi login success trước
-  → lưu phiên thất bại
-  → audit khai phiên đã được tạo dù thực tế không có.
+Log login success first
+  → session persistence fails
+  → audit claims a session was created even though none exists.
 
-Lưu phiên trước
-  → tiến trình dừng trước khi ghi audit
-  → có phiên nhưng thiếu sự kiện.
+Persist session first
+  → process crashes before logging audit
+  → session exists but event is missing.
 ```
 
-Nếu session và outbox cùng nằm trong một hệ thống hỗ trợ transaction phù hợp, có thể lưu chúng trong cùng transaction rồi chuyển sự kiện đi sau.
+If the session and outbox reside in a system supporting appropriate transactions, they can be persisted in the same transaction and the event forwarded afterward.
 
-Pseudocode theo phong cách Java:
+Java-style pseudocode:
 
 ```java
 LoginResponse completeLogin(VerifiedLogin login) {
@@ -269,125 +269,125 @@ LoginResponse completeLogin(VerifiedLogin login) {
 }
 ```
 
-Đây là mã minh họa. Transaction chỉ bảo vệ được các thao tác thật sự tham gia cùng phạm vi transaction; không mặc định nó bao phủ một session store bên ngoài hoặc một HTTP call.
+This is illustrative code. A transaction only protects operations that actually participate in the same transaction scope; do not assume it covers an external session store or an HTTP call.
 
-Event phải được tạo bằng dữ liệu đã được xác minh và không chứa session secret. Nếu transaction thất bại, không được trả như thể phiên đã được tạo thành công.
+The event must be constructed using verified data and contain no session secret. If the transaction fails, do not return as if the session was created successfully.
 
-Khi các thành phần nằm ở nhiều kho khác nhau, cần một cơ chế đảm bảo phù hợp, chẳng hạn lưu bền vững riêng, trạng thái xử lý và đối soát. Không tuyên bố “không thể mất log” chỉ vì có gọi một hàm logger.
+When components reside in different stores, an appropriate assurance mechanism is needed, such as separate durable storage, processing states, and reconciliation. Do not claim "logs cannot be lost" just because a logger function was called.
 
-### 5.3. Hệ thống log tập trung bị gián đoạn
+### 5.3. Centralized log system disruption
 
-Cần xác định rõ mức bảo đảm:
+Assurance levels must be clearly defined:
 
-- Ứng dụng đã gọi logger.
-- Sự kiện đã vào bộ đệm trong bộ nhớ.
-- Sự kiện đã được lưu bền vững.
-- Collector đã nhận sự kiện.
-- Kho audit đã lưu và cho phép tìm kiếm.
-- Quy tắc cảnh báo đã xử lý sự kiện.
+- The application called the logger.
+- The event entered an in-memory buffer.
+- The event was persisted durably.
+- The collector received the event.
+- The audit store saved and indexed it for search.
+- Alerting rules processed the event.
 
-Các mốc này không tương đương nhau. Ghi vào bộ nhớ rồi tiến trình dừng có thể làm mất sự kiện.
+These milestones are not equivalent. Writing to memory and then having the process crash can lose events.
 
-Ứng dụng có thể tiếp tục hoạt động khi collector gián đoạn nếu sự kiện được lưu bền vững và policy cho phép. Với thao tác nhạy cảm yêu cầu audit là điều kiện bắt buộc, cần thiết kế rõ cách ngăn hoàn tất thao tác khi không bảo đảm được điều kiện đó.
+The application can continue operating when the collector is disrupted if events are durably persisted and policy permits. For sensitive operations where auditing is a mandatory prerequisite, explicitly design how to prevent completing the operation when that condition cannot be guaranteed.
 
-Không nên vô tình đăng nhập thành công rồi mới quyết định trả lỗi chỉ vì một HTTP call gửi log thất bại. Cách xử lý phải thống nhất với mốc hoàn tất và khả năng phục hồi của luồng.
+Do not inadvertently succeed a login and then decide to return an error solely because an HTTP call to ship logs failed. Handling must align with the completion milestone and resilience of the flow.
 
-Bộ đệm bền vững cũng cần giới hạn, giám sát dung lượng, retry và cảnh báo. Một outbox tồn đọng vô thời hạn không đáp ứng mục tiêu phát hiện sự cố kịp thời.
+Durable buffers also require capacity limits, volume monitoring, retries, and alerting. An outbox growing indefinitely does not meet timely incident detection goals.
 
-## 6. Thời gian, sự kiện lặp và liên kết nhiều nguồn
+## 6. Timestamps, duplicate events, and multi-source correlation
 
-### 6.1. Lúc xảy ra khác lúc tìm kiếm được
+### 6.1. Occurred time differs from searchable time
 
-Một sự kiện xảy ra lúc 08:30 có thể được collector nhận lúc 08:32 vì mạng gián đoạn.
+An event occurring at 08:30 might be received by the collector at 08:32 due to network disruption.
 
-Cần giữ:
-
-```text
-occurred_at: thời điểm nguồn ghi nhận mốc đăng nhập.
-ingested_at: thời điểm hệ thống log tiếp nhận.
-```
-
-Không thay thời điểm xảy ra bằng thời điểm retry gửi log. Khi dựng timeline, cần xét nguồn thời gian và khả năng lệch đồng hồ.
-
-Sắp xếp theo timestamp từ nhiều dịch vụ không tự chứng minh quan hệ nhân quả. Correlation ID và các mốc của luồng giúp hiểu quan hệ giữa sự kiện IdP, callback và tạo phiên.
-
-### 6.2. Gửi lại không có nghĩa đăng nhập lại
-
-Pipeline có thể gửi một sự kiện nhiều lần khi chưa chắc collector đã nhận được bản trước. Cần giữ cùng định danh cho cùng một sự kiện khi retry.
-
-Có thể xử lý trùng theo cặp nguồn phát và event ID. Không chỉ loại trùng theo principal và timestamp vì một người có thể thực hiện hai lần đăng nhập hợp lệ gần nhau.
-
-Ngược lại, hai lần đăng nhập thực sự khác nhau cần hai event ID khác nhau, dù cùng người dùng, ứng dụng và địa chỉ mạng.
-
-Trong SSO, sự kiện thành công ở IdP và thành công ở ứng dụng là hai sự kiện khác ý nghĩa. Không loại bỏ một sự kiện chỉ vì chúng cùng correlation ID.
-
-### 6.3. Client không được tự khẳng định sự kiện thành công
-
-Một endpoint telemetry cho trình duyệt gửi “login success” có thể phục vụ quan sát giao diện. Nó không nên là nguồn audit có thẩm quyền về kết quả xác thực.
-
-Sự kiện audit cần đến từ thành phần đã thực hiện hoặc kiểm chứng bước tương ứng. Các kênh nhận sự kiện từ IdP hoặc dịch vụ khác cần xác thực nguồn theo cơ chế được thiết kế.
-
-Không dùng một sự kiện nhận được từ nguồn chưa xác minh để tự cấp phiên hoặc tăng quyền cho tài khoản.
-
-## 7. Bảo vệ nội dung và quyền truy cập log
-
-### 7.1. Không ghi secret
-
-Không đưa vào login success:
-
-- Mật khẩu hoặc giá trị kiểm tra mật khẩu.
-- OTP, recovery code hoặc secret tạo OTP.
-- Access token, refresh token hoặc ID token nguyên vẹn.
-- Cookie hoặc session ID có thể dùng trực tiếp để truy cập.
-- Authorization code và dữ liệu khôi phục tài khoản có giá trị sử dụng.
-- Toàn bộ request, response hoặc assertion chỉ để “đủ thông tin”.
-
-Không nên coi token đã hết hạn là dữ liệu mặc nhiên an toàn để lưu. Nó vẫn có thể chứa thông tin cá nhân hoặc các thuộc tính nhạy cảm.
-
-Nếu cần thông tin từ token hoặc phản hồi IdP, hãy chọn đúng thuộc tính đã được xác minh và cần cho mục tiêu audit.
-
-### 7.2. IP và User-Agent có giới hạn
-
-IP có thể giúp điều tra nhưng không phải định danh chắc chắn của người dùng hay thiết bị. Nhiều người có thể dùng chung IP; một người có thể đổi IP vì hạ tầng mạng.
-
-Nếu lấy địa chỉ nguồn qua reverse proxy, chỉ tin metadata được tạo hoặc làm sạch bởi proxy tin cậy. Không chấp nhận nguyên một header client tự gửi rồi diễn giải nó như địa chỉ mạng đã xác minh.
-
-User-Agent là dữ liệu đầu vào có thể bị giả mạo. Nên ghi có cấu trúc, giới hạn độ dài và xử lý an toàn khi hiển thị.
-
-### 7.3. Tránh log injection và rò dữ liệu giữa tenant
-
-Ưu tiên serializer và schema có cấu trúc thay vì ghép chuỗi tùy ý từ tên người dùng, User-Agent hoặc tham số request.
-
-Ký tự xuống dòng hoặc nội dung đặc biệt do client gửi không được tạo ra một bản ghi audit giả hay chèn nội dung chủ động vào giao diện xem log.
-
-Quyền xem audit cũng cần phân vùng. Quản trị viên tenant A không được đọc lịch sử đăng nhập riêng của tenant B chỉ bằng cách thay filter trong API tìm kiếm log.
-
-Các truy vấn, export và bản sao log phục vụ hỗ trợ đều cần giữ ranh giới quyền tương ứng.
-
-## 8. Dùng login success trong giám sát và điều tra
-
-### 8.1. Một lần đăng nhập thành công có thể vẫn đáng điều tra
-
-Ví dụ chuỗi sự kiện:
+Preserve:
 
 ```text
-08:00  Khôi phục tài khoản hoàn tất.
-08:02  Đăng ký phương thức xác thực mới.
-08:04  Đăng nhập thành công từ ngữ cảnh ít gặp.
-08:06  Yêu cầu export dữ liệu nhạy cảm.
+occurred_at: timestamp when the source recorded the login milestone.
+ingested_at: timestamp when the log system ingested it.
 ```
 
-Chuỗi này có thể đáng xem xét theo policy, nhưng từng sự kiện không tự chứng minh tài khoản bị chiếm dụng. Người dùng có thể vừa đổi thiết bị hợp lệ.
+Do not replace the occurrence timestamp with the log shipping retry timestamp. When reconstructing a timeline, consider clock sources and potential clock skew.
 
-Cần liên kết thêm nguồn xác thực, phiên, trạng thái tài khoản, thay đổi quyền và hành động trên tài nguyên. Không kết luận chỉ từ một địa chỉ IP hoặc một lần đăng nhập thành công.
+Sorting by timestamp across multiple services does not by itself prove causality. Correlation IDs and flow milestones help understand the relationship between IdP events, callbacks, and session creation.
 
-### 8.2. Login success không thay thế audit phân quyền
+### 6.2. Resending does not mean re-logging in
 
-Nếu cần điều tra “ai đã tải báo cáo?”, login success chỉ giúp xác định phiên hoặc danh tính được sử dụng. Cần sự kiện tại bước export hoặc truy cập tài nguyên để chứng minh hành động cụ thể.
+A pipeline may send an event multiple times when uncertain whether the collector received the prior copy. Keep the same identifier for the same event during retries.
 
-Tương tự, muốn biết ai cấp quyền quản trị phải xem thay đổi role hoặc grant, không suy ra từ việc một quản trị viên đăng nhập gần thời điểm đó.
+Deduplication can be performed on the pair of emitter source and event ID. Do not deduplicate solely by principal and timestamp because a user can perform two valid logins close together.
 
-Một chuỗi audit có thể gồm:
+Conversely, two genuinely distinct logins require two distinct event IDs, even for the same user, application, and network address.
+
+In SSO, success at the IdP and success at the application are two events with different meanings. Do not drop one event simply because they share a correlation ID.
+
+### 6.3. The client must not self-assert a success event
+
+A browser telemetry endpoint sending "login success" can serve UI observability. It should not be the authoritative audit source for authentication outcomes.
+
+Audit events must originate from the component that executed or verified the corresponding step. Channels receiving events from an IdP or other service must authenticate the source according to the designed mechanism.
+
+Do not use an event received from an unverified source to grant a session or elevate account privileges.
+
+## 7. Protecting log content and access
+
+### 7.1. Do not log secrets
+
+Do not include in login success:
+
+- Passwords or password verification values.
+- OTPs, recovery codes, or OTP generation secrets.
+- Intact access tokens, refresh tokens, or ID tokens.
+- Cookies or session IDs that can be used directly for access.
+- Authorization codes and usable account recovery data.
+- Full requests, responses, or assertions just to "have enough info".
+
+Do not treat an expired token as inherently safe to store. It can still contain personal information or sensitive attributes.
+
+If information from a token or IdP response is needed, select only the verified attributes necessary for audit goals.
+
+### 7.2. Limitations of IP and User-Agent
+
+IP can aid investigations but is not a definitive identifier of a user or device. Multiple people may share an IP; one person may change IPs due to network infrastructure.
+
+If obtaining the source address via a reverse proxy, trust only metadata generated or sanitized by a trusted proxy. Do not accept a raw client-sent header and interpret it as a verified network address.
+
+User-Agent is input data that can be spoofed. Log it in a structured way, enforce length limits, and handle it safely when rendering.
+
+### 7.3. Avoid log injection and cross-tenant leakage
+
+Prefer structured serializers and schemas over arbitrary string concatenation from usernames, User-Agents, or request parameters.
+
+Newlines or special content sent by the client must not forge a fake audit record or inject active content into the log viewer UI.
+
+Audit viewing permissions must also be partitioned. An administrator of tenant A must not read private login history of tenant B simply by changing a filter in the log search API.
+
+Queries, exports, and log copies used for support must all preserve corresponding permission boundaries.
+
+## 8. Using login success in monitoring and investigation
+
+### 8.1. A successful login may still warrant investigation
+
+Example event sequence:
+
+```text
+08:00  Account recovery completed.
+08:02  New authentication method registered.
+08:04  Login succeeded from an unusual context.
+08:06  Sensitive data export requested.
+```
+
+This sequence may warrant review under policy, but individual events do not by themselves prove account takeover. The user may have legitimately switched devices.
+
+Correlate additional authentication sources, sessions, account state, permission changes, and resource actions. Do not draw conclusions from a single IP address or a single successful login.
+
+### 8.2. Login success does not replace authorization auditing
+
+If investigating "who downloaded the report?", login success only helps identify the session or identity used. Events at the export or resource access step are required to prove the specific action.
+
+Similarly, knowing who granted administrative privileges requires inspecting role or grant changes, not inferring from an administrator logging in around that time.
+
+An audit chain might include:
 
 ```text
 authentication.login_succeeded
@@ -397,51 +397,51 @@ authentication.login_succeeded
   → report.export_completed.
 ```
 
-Các tên trên minh họa cách tách ý nghĩa. Hệ thống phải xác định nguồn phát và kết quả thực tế của từng mốc.
+These names illustrate separating meaning. The system must determine the emitting source and actual outcome of each milestone.
 
-### 8.3. Đếm đúng loại sự kiện
+### 8.3. Count the right event types
 
-Không đếm mỗi request API có token hợp lệ thành một lần đăng nhập. Cũng không gộp làm mới token, tái xác thực cho hành động nhạy cảm và đăng nhập mới vào cùng một số mà không phân loại.
+Do not count every API request carrying a valid token as a login. Also do not lump token refreshes, re-authentication for sensitive actions, and new logins into a single number without classification.
 
-Khi đo tỉ lệ đăng nhập thành công, cần định nghĩa mẫu số: số luồng bắt đầu, số lần hoàn tất xác thực hay số phiên được tạo. Một luồng có nhiều factor và nhiều HTTP request không nên bị diễn giải thành nhiều lần đăng nhập độc lập nếu sản phẩm không định nghĩa như vậy.
+When measuring login success rate, define the denominator: flows started, authentications completed, or sessions created. A single flow with multiple factors and multiple HTTP requests should not be interpreted as multiple independent logins unless the product defines it that way.
 
-Khi tổng hợp nhiều nguồn, tránh đếm một lần ở IdP và một lần ở ứng dụng thành hai người dùng vừa đăng nhập ứng dụng.
+When aggregating across multiple sources, avoid counting once at the IdP and once at the application as two users logging into the application.
 
-### 8.4. Quyền xem và thời gian lưu phục vụ mục đích rõ ràng
+### 8.4. Clear purpose for viewing permissions and retention
 
-Audit cần đủ lâu để phục vụ mục tiêu vận hành và điều tra đã xác định, đồng thời tránh lưu dữ liệu không cần thiết vô thời hạn.
+Audits must be retained long enough to serve defined operational and investigative goals while avoiding keeping unnecessary data indefinitely.
 
-Nên có chính sách về:
+Policies should cover:
 
-- Loại dữ liệu được giữ và mức chi tiết.
-- Ai được xem, tìm kiếm và export.
-- Bảo vệ tính toàn vẹn và hạn chế sửa hoặc xóa trái phép.
-- Theo dõi việc truy cập chính kho audit.
-- Khả năng tìm kiếm các bản ghi đã lưu trữ.
-- Hành vi khi pipeline có dấu hiệu mất dữ liệu.
+- Types of data retained and level of detail.
+- Who is allowed to view, search, and export.
+- Integrity protection and restricting unauthorized modification or deletion.
+- Tracking access to the audit store itself.
+- Searchability of archived records.
+- Behavior when the pipeline shows signs of data loss.
 
-Không mặc định log bất biến là log có nội dung chính xác. Nếu nguồn phát sai mốc hoặc sai principal, việc chống sửa log chỉ bảo vệ một bản ghi đã sai từ đầu.
+Do not assume immutable logs mean accurate log content. If the emitter logs the wrong milestone or wrong principal, tamper resistance only protects a record that was wrong from the start.
 
-## 9. Các tình huống kiểm tra cần có
+## 9. Required test scenarios
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Expected outcome |
 | --- | --- |
-| Mật khẩu đúng nhưng MFA bắt buộc chưa hoàn tất | Không phát login success cuối luồng |
-| MFA hoàn tất và toàn bộ điều kiện đăng nhập đạt | Phát đúng sự kiện tại mốc đã định |
-| Phản hồi SSO chưa vượt kiểm tra của ứng dụng | Không ghi nhận ứng dụng đã chấp nhận danh tính |
-| IdP đăng nhập thành công nhưng tạo phiên ứng dụng thất bại | Không khai phiên ứng dụng đã được tạo thành công |
-| Đăng nhập hợp lệ nhưng truy cập tenant hoặc tài nguyên bị cấm | Phân biệt kết quả xác thực và phân quyền |
-| Client khai tên principal khác danh tính đã xác thực | Actor lấy từ kết quả xác minh của máy chủ |
-| Người dùng chưa chọn tenant | Không tự gán tenant chưa được xác lập |
-| Refresh token được dùng thành công | Ghi loại sự kiện phù hợp, không mặc định là đăng nhập mới |
-| Collector tạm gián đoạn | Sự kiện được bảo đảm và xử lý theo mức bền vững đã cam kết |
-| Retry gửi cùng một event | Không bị đếm thành nhiều lần đăng nhập mới |
-| Hai luồng đăng nhập thật sự khác nhau của cùng người dùng | Không bị loại trùng nhầm |
-| Audit bền vững là điều kiện bắt buộc nhưng không ghi được | Luồng thực thi đúng policy hoàn tất và phục hồi đã thiết kế |
-| Mất mạng sau khi server đã tạo phiên | Bản ghi mô tả đúng kết quả phía server, không suy đoán client đã nhận |
-| User-Agent hoặc tên nhập có ký tự đặc biệt | Không tạo log giả hoặc nội dung không an toàn khi hiển thị |
-| Ghi log ở nhánh lỗi, debug hoặc trace | Không lộ token, cookie, mật khẩu hoặc mã xác thực |
-| Quản trị viên A truy vấn log tenant B | Bị chặn theo quyền xem audit |
-| Pipeline nhận log trễ | Giữ thời điểm xảy ra và thời điểm tiếp nhận riêng biệt |
+| Password correct but mandatory MFA not yet completed | Do not emit end-of-flow login success |
+| MFA completed and all login conditions satisfied | Emit the proper event at the defined milestone |
+| SSO response fails application validation | Do not record that the application accepted the identity |
+| IdP login succeeds but application session creation fails | Do not report that the application session was created successfully |
+| Valid login but tenant or resource access is forbidden | Distinguish authentication outcome from authorization outcome |
+| Client claims a principal name different from the authenticated identity | Actor is taken from the server's verification result |
+| User has not yet selected a tenant | Do not automatically assign an unestablished tenant |
+| Refresh token used successfully | Log the appropriate event type, do not default to a new login |
+| Collector temporarily disrupted | Events are assured and handled per the committed durability level |
+| Retry shipping the same event | Not counted as multiple new logins |
+| Two genuinely distinct login flows by the same user | Not erroneously deduplicated |
+| Durable audit is mandatory but cannot be written | Flow executes the designed completion and recovery policy |
+| Network drops after server created the session | Record accurately describes the server-side result without assuming client receipt |
+| User-Agent or entered name contains special characters | No forged logs or unsafe content when rendered |
+| Logging on error, debug, or trace branches | No leakage of tokens, cookies, passwords, or verification codes |
+| Admin A queries tenant B logs | Blocked by audit viewing permissions |
+| Pipeline receives logs with delay | Keep occurrence time and ingestion time separate |
 
-Một login success có giá trị audit khi được phát từ đúng điểm xác minh, gắn với đúng principal và mô tả đúng phạm vi thành công. Chất lượng của nó phụ thuộc đồng thời vào ngữ nghĩa sự kiện, tính bền vững của đường ghi log và việc bảo vệ dữ liệu nhạy cảm trong suốt quá trình thu thập, lưu và sử dụng.
+A login success has audit value when emitted from the right verification point, bound to the right principal, and describing the right scope of success. Its quality depends simultaneously on event semantics, durability of the logging path, and protection of sensitive data throughout collection, storage, and use.

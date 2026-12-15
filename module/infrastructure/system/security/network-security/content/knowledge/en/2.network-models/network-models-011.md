@@ -1,118 +1,118 @@
-# Điểm giao nhau của các trust zone
+# Intersections of trust zones
 
-Trong một hệ thống mạng, máy chủ công khai, ứng dụng nội bộ, cơ sở dữ liệu và hệ thống quản trị thường không có cùng mức độ tin cậy. Chúng được đặt trong những **trust zone** (vùng tin cậy) khác nhau để giới hạn ai có thể kết nối tới tài nguyên nào. Tuy nhiên, hệ thống chỉ hoạt động khi một số luồng dữ liệu được phép đi từ vùng này sang vùng khác. Những nơi các luồng đó gặp ranh giới tin cậy chính là **điểm giao nhau của các trust zone**.
+In a network system, public servers, internal applications, databases, and management systems rarely share the same trust level. They are placed in different **trust zones** to restrict who can connect to which resources. However, a system functions only when certain data flows are permitted from one zone to another. The places where those flows meet a trust boundary are **trust-zone intersections**.
 
-Đây là chủ đề cốt lõi của mô hình bảo mật mạng: phân đoạn mạng, firewall, VPN, kiểm soát truy cập, giám sát lưu lượng và phòng vệ nhiều lớp đều cần xác định đúng những điểm giao nhau này. Thiết kế tốt giúp các dịch vụ trao đổi dữ liệu cần thiết nhưng hạn chế khả năng kẻ tấn công di chuyển ngang khi một vùng bị xâm nhập.
+This is a core topic of network security modeling: segmentation, firewalls, VPNs, access controls, traffic monitoring, and defense in depth all depend on accurately identifying these intersections. Good design lets services exchange required data while limiting an attacker's ability to move laterally if one zone is compromised.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt trust zone, ranh giới tin cậy và điểm giao nhau giữa các vùng.
-- Nhận diện những điểm giao nhau trong hệ thống nhiều tầng, mạng nội bộ, kết nối đối tác và môi trường đám mây.
-- Mô tả một luồng kết nối đi qua các ranh giới và xác định nơi phải thực thi chính sách bảo mật.
-- Xây dựng ma trận truy cập tối thiểu cho các vùng mạng, bao gồm cả trường hợp cần từ chối.
-- Phân tích nguy cơ khi một thiết bị hoặc dịch vụ kết nối với nhiều vùng tin cậy.
-- Đề xuất cách kiểm thử và giám sát để phát hiện đường đi vượt qua ranh giới không được phép.
+- Distinguish trust zones, trust boundaries, and intersections between zones.
+- Identify intersections across multi-tier systems, internal networks, partner interconnects, and cloud environments.
+- Trace a connection flow across boundaries and determine where security policies must be enforced.
+- Build a least-privilege access matrix across network zones, including flows that must be denied.
+- Analyze risks when a device or service connects to multiple trust zones.
+- Propose tests and monitoring to detect paths crossing boundaries without authorization.
 
-## 2. Trust zone, ranh giới và điểm giao nhau là gì?
+## 2. What are trust zones, boundaries, and intersections?
 
 ### 2.1. Trust zone
 
-**Trust zone** là tập hợp tài nguyên được quản lý theo các giả định tin cậy và yêu cầu bảo vệ tương đối giống nhau. Việc chia vùng có thể dựa trên độ nhạy cảm của dữ liệu, vai trò hệ thống, đối tượng được truy cập hoặc mức độ phơi lộ trước Internet.
+A **trust zone** is a collection of resources managed under roughly uniform trust assumptions and protection requirements. Zoning may reflect data sensitivity, system role, intended callers, or exposure to the Internet.
 
-Ví dụ, một doanh nghiệp có thể xác định:
+For example, an enterprise may define:
 
-| Trust zone | Tài nguyên điển hình | Đặc điểm bảo mật |
+| Trust zone | Typical resources | Security characteristics |
 | --- | --- | --- |
-| Internet / Untrusted | Người dùng bên ngoài, mạng không do doanh nghiệp quản lý | Không mặc định tin cậy nguồn kết nối |
-| DMZ (vùng đệm) | Reverse proxy, web gateway, dịch vụ công khai | Tiếp nhận kết nối ngoài, giới hạn quyền vào mạng trong |
-| Application zone | API, dịch vụ xử lý nghiệp vụ | Chỉ nhận kết nối từ các thành phần được chỉ định |
-| Data zone | Cơ sở dữ liệu, kho dữ liệu nhạy cảm | Giới hạn chặt chẽ nguồn, cổng và danh tính truy cập |
-| Management zone | Bastion, hệ thống quản trị, công cụ vận hành | Truy cập đặc quyền, yêu cầu xác thực mạnh và ghi nhận hoạt động |
+| Internet / Untrusted | External users, unmanaged networks | Never trust connection sources by default |
+| DMZ (buffer zone) | Reverse proxies, web gateways, public services | Accepts external connections; restricted access into internal networks |
+| Application zone | APIs, business-logic services | Accepts connections only from designated components |
+| Data zone | Databases, sensitive data stores | Tightly restricts sources, ports, and access identities |
+| Management zone | Bastions, admin systems, operations tools | Privileged access requiring strong auth and activity logging |
 
-Trust zone là **khái niệm chính sách**, không nhất thiết tương ứng một-một với VLAN, subnet hay thiết bị vật lý. Một subnet có thể được chia nhỏ bằng chính sách trên máy chủ hoặc workload; ngược lại, nhiều subnet có thể cùng thuộc một vùng nếu thực sự áp dụng chung các yêu cầu bảo vệ. Tên vùng như “nội bộ” cũng không đủ để chứng minh mọi thiết bị trong đó an toàn.
+A trust zone is a **policy concept**, not strictly a 1-to-1 match with a VLAN, subnet, or physical appliance. One subnet can be subdivided via host or workload policies; conversely, several subnets may belong to one zone if they genuinely share protection requirements. A zone label like "internal" never proves every host inside is safe.
 
-### 2.2. Ranh giới tin cậy
+### 2.2. Trust boundary
 
-**Ranh giới tin cậy** (*trust boundary*) là nơi kết nối hoặc yêu cầu chuyển từ phạm vi áp dụng một bộ giả định/chính sách sang phạm vi khác. Tại đây cần đưa ra quyết định truy cập dựa trên nguồn, đích, dịch vụ, danh tính, trạng thái thiết bị hoặc các điều kiện thích hợp.
+A **trust boundary** is where a connection or request crosses from the scope of one set of assumptions/policies into another. At this point, an access decision must evaluate source, destination, service, identity, device posture, or other appropriate conditions.
 
-Chẳng hạn, yêu cầu từ reverse proxy trong DMZ đi đến API trong application zone phải được xét lại theo chính sách của application zone, dù reverse proxy đã nhận yêu cầu từ Internet một cách hợp lệ. Một lần đi qua firewall không tạo ra quyền truy cập mặc định tới tất cả các vùng phía sau.
+For instance, a request moving from a reverse proxy in the DMZ to an API in the application zone must be re-evaluated under the application zone's policy, even though the reverse proxy legitimately received the request from the Internet. Passing one firewall once does not grant implicit access to all downstream zones.
 
-### 2.3. Điểm giao nhau
+### 2.3. Zone intersection
 
-**Điểm giao nhau của các trust zone** là nơi các vùng có quan hệ trao đổi lưu lượng, phụ thuộc dịch vụ hoặc dùng chung một thành phần kết nối. Trong thiết kế mạng, thường gặp hai tình huống:
+A **trust-zone intersection** is where zones exchange traffic, share service dependencies, or connect through a shared component. Two situations commonly arise in network design:
 
-1. **Luồng đi qua ranh giới:** dữ liệu từ vùng A đến vùng B thông qua firewall, gateway, proxy, API gateway, VPN gateway, service mesh hoặc một điểm thực thi chính sách khác.
-2. **Thành phần tham gia nhiều vùng:** một bastion, máy chủ có nhiều card mạng, dịch vụ DNS dùng chung hoặc thành phần kết nối giữa hệ thống tại chỗ và đám mây có đường liên lạc với các vùng khác nhau.
+1. **Flows crossing a boundary:** data travels from zone A to zone B through a firewall, gateway, proxy, API gateway, VPN gateway, service mesh, or another policy enforcement point.
+2. **Components spanning multiple zones:** a bastion, multi-homed server, shared DNS service, or hybrid link bridging on-premises and cloud communicates with multiple zones.
 
-Điểm giao nhau **không đồng nghĩa với việc hợp nhất mức độ tin cậy**. Một dịch vụ được phép trao đổi với hai vùng không có nghĩa hai vùng đó được phép tự do trao đổi trực tiếp với nhau. Trong trường hợp thành phần kết nối nhiều vùng, phải xác định rõ nó được chuyển tiếp những loại lưu lượng nào và ai có quyền sử dụng nó.
+An intersection **does not mean merging trust levels**. A service permitted to talk to two zones does not imply those two zones may communicate directly with each other. Whenever a component connects multiple zones, explicitly define which traffic it may forward and who may use it.
 
-> **Nguyên tắc trọng tâm:** Mỗi lần vượt qua một ranh giới tin cậy là một quyết định truy cập riêng. Quyền từ A đến B và từ B đến C không tự tạo thành quyền từ A đến C.
+> **Core principle:** Every crossing of a trust boundary is a separate access decision. Permission from A to B and from B to C does not automatically grant permission from A to C.
 
-## 3. Minh họa: hệ thống web nhiều tầng
+## 3. Illustration: multi-tier web system
 
-Xét một hệ thống có giao diện công khai, API nghiệp vụ, cơ sở dữ liệu và đường quản trị riêng.
+Consider a system with a public interface, business API, database, and dedicated management path.
 
 ```mermaid
 flowchart LR
-    I["Internet / Người dùng ngoài"] -->|HTTPS 443| E{"Cổng vào / WAF"}
+    I["Internet / External users"] -->|HTTPS 443| E{"Entry point / WAF"}
     E --> P["DMZ: Reverse proxy"]
-    P -->|HTTPS 8443| F1{"Chính sách DMZ → App"}
+    P -->|HTTPS 8443| F1{"DMZ → App policy"}
     F1 --> A["Application zone: API"]
-    A -->|TCP 5432| F2{"Chính sách App → Data"}
+    A -->|TCP 5432| F2{"App → Data policy"}
     F2 --> D[("Data zone: PostgreSQL")]
-    M["Management zone: Bastion"] -->|SSH 22 có kiểm soát| F3{"Chính sách quản trị"}
+    M["Management zone: Bastion"] -->|Controlled SSH 22| F3{"Admin policy"}
     F3 --> A
 ```
 
-Trong sơ đồ này, mỗi hình thoi đại diện cho **điểm kiểm soát chính sách logic**. Ngoài thực tế, chúng có thể là firewall vật lý, firewall ảo, security group, ACL, host firewall hay một tổ hợp nhiều lớp. Không nhất thiết phải có một thiết bị độc lập ở từng hình thoi.
+In this diagram, each diamond represents a **logical policy enforcement point**. In practice, these may be physical firewalls, virtual firewalls, security groups, ACLs, host firewalls, or a multi-layer combination. A separate appliance at every diamond is not required.
 
-Một yêu cầu hợp lệ diễn ra như sau:
+A legitimate request proceeds as follows:
 
-1. Người dùng bên ngoài truy cập HTTPS đến điểm vào công khai. Gateway chỉ chấp nhận dịch vụ cần công bố và áp dụng các kiểm soát phù hợp, chẳng hạn giới hạn tốc độ và kiểm tra yêu cầu web.
-2. Reverse proxy trong DMZ chuyển yêu cầu tới API qua cổng dịch vụ được phép. Tại ranh giới DMZ → Application, hệ thống chỉ cho phép đúng nguồn proxy gọi đúng API; có thể dùng TLS hai chiều (*mTLS*) để xác thực hai dịch vụ.
-3. API xử lý nghiệp vụ và truy cập cơ sở dữ liệu qua kết nối được phép từ application zone đến data zone. Tài khoản cơ sở dữ liệu chỉ được cấp quyền cần thiết cho nghiệp vụ.
-4. Phản hồi đi ngược qua các phiên kết nối hợp lệ. Với firewall theo dõi trạng thái (*stateful firewall*), lưu lượng phản hồi của phiên đã thiết lập có thể được cho phép mà không cần mở quyền khởi tạo kết nối mới theo chiều ngược lại.
-5. Quản trị viên truy cập hệ thống qua bastion và cơ chế kiểm soát danh tính riêng. Đường quản trị không được suy ra từ quyền sử dụng API của người dùng công khai.
+1. External users connect over HTTPS to the public entry point. The gateway accepts only published services and applies controls such as rate limiting and web request inspection.
+2. The DMZ reverse proxy forwards requests to the API over the permitted service port. At the DMZ → Application boundary, only the designated proxy may call the designated API; mutual TLS (*mTLS*) can authenticate both services.
+3. The API executes business logic and queries the database over an allowed connection from the application zone to the data zone. The database account holds only permissions needed for business operations.
+4. Responses return over established sessions. With a *stateful firewall*, return traffic for an established connection can be permitted without opening new inbound initiation rules in the reverse direction.
+5. Administrators reach systems via the bastion and dedicated identity controls. Administrative access never derives from public user API permissions.
 
-Nếu reverse proxy bị chiếm quyền, kẻ tấn công **không nên** có thể kết nối trực tiếp tới PostgreSQL. Phân đoạn mạng phải chặn đường DMZ → Data; đồng thời ứng dụng và cơ sở dữ liệu vẫn phải kiểm tra yêu cầu vì kẻ tấn công có thể cố lợi dụng chính luồng DMZ → Application hợp lệ.
+If the reverse proxy is compromised, an attacker **must not** be able to connect directly to PostgreSQL. Network segmentation must block DMZ → Data; meanwhile, the application and database must still validate requests because an attacker may try abusing the permitted DMZ → Application flow itself.
 
-## 4. Thiết kế chính sách tại điểm giao nhau
+## 4. Designing policy at intersections
 
-### 4.1. Xác định luồng, không chỉ tên vùng
+### 4.1. Define flows, not just zone names
 
-Chính sách “DMZ được vào mạng nội bộ” quá rộng vì không nói rõ máy nào, dịch vụ nào và lý do nghiệp vụ. Thay vào đó, nên xác định ít nhất: **nguồn, đích, chiều khởi tạo, giao thức/cổng, mục đích, điều kiện bổ sung và hành động**.
+A policy stating "DMZ may access internal network" is too broad because it omits which hosts, which services, and what business justification. Instead, specify at least: **source, destination, initiation direction, protocol/port, purpose, extra conditions, and action**.
 
-Giả sử các vùng ví dụ được đánh địa chỉ như sau:
+Assume the example zones are addressed as follows:
 
-| Vùng | Dải địa chỉ minh họa | Thành phần |
+| Zone | Illustrative range | Component |
 | --- | --- | --- |
 | DMZ | `172.16.10.0/24` | Reverse proxy `172.16.10.10` |
 | Application | `10.20.20.0/24` | API `10.20.20.15` |
 | Data | `10.20.30.0/24` | PostgreSQL `10.20.30.5` |
 | Management | `10.20.99.0/24` | Bastion `10.20.99.10` |
 
-Các dải trên chỉ phục vụ bài học; khi triển khai cần dùng đúng kế hoạch địa chỉ và danh tính dịch vụ của hệ thống thực tế.
+These ranges are for study only; production deployments must use the real address plan and service identities.
 
-### 4.2. Ma trận luồng truy cập
+### 4.2. Access flow matrix
 
-| Nguồn khởi tạo | Đích | Dịch vụ | Quyết định | Lý do |
+| Initiating source | Destination | Service | Decision | Justification |
 | --- | --- | --- | --- | --- |
-| Internet | Reverse proxy DMZ | TCP 443 | Cho phép | Công bố HTTPS cho người dùng |
-| Reverse proxy DMZ | API | TCP 8443 | Cho phép có điều kiện | Chỉ proxy được gọi API đã chỉ định; kiểm tra danh tính dịch vụ |
-| API | PostgreSQL | TCP 5432 | Cho phép có điều kiện | Chỉ tài khoản ứng dụng và tác vụ được cấp quyền |
-| Bastion quản trị | Máy chủ API | TCP 22 | Cho phép có điều kiện | Chỉ phiên quản trị được phê duyệt, xác thực mạnh, ghi log |
-| Internet | PostgreSQL | Mọi dịch vụ | Từ chối | Cơ sở dữ liệu không công khai |
-| Reverse proxy DMZ | PostgreSQL | Mọi dịch vụ | Từ chối | Ngăn bỏ qua tầng API |
-| DMZ | Management zone | Mọi dịch vụ không được khai báo | Từ chối | Không cho đi từ vùng phơi lộ vào hệ quản trị |
-| Các cặp nguồn–đích khác | Bất kỳ | Bất kỳ | Từ chối mặc định | Chỉ mở các luồng có nhu cầu đã xác minh |
+| Internet | DMZ reverse proxy | TCP 443 | Allow | Expose HTTPS to users |
+| DMZ reverse proxy | API | TCP 8443 | Conditional allow | Only proxy may call designated API; verify service identity |
+| API | PostgreSQL | TCP 5432 | Conditional allow | Only authorized app account and operations |
+| Admin bastion | API host | TCP 22 | Conditional allow | Approved admin sessions only, strong auth, logged |
+| Internet | PostgreSQL | Any service | Deny | Database is not public |
+| DMZ reverse proxy | PostgreSQL | Any service | Deny | Prevent bypassing the API tier |
+| DMZ | Management zone | Any undeclared service | Deny | Block paths from exposed zone into management |
+| Other source–destination pairs | Any | Any | Default deny | Open only verified business flows |
 
-Các dòng “cho phép có điều kiện” đòi hỏi **nhiều tầng kiểm soát**: firewall xử lý kết nối mạng; xác thực ứng dụng hoặc mTLS kiểm tra danh tính; phân quyền trong API và cơ sở dữ liệu giới hạn thao tác. Firewall mở `TCP 8443` không tự thực hiện kiểm tra người dùng hoặc phân quyền nghiệp vụ.
+"Conditional allow" rows require **multiple control layers**: the firewall governs network connectivity; app auth or mTLS verifies identity; API and database authorization restrict operations. Opening `TCP 8443` on a firewall does not authenticate users or enforce business permissions.
 
-### 4.3. Biểu diễn chính sách minh họa
+### 4.3. Illustrative policy representation
 
-Đoạn YAML sau là **mô hình mô tả chính sách**, không phải cấu hình có thể nạp trực tiếp cho một sản phẩm firewall cụ thể:
+The YAML below is a **descriptive policy model**, not configuration syntax to load directly into a specific firewall product:
 
 ```yaml
 defaultAction: deny
@@ -145,115 +145,115 @@ rules:
     applicationControls: [strong-admin-authentication, session-audit]
 ```
 
-Khi chuyển mô hình này thành cấu hình vận hành, cần ánh xạ `source` và `destination` sang đối tượng thật, bảo đảm điểm thực thi nằm trên tuyến lưu lượng, làm rõ cách xử lý kết nối phản hồi và kiểm tra chính sách ở cả hai chiều phù hợp với từng công nghệ.
+When translating this model into operational config, map `source` and `destination` to real objects, ensure enforcement sits on the traffic path, clarify return-connection handling, and verify rules in both directions according to the technology used.
 
-## 5. Những dạng điểm giao nhau thường gặp
+## 5. Common intersection patterns
 
-### 5.1. Internet – DMZ – mạng ứng dụng
+### 5.1. Internet – DMZ – application network
 
-Đây là mô hình điển hình của lưu lượng **north–south** (giữa môi trường ngoài và hệ thống nội bộ). Điểm giao nhau thường là edge firewall, WAF, reverse proxy hoặc load balancer. Một thành phần công khai chỉ nên nhìn thấy các dịch vụ nội bộ thực sự cần thiết. Không nên dùng quy tắc “allow all” từ toàn bộ DMZ vào application zone vì một máy DMZ bị xâm nhập có thể trở thành bàn đạp tấn công.
+This is the classic **north–south** pattern (between external environments and internal systems). Intersections are typically edge firewalls, WAFs, reverse proxies, or load balancers. Public components should see only the internal services strictly needed. Never use an "allow all" rule from the entire DMZ to the application zone, because one compromised DMZ host becomes an attack pivot.
 
-### 5.2. Giữa các vùng nội bộ
+### 5.2. Between internal zones
 
-Các kết nối giữa application zone, data zone, dịch vụ danh tính và hệ thống giám sát thường được xem là **east–west**. Chúng có thể không đi qua firewall biên Internet nhưng vẫn cần phân đoạn. Ví dụ, một dịch vụ phân tích chỉ đọc dữ liệu đã tổng hợp không nên có đường mạng hoặc tài khoản cho phép ghi trực tiếp vào cơ sở dữ liệu giao dịch.
+Connections across the application zone, data zone, identity services, and monitoring systems are generally viewed as **east–west**. They may never cross the Internet perimeter firewall yet still demand segmentation. For instance, an analytics service reading aggregated data should not have a network path or credentials permitting direct writes to the transactional database.
 
-### 5.3. VPN của nhân viên hoặc đối tác
+### 5.3. Employee or partner VPNs
 
-VPN tạo kênh truyền được bảo vệ, nhưng **không biến thiết bị từ xa thành thiết bị được tin cậy hoàn toàn**. Điểm kết thúc VPN là nơi lưu lượng từ mạng bên ngoài gặp chính sách truy cập tài nguyên nội bộ. Nên phân quyền theo nhóm người dùng, trạng thái thiết bị và hệ thống đích; tài khoản đối tác chỉ nên truy cập đúng dịch vụ phục vụ hợp đồng. Cần kiểm tra cả tuyến mạng và cơ chế xác thực ứng dụng ở phía sau VPN.
+A VPN builds a protected transport channel, yet **does not make a remote device fully trustworthy**. The VPN termination point is where external traffic meets internal access policies. Authorize by user group, device posture, and target system; partner accounts should reach only the exact contracted services. Verify both network routes and application authentication behind the VPN.
 
-### 5.4. Hệ thống tại chỗ – đám mây – nhiều VPC/VNet
+### 5.4. On-premises – cloud – multiple VPCs/VNets
 
-VPN site-to-site, đường kết nối riêng, cloud transit gateway, peering và các hub định tuyến có thể nối nhiều vùng. Việc **có tuyến đường** không đồng nghĩa **được phép truy cập**: route table xác định khả năng chuyển tiếp; firewall, security group, network ACL và các điểm kiểm soát khác quyết định luồng nào được thông qua. Phải hiểu cơ chế thực tế của từng nền tảng để tránh một kết nối trung tâm vô tình mở quyền từ mạng đối tác sang vùng dữ liệu nhạy cảm.
+Site-to-site VPNs, dedicated circuits, cloud transit gateways, peering, and routing hubs can join many zones. Having a **route** does not mean having **access permission**: route tables govern forwarding reachability, while firewalls, security groups, network ACLs, and control points decide which flows pass. Understand each platform's mechanics so a central hub does not inadvertently expose sensitive data zones to a partner network.
 
-### 5.5. Dịch vụ chung và máy chủ nối nhiều vùng
+### 5.5. Shared services and multi-homed hosts
 
-DNS, hệ thống định danh, logging, giám sát và bastion có thể phục vụ nhiều zone. Đây là những tài nguyên có **mức ảnh hưởng lan rộng** nếu bị xâm nhập. Cần bảo vệ đặc biệt tài khoản và giao diện quản trị, giới hạn nguồn kết nối, tách quyền vận hành và không cho máy chủ trở thành router trung gian ngoài thiết kế.
+DNS, identity providers, logging, monitoring, and bastions often serve multiple zones. These are **high-blast-radius** assets if compromised. Harden admin accounts and UIs, restrict source connections, separate operational privileges, and prevent servers from acting as unintended transit routers.
 
-Ví dụ, một máy có hai giao diện mạng kết nối DMZ và data zone có nguy cơ tạo đường đi bỏ qua firewall phân đoạn nếu được bật chuyển tiếp gói hoặc chạy proxy tự do. Giải pháp là loại bỏ kết nối trực tiếp không cần thiết; nếu bắt buộc phải dùng, cần giới hạn dịch vụ chuyển tiếp, kiểm soát cả hai giao diện, phân quyền tiến trình và ghi nhận đầy đủ các luồng.
+For example, a host with two NICs attached to the DMZ and data zone risks creating a firewall-bypass path if IP forwarding is enabled or an unrestricted proxy runs on it. Eliminate unnecessary dual-homing; if unavoidable, restrict forwarding services, harden both interfaces, isolate processes, and log all flows thoroughly.
 
-## 6. Rủi ro tại điểm giao nhau và cách giảm thiểu
+## 6. Risks at intersections and mitigations
 
-| Rủi ro | Tình huống | Biện pháp bảo vệ |
+| Risk | Scenario | Safeguards |
 | --- | --- | --- |
-| Tin cậy bắc cầu | Đối tác vào được bastion rồi mặc nhiên vào mọi subnet | Chính sách riêng cho từng đích và mỗi bước chuyển vùng; quyền tạm thời theo nhu cầu |
-| Quy tắc quá rộng | `DMZ → Internal: any/any` | Danh sách cho phép theo workload, cổng và mục đích; mặc định từ chối |
-| Bỏ qua điểm kiểm soát | Máy hai NIC, route phụ hoặc tunnel lạ nối hai zone | Kiểm kê đường đi, kiểm tra routing và host firewall, cấm chuyển tiếp trái phép |
-| Chồng lấn địa chỉ / NAT | Hai mạng dùng cùng CIDR, log chỉ thấy IP sau NAT | Thiết kế định tuyến rõ ràng, nhận diện trước/sau NAT, bổ sung định danh người dùng và dịch vụ |
-| Dịch vụ dùng chung bị chiếm quyền | DNS, bastion hoặc tài khoản quản trị phục vụ nhiều zone | Tách đặc quyền, MFA, hardening, vá lỗi, giám sát phiên và dự phòng phù hợp |
-| Lưu lượng mã hóa khó quan sát | Kết nối HTTPS hợp lệ được dùng để gửi yêu cầu độc hại | Kiểm soát danh tính, hành vi API, metadata luồng và log ứng dụng; giải mã kiểm tra ở vị trí phù hợp nếu được phép |
-| Thay đổi cấu hình ngoài quy trình | Quy tắc tạm thời mở quá rộng nhưng không được thu hồi | Quản lý thay đổi, thời hạn ngoại lệ, rà soát định kỳ và phát hiện sai lệch cấu hình |
-| Điểm giao nhau bị quá tải hoặc lỗi | Firewall/gateway tập trung ngừng hoạt động | Dự phòng và kiểm thử khả năng chịu lỗi; xác định hành vi khi mất kết nối với hệ thống chính sách |
+| Transitive trust | Partner reaches bastion and implicitly accesses every subnet | Per-target policies at each zone crossing; time-bound least privilege |
+| Overly broad rules | `DMZ → Internal: any/any` | Allowlist by workload, port, and purpose; default deny |
+| Control-point bypass | Dual-homed host, side route, or rogue tunnel bridging two zones | Inventory paths, audit routing and host firewalls, disable unauthorized forwarding |
+| Overlapping CIDRs / NAT | Two networks share CIDRs; logs show only post-NAT IPs | Clear routing design, pre/post-NAT correlation, add user and service identity |
+| Compromised shared service | DNS, bastion, or admin account serving multiple zones | Separate privileges, MFA, hardening, patching, session monitoring, redundancy |
+| Encrypted traffic opacity | Legitimate HTTPS connection carries malicious requests | Verify identity, API behavior, flow metadata, app logs; authorized inspection where permitted |
+| Out-of-process config drift | Overly permissive temporary rule never revoked | Change control, exception expiry, periodic reviews, drift detection |
+| Intersection overload or outage | Central firewall/gateway goes down | Redundancy and failover tests; define behavior when policy systems are unreachable |
 
-Phân đoạn mạng làm giảm **phạm vi ảnh hưởng** (*blast radius*), nhưng không thể thay thế xác thực, phân quyền, bảo vệ dữ liệu, cập nhật bản vá hay giám sát xâm nhập. Kẻ tấn công vẫn có thể lợi dụng luồng được phép, ví dụ gửi yêu cầu độc hại tới API từ một proxy đã bị chiếm quyền.
+Network segmentation shrinks the **blast radius**, yet cannot replace authentication, authorization, data protection, patching, or intrusion monitoring. Attackers can still abuse permitted flows — such as sending malicious requests to an API from a compromised reverse proxy.
 
-## 7. Kết hợp mô hình trust zone với Zero Trust
+## 7. Combining trust zones with Zero Trust
 
-Trong mô hình bảo mật truyền thống, vị trí mạng đôi khi bị sử dụng như dấu hiệu tin cậy chính: “ở trong LAN nên được truy cập”. Cách tiếp cận **Zero Trust** yêu cầu không cấp quyền chỉ vì một yêu cầu xuất phát từ mạng nội bộ hay qua VPN. Quyết định truy cập phải dựa trên danh tính, quyền đối với tài nguyên, trạng thái thiết bị, rủi ro phiên làm việc và những tín hiệu có thể kiểm chứng.
+In traditional security models, network location was sometimes treated as the primary trust signal: "inside the LAN, therefore allowed." The **Zero Trust** approach requires never granting access solely because a request originates from an internal network or VPN. Access decisions must rely on identity, resource permissions, device posture, session risk, and verifiable signals.
 
-Điều này không khiến trust zone trở nên vô dụng. Hai cách tiếp cận bổ sung cho nhau:
+This does not make trust zones obsolete. The two approaches complement each other:
 
-- **Trust zone và microsegmentation** hạn chế các đường mạng có thể đi được, nhờ đó thu hẹp phạm vi tấn công.
-- **Kiểm soát danh tính và quyền tài nguyên** xác định ai hoặc dịch vụ nào được thực hiện hành động gì, ngay cả khi kết nối mạng đã được phép.
-- **Giám sát liên tục** giúp phát hiện hành vi trái kỳ vọng và điều chỉnh quyền khi rủi ro thay đổi.
+- **Trust zones and microsegmentation** constrain reachable network paths, narrowing the attack surface.
+- **Identity and resource controls** govern who or which service may perform which action, even when network reachability is permitted.
+- **Continuous monitoring** detects behavior deviating from expectations and adjusts access as risk changes.
 
-Ví dụ, API được phép kết nối đến PostgreSQL trên TCP 5432 không có nghĩa mọi tài khoản ứng dụng đều được đọc tất cả bảng. Chính sách mạng, tài khoản cơ sở dữ liệu và quyền SQL là các quyết định độc lập, cùng bảo vệ một điểm giao nhau quan trọng.
+For example, permitting an API to reach PostgreSQL on TCP 5432 does not mean every app account may read all tables. Network policy, database credentials, and SQL permissions are independent decisions jointly protecting a critical intersection.
 
-## 8. Quy trình phân tích và bảo vệ điểm giao nhau
+## 8. Process for analyzing and protecting intersections
 
-Khi thiết kế mới hoặc rà soát một hệ thống, có thể thực hiện tuần tự:
+When designing a new system or reviewing an existing one, work sequentially:
 
-1. **Lập danh mục tài sản và dữ liệu:** xác định dịch vụ công khai, nghiệp vụ, dữ liệu quan trọng, thành phần quản trị và bên thứ ba.
-2. **Vẽ sơ đồ vùng và đường đi:** đánh dấu subnet, workload, gateway, tuyến VPN/đám mây, dịch vụ dùng chung và những đường quản trị. Tìm cả các tuyến phụ, kết nối trực tiếp hoặc máy nhiều giao diện.
-3. **Lập ma trận luồng cần thiết:** ghi rõ nguồn khởi tạo, đích, giao thức/cổng, chủ sở hữu nghiệp vụ và điều kiện truy cập. Các luồng không có lý do rõ ràng phải được xem xét trước khi mở.
-4. **Gắn kiểm soát với từng ranh giới:** bố trí firewall/ACL/security group đúng tuyến, kết hợp xác thực dịch vụ, phân quyền ứng dụng, MFA khi quản trị và mã hóa đường truyền thích hợp.
-5. **Kiểm thử luồng được phép và bị cấm:** kiểm tra cả chiều khởi tạo, đường phản hồi, trường hợp qua NAT và các tuyến dự phòng. Đặc biệt thử các kết nối **DMZ → Data** và **Internet → Data** để chắc chắn chúng bị chặn.
-6. **Ghi log và theo dõi:** thu thập sự kiện allow/deny tại điểm kiểm soát, log xác thực và log ứng dụng; liên kết bằng thời gian, nguồn/đích và định danh dịch vụ để nhận biết các chuỗi kết nối bất thường.
-7. **Rà soát thay đổi:** so sánh cấu hình hiện tại với ma trận được phê duyệt, kiểm tra ngoại lệ hết hạn và cập nhật khi thêm ứng dụng, đối tác hoặc tuyến mới.
+1. **Inventory assets and data:** identify public services, business apps, sensitive data, management components, and third parties.
+2. **Map zones and paths:** mark subnets, workloads, gateways, VPN/cloud paths, shared services, and management channels. Look for side paths, direct links, or multi-homed hosts.
+3. **Build the required flow matrix:** specify initiating source, destination, protocol/port, business owner, and access conditions. Review any flow lacking clear justification before permitting it.
+4. **Bind controls to each boundary:** place firewalls/ACLs/security groups on the path, paired with service auth, application authorization, admin MFA, and appropriate transport encryption.
+5. **Test permitted and prohibited flows:** verify initiation direction, return paths, NAT cases, and failover paths. Specifically test **DMZ → Data** and **Internet → Data** to prove they are blocked.
+6. **Log and monitor:** collect allow/deny events at control points, auth logs, and app logs; correlate by timestamp, source/dest, and service identity to spot unusual chains.
+7. **Review changes:** compare live config against the approved matrix, expire old exceptions, and update whenever adding apps, partners, or paths.
 
-Kết quả mong muốn không chỉ là sơ đồ “có firewall”, mà là **chứng cứ kiểm thử** rằng mọi luồng cần thiết hoạt động và những đường đi không được phép bị ngăn chặn tại đúng ranh giới.
+The goal is not a diagram that merely says "firewall," but **test evidence** proving required flows work and unauthorized paths are stopped at the right boundaries.
 
-### Ví dụ kiểm thử trong môi trường được phép
+### Testing example in an authorized environment
 
-Với hệ thống nhiều tầng ở mục 3, nhóm vận hành có thể tạo bộ kiểm thử sau:
+For the multi-tier system in section 3, operations teams can build this test suite:
 
-| Điểm xuất phát kiểm thử | Đích kiểm thử | Kỳ vọng |
+| Test origin | Test target | Expected outcome |
 | --- | --- | --- |
-| Máy khách ngoài Internet | HTTPS reverse proxy `:443` | Kết nối được, chứng thư TLS hợp lệ |
-| Reverse proxy | API `10.20.20.15:8443` | Chỉ được khi dùng danh tính dịch vụ hợp lệ |
-| Reverse proxy | PostgreSQL `10.20.30.5:5432` | Kết nối bị từ chối hoặc không thể thiết lập |
-| API được cấp quyền | PostgreSQL `10.20.30.5:5432` | Kết nối và thao tác SQL đúng quyền |
-| Máy bất kỳ trong DMZ | Bastion `10.20.99.10:22` | Không được truy cập |
+| External Internet client | HTTPS reverse proxy `:443` | Connects cleanly with valid TLS cert |
+| Reverse proxy | API `10.20.20.15:8443` | Succeeds only with valid service identity |
+| Reverse proxy | PostgreSQL `10.20.30.5:5432` | Connection rejected or unreachable |
+| Authorized API | PostgreSQL `10.20.30.5:5432` | Connects and executes scoped SQL operations |
+| Any DMZ host | Bastion `10.20.99.10:22` | Unreachable |
 
-Chỉ thực hiện các phép thử trên hệ thống được ủy quyền và sử dụng tài khoản kiểm thử có quyền phù hợp. Nếu một phép thử bị cấm vẫn kết nối được, cần kiểm tra tuyến thực tế và các chính sách đang áp dụng, thay vì chỉ nhìn vào một rule firewall dự kiến.
+Execute tests only on authorized systems using properly scoped test accounts. If a prohibited test connects, inspect actual routing and active policies rather than reading only one intended firewall rule.
 
-## 9. Tình huống phân tích: DMZ bị xâm nhập
+## 9. Analysis scenario: DMZ compromised
 
-Giả sử kẻ tấn công đã điều khiển được reverse proxy `172.16.10.10` và muốn lấy dữ liệu từ PostgreSQL `10.20.30.5`.
+Suppose an attacker gains control of reverse proxy `172.16.10.10` and tries to steal data from PostgreSQL `10.20.30.5`.
 
-**Bước 1: Thử truy cập trực tiếp cơ sở dữ liệu.** Kẻ tấn công mở kết nối từ DMZ tới cổng 5432. Chính sách DMZ → Data từ chối, giúp giảm khả năng tiếp cận dữ liệu trực tiếp.
+**Step 1: Attempt direct database access.** The attacker opens a connection from the DMZ to port 5432. The DMZ → Data policy drops it, cutting off direct database access.
 
-**Bước 2: Thử lợi dụng đường hợp lệ.** Reverse proxy vẫn được gọi API `10.20.20.15:8443`. Nếu API có lỗi phân quyền hoặc chấp nhận yêu cầu tùy ý, kẻ tấn công có thể trích xuất dữ liệu thông qua API dù không truy cập được PostgreSQL trực tiếp. Vì vậy phải có mTLS/xác thực dịch vụ, kiểm tra quyền của từng yêu cầu, giới hạn thao tác và theo dõi bất thường.
+**Step 2: Attempt to abuse the permitted path.** The reverse proxy can still call API `10.20.20.15:8443`. If the API lacks proper authorization or accepts arbitrary queries, the attacker could extract data through the API despite having no direct PostgreSQL path. That is why mTLS/service auth, per-request authorization, operation limits, and anomaly monitoring are required.
 
-**Bước 3: Thử mở rộng sang quản trị.** Quy tắc DMZ → Management từ chối việc kết nối thẳng đến bastion. Đồng thời, tài khoản dịch vụ DMZ không được có đặc quyền quản trị API hoặc cơ sở dữ liệu.
+**Step 3: Attempt to pivot to management.** The DMZ → Management rule blocks direct connections to the bastion. In parallel, DMZ service accounts hold zero admin privileges over the API or database.
 
-**Bước 4: Điều tra và cô lập.** Sự kiện chặn kết nối, lưu lượng API bất thường, log truy cập và danh tính dịch vụ giúp xác định phạm vi. Nhóm vận hành có thể cô lập proxy bị ảnh hưởng, thay thông tin xác thực liên quan, khôi phục dịch vụ và kiểm tra các luồng đi qua ranh giới trong thời gian xảy ra sự cố.
+**Step 4: Investigate and contain.** Blocked connection events, abnormal API volume, access logs, and service identities reveal the scope. Operations can isolate the affected proxy, rotate related credentials, restore service, and audit boundary-crossing flows during the incident window.
 
-Bài học của tình huống là: **chặn kết nối trái phép giữa các zone ngăn một con đường tấn công, còn bảo vệ những luồng được phép ngăn con đường tấn công tiếp theo**.
+The lesson of this scenario is: **blocking unauthorized connections between zones stops one attack path, while securing permitted flows stops the next**.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-1. Một máy chủ có hai card mạng, một trong DMZ và một trong data zone. Vì sao đây là điểm giao nhau rủi ro cao, dù đã có firewall giữa hai subnet?
-2. Nếu application zone được phép truy cập data zone, tại sao Internet → application zone không đồng nghĩa Internet → data zone được phép?
-3. Khi một đối tác kết nối qua VPN, bạn cần tối thiểu những thông tin nào để quyết định quyền truy cập vào một API nội bộ?
-4. Tại sao quy tắc firewall cho phép TCP 443 không thể thay thế xác thực và phân quyền của API?
-5. Trong sơ đồ ở mục 3, bạn sẽ đặt kiểm thử âm tính (*negative test*) nào để xác nhận dữ liệu không bị truy cập trực tiếp từ DMZ?
+1. A server has two NICs, one in the DMZ and one in the data zone. Why is this a high-risk intersection even with a firewall between the two subnets?
+2. If the application zone can access the data zone, why does Internet → application zone not mean Internet → data zone is allowed?
+3. When a partner connects over a VPN, what minimum details are needed to decide access to an internal API?
+4. Why can't a firewall rule allowing TCP 443 replace API authentication and authorization?
+5. In the section 3 diagram, what *negative test* would you run to confirm data cannot be reached directly from the DMZ?
 
-**Gợi ý đối chiếu:** (1) Máy có thể chuyển tiếp hoặc proxy lưu lượng để bỏ qua tuyến kiểm soát dự kiến; (2) mỗi ranh giới có chính sách riêng, quyền không bắc cầu; (3) danh tính/ngữ cảnh của đối tác, tài nguyên đích, dịch vụ cần dùng, quyền nghiệp vụ và trạng thái thiết bị nếu áp dụng; (4) cổng 443 chỉ là kênh truyền, yêu cầu bên trong vẫn có thể trái phép; (5) thử kết nối từ DMZ tới `10.20.30.5:5432` và xác minh bị chặn cùng log tương ứng.
+**Reference answers:** (1) The server may forward or proxy traffic, bypassing the intended enforcement path; (2) each boundary has its own policy and trust is non-transitive; (3) partner identity/context, target resource, required service, business permissions, and device posture if applicable; (4) port 443 is just the transport channel — requests inside can still be unauthorized; (5) attempt a connection from DMZ to `10.20.30.5:5432` and verify it is blocked with matching logs.
 
-## 11. Ghi nhớ khi thiết kế mạng an toàn
+## 11. Takeaways for secure network design
 
-- **Zone mô tả phạm vi kiểm soát; điểm giao nhau là nơi phải chứng minh quyền truy cập.** Không gán mức tin cậy cho một yêu cầu chỉ vì nó đã đi qua vùng khác.
-- **Cho phép đúng luồng nghiệp vụ và mặc định từ chối phần còn lại.** Mỗi ngoại lệ cần có nguồn, đích, lý do và chủ sở hữu.
-- **Kiểm soát cả đường mạng lẫn danh tính và ứng dụng.** Phân đoạn giảm khả năng di chuyển ngang nhưng không loại bỏ rủi ro từ các luồng hợp lệ bị lạm dụng.
-- **Kiểm kê cả điểm giao nhau ít nhìn thấy:** VPN, dịch vụ dùng chung, gateway đám mây, máy nhiều card mạng và tuyến dự phòng.
-- **Kiểm thử và giám sát thực tế.** Cấu hình được ghi trên sơ đồ chỉ có giá trị khi luồng trên mạng thực sự đi qua đúng điểm thực thi chính sách.
+- **Zones define control scope; intersections are where access must be proven.** Never trust a request solely because it came from another zone.
+- **Allow exact business flows and default-deny everything else.** Every exception needs a source, destination, justification, and owner.
+- **Control network paths, identities, and applications together.** Segmentation limits lateral movement, yet cannot eliminate abuse of permitted flows.
+- **Inventory less-visible intersections too:** VPNs, shared services, cloud gateways, multi-homed hosts, and backup links.
+- **Test and monitor live traffic.** Configs on a diagram matter only when real network flows traverse the intended enforcement points.

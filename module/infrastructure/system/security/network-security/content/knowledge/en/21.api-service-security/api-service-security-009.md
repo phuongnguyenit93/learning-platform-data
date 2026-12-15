@@ -1,153 +1,153 @@
-# Bảo vệ health check và management endpoint trong API và network service security
+# Protecting Health Check and Management Endpoints in API and Network Service Security
 
-**Health check endpoint** là điểm mà hệ thống vận hành sử dụng để xác định một tiến trình, instance hoặc dịch vụ có còn sống, sẵn sàng nhận lưu lượng hay đã khởi động xong. **Management endpoint** là bề mặt quản trị để quan sát hoặc thay đổi trạng thái hệ thống, ví dụ xem metrics, kiểm tra cấu hình, điều chỉnh log level, đọc thông tin runtime hoặc thực hiện thao tác quản lý. Hai loại endpoint thường xuất hiện trên cùng một ứng dụng, nhưng **không có cùng mức độ nhạy cảm, nhu cầu truy cập hoặc chính sách bảo vệ**.
+**Health check endpoints** are used by operational systems to determine whether a process, instance, or service is alive, ready to receive traffic, or finished starting up. **Management endpoints** expose administrative surfaces to inspect or modify system state—such as viewing metrics, inspecting configurations, tuning log levels, reading runtime internals, or executing administrative operations. Both endpoint types frequently live on the same application, yet **do not share the same sensitivity, access needs, or protection policies**.
 
-Trong chương **API và network service security** của học phần **SECURITY_NETWORK_SECURITY**, bảo vệ các endpoint này liên quan đến firewall, phân đoạn mạng, VPN/ZTNA, TLS/mTLS, xác thực, phân quyền, giám sát IDS/IPS, bảo vệ DNS, kiến trúc cloud và phòng vệ trước quá tải. Một route được gọi là **/health** không tự an toàn vì có tên “health”; một route có tiền tố **/internal** không tự trở thành private nếu load balancer vẫn công khai nó.
+Within the **API and network service security** chapter of the **SECURITY_NETWORK_SECURITY** module, protecting these endpoints involves firewalls, network segmentation, VPN/ZTNA, TLS/mTLS, authentication, authorization, IDS/IPS monitoring, DNS protection, cloud architecture, and overload defense. A route named **`/health`** is not automatically harmless because of the word "health"; a route prefixed **`/internal`** is not automatically private if a load balancer still exposes it publicly.
 
-Bài học tập trung vào việc **giữ health check hoạt động đáng tin cậy cho bộ điều phối**, đồng thời **không phơi bày thông tin hoặc quyền quản trị** ra những vùng không được phép. Các ví dụ dùng hostname **.example**, dải IP private và tên tài nguyên giả định. Mọi phép thử chủ động và thay đổi policy chỉ thực hiện trong lab hoặc hệ thống được cấp quyền, với phương án khôi phục phù hợp.
+This lesson focuses on **keeping health checks reliable for orchestrators** while **never exposing sensitive info or administrative rights** to unauthorized zones. Examples use **`.example`** hostnames, private IP ranges, and synthetic resource names. Perform active probes and policy edits only in labs or authorized systems with proper recovery plans.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **liveness, readiness, startup probe, synthetic health check** và management operation.
-2. Xác định caller hợp lệ của từng endpoint: kubelet, load balancer, monitoring, SRE, SOC hay API consumer.
-3. Đánh giá rủi ro **lộ thông tin, lộ secret, thay đổi cấu hình, lạm dụng tài nguyên và bypass firewall**.
-4. Thiết kế topology tách **public API, probe surface, metrics plane và management plane** theo nguyên tắc tối thiểu quyền.
-5. Áp dụng authentication/authorization, mTLS, VPN/ZTNA, network policy và audit đúng với từng lớp.
-6. Cấu hình, phân tích và kiểm thử các probe **Kubernetes** mà không gây restart loop hoặc failover liên hoàn.
-7. Đánh giá việc phơi bày **Spring Boot Actuator** hoặc endpoint quản trị tương đương trên service khác.
-8. Giải thích vì sao HTTP 200 đơn lẻ không chứng minh ứng dụng sẵn sàng hoặc hệ thống an toàn.
-9. Thiết kế response tối thiểu, rate/timeout budgets và giám sát tránh biến health check thành nguồn gây DoS.
-10. Xây ma trận **positive/negative tests**, phương án rollout, rollback và runbook xử lý sự cố.
+1. Distinguish **liveness, readiness, startup probes, synthetic health checks**, and management operations.
+2. Identify legitimate callers for each endpoint: kubelet, load balancer, monitoring, SRE, SOC, or API consumer.
+3. Assess risks of **information disclosure, secret leaks, config tampering, resource abuse, and firewall bypasses**.
+4. Design topologies separating **public API, probe surface, metrics plane, and management plane** under least privilege.
+5. Apply authentication/authorization, mTLS, VPN/ZTNA, network policies, and auditing appropriately at each layer.
+6. Configure, analyze, and test **Kubernetes** probes without triggering restart loops or cascading failovers.
+7. Evaluate exposure of **Spring Boot Actuator** or equivalent administrative endpoints on other services.
+8. Explain why a lone HTTP 200 proves neither application readiness nor overall system security.
+9. Design minimal responses, rate/timeout budgets, and monitoring so health checks never become DoS vectors.
+10. Build **positive/negative test matrices**, rollout/rollback plans, and incident response runbooks.
 
-## 2. Health endpoint và management endpoint khác nhau thế nào?
+## 2. How Do Health Endpoints Differ from Management Endpoints?
 
-| Loại | Mục tiêu | Caller hợp lệ | Mức dữ liệu/quyền mong muốn |
+| Type | Goal | Legitimate Caller | Desired Data / Privilege Level |
 |---|---|---|---|
-| **Liveness** | Quyết định có cần khởi động lại container/process không | Bộ điều phối được phép, agent nội bộ | Một tín hiệu rất nhỏ, không tiết lộ dependency |
-| **Readiness** | Quyết định instance có thể nhận traffic mới không | Bộ điều phối/LB phù hợp | Trạng thái sẵn sàng, ít thông tin |
-| **Startup** | Cho biết ứng dụng đã hoàn thành giai đoạn khởi động chưa | Bộ điều phối | Trạng thái start, không cần debug details |
-| **Load balancer health** | Chọn backend trong target pool | LB hoặc health-check service | Kết quả có phản ánh đúng khả năng phục vụ qua đường LB |
-| **Synthetic transaction** | Kiểm chứng giao dịch người dùng qua các hop thật | Monitoring có danh tính/được duyệt | Kết quả nghiệp vụ được kiểm soát, có audit |
-| **Metrics** | Quan sát latency, resource, error, business SLI | Monitoring scraper được cấp quyền | Metadata giới hạn, không có secret |
-| **Management read-only** | Xem configuration/threads/runtime/status | SRE/operations/SOC theo role | Có thể rất nhạy cảm, cần xác thực và log |
-| **Management mutation** | Đổi config, log level, cache, restart, shutdown | Admin được phê duyệt | Đặc quyền cao, yêu cầu xác thực mạnh và phê duyệt |
+| **Liveness** | Decide whether the container/process needs restarting | Authorized orchestrator, internal agent | Tiny signal revealing no dependencies |
+| **Readiness** | Decide whether the instance can receive new traffic | Orchestrator/LB as appropriate | Readiness state, minimal info |
+| **Startup** | Indicate whether app initialization finished | Orchestrator | Startup status, no debug details |
+| **Load balancer health** | Select backends in target pools | LB or health-check service | Reflects serving health along the LB path |
+| **Synthetic transaction** | Verify real user flows across actual hops | Identified/authorized monitoring | Controlled business check with auditing |
+| **Metrics** | Observe latency, resources, errors, business SLIs | Authorized monitoring scraper | Bounded metadata, zero secrets |
+| **Management read-only** | Inspect configuration/threads/runtime/status | SRE/operations/SOC per role | Often highly sensitive; requires auth and logs |
+| **Management mutation** | Change config, log levels, caches, restart, shutdown | Approved admin | High privilege; requires strong auth and approval |
 
-**Một endpoint /status do đội phát triển tự tạo có thể thực hiện bất kỳ việc gì**. Tên gọi không xác định hành vi thực tế: phải xem code, framework, plugin và route mapping.
+**A developer-written `/status` endpoint can do anything.** Route names do not define actual behavior: verify code, frameworks, plugins, and route mappings.
 
-### 2.1. Câu hỏi đầu tiên: đây là data plane hay management plane?
+### 2.1. First Question: Data Plane or Management Plane?
 
-- **Data plane:** thực hiện request nghiệp vụ của người dùng, thường qua public API hoặc API B2B.
-- **Management plane:** phục vụ người vận hành, bộ điều phối, hệ thống giám sát và công cụ cấu hình.
-- **Control plane:** quyết định cấu hình/triển khai/định tuyến, có thể chứa những API thay đổi policy, traffic hoặc identity.
+- **Data plane:** handles user business requests, typically over public or B2B APIs.
+- **Management plane:** serves operators, orchestrators, monitoring systems, and config tools.
+- **Control plane:** governs configuration, deployment, and routing, often hosting APIs that alter policies, traffic, or identities.
 
-Một health endpoint rất nhỏ có thể được phục vụ cùng data plane để giám sát đúng listener. Nhưng **không nên mặc định phơi bày cả management plane ra Internet vì một route health cần được LB đọc**.
+A minimal health endpoint may sit on the data plane to verify the exact serving listener. However, **never expose the entire management plane to the Internet simply because an LB needs to read a health route**.
 
-## 3. Các ranh giới tin cậy của endpoint vận hành
+## 3. Trust Boundaries for Operational Endpoints
 
 ~~~mermaid
 flowchart LR
     INTERNET[Public Client] --> EDGE[CDN / WAF / LB]
-    EDGE -->|Routes API public| APP[Application listener]
-    LB[LB Health Checker] -->|Probe tối thiểu| HEALTH[Probe listener hoặc route]
+    EDGE -->|Public API routes| APP[Application listener]
+    LB[LB Health Checker] -->|Minimal probe| HEALTH[Probe listener or route]
     K[Kubelet / Orchestrator] -->|Liveness/readiness/startup| HEALTH
     MON[Monitoring scraper] -->|mTLS / auth| MET[Metrics endpoint]
-    SRE[SRE qua VPN/ZTNA] -->|MFA + RBAC| MGMT[Management API]
+    SRE[SRE via VPN/ZTNA] -->|MFA + RBAC| MGMT[Management API]
     MGMT --> OPS[Runtime / Config Operations]
     APP --> DATA[(Data + Dependencies)]
-    EDGE -.Không định tuyến.-> MGMT
+    EDGE -.Not routed.-> MGMT
     MGMT -.Audit events.-> SIEM[SIEM / SOC]
-    HEALTH -.Trạng thái probe.-> OBS[Metrics & alerts]
+    HEALTH -.Probe status.-> OBS[Metrics & alerts]
 ~~~
 
-Sơ đồ là kiến trúc tham chiếu. Trong thực tế probe và app có thể ở cùng listener, nhưng **public routing rules**, caller identity và response policy phải được xác định rõ.
+This diagram is a reference architecture. In practice, probes and the app may share a listener, yet **public routing rules**, caller identities, and response policies must be explicitly defined.
 
-### 3.1. Phân tầng đường vào
+### 3.1. Layering Entry Paths
 
-| Vùng mạng | Được phép | Không nên có quyền mặc định |
+| Network Zone | Permitted | Should NOT Have Default Access |
 |---|---|---|
-| Internet public | API public và những health endpoint tối thiểu khi thực sự bắt buộc | Debug, heap dump, env, loggers, management mutation |
-| Edge/LB | Gọi probe đúng backend, port và path được phê duyệt | Truy cập toàn bộ management API |
-| Orchestrator/node | Probe Pod/workload theo cơ chế được quản lý | Sửa cấu hình hoặc lấy secret từ management plane |
-| Monitoring network | Scrape metrics cần thiết với identity phù hợp | Gọi shutdown, loggers mutation, dump runtime |
-| SRE/admin network | Management operations theo role, approval và audit | Quyền cao cấp cho mọi tài khoản/thiết bị |
-| Service-to-service | Application API đã phân quyền, internal health khi cần | Tin tất cả private IP là admin |
+| Public Internet | Public APIs and minimal public health endpoints only if strictly required | Debug, heap dumps, env, loggers, management mutations |
+| Edge/LB | Probe approved backend, port, and path | Full management API access |
+| Orchestrator/node | Probe Pods/workloads via managed mechanism | Config modification or secret extraction from management plane |
+| Monitoring network | Scrape needed metrics with appropriate identity | Shutdown, logger mutation, runtime dumps |
+| SRE/admin network | Management operations per role, approval, and audit | High privileges for every account/device |
+| Service-to-service | Authorized application APIs, internal health where needed | Trusting all private IPs as admins |
 
-**Private IP không đồng nghĩa an toàn tuyệt đối.** Một workload bị chiếm ở cùng VPC/namespace có thể gửi request tới một endpoint quản trị nếu phân đoạn và xác thực không đủ.
+**Private IPs never guarantee total safety.** A compromised workload in the same VPC/namespace can hit management endpoints if segmentation and authentication are weak.
 
-## 4. Liveness, readiness và startup probe: ba câu hỏi khác nhau
+## 4. Liveness, Readiness, and Startup Probes: Three Different Questions
 
-Ba loại probe không thể hoán đổi tùy tiện. Chúng điều khiển hành vi khôi phục trong hệ thống điều phối.
+The three probes are not interchangeable—they drive distinct recovery actions in orchestrators.
 
-### 4.1. Liveness: tiến trình có đang bị kẹt không?
+### 4.1. Liveness: Is the Process Stuck?
 
-**Liveness probe** trả lời: *container/process có còn ở trạng thái mà restart có thể giúp phục hồi không?* Ví dụ: process deadlock, event loop kẹt hoàn toàn hoặc không thể đáp ứng request cơ bản.
+**Liveness probes** answer: *is the container/process in a state where restarting it will restore health?* Examples: deadlocked processes, frozen event loops, or total inability to answer basic requests.
 
-Không nên đưa một dependency chung như database hoặc dịch vụ thanh toán vào **liveness** nếu outage của dependency đó không thể giải quyết bằng cách restart. Nếu tất cả Pod cùng kiểm tra DB lỗi rồi tự restart, hệ thống có thể tạo **restart storm** khiến sự cố tệ hơn.
+Never put a shared dependency like a database or payment gateway inside **liveness** if restarting cannot fix that outage. If every Pod checks a failing DB and restarts together, the system triggers a **restart storm** that worsens the incident.
 
-### 4.2. Readiness: instance có nhận lưu lượng mới được không?
+### 4.2. Readiness: Can the Instance Take New Traffic?
 
-**Readiness probe** trả lời: *instance có đáp ứng yêu cầu để được đưa vào đường phân phối traffic mới không?* Khi readiness fail, các cơ chế như Kubernetes Service thường ngừng chọn Pod làm endpoint **cho những kết nối mới**, theo sự hội tụ của trạng thái endpoints và data plane.
+**Readiness probes** answer: *does this instance meet requirements to join new traffic distribution?* When readiness fails, systems like Kubernetes Services generally stop picking the Pod as an endpoint **for new connections**, subject to endpoint and data-plane convergence.
 
-Điều này không nhất thiết đóng ngay mọi kết nối đang mở; behavior phụ thuộc LB/proxy và ứng dụng. **Readiness fail không tự restart container.**
+This does not necessarily sever existing connections immediately; exact behavior depends on LB/proxies and the app. **Failing readiness does not restart containers.**
 
-Một readiness check có thể xét:
-- Ứng dụng đã khởi tạo các thành phần cần thiết.
-- Listener/routing và cấu hình quan trọng đã sẵn sàng.
-- Các dependency **thực sự bắt buộc để instance phục vụ lưu lượng hiện tại** có trạng thái hợp lệ, theo mô hình caching/timeout.
-- Instance đang draining hoặc bảo trì nên tạm ngừng nhận request mới.
+A readiness check may verify:
+- Essential app components initialized.
+- Listeners/routing and critical configuration ready.
+- Dependencies **truly mandatory to serve live requests** are healthy, evaluated with caching/timeouts.
+- Instance is not draining or in maintenance mode.
 
-**Không đưa tất cả external services vào readiness một cách máy móc.** Một dependency không bắt buộc, hoặc đã có fallback, không nên làm rút toàn bộ replicas khỏi service.
+**Do not mechanically wire every external service into readiness.** Optional dependencies, or those with fallbacks, should not pull all replicas out of service.
 
-### 4.3. Startup: ứng dụng đã hoàn thành khởi động?
+### 4.3. Startup: Has Initialization Finished?
 
-**Startup probe** hữu ích với ứng dụng khởi động lâu, migrate hoặc warm-up trước khi sẵn sàng. Trong Kubernetes, khi startup probe chưa thành công, nó **ngăn liveness và readiness probes bắt đầu kiểm tra**; khi startup thành công, hai probe kia hoạt động theo cấu hình.
+**Startup probes** protect slow-starting apps performing migrations or warm-up. In Kubernetes, until the startup probe succeeds, it **holds off liveness and readiness probes**; once startup passes, those two run per their schedules.
 
-Startup không thay readiness về lâu dài. Cũng không nên dùng startup probe để che lấp một dependency luôn thất bại.
+Startup does not replace readiness long term, nor should it mask a perpetually broken dependency.
 
-### 4.4. Bảng so sánh hành vi
+### 4.4. Behavior Comparison Table
 
-| Probe | Câu hỏi | Nếu thất bại nhiều lần | Phụ thuộc bên ngoài? |
+| Probe | Question | After Repeated Failures | External Dependencies? |
 |---|---|---|---|
-| **Liveness** | Restart có giúp ứng dụng trở lại trạng thái phục vụ? | Kubelet có thể khởi động lại container theo policy | Thường **tránh** dependency chia sẻ |
-| **Readiness** | Instance có nên nhận request mới? | Pod bị đánh dấu chưa sẵn sàng và rút khỏi endpoints theo hệ thống | Chỉ những dependency thực sự cần và đánh giá cẩn thận |
-| **Startup** | Đã qua giai đoạn khởi động chưa? | Có thể restart nếu vượt ngưỡng thất bại | Phụ thuộc vào thiết kế startup |
-| **Synthetic health** | Giao dịch thực có hoàn tất qua đường người dùng? | Tạo cảnh báo/SLO, không tự buộc kubelet restart | Có thể kiểm tra nhiều dependency |
+| **Liveness** | Will a restart restore service? | Kubelet may restart container per policy | Usually **avoid** shared dependencies |
+| **Readiness** | Should instance receive new requests? | Pod marked unready and removed from endpoints per platform | Only truly critical ones, evaluated carefully |
+| **Startup** | Has startup finished? | May restart if failure threshold exceeded | Depends on startup design |
+| **Synthetic health** | Do real user transactions work end-to-end? | Fires alerts/SLOs; does not force kubelet restarts | Can cover multiple dependencies |
 
-**Thất bại của probe cần có tác dụng phục hồi mong muốn.** Đừng cấu hình probe dựa trên việc endpoint trả 200 ở máy phát triển mà không tính sự cố production.
+**Probe failures must trigger intended recovery.** Never tune probes based solely on localhost 200s without simulating production faults.
 
-## 5. Vòng đời một Pod và các probe
+## 5. Pod Lifecycle and Probes
 
 ~~~mermaid
 flowchart TD
-    START[Container bắt đầu] --> SP{Startup probe thành công?}
-    SP -->|Chưa, trong budget| WAIT[Tiếp tục chờ và kiểm tra]
+    START[Container starts] --> SP{Startup probe succeeds?}
+    SP -->|Not yet, within budget| WAIT[Wait and continue probing]
     WAIT --> SP
-    SP -->|Vượt ngưỡng thất bại| RESTART[Restart container theo policy]
-    SP -->|Có| LP{Liveness OK?}
-    LP -->|Không, vượt failure threshold| RESTART
-    LP -->|Có| RP{Readiness OK?}
-    RP -->|Có| TRAFFIC[Eligible nhận traffic qua Service]
-    RP -->|Không| NTRAFFIC[Không chọn cho traffic mới]
+    SP -->|Failure threshold exceeded| RESTART[Restart container per policy]
+    SP -->|Yes| LP{Liveness OK?}
+    LP -->|No, exceeds failure threshold| RESTART
+    LP -->|Yes| RP{Readiness OK?}
+    RP -->|Yes| TRAFFIC[Eligible for Service traffic]
+    RP -->|No| NTRAFFIC[Excluded from new traffic]
     TRAFFIC --> RP
     NTRAFFIC --> RP
 ~~~
 
-Đây là mô hình khái niệm cho Kubernetes. Hành vi của API server, EndpointSlice, kube-proxy/CNI và các load balancer có độ trễ hội tụ, không phải tất cả quyết định chuyển trạng thái tức thì.
+This is a conceptual Kubernetes model. API server, EndpointSlice, kube-proxy/CNI, and load balancers exhibit convergence delays—state transitions are not always instantaneous.
 
-### 5.1. Tác động bảo mật
+### 5.1. Security Impact
 
-Một liveness probe có chi phí quá lớn hoặc phụ thuộc mạng bên ngoài dễ bị ảnh hưởng bởi lỗi quá tải; kẻ tấn công đã có thể gây tải API công khai đôi khi khiến probe trễ, kéo theo restart hàng loạt. Vì vậy:
-- Probe phải **nhẹ, ổn định và bounded-time**.
-- Không để request người dùng bình thường giữ khóa hoặc luồng xử lý làm health bị treo quá lâu.
-- Không trả stack trace/DB detail khi probe fail.
-- Có budget, threshold phù hợp và cách quan sát vòng restart.
-- Không dùng liveness để “sửa” vấn đề dependency chung.
+An expensive liveness probe or one calling external networks can fall victim to load spikes; attackers flooding public APIs can stall probes and trigger fleet-wide restarts. Therefore:
+- Keep probes **lightweight, stable, and time-bounded**.
+- Never let ordinary user requests hold locks or threads that stall health responses.
+- Never return stack traces/DB details on probe failure.
+- Size budgets and thresholds carefully, and monitor restart loops.
+- Never use liveness to "heal" shared dependency outages.
 
-## 6. Thiết kế response health tối thiểu
+## 6. Designing Minimal Health Responses
 
-### 6.1. Ví dụ phản hồi lành mạnh
+### 6.1. Healthy Response Example
 
 ~~~http
 HTTP/1.1 200 OK
@@ -157,9 +157,9 @@ Cache-Control: no-store
 {"status":"UP"}
 ~~~
 
-Nếu không cần JSON, một status code đơn giản hoặc body rất nhỏ cũng có thể đáp ứng probe. Các hệ thống có thể dùng **200, 204** hoặc những mã thành công khác theo hợp đồng, miễn phù hợp bộ kiểm tra đang dùng.
+If JSON is unnecessary, a bare status code or tiny body also works. Systems may return **`200`, `204`**, or other agreed success codes, provided checkers expect them.
 
-### 6.2. Khi dịch vụ chưa sẵn sàng
+### 6.2. When Not Ready
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -169,199 +169,199 @@ Cache-Control: no-store
 {"status":"NOT_READY"}
 ~~~
 
-**503** ở đây là ví dụ phản hồi readiness. Một số framework dùng **OUT_OF_SERVICE**, **DOWN** hoặc status mapping riêng. Điều quan trọng là orchestrator/LB phải diễn giải mã phản hồi theo đúng cấu hình.
+**`503`** here illustrates a readiness failure. Frameworks may emit **`OUT_OF_SERVICE`**, **`DOWN`**, or custom statuses. What matters is that orchestrators/LBs interpret the configured status accurately.
 
-### 6.3. Không để response trở thành tài liệu hệ thống
+### 6.3. Keep Health Responses from Becoming System Documentation
 
-Tránh công khai qua health:
-- Tên server DB, database schema, private IP/subnet, internal DNS.
-- Version phần mềm/vulnerability details không cần thiết.
-- Stack trace, exception với credential/URL chứa token.
-- Thông tin cluster membership hoặc topology chi tiết.
-- Đường dẫn filesystem, environment variables hoặc runtime flags.
-- Danh sách upstream/partner endpoints hoặc danh sách node.
-- Chi tiết lỗi xác thực/trạng thái user trong hệ thống.
+Never expose via health checks:
+- DB server names, schemas, private IPs/subnets, internal DNS.
+- Software versions/unneeded vulnerability clues.
+- Stack traces, exceptions carrying credentials or tokenized URLs.
+- Cluster membership or detailed topology.
+- Filesystem paths, environment variables, or runtime flags.
+- Upstream/partner endpoint lists or node lists.
+- Authentication error details or internal user states.
 
-Các chi tiết đó có thể dành cho **diagnostics API đã được xác thực**, log nội bộ và dashboard giám sát với quyền tối thiểu.
+Reserve those details for **authenticated diagnostics APIs**, internal logs, and least-privilege monitoring dashboards.
 
-### 6.4. Health check và HTTP caching
+### 6.4. Health Checks and HTTP Caching
 
-Probe thay đổi theo trạng thái runtime; cache có thể trả kết quả cũ khiến LB giữ instance lỗi hoặc rút instance đang khỏe. Với những endpoint phục vụ trạng thái tức thời, thường nên **tránh caching ngoài ý muốn** (ví dụ Cache-Control: no-store), nhưng cần xem provider health checker có tôn trọng header hay không.
+Probes reflect live runtime state; caching serves stale answers, keeping broken instances in pools or pulling healthy ones. For live-state endpoints, **prevent unintended caching** (e.g., `Cache-Control: no-store`), while checking whether provider health checkers honor headers.
 
-**Không để một CDN công khai cache chung response health và dùng nó làm bằng chứng readiness của từng backend**; phải phân biệt kết quả của edge và từng target.
+**Never let a public CDN cache a shared health response and treat it as proof of individual backend readiness**; separate edge status from per-target readiness.
 
-## 7. Management endpoint có thể tiết lộ gì?
+## 7. What Can Management Endpoints Expose?
 
-Các runtime/framework cung cấp nhiều loại endpoint vận hành; tùy phiên bản và plugin, chúng có thể gồm:
+Runtimes and frameworks expose various operational endpoints; depending on versions and plugins, these include:
 
-| Endpoint hoặc chức năng | Giá trị vận hành | Rủi ro nếu công khai |
+| Endpoint / Feature | Operational Value | Risk If Publicly Exposed |
 |---|---|---|
-| Health details/dependencies | Tìm service/DB nào lỗi | Lộ cấu trúc hạ tầng và trạng thái dependency |
-| Metrics/Prometheus | CPU, memory, latency, per-route counters | Lộ hostname, URL, tenant labels, topology hoặc dữ liệu nhạy cảm qua labels |
-| Environment/configuration | Kiểm tra properties và flags | Có thể lộ secret hoặc cách cấu hình security |
-| Heap dump | Phân tích memory leak | Có thể chứa token, password, PII và toàn bộ dữ liệu ứng dụng |
-| Thread dump | Chẩn đoán deadlock | Có thể lộ path, class, URL, stack và dữ liệu điều tra nhạy cảm |
-| Logger management | Xem/đổi log level | Bật debug gây lộ token/PII hoặc tạo tải lớn |
-| Shutdown/restart | Quản lý vòng đời | Gây gián đoạn dịch vụ ngay nếu bị lạm dụng |
-| Route mappings/beans | Gỡ lỗi ứng dụng | Lộ đường quản trị, cấu trúc framework và surface |
-| Log files/audit events | Điều tra sự cố | Lộ tài khoản, endpoint, secret nếu logging sai |
-| Cache management | Flush hoặc invalidation | Gây tải DB, thay đổi hành vi người dùng |
-| Feature flags/config writes | Điều chỉnh runtime | Có thể bỏ auth, tắt giám sát hoặc mở route |
+| Health details/dependencies | Spot which service/DB failed | Leaks infra topology and dependency states |
+| Metrics/Prometheus | CPU, memory, latency, per-route counters | Leaks hostnames, URLs, tenant labels, topology, or sensitive label data |
+| Environment/configuration | Inspect properties and flags | Can leak secrets or security settings |
+| Heap dump | Analyze memory leaks | Can contain tokens, passwords, PII, and live app data |
+| Thread dump | Diagnose deadlocks | Can leak paths, classes, URLs, stacks, and sensitive context |
+| Logger management | View/change log levels | Enabling debug leaks tokens/PII or spikes load |
+| Shutdown/restart | Lifecycle control | Immediate service disruption if abused |
+| Route mappings/beans | Debug app wiring | Exposes admin paths, framework internals, attack surface |
+| Log files/audit events | Investigate incidents | Leaks accounts, endpoints, secrets if logging is sloppy |
+| Cache management | Flush or invalidate | Spikes DB load, alters user behavior |
+| Feature flags/config writes | Runtime tuning | Can bypass auth, disable monitoring, or expose routes |
 
-**Không phải sản phẩm/framework nào tự bật toàn bộ các endpoint trên.** Phải xác minh bản chạy thật, dependency/plugin và cấu hình exposure. Một endpoint có khả năng thay đổi trạng thái cần được coi là **privileged operation**, không chỉ là một HTTP route.
+**Not every product/framework enables all of these by default.** Verify the actual running build, dependencies/plugins, and exposure config. Treat state-mutating endpoints as **privileged operations**, not ordinary HTTP routes.
 
-### 7.1. Read-only không đồng nghĩa ít rủi ro
+### 7.1. Read-Only Does Not Mean Low Risk
 
-Heap dump hoặc environment view có thể chỉ là HTTP GET, nhưng trả dữ liệu đủ để làm lộ credentials hoặc topology. **Giới hạn quyền xem cũng quan trọng như quyền ghi.**
+Heap dumps or environment views use HTTP `GET`, yet return enough data to compromise credentials or map internal topology. **Restricting read access is just as vital as restricting writes.**
 
-### 7.2. Tên path không phải cơ chế an ninh
+### 7.2. Path Names Are Not Security Controls
 
-Không đạt yêu cầu nếu chỉ:
-- Đổi **/actuator** thành một chuỗi khó đoán.
-- Đặt **/internal** hoặc **/debug** mà vẫn public.
-- Chuyển management từ port 8080 sang 9091 nhưng firewall cho cả Internet.
-- Chỉ kiểm tra header **X-Internal: true** do caller tự khai báo.
-- Giới hạn theo một IP nhưng reverse proxy tin mọi X-Forwarded-For.
+It is inadequate to merely:
+- Rename **`/actuator`** to an obscure string.
+- Prefix routes with **`/internal`** or **`/debug`** while leaving them public.
+- Move management from port 8080 to 9091 while leaving firewalls open to the Internet.
+- Check only a caller-supplied **`X-Internal: true`** header.
+- Restrict by IP while reverse proxies blindly trust any `X-Forwarded-For`.
 
-**Security by obscurity** có thể giảm nhiễu scan, nhưng không thay identity, network isolation và audit.
+**Security by obscurity** cuts scan noise, yet never replaces identity, network isolation, and auditing.
 
-## 8. Mô hình rủi ro cho health và management endpoint
+## 8. Risk Model for Health and Management Endpoints
 
-Một attacker có thể là:
-- Người ngoài Internet gửi request tới route public.
-- Client hợp lệ cố sử dụng management endpoint ngoài quyền.
-- Workload bị xâm nhập ở cùng subnet/namespace.
-- Tài khoản vận hành bị lộ token hoặc mất MFA.
-- Người có quyền sửa CDN/LB/Ingress mở route management ngoài ý muốn.
-- Pipeline/agent CI/CD bị chiếm và thay cấu hình monitoring/probes.
-- Một nguồn traffic gây tải khiến health endpoint không phản hồi đúng.
+Potential actors include:
+- Internet callers probing public routes.
+- Valid clients attempting out-of-scope management endpoints.
+- Compromised workloads in the same subnet/namespace.
+- Compromised operator accounts with leaked tokens or missing MFA.
+- Operators editing CDN/LB/Ingress and accidentally exposing management routes.
+- Compromised CI/CD pipelines/agents altering monitoring/probe configs.
+- Traffic floods starving health endpoints of timely responses.
 
-### 8.1. Các chuỗi rủi ro thường gặp
+### 8.1. Common Risk Chains
 
-**Lộ thông tin:**
-
-~~~text
-Management route public
-    -> không có authN hoặc authZ không đủ
-    -> response gồm config/metrics/dump
-    -> lộ danh tính dịch vụ hoặc dữ liệu nhạy cảm
-~~~
-
-**Thay đổi vận hành trái quyền:**
+**Information disclosure:**
 
 ~~~text
-Admin endpoint có quyền mutate
-    -> token bị lộ / policy overly broad
-    -> đổi log level hoặc trigger restart/cache flush
-    -> gián đoạn và mất kiểm soát dữ liệu/log
+Public management route
+    -> missing AuthN or weak AuthZ
+    -> response exposes config/metrics/dumps
+    -> leaks service identities or sensitive data
 ~~~
 
-**Phản ứng dây chuyền vì probe sai:**
+**Unauthorized operational changes:**
 
 ~~~text
-DB chung lỗi
-    -> mọi Pod liveness check DB
-    -> liveness fail trên mọi Pod
-    -> restart storm + cache cold + DB reconnect spike
-    -> outage kéo dài
+Mutating admin endpoint
+    -> leaked token / overly broad policy
+    -> switches log level or triggers restart/cache flush
+    -> service disruption and lost data/log control
 ~~~
 
-### 8.2. Sự hiện diện của endpoint không tự chứng minh khai thác
+**Cascading failure from flawed probes:**
 
-Một route /actuator/health được công khai có thể chỉ trả một kết quả tối thiểu theo nhu cầu của LB. Đây không tự là **lỗ hổng nghiêm trọng** nếu mức thông tin và exposure được phê duyệt. Rủi ro cần đánh giá dựa trên **response, quyền thực tế, đường mạng và đối tượng được phép dùng**.
+~~~text
+Shared DB fails
+    -> every Pod liveness checks DB
+    -> liveness fails on all Pods
+    -> restart storm + cold caches + DB reconnect spike
+    -> prolonged outage
+~~~
 
-## 9. Nguyên tắc thiết kế: tách bề mặt công khai và quản trị
+### 8.2. Endpoint Presence Does Not Prove Exploitability
 
-Nên phân loại các route theo mức quyền trước khi viết ingress/firewall:
+An exposed `/actuator/health` returning minimal status per LB requirements is not automatically a **critical vulnerability** if information level and exposure are approved. Assess risk from **actual responses, effective permissions, network paths, and authorized callers**.
 
-| Nhóm | Ví dụ | Thiết kế mặc định |
+## 9. Design Principle: Separate Public and Administrative Surfaces
+
+Classify routes by privilege before writing ingress/firewall rules:
+
+| Group | Example | Default Design |
 |---|---|---|
-| **Public business API** | /v1/orders, /v1/products | TLS + authentication/authorization theo hợp đồng |
-| **Public minimal availability** | /health/public khi thật cần | Response cực nhỏ, limit, không debug |
-| **Local orchestration probes** | /livez, /readyz, /startupz | Chỉ phục vụ đường probe của orchestration, không route public |
-| **Monitoring endpoint** | /metrics, /actuator/prometheus | Monitoring network + authenticated scraper/mTLS theo khả năng |
-| **Read-only diagnostics** | Thread states, config summary | SRE via VPN/ZTNA + RBAC + audit |
-| **Privileged management** | Logger mutation, cache flush, shutdown | Admin role riêng, MFA/JIT, approval và audit |
-| **Debug/test endpoints** | /debug, /test-only | Không expose ở production hoặc chỉ trong lab cô lập |
+| **Public business API** | `/v1/orders`, `/v1/products` | TLS + contract authentication/authorization |
+| **Public minimal availability** | `/health/public` when truly needed | Minimal response, rate-capped, zero debug info |
+| **Local orchestration probes** | `/livez`, `/readyz`, `/startupz` | Orchestrator probe paths only; not publicly routed |
+| **Monitoring endpoints** | `/metrics`, `/actuator/prometheus` | Monitoring network + authenticated scraper/mTLS where possible |
+| **Read-only diagnostics** | Thread states, config summaries | SRE via VPN/ZTNA + RBAC + auditing |
+| **Privileged management** | Logger mutation, cache flush, shutdown | Dedicated admin roles, MFA/JIT, approvals, auditing |
+| **Debug/test endpoints** | `/debug`, `/test-only` | Disabled in production or strictly isolated labs |
 
-### 9.1. Ưu tiên tách listener/port nếu phù hợp
+### 9.1. Prefer Separating Listeners/Ports When Suitable
 
-Một ứng dụng có thể dùng:
-- **App listener:** phục vụ API tại port dành cho ingress.
-- **Probe route trên app listener:** rất nhỏ, không được public route.
-- **Management listener:** port riêng, chỉ trong mạng quản trị.
-- **Metrics listener:** chỉ nhận scrape từ monitoring plane khi có cơ chế.
+An app can separate:
+- **App listener:** serves APIs on the ingress port.
+- **Probe routes on app listener:** minimal and excluded from public routes.
+- **Management listener:** dedicated port inside admin networks only.
+- **Metrics listener:** accepts scrapes only from the monitoring plane where supported.
 
-Tách port giúp viết policy rõ hơn, **nhưng không tự tạo bảo mật** nếu port phụ vẫn được công khai.
+Separating ports clarifies policies, **yet creates zero security by itself** if the extra port remains exposed publicly.
 
-### 9.2. Kiểm tra hệ quả khi tách management port
+### 9.2. Watch Consequences of Separate Management Ports
 
-Nếu probes chỉ kiểm tra management listener, ứng dụng có thể báo UP dù **listener phục vụ người dùng bị lỗi**. Vì vậy khi dùng cổng management riêng, cần cân nhắc đặt probe ngắn ở **cổng ứng dụng** hoặc một kiểm tra end-to-end khác để xác minh đúng đường thực.
+If probes check only the management listener, an app can report `UP` while **the user-facing app listener is broken**. Pair separate management ports with lightweight probes on the **app port** or end-to-end synthetic checks.
 
-Ngược lại, nếu ràng management listener vào **127.0.0.1**, kubelet hoặc LB từ ngoài network namespace có thể không tới được. Mọi lựa chọn binding phải xét topology, Pod IP, hostNetwork, sidecar, container boundaries và quyền truy cập từ node.
+Conversely, binding management to **`127.0.0.1`** may block kubelet or external LBs from reaching it across network namespaces. Verify topology, Pod IPs, `hostNetwork`, sidecars, container boundaries, and node access paths before binding.
 
-## 10. Xác thực và phân quyền cho management plane
+## 10. Authentication and Authorization for the Management Plane
 
-### 10.1. Ba tầng kiểm soát
+### 10.1. Three Control Layers
 
-1. **Network:** chỉ VPN/ZTNA, management subnet, private endpoint, firewall/security group hoặc workload identity được phép kết nối.
-2. **Authentication:** SSO/MFA cho người vận hành; mTLS/service account/token được quản lý cho machine clients.
-3. **Authorization:** vai trò khác nhau cho **read metrics**, **view diagnostics**, **change configuration**, **restart/shutdown**.
+1. **Network:** only VPN/ZTNA, management subnets, private endpoints, firewalls/security groups, or authorized workload identities may connect.
+2. **Authentication:** SSO/MFA for human operators; managed mTLS/service accounts/tokens for machines.
+3. **Authorization:** separate roles for **read metrics**, **view diagnostics**, **modify config**, and **restart/shutdown**.
 
-**Chỉ có IP allowlist không đủ cho management API nhạy cảm.** NAT, proxy, tài khoản bị chiếm trong subnet cho phép hoặc host bị kiểm soát đều có thể vượt điều kiện IP.
+**IP allowlists alone are insufficient for sensitive management APIs.** NAT, proxies, compromised hosts inside permitted subnets, or compromised accounts can bypass IP checks.
 
-### 10.2. Ma trận quyền
+### 10.2. Permission Matrix
 
-| Role/identity | Health tối thiểu | Metrics | Diagnostics | Thay log level | Restart/shutdown |
+| Role / Identity | Minimal Health | Metrics | Diagnostics | Change Log Level | Restart / Shutdown |
 |---|---|---|---|---|---|
-| Kubelet/probe caller | Allow theo route | Deny | Deny | Deny | Deny |
-| Load balancer checker | Allow theo endpoint đã chọn | Deny | Deny | Deny | Deny |
-| Monitoring scraper | Allow nếu cần | Allow read | Deny | Deny | Deny |
-| SOC read-only | Allow | Theo nhu cầu | Giới hạn với approval | Deny | Deny |
-| SRE operator | Allow | Allow | Allow có audit | Theo policy | Không mặc định |
-| Break-glass admin | Theo policy | Theo policy | Theo policy | Khi có sự cố/phê duyệt | Chỉ quy trình khẩn cấp |
-| Public anonymous client | Chỉ minimal public health nếu được phê duyệt | Deny | Deny | Deny | Deny |
+| Kubelet/probe caller | Allow per route | Deny | Deny | Deny | Deny |
+| Load balancer checker | Allow designated endpoint | Deny | Deny | Deny | Deny |
+| Monitoring scraper | Allow if needed | Allow read | Deny | Deny | Deny |
+| SOC read-only | Allow | As needed | Restricted with approval | Deny | Deny |
+| SRE operator | Allow | Allow | Allow with audit | Per policy | Not by default |
+| Break-glass admin | Per policy | Per policy | Per policy | During approved incident | Emergency procedure only |
+| Public anonymous client | Minimal public health only if approved | Deny | Deny | Deny | Deny |
 
-**RBAC** theo vai trò có thể được bổ sung bằng **ABAC** theo environment, owner, thời gian, device posture hoặc change ticket. Một danh tính SRE production không mặc nhiên có quyền sửa toàn bộ tenant/region.
+**RBAC** can be augmented with **ABAC** checks on environment, owner, time, device posture, or change tickets. A production SRE identity should not implicitly control every tenant/region.
 
-### 10.3. MFA, JIT và break-glass
+### 10.3. MFA, JIT, and Break-Glass
 
-- **MFA** bảo vệ quyền admin tương tác, đặc biệt khi truy cập từ xa.
-- **Just-in-time (JIT)** cấp quyền có thời hạn thay vì quyền admin thường trực.
-- **Privileged Access Management (PAM)** hoặc bastion có thể quản lý phiên và ghi audit.
-- **Break-glass** có quy trình khẩn cấp, credential được bảo vệ và hậu kiểm bắt buộc.
-- **Service identity/mTLS** cho automation, tránh dùng một shared human account.
-- **Revocation/rotation** cần kiểm thử cả session/token đang hoạt động và cache của gateway.
+- **MFA** protects interactive admin access, especially remotely.
+- **Just-in-time (JIT)** grants time-limited access instead of standing admin rights.
+- **Privileged Access Management (PAM)** or bastions manage sessions and record audits.
+- **Break-glass** relies on emergency workflows, protected credentials, and mandatory post-use reviews.
+- **Service identities/mTLS** cover automation instead of shared human accounts.
+- **Revocation/rotation** must be tested against active sessions/tokens and gateway caches.
 
-## 11. Bảo vệ probe không yêu cầu user login như thế nào?
+## 11. How to Protect Probes That Cannot Perform User Login
 
-Một kubelet hoặc LB health checker có thể không hỗ trợ OAuth login/MFA cho mỗi probe; buộc tất cả request tới /readyz qua interactive SSO có thể khiến health luôn fail và gây outage.
+A kubelet or LB health checker cannot complete interactive OAuth/MFA logins on every probe; forcing `/readyz` behind interactive SSO breaks probes and causes outages.
 
-Giải pháp không phải “mở toàn bộ management endpoints không auth”, mà là:
+The fix is not "leave all management endpoints unauthenticated," but rather:
 
-1. Cung cấp **probe endpoint rất hẹp**, không chứa cấu hình hoặc hành vi mutation.
-2. Định tuyến chỉ theo **kênh health checker đã được phép**.
-3. Không công bố probe routes qua public API ingress nếu không cần.
-4. Không gắn dữ liệu nhạy cảm hoặc response có nhiều chi tiết.
-5. Tối ưu response time và resource budget; không phụ thuộc vào IdP cho probe nội bộ.
-6. Có network identity, mTLS hoặc auth machine-to-machine **nếu nền tảng hỗ trợ và phù hợp**.
-7. Giữ những endpoint còn lại phía sau authN/authZ mạnh.
-8. Kiểm thử caller ngoài scope không truy cập được management API.
+1. Expose a **very narrow probe endpoint** with zero configuration data or mutation behavior.
+2. Route strictly along **approved health-checker channels**.
+3. Omit probe routes from public API ingresses unless required.
+4. Return zero sensitive data or verbose details.
+5. Keep response times fast and bounded; avoid IdP dependencies for internal probes.
+6. Apply network identity, mTLS, or machine-to-machine auth **where supported and appropriate**.
+7. Keep all remaining endpoints behind strong AuthN/AuthZ.
+8. Test that out-of-scope callers cannot reach management APIs.
 
-**Kubelet HTTP probe** có những giới hạn về cách cấu hình xác thực; có thể gửi HTTP headers theo probe spec nhưng không mặc định hỗ trợ vòng đời OAuth/MFA. Một static token đặt trong manifest cũng tạo rủi ro secret/rotation và không thay thế mạng được kiểm soát.
+**Kubelet HTTP probes** have auth constraints: they can send configured HTTP headers, yet do not natively run OAuth/MFA lifecycles. Static tokens inside Pod manifests also create secret/rotation risks and never substitute for network isolation.
 
-### 11.1. Khi LB buộc cần health public
+### 11.1. When LBs Require Public Health Checks
 
-Một số mô hình LB dùng health check từ địa chỉ/identity của dịch vụ mà operator cần cho phép qua firewall. Cần:
-- Xác định nguồn và cách xác minh nguồn do provider công bố.
-- Route riêng phục vụ health, response tối thiểu.
-- Restrict origin theo LB/edge và tránh alternate public IP.
-- Giới hạn tốc độ và theo dõi abuse phù hợp, không chặn nhầm checker.
-- Không expose metrics/config/admin chỉ vì checker cần GET /health.
+Some LB architectures probe from provider-published addresses/identities that operators must allow through firewalls. Ensure:
+- Identify exact provider probe sources and verification mechanisms.
+- Dedicate a minimal health route with minimal responses.
+- Restrict origins to LB/edge ranges and close alternate public IPs.
+- Apply sensible rate limits and abuse monitoring without blocking checkers.
+- Never expose metrics/config/admin simply because the checker needs `GET /health`.
 
-## 12. Kubernetes: cấu hình liveness, readiness và startup
+## 12. Kubernetes: Configuring Liveness, Readiness, and Startup
 
-Đoạn dưới đây là **ví dụ YAML cho Pod container** trong một Deployment được quản lý. Ứng dụng phải thực sự cài các route **/livez, /readyz và /startupz** trả HTTP status phù hợp; Kubernetes không tự tạo ba route này cho mọi ứng dụng.
+Below is an **example Pod container YAML** inside a managed Deployment. The application itself must implement **`/livez`, `/readyz`, and `/startupz`** returning appropriate HTTP statuses; Kubernetes does not create these routes automatically.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -408,42 +408,42 @@ spec:
             timeoutSeconds: 2
 ~~~
 
-Đây là **mẫu học thuật**, không phải ngưỡng tối ưu cho mọi ứng dụng. Kubelet HTTP probe gửi request tới Pod IP/port theo cơ chế nền tảng; application phải sẵn sàng lắng nghe trên địa chỉ phù hợp.
+This is an **academic template**, not optimal thresholds for every app. Kubelet HTTP probes target the Pod IP/port per platform mechanics; the app must bind the corresponding address.
 
-### 12.1. Cách hiểu thời gian
+### 12.1. Interpreting Timings
 
-Với ví dụ:
-- Startup probe có **periodSeconds: 5**, **failureThreshold: 24**. Có thể cho ứng dụng một ngân sách xấp xỉ 120 giây cho startup trong điều kiện probe liên tục thất bại, nhưng **thời gian chính xác phụ thuộc scheduler, thời gian thực thi probe và trạng thái container**.
-- Liveness fail nhiều lần có thể dẫn tới restart; không nên để lệ thuộc database chung.
-- Readiness fail không restart container, mà khiến Pod không được xem sẵn sàng nhận traffic Service.
-- **timeoutSeconds: 2** cần được kiểm tra với latency thực và runtime pauses.
+In the example:
+- Startup probe uses **`periodSeconds: 5`**, **`failureThreshold: 24`**, giving roughly a 120-second startup budget under continuous failures—though **exact timing depends on scheduling, probe execution, and container states**.
+- Repeated liveness failures trigger restarts; avoid coupling to shared databases.
+- Readiness failures do not restart containers; they pull Pods from Service endpoints.
+- Verify **`timeoutSeconds: 2`** against real latency and runtime pauses.
 
-Không chọn threshold chỉ bằng phép tính lý thuyết: phải xem **cold start, GC pauses, CPU throttling, network jitter, deployment rollout và tài nguyên node**.
+Never pick thresholds purely on paper: factor in **cold starts, GC pauses, CPU throttling, network jitter, rollouts, and node load**.
 
-### 12.2. Phân biệt HTTP success và lỗi
+### 12.2. Distinguishing HTTP Success and Failure
 
-Kubernetes HTTP probe nhìn HTTP status trả về; thường **200–399** được coi thành công cho HTTP probe. Vì vậy nếu endpoint health redirect **302** sang login, probe có thể bị đánh giá khác với ý định vận hành hoặc tạo cảnh báo liên quan redirect. Không dùng redirect tới SSO để bảo vệ một probe nội bộ; phải thiết kế đúng route/network.
+Kubernetes HTTP probes inspect returned status codes, typically treating **200–399** as success. Thus, if a health endpoint returns a **`302` redirect** to login, probes can misinterpret it as healthy or emit unexpected alerts. Never guard internal probes behind SSO redirects; enforce proper routing and network policies.
 
-Các hành vi chi tiết như redirect handling và header mặc định phụ thuộc phiên bản/cấu hình, cần kiểm thử ở cluster thật.
+Exact redirect and default-header handling depends on versions/configurations and should be tested on your actual cluster.
 
-### 12.3. Node-originated traffic và NetworkPolicy
+### 12.3. Node-Originated Traffic and NetworkPolicy
 
-**Kubernetes NetworkPolicy không nên được hiểu là công cụ mặc định chặn mọi request từ node/kubelet tới Pod.** Traffic từ node lưu trú Pod có thể được đối xử đặc biệt/theo semantics của nền tảng và CNI. Do đó:
-- Không chỉ dựa vào một policy “deny all pods” để kết luận management port không reachable từ mọi nguồn node.
-- Xác minh tính năng CNI, hostNetwork, node traffic và đường đi của probe.
-- Bảo vệ node access và Kubernetes RBAC, audit những người có thể sửa Pod spec/Service/Ingress.
-- Dùng service mesh, sidecar, network identity và app-level auth khi cần.
+**Do not assume Kubernetes `NetworkPolicy` automatically blocks all node/kubelet traffic to Pods.** Node-originated probe traffic can receive special platform/CNI handling. Therefore:
+- Never rely solely on a "deny all Pods" policy to prove a management port is unreachable from nodes.
+- Verify CNI capabilities, `hostNetwork`, node traffic paths, and probe behavior.
+- Protect node access and Kubernetes RBAC, auditing who can edit Pod specs, Services, and Ingresses.
+- Layer service meshes, sidecars, network identities, and app-level auth where needed.
 
-**NetworkPolicy không thực thi được nếu CNI không hỗ trợ đúng khả năng cần dùng**; kiểm tra với dữ liệu thực tế trên cluster.
+**NetworkPolicy is unenforced if the CNI lacks support for the needed semantics**; verify empirically on the live cluster.
 
-## 13. Spring Boot Actuator: endpoint nào nên expose?
+## 13. Spring Boot Actuator: Which Endpoints Should Be Exposed?
 
-**Spring Boot Actuator** cung cấp nhiều endpoint vận hành có tên phổ biến như **health, info, metrics, prometheus, env, configprops, beans, mappings, loggers, threaddump, heapdump** và những chức năng khác tùy dependency/version. **Không phải tất cả đều được bật hoặc công khai theo mặc định.** Mức exposure và cơ chế security phụ thuộc phiên bản, Spring Security và cấu hình ứng dụng.
+**Spring Boot Actuator** exposes operational endpoints commonly named **`health`, `info`, `metrics`, `prometheus`, `env`, `configprops`, `beans`, `mappings`, `loggers`, `threaddump`, `heapdump`**, and others depending on dependencies/versions. **Not all are enabled or web-exposed by default.** Exposure and security depend on versions, Spring Security, and app configs.
 
-### 13.1. Ví dụ cấu hình chỉ expose health qua HTTP
+### 13.1. Example Config Exposing Only Health Over HTTP
 
 ~~~yaml
-# application.yml minh họa cho Spring Boot tương thích
+# Illustrative application.yml for compatible Spring Boot versions
 management:
   endpoints:
     web:
@@ -457,17 +457,17 @@ management:
         add-additional-paths: true
 ~~~
 
-Ý tưởng:
-- Chỉ exposure **health** qua Actuator web endpoints.
-- Không đưa chi tiết dependency ra caller thông thường.
-- Bật các nhóm probe health khi phiên bản hỗ trợ.
-- Khi property **add-additional-paths** được hỗ trợ và bật, có thể expose **/livez và /readyz trên cổng ứng dụng**; phải kiểm tra cấu hình thực tế.
+Intent:
+- Expose only **`health`** over Actuator web endpoints.
+- Hide dependency details from ordinary callers.
+- Enable probe health groups where supported.
+- When **`add-additional-paths`** is supported and enabled, **`/livez` and `/readyz`** may be exposed on the app port; verify exact runtime behavior.
 
-**Các đường dẫn cụ thể, hành vi probe tự động và supported properties phụ thuộc Spring Boot version.** Một số bản tự nhận diện Kubernetes và bật probe groups; không sao chép cấu hình mà bỏ qua kiểm chứng version.
+**Exact paths, automatic probe activation, and supported properties depend on Spring Boot version.** Some versions auto-detect Kubernetes and activate probe groups; always verify against your version.
 
-### 13.2. Cổng management riêng
+### 13.2. Separate Management Port
 
-Một cách tách bề mặt vận hành:
+Separating the operational surface:
 
 ~~~yaml
 server:
@@ -487,31 +487,31 @@ management:
         enabled: true
 ~~~
 
-Cổng 9091 **không tự private**. Cần bảo vệ **Pod/host/network listener, Service, Ingress, security group và firewall**. Nếu ứng dụng cần probe trên **cổng 8080**, hãy sử dụng route đã được hỗ trợ hoặc triển khai handler nhỏ đúng nhiệm vụ.
+Port 9091 **is not automatically private**. Secure **Pod/host/network listeners, Services, Ingresses, security groups, and firewalls**. If probes must hit **port 8080**, use supported additional paths or a tiny dedicated handler.
 
-Nếu chọn **management.server.address: 127.0.0.1** trên management port khác, chỉ có tiến trình trong network namespace phù hợp mới tới được; **kubelet HTTP probe từ node không mặc nhiên truy cập localhost bên trong Pod**. Phải xác minh đường probe thực trước khi triển khai.
+If binding **`management.server.address: 127.0.0.1`** on a separate port, only processes sharing that network namespace can reach it; **kubelet HTTP probes from the node generally cannot hit localhost inside the Pod**. Verify real probe paths before deploying.
 
-### 13.3. Không expose mọi endpoint để tiện debug
+### 13.3. Never Expose Everything for Debugging Convenience
 
-Cấu hình kiểu **exposure.include: "*"** có thể làm tăng bề mặt nguy hiểm khi có actuator endpoints tương ứng, đặc biệt nếu network/authN/authZ không được thiết kế. Ngay cả khi một endpoint chỉ **read-only**, dữ liệu env, configprops, heap dump hoặc mappings có thể nhạy cảm.
+Settings like **`exposure.include: "*"`** widen exposure dramatically if corresponding actuator dependencies exist, especially lacking network/AuthN/AuthZ isolation. Even **read-only** views like `env`, `configprops`, `heapdump`, or `mappings` leak sensitive internals.
 
-Chỉ bật endpoint cần thiết, phân quyền theo operation và kiểm chứng **method**: một số management actions có thể dùng POST hoặc những phương thức khác. Không coi việc một URL trả 404 trong một phép thử là bằng chứng toàn bộ surface đã được khóa.
+Enable only required endpoints, authorize per operation, and test **HTTP methods**: some management actions accept `POST` or other methods. Seeing `404` on one URL does not prove the rest of the surface is locked down.
 
-### 13.4. SecurityFilterChain và thứ tự policy
+### 13.4. `SecurityFilterChain` and Policy Ordering
 
-Với Spring Security, có thể dùng **filter chain riêng cho Actuator** và filter chain cho business API. Cần xác định rõ:
-- Matcher nào thực sự bao phủ Actuator endpoints.
-- Thứ tự các filter chains (không để generic permissive chain áp trước).
-- Cho phép **health minimal** theo network scope nếu cần.
-- Yêu cầu role/scope cụ thể cho metrics/diagnostics/mutation.
-- Mô hình xác thực token/mTLS và authorization.
-- CSRF/session policy nếu management UI dùng cookie.
-- Audit và việc tách quyền của admin.
+In Spring Security, define a **dedicated filter chain for Actuator** separate from business APIs. Verify:
+- Exact matchers covering Actuator endpoints.
+- Filter chain ordering (prevent permissive catch-all chains from matching first).
+- Permitting **minimal health** scoped by network if needed.
+- Requiring explicit roles/scopes for metrics/diagnostics/mutations.
+- Token/mTLS authentication and authorization models.
+- CSRF/session policies if cookies guard management UIs.
+- Auditing and admin separation of duties.
 
-Một khung **pseudopolicy**, không phải Spring Security Java code compile trực tiếp:
+A **pseudopolicy** framework (not compilable Spring Security Java code):
 
 ~~~yaml
-# Chính sách logic để review, KHÔNG phải cấu hình Spring Security
+# Logical policy for review, NOT Spring Security configuration
 route_policies:
   - path: /livez
     methods: [GET]
@@ -535,219 +535,219 @@ route_policies:
     default: deny
 ~~~
 
-**Không dùng chỉ X-User-Role/X-Internal do client cung cấp** để xác định caller trong policy như trên. Identity phải đến từ TLS peer đã xác thực, token đúng audience/scope hoặc kênh mạng được kiểm soát và được ứng dụng xác minh.
+**Never rely solely on client-supplied `X-User-Role`/`X-Internal` headers** to identify callers here. Identity must come from verified TLS peers, properly scoped/audience-checked tokens, or controlled network paths verified by the app.
 
-## 14. Prometheus và metrics endpoint
+## 14. Prometheus and Metrics Endpoints
 
-Metrics endpoint chứa những dữ liệu hữu ích về CPU, memory, HTTP latency, error, garbage collector, connections hoặc business counters. Nếu công khai, nó có thể tiết lộ:
-- Tên service, instance, namespace hoặc availability zone.
-- Danh sách API routes và dependency labels.
-- Mức tải, thời gian deploy và pattern lưu lượng.
-- Tenant/user/account IDs nếu developer tạo nhãn thiếu kiểm soát.
-- Hostname, IP, queue names hoặc thông tin nhạy cảm khác trong custom metrics.
-- High-cardinality labels khiến hệ thống giám sát tốn bộ nhớ.
+Metrics endpoints reveal CPU, memory, HTTP latencies, errors, GC stats, connections, and business counters. Exposed publicly, they leak:
+- Service names, instances, namespaces, or availability zones.
+- API routes and dependency labels.
+- Traffic load, deployment timings, and patterns.
+- Tenant/user/account IDs if custom labels lack hygiene.
+- Hostnames, IPs, queue names, or sensitive values in custom metrics.
+- High-cardinality labels capable of exhausting monitoring memory.
 
-### 14.1. Kênh scrape đáng tin
+### 14.1. Trusted Scrape Channels
 
-Một kiến trúc tốt:
-- Scraper được xác thực/ủy quyền như một **service principal**.
-- Endpoint **metrics** chỉ được định tuyến qua monitoring network hoặc service-to-service identity.
-- TLS/mTLS theo mức bảo vệ dữ liệu và trust boundary.
-- RBAC của Kubernetes/service discovery giới hạn ai có thể đọc Pod/Service metadata.
-- Không công khai port metrics qua NodePort/Ingress ngoài ý muốn.
-- Có giới hạn response size, thời gian scrape và số lượng series.
+Good architecture ensures:
+- Scrapers authenticate/authorize as **service principals**.
+- **`metrics`** endpoints route only over monitoring networks or authenticated S2S identities.
+- TLS/mTLS matches data sensitivity and trust boundaries.
+- Kubernetes/service-discovery RBAC restricts who can read Pod/Service metadata.
+- Metrics ports never expose via unintended NodePorts/Ingresses.
+- Scrape response sizes, timeouts, and series counts are bounded.
 
-**Scraper có quyền đọc metrics không cần quyền sửa log level hoặc shutdown.**
+**Scrapers permitted to read metrics must never hold rights to edit log levels or shut down services.**
 
-### 14.2. Phân biệt endpoint được scrape và đường truy cập API
+### 14.2. Separating Scrape Paths from API Access Paths
 
-Một Prometheus Pod có thể tới **/metrics** thông qua ClusterIP hoặc Pod IP, trong khi public Ingress chỉ định tuyến **/v1/**. Nhưng điều này chỉ đúng nếu ingress/network policy/service config chặn được mọi đường khác; một NodePort cũ hoặc public LB có thể bypass thiết kế.
+A Prometheus Pod may scrape `/metrics` via ClusterIP or Pod IP while public Ingress routes only `/v1/`. That isolation holds only if ingress/network policy/Service configs close all alternate paths; an old NodePort or public LB breaks it.
 
-### 14.3. Không đặt secret trong metric label
+### 14.3. Never Put Secrets in Metric Labels
 
-Không dùng token, email, đầy đủ URL chứa query secrets, user identifiers hoặc request bodies làm metric labels. Ngoài rò rỉ, nhãn có cardinality rất lớn còn có thể làm **metrics storage và CPU quá tải**.
+Never put tokens, emails, full URLs with secret queries, user identifiers, or request bodies into metric labels. Beyond leaks, high-cardinality labels can **overwhelm metrics storage and CPU**.
 
-Ưu tiên **route templates** thay vì raw path chứa object IDs, cùng nhãn service/operation/response class được kiểm soát.
+Prefer **route templates** over raw paths with object IDs, alongside controlled service/operation/response-class labels.
 
-## 15. Bảo vệ debug, heap dump và runtime diagnostics
+## 15. Protecting Debug, Heap Dumps, and Runtime Diagnostics
 
-Các hoạt động điều tra sự cố có thể cần heap dump, thread dump, log level debug hoặc trace sampling. Chúng thuộc **diagnostic operations nhạy cảm**, dù chỉ được gọi bằng HTTP GET.
+Incident triage may require heap dumps, thread dumps, debug logging, or trace sampling. These are **sensitive diagnostic operations**, even when invoked via HTTP `GET`.
 
-### 15.1. Vì sao heap dump nguy hiểm?
+### 15.1. Why Are Heap Dumps Dangerous?
 
-Heap có thể chứa:
-- Access tokens, session objects và API keys trong memory.
-- Cấu trúc request/response, PII hoặc dữ liệu thanh toán.
-- Internal URLs, database clients và cấu hình runtime.
-- Thông tin người dùng hoặc secret chưa được xóa khỏi object.
+Heaps can hold:
+- Live access tokens, session objects, and API keys in memory.
+- Request/response structures, PII, or payment data.
+- Internal URLs, DB client configs, and runtime properties.
+- User data or secrets not yet zeroed out.
 
-Bảo vệ gồm **restricted access, encryption at rest/in transit, short retention, audit download**, giới hạn nơi lưu và bảo đảm file sau xử lý được xóa theo policy.
+Protections include **restricted access, encryption at rest/in transit, short retention, download auditing**, controlled storage locations, and policy-driven deletion post-triage.
 
-### 15.2. Thay đổi log level cũng có rủi ro
+### 15.2. Changing Log Levels Also Carries Risk
 
-Bật DEBUG/TRACE có thể:
-- Ghi thêm Authorization headers hoặc credential nếu logging library sai.
-- Tăng I/O, memory, log ingest cost.
-- Làm log nhạy cảm tồn tại lâu trong SIEM/observability.
-- Gây quá tải khi traffic cao.
+Turning on `DEBUG`/`TRACE` can:
+- Log `Authorization` headers or credentials if logging libraries lack redaction.
+- Spike I/O, memory, and log ingestion costs.
+- Persist sensitive logs longer in SIEM/observability stores.
+- Overload systems under high traffic.
 
-Vì vậy thao tác đổi log level cần **role riêng, thời hạn tự khôi phục (nếu nền tảng hỗ trợ), approval và audit**, cùng quy trình rollback.
+Therefore, log-level changes require **separate roles, automatic reversion timers (if supported), approval, auditing**, and rollback plans.
 
-### 15.3. Không dùng management API cho thao tác nguy hiểm khi không cần
+### 15.3. Omit Dangerous Management APIs When Unneeded
 
-Một lệnh shutdown hoặc config mutation qua public HTTP làm tăng attack surface đáng kể. Nếu cơ sở hạ tầng đã có orchestrator có quyền thực thi restart/rollout, cân nhắc **không expose chức năng tương đương trong ứng dụng**.
+Exposing shutdown or runtime config mutations over HTTP expands attack surface needlessly. When orchestrators already manage restarts and rollouts, consider **disabling equivalent in-app endpoints**.
 
-## 16. Chống DoS đối với health check và management plane
+## 16. Preventing DoS Against Health Checks and the Management Plane
 
-Probe tưởng như đơn giản nhưng có thể bị lạm dụng thành cơ chế gây tải.
+Even simple probes can become amplification or overload vectors.
 
-### 16.1. Health endpoint không nên làm tác vụ đắt tiền
+### 16.1. Health Endpoints Must Avoid Heavy Work
 
-Tránh:
-- Query DB lớn ở mỗi GET /health.
-- Gọi hàng chục downstream APIs đồng bộ mỗi vài giây.
-- Đọc toàn bộ bảng hoặc tính báo cáo để xác định READY.
-- Tải lại config, refresh cache lớn, tạo temp file.
-- Gọi dịch vụ bên ngoài không timeout.
-- Tự động ghi dữ liệu/khởi động migration mỗi lần được probe.
+Avoid:
+- Heavy DB queries on every `GET /health`.
+- Synchronous calls to dozens of downstream APIs every few seconds.
+- Full-table scans or report calculations just to return `READY`.
+- Reloading configs, rebuilding large caches, or creating temp files.
+- Unbounded timeouts on external calls.
+- Triggering data writes or migrations during probes.
 
-Thay vào đó:
-- Dùng **local state** hoặc phép kiểm tra hằng số/nhẹ nếu hợp mô hình.
-- Dependency checks cần thiết phải có timeout và isolation budget.
-- Cache trạng thái kiểm tra dependency trong khoảng phù hợp nếu cần, nhưng hiểu rủi ro stale result.
-- Dùng readiness để biểu diễn năng lực phục vụ thật, không lạm dụng liveness.
-- Đo CPU/latency riêng của probe để phát hiện regression.
+Instead:
+- Use **local state** or constant-time/lightweight checks when appropriate.
+- Bound necessary dependency checks with strict timeouts and isolation budgets.
+- Cache dependency health statuses briefly where appropriate, noting staleness trade-offs.
+- Use readiness to reflect true serving capability rather than abusing liveness.
+- Track CPU/latency of probes themselves to catch regressions.
 
-### 16.2. Một ví dụ ước lượng tải
+### 16.2. Load Estimation Example
 
-Giả định 100 Pod, mỗi Pod được probe bởi 2 hệ thống, mỗi hệ thống gọi **mỗi 5 giây**:
+Suppose 100 Pods are probed by 2 systems every **5 seconds**:
 
 \[
-R \approx \frac{100 \times 2}{5} = 40 \text{ request/giây}
+R \approx \frac{100 \times 2}{5} = 40 \text{ requests/second}
 \]
 
-Nếu mỗi health request lại mở một kết nối DB hoặc gọi API ngoài, số lượng công việc có thể lớn hơn nhiều, đặc biệt trong deploy/restart storm. Đây là phép tính minh họa, chưa tính retry, độ lệch thời gian, nhiều probes hoặc LB checks từ nhiều vùng.
+If every health request opens a DB connection or calls an external API, real work multiplies rapidly—especially during deploy/restart storms. This illustration excludes retries, timing jitter, multiple probes, or multi-region LB checks.
 
-### 16.3. Giới hạn để không phá health checker
+### 16.3. Rate Limiting Probes Without Breaking Checkers
 
-Rate limiting trên probe cần thận trọng:
-- Nhận biết caller hợp lệ và tần suất probes.
-- Không áp chung quota anonymous public API cho traffic từ kubelet/LB nếu khiến checker nhận 429.
-- Có network scope và limit dựa trên behavior không làm probe dồn hàng đợi.
-- Tránh các policy WAF/CAPTCHA/browser challenges trên endpoint dành cho machine health.
-- Giữ response nhỏ và hạn chế concurrent expensive checks.
-- Giám sát **429/403/5xx từ chính probe** để phát hiện policy sai.
+Rate-limit probes carefully:
+- Identify legitimate checkers and expected probe intervals.
+- Never share anonymous public API quotas with kubelet/LB probes if doing so causes 429s.
+- Scope limits by network/behavior without queuing probes.
+- Exempt machine health endpoints from WAF/CAPTCHA/browser challenges.
+- Keep responses tiny and cap concurrent heavy checks.
+- Alert on **429/403/5xx returned to probes** to spot misconfigurations immediately.
 
-**Đừng dùng CAPTCHA, SSO redirect hoặc quota chặt của API public trên /readyz**: điều này có thể tự gây outage.
+**Never place CAPTCHAs, SSO redirects, or tight public API quotas on `/readyz`**: that causes self-inflicted outages.
 
-## 17. Dependency checks: chọn gì cho liveness và readiness?
+## 17. Dependency Checks: Choosing What Goes into Liveness vs. Readiness
 
-Một service phục vụ Orders API có thể phụ thuộc:
-- Local HTTP handler và runtime.
-- Database orders.
+An Orders API service may depend on:
+- Local HTTP handler and runtime.
+- Orders database.
 - Token validation/JWKS cache/IdP.
-- Cache Redis.
-- Message broker để phát event.
+- Redis cache.
+- Message broker for events.
 - External payment API.
 - Internal DNS.
-- Cloud secret/config store.
+- Cloud secret/config stores.
 
-### 17.1. Mỗi dependency có mức quan trọng khác nhau
+### 17.1. Dependencies Vary in Criticality
 
-| Dependency | Liveness | Readiness | Synthetic/business check |
+| Dependency | Liveness | Readiness | Synthetic / Business Check |
 |---|---|---|---|
-| Local process/event loop | Có thể phù hợp | Có thể phù hợp | Gián tiếp |
-| App initialization đã hoàn thành | Thường không ở liveness sau startup | Có | Có |
-| Orders DB bắt buộc cho request chính | Thường không | Có thể, nếu hết DB thì không thể serve | Có, kiểm tra giao dịch an toàn |
-| Redis cache có fallback | Thường không | Có thể không | Theo mục tiêu SLO |
-| Async email/notification | Không | Thường không nếu không cản request chính | Đo ở workflow riêng |
-| External payment gateway | Không | Cân nhắc, thường không nếu mất làm toàn Pod rút khỏi pool | Có, trong synthetic non-destructive |
-| IdP tạm unavailable nhưng có cached keys hợp lệ | Không | Phụ thuộc logic auth và policy | Kiểm tra token validation thực |
-| DNS resolver/network | Không trực tiếp | Chỉ khi ảnh hưởng thực sự tới phục vụ | Test end-to-end qua đường cần thiết |
+| Local process/event loop | May be appropriate | May be appropriate | Indirect |
+| App initialization finished | Usually not in liveness post-startup | Yes | Yes |
+| Critical Orders DB | Usually no | Possibly, if impossible to serve without DB | Yes, safe transaction check |
+| Redis cache with fallback | Usually no | Usually no | Per SLO goals |
+| Async email/notifications | No | Usually no if non-blocking | Measured in separate workflow |
+| External payment gateway | No | Careful; usually no if failing pulls all Pods | Yes, non-destructive synthetic |
+| IdP briefly down with valid cached keys | No | Depends on auth logic and policy | Real token validation checks |
+| DNS resolver/network | Not directly | Only when directly breaking serving | End-to-end along required paths |
 
-### 17.2. Tránh thác đổ vì readiness toàn cụm
+### 17.2. Avoiding Fleet-Wide Readiness Cascades
 
-Nếu cùng một DB bị lỗi, tất cả 50 Pods fail readiness, Service không còn ready endpoints. Việc này **có thể là phản ánh đúng trạng thái không phục vụ**, nhưng cần hiểu hệ quả với cache, recovery và clients. Không nên dùng một external API không bắt buộc khiến toàn hệ thống ngừng nhận traffic, thay vì fallback/error handling có kiểm soát.
+If a shared DB drops, all 50 Pods fail readiness and the Service has zero ready endpoints. That **may accurately reflect inability to serve**, yet understand the impact on caches, recovery, and clients. Never let an optional external API pull the entire fleet offline when controlled fallbacks/error handling are possible.
 
-Thiết kế đúng là một **quyết định nghiệp vụ và availability**, không phải quy tắc “tất cả dependencies vào readiness”.
+Good design is a **business and availability decision**, not a blanket "put every dependency in readiness" rule.
 
-### 17.3. Synthetic check nên tác động thấp
+### 17.3. Keep Synthetic Checks Low-Impact
 
-Synthetic transaction đo end-to-end qua DNS, TLS, proxy, auth và ứng dụng, nhưng cần:
-- **Test account/tenant riêng** có phạm vi và hạn mức rõ.
-- Tránh tạo đơn hàng/thu tiền thật hoặc tác vụ không idempotent.
-- Không dùng mật khẩu/token trong logs hoặc URL.
-- Có rollback/cleanup cho dữ liệu giả, nếu tạo trong lab.
-- Giới hạn tần suất và timeout.
-- Theo dõi từ nhiều vị trí/zone phù hợp.
+Synthetic transactions test DNS, TLS, proxies, auth, and apps end-to-end, but require:
+- **Dedicated test accounts/tenants** with explicit scope and quotas.
+- Avoiding real orders/charges or non-idempotent side effects.
+- Never putting passwords/tokens in logs or URLs.
+- Cleanup/rollback for synthetic test records if created in labs.
+- Bounded frequency and timeouts.
+- Monitoring from relevant locations/zones.
 
-## 18. Origin bypass, HTTP headers và danh tính probe
+## 18. Origin Bypass, HTTP Headers, and Probe Identity
 
-Một vấn đề phổ biến: đội vận hành chặn **/actuator/** ở public gateway, nhưng một origin Pod/VM/LB vẫn có public IP và người ngoài có thể kết nối trực tiếp tới port management.
+A classic mistake: operators block **`/actuator/`** on the public gateway, yet origin Pods/VMs/LBs still carry public IPs exposing the management port directly.
 
-### 18.1. Kiểm soát end-to-end
+### 18.1. End-to-End Controls
 
-1. **Inventory** mọi listener, port, Service, Ingress, NodePort, LoadBalancer, security group và VPN route.
-2. Tách management port khỏi public listener khi phù hợp.
-3. Chỉ cho **trusted management/monitoring/orchestrator paths** tới port tương ứng.
-4. Có **application-level auth** với endpoint nhạy cảm, không chỉ firewall.
-5. Kiểm tra **IPv4 và IPv6**, cả những địa chỉ public bổ sung.
-6. Tránh alternate hostnames hoặc legacy routes không có owner.
-7. Giám sát change drift khi Helm chart, IaC, CNI, LB hoặc cloud policy thay đổi.
-8. Test từ một caller **ngoài danh sách cho phép** trong môi trường được duyệt.
+1. **Inventory** all listeners, ports, Services, Ingresses, NodePorts, LoadBalancers, security groups, and VPN routes.
+2. Separate management ports from public listeners where suitable.
+3. Permit only **trusted management/monitoring/orchestrator paths** to corresponding ports.
+4. Enforce **application-level auth** on sensitive endpoints—not firewalls alone.
+5. Verify both **IPv4 and IPv6**, including secondary public addresses.
+6. Eliminate unmanaged alternate hostnames or legacy routes.
+7. Alert on config drift across Helm charts, IaC, CNIs, LBs, and cloud policies.
+8. Test from **unauthorized** callers in approved test environments.
 
-### 18.2. Không tin header khai báo nguồn nội bộ
+### 18.2. Never Trust Self-Asserted Internal Headers
 
-Những header như:
-- X-Forwarded-For
-- X-Real-IP
-- X-Internal
-- X-Management-Request
-- X-User-Role
+Headers such as:
+- `X-Forwarded-For`
+- `X-Real-IP`
+- `X-Internal`
+- `X-Management-Request`
+- `X-User-Role`
 
-không tự là bằng chứng identity. Client HTTP có thể tự gửi chúng. Cần **trusted proxy chain**, strip/rebuild identity headers ở biên và xác thực kênh giữa proxy với backend.
+prove zero identity on their own. Any HTTP client can send them. Maintain a **trusted proxy chain**, strip/rebuild identity headers at the boundary, and authenticate proxy-to-backend channels.
 
-### 18.3. IP allowlist có thể cần nhưng chưa đủ
+### 18.3. IP Allowlists Are Helpful Yet Insufficient
 
-IP allowlist hữu ích cho source ranges của LB/monitoring, nhưng:
-- CIDR của cloud provider có thể thay đổi.
-- VPN/NAT làm nhiều client chia sẻ IP.
-- Host trong subnet được phép có thể bị xâm nhập.
-- Một request đi qua nhiều proxies có thể gây nhầm source IP.
-- Cloud security group rule có thể áp sai NIC/port.
+IP allowlists help constrain LB/monitoring source ranges, yet:
+- Cloud provider CIDRs shift.
+- VPN/NAT causes multiple clients to share one IP.
+- Compromised hosts inside allowed subnets bypass IP filters.
+- Multi-proxy hops obscure original source IPs.
+- Cloud security group rules can attach to wrong NICs/ports.
 
-Nên bổ sung mTLS/service identity hoặc token scope cho management có dữ liệu/quyền nhạy cảm.
+Add mTLS/service identities or scoped tokens for management endpoints handling sensitive data or actions.
 
-## 19. Kubernetes Service, Ingress và NetworkPolicy
+## 19. Kubernetes Services, Ingress, and NetworkPolicy
 
-### 19.1. Đặt tên các port rõ ràng
+### 19.1. Name Ports Explicitly
 
-Một Pod có thể có:
-- **http:** cổng ứng dụng.
-- **metrics:** cổng xuất số liệu monitoring.
-- **management:** cổng riêng cho admin API.
+A Pod can declare:
+- **`http`:** application port.
+- **`metrics`:** monitoring export port.
+- **`management`:** separate admin API port.
 
-Nhưng đặt tên port không tạo chính sách bảo mật. **Service type, Ingress/Gateway routes, LB listeners và NetworkPolicy** quyết định đường thực tế.
+Port names alone create zero security. **Service types, Ingress/Gateway routes, LB listeners, and NetworkPolicies** govern actual reachability.
 
-### 19.2. Đề xuất cấu trúc mạng
+### 19.2. Recommended Network Topology
 
 ~~~mermaid
 flowchart LR
     USER[Public Client] --> ING[Public Ingress]
-    ING -->|Chỉ app port| APP[API Pod]
-    SCRAPE[Prometheus / Monitoring] -->|metrics port đã cấp quyền| APP
-    OPS[VPN/ZTNA SRE] -->|management port + auth| APP
-    K[Node kubelet] -->|HTTP probe theo cấu hình| APP
-    NET[Cloud SG / CNI / NetworkPolicy] -.Giới hạn các đường.-> APP
-    ING -.Không route management.-> APP
+    ING -->|App port only| APP[API Pod]
+    SCRAPE[Prometheus / Monitoring] -->|Authorized metrics port| APP
+    OPS[VPN/ZTNA SRE] -->|Management port + auth| APP
+    K[Node kubelet] -->|Configured HTTP probe| APP
+    NET[Cloud SG / CNI / NetworkPolicy] -.Restricts paths.-> APP
+    ING -.Does not route management.-> APP
 ~~~
 
-Kubernetes NetworkPolicy là một lớp có điều kiện thực thi theo CNI và hướng traffic. **Không thay thế app authentication**, không tự chặn mọi traffic từ node/host network và không bảo đảm một Service không bị expose qua cấu hình cloud ngoài cluster.
+Kubernetes `NetworkPolicy` enforcement depends on CNI capabilities and traffic direction. **It does not replace app authentication**, does not automatically block all node/host-network traffic, and cannot stop external cloud configs from exposing Services.
 
-### 19.3. Một policy logic tối thiểu
+### 19.3. Minimal Logical Policy
 
 ~~~yaml
-# Pseudopolicy để review, không phải Kubernetes NetworkPolicy schema hoàn chỉnh
+# Pseudopolicy for review, not a complete Kubernetes NetworkPolicy schema
 workload: orders-api
 allowed_ingress:
   - caller: public-api-gateway
@@ -769,217 +769,217 @@ audit:
   management-writes: required
 ~~~
 
-Một NetworkPolicy chuẩn chủ yếu quyết định theo **Pod/namespace selectors, IP blocks, ports và giao thức**; nó **không tự lọc HTTP path hoặc OAuth roles**. Các yếu tố routes/roles ở trên phải được thực thi bởi gateway, service mesh hoặc application. Vì vậy ví dụ chỉ là **policy yêu cầu**, không phải YAML có thể áp dụng trực tiếp.
+Standard `NetworkPolicy` selects primarily on **Pod/namespace selectors, IP blocks, ports, and protocols**; it **does not natively filter HTTP paths or OAuth roles**. Routes and roles above must be enforced by gateways, service meshes, or applications. This YAML therefore states **policy requirements**, not a runnable cluster manifest.
 
-### 19.4. Cloud managed load balancer
+### 19.4. Cloud Managed Load Balancers
 
-Khi dùng cloud LB hoặc serverless/container service:
-- Kiểm tra **health check port/path/protocol** riêng.
-- Xác định nguồn probe của provider và identity được hỗ trợ.
-- Chỉ expose routes dự định; tránh public management listener.
-- Theo dõi **cross-zone/region** health và routing.
-- Đảm bảo TLS ở upstream, không tắt certificate verification để “health up”.
-- Dùng resource policies/private endpoints/IAM theo capability dịch vụ.
-- Kiểm tra failover không tự mở thêm quản trị trên backup region.
+When using cloud LBs or managed container/serverless platforms:
+- Verify **health check port/path/protocol** explicitly.
+- Identify provider probe origins and supported authentication.
+- Expose only intended routes; avoid public management listeners.
+- Track **cross-zone/region** health and routing.
+- Enforce upstream TLS rather than disabling certificate verification just to keep health green.
+- Apply resource policies/private endpoints/IAM per service capabilities.
+- Verify failovers do not expose admin paths in standby regions.
 
-## 20. Monitoring plane có cần TLS/mTLS không?
+## 20. Does the Monitoring Plane Need TLS/mTLS?
 
-Một số nền tảng scrape metrics qua HTTP trong một subnet/cluster đã được kiểm soát; một số tổ chức yêu cầu TLS/mTLS cho mọi chặng quan trọng. Lựa chọn phụ thuộc **trust boundary và chính sách dữ liệu**, nhưng không nên kết luận “nội bộ nên plaintext luôn an toàn”.
+Some platforms scrape metrics over HTTP inside tightly controlled subnets/clusters; others mandate TLS/mTLS on every link. Choice depends on **trust boundaries and data sensitivity**, though "internal plaintext is always safe" is never a sound assumption.
 
-### 20.1. Các mục tiêu bảo vệ
+### 20.1. Protection Goals
 
-- **Confidentiality:** metrics có thể lộ topology/labels nhạy cảm.
-- **Integrity:** metrics giả có thể đánh lừa cảnh báo hoặc capacity decisions.
-- **Peer authentication:** scraper đúng service identity, endpoint đúng workload.
-- **Authorization:** chỉ scrape endpoint được cấp phép, không được mutate.
-- **Availability:** một mTLS/certificate error không nên âm thầm làm mất giám sát.
+- **Confidentiality:** metrics can reveal sensitive topology/labels.
+- **Integrity:** spoofed metrics distort alerts and scaling decisions.
+- **Peer authentication:** scraper holds valid identity; endpoint matches target workload.
+- **Authorization:** scrape permitted endpoints only, with zero mutation rights.
+- **Availability:** mTLS/cert glitches must never silently blind monitoring.
 
-### 20.2. Lỗi chứng chỉ làm cả fleet “mù” giám sát
+### 20.2. Certificate Glitches Can Blind an Entire Fleet
 
-Nếu certificate của monitoring scraper hết hạn hoặc service trust bundle bị thay, các targets có thể trả handshake error. Không được kết luận tất cả applications đều down nếu chỉ mất metrics: cần nguồn kiểm chứng độc lập như application SLI hoặc synthetic tests.
+If a monitoring scraper's cert expires or service trust bundles shift, targets fail TLS handshakes. Never conclude every app is down just because metrics vanish: rely on independent signals like app SLIs or synthetic checks.
 
-Ngược lại, nếu monitoring bị ngắt, cần cảnh báo **absence of telemetry** để tránh “dashboard trống nghĩa hệ thống khỏe”.
+Conversely, alert on **missing telemetry** so a "blank dashboard" is never mistaken for a healthy fleet.
 
-## 21. Quan sát và logs không làm lộ bí mật
+## 21. Observability and Logs Without Leaking Secrets
 
-### 21.1. Nên ghi những gì?
+### 21.1. What to Log
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
-| Event time (UTC) và source/ingest time | Xây timeline, tìm trễ log |
-| Workload/service ID, environment, region | Xác định phạm vi lỗi |
-| Endpoint class (health/metrics/management) | Phân loại rủi ro |
-| Normalized route + method | Không ghi raw path có secret |
-| Caller identity, role hoặc verified source | Attribution có căn cứ |
-| Allowed/denied decision và policy version | Biết rule nào thực thi |
-| HTTP status và latency | Sự cố/probe timing |
-| Probe type và failure reason category | Tránh nhầm liveness với readiness |
-| Container restart count/readiness transitions | Xác định restart loop |
-| AuthN/AuthZ outcome | Phát hiện truy cập quản trị trái quyền |
-| Change ID, actor, before/after state | Audit mutation |
-| Request/correlation ID | Liên hệ gateway/app/monitoring |
-| Rate-limit/timeout metrics | Phát hiện abuse và policy sai |
+| Event time (UTC) and source/ingest time | Timeline reconstruction, detecting log lag |
+| Workload/service ID, environment, region | Scope failures |
+| Endpoint class (`health`/`metrics`/`management`) | Risk classification |
+| Normalized route + method | Avoid raw paths containing secrets |
+| Caller identity, role, or verified source | Evidence-based attribution |
+| Allow/deny decision and policy version | Know which rule executed |
+| HTTP status and latency | Probe timing/errors |
+| Probe type and failure category | Separate liveness vs. readiness |
+| Container restart counts/readiness flips | Spot restart loops |
+| AuthN/AuthZ outcome | Spot unauthorized admin attempts |
+| Change ID, actor, before/after state | Audit mutations |
+| Request/correlation ID | Link gateway/app/monitoring |
+| Rate-limit/timeout metrics | Spot abuse and misconfigured policies |
 
-### 21.2. Không nên ghi gì?
+### 21.2. What Not to Log
 
-- Bearer token, API key, session cookie, private key.
-- Raw environment variables chứa secret.
-- Nội dung heap dump hoặc thread dump không được redacted.
-- Password, MFA seed hoặc database connection URL có credential.
-- PII/customer data trong health response, query hoặc metrics labels.
-- Toàn bộ Authorization/X-API-Key headers.
-- Raw stack trace trả về caller ngoài boundary.
+- Bearer tokens, API keys, session cookies, private keys.
+- Raw environment variables containing secrets.
+- Unredacted heap dumps or thread dumps.
+- Passwords, MFA seeds, or DB URLs carrying credentials.
+- PII/customer data inside health responses, queries, or metric labels.
+- Full `Authorization`/`X-API-Key` headers.
+- Raw stack traces returned outside boundaries.
 
-**Chuyển secret từ response sang logs không phải khắc phục triệt để**; dữ liệu đó vẫn có thể bị lộ qua monitoring, ticket hoặc một người xem log có quyền quá rộng.
+**Moving secrets from responses into logs is not a fix**; secrets can still leak via monitoring tools, tickets, or overly broad log viewers.
 
-### 21.3. 401, 403 và 404
+### 21.3. `401`, `403`, and `404`
 
-- **401 Unauthorized:** thiếu hoặc không đạt cơ chế authentication theo hợp đồng HTTP.
-- **403 Forbidden:** caller có identity nhưng không đủ quyền theo policy, hoặc resource bị chặn.
-- **404 Not Found:** route không tồn tại; đôi khi dùng để hạn chế tiết lộ về endpoint, nhưng không thay authorization.
-- **503 Service Unavailable:** có thể biểu diễn readiness DOWN hoặc service không sẵn sàng; cần ngữ cảnh route.
+- **`401 Unauthorized`:** missing or unaccepted authentication per HTTP contract.
+- **`403 Forbidden`:** caller has identity yet lacks permission under policy, or resource is blocked.
+- **`404 Not Found`:** route absent; sometimes used to limit endpoint discovery, though never a replacement for authorization.
+- **`503 Service Unavailable`:** can signal readiness `DOWN` or unavailable service; requires route context.
 
-**Ẩn một management endpoint bằng 404 không bảo vệ được nếu cùng chức năng còn ở route/port khác**. Hãy kiểm tra đường thực tế.
+**Hiding a management endpoint with 404 provides no protection if the same feature remains open on another route or port.** Always inspect actual listeners and paths.
 
-## 22. Chỉ số và cảnh báo riêng cho health/management
+## 22. Dedicated Metrics and Alerts for Health/Management
 
-Một hệ thống cần theo dõi **sức khỏe ứng dụng** và **sức khỏe cơ chế kiểm tra**.
+Monitor both **application health** and **probe health**.
 
-### 22.1. Chỉ số về health/probe
+### 22.1. Health/Probe Metrics
 
-- Liveness/readiness/startup probe success rate và latency.
-- Số lần restart trong khoảng thời gian.
-- Thời gian từ deploy đến Ready.
-- Số Pod Ready/Desired theo deployment/zone.
-- Số lần chuyển trạng thái Ready↔NotReady.
-- Số instance LB Healthy/Unhealthy và thời gian mất target.
-- Synthetic transaction success/error theo region/network path.
-- HTTP 401/403/429/5xx của probe routes (thường là dấu hiệu cấu hình).
-- Probe timeouts và CPU/throttling liên quan.
+- Liveness/readiness/startup probe success rates and latencies.
+- Restart counts per window.
+- Time from deploy to `Ready`.
+- Ready/Desired Pod counts by deployment/zone.
+- `Ready↔NotReady` transition counts.
+- LB Healthy/Unhealthy target counts and drop durations.
+- Synthetic transaction success/error rates per region/network path.
+- HTTP 401/403/429/5xx on probe routes (usually config errors).
+- Probe timeouts and associated CPU/throttling.
 
-### 22.2. Chỉ số management security
+### 22.2. Management Security Metrics
 
-- Request bị deny tới /actuator, /metrics, /admin hoặc cổng quản trị từ vùng ngoài policy.
-- Failed admin auth/invalid certificate và role violations.
-- Management policy changes, log level change events.
-- Bất thường về truy cập dump/config hoặc download dữ liệu lớn.
-- Certificate expiry, mTLS handshake failure trên monitoring/management plane.
-- Port/Ingress/SG policy drift và route mới không có owner.
-- Telemetry loss hoặc scraping errors.
-- Unauthorized privilege escalation attempts trong log được phép thu.
+- Denied requests to `/actuator`, `/metrics`, `/admin`, or management ports from out-of-policy zones.
+- Failed admin auth, invalid certs, and role violations.
+- Management policy edits and log-level change events.
+- Unusual dump/config accesses or large data downloads.
+- Certificate expirations and mTLS handshake failures on monitoring/management planes.
+- Port/Ingress/SG policy drift and unowned new routes.
+- Telemetry loss or scraping errors.
+- Unauthorized privilege escalation attempts in authorized logs.
 
-### 22.3. Tính tỷ lệ thành công
+### 22.3. Calculating Success Rates
 
-Ví dụ minh họa: 5.000 readiness probes trong một cửa sổ, 4.975 thành công.
+Illustrative example: 5,000 readiness probes in a window, 4,975 succeeded.
 
 \[
 \text{Probe success rate} = \frac{4975}{5000}\times 100\% = 99.5\%.
 \]
 
-Tỷ lệ cao **không chứng minh toàn bộ ứng dụng khỏe**. Nếu probe quá nông, backend có thể trả 200 cho /readyz nhưng mọi request tạo đơn đều lỗi. Cần kết hợp **synthetic business transactions và user-facing SLI**.
+A high rate **does not prove the whole app is healthy**. Shallow probes can return 200 on `/readyz` while every order-creation call fails. Pair with **synthetic business transactions and user-facing SLIs**.
 
-### 22.4. Không dùng mỗi ngưỡng CPU để quyết định READY
+### 22.4. Never Use CPU Alone to Decide `READY`
 
-CPU cao không luôn có nghĩa một instance không thể phục vụ, và CPU thấp không bảo đảm DB route hoạt động. Readiness nên phản ánh khả năng **nhận request mới trong ngữ cảnh kiến trúc**, không chỉ một ngưỡng hệ thống đơn lẻ.
+High CPU does not always prevent serving, and low CPU does not prove DB paths work. Readiness must reflect capability to **handle new requests within your architecture**, not a single resource threshold.
 
-## 23. Quy trình triển khai an toàn
+## 23. Safe Deployment Process
 
-### Giai đoạn 1 — Inventory và phân loại
+### Phase 1 — Inventory and Classify
 
-1. Liệt kê application listeners, health/metrics/debug/admin endpoints.
-2. Xác định **caller hợp lệ**, đường network, authentication, response type và owner từng route.
-3. Phân loại endpoint: minimal health, monitoring, diagnostics, privileged mutation.
-4. Đối soát API gateway, Ingress, Service, NodePort, cloud SG/LB và pod network.
-5. Kiểm tra mã nguồn/framework exposure theo phiên bản thực tế.
-6. Lập bản đồ **public path vs private management path**.
+1. List app listeners, health/metrics/debug/admin endpoints.
+2. Identify **legitimate callers**, network paths, authentication, response types, and route owners.
+3. Categorize endpoints: minimal health, monitoring, diagnostics, privileged mutations.
+4. Reconcile API gateways, Ingresses, Services, NodePorts, cloud SGs/LBs, and Pod networks.
+5. Check code/framework exposure for your exact version.
+6. Map **public paths vs. private management paths**.
 
-### Giai đoạn 2 — Thiết kế policy
+### Phase 2 — Policy Design
 
-1. Public API route không dẫn tới admin/dumps.
-2. Probe dùng endpoint nhẹ và tối thiểu thông tin.
-3. Metrics chỉ được scrape từ monitoring identity.
-4. Diagnostics cần authN/authZ và audit.
-5. Mutation cần quyền cao, MFA/JIT/approval phù hợp.
-6. Bảo vệ cả IPv4/IPv6, node/cloud alternate paths.
-7. Định nghĩa latency/timeout/failure thresholds.
-8. Có giám sát policy drift, false positives và telemetry loss.
+1. Public API routes never reach admin/dumps.
+2. Probes use lightweight endpoints with minimal output.
+3. Metrics scraped strictly by authorized monitoring identities.
+4. Diagnostics require AuthN/AuthZ and auditing.
+5. Mutations require elevated roles, MFA/JIT/approval.
+6. Protect IPv4/IPv6, node, and alternate cloud paths.
+7. Define latency/timeout/failure thresholds.
+8. Monitor policy drift, false positives, and telemetry loss.
 
-### Giai đoạn 3 — Pilot và negative testing
+### Phase 3 — Pilot and Negative Testing
 
-1. Triển khai staging, kiểm chứng liveness/readiness/startup theo lifecycle.
-2. Test khi DB/cache/IdP chậm hoặc mất, không gây restart cascade.
-3. Test public caller tới routes quản trị phải bị chặn.
-4. Test metrics scraper hợp lệ và caller không hợp lệ.
-5. Test route/token/mTLS/role và audit cho management operations.
-6. Đo tác động của rate limits/SSO redirects lên probes.
-7. Thử rollout, termination/draining và failback.
-8. Chỉ triển khai production sau khi đã có rollback và owner.
+1. Deploy to staging; verify liveness/readiness/startup lifecycles.
+2. Test slow/down DB, cache, and IdP without triggering restart cascades.
+3. Test that public callers to admin routes get blocked.
+4. Test valid vs. invalid metrics scrapers.
+5. Test routes/tokens/mTLS/roles and audits for management operations.
+6. Measure impact of rate limits/SSO redirects on probes.
+7. Test rollouts, termination/draining, and failback.
+8. Roll out to production only with owners and rollbacks ready.
 
-### Giai đoạn 4 — Vận hành liên tục
+### Phase 4 — Continuous Operations
 
-1. Theo dõi probe results, restart storms, readiness transitions và synthetic business success.
-2. Theo dõi auth failure, management changes, certificate expiry và drift.
-3. Review routes không dùng, debug flags và privileges.
-4. Kiểm thử sau khi đổi library/Actuator/Kubernetes/CNI/cloud LB.
-5. Bảo vệ logs/metrics/dump retention và quyền truy cập.
-6. Diễn tập dependency outage, node outage, gateway failover và telemetry outage.
-7. Kiểm tra security parity tại region/cluster dự phòng.
+1. Watch probe results, restart storms, readiness flips, and synthetic business success.
+2. Watch auth failures, management edits, cert expirations, and drift.
+3. Audit unused routes, debug flags, and privileges.
+4. Retest after upgrading libraries, Actuator, Kubernetes, CNIs, or cloud LBs.
+5. Protect retention and access on logs, metrics, and dumps.
+6. Drill dependency outages, node outages, gateway failovers, and telemetry outages.
+7. Verify security parity in standby regions/clusters.
 
-## 24. Ma trận kiểm thử health check và management endpoint
+## 24. Test Matrix for Health Check and Management Endpoints
 
-| Test | Điều kiện | Kỳ vọng | Bằng chứng |
+| Test | Condition | Expected | Evidence |
 |---|---|---|---|
-| H01 | Pod khởi động bình thường | Startup pass; readiness pass sau khi phục vụ được | Kubelet events + app logs |
-| H02 | App đã khởi động nhưng chưa nhận request | Readiness fail, liveness không tự fail nếu process khỏe | Probe metrics + EndpointSlice |
-| H03 | Local process thực sự bị kẹt trong lab | Liveness phát hiện và restart theo threshold | Restart count, event timeline |
-| H04 | DB chung tạm lỗi | Không gây restart storm do liveness | Probe + DB metrics |
-| H05 | Dependency không bắt buộc bị lỗi | Readiness theo policy, không rút toàn bộ nếu còn fallback | Business SLI + readiness |
-| H06 | Client public GET minimal health nếu route được duyệt | Chỉ status tối thiểu, không tiết lộ topology | HTTP response |
-| H07 | Internet caller tới metrics/debug | Bị chặn nếu không thuộc exposure policy | Gateway/firewall logs |
-| H08 | Monitoring scraper đúng identity | Đọc metrics theo quyền | Scrape/auth logs |
-| H09 | Scraper không có cert/token hợp lệ | Từ chối | mTLS/auth logs |
-| H10 | SRE read-only gọi endpoint mutation | Từ chối, có audit | 403 + audit event |
-| H11 | Admin hợp lệ đổi cấu hình trong lab | Chỉ được phép theo change approval, có before/after audit | IAM + management logs |
-| H12 | Caller giả X-Forwarded-For thuộc IP nội bộ | Không bypass source-based policy | Edge peer identity |
-| H13 | Gọi trực tiếp origin/management port từ ngoài network scope | Không reachable hoặc bị auth deny | SG/flow + app logs |
-| H14 | Các NodePorts/LoadBalancers cũ | Không còn đường công khai management ngoài ý muốn | Resource inventory |
-| H15 | IPv6 tới management endpoint | Cùng policy chặn như IPv4 | IPv6 flow/firewall |
-| H16 | Health trả 302 sang SSO | Không bị hiểu sai là Healthy; sửa routing theo thiết kế | Probe outcome/redirect logs |
-| H17 | Monitoring/certificate trust bị lỗi | Có alert thiếu telemetry, không nhầm app toàn bộ down | Scraper/IdP/cert logs |
-| H18 | Health endpoint bị request nhiều ở lab trong budget | Có resource bound, không leak/không cạn worker | Latency/CPU/error |
-| H19 | Heap dump/config endpoint read-only | Chỉ admin đủ quyền có thể truy cập, dữ liệu được bảo vệ | RBAC/audit |
-| H20 | Endpoints không dùng bị tắt | Trả deny/404 theo policy trên mọi port/path | App mapping + negative probes |
-| H21 | Rolling deploy/draining | Pod rút khỏi new traffic trước khi shutdown phù hợp | Readiness transitions + inflight |
+| H01 | Normal Pod startup | Startup passes; readiness passes once ready | Kubelet events + app logs |
+| H02 | App started, not yet taking traffic | Readiness fails; liveness stays healthy if process healthy | Probe metrics + EndpointSlice |
+| H03 | Local process actually hung in lab | Liveness detects and restarts per threshold | Restart count, event timeline |
+| H04 | Shared DB briefly down | No liveness restart storm | Probe + DB metrics |
+| H05 | Optional dependency fails | Readiness follows policy without pulling healthy fallbacks | Business SLIs + readiness |
+| H06 | Public client GETs minimal approved health route | Minimal status only, zero topology leaked | HTTP response |
+| H07 | Internet caller hits metrics/debug | Blocked unless explicitly approved | Gateway/firewall logs |
+| H08 | Metrics scraper with valid identity | Scrapes permitted metrics | Scrape/auth logs |
+| H09 | Scraper lacking valid cert/token | Rejected | mTLS/auth logs |
+| H10 | Read-only SRE calls mutating endpoint | Denied and audited | 403 + audit event |
+| H11 | Authorized admin changes config in lab | Permitted only with change approval and before/after audit | IAM + management logs |
+| H12 | Caller spoofs `X-Forwarded-For` internal IP | Cannot bypass source-based policy | Edge peer identity |
+| H13 | Direct call to origin/management port outside network scope | Unreachable or auth-denied | SG/flow + app logs |
+| H14 | Legacy NodePorts/LoadBalancers | Zero unintended public management exposure | Resource inventory |
+| H15 | IPv6 call to management endpoint | Same blocking policy as IPv4 | IPv6 flow/firewall |
+| H16 | Health returns 302 to SSO | Never misread as Healthy; fix routing per design | Probe outcome/redirect logs |
+| H17 | Monitoring/cert trust fails | Alerts on missing telemetry; app not misread as down | Scraper/IdP/cert logs |
+| H18 | High request rate to health endpoint within lab budget | Resource-bounded; zero worker leaks/exhaustion | Latency/CPU/errors |
+| H19 | Read-only heap dump/config endpoint | Restricted to authorized admins; output protected | RBAC/audit |
+| H20 | Unused endpoints disabled | Return deny/404 across all ports/paths | App mapping + negative probes |
+| H21 | Rolling deploy/draining | Pod leaves new traffic cleanly before shutdown | Readiness flips + inflight |
 | H22 | Region B failover | Health, auth, monitoring, management network parity | Config diff + transactions |
-| H23 | TLS ở management plane sai certificate | Machine client từ chối theo policy | TLS verification logs |
-| H24 | Liveness/readiness probes trên main vs management port | Phát hiện app port lỗi dù management port vẫn up | App port/synthetic checks |
-| H25 | Management operation trái quyền qua VPN | Bị chặn dù có đường mạng | AuthZ + firewall/route logs |
-| H26 | Log chứa token trong tình huống debug lab | Redaction/controls phát hiện và không publish secret | Logging tests |
-| H27 | Endpoint mới từ dependency upgrade | Exposure không tự mở; có config regression test | Route inventory + CI |
-| H28 | Startup chậm theo budget được phê duyệt | Startup probe không restart sớm | Startup timestamps + events |
-| H29 | Probe response/cache bị stale | Checker đánh giá trạng thái từ target đúng, không cache sai | Header/probe event |
-| H30 | Incident làm SIEM ingest trễ | Có phân biệt event time/ingest time và alert log loss | SIEM pipeline health |
+| H23 | Wrong cert on management TLS | Machine client rejects per policy | TLS verification logs |
+| H24 | Liveness/readiness on main vs. management port | Catches broken app port even if management stays up | App port/synthetic checks |
+| H25 | Unauthorized management action over VPN | Denied despite network path | AuthZ + firewall/route logs |
+| H26 | Lab debug log containing synthetic token | Redaction catches and omits secret | Logging tests |
+| H27 | New endpoint introduced by dependency upgrade | Does not auto-expose; caught by config regression tests | Route inventory + CI |
+| H28 | Slow startup within approved budget | Startup probe avoids premature restarts | Startup timestamps + events |
+| H29 | Stale probe response/cache | Checkers evaluate real target state without stale caching | Headers/probe events |
+| H30 | Incident delays SIEM ingestion | Distinguishes event time vs. ingest time and alerts log loss | SIEM pipeline health |
 
-**Không đánh dấu PASSED chỉ vì YAML/probe route tồn tại.** Cần ghi environment, owner, test time, policy version, thực tế quan sát, expected behavior và evidence. Chỉ chạy các ca gây gián đoạn trong lab hoặc change window được phê duyệt.
+**Never mark PASSED merely because YAML or a probe route exists.** Record environment, owner, test timestamp, policy version, observed vs. expected behavior, and evidence. Run disruptive cases only in labs or approved change windows.
 
-## 25. Thực hành an toàn: chỉ kiểm tra endpoint trong lab
+## 25. Safe Practice: Testing Endpoints Strictly in Labs
 
-Không cần thử khai thác hoặc quét endpoints trên hệ thống của người khác để học chủ đề này. Bắt đầu bằng **đọc cấu hình và chạy một vài request nhỏ** tới tài sản do mình quản trị.
+You never need to scan or exploit someone else's system to learn this topic. Start by **reading configs and sending a few small requests** to assets you administer.
 
-### 25.1. Xem HTTP status và headers của health
+### 25.1. Inspecting Health HTTP Status and Headers
 
 ~~~bash
-# Một request nhỏ tới endpoint lab do bạn quản trị
+# One small request to a lab endpoint you administer
 curl --silent --show-error --max-time 5 \
   -i https://api.lab.example/health
 ~~~
 
-Quan sát HTTP status, Content-Type, Cache-Control, body và các thông tin có thể bị lộ. Không mặc định **/health** tồn tại trên mọi API; thay bằng route thực tế của lab.
+Inspect HTTP status, `Content-Type`, `Cache-Control`, body, and any leaked details. Never assume `/health` exists on every API; substitute your lab's real route.
 
-### 25.2. Xem trạng thái probes trong Kubernetes đã có quyền
+### 25.2. Inspecting Probe States in Authorized Kubernetes Clusters
 
 ~~~bash
-# Chỉ đọc cấu hình và status, cần Kubernetes RBAC
+# Read-only config and status checks; requires Kubernetes RBAC
 kubectl get pods -n lab -o wide
 
 kubectl describe pod orders-api-0 -n lab
@@ -989,36 +989,36 @@ kubectl get endpointslices -n lab
 kubectl get events -n lab --sort-by=.lastTimestamp
 ~~~
 
-**orders-api-0** chỉ là tên minh họa. Tùy workload, Pod có thể được Deployment tạo với tên khác. Lệnh describe có thể chứa environment hoặc metadata nhạy cảm; không xuất kết quả ra kênh công khai nếu chứa thông tin hạ tầng.
+**`orders-api-0`** is illustrative; Deployments generate their own Pod names. `describe` output can contain sensitive environments or metadata—never post it in public channels.
 
-### 25.3. Xem route ingress và Service để phát hiện exposure
+### 25.3. Checking Ingress Routes and Services for Exposure
 
 ~~~bash
-# Xem cấu hình network objects trong namespace được phép
+# Inspect network objects in an authorized namespace
 kubectl get ingress,services -n lab -o wide
 
-# Nếu cluster hỗ trợ Gateway API và RBAC cho phép
+# If cluster supports Gateway API and RBAC allows
 kubectl get gateways,httproutes -n lab
 
-# Xem policies đã khai báo
+# Inspect declared policies
 kubectl get networkpolicies -n lab
 ~~~
 
-Không lấy kết quả **get networkpolicies** làm bằng chứng chúng được CNI thực thi đầy đủ; cần kiểm tra support và negative connectivity tests đúng scope. Các lệnh chỉ đọc cũng có thể bộc lộ private hostnames/IP, vì vậy cần giới hạn chia sẻ.
+Seeing output from **`get networkpolicies`** does not prove the CNI enforces them fully; verify CNI capabilities and run scoped negative connectivity tests. Read-only outputs can also expose private hostnames/IPs, so restrict sharing.
 
-### 25.4. Spring Boot: kiểm tra minimal health nếu được phép
+### 25.4. Spring Boot: Checking Minimal Health When Permitted
 
 ~~~bash
-# Đường minh họa, chỉ gọi một lần và không có credentials trong URL
+# Illustrative path; call once with no credentials in URL
 curl --silent --show-error --max-time 5 \
   -i https://api.lab.example/actuator/health
 ~~~
 
-Một phản hồi minimal health là có chủ đích nếu policy cho phép. **Không thử hàng loạt actuator paths để đoán dữ liệu nhạy cảm** trên môi trường không thuộc quyền; thay vào đó kiểm tra chính sách exposure/route mapping từ hệ thống quản trị được cấp quyền.
+A minimal health response is intentional when permitted by policy. **Never brute-force actuator paths to guess sensitive info** on unauthorized systems; instead inspect exposure configs and route mappings directly from authorized admin views.
 
-### 25.5. Đọc kết quả đúng mức
+### 25.5. Interpreting Results Accurately
 
-Nếu response là:
+If the response is:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1027,278 +1027,278 @@ Content-Type: application/json
 {"status":"UP"}
 ~~~
 
-Có thể nói **một request tới route này đã được phục vụ thành công tại thời điểm đó**. Chưa thể kết luận:
-- Tất cả Pods đều Ready.
-- Database có thể xử lý giao dịch tạo đơn hàng.
-- App listener khác hoặc region khác đang khỏe.
-- Management endpoints đã được chặn.
-- Không có dữ liệu nhạy cảm trong metrics/logs.
-- Caller không được phép đã bị từ chối.
+You can conclude **one request to this route succeeded at that instant**. You cannot yet conclude:
+- All Pods are Ready.
+- The database can process order transactions.
+- Other app listeners or regions are healthy.
+- Management endpoints are blocked.
+- No sensitive data leaks in metrics/logs.
+- Unauthorized callers are denied.
 
-Vì vậy phải kết hợp probe telemetry, synthetic API transaction, chính sách network và negative tests.
+Combine probe telemetry, synthetic API transactions, network policies, and negative tests.
 
-## 26. Chẩn đoán các sự cố thường gặp
+## 26. Diagnosing Common Failures
 
-### 26.1. API vẫn hoạt động nhưng Kubernetes restart liên tục
+### 26.1. API Still Works Yet Kubernetes Restarts Repeatedly
 
-**Dấu hiệu:** Pod có nhiều restarts, liveness thường fail; khách hàng gặp gián đoạn.
+**Symptoms:** Pods rack up restarts; liveness fails repeatedly; users see interruptions.
 
-**Phân tích:** có thể liveness probe phụ thuộc DB, timeout quá thấp, JVM GC/CPU throttling, auth redirect hoặc port/path sai. Đối chiếu probe events, latency, deployment history và resource metrics. **Không tăng failureThreshold vô hạn** để che một lỗi nghiêm trọng; sửa nguyên nhân và đo theo workload.
+**Analysis:** liveness likely depends on a DB, timeout is too tight, JVM GC/CPU throttling hits, auth redirects, or port/path is wrong. Check probe events, latencies, deploy history, and resource metrics. **Never raise `failureThreshold` endlessly** to hide a real fault; fix the root cause and calibrate to workload.
 
-### 26.2. Readiness luôn fail sau khi bật Spring Security
+### 26.2. Readiness Fails Continuously After Enabling Spring Security
 
-**Dấu hiệu:** app listener trả 302 tới login hoặc 401 cho /readyz; không Pod nào Ready.
+**Symptoms:** app listener returns 302 to login or 401 on `/readyz`; zero Pods stay Ready.
 
-**Phân tích:** probe route bị bảo vệ bằng interactive auth, matcher Spring Security sai, proxy route nhầm port hoặc Spring Boot probe path không được bật. Thiết kế lại minimal probe path và network scope; **không tắt security cho toàn /actuator/**.
+**Analysis:** probe route fell under interactive auth, Spring Security matchers misordered, proxy pointed to wrong port, or Spring Boot probe paths weren't enabled. Isolate minimal probe paths and network scope; **never disable security across all of `/actuator/`**.
 
-### 26.3. Health UP nhưng API nghiệp vụ lỗi
+### 26.3. Health Returns `UP` Yet Business APIs Error
 
-**Dấu hiệu:** /health phản hồi 200, /v1/orders trả 500.
+**Symptoms:** `/health` returns 200 while `/v1/orders` returns 500.
 
-**Phân tích:** health có thể chỉ kiểm tra process, không kiểm tra DB/route/auth hoặc user transaction. Tách readiness theo dependency quan trọng và **synthetic business checks**; không đưa toàn bộ external systems vào liveness.
+**Analysis:** health may check only process liveness rather than DBs, routes, auth, or user transactions. Add critical-dependency readiness checks and **synthetic business checks**—without stuffing external systems into liveness.
 
-### 26.4. Prometheus mất dữ liệu sau khi bật mTLS
+### 26.4. Prometheus Loses Data After Enabling mTLS
 
-**Dấu hiệu:** scrape failed, app user success vẫn bình thường.
+**Symptoms:** scrapes fail while user app traffic stays normal.
 
-**Phân tích:** cert expired, wrong trust bundle, mTLS identity hoặc NetworkPolicy/Service route sai. Kiểm tra scraper và endpoint ở cùng thời điểm, bảo vệ cert/key; không kết luận ứng dụng down chỉ vì metrics mất.
+**Analysis:** expired certs, wrong trust bundles, mismatched mTLS identities, or broken NetworkPolicy/Service routing. Check scraper and endpoint simultaneously, protect certs/keys, and never conclude the app is down solely from missing metrics.
 
-### 26.5. Một NodePort cũ phơi bày management port
+### 26.5. Legacy NodePort Exposes Management Port
 
-**Dấu hiệu:** public Ingress chặn /actuator nhưng port ngoài do Service khác vẫn reachable.
+**Symptoms:** public Ingress blocks `/actuator`, yet an external port from another Service stays reachable.
 
-**Phân tích:** origin bypass. Inventory toàn Service, NodePort, LB, SG, host networking và IPv6; đóng đường không được duyệt, áp auth riêng trên management và test từ caller ngoài scope.
+**Analysis:** origin bypass. Inventory all Services, NodePorts, LBs, SGs, host networking, and IPv6; close unapproved paths, enforce app auth on management, and test from out-of-scope callers.
 
-### 26.6. WAF chặn cả health checker
+### 26.6. WAF Blocks Health Checkers
 
-**Dấu hiệu:** health bị trả 403/429/challenge; LB lần lượt loại mọi backend.
+**Symptoms:** health receives 403/429/challenges; LB pulls every backend out of rotation.
 
-**Phân tích:** policy áp nhầm từ public API lên machine probe, có thể do new rules hoặc nguồn LB thay đổi. Tách rule/route theo danh tính health checker, response tối thiểu; không xóa toàn WAF để sửa một probe.
+**Analysis:** public API policies accidentally applied to machine probes after new rules or LB source shifts. Scope rules/routes by health-checker identity and minimal responses; never disable the whole WAF to fix probes.
 
-### 26.7. Heap dump xuất hiện trong ticket công khai
+### 26.7. Heap Dump Attached to Public Ticket
 
-**Dấu hiệu:** người vận hành đính kèm dump để debug mà không biết nó chứa token.
+**Symptoms:** operator attaches a dump for debugging without realizing it holds live tokens.
 
-**Phân tích:** sự cố dữ liệu nhạy cảm; hạn chế truy cập, xử lý theo incident runbook, đánh giá bí mật đã lộ và rotate/revoke khi cần. Sửa quy trình thu/lưu/chia sẻ diagnostics, không chỉ xóa file mà bỏ qua bản sao và hệ thống lưu trữ.
+**Analysis:** sensitive data incident; restrict access, follow incident runbooks, assess exposed secrets, and rotate/revoke as needed. Fix capture/storage/sharing workflows rather than merely deleting the file while ignoring copies and storage.
 
-### 26.8. Failover region thành công nhưng debug mở trên backup
+### 26.8. Regional Failover Succeeds Yet Debug Remains Open on Standby
 
-**Dấu hiệu:** region B trả 200 cho API, nhưng management listener dùng config cũ.
+**Symptoms:** Region B returns 200 for APIs while management listeners run old configs.
 
-**Phân tích:** **security parity thất bại**. Dùng config/policy as code, audit drift, canary và test denied flows cho cả primary/backup. Availability đạt không được dùng để bỏ qua authN/authZ của management.
+**Analysis:** **security parity failure**. Use config/policy-as-code, drift audits, canaries, and denied-flow tests across primary and backup. Availability must never bypass management AuthN/AuthZ.
 
-## 27. Runbook khi nghi ngờ management endpoint bị phơi bày
+## 27. Runbook for Suspected Management Endpoint Exposure
 
-### Giai đoạn A — Xác minh phạm vi và bằng chứng
+### Phase A — Verify Scope and Evidence
 
-1. Xác định hostname, route/port, cloud account, region, cluster, owner và phiên bản.
-2. Kiểm tra **điểm truy cập thật**: Ingress/LB, origin, IPv4/IPv6, private/VPN route.
-3. Xác định endpoint có thực sự enable, có authN/authZ không, trả loại dữ liệu gì.
-4. Tương quan access logs, WAF, firewall/flow, application audit và management events.
-5. Đánh giá liệu có **secret/dump/privileged action** đã bị truy cập hay chỉ có probe minimal.
-6. Lưu chứng cứ đúng quyền; không đưa token, raw dump hoặc PII vào báo cáo mở.
+1. Identify hostname, route/port, cloud account, region, cluster, owner, and version.
+2. Check **actual access paths**: Ingress/LB, origin, IPv4/IPv6, private/VPN routes.
+3. Determine whether the endpoint is active, whether AuthN/AuthZ applies, and what data it returns.
+4. Correlate access logs, WAF, firewall/flow logs, app audits, and management events.
+5. Assess whether **secrets/dumps/privileged actions** were accessed or only minimal probes.
+6. Store evidence under strict permissions; keep tokens, raw dumps, and PII out of open reports.
 
-### Giai đoạn B — Giảm tác động
+### Phase B — Mitigate Impact
 
-- Nếu management route không cần thiết: đóng exposure tại edge/Ingress/Service và xác minh đường thay thế không còn.
-- Nếu endpoint cần cho probe: giữ **probe tối thiểu** cho đúng caller, không mở rộng mọi actuator routes.
-- Nếu có dữ liệu nhạy cảm bị đọc: phối hợp incident response, kiểm tra retention/log, rotate/revoke secret theo đánh giá.
-- Nếu có quyền quản trị bị lạm dụng: thu hồi session/role, điều tra thay đổi runtime và kiểm tra integrity.
-- Nếu có dấu hiệu DoS: rate/limit traffic trái phép, giữ kubelet/LB probe được phép, giám sát SLO.
-- Nếu rollout mới làm health fail: áp rollback về **cấu hình an toàn đã phê duyệt**, không mở management public để chữa gấp.
+- If management route is unneeded: close exposure at edge/Ingress/Service and verify alternate paths.
+- If needed for probes: keep **minimal probe** strictly for valid callers without opening other actuator routes.
+- If sensitive data was read: engage incident response, inspect retention/logs, rotate/revoke secrets per assessment.
+- If admin rights were abused: revoke sessions/roles, inspect runtime changes, verify integrity.
+- If DoS is occurring: rate-limit unauthorized traffic while keeping permitted kubelet/LB probes flowing; monitor SLOs.
+- If a rollout broke health: roll back to an **approved secure config** instead of opening management publicly to patch quickly.
 
-### Giai đoạn C — Phục hồi và xác minh
+### Phase C — Recovery and Verification
 
-1. Xác minh public business API vẫn phục vụ đúng.
-2. Kubelet/LB health check trở lại ổn định và không có restart storm.
-3. Metrics/diagnostics chỉ caller có quyền mới truy cập được.
-4. Test management role read vs mutate, xác minh audit.
-5. Test từ Internet, VPN ngoài role, namespace khác và vùng cloud dự phòng theo scope.
-6. Kiểm tra logs không chứa secret và alert về thay đổi endpoint còn hoạt động.
-7. Đóng incident sau khi có bằng chứng **availability và security đều đạt**.
+1. Confirm public business APIs serve properly.
+2. Kubelet/LB health checks stabilize with zero restart storms.
+3. Metrics/diagnostics accessible only to authorized callers.
+4. Test management read vs. mutate roles and verify auditing.
+5. Test from Internet, non-admin VPNs, other namespaces, and standby cloud regions within scope.
+6. Confirm logs omit secrets and endpoint-change alerts work.
+7. Close the incident only when **both availability and security** are evidenced.
 
-### Giai đoạn D — Phòng ngừa tái diễn
+### Phase D — Prevent Recurrence
 
-- Quy định review endpoint exposure trong pull request/deployment.
-- Đưa negative tests của management endpoints vào pipeline phù hợp.
-- Có owner/expiration cho các ngoại lệ mở debug.
-- Theo dõi Service/Ingress/SG mới hoặc policy drift.
-- Tài liệu hóa version-specific behavior của Actuator/Kubernetes/CNI.
-- Diễn tập cert expiry, failed dependency và log loss.
+- Require endpoint-exposure reviews on pull requests and deployments.
+- Add negative tests for management endpoints in pipelines.
+- Enforce owners and expirations on temporary debug exceptions.
+- Alert on new Services/Ingresses/SGs or policy drift.
+- Document version-specific behaviors of Actuator/Kubernetes/CNIs.
+- Drill cert expirations, dependency outages, and log loss.
 
-## 28. Tình huống luyện tập và lời giải gợi ý
+## 28. Practice Scenarios and Suggested Solutions
 
-### Tình huống A — Liveness phụ thuộc database
+### Scenario A — Liveness Depends on Database
 
-Một API có 20 replicas. DB ngừng hoạt động 30 giây; mọi Pod thất bại liveness và đồng loạt restart.
+An API runs 20 replicas. The DB drops for 30 seconds; all Pods fail liveness and restart simultaneously.
 
-**Gợi ý:** đây là một anti-pattern. Liveness không nên phụ thuộc DB dùng chung nếu restart không khắc phục DB outage. Chuyển các dependency checks phù hợp sang readiness hoặc synthetic monitoring theo design, test hiệu quả recovery và tránh đồng bộ restart.
+**Hint:** anti-pattern. Liveness must not depend on shared DBs if restarting cannot fix DB outages. Move appropriate checks to readiness or synthetic monitoring, test recovery, and avoid synchronized restarts.
 
-### Tình huống B — Endpoint /health trả đầy đủ DB hostnames
+### Scenario B — `/health` Returns Full DB Hostnames
 
-Một public /health trả trạng thái từng DB node, phiên bản framework và hostname private.
+A public `/health` returns individual DB node states, framework versions, and private hostnames.
 
-**Gợi ý:** health response tiết lộ topology. Chỉ trả trạng thái tối thiểu cho public checker; chuyển diagnostic details sang protected route/monitoring với quyền thích hợp.
+**Hint:** health response leaks topology. Return minimal status to public checkers; move diagnostic details to protected routes/monitoring with strict permissions.
 
-### Tình huống C — Spring Security chặn readiness
+### Scenario C — Spring Security Blocks Readiness
 
-Sau triển khai, /readyz redirect đến login. Kubernetes xem Pod chưa sẵn sàng.
+After deployment, `/readyz` redirects to login. Kubernetes marks Pods unready.
 
-**Gợi ý:** route bị đưa vào interactive auth; cần kiểm tra security matcher, path/port và probe settings. Chỉ cho phép machine probe tối thiểu qua network scope, không mở tất cả Actuator.
+**Hint:** the route entered interactive auth; fix security matchers, paths/ports, and probe settings. Allow only minimal machine probes within network scope—never open all of Actuator.
 
-### Tình huống D — Metrics port có IP private nhưng vẫn bị đọc trái quyền
+### Scenario D — Private Metrics Port Read Without Authorization
 
-Một Pod cùng namespace đã bị xâm nhập và gọi /metrics qua ClusterIP.
+A compromised Pod in the same namespace reads `/metrics` over ClusterIP.
 
-**Gợi ý:** private IP không bảo đảm caller đáng tin. Dùng identity/auth/mTLS phù hợp, network segmentation, tenant isolation, kiểm soát labels và quyền read.
+**Hint:** private IPs do not guarantee trusted callers. Add identity/auth/mTLS as suitable, network segmentation, tenant isolation, label hygiene, and read permissions.
 
-### Tình huống E — Đổi log level không cần xác thực
+### Scenario E — Log-Level Changes Require No Authentication
 
-Actuator loggers endpoint cho phép ghi cấu hình log chỉ vì server nằm sau VPN.
+The Actuator `loggers` endpoint allows writes simply because the server sits behind a VPN.
 
-**Gợi ý:** VPN là lớp network, không thay admin AuthZ. Yêu cầu role riêng, audit, approval/JIT và hạn chế endpoint exposure; không bật write operations cho mọi VPN user.
+**Hint:** VPN is a network layer, not admin AuthZ. Require dedicated roles, audits, approvals/JIT, and narrow endpoint exposure—never enable write ops for every VPN user.
 
-### Tình huống F — Gateway chặn /actuator nhưng VM lộ port 9091
+### Scenario F — Gateway Blocks `/actuator`, Yet VM Exposes Port 9091
 
-Public LB chỉ có /v1/**, nhưng VM có security group mở port 9091 từ 0.0.0.0/0.
+Public LB routes only `/v1/**`, yet the VM security group opens port 9091 to `0.0.0.0/0`.
 
-**Gợi ý:** có origin/port bypass. Sửa SG/routing, bind listener đúng, bổ sung authN/authZ và kiểm thử đường trực tiếp. Tên port riêng không tự là private.
+**Hint:** origin/port bypass. Fix SGs/routing, bind listeners properly, add AuthN/AuthZ, and test direct paths. A separate port name is not private by itself.
 
-### Tình huống G — Readiness check gọi external payment API
+### Scenario G — Readiness Probe Calls External Payment API
 
-Payment provider trả lỗi 2 phút; Orders API vẫn có thể hiển thị sản phẩm và trạng thái đơn, nhưng toàn bộ replicas bị rút khỏi Service.
+The payment provider errors for 2 minutes; Orders API can still show products and order statuses, yet all replicas drop out of the Service.
 
-**Gợi ý:** cần phân biệt dependency bắt buộc với chức năng có thể degrade/fallback. Không để một dịch vụ ngoài tùy chọn làm mất toàn API; dùng synthetic transaction/circuit breaker và policy readiness theo business goal.
+**Hint:** separate mandatory dependencies from degradable/fallback features. Never let an optional external service take down the entire API; use synthetic transactions/circuit breakers and business-aligned readiness policies.
 
-### Tình huống H — LB kiểm tra 200 nhưng request người dùng bị 502
+### Scenario H — LB Health Passes 200 While Users Hit 502
 
-Health check đi thẳng tới app management port; public API port của gateway lại có route/TLS error.
+Health checks hit the app management port directly; the gateway's public API port has a route/TLS error.
 
-**Gợi ý:** health check ở sai chặng. Thiết kế thêm probe hoặc synthetic test qua public path và app listener; không suy từ management 200 ra user transaction success.
+**Hint:** health check probes the wrong hop. Add probes or synthetic checks traversing the public path and app listener; never infer user transaction success from management 200s.
 
-### Tình huống I — Synthetic check vô tình tạo giao dịch thật
+### Scenario I — Synthetic Check Creates Real Orders
 
-Monitoring POST một đơn hàng thử mỗi 10 giây trên production, gây tăng dữ liệu và gửi email.
+Monitoring `POST`s a test order every 10 seconds in production, bloating data and sending emails.
 
-**Gợi ý:** synthetic test phải có tenant/test identity và thao tác an toàn, idempotent hoặc cleanup; giới hạn tần suất, tránh tác động tiền thật hoặc dữ liệu người dùng.
+**Hint:** synthetic checks need dedicated test tenants/identities and safe, idempotent, or cleaned-up actions; cap frequency and avoid touching real money or user data.
 
-### Tình huống J — Worker /metrics bị chặn sau rotate certificate
+### Scenario J — `/metrics` Scrapes Break After Certificate Rotation
 
-Prometheus mất metrics vì client cert chưa được rollout, nhưng liveness/readiness của API bình thường.
+Prometheus loses metrics because client certs weren't rolled out, while API liveness/readiness stay fine.
 
-**Gợi ý:** giám sát TLS/mTLS certificate riêng; có alert scraping failure, rollover và canary. Không vội tăng liveness failure threshold hay restart toàn app.
+**Hint:** monitor TLS/mTLS certificates separately; alert on scrape errors, rollovers, and canaries. Never rush to raise liveness failure thresholds or restart the app.
 
-### Tình huống K — Readiness liên tục flapping
+### Scenario K — Readiness Flaps Continuously
 
-Một Pod liên tục Ready↔NotReady do dependency check timeout khi tải cao.
+A Pod flips `Ready↔NotReady` as dependency checks time out under peak load.
 
-**Gợi ý:** xem budget, CPU throttling, caching, circuit breaker, period/timeout/threshold và thực tế service SLO. Tránh tự tăng ngưỡng vô hạn hoặc bỏ check; xác định nguyên nhân biến động.
+**Hint:** inspect budgets, CPU throttling, caching, circuit breakers, period/timeout/thresholds, and real SLOs. Avoid raising thresholds blindly or deleting checks; fix the instability root cause.
 
-### Tình huống L — Public health bị cache ở CDN
+### Scenario L — Public Health Cached at CDN
 
-CDN trả 200 cached của /health mặc dù backend mới triển khai đang lỗi.
+The CDN serves a cached 200 for `/health` even though newly deployed backends are failing.
 
-**Gợi ý:** health cần phản ánh target và thời điểm đúng, tránh caching không chủ đích; tách edge health và backend readiness, kiểm tra LB target checks và synthetic transaction.
+**Hint:** health must reflect real targets in real time without unintended caching; separate edge health from backend readiness, and verify LB target checks and synthetic transactions.
 
-### Tình huống M — Management UI có MFA nhưng API token quá rộng
+### Scenario M — Management UI Enforces MFA, Yet API Token Is Over-Scoped
 
-SRE login qua MFA, nhưng một service token dùng để đọc metrics cũng gọi được endpoint thay config.
+SREs log in with MFA, yet a service token meant for reading metrics can also hit config-mutation endpoints.
 
-**Gợi ý:** MFA cho người không sửa được overly broad machine token. Tách scopes/roles cho metrics read và config mutate; rotate/revoke token, audit và least privilege.
+**Hint:** human MFA cannot fix an over-privileged machine token. Split scopes/roles between `metrics.read` and `config.write`; rotate/revoke tokens, audit, and apply least privilege.
 
-### Tình huống N — Kubelet probe từ node xuyên NetworkPolicy
+### Scenario N — Kubelet Node Probes Traverse NetworkPolicy
 
-Đội bảo mật nghĩ NetworkPolicy deny ingress đã chặn mọi traffic từ node tới Pod management port.
+The security team assumes an ingress-deny `NetworkPolicy` blocks all node traffic to the Pod management port.
 
-**Gợi ý:** node-originated traffic có semantics/đường thực thi đặc thù. Cần kiểm tra CNI, hostNetwork, kubelet path và bảo vệ node, sử dụng app auth phù hợp cho endpoints nhạy cảm; không suy từ Pod-to-Pod deny ra node-to-Pod deny.
+**Hint:** node-originated traffic carries platform-specific datapath semantics. Inspect CNI behavior, `hostNetwork`, kubelet paths, and node hardening, and enforce app-level auth on sensitive endpoints—never equate Pod-to-Pod deny with node-to-Pod deny.
 
-### Tình huống O — Endpoint mới xuất hiện sau nâng cấp dependency
+### Scenario O — Dependency Upgrade Exposes New Endpoint
 
-Sau upgrade framework, một management capability mới được bật hoặc đường mapping thay đổi, nhưng pipeline chỉ test business API.
+After upgrading a framework, a new management capability turns on or mappings change, while pipelines test only business APIs.
 
-**Gợi ý:** thêm inventory/version-specific tests cho management exposure, review defaults và deny policies. Đánh giá route/method/caller thực tế thay vì giả định cấu hình phiên bản cũ còn giữ nguyên.
+**Hint:** add inventory/version-specific tests for management exposure, review defaults, and enforce deny rules. Verify live routes/methods/callers instead of assuming old-version configs still behave identically.
 
-### Tình huống P — Region dự phòng phục vụ API nhưng admin không an toàn
+### Scenario P — Backup Region Serves APIs With Insecure Admin Rules
 
-Failover sang region B; API 200, nhưng management security group của region B rộng hơn và không có audit log.
+Failover hits Region B; APIs return 200, yet Region B's management security group is wider and lacks audit logs.
 
-**Gợi ý:** failover là thất bại về **security parity** dù availability đạt. Đồng bộ IaC/policies, test âm tính management access, theo dõi drift và audit retention.
+**Hint:** failover failed **security parity** despite achieving availability. Sync IaC/policies, run negative tests on management access, track drift, and verify audit retention.
 
-## 29. Sai lầm thường gặp
+## 29. Common Mistakes
 
-1. **Coi /health là vô hại vì tên gọi.** Body có thể tiết lộ dependency hoặc credential.
-2. **Dùng health và management chung một policy.** Minimal probe và admin mutation có trust boundary khác nhau.
-3. **Dùng DB check trong liveness mặc định.** Gây restart storm khi dependency chung lỗi.
-4. **Dùng readiness thay thế hoàn toàn synthetic transaction.** Có thể bỏ qua lỗi end-to-end.
-5. **Cho rằng readiness fail restart container.** Kubernetes thường chỉ bỏ Pod khỏi endpoints mới.
-6. **Quên startup probe ở ứng dụng khởi động lâu.** Liveness có thể restart sớm.
-7. **Chỉ probe management listener mà quên app listener.** Báo UP giả khi cổng phục vụ lỗi.
-8. **Tách port management nhưng firewall vẫn public.** Port riêng không đồng nghĩa private.
-9. **Chỉ chặn /actuator trên public ingress.** Có thể còn origin, NodePort hoặc alternate route.
-10. **Expose toàn bộ Actuator cho tiện debug.** Mở config, dumps và privileged controls.
-11. **Cho rằng read-only không nhạy cảm.** Heap dump/config có thể chứa secret.
-12. **Đưa token/PII vào metric labels.** Rò dữ liệu và tăng cardinality.
-13. **Mở /metrics cho mọi Pod vì “nội bộ”.** Workload bị xâm nhập có thể đọc dữ liệu.
-14. **Chỉ dùng IP allowlist cho admin.** Không xác thực người dùng/role thật.
-15. **Tin X-Forwarded-For do client gửi.** Có thể giả source IP khi policy sai.
-16. **Bật SSO redirect cho kubelet probe.** Dẫn đến readiness/liveness lỗi.
-17. **Dùng một token tĩnh trong probe manifest mà không quản lý lifecycle.** Tăng rủi ro secret exposure.
-18. **Đánh đồng mTLS với authorization.** Client có cert chưa chắc có quyền mutate.
-19. **Dùng chung role metrics.read và config.write.** Vi phạm least privilege.
-20. **Cho rằng NetworkPolicy chặn hoàn toàn kubelet node traffic.** Cần kiểm chứng theo CNI/semantics.
-21. **Cho rằng Kubernetes tự tạo /livez /readyz cho ứng dụng.** App/framework phải cung cấp route hoặc cấu hình.
-22. **Để health query DB nặng ở mỗi request.** Probe trở thành nguồn DoS.
-23. **Rate limit probe cùng public API.** Gây 429 và loại backend hợp lệ.
-24. **Không tách readiness và application/business health.** Báo khỏe giả hoặc gây rút fleet sai.
-25. **Không đặt timeout/dependency budget.** Một health check treo vô hạn.
-26. **Không cảnh báo missing telemetry.** Scraper lỗi làm dashboard trống nhưng không ai biết.
-27. **Bỏ qua TLS cert rotate trên management plane.** Giám sát hoặc vận hành bị gián đoạn.
-28. **Không xem IPv6 và hostNetwork/NodePort.** Có đường khác vào endpoint nhạy cảm.
-29. **Coi request HTTP 200 là bằng chứng toàn bộ hệ thống an toàn.** Phải test denied access và nghiệp vụ.
-30. **Không kiểm thử failover.** Region dự phòng có thể mất WAF, RBAC hoặc audit.
-31. **Đăng heap dump vào ticket chung.** Làm lộ secret dù endpoint đã khóa.
-32. **Không có owner và expiry cho debug exposure.** Ngoại lệ tồn tại quá lâu.
-33. **Không audit log level/config mutations.** Không biết ai gây thay đổi hành vi.
-34. **Bật lại anonymous diagnostics để xử lý outage.** Tạo lỗ hổng mới thay vì rollback có kiểm soát.
-35. **Không xem lại cấu hình sau nâng cấp framework.** Defaults/routes có thể thay đổi theo phiên bản.
+1. **Treating `/health` as harmless by name.** Bodies can leak dependencies or credentials.
+2. **Applying one policy to health and management.** Minimal probes and admin mutations have different trust boundaries.
+3. **Putting DB checks in liveness by default.** Causes restart storms when shared dependencies fail.
+4. **Using readiness instead of synthetic transactions.** Can miss end-to-end failures.
+5. **Assuming readiness failures restart containers.** Kubernetes normally just pulls Pods from new-traffic endpoints.
+6. **Omitting startup probes on slow-starting apps.** Liveness kills Pods prematurely.
+7. **Probing only management listeners and forgetting app listeners.** Reports false `UP` when serving ports fail.
+8. **Splitting management ports while leaving firewalls public.** Dedicated ports do not mean private.
+9. **Blocking `/actuator` only on public ingresses.** Origins, NodePorts, or alternate paths may stay open.
+10. **Exposing all of Actuator for debugging convenience.** Opens configs, dumps, and privileged controls.
+11. **Assuming read-only means non-sensitive.** Heap dumps/configs often contain secrets.
+12. **Putting tokens/PII in metric labels.** Leaks data and explodes cardinality.
+13. **Opening `/metrics` to all Pods as "internal."** Compromised workloads can read it.
+14. **Using IP allowlists alone for admins.** Fails to authenticate real users/roles.
+15. **Trusting client-sent `X-Forwarded-For`.** Lets callers spoof source IPs under weak policies.
+16. **Enabling SSO redirects on kubelet probes.** Breaks readiness/liveness.
+17. **Putting static tokens in probe manifests without lifecycle management.** Creates secret exposure risk.
+18. **Equating mTLS with authorization.** Valid certs do not grant mutation rights.
+19. **Sharing `metrics.read` and `config.write` roles.** Violates least privilege.
+20. **Assuming NetworkPolicy blocks all kubelet node traffic.** Must verify against CNI semantics.
+21. **Assuming Kubernetes automatically creates `/livez` and `/readyz`.** Apps/frameworks must implement or configure them.
+22. **Running heavy DB queries on every health request.** Turns probes into DoS vectors.
+23. **Rate-limiting probes alongside public APIs.** Causes 429s and ejects healthy backends.
+24. **Failing to separate readiness from business health.** Reports false health or drains fleets needlessly.
+25. **Omitting timeouts/dependency budgets.** Health checks hang indefinitely.
+26. **Not alerting on missing telemetry.** Broken scrapers leave blank dashboards unnoticed.
+27. **Neglecting management-plane TLS cert rotation.** Disrupts monitoring or operations.
+28. **Overlooking IPv6, `hostNetwork`, and NodePorts.** Alternate paths reach sensitive endpoints.
+29. **Treating HTTP 200 as proof the whole system is secure.** Denied access and business logic must be tested too.
+30. **Skipping failover tests.** Backup regions may lack WAF, RBAC, or auditing.
+31. **Pasting heap dumps into shared tickets.** Leaks secrets even when endpoints are locked.
+32. **Lacking owners and expirations for debug exposures.** Temporary exceptions linger forever.
+33. **Not auditing log-level/config mutations.** No accountability for behavior shifts.
+34. **Re-enabling anonymous diagnostics during outages.** Introduces new vulnerabilities instead of clean rollbacks.
+35. **Skipping config reviews after framework upgrades.** Defaults and route mappings change across versions.
 
-## 30. Checklist triển khai bảo vệ health check và management endpoint
+## 30. Implementation Checklist for Health Check and Management Endpoint Security
 
-- [ ] Có inventory đầy đủ health/probe/metrics/debug/admin routes và port, kèm owner.
-- [ ] Phân loại rõ liveness, readiness, startup, synthetic và privileged management.
-- [ ] Xác định caller hợp lệ, network boundary, identity và policy cho từng loại.
-- [ ] Public ingress chỉ phục vụ routes được phê duyệt; không expose admin/dumps.
-- [ ] Không coi private IP, port riêng hoặc tên /internal là bằng chứng bảo mật.
-- [ ] Probe chỉ trả thông tin tối thiểu và không có secret/topology nhạy cảm.
-- [ ] Có response/HTTP status và cache behavior phù hợp với health checker.
-- [ ] Liveness không phụ thuộc external shared services nếu restart không giúp phục hồi.
-- [ ] Readiness phản ánh khả năng nhận traffic mới, tránh rút toàn bộ replicas không cần thiết.
-- [ ] Startup probe dùng khi cần, threshold/timeout dựa trên dữ liệu runtime.
-- [ ] Probe nhẹ, có budget, không tạo query nặng và không bị WAF/SSO làm hỏng.
-- [ ] Test app listener và user-facing synthetic path, không chỉ management port.
-- [ ] Metrics chỉ được scrape bởi monitoring identity đã phê duyệt.
-- [ ] Không có bearer token/PII/secret trong metric labels và logs.
-- [ ] Diagnostics/dumps bị giới hạn quyền và lưu trữ an toàn.
-- [ ] Management read-only và mutation có roles/scopes khác nhau.
-- [ ] Admin tương tác có MFA/JIT/approval/audit phù hợp.
-- [ ] Automation có service identity, credential rotation và session/revocation policy.
-- [ ] Có TLS/mTLS peer validation theo trust boundaries; cert expiry được giám sát.
-- [ ] Kiểm soát Service/Ingress/NodePort/LoadBalancer/cloud SG và các origin paths.
-- [ ] Kiểm tra IPv4/IPv6, node traffic, hostNetwork và khả năng thực thi của CNI.
-- [ ] Không tin forwarded/identity headers từ client ngoài trusted proxy chain.
-- [ ] Không expose toàn bộ Spring Actuator chỉ để phục vụ health/Prometheus.
-- [ ] Đã kiểm tra behavior phụ thuộc Spring Boot/Kubernetes/cloud provider version.
-- [ ] Có negative tests cho public caller, wrong identity, wrong role và direct-origin.
-- [ ] Có test dependency outage, restart storm, readiness flapping và startup chậm.
-- [ ] Có cảnh báo missing telemetry, probe failure, management privilege misuse và config drift.
-- [ ] Có SLO ứng dụng và synthetic transaction độc lập với probe.
-- [ ] Failover giữa region/cluster giữ authN/authZ, network, TLS và audit tương đương.
-- [ ] Có rollback an toàn, change owner và incident response runbook.
-- [ ] Review định kỳ debug endpoints, framework upgrades, permissions và retention.
-- [ ] Không coi một GET 200 hoặc trạng thái Pod Ready là chứng minh đầy đủ an toàn.
+- [ ] Complete inventory of health/probe/metrics/debug/admin routes and ports, with owners.
+- [ ] Explicitly classify liveness, readiness, startup, synthetic, and privileged management.
+- [ ] Define legitimate callers, network boundaries, identities, and policies for each class.
+- [ ] Public ingress routes only approved paths; zero admin/dump exposure.
+- [ ] Never treat private IPs, separate ports, or `/internal` names as security proof.
+- [ ] Probes return minimal info with zero secrets or sensitive topology.
+- [ ] Response codes and cache headers match health checker requirements.
+- [ ] Liveness avoids external shared services where restarts cannot heal them.
+- [ ] Readiness reflects actual ability to take new traffic without needlessly draining all replicas.
+- [ ] Startup probes used when needed, with thresholds/timeouts grounded in runtime data.
+- [ ] Probes are lightweight, budgeted, free of heavy queries, and safe from WAF/SSO interference.
+- [ ] Test app listeners and user-facing synthetic paths, not just management ports.
+- [ ] Metrics scraped strictly by approved monitoring identities.
+- [ ] Zero bearer tokens/PII/secrets in metric labels or logs.
+- [ ] Diagnostics/dumps strictly permissioned and stored securely.
+- [ ] Read-only management and mutations separated by distinct roles/scopes.
+- [ ] Interactive admins enforce MFA/JIT/approvals/auditing.
+- [ ] Automation uses service identities, credential rotation, and session/revocation policies.
+- [ ] TLS/mTLS peer verification enforced across trust boundaries; cert expirations monitored.
+- [ ] Services, Ingresses, NodePorts, LoadBalancers, cloud SGs, and origin paths controlled.
+- [ ] IPv4/IPv6, node traffic, `hostNetwork`, and CNI enforcement verified.
+- [ ] Forwarded/identity headers outside trusted proxy chains never trusted.
+- [ ] Full Spring Actuator never exposed just for health or Prometheus.
+- [ ] Version-specific behaviors checked across Spring Boot, Kubernetes, and cloud providers.
+- [ ] Negative tests cover public callers, wrong identities, wrong roles, and direct-origin paths.
+- [ ] Tests cover dependency outages, restart storms, readiness flapping, and slow startups.
+- [ ] Alerts watch missing telemetry, probe failures, management privilege misuse, and config drift.
+- [ ] App SLOs and synthetic transactions tracked independently of probes.
+- [ ] Regional/cluster failovers maintain parity for AuthN/AuthZ, networks, TLS, and auditing.
+- [ ] Safe rollback, change owner, and incident response runbooks exist.
+- [ ] Periodic reviews of debug endpoints, framework upgrades, permissions, and retention.
+- [ ] Never treat a `GET 200` or `Pod Ready` state as sufficient proof of overall security.
 
-## 31. Tổng kết
+## 31. Summary
 
-**Bảo vệ health check và management endpoint** là việc cân bằng hai yêu cầu tưởng mâu thuẫn: **bộ điều phối phải quan sát được trạng thái dịch vụ một cách tin cậy**, còn **công cụ chẩn đoán và quyền quản trị phải được cô lập, xác thực, phân quyền và kiểm toán**. Liveness, readiness, startup và synthetic health trả lời những câu hỏi khác nhau; nếu nhầm lẫn, hệ thống có thể báo khỏe giả, không nhận traffic hoặc tạo restart storm khi dependency gặp sự cố.
+**Protecting health check and management endpoints** balances two seemingly conflicting needs: **orchestrators must observe service health reliably**, while **diagnostics and administrative controls must stay isolated, authenticated, authorized, and audited**. Liveness, readiness, startup, and synthetic health answer different questions; confusing them produces false health signals, dropped traffic, or restart storms during dependency glitches.
 
-Trong phạm vi **SECURITY_NETWORK_SECURITY**, kiến trúc vững chắc cần **phân đoạn và hạn chế đường vào, TLS/mTLS theo từng hop, RBAC/MFA cho management, probe tối thiểu không tiết lộ thông tin, metrics/diagnostics có bảo vệ, giới hạn tải và kiểm chứng đường trực tiếp tới origin**. Khi kết hợp **positive và negative tests, ứng dụng SLO, telemetry và runbook**, đội vận hành vừa khôi phục dịch vụ kịp thời, vừa tránh biến các endpoint đáng lẽ phục vụ quản trị thành cửa ngõ mới cho lộ dữ liệu hoặc chiếm quyền hệ thống.
+Within **SECURITY_NETWORK_SECURITY**, a resilient architecture requires **network segmentation and ingress restrictions, hop-by-hop TLS/mTLS, RBAC/MFA for management, minimal non-disclosing probes, protected metrics/diagnostics, load bounds, and direct-to-origin verification**. By pairing **positive and negative tests, application SLOs, telemetry, and runbooks**, operators can recover services quickly without turning administrative interfaces into new avenues for data exposure or privilege compromise.

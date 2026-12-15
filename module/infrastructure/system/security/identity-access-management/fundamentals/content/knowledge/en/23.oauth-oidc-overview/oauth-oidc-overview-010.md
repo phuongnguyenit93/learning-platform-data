@@ -1,29 +1,29 @@
-# Refresh token
+# Refresh Token
 
-Refresh token là thông tin xác thực mà client dùng để xin access token mới từ authorization server. Nó giúp ứng dụng tiếp tục hoạt động khi access token ngắn hạn hết hiệu lực, trong khi quyền được cấp vẫn còn hợp lệ. Refresh token được cấp tùy chính sách; không phải mọi ứng dụng hay mọi luồng OAuth đều nhận được nó. [RFC 6749, mục 1.5](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.5)
+A refresh token is a credential used by a client to request new access tokens from an authorization server. It enables an application to continue operating when short-lived access tokens expire, while the granted authorization remains valid. Refresh tokens are issued according to policy; not every application or every OAuth flow receives one. [RFC 6749, Section 1.5](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.5)
 
-Trong IAM, refresh token tạo ra một sự đánh đổi: người dùng ít phải đăng nhập lại, nhưng hệ thống phải bảo vệ một thông tin xác thực có thể duy trì quyền truy cập lâu hơn một access token đơn lẻ. Hiểu đúng refresh token vì vậy gắn trực tiếp với vòng đời quyền, phiên đăng nhập và khả năng thu hồi truy cập.
+In IAM, refresh tokens introduce a trade-off: users have to re-authenticate less frequently, yet the system must protect a credential capable of sustaining access longer than a single access token. Understanding refresh tokens properly is therefore tied directly to permission lifecycles, login sessions, and access revocation capability.
 
-## 1. Phân biệt access token, refresh token và phiên
+## 1. Distinguishing Access Token, Refresh Token, and Session
 
-Access token và refresh token có nơi sử dụng khác nhau. Client đưa access token đến API; refresh token chỉ được gửi đến authorization server trong quá trình xin token mới. [RFC 6749, mục 1.5](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.5)
+Access tokens and refresh tokens have different places of use. The client presents the access token to the API; the refresh token is sent only to the authorization server during the process of requesting a new token. [RFC 6749, Section 1.5](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.5)
 
-Ví dụ xuyên suốt bài học: Lan dùng ứng dụng OrderDesk để xem đơn hàng. Hệ thống giả định gồm OrderDesk, dịch vụ IAM và Orders API.
+Running example throughout the lesson: Lan uses the OrderDesk application to view orders. The hypothetical system comprises OrderDesk, an IAM service, and Orders API.
 
-| Thành phần trong ví dụ | Ý nghĩa | Cách sử dụng |
+| Component in the example | Meaning | How it is used |
 | --- | --- | --- |
-| Access token `AT1` | Cho phép OrderDesk gọi Orders API trong phạm vi được cấp | Gửi cùng yêu cầu đến Orders API |
-| Refresh token `RT1` | Cho phép OrderDesk yêu cầu IAM cấp access token tiếp theo | Gửi đến token endpoint của IAM |
-| Phiên OrderDesk | Trạng thái Lan đang sử dụng ứng dụng | Do OrderDesk quản lý theo kiến trúc của nó |
-| Phiên tại IAM | Trạng thái đăng nhập của Lan tại nhà cung cấp danh tính | Do IAM quản lý |
+| Access token `AT1` | Permits OrderDesk to call Orders API within granted scope | Sent with requests to Orders API |
+| Refresh token `RT1` | Permits OrderDesk to ask IAM to issue the next access token | Sent to IAM's token endpoint |
+| OrderDesk session | State of Lan actively using the application | Managed by OrderDesk according to its architecture |
+| IAM session | Lan's sign-in state at the identity provider | Managed by IAM |
 
-Đây là những trạng thái liên quan nhưng không phải một. OrderDesk có thể vẫn đang mở trong trình duyệt khi `AT1` đã hết hạn. Ngược lại, đóng cửa sổ trình duyệt chưa chứng minh mọi token đã bị thu hồi.
+These are related states, yet they are not one single state. OrderDesk may still be open in the browser when `AT1` has already expired. Conversely, closing the browser window does not prove all tokens have been revoked.
 
-Refresh token cũng không phải “access token có thời hạn dài”. Nếu OrderDesk gửi `RT1` đến Orders API thay cho `AT1`, ứng dụng đã dùng sai loại thông tin xác thực.
+A refresh token is also not a "long-lived access token". If OrderDesk sends `RT1` to Orders API in place of `AT1`, the application has used the wrong credential type.
 
-## 2. Hình dung một lần refresh
+## 2. Visualizing a Refresh
 
-Giả sử chính sách thử nghiệm cho access token có thời hạn 5 phút. OrderDesk đã hoàn tất quy trình cấp quyền ban đầu và nhận `AT1` cùng `RT1`. Sau đó, khi cần access token mới, ứng dụng trao đổi `RT1` với IAM.
+Suppose a test policy sets the access token lifetime to 5 minutes. OrderDesk has completed the initial authorization process and received `AT1` along with `RT1`. Later, when a new access token is needed, the application exchanges `RT1` with IAM.
 
 ```mermaid
 sequenceDiagram
@@ -31,29 +31,29 @@ sequenceDiagram
     participant AS as IAM - Authorization server
     participant API as Orders API - Resource server
 
-    Note over Client,AS: Đã nhận AT1 và RT1 từ quy trình cấp quyền ban đầu
-    Client->>API: Gọi API với AT1 còn hiệu lực
-    API-->>Client: Trả dữ liệu được phép truy cập
-    Note over Client: Cần access token mới
-    Client->>AS: Yêu cầu refresh với RT1
-    AS->>AS: Kiểm tra token, client và chính sách
-    AS-->>Client: AT2 và RT2 nếu áp dụng rotation
-    Client->>Client: Lưu trạng thái token mới
-    Client->>API: Gọi API với AT2
-    API-->>Client: Trả dữ liệu được phép truy cập
+    Note over Client,AS: Already received AT1 and RT1 from initial authorization flow
+    Client->>API: Call API with valid AT1
+    API-->>Client: Return permitted data
+    Note over Client: Need new access token
+    Client->>AS: Request refresh with RT1
+    AS->>AS: Validate token, client, and policy
+    AS-->>Client: AT2 and RT2 if rotation applies
+    Client->>Client: Save new token state
+    Client->>API: Call API with AT2
+    API-->>Client: Return permitted data
 ```
 
-Sơ đồ minh họa trách nhiệm của từng thành phần, không liệt kê đầy đủ biện pháp bảo vệ giao thức.
+The diagram illustrates each component's responsibilities and does not list all protocol protections.
 
-Trong tình huống này, `AT1` không được sửa để sống thêm. IAM phát hành `AT2`, rồi client dùng giá trị mới cho các yêu cầu tiếp theo. Orders API không có trách nhiệm giữ refresh token của OrderDesk để tự gia hạn hộ.
+In this scenario, `AT1` is not modified to live longer. IAM issues `AT2`, and the client uses the new value for subsequent requests. Orders API is not responsible for holding OrderDesk's refresh token to renew tokens on its behalf.
 
-Việc refresh thành công cũng không có nghĩa là OrderDesk được thực hiện mọi hành động. Với chính sách ví dụ chỉ cấp quyền xem đơn hàng, yêu cầu xóa đơn vẫn bị từ chối.
+A successful refresh also does not mean OrderDesk can perform any action. Under the example policy granting only order-viewing permissions, a delete-order request is still denied.
 
-## 3. Yêu cầu refresh trông như thế nào?
+## 3. What Does a Refresh Request Look Like?
 
-Một refresh request sử dụng token endpoint với `grant_type=refresh_token`, giá trị refresh token và có thể có `scope`. Scope yêu cầu không được vượt quá quyền đã cấp; confidential client phải xác thực theo phương thức được cấu hình. Nếu response trả refresh token mới, client phải thay giá trị cũ bằng giá trị mới. [RFC 6749, mục 6](https://www.rfc-editor.org/rfc/rfc6749.html#section-6)
+A refresh request uses the token endpoint with `grant_type=refresh_token`, the refresh token value, and optionally `scope`. Requested scopes must not exceed originally granted permissions; confidential clients must authenticate using their configured method. If the response returns a new refresh token, the client must replace the old value with the new value. [RFC 6749, Section 6](https://www.rfc-editor.org/rfc/rfc6749.html#section-6)
 
-Đoạn HTTP dưới đây là minh họa cho OrderDesk có backend là confidential client, kết nối qua HTTPS. `BASE64_CLIENT_CREDENTIALS`, `RT1_PLACEHOLDER` và mọi token trong bài đều là giá trị giả. Phương thức xác thực client trong triển khai thực tế phải theo cấu hình của IAM.
+The HTTP snippet below illustrates OrderDesk having a confidential-client backend connecting over HTTPS. `BASE64_CLIENT_CREDENTIALS`, `RT1_PLACEHOLDER`, and all tokens in the lesson are dummy values. The client authentication method in an actual deployment must follow IAM configuration.
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -64,7 +64,7 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=RT1_PLACEHOLDER&scope=orders.read
 ```
 
-Response giả định của hệ thống có rotation:
+Hypothetical response from a system with rotation:
 
 ```http
 HTTP/1.1 200 OK
@@ -81,187 +81,187 @@ Pragma: no-cache
 }
 ```
 
-Trong ví dụ, `expires_in: 300` mô tả thời hạn access token tính bằng giây, không phải thời hạn refresh token. Không nên tự diễn giải trường này thành “RT2 hết hạn sau 5 phút”. Thông tin về hạn refresh token phải lấy từ contract và chính sách của IAM, thay vì đoán từ thời hạn access token.
+In the example, `expires_in: 300` describes the access token lifetime in seconds, not the refresh token lifetime. One must not interpret this field as "RT2 expires in 5 minutes". Information about refresh token expiration must come from IAM's contract and policy rather than guessing from access token lifetime.
 
-Nếu người dùng muốn OrderDesk có thêm quyền sửa đơn, ứng dụng phải đi qua quy trình cấp thêm quyền phù hợp. Thay `orders.read` bằng `orders.write` trong request refresh không phải một cách xin quyền mới.
+If the user wants OrderDesk to also have permission to edit orders, the application must go through an appropriate incremental authorization flow. Replacing `orders.read` with `orders.write` in a refresh request is not a way to request new permissions.
 
-Tên scope `orders.read` và đường dẫn `/oauth2/token` là lựa chọn của ví dụ, không phải tên bắt buộc cho mọi nhà cung cấp.
+The scope name `orders.read` and path `/oauth2/token` are choices in the example, not mandatory names across all providers.
 
-## 4. Thiết kế thời hạn bằng một dòng thời gian
+## 4. Designing Lifetimes Using a Timeline
 
-Không có một thời hạn refresh token cố định đúng cho mọi hệ thống. Khi xây dựng chính sách, cần trả lời ít nhất ba câu hỏi: access token dùng được bao lâu, quan hệ refresh tồn tại tối đa bao lâu và được bỏ không bao lâu.
+There is no single fixed refresh token lifetime that fits every system. When crafting policy, answer at least three questions: how long an access token can be used, how long the refresh relationship exists at most, and how long it can sit idle.
 
-Giả sử môi trường thử nghiệm của OrderDesk chọn:
+Suppose OrderDesk's test environment chooses:
 
-| Chính sách minh họa | Giá trị giả định | Mục đích trong ví dụ |
+| Illustrative policy | Hypothetical value | Purpose in the example |
 | --- | --- | --- |
-| Access token | 5 phút | Giới hạn thời gian sử dụng một access token |
-| Thời hạn tuyệt đối của quan hệ refresh | 7 ngày từ lúc cấp quyền ban đầu | Đặt mốc kết thúc dù ứng dụng liên tục hoạt động |
-| Thời gian không hoạt động tối đa | 24 giờ không refresh | Chấm dứt khả năng tiếp tục phiên bị bỏ quên |
+| Access token | 5 minutes | Limits usage window of a single access token |
+| Absolute lifetime of refresh relationship | 7 days from initial grant | Sets an end boundary even if the app is continuously active |
+| Maximum idle time | 24 hours without refresh | Ends ability to continue abandoned sessions |
 
-Đây là số liệu để hiểu hành vi, không phải khuyến nghị thời hạn cho một hệ thống sản xuất.
+These are figures to understand behavior, not lifetime recommendations for a production system.
 
-Nếu Lan dùng OrderDesk mỗi giờ, mốc không hoạt động có thể liên tục được cập nhật theo chính sách giả định. Tuy vậy, mốc tuyệt đối 7 ngày vẫn giữ nguyên. Nếu mỗi lần rotation lại đặt lại toàn bộ mốc 7 ngày, ứng dụng đã vô tình biến giới hạn tuyệt đối thành giới hạn trượt.
+If Lan uses OrderDesk every hour, the inactivity timer may continuously reset under the hypothetical policy. Nevertheless, the 7-day absolute cap remains unchanged. If every rotation resets the entire 7-day cap, the application has inadvertently turned an absolute limit into a sliding limit.
 
-Ngược lại, nếu Lan không sử dụng ứng dụng trong hơn 24 giờ, lần mở lại có thể cần quy trình cấp quyền mới dù chưa đến ngày thứ bảy.
+Conversely, if Lan does not use the application for over 24 hours, reopening it may require a new authorization flow even though day seven has not been reached.
 
-Một chính sách rõ ràng phải xác định thời hạn được tính trên token hiện tại, trên chuỗi rotation hay trên quan hệ cấp quyền gốc. Nếu ba nơi tính khác nhau, người dùng có thể bị ngắt phiên bất ngờ hoặc giữ quyền lâu hơn dự định.
+A clear policy must specify whether lifetimes are measured on the current token, on the rotation chain, or on the original grant relationship. If three places calculate differently, users may be unexpectedly disconnected or retain access longer than intended.
 
-## 5. Rotation và phát hiện tái sử dụng
+## 5. Rotation and Reuse Detection
 
-Refresh token rotation thay refresh token sau mỗi lần refresh. Đối với public client được cấp refresh token, RFC 9700 yêu cầu cơ chế phát hiện replay bằng rotation hoặc token có ràng buộc mật mã với client instance; confidential client cũng phải được kiểm tra ràng buộc với token đã cấp. [RFC 9700, mục 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2)
+Refresh token rotation replaces the refresh token on every refresh. For public clients issued refresh tokens, RFC 9700 requires replay detection via rotation or tokens cryptographically bound to the client instance; confidential clients must also have binding to the issued token checked. [RFC 9700, Section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2)
 
-Tại OrderDesk giả định, chuỗi token có thể được mô tả:
+In the hypothetical OrderDesk, the token chain can be described as:
 
 ```text
-RT1 --refresh thành công--> RT2 --refresh thành công--> RT3
+RT1 --successful refresh--> RT2 --successful refresh--> RT3
 
-RT1: đã dùng, không còn chấp nhận
-RT2: đã dùng, không còn chấp nhận
-RT3: hiện hành
+RT1: already used, no longer accepted
+RT2: already used, no longer accepted
+RT3: current
 ```
 
-Hệ thống cần nhớ quan hệ giữa các token để xử lý việc một token cũ xuất hiện lại. Chỉ tạo một chuỗi ngẫu nhiên mới mà vẫn cho phép chuỗi cũ dùng tiếp vô hạn không đạt được mục đích phát hiện tái sử dụng.
+The system must remember relationships among tokens to handle an old token reappearing. Simply generating a new random string while allowing the old string to keep working indefinitely fails to achieve reuse detection.
 
-Xét kịch bản giả định:
+Consider a hypothetical scenario:
 
-| Thời điểm | Sự kiện | Điều hệ thống quan sát |
+| Timestamp | Event | What the system observes |
 | --- | --- | --- |
-| T0 | OrderDesk nhận `RT1` | Có token hiện hành cho một phiên ứng dụng |
-| T1 | Một bản sao `RT1` bị lấy cắp | Hệ thống có thể chưa biết |
-| T2 | OrderDesk dùng `RT1`, nhận `RT2` | `RT1` đã được thay thế |
-| T3 | Bên giữ bản sao gửi lại `RT1` | Token cũ xuất hiện sau khi đã dùng |
+| T0 | OrderDesk receives `RT1` | Current token exists for an application session |
+| T1 | A copy of `RT1` is stolen | System may not know yet |
+| T2 | OrderDesk uses `RT1`, receives `RT2` | `RT1` has been replaced |
+| T3 | Party holding the copy submits `RT1` again | Old token appears after already being used |
 
-RFC 9700 mô tả việc phát hiện token đã vô hiệu hóa bị tái sử dụng và thu hồi refresh token hiện hành của quan hệ liên quan. Máy chủ không thể chỉ từ sự kiện ấy xác định bên nào là người dùng hợp lệ. [RFC 9700, mục 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2)
+RFC 9700 describes detecting reuse of an invalidated token and revoking the current refresh token of the associated relationship. The server cannot determine from that event alone which party is the legitimate user. [RFC 9700, Section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2)
 
-Với OrderDesk, kết quả có thể là Lan phải kết nối lại để tạo quan hệ cấp quyền mới. Đây là cái giá của việc chặn một chuỗi nghi bị lộ, không nên bị giao diện che giấu bằng vòng lặp refresh vô hạn.
+For OrderDesk, the outcome may be that Lan has to reconnect to create a new grant relationship. This is the cost of blocking a suspected compromised chain, and should not be hidden by the UI in an infinite refresh loop.
 
-Token có ràng buộc mật mã yêu cầu bên sử dụng chứng minh nắm giữ khóa phù hợp. Cách này và rotation xử lý rủi ro khác với PKCE trong bước đổi authorization code. Không nên nghĩ rằng đã có PKCE thì mọi lần sử dụng refresh token tự được bảo vệ tương đương.
+Cryptographically bound tokens require the user to prove possession of an appropriate key. This approach and rotation address different risks than PKCE in the authorization code exchange step. One should not think that having PKCE automatically protects all refresh token uses equivalently.
 
-## 6. Refresh đồng thời: lỗi có thể đến từ chính client
+## 6. Concurrent Refresh: Bugs Can Come from the Client Itself
 
-Không phải mọi lần token cũ xuất hiện lại đều đủ để kết luận có người đánh cắp. Một lỗi thường gặp trong thiết kế ứng dụng là nhiều request cùng nhận thấy access token sắp hết hạn rồi đồng thời refresh.
+Not every reappearance of an old token is sufficient to conclude someone stole it. A common application design mistake is multiple requests simultaneously noticing the access token is about to expire and refreshing concurrently.
 
-Giả sử OrderDesk mở hai tác vụ A và B:
+Suppose OrderDesk runs two tasks A and B:
 
 ```text
-A đọc RT1
-B đọc RT1
-A refresh RT1 thành công, nhận RT2
-B tiếp tục refresh RT1
+A reads RT1
+B reads RT1
+A refreshes RT1 successfully, receives RT2
+B proceeds to refresh RT1
 ```
 
-Theo chính sách rotation nghiêm ngặt của ví dụ, request B có thể bị coi là tái sử dụng. Người dùng chỉ mở một ứng dụng nhưng vẫn bị buộc đăng nhập lại vì client không điều phối cập nhật token.
+Under the example's strict rotation policy, request B may be treated as reuse. The user only opened one application, yet is forced to sign in again because the client did not coordinate token updates.
 
-Một cách tổ chức ở mức ý tưởng là gom các yêu cầu refresh của cùng một phiên thành một công việc đang chạy:
+One conceptual way to organize this is coalescing refresh requests for the same session into a single in-flight operation:
 
 ```text
-layAccessToken(phien):
-    neu access token hien tai con dung duoc:
-        tra access token hien tai
+getAccessToken(session):
+    if current access token is still usable:
+        return current access token
 
-    tham gia cong viec refresh duy nhat cua phien:
-        doc lai phien va token moi nhat
-        neu phien da ket thuc:
-            dung va yeu cau dang nhap
+    join the session's single refresh operation:
+        re-read session and latest token
+        if session has ended:
+            stop and require sign-in
 
-        neu tac vu khac da cap nhat access token:
-            tra token moi nhat
+        if another task already updated access token:
+            return latest token
 
-        goi IAM bang refresh token hien hanh
-        luu dong bo access token, refresh token va phien ban moi
-        tra access token moi
+        call IAM with current refresh token
+        atomically save new access token, refresh token, and version
+        return new access token
 ```
 
-Đây là pseudocode minh họa điều phối, không phải mã triển khai OAuth đầy đủ. Trong một backend có nhiều instance, khóa chỉ nằm trong bộ nhớ một instance không tự ngăn instance khác dùng cùng token. Cần cơ chế phối hợp phù hợp với nơi lưu phiên.
+This is pseudocode illustrating coordination, not a complete OAuth implementation. In a multi-instance backend, an in-memory lock on one instance does not prevent another instance from using the same token. Coordination mechanisms suited to the session store are required.
 
-Cập nhật kết quả cũng phải tránh để response cũ ghi đè response mới. Một số trường hợp cần kiểm tra phiên bản bản ghi và xác nhận phiên chưa bị đăng xuất trong lúc request refresh đang chạy.
+Updating results must also avoid letting an older response overwrite a newer response. Some cases require checking record version and confirming the session was not signed out while the refresh request was in flight.
 
-Lỗi mạng tạo thêm một tình huống khó: IAM có thể đã nhận `RT1`, cấp `RT2`, nhưng response bị mất. OrderDesk chưa biết kết quả mà cứ gửi lại `RT1` có thể kích hoạt phát hiện replay. Cách phục hồi phải theo contract của nhà cung cấp; không tự mặc định retry là an toàn.
+Network errors create another difficult scenario: IAM may have received `RT1` and issued `RT2`, yet the response was lost. OrderDesk, unsure of the outcome, blindly resending `RT1` can trigger replay detection. Recovery must follow the provider's contract; do not assume retries are safe by default.
 
-## 7. Lưu trữ refresh token theo kiến trúc ứng dụng
+## 7. Storing Refresh Tokens by Application Architecture
 
-Refresh token có giá trị vì nó mở khả năng xin những access token tiếp theo. Nơi lưu phải phù hợp với ranh giới tin cậy của client.
+Refresh tokens are valuable because they unlock the ability to request subsequent access tokens. Storage locations must match the client's trust boundaries.
 
-| Kiến trúc giả định | Hướng xử lý cần xem xét | Sai lầm cần tránh |
+| Hypothetical architecture | Approach to consider | Mistakes to avoid |
 | --- | --- | --- |
-| Web có backend giữ token | Backend lưu token; trình duyệt dùng phiên ứng dụng được bảo vệ | Đưa refresh token vào HTML hoặc dữ liệu bootstrap |
-| Ứng dụng native | Dùng khả năng lưu trữ an toàn của nền tảng và quản lý khóa phù hợp | Ghi token vào file debug hoặc bản sao lưu không kiểm soát |
-| Ứng dụng chạy trong trình duyệt | Đánh giá việc cấp token, bảo vệ replay và rủi ro mã JavaScript | Xem `localStorage` là kho bí mật chống được XSS |
-| Dịch vụ phía máy chủ | Giới hạn quyền đọc kho token và bảo vệ thông tin xác thực client | Cho mọi dịch vụ trong mạng nội bộ đọc cùng kho token |
+| Web with backend holding tokens | Backend stores tokens; browser uses a protected application session | Putting refresh tokens in HTML or bootstrap data |
+| Native application | Use platform secure storage and appropriate key management | Writing tokens to debug files or uncontrolled backups |
+| Browser-based application | Evaluate token issuance, replay protection, and JavaScript risks | Treating `localStorage` as an XSS-proof secret vault |
+| Server-side service | Restrict token store read permissions and protect client credentials | Letting every service on the internal network read the same token store |
 
-Bảng nêu các quyết định kiến trúc cần đánh giá, không khẳng định một nơi lưu có thể chống mọi kiểu xâm nhập.
+The table lists architectural decisions to evaluate, rather than asserting a single storage location stops every intrusion vector.
 
-Nếu OrderDesk dùng backend giữ token, cookie phiên cần được cấu hình phù hợp; `HttpOnly` hạn chế JavaScript đọc cookie nhưng không tự ngăn mọi hành động nguy hiểm do XSS. Token không xuất hiện ở trình duyệt là một ranh giới hữu ích, song backend vẫn phải kiểm soát các API và bảo vệ phiên.
+If OrderDesk uses a backend holding tokens, session cookies must be configured properly; `HttpOnly` limits JavaScript from reading the cookie, yet does not prevent all dangerous actions via XSS. Keeping tokens out of the browser is a useful boundary, though the backend must still control APIs and protect sessions.
 
-Ở mọi mô hình, tránh đưa token vào URL, log, telemetry, thông báo lỗi hoặc ảnh chụp phục vụ hỗ trợ. Nhật ký nên dùng mã tham chiếu phiên hoặc sự kiện không mang giá trị xác thực.
+In all models, avoid putting tokens into URLs, logs, telemetry, error messages, or screenshots for support. Logs should use session or event correlation references that carry no credential value.
 
-Public client không thể trở thành confidential client chỉ bằng cách nhúng một `client_secret` trong JavaScript hoặc gói cài đặt. Thông tin mà mọi bản sao ứng dụng đều có thể lấy được không tạo ra bí mật dùng để xác thực riêng một client instance.
+A public client cannot become a confidential client merely by embedding a `client_secret` in JavaScript or an installation package. Information retrievable by every copy of the app does not create a secret capable of authenticating an individual client instance.
 
-## 8. Phân biệt lỗi refresh với lỗi gọi API
+## 8. Distinguishing Refresh Errors from API Call Errors
 
-Nếu Orders API trả lỗi, chưa thể kết luận nguyên nhân là access token hết hạn. Client cần phân biệt trạng thái token, quyền thao tác và kết quả của giao thức.
+If Orders API returns an error, one cannot immediately conclude the access token expired. Clients must distinguish token state, operation permissions, and protocol outcomes.
 
-| Tình huống | Cách diễn giải trong OrderDesk |
+| Situation | Interpretation in OrderDesk |
 | --- | --- |
-| Access token hết hạn, quan hệ refresh còn hợp lệ | Có thể thử lấy access token mới theo cơ chế đã cấu hình |
-| Token endpoint trả `invalid_grant` | Dừng dùng token lỗi; xử lý việc kết nối lại hoặc sự cố trạng thái |
-| Token endpoint trả `invalid_client` | Kiểm tra phương thức xác thực và cấu hình client |
-| Token endpoint trả `invalid_scope` | Kiểm tra quyền ứng dụng yêu cầu |
-| Lỗi mạng hoặc timeout | Kết quả refresh có thể chưa rõ; tránh retry mù |
-| API từ chối vì thiếu quyền sửa đơn | Refresh không phải cơ chế tự bổ sung quyền |
+| Access token expired, refresh relationship still valid | May attempt to obtain a new access token per configured mechanism |
+| Token endpoint returns `invalid_grant` | Stop using the failing token; handle reconnection or state failure |
+| Token endpoint returns `invalid_client` | Check client authentication method and configuration |
+| Token endpoint returns `invalid_scope` | Check permissions requested by the application |
+| Network error or timeout | Refresh outcome may be unknown; avoid blind retries |
+| API denies due to missing edit-order permission | Refresh is not a mechanism to grant additional permissions |
 
-Các mã `invalid_grant`, `invalid_client` và `invalid_scope` thuộc bộ lỗi token endpoint. Một lỗi `invalid_grant` có thể liên quan refresh token không hợp lệ, hết hạn, bị thu hồi hoặc không thuộc client đang sử dụng. [RFC 6749, mục 5.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-5.2)
+`invalid_grant`, `invalid_client`, and `invalid_scope` belong to the token endpoint error set. An `invalid_grant` error can relate to an invalid, expired, or revoked refresh token, or one not belonging to the client using it. [RFC 6749, Section 5.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-5.2)
 
-Trong vận hành OrderDesk, không nên yêu cầu Lan thử mật khẩu liên tục khi nguyên nhân là backend cấu hình sai phương thức xác thực client. Cũng không nên refresh vô hạn khi người dùng đã bị thu hồi quyền.
+In OrderDesk operations, do not repeatedly prompt Lan for her password when the cause is a misconfigured backend client authentication method. Nor should it refresh indefinitely when the user's access has been revoked.
 
-Nếu ứng dụng tự gửi lại một yêu cầu nghiệp vụ sau khi refresh, cần xem xét tính an toàn của thao tác đó. Gửi lại yêu cầu đọc danh sách đơn khác với gửi lại yêu cầu tạo thanh toán mà chưa biết lần đầu đã được xử lý hay chưa. Cơ chế chống xử lý trùng của nghiệp vụ phải được thiết kế riêng.
+If the application automatically retries a business request after refreshing, evaluate the safety of that operation. Resending a read-orders request differs from resending a create-payment request without knowing whether the first attempt succeeded. Business-level idempotency must be designed separately.
 
-## 9. Thu hồi, đăng xuất và thay đổi quyền
+## 9. Revocation, Sign-Out, and Permission Changes
 
-Đối với OrderDesk, một yêu cầu “ngắt kết nối tài khoản Lan” nên được phân tích thành các phần:
+For OrderDesk, a request to "disconnect Lan's account" should be broken down into parts:
 
-1. Kết thúc phiên tại ứng dụng và xóa token khỏi nơi lưu của client.
-2. Thực hiện thu hồi tại IAM theo cơ chế mà hệ thống hỗ trợ.
-3. Xác định những access token đã cấp còn được API chấp nhận trong bao lâu.
-4. Ghi nhận sự kiện và phản ánh đúng kết quả cho người dùng.
+1. End the application session and remove tokens from client storage.
+2. Perform revocation at IAM according to mechanisms the system supports.
+3. Determine how long already-issued access tokens will still be accepted by APIs.
+4. Record the event and accurately reflect the outcome to the user.
 
-Thu hồi refresh token có thể kéo theo thu hồi token liên quan theo chính sách máy chủ. Tuy nhiên, hệ thống phân tán cần xử lý việc truyền trạng thái vô hiệu hóa; token được API xác minh cục bộ không tự nhận được thông báo chỉ vì client đã xóa bản sao của mình. [RFC 7009, mục 2.1 và 3](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1)
+Revoking a refresh token may cascade to revoking related tokens per server policy. However, distributed systems must handle propagating invalidation state; tokens verified locally by an API do not automatically receive notice merely because the client deleted its copy. [RFC 7009, Sections 2.1 and 3](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1)
 
-Giả sử Lan bị chuyển khỏi nhóm hỗ trợ khách hàng lúc 10:00. OrderDesk không nên xem refresh token cũ là cam kết cho phép giữ mọi quyền hỗ trợ vô thời hạn. IAM và API phải áp dụng chính sách thay đổi quyền của hệ thống, với độ trễ được xác định rõ.
+Suppose Lan is transferred out of the customer support group at 10:00. OrderDesk must not treat an old refresh token as a guarantee to retain all support permissions indefinitely. IAM and APIs must enforce the system's permission-change policy with clearly defined latency.
 
-Đổi mật khẩu hoặc đăng xuất tại IAM có tự thu hồi refresh token hay không cũng là hành vi cần kiểm tra ở nhà cung cấp. Không nên khẳng định hiệu lực này chỉ từ tên nút “Đăng xuất”. Một client vẫn cần xử lý việc token mất hiệu lực trước thời hạn dự kiến.
+Whether changing a password or signing out at IAM automatically revokes refresh tokens is also behavior to verify with the provider. Do not assert this effect merely from a button labeled "Sign Out". A client still needs to handle tokens becoming invalid earlier than expected.
 
-Refresh thành công cũng không chứng minh người dùng vừa nhập mật khẩu hoặc hoàn thành MFA. Nếu nghiệp vụ cần xác thực lại cho thao tác nhạy cảm, ứng dụng phải thực hiện quy trình tương ứng thay vì coi một lần refresh chạy nền là bằng chứng người dùng đang hiện diện.
+A successful refresh also does not prove the user just entered a password or completed MFA. If business logic requires re-authentication for a sensitive operation, the application must run the corresponding flow rather than treating a background refresh as proof of user presence.
 
-## 10. Những ngộ nhận cần sửa
+## 10. Misconceptions to Correct
 
-**“Refresh token lúc nào cũng là JWT.”** Client nên xử lý token theo contract của nhà cung cấp, không tự giải mã để lấy quyền hoặc tự sửa payload. Hình thức chuỗi token không thay thế kiểm tra phía máy chủ.
+**"Refresh tokens are always JWTs."** Clients should handle tokens according to the provider's contract, not decode them to extract permissions or alter payloads. Token string shape does not replace server-side checks.
 
-**“Access token ngắn hạn thì refresh token có thể giữ mãi.”** Với OrderDesk giả định, access token 5 phút không giúp giới hạn phiên ở 7 ngày nếu ứng dụng cứ gia hạn chuỗi refresh vô hạn.
+**"If access tokens are short-lived, refresh tokens can be kept forever."** In the hypothetical OrderDesk, a 5-minute access token does not help bound a session to 7 days if the application keeps extending the refresh chain indefinitely.
 
-**“Có refresh token thì không bao giờ cần đăng nhập lại.”** Quyền có thể bị thu hồi, thời hạn có thể kết thúc và trạng thái bảo mật có thể thay đổi.
+**"With a refresh token, you never need to sign in again."** Permissions can be revoked, lifetimes can end, and security posture can change.
 
-**“Mỗi lần API báo 401 đều refresh và thử lại.”** Client cần hiểu nguyên nhân, giới hạn số lần thử và tránh gửi lại nghiệp vụ một cách thiếu kiểm soát.
+**"Every time an API returns 401, refresh and retry."** Clients need to understand the cause, limit retry counts, and avoid uncontrolled business-request replays.
 
-**“Rotation chỉ là thay một chuỗi trong response.”** Cả máy chủ và client phải quản lý trạng thái: token cũ, token hiện hành, quan hệ giữa chúng, cập nhật đồng thời và cách xử lý sự cố.
+**"Rotation is just swapping a string in the response."** Both server and client must manage state: old tokens, current tokens, their relationship, concurrent updates, and failure handling.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Tình huống 1:** Response chứa `expires_in: 300`. Có thể kết luận refresh token sống 300 giây không?
+**Scenario 1:** The response contains `expires_in: 300`. Can we conclude the refresh token lives for 300 seconds?
 
-Không. Trường ấy mô tả thời hạn access token. Thời hạn refresh token phải được xác định riêng.
+No. That field describes the access token lifetime. Refresh token lifetime must be determined separately.
 
-**Tình huống 2:** Hai instance OrderDesk cùng refresh bằng `RT1`. Một instance nhận `RT2`, instance kia nhận lỗi. Có đủ bằng chứng kết luận Lan bị đánh cắp token không?
+**Scenario 2:** Two OrderDesk instances both refresh using `RT1`. One receives `RT2`, and the other receives an error. Is that sufficient evidence to conclude Lan's token was stolen?
 
-Chưa. Cần kiểm tra điều phối request, cập nhật trạng thái và chính sách phát hiện reuse, đồng thời xử lý tín hiệu bảo mật theo quy trình của hệ thống.
+Not yet. Check request coordination, state updates, and reuse detection policies, while handling the security signal per system procedures.
 
-**Tình huống 3:** Lan có `orders.read` và ứng dụng muốn xóa đơn. Có thể refresh với `orders.delete` để lấy quyền không?
+**Scenario 3:** Lan has `orders.read` and the application wants to delete an order. Can it refresh with `orders.delete` to obtain permission?
 
-Không. Ứng dụng phải xin quyền qua quy trình cấp quyền phù hợp.
+No. The application must request permission through an appropriate authorization flow.
 
-**Tình huống 4:** OrderDesk xóa refresh token trong cơ sở dữ liệu khi đăng xuất. Có thể kết luận mọi access token đã hết hiệu lực ở mọi API ngay lập tức không?
+**Scenario 4:** OrderDesk deletes the refresh token from its database upon sign-out. Can we conclude all access tokens immediately expire at every API?
 
-Không. Cần xác định cơ chế thu hồi và thực thi ở IAM, API cùng những thành phần liên quan.
+No. Revocation mechanisms and enforcement at IAM, APIs, and related components must be determined.
 
-Một thiết kế refresh token đầy đủ phải làm rõ nơi lưu, đối tượng được sử dụng, giới hạn thời gian, cách chống tái sử dụng và hành vi khi quyền kết thúc. Sự thuận tiện cho người dùng chỉ bền vững khi những giới hạn ấy được thực thi nhất quán.
+A complete refresh token design must clarify storage location, authorized user/client, time bounds, anti-reuse measures, and behavior when access ends. Convenience for users is only sustainable when those boundaries are enforced consistently.

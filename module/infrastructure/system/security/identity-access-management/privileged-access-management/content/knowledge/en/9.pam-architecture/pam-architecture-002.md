@@ -1,224 +1,224 @@
-# Credential broker trong kiến trúc PAM
+# Credential broker in PAM architecture
 
-## 1. Credential broker giải quyết vấn đề gì?
+## 1. What problem does a credential broker solve?
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), **credential broker** là thành phần trung gian tiếp nhận một yêu cầu sử dụng credential, xác minh danh tính bên yêu cầu, đánh giá chính sách và cung cấp hoặc sử dụng credential trong phạm vi được phép.
+In Privileged Access Management (PAM), a **credential broker** is an intermediary component that receives a request to use a credential, verifies the requester's identity, evaluates policy, and provides or uses the credential within an authorized scope.
 
-Credential có thể là mật khẩu, khóa, chứng thư hoặc token dùng để chứng minh danh tính với hệ thống đích. Không phải mọi credential đều mang đặc quyền quản trị; mức độ nhạy cảm còn phụ thuộc quyền thực tế của danh tính mà credential đại diện.
+A credential can be a password, key, certificate, or token used to prove identity to a target system. Not every credential carries administrative privilege; sensitivity also depends on the actual permissions of the identity the credential represents.
 
-Bài học này tập trung vào broker phục vụ tài khoản quản trị, tài khoản dịch vụ và truy cập hạ tầng nhạy cảm. Mục tiêu là giảm việc phân phối credential dài hạn, thu hẹp quyền theo nhu cầu, quản lý vòng đời và tạo bằng chứng có thể liên kết với hoạt động tại đích.
+This lesson focuses on brokers serving administrative accounts, service accounts, and sensitive infrastructure access. The goal is to reduce distribution of long-lived credentials, narrow privileges to actual need, manage lifecycles, and produce evidence correlatable with target activity.
 
-Ví dụ, một tác vụ đối soát cần đọc dữ liệu thanh toán trong thời gian chạy. Nếu tác vụ giữ sẵn mật khẩu quản trị cơ sở dữ liệu trong cấu hình, mọi lần triển khai đều mang theo một quyền rộng và lâu dài. Với broker, tác vụ có thể chứng minh danh tính workload rồi nhận credential chỉ dành cho vai trò đọc dữ liệu đã được xác định. Khả năng cấp credential tạm thời phụ thuộc cơ chế mà hệ thống đích và connector hỗ trợ.
+For example, a reconciliation job needs to read payment data at runtime. If the job keeps a database administrative password in configuration, every deployment carries broad, long-lived privilege. With a broker, the job can prove its workload identity and receive a credential scoped solely to a defined read role. Whether ephemeral credentials can be issued depends on mechanisms supported by the target system and connector.
 
-Broker giúp trả lời bốn câu hỏi:
+A broker helps answer four questions:
 
-1. Ai hoặc workload nào đang yêu cầu?
-2. Yêu cầu truy cập tài nguyên và vai trò nào?
-3. Điều kiện nào cho phép cấp hoặc sử dụng credential?
-4. Credential, quyền liên quan và bằng chứng được quản lý đến khi nào?
+1. Who or which workload is making the request?
+2. Which resource and role is requested?
+3. Under what conditions is issuing or using the credential allowed?
+4. How long are the credential, associated permissions, and evidence managed?
 
-Một endpoint trả secret sau khi kiểm tra một API key chung vẫn có thể làm trung gian về kỹ thuật, nhưng chưa tạo ra mô hình PAM có danh tính rõ, least privilege và thu hồi đáng tin cậy.
+An endpoint that returns a secret after checking a shared API key can technically act as an intermediary, yet it does not create a PAM model with clear identity, least privilege, and reliable revocation.
 
-## 2. Phân biệt broker với các thành phần liên quan
+## 2. Distinguishing the broker from related components
 
-| Thành phần | Trách nhiệm chính | Điều không thể tự suy ra |
+| Component | Primary responsibility | What cannot be assumed automatically |
 |---|---|---|
-| Identity provider hoặc nguồn danh tính workload | Cung cấp bằng chứng danh tính và thuộc tính theo mô hình tin cậy | Danh tính hợp lệ không đồng nghĩa được truy cập mọi secret |
-| Vault hoặc kho bí mật | Bảo vệ, quản lý phiên bản và kiểm soát truy cập secret | Có vault không chứng minh secret chưa từng bị sao chép |
-| Credential broker | Gắn danh tính, chính sách và việc cung cấp hoặc sử dụng credential | Có broker không bảo đảm credential ngắn hạn hoặc quyền hẹp |
-| Credential issuer hoặc hệ thống đích | Tạo token, chứng thư, tài khoản hoặc credential theo khả năng hỗ trợ | Lease tại broker không tự trở thành thời hạn tại đích |
-| Session proxy hoặc gateway | Trung gian đường kết nối và có thể giữ credential khỏi người dùng | Broker trả secret không tự ghi hình hay kiểm soát nội dung phiên |
-| Rotation engine | Thay credential và phối hợp cập nhật nơi sử dụng | Rotation không mặc nhiên kết thúc mọi phiên đã xác thực |
-| Hệ thống audit và giám sát | Lưu sự kiện, liên kết hoạt động, phát hiện bất thường | Có log cấp credential không chứng minh đầy đủ thao tác tại đích |
+| Identity provider or workload identity source | Provides identity proof and attributes under a trust model | A valid identity does not imply access to every secret |
+| Vault or secrets store | Protects, versions, and controls access to secrets | Having a vault does not prove a secret was never copied |
+| Credential broker | Ties identity, policy, and credential issuance or usage | Having a broker does not guarantee short-lived credentials or narrow privileges |
+| Credential issuer or target system | Generates tokens, certificates, accounts, or credentials as supported | A broker lease does not automatically become a target-side expiration |
+| Session proxy or gateway | Mediates the connection path and can keep credentials from users | A broker returning secrets does not record sessions or control session content |
+| Rotation engine | Changes credentials and coordinates consumer updates | Rotation does not automatically terminate all authenticated sessions |
+| Audit and monitoring system | Stores events, correlates activity, detects anomalies | Having issuance logs does not prove all actions taken on the target |
 
-Một sản phẩm có thể tích hợp nhiều vai trò trong cùng nền tảng. Khi thiết kế, vẫn cần xác định ranh giới trách nhiệm: thành phần nào quyết định, thành phần nào thực thi, thành phần nào là nguồn trạng thái có thẩm quyền.
+A single product may combine multiple roles within one platform. When designing, you still need to define responsibility boundaries: which component decides, which enforces, and which is the authoritative source of state.
 
-Credential broker cũng không phải secret scanner. Việc tìm credential bị nhúng trong mã nguồn, cấu hình cũ hoặc log là công việc bổ sung để loại bỏ những đường sử dụng nằm ngoài broker.
+A credential broker is also not a secret scanner. Finding credentials embedded in source code, legacy configs, or logs is complementary work to eliminate paths bypassing the broker.
 
-## 3. Ba mô hình cung cấp credential
+## 3. Three credential delivery models
 
-### 3.1. Trả credential có sẵn
+### 3.1. Returning a stored credential
 
-Broker đọc một credential được quản lý trong vault rồi chuyển cho bên được phép.
+The broker reads a managed credential from the vault and passes it to an authorized caller.
 
 ~~~text
 Workload → Broker → Vault
-Workload ← credential được phép ← Broker
-Workload → Hệ thống đích
+Workload ← authorized credential ← Broker
+Workload → Target system
 ~~~
 
-Mô hình này có thể phù hợp với ứng dụng cũ chưa hỗ trợ danh tính liên kết hoặc credential động. Nó tập trung điểm phân phối và tạo log truy xuất, nhưng credential vẫn đi vào không gian thực thi của workload.
+This model can suit legacy applications that do not yet support federated identities or dynamic credentials. It centralizes the distribution point and generates retrieval logs, yet the credential still enters the workload's execution space.
 
-Những điểm cần thiết kế:
+Design considerations:
 
-- Danh tính nào được đọc credential nào.
-- Quyền của tài khoản tại đích có đúng nhu cầu không.
-- Credential có được chia sẻ giữa nhiều workload hay không.
-- Việc thay credential có cập nhật được tất cả consumer không.
-- Bản sao còn tồn tại ở bộ nhớ, tệp, bản sao lưu hoặc hệ thống triển khai nào.
+- Which identity is allowed to read which credential.
+- Whether the target account's permissions match actual need.
+- Whether the credential is shared among multiple workloads.
+- Whether credential changes can update all consumers.
+- Which copies remain in memory, files, backups, or deployment systems.
 
-Một lần cấp credential không đồng nghĩa một lần sử dụng. Với credential dùng chung, log tại đích thường cần thêm dữ liệu tương quan mới có thể quy trách nhiệm cho từng workload.
+One credential issuance does not equal one usage. With shared credentials, target logs often need additional correlation data to attribute actions to individual workloads.
 
-### 3.2. Cấp credential động hoặc tạm thời
+### 3.2. Issuing dynamic or ephemeral credentials
 
-Sau khi cho phép yêu cầu, broker phối hợp với issuer hoặc đích để tạo credential có phạm vi và thời gian phù hợp.
+After authorizing the request, the broker coordinates with an issuer or target to create a credential with an appropriate scope and lifetime.
 
 ~~~text
-Workload → Broker: bằng chứng danh tính + target_id + role_id
-Broker → Issuer/đích: cấp credential theo vai trò đã cho phép
-Broker ← credential + thông tin vòng đời
-Workload ← credential + thời hạn được công bố
-Workload → Đích: xác thực và thực hiện công việc
+Workload → Broker: identity proof + target_id + role_id
+Broker → Issuer/target: issue credential for authorized role
+Broker ← credential + lifecycle metadata
+Workload ← credential + announced lifetime
+Workload → Target: authenticate and perform work
 ~~~
 
-Đây có thể là token tạm thời, chứng thư có thời hạn hoặc tài khoản cơ sở dữ liệu được tạo cho một lease. Các cơ chế không tương đương nhau: có cơ chế được đích kiểm tra thời hạn trực tiếp, có cơ chế cần broker chạy tác vụ thu hồi.
+This can be a temporary token, a short-lived certificate, or a database account created for a lease. Mechanisms are not equivalent: some have expiration checked directly by the target, while others require the broker to run a revocation task.
 
-Cần xác định:
+Determine:
 
-- Thời hạn nằm trong credential hay chỉ nằm trong sổ lease.
-- Ai thực thi hết hạn.
-- Có thể thu hồi trước hạn bằng cách nào.
-- Quyền được ánh xạ sang đối tượng nào tại đích.
-- Phiên hoặc kết nối đã mở sẽ được xử lý ra sao.
+- Whether expiration lives inside the credential or only in a lease table.
+- Who enforces expiration.
+- How early revocation can be performed.
+- Which target object permissions are mapped to.
+- How already-opened sessions or connections are handled.
 
-### 3.3. Sử dụng credential thay cho người yêu cầu
+### 3.3. Using the credential on the requester's behalf
 
-Broker hoặc một gateway liên quan dùng credential để thiết lập kết nối, còn người dùng hay workload tương tác qua đường trung gian.
+The broker or an associated gateway uses the credential to establish a connection, while the user or workload interacts through the intermediary path.
 
-Ưu điểm có thể là không tiết lộ secret cho bên yêu cầu trong luồng đó. Đổi lại, thành phần trung gian nằm trên đường dữ liệu và cần được thiết kế về hiệu năng, tính sẵn sàng, bảo vệ phiên và giám sát.
+An advantage can be not revealing the secret to the requester in that flow. In return, the intermediary sits in the data path and must be designed for performance, availability, session protection, and monitoring.
 
-Việc ghi nhận lệnh, truy vấn hoặc hình ảnh phiên phụ thuộc giao thức và khả năng gateway. Không suy ra chức năng ghi hình chỉ từ tên gọi credential broker.
+Recording commands, queries, or session video depends on the protocol and gateway capabilities. Do not infer recording capabilities merely from the name credential broker.
 
-| Mô hình | Credential đến bên yêu cầu? | Trọng tâm kiểm soát |
+| Model | Does credential reach requester? | Control focus |
 |---|---|---|
-| Trả secret có sẵn | Có | Phân phối, bảo vệ bản sao, rotation và quyền tại đích |
-| Cấp credential động | Thường có, tùy thiết kế | Định danh từng lần cấp, phạm vi, hết hạn và thu hồi |
-| Trung gian kết nối | Có thể được giữ tại gateway | Đường truy cập, phiên, tính sẵn sàng và bằng chứng thao tác |
+| Return stored secret | Yes | Distribution, copy protection, rotation, and target permissions |
+| Issue dynamic credential | Usually yes, depending on design | Per-issuance identification, scope, expiration, and revocation |
+| Connection intermediary | Can be held at gateway | Access path, sessions, availability, and action evidence |
 
-Các mô hình có thể phối hợp. Ví dụ, broker cấp credential động cho gateway, rồi gateway dùng credential đó mở phiên mà không chuyển secret cho quản trị viên.
+Models can be combined. For example, a broker issues a dynamic credential to a gateway, and the gateway uses that credential to open a session without handing the secret to the administrator.
 
-## 4. Kiến trúc tham chiếu và ranh giới tin cậy
+## 4. Reference architecture and trust boundaries
 
 ~~~mermaid
 flowchart LR
-    W["Người dùng hoặc workload"] -->|Bằng chứng danh tính và yêu cầu| B["Credential broker"]
-    I["Nguồn danh tính tin cậy"] -.->|Thông tin xác minh danh tính| B
-    P["Chính sách và kiểm kê tài nguyên"] -->|Vai trò, phạm vi, điều kiện| B
-    B -->|Đọc credential được phép| V["Vault"]
-    B -->|Yêu cầu cấp hoặc thu hồi| T["Issuer hoặc hệ thống đích"]
-    B -->|Credential hoặc tham chiếu phiên| W
-    W -->|Truy cập được phép| T
-    B -->|Sự kiện quyết định và vòng đời| A["Audit và giám sát"]
-    T -->|Sự kiện xác thực và hoạt động| A
+    W["User or workload"] -->|Identity proof and request| B["Credential broker"]
+    I["Trusted identity source"] -.->|Identity verification info| B
+    P["Policy and resource inventory"] -->|Role, scope, conditions| B
+    B -->|Read authorized credential| V["Vault"]
+    B -->|Issue or revoke request| T["Issuer or target system"]
+    B -->|Credential or session reference| W
+    W -->|Authorized access| T
+    B -->|Decision and lifecycle events| A["Audit and monitoring"]
+    T -->|Authentication and activity events| A
 ~~~
 
-Sơ đồ là mô hình logic, không yêu cầu mỗi khối là một máy chủ riêng. Broker có thể xác minh bằng chứng bằng khóa và dữ liệu tin cậy được quản lý cục bộ; không phải mọi lần cấp đều cần gọi trực tiếp identity provider.
+The diagram is a logical model and does not require each block to be a separate server. The broker can verify proofs using locally managed keys and trust data; not every issuance requires a live call to the identity provider.
 
-Cần xác định ít nhất các ranh giới sau:
+Identify at least the following boundaries:
 
-1. Giữa client và broker: client có thể bị giả mạo hoặc gửi yêu cầu ngoài quyền.
-2. Giữa broker và vault/issuer: broker có khả năng tiếp cận credential hoặc tạo quyền tại đích.
-3. Giữa môi trường phát triển và production: danh tính ở môi trường này không được tự chuyển thành quyền ở môi trường khác.
-4. Giữa quản trị broker và sử dụng broker: người sửa chính sách có thể tác động tới tập credential được cấp.
-5. Giữa dữ liệu audit và người vận hành: bằng chứng không nên bị sửa dễ dàng bởi chính chủ thể bị giám sát.
+1. Between client and broker: clients may be spoofed or send out-of-scope requests.
+2. Between broker and vault/issuer: the broker can reach credentials or create privileges on targets.
+3. Between development and production environments: identities in one environment must not automatically translate to privileges in another.
+4. Between broker administration and broker usage: someone who modifies policies can affect the set of issued credentials.
+5. Between audit data and operators: evidence should not be easily modifiable by the monitored principals themselves.
 
-Broker là điểm tập trung quyền lực. Nếu một connector dùng tài khoản quản trị rộng để tạo credential cho nhiều hệ thống, việc xâm phạm connector có thể vượt xa phạm vi một workload. Phân vùng theo mức nhạy cảm, môi trường và nhóm tài nguyên giúp giới hạn ảnh hưởng.
+The broker is a point of concentrated power. If a connector uses a broad administrative account to create credentials for many systems, compromising that connector can impact far beyond a single workload. Segmenting by sensitivity, environment, and resource group helps limit blast radius.
 
-## 5. Chuẩn bị kiểm kê trước khi đưa workload qua broker
+## 5. Inventory preparation before onboarding workloads to a broker
 
-Không thể xây chính sách hẹp nếu chưa biết đối tượng và quyền thực tế.
+You cannot build narrow policies without knowing the subjects and actual permissions.
 
-| Dữ liệu cần có | Mục đích |
+| Required data | Purpose |
 |---|---|
-| Định danh workload hoặc người dùng | Xác định chủ thể xin credential |
-| Owner và đơn vị chịu trách nhiệm | Phê duyệt nhu cầu, xử lý sự cố và thay đổi |
-| Target ID cùng môi trường | Ngăn ánh xạ nhầm sang tài nguyên khác |
-| Tài khoản, vai trò và quyền tại đích | Kiểm tra least privilege thực tế |
-| Loại credential và khả năng của đích | Chọn trả secret, cấp tạm thời hoặc đi qua gateway |
-| Consumer và vòng đời kết nối | Thiết kế refresh, rotation và thu hồi |
-| Đường truy cập ngoài broker | Xác định phần kiểm soát có thể bị đi vòng |
-| Yêu cầu bằng chứng | Chọn sự kiện cần lưu và cách liên kết |
+| Workload or user identifier | Identify the principal requesting credentials |
+| Owner and accountable unit | Approve need, handle incidents and changes |
+| Target ID and environment | Prevent mapping to the wrong resource |
+| Target account, roles, and permissions | Verify effective least privilege |
+| Credential type and target capabilities | Choose stored secret return, ephemeral issuance, or gateway mediation |
+| Consumers and connection lifecycle | Design refresh, rotation, and revocation |
+| Access paths outside the broker | Identify controls that could be bypassed |
+| Evidence requirements | Select events to retain and correlation method |
 
-Tên hiển thị như “payment-db” có thể không đủ nếu tồn tại ở nhiều môi trường. Nên dùng định danh có nguồn quản lý rõ và ánh xạ được kiểm tra.
+A display name like "payment-db" may be insufficient if it exists across multiple environments. Use identifiers with a clear authoritative source and verified mappings.
 
-Một workload có thể gọi broker đúng quy trình nhưng vẫn giữ credential cũ trong cấu hình dự phòng. Nếu đường dự phòng tiếp tục hoạt động mà không được kiểm soát, phạm vi bảo vệ của broker chỉ bao phủ một phần đường truy cập.
+A workload might call the broker properly yet keep an old credential in a fallback configuration. If the fallback path continues working uncontrolled, the broker's protection covers only part of the access path.
 
-## 6. Xác thực người yêu cầu và bài toán bootstrap
+## 6. Requester authentication and the bootstrap problem
 
-### 6.1. Workload lấy gì để chứng minh danh tính?
+### 6.1. What does a workload use to prove its identity?
 
-Nếu ứng dụng phải giữ một secret dài hạn có quyền đọc tất cả secret khác để gọi broker, rủi ro chỉ được chuyển sang một vị trí mới.
+If an application must hold a long-lived secret authorized to read all other secrets just to call the broker, the risk is merely relocated.
 
-Tùy hạ tầng, bằng chứng danh tính có thể dựa trên:
+Depending on infrastructure, identity proof may rely on:
 
-- Danh tính workload do nền tảng chạy ứng dụng cung cấp.
-- Token liên kết từ nguồn phát hành được tin cậy.
-- Chứng thư client trong mô hình mTLS có quản lý vòng đời.
-- Agent cục bộ đại diện workload theo cơ chế ràng buộc được thiết kế.
-- Một bootstrap credential có phạm vi và vòng đời được quản trị khi chưa có phương án tốt hơn.
+- Workload identity provided by the application runtime platform.
+- Federated tokens from a trusted issuer.
+- Lifecycle-managed client certificates in an mTLS model.
+- A local agent representing the workload under a designed binding mechanism.
+- A scoped, lifecycle-managed bootstrap credential when no better option exists.
 
-Không có cơ chế nào tự an toàn chỉ nhờ tên gọi. Cần hiểu ai có thể lấy bằng chứng, bằng chứng được chuyển cho ai và bên khác có thể sử dụng lại hay không.
+No mechanism is inherently secure by name alone. Understand who can obtain the proof, to whom it is presented, and whether another party can replay it.
 
-### 6.2. Xác minh bằng chứng đầy đủ
+### 6.2. Complete proof verification
 
-Với token có chữ ký, broker cần kiểm tra những yếu tố phù hợp với loại token và mô hình tin cậy: chữ ký, nguồn phát hành, đối tượng nhận, thời gian hiệu lực và các thuộc tính dùng để ánh xạ chủ thể.
+For signed tokens, the broker must verify elements appropriate to the token type and trust model: signature, issuer, audience, validity window, and attributes used to map the subject.
 
-Không chấp nhận một chuỗi token chỉ vì đọc được trường tên workload. Không lấy địa chỉ kho khóa do client tùy ý chỉ định làm nguồn tin cậy để xác minh chính client đó.
+Do not accept a token string merely because a workload name field can be parsed. Do not use a key store URL arbitrarily specified by the client as the trust source to verify that same client.
 
-Với mTLS, cần xác minh chuỗi chứng thư và ràng buộc danh tính trong chứng thư với workload được cho phép. Việc kết nối được qua TLS không tự chứng minh client là workload mong muốn.
+For mTLS, verify the certificate chain and bind the identity inside the certificate to an authorized workload. Successfully completing a TLS handshake alone does not prove the client is the intended workload.
 
-Các thuộc tính như địa chỉ IP, namespace hoặc nhãn môi trường có thể hỗ trợ quyết định, nhưng cần biết nguồn cung cấp và khả năng bị sửa. Một trường do client tự gửi không có giá trị tương đương thuộc tính đã được xác minh.
+Attributes such as IP address, namespace, or environment labels can support decisions, but you must know their source and susceptibility to spoofing. A self-reported client field does not carry the same value as a verified attribute.
 
-### 6.3. Danh tính người dùng và danh tính workload có trách nhiệm khác nhau
+### 6.3. User identities and workload identities carry different responsibilities
 
-Đối với quản trị viên, chính sách có thể yêu cầu xác thực mạnh, phê duyệt, lý do công việc và liên kết yêu cầu thay đổi.
+For administrators, policy may require strong authentication, approvals, business justification, and change-request linkage.
 
-Đối với workload không tương tác, kiểm soát thường dựa vào danh tính máy, môi trường triển khai, vai trò ứng dụng và điều kiện chạy. Không thay trách nhiệm đó bằng một tài khoản dùng chung mang tên đội vận hành.
+For non-interactive workloads, controls typically rely on machine identity, deployment environment, application role, and runtime conditions. Do not replace that accountability with a shared account named after an operations team.
 
-Nếu người dùng ủy quyền một tác vụ cho workload, nên giữ được cả chủ thể khởi tạo và chủ thể thực thi. Chỉ lưu tên dịch vụ sẽ làm mất bối cảnh cần thiết khi điều tra.
+If a user delegates a task to a workload, preserve both the initiating principal and the executing principal. Recording only the service name loses context needed during investigations.
 
-## 7. Chính sách cấp credential và least privilege
+## 7. Credential issuance policy and least privilege
 
-Xác thực trả lời “đây là ai”; ủy quyền trả lời “chủ thể này được phép làm gì”. Hai bước cần được thực hiện riêng.
+Authentication answers "who is this?"; authorization answers "what is this principal allowed to do?" Both steps must be performed separately.
 
-Một chính sách đủ rõ nên mô tả:
+An explicit policy should describe:
 
 ~~~text
-Chủ thể đã xác minh
-  → môi trường và điều kiện được phép
-  → target_id được quản lý
-  → role_id được quản lý
-  → phương thức cấp credential
-  → giới hạn thời gian
-  → điều kiện phê duyệt hoặc kiểm soát bổ sung
-  → sự kiện phải ghi nhận.
+Verified principal
+  → permitted environment and conditions
+  → managed target_id
+  → managed role_id
+  → credential issuance method
+  → time bounds
+  → approval conditions or additional controls
+  → required audit events.
 ~~~
 
-### 7.1. Không để client tự quyết định quyền tại đích
+### 7.1. Do not let clients dictate target permissions
 
-Client có thể yêu cầu một role ID, nhưng broker phải ánh xạ role ID đó sang định nghĩa đã được quản trị. Không nhận một chuỗi lệnh tạo user hoặc một policy tùy ý từ client rồi thực thi bằng quyền connector.
+A client may request a role ID, but the broker must map that role ID to a managed definition. Do not accept a user-creation command string or an arbitrary policy from the client and execute it with connector privileges.
 
-Cũng cần kiểm soát địa chỉ đích. Nếu client được gửi tùy ý endpoint, broker có thể bị lợi dụng kết nối tới dịch vụ không thuộc phạm vi hoặc tiết lộ credential sang một đích do kẻ tấn công kiểm soát.
+Control target addresses as well. If clients can supply arbitrary endpoints, the broker can be abused to connect to out-of-scope services or leak credentials to an attacker-controlled destination.
 
-### 7.2. Quyền hẹp phải tồn tại tại hệ thống đích
+### 7.2. Narrow permissions must exist on the target system
 
-Một nhãn “read-only” trong broker không đủ nếu tài khoản tại đích vẫn có quyền quản trị.
+A "read-only" label in the broker is insufficient if the target account still has administrative rights.
 
-Ví dụ, vai trò đối soát có thể được phép đọc những bảng hoặc view đã chỉ định. Cần kiểm tra cả quyền kế thừa, quyền qua nhóm, quyền sở hữu đối tượng và khả năng gọi chức năng dẫn tới hành động rộng hơn.
+For example, a reconciliation role might be permitted to read designated tables or views. Check inherited permissions, group memberships, object ownership, and ability to invoke functions leading to broader actions.
 
-Broker nên cấp theo vai trò do tổ chức quản lý; việc xác minh quyền hiệu lực tại đích là phần không thể bỏ qua khi triển khai PAM.
+The broker should issue against organization-managed roles; verifying effective permissions at the target is an indispensable part of PAM implementation.
 
-### 7.3. JIT và JEA cần được thể hiện bằng cơ chế thực thi
+### 7.3. JIT and JEA must be backed by enforcement mechanisms
 
-**Just-in-Time (JIT)** giới hạn thời gian quyền hoặc credential được cung cấp theo nhu cầu. Chỉ trả một mật khẩu của tài khoản luôn có quyền quản trị chưa chứng minh quyền nền đã trở thành JIT.
+**Just-in-Time (JIT)** bounds when and for how long privileges or credentials are provided on demand. Simply handing out a password for a permanently administrative account does not prove the underlying privilege has become JIT.
 
-**Just Enough Administration (JEA)** thu hẹp năng lực thực hiện công việc quản trị. Một credential có tuổi thọ ngắn nhưng toàn quyền vẫn có thể gây thiệt hại lớn trong thời gian ngắn.
+**Just Enough Administration (JEA)** narrows the capability to perform administrative actions. A short-lived yet fully privileged credential can still cause severe damage within a short window.
 
-Broker có thể hỗ trợ JIT/JEA khi phối hợp với vai trò tại đích, cấp quyền có thời hạn hoặc gateway giới hạn tác vụ. Cần chỉ rõ lớp nào thực thi từng giới hạn.
+A broker can support JIT/JEA when combined with target roles, time-bound grants, or task-restricting gateways. Specify which layer enforces each constraint.
 
-## 8. Ví dụ chính sách và yêu cầu cấp credential
+## 8. Policy and credential issuance request examples
 
-Các cấu trúc dưới đây là giả mã minh họa, không phải cú pháp của một sản phẩm cụ thể. Các định danh, thời hạn và tài nguyên là dữ liệu giả định cho tình huống.
+The structures below are illustrative pseudocode, not syntax for a specific product. Identifiers, lifetimes, and resources are hypothetical scenario data.
 
 ~~~yaml
 policy_id: reconciliation-read-prod
@@ -241,9 +241,9 @@ audit:
   record_credential_lifecycle: true
 ~~~
 
-Giới hạn 10 phút và 30 phút chỉ minh họa. Thời hạn thực tế cần dựa trên thời gian công việc, khả năng thu hồi của đích, hành vi kết nối và mức ảnh hưởng.
+The 10-minute and 30-minute limits are illustrative only. Actual lifetimes must be based on job duration, target revocation capability, connection behavior, and impact level.
 
-Yêu cầu logic:
+Logical request:
 
 ~~~json
 {
@@ -255,28 +255,28 @@ Yêu cầu logic:
 }
 ~~~
 
-Bằng chứng danh tính được truyền bằng cơ chế xác thực đã thiết kế cho API; không đặt credential thật trong ví dụ, log hoặc thông báo lỗi.
+Identity proof is transmitted using the authentication mechanism designed for the API; do not place real credentials in examples, logs, or error messages.
 
-Broker xác định thời hạn được cấp từ giới hạn chính sách, bằng chứng danh tính, khả năng issuer và điều kiện hiện tại. Giá trị client yêu cầu không phải cam kết broker phải đáp ứng.
+The broker determines the issued lifetime from policy limits, identity proof, issuer capability, and current conditions. The value requested by the client is not a guarantee the broker must fulfill.
 
-Một phản hồi có thể gồm credential cùng metadata như lease ID, thời điểm hết hạn và cách renew. Metadata chỉ giúp client xử lý vòng đời; hiệu lực thật của credential vẫn phụ thuộc cơ chế tại đích.
+A response may include the credential along with metadata such as lease ID, expiration timestamp, and renewal instructions. Metadata only helps the client manage lifecycle; actual credential validity still depends on target mechanisms.
 
-## 9. Luồng xử lý một lần cấp
+## 9. Processing flow for an issuance
 
-Một trình tự tham chiếu:
+A reference sequence:
 
-1. Client thiết lập kênh bảo mật và xác minh broker.
-2. Broker xác minh bằng chứng danh tính theo nguồn tin cậy.
-3. Broker chuẩn hóa yêu cầu và phân giải target/role từ danh mục được quản lý.
-4. Broker đánh giá quyền, điều kiện, thời hạn và phê duyệt nếu có.
-5. Broker đọc credential hoặc yêu cầu issuer tạo credential.
-6. Broker ghi trạng thái vòng đời đủ để quản lý lần cấp.
-7. Broker ghi sự kiện quyết định và kết quả, không ghi giá trị secret.
-8. Broker trả kết quả qua kênh đã bảo vệ.
-9. Client dùng credential để kết nối tới đúng đích.
-10. Các thành phần liên quan theo dõi renew, hết hạn, thu hồi và hoạt động tại đích.
+1. Client establishes a secure channel and verifies the broker.
+2. Broker verifies identity proof against configured trust sources.
+3. Broker normalizes the request and resolves target/role from the managed catalog.
+4. Broker evaluates permissions, conditions, lifetimes, and approvals if applicable.
+5. Broker reads the credential or requests the issuer to create one.
+6. Broker persists lifecycle state sufficient to manage the issuance.
+7. Broker logs the decision event and outcome without recording the secret value.
+8. Broker returns the result over the protected channel.
+9. Client uses the credential to connect to the right target.
+10. Relevant components track renewal, expiration, revocation, and target activity.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 issue(request, identity_proof):
@@ -299,187 +299,187 @@ issue(request, identity_proof):
     return confidential_response(result)
 ~~~
 
-Giả mã không mô tả một giao dịch nguyên tử xuyên broker, vault và đích. Đặc biệt, lỗi có thể xảy ra sau khi tài khoản đã được tạo nhưng trước khi broker trả kết quả.
+This pseudocode does not depict an atomic transaction across the broker, vault, and target. Specifically, failures can occur after an account has been created yet before the broker returns the result.
 
-### 9.1. Timeout không chứng minh chưa cấp credential
+### 9.1. A timeout does not prove no credential was issued
 
-Nếu issuer đã tạo credential rồi kết nối bị đứt, việc client gọi lại có thể tạo nhiều tài khoản mồ côi.
+If the issuer created a credential and the connection dropped, client retries can create multiple orphaned accounts.
 
-Nên có cơ chế nhận diện yêu cầu lặp lại và đối soát, phù hợp với khả năng issuer. Request ID phải được ràng buộc với danh tính và nội dung yêu cầu; không dùng một mã do client gửi như quyền đọc lại kết quả của người khác.
+There should be idempotency/duplicate detection and reconciliation suited to issuer capabilities. The request ID must be bound to identity and request content; do not treat a client-supplied ID as authorization to read back someone else's result.
 
-Không phải hệ thống nào cũng hỗ trợ trả lại cùng credential sau retry. Một thiết kế có thể cần thu hồi lần cấp chưa bàn giao rồi cấp mới. Điều quan trọng là không để kết quả không xác định bị coi như chắc chắn chưa xảy ra.
+Not every system supports returning the same credential on retry. A design may need to revoke an undelivered issuance and issue a new one. What matters is not treating an indeterminate outcome as definitely not having happened.
 
-### 9.2. Khi không lưu được bằng chứng
+### 9.2. When evidence cannot be stored
 
-Chính sách phải xác định yêu cầu audit là điều kiện gì của việc cấp. Có thể cần ghi bền vững tại chỗ trước khi chuyển tiếp, hoặc từ chối cấp mới khi không thể bảo đảm bằng chứng theo yêu cầu.
+Policy must define how audit requirements condition issuance. It may require durable local persistence before proceeding, or deny new issuances when required evidence cannot be guaranteed.
 
-Nếu credential đã được tạo trước khi lỗi audit xảy ra, cần theo dõi và thu hồi hoặc đối soát. Chỉ trả lỗi cho client chưa giải quyết đối tượng đã tồn tại tại đích.
+If a credential was already created before the audit failure occurred, track and revoke or reconcile it. Simply returning an error to the client does not resolve the object already existing on the target.
 
-## 10. Bảo vệ credential sau khi cấp
+## 10. Protecting credentials after issuance
 
-Khi mô hình trả credential cho workload được sử dụng, workload trở thành một phần của ranh giới bảo vệ secret.
+When returning credentials to workloads is used, the workload becomes part of the secret protection boundary.
 
-Các nguyên tắc thực hành:
+Practical principles:
 
-- Hạn chế thời gian và số nơi lưu credential.
-- Không ghi credential vào log, trace, crash report hoặc tham số dòng lệnh có thể bị quan sát.
-- Không dùng credential làm nhãn metric hay khóa cache có thể được xuất.
-- Giới hạn quyền truy cập tệp, socket hoặc vùng lưu tạm nếu cần dùng.
-- Xem xét bản sao lưu, dump bộ nhớ và công cụ chẩn đoán.
-- Chỉ gửi credential tới đích phù hợp và xác minh danh tính máy chủ.
+- Minimize credential storage duration and locations.
+- Do not log credentials in logs, traces, crash reports, or observable command-line arguments.
+- Do not use credentials as metric labels or exportable cache keys.
+- Restrict access permissions on files, sockets, or temporary storage if needed.
+- Account for backups, memory dumps, and diagnostic tools.
+- Send credentials only to intended targets and verify server identity.
 
-Biến môi trường, tệp được mount, agent và truyền qua bộ nhớ có các đặc điểm khác nhau; không có lựa chọn nào mặc nhiên loại bỏ rủi ro. Ví dụ, tệp có thể bị sao lưu ngoài ý muốn; biến môi trường có thể lọt vào dữ liệu chẩn đoán; bộ nhớ có thể bị đọc nếu tiến trình hoặc máy chủ bị xâm phạm.
+Environment variables, mounted files, agents, and in-memory passing have different characteristics; no single option inherently eliminates risk. For example, files can be backed up inadvertently; environment variables can leak into diagnostic data; memory can be read if the process or host is compromised.
 
-Xóa một tham chiếu trong ứng dụng không bảo đảm mọi bản sao secret đã được xóa vật lý, nhất là trong môi trường có runtime quản lý bộ nhớ. Thiết kế nên dựa vào giảm phơi lộ, quyền truy cập hẹp, thời hạn và khả năng thu hồi thay vì một cam kết xóa bộ nhớ không được kiểm chứng.
+Clearing a reference in an application does not guarantee all secret copies have been physically erased, especially in managed-memory runtimes. Designs should rely on minimizing exposure, narrow permissions, short lifetimes, and revocability rather than an unverified memory-wiping promise.
 
-## 11. Lease, TTL, renew và hiệu lực tại đích
+## 11. Lease, TTL, renewal, and target-side validity
 
-### 11.1. Tách các mốc thời gian
+### 11.1. Separate the time boundaries
 
-| Mốc | Ý nghĩa |
+| Boundary | Meaning |
 |---|---|
-| Thời hạn bằng chứng danh tính | Khoảng bằng chứng được chấp nhận để xác minh người yêu cầu |
-| Thời hạn credential | Khoảng credential được đích chấp nhận theo cơ chế tương ứng |
-| Lease tại broker | Bản ghi vòng đời mà broker dùng để theo dõi hoặc lên lịch xử lý |
-| Thời hạn grant hoặc role assignment | Khoảng quyền được gán cho chủ thể tại đích |
-| Thời gian tồn tại phiên | Khoảng phiên hoặc kết nối đang hoạt động tiếp tục tồn tại |
-| Thời hạn cache | Khoảng một bản sao dữ liệu được giữ và sử dụng theo chính sách |
+| Identity proof lifetime | Window during which proof is accepted to verify the requester |
+| Credential lifetime | Window during which the credential is accepted by the target per its mechanism |
+| Broker lease | Lifecycle record used by the broker to track or schedule handling |
+| Grant or role assignment lifetime | Window during which permissions are assigned to the principal on the target |
+| Session duration | Window during which an active session or connection continues |
+| Cache lifetime | Window during which a cached copy is retained and used per policy |
 
-Các mốc này có thể liên quan nhưng không tự bằng nhau. Lease hết hạn trong broker không tự chứng minh mật khẩu đã mất hiệu lực tại cơ sở dữ liệu.
+These boundaries may relate, yet they are not automatically equal. A broker lease expiring does not prove a password is invalidated in the database.
 
-Token có thời hạn được đích kiểm tra cũng không nhất thiết làm một phiên đã thiết lập kết thúc đúng thời điểm token hết hạn. Cần xác minh hành vi của giao thức và hệ thống đích.
+A time-bound token verified by a target also does not necessarily terminate an already-established session at the moment the token expires. Verify the behavior of the protocol and target system.
 
-### 11.2. Renew cần đánh giá lại điều kiện phù hợp
+### 11.2. Renewal must re-evaluate appropriate conditions
 
-Renew không nên trở thành cách duy trì quyền vô hạn sau một lần xác thực ban đầu.
+Renewal should not become a way to retain privileges indefinitely after one initial authentication.
 
-Thiết kế cần quy định:
+The design must specify:
 
-- Khi nào client cần lấy lại bằng chứng danh tính.
-- Có kiểm tra lại policy và trạng thái chủ thể không.
-- Giới hạn thời gian tồn tại tuyệt đối.
-- Điều kiện từ chối renew.
-- Cách workload xử lý khi renew thất bại.
+- When the client must obtain fresh identity proof.
+- Whether policy and subject status are re-checked.
+- Absolute maximum lifetime limits.
+- Conditions for denying renewal.
+- How the workload handles renewal failure.
 
-Client có thể chuẩn bị refresh trước hạn với độ lệch thời gian và cơ chế giảm đồng loạt yêu cầu. Không tự kéo dài credential đã hết hạn bằng một giá trị trong cache.
+Clients can prepare refresh ahead of expiry with jitter and stampede-reduction mechanisms. Do not extend an expired credential locally using a cached value.
 
-### 11.3. Kết nối dài hạn cần cơ chế riêng
+### 11.3. Long-lived connections require dedicated handling
 
-Một connection pool có thể giữ phiên lâu hơn thời gian cấp credential. Khi credential đổi, kết nối mới có thể dùng phiên bản mới trong khi kết nối cũ tiếp tục chạy.
+A connection pool may hold sessions longer than the credential issuance lifetime. When a credential changes, new connections may use the new version while old connections continue running.
 
-Cần quyết định cách tái xác thực, thay kết nối và giới hạn tuổi phiên. Nếu cần kết thúc phiên vì sự cố, phải có cơ chế thực thi tương ứng tại đích hoặc gateway.
+Decide how to re-authenticate, recycle connections, and bound session age. If sessions must be terminated due to an incident, an enforcement mechanism must exist on the target or gateway.
 
-## 12. Rotation và đồng bộ consumer
+## 12. Rotation and consumer synchronization
 
-### 12.1. Rotation của secret có sẵn
+### 12.1. Rotation of stored secrets
 
-Một luồng có thể gồm:
+A flow may include:
 
 ~~~text
-Xác định consumer
-  → chuẩn bị thay đổi
-  → đổi credential tại đích
-  → cập nhật phiên bản trong kho
-  → cập nhật hoặc refresh consumer
-  → kiểm tra xác thực mới
-  → xử lý credential và cấu hình cũ.
+Identify consumers
+  → prepare change
+  → change credential on target
+  → update version in store
+  → update or refresh consumers
+  → verify new authentication
+  → handle old credentials and configs.
 ~~~
 
-Trình tự cụ thể phụ thuộc đích. Có hệ thống hỗ trợ hai credential đồng thời để chuyển đổi; có hệ thống chỉ có một mật khẩu và cần cửa sổ phối hợp. Không giả định luôn có khoảng chồng lấn an toàn.
+The exact sequence depends on the target. Some systems support two concurrent credentials for transition; others have only one password and require a coordinated window. Do not assume a safe overlap window always exists.
 
-Broker phải biết nguồn nào là trạng thái có thẩm quyền và cách xử lý khi vault, đích và consumer lệch phiên bản.
+The broker must know which source is authoritative and how to handle version skew among the vault, target, and consumers.
 
-### 12.2. Credential động không loại bỏ mọi rotation
+### 12.2. Dynamic credentials do not eliminate all rotation
 
-Credential ngắn hạn có thể được thay bằng cách cấp mới thay vì cập nhật cùng một mật khẩu. Tuy nhiên, credential quản trị của connector, khóa ký hoặc trust anchor phía dưới vẫn có vòng đời riêng.
+Short-lived credentials can be replaced by issuing new ones instead of updating the same password. However, connector administrative credentials, signing keys, or underlying trust anchors still have their own lifecycles.
 
-Nếu broker dùng một tài khoản quản trị dài hạn để tạo tài khoản tạm thời, tài khoản đó vẫn phải được kiểm kê, giới hạn quyền và bảo vệ.
+If the broker uses a long-lived administrative account to create temporary accounts, that account must still be inventoried, least-privileged, and protected.
 
-### 12.3. Không xử lý sự cố bằng rollback thiếu đánh giá
+### 12.3. Do not handle incidents via unassessed rollback
 
-Nếu thay đổi thất bại do lỗi phối hợp, cần có phương án phục hồi theo trạng thái thực tế. Nếu credential cũ bị nghi lộ, đưa credential đó trở lại chỉ để khôi phục dịch vụ có thể tái tạo đường xâm nhập.
+If a change fails due to coordination errors, recovery must follow actual state. If the old credential is suspected compromised, restoring it merely to restore service can re-open an intrusion path.
 
-Phương án phục hồi nên có credential thay thế, phạm vi sử dụng và người chịu trách nhiệm. Bằng chứng cần cho biết credential nào được đích và consumer sử dụng sau xử lý.
+Recovery plans should specify replacement credentials, usage scope, and accountable owners. Evidence must show which credential the target and consumers use after remediation.
 
-## 13. Thu hồi và ứng phó sự cố
+## 13. Revocation and incident response
 
-Khi một workload bị xâm phạm, chỉ chặn workload xin credential mới thường chưa đủ.
+When a workload is compromised, merely blocking it from requesting new credentials is usually insufficient.
 
-| Lớp cần xử lý | Ví dụ hành động | Giới hạn cần kiểm tra |
+| Layer to address | Example action | Limitation to verify |
 |---|---|---|
-| Danh tính nguồn | Vô hiệu hóa chủ thể, chứng thư hoặc quyền lấy token | Bằng chứng đã phát hành có thể vẫn còn hiệu lực |
-| Chính sách broker | Chặn cấp mới và renew | Credential đã được trả có thể tiếp tục dùng |
-| Credential tại đích | Vô hiệu hóa tài khoản, đổi secret hoặc thu hồi token khi được hỗ trợ | Có cơ chế chỉ hết hiệu lực khi tới hạn |
-| Grant và quyền | Gỡ quyền tạm hoặc role assignment | Quyền gián tiếp và bản sao gán quyền cần được xem xét |
-| Phiên đang mở | Kết thúc phiên hoặc kết nối liên quan | Đòi hỏi khả năng thực thi tại đích/gateway |
-| Dấu vết duy trì truy cập | Kiểm tra khóa mới, user mới, job hoặc policy bị sửa | Thu hồi credential ban đầu không tự xóa mọi thay đổi |
+| Source identity | Disable principal, certificate, or token issuance rights | Previously issued proofs may remain valid |
+| Broker policy | Block new issuance and renewal | Already-returned credentials may remain usable |
+| Target credential | Disable account, change secret, or revoke tokens where supported | Some mechanisms expire only at scheduled end |
+| Grants and permissions | Remove temporary grants or role assignments | Indirect rights and copied assignments must be checked |
+| Active sessions | Terminate related sessions or connections | Requires enforcement capability at target/gateway |
+| Persistence trails | Check for new keys, new users, jobs, or modified policies | Revoking the initial credential does not undo changes made |
 
-Khả năng thu hồi token phụ thuộc thiết kế. Với credential được kiểm tra độc lập tại đích mà không tra cứu trạng thái thu hồi, việc đánh dấu revoked trong broker có thể chưa làm credential mất hiệu lực ngay.
+Token revocation capability depends on design. For credentials validated independently at the target without checking revocation state, marking them revoked in the broker may not immediately invalidate them.
 
-Quy trình ứng phó cần chỉ ra độ trễ dự kiến, bằng chứng xác nhận và biện pháp giảm ảnh hưởng trong khoảng chờ.
+Response procedures should indicate expected latency, confirmation evidence, and mitigations during the waiting window.
 
-Sự kiện cần liên kết gồm chủ thể yêu cầu, lần cấp, tài khoản tại đích, tài nguyên, thời điểm và các phiên liên quan. Nếu không có ánh xạ này, đội ứng phó có thể không biết phải thu hồi đối tượng nào.
+Correlatable events must include requester principal, issuance, target account, resource, timestamps, and related sessions. Without this mapping, responders may not know which objects to revoke.
 
-## 14. Tính sẵn sàng và hành vi khi lỗi
+## 14. Availability and failure behavior
 
-Broker có thể nằm trên đường khởi động workload và refresh credential. Vì vậy, thiết kế lỗi ảnh hưởng trực tiếp tới dịch vụ.
+The broker may sit on the workload startup and credential refresh path. Consequently, failure design directly affects services.
 
-### 14.1. Các phụ thuộc phải được nhìn thấy
+### 14.1. Dependencies must be visible
 
-Ngoài broker, cần xét vault, issuer, nguồn danh tính, dữ liệu chính sách, lưu trữ lease, thời gian hệ thống, phân giải tên và đường mạng.
+Beyond the broker, consider the vault, issuer, identity source, policy data, lease store, system time, name resolution, and network paths.
 
-Nhiều instance broker chưa đủ nếu tất cả cùng phụ thuộc một thành phần không có phương án phục hồi. Trạng thái lease cũng phải được quản lý để tránh mất tác vụ thu hồi khi một instance dừng.
+Multiple broker instances are insufficient if they all depend on a single component lacking recovery. Lease state must also be managed so revocation tasks are not lost if one instance stops.
 
-### 14.2. Phân biệt cấp mới với tiếp tục sử dụng
+### 14.2. Distinguish new issuance from continued usage
 
-Khi broker không hoạt động:
+When the broker is unavailable:
 
-- Workload có credential còn hiệu lực có thể tiếp tục trong phạm vi mà đích cho phép.
-- Workload cần credential mới có thể không khởi động hoặc không mở được kết nối mới.
-- Tác vụ thu hồi phụ thuộc broker có thể bị chậm nếu chưa có thành phần thực thi khác.
-- Gateway nằm trên đường phiên có thể ảnh hưởng cả kết nối đang hoạt động.
+- Workloads holding still-valid credentials can continue within target-permitted bounds.
+- Workloads needing new credentials may fail to start or fail to open new connections.
+- Broker-dependent revocation tasks may be delayed if no other enforcement component exists.
+- A gateway on the session path may affect active connections as well.
 
-Không mô tả chung “broker down thì mọi truy cập dừng” hoặc “không ảnh hưởng gì”. Kết quả phụ thuộc mô hình cung cấp và vòng đời credential.
+Do not generalize that "if the broker is down, all access stops" or "nothing is affected." Outcomes depend on the delivery model and credential lifecycle.
 
-### 14.3. Cache cần giới hạn rõ
+### 14.3. Caching requires explicit bounds
 
-Nếu dùng cache, phải nêu cache dữ liệu gì, ai được đọc, thời hạn và điều kiện làm mất hiệu lực.
+If caching is used, state what data is cached, who can read it, its lifetime, and invalidation conditions.
 
-Cache credential làm tăng nơi chứa secret. Cache chính sách có thể làm chậm thu hồi quyền. Cache khóa xác minh có yêu cầu về nguồn tin cậy và xử lý vòng đời khóa.
+Caching credentials increases places holding secrets. Caching policies can delay permission revocation. Caching verification keys carries trust-source and key-lifecycle requirements.
 
-Không dùng việc broker mất kết nối làm lý do tự động trả credential quản trị dự phòng cho mọi yêu cầu. Đường khẩn cấp cần được thiết kế, giới hạn và kiểm toán riêng.
+Do not use broker unavailability as a reason to automatically hand out fallback administrative credentials for every request. Emergency paths must be designed, scoped, and audited separately.
 
-### 14.4. Không xác minh được điều kiện thì không mặc định đạt
+### 14.4. Unverifiable conditions must not default to pass
 
-Nếu broker không xác minh được danh tính hoặc quyền cho một lần cấp mới, không nên chuyển kết quả unknown thành permit.
+If the broker cannot verify identity or permissions for a new issuance, do not turn an unknown outcome into permit.
 
-Đối với công việc đang chạy, cần có phương án theo mức rủi ro và khả năng vận hành, như dừng nhận việc mới, chuyển kết nối có kiểm soát hoặc kích hoạt quy trình khẩn cấp đã được quản trị.
+For running jobs, plan options based on risk and operational capability, such as halting new work intake, failing over in a controlled manner, or invoking a governed emergency procedure.
 
-Các lựa chọn phải được quyết định trước và kiểm tra trong diễn tập, thay vì được ứng biến bằng một cờ bỏ kiểm soát thường trực.
+Options must be decided beforehand and tested in drills, rather than improvised via a standing bypass flag.
 
-## 15. Bảo vệ chính broker và quyền quản trị
+## 15. Protecting the broker itself and administrative permissions
 
-Broker có thể tiếp cận nhiều hệ thống nhạy cảm nên cần được bảo vệ như một thành phần đặc quyền.
+Because the broker can access many sensitive systems, it must be protected as a privileged component.
 
-Các điểm thiết kế:
+Design points:
 
-1. Tách quyền sửa policy, quản lý connector, đọc secret và vận hành hạ tầng khi phù hợp.
-2. Giới hạn credential của connector tới đúng tài nguyên và hành động cần thiết.
-3. Hạn chế đường mạng ra tới vault, issuer và các đích đã quản lý.
-4. Bảo vệ cấu hình tin cậy, khóa và dữ liệu trạng thái.
-5. Kiểm soát thay đổi policy, lưu phiên bản và chủ thể phê duyệt.
-6. Giới hạn tốc độ, phát hiện yêu cầu bất thường và cô lập workload gây quá tải.
-7. Quản trị vòng đời tài khoản dùng để quản trị broker.
+1. Separate permissions for editing policies, managing connectors, reading secrets, and operating infrastructure where appropriate.
+2. Restrict connector credentials strictly to needed resources and actions.
+3. Restrict outbound network paths to the vault, issuers, and managed targets.
+4. Protect trust configuration, keys, and state data.
+5. Control policy changes, recording versions and approvers.
+6. Rate-limit, detect anomalous requests, and isolate overloaded workloads.
+7. Govern the lifecycle of accounts used to administer the broker.
 
-Thay đổi ánh xạ danh tính hoặc vai trò có thể cấp quyền gián tiếp dù không ai đọc secret. Vì vậy, audit chỉ ghi hoạt động lấy credential sẽ bỏ sót một nhóm hành động quản trị quan trọng.
+Changing an identity or role mapping can grant indirect privileges even if no one reads a secret. Therefore, auditing only credential-retrieval calls misses a critical class of administrative actions.
 
-Quyền tạo tài khoản tạm thời tại đích cũng cần được xem xét như quyền đặc quyền. Không gọi đó là “tài khoản kỹ thuật nội bộ” rồi bỏ khỏi phạm vi PAM.
+Permission to create temporary accounts on targets must also be treated as privileged. Do not label them "internal technical accounts" and exclude them from PAM scope.
 
-## 16. Audit, giám sát và bằng chứng kiểm toán
+## 16. Audit, monitoring, and audit evidence
 
-### 16.1. Ghi sự kiện đủ để liên kết
+### 16.1. Log events sufficient for correlation
 
-Một sự kiện cấp có thể chứa:
+An issuance event may contain:
 
 ~~~json
 {
@@ -497,128 +497,128 @@ Một sự kiện cấp có thể chứa:
 }
 ~~~
 
-Đây là metadata giả định. Sự kiện thực tế cần thêm thời điểm ghi nhận và các trường phù hợp với mô hình. Không chứa password, private key, access token hoặc toàn bộ header xác thực.
+This is hypothetical metadata. Actual events need an ingestion timestamp and model-appropriate fields. Do not include passwords, private keys, access tokens, or full authentication headers.
 
-Không dùng giá trị secret làm khóa tương quan. Dùng định danh lần cấp, phiên bản hoặc tham chiếu do hệ thống quản lý.
+Do not use secret values as correlation keys. Use system-managed issuance IDs, versions, or references.
 
-### 16.2. Chuỗi bằng chứng cần nhiều nguồn
+### 16.2. Evidence chains require multiple sources
 
 ~~~text
-Danh tính đã xác minh
-  → chính sách có hiệu lực
-  → quyết định cấp
-  → credential/tài khoản đã tạo hoặc được lấy
-  → xác thực tại đích
-  → hành động hoặc phiên tại đích
-  → renew, hết hạn hoặc thu hồi
-  → xác nhận trạng thái cuối.
+Verified identity
+  → effective policy
+  → issuance decision
+  → created or retrieved credential/account
+  → target authentication
+  → target action or session
+  → renewal, expiration, or revocation
+  → final state confirmation.
 ~~~
 
-Log broker chứng minh quyết định và hành động của broker trong phạm vi nó quan sát. Log đích hoặc gateway bổ sung bằng chứng sử dụng. Hai nguồn cần được liên kết theo thời gian và định danh, với giới hạn độ chính xác được hiểu rõ.
+Broker logs prove broker decisions and actions within its visibility. Target or gateway logs supply usage evidence. Both sources must be correlated by time and identifiers, with well-understood precision limits.
 
-Không gọi credential broker là công cụ giám sát toàn bộ phiên nếu nó chỉ tham gia lúc cấp secret.
+Do not call a credential broker a full session-monitoring tool if it only participates during secret issuance.
 
-### 16.3. Chỉ số có giá trị vận hành
+### 16.3. Operationally valuable metrics
 
-| Chỉ số | Câu hỏi hỗ trợ |
+| Metric | Question supported |
 |---|---|
-| Tỷ lệ cấp thành công và độ trễ theo loại đích | Broker hoặc phụ thuộc có đang gây nghẽn? |
-| Yêu cầu bị từ chối theo lý do | Có cấu hình sai, quyền thừa hoặc hành vi bất thường? |
-| Lease quá hạn nhưng chưa xác nhận thu hồi | Vòng đời tại đích có lệch sổ quản lý? |
-| Tài khoản động không có bản ghi cấp tương ứng | Có đối tượng mồ côi hoặc đường tạo ngoài broker? |
-| Độ trễ thu hồi tới hiệu lực tại đích | Phản ứng sự cố nhanh đến mức nào? |
-| Lỗi refresh và xác thực sau rotation | Consumer có đang sử dụng credential cũ? |
-| Thay đổi policy hoặc trust configuration | Có thay đổi làm mở rộng quyền truy cập? |
+| Issuance success rate and latency by target type | Is the broker or a dependency causing bottlenecks? |
+| Denied requests by reason | Is there misconfiguration, over-privilege, or anomalous behavior? |
+| Overdue leases without confirmed revocation | Is target lifecycle diverging from the management ledger? |
+| Dynamic accounts lacking a matching issuance record | Are there orphaned objects or out-of-band creation paths? |
+| Latency from revocation to target effect | How fast is incident response? |
+| Refresh and auth failures after rotation | Are consumers still using old credentials? |
+| Policy or trust configuration changes | Were there changes expanding access? |
 
-Cần giới hạn dữ liệu nhạy cảm trong nhãn metric và dữ liệu xuất. Một dashboard hữu ích không cần hiển thị giá trị credential.
+Limit sensitive data in metric labels and exported telemetry. A useful dashboard does not need to display credential values.
 
-## 17. Tình huống xuyên suốt: tác vụ đối soát thanh toán
+## 17. End-to-end scenario: payment reconciliation job
 
-### 17.1. Hiện trạng
+### 17.1. Current state
 
-Tác vụ đối soát chạy ở production, dùng một tài khoản chia sẻ với công cụ vận hành và có quyền ghi dữ liệu. Mật khẩu được đưa vào cấu hình triển khai; việc đổi mật khẩu phụ thuộc nhiều consumer.
+A reconciliation job runs in production, using an account shared with operational tooling that holds write permissions. The password is placed in deployment configuration; changing it affects multiple consumers.
 
-Mục tiêu của thiết kế mới:
+Goals of the new design:
 
-- Định danh riêng workload đối soát.
-- Chỉ cấp quyền đọc dữ liệu cần thiết.
-- Giảm thời gian credential có thể được sử dụng.
-- Có ánh xạ giữa lần chạy, lần cấp và tài khoản tại đích.
-- Có phương án thu hồi khi workload bị xâm phạm.
+- Assign a dedicated identity to the reconciliation workload.
+- Grant only necessary data read permissions.
+- Reduce the window during which credentials can be used.
+- Maintain mapping between runs, issuances, and target accounts.
+- Establish a revocation plan if the workload is compromised.
 
-### 17.2. Thiết kế đề xuất
+### 17.2. Proposed design
 
-Trong tình huống giả định, cơ sở dữ liệu hỗ trợ tạo tài khoản tạm và quản lý quyền theo vai trò. Broker dùng một connector có quyền tạo, gán đúng vai trò được phép và xử lý vòng đời các tài khoản thuộc phạm vi quản lý.
+In the hypothetical scenario, the database supports ephemeral account creation and role-based permissions. The broker uses a connector authorized to create accounts, assign only allowed roles, and manage the lifecycle of accounts within its managed scope.
 
-Workload trình bằng chứng từ nguồn danh tính production. Broker ánh xạ sang role đọc đối soát và cấp credential theo giới hạn thời gian của chính sách.
+The workload presents proof from the production identity source. The broker maps it to the reconciliation reader role and issues credentials within policy time limits.
 
-Credential được giữ trong môi trường chạy theo cơ chế đã chọn; không đưa lại vào tệp cấu hình triển khai. Các lần chạy cần thời gian dài hơn phải tuân thủ cơ chế renew hoặc lấy credential mới đã thiết kế.
+The credential is held in the runtime environment per the chosen mechanism; it is not placed back into deployment configuration files. Longer runs must follow the designed renewal or re-issuance mechanism.
 
-### 17.3. Những điều vẫn cần xác minh
+### 17.3. Items still requiring verification
 
-- Quyền reader có bao gồm quyền ghi qua chức năng hoặc đối tượng kế thừa không?
-- Connector có thể tạo tài khoản ngoài phạm vi dự kiến không?
-- Tài khoản tạm hết hạn tại đích bằng cơ chế nào?
-- Nếu broker dừng, ai tiếp tục thực hiện tác vụ thu hồi?
-- Phiên trong connection pool tồn tại bao lâu?
-- Đường truy cập bằng tài khoản chia sẻ cũ đã được xử lý chưa?
-- Một lần chạy có ánh xạ được tới sự kiện truy vấn ở đích không?
+- Does the reader role include write capability via inherited functions or objects?
+- Can the connector create accounts outside the intended scope?
+- By what mechanism do temporary accounts expire on the target?
+- If the broker stops, who continues executing revocation tasks?
+- How long do sessions stay alive in connection pools?
+- Have access paths using the old shared account been addressed?
+- Can a single run be mapped to query events on the target?
 
-Nếu cơ sở dữ liệu không hỗ trợ cấp động phù hợp, có thể chọn broker trả secret được quản lý cùng rotation có phối hợp. Khi đó phải giữ rõ giới hạn: credential có thể dài hạn hơn, việc quy trách nhiệm và thu hồi phụ thuộc mô hình khác.
+If the database does not support suitable dynamic issuance, you may choose to have the broker return a managed secret with coordinated rotation. In that case, clearly document the limitations: credentials may be longer-lived, and attribution and revocation follow a different model.
 
-### 17.4. Diễn biến sự cố
+### 17.4. Incident progression
 
-Giả sử phát hiện workload đối soát bị chiếm quyền sau một lần cấp.
+Suppose the reconciliation workload is discovered to be compromised after an issuance.
 
-Đội ứng phó cần cô lập workload, ngừng cấp mới/renew, tra các lần cấp liên quan, vô hiệu hóa credential hoặc principal tại đích theo khả năng, xử lý phiên còn mở và kiểm tra hành động đã thực hiện.
+Responders must isolate the workload, halt new issuance/renewal, trace related issuances, disable credentials or principals on the target as supported, handle open sessions, and inspect actions already taken.
 
-Nếu chỉ tắt quyền gọi broker, credential đã cấp có thể vẫn hoạt động. Nếu chỉ đổi một mật khẩu, các thay đổi mà kẻ tấn công đã tạo tại đích có thể vẫn tồn tại.
+Merely disabling broker calling rights may leave issued credentials active. Merely changing a password may leave changes made by the attacker on the target intact.
 
-Bằng chứng đóng sự cố phải thể hiện trạng thái thực tế của credential, quyền và phiên trong phạm vi xử lý, cùng những giới hạn chưa khắc phục.
+Incident closure evidence must reflect the actual state of credentials, permissions, and sessions within scope, along with any unresolved limitations.
 
-## 18. Các lỗi thiết kế thường gặp
+## 18. Common design mistakes
 
-| Lỗi | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Mọi workload dùng một API key đọc nhiều secret | Khó quy trách nhiệm, phạm vi ảnh hưởng lớn | Danh tính riêng và policy theo workload |
-| Token đọc được là được tin cậy | Có thể chấp nhận bằng chứng giả hoặc sai đối tượng nhận | Xác minh theo cấu hình tin cậy |
-| Role do client gửi được thực thi nguyên dạng | Client có thể mở rộng quyền | Ánh xạ sang role đã quản trị |
-| Tài khoản tại đích vẫn toàn quyền | Credential ngắn hạn vẫn có ảnh hưởng lớn | Giảm quyền hiệu lực tại đích |
-| Lease hết hạn được hiểu là tài khoản đã vô hiệu | Sai lệch giữa sổ quản lý và thực tế | Đối soát và xác minh thu hồi |
-| Đổi credential được hiểu là đóng mọi phiên | Phiên cũ tiếp tục hoạt động | Thiết kế quản lý phiên riêng |
-| Cache secret không có thời hạn rõ | Tăng bản sao và kéo dài phơi lộ | Giới hạn cache và xử lý mất hiệu lực |
-| Retry sau timeout luôn tạo mới | Tài khoản mồ côi, khó kiểm kê | Nhận diện yêu cầu lặp và đối soát |
-| Broker lỗi thì cấp secret quản trị dự phòng | Đường lỗi trở thành đường bỏ kiểm soát | Quy trình khẩn cấp có giới hạn |
-| Log toàn bộ request/response để dễ debug | Credential bị lộ qua quan sát vận hành | Lọc dữ liệu và ghi metadata |
-| Có broker nên bỏ log ở đích | Không thấy hành động sau xác thực | Liên kết audit broker và đích |
-| Bỏ qua credential của connector | Hình thành đặc quyền nền không được quản trị | Kiểm kê và quản lý vòng đời connector |
+| All workloads share one API key reading many secrets | Weak attribution, large blast radius | Dedicated identities and per-workload policies |
+| Any parseable token is trusted | Can accept forged proofs or wrong audiences | Verify against configured trust settings |
+| Client-supplied roles executed verbatim | Clients can escalate privileges | Map to pre-governed roles |
+| Target account remains full admin | Short-lived credentials still carry huge impact | Reduce effective target permissions |
+| Lease expiration assumed to mean disabled account | Divergence between ledger and reality | Reconcile and verify revocation |
+| Credential change assumed to close all sessions | Old sessions continue operating | Design dedicated session management |
+| Secret cache lacking clear TTL | Increases copies and extends exposure | Bound cache and handle invalidation |
+| Retries after timeout always create new objects | Orphaned accounts, hard to inventory | Detect duplicate requests and reconcile |
+| Returning fallback admin secrets when broker fails | Failure path becomes a control bypass | Scoped emergency procedures |
+| Logging full request/response for easy debugging | Credentials exposed via operational observability | Filter data and log metadata |
+| Dropping target logs because a broker exists | No visibility into post-auth actions | Correlate broker and target audits |
+| Ignoring connector credentials | Forms unmanaged background privilege | Inventory and manage connector lifecycles |
 
-## 19. Bài tập thiết kế
+## 19. Design exercise
 
-Một đội có ba workload đọc cùng một cơ sở dữ liệu. Cả ba dùng một secret trong vault, lấy qua broker bằng API key chung. Broker đặt lease 15 phút nhưng cơ sở dữ liệu không có thời hạn tương ứng. Connection pool có thể giữ kết nối nhiều giờ.
+A team has three workloads reading the same database. All three use a single secret in the vault, fetched through a broker using a shared API key. The broker sets a 15-minute lease, but the database has no corresponding expiration. Connection pools can hold connections for many hours.
 
-Hãy trả lời:
+Answer the following:
 
-1. Những phần nào đã được cải thiện so với nhúng mật khẩu trực tiếp?
-2. Những phần nào chưa tạo được danh tính và least privilege theo workload?
-3. Sau 15 phút, điều gì thực sự mất hiệu lực?
-4. Khi một workload bị xâm phạm, cần thu hồi những lớp nào?
-5. Cần thêm bằng chứng gì để biết workload nào đã thực hiện truy vấn?
-6. Có thể chọn thiết kế nào nếu đích hỗ trợ hoặc không hỗ trợ credential động?
+1. Which parts have improved compared to embedding passwords directly?
+2. Which parts fail to achieve per-workload identity and least privilege?
+3. After 15 minutes, what actually expires?
+4. When one workload is compromised, which layers must be revoked?
+5. What additional evidence is needed to know which workload ran a query?
+6. Which designs can be chosen depending on whether the target supports dynamic credentials?
 
-Gợi ý phân tích:
+Analysis hints:
 
-- Broker tập trung đường lấy secret và có thể tạo sự kiện truy xuất, nhưng API key chung làm suy yếu khả năng xác định chủ thể.
-- Nếu tài khoản dùng chung có quyền rộng, nhãn role ở broker chưa giảm quyền tại cơ sở dữ liệu.
-- Lease 15 phút chỉ có hiệu lực theo cơ chế đã triển khai; nó không tự thay mật khẩu hoặc đóng kết nối.
-- Cần xem xét danh tính gọi broker, secret tại đích, quyền, phiên và đường truy cập ngoài broker.
-- Danh tính riêng cùng định danh lần cấp giúp liên kết; log đích và hành vi tài khoản chia sẻ quyết định giới hạn quy trách nhiệm.
-- Nếu không cấp động được, vẫn có thể phân tách tài khoản, thu hẹp quyền, quản lý rotation và đánh giá phương án gateway. Cần ghi rõ giới hạn của lựa chọn đó.
+- The broker centralizes secret retrieval and can emit retrieval events, but a shared API key undermines subject attribution.
+- If the shared account holds broad permissions, a role label in the broker has not reduced privileges in the database.
+- The 15-minute lease is valid only per the implemented mechanism; it does not automatically rotate the password or close connections.
+- Consider broker-calling identities, target secrets, permissions, sessions, and access paths bypassing the broker.
+- Dedicated identities with issuance IDs aid correlation; target logs and shared-account behavior determine attribution limits.
+- If dynamic issuance is unsupported, you can still separate accounts, narrow privileges, manage rotation, and evaluate a gateway option. Clearly document the limitations of that choice.
 
-## 20. Các điểm cần nắm
+## 20. Key points to remember
 
-Credential broker nối danh tính đã xác minh với chính sách cấp và sử dụng credential. Giá trị của nó nằm ở phạm vi quyền, quản lý vòng đời và bằng chứng, không chỉ ở việc chuyển secret qua một endpoint.
+A credential broker connects verified identities with credential issuance and usage policies. Its value lies in privilege scoping, lifecycle management, and evidence, not merely passing secrets through an endpoint.
 
-Một kiến trúc PAM có broker cần làm rõ credential nằm ở đâu, ai có thể sử dụng, thành phần nào thực thi hết hạn và thu hồi, cùng cách liên kết hoạt động tại đích. Credential ngắn hạn, lease, quyền tạm và phiên là những đối tượng liên quan nhưng cần được quản lý bằng cơ chế cụ thể.
+A PAM architecture with a broker must clarify where credentials reside, who can use them, which component enforces expiration and revocation, and how target activity is correlated. Short-lived credentials, leases, temporary grants, and sessions are related objects, yet each must be managed by concrete mechanisms.
 
-Khi đánh giá một thiết kế, hãy lần theo một yêu cầu từ danh tính ban đầu đến trạng thái cuối của tài khoản, credential, grant và phiên. Mỗi bước phải có chủ thể chịu trách nhiệm và bằng chứng phù hợp với điều hệ thống thực sự quan sát.
+When evaluating a design, trace a request from initial identity through to the final state of accounts, credentials, grants, and sessions. Every step must have an accountable owner and evidence matching what the system actually observes.

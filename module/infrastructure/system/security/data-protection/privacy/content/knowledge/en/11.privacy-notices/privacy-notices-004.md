@@ -1,418 +1,418 @@
-# Bên nhận dữ liệu và hoạt động chia sẻ
+# Data Recipients and Sharing Activities
 
-> **Chương:** Thông báo quyền riêng tư  
-> **Mô-đun:** SECURITY_DATA_PROTECTION_PRIVACY  
-> **Trọng tâm:** Nhận diện những bên có thể tiếp nhận dữ liệu cá nhân, mô tả rõ dữ liệu được chia sẻ cho ai, với mục đích gì và trong điều kiện nào; biến thông tin trong thông báo quyền riêng tư thành những luồng chia sẻ, hợp đồng và kiểm soát kỹ thuật có thể kiểm chứng.
+> **Chapter:** Privacy Notices  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY  
+> **Focus:** Identify parties that may receive personal data, clearly describe to whom data is shared, for what purposes, and under what conditions; translate privacy notice disclosures into verifiable sharing flows, contracts, and technical controls.
 
-Khi đặt một đơn hàng, khách hàng cung cấp tên, số điện thoại, địa chỉ và thông tin giao dịch cho cửa hàng. Cửa hàng có thể dùng đơn vị vận chuyển, nền tảng thanh toán, nhà cung cấp hạ tầng và dịch vụ gửi email. Ngoài ra, trang web có thể tích hợp công cụ phân tích hoặc SDK quảng cáo tự động gửi sự kiện cho một công ty khác. Câu hỏi của khách hàng rất cụ thể: **Dữ liệu của tôi được đưa cho những ai và họ có thể làm gì với dữ liệu đó?**
+When placing an order, a customer provides a name, phone number, address, and transaction details to a store. The store may use a shipping carrier, payment platform, infrastructure provider, and email delivery service. Additionally, the website may embed analytics tools or advertising SDKs that automatically send events to another company. The customer’s question is very specific: **Who receives my data and what can they do with it?**
 
-Nếu thông báo chỉ viết “Chúng tôi có thể chia sẻ thông tin với những đối tác đáng tin cậy để cải thiện dịch vụ”, người đọc khó biết bên nhận nào cần thiết để giao đơn, bên nào phân tích hành vi, liệu có chuyển tiếp cho nhà thầu phụ và điều gì xảy ra nếu khách từ chối một mục đích tùy chọn. Ngược lại, một thông báo dài liệt kê mọi công nghệ nhưng không giải thích **mục đích, nhóm dữ liệu và vai trò** cũng chưa chắc minh bạch.
+If a notice merely says “We may share information with trusted partners to improve our services,” readers cannot tell which recipient is needed to deliver the order, which analyzes behavior, whether data is passed onward to subcontractors, or what happens if the customer declines an optional purpose. Conversely, a long notice listing every technology without explaining **purposes, data categories, and roles** is not necessarily transparent either.
 
-Trong mô-đun **SECURITY_DATA_PROTECTION_PRIVACY**, bài học này liên kết việc mô tả bên nhận và chia sẻ dữ liệu với **xác định mục đích, tối thiểu hóa thu thập và chia sẻ, Privacy by Design, lựa chọn và quyền của chủ thể dữ liệu, quản lý nhà cung cấp, lưu giữ, xóa và đánh giá tác động quyền riêng tư**.
+Within the **SECURITY_DATA_PROTECTION_PRIVACY** module, this lesson connects recipient and sharing disclosures with **purpose specification, collection and sharing minimization, Privacy by Design, data subject choices and rights, vendor management, retention, deletion, and privacy impact assessments**.
 
-> **Giới hạn pháp lý:** Thuật ngữ “bên nhận”, “bên kiểm soát”, “bên xử lý” và “bên thứ ba”, cũng như nội dung thông báo bắt buộc, quyền được biết bên nhận và điều kiện chuyển dữ liệu có thể khác nhau theo hệ thống pháp luật. Bài dùng một số thuật ngữ quen thuộc trong các khung bảo vệ dữ liệu, trong đó có GDPR, để hướng dẫn tư duy. **Không mặc định GDPR áp dụng tại Việt Nam hoặc một mẫu thông báo có thể đáp ứng mọi quốc gia.** Khi triển khai, cần đối chiếu pháp luật áp dụng, hoạt động thực tế, chính sách tổ chức và đánh giá của đầu mối pháp lý/quyền riêng tư.
+> **Legal Scope Note:** Terms such as “recipient,” “controller,” “processor,” and “third party,” as well as mandatory notice content, rights to know recipients, and data transfer conditions, can vary across legal systems. This lesson uses familiar terminology from data protection frameworks, including GDPR, to guide thinking. **Do not assume GDPR applies in Vietnam or that one notice template satisfies every country.** In practice, check applicable laws, actual operations, organizational policies, and legal/privacy counsel assessments.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **bên nhận dữ liệu**, **bên xử lý theo chỉ dẫn**, **bên kiểm soát độc lập**, **bên cùng kiểm soát** và **nhà thầu phụ** theo hoạt động cụ thể.
-2. Nhận diện hoạt động **chia sẻ, cung cấp quyền truy cập, chuyển tiếp, công khai hoặc để lộ dữ liệu cho bên khác**, kể cả qua API, SDK, SaaS, tệp xuất và quy trình thủ công.
-3. Lập được ma trận **loại dữ liệu – nguồn – mục đích – bên nhận – cơ sở/điều kiện xử lý – vị trí – thời hạn lưu – quyền**.
-4. Soạn được đoạn thông báo dễ hiểu về **nhóm bên nhận và từng mục đích chia sẻ**, tránh mô tả quá rộng hoặc gây hiểu nhầm.
-5. Xác định thời điểm cần thông báo, rà soát hoặc cập nhật khi thêm nhà cung cấp, mục đích, loại dữ liệu hay luồng chuyển dữ liệu.
-6. Thiết kế kiểm soát kỹ thuật và quy trình để dữ liệu **chỉ đến đúng bên nhận được phép và chỉ gồm trường cần thiết**.
-7. Sử dụng bản đồ bên nhận để hỗ trợ yêu cầu của chủ thể dữ liệu, xóa dữ liệu, đánh giá tác động và ứng phó sự cố chia sẻ sai.
+1. Distinguish **data recipients**, **processors acting under instructions**, **independent controllers**, **joint controllers**, and **subprocessors** for a specific activity.
+2. Recognize activities involving **sharing, granting access, forwarding, publishing, or exposing data to other parties**, including via APIs, SDKs, SaaS, exports, and manual workflows.
+3. Build a **data category – source – purpose – recipient – processing basis/conditions – location – retention – rights** matrix.
+4. Draft understandable notice sections on **recipient categories and each sharing purpose**, avoiding overly broad or misleading wording.
+5. Determine when to notify, review, or update disclosures upon adding vendors, purposes, data categories, or transfer flows.
+6. Design technical and procedural controls so data **reaches only authorized recipients and includes only necessary fields**.
+7. Use a recipient map to support data subject rights requests, data deletion, impact assessments, and misdirected-sharing incident response.
 
-## 2. Hiểu đúng “bên nhận dữ liệu”
+## 2. Understanding “Data Recipient” Correctly
 
-### 2.1. Bên nhận là ai?
+### 2.1. Who Is a Recipient?
 
-Theo nghĩa thực hành, **bên nhận dữ liệu (data recipient)** là cá nhân, tổ chức, hệ thống hoặc đơn vị được cung cấp dữ liệu cá nhân hoặc có khả năng truy cập dữ liệu trong một hoạt động cụ thể. Bên nhận có thể:
+In practical terms, a **data recipient** is an individual, organization, system, or unit to which personal data is disclosed or that has the ability to access data in a specific activity. A recipient may:
 
-- Được gửi dữ liệu trực tiếp qua API hoặc tệp.
-- Nhận quyền truy cập vào một hệ thống hoặc dashboard.
-- Nhận một sự kiện qua hàng đợi, webhook hoặc SDK.
-- Truy cập dữ liệu khi cung cấp dịch vụ hạ tầng, hỗ trợ kỹ thuật hoặc vận hành.
-- Nhận thông tin do người dùng hoặc tổ chức chủ động công khai.
+- Be sent data directly via an API or file.
+- Receive access to a system or dashboard.
+- Receive an event via a queue, webhook, or SDK.
+- Access data while providing infrastructure, technical support, or operational services.
+- Receive information actively made public by users or the organization.
 
-Trong pháp luật cụ thể, định nghĩa “recipient” có thể bao gồm cả các bên với vai trò khác nhau và có ngoại lệ nhất định. Vì vậy, **không đồng nhất “bên nhận” với “bên thứ ba” hoặc “bên xử lý”**.
+Under specific laws, the definition of “recipient” may encompass parties with varying roles and include certain exceptions. Therefore, **do not equate “recipient” with “third party” or “processor.”**
 
-### 2.2. Phân biệt các vai trò thường gặp
+### 2.2. Distinguishing Common Roles
 
-| Vai trò | Tiêu chí xem xét | Ví dụ để phân tích | Lưu ý |
+| Role | Criteria to Examine | Analysis Example | Notes |
 | --- | --- | --- | --- |
-| **Bên kiểm soát dữ liệu (controller)** | Quyết định mục đích và phương tiện thiết yếu của hoạt động xử lý theo khung luật liên quan | Cửa hàng quyết định thu thông tin để bán và giao sản phẩm | Vai trò gắn với hoạt động, không chỉ tên tổ chức |
-| **Bên xử lý (processor)** | Xử lý dữ liệu thay mặt và theo chỉ dẫn phù hợp của controller | Nhà cung cấp vận hành một hệ thống lưu trữ theo chỉ dẫn | Cần kiểm tra hành vi thực tế và phạm vi dịch vụ |
-| **Bên kiểm soát độc lập** | Tự quyết định mục đích/phương tiện thiết yếu cho hoạt động của mình | Một đối tác dùng dữ liệu cho mục đích riêng theo điều kiện hợp lệ | Có thể có nghĩa vụ minh bạch, quyền và căn cứ riêng |
-| **Các bên cùng kiểm soát (joint controllers)** | Cùng quyết định mục đích và phương tiện thiết yếu của một hoạt động | Hai tổ chức cùng xác định mục đích chương trình và cách xử lý dữ liệu | Không suy chỉ từ việc hai bên hợp tác |
-| **Nhà xử lý phụ (subprocessor)** | Thực hiện một phần xử lý theo chuỗi chỉ dẫn thông qua processor | Đơn vị hạ tầng được processor sử dụng để lưu dữ liệu | Phải kiểm tra điều kiện sử dụng và chuỗi nghĩa vụ |
-| **Bên nhận** | Được công bố/cung cấp dữ liệu hoặc có quyền truy cập trong hoạt động | Đơn vị giao hàng nhận trường cần giao; nền tảng phân tích nhận sự kiện | Đây là góc nhìn “ai nhận”; vai trò pháp lý cần xác định thêm |
+| **Data controller** | Determines the essential purposes and means of processing under the relevant legal framework | Store decides to collect info to sell and deliver products | Role attaches to an activity, not just an organization name |
+| **Data processor** | Processes data on behalf of and under appropriate instructions of the controller | Vendor operates a storage system under instructions | Must check actual behavior and service scope |
+| **Independent controller** | Independently determines essential purposes/means for its own activity | A partner uses data for its own purposes under valid conditions | May carry separate transparency, rights, and legal basis duties |
+| **Joint controllers** | Together determine essential purposes and means of an activity | Two organizations jointly define a program’s purpose and data processing | Do not infer solely from two parties cooperating |
+| **Subprocessor** | Performs part of processing along the instruction chain through a processor | Infrastructure unit used by a processor to store data | Must verify usage conditions and chain of obligations |
+| **Recipient** | Disclosed/supplied data or given access in an activity | Carrier receives delivery fields; analytics platform receives events | This is the “who receives” lens; legal role needs further determination |
 
-Ví dụ, một đơn vị vận chuyển có thể thực hiện nhiều công đoạn theo các điều kiện khác nhau và có thể có những nghĩa vụ hoặc quyết định độc lập. Không nên tự động gắn nhãn “processor” cho **mọi đơn vị vận chuyển**, hoặc gọi **mọi nhà cung cấp cloud** là bên kiểm soát độc lập.
+For example, a shipping carrier may execute multiple stages under different conditions and may hold independent obligations or decisions. Do not automatically label **every carrier** a “processor,” nor call **every cloud provider** an independent controller.
 
-### 2.3. Nhân viên nội bộ có phải “bên nhận” không?
+### 2.3. Are Internal Employees “Recipients”?
 
-Một nhân viên được cấp quyền đọc hồ sơ khách hàng trong cùng tổ chức không nhất thiết là một “bên nhận” độc lập theo định nghĩa pháp luật đang xét. Tuy nhiên, quyền truy cập nội bộ vẫn phải được quản lý: **ai truy cập, vì sao, với phạm vi nào và có chuyển dữ liệu sang mục đích khác không**.
+An employee granted permission to read customer records within the same organization is not necessarily an independent “recipient” under the legal definition being examined. However, internal access must still be governed: **who accesses, why, to what scope, and whether data moves to a different purpose**.
 
-Thông báo quyền riêng tư có thể mô tả **nhóm bộ phận hoặc người được phép xử lý** khi cần cho tính minh bạch, nhưng không nên thay việc phân tích vai trò pháp lý bằng một danh sách mọi nhân viên. Phân biệt rõ **đối tượng cần được công bố theo luật** và **đối tượng cần được kiểm soát trong hệ thống**.
+A privacy notice may describe **authorized departments or personnel categories** when needed for transparency, yet should not replace legal role analysis with a list of every employee. Clearly distinguish **parties required to be disclosed by law** from **identities requiring access control in the system**.
 
-### 2.4. “Bên thứ ba”, “đối tác” và “nhà cung cấp” không đủ chính xác
+### 2.4. “Third Party,” “Partner,” and “Vendor” Are Not Precise Enough
 
-Các từ “đối tác” hoặc “nhà cung cấp” phản ánh quan hệ thương mại, không tự cho biết một tổ chức nhận dữ liệu cho mục đích nào. Hai đối tác cùng được gọi là “dịch vụ công nghệ” có thể rất khác nhau:
+Words like “partner” or “vendor” reflect commercial relationships, without telling whether an organization receives data for which purpose. Two partners both called “technology services” can differ vastly:
 
-- Một bên gửi email xác nhận đơn theo chỉ dẫn.
-- Một bên phân tích hành vi người dùng và dùng dữ liệu để cung cấp báo cáo.
-- Một bên quảng cáo có thể kết hợp các tín hiệu theo các điều kiện riêng.
+- One sends order confirmation emails under instructions.
+- One analyzes user behavior and uses data to deliver reports.
+- One advertising party may combine signals under its own conditions.
 
-Mô tả thông báo cần giúp người liên quan **phân biệt bản chất xử lý và phạm vi bên nhận**, không giấu các mục đích khác nhau dưới cùng một danh xưng rộng.
+Notice descriptions must help affected individuals **distinguish processing nature and recipient scope**, without hiding disparate purposes under one broad label.
 
-## 3. Chia sẻ dữ liệu không chỉ là gửi tệp
+## 3. Data Sharing Is Not Only Sending Files
 
-### 3.1. Những hình thức chia sẻ thường gặp
+### 3.1. Common Sharing Mechanisms
 
-| Hình thức | Ví dụ | Điểm cần kiểm tra |
+| Mechanism | Examples | Points to Verify |
 | --- | --- | --- |
-| **API hoặc webhook** | Gửi thông tin giao hàng, nhận cập nhật trạng thái | Endpoint, bên sở hữu, danh sách trường, xác thực, log và mục đích |
-| **SDK/tracker** | App gửi sự kiện sử dụng cho nền tảng phân tích hoặc quảng cáo | Payload thực tế, metadata tự thu, thời điểm tải SDK, lựa chọn người dùng |
-| **SaaS/cloud** | CRM, hỗ trợ khách hàng, lưu trữ, xử lý thanh toán | Vai trò, quyền truy cập, vị trí xử lý, nhà xử lý phụ và điều kiện dùng tiếp |
-| **Hàng đợi và sự kiện** | Event bus phát sự kiện cho nhiều consumer | Ai được subscribe, dữ liệu ở message, thời hạn giữ và replay |
-| **Tệp xuất/batch** | CSV gửi cho nhà cung cấp dịch vụ hoặc phòng ban | Nguồn, danh sách người nhận, trường thừa, thời hạn xóa tệp |
-| **Quyền truy cập trực tiếp** | Tài khoản đối tác xem dashboard hoặc kho dữ liệu | Quyền được cấp, mục đích, lịch sử truy cập và khả năng tải xuống |
-| **Email hoặc liên kết chia sẻ** | Nhân viên gửi danh sách khách cho nhà cung cấp | Đúng người nhận, quyền liên kết, mã hóa, tồn đọng bản sao |
-| **Công khai** | Người dùng bật hồ sơ công khai hoặc bảng thành tích | Phạm vi người xem, thời hạn, khả năng tìm kiếm và chia sẻ lại |
-| **Yêu cầu từ cơ quan có thẩm quyền** | Cung cấp hồ sơ theo một yêu cầu hợp lệ | Kiểm tra thẩm quyền, phạm vi, cơ sở và nghĩa vụ thông báo/ngoại lệ |
+| **API or webhook** | Sending shipping details, receiving status updates | Endpoint, owner, field list, authentication, logs, and purpose |
+| **SDK / tracker** | App sends usage events to analytics or ad platforms | Actual payload, auto-collected metadata, SDK load timing, user choices |
+| **SaaS / cloud** | CRM, customer support, hosting, payment processing | Role, access rights, processing location, subprocessors, and further-use terms |
+| **Queues and events** | Event bus broadcasting events to multiple consumers | Who subscribes, data in messages, retention period, and replay |
+| **Exports / batch** | CSV sent to service providers or departments | Source, recipient list, excess fields, file deletion deadline |
+| **Direct access** | Partner account viewing a dashboard or data warehouse | Granted permissions, purpose, access history, and download capability |
+| **Email or share links** | Staff emailing customer lists to a provider | Correct recipient, link permissions, encryption, lingering copies |
+| **Public disclosure** | User enables a public profile or leaderboard | Viewer scope, duration, search indexing, and resharing |
+| **Requests from authorities** | Providing records per a valid request | Verify authority, scope, basis, and notice obligations/exceptions |
 
-Một luồng có thể tồn tại mà **không có file xuất hoặc dữ liệu lưu lâu dài**. Ví dụ SDK truy cập thông tin thiết bị và gửi yêu cầu đến máy chủ bên ngoài vẫn là hoạt động cần kiểm kê.
+A flow can exist **without any exported file or long-term stored data**. For instance, an SDK accessing device information and sending requests to an external server is still an activity needing inventory.
 
-### 3.2. “Chỉ xem” vẫn là một dạng được tiếp cận dữ liệu
+### 3.2. “View-Only” Is Still Data Access
 
-Nếu nhà cung cấp được cấp quyền chỉ đọc vào dashboard khách hàng, cần xem quyền đó có cho phép họ nhìn, truy vấn, chụp, tải xuống hoặc kết hợp thông tin hay không. Không thể coi “không được gửi file” là “không có chia sẻ”.
+If a provider is granted read-only access to a customer dashboard, examine whether that access allows viewing, querying, screenshotting, downloading, or combining information. “No file was sent” cannot be treated as “no sharing occurred.”
 
-Ngược lại, việc một hệ thống có kết nối mạng đến nhà cung cấp không nhất thiết chứng minh mọi dữ liệu cá nhân đều đã được chia sẻ. Phải kiểm tra **thông tin thực sự truy cập hoặc truyền đi** và cả phạm vi có thể truy cập theo cấu hình.
+Conversely, the fact that a system has a network connection to a vendor does not prove all personal data was shared. Verify **what information is actually accessed or transmitted** as well as what is reachable by configuration.
 
-### 3.3. Chia sẻ cho mục đích ban đầu khác chia sẻ tiếp
+### 3.3. Sharing for the Initial Purpose Differs From Onward Sharing
 
-Ví dụ: cửa hàng chuyển địa chỉ cho đơn vị vận chuyển để giao một đơn. Đó là mục đích khác với:
+Example: a store passes an address to a shipping carrier to deliver one order. That purpose differs from:
 
-- Đơn vị vận chuyển dùng địa chỉ khách để tự tạo danh sách quảng cáo.
-- Một bên phân tích kết hợp địa chỉ với định danh từ nhiều dịch vụ.
-- Nhà cung cấp chuyển dữ liệu cho công ty khác để huấn luyện mô hình.
+- The carrier using customer addresses to build its own marketing list.
+- An analytics party combining addresses with identifiers across services.
+- A vendor passing data to another company to train models.
 
-Mỗi hoạt động sử dụng hoặc chuyển tiếp cần được xác định **mục đích, vai trò các bên và điều kiện xử lý** riêng. Không nên mặc định rằng quyền nhận để hoàn thành một công việc cũng cho phép mọi mục đích tiếp theo.
+Each onward use or transfer must have its own **purpose, party roles, and processing conditions** determined. Do not assume that receiving data to complete one job permits all subsequent purposes.
 
-## 4. Vì sao cần thông báo về bên nhận và chia sẻ?
+## 4. Why Notify About Recipients and Sharing?
 
-### 4.1. Người liên quan cần hiểu điều gì?
+### 4.1. What Do Affected Individuals Need to Understand?
 
-Thông tin minh bạch về bên nhận giúp cá nhân:
+Transparent information about recipients helps individuals:
 
-1. Biết **dữ liệu có rời khỏi tổ chức mà họ đang tương tác hay không**.
-2. Hiểu những bên nhận hoặc **nhóm bên nhận** liên quan đến từng mục đích.
-3. Đánh giá dữ liệu nào được gửi, liệu có quá mức cần thiết hay không.
-4. Hiểu điều kiện lựa chọn hoặc quyền liên quan đến hoạt động chia sẻ.
-5. Biết ai có thể cần phối hợp khi họ yêu cầu truy cập, chỉnh sửa, xóa hoặc hạn chế dữ liệu.
-6. Hiểu những yếu tố quan trọng của hoạt động chuyển dữ liệu sang khu vực xử lý khác khi luật yêu cầu.
+1. Know **whether data leaves the organization they are interacting with**.
+2. Understand which recipients or **recipient categories** relate to each purpose.
+3. Assess which data is sent and whether it is excessive.
+4. Understand choices or rights tied to the sharing activity.
+5. Know who may need to coordinate when they request access, correction, deletion, or restriction.
+6. Understand key elements of transfers to other processing regions when law requires.
 
-Thông báo là công cụ **giải thích sự thật về xử lý dữ liệu**, không phải một giấy phép rộng cho tổ chức tự do sử dụng hay bán dữ liệu chỉ vì đã viết một câu “có thể chia sẻ”.
+A notice is a tool to **explain the truth about data processing**, not a broad license allowing an organization to freely use or sell data just because it wrote “may share.”
 
-### 4.2. Ví dụ góc nhìn của người dùng
+### 4.2. User Perspective Example
 
-Nếu cửa hàng nói: “Chúng tôi chia sẻ tên, địa chỉ và số điện thoại cần thiết cho đơn vị vận chuyển để giao hàng”, người dùng có thể liên hệ điều đó với đơn hàng đã đặt.
+If a store says: “We share necessary name, address, and phone number with the shipping carrier to deliver your order,” users can connect that to the order they placed.
 
-Nếu cửa hàng nói: “Chúng tôi cũng gửi sự kiện xem sản phẩm và định danh thiết bị cho nhà cung cấp quảng cáo nhằm cá nhân hóa thông điệp, theo điều kiện xử lý và lựa chọn áp dụng”, người dùng thấy đây là **mục đích khác**.
+If the store says: “We also send product-view events and device identifiers to advertising providers to personalize messages, subject to applicable processing conditions and choices,” users see this is a **different purpose**.
 
-Sự khác biệt này quan trọng cả khi hai luồng dùng cùng một hạ tầng truyền dữ liệu và cùng được thực hiện qua một SDK hoặc API.
+This distinction matters even when both flows share the same data transport infrastructure and run through one SDK or API.
 
-### 4.3. Bên nhận có thể là nhóm hay phải nêu tên?
+### 4.3. Categories or Specific Recipient Names?
 
-Một số khung pháp luật cho phép trong những ngữ cảnh nhất định thông báo **bên nhận hoặc nhóm bên nhận**. Ví dụ, GDPR có các nghĩa vụ liên quan đến người nhận/nhóm người nhận trong thông tin cung cấp cho chủ thể dữ liệu; quyền truy cập cụ thể có thể đặt ra yêu cầu khác so với nội dung của thông báo ban đầu.
+Some legal frameworks permit disclosing **recipients or categories of recipients** in certain contexts. For example, GDPR includes obligations regarding recipients/categories of recipients in disclosures to data subjects; specific access rights may pose different requirements than the initial notice.
 
-Vì vậy:
+Therefore:
 
-- Không có một quy tắc chung rằng **chỉ ghi “đối tác” là đủ**.
-- Cũng không thể khẳng định **luôn phải công bố tên từng công ty trong mọi thông báo** ở mọi quốc gia.
-- Cần xem nội dung bắt buộc, mức cụ thể, quy trình yêu cầu quyền, ngoại lệ và khả năng thực hiện nghĩa vụ theo luật áp dụng.
+- There is no universal rule that **writing only “partners” suffices**.
+- Nor can one assert **individual company names must always be published in every notice** across every country.
+- Check mandatory content, specificity level, rights request workflows, exceptions, and ability to fulfill duties under applicable law.
 
-Ngay khi luật cho phép nhóm bên nhận, nhóm đó vẫn phải **đủ rõ để cá nhân hiểu chức năng và phạm vi tiếp cận**. Những nhóm như “đơn vị vận chuyển cho đơn hàng”, “nhà cung cấp gửi email giao dịch” hoặc “nhà cung cấp đo lường quảng cáo theo mục đích đã nêu” hữu ích hơn “các đối tác đáng tin cậy” không có giải thích.
+Even where law allows recipient categories, those categories must be **clear enough for individuals to understand function and access scope**. Labels such as “shipping carriers for orders,” “transactional email providers,” or “ad measurement providers for the stated purpose” are more useful than unexplained “trusted partners.”
 
-## 5. Những thành phần cần cân nhắc trong đoạn thông báo về chia sẻ
+## 5. Components to Consider in a Sharing Notice Section
 
-Một đoạn thông báo tốt nên gắn với các thông tin của hoạt động thật:
+A strong notice section should tie to facts of the actual activity:
 
-| Thành phần | Câu hỏi thiết kế | Ví dụ minh họa |
+| Component | Design Question | Illustrative Example |
 | --- | --- | --- |
-| **Mục đích** | Bên nhận dùng dữ liệu để hoàn thành công việc gì? | Giao đơn, xử lý thanh toán, gửi thông báo, phân tích quảng cáo |
-| **Bên nhận/nhóm bên nhận** | Ai được tiếp cận, dưới vai trò gì? | Đơn vị vận chuyển được chọn cho đơn hàng |
-| **Loại dữ liệu** | Những trường hoặc nhóm dữ liệu nào được chia sẻ? | Mã đơn, tên người nhận, địa chỉ, kênh liên hệ cần thiết |
-| **Điều kiện/cơ sở xử lý** | Hoạt động dựa trên căn cứ nào và có quyền lựa chọn nào? | Đánh giá theo dịch vụ, mục đích và luật áp dụng |
-| **Phạm vi sử dụng** | Bên nhận chỉ dùng cho việc được giao hay có mục đích riêng? | Chỉ để xử lý yêu cầu giao hàng trong phạm vi xác định |
-| **Chuyển tiếp** | Có nhà xử lý phụ hoặc bên tiếp nhận khác không? | Nhà cung cấp hạ tầng phục vụ dịch vụ của bên nhận |
-| **Nơi xử lý/chuyển quốc tế** | Có chuyển hoặc truy cập từ khu vực khác không? | Địa điểm/khu vực xử lý được xác minh |
-| **Lưu giữ và xóa** | Bên nhận giữ bao lâu; ai yêu cầu xóa? | Theo lịch được phê duyệt và nghĩa vụ liên quan |
-| **Quyền và liên hệ** | Cá nhân có thể tìm hiểu hoặc yêu cầu ở đâu? | Kênh yêu cầu quyền của chủ thể dữ liệu |
-| **Thời điểm thông báo** | Thông tin có được cung cấp đúng lúc theo luật? | Tại thu thập, trước chia sẻ mới khi cần, hoặc theo điều kiện luật định |
+| **Purpose** | What task does the recipient use the data to complete? | Deliver orders, process payments, send notices, ad analytics |
+| **Recipient / category** | Who gets access, and in what role? | Shipping carrier selected for the order |
+| **Data categories** | Which fields or data types are shared? | Order ID, recipient name, address, necessary contact channel |
+| **Conditions / basis** | On what ground does the activity rest, and what choices exist? | Evaluated by service, purpose, and applicable law |
+| **Usage scope** | Does the recipient use it only for the assigned task or its own purposes? | Only to process the delivery request within defined scope |
+| **Onward transfers** | Are there subprocessors or other subsequent recipients? | Infrastructure providers supporting the recipient’s service |
+| **Processing location / international transfer** | Is data transferred to or accessed from another region? | Verified processing locations/regions |
+| **Retention and deletion** | How long does the recipient keep it; who requests deletion? | Per approved schedule and related obligations |
+| **Rights and contact** | Where can individuals inquire or submit requests? | Data subject rights contact channel |
+| **Timing of notice** | Is info provided timely under law? | At collection, prior to new sharing when needed, or per statutory terms |
 
-Không phải mọi thông tin đều bắt buộc phải nằm trong **cùng một câu hoặc cùng một màn hình**. Có thể sử dụng bố cục nhiều lớp, liên kết chi tiết hoặc bảng nhóm bên nhận, miễn không giấu nội dung quan trọng và đáp ứng các yêu cầu bắt buộc có liên quan.
+Not all information must fit inside **one sentence or one screen**. Layered layouts, detail links, or recipient-category tables may be used, provided important content is not hidden and applicable mandatory requirements are met.
 
-### 5.1. Nói đúng “dữ liệu nào”
+### 5.1. Stating “Which Data” Accurately
 
-“Chia sẻ thông tin tài khoản” quá rộng nếu đối tác chỉ nhận tên người nhận và mã đơn. Ngược lại, “chỉ chia sẻ email” có thể sai nếu SDK đồng thời nhận IP, device ID, URL và các sự kiện hành vi.
+“Sharing account information” is too broad if a partner receives only recipient name and order ID. Conversely, “sharing email only” is false if an SDK simultaneously receives IP, device ID, URL, and behavioral events.
 
-Nên kiểm tra cả:
+Check all of:
 
-- Dữ liệu **do ứng dụng chủ động truyền** trong payload.
-- **Metadata** có thể phát sinh khi gửi request, như địa chỉ IP, thông tin thiết bị và thời điểm.
-- Dữ liệu **do nhà cung cấp tự thu** qua SDK, cookie hoặc truy cập trực tiếp.
-- Dữ liệu **dẫn xuất** được tạo từ việc kết hợp hoặc phân tích.
+- Data **actively sent by the app** in payloads.
+- **Metadata** generated when sending requests, such as IP address, device info, and timestamps.
+- Data **self-collected by the provider** via SDK, cookies, or direct access.
+- **Derived** data created from combining or analyzing.
 
-Không suy ra dữ liệu đã được ẩn danh chỉ vì bỏ tên hoặc chuyển định danh thành mã. Nếu có thể liên kết mã với cá nhân trong bối cảnh thực tế, việc xử lý vẫn có thể thuộc phạm vi bảo vệ dữ liệu cá nhân.
+Do not conclude data is anonymized merely because names were stripped or identifiers turned into codes. If codes can be linked back to an individual in real context, processing may still fall under personal data protection scope.
 
-### 5.2. Nói đúng “ai nhận”
+### 5.2. Stating “Who Receives” Accurately
 
-Một thông báo có thể dùng nhóm bên nhận, nhưng catalog nội bộ cần biết **đầu nhận thực tế**: tên dịch vụ, tổ chức, chức năng, phiên bản hợp đồng và hệ thống liên quan. Nếu người liên quan yêu cầu thông tin chi tiết mà pháp luật có quy định, tổ chức cần có khả năng truy vết để trả lời chính xác.
+A notice may use recipient categories, yet the internal catalog must know the **actual endpoints**: service name, organization, function, contract version, and related systems. If an affected person requests specifics provided for by law, the organization must be able to trace and answer accurately.
 
-Khi đổi nhà cung cấp, cần kiểm tra xem thông báo nhóm bên nhận hiện hành còn phản ánh đúng hoạt động hay không và liệu có phát sinh điều kiện cập nhật hay thông báo thêm.
+When changing a vendor, check whether the current recipient-category notice still accurately reflects operations and whether an update or supplemental notice requirement arises.
 
-### 5.3. Nói đúng “để làm gì”
+### 5.3. Stating “For What Purpose” Accurately
 
-Mục đích cần **cụ thể**. Chẳng hạn:
+Purposes must be **specific**. For example:
 
-- “Đơn vị giao hàng nhận thông tin liên hệ và địa chỉ để thực hiện giao đơn đã đặt.”
-- “Nhà cung cấp gửi email giao dịch nhận địa chỉ email và nội dung thông báo cần thiết để gửi xác nhận đơn.”
-- “Nền tảng phân tích nhận các sự kiện sử dụng được mô tả để đo hiệu quả của tính năng.”
+- “The delivery carrier receives contact information and address to deliver the placed order.”
+- “The transactional email provider receives the email address and required notification content to send order confirmations.”
+- “The analytics platform receives the described usage events to measure feature effectiveness.”
 
-Một câu như “Chúng tôi sử dụng thông tin để cung cấp và cải thiện mọi dịch vụ hiện tại hoặc tương lai” không tự giải thích mục đích của từng luồng chia sẻ và không tự làm hợp lệ việc sử dụng tiếp.
+A sentence like “We use information to provide and improve any current or future services” neither explains the purpose of each sharing flow nor validates further use.
 
-## 6. Lập bản đồ bên nhận từ các luồng dữ liệu thực tế
+## 6. Mapping Recipients From Real Data Flows
 
-Thông báo không nên chỉ được viết bởi một nhóm nội dung rồi bỏ qua kiến trúc kỹ thuật. Muốn diễn đạt đúng, phải **khám phá hệ thống và kiểm tra bên nhận có thật**.
+Notices should not be written solely by a content team bypassing technical architecture. To describe accurately, **discover systems and verify real recipients**.
 
-### 6.1. Sơ đồ mẫu cho hành trình đặt hàng
+### 6.1. Sample Diagram for an Order Journey
 
-~~~mermaid
+~~~~mermaid
 flowchart TD
-    A[Khách hàng cung cấp dữ liệu cho cửa hàng] --> B[Ứng dụng và API đơn hàng]
-    B --> C[(Kho đơn hàng)]
-    B --> D[Nhà cung cấp xử lý thanh toán]
-    C --> E[Thông tin tối thiểu cho đơn vị vận chuyển]
-    C --> F[Dịch vụ email giao dịch]
-    B -. Sự kiện đo lường theo điều kiện áp dụng .-> G[Nền tảng phân tích]
-    B -. Sự kiện quảng cáo nếu được phép .-> H[Nhà cung cấp quảng cáo]
-    C -. Sao lưu phục hồi .-> I[Hạ tầng lưu trữ và backup]
-    E --> J[Phản hồi trạng thái giao hàng]
+    A[Customer supplies data to store] --> B[Order app and API]
+    B --> C[(Order database)]
+    B --> D[Payment processing provider]
+    C --> E[Minimal info for shipping carrier]
+    C --> F[Transactional email service]
+    B -. Measurement events under applicable conditions .-> G[Analytics platform]
+    B -. Ad events if permitted .-> H[Advertising provider]
+    C -. Recovery backups .-> I[Storage and backup infrastructure]
+    E --> J[Delivery status feedback]
     J --> B
-~~~
+~~~~
 
-Các mũi tên **nét đứt** minh họa luồng có thể phát sinh theo mục đích/điều kiện riêng, không phải mặc định được phép hoạt động. Sơ đồ này cũng **không khẳng định** tất cả nền tảng thanh toán hoặc nhà cung cấp hạ tầng đều nhận cùng dữ liệu; phải xác minh payload, quyền truy cập và cấu hình thật.
+The **dashed** arrows illustrate flows that may occur under separate purposes/conditions, not flows permitted to run by default. Nor does this diagram **claim** all payment platforms or infrastructure providers receive identical data; verify actual payloads, permissions, and configs.
 
-### 6.2. Ma trận nguồn – dữ liệu – bên nhận – mục đích
+### 6.2. Source – Data – Recipient – Purpose Matrix
 
-| Nguồn gửi | Bên nhận/nhóm | Dữ liệu cần đối chiếu | Mục đích dự kiến | Kiểm tra minh bạch |
+| Source | Recipient / Category | Data to Verify | Intended Purpose | Transparency Checks |
 | --- | --- | --- | --- | --- |
-| Checkout | Hệ thống thanh toán | Mã giao dịch, số tiền, thông tin thanh toán theo tích hợp | Xử lý giao dịch | Bên nhận, vai trò, loại dữ liệu, điều kiện xử lý |
-| Order service | Đơn vị vận chuyển | Mã đơn, địa chỉ và liên hệ cần thiết | Giao hàng | Giới hạn trường, bên nhận thực tế, lưu/xóa |
-| Hệ thống thông báo | Nhà cung cấp email giao dịch | Email, trạng thái đơn phù hợp | Gửi xác nhận và cập nhật giao dịch | Tách email giao dịch khỏi tiếp thị |
-| Web/app | Công cụ đo hiệu năng | Sự kiện lỗi hoặc metadata theo thiết kế | Vận hành/đo lường | Kiểm tra SDK và dữ liệu thực tế, cơ sở tương ứng |
-| Web/app | Nền tảng quảng cáo | Định danh/sự kiện theo cơ chế được phê duyệt | Cá nhân hóa hoặc đo quảng cáo | Mục đích độc lập, lựa chọn và điều kiện chia sẻ |
-| CRM | Nhà cung cấp hỗ trợ | Thông tin cần giải quyết yêu cầu hỗ trợ | Xử lý yêu cầu khách hàng | Chỉ truy cập hồ sơ liên quan; giới hạn hỗ trợ |
-| Cơ sở dữ liệu | Hạ tầng backup | Bản sao dữ liệu được bảo vệ | Phục hồi và duy trì dịch vụ | Quyền, vị trí xử lý, lịch lưu, việc khôi phục |
+| Checkout | Payment system | Transaction ID, amount, payment info per integration | Process transaction | Recipient, role, data types, processing conditions |
+| Order service | Shipping carrier | Order ID, necessary address and contact | Delivery | Field minimization, actual recipient, retention/deletion |
+| Notification system | Transactional email provider | Email, relevant order status | Send confirmations and transaction updates | Separate transactional email from marketing |
+| Web/app | Performance measurement tool | Error events or metadata per design | Operations/measurement | Verify SDK and actual data, corresponding basis |
+| Web/app | Advertising platform | Identifiers/events per approved mechanism | Ad personalization or measurement | Independent purpose, choices, and sharing conditions |
+| CRM | Support provider | Info needed to resolve support ticket | Handle customer requests | Access only relevant records; limit support scope |
+| Database | Backup infrastructure | Protected data copies | Recovery and service continuity | Permissions, processing location, retention schedule, restoration |
 
-Sơ đồ và bảng phản ánh **các ví dụ cần khảo sát**, không phải hoạt động mặc nhiên của mọi cửa hàng. Những hàng chưa kiểm chứng phải ghi trạng thái **chưa xác minh**, không đưa vào thông báo như sự thật đã được xác nhận.
+The diagram and table reflect **examples to investigate**, not default behavior for every store. Unverified rows must be marked **unverified**, never put into a notice as confirmed fact.
 
-### 6.3. Những đích thường bị bỏ sót
+### 6.3. Destinations Often Overlooked
 
-- CDN, reverse proxy, WAF và hệ thống đo lỗi có thể nhận URL, IP, header hoặc một phần request.
-- SDK phân tích và quảng cáo có thể tự gửi thông tin thiết bị ngay lúc khởi tạo.
-- Kho log/trace có thể giữ payload hoặc token nếu chưa được cấu hình giảm dữ liệu.
-- Nhà cung cấp hỗ trợ có thể có quyền xem bản ghi qua tài khoản quản trị.
-- Hàng đợi, dead-letter queue, tác vụ xuất CSV và thư mục chia sẻ có thể lưu bản sao.
-- Đối tác có thể sử dụng **subprocessor** hoặc mở quyền truy cập vận hành từ khu vực khác.
-- Nhân viên có thể gửi báo cáo thủ công qua email ngoài luồng tích hợp chính.
+- CDNs, reverse proxies, WAFs, and error-monitoring systems may receive URLs, IPs, headers, or request fragments.
+- Analytics and advertising SDKs may automatically transmit device info immediately upon initialization.
+- Log/trace stores may retain payloads or tokens unless configured for data minimization.
+- Support providers may hold view permissions over records via admin accounts.
+- Queues, dead-letter queues, CSV export jobs, and shared folders may store copies.
+- Partners may use **subprocessors** or open operational access from other regions.
+- Staff may manually send reports via email outside the primary integration flow.
 
-Cần đối chiếu tài liệu thiết kế, cấu hình API/SDK, danh sách nhà cung cấp, hợp đồng, quyền IAM, lịch export, phỏng vấn người vận hành và **lưu lượng đã kiểm tra trong môi trường được phép**. Không lấy một lần quét không thấy kết nối làm bằng chứng tuyệt đối rằng không có chia sẻ.
+Cross-check design docs, API/SDK configs, vendor lists, contracts, IAM permissions, export schedules, operator interviews, and **inspected traffic in authorized environments**. Do not treat a single scan showing no connections as absolute proof that no sharing occurs.
 
-## 7. Mẫu thông báo: từ mơ hồ đến cụ thể
+## 7. Notice Samples: From Vague to Concrete
 
-### 7.1. Cách viết quá chung
+### 7.1. Overly Broad Wording
 
-> “Chúng tôi có thể chia sẻ dữ liệu cá nhân của bạn cho các đối tác kinh doanh, đơn vị liên quan và nhà cung cấp đáng tin cậy nhằm phục vụ hoạt động kinh doanh, cải thiện dịch vụ và những mục đích khác.”
+> “We may share your personal data with business partners, affiliates, and trusted providers for business operations, service improvement, and other purposes.”
 
-**Vấn đề:** Người đọc không biết nhóm bên nhận có chức năng gì, loại dữ liệu được chia sẻ, những mục đích nào độc lập, có công cụ quảng cáo hay không và làm sao thực hiện quyền liên quan.
+**Problems:** Readers cannot tell what functions the recipient groups perform, what data categories are shared, which purposes are independent, whether ad tools exist, or how to exercise related rights.
 
-### 7.2. Mẫu cấu trúc rõ hơn
+### 7.2. Clearer Structured Sample
 
-> **Chia sẻ thông tin khi thực hiện đơn hàng:** Khi bạn đặt hàng, chúng tôi cung cấp cho đơn vị giao hàng được chọn những thông tin cần để giao đơn, chẳng hạn mã tham chiếu, tên người nhận, địa chỉ giao và cách liên hệ phù hợp. Các nhà cung cấp hỗ trợ thanh toán và gửi thông báo giao dịch có thể nhận thông tin cần thiết cho từng dịch vụ.  
+> **Sharing information when fulfilling orders:** When you place an order, we provide the selected delivery carrier with information needed to deliver the order, such as reference code, recipient name, delivery address, and appropriate contact method. Providers supporting payment and transactional notifications may receive information necessary for each service.  
 >
-> **Công cụ phân tích và quảng cáo:** Nếu chúng tôi sử dụng những công cụ này, thông báo riêng sẽ mô tả mục đích, nhóm dữ liệu hoặc sự kiện, bên nhận hoặc nhóm bên nhận, các lựa chọn và điều kiện xử lý tương ứng. Những hoạt động đòi hỏi sự đồng ý trước sẽ không được kích hoạt trước khi có lựa chọn hợp lệ.  
+> **Analytics and advertising tools:** If we use these tools, a separate notice will describe purposes, data categories or events, recipients or recipient categories, choices, and corresponding processing conditions. Activities requiring prior consent will not be activated before a valid choice is made.  
 >
-> **Quyền của bạn:** Bạn có thể xem thông tin về hoạt động xử lý và gửi yêu cầu theo kênh được cung cấp trong thông báo quyền riêng tư. Phạm vi quyền, điều kiện và ngoại lệ phụ thuộc pháp luật áp dụng.
+> **Your rights:** You can view information about processing activities and submit requests via the channels provided in the privacy notice. Scope of rights, conditions, and exceptions depend on applicable law.
 
-Đây là **mẫu diễn đạt để học**, không phải chính sách đã được phê duyệt. Không nên dùng nguyên văn nếu tổ chức không thực sự có cơ chế chia sẻ, căn cứ, quyền hoặc kênh tương ứng. Ví dụ, nếu một nền tảng quảng cáo hoạt động ở chế độ khác sự đồng ý, phải trình bày đúng cơ sở/điều kiện xử lý thực tế thay vì mặc định tất cả đều dùng consent.
+This is a **learning wording sample**, not an approved policy. Do not use it verbatim if the organization lacks corresponding sharing mechanisms, bases, rights, or channels. For example, if an ad platform operates under a mode other than consent, present the actual processing basis/conditions rather than assuming all use consent.
 
-### 7.3. Bảng nhóm bên nhận trong thông báo
+### 7.3. Recipient Category Table in a Notice
 
-Một cách trình bày khác:
+Another presentation format:
 
-| Nhóm bên nhận | Mục đích chia sẻ | Nhóm dữ liệu | Ghi chú quyền riêng tư |
+| Recipient Category | Sharing Purpose | Data Categories | Privacy Notes |
 | --- | --- | --- | --- |
-| Đơn vị vận chuyển | Giao đơn theo lựa chọn của khách | Mã đơn, thông tin nhận hàng cần thiết | Chỉ khi phát sinh hoạt động giao |
-| Đơn vị thanh toán | Hoàn tất giao dịch | Thông tin giao dịch và thanh toán theo tích hợp | Mô tả vai trò và xử lý độc lập nếu có |
-| Nhà cung cấp hạ tầng | Lưu trữ, sao lưu, duy trì dịch vụ | Dữ liệu được xử lý trong hạ tầng theo phạm vi dịch vụ | Kiểm soát quyền truy cập và nhà xử lý phụ |
-| Dịch vụ hỗ trợ khách hàng | Giải quyết yêu cầu của khách | Hồ sơ cần thiết cho yêu cầu cụ thể | Giới hạn truy cập theo vụ việc |
-| Dịch vụ đo lường/phân tích | Đánh giá chỉ số hoặc hoạt động được mô tả | Sự kiện/metadata đã giảm theo mục đích | Kiểm tra nguồn thu thực tế và cơ sở xử lý |
-| Đối tác quảng cáo, nếu có | Phân phối/đo quảng cáo theo mục đích riêng | Dữ liệu và định danh được mô tả cụ thể | Cần đánh giá riêng điều kiện và lựa chọn áp dụng |
+| Shipping carriers | Deliver orders per customer selection | Order ID, necessary delivery info | Only when delivery activity occurs |
+| Payment providers | Complete transactions | Transaction and payment info per integration | Describe role and independent processing if any |
+| Infrastructure providers | Hosting, backup, service continuity | Data processed in infrastructure within service scope | Access controls and subprocessors |
+| Customer support services | Resolve customer inquiries | Records necessary for specific ticket | Case-scoped access limits |
+| Measurement/analytics services | Evaluate described metrics or activities | Minimized events/metadata per purpose | Check actual collection sources and processing basis |
+| Advertising partners, if any | Ad delivery/measurement for separate purpose | Specifically described data and identifiers | Requires separate evaluation of conditions and choices |
 
-Bảng nên **đi cùng** các phần khác của thông báo: mục đích, căn cứ, lưu giữ, quyền, chuyển dữ liệu và cách liên hệ. Không nên coi cột “nhóm dữ liệu” là đủ thay thế mọi yêu cầu thông tin khác của luật.
+The table should **accompany** other notice sections: purposes, bases, retention, rights, data transfers, and contact methods. Do not treat a “data categories” column as sufficient to replace all other statutory disclosures.
 
-## 8. Thời điểm và vị trí công bố thông tin
+## 8. Timing and Placement of Disclosures
 
-### 8.1. Thông báo tại điểm thu thập
+### 8.1. Point-of-Collection Notice
 
-Khi một cá nhân nhập địa chỉ để giao hàng, một mô tả ngắn ngay tại bước giao có thể giúp họ hiểu rằng thông tin sẽ được chuyển tới đơn vị vận chuyển. Chính sách chi tiết có thể bổ sung nhóm bên nhận và các thông tin phải công bố.
+When an individual enters a delivery address, a short note right at the shipping step helps them understand that details will be passed to the carrier. The detailed policy can supplement recipient categories and required disclosures.
 
-Đối với những hoạt động khác như quảng cáo, chia sẻ hành vi hoặc đưa dữ liệu tới nhà cung cấp bên ngoài, cần xem **thời điểm được yêu cầu cung cấp thông tin hoặc thu sự đồng ý/thiết lập lựa chọn** theo luật áp dụng.
+For other activities like advertising, behavioral sharing, or sending data to external providers, check the **timing required to provide info or obtain consent/establish choices** under applicable law.
 
-Thông báo sau khi luồng bắt đầu có thể không giải quyết được vấn đề nếu luật yêu cầu công bố hoặc đáp ứng điều kiện trước khi xử lý.
+Notifying after the flow has started may fail to resolve compliance issues if law requires disclosure or meeting conditions prior to processing.
 
-### 8.2. Dữ liệu được nhận gián tiếp
+### 8.2. Indirectly Received Data
 
-Không phải mọi tổ chức đều thu thông tin trực tiếp từ chủ thể dữ liệu. Ví dụ, đơn vị cung cấp dịch vụ có thể nhận hồ sơ từ đối tác, nhà tuyển dụng hoặc khách hàng doanh nghiệp. Cần xác định:
+Not every organization collects information directly from data subjects. For instance, a service provider may receive records from partners, employers, or enterprise clients. Determine:
 
-- Ai là bên kiểm soát đối với hoạt động nhận và sử dụng?
-- Nguồn dữ liệu từ đâu, và người liên quan đã được cung cấp những thông tin gì?
-- Ai chịu trách nhiệm thông báo bổ sung và khi nào?
-- Có quy định về ngoại lệ hoặc cách thực hiện nghĩa vụ khi dữ liệu đến từ bên khác không?
+- Who is the controller for receiving and using the data?
+- Where did the data come from, and what information have affected individuals already received?
+- Who is responsible for supplemental notice, and when?
+- Are there rules on exceptions or how obligations are fulfilled when data comes from another party?
 
-Không thể bỏ qua yêu cầu minh bạch chỉ với lời giải thích “dữ liệu do đối tác gửi”. Trách nhiệm và thời hạn thông báo **cần xét theo vai trò và luật áp dụng**, không suy từ cách dữ liệu đi vào hệ thống.
+Transparency requirements cannot be bypassed with the excuse “a partner sent the data.” Notice responsibility and deadlines **must be examined by role and applicable law**, not inferred from how data entered the system.
 
-### 8.3. Thông báo nhiều lớp
+### 8.3. Layered Notices
 
-Một luồng trình bày có thể gồm:
+A presentation flow may consist of:
 
-1. **Thông tin ngắn tại thời điểm liên quan:** “Địa chỉ này sẽ được cung cấp cho đơn vị giao đơn của bạn”.
-2. **Bảng nhóm bên nhận:** Mục đích, loại dữ liệu và chức năng bên nhận.
-3. **Chi tiết theo yêu cầu:** Thông tin bổ sung về nhà cung cấp, chuyển dữ liệu, thời hạn, quyền và liên hệ phù hợp.
+1. **Short info at the relevant moment:** “This address will be provided to the carrier delivering your order.”
+2. **Recipient-category table:** Purposes, data types, and recipient functions.
+3. **Details on demand:** Additional info on providers, data transfers, durations, rights, and proper contacts.
 
-Nhiều lớp giúp người dùng đọc được, nhưng **không nên biến thông tin quan trọng thành nội dung khó tìm**, không có liên kết hoạt động hoặc chỉ được hiển thị sau khi xử lý đã bắt đầu.
+Layering helps readability, yet **important information must not be made hard to find**, lack working links, or appear only after processing has begun.
 
-### 8.4. Ngôn ngữ phù hợp và khả năng tiếp cận
+### 8.4. Appropriate Language and Accessibility
 
-Thông báo cần sử dụng từ dễ hiểu với nhóm người dùng thực tế, bố cục và điều hướng nhất quán, văn bản có thể đọc bằng công nghệ hỗ trợ và lựa chọn được nêu rõ ở vị trí liên quan.
+Notices should use words understandable to real user groups, consistent layout and navigation, text readable by assistive technologies, and choices stated clearly in relevant places.
 
-Một bản chính sách dài, nhiều thuật ngữ pháp lý hoặc kỹ thuật không tự bảo đảm thông tin minh bạch. Hãy kiểm thử xem người dùng có thể trả lời: **“Ai nhận dữ liệu của tôi cho việc gì?”** sau khi xem giao diện hay không.
+A long policy packed with legal or technical jargon does not automatically guarantee transparency. Test whether users can answer: **“Who receives my data and for what?”** after viewing the interface.
 
-## 9. Chia sẻ dữ liệu nội bộ, liên công ty và công khai
+## 9. Internal, Intra-Group, and Public Sharing
 
-### 9.1. Giữa các bộ phận nội bộ
+### 9.1. Across Internal Departments
 
-Nhóm hỗ trợ có thể cần xem trạng thái đơn; nhóm vận chuyển cần địa chỉ; nhóm kế toán cần chứng từ giao dịch. Không có lý do mặc định để mọi bộ phận thấy toàn bộ hồ sơ cá nhân.
+Support teams may need order status; shipping teams need addresses; accounting needs transaction records. There is no default reason for every department to view full personal profiles.
 
-Về quản trị, cần xác định **mục đích truy cập theo vai trò, quyền phân cấp và giới hạn xuất dữ liệu**. Về thông báo, mức mô tả bộ phận và hoạt động phụ thuộc nghĩa vụ pháp lý và tính minh bạch trong bối cảnh, không nhất thiết liệt kê từng người dùng nội bộ.
+For governance, define **role-based access purposes, hierarchical permissions, and export limits**. For the notice, the level of detail on departments and activities depends on legal duties and contextual transparency, without necessarily listing every internal user.
 
-### 9.2. Giữa các công ty trong cùng tập đoàn
+### 9.2. Across Companies Within the Same Group
 
-“Cùng tập đoàn” không tự đồng nghĩa “cùng một controller” hoặc “không có chia sẻ”. Nếu nhiều pháp nhân tham gia, cần đánh giá vai trò, mục đích và điều kiện chuyển dữ liệu giữa họ.
+“Same corporate group” does not automatically mean “same controller” or “no sharing.” If multiple legal entities participate, assess roles, purposes, and transfer conditions among them.
 
-Ví dụ, công ty A xử lý đơn cho khách hàng của mình còn công ty B muốn dùng lịch sử mua để quảng cáo cho sản phẩm khác. Đây có thể là mục đích và bên nhận khác dù cùng nhóm sở hữu; phải được phân tích và thông tin phù hợp.
+For example, Company A processes orders for its customers while Company B wants to use purchase history to advertise different products. These may represent different purposes and recipients despite shared ownership; they must be analyzed and disclosed appropriately.
 
-### 9.3. Người dùng chủ động công khai dữ liệu
+### 9.3. User-Initiated Public Data
 
-Một mạng xã hội hoặc nền tảng học tập có thể cho người dùng đăng hồ sơ, bình luận hoặc kết quả công khai. Điều đó cần được mô tả:
+A social network or learning platform may allow users to post profiles, comments, or results publicly. That must be described:
 
-- Ai có thể xem: nhóm lớp, người có liên kết, toàn bộ Internet?
-- Dữ liệu có được lập chỉ mục tìm kiếm hoặc chia sẻ lại không?
-- Khi đổi từ công khai sang riêng tư, hệ thống thực thi ra sao?
-- Có thông tin về người khác được đưa vào nội dung mà không có cơ sở phù hợp không?
+- Who can view: class group, anyone with a link, the entire Internet?
+- Is data indexed by search engines or reshared?
+- When switching from public to private, how does the system enforce it?
+- Is information about other people included in content without an appropriate basis?
 
-**Người dùng tự đăng không đồng nghĩa tổ chức được phép làm dữ liệu công khai cho mọi mục đích khác**, và cũng không bảo đảm có thể xóa hoàn toàn mọi bản sao do người khác đã lưu. Cần minh bạch về giới hạn kỹ thuật và nghĩa vụ theo luật.
+**Users posting content themselves does not grant the organization permission to make data public for every other purpose**, nor does it guarantee all copies saved by others can be completely deleted. Be transparent about technical limits and statutory duties.
 
-## 10. Chia sẻ tiếp và chuỗi nhà cung cấp
+## 10. Onward Sharing and Provider Chains
 
-### 10.1. Vì sao cần nhìn xa hơn bên nhận trực tiếp?
+### 10.1. Why Look Beyond Direct Recipients?
 
-Ví dụ: cửa hàng sử dụng CRM A. CRM A dùng nhà cung cấp hạ tầng B và dịch vụ hỗ trợ C. Khi xử lý dữ liệu qua chuỗi đó, cần hiểu:
+Example: a store uses CRM A. CRM A uses infrastructure provider B and support service C. When data flows through that chain, understand:
 
-- Vai trò của từng tổ chức và quan hệ chỉ dẫn xử lý.
-- Bên nào có thể truy cập dữ liệu và vì mục đích gì.
-- Có quyền dùng dữ liệu cho mục đích riêng hay không.
-- Có ràng buộc về bảo mật, nhà xử lý phụ, thay đổi chuỗi nhà cung cấp, lưu giữ và xóa không.
-- Nơi dữ liệu được lưu hoặc truy cập quản trị.
+- Each organization’s role and processing-instruction relationship.
+- Which parties can access data and for what purposes.
+- Whether any party has rights to use data for its own purposes.
+- Whether bindings exist on security, subprocessors, provider-chain changes, retention, and deletion.
+- Where data is stored or accessed administratively.
 
-Không phải mọi nhà xử lý phụ đều phải được liệt kê tên trong mọi thông báo theo mọi luật, nhưng **tổ chức vẫn cần kiểm soát chuỗi xử lý** và cung cấp những thông tin phù hợp với nghĩa vụ áp dụng.
+Not every subprocessor must be named in every notice under every law, yet **the organization must still govern the processing chain** and provide information aligned with applicable obligations.
 
-### 10.2. Kiểm tra mục đích sử dụng riêng của bên nhận
+### 10.2. Checking Recipients’ Own Purposes
 
-Các câu hỏi quan trọng trước khi chia sẻ:
+Key questions before sharing:
 
-1. Bên nhận dùng dữ liệu **chỉ để thực hiện nhiệm vụ được giao** hay còn dùng để cải thiện dịch vụ riêng, huấn luyện mô hình, quảng cáo hoặc tạo dữ liệu tổng hợp?
-2. Những hoạt động riêng đó có dựa trên căn cứ pháp lý và thông báo phù hợp không?
-3. Các nhóm dữ liệu có thể được giảm, tách hoặc không gửi không?
-4. Tổ chức có thể biết và kiểm soát việc bên nhận chuyển tiếp cho người khác không?
-5. Có cơ chế thực hiện quyền, xử lý sự cố và xóa dữ liệu khi chấm dứt hợp tác không?
+1. Does the recipient use data **solely to perform the assigned task** or also to improve its own service, train models, advertise, or create aggregated data?
+2. Do those separate activities rest on appropriate legal bases and notices?
+3. Can data categories be minimized, separated, or omitted?
+4. Can the organization know and control whether the recipient transfers data onward to others?
+5. Are mechanisms in place for exercising rights, incident handling, and data deletion upon termination?
 
-Từ ngữ trong hợp đồng như “đối tác có thể sử dụng dữ liệu để nâng cao dịch vụ” **không tự làm mọi hoạt động sử dụng lại phù hợp**. Cần làm rõ hành vi thực tế và điều kiện pháp lý tương ứng.
+Contract clauses like “partner may use data to enhance services” **do not automatically make every reuse appropriate**. Clarify actual behavior and corresponding legal conditions.
 
-### 10.3. Đánh giá định kỳ nhà cung cấp
+### 10.3. Periodic Vendor Reviews
 
-Bản đồ bên nhận cần có owner, bản thông báo liên quan, contract, danh sách hệ thống, hình thức truy cập, phạm vi dữ liệu và thời điểm xác minh. Khi nhà cung cấp đổi kiến trúc hoặc thêm subprocessor, cần xem ảnh hưởng đến thông báo, quyền và biện pháp bảo vệ.
+A recipient map needs an owner, related notice section, contract, system list, access method, data scope, and verification timestamp. When a vendor changes architecture or adds a subprocessor, review impacts on notices, rights, and safeguards.
 
-Đừng chỉ cập nhật một danh sách “vendor approved” rồi giả định mọi kết nối đang gửi đúng dữ liệu. **Danh sách được phê duyệt và payload thực tế phải khớp nhau.**
+Do not merely update an “approved vendor” list and assume every connection sends only the right data. **The approved list and actual payloads must match.**
 
-## 11. Chuyển dữ liệu qua biên giới
+## 11. Cross-Border Data Transfers
 
-### 11.1. Địa điểm lưu dữ liệu không phải toàn bộ câu chuyện
+### 11.1. Storage Location Is Not the Whole Story
 
-Một dịch vụ có thể lưu dữ liệu ở một khu vực nhưng đội hỗ trợ tại nơi khác truy cập từ xa, có bản sao backup ở vùng khác hoặc sử dụng nhà xử lý phụ ở quốc gia thứ ba.
+A service may store data in one region yet have support teams elsewhere accessing remotely, backup copies in another region, or subprocessors in a third country.
 
-Khi rà soát, cần hỏi:
+When reviewing, ask:
 
-- Dữ liệu được lưu hoặc xử lý ở đâu?
-- Có truy cập quản trị, hỗ trợ kỹ thuật hoặc phân tích từ nơi khác không?
-- Có bản sao, log, queue hoặc backup sang vùng khác không?
-- Vai trò bên gửi và bên nhận, các điều kiện chuyển và cơ chế bảo vệ áp dụng là gì?
-- Những thông tin về chuyển quốc tế mà pháp luật yêu cầu có được thông báo đúng không?
+- Where is data stored or processed?
+- Is there remote administrative, technical support, or analytics access from elsewhere?
+- Are copies, logs, queues, or backups replicated to another region?
+- What are sender and recipient roles, transfer conditions, and applicable safeguards?
+- Is legally required international transfer information properly disclosed?
 
-### 11.2. Không đồng nhất “có chuyển” với “được phép chuyển”
+### 11.2. Do Not Equate “Transfers Occur” With “Transfers Are Permitted”
 
-Việc ghi trong thông báo “dữ liệu có thể được chuyển ra nước ngoài” **không tự hoàn thành mọi điều kiện pháp lý về chuyển dữ liệu**. Tùy luật có thể cần đánh giá, cơ chế bảo vệ, thủ tục hoặc nghĩa vụ khác. Ngược lại, không thể kết luận mọi hoạt động chuyển dữ liệu xuyên biên giới đều bị cấm.
+Writing in a notice “data may be transferred abroad” **does not automatically satisfy all legal conditions for data transfers**. Depending on law, assessments, safeguards, procedures, or other duties may be required. Conversely, one cannot conclude all cross-border transfers are prohibited.
 
-Thông báo phải phản ánh **đường đi thực tế**; việc đáp ứng điều kiện chuyển dữ liệu là một dòng công việc liên quan nhưng không được thay thế bằng một câu văn chung chung.
+Notices must reflect **actual data paths**; satisfying transfer conditions is a related workstream that cannot be replaced by a generic sentence.
 
-### 11.3. Cập nhật khi nơi xử lý thay đổi
+### 11.3. Updating When Processing Locations Change
 
-Chuyển nhà cung cấp, thêm vùng lưu trữ, thay đổi truy cập từ xa hoặc thay công cụ phân tích có thể tạo ra nghĩa vụ xem xét lại. Cần có bước kiểm tra vị trí và phạm vi xử lý trong quy trình quản lý thay đổi, trước khi hệ thống tự động gửi dữ liệu.
+Switching vendors, adding storage regions, changing remote access, or swapping analytics tools can trigger re-review obligations. Include a location and processing-scope check in change management before systems automatically transmit data.
 
-## 12. Giới hạn chia sẻ bằng Privacy by Design
+## 12. Limiting Sharing Through Privacy by Design
 
-Viết thông báo chính xác là cần thiết nhưng **không đủ**. Hệ thống phải thực thi đúng phạm vi chia sẻ đã xác định và được phép.
+Writing an accurate notice is necessary but **insufficient**. The system must enforce the defined, permitted sharing scope.
 
-### 12.1. Chia sẻ tối thiểu
+### 12.1. Minimal Sharing
 
-Trước mỗi API hoặc tệp export, hỏi:
+Before each API or export file, ask:
 
-1. Bên nhận có cần dữ liệu cá nhân ở mức định danh này không?
-2. Có thể chuyển **mã tham chiếu**, trạng thái hoặc dữ liệu tổng hợp thay cho hồ sơ đầy đủ không?
-3. Có thể giảm mức chi tiết địa chỉ, thời gian hoặc vị trí không?
-4. Bên nhận có cần truy cập liên tục hay chỉ trong khoảng thời gian thực hiện một tác vụ?
-5. Hệ thống có tự gửi trường mới khi schema nội bộ thay đổi không?
+1. Does the recipient need personal data at this level of identifiability?
+2. Can a **reference ID**, status, or aggregated data be passed instead of a full profile?
+3. Can granularity of address, time, or location be reduced?
+4. Does the recipient need continuous access or only for the duration of performing a task?
+5. Will the system automatically send new fields when internal schemas change?
 
-Ví dụ, với webhook cập nhật vận chuyển, hệ thống nội bộ có thể chỉ cần **mã sự kiện, mã tham chiếu đơn và trạng thái giao hàng**, không cần nhận lại toàn bộ hồ sơ người nhận.
+For instance, on a shipping update webhook, internal systems may only need **event ID, order reference, and delivery status**, without receiving the entire recipient profile back.
 
-### 12.2. Một số kiểm soát cụ thể
+### 12.2. Specific Controls
 
-| Biện pháp | Tác dụng | Cần kiểm thử |
+| Measure | Effect | Must Test |
 | --- | --- | --- |
-| **Allowlist trường** | Chỉ gửi dữ liệu đã phê duyệt cho từng mục đích/bên nhận | Thêm trường nội bộ không làm payload đối tác tự mở rộng |
-| **Phân quyền dịch vụ** | Giới hạn hệ thống được truy cập và tài nguyên cụ thể | Token/role của đối tác không đọc dữ liệu khách khác |
-| **Xác thực và bảo vệ kênh** | Ngăn truy cập trái phép, giả mạo hoặc sửa đổi khi truyền | TLS, kiểm tra chứng chỉ, xác thực endpoint, chống replay khi phù hợp |
-| **Kiểm soát SDK** | Hạn chế sự kiện và metadata tự động gửi | Request trước/sau lựa chọn, sau khi rút lại và sau cập nhật SDK |
-| **Giới hạn export** | Ngăn tải hoặc gửi danh sách khách lớn ngoài nhu cầu | Quyền, hạn mức, phê duyệt, nhãn và thời hạn liên kết |
-| **Ngăn dữ liệu trong log** | Giảm bản sao ngoài luồng chính | Không chứa token, nội dung nhạy cảm hoặc payload toàn phần |
-| **Retention theo bên nhận** | Không giữ quá mục đích hoặc nghĩa vụ | Log, cache, queue, backup, dữ liệu của nhà cung cấp |
-| **Audit và cảnh báo** | Phát hiện chia sẻ ngoài danh mục | Đích mới, tăng trường/số lượng, quyền mới |
+| **Field allowlist** | Sends only data approved per purpose/recipient | Adding internal fields does not silently expand partner payloads |
+| **Service authorization** | Limits accessible systems and specific resources | Partner tokens/roles cannot read other customers’ data |
+| **Auth and channel protection** | Prevents unauthorized access, spoofing, or tampering in transit | TLS, certificate validation, endpoint auth, replay protection where appropriate |
+| **SDK controls** | Limits automatically sent events and metadata | Requests before/after choice, after withdrawal, and after SDK updates |
+| **Export limits** | Prevents downloading or sending large customer lists beyond need | Permissions, quotas, approvals, labels, and link expiration |
+| **Preventing data in logs** | Reduces out-of-band copies | No tokens, sensitive content, or full payloads logged |
+| **Per-recipient retention** | Prevents holding data beyond purpose or duty | Logs, caches, queues, backups, vendor-held data |
+| **Audit and alerting** | Detects out-of-catalog sharing | New destinations, increased fields/volume, new permissions |
 
-### 12.3. Ví dụ TypeScript: không gửi cả hồ sơ khách
+### 12.3. TypeScript Example: Do Not Send the Entire Customer Profile
 
 ~~~ts
 type CustomerProfile = {
@@ -438,7 +438,7 @@ function prepareDeliveryDisclosure(
   if (!customer.phone || !customer.deliveryAddress) {
     return null;
   }
-  // Tạo đối tượng mới theo allowlist thay vì gửi trực tiếp CustomerProfile.
+  // Construct a new allowlisted object instead of sending CustomerProfile directly.
   return {
     orderReference,
     recipientPhone: customer.phone,
@@ -446,55 +446,55 @@ function prepareDeliveryDisclosure(
   };
 }
 
-// Chỉ gọi API của đối tác đã được phê duyệt, sau khi
-// kiểm tra đơn hàng, phương thức giao và điều kiện xử lý.
-// Không ghi payload thô vào log và không gắn thêm dữ liệu
-// quảng cáo hoặc lịch sử mua vào request.
+// Only call the approved partner API after verifying the order,
+// delivery method, and processing conditions.
+// Do not log raw payloads and do not attach advertising
+// or purchase history data to the request.
 ~~~
 
-Đây chỉ là ví dụ kỹ thuật về **tối thiểu hóa khi chia sẻ**, không phải bộ mã hoàn chỉnh hoặc kết luận ba trường đó luôn cần cho mọi dịch vụ vận chuyển. Hệ thống thực tế phải xác thực đơn hàng, phân quyền người gọi, bảo vệ kết nối, xác minh bên nhận, kiểm tra trường theo từng phương thức giao và xử lý lỗi an toàn.
+This is only a technical example of **minimization when sharing**, not a complete codebase or conclusion that those three fields are always required for every shipping service. Production systems must authenticate orders, authorize callers, protect connections, verify recipients, check fields per delivery method, and handle errors safely.
 
-### 12.4. “Không bán dữ liệu” không có nghĩa “không chia sẻ”
+### 12.4. “Not Selling Data” Does Not Mean “Not Sharing”
 
-Một tổ chức có thể không bán dữ liệu nhưng vẫn sử dụng SaaS, chia sẻ qua SDK, công khai một số thông tin hoặc cung cấp quyền truy cập cho nhà cung cấp. Nếu thông báo ghi “chúng tôi không chia sẻ dữ liệu với bên nào” trong khi có các luồng đó, cần xem lại tính chính xác.
+An organization may not sell data yet still use SaaS, share via SDKs, publish certain info, or grant access to vendors. If a notice writes “we do not share data with any party” while such flows exist, review accuracy.
 
-Ngược lại, thuật ngữ “bán” hoặc “chia sẻ” có **định nghĩa pháp lý đặc thù ở một số khu vực**; không nên tự coi hai khái niệm này giống nhau trong mọi bối cảnh. Thông báo cần diễn đạt theo luật và thực tế, không dùng thông điệp tiếp thị để thay cho kiểm kê bên nhận.
+Conversely, “sell” or “share” carry **specific legal definitions in certain jurisdictions**; do not casually treat the two terms as identical in every context. Notices must express things according to law and reality, not use marketing messaging in place of a recipient inventory.
 
-## 13. Mẫu dữ liệu quản trị bên nhận
+## 13. Data Model for Recipient Governance
 
-Để nội dung thông báo có thể được cập nhật, nên duy trì một danh mục cấu trúc cho từng **hoạt động cung cấp dữ liệu**. Không cần ghi thông tin định danh thật của khách hàng vào catalog đó.
+To keep notice content updatable, maintain a structured catalog for each **data provisioning activity**. Real customer identifiers need not be placed inside that catalog.
 
-### 13.1. Các trường nên có
+### 13.1. Recommended Fields
 
-| Trường quản trị | Ý nghĩa |
+| Governance Field | Meaning |
 | --- | --- |
-| \`flow_id\` | ID riêng của luồng chia sẻ |
-| \`purpose\` | Mục đích nghiệp vụ cụ thể |
-| \`source_system\` | Hệ thống gửi |
-| \`recipient_name\` / \`recipient_category\` | Bên nhận thực tế và nhóm mô tả trong thông báo |
-| \`recipient_role\` | Phân tích vai trò của bên nhận trong hoạt động |
-| \`data_categories\` / \`allowed_fields\` | Nhóm hoặc trường dữ liệu thực sự được chuyển |
-| \`transfer_method\` | API, SDK, tệp, quyền truy cập, webhook |
-| \`processing_conditions\` | Cơ sở và những điều kiện xử lý phải đáp ứng |
-| \`purpose_notice_reference\` | Phiên bản thông báo liên quan đến mục đích/luồng |
-| \`locations\` | Vị trí xử lý/lưu trữ/truy cập đã xác minh |
-| \`onward_recipients\` | Nhà xử lý phụ hoặc luồng chia sẻ tiếp được biết |
-| \`retention\` / \`deletion\` | Lịch giữ và cơ chế xóa theo từng bên |
-| \`rights_contact\` | Đầu mối phối hợp yêu cầu của cá nhân |
-| \`evidence\` | Tham chiếu hợp đồng, schema, cấu hình hoặc kết quả kiểm tra |
-| \`owner\`, \`last_verified\`, \`status\` | Người duy trì, thời điểm và độ tin cậy |
+| `flow_id` | Unique ID of the sharing flow |
+| `purpose` | Specific business purpose |
+| `source_system` | Sending system |
+| `recipient_name` / `recipient_category` | Actual recipient and category described in the notice |
+| `recipient_role` | Analysis of recipient’s role in the activity |
+| `data_categories` / `allowed_fields` | Data categories or fields actually transferred |
+| `transfer_method` | API, SDK, file, access right, webhook |
+| `processing_conditions` | Legal basis and processing conditions to satisfy |
+| `purpose_notice_reference` | Notice version related to the purpose/flow |
+| `locations` | Verified processing/storage/access locations |
+| `onward_recipients` | Known subprocessors or onward sharing flows |
+| `retention` / `deletion` | Retention schedule and deletion mechanism per party |
+| `rights_contact` | Point of contact to coordinate individual requests |
+| `evidence` | Reference to contract, schema, config, or test result |
+| `owner`, `last_verified`, `status` | Maintainer, timestamp, and confidence state |
 
-### 13.2. YAML minh họa
+### 13.2. Illustrative YAML
 
 ~~~yaml
 flow_id: "fulfillment-to-carrier"
-purpose: "Giao đơn hàng đến địa điểm khách chọn"
+purpose: "Deliver order to customer-chosen location"
 source_system: "order-service"
-recipient_name: "Nhà vận chuyển được phê duyệt theo đơn"
-recipient_category: "Đơn vị vận chuyển"
-recipient_role: "Cần xác định theo hoạt động và pháp luật áp dụng"
+recipient_name: "Order-approved shipping carrier"
+recipient_category: "Shipping carriers"
+recipient_role: "To be determined per activity and applicable law"
 transfer_method: "HTTPS API"
-data_origin: "Thông tin khách cung cấp khi đặt giao hàng"
+data_origin: "Information provided by customer when ordering delivery"
 allowed_fields:
   - "orderReference"
   - "recipientName"
@@ -504,289 +504,289 @@ excluded_fields:
   - "birthDate"
   - "loyaltyScore"
   - "browsingHistory"
-processing_conditions: "Theo hồ sơ mục đích và cơ sở xử lý đã phê duyệt"
-purpose_notice_reference: "Phần giao nhận trong thông báo phiên bản hiện hành"
-processing_locations: "Chưa xác minh trong ví dụ"
-onward_recipients: "Kiểm tra nhà xử lý phụ nếu có"
-retention: "Theo lịch lưu và nghĩa vụ được phê duyệt"
-deletion: "Theo quy trình phối hợp với bên nhận"
-rights_contact: "Đầu mối quyền riêng tư của đơn vị vận hành"
+processing_conditions: "Per approved purpose record and processing basis"
+purpose_notice_reference: "Delivery section in current notice version"
+processing_locations: "Unverified in example"
+onward_recipients: "Check subprocessors if any"
+retention: "Per approved retention schedule and obligations"
+deletion: "Per coordination workflow with recipient"
+rights_contact: "Operator privacy contact"
 evidence:
-  - "Data contract/API schema được kiểm soát"
-  - "Kết quả kiểm thử payload thực tế"
-owner: "Nhóm vận hành đơn hàng"
+  - "Controlled data contract / API schema"
+  - "Actual payload test results"
+owner: "Order operations team"
 status: "illustrative_not_verified"
-last_verified: "Chưa xác minh kỹ thuật"
+last_verified: "Not yet technically verified"
 ~~~
 
-Đây là **mẫu học tập**, không phải dữ liệu thực và không thể dùng nguyên văn để chứng minh tuân thủ. Cần thay bằng bên nhận, vai trò, hồ sơ xử lý, vị trí và kết quả xác minh của hệ thống thật. Trường \`status\` trong **mẫu catalog bên trong bài học** chỉ mô tả tình trạng minh họa của luồng, hoàn toàn khác trạng thái hoàn thành của tệp bài học.
+This is a **learning template**, not real data and cannot be used verbatim as proof of compliance. Replace with actual recipients, roles, processing records, locations, and verification results of the real system. The `status` field inside the **catalog template within this lesson** merely describes the illustrative state of the flow, completely distinct from the completion status of this lesson file.
 
-## 14. Đồng bộ thông báo với hiện trạng hệ thống
+## 14. Syncing the Notice With System Reality
 
-### 14.1. Các nguồn bằng chứng
+### 14.1. Evidence Sources
 
-Không chỉ hỏi “ai đang được ghi tên trong hợp đồng?”. Cần đối chiếu:
+Do not only ask “who is named in the contract?” Cross-check:
 
-- Danh sách nhà cung cấp và hồ sơ quản lý vendor.
-- API schema, service account, endpoint và cấu hình webhook.
-- Danh sách SDK, script bên thứ ba, thẻ theo dõi và cấu hình cookie.
-- Cấu hình event bus, consumer, ETL, export và công cụ phân tích.
-- Vai trò IAM, quyền dashboard, nhóm người dùng hỗ trợ.
-- Vùng lưu trữ, backup và danh sách subprocessor được khai báo.
-- Luồng thủ công qua tệp, email hoặc liên kết chia sẻ.
-- Lưu lượng mạng trong môi trường được phép và sự kiện mẫu **được giảm dữ liệu**.
+- Vendor lists and vendor management records.
+- API schemas, service accounts, endpoints, and webhook configs.
+- Lists of SDKs, third-party scripts, tracking tags, and cookie configs.
+- Event bus configs, consumers, ETLs, exports, and analytics tools.
+- IAM roles, dashboard permissions, support user groups.
+- Storage regions, backups, and declared subprocessor lists.
+- Manual flows via files, emails, or share links.
+- Network traffic in authorized environments and **data-minimized** sample events.
 
-Tài liệu chính sách có thể đã lỗi thời hoặc dùng những mô tả quá rộng, trong khi hệ thống thực tế thay đổi sau một lần cập nhật SDK. Ngược lại, một nhà cung cấp có trong hợp đồng chưa chắc đang nhận dữ liệu ở mọi môi trường. Hãy phân biệt **khả năng truy cập, luồng dự kiến và luồng đã xác minh**.
+Policy docs may be outdated or overly broad while real systems change after one SDK update. Conversely, a vendor in a contract may not actually receive data in every environment. Distinguish **access capability, planned flows, and verified flows**.
 
-### 14.2. Gắn phiên bản thông báo với thay đổi kỹ thuật
+### 14.2. Linking Notice Versioning to Technical Changes
 
-Khi thêm, đổi hoặc xóa một bên nhận, cần làm rõ:
+When adding, changing, or removing a recipient, clarify:
 
-1. Mục đích có thay đổi hoặc xuất hiện mục đích mới không?
-2. Nhóm dữ liệu hoặc mức chi tiết có thay đổi không?
-3. Bên nhận có vai trò độc lập, quyền dùng tiếp hoặc nhà xử lý phụ mới không?
-4. Địa điểm xử lý và điều kiện chuyển có thay đổi không?
-5. Việc thay đổi có làm phát sinh nghĩa vụ thông báo, lựa chọn mới hoặc PIA/DPIA không?
-6. Hạn lưu, quyền của cá nhân và quy trình xóa có thay đổi không?
-7. Cần cập nhật thông báo ở đâu, từ thời điểm nào, và cơ chế phát hành kỹ thuật có chặn luồng khi chưa được phê duyệt không?
+1. Does the purpose change or does a new purpose emerge?
+2. Do data categories or granularity change?
+3. Does the recipient have an independent role, reuse rights, or new subprocessors?
+4. Do processing locations and transfer conditions change?
+5. Does the change trigger notice duties, new choices, or a PIA/DPIA?
+6. Do retention limits, individual rights, and deletion workflows change?
+7. Where must the notice be updated, from when, and do technical release gates block the flow before approval?
 
-Một thông báo không nên liệt kê bên nhận **chưa được xác minh** như một khẳng định chắc chắn. Khi thông tin còn thiếu, ghi rõ trong hồ sơ nội bộ và xác định ai phải bổ sung trước khi phát hành.
+A notice should not list an **unverified** recipient as a definitive fact. When information is missing, record it internally and assign who must supply it before release.
 
-### 14.3. Quy trình thay đổi tổng thể
+### 14.3. Overall Change Process
 
-~~~mermaid
+~~~~mermaid
 flowchart TD
-    A[Đề xuất thêm hoặc thay đổi luồng chia sẻ] --> B[Xác định mục đích và dữ liệu tối thiểu]
-    B --> C[Phân tích bên nhận, vai trò và xử lý tiếp]
-    C --> D[Đánh giá điều kiện pháp lý, hợp đồng và rủi ro]
-    D --> E[Đối chiếu thông báo và quyền/lựa chọn]
-    E --> F{Đã đáp ứng điều kiện liên quan?}
-    F -- Chưa --> G[Điều chỉnh hoặc dừng đề xuất]
-    F -- Rồi --> H[Phê duyệt data contract và cấu hình]
-    H --> I[Kiểm thử payload và quyền truy cập]
-    I --> J[Cập nhật catalog, thông báo và ngày xác minh]
-    J --> K[Theo dõi sau phát hành và rà soát thay đổi]
-~~~
+    A[Proposal to add or change sharing flow] --> B[Define purpose and minimal data]
+    B --> C[Analyze recipient, role, and onward processing]
+    C --> D[Assess legal conditions, contracts, and risks]
+    D --> E[Reconcile notice and rights/choices]
+    E --> F{Relevant conditions met?}
+    F -- No --> G[Adjust or halt proposal]
+    F -- Yes --> H[Approve data contract and configuration]
+    H --> I[Test payload and access permissions]
+    I --> J[Update catalog, notice, and verification date]
+    J --> K[Post-release monitoring and change review]
+~~~~
 
-Sơ đồ minh họa quy trình quản trị. Các bước thông báo hoặc đánh giá bắt buộc phải được sắp xếp **đúng thời điểm theo luật áp dụng**, không mặc định mọi thay đổi chỉ cần công bố sau khi đã triển khai.
+The diagram illustrates a governance process. Mandatory notice or assessment steps must be sequenced **at the proper time under applicable law**, without assuming every change only needs publishing after deployment.
 
-## 15. Bên nhận và quyền của chủ thể dữ liệu
+## 15. Recipients and Data Subject Rights
 
-### 15.1. Quyền được biết về việc chia sẻ
+### 15.1. Right to Know About Sharing
 
-Trong các khung pháp luật có quyền được thông tin và quyền truy cập, chủ thể dữ liệu có thể được biết hoặc yêu cầu thông tin về **bên nhận hoặc nhóm bên nhận** theo điều kiện tương ứng. Nội dung và mức độ cụ thể có thể khác giữa thông báo chung với phản hồi yêu cầu truy cập.
+In legal frameworks featuring the right to be informed and right of access, data subjects may learn or request information about **recipients or categories of recipients** under corresponding conditions. Content and specificity may differ between a general notice and an access request response.
 
-Tổ chức cần có khả năng trả lời:
+The organization must be able to answer:
 
-- Những hoạt động xử lý nào liên quan đến người yêu cầu?
-- Những loại dữ liệu cá nhân nào được cung cấp?
-- Bên nhận nào hoặc nhóm bên nhận nào có liên quan, trong phạm vi luật yêu cầu?
-- Mục đích, thời gian và điều kiện xử lý tương ứng là gì?
-- Có dữ liệu được nhận gián tiếp hoặc chuyển đến khu vực khác không?
+- Which processing activities relate to the requester?
+- Which personal data categories were provided?
+- Which recipients or recipient categories are involved, within legally required scope?
+- What are the corresponding purposes, durations, and processing conditions?
+- Was any data received indirectly or transferred to other regions?
 
-Để phản hồi chính xác, không nên chỉ dựa vào một câu trong chính sách; phải tra cứu được **danh mục luồng và bằng chứng áp dụng cho từng hồ sơ khi cần**.
+To respond accurately, do not rely solely on one sentence in a policy; be able to look up **the flow catalog and applicable evidence per record when needed**.
 
-### 15.2. Quyền đính chính, xóa, hạn chế và rút lại lựa chọn
+### 15.2. Rights to Rectification, Deletion, Restriction, and Choice Withdrawal
 
-Khi một cá nhân có yêu cầu hợp lệ, tổ chức cần xác định **bên nhận nào đã nhận dữ liệu liên quan**, và liệu có nghĩa vụ thông báo hoặc phối hợp với những bên đó hay không.
+When an individual makes a valid request, the organization must identify **which recipients received the relevant data**, and whether there is a duty to notify or coordinate with those parties.
 
-Ví dụ, khách sửa địa chỉ khi đơn chưa giao. Hệ thống có thể cần cập nhật thông tin cho đơn vị vận chuyển trong phạm vi nghiệp vụ. Khi cá nhân rút lại sự đồng ý cho một mục đích tiếp thị, luồng sang nhà cung cấp tương ứng có thể cần dừng và dữ liệu đã chia sẻ phải được xử lý theo điều kiện áp dụng.
+For example, a customer updates their address before an order ships. The system may need to update the shipping carrier within business scope. When an individual withdraws consent for a marketing purpose, flows to the corresponding provider may need to stop and shared data handled per applicable conditions.
 
-Không được mặc định mọi yêu cầu xóa đều tuyệt đối hoặc mọi bản sao đã chuyển đều có thể xóa tức thì. Có thể tồn tại nghĩa vụ lưu chứng từ, giới hạn kỹ thuật ở backup, hoặc các trường hợp ngoại lệ theo luật. Cần minh bạch **những gì đã thực hiện, chưa thực hiện và lý do hợp lệ**.
+Do not assume every deletion request is absolute or every transferred copy can be deleted instantly. Recordkeeping obligations, technical limits in backups, or legal exceptions may exist. Be transparent about **what was done, not done, and valid reasons**.
 
-### 15.3. Truy vết mà không tạo thêm kho dữ liệu quá mức
+### 15.3. Tracing Without Creating Excessive New Data Stores
 
-Để biết dữ liệu của một người đã đến bên nào, có thể cần metadata về:
+To know which party received a person’s data, metadata may be needed on:
 
-- Mã luồng và bên nhận tương ứng.
-- Loại dữ liệu đã chuyển.
-- Mốc thời gian hoặc sự kiện nghiệp vụ liên quan.
-- Trạng thái yêu cầu xử lý quyền.
+- Flow ID and corresponding recipient.
+- Data categories transferred.
+- Relevant timestamp or business event.
+- Status of rights-handling requests.
 
-Không nhất thiết giữ **bản sao toàn bộ payload cá nhân** trong nhật ký chia sẻ nếu chỉ cần ID tham chiếu và các thông tin kiểm toán tối thiểu. Hồ sơ kiểm toán cũng cần quyền truy cập, thời hạn và bảo vệ phù hợp.
+It is not necessary to keep **full copies of personal payloads** inside sharing logs if reference IDs and minimal audit info suffice. Audit records also require appropriate access controls, retention limits, and protection.
 
-## 16. Ứng phó sự cố chia sẻ sai bên nhận
+## 16. Responding to Misdirected Sharing Incidents
 
-### 16.1. Tình huống tín hiệu cảnh báo
+### 16.1. Warning-Signal Scenarios
 
-- Danh sách khách được gửi nhầm email bên ngoài.
-- Nhân viên chia sẻ tệp bằng liên kết “bất kỳ ai có liên kết” quá rộng.
-- Tích hợp API gửi cả ngày sinh, token và lịch sử mua cho đơn vị vận chuyển.
-- SDK bắt đầu gửi định danh trước khi đủ điều kiện xử lý.
-- Nhà cung cấp cấp quyền cho người hoặc subprocessor chưa được đánh giá.
-- Dữ liệu từ môi trường production bị sao chép sang thử nghiệm ngoài phạm vi kiểm soát.
+- Customer list emailed to the wrong external address.
+- Employee shares a file with an overly broad “anyone with the link” setting.
+- API integration sends birth date, tokens, and purchase history to a shipping carrier.
+- SDK starts transmitting identifiers before processing conditions are met.
+- Vendor grants access to unassessed personnel or subprocessors.
+- Production data copied to testing outside controlled scope.
 
-Một hoạt động chia sẻ không phù hợp không phải lúc nào cũng có cùng mức độ rủi ro. Cần điều tra thực tế **dữ liệu gì, đã tới đâu, ai có khả năng truy cập, đã có truy cập chưa và hậu quả có thể là gì**.
+Improper sharing does not always carry identical risk levels. Investigate actual facts: **what data, where it went, who could access it, whether access occurred, and potential consequences**.
 
-### 16.2. Quy trình phản ứng
+### 16.2. Response Workflow
 
-1. **Khoanh vùng:** Xác định luồng, đích, dữ liệu, thời điểm và hệ thống liên quan.
-2. **Ngăn tiếp diễn:** Tạm dừng export/SDK/API có vấn đề, thu hồi liên kết/quyền hoặc khóa bí mật bị ảnh hưởng khi cần.
-3. **Bảo toàn bằng chứng:** Lưu cấu hình, ID request, bằng chứng truy cập và dấu vết cần thiết; không xóa log bừa bãi.
-4. **Đánh giá ảnh hưởng:** Nhóm dữ liệu, số người, mức nhạy cảm, khả năng truy cập/khai thác và rủi ro thực tế.
-5. **Phối hợp:** An ninh, pháp chế/quyền riêng tư, chủ nghiệp vụ, bên nhận và bộ phận ứng phó sự cố.
-6. **Xem nghĩa vụ thông báo:** Xác định điều kiện, đối tượng, thời hạn theo pháp luật và hợp đồng áp dụng; không tự áp một mốc chung.
-7. **Khắc phục:** Giảm trường, sửa phân quyền, rà soát hợp đồng, xử lý bản sao và kiểm thử chống tái diễn.
-8. **Cập nhật quản trị:** Sửa bản đồ bên nhận và thông báo nếu chúng không phản ánh thực tế; ghi bài học cải tiến.
+1. **Contain:** Identify the flow, destination, data, timeframe, and involved systems.
+2. **Stop continuation:** Pause problematic exports/SDKs/APIs, revoke affected links/permissions or secrets as needed.
+3. **Preserve evidence:** Save configs, request IDs, access evidence, and necessary trails; do not indiscriminately purge logs.
+4. **Assess impact:** Data categories, number of individuals, sensitivity, access/exploitation likelihood, and real risk.
+5. **Coordinate:** Security, legal/privacy, business owners, recipient, and incident response team.
+6. **Review notification duties:** Determine conditions, recipients, and deadlines under applicable law and contracts; do not apply one universal timeframe.
+7. **Remediate:** Minimize fields, fix permissions, review contracts, handle copies, and test against recurrence.
+8. **Update governance:** Correct the recipient map and notice if they failed to reflect reality; record lessons learned.
 
-Phân biệt **“có khả năng bị xem”** với **“có bằng chứng đã xem hoặc tải xuống”**. Thiếu log không chứng minh chắc chắn không có truy cập; phải mô tả mức độ chắc chắn của bằng chứng.
+Distinguish **“could have been viewed”** from **“evidence of viewing or downloading.”** Missing logs do not prove zero access occurred; describe the certainty level of evidence accurately.
 
-## 17. Đánh giá tác động quyền riêng tư của hoạt động chia sẻ
+## 17. Privacy Impact Assessment of Sharing Activities
 
-**Privacy Impact Assessment (PIA)** hoặc **Data Protection Impact Assessment (DPIA)** trong các khung luật có cơ chế tương ứng có thể cần xem xét khi dự kiến chia sẻ dữ liệu theo cách có rủi ro đáng kể đối với cá nhân.
+A **Privacy Impact Assessment (PIA)** or **Data Protection Impact Assessment (DPIA)** under frameworks with corresponding mechanisms may need consideration when planning data sharing in ways posing significant risk to individuals.
 
-### 17.1. Những dấu hiệu nên xem xét sâu
+### 17.1. Signals Warranting Deep Review
 
-| Tình huống chia sẻ | Câu hỏi đánh giá |
+| Sharing Scenario | Assessment Questions |
 | --- | --- |
-| Chuyển dữ liệu nhạy cảm cho nhiều bên | Có thể giảm người nhận, phạm vi trường hoặc dùng phương án khác không? |
-| Chia sẻ vị trí/hành vi chi tiết | Có thể suy luận thói quen, sức khỏe hoặc quan hệ riêng tư không? |
-| Bên nhận kết hợp nhiều nguồn | Có tạo hồ sơ mới ngoài kỳ vọng hoặc ảnh hưởng lớn đến cá nhân không? |
-| Bên nhận dùng dữ liệu để huấn luyện mô hình | Mục đích, nguồn, loại dữ liệu, khả năng ghi nhớ/suy luận và cơ sở xử lý là gì? |
-| Chia sẻ dữ liệu trẻ em hoặc nhóm dễ bị tổn thương | Biện pháp bảo vệ, quyền và thông tin có phù hợp bối cảnh không? |
-| Chuyển qua nhiều khu vực tài phán | Có nghĩa vụ bổ sung và rủi ro thực thi quyền khác nhau không? |
-| Cung cấp quyền truy cập rộng tới data warehouse | Ai có thể đọc, kết hợp hoặc export dữ liệu; có giám sát không? |
-| Không rõ nhà xử lý phụ hoặc retention | Có thể giải trình và thực hiện yêu cầu xóa hoặc sự cố không? |
+| Transferring sensitive data to multiple parties | Can recipients, field scope, or alternatives be reduced? |
+| Sharing granular location/behavior | Could habits, health, or private relationships be inferred? |
+| Recipient combines multiple sources | Could unexpected new profiles form or significantly affect individuals? |
+| Recipient uses data to train models | What are purpose, source, data types, memorization/inference risks, and processing basis? |
+| Sharing data of children or vulnerable groups | Are safeguards, rights, and disclosures contextually appropriate? |
+| Transfers across multiple jurisdictions | Are there additional duties and differing rights enforcement risks? |
+| Granting broad access to a data warehouse | Who can read, join, or export data; is monitoring in place? |
+| Unclear subprocessors or retention | Can we demonstrate accountability and execute deletion or incident response? |
 
-Hồ sơ đánh giá nên chỉ ra **mục đích chia sẻ, dữ liệu, vai trò bên nhận, mức cần thiết, điều kiện xử lý, nguồn gốc, khả năng sử dụng tiếp, tác động, phương án giảm dữ liệu và biện pháp bảo vệ**. Điều kiện bắt buộc lập PIA/DPIA và nội dung cụ thể tùy pháp luật áp dụng.
+Assessment records should indicate **sharing purpose, data, recipient roles, necessity, processing conditions, origin, onward-use likelihood, impacts, minimization options, and safeguards**. Mandatory PIA/DPIA criteria and exact content depend on applicable law.
 
-### 17.2. Đánh giá cả mức minh bạch
+### 17.2. Assessing Transparency Too
 
-Một hoạt động có thể được bảo vệ kỹ thuật tốt nhưng thông báo khiến người dùng hiểu sai rằng dữ liệu không đến bên ngoài. Ngược lại, một câu thông báo rõ không thay thế việc giới hạn quyền hoặc kiểm soát tính cần thiết. Đánh giá phải xem **cả lời mô tả và cách dữ liệu thực tế di chuyển**.
+An activity may be well protected technically yet have a notice that misleads users into thinking data never leaves externally. Conversely, a clear notice sentence does not replace limiting permissions or verifying necessity. Assessments must inspect **both descriptive wording and how data actually moves**.
 
-## 18. Tình huống thực hành
+## 18. Practice Scenarios
 
-### Tình huống A — Đối tác vận chuyển nhận toàn bộ hồ sơ khách
+### Scenario A — Shipping Partner Receives Full Customer Profile
 
-Cửa hàng gửi đối tượng \`CustomerProfile\` cho đơn vị giao hàng, gồm địa chỉ, điện thoại, ngày sinh, điểm thưởng và lịch sử mua. Thông báo chỉ nói “chia sẻ thông tin cần thiết để giao hàng”.
+A store sends the `CustomerProfile` object to its carrier, including address, phone, birth date, loyalty points, and purchase history. The notice only says “share information necessary for delivery.”
 
-**Phân tích:**
+**Analysis:**
 
-- Bên nhận có thật, nhưng dữ liệu được gửi **vượt phạm vi có thể cần cho giao đơn**.
-- Thông báo không phản ánh đúng việc chuyển các trường dư thừa.
-- Rủi ro tăng ở cả quyền riêng tư, quyền truy cập, lưu giữ và xử lý sự cố.
+- The recipient is real, yet the data sent **exceeds what can be needed for delivery**.
+- The notice fails to reflect transfer of excess fields.
+- Risk increases across privacy, access control, retention, and incident handling.
 
-**Hướng xử lý:** Xây data contract theo phương thức giao; chỉ gửi trường thực sự cần; rà soát dữ liệu dư đã chuyển và cách xử lý tại đối tác; cập nhật catalog/kiểm thử. Không chọn “sửa thông báo để hợp thức hóa tất cả trường” thay cho việc giảm dữ liệu.
+**Remediation:** Build a data contract per delivery method; send only genuinely needed fields; review excess data already transferred and its handling at the partner; update catalog/tests. Do not choose “edit the notice to legitimize all fields” instead of minimizing data.
 
-**Bài học:** Tính minh bạch và tối thiểu hóa phải đi cùng nhau; nêu một mục đích hợp lý không cho phép gửi dữ liệu không cần thiết.
+**Lesson:** Transparency and minimization must go together; stating a valid purpose does not permit sending unnecessary data.
 
-### Tình huống B — Công cụ phân tích mới được thêm bằng script
+### Scenario B — New Analytics Tool Added via Script
 
-Nhóm marketing thêm một SDK phân tích qua công cụ quản lý tag. SDK gửi IP, device ID, URL và sự kiện xem sản phẩm đến một nhà cung cấp chưa có trong catalog. Chính sách vẫn chỉ ghi “chúng tôi dùng công cụ nội bộ để đo lường”.
+Marketing adds an analytics SDK via a tag manager. The SDK sends IP, device ID, URL, and product-view events to a provider absent from the catalog. The policy still says “we use internal tools for measurement.”
 
-**Phân tích:** Bên nhận và đường đi dữ liệu đã thay đổi; từ “nội bộ” có thể gây hiểu sai. Cần kiểm tra payload thực tế, mục đích đo lường, vai trò bên nhận, cơ sở xử lý và điều kiện chọn tham gia/từ chối khi áp dụng.
+**Analysis:** Recipient and data path have changed; “internal” can mislead. Inspect actual payloads, measurement purpose, recipient role, processing basis, and opt-in/opt-out conditions where applicable.
 
-**Hướng xử lý:** Tạm dừng hoặc giới hạn luồng cho tới khi được đánh giá; kiểm kê script/SDK, kiểm thử lưu lượng, cập nhật bản đồ bên nhận và nội dung thông báo phù hợp; thiết lập review trước khi thêm tag mới.
+**Remediation:** Pause or restrict the flow until assessed; inventory scripts/SDKs, test traffic, update recipient map and appropriate notice text; institute review before adding new tags.
 
-**Bài học:** Thay đổi công cụ kỹ thuật có thể tạo **bên nhận mới** dù không sửa mã backend.
+**Lesson:** Technical tooling changes can introduce **new recipients** without touching backend code.
 
-### Tình huống C — Nhà cung cấp SaaS dùng subprocessor tại khu vực khác
+### Scenario C — SaaS Vendor Uses Subprocessor in Another Region
 
-Một CRM xử lý thông tin khách hàng theo hợp đồng. Nhà cung cấp thông báo sẽ chuyển một phần hạ tầng và hoạt động hỗ trợ sang một khu vực khác, đồng thời thêm nhà xử lý phụ.
+A CRM processes customer information under contract. The vendor announces it will move part of its infrastructure and support operations to another region while adding a subprocessor.
 
-**Phân tích:** Cần đánh giá **vai trò thực tế, dữ liệu và quyền truy cập của bên mới, vị trí xử lý, điều kiện sử dụng subprocessor, quyền, hạn lưu và nghĩa vụ về chuyển dữ liệu**. Không tự suy rằng chỉ đổi máy chủ nên không ảnh hưởng gì tới thông báo.
+**Analysis:** Evaluate **actual roles, data and permissions of the new party, processing location, subprocessor terms, rights, retention limits, and data transfer duties**. Do not assume simply changing servers has no effect on the notice.
 
-**Hướng xử lý:** Rà soát thỏa thuận, dữ liệu thật, cơ chế bảo vệ và điều kiện pháp lý; cập nhật catalog, thông báo và thủ tục liên quan theo yêu cầu; bảo đảm vẫn phối hợp được khi cá nhân yêu cầu quyền hoặc khi có sự cố.
+**Remediation:** Review agreements, real data, safeguards, and legal conditions; update catalog, notice, and related procedures per requirements; ensure coordination remains intact for individual rights requests or incidents.
 
-**Bài học:** Thông tin về bên nhận phải được quản lý theo **chuỗi xử lý**, không chỉ nhà cung cấp đầu tiên.
+**Lesson:** Recipient disclosures must be managed across the **processing chain**, not just the first vendor.
 
-### Tình huống D — Người dùng hỏi ai đã nhận dữ liệu của mình
+### Scenario D — User Asks Who Received Their Data
 
-Một khách hàng yêu cầu biết những bên nào đã nhận dữ liệu cá nhân. Nhân viên hỗ trợ chỉ gửi đường dẫn chính sách, trong đó nêu chung “các đối tác đáng tin cậy”; không ai có danh sách bên nhận thực tế của giao dịch.
+A customer requests to know which parties received their personal data. Support sends only a policy link stating generically “trusted partners”; nobody holds an actual list of recipients for the transaction.
 
-**Phân tích:** Đường dẫn chính sách có thể không đủ để đáp ứng một yêu cầu quyền cụ thể, tùy nghĩa vụ pháp luật áp dụng. Nếu không có catalog và khả năng truy vết, tổ chức khó phản hồi chính xác, đặc biệt khi người dùng yêu cầu thông tin chi tiết.
+**Analysis:** A policy link may not suffice to answer a specific rights request, depending on applicable legal duties. Without a catalog and traceability, the organization struggles to respond accurately, especially when users ask for specifics.
 
-**Hướng xử lý:** Xác minh yêu cầu theo mức cần thiết; rà soát danh mục luồng, dữ liệu thực tế và bên nhận liên quan; xác định phạm vi nghĩa vụ, ngoại lệ và thời hạn theo luật; trả lời có căn cứ, đồng thời khắc phục việc thiếu truy vết.
+**Remediation:** Verify the request as needed; check flow catalog, real data, and related recipients; determine obligation scope, exceptions, and deadlines under law; reply with grounded facts while fixing the lack of traceability.
 
-**Bài học:** Thông báo minh bạch cần được hỗ trợ bởi **khả năng chứng minh và truy xuất thông tin bên nhận**.
+**Lesson:** Transparent notices must be backed by **verifiable proof and lookup capability for recipient details**.
 
-### Tình huống E — Tệp khách hàng bị gửi nhầm địa chỉ email
+### Scenario E — Customer File Emailed to Wrong Address
 
-Một nhân viên xuất danh sách khách hàng phục vụ xử lý hỗ trợ và gửi nhầm cho địa chỉ email ngoài tổ chức. Tệp có tên, số điện thoại và mô tả yêu cầu. Nhóm vận hành cho rằng dữ liệu “đã mã hóa đường truyền” nên không có vấn đề.
+An employee exports a customer list for support handling and emails it to the wrong external address. The file contains names, phone numbers, and inquiry descriptions. Operations thinks data had “transport encryption” so there is no issue.
 
-**Phân tích:** Mã hóa trong truyền dẫn không đảm bảo **đúng người nhận**. Phải xác định tệp có thể được mở không, người nhận có truy cập hay tải xuống không, phạm vi ảnh hưởng và nghĩa vụ ứng phó.
+**Analysis:** Encryption in transit does not guarantee the **right recipient**. Determine whether the file can be opened, whether the recipient accessed or downloaded it, impact scope, and response duties.
 
-**Hướng xử lý:** Ngăn phát tán, liên hệ theo quy trình an toàn với người nhận, thu hồi liên kết/quyền nếu có thể, bảo toàn bằng chứng, đánh giá tác động và điều kiện thông báo; bổ sung kiểm soát export và xác minh người nhận.
+**Remediation:** Prevent further spread, contact the recipient securely per process, revoke links/permissions if possible, preserve evidence, assess impact and notice duties; add export controls and recipient verification.
 
-**Bài học:** Chia sẻ sai bên nhận là rủi ro quyền riêng tư ngay cả khi nền tảng email vận hành đúng.
+**Lesson:** Misdirected sharing is a privacy risk even when the email platform works properly.
 
-### Tình huống F — Công khai tiến độ học ngoài kỳ vọng
+### Scenario F — Unexpected Public Disclosure of Learning Progress
 
-Một nền tảng học tập hiển thị bảng thành tích mặc định công khai tên thật và tiến độ hoàn thành khóa học cho mọi người truy cập. Thông báo quyền riêng tư chỉ mô tả lưu tiến độ “để hỗ trợ học tập”.
+A learning platform displays a default-public leaderboard showing real names and course completion progress to everyone visiting. The privacy notice describes saving progress only “to support learning.”
 
-**Phân tích:** Việc lưu tiến độ phục vụ học tập khác với **công khai cho mọi người**. Cần xác định mục đích chia sẻ công khai, phạm vi người xem, mặc định bảo vệ quyền riêng tư, điều kiện xử lý và khả năng thay đổi.
+**Analysis:** Saving progress to support learning differs from **publishing to everyone**. Determine public-sharing purpose, viewer scope, privacy-protective defaults, processing conditions, and ability to change settings.
 
-**Hướng xử lý:** Kiểm tra có thể dùng tên hiển thị hoặc kết quả tổng hợp không; đánh giá mặc định riêng tư và lựa chọn phù hợp; giải thích rõ khi người dùng bật chia sẻ, cùng giới hạn khả năng truy xuất và lưu giữ.
+**Remediation:** Check whether display names or aggregated outcomes can be used; assess privacy defaults and appropriate choices; explain clearly when users enable sharing, alongside retrieval and retention limits.
 
-**Bài học:** “Bên nhận” có thể là **công chúng**, không nhất thiết là một nhà cung cấp có hợp đồng.
+**Lesson:** A “recipient” can be **the general public**, not necessarily a contracted vendor.
 
-## 19. Bảng kiểm cho thông báo bên nhận và chia sẻ
+## 19. Review Checklist for Recipient and Sharing Notices
 
-| Câu hỏi rà soát | Bằng chứng/kết quả mong đợi |
+| Review Question | Expected Evidence / Outcome |
 | --- | --- |
-| Có danh mục bên nhận thực tế và nhóm bên nhận phù hợp không? | Catalog với owner, vai trò, hệ thống và trạng thái xác minh |
-| Mỗi luồng có mục đích rõ và cụ thể không? | Ma trận mục đích – dữ liệu – bên nhận |
-| Những trường nào được gửi thực tế? | Data contract, API schema và kiểm tra payload |
-| Có SDK, script, tag hoặc tracker ngoài danh mục không? | Kiểm tra tài nguyên tải và lưu lượng ở web/mobile |
-| Có chia sẻ qua export, email, dashboard và quyền truy cập trực tiếp không? | Khảo sát vận hành, quyền và lịch tác vụ |
-| Có phân biệt controller, processor, bên kiểm soát độc lập và subprocessor không? | Phân tích theo hoạt động/hợp đồng thực tế |
-| Bên nhận có mục đích dùng tiếp hoặc chuyển cho người khác không? | Điều khoản, cấu hình và bằng chứng sử dụng thực tế |
-| Có chuyển hoặc truy cập từ khu vực tài phán khác không? | Sơ đồ vị trí xử lý và đánh giá điều kiện chuyển |
-| Thông báo giải thích đủ nhóm bên nhận và mục đích theo luật áp dụng không? | Bản thông báo hiện hành được rà soát |
-| Loại dữ liệu trong thông báo có khớp với dữ liệu gửi đi không? | So sánh thông báo với contract và traffic |
-| Lựa chọn/nghĩa vụ thông báo có được thực thi đúng thời điểm không? | Kiểm thử trước/sau lựa chọn và quy trình phát hành |
-| Có hạn chế trường và quyền nhận không? | Allowlist, IAM, giới hạn export, kiểm thử phân quyền |
-| Có thời hạn lưu và cơ chế xóa ở từng bên không? | Retention schedule, hợp đồng và quy trình xác nhận |
-| Có hỗ trợ yêu cầu cá nhân về bên nhận và quyền liên quan không? | Quy trình tra cứu và phản hồi yêu cầu quyền |
-| Có xử lý được sự cố gửi sai người nhận không? | Runbook, đầu mối và kết quả diễn tập |
-| Có thay đổi mới về vendor, SDK, mục đích hoặc vị trí xử lý không? | Quy trình kiểm soát thay đổi và phiên bản thông báo |
-| Hoạt động rủi ro cao có được sàng lọc PIA/DPIA không? | Hồ sơ đánh giá và người phê duyệt |
+| Is there an inventory of real recipients and appropriate categories? | Catalog with owner, role, systems, and verification status |
+| Does each flow have a clear, specific purpose? | Purpose – data – recipient matrix |
+| Which fields are actually sent? | Data contract, API schema, and payload checks |
+| Are there uncataloged SDKs, scripts, tags, or trackers? | Loaded resource and network traffic checks on web/mobile |
+| Is there sharing via exports, email, dashboards, and direct access? | Operational survey, permissions, and scheduled job review |
+| Are controller, processor, independent controller, and subprocessor distinguished? | Analysis based on actual activity/contracts |
+| Does the recipient have secondary-use purposes or onward sharing? | Terms, configs, and evidence of actual usage |
+| Is data transferred to or accessed from other jurisdictions? | Processing location diagram and transfer condition assessment |
+| Does the notice sufficiently explain recipient categories and purposes under applicable law? | Reviewed current notice |
+| Do data types in the notice match outgoing data? | Comparison of notice against contracts and traffic |
+| Are choices/notice duties enforced at the right time? | Pre/post-choice testing and release workflow |
+| Are outgoing fields and recipient access restricted? | Allowlists, IAM, export limits, authorization tests |
+| Are retention limits and deletion mechanisms defined per party? | Retention schedule, contracts, and confirmation workflow |
+| Can individual requests regarding recipients and related rights be supported? | Lookup and rights-request response workflow |
+| Can misdirected-recipient incidents be handled? | Runbook, contacts, and drill results |
+| Are there new changes to vendors, SDKs, purposes, or processing locations? | Change control and notice versioning workflow |
+| Are high-risk activities screened for PIA/DPIA? | Assessment records and approvers |
 
-## 20. Những nhầm lẫn cần tránh
+## 20. Confusions to Avoid
 
-**“Chỉ chia sẻ khi gửi tệp.”** Sai. API, SDK, quyền truy cập dashboard, công khai, webhook và nhiều phương thức khác cũng có thể cung cấp dữ liệu cho bên nhận.
+**“Sharing only happens when sending files.”** False. APIs, SDKs, dashboard access, public display, webhooks, and many other methods can also provide data to recipients.
 
-**“Mọi bên nhận đều là processor.”** Sai. Vai trò phải xác định theo mục đích, phương tiện xử lý thực tế và quy định áp dụng.
+**“Every recipient is a processor.”** False. Roles must be determined by actual purposes, means of processing, and applicable regulations.
 
-**“Chỉ cần ghi ‘đối tác đáng tin cậy’.”** Cách viết quá chung thường không giúp người đọc hiểu ai nhận và để làm gì; phải đối chiếu mức cụ thể mà luật yêu cầu.
+**“Just writing ‘trusted partners’ is enough.”** Overly generic phrasing usually fails to help readers understand who receives data and why; verify the specificity required by law.
 
-**“Muốn minh bạch thì cứ liệt kê tất cả tên nhà cung cấp, không cần mục đích.”** Danh sách tên không thay thế giải thích loại dữ liệu, mục đích, điều kiện và quyền liên quan.
+**“To be transparent, just list every vendor name without purposes.”** A list of names does not replace explaining data types, purposes, conditions, and related rights.
 
-**“Không bán dữ liệu nghĩa là không chia sẻ.”** Chia sẻ có thể xảy ra không kèm tiền, ví dụ qua dịch vụ vận chuyển, SaaS hoặc phân tích.
+**“Not selling data means not sharing.”** Sharing can happen without payment, e.g., via shipping services, SaaS, or analytics.
 
-**“Dữ liệu đã mã hóa nên bên nhận không cần được thông báo.”** Mã hóa giúp bảo mật nhưng không thay thế nghĩa vụ minh bạch hoặc đánh giá việc cung cấp dữ liệu cho bên khác.
+**“Data is encrypted, so recipients don’t need to be disclosed.”** Encryption helps security, yet does not replace transparency obligations or evaluating disclosure of data to other parties.
 
-**“Nhà cung cấp cloud ở nước ngoài nghĩa là mọi dữ liệu đương nhiên đã đến một quốc gia duy nhất.”** Phải kiểm tra hạ tầng, bản sao, truy cập từ xa và nhà xử lý phụ thực tế.
+**“Using an overseas cloud provider means all data naturally stays in one single country.”** Inspect actual infrastructure, copies, remote access, and subprocessors.
 
-**“Có hợp đồng với vendor nên vendor có thể dùng dữ liệu vào mọi mục đích.”** Không. Hợp đồng không tự làm hợp lệ mọi hoạt động sử dụng tiếp.
+**“Having a vendor contract means the vendor can use data for any purpose.”** No. Contracts do not automatically validate all onward uses.
 
-**“Bỏ họ tên là ẩn danh, không cần thông báo chia sẻ.”** Dữ liệu có thể vẫn nhận diện lại bằng ID, IP, vị trí, hành vi hoặc bảng ánh xạ.
+**“Dropping full names makes it anonymous—no sharing notice needed.”** Data may remain re-identifiable via IDs, IPs, location, behavior, or lookup tables.
 
-**“Thông báo đăng ở website là đủ, không cần đối chiếu dữ liệu thực tế.”** Nếu hệ thống đã đổi SDK hoặc gửi thêm trường, thông báo có thể không còn đúng.
+**“Publishing a website notice suffices without checking real data.”** If systems changed SDKs or added fields, the notice may no longer be accurate.
 
-**“Người dùng đã đồng ý nhận bản tin nên có thể chuyển cho nhà quảng cáo.”** Sự đồng ý/lựa chọn phải được xem theo **mục đích, phạm vi và điều kiện áp dụng**, không tự mở rộng sang bên nhận khác.
+**“Users consented to newsletters, so we can pass data to advertisers.”** Consent/choices must be examined per **purpose, scope, and applicable conditions**, never automatically extended to other recipients.
 
-**“Chỉ cần xóa ở cơ sở dữ liệu gốc khi có yêu cầu.”** Bản sao của bên nhận, log, dữ liệu dẫn xuất và chuỗi nhà cung cấp có thể cần xử lý theo nghĩa vụ liên quan.
+**“Only need to delete from the source database upon request.”** Recipient copies, logs, derived data, and provider chains may require handling per relevant obligations.
 
-**“Gửi nhầm qua kết nối HTTPS thì vẫn an toàn.”** Kênh mã hóa không ngăn được sai đích; cần ứng phó theo phạm vi dữ liệu và khả năng truy cập thực tế.
+**“Sent to the wrong person over HTTPS, so it’s still safe.”** Encrypted channels do not prevent wrong destinations; respond based on data scope and actual access likelihood.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Cửa hàng gửi địa chỉ cho hãng vận chuyển và sự kiện xem sản phẩm cho công cụ quảng cáo. Vì sao hai bên nhận cần được mô tả theo mục đích khác nhau?
-2. Một công ty chỉ ghi “đối tác và bên liên kết” trong thông báo. Những thông tin nào cần thu thập để cải thiện tính minh bạch?
-3. Nếu một SaaS có nhà xử lý phụ ở khu vực khác, những thông tin và điều kiện nào cần được rà soát?
-4. Người dùng yêu cầu biết bên nào đã nhận thông tin của mình. Vì sao chỉ có tên nhóm bên nhận trong chính sách có thể chưa đủ cho quy trình phản hồi?
-5. Một SDK gửi device ID, IP và URL trong khi thông báo chỉ nói “thu dữ liệu tổng hợp”. Cần kiểm chứng và xử lý chênh lệch đó như thế nào?
-6. Dữ liệu tiến độ học được mặc định công khai. Ai là bên có thể tiếp cận và điều đó khác gì với lưu riêng trong tài khoản?
-7. Vì sao “không bán dữ liệu” không đồng nghĩa “không có chia sẻ”?
-8. Khi nhà cung cấp thêm một trường vào payload webhook, những hệ thống quản trị, kỹ thuật và thông báo nào cần được kiểm tra?
-9. Nếu nhân viên gửi nhầm tệp khách hàng cho bên ngoài, mã hóa đường truyền có giải quyết được nguy cơ sai bên nhận không?
-10. Nếu bên nhận đề xuất sử dụng dữ liệu đã nhận để huấn luyện mô hình riêng, phải phân tích lại những yếu tố nào?
+1. A store sends addresses to a shipping carrier and product-view events to an ad tool. Why must the two recipients be described under separate purposes?
+2. A company only writes “partners and affiliates” in its notice. What information must be gathered to improve transparency?
+3. If a SaaS has a subprocessor in another region, what information and conditions need review?
+4. A user asks which parties received their information. Why might having only recipient category names in the policy be insufficient for the response workflow?
+5. An SDK sends device ID, IP, and URL while the notice states only “collects aggregated data.” How should that discrepancy be verified and fixed?
+6. Learning progress data is public by default. Who can access it, and how does that differ from storing it privately in an account?
+7. Why does “not selling data” not mean “no sharing”?
+8. When a vendor adds a field to a webhook payload, which governance, technical, and notice items must be checked?
+9. If an employee emails a customer file externally by mistake, does transport encryption eliminate wrong-recipient risk?
+10. If a recipient proposes using received data to train its own model, which factors must be re-analyzed?
 
-**Gợi ý phân tích:** Luôn lần lượt xác định **nguồn dữ liệu → mục đích ban đầu → bên nhận cụ thể → loại trường được cung cấp → vai trò và xử lý tiếp → điều kiện pháp lý → minh bạch và quyền → thời hạn lưu/xóa → bằng chứng kiểm chứng**. Hãy phân biệt luồng đã xác minh với luồng chỉ mới được đề xuất.
+**Analysis Hint:** Always determine step by step: **data source → initial purpose → specific recipient → provided field types → role and onward processing → legal conditions → transparency and rights → retention/deletion → verification evidence**. Distinguish verified flows from merely proposed ones.
 
-## Kết luận
+## Conclusion
 
-**Bên nhận dữ liệu và hoạt động chia sẻ** là phần không thể thiếu của một thông báo quyền riêng tư trung thực và dễ hiểu. Người liên quan cần biết dữ liệu cá nhân của mình có thể đến những bên hoặc nhóm bên nhận nào, để phục vụ **mục đích cụ thể nào**, trong phạm vi xử lý ra sao và có những quyền hay lựa chọn liên quan nào.
+**Data recipients and sharing activities** are an indispensable part of an honest, understandable privacy notice. Affected individuals need to know which parties or recipient categories their personal data may reach, for **what specific purposes**, within what processing scope, and what related rights or choices exist.
 
-Thông báo đúng không được hình thành chỉ bằng câu chữ. Nó phải dựa trên **bản đồ luồng dữ liệu thực tế, phân tích vai trò bên nhận, kiểm soát dữ liệu tối thiểu, hợp đồng và chuỗi nhà cung cấp, đánh giá chuyển dữ liệu, thời hạn lưu, cơ chế xóa, hỗ trợ quyền của chủ thể dữ liệu và quy trình rà soát thay đổi**. Khi nội dung công bố được đồng bộ với API, SDK, quyền truy cập và hoạt động vận hành, **Privacy by Design** giúp bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, kể cả sau khi thông tin đã rời khỏi hệ thống thu thập ban đầu.
+An accurate notice is not formed from wording alone. It must rest on **actual data flow maps, recipient role analysis, minimal data controls, contracts and provider chains, transfer assessments, retention limits, deletion mechanisms, data subject rights support, and change-review processes**. When public disclosures stay synchronized with APIs, SDKs, permissions, and operations, **Privacy by Design** protects privacy across the entire personal data lifecycle—even after information leaves the initial collection system.

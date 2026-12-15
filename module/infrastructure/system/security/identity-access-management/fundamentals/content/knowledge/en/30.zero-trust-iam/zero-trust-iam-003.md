@@ -1,93 +1,93 @@
 # Continuous verification
 
-## 1. Vì sao một lần đăng nhập chưa đủ?
+## 1. Why is one login not enough?
 
-Một người dùng xác thực thành công lúc 08:00 không có nghĩa mọi yêu cầu của người đó đều hợp lệ trong suốt ngày làm việc. Sau thời điểm đăng nhập, tài khoản có thể bị vô hiệu hóa, vai trò có thể bị thu hồi, thiết bị có thể không còn đáp ứng chính sách hoặc tài nguyên có thể chuyển sang mức nhạy cảm cao hơn.
+A user authenticating successfully at 08:00 does not mean every request from that user remains valid throughout the workday. After login, the account may be disabled, roles may be revoked, the device may fall out of policy compliance, or the resource may move to a higher sensitivity level.
 
-**Continuous verification**, hay xác minh liên tục, là cách duy trì quyết định truy cập dựa trên bằng chứng và chính sách còn phù hợp tại thời điểm sử dụng. Hệ thống kiểm tra quyền ở các điểm truy cập cần thiết và đánh giá lại khi có thay đổi liên quan, thay vì coi kết quả đăng nhập ban đầu là sự tin cậy vô thời hạn.
+**Continuous verification** is the practice of maintaining access decisions based on evidence and policies that remain appropriate at the time of use. The system checks permissions at necessary access points and re-evaluates upon relevant changes, rather than treating the initial login result as indefinite trust.
 
-Trong IAM theo định hướng Zero Trust, mục tiêu không phải là bắt người dùng nhập mật khẩu hoặc MFA ở mọi lần bấm nút. Mục tiêu là không tiếp tục cấp quyền chỉ vì một chủ thể từng được chấp nhận trước đó.
+In Zero Trust-oriented IAM, the goal is not to force users to enter a password or complete MFA on every button click. The goal is to stop continuing access simply because a principal was accepted earlier.
 
-Ví dụ, Lan đăng nhập từ thiết bị công ty để sử dụng ứng dụng quản lý tài liệu. Đến 09:00, hệ thống nhận một sự kiện đáng tin cậy cho biết tài khoản Lan đã bị khóa. Nếu ứng dụng vẫn chấp nhận mọi yêu cầu đến khi token hết hạn vào buổi chiều, việc khóa tài khoản chưa được thực thi hiệu quả tại ứng dụng đó.
+For example, Lan logs in from a company device to use a document management application. At 09:00, the system receives a trusted event indicating Lan's account has been locked. If the application keeps accepting every request until the token expires in the afternoon, the account lock has not been effectively enforced at that application.
 
-Một thiết kế xác minh liên tục cần trả lời được: thay đổi nào làm quyết định truy cập cũ không còn phù hợp, thay đổi được truyền tới đâu và thành phần nào thực sự chặn truy cập tiếp theo?
+A continuous verification design must answer: which changes render an old access decision invalid, where are those changes propagated, and which component actually blocks subsequent access?
 
-## 2. Xác minh lại điều gì?
+## 2. What gets re-verified?
 
-Quyết định truy cập cần gắn với chủ thể, tài nguyên, hành động và ngữ cảnh cụ thể. Các bằng chứng liên quan có thể đến từ nhiều lớp.
+Access decisions need to bind to a specific principal, resource, action, and context. Relevant evidence can come from multiple layers.
 
-| Lớp thông tin | Câu hỏi điển hình | Ví dụ thay đổi cần xem xét |
+| Information layer | Typical question | Example changes to consider |
 |---|---|---|
-| Identity | Chủ thể còn tồn tại và được phép hoạt động không? | Tài khoản bị khóa hoặc chấm dứt |
-| Authentication | Bằng chứng xác thực có hợp lệ và đủ mới cho thao tác không? | Phiên quá lâu chưa xác thực lại cho một thao tác nhạy cảm |
-| Authorization | Chủ thể còn quyền với tài nguyên và hành động này không? | Thu hồi role, membership hoặc grant chia sẻ |
-| Thiết bị hoặc workload | Nguồn thực hiện có đáp ứng chính sách hiện tại không? | Thiết bị bị đánh dấu có sự cố; workload không còn cấu hình được chấp thuận |
-| Phiên và credential | Phiên hoặc credential có bị thu hồi, hết hạn hay sai phạm vi không? | Access token dùng sai dịch vụ đích; phiên đã bị kết thúc |
-| Tài nguyên và môi trường | Điều kiện truy cập của tài nguyên có thay đổi không? | Tài liệu được phân loại nhạy cảm hơn hoặc policy mới có hiệu lực |
+| Identity | Does the principal still exist and remain allowed to operate? | Account locked or terminated |
+| Authentication | Is authentication evidence valid and fresh enough for the operation? | Session too old without re-authentication for a sensitive operation |
+| Authorization | Does the principal still hold permission for this resource and action? | Role, membership, or sharing grant revoked |
+| Device or workload | Does the executing source meet current policy? | Device flagged with an incident; workload no longer has an approved configuration |
+| Session and credential | Has the session or credential been revoked, expired, or mis-scoped? | Access token used for wrong target service; session terminated |
+| Resource and environment | Have access conditions for the resource changed? | Document classified as more sensitive or new policy takes effect |
 
-Không phải ứng dụng nào cũng có đầy đủ mọi tín hiệu. Thiết kế phải xác định bằng chứng nào là bắt buộc cho từng hành động và cách xử lý khi thiếu bằng chứng đó.
+Not every application has all signals available. The design must identify which evidence is mandatory for each action and how to handle missing evidence.
 
-Một địa chỉ IP nội bộ, thiết bị được quản lý hoặc một lần MFA thành công có thể là đầu vào của quyết định. Không yếu tố nào trong số đó tự động tạo quyền đọc mọi tài nguyên.
+An internal IP address, managed device, or successful MFA prompt can be inputs to a decision. None of those factors automatically grants read permission to all resources.
 
-Nếu Lan không có quyền `document.export`, việc xác thực lại thành công không được biến Lan thành người có quyền export. Xác thực bổ sung đáp ứng một điều kiện bảo mật; nó không thay thế quyết định cấp quyền nghiệp vụ.
+If Lan lacks `document.export` permission, successful re-authentication must not turn Lan into a user with export permission. Additional authentication satisfies a security condition; it does not replace a business authorization decision.
 
-## 3. Vòng lặp đánh giá và thực thi
+## 3. Evaluation and enforcement loop
 
-Một vòng lặp xác minh liên tục thường gồm thu thập bằng chứng, đánh giá chính sách, thực thi kết quả và tiếp nhận thay đổi.
+A continuous verification loop typically consists of evidence collection, policy evaluation, outcome enforcement, and change ingestion.
 
 ```text
-Yêu cầu truy cập + bằng chứng đã xác minh
+Access request + verified evidence
                     ↓
-          Đánh giá chính sách hiện tại
+          Evaluate current policy
                     ↓
-     Cho phép / giới hạn / yêu cầu bổ sung / từ chối
+     Allow / restrict / request additional evidence / deny
                     ↓
-         Điểm thực thi áp dụng quyết định
+         Enforcement point applies decision
                     ↓
-      Quan sát trạng thái và sự kiện liên quan
+      Observe state and relevant events
                     ↓
-        Đánh giá lại tại điểm thích hợp
+        Re-evaluate at appropriate points
 ```
 
-Có thể phân biệt các trách nhiệm sau:
+The following responsibilities can be distinguished:
 
-- **Nguồn tín hiệu** cung cấp trạng thái identity, quyền, thiết bị, phiên hoặc tài nguyên.
-- **Thành phần đánh giá chính sách** kết hợp bằng chứng với quy tắc để tạo quyết định.
-- **Điểm thực thi chính sách** bảo vệ API, dịch vụ hoặc tài nguyên và áp dụng quyết định đó.
+- **Signal sources** supply identity, permission, device, session, or resource state.
+- **Policy evaluation component** combines evidence with rules to produce a decision.
+- **Policy enforcement point** protects APIs, services, or resources and applies that decision.
 
-Đây là cách phân tách trách nhiệm để hiểu kiến trúc, không yêu cầu mọi hệ thống phải triển khai thành các dịch vụ độc lập. Một ứng dụng có thể kết hợp các trách nhiệm trong cùng tiến trình, nhưng vẫn cần biết nơi nào quyết định và nơi nào ngăn hành động.
+This is a separation of responsibilities for architectural understanding; it does not require every system to deploy these as independent services. An application may combine responsibilities in the same process, yet it still needs to know where decisions are made and where actions are prevented.
 
-Một cảnh báo được ghi vào dashboard chưa phải là thực thi. Nếu API tiếp tục trả dữ liệu như trước, hệ thống mới quan sát được thay đổi chứ chưa thay đổi quyền truy cập.
+An alert written to a dashboard is not enforcement. If the API keeps returning data as before, the system has only observed the change without changing access rights.
 
-### Ba cách kích hoạt đánh giá lại
+### Three triggers for re-evaluation
 
-| Cách kích hoạt | Khi nào diễn ra? | Vai trò |
+| Trigger | When does it occur? | Role |
 |---|---|---|
-| Theo yêu cầu hoặc thao tác | Khi đọc tài nguyên, gọi API hoặc thực hiện hành động nhạy cảm | Kiểm tra quyết định tại điểm sử dụng |
-| Theo sự kiện | Khi khóa tài khoản, thu hồi quyền, phát hiện thiết bị có sự cố hoặc cập nhật policy | Rút ngắn thời gian quyết định cũ còn được sử dụng |
-| Theo thời gian | Khi bằng chứng, cache hoặc quyết định được lưu tạm đạt giới hạn độ mới | Tránh phụ thuộc vào dữ liệu cũ vô thời hạn |
+| Per request or operation | When reading a resource, calling an API, or performing a sensitive action | Checks the decision at the point of use |
+| Event-driven | When an account is locked, permission revoked, device incident detected, or policy updated | Shortens the window an old decision remains usable |
+| Time-based | When cached evidence, caches, or stored decisions reach freshness limits | Avoids relying on stale data indefinitely |
 
-Ba cách này bổ sung cho nhau. Chỉ kiểm tra định kỳ có thể để lại khoảng trễ giữa hai lần kiểm tra. Chỉ dựa vào sự kiện có thể bỏ sót thay đổi khi sự kiện bị mất hoặc một thành phần chưa hỗ trợ tiếp nhận.
+These three approaches complement each other. Relying solely on periodic checks can leave a gap between checks. Relying solely on events can miss changes when events are lost or a component does not yet support consuming them.
 
-“Liên tục” không có nghĩa mọi tín hiệu đều được thu thập lại từ nguồn gốc cho từng gói tin mạng. Nó có nghĩa các quyết định có điểm kiểm tra, giới hạn hiệu lực và cơ chế phản ứng phù hợp với mức nhạy cảm của truy cập.
+"Continuous" does not mean all signals are fetched again from their origin for every network packet. It means decisions have checkpoints, validity bounds, and response mechanisms suited to the sensitivity of the access.
 
-## 4. Chất lượng tín hiệu quyết định chất lượng kiểm tra
+## 4. Signal quality determines verification quality
 
-Một tín hiệu chỉ hữu ích khi hệ thống hiểu được nguồn gốc, độ mới và đối tượng mà nó mô tả.
+A signal is only useful when the system understands its origin, freshness, and the entity it describes.
 
-### 4.1. Nguồn gốc và liên kết đúng đối tượng
+### 4.1. Provenance and proper entity binding
 
-Giả sử client gửi header `Device-Compliant: true`. Nếu ứng dụng tin trực tiếp giá trị này, người gọi có thể tự khai thiết bị của mình an toàn. Bằng chứng về thiết bị cần đến từ một nguồn được hệ thống tin cậy và được liên kết với đúng thiết bị, identity hoặc phiên đang được đánh giá.
+Suppose a client sends the header `Device-Compliant: true`. If the application trusts this value directly, callers can self-assert that their devices are secure. Device evidence must come from a source trusted by the system and be bound to the exact device, identity, or session under evaluation.
 
-Tương tự, một sự kiện “thu hồi phiên” cần chỉ đúng phiên hoặc phạm vi tài khoản. Không nên kết thúc phiên của một người khác chỉ vì các hệ thống dùng cùng chuỗi định danh cục bộ mà không đối chiếu nguồn phát hành hoặc tenant.
+Similarly, a "session revoked" event must pinpoint the exact session or account scope. Do not terminate someone else's session merely because systems share the same local identifier string without reconciling the issuer or tenant.
 
-Với sự kiện từ một thành phần bên ngoài, hệ thống cần kiểm tra tính xác thực của nguồn gửi, phạm vi áp dụng và cách nhận diện sự kiện. Chấp nhận một message chứa `accountDisabled=true` từ bất kỳ bên gửi nào có thể tạo ra một đường gây gián đoạn dịch vụ.
+For events from an external component, the system must verify sender authenticity, applicability scope, and event identification. Accepting a message containing `accountDisabled=true` from any sender could create a denial-of-service vector.
 
-### 4.2. Độ mới của bằng chứng
+### 4.2. Evidence freshness
 
-Cần phân biệt thời điểm trạng thái được quan sát tại nguồn với thời điểm ứng dụng nhận được thông báo. Một message vừa được nhận có thể chứa thông tin đã cũ nhiều giờ.
+Distinguish between when state was observed at the source and when the application received the notification. A newly received message may contain information that is hours old.
 
-Ví dụ bằng chứng minh họa:
+Illustrative evidence example:
 
 ```yaml
 signal:
@@ -101,70 +101,70 @@ signal:
   sourceVersion: 42
 ```
 
-Đây là schema minh họa, không phải định dạng giao thức bắt buộc. Policy cần xác định trạng thái `COMPLIANT` được chấp nhận trong bao lâu cho hành động đang xét. Thời hạn thích hợp cho việc đọc một thông báo nội bộ có thể khác với việc thay đổi quyền quản trị.
+This is an illustrative schema, not a mandatory protocol format. Policy must specify how long a `COMPLIANT` state is accepted for the action in question. A suitable window for reading an internal notice may differ from changing administrative permissions.
 
-Phiên bản hoặc số thứ tự từ nguồn, khi có và được dùng đúng, có thể hỗ trợ xử lý sự kiện trùng lặp hoặc đến sai thứ tự. Không nên để một sự kiện trạng thái tốt cũ ghi đè một trạng thái thu hồi mới hơn chỉ vì sự kiện cũ được nhận sau.
+A source version or sequence number, when available and used properly, can help handle duplicate or out-of-order events. Do not let an old healthy-state event overwrite a newer revocation state just because the old event arrived later.
 
-### 4.3. Unknown không có nghĩa là an toàn
+### 4.3. Unknown does not mean safe
 
-Không nhận được thông tin về thiết bị không đồng nghĩa thiết bị đáp ứng chính sách. Cần giữ riêng các trạng thái như `COMPLIANT`, `NON_COMPLIANT`, `UNKNOWN` hoặc bằng chứng quá cũ.
+Receiving no information about a device does not mean the device complies with policy. Keep states separate, such as `COMPLIANT`, `NON_COMPLIANT`, `UNKNOWN`, or stale evidence.
 
-| Tình trạng tín hiệu | Cách diễn giải |
+| Signal state | Interpretation |
 |---|---|
-| Đủ mới và xác nhận đáp ứng điều kiện | Có thể dùng để thỏa một yêu cầu của policy |
-| Đủ mới và xác nhận vi phạm điều kiện bắt buộc | Không cho phép hành động đòi hỏi điều kiện đó |
-| Không có dữ liệu hoặc dữ liệu quá cũ | Chưa đủ bằng chứng; áp dụng quy tắc dành cho thiếu tín hiệu |
-| Nguồn hoặc liên kết đối tượng không xác minh được | Không dùng làm bằng chứng đáng tin cậy |
+| Fresh enough and confirms condition met | Can be used to satisfy a policy requirement |
+| Fresh enough and confirms mandatory condition violated | Disallows actions requiring that condition |
+| No data or data too stale | Insufficient evidence; apply rules for missing signals |
+| Unverifiable source or entity binding | Do not use as trustworthy evidence |
 
-Không nên gộp mọi thứ thành một điểm số rồi cho phép tín hiệu “mạng nội bộ” bù cho tình trạng “tài khoản đã bị khóa”. Điều kiện từ chối bắt buộc cần giữ hiệu lực ngay cả khi những tín hiệu khác có vẻ thuận lợi.
+Do not collapse everything into a single score and allow an "internal network" signal to offset an "account locked" state. Mandatory deny conditions must remain in effect even when other signals look favorable.
 
-## 5. Kết quả đánh giá không chỉ có cho phép hoặc chặn
+## 5. Evaluation outcomes go beyond allow or block
 
-Tùy chính sách, hệ thống có thể đưa ra nhiều kết quả:
+Depending on policy, the system can produce several outcomes:
 
-- **Cho phép:** bằng chứng và quyền hiện tại đáp ứng yêu cầu.
-- **Cho phép có giới hạn:** chỉ đọc, giới hạn tài nguyên hoặc cấp quyền ngắn hạn theo policy được định nghĩa rõ.
-- **Yêu cầu xác thực bổ sung:** cần chứng minh thêm quyền kiểm soát tài khoản hoặc đáp ứng độ mới xác thực.
-- **Yêu cầu khắc phục:** thiết bị hoặc workload cần đáp ứng lại một điều kiện trước khi tiếp tục.
-- **Từ chối hoặc thu hồi:** không cho phép yêu cầu mới, kết thúc phiên hoặc ngắt kênh truy cập đang mở khi có cơ chế hỗ trợ.
+- **Allow:** current evidence and permissions meet requirements.
+- **Restricted allow:** read-only, resource-limited, or short-lived permission under a clearly defined policy.
+- **Require additional authentication:** need further proof of account control or authentication freshness.
+- **Require remediation:** device or workload must satisfy a condition again before proceeding.
+- **Deny or revoke:** disallow new requests, terminate the session, or cut open access channels when supported.
 
-Kết quả có điều kiện phải được thực thi tại máy chủ. Ví dụ, nếu quyết định chỉ cho phép đọc thì API cập nhật phải bị từ chối, ngay cả khi giao diện vẫn hiển thị nút lưu.
+Conditional outcomes must be enforced at the server. For example, if the decision only permits reading, the update API must deny requests even if the UI still shows a save button.
 
-Với yêu cầu xác thực bổ sung, hành động nhạy cảm chưa được thực hiện cho tới khi bằng chứng bổ sung được xác minh. Sau đó hệ thống cần đánh giá lại những điều kiện còn lại, vì quyền hoặc trạng thái tài nguyên có thể đã thay đổi trong thời gian người dùng hoàn tất xác thực.
+When additional authentication is required, the sensitive action is not executed until the supplementary evidence is verified. Afterward, the system must re-evaluate remaining conditions, because permissions or resource states may have changed while the user completed authentication.
 
-Một quyết định cũng cần có phạm vi và thời hạn rõ ràng. Quyết định cho phép Lan đọc tài liệu A trong tenant An Phú không được tái sử dụng để Lan xuất toàn bộ tài liệu tenant Bình Minh.
+A decision also needs a clear scope and expiration. A decision allowing Lan to read document A in tenant An Phu must not be reused for Lan to export all documents of tenant Binh Minh.
 
-## 6. Chính sách minh họa cho thao tác export
+## 6. Illustrative policy for an export operation
 
-Giả sử ứng dụng có hai hành động: đọc tài liệu và export dữ liệu nhạy cảm. Policy minh họa sau đây được đặt ra cho ví dụ, không phải bộ điều kiện chuẩn cho mọi tổ chức.
+Suppose an application has two actions: reading documents and exporting sensitive data. The illustrative policy below is set for this example, not as a standard rule set for every organization.
 
 ```text
-Đối với mọi hành động:
-  - Identity, membership và phiên phải còn hợp lệ.
-  - Tenant và tài nguyên phải đúng phạm vi.
-  - Chủ thể phải có quyền nghiệp vụ tương ứng.
-  - Tài khoản hoặc phiên đã bị thu hồi → từ chối.
+For all actions:
+  - Identity, membership, and session must still be valid.
+  - Tenant and resource must match scope.
+  - Principal must hold the corresponding business permission.
+  - Revoked account or session → deny.
 
-Đối với export dữ liệu nhạy cảm:
-  - Cần thiết bị đáp ứng policy và bằng chứng đủ mới.
-  - Cần bằng chứng xác thực đủ mạnh và đủ mới theo policy.
-  - Thiếu bằng chứng thiết bị bắt buộc → không thực hiện export.
-  - Thiếu độ mới xác thực nhưng các điều kiện khác hợp lệ
-    → yêu cầu xác thực bổ sung rồi đánh giá lại.
+For exporting sensitive data:
+  - Requires a policy-compliant device and sufficiently fresh evidence.
+  - Requires sufficiently strong and fresh authentication evidence per policy.
+  - Missing mandatory device evidence → do not execute export.
+  - Lacking authentication freshness while other conditions are valid
+    → require additional authentication, then re-evaluate.
 ```
 
-Một số quyết định có thể phát sinh:
+Several decisions may arise:
 
-| Ngữ cảnh | Kết quả theo policy minh họa |
+| Context | Outcome per illustrative policy |
 |---|---|
-| Có quyền export, thiết bị đạt yêu cầu, xác thực đủ mới | Có thể cho phép export |
-| Có quyền export nhưng xác thực chưa đủ mới | Yêu cầu xác thực bổ sung; chưa chạy export |
-| Không có quyền export dù MFA vừa thành công | Từ chối export |
-| Tài khoản đã bị khóa | Từ chối; không dùng MFA để bỏ qua trạng thái khóa |
-| Không lấy được bằng chứng thiết bị bắt buộc | Không chạy export cho đến khi đủ điều kiện |
-| Token hợp lệ về định dạng và thời hạn nhưng phiên đã bị thu hồi | Từ chối nếu điểm thực thi đã nhận và áp dụng trạng thái thu hồi |
+| Has export permission, compliant device, fresh authentication | May allow export |
+| Has export permission, but authentication not fresh enough | Require additional authentication; do not run export yet |
+| Lacks export permission even after just completing MFA | Deny export |
+| Account locked | Deny; do not use MFA to bypass lock state |
+| Unable to obtain mandatory device evidence | Do not run export until conditions are met |
+| Token valid in format and expiration, but session revoked | Deny if enforcement point has received and applied revocation state |
 
-Mã giả cho luồng quyết định:
+Pseudocode for the decision flow:
 
 ```text
 function handleSensitiveAction(request):
@@ -191,127 +191,127 @@ function handleSensitiveAction(request):
     return executeWithinAuthorizedScope(request, decision)
 ```
 
-Mã giả mô tả trách nhiệm chứ chưa phải một triển khai hoàn chỉnh. Nếu quyết định được lưu tạm hoặc gửi sang thành phần khác, cần ràng buộc nó với đúng chủ thể, phiên, tenant, tài nguyên, hành động và thời hạn. Một kết quả `ALLOW` không có ngữ cảnh không đủ để thực thi an toàn.
+The pseudocode describes responsibilities rather than a complete implementation. If a decision is cached or passed to another component, it must be bound to the exact principal, session, tenant, resource, action, and expiration. A contextless `ALLOW` result is insufficient for safe execution.
 
-Đối với thay đổi đặc quyền hoặc thao tác ghi quan trọng, có thể cần kiểm tra phiên bản quyền hay trạng thái tài nguyên ngay tại ranh giới thực thi. Điều này giảm nguy cơ quyền đã bị thu hồi sau khi đánh giá nhưng trước khi thay đổi được ghi. Kiến trúc vẫn cần xác định rõ tính nhất quán và khoảng trễ thực tế, thay vì giả định mọi thành phần cập nhật đồng thời.
+For privilege changes or critical writes, it may be necessary to check permission version or resource state right at the execution boundary. This reduces the risk of permissions being revoked after evaluation but before the change is written. The architecture still needs to specify consistency and actual latency rather than assuming all components update simultaneously.
 
-## 7. Phiên, token và khoảng trễ thu hồi
+## 7. Sessions, tokens, and revocation latency
 
-### 7.1. Token còn hạn chưa nói hết trạng thái truy cập
+### 7.1. An unexpired token does not tell the whole access story
 
-Một access token có thể vẫn còn hạn sau khi tài khoản hoặc quyền của chủ thể thay đổi. Nếu resource server chỉ xác minh chữ ký và thời hạn của token, nó có thể chưa biết một thay đổi xảy ra sau thời điểm token được cấp.
+An access token can remain unexpired after a principal's account or permissions change. If a resource server only verifies the token's signature and expiration, it may be unaware of a change that occurred after the token was issued.
 
-Kiểm tra token tại mỗi yêu cầu là cần thiết theo mô hình credential đang dùng, nhưng không tự động biến các claim thành trạng thái hiện tại. Role được chụp vào token lúc cấp có thể đã khác với role hiệu lực lúc sử dụng.
+Validating the token on every request is necessary under the credential model in use, but it does not automatically turn claims into current state. Roles snapshotted into a token at issuance may differ from effective roles at usage time.
 
-Các cơ chế có thể kết hợp gồm:
+Mechanisms that can be combined include:
 
-- Access token có thời hạn phù hợp để giới hạn thời gian sử dụng dữ liệu cũ.
-- Kiểm tra phiên, quyền hoặc phiên bản quyền tại máy chủ.
-- Tra cứu trạng thái token theo cơ chế của hệ thống xác thực.
-- Tiếp nhận sự kiện thu hồi để cập nhật danh sách phiên hoặc credential không còn được chấp nhận.
-- Vô hiệu hóa cache quyết định quyền khi có thay đổi liên quan.
+- Appropriately short access token lifetimes to bound how long stale data is used.
+- Server-side checks on session, permissions, or permission versions.
+- Token status lookups according to the authentication system's mechanism.
+- Ingesting revocation events to update lists of unacceptable sessions or credentials.
+- Invalidating permission decision caches when relevant changes occur.
 
-Mỗi cơ chế có chi phí, phụ thuộc vận hành và giới hạn riêng. Tra cứu trạng thái nhưng lưu kết quả quá lâu cũng có thể giữ quyết định cũ. Token ngắn hạn giúp giới hạn một khoảng thời gian, nhưng không tương đương với việc thu hồi tức thời trong khoảng thời gian đó.
+Each mechanism has its own cost, operational dependencies, and limitations. Looking up state yet caching the result for too long can also retain stale decisions. Short-lived tokens help bound a time window, yet they do not equal instant revocation within that window.
 
-### 7.2. Phải xác định thu hồi cái gì
+### 7.2. Specify what is being revoked
 
-| Hành động | Điều nó trực tiếp tác động | Điều không nên mặc định |
+| Action | What it directly affects | What should not be assumed by default |
 |---|---|---|
-| Thu hồi một phiên ứng dụng | Phiên do ứng dụng quản lý và các điểm có kiểm tra trạng thái đó | Mọi access token ở mọi dịch vụ tự động vô hiệu |
-| Thu hồi refresh credential | Khả năng nhận credential mới theo cơ chế tương ứng | Access token đã cấp lập tức hết hiệu lực |
-| Thu hồi role hoặc membership | Quyền hiệu lực ở nguồn quản lý quyền | Mọi cache và token đã nhận thay đổi ngay |
-| Chặn một thiết bị | Truy cập gắn với thiết bị theo khả năng liên kết và thực thi | Tự động khóa toàn bộ identity trong mọi trường hợp |
+| Revoke an application session | The session managed by the application and points checking that state | Every access token across all services becomes invalid automatically |
+| Revoke a refresh credential | Ability to obtain new credentials per the corresponding mechanism | Already-issued access tokens expire immediately |
+| Revoke a role or membership | Effective permissions at the authorization management source | Every cache and token already received the change immediately |
+| Block a device | Access tied to the device per binding and enforcement capabilities | Automatically locks the entire identity in all cases |
 
-Chính sách thu hồi cần khớp với khả năng của resource server và những kênh truy cập đang tồn tại. Nếu một dịch vụ chưa tiêu thụ sự kiện thu hồi, phải ghi nhận giới hạn đó trong thiết kế và chọn biện pháp phù hợp cho dữ liệu nhạy cảm.
+Revocation policy must match the capabilities of resource servers and existing access channels. If a service does not yet consume revocation events, document that limitation in the design and choose appropriate measures for sensitive data.
 
-### 7.3. Khoảng trễ phản ứng cần đo được
+### 7.3. Reaction latency must be measurable
 
-Có thể hình dung thời gian phản ứng của một đường xử lý sự kiện gồm thời gian phát hiện thay đổi, thời gian truyền thay đổi và thời gian điểm thực thi áp dụng thay đổi. Đây là mô hình phân tích vận hành, không phải công thức đảm bảo cho mọi kiến trúc.
+The reaction time of an event-handling path can be thought of as change detection time, change propagation time, and time for the enforcement point to apply the change. This is an operational analysis model, not a formula guaranteed for every architecture.
 
-Nếu điểm thực thi chỉ cập nhật khi cache hết hạn hoặc khi token được làm mới, thời gian chờ đó cũng ảnh hưởng cửa sổ truy cập còn lại. Vì vậy, cần đo từ lúc một trạng thái được xác lập ở nguồn đến lúc một yêu cầu liên quan thực sự bị từ chối tại các dịch vụ đích.
+If an enforcement point only updates when a cache expires or when a token is refreshed, that waiting time also affects the remaining access window. Therefore, measure from when a state is established at the source to when a related request is actually denied at target services.
 
-## 8. Kết nối dài và tác vụ bất đồng bộ
+## 8. Long-lived connections and asynchronous tasks
 
-Đánh giá lại từng HTTP request không đủ cho mọi loại truy cập. Một kết nối WebSocket, phiên điều khiển từ xa hoặc luồng tải dữ liệu có thể kéo dài sau thời điểm thiết lập ban đầu.
+Re-evaluating per HTTP request is not sufficient for every access pattern. A WebSocket connection, remote control session, or data download stream can continue long after initial establishment.
 
-Thiết kế cần xác định các điểm kiểm tra trong vòng đời kênh đó: khi mở kết nối, khi bắt đầu một hành động nhạy cảm, theo thời hạn đánh giá hoặc khi nhận sự kiện thu hồi. Nếu có yêu cầu ngắt truy cập đang mở, điểm thực thi phải có khả năng tìm và đóng đúng kênh.
+Designs must define checkpoints within that channel's lifecycle: when opening the connection, when starting a sensitive action, at evaluation intervals, or when receiving a revocation event. If open access must be cut off, the enforcement point must be able to locate and close the right channel.
 
-Với một luồng dữ liệu, việc thu hồi chỉ có thể chặn các hành động hoặc dữ liệu chưa được cung cấp theo khả năng của hệ thống. Nó không thu lại dữ liệu mà người dùng đã tải hoặc đã nhìn thấy.
+With a data stream, revocation can only block actions or data not yet delivered within the system's capabilities. It does not claw back data the user has already downloaded or seen.
 
-Đối với job export hoặc xử lý nền, cần phân biệt thẩm quyền của người yêu cầu và thẩm quyền của workload thực thi. Hệ thống phải quy định job có cần kiểm tra lại quyền người yêu cầu khi bắt đầu chạy hay ở các mốc tiếp theo không.
+For export jobs or background processing, distinguish the authority of the requester from the authority of the executing workload. The system must specify whether the job needs to re-check the requester's permissions when starting execution or at subsequent milestones.
 
-Ví dụ, một export nhạy cảm có thể kiểm tra quyền khi nhận yêu cầu, khi worker bắt đầu xử lý và khi người dùng tải kết quả. Việc hủy job không tự động làm mất hiệu lực một liên kết tải đã được cấp trước đó; cơ chế phân phối kết quả phải có thiết kế thời hạn và thu hồi tương ứng.
+For example, a sensitive export may check permissions upon receiving the request, when the worker starts processing, and when the user downloads the result. Canceling a job does not automatically invalidate a download link issued earlier; result delivery mechanisms must have matching expiration and revocation designs.
 
-## 9. Tình huống xuyên suốt: thay đổi trạng thái trong một phiên
+## 9. Running scenario: state changes within a session
 
-Lan đăng nhập vào ứng dụng tài liệu của An Phú. Thiết bị được quản lý, membership hoạt động và Lan có quyền đọc lẫn export.
+Lan logs into An Phu's document application. The device is managed, membership is active, and Lan has both read and export permissions.
 
-| Thời điểm | Sự kiện | Hành vi mong đợi theo policy ví dụ |
+| Time | Event | Expected behavior per example policy |
 |---|---|---|
-| T0 | Lan đăng nhập thành công | Tạo phiên; vẫn kiểm tra quyền với tài nguyên ở các lần sử dụng |
-| T1 | Lan đọc một tài liệu được phép | Kiểm tra tenant, quyền đọc và điều kiện hiện hành rồi trả dữ liệu |
-| T2 | Lan yêu cầu export; bằng chứng xác thực chưa đủ mới | Chưa export; yêu cầu xác thực bổ sung |
-| T3 | Lan hoàn tất xác thực bổ sung | Đánh giá lại quyền và điều kiện trước khi chạy export |
-| T4 | Nguồn thiết bị báo thiết bị không còn đáp ứng điều kiện bắt buộc | Cập nhật trạng thái; chặn các hành động yêu cầu điều kiện đó khi điểm thực thi áp dụng thay đổi |
-| T5 | Tài khoản Lan bị khóa | Từ chối truy cập theo cơ chế thu hồi; xử lý phiên và kênh đang mở trong phạm vi hệ thống hỗ trợ |
+| T0 | Lan logs in successfully | Create session; still check resource permissions on subsequent uses |
+| T1 | Lan reads a permitted document | Check tenant, read permission, and current conditions, then return data |
+| T2 | Lan requests export; authentication evidence not fresh enough | Do not export yet; request additional authentication |
+| T3 | Lan completes additional authentication | Re-evaluate permissions and conditions before running export |
+| T4 | Device source reports device no longer meets mandatory conditions | Update state; block actions requiring that condition once enforcement point applies change |
+| T5 | Lan's account is locked | Deny access per revocation mechanism; handle open sessions and channels within system support |
 
-Nếu sự kiện T4 chỉ xuất hiện trên dashboard còn API export tiếp tục cho phép vô thời hạn, vòng lặp thực thi chưa hoàn chỉnh.
+If event T4 only appears on a dashboard while the export API continues allowing requests indefinitely, the enforcement loop is incomplete.
 
-Nếu Lan hoàn tất MFA ở T3 nhưng quyền export đã bị thu hồi trong lúc đó, kết quả đúng vẫn là từ chối export. Một lần xác thực mới không khôi phục một quyền đã bị gỡ.
+If Lan completes MFA at T3 while export permission was revoked in the meantime, the right outcome is still to deny export. A fresh authentication does not restore a removed permission.
 
-Nếu tài liệu đã được tải xong ở T1, hệ thống không thể xem thao tác khóa tài khoản tại T5 như cách xóa bản sao đã nằm trên thiết bị. Xác minh liên tục giới hạn các truy cập tiếp theo; bảo vệ dữ liệu sau khi cung cấp còn cần những kiểm soát khác phù hợp với sản phẩm.
+If a document already finished downloading at T1, the system cannot treat locking the account at T5 as deleting the copy sitting on the device. Continuous verification limits subsequent access; protecting data after delivery requires other controls suited to the product.
 
-## 10. Khi nguồn tín hiệu hoặc dịch vụ chính sách gặp lỗi
+## 10. When signal sources or policy services fail
 
-Xác minh liên tục tạo thêm các phụ thuộc cần được vận hành. Nguồn trạng thái thiết bị có thể chậm; sự kiện thu hồi có thể đến sai thứ tự; thành phần đánh giá chính sách có thể không truy cập được.
+Continuous verification introduces additional dependencies that must be operated. The device status source may be slow; revocation events may arrive out of order; the policy evaluation component may become unreachable.
 
-Thiết kế cần quy định trước cách xử lý cho từng loại hành động:
+The design must specify handling beforehand for each action category:
 
-- Với hành động đòi hỏi bằng chứng bắt buộc mà không có bằng chứng đủ mới, không thực hiện hành động đó.
-- Với hành động ít nhạy cảm hơn, policy có thể cho phép sử dụng bằng chứng hoặc quyết định đã lưu trong một giới hạn cụ thể, nếu mức rủi ro đã được chấp nhận rõ ràng.
-- Không tự động chuyển lỗi kiểm tra thành `ALLOW` cho mọi hành động.
-- Không để một quyết định lưu tạm mất thời hạn trở thành quyền truy cập vô hạn khi hệ thống phụ thuộc bị lỗi.
+- For actions requiring mandatory evidence without sufficiently fresh evidence, do not execute that action.
+- For less sensitive actions, policy may permit using cached evidence or decisions within a specific bound, if the risk level has been explicitly accepted.
+- Do not automatically convert check failures into `ALLOW` for all actions.
+- Do not let an expired cached decision become unlimited access when dependent systems fail.
 
-Một cơ chế truy cập khẩn cấp, nếu có, cần được thiết kế riêng với phạm vi, người chịu trách nhiệm, thời hạn và audit. Nó không nên là hành vi fallback ngầm mà bất kỳ người gọi nào cũng có thể kích hoạt bằng cách làm một dịch vụ kiểm tra bị lỗi.
+An emergency access mechanism, if any, must be designed separately with scope, accountable parties, duration, and auditing. It should not be an implicit fallback behavior that any caller can trigger by causing a verification service to fail.
 
-Các chỉ số hữu ích gồm độ mới của tín hiệu tại thời điểm quyết định, thời gian thu hồi được áp dụng tại dịch vụ đích, tỷ lệ quyết định dùng cache, số hành động bị chặn do thiếu tín hiệu và số điểm thực thi chưa nhận được phiên bản policy hiện hành.
+Useful metrics include signal freshness at decision time, revocation application time at target services, cached decision rate, actions blocked due to missing signals, and enforcement points that have not yet received the current policy version.
 
-Audit nên ghi chủ thể, tenant, hành động, tài nguyên hoặc phạm vi cần thiết, kết quả, lý do và phiên bản chính sách hoặc bằng chứng liên quan. Không lưu mật khẩu, token đầy đủ hay dữ liệu nhạy cảm quá mức để giải thích một quyết định.
+Audits should record principal, tenant, action, required resource or scope, outcome, reason, and relevant policy version or evidence. Do not store passwords, full tokens, or excessive sensitive data just to explain a decision.
 
-Thu thập nhiều tín hiệu hơn không tự động làm policy tốt hơn. Cần giới hạn dữ liệu theo mục đích, bảo vệ quyền truy cập vào tín hiệu và có cách xử lý khi tín hiệu sai dẫn tới chặn nhầm người dùng hợp lệ.
+Collecting more signals does not automatically make a policy better. Data must be minimized to its purpose, access to signals protected, and processes established for when bad signals wrongly block legitimate users.
 
-## 11. Áp dụng cho workload identity
+## 11. Applying to workload identity
 
-Continuous verification không chỉ dành cho con người. Một dịch vụ xử lý đơn hàng hoặc worker export cũng có identity, credential, quyền và trạng thái triển khai có thể thay đổi.
+Continuous verification is not only for humans. An order-processing service or export worker also has an identity, credentials, permissions, and deployment state that can change.
 
-Ví dụ, worker export chỉ được đọc một tập dữ liệu cho một tenant trong một tác vụ cụ thể. Việc nó nằm trong mạng nội bộ không thay thế kiểm tra workload identity, dịch vụ đích, tenant và quyền của tác vụ.
+For example, an export worker may only read a dataset for one tenant within a specific task. Being inside the internal network does not replace checking workload identity, target service, tenant, and task permissions.
 
-Các kiểm tra có thể gồm credential còn hợp lệ, quyền workload còn hiệu lực, phạm vi token hoặc chứng thực phù hợp và cấu hình triển khai đáp ứng policy của tổ chức. Nếu sử dụng bằng chứng môi trường thực thi, nguồn và độ mới của bằng chứng đó cũng cần được xác minh.
+Checks may include valid credentials, active workload permissions, appropriate token or attestation scope, and deployment configuration meeting organization policy. When using runtime environment evidence, the source and freshness of that evidence must also be verified.
 
-Workload không giải quyết xác thực bổ sung bằng cách hiện hộp thoại MFA. Thay vào đó, hệ thống có thể yêu cầu credential mới theo cơ chế được thiết kế, đánh giá lại quyền, chặn tác vụ, cách ly workload hoặc yêu cầu người có thẩm quyền xử lý qua quy trình vận hành riêng.
+Workloads do not resolve step-up authentication by showing an MFA dialog. Instead, the system may require fresh credentials via a designed mechanism, re-evaluate permissions, block the task, isolate the workload, or require an authorized operator to handle it via a separate operational process.
 
-Luân chuyển credential hỗ trợ quản lý vòng đời bí mật nhưng không thay thế kiểm tra quyền. Một credential vừa được cấp vẫn có thể mang phạm vi quá rộng hoặc được dùng cho một hành động ngoài nhiệm vụ.
+Credential rotation supports secret lifecycle management but does not replace permission checks. A newly issued credential can still carry overly broad scope or be used for an out-of-task action.
 
-## 12. Những hiểu lầm và câu hỏi tự kiểm tra
+## 12. Misconceptions and self-check questions
 
-**“Continuous verification là bắt MFA liên tục.”** Nhiều kiểm tra diễn ra ở máy chủ và không cần người dùng tương tác. MFA chỉ là một loại bằng chứng xác thực.
+**"Continuous verification means prompting MFA constantly."** Many checks occur server-side without requiring user interaction. MFA is only one kind of authentication evidence.
 
-**“Đã kiểm tra token ở mọi API nên quyền luôn mới.”** Token có thể chứa trạng thái tại thời điểm cấp. Cần xem resource server biết thay đổi quyền hoặc thu hồi bằng cách nào.
+**"Tokens are checked on every API, so permissions are always fresh."** Tokens may contain state from issuance time. You must examine how the resource server learns of permission changes or revocations.
 
-**“Thiết bị đạt chuẩn thì được truy cập mọi tài nguyên.”** Trạng thái thiết bị chỉ thỏa một điều kiện, không thay thế quyền nghiệp vụ, tenant hoặc phạm vi tài nguyên.
+**"A compliant device can access every resource."** Device state only satisfies one condition; it does not replace business permissions, tenant, or resource scope.
 
-**“Phát hiện rủi ro là đã bảo vệ được truy cập.”** Cần có đường truyền và điểm thực thi áp dụng quyết định mới.
+**"Detecting risk means access is already protected."** There must be a propagation path and enforcement point applying the new decision.
 
-**“Đã thu hồi refresh credential là mọi token cũ đều hỏng ngay.”** Hiệu lực access token đã cấp còn phụ thuộc cách resource server kiểm tra và tiếp nhận thu hồi.
+**"Revoking the refresh credential breaks all old tokens immediately."** The validity of already-issued access tokens still depends on how resource servers verify and ingest revocations.
 
-**“Xác minh liên tục bảo đảm không còn khoảng trễ.”** Mọi kiến trúc có giới hạn về truyền trạng thái, cache, xử lý đang diễn ra và khả năng ngắt kênh. Cần đo và quản lý các giới hạn đó.
+**"Continuous verification guarantees zero latency."** Every architecture has limits in state propagation, caching, in-flight processing, and channel termination. Those limits must be measured and managed.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. Vì sao một lần MFA mới không đủ để cho phép thao tác mà chủ thể đã bị thu hồi quyền?
-2. Sự khác nhau giữa `UNKNOWN` và trạng thái đáp ứng điều kiện là gì khi nguồn tín hiệu không truy cập được?
-3. Khi tài khoản bị khóa, những thành phần nào phải nhận hoặc tra cứu trạng thái để yêu cầu tiếp theo bị từ chối?
-4. Một WebSocket đang mở hoặc job export đang chờ cần các điểm đánh giá lại nào?
-5. Làm thế nào đo được khoảng thời gian từ sự kiện thu hồi tại nguồn đến khi API đích thực sự chặn truy cập?
+1. Why is a fresh MFA check not enough to permit an operation whose permission was revoked from the principal?
+2. What is the difference between `UNKNOWN` and a condition-met state when a signal source is unreachable?
+3. When an account is locked, which components must receive or look up the state so subsequent requests are denied?
+4. What re-evaluation points do an open WebSocket or a queued export job need?
+5. How can you measure the elapsed time from a revocation event at the source until the target API actually blocks access?
 
-Continuous verification duy trì mối liên hệ giữa bằng chứng hiện hành, chính sách và hành động được thực thi. Giá trị của nó nằm ở khả năng thay đổi quyết định khi trạng thái thay đổi, với phạm vi và độ trễ được xác định rõ cho từng loại truy cập.
+Continuous verification maintains the link between current evidence, policy, and executed actions. Its value lies in the ability to change decisions as state changes, with clearly defined scope and latency for each type of access.

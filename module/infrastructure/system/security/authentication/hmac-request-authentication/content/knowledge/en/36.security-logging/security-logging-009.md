@@ -1,71 +1,71 @@
-# Audit revocation: kiểm toán việc thu hồi credential HMAC
+# Audit Revocation: Auditing the Revocation of HMAC Credentials
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Bài học **Audit revocation** thuộc chương **Security logging**, nằm trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. Module thiết kế xác thực HTTP request bằng HMAC với **shared secret** và **canonical request** bao gồm method, URI, header hoặc body theo hợp đồng ký. Người học phải xác minh chữ ký, chống replay bằng timestamp/nonce, xoay vòng khóa, kiểm thử gateway/proxy và phân biệt **authentication** với **authorization**.
+The **Audit revocation** lesson belongs to the **Security logging** chapter within the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module. The module designs HTTP request authentication via HMAC using **shared secrets** and a **canonical request** covering method, URI, headers, or body per the signing contract. Learners must verify signatures, prevent replay with timestamp/nonce, rotate keys, test gateways/proxies, and distinguish **authentication** from **authorization**.
 
-Trong cơ chế HMAC, nếu shared secret bị lộ, một bên không được phép có thể tạo chữ ký hợp lệ cho request mới. **Revocation** (thu hồi credential) là quyết định của hệ thống rằng một key/credential cụ thể không còn được chấp nhận, ngay cả khi MAC tính bằng secret cũ vẫn đúng về mặt mật mã. **Audit revocation** là khả năng ghi lại và kiểm chứng *ai đã yêu cầu, ai đã phê duyệt, điều gì được thu hồi, khi nào quyết định có hiệu lực, quyết định đã đến các verifier nào và các request sau đó bị xử lý ra sao*.
+In HMAC, if a shared secret leaks, an unauthorized party can compute valid signatures for fresh requests. **Revocation** is the system's decision that a specific key/credential is no longer accepted, even when a MAC computed with the old secret remains cryptographically valid. **Audit revocation** is the ability to record and prove *who requested it, who approved it, what was revoked, when the decision took effect, which verifiers received the decision, and how subsequent requests were handled*.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt lệnh thu hồi, thay đổi trạng thái credential, thông báo lan truyền và bản ghi từ chối request dùng key đã thu hồi.
-2. Thiết kế audit event đầy đủ để truy vết thu hồi theo client, tenant, key ID và hop gateway/backend mà không ghi secret, signature hay body nhạy cảm.
-3. Đặt thay đổi trạng thái và sự kiện audit vào **cùng một giao dịch bền vững**; dùng transactional outbox khi gửi sự kiện sang hệ thống khác.
-4. Định nghĩa thời điểm thu hồi có hiệu lực, cửa sổ dữ liệu cache có thể cũ, hành vi fail-closed và các bằng chứng xác nhận verifier đã nhận trạng thái mới.
-5. Giữ response công khai của authentication failure nhất quán (thường HTTP 401), còn nguyên nhân chi tiết chỉ xuất hiện trong audit/log có phân quyền.
-6. Xây dựng cảnh báo, truy vấn kiểm toán và kiểm thử âm tính cho các trường hợp race condition, retry, key rotation và gateway rewrite.
+1. Distinguish revocation commands, credential state changes, propagation notifications, and rejection records for requests using revoked keys.
+2. Design comprehensive audit events to trace revocations by client, tenant, key ID, and gateway/backend hops without logging secrets, signatures, or sensitive bodies.
+3. Place state changes and audit events inside **the same durable transaction**, using a transactional outbox when publishing events to external systems.
+4. Define revocation effective times, potential stale-cache windows, fail-closed behavior, and evidence confirming verifiers loaded the new state.
+5. Keep public authentication failure responses uniform (typically HTTP 401), reserving detailed reasons for access-controlled audits/logs.
+6. Build alerts, audit queries, and negative tests for race conditions, retries, key rotation, and gateway rewrites.
 
-## 1. Audit revocation khác gì application log thông thường?
+## 1. How Does Audit Revocation Differ from Ordinary Application Logs?
 
-Giả sử lúc 09:00 một operator được phép thu hồi key `partner-a-k3` vì nghi ngờ rò rỉ. Từ 09:01, một request mới ký bằng secret của key đó vẫn có thể tạo ra HMAC-SHA256 đúng. Nếu verifier chỉ kiểm tra MAC mà không đọc trạng thái key active/revoked, request sẽ được chấp nhận. Nếu verifier dùng credential cache chưa cập nhật, nó cũng có thể chấp nhận nhầm.
+Suppose at 09:00 an authorized operator revokes key `partner-a-k3` due to suspected leakage. At 09:01, a fresh request signed with that key's secret still produces a mathematically valid HMAC-SHA256. If the verifier checks only the MAC without reading active/revoked key state, the request passes. If the verifier relies on a stale credential cache, it can also mistakenly accept it.
 
-Một dòng log như `"key disabled"` chưa đủ để giải thích sự cố. Người kiểm toán cần nối được chuỗi bằng chứng:
+A log line like `"key disabled"` cannot explain an incident. Auditors must link the full chain of evidence:
 
-- **Ý định:** ai đề xuất thu hồi, thuộc phạm vi tenant/client nào, với lý do và ticket nào?
-- **Quyết định:** ai có quyền duyệt/thực hiện, policy nào được dùng, có cần hai người phê duyệt không?
-- **Thực thi:** trạng thái authoritative thực sự đã đổi ở đâu, phiên bản trạng thái bao nhiêu, thời điểm commit nào?
-- **Lan truyền:** các gateway, backend và cache verifier đã thấy phiên bản mới lúc nào, có node nào trễ hoặc lỗi?
-- **Hậu kiểm:** request dùng key đã thu hồi sau mốc hiệu lực có bị từ chối không, còn authentication success bất thường nào cần điều tra?
+- **Intent:** who proposed revocation, within which tenant/client scope, with what reason and ticket?
+- **Decision:** who had authority to approve/execute, which policy applied, was two-person approval required?
+- **Execution:** where did the authoritative state actually change, at what state version, and at what commit timestamp?
+- **Propagation:** when did gateways, backends, and verifier caches observe the new version; were any nodes lagging or failing?
+- **Post-verification:** were requests using the revoked key rejected after the effective timestamp, or are there anomalous authentication successes needing investigation?
 
-| Bản ghi | Mục đích | Độ tin cậy và vòng đời |
+| Record | Purpose | Reliability and Lifecycle |
 |---|---|---|
-| Application log | Debug lỗi ứng dụng, hiệu năng, xử lý request | Có thể bị sampling, rotate, mất vì quá tải |
-| Security event/metric | Phát hiện tấn công, số lượng request bị từ chối | Thường tổng hợp/sampling; không đủ làm bằng chứng lệnh thu hồi |
-| **Revocation audit record** | Chứng minh hành vi quản trị và thay đổi trạng thái credential | Phải bền vững, gắn actor/target/thời gian/phiên bản, chống sửa xóa ngoài quy trình |
-| Propagation acknowledgment | Chứng minh một verifier đã tiếp nhận phiên bản trạng thái | Chứng minh mức độ đồng bộ tại một thời điểm; không tự chứng minh mọi request đều được xử lý đúng |
-| Authentication decision record | Chứng minh quyết định allow/deny của một request tại điểm verify | Cần liên kết với credential, thời gian quyết định và phiên bản trạng thái đã dùng |
+| Application log | Debugging app errors, performance, request handling | Subject to sampling, rotation, or loss under overload |
+| Security event/metric | Attack detection, counts of rejected requests | Often aggregated/sampled; insufficient as proof of revocation commands |
+| **Revocation audit record** | Proves administrative action and credential state change | Must be durable, bind actor/target/time/version, and prevent out-of-band modification/deletion |
+| Propagation acknowledgment | Proves a verifier ingested a state version | Proves synchronization at a point in time; does not by itself prove every request was handled properly |
+| Authentication decision record | Proves a verifier's allow/deny decision for a request | Must link to credential, decision time, and state version used |
 
-**Ranh giới quan trọng:** bản ghi `credential.revoked` là bằng chứng thay đổi trạng thái ở *source of truth*. Nó **không tự động chứng minh** rằng mọi gateway/backend đã dừng chấp nhận key đó vào cùng một thời điểm. Muốn khẳng định hiệu lực trên toàn hệ thống phải có thiết kế về cache, đồng bộ và kiểm thử phù hợp.
+**Crucial boundary:** a `credential.revoked` record proves state changed at the *source of truth*. It **does not automatically prove** that every gateway and backend stopped accepting that key at the exact same instant. Proving system-wide enforcement requires explicit cache design, synchronization, and testing.
 
-## 2. Những sự kiện nào cần kiểm toán?
+## 2. Which Events Must Be Audited?
 
-HMAC credential có thể thuộc client, tenant hoặc gateway nội bộ. Một credential có `keyId` công khai để tra secret, nhưng shared secret không được xuất hiện trong audit. Nên dùng **credentialId nội bộ bất biến** để liên kết mọi sự kiện, còn key ID/tenant/owner chỉ được hiển thị cho người có quyền xem.
+HMAC credentials may belong to clients, tenants, or internal gateways. A credential exposes a `keyId` for secret lookup, yet the shared secret must never appear in audits. Use an **immutable internal `credentialId`** to link all events, revealing key ID/tenant/owner only to authorized viewers.
 
-Bộ event mẫu:
+Sample event set:
 
-| Event type | Khi ghi | Thông tin cần có |
+| Event Type | When Recorded | Required Details |
 |---|---|---|
-| `credential.revocation.requested` | Có yêu cầu hợp lệ đi vào quy trình | Request ID, actor, target credential, reason code, ticket, thời gian |
-| `credential.revocation.approved` | Chính sách yêu cầu approval và người có quyền duyệt | Approver, policy/role, target, request tương ứng |
-| `credential.revocation.denied` | Yêu cầu bị từ chối trước khi thực thi | Actor, decision, mã lý do; không cập nhật key |
-| **`credential.revoked`** | Trạng thái authoritative chuyển sang revoked và được commit | Credential, old/new state, old/new version, thời điểm có hiệu lực |
-| `credential.revocation.publish_requested` | Outbox yêu cầu phát thay đổi ra hệ thống phân phối | Event ID, phiên bản, destination/topic |
-| `credential.revocation.propagated` | Verifier xác nhận đã nạp phiên bản cần thiết | Node/hop, version, observedAt, result |
-| `credential.revocation.propagation_failed` | Phát hoặc áp dụng sự kiện không thành công | Node/hop, retry count, error class an toàn |
-| `hmac.authentication.rejected` | Verifier từ chối request theo chính sách credential | Route, hop, claimed key reference, internal reason, request ID |
-| `hmac.authentication.accepted` | Verifier cho request đi tiếp sau khi xác thực | Verified credential ID, decisionAt, credential state/version (nếu có thể ghi an toàn) |
+| `credential.revocation.requested` | Valid request enters workflow | Request ID, actor, target credential, reason code, ticket, timestamp |
+| `credential.revocation.approved` | Policy requires approval and authorized approver grants it | Approver, policy/role, target, matching request |
+| `credential.revocation.denied` | Request rejected prior to execution | Actor, decision, reason code; key not updated |
+| **`credential.revoked`** | Authoritative state transitions to revoked and commits | Credential, old/new state, old/new version, effective timestamp |
+| `credential.revocation.publish_requested` | Outbox schedules publishing the change to distribution | Event ID, version, destination/topic |
+| `credential.revocation.propagated` | Verifier confirms loading the required version | Node/hop, version, `observedAt`, result |
+| `credential.revocation.propagation_failed` | Publishing or applying the event fails | Node/hop, retry count, safe error class |
+| `hmac.authentication.rejected` | Verifier rejects request per credential policy | Route, hop, claimed key reference, internal reason, request ID |
+| `hmac.authentication.accepted` | Verifier permits request after authentication | Verified credential ID, `decisionAt`, credential state/version (if safely loggable) |
 
-Không nhất thiết ghi **mọi** authentication attempt dưới dạng audit event bền vững với lưu trữ vô hạn: lưu lượng có thể rất lớn, và logging chi tiết có rủi ro dữ liệu cá nhân. Lệnh quản trị và thay đổi trạng thái phải có lưu trữ bền vững; request-level security logs có thể đi vào hệ thống quan sát riêng theo retention và mức độ đầy đủ đã công bố. Những hệ thống yêu cầu chứng cứ pháp lý cho mọi quyết định auth cần một kiến trúc lưu sự kiện tương ứng.
+Not **every** authentication attempt needs to be stored as an infinitely retained durable audit event: volume can be huge, and detailed logging carries PII risks. Administrative commands and state transitions require durable storage; request-level security logs may go to an observability pipeline with published retention and completeness guarantees. Systems legally requiring proof of every auth decision need an architecture tailored to store those events.
 
-### 2.1. Phân biệt đối tượng được khai báo với đối tượng đã xác minh
+### 2.1. Distinguishing Claimed Entities from Verified Entities
 
-Nếu request có header `X-Key-Id: partner-a-k3`, đó mới là **key ID do người gửi khai báo**. Trước khi MAC được xác minh, server chưa chứng minh được request do chủ sở hữu key đó tạo ra. Nếu key đã revoked và verifier từ chối ngay ở credential lookup, không được ghi sự kiện như:
+If a request carries `X-Key-Id: partner-a-k3`, that is merely the **caller-claimed key ID**. Prior to MAC verification, the server has not proven the request came from that key's owner. If the key is already revoked and the verifier rejects during credential lookup, never log an event like:
 
 ```text
 client=partner-a authenticated=true action=attempt_after_revocation
 ```
 
-Một biểu diễn chính xác hơn:
+A more accurate representation:
 
 ```json
 {
@@ -78,88 +78,88 @@ Một biểu diễn chính xác hơn:
 }
 ```
 
-Nếu chữ ký đã được xác minh với một credential còn active, lúc đó có thể ghi `verifiedCredentialId`, `verifiedClientId`, `verifiedTenantId` từ registry đáng tin. Không tự gán identity đã xác thực dựa trên header client tự khai, IP nguồn hoặc event text.
+When a signature verifies against an active credential, you can record `verifiedCredentialId`, `verifiedClientId`, and `verifiedTenantId` from the trusted registry. Never assign verified identity from client-supplied headers, source IP, or event text.
 
-## 3. Vòng đời thu hồi, key rotation và thời điểm có hiệu lực
+## 3. Revocation Lifecycle, Key Rotation, and Effective Time
 
-Một trạng thái credential đơn giản có thể gồm:
+A simple credential state model may consist of:
 
-| Trạng thái | Có chấp nhận HMAC mới không? | Ghi chú |
+| State | Accept New HMAC? | Notes |
 |---|---|---|
-| `ACTIVE` | Có, nếu MAC/timestamp/nonce và các policy khác hợp lệ | Secret được lưu ở kho credential được bảo vệ |
-| `REVOKED` | **Không** | Trạng thái kết thúc của key ID này; không tái kích hoạt tùy tiện |
-| `EXPIRED` | Không | Có thể được suy ra từ hạn sử dụng; cần log/audit khi thay đổi policy hoặc gia hạn |
-| `DISABLED` hoặc `SUSPENDED` (nếu hệ thống có) | Không, theo policy riêng | Dừng tạm thời; khác với revoke vĩnh viễn |
+| `ACTIVE` | Yes, if MAC/timestamp/nonce and other policies pass | Secret stored in protected credential store |
+| `REVOKED` | **No** | Terminal state for this key ID; never reactivate arbitrarily |
+| `EXPIRED` | No | May derive from expiration time; audit policy changes or extensions |
+| `DISABLED` or `SUSPENDED` (if supported) | No, per distinct policy | Temporary halt; distinct from permanent revocation |
 
-Quy trình phê duyệt nên nằm ở **đối tượng request/approval riêng**, không để `PENDING_APPROVAL` vô tình được suy diễn như credential đã revoked. Trong mọi trạng thái, backend quyết định active dựa trên trường trạng thái và thời hạn của credential từ nguồn đáng tin.
+Approval workflows should reside on a **separate request/approval object** so `PENDING_APPROVAL` is never confused with a revoked credential. In all cases, the backend determines active status from trusted credential state and validity fields.
 
 ```mermaid
 flowchart TD
-    A["ACTIVE credential"] --> B["Yêu cầu thu hồi"]
+    A["ACTIVE credential"] --> B["Revocation request"]
     B --> C{"Policy / approval"}
-    C -- "Từ chối" --> A
-    C -- "Chấp thuận" --> D["Commit ACTIVE → REVOKED + audit + outbox"]
-    D --> E["Phát version tới verifier"]
-    E --> F["Gateway/backend cập nhật cache"]
-    F --> G["Request dùng key cũ bị từ chối"]
-    D --> H["Không tái sử dụng keyId/secret cũ"]
+    C -- "Denied" --> A
+    C -- "Approved" --> D["Commit ACTIVE → REVOKED + audit + outbox"]
+    D --> E["Publish version to verifiers"]
+    E --> F["Gateway/backend updates cache"]
+    F --> G["Requests using old key rejected"]
+    D --> H["Never reuse old keyId/secret"]
 ```
 
-### 3.1. Phải định nghĩa rõ `effectiveAt`
+### 3.1. `effectiveAt` Must Be Explicitly Defined
 
-Có nhiều thời gian khác nhau không nên trộn lẫn:
+Several timestamps must not be conflated:
 
-- `requestedAt`: nhận đề nghị thu hồi.
-- `approvedAt`: hoàn tất approval nếu có.
-- **`effectiveAt` / `committedAt`**: thời điểm trạng thái nguồn đã được commit thành `REVOKED`.
-- `publishedAt`: event được phát từ outbox ra bus.
-- `observedAt`: một verifier đã nạp trạng thái mới hoặc đọc thành công phiên bản mới từ registry.
-- `decisionAt`: thời điểm request được verifier quyết định pass/fail.
+- `requestedAt`: revocation request received.
+- `approvedAt`: approval completed, if applicable.
+- **`effectiveAt` / `committedAt`**: when the authoritative state committed as `REVOKED`.
+- `publishedAt`: event published from outbox onto the bus.
+- `observedAt`: a verifier loaded the new state or successfully read the new version from the registry.
+- `decisionAt`: when the verifier decided pass/fail for a request.
 
-Ví dụ:
+Example:
 
 ```text
-09:00:00.000  Operator yêu cầu revoke key K
+09:00:00.000  Operator requests revoking key K
 09:00:01.120  DB commit: K=REVOKED, version=18
-09:00:01.400  Outbox event version=18 được publish
-09:00:02.010  Gateway A ack version=18
-09:00:03.600  Gateway B ack version=18
-09:00:05.000  Dashboard thấy mọi node đang theo dõi đã ack
+09:00:01.400  Outbox event version=18 published
+09:00:02.010  Gateway A acks version=18
+09:00:03.600  Gateway B acks version=18
+09:00:05.000  Dashboard shows all tracked nodes acked
 ```
 
-Nếu gateway B còn cho qua request đến 09:00:03.500 do cache chưa cập nhật, hệ thống **không đạt thu hồi tức thời** tính từ 09:00:01.120. Audit phải thể hiện rõ khoảng trễ đó; không sửa `effectiveAt` để làm đẹp kết quả. Muốn cam kết “không có authentication success nào từ sau lúc commit”, cần cơ chế xác minh trạng thái đủ mạnh như truy vấn trạng thái authoritative ở ranh giới quyết định hoặc đồng bộ hóa/epoch kiểm tra nghiêm ngặt và fail-closed khi không xác định được độ mới. Chỉ broadcast event bất đồng bộ không đủ để cam kết tuyệt đối.
+If Gateway B continues passing requests until 09:00:03.500 due to a stale cache, the system **did not achieve instantaneous revocation** as of 09:00:01.120. Audits must reflect that lag honestly; never rewrite `effectiveAt` to make metrics look cleaner. Guaranteeing "zero new authentication successes after commit" requires strong state verification—such as querying authoritative state at the decision boundary or strict epoch/freshness checks that fail closed when freshness cannot be proven. Asynchronous event broadcast alone cannot provide an absolute guarantee.
 
-### 3.2. Rotation không đồng nghĩa revocation
+### 3.2. Rotation Is Not Revocation
 
-Trong key rotation, key cũ và mới có thể cùng **ACTIVE** trong khoảng chuyển tiếp:
+During key rotation, old and new keys may both remain **ACTIVE** across a transition window:
 
 ```text
 partner-a-k3  ACTIVE   (old, migration window)
 partner-a-k4  ACTIVE   (new)
-partner-a-k3  REVOKED  (sau khi client đã chuyển hoặc khi có sự cố)
+partner-a-k3  REVOKED  (after client migrates or on incident)
 partner-a-k4  ACTIVE
 ```
 
-Audit phải chỉ rõ **key ID nào** đã revoked. Không ghi “client revoked” khi chỉ khóa một phiên bản key; không được làm tất cả key của tenant ngừng hoạt động ngoài chủ ý. Nếu thu hồi **mọi credential của client hoặc tenant**, đó là một thao tác có scope khác, cần log danh sách/snapshot mục tiêu hoặc batch ID để có thể chứng minh đã xử lý đủ.
+Audits must specify **which key ID** was revoked. Never log "client revoked" when disabling a single key version, and never inadvertently disable all keys of a tenant. If revoking **all credentials of a client or tenant**, that is a broader operation requiring a logged target list/snapshot or batch ID to prove complete execution.
 
-Với key bị lộ, cần revoke ngay theo chính sách sự cố; không cần chờ rotation hoàn tất rồi mới từ chối chữ ký tạo bởi secret cũ. Key đã revoked không trở lại active chỉ vì client gửi một HMAC chính xác.
+For a compromised key, revoke immediately per incident policy; do not wait for a rotation window to finish before rejecting signatures from the old secret. A revoked key never returns to active merely because a client sends a valid HMAC.
 
-## 4. Schema audit event: có thể trả lời được câu hỏi kiểm toán
+## 4. Audit Event Schema: Answering Audit Questions
 
-Một event đáng tin cần metadata đủ để nối với yêu cầu phê duyệt, trạng thái nguồn và các hop xác minh. Không nên nhồi tất cả vào một field `message` tùy ý.
+A trustworthy event needs enough metadata to connect approvals, source state, and verification hops. Never stuff everything into an arbitrary `message` field.
 
-| Nhóm dữ liệu | Trường gợi ý | Nguồn tin cậy |
+| Data Group | Recommended Fields | Trusted Source |
 |---|---|---|
-| Identity sự kiện | `eventId`, `eventType`, `schemaVersion` | Dịch vụ audit sinh, không lấy từ request Internet |
-| Credential mục tiêu | `credentialId` nội bộ, `credentialKind`, `tenantId`, `ownerId` | Kho credential được phân quyền |
-| Trạng thái | `previousState`, `newState`, `previousVersion`, `newVersion` | Bản ghi DB trong transaction |
-| Người thực hiện | `actorId`, `actorType`, `approvalId`, `policyId` | Authentication/authorization của control plane |
-| Lý do & liên kết | `reasonCode` theo allowlist, `ticketRef` đã kiểm soát, `commandId` | Quy trình quản trị |
-| Thời gian | `occurredAt`, `committedAt` hoặc `effectiveAt` | Clock của server/DB, UTC |
-| Truy vết | `requestId`, `traceId`, `causationId`, `correlationId` | Phát tại ingress tin cậy và truyền qua hệ thống |
-| Kết quả | `outcome`, `failureClass`, `nodeId`, `observedVersion` | Actor xử lý ở hop tương ứng |
+| Event identity | `eventId`, `eventType`, `schemaVersion` | Generated by audit service, never Internet requests |
+| Target credential | internal `credentialId`, `credentialKind`, `tenantId`, `ownerId` | Access-controlled credential store |
+| State | `previousState`, `newState`, `previousVersion`, `newVersion` | DB record inside the transaction |
+| Actor | `actorId`, `actorType`, `approvalId`, `policyId` | Control-plane authentication/authorization |
+| Reason & linkage | allowlisted `reasonCode`, controlled `ticketRef`, `commandId` | Administrative workflow |
+| Time | `occurredAt`, `committedAt`, or `effectiveAt` | Server/DB clock, UTC |
+| Correlation | `requestId`, `traceId`, `causationId`, `correlationId` | Minted at trusted ingress and propagated across system |
+| Outcome | `outcome`, `failureClass`, `nodeId`, `observedVersion` | Processing actor at the respective hop |
 
-Ví dụ bản ghi **sau khi commit**:
+Example record **after commit**:
 
 ```json
 {
@@ -185,11 +185,11 @@ Ví dụ bản ghi **sau khi commit**:
 }
 ```
 
-Các ID, thời gian trong ví dụ đều giả định. `tenantId` và `actorId` có thể là dữ liệu cần kiểm soát truy cập: **được phép lưu trong audit store có phân quyền**, nhưng không đồng nghĩa được đưa ra public response, gửi lên metrics labels hay ghi vào log debug ở mọi môi trường.
+IDs and timestamps in this example are synthetic. `tenantId` and `actorId` may require access control: **permitted in an RBAC-protected audit store**, yet not automatically allowed in public responses, metric labels, or general debug logs across environments.
 
-### 4.1. Phân biệt event phát sinh và event đã được phân phối
+### 4.1. Distinguishing Emitted Events from Propagated Events
 
-`credential.revoked` được tạo khi thay đổi trạng thái đã **commit**. Event `credential.revocation.propagated` do từng verifier ghi khi nó đã áp dụng một phiên bản tối thiểu. Hai event có ý nghĩa khác nhau:
+`credential.revoked` emits when the state change **commits**. `credential.revocation.propagated` is recorded by each verifier once it applies at least that version. The two events carry distinct meanings:
 
 ```json
 {
@@ -205,44 +205,44 @@ Các ID, thời gian trong ví dụ đều giả định. `tenantId` và `actorI
 }
 ```
 
-Nếu một node chỉ nhận message nhưng chưa cập nhật cache, không được ghi `APPLIED`. Nếu node đọc lại từ DB ở mỗi request, bằng chứng là việc nó xác thực với source version phù hợp tại thời điểm quyết định; không nhất thiết có ack đẩy sự kiện. Dashboard phải mô tả đúng phương thức đo, phạm vi node đang được tính và giới hạn chứng minh của từng loại bằng chứng.
+If a node merely receives a message without updating its cache, it must not log `APPLIED`. If a node queries the DB on every request, the proof is that it verified against the authoritative version at decision time; push acknowledgments are not required. Dashboards must accurately state the measurement method, covered nodes, and proof limits of each evidence type.
 
-## 5. Ghi trạng thái và audit cùng giao dịch: tránh “đã revoke nhưng không có dấu vết”
+## 5. Recording State and Audit in One Transaction: Avoiding "Revoked Without a Trace"
 
-Lỗi triển khai thường gặp:
+Common implementation bug:
 
 ```text
 update credential set status='REVOKED'
 commit
 publish audit event
-// Process crash ngay sau commit → audit event không được gửi
+// Process crashes right after commit → audit event never sent
 ```
 
-Hoặc đảo thứ tự:
+Or reversed order:
 
 ```text
 publish "credential.revoked"
 update DB
-// DB update thất bại → có event nói đã revoke nhưng trạng thái vẫn ACTIVE
+// DB update fails → event claims revoked while state stays ACTIVE
 ```
 
-Cần một **nguồn trạng thái authoritative** và cơ chế ghi audit có khả năng chống mất. Với một cơ sở dữ liệu quan hệ, có thể cập nhật credential, chèn audit record và chèn **transactional outbox** trong cùng một DB transaction. Worker đọc outbox sau commit để phát event với cơ chế retry/idempotent.
+You need an **authoritative state source** and loss-resistant auditing. In a relational database, update the credential, insert the audit record, and insert a **transactional outbox** entry within a single DB transaction. A post-commit worker reads the outbox to dispatch events with retry/idempotency.
 
 ```mermaid
 flowchart LR
-    A["Lệnh revoke đã authorization"] --> B["DB transaction"]
+    A["Authorized revoke command"] --> B["DB transaction"]
     B --> C["Credential: ACTIVE → REVOKED, version + 1"]
     B --> D["Audit record (append-only)"]
     B --> E["Outbox event"]
     E --> F["Publisher retry / dedup"]
     F --> G["Event bus"]
-    G --> H["Gateway / Backend cập nhật trạng thái"]
+    G --> H["Gateway / Backend updates state"]
     H --> I["Audit ack / lag monitoring"]
 ```
 
-### 5.1. Thiết kế DB tối thiểu
+### 5.1. Minimal DB Design
 
-Mẫu bảng minh họa theo cú pháp PostgreSQL; tên bảng và kiểu dữ liệu cần điều chỉnh theo dự án:
+Sample tables in PostgreSQL syntax; adapt table names and data types to your project:
 
 ```sql
 CREATE TABLE hmac_credential (
@@ -279,11 +279,11 @@ CREATE TABLE security_outbox (
 );
 ```
 
-Bảng này không lưu shared secret. Kho secret thực phải có kiểm soát riêng; audit chứa metadata phiên bản và ID. Các ràng buộc bổ sung trong production thường gồm foreign key, unique key cho idempotency/command, partition và retention, chỉ mục truy vấn, quyền INSERT-only cho ứng dụng đối với audit table, và cơ chế chặn UPDATE/DELETE trái phép. Có thể dùng bảng event riêng để lưu yêu cầu phê duyệt/denial thay vì ép mọi loại sự kiện vào cùng schema thay đổi trạng thái.
+These tables store no shared secrets. The actual secret store has separate controls; audits hold version metadata and IDs. Production constraints typically add foreign keys, unique keys for idempotency/commands, partitioning and retention, query indices, `INSERT`-only application privileges on the audit table, and protections against unauthorized `UPDATE`/`DELETE`. A separate event table can record approval requests and denials instead of forcing every event type into the state-transition schema.
 
-### 5.2. Ví dụ transaction Spring (Java 17+)
+### 5.2. Spring Transaction Example (Java 17+)
 
-Đoạn dưới tập trung vào **nhất quán trạng thái và audit**, dùng các interface trừu tượng để kết nối với repository cùng một database. Các lớp repository, policy và exception là thành phần ứng dụng cần triển khai; ví dụ không tự nhận là ứng dụng chạy độc lập.
+This snippet focuses on **state and audit consistency**, using abstract interfaces connected to repositories on the same database. Repository, policy, and exception implementations must be provided by the application; this example does not claim to be a standalone runnable app.
 
 ```java
 import java.time.Clock;
@@ -327,18 +327,18 @@ record RevokedEvent(
         Instant committedAt) {}
 
 interface CredentialRepository {
-    // Khóa hàng bằng SELECT ... FOR UPDATE trong transaction hiện tại.
+    // Locks row via SELECT ... FOR UPDATE in the active transaction.
     Optional<Credential> lockForUpdate(UUID credentialId);
 
-    // Update cùng DB transaction; phải kiểm tra row count bằng 1.
+    // Updates in same DB transaction; must verify row count == 1.
     void markRevoked(UUID id, long expectedVersion, long nextVersion, Instant at);
 }
 
 interface RevocationPolicy {
-    // Phân quyền theo actor đã xác thực, tenant và credential thực trong DB.
+    // Authorizes using authenticated actor, tenant, and actual DB credential.
     void requireCanRevoke(AuthenticatedOperator actor, Credential credential);
 
-    // Kiểm tra reason code và approval theo policy; không echo dữ liệu nhạy cảm.
+    // Validates reason code and approval per policy; never echoes sensitive data.
     void requireValidApproval(RevokeCommand command, Credential credential);
 }
 
@@ -376,8 +376,8 @@ public final class HmacCredentialRevocationService {
             RevokeCommand command,
             AuthenticatedOperator operator) {
 
-        // Operator đến từ control-plane security context đã xác thực.
-        // Không lấy actorId/tenantId từ header tùy ý của request.
+        // Operator comes from verified control-plane security context.
+        // Never take actorId/tenantId from arbitrary request headers.
         Credential current = credentials.lockForUpdate(command.credentialId())
                 .orElseThrow(() -> new IllegalArgumentException(
                         "Credential is not accessible"));
@@ -386,8 +386,8 @@ public final class HmacCredentialRevocationService {
         policy.requireValidApproval(command, current);
 
         if (current.state() == CredentialState.REVOKED) {
-            // Retry command: kết quả idempotent; không phát lại event chuyển
-            // trạng thái ACTIVE -> REVOKED. Có thể audit nỗ lực lặp riêng.
+            // Command retry: idempotent result; do not re-emit
+            // ACTIVE -> REVOKED transition event. May audit repeat attempt separately.
             return new RevocationResult(
                     current.id(), current.version(), false);
         }
@@ -418,54 +418,54 @@ public final class HmacCredentialRevocationService {
 }
 ```
 
-**Điều kiện để giao dịch đạt mục tiêu:**
+**Conditions for the transaction to meet its goal:**
 
-- `CredentialRepository`, `AuditEventRepository` và `OutboxRepository` phải cùng tham gia **một transaction manager/DB transaction**. Đặt `@Transactional` không tự động khiến HTTP call sang một hệ thống audit bên ngoài trở thành nguyên tử.
-- `lockForUpdate` hoặc kiểm tra version kiểu optimistic locking phải ngăn hai operator cùng ghi state/version không nhất quán. `markRevoked` nên bắt buộc row count = 1, báo lỗi nếu phiên bản không khớp.
-- Phải cấu hình transaction rollback khi audit/outbox insert thất bại; không được công bố “revoke thành công” trước commit. Ngược lại, event chỉ được xem là committed sau transaction thực sự hoàn tất.
-- Lặp lại lệnh sau network timeout cần idempotency dựa trên `commandId` (độc lập với key ID), nhất là khi cần audit mọi lần yêu cầu. `changed=false` chỉ nói credential đã revoked; không suy luận command trước là do cùng actor thực hiện.
-- Thời gian Java `now` là metadata minh họa gần lúc commit, **không nhất thiết bằng thời điểm DB commit**. Với yêu cầu kiểm toán chặt, dùng commit timestamp hoặc cơ chế DB-generated authoritative timestamp và ghi rõ định nghĩa mốc hiệu lực.
-- Chỉ actor đã qua authentication và policy authorization mới được gọi revoke; thay đổi secret ở vault, disable tenant hoặc chặn gateway key có thể cần quy trình độc lập, nhưng cũng phải có dấu vết tương ứng.
+- `CredentialRepository`, `AuditEventRepository`, and `OutboxRepository` must participate in **the same transaction manager/DB transaction**. Adding `@Transactional` does not make an external HTTP call to an audit service atomic.
+- `lockForUpdate` or optimistic version checks must prevent two operators from writing inconsistent states/versions. `markRevoked` should enforce affected row count = 1, failing on version mismatch.
+- Configure transaction rollback whenever audit/outbox insertion fails; never report "revoke succeeded" before commit. Conversely, events count as committed only after the transaction completes.
+- Retrying after network timeouts needs idempotency keyed by `commandId` (independent of key ID), especially when auditing every request attempt. `changed=false` only states the credential is already revoked; do not infer the earlier command came from the same actor.
+- Java's `now` is illustrative metadata close to commit time, **not guaranteed equal to the DB commit instant**. For strict audits, use DB commit timestamps or DB-generated authoritative timestamps and document the effective-time definition.
+- Only authenticated and policy-authorized actors may invoke revocation; deleting secrets in Vault, disabling tenants, or blocking gateway keys may require separate workflows with their own matching audit trails.
 
-### 5.3. Outbox publisher cần xử lý at-least-once
+### 5.3. The Outbox Publisher Must Handle At-Least-Once Delivery
 
-Publisher thường đọc các outbox row chưa phát, gửi message, rồi đánh dấu `published_at`. Nếu crash sau gửi nhưng trước khi đánh dấu, cùng message sẽ gửi lại. Verifier cần **idempotent consumer** theo `eventId` hoặc `(credentialId, newVersion)`.
+A publisher reads unpublished outbox rows, dispatches messages, and then marks `published_at`. Crashing between sending and marking causes duplicate delivery. Verifiers need an **idempotent consumer** keyed by `eventId` or `(credentialId, newVersion)`.
 
 ```text
-Consumer nhận credential c-83a1 version=18:
+Consumer receives credential c-83a1 version=18:
   if localObservedVersion >= 18:
-      ack idempotent; không áp dụng state cũ
+      ack idempotently; do not apply older state
   else:
-      nạp trạng thái/source version mới
-      cập nhật atomically trong cache
-      ghi observedVersion=18 và observedAt
-      gửi propagation ack
+      load new state/source version
+      update cache atomically
+      record observedVersion=18 and observedAt
+      send propagation ack
 ```
 
-Nếu event version 19 đến trước version 18, không được ghi đè trạng thái mới bằng version thấp hơn. Tuy nhiên, **chỉ nhận event không đủ để chứng minh trạng thái authoritative**: consumer nên xác minh source/version, signature/ACL của event channel và policy phân quyền của source. Với nhiều tenant, không để event từ hệ thống ngoài tự cập nhật trạng thái bất kỳ credential nào.
+If version 19 arrives before version 18, never overwrite newer state with a lower version. Still, **receiving an event alone does not authenticate authoritative state**: consumers must verify source/version, event channel signature/ACL, and source authorization policy. In multi-tenant systems, never let unverified external events mutate arbitrary credentials.
 
-## 6. Backend và gateway phải thực thi trạng thái revoke
+## 6. Backend and Gateway Must Enforce Revoked State
 
-Một HMAC verifier thường làm:
+An HMAC verifier typically performs:
 
 ```text
-Nhận HTTP request
-  → kiểm tra kích thước và cú pháp header
-  → tra credential theo keyId
-  → xác minh credential ACTIVE + thời hạn hiệu lực
-  → tạo canonical request theo hợp đồng ký đã công bố
-  → so body digest, HMAC bằng so sánh an toàn
-  → kiểm tra timestamp và claim nonce nguyên tử
-  → tạo principal/authentication đã xác minh
-  → authorization theo scope, tenant và resource
+Receive HTTP request
+  → validate header sizes and syntax
+  → look up credential by keyId
+  → verify credential is ACTIVE + within validity window
+  → build canonical request per published signing contract
+  → compare body digest and HMAC using constant-time comparison
+  → verify timestamp and claim nonce atomically
+  → construct verified principal/authentication
+  → authorize by scope, tenant, and resource
   → handler
 ```
 
-Vị trí kiểm tra timestamp/đọc body/lookup có thể khác nhau để tối ưu; điều quan trọng là **không request nào được chấp nhận khi key không còn hiệu lực**, không claim nonce trước khi MAC hợp lệ và không bỏ qua kiểm tra revocation vì MAC đã đúng.
+Exact ordering of timestamp checks, body reads, and lookups can vary for optimization; what matters is that **no request is accepted when a key is no longer valid**, nonces are never claimed before MAC verification, and revocation checks are never skipped just because the MAC matched.
 
-### 6.1. Log quyết định khi key đã bị thu hồi
+### 6.1. Logging Decisions When a Key Is Revoked
 
-Một event ở hop verifier có thể là:
+Event at the verifier hop:
 
 ```json
 {
@@ -482,9 +482,9 @@ Một event ở hop verifier có thể là:
 }
 ```
 
-Giá trị `claimedCredentialRef` chỉ là mã tham chiếu **không được dùng như bằng chứng về người gửi**. Nó có thể được sinh bằng HMAC riêng cho audit với một khóa giả danh độc lập, hoặc là credential ID nội bộ chỉ lưu ở kho có phân quyền. Không dùng plain SHA-256 của ID dễ đoán rồi tin rằng đã ẩn danh. Nếu phải điều tra cùng key qua nhiều hop, thống nhất cách tạo pseudonym có kiểm soát; tuyệt đối không đưa khóa audit pseudonym vào request hay log.
+`claimedCredentialRef` is purely a reference **never treated as proof of sender identity**. It may be computed with a dedicated audit HMAC using an independent pseudonymization key, or stored as an internal credential ID inside an access-controlled store. Never use plain SHA-256 of a predictable ID assuming it is anonymous. When correlating the same key across hops, standardize controlled pseudonym generation and never put the audit pseudonym key into requests or logs.
 
-**Public HTTP response** cho request dùng credential đã revoked vẫn phải là lỗi xác thực chung theo contract, ví dụ:
+**Public HTTP responses** for revoked-credential requests must remain a generic authentication error per contract, e.g.:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -501,39 +501,39 @@ X-Request-Id: req-51d8
 }
 ```
 
-`HMAC` ở `WWW-Authenticate` là ví dụ authentication scheme do API định nghĩa, cần tài liệu hóa cho client. Không công khai “key này tồn tại nhưng vừa bị revoke”, expected MAC, lịch rotation, thời gian hiệu lực nội bộ hoặc tên hệ thống secret store. Các lỗi khác như `unknown_key`, `invalid_mac` và `expired_timestamp` nên có public response **cùng ý nghĩa authentication failure**, nhưng có internal reason đủ để điều tra.
+`HMAC` in `WWW-Authenticate` is an illustrative API-defined scheme that must be documented for clients. Never disclose "this key exists but was just revoked," expected MACs, rotation schedules, internal validity windows, or secret-store names. Errors like `unknown_key`, `invalid_mac`, and `expired_timestamp` should return public responses with **the same authentication-failure semantics**, while carrying distinct internal reasons for investigation.
 
-### 6.2. Không nhầm revocation với authorization và lỗi hạ tầng
+### 6.2. Do Not Confuse Revocation with Authorization or Infrastructure Failures
 
-| Tình huống | Kết quả chính | Audit/log thích hợp |
+| Scenario | Primary Outcome | Appropriate Audit/Log |
 |---|---|---|
-| Key không tồn tại, bị revoke hoặc MAC không hợp lệ | **401 Authentication failure** | Internal reason đã phân loại; không tiết lộ ngoài API |
-| HMAC hợp lệ bằng key active nhưng client thiếu quyền tenant/resource | **403 Forbidden** (hoặc 404 theo policy che tài nguyên) | Authorization denied với verified principal |
-| Registry/DB/KMS không trả lời nên không xác định key active | **503/5xx**, fail-closed | Dependency unavailable; không ghi nhầm “revoked” |
-| Kho nonce bị lỗi/timeout | **503/5xx**, fail-closed | Replay check unavailable; không tự giả định nonce chưa dùng |
-| Nonce đã ghi từ request hợp lệ trước đó | **401 Replay rejection** | Internal reason `nonce_replay` |
-| Body vượt giới hạn an toàn | **413 Content Too Large** | Request-size policy, không đổ lỗi key |
-| Gateway đang có credential cache stale | Sự cố enforcement cần xử lý/giám sát | Cache version/age, node và request decision |
+| Non-existent key, revoked key, or invalid MAC | **401 Authentication failure** | Classified internal reason; never exposed via public API |
+| Valid HMAC with active key, but missing tenant/resource permission | **403 Forbidden** (or 404 per resource-hiding policy) | Authorization denied with verified principal |
+| Registry/DB/KMS unreachable so key active state unknown | **503/5xx**, fail-closed | Dependency unavailable; do not mislog as "revoked" |
+| Nonce store error/timeout | **503/5xx**, fail-closed | Replay check unavailable; never assume nonce is unused |
+| Nonce already recorded from prior valid request | **401 Replay rejection** | Internal reason `nonce_replay` |
+| Body exceeds safe limit | **413 Content Too Large** | Request-size policy; do not blame key |
+| Gateway holds stale credential cache | Enforcement incident requiring action/monitoring | Cache version/age, node, and request decision |
 
-**Revocation chỉ quyết định credential còn đủ điều kiện xác thực hay không.** Một key active + HMAC hợp lệ không tự cấp quyền vào mọi endpoint hoặc tenant; principal vẫn phải qua authorization. Ngược lại, từ chối vì key revoked không chứng minh người gửi thực sự là chủ sở hữu của key đó.
+**Revocation only governs whether a credential remains eligible for authentication.** An active key + valid HMAC does not automatically grant access to every endpoint or tenant; the principal must still pass authorization. Conversely, rejecting a revoked key does not prove the sender actually owned that key.
 
-### 6.3. Request được xác thực trước thời điểm revoke
+### 6.3. Requests Authenticated Just Before Revocation
 
-Race condition cần nêu trong hợp đồng:
+Race condition to specify in contracts:
 
 ```text
-T1: Gateway đọc key K = ACTIVE, bắt đầu verify
-T2: Control plane commit K = REVOKED
-T3: Gateway hoàn tất verify dựa trên trạng thái đã đọc, cho request đi tiếp
+T1: Gateway reads key K = ACTIVE, begins verify
+T2: Control plane commits K = REVOKED
+T3: Gateway completes verify using read state, forwards request
 ```
 
-Nếu hệ thống dùng snapshot cache và không có kiểm tra tính mới tại thời điểm cấp authentication, một request có thể thành công sau mốc commit. Audit phải ghi `decisionAt`, `credentialStateVersion` và mốc revoke để phát hiện. Muốn bảo đảm tuyệt đối không có request **mới được chấp nhận** sau revoke, cần định nghĩa điểm tuyến tính hóa giữa verify và revoke (ví dụ sử dụng cùng cơ chế trạng thái authoritative/lock hoặc kiểm tra version cuối cùng dưới một giao thức đồng bộ). Chỉ dùng timestamp HMAC hay Redis nonce không giải quyết vấn đề này.
+If the system uses snapshot caches without re-checking freshness at authentication completion, a request may succeed after commit. Audits must record `decisionAt`, `credentialStateVersion`, and revocation timestamps so this window is observable. Strictly guaranteeing zero **newly accepted** requests post-revocation requires a linearization point between verify and revoke (e.g., sharing authoritative state/locks or synchronous final version checks). HMAC timestamps or Redis nonces alone do not solve this race.
 
-Một request đã được cho đi tiếp **trước** khi revoke có thể vẫn đang chạy nghiệp vụ sau revoke. Hệ thống phải quy định rõ việc revoke có hủy yêu cầu đang xử lý hay chỉ áp dụng cho các authentication decision mới. Với giao dịch nhạy cảm, có thể kiểm tra quyền/credential một lần nữa trước khi commit nghiệp vụ. Điều này là chính sách ứng dụng, không phải thuộc tính tự có của HMAC.
+A request admitted **before** revocation may also still be executing business logic post-revocation. Systems must define explicitly whether revocation aborts in-flight operations or governs only new authentication decisions. High-risk transactions can re-check credential/permission status prior to business commit—an application policy rather than an inherent property of HMAC.
 
-## 7. Lan truyền revocation qua gateway, proxy và nhiều node
+## 7. Propagating Revocation Across Gateways, Proxies, and Multiple Nodes
 
-Khi có các hop:
+Across hops:
 
 ```mermaid
 sequenceDiagram
@@ -544,110 +544,110 @@ sequenceDiagram
     participant A as Audit/Outbox
     O->>DB: Revoke client key K
     DB->>DB: Commit K=REVOKED, version=18
-    DB->>A: Audit + outbox trong cùng transaction
+    DB->>A: Audit + outbox in same transaction
     A-->>G: Event version=18
-    G->>G: Invalidate cache/nạp state mới
+    G->>G: Invalidate cache/load new state
     G-->>A: Ack observed version=18
-    Note over G: Request với client key K bị 401
-    G->>B: Chỉ forward request đã xác thực hợp lệ
-    Note over B: Authorization theo principal/tenant
+    Note over G: Requests with client key K get 401
+    G->>B: Forward only validly authenticated requests
+    Note over B: Authorization by principal/tenant
 ```
 
-Điểm cần kiểm tra theo từng mô hình:
+Checkpoints per architectural model:
 
-- **Gateway xác minh HMAC client, backend chỉ tin gateway bằng chữ ký nội bộ:** revoke client key phải được gateway áp dụng. Nếu gateway còn dùng cache ACTIVE, backend có thể nhận request với gateway MAC hợp lệ dù client key đã revoked. Phải bảo đảm độ mới tại gateway hoặc backend kiểm tra thêm claim/credential version nếu threat model yêu cầu.
-- **Backend trực tiếp xác minh HMAC client:** backend và mọi instance của nó phải nhận trạng thái revoke. Proxy rewrite method/raw URI/body có thể gây 401 do MAC mismatch; nguyên nhân này phải được phân loại riêng với `revoked_key` trong telemetry.
-- **Gateway ký lại request:** key gateway → backend có trạng thái revocation riêng với key client → gateway. Nếu **gateway key** bị lộ hoặc revoked, backend phải từ chối ngay cả khi claim client/tenant mà request mang theo trông hợp lý.
-- **Multi-tenant/multi-client:** không dùng header tenant từ Internet để quyết định key nào bị revoke; target được lấy từ registry đã kiểm tra và hành động control plane có phân quyền. Event cần ràng buộc owner/scope để tránh vô tình vô hiệu hóa credential của tenant khác.
-- **Key rotation:** giữ log riêng cho old/new key ID; khi revoked old key, signed request mang old key phải bị từ chối, còn request từ new key active tiếp tục thành công nếu đạt các kiểm tra khác.
+- **Gateway verifies client HMAC; backend trusts gateway via internal signature:** client-key revocation must be enforced at the gateway. If the gateway retains an `ACTIVE` cache, the backend could receive requests with a valid gateway MAC despite the client key being revoked. Enforce freshness at the gateway or have the backend verify credential version claims if the threat model demands it.
+- **Backend verifies client HMAC directly:** the backend and every replica must receive revocation state. Proxy rewrites of method/raw URI/body can cause 401 MAC mismatches; distinguish these from `revoked_key` in telemetry.
+- **Gateway re-signs requests:** the gateway→backend key has an independent revocation lifecycle from client→gateway keys. If the **gateway key** leaks or is revoked, the backend must reject it even if forwarded client/tenant claims look valid.
+- **Multi-tenant/multi-client:** never use Internet-supplied tenant headers to choose which key to revoke; targets come from the verified registry via authorized control-plane actions. Events must bind owner/scope to avoid accidentally revoking another tenant's credentials.
+- **Key rotation:** keep separate logs for old/new key IDs; once the old key is revoked, signed requests using it must fail while requests using the active new key succeed if other checks pass.
 
-### 7.1. Cache TTL và freshness policy
+### 7.1. Cache TTL and Freshness Policies
 
-Chỉ dùng TTL 5 phút nghĩa là có thể tồn tại cửa sổ tối đa gần 5 phút mà một verifier chưa biết revoke, tùy mô hình cache và thời điểm đi vào cache. Phát event invalidation có thể giảm độ trễ bình thường nhưng **không đảm bảo** khi consumer disconnected.
+Relying solely on a 5-minute TTL leaves nearly a 5-minute window where a verifier may remain unaware of revocation, depending on cache timing and entry age. Invalidation events lower typical latency yet **offer no guarantee** when consumers disconnect.
 
-Có thể lựa chọn một trong các policy sau theo mức rủi ro:
+Choose a policy matching risk tolerance:
 
-| Policy | Đặc điểm | Giới hạn |
+| Policy | Characteristics | Limitations |
 |---|---|---|
-| Truy vấn authoritative registry ở mỗi authentication | Thuận lợi cho thu hồi mạnh nếu store và giao thức đồng bộ đáp ứng | Tăng latency, phụ thuộc availability |
-| Cache ngắn + invalidation/version từ event | Độ trễ thấp, vận hành phổ biến | Có cửa sổ stale; phải đo, cảnh báo và xử lý khi event không đến |
-| Cache có epoch/version freshness tối thiểu và fail-closed | Verifier từ chối nếu không chứng minh được độ mới cần thiết | Phải quản lý epoch/token/version đáng tin và chính sách khi mất kết nối |
-| Gateway làm điểm xác minh duy nhất với backend tin cậy | Tập trung enforcement client key tại ingress | Gateway trở thành điểm trọng yếu; backend phải xác thực gateway và ràng buộc claim |
+| Query authoritative registry per authentication | Strong revocation enforcement if store and sync protocol support it | Higher latency, availability dependency |
+| Short cache + event invalidation/version | Low latency, common operationally | Stale window exists; must measure, alert, and handle missed events |
+| Cache with minimum epoch/version freshness and fail-closed | Verifier rejects if required freshness cannot be proven | Must manage trusted epochs/tokens/versions and disconnect policy |
+| Gateway as single verification point with trusted backend | Centralizes client key enforcement at ingress | Gateway becomes critical; backend must authenticate gateway and bind claims |
 
-Với request cần đảm bảo revocation nhanh, không coi “event đã publish” hay “dashboard đã hiển thị xanh” là thay thế của kiểm tra phiên bản verifier đang sử dụng. Chọn mục tiêu SLO như độ trễ propagate P99 theo từng loại credential/hop, đo từ commit đến ack hợp lệ và cảnh báo khi một node vượt ngưỡng hoặc không liên lạc.
+When rapid revocation is required, never treat "event published" or "dashboard green" as a substitute for verifying which version verifiers actively enforce. Define SLOs like P99 propagation latency per credential kind/hop, measured from commit to valid ack, and alert when any node lags or drops offline.
 
-## 8. Bảo vệ độ tin cậy và tính toàn vẹn của audit
+## 8. Protecting Audit Reliability and Integrity
 
-Audit revocation là dữ liệu bảo mật, nhưng bản thân hệ thống audit cũng có thể bị tấn công hoặc gặp lỗi. Thiết kế cần xem xét các tình huống:
+Revocation audits are security assets, yet the audit system itself can suffer attacks or faults. Account for scenarios such as:
 
-- Operator có quyền revoke nhưng cố xóa audit event sau đó.
-- Một ứng dụng bị xâm nhập chèn event `credential.revoked` giả hoặc sửa `actorId`.
-- Event bus gửi trùng, đảo thứ tự hoặc làm rơi message.
-- Đồng hồ giữa node lệch làm timeline có vẻ bất hợp lý.
-- Audit backend quá tải khiến pipeline mất các bản ghi.
-- Log tự do bị chèn CR/LF hoặc JSON field từ dữ liệu user.
+- An operator with revocation rights trying to delete audit events afterward.
+- A compromised app injecting fake `credential.revoked` events or altering `actorId`.
+- An event bus duplicating, reordering, or dropping messages.
+- Clock skew across nodes making timelines appear inconsistent.
+- Audit backend overload causing pipeline event loss.
+- Free-form logs injected with CR/LF or forged JSON fields from user data.
 
-**Biện pháp phù hợp:**
+**Appropriate controls:**
 
-1. Giữ security audit store tách quyền khỏi account có quyền thao tác credential. App thường chỉ được **append/insert**, người vận hành có quyền đọc theo scope; thao tác sửa/xóa phải qua kiểm soát đặc biệt.
-2. Dùng giao dịch nhất quán với outbox cho sự kiện quản trị quan trọng. Consumer hỗ trợ idempotency và từ chối version lùi.
-3. Có thể dùng lưu trữ append-only/WORM, bản chụp/signed checkpoint hoặc **hash chaining**. Ví dụ `H_n = SHA-256(H_(n-1) || canonicalEventBytes_n)`. Cần định nghĩa canonical serialization và nơi giữ checkpoint độc lập. Hash chain đơn lẻ **không chứng minh bất biến tuyệt đối** nếu attacker có quyền sửa toàn bộ chuỗi và hash đầu cuối.
-4. Đồng bộ giờ bằng cơ chế tin cậy, ghi timestamp ở nguồn DB/control plane và ghi rõ thời điểm quan sát ở node. Khi so mốc từ nhiều hệ thống, cân nhắc clock skew và thứ tự event/version thay vì chỉ dựa một timestamp.
-5. Định nghĩa retention, quyền truy cập, mã hóa khi lưu/truyền, khả năng điều tra sự cố và quy trình xóa theo chính sách/quy định. Không giữ vô hạn request-level logs chỉ vì “audit”.
-6. Cấu hình log JSON có trường cố định và sanitizer cho input không tin cậy; không ghép giá trị header chưa validate thành dòng log tự do. Với audit event có ý nghĩa quyết định, không ghi nhận event là thành công khi gửi thất bại hoặc chưa commit.
+1. Isolate security audit store permissions from accounts managing credentials. Apps generally get **append/insert-only** access, operators get scoped read access, and edits/deletes require extraordinary controls.
+2. Use consistent transactions with an outbox for critical administrative events. Consumers must be idempotent and reject version regressions.
+3. Consider append-only/WORM storage, signed checkpoints, or **hash chaining**—e.g., `H_n = SHA-256(H_(n-1) || canonicalEventBytes_n)`. Specify canonical serialization and an independent checkpoint anchor. A bare hash chain **does not guarantee absolute immutability** if an attacker can rewrite the whole chain and terminal hash.
+4. Synchronize clocks reliably; record authoritative DB/control-plane timestamps alongside node observation times. Account for skew and rely on event/version ordering rather than timestamps alone across systems.
+5. Enforce retention, RBAC, encryption at rest/in transit, incident investigation workflows, and policy-compliant deletion. Never retain request-level logs indefinitely simply by calling them "audit."
+6. Configure fixed-schema JSON logs and sanitize untrusted input; never concatenate unvalidated headers into free-form log lines. For authoritative audits, never mark an event succeeded if persistence fails or hasn't committed.
 
-### 8.1. Khi hệ thống audit bị lỗi thì revoke có tiếp tục không?
+### 8.1. Should Revocation Proceed If the Audit System Fails?
 
-Phân biệt hai pipeline:
+Separate two pipelines:
 
-- **Thay đổi trạng thái + audit/outbox bền vững:** là một đơn vị giao dịch. Nếu không thể lưu audit bắt buộc, giao dịch revoke **không được báo thành công**, và phải có quy trình khẩn cấp cho trường hợp cần chặn credential ngay khi hạ tầng audit gặp sự cố.
-- **Đẩy log/event ra SIEM hoặc analytics sau commit:** có thể retry bất đồng bộ từ outbox; đứt kết nối SIEM không nên tự làm credential revoked trở lại ACTIVE. Cần cảnh báo backlog, độ trễ và chính sách xử lý khi dung lượng outbox gần đầy.
-- **Request-level security telemetry:** khi sink log chậm có thể áp dụng queue có giới hạn, sampling có chính sách hoặc chuyển kênh, nhưng không được để lỗi logger khiến verifier bỏ qua kiểm tra revocation. Nếu tổ chức yêu cầu audit đầy đủ mọi authentication decision, thiết kế của hệ thống phải đáp ứng yêu cầu đó một cách tường minh.
+- **State change + durable audit/outbox:** one atomic unit. If mandatory auditing fails to persist, the revocation transaction **must not report success**, accompanied by an emergency procedure for blocking compromised credentials if audit infrastructure fails.
+- **Shipping logs/events to SIEM or analytics post-commit:** retry asynchronously from the outbox; losing SIEM connectivity must never revert a revoked credential to `ACTIVE`. Alert on backlog, lag, and near-full outboxes.
+- **Request-level security telemetry:** when a log sink slows down, use bounded queues, policy-approved sampling, or fallback channels—never let logger failures make the verifier skip revocation checks. If organizational policy mandates complete auditing of every authentication decision, design the system explicitly to satisfy that requirement.
 
-Không biến mọi lỗi audit sink thành HTTP 401, vì đó không phải lỗi credential. Với lệnh quản trị revoke, lỗi commit DB nên là lỗi server và có trace nội bộ; với request HMAC, trạng thái credential không xác định thì **fail-closed**, không mặc định ACTIVE.
+Do not turn every audit-sink failure into HTTP 401, as it is not a credential error. On admin revocations, DB commit failures return server errors with internal traces; on HMAC requests, unknown credential state must **fail closed** rather than defaulting to `ACTIVE`.
 
-## 9. Không làm lộ secret và dữ liệu nhạy cảm qua audit
+## 9. Preventing Secret and Sensitive Data Leaks in Audits
 
-Bảng phân loại dữ liệu:
+Data classification table:
 
-| Dữ liệu | Audit bền vững | Log/metric thông thường | Public response |
+| Data | Durable Audit | Routine Logs / Metrics | Public Response |
 |---|---|---|---|
-| Credential ID nội bộ | Có, với RBAC và retention | Nếu cần, dùng pseudonym | Không |
-| `keyId` | Có thể, theo quyền truy cập | Ưu tiên ẩn/mã hóa hoặc pseudonym có khóa | Không tiết lộ tình trạng key |
-| Tenant/client đã xác thực | Có thể trong kho phân quyền | Theo chính sách riêng, giới hạn cardinality | Không tự echo dữ liệu nhạy cảm |
-| Actor revoke, approval, ticket, reason code | Có trong audit control plane | Thường chỉ trace/correlation | Không |
-| Raw signature/expected HMAC | **Không** | **Không** | **Không** |
-| Shared secret, secret hash dùng lại, API token | **Không** | **Không** | **Không** |
-| Canonical request đầy đủ và body raw | Tránh lưu; nếu thật sự cần bằng chứng, dùng cơ chế riêng được kiểm soát | Không log dữ liệu nhạy cảm | Không |
-| Nonce/timestamp request | Không cần raw nonce trong bản ghi revocation | Có thể log time bucket, không ghi raw nonce | Không |
-| Event ID, decision outcome, state version | Có | Có thể | Request ID công khai nếu chính sách cho phép |
+| Internal credential ID | Yes, with RBAC and retention | Pseudonym if needed | No |
+| `keyId` | Optional per access policy | Prefer hidden/encrypted or keyed pseudonym | Never reveal key status |
+| Verified tenant/client | Yes in access-controlled store | Per separate policy; bound cardinality | Never echo sensitive data unnecessarily |
+| Revoke actor, approval, ticket, reason code | Yes in control-plane audit | Usually trace/correlation only | No |
+| Raw signature / expected HMAC | **No** | **No** | **No** |
+| Shared secret, reusable secret hash, API token | **No** | **No** | **No** |
+| Full canonical request and raw body | Avoid storing; if forensic proof is mandatory, use separate controlled mechanism | Never log sensitive data | No |
+| Request nonce/timestamp | Raw nonce unnecessary in revocation records | Bucketed skew allowed; omit raw nonce | No |
+| Event ID, decision outcome, state version | Yes | Optional | Public Request ID if policy permits |
 
-Với key ID ít entropy hoặc có cấu trúc dễ đoán, `SHA-256(keyId)` không phải giải pháp ẩn danh tốt vì có thể dò từ từ điển. Khi cần nối sự kiện qua nhiều hệ thống mà không lộ ID gốc, có thể dùng `HMAC(auditPseudonymKey, canonicalKeyId)` với khóa **riêng, được giữ an toàn**, đồng thời kiểm soát vòng đời khóa pseudonym và quyền truy cập bản ghi giải mã/liên kết.
+For low-entropy or predictable key IDs, bare `SHA-256(keyId)` is weak anonymization due to dictionary guessing. When cross-system linkage without exposing original IDs is needed, use `HMAC(auditPseudonymKey, canonicalKeyId)` with a **dedicated, secured key**, governing pseudonym key lifecycle and access to reversal/mapping tables.
 
-Đảm bảo request ID được sinh hoặc kiểm soát ở ingress đáng tin. Nếu client tự gửi `X-Request-Id`, cần validate/ghi đè để tránh chèn log; correlation ID không phải thông tin xác thực.
+Ensure request IDs are generated or enforced at trusted ingress. If clients send `X-Request-Id`, validate/overwrite it to block log injection; correlation IDs are never authentication material.
 
-## 10. Metrics, cảnh báo và truy vấn phát hiện khoảng trống
+## 10. Metrics, Alerts, and Gap-Detection Queries
 
-Metrics nên theo **mã reason có tập hữu hạn**, route template và hop; không đưa full key ID, nonce, tenant tự do hoặc request ID làm label dẫn tới cardinality lớn.
+Metrics should use **bounded reason codes**, route templates, and hops; never insert full key IDs, nonces, arbitrary tenants, or request IDs into high-cardinality labels.
 
-Ví dụ nhóm metric:
+Example metrics:
 
-| Metric | Ý nghĩa | Tín hiệu cảnh báo |
+| Metric | Meaning | Alert Signal |
 |---|---|---|
-| `hmac_credential_revocations_total{kind,outcome}` | Số yêu cầu thu hồi đã áp dụng/thất bại | Nhiều revoke bất thường hoặc thất bại kéo dài |
-| `hmac_revocation_propagation_seconds{hop}` | Commit đến ack đủ điều kiện | P95/P99 vượt SLO |
-| `hmac_revocation_unacked_nodes{hop}` | Verifier chưa áp dụng phiên bản yêu cầu | Có node stale hoặc mất heartbeat |
-| `hmac_auth_rejected_total{reason,hop}` | Request bị từ chối khi xác thực | Bùng nổ claimed revoked key, replay, invalid MAC |
-| `hmac_auth_accepted_stale_version_total{hop}` | Quyết định thành công với version đã cũ theo policy | **Mức ưu tiên cao**, cần điều tra enforcement |
-| `hmac_revocation_outbox_backlog` | Event chưa phát/được ack | Nguy cơ propagation kéo dài |
-| `security_audit_write_failures_total` | Ghi audit/transaction không thành công | Có mất bằng chứng hoặc chặn được lệnh revoke |
+| `hmac_credential_revocations_total{kind,outcome}` | Applied/failed revocations | Abnormal revocation spikes or sustained failures |
+| `hmac_revocation_propagation_seconds{hop}` | Commit to qualified ack latency | P95/P99 breaches SLO |
+| `hmac_revocation_unacked_nodes{hop}` | Verifiers not yet on required version | Stale node or lost heartbeat |
+| `hmac_auth_rejected_total{reason,hop}` | Requests rejected during auth | Spike in claimed revoked keys, replays, or invalid MACs |
+| `hmac_auth_accepted_stale_version_total{hop}` | Success decisions using policy-outdated version | **High priority**; investigate enforcement |
+| `hmac_revocation_outbox_backlog` | Events unpublished/unacked | Risk of prolonged propagation lag |
+| `security_audit_write_failures_total` | Audit/transaction write failures | Evidence loss or blocked revocations |
 
-### 10.1. Truy vấn điều tra “key đã revoked nhưng vẫn có success?”
+### 10.1. Querying: "Did a Revoked Key Still Succeed?"
 
-Giả sử authentication decision telemetry có `verifiedCredentialId` cho **request xác thực thành công**, `decisionAt` và `stateVersion`. Có thể đối chiếu với event `credential.revoked`:
+Suppose authentication decision telemetry records `verifiedCredentialId` for **successful authentications**, `decisionAt`, and `stateVersion`. Join against `credential.revoked` events:
 
 ```sql
--- SQL minh họa; thời gian từ các hệ thống phải được đồng bộ/đánh giá skew.
+-- Illustrative SQL; timestamps across systems must be synchronized and checked for skew.
 SELECT
     a.request_id,
     a.verifier_id,
@@ -663,72 +663,72 @@ WHERE a.decision = 'ACCEPTED'
   AND a.state_version < r.new_version;
 ```
 
-Đây là truy vấn phát hiện **ứng viên cần điều tra**, không phải phép chứng minh đầy đủ: clock skew, batch ingest trễ, race đã được phép, request được xác thực trước commit nhưng log decision muộn, hoặc version semantics khác nhau có thể tạo false positive. Cần kiểm tra timestamp authoritative, tiêu chí “accepted” và chính sách xử lý request in-flight trước khi kết luận bị bypass.
+This query surfaces **candidates for investigation**, not conclusive proof of bypass: clock skew, delayed batch ingestion, permitted race windows, requests verified before commit whose decision logged late, or differing version semantics can cause false positives. Check authoritative timestamps, "accepted" criteria, and in-flight policies before concluding a bypass occurred.
 
-Chính sách mạnh có thể yêu cầu **không có một kết quả ACCEPTED mới** dùng `stateVersion < revokedVersion` sau khi toàn bộ verifier đã ack. Khi đó audit phải ghi rõ tập verifier, mốc ack, deadline và trạng thái healthy. Đừng che tình trạng một node bị offline khỏi mẫu thống kê bằng cách chỉ xét các node còn báo heartbeat.
+Strong policies can mandate **zero new `ACCEPTED` outcomes** with `stateVersion < revokedVersion` once all verifiers ack. Audits must then explicitly record the verifier set, ack timestamps, deadlines, and node health—never mask an offline node by counting only heartbeating nodes.
 
-## 11. Kiểm thử audit revocation
+## 11. Testing Audit Revocation
 
-Kiểm thử cả **tính đúng của lệnh revoke** lẫn **khả năng chứng minh sau đó**. Có thể dùng DB integration test, mock secret store, fake clock, nhiều verifier instance và một gateway/proxy test environment.
+Test both **revocation correctness** and **subsequent provability**. Use DB integration tests, mock secret stores, fake clocks, multiple verifier instances, and a gateway/proxy test harness.
 
-| Tình huống | Kết quả kỳ vọng | Bằng chứng audit cần có |
+| Scenario | Expected Result | Required Audit Evidence |
 |---|---|---|
-| Operator có quyền revoke key ACTIVE | DB chuyển `REVOKED`, version tăng đúng một lần | Một event `credential.revoked` liên kết actor, approval, target, version |
-| Operator không có quyền tenant | Không thay đổi key | Denied admin request ở kênh bảo mật; không phát event `revoked` |
-| Approval bắt buộc nhưng thiếu | Không thực thi | Audit yêu cầu/denial, không có committed revoke |
-| Hai operator revoke đồng thời cùng key | Chỉ một transition ACTIVE → REVOKED | Một event chuyển trạng thái; lệnh lặp không làm version tăng bừa |
-| Outbox insert thất bại trong transaction | DB rollback, không báo revoke thành công | Không có trạng thái REVOKED “mồ côi” |
-| Publisher crash sau phát message, trước đánh dấu | Có thể phát lại, consumer idempotent | Không rollback/ghi đè version; ack đúng |
-| Message version=18 đến sau version=19 | Không hồi trạng thái về version cũ | Audit phát hiện outdated event, local version vẫn 19 |
-| Gateway B còn cache ACTIVE sau revoke | Policy phải từ chối/fail-closed nếu yêu cầu freshness mạnh | Stale-version metric, lag event hoặc test chứng minh không thể accept |
-| Key revoke nhưng request có HMAC đúng từ secret cũ | 401 chung, không chạy handler | Internal reason `claimed_credential_revoked`, không gán client verified |
-| Registry/Redis unavailable | 503/5xx, không fail-open | Dependency error, không ghi nhầm revoke/replay |
-| Nonce replay với key active | 401, không chạy nghiệp vụ | Internal reason `nonce_replay`; không thay credential state |
-| Client key revoke ở gateway, backend chỉ verify gateway MAC | Gateway từ chối trước khi forward | Event/decision tại đúng hop; không có request backend thành công mới |
-| Gateway key revoke ở backend | Backend từ chối gateway MAC dù claim client hợp lệ bề ngoài | Đúng credentialKind và audience/hop |
-| Rotate old/new key, revoke old | Old bị 401, new tiếp tục nếu có quyền | Hai credentialId riêng; không log “revoke cả tenant” |
-| Response công khai với unknown/revoked/invalid MAC | Cùng status/challenge/error schema | Reason chỉ ở audit nội bộ |
-| Lệnh revoke bị retry sau timeout | Idempotent, không tạo event transition giả | Command ID liên kết bản ghi ban đầu |
-| User nhập newline vào reason/ticket | Không tạo log injection | Reason code allowlist, ticketRef được validate |
-| SIEM hoặc audit shipping tạm mất kết nối | Outbox retry và alert; revoke không tự bị đảo | Backlog và recovery có thể truy vết |
+| Authorized operator revokes ACTIVE key | DB transitions to `REVOKED`, version increments once | One `credential.revoked` event linking actor, approval, target, version |
+| Operator lacks tenant permission | Key unchanged | Admin request denied in security channel; no `revoked` event emitted |
+| Mandatory approval missing | Not executed | Request/denial audited; no committed revocation |
+| Two operators concurrently revoke same key | Single `ACTIVE → REVOKED` transition | One state-transition event; duplicate command does not bump version needlessly |
+| Outbox insert fails mid-transaction | DB rolls back; revocation fails | No orphaned `REVOKED` state |
+| Publisher crashes after send, before marking | Redelivers; idempotent consumer | Version never rolls back/overwrites; accurate ack |
+| Version=18 arrives after version=19 | State does not regress to older version | Outdated event detected/logged; local version remains 19 |
+| Gateway B still caches ACTIVE post-revocation | Rejects/fails closed under strict freshness policy | Stale-version metric, lag event, or test proving non-acceptance |
+| Key revoked yet request has valid HMAC from old secret | Generic 401; handler skipped | Internal reason `claimed_credential_revoked`; no verified client assigned |
+| Registry/Redis unavailable | 503/5xx; never fails open | Dependency error; never mislogged as revoked/replay |
+| Nonce replay with active key | 401; no business execution | Internal reason `nonce_replay`; credential state untouched |
+| Client key revoked at gateway; backend checks gateway MAC | Gateway rejects before forwarding | Decision/event at gateway hop; zero new backend successes |
+| Gateway key revoked at backend | Backend rejects gateway MAC despite plausible client claims | Accurate `credentialKind` and audience/hop |
+| Rotate old/new key, revoke old | Old gets 401; new continues if authorized | Two distinct `credentialId`s; never logs "tenant revoked" |
+| Public response for unknown/revoked/bad MAC | Identical status/challenge/error schema | Reason stays in internal audit only |
+| Revoke command retried after timeout | Idempotent; no fake transition event | `commandId` links to original record |
+| User enters newline in reason/ticket | Zero log injection | Allowlisted `reasonCode`, validated `ticketRef` |
+| SIEM or audit shipping temporarily disconnected | Outbox retries and alerts; revocation not reverted | Backlog and recovery traceable |
 
-### 11.1. Những assertion quan trọng
+### 11.1. Critical Assertions
 
-Bên cạnh HTTP status, cần kiểm chứng:
+Beyond HTTP status, verify:
 
-1. **Atomicity:** sau một giao dịch revoke thành công, DB chứa chính xác state/version và audit/outbox event tương ứng. Ép audit insert lỗi phải khiến transaction rollback.
-2. **Immutability:** user vận hành thông thường không thể UPDATE/DELETE audit record; các thao tác sửa theo quy trình được ghi nhận riêng.
-3. **Authorization:** actor tenant A không revoke được credential tenant B, kể cả biết credential ID.
-4. **Freshness:** khi revoke được xác nhận tại version V, mọi verifier theo policy mạnh không chấp nhận key với version cũ; đo và kiểm tra cửa sổ lag nếu chọn policy eventual consistency.
-5. **Secrecy:** scan test logs/response/audit JSON không xuất hiện shared secret, raw signature, expected MAC, canonical request đầy đủ hoặc raw body.
-6. **Meaningful status:** key revoked → 401; thiếu quyền sau auth hợp lệ → 403; kho nonce/credential lỗi → 5xx. Chữ ký sai do proxy rewrite phải được phân loại khác với credential revoked trong telemetry.
-7. **Concurrency:** request đang verify đồng thời với revoke phải có hành vi theo chính sách in-flight đã định, được thể hiện bằng timestamp/version/decision event.
-8. **Durability:** hệ thống khởi động lại hoặc publisher retry không làm mất/lặp hiệu ứng revoke, còn audit chain/retention vẫn kiểm chứng được.
+1. **Atomicity:** after a successful revocation transaction, the DB holds the exact state/version and matching audit/outbox events. Forcing audit insert failure rolls back the transaction.
+2. **Immutability:** routine operational accounts cannot `UPDATE`/`DELETE` audit rows; procedural corrections are recorded separately.
+3. **Authorization:** a tenant A actor cannot revoke a tenant B credential even if knowing the credential ID.
+4. **Freshness:** once revocation commits at version V, strict verifiers reject older versions; measure and bound lag windows under eventual consistency.
+5. **Secrecy:** scan test logs, responses, and audit JSON to confirm zero shared secrets, raw signatures, expected MACs, full canonical requests, or raw bodies appear.
+6. **Meaningful statuses:** revoked key → 401; missing permission post-auth → 403; nonce/credential store error → 5xx. Signature mismatches from proxy rewrites are categorized distinctly from revoked credentials in telemetry.
+7. **Concurrency:** requests verifying concurrently with revocation obey defined in-flight policy, reflected via timestamps/versions/decision events.
+8. **Durability:** restarts or publisher retries neither lose nor duplicate revocation effects, and audit chains/retention remain verifiable.
 
-## 12. Bài thực hành: audit việc thu hồi key đối tác
+## 12. Lab: Auditing Partner Key Revocation
 
-Hệ thống giả định có client `partner-red` và `partner-blue`, mỗi client có key HMAC riêng; gateway xác minh chữ ký client trên canonical request chứa method, raw URI, header timestamp/nonce và SHA-256 body. Gateway sau đó ký lại request cho backend bằng gateway key khác. API dùng HTTPS, kho nonce dùng Redis chung và credential nằm trong DB.
+Assume a system with clients `partner-red` and `partner-blue`, each with its own HMAC key; a gateway verifies client signatures over a canonical request containing method, raw URI, timestamp/nonce headers, and body SHA-256. The gateway then re-signs requests to the backend using a separate gateway key. The API uses HTTPS, a shared Redis nonce store, and a DB credential store.
 
-**Yêu cầu thực hành:**
+**Lab tasks:**
 
-1. Tạo credential `partner-red-k1` ở trạng thái `ACTIVE` với version 7; gửi `POST /partner/orders` có HMAC hợp lệ, timestamp mới, nonce chưa dùng. Kiểm tra handler nhận principal của đúng client và policy tenant.
-2. Tạo command revoke có `commandId`, reason code `SUSPECTED_SECRET_EXPOSURE` và approval tương ứng. Ghi trong một DB transaction: chuyển sang `REVOKED`, version 8, audit event và outbox event. Đối chiếu các ID/version/timestamp.
-3. Cấu hình hai gateway instance, một instance có cache trạng thái key cũ. Kiểm thử propagation, ack version 8 và chính sách stale-cache đã chọn. Ghi `decisionAt`/`observedVersion` để truy vấn hiệu lực.
-4. Dùng **secret cũ** ký một request mới với nonce khác. Kiểm tra 401 công khai chung (có challenge phù hợp), handler không chạy; log chỉ ghi `claimed_credential_revoked` vì chữ ký không được xác thực như principal hợp lệ.
-5. Kiểm thử một lệnh revoke lặp, hai lệnh đồng thời và publisher crash sau khi phát event. Chứng minh version chỉ đổi một lần và consumer không áp dụng version lùi.
-6. Thu hồi gateway key nội bộ ở backend nhưng giữ client key còn active; phân biệt audit ở hop client → gateway với gateway → backend và xác định phía nào phải từ chối request.
-7. Gây lỗi registry hoặc Redis nonce store: xác nhận fail-closed, response thuộc nhóm hạ tầng phù hợp và không ghi ngộ nhận là “client key revoked”.
+1. Create credential `partner-red-k1` as `ACTIVE` at version 7; send `POST /partner/orders` with valid HMAC, fresh timestamp, and unused nonce. Verify the handler receives the right client principal and tenant policy.
+2. Issue a revoke command with `commandId`, `reasonCode=SUSPECTED_SECRET_EXPOSURE`, and valid approval. Inside one DB transaction, transition to `REVOKED`, version 8, inserting the audit and outbox events. Cross-check IDs, versions, and timestamps.
+3. Run two gateway instances, one holding a stale key-state cache. Test propagation, version 8 ack, and the chosen stale-cache policy. Record `decisionAt`/`observedVersion` for effectiveness queries.
+4. Sign a fresh request with a new nonce using the **old secret**. Verify a generic 401 response (with appropriate challenge) and no handler execution; logs record only `claimed_credential_revoked` because the signature did not authenticate a valid principal.
+5. Test a repeated revoke command, two concurrent revoke commands, and a publisher crash after emitting the event. Prove version increments once and consumers ignore older versions.
+6. Revoke the internal gateway key at the backend while keeping the client key active; separate audits at client → gateway vs. gateway → backend and confirm which side must reject.
+7. Simulate registry or Redis nonce store outages: confirm fail-closed behavior, an infrastructure-appropriate response, and no misleading "client key revoked" log.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-- Một bản ghi `credential.revoked` chứng minh điều gì và chưa chứng minh điều gì?
-- Tại sao `effectiveAt` và `observedAt` của từng gateway không nên bị nhập làm một?
-- Vì sao request khai báo key đã revoke không được log như request của client đã **xác thực thành công**?
-- Lý do nào khiến cùng một HMAC hợp lệ về mật mã vẫn phải bị 401 sau revoke?
-- Tại sao transactional outbox cần deduplication/idempotent consumer?
-- Khi nào cache TTL ngắn vẫn chưa đáp ứng yêu cầu thu hồi tức thời?
-- Làm thế nào điều tra request `ACCEPTED` sau `committedAt` mà không kết luận sai do clock skew hoặc request in-flight?
-- Vì sao audit chỉ ghi hash thường của key ID dễ đoán vẫn có thể để lộ danh tính qua dò từ điển?
-- Khi một key bị thu hồi, ai có quyền xem actor, approval và tenant trong audit?
+- What does a `credential.revoked` record prove, and what does it not yet prove?
+- Why should `effectiveAt` and each gateway's `observedAt` never be conflated?
+- Why must a request claiming a revoked key never be logged as coming from an **authenticated** client?
+- Why must a cryptographically valid HMAC still receive 401 after revocation?
+- Why does a transactional outbox require deduplication/idempotent consumers?
+- When is a short cache TTL still insufficient for immediate revocation requirements?
+- How do you investigate an `ACCEPTED` request occurring after `committedAt` without misattributing clock skew or in-flight races?
+- Why can logging a plain hash of a predictable key ID still expose identity via dictionary guessing?
+- Once a key is revoked, who should be authorized to view actor, approval, and tenant in the audit?
 
-**Kết quả cần đạt:** người học thiết kế được một chuỗi bằng chứng **yêu cầu → phê duyệt → commit revoke → outbox/propagation → quyết định xác thực**, tách bạch request-level logging với audit bền vững; có thể truy vết sự kiện qua gateway và backend, chứng minh các giới hạn hiệu lực của revocation, phát hiện cache stale và giữ secret/claim nhạy cảm khỏi response hoặc log không được kiểm soát.
+**Expected Outcome:** learners design an end-to-end evidence chain—**request → approval → revoke commit → outbox/propagation → authentication decision**—separating request-level logs from durable audits; trace events across gateway and backend; prove revocation boundaries; detect stale caches; and keep secrets and sensitive claims out of responses and uncontrolled logs.

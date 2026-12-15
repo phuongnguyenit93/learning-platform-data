@@ -1,31 +1,31 @@
-# Subject attribute trong ABAC: thuộc tính chủ thể và quản lý vòng đời danh tính IAM
+# Subject Attributes in ABAC: Subject Properties and IAM Identity Lifecycle Management
 
-## 1. Subject attribute là gì?
+## 1. What Is a Subject Attribute?
 
-Trong **Attribute-Based Access Control (ABAC)**, quyết định cho phép hay từ chối một hành động được đưa ra từ những thuộc tính đáng tin cậy của **chủ thể** (*subject*), **tài nguyên** (*resource*), **hành động** (*action*) và **môi trường/ngữ cảnh** (*environment*), cùng với chính sách hiện hành. **Subject attribute** là thuộc tính mô tả chủ thể đang yêu cầu quyền truy cập, chẳng hạn loại danh tính, trạng thái quan hệ làm việc, organization, department, clearance, project assignment hoặc mức đảm bảo xác thực.
+In **Attribute-Based Access Control (ABAC)**, the decision to allow or deny an action is made from trusted attributes of the **subject**, **resource**, **action**, and **environment/context**, together with active policies. A **subject attribute** describes the subject requesting access, such as identity type, employment relationship status, organization, department, clearance, project assignment, or authentication assurance level.
 
-Ví dụ, công ty quy định chỉ nhân viên **đang có quan hệ làm việc hợp lệ**, thuộc phòng Tài chính và đã được duyệt cho dự án Atlas mới được xem báo cáo tài chính của Atlas. Khi một người gửi request, hệ thống không chỉ hỏi “đã đăng nhập chưa?” mà còn kiểm tra **employmentStatus**, **departmentId**, **approvedProjects** và những điều kiện tài nguyên tương ứng.
+For example, a company specifies that only employees with a **valid active employment relationship**, belonging to the Finance department, and approved for project Atlas may view Atlas financial reports. When someone sends a request, the system asks not only “are they logged in?” but also checks **employmentStatus**, **departmentId**, **approvedProjects**, and corresponding resource conditions.
 
-Chủ thể có thể là:
+A subject can be:
 
-- **Người dùng:** nhân viên, nhà thầu, thực tập sinh, đối tác hoặc người có nhiều quan hệ làm việc.
-- **Workload/service identity:** ứng dụng, job CI/CD, robot hoặc dịch vụ gọi API không có con người tương tác.
-- **Client hành động thay mặt người dùng:** có cả danh tính của client và người dùng được ủy quyền; không được trộn hai phạm vi quyền.
+- **A human user:** employee, contractor, intern, partner, or person with multiple employment relationships.
+- **A workload/service identity:** application, CI/CD job, bot, or service calling APIs without human interaction.
+- **A client acting on behalf of a user:** carries both the client's identity and the delegated user's identity; the two permission scopes must not be mixed.
 
-Subject attribute **không tự là quyền truy cập**. Giá trị **departmentId = Finance** chỉ mô tả một thuộc tính; chính sách cần định nghĩa thuộc tính đó liên quan thế nào tới hành động trên tài nguyên. Một người thuộc Finance **không mặc nhiên** có quyền xem mọi báo cáo tài chính nếu thiếu phê duyệt, vai trò, scope hoặc điều kiện khác.
+A subject attribute **is not access permission by itself**. The value **departmentId = Finance** only describes an attribute; policy must define how that attribute relates to actions on resources. Being in Finance **does not automatically** grant permission to view all financial reports without approval, role, scope, or other conditions.
 
-Trong module quản lý vòng đời **Joiner–Mover–Leaver (JML)**, subject attribute thay đổi theo dữ liệu **HRIS**, nguồn bảo trợ, dự án và IAM/IGA. Nếu thay đổi không được cập nhật đến hệ thống thực thi, có thể phát sinh **quyền truy cập tồn dư** hoặc **từ chối nhầm** người đã được cấp quyền.
+In the **Joiner–Mover–Leaver (JML)** lifecycle module, subject attributes change based on **HRIS**, sponsor sources, projects, and IAM/IGA. If changes are not propagated to enforcement systems, **residual access** or **false denials** for authorized people can occur.
 
-## 2. Subject attribute khác các thành phần ABAC còn lại thế nào?
+## 2. How Do Subject Attributes Differ from the Other ABAC Components?
 
-| Nhóm thuộc tính | Câu hỏi | Ví dụ |
+| Attribute Group | Question | Examples |
 | --- | --- | --- |
-| **Subject attributes** | Ai hoặc workload nào đang yêu cầu? Có đặc tính gì? | employmentStatus, departmentId, organizationMemberships, clearanceLevel |
-| **Resource attributes** | Tài nguyên có tính chất gì? | ownerOrganization, projectId, sensitivity, retentionClass |
-| **Action attributes** | Hành động đang được yêu cầu thuộc loại nào? | READ, EXPORT, APPROVE, DELETE |
-| **Environment attributes** | Ngữ cảnh yêu cầu là gì? | thời điểm, trạng thái thiết bị đã xác minh, vị trí được suy luận |
+| **Subject attributes** | Who or which workload is requesting? What characteristics do they have? | employmentStatus, departmentId, organizationMemberships, clearanceLevel |
+| **Resource attributes** | What properties does the resource have? | ownerOrganization, projectId, sensitivity, retentionClass |
+| **Action attributes** | What kind of action is being requested? | READ, EXPORT, APPROVE, DELETE |
+| **Environment attributes** | What is the request context? | timestamp, verified device state, inferred location |
 
-Ví dụ:
+Example:
 
 ~~~text
 Subject:
@@ -47,47 +47,47 @@ Environment:
   currentTime = 2026-11-23T09:30:00+07:00
 
 Decision:
-  ALLOW chỉ khi policy và tất cả điều kiện liên quan đều đạt
+  ALLOW only when policy and all relevant conditions pass
 ~~~
 
-Nếu subject giữ nguyên nhưng resource chuyển sang **projectId = NOVA**, kết quả có thể trở thành **DENY**. Nếu subject chuyển bộ phận hoặc hết hợp đồng, kết quả cũng có thể đổi dù resource và action không đổi. Đây là điểm cốt lõi của ABAC: **quyền dựa vào giá trị hiện hành và mối quan hệ giữa các thuộc tính**, không chỉ một danh sách role tĩnh.
+If the subject stays the same but the resource changes to **projectId = NOVA**, the outcome can become **DENY**. If the subject changes departments or their contract ends, the outcome can also change even though resource and action remain unchanged. This is the core of ABAC: **permissions depend on current values and relationships among attributes**, not solely a static list of roles.
 
-## 3. Các loại subject attribute thường gặp trong IAM
+## 3. Common Subject Attributes in IAM
 
-| Thuộc tính | Mục đích | Nguồn có thẩm quyền thường gặp | Rủi ro nếu sai |
+| Attribute | Purpose | Common Authoritative Source | Risk If Incorrect |
 | --- | --- | --- | --- |
-| **identityId / subjectId** | Xác định chủ thể ổn định | IAM, IdP theo issuer/namespace | Truy cập nhầm danh tính |
-| **identityType** | Phân biệt employee, contractor, partner, workload | HRIS, hệ thống bảo trợ, service catalog | Áp chính sách con người cho bot hoặc ngược lại |
-| **employmentStatus** | Biết quan hệ làm việc có hiệu lực | HRIS hoặc nguồn bảo trợ | Leaver vẫn được coi ACTIVE |
-| **employmentStart / end** | Quy định mốc hiệu lực | HRIS/hợp đồng | Cấp quyền sớm hoặc rút muộn |
-| **departmentId / jobCode** | Phân loại vị trí công việc | HRIS | Cấp role nhầm theo phòng ban |
-| **organizationMemberships** | Liệt kê tổ chức được duyệt | Nguồn membership có thẩm quyền | Vượt ranh giới tenant |
-| **approvedProjects** | Phạm vi dự án được phân công | Hệ thống dự án/chủ tài nguyên | Mover giữ quyền dự án cũ |
-| **clearanceLevel** | Mức được phép xử lý dữ liệu | Quy trình phê duyệt bảo mật | Lộ dữ liệu nhạy cảm |
-| **employmentCategory** | Employee, vendor, temporary… | HRIS/contractor management | Nhà thầu có quyền nhân viên thường |
-| **manager / sponsor** | Owner phê duyệt, rà soát và chịu trách nhiệm | HRIS/nguồn bảo trợ | Tài khoản không có người bảo trợ hợp lệ |
-| **privilegedEligibility** | Có đủ điều kiện nhận quyền đặc biệt không | PAM/IGA/phê duyệt | Nâng đặc quyền không được phép |
-| **assuranceLevel** | Đánh giá mức xác thực đã đạt khi policy yêu cầu | IdP/verifier và hợp đồng assurance | Bỏ qua MFA/step-up |
-| **workloadId / ownerTeam** | Nhận diện service và đội quản lý | Service catalog/cloud IAM | Service account mồ côi |
-| **environment / workloadPurpose** | Ràng buộc bot vào dev/staging/prod và chức năng | Hệ thống quản trị workload | Workload dev truy cập production |
+| **identityId / subjectId** | Identifies subject stably | IAM, IdP per issuer/namespace | Access under wrong identity |
+| **identityType** | Distinguishes employee, contractor, partner, workload | HRIS, sponsorship system, service catalog | Applying human policy to bots or vice versa |
+| **employmentStatus** | Indicates whether employment relationship is active | HRIS or sponsorship source | Leaver still treated as ACTIVE |
+| **employmentStart / end** | Defines effective dates | HRIS/contract | Early provisioning or late revocation |
+| **departmentId / jobCode** | Classifies job position | HRIS | Assigning wrong role by department |
+| **organizationMemberships** | Lists approved organizations | Authoritative membership source | Crossing tenant boundaries |
+| **approvedProjects** | Assigned project scope | Project system/resource owner | Mover retains old project access |
+| **clearanceLevel** | Permitted data handling level | Security approval workflow | Sensitive data exposure |
+| **employmentCategory** | Employee, vendor, temporary… | HRIS/contractor management | Contractor receives regular employee rights |
+| **manager / sponsor** | Owner approving, reviewing, and accountable | HRIS/sponsorship source | Account lacks valid sponsor |
+| **privilegedEligibility** | Eligible to receive privileged rights | PAM/IGA/approval | Unauthorized privilege escalation |
+| **assuranceLevel** | Assesses authentication level achieved when required by policy | IdP/verifier and assurance contract | Bypassing MFA/step-up |
+| **workloadId / ownerTeam** | Identifies service and owning team | Service catalog/cloud IAM | Orphaned service account |
+| **environment / workloadPurpose** | Binds bot to dev/staging/prod and function | Workload governance system | Dev workload accesses production |
 
-Không phải thuộc tính nào cũng nên mang vào mọi token. Một API chỉ cần kiểm tra entitlement của dự án không nhất thiết phải nhận ngày sinh, số điện thoại hoặc toàn bộ hồ sơ nhân sự của người dùng.
+Not every attribute should be carried in every token. An API that only needs to check project entitlements does not need a user's date of birth, phone number, or entire HR profile.
 
-## 4. Subject attribute khác role và entitlement
+## 4. Subject Attributes vs. Roles and Entitlements
 
-**Role-Based Access Control (RBAC)** thường đưa ra quyết định từ role, còn **ABAC** sử dụng các thuộc tính và điều kiện linh hoạt. Hai mô hình có thể kết hợp, không nhất thiết loại trừ nhau.
+**Role-Based Access Control (RBAC)** typically makes decisions from roles, whereas **ABAC** uses flexible attributes and conditions. The two models can be combined and are not mutually exclusive.
 
-| Khái niệm | Ví dụ | Bản chất |
+| Concept | Example | Nature |
 | --- | --- | --- |
-| Subject attribute | departmentId = ENG | Thông tin về chủ thể |
-| Role | ReportReader | Nhóm quyền theo trách nhiệm |
-| Entitlement | READ báo cáo dự án Atlas | Quyền cụ thể tại tài nguyên/hệ thống |
-| Resource attribute | report.projectId = ATLAS | Thuộc tính tài nguyên |
-| ABAC policy | Chỉ cho READ khi subject thuộc dự án của report | Quy tắc quyết định |
+| Subject attribute | departmentId = ENG | Information about the subject |
+| Role | ReportReader | Group of permissions by responsibility |
+| Entitlement | READ Atlas project reports | Specific permission at resource/system |
+| Resource attribute | report.projectId = ATLAS | Resource attribute |
+| ABAC policy | Allow READ only when subject belongs to report's project | Decision rule |
 
-Một role cũng có thể được biểu diễn như **thuộc tính của chủ thể** trong policy engine, nhưng cần giữ rõ vai trò nguồn dữ liệu: role phải xuất phát từ **quyết định cấp quyền**, không được tự suy bằng một chuỗi do người dùng gửi.
+A role can also be represented as a **subject attribute** in a policy engine, but data source roles must remain clear: roles must originate from an **authorization grant decision**, never inferred from a user-submitted string.
 
-### Ví dụ kết hợp RBAC và ABAC
+### Combining RBAC and ABAC Example
 
 ~~~text
 ALLOW READ(report) WHEN
@@ -100,102 +100,102 @@ ALLOW READ(report) WHEN
 OTHERWISE DENY
 ~~~
 
-So sánh clearance chỉ có ý nghĩa khi tổ chức định nghĩa **thứ bậc bảo mật** rõ ràng. Không dùng phép so sánh chuỗi ký tự theo thứ tự bảng chữ cái để suy ra cấp độ.
+Comparing clearance only makes sense when the organization defines a clear **security hierarchy**. Do not use alphabetical character string comparison to infer levels.
 
-**Có role nhưng thiếu điều kiện ABAC phải từ chối.** Ngược lại, một nhân viên đủ department và project nhưng không được duyệt role cần thiết cũng không tự nhận quyền.
+**Having the role while missing ABAC conditions must result in denial.** Conversely, an employee with the right department and project who has not been approved for the required role does not automatically receive permission either.
 
-## 5. Nguồn nào có thẩm quyền với từng subject attribute?
+## 5. Which Source Is Authoritative for Each Subject Attribute?
 
-Một sai lầm phổ biến là coi **IdP là nguồn chuẩn cho mọi thuộc tính** chỉ vì IdP phát hành token SSO. IdP thường là **nơi tập hợp và phân phối** nhiều thuộc tính, không phải nơi phát sinh quyết định nghiệp vụ về mọi trường.
+A common mistake is treating the **IdP as the system of record for every attribute** simply because the IdP issues SSO tokens. The IdP is often an **aggregator and distributor** of attributes, not the origin of business decisions for every field.
 
-| Subject attribute | Nguồn quyết định | Nơi có thể lưu bản sao |
+| Subject Attribute | Decision Source | Where Copies May Be Stored |
 | --- | --- | --- |
-| Employment status/start/end | HRIS hoặc hệ thống bảo trợ được ủy quyền | IAM, IdP, ứng dụng |
+| Employment status/start/end | HRIS or authorized sponsorship system | IAM, IdP, applications |
 | Department, job code | HRIS | Directory, IdP, SCIM User |
-| Project assignment | Nguồn quản lý dự án có thẩm quyền | IGA, nhóm IdP, ứng dụng |
-| Security clearance | Bộ phận/chủ quy trình phê duyệt bảo mật | IAM/IGA, policy store |
-| Approved role | IAM/IGA và resource owner theo workflow | IdP group, SaaS role |
-| Authenticator/assurance | IdP hoặc verifier tin cậy | Token assertion và session theo hợp đồng |
-| Workload owner/purpose | Service catalog, nền tảng vận hành | Cloud IAM, secret manager |
-| Resource ownership | Hệ thống dữ liệu hoặc chủ tài nguyên | Policy Information Point |
+| Project assignment | Authoritative project management source | IGA, IdP groups, applications |
+| Security clearance | Security approval department/process owner | IAM/IGA, policy store |
+| Approved role | IAM/IGA and resource owner per workflow | IdP group, SaaS role |
+| Authenticator/assurance | IdP or trusted verifier | Token assertion and session per contract |
+| Workload owner/purpose | Service catalog, operations platform | Cloud IAM, secret manager |
+| Resource ownership | Data system or resource owner | Policy Information Point |
 
-**Thẩm quyền là theo từng trường**, không phải thứ hạng chung của hệ thống. Nếu HRIS và SaaS bất đồng về employmentStatus, không mặc định bản ghi cập nhật sau cùng là đúng. Phải ưu tiên **nguồn được ủy quyền, sự kiện hiệu lực và phiên bản**; còn SaaS cho biết trạng thái account hoặc quyền **đang tồn tại**.
+**Authority is per-field**, not a general ranking of systems. If HRIS and SaaS disagree on employmentStatus, do not assume the most recently updated record is right. Prioritize the **authorized source, effective events, and version**; SaaS reflects what account state or permissions **currently exist** there.
 
-## 6. Identity correlation: bảo đảm thuộc tính thuộc đúng người
+## 6. Identity Correlation: Ensuring Attributes Belong to the Right Person
 
-Ngay cả dữ liệu HR chính xác cũng nguy hiểm nếu IAM liên kết nó với **sai account**. Cần phân biệt:
+Even accurate HR data is dangerous if IAM binds it to the **wrong account**. Distinguish:
 
-- **Person:** con người được tổ chức nhận diện.
-- **Worker/employment:** quan hệ làm việc cụ thể, có thể nhiều hợp đồng và nhiều giai đoạn.
-- **IAM identity:** danh tính số tổng hợp.
-- **IdP subject:** định danh của chủ thể trong namespace/issuer của IdP.
-- **Application account:** tài khoản cục bộ hoặc liên kết qua provisioning.
+- **Person:** the human individual recognized by the organization.
+- **Worker/employment:** a specific work relationship, possibly spanning multiple contracts and periods.
+- **IAM identity:** consolidated digital identity.
+- **IdP subject:** subject identifier within the IdP's namespace/issuer.
+- **Application account:** local or provisioned account.
 
-Một nhân viên có thể đổi email hoặc username, nhưng identityId và những liên kết đã được xác minh nên ổn định theo mô hình quản trị. **Không dùng riêng email, tên hiển thị hoặc số điện thoại làm khóa ghép dữ liệu**.
+An employee may change email or username, while identityId and verified links should remain stable under governance. **Never use email, display name, or phone number alone as the join key for data.**
 
-Ví dụ, IdP phát hành claim **sub = 482**. Số 482 không tự duy nhất trên mọi nhà cung cấp; cần xét **issuer + subject**. Một account SaaS có id riêng và có thể nhận SCIM **externalId** do client quản lý. IAM cần lưu ánh xạ giữa các ID theo nguồn và tenant.
+For instance, an IdP issues the claim **sub = 482**. The number 482 is not globally unique across providers; evaluate **issuer + subject**. A SaaS account has its own id and may receive a client-managed SCIM **externalId**. IAM must maintain mappings among IDs by source and tenant.
 
-### Ba trạng thái liên kết
+### Three Correlation States
 
-| Trạng thái | Cách xử lý |
+| State | Handling |
 | --- | --- |
-| **CONFIRMED_MATCH** | Có định danh ổn định hoặc liên kết đã xác minh; được phép đối chiếu attribute |
-| **AMBIGUOUS_MATCH** | Nhiều ứng viên hoặc bằng chứng xung đột; không tự cấp quyền dựa trên kết quả |
-| **NO_VERIFIED_MATCH** | Chưa có liên kết đáng tin; phải điều tra và tạo/cập nhật mapping an toàn |
+| **CONFIRMED_MATCH** | Has stable identifier or verified link; attribute matching allowed |
+| **AMBIGUOUS_MATCH** | Multiple candidates or conflicting evidence; do not grant access based on result |
+| **NO_VERIFIED_MATCH** | No trusted link yet; must investigate and create/update mapping safely |
 
-**Không tự gộp account chỉ vì email giống nhau**; lỗi này có thể chuyển clearance, role hoặc membership của người này sang người khác.
+**Do not auto-merge accounts just because emails match**; such a mistake can transfer one person's clearance, roles, or memberships to another.
 
-## 7. Kiểu dữ liệu và ngữ nghĩa subject attribute
+## 7. Data Types and Semantics of Subject Attributes
 
-Attribute có thể là chuỗi, số, boolean, tập hợp, đối tượng, mốc thời gian hoặc trạng thái. Chính sách phải hiểu **kiểu và ngữ nghĩa chuẩn hóa**.
+Attributes can be strings, numbers, booleans, sets, objects, timestamps, or statuses. Policies must understand **normalized types and semantics**.
 
-| Attribute | Kiểu phù hợp | Ví dụ | Vấn đề cần tránh |
+| Attribute | Suitable Type | Example | Pitfalls to Avoid |
 | --- | --- | --- | --- |
-| employmentStatus | Enum | ACTIVE, TERMINATED | So sánh tùy tiện với các chuỗi active/Active/1 |
-| accountEnabled | Boolean | true/false | Nhầm disabled account với không có quan hệ làm việc |
-| organizationMemberships | Tập có namespace | [org-a, org-b] | Mất tenant context |
-| approvedProjects | Tập ID ổn định | [atlas, nova] | So khớp tên hiển thị |
-| clearanceLevel | Enum có thứ bậc | INTERNAL, CONFIDENTIAL | So sánh từ điển thay vì policy order |
-| effectiveFrom/Until | Instant + timezone/semantics | ISO 8601 | Nhầm date-only với UTC timestamp |
-| departmentId | Chuỗi/mã chuẩn | DEP-FIN-01 | Dùng displayName thay ID |
-| workloadPurpose | Enum hoặc catalog ID | report-exporter | Client tự khai giá trị không được kiểm chứng |
-| assuranceLevel | Giá trị theo profile IdP | high-assurance | Tự suy từ tên MFA không có hợp đồng |
+| employmentStatus | Enum | ACTIVE, TERMINATED | Arbitrary comparisons with active/Active/1 strings |
+| accountEnabled | Boolean | true/false | Confusing disabled account with no employment relationship |
+| organizationMemberships | Namespaced set | [org-a, org-b] | Losing tenant context |
+| approvedProjects | Set of stable IDs | [atlas, nova] | Matching by display name |
+| clearanceLevel | Ordered enum | INTERNAL, CONFIDENTIAL | Lexicographical comparison instead of policy order |
+| effectiveFrom/Until | Instant + timezone/semantics | ISO 8601 | Confusing date-only with UTC timestamp |
+| departmentId | Canonical string/code | DEP-FIN-01 | Using displayName instead of ID |
+| workloadPurpose | Enum or catalog ID | report-exporter | Unverified client-asserted value |
+| assuranceLevel | Value per IdP profile | high-assurance | Inferring from MFA name without a contract |
 
-**Giá trị trống** có nhiều ý nghĩa: chưa biết, chưa đọc được, không áp dụng hoặc thật sự không có quan hệ. Cần phân biệt bằng schema/trạng thái nguồn. Ví dụ **approvedProjects = []** có thể là chủ thể không được duyệt dự án nào; còn **approvedProjects = UNKNOWN** là chưa đủ dữ liệu để kết luận.
+**Empty values** carry multiple meanings: unknown, unreadable, not applicable, or genuinely having no relationship. Distinguish them via schema/source status. For example, **approvedProjects = []** may mean the subject has zero approved projects, whereas **approvedProjects = UNKNOWN** means insufficient data to conclude.
 
-Không ép UNKNOWN thành một tập rỗng rồi lặng lẽ ghi là dữ liệu đã xác minh. Khi thiếu thông tin bắt buộc, quyết định truy cập nên được xử lý **không cho phép** theo chính sách, đồng thời có trạng thái lỗi để vận hành sửa nguồn dữ liệu.
+Do not coerce UNKNOWN into an empty set and silently mark it verified. When mandatory information is missing, access decisions should be treated as **not permitted** per policy, with an error state so operations can fix the data source.
 
-## 8. Thời điểm hiệu lực: attribute không chỉ là giá trị hiện tại
+## 8. Effective Time: Attributes Are Not Just Current Values
 
-Subject attribute có thể thay đổi từ **ngày hiệu lực** khác với thời gian được ghi nhận. Cần phân biệt:
+Subject attributes can change at an **effective date** different from when they are recorded. Distinguish:
 
-| Thời điểm | Ý nghĩa |
+| Timestamp | Meaning |
 | --- | --- |
-| **effectiveAt** | Khi thay đổi có hiệu lực về nghiệp vụ |
-| **recordedAt/updatedAt** | Khi nguồn ghi dữ liệu |
-| **receivedAt** | Khi IAM hoặc connector nhận sự kiện |
-| **evaluatedAt** | Khi PDP đánh giá quyết định |
-| **propagatedAt** | Khi bản sao tại IdP/ứng dụng được cập nhật |
-| **verifiedAt** | Khi quyền tại target được đọc lại và kiểm chứng |
+| **effectiveAt** | When the change takes business effect |
+| **recordedAt/updatedAt** | When the source records the data |
+| **receivedAt** | When IAM or connector receives the event |
+| **evaluatedAt** | When the PDP evaluates the decision |
+| **propagatedAt** | When copies at IdP/applications are updated |
+| **verifiedAt** | When permissions at target are read back and verified |
 
-Ví dụ, HRIS ngày 23/11 ghi quyết định chuyển Lan từ Dự án Atlas sang Nova **có hiệu lực 01/12**. Nếu IAM thu hồi quyền Atlas ngay ngày 23/11, có thể gây **false denial** trước thời điểm công việc đổi. Nếu đến 01/12 mà API vẫn dựa trên quyền Atlas, đó có thể là **residual access**.
+For instance, on 23/11 HRIS records Lan's transfer from Project Atlas to Nova **effective 01/12**. If IAM revokes Atlas access immediately on 23/11, it can cause **false denial** before the work assignment changes. If by 01/12 the API still relies on Atlas permissions, that can become **residual access**.
 
-Với dữ liệu **endDate** dạng ngày lịch, phải có quy tắc rõ về **ngày cuối còn quyền** và timezone. Không tự biến **2026-11-30** thành một UTC instant nếu HR chưa định nghĩa. Một mẫu:
+For calendar-date **endDate** fields, there must be clear rules for the **last valid day** and timezone. Do not convert **2026-11-30** into a UTC instant if HR has not defined it. A pattern:
 
 ~~~text
 employmentEndDate = 2026-11-30
-semantics = "ngày cuối còn hiệu lực"
+semantics = "last effective day"
 timezone = "Asia/Ho_Chi_Minh"
 accessCutoff = 2026-12-01T00:00:00+07:00
 ~~~
 
-Đây là **ví dụ chính sách**, không phải ngữ nghĩa cố định của mọi HRIS. Khi có điều kiện khẩn cấp được ủy quyền, thời điểm chặn quyền có thể sớm hơn lịch thông thường.
+This is a **policy example**, not fixed semantics across all HRIS products. When authorized emergency conditions apply, the access block time may be earlier than the regular schedule.
 
-## 9. Thuộc tính đa giá trị và người có nhiều quan hệ làm việc
+## 9. Multi-Valued Attributes and People with Multiple Employment Relationships
 
-Một người có thể đồng thời làm việc cho hai đơn vị hoặc có hợp đồng riêng với nhiều organization. Khi đó, subject attribute **không nên chỉ là một trường department hay organization duy nhất** nếu quyền thực tế phụ thuộc từng quan hệ.
+One person can simultaneously work for two units or hold separate contracts with multiple organizations. In that case, subject attributes **should not be just a single department or organization field** if actual permissions depend on each relationship.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -217,23 +217,23 @@ Ví dụ:
 }
 ~~~
 
-Khi quan hệ **org-a** kết thúc, IAM phải thu hồi entitlement và access **xuất phát từ org-a**, trong khi vẫn có thể giữ quyền hợp lệ của **org-b**. Nếu chỉ dùng một thuộc tính **employmentStatus = ACTIVE** ở cấp person rồi cho phép mọi tenant, hệ thống có thể để quyền của org-a tồn dư.
+When the **org-a** relationship ends, IAM must revoke entitlements and access **originating from org-a**, while retaining valid permissions for **org-b**. Using only a person-level **employmentStatus = ACTIVE** attribute and allowing every tenant can leave org-a permissions behind as residual access.
 
-Chính sách nên kiểm tra **quan hệ hợp lệ khớp chính organization và tài nguyên đang được yêu cầu**. Không lấy tập hợp mọi role của các organization rồi áp dụng chung cho tất cả.
+Policies should check an **active relationship matching the exact organization and resource requested**. Do not take the union of all roles across organizations and apply them across the board.
 
-## 10. Kiến trúc thu thập và sử dụng subject attribute
+## 10. Architecture for Collecting and Using Subject Attributes
 
-Trong kiến trúc kiểm soát truy cập, thường gặp:
+In an access control architecture, one typically finds:
 
-- **Policy Information Point (PIP):** cung cấp thuộc tính từ HR, IAM, IdP, project registry hoặc kho quyền.
-- **Policy Decision Point (PDP):** dùng thuộc tính và policy để ra quyết định.
-- **Policy Enforcement Point (PEP):** chặn hoặc cho request tại API/gateway/service.
-- **Policy Administration Point (PAP):** nơi quản lý và phê duyệt chính sách.
+- **Policy Information Point (PIP):** supplies attributes from HR, IAM, IdP, project registries, or entitlement stores.
+- **Policy Decision Point (PDP):** uses attributes and policies to make decisions.
+- **Policy Enforcement Point (PEP):** blocks or allows requests at API/gateway/service.
+- **Policy Administration Point (PAP):** manages and approves policies.
 
 ~~~mermaid
 flowchart TD
-    H["HRIS / Sponsor<br/>employment, department, thời hạn"] --> I["IAM/IGA<br/>identity mapping, approvals"]
-    J["Project / Organization registry"] --> PIP["PIP<br/>thuộc tính tin cậy"]
+    H["HRIS / Sponsor<br/>employment, department, dates"] --> I["IAM/IGA<br/>identity mapping, approvals"]
+    J["Project / Organization registry"] --> PIP["PIP<br/>trusted attributes"]
     I --> PIP
     IDP["IdP / SSO<br/>subject, authenticator, session"] --> PIP
     W["Workload catalog<br/>serviceId, owner, environment"] --> PIP
@@ -247,13 +247,13 @@ flowchart TD
     PDP --> AUD
 ~~~
 
-Thành phần PIP/PDP/PEP có thể nằm cùng một service hoặc tách nhiều service. Yêu cầu quan trọng là **đường gọi thực tế không thể đi vòng PEP**; dữ liệu từ PIP phải có nguồn và độ mới đủ để PDP quyết định.
+PIP/PDP/PEP components may reside in one service or separate services. The critical requirement is that **real call paths cannot bypass the PEP**; data from the PIP must have adequate provenance and freshness for the PDP to decide.
 
-## 11. Subject attribute xuất hiện ở IdP, SSO và token như thế nào?
+## 11. How Do Subject Attributes Appear in IdP, SSO, and Tokens?
 
-**IdP** thường đồng bộ thuộc tính từ HRIS/IAM và phát hành thông tin định danh trong **OIDC ID token**, **UserInfo** hoặc **SAML assertion**. **OAuth access token** có thể mang một số attribute hoặc chỉ mang thông tin tham chiếu để API tra cứu.
+The **IdP** often synchronizes attributes from HRIS/IAM and issues identity information in an **OIDC ID token**, **UserInfo**, or **SAML assertion**. An **OAuth access token** may carry some attributes or only a reference identifier for the API to look up.
 
-Ví dụ claim payload minh họa, **không phải token JWT đã ký**:
+Illustrative claim payload example, **not a signed JWT token**:
 
 ~~~json
 {
@@ -268,19 +268,19 @@ Ví dụ claim payload minh họa, **không phải token JWT đã ký**:
 }
 ~~~
 
-**Các claim org_memberships, subject_type và department_id là claim tùy biến**, không phải các trường OAuth/OIDC bắt buộc. Phải có hợp đồng về issuer, tên trường, kiểu giá trị, nguồn thẩm quyền, audience và thời hạn; không tự tin claim do client gửi trong HTTP body/header.
+**The claims org_memberships, subject_type, and department_id are custom claims**, not mandatory OAuth/OIDC fields. There must be a contract covering issuer, field names, value types, authoritative source, audience, and lifetime; never blindly trust claims sent by the client in an HTTP body/header.
 
-### ID token không thay access token
+### ID Tokens Do Not Replace Access Tokens
 
-**ID token** chứng minh sự kiện xác thực cho client/RP theo giao thức OIDC; nó không được thiết kế để dùng thay access token gọi API. Resource server phải kiểm tra **access token** theo issuer, audience, chữ ký/introspection, hạn, scope và policy. Có scope **reports:read** cũng không tự tạo quyền đọc mọi báo cáo.
+An **ID token** proves an authentication event to the client/RP per the OIDC protocol; it is not designed to replace an access token when calling APIs. Resource servers must validate the **access token** for issuer, audience, signature/introspection, expiration, scope, and policy. Having the **reports:read** scope also does not automatically confer permission to read every report.
 
-**Một claim hiện diện không đủ chứng minh còn mới.** JWT đã phát hành có thể tiếp tục mang employmentStatus, role hoặc department cũ cho tới khi hết hạn. Nếu chính sách yêu cầu thu hồi trước hạn, phải kết hợp **policy recheck, token introspection, denylist, security epoch hoặc TTL** đã được đánh giá.
+**Claim presence alone does not prove freshness.** An issued JWT can continue carrying an old employmentStatus, role, or department until expiration. If policy requires earlier revocation, combine **policy recheck, token introspection, denylists, security epochs, or evaluated TTLs**.
 
-## 12. Subject attribute trong SCIM provisioning
+## 12. Subject Attributes in SCIM Provisioning
 
-**SCIM 2.0** thường được dùng để tạo, cập nhật và vô hiệu User/Group giữa IAM/IdP và ứng dụng. Một số subject attributes có thể được ánh xạ vào **core User schema**, ví dụ userName, active, name, emails; một số thuộc tính doanh nghiệp dùng **Enterprise User extension**, ví dụ department, employeeNumber, costCenter hoặc manager.
+**SCIM 2.0** is commonly used to create, update, and deactivate Users/Groups between IAM/IdP and applications. Some subject attributes map to the **core User schema**, such as userName, active, name, emails; enterprise attributes use the **Enterprise User extension**, such as department, employeeNumber, costCenter, or manager.
 
-Ví dụ payload minh họa:
+Illustrative payload example:
 
 ~~~json
 {
@@ -298,39 +298,39 @@ Ví dụ payload minh họa:
 }
 ~~~
 
-Ứng dụng đích có thể **không hỗ trợ mọi thuộc tính** hoặc có mapping riêng. Việc SCIM trả thành công chỉ cho biết nó đã tiếp nhận/áp dụng operation theo contract, **không tự chứng minh token/session và quyết định ABAC hiện tại đều thay đổi**.
+Target applications may **not support every attribute** or may have custom mappings. SCIM returning success indicates only that it accepted/applied the operation per contract, **not that tokens/sessions and current ABAC decisions have automatically changed**.
 
-Những điểm cần kiểm tra:
+Items to verify:
 
-1. Attribute đến từ nguồn có thẩm quyền hay chỉ là giá trị copy?
-2. **SCIM id** của ứng dụng và **externalId** của provisioning client có được liên kết đúng identity không?
-3. Thuộc tính có đúng schema, mutability, uniqueness và kiểu dữ liệu SP hỗ trợ không?
-4. Có cần cập nhật policy store hoặc invalidate cache của PDP ngoài SCIM không?
-5. Sau Mover/Leaver, có đọc lại **account, group, role và quyền hiệu lực** không?
+1. Do attributes originate from an authoritative source or just a copy?
+2. Are the application's **SCIM id** and the provisioning client's **externalId** bound to the right identity?
+3. Do attributes match the schema, mutability, uniqueness, and data types supported by the SP?
+4. Is there a need to update a policy store or invalidate PDP caches beyond SCIM?
+5. After Mover/Leaver, are **accounts, groups, roles, and effective permissions** read back?
 
-## 13. Subject attribute và chính sách least privilege
+## 13. Subject Attributes and Least Privilege Policy
 
-**Least privilege** yêu cầu chỉ cho phép hành động tối thiểu cần thiết. Subject attribute không nên biến thành một nhãn quá rộng như **trustedEmployee = true** để mở mọi tài nguyên.
+**Least privilege** requires permitting only the minimum necessary actions. Subject attributes should not become an overly broad label like **trustedEmployee = true** that unlocks every resource.
 
-Một policy tốt phải xét **tập điều kiện cụ thể**:
+A sound policy must examine a **specific set of conditions**:
 
-| Điều kiện | Ví dụ minh họa |
+| Condition | Illustrative Example |
 | --- | --- |
-| Chủ thể đang có quan hệ hợp lệ | employment status = ACTIVE cho chính quan hệ liên quan |
-| Đúng organization | membership thuộc organization của resource |
-| Đúng project | subject.approvedProjects chứa resource.projectId |
-| Có phê duyệt cho hành động | entitlement READ/EXPORT/APPROVE còn hạn |
-| Đủ mức dữ liệu | clearance đạt classification của resource |
-| Có xác thực phù hợp | step-up hoặc phishing-resistant MFA nếu chính sách yêu cầu |
-| Không có deny ưu tiên | Không có cờ đình chỉ hoặc hạn chế rủi ro đã được phê duyệt |
+| Subject has an active relationship | employment status = ACTIVE for the relevant relationship |
+| Correct organization | membership belongs to the resource's organization |
+| Correct project | subject.approvedProjects contains resource.projectId |
+| Action approval | READ/EXPORT/APPROVE entitlement not expired |
+| Sufficient data level | clearance meets resource classification |
+| Appropriate authentication | step-up or phishing-resistant MFA if required by policy |
+| No overriding deny | No approved suspension flag or risk restriction |
 
-**Thuộc Finance chưa đủ được xem mọi báo cáo Finance**; vẫn cần kiểm tra chủ sở hữu tài nguyên và cấp quyền. **Có clearance cao chưa đủ được xóa dữ liệu**; action DELETE thường có yêu cầu role/phê duyệt riêng.
+**Belonging to Finance is not enough to view every Finance report**; resource ownership and authorization must still be checked. **High clearance is not enough to delete data**; the DELETE action normally carries separate role/approval requirements.
 
-Nếu có nhiều đường cấp quyền như group, direct share và role kế thừa, phải tính **effective access** chứ không chỉ xem một thuộc tính của user.
+Where multiple grant paths exist—such as groups, direct shares, and inherited roles—compute **effective access** rather than inspecting only a single user attribute.
 
-## 14. Chính sách minh họa theo subject attribute
+## 14. Illustrative Policy Using Subject Attributes
 
-Giả sử một API báo cáo chỉ cho nhân viên đang làm việc và được phân công dự án đọc báo cáo cùng dự án:
+Suppose a reporting API allows active employees assigned to a project to read reports of the same project:
 
 ~~~text
 policy: read-project-report
@@ -350,38 +350,38 @@ AND noHigherPriorityDeny
 => ALLOW
 ~~~
 
-Trong chính sách này, **employmentRelations** là mô hình dữ liệu minh họa của tổ chức. Null effectiveUntil chỉ được hiểu là **không có hạn đã biết** nếu nguồn thẩm quyền và policy định nghĩa rõ; trong những trường hợp dữ liệu không hoàn chỉnh, không được tự cho phép vô thời hạn.
+In this policy, **employmentRelations** is an illustrative organizational data model. A null effectiveUntil should be interpreted as **no known expiration** only if the authoritative source and policy define it explicitly; where data is incomplete, never grant indefinite access by default.
 
-### Ma trận ví dụ
+### Example Matrix
 
-| Subject | Resource | Action | Expected | Lý do |
+| Subject | Resource | Action | Expected | Reason |
 | --- | --- | --- | --- | --- |
-| Employee ACTIVE, Atlas approved | Report Atlas cùng organization | READ | ALLOW | Tất cả điều kiện đạt |
-| Employee ACTIVE, chỉ Atlas approved | Report Nova | READ | DENY | Sai assignment |
-| Employee TERMINATED ở org-a | Report org-a | READ | DENY | Quan hệ hết hiệu lực |
-| Employee ACTIVE org-b, đã Leaver org-a | Report org-a | READ | DENY | Không được dùng quan hệ org-b thay org-a |
-| Contractor ACTIVE, không thuộc policy employee | Report Atlas | READ | DENY trừ khi policy riêng | Identity type không đạt |
-| Employee đủ project nhưng thiếu entitlement | Report Atlas | READ | DENY | Không có phê duyệt thao tác |
-| Employee đủ quyền READ | Report Atlas | DELETE | DENY | Hành động không được cấp |
+| Employee ACTIVE, Atlas approved | Atlas Report, same organization | READ | ALLOW | All conditions met |
+| Employee ACTIVE, only Atlas approved | Nova Report | READ | DENY | Wrong assignment |
+| Employee TERMINATED in org-a | org-a Report | READ | DENY | Relationship expired |
+| Employee ACTIVE org-b, Leaver org-a | org-a Report | READ | DENY | Cannot use org-b relationship for org-a |
+| Contractor ACTIVE, excluded by employee policy | Atlas Report | READ | DENY unless dedicated policy | Identity type not satisfied |
+| Employee has project, lacks entitlement | Atlas Report | READ | DENY | Missing operation approval |
+| Employee has READ permission | Atlas Report | DELETE | DENY | Action not granted |
 
-Policy test phải bao gồm các tình huống **DENY** để ngăn truy cập xuyên tenant và sau Leaver.
+Policy tests must include **DENY** cases to prevent cross-tenant and post-Leaver access.
 
-## 15. Độ mới của thuộc tính và cache
+## 15. Attribute Freshness and Caching
 
-Khi PDP nhận subject attribute từ cache hoặc JWT, cần có quy tắc **freshness**. Chẳng hạn HRIS vừa chấm dứt hợp đồng nhưng cache vẫn ghi ACTIVE; API có thể tiếp tục cấp quyền dù dữ liệu nghiệp vụ đã đổi.
+When the PDP receives subject attributes from a cache or JWT, **freshness** rules are essential. For example, HRIS just terminated a contract while the cache still lists ACTIVE; the API may continue granting access despite the business data changing.
 
-Các giải pháp thường dùng:
+Common solutions:
 
-- **TTL ngắn** cho thuộc tính có ảnh hưởng lớn đến quyền.
-- **Event-driven invalidation** khi nhận Joiner/Mover/Leaver hoặc thu hồi quyền khẩn cấp.
-- **Version/epoch** của identity hoặc entitlement để so sánh với trạng thái hiện hành.
-- **PIP lookup tại thời điểm request** cho thuộc tính nhạy cảm khi hệ thống và SLA hỗ trợ.
-- **Snapshot và reconciliation định kỳ** để phát hiện sự kiện bị mất.
-- **Policy cache có kiểm soát** với giới hạn thời gian và phân loại rủi ro.
+- **Short TTL** for attributes with high impact on permissions.
+- **Event-driven invalidation** when receiving Joiner/Mover/Leaver or emergency revocation events.
+- **Version/epoch** of identity or entitlement to compare against current state.
+- **Request-time PIP lookup** for sensitive attributes when systems and SLAs allow.
+- **Periodic snapshots and reconciliation** to detect lost events.
+- **Controlled policy cache** with time limits and risk classification.
 
-Không có TTL chung phù hợp mọi hệ thống. TTL 30 phút có thể chấp nhận cho dữ liệu hiển thị ít nhạy cảm nhưng quá dài cho việc chặn đặc quyền sau Leaver khẩn cấp.
+No single TTL suits all systems. A 30-minute TTL may be acceptable for low-sensitivity display data, yet far too long for blocking privileges after an urgent Leaver.
 
-### Một ví dụ về thời điểm thực thi
+### Execution Timing Example
 
 ~~~text
 businessAccessCutoffAt  = 2026-12-01T00:00:00+07:00
@@ -390,155 +390,155 @@ pdpAttributeUpdatedAt  = 2026-12-01T00:00:06+07:00
 accessDeniedVerifiedAt = 2026-12-01T00:00:09+07:00
 ~~~
 
-Đây là dữ liệu giả định: độ trễ xác minh từ mốc cắt là **9 giây** tại API đã kiểm tra. Nó không tự chứng minh mọi SaaS và API khác đều cập nhật cùng thời điểm.
+This is hypothetical data: verified latency from the cutoff is **9 seconds** at the tested API. It does not prove every other SaaS app and API updates at the exact same moment.
 
-## 16. Dữ liệu không xác định và hành vi fail-closed
+## 16. Unknown Data and Fail-Closed Behavior
 
-Một request phân quyền có thể gặp các trường hợp:
+An authorization request can encounter these situations:
 
-| Tình huống | Cách hiểu | Xử lý an toàn |
+| Situation | Interpretation | Safe Handling |
 | --- | --- | --- |
-| employmentStatus = TERMINATED | Đã có thông tin về quan hệ hết hiệu lực | DENY các quyền từ quan hệ đó |
-| employmentStatus = UNKNOWN | Chưa có bằng chứng trạng thái | Không tự suy ACTIVE; xử lý theo policy |
-| PIP timeout | Không đọc được attribute | Không tự cấp quyền khi thiếu kiểm chứng |
-| organizationId mâu thuẫn | Các nguồn hoặc mapping bất đồng | Điều tra, không tự chọn giá trị thuận tiện |
-| project list rỗng đã xác minh | Không có project được duyệt | DENY thao tác cần project |
-| attribute bị client tự khai | Nguồn không đáng tin | Bỏ qua hoặc chỉ dùng làm tham số yêu cầu, không làm căn cứ quyền |
-| policy không tìm thấy | Không có quy tắc cho phép | DENY theo deny-by-default |
+| employmentStatus = TERMINATED | Information confirms relationship ended | DENY permissions derived from that relationship |
+| employmentStatus = UNKNOWN | No evidence of status yet | Do not infer ACTIVE; handle per policy |
+| PIP timeout | Cannot read attributes | Do not grant access without verification |
+| Conflicting organizationId | Sources or mappings disagree | Investigate, do not pick a convenient value |
+| Verified empty project list | No approved projects | DENY operations requiring a project |
+| Client-supplied attribute | Untrusted source | Ignore or use only as request parameter, never as permission basis |
+| Policy not found | No allowing rule | DENY under deny-by-default |
 
-**Deny-by-default** nghĩa là thiếu quy tắc cho phép thì không cấp quyền. **Fail-closed** nghĩa là lỗi xác minh bảo mật không biến thành ALLOW. Tuy nhiên lỗi hệ thống có thể cần trả **503** hoặc thông điệp vận hành thay vì giả lập một kết quả 403 hợp lệ. Phải tách **decision = DENY** với **evaluation = INDETERMINATE/ERROR** trong audit.
+**Deny-by-default** means no allowing rule results in no permission. **Fail-closed** means security verification failures do not turn into ALLOW. However, system errors may need to return **503** or an operational message rather than faking a valid 403 result. Separate **decision = DENY** from **evaluation = INDETERMINATE/ERROR** in audits.
 
-Với các tác vụ phải duy trì tính sẵn sàng, có thể thiết kế ngoại lệ có điều kiện hoặc cache đáng tin được phê duyệt trước. Không cho phép một đường “PDP lỗi thì ALLOW tất cả” trên API nhạy cảm.
+For workflows requiring availability, conditional exceptions or pre-approved trusted caches can be designed. Never allow a “PDP failure means ALLOW all” path on sensitive APIs.
 
-## 17. Bảo vệ subject attribute khỏi giả mạo
+## 17. Protecting Subject Attributes from Spoofing
 
-Subject attribute là dữ liệu để ra quyết định bảo mật nên phải có **nguồn gốc và tính toàn vẹn**.
+Subject attributes drive security decisions and therefore require **provenance and integrity**.
 
-Một số tình huống nguy hiểm:
+Dangerous scenarios:
 
-1. Client gửi header **X-Department: Finance** rồi API tin đó là nguồn thật.
-2. Browser tự gửi **role = admin** trong JSON request.
-3. API decode JWT không xác minh chữ ký, issuer hoặc audience.
-4. Một ứng dụng tin claim từ issuer chưa được phê duyệt.
-5. Account bị nối sai với worker do email tái sử dụng.
-6. Connector SCIM có quyền quá rộng tự ghi department hoặc manager không có phê duyệt.
-7. Cache policy nhận một sự kiện cũ và ghi đè thuộc tính mới.
+1. Client sends **X-Department: Finance** header and the API trusts it as ground truth.
+2. Browser sends **role = admin** in a JSON request.
+3. API decodes a JWT without verifying signature, issuer, or audience.
+4. An application trusts claims from an unapproved issuer.
+5. Accounts are linked to the wrong worker due to email reuse.
+6. An overly privileged SCIM connector writes department or manager without approval.
+7. A policy cache receives an old event and overwrites newer attributes.
 
-Các biện pháp:
+Countermeasures:
 
-- **Trust boundary:** xác định trường nào do client tự khai, trường nào từ PIP/IdP có thẩm quyền.
-- **Cryptographic verification:** xác minh chữ ký, issuer, audience và hạn khi dùng JWT/assertion.
-- **Authenticated connectors:** dùng TLS, quyền tối thiểu, credential của connector được quản lý.
-- **Schema validation:** kiểm tra kiểu, namespace, giá trị hợp lệ, độ dài và canonicalization.
-- **Strong identity correlation:** dùng stable IDs, không khẳng định dựa vào email/name.
-- **Version/sequence handling:** chống ghi đè bằng sự kiện cũ.
-- **Audit ownership:** mọi thay đổi thuộc tính có actor, căn cứ và phương thức phê duyệt.
+- **Trust boundary:** specify which fields are client-supplied and which come from an authoritative PIP/IdP.
+- **Cryptographic verification:** validate signature, issuer, audience, and expiration on JWTs/assertions.
+- **Authenticated connectors:** use TLS, least privilege, and managed connector credentials.
+- **Schema validation:** enforce types, namespaces, valid values, length, and canonicalization.
+- **Strong identity correlation:** use stable IDs, never assert matches based solely on email/name.
+- **Version/sequence handling:** prevent overwrites by out-of-order events.
+- **Audit ownership:** every attribute change records actor, basis, and approval method.
 
-Các thuộc tính như **resourceId** hoặc **tenantId** từ URL là *ngữ cảnh yêu cầu* chứ không chứng minh chủ thể có quyền; phải đối chiếu với owner và membership từ nguồn tin cậy.
+Attributes such as **resourceId** or **tenantId** from URLs are *request context* rather than proof of authorization; cross-check against owners and memberships from trusted sources.
 
-## 18. Subject attribute và dữ liệu cá nhân
+## 18. Subject Attributes and Personal Data
 
-Việc ABAC tận dụng thuộc tính con người không có nghĩa nên phân phối toàn bộ hồ sơ nhân sự tới mọi ứng dụng.
+Using human attributes in ABAC does not mean distributing entire HR files to every application.
 
-**Nguyên tắc giảm thiểu dữ liệu:**
+**Data minimization principles:**
 
-- Chỉ cung cấp thuộc tính cần thiết để đánh giá policy đã công bố.
-- Ưu tiên **ID/nhóm quyền/điều kiện đã được xác minh** thay vì dữ liệu nhân sự chi tiết không cần thiết.
-- Không dùng ngày sinh, địa chỉ nhà, dữ liệu sinh trắc hoặc thông tin nhạy cảm làm điều kiện mặc định chỉ vì có trong HRIS.
-- Giới hạn bên nhận, audience, thời hạn và phạm vi đồng bộ claim.
-- Phân quyền đọc báo cáo audit vì role/department/project assignment có thể là thông tin nhạy cảm.
-- Có quy định retention, xóa dữ liệu theo vòng đời và tuân thủ yêu cầu pháp lý áp dụng.
-- Không log nguyên token, session cookie, mật khẩu, TOTP seed, private key hoặc recovery code.
+- Supply only attributes required to evaluate published policies.
+- Prefer **verified IDs/permission groups/conditions** over unnecessary detailed HR data.
+- Do not use date of birth, home address, biometrics, or sensitive details as default conditions merely because HRIS holds them.
+- Limit recipients, audience, lifetime, and claim synchronization scope.
+- Restrict read access to audit reports because roles/departments/project assignments can be sensitive information.
+- Define retention, lifecycle deletion, and compliance with applicable legal requirements.
+- Never log raw tokens, session cookies, passwords, TOTP seeds, private keys, or recovery codes.
 
-Ví dụ, thay vì gửi **địa chỉ cá nhân đầy đủ** tới một API chỉ cần biết chủ thể thuộc organization nào, IAM nên cung cấp **organizationId đã xác minh** hoặc cho PDP truy vấn dữ liệu cần thiết. **Data minimization** vừa giảm nguy cơ rò rỉ vừa đơn giản hóa việc quản lý claim và cache.
+For example, instead of sending a **full home address** to an API that only needs to know the subject's organization, IAM should supply a **verified organizationId** or let the PDP query the required data. **Data minimization** both lowers leakage risk and simplifies claim and cache management.
 
-## 19. Subject attributes trong Joiner lifecycle
+## 19. Subject Attributes in the Joiner Lifecycle
 
-Với **Joiner**, thuộc tính nền tảng đến từ nguồn có thẩm quyền trước khi tạo account hoặc cấp quyền:
+For **Joiner**, foundational attributes arrive from authoritative sources before account creation or permission grants:
 
-1. HRIS hoặc sponsor xác nhận **person, worker/employment ID**, loại quan hệ, ngày bắt đầu, organization và người quản lý.
-2. IAM xác minh identity correlation và tạo hoặc liên kết danh tính số.
-3. Chuẩn hóa **identityType, employmentStatus, department, jobCode, organization membership** theo schema và authority matrix.
-4. IGA hoặc chủ tài nguyên phê duyệt entitlement cần thiết; không suy quyền admin chỉ từ department.
-5. IdP/SCIM phân phối đúng thuộc tính tới ứng dụng được phép nhận.
-6. PDP/PEP kiểm tra cả **giá trị thuộc tính, thời điểm hiệu lực và quyền trên resource**.
-7. Đối soát các cổng: account exists, authentication ready, entitlement active, required allow/deny tests pass.
+1. HRIS or sponsor confirms **person, worker/employment ID**, relationship type, start date, organization, and manager.
+2. IAM verifies identity correlation and creates or links the digital identity.
+3. Normalize **identityType, employmentStatus, department, jobCode, organization membership** per schema and authority matrix.
+4. IGA or resource owner approves needed entitlements; do not infer admin rights from department alone.
+5. IdP/SCIM distributes appropriate attributes to authorized applications.
+6. PDP/PEP verifies **attribute values, effective time, and resource permissions**.
+7. Reconcile gates: account exists, authentication ready, entitlement active, required allow/deny tests pass.
 
-### Sai lệch Joiner dễ gặp
+### Common Joiner Mismatches
 
-| Sai lệch | Hậu quả | Kiểm soát |
+| Mismatch | Consequence | Control |
 | --- | --- | --- |
-| Account tạo trước ngày bắt đầu, thuộc tính ACTIVE ngay | Truy cập sớm ngoài thời hạn | Effective-time policy và giới hạn kích hoạt |
-| Department lấy từ bản nháp HR | Role không đúng | Kiểm chứng source version và approval |
-| Mapping person/account nhầm | Rò rỉ quyền người khác | Stable identity correlation |
-| App chưa nhận project assignment | False denial | Reconciliation và xử lý provisioning |
-| Default role quá rộng | Unauthorized allow | Least privilege và negative tests |
+| Account created pre-start with ACTIVE attributes immediately | Premature out-of-window access | Effective-time policy and activation limits |
+| Department taken from HR draft | Incorrect role | Verify source version and approval |
+| Wrong person/account mapping | Leaks another person's permissions | Stable identity correlation |
+| App has not received project assignment | False denial | Reconciliation and provisioning handling |
+| Overly broad default role | Unauthorized allow | Least privilege and negative tests |
 
-Không đóng Joiner chỉ vì một User đã được tạo qua SCIM. Trạng thái **identity verified**, **technical account ready**, **MFA/SSO ready** và **access verified** có thể là các cổng riêng.
+Do not close a Joiner merely because a User was created via SCIM. **Identity verified**, **technical account ready**, **MFA/SSO ready**, and **access verified** may be distinct gates.
 
-## 20. Subject attributes trong Mover lifecycle
+## 20. Subject Attributes in the Mover Lifecycle
 
-**Mover** thay đổi vai trò, phòng ban, dự án hoặc organization. Đây là lúc subject attributes cũ dễ tạo **privilege accumulation**.
+**Mover** changes role, department, project, or organization. This is when stale subject attributes easily create **privilege accumulation**.
 
-Giả sử Lan rời Dự án Atlas và chuyển sang Nova từ 01/12:
+Suppose Lan leaves Project Atlas and moves to Nova starting 01/12:
 
-| Thuộc tính | Trước Mover | Sau Mover |
+| Attribute | Before Mover | After Mover |
 | --- | --- | --- |
 | employmentStatus | ACTIVE | ACTIVE |
 | departmentId | ENG | ENG |
 | approvedProjects | [ATLAS] | [NOVA] |
-| role | AtlasReader | NovaReader đã duyệt |
-| resource Atlas | Được READ | Phải DENY |
-| resource Nova | Chưa READ | Có thể ALLOW sau khi cấp |
+| role | AtlasReader | Approved NovaReader |
+| Atlas resource | Allowed to READ | Must DENY |
+| Nova resource | Not yet READ | May ALLOW once granted |
 
-Quy trình cần:
+Required workflow:
 
-1. Đọc sự kiện nguồn **mới nhất** cùng effectiveAt và sourceVersion.
-2. Tính lại **expected attributes** và entitlement theo công việc mới.
-3. Phân phối thay đổi tới IdP, PIP và ứng dụng; nếu dùng SCIM thì cập nhật User/Group theo contract.
-4. Thu hồi direct ACL, role, group hoặc quyền dự án cũ, không chỉ cộng nhóm mới.
-5. Đánh giá **JWT claim và cache** còn giữ project cũ; xử lý token/phiên theo yêu cầu thu hồi.
-6. Kiểm thử **READ Atlas = DENY**, **READ Nova = ALLOW** khi đủ điều kiện và đọc lại tại đích.
+1. Read the **latest** source event along with effectiveAt and sourceVersion.
+2. Recompute **expected attributes** and entitlements for the new role.
+3. Propagate changes to IdP, PIP, and applications; if using SCIM, update User/Group per contract.
+4. Revoke old direct ACLs, roles, groups, or project permissions—do not merely add new groups.
+5. Evaluate **JWT claims and caches** holding the old project; handle tokens/sessions per revocation requirements.
+6. Test **READ Atlas = DENY**, **READ Nova = ALLOW** when conditions hold, and read back at targets.
 
-Nếu có giai đoạn bàn giao hợp lệ, quyền Atlas có thể được giữ theo **ngoại lệ được phê duyệt, có hạn và người chịu trách nhiệm**; không để quyền bàn giao trở thành một trạng thái kéo dài vô thời hạn.
+If a valid handover period exists, Atlas permissions may be retained under an **approved, time-bound exception with an accountable owner**; never let handover permissions become an indefinite state.
 
-## 21. Subject attributes trong Leaver lifecycle
+## 21. Subject Attributes in the Leaver Lifecycle
 
-**Leaver** yêu cầu chấm dứt quyền truy cập gắn với quan hệ làm việc đã hết hiệu lực. Thuộc tính quyết định thường là **employmentStatus**, end date, organization membership, assignment và trạng thái phê duyệt.
+**Leaver** requires terminating access tied to an expired employment relationship. Determining attributes typically include **employmentStatus**, end date, organization membership, assignments, and approval state.
 
-Nhưng **cập nhật employmentStatus = TERMINATED ở HRIS không tự làm mọi token/phiên mất hiệu lực**. Các lớp cần kiểm tra:
+However, **updating employmentStatus = TERMINATED in HRIS does not automatically invalidate every token/session**. Layers to verify:
 
-| Lớp | Việc phải kiểm soát | Giới hạn |
+| Layer | What Must Be Controlled | Limitation |
 | --- | --- | --- |
-| HRIS/sponsor | Xác nhận mốc kết thúc quan hệ | Không quản lý mọi phiên ứng dụng |
-| IAM/IGA | Tính lại attribute/entitlement mục tiêu | Quyền target có thể cập nhật trễ |
-| IdP/SSO | Vô hiệu account hoặc chặn xác thực mới | Session ứng dụng riêng có thể còn |
-| SCIM | Deactivate/cập nhật User/Group | Không phải giao thức thu hồi mọi token |
-| PDP/PIP | Không tiếp tục dùng trạng thái ACTIVE cũ | Cache/propagation cần được kiểm soát |
-| Resource server | Từ chối quyền trên API | JWT offline có thể chứa claim cũ |
-| Ứng dụng cục bộ | Thu hồi direct ACL, PAT, session | Không nhất thiết phụ thuộc IdP |
-| Workload/service | Chuyển owner, rà soát secret | Không phải mọi bot đều phải bị xóa khi owner nghỉ |
+| HRIS/sponsor | Confirms relationship end date | Does not manage every app session |
+| IAM/IGA | Recomputes target attributes/entitlements | Target permissions may update with lag |
+| IdP/SSO | Disables account or blocks new authentication | Standalone app sessions may persist |
+| SCIM | Deactivates/updates User/Group | Not a protocol for revoking all tokens |
+| PDP/PIP | Stops using old ACTIVE status | Caches/propagation must be controlled |
+| Resource server | Denies permissions on APIs | Offline JWTs may carry old claims |
+| Local application | Revokes direct ACLs, PATs, sessions | Does not necessarily depend on IdP |
+| Workload/service | Transfers owner, reviews secrets | Not every bot should be deleted when its owner leaves |
 
-**Kiểm chứng hoàn tất** cần dựa trên quyền hiệu lực tại target, thời điểm truy cập bị chặn và bằng chứng trạng thái từng hệ thống. Nếu một API chưa thể kiểm chứng, giữ mục đó ở trạng thái **PARTIAL/UNVERIFIED**, không coi toàn bộ Leaver thành công.
+**Verification of completion** must be based on effective permissions at targets, time access was blocked, and per-system state evidence. If an API cannot yet be verified, keep that item in **PARTIAL/UNVERIFIED** rather than treating the entire Leaver as successful.
 
-## 22. Workload identity: subject attribute không chỉ dành cho con người
+## 22. Workload Identity: Subject Attributes Are Not Just for Humans
 
-Với **service account** hoặc **workload identity**, nhiều thuộc tính HR không phù hợp. Thay vào đó, subject attributes có thể gồm:
+For **service accounts** or **workload identities**, many HR attributes do not apply. Instead, subject attributes can include:
 
-| Thuộc tính workload | Ý nghĩa |
+| Workload Attribute | Meaning |
 | --- | --- |
-| serviceId / workloadId | Định danh dịch vụ ổn định |
-| ownerTeam | Đội chịu trách nhiệm |
+| serviceId / workloadId | Stable service identifier |
+| ownerTeam | Accountable team |
 | environment | dev, staging, production |
-| applicationId | Ứng dụng sở hữu workload |
-| deploymentIdentity | Danh tính workload trong nền tảng chạy |
-| allowedResources | Danh sách/phạm vi tài nguyên đã duyệt |
-| permittedActions | READ, WRITE hoặc thao tác API cụ thể |
-| credentialType / assurance | Loại credential hoặc cơ chế xác thực máy |
+| applicationId | Application owning the workload |
+| deploymentIdentity | Workload identity in the runtime platform |
+| allowedResources | Approved list/scope of resources |
+| permittedActions | READ, WRITE, or specific API operations |
+| credentialType / assurance | Credential type or machine authentication mechanism |
 | lifecycleStatus | ACTIVE, SUSPENDED, DECOMMISSIONED |
-| expiryAt | Thời hạn grant, assignment hoặc credential |
+| expiryAt | Lifetime of grant, assignment, or credential |
 
-Ví dụ chính sách cho một bot xuất báo cáo:
+Example policy for a report-exporting bot:
 
 ~~~text
 ALLOW EXPORT(report) IF
@@ -553,13 +553,13 @@ ALLOW EXPORT(report) IF
     AND noExplicitDeny
 ~~~
 
-Workload không nên phải nhờ nhân viên bấm **MFA push** mỗi lần gọi API. Nên dùng cơ chế phù hợp như **workload identity federation, managed identity, khóa riêng/certificate hoặc token ngắn hạn**, kết hợp scope/role tối thiểu.
+Workloads should not depend on an employee tapping an **MFA push** on every API call. Use appropriate mechanisms such as **workload identity federation, managed identities, private keys/certificates, or short-lived tokens**, combined with minimal scopes/roles.
 
-Khi người phụ trách workload **Mover/Leaver**, cần **chuyển owner**, rà soát quyền và các secret cá nhân mà người đó có thể đã biết. Không tự tắt bot sản xuất còn nhiệm vụ hợp lệ, nhưng cũng không để account máy **không còn owner** tiếp tục tồn tại vô hạn.
+When a workload owner goes through **Mover/Leaver**, **transfer ownership**, review permissions, and examine personal secrets that person may have known. Do not automatically shut down a production bot with valid duties, yet do not leave **ownerless** machine accounts running indefinitely either.
 
-## 23. Authorization ở API: không tin subject attribute do client tự khai
+## 23. Authorization at the API: Never Trust Client-Supplied Subject Attributes
 
-Ví dụ một request tới Reports API:
+Example request to the Reports API:
 
 ~~~http
 GET /organizations/org-b/reports/42 HTTP/1.1
@@ -568,22 +568,22 @@ Authorization: Bearer ACCESS_TOKEN_PLACEHOLDER
 X-Department: Finance
 ~~~
 
-API **không được dùng X-Department** như bằng chứng người gọi thuộc phòng Finance. Header này có thể do client tự đặt. Tương tự, **org-b** trong URL chỉ là tài nguyên được yêu cầu, không chứng minh membership org-b.
+The API **must not use X-Department** as proof that the caller belongs to Finance. This header can be set by the client. Similarly, **org-b** in the URL is only the requested resource, not proof of org-b membership.
 
-Trình tự kiểm tra:
+Verification sequence:
 
-1. Xác minh token/phiên đúng **issuer, audience, chữ ký/introspection, thời hạn và điều kiện thu hồi**.
-2. Xác định stable **subject identity** từ nguồn tin cậy.
-3. Kiểm tra **scope của token** nếu API dùng OAuth.
-4. Truy vấn/đọc subject attributes từ nguồn đã được phê duyệt, có kiểm soát version/freshness.
-5. Đọc **resource attributes** từ backend, bao gồm owner/tenant/project thực sự.
-6. PDP đánh giá policy theo subject, resource, action và context.
-7. PEP thực thi **DENY** hoặc **ALLOW** đúng quyết định; không chỉ ẩn nút giao diện.
-8. Ghi log quyết định mà không lưu credential.
+1. Validate token/session **issuer, audience, signature/introspection, expiration, and revocation conditions**.
+2. Determine stable **subject identity** from a trusted source.
+3. Check **token scope** if the API uses OAuth.
+4. Query/read subject attributes from an approved source, enforcing version/freshness.
+5. Read **resource attributes** from backend, including true owner/tenant/project.
+6. PDP evaluates policy over subject, resource, action, and context.
+7. PEP enforces **DENY** or **ALLOW** faithfully; do not merely hide UI buttons.
+8. Log the decision without storing credentials.
 
-Việc API trả 403 khi thiếu quyền có thể là **từ chối đúng**, không phải lỗi cần cấp admin để giải quyết. Nếu token hợp lệ nhưng subject thiếu entitlement, không tự cho phép chỉ vì người đó đã SSO/MFA thành công.
+An API returning 403 on missing permissions can be a **correct denial**, not a bug to resolve by granting admin rights. If the token is valid but the subject lacks entitlements, do not allow access merely because SSO/MFA succeeded.
 
-## 24. Ví dụ mã giả triển khai policy và kiểm tra freshness
+## 24. Pseudocode Example Implementing Policy and Freshness Checks
 
 ~~~text
 authorize(request, verifiedSession):
@@ -624,64 +624,64 @@ authorize(request, verifiedSession):
     return ALLOW
 ~~~
 
-Điểm quan trọng là **snapshot phải gắn với đúng chủ thể, tổ chức và phiên bản**. Nếu một worker dùng sự kiện HR cũ ghi đè dữ liệu mới, snapshot có thể trông hợp lệ về schema nhưng sai về quyền. Do đó, cần cơ chế chống sự kiện trùng, đến trễ và xử lý bất đồng bộ.
+The key point is that the **snapshot must bind to the exact subject, organization, and version**. If a worker uses an old HR event to overwrite newer data, the snapshot may look schema-valid while granting wrong permissions. Therefore, mechanisms are needed to handle duplicate events, late arrivals, and asynchronous processing.
 
-Không phải mọi hệ thống phải gọi HRIS trực tiếp trên mỗi request. Có thể sử dụng PIP/cache được quản trị và cập nhật theo sự kiện, với độ trễ/TTL được đánh giá theo mức nhạy cảm của tài nguyên.
+Not every system must call HRIS directly on every request. A governed PIP/cache updated via events can be used, with latency/TTL evaluated according to resource sensitivity.
 
-## 25. Account reconciliation cho subject attribute
+## 25. Account Reconciliation for Subject Attributes
 
-Một lần đối soát nên so sánh **expected subject attributes** từ nguồn có thẩm quyền với **observed attributes/permissions** ở IdP, policy store và ứng dụng, rồi kiểm tra quyền thực tế.
+A reconciliation run should compare **expected subject attributes** from authoritative sources against **observed attributes/permissions** in the IdP, policy store, and applications, then verify effective access.
 
-| Đối tượng so sánh | Expected | Observed | Hành động khi khác nhau |
+| Comparison Item | Expected | Observed | Action on Mismatch |
 | --- | --- | --- | --- |
-| employmentStatus | ACTIVE/TERMINATED theo HR | Bản sao IdP/PIP | Cập nhật có version; xem quyền hiện hữu |
-| departmentId | Mã department từ HR | Claim/SCIM app | Sửa mapping, kiểm tra policy |
-| organization memberships | Tập quan hệ đang hợp lệ | User/group/tenant membership | Thu hồi hoặc cấp theo đúng quan hệ |
-| approvedProjects | Assignment mới nhất | Project membership và token claims | Bỏ quyền cũ, thêm quyền mới |
-| clearanceLevel | Approval của bộ phận có thẩm quyền | Policy store | Chặn quyền khi thiếu chứng cứ |
-| assuranceLevel | Kết quả xác thực của IdP | Assertion/session được RP tin cậy | Step-up hoặc từ chối |
-| workload owner | Service catalog | IAM/cloud/secret manager | Chuyển owner hoặc mở ngoại lệ |
-| effective access | Quyết định policy hiện hành | ALLOW/DENY thật ở API | Khắc phục lỗi PDP/PEP/cache |
+| employmentStatus | ACTIVE/TERMINATED per HR | IdP/PIP copy | Update with version; inspect existing permissions |
+| departmentId | Department code from HR | Claim/SCIM app | Fix mapping, check policy |
+| organization memberships | Set of currently valid relations | User/group/tenant memberships | Revoke or grant per exact relation |
+| approvedProjects | Latest assignment | Project membership and token claims | Remove old permissions, add new permissions |
+| clearanceLevel | Approval from authorized unit | Policy store | Block permissions when evidence missing |
+| assuranceLevel | IdP authentication result | Assertion/session trusted by RP | Step-up or deny |
+| workload owner | Service catalog | IAM/cloud/secret manager | Transfer owner or open exception |
+| effective access | Current policy decision | Real ALLOW/DENY at API | Fix PDP/PEP/cache bug |
 
-Nếu connector không thể đọc attribute vì thiếu quyền hoặc timeout, giá trị nên là **UNKNOWN**, không được suy là khớp. Với account chưa liên kết identity, cần điều tra trước khi tự động cấp hay thu hồi trên một người có email giống nhau.
+If a connector cannot read an attribute due to missing permissions or timeout, the value should be **UNKNOWN**, never assumed to match. For accounts not linked to an identity, investigate before automatically granting or revoking on someone sharing the same email.
 
-### Điều gì là bằng chứng hoàn tất?
+### What Counts as Evidence of Completion?
 
-- Nguồn thẩm quyền và ID đã được xác minh.
-- Giá trị attribute, version và thời điểm hiệu lực phù hợp.
-- Target nhận và lưu dữ liệu mong muốn.
-- PDP/PEP đã dùng dữ liệu đủ mới.
-- **Effective access** kiểm thử cho các trường hợp ALLOW/DENY thiết yếu.
-- Ngoại lệ còn mở có owner, mức rủi ro và deadline.
+- Authoritative source and ID have been verified.
+- Attribute values, version, and effective time match.
+- Targets received and stored the desired data.
+- PDP/PEP are using sufficiently fresh data.
+- **Effective access** tested for essential ALLOW/DENY cases.
+- Remaining open exceptions have an owner, risk level, and deadline.
 
-## 26. Kiểm thử subject attribute
+## 26. Testing Subject Attributes
 
-Một tập kiểm thử tốt cần có cả đường cho phép và từ chối. Ví dụ:
+A good test suite needs both allow and deny paths. Examples:
 
-| Case | Điều kiện | Expected |
+| Case | Condition | Expected |
 | --- | --- | --- |
-| T01 | Employee ACTIVE, đúng organization, project và entitlement | ALLOW READ tài nguyên được duyệt |
-| T02 | Employee ACTIVE nhưng project không khớp | DENY |
-| T03 | Employee TERMINATED | DENY quyền của quan hệ đã kết thúc |
-| T04 | Employee còn org-b nhưng Leaver org-a | DENY org-a, giữ quyền org-b khi đủ điều kiện |
-| T05 | Department source chưa được xác minh | Không ALLOW theo thuộc tính không tin cậy |
-| T06 | Client tự gửi header role/admin | Không nâng quyền |
-| T07 | JWT có department cũ sau Mover | Không cho vượt yêu cầu freshness |
-| T08 | PIP timeout | Không tự ALLOW |
-| T09 | Subject có role phù hợp nhưng sai tenant | DENY |
-| T10 | Workload dev gọi resource prod | DENY |
-| T11 | Workload prod đủ scope nhưng không có owner | Theo policy: chặn/giới hạn, mở remediation |
-| T12 | Rehire có identity cũ nhưng employment mới | Không tự phục hồi role/grant cũ |
-| T13 | Date-only end date qua ranh giới timezone | Chuyển đúng từ ngày cuối quyền sang cutoff |
-| T14 | Group SCIM đã cập nhật nhưng ACL trực tiếp còn | Phát hiện quyền tồn dư qua effective access |
+| T01 | ACTIVE employee, right organization, project, and entitlement | ALLOW READ approved resource |
+| T02 | ACTIVE employee, project mismatch | DENY |
+| T03 | TERMINATED employee | DENY permissions of ended relationship |
+| T04 | Employee active in org-b, Leaver in org-a | DENY org-a, retain org-b if eligible |
+| T05 | Unverified department source | Do not ALLOW on untrusted attribute |
+| T06 | Client self-sends role/admin header | No privilege escalation |
+| T07 | JWT holds old department after Mover | Do not exceed freshness requirements |
+| T08 | PIP timeout | Do not ALLOW automatically |
+| T09 | Subject has matching role but wrong tenant | DENY |
+| T10 | Dev workload calls prod resource | DENY |
+| T11 | Prod workload has scope but lacks owner | Per policy: block/limit, open remediation |
+| T12 | Rehire has old identity but new employment | Do not auto-restore old roles/grants |
+| T13 | Date-only end date crosses timezone boundary | Properly transition from last valid day to cutoff |
+| T14 | SCIM group updated but direct ACL remains | Detect residual access via effective access |
 
-**Policy unit test** chỉ kiểm tra logic trên dữ liệu giả lập. Cần thêm **integration test tại API/PEP**, vì một policy đúng vẫn có thể bị bypass khi endpoint quên gọi PDP hoặc dùng cache ngoài quy tắc.
+**Policy unit tests** verify logic only on mocked data. **Integration tests at the API/PEP** are also needed, because a valid policy can still be bypassed if an endpoint forgets to call the PDP or misuses caches.
 
-## 27. Kiểm toán và chỉ số vận hành
+## 27. Auditing and Operational Metrics
 
-Một quyết định ABAC nên có dấu vết **subject → source attributes → policy version → resource/action → decision → enforcement**, đồng thời bảo vệ dữ liệu cá nhân.
+An ABAC decision should leave a trace of **subject → source attributes → policy version → resource/action → decision → enforcement**, while protecting personal data.
 
-Ví dụ JSON audit metadata:
+Example JSON audit metadata:
 
 ~~~json
 {
@@ -703,85 +703,85 @@ Ví dụ JSON audit metadata:
 }
 ~~~
 
-**Không ghi nguyên access token hoặc toàn bộ hồ sơ HR** trong log. Ghi tham chiếu ổn định, phiên bản thuộc tính, lý do từ chối ở mức an toàn và bằng chứng PEP đã thực thi. Tránh tiết lộ danh sách project hoặc role của người khác qua thông báo lỗi công khai.
+**Do not log raw access tokens or full HR profiles.** Log stable references, attribute versions, safe-level denial reasons, and proof that the PEP enforced the decision. Avoid disclosing other people's project lists or roles via public error messages.
 
-| Chỉ số | Giá trị vận hành |
+| Metric | Operational Value |
 | --- | --- |
-| Attribute freshness lag | Độ trễ từ thay đổi nguồn đến lúc PDP sử dụng giá trị mới |
-| Unverified subject mapping | Số account không có identity correlation chắc chắn |
-| Missing/unknown critical attributes | Số request không đủ dữ liệu để quyết định |
-| Mover stale assignments | Quyền dự án/phòng ban cũ còn tồn tại |
-| Leaver residual access | Quyền tại API còn ALLOW sau mốc cắt |
-| Policy enforcement coverage | Tỷ lệ endpoint/operation có kiểm tra quyền |
-| Cross-tenant denial tests | Bằng chứng cô lập organization/tenant |
-| Time to verified remediation | Thời gian từ sai lệch tới khi target xác minh |
-| Ownerless workload identities | Workload không có chủ thể chịu trách nhiệm |
+| Attribute freshness lag | Delay from source change until PDP uses new value |
+| Unverified subject mapping | Number of accounts lacking solid identity correlation |
+| Missing/unknown critical attributes | Number of requests lacking enough data to decide |
+| Mover stale assignments | Old project/department permissions still present |
+| Leaver residual access | API permissions still ALLOW past cutoff |
+| Policy enforcement coverage | Percentage of endpoints/operations enforcing authorization |
+| Cross-tenant denial tests | Evidence of organization/tenant isolation |
+| Time to verified remediation | Time from mismatch to target verification |
+| Ownerless workload identities | Workloads lacking an accountable subject |
 
-Không có một SLA chung phù hợp mọi tổ chức. Các chỉ số cần phân tách theo **độ nhạy tài nguyên, loại chủ thể và mức đặc quyền**, tránh tỷ lệ trung bình che giấu vài đường truy cập nguy hiểm.
+No single SLA suits all organizations. Metrics must be segmented by **resource sensitivity, subject type, and privilege level**, avoiding averages that mask a few dangerous access paths.
 
-## 28. Tình huống thực hành: đổi dự án, thuộc tính chưa cập nhật
+## 28. Practice Scenario: Project Change, Attributes Not Yet Updated
 
-**Bối cảnh:** Nhân viên Minh là Analyst tại Dự án Atlas. Ngày **01/12/2026 09:00 +07:00**, hệ thống dự án có thẩm quyền chuyển Minh sang Nova. IAM đã tiếp nhận sự kiện, nhưng JWT access token phát hành lúc **08:50** vẫn mang claim cũ **approvedProjects = [Atlas]** cho đến hạn lúc **09:20**. Reports API xác thực JWT offline và chỉ đọc claim ấy.
+**Context:** Employee Minh is an Analyst on Project Atlas. On **01/12/2026 09:00 +07:00**, the authoritative project system transfers Minh to Nova. IAM received the event, yet a JWT access token issued at **08:50** still carries the old claim **approvedProjects = [Atlas]** until expiration at **09:20**. The Reports API validates JWTs offline and reads only that claim.
 
-**Vấn đề:** Sau 09:00, API có thể vẫn cho Minh đọc báo cáo Atlas, dù quyết định nghiệp vụ đã thu hồi quyền. Đây là **quyền tồn dư do subject attribute trong token đã cũ**, nếu policy yêu cầu thu hồi hiệu lực ngay hoặc trong một SLA ngắn hơn.
+**Problem:** After 09:00, the API can still let Minh read Atlas reports even though the business decision revoked access. This is **residual access caused by a stale subject attribute in a token**, if policy requires revocation immediately or within a shorter SLA.
 
-### Phân tích
+### Analysis
 
-1. Xác định đúng Minh từ **issuer + subject** và identity correlation; không suy từ email.
-2. Đối chiếu sự kiện Mover từ nguồn dự án với **effectiveAt** và sourceVersion.
-3. Kiểm tra IGA đã tính expected access: **Atlas DENY, Nova ALLOW khi đủ entitlement**.
-4. Kiểm tra PIP/cache và JWT claim; chỉ thay group ở IdP có thể chưa làm token cũ mất hiệu lực.
-5. Kiểm tra resource server có **policy recheck, introspection, denylist, epoch hoặc TTL** theo rủi ro không.
-6. Đối soát ACL trực tiếp, role cục bộ và những đường quyền khác ở SaaS.
-7. Kiểm thử tại API: **READ Atlas = DENY**; **READ Nova = ALLOW** khi đã có role/scope đúng; **DELETE cả hai = DENY** nếu role chỉ đọc.
+1. Identify Minh accurately via **issuer + subject** and identity correlation; do not infer from email.
+2. Check the Mover event from the project source against **effectiveAt** and sourceVersion.
+3. Verify IGA computed expected access: **Atlas DENY, Nova ALLOW when entitlements suffice**.
+4. Inspect PIP/caches and JWT claims; changing IdP groups alone may not invalidate old tokens.
+5. Check whether the resource server has **policy recheck, introspection, denylist, epoch, or TTL** aligned with risk.
+6. Reconcile direct ACLs, local roles, and other SaaS permission paths.
+7. Test at the API: **READ Atlas = DENY**; **READ Nova = ALLOW** once proper role/scope exists; **DELETE both = DENY** if role is read-only.
 
-### Những câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1:** Có role Analyst thì có mặc nhiên xem mọi báo cáo không?
+**Question 1:** Does having the Analyst role automatically allow viewing all reports?
 
-**Trả lời:** Không. Subject attribute và policy phải xét project/organization, quyền cụ thể và resource attributes.
+**Answer:** No. Subject attributes and policies must consider project/organization, specific permissions, and resource attributes.
 
-**Câu 2:** HRIS là nguồn chuẩn của mọi attribute trong ABAC?
+**Question 2:** Is HRIS the system of record for every attribute in ABAC?
 
-**Trả lời:** Không. HRIS có thẩm quyền với dữ liệu lao động được chỉ định; project registry, IGA, IdP và service catalog có thể có thẩm quyền với các trường khác.
+**Answer:** No. HRIS is authoritative for designated workforce data; project registries, IGA, IdP, and service catalogs can be authoritative for other fields.
 
-**Câu 3:** Thay đổi department trong IdP có tự làm JWT cũ đổi claim không?
+**Question 3:** Does changing department in the IdP automatically alter claims in an old JWT?
 
-**Trả lời:** Không. JWT đã phát hành có thể giữ claim cũ cho tới hạn, trừ khi resource server có biện pháp đánh giá lại hoặc thu hồi phù hợp.
+**Answer:** No. An already-issued JWT can keep old claims until expiration unless the resource server uses appropriate re-evaluation or revocation controls.
 
-**Câu 4:** Người nghỉ việc ở org-a nhưng còn hợp đồng hợp lệ tại org-b có bị khóa toàn bộ không?
+**Question 4:** Should a person who leaves org-a while holding a valid contract in org-b be locked out everywhere?
 
-**Trả lời:** Không nhất thiết. Phải tính lại entitlement theo từng quan hệ, không dùng một trạng thái person cấp chung để bỏ qua ranh giới organization.
+**Answer:** Not necessarily. Entitlements must be recalculated per relationship rather than using a single person-level status to bypass organization boundaries.
 
-**Câu 5:** API nhận header department từ browser có thể dùng ngay để cấp quyền không?
+**Question 5:** Can an API receiving a department header from a browser use it immediately to grant access?
 
-**Trả lời:** Không. Đó là dữ liệu client tự khai, phải lấy attribute bảo mật từ nguồn đã được xác minh.
+**Answer:** No. That is client-supplied data; security attributes must come from verified sources.
 
-## 29. Checklist thiết kế subject attribute trong ABAC
+## 29. Subject Attribute Design Checklist in ABAC
 
-| Câu hỏi | Yêu cầu kiểm chứng |
+| Question | Verification Requirement |
 | --- | --- |
-| Subject là người dùng, đối tác hay workload? | identityType, namespace và nguồn liên kết đúng |
-| Có stable identity mapping? | person/employment/identity/account không ghép bằng email đơn thuần |
-| Mỗi attribute có nguồn có thẩm quyền? | Authority matrix, owner và hợp đồng schema |
-| Kiểu dữ liệu/ngữ nghĩa rõ ràng? | Enum, boolean, set, instant, null/unknown được phân biệt |
-| Đã định nghĩa ngày hiệu lực và timezone? | effectiveAt, cutoff, source version |
-| Có hỗ trợ nhiều employment/tenant? | Không trộn role/clearance giữa các quan hệ |
-| Có dùng tối thiểu dữ liệu cá nhân? | Không phát tán hồ sơ HR ngoài nhu cầu |
-| Claim/tokens có được kiểm chứng? | iss, aud, signature/introspection, exp và contract |
-| Có giới hạn tuổi dữ liệu subject attribute? | TTL, invalidation, PIP freshness, epoch |
-| Không tin attribute do client tự khai? | Backend/PDP dùng nguồn đáng tin |
-| Có chính sách deny-by-default/fail-closed? | Không ALLOW khi missing hoặc PIP lỗi |
-| Có kết hợp RBAC/ABAC đúng? | Role, entitlement, subject/resource/action/context |
-| Joiner có cấp đúng dữ liệu và quyền? | Identity proofing, HR effective date, readback |
-| Mover có thu hồi assignment cũ? | Token/cache và ACL cũ được đánh giá lại |
-| Leaver có chặn quyền hiệu lực? | IdP, SCIM, API, PAT, session, token và audit |
-| Workload có owner và policy riêng? | serviceId, environment, action, scope, expiry |
-| Có positive/negative policy test? | Cross-tenant, stale claim, unknown và fail-closed |
-| Có bằng chứng quyết định và thực thi? | Source/version, policy, PEP result, exception owner |
+| Is the subject a user, partner, or workload? | Right identityType, namespace, and correlation source |
+| Is there stable identity mapping? | person/employment/identity/account not joined by email alone |
+| Does each attribute have an authoritative source? | Authority matrix, owner, and schema contract |
+| Are data types/semantics clear? | Enum, boolean, set, instant, null/unknown distinguished |
+| Are effective date and timezone defined? | effectiveAt, cutoff, source version |
+| Are multiple employments/tenants supported? | Do not mix roles/clearance across relationships |
+| Is personal data minimized? | Do not distribute HR profiles beyond need |
+| Are claims/tokens verified? | iss, aud, signature/introspection, exp, and contract |
+| Are subject attribute age limits enforced? | TTL, invalidation, PIP freshness, epoch |
+| Are client-supplied attributes untrusted? | Backend/PDP uses trusted sources |
+| Is deny-by-default/fail-closed policy present? | No ALLOW when missing or PIP errors |
+| Are RBAC/ABAC combined properly? | Role, entitlement, subject/resource/action/context |
+| Does Joiner grant right data and permissions? | Identity proofing, HR effective date, readback |
+| Does Mover revoke old assignments? | Old tokens/caches and ACLs re-evaluated |
+| Does Leaver block effective permissions? | IdP, SCIM, API, PAT, session, token, and audit |
+| Do workloads have separate owners and policies? | serviceId, environment, action, scope, expiry |
+| Are there positive/negative policy tests? | Cross-tenant, stale claim, unknown, and fail-closed |
+| Is there decision and enforcement evidence? | Source/version, policy, PEP outcome, exception owner |
 
-## 30. Tổng kết
+## 30. Summary
 
-**Subject attribute** là những đặc điểm được dùng để mô tả **chủ thể đang yêu cầu quyền truy cập** trong mô hình **ABAC**. Giá trị này có thể phản ánh quan hệ lao động, organization, department, assignment, clearance, vai trò đã được duyệt, mức xác thực hoặc danh tính workload. **Attribute không tự là quyền**: PDP phải kết hợp nó với resource attributes, hành động, ngữ cảnh và policy, còn PEP phải thực thi quyết định ở đường truy cập thật.
+**Subject attributes** are characteristics describing the **subject requesting access** in an **ABAC** model. These values can reflect employment relationships, organization, department, assignments, clearance, approved roles, authentication levels, or workload identities. **Attributes are not permissions on their own**: the PDP must combine them with resource attributes, actions, context, and policies, while the PEP must enforce decisions along real access paths.
 
-Trong vòng đời **Joiner–Mover–Leaver**, **HRIS/nguồn bảo trợ** quyết định nhiều thuộc tính nhân sự; **IAM/IGA** liên kết danh tính và quản trị entitlement; **IdP/SSO** phân phối thông tin xác thực; **SCIM** hỗ trợ đồng bộ User/Group; **RBAC/ABAC** kết hợp vai trò và điều kiện; **resource server** kiểm tra quyền hiệu lực; còn **service/workload identity** có thuộc tính và vòng đời riêng. Để giảm **quyền truy cập tồn dư**, tổ chức cần bảo đảm subject attributes **đúng chủ thể, đúng nguồn, đúng phiên bản, đúng mốc hiệu lực, đủ mới và được kiểm chứng tại API**, đồng thời quản lý trường hợp thiếu dữ liệu, đối soát các hệ thống đích và lưu dấu vết kiểm toán.
+Across the **Joiner–Mover–Leaver** lifecycle, **HRIS/sponsorship sources** determine many workforce attributes; **IAM/IGA** correlates identities and governs entitlements; **IdP/SSO** distributes authentication info; **SCIM** assists User/Group synchronization; **RBAC/ABAC** combine roles and conditions; **resource servers** enforce effective access; and **service/workload identities** have separate attributes and lifecycles. To reduce **residual access**, organizations must ensure subject attributes reflect the **right subject, right source, right version, right effective time, sufficient freshness, and API-level enforcement**, while handling missing data, reconciling targets, and preserving audit trails.

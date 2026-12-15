@@ -1,222 +1,222 @@
-# Bản đồ kiến thức từ realm, client đến vận hành sản xuất
+# Knowledge Roadmap from Realms and Clients to Production Operations
 
-Học Keycloak hiệu quả cần nối được ba lớp năng lực: mô hình danh tính, tích hợp ứng dụng và vận hành dịch vụ trung tâm. Một người tạo được realm và client đã có bước khởi đầu tốt, nhưng vẫn cần hiểu token, ranh giới quyền, vòng đời phiên và khả năng phục hồi trước khi chịu trách nhiệm cho hệ thống sản xuất.
+Learning Keycloak effectively requires connecting three capability layers: identity modeling, application integration, and central service operations. Someone who can create a realm and a client has made a good start, yet still needs to understand tokens, permission boundaries, session lifecycles, and recoverability before taking responsibility for a production system.
 
-Bản đồ dưới đây tổ chức việc học theo quan hệ phụ thuộc. Mỗi chặng có một câu hỏi thiết kế, một sản phẩm thực hành và bằng chứng cho thấy người học đã sẵn sàng chuyển tiếp. Các ví dụ dùng giao thức và hạ tầng chung, phù hợp nhiều nền tảng ứng dụng.
+The roadmap below organizes learning by dependency relationships. Each stage has a design question, a hands-on deliverable, and evidence showing the learner is ready to advance. Examples use standard protocols and infrastructure suitable for many application stacks.
 
-## 1. Nhìn toàn bộ hệ thống trước khi chọn một màn hình cấu hình
+## 1. See the Whole System Before Picking a Config Screen
 
 ```mermaid
 flowchart TD
-    A[Mô hình danh tính và ranh giới tin cậy] --> B[Realm, người dùng, role và group]
-    B --> C[Client, scope và protocol mapper]
-    C --> D[Đăng nhập OIDC hoặc SAML]
-    D --> E[Token, phiên, logout và phân quyền API]
-    E --> F[MFA, liên kết IdP và nguồn người dùng]
-    E --> G[Quản trị và tự động hóa cấu hình]
-    F --> H[Bảo vệ môi trường sản xuất]
+    A[Identity model and trust boundaries] --> B[Realms, users, roles, and groups]
+    B --> C[Clients, scopes, and protocol mappers]
+    C --> D[OIDC or SAML login]
+    D --> E[Tokens, sessions, logout, and API authorization]
+    E --> F[MFA, IdP brokering, and user federation]
+    E --> G[Administration and configuration automation]
+    F --> H[Protecting production environments]
     G --> H
-    H --> I[Database, cluster, hiệu năng và quan sát]
-    I --> J[Sao lưu, nâng cấp và ứng phó sự cố]
-    J --> K[Dự án tích hợp và diễn tập toàn hệ thống]
+    H --> I[Database, clustering, performance, and observability]
+    I --> J[Backups, upgrades, and incident response]
+    J --> K[End-to-end integration project and full-system drills]
 ```
 
-Các nhánh có thể học xen kẽ sau khi đã hiểu nền tảng. Ví dụ, người làm vận hành có thể đi sâu vào database sớm, nhưng vẫn cần hiểu issuer và client để chẩn đoán lỗi sau thay đổi hostname. Người tích hợp ứng dụng cần biết timeout và khóa ký để xử lý token đúng khi hệ thống nâng cấp.
+Branches can be studied in parallel once the fundamentals are clear. For instance, an operations engineer can dive into databases early, yet still needs to understand issuers and clients to diagnose failures after a hostname change. An application developer needs to know timeouts and signing keys to handle tokens properly during system upgrades.
 
-## 2. Chặng nền tảng — mô hình và môi trường học
+## 2. Foundation Stage — Model and Learning Environment
 
-**Câu hỏi trung tâm:** Keycloak quản lý những đối tượng nào, ứng dụng tin nó bằng cách nào và đâu là giới hạn trách nhiệm?
+**Central question:** Which objects does Keycloak manage, how do applications trust it, and where are the boundaries of responsibility?
 
-Trước khi cấu hình nhiều tính năng, cần hiểu:
+Before configuring numerous features, understand:
 
-- Xác thực, đăng nhập một lần và phân quyền là các trách nhiệm liên quan nhưng khác nhau.
-- Realm là một phạm vi quản lý danh tính và chính sách; client là đăng ký của ứng dụng hoặc dịch vụ tương tác với realm.
-- Người dùng, trình duyệt, backend và API giữ vai trò khác nhau trong một luồng đăng nhập.
-- Cookie SSO, phiên ứng dụng, access token và ID token có mục đích riêng.
-- API vẫn phải thực thi quyền truy cập tài nguyên, kể cả khi người dùng đã đăng nhập thành công.
+- Authentication, single sign-on, and authorization are related yet distinct responsibilities.
+- A realm is a scope for identity and policy management; a client is an application or service registration interacting with a realm.
+- Users, browsers, backends, and APIs play different roles in a login flow.
+- SSO cookies, application sessions, access tokens, and ID tokens have distinct purposes.
+- APIs must still enforce resource access permissions even when the user has logged in successfully.
 
-Môi trường thực hành nên dùng danh tính và dữ liệu giả, có cách khởi tạo lại và ghi nhận phiên bản đang chạy. Những lựa chọn phù hợp cho lab không tự trở thành cấu hình sản xuất.
+Practice environments should use synthetic identities and data, support clean resets, and record the running version. Choices suitable for a lab do not automatically become production configurations.
 
-**Sản phẩm thực hành:** sơ đồ gồm một realm, hai ứng dụng và một API; chú thích ai giữ credential, ai cấp token và ai quyết định đọc tài nguyên.
+**Hands-on deliverable:** a diagram containing one realm, two applications, and one API; annotate who holds credentials, who issues tokens, and who decides resource reads.
 
-**Bằng chứng đạt:** giải thích được vì sao một người đã đăng nhập vẫn bị API từ chối và vì sao hai realm trên cùng server không tự chia sẻ SSO.
+**Completion evidence:** ability to explain why an already logged-in user can still be rejected by an API and why two realms on the same server do not automatically share SSO.
 
-## 3. Chặng realm và danh tính — tổ chức ai được tham gia hệ thống
+## 3. Realm and Identity Stage — Organizing Who Participates in the System
 
-**Câu hỏi trung tâm:** danh tính được tạo, phân nhóm và thay đổi quyền theo vòng đời nào?
+**Central question:** Under what lifecycle are identities created, grouped, and updated in permissions?
 
-| Khối kiến thức | Nội dung cần nắm | Bài thực hành |
+| Knowledge block | What to grasp | Hands-on exercise |
 | --- | --- | --- |
-| Realm | Chính sách và phạm vi cấu hình, ranh giới giữa các môi trường | Tách lab khỏi môi trường khác bằng cấu hình có chủ đích |
-| Người dùng và hồ sơ | Thuộc tính, credential, required action và trạng thái tài khoản | Tạo người dùng giả, yêu cầu cập nhật credential hoặc xác minh thông tin |
-| Role | Role cấp realm, role của client và vai trò tổng hợp khi cần | Tạo quyền đọc và quyền quản trị riêng |
-| Group | Tổ chức người dùng và quan hệ gán quyền | Đưa người dùng vào nhóm rồi quan sát quyền hiệu lực |
-| Quản trị | Ai được đổi cấu hình, ai được xem dữ liệu, ai được cấp quyền | Phân công tài khoản quản trị theo trách nhiệm tối thiểu |
+| Realm | Policies and configuration scope, boundaries between environments | Separate lab from other environments through deliberate configuration |
+| Users and profiles | Attributes, credentials, required actions, and account status | Create synthetic users; require credential updates or info verification |
+| Roles | Realm-level roles, client roles, and composite roles when needed | Create separate read and administrative permissions |
+| Groups | Organizing users and role-assignment relationships | Place users in groups and observe effective permissions |
+| Administration | Who can alter config, view data, and grant permissions | Assign admin accounts following least-privilege responsibilities |
 
-Không bắt đầu bằng cách cho mọi tài khoản một role quản trị rộng để giảm lỗi. Một cấu hình có ý nghĩa phải biểu diễn được cả người được phép và người bị từ chối.
+Do not start by giving every account a broad admin role just to reduce errors. A meaningful configuration must express both permitted users and denied users.
 
-**Sản phẩm thực hành:** ma trận người dùng–nhóm–role và quy trình cấp, đổi, thu hồi quyền.
+**Hands-on deliverable:** a user–group–role matrix and a workflow for granting, modifying, and revoking permissions.
 
-**Bằng chứng đạt:** xác định được nguồn của một quyền hiệu lực và giải thích tác động khi người dùng rời nhóm hoặc bị khóa. Cần phân biệt thay đổi cấu hình hiện tại với nội dung của token đã phát hành trước đó.
+**Completion evidence:** ability to trace the source of an effective permission and explain the impact when a user leaves a group or is locked. Must distinguish current configuration changes from contents of previously issued tokens.
 
-## 4. Chặng client và hợp đồng token — nối danh tính với ứng dụng
+## 4. Client and Token Contract Stage — Connecting Identities to Applications
 
-**Câu hỏi trung tâm:** ứng dụng yêu cầu gì, được cấp gì và bên nào được phép sử dụng kết quả?
+**Central question:** What does the application request, what is it granted, and who is allowed to consume the result?
 
-Client không chỉ có tên. Người học cần thiết kế redirect URI, loại ứng dụng, khả năng bảo vệ bí mật, giao thức và tập quyền được yêu cầu. Ứng dụng web có backend, SPA, ứng dụng di động và tiến trình máy với máy không nên nhận một cấu hình sao chép nguyên xi.
+A client is more than a name. Learners must design redirect URIs, application type, secret-protection capability, protocol, and requested permission set. Web apps with backends, SPAs, mobile apps, and machine-to-machine processes must not receive verbatim copies of one configuration.
 
-Các khái niệm đi cùng client:
+Concepts accompanying clients:
 
-- **Client scope:** tổ chức các cấu hình liên quan tới thông tin và phạm vi được cấp theo mô hình của Keycloak.
-- **Protocol mapper:** ánh xạ thông tin vào kết quả giao thức theo cấu hình; cần biết claim được đưa vào loại token nào.
-- **Audience:** đối tượng nhận dự kiến của token; không suy từ việc token có chữ ký Keycloak là mọi API đều chấp nhận.
-- **Issuer:** định danh bên phát hành mà client và API phải đối chiếu với nguồn tin cậy.
-- **Credential của client:** được lưu, sử dụng và luân chuyển theo khả năng của loại client.
+- **Client scope:** organizes settings related to claims and scopes issued under Keycloak's model.
+- **Protocol mapper:** maps information into protocol outputs per configuration; know which token types receive which claims.
+- **Audience:** intended recipient of a token; do not assume every API accepts a token merely because Keycloak signed it.
+- **Issuer:** identifier of the issuing party that clients and APIs must match against trusted sources.
+- **Client credentials:** stored, used, and rotated according to the client type's capabilities.
 
-**Sản phẩm thực hành:** hợp đồng tích hợp ghi rõ client, redirect URI, issuer, API audience mong đợi, các claim cần dùng và bên chịu trách nhiệm kiểm tra.
+**Hands-on deliverable:** an integration contract specifying client, redirect URI, issuer, expected API audience, required claims, and the party responsible for validation.
 
-**Bằng chứng đạt:** giải thích được vì sao access token cho API A bị API B từ chối; xác định được một claim tới từ cấu hình nào mà không thêm tùy tiện mọi thông tin hồ sơ vào token.
+**Completion evidence:** ability to explain why an access token for API A is rejected by API B; trace which configuration produced a given claim without arbitrarily stuffing all profile fields into tokens.
 
-## 5. Chặng giao thức — đi hết một luồng đăng nhập
+## 5. Protocol Stage — Walking Through a Full Login Flow
 
-**Câu hỏi trung tâm:** mỗi thông điệp được gửi bởi ai, tới đâu và phải được kiểm chứng ở bước nào?
+**Central question:** Which message is sent by whom, to where, and at which step must it be verified?
 
-Với OIDC, cần đi hết Authorization Code Flow và hiểu PKCE, `state`, `nonce`, callback, token endpoint, ID token và access token. Không dừng ở việc giao diện hiện tên người dùng.
+For OIDC, walk completely through the Authorization Code Flow and understand PKCE, `state`, `nonce`, callbacks, the token endpoint, ID tokens, and access tokens. Do not stop as soon as the UI displays a username.
 
-Với SAML, cần hiểu quan hệ Identity Provider–Service Provider, metadata, assertion, điểm nhận phản hồi, chữ ký và các ràng buộc của thông điệp. Có thể học SAML sau luồng OIDC đầu tiên, nhưng không chuyển nguyên các thuật ngữ token OIDC sang SAML rồi xem chúng là một.
+For SAML, understand the Identity Provider–Service Provider relationship, metadata, assertions, assertion consumer endpoints, signatures, and message constraints. You can study SAML after your first OIDC flow, but do not transfer OIDC token terminology straight onto SAML and treat them as identical.
 
-**Sản phẩm thực hành:** sơ đồ tuần tự của một lần đăng nhập thành công và hai lần thất bại, ví dụ callback không khớp giao dịch và token sai audience khi gọi API.
+**Hands-on deliverable:** sequence diagrams of one successful login and two failures, such as a callback mismatching the transaction and a token with the wrong audience calling an API.
 
-**Bằng chứng đạt:** tìm đúng điểm gây lỗi mà không bỏ kiểm tra giao thức. Người học phải phân biệt được lỗi tại authorization endpoint, lỗi đổi code và lỗi truy cập API.
+**Completion evidence:** ability to pinpoint the failing step without disabling protocol checks. Learners must distinguish authorization endpoint errors, code exchange errors, and API access errors.
 
-## 6. Chặng phiên và phân quyền — duy trì quyền đúng sau đăng nhập
+## 6. Session and Authorization Stage — Keeping Access Right After Login
 
-**Câu hỏi trung tâm:** quyền truy cập thay đổi thế nào theo thời gian và theo tài nguyên?
+**Central question:** How does access change over time and across resources?
 
-| Chủ đề | Điều cần làm rõ |
+| Topic | What to clarify |
 | --- | --- |
-| Phiên SSO và phiên client | Phiên nào dùng lại xác thực, ứng dụng nào đang tham gia |
-| Phiên ứng dụng | Cách ứng dụng tạo, hết hạn và kết thúc phiên cục bộ |
-| Token và refresh | Khi nào token hết hạn, ai xin token mới, lỗi được xử lý ra sao |
-| Logout | Logout cục bộ, logout tại IdP và thông báo tới client có phạm vi nào |
-| Role và quyền API | Role nào cho phép hành động nào, ràng buộc nào còn phụ thuộc dữ liệu nghiệp vụ |
-| Authorization Services | Khi nào mô hình tài nguyên, scope và chính sách phù hợp với thiết kế |
+| SSO and client sessions | Which session reuses authentication, which apps are participating |
+| Application sessions | How the app creates, expires, and terminates its local session |
+| Tokens and refresh | When tokens expire, who requests new ones, how failures are handled |
+| Logout | Local logout, IdP logout, and scope of notifications to clients |
+| Roles and API permissions | Which role allows which action, which constraints still depend on business data |
+| Authorization Services | When a resource, scope, and policy model fits the design |
 
-**Sản phẩm thực hành:** bảng kết quả cho các tình huống token hết hạn, người dùng mất role, tài khoản bị khóa, phiên bị thu hồi và người dùng truy cập sai tenant.
+**Hands-on deliverable:** an outcomes table covering expired tokens, removed roles, locked accounts, revoked sessions, and wrong-tenant access attempts.
 
-**Bằng chứng đạt:** biết tác động nào có thể có độ trễ do token đã phát hành; chứng minh kiểm tra quyền tại server cho cả hành động và đối tượng tài nguyên.
+**Completion evidence:** knowing which effects experience delay due to already-issued tokens; proving server-side authorization checks for both the action and the target resource object.
 
-## 7. Chặng chính sách xác thực và hệ thống danh tính bên ngoài
+## 7. Authentication Policy and External Identity Stage
 
-**Câu hỏi trung tâm:** làm thế nào tăng mức bảo đảm xác thực và tích hợp nguồn danh tính sẵn có?
+**Central question:** How do you raise authentication assurance and integrate existing identity sources?
 
-Các nhánh chính gồm:
+Key branches include:
 
-- Luồng xác thực, chính sách mật khẩu, MFA, WebAuthn hoặc các phương thức phù hợp với môi trường.
-- Đăng ký tài khoản, quên mật khẩu và phục hồi quyền truy cập.
-- Identity brokering với IdP ngoài và việc liên kết danh tính.
-- User federation với nguồn người dùng như thư mục doanh nghiệp.
-- Danh tính dịch vụ và tài khoản máy với máy.
-- Tổ chức người dùng theo mô hình đa tenant hoặc tổ chức, cùng ranh giới dữ liệu tại ứng dụng.
+- Authentication flows, password policies, MFA, WebAuthn, or environment-appropriate methods.
+- Account registration, forgot-password flows, and access recovery.
+- Identity brokering with external IdPs and identity linking.
+- User federation with user stores such as an enterprise directory.
+- Service identities and machine-to-machine accounts.
+- Organizing users for multi-tenant or organizational models alongside application-level data boundaries.
 
-Brokering và federation giải quyết những phần khác nhau của bài toán: một bên liên quan việc ủy quyền quá trình xác thực cho IdP khác; một bên liên quan kết nối nguồn người dùng. Khi chúng kết hợp, cần xác định rõ nơi sở hữu credential, thuộc tính và quyết định khóa tài khoản.
+Brokering and federation solve different parts of the problem: one delegates authentication to another IdP; the other connects a user repository. When combined, clearly identify where credentials, attributes, and account-lock decisions live.
 
-**Sản phẩm thực hành:** sơ đồ nguồn danh tính và bảng trách nhiệm đối với tạo, khóa, liên kết và phục hồi tài khoản.
+**Hands-on deliverable:** an identity-source diagram and a responsibility table for creating, locking, linking, and recovering accounts.
 
-**Bằng chứng đạt:** mô tả được điều gì xảy ra khi IdP hoặc thư mục gián đoạn; không dùng email trùng làm bằng chứng duy nhất để liên kết tài khoản nhạy cảm.
+**Completion evidence:** ability to describe what happens during an IdP or directory outage; never relying on matching email addresses as sole proof to link sensitive accounts.
 
-## 8. Chặng quản trị và tự động hóa — tạo thay đổi có kiểm soát
+## 8. Administration and Automation Stage — Making Controlled Changes
 
-**Câu hỏi trung tâm:** một cấu hình đúng có thể được tái tạo, kiểm tra và thay đổi mà không phụ thuộc vào thao tác thủ công không?
+**Central question:** Can a valid configuration be reproduced, tested, and changed without relying on manual clicks?
 
-Học quản trị qua giao diện giúp hiểu đối tượng. Khi hệ thống mở rộng, cần hiểu Admin API, quy trình thay đổi, quản lý bí mật và ranh giới tài khoản tự động hóa. Một công cụ triển khai có thể thực hiện thay đổi cấu hình nhưng không vì vậy được cấp quyền quản trị vô hạn lâu dài.
+Learning administration through the UI helps you understand the objects. As systems scale, you need the Admin API, change workflows, secret management, and automation account boundaries. A deployment tool can apply config changes without needing unlimited, standing admin privileges.
 
-Các đầu việc quan trọng:
+Important tasks:
 
-1. Phân biệt cấu hình mong muốn với dữ liệu chạy thực tế và credential.
-2. Kiểm soát ai được thay redirect URI, mapper, role và luồng xác thực.
-3. Ghi nhận thay đổi, kiểm tra trước/sau và có phương án phục hồi.
-4. Tách cấu hình theo môi trường, bảo vệ secret và khóa ký.
-5. Tùy biến theme, ngôn ngữ hoặc trải nghiệm mà vẫn giữ đúng giao thức.
+1. Separate desired configuration from live runtime data and credentials.
+2. Control who may alter redirect URIs, mappers, roles, and authentication flows.
+3. Record changes, run pre/post checks, and have a rollback plan.
+4. Separate configuration by environment, protecting secrets and signing keys.
+5. Customize themes, localization, or UX while preserving protocol compliance.
 
-**Sản phẩm thực hành:** một thay đổi nhỏ có mô tả mục đích, phạm vi, bằng chứng kiểm tra và cách hoàn nguyên.
+**Hands-on deliverable:** a small change documenting its purpose, scope, verification evidence, and reversal steps.
 
-**Bằng chứng đạt:** tái tạo cấu hình lab mà không đưa secret vào kho mã; xác định những dữ liệu không được xem là bản sao lưu chỉ vì chúng xuất hiện trong một file export realm.
+**Completion evidence:** reproducing the lab configuration without committing secrets to source control; identifying which data cannot be treated as a backup merely because it appears in a realm export file.
 
-## 9. Chặng sản xuất — bảo vệ dịch vụ danh tính trung tâm
+## 9. Production Stage — Protecting the Central Identity Service
 
-**Câu hỏi trung tâm:** hệ thống có thể phục vụ đăng nhập an toàn dưới tải thực và trong các điều kiện lỗi không?
+**Central question:** Can the system serve logins securely under real load and failure conditions?
 
-Đây là chặng gắn cấu hình ứng dụng với hạ tầng. Các chủ đề gồm TLS, hostname, reverse proxy, database, giao diện quản trị, secret, khóa ký, giới hạn tài nguyên và khả năng sẵn sàng.
+This stage connects application configuration with infrastructure. Topics include TLS, hostnames, reverse proxies, databases, management interfaces, secrets, signing keys, resource limits, and availability.
 
-Hướng dẫn sản xuất của Keycloak bao quát kênh truyền an toàn, hostname công khai, reverse proxy, database và triển khai nhiều instance. Phần triển khai cụ thể phụ thuộc môi trường. Xem [Configuring Keycloak for production](https://www.keycloak.org/server/configuration-production).
+Keycloak's production guide covers secure transport, public hostnames, reverse proxies, databases, and multi-instance deployments. Specific implementation depends on the environment. See [Configuring Keycloak for production](https://www.keycloak.org/server/configuration-production).
 
-| Quyết định | Câu hỏi cần trả lời | Bằng chứng phù hợp |
+| Decision | Question to answer | Appropriate evidence |
 | --- | --- | --- |
-| Hostname và proxy | URL nào client nhìn thấy, header proxy nào được tin? | Issuer, redirect và discovery nhất quán qua đường truy cập thực |
-| TLS | Kênh nào truyền credential hoặc token? | Xác minh chứng thư và kênh tin cậy theo thiết kế |
-| Quản trị | Ai có thể tới console/API quản trị? | Kiểm soát mạng và quyền quản trị đã được thử |
-| Database | Dữ liệu nào bền vững, khi database lỗi hệ thống xử lý thế nào? | Theo dõi kết nối, giới hạn tài nguyên và diễn tập phục hồi |
-| Cluster | Khi một instance dừng, người dùng trải nghiệm ra sao? | Kịch bản failover với kết quả quan sát được |
-| Khóa và secret | Ai giữ, ai xoay, dịch vụ tiêu thụ khóa xử lý thế nào? | Thực hành luân chuyển không làm mất kiểm soát truy cập |
-| Tải | Đăng nhập, refresh và liên kết IdP tạo áp lực ở đâu? | Đo workload thực tế thay vì chỉ đếm request bất kỳ |
+| Hostname and proxy | Which URLs do clients see, which proxy headers are trusted? | Consistent issuer, redirects, and discovery across real access paths |
+| TLS | Which channels carry credentials or tokens? | Verified certificates and trust channels per design |
+| Administration | Who can reach the admin console/API? | Tested network controls and admin privileges |
+| Database | Which data is durable, how does the system behave when the database fails? | Monitored connections, resource limits, and recovery drills |
+| Cluster | When one instance stops, what do users experience? | Failover scenarios with observed results |
+| Keys and secrets | Who holds them, who rotates them, how do token consumers handle rotation? | Rehearsed rotation without losing access control |
+| Load | Where do login, refresh, and IdP brokering create pressure? | Measuring realistic workloads rather than arbitrary request counts |
 
-Kubernetes là một lựa chọn triển khai, không phải bằng chứng tự động về tính sẵn sàng cao. Nhiều replica vẫn có thể cùng phụ thuộc một database, một cấu hình proxy sai hoặc một nguồn bí mật không sẵn sàng.
+Kubernetes is a deployment option, not automatic proof of high availability. Multiple replicas can still share a single database, a misconfigured proxy, or an unavailable secret store.
 
-**Sản phẩm thực hành:** sơ đồ triển khai, mô hình lưu dữ liệu và danh sách phụ thuộc quan trọng.
+**Hands-on deliverable:** a deployment diagram, data storage model, and list of critical dependencies.
 
-**Bằng chứng đạt:** nêu được điểm lỗi đơn và chứng minh ứng dụng xử lý những thất bại dự kiến, thay vì chỉ quan sát rằng container đang chạy.
+**Completion evidence:** identifying single points of failure and demonstrating how applications handle expected failures, rather than merely observing that containers are running.
 
-## 10. Chặng vận hành — quan sát, khôi phục và thay đổi phiên bản
+## 10. Operations Stage — Observability, Recovery, and Version Changes
 
-**Câu hỏi trung tâm:** khi hành vi lệch khỏi mong đợi, đội vận hành có phát hiện, giới hạn tác động và khôi phục được không?
+**Central question:** When behavior deviates from expectations, can operations detect it, limit blast radius, and recover?
 
-Các nhóm kiến thức cần nối với nhau:
+Knowledge areas to connect:
 
-- Health và readiness để phân biệt tiến trình còn chạy với khả năng phục vụ.
-- Metrics, log, event và trace phục vụ chẩn đoán mà không làm lộ token hoặc credential.
-- Sao lưu và khôi phục dữ liệu cùng cấu hình, khóa và phụ thuộc cần thiết.
-- Nâng cấp theo khả năng hỗ trợ của phiên bản, đánh giá migration và điều kiện quay lui.
-- Ứng phó sự cố như lộ client secret, khóa ký bị nghi xâm phạm hoặc tăng đột biến lỗi đăng nhập.
+- Health and readiness probes to distinguish a running process from readiness to serve.
+- Metrics, logs, events, and traces for diagnosis without exposing tokens or credentials.
+- Backups and recovery of data along with configuration, keys, and required dependencies.
+- Upgrades within version supportability, evaluating migrations and rollback conditions.
+- Incident response such as exposed client secrets, suspected signing-key compromise, or spikes in login failures.
 
-**Sản phẩm thực hành:** runbook cho một sự cố, một lần khôi phục và một lần nâng cấp đã thử trong môi trường kiểm chứng.
+**Hands-on deliverable:** a runbook for one incident, one restore, and one upgrade tested in a verification environment.
 
-**Bằng chứng đạt:** báo được thời gian phát hiện và khôi phục trong diễn tập, xác định dữ liệu nào có thể mất, chỉ ra bước kiểm tra chức năng sau phục hồi. Có file backup mà chưa thử khôi phục chưa đủ chứng minh khả năng phục hồi.
+**Completion evidence:** reporting detection and recovery times from drills, identifying which data could be lost, and specifying post-restore functional checks. Having backup files without testing restoration does not prove recoverability.
 
-Các nhóm tài liệu chính thức về server, tích hợp ứng dụng, quan sát, tính sẵn sàng cao và migration được tập hợp tại [Keycloak Guides](https://www.keycloak.org/guides). Khi chọn tài liệu thao tác, đối chiếu với phiên bản triển khai thực tế, đặc biệt đối với tính năng mới hoặc tùy chọn đã đổi.
+Official guides covering server operations, application integration, observability, high availability, and migration are collected at [Keycloak Guides](https://www.keycloak.org/guides). When choosing procedural docs, match them against your actual deployed version, especially for new features or changed options.
 
-## 11. Dự án xuyên suốt để nối các chặng
+## 11. Capstone Project Connecting the Stages
 
-Một dự án phù hợp là hệ thống nội bộ có hai ứng dụng và một API:
+A fitting project is an internal system with two applications and one API:
 
 ```text
-Ứng dụng nhân viên ─┐
-                   ├── Keycloak ── Nguồn danh tính ngoài, khi cần
-Ứng dụng quản lý ───┘
+Employee app ──┐
+               ├── Keycloak ── External identity source, when needed
+Manager app  ──┘
         │
-        └── API nghiệp vụ: kiểm tra token, role và quyền trên tài nguyên
+        └── Business API: validates tokens, roles, and resource-level permissions
 ```
 
-Thực hiện tăng dần:
+Build incrementally:
 
-1. Tạo realm và danh tính giả; mô tả vai trò của từng thành phần.
-2. Đăng ký client, cấu hình callback và hoàn tất một luồng OIDC.
-3. Bảo vệ API; kiểm thử token sai audience và người dùng thiếu quyền.
-4. Dùng hai ứng dụng để quan sát SSO và sự độc lập của phiên cục bộ.
-5. Thêm chính sách xác thực phù hợp; thử phục hồi tài khoản.
-6. Kết nối nguồn danh tính ngoài nếu đó là yêu cầu của dự án.
-7. Triển khai qua proxy với hostname ổn định và cấu hình được quản lý.
-8. Đo tải, ngắt một phụ thuộc, khôi phục dữ liệu và thử nâng cấp.
+1. Create a realm and synthetic identities; document each component's role.
+2. Register clients, configure callbacks, and complete an OIDC flow.
+3. Protect the API; test wrong-audience tokens and unauthorized users.
+4. Use both applications to observe SSO and local session independence.
+5. Add appropriate authentication policies; test account recovery.
+6. Connect an external identity source if required by the project.
+7. Deploy behind a proxy with a stable hostname and managed configuration.
+8. Measure load, sever a dependency, restore data, and practice an upgrade.
 
-Mỗi bước cần giữ lại kết quả kiểm tra và quyết định thiết kế. Không cần bật tất cả tính năng để hoàn thành một hệ thống có chất lượng; cần chứng minh những tính năng đã chọn phục vụ yêu cầu và hoạt động đúng trong các tình huống liên quan.
+Keep test results and design decisions at every step. You do not need to enable every feature to build a quality system; you must prove the chosen features serve requirements and behave properly in relevant scenarios.
 
-## 12. Chọn nhánh học sâu theo trách nhiệm
+## 12. Choosing a Deep-Dive Track by Responsibility
 
-| Vai trò | Ưu tiên sau nền tảng chung | Vẫn phải hiểu |
+| Role | Priority after shared fundamentals | Must still understand |
 | --- | --- | --- |
-| Người tích hợp ứng dụng | Client, OIDC/SAML, phiên, token và xử lý lỗi | Hostname, khóa ký và ảnh hưởng khi Keycloak gián đoạn |
-| Người quản trị danh tính | Người dùng, group, role, MFA, brokering và federation | Hợp đồng token và quyền mà API thực sự thực thi |
-| Người vận hành nền tảng | Proxy, database, cluster, quan sát, sao lưu và nâng cấp | Realm, client và các luồng người dùng quan trọng |
-| Người thiết kế bảo mật | Ranh giới tin cậy, quyền tối thiểu, vòng đời credential và mô hình tenant | Chi phí vận hành và khả năng kiểm chứng chính sách |
+| Application integrator | Clients, OIDC/SAML, sessions, tokens, and error handling | Hostnames, signing keys, and impact during Keycloak outages |
+| Identity administrator | Users, groups, roles, MFA, brokering, and federation | Token contracts and permissions the API actually enforces |
+| Platform operator | Proxies, databases, clustering, observability, backups, and upgrades | Realms, clients, and critical user flows |
+| Security architect | Trust boundaries, least privilege, credential lifecycles, and tenant models | Operational cost and policy verifiability |
 
-Trước mỗi chủ đề mới, hãy viết một câu hỏi thiết kế và một tình huống bị từ chối. Sau khi học, bổ sung bằng chứng cho cả hai. Cách này giúp biến danh sách tính năng thành năng lực thiết kế, tích hợp và vận hành một dịch vụ danh tính mà ứng dụng có thể tin cậy.
+Before starting each new topic, write down one design question and one denial scenario. Afterward, add evidence for both. This turns a list of features into the capability to design, integrate, and operate an identity service that applications can trust.

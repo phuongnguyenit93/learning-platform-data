@@ -1,31 +1,31 @@
-# API key khác token xác thực như thế nào?
+# How does an API key differ from an authentication token?
 
-## 1. Câu hỏi cốt lõi: hai loại credential giải quyết điều gì?
+## 1. Core question: what do the two credential types solve?
 
-Trong chương **Token types** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, chúng ta cần phân biệt **API key** với những credential thường được gọi là **token xác thực**, đặc biệt là **OAuth 2.0 access token**, **OpenID Connect (OIDC) ID token** và **refresh token**. Cả API key lẫn token đều có thể xuất hiện trong request tới API, nhưng **chúng thường thể hiện các quan hệ tin cậy và vòng đời khác nhau**.
+In the **Token types** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, we need to distinguish **API keys** from credentials commonly called **authentication tokens**, especially **OAuth 2.0 access tokens**, **OpenID Connect (OIDC) ID tokens**, and **refresh tokens**. Both API keys and tokens can appear in API requests, yet **they typically represent different trust relationships and lifecycles**.
 
-Giả sử một hệ thống có hai tình huống:
+Suppose a system has two scenarios:
 
-- **Dịch vụ đồng bộ dữ liệu** gọi API của nhà cung cấp để lấy số liệu hằng đêm. Nhà cung cấp cấp một API key gắn với dự án `project-analytics`. Key cho biết request được phép dùng dịch vụ trong phạm vi dự án và hạn mức đã đăng ký.
-- **Người dùng Alice** đăng nhập vào ứng dụng quản lý đơn hàng. Ứng dụng lấy access token được Authorization Server cấp theo một luồng OAuth 2.0, rồi gửi token tới Orders API để đọc đơn hàng Alice được phép xem.
+- A **data sync service** calls a provider's API to fetch nightly metrics. The provider issues an API key tied to project `project-analytics`. The key indicates the request is permitted to use the service within the registered project scope and quota.
+- **User Alice** signs into an order management app. The app obtains an access token issued by an Authorization Server via an OAuth 2.0 flow, then sends the token to Orders API to read orders Alice is authorized to view.
 
-Cả hai request đều cần được xác thực. Tuy nhiên, ở tình huống thứ nhất, nhà cung cấp thường cần nhận diện **ứng dụng, tài khoản kỹ thuật hoặc dự án sở hữu key**. Ở tình huống thứ hai, Orders API còn cần biết **token được cấp cho client nào, theo quyền của subject/actor nào, cho resource server nào, với scope gì**.
+Both requests require authentication. However, in the first scenario, the provider usually needs to identify the **application, technical account, or project owning the key**. In the second scenario, Orders API also needs to know **which client the token was issued to, under which subject/actor's permissions, for which resource server, and with what scopes**.
 
-**Điểm quan trọng:** trong nghĩa rộng, API key cũng là **một loại secret/credential dùng để xác thực lời gọi API** và đôi khi được gọi là token. Vì vậy, "API key" và "token xác thực" **không phải hai tập hợp tách biệt tuyệt đối**. Cách phân biệt có ích nhất là theo **mục đích, chủ thể, giao thức cấp phát, đặc tính bảo mật và cách API kiểm tra quyền**.
+**Key point:** in a broad sense, an API key is also **a type of secret/credential used to authenticate API calls** and is sometimes called a token. Therefore, "API key" and "authentication token" **are not two completely disjoint sets**. The most useful distinction is by **purpose, subject, issuance protocol, security properties, and how the API enforces permissions**.
 
-Sau bài này, bạn nên có khả năng:
+After this lesson, you should be able to:
 
-1. Giải thích một API key xác định ai và một access token OAuth 2.0 đại diện cho ai/điều gì.
-2. Phân biệt API key với access token, ID token và refresh token; phân biệt **mục đích token** với **định dạng JWT/opaque**.
-3. Chọn cơ chế phù hợp cho máy chủ gọi máy chủ, ứng dụng có người dùng, frontend công khai và các tác vụ tự động.
-4. Thiết kế lưu trữ, phát hành, kiểm tra quyền, thu hồi, rotation và giám sát đối với từng credential.
-5. Nhận diện lỗi phổ biến như đưa API key vào frontend, bỏ qua audience, dùng ID token để gọi API hoặc coi API key là quyền truy cập mọi dữ liệu của một tenant.
+1. Explain who an API key identifies and who/what an OAuth 2.0 access token represents.
+2. Distinguish API keys from access tokens, ID tokens, and refresh tokens; distinguish **token purpose** from **JWT/opaque format**.
+3. Choose the appropriate mechanism for server-to-server calls, user-facing apps, public frontends, and automated jobs.
+4. Design storage, issuance, authorization checks, revocation, rotation, and monitoring for each credential.
+5. Spot common mistakes such as putting API keys in frontends, skipping audience checks, using ID tokens to call APIs, or treating an API key as access to all data of a tenant.
 
-## 2. API key là gì?
+## 2. What is an API key?
 
-**API key** thường là một chuỗi bí mật được dịch vụ/API provider cấp và liên kết với một bản ghi phía nhà cung cấp. Khi client gửi key, provider dùng nó để **nhận diện và xác thực caller theo chính sách của sản phẩm**, rồi quyết định client được dùng endpoint, tính năng, dự án, hạn mức hoặc dữ liệu nào.
+An **API key** is typically a secret string issued by a service/API provider and linked to a provider-side record. When a client sends the key, the provider uses it to **identify and authenticate the caller per product policy**, then decides which endpoints, features, projects, quotas, or data the client may access.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~http
 GET /v1/weather/current?city=Hanoi HTTP/1.1
@@ -33,9 +33,9 @@ Host: data.example.com
 X-API-Key: <API_KEY>
 ~~~
 
-`X-API-Key` ở đây là **một cách truyền key theo hợp đồng của API ví dụ**; tên header không phải chuẩn bắt buộc cho mọi nhà cung cấp. Một API khác có thể dùng `Authorization: ApiKey ...` hoặc cơ chế khác. Không tự giả định mọi API hỗ trợ cùng cách truyền.
+`X-API-Key` here is **one way to transmit a key per the example API's contract**; the header name is not a mandatory standard across all providers. Another API may use `Authorization: ApiKey ...` or another mechanism. Never assume every API supports the same transmission method.
 
-Trong một thiết kế thường gặp, provider lưu thông tin như:
+In a common design, the provider stores info such as:
 
 ~~~json
 {
@@ -49,32 +49,32 @@ Trong một thiết kế thường gặp, provider lưu thông tin như:
 }
 ~~~
 
-Đây là **bản ghi metadata minh họa**, **không phải nội dung API key** và không phải schema tiêu chuẩn. Giá trị secret thực phải được bảo vệ riêng, không lưu hoặc ghi log cùng metadata ở dạng nguyên văn. Chính sách thực tế có thể có giới hạn tenant, IP, môi trường, quota, người quản lý key và thời điểm sử dụng gần nhất.
+This is an **illustrative metadata record**, **not the contents of an API key** and not a standard schema. The actual secret value must be protected separately, never stored or logged alongside metadata in plaintext. Production policies may include tenant restrictions, IPs, environments, quotas, key owners, and last-used timestamps.
 
-### 2.1. API key thường xác định client, dự án hoặc tài khoản kỹ thuật
+### 2.1. API keys usually identify a client, project, or technical account
 
-Nhà cung cấp có thể trả lời: "Request này mang key được cấp cho dự án `project-analytics` và được phép đọc dữ liệu thời tiết." Nhưng từ đó **không thể tự suy ra một người dùng cuối đã đăng nhập**.
+The provider can answer: "This request carries a key issued to `project-analytics` and is permitted to read weather data." From that alone, **it cannot automatically infer a logged-in end user**.
 
-Một số API provider cấp key **cho từng người dùng**, gắn key với **service account**, hoặc thiết kế **API key có scope và thời hạn ngắn**. Do đó, không có quy luật tuyệt đối rằng "API key luôn gắn với ứng dụng, không bao giờ gắn với người dùng". Điều đúng là **ý nghĩa của key do provider và hợp đồng API quyết định**.
+Some API providers issue keys **per user**, bind keys to **service accounts**, or design **scoped, short-lived API keys**. Hence, there is no absolute rule that "API keys always belong to apps and never to users." What holds true is that **the meaning of a key is determined by the provider and API contract**.
 
-### 2.2. API key thường mang tính bearer
+### 2.2. API keys are typically bearer credentials
 
-Nếu chỉ cần biết chuỗi secret là gọi được API, key có tính chất **bearer credential**: ai chiếm hữu nó có thể sử dụng quyền đã được cấp cho key trong giới hạn còn hiệu lực.
+If knowing the secret string alone suffices to call the API, the key acts as a **bearer credential**: anyone possessing it can exercise the permissions granted to the key while it remains valid.
 
-Điều đó tạo ra rủi ro:
+This introduces risks:
 
-- Key lộ trong repository, log, URL, ảnh chụp màn hình hoặc cấu hình frontend.
-- Bên lấy được key dùng lại từ một thiết bị khác.
-- Một key dùng chung cho nhiều ứng dụng khiến khó xác định nguồn lạm dụng.
-- Key được cấp quyền rộng, không hết hạn hoặc không được rotation.
+- Keys exposed in repositories, logs, URLs, screenshots, or frontend configs.
+- Someone obtaining the key reuses it from another device.
+- One key shared across multiple apps makes it hard to pinpoint the source of abuse.
+- Keys issued with overly broad permissions, no expiration, or no rotation.
 
-Một số hệ thống bổ sung **mTLS, IP allowlist, ràng buộc workload hoặc xác thực request có chữ ký**. Những kiểm soát đó có thể hạn chế việc dùng key bị lộ, nhưng **không phải đặc tính mặc định của mọi API key**.
+Some systems add **mTLS, IP allowlists, workload binding, or signed-request authentication**. Those controls can restrict use of leaked keys, yet **are not default properties of every API key**.
 
-## 3. OAuth 2.0 access token là gì?
+## 3. What is an OAuth 2.0 access token?
 
-**Access token** là credential client dùng để truy cập **resource server** theo quyền được Authorization Server cấp trong một luồng OAuth 2.0. Resource server xác minh token và áp dụng chính sách để quyết định request được phép hay không.
+An **access token** is a credential a client uses to access a **resource server** according to permissions granted by an Authorization Server in an OAuth 2.0 flow. The resource server verifies the token and applies policies to decide whether the request is permitted.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /api/orders/order-721 HTTP/1.1
@@ -82,7 +82,7 @@ Host: orders.example.com
 Authorization: Bearer <ACCESS_TOKEN>
 ~~~
 
-Với access token theo dạng JWT, payload có thể giống:
+With a JWT access token, the payload may look like:
 
 ~~~json
 {
@@ -98,66 +98,66 @@ Với access token theo dạng JWT, payload có thể giống:
 }
 ~~~
 
-Đây là **JSON minh họa đã giải mã**, chưa có header/chữ ký JWT hoàn chỉnh và không dùng làm token thật. Trường cụ thể phụ thuộc profile/token contract của issuer; không phải mọi access token đều chứa tất cả các claim trên.
+This is **illustrative decoded JSON**, without a complete JWT header/signature and unusable as a real token. Exact fields depend on the issuer's profile/token contract; not every access token contains all of these claims.
 
-| Claim | Ý nghĩa trong ví dụ | Resource server cần làm gì? |
+| Claim | Meaning in example | What must the resource server do? |
 |---|---|---|
-| `iss` | Issuer đã phát hành token | Chỉ chấp nhận issuer đã được cấu hình tin cậy |
-| `sub` | Subject/principal mà token mô tả | Hiểu trong phạm vi issuer và loại grant; không tự suy ra quyền mọi đơn hàng |
-| `aud` | Orders API là bên nhận dự kiến | So khớp audience với API hiện tại |
-| `client_id` | Client nhận token là `shop-web` | Diễn giải theo profile; không đồng nhất với subject |
-| `scope` | Token được cấp phạm vi `orders:read` | Kiểm tra action và quyền trên từng đơn hàng |
-| `iat`, `nbf`, `exp` | Thời điểm phát hành, hiệu lực, hết hạn | Kiểm tra giới hạn thời gian |
-| `jti` | Định danh token khi issuer cung cấp | Có thể hỗ trợ audit/chặn token, không tự ngăn replay |
+| `iss` | Issuer that minted the token | Accept only preconfigured trusted issuers |
+| `sub` | Subject/principal described by the token | Interpret within issuer and grant type scope; do not automatically infer rights to all orders |
+| `aud` | Orders API is the intended recipient | Match audience against the current API |
+| `client_id` | Receiving client is `shop-web` | Interpret per profile; do not conflate with subject |
+| `scope` | Token was granted scope `orders:read` | Verify action and permissions on individual orders |
+| `iat`, `nbf`, `exp` | Issuance, validity start, expiration times | Enforce time boundaries |
+| `jti` | Token identifier when provided by issuer | Can assist audit/denylisting; does not inherently prevent replay |
 
-**Access token không nhất thiết là JWT.** Một Authorization Server có thể cấp **opaque access token**, là chuỗi mà resource server không cần giải mã để lấy claims. Resource server khi đó thường dùng **token introspection** hoặc cơ chế kiểm tra trạng thái đáng tin cậy theo hợp đồng.
+**Access tokens do not have to be JWTs.** An Authorization Server can issue an **opaque access token**, a string the resource server need not decode to obtain claims. The resource server then normally uses **token introspection** or a trusted status-checking mechanism per contract.
 
-### 3.1. OAuth 2.0 có thể đại diện người dùng hoặc ứng dụng
+### 3.1. OAuth 2.0 can represent users or applications
 
-OAuth 2.0 không giới hạn ở đăng nhập người dùng. Hai trường hợp phổ biến:
+OAuth 2.0 is not limited to user logins. Two common cases:
 
-- **Authorization Code + PKCE:** client có thể xin quyền thay mặt người dùng sau quá trình xác thực/ủy quyền. Access token cho phép client gọi API trong phạm vi được cấp.
-- **Client Credentials:** backend/service xin access token theo quyền của **chính client** cho tác vụ máy chủ gọi máy chủ. Không bắt buộc có người dùng cuối hay consent tại thời điểm request.
+- **Authorization Code + PKCE:** a client can request permissions on behalf of a user after authentication/authorization. The access token lets the client call APIs within the granted scope.
+- **Client Credentials:** a backend/service requests an access token under **the client's own permissions** for server-to-server tasks. No end user or runtime consent is required.
 
-Vì vậy, so sánh "API key là máy với máy còn OAuth token luôn là người dùng" là **sai**. OAuth access token cũng thường được sử dụng cho machine-to-machine, nhưng có giao thức phát hành và cơ chế xác minh/giới hạn quyền khác tùy triển khai.
+Therefore, saying "API keys are machine-to-machine while OAuth tokens are always users" is **wrong**. OAuth access tokens are also widely used for machine-to-machine calls, with different issuance protocols and verification/permission-scoping mechanisms depending on implementation.
 
-## 4. So sánh trực tiếp API key và các loại token
+## 4. Direct comparison: API keys vs. token types
 
-| Khía cạnh | API key thông dụng | OAuth 2.0 access token | OIDC ID token | OAuth 2.0 refresh token |
+| Aspect | Typical API key | OAuth 2.0 access token | OIDC ID token | OAuth 2.0 refresh token |
 |---|---|---|---|---|
-| **Mục đích chính** | Xác định/xác thực caller của một API, quản lý quyền dùng dịch vụ | Gọi resource server trong phạm vi được cấp | Client xác minh thông tin đăng nhập người dùng | Client xin access token mới tại token endpoint |
-| **Ai cấp?** | API provider, hệ thống quản lý key | Authorization Server | OpenID Provider | Authorization Server |
-| **Ai dùng/nhận?** | Client gửi tới API theo hợp đồng | Client gửi tới resource server | Client nhận và kiểm tra | Client gửi tới Authorization Server |
-| **Chủ thể hay gặp** | Project, app, account kỹ thuật, đôi khi người dùng | Người dùng hoặc client/service principal tùy grant | Người dùng được xác thực | Gắn với grant/client và chính sách phiên |
-| **Biểu diễn** | Thường là secret opaque | JWT hoặc opaque | JWT theo OIDC | Thường là chuỗi opaque, không bắt buộc |
-| **Thời hạn** | Do provider quy định; có thể dài hoặc ngắn | Thường được cấu hình thời hạn tương đối ngắn | Hạn dùng để xác minh authentication event | Vòng đời thường dài hơn access token, phụ thuộc chính sách |
-| **Scope/audience** | Có thể có giới hạn riêng, không có cấu trúc OAuth bắt buộc | Scope, audience/resource và policy của issuer/resource server | Audience hướng tới client; không dùng làm API access token | Gắn với grant/quyền được cấp; không gửi cho resource server |
-| **Xác minh** | Tra metadata/secret/key hash hoặc cơ chế provider | JWT validation hoặc opaque introspection | OIDC ID token validation ở client | Token endpoint xác minh theo chính sách grant/client |
-| **Thu hồi/rotation** | Provider quản lý key, có thể hỗ trợ revoke/rotate | Token lifetime, revocation, introspection/chặn token tùy thiết kế | Hết hạn; quản lý phiên theo quy tắc OIDC | Revoke, rotate, phát hiện reuse khi triển khai |
+| **Primary purpose** | Identify/authenticate an API caller, manage service usage rights | Call resource servers within granted scope | Client verifies user login information | Client requests new access tokens at token endpoint |
+| **Who issues?** | API provider, key management system | Authorization Server | OpenID Provider | Authorization Server |
+| **Who uses/receives?** | Client sends to API per contract | Client sends to resource server | Client receives and validates | Client sends to Authorization Server |
+| **Typical principal** | Project, app, technical account, sometimes user | User or client/service principal per grant | Authenticated user | Tied to grant/client and session policy |
+| **Representation** | Typically an opaque secret | JWT or opaque | JWT per OIDC | Typically an opaque string, optional |
+| **Lifetime** | Defined by provider; may be long or short | Typically configured with a relatively short lifetime | Lifetime for verifying authentication event | Typically longer lifecycle than access token, policy-dependent |
+| **Scope/audience** | May have custom limits; no mandatory OAuth structure | Scope, audience/resource, and issuer/resource server policy | Audience targeted at client; not an API access token | Bound to granted permissions/grant; not sent to resource servers |
+| **Verification** | Lookup metadata/secret/key hash or provider mechanism | JWT validation or opaque introspection | OIDC ID token validation at client | Token endpoint validates per grant/client policy |
+| **Revocation/rotation** | Provider manages keys, may support revoke/rotate | Token lifetime, revocation, introspection/blocking per design | Expiration; session management per OIDC rules | Revoke, rotate, reuse detection when implemented |
 
-**Bảng mô tả các mẫu thường gặp, không phải giới hạn tuyệt đối.** Provider có thể triển khai key theo từng user, key có scopes và expiry, hoặc cơ chế ngắn hạn giống token. Cũng có hệ thống dùng một giá trị được gọi là "API token" nhưng về mặt chức năng thực chất là API key dài hạn. **Tên gọi do sản phẩm đặt không đủ xác định mô hình bảo mật**.
+**This table describes common patterns, not absolute boundaries.** Providers can implement per-user keys, scoped expiring keys, or short-lived token-like mechanisms. Some systems also expose a value called an "API token" that functionally acts as a long-lived API key. **Product naming alone does not define the security model.**
 
-### 4.1. Hai trục phân loại không được trộn
+### 4.1. Two classification axes that must not be mixed
 
-**Trục 1 — mục đích/quy trình cấp quyền**
+**Axis 1 — purpose/authorization workflow**
 
-- API key: credential có ngữ nghĩa do API provider tự định nghĩa.
-- OAuth access token: credential cho resource server theo quyền và chính sách OAuth.
-- OIDC ID token: thông tin kết quả xác thực cho client.
-- Refresh token: credential làm mới quyền truy cập tại Authorization Server.
+- API key: credential whose semantics are defined by the API provider.
+- OAuth access token: credential for resource servers per OAuth permissions and policies.
+- OIDC ID token: authentication result info for the client.
+- Refresh token: credential for renewing access at the Authorization Server.
 
-**Trục 2 — định dạng và cách kiểm tra**
+**Axis 2 — format and verification method**
 
-- **JWT:** có cấu trúc header.payload.signature (đối với JWT được ký), bên nhận xác minh chữ ký, issuer, audience và claims; JWT được ký **không tự mã hóa** payload.
-- **Opaque:** chuỗi không yêu cầu bên nhận hiểu cấu trúc; cần tra cứu/kiểm tra bằng nguồn tin cậy nếu phải biết trạng thái/quyền.
+- **JWT:** has `header.payload.signature` structure (for signed JWTs), recipient verifies signature, issuer, audience, and claims; signed JWTs **do not automatically encrypt** payloads.
+- **Opaque:** string not requiring the recipient to understand structure; requires lookup/checking via a trusted source if status/permissions are needed.
 
-Một OAuth access token có thể là JWT hoặc opaque. Một API key thông thường là chuỗi opaque. Không được kết luận "API key là opaque, token là JWT" hay "JWT luôn là access token".
+An OAuth access token can be JWT or opaque. A typical API key is an opaque string. Never conclude "API keys are opaque, tokens are JWTs" or "JWTs are always access tokens."
 
-## 5. Hai luồng gọi API để thấy rõ sự khác biệt
+## 5. Two API call flows illustrating the difference
 
-### 5.1. Dịch vụ backend sử dụng API key
+### 5.1. Backend service using an API key
 
-Giả sử một công ty có job `analytics-worker` gọi API dữ liệu:
+Suppose a company has an `analytics-worker` job calling a data API:
 
 ~~~mermaid
 sequenceDiagram
@@ -165,18 +165,18 @@ sequenceDiagram
     participant V as Secret store
     participant API as Provider API
     participant K as API key registry
-    W->>V: Lấy API key theo identity của workload
-    V-->>W: Secret được bảo vệ
+    W->>V: Fetch API key using workload identity
+    V-->>W: Protected secret
     W->>API: GET /v1/metrics + X-API-Key
-    API->>K: Tra key/secret, trạng thái, project, phạm vi
+    API->>K: Look up key/secret, status, project, scope
     K-->>API: Project-analytics, metrics:read, active
-    API->>API: Kiểm tra policy, quota và resource
-    API-->>W: Dữ liệu được phép hoặc lỗi
+    API->>API: Check policy, quota, and resource
+    API-->>W: Permitted data or error
 ~~~
 
-Giả định key nằm trong kho bí mật của backend. Provider xác thực key, xác định dự án và quyền. Nếu key bị đưa vào ứng dụng JavaScript trong trình duyệt, người dùng cuối có thể đọc key và gọi API với quyền của toàn dự án.
+Assume the key lives in the backend's secret store. The provider authenticates the key, identifies the project, and checks permissions. If the key were embedded in a browser JavaScript app, any end user could read the key and call the API with the entire project's permissions.
 
-### 5.2. Người dùng đăng nhập và client sử dụng access token
+### 5.2. User logs in and client uses an access token
 
 ~~~mermaid
 sequenceDiagram
@@ -184,147 +184,147 @@ sequenceDiagram
     participant C as Client: shop-web
     participant AS as Authorization Server / OIDC Provider
     participant RS as Orders API
-    U->>C: Yêu cầu xem đơn hàng
+    U->>C: Request to view order
     C->>AS: Authorization Code + PKCE
-    AS->>U: Xác thực và xử lý consent/policy khi cần
-    AS-->>C: Authorization code qua redirect URI hợp lệ
-    C->>AS: Đổi code kèm code_verifier
-    AS-->>C: Access token (ID/refresh token nếu được cấp)
+    AS->>U: Authenticate and handle consent/policy when needed
+    AS-->>C: Authorization code via valid redirect URI
+    C->>AS: Exchange code with code_verifier
+    AS-->>C: Access token (ID/refresh token if issued)
     C->>RS: GET /orders/order-721 + Bearer access token
-    RS->>RS: Xác minh issuer, aud, expiry, scope
-    RS->>RS: Kiểm tra Alice được đọc order-721
-    RS-->>C: Đơn hàng hoặc 403/404 theo policy
+    RS->>RS: Verify issuer, aud, expiry, scope
+    RS->>RS: Check Alice is permitted to read order-721
+    RS-->>C: Order or 403/404 per policy
 ~~~
 
-**Một khác biệt kiến trúc:** trong OAuth, Authorization Server là thành phần chuyên cấp token; Orders API là resource server chấp nhận token cho đúng audience và đánh giá quyền tài nguyên. Với API key, cùng provider thường cấp key, kiểm tra key và áp quota thông qua cơ sở dữ liệu quản lý key; không có quy tắc buộc phải có authorization server OAuth riêng.
+**One architectural difference:** in OAuth, the Authorization Server is dedicated to issuing tokens; Orders API is a resource server accepting tokens for its audience and evaluating resource permissions. With API keys, the same provider usually issues keys, validates keys, and enforces quotas via a key-management database; there is no rule requiring a separate OAuth authorization server.
 
-### 5.3. Machine-to-machine không có người dùng
+### 5.3. Machine-to-machine without a user
 
-Nếu `analytics-worker` gọi API nội bộ có OAuth 2.0, nó có thể dùng **Client Credentials Grant**:
+If `analytics-worker` calls an internal API with OAuth 2.0, it can use the **Client Credentials Grant**:
 
 ~~~text
 analytics-worker --(client authentication + grant_type=client_credentials)-->
 Authorization Server
-    --(access token có aud=metrics-api, scope=metrics:read)-->
+    --(access token with aud=metrics-api, scope=metrics:read)-->
 analytics-worker
     --(Bearer access token)-->
 Metrics API
 ~~~
 
-Điều này giúp dùng access token có audience/scope/expiry được cấp cho API đích. **Client secret** hoặc private key để xác thực client tại token endpoint là credential dùng để **xin access token**; nó không được nhầm với **access token** gửi đến resource server.
+This issues an access token with audience/scope/expiry tailored to the target API. The **client secret** or private key used to authenticate the client at the token endpoint is a credential for **requesting access tokens**; it must not be confused with the **access token** sent to resource servers.
 
-## 6. API key có phải là bằng chứng một người dùng đã đăng nhập?
+## 6. Is an API key proof of a logged-in user?
 
-**Thông thường là không.** Một API key gắn với công ty hoặc dự án chứng minh request biết một credential của dự án; nó không cho biết người dùng cuối nào đã thực hiện thao tác.
+**Normally no.** An API key tied to a company or project proves the request knows a project credential; it does not tell which end user performed the operation.
 
-Ví dụ, backend dùng API key có quyền `invoices:read` gọi Billing API để tạo báo cáo cho Alice. Alice có quyền xem hóa đơn `A-100` nhưng không có quyền xem `B-900`. Nếu backend dùng key quyền rộng để lấy `B-900` vì Alice nhập ID đó, backend có thể trở thành **confused deputy**: dịch vụ có đặc quyền bị điều khiển để thực hiện yêu cầu ngoài quyền người dùng.
+For example, a backend uses an API key with `invoices:read` to call Billing API and build a report for Alice. Alice is permitted to view invoice `A-100` but not `B-900`. If the backend uses its broad key to fetch `B-900` simply because Alice passed that ID, the backend can become a **confused deputy**: a privileged service manipulated into executing a request beyond the user's authority.
 
-API key và access token **đều không thay thế authorization trên resource cụ thể**. Ngay cả JWT access token có `scope=invoices:read`, `sub=alice` cũng không đủ để cho phép đọc mọi hóa đơn.
+Neither API keys nor access tokens **replace authorization on specific resources**. Even a JWT access token with `scope=invoices:read`, `sub=alice` is insufficient to allow reading every invoice.
 
-Một mô hình phân quyền phù hợp:
+An appropriate authorization model:
 
 ~~~text
-ALLOW = credential hợp lệ cho API hiện tại
-    AND action được credential/policy cho phép
-    AND caller/delegation hợp lệ cho hành động này
-    AND principal có quyền trên resource cụ thể
-    AND tenant, trạng thái và giới hạn nghiệp vụ được thỏa mãn
+ALLOW = credential valid for the current API
+    AND action permitted by credential/policy
+    AND caller/delegation valid for this action
+    AND principal authorized on the specific resource
+    AND tenant, state, and business constraints satisfied
 ~~~
 
-Nếu API cho phép cả API key lẫn access token, việc chuẩn hóa chúng thành một đối tượng principal nội bộ cần giữ nguyên **credential type, client/project, issuer hoặc nguồn xác thực, loại principal, scopes và provenance**. Không được tự gán một API key ứng dụng thành một `sub` người dùng hay tin header `X-User-Id` do caller tự gửi.
+If an API accepts both API keys and access tokens, normalizing them into an internal principal object must preserve **credential type, client/project, issuer or auth source, principal type, scopes, and provenance**. Never assign an application API key to a user `sub` or trust caller-supplied `X-User-Id` headers.
 
-## 7. Cấp phát, lưu trữ và truyền credential
+## 7. Issuance, storage, and transmission of credentials
 
-### 7.1. Quy trình cấp API key an toàn
+### 7.1. Secure API key issuance workflow
 
-1. **Xác định chủ sở hữu và mục đích:** mỗi ứng dụng, môi trường và workload nên có identity/key riêng khi khả thi; gắn key với account/project/tenant cụ thể.
-2. **Sinh secret đủ ngẫu nhiên:** dùng bộ sinh ngẫu nhiên mật mã (CSPRNG), key có entropy cao và khó đoán; không dùng email, timestamp hoặc ID tuần tự làm secret.
-3. **Chỉ hiển thị key hoàn chỉnh khi tạo nếu chính sách cho phép:** người quản trị lưu vào secret manager; sau đó UI chỉ hiển thị prefix/suffix để nhận diện, không hiển thị secret lại.
-4. **Lưu metadata và verifier phù hợp:** với key ngẫu nhiên đủ entropy, provider có thể lưu hash/HMAC tra cứu an toàn và tách phần secret khỏi dữ liệu hiển thị. Bảo vệ key dùng để HMAC trong KMS/secret manager khi thiết kế áp dụng.
-5. **Giới hạn quyền mặc định:** scope/action, project, resource, tenant, hạn dùng, quota; tránh key "mọi quyền" cho tích hợp đơn giản.
-6. **Chuẩn bị rotation và revocation:** key mới có thể dùng song song ngắn hạn với key cũ để chuyển đổi không gián đoạn; sau đó thu hồi key cũ.
-7. **Audit:** lưu người tạo, ứng dụng được cấp, thời điểm dùng và các thay đổi quyền, nhưng không ghi lại secret thô.
+1. **Identify owner and purpose:** each app, environment, and workload should have its own identity/key when feasible; bind the key to a specific account/project/tenant.
+2. **Generate a sufficiently random secret:** use a cryptographic random generator (CSPRNG) so the key has high entropy and is unpredictable; never use emails, timestamps, or sequential IDs as secrets.
+3. **Display the full key only at creation if policy allows:** administrators store it in a secret manager; afterward, UIs show only a prefix/suffix for identification, never displaying the secret again.
+4. **Store metadata and appropriate verifier:** for high-entropy random keys, the provider can store a safe lookup hash/HMAC and separate the secret from display data. Protect HMAC keys in a KMS/secret manager when that design applies.
+5. **Restrict permissions by default:** scope/action, project, resource, tenant, expiration, quota; avoid "all-permission" keys for simple integrations.
+6. **Prepare rotation and revocation:** new keys can overlap briefly with old keys for zero-downtime migration; then revoke the old key.
+7. **Audit:** record creator, assigned application, usage timestamps, and permission changes, without logging raw secrets.
 
-Nếu cần kiểm tra key trong cơ sở dữ liệu, nên dùng một **key ID/prefix không bí mật** để tìm bản ghi, rồi kiểm tra verifier của secret bằng cách so sánh an toàn. Với key có entropy đủ cao, hash mật mã/HMAC có thể phù hợp; không nên bê nguyên cách lưu mật khẩu người dùng hoặc mã hóa hai chiều không cần thiết mà không xét threat model.
+When verifying keys in a database, use a **non-secret key ID/prefix** to locate the record, then verify the secret against the verifier using constant-time comparison. For sufficiently high-entropy keys, cryptographic hashing/HMAC can fit; avoid blindly copying user-password storage or unnecessary two-way encryption without evaluating the threat model.
 
-### 7.2. Nơi nào được giữ API key?
+### 7.2. Where may API keys be kept?
 
-| Nơi sử dụng | Khuyến nghị |
+| Usage location | Recommendation |
 |---|---|
-| **Backend server / worker** | Secret manager hoặc cơ chế secrets của hạ tầng, quyền đọc tối thiểu theo workload |
-| **CI/CD** | Secret store của pipeline, giới hạn môi trường và quyền; không in ra log build |
-| **Mobile app hoặc SPA JavaScript** | Không nhúng **API key bí mật có quyền cao** vào bundle hoặc app phát cho người dùng vì có thể bị trích xuất |
-| **Repository/config mẫu** | Chỉ dùng placeholder, không commit key thật |
-| **Log, telemetry, exception, URL** | Che hoặc loại bỏ key thô, đặc biệt trong query string và header được log |
+| **Backend server / worker** | Secret manager or infrastructure secrets mechanism, least-privilege read access per workload |
+| **CI/CD** | Pipeline secret store, environment and permission restrictions; never print in build logs |
+| **Mobile app or browser SPA** | Never embed **high-privilege secret API keys** in bundles or apps distributed to users because they can be extracted |
+| **Repositories / sample configs** | Placeholders only; never commit real keys |
+| **Logs, telemetry, exceptions, URLs** | Mask or strip raw keys, especially in query strings and logged headers |
 
-Nếu một dịch vụ dùng key **công khai** để nhận diện project và áp quota đơn giản (ví dụ các hệ thống thiết kế riêng cho client công khai), key đó cần được xem là **public identifier**, không phải secret xác thực mạnh. Provider phải dựa vào giới hạn bổ sung và không cấp quyền nhạy cảm chỉ từ việc biết giá trị công khai.
+If a service uses a **public** key to identify a project and apply simple quotas (such as systems explicitly designed for public clients), that key must be treated as a **public identifier**, not a strong authentication secret. The provider must rely on additional restrictions and never grant sensitive privileges purely from knowing a public value.
 
-### 7.3. Nơi giữ OAuth token
+### 7.3. Where to keep OAuth tokens
 
-- **Access token:** cấp đúng audience, giới hạn scope/thời gian sống; truyền qua HTTPS. Nơi lưu trữ tùy kiến trúc client; frontend có rủi ro XSS, backend/BFF có thể giảm phạm vi lộ credential nếu thiết kế session/cookie đúng.
-- **Refresh token:** nhạy cảm vì có thể xin access token mới; cấp theo chính sách, bảo vệ lưu trữ, giới hạn vòng đời, sử dụng rotation/phát hiện reuse khi thích hợp. Không gửi refresh token tới resource server.
-- **ID token:** client kiểm tra theo OIDC (issuer, audience, expiry, nonce và các điều kiện liên quan); không dùng để gọi API nghiệp vụ.
-- **Client credential tại token endpoint:** client secret hoặc khóa riêng phải được giữ ở bên thực sự bảo vệ được bí mật; public client dùng flow phù hợp như Authorization Code + PKCE thay vì nhúng client secret.
+- **Access token:** issue with right audience, narrow scope/lifetime; transmit over HTTPS. Storage depends on client architecture; frontends face XSS risks, while backend/BFF can reduce credential exposure if sessions/cookies are designed properly.
+- **Refresh token:** sensitive because it can mint new access tokens; issue per policy, protect storage, bound lifecycle, and use rotation/reuse detection where appropriate. Never send refresh tokens to resource servers.
+- **ID token:** client validates per OIDC (issuer, audience, expiry, nonce, and related conditions); never use to call business APIs.
+- **Client credentials at token endpoint:** client secrets or private keys must stay on components capable of protecting secrets; public clients use flows like Authorization Code + PKCE instead of embedding client secrets.
 
-**Cùng một nguyên tắc bảo vệ secret áp dụng cho cả API key và bearer access token:** không đặt vào URL, không ghi nguyên văn vào log, không gửi qua HTTP không mã hóa, không dùng cho đối tượng nhận ngoài phạm vi cấp phép.
+**The same secret-protection rules apply to both API keys and bearer access tokens:** keep out of URLs, never log verbatim, never send over unencrypted HTTP, and never use for recipients outside the authorized scope.
 
-## 8. API xác minh credential như thế nào?
+## 8. How do APIs verify credentials?
 
-### 8.1. Xác minh API key
+### 8.1. Verifying an API key
 
-Một request API key có thể được kiểm tra theo trình tự:
+An API key request can be checked in order:
 
-1. Chỉ cho phép key ở vị trí/giao thức đã công bố, ví dụ header `X-API-Key`; loại bỏ giá trị mơ hồ như nhiều key trong một request.
-2. Tìm key record bằng ID/prefix rồi xác minh secret với verifier được bảo vệ.
-3. Kiểm tra key còn active, chưa hết hạn/thu hồi, đúng môi trường và chủ sở hữu đã cấu hình.
-4. Xác định principal dạng ứng dụng/project/tenant và phạm vi quyền được cấp.
-5. Đánh giá **action và resource** thực tế, sau đó áp quota/rate limit riêng.
-6. Ghi audit metadata an toàn; không log secret.
+1. Accept the key only in the published location/protocol, e.g., the `X-API-Key` header; reject ambiguous inputs like multiple keys in one request.
+2. Locate the key record by ID/prefix and verify the secret against the protected verifier.
+3. Verify the key is active, unexpired/unrevoked, and matches the configured environment and owner.
+4. Establish the application/project/tenant principal and granted permission boundaries.
+5. Evaluate actual **action and resource**, then apply separate quotas/rate limits.
+6. Write safe audit metadata; never log the secret.
 
-**API key không có chuẩn JWT `iss/aud/exp` bắt buộc.** Provider phải thiết kế các ràng buộc tương đương khi cần, chẳng hạn danh tính project, môi trường, tập endpoint, tenant và hạn dùng. Việc so khớp key với một bản ghi không có nghĩa mọi tài nguyên API đều được phép.
+**API keys lack mandatory JWT `iss/aud/exp` standards.** Providers must design equivalent constraints when needed, such as project identity, environment, endpoint set, tenant, and expiration. Matching a key against a record does not mean every API resource is permitted.
 
-### 8.2. Xác minh OAuth access token
+### 8.2. Verifying an OAuth access token
 
-Đối với **JWT access token**, resource server cần:
+For **JWT access tokens**, the resource server must:
 
-1. Giới hạn thuật toán ký được chấp nhận; xác minh chữ ký bằng khóa của issuer đáng tin cậy.
-2. So khớp `iss` với issuer được cấu hình; không tin địa chỉ lấy khóa do token chưa xác minh tự chỉ định.
-3. Kiểm tra `aud` chứa resource server hiện tại, đúng loại token/profile được chấp nhận.
-4. Kiểm tra `exp`, `nbf` và các điều kiện thời gian có áp dụng; xử lý clock skew ở mức kiểm soát.
-5. Kiểm tra scope/action, loại principal, tenant và policy trên resource.
-6. Xử lý trạng thái thu hồi/chặn token khi thiết kế có yêu cầu hiệu lực tức thời.
+1. Restrict accepted signing algorithms; verify signature using keys from a trusted issuer.
+2. Match `iss` against the configured issuer; never trust a key-fetching URL specified by an unverified token.
+3. Verify `aud` contains the current resource server and matches the accepted token type/profile.
+4. Check `exp`, `nbf`, and applicable timing constraints; handle clock skew within tight limits.
+5. Check scope/action, principal type, tenant, and resource policies.
+6. Handle revocation/denylist state when design requires immediate effect.
 
-Đối với **opaque access token**, resource server có thể gọi introspection endpoint đáng tin cậy, kiểm tra `active`, client, audience, scope, expiry và dữ liệu được issuer trả theo contract. `active=true` chỉ cho biết trạng thái token theo định nghĩa của issuer, **chưa tự cấp quyền mọi resource**.
+For **opaque access tokens**, the resource server can call a trusted introspection endpoint, verifying `active`, client, audience, scope, expiry, and contract-defined issuer metadata. `active=true` only states token status as defined by the issuer; **it does not automatically grant access to every resource**.
 
-### 8.3. Vì sao hai đường xác minh không được nhầm lẫn?
+### 8.3. Why must the two verification paths never be confused?
 
-Giả sử API nhận cả:
+Suppose an API accepts both:
 
 ~~~http
 X-API-Key: <APPLICATION_KEY>
 ~~~
 
-và:
+and:
 
 ~~~http
 Authorization: Bearer <OAUTH_ACCESS_TOKEN>
 ~~~
 
-Nếu service lấy chuỗi bất kỳ rồi thử xác minh như JWT, thất bại thì tự động đối chiếu như API key, có thể hình thành **credential confusion/downgrade**: request dùng loại credential ít ràng buộc hơn để vượt qua kiểm tra dành cho loại token nhạy cảm.
+If a service grabs an arbitrary string, tries verifying it as a JWT, and upon failure automatically falls back to checking it as an API key, it can create **credential confusion/downgrade**: a request uses a less-constrained credential type to bypass checks intended for a sensitive token type.
 
-Thiết kế an toàn nên:
+A secure design should:
 
-- Cấu hình **loại credential được chấp nhận ở từng endpoint**.
-- Nếu hỗ trợ cả hai, tách rõ cơ chế xác thực và cách xây dựng principal, tránh fallback mơ hồ.
-- Từ chối khi caller gửi đồng thời nhiều credential trái quy tắc.
-- Ánh xạ scopes/roles riêng theo nguồn xác thực; không tự cấp quyền người dùng cho application key.
-- Áp policy resource/action độc lập với việc credential được gửi ở header nào.
+- Configure **accepted credential types per endpoint**.
+- If supporting both, separate authentication mechanisms and principal construction cleanly, avoiding ambiguous fallbacks.
+- Reject when a caller sends multiple credentials simultaneously against rules.
+- Map scopes/roles independently per auth source; never grant user permissions to an application key.
+- Enforce resource/action policies independently of which header carried the credential.
 
-## 9. Triển khai minh họa bằng Java/Spring
+## 9. Illustrative Java/Spring implementation
 
-Các đoạn sau là **pseudocode** để thể hiện ranh giới trách nhiệm; `ApiKeyRegistry`, `VerifiedCaller`, `PermissionPolicy` là thành phần tự xây của ứng dụng, không phải API mặc định của Spring Security.
+The following snippets are **pseudocode** showing responsibility boundaries; `ApiKeyRegistry`, `VerifiedCaller`, and `PermissionPolicy` are custom application components, not default Spring Security APIs.
 
-### 9.1. Kiểm tra API key để lấy principal ứng dụng
+### 9.1. Verifying an API key to obtain an application principal
 
 ~~~java
 VerifiedCaller authenticateApiKey(String presentedKey) {
@@ -345,14 +345,14 @@ VerifiedCaller authenticateApiKey(String presentedKey) {
 }
 ~~~
 
-Hàm `findAndVerify` phải thực hiện kiểm tra secret an toàn với nguồn metadata tin cậy, không lưu/so sánh secret trong code và không ghi log key. Một bản triển khai production còn phải xét giới hạn cấu hình, request validation, chống brute force và cách từ chối nhất quán.
+`findAndVerify` must perform safe secret checking against a trusted metadata source, avoid hardcoding/comparing secrets in code, and never log keys. A production implementation also needs configuration limits, request validation, brute-force protection, and consistent rejection behavior.
 
-### 9.2. Xác thực JWT access token bằng resource server
+### 9.2. Validating a JWT access token with resource server
 
-Trong Spring Security, cấu hình **OAuth2 Resource Server** có thể tự xác minh JWT hoặc introspect opaque token tùy cấu hình. Khi dùng JWT, phải bảo đảm **audience validator** của API được cấu hình theo yêu cầu; không giả định chỉ đặt issuer là tự động kiểm tra mọi audience nghiệp vụ.
+In Spring Security, **OAuth2 Resource Server** configuration can automatically verify JWTs or introspect opaque tokens depending on config. When using JWTs, ensure the API's **audience validator** is configured per requirements; never assume setting an issuer alone validates every business audience.
 
 ~~~java
-// Pseudocode controller: các điều kiện token đã được tầng security kiểm tra.
+// Pseudocode controller: token conditions have already been checked by the security layer.
 @PreAuthorize("hasAuthority('SCOPE_orders:read')")
 @GetMapping("/api/orders/{orderId}")
 public OrderDto readOrder(
@@ -366,9 +366,9 @@ public OrderDto readOrder(
 }
 ~~~
 
-Với bearer access token, `SCOPE_orders:read` là authority thường được ánh xạ từ claim scope nhưng phụ thuộc cấu hình. Một annotation kiểm tra scope ở endpoint **chưa thay thế** kiểm tra Alice có quyền đọc `orderId` cụ thể.
+With bearer access tokens, `SCOPE_orders:read` is an authority commonly mapped from the scope claim, depending on config. An endpoint scope annotation **does not replace** checking whether Alice is authorized to read that specific `orderId`.
 
-### 9.3. Dù là loại credential nào, vẫn phải xét action/resource
+### 9.3. Regardless of credential type, still check action/resource
 
 ~~~java
 OrderDto readAuthorizedOrder(VerifiedCaller caller, String orderId) {
@@ -388,181 +388,181 @@ OrderDto readAuthorizedOrder(VerifiedCaller caller, String orderId) {
 }
 ~~~
 
-`permissionPolicy` phải xét **loại principal, tenant, owner, scopes, quan hệ và chính sách** của resource. Nếu caller là API key của tác vụ đồng bộ, policy có thể cho đọc dữ liệu của dự án được cấp quyền; nếu caller là user access token, policy phải xét quyền người dùng. Không được suy rằng key `metrics:read` tương đương quyền cá nhân `orders:read`.
+`permissionPolicy` must consider **principal type, tenant, owner, scopes, relationships, and policies** of the resource. If the caller is a sync job's API key, policy may allow reading data of the granted project; if the caller is a user access token, policy must check user permissions. Never assume a `metrics:read` key equals personal `orders:read` rights.
 
-## 10. Vòng đời: phát hành, rotation, hết hạn và thu hồi
+## 10. Lifecycle: issuance, rotation, expiration, and revocation
 
-| Giai đoạn | API key | OAuth access token | Refresh token |
+| Stage | API key | OAuth access token | Refresh token |
 |---|---|---|---|
-| **Phát hành** | Provider tạo secret/metadata sau khi xác định owner, ứng dụng và quyền | Authorization Server cấp qua luồng/grant và policy thích hợp | Authorization Server cấp khi chính sách cho phép |
-| **Lưu trữ** | Client giữ trong secret manager hoặc kho bảo vệ phù hợp | Client giữ theo kiến trúc và thời gian sống; giảm tiếp xúc frontend | Bảo vệ nghiêm ngặt, thường cần rotation/reuse detection theo chính sách |
-| **Kiểm tra** | Provider xác minh key record/secret và policy | Resource server xác minh JWT hoặc introspection, audience/scope/resource | Token endpoint xác minh để cấp credential mới |
-| **Giới hạn thời gian** | Provider định nghĩa; có thể thiếu expiry nếu thiết kế kém | Thường có thời hạn xác định; cần thiết kế cả phương án thu hồi | Có lifetime/idle lifetime/absolute lifetime tùy chính sách |
-| **Rotation** | Cấp key mới, chuyển client, thu hồi key cũ | Client lấy token mới qua flow được phép | Có thể rotation mỗi lần dùng theo policy |
-| **Thu hồi** | Key registry vô hiệu key, xét cache xác minh | Offline JWT có thể tiếp tục đến hạn nếu không thêm cơ chế trạng thái; opaque introspection có thể phản ánh thu hồi sớm hơn | Revoke để ngăn xin access token mới; không tự xóa mọi access token còn hạn |
+| **Issuance** | Provider creates secret/metadata after identifying owner, app, and permissions | Authorization Server issues via appropriate flow/grant and policy | Authorization Server issues when policy permits |
+| **Storage** | Client keeps in secret manager or suitable protected store | Client keeps per architecture and lifetime; minimize frontend exposure | Strictly protected; typically needs rotation/reuse detection per policy |
+| **Verification** | Provider verifies key record/secret and policy | Resource server verifies JWT or introspection, audience/scope/resource | Token endpoint verifies to issue new credentials |
+| **Time limits** | Provider-defined; may lack expiry if poorly designed | Typically has fixed lifetime; revocation strategy still needed | Has lifetime/idle lifetime/absolute lifetime per policy |
+| **Rotation** | Issue new key, migrate client, revoke old key | Client obtains new token via permitted flow | May rotate on every use per policy |
+| **Revocation** | Key registry invalidates key, accounting for verification caches | Offline JWT can stay valid until expiry without extra state checks; opaque introspection can reflect revocation sooner | Revoke to stop new access token issuance; does not erase unexpired access tokens |
 
-### 10.1. Quy trình rotation API key không gián đoạn
+### 10.1. Zero-downtime API key rotation workflow
 
-Ví dụ `analytics-worker` đang dùng key `K-old`:
+Suppose `analytics-worker` currently uses key `K-old`:
 
-1. Tạo **key mới `K-new`** đúng scope, môi trường và project.
-2. Đưa key mới vào secret manager, cập nhật workload để dùng key mới.
-3. Kiểm tra log metadata cho thấy request đã chuyển sang key mới và không còn tác vụ hợp lệ dùng key cũ.
-4. Thu hồi `K-old` sau cửa sổ chuyển đổi đã xác định.
-5. Xác nhận key cũ bị từ chối và xóa các bản sao secret không còn cần thiết.
+1. Create a **new key `K-new`** with the exact scope, environment, and project.
+2. Put the new key into the secret manager and update the workload to use it.
+3. Verify in metadata logs that requests switched to the new key and no valid tasks remain on the old key.
+4. Revoke `K-old` after the defined transition window.
+5. Confirm the old key is rejected and delete obsolete secret copies.
 
-Khi nghi ngờ **key đã lộ**, ưu tiên thu hồi/giới hạn ngay theo kế hoạch ứng cứu thay vì kéo dài cửa sổ chồng lấp bình thường. Tách key theo môi trường và workload làm giảm tác động khi phải thu hồi khẩn cấp.
+When **key compromise** is suspected, prioritize immediate revocation/restriction per incident response plan instead of keeping a normal overlap window. Splitting keys per environment and workload reduces blast radius during emergency revocations.
 
-### 10.2. Access token bị lộ có thu hồi ngay được không?
+### 10.2. Can a leaked access token be revoked immediately?
 
-Không nhất thiết. Với **JWT được resource server xác minh offline**, đổi mật khẩu hoặc thu hồi refresh token không tự làm access token cũ hết hiệu lực. Nó có thể được chấp nhận tới `exp`, trừ khi resource server còn kiểm tra session, `jti` denylist hoặc cơ chế thu hồi bổ sung. Với opaque token/introspection, trạng thái có thể thay đổi nhanh hơn nhưng còn phụ thuộc cache và thiết kế provider.
+Not necessarily. With **JWTs verified offline by resource servers**, changing passwords or revoking refresh tokens does not automatically invalidate old access tokens. They may remain accepted until `exp`, unless resource servers also check sessions, `jti` denylists, or additional revocation mechanisms. With opaque tokens/introspection, status can change faster, though caches and provider design still matter.
 
-Mức độ cần thu hồi tức thời phải được quyết định từ **threat model** và yêu cầu nghiệp vụ; không có một lựa chọn token nào tự giải quyết toàn bộ vấn đề.
+The required immediacy of revocation must be driven by the **threat model** and business requirements; no single token option solves everything automatically.
 
-## 11. Mối đe dọa và biện pháp phòng tránh
+## 11. Threats and mitigations
 
-| Rủi ro | Ví dụ | Cách giảm thiểu |
+| Risk | Example | Mitigation |
 |---|---|---|
-| **Lộ API key trên frontend** | Key quản trị được nhúng vào SPA | Đưa lời gọi nhạy cảm qua backend/BFF, giữ key trong secret manager |
-| **Lộ key/token qua log** | Log nguyên header Authorization hoặc `X-API-Key` | Redaction, chỉ log key ID/metadata và trace |
-| **Key đặt trong query URL** | `?api_key=secret` lọt vào history/proxy/referrer | Gửi qua header/kênh được API quy định và HTTPS |
-| **Key dùng chung cho nhiều ứng dụng** | Không phân biệt workload nào dùng key | Một key theo ứng dụng/môi trường, quyền tối thiểu và audit |
-| **Key dài hạn, không rotation** | Secret cũ tồn tại nhiều năm | Expiry/rotation/revocation và quy trình ứng cứu |
-| **Access token sai audience vẫn được chấp nhận** | Token của API A dùng gọi API B | Resource server xác minh `aud`, loại token, issuer và signature/active |
-| **Đưa ID token vào API** | Backend nhận ID token như bearer access token | Phân biệt token type và đúng đối tượng nhận |
-| **Token bị đánh cắp hoặc phát lại** | Bên khác dùng bearer token/key còn hiệu lực | Giảm scope/lifetime, chống lộ secret, cân nhắc sender-constrained token |
-| **Key có quyền quá rộng** | Key báo cáo đọc dữ liệu mọi tenant | Resource/action policy, giới hạn tenant, least privilege |
-| **Confused deputy** | Backend dùng key toàn quyền thay người dùng | Ràng buộc quyền caller trên tài nguyên, tách quyền ứng dụng và quyền được ủy quyền |
-| **Quá tin scope** | Có `orders:read` nên đọc đơn hàng bất kỳ | Kiểm tra owner/tenant/share/status của từng resource |
-| **Không kiểm tra lại quyền đã thu hồi** | Membership đổi nhưng JWT vẫn còn hạn | Policy dữ liệu hiện hành hoặc cơ chế cache/invalidation phù hợp |
+| **API key leaked on frontend** | Admin key embedded in SPA | Move sensitive calls behind backend/BFF, keep keys in secret manager |
+| **Key/token leaked via logs** | Logging raw `Authorization` or `X-API-Key` headers | Redaction, log only key ID/metadata and trace IDs |
+| **Key placed in URL query** | `?api_key=secret` lands in history/proxies/referrers | Transmit via API-designated headers and HTTPS |
+| **One key shared across many apps** | Cannot tell which workload used the key | One key per app/environment, least privilege, and auditing |
+| **Long-lived keys without rotation** | Old secrets persist for years | Expiry/rotation/revocation and incident response procedures |
+| **Wrong-audience access token accepted** | API A's token used to call API B | Resource server validates `aud`, token type, issuer, and signature/active status |
+| **Sending ID token to API** | Backend accepts ID token as bearer access token | Separate token types and intended recipients |
+| **Token stolen or replayed** | Another party uses valid bearer token/key | Shrink scope/lifetime, prevent secret leaks, consider sender-constrained tokens |
+| **Over-privileged key** | Reporting key reads data of every tenant | Resource/action policies, tenant boundaries, least privilege |
+| **Confused deputy** | Backend uses broad key on behalf of a user | Bind caller permissions on resources; separate app permissions from delegated permissions |
+| **Over-trusting scopes** | Having `orders:read` allows reading any order | Check owner/tenant/share/status on every resource |
+| **Not rechecking revoked permissions** | Membership changed while JWT remains unexpired | Current data policy or suitable cache/invalidation mechanisms |
 
-### 11.1. DPoP và mTLS có liên quan gì?
+### 11.1. How do DPoP and mTLS relate?
 
-Bearer credential thường có rủi ro **ai cầm được là dùng được**. Với OAuth 2.0, các cơ chế như **DPoP (RFC 9449)** hoặc **mTLS certificate-bound access token (RFC 8705)** có thể ràng buộc access token với khóa/chứng chỉ của bên gửi để giảm khả năng sử dụng lại token bị đánh cắp.
+Bearer credentials share the risk that **whoever holds them can use them**. With OAuth 2.0, mechanisms like **DPoP (RFC 9449)** or **mTLS certificate-bound access tokens (RFC 8705)** can bind access tokens to a sender's key/certificate to reduce replay of stolen tokens.
 
-**DPoP/mTLS không tự áp dụng cho API key tùy ý.** Provider có thể tự thiết kế ràng buộc tương đương cho key, nhưng cần giao thức, xác minh, quản lý khóa và chính sách riêng. Ngay cả sender-constrained token cũng không sửa lỗi một principal hợp lệ bị cấp quyền quá rộng.
+**DPoP/mTLS do not automatically apply to arbitrary API keys.** Providers can design equivalent bindings for keys, but that requires dedicated protocols, verification, key management, and policies. Even sender-constrained tokens do not fix giving a legitimate principal overly broad permissions.
 
-## 12. Chọn API key hay OAuth token trong thực tế?
+## 12. Choosing API keys vs. OAuth tokens in practice
 
-| Trường hợp | Lựa chọn thường phù hợp | Lý do |
+| Scenario | Typically appropriate choice | Reason |
 |---|---|---|
-| Cron job backend lấy dữ liệu từ nhà cung cấp đơn giản | **API key theo project/workload** nếu provider hỗ trợ đủ kiểm soát | Đơn giản, phù hợp tích hợp server-to-server, cần kho secret và quyền tối thiểu |
-| Backend gọi API tổ chức đã có Authorization Server OAuth | **Client Credentials + access token** | Dễ ràng buộc `aud`, scope, lifetime và chính sách AS theo workload |
-| SPA/mobile có người dùng đăng nhập và gọi API thay mặt họ | **Authorization Code + PKCE**, access token đúng audience | Hạn chế lộ shared secret, bảo toàn danh tính/quyền người dùng |
-| Ứng dụng web với backend/BFF và session | **Session cookie cho browser + access token tại backend** khi phù hợp | Giữ access token khỏi JavaScript nếu thiết kế BFF/session đúng |
-| Người dùng cần cấp quyền truy cập có chọn lọc cho ứng dụng bên thứ ba | **OAuth 2.0 authorization/delegation** | Thể hiện phạm vi được cấp, consent/policy, thu hồi theo grant |
-| Chỉ cần nhận diện client công khai để áp quota | **Public project identifier** theo hợp đồng provider | Không được xem là secret đủ để cấp quyền nhạy cảm |
-| Một người dùng muốn tích hợp cá nhân qua "personal API token" | **Tùy contract provider** | Có thể là user-scoped API key hoặc access token; kiểm tra expiry, scope, revoke, quyền resource |
+| Backend cron job pulling data from a simple provider | **Per-project/workload API key** if provider supports adequate controls | Simple, fits server-to-server integration; needs secret store and least privilege |
+| Backend calling org APIs with an existing OAuth Authorization Server | **Client Credentials + access token** | Easy to bind `aud`, scope, lifetime, and AS policy per workload |
+| SPA/mobile with logged-in users calling APIs on their behalf | **Authorization Code + PKCE**, access token with right audience | Avoids exposing shared secrets, preserves user identity/permissions |
+| Web app with backend/BFF and sessions | **Session cookie for browser + access token at backend** when appropriate | Keeps access tokens out of JavaScript when BFF/session is designed right |
+| User granting selective access to third-party apps | **OAuth 2.0 authorization/delegation** | Expresses granted boundaries, consent/policy, per-grant revocation |
+| Only identifying public client for quotas | **Public project identifier** per provider contract | Must not be treated as a secret sufficient for sensitive permissions |
+| Individual user integrating via "personal API token" | **Depends on provider contract** | Could be a user-scoped API key or access token; check expiry, scope, revoke, resource permissions |
 
-Không nên chọn chỉ dựa trên độ dài chuỗi, có dấu chấm JWT hay tên header. Cần hỏi **ai phát hành, xác định principal nào, cấp quyền cho API nào, token sống bao lâu, có thể thu hồi thế nào và ai giữ secret**.
+Never decide solely from string length, JWT dots, or header names. Ask **who issues it, which principal it identifies, which API it authorizes, how long it lives, how it can be revoked, and who holds the secret**.
 
-### 12.1. Một API có thể yêu cầu cả API key lẫn access token không?
+### 12.1. Can an API require both an API key and an access token?
 
-Có. Ví dụ provider yêu cầu **API key để xác định khách hàng/tính quota** đồng thời **OAuth access token để chứng minh quyền người dùng**. Khi đó hai credential phải có ý nghĩa rõ ràng và được kiểm tra độc lập:
+Yes. For instance, a provider may require an **API key to identify the customer/bill quota** alongside an **OAuth access token to prove user permissions**. Both credentials must have distinct meanings and be verified independently:
 
 ~~~text
 API key             -> project/application/quota principal
-OAuth access token  -> user hoặc application principal theo grant
-Resource policy     -> action + resource + tenant + điều kiện nghiệp vụ
+OAuth access token  -> user or application principal per grant
+Resource policy     -> action + resource + tenant + business conditions
 ~~~
 
-Hệ thống phải định nghĩa chính sách khi hai credential thuộc khác project/tenant hoặc khi một credential thiếu. Không tự coi có cả hai là tự động tăng quyền, cũng không dùng API key để bỏ qua token validation.
+The system must define policy when the two credentials belong to different projects/tenants or when one credential is missing. Never assume having both automatically escalates permissions, nor use an API key to skip token validation.
 
-## 13. Checklist thiết kế và kiểm thử
+## 13. Design and testing checklist
 
-### 13.1. Các câu hỏi bắt buộc trước khi phát hành credential
+### 13.1. Mandatory questions before issuing credentials
 
-1. Credential dùng để **xác thực ứng dụng, người dùng hay một grant được ủy quyền**?
-2. Ai sở hữu credential, ai cấp, ai có thể thu hồi? Có phân biệt workload và môi trường không?
-3. Resource server/endpoint/action/tenant nào được dùng? Chính sách dữ liệu nghiệp vụ nằm ở đâu?
-4. Credential được lưu ở đâu? SPA/mobile có thể đọc được không? Có xuất hiện trong URL, repository, log không?
-5. Có expiry, rotation, revoke, audit, quota và ứng cứu khi lộ không?
-6. Hệ thống dùng OAuth có kiểm tra issuer, chữ ký/active, audience, token type và scope không?
-7. Nếu quyền người dùng thay đổi trong lúc token còn hạn, API phản ứng thế nào?
-8. Nếu nhận nhiều loại credential, có đường fallback hoặc nhầm principal giữa API key và access token không?
+1. Does the credential **authenticate an application, a user, or a delegated grant**?
+2. Who owns the credential, who issues it, and who can revoke it? Are workloads and environments separated?
+3. Which resource servers/endpoints/actions/tenants are permitted? Where do business data policies live?
+4. Where is the credential stored? Can SPA/mobile read it? Does it appear in URLs, repos, or logs?
+5. Are expiry, rotation, revocation, auditing, quotas, and leak response in place?
+6. Does an OAuth system verify issuer, signature/active status, audience, token type, and scope?
+7. If user permissions change while a token remains valid, how does the API react?
+8. If accepting multiple credential types, is there any fallback path or principal confusion between API keys and access tokens?
 
-### 13.2. Ma trận test bảo mật
+### 13.2. Security test matrix
 
-| Test | Kết quả đúng |
+| Test | Expected result |
 |---|---|
-| Request thiếu API key tới endpoint bắt buộc key | Từ chối |
-| Key sai/đã thu hồi/hết hạn | Từ chối, không tiết lộ secret thật |
-| Key của project-A truy cập tài nguyên project-B | Từ chối nếu không có ủy quyền rõ ràng |
-| Key chỉ có `metrics:read` gọi endpoint ghi dữ liệu | Từ chối |
-| Access token đúng chữ ký nhưng `aud` là API khác | Từ chối |
-| JWT chưa xác minh chứa `scope=admin` | Không tin claims |
-| ID token dùng gọi Orders API | Từ chối |
-| Refresh token dùng như bearer access token | Từ chối |
-| Client Credentials token được coi là người dùng đã đăng nhập | Từ chối hoặc xử lý theo principal loại dịch vụ, không gán quyền user |
-| User access token có `orders:read` đọc order của user khác | Từ chối theo resource authorization |
-| Gửi đồng thời API key và bearer token với danh tính mâu thuẫn | Từ chối/áp quy tắc rõ ràng theo thiết kế endpoint |
-| Khóa cũ sau rotation/revocation | Không còn được chấp nhận theo SLA thu hồi |
-| Access token JWT offline bị thu hồi nhưng resource server không có cơ chế trạng thái | Kiểm thử đúng hành vi thực tế và giới hạn thời gian chấp nhận đã định |
-| Log lỗi authentication/authorization | Không chứa raw API key, access token, refresh token |
+| Request missing API key to key-required endpoint | Reject |
+| Invalid/revoked/expired key | Reject without exposing real secrets |
+| Project-A key accessing project-B resources | Reject unless explicitly delegated |
+| Key with only `metrics:read` calling write endpoint | Reject |
+| Access token with valid signature but `aud` for another API | Reject |
+| Unverified JWT containing `scope=admin` | Do not trust claims |
+| ID token used to call Orders API | Reject |
+| Refresh token used as bearer access token | Reject |
+| Client Credentials token treated as a logged-in user | Reject or handle as service principal, never assign user rights |
+| User access token with `orders:read` reading another user's order | Reject per resource authorization |
+| Sending API key and bearer token simultaneously with conflicting identities | Reject/apply explicit endpoint rule |
+| Old key after rotation/revocation | No longer accepted per revocation SLA |
+| Offline JWT access token revoked without RS state mechanism | Test actual behavior and defined acceptance window |
+| Authentication/authorization error logs | Contain no raw API keys, access tokens, or refresh tokens |
 
-### 13.3. HTTP 401, 403 và 429
+### 13.3. HTTP 401, 403, and 429
 
-| Mã | Tình huống điển hình |
+| Code | Typical situation |
 |---|---|
-| **401 Unauthorized** | Không có hoặc có credential không hợp lệ khi endpoint yêu cầu xác thực; với OAuth bearer nên có challenge/error tương ứng giao thức |
-| **403 Forbidden** | Caller đã được xác thực nhưng thiếu quyền action/resource hoặc scope theo chính sách |
-| **429 Too Many Requests** | Vượt hạn mức/rate limit; quota là một điều kiện vận hành riêng với việc chứng minh quyền |
+| **401 Unauthorized** | Missing or invalid credential when endpoint requires auth; for OAuth bearer, include protocol-appropriate challenge/error |
+| **403 Forbidden** | Caller is authenticated yet lacks action/resource permissions or scope per policy |
+| **429 Too Many Requests** | Exceeded quota/rate limit; quota is an operational constraint separate from proving permissions |
 
-Mã lỗi cụ thể phụ thuộc giao thức và contract API. Không nên để thông báo lỗi tiết lộ key secret, token nguyên văn hoặc thông tin resource ngoài quyền.
+Exact error codes depend on protocol and API contract. Never let error messages expose key secrets, raw tokens, or unauthorized resource details.
 
-## 14. Tình huống tự kiểm tra
+## 14. Self-check scenarios
 
-**Tình huống 1.** Một công ty nhúng `X-API-Key` vào JavaScript SPA vì mỗi người dùng truy cập website đều cần xem dữ liệu. Key cho phép đọc báo cáo nội bộ của cả công ty. Đã ổn chưa?
+**Scenario 1.** A company embeds `X-API-Key` inside a JavaScript SPA because every website visitor needs to view data. The key permits reading internal reports across the whole company. Is this fine?
 
-**Trả lời:** Không. Key bí mật trong SPA có thể bị trích xuất; bất kỳ ai lấy được có thể dùng quyền chung của công ty. Nên chuyển lời gọi nhạy cảm qua backend/BFF hoặc dùng cơ chế cấp quyền theo người dùng phù hợp, đồng thời giới hạn quyền tài nguyên.
+**Answer:** No. Secret keys in a SPA can be extracted; anyone obtaining it can exercise the company-wide permissions. Route sensitive calls through a backend/BFF or use appropriate per-user authorization, while restricting resource permissions.
 
-**Tình huống 2.** Một hệ thống nhận OAuth access token dạng opaque. Không thấy header và payload JWT, có thể kết luận token giả không?
+**Scenario 2.** A system receives an opaque OAuth access token. Seeing no JWT header and payload, can we conclude the token is fake?
 
-**Trả lời:** Không. OAuth access token không bắt buộc là JWT. Resource server cần xác minh token theo contract với issuer, ví dụ dùng token introspection.
+**Answer:** No. OAuth access tokens do not have to be JWTs. The resource server must verify the token per its issuer contract, e.g., using token introspection.
 
-**Tình huống 3.** Một backend sử dụng `client_credentials` và nhận access token có `sub` đại diện service account. Có thể xem đây là token của người dùng đang đăng nhập không?
+**Scenario 3.** A backend uses `client_credentials` and receives an access token with `sub` representing a service account. Can this be treated as a logged-in user token?
 
-**Trả lời:** Không. Đây là quyền của client/service principal theo luồng tương ứng. API phải áp dụng policy cho service account và không tự suy ra quyền của người dùng cuối.
+**Answer:** No. These are permissions of the client/service principal per that flow. The API must apply service-account policies and never infer end-user rights.
 
-**Tình huống 4.** Một API key có scope, expiry và được rotate mỗi ngày. Có phải vì vậy nó chính là OAuth access token?
+**Scenario 4.** An API key has scopes, expiry, and daily rotation. Does that make it an OAuth access token?
 
-**Trả lời:** Không nhất thiết. Những tính năng này cũng có thể được API provider tự triển khai cho API key. Cần xem cơ chế cấp phát, giao thức, principal, audience/resource, xác minh và hợp đồng quyền.
+**Answer:** Not necessarily. Providers can implement those features themselves for API keys. Look at the issuance mechanism, protocol, principal, audience/resource, verification, and permission contract.
 
-**Tình huống 5.** Một JWT có chữ ký hợp lệ, `scope=orders:read`, nhưng audience là `https://payments.example.com`. Orders API có được chấp nhận vì scope đọc đơn hàng không?
+**Scenario 5.** A JWT has a valid signature, `scope=orders:read`, yet audience is `https://payments.example.com`. May Orders API accept it because of the read-orders scope?
 
-**Trả lời:** Không. Token không được phát hành cho Orders API; audience phải phù hợp trước khi đánh giá các điều kiện khác.
+**Answer:** No. The token was not issued for Orders API; audience must match before evaluating any further conditions.
 
-**Tình huống 6.** API provider thu hồi API key bị lộ. Vì sao vẫn cần kiểm tra log và phạm vi dữ liệu?
+**Scenario 6.** An API provider revokes a leaked API key. Why must logs and data scope still be inspected?
 
-**Trả lời:** Revocation ngăn lần sử dụng tiếp theo theo hiệu lực thực tế của hệ thống, nhưng không đảo ngược dữ liệu đã bị truy cập trước đó. Cần điều tra phạm vi lạm dụng, kết quả request, các key/tài nguyên liên quan và nguyên nhân lộ credential.
+**Answer:** Revocation blocks subsequent usage within the system's enforcement window, but cannot undo data already accessed earlier. You must investigate abuse scope, request outcomes, affected keys/resources, and the root cause of the leak.
 
-**Tình huống 7.** Người dùng đã bị xóa khỏi dự án, nhưng access token còn hạn. API chỉ kiểm tra `scope=documents:read`. Cơ chế token có đủ không?
+**Scenario 7.** A user was removed from a project, yet their access token remains unexpired. The API only checks `scope=documents:read`. Is the token mechanism sufficient?
 
-**Trả lời:** Chưa đủ. API cần kiểm tra membership/ownership/policy của tài liệu theo mức nhất quán hệ thống yêu cầu. Token còn hạn không đảm bảo quyền nghiệp vụ không thay đổi.
+**Answer:** Not sufficient. The API must check document membership/ownership/policy at the consistency level required by the system. An unexpired token does not guarantee business permissions have not changed.
 
-## 15. Ghi nhớ khi đánh giá một credential
+## 15. Takeaways when evaluating a credential
 
-Để quyết định một chuỗi dùng trong API là API key hay loại token nào, hãy đi theo sáu câu hỏi:
+To decide whether a string used in an API is an API key or a specific token type, follow six questions:
 
-1. **Ai phát hành?** API provider, Authorization Server hay OpenID Provider?
-2. **Ai được xác thực hoặc đại diện?** Project, ứng dụng, service account, người dùng hay delegated actor?
-3. **Dùng ở đâu?** API provider, resource server có audience xác định, OIDC client hay token endpoint?
-4. **Dùng để làm gì?** Xác định client, gọi API theo scope, chứng minh kết quả đăng nhập hay làm mới quyền truy cập?
-5. **Kiểm tra bằng cách nào?** Key registry/secret verifier, JWT signature/claims, opaque introspection hay cơ chế theo contract?
-6. **Vòng đời và rủi ro ra sao?** Expiry, rotation, revocation, storage, logging, replay và giới hạn quyền theo resource/action?
+1. **Who issues it?** API provider, Authorization Server, or OpenID Provider?
+2. **Who is authenticated or represented?** Project, application, service account, user, or delegated actor?
+3. **Where is it used?** Provider API, resource server with defined audience, OIDC client, or token endpoint?
+4. **What is it used for?** Identifying a client, calling APIs per scope, proving login result, or renewing access?
+5. **How is it verified?** Key registry/secret verifier, JWT signature/claims, opaque introspection, or contract mechanism?
+6. **What are its lifecycle and risks?** Expiry, rotation, revocation, storage, logging, replay, and resource/action permission boundaries?
 
-**API key thường là một credential gắn với client/dự án và quyền của API provider; OAuth access token là credential truy cập resource server trong phạm vi được Authorization Server cấp; ID token phục vụ client xác minh đăng nhập; refresh token dùng để xin token mới.** Tất cả đều cần được bảo vệ đúng vòng đời và **không loại nào tự thay thế quyết định authorization trên từng tài nguyên, hành động và tenant**.
+**An API key is typically a credential tied to a client/project and API provider permissions; an OAuth access token is a credential for accessing resource servers within Authorization Server-granted boundaries; an ID token serves clients verifying logins; a refresh token requests new tokens.** All require proper lifecycle protection, and **none replaces authorization decisions on specific resources, actions, and tenants**.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): các vai trò, access token, refresh token và client credentials.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): truyền access token qua header, lỗi bearer token.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, issuer, audience và quy tắc xác minh.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): claims và cách phân loại JWT access token.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): kiểm tra trạng thái opaque access token.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh JWT đúng issuer/audience/algorithm.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ access token, refresh token và luồng OAuth.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): roles, access tokens, refresh tokens, and client credentials.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): passing access tokens via headers, bearer token errors.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID tokens, issuer, audience, and validation rules.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): claims and typing of JWT access tokens.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): verifying opaque access token status.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): verifying JWTs for right issuer/audience/algorithm.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting access tokens, refresh tokens, and OAuth flows.
 - [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained OAuth tokens.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): access token ràng buộc chứng chỉ.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): lưu trữ, phân phối, rotation và bảo vệ secrets.
-- [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): bảo vệ tài nguyên cụ thể trước request hợp lệ.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): certificate-bound access tokens.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): storing, distributing, rotating, and protecting secrets.
+- [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): protecting specific resources against valid requests.

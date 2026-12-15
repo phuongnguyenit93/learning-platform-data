@@ -1,74 +1,74 @@
-# Access token, ID token và refresh token
+# Access Tokens, ID Tokens, and Refresh Tokens
 
-Một lần đăng nhập OIDC qua Keycloak có thể trả về access token, ID token và refresh token. Chúng có thể cùng xuất hiện trong một response, đôi khi có hình thức tương tự nhau, nhưng phục vụ ba trách nhiệm khác nhau.
+An OIDC login through Keycloak can return an access token, an ID token, and a refresh token. They may appear together in a single response and sometimes look similar in format, yet they serve three distinct responsibilities.
 
-- **Access token:** bằng chứng để gọi API theo phạm vi được cấp.
-- **ID token:** thông tin giúp client OIDC xác minh kết quả đăng nhập.
-- **Refresh token:** bằng chứng để yêu cầu token mới theo điều kiện của grant và phiên.
+- **Access token:** proof used to call APIs within the granted scope.
+- **ID token:** information that helps the OIDC client verify the login result.
+- **Refresh token:** a credential used to request new tokens subject to the conditions of the grant and session.
 
-Phân biệt đúng ba loại giúp tránh những lỗi như gửi ID token đến API, dùng refresh token làm bearer credential hoặc cho rằng logout đã vô hiệu hóa mọi token còn lưu hành.
+Distinguishing these three types accurately prevents mistakes such as sending an ID token to an API, using a refresh token as a bearer credential, or assuming that logout has invalidated every token still in circulation.
 
-## 1. Bảng so sánh cốt lõi
+## 1. Core Comparison Table
 
-| Khía cạnh | Access token | ID token | Refresh token |
+| Aspect | Access token | ID token | Refresh token |
 |---|---|---|---|
-| Câu hỏi chính | Có bằng chứng truy cập nào cho resource server? | Client nhận được kết quả đăng nhập nào? | Có thể xin token mới theo grant này không? |
-| Bên sử dụng chính | API/resource server | Client OIDC | Token endpoint của authorization server |
-| Bên phát hành | Keycloak theo cấu hình | Keycloak trong luồng OIDC tương ứng | Keycloak khi luồng/cấu hình cho phép |
-| Nơi gửi điển hình | Header Authorization khi gọi API | Client nhận và xác minh theo giao thức | Request tới token endpoint |
-| Audience/mục đích | API được phép nhận | Client đăng nhập | Bị ràng buộc và sử dụng theo hợp đồng refresh |
-| Có đại diện người dùng không? | Có thể là user hoặc danh tính máy | Kết quả đăng nhập của chủ thể theo OIDC | Liên kết grant/phiên, không tự là bằng chứng gọi API |
-| Có nên gửi tới mọi dịch vụ? | Chỉ tới bên nhận phù hợp | Không | Không |
-| Client nên tự phân tích không? | Theo hợp đồng; không mặc định mọi token đều là JWT | Xử lý bằng thư viện OIDC phù hợp | Nên coi là opaque credential, không dựa vào cấu trúc nội bộ |
+| Primary question | What access proof exists for the resource server? | What login result did the client receive? | Can new tokens be requested under this grant? |
+| Primary consumer | API/resource server | OIDC client | Authorization server's token endpoint |
+| Issuer | Keycloak per configuration | Keycloak in the corresponding OIDC flow | Keycloak when permitted by flow/configuration |
+| Typical place sent | Authorization header when calling an API | Client receives and verifies per protocol | Request to the token endpoint |
+| Audience/purpose | Permitted target API | Logging-in client | Bound and used per the refresh contract |
+| Represents a user? | May be a user or machine identity | Subject's login result per OIDC | Links to grant/session; not itself proof to call an API |
+| Should it be sent to every service? | Only to the appropriate recipient | No | No |
+| Should the client parse it itself? | Per contract; do not assume every token is a JWT | Handle via a suitable OIDC library | Treat as an opaque credential; do not rely on internal structure |
 
-Không chọn loại token bằng cách xem chuỗi nào dài hơn hoặc payload nào có nhiều thông tin hơn. Bên nhận và mục đích sử dụng mới là ranh giới quan trọng.
+Do not choose a token type by looking at which string is longer or which payload contains more fields. The recipient and intended purpose are the critical boundaries.
 
-## 2. Ba loại token trong một luồng đăng nhập
+## 2. Three Token Types in a Login Flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant C as Client OIDC
+    participant U as User
+    participant C as OIDC Client
     participant K as Keycloak
     participant A as API
-    U->>C: Bắt đầu đăng nhập
-    C->>K: Luồng cấp phép OIDC
-    K-->>C: Code qua callback theo luồng
-    C->>K: Đổi code tại token endpoint
-    K-->>C: ID token, access token và refresh token khi được cấp
-    C->>C: Xác minh ID token, thiết lập phiên ứng dụng
-    C->>A: Access token để gọi API
-    A->>A: Xác minh token và phân quyền
-    C->>K: Refresh token để xin token mới khi phù hợp
-    K-->>C: Token response mới hoặc lỗi
+    U->>C: Start login
+    C->>K: OIDC authorization flow
+    K-->>C: Code via callback per flow
+    C->>K: Exchange code at token endpoint
+    K-->>C: ID token, access token, and refresh token when issued
+    C->>C: Verify ID token, establish app session
+    C->>A: Access token to call API
+    A->>A: Verify token and authorize
+    C->>K: Refresh token to request new tokens when appropriate
+    K-->>C: New token response or error
 ```
 
-Sơ đồ minh họa Authorization Code Flow. Không phải mọi grant đều trả cả ba loại.
+The diagram illustrates the Authorization Code Flow. Not every grant returns all three types.
 
-| Luồng | Access token | ID token | Refresh token |
+| Flow | Access token | ID token | Refresh token |
 |---|---|---|---|
-| Authorization Code có yêu cầu OIDC phù hợp | Theo grant | Theo luồng OIDC | Khi được cấp theo cấu hình |
-| Implicit | Theo response type | Theo response type OIDC | Không phải cơ chế refresh chuẩn của implicit |
-| Client credentials | Thông thường có nếu grant hợp lệ | Không phải kết quả đăng nhập người dùng | Không nên mặc định phụ thuộc refresh; tùy chọn triển khai cần kiểm tra riêng |
+| Authorization Code with appropriate OIDC request | Per grant | Per OIDC flow | When issued per configuration |
+| Implicit | Per response type | Per OIDC response type | Not a standard refresh mechanism for implicit |
+| Client credentials | Typically present if grant is valid | Not a user login result | Do not assume refresh dependency by default; deployment options must be checked separately |
 
-Gửi tên scope hoặc bật một mapper không tự biến luồng máy–máy thành một lần đăng nhập người dùng.
+Sending a scope name or enabling a mapper does not automatically turn a machine-to-machine flow into a user login.
 
-## 3. Access token: bằng chứng gọi API
+## 3. Access Token: Proof for Calling APIs
 
-Access token được trình cho resource server để thực hiện hành động trong phạm vi hệ thống đã cấp. API phải xác minh token và áp dụng chính sách của mình.
+An access token is presented to a resource server to perform actions within the scope granted by the system. The API must verify the token and enforce its own policies.
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /invoices/INV-2048
 Authorization: Bearer <access-token>
 ```
 
-Bearer có nghĩa bên giữ bằng chứng có thể sử dụng nó theo mô hình tương ứng. Nếu hệ thống dùng token ràng buộc bên gửi, cần cả việc phát hành và thực thi ràng buộc theo hồ sơ; không suy ra chỉ từ việc client xác thực mạnh khi xin token.
+Bearer means the holder of the proof can use it under the corresponding model. If the system uses sender-constrained tokens, both binding issuance and enforcement per profile are required; do not infer it solely from the client authenticating strongly when requesting the token.
 
-### Access token có thể mang gì?
+### What can an access token carry?
 
-Một JWT access token Keycloak có thể có payload rút gọn:
+A Keycloak JWT access token may have a condensed payload like:
 
 ```json
 {
@@ -87,33 +87,33 @@ Một JWT access token Keycloak có thể có payload rút gọn:
 }
 ```
 
-Đây là ví dụ đã lược bỏ nhiều claim. Cấu trúc và dữ liệu thực tế phụ thuộc scope, mapper, luồng và cấu hình.
+This is an example with many claims omitted. The actual structure and data depend on scopes, mappers, flows, and configuration.
 
-API Billing cần kiểm tra:
+The Billing API needs to check:
 
 ```text
-issuer được phép
-chữ ký, thuật toán hoặc cơ chế xác minh phù hợp loại token
-audience dành cho billing-api
-thời hạn và điều kiện hồ sơ
-role trong đúng namespace
-phạm vi tenant/tài nguyên
-điều kiện nghiệp vụ
+allowed issuer
+signature, algorithm, or verification mechanism matching the token type
+audience intended for billing-api
+expiration and profile conditions
+role in the correct namespace
+tenant/resource scope
+business conditions
 ```
 
-Role `invoice.read` không cho duyệt hóa đơn. Đúng role vẫn không cho đọc hóa đơn thuộc tenant ngoài phạm vi.
+The `invoice.read` role does not grant invoice approval. Having the right role still does not allow reading invoices belonging to an out-of-scope tenant.
 
-### Chủ thể không luôn là người dùng tương tác
+### The subject is not always an interactive user
 
-Với client credentials, `sub` có thể là service account. Không suy ra có người dùng cuối vừa đăng nhập chỉ vì token có `sub` hoặc tên hiển thị.
+With client credentials, `sub` may be a service account. Do not infer that an end user just logged in merely because the token has a `sub` or display name.
 
-Danh tính cần được hiểu trong ngữ cảnh issuer. Hai realm có cùng chuỗi subject không tự là cùng một người hay workload.
+Identity must be understood in the context of the issuer. Two realms having the same subject string do not automatically refer to the same person or workload.
 
-## 4. ID token: kết quả đăng nhập dành cho client
+## 4. ID Token: Login Result for the Client
 
-ID token thuộc giao thức OpenID Connect và được client dùng để xác minh thông tin về lần đăng nhập. Nó không phải access token thứ hai có thể gửi tùy ý đến API.
+The ID token belongs to the OpenID Connect protocol and is used by the client to verify information about the login event. It is not a second access token that can be arbitrarily sent to APIs.
 
-Ví dụ payload rút gọn:
+Condensed payload example:
 
 ```json
 {
@@ -125,51 +125,51 @@ Ví dụ payload rút gọn:
 }
 ```
 
-Payload không đầy đủ và chỉ minh họa sự khác biệt audience. Claim được phát hành thực tế phụ thuộc luồng và mapper.
+This payload is incomplete and only illustrates the audience difference. Claims actually issued depend on the flow and mappers.
 
-Client phải xác minh theo thư viện và hồ sơ phù hợp:
+The client must verify using an appropriate library and profile:
 
-- Issuer khớp nguồn tin cậy của transaction.
-- Chữ ký và thuật toán đúng.
-- Audience dành cho đúng client, cùng điều kiện authorized party khi áp dụng.
-- Thời hạn và các điều kiện thời gian.
-- Nonce của giao dịch khi luồng yêu cầu/sử dụng.
-- Những yêu cầu về hash, thời điểm xác thực hoặc mức xác thực khi hồ sơ đặt ra.
+- Issuer matches the trusted source of the transaction.
+- Signature and algorithm are valid.
+- Audience is intended for the right client, along with authorized party conditions when applicable.
+- Expiration and time-based conditions.
+- Transaction nonce when required/used by the flow.
+- Requirements on hashes, authentication time, or authentication level when mandated by the profile.
 
-Không chỉ decode rồi lấy `sub`. Không dùng email hoặc tên hiển thị làm bằng chứng thay cho định danh và xác minh giao thức.
+Do not merely decode and extract `sub`. Do not use email or display name as proof in place of protocol identification and verification.
 
-### ID token không chứng minh người dùng đang hoạt động ở mọi thời điểm
+### An ID token does not prove the user is active at all times
 
-ID token là bằng chứng được phát hành trong một ngữ cảnh. Việc client đã xác minh nó và tạo phiên ứng dụng không có nghĩa mọi trạng thái tài khoản/phiên về sau đều tự cập nhật trong token đó.
+An ID token is proof issued within a specific context. The fact that the client verified it and created an application session does not mean all subsequent account/session states automatically update inside that token.
 
-Một ID token mới sau hoạt động làm mới, khi được phát hành, cũng không tự chứng minh người dùng vừa nhập lại mật khẩu hoặc thực hiện MFA. `iat` của token và thời điểm xác thực người dùng là những khái niệm khác nhau.
+A new ID token after a refresh operation, when issued, also does not prove that the user just re-entered a password or performed MFA. A token's `iat` and the user authentication time are different concepts.
 
-Nếu ứng dụng yêu cầu xác thực gần đây hoặc mức bảo đảm cụ thể, phải dùng luồng và kiểm tra phù hợp, chẳng hạn các điều kiện liên quan `auth_time`, `acr`/`amr` theo hợp đồng. Không suy từ role `admin` rằng người dùng đã hoàn thành MFA.
+If the application requires recent authentication or a specific assurance level, it must use the appropriate flow and checks, such as conditions related to `auth_time` and `acr`/`amr` per contract. Do not infer from an `admin` role that the user has completed MFA.
 
-## 5. Vì sao API không được dùng ID token thay access token?
+## 5. Why Must APIs Not Use an ID Token Instead of an Access Token?
 
-Hai loại có thể cùng issuer, cùng subject và đều được ký hợp lệ. Điều đó không làm chúng thay thế nhau.
+The two types can share the same issuer, the same subject, and both be validly signed. That does not make them interchangeable.
 
-| Khía cạnh | ID token | Access token |
+| Aspect | ID token | Access token |
 |---|---|---|
-| Mục đích | Kết quả đăng nhập của client | Truy cập resource server |
-| Audience điển hình | Client OIDC | API theo hợp đồng |
-| Dữ liệu | Thông tin xác thực/danh tính phù hợp | Quyền và thông tin cần cho API |
-| Cách dùng | Client xác minh trong luồng OIDC | API xác minh trong request truy cập |
+| Purpose | Client login result | Resource server access |
+| Typical audience | OIDC client | API per contract |
+| Data | Appropriate authentication/identity information | Permissions and data needed for the API |
+| Usage | Verified by client in OIDC flow | Verified by API in access request |
 
-Nếu API chỉ kiểm chữ ký của realm rồi chấp nhận bất kỳ JWT nào, nó có thể nhận một token không được phát hành cho mục đích gọi API.
+If an API only verifies the realm's signature and accepts any JWT, it may accept a token that was not issued for calling APIs.
 
-Cần kiểm tra mục đích token theo hồ sơ, audience và các ràng buộc liên quan; không chỉ nhận diện bằng việc header có `typ=JWT` hoặc payload có một field role. Mapper có thể đưa thông tin tương tự vào nhiều loại token, nhưng mục đích giao thức vẫn khác.
+You must verify token purpose per profile, audience, and related constraints; do not identify token types merely by checking whether the header has `typ=JWT` or the payload has a role field. Mappers can place similar information into multiple token types, yet the protocol purpose remains different.
 
-Nếu claim API cần chỉ có trong ID token, hãy xem lại mapper/hợp đồng dữ liệu. Gửi ID token đến API không phải cách sửa phù hợp.
+If a claim needed by the API only exists in the ID token, review the mappers/data contract. Sending the ID token to the API is not an appropriate fix.
 
-## 6. Refresh token: khả năng tiếp tục nhận token
+## 6. Refresh Token: Ability to Continue Obtaining Tokens
 
-Refresh token được gửi tới token endpoint để yêu cầu token mới theo grant và phiên liên quan. Nó không được dùng làm bearer token gọi API nghiệp vụ.
+A refresh token is sent to the token endpoint to request new tokens under the associated grant and session. It must not be used as a bearer token to call business APIs.
 
-Vì có thể tạo thêm access token trong thời gian được phép, refresh token cần được bảo vệ như một credential có giá trị cao.
+Because it can mint additional access tokens during its permitted lifetime, a refresh token must be protected as a high-value credential.
 
-### Request minh họa của confidential client
+### Illustrative request from a confidential client
 
 ```http
 POST /realms/workforce/protocol/openid-connect/token
@@ -179,27 +179,27 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=<refresh-token-da-form-encode>
 ```
 
-Client phải xác thực theo phương thức đã đăng ký, có thể khác Basic. Public client không có shared secret tĩnh an toàn và cần dùng những tham số/bằng chứng phù hợp mô hình của nó.
+The client must authenticate using its registered method, which may differ from Basic. Public clients lack a secure static shared secret and must use parameters/proofs appropriate to their model.
 
-Ví dụ phần body cho public client theo hợp đồng tương ứng:
+Example body for a public client per the corresponding contract:
 
 ```text
 grant_type=refresh_token&client_id=portal-spa&refresh_token=<refresh-token-da-form-encode>
 ```
 
-Client ID là thông tin nhận diện công khai, không tự bảo vệ refresh token nếu nó bị lộ. Cần bảo vệ nơi lưu, rotation hoặc các ràng buộc bên gửi khi thiết kế có sử dụng và hỗ trợ.
+The Client ID is public identification information and does not protect a refresh token if it is leaked. Storage protection, rotation, or sender constraints must be enforced when used and supported by the design.
 
-PKCE bảo vệ bước authorization code tương ứng. Không mặc định mọi refresh request chuẩn đều cần gửi lại code verifier như một cách xác thực client.
+PKCE protects the corresponding authorization code step. Do not assume every standard refresh request must resend the code verifier as a client authentication mechanism.
 
-### Refresh không tự tăng phạm vi
+### Refresh does not automatically expand scope
 
-Refresh token không phải chìa khóa để xin mọi role hoặc optional scope mới. Phạm vi còn chịu điều kiện của grant đã cấp, trạng thái hiện tại và chính sách server.
+A refresh token is not a key to request any new role or optional scope. Scope remains subject to the granted authorization, current state, and server policy.
 
-Nếu ứng dụng cần một phạm vi mới chưa được cấp, dùng cơ chế cấp phép phù hợp. Không thêm tùy ý `scope=admin` vào refresh request rồi kỳ vọng nó tạo quyền.
+If the application needs a newly ungranted scope, use the appropriate authorization mechanism. Do not arbitrarily add `scope=admin` to a refresh request and expect it to create permissions.
 
-## 7. Đọc một token response
+## 7. Reading a Token Response
 
-Một response có thể gồm:
+A response may contain:
 
 ```json
 {
@@ -213,199 +213,199 @@ Một response có thể gồm:
 }
 ```
 
-Các thời hạn chỉ là ví dụ. Không mặc định access token luôn sống 5 phút hoặc refresh token luôn sống 30 phút.
+The lifetimes are examples only. Do not assume access tokens always live 5 minutes or refresh tokens always live 30 minutes.
 
-Phân biệt:
+Distinguish:
 
-- `expires_in` là thông tin thời gian sống tương đối theo response, không phải timestamp tuyệt đối.
-- `exp` trong JWT là giá trị thời gian theo quy ước token tương ứng.
-- `refresh_expires_in` khi deployment trả về cần được xử lý theo hợp đồng của server.
-- Việc thiếu một field có thể phản ánh luồng/cấu hình không phát hành loại token đó.
+- `expires_in` is relative lifetime information per the response, not an absolute timestamp.
+- `exp` in a JWT is a time value per the corresponding token convention.
+- `refresh_expires_in`, when returned by the deployment, must be handled per the server's contract.
+- The absence of a field may reflect a flow/configuration that does not issue that token type.
 
-Không phân tích refresh token để tự dựng logic phiên dựa trên cấu trúc nội bộ. Dù một phiên bản có thể dùng định dạng có thể giải mã, client nên dựa vào hợp đồng giao thức và response đã được hỗ trợ.
+Do not parse a refresh token to build custom session logic based on internal structure. Even if a version uses a decodable format, clients should rely on the supported protocol and response contract.
 
-## 8. Refresh token rotation và sử dụng lại
+## 8. Refresh Token Rotation and Reuse
 
-Keycloak có những lựa chọn liên quan thu hồi/sử dụng lại refresh token, trong đó có cấu hình rotation và mức cho phép tái sử dụng tùy phiên bản. Không mặc định mọi refresh token đều dùng một lần hoặc mọi bản cũ đều tiếp tục hợp lệ.
+Keycloak provides options related to revoking/reusing refresh tokens, including rotation configuration and reuse tolerance depending on the version. Do not assume every refresh token is single-use or that every old token remains valid.
 
-Nếu refresh response trả refresh token mới, consumer cần cập nhật trạng thái theo hợp đồng. Một lỗi thường gặp là dùng token mới nhưng tiếp tục lưu bản cũ hoặc để một response đến chậm ghi đè bản mới hơn.
+If a refresh response returns a new refresh token, the consumer must update its state per contract. A common bug is using the new token while keeping the old one saved, or letting a late-arriving response overwrite a newer one.
 
-### Nhiều tab và nhiều replica
+### Multiple tabs and multiple replicas
 
-Hai nơi cùng giữ một refresh token có thể cùng làm mới. Nếu rotation/reuse policy không cho phép cách sử dụng đó, một request có thể thất bại và gây đăng xuất không mong muốn.
+Two places holding the same refresh token can refresh simultaneously. If the rotation/reuse policy does not allow such usage, one request may fail and cause an unintended logout.
 
-Cần thiết kế điều phối:
-
-```text
-chỉ một thao tác refresh cho cùng trạng thái token
-các request liên quan chờ hoặc dùng access token còn phù hợp
-cập nhật token mới một cách nhất quán
-không để response cũ ghi đè trạng thái mới
-```
-
-Cách thực hiện phụ thuộc kiến trúc SPA, backend hoặc nhiều replica. Một khóa chỉ trong bộ nhớ process không luôn bảo vệ được trạng thái chia sẻ trên nhiều instance.
-
-### Khi response bị mất
-
-Server có thể đã tạo refresh token mới nhưng consumer không nhận được response. Nếu bản cũ không còn được chấp nhận, retry mù quáng có thể tiếp tục lỗi.
-
-Phải phân loại lỗi mạng, trạng thái không xác định và lỗi grant. Khi không khôi phục được bằng chứng hợp lệ, ứng dụng cần luồng đăng nhập lại phù hợp; không bỏ kiểm tra hoặc dùng refresh token quá hạn.
-
-## 9. Token và phiên là các lớp khác nhau
-
-Một hệ thống Keycloak thường có nhiều trạng thái liên quan:
-
-| Lớp | Mục đích |
-|---|---|
-| Phiên SSO tại Keycloak | Ghi nhận trạng thái đăng nhập và vòng đời SSO |
-| Trạng thái/phiên client tại Keycloak | Liên kết hoạt động của client theo mô hình triển khai |
-| Phiên ứng dụng | Cookie/session mà ứng dụng quản lý |
-| Access token | Bằng chứng truy cập đã phát hành |
-| Refresh token | Bằng chứng để tiếp tục grant theo điều kiện |
-| Phiên IdP bên ngoài khi có brokering | Trạng thái đăng nhập ở nhà cung cấp upstream |
-
-Hết hạn một access token không nhất thiết có nghĩa người dùng phải nhập lại mật khẩu ngay. Client có thể refresh nếu còn được phép hoặc bắt đầu luồng đăng nhập mới sử dụng phiên SSO còn hợp lệ.
-
-Ngược lại, access token còn hạn không chứng minh refresh sẽ thành công. Phiên, grant, credential client hoặc policy có thể đã không còn cho phép.
-
-ID token hết hạn không tự quyết định mọi phiên ứng dụng phải kết thúc đúng lúc đó; ứng dụng có chính sách phiên riêng. Nhưng không được dùng một ID token hết hạn như bằng chứng mới mà bỏ yêu cầu xác minh.
-
-### Idle và maximum lifespan
-
-Cấu hình phiên có thể có giới hạn idle, giới hạn tối đa và phạm vi client tương ứng. Việc làm mới có thể ảnh hưởng một số trạng thái hoạt động nhưng không nên được hiểu là kéo dài vô hạn mọi giới hạn tối đa.
-
-Cần quan sát cấu hình thực tế, không lấy một trường thời hạn refresh làm toàn bộ mô hình phiên.
-
-## 10. Offline access không phải access token vô hạn
-
-Khi hệ thống cho phép offline access theo cấu hình và quyền tương ứng, vòng đời grant/phiên có thể khác với refresh thông thường.
-
-Điểm cần giữ rõ:
-
-- Không phải access token trở thành vĩnh viễn.
-- Credential có khả năng xin token về sau vẫn cần bảo vệ và thu hồi.
-- Cần kiểm tra scope, quyền được cấp và các giới hạn offline tương ứng.
-- Logout thông thường và thu hồi offline access không được mặc định là cùng một tác động.
-
-Không yêu cầu offline access cho mọi ứng dụng chỉ để giảm số lần người dùng đăng nhập. Nó là một quyết định về thời gian duy trì quyền, cần có mục đích và trách nhiệm vận hành.
-
-## 11. Độ mới của role và thuộc tính
-
-Token đã phát hành là một bản chụp dữ liệu theo ngữ cảnh phát hành. Sửa role, group hoặc thuộc tính không làm payload JWT cũ tự đổi.
-
-Ví dụ:
+Coordination must be designed:
 
 ```text
-10:00: phát hành access token A1 có invoice.approve
-10:02: quản trị viên thu hồi nguồn cấp role approve
-sau đó: token A1 vẫn chứa claim cũ trong nội dung của nó
+only one refresh operation for the same token state
+related requests wait or use an access token that is still valid
+update the new token consistently
+prevent stale responses from overwriting new state
 ```
 
-Việc API còn chấp nhận A1 đến khi nào phụ thuộc thời hạn và cơ chế thu hồi/xác minh thực tế.
+The implementation depends on whether the architecture is an SPA, a backend, or multi-replica. An in-memory process lock does not always protect shared state across multiple instances.
 
-Token mới có thể phản ánh trạng thái quyền hiện tại theo cách phát hành và cấu hình, nhưng phải kiểm chứng. Không dùng một lần refresh thành công làm bằng chứng mọi cache/phân quyền trong toàn bộ hệ thống đã đồng bộ.
+### When a response is lost
 
-Nếu điều kiện nghiệp vụ thay đổi nhanh, như hóa đơn đã bị hủy hoặc người dùng không còn sở hữu tài nguyên, API có thể cần kiểm tra trạng thái tài nguyên hiện tại thay vì dựa hoàn toàn vào claim trong token.
+The server may have created a new refresh token, but the consumer never received the response. If the old token is no longer accepted, blind retries can keep failing.
 
-## 12. Logout, đổi credential và thu hồi là những việc khác nhau
+You must classify network errors, indeterminate states, and grant errors. When a valid credential cannot be recovered, the application needs an appropriate re-authentication flow; do not skip checks or use an expired refresh token.
 
-| Hành động | Tác động cần đánh giá riêng |
+## 9. Tokens and Sessions Are Different Layers
+
+A Keycloak system typically involves multiple related states:
+
+| Layer | Purpose |
 |---|---|
-| Xóa token tại frontend | Bản sao ở nơi khác có còn dùng được không? |
-| Kết thúc phiên ứng dụng | Phiên Keycloak/IdP và token khác có còn tồn tại không? |
-| Logout tại Keycloak | Các client, phiên ứng dụng và access token cũ phản ứng thế nào? |
-| Thu hồi refresh token/grant | Access token đã phát hành còn hiệu lực ra sao? |
-| Đổi client secret | Client xin/refresh token bằng bản cũ bị ảnh hưởng; token cũ không tự đổi |
-| Bỏ role hoặc vô hiệu hóa tài khoản/client | Những lần cấp mới và bằng chứng đang lưu hành chịu tác động nào? |
+| SSO session at Keycloak | Records login state and SSO lifecycle |
+| Client state/session at Keycloak | Links client activity per deployment model |
+| Application session | Cookie/session managed by the application |
+| Access token | Issued access proof |
+| Refresh token | Proof to continue the grant under conditions |
+| External IdP session when brokering | Login state at the upstream provider |
 
-API xác minh JWT cục bộ có thể tiếp tục chấp nhận token cũ còn hạn nếu không có cơ chế thu hồi bổ sung phù hợp. Introspection hoặc kiểm tra trạng thái có thể là một phần thiết kế, nhưng cần kiểm chứng hiệu lực và cache cho loại thu hồi cụ thể.
+An expired access token does not necessarily mean the user must immediately re-enter their password. The client can refresh if still permitted or initiate a new login flow using a still-valid SSO session.
 
-Không tuyên bố “logout vô hiệu hóa mọi token ngay lập tức” nếu chưa có bằng chứng toàn bộ chuỗi thực thi đáp ứng điều đó.
+Conversely, a non-expired access token does not prove that refresh will succeed. The session, grant, client credential, or policy may no longer allow it.
 
-## 13. Lưu trữ và phân phối theo kiến trúc
+An expired ID token does not automatically dictate that every application session must end at that exact moment; applications have their own session policies. However, an expired ID token must not be used as fresh proof by bypassing verification requirements.
+
+### Idle and maximum lifespan
+
+Session configuration can have idle limits, maximum limits, and corresponding client scopes. Refreshing may affect certain activity states but should not be understood as infinitely extending all maximum limits.
+
+Observe actual configuration rather than treating a single refresh expiration field as the entire session model.
+
+## 10. Offline Access Is Not an Infinite Access Token
+
+When the system permits offline access per configuration and corresponding permissions, the grant/session lifecycle can differ from normal refresh.
+
+Points to keep clear:
+
+- It does not make the access token permanent.
+- The credential capable of requesting future tokens still needs protection and revocation.
+- Scopes, granted permissions, and corresponding offline limits must be checked.
+- Normal logout and offline access revocation must not be assumed to have the same effect.
+
+Do not request offline access for every application merely to reduce how often users log in. It is a decision about permission persistence duration and requires an explicit purpose and operational ownership.
+
+## 11. Freshness of Roles and Attributes
+
+An issued token is a snapshot of data at the time of issuance. Modifying roles, groups, or attributes does not automatically alter an old JWT's payload.
+
+Example:
+
+```text
+10:00: access token A1 issued with invoice.approve
+10:02: administrator revokes the source granting the approve role
+afterward: token A1 still contains the old claim in its payload
+```
+
+How long the API still accepts A1 depends on its expiration and the actual revocation/verification mechanism.
+
+A new token may reflect current permission state depending on issuance behavior and configuration, but this must be verified. Do not use a single successful refresh as proof that all authorization caches across the entire system are synchronized.
+
+If business conditions change rapidly—such as a canceled invoice or a user no longer owning a resource—the API may need to check current resource state instead of relying solely on claims inside the token.
+
+## 12. Logout, Credential Changes, and Revocation Are Different Actions
+
+| Action | Impact to evaluate separately |
+|---|---|
+| Deleting tokens on the frontend | Can copies elsewhere still be used? |
+| Ending the application session | Do Keycloak/IdP sessions and other tokens still exist? |
+| Logout at Keycloak | How do clients, app sessions, and old access tokens react? |
+| Revoking refresh token/grant | What is the validity of already issued access tokens? |
+| Rotating client secret | Clients requesting/refreshing with the old secret are affected; old tokens do not auto-change |
+| Removing roles or disabling account/client | Which new issuances and circulating proofs are impacted? |
+
+APIs performing local JWT verification may continue accepting non-expired old tokens unless an appropriate additional revocation mechanism is in place. Introspection or state checks can be part of the design, but effectiveness and caching for the specific revocation type must be verified.
+
+Do not claim "logout invalidates all tokens immediately" without evidence that the entire execution chain satisfies that property.
+
+## 13. Storage and Distribution by Architecture
 
 ### Backend/BFF
 
-Backend có thể giữ credential và token, còn browser dùng cookie phiên ứng dụng. Cần bảo vệ kho token, quyền truy cập, cookie và CSRF theo thiết kế.
+The backend can hold credentials and tokens, while the browser uses an application session cookie. The token store, access permissions, cookies, and CSRF protections must be secured per design.
 
-Không đưa refresh token ra browser nếu kiến trúc đã chọn giữ nó tại backend mà không có nhu cầu được phê duyệt.
+Do not expose refresh tokens to the browser if the architecture chose to keep them on the backend without an approved requirement.
 
 ### SPA
 
-Token có thể nằm trong môi trường JavaScript. Cần đánh giá XSS, nguồn script, độ bền lưu trữ và cơ chế refresh.
+Tokens may reside in the JavaScript environment. XSS risks, script sources, storage persistence, and refresh mechanisms must be evaluated.
 
-LocalStorage và sessionStorage không phải nơi chống mã JavaScript cùng ngữ cảnh. Lưu trong bộ nhớ giảm một số độ bền nhưng không chặn mã độc đang chạy trong trang.
+LocalStorage and sessionStorage are not defenses against JavaScript running in the same origin. Storing in memory reduces some persistence but does not stop malicious code executing on the page.
 
-Không đưa client secret vào bundle để bảo vệ refresh token. Public client cần mô hình bảo vệ phù hợp, không một bí mật tĩnh giả định.
+Do not embed a client secret into the bundle to protect refresh tokens. Public clients require an appropriate protection model, not an assumed static secret.
 
-### Native và workload máy
+### Native and machine workloads
 
-Dùng cơ chế lưu trữ credential phù hợp nền tảng và quyền tối thiểu. Workload máy–máy thường có vòng đời xin access token theo danh tính máy; không tự dùng refresh token của một người dùng để chạy tiến trình lâu dài nếu không có mô hình ủy quyền tương ứng.
+Use platform-appropriate credential storage mechanisms and least privilege. Machine-to-machine workloads typically have a lifecycle that requests access tokens under a machine identity; do not repurpose a user's refresh token to run long-lived processes without an appropriate delegation model.
 
-### Token không phải dữ liệu công khai
+### Tokens are not public data
 
-JWT được ký không đồng nghĩa được mã hóa. Payload có thể chứa thông tin cá nhân, group và quyền. Chỉ phát hành dữ liệu cần cho từng bên nhận và tránh chuyển token qua URL hoặc nơi không thuộc mục đích sử dụng.
+A signed JWT is not an encrypted JWT. The payload may contain personal data, groups, and permissions. Only issue the data needed for each recipient and avoid passing tokens in URLs or unintended locations.
 
-## 14. Xác minh đúng ở từng thành phần
+## 14. Proper Verification at Each Component
 
-Một cách phân công rõ ràng:
+A clear division of responsibilities:
 
 ```text
-Client OIDC:
-  kiểm tra transaction và ID token
-  quản lý token/phiên theo kiến trúc
-  gửi access token đúng API
-  gửi refresh token đúng token endpoint
+OIDC Client:
+  checks transaction and ID token
+  manages tokens/sessions per architecture
+  sends access token to the right API
+  sends refresh token to the right token endpoint
 
 API:
-  xác minh access token dành cho mình
-  kiểm tra quyền, tenant và điều kiện tài nguyên
+  verifies access tokens intended for it
+  checks permissions, tenant, and resource conditions
 
 Keycloak:
-  kiểm tra grant, client, phiên và policy khi phát hành/làm mới
+  checks grant, client, session, and policy during issuance/refresh
 ```
 
-Không để API nhận cả ba loại rồi tự thử xem loại nào giải mã được. Không để client gửi refresh token đến API như một cách chứng minh phiên vẫn còn hoạt động.
+Do not let an API accept all three token types and try decoding each to see which works. Do not let a client send a refresh token to an API as a way of proving the session is still active.
 
-Nếu thư viện cung cấp xác minh, cấu hình issuer, audience, thuật toán và nguồn khóa theo hồ sơ. Không coi việc dùng thư viện là đủ khi các kiểm tra quan trọng đã bị tắt.
+If a library provides verification, configure issuer, audience, algorithms, and key sources per profile. Do not treat merely using a library as sufficient if critical checks have been disabled.
 
-## 15. Chẩn đoán theo triệu chứng
+## 15. Symptom-Based Diagnosis
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Investigation direction |
 |---|---|
-| API từ chối dù frontend đã đăng nhập | Có gửi đúng access token, audience và quyền không? |
-| ID token có claim nhưng API không thấy | Mapper phát hành ở đâu; không đổi sang gửi ID token |
-| Refresh thất bại sau rotation secret | Consumer có dùng credential mới và đúng phương thức không? |
-| Refresh lỗi ngẫu nhiên ở nhiều tab/replica | Rotation/reuse policy và cập nhật trạng thái đồng thời |
-| Role đã bỏ nhưng API vẫn cho phép | Token cũ, nguồn cấp khác hoặc cache/phân quyền API |
-| Logout xong token vẫn gọi được API | Cơ chế xác minh/thu hồi và vòng đời token hiện hữu |
-| Access token hết hạn nhưng người dùng không nhập lại mật khẩu | Có thể refresh hoặc SSO còn hợp lệ; không tự là lỗi |
-| Token mới có `iat` mới | Không suy ra người dùng vừa thực hiện MFA |
-| Workload có `sub` nhưng không có ID token | Có thể là danh tính máy; kiểm tra grant thực tế |
+| API rejects even though frontend is logged in | Is the right access token, audience, and permission being sent? |
+| ID token has claim but API does not see it | Where is the mapper issuing claims; do not switch to sending the ID token |
+| Refresh fails after secret rotation | Is the consumer using the new credential and the right method? |
+| Random refresh failures across tabs/replicas | Rotation/reuse policy and concurrent state updates |
+| Role removed but API still allows access | Old token, another grant source, or API permission cache |
+| Token can still call API after logout | Verification/revocation mechanism and existing token lifecycle |
+| Access token expired but user does not re-enter password | Refresh or valid SSO may be active; not automatically a bug |
+| New token has a new `iat` | Do not infer the user just performed MFA |
+| Workload has `sub` but no ID token | Likely a machine identity; check the actual grant |
 
-Khi ghi log, dùng loại bước, issuer/client, kết quả và tham chiếu tương quan cần thiết. Không ghi access token, ID token, refresh token, authorization code, verifier hoặc credential client nguyên vẹn.
+When logging, record step type, issuer/client, outcome, and necessary correlation references. Never log raw access tokens, ID tokens, refresh tokens, authorization codes, verifiers, or client credentials.
 
-Nếu cần quan sát claim, dùng tài khoản thử nghiệm và dữ liệu đã lọc trong công cụ nội bộ phù hợp. Không gửi token production cho công cụ giải mã công khai.
+If claims need to be inspected, use test accounts and sanitized data inside an appropriate internal tool. Do not paste production tokens into public decoding websites.
 
-## 16. Ma trận kiểm chứng ba loại token
+## 16. Verification Matrix for the Three Token Types
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Expected verification outcome |
 |---|---|
-| Client nhận ID token đúng giao dịch | Xác minh OIDC thành công trước khi tạo phiên |
-| ID token sai issuer/audience/nonce khi phải kiểm tra | Không tạo phiên hợp lệ |
-| API nhận access token đúng audience và quyền | Cho phép trong phạm vi tài nguyên |
-| API nhận ID token | Không dùng thay bằng chứng truy cập đúng mục đích |
-| API nhận refresh token | Không coi là access token |
-| Refresh token dùng ở client không đúng | Bị từ chối theo ràng buộc và phương thức |
-| Public client chỉ gửi Client ID | Không coi Client ID là một bí mật bảo vệ token |
-| Refresh trả credential mới | Consumer cập nhật nhất quán, không bị response cũ ghi đè |
-| Rotation/reuse policy được bật | Hành vi dùng lại được hiểu và kiểm chứng |
-| Mất response refresh | Có phương án xử lý an toàn, không retry vô hạn |
-| Access token đã phát hành trước khi bỏ role | Hiệu lực được đánh giá riêng |
-| Phiên/grant không còn cho refresh | Không suy từ access token còn hạn rằng refresh phải thành công |
-| Token mới được phát hành | Không coi `iat` là thời điểm người dùng xác thực lại |
-| Client credentials | Không giả định có người dùng tương tác hoặc ID token đăng nhập |
-| Logout và thu hồi | Tác động từng lớp được chứng minh |
-| Log/telemetry | Không phát tán bất kỳ loại token nhạy cảm nào |
+| Client receives ID token matching transaction | OIDC verification succeeds before creating session |
+| ID token has wrong issuer/audience/nonce when required | Valid session is not created |
+| API receives access token with right audience and permissions | Allowed within resource scope |
+| API receives ID token | Not accepted as access proof for the wrong purpose |
+| API receives refresh token | Not treated as an access token |
+| Refresh token used by wrong client | Rejected per binding and authentication method |
+| Public client sends only Client ID | Client ID is not treated as a secret protecting the token |
+| Refresh returns new credential | Consumer updates consistently without stale-response overwrites |
+| Rotation/reuse policy enabled | Reuse behavior is understood and verified |
+| Lost refresh response | Safe recovery handling exists without infinite retries |
+| Access token issued before role removal | Validity is evaluated separately |
+| Session/grant no longer allows refresh | Do not infer from a non-expired access token that refresh must succeed |
+| New token issued | Do not treat `iat` as the user's re-authentication time |
+| Client credentials | Do not assume an interactive user or login ID token |
+| Logout and revocation | Impact on each layer is demonstrated |
+| Logs/telemetry | No sensitive token type is leaked |
 
-Ba loại token hỗ trợ ba nhiệm vụ khác nhau: xác nhận đăng nhập cho client, truy cập API và duy trì khả năng cấp token. Quản lý đúng chúng đòi hỏi biết ai nhận, ai xác minh, bằng chứng có hiệu lực bao lâu và điều gì xảy ra với token đã phát hành khi phiên hoặc quyền thay đổi.
+The three token types support three distinct duties: confirming login for the client, accessing APIs, and maintaining token-issuance capability. Managing them properly requires knowing who receives them, who verifies them, how long the proof remains valid, and what happens to issued tokens when sessions or permissions change.

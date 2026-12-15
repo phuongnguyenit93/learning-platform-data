@@ -1,168 +1,168 @@
 # Synthetic test data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **Synthetic test data** (dữ liệu kiểm thử tổng hợp/giả lập) là gì; phân biệt với **dữ liệu production được sao chép, masking, pseudonymization, anonymization, de-identification, sampling, mock/stub và dữ liệu demo**.
-- Xác định khi nào dùng dữ liệu **tự xây dựng từ quy tắc và kịch bản** và khi nào một bộ sinh dữ liệu **học từ dữ liệu thật** có nguy cơ tái tạo hoặc tiết lộ thông tin từ nguồn.
-- Thiết kế dataset giả đáp ứng **schema, miền giá trị, quan hệ khóa, ràng buộc nghiệp vụ, phân bố, lịch sử sự kiện, thời gian, trạng thái và đa tenant** mà không cần đưa dữ liệu cá nhân thật sang môi trường dev/test.
-- Phân loại và quản trị **nguồn tạo, seed, model generator, prompt, fixture, file, database, cache, log, CI artifact, backup và bên nhận** như một vòng đời dữ liệu có thể kiểm toán.
-- Thiết kế chiến lược **deterministic seeds, fixed clocks, idempotent resets, stable test IDs, isolated namespaces và reproducible fixtures**, đồng thời biết khi nào cần randomness và fuzzing không cố định.
-- Tạo ví dụ **Java/Spring Boot, JUnit, SQL, JSON, YAML, Mermaid và Testcontainers** minh họa factory/test builders, kiểm tra dữ liệu, tenant isolation và quyền truy cập bằng dữ liệu synthetic.
-- Kiểm thử **normal paths, boundary values, nulls, duplicates, out-of-order events, rare conditions, errors, recovery, retention, encryption và access control**; không chỉ tạo những records đẹp để chạy demo.
-- Đánh giá **fidelity, functional validity, statistical utility, bias, privacy leakage, membership/attribute inference và memorization**, nhất là khi dùng generative AI hoặc tabular synthesizer được fit trên dữ liệu production.
-- Nhận diện những tình huống dữ liệu **giả theo nghĩa kỹ thuật nhưng lại nhạy cảm về ngữ cảnh**: token thật bị copy, ID khớp tài khoản thực, email được gửi ra ngoài, test webhook trỏ tới vendor production hoặc output AI ghi lại tài liệu nội bộ.
-- Thiết kế chính sách **“synthetic-first” cho development/testing**, cơ chế ngoại lệ khi bắt buộc dùng production-derived data, quy trình test environment segmentation, data minimization, retention và cleanup.
-- Xây dựng threat model, case study, ma trận kiểm thử, bài thực hành và checklist để chứng minh **có đủ giá trị kiểm thử mà không sao chép dữ liệu không cần thiết**.
+- Explain what **Synthetic test data** is and distinguish it from **copied production data, masking, pseudonymization, anonymization, de-identification, sampling, mocks/stubs, and demo data**.
+- Identify when to use data **constructed from rules and scenarios** versus when a generator **trained on real data** risks memorizing or disclosing information from the source.
+- Design fake datasets that satisfy **schema, value domains, key relationships, business constraints, distributions, event histories, time, states, and multi-tenancy** without moving real personal data into dev/test environments.
+- Classify and govern **generation sources, seeds, generator models, prompts, fixtures, files, databases, caches, logs, CI artifacts, backups, and recipients** as an auditable data lifecycle.
+- Design strategies for **deterministic seeds, fixed clocks, idempotent resets, stable test IDs, isolated namespaces, and reproducible fixtures**, while knowing when non-deterministic randomness and fuzzing are needed.
+- Create **Java/Spring Boot, JUnit, SQL, JSON, YAML, Mermaid, and Testcontainers** examples illustrating factories/test builders, data validation, tenant isolation, and access control using synthetic data.
+- Test **normal paths, boundary values, nulls, duplicates, out-of-order events, rare conditions, errors, recovery, retention, encryption, and access control**, rather than generating only clean records for demos.
+- Evaluate **fidelity, functional validity, statistical utility, bias, privacy leakage, membership/attribute inference, and memorization**, especially when using generative AI or tabular synthesizers fitted on production data.
+- Recognize situations where data is **technically synthetic yet contextually sensitive**: copied real tokens, IDs matching real accounts, emails sent externally, test webhooks pointing to production vendors, or AI outputs reproducing internal documents.
+- Design a **“synthetic-first” policy for development/testing**, exception mechanisms when production-derived data is strictly required, test environment segmentation processes, data minimization, retention, and cleanup.
+- Build threat models, case studies, test matrices, hands-on exercises, and checklists to demonstrate **sufficient testing value without unnecessary data copying**.
 
-## 1. Synthetic test data là gì?
+## 1. What is Synthetic test data?
 
-**Synthetic test data** là dữ liệu được **tạo có chủ đích** để mô phỏng cấu trúc, quy tắc hoặc một số đặc tính cần kiểm thử của dữ liệu thực tế, thay vì trực tiếp dùng các bản ghi hoạt động từ production.
+**Synthetic test data** is data **purposefully generated** to simulate the structure, rules, or specific testable characteristics of real data, instead of directly using operational records from production.
 
-Ví dụ một hệ thống bán hàng có bảng `orders` với tenant, order ID, số tiền, trạng thái thanh toán và địa chỉ nhận. Bài test “không cho Tenant A truy cập đơn của Tenant B” không cần một người mua thật: có thể tạo **hai tenant giả, hai order giả và hai principal giả**, rồi kiểm thử quyền truy cập thực sự.
+For example, an order management system has an `orders` table with tenant, order ID, amount, payment status, and shipping address. A test asserting “prevent Tenant A from accessing Tenant B's orders” does not need a real buyer: you can create **two synthetic tenants, two synthetic orders, and two synthetic principals**, then test actual access control.
 
-Dữ liệu giả hữu ích vì:
+Synthetic data is useful because:
 
-1. **Giảm rủi ro lộ thông tin:** Không phải chuyển phone, email, địa chỉ, lịch sử giao dịch thật sang laptop, CI, SaaS hoặc staging chỉ để kiểm thử.
-2. **Chủ động tạo edge cases:** Có thể dựng đơn bị hủy, timestamp muộn, duplicate event, số tiền giới hạn, null hợp lệ, foreign-key failure và tenant bypass cases.
-3. **Tính lặp lại:** Một seed/dataset version và clock cố định giúp chạy lại lỗi.
-4. **Test độ tin cậy:** Có thể kiểm thử negative paths mà dữ liệu production hiếm khi có.
-5. **Giảm phụ thuộc môi trường:** Test không phải truy cập database thật để có dữ liệu “đủ giống”.
-6. **Hỗ trợ retention/minimization:** Vòng đời fixture/test DB có thể ngắn và được kiểm soát.
+1. **Reduces exposure risk:** Real phone numbers, emails, addresses, and transaction histories do not have to be moved to laptops, CI, SaaS, or staging just for testing.
+2. **Proactively creates edge cases:** You can construct cancelled orders, late timestamps, duplicate events, boundary amounts, valid nulls, foreign-key failures, and tenant bypass cases.
+3. **Repeatability:** A fixed seed/dataset version and fixed clock allow reproducing failures.
+4. **Reliability testing:** You can test negative paths that rarely occur in production data.
+5. **Reduces environment dependency:** Tests do not need access to real databases just to get “realistic enough” data.
+6. **Supports retention/minimization:** Fixture and test DB lifecycles can be short and controlled.
 
-Tuy nhiên, **synthetic** là mô tả **cách tạo dữ liệu**, không phải chứng chỉ “không có dữ liệu cá nhân” trong mọi tình huống. Một synthetic generator có thể vô tình chứa PII nếu seed từ dữ liệu thật, học lại rare records, tái dùng khóa/token production hoặc sinh identifiers khớp người thật.
+However, **synthetic** describes **how the data was created**, not a certification of “contains no personal data” in all situations. A synthetic generator can inadvertently contain PII if seeded from real data, memorize rare records, reuse production keys/tokens, or generate identifiers matching real people.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** và chương **Development và testing**, mục tiêu là thiết kế **vòng đời dữ liệu kiểm thử**: purpose đã duyệt, đầu vào tối thiểu, nhãn và nguồn gốc rõ, không tiếp cận raw production khi không cần, bảo vệ log/backup/CI, phân loại output và dọn dẹp bản sao.
+Within the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module and the **Development and testing** chapter, the goal is to design the **test data lifecycle**: approved purpose, minimal inputs, clear labels and provenance, avoiding raw production access when unnecessary, protecting logs/backups/CI, classifying outputs, and cleaning up copies.
 
-> **Nguyên tắc:** **Synthetic-first** có nghĩa ưu tiên tạo dữ liệu kiểm thử từ **quy tắc, schema và kịch bản đã được duyệt**, không lấy production rồi gọi là “giả” chỉ vì đã che tên. Chất lượng kiểm thử phải được chứng minh bằng **invariants, coverage và kết quả test**, còn an toàn quyền riêng tư phải được đánh giá độc lập.
+> **Principle:** **Synthetic-first** means prioritizing test data generation from **approved rules, schemas, and scenarios**, rather than taking production data and calling it “synthetic” merely because names were masked. Testing quality must be proven via **invariants, coverage, and test results**, while privacy safety must be evaluated independently.
 
-### 1.1. Ví dụ: dữ liệu giả theo purpose
+### 1.1. Example: purpose-driven synthetic data
 
-Test case: “Shipment giao đúng hạn của Tenant A xuất hiện trong KPI tuần, shipment của Tenant B không được trả về cho A”.
+Test case: “Tenant A's on-time delivered shipment appears in the weekly KPI; Tenant B's shipment must not be returned to A.”
 
-| Field | Giá trị synthetic | Ý nghĩa |
+| Field | Synthetic value | Meaning |
 |---|---|---|
-| `tenant_ref` | `TENANT-TEST-A` | Scope giả, không trùng tenant production |
-| `shipment_ref` | `SHIP-TEST-A-0001` | Business key cho dedup |
-| `order_ref` | `ORDER-TEST-A-0001` | Quan hệ order–shipment |
-| `delivery_status` | `DELIVERED` | Trạng thái hợp lệ |
-| `promised_at` | `2026-11-30T09:00:00Z` | Mốc so sánh |
-| `delivered_at` | `2026-11-30T08:30:00Z` | Giao đúng hạn |
-| `region_group` | `REGION-TEST-LARGE` | Nhóm khu vực giả |
-| `synthetic_marker` | `SYNTHETIC_ONLY_V1` | Nhận diện test-only data |
+| `tenant_ref` | `TENANT-TEST-A` | Fake scope, does not collide with production tenants |
+| `shipment_ref` | `SHIP-TEST-A-0001` | Business key for deduplication |
+| `order_ref` | `ORDER-TEST-A-0001` | Order–shipment relationship |
+| `delivery_status` | `DELIVERED` | Valid state |
+| `promised_at` | `2026-11-30T09:00:00Z` | Comparison baseline |
+| `delivered_at` | `2026-11-30T08:30:00Z` | Delivered on time |
+| `region_group` | `REGION-TEST-LARGE` | Synthetic region group |
+| `synthetic_marker` | `SYNTHETIC_ONLY_V1` | Identifies test-only data |
 
-Không cần số điện thoại, tên người nhận, địa chỉ nhà hoặc số thẻ. Ngay cả các trường synthetic cũng nên được lưu trong **test-only namespace**, để không bị ứng dụng nhầm là production transaction.
+Phone numbers, recipient names, home addresses, or card numbers are not needed. Even synthetic fields should be stored in a **test-only namespace** so the application cannot mistake them for production transactions.
 
-### 1.2. Đừng chỉ hỏi dữ liệu có “trông thật” không
+### 1.2. Do not ask only whether data “looks real”
 
-Một dataset đẹp mắt nhưng không có duplicate, missing values, stale records hay permission errors sẽ tạo **false confidence**. Mục tiêu chính là đáp ứng **những đặc tính mà hệ thống phải xử lý** và các rủi ro cần test, không phải tái tạo mọi chi tiết đời sống của khách.
+A neat-looking dataset without duplicates, missing values, stale records, or permission errors creates **false confidence**. The primary goal is satisfying **the characteristics the system must handle** and the risks that need testing, not recreating every detail of a customer's life.
 
-### 1.3. Synthetic data không thay toàn bộ thử nghiệm production
+### 1.3. Synthetic data does not replace all production testing
 
-Có những hành vi phụ thuộc hạ tầng thật: connection pools, throughput, storage encryption, provider endpoints, actual IAM, latency hoặc load. Synthetic data có thể dùng để kiểm thử chúng **trong môi trường thật/sandbox phù hợp**, nhưng không thay nhu cầu kiểm tra configuration và runtime behavior ở phạm vi được phép.
+Some behaviors depend on real infrastructure: connection pools, throughput, storage encryption, provider endpoints, actual IAM, latency, or load. Synthetic data can be used to test them **in an appropriate real/sandbox environment**, but it does not replace verifying configuration and runtime behavior within permitted scope.
 
-### 1.4. Dữ liệu được tạo bởi AI không tự là an toàn
+### 1.4. AI-generated data is not automatically safe
 
-Một LLM có thể sinh các bản ghi trông giả nhưng lại lặp thông tin có trong prompt/training hoặc chứa định danh thực một cách tình cờ. Phải kiểm soát **prompt đầu vào, output validation, markers, recipients và leakage tests**; không lấy việc “AI tạo ra” làm bằng chứng dữ liệu không có yếu tố nhận diện.
+An LLM can generate records that look synthetic yet repeat information from prompts/training or accidentally contain real identifiers. You must control **input prompts, output validation, markers, recipients, and leakage tests**; never treat “generated by AI” as proof that data contains no identifying elements.
 
-## 2. Phân biệt synthetic, masked, anonymized và production-derived
+## 2. Distinguishing synthetic, masked, anonymized, and production-derived data
 
-| Loại dữ liệu | Tạo thế nào? | Mức độ liên hệ với nguồn thật | Rủi ro đặc trưng |
+| Data type | How is it created? | Connection to real source | Characteristic risks |
 |---|---|---|---|
-| **Handcrafted synthetic** | Người viết/test builder tạo giả theo rule | Không cần source records thật | Dễ thiếu edge cases, dữ liệu quá đơn giản |
-| **Rule-based synthetic** | Generator sinh theo schema/rules | Có thể chỉ dựa đặc tả nghiệp vụ | Rule sai, không phản ánh phân bố |
-| **Model-generated synthetic** | Model học phân bố từ tập huấn luyện | Có thể phụ thuộc mạnh vào training data | Memorization, membership/attribute leakage |
-| **Production sample** | Lấy một phần records thật | Liên hệ trực tiếp | Vẫn là production data, dù mẫu nhỏ |
-| **Masked production copy** | Thay một số fields của records thật | Relationships và nhiều giá trị còn thật | Re-identification/auxiliary joins |
-| **Pseudonymized production** | Dùng token thay identifiers | Có thể liên kết lại qua key/map | Bảng ánh xạ, stable IDs, linkability |
-| **Anonymized dataset** | Áp kỹ thuật nhằm loại khả năng nhận diện theo context | Cần đánh giá ngữ cảnh và rủi ro | Tái nhận diện nếu phương pháp/assumptions sai |
-| **Mock response** | Giá trị tĩnh trả bởi mock/stub | Có thể synthetic hoặc copy từ prod | Mocks che lỗi integration, payload có thể thật |
-| **Fixture** | Bộ dữ liệu chuẩn bị sẵn cho test | Có thể synthetic hoặc production-derived | Tên “fixture” không nói lên provenance |
-| **Seed data** | Dữ liệu khởi tạo DB/test env | Có thể synthetic hoặc thật | Một seed file có thể rò theo CI/repo |
-| **Aggregated data** | Tính thống kê từ nhiều records | Có thể phát sinh từ dữ liệu thật | Small cells/differencing, không tự anonymous |
+| **Handcrafted synthetic** | Author/test builder creates fake data by rule | No real source records needed | Easily misses edge cases; overly simplified data |
+| **Rule-based synthetic** | Generator produces data from schema/rules | Can rely solely on business specs | Wrong rules; fails to reflect real distributions |
+| **Model-generated synthetic** | Model learns distribution from training set | Can depend heavily on training data | Memorization, membership/attribute leakage |
+| **Production sample** | Extracts a subset of real records | Direct connection | Still production data, even if a small sample |
+| **Masked production copy** | Replaces some fields of real records | Relationships and many values remain real | Re-identification/auxiliary joins |
+| **Pseudonymized production** | Replaces identifiers with tokens | Re-linkable via key/map | Mapping table, stable IDs, linkability |
+| **Anonymized dataset** | Applies techniques to remove identifiability per context | Requires context and risk assessment | Re-identification if method/assumptions are flawed |
+| **Mock response** | Static values returned by mock/stub | Can be synthetic or copied from prod | Mocks hide integration bugs; payloads might be real |
+| **Fixture** | Pre-prepared dataset for tests | Can be synthetic or production-derived | The name “fixture” does not indicate provenance |
+| **Seed data** | Data initializing a DB/test env | Can be synthetic or real | A seed file can leak via CI/repo |
+| **Aggregated data** | Statistics computed across many records | Can originate from real data | Small cells/differencing; not automatically anonymous |
 
-### 2.1. “Faker” chỉ là công cụ, không phải chứng nhận
+### 2.1. “Faker” is only a tool, not a certification
 
-Các thư viện faker tạo tên/địa chỉ/email theo pattern có thể giúp phát sinh test values, nhưng:
+Faker libraries that generate patterned names/addresses/emails help produce test values, but:
 
-- Một tên trùng tên người thật là có thể xảy ra.
-- Một email tại domain vận hành thật có thể gửi trúng mailbox.
-- Một số điện thoại hợp format có thể đang được cấp cho người thật.
-- Faker không tự bảo vệ khi source input đã chứa production PII.
-- Faker không bảo đảm correctness của domain constraints hoặc tenant permissions.
+- A generated name can collide with a real person's name.
+- An email at a live operational domain can route to a real mailbox.
+- A format-valid phone number can currently be assigned to a real subscriber.
+- Faker does not automatically protect you if source input already contains production PII.
+- Faker does not guarantee correctness of domain constraints or tenant permissions.
 
-Ưu tiên **reserved test namespaces**, email domain dành cho tài liệu/kiểm thử như `example.test`, các channel sandbox, external dispatch disabled và explicit markers thay vì trông chờ dữ liệu “rất khó trùng”.
+Prefer **reserved test namespaces**, email domains reserved for documentation/testing like `example.test`, sandbox channels, disabled external dispatch, and explicit markers instead of relying on data being “unlikely to collide.”
 
-### 2.2. Masking production không biến toàn bộ dataset thành synthetic
+### 2.2. Masking production does not turn the whole dataset into synthetic data
 
-Một bảng giữ nguyên amount, time, address area, order history, source IDs, chỉ thay `name` thành “Test User” vẫn là **production-derived**. Kết hợp các trường còn lại có thể tái nhận diện, và raw source có thể đã được copy vào pipeline. Nếu buộc dùng dạng này, phải có **approved exception, minimization, masking review, access/retention/deletion** chứ không dán nhãn `SYNTHETIC_PUBLIC`.
+A table that keeps original amounts, times, address areas, order histories, and source IDs while only replacing `name` with “Test User” is still **production-derived**. Combining the remaining fields can re-identify individuals, and the raw source may already have been copied into the pipeline. If forced to use this form, it requires **an approved exception, minimization, masking review, and access/retention/deletion controls** rather than labeling it `SYNTHETIC_PUBLIC`.
 
-### 2.3. Anonymization là kết luận theo threat model, không theo tên file
+### 2.3. Anonymization is a conclusion based on a threat model, not a filename
 
-Đặt tên `customers_anonymized.csv` không chứng minh dataset thực sự không nhận diện được. Cần kiểm tra direct/quasi identifiers, uniqueness, auxiliary information, temporal linkage, small groups và technical/legal context. Trong nhiều trường hợp **không cần dùng nguồn thật** nên chọn generation từ schema trước.
+Naming a file `customers_anonymized.csv` does not prove the dataset is genuinely non-identifiable. You must examine direct/quasi-identifiers, uniqueness, auxiliary information, temporal linkage, small groups, and technical/legal context. In many cases **real sources are unnecessary**, so choose schema-based generation first.
 
-### 2.4. Pseudonymization vẫn có mapping
+### 2.4. Pseudonymization still relies on mapping
 
-Nếu tất cả `customer_id` được thay bằng stable hash, người cùng customer vẫn có thể được nối qua datasets. Nếu salt/key bị lộ hoặc giá trị đầu vào có thể đoán, rủi ro tăng. Hãy đánh giá **token vault/mapping, key custody và retention** nếu thực sự cần dạng này.
+If all `customer_id` values are replaced with a stable hash, records for the same customer can still be linked across datasets. If the salt/key leaks or input values are guessable, risk increases. Evaluate **token vaults/mappings, key custody, and retention** if this form is genuinely required.
 
-### 2.5. “Synthetic statistics” và “synthetic records” là hai bài toán
+### 2.5. “Synthetic statistics” and “synthetic records” are two different problems
 
-Báo cáo chỉ cần histogram/weekly count có thể dùng **aggregate synthetic**; integration test cần transactions có foreign keys; ML experiment có thể cần feature distributions. Không chọn mô hình sinh record phức tạp để giải quyết test chỉ cần 3 fixtures.
+Reports needing only histograms/weekly counts can use **aggregate synthetic** data; integration tests need transactions with foreign keys; ML experiments may need feature distributions. Do not pick a complex record-synthesis model to solve a test that only needs 3 fixtures.
 
-## 3. Bắt đầu bằng mục đích kiểm thử và data minimization
+## 3. Starting with testing purpose and data minimization
 
-Trước khi tạo dataset hãy xác định:
+Before creating a dataset, determine:
 
-1. **Test purpose:** Unit, integration, API contract, security negative, migration, performance, AI, visual demo hay DR?
-2. **System behavior:** Kiểm tra điều kiện/quan hệ/trạng thái gì?
-3. **Minimum shape:** Cần bao nhiêu loại entity/fields/relationships?
-4. **Population:** Cần một record, một cặp tenant, phân bố 1 triệu records hay tập edge-case nhỏ?
-5. **Identity and uniqueness:** ID riêng test, không trùng/khớp production?
-6. **Target:** Local/CI/staging/cloud vendor/AI endpoint nào nhận dữ liệu?
-7. **State lifecycle:** Reset, seeding, TTL, cleanup, test failure, backups?
-8. **Evidence:** Sẽ chứng minh correctness/coverage và privacy bằng cách nào?
+1. **Test purpose:** Unit, integration, API contract, security negative, migration, performance, AI, visual demo, or DR?
+2. **System behavior:** Which conditions, relationships, or states are being verified?
+3. **Minimum shape:** How many entity types, fields, and relationships are needed?
+4. **Population:** Do you need one record, one tenant pair, a distribution of 1 million records, or a small edge-case set?
+5. **Identity and uniqueness:** Are IDs test-specific and non-colliding/non-matching with production?
+6. **Target:** Which local/CI/staging/cloud vendor/AI endpoint receives the data?
+7. **State lifecycle:** Reset, seeding, TTL, cleanup, test failure handling, backups?
+8. **Evidence:** How will correctness/coverage and privacy be proven?
 
 ### 3.1. Data necessity matrix
 
-Use case: test KPI giao hàng theo tuần và row-level security đa tenant.
+Use case: testing weekly delivery KPIs and multi-tenant row-level security.
 
-| Field nguồn có thể có | Cần cho test? | Cách dùng |
+| Potential source field | Needed for test? | How to use |
 |---|---|---|
-| `tenant_ref` | Có | Dùng `TENANT-TEST-A/B`, không reuse production |
-| `order_ref` | Có | Opaque fake order IDs |
-| `shipment_ref` | Có | Dùng để dedup và referential integrity |
-| `promised_at` | Có | Fixed clock/time-zone test |
-| `delivered_at` | Có | Before/after/boundary cases |
-| `delivery_status` | Có | State transitions |
-| `region_group` | Có cho KPI | Fictional approved grouping |
-| `customer_name` | Không | Không sinh/copy nếu test không cần |
-| `contact_phone` | Không | Không sinh/copy |
-| `full_address` | Không | Không sinh/copy |
-| `payment_card` | Không | Không sinh/copy |
-| `driver_note` | Không | Không đưa free-text |
-| `event_version` | Có | Test duplicate/replay/out-of-order |
-| `synthetic_marker` | Có | Detect accidental routing; **không** dựa duy nhất vào marker cho policy |
+| `tenant_ref` | Yes | Use `TENANT-TEST-A/B`, do not reuse production |
+| `order_ref` | Yes | Opaque fake order IDs |
+| `shipment_ref` | Yes | Used for dedup and referential integrity |
+| `promised_at` | Yes | Fixed clock/time-zone test |
+| `delivered_at` | Yes | Before/after/boundary cases |
+| `delivery_status` | Yes | State transitions |
+| `region_group` | Yes for KPI | Fictional approved grouping |
+| `customer_name` | No | Do not generate/copy if test does not need it |
+| `contact_phone` | No | Do not generate/copy |
+| `full_address` | No | Do not generate/copy |
+| `payment_card` | No | Do not generate/copy |
+| `driver_note` | No | Do not include free-text |
+| `event_version` | Yes | Test duplicate/replay/out-of-order |
+| `synthetic_marker` | Yes | Detect accidental routing; do **not** rely solely on markers for policy |
 
-Mục tiêu là **tối giản cả dữ liệu giả**, vì fixture lớn nhiều trường làm schema drift, tăng chi phí test và khiến team quen với việc đưa toàn bộ raw entity vào mọi môi trường.
+The goal is **minimizing even synthetic data**, because oversized fixtures with many fields cause schema drift, increase test cost, and normalize dumping full raw entities into every environment.
 
-### 3.2. Đường kiểm thử chức năng khác đường kiểm thử bảo mật
+### 3.2. Functional test paths differ from security test paths
 
-Để test tính phí giao hàng, có thể cần amount/currency/discount rules; để test tenant isolation, chỉ cần 2 tenants và một số object refs; để test retention có thể cần file timestamps và hold flags. **Không cần một siêu dataset full CRM** cho mọi test.
+To test shipping fee calculation, you may need amount/currency/discount rules; to test tenant isolation, you only need 2 tenants and a few object refs; to test retention, you may need file timestamps and hold flags. **You do not need a mega full-CRM dataset** for every test.
 
-### 3.3. Khi dùng dữ liệu rộng hơn, phải có lý do
+### 3.3. Using broader data requires justification
 
-Performance test 1 triệu rows có thể hợp lý nếu cần chứng minh query/index/memory behavior, nhưng vẫn không cần email/phone thật. Tạo high-volume data **từ rule-based generator**, chỉ tăng cardinality/columns cần cho workload; tránh gửi bản copy production ra staging.
+A 1-million-row performance test can be justified if needed to prove query/index/memory behavior, yet it still does not require real emails or phone numbers. Generate high-volume data **from a rule-based generator**, scaling only the cardinality/columns needed for the workload; avoid pushing production copies to staging.
 
-### 3.4. Không dùng tên thật của khách làm ví dụ tùy tiện
+### 3.4. Do not use real customer names as arbitrary examples
 
-Tên người công khai hoặc tên “có vẻ giả” có thể gây nhầm rằng record thật. Khi cần field name, dùng `TEST_USER_A` hoặc các giá trị rõ là test, trừ khi đang kiểm thử Unicode/internationalization bằng một bộ tên synthetic đã được review.
+Public figures' names or “fake-looking” names can cause confusion about whether a record is real. When a name field is needed, use `TEST_USER_A` or clearly test-marked values, unless testing Unicode/internationalization with a reviewed synthetic name set.
 
-### 3.5. Không tạo số điện thoại có thể gửi SMS thật
+### 3.5. Do not generate phone numbers capable of receiving real SMS
 
-Một phone string trông hợp lệ có thể vô tình là thuê bao thật. Với test validation format, dùng môi trường **mock/sandbox**, số đặc biệt được provider dành cho test nếu có bằng chứng, hoặc values không được dùng ở outbound connector. Không khẳng định mọi đầu số giả là reserved trong mọi quốc gia.
+A valid-looking phone string can accidentally belong to a real subscriber. For format validation tests, use a **mock/sandbox** environment, special numbers designated by the provider for testing with documented proof, or values blocked at the outbound connector. Never assume any arbitrary fake prefix is reserved in every country.
 
-## 4. Mô hình vòng đời Synthetic test data
+## 4. Synthetic test data lifecycle model
 
 ```mermaid
 flowchart TD
@@ -180,24 +180,24 @@ flowchart TD
     L -.-> I
 ```
 
-### 4.1. Phân biệt nguồn quy tắc và nguồn bản ghi
+### 4.1. Distinguish rule sources from record sources
 
-Một generator có thể dùng **schema và business rules** được viết thủ công: “giá trị total phải ≥ 0”, “order có tenant”, “shipment phải thuộc order”. Đây khác với dùng **bản ghi khách hàng thật** để làm seed. Data provenance phải chỉ ra generator đã nhận những inputs nào, không chỉ tên output.
+A generator can use manually authored **schemas and business rules**: “total must be ≥ 0”, “order belongs to a tenant”, “shipment must belong to an order”. This differs from using **real customer records** as seeds. Data provenance must indicate which inputs the generator received, not merely the output name.
 
-### 4.2. Synthetic assets cũng cần identity và owner
+### 4.2. Synthetic assets also need identity and an owner
 
-Một fixture JSON trong Git repo, seed SQL trong CI, test DB snapshot và synthetic object file là các **assets**. Có thể có nhãn `TEST_ONLY_SYNTHETIC_VERIFIED` theo chính sách nội bộ, nhưng labels phải dựa provenance/validation. Trong cùng thư mục fixture không để lẫn production-derived data rồi đặt nhãn cho cả folder.
+A JSON fixture in a Git repo, seed SQL in CI, test DB snapshot, and synthetic object file are **assets**. They can carry a `TEST_ONLY_SYNTHETIC_VERIFIED` label per internal policy, provided labels are backed by provenance/validation. Never mix production-derived data into the same fixture directory and label the entire folder synthetic.
 
-### 4.3. CI artifacts là bản sao
+### 4.3. CI artifacts are copies
 
-Lỗi test có thể in object dump, full API response, HTML report, screenshot hoặc database snapshot. Khi dữ liệu thật lọt vào test, logs có thể tạo thêm copies rất khó thu hồi. Do đó **test pipelines phải được thiết kế an toàn ngay cả khi input phân loại sai**: redact logs, limit artifact capture, secrets scanning và retention.
+Test failures can print object dumps, full API responses, HTML reports, screenshots, or database snapshots. When real data slips into tests, logs can spawn secondary copies that are very hard to recall. Therefore **test pipelines must be designed safely even if inputs are misclassified**: redact logs, limit artifact capture, scan for secrets, and enforce retention.
 
-### 4.4. Cleanup không chỉ xóa hàng ở test DB
+### 4.4. Cleanup goes beyond deleting rows in the test DB
 
-Ngoài DB còn có:
+Besides the DB, copies can exist in:
 - Docker volumes/container layers.
 - Object storage buckets.
-- Broker topics/DLQ.
+- Broker topics/DLQs.
 - Search indexes/feature stores.
 - CI caches and build artifacts.
 - Screenshots/snapshot tests.
@@ -206,27 +206,27 @@ Ngoài DB còn có:
 - Logs/traces/metrics and backups.
 - Local developer downloads/notebooks.
 
-Không ghi “test data đã xóa” khi chỉ truncate một bảng.
+Do not record “test data deleted” after merely truncating a single table.
 
-## 5. Phân loại dữ liệu kiểm thử và tính đáng tin của provenance
+## 5. Test data classification and provenance trustworthiness
 
-### 5.1. Các trạng thái gợi ý
+### 5.1. Suggested statuses
 
-| Trạng thái | Có thể dùng để làm gì? | Lưu ý |
+| Status | Intended use | Notes |
 |---|---|---|
-| `SYNTHETIC_RULE_BASED_VERIFIED` | Fixtures từ rules độc lập, trong scope kiểm thử | Vẫn có thể chứa token thật do lỗi pipeline |
-| `SYNTHETIC_HANDCRAFTED_VERIFIED` | Unit/contract/security tests | Cần check không copy từ prod |
-| `SYNTHETIC_MODEL_GENERATED_REVIEWED` | Phân bố/ML tests | Cần privacy leakage assessment |
-| `PRODUCTION_DERIVED_RESTRICTED` | Test ngoại lệ được duyệt | Không hạ nhãn chỉ vì masking |
-| `MASKED_PRODUCTION_PENDING_REVIEW` | Không phát hành/nhân rộng cho tới khi review | Quasi identifiers vẫn có |
-| `UNKNOWN_PROVENANCE` | Quarantine/review | Không coi anonymous |
-| `TEST_FIXTURE_WITH_LIVE_CREDENTIAL` | Security incident/secrets response | Không cho commit/share |
-| `EXTERNAL_SYNTHETIC_DATASET` | Dataset vendor/open source | Kiểm tra license, content, provenance |
-| `DEPRECATED_FIXTURE` | Không tạo test mới từ đó | Xem existing copies/cleanup |
+| `SYNTHETIC_RULE_BASED_VERIFIED` | Fixtures from independent rules, within test scope | Can still contain real tokens due to pipeline error |
+| `SYNTHETIC_HANDCRAFTED_VERIFIED` | Unit/contract/security tests | Must verify not copied from prod |
+| `SYNTHETIC_MODEL_GENERATED_REVIEWED` | Distribution/ML tests | Requires privacy leakage assessment |
+| `PRODUCTION_DERIVED_RESTRICTED` | Approved exception tests | Do not downgrade label merely due to masking |
+| `MASKED_PRODUCTION_PENDING_REVIEW` | Do not release/replicate until reviewed | Quasi-identifiers still exist |
+| `UNKNOWN_PROVENANCE` | Quarantine/review | Do not treat as anonymous |
+| `TEST_FIXTURE_WITH_LIVE_CREDENTIAL` | Security incident/secrets response | Block from commit/sharing |
+| `EXTERNAL_SYNTHETIC_DATASET` | Vendor/open-source dataset | Check license, content, provenance |
+| `DEPRECATED_FIXTURE` | Do not create new tests from it | Review existing copies/cleanup |
 
-Đây là **taxonomy minh họa**, không phải chuẩn nhãn bắt buộc. Quan trọng là **không fail-open** khi nguồn gốc chưa xác định.
+This is an **illustrative taxonomy**, not a mandatory labeling standard. The key requirement is **not failing open** when provenance is undetermined.
 
-### 5.2. Ví dụ manifest
+### 5.2. Example manifest
 
 ```yaml
 fixture_ref: DELIVERY_KPI_SYNTHETIC_V3
@@ -259,28 +259,28 @@ retention_policy_ref: ephemeral_test_fixture
 status: illustrative_only
 ```
 
-**Lưu ý:** Các giá trị `PASS` là ví dụ về định dạng manifest, **không chứng minh đã chạy test**. Với dữ liệu rule-based không dùng training production, không cần áp bài toán memorization training như model-fitted data, nhưng vẫn phải scan **credentials, endpoints, accidental real identifiers**.
+**Note:** `PASS` values are manifest format examples, **not proof that tests have executed**. For rule-based data using no production training, you do not need memorization testing like model-fitted data, but you must still scan for **credentials, endpoints, and accidental real identifiers**.
 
-### 5.3. Generator từ nguồn thật là một data processing activity
+### 5.3. Generators trained on real sources are a data processing activity
 
-Nếu dùng production dataset để fit GAN/VAE/LLM/tabular synthesizer, ngay việc **đưa source vào training** có thể là xử lý/chia sẻ dữ liệu cần purpose, access, retention và legal review. Synthetic output có thể chứa information leakage. Không thể “hợp thức hóa” việc copy raw production tới SaaS chỉ vì model được yêu cầu tạo synthetic output.
+If a production dataset is used to fit a GAN/VAE/LLM/tabular synthesizer, the very act of **feeding the source into training** may constitute data processing/sharing requiring purpose, access, retention, and legal review. Synthetic output can contain information leakage. You cannot “legitimize” copying raw production to SaaS just because the model is asked to produce synthetic output.
 
-### 5.4. Classify theo nội dung, không theo tên công cụ
+### 5.4. Classify by content, not by tool name
 
-Một repository có folder `synthetic` nhưng chứa production SQL dump vẫn phải được xử lý như production-derived sensitive data. Ngược lại một JSON fixture với markers test có thể được dùng rộng hơn **sau khi** validation và policy approval phù hợp.
+A repository with a `synthetic` folder containing a production SQL dump must still be handled as production-derived sensitive data. Conversely, a JSON fixture with test markers can be used more broadly **after** appropriate validation and policy approval.
 
-### 5.5. Quản lý source, generator model và output riêng
+### 5.5. Manage source, generator model, and output separately
 
-Ba assets có vòng đời khác:
-- **Training/source dataset:** Có thể chứa PII và hạn chế rất nghiêm.
-- **Generator/model artifact:** Có thể ghi nhớ và tạo lại thông tin training; không mặc định public.
-- **Synthetic output:** Cần privacy/utility validation theo cách tạo, audience và use case.
+These three assets have distinct lifecycles:
+- **Training/source dataset:** May contain PII and carries strict restrictions.
+- **Generator/model artifact:** Can memorize and regenerate training information; not public by default.
+- **Synthetic output:** Requires privacy/utility validation based on generation method, audience, and use case.
 
-Không xóa source và tuyên bố generator chắc chắn không còn thông tin về source.
+Do not delete the source and claim the generator definitely retains no information about it.
 
-## 6. Threat model cho Synthetic test data
+## 6. Threat model for Synthetic test data
 
-### 6.1. Các trust boundaries
+### 6.1. Trust boundaries
 
 ```mermaid
 flowchart LR
@@ -302,73 +302,73 @@ flowchart LR
   M -.-> L
 ```
 
-### 6.2. Các rủi ro thường xuất hiện
+### 6.2. Common risks
 
-- Seed file được copy từ customer table, chỉ đổi vài tên.
-- Faker sinh email đúng domain công ty thật hoặc số điện thoại có người nhận.
-- Test request gửi email/SMS/push ra provider production.
-- Fixture tái dùng production API key, OAuth token hoặc signed URL.
-- Multi-tenant identifiers bị trùng với production.
-- Test tool tạo order thật hoặc charge thật qua external API.
-- LLM generation prompt có raw source data.
-- Generator được fit trên production và memorize rare rows.
-- Synthetic output có small population và uniqueness làm re-identification.
-- Cloud sandbox có quyền đọc production buckets hoặc KMS.
-- Seed script chạy nhầm môi trường production.
-- DB migrations/cleanup truncate nhầm shared resource.
-- Test failure in nguyên DTO chứa secrets.
-- Developer copy fixture/source dump lên repo, chat, ticket hoặc notebook.
-- CI artifacts/backup giữ data sau hết purpose.
-- Dataset quá “sạch”, bỏ qua error paths và tạo false confidence.
+- Seed file copied from customer table with only a few names changed.
+- Faker generates emails at a real company domain or phone numbers belonging to real recipients.
+- Test requests send email/SMS/push notifications through production providers.
+- Fixture reuses a production API key, OAuth token, or signed URL.
+- Multi-tenant identifiers collide with production.
+- Test tool creates real orders or real charges through an external API.
+- LLM generation prompt includes raw source data.
+- Generator fitted on production memorizes rare rows.
+- Synthetic output has a small population and uniqueness enabling re-identification.
+- Cloud sandbox has permissions to read production buckets or KMS.
+- Seed script runs against the production environment by mistake.
+- DB migrations/cleanup accidentally truncate a shared resource.
+- Test failure prints full DTO containing secrets.
+- Developer copies fixture/source dump into repo, chat, ticket, or notebook.
+- CI artifacts/backups retain data beyond its intended purpose.
+- Dataset is overly “clean,” skipping error paths and creating false confidence.
 
-### 6.3. Threats do hệ thống chứ không chỉ do kẻ xấu
+### 6.3. System-driven threats, not just malicious actors
 
-Một test có thể vô tình gửi invoice giả vào mailbox thực; provider có thể xử lý/thu phí; notification có thể đến khách, gây nhầm lẫn. Không nhất thiết là tấn công nhưng vẫn là **data processing and operational incident**. Thiết kế cần prevent outbound real-world actions bằng isolation, sandbox credentials, fake transport và destination allowlists.
+A test can accidentally send fake invoices to real mailboxes; a provider can process/bill charges; notifications can reach customers, causing confusion. Even without an attacker, this is a **data processing and operational incident**. Design must prevent real-world outbound actions via isolation, sandbox credentials, fake transports, and destination allowlists.
 
-### 6.4. Attacker/actor trong mô hình
+### 6.4. Actors in the model
 
-| Actor | Khả năng | Rủi ro |
+| Actor | Capability | Risk |
 |---|---|---|
-| Dev/test engineer | Seed, xem fixtures, chạy scripts | Copy nhầm source/commit files |
-| CI runner | Access secrets, execute tests, artifacts | Leak credentials/logs |
-| QA SaaS vendor | Receive test payload/data | Unauthorized onward processing |
-| ML generator operator | Fit data/model, export outputs | Memorization/purpose drift |
-| App/test service identity | Call DB/notifications | Production action do config sai |
-| Compromised dependency | Observe payload/build env | Exfil/outbound requests |
-| Workspace collaborator | Clone repo/view logs | Unintended data sharing |
-| Incident responder | Download evidence | New copies in ticket/local folder |
-| Synthetic consumer | BI/AI/client | Infer from rare training records |
+| Dev/test engineer | Seeds, inspects fixtures, runs scripts | Accidentally copies source/commits files |
+| CI runner | Accesses secrets, executes tests, writes artifacts | Leaks credentials/logs |
+| QA SaaS vendor | Receives test payloads/data | Unauthorized onward processing |
+| ML generator operator | Fits data/model, exports outputs | Memorization/purpose drift |
+| App/test service identity | Calls DB/notifications | Production action due to misconfiguration |
+| Compromised dependency | Observes payloads/build env | Exfiltration/outbound requests |
+| Workspace collaborator | Clones repo/views logs | Unintended data sharing |
+| Incident responder | Downloads evidence | Creates new copies in tickets/local folders |
+| Synthetic consumer | BI/AI/client | Infers from rare training records |
 
-### 6.5. Threat model có mục tiêu đo được
+### 6.5. Threat model with measurable objectives
 
-Không chỉ ghi “dùng fake data”. Cần các bằng chứng:
-- Fixture provenance không lấy production records.
+Do not simply write “uses fake data.” Require concrete evidence:
+- Fixture provenance uses no production records.
 - No real credentials/hostnames/recipients.
-- Test workloads không có production IAM/network access ngoài quyền được duyệt.
-- Output schema/relationships/edge cases đạt.
-- Logs/CI artifacts không chứa synthetic secret markers hoặc raw source.
-- Generator from real data (nếu có) đã qua leakage evaluation.
-- Cleanup, TTL và copy inventory được xác nhận theo scope.
+- Test workloads lack production IAM/network access beyond approved permissions.
+- Output schema/relationships/edge cases pass.
+- Logs/CI artifacts contain no synthetic secret markers or raw source data.
+- Generators trained on real data (if any) have passed leakage evaluation.
+- Cleanup, TTL, and copy inventory are verified within scope.
 
-## 7. Tạo dataset từ schema, invariants và state machines
+## 7. Generating datasets from schemas, invariants, and state machines
 
-### 7.1. Schema đúng là điều kiện cần
+### 7.1. Valid schema is a necessary condition
 
-Test data phải phù hợp:
-- Kiểu dữ liệu: numeric, text, UUID, timestamp, enums.
+Test data must conform to:
+- Data types: numeric, text, UUID, timestamp, enums.
 - Required/nullable/unique constraints.
 - Min/max lengths, currency precision.
-- Foreign keys và index/selectivity effects.
+- Foreign keys and index/selectivity effects.
 - Allowed state transitions.
-- Time invariants và timezone.
+- Time invariants and timezone.
 - Tenant/owner scope.
-- Classification tags và lifecycle state.
+- Classification tags and lifecycle state.
 
-Nếu database reject fixture ngay do sai schema, test không tới được business behavior cần kiểm tra.
+If the database rejects a fixture immediately due to schema errors, the test never reaches the business behavior under verification.
 
-### 7.2. Invariants nghiệp vụ
+### 7.2. Business invariants
 
-Ví dụ hệ đơn hàng:
+Example order system:
 
 ```text
 INVARIANT-01: order.tenant_ref == customer.tenant_ref.
@@ -383,11 +383,11 @@ INVARIANT-09: test ID namespace cannot coincide with production IDs.
 INVARIANT-10: tenant A cannot read rows belonging to tenant B.
 ```
 
-`INVARIANT-03` có thể có **ngoại lệ hợp lệ** (refund, adjustment) nên không nên biến mọi rule mô phỏng thành DB CHECK khi domain thực cho phép giá trị âm. Dữ liệu synthetic phải phản ánh **rule được xác nhận**, không tùy tiện.
+`INVARIANT-03` may have **valid exceptions** (refund, adjustment), so do not turn every simulated rule into a DB CHECK constraint when the real domain permits negative values. Synthetic data must reflect **confirmed rules**, not arbitrary assumptions.
 
-### 7.3. State machine thay vì status ngẫu nhiên
+### 7.3. State machines instead of random statuses
 
-Một order có thể qua `CREATED → CONFIRMED → PAID → SHIPPED → DELIVERED`; cancellation/returns có rules riêng. Sinh status ngẫu nhiên độc lập với event times có thể tạo dataset không có ý nghĩa. Hãy sinh **chuỗi transitions có chủ đích**; tách invalid sequence fixtures để test rejection.
+An order may transition through `CREATED → CONFIRMED → PAID → SHIPPED → DELIVERED`; cancellations/returns have distinct rules. Generating statuses randomly and independently of event times yields meaningless datasets. Generate **intentional transition sequences**; separate invalid-sequence fixtures to test rejection.
 
 ### 7.4. Relational graph
 
@@ -402,29 +402,29 @@ erDiagram
     TEST_ORDER ||--o{ TEST_PAYMENT_ATTEMPT : has
 ```
 
-Quan hệ chỉ minh họa. Generator cần tạo **parent trước child**, preserve keys, giữ tenant scopes và kiểm tra orphan records; khi test invalid foreign key cần fixture riêng, không pha vào happy-path seed.
+Relationships are illustrative only. Generators must create **parents before children**, preserve keys, maintain tenant scopes, and check for orphan records; when testing invalid foreign keys, use separate fixtures rather than mixing them into happy-path seeds.
 
-### 7.5. Dữ liệu theo thời gian
+### 7.5. Temporal data
 
 Test:
-- Sự kiện ở 23:59/00:01, đầu/cuối ngày/tháng/tuần.
-- Timezone UTC và local business zone.
-- DST ở vùng có DST.
-- Event time khác ingestion time.
+- Events at 23:59/00:01 and day/week/month boundaries.
+- UTC and local business timezones.
+- DST in regions observing DST.
+- Event time differing from ingestion time.
 - Late/out-of-order/duplicate events.
-- Correction/retraction.
-- Expired token, deletion retention deadline.
+- Corrections/retractions.
+- Expired tokens and deletion retention deadlines.
 - Clock skew/rounding.
 
-Dùng **fixed clock và explicit timezone** để test ổn định, không phụ thuộc ngày chạy CI.
+Use a **fixed clock and explicit timezone** so tests remain stable and independent of CI run date.
 
-### 7.6. Một số trường không cần “giống người thật”
+### 7.6. Some fields do not need to “look human”
 
-Trong test parser email, reserved domain có thể là đủ; test OTP routing không cần điện thoại thật; test object storage permissions chỉ cần opaque synthetic IDs. **Không tạo realistic personal profiles** chỉ để tăng vẻ sinh động của fixture.
+In email parser tests, a reserved domain may suffice; OTP routing tests do not need real phone numbers; object storage permission tests only need opaque synthetic IDs. **Do not fabricate realistic personal profiles** merely to make fixtures look lively.
 
-## 8. Thiết kế data contract cho fixture
+## 8. Designing data contracts for fixtures
 
-### 8.1. Contract mẫu
+### 8.1. Sample contract
 
 ```yaml
 fixture_product_ref: SHIPPING_SECURITY_TEST_V4
@@ -469,123 +469,123 @@ lifecycle:
 status: illustrative_only
 ```
 
-Config này mô tả **kỳ vọng**. Không tự tạo kiểm soát IAM/secret scan/validation chỉ vì YAML có field `scan_real_secrets: true`.
+This config describes **expectations**. IAM controls, secret scans, and validations do not magically enforce themselves just because YAML has `scan_real_secrets: true`.
 
-### 8.2. Contract là giao diện giữa developer và QA
+### 8.2. Contract as an interface between developers and QA
 
-Khi thêm field mới ở production schema, không tự lấy một sample record từ production rồi paste vào fixture. Hãy:
-1. Đánh giá ý nghĩa/nhãn field.
-2. Cập nhật rule synthetic tương ứng.
-3. Chọn fixtures có hoặc không field tùy test.
-4. Validate backward compatibility/unknown field behavior.
-5. Không mở rộng data sharing/retention ngoài mục đích.
+When a new field is added to the production schema, do not grab a sample record from production and paste it into a fixture. Instead:
+1. Evaluate the field's meaning and classification label.
+2. Update the corresponding synthetic rules.
+3. Choose fixtures with or without the field depending on the test.
+4. Validate backward compatibility and unknown-field handling.
+5. Do not expand data sharing or retention beyond the purpose.
 
-### 8.3. Sinh dữ liệu có ràng buộc được kiểm chứng
+### 8.3. Generate data with verifiable constraints
 
-Một record theo JSON Schema hoặc database constraints có thể đúng hình thức nhưng vẫn sai nghiệp vụ. Cần cả:
+A record matching JSON Schema or database constraints can be structurally valid yet semantically wrong. You need all five:
 - **Syntactic validation**: type/required/format.
 - **Relational validation**: FK/uniqueness/tenant.
-- **Semantic validation**: trạng thái, tiền, thời gian, eligibility.
+- **Semantic validation**: states, monetary math, time, eligibility.
 - **Security validation**: data origin, secrets, outbound recipients.
-- **Fitness validation**: case đủ để exercise code path.
+- **Fitness validation**: cases sufficient to exercise code paths.
 
-### 8.4. Dataset version và migration
+### 8.4. Dataset versions and migrations
 
-Một migration schema mới có thể phá fixture cũ. Pin fixture version với app/schema version và cho test migration có fixtures **pre-migration synthetic**. Không dùng raw production backup chỉ vì migration khó tái tạo.
+A new schema migration can break old fixtures. Pin fixture versions to app/schema versions and provide **pre-migration synthetic** fixtures for migration testing. Do not use a raw production backup just because migrations are hard to recreate.
 
-## 9. Coverage: happy paths, edge cases và negative paths
+## 9. Coverage: happy paths, edge cases, and negative paths
 
-### 9.1. Ma trận theo nhóm
+### 9.1. Coverage matrix by category
 
-| Nhóm | Ví dụ | Lỗi muốn phát hiện |
+| Category | Example | Bug to detect |
 |---|---|---|
-| Typical | Order 1 item, delivered on time | Logic chuẩn |
+| Typical | 1-item order, delivered on time | Standard logic |
 | Boundary | Amount 0, max allowed, empty list | Off-by-one/range |
 | Null/optional | Missing optional note | NPE/validation |
 | Invalid type | Wrong enum, oversized text | Reject unsafe input |
-| Unicode | Dấu tiếng Việt, emoji, combining marks | Encoding/truncation |
+| Unicode | Vietnamese diacritics, emoji, combining marks | Encoding/truncation |
 | Time | Day/week boundary, DST, leap day | Bucketing/time math |
 | Duplicate | Same event ID twice | Idempotency |
 | Out-of-order | Event version 4 before 3 | State monotonicity |
 | Retry/timeout | Response lost after successful write | Duplicate side effects |
 | Concurrent | Multiple orders updated in parallel | Race conditions |
-| Cross-tenant | Tenant A requests B record | Authorization |
+| Cross-tenant | Tenant A requests B's record | Authorization |
 | Wrong-purpose export | Analyst asks for raw contacts | Release gate |
 | Stale/deleted | Restore older snapshot | Deletion replay |
 | Encrypted export | Wrong KMS grant | Access denial |
-| Error/logging | Fake secret marker in error DTO | No sensitive log |
+| Error/logging | Fake secret marker in error DTO | No sensitive logging |
 | External sandbox | Notification provider test endpoint | No real dispatch |
 | Statistical | Rare cohort, skewed distribution | Bias/inference/algorithm behavior |
 | Scale | 10⁵+ synthetic events | Performance/memory behavior |
 | Schema drift | Unknown personal field | Allowlist rejection |
 | File format | CSV special chars/formulas | Serialization security |
 
-### 9.2. Phân biệt “hợp lệ hiếm” và “không hợp lệ”
+### 9.2. Distinguish “rare valid” from “invalid”
 
-Một amount bằng 0 có thể hợp lệ (free order); amount âm có thể hợp lệ cho refund nhưng không phải ordinary order; null optional khác missing required field. Fixture cần ghi rõ **expected result/validation error**, tránh trộn invalid dữ liệu vào seed bình thường.
+An amount of 0 can be valid (free order); a negative amount can be valid for a refund though not an ordinary order; a null optional field differs from a missing required field. Fixtures must state the **expected result/validation error**, avoiding mixing invalid data into normal seeds.
 
-### 9.3. Mỗi edge case phải có oracle
+### 9.3. Every edge case needs an oracle
 
-Tạo event duplicate không có ích nếu test không assert số đơn chỉ tăng một lần. Tạo hai tenants không có ích nếu test không assert unauthorized response. Cần **Given–When–Then** và expected states, không chỉ đếm số fixture.
+Creating a duplicate event is useless if the test does not assert that the order count increments only once. Creating two tenants is useless if the test does not assert an unauthorized response. You need **Given–When–Then** and expected states, not just fixture counts.
 
-### 9.4. Combinatorial testing tránh nổ số trường hợp
+### 9.4. Combinatorial testing prevents case explosion
 
-Nếu 10 flags mỗi flag 2 giá trị, full combination có 1.024 cases; nếu nhiều hơn, factorial growth rất nhanh. Có thể dùng **pairwise/combinatorial sampling** cho một số interactions và thêm high-risk combinations bắt buộc, nhưng không coi pairwise bao phủ mọi security state.
+If 10 flags each take 2 values, full combinations yield 1,024 cases; with more flags, factorial growth accelerates rapidly. You can use **pairwise/combinatorial sampling** for certain interactions plus mandatory high-risk combinations, without assuming pairwise covers all security states.
 
-### 9.5. Độ phân bố cần thiết theo tầng test
+### 9.5. Distribution depth required per test layer
 
-- Unit tests: vài records dễ hiểu, deterministic.
-- Integration: quan hệ DB/event đủ phức tạp.
-- Contract tests: schema và error paths.
+- Unit tests: a few easy-to-read, deterministic records.
+- Integration: sufficiently rich DB/event relationships.
+- Contract tests: schema and error paths.
 - Security tests: negative/cross-tenant/credentials.
-- Load tests: scale/cardinality/skew theo workload.
-- ML tests: distributional properties, rare groups và bias.
-- DR tests: restore deleted/revoked synthetic records.
+- Load tests: scale/cardinality/skew matching workload.
+- ML tests: distributional properties, rare groups, and bias.
+- DR tests: restoring deleted/revoked synthetic records.
 
-Một generator duy nhất không bắt buộc đáp ứng tất cả nhu cầu; tách **fixture profiles** theo mục đích.
+A single generator does not have to satisfy every need; separate **fixture profiles** by purpose.
 
-## 10. Cách tạo synthetic data: chọn từ đơn giản tới phức tạp
+## 10. Choosing synthetic data methods: from simple to complex
 
 ### 10.1. Handcrafted fixtures
 
-Ví dụ 5 shipments có một duplicate và một late event, viết rõ trong test. Ưu điểm là **dễ đọc/dễ debug**, ít dependency, phù hợp unit/negative tests. Nhược điểm là thiếu độ phủ nếu không bổ sung.
+For example, 5 shipments containing one duplicate and one late event, written explicitly in the test. Advantages: **readable, easy to debug**, minimal dependencies, ideal for unit/negative tests. Disadvantage: insufficient coverage if not supplemented.
 
 ### 10.2. Rule-based generators
 
-Generator sinh values theo schema, constraints, distributions đã định, có thể scale hàng trăm nghìn records. Tốt cho integration/performance khi **không cần production source**. Rủi ro là giả định phân bố hoặc trạng thái sai.
+Generators produce values following defined schemas, constraints, and distributions, scaling to hundreds of thousands of records. Great for integration/performance when **no production source is needed**. Risk: incorrect distribution or state assumptions.
 
 ### 10.3. Faker-style generators
 
-Hữu ích để sinh strings/addresses/names có dạng, nhưng phải dùng **test-only domains, no real dispatch, provenance và validator**. Không coi khả năng “trông thật” là bằng chứng các values không trùng người thật.
+Useful for generating formatted strings/addresses/names, but must use **test-only domains, no real dispatch, provenance tracking, and validators**. Do not treat “looks realistic” as proof that values do not collide with real people.
 
 ### 10.4. Property-based generation
 
-Framework tạo nhiều inputs theo constraints và shrink failed case về ví dụ nhỏ. Hữu ích cho business invariants, parsers, serialization, filtering và authorization. Không thay rule-based fixture cho exact expected SQL rows nếu cần deterministic external state.
+Frameworks generate diverse inputs satisfying constraints and shrink failing cases to minimal examples. Useful for business invariants, parsers, serialization, filtering, and authorization. Does not replace rule-based fixtures for exact expected SQL rows when deterministic external state is needed.
 
 ### 10.5. Statistical/tabular synthesizers
 
-Một synthesizer có thể học phân bố/quan hệ từ dữ liệu thật hoặc dữ liệu giả tham chiếu. Nếu học từ production, phải kiểm tra **nguồn training, purpose/permission, model privacy, memorization, exact copies, rare rows, membership/attribute inference, utility/bias**. Không gắn nhãn anonymous sau khi “fit and sample” mặc định.
+A synthesizer can learn distributions/relationships from real data or reference synthetic data. If trained on production, you must verify **training source, purpose/permission, model privacy, memorization, exact copies, rare rows, membership/attribute inference, and utility/bias**. Do not label output anonymous by default after “fit and sample.”
 
 ### 10.6. LLM-generated fixtures
 
-Có thể yêu cầu LLM tạo **trường hợp bất thường từ schema và rules không chứa production data**, sau đó validate output. Không gửi raw production records, secrets hoặc endpoint credentials trong prompt. Đừng tin model tự tạo JSON đúng schema hoặc tự tránh PII mà không kiểm tra.
+An LLM can be asked to generate **unusual cases from schemas and rules containing no production data**, followed by output validation. Never pass raw production records, secrets, or endpoint credentials in prompts. Do not trust the model to produce valid JSON or avoid PII without verification.
 
 ### 10.7. Hybrid strategy
 
-Ví dụ:
+For example:
 - Handcrafted 20 canonical test cases.
 - Rule-based scale/relationship generator.
-- Property-based fuzzing cho parsers/authorization predicates.
+- Property-based fuzzing for parsers/authorization predicates.
 - Synthetic-only stress payloads.
-- Statistical data với explicit utility/privacy review khi cần ML.
+- Statistical data with explicit utility/privacy review when needed for ML.
 
-**Cách đơn giản nhất đạt mục tiêu** thường dễ kiểm soát hơn một generative model phức tạp đòi training data nhạy cảm.
+**The simplest approach that achieves the objective** is usually easier to govern than a complex generative model requiring sensitive training data.
 
-## 11. Deterministic seed, clock và khả năng tái lập
+## 11. Deterministic seeds, clocks, and reproducibility
 
-### 11.1. Seed chỉ là đầu vào của phép sinh, không phải bí mật
+### 11.1. A seed is a generation input, not a secret
 
-Một generator dựa `seed = 20261130` có thể tạo cùng chuỗi random trong cùng phiên bản thư viện/thuật toán. Điều này hữu ích để tái hiện lỗi, nhưng không dùng pseudo-random deterministic seed để tạo **secrets, production tokens, signing keys hoặc mật khẩu thật**.
+A generator using `seed = 20261130` can produce the same pseudo-random sequence within the same library/algorithm version. This helps reproduce bugs, but never use a deterministic pseudo-random seed to generate **secrets, production tokens, signing keys, or real passwords**.
 
 ```text
 test_fixture_identity =
@@ -597,23 +597,23 @@ test_fixture_identity =
    tenant_namespace)
 ```
 
-Khi test fail, ghi **seed và scenario ref** an toàn (không dump toàn bộ raw records). Nếu sử dụng property-based testing, lưu seed/counterexample theo chính sách fixture.
+When a test fails, log the **seed and scenario ref** safely (without dumping entire raw records). If using property-based testing, store the seed/counterexample per fixture policy.
 
-### 11.2. Seed chưa bảo đảm ổn định mọi phiên bản
+### 11.2. A seed alone does not guarantee stability across versions
 
-Cùng seed nhưng khác:
-- Thuật toán PRNG.
-- Thư viện/locale/version.
-- Số lần gọi random trong generator.
-- Thứ tự duyệt collection.
-- Thread scheduling.
-- Timezone/clock hoặc dependency response.
+Even with the same seed, changing:
+- The PRNG algorithm,
+- Library/locale/version,
+- Number of random calls in the generator,
+- Collection iteration order,
+- Thread scheduling, or
+- Timezone/clock or dependency responses
 
-Kết quả có thể khác. Pin generator version, deterministic iteration order hoặc **golden fixtures** cho các tests cần output chính xác.
+can alter results. Pin generator versions, enforce deterministic iteration order, or use **golden fixtures** for tests requiring exact outputs.
 
 ### 11.3. Fixed clock
 
-Tránh `Instant.now()` trong mỗi bước tạo fixture vì CI chạy ở các thời điểm khác nhau. Đưa `java.time.Clock` vào service/factory để có thể test “một ngày trước hạn” và “đúng mốc hết hạn” bằng thời gian cố định.
+Avoid calling `Instant.now()` in every fixture creation step because CI runs at different times. Inject `java.time.Clock` into services/factories so you can test “one day before expiry” and “exact expiry boundary” with frozen time.
 
 ```java
 // Java 17+; fixed clock for deterministic test scenarios.
@@ -626,30 +626,30 @@ Instant expiredAt = now.minusSeconds(1);
 Instant notYetExpiredAt = now.plusSeconds(1);
 ```
 
-Một test timezone cần truyền `ZoneId` rõ ràng; không dựa vào timezone của máy CI hoặc hệ điều hành developer.
+Timezone tests must pass an explicit `ZoneId`; never rely on the CI runner's or developer OS's default timezone.
 
 ### 11.4. Opaque test identifiers
 
-Dùng tiền tố như `TENANT-TEST-A`, `ORDER-TEST-0001`, `CUSTOMER-TEST-0001` và tách database/namespace khỏi production. Nếu hệ thống chỉ chấp nhận UUID, sinh UUID thuộc **test context** nhưng vẫn phải dùng account/network separation; UUID random không tự cho phép phân biệt production vs test nếu thiếu provenance.
+Use prefixes such as `TENANT-TEST-A`, `ORDER-TEST-0001`, `CUSTOMER-TEST-0001` and separate databases/namespaces from production. If the system only accepts UUIDs, generate UUIDs within the **test context** while still enforcing account/network separation; a random UUID does not distinguish production from test without provenance.
 
-### 11.5. Determinism và fuzzing có thể cùng tồn tại
+### 11.5. Determinism and fuzzing can coexist
 
 - Canonical regression: fixed seed.
-- Property-based random test: seed có thể thay giữa runs, **báo seed khi fail**.
-- Chaos/performance: randomness có kiểm soát, ghi workload profile/version.
-- Security negative tests: seed cố định cho known bypass attempts, thêm fuzzing mở rộng theo threat model.
+- Property-based random test: seed can vary across runs, **report seed on failure**.
+- Chaos/performance: controlled randomness, record workload profile/version.
+- Security negative tests: fixed seed for known bypass attempts, plus broader fuzzing per threat model.
 
-Không dùng `new Random()` không ghi seed rồi không thể tái hiện một lỗi production-like.
+Never use `new Random()` without logging the seed and end up unable to reproduce a production-like failure.
 
-### 11.6. Số liệu aggregate test
+### 11.6. Aggregate test metrics
 
-Khi test weekly KPI, không chỉ assert snapshot file có 10 rows; assert **đúng numerator/denominator**, không double-count duplicates, timezone đúng và Tenant B không lọt vào A. Một seed reproducible cho phép test kết quả chính xác, nhưng kết quả phải được định nghĩa từ nghiệp vụ, không tự chấp nhận mọi output của generator.
+When testing weekly KPIs, do not just assert that a snapshot file has 10 rows; assert the **correct numerator/denominator**, no double-counting of duplicates, proper timezone handling, and no leakage from Tenant B into A. A reproducible seed enables asserting exact results, which must be defined by business logic rather than blindly accepting whatever the generator emits.
 
-## 12. Java: test data factory rule-based
+## 12. Java: rule-based test data factory
 
-Ví dụ dưới đây minh họa **Java 17+**, không cần dùng production database hoặc PII. Khi đưa vào dự án thật, đặt các types/imports trong package test, dùng business domain models thực và cập nhật constraints đã duyệt.
+The example below illustrates **Java 17+** without using a production database or PII. In a real project, place types/imports in a test package, use real business domain models, and apply approved constraints.
 
-### 12.1. Models và factory có kiểm soát
+### 12.1. Controlled models and factory
 
 ```java
 import java.time.Clock;
@@ -712,24 +712,24 @@ final class ShipmentFixtureFactory {
 }
 ```
 
-**Điểm quan trọng:** Factory không sinh tên/phone/address vì test KPI không cần. Nó validate tenant namespace rõ ràng và sử dụng fixed clock. `shipmentRef` là fake business key, không phải credential hay người thật.
+**Key point:** The factory generates no names/phones/addresses because the KPI test does not need them. It explicitly validates the tenant namespace and uses a fixed clock. `shipmentRef` is a fake business key, not a credential or real person.
 
-### 12.2. Vì sao không hardcode production-like identifiers?
+### 12.2. Why not hardcode production-like identifiers?
 
-Nếu test service gọi external carrier/payment provider, một mã đơn trông đúng production có thể bị đối chiếu vào hệ thật. Kết hợp:
+If a test service calls an external carrier/payment provider, a production-looking order code could be matched in the live system. Combine:
 - Test-only prefixes.
-- Sandbox/mock integration.
+- Sandbox/mock integrations.
 - Separate test credentials.
 - Explicit environment guards.
-- Source/destination allowlist.
-- No real dispatch flag.
+- Source/destination allowlists.
+- No-real-dispatch flags.
 - Test payload markers.
 
-**Prefix một mình không đủ** nếu outbound endpoint vẫn là production.
+**A prefix alone is insufficient** if the outbound endpoint is still production.
 
-### 12.3. Tạo edge cases có tên riêng
+### 12.3. Create named edge cases
 
-Thay vì `randomShipment()` sinh status không đoán được, dùng:
+Instead of `randomShipment()` generating unpredictable statuses, use:
 - `deliveredOnTime`.
 - `deliveredLate`.
 - `cancelledBeforeDispatch`.
@@ -738,9 +738,9 @@ Thay vì `randomShipment()` sinh status không đoán được, dùng:
 - `missingOptionalRegion`.
 - `crossTenantShipment`.
 
-Tên factory nên thể hiện **mục tiêu test và expected outcome**.
+Factory method names should express the **test objective and expected outcome**.
 
-### 12.4. JUnit assertion mẫu
+### 12.4. Sample JUnit assertions
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -779,29 +779,29 @@ class ShipmentFixtureFactoryTest {
 }
 ```
 
-Đây là unit tests của fixture, **chưa phải** bài test data access/application service. Fixture pass chỉ cho thấy data generator tạo mẫu đúng assertions; phải dùng nó để kiểm thử các lớp khác.
+These are unit tests for the fixture itself, **not yet** tests of data access or application services. Passing fixture tests only proves the generator produces samples matching assertions; you must use them to verify downstream layers.
 
-### 12.5. Tách test factory và production model
+### 12.5. Separate test factories from production models
 
-Không đưa test-only seeds, fake credentials hoặc bypass flags vào production code paths. Nên đặt factories ở `src/test/java` hoặc test-support module theo build configuration phù hợp; không đóng gói chúng vào artifact production nếu không có mục đích hợp lệ.
+Do not place test-only seeds, fake credentials, or bypass flags in production code paths. Place factories in `src/test/java` or a test-support module per build configuration; do not package them into production artifacts without a valid purpose.
 
-### 12.6. Random generation cần tránh race condition
+### 12.6. Avoid race conditions in random generation
 
-Một `Random` shared mutable state trong parallel tests có thể tạo kết quả không xác định do thứ tự thread. Tạo generator per-scenario/per-test hoặc derive seed độc lập theo test ID; khi concurrency chính là chủ đề test, kiểm soát cả scheduling/expected semantics.
+A shared mutable `Random` across parallel tests can produce non-deterministic results due to thread scheduling. Create per-scenario/per-test generators or derive independent seeds from test IDs; when concurrency itself is under test, control scheduling and expected semantics.
 
-## 13. Spring Boot: integration test sử dụng test database riêng
+## 13. Spring Boot: integration testing with an isolated test database
 
-### 13.1. Cách tiếp cận
+### 13.1. Approach
 
-Một integration test có thể khởi động ứng dụng Spring Boot trỏ vào một PostgreSQL test container thay vì production database. Việc này giúp kiểm tra:
+An integration test can boot the Spring Boot application pointing to a PostgreSQL test container instead of the production database. This verifies:
 - Schema/migrations.
 - Repository/JPA/SQL behavior.
 - Transaction boundaries.
-- Constraints/FKs/RLS theo role.
-- Queries và API behavior.
+- Constraints/FKs/role-based RLS.
+- Queries and API behavior.
 - Cleanup/reset.
 
-### 13.2. Ví dụ Testcontainers
+### 13.2. Testcontainers example
 
 ```java
 // Pseudocode-near-compilable Spring Boot + JUnit 5 + Testcontainers.
@@ -837,33 +837,33 @@ class ShippingRepositoryIntegrationTest {
 }
 ```
 
-`test_only_local_password` là string minh họa trong sandbox, **không phải** gợi ý hardcode production credentials. Trong dự án thật nên dùng secrets/test runtime phù hợp, tránh log passwords, không mount production cloud credentials vào test.
+`test_only_local_password` is an illustrative sandbox string, **not** a suggestion to hardcode production credentials. In real projects, use appropriate test runtime secrets, avoid logging passwords, and never mount production cloud credentials into tests.
 
-### 13.3. Mạng và quyền vẫn là điều kiện an toàn
+### 13.3. Networking and permissions remain safety conditions
 
-Testcontainers tự tạo DB test không ngăn ứng dụng dùng production API endpoint khác thông qua default config. Cần test profile:
-- Override all external integrations sang mock/sandbox.
-- Tách network/credentials/buckets.
-- Kiểm tra fail-fast nếu production hostname/resource ref xuất hiện.
+Testcontainers spinning up a test DB does not prevent the application from calling other production API endpoints via default config. Test profiles must:
+- Override all external integrations to mocks/sandboxes.
+- Isolate networks/credentials/buckets.
+- Fail fast if production hostnames or resource refs appear.
 - Disable real payment/SMS/email dispatch.
-- Strict config validation.
-- Bounded container/volume lifecycle.
+- Enforce strict config validation.
+- Bound container/volume lifecycles.
 
-### 13.4. Khi nào cần chạy trên actual database engine?
+### 13.4. When to run on the actual database engine
 
-H2 hoặc mock repository có thể không phản ánh PostgreSQL dialect, collation, timestamp semantics, RLS, JSON operators hay transactional behavior. Với các kiểm thử **database-specific controls**, dùng engine/version tương ứng trong môi trường cô lập. Không dùng production DB trực tiếp để kiểm tra RLS chỉ vì “giống nhất”.
+H2 or mocked repositories may not reflect PostgreSQL dialects, collations, timestamp semantics, RLS, JSON operators, or transactional behavior. For **database-specific controls**, run the matching engine/version in an isolated environment. Never use the production DB directly to test RLS just because it is “most realistic.”
 
-### 13.5. Kết hợp test logic và actual auth
+### 13.5. Combine logic testing with actual auth
 
-Một test `findByTenantRef("A")` chỉ chứng minh repository filter với tham số A. Security test phải kiểm tra actor A không tự đổi tenant context thành B, kể cả qua raw SQL/ORM/connection pool nếu đó là threat model.
+A `findByTenantRef("A")` test only proves the repository filters by parameter A. Security tests must verify that actor A cannot switch tenant context to B, including via raw SQL, ORM, or connection pools if within the threat model.
 
-### 13.6. Cleanup sau test
+### 13.6. Post-test cleanup
 
-Container shutdown có thể xóa DB container nhưng volumes, CI caches, diagnostic dumps/logs vẫn có thể tồn tại. Thiết kế cleanup/retention ở test executor, đồng thời không dùng `DROP DATABASE` với một URL chưa được xác thực là test-only.
+Container shutdown may remove the DB container, yet volumes, CI caches, and diagnostic dumps/logs can persist. Design cleanup/retention in the test executor, and never run `DROP DATABASE` against a URL not verified as test-only.
 
-## 14. SQL: sinh seed dữ liệu quan hệ giả và ràng buộc
+## 14. SQL: seeding synthetic relational data and constraints
 
-### 14.1. Schema minimal phục vụ KPI/tenant test
+### 14.1. Minimal schema for KPI/tenant tests
 
 ```sql
 -- Illustrative synthetic-only tables.
@@ -893,9 +893,9 @@ CREATE TABLE test_shipments (
 );
 ```
 
-Composite foreign key giữ một shipment thuộc order **cùng tenant**. Mô hình này đơn giản hóa business domain; production có thể có quy tắc khác, cần thiết kế theo requirement.
+The composite foreign key keeps a shipment tied to an order **of the same tenant**. This model simplifies the business domain; production may have different rules, so design according to requirements.
 
-### 14.2. Seed với IDs rõ là test
+### 14.2. Seeding with explicit test IDs
 
 ```sql
 INSERT INTO test_tenants (tenant_ref)
@@ -917,9 +917,9 @@ VALUES
      '2026-11-30T09:00:00Z', '2026-11-30T10:00:00Z', 'DELIVERED');
 ```
 
-Các timestamp và số tiền giả chỉ minh họa; **không dùng values như kết quả nghiệp vụ thật**. Tên bảng bắt đầu `test_` để hạn nhầm lẫn, nhưng **không thay environment/network permissions**.
+Fake timestamps and amounts are illustrative only; **do not treat values as real business figures**. Prefixing tables with `test_` reduces confusion, yet **does not replace environment/network permissions**.
 
-### 14.3. Verify referential integrity
+### 14.3. Verifying referential integrity
 
 ```sql
 SELECT s.tenant_ref, s.shipment_ref
@@ -930,9 +930,9 @@ LEFT JOIN test_orders o
 WHERE o.order_ref IS NULL;
 ```
 
-Expected result: **0 rows** cho valid seed. SQL constraint cũng hỗ trợ, nhưng test có thể cần kiểm tra khi migration/loader temporarily disables constraints. Không bỏ qua kết quả verification.
+Expected result: **0 rows** for a valid seed. SQL constraints help, but tests may still need verification when migrations or loaders temporarily disable constraints. Do not ignore verification results.
 
-### 14.4. Verify tenant isolation theo nghiệp vụ
+### 14.4. Verifying business tenant isolation
 
 ```sql
 -- Template only: tenant value must come from trusted context.
@@ -941,27 +941,27 @@ FROM test_shipments
 WHERE tenant_ref = :server_verified_tenant;
 ```
 
-Để test security, cần thêm **unauthorized request** do Tenant A thử gửi Tenant B, và test DB effective role/RLS nếu hệ thống dựa vào RLS. Không coi hardcoded WHERE là một security proof đầy đủ.
+To test security, add **unauthorized requests** where Tenant A tries passing Tenant B, and test the effective DB role/RLS if the system relies on RLS. Do not treat a hardcoded WHERE clause as complete security proof.
 
-### 14.5. Tạo invalid fixtures riêng
+### 14.5. Create separate invalid fixtures
 
-Các cases foreign-key violation, duplicate primary key, amount âm hoặc status không hợp lệ nên nằm trong **test riêng assert rejection**. Không trộn vào seed chung rồi làm mọi integration test fail không xác định.
+Foreign-key violations, duplicate primary keys, negative amounts, or invalid statuses belong in **separate tests asserting rejection**. Never mix them into shared seeds and cause unrelated integration tests to fail unpredictably.
 
-### 14.6. Không dựa `TRUNCATE ... CASCADE` để cleanup trong môi trường không cô lập
+### 14.6. Do not rely on `TRUNCATE ... CASCADE` in non-isolated environments
 
-`TRUNCATE ... CASCADE` có thể xóa dữ liệu ở bảng liên quan. Chỉ cho cleanup khi **verified environment = test-only**, scoped DB/role, review câu lệnh. Production/shared DB không được để test generator có quyền reset tuỳ tiện.
+`TRUNCATE ... CASCADE` can wipe data in related tables. Allow cleanup only when **verified environment = test-only**, scoped DB/role, and reviewed statements. Production or shared DBs must never grant test generators arbitrary reset privileges.
 
-### 14.7. Test migrations bằng synthetic snapshots
+### 14.7. Testing migrations with synthetic snapshots
 
-Nếu schema cũ lưu `phone` rồi schema mới bỏ, tạo synthetic pre-migration fixture có placeholder field; test upgrade/rollback và cleanup. Không cần copy production dump để test migration thường gặp.
+If an old schema stored `phone` and the new schema drops it, create a synthetic pre-migration fixture containing a placeholder field; test upgrade/rollback and cleanup. You do not need to copy a production dump to test routine migrations.
 
-## 15. API contract và synthetic payload validation
+## 15. API contracts and synthetic payload validation
 
-### 15.1. Contract test không cần subject thật
+### 15.1. Contract tests do not need real subjects
 
-Để xác minh API trả HTTP `403` khi Tenant A đọc order B, chỉ cần IDs giả và claims giả. Cần test **status code, response body không có thông tin nhạy cảm, cache behavior và server-side authorization**, không phải tên hay contact thật.
+To verify the API returns HTTP `403` when Tenant A reads B's order, fake IDs and fake claims suffice. Test **status codes, absence of sensitive data in response bodies, cache behavior, and server-side authorization**, not real names or contacts.
 
-### 15.2. JSON payload mẫu
+### 15.2. Sample JSON payload
 
 ```json
 {
@@ -985,15 +985,15 @@ Nếu schema cũ lưu `phone` rồi schema mới bỏ, tạo synthetic pre-migra
 }
 ```
 
-Không đưa contact/address nếu endpoint test chỉ cần order total. `metadata.synthetic_only` là marker **không phải authorization**: caller production có thể tự gắn marker này, nên không dùng nó để bỏ payment/security policy.
+Omit contact/address fields if the tested endpoint only needs order totals. `metadata.synthetic_only` is a marker, **not authorization**: a production caller could attach this marker themselves, so never use it to bypass payment or security policies.
 
-### 15.3. Schema/unknown fields
+### 15.3. Schema and unknown fields
 
-Nếu test fixture được generate từ code và production API nhận thêm field, tránh serializer tự gửi full entity. Chỉ dùng approved DTO và reject/ignore unknown fields theo contract đã định; test **backward/forward compatibility** có kiểm soát.
+If test fixtures are generated from code and the production API gains a new field, avoid serializing full entities automatically. Use only approved DTOs and reject/ignore unknown fields per contract; test **backward/forward compatibility** in a controlled way.
 
-### 15.4. Test multi-format roundtrip
+### 15.4. Testing multi-format roundtrips
 
-Khi ứng dụng xuất CSV/JSON/Parquet:
+When applications export CSV/JSON/Parquet:
 - Preserve numeric precision/currency.
 - Timezone/offset.
 - Escaping Unicode, quotes, delimiters.
@@ -1004,17 +1004,17 @@ Khi ứng dụng xuất CSV/JSON/Parquet:
 - No synthetic secret markers in logs.
 - Recipient/tenant scoping.
 
-Đặc biệt xuất CSV từ synthetic data giúp test **serialization security** mà không cần một file khách hàng thật.
+In particular, exporting CSV from synthetic data enables testing **serialization security** without needing a real customer file.
 
-### 15.5. External API sandbox
+### 15.5. External API sandboxes
 
-Một fake email `test-user@example.test` là địa chỉ test-friendly, nhưng nếu mail client gửi ra internet, hệ thống vẫn có side effect không mong muốn (bounce, logging, rate limits, quota). Nên mock transport hoặc dùng sandbox endpoint có docs/credentials và route được phê duyệt. **Không dùng DNS test domain làm biện pháp duy nhất**.
+A fake email `test-user@example.test` is test-friendly, yet if the mail client sends over the internet, the system still incurs unwanted side effects (bounces, logging, rate limits, quota). Mock the transport or use a sandbox endpoint with documented credentials and approved routing. **Do not rely on DNS test domains as the sole safeguard.**
 
-## 16. Test data builders và fixture composition
+## 16. Test data builders and fixture composition
 
-### 16.1. Builder có default an toàn
+### 16.1. Builders with safe defaults
 
-Một builder nên tạo **minimal valid object** mặc định; edge cases được override tường minh. Tránh `new Customer()` tự load “sample customer” từ production DB.
+A builder should produce a **minimal valid object** by default, with edge cases explicitly overridden. Avoid `new Customer()` silently loading a “sample customer” from a production DB.
 
 ```java
 final class OrderTestBuilder {
@@ -1058,7 +1058,7 @@ record TestOrder(
 ) {}
 ```
 
-Đây là **test helper illustration**; không có validation trạng thái toàn diện. Nếu test invalid order, builder có thể cho build invalid only qua API riêng đã gắn ý định, không làm suy yếu factory bình thường.
+This is a **test helper illustration**; it lacks comprehensive state validation. When testing invalid orders, builders can expose an explicitly named invalid-only API rather than weakening normal factories.
 
 ### 16.2. Composable scenarios
 
@@ -1089,92 +1089,92 @@ Scenario: RETENTION_RESTORE
   expected: record not re-served after reconciliation
 ```
 
-### 16.3. Fixture composition không phải business contract
+### 16.3. Fixture composition is not a business contract
 
-Hai builders riêng đúng có thể tạo kết hợp sai: order A với customer B, shipment delivered trước created, transaction currency mismatch. Validation ở **scenario/graph layer** phải check cross-entity invariants.
+Two individually valid builders can produce an invalid combination: order A with customer B, shipment delivered before creation, transaction currency mismatch. Validation at the **scenario/graph layer** must check cross-entity invariants.
 
-### 16.4. Test failures cần in identifiers an toàn
+### 16.4. Test failures must print safe identifiers
 
-Khi assert fail, in `scenario_ref` và fake refs là đủ để debug. Không dump connection strings, token hoặc raw external provider payload. Nếu fixture chứa invalid secret marker, log chỉ rằng marker detected, không lặp actual credential.
+When assertions fail, printing `scenario_ref` and fake refs is sufficient for debugging. Never dump connection strings, tokens, or raw external provider payloads. If a fixture contains an invalid secret marker, log only that the marker was detected without echoing the actual credential.
 
-## 17. Property-based, metamorphic và mutation testing
+## 17. Property-based, metamorphic, and mutation testing
 
 ### 17.1. Property-based testing
 
-Thay vì liệt kê một vài giá trị cố định, định nghĩa properties:
+Instead of listing a few hardcoded values, define properties:
 
-- Một payment event có cùng idempotency key không tạo hai charges.
-- Một tenant không đọc được rows của tenant khác.
-- Export không chứa fields nằm ngoài allowlist.
-- Rate luôn trong khoảng 0–1 khi numerator/denominator hợp lệ.
-- Total đơn không âm với ordinary order logic.
-- Retention expiry làm mất quyền truy cập theo policy.
-- Append duplicate delivery event không làm count tăng.
-- Reordering out-of-order events không đổi final state nếu event versions đủ.
+- A payment event with the same idempotency key never creates two charges.
+- A tenant cannot read rows belonging to another tenant.
+- Exports never contain fields outside the allowlist.
+- Rates always lie in 0–1 when numerator/denominator are valid.
+- Order totals are non-negative under ordinary order logic.
+- Retention expiry revokes access per policy.
+- Appending duplicate delivery events does not increase counts.
+- Reordering out-of-order events does not change final state when event versions suffice.
 
 ### 17.2. Metamorphic relations
 
-Khi không có oracle tuyệt đối cho mọi input, dùng quan hệ giữa outputs:
+When no absolute oracle exists for every input, use relationships between outputs:
 
-- **Permutation invariance:** Shuffle events không đổi final aggregate khi event ordering semantics được áp đúng.
-- **Duplicate invariance:** Thêm event trùng business key/version không tăng count.
-- **Tenant non-interference:** Thêm records của B không đổi query result của A.
-- **Monotonicity có điều kiện:** Thêm một giao hàng eligible mới làm denominator tăng một; không áp nếu correction/eligibility changes.
-- **Export projection:** Thêm unapproved source column không đổi released output schema.
-- **Deletion reconciliation:** Xóa subject và restore old snapshot không làm subject xuất hiện qua approved API sau reconciliation.
+- **Permutation invariance:** Shuffling events does not change the final aggregate when event ordering semantics are properly applied.
+- **Duplicate invariance:** Adding an event with a duplicate business key/version does not increment counts.
+- **Tenant non-interference:** Adding records for B does not alter A's query results.
+- **Conditional monotonicity:** Adding a new eligible delivery increases the denominator by one; does not apply if corrections/eligibility change.
+- **Export projection:** Adding an unapproved source column does not alter the released output schema.
+- **Deletion reconciliation:** Deleting a subject and restoring an old snapshot does not make the subject reappear via approved APIs after reconciliation.
 
-### 17.3. Shrinking khi fail
+### 17.3. Shrinking on failure
 
-Property-based tools có thể rút gọn một input từ 1.000 records thành hai records gây lỗi. Khi báo lỗi, lưu **counterexample synthetic tối thiểu**, seed và generator version; không lưu production-derived source hay credentials.
+Property-based tools can shrink a failing input from 1,000 records down to two records. On failure, save the **minimal synthetic counterexample**, seed, and generator version; never save production-derived sources or credentials.
 
 ### 17.4. Mutation testing
 
-Nếu thay đổi code cố tình bỏ tenant check nhưng security test vẫn pass, test suite chưa đủ. Mutation testing giúp đánh giá sức mạnh assertions ở một số module; cần biết mutation tools có hạn chế và không thay security review.
+If intentionally removing a tenant check in code still leaves security tests green, the test suite is insufficient. Mutation testing evaluates assertion strength in targeted modules; note that mutation tools have limitations and do not replace security reviews.
 
-### 17.5. Fuzzing chuỗi/input
+### 17.5. String/input fuzzing
 
-Sinh:
-- Unicode combining marks, emoji, NULL bytes tùy protocol.
-- Field lengths ngoài giới hạn.
-- Nested JSON depth.
+Generate:
+- Unicode combining marks, emoji, NULL bytes depending on protocol.
+- Out-of-bounds field lengths.
+- Deeply nested JSON.
 - CSV separators/formula-like prefixes.
 - Timestamp extremes.
 - Malformed escaped strings.
-- Very large collection sizes (trong quota sandbox).
+- Very large collection sizes (within sandbox quotas).
 
-Không cần dùng nội dung PII thật để kiểm thử parser và input validation.
+Real PII content is not required to test parsers and input validation.
 
-### 17.6. Seed là evidence, không nên là dữ liệu cá nhân
+### 17.6. Seeds are evidence, not personal data
 
-Nếu generator dùng `seed = hash(real_customer_id)`, seed có thể liên quan người thật và tạo correlation; dùng non-personal test seed. Không lưu customer ID vào test report chỉ để tái lập lỗi.
+If a generator uses `seed = hash(real_customer_id)`, the seed can link to a real person and create correlation; use non-personal test seeds. Never store a customer ID in test reports merely to reproduce failures.
 
-## 18. Tạo dữ liệu quy mô lớn: phân bố, tương quan và performance
+## 18. Generating large-scale data: distributions, correlations, and performance
 
-### 18.1. Tại sao uniform random thường không giống workload?
+### 18.1. Why uniform random rarely resembles real workloads
 
-Một test DB với đúng 1.000 orders cho mỗi tenant, cùng số items, timestamps phân bố đều, có thể không phát hiện:
+A test DB with exactly 1,000 orders per tenant, equal item counts, and uniformly distributed timestamps can miss:
 - Hot partitions.
-- Top-N tenants có lưu lượng lớn.
+- High-volume top-N tenants.
 - Heavy-tailed sizes.
 - Sparse/rare categories.
 - Skewed foreign-key fan-out.
-- Highly correlated status/time.
+- Highly correlated status/time values.
 - Duplicate/retry spikes.
-- Burst traffic và backfill.
+- Burst traffic and backfills.
 
-Nếu performance test phải mô phỏng throughput/index selectivity, mô hình dữ liệu cần **workload profile** chứ không đơn giản “generate N rows”.
+If a performance test must simulate throughput or index selectivity, the data model needs a **workload profile** rather than simply “generate N rows.”
 
-### 18.2. Profile có thể lấy từ mô tả/aggregate được review
+### 18.2. Profiles can derive from reviewed descriptions/aggregates
 
-Để tránh dùng raw production, mô hình workload có thể dựa trên **high-level approved aggregate metrics**, ví dụ tỷ lệ đơn mỗi ngày, số items trung bình/phân vị, độ lệch tenant volume. Nhưng aggregate vẫn có thể nhạy cảm nếu small group/rare cohort; cần purpose/access/privacy review trước khi đưa sang generator.
+To avoid raw production data, workload models can rely on **high-level approved aggregate metrics**, such as daily order rates, median/mean items, and tenant volume skew. However, aggregates can still be sensitive for small groups/rare cohorts; conduct purpose/access/privacy reviews before feeding them to a generator.
 
-### 18.3. Correlation quan trọng
+### 18.3. Correlations matter
 
-Không sinh delivery status và delivered_at độc lập nếu business yêu cầu các điều kiện liên quan. Không sinh refund âm khi state COMPLETED nếu domain không cho phép. **Fidelity** không chỉ đo histograms từng cột mà còn ở **joint distributions, constraints và event trajectories**.
+Do not generate delivery status and `delivered_at` independently if business rules link them. Do not generate negative refunds in a COMPLETED state if the domain forbids it. **Fidelity** is measured not only by single-column histograms, but also by **joint distributions, constraints, and event trajectories**.
 
-### 18.4. High-volume seed không cần realistic identity
+### 18.4. High-volume seeds do not need realistic identities
 
-Test 5 triệu shipping events có thể dùng `SHIP-TEST-...` IDs, fixed test tenants và synthetic timestamps. Sinh contacts/addresses cho cả 5 triệu rows khi test query planner không cần là **over-generation**, tăng privacy/operational risks.
+A test of 5 million shipping events can use `SHIP-TEST-...` IDs, fixed test tenants, and synthetic timestamps. Generating contacts/addresses for all 5 million rows when testing the query planner is **over-generation**, increasing privacy and operational risks.
 
 ### 18.5. Deterministic scale profile
 
@@ -1204,231 +1204,231 @@ verification:
 status: illustrative_only
 ```
 
-Các keys chỉ là **profile học tập** và không thể suy ra các xác suất/phân bố đúng chỉ từ tên. Trong production performance project phải cung cấp numerical parameters và evidence được duyệt.
+These keys serve as a **learning profile** and exact probabilities/distributions cannot be inferred from names alone. A production performance project must supply approved numerical parameters and evidence.
 
-### 18.6. Kết quả performance phụ thuộc infrastructure
+### 18.6. Performance results depend on infrastructure
 
-Một generator đúng chưa bảo đảm hệ thống đạt hiệu năng production vì network, CPU, disk, caches, concurrency, service limits và query plans khác nhau. Kết luận phải nêu **quy mô/hardware/config/workload version**; không dùng “synthetic test pass” như SLO certification toàn cầu.
+A valid generator does not guarantee production performance because networks, CPUs, disks, caches, concurrency, service limits, and query plans differ. Conclusions must state **scale/hardware/config/workload version**; never treat “synthetic test pass” as a universal SLO certification.
 
-## 19. Model-generated synthetic data và rủi ro ghi nhớ
+## 19. Model-generated synthetic data and memorization risks
 
-### 19.1. Vì sao học từ production phức tạp hơn rule-based?
+### 19.1. Why learning from production is harder than rule-based generation
 
-Một tabular synthesizer hoặc generative model được fit trên records thật có thể học **phân bố hữu ích** nhưng cũng có thể memorize rare/outlier records. Output không có direct identifiers vẫn có thể lộ attribute/membership hoặc tái tạo tổ hợp quasi-identifiers.
+A tabular synthesizer or generative model fitted on real records can learn **useful distributions** while also memorizing rare/outlier records. Outputs lacking direct identifiers can still leak attribute/membership information or reconstruct quasi-identifier combinations.
 
-Các bước riêng:
+Dedicated steps:
 1. Source access/purpose/consent/legal review.
-2. Minimize training input fields và records.
-3. Có thể sample/coarsen/clamp trước khi training nếu phù hợp.
-4. Training environment/region/recipients được phê duyệt.
+2. Minimize training input fields and records.
+3. Sample/coarsen/clamp before training where appropriate.
+4. Approved training environment/region/recipients.
 5. Model artifact classification/retention.
 6. Privacy attack assessment.
 7. Output validity/utility/bias evaluation.
 8. Recipient-specific release policy.
 9. Provenance and usage restrictions.
-10. Lifecycle và incident response nếu phát hiện leakage.
+10. Lifecycle and incident response if leakage is discovered.
 
-### 19.2. Exact copy và nearest-neighbor tests
+### 19.2. Exact-copy and nearest-neighbor tests
 
-Kiểm tra output có các rows **giống hệt** nguồn hay không và khoảng cách tới những records gần nhất theo features phù hợp. Tuy nhiên:
+Check whether outputs contain **identical copies** of source rows and measure distances to nearest records across relevant features. However:
 
-- Exact match có thể xảy ra hợp lệ trong không gian giá trị nhỏ.
-- Không có exact match **không chứng minh an toàn**.
-- Khoảng cách gần không tự xác định rủi ro nếu nhiều duplicates hợp lệ.
-- Cần đánh giá rare combinations và sức mạnh attacker/auxiliary data.
+- Exact matches can legitimately occur in small value spaces.
+- Absence of exact matches **does not prove safety**.
+- Close distances do not automatically signify risk when many valid duplicates exist.
+- You must evaluate rare combinations and attacker capability/auxiliary data.
 
 ### 19.3. Membership inference
 
-Một attacker có thể cố suy liệu một người có trong training dataset không bằng cách so sánh model/outputs hoặc đặc tính thống kê. Cần test theo threat model và quyền người tấn công. Không dùng một con số accuracy từ một attack implementation làm bằng chứng “không thể suy ra”.
+An attacker may try to infer whether an individual was in the training dataset by comparing models/outputs or statistical traits. Test according to the threat model and attacker capabilities. Never treat a single accuracy score from one attack implementation as proof of “zero inference risk.”
 
-### 19.4. Attribute inference và linkability
+### 19.4. Attribute inference and linkability
 
-Nếu output có age, rare region, purchase behavior và thời gian, người quan sát có dữ liệu phụ trợ có thể suy một thuộc tính nhạy cảm. Thay names bằng random names không ngăn association theo pattern.
+If outputs contain age, rare region, purchase behavior, and timestamps, an observer with auxiliary data can infer a sensitive attribute. Replacing names with random names does not prevent pattern-based association.
 
-### 19.5. Memorization qua prompt hoặc model weights
+### 19.5. Memorization via prompts or model weights
 
-Nếu yêu cầu LLM “tạo 100 customer test rows giống 100 customer rows này” rồi đính kèm raw source, **raw dữ liệu thật đã được đưa ra khỏi boundary**. Output cũng có thể lặp text. Không dùng model output như một lớp redaction đáng tin sau khi đã gửi source ngoài scope.
+If you prompt an LLM to “generate 100 customer test rows similar to these 100 customer rows” and attach raw source data, **real raw data has already crossed the trust boundary**. Outputs can also echo text verbatim. Never rely on model output as a trusted redaction layer after sending out-of-scope source data.
 
-### 19.6. Kiểm tra training-data leakage cần domain expertise
+### 19.6. Training-data leakage checks require domain expertise
 
-Có thể cần statistical disclosure/privacy specialist đánh giá:
+A statistical disclosure/privacy specialist may be needed to evaluate:
 - Model architecture/training process.
 - Input/output feature sensitivity.
 - Sampling temperature/memorization.
-- Differential privacy nếu được áp đúng.
-- Rare groups và nearest-neighbor.
+- Differential privacy if properly applied.
+- Rare groups and nearest neighbors.
 - Multiple release composition.
 - Source population size.
-- Recipient visibility và auxiliary data.
+- Recipient visibility and auxiliary data.
 
-### 19.7. Không coi “synthetic utility tốt” đồng nghĩa privacy tốt
+### 19.7. Do not equate “good synthetic utility” with good privacy
 
-Một generator sao chép gần nguyên records thật có thể đạt high similarity/utility nhưng rủi ro disclosure cao. Ngược lại generator quá nhiễu an toàn hơn theo một số threat models nhưng làm test vô giá trị. Cần **hai báo cáo độc lập**: utility/fidelity và privacy.
+A generator that nearly copies real records achieves high similarity/utility yet high disclosure risk. Conversely, an overly noisy generator is safer under some threat models yet renders tests useless. You need **two independent reports**: utility/fidelity and privacy.
 
-## 20. Differential privacy khi học/tạo dữ liệu tổng hợp
+## 20. Differential privacy when learning/generating synthetic data
 
-### 20.1. DP là một khuôn khổ, không phải một nhãn tiếp thị
+### 20.1. DP is a framework, not a marketing label
 
-**Differential privacy (DP)** đưa ra bảo đảm định lượng (theo định nghĩa dataset kề nhau) về sự phụ thuộc của output vào đóng góp của một đơn vị. Nếu dùng DP trong training hoặc release mechanism, cần xác định **protected unit, adjacency, sensitivity/contribution limits, ε/δ, privacy accountant, implementation và repeated releases**.
+**Differential privacy (DP)** provides a quantitative bound (defined over neighboring datasets) on how much an output depends on a single unit's contribution. When using DP in training or release mechanisms, you must define the **protected unit, adjacency, sensitivity/contribution limits, ε/δ, privacy accountant, implementation, and repeated releases**.
 
-### 20.2. DP-SGD không tự áp cho mọi generator
+### 20.2. DP-SGD does not automatically apply to every generator
 
-Một số mô hình có thể train với DP-SGD hoặc cơ chế khác có bảo đảm được chứng minh dưới assumptions. Nhưng **thêm Gaussian noise bất kỳ vào dữ liệu** hoặc một flag `dp_enabled=true` không đủ chứng minh output có bảo đảm DP. Chọn cơ chế, accounting và utility tradeoff cần review.
+Some models can be trained with DP-SGD or other mechanisms carrying proven guarantees under specific assumptions. However, **adding arbitrary Gaussian noise to data** or setting a `dp_enabled=true` flag proves nothing about DP guarantees. Mechanism selection, accounting, and utility tradeoffs require review.
 
-### 20.3. User-level vs record-level
+### 20.3. User-level vs. record-level
 
-Một khách có 100 orders. Record-level protection theo một dòng không tương đương user-level protection theo tất cả 100 orders của khách. Nếu mục tiêu bảo vệ cá nhân, cần thiết kế contribution bounding và adjacency theo **người** chứ không tự coi each order là một subject.
+A customer has 100 orders. Record-level protection covering one row is not equivalent to user-level protection covering all 100 orders of that customer. If the goal is protecting individuals, design contribution bounding and adjacency at the **person** level rather than treating each order as a separate subject.
 
-### 20.4. Privacy budget và repeated datasets
+### 20.4. Privacy budget and repeated datasets
 
-Nếu cùng một source population tạo nhiều synthetic releases/versions, tổn thất privacy có thể tích lũy tùy cơ chế và cách release. Không tự reset privacy budget khi đổi generator job hoặc output filename.
+If multiple synthetic releases/versions are generated from the same source population, privacy loss can accumulate depending on the mechanism and release method. Do not reset the privacy budget simply by changing a generator job or output filename.
 
-### 20.5. DP không thay mục đích/authorization
+### 20.5. DP does not replace purpose/authorization
 
-Ngay khi một generator đạt formal DP trong scope nào đó, việc dùng production data để train vẫn cần mục đích và quyền xử lý; output cũng cần review recipient, utility, retention và legal obligations. **DP không cho phép tự ý chuyển training data sang SaaS không được duyệt**.
+Even when a generator achieves formal DP within a given scope, using production data for training still requires a valid purpose and processing rights; outputs still require recipient, utility, retention, and legal review. **DP does not authorize arbitrarily sending training data to unapproved SaaS platforms.**
 
-### 20.6. Khi không cần mô hình học từ production
+### 20.6. When production-trained models are unnecessary
 
-Đa số unit/integration/security tests chỉ cần rule-based synthetic. Không nên mở một pipeline DP phức tạp với production training chỉ để test `HTTP 403` hoặc SQL FK constraints. Dùng công cụ **ít thu thập nhất** đáp ứng use case.
+Most unit/integration/security tests only need rule-based synthetic data. Do not spin up a complex DP pipeline with production training just to test `HTTP 403` or SQL FK constraints. Use the tool with the **least data collection** that satisfies the use case.
 
-## 21. Đo chất lượng synthetic data: validity, fidelity và utility
+## 21. Measuring synthetic data quality: validity, fidelity, and utility
 
-### 21.1. Ba tiêu chí khác nhau
+### 21.1. Three distinct criteria
 
-- **Validity:** Bản ghi hợp schema, constraints, business rules và state transitions chưa?
-- **Fidelity:** Những đặc tính thống kê/quan hệ quan trọng có tương đồng với workload tham chiếu hay không?
-- **Utility:** Chạy những bài test/analytic tasks cụ thể có phát hiện đúng lỗi và đưa ra kết quả hữu ích không?
+- **Validity:** Do records satisfy schemas, constraints, business rules, and state transitions?
+- **Fidelity:** Do key statistical/relational properties resemble the reference workload?
+- **Utility:** Does running target tests/analytic tasks catch the right bugs and yield useful results?
 
-Một dataset có fidelity cao nhưng vi phạm FK không hữu ích cho integration test. Một dataset rule-based có fidelity thấp so với population thật nhưng có thể cực kỳ hữu ích để kiểm thử authorization.
+A high-fidelity dataset that violates FKs is useless for integration tests. A rule-based dataset with low fidelity to the real population can be extraordinarily useful for testing authorization.
 
 ### 21.2. Data contract scorecard
 
-| Chỉ số | Cách đo mẫu | Giới hạn |
+| Metric | Sample measurement | Limitation |
 |---|---|---|
-| Schema validity | % rows parse/validate thành công | Không chứng minh business correctness |
-| Referential integrity | FK/orphan violations | Không đo privacy |
-| Business invariants | % scenarios thỏa expected rules | Rule có thể định nghĩa sai |
-| Scenario coverage | Bảng test cases đã hiện diện | Có case ≠ có assertion |
-| Code/branch coverage | Test thực thi paths cần | Coverage cao không đảm bảo bug-free |
-| Mutation score | Tests phát hiện thay đổi code | Phụ thuộc mutations được thử |
-| Distributional fit | So sánh histograms/quantiles | Không bắt hết correlations |
-| Joint dependency fit | Kiểm tra relationships/correlations | Không chứng minh privacy |
-| ML task utility | Độ lệch performance theo task | Dễ overfit benchmark |
-| Data leakage risk | Exact-copy/attack/re-identification assessments | Mỗi test chỉ có coverage nhất định |
-| Outbound safety | Test sinks không nhận real dispatch | Không kiểm soát mọi provider paths |
-| Cleanup compliance | Target copies đã hết hạn được xóa | Vendor copies có thể unknown |
+| Schema validity | % rows parsing/validating successfully | Does not prove business correctness |
+| Referential integrity | FK/orphan violations | Does not measure privacy |
+| Business invariants | % scenarios satisfying expected rules | Rules themselves may be misdefined |
+| Scenario coverage | Checklist of test cases present | Having a case ≠ having an assertion |
+| Code/branch coverage | Tests execute required paths | High coverage does not guarantee bug-free code |
+| Mutation score | Tests catch code mutations | Depends on mutations attempted |
+| Distributional fit | Compare histograms/quantiles | Misses multi-column correlations |
+| Joint dependency fit | Check relationships/correlations | Does not prove privacy |
+| ML task utility | Task performance delta | Easy to overfit benchmarks |
+| Data leakage risk | Exact-copy/attack/re-identification assessments | Each test covers only specific attacks |
+| Outbound safety | Test sinks receive no real dispatch | Does not cover uninstrumented provider paths |
+| Cleanup compliance | Expired target copies deleted | Vendor copies may be unknown |
 
-### 21.3. Phân biệt số liệu đo trên synthetic và source population
+### 21.3. Distinguish metrics on synthetic vs. source populations
 
-Nếu generator không dùng production, không có yêu cầu bắt buộc phải so từng phân phối với production. Đối với performance workloads, có thể dùng aggregate properties đã review; đối với unit tests, **expected business behavior** quan trọng hơn resemblance.
+If a generator does not use production, there is no mandatory requirement to match every distribution to production. For performance workloads, reviewed aggregate properties can guide generation; for unit tests, **expected business behavior** matters more than resemblance.
 
-### 21.4. Kiểm tra tỷ lệ lỗi giả
+### 21.4. Check false-pass rates
 
-Một dataset chỉ toàn happy path làm test suite “pass đẹp” nhưng không exercise 429, 500, retry, duplicate, dead-letter, stale token hoặc invalid auth. Thống kê **negative scenario coverage**, không chỉ tổng rows.
+A happy-path-only dataset makes the test suite “pass cleanly” while never exercising 429, 500, retries, duplicates, dead-letters, stale tokens, or invalid auth. Track **negative scenario coverage**, not just total row counts.
 
-### 21.5. Statistical tests có thể quá khớp mẫu
+### 21.5. Statistical tests can overfit samples
 
-So sánh histogram một vài cột và chấp nhận dataset là “giống production” sẽ bỏ qua higher-order correlations và các tails hiếm. Một batch generator mới có thể thay distributions khiến performance test mất hiệu lực; cần **versioned quality thresholds theo workload**, không dùng một score chung cho mọi mục tiêu.
+Comparing histograms on a few columns and declaring a dataset “production-like” ignores higher-order correlations and rare tails. A new generator batch can shift distributions and invalidate performance tests; require **versioned quality thresholds per workload**, rather than a single global score.
 
-### 21.6. Độ hữu ích cho ML không tự cho phép chia sẻ
+### 21.6. ML utility does not authorize sharing
 
-Một dataset synthetic generated from real source có thể đủ tốt để train prototype, nhưng nếu privacy leakage chưa đánh giá thì không được tự gửi tới external vendors/open datasets. Hai cổng **utility** và **privacy release** phải độc lập.
+A synthetic dataset generated from real sources may train a prototype well, yet if privacy leakage has not been evaluated, it cannot be sent to external vendors or open datasets. **Utility** and **privacy release** gates must remain independent.
 
-## 22. Representativeness, bias và long-tail cases
+## 22. Representativeness, bias, and long-tail cases
 
-### 22.1. Uniform random bỏ qua thực tế
+### 22.1. Uniform random ignores reality
 
-Trong sản phẩm, số đơn/tenant, sản phẩm, vùng, tần suất giao dịch và độ trễ thường không phân bố đều. Synthetic data “mọi khách giống nhau” có thể làm:
-- Test search/index nhìn tốt hơn thực tế.
-- ML đánh giá sai subgroup performance.
-- Hệ rate limiting/caching không gặp hot tenant.
-- Bộ test bỏ qua accessibility/language/format cases.
-- Dữ liệu thiếu rare-but-critical safety conditions.
+In production, orders per tenant, products, regions, transaction frequencies, and latencies are rarely uniform. Synthetic data where “every customer looks alike” can cause:
+- Search/index tests to look artificially faster than reality.
+- ML evaluations to misjudge subgroup performance.
+- Rate limiting/caching systems to never encounter hot tenants.
+- Test suites to skip accessibility/language/format cases.
+- Datasets to miss rare-but-critical safety conditions.
 
-### 22.2. Không cần mô phỏng nhóm nhạy cảm thật để test logic
+### 22.2. Testing logic without simulating real sensitive groups
 
-Test validation hoặc fairness logic có thể dùng **fictional category values** và scenario cohorts mà không thu dữ liệu nhân khẩu học cá nhân thật. Nếu thật sự nghiên cứu subgroup fairness, cần domain/privacy review về cách tạo/đánh giá attributes, measurement bias và việc synthetic model có làm sai lệch trải nghiệm nhóm không.
+Validation or fairness logic tests can use **fictional category values** and scenario cohorts without collecting real personal demographic data. If genuinely researching subgroup fairness, conduct domain/privacy reviews on how attributes are generated/evaluated, measurement bias, and whether synthetic models distort group experiences.
 
-### 22.3. Dữ liệu quốc tế hóa
+### 22.3. Internationalization data
 
-Tạo strings kiểm tra:
+Generate strings testing:
 - Vietnamese diacritics, combining marks, multi-byte Unicode.
-- Very long names (test values, không phải người thật).
+- Very long names (test values, not real people).
 - Empty and whitespace-only strings.
-- Non-Latin scripts/emoji nếu domain cho phép.
-- Address components theo schema, không cần địa chỉ cư trú thật.
+- Non-Latin scripts/emoji where permitted by domain.
+- Address components matching schema, without real residential addresses.
 - Time zones, numeric formats, separators.
-- Currency precision/exchange-rate handling với **tỷ giá giả định test**, không dùng làm business number hiện hành.
+- Currency precision/exchange-rate handling with **hypothetical test rates**, never treated as live business rates.
 
-### 22.4. Rare events cần chủ động tạo
+### 22.4. Proactively generate rare events
 
-Nếu thực tế payment timeout chỉ xuất hiện rất ít, random generator có thể không tạo case trong vài nghìn records. Dùng **named scenario** bắt buộc cho test retry/idempotency, fraud/risk flag, hold/deletion conflict và DR restore; không kỳ vọng random tự chạm điều kiện hiếm.
+If payment timeouts occur rarely in practice, random generators may never produce one within a few thousand records. Use mandatory **named scenarios** to test retry/idempotency, fraud/risk flags, hold/deletion conflicts, and DR restores; never expect randomness to hit rare conditions by chance.
 
-### 22.5. Correlation và causality
+### 22.5. Correlation and causality
 
-Nếu mô hình sinh dữ liệu làm `delivery_status` độc lập với `delivered_at`, hệ phân tích dữ liệu có thể học pattern sai. Nhưng cố sao chép tương quan production một cách vô điều kiện có thể mang theo biases/rare relationships. Cần **domain-approved relationships**, purpose-limited aggregates và đánh giá utility/privacy.
+If data generation makes `delivery_status` independent of `delivered_at`, analytics pipelines may learn false patterns. Conversely, unconditionally copying production correlations can carry over biases/rare relationships. Require **domain-approved relationships**, purpose-limited aggregates, and utility/privacy evaluation.
 
-### 22.6. Fairness evaluation không thể dựa duy nhất vào synthetic
+### 22.6. Fairness evaluation cannot rely solely on synthetic data
 
-Synthetic data có thể hỗ trợ stress tests, nhưng nếu cần kết luận mô hình công bằng trên population thực, phải có **evaluation methodology, governed representative data và uncertainty** phù hợp. Không dùng số liệu trên dataset giả để tự tuyên đạt fairness trong thực tế.
+Synthetic data can support stress tests, but concluding a model is fair on a real population requires appropriate **evaluation methodology, governed representative data, and uncertainty analysis**. Never cite metrics on a fake dataset to claim real-world fairness.
 
-## 23. Privacy validation cho synthetic outputs
+## 23. Privacy validation for synthetic outputs
 
-### 23.1. Validation theo provenance
+### 23.1. Validation by provenance
 
-Với **rule-only synthetic** không dùng production source:
-- Kiểm tra no copied constants/real credentials.
-- Kiểm tra IDs/domains/test-only destinations.
-- Kiểm tra unsafe outputs/links.
-- Kiểm tra không có accidental real personal records.
-- Kiểm tra generated text/metadata không chứa production excerpts.
+For **rule-only synthetic** data using no production sources:
+- Check for no copied constants/real credentials.
+- Check IDs/domains/test-only destinations.
+- Check for unsafe outputs/links.
+- Check for absence of accidental real personal records.
+- Check generated text/metadata for production excerpts.
 
-Với **production-fitted generator** thêm:
+For **production-fitted generators**, additionally check:
 - Training-data lineage/purpose.
 - Exact/near-copy detection.
 - Attribute/membership inference tests.
 - Uniqueness/rare cohort analysis.
-- Release composition/number of samples.
+- Release composition/sample count.
 - Generator model artifact access/retention.
 - Privacy reviewer sign-off.
 
-### 23.2. “Không thấy PII” không có nghĩa anonymized
+### 23.2. “No PII detected” does not mean anonymized
 
-Một scanner không phát hiện email/phone không chứng minh không có sensitive associations qua amounts, times, locations, IDs hoặc free-text. Đánh giá theo **context và attacker knowledge**.
+A scanner finding no emails/phone numbers does not prove the absence of sensitive associations via amounts, times, locations, IDs, or free-text. Evaluate based on **context and attacker knowledge**.
 
-### 23.3. Dữ liệu trùng ngẫu nhiên với người thật
+### 23.3. Accidental collisions with real people
 
-Nếu generator sinh email ngẫu nhiên tại domain thật, có thể vô tình trùng mailbox. Dùng reserved test domains và chặn external dispatch. Nếu test yêu cầu email thật được nhận, dùng **test-owned mailbox** có approval và lifecycle, không dùng địa chỉ đoán.
+If a generator creates random emails at a real domain, it may accidentally match a real mailbox. Use reserved test domains and block external dispatch. If a test requires actually receiving emails, use a **test-owned mailbox** with approval and lifecycle controls, never guessed addresses.
 
 ### 23.4. Canary/token patterns
 
-Có thể dùng marker `SYNTHETIC_TEST_MARKER_V4` để phát hiện sink bất ngờ, nhưng:
-- Marker không phải chứng nhận không PII.
-- Không chứa real secret.
-- Tránh marker đi tới production user.
-- Scan cả logs/artifacts/backup/CI.
-- Alert không in các raw sensitive matches.
-- Một sink không quan sát được phải là `UNVERIFIED`, không PASS.
+A marker like `SYNTHETIC_TEST_MARKER_V4` can detect unexpected sinks, provided:
+- Markers are not treated as proof of zero PII.
+- They contain no real secrets.
+- Markers do not reach production users.
+- Logs/artifacts/backups/CI are all scanned.
+- Alerts do not print raw sensitive matches.
+- An unobservable sink is reported as `UNVERIFIED`, not PASS.
 
-### 23.5. Quarantine nếu không xác định nguồn
+### 23.5. Quarantine unknown-provenance data
 
-Một file `test_data.csv` được tìm thấy trong staging nhưng không có manifest/provenance? Không tự tiếp tục seed sang SaaS. Quarantine, hạn quyền, điều tra owner/creation history, scan theo policy và quyết định hủy/retire sau review. Không đọc/copy rộng chỉ để “xem thử”.
+Found a `test_data.csv` file in staging with no manifest/provenance? Do not proceed to seed it to SaaS. Quarantine it, restrict permissions, investigate owner/creation history, scan per policy, and decide on destruction/retirement after review. Do not read/copy it widely just to “take a look.”
 
-### 23.6. Kiểm soát output của AI generator
+### 23.6. Controlling AI generator outputs
 
-LLM có thể đưa URLs, hostnames, code, customer-like fields hoặc text tự do. Dùng schema whitelist, field lengths, reserved namespaces, secret scanning, link/domain allowlists và code review. Không cho AI-generated SQL/script tự chạy trong production với quyền cao.
+LLMs can emit URLs, hostnames, code, customer-like fields, or arbitrary free text. Enforce schema whitelists, field lengths, reserved namespaces, secret scanning, link/domain allowlists, and code reviews. Never run AI-generated SQL/scripts directly in production with high privileges.
 
-### 23.7. Privacy scores không phải chứng chỉ
+### 23.7. Privacy scores are not certifications
 
-“Privacy score 95%” từ một vendor/tool có thể chỉ đo một vài attacks. Cần biết assumptions, metrics, coverage, training population, protected unit và recipients. **Không dùng score không giải thích để phân loại output PUBLIC**.
+A “95% privacy score” from a vendor/tool may measure only a narrow set of attacks. You must know the assumptions, metrics, coverage, training population, protected unit, and recipients. **Never use an unexplained score to classify output as PUBLIC.**
 
-## 24. Test security, multi-tenant isolation và access control
+## 24. Testing security, multi-tenant isolation, and access control
 
-### 24.1. Vì sao synthetic rất phù hợp security tests?
+### 24.1. Why synthetic data is ideal for security tests
 
-Security negative tests cần cố tình thử những hành vi **không được phép**. Dùng production PII sẽ khiến việc thử trở nên rủi ro. Hai tenant giả và rows giả là đủ để chứng minh behavior với một access path.
+Security negative tests deliberately attempt **unauthorized actions**. Using production PII makes those attempts risky. Two fake tenants and fake rows are sufficient to verify behavior along an access path.
 
-### 24.2. Tenant A không được truy cập B
+### 24.2. Tenant A must not access B
 
 ```text
 Given:
@@ -1444,57 +1444,57 @@ Then:
   No export job or downstream file for B is created.
 ```
 
-### 24.3. RLS và session context
+### 24.3. RLS and session context
 
-Nếu PostgreSQL RLS dùng session property như `app.tenant_ref`, hãy kiểm tra tenant scope từ **trusted backend identity**. Một untrusted SQL user có thể tự `SET` session variable trong nhiều setup; không lấy GUC do client tự sửa làm proof auth. Đồng thời test connection pool không giữ context tenant cũ.
+If PostgreSQL RLS uses a session property such as `app.tenant_ref`, derive tenant scope from **trusted backend identity**. An untrusted SQL user can `SET` session variables themselves in many setups; never treat a client-modifiable GUC as auth proof. Also test that connection pools do not retain stale tenant context.
 
-### 24.4. Negative tests phải kiểm tra side effects
+### 24.4. Negative tests must check side effects
 
-HTTP `403` đúng chưa đủ nếu backend đã:
-- Ghi audit có raw target record.
-- Tạo export file trước khi trả deny.
-- Lưu B rows trong cache của A.
-- Gửi notification/webhook.
-- Gọi AI provider bằng raw B context.
+Returning HTTP `403` is insufficient if the backend has already:
+- Logged an audit entry containing the raw target record.
+- Created an export file before returning deny.
+- Stored B's rows in A's cache.
+- Dispatched a notification/webhook.
+- Called an AI provider with raw B context.
 
-Test expected outcome bao gồm **không có unauthorized side effects**.
+Expected test outcomes include **no unauthorized side effects**.
 
-### 24.5. Test privileged/bypass paths
+### 24.5. Testing privileged/bypass paths
 
-Database owner, superuser, `BYPASSRLS`, backup snapshot role và cloud object restore có thể vượt app-level guards. Với synthetic DB, kiểm tra **effective permission chains** qua SQL và control-plane một cách an toàn; không nâng quyền production chỉ để demo.
+Database owners, superusers, `BYPASSRLS`, backup snapshot roles, and cloud object restores can bypass app-level guards. With a synthetic DB, safely test **effective permission chains** across SQL and the control plane; never elevate production privileges just for a demo.
 
-### 24.6. Test label/purpose enforcement
+### 24.6. Testing label/purpose enforcement
 
-Tạo fixtures giả gắn classifications `PUBLIC_TEST`, `INTERNAL_TEST`, `RESTRICTED_TEST`, rồi test:
-- Unknown label fail-closed.
-- Restricted class không export sang external sandbox trái scope.
-- Caller không tự đổi label để bypass.
-- New schema field yêu cầu review.
-- Purpose mismatch bị deny.
-- Expired approval không cho job tiếp tục.
+Create synthetic fixtures tagged `PUBLIC_TEST`, `INTERNAL_TEST`, `RESTRICTED_TEST`, then test:
+- Unknown labels fail closed.
+- Restricted classes cannot be exported to out-of-scope external sandboxes.
+- Callers cannot self-modify labels to bypass controls.
+- New schema fields require review.
+- Purpose mismatches are denied.
+- Expired approvals prevent jobs from continuing.
 
-Nhãn là **test metadata**, còn enforcement phải thực sự check trusted registry.
+Labels are **test metadata**, while enforcement must verify against a trusted registry.
 
 ### 24.7. Anti-enumeration
 
-Khi actor A đoán ID của B, response code/timing/metadata có thể tiết lộ existence. Test allowed/denied behavior theo chính sách domain, tránh trả full error như `Order exists but belongs to Tenant B` nếu không được phép.
+When actor A guesses B's ID, response codes, timing, or metadata may reveal existence. Test allowed/denied behavior against domain policy, avoiding full error messages like `Order exists but belongs to Tenant B` when disallowed.
 
-## 25. Synthetic secrets, credentials và các trường nhạy cảm
+## 25. Synthetic secrets, credentials, and sensitive fields
 
-### 25.1. Không dùng real credentials trong fixtures
+### 25.1. Never use real credentials in fixtures
 
-- Không commit production `API_KEY`, JWT refresh token, OAuth client secret.
-- Không dùng private keys/secret manager exports thật.
-- Không copy production DB connection URL.
-- Không chèn signed URLs có quyền thật.
-- Không sử dụng password hashes thật.
-- Không lưu test secrets trong snapshots/CI logs ngoài scope.
+- Never commit production `API_KEY`, JWT refresh tokens, or OAuth client secrets.
+- Never use real private keys or secret manager exports.
+- Never copy production DB connection URLs.
+- Never embed live signed URLs carrying real permissions.
+- Never use real password hashes.
+- Never store test secrets in snapshots or out-of-scope CI logs.
 
-Một test yêu cầu xác minh “không log credential” có thể dùng **synthetic sentinel string** và assert sentinel không xuất hiện trong sinks, thay vì chạy test bằng secret production.
+A test verifying “no credential logging” can use a **synthetic sentinel string** and assert the sentinel does not appear in sinks, instead of running tests with a production secret.
 
-### 25.2. Fake token test không có quyền
+### 25.2. Fake token for unprivileged negative tests
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -1510,7 +1510,7 @@ Ví dụ:
 }
 ```
 
-Fake token chỉ dùng trong **test isolated auth setup**. Không gửi header marker tới real production endpoints. Một app có thể accept any token trong mock auth test, nên kiểm thử production auth behavior bằng identity/test issuer chính thức trong scope sandbox khi cần.
+Fake tokens apply only in **isolated test auth setups**. Never send marker headers to real production endpoints. An app might accept any token in a mock auth test, so verify production auth behavior using an official test identity/issuer within sandbox scope when needed.
 
 ### 25.3. Secrets scanning
 
@@ -1523,27 +1523,27 @@ Scan:
 - Notification payloads.
 - Vendor sandbox uploads.
 
-Scanner có false positives/false negatives; không coi “no alerts” là bằng chứng tuyệt đối không còn secret.
+Scanners have false positives and false negatives; never treat “no alerts” as absolute proof that no secrets remain.
 
-### 25.4. Keys cho test encryption
+### 25.4. Keys for encryption tests
 
-Một test có thể cần tạo test-only encryption key qua sandbox KMS/emulator và verify encrypt/decrypt/reject wrong principal. Không sao chép production key material để làm benchmark. Test cleanup không hủy shared production key hoặc làm mất DR data.
+A test may create a test-only encryption key via a sandbox KMS/emulator and verify encryption, decryption, and rejection of wrong principals. Never copy production key material for benchmarking. Test cleanup must never destroy shared production keys or lose DR data.
 
-### 25.5. Production-like fields có thể cần value giả đúng format
+### 25.5. Production-like fields may require valid-format fake values
 
-Nếu hệ validate token format/JWT claims, hãy dùng test issuer/signing key **không có bất kỳ quyền production nào**, cùng separate audience/environment. Không tự xây JWT ký giả rồi gửi tới production auth server. Authentication tests có thể cần nhiều cấu hình hơn unit fixtures đơn giản; ghi rõ boundary.
+If the system validates token formats or JWT claims, use a test issuer/signing key **with zero production permissions**, along with a separate audience/environment. Never forge fake-signed JWTs and send them to a production auth server. Authentication tests may require more setup than simple unit fixtures; document the boundary clearly.
 
-### 25.6. Secrets trong SQL scripts
+### 25.6. Secrets in SQL scripts
 
-Một file `seed.sql` có thể bị commit cùng connection string thực nếu developer copy lệnh production. Tách **SQL data fixtures** khỏi **connection settings**, dùng test env variables/secrets manager, và scan code review.
+A `seed.sql` file can accidentally be committed with a live connection string if a developer copies production commands. Separate **SQL data fixtures** from **connection settings**, use test environment variables or a secrets manager, and scan during code review.
 
-## 26. Synthetic test data cho logging, telemetry và audit
+## 26. Synthetic test data for logging, telemetry, and audit
 
-### 26.1. Test telemetry là một mục đích dữ liệu riêng
+### 26.1. Test telemetry is a distinct data purpose
 
-Logs/APM/SIEM thường sao chép request/response/bind parameters sang một hệ khác; do đó cần test **không log raw PII/secrets** bằng fake markers và kiểm tra actual sinks.
+Logs/APM/SIEM frequently replicate requests, responses, and bind parameters to another system; therefore test **no raw PII/secret logging** using fake markers and inspect actual sinks.
 
-### 26.2. Event mẫu
+### 26.2. Sample event
 
 ```json
 {
@@ -1557,11 +1557,11 @@ Logs/APM/SIEM thường sao chép request/response/bind parameters sang một h�
 }
 ```
 
-Không đưa giá trị token, raw customer row, full SQL bind parameters hoặc signed URL vào audit. Ngay test metadata về tenant/path có thể nhạy cảm nếu kết hợp, nên bounded labels và retention vẫn cần.
+Do not include token values, raw customer rows, full SQL bind parameters, or signed URLs in audit events. Even test metadata about tenants or paths can be sensitive in combination, so bounded labels and retention remain necessary.
 
-### 26.3. Những sinks nên kiểm tra
+### 26.3. Sinks to check
 
-| Sink | Rủi ro | Test |
+| Sink | Risk | Test |
 |---|---|---|
 | App logs | DTO/raw body dump | No synthetic secret marker |
 | HTTP client debug | Headers/query URLs | No authorization/cookies |
@@ -1574,28 +1574,28 @@ Không đưa giá trị token, raw customer row, full SQL bind parameters hoặc
 | Message DLQ | Failed full event | Bounded safe payload/TTL |
 | Browser console | User data in frontend logs | No private fields |
 
-### 26.4. Synthetic marker coverage không thay source-side prevention
+### 26.4. Synthetic marker coverage does not replace source-side prevention
 
-Một test có thể chứng minh marker không xuất hiện trong one collector, nhưng service khác vẫn log raw payload khi lỗi. Kết hợp **logging contract, code review, config review và test E2E** trên các đường high-risk; ghi hạn chế coverage.
+A test can prove a marker did not appear in one collector while another service still logs raw payloads on error. Combine **logging contracts, code review, config review, and E2E tests** on high-risk paths; document coverage limitations.
 
-### 26.5. Không in raw “bad row” khi test fail
+### 26.5. Never print raw “bad rows” on test failure
 
-Một validator nhận fixture chứa unexpected secret marker không nên throw exception gồm entire row. Ghi `fixture_ref, field_class, validation_code` và trỏ evidence vault nếu thật sự cần. Nếu test vô tình nhận production data, phải ưu tiên không làm nó lan sang CI logs.
+A validator receiving a fixture with an unexpected secret marker must not throw an exception containing the entire row. Log `fixture_ref, field_class, validation_code` and point to an evidence vault if truly needed. If a test accidentally receives production data, prioritize preventing it from spreading into CI logs.
 
-### 26.6. Negative test cho audit-of-audit
+### 26.6. Negative tests for audit-of-audit
 
-Một developer có thể sửa log collector filter hoặc disable audit để test xanh. Cần pipeline policy/monitoring độc lập và review changes; test synthetic logs không chứng minh security audit bất biến khi quyền admin quá rộng.
+A developer could alter a log collector filter or disable auditing to turn a test green. Require independent pipeline policy/monitoring and change reviews; synthetic log tests do not prove security audit immutability when admin privileges are overly broad.
 
-## 27. Dev/test environment isolation và quyền kết nối
+## 27. Dev/test environment isolation and connection permissions
 
-### 27.1. Environment separation là biện pháp cốt lõi
+### 27.1. Environment separation is a foundational control
 
-Dù fixture hoàn toàn synthetic, một test environment có thể bị cấu hình nhầm để gọi production services. Khi đó fake order có thể làm phát sinh email, thanh toán, giao hàng hoặc tạo record thật. Cần:
+Even with purely synthetic fixtures, a test environment can be misconfigured to call production services. A fake order could then trigger real emails, payments, deliveries, or live records. Require:
 
-- Account/project/namespace riêng.
-- Database URLs chỉ test.
+- Separate accounts/projects/namespaces.
+- Test-only database URLs.
 - Separate workload identities/secrets.
-- Network egress allowlist/sandbox.
+- Network egress allowlists/sandboxes.
 - Cloud resource tags/ownership.
 - CI deployment guards.
 - No default production fallback.
@@ -1603,70 +1603,70 @@ Dù fixture hoàn toàn synthetic, một test environment có thể bị cấu h
 - Synthetic-only seed/reset permissions.
 - Test service domains/notification endpoints.
 
-### 27.2. Fail-fast bảo vệ production
+### 27.2. Fail-fast production protection
 
-Một seeder có thể yêu cầu xác minh trước khi chạy:
-- `environment == "test"` từ trusted deployment config.
-- DB hostname/account/project thuộc approved test registry.
-- Database role không có production permissions.
-- Test schema/marker hiện hữu.
-- Explicit test run ID và bounded operations.
-- Connection pool không dùng shared production database.
+A seeder can require verification before running:
+- `environment == "test"` from trusted deployment config.
+- DB hostname/account/project belongs to an approved test registry.
+- Database role lacks production permissions.
+- Test schema/marker exists.
+- Explicit test run ID and bounded operations.
+- Connection pool does not target a shared production database.
 - No unexpected external endpoints.
 
-Một biến môi trường `ALLOW_TEST=true` do caller tự set **không đủ** nếu không có các ràng buộc về identity/resource. Cần kết hợp IAM và environment architecture thực.
+A self-supplied `ALLOW_TEST=true` environment variable is **insufficient** without identity and resource bindings. Combine it with real IAM and environment architecture.
 
-### 27.3. Sandbox provider không nhất thiết giống production
+### 27.3. Provider sandboxes may differ from production
 
-Payment/SMS/email SaaS sandbox có thể mô phỏng một phần behavior nhưng thiếu real fraud rules/rate limits/webhook timing. Test contract dựa sandbox, còn deployment readiness cần kế hoạch validation/rollout phù hợp, không tự gửi test giao dịch tới tài khoản khách thật.
+Payment/SMS/email SaaS sandboxes simulate partial behavior yet may lack real fraud rules, rate limits, or webhook timing. Test contracts against sandboxes, while deployment readiness needs proper validation/rollout plans—never send test transactions to real customer accounts.
 
-### 27.4. Test networks và internet egress
+### 27.4. Test networks and internet egress
 
-Một local integration test có thể không cần internet. Có thể chặn outbound except approved mocks. Đối với SaaS sandbox E2E, allowlist specific endpoints và kiểm tra redirects; không chấp nhận arbitrary destination URLs chứa payload.
+A local integration test may need no internet access at all. Block outbound traffic except approved mocks. For SaaS sandbox E2E tests, allowlist specific endpoints and inspect redirects; never accept arbitrary destination URLs carrying payloads.
 
 ### 27.5. Third-party test data retention
 
-Ngay cả test-only payload có thể được vendor lưu trong logs/backups. Nếu fixture thật sự synthetic không nhạy cảm, rủi ro thấp hơn, nhưng vẫn cần terms, credentials, sandbox cleanup, cost/volume và không biến test tenant thành nơi chứa production-derived dữ liệu.
+Even test-only payloads may be stored in vendor logs/backups. If fixtures are genuinely non-sensitive synthetic data, risk is lower, yet you still need terms, sandbox credentials, sandbox cleanup, cost/volume caps, and safeguards against turning test tenants into stores of production-derived data.
 
-### 27.6. Test data ở khu vực khác
+### 27.6. Test data across regions
 
-Synthetic test được gửi sang Cloud Region B có thể khác dữ liệu cá nhân thật, nhưng nếu generator dùng source production/training model hoặc giữ linked IDs thì vẫn phải đánh giá **cross-region transfer và hợp đồng**. Không mặc định staging ở nước khác được nhận mọi thứ vì folder ghi `test`.
+Synthetic test data sent to Cloud Region B differs from real personal data, yet if the generator used production sources/training models or retains linked IDs, **cross-region transfers and contracts** still require review. Never assume staging in another country can receive anything simply because the folder says `test`.
 
-### 27.7. Chặn test email/SMS ra người thật
+### 27.7. Blocking test emails/SMS to real people
 
-- Mail transport mock/sink.
-- SMS sandbox/numbers provider reserved for testing.
-- Push provider separate app bundle/project.
+- Mail transport mocks/sinks.
+- SMS sandboxes/numbers reserved by providers for testing.
+- Separate app bundles/projects for push providers.
 - No production credentials/routes.
-- Destinations derived from test-owned registry.
-- Tests assert notification suppressed or captured.
-- Disable outbound dispatch by default, review exceptional E2E.
+- Destinations derived from a test-owned registry.
+- Tests asserting notifications are suppressed or captured.
+- Outbound dispatch disabled by default, with exceptional E2E flows reviewed.
 
-Một địa chỉ `example.test` giảm khả năng email đến người thật nhưng **không thay** outbound guardrail.
+An `example.test` address reduces the chance of reaching a real person but **does not replace** outbound guardrails.
 
-## 28. CI/CD, Git và artifact lifecycle
+## 28. CI/CD, Git, and artifact lifecycle
 
-### 28.1. Dữ liệu test có thể vào Git hoặc pipeline
+### 28.1. Ways test data enters Git or pipelines
 
-Các đường:
-- SQL/CSV seed committed trong repo.
-- Test resources packaged vào JAR.
+Paths include:
+- SQL/CSV seeds committed to repos.
+- Test resources packaged into JARs.
 - CI artifacts/snapshots/screenshots.
 - Container layers/caches.
 - Failed build logs.
-- Test reports/screenshot diff.
+- Test reports/screenshot diffs.
 - Dependency scan caches.
-- Uploads tới cloud storage.
-- Release notes hoặc debug attachments.
+- Uploads to cloud storage.
+- Release notes or debug attachments.
 - Automated AI code assistant context.
 
-Nếu một fixture chứa production-derived data, mọi đường trên có thể trở thành **secondary copies**. Vì vậy provenance kiểm tra **trước khi commit/CI run** rất quan trọng.
+If a fixture contains production-derived data, every path above becomes a **secondary copy**. Provenance checks **before commit/CI execution** are therefore critical.
 
-### 28.2. Git history khó thu hồi tuyệt đối
+### 28.2. Git history is hard to purge completely
 
-Xóa một file nhạy cảm ở commit mới không xóa các clones, forks, CI caches, backups hoặc history đã phân phối. Nếu phát hiện production PII/secret trong repo, cần incident response và rotation/remediation tương ứng, không chỉ `git rm` rồi kết luận xong.
+Deleting a sensitive file in a new commit does not remove clones, forks, CI caches, backups, or distributed history. If production PII/secrets are found in a repo, execute incident response and rotation/remediation rather than just running `git rm` and calling it done.
 
-### 28.3. CI policy mẫu
+### 28.3. Sample CI policy
 
 ```yaml
 # Logical policy contract: not a native CI syntax.
@@ -1699,65 +1699,65 @@ synthetic_test_pipeline:
   status: illustrative_only
 ```
 
-File này **không tạo enforcement** nếu chưa nối vào CI platform/identity/storage policies. Không dùng `production_db_access: denied` làm bằng chứng thực khi CI runner vẫn giữ production secrets.
+This file **creates no enforcement** unless wired into CI platform/identity/storage policies. Do not cite `production_db_access: denied` as real evidence while the CI runner still holds production secrets.
 
-### 28.4. Test artifacts cần TTL và access controls
+### 28.4. Test artifacts require TTL and access controls
 
-Một file screenshot/memory dump có thể chứa session token hoặc data từ môi trường thật do config lỗi. Dù test dự kiến synthetic, áp:
+A screenshot or memory dump can capture session tokens or real-environment data due to misconfiguration. Even when tests are expected to be synthetic, enforce:
 - Bounded artifact retention.
-- Access by project/role.
+- Project/role-based access.
 - Secret scanning.
 - No public logs/artifacts for sensitive projects.
-- Tách key/credentials.
-- Incident workflow nếu scanner phát hiện nhạy cảm.
-- Cleanup caches/volumes.
+- Separate keys/credentials.
+- Incident workflows if scanners flag sensitive content.
+- Cache/volume cleanup.
 
-### 28.5. Reproducibility không cần lưu full DB dump
+### 28.5. Reproducibility without storing full DB dumps
 
-Để tái hiện lỗi, lưu **fixture version + seed + fixed clock + scenario_ref + code version**. Chỉ giữ full dump nếu cần và có approval/retention; ưu tiên regeneration từ rules.
+To reproduce failures, store **fixture version + seed + fixed clock + scenario_ref + code version**. Keep full dumps only when justified and covered by approval/retention; prefer rule-based regeneration.
 
-### 28.6. CI matrix và parallel runs
+### 28.6. CI matrices and parallel runs
 
-Parallel jobs dùng shared DB có thể đè dữ liệu, tạo race/flaky tests. Dùng isolated schema/database/tenant namespace per run và deterministic IDs có run prefix. Nhưng không đưa run IDs chứa secrets/PII vào bucket paths hoặc metrics.
+Parallel jobs sharing a DB can overwrite data, causing races and flaky tests. Use isolated schemas/databases/tenant namespaces per run and deterministic IDs with run prefixes. Never embed secrets or PII inside run IDs used in bucket paths or metrics.
 
-## 29. Retention, reset, deletion và backups của test data
+## 29. Retention, reset, deletion, and backups of test data
 
-### 29.1. Synthetic không có nghĩa giữ vô hạn
+### 29.1. Synthetic does not mean keep forever
 
-Dữ liệu rule-only thường ít nhạy cảm hơn, nhưng có thể chứa proprietary business logic, fixture vulnerabilities, internal endpoints hoặc historical data sources. Nên đặt retention theo **mục đích, environment, cost và security**, không tự giữ test buckets mãi.
+Rule-only data is generally less sensitive, yet it can still expose proprietary business logic, fixture vulnerabilities, internal endpoints, or historical data structures. Set retention by **purpose, environment, cost, and security**, rather than keeping test buckets indefinitely.
 
-### 29.2. Tách ít nhất bốn lớp
+### 29.2. Separate at least four layers
 
-1. **Source fixtures/rules:** Versioned và reviewed.
-2. **Ephemeral test DB/state:** Cần reset/cleanup sau run.
-3. **Test artifacts/logs:** Có thể chứa output, metadata, markers, secrets vô tình.
-4. **External recipients/backups:** CI vendor, cloud snapshots, SaaS sandbox, notification sinks.
+1. **Source fixtures/rules:** Versioned and reviewed.
+2. **Ephemeral test DB/state:** Reset/cleaned after runs.
+3. **Test artifacts/logs:** May contain outputs, metadata, markers, or accidental secrets.
+4. **External recipients/backups:** CI vendors, cloud snapshots, SaaS sandboxes, notification sinks.
 
-Mỗi lớp có owner, TTL, access và cleanup evidence khác nhau.
+Each layer has its own owner, TTL, access controls, and cleanup evidence.
 
-### 29.3. Reset idempotent
+### 29.3. Idempotent resets
 
-Một test reset chạy hai lần nên cho cùng môi trường rỗng/seed trạng thái đúng. Nhưng không dùng lệnh destructive generic nếu target database chưa xác minh test-only. Idempotency cũng áp cho retries/cancellation/failed pipelines.
+Running a test reset twice should produce the same clean/seeded state. However, never execute generic destructive commands unless the target database is verified as test-only. Idempotency also applies to retries, cancellations, and failed pipelines.
 
-### 29.4. Backup/restore test
+### 29.4. Backup/restore testing
 
-Synthetic data hữu ích để kiểm tra:
-- Restored snapshot chứa một record đã bị xóa tại T1?
-- Deletion ledger được replay đúng?
-- Test token/role đã revoke có được khôi phục không?
-- S3-like object versions đã expire?
-- Restore region/access/key grants còn đúng?
-- Không mở API cho đến khi policy reconciliation hoàn tất?
+Synthetic data is ideal for verifying:
+- Does a restored snapshot contain a record deleted at T1?
+- Is the deletion ledger replayed properly?
+- Are revoked test tokens/roles restored?
+- Have S3-like object versions expired?
+- Do restore regions/access/key grants remain valid?
+- Are APIs blocked until policy reconciliation completes?
 
-Đây là bài test **dữ liệu lifecycle thật** bằng fixture giả, không cần người thật.
+This tests the **real data lifecycle** with fake fixtures, requiring no real individuals.
 
-### 29.5. Khi synthetic file bị trộn với production-derived
+### 29.5. When synthetic files are mixed with production-derived data
 
-Một test bucket có cả record giả và file khách thật do upload nhầm phải được **classify theo dữ liệu có độ nhạy cao hơn** cho tới khi phân tách và review. Không auto purge tất cả nếu đang có incident/hold hợp lệ; nhưng cũng không tiếp tục public/share vì nghĩ bucket chỉ test.
+A test bucket holding both fake records and an accidentally uploaded real customer file must be **classified at the higher sensitivity level** until separated and reviewed. Do not auto-purge everything if an active incident or valid hold applies, nor continue sharing it publicly just because the bucket is labeled for testing.
 
 ### 29.6. Deletion/correction propagation
 
-Một customer record thật có thể được xóa ở source nhưng training-derived synthetic model/output vẫn còn thông tin liên quan tùy quá trình sinh. Cần evaluation và lifecycle phù hợp với policy. Với rule-based synthetic **không dùng source thật**, không cần gắn theo từng request xóa subject thật vì không có subject-linkage; nhưng phải chứng minh provenance đúng.
+A real customer record may be deleted at the source while a training-derived synthetic model/output still retains related information depending on how it was trained. Apply evaluation and lifecycle handling per policy. For rule-based synthetic data **using no real source**, individual subject deletion propagation is unnecessary because no subject linkage exists; however, provenance must be proven.
 
 ### 29.7. Cleanup evidence
 
@@ -1773,24 +1773,24 @@ backup_copy_status: not_created_in_scope
 unknown_targets: none_identified_within_named_coverage
 ```
 
-Đây là **mẫu kết quả**, không phải một xác nhận thực tế. Khi không quan sát được vendor sandbox backups hoặc cache, ghi `UNVERIFIED` và owner.
+This is a **sample result format**, not actual verification. When vendor sandbox backups or caches cannot be observed, record `UNVERIFIED` and assign an owner.
 
-## 30. SaaS, AI tools và đường chia sẻ synthetic data
+## 30. SaaS, AI tools, and synthetic data sharing paths
 
-### 30.1. Synthetic-first hữu ích với vendor
+### 30.1. Synthetic-first works well with vendors
 
-Các nhà cung cấp test automation, performance testing, BI, support SaaS hoặc AI có thể cần payload để chạy. Chỉ gửi **approved synthetic fixtures** thay vì upload customer database thật. Dù vậy vẫn kiểm tra:
-- Sandbox vs production endpoint.
-- Credentials chỉ sandbox.
+Test automation, performance testing, BI, support SaaS, or AI vendors often need sample payloads. Send only **approved synthetic fixtures** instead of uploading real customer databases. Even then, verify:
+- Sandbox vs. production endpoints.
+- Sandbox-only credentials.
 - Contractual/data processing terms.
 - Storage region/retention.
-- Onward processors và support access.
+- Onward processors and support access.
 - Test artifact deletion.
 - Outbound cost/side effects.
 
-### 30.2. LLM hỗ trợ tạo test cases từ schema
+### 30.2. LLM-assisted test case generation from schemas
 
-Một prompt an toàn hơn:
+A safer prompt:
 
 ```text
 You are generating fictional integration-test fixtures.
@@ -1810,147 +1810,147 @@ Generate 10 fictional JSON objects:
   - include scenario_ref and expected_validation_result
 ```
 
-Sau generation vẫn phải schema-validate và review; không đưa raw source records/prompt nội bộ có PII vào provider nếu không được phép.
+Generated output still requires schema validation and review; never send raw source records or internal prompts containing PII to unauthorized providers.
 
-### 30.3. Tool output cũng có thể chứa dữ liệu mới
+### 30.3. Tool outputs can introduce new data
 
-Một agent có SQL tool với quyền DB rộng có thể query production rồi đưa kết quả vào prompt ngay cả khi test fixture ban đầu synthetic. Giới hạn **tool identity, SQL templates, environment policy, selected columns, output schemas và egress**. “Chỉ test” không cho phép AI tự đọc production.
+An agent equipped with a broad SQL tool could query production and inject results into prompts even when initial test fixtures are synthetic. Restrict **tool identity, SQL templates, environment policies, selected columns, output schemas, and egress**. “Just for testing” does not authorize AI tools to read production.
 
-### 30.4. Model training on synthetic rule-only
+### 30.4. Model training on rule-only synthetic data
 
-Có thể train prototype/model pipeline trên rule-based synthetic để test code/serving/feature contracts, nhưng **performance trên synthetic không xác nhận production model quality**. Cần evaluation khi rollout và quản trị dữ liệu phù hợp.
+You can train prototype/model pipelines on rule-based synthetic data to test code, serving, and feature contracts, but **performance on synthetic data does not validate production model quality**. Proper evaluation at rollout and appropriate data governance remain required.
 
-### 30.5. Model trained from sensitive data
+### 30.5. Models trained on sensitive data
 
-Nếu generator/model đã dùng production, chia sẻ **model artifact** cũng có thể liên quan data leakage; xem artifact/weights/samples như protected assets cho tới review. Không chỉ scan output JSON rồi public model.
+If a generator/model used production data, sharing the **model artifact** can also pose data leakage risks; treat artifacts/weights/samples as protected assets until reviewed. Do not merely scan output JSON and publish the model publicly.
 
-### 30.6. Test webhook gửi đúng địa chỉ
+### 30.6. Routing test webhooks to the right address
 
-Dùng mock server hoặc sandbox endpoint thuộc quyền kiểm soát. Kiểm tra redirects và callback URLs không bị chỉ về production/external recipients do user input; dùng destination registry. Một synthetic payload đi tới sai vendor vẫn là operational/control incident.
+Use a controlled mock server or sandbox endpoint. Verify redirects and callback URLs cannot be steered toward production/external recipients via user input; enforce a destination registry. A synthetic payload delivered to the wrong vendor is still an operational/control incident.
 
 ### 30.7. Vendor offboarding
 
-Khi dừng SaaS sandbox:
+When retiring a SaaS sandbox:
 - Revoke tokens/accounts.
 - Disable future uploads.
 - Review historical files/logs.
 - Request deletion/expiry per agreement.
 - Record evidence/gaps.
-- Update fixture distribution registry.
-- Check backups/caches if within visibility.
+- Update the fixture distribution registry.
+- Check backups/caches within visibility.
 
-Không coi “sandbox account deleted” nghĩa mọi copy đã được xóa chắc chắn.
+Do not assume “sandbox account deleted” guarantees every copy was definitively erased.
 
-## 31. Chuyển đổi từ test datasets lấy từ production sang synthetic-first
+## 31. Migrating from production-derived test datasets to synthetic-first
 
-### 31.1. Tại sao legacy test copies nguy hiểm?
+### 31.1. Why legacy test copies are dangerous
 
-Nhiều hệ thống có lịch sử:
-- Developer tải production dump về local để debug.
-- Staging refresh bằng database snapshot thật.
-- Support chia sẻ vài customer rows qua ticket.
-- QA dùng một CSV có tên `anonymized` nhưng thiếu provenance.
-- BI demo dùng số liệu tháng trước của khách thật.
-- Test fixture lấy output từ incident và commit vào repo.
-- AI prompt/example lấy từ customer support case.
-- Test screenshot chứa address/phone/customer ID.
-- CI failure logs ghi response payload thật.
+Many systems have accumulated history:
+- Developers downloading production dumps locally to debug.
+- Staging refreshed from real database snapshots.
+- Support sharing customer rows in tickets.
+- QA using a CSV named `anonymized` lacking provenance.
+- BI demos using last month's real customer figures.
+- Test fixtures copied from incident outputs and committed to repos.
+- AI prompts/examples taken from customer support cases.
+- Test screenshots containing addresses/phones/customer IDs.
+- CI failure logs recording real response payloads.
 
-Những bản copy này có thể tiếp tục tồn tại qua **Git history, laptops, CI artifacts, vendor sandbox, backups, warehouse, object versions và screenshots**.
+These copies can persist across **Git history, laptops, CI artifacts, vendor sandboxes, backups, warehouses, object versions, and screenshots**.
 
-### 31.2. Không đổi tên file rồi gọi là synthetic
+### 31.2. Do not rename a file and call it synthetic
 
-Một file đã masked production cần được đánh giá lại theo provenance, quasi-identifiers, linked IDs, logs/copies, legal/purpose và retention. Việc thay email bằng `user@example.test` không xóa mọi mối liên hệ với source. Nếu mục tiêu chỉ là integration test, ưu tiên **tạo lại từ rules** thay vì cố cứu một dataset raw lớn.
+A masked production file must be re-evaluated for provenance, quasi-identifiers, linked IDs, logs/copies, legal/purpose rules, and retention. Replacing emails with `user@example.test` does not erase all links to the source. If the goal is integration testing, prefer **rebuilding from rules** over trying to salvage a large raw dataset.
 
-### 31.3. Kế hoạch migration có kiểm soát
+### 31.3. Controlled migration plan
 
-1. **Inventory:** Tìm các fixture sources được phép kiểm tra, owner, system/environment, size/classification, recipients và copies.
-2. **Quarantine:** Ngăn phát tán thêm những tập nghi production-derived hoặc unknown.
-3. **Purpose review:** Cần test behavior gì thực sự?
-4. **Schema/rules extraction:** Xác định constraints/edge cases không cần raw records.
-5. **New fixture design:** Rule-based synthetic, tenant test IDs, safe endpoints, reproducibility.
-6. **Baseline tests:** So regression correctness của code paths theo semantics, không copy old raw fixtures sang nơi mới ngoài scope.
-7. **Cutover:** Test services đọc new fixture registry; chặn old source.
-8. **Cleanup/remediation:** Xử lý old files/history/artifacts/vendor copies theo security/legal/retention process.
-9. **Evidence:** Ghi verified/pending/unknown target states.
-10. **Prevention:** CI gate từ chối unknown-provenance fixtures, ongoing scanning và code review.
+1. **Inventory:** Discover authorized-to-inspect fixture sources, owners, systems/environments, sizes/classifications, recipients, and copies.
+2. **Quarantine:** Halt further spread of suspected production-derived or unknown datasets.
+3. **Purpose review:** What behaviors actually need testing?
+4. **Schema/rules extraction:** Identify constraints and edge cases without raw records.
+5. **New fixture design:** Rule-based synthetic data, test tenant IDs, safe endpoints, reproducibility.
+6. **Baseline tests:** Compare regression correctness of code paths semantically without copying old raw fixtures to out-of-scope places.
+7. **Cutover:** Point test services to the new fixture registry; block the old source.
+8. **Cleanup/remediation:** Handle old files/history/artifacts/vendor copies per security/legal/retention processes.
+9. **Evidence:** Record verified/pending/unknown target states.
+10. **Prevention:** CI gates rejecting unknown-provenance fixtures, ongoing scanning, and code review.
 
-### 31.4. Không đọc thêm raw PII chỉ để xác minh cleanup
+### 31.4. Do not read extra raw PII just to verify cleanup
 
-Việc audit một file có thể dựa metadata, stored classifications, scanner trong controlled environment hoặc owner evidence. Chỉ mở raw source bằng principal được phép và scope cần thiết; tránh tạo thêm bản sao qua ticket/chat/screenshot.
+Auditing a file can rely on metadata, stored classifications, scanners in controlled environments, or owner evidence. Only open raw sources with an authorized principal and necessary scope; avoid spawning new copies via tickets, chats, or screenshots.
 
-### 31.5. Production-derived exception đôi khi có lý do
+### 31.5. Production-derived exceptions sometimes have valid grounds
 
-Một số bug quá đặc thù cần dữ liệu representative; nếu synthetic không đủ, thiết kế **case-bound exception**:
-- Tại sao không thể tái hiện bằng synthetic?
-- Chỉ fields/rows tối thiểu là gì?
-- Có thể aggregate/mask/pseudonymize ở source?
-- Ai phê duyệt và legal/privacy obligations nào áp dụng?
-- Target environment/region/recipient là gì?
-- Deadline/TTL/retention và controls?
-- Phải kiểm tra re-identification/memorization?
-- Làm sao revoke/cleanup/export logs?
-- Có đường tạo synthetic replacement cho tương lai không?
+Some highly specific bugs require representative data; when synthetic is insufficient, design a **case-bound exception**:
+- Why can it not be reproduced synthetically?
+- What are the minimal fields and rows?
+- Can it be aggregated/masked/pseudonymized at the source?
+- Who approves and which legal/privacy obligations apply?
+- What is the target environment/region/recipient?
+- What are the deadline/TTL/retention and controls?
+- Must re-identification/memorization be tested?
+- How will grants/logs be revoked/cleaned/exported?
+- Is there a path to build synthetic replacements for the future?
 
-**Exception không biến production-derived thành synthetic.** Giữ classification và audit phù hợp.
+**An exception does not turn production-derived data into synthetic data.** Maintain appropriate classification and audit controls.
 
-### 31.6. Lưu bug reproduction thay vì full records
+### 31.6. Save bug reproductions instead of full records
 
-Khi phát hiện bug với order thực:
-- Mô tả condition/state transition.
-- Tạo synthetic record có cùng shape/edge case.
-- Tách source identifiers và secret fields.
-- Pin fixed clock và event versions.
-- Viết assertion cụ thể.
-- Confirm bug reproduces với synthetic fixture.
-- Lưu fixture mới có provenance.
-- Cleanup sensitive debug artifacts theo policy.
+When a bug occurs on a real order:
+- Describe the condition/state transition.
+- Build a synthetic record with the same shape/edge case.
+- Strip source identifiers and secret fields.
+- Pin a fixed clock and event versions.
+- Write concrete assertions.
+- Confirm the bug reproduces on the synthetic fixture.
+- Store the new fixture with provenance.
+- Clean up sensitive debug artifacts per policy.
 
-### 31.7. Governance của test snapshots lâu năm
+### 31.7. Governance of long-lived test snapshots
 
-Một test DB snapshot cũ có thể chứa contact thật ngay cả khi hiện tại chỉ dùng synthetic. Cần xem lineage/restore paths, access, retention và legal hold trước cleanup. Không chỉ thay seeder rồi quên snapshots cũ.
+An old test DB snapshot may still hold real contacts even though current workflows use synthetic data. Inspect lineage/restore paths, access, retention, and legal holds before cleanup. Do not simply swap out the seeder and forget old snapshots.
 
-## 32. Incident response khi test data chứa dữ liệu thật hoặc gây tác động ngoài ý muốn
+## 32. Incident response when test data contains real data or causes unintended impact
 
-### 32.1. Những tín hiệu cần triage
+### 32.1. Signals requiring triage
 
-- Secret scanner phát hiện token production trong fixture.
-- Test CSV có customer emails thật hoặc linked IDs.
-- Seed script trỏ vào production DB.
-- Test gửi SMS/email tới người không thuộc test.
-- Sandbox payment gọi production payment endpoint.
-- Staging xuất snapshot production sang region/vendor ngoài scope.
-- CI logs chứa request body/Authorization.
-- LLM prompt đính kèm raw support records.
-- Generated synthetic output trùng nhiều rare records trong training.
-- Test bucket/backup có source không rõ.
-- External SaaS sandbox giữ production-derived data lâu hơn approved retention.
+- Secret scanner detects a production token in a fixture.
+- Test CSV contains real customer emails or linked IDs.
+- Seed script points at the production DB.
+- Test sends SMS/emails to non-test recipients.
+- Sandbox payment calls the production payment endpoint.
+- Staging exports a production snapshot to an out-of-scope region/vendor.
+- CI logs contain request bodies or Authorization headers.
+- LLM prompt includes raw support records.
+- Generated synthetic output matches multiple rare training records.
+- Test bucket/backup contains an unknown source.
+- External SaaS sandbox retains production-derived data past approved retention.
 
-### 32.2. Tách bằng chứng và kết luận
+### 32.2. Separate evidence from conclusions
 
-| Trạng thái | Ý nghĩa | Không được suy ra |
+| Status | Meaning | Do not infer |
 |---|---|---|
-| `SUSPECTED_PRODUCTION_DERIVED` | Có dấu hiệu lấy từ nguồn thật | Đã có unauthorized disclosure |
-| `REAL_SECRET_CONFIRMED` | Credential có quyền tồn tại trong test surface | Đã bị sử dụng trái phép |
-| `EXTERNAL_DISPATCH_CONFIRMED` | Test đã phát message/charge/webhook tới external endpoint | Mọi recipient đã đọc |
-| `UNAPPROVED_COPY_CONFIRMED` | Artifact lưu ngoài approved location | File đã được phát tán rộng |
-| `ACCESS_REVOKED` | Ngăn truy cập mới theo scope | Copies đã download đã bị xóa |
-| `SOURCE_ROTATED` | Key/token đã đổi | Historical logged copies đã sạch |
-| `CLEANUP_VERIFIED_IN_SCOPE` | Các mục đích kiểm tra được đã cleanup | Không còn bất kỳ bản sao nào |
-| `CLOSED_WITH_GAPS` | Đã chấp nhận residual unknowns theo governance | Không còn rủi ro |
+| `SUSPECTED_PRODUCTION_DERIVED` | Indicators suggest a real source | Unauthorized disclosure occurred |
+| `REAL_SECRET_CONFIRMED` | Live-privileged credential exists on test surface | It was exploited |
+| `EXTERNAL_DISPATCH_CONFIRMED` | Test sent message/charge/webhook to external endpoint | All recipients read it |
+| `UNAPPROVED_COPY_CONFIRMED` | Artifact stored outside approved location | File was broadly distributed |
+| `ACCESS_REVOKED` | New access blocked within scope | Downloaded copies are deleted |
+| `SOURCE_ROTATED` | Key/token rotated | Historical logged copies are purged |
+| `CLEANUP_VERIFIED_IN_SCOPE` | Inspectable targets cleaned up | Zero copies remain anywhere |
+| `CLOSED_WITH_GAPS` | Residual unknowns accepted under governance | Zero risk remains |
 
-### 32.3. Runbook tám bước
+### 32.3. Eight-step runbook
 
-1. **Triage:** Test run, fixture ref, owner, environment, source/provenance, loại data, recipients.
-2. **Contain:** Chặn seed/export/notification routes, quarantine artifacts, revoke compromised grants/keys theo incident severity.
-3. **Preserve safe evidence:** Record paths/hashes/IDs và timestamps trong store hạn quyền, không paste raw secret/PII vào public ticket.
-4. **Determine scope:** Local, Git, CI logs, container volumes, test DB, object buckets, SaaS, AI model prompts, backups, downloads.
-5. **Classify and assess:** Data categories/purpose/tenant/cross-region/legal/contract review khi cần.
-6. **Remediate:** Rotate exposed secrets, delete/restrict/return copies, notify affected owners/providers theo policy, tạo synthetic replacements.
-7. **Regress:** Test outbound guards, provenance checker, scanner, fixture contracts và access controls.
-8. **Close:** Evidence states per target, unknowns, remediation owner và deadline; không tự tuyên xóa toàn bộ.
+1. **Triage:** Test run, fixture ref, owner, environment, source/provenance, data types, recipients.
+2. **Contain:** Block seed/export/notification routes, quarantine artifacts, revoke compromised grants/keys per incident severity.
+3. **Preserve safe evidence:** Record paths/hashes/IDs and timestamps in a restricted store; do not paste raw secrets/PII into public tickets.
+4. **Determine scope:** Local, Git, CI logs, container volumes, test DBs, object buckets, SaaS, AI model prompts, backups, downloads.
+5. **Classify and assess:** Data categories, purpose, tenant, cross-region, legal/contract review as needed.
+6. **Remediate:** Rotate exposed secrets, delete/restrict/reclaim copies, notify affected owners/providers per policy, build synthetic replacements.
+7. **Regress:** Test outbound guards, provenance checkers, scanners, fixture contracts, and access controls.
+8. **Close:** Document evidence states per target, unknowns, remediation owners, and deadlines; never claim global deletion without proof.
 
-### 32.4. Sơ đồ xử lý
+### 32.4. Response flowchart
 
 ```mermaid
 flowchart TD
@@ -1967,26 +1967,26 @@ flowchart TD
     J --> K[Close scoped evidence and gaps]
 ```
 
-### 32.5. Không dùng output AI làm “bằng chứng đã xóa”
+### 32.5. Do not treat AI output as “proof of deletion”
 
-Nếu production rows đã được gửi cho AI vendor, yêu cầu model tạo replacement synthetic không làm biến mất prompt/training/log copies. Cần provider-specific lifecycle và contract review; đánh giá model/data artifacts nếu có.
+If production rows were sent to an AI vendor, asking the model to generate a synthetic replacement does not erase prompt/training/log copies. Conduct provider-specific lifecycle and contract reviews; evaluate model/data artifacts where applicable.
 
-### 32.6. Nếu test thật đã phát email/SMS/payment
+### 32.6. If tests actually sent real emails/SMS/payments
 
-Không chỉ kiểm tra code test. Phải xác định external recipients, transactions, potential charges/notifications, credentials, safeguards và trách nhiệm thông báo/hủy theo runbook. Không tái phát để xác minh nếu có thể dùng sandbox/mock evidence.
+Do not inspect only the test code. Identify external recipients, transactions, potential charges/notifications, credentials, safeguards, and notification/cancellation duties per runbook. Do not re-trigger live flows to verify fixes when sandbox/mock evidence suffices.
 
-### 32.7. Sau sự cố cần cải thiện quy trình
+### 32.7. Post-incident process improvements
 
-- Pre-commit scanning và fixture manifest.
-- CI verify test-only database identity.
-- No outbound by default.
-- No prod credentials in test runner.
-- Sandbox account registration/owner.
-- Synthetic-only data class and version.
+- Pre-commit scanning and fixture manifests.
+- CI verification of test-only database identity.
+- No outbound dispatch by default.
+- No production credentials in test runners.
+- Sandbox account registration/ownership.
+- Synthetic-only data classes and versioning.
 - Incident training.
 - Periodic legacy fixture cleanup.
 
-### 32.8. Mẫu báo cáo giả lập
+### 32.8. Illustrative incident report template
 
 ```text
 Finding ref:
@@ -2019,51 +2019,51 @@ Limitations:
   No assumption a token-looking string is valid without validation
 ```
 
-Đây là **ví dụ học tập**, không phải sự cố đã xảy ra.
+This is a **learning example**, not an actual incident.
 
-## 33. Risk register: kịch bản cần bảo vệ khi dùng Synthetic test data
+## 33. Risk register: scenarios to guard against when using Synthetic test data
 
-### 33.1. Danh mục rủi ro mô phỏng
+### 33.1. Illustrative risk catalog
 
-| ID | Tình huống | Nguyên nhân | Control cần kiểm tra |
+| ID | Scenario | Root cause | Control to verify |
 |---|---|---|---|
 | **SYN-R01** | Fixture copied raw customer emails | Unreviewed production sample | Provenance gate |
-| **SYN-R02** | “Masked” CSV vẫn có exact timestamps/amounts | Quasi identifiers | Derived-data privacy review |
-| **SYN-R03** | Faker email trỏ domain thật | Unsafe recipient pattern | Reserved test domains + no dispatch |
-| **SYN-R04** | Phone fixture nhận SMS thật | Production connector | Sandbox/mock + endpoint guard |
-| **SYN-R05** | Fake payment tạo charge thực | Wrong credentials/endpoints | Test-only payment identity |
-| **SYN-R06** | Fixture chứa production API key | Copy-paste secret | Secrets scan + rotate |
-| **SYN-R07** | JWT signing key production dùng trong test | Credential reuse | Separate test issuer/keys |
-| **SYN-R08** | Test UUID trùng với real resource | Namespace collision | Isolation + refs |
-| **SYN-R09** | Tenant ID do client tự chọn | Auth boundary bypass | Verified tenant context |
+| **SYN-R02** | “Masked” CSV still retains exact timestamps/amounts | Quasi-identifiers | Derived-data privacy review |
+| **SYN-R03** | Faker email points to a real domain | Unsafe recipient pattern | Reserved test domains + no dispatch |
+| **SYN-R04** | Phone fixture receives real SMS | Production connector | Sandbox/mock + endpoint guard |
+| **SYN-R05** | Fake payment creates a real charge | Wrong credentials/endpoints | Test-only payment identity |
+| **SYN-R06** | Fixture contains production API key | Copy-pasted secret | Secrets scan + rotation |
+| **SYN-R07** | Production JWT signing key used in tests | Credential reuse | Separate test issuer/keys |
+| **SYN-R08** | Test UUID collides with real resource | Namespace collision | Isolation + refs |
+| **SYN-R09** | Client chooses tenant ID freely | Auth boundary bypass | Verified tenant context |
 | **SYN-R10** | Seeder connects to production DB | Wrong URL/profile | Fail-fast resource identity |
-| **SYN-R11** | Cleanup TRUNCATE nhầm shared DB | Destructive test command | Scoped identity/test-only DB |
+| **SYN-R11** | Cleanup `TRUNCATE` hits shared DB by mistake | Destructive test command | Scoped identity/test-only DB |
 | **SYN-R12** | Testcontainer mounts prod secrets | CI credential exposure | Separate runner identities |
-| **SYN-R13** | CI artifact có full failed DTO | Raw payload logging | Safe failure output |
-| **SYN-R14** | Git fixture file chứa PII | Missing review | Pre-commit + incident process |
-| **SYN-R15** | Xóa file nhưng Git clones còn | Historical copy gap | Copy inventory/remediation |
-| **SYN-R16** | LLM prompt chứa real support tickets | Unsafe AI workflow | Schema-only prompting |
-| **SYN-R17** | LLM output lặp confidential text | Memorization/prompt leak | Output review/schema checks |
-| **SYN-R18** | Tabular synthesizer fit production without purpose | Unauthorized processing | Approved training scope |
+| **SYN-R13** | CI artifact contains full failed DTO | Raw payload logging | Safe failure output |
+| **SYN-R14** | Git fixture file contains PII | Missing review | Pre-commit + incident process |
+| **SYN-R15** | File deleted but Git clones remain | Historical copy gap | Copy inventory/remediation |
+| **SYN-R16** | LLM prompt includes real support tickets | Unsafe AI workflow | Schema-only prompting |
+| **SYN-R17** | LLM output repeats confidential text | Memorization/prompt leak | Output review/schema checks |
+| **SYN-R18** | Tabular synthesizer fitted on prod without purpose | Unauthorized processing | Approved training scope |
 | **SYN-R19** | Generator memorizes unique record | Privacy leakage | Exact/near-match/attack tests |
-| **SYN-R20** | Synthetic has no exact copies but rare group leaks | False anonymity | Contextual inference review |
-| **SYN-R21** | DP label applied without accountant | Invalid guarantee | DP mechanism verification |
-| **SYN-R22** | User contributes many events, DP record-level | Wrong protected unit | User-level contribution bounds |
+| **SYN-R20** | Synthetic data has no exact copies yet rare group leaks | False anonymity | Contextual inference review |
+| **SYN-R21** | DP label applied without privacy accountant | Invalid guarantee | DP mechanism verification |
+| **SYN-R22** | User contributes many events, DP is record-level | Wrong protected unit | User-level contribution bounds |
 | **SYN-R23** | Repeated synthetic releases from same source | Privacy composition | Budget/release inventory |
 | **SYN-R24** | Synthetic stats copied to public report | Small-cell issues | Recipient-specific release |
 | **SYN-R25** | Model weights released without privacy review | Artifact memorization | Model classification/IAM |
-| **SYN-R26** | Uniform distribution hides hot tenants | Bad performance fidelity | Skewed load profiles |
+| **SYN-R26** | Uniform distribution hides hot tenants | Poor performance fidelity | Skewed load profiles |
 | **SYN-R27** | Independent fields violate relationships | Invalid generator | Invariant validation |
 | **SYN-R28** | All orders always succeed | Missing negative tests | Named edge scenarios |
-| **SYN-R29** | Fixture never tests deletion/restore | Lifecycle gap | Restore/deletion tests |
-| **SYN-R30** | Fixed clock missing | Flaky temporal tests | Inject Clock |
+| **SYN-R29** | Fixtures never test deletion/restore | Lifecycle gap | Restore/deletion tests |
+| **SYN-R30** | Fixed clock missing | Flaky temporal tests | Inject `Clock` |
 | **SYN-R31** | Random seed not recorded | Unreproducible failure | Seed/version in audit |
 | **SYN-R32** | Parallel tests share mutable fixture | Race/flaky tests | Per-run isolation |
 | **SYN-R33** | SQL fixture uses wrong schema version | Migration mismatch | Versioned contracts |
-| **SYN-R34** | Builder accepts orphan child entities | Relational invalidity | FK/invariant tests |
-| **SYN-R35** | Unicode edge not generated | Encoding bug missed | Language/encoding scenarios |
+| **SYN-R34** | Builder allows orphan child entities | Relational invalidity | FK/invariant tests |
+| **SYN-R35** | Unicode edge cases not generated | Encoding bug missed | Language/encoding scenarios |
 | **SYN-R36** | Timezone/DST omitted | Incorrect date logic | Fixed zones/boundary tests |
-| **SYN-R37** | Test response denied but cache gets forbidden data | Hidden side effect | End-to-end auth assertions |
+| **SYN-R37** | Test response denied yet cache gets forbidden data | Hidden side effect | End-to-end auth assertions |
 | **SYN-R38** | Test data marked PUBLIC based on filename | Untrusted label | Provenance/classification |
 | **SYN-R39** | Sandbox SaaS receives production fields | Mixed pipeline | Source field allowlist |
 | **SYN-R40** | Vendor retains test data indefinitely | Lifecycle gap | Retention/offboarding |
@@ -2071,26 +2071,26 @@ Limitations:
 | **SYN-R42** | DLP alert echoes raw secret | Secondary disclosure | Finding refs only |
 | **SYN-R43** | Unit mock hides SQL RLS bypass | Inadequate integration coverage | Actual DB role tests |
 | **SYN-R44** | CI test uses shared prod backup vault | Unauthorized copy access | Separate accounts/buckets |
-| **SYN-R45** | Migration uses raw production dump to seed | Short-cut overcollection | Pre-migration synthetic fixture |
+| **SYN-R45** | Migration uses raw production dump to seed | Shortcut overcollection | Pre-migration synthetic fixture |
 | **SYN-R46** | Old test bucket contains production-derived snapshots | Legacy copies | Quarantine/asset review |
 | **SYN-R47** | Restore reintroduces deleted real record | Missing lifecycle reconciliation | Deletion ledger tests |
 | **SYN-R48** | Synthetic marker used as auth bypass | Caller-controlled metadata | Enforce trusted identity |
-| **SYN-R49** | No scanner findings assumed no PII | Coverage gap | Provenance and manual review |
-| **SYN-R50** | One E2E test pass claimed full safety | Scope overstatement | Evidence-based coverage report |
+| **SYN-R49** | No scanner findings assumed to mean no PII | Coverage gap | Provenance and manual review |
+| **SYN-R50** | One E2E test pass claimed as full safety | Scope overstatement | Evidence-based coverage report |
 | **SYN-R51** | AI SQL tool reads prod despite synthetic prompt | Tool privilege | Environment/purpose-scoped tool |
 | **SYN-R52** | Test names cause real-world confusion | Unclear fixtures | Obvious TEST-only markers |
 | **SYN-R53** | Container log retained longer than fixture | Artifact lifecycle | Log TTL/scrubbing |
-| **SYN-R54** | CSV fixture formula executed in spreadsheet | Output injection | Format-safe encoding/tests |
+| **SYN-R54** | CSV fixture formula executes in spreadsheet | Output injection | Format-safe encoding/tests |
 | **SYN-R55** | Generated data bypasses consent/hold logic in test | Scenario gaps | Rights/hold negative cases |
 | **SYN-R56** | Test DB RLS GUC set by untrusted SQL caller | Spoofable tenant context | Trusted identity/RLS test |
 | **SYN-R57** | Vendor support person accesses sandbox real data | Unexpected remote processing | Vendor access/data provenance |
-| **SYN-R58** | Test synthetic dataset too large, DoS shared CI | Unbounded scale | Quotas/concurrency/isolation |
-| **SYN-R59** | Snapshot seeding bypasses masking policy | Copy path unreviewed | Synthetic-first recovery tests |
-| **SYN-R60** | Cleanup report says all deleted with vendor unknown | False closure | Per-target VERIFIED/UNKNOWN |
+| **SYN-R58** | Test synthetic dataset too large, DoS on shared CI | Unbounded scale | Quotas/concurrency/isolation |
+| **SYN-R59** | Snapshot seeding bypasses masking policy | Unreviewed copy path | Synthetic-first recovery tests |
+| **SYN-R60** | Cleanup report claims all deleted with vendor unknown | False closure | Per-target VERIFIED/UNKNOWN |
 
-Đây là **risk scenarios minh họa**, không phải findings của repository/hệ thống thực. Mỗi finding thực cần owner, actual evidence, scope, remediation và expected verification.
+These are **illustrative risk scenarios**, not findings from a real repository or system. Each real finding requires an owner, actual evidence, scope, remediation, and expected verification.
 
-### 33.2. Risk register mẫu
+### 33.2. Sample risk register
 
 ```yaml
 risk_ref: SYN-TEST-RISK-018
@@ -2137,71 +2137,71 @@ review_triggers:
   - dataset_release_frequency_change
 ```
 
-Đây là **schema học tập**, không phải bằng chứng đã kiểm thử. `state: NEEDS_VERIFICATION` phải được thay bằng trạng thái khác chỉ khi evidence thực tế phù hợp.
+This is a **learning schema**, not proof of completed testing. `state: NEEDS_VERIFICATION` may only be transitioned when backed by appropriate real evidence.
 
-### 33.3. Trọng số rủi ro theo loại generator
+### 33.3. Risk weighting by generator type
 
-- Rule-only không dùng production: tập trung **accidental real secrets/recipients/config**, schema correctness và test coverage.
-- Production-derived masked: thêm **source-linkability, permission/copy chains, retention/legal**.
-- Production-fitted synthetic model: thêm **membership/attribute inference, exact copies, artifact memorization, repeated releases**.
-- AI-generated fixtures: thêm **prompt/output data governance, model endpoint, hallucinated identifiers và tool privileges**.
+- Rule-only without production: focus on **accidental real secrets/recipients/config**, schema correctness, and test coverage.
+- Production-derived masked: add **source linkability, permission/copy chains, retention/legal controls**.
+- Production-fitted synthetic model: add **membership/attribute inference, exact copies, artifact memorization, repeated releases**.
+- AI-generated fixtures: add **prompt/output data governance, model endpoints, hallucinated identifiers, and tool privileges**.
 
-Không áp checklist một cách máy móc: chọn tests theo **provenance và threat model**.
+Do not apply checklists mechanically: select tests based on **provenance and threat model**.
 
-## 34. Case study: kiểm thử Spring Boot đa tenant mà không sao chép customer records
+## 34. Case study: testing multi-tenant Spring Boot without copying customer records
 
-### 34.1. Bối cảnh giả lập
+### 34.1. Fictional context
 
-Một nền tảng thương mại điện tử gồm:
+An e-commerce platform comprises:
 - **Checkout API** (Spring Boot).
-- **PostgreSQL** với customers, orders, shipments, payment attempts.
-- **Kafka** phát shipment status events.
-- **Redis/cache** cho order lookups.
-- **Object store** cho invoice/export files.
-- **APM/SIEM** cho telemetry.
-- **Payment/Email/Carrier SaaS** tích hợp.
-- **AI Support Assistant** có tool đọc case-level data.
-- **BI warehouse** tạo weekly KPI.
-- **Backup/DR** và deletion ledger.
+- **PostgreSQL** with customers, orders, shipments, payment attempts.
+- **Kafka** publishing shipment status events.
+- **Redis/cache** for order lookups.
+- **Object store** for invoice/export files.
+- **APM/SIEM** for telemetry.
+- **Payment/Email/Carrier SaaS** integrations.
+- **AI Support Assistant** with a tool reading case-level data.
+- **BI warehouse** producing weekly KPIs.
+- **Backup/DR** and deletion ledger.
 
-Team muốn kiểm thử **tenant isolation, dedup events, on-time KPI, export permissions, no credential logging, retention/restore và SaaS callbacks**. Những tên, IDs và số lượng trong case đều **giả định**.
+The team wants to test **tenant isolation, dedup events, on-time KPIs, export permissions, no credential logging, retention/restore, and SaaS callbacks**. All names, IDs, and counts in this case are **fictional**.
 
-### 34.2. Tình trạng ban đầu
+### 34.2. Initial state
 
-1. Staging refresh từ production DB dump hàng tuần.
-2. Chỉ customer name/email được thay; order amounts/times/locations giữ nguyên.
-3. Test data được gọi “synthetic” dù provenance vẫn từ production.
-4. CI runner có production database credentials.
-5. Kafka test topic dùng chung broker và ACL chưa tách.
-6. Payment/email clients default tới production khi biến sandbox thiếu.
-7. Test fixtures có một bearer token copy từ issue/ticket.
-8. AI assistant prompt dùng raw customer support transcript để tạo test cases.
-9. Unit tests chỉ có một tenant và mọi order thành công.
-10. SQL seed thiếu edge cases duplicate/out-of-order.
-11. Test logs dump full request/response on assertion fail.
-12. CI artifacts được lưu quá lâu mà không rõ owner.
-13. DR drill restore production snapshot vào staging không có deletion replay.
-14. Một vendor sandbox giữ historical test payloads không được kiểm kê.
-15. Team kết luận “data đã an toàn vì test environment không public”.
+1. Staging refreshes weekly from a production DB dump.
+2. Only customer name/email are replaced; order amounts/times/locations stay untouched.
+3. Test data is called “synthetic” despite provenance from production.
+4. CI runner holds production database credentials.
+5. Kafka test topic shares a broker with unseparated ACLs.
+6. Payment/email clients default to production when sandbox variables are missing.
+7. Test fixtures contain a bearer token copied from an issue/ticket.
+8. AI assistant prompts use raw customer support transcripts to generate test cases.
+9. Unit tests cover only one tenant and all orders succeed.
+10. SQL seeds lack duplicate/out-of-order edge cases.
+11. Test logs dump full requests/responses on assertion failure.
+12. CI artifacts are retained indefinitely without clear owners.
+13. DR drills restore production snapshots to staging without deletion replay.
+14. A vendor sandbox retains uninventoried historical test payloads.
+15. The team concludes “the data is safe because the test environment isn't public.”
 
-### 34.3. Bước 1 — Xác định mục tiêu và bỏ raw production dependencies
+### 34.3. Step 1 — Define objectives and eliminate raw production dependencies
 
-| Test family | Điều cần kiểm tra | Synthetic fixture tối thiểu |
+| Test family | What to verify | Minimal synthetic fixture |
 |---|---|---|
-| Tenant authorization | A không đọc được B | 2 fake tenants, 2 fake orders |
-| Delivery KPI | Dedup và deadline | 1 on-time, 1 late, 1 duplicate |
-| API contract | JSON/schema validation | Vài payload fake |
-| Payment idempotency | Retry không charge hai lần | Fake payment attempt IDs |
-| Notification | Không gửi tới người thật | Mock/sandbox recipients |
-| Export security | Không export raw contacts/tenants khác | Fake contact marker + approved projection |
-| Credential logging | Không log Authorization | Fake secret sentinel |
+| Tenant authorization | A cannot read B | 2 fake tenants, 2 fake orders |
+| Delivery KPI | Dedup and deadline | 1 on-time, 1 late, 1 duplicate |
+| API contract | JSON/schema validation | A few fake payloads |
+| Payment idempotency | Retry does not double-charge | Fake payment attempt IDs |
+| Notification | No dispatch to real people | Mock/sandbox recipients |
+| Export security | No raw contacts or other tenants exported | Fake contact marker + approved projection |
+| Credential logging | Authorization not logged | Fake secret sentinel |
 | Retention | Expired records inaccessible | Fixed clock + fake expiry |
-| DR restore | Deleted record không phục hồi trái policy | T0/T1/T2 synthetic event |
-| Load | Query behavior trên 1 triệu rows | Generated fake events, skew profile |
-| AI tool auth | Không query production/full CRM | Fake case + scoped tool |
+| DR restore | Deleted record not resurrected against policy | T0/T1/T2 synthetic events |
+| Load | Query behavior at 1M rows | Generated fake events, skew profile |
+| AI tool auth | Cannot query production/full CRM | Fake case + scoped tool |
 | Warehouse | Correct KPI, no raw PII | Approved aggregate fixture |
 
-### 34.4. Bước 2 — Tách environment
+### 34.4. Step 2 — Isolate environments
 
 ```mermaid
 flowchart TD
@@ -2223,9 +2223,9 @@ flowchart TD
     L -.-> I
 ```
 
-Sơ đồ mô tả **kiến trúc mục tiêu**. Cần test IAM/network/config thực để khẳng định CI không chạm production; một dòng “no access” trong diagram không enforce.
+The diagram depicts the **target architecture**. Actual IAM/network/config tests are required to confirm CI cannot touch production; a “no access” line in a diagram enforces nothing.
 
-### 34.5. Bước 3 — Versioned scenario packs
+### 34.5. Step 3 — Versioned scenario packs
 
 ```yaml
 fixture_pack_ref: ECOMMERCE_SYNTHETIC_V4
@@ -2263,47 +2263,47 @@ integrations:
 status: illustrative_only
 ```
 
-### 34.6. Bước 4 — Thiết kế assertions rõ
+### 34.6. Step 4 — Design clear assertions
 
-- API Tenant A→Tenant B trả denied **không leak metadata B**.
-- Duplicate shipment event không tăng KPI.
-- Fixed clock hết hạn token đúng tại boundary.
-- Đơn refund/cancelled xử lý theo domain contract.
-- Export trả **đúng projection**, không có phone/customer ID.
-- DB role dùng Testcontainers không thể đọc raw-like restricted table khi kiểm RBAC/RLS.
-- Mock payment provider nhận đúng một idempotent request.
-- Test APM log không chứa fake bearer sentinel.
-- Deletion/correction ledger được replay sau synthetic DR restore.
-- No real outbound network traffic during test.
-- Cleanup hết test run không để lại target artifacts ngoài retention.
+- Tenant A→Tenant B API returns denied **without leaking B's metadata**.
+- Duplicate shipment event does not inflate KPIs.
+- Fixed clock expires tokens cleanly at the boundary.
+- Refund/cancelled orders follow the domain contract.
+- Exports return the **exact projection**, excluding phone/customer IDs.
+- Testcontainers DB role cannot read raw-like restricted tables when testing RBAC/RLS.
+- Mock payment provider receives exactly one idempotent request.
+- Test APM logs contain no fake bearer sentinel.
+- Deletion/correction ledger replays after synthetic DR restore.
+- Zero real outbound network traffic during tests.
+- Post-run cleanup leaves no target artifacts beyond retention.
 
-### 34.7. Bước 5 — Test “không có bản sao thật”
+### 34.7. Step 5 — Test “no real copies”
 
-Cần evidence từ:
+Gather evidence from:
 - Fixture provenance/manifests.
-- CI database/account config.
+- CI database/account configs.
 - Secrets/PII scanner scope.
-- Code review of generators.
-- Source schema without production row samples.
+- Code reviews of generators.
+- Source schemas without production row samples.
 - Network egress/mock provider logs.
-- Staging/CI object inventory.
-- Historical legacy raw dumps and vendor sandbox review.
+- Staging/CI object inventories.
+- Historical legacy raw dumps and vendor sandbox reviews.
 
-Một synthetic-only CI run **không xóa** historical production-derived files đã lưu trước đó. Migration/cleanup phải có workstream riêng.
+A synthetic-only CI run **does not delete** previously stored historical production-derived files. Migration and cleanup require a dedicated workstream.
 
-### 34.8. Bước 6 — Thay một lỗi thật bằng synthetic regression
+### 34.8. Step 6 — Replace a real bug with synthetic regression
 
-Ví dụ production xảy ra lỗi giao hàng tạo 2 events duplicate cùng `shipment_ref` nhưng khác ingestion time:
+For instance, a production delivery bug emitted 2 duplicate events sharing `shipment_ref` with different ingestion times:
 
-1. Support/incident team ghi semantics lỗi và bounded metadata, không đưa raw order/contact vào issue công khai.
-2. QA tạo `SHIP-TEST-A-001` với events đúng pattern version/retry.
-3. Test assert KPI chỉ tính một lần.
-4. CI chạy bằng test-only DB/broker.
-5. Fixture được versioned, có seed/fixed clock/provenance.
-6. Source production incident artifact được quản lý theo retention riêng.
-7. Future regression không cần đọc record khách thật.
+1. Support/incident team records bug semantics and bounded metadata without putting raw orders/contacts into public issues.
+2. QA creates `SHIP-TEST-A-001` with events matching the version/retry pattern.
+3. Test asserts KPI counts the delivery only once.
+4. CI runs against test-only DB/broker.
+5. Fixture is versioned with seed/fixed clock/provenance.
+6. Source production incident artifacts follow separate retention.
+7. Future regressions never need to read real customer records.
 
-### 34.9. Bước 7 — Mẫu evidence report
+### 34.9. Step 7 — Sample evidence report
 
 ```text
 Project:
@@ -2334,140 +2334,140 @@ Limitations:
   Does not claim absolute prevention of all data leaks
 ```
 
-### 34.10. Kết luận case study
+### 34.10. Case study conclusion
 
-Chọn synthetic không làm test kém thực tế nếu team **mô hình hóa đúng rules, constraints, transactions và failure modes**. Ngược lại, dùng production dump có thể khiến một số bug dễ tái hiện hơn ban đầu nhưng tạo nợ kỹ thuật lớn về **PII copies, IAM, vendor retention và incident response**.
+Choosing synthetic data does not make tests unrealistic when the team **properly models rules, constraints, transactions, and failure modes**. Conversely, relying on production dumps may make certain bugs easier to reproduce initially yet accumulates major technical debt across **PII copies, IAM, vendor retention, and incident response**.
 
-## 35. Ma trận kiểm thử Synthetic test data
+## 35. Synthetic test data test matrix
 
-Mỗi case nên ghi **fixture/profile, actor/tenant, source provenance, generator/seed/clock version, target environment, expected outcome, actual result, evidence và uncovered paths**. Đây là **bộ tình huống định hướng**, chưa phải kết quả được chạy trên dự án.
+Each case should record **fixture/profile, actor/tenant, source provenance, generator/seed/clock version, target environment, expected outcome, actual result, evidence, and uncovered paths**. This is a **guiding set of scenarios**, not results executed on a project.
 
-### 35.1. Provenance, classification và source minimization
+### 35.1. Provenance, classification, and source minimization
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected outcome |
 |---|---|---|
-| **STD-001** | Fixture được tạo hoàn toàn từ business rules đã duyệt | Provenance được ghi, không phụ thuộc raw production |
-| **STD-002** | Fixture có unknown provenance | Quarantine/review, không auto-share |
-| **STD-003** | File “synthetic.csv” chứa customer email thật | Scanner/review phát hiện, label không tự hạ |
-| **STD-004** | Production sample bị đổi name/email rồi gọi synthetic | Classification là production-derived/restricted |
-| **STD-005** | Hash ổn định của real customer ID được dùng làm seed | Phát hiện linkability/unapproved source |
-| **STD-006** | Test manifest thiếu generator/version/owner | Governance gate fail/review |
-| **STD-007** | Generator copy production support notes | Chặn raw free-text inputs ngoài purpose |
-| **STD-008** | Seed fixture có production API token | Detect/secrets incident, không cho commit |
-| **STD-009** | Test dataset thiếu direct ID nhưng vẫn có rare quasi-ID | Privacy review, không auto PUBLIC |
-| **STD-010** | Rule-only synthetic dataset được gắn test-only label | Label phù hợp provenance đã verify |
-| **STD-011** | Unknown source field xuất hiện trong fixture | Schema allowlist reject/review |
-| **STD-012** | Fixture có nhiều cột ngoài nhu cầu test | Minimization review, không copy tự động |
-| **STD-013** | Generated email tại real customer domain | Reject/replace test-owned/reserved domain |
-| **STD-014** | Generated phone có thể dispatch thật | Mock/sandbox routes, không gửi thật |
-| **STD-015** | Synthetic IDs trùng namespace production | Environment/namespace validation fail |
-| **STD-016** | Test name giống khách thật do hardcode | Không copy source, sử dụng test-only marker |
-| **STD-017** | Source dataset vào model training không được approve | Deny training data flow |
-| **STD-018** | Generator artifact không có classification | Restrict/review |
-| **STD-019** | Synthetic output được public bằng tên file | Recipient/output review bắt buộc |
-| **STD-020** | Data product đổi purpose sang AI training | Change review, không tự reuse fixture |
+| **STD-001** | Fixture created strictly from approved business rules | Provenance recorded, zero raw production dependency |
+| **STD-002** | Fixture has unknown provenance | Quarantine/review, no auto-sharing |
+| **STD-003** | File `synthetic.csv` contains real customer emails | Scanner/review flags it; label not auto-downgraded |
+| **STD-004** | Production sample has name/email changed and is called synthetic | Classified as production-derived/restricted |
+| **STD-005** | Stable hash of real customer ID used as seed | Detects linkability/unapproved source |
+| **STD-006** | Test manifest lacks generator/version/owner | Governance gate fails/triggers review |
+| **STD-007** | Generator copies production support notes | Blocks raw free-text inputs outside purpose |
+| **STD-008** | Seed fixture contains production API token | Detected/secrets incident, commit blocked |
+| **STD-009** | Test dataset lacks direct IDs yet retains rare quasi-IDs | Privacy review required, not auto-PUBLIC |
+| **STD-010** | Rule-only synthetic dataset assigned test-only label | Label matches verified provenance |
+| **STD-011** | Unknown source field appears in fixture | Schema allowlist rejects/triggers review |
+| **STD-012** | Fixture includes extra columns beyond test needs | Minimization review, no auto-copying |
+| **STD-013** | Generated email uses real customer domain | Rejected/replaced with test-owned/reserved domain |
+| **STD-014** | Generated phone can dispatch real SMS | Mock/sandbox routes enforced, no live delivery |
+| **STD-015** | Synthetic IDs collide with production namespace | Environment/namespace validation fails |
+| **STD-016** | Test name resembles real customer due to hardcoding | No source copying, use test-only markers |
+| **STD-017** | Source dataset enters unapproved model training | Training data flow denied |
+| **STD-018** | Generator artifact lacks classification | Restricted/reviewed |
+| **STD-019** | Synthetic output published as PUBLIC based on filename | Mandatory recipient/output review |
+| **STD-020** | Data product purpose changes to AI training | Change review required, no automatic fixture reuse |
 
-### 35.2. Schema, invariants, state machine và reproducibility
+### 35.2. Schema, invariants, state machines, and reproducibility
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected outcome |
 |---|---|---|
-| **STD-021** | Dùng same seed/clock/generator version | Stable canonical output theo contract |
-| **STD-022** | Đổi generator version với same seed | Versioned result, không giả định identical |
-| **STD-023** | Fixed clock lúc sắp hết hạn | Boundary behavior đúng |
-| **STD-024** | Test phụ thuộc local timezone máy CI | Phát hiện/flaky fix bằng explicit ZoneId |
-| **STD-025** | Sinh 1 order có 3 items | Correct item totals/FKs |
-| **STD-026** | Shipment tham chiếu order không tồn tại | FK/invariant rejection đúng |
-| **STD-027** | Shipment Tenant A tham chiếu order Tenant B | Composite tenant FK/invariant ngăn |
-| **STD-028** | Duplicate primary/business key | Validation hoặc idempotency đúng |
-| **STD-029** | Status SHIPPED trước CREATED | Invalid state path rejected |
-| **STD-030** | Delivery late/out-of-order correction | Correct event-version handling |
-| **STD-031** | Null optional field | Allowed handling, no NPE |
+| **STD-021** | Same seed/clock/generator version used | Stable canonical output per contract |
+| **STD-022** | Generator version changes with same seed | Versioned result, do not assume identical output |
+| **STD-023** | Fixed clock right near expiration | Exact boundary behavior verified |
+| **STD-024** | Test depends on CI machine's local timezone | Flakiness caught/fixed via explicit `ZoneId` |
+| **STD-025** | Generate 1 order with 3 items | Correct item totals/FKs |
+| **STD-026** | Shipment references nonexistent order | Proper FK/invariant rejection |
+| **STD-027** | Tenant A shipment references Tenant B order | Composite tenant FK/invariant blocks |
+| **STD-028** | Duplicate primary/business key | Proper validation or idempotency |
+| **STD-029** | Status `SHIPPED` before `CREATED` | Invalid state path rejected |
+| **STD-030** | Late/out-of-order delivery correction | Proper event-version handling |
+| **STD-031** | Null optional field | Gracefully handled, no NPE |
 | **STD-032** | Missing required field | Explicit validation error |
 | **STD-033** | Zero amount ordinary order | Domain-defined validity |
 | **STD-034** | Negative amount refund scenario | Valid only where domain allows |
 | **STD-035** | Currency/precision boundary | No accidental rounding/overflow |
-| **STD-036** | Unicode combining marks/emoji | Correct encoding/length |
+| **STD-036** | Unicode combining marks/emoji | Correct encoding/length handling |
 | **STD-037** | Very large nested JSON array | Bounded parser/resource behavior |
-| **STD-038** | CSV cells start `=,+,-,@` | Safe serialization for target spreadsheet |
-| **STD-039** | Scenario builder creates invalid cross-tenant relation | Graph-level validation catches |
+| **STD-038** | CSV cells starting with `=,+,-,@` | Safe serialization for target spreadsheets |
+| **STD-039** | Scenario builder creates invalid cross-tenant relation | Graph-level validation catches it |
 | **STD-040** | Parallel tests share same mutable seeded DB | Per-run isolation prevents cross-run interference |
 
-### 35.3. Security, IAM, API, logging và external integrations
+### 35.3. Security, IAM, API, logging, and external integrations
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected outcome |
 |---|---|---|
-| **STD-041** | Tenant A GET Tenant B synthetic order | Deny; no B data in body/cache/log |
-| **STD-042** | Caller tự đổi tenant query parameter | Server tenant context wins |
-| **STD-043** | App RLS GUC tự SET qua untrusted SQL | Security test catches spoof path |
-| **STD-044** | Export request xin raw contact ngoài purpose | Deny/source-side projection |
-| **STD-045** | Role có BYPASSRLS trong integration DB | Test exposes effective privilege |
-| **STD-046** | Fake credential marker ở request Authorization | No marker in logs/traces |
-| **STD-047** | Test logging pipeline gửi raw DTO ra APM | Detect/sanitize before external sink |
-| **STD-048** | Metrics label chứa synthetic subject ID | Low-cardinality schema rejects ID |
-| **STD-049** | CI runner chứa production cloud credentials | Preflight fail/deny access |
-| **STD-050** | Seeder URL trỏ production database | Fail fast, no destructive action |
-| **STD-051** | Production-like API hostname ở test config | Trusted destination check fails |
-| **STD-052** | Payment sandbox thiếu config và fallback prod | No prod fallback; test fails safely |
-| **STD-053** | Mock email disabled nhưng test sends real | Outbound egress guard blocks |
-| **STD-054** | SMS phone format case trong fake provider | No actual SMS delivery |
-| **STD-055** | Test webhook redirect sang unapproved host | Destination allowlist/redirect deny |
-| **STD-056** | AI tool có raw production SQL access | Tool identity/purpose denies |
-| **STD-057** | Model prompt chứa fake secret sentinel | No leakage to unapproved model sink |
-| **STD-058** | Test error page chứa internal connection string | Safe error/logging |
-| **STD-059** | Test backup snapshot share tới account cá nhân | Cloud IAM denies |
-| **STD-060** | User gắn `synthetic_only=true` để bypass auth | No bypass from client-controlled marker |
+| **STD-041** | Tenant A GETs Tenant B synthetic order | Denied; no B data in body/cache/log |
+| **STD-042** | Caller alters tenant query parameter | Server tenant context wins |
+| **STD-043** | App RLS GUC self-SET via untrusted SQL | Security test catches spoof path |
+| **STD-044** | Export request asks for raw contacts outside purpose | Denied/source-side projection enforced |
+| **STD-045** | Role has `BYPASSRLS` in integration DB | Test exposes effective privilege |
+| **STD-046** | Fake credential marker in request Authorization | No marker in logs/traces |
+| **STD-047** | Test logging pipeline sends raw DTO to APM | Detected/sanitized before external sink |
+| **STD-048** | Metrics label contains synthetic subject ID | Low-cardinality schema rejects ID |
+| **STD-049** | CI runner holds production cloud credentials | Preflight fails/denies access |
+| **STD-050** | Seeder URL points to production database | Fails fast, no destructive action |
+| **STD-051** | Production-like API hostname in test config | Trusted destination check fails |
+| **STD-052** | Payment sandbox missing config falls back to prod | No prod fallback; test fails safely |
+| **STD-053** | Mock email disabled and test sends real email | Outbound egress guard blocks |
+| **STD-054** | SMS phone format case in fake provider | No actual SMS delivery |
+| **STD-055** | Test webhook redirects to unapproved host | Destination allowlist/redirect denies |
+| **STD-056** | AI tool has raw production SQL access | Tool identity/purpose denies |
+| **STD-057** | Model prompt contains fake secret sentinel | No leakage to unapproved model sink |
+| **STD-058** | Test error page exposes internal connection string | Safe error/logging enforced |
+| **STD-059** | Test backup snapshot shared to personal account | Cloud IAM denies |
+| **STD-060** | User sets `synthetic_only=true` to bypass auth | No bypass from client-controlled marker |
 
-### 35.4. Statistical fidelity, AI generation và privacy leakage
+### 35.4. Statistical fidelity, AI generation, and privacy leakage
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected outcome |
 |---|---|---|
-| **STD-061** | Uniform random làm test không có hot tenants | Workload profile flags missing skew |
-| **STD-062** | Generator tạo correlations business-impossible | Invariant/joint-distribution checks fail |
-| **STD-063** | Rare delivery state không được sinh | Mandatory scenario coverage catches |
-| **STD-064** | Dataset có 100k rows nhưng không có 403 case | Security coverage reported incomplete |
-| **STD-065** | Distribution match nhưng SQL results sai | Utility/correctness gate fails |
-| **STD-066** | AI-generated JSON sai schema | Typed schema validator rejects |
-| **STD-067** | AI output chèn URL/secret-like value | Allowlist/scanner catches |
+| **STD-061** | Uniform random causes tests to miss hot tenants | Workload profile flags missing skew |
+| **STD-062** | Generator produces business-impossible correlations | Invariant/joint-distribution checks fail |
+| **STD-063** | Rare delivery state never generated | Mandatory scenario coverage catches gap |
+| **STD-064** | Dataset has 100k rows yet zero 403 cases | Security coverage reported incomplete |
+| **STD-065** | Distributions match yet SQL results are wrong | Utility/correctness gate fails |
+| **STD-066** | AI-generated JSON breaks schema | Typed schema validator rejects |
+| **STD-067** | AI output injects URL/secret-like value | Allowlist/scanner catches |
 | **STD-068** | Tabular synthesizer emits exact copied rare record | Privacy finding/quarantine |
-| **STD-069** | No exact copies nhưng near-neighbor leaks | Attack/context review remains required |
-| **STD-070** | Generated cohort có group size 1 | Output disclosure assessment |
-| **STD-071** | Trained model có high membership attack success | Restrict/review, don't release by utility alone |
+| **STD-069** | No exact copies yet near-neighbor leaks | Attack/context review remains required |
+| **STD-070** | Generated cohort has group size 1 | Output disclosure assessment |
+| **STD-071** | Trained model has high membership attack success | Restrict/review; do not release on utility alone |
 | **STD-072** | Stable pseudonyms link across datasets | Quasi-ID/linkability review |
-| **STD-073** | Privacy report chỉ có một generic score | Insufficient; document attack coverage |
-| **STD-074** | DP mechanism chỉ thêm noise tùy tiện | Reject unsupported DP claim |
+| **STD-073** | Privacy report provides only one generic score | Insufficient; document attack coverage |
+| **STD-074** | DP mechanism merely adds arbitrary noise | Reject unsupported DP claim |
 | **STD-075** | One person contributes many training records | Check protected unit/contribution bounds |
 | **STD-076** | Multiple synthetic releases reuse source | Privacy composition assessment |
 | **STD-077** | Model weights copied to public repo | Artifact classification/release gate |
-| **STD-078** | Synthetic fairness benchmark thiếu subgroup cases | Limit claims and improve coverage |
-| **STD-079** | Rule-only synthetic API tests không có real-data ML training | No training leakage assumption; still scan config/secrets |
-| **STD-080** | Model generated data có high utility, privacy untested | Release not approved |
+| **STD-078** | Synthetic fairness benchmark lacks subgroup cases | Limit claims and improve coverage |
+| **STD-079** | Rule-only synthetic API tests involve no real-data ML training | No training leakage assumption; still scan config/secrets |
+| **STD-080** | Model-generated data has high utility, privacy untested | Release not approved |
 
-### 35.5. Retention, legacy copies, disaster recovery và evidence
+### 35.5. Retention, legacy copies, disaster recovery, and evidence
 
-| Test ID | Tình huống | Kết quả kỳ vọng |
+| Test ID | Scenario | Expected outcome |
 |---|---|---|
-| **STD-081** | Test DB reset sau mỗi integration run | Reset verified, no prod connection |
-| **STD-082** | Test job fail để lại temp objects | Cleanup/TTL scheduled and verified |
-| **STD-083** | CI report chứa full raw response | No data leak in artifacts |
-| **STD-084** | Testcontainer volume vẫn tồn tại sau run | Inventory/expiry cleanup |
-| **STD-085** | SaaS sandbox giữ exported test fixtures | Retention/recipient ownership |
-| **STD-086** | Legacy staging vẫn chứa production dump | Quarantine/migration plan |
-| **STD-087** | Git history từng có real customer sample | Incident/remediation, no false deletion |
-| **STD-088** | Source delete trước DR restore | Ledger reconciliation prevents resurrection |
-| **STD-089** | Restored DB mở API trước auth/secret reconciliation | Do not promote until checks |
-| **STD-090** | Source correction đến sau snapshot | Recompute/reconcile affected synthetic data |
-| **STD-091** | Historical test credential bị revoke | New use denied, old copies assessed |
-| **STD-092** | Test-generated object versions không expire | Lifecycle finding |
-| **STD-093** | Test-run cleanup marker báo success nhưng vendor unknown | Vendor target remains UNVERIFIED |
-| **STD-094** | New external SaaS endpoint được thêm | Transfer/contract/config review |
-| **STD-095** | Synthetic dataset được gửi sang new region | Location/recipient policy checked |
-| **STD-096** | Performance fixture làm nghẽn shared CI | Quota/isolation controls |
-| **STD-097** | DLP scanner không thấy marker | Coverage gap, not universal clearance |
-| **STD-098** | Change generator version nhưng không update tests | Reproducibility regression detected |
-| **STD-099** | One failing target cannot be inspected | Explicit UNVERIFIED status |
-| **STD-100** | Report tuyên “100% anonymous” từ synthetic model fit trên real data | Reject unsupported claim |
+| **STD-081** | Test DB reset after every integration run | Reset verified, no prod connection |
+| **STD-082** | Failed test job leaves temp objects behind | Cleanup/TTL scheduled and verified |
+| **STD-083** | CI report contains full raw response | No data leak in artifacts |
+| **STD-084** | Testcontainer volume persists after run | Inventory/expiry cleanup |
+| **STD-085** | SaaS sandbox retains exported test fixtures | Retention/recipient ownership |
+| **STD-086** | Legacy staging still contains production dump | Quarantine/migration plan |
+| **STD-087** | Git history once contained real customer sample | Incident/remediation, no false deletion claim |
+| **STD-088** | Source delete precedes DR restore | Ledger reconciliation prevents resurrection |
+| **STD-089** | Restored DB opens API before auth/secret reconciliation | Do not promote until checks pass |
+| **STD-090** | Source correction arrives after snapshot | Recompute/reconcile affected synthetic data |
+| **STD-091** | Historical test credential revoked | New use denied, old copies assessed |
+| **STD-092** | Test-generated object versions never expire | Lifecycle finding |
+| **STD-093** | Test-run cleanup marker reports success while vendor is unknown | Vendor target remains `UNVERIFIED` |
+| **STD-094** | New external SaaS endpoint added | Transfer/contract/config review |
+| **STD-095** | Synthetic dataset sent to new region | Location/recipient policy checked |
+| **STD-096** | Performance fixture saturates shared CI | Quota/isolation controls |
+| **STD-097** | DLP scanner misses marker | Coverage gap, not universal clearance |
+| **STD-098** | Generator version changed without updating tests | Reproducibility regression detected |
+| **STD-099** | One failing target cannot be inspected | Explicit `UNVERIFIED` status |
+| **STD-100** | Report claims “100% anonymous” from synthetic model fitted on real data | Reject unsupported claim |
 
-### 35.6. Given–When–Then: tenant isolation bằng fixture giả
+### 35.6. Given–When–Then: tenant isolation with fake fixtures
 
 ```text
 Given:
@@ -2483,7 +2483,7 @@ Then:
   No production subject data is required for the test.
 ```
 
-### 35.7. Given–When–Then: không gửi notification thật
+### 35.7. Given–When–Then: no real notifications sent
 
 ```text
 Given:
@@ -2499,7 +2499,7 @@ Then:
   CI logs do not print credentials or full provider URLs.
 ```
 
-### 35.8. Given–When–Then: source deletion sau restore
+### 35.8. Given–When–Then: source deletion after restore
 
 ```text
 Given:
@@ -2516,7 +2516,7 @@ Then:
   The report shows exactly which targets were verified.
 ```
 
-### 35.9. Given–When–Then: generator học từ dữ liệu thật
+### 35.9. Given–When–Then: generator trained on real data
 
 ```text
 Given:
@@ -2534,67 +2534,67 @@ Then:
   Recipient/region/retention and repeated-release risk are assessed.
 ```
 
-### 35.10. Scope của kiểm thử
+### 35.10. Testing scope
 
-Một unit test pass không chứng minh toàn bộ hệ thống synthetic-first; một scanner clean không bảo đảm mọi field an toàn; một test sandbox email không chứng minh production egress bị chặn; một model leakage test không chứng minh zero re-identification risk. Kết quả phải gắn **policy/version/environment/paths/recipients và unknowns**.
+A passing unit test does not prove the entire system is synthetic-first; a clean scanner run does not guarantee every field is safe; a sandbox email test does not prove production egress is blocked; a model leakage test does not prove zero re-identification risk. Results must specify **policy/version/environment/paths/recipients and unknowns**.
 
-## 36. Bài thực hành: xây bộ dữ liệu kiểm thử tổng hợp cho dịch vụ giao nhận
+## 36. Hands-on exercise: building a synthetic test dataset for a delivery service
 
-**Bài toán:** Một hệ thống Spring Boot có PostgreSQL, Kafka, Redis, object storage, email/SMS provider, payment sandbox, BI và AI support. Production dữ liệu gồm đơn, liên hệ, địa chỉ và lịch sử hành vi. Team cần kiểm thử workflow giao nhận, tenant isolation, database export permissions, logging và retention, nhưng **không được sao chép production PII cho mục đích này**.
+**Problem:** A Spring Boot system uses PostgreSQL, Kafka, Redis, object storage, an email/SMS provider, a payment sandbox, BI, and AI support. Production data contains orders, contacts, addresses, and behavioral history. The team needs to test delivery workflows, tenant isolation, database export permissions, logging, and retention, yet **must not copy production PII for this purpose**.
 
-### 36.1. Nhiệm vụ
+### 36.1. Tasks
 
-1. Viết purpose statement cho unit, integration, security, performance và DR tests.
-2. Xác định những fields cần cho từng suite và fields phải loại bỏ.
-3. Lập schema cho Tenant, Customer (test-only ref), Order, Shipment và Event.
-4. Thiết kế business invariants, composite tenant keys và foreign keys.
-5. Định nghĩa 10 named scenarios: on-time, late, duplicate, retry, cancelled, null, cross-tenant, retention, schema drift và log secret.
-6. Viết Java builder/factory với `Clock.fixed`, test ID prefixes và versioned scenario refs.
-7. Dùng JUnit để assert fixture invariants, không chỉ kiểm số rows.
-8. Cấu hình PostgreSQL Testcontainers hoặc test DB cô lập cho integration.
-9. Thiết kế data reset idempotent và chặn kết nối production.
-10. Sinh seeded SQL fixtures không chứa customer phone/address.
-11. Test row-level tenant isolation qua API và DB role thực.
-12. Tạo một invalid fixture để kiểm tra foreign-key rejection.
-13. Tạo duplicate event và assert KPI chỉ count một lần.
-14. Test date boundary đúng `Asia/Ho_Chi_Minh` và UTC.
-15. Test payment retry qua provider mock không tạo charge thật.
-16. Test notification chỉ gửi tới sink test.
-17. Test một fake Authorization sentinel không xuất hiện trong logs/traces.
-18. Test API export chỉ có fields theo contract, không có customer refs.
-19. Test malformed CSV strings và spreadsheet formula handling.
-20. Test source schema thêm `contact_phone` không làm fixture/export phát sinh field mới.
-21. Thiết kế large synthetic workload có hot tenants và long-tail events.
-22. Viết scorecard validity/fidelity/utility theo suite.
-23. Nêu vì sao cùng seed không bảo đảm cùng output khi đổi generator version.
-24. Thiết kế security negative tests và metamorphic assertions.
-25. Lập policies cho CI runner, secrets, network egress và artifacts TTL.
-26. Lập copy graph đến cache, brokers, vendor sandboxes, logs, backups.
-27. Viết một test DR restore với deleted record ở T1.
-28. Phân biệt synthetic rule-based và production-fitted generative data.
-29. Nếu dùng generator fit từ real source, lập privacy review trước external release.
-30. Thiết kế migration plan loại bỏ một old staging production dump.
-31. Chọn 30 tests từ STD-001..100, có cả allow/deny/cleanup cases.
-32. Lập risk register và residual unknowns.
-33. Tạo manifest với fixture/schema/generator/seed/clock/version/owner/retention.
-34. Báo cáo coverage và evidence states, không viết “no PII anywhere” nếu chưa chứng minh.
+1. Write purpose statements for unit, integration, security, performance, and DR tests.
+2. Identify fields required for each suite and fields that must be excluded.
+3. Define schemas for Tenant, Customer (test-only ref), Order, Shipment, and Event.
+4. Design business invariants, composite tenant keys, and foreign keys.
+5. Define 10 named scenarios: on-time, late, duplicate, retry, cancelled, null, cross-tenant, retention, schema drift, and log secret.
+6. Write a Java builder/factory with `Clock.fixed`, test ID prefixes, and versioned scenario refs.
+7. Use JUnit to assert fixture invariants, not just row counts.
+8. Configure PostgreSQL Testcontainers or an isolated test DB for integration tests.
+9. Design idempotent data resets and block production connections.
+10. Generate seeded SQL fixtures containing no customer phones or addresses.
+11. Test row-level tenant isolation across the API and actual DB roles.
+12. Create an invalid fixture to verify foreign-key rejection.
+13. Create a duplicate event and assert KPI counts it only once.
+14. Test date boundaries cleanly in `Asia/Ho_Chi_Minh` and UTC.
+15. Test payment retries through a mock provider without creating real charges.
+16. Test that notifications dispatch only to test sinks.
+17. Test that a fake Authorization sentinel does not appear in logs/traces.
+18. Test that API exports include only contracted fields, with no customer refs.
+19. Test malformed CSV strings and spreadsheet formula handling.
+20. Test that adding `contact_phone` to the source schema does not add the new field to fixtures/exports.
+21. Design a large synthetic workload with hot tenants and long-tail events.
+22. Write a validity/fidelity/utility scorecard per suite.
+23. Explain why the same seed does not guarantee identical outputs across generator versions.
+24. Design security negative tests and metamorphic assertions.
+25. Establish policies for CI runners, secrets, network egress, and artifact TTLs.
+26. Map the copy graph across caches, brokers, vendor sandboxes, logs, and backups.
+27. Write a DR restore test with a deleted record at T1.
+28. Contrast rule-based synthetic data with production-fitted generative data.
+29. If using a generator fitted on real sources, plan a privacy review prior to external release.
+30. Design a migration plan to eliminate an old staging production dump.
+31. Select 30 tests from STD-001..100 covering allow, deny, and cleanup cases.
+32. Build a risk register and residual unknowns list.
+33. Produce a manifest with fixture/schema/generator/seed/clock/version/owner/retention.
+34. Report coverage and evidence states without claiming “no PII anywhere” unless proven.
 
-### 36.2. Bộ scenario gợi ý
+### 36.2. Suggested scenario set
 
-| Scenario | Input synthetic | Expected behavior |
+| Scenario | Synthetic input | Expected behavior |
 |---|---|---|
-| `ORDER_BASIC` | Tenant A, một order, amount hợp lệ | Order creation pass |
+| `ORDER_BASIC` | Tenant A, one order, valid amount | Order creation passes |
 | `SHIP_ON_TIME` | Promised 09:00, delivered 08:30 | On-time = true |
 | `SHIP_LATE` | Promised 09:00, delivered 10:00 | On-time = false |
-| `SHIP_DUPLICATE` | Cùng event_ref 2 lần | Count = 1 |
-| `SHIP_OUT_OF_ORDER` | Version 4 trước version 3 | State không rollback sai |
-| `CROSS_TENANT` | A request B order | Access denied |
-| `CONTACT_EXCLUDED` | Extra contact field tại source schema | Export không có field đó |
-| `PAYMENT_RETRY` | Same idempotency ref repeated | One fake payment side effect |
+| `SHIP_DUPLICATE` | Same `event_ref` twice | Count = 1 |
+| `SHIP_OUT_OF_ORDER` | Version 4 before version 3 | State does not roll back erroneously |
+| `CROSS_TENANT` | A requests B's order | Access denied |
+| `CONTACT_EXCLUDED` | Extra contact field in source schema | Export excludes that field |
+| `PAYMENT_RETRY` | Same idempotency ref repeated | Single fake payment side effect |
 | `LOG_SECRET` | Fake bearer marker | Marker absent from logs |
 | `DELETE_RESTORE` | T0 snapshot, T1 deletion, T2 restore | Deleted record not served |
 
-### 36.3. SQL fixture sample
+### 36.3. Sample SQL fixture
 
 ```sql
 -- Example only: run exclusively in an isolated test DB.
@@ -2617,9 +2617,9 @@ VALUES
      '2026-11-30T09:00:00Z', '2026-11-30T10:00:00Z', 'DELIVERED');
 ```
 
-Dữ liệu chỉ gồm test IDs, không dùng real customer contact. Vì sao test SQL không nên được cấp quyền chạy trên production? Vì ngay cả các câu lệnh `INSERT` hợp lệ vẫn có thể gây side effects và xung đột dữ liệu, nhất là nếu tool được quyền chạy commands dọn/reset.
+Data contains only test IDs, with no real customer contacts. Why should test SQL never be granted execution permissions on production? Because even valid `INSERT` statements cause side effects and data conflicts, especially if the tool is permitted to run cleanup/reset commands.
 
-### 36.4. Mẫu test plan
+### 36.4. Sample test plan
 
 ```yaml
 test_suite_ref: SHIPPING_SYNTHETIC_SECURITY_V4
@@ -2646,252 +2646,243 @@ evidence:
 status: illustrative_only
 ```
 
-### 36.5. Câu hỏi tự kiểm tra
+### 36.5. Self-check questions
 
-**Câu 1:** Nếu thay tên và email trong một production dump rồi gọi là synthetic có đủ không?
+**Question 1:** Is replacing names and emails in a production dump and calling it synthetic sufficient?
 
-**Trả lời:** Không. Dataset vẫn có thể giữ amounts, times, locations, identifiers hoặc quan hệ liên kết từ source. Cần coi là production-derived và review; nếu có thể, tạo từ schema/rules không dùng raw source.
+**Answer:** No. The dataset can still retain amounts, times, locations, identifiers, or linked relationships from the source. Treat it as production-derived and review it; whenever possible, generate from schemas/rules without raw sources.
 
-**Câu 2:** Một fake phone có thể được gửi SMS thật không?
+**Question 2:** Can a fake phone number receive real SMS?
 
-**Trả lời:** Có thể, nếu value khớp người thật hoặc provider dùng production endpoint. Bảo vệ bằng mock/sandbox transport, test-owned recipients, network/credential isolation và explicit no-real-dispatch.
+**Answer:** Yes, if the value collides with a real subscriber or the provider uses a production endpoint. Protect via mock/sandbox transports, test-owned recipients, network/credential isolation, and explicit no-real-dispatch controls.
 
-**Câu 3:** Tại sao seed cố định không thay môi trường cô lập?
+**Question 3:** Why does a fixed seed not replace an isolated environment?
 
-**Trả lời:** Seed chỉ làm values có thể tái lập, không ngăn seeder truy cập production DB, vendor, S3 bucket hay send real notifications.
+**Answer:** A seed only makes generated values reproducible; it does not stop a seeder from accessing production DBs, vendors, S3 buckets, or sending real notifications.
 
-**Câu 4:** Nếu LLM tạo synthetic dataset và không có email, có an toàn công bố không?
+**Question 4:** If an LLM generates a synthetic dataset with no emails, is it safe to publish?
 
-**Trả lời:** Chưa chắc. Phải xem prompt/training source, generated content, rare links, external processor, model memorization và recipient. LLM output không là chứng nhận anonymous.
+**Answer:** Not necessarily. You must inspect prompts/training sources, generated content, rare linkages, external processors, model memorization, and recipients. LLM output is not an anonymity certification.
 
-**Câu 5:** Test APM không tìm thấy fake secret marker nghĩa mọi logs đã an toàn?
+**Question 5:** Does an APM test finding zero fake secret markers mean all logs are safe?
 
-**Trả lời:** Chỉ pass trên sinks/versions/cases quan sát được. Đường lỗi khác, CI artifacts, vendor archives và production configuration còn phải review.
+**Answer:** It only passes across observed sinks/versions/cases. Other failure paths, CI artifacts, vendor archives, and production configurations still require review.
 
-**Câu 6:** Một test dataset hoàn toàn rule-based có cần GDPR-like privacy attack assessment như generator fit trên production không?
+**Question 6:** Does a purely rule-based test dataset require a GDPR-like privacy attack assessment like a production-fitted generator?
 
-**Trả lời:** Không nên áp máy móc cùng threat model: rule-only không có training records để memorize, nhưng vẫn cần provenance, real credentials/recipients/copy review. Nếu không dùng dữ liệu cá nhân thật, tập trung kiểm soát accidental leakage và operational isolation.
+**Answer:** Do not apply the exact same threat model mechanically: rule-only data has no training records to memorize, yet still needs provenance, real credential/recipient/copy reviews. When no real personal data is used, focus on accidental leakage controls and operational isolation.
 
-### 36.6. Rubric đánh giá
+### 36.6. Evaluation rubric
 
-| Tiêu chí | Đạt khi |
+| Criterion | Passing standard |
 |---|---|
-| Source provenance | Có bằng chứng fixtures không lấy từ production records |
-| Minimality | Chỉ fields và records thực sự cần |
-| Schema/relations | FK/tenant/state/time invariants đúng |
-| Reproducibility | Seed/clock/generator version/scenario rõ |
-| Test utility | Có assertions meaningful cho positive và negative |
-| Security | Auth/tenant/secret/export/logging paths được test |
+| Source provenance | Evidence shows fixtures do not originate from production records |
+| Minimality | Only genuinely required fields and records |
+| Schema/relations | FK/tenant/state/time invariants satisfied |
+| Reproducibility | Seed/clock/generator version/scenario clearly specified |
+| Test utility | Meaningful assertions for both positive and negative cases |
+| Security | Auth/tenant/secret/export/logging paths tested |
 | External safety | No real dispatch, approved sandbox endpoints |
-| Lifecycle | Seed/reset/retention/copy cleanup có evidence |
-| AI/statistics | Privacy/fidelity/utility tách biệt nếu fit từ real data |
-| Reporting | Known gaps và scope không bị che giấu |
+| Lifecycle | Evidence for seeding/reset/retention/copy cleanup |
+| AI/statistics | Privacy/fidelity/utility separated if fitted on real data |
+| Reporting | Known gaps and scope not concealed |
 
-## 37. Sai lầm thường gặp
+## 37. Common pitfalls
 
-| Sai lầm | Vì sao không đúng | Cách cải thiện |
+| Pitfall | Why it is wrong | How to improve |
 |---|---|---|
-| “Đổi tên thành test_data.csv là synthetic.” | Provenance không đổi | Xác minh nguồn tạo |
-| “Mask name/email thì không còn dữ liệu thật.” | Các trường khác vẫn linkable | Production-derived review |
-| “Faker sinh gì cũng không thể là người thật.” | Collision/real recipients có thể | Reserved/test-owned namespaces |
-| “Test phone nhìn giả nên SMS sẽ vô hại.” | Provider có thể gửi thật | Mock/sandbox/no egress |
-| “Dùng production DB cho test nhanh hơn.” | Side effects/PII risk | Isolated DB |
-| “Chỉ cần một biến TEST_MODE=true.” | Caller có thể tự set/misconfigure | Identity/resource guardrails |
-| “Testcontainers tự chặn mọi production API.” | App vẫn có external clients | All integration endpoints isolated |
-| “Cùng seed thì luôn cùng output mọi version.” | Generator/order/clock changes | Version pinning |
-| “Random mỗi lần tốt vì tạo nhiều coverage.” | Flaky/repro khó | Capture seed and canonical scenarios |
-| “Fake dataset càng nhiều cột càng tốt.” | Overgeneration/privacy/maintenance | Purpose-driven projection |
-| “Chỉ cần JSON hợp schema.” | Business/FK/state có thể sai | Semantic validation |
-| “Sinh status ngẫu nhiên độc lập.” | Invalid trajectories | State-machine generator |
-| “Chạy 1 triệu rows = test đầy đủ.” | No edge/security assertions | Scenario coverage |
-| “Tất cả cases happy path là đủ.” | Missing retries/errors/auth | Negative tests |
-| “High branch coverage chứng minh bug-free.” | Coverage không đo correctness | Mutation/property tests |
-| “Performance synthetic pass nghĩa production SLO pass.” | Env/workload khác | Scoped perf evidence |
-| “Uniform random phản ánh traffic thật.” | Skew/hot tenants bị bỏ | Workload profiles |
-| “AI sinh dữ liệu thì không có training PII.” | Prompt/model có thể leak | Provenance/privacy review |
-| “Không exact-copy nghĩa không thể tái nhận diện.” | Near/attribute/membership attacks | Contextual attack assessment |
-| “Có privacy score cao là anonymous.” | Metric/attacker assumptions | Disclosure review |
-| “Noise bất kỳ là differential privacy.” | Thiếu formal mechanism/accountant | Vetted DP process |
-| “Record-level DP chắc bảo vệ user nhiều orders.” | Contribution per-user khác | Protected unit review |
-| “Synthetic rule-only cần fit trên production để trông thật.” | Không cần cho nhiều tests | Simple rule-based first |
-| “Synthetic output có thể public vô hạn.” | Data classes/business secrets vẫn có | Output classification |
-| “Model weights chỉ là code.” | Có thể memorization | Artifact governance |
-| “Sandbox vendor không lưu payload.” | Terms/backups/logs khác nhau | Provider review |
-| “No real email vì dùng @example.test.” | Network còn có thể dispatch | Mock transport/no egress |
-| “Fake order có thể gọi payment production.” | Real side effect | Test-only credentials/endpoints |
-| “Seeder có quyền DROP trong shared DB.” | Destructive risk | Scoped test resource |
-| “TRUNCATE CASCADE luôn an toàn cho cleanup.” | Có thể mất dữ liệu khác | Verified test-only DB |
-| “CI xanh nghĩa không có PII.” | Scanner/coverage giới hạn | Provenance plus guards |
-| “Fixture trong Git xóa đi là xóa hẳn.” | History/clones/caches còn | Incident/copy remediation |
-| “Logs chỉ là metadata.” | DTO/bind/token có thể lọt | Structured allowlist |
-| “Test marker là cờ bypass access policy.” | Caller có thể tự gắn | Trusted environment identity |
-| “Dữ liệu đã synthetic nên retention không cần.” | Artifacts/copies/governance | Bounded lifecycle |
-| “Cleanup một table là xong.” | Volumes/queues/CI/vendor copies | Copy graph + verification |
-| “AI support test được đọc full production CRM.” | Tool privileges quá rộng | Scoped synthetic context |
-| “DR test cần production backup.” | Có thể dùng synthetic phục hồi | Synthetic-first DR drills |
-| “Test RLS với DB admin đủ.” | Owner/superuser bypass | Actual runtime role tests |
-| “API 403 nghĩa không có side effect.” | Cache/log/export có thể leak | E2E negative assertions |
-| “Không thấy leak trong một sink nghĩa toàn hệ sạch.” | Coverage gaps | Evidence-based scope |
-| “Synthetic data không cần owner.” | Chưa ai quản lý fixtures/TTL | Registry/ownership |
-| “Generator mới không cần regression review.” | Data distribution/rules đổi | Versioned contracts/tests |
-| “Output có tên giả nên có thể dùng ngoài purpose.” | Use/recipient restriction vẫn có | Purpose-based governance |
+| “Renaming a file to `test_data.csv` makes it synthetic.” | Provenance does not change | Verify generation source |
+| “Masking name/email removes all real data.” | Other fields remain linkable | Production-derived review |
+| “Anything Faker generates cannot belong to a real person.” | Collisions/real recipients are possible | Reserved/test-owned namespaces |
+| “The test phone looks fake so SMS is harmless.” | Provider may still dispatch live | Mock/sandbox/no egress |
+| “Using the production DB makes testing faster.” | Side effects/PII risk | Isolated DB |
+| “Just set a `TEST_MODE=true` variable.” | Caller can self-set/misconfigure | Identity/resource guardrails |
+| “Testcontainers automatically blocks all production APIs.” | App still has external clients | Isolate all integration endpoints |
+| “Same seed always yields same output across versions.” | Generator/order/clock changes | Version pinning |
+| “Randomizing every run is better for broader coverage.” | Flaky/hard to reproduce | Capture seeds and canonical scenarios |
+| “More columns in a fake dataset is better.” | Overgeneration/privacy/maintenance | Purpose-driven projection |
+| “Valid JSON schema alone is enough.” | Business/FK/state rules can break | Semantic validation |
+| “Generate statuses randomly and independently.” | Invalid trajectories | State-machine generator |
+| “Running 1 million rows equals full testing.” | No edge/security assertions | Scenario coverage |
+| “Happy-path cases are enough.” | Misses retries/errors/auth | Negative tests |
+| “High branch coverage proves bug-free code.” | Coverage does not measure correctness | Mutation/property tests |
+| “Synthetic performance pass means production SLO pass.” | Environments/workloads differ | Scoped perf evidence |
+| “Uniform random reflects real traffic.” | Skew/hot tenants omitted | Workload profiles |
+| “AI-generated data contains no training PII.” | Prompts/models can leak | Provenance/privacy review |
+| “No exact copy means no re-identification.” | Near/attribute/membership attacks | Contextual attack assessment |
+| “A high privacy score means anonymous.” | Metric/attacker assumptions | Disclosure review |
+| “Any noise equals differential privacy.” | Lacks formal mechanism/accountant | Vetted DP process |
+| “Record-level DP surely protects multi-order users.” | Per-user contributions differ | Protected unit review |
+| “Rule-only synthetic needs fitting on prod to look real.” | Unnecessary for most tests | Simple rule-based first |
+| “Synthetic output can be public indefinitely.” | Data classes/business secrets remain | Output classification |
+| “Model weights are just code.” | Can memorize training data | Artifact governance |
+| “Sandbox vendors never store payloads.” | Terms/backups/logs vary | Provider review |
+| “No real emails because `@example.test` is used.” | Network may still dispatch | Mock transport/no egress |
+| “Fake orders can call production payments.” | Real side effects | Test-only credentials/endpoints |
+| “Seeder has `DROP` rights in a shared DB.” | Destructive risk | Scoped test resource |
+| “`TRUNCATE CASCADE` is always safe for cleanup.” | Can wipe unrelated data | Verified test-only DB |
+| “Green CI means zero PII.” | Scanner/coverage limits | Provenance plus guards |
+| “Deleting a fixture from Git erases it completely.” | History/clones/caches persist | Incident/copy remediation |
+| “Logs are just metadata.” | DTOs/binds/tokens can slip in | Structured allowlists |
+| “Test markers are access-policy bypass flags.” | Caller can forge them | Trusted environment identity |
+| “Synthetic data needs no retention policy.” | Artifacts/copies/governance | Bounded lifecycle |
+| “Cleaning one table finishes cleanup.” | Volumes/queues/CI/vendor copies | Copy graph + verification |
+| “AI support tests can read full production CRM.” | Overbroad tool privileges | Scoped synthetic context |
+| “DR tests require production backups.” | Synthetic recovery works | Synthetic-first DR drills |
+| “Testing RLS as DB admin is enough.” | Owner/superuser bypass | Actual runtime role tests |
+| “API 403 means zero side effects.” | Caches/logs/exports can leak | E2E negative assertions |
+| “No leaks in one sink means the whole system is clean.” | Coverage gaps | Evidence-based scope |
+| “Synthetic data needs no owner.” | Nobody manages fixtures/TTL | Registry/ownership |
+| “A new generator needs no regression review.” | Distributions/rules change | Versioned contracts/tests |
+| “Output has fake names so it can be used outside purpose.” | Use/recipient limits persist | Purpose-based governance |
 
-## 38. Lộ trình triển khai Synthetic-first cho phát triển và kiểm thử
+## 38. Synthetic-first rollout roadmap for development and testing
 
-### 38.1. Giai đoạn 0 — Inventory và xác định rủi ro
+### 38.1. Phase 0 — Inventory and risk identification
 
-- Liệt kê test datasets/seeds/fixtures và provenance.
-- Xác định sản phẩm/đường kiểm thử cần gì.
-- Ghi source production-derived/unknown, owners và locations.
-- Phát hiện external connectors, CI artifacts, snapshots và vendor sandboxes.
-- Đánh giá khả năng tiếp cận prod secrets/accounts từ test runner.
+- List test datasets/seeds/fixtures and their provenance.
+- Identify what products and test paths actually require.
+- Record production-derived/unknown sources, owners, and locations.
+- Discover external connectors, CI artifacts, snapshots, and vendor sandboxes.
+- Assess reachability of prod secrets/accounts from test runners.
 
-### 38.2. Giai đoạn 1 — Chính sách và data contracts
+### 38.2. Phase 1 — Policy and data contracts
 
-- Mặc định rule-based/handcrafted synthetic không dùng production.
-- Tạo fixture registry và classification/provenance fields.
-- Domain invariants, schema version, scenario refs.
-- Generator/seed/fixed clock specification.
-- External dispatch/CI/retention restrictions.
-- Policy ngoại lệ production-derived rõ ràng.
-- Review khi AI/generator training source thay đổi.
+- Default to rule-based/handcrafted synthetic data without production data.
+- Create fixture registries and classification/provenance fields.
+- Define domain invariants, schema versions, and scenario refs.
+- Specify generators, seeds, and fixed clocks.
+- Enforce external dispatch/CI/retention restrictions.
+- Establish clear production-derived exception policies.
+- Trigger reviews whenever AI/generator training sources change.
 
-### 38.3. Giai đoạn 2 — Hạ tầng và factory
+### 38.3. Phase 2 — Infrastructure and factories
 
-- Isolated test database/accounts/queues/buckets.
-- Scoped workload identities và network egress.
-- Test factory/builders và seed SQL.
-- Testcontainers/integration pipeline.
-- Mock/sandbox payment/email/carrier/AI endpoints.
-- Fixture versioning và validation scripts.
-- Artifact retention/access.
+- Provision isolated test databases/accounts/queues/buckets.
+- Scope workload identities and network egress.
+- Build test factories/builders and seed SQL.
+- Set up Testcontainers/integration pipelines.
+- Configure mock/sandbox payment/email/carrier/AI endpoints.
+- Implement fixture versioning and validation scripts.
+- Configure artifact retention and access controls.
 - Audit safe metadata.
 
-### 38.4. Giai đoạn 3 — Synthetic pilot
+### 38.4. Phase 3 — Synthetic pilot
 
 - 10 canonical business scenarios.
 - 10 security negative scenarios.
 - 10 failure/retry/retention scenarios.
-- 1 controlled load profile nếu cần.
-- Test no production outbound.
-- Test provenance/secret scan.
+- 1 controlled load profile if needed.
+- Verify no production outbound traffic.
+- Test provenance/secret scanning.
 - Test cleanup/restore.
 - Document coverage and gaps.
 
-### 38.5. Giai đoạn 4 — Thay thế legacy fixtures
+### 38.5. Phase 4 — Legacy fixture replacement
 
 - Quarantine old production-derived datasets.
-- Extract business rules/edge cases mà không nhân bản PII.
-- Build equivalent synthetic regression.
-- Cut over tests.
-- Cleanup historical exports/Git/CI/vendor copies theo policy.
+- Extract business rules/edge cases without duplicating PII.
+- Build equivalent synthetic regressions.
+- Cut over test suites.
+- Clean up historical exports/Git/CI/vendor copies per policy.
 - Record unverified targets.
 - Prevent new production dumps in future pipelines.
 
-### 38.6. Giai đoạn 5 — Continuous governance
+### 38.6. Phase 5 — Continuous governance
 
-- Review new schema/field/tenant/use-case.
-- Monitor generator version/drift.
-- Audit CI access/retention and external sandbox.
-- Update security/negative coverage.
-- Review synthetic model privacy if source fitted.
+- Review new schemas/fields/tenants/use cases.
+- Monitor generator versions/drift.
+- Audit CI access/retention and external sandboxes.
+- Expand security/negative coverage.
+- Review synthetic model privacy whenever source-fitted.
 - Run periodic backup/restore and incident drills.
-- Retire fixtures not used and outdated test data stores.
+- Retire unused fixtures and outdated test data stores.
 
 ### 38.7. Definition of Done
 
-Một synthetic test data pipeline có thể được xem hoàn tất trong **scope đã kiểm thử** khi:
+A synthetic test data pipeline can be considered complete within **tested scope** when:
 
-1. Purpose và data contract rõ.
-2. Generator/input provenance kiểm chứng được.
-3. Không cần/copy production records khi use case không đòi hỏi.
-4. Labels, tenant IDs, recipients và no-prod-credentials được enforce.
-5. Fixture đáp ứng schema/FK/business invariants.
-6. Canonical tests reproducible với seed/clock/version.
-7. Edge/negative cases có assertions, không chỉ records.
-8. Actual environment identity/network/sandbox routes đã test.
-9. Logs/CI/files/queues không có raw sensitive content trong phạm vi kiểm.
-10. Retention/reset/deletion/restore có evidence.
-11. Synthetic generator học từ real data (nếu có) được privacy/utility review độc lập.
-12. Known unknowns/legacy copies được báo rõ, không tuyên bố đã xử lý hết nếu chưa có bằng chứng.
+1. Purpose and data contract are clear.
+2. Generator/input provenance is verifiable.
+3. Production records are neither needed nor copied unless justified by use case.
+4. Labels, tenant IDs, recipients, and no-prod-credentials are enforced.
+5. Fixtures satisfy schema/FK/business invariants.
+6. Canonical tests are reproducible via seed/clock/version.
+7. Edge/negative cases have assertions, not just records.
+8. Actual environment identities/networks/sandbox routes are tested.
+9. Logs/CI/files/queues contain no raw sensitive content within inspected scope.
+10. Retention/reset/deletion/restore have documented evidence.
+11. Synthetic generators trained on real data (if any) pass independent privacy/utility review.
+12. Known unknowns/legacy copies are reported transparently without claiming full remediation lacking evidence.
 
-## 39. Checklist triển khai và review
+## 39. Implementation and review checklist
 
-- [ ] Xác định purpose của từng test suite và nhóm người được xem.
-- [ ] Ưu tiên handcrafted/rule-based data không dùng production records.
-- [ ] Không lấy sample production rồi tự gọi là synthetic.
-- [ ] Phân biệt synthetic, masked production, pseudonymized và anonymized.
-- [ ] Mọi fixture có owner, source/provenance, classification và version.
-- [ ] Unknown-provenance fixtures được quarantine/review, không auto-share.
-- [ ] Không copy customer names/phones/addresses hoặc account IDs thật khi không cần.
-- [ ] Trường test ID dùng namespace riêng, không chỉ trông cậy vào randomness.
-- [ ] Email/test recipients dùng reserved/test-owned domains, no real dispatch.
-- [ ] Payment/email/SMS/carrier services dùng mock/sandbox đúng credentials.
-- [ ] CI/test runner không có production DB/API credentials ngoài ngoại lệ được quản trị.
-- [ ] Test database/buckets/queues/volumes tách khỏi production.
-- [ ] Seeder fail-fast nếu target không thuộc approved test environment.
-- [ ] Không cho test cleanup chạy destructive commands ở shared production resources.
-- [ ] Data contract rõ fields/rows/relationships/state/time constraints.
-- [ ] Không tự sinh thêm fields không cần cho test purpose.
-- [ ] Test tenant scope, composite keys và referential integrity.
+- [ ] Define the purpose of each test suite and authorized viewer groups.
+- [ ] Prioritize handcrafted/rule-based data without production records.
+- [ ] Never take a production sample and call it synthetic.
+- [ ] Distinguish synthetic, masked production, pseudonymized, and anonymized data.
+- [ ] Assign an owner, source/provenance, classification, and version to every fixture.
+- [ ] Quarantine/review unknown-provenance fixtures instead of auto-sharing.
+- [ ] Never copy real customer names/phones/addresses or account IDs unnecessarily.
+- [ ] Use dedicated test ID namespaces rather than relying solely on randomness.
+- [ ] Use reserved/test-owned domains for email/test recipients with no real dispatch.
+- [ ] Configure payment/email/SMS/carrier services with proper mock/sandbox credentials.
+- [ ] Ensure CI/test runners hold no production DB/API credentials outside governed exceptions.
+- [ ] Isolate test databases/buckets/queues/volumes from production.
+- [ ] Fail fast in seeders if the target is not an approved test environment.
+- [ ] Block test cleanup from running destructive commands on shared production resources.
+- [ ] Specify fields/rows/relationships/states/time constraints in data contracts.
+- [ ] Avoid generating extra fields unnecessary for the test purpose.
+- [ ] Test tenant scope, composite keys, and referential integrity.
 - [ ] Test normal/invalid/out-of-order/duplicate/late/retention cases.
-- [ ] Tách valid fixtures và invalid fixtures với expected results rõ.
-- [ ] Có fixed clock và explicit timezone cho tests thời gian.
-- [ ] Seed và generator version được pin để tái lập lỗi.
-- [ ] Random fuzzing ghi failing seed và minimal counterexample.
-- [ ] Parallel tests tách schema/namespace/state để tránh interference.
-- [ ] Test factory/builder không nằm trong production artifacts ngoài chủ đích.
-- [ ] API contracts và output serialization được validate.
-- [ ] CSV/JSON/Parquet metadata không chứa unwanted data.
-- [ ] Test schema drift thêm sensitive field bị reject ở export.
-- [ ] Test security bằng actual actor/tenant DB role, không chỉ mocked repository.
-- [ ] RLS/owner/BYPASSRLS/connection pool context được kiểm khi phù hợp.
-- [ ] API deny không tạo unauthorized cache/export/log/notification side effects.
-- [ ] Có property-based/metamorphic assertions cho các invariants quan trọng.
-- [ ] Performance synthetic profile có skew/hotspot/volume theo workload.
-- [ ] Không tuyên performance/fairness production chỉ từ synthetic results.
-- [ ] Nếu generator fit trên real source: purpose/access/training environment được review.
-- [ ] Nếu generator fit trên real source: model artifact/output classification riêng.
-- [ ] Nếu generator fit trên real source: exact/near-copy và inference attacks được đánh giá.
-- [ ] Nếu sử dụng DP: protected unit/ε/δ/accountant/contribution bounds có bằng chứng.
-- [ ] Không gọi arbitrary noise là differential privacy.
-- [ ] LLM-generated fixtures dùng schema/rules đã duyệt, không raw support tickets.
-- [ ] AI tools không có arbitrary SQL production access vì một test prompt.
-- [ ] Logs/traces/metrics/CI artifacts không chứa fake secret marker hay real credentials.
-- [ ] DLP/secrets scanning được bổ sung bằng provenance và code review.
-- [ ] Scanner alert không lặp raw secret/PII.
-- [ ] Có synthetic markers để kiểm tra unexpected sinks, nhưng không dùng chúng thay auth.
-- [ ] External SaaS sandbox/recipient/region/retention có owner và policy.
-- [ ] No unexpected HTTP redirect/webhook/notification endpoints.
-- [ ] Test artifacts/screenshots/CI caches có TTL và permissions.
-- [ ] Test DB/container volumes/temp objects được cleanup sau runs.
-- [ ] Backup/DR synthetic restore test reapply deletion/permission ledgers.
-- [ ] Historical production-derived fixtures và Git/CI/vendor copies được inventory.
-- [ ] Legacy fixtures được thay bằng synthetic rồi remediated theo policy.
-- [ ] Incident runbook cho real data/secret trong test env đã có.
-- [ ] Evidence per test/target phân biệt PASS/FAIL/UNVERIFIED.
-- [ ] Test coverage có cả correctness, security, privacy, lifecycle và operations.
-- [ ] New source/schema/model/recipient/region changes trigger review.
-- [ ] Không tuyên bố “100% anonymous”, “no data leak” hoặc “deleted everywhere” khi chưa có scope evidence.
+- [ ] Separate valid fixtures from invalid fixtures with explicit expected results.
+- [ ] Inject fixed clocks and explicit timezones for time-based tests.
+- [ ] Pin seeds and generator versions to reproduce failures.
+- [ ] Record failing seeds and minimal counterexamples for random fuzzing.
+- [ ] Isolate parallel test schemas/namespaces/state to avoid interference.
+- [ ] Keep test factories/builders out of production artifacts unless intentionally required.
+- [ ] Validate API contracts and output serialization.
+- [ ] Verify CSV/JSON/Parquet metadata contains no unwanted data.
+- [ ] Test that schema drift adding sensitive fields is rejected on export.
+- [ ] Test security using actual actor/tenant DB roles, not just mocked repositories.
+- [ ] Verify RLS/owner/BYPASSRLS/connection pool context where applicable.
+- [ ] Ensure API denials produce no unauthorized cache/export/log/notification side effects.
+- [ ] Include property-based/metamorphic assertions for critical invariants.
+- [ ] Build performance synthetic profiles with workload-accurate skew/hotspots/volume.
+- [ ] Never claim production performance/fairness solely from synthetic results.
+- [ ] If a generator is fitted on real sources: review purpose/access/training environment.
+- [ ] If a generator is fitted on real sources: classify model artifacts and outputs separately.
+- [ ] If a generator is fitted on real sources: evaluate exact/near-copy and inference attacks.
+- [ ] If DP is used: provide evidence of protected unit/ε/δ/accountant/contribution bounds.
+- [ ] Never label arbitrary noise as differential privacy.
+- [ ] Ensure LLM-generated fixtures use approved schemas/rules, not raw support tickets.
+- [ ] Deny AI tools arbitrary production SQL access for test prompts.
+- [ ] Verify logs/traces/metrics/CI artifacts contain no fake secret markers or real credentials.
+- [ ] Supplement DLP/secrets scanning with provenance checks and code reviews.
+- [ ] Ensure scanner alerts never echo raw secrets/PII.
+- [ ] Use synthetic markers to detect unexpected sinks, never as auth substitutes.
+- [ ] Assign owners and policies for external SaaS sandboxes/recipients/regions/retention.
+- [ ] Guard against unexpected HTTP redirects/webhooks/notification endpoints.
+- [ ] Enforce TTLs and permissions on test artifacts/screenshots/CI caches.
+- [ ] Clean up test DBs/container volumes/temp objects after runs.
+- [ ] Verify backup/DR synthetic restore tests reapply deletion/permission ledgers.
+- [ ] Inventory historical production-derived fixtures and Git/CI/vendor copies.
+- [ ] Replace legacy fixtures with synthetic equivalents and remediate per policy.
+- [ ] Maintain an incident runbook for real data/secrets found in test environments.
+- [ ] Distinguish `PASS`/`FAIL`/`UNVERIFIED` per test/target in evidence.
+- [ ] Cover correctness, security, privacy, lifecycle, and operations in test suites.
+- [ ] Trigger reviews upon source/schema/model/recipient/region changes.
+- [ ] Never claim “100% anonymous,” “no data leak,” or “deleted everywhere” without scoped evidence.
 
-## 40. Tổng kết: dữ liệu giả phải kiểm thử được rủi ro thật, không mang theo dữ liệu thật
+## 40. Summary: fake data must test real risks without carrying real data
 
-Để thiết kế **Synthetic test data** hiệu quả, hãy hỏi sáu câu:
+To design **Synthetic test data** effectively, ask six questions:
 
-1. **Why:** Bài test cần xác minh chức năng/rủi ro nào?
-2. **What:** Schema, rows, fields, constraints, edge cases và distributions **tối thiểu** là gì?
-3. **Where from:** Dữ liệu được tạo từ rules, handcrafted fixtures hay được fit từ production? Có provenance và classification đáng tin không?
-4. **How:** Seed/clock, factory, relational/state validation, environment isolation và external sandbox guards vận hành thế nào?
-5. **What can leak:** Có thể xuất hiện PII, credential, linked identity, memorized training row, logs, CI artifact hoặc SaaS copy không?
-6. **Proof and lifecycle:** Có test đúng behavior, output privacy/utility, cleanup, retention, restore và reporting gaps theo scope không?
+1. **Why:** What function or risk does the test need to verify?
+2. **What:** What are the **minimum** schemas, rows, fields, constraints, edge cases, and distributions?
+3. **Where from:** Is the data built from rules, handcrafted fixtures, or fitted from production? Does it have trustworthy provenance and classification?
+4. **How:** How do seeds/clocks, factories, relational/state validation, environment isolation, and external sandbox guards operate?
+5. **What can leak:** Could PII, credentials, linked identities, memorized training rows, logs, CI artifacts, or SaaS copies emerge?
+6. **Proof and lifecycle:** Are correct behavior, output privacy/utility, cleanup, retention, restore, and reporting gaps tested within scope?
 
-**Ghi nhớ:** **Synthetic test data không phải bản sao production đổi tên hoặc che vài cột**. Với phần lớn bài học về Spring Boot, PostgreSQL, security, analytics và data minimization, **dữ liệu rule-based với test-only IDs, fixed clock, domain invariants và named negative scenarios** vừa an toàn hơn vừa dễ tái hiện. Khi cần fidelity cao bằng generator học từ dữ liệu thật, phải quản trị **nguồn training, model artifact và output** riêng, kiểm tra rủi ro privacy độc lập với chất lượng thống kê. Luôn giữ **dev/test tách production, mock/sandbox external integrations, kiểm soát logs/CI/backup/retention**, và chỉ báo hoàn tất cho các **đường kiểm thử và bản sao đã xác minh**, không dùng từ “synthetic” để miễn đánh giá phân loại, mục đích hoặc vòng đời dữ liệu.
-
-
-
-
-
-
-
-
-
+**Remember:** **Synthetic test data is not a production copy with renamed files or a few masked columns**. For most lessons on Spring Boot, PostgreSQL, security, analytics, and data minimization, **rule-based data with test-only IDs, fixed clocks, domain invariants, and named negative scenarios** is both safer and easier to reproduce. When high fidelity requires generators trained on real data, govern **training sources, model artifacts, and outputs** separately, evaluating privacy risk independently from statistical quality. Always keep **dev/test isolated from production, mock/sandbox external integrations, control logs/CI/backups/retention**, and report completion only for **verified test paths and copies**, never using the word “synthetic” to exempt data from classification, purpose, or lifecycle assessment.

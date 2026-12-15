@@ -1,35 +1,35 @@
-# MAC output: Kết quả HMAC, biểu diễn và xác minh chữ ký request
+# MAC output: HMAC results, encoding, and request signature verification
 
-Trong chương **HMAC**, thuật ngữ **MAC output** chỉ **chuỗi byte kết quả** do thuật toán *Message Authentication Code* trả về sau khi xử lý một thông điệp bằng khóa bí mật. Với xác thực HTTP request bằng HMAC (*Hash-based Message Authentication Code*), thông điệp đầu vào thường là **canonical request** đã thống nhất giữa client và server; khóa là **shared secret** gắn với credential của client.
+In the **HMAC** chapter, the term **MAC output** refers to the **resulting byte sequence** returned by a *Message Authentication Code* algorithm after processing a message with a secret key. For HTTP request authentication using HMAC (*Hash-based Message Authentication Code*), the input message is typically a **canonical request** agreed upon by client and server; the key is a **shared secret** bound to the client's credential.
 
-Ví dụ, với HMAC-SHA256, kết quả tính toán là **32 byte (256 bit)**. Client thường mã hóa 32 byte này thành Base64 hoặc hex để gửi trong header HTTP. Server không so sánh “ý nghĩa” của request hay tin sẵn vào chuỗi chữ ký được nhận: server phải dựng lại đúng dữ liệu ký, tính **MAC output kỳ vọng** bằng shared secret và so sánh các byte theo cách an toàn.
+For example, with HMAC-SHA256, the output is **32 bytes (256 bits)**. Clients usually encode these 32 bytes as Base64 or hex to send in an HTTP header. The server does not compare the "meaning" of the request or blindly trust the received signature string: the server must reconstruct the exact signed data, compute the **expected MAC output** using the shared secret, and compare the bytes securely.
 
-Bài học thuộc module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`: thiết kế HMAC request authentication có canonical request gồm method, URI, header hoặc body theo hợp đồng ký; xác minh chữ ký; chống replay bằng timestamp/nonce; key rotation; và kiểm thử qua proxy/gateway. Chủ đề trung tâm ở đây là **MAC output** và cách xử lý đúng kết quả này trong giao thức.
+This lesson belongs to module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`: designing HMAC request authentication with a canonical request covering method, URI, headers, or body per signing contract; verifying signatures; preventing replay with timestamps/nonces; key rotation; and testing through proxies/gateways. The central topic here is **MAC output** and how to handle this result properly in the protocol.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt dữ liệu đầu vào HMAC, shared secret, kết quả MAC dạng byte và cách mã hóa kết quả để truyền qua HTTP.
-2. Giải thích vì sao HMAC-SHA256 trả 32 byte, còn Base64/hex chỉ thay đổi cách biểu diễn chứ không thay đổi MAC.
-3. Tạo, mã hóa, giải mã và xác minh MAC output trong Java 17 bằng `Mac`, `SecretKeySpec`, `Base64` và `MessageDigest.isEqual`.
-4. Nhận biết lỗi tích hợp liên quan đến độ dài tag, chuẩn Base64, ký sai byte, thuật toán không khớp, request qua proxy và cắt ngắn MAC không có hợp đồng rõ ràng.
-5. Kết hợp xác minh MAC với timestamp, nonce, key rotation và phân quyền để bảo vệ API trong thực tế.
+1. Distinguish HMAC input data, shared secrets, binary MAC output, and encodings used to transmit the output over HTTP.
+2. Explain why HMAC-SHA256 returns 32 bytes, while Base64/hex only change representation without changing the MAC.
+3. Generate, encode, decode, and verify MAC output in Java 17 using `Mac`, `SecretKeySpec`, `Base64`, and `MessageDigest.isEqual`.
+4. Identify integration bugs related to tag length, Base64 variants, signing wrong bytes, algorithm mismatch, proxied requests, and uncontracted MAC truncation.
+5. Combine MAC verification with timestamps, nonces, key rotation, and authorization to protect real-world APIs.
 
-## 2. MAC output thực chất là gì?
+## 2. What is MAC output really?
 
-Một hàm HMAC nhận hai đầu vào:
+An HMAC function takes two inputs:
 
-- **Secret key** `K`: chuỗi byte bí mật mà phía tạo và phía kiểm tra MAC cùng biết.
-- **Message** `M`: chuỗi byte cần xác thực; trong API thường là UTF-8 bytes của canonical request, có thể chứa hash của body.
+- **Secret key** `K`: a secret byte sequence shared by the MAC generator and verifier.
+- **Message** `M`: the byte sequence to authenticate; in APIs this is typically the UTF-8 bytes of the canonical request, possibly containing a body hash.
 
-Kết quả:
+Output:
 
 \[
 T = \operatorname{HMAC}_{K}(M)
 \]
 
-Trong đó `T` là **MAC output**, còn gọi là **authentication tag**. HMAC được cấu tạo từ một hàm băm mật mã; ví dụ HMAC-SHA256 sử dụng SHA-256. Theo cấu trúc HMAC:
+Here `T` is the **MAC output**, also called the **authentication tag**. HMAC is constructed from a cryptographic hash function; for example, HMAC-SHA256 uses SHA-256. Per the HMAC construction:
 
 \[
 \operatorname{HMAC}_{K}(M) =
@@ -37,116 +37,116 @@ H\left((K' \oplus \mathrm{opad}) \parallel
 H((K' \oplus \mathrm{ipad}) \parallel M)\right)
 \]
 
-Với `K'` là khóa đã được xử lý và đệm theo kích thước khối của hàm băm, `\oplus` là phép XOR, `\parallel` là ghép byte; `ipad` và `opad` là hai dãy đệm cố định. Đối với SHA-256, kích thước khối là **64 byte** và kích thước kết quả băm là **32 byte**, nên MAC output HMAC-SHA256 toàn phần cũng dài **32 byte**.
+Where `K'` is the key processed and padded to the hash function's block size, `\oplus` is XOR, `\parallel` is byte concatenation, and `ipad` and `opad` are two fixed padding sequences. For SHA-256, the block size is **64 bytes** and the digest output size is **32 bytes**, so a full HMAC-SHA256 MAC output is also **32 bytes** long.
 
-Trong ứng dụng Java, hãy sử dụng API chuẩn `javax.crypto.Mac`; không tự triển khai công thức HMAC. Tự ghép `SHA256(secret || message)` hay `SHA256(message || secret)` **không tương đương HMAC** và có thể tạo rủi ro bảo mật.
+In Java applications, use the standard `javax.crypto.Mac` API; do not implement the HMAC formula yourself. Naively concatenating `SHA256(secret || message)` or `SHA256(message || secret)` is **not equivalent to HMAC** and can introduce security vulnerabilities.
 
-### Những đặc điểm cần hiểu chính xác
+### Properties to understand accurately
 
-| Thuộc tính | Ý nghĩa thực tế |
+| Property | Practical meaning |
 | --- | --- |
-| Phụ thuộc khóa | Cùng message nhưng dùng shared secret khác thường tạo MAC khác. Chỉ biết message và tag không đủ để suy ra secret mạnh. |
-| Phụ thuộc message | Thay một byte ở phần dữ liệu **được ký** gần như chắc chắn tạo tag khác. Một byte **không được ký** có thể bị thay mà HMAC không phát hiện. |
-| Tính xác định | Với **cùng chính xác byte khóa, byte message và thuật toán**, output luôn giống nhau. HMAC không tự thêm ngẫu nhiên. |
-| Độ dài cố định | HMAC-SHA256 đầy đủ trả 32 byte, HMAC-SHA512 trả 64 byte, bất kể message dài bao nhiêu. |
-| Không mã hóa | MAC output không che giấu body. Muốn bảo mật nội dung truyền tải vẫn cần HTTPS/TLS. |
-| Khả năng xác thực | MAC hợp lệ hỗ trợ kết luận bên gửi có khả năng dùng secret phù hợp; không chứng minh danh tính người dùng cuối hoặc quyền đối với tài nguyên. |
+| Key-dependent | The same message with a different shared secret generally produces a different MAC. Knowing only the message and tag is insufficient to deduce a strong secret. |
+| Message-dependent | Changing one byte in the **signed** data almost certainly produces a different tag. An **unsigned** byte can be altered without HMAC detecting it. |
+| Deterministic | Given the **exact same key bytes, message bytes, and algorithm**, the output is always identical. HMAC adds no randomness of its own. |
+| Fixed length | Full HMAC-SHA256 returns 32 bytes and HMAC-SHA512 returns 64 bytes, regardless of message length. |
+| Does not encrypt | MAC output does not conceal the body. HTTPS/TLS is still required for transport confidentiality. |
+| Authentication capability | A valid MAC supports concluding that the sender can use the right secret; it does not prove end-user identity or resource permissions. |
 
-**Điểm dễ nhầm:** HMAC là MAC đối xứng; server cũng có secret và có thể tạo tag như client. Vì vậy “signature” trong tên header thường là **chữ ký ở mức giao thức**, không đồng nghĩa với chữ ký số bất đối xứng hay bằng chứng không thể chối bỏ.
+**Common misconception:** HMAC is a symmetric MAC; the server also holds the secret and can produce tags just like the client. Thus "signature" in a header name is usually a **protocol-level term**, not synonymous with an asymmetric digital signature or non-repudiation proof.
 
-## 3. Từ 32 byte MAC output đến giá trị header
+## 3. From 32 bytes of MAC output to a header value
 
-HTTP header mang dữ liệu văn bản, trong khi MAC output là dữ liệu nhị phân. Vì thế protocol phải quy định rõ cách biểu diễn **cùng 32 byte** thành chuỗi:
+HTTP headers carry text data, whereas MAC output is binary data. Therefore, the protocol must specify how those **same 32 bytes** are represented as a string:
 
-| Cách thể hiện HMAC-SHA256 đầy đủ | Kích thước | Nhận xét |
+| Full HMAC-SHA256 representation | Size | Notes |
 | --- | --- | --- |
-| Raw bytes | 32 byte | Kết quả thật của `Mac.doFinal()`; không đặt trực tiếp vào header text. |
-| Hex chữ thường | 64 ký tự ASCII | Dễ đối chiếu bằng mắt; gấp đôi số ký tự so với số byte. |
-| Base64 chuẩn, có padding | 44 ký tự ASCII, cuối thường có một dấu `=` | Gọn hơn hex; hợp đồng phải nêu rõ có padding và bảng chữ cái Base64 chuẩn. |
-| Base64URL, bỏ padding | 43 ký tự ASCII | Thuận tiện khi dùng URL-safe alphabet; **khác quy tắc mã hóa** so với Base64 chuẩn. |
+| Raw bytes | 32 bytes | True output of `Mac.doFinal()`; cannot be placed directly into a text header. |
+| Lowercase hex | 64 ASCII chars | Easy to inspect visually; twice as many characters as bytes. |
+| Standard Base64, padded | 44 ASCII chars, ending with one `=` | More compact than hex; contract must specify padding and the standard Base64 alphabet. |
+| Base64URL, unpadded | 43 ASCII chars | Convenient when using a URL-safe alphabet; **different encoding rules** from standard Base64. |
 
-Ví dụ minh họa một kết quả HMAC-SHA256 **thật** (test vector công khai RFC 4231, trường hợp 1):
+Illustrative example of a **real** HMAC-SHA256 output (public test vector RFC 4231, case 1):
 
 ```text
 Algorithm : HmacSHA256
-Key       : 20 bytes, mỗi byte là 0x0b
-Message   : "Hi There" (ASCII, không có dấu nháy)
+Key       : 20 bytes, each byte is 0x0b
+Message   : "Hi There" (ASCII, without quotes)
 MAC (hex) : b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7
 Length    : 32 bytes = 256 bits = 64 hex characters
 ```
 
-Đây là vector để kiểm thử **phép tính HMAC**: khóa và thông điệp được công bố nên không được dùng làm credential thật. Nó chưa phải chữ ký HTTP request, vì chưa dựng canonical request hoặc gắn credential/audience/timestamp/nonce.
+This is a vector for testing the **HMAC calculation**: the key and message are public, so never use them as real credentials. It is not yet an HTTP request signature, as it lacks a canonical request or bound credential/audience/timestamp/nonce.
 
-> **Quy tắc quan trọng:** Base64 không phải mã hóa bảo mật. Việc chuyển `raw MAC -> Base64 -> raw MAC` phải giữ nguyên **từng byte**. Không chuyển MAC output sang `new String(bytes, UTF_8)`: dữ liệu HMAC là nhị phân tùy ý, có thể chứa byte không tạo thành văn bản UTF-8 hợp lệ và bị thay thế khi giải mã.
+> **Important rule:** Base64 is not security encryption. Converting `raw MAC -> Base64 -> raw MAC` must preserve **every single byte**. Never convert MAC output via `new String(bytes, UTF_8)`: HMAC data is arbitrary binary that may contain invalid UTF-8 byte sequences, causing replacement characters on decoding.
 
-### Chọn một định dạng wire duy nhất
+### Choose a single wire format
 
-Giả sử giao thức API `HMAC-SHA256-V1` quy định:
+Suppose API protocol `HMAC-SHA256-V1` specifies:
 
 ```http
 X-Signature: v1=<BASE64_STANDARD_PADDED_OF_FULL_32_BYTE_HMAC>
 ```
 
-Khi đó bộ xác minh phải kiểm tra đầy đủ:
+Then the verifier must validate completely:
 
-1. Prefix phiên bản đúng chính xác `v1=`.
-2. Phần còn lại là Base64 chuẩn có padding theo hợp đồng, không có khoảng trắng, xuống dòng hoặc ký tự ngoài bảng chữ cái.
-3. Giải mã thành đúng **32 byte**; không mặc định chấp nhận tag chỉ có 16 byte hay chuỗi rỗng.
-4. Nếu giao thức yêu cầu canonical Base64, mã hóa ngược bytes phải cho ra chính xác chuỗi input.
-5. So sánh **bytes** với output do server tự tính bằng HMAC-SHA256, không so sánh biểu diễn viết hoa/viết thường theo cảm tính.
+1. The version prefix is exactly `v1=`.
+2. The remainder is standard Base64 with padding per contract, with no whitespace, newlines, or out-of-alphabet characters.
+3. It decodes to exactly **32 bytes**; never implicitly accept a 16-byte tag or an empty string.
+4. If the protocol requires canonical Base64, re-encoding the decoded bytes must yield the exact input string.
+5. Compare **bytes** against the output computed by the server via HMAC-SHA256, not case-insensitive or ad-hoc string comparisons.
 
-Hợp đồng có thể chọn hex hoặc Base64URL thay Base64 chuẩn, nhưng mọi client và verifier phải dùng cùng quy ước. Việc backend “thử Base64 rồi thử hex” tùy ý làm giao thức nhập nhằng, tăng bề mặt lỗi và gây khó kiểm thử liên ngôn ngữ.
+A contract may choose hex or Base64URL instead of standard Base64, but all clients and verifiers must follow the same convention. Having the backend arbitrarily "try Base64 then try hex" makes the protocol ambiguous, widens the bug surface, and complicates cross-language testing.
 
-## 4. MAC output nằm ở đâu trong HMAC HTTP request authentication?
+## 4. Where does MAC output sit in HMAC HTTP request authentication?
 
-Sơ đồ minh họa sự khác biệt giữa các bước **tính hash body**, **tính HMAC canonical request**, **mã hóa tag** và **xác minh tag**:
+Diagram illustrating the difference between **computing the body hash**, **computing HMAC over the canonical request**, **encoding the tag**, and **verifying the tag**:
 
 ```mermaid
 flowchart TD
     subgraph CLIENT["Client"]
       A["Method + raw URI + selected headers + raw body"] --> B["SHA-256(raw body bytes)"]
-      A --> C["Canonical request theo hợp đồng V1"]
+      A --> C["Canonical request per V1 contract"]
       B --> C
       D["Shared secret"] --> E["HMAC-SHA256(secret, UTF8(canonical))"]
       C --> E
       E --> F["Raw MAC output: 32 bytes"]
       F --> G["Base64 + prefix v1="]
-      G --> H["X-Signature của HTTP request"]
+      G --> H["HTTP request X-Signature"]
     end
     subgraph SERVER["Server / Gateway"]
-      I["X-Key-Id tra secret còn hiệu lực"] --> J["HMAC-SHA256 trên canonical do server tự dựng"]
-      K["Method / URI / headers / body nhận thực tế"] --> J
+      I["X-Key-Id looks up active secret"] --> J["HMAC-SHA256 on server-built canonical"]
+      K["Actually received method / URI / headers / body"] --> J
       J --> L["Expected 32 bytes"]
-      H --> M["Kiểm tra format, giải mã Base64"]
+      H --> M["Check format, Base64 decode"]
       M --> N["Supplied 32 bytes"]
-      L --> O["So sánh MAC bytes an toàn"]
+      L --> O["Secure MAC byte comparison"]
       N --> O
     end
 ```
 
-Hàm băm body và hàm HMAC phục vụ **hai mục đích khác nhau**:
+The body hash function and the HMAC function serve **two different purposes**:
 
-- `SHA256(rawBody)` là **digest không dùng khóa**. Đưa digest vào canonical request giúp ràng buộc nội dung body mà không cần chèn toàn bộ body vào chuỗi ký.
-- `HMAC-SHA256(secret, canonicalBytes)` là **MAC có khóa**. Kết quả 32 byte này mới là giá trị cần mã hóa vào header signature.
+- `SHA256(rawBody)` is an **unkeyed digest**. Putting the digest in the canonical request binds the body content without embedding the entire body in the signing string.
+- `HMAC-SHA256(secret, canonicalBytes)` is a **keyed MAC**. Its 32-byte result is the value encoded into the signature header.
 
-Không gửi `SHA256(body)` rồi gọi đó là “HMAC signature”: bất kỳ ai cũng tính được SHA-256 của body vì không có secret. Cũng không được tin `bodyDigest` do client tự gửi nếu server không tự tính từ raw body mà request thực sự mang theo.
+Never send `SHA256(body)` and call it an "HMAC signature": anyone can compute SHA-256 of the body since no secret is involved. Nor may you trust a client-sent `bodyDigest` without the server computing it from the raw body the request actually carries.
 
-### Ví dụ hợp đồng canonical request
+### Canonical request contract example
 
-Để làm rõ tác động đến MAC output, xét API đặt hàng với phiên bản hợp đồng minh họa sau (không phải chuẩn chung của tất cả API):
+To clarify how inputs affect MAC output, consider an orders API with the following illustrative contract version (not a universal standard across all APIs):
 
-| Thành phần | Quy ước V1 |
+| Component | V1 Convention |
 | --- | --- |
-| Thuật toán | `HmacSHA256`, output **đầy đủ 32 byte**, header signature dùng Base64 chuẩn có padding. |
-| Khóa | `X-Key-Id` xác định đúng một secret còn hiệu lực, thuộc một client và audience. |
-| Dòng đầu | `HMAC-SHA256-V1`, tiếp theo là audience cố định `orders-api-prod`. |
-| Method | Ví dụ `POST`, giữ chữ hoa theo hợp đồng. |
-| URI | Raw path và raw query theo thứ tự **thực gửi**, không chứa fragment. |
-| Header | `content-type`, `x-key-id`, `x-timestamp`, `x-nonce` ở dạng chính xác được quy định. |
-| Body | `sha256:` nối hex chữ thường của SHA-256 tính từ **raw bytes**, kể cả khi body rỗng. |
-| Nối dòng | UTF-8; LF (`\n`) giữa các dòng; **không** có LF ở cuối. |
+| Algorithm | `HmacSHA256`, **full 32-byte** output, signature header uses standard padded Base64. |
+| Key | `X-Key-Id` identifies a single active secret belonging to one client and audience. |
+| First line | `HMAC-SHA256-V1`, followed by fixed audience `orders-api-prod`. |
+| Method | E.g., `POST`, kept uppercase per contract. |
+| URI | Raw path and raw query in the **actual order sent**, excluding fragment. |
+| Headers | `content-type`, `x-key-id`, `x-timestamp`, `x-nonce` in the exact specified format. |
+| Body | `sha256:` followed by lowercase hex of SHA-256 computed from **raw bytes**, even when body is empty. |
+| Line joining | UTF-8; LF (`\n`) between lines; **no** trailing LF. |
 
-Request client gửi:
+Request sent by client:
 
 ```http
 POST /v1/orders?currency=VND&channel=partner HTTP/1.1
@@ -160,7 +160,7 @@ X-Signature: v1=<BASE64_OF_HMAC_OUTPUT>
 {"sku":"BK-42","quantity":2}
 ```
 
-Canonical request tương ứng:
+Corresponding canonical request:
 
 ```text
 HMAC-SHA256-V1
@@ -174,7 +174,7 @@ x-nonce:AFx3PZPdw2StlFvc4KcTmA
 sha256:<64_LOWERCASE_HEX_CHARS_FOR_RAW_BODY>
 ```
 
-Các giá trị trong `<...>` là **placeholder** để nhấn mạnh dữ liệu cần tính, không phải chữ ký có hiệu lực. Client tính `SHA256(bodyBytes)`, thay dòng `sha256:...` bằng digest hex chính xác, rồi:
+Values in `<...>` are **placeholders** highlighting data to compute, not valid signatures. The client computes `SHA256(bodyBytes)`, replaces the `sha256:...` line with the exact hex digest, and then:
 
 ```text
 canonicalBytes   = UTF8(canonicalRequest)
@@ -183,23 +183,23 @@ encodedMacOutput = Base64_STD_WITH_PADDING(rawMacOutput)     // 44 ASCII chars
 X-Signature      = "v1=" + encodedMacOutput
 ```
 
-Server đọc `X-Key-Id` để chọn secret, nhưng **chỉ gắn danh tính client sau khi xác minh thành công**. Server tính lại digest từ raw body và canonical request từ request nhận được, dùng secret được tra cứu để tạo `expectedMac` rồi so với tag client gửi.
+The server reads `X-Key-Id` to select the secret, yet **only assigns client identity after successful verification**. The server recomputes the digest from the raw body and builds the canonical request from the received request, uses the retrieved secret to produce `expectedMac`, and compares against the client-sent tag.
 
-### Vì sao cùng credential mà MAC output thay đổi?
+### Why does MAC output change with the same credential?
 
-Cùng shared secret vẫn tạo tag mới khi một thành phần của canonical request thay đổi:
+The same shared secret produces a new tag whenever any part of the canonical request changes:
 
-- Đổi `POST` thành `PUT` làm canonical bytes khác.
-- Đổi raw query `?a=1&b=2` thành `?b=2&a=1` làm tag khác theo hợp đồng raw-query.
-- Thêm một khoảng trắng hoặc ký tự xuống dòng vào body JSON làm `SHA256(body)` khác, kéo theo tag khác.
-- Đổi timestamp hoặc nonce đã ký làm tag khác, ngay cả khi method/URI/body giống hoàn toàn.
-- Sử dụng khóa mới khi rotation cũng tạo tag khác ngay cả với canonical bytes giống hệt.
+- Changing `POST` to `PUT` changes canonical bytes.
+- Changing raw query `?a=1&b=2` to `?b=2&a=1` changes the tag under a raw-query contract.
+- Adding a space or newline to the JSON body changes `SHA256(body)`, changing the tag.
+- Changing a signed timestamp or nonce changes the tag, even if method/URI/body are identical.
+- Switching to a new key during rotation also produces a different tag even with identical canonical bytes.
 
-Ngược lại, **nếu không ký** một header hoặc tham số có ảnh hưởng đến routing/nghiệp vụ, thay giá trị đó có thể không làm tag thay đổi. Vì thế chất lượng bảo vệ phụ thuộc vào **hợp đồng dữ liệu ký**, không chỉ độ dài MAC output.
+Conversely, **if you omit** a header or parameter affecting routing/business logic from signing, changing that value may leave the tag unchanged. Thus protection quality depends on the **signed data contract**, not solely on MAC output length.
 
-## 5. Java 17: tính MAC output, chuyển Base64 và xác minh
+## 5. Java 17: computing MAC output, Base64 encoding, and verifying
 
-Ví dụ sau sử dụng **Java 17**. Nó chứa phần mật mã và kiểm tra định dạng tag; lớp HTTP adapter ngoài thực tế chịu trách nhiệm đọc raw method/URI/header/body, xác minh định dạng từng header và dựng canonical request **một cách đáng tin cậy**.
+The following example uses **Java 17**. It covers cryptography and tag format checks; a real-world HTTP adapter is responsible for reading raw method/URI/headers/body, validating each header's format, and **reliably** building the canonical request.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -218,8 +218,8 @@ public final class MacOutputDemo {
 
     private MacOutputDemo() {}
 
-    // Tạo MAC output nhị phân. Shared secret và canonicalBytes phải được
-    // lấy từ nguồn đáng tin cậy và dựng đúng hợp đồng ký.
+    // Generates binary MAC output. Shared secret and canonicalBytes must come
+    // from a trusted source and match the signing contract.
     public static byte[] macOutput(byte[] secret, byte[] canonicalBytes)
             throws GeneralSecurityException {
         if (secret == null || secret.length == 0 || canonicalBytes == null) {
@@ -230,7 +230,7 @@ public final class MacOutputDemo {
         return mac.doFinal(canonicalBytes);
     }
 
-    // Mã hóa 32 byte HMAC-SHA256 theo giao thức V1.
+    // Encodes 32-byte HMAC-SHA256 per V1 protocol.
     public static String encodeSignature(byte[] rawMac) {
         if (rawMac == null || rawMac.length != SHA256_MAC_BYTES) {
             throw new IllegalArgumentException("Invalid MAC length");
@@ -238,8 +238,8 @@ public final class MacOutputDemo {
         return WIRE_PREFIX + Base64.getEncoder().encodeToString(rawMac);
     }
 
-    // Server tính MAC kỳ vọng bằng secret đã tra cứu theo keyId.
-    // canonicalBytes phải được dựng LẠI từ HTTP request thực nhận.
+    // Server computes expected MAC using the secret looked up via keyId.
+    // canonicalBytes must be REBUILT from the actually received HTTP request.
     public static boolean verify(
             byte[] serverSecret,
             byte[] canonicalBytes,
@@ -260,7 +260,7 @@ public final class MacOutputDemo {
             return false;
         }
 
-        // Từ chối tag thiếu byte và những dạng Base64 không canonical.
+        // Reject truncated tags and non-canonical Base64 forms.
         if (suppliedMac.length != SHA256_MAC_BYTES
                 || !Base64.getEncoder().encodeToString(suppliedMac)
                           .equals(suppliedBase64)) {
@@ -271,8 +271,8 @@ public final class MacOutputDemo {
         return MessageDigest.isEqual(expectedMac, suppliedMac);
     }
 
-    // Vector kiểm tra HMAC-SHA256 từ RFC 4231, test case 1.
-    // Khóa dưới đây chỉ là dữ liệu thử nghiệm công khai.
+    // HMAC-SHA256 test vector from RFC 4231, test case 1.
+    // The key below is purely public test data.
     public static void main(String[] args) throws Exception {
         byte[] testKey = new byte[20];
         Arrays.fill(testKey, (byte) 0x0b);
@@ -304,161 +304,161 @@ public final class MacOutputDemo {
 }
 ```
 
-Đoạn chương trình dùng test key **20 byte** vì đây là đầu vào chuẩn của vector RFC 4231, không phải gợi ý chính sách khóa production. Khi cấp credential cho hệ thống mới, nên sinh shared secret từ bộ sinh số ngẫu nhiên mật mã với độ dài đủ mạnh, ví dụ **32 byte ngẫu nhiên**, lưu bằng secret manager và không ghi secret ra log.
+The program uses a **20-byte** test key because that is the standard input of the RFC 4231 vector, not a recommendation for production key policy. When provisioning credentials for a new system, generate shared secrets from a cryptographic random number generator with sufficient length, such as **32 random bytes**, store them in a secret manager, and never log secrets.
 
-### Phân tích từng thao tác
+### Breakdown of each operation
 
-**`Mac.getInstance("HmacSHA256")`:** chọn triển khai HMAC-SHA256 của nhà cung cấp mật mã Java. **`SecretKeySpec`** cung cấp khóa byte; **`doFinal(canonicalBytes)`** trả về raw MAC output 32 byte.
+**`Mac.getInstance("HmacSHA256")`:** selects the Java cryptographic provider's HMAC-SHA256 implementation. **`SecretKeySpec`** supplies the byte key; **`doFinal(canonicalBytes)`** returns the raw 32-byte MAC output.
 
-**`Base64.getEncoder()`:** chỉ làm công việc biểu diễn 32 byte thành chuỗi ASCII. Đây không phải thuật toán xác thực mới. Ở chiều nhận, dùng **`Base64.getDecoder()`** để đưa chuỗi về byte trước khi so sánh.
+**`Base64.getEncoder()`:** solely handles representing the 32 bytes as an ASCII string. This is not a new authentication algorithm. On the receiving end, use **`Base64.getDecoder()`** to convert the string back to bytes before comparing.
 
-**Kiểm tra 32 byte và canonical Base64:** tránh vô tình chấp nhận chuỗi cắt ngắn, bỏ padding hoặc nhiều biểu diễn khác nhau trong giao thức quy định chính xác một dạng. Không dùng `trim()` để “sửa” header không hợp lệ; đầu vào phải đúng hợp đồng từ đầu.
+**Checking 32 bytes and canonical Base64:** avoids accidentally accepting truncated strings, stripped padding, or multiple representations in a protocol that specifies one exact form. Do not call `trim()` to "fix" an invalid header; inputs must conform to the contract upfront.
 
-**`MessageDigest.isEqual(expectedMac, suppliedMac)`:** là API Java phù hợp cho việc so sánh byte của mã xác thực, thay vì vòng lặp thoát sớm theo byte khác đầu tiên. Server vẫn phải giới hạn request thất bại, trả thông báo lỗi chung và tránh lộ secret qua log hoặc chẩn đoán.
+**`MessageDigest.isEqual(expectedMac, suppliedMac)`:** is the right Java API for comparing authentication tag bytes, rather than a loop that exits early at the first differing byte. The server must still rate-limit failed requests, return generic error messages, and avoid leaking secrets in logs or diagnostics.
 
-**`byte[]` thay vì chuỗi Unicode:** canonical request được chuyển thành UTF-8 **một lần** theo hợp đồng; MAC output vẫn được xử lý dưới dạng bytes cho đến bước mã hóa Base64. Tuyệt đối không parse/serialize lại body JSON chỉ để tính chữ ký nếu hợp đồng quy định hash trên raw bytes.
+**`byte[]` instead of Unicode strings:** the canonical request is converted to UTF-8 **once** per contract; MAC output stays in bytes until Base64 encoding. Never parse and re-serialize a JSON body just to compute the signature if the contract specifies hashing raw bytes.
 
-Đây là **lõi mật mã** minh họa, chưa bao gồm tra cứu credential, kiểm tra key trạng thái ACTIVE, audience, timestamp, nonce hay phân quyền. Khi tích hợp production, các kiểm tra này là bắt buộc trong luồng xác thực.
+This is an illustrative **cryptographic core** and does not yet cover credential lookup, ACTIVE key status checks, audience, timestamp, nonce, or authorization. In production integration, these checks are mandatory in the authentication pipeline.
 
-## 6. Tại sao so sánh MAC output phải nghiêm ngặt?
+## 6. Why must MAC output comparison be strict?
 
-Khi server nhận `X-Signature`, giá trị đó **không được tin cậy**. Một request hợp lệ cần thỏa đồng thời:
+When the server receives `X-Signature`, that value is **untrusted**. A valid request must satisfy all of the following simultaneously:
 
-1. `keyId` trỏ tới khóa còn hiệu lực trong đúng API và môi trường; secret thực sự được lấy từ kho được bảo vệ.
-2. Server tính chính xác canonical bytes theo cùng **phiên bản hợp đồng**, không tin canonical string do client gửi sẵn.
-3. Thuật toán, kích thước tag, dạng mã hóa và prefix version đúng quy định, không tự hạ cấp phiên bản/thuật toán.
-4. Tag giải mã từ header khớp với **toàn bộ** MAC output kỳ vọng ở mức byte, bằng so sánh an toàn.
-5. Các điều kiện chống replay và chính sách client được kiểm tra trước khi gây tác dụng nghiệp vụ.
+1. `keyId` points to an active key for the right API and environment; the actual secret is retrieved from a protected store.
+2. The server computes the exact canonical bytes under the same **contract version**, never trusting a pre-built canonical string sent by the client.
+3. Algorithm, tag size, encoding format, and version prefix match the specification, with no version/algorithm downgrade.
+4. The tag decoded from the header matches the **entire** expected MAC output at the byte level via secure comparison.
+5. Replay protection and client policies are validated before any business side effects occur.
 
-### Những lỗi so sánh cần tránh
+### Comparison mistakes to avoid
 
-| Cách làm sai | Vì sao nguy hiểm / gây lỗi | Cách làm đúng |
+| Incorrect practice | Why it is dangerous / causes bugs | Correct practice |
 | --- | --- | --- |
-| So sánh `new String(rawMac, UTF_8)` | Raw tag không phải văn bản UTF-8; có thể mất byte hoặc biến đổi dữ liệu. | Giữ raw bytes, chỉ encode/decode bằng Base64/hex đúng hợp đồng. |
-| So chuỗi MAC theo cách tự viết, thoát sớm ở byte đầu tiên sai | Thời gian xử lý có thể tiết lộ vị trí byte sai trong tag. | Dùng API so sánh byte phù hợp như `MessageDigest.isEqual` sau kiểm tra định dạng/độ dài. |
-| Chỉ so 4 hoặc 8 byte đầu vì “đủ khác nhau” | Giảm độ dài tag và mức kháng giả mạo rất mạnh. | Xác minh toàn bộ 32 byte; nếu cắt ngắn phải có hợp đồng và đánh giá bảo mật riêng. |
-| Mặc định accept mọi thuật toán client ghi trong header | Có thể mở đường cho hạ cấp hoặc nhầm lẫn thuật toán. | Server chỉ cho phép danh sách phiên bản/thuật toán cấu hình rõ. |
-| Tìm mọi secret trong kho cho đến khi có MAC khớp | Làm mờ danh tính, chi phí lớn, khó kiểm toán và thu hồi khóa. | Tra đúng secret theo `keyId`, kiểm tra audience và policy. |
-| Tin digest body do client khai mà không hash body nhận được | Attacker có thể thay body thực thi ngoài dữ liệu được bảo vệ. | Tính digest từ **raw body thực nhận** ở phía xác minh. |
-| Ghi toàn bộ tag/secret vào log để debug | Tăng rủi ro lộ credential và phát lại request còn hiệu lực. | Log mã lỗi, request ID, client ID/key ID đã được xác thực, timestamp phù hợp; giới hạn dữ liệu nhạy cảm. |
+| Comparing `new String(rawMac, UTF_8)` | Raw tags are not UTF-8 text; bytes can be lost or corrupted. | Keep raw bytes; only encode/decode with Base64/hex per contract. |
+| Hand-written MAC string comparison exiting on first mismatch | Processing time may leak the position of the wrong byte in the tag. | Use a proper byte-comparison API like `MessageDigest.isEqual` after format/length validation. |
+| Comparing only the first 4 or 8 bytes because they look "unique enough" | Severely reduces tag length and forgery resistance. | Verify all 32 bytes; any truncation requires an explicit contract and separate security review. |
+| Accepting whatever algorithm the client puts in a header | Opens paths for downgrade or algorithm confusion. | Server permits only explicitly configured versions/algorithms. |
+| Trying every secret in the store until a MAC matches | Blurs identity, high cost, hard to audit and revoke keys. | Look up the right secret by `keyId`, checking audience and policy. |
+| Trusting a client-declared body digest without hashing the received body | Attacker can alter the executed body outside protected data. | Compute the digest from the **actually received raw body** on the verifier side. |
+| Logging full tags/secrets for debugging | Increases credential exposure and risk of replaying valid requests. | Log error code, request ID, authenticated client ID/key ID, and relevant timestamp; restrict sensitive data. |
 
-Một request có MAC output đúng nhưng thiếu quyền vẫn phải bị chặn: kiểm tra MAC là **authentication**; quyền thao tác tài nguyên là **authorization**. Đừng nhầm độ tin cậy của chữ ký với quyền của client.
+A request with a valid MAC output yet lacking permissions must still be blocked: MAC verification is **authentication**; permission to act on a resource is **authorization**. Do not confuse signature validity with client authorization.
 
-## 7. MAC output có thể cắt ngắn không?
+## 7. Can MAC output be truncated?
 
-Trong một số giao thức, phần tag truyền đi có thể là **n byte đầu tiên của MAC đầy đủ** (*truncated MAC*). Đây là lựa chọn thiết kế giao thức, không phải thao tác tùy tiện của client. Ví dụ, một tag **128 bit (16 byte)** cho phép tối đa \(2^{128}\) giá trị tag khác nhau; khả năng giả mạo trong mô hình lý tưởng xấp xỉ tăng theo số lần thử so với không gian tag. Cắt tag xuống 32 bit sẽ khiến đoán trúng có xác suất đáng lo ngại khi số lần thử đủ lớn.
+In some protocols, the transmitted tag may be the **first n bytes of the full MAC** (*truncated MAC*). This is a protocol design decision, not an arbitrary client choice. For example, a **128-bit (16-byte)** tag permits up to \(2^{128}\) distinct tag values; forgery probability in an ideal model scales roughly with the number of attempts relative to the tag space. Truncating down to 32 bits makes guessing succeed with alarming probability once attempt counts grow.
 
-Để dùng truncation an toàn cần xác định và kiểm soát rõ:
+Using truncation safely requires explicit definition and control:
 
-- Thuật toán nền (ví dụ HMAC-SHA256), **số byte giữ lại**, cách cắt (thường lấy byte đầu), cách mã hóa và **phiên bản giao thức**.
-- Chính sách bảo mật theo nguy cơ và số request có thể thử; thực tế thường chọn **tối thiểu 128 bit** khi cần cắt ngắn và có đánh giá phù hợp. Không tự suy diễn “Base64 ngắn hơn” đồng nghĩa tag đã cắt: độ dài chuỗi mã hóa không phải độ dài tag.
-- Verifier tính **MAC đầy đủ**, cắt đúng số byte theo hợp đồng trước khi so sánh an toàn. Không được so sánh prefix của tag với độ dài tùy ý do người gửi cung cấp.
-- Rate limiting, quản lý khóa và chống replay vẫn bắt buộc. Với API thanh toán/đơn hàng, giữ **đầy đủ 32 byte HMAC-SHA256** là lựa chọn rõ ràng, đơn giản và dễ kiểm thử.
+- The underlying algorithm (e.g., HMAC-SHA256), **number of retained bytes**, truncation method (typically leading bytes), encoding, and **protocol version**.
+- Security policy aligned with threat model and maximum guess attempts; in practice, **at least 128 bits** is commonly chosen when truncation is needed and properly evaluated. Never assume "shorter Base64" equals truncated tag: encoded string length is not tag length.
+- The verifier computes the **full MAC** and truncates to the exact contracted byte count before secure comparison. Never compare a prefix whose length is arbitrarily chosen by the sender.
+- Rate limiting, key management, and replay protection remain mandatory. For payment/order APIs, keeping the **full 32-byte HMAC-SHA256** is a clear, simple, easily testable choice.
 
-**Ví dụ sai:** client gửi 6 byte đầu, server chỉ so 6 byte vì “còn phần nào thì so phần đó”. Kẻ tấn công có thể gửi tag rỗng hoặc rất ngắn và vượt qua kiểm tra sai triển khai. **Ví dụ đúng:** nếu hợp đồng yêu cầu 32 byte, verifier từ chối mọi tag giải mã không đúng 32 byte.
+**Bad example:** client sends the first 6 bytes, server compares only 6 bytes because it "compares whatever was sent." An attacker can send an empty or ultra-short tag and bypass the flawed check. **Good example:** if the contract specifies 32 bytes, the verifier rejects any tag that does not decode to exactly 32 bytes.
 
-## 8. Vì sao MAC output đúng vẫn chưa đủ an toàn?
+## 8. Why is a valid MAC output still not secure enough?
 
-HMAC tạo ra tag xác định. Vì vậy một request đã ký có thể được gửi lại **nguyên vẹn** và cho cùng tag; nếu verifier chỉ kiểm tra MAC mà không kiểm tra freshness, replay có thể thành công.
+HMAC produces a deterministic tag. Thus a signed request can be re-sent **verbatim** and yield the exact same tag; if the verifier checks only the MAC without checking freshness, replay can succeed.
 
-### Timestamp và nonce
+### Timestamp and nonce
 
-Trong hợp đồng ký, timestamp và nonce phải được **đưa vào canonical request**. Server:
+In the signing contract, timestamp and nonce must be **included in the canonical request**. The server:
 
-1. Chỉ nhận timestamp trong cửa sổ định sẵn (ví dụ lệch tối đa ±5 phút); kiểm tra đồng hồ và định dạng.
-2. Sau khi MAC hợp lệ, sử dụng kho nonce dùng chung giữa các instance để claim nguyên tử cặp `(keyId, nonce)`; nonce đã dùng phải bị từ chối.
-3. Giữ nonce đến hết cửa sổ timestamp còn có thể hợp lệ. Với cửa sổ ±5 phút và timestamp ở tương lai 5 phút, thời hạn nonce cần tính đến tối đa 10 phút từ lần nhận sớm nhất, cộng biên an toàn.
-4. Nếu kho nonce không sẵn sàng, chọn chính sách **fail closed** cho các endpoint cần chống replay, không âm thầm bỏ bước kiểm tra.
+1. Accepts timestamps only within a predefined window (e.g., ±5 minutes max skew); validates clocks and format.
+2. Once the MAC is valid, uses a shared nonce store across instances to atomically claim `(keyId, nonce)`; already-used nonces must be rejected.
+3. Retains nonces until the timestamp window can no longer accept the request. With a ±5-minute window and a timestamp 5 minutes in the future, nonce retention needs to cover up to 10 minutes from earliest receipt, plus a safety margin.
+4. If the nonce store is unavailable, chooses **fail closed** for endpoints requiring replay protection instead of silently skipping the check.
 
-Nonce làm canonical bytes thay đổi, từ đó làm MAC output thay đổi cho request mới. Tuy nhiên, **nonce khác nhau và tag đúng không ngăn trùng lặp nghiệp vụ** do retry: endpoint tạo đơn hàng vẫn cần `Idempotency-Key` hoặc một cơ chế bảo đảm giao dịch không tạo hai đơn tương đương.
+A fresh nonce alters the canonical bytes, changing MAC output for each new request. However, **distinct nonces and valid tags do not prevent business-level duplication** from retries: an order-creation endpoint still needs an `Idempotency-Key` or equivalent mechanism so a transaction does not create two identical orders.
 
 ### Key rotation
 
-Một client có thể có nhiều `keyId` trong thời gian chuyển đổi. Mỗi key ID ánh xạ tới secret riêng, dùng tính MAC output kỳ vọng cho **duy nhất credential đó**. Ví dụ:
+A client may have multiple `keyId` values during a transition period. Each key ID maps to a distinct secret, used to compute the expected MAC output for **that credential only**. For example:
 
-| Key ID | Client principal sau xác thực | Trạng thái | Cách xác minh |
+| Key ID | Client principal after auth | Status | Verification handling |
 | --- | --- | --- | --- |
-| `partner-a-202611` | `partner-a` | ACTIVE trong giai đoạn overlap | HMAC bằng secret A. |
-| `partner-a-202702` | `partner-a` | ACTIVE mới | HMAC bằng secret B, khác A. |
-| `partner-a-202608` | `partner-a` | REVOKED | Từ chối trước khi thực hiện nghiệp vụ. |
+| `partner-a-202611` | `partner-a` | ACTIVE during overlap | HMAC with secret A. |
+| `partner-a-202702` | `partner-a` | New ACTIVE | HMAC with secret B, distinct from A. |
+| `partner-a-202608` | `partner-a` | REVOKED | Reject before business execution. |
 
-Không gửi secret trong request, không chọn key theo suy đoán và không thử hàng loạt key khi signature sai. Khi nghi rò rỉ secret, phải thu hồi đúng credential, phát hành khóa mới, xem xét audit và cập nhật trạng thái nhanh trên cache verifier. Đổi key ID nhưng **giữ nguyên secret bị lộ** không khắc phục sự cố.
+Never send secrets in requests, guess keys, or iterate through multiple keys when a signature fails. When secret leakage is suspected, revoke the compromised credential, issue a new key, review audit logs, and promptly invalidate verifier caches. Changing the key ID while **keeping the exposed secret** does not remediate the incident.
 
-### Authentication khác authorization
+### Authentication vs. authorization
 
-MAC hợp lệ chứng minh request được tạo bằng secret của credential tương ứng, trong giới hạn giả định secret vẫn bí mật. Server từ đó có thể gắn principal `clientId`, sau đó **kiểm tra riêng** scope, tenant, resource và chính sách nghiệp vụ. Ví dụ client có `orders:create` nhưng không có `orders:cancel` vẫn phải bị từ chối khi hủy đơn dù MAC hoàn toàn chính xác.
+A valid MAC proves the request was generated with the credential's secret, assuming the secret remains confidential. The server can then attach principal `clientId`, and subsequently **separately verify** scopes, tenants, resources, and business policies. For instance, a client with `orders:create` lacking `orders:cancel` must still be denied when cancelling an order even if the MAC is completely valid.
 
-## 9. Kiểm thử end-to-end qua proxy/gateway
+## 9. End-to-end testing through proxies/gateways
 
-Trong môi trường thật, client thường đi qua CDN/WAF, reverse proxy, API gateway rồi mới đến backend. MAC output phụ thuộc vào **byte canonical**; những thay đổi nhỏ do các tầng trung gian có thể làm chữ ký client và server khác nhau:
+In production environments, clients often traverse a CDN/WAF, reverse proxy, and API gateway before reaching the backend. MAC output depends on **canonical bytes**; small alterations by intermediate layers can cause client and server signatures to diverge:
 
-| Biến đổi qua proxy | Tác động đến MAC output |
+| Proxy transformation | Impact on MAC output |
 | --- | --- |
-| Rewrite `/public/v1/orders` thành `/v1/orders` | Nếu client ký raw path trước rewrite, backend ký path sau rewrite sẽ tính MAC khác. |
-| Decode `%2F` thành `/` hoặc chuẩn hóa `%2f` | Raw URI khác, canonical bytes khác. |
-| Đảo thứ tự query `a=1&b=2` | Nếu hợp đồng ký raw query, MAC khác dù tham số có vẻ tương đương. |
-| Thay `Content-Type`, gộp header trùng, sửa khoảng trắng | Giá trị header ký thay đổi hoặc trở nên nhập nhằng. |
-| Giải nén body, parse rồi serialize JSON | SHA-256 của raw body khác; MAC cuối cùng cũng khác. |
-| Thêm header client principal từ phía ngoài | Không thể tin header đó như danh tính nếu chưa được gateway xác minh và làm sạch. |
+| Rewrites `/public/v1/orders` to `/v1/orders` | If client signs raw path before rewrite, backend signing post-rewrite path computes a different MAC. |
+| Decodes `%2F` to `/` or normalizes `%2f` | Raw URI differs, canonical bytes differ. |
+| Reorders query `a=1&b=2` | If contract signs raw query, MAC changes even though parameters appear equivalent. |
+| Alters `Content-Type`, merges duplicate headers, trims/adds whitespace | Signed header value changes or becomes ambiguous. |
+| Decompresses body, parses and re-serializes JSON | SHA-256 of raw body changes; final MAC changes too. |
+| Accepts external client principal headers | Cannot trust such headers as identity unless verified and sanitized by the gateway. |
 
-**Cách tổ chức thường dễ kiểm soát:** xác minh tại gateway **trước khi** rewrite, sau đó truyền principal đã xác thực đến backend qua kênh nội bộ bảo vệ. Nếu xác minh ở backend, phải định nghĩa cơ chế chuyển thông tin raw request đáng tin cậy và kiểm thử xuyên suốt. Không tin `X-Original-URI`, `X-Forwarded-*` hay các header “gốc” do client tự đặt.
+**An easily controlled architecture:** verify at the gateway **before** rewriting, then pass the authenticated principal to the backend over a protected internal channel. If verifying at the backend, define a reliable mechanism for forwarding raw request data and test end-to-end. Never trust `X-Original-URI`, `X-Forwarded-*`, or "original" headers supplied by the client.
 
-Khi debug “signature mismatch”, đừng in secret hoặc MAC production đầy đủ vào log. Có thể dùng test vector cố định trên staging, so sánh **dữ liệu canonical không nhạy cảm đã được làm sạch**, độ dài byte, phiên bản thuật toán, audience, key ID, digest body và byte encoding để tìm điểm khác biệt.
+When debugging a "signature mismatch," never print secrets or full production MACs to logs. Use fixed test vectors in staging and compare **sanitized, non-sensitive canonical data**, byte lengths, algorithm versions, audiences, key IDs, body digests, and byte encodings to pinpoint discrepancies.
 
-## 10. Ma trận kiểm thử MAC output
+## 10. MAC output test matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| RFC 4231 test case 1: key `0b` lặp 20 byte, message `Hi There` | HMAC-SHA256 hex khớp đúng vector 64 ký tự ở mục 3. |
-| Cùng secret + cùng canonical bytes + HmacSHA256 | MAC output luôn giống hệt 32 byte. |
-| Cùng canonical bytes, dùng secret khác | Tag không khớp với secret cũ. |
-| Thay 1 byte body, method, URI, query hoặc header được ký | MAC kỳ vọng khác; chữ ký cũ bị từ chối. |
-| Đổi thứ tự key JSON hoặc thêm ký tự newline ở body | Nếu hợp đồng hash raw bytes, digest và MAC thay đổi. |
-| Dùng tag Base64 chuẩn đầy đủ 32 byte theo `v1=` | Parse được; tiếp tục xác minh MAC, timestamp, nonce. |
-| Tag rỗng, Base64 hỏng, thiếu padding, Base64URL thay Base64 chuẩn | Từ chối theo hợp đồng V1, không tự sửa đầu vào. |
-| Tag chỉ 16 byte trong hợp đồng yêu cầu 32 byte | Từ chối, không so sánh prefix. |
-| Prefix version sai hoặc yêu cầu thuật toán ngoài danh sách server hỗ trợ | Từ chối, không tự hạ cấp. |
-| Sai key ID, credential revoked, hết hạn, sai audience | Không xác thực thành công. |
-| Gửi lại nguyên request đã ký và cùng nonce | Từ chối replay ngay cả khi MAC trùng. |
-| Timestamp quá cũ/quá xa tương lai | Từ chối dù MAC đúng. |
-| Hai request đồng thời với cùng key ID và nonce đến hai instance | Claim nonce nguyên tử: nhiều nhất một request được chấp nhận. |
-| Client ký trước proxy, backend xác minh sau khi request bị rewrite | Integration test phát hiện mismatch; điều chỉnh điểm xác minh/hợp đồng. |
-| MAC đúng nhưng client thiếu quyền hủy đơn | Xác thực có thể thành công, **phân quyền** từ chối. |
+| RFC 4231 test case 1: 20-byte `0b` key, message `Hi There` | HMAC-SHA256 hex matches the exact 64-char vector in Section 3. |
+| Same secret + same canonical bytes + HmacSHA256 | MAC output is always the exact same 32 bytes. |
+| Same canonical bytes, different secret | Tag does not match the old secret. |
+| Change 1 byte of body, method, URI, query, or signed header | Expected MAC changes; old signature is rejected. |
+| Reorder JSON keys or add a newline to body | If contract hashes raw bytes, digest and MAC change. |
+| Use full 32-byte standard Base64 tag with `v1=` | Parses cleanly; proceeds to MAC, timestamp, and nonce checks. |
+| Empty tag, corrupt Base64, missing padding, Base64URL instead of standard Base64 | Rejected per V1 contract; do not auto-correct input. |
+| 16-byte tag when contract requires 32 bytes | Rejected; no prefix comparison. |
+| Wrong version prefix or requesting an unsupported algorithm | Rejected; no automatic downgrade. |
+| Wrong key ID, revoked credential, expired, wrong audience | Authentication fails. |
+| Replay verbatim signed request with same nonce | Replay rejected even though MAC matches. |
+| Timestamp too old or too far in the future | Rejected despite valid MAC. |
+| Two concurrent requests with same key ID and nonce to two instances | Atomic nonce claim: at most one request accepted. |
+| Client signs before proxy, backend verifies after request rewrite | Integration test catches mismatch; adjust verification point or contract. |
+| Valid MAC but client lacks permission to cancel order | Authentication may succeed; **authorization** rejects. |
 
-Nên duy trì **test vector liên ngôn ngữ** cho từng phiên bản ký, gồm: byte secret thử nghiệm, HTTP method, raw URI, header ký, raw body, SHA-256 body, canonical string UTF-8, **MAC output raw dạng hex**, và chuỗi signature header đã mã hóa. Dùng cùng vector cho Java và các SDK khác để phát hiện lỗi UTF-8, newline, query encoding, header và Base64.
+Maintain **cross-language test vectors** per signing version, containing: test secret bytes, HTTP method, raw URI, signed headers, raw body, body SHA-256, UTF-8 canonical string, **raw MAC output in hex**, and encoded signature header string. Run the exact same vectors in Java and other SDKs to catch UTF-8, newline, query encoding, header, and Base64 bugs.
 
-## 11. Bài tập thực hành
+## 11. Practice exercises
 
-### Bài tập 1 — Phân biệt các giá trị “32 byte”
+### Exercise 1 — Distinguishing "32-byte" values
 
-Một ứng dụng gửi JSON body và ghi `X-Signature: v1=...`. Trong luồng xử lý xuất hiện hai mảng byte đều dài 32: `sha256(rawBody)` và `hmacSha256(secret, canonicalBytes)`.
+An application sends a JSON body and sets `X-Signature: v1=...`. In the pipeline, two 32-byte arrays appear: `sha256(rawBody)` and `hmacSha256(secret, canonicalBytes)`.
 
-**Yêu cầu:** Cho biết mảng nào được đặt trong `X-Signature`, mảng nào được đưa vào canonical request và vì sao hai giá trị không thể thay thế nhau.
+**Task:** State which array goes into `X-Signature`, which goes into the canonical request, and why the two values are not interchangeable.
 
-**Gợi ý đáp án:** Digest SHA-256 của body không có khóa, nên chỉ phản ánh nội dung body; hợp đồng dùng digest đó làm một phần của message đem ký. HMAC output 32 byte được tính **có secret** trên canonical request mới là tag đưa vào `X-Signature`. Cả hai dài 32 byte không có nghĩa chúng cùng vai trò.
+**Suggested answer:** The body's SHA-256 digest is unkeyed, so it reflects only body content; the contract places that digest as part of the message to be signed. The 32-byte HMAC output computed **with the secret** over the canonical request is the tag placed in `X-Signature`. Both being 32 bytes long does not mean they serve the same role.
 
-### Bài tập 2 — Độ dài Base64
+### Exercise 2 — Base64 length
 
-Một client dùng HMAC-SHA256 đầy đủ nhưng gửi signature Base64URL không padding dài 43 ký tự; server yêu cầu Base64 chuẩn có padding.
+A client uses full HMAC-SHA256 but sends a 43-character unpadded Base64URL signature; the server expects standard padded Base64.
 
-**Yêu cầu:** Có nên cho server tự thêm `=` và chấp nhận không?
+**Task:** Should the server automatically append `=` and accept it?
 
-**Gợi ý đáp án:** Không nên tự thích nghi ngoài hợp đồng. Server yêu cầu Base64 chuẩn có padding nên từ chối dạng không đúng. Hai chuỗi có thể mã hóa cùng raw MAC, nhưng giao thức cần **một** quy tắc wire để xác minh và tương thích rõ ràng; nếu muốn hỗ trợ Base64URL, phải quy định phiên bản hoặc thỏa thuận cụ thể.
+**Suggested answer:** No—do not adapt outside the contract. Since the server requires standard padded Base64, it should reject non-conforming encodings. While both strings may encode the same raw MAC, the protocol needs **one** wire rule for unambiguous verification and interoperability; supporting Base64URL requires an explicit version or agreement.
 
-### Bài tập 3 — MAC đúng nhưng request vẫn thất bại
+### Exercise 3 — Valid MAC yet request still fails
 
-HMAC trên canonical bytes là đúng, song request vẫn bị từ chối với lý do `replay_detected`.
+HMAC over the canonical bytes is valid, yet the request is rejected with `replay_detected`.
 
-**Yêu cầu:** Giải thích tại sao MAC hợp lệ không đủ và client phải làm gì khi retry?
+**Task:** Explain why a valid MAC is insufficient and what the client must do on retry.
 
-**Gợi ý đáp án:** HMAC xác thực dữ liệu và possession của secret nhưng tag cùng request có thể bị phát lại. Server dùng timestamp/nonce để chặn replay. Client cần tạo nonce/timestamp mới, tính HMAC mới; với thao tác có tác dụng nghiệp vụ như tạo đơn, dùng idempotency key phù hợp để tránh tạo trùng.
+**Suggested answer:** HMAC authenticates data and secret possession, yet the same request and tag can be replayed. The server uses timestamps/nonces to block replays. The client must generate a fresh nonce/timestamp and recompute the HMAC; for operations with business side effects like creating orders, also use an appropriate idempotency key to prevent duplicate execution.
 
-### Bài tập 4 — Kiểm tra code
+### Exercise 4 — Code review
 
-Một developer thay `MessageDigest.isEqual(expected, supplied)` bằng phép kiểm tra sau:
+A developer replaces `MessageDigest.isEqual(expected, supplied)` with the following check:
 
 ```java
-// SAI: nhận tag thiếu byte như một prefix hợp lệ.
+// WRONG: accepts a truncated tag as a valid prefix.
 boolean accepted = true;
 for (int i = 0; i < supplied.length; i++) {
     if (expected[i] != supplied[i]) {
@@ -468,12 +468,12 @@ for (int i = 0; i < supplied.length; i++) {
 }
 ```
 
-**Yêu cầu:** Tìm hai vấn đề và nêu cách sửa.
+**Task:** Identify two issues and explain how to fix them.
 
-**Gợi ý đáp án:** (1) Không kiểm tra `supplied.length == 32` nên tag rỗng hay ngắn có thể được chấp nhận; (2) vòng lặp dừng sớm theo byte sai, có nguy cơ lộ thông tin thời gian. Hãy bắt buộc đúng độ dài và so sánh raw MAC bytes bằng API phù hợp, đồng thời kiểm tra định dạng signature trước đó.
+**Suggested answer:** (1) It does not check `supplied.length == 32`, allowing an empty or short tag to be accepted; (2) the loop exits early on the first mismatching byte, risking timing side-channel leaks. Enforce exact length and compare raw MAC bytes using a suitable API, after validating signature format.
 
-## 12. Tổng kết
+## 12. Summary
 
-**MAC output là chuỗi byte do HMAC tạo ra; với HMAC-SHA256 đầy đủ, đó là 32 byte.** Hex hoặc Base64 chỉ là cách đưa cùng tag lên đường truyền HTTP. Đúng 32 byte chưa đủ để coi request hợp lệ: verifier phải tìm đúng secret qua `keyId`, dựng cùng canonical request, xác minh đủ tag bằng so sánh an toàn, kiểm tra timestamp/nonce và áp dụng phân quyền riêng.
+**MAC output is the byte sequence produced by HMAC; for full HMAC-SHA256, that is 32 bytes.** Hex or Base64 merely transports the same tag over HTTP. Having the right 32 bytes is not enough to treat a request as valid: the verifier must look up the right secret via `keyId`, reconstruct the same canonical request, verify the full tag with secure comparison, check timestamp/nonce, and enforce authorization separately.
 
-Khi thiết kế HMAC HTTP authentication, hãy kiểm thử cả **byte đầu vào, byte MAC output và cách mã hóa header**, đặc biệt ở ranh giới client–proxy–gateway–backend. Phần lớn lỗi “chữ ký sai” xuất phát từ hai bên ký **khác byte** hoặc diễn giải tag **khác hợp đồng**, ngay cả khi cùng sử dụng HMAC-SHA256.
+When designing HMAC HTTP authentication, test **input bytes, MAC output bytes, and header encoding**, especially across the client–proxy–gateway–backend boundaries. Most "invalid signature" failures stem from both sides signing **different bytes** or interpreting the tag under **different contracts**, even when both use HMAC-SHA256.

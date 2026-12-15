@@ -1,273 +1,273 @@
 # Brute-force defense
 
-## 1. Từ mục tiêu bảo vệ tài khoản đến yêu cầu kiểm chứng được
+## 1. From account-protection goals to verifiable requirements
 
-**Brute-force defense** là tập biện pháp giới hạn, phát hiện và ứng phó với việc thử bí mật xác thực có hệ thống. Trong thiết kế yêu cầu bảo mật, mục tiêu không dừng ở câu “chặn đăng nhập sai nhiều lần”. Cần chỉ rõ đối tượng được bảo vệ, đơn vị đếm, cửa sổ thời gian, nơi giữ trạng thái, hành vi khi vượt ngưỡng và bằng chứng chứng minh giới hạn vẫn đúng khi hệ thống chạy phân tán.
+**Brute-force defense** is the set of measures for limiting, detecting, and responding to systematic guessing of authentication secrets. In security requirements engineering, the goal does not stop at "block repeated failed sign-ins." Specifications must state the protected subject, counting unit, time window, state storage location, threshold-exceeded behavior, and evidence proving limits hold when distributed.
 
-Một đặc tả có ích phải đồng thời giải quyết ba mục tiêu:
+A useful specification must solve three goals simultaneously:
 
-- Giảm số bí mật mà đối phương có thể kiểm tra trực tuyến.
-- Bảo vệ CPU, bộ nhớ và khả năng phục vụ của hệ thống xác thực.
-- Hạn chế việc đối phương lợi dụng chính sách phòng vệ để cản người dùng hợp lệ.
+- Reduce the number of secrets an adversary can test online.
+- Protect CPU, memory, and availability of the authentication system.
+- Limit adversaries from exploiting defense policies to block legitimate users.
 
-Bài này thuộc chương **Yêu cầu xác thực**. Trọng tâm là chuyển mô hình đe dọa thành yêu cầu có ID, tiêu chí đo và liên kết với kiến trúc, dữ liệu vận hành, phục hồi và kiểm thử. Các con số trong tình huống minh họa là quyết định thiết kế giả định, cần được đánh giá cho hệ thống thực tế trước khi áp dụng.
+This lesson belongs to the **Authentication requirements** chapter. The focus is translating threat models into identified requirements with measurable criteria and links to architecture, operational data, recovery, and testing. Numbers in the illustrative scenario are hypothetical design decisions that must be evaluated for the target system prior to adoption.
 
-### 1.1. Phân biệt các kiểu thử bí mật
+### 1.1. Distinguishing secret-guessing patterns
 
-| Kiểu tấn công | Cách thử | Vì sao một bộ đếm đơn giản có thể bỏ sót |
-| --- | --- | --- |
-| Đoán mật khẩu cho một tài khoản | Nhiều mật khẩu cho cùng định danh | Đổi IP hoặc gửi đồng thời để vượt bộ đếm cục bộ |
-| Password spraying | Một số mật khẩu phổ biến cho nhiều tài khoản | Mỗi tài khoản chỉ có một vài lần sai |
-| Credential stuffing | Thử các cặp định danh và mật khẩu lấy từ nơi khác | Có thể đúng ngay lần đầu, không tạo nhiều thất bại trên một tài khoản |
-| Thử mã xác thực | Đoán OTP, mã phục hồi hoặc mã đặt lại | Tạo challenge mới để tìm cách đặt lại ngân sách thử |
-| Thử ngoại tuyến | Đoán trên bản sao dữ liệu xác minh đã bị đánh cắp | Không gửi yêu cầu đến dịch vụ, nên không chịu rate limit trực tuyến |
+| Attack type | Probing pattern | Why a simple counter may miss it |
+|---|---|---|
+| Single-account password guessing | Many passwords against one identifier | Rotating IPs or sending concurrently to bypass local counters |
+| Password spraying | A few common passwords across many accounts | Each account sees only a few failures |
+| Credential stuffing | Trying identifier/password pairs obtained elsewhere | Can succeed on the first try without generating many per-account failures |
+| Verification code guessing | Guessing OTPs, recovery codes, or reset codes | Spawning fresh challenges to reset attempt budgets |
+| Offline guessing | Guessing against stolen copies of verification data | Sends no requests to the service, bypassing online rate limits |
 
-Các thuật ngữ guessing, spraying và stuffing mô tả những mẫu tấn công khác nhau; thiết kế cần quan sát cả theo tài khoản lẫn theo nhiều tài khoản. [OWASP Credential Stuffing Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html)
+The terms guessing, spraying, and stuffing describe distinct attack patterns; designs must observe both per-account and cross-account dimensions. [OWASP Credential Stuffing Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html)
 
-Bộ giới hạn đăng nhập không bảo vệ được một bảng băm mật khẩu đã bị lấy ra ngoài. Rủi ro ngoại tuyến phải liên kết với yêu cầu lưu trữ credential: hàm dẫn xuất dành cho mật khẩu, salt, chi phí tính toán và kiểm soát truy cập. Không dùng kết quả kiểm thử rate limit để kết luận rằng mất cơ sở dữ liệu đã được xử lý đầy đủ.
+Sign-in rate limiters do not protect a leaked password hash table. Offline risks must link to credential storage requirements: purpose-built password derivation functions, salts, computational cost, and access controls. Never use rate-limit test results to conclude database compromise is fully mitigated.
 
-## 2. Mô hình đe dọa và phạm vi của một tình huống mẫu
+## 2. Threat model and scope of a sample scenario
 
-Xét một cổng học tập có tài khoản học viên và quản trị. Dịch vụ xác thực chạy trên ba instance sau bộ cân bằng tải. Người dùng có thể đăng nhập từ web hoặc ứng dụng di động; quản trị phải hoàn tất MFA. Một identity realm xác định không gian định danh và chính sách xác thực; các bí danh của cùng một tài khoản trong realm phải quy về cùng chủ thể.
+Consider a learning portal with student and administrator accounts. The authentication service runs on three instances behind a load balancer. Users can sign in from web or mobile apps; administrators must complete MFA. An identity realm defines the identifier namespace and authentication policies; aliases of the same account within a realm must resolve to the same subject.
 
-Đối phương có thể gửi yêu cầu trực tiếp đến API, sử dụng nhiều IP, thay đổi tên đăng nhập, tạo yêu cầu đồng thời và khởi tạo nhiều luồng quên mật khẩu. Đối phương chưa được giả định đã điều khiển máy chủ hoặc thiết bị của người dùng.
+Adversaries can send requests directly to APIs, use multiple IPs, vary usernames, generate concurrent requests, and initiate multiple forgot-password flows. Adversaries are not assumed to control the servers or user devices.
 
-| Mã rủi ro | Điều kiện tấn công | Tác động | Mục tiêu yêu cầu |
-| --- | --- | --- | --- |
-| R-BF-01 | Thử nhiều mật khẩu vào một tài khoản | Chiếm quyền truy cập | Giới hạn số phép xác minh được cấp |
-| R-BF-02 | Thử chậm, rải trên nhiều tài khoản và nhiều nguồn | Chiếm hàng loạt tài khoản | Phát hiện chiến dịch, yêu cầu yếu tố bổ sung khi phù hợp |
-| R-BF-03 | Gọi KDF liên tục hoặc gửi đầu vào rất lớn | Cạn CPU/RAM, tăng độ trễ | Chặn trước phép tính tốn kém, giới hạn tài nguyên |
-| R-BF-04 | Cố tình gửi sai vào tài khoản nạn nhân | Khóa người dùng hợp lệ | Hạn chế có thời hạn, không gia hạn bởi yêu cầu bị chặn |
-| R-BF-05 | Thử trên nhiều instance hoặc tuyến API khác nhau | Nhân số lượt được phép | Trạng thái dùng chung, phạm vi thống nhất |
-| R-BF-06 | Dựa vào lỗi, mã HTTP hoặc thời gian phản hồi | Liệt kê tài khoản | Hợp đồng phản hồi không tiết lộ thông tin thừa |
-| R-BF-07 | Bộ đếm mất dữ liệu hoặc mất kết nối | Mất khả năng cưỡng chế chính sách | Hành vi lỗi và phục hồi được đặc tả |
-| R-BF-08 | Bí mật rơi vào log hoặc công cụ quan sát | Rò rỉ credential | Sự kiện đủ điều tra nhưng không chứa bí mật |
+| Risk ID | Attack condition | Impact | Requirement objective |
+|---|---|---|---|
+| R-BF-01 | Trying many passwords against one account | Unauthorized access | Cap granted verification attempts |
+| R-BF-02 | Slow attempts spread across many accounts and sources | Mass account takeover | Campaign detection, supplemental factors where appropriate |
+| R-BF-03 | Calling KDF repeatedly or sending huge inputs | CPU/RAM exhaustion, latency spikes | Block before costly operations, limit resources |
+| R-BF-04 | Deliberately failing against a victim's account | Locking out legitimate users | Time-bounded throttling, not extended by blocked requests |
+| R-BF-05 | Probing across multiple instances or API routes | Multiplying allowed attempts | Shared state, unified scope |
+| R-BF-06 | Relying on errors, HTTP codes, or response timing | Account enumeration | Response contract disclosing no excess info |
+| R-BF-07 | Counter store data loss or disconnection | Loss of policy enforcement | Specified failure and recovery behavior |
+| R-BF-08 | Secrets entering logs or observability tools | Credential leakage | Investigible events containing no secrets |
 
-Các API sau phải được kiểm kê: đăng nhập web, đăng nhập di động, đăng nhập phiên bản cũ còn phục vụ, xác thực lại khi đổi dữ liệu nhạy cảm, xác minh MFA và xác minh bằng chứng phục hồi. Mỗi API có thể có ngân sách riêng, nhưng không được tạo một đường thử mật khẩu không chịu ngân sách của cùng chủ thể.
+The following APIs must be inventoried: web sign-in, mobile sign-in, legacy sign-in versions still served, reauthentication for sensitive edits, MFA verification, and recovery evidence verification. Each API may carry its own budget, yet must never create an unbudgeted password-probing path for the same subject.
 
-Tài khoản máy, API key và token ngẫu nhiên có mô hình sử dụng khác tài khoản con người. Nếu nằm trong phạm vi sản phẩm, cần đặc tả riêng về không gian bí mật, tốc độ hợp lệ và cách thu hồi; không sao chép nguyên ngưỡng đăng nhập người dùng sang mọi giao thức.
+Machine accounts, API keys, and random tokens have usage models differing from human accounts. If in scope for the product, specify secret space, valid rates, and revocation separately; never copy human sign-in thresholds verbatim across every protocol.
 
-## 3. Xác định rõ điều gì được đếm
+## 3. Defining clearly what is being counted
 
-### 3.1. Bốn đại lượng không nên trộn lẫn
+### 3.1. Four metrics that should not be conflated
 
-| Đại lượng | Thời điểm ghi nhận | Mục đích |
-| --- | --- | --- |
-| Yêu cầu đến endpoint | Khi cổng vào nhận yêu cầu thuộc phạm vi | Phòng chống lạm dụng và quá tải trước xử lý sâu |
-| Lượt xác minh được cấp | Khi dịch vụ cấp quyền thực hiện một phép kiểm tra bí mật | Giới hạn số cơ hội thử và chi phí xử lý |
-| Kết quả xác minh sai | Khi phép kiểm tra hoàn tất và xác định bí mật sai | Tín hiệu tấn công, kích hoạt thời gian hạn chế |
-| Kết quả hoàn tất xác thực | Khi mọi yếu tố bắt buộc đã đạt | Cấp phiên, đánh giá rủi ro và ghi sự kiện nghiệp vụ |
+| Metric | When recorded | Purpose |
+|---|---|---|
+| Requests arriving at endpoint | When ingress receives an in-scope request | Early anti-abuse and overload protection before deep processing |
+| Verification attempts granted | When the service grants permission to perform one secret check | Capping probing opportunities and processing cost |
+| Failed verification outcomes | When a check finishes and determines the secret is wrong | Attack signal triggering throttling windows |
+| Complete authentication outcomes | When all mandatory factors pass | Session issuance, risk evaluation, and business event logging |
 
-Một lần bị từ chối trước KDF không phải một lần đã xác minh mật khẩu sai. Lỗi kho credential hoặc lỗi thư viện cũng không phải bằng chứng người dùng nhập sai.
+A rejection prior to KDF is not a failed password verification. Credential-store or library errors are also not evidence that the user typed the wrong password.
 
-Ngược lại, nếu cùng một mật khẩu sai được gửi và được xác minh năm lần, đó là năm cơ hội thử đã dùng. Không cần lưu hay so sánh nguyên văn các mật khẩu để “gộp” chúng. Không cho phép client tự chọn một idempotency key rồi dùng nó để được thử vô hạn mà chỉ tính một lượt.
+Conversely, if the same wrong password is submitted and verified five times, that consumes five attempt opportunities. There is no need to store or compare plaintext passwords to "deduplicate" them. Never let clients supply an idempotency key to get unlimited guesses counted as one attempt.
 
-### 3.2. Chọn khóa giới hạn đúng chủ thể
+### 3.2. Choosing limit keys matching the right subject
 
-Một khóa giới hạn tài khoản có thể gồm loại thao tác, identity realm và ID nội bộ của chủ thể. Email, username hoặc bí danh đăng nhập cần được phân giải nhất quán trước khi chọn khóa. Đổi cách viết định danh không được tạo ngân sách mới.
+An account limit key may combine operation type, identity realm, and internal subject ID. Emails, usernames, or sign-in aliases must resolve consistently before selecting the key. Changing identifier formatting must not yield a fresh budget.
 
-Nếu một chủ thể dùng chung credential xuyên nhiều tenant, cần xác định phần ngân sách dùng chung theo chủ thể đó. Không tự tách theo tenant chỉ vì đường dẫn API có tenant ID. Ngược lại, hai chủ thể độc lập ở hai realm không được gộp chỉ vì trùng tên hiển thị.
+If a subject shares credentials across multiple tenants, define the shared budget bound to that subject. Never split silently by tenant merely because an API URL carries a tenant ID. Conversely, two independent subjects across two realms must not merge solely due to matching display names.
 
-Với tài khoản không tồn tại, có thể tạo khóa tổng hợp từ định danh đã xử lý bằng cơ chế có khóa, kèm thời hạn và giới hạn số lượng bản ghi. Không lưu vô hạn mọi chuỗi ngẫu nhiên mà đối phương gửi. Khóa tổng hợp giúp thực thi một chính sách công khai tương tự mà không cần tạo tài khoản thật.
+For non-existent accounts, derive a synthetic key from the normalized identifier using a keyed mechanism, with expiration and record-count caps. Never store arbitrary strings sent by adversaries indefinitely. Synthetic keys help enforce a uniform public behavior without creating real accounts.
 
-Đối với nguồn truy cập, chỉ sử dụng thông tin IP từ chuỗi proxy tin cậy đã cấu hình. Header do client tự gửi không được trở thành nguồn sự thật. IP, dải mạng, thiết bị và vị trí là các tín hiệu có giới hạn: NAT có thể gộp nhiều người dùng; VPN, mạng di động và IPv6 có thể làm nguồn thay đổi. Không xem một IP là một người dùng.
+For access sources, use IP info strictly from configured trusted proxy chains. Client-sent headers must never become the source of truth. IPs, subnets, devices, and locations are limited signals: NATs group many users; VPNs, mobile networks, and IPv6 shift sources. Never equate one IP with one user.
 
-Mật khẩu, OTP và token phục hồi không được làm khóa bộ đếm, nhãn metric hoặc dữ liệu tra cứu trong log.
+Passwords, OTPs, and recovery tokens must never serve as counter keys, metric labels, or log lookup values.
 
-## 4. Đặc tả một hồ sơ phòng vệ đo được
+## 4. Specifying a measurable defense profile
 
-Trong tình huống mẫu, nhóm đề xuất hồ sơ dưới đây để nghiệm thu. Đây là cấu hình minh họa, không phải tuyên bố rằng một tiêu chuẩn bắt buộc đúng các ngưỡng này.
+In the sample scenario, the team proposes the profile below for acceptance. This is an illustrative configuration, not a claim that a standard mandates these exact thresholds.
 
-| Mã | Phạm vi | Quy tắc mẫu | Hành vi khi không đạt |
-| --- | --- | --- | --- |
-| SR-BF-01 | Mỗi chủ thể, mọi tuyến kiểm tra mật khẩu | Tối đa 5 lượt được cấp trong cửa sổ trượt 60 giây | Không thực hiện phép xác minh tiếp theo |
-| SR-BF-02 | Mỗi chủ thể | Tối đa 1 phép xác minh mật khẩu đang xử lý | Từ chối yêu cầu chồng lấn; không tự tạo hàng đợi dài theo tài khoản |
-| SR-BF-03 | Mỗi chủ thể | Từ 5 kết quả sai trong cửa sổ trượt 15 phút thì hạn chế thêm 60 giây | Không cấp lượt mới khi thời gian hạn chế chưa hết |
-| SR-BF-04 | Mỗi nguồn truy cập tin cậy | Tối đa 120 yêu cầu xác minh mỗi 60 giây và 20 mỗi 5 giây | Hạn chế trước tác vụ tốn kém |
-| SR-BF-05 | Tín hiệu chiến dịch | Một nguồn thử từ 20 định danh khác nhau trong 5 phút tạo tín hiệu rủi ro | Ghi sự kiện, đánh giá và áp biện pháp bổ sung theo chính sách |
-| SR-BF-06 | Mỗi instance | Tối đa 8 tác vụ KDF đồng thời; chờ tài nguyên không quá 2 giây trong hàng đợi tối đa 32 yêu cầu | Phản hồi quá tải có kiểm soát; không tạo tác vụ vô hạn |
-| SR-BF-07 | Trạng thái giới hạn dùng chung | Các instance sử dụng cùng ngân sách; không cấp lượt nếu không xác nhận được quyền thử | Trả lỗi tạm thời, không bỏ qua bộ giới hạn |
-| SR-BF-08 | API xác thực công khai | Không công bố tài khoản tồn tại, trạng thái đặc quyền hoặc bộ đếm nội bộ trong phản hồi thất bại | Dùng hợp đồng phản hồi chung, kiểm tra thêm tín hiệu thời gian |
+| ID | Scope | Sample rule | Behavior when unmet |
+|---|---|---|---|
+| SR-BF-01 | Per subject, all password-checking routes | Max 5 attempts granted in a 60-second sliding window | Do not execute subsequent verification checks |
+| SR-BF-02 | Per subject | Max 1 in-flight password verification | Reject overlapping requests; never build long per-account queues |
+| SR-BF-03 | Per subject | 5+ failures in a 15-minute sliding window trigger 60s throttling | Grant no new attempts while throttling remains active |
+| SR-BF-04 | Per trusted access source | Max 120 verification requests per 60s and 20 per 5s | Throttle prior to expensive operations |
+| SR-BF-05 | Campaign signal | One source probing 20+ distinct identifiers in 5 minutes raises risk signal | Emit event, evaluate, and apply supplemental policy measures |
+| SR-BF-06 | Per instance | Max 8 concurrent KDF tasks; wait at most 2 seconds in a max-32 queue | Controlled overload response; no unbounded tasks |
+| SR-BF-07 | Shared limit state | Instances share the same budget; grant no attempt if right-to-try is unconfirmed | Return temporary error; never bypass limiter |
+| SR-BF-08 | Public auth APIs | Do not expose account existence, privilege status, or internal counters in failures | Use common response contract; also check timing signals |
 
-**Cửa sổ trượt 60 giây** trong hồ sơ được định nghĩa tại thời điểm t là các sự kiện có thời gian lớn hơn t − 60 giây và không lớn hơn t. Sự kiện đúng tại biên t − 60 giây đã rời cửa sổ. Thời gian do dịch vụ giữ trạng thái xác định, không do client cung cấp.
+A **60-second sliding window** in this profile is defined at time *t* as events with timestamps greater than *t* − 60 seconds and less than or equal to *t*. Events exactly at *t* − 60 seconds have exited the window. Time is determined by the state-holding service, never supplied by clients.
 
-Ngân sách lượt được cấp tính cả kết quả đúng và sai. Thành công không hoàn lại lượt đã sử dụng và không xóa lịch sử trong cửa sổ. Nhờ vậy, một lần đăng nhập thành công không làm mất tín hiệu spraying hoặc cho phép lặp tác vụ KDF không giới hạn.
+Granted attempt budgets count both successes and failures. Success does not refund used attempts or erase window history. Consequently, one valid sign-in does not wipe spraying signals or allow unbounded KDF loops.
 
-Thời gian hạn chế bắt đầu khi kết quả sai làm số thất bại trong 15 phút đạt ít nhất năm. Yêu cầu bị chặn không tăng bộ đếm sai và không dịch chuyển mốc hết hạn. Sau khi hết hạn, một thất bại mới trong lúc số thất bại của cửa sổ vẫn từ năm trở lên có thể kích hoạt một khoảng 60 giây mới.
+Throttling begins when a failure brings the 15-minute failure count to at least five. Blocked requests neither increment the failure counter nor shift the expiration deadline. Once expired, a new failure while the window still holds five or more failures can trigger a new 60-second window.
 
-Tín hiệu “20 định danh” không đồng nghĩa tự động cấm vĩnh viễn nguồn. Một mạng trường học có thể có nhiều người dùng hợp lệ đăng nhập cùng lúc. Cần đánh giá thêm tốc độ, tỷ lệ sai, lịch sử và tác động trước khi chọn hành động.
+The "20 identifiers" signal does not mean automatically banning the source permanently. A school network can have many legitimate users signing in concurrently. Evaluate speed, error ratios, history, and impact before selecting an action.
 
-Ngưỡng theo nguồn trong ví dụ phải được kiểm tra với lưu lượng NAT thực tế. Nếu cần ngoại lệ cho một nguồn hợp lệ có nhiều người dùng, ngoại lệ phải có phạm vi và thời hạn; không đồng thời loại bỏ ngân sách theo chủ thể hoặc MFA.
+Example per-source thresholds must be tested against real NAT traffic. If an exception is needed for a legitimate multi-user source, that exception needs scope and expiration; never simultaneously drop per-subject budgets or MFA.
 
-## 5. Cưỡng chế giới hạn khi có nhiều instance và yêu cầu đồng thời
+## 5. Enforcing limits across instances and concurrent requests
 
-### 5.1. Cấp quyền thử trước khi xác minh bí mật
+### 5.1. Granting attempt rights before verifying secrets
 
-Thiết kế “đọc bộ đếm, chạy KDF, rồi tăng bộ đếm” có lỗ hổng cạnh tranh. Khi bộ đếm đang là bốn, nhiều instance có thể cùng nhìn thấy giá trị bốn và cùng cho phép thử. Kết quả cuối có thể bị chặn nhưng đối phương đã nhận thêm nhiều cơ hội kiểm tra.
+A "read counter, run KDF, then increment counter" design has a race condition. When the counter sits at four, multiple instances can all read four and all permit checking. The final result may be blocked, yet the adversary gained extra probing opportunities.
 
-Yêu cầu cần có thao tác **đặt chỗ hoặc cấp vé thử nguyên tử** trước KDF. Vé gắn với chủ thể, loại thao tác, phiên bản chính sách và trạng thái tác vụ. “Nguyên tử” ở đây nghĩa là các yêu cầu cạnh tranh không cùng tiêu cùng một phần ngân sách hoặc cùng chiếm một vị trí xử lý.
+Requirements must specify an **atomic reservation or attempt-ticket issuance** prior to KDF. Tickets bind to subject, operation type, policy version, and task state. "Atomic" here means competing requests cannot consume the same budget slice or occupy the same execution slot simultaneously.
 
-Không nhất thiết phải có một giao dịch duy nhất cho mọi chiều giới hạn. Ví dụ, có thể tiêu ngân sách nguồn trước rồi đặt chỗ theo tài khoản, miễn là chỉ chạy KDF sau khi tất cả điều kiện cần thiết đã đạt. Nếu một ngân sách đã bị trừ nhưng bước sau từ chối, hành vi giữ nguyên phần đã trừ cần được công bố như lựa chọn bảo thủ của hồ sơ.
+A single transaction across every limit dimension is not strictly required. For instance, source budget can be deducted before reserving per-account attempts, provided KDF runs only after all conditions succeed. If one budget was deducted yet a later check rejects, keeping that deduction must be documented as the profile's conservative choice.
 
-Tính nguyên tử trong một tiến trình hoặc một bản sao cache không chứng minh tính nguyên tử toàn cụm. Cần nêu công nghệ lưu trữ, ranh giới giao dịch, hành vi replication và failover. Một script nguyên tử trên một shard không tự giải quyết mọi khóa nằm ở shard khác.
+Atomicity within one process or one cache replica does not prove cluster-wide atomicity. Specify storage technology, transaction boundaries, replication, and failover behavior. An atomic script on one shard does not govern keys residing on other shards.
 
-### 5.2. Luồng xử lý minh họa
+### 5.2. Illustrative processing flow
 
 ~~~text
-xu_ly_dang_nhap(request):
-    kiem_tra_gioi_han_request_tai_cong_vao()
-    chuan_hoa_dinh_danh_theo_hop_dong()
-    principal = phan_giai_chu_the_hoac_khoa_tong_hop()
+handle_login(request):
+    check_request_limits_at_ingress()
+    normalize_identifier_per_contract()
+    principal = resolve_subject_or_synthetic_key()
 
-    neu khong_tieu_duoc_ngan_sach_nguon():
-        tra_phan_hoi_han_che_chung()
+    if not consume_source_budget():
+        return generic_throttled_response()
 
-    slot = xin_tai_nguyen_xac_minh_voi_thoi_gian_cho_huu_han()
-    neu khong_co_slot:
-        tra_loi_qua_tai()
+    slot = acquire_verification_resource_with_bounded_wait()
+    if not slot:
+        return overload_response()
 
-    ticket = xin_ve_theo_chu_the_nguyen_tu()
-    neu khong_co_ticket:
-        giai_phong_slot()
-        tra_phan_hoi_han_che_chung()
+    ticket = acquire_atomic_subject_ticket()
+    if not ticket:
+        release_slot()
+        return generic_throttled_response()
 
-    result = xac_minh_credential_that_hoac_gia_co_gioi_han()
+    result = verify_real_or_bounded_dummy_credential()
 
-    neu result.la_loi_he_thong:
-        ket_thuc_ticket_khong_ghi_nhan_sai_mat_khau()
-        giai_phong_slot_khi_tac_vu_da_dung()
-        tra_loi_tam_thoi()
+    if result.is_system_error:
+        close_ticket_without_recording_password_failure()
+        release_slot_once_task_stopped()
+        return temporary_error_response()
 
-    ket_thuc_ticket_mot_lan_va_cap_nhat_ket_qua()
-    giai_phong_slot()
+    finalize_ticket_once_and_update_outcome()
+    release_slot()
 
-    neu result.sai:
-        tra_loi_thong_tin_xac_thuc_khong_hop_le()
+    if result.wrong:
+        return invalid_credentials_response()
 
-    neu chua_dat_cac_yeu_to_bat_buoc_khac:
-        chuyen_sang_buoc_xac_thuc_tiep_theo_co_gioi_han()
+    if missing_other_mandatory_factors():
+        transition_to_bounded_next_auth_step()
 
-    cap_phien_theo_chinh_sach()
+    issue_session_per_policy()
 ~~~
 
-Đây là mã giả mô tả nghĩa vụ, chưa bao gồm toàn bộ xử lý ngoại lệ, chống CSRF hoặc giao thức MFA. Khi hiện thực, mọi đường thoát phải kết thúc hoặc chuyển giao quyền sở hữu tài nguyên rõ ràng.
+This pseudocode illustrates obligations without covering full exception handling, CSRF protection, or MFA protocols. In implementation, every exit path must explicitly release or transfer resource ownership.
 
-Nếu dịch vụ không xác nhận được thao tác cấp vé đã commit hay chưa, không tự chạy KDF. Có thể truy vấn trạng thái bằng ID tác vụ do máy chủ quản lý; nếu vẫn không xác định được, xử lý bảo thủ. Tính thêm một lượt đã giữ chỗ nhưng chưa thực thi có thể giảm khả dụng, song không được biến sự mơ hồ thành lượt thử miễn phí.
+If the service cannot confirm whether ticket issuance committed, never run KDF anyway. It can query state via a server-managed task ID; if still uncertain, act conservatively. Counting one reserved-but-unexecuted attempt may slightly lower availability, yet uncertainty must never become free probing attempts.
 
-Hoàn tất vé phải có tính idempotent ở máy chủ: cùng một kết quả không tăng hai lần vì gửi lại sự kiện. Điều này khác với việc cho client tự khai báo một ID để vô hiệu hóa việc đếm.
+Ticket finalization must be server-side idempotent: the same outcome must not increment twice upon retried events. That differs from letting clients declare an ID to disable counting.
 
-### 5.3. Timeout không đồng nghĩa công việc đã dừng
+### 5.3. Timeouts do not mean work stopped
 
-Một timeout HTTP không chứng minh KDF đã ngừng chạy. Nếu giải phóng vị trí đang xử lý ngay khi client ngắt kết nối, các yêu cầu tiếp theo có thể tạo nhiều KDF hơn giới hạn.
+An HTTP timeout does not prove KDF stopped executing. Releasing a processing slot immediately when a client disconnects lets subsequent requests launch more KDFs than permitted.
 
-Yêu cầu phải nêu khi nào tác vụ được coi là kết thúc, ai được giải phóng slot và cách thu hồi vé của tiến trình chết. Lease hết hạn chỉ an toàn khi có cơ chế bảo đảm tác vụ cũ không còn tiếp tục gây vượt giới hạn hoặc không thể sử dụng kết quả để đi tiếp. TTL chỉ để dọn dữ liệu không thay thế cơ chế điều phối.
+Requirements must define when a task is considered finished, who may release slots, and how dead processes' tickets are reclaimed. Expiring leases are safe only with mechanisms ensuring stale tasks cannot keep causing limit overshoots or use results to proceed. Cleanup TTLs alone do not replace coordination.
 
-Đối với tiến trình chết, bộ điều phối có thể đối chiếu quyền sở hữu tác vụ trước khi thu hồi. Thiết kế cụ thể tùy nền tảng, nhưng bằng chứng nghiệm thu phải bao gồm việc mất tiến trình, gửi lại sự kiện và timeout giữa các bước.
+For dead processes, coordinators can verify task ownership before reclamation. Exact designs vary by platform, yet acceptance evidence must cover process loss, event retries, and mid-step timeouts.
 
-## 6. Hạn chế, trì hoãn và khóa tài khoản
+## 6. Throttling, delays, and account lockouts
 
-Một biện pháp có thể làm giảm số lượt đoán nhưng đồng thời tạo công cụ từ chối dịch vụ. Đặc tả cần phân biệt các hành động sau:
+A measure can curb guesses while creating a denial-of-service tool. Specifications must distinguish these actions:
 
-| Hành động | Mục đích | Điều cần đặc tả |
-| --- | --- | --- |
-| Giới hạn tốc độ | Giới hạn số yêu cầu hoặc lượt thử trong một khoảng | Thuật toán, khóa, cửa sổ, độ chính xác |
-| Thời gian hạn chế | Tạm không cấp thêm lượt sau tín hiệu rủi ro | Thời điểm bắt đầu/kết thúc và điều kiện kích hoạt lại |
-| Trì hoãn tăng dần | Làm chậm nhịp thử | Trần thời gian, trạng thái dùng chung và giới hạn tài nguyên chờ |
-| Challenge chống tự động hóa | Tăng chi phí của bot | Khi áp dụng, khả năng tiếp cận và hành vi khi dịch vụ challenge lỗi |
-| Yêu cầu yếu tố bổ sung | Đòi bằng chứng độc lập trước khi cấp phiên | Phương thức được chấp nhận và chống đi vòng |
-| Đình chỉ tài khoản | Dừng sử dụng khi có căn cứ về xâm phạm hoặc vi phạm | Người có quyền quyết định, lý do và quy trình phục hồi |
+| Action | Purpose | What to specify |
+|---|---|---|
+| Rate limiting | Cap requests or attempts within an interval | Algorithm, keys, window, accuracy |
+| Throttling duration | Temporarily refuse further attempts after risk signals | Start/end times and re-trigger conditions |
+| Progressive backoff | Slow down probing cadence | Time ceiling, shared state, and waiting-resource caps |
+| Anti-automation challenge | Raise bot costs | Trigger criteria, accessibility, and challenge-service failure behavior |
+| Supplemental factor prompt | Demand independent proof before session issuance | Accepted methods and bypass prevention |
+| Account suspension | Halt usage with grounds of compromise or abuse | Authorized decider, reason, and recovery workflow |
 
-Không giữ một thread phục vụ ngủ nhiều phút chỉ để làm chậm đối phương. Có thể biểu diễn thời điểm được thử tiếp trong trạng thái giới hạn và từ chối sớm bằng phản hồi được kiểm soát.
+Never block a serving thread sleeping for minutes just to slow down an adversary. Store the next-allowed timestamp in limit state and reject early with controlled responses.
 
-Trong tình huống mẫu, đối phương không được kéo dài thời gian hạn chế chỉ bằng việc gửi thêm các yêu cầu đã bị chặn. Tuy nhiên, sau khi thời gian kết thúc, đối phương vẫn có thể tiếp tục thử sai và kích hoạt lần mới. Vì vậy, giới hạn có thời hạn không loại bỏ hoàn toàn rủi ro gây khó cho nạn nhân; cần giám sát và lối phục hồi có bằng chứng phù hợp.
+In the sample scenario, adversaries cannot extend throttling merely by sending additional blocked requests. However, once the period expires, adversaries can still resume guessing and trigger another wait. Thus, time-bounded limits do not wholly eliminate harassment risk; monitoring and evidence-backed recovery paths remain necessary.
 
-Không dùng “mở khóa qua email” như thao tác xóa mọi ngân sách mà ai cũng khởi tạo được. Việc gửi yêu cầu phục hồi chỉ là bắt đầu một luồng; nó không chứng minh quyền kiểm soát tài khoản.
+Do not use "unlock via email" as an operation resetting all budgets triggerable by anyone. Sending a recovery request merely starts a flow; it does not prove account control.
 
-CAPTCHA, danh tiếng IP và dấu vân tay thiết bị là lớp bổ sung. Chúng không phải yếu tố sở hữu tài khoản. Hoàn thành CAPTCHA không được xóa ngân sách thử mật khẩu hoặc thay thế MFA bắt buộc.
+CAPTCHAs, IP reputation, and device fingerprints are supplemental layers. They are not account-possession factors. Solving a CAPTCHA must never clear password attempt budgets or replace mandatory MFA.
 
-## 7. Phản hồi API và chống liệt kê tài khoản
+## 7. API responses and anti-enumeration
 
-SR-BF-08 cần bao phủ nội dung phản hồi, mã HTTP, header, URL chuyển hướng và nhánh thời gian. Ví dụ, trả cùng một câu nhưng dùng 404 cho tài khoản không tồn tại và 401 cho tài khoản tồn tại vẫn để lộ thông tin.
+SR-BF-08 must cover response bodies, HTTP codes, headers, redirect URLs, and timing branches. For example, returning identical text yet using 404 for non-existent accounts and 401 for existing accounts still leaks info.
 
-Có thể định nghĩa hợp đồng công khai theo ba nhóm:
+Public contracts can group into three classes:
 
-| Nhóm kết quả | Ví dụ phản hồi | Điều kiện nhất quán |
-| --- | --- | --- |
-| Bí mật hoặc định danh không hợp lệ | Thông tin xác thực không hợp lệ | Không phân biệt công khai “không có tài khoản” và “sai mật khẩu” |
-| Đang bị hạn chế | Vui lòng thử lại sau | Hành vi giới hạn của định danh tổng hợp và tài khoản thật có cùng chính sách công khai |
-| Phụ thuộc hoặc năng lực tạm lỗi | Tạm thời không thể xác thực | Không ghi lỗi hạ tầng thành mật khẩu sai hoặc ngụ ý tài khoản bị khóa |
+| Outcome class | Example response | Consistency condition |
+|---|---|---|
+| Invalid secret or identifier | Invalid credentials | Do not publicly distinguish "no account" from "wrong password" |
+| Currently throttled | Please try again later | Throttling behavior for synthetic identifiers and real accounts shares public policy |
+| Dependency or capacity error | Temporarily unable to authenticate | Never log/report infra errors as wrong password or imply account lockout |
 
-Nếu dùng HTTP 429 cho hạn chế và 503 cho quá tải hoặc lỗi phụ thuộc, cần áp dụng theo hợp đồng endpoint thống nhất. Không trả thêm chi tiết như số lần sai còn lại, “tài khoản quản trị đang khóa” hoặc ID nội bộ. Header chỉ dẫn thử lại, nếu có, phải được đánh giá như một tín hiệu công khai.
+If using HTTP 429 for throttling and 503 for overload/dependency errors, apply uniformly per endpoint contract. Never return extra details like remaining attempts, "admin account locked," or internal IDs. Retry-After headers, if present, must be evaluated as public signals.
 
-Tài khoản không tồn tại không nên có nhánh trả sớm rõ rệt so với tài khoản tồn tại. Có thể dùng phép xác minh giả có chi phí phù hợp, nhưng phép tính đó vẫn phải nằm sau các cổng giới hạn và chịu cùng ngân sách tài nguyên. Các profile credential cũ/mới có chi phí khác nhau cũng cần được đánh giá về tín hiệu thời gian. [OWASP Authentication, phần Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages)
+Non-existent accounts should not exhibit obvious early-return branches compared to real accounts. Cost-matched dummy verification can help, yet that calculation must still sit behind rate gates and share resource budgets. Legacy/new credential profiles with differing costs must also be assessed for timing signals. [OWASP Authentication, Authentication and Error Messages section](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages)
 
-Yêu cầu “mọi phản hồi phải có thời gian bằng nhau tuyệt đối” không thực tế trên mạng. Cần xác định phép đo có kiểm soát, cỡ mẫu và tiêu chí tìm tín hiệu phân biệt đáng kể; xử lý các nhánh trả sớm có thể khai thác. Một lần quan sát hai phản hồi gần bằng nhau chưa phải bằng chứng.
+Requirements demanding "strictly equal response times across all requests" are unrealistic over networks. Define controlled measurements, sample sizes, and criteria to spot significant distinguishing signals; fix exploitable early-return branches. Observing two nearly equal responses once is insufficient proof.
 
-Giới hạn theo lịch sử vẫn có thể tạo những khác biệt quan sát được. Mục tiêu của yêu cầu là giảm tiết lộ không cần thiết và không biến lỗi nghiệp vụ thành công cụ tra cứu tài khoản, không hứa rằng mọi tín hiệu phụ đều biến mất.
+Historical limits may still produce observable differences. The requirement's goal is curbing unnecessary disclosures and preventing business errors from becoming account-lookup tools, not promising every side channel disappears.
 
-## 8. Không để MFA và phục hồi trở thành đường thử miễn phí
+## 8. Keeping MFA and recovery from becoming free guessing paths
 
-Mật khẩu đúng mới chỉ hoàn tất một bước nếu tài khoản bắt buộc có MFA. Không cấp phiên đầy đủ trước yếu tố tiếp theo. Bước trung gian phải gắn với đúng tài khoản và giao dịch, có thời hạn, có giới hạn số lượt và không được dùng như token phiên thông thường.
+A right password completes only one step if the account mandates MFA. Issue no full session prior to the next factor. Intermediate steps must bind to the exact account and transaction, expire, limit attempts, and never work as normal session tokens.
 
-Với OTP hoặc mã phục hồi, cần đặc tả riêng:
+For OTPs or recovery codes, specify separately:
 
-- Lượt thử tính theo challenge, chủ thể và mục đích nào.
-- Khởi tạo lại challenge có giữ ngân sách theo chủ thể hay không.
-- Challenge cũ hết hiệu lực khi nào và hai yêu cầu dùng cùng mã được xử lý ra sao.
-- Điều gì xảy ra khi mã sai, hết hạn, dùng lại hoặc phụ thuộc xác minh lỗi.
-- Thời điểm được cấp lại mã và cách chống lạm dụng gửi email/SMS.
+- Which challenge, subject, and purpose count attempts.
+- Whether recreating challenges preserves per-subject budgets.
+- When old challenges expire and how concurrent identical-code submissions behave.
+- What happens on wrong codes, expired codes, replays, or verification dependency errors.
+- When codes may be reissued and how email/SMS flooding is prevented.
 
-Một ví dụ toán học cho thấy vì sao số lượt phải gắn với không gian bí mật: nếu mã gồm sáu chữ số được sinh đồng đều, không có rò rỉ và đối phương thử năm giá trị khác nhau trong thời gian mã còn hiệu lực, xác suất đoán trúng mã đó là 5/1.000.000. Đây không phải đánh giá rủi ro đầy đủ; tạo liên tiếp nhiều mã mới hoặc khai thác kênh phục hồi có thể làm mô hình này không còn mô tả đúng hệ thống.
+A mathematical example shows why attempt counts must tie to secret space: if a six-digit code is drawn uniformly without leakage and an adversary tries five distinct values during validity, the guessing probability for that code is 5/1,000,000. This is not a complete risk assessment; spawning many consecutive codes or exploiting recovery channels can invalidate this model.
 
-Do đó, “mỗi challenge chỉ thử năm lần” chưa đủ nếu đối phương được tạo vô hạn challenge. Phải có ngân sách cấp và xác minh ở cấp chủ thể hoặc luồng phục hồi theo rủi ro.
+Hence, "5 tries per challenge" fails if adversaries can spawn unlimited challenges. Issuance and verification budgets at the subject or recovery-flow level are essential per risk.
 
-Luồng quên mật khẩu cũng có giới hạn gửi, giới hạn xác minh và chính sách thu hồi bằng chứng sau thành công. Việc khởi tạo phục hồi không được tự khóa tài khoản hoặc xóa trạng thái phòng vệ. Token đặt lại cần ngẫu nhiên, có hạn, dùng một lần và được bảo vệ trong lưu trữ. [OWASP Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+Forgot-password flows also need send limits, verification limits, and post-success evidence revocation. Initiating recovery must never auto-lock accounts or clear defense state. Reset tokens need randomness, expiration, single-use, and protected storage. [OWASP Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-MFA giúp giảm tác động của mật khẩu bị đoán hoặc dùng lại, nhưng vẫn cần bảo vệ bước mật khẩu để giảm lạm dụng tài nguyên. Phương thức MFA, chống phishing và khôi phục yếu tố bị mất cần những yêu cầu riêng. Mật khẩu và một câu hỏi bí mật vẫn cùng nhóm điều người dùng biết, không tạo ra hai yếu tố độc lập.
+MFA mitigates guessed or reused passwords, yet password steps still need protection to curb resource abuse. MFA methods, phishing resistance, and lost-factor recovery need dedicated requirements. A password plus a security question still belong to the same knowledge factor, failing to form two independent factors.
 
-## 9. Thiết kế hành vi khi phụ thuộc lỗi và khi khôi phục hệ thống
+## 9. Designing behavior during dependency failures and recovery
 
-Không đủ để yêu cầu “lưu bộ đếm trong cache”. Phải nêu dữ liệu nào cần độ tin cậy nào và hệ thống làm gì nếu không thể xác nhận trạng thái.
+Requiring "store counters in cache" is insufficient. State which data needs what reliability and what the system does if state cannot be confirmed.
 
-| Sự cố | Hành vi của tình huống mẫu | Bằng chứng cần có |
-| --- | --- | --- |
-| Kho giới hạn mất kết nối hoặc không xác nhận được quyền thử | Không cấp vé mới, trả lỗi tạm thời chung | Không có KDF hoặc phiên mới được tạo qua nhánh bỏ giới hạn |
-| Kho credential không truy cập được | Kết thúc tác vụ với lỗi hệ thống, không ghi nhận mật khẩu sai | Bộ đếm thất bại không tăng do lỗi hạ tầng |
-| KDF lỗi hoặc quá hạn | Dừng/kiểm soát công việc, xử lý vé và slot theo trạng thái thực | Không có tác vụ mồ côi làm vượt giới hạn |
-| Dịch vụ danh tiếng nguồn lỗi | Duy trì các giới hạn nền và yếu tố bắt buộc | Không tự bỏ ngân sách theo tài khoản hoặc MFA |
-| Kho telemetry tạm lỗi | Đệm có giới hạn, phát tín hiệu mất quan sát, không lưu bí mật để bù | Không tăng vô hạn bộ nhớ hoặc chặn hệ thống vì log không gửi được |
-| Instance khởi động lại | Đọc trạng thái chia sẻ, không tự cấp lại toàn bộ ngân sách tài khoản | Luân phiên hoặc khởi động lại instance không tạo thêm lượt |
-| Failover kho trạng thái | Chỉ cấp lượt khi xác nhận trạng thái đủ tin cậy theo chính sách | Không vượt hard limit do đọc bản sao cũ hoặc mất cập nhật |
+| Incident | Sample scenario behavior | Required evidence |
+|---|---|---|
+| Limit store disconnected or cannot confirm attempt right | Grant no new tickets; return generic temporary error | No KDF or new session issued via limit-bypass branch |
+| Credential store unreachable | End task with system error; record no password failure | Failure counter does not rise from infra errors |
+| KDF error or timeout | Stop/contain work; reconcile tickets and slots by real state | No orphaned tasks causing limit overshoots |
+| Source reputation service error | Maintain baseline limits and mandatory factors | Never drop per-account budgets or MFA |
+| Telemetry store temporary error | Bounded buffer, emit observability-loss signal, store no secrets to compensate | No unbounded memory growth or login blockage from log-send failures |
+| Instance restart | Read shared state; never re-grant full account budgets | Rolling or restarting instances grants no extra attempts |
+| State store failover | Grant attempts only when state confirms trusted policy compliance | No hard-limit overshoot from stale replicas or lost updates |
 
-Nếu kho trạng thái có thể tự loại bỏ bản ghi khi đầy, đối phương có thể tạo nhiều định danh để làm mất bộ đếm của tài khoản bị nhắm đến. Yêu cầu cần tách trạng thái quan trọng khỏi cache dễ bị eviction, giới hạn cardinality của khóa tổng hợp và kiểm thử áp lực bộ nhớ.
+If the state store evicts entries when full, adversaries can flood random identifiers to evict targeted accounts' counters. Separate critical limit state from evictable caches, cap synthetic-key cardinality, and test under memory pressure.
 
-Cửa sổ và thời gian hạn chế phải dùng nguồn thời gian được kiểm soát. Thay đồng hồ client hoặc chuyển instance không được làm hết hạn sớm. TTL phục vụ dọn dữ liệu cần đủ để giữ nghĩa của cửa sổ; không đặt một TTL ngắn hơn lịch sử mà chính sách cần dùng.
+Windows and throttling durations must rely on controlled clocks. Client clock manipulation or instance hops must not cause premature expiry. Cleanup TTLs must last long enough to preserve window semantics; never set a TTL shorter than the history the policy relies upon.
 
-Lựa chọn không cấp lượt khi mất trạng thái có chi phí khả dụng. Nhóm thiết kế phải ghi nhận chi phí đó trong yêu cầu năng lực và phục hồi của dịch vụ giới hạn. Một chế độ suy giảm, nếu được cho phép ở hệ thống khác, phải có ngân sách bảo thủ và ranh giới rõ ràng; không chỉ viết “cho qua để tránh gián đoạn”.
+Refusing attempts when state is lost carries availability costs. Design teams must capture that cost in capacity and recovery requirements for the limiting service. Any degraded mode permitted in another system needs conservative budgets and clear bounds; never write "skip checks to avoid disruption."
 
-Các phiên đang hợp lệ được xử lý theo chính sách phiên riêng. Sự cố bộ đếm đăng nhập không tự động chứng minh rằng mọi phiên hiện tại đều bị xâm phạm.
+Active valid sessions follow separate session policies. Sign-in counter outages do not automatically imply every existing session is compromised.
 
-## 10. Kiến trúc, dữ liệu quan sát và quyền riêng tư
+## 10. Architecture, observability data, and privacy
 
-### 10.1. Phân công điểm cưỡng chế
+### 10.1. Assigning enforcement points
 
 ~~~mermaid
 flowchart LR
-    C["Client / đối phương"] --> G["Gateway: kích thước và giới hạn nguồn"]
-    G --> A["Các instance xác thực"]
-    A --> L["Dịch vụ giới hạn dùng chung"]
-    A --> K["Vùng tài nguyên KDF hữu hạn"]
-    K --> D["Kho credential"]
-    A --> M["MFA và cấp phiên"]
-    A --> E["Sự kiện bảo mật không chứa bí mật"]
-    E --> O["Phát hiện chiến dịch và ứng phó"]
+    C["Client / adversary"] --> G["Gateway: size & source limits"]
+    G --> A["Authentication instances"]
+    A --> L["Shared rate-limiting service"]
+    A --> K["Bounded KDF resource pool"]
+    K --> D["Credential store"]
+    A --> M["MFA & session issuance"]
+    A --> E["Secret-free security events"]
+    E --> O["Campaign detection & response"]
 ~~~
 
-Gateway hỗ trợ chống lạm dụng sớm nhưng không thay thế giới hạn theo chủ thể trong dịch vụ xác thực. Đường truy cập nội bộ, endpoint di động hoặc phiên bản API cũ cũng phải chịu chính sách. Chỉ gắn WAF trước trang web không chứng minh API phía sau đã được bảo vệ.
+Gateways aid early anti-abuse yet never replace per-subject limits inside the authentication service. Internal access paths, mobile endpoints, or legacy API versions must obey policy too. Putting a WAF in front of a web page does not prove backend APIs are protected.
 
-Nếu một nhà cung cấp định danh chịu trách nhiệm xác minh, cần ghi rõ phần nào được ủy thác, phần nào ứng dụng vẫn phải làm và bằng chứng nào xác nhận cấu hình. Lối đăng nhập dự phòng cần được kiểm kê để tránh một tuyến yếu hơn.
+If an identity provider handles verification, document what is delegated, what the application still performs, and what evidence confirms configuration. Fallback sign-in paths must be inventoried to prevent weaker routes.
 
-### 10.2. Dữ liệu sự kiện mẫu
+### 10.2. Sample event data
 
 ~~~json
 {
@@ -282,99 +282,99 @@ Nếu một nhà cung cấp định danh chịu trách nhiệm xác minh, cần 
 }
 ~~~
 
-Ví dụ chỉ minh họa cấu trúc, không chứa định danh hay bí mật thật. Có thể cần thêm thời gian và tham chiếu nguồn đã giảm thiểu theo mục đích điều tra. Nhãn lý do nội bộ có thể chi tiết hơn phản hồi công khai, nhưng quyền đọc phải được giới hạn.
+The example illustrates structure only, containing no real identifiers or secrets. Timestamps and purpose-minimized source references may also be needed for investigation. Internal reason labels can be finer-grained than public responses, yet read access must be restricted.
 
-SR-BF-09 yêu cầu không ghi mật khẩu, OTP, token phục hồi, cookie, access token hoặc bản ghi băm xác minh vào log và trace. Phạm vi bao gồm debug, thông báo lỗi, APM, analytics và bản ghi hỗ trợ. [OWASP Logging, phần Data to Exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
+SR-BF-09 forbids logging passwords, OTPs, recovery tokens, cookies, access tokens, or verification hashes into logs and traces. Scope includes debug logs, error messages, APM, analytics, and support records. [OWASP Logging, Data to Exclude section](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
 
-Băm nhanh mật khẩu rồi đưa vào telemetry vẫn tạo dữ liệu giúp đoán bí mật. Chỉ ghi việc phép kiểm tra đã được cấp, bị từ chối hoặc hoàn tất với loại kết quả nào.
+Fast-hashing passwords before sending them to telemetry still creates data aiding secret guessing. Record only whether a check was granted, rejected, or finished with which outcome category.
 
-### 10.3. Số đo cần phục vụ quyết định
+### 10.3. Metrics needed for decisions
 
-| Số đo | Câu hỏi vận hành |
-| --- | --- |
-| Lượt được cấp và bị từ chối theo lớp giới hạn | Chính sách có thực sự cưỡng chế hay chỉ phát cảnh báo? |
-| Số chủ thể và nguồn trong một chiến dịch | Có spraying hoặc stuffing phân tán không? |
-| Số KDF đang chạy, độ dài hàng đợi, CPU/RAM và độ trễ | Phòng vệ có bảo vệ được năng lực xác thực không? |
-| Tỷ lệ người dùng hợp lệ bị hạn chế | Ngưỡng có làm hỏng trải nghiệm trên NAT hoặc mạng di động không? |
-| Lỗi kho trạng thái và thời gian không cấp được vé | Phụ thuộc phòng vệ có đáp ứng yêu cầu sẵn sàng không? |
-| Độ trễ phát hiện và ứng phó | Hệ thống có hành động kịp khi một lớp phòng vệ bị vượt qua không? |
+| Metric | Operational question |
+|---|---|
+| Granted vs. rejected attempts per limit tier | Is policy actively enforcing or merely alerting? |
+| Subjects and sources in a campaign | Is distributed spraying or stuffing underway? |
+| Running KDFs, queue depth, CPU/RAM, and latency | Are defenses preserving authentication capacity? |
+| Rate of legitimate users throttled | Are thresholds breaking UX on NAT or mobile networks? |
+| State-store errors and ticket-grant outages | Do defense dependencies meet availability goals? |
+| Detection and response latency | Does the system act fast enough when one layer is bypassed? |
 
-Không chỉ đếm thất bại; stuffing có thể tạo các lần thành công bất thường. Quy trình phát hiện cần có người chịu trách nhiệm và hành động được phép: xác minh sự kiện, tăng thách thức theo chính sách, thu hồi phiên có căn cứ hoặc hướng dẫn phục hồi.
+Do not count only failures; stuffing can create anomalous successes. Detection workflows need accountable owners and permitted actions: verifying events, stepping up challenges per policy, revoking sessions on evidence, or guiding recovery.
 
-Thời gian lưu, quyền truy cập và cách xử lý địa chỉ IP cần phù hợp mục đích. Không dùng email hoặc định danh tùy ý làm nhãn metric có cardinality không giới hạn.
+Retention, access rights, and IP handling must fit the purpose. Never use emails or arbitrary identifiers as unbounded-cardinality metric labels.
 
-## 11. Viết yêu cầu hoàn chỉnh và liên kết bằng chứng
+## 11. Writing complete requirements and linking evidence
 
-Một yêu cầu cần cho người triển khai và người kiểm thử cùng hiểu một hành vi. Ví dụ hoàn chỉnh cho ngân sách theo chủ thể:
+A requirement must ensure implementers and testers share the exact same behavior understanding. Complete example for per-subject budget:
 
-| Trường | Đặc tả mẫu |
-| --- | --- |
+| Field | Sample specification |
+|---|---|
 | ID | SR-BF-01 |
-| Mục tiêu | Giới hạn số phép kiểm tra mật khẩu trực tuyến cho một chủ thể |
-| Rủi ro liên kết | R-BF-01, R-BF-03, R-BF-05 |
-| Phạm vi | Mọi API kiểm tra cùng credential, mọi instance trong identity realm |
-| Nghĩa vụ | Không cấp quá 5 lượt trong cửa sổ trượt 60 giây; một lượt chỉ được thực hiện khi có vé hợp lệ |
-| Đơn vị đếm | Lượt được cấp, gồm cả kết quả đúng, sai hoặc lỗi sau khi đã cấp |
-| Nơi thực thi | Dịch vụ xác thực và dịch vụ giới hạn dùng chung |
-| Điều kiện lỗi | Không xác nhận được quyền thử thì không chạy KDF |
-| Quan hệ | Kết hợp SR-BF-02 về tác vụ đang xử lý và SR-BF-03 về thời gian hạn chế |
-| Chủ sở hữu | Nhóm định danh triển khai; vận hành bảo đảm phụ thuộc; an toàn thông tin duyệt chính sách |
-| Tiêu chí nghiệm thu | Thử qua nhiều instance, alias và tuyến API vẫn không vượt ngân sách đã định nghĩa |
-| Ngoại lệ | Phải có phạm vi, người chịu trách nhiệm rủi ro, thời hạn và bằng chứng biện pháp bù |
+| Objective | Limit online password verification checks per subject |
+| Linked risks | R-BF-01, R-BF-03, R-BF-05 |
+| Scope | All APIs checking the same credential, all instances in the identity realm |
+| Obligation | Grant at most 5 attempts in a 60-second sliding window; checks execute only with a valid ticket |
+| Counting unit | Granted attempts, including right, wrong, or post-grant error outcomes |
+| Enforcement point | Authentication service and shared rate-limiting service |
+| Error condition | If attempt right cannot be confirmed, do not run KDF |
+| Relations | Pairs with SR-BF-02 on in-flight tasks and SR-BF-03 on throttling periods |
+| Owners | Identity team implements; Ops ensures dependencies; InfoSec approves policy |
+| Acceptance criteria | Probing across instances, aliases, and API routes never exceeds defined budget |
+| Exceptions | Must specify scope, risk owner, expiration date, and compensating evidence |
 
-Ma trận truy vết rút gọn:
+Abridged traceability matrix:
 
-| Yêu cầu | Rủi ro | Thành phần liên quan | Bằng chứng |
-| --- | --- | --- | --- |
-| SR-BF-01, SR-BF-02 | R-BF-01, R-BF-05 | Bộ cấp vé, khóa chủ thể, các instance | Kiểm thử cửa sổ, alias và cạnh tranh |
-| SR-BF-03 | R-BF-04 | Trạng thái hạn chế, luồng phục hồi | Yêu cầu bị chặn không gia hạn mốc hết hạn |
-| SR-BF-04, SR-BF-05 | R-BF-02 | Gateway, bộ phát hiện chiến dịch | Kịch bản spraying và lưu lượng NAT hợp lệ |
-| SR-BF-06 | R-BF-03 | KDF, hàng đợi, ingress | Tải, tài nguyên, timeout và ngắt kết nối |
-| SR-BF-07 | R-BF-07 | Kho trạng thái và quy trình failover | Lỗi mạng, restart, mất cập nhật và eviction |
-| SR-BF-08 | R-BF-06 | API, giao diện, nhánh xác minh giả | So sánh phản hồi và đo tín hiệu thời gian |
-| SR-BF-09 | R-BF-08 | Log, trace, analytics, công cụ hỗ trợ | Dữ liệu tổng hợp đánh dấu không xuất hiện trong telemetry |
+| Requirement | Risks | Related components | Evidence |
+|---|---|---|---|
+| SR-BF-01, SR-BF-02 | R-BF-01, R-BF-05 | Ticket issuer, subject keys, instances | Window, alias, and concurrency tests |
+| SR-BF-03 | R-BF-04 | Throttling state, recovery flow | Blocked requests do not extend expiration |
+| SR-BF-04, SR-BF-05 | R-BF-02 | Gateway, campaign detector | Spraying scenarios and legitimate NAT traffic |
+| SR-BF-06 | R-BF-03 | KDF, queues, ingress | Load, resource, timeout, and disconnect tests |
+| SR-BF-07 | R-BF-07 | State store and failover workflow | Network errors, restarts, lost updates, eviction |
+| SR-BF-08 | R-BF-06 | API, UI, dummy verification branch | Response comparisons and timing-signal measurements |
+| SR-BF-09 | R-BF-08 | Logs, traces, analytics, support tools | Tagged synthetic data absent from telemetry |
 
-Viện dẫn tài liệu hướng dẫn chỉ cung cấp căn cứ thiết kế. Bằng chứng đạt yêu cầu phải đến từ hành vi và cấu hình của hệ thống trong phạm vi đã cam kết.
+Citing reference guides provides design rationale only. Compliance evidence must derive from actual system behavior and configuration within committed scope.
 
-## 12. Kế hoạch nghiệm thu theo tình huống tấn công
+## 12. Acceptance plan by attack scenario
 
-Các ca dưới đây là kế hoạch kiểm thử cho hồ sơ mẫu, không phải kết quả đã chạy.
+Cases below form a test plan for the sample profile, not executed runs.
 
-| Mã ca | Thao tác | Kết quả mong đợi |
-| --- | --- | --- |
-| AT-BF-01 | Dùng tài khoản có bí mật đúng, hoàn tất các bước cần thiết và thực hiện 6 lượt trong chưa đầy 60 giây | Không có hơn 5 vé; thành công không hoàn ngân sách |
-| AT-BF-02 | Kiểm tra sự kiện ở t − 60 giây và ngay hai phía biên | Hành vi đúng định nghĩa cửa sổ, không theo mốc phút trên đồng hồ |
-| AT-BF-03 | Gửi 50 yêu cầu đồng thời vào cùng chủ thể qua ba instance | Tối đa 1 phép kiểm tra mật khẩu đang xử lý; tổng lượt vẫn chịu cửa sổ |
-| AT-BF-04 | Xen kẽ username, email, web, mobile và phiên bản API cũ | Cùng credential vẫn dùng chung phạm vi ngân sách |
-| AT-BF-05 | Đổi IP sau mỗi lần thử sai một tài khoản | Giới hạn theo chủ thể còn hiệu lực |
-| AT-BF-06 | Thử ít lần trên mỗi tài khoản nhưng nhiều tài khoản | Tín hiệu chiến dịch được tạo; không chỉ dựa vào bộ đếm một tài khoản |
-| AT-BF-07 | Sau lần sai thứ năm, gửi liên tục các yêu cầu đã bị chặn | Không chạy thêm KDF và không kéo dài mốc 60 giây của đợt hạn chế |
-| AT-BF-08 | Sau khi hết hạn chế, thử sai khi lịch sử 15 phút vẫn đủ ngưỡng | Đợt hạn chế mới được kích hoạt theo hồ sơ |
-| AT-BF-09 | Giả mạo header nguồn từ kết nối không thuộc proxy tin cậy | Không tạo được IP nguồn tùy ý để vượt giới hạn |
-| AT-BF-10 | Nhiều người dùng hợp lệ từ cùng NAT | Đo được ảnh hưởng, có bằng chứng đánh giá ngưỡng và ngoại lệ nếu cần |
-| AT-BF-11 | Ngắt kết nối client trong lúc KDF chạy rồi gửi lại | Số công việc thực vẫn không vượt giới hạn; không giải phóng slot sớm |
-| AT-BF-12 | Mất kết nối kho giới hạn hoặc timeout lúc cấp vé | Không cấp phiên qua đường bỏ giới hạn; kết quả mơ hồ không tạo lượt miễn phí |
-| AT-BF-13 | Restart instance, failover kho trạng thái và gây áp lực eviction | Không tự tạo lại ngân sách mới; thực hiện đúng chính sách trạng thái không tin cậy |
-| AT-BF-14 | Lỗi kho credential trong nhiều lần thử | Không tăng số thất bại như thể mật khẩu sai |
-| AT-BF-15 | Gửi lại sự kiện hoàn tất cùng vé | Chỉ ghi nhận kết quả một lần |
-| AT-BF-16 | So sánh tài khoản thật và định danh không tồn tại ở các trạng thái tương ứng | Không có thông báo, mã lỗi hoặc nhánh trả sớm làm lộ thông tin ngoài hợp đồng |
-| AT-BF-17 | Tạo challenge OTP hoặc phục hồi mới sau khi hết lượt | Không nhận ngân sách vô hạn bằng việc khởi tạo lại |
-| AT-BF-18 | Nhập đúng mật khẩu quản trị rồi bỏ bước MFA | Không nhận phiên đầy đủ hoặc quyền quản trị |
-| AT-BF-19 | Gửi payload rất lớn và tải vượt khả năng KDF | Từ chối hoặc quá tải có kiểm soát; số tác vụ và hàng đợi hữu hạn |
-| AT-BF-20 | Dùng bí mật tổng hợp đánh dấu qua đường thành công, sai và lỗi | Không tìm thấy bí mật trong log, trace, analytics hoặc công cụ hỗ trợ |
+| Case ID | Action | Expected outcome |
+|---|---|---|
+| AT-BF-01 | Use account with valid secret, complete required steps, run 6 attempts under 60s | No more than 5 tickets; success does not refund budget |
+| AT-BF-02 | Check events at *t* − 60s and both immediate sides of boundary | Matches window definition rather than clock-minute boundaries |
+| AT-BF-03 | Send 50 concurrent requests to one subject across three instances | Max 1 in-flight password check; total attempts obey window |
+| AT-BF-04 | Alternate username, email, web, mobile, and legacy API versions | Same credential shares the same budget scope |
+| AT-BF-05 | Switch IP after every failed attempt on one account | Per-subject limit stays effective |
+| AT-BF-06 | Try few times per account across many accounts | Campaign signal emitted; relies not solely on single-account counters |
+| AT-BF-07 | After 5th failure, flood blocked requests continuously | No extra KDF runs and 60s throttle deadline does not extend |
+| AT-BF-08 | Once throttling ends, fail again while 15m history still hits threshold | New throttling period triggers per profile |
+| AT-BF-09 | Spoof source headers from non-trusted-proxy connections | Fails to forge arbitrary source IP to evade limits |
+| AT-BF-10 | Many legitimate users behind same NAT | Impact measured, with threshold evaluation and exceptions if needed |
+| AT-BF-11 | Disconnect client mid-KDF then retry | Actual work stays within limits; slots never freed early |
+| AT-BF-12 | Disconnect limit store or time out during ticket issuance | No sessions via bypass branch; ambiguous outcomes grant zero free attempts |
+| AT-BF-13 | Restart instances, fail over state store, induce eviction pressure | No fresh budgets recreated; untrusted-state policy enforced |
+| AT-BF-14 | Fail credential store across multiple attempts | Failure count does not rise as if passwords were wrong |
+| AT-BF-15 | Replay completion event with same ticket | Outcome recorded only once |
+| AT-BF-16 | Compare real accounts and non-existent identifiers across matching states | No message, error code, or early return leaking info outside contract |
+| AT-BF-17 | Spawn new OTP or recovery challenges after exhausting tries | Never gets infinite budgets by re-initializing |
+| AT-BF-18 | Enter right admin password then skip MFA step | Receives neither full session nor admin privileges |
+| AT-BF-19 | Send huge payloads and load exceeding KDF capacity | Controlled rejection or overload; bounded tasks and queues |
+| AT-BF-20 | Use tagged synthetic secrets through success, wrong, and error paths | Secrets absent from logs, traces, analytics, or support tools |
 
-Ca kiểm tra thời gian cần đo nhiều mẫu trong môi trường có kiểm soát. Ca kiểm tra khả dụng cần ghi cả tỷ lệ người dùng hợp lệ bị từ chối và mức tài nguyên; chỉ báo “chặn được bot” chưa đủ.
+Timing tests require multi-sample runs in controlled environments. Availability tests must record both legitimate-user denial rates and resource usage; reporting only "bots blocked" is insufficient.
 
-Khi tính hard limit, đo số phép xác minh thực sự được khởi chạy hoặc được cấp, không chỉ đếm số phản hồi 429. Một hệ thống có thể trả lỗi cho client nhưng vẫn tiêu tài nguyên ở tác vụ nền nếu quản lý hủy công việc không đúng.
+When checking hard limits, measure verification tasks actually launched or granted, not merely HTTP 429 counts. A system may return client errors while still burning background resources if cancellation handling is broken.
 
-## 13. Duy trì yêu cầu trong vòng đời phát triển
+## 13. Maintaining requirements across the development lifecycle
 
-Ở giai đoạn phân tích, nhóm xác định tài sản, đối phương, các đường thử bí mật và mức tác động. Ở giai đoạn thiết kế, nhóm quyết định chiều giới hạn, đơn vị đếm, mô hình thời gian và ranh giới nguyên tử. Khi triển khai, phiên bản cấu hình phải gắn với nơi cưỡng chế và dữ liệu quan sát.
+During analysis, teams identify assets, adversaries, secret-probing paths, and impact levels. During design, teams pick limit dimensions, counting units, timing models, and atomicity boundaries. During implementation, configuration versions tie to enforcement points and observability data.
 
-Khi nghiệm thu, nối từng yêu cầu với kịch bản bình thường, cạnh tranh và lỗi phụ thuộc. Trong vận hành, đánh giá đồng thời khả năng giảm tấn công và ảnh hưởng đến người dùng hợp lệ. Mọi thay đổi ngưỡng cần có người chịu trách nhiệm, căn cứ và khả năng quay về cấu hình trước; không lặng lẽ xóa một lớp bảo vệ để làm giảm số lỗi.
+During acceptance, map every requirement to normal, race, and dependency-failure scenarios. In operations, evaluate attack mitigation alongside legitimate-user impact. Every threshold adjustment needs an accountable owner, rationale, and rollback capability; never quietly delete a protection layer just to cut error counts.
 
-Những thay đổi cần xem lại đặc tả gồm thêm API đăng nhập, chuyển nhà cung cấp định danh, thay chi phí KDF, mở thêm region, đổi cấu hình proxy, thêm tenant dùng chung chủ thể hoặc thay luồng MFA và phục hồi.
+Changes warranting specification review include adding sign-in APIs, switching identity providers, changing KDF costs, adding regions, altering proxy configs, adding tenants sharing subjects, or changing MFA and recovery flows.
 
-Đối với triển khai nhiều region, phải nói rõ ngân sách là toàn cục hay theo region. Nếu cho mỗi region một hạn mức độc lập, tổng số lượt đối phương nhận được có thể tăng theo số region; đó là quyết định rủi ro cần được ghi nhận, không phải chi tiết triển khai vô hại.
+For multi-region deployments, state whether budgets are global or regional. Granting each region an independent quota can multiply an adversary's total attempts by region count; that is a risk decision to record explicitly, not a harmless implementation detail.
 
-Brute-force defense đạt giá trị khi mọi cơ hội kiểm tra bí mật đều nằm trong một chính sách có thể cưỡng chế, đo và giải thích. Số ngưỡng chỉ là một phần; phạm vi chủ thể, tính nguyên tử, hành vi lỗi, khả năng phục hồi và bằng chứng kiểm thử mới quyết định giới hạn đó có giữ đúng trong hệ thống thực tế hay không.
+Brute-force defense succeeds when every opportunity to test secrets falls inside a policy that is enforceable, measurable, and explainable. Threshold numbers are only one part; subject scope, atomicity, failure behavior, resilience, and test evidence determine whether limits actually hold in production systems.

@@ -1,263 +1,263 @@
-# Identity store health: theo dõi sức khỏe kho danh tính trong IAM
+# Identity store health: monitoring identity store health in IAM
 
-## 1. Sức khỏe kho danh tính không chỉ là “còn kết nối được”
+## 1. Identity store health is more than “still reachable”
 
-Identity store là nơi lưu những dữ liệu danh tính mà hệ thống IAM sử dụng, chẳng hạn định danh tài khoản, trạng thái hoạt động, thuộc tính người dùng, membership hoặc các liên kết với nguồn danh tính khác.
+An identity store holds identity data used by the IAM system, such as account identifiers, active status, user attributes, group memberships, or links to other identity sources.
 
-Tùy kiến trúc, kho này có thể là directory, cơ sở dữ liệu ứng dụng, kho danh tính của nhà cung cấp xác thực hoặc một tập hợp nhiều hệ thống. Không mặc định rằng mọi identity store đều lưu mật khẩu, phiên và toàn bộ quyền truy cập ở cùng một nơi.
+Depending on architecture, this store may be a directory, an application database, an authentication provider's identity store, or a collection of multiple systems. Do not assume every identity store holds passwords, sessions, and all access permissions in one place.
 
-Identity store health mô tả khả năng kho danh tính cung cấp dữ liệu đúng, đủ mới, trong thời gian chấp nhận được cho những luồng cần nó. Một kết nối mạng thành công chỉ xác nhận được một phần rất nhỏ của yêu cầu đó.
+Identity store health describes the store's ability to deliver accurate, sufficiently fresh data within acceptable time to the flows that depend on it. A successful network connection verifies only a tiny fraction of that requirement.
 
-Ví dụ, ứng dụng hợp đồng của An Bình vẫn đọc được directory, nhưng một replica chưa nhận thay đổi khóa tài khoản. Người đã nghỉ việc có thể vẫn xuất hiện là đang hoạt động ở một điểm đọc. Kho vẫn trả lời nhanh, nhưng dữ liệu phục vụ quyết định bảo mật chưa đáp ứng yêu cầu.
+For example, An Binh's contract application can still read the directory, yet a replica has not received an account-lockout update. An offboarded employee may still appear active at one read endpoint. The store still responds quickly, yet the data serving security decisions does not meet requirements.
 
-Ở chiều ngược lại, dữ liệu có thể chính xác nhưng truy vấn quá chậm khiến đăng nhập, đánh giá quyền hoặc cấp phát tài khoản bị timeout. Vì vậy, cần quan sát đồng thời khả năng phục vụ, hiệu năng, tính đúng và độ mới.
+Conversely, data may be accurate while queries run so slowly that logins, authorization evaluations, or account provisioning time out. Therefore, observe availability, performance, correctness, and freshness simultaneously.
 
-## 2. Đặt kho danh tính vào đúng luồng phụ thuộc
+## 2. Placing the identity store in its dependency flow
 
-Một kiến trúc minh họa:
+An illustrative architecture:
 
 ~~~mermaid
 flowchart LR
-    A[Nguồn vòng đời danh tính] --> B[Luồng đồng bộ và cấp phát]
-    B --> C[Kho danh tính chính]
-    C --> D[Replica hoặc điểm đọc]
-    D --> E[Dịch vụ xác thực và đánh giá quyền]
-    E --> F[Ứng dụng và tài nguyên]
-    D --> G[Cache thuộc tính hoặc membership]
+    A[Identity lifecycle source] --> B[Sync and provisioning flow]
+    B --> C[Primary identity store]
+    C --> D[Replica or read endpoint]
+    D --> E[Auth and policy evaluation service]
+    E --> F[Applications and resources]
+    D --> G[Attribute or membership cache]
     G --> E
 ~~~
 
-Sơ đồ này không yêu cầu mọi hệ thống phải có đủ các thành phần. Nó giúp đặt câu hỏi: dữ liệu nào đi qua đâu trước khi ảnh hưởng tới truy cập?
+This diagram does not require every system to have all components. It helps frame the question: what data passes through where before affecting access?
 
-Trước khi dựng dashboard, cần xác định:
+Before building a dashboard, determine:
 
-| Câu hỏi | Vì sao cần biết |
+| Question | Why you need to know |
 | --- | --- |
-| Nguồn nào có thẩm quyền cho từng thuộc tính? | Tránh coi bản sao là nguồn quyết định cuối cùng |
-| Luồng nào đọc trực tiếp và luồng nào dùng cache? | Hiểu vì sao ứng dụng vẫn hoạt động khi kho gặp lỗi |
-| Điểm nào nhận thay đổi khóa tài khoản hoặc membership? | Định vị độ trễ của thay đổi bảo mật |
-| Những replica nào phục vụ vùng hoặc ứng dụng nào? | Tránh tổng hợp che khuất một vùng bị lỗi |
-| Thành phần nào ghi và thành phần nào chỉ đọc? | Chọn probe và quyền vận hành phù hợp |
-| Khi phụ thuộc lỗi, từng luồng xử lý ra sao? | Hiểu tác động tới khả năng truy cập và kiểm soát quyền |
+| Which source is authoritative for each attribute? | Avoid treating a replica as the final source of truth |
+| Which flows read directly and which use caches? | Understand why apps keep working when the store fails |
+| Which point receives account-lock or membership changes? | Locate propagation lag for security changes |
+| Which replicas serve which regions or applications? | Prevent aggregation from hiding one failing region |
+| Which components write and which are read-only? | Choose appropriate probes and operational permissions |
+| When a dependency fails, how does each flow behave? | Understand impact on accessibility and access control |
 
-Đăng nhập thành công không chứng minh mọi thao tác kho danh tính đều khỏe. Phiên cũ, cache hoặc một nhà cung cấp danh tính khác có thể giúp người dùng tiếp tục sử dụng một phần hệ thống.
+Successful logins do not prove every identity store operation is healthy. Existing sessions, caches, or another identity provider may keep parts of the system working for users.
 
-Tương tự, lỗi đăng nhập không tự chứng minh kho danh tính hỏng. Nguyên nhân còn có thể nằm ở cấu hình client, yếu tố xác thực, mạng, chính sách hoặc bước tạo phiên.
+Similarly, login failures do not automatically prove the identity store is broken. Causes can also lie in client config, authentication factors, network, policy, or session creation.
 
-## 3. Các mặt cần quan sát
+## 3. Dimensions to observe
 
-Có thể chia việc quan sát thành những mặt bổ sung cho nhau:
+Observability can be divided into complementary dimensions:
 
-| Mặt sức khỏe | Điều cần xác nhận | Ví dụ tín hiệu |
+| Health dimension | What to verify | Example signals |
 | --- | --- | --- |
-| Khả năng phục vụ | Thao tác cần thiết có hoàn tất được không? | Tỷ lệ lỗi, timeout, mất kết nối |
-| Độ trễ | Kết quả đến có kịp cho luồng gọi không? | Phân bố latency theo thao tác |
-| Tài nguyên và hàng đợi | Thành phần có gần giới hạn vận hành không? | Kết nối, hàng đợi, bộ nhớ, dung lượng |
-| Tính đúng của dữ liệu | Kết quả có phù hợp với trạng thái mong đợi không? | Kiểm tra bản ghi, schema, membership |
-| Độ mới và hội tụ | Thay đổi được truyền tới nơi cần dùng nhanh đến đâu? | Lag đồng bộ, tuổi backlog, probe phiên bản |
-| Khả năng vận hành và phục hồi | Có thể duy trì và khôi phục hệ thống không? | Chứng chỉ, backup, kết quả diễn tập phục hồi |
+| Availability | Can required operations complete? | Error rate, timeouts, lost connections |
+| Latency | Do results arrive in time for caller flows? | Latency distribution by operation |
+| Resources and queues | Is the component nearing operational limits? | Connections, queues, memory, storage capacity |
+| Data correctness | Do results match expected state? | Record checks, schema, membership verification |
+| Freshness and convergence | How fast do changes reach where they are used? | Sync lag, backlog age, version probes |
+| Operability and recovery | Can the system be maintained and restored? | Certificates, backups, recovery drill results |
 
-Không nên biến tất cả thành một đèn xanh mà không giải thích điều kiện. Một kho có thể đọc tốt nhưng ghi lỗi; một replica có thể phục vụ truy vấn nhưng quá cũ; một dịch vụ có thể khỏe ở một vùng và mất khả năng phục vụ ở vùng khác.
+Do not collapse everything into a single green light without stating conditions. A store may read well while failing writes; a replica may serve queries while being too stale; a service may be healthy in one region and unavailable in another.
 
-Nếu cần trạng thái tổng hợp, trạng thái đó phải đi kèm nguyên nhân và phạm vi. “Degraded do replica vùng A chậm nhận thay đổi” hữu ích hơn “health = 70”.
+If a composite status is needed, pair it with cause and scope. “Degraded because region A replica is lagging on updates” is far more useful than “health = 70”.
 
-## 4. Phân biệt liveness, readiness và kiểm tra chức năng
+## 4. Distinguishing liveness, readiness, and functional checks
 
-Ba loại kiểm tra thường trả lời các câu hỏi khác nhau:
+Three check types answer different questions:
 
-| Kiểm tra | Câu hỏi | Giới hạn |
+| Check | Question | Limitation |
 | --- | --- | --- |
-| Liveness | Tiến trình còn hoạt động theo tiêu chí nội bộ không? | Không chứng minh đã truy cập được dữ liệu cần thiết |
-| Readiness | Instance có nên nhận loại lưu lượng dự kiến không? | Phụ thuộc vào những điều kiện thực sự được kiểm tra |
-| Functional probe | Một thao tác đại diện có trả đúng kết quả không? | Chỉ bao phủ đường và dữ liệu đã chọn |
+| Liveness | Is the process alive per internal criteria? | Does not prove required data is accessible |
+| Readiness | Should this instance receive expected traffic types? | Depends on what conditions are actually checked |
+| Functional probe | Does a representative operation return expected results? | Covers only the chosen path and data |
 
-Một endpoint health trả HTTP thành công không tự chứng minh nó đã kiểm tra identity store. Cần biết endpoint đó kiểm tra những gì, sử dụng đường kết nối nào và có đi qua cache hay không.
+A health endpoint returning HTTP success does not prove it checked the identity store. Know what that endpoint checks, which connection path it uses, and whether it hits a cache.
 
-Functional probe có thể đọc một bản ghi tổng hợp đã biết bằng đúng đường mà một dịch vụ cần sử dụng. Kết quả mong đợi không chỉ là “không ném lỗi”, mà còn gồm đúng định danh, đúng trạng thái hoặc đúng phiên bản kiểm tra.
+A functional probe can read a known synthetic record along the exact path a service uses. Expected results are not just “throws no error,” but also matching identifier, matching status, or matching check version.
 
-Tuy nhiên, đọc một bản ghi nhỏ không chứng minh truy vấn membership phức tạp cũng khỏe. Có thể cần một số probe đại diện cho các loại thao tác quan trọng, với tải và phạm vi được kiểm soát.
+However, reading one small record does not prove complex membership queries are healthy. Multiple probes representing key operation types may be needed, with controlled load and scope.
 
-Probe nên dùng danh tính riêng với quyền tối thiểu. Tránh dùng tài khoản quản trị toàn hệ thống chỉ để biết một phép đọc cơ bản có thành công hay không.
+Probes should use dedicated identities with least privilege. Avoid using global admin accounts just to check whether a basic read succeeds.
 
-Nếu cần kiểm tra ghi, chỉ dùng đối tượng tổng hợp trong vùng được dành riêng và quy trình đã xác định. Không sửa thuộc tính của người dùng thật, tự tạo quyền nhạy cảm hoặc thay đổi membership production để kiểm tra sức khỏe.
+If write checks are required, use only synthetic objects in a dedicated scope and defined procedure. Never modify real user attributes, grant sensitive permissions, or alter production memberships to check health.
 
-Probe cũng phải có timeout, giới hạn tần suất và kiểm soát số lượng. Khi kho đã quá tải, hàng nghìn probe bổ sung có thể làm tình hình tệ hơn.
+Probes must also have timeouts, rate limits, and count limits. When a store is already overloaded, thousands of extra probes can worsen the situation.
 
-## 5. Đo thao tác thay vì chỉ đo kết nối
+## 5. Measuring operations instead of connectivity alone
 
-Một identity store có thể hỗ trợ nhiều thao tác với chi phí và ý nghĩa khác nhau:
+An identity store can support multiple operations with distinct costs and meanings:
 
-- Đọc theo định danh chính xác.
-- Tìm kiếm theo bộ lọc.
-- Đọc membership hoặc quan hệ nhóm.
-- Kiểm tra thông tin xác thực nếu kiến trúc sử dụng chức năng đó tại kho.
-- Tạo, cập nhật, vô hiệu hóa hoặc xóa bản ghi.
-- Nhận và áp dụng thay đổi đồng bộ.
+- Exact-identifier reads.
+- Filtered searches.
+- Reading memberships or group relationships.
+- Verifying credentials if architecture uses that capability at the store.
+- Creating, updating, disabling, or deleting records.
+- Receiving and applying sync changes.
 
-Nên tách latency và kết quả theo những nhóm thao tác có ý nghĩa. Một truy vấn tìm kiếm lớn không nên làm khó đọc biểu đồ của phép tra cứu đơn giản.
+Separate latency and outcomes by meaningful operation groups. Large search queries should not obscure charts of simple point lookups.
 
-Cần phân biệt ba lớp kết quả:
+Distinguish three outcome layers:
 
-| Lớp | Ví dụ |
+| Layer | Example |
 | --- | --- |
-| Kết nối và giao thức | Không kết nối được, timeout, lỗi từ máy chủ |
-| Kết quả thao tác | Tìm thấy, không tìm thấy, từ chối thao tác theo quyền của client |
-| Ý nghĩa nghiệp vụ | Bản ghi được trả có đúng tài khoản và trạng thái cần dùng không? |
+| Connectivity and protocol | Connection failed, timeout, server error |
+| Operation result | Found, not found, operation denied by client permissions |
+| Business meaning | Does the returned record have the right account and status needed? |
 
-“Không tìm thấy” có thể là kết quả hoàn toàn hợp lệ khi tra cứu một định danh không tồn tại. Chỉ coi đó là lỗi tính đúng khi có căn cứ bản ghi đáng lẽ phải tồn tại trong phạm vi và tại thời điểm được kiểm tra.
+“Not found” can be a completely valid outcome when looking up a non-existent identifier. Treat it as a correctness error only when there is evidence the record should exist within the checked scope and time.
 
-Một thao tác bị từ chối do client không có quyền cũng không đồng nghĩa kho bị mất khả năng phục vụ. Cần theo dõi riêng để nhận ra cấu hình credential hoặc quyền của dịch vụ gặp vấn đề.
+An operation denied because the client lacks permission also does not mean the store lost availability. Track it separately to detect credential or service-permission configuration issues.
 
-Retry có thể che giấu lỗi ban đầu nhưng làm tăng độ trễ và tải. Nên quan sát cả kết quả của lần gọi phía ứng dụng và các lần thử tới kho, với tên rõ ràng để không đếm lẫn hai đơn vị.
+Retries can mask initial errors while increasing latency and load. Observe both application-level call outcomes and underlying store attempts, named clearly so the two units are not mixed.
 
-## 6. Đọc latency, lỗi và saturation cùng nhau
+## 6. Reading latency, errors, and saturation together
 
-Latency trung bình dễ che các lượt rất chậm. Các phân vị như p95 hoặc p99 giúp thấy phần đuôi của phân bố, nhưng phải ghi rõ phạm vi thao tác và cách đo.
+Average latency easily hides very slow queries. Percentiles like p95 or p99 reveal the tail of the distribution, provided operation scope and measurement method are stated clearly.
 
-Cần phân biệt:
+Distinguish:
 
-- Thời gian client chờ lấy kết nối.
-- Thời gian gửi và nhận qua mạng.
-- Thời gian xử lý tại kho nếu có phép đo tương ứng.
-- Thời gian toàn bộ thao tác ở phía ứng dụng, gồm retry nếu có.
+- Client wait time to acquire a connection.
+- Network send and receive time.
+- Store-side processing time if a matching metric exists.
+- Total application-side operation time, including retries if any.
 
-Một truy vấn tại server có thể nhanh nhưng ứng dụng vẫn chậm vì chờ connection pool. Nếu chỉ nhìn server, nhóm vận hành có thể kiểm tra nhầm nơi.
+A server-side query may be fast while the application remains slow waiting on a connection pool. Looking only at the server can send operations chasing the wrong place.
 
-Cũng không nên chỉ báo cáo latency của những lượt thành công rồi bỏ qua timeout. Một biểu đồ p99 đẹp có thể cùng tồn tại với tỷ lệ thất bại lớn. Cần xem latency và kết quả theo cùng một bối cảnh.
+Do not report latency only for successful calls while ignoring timeouts. A clean p99 chart can coexist with a high failure rate. View latency and outcomes in the same context.
 
-Các tín hiệu tài nguyên thường giúp giải thích biến động:
+Resource signals often explain fluctuations:
 
-| Tín hiệu | Hướng kiểm tra |
+| Signal | Investigation direction |
 | --- | --- |
-| Số kết nối sử dụng gần giới hạn | Rò rỉ kết nối, pool quá nhỏ hoặc số client tăng |
-| Thời gian chờ pool tăng | Chậm ở phụ thuộc hoặc cạnh tranh tài nguyên |
-| Hàng đợi tăng liên tục | Tốc độ đến vượt khả năng xử lý |
-| CPU cao cùng truy vấn tìm kiếm chậm | Bộ lọc, chỉ mục hoặc tải truy vấn thay đổi |
-| Dung lượng lưu trữ gần đầy | Nguy cơ lỗi ghi, log hoặc hoạt động nền |
-| Lỗi sau một đợt triển khai | Cấu hình kết nối, schema, chứng chỉ hoặc hành vi truy vấn thay đổi |
+| Active connections near limit | Connection leaks, undersized pool, or rising client count |
+| Pool wait time rising | Slow dependency or resource contention |
+| Queues growing continuously | Arrival rate exceeds processing capacity |
+| High CPU with slow search queries | Filters, indexes, or query load changed |
+| Storage capacity nearly full | Risk of write errors, logging failures, or background job issues |
+| Errors after a deployment | Connection config, schema, certificates, or query behavior changed |
 
-Các quan sát này là điểm bắt đầu điều tra, không phải kết luận tự động. Cần đối chiếu thời gian, phạm vi và thay đổi triển khai.
+These observations are starting points for investigation, not automatic conclusions. Correlate timing, scope, and deployment changes.
 
-Không lấy trung bình các giá trị p99 của nhiều instance để gọi đó là p99 toàn hệ thống. Muốn có phân vị chung, cần phương pháp tổng hợp phù hợp với dạng dữ liệu latency đã thu thập.
+Do not average p99 values across multiple instances and call it the system-wide p99. For an overall percentile, use an aggregation method suited to the collected latency data format.
 
-## 7. Độ mới dữ liệu và độ trễ truyền thay đổi
+## 7. Data freshness and change propagation lag
 
-Trong IAM, dữ liệu cũ có thể làm chậm cả việc cấp quyền hợp lệ lẫn việc chặn quyền không còn hợp lệ.
+In IAM, stale data can delay both granting legitimate access and blocking revoked access.
 
-Một lần vô hiệu hóa tài khoản có thể đi qua các mốc:
+An account disablement can pass through milestones:
 
-| Mốc | Thời gian minh họa |
+| Milestone | Illustrative timestamp |
 | --- | --- |
-| Nguồn vòng đời xác nhận tài khoản phải bị vô hiệu hóa | 09:00:00 |
-| Kho chính ghi nhận trạng thái mới | 09:00:20 |
-| Replica phục vụ ứng dụng phản ánh trạng thái mới | 09:01:10 |
-| Điểm kiểm soát của ứng dụng quan sát và áp dụng thay đổi | 09:02:00 |
+| Lifecycle source confirms account must be disabled | 09:00:00 |
+| Primary store records new state | 09:00:20 |
+| Replica serving application reflects new state | 09:01:10 |
+| Application enforcement point observes and applies change | 09:02:00 |
 
-Từ các mốc này:
+From these milestones:
 
 ~~~text
-Độ trễ nguồn đến kho chính = 20 giây
+Source-to-primary store lag = 20 seconds
 
-Độ trễ kho chính đến replica = 50 giây
+Primary-to-replica lag = 50 seconds
 
-Độ trễ từ nguồn đến mốc áp dụng đã quan sát = 120 giây
+Source-to-observed enforcement lag = 120 seconds
 ~~~
 
-Ba đại lượng không thay thế cho nhau. Lag replication thấp không chứng minh toàn bộ quy trình vô hiệu hóa tài khoản đã hoàn tất.
+These three quantities do not substitute for one another. Low replication lag does not prove the entire account-disablement process is complete.
 
-Mốc cuối cũng phải được định nghĩa cẩn thận. Ứng dụng không cho tạo phiên mới có thể khác với việc các phiên hoặc token đã phát hành trước đó không còn được chấp nhận. Tác động thực tế phụ thuộc vào cơ chế phiên, cache và đánh giá quyền.
+The final milestone must also be defined carefully. An application refusing new sessions can differ from previously issued sessions or tokens ceasing to be accepted. Actual impact depends on session, cache, and policy-evaluation mechanics.
 
-Dấu thời gian giữa các máy có thể lệch. Khi dùng chúng để tính lag, cần biết chất lượng đồng bộ thời gian và cách xử lý sai lệch. Trong một số hệ thống, phiên bản thay đổi hoặc vị trí xử lý sự kiện giúp đối chiếu thứ tự tốt hơn, nhưng phải dùng đúng cơ chế mà hệ thống cung cấp.
+Timestamps across machines can drift. When using them to compute lag, understand time-sync quality and how skew is handled. In some systems, change versions or event processing offsets track ordering better, provided the system's supported mechanism is used.
 
-Không lấy thời điểm một file được sửa làm đại diện cho lúc dữ liệu bảo mật có hiệu lực nếu hai mốc đó không cùng ý nghĩa.
+Do not use a file's modified timestamp as a proxy for when security data became effective if those two milestones do not share the same meaning.
 
-## 8. Replication khỏe chưa chắc dữ liệu đã đúng ở mọi điểm đọc
+## 8. Healthy replication does not guarantee data accuracy at every read point
 
-Một replica có thể nhận heartbeat nhưng chưa áp dụng được một nhóm thay đổi. Một luồng đồng bộ có thể tiếp tục chạy trong khi một bản ghi lỗi bị bỏ lại.
+A replica can receive heartbeats yet fail to apply a batch of changes. A sync stream can keep running while an errored record is left behind.
 
-Các câu hỏi cần đặt ra gồm:
+Questions to ask include:
 
-- Replica đã nhận tới đâu và đã áp dụng tới đâu?
-- Có thay đổi nào đang thất bại hoặc bị bỏ qua?
-- Tuổi của thay đổi cũ nhất chưa xử lý là bao nhiêu?
-- Thay đổi xóa hoặc vô hiệu hóa có được truyền đầy đủ không?
-- Định tuyến có đưa ứng dụng tới một điểm đọc quá cũ không?
-- Sau gián đoạn, việc đồng bộ bù có hoàn tất theo quy tắc không?
+- How far has the replica received and how far has it applied?
+- Are any changes failing or being skipped?
+- What is the age of the oldest unprocessed change?
+- Are delete or disable changes propagated completely?
+- Does routing send applications to an overly stale read endpoint?
+- After a disruption, did catch-up sync finish according to rules?
 
-“Sự kiện gần nhất được xử lý cách đây vài giây” không đủ chứng minh không có backlog cũ. Một pipeline có thể xử lý các sự kiện mới trong khi một số sự kiện quan trọng bị kẹt ở nơi khác.
+“Most recent event processed a few seconds ago” does not prove there is no old backlog. A pipeline can process new events while critical earlier events stay stuck elsewhere.
 
-Tương tự, hàng đợi rỗng không chứng minh dữ liệu đúng nếu sự kiện chưa từng được phát ra, bị mất trước hàng đợi hoặc đã bị loại bỏ mà không xử lý.
+Similarly, an empty queue does not prove data is accurate if events were never emitted, were lost before the queue, or were dropped unprocessed.
 
-Để kiểm tra hội tụ, có thể dùng dữ liệu tổng hợp với phiên bản mong đợi và quan sát ở từng điểm đọc. Phải biết probe đang đọc replica nào và có bị cache che khuất hay không.
+To verify convergence, synthetic data with expected versions can be observed at each read endpoint. Know which replica the probe reads and whether caches sit in front of it.
 
-Với những thay đổi nhạy cảm như giảm quyền hoặc khóa tài khoản, cần đặt mục tiêu độ mới theo tác động của sự chậm trễ. Không mặc định một mục tiêu duy nhất phù hợp cho mọi thuộc tính.
+For sensitive changes like privilege reductions or account locks, set freshness targets according to the impact of delay. Do not assume one target fits every attribute.
 
-## 9. Cache và failover có thể che khuất sự cố
+## 9. Caches and failover can mask outages
 
-Cache thường giúp giảm tải và duy trì hiệu năng, nhưng làm việc diễn giải sức khỏe phức tạp hơn.
+Caching typically reduces load and preserves performance, yet complicates health interpretation.
 
-Nếu cache còn dữ liệu, phần lớn request có thể thành công trong lúc kho không truy cập được. Sự cố chỉ bộc lộ khi cache hết hạn, gặp danh tính mới hoặc cần đọc dữ liệu chưa từng lưu.
+While cache still holds entries, most requests can succeed even when the store is unreachable. The outage surfaces only when cache expires, encounters new identities, or needs uncached data.
 
-Cần quan sát thêm tỷ lệ hit, miss, tuổi dữ liệu và hành vi khi refresh thất bại. Một cache hit không tự chứng minh dữ liệu đủ mới cho quyết định bảo mật hiện tại.
+Also observe hit rate, miss rate, data age, and behavior when refreshes fail. A cache hit does not by itself prove the data is fresh enough for the current security decision.
 
-Negative cache cũng cần được tính tới: một kết quả “không tồn tại” đã lưu có thể khiến tài khoản mới được tạo chưa được nhận diện trong một khoảng thời gian.
+Negative caching must also be accounted for: a cached “does not exist” result can keep a newly created account unrecognized for a period.
 
-Failover phải xét khả năng phục vụ và độ mới của điểm thay thế. Chuyển sang replica trả lời nhanh nhưng thiếu các thay đổi thu hồi quyền có thể tạo ra trạng thái bảo mật không mong muốn.
+Failover must weigh availability against freshness of the fallback target. Switching to a fast-responding replica missing permission revocations can create an undesirable security state.
 
-Không mặc định rằng khi identity store lỗi thì ứng dụng được phép bỏ qua kiểm tra tài khoản hoặc mở rộng quyền. Hành vi khi phụ thuộc lỗi cần được thiết kế trước cho từng luồng, với phạm vi, giới hạn thời gian và khả năng kiểm toán rõ ràng.
+Do not assume that when the identity store fails, applications may skip account checks or widen permissions. Behavior during dependency failure must be designed upfront per flow, with clear scope, time bounds, and auditability.
 
-Ngay cả lựa chọn từ chối truy cập khi không đủ dữ liệu cũng cần được hiểu về tác động vận hành. Mục tiêu là thực thi chính sách đã xác định trong điều kiện lỗi, thay vì tùy hứng thay đổi chính sách khi có sự cố.
+Even choosing to deny access when data is insufficient must be understood operationally. The goal is enforcing defined policy under failure conditions, rather than improvising policy changes during an outage.
 
-## 10. Luồng ghi và đồng bộ thuộc vòng đời danh tính
+## 10. Write and sync flows in the identity lifecycle
 
-Chỉ kiểm tra đọc sẽ bỏ sót những vấn đề ở luồng ghi.
+Monitoring only reads misses problems in write flows.
 
-Ví dụ, người dùng hiện có vẫn đăng nhập được, nhưng quy trình tạo tài khoản mới bị kẹt. Hoặc thay đổi membership đã được phê duyệt nhưng chưa tới kho đích. Hệ thống nhìn có vẻ ổn nếu dashboard chỉ theo dõi đăng nhập thành công.
+For example, existing users can still sign in, yet new account creation is stuck. Or approved membership changes have not reached the target store. The system looks fine if dashboards only watch successful logins.
 
-Các tín hiệu hữu ích cho luồng cấp phát và cập nhật gồm:
+Useful signals for provisioning and update flows include:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| Số thay đổi đang chờ xử lý | Khối lượng chưa hoàn tất |
-| Tuổi thay đổi cũ nhất | Có yêu cầu bị tồn đọng lâu hay không |
-| Thời gian từ nguồn đến đích | Độ trễ đầu cuối của một loại cập nhật |
-| Lỗi theo nhóm nguyên nhân | Schema, mapping, quyền ghi hoặc phụ thuộc |
-| Số lần retry | Mức độ bất ổn và tải bổ sung |
-| Số bản ghi cần đối soát | Khoảng cách giữa trạng thái mong đợi và thực tế |
+| Pending changes count | Volume of unfinished work |
+| Oldest pending change age | Whether requests are piling up for long |
+| Source-to-target duration | End-to-end latency for an update type |
+| Errors by reason category | Schema, mapping, write permissions, or dependencies |
+| Retry counts | Instability level and extra load |
+| Records needing reconciliation | Gap between desired and actual state |
 
-Cần tách loại thay đổi: tạo mới, sửa thuộc tính, thêm quyền, giảm quyền, vô hiệu hóa và xóa. Cùng một độ trễ có thể có mức tác động khác nhau với từng loại.
+Separate change types: creations, attribute edits, privilege additions, privilege reductions, disablements, and deletions. The same lag can carry different impact across types.
 
-Sau khi retry hoặc chạy bù, cần biết thao tác có tạo bản ghi trùng hay áp dụng lại thay đổi không còn phù hợp không. Định danh ổn định, quy tắc xử lý lặp và đối soát giúp giảm những rủi ro này.
+After retries or catch-up runs, know whether operations created duplicate records or reapplied obsolete changes. Stable identifiers, idempotency rules, and reconciliation reduce these risks.
 
-Không tự coi trạng thái “đã gửi yêu cầu tới đích” là “đã hoàn tất cập nhật”. Đặt tên mốc đo theo bằng chứng thực sự có được.
+Do not equate “request sent to target” with “update completed.” Name measurement milestones strictly by the evidence actually obtained.
 
-## 11. Tính đúng của dữ liệu và schema
+## 11. Data correctness and schema
 
-Kho vẫn có thể trả lời thành công nhưng cung cấp dữ liệu không phù hợp cho IAM.
+A store can still return success while supplying unsuitable data for IAM.
 
-Một số dạng vấn đề gồm:
+Types of issues include:
 
-- Định danh bị ánh xạ nhầm hoặc trùng trong phạm vi cần duy nhất.
-- Thuộc tính bắt buộc bị thiếu.
-- Membership không phản ánh thay đổi đã được xác nhận.
-- Giá trị trạng thái không được dịch đúng giữa nguồn và đích.
-- Thay đổi schema làm bộ lọc của ứng dụng không còn hoạt động như dự kiến.
-- Kết quả bị giới hạn hoặc phân trang nhưng client hiểu nhầm là đã đủ.
-- Một bước đồng bộ ghi đè thuộc tính do nguồn khác có thẩm quyền quản lý.
+- Identifiers mis-mapped or duplicated within a scope requiring uniqueness.
+- Missing required attributes.
+- Memberships not reflecting confirmed changes.
+- Status values translated incorrectly between source and target.
+- Schema changes breaking application search filters.
+- Truncated or paginated results mistaken by the client as complete.
+- A sync step overwriting attributes managed by another authoritative source.
 
-Không cần đọc toàn bộ dữ liệu cá nhân để phát hiện mọi vấn đề. Có thể kết hợp kiểm tra schema, số lượng tổng hợp, dữ liệu tổng hợp và đối soát có mục tiêu theo quyền được cấp.
+You do not need to read all personal data to detect every issue. Combine schema checks, aggregate counts, synthetic data, and targeted reconciliation within authorized permissions.
 
-Khi kiểm tra membership hoặc thuộc tính, cần hiểu ngữ nghĩa của kho: nhóm lồng nhau, phạm vi tìm kiếm hoặc các quy tắc suy ra có thể ảnh hưởng tới kết quả. Không tự coi một phép đọc đơn giản là toàn bộ quyền có hiệu lực.
+When verifying memberships or attributes, understand store semantics: nested groups, search scopes, or derived rules can affect outcomes. Do not treat a simple read as all effective permissions.
 
-Những phép kiểm tra tính đúng nên có trạng thái mong đợi rõ ràng. Nếu không biết bản ghi đúng phải trông như thế nào, khác biệt giữa hai hệ thống chỉ là dấu hiệu cần giải thích, chưa phải bằng chứng hệ thống nào sai.
+Correctness checks need clear expected state. Without knowing what a valid record should look like, a discrepancy between two systems is merely a clue to explain, not proof of which system is wrong.
 
-## 12. Bảo vệ dữ liệu quan sát và đường truy cập
+## 12. Protecting observability data and access paths
 
-Quan sát identity store thường chạm tới thông tin nhạy cảm về con người và quyền. Cần thu thập đủ để vận hành mà không biến hệ thống quan sát thành bản sao không kiểm soát của kho danh tính.
+Observing identity stores often touches sensitive information about people and permissions. Collect enough to operate without turning observability into an uncontrolled copy of the identity store.
 
-Metrics nên dùng các chiều có số lượng giới hạn, chẳng hạn nhóm thao tác, môi trường, vai trò điểm đọc và nhóm kết quả.
+Metrics should use bounded dimensions, such as operation group, environment, read-endpoint role, and outcome group.
 
-Ví dụ tên minh họa:
+Illustrative naming example:
 
 ~~~text
 iam_identity_store_operations_total{
@@ -272,103 +272,103 @@ iam_identity_store_pending_changes
 iam_identity_store_oldest_pending_change_age_seconds
 ~~~
 
-Tên metrics cần đi kèm định nghĩa: đang đếm thao tác phía client hay phía server, tuổi backlog được tính ở đâu và những trường hợp nào bị loại khỏi phép đo.
+Metric names must include definitions: whether counting client-side or server-side operations, where backlog age is measured, and what cases are excluded.
 
-Không đưa email, định danh cá nhân, bộ lọc truy vấn nguyên văn, token hoặc thông tin xác thực vào nhãn metrics. Log chẩn đoán cũng không nên ghi toàn bộ bản ghi danh tính hoặc request kết nối.
+Do not put emails, personal identifiers, verbatim query filters, tokens, or credentials into metric labels. Diagnostic logs should also avoid recording full identity records or bind requests.
 
-Nếu cần dữ liệu chi tiết để điều tra, dùng tham chiếu phù hợp trong audit log có kiểm soát truy cập. Khả năng liên kết các bản ghi không đồng nghĩa mọi người xem dashboard được quyền xem danh tính tương ứng.
+If detailed data is needed for investigation, use appropriate references in access-controlled audit logs. Being able to link records does not mean everyone viewing a dashboard has permission to view the corresponding identities.
 
-Các phụ thuộc kỹ thuật cũng cần được quan sát: chứng chỉ sắp hết hạn, thay đổi trust, DNS, đồng hồ hệ thống, credential của connector và quyền truy cập mạng. Một lỗi xác thực kết nối do credential của dịch vụ hết hiệu lực có thể làm kho trông như ngừng hoạt động dù bản thân kho vẫn phục vụ client khác.
+Technical dependencies also need monitoring: expiring certificates, trust changes, DNS, system clocks, connector credentials, and network access permissions. A connection authentication failure caused by an expired service credential can make the store appear down even while serving other clients.
 
-## 13. Backup và khả năng phục hồi là một phần sức khỏe vận hành
+## 13. Backups and recoverability are part of operational health
 
-“Backup chạy thành công” chỉ nói rằng một tác vụ đã báo thành công theo tiêu chí của nó. Nó chưa chứng minh dữ liệu có thể được khôi phục đầy đủ và phục vụ các luồng IAM cần thiết.
+“Backup succeeded” only says a job reported success by its own criteria. It does not prove data can be fully restored to serve critical IAM flows.
 
-Cần biết bản backup gần nhất, phạm vi được bảo vệ, khả năng giải mã hoặc truy cập dữ liệu phục hồi và kết quả của các lần diễn tập khôi phục.
+Know the latest backup timestamp, protected scope, ability to decrypt or access recovery data, and results of recovery drills.
 
-Hai mục tiêu thường cần làm rõ là thời gian phục hồi chấp nhận được và mức mất dữ liệu chấp nhận được. Giá trị phù hợp phụ thuộc vào vai trò của kho và tác động khi dữ liệu danh tính bị thiếu hoặc cũ.
+Two targets usually need clarity: acceptable recovery time and acceptable data loss. Appropriate values depend on the store's role and the impact of missing or stale identity data.
 
-Phục hồi một snapshot cũ có thể đưa trở lại tài khoản đã bị vô hiệu hóa hoặc membership đã được thu hồi sau thời điểm snapshot. Vì vậy, khôi phục kỹ thuật chưa đủ để đưa kho trở lại phục vụ truy cập ngay lập tức.
+Restoring an old snapshot can reintroduce disabled accounts or memberships revoked after the snapshot time. Therefore, technical restoration alone is not enough to return a store immediately to serving access.
 
-Quy trình phục hồi cần xem xét đối soát với nguồn có thẩm quyền, áp dụng những thay đổi bảo mật còn thiếu và xác nhận trạng thái trước khi đưa các điểm đọc trở lại luồng sản xuất.
+Recovery procedures must account for reconciliation against authoritative sources, applying missing security updates, and verifying state before returning read endpoints to production traffic.
 
-Diễn tập nên diễn ra trong phạm vi được kiểm soát, tránh để kho phục hồi cũ tự đồng bộ hoặc phục vụ xác thực ngoài dự kiến. Dữ liệu backup và credential phục hồi cũng cần được bảo vệ tương ứng với mức nhạy cảm của kho gốc.
+Drills should occur in controlled scopes to avoid restored old stores accidentally syncing or serving live authentication. Backup data and recovery credentials also require protection commensurate with the sensitivity of the primary store.
 
-## 14. Ví dụ đọc một dashboard có nhiều tín hiệu
+## 14. Example of reading a multi-signal dashboard
 
-An Bình dùng một probe đọc những bản ghi tổng hợp đã biết qua đường tra cứu của dịch vụ. Trong cửa sổ quan sát, 10.000 lượt được phân loại:
+An Binh runs a probe reading known synthetic records via the service's lookup path. Within an observation window, 10,000 checks are classified:
 
-| Kết quả | Số lượt |
+| Outcome | Checks |
 | --- | ---: |
-| Trả đúng kết quả mong đợi | 9.900 |
+| Returned expected result | 9,900 |
 | Timeout | 70 |
-| Lỗi không phục vụ được | 20 |
-| Thao tác hoàn tất nhưng thiếu bản ghi đáng lẽ phải tồn tại | 10 |
+| Unavailable error | 20 |
+| Operation succeeded yet expected record missing | 10 |
 
-Nếu chỉ xem các thao tác hoàn tất ở mức giao thức, nhóm có thể tính:
-
-~~~text
-(9.900 + 10) / 10.000 = 99,1%
-~~~
-
-Nhưng tỷ lệ lượt trả đúng kết quả mong đợi của probe là:
+Looking only at protocol-level completed operations, the team might compute:
 
 ~~~text
-9.900 / 10.000 = 99,0%
+(9,900 + 10) / 10,000 = 99.1%
 ~~~
 
-Đây là hai phép đo khác nhau. Ví dụ giả định toàn bộ bản ghi probe có trạng thái mong đợi rõ và cùng nằm trong phạm vi kiểm tra; không áp dụng cách coi “không tìm thấy” là lỗi cho mọi truy vấn thực tế.
+Yet the probe's expected-result success rate is:
 
-Cùng lúc, dashboard cho thấy p99 tăng ở một vùng, độ tuổi thay đổi chờ xử lý tăng và nguồn đồng bộ vẫn phát heartbeat. Nhóm không kết luận pipeline khỏe chỉ từ heartbeat.
+~~~text
+9,900 / 10,000 = 99.0%
+~~~
 
-Họ đối chiếu các điểm đọc và phát hiện một replica chậm áp dụng thay đổi. Sau đó, nhóm kiểm tra ảnh hưởng tới các cập nhật vô hiệu hóa tài khoản và membership tại đúng những ứng dụng sử dụng replica đó.
+These are two different measurements. The example assumes all probe records have clear expected states within the test scope; do not treat “not found” as an error for every real query.
 
-Việc phần lớn người dùng vẫn đăng nhập được được xem là một tín hiệu về phạm vi tác động, không phải bằng chứng sự cố không quan trọng.
+Simultaneously, the dashboard shows p99 rising in one region, pending-change age increasing, and the sync source still sending heartbeats. The team does not conclude the pipeline is healthy merely from heartbeats.
 
-## 15. Cảnh báo và điều tra theo tác động
+They cross-check read endpoints and discover one replica lagging in applying changes. Next, they assess impact on account-disablement and membership updates at the exact applications using that replica.
 
-Cảnh báo nên nói rõ điều gì bị ảnh hưởng và bước kiểm tra đầu tiên. Có thể phân biệt cảnh báo mất khả năng phục vụ với cảnh báo dữ liệu quá cũ hoặc cập nhật bảo mật chưa hội tụ.
+The fact that most users can still sign in is treated as a blast-radius signal, not evidence that the incident is unimportant.
 
-Những tình huống cần chú ý gồm:
+## 15. Impact-based alerting and investigation
 
-- Thao tác quan trọng có tỷ lệ lỗi hoặc latency vượt mục tiêu trong cửa sổ đã định.
-- Thay đổi giảm quyền hoặc vô hiệu hóa tồn đọng quá lâu.
-- Replica phục vụ lưu lượng nhưng không đạt yêu cầu độ mới.
-- Backlog tăng liên tục hoặc một số bản ghi lỗi không được xử lý.
-- Functional probe trả kết quả không đúng.
-- Nguồn quan sát ngừng gửi dữ liệu.
-- Chứng chỉ hoặc credential phục vụ kết nối gần tới mốc cần xử lý.
-- Khả năng phục hồi chưa được xác nhận trong chu kỳ vận hành đã quy định.
+Alerts should clearly state what is impacted and the first check step. Availability alerts can be separated from stale-data or unconverged-security-update alerts.
 
-Không có ngưỡng latency hoặc lag duy nhất phù hợp với mọi kho. Cần gắn mục tiêu với loại thao tác, luồng phụ thuộc và hậu quả của dữ liệu cũ.
+Situations warranting attention include:
 
-Một trình tự điều tra có thể gồm:
+- Critical operations exceeding error or latency targets within a defined window.
+- Privilege-reduction or disablement changes stuck pending too long.
+- Replicas serving traffic while failing freshness requirements.
+- Backlog growing steadily or failed records left unhandled.
+- Functional probes returning incorrect results.
+- Observability sources stopping data emission.
+- Certificates or connection credentials approaching action thresholds.
+- Recoverability unverified within the defined operational cycle.
 
-1. Xác định phạm vi: vùng, điểm đọc, thao tác và client nào bị ảnh hưởng.
-2. Kiểm tra chất lượng telemetry, tránh nhầm mất dữ liệu với không có lỗi.
-3. Đối chiếu khả năng kết nối, kết quả thao tác và tính đúng của dữ liệu.
-4. Kiểm tra pool, hàng đợi, tài nguyên, replication và luồng đồng bộ.
-5. Đối chiếu các thay đổi triển khai, cấu hình, schema và credential gần thời điểm bắt đầu.
-6. Đánh giá tác động tới đăng nhập, cấp phát và thay đổi thu hồi quyền.
-7. Thực hiện biện pháp phục hồi đã được xác định và xác nhận lại trên đường sử dụng thực tế.
+No single latency or lag threshold fits every store. Tie targets to operation types, dependent flows, and consequences of stale data.
 
-Khởi động lại hàng loạt, chuyển replica hoặc giảm điều kiện kiểm tra bảo mật đều có thể làm thay đổi tác động của sự cố. Hành động khắc phục cần dựa trên nguyên nhân và trạng thái dữ liệu, không chỉ dựa trên mong muốn làm đèn health chuyển xanh.
+An investigation sequence can include:
 
-## 16. Các tình huống kiểm tra phép đo
+1. Determine scope: which regions, read endpoints, operations, and clients are affected.
+2. Check telemetry quality to avoid mistaking missing data for zero errors.
+3. Cross-check connectivity, operation outcomes, and data correctness.
+4. Inspect pools, queues, resources, replication, and sync flows.
+5. Correlate deployments, configuration, schema, and credential changes near onset time.
+6. Assess impact on sign-in, provisioning, and access-revocation updates.
+7. Execute defined recovery actions and re-verify on the live usage path.
 
-| Tình huống | Điều cần quan sát được |
+Mass restarts, switching replicas, or relaxing security checks can each alter incident impact. Remediation actions must be grounded in root cause and data state, not just wanting a health indicator to turn green.
+
+## 16. Scenarios to test measurements
+
+| Scenario | What must be observable |
 | --- | --- |
-| Tiến trình còn chạy nhưng kết nối kho lỗi | Phân biệt được liveness và phụ thuộc thực sự |
-| Cache còn dữ liệu khi kho mất kết nối | Nhận ra phạm vi đang được cache che phủ |
-| Lookup nhanh nhưng đọc membership chậm | Tách được các nhóm thao tác |
-| Truy vấn không tìm thấy định danh không tồn tại | Không tự coi kết quả hợp lệ là lỗi kho |
-| Probe thiếu bản ghi đã biết | Có tín hiệu tính đúng, không chỉ trạng thái giao thức |
-| Replica đọc được nhưng chậm nhận cập nhật | Có tín hiệu độ mới tại đúng điểm đọc |
-| Heartbeat còn nhưng một thay đổi cũ bị kẹt | Thấy tuổi backlog và lỗi từng nhóm cập nhật |
-| Retry tăng sau một đợt triển khai | Thấy tải bổ sung và tác động đầu cuối |
-| Khóa tài khoản ở nguồn | Theo dõi được các mốc truyền và áp dụng đã định |
-| Khôi phục snapshot cũ | Kiểm tra được các thay đổi bảo mật còn thiếu |
-| Hệ thống thu thập bị gián đoạn | Hiển thị thiếu dữ liệu thay vì mặc định khỏe |
-| Kiểm tra nhãn metrics và log | Không có credential hoặc dữ liệu danh tính thừa |
+| Process running while store connection fails | Liveness distinguished from actual dependency |
+| Cache still holds entries when store disconnects | Scope masked by cache is visible |
+| Lookups fast while membership reads slow | Operation groups separated |
+| Query finds no non-existent identifier | Valid result not auto-treated as store error |
+| Probe misses known record | Correctness signal exists beyond protocol status |
+| Replica readable yet lags on updates | Freshness signal present at that read endpoint |
+| Heartbeat active while an old change is stuck | Backlog age and per-update-group errors visible |
+| Retries climb after deployment | Extra load and end-to-end impact visible |
+| Account locked at source | Defined propagation and enforcement milestones tracked |
+| Old snapshot restored | Missing security updates verifiable |
+| Collection system disrupted | Shows missing data instead of defaulting healthy |
+| Inspect metric labels and logs | No credentials or excess identity data |
 
-Một kho danh tính khỏe cần phục vụ được các thao tác IAM bằng dữ liệu có ý nghĩa và đủ mới cho quyết định đang thực hiện. Quan sát theo đường đi của dữ liệu giúp nhóm vận hành hiểu được không chỉ kho có trả lời hay không, mà còn liệu trạng thái danh tính có đang hỗ trợ đúng việc xác thực, cấp quyền và kết thúc quyền truy cập hay không.
+A healthy identity store serves IAM operations with meaningful data that is fresh enough for the decision being made. Observing along the data path helps operations teams understand not only whether the store answers, but whether identity state accurately supports authentication, authorization, and access termination.

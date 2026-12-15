@@ -1,12 +1,12 @@
-# Vì sao không lưu mật khẩu dạng rõ
+# Why Not Store Plaintext Passwords
 
-Một hệ thống đăng nhập cần xác minh **người dùng biết mật khẩu**, chứ không cần lưu lại chính mật khẩu để đọc được. Nếu cơ sở dữ liệu chứa mật khẩu dạng rõ (*plaintext password*), chỉ một lần lộ dữ liệu cũng có thể biến thành việc lộ trực tiếp thông tin đăng nhập của tất cả tài khoản liên quan. Người dùng còn có thể dùng lại mật khẩu đó ở email, công cụ làm việc hoặc dịch vụ khác, khiến hậu quả vượt ra ngoài ứng dụng bị tấn công.
+A login system needs to verify that **the user knows the password**, rather than keeping the password itself in a readable form. If a database contains *plaintext passwords*, a single data breach can turn into a direct exposure of credentials for every affected account. Users may also reuse that password across email, work tools, or other services, extending the impact beyond the compromised application.
 
-Đây là điểm xuất phát của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`: hiểu sự khác biệt giữa **password hashing** và mã hóa có thể giải mã, lý do cần **salt** và **chi phí tính toán**, cách lựa chọn giữa **Argon2id, bcrypt, scrypt, PBKDF2**, cũng như việc nâng cấp hash và bảo vệ luồng đăng nhập. Bài này tập trung vào câu hỏi nền tảng: *Vì sao tuyệt đối không nên lưu mật khẩu ở dạng đọc lại được, và hệ thống có thể xác thực mà không cần làm điều đó như thế nào?*
+This is the starting point of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module: understanding the difference between **password hashing** and reversible encryption, why **salt** and **computational cost** are necessary, how to choose among **Argon2id, bcrypt, scrypt, and PBKDF2**, as well as hash upgrades and login flow protection. This lesson focuses on the foundational question: *Why must passwords never be stored in a readable form, and how can a system authenticate without doing so?*
 
-## 1. Mật khẩu dạng rõ là gì, và nó xuất hiện ở đâu?
+## 1. What Is a Plaintext Password, and Where Does It Appear?
 
-**Mật khẩu dạng rõ** là giá trị mật khẩu nguyên bản mà người dùng nhập, trước khi được biến đổi bằng cơ chế bảo vệ phù hợp. Ví dụ dưới đây chỉ là dữ liệu giả định để minh họa một thiết kế **không an toàn**:
+A **plaintext password** is the raw password value entered by the user before being transformed by an appropriate protection mechanism. The example below is purely fictional data illustrating an **insecure** design:
 
 ```text
 users
@@ -16,77 +16,77 @@ id     email                  password
 43     bob@example.test       mat-khau-khac-456
 ```
 
-Một truy vấn cơ sở dữ liệu, tệp sao lưu hay bản xuất CSV chứa bảng này sẽ tiết lộ mật khẩu ngay lập tức. Tình trạng đó không chỉ xảy ra với cột tên `password`. Giá trị rõ còn có thể vô tình xuất hiện trong log HTTP, log lỗi, công cụ quan sát truy vết, sự kiện phân tích, hàng đợi thông điệp, email hỗ trợ, ảnh chụp màn hình, dữ liệu thử nghiệm hoặc tệp dump bộ nhớ.
+A database query, backup file, or CSV export containing this table would reveal passwords immediately. This issue does not only occur with a column named `password`. Plaintext values can also accidentally appear in HTTP logs, error logs, trace observability tools, analytics events, message queues, support emails, screenshots, test datasets, or memory dumps.
 
-Cần phân biệt **xử lý mật khẩu tạm thời** với **lưu trữ mật khẩu dạng rõ**. Máy chủ phải nhận mật khẩu người dùng gửi qua kết nối bảo vệ (chẳng hạn HTTPS/TLS) và xử lý giá trị đó trong bộ nhớ để xác minh. Điều phải tránh là ghi nó xuống nơi lưu trữ bền vững hoặc sao chép vào các hệ thống phụ trợ không cần thiết. Mã hóa đường truyền bằng TLS không tự động khiến cột `password` trong cơ sở dữ liệu trở nên an toàn.
+Distinguish between **transient password processing** and **plaintext password storage**. The server must receive the password sent by the user over a protected connection (such as HTTPS/TLS) and process that value in memory for verification. What must be avoided is writing it to persistent storage or copying it into unnecessary downstream systems. Encrypting transport with TLS does not automatically make a `password` column in the database safe.
 
-## 2. Vì sao một lần lộ dữ liệu có thể trở thành sự cố dây chuyền?
+## 2. Why Can One Data Breach Become a Cascading Incident?
 
-Hãy xét tình huống ứng dụng có 50.000 tài khoản. Kẻ tấn công không cần kiểm soát giao diện đăng nhập: chỉ cần đọc được một bản sao lưu cũ, tận dụng một lỗ hổng truy vấn, chiếm quyền một tài khoản quản trị hoặc lấy được tệp dữ liệu ở môi trường thử nghiệm.
+Consider an application with 50,000 accounts. An attacker does not need to control the login UI: they only need to read an old backup, exploit a query vulnerability, compromise an administrative account, or obtain a dataset in a testing environment.
 
-Nếu bản sao chứa **mật khẩu dạng rõ**, kẻ tấn công có ngay cặp định danh–mật khẩu để thử đăng nhập. Họ có thể truy cập ứng dụng, giả danh người dùng, lợi dụng việc **dùng lại mật khẩu** để thử trên các dịch vụ khác (*credential stuffing*), hoặc tìm tài khoản nhân viên có quyền cao hơn. Mật khẩu là bí mật có thể dùng lại; vì vậy việc lộ một hàng dữ liệu có thể gây thiệt hại ở nhiều hệ thống.
+If that copy contains **plaintext passwords**, the attacker immediately has identifier–password pairs ready for login attempts. They can access the application, impersonate users, exploit **password reuse** across other services (*credential stuffing*), or locate higher-privileged staff accounts. Passwords are reusable secrets; therefore, exposing one row of data can cause damage across multiple systems.
 
-Ngay cả khi ứng dụng xóa bảng gốc sau sự cố, bản sao lưu, log và các bản xuất trước đó có thể vẫn tồn tại. Không có cách đáng tin cậy để “thu hồi” một mật khẩu đã bị người khác đọc. Khi nghi ngờ đã lộ mật khẩu dạng rõ, hệ thống cần đánh giá phạm vi ảnh hưởng và buộc thay đổi mật khẩu ở những tài khoản liên quan; chỉ sửa mã nguồn để hash từ nay về sau là chưa đủ.
+Even if the application deletes the original table after an incident, backups, logs, and prior exports may still exist. There is no reliable way to "revoke" a password once someone else has read it. When plaintext password exposure is suspected, the system must assess the blast radius and force password resets for affected accounts; merely patching the code to hash going forward is not enough.
 
-Các điểm xâm nhập thường gặp gồm:
+Common entry points include:
 
-- **Lỗ hổng ứng dụng hoặc cấu hình:** ví dụ SQL injection, phân quyền cơ sở dữ liệu quá rộng, kho lưu trữ sao lưu công khai.
-- **Rò rỉ nội bộ hoặc qua bên thứ ba:** bản xuất cho phân tích, hỗ trợ khách hàng, hệ thống giám sát, môi trường kiểm thử có dữ liệu thật.
-- **Mất quyền kiểm soát thiết bị hoặc thông tin truy cập:** tài khoản quản trị bị chiếm, tệp backup rơi vào tay người khác.
-- **Lan truyền thông tin xác thực:** người dùng dùng cùng mật khẩu ở nhiều nơi; một dịch vụ bị lộ kéo theo nguy cơ xâm nhập những dịch vụ còn lại.
+- **Application or configuration vulnerabilities:** such as SQL injection, overly broad database permissions, or publicly accessible backup buckets.
+- **Internal or third-party leaks:** exports for analytics, customer support, monitoring systems, or testing environments seeded with production data.
+- **Loss of device or credential control:** compromised admin accounts, or backup files falling into unauthorized hands.
+- **Credential sprawl:** users reusing the same password across multiple sites; one compromised service threatens the remaining services.
 
-Vì vậy, thiết kế an toàn cần giả định rằng **dữ liệu lưu trữ có thể bị đọc trái phép** vào một thời điểm nào đó. Cách phòng vệ đúng là giảm giá trị mà kẻ tấn công nhận được từ bản sao dữ liệu bị lấy đi.
+Therefore, a secure design must assume that **stored data may be read without authorization** at some point. The right defense is to reduce the value an attacker gains from a stolen copy of the data.
 
-## 3. Đăng nhập trực tuyến khác với dò đoán ngoại tuyến như thế nào?
+## 3. How Does Online Login Differ from Offline Guessing?
 
-Có hai bối cảnh tấn công rất khác nhau:
+There are two very different attack contexts:
 
-| Khía cạnh | Dò mật khẩu qua màn hình đăng nhập (*online*) | Dò mật khẩu từ dữ liệu đã đánh cắp (*offline*) |
+| Aspect | Password guessing through the login screen (*online*) | Password guessing from stolen data (*offline*) |
 | --- | --- | --- |
-| Kẻ tấn công có gì? | Một giao diện đăng nhập và danh sách mật khẩu muốn thử | Hash mật khẩu, salt và tham số thuật toán trong bản sao dữ liệu |
-| Mỗi lần thử diễn ra ở đâu? | Trên máy chủ của ứng dụng | Trên máy do kẻ tấn công kiểm soát |
-| Phòng vệ trực tiếp | Giới hạn tốc độ, phát hiện bất thường, MFA, khóa/tạm hoãn phù hợp | Password hashing có salt riêng và chi phí tính toán được điều chỉnh hợp lý |
-| Điều hệ thống không kiểm soát được | Kẻ tấn công có thể tìm cách phân tán các yêu cầu | Số lần thử và tốc độ phần cứng của kẻ tấn công sau khi đã lấy được dữ liệu |
+| What does the attacker have? | A login interface and a list of passwords to try | Password hashes, salts, and algorithm parameters in a data copy |
+| Where does each attempt run? | On the application's servers | On machines controlled by the attacker |
+| Direct defenses | Rate limiting, anomaly detection, MFA, appropriate lockouts/delays | Password hashing with unique salts and properly tuned computational cost |
+| What the system cannot control | Attackers may attempt to distribute requests | The number of attempts and hardware speed of the attacker once data is stolen |
 
-Trong tấn công **offline**, kẻ tấn công chọn một mật khẩu đoán thử, chạy đúng thuật toán với salt và tham số đã lưu, rồi so sánh kết quả với hash đánh cắp. Họ có thể lặp lại trên rất nhiều ứng viên mà **không gọi API đăng nhập**. Vì thế giới hạn số lần đăng nhập sai, CAPTCHA hoặc MFA không trực tiếp làm chậm việc tính thử hash ở máy của họ. MFA vẫn rất hữu ích để giảm khả năng chiếm tài khoản khi mật khẩu đã bị đoán ra, nhưng không thay thế cách lưu mật khẩu đúng.
+In an **offline** attack, the attacker picks a candidate password, runs the exact algorithm with the stored salt and parameters, and compares the result against the stolen hash. They can repeat this across huge numbers of candidates **without calling the login API**. Thus, failed-login attempt limits, CAPTCHA, or MFA do not directly slow down hash trials on their hardware. MFA remains very useful for reducing account takeover when a password is guessed, but it does not replace proper password storage.
 
 ```mermaid
 flowchart TD
-    A[Đánh cắp bản sao dữ liệu tài khoản] --> B{Mật khẩu được lưu thế nào?}
-    B -->|Dạng rõ| C[Đọc được mật khẩu ngay]
-    B -->|Hash chuyên dụng có salt| D[Chọn một mật khẩu dự đoán]
-    D --> E[Tính lại hash với salt và tham số đã lưu]
-    E --> F{Trùng hash đã lấy?}
-    F -->|Không| D
-    F -->|Có| G[Đã đoán được mật khẩu]
+    A[Stolen copy of account data] --> B{How are passwords stored?}
+    B -->|Plaintext| C[Passwords are readable immediately]
+    B -->|Dedicated salted hash| D[Pick a candidate password]
+    D --> E[Recompute hash with stored salt and parameters]
+    E --> F{Matches stolen hash?}
+    F -->|No| D
+    F -->|Yes| G[Password guessed]
 ```
 
-**Password hashing không biến mật khẩu yếu thành không thể đoán.** Nó buộc kẻ tấn công phải trả chi phí cho từng phép thử. Nếu người dùng chọn mật khẩu quá phổ biến, mật khẩu đó vẫn có thể bị tìm ra; đó là lý do hệ thống cũng cần chính sách mật khẩu phù hợp, kiểm tra mật khẩu phổ biến hoặc từng bị lộ, và những lớp phòng vệ khác.
+**Password hashing does not make weak passwords unguessable.** It forces the attacker to pay a cost for each attempt. If a user chooses an overly common password, that password can still be found; that is why systems also need reasonable password policies, checks against common or breached passwords, and other defensive layers.
 
-## 4. Vì sao không chỉ mã hóa hoặc gọi SHA-256 một lần?
+## 4. Why Not Just Encrypt or Call SHA-256 Once?
 
-Bốn cách lưu trữ thường bị nhầm với nhau:
+Four storage methods are frequently confused:
 
-| Cách lưu | Có thể lấy lại giá trị ban đầu không? | Khi chỉ lộ cơ sở dữ liệu | Đánh giá |
+| Storage method | Can the original value be recovered? | When only the database is leaked | Assessment |
 | --- | --- | --- | --- |
-| **Dạng rõ**: lưu trực tiếp mật khẩu | Có, đọc ngay | Mật khẩu lộ trực tiếp | Không chấp nhận được |
-| **Mã hóa đối xứng**: lưu ciphertext và giữ khóa giải mã | Có, nếu có khóa | Chưa đọc được ngay khi khóa vẫn bí mật; nếu khóa cũng lộ hoặc máy chủ bị chiếm, có thể giải mã hàng loạt | Không phải lựa chọn chuẩn để xác minh mật khẩu |
-| **Hash nhanh thông thường**: `SHA-256(password)` | Không có thao tác giải mã trực tiếp | Có thể thử cực nhiều ứng viên với chi phí thấp; mật khẩu trùng nhau cho kết quả trùng nhau khi không có salt | Không phù hợp để lưu mật khẩu |
-| **Password hash chuyên dụng**: Argon2id, scrypt, bcrypt hoặc PBKDF2 với salt và cấu hình phù hợp | Không có thao tác giải mã trực tiếp | Vẫn có thể thử đoán, nhưng từng phép thử tốn tài nguyên hơn và salt khiến việc dùng chung kết quả đoán khó hơn | Cách tiếp cận phù hợp |
+| **Plaintext**: store the password directly | Yes, readable immediately | Passwords are exposed directly | Unacceptable |
+| **Symmetric encryption**: store ciphertext and retain decryption key | Yes, if the key is available | Not immediately readable while the key remains secret; if the key also leaks or the server is compromised, mass decryption is possible | Not a standard choice for password verification |
+| **Fast general-purpose hash**: `SHA-256(password)` | No direct decryption operation | Extremely high candidate throughput at low cost; identical passwords produce identical outputs without a salt | Unsuitable for storing passwords |
+| **Dedicated password hash**: Argon2id, scrypt, bcrypt, or PBKDF2 with salt and proper configuration | No direct decryption operation | Still guessable, but each attempt consumes more resources and salts make sharing guessing work harder | Appropriate approach |
 
-### Mã hóa giải được khác với password hashing
+### Reversible encryption differs from password hashing
 
-Mã hóa phục vụ dữ liệu mà ứng dụng **cần khôi phục lại**: ví dụ một trường thông tin phải hiển thị nguyên bản cho người được phép. Hệ thống xác thực **không cần biết mật khẩu cũ là gì**; nó chỉ cần kết luận mật khẩu nhập vào có khớp với bản ghi đã lưu hay không. Vì vậy, việc giữ khóa để giải mã mật khẩu tạo thêm bí mật phải bảo vệ và thêm nguy cơ lộ hàng loạt, trong khi không mang lại lợi ích cần thiết cho xác thực.
+Encryption serves data that the application **needs to recover**: for example, a field that must be displayed in plaintext to an authorized user. An authentication system **does not need to know what the old password is**; it only needs to conclude whether the entered password matches the stored record. Consequently, retaining a key to decrypt passwords creates an extra secret to protect and adds mass-exposure risk, without providing any benefit needed for authentication.
 
-Tính “một chiều” của hàm hash **không có nghĩa là không thể đoán được mật khẩu**. Kẻ tấn công có thể thử những mật khẩu dự đoán, hash từng giá trị, rồi so sánh. Điểm khác biệt thực tế là một thuật toán lưu mật khẩu tốt khiến việc đoán thử **đắt hơn đáng kể** so với SHA-256 hoặc MD5 chạy trực tiếp.
+The "one-way" property of a hash function **does not mean passwords cannot be guessed**. An attacker can test candidate passwords, hash each value, and compare. The practical difference is that a good password storage algorithm makes guessing **significantly more expensive** than running SHA-256 or MD5 directly.
 
-### Base64, che bằng dấu sao và “hash hai lần” không giải quyết vấn đề
+### Base64, masking with asterisks, and "double hashing" do not solve the problem
 
-`Base64(password)` chỉ là **mã hóa biểu diễn** có thể đảo ngược dễ dàng, không phải biện pháp bảo vệ mật khẩu. Việc giao diện hiển thị dấu `••••` chỉ che ký tự khỏi người nhìn màn hình. Còn tự ghép vài lần SHA-256, thêm chuỗi cố định hay tự thiết kế một thuật toán “bí mật” không thay thế thư viện password hashing đã được kiểm chứng và điều chỉnh chi phí.
+`Base64(password)` is merely an easily reversible **encoding**, not a password protection measure. Showing `••••` in the UI only hides characters from someone looking at the screen. Concatenating a few rounds of SHA-256, adding a fixed string, or inventing a "secret" algorithm does not replace a vetted, cost-tunable password hashing library.
 
-## 5. Salt và chi phí tính toán thay đổi điều gì?
+## 5. What Do Salt and Computational Cost Change?
 
-Một hệ thống an toàn thường lưu một bản ghi có hình thức như sau (giá trị dưới đây là **minh họa cấu trúc**, không phải hash thật để dùng trong ứng dụng):
+A secure system typically stores a record shaped like this (the value below is a **structural illustration**, not a real hash for production use):
 
 ```text
 id: 42
@@ -94,107 +94,107 @@ email: alice@example.test
 password_hash: "$argon2id$v=19$m=<memory>,t=<iterations>,p=<parallelism>$<salt>$<hash>"
 ```
 
-Thông tin này cho phép thư viện xác minh mật khẩu mới nhập mà không lưu bản rõ. Phần mã hóa kết quả thường chứa **tên thuật toán, phiên bản hoặc tham số, salt và hash**; định dạng cụ thể phụ thuộc thư viện. Mục tiêu của hệ thống là lưu *password verifier*, không lưu bí mật có thể đọc lại.
+This information allows the library to verify a newly entered password without storing plaintext. The encoded output usually contains the **algorithm name, version or parameters, salt, and hash**; the exact format depends on the library. The system's goal is to store a *password verifier*, not a readable secret.
 
-**Salt** là giá trị ngẫu nhiên riêng cho mỗi lần tạo password hash, thường được thư viện uy tín sinh tự động. Hai người cùng đặt một mật khẩu vẫn nhận các hash khác nhau khi salt khác nhau. Salt ngăn việc áp dụng trực tiếp một bảng hash tính sẵn cho tất cả người dùng và làm giảm hiệu quả của các cuộc tấn công dùng chung kết quả giữa nhiều tài khoản. **Salt không cần giữ bí mật** và có thể lưu cạnh hash. Nó không tự làm mật khẩu mạnh hơn, cũng không thay thế thuật toán hash đủ chậm.
+A **salt** is a random value unique to each password hash generation, usually generated automatically by a reputable library. Two users setting the same password still receive different hashes when their salts differ. Salt prevents directly applying a single precomputed hash table across all users and reduces the effectiveness of attacks that reuse work across multiple accounts. **Salt does not need to be kept secret** and can be stored next to the hash. It does not make a password stronger on its own, nor does it replace a sufficiently slow hashing algorithm.
 
-**Chi phí tính toán** (*work factor/cost parameters*) làm mỗi lần kiểm tra mật khẩu tốn thêm thời gian xử lý, bộ nhớ hoặc cả hai. Điều này tạo chi phí cho cả ứng dụng hợp lệ lẫn kẻ tấn công. Hệ thống phải chọn tham số dựa trên việc đo hiệu năng thực tế, năng lực hạ tầng và tải đăng nhập dự kiến; đặt chi phí quá thấp tạo lợi thế cho kẻ tấn công, còn đặt quá cao có thể gây nghẽn hoặc bị lợi dụng để làm cạn tài nguyên máy chủ.
+**Computational cost** (*work factor/cost parameters*) makes each password check consume additional processing time, memory, or both. This imposes a cost on both the legitimate application and the attacker. The system must select parameters based on real performance benchmarks, infrastructure capacity, and expected login load; setting cost too low favors the attacker, while setting it too high can cause bottlenecks or be abused to exhaust server resources.
 
-Ở mức định hướng, những lựa chọn phổ biến là:
+At a high level, common choices are:
 
-| Thuật toán | Đặc điểm liên quan đến nguy cơ dò đoán ngoại tuyến | Ghi nhớ khi lựa chọn |
+| Algorithm | Characteristics regarding offline guessing risk | Notes when choosing |
 | --- | --- | --- |
-| **Argon2id** | Có cấu hình chi phí bộ nhớ, thời gian và mức song song; được thiết kế để gây tốn kém cho tấn công dùng phần cứng chuyên dụng | Thường là lựa chọn ưu tiên cho hệ thống mới nếu nền tảng hỗ trợ tốt |
-| **scrypt** | Dùng nhiều bộ nhớ theo tham số cấu hình | Phương án mạnh khi chưa thể dùng Argon2id |
-| **bcrypt** | Có work factor và salt; đã phổ biến lâu năm | Cần hiểu giới hạn độ dài đầu vào (thường là 72 byte) và cách thư viện xử lý giới hạn đó |
-| **PBKDF2** | Lặp nhiều vòng dựa trên hàm mật mã; chi phí chủ yếu theo tính toán | Có thể phù hợp khi cần hệ sinh thái triển khai hoặc yêu cầu tuân thủ cụ thể |
+| **Argon2id** | Configurable memory, time, and parallelism costs; designed to make attacks using specialized hardware expensive | Typically the preferred choice for new systems if well supported by the platform |
+| **scrypt** | Uses significant memory per configuration parameters | Strong option when Argon2id cannot yet be used |
+| **bcrypt** | Has a work factor and salt; long-established adoption | Must understand the input length limit (typically 72 bytes) and how the library handles that limit |
+| **PBKDF2** | Iterates a cryptographic function over many rounds; primarily computation-bound | Can be suitable when specific deployment ecosystems or compliance requirements apply |
 
-Không có một giá trị work factor phù hợp mãi mãi cho mọi hệ thống. Cần đo đạc, theo dõi tải, cập nhật thư viện và nâng cấp tham số khi sức mạnh phần cứng thay đổi. Nếu tổ chức có yêu cầu chuẩn hóa hoặc tuân thủ, cần kiểm tra thuật toán và triển khai được chấp nhận trong bối cảnh đó.
+No single work factor value fits every system forever. You must benchmark, monitor load, update libraries, and upgrade parameters as hardware power evolves. If the organization has standardization or compliance requirements, check which algorithms and implementations are accepted in that context.
 
-**Pepper** là một lớp phòng vệ bổ sung tùy chọn: một bí mật dùng ở phía máy chủ và lưu tách khỏi cơ sở dữ liệu, chẳng hạn trong kho quản lý bí mật hoặc HSM. Không nhầm pepper với salt: salt có thể công khai, pepper phải được bảo vệ như khóa bí mật. Pepper không thể thay thế salt, password hashing hay thiết kế luồng xác thực đúng.
+A **pepper** is an optional additional defense layer: a server-side secret stored separately from the database, such as in a secrets manager or HSM. Do not confuse pepper with salt: salt can be public, whereas pepper must be protected like a secret key. A pepper cannot replace salt, password hashing, or sound authentication flow design.
 
-## 6. Luồng đăng ký và đăng nhập nên trông như thế nào?
+## 6. What Should Registration and Login Flows Look Like?
 
-Luồng tối thiểu ở mức khái niệm:
+Minimal conceptual flow:
 
 ```mermaid
 flowchart LR
-    A[Người dùng gửi mật khẩu qua TLS] --> B[Máy chủ xác thực]
-    B -->|Đăng ký / đổi mật khẩu| C[Password hasher tạo salt và hash]
-    C --> D[(Cơ sở dữ liệu: hash + tham số + salt)]
-    B -->|Đăng nhập| E[Lấy bản ghi hash]
+    A[User submits password over TLS] --> B[Authentication server]
+    B -->|Register / change password| C[Password hasher generates salt and hash]
+    C --> D[(Database: hash + parameters + salt)]
+    B -->|Login| E[Fetch hash record]
     D --> E
-    E --> F[Thư viện verify với mật khẩu vừa nhập]
-    F --> G[Thành công hoặc thất bại]
+    E --> F[Library verifies against entered password]
+    F --> G[Success or failure]
 ```
 
-Ví dụ **mã giả**, không gắn với một ngôn ngữ hay API cụ thể:
+**Pseudocode** example, independent of any specific language or API:
 
 ```text
-đăng_ký(định_danh, mật_khẩu):
-    kiểm_tra_mật_khẩu_phù_hợp_chính_sách(mật_khẩu)
-    password_hash = passwordHasher.hash(mật_khẩu)
-    # Thư viện đáng tin cậy tự sinh salt ngẫu nhiên và ghi thông số cần thiết.
-    database.save(định_danh, password_hash)
-    # Không ghi mật_khẩu vào log, analytics, sự kiện lỗi hoặc database.
+register(identifier, password):
+    validate_password_against_policy(password)
+    password_hash = passwordHasher.hash(password)
+    # Trusted library automatically generates random salt and records required parameters.
+    database.save(identifier, password_hash)
+    # Never write password to logs, analytics, error events, or database.
 
-đăng_nhập(định_danh, mật_khẩu_nhập):
-    bản_ghi = database.find(định_danh)
-    hợp_lệ = bản_ghi_tồn_tại_và_xác_minh_an_toàn(
-        bản_ghi, mật_khẩu_nhập, passwordHasher.verify
+login(identifier, entered_password):
+    record = database.find(identifier)
+    valid = record_exists_and_verify_safely(
+        record, entered_password, passwordHasher.verify
     )
-    nếu không hợp_lệ:
-        trả_về_thông_báo_chung("Thông tin đăng nhập không hợp lệ")
+    if not valid:
+        return_generic_message("Invalid credentials")
 
-    nếu passwordHasher.needsRehash(bản_ghi.password_hash):
-        database.updateHash(định_danh, passwordHasher.hash(mật_khẩu_nhập))
-    tạo_phiên_đăng_nhập_an_toàn()
+    if passwordHasher.needsRehash(record.password_hash):
+        database.updateHash(identifier, passwordHasher.hash(entered_password))
+    create_secure_login_session()
 ```
 
-Trong triển khai thực tế, phần `bản_ghi_tồn_tại_và_xác_minh_an_toàn` cần xử lý ngoại lệ của thư viện và giảm rò rỉ thông tin về tài khoản có tồn tại hay không, kể cả qua thông báo và chênh lệch thời gian. Nên sử dụng API `hash`, `verify`, `needsRehash` tương đương của thư viện đáng tin cậy, không tự ghép hoặc tự so sánh chuỗi hash theo một giao thức tự thiết kế.
+In a real implementation, `record_exists_and_verify_safely` must handle library exceptions and minimize information leakage about whether an account exists, including via error messages and timing differences. Use the equivalent `hash`, `verify`, and `needsRehash` APIs of a trusted library rather than assembling or comparing hash strings manually with a custom protocol.
 
-Những biện pháp hỗ trợ cần được thực hiện đồng thời:
+Supporting measures must be applied simultaneously:
 
-1. **Bảo vệ khi truyền:** nhận mật khẩu qua TLS; không đặt mật khẩu trong URL, query string hay nơi dễ bị ghi lịch sử; hạn chế lưu thông tin nhạy cảm trong log và công cụ theo dõi.
-2. **Kiểm soát đăng nhập trực tuyến:** giới hạn số lần thử có cân nhắc theo tài khoản và nguồn truy cập, phát hiện hành vi bất thường, hỗ trợ MFA; không để lộ tài khoản có tồn tại qua thông báo lỗi.
-3. **Quản lý vòng đời:** khi người dùng quên mật khẩu, cung cấp quy trình đặt lại bằng token ngẫu nhiên, một lần và có thời hạn; **không** dùng tính năng “gửi lại mật khẩu cũ”.
-4. **Nâng cấp thuật toán và tham số:** lưu đủ metadata để phân biệt các hash đời cũ; sau một lần xác minh thành công có thể tạo hash mới bằng cấu hình hiện tại. Tài khoản không đăng nhập lâu cần có kế hoạch xử lý phù hợp, có thể yêu cầu đặt lại mật khẩu.
-5. **Giảm phạm vi sự cố:** kiểm soát quyền truy cập DB và backup, hạn chế dữ liệu sản xuất trong môi trường thử nghiệm, tránh ghi mật khẩu vào log, theo dõi truy cập bất thường và xây dựng quy trình ứng phó sự cố.
+1. **Protection in transit:** receive passwords over TLS; never place passwords in URLs, query strings, or locations prone to history logging; avoid storing sensitive data in logs and monitoring tools.
+2. **Online login controls:** apply thoughtful attempt rate limiting by account and request source, detect anomalous behavior, and support MFA; never reveal whether an account exists through error messages.
+3. **Lifecycle management:** when a user forgets their password, provide a reset workflow using a random, single-use, time-limited token; **never** implement a "resend old password" feature.
+4. **Algorithm and parameter upgrades:** store enough metadata to distinguish legacy hashes; after a successful verification, generate a new hash with the current configuration. Accounts that have not logged in for a long time need an appropriate strategy, potentially requiring a password reset.
+5. **Incident blast-radius reduction:** control access to DBs and backups, limit production data in test environments, avoid logging passwords, monitor anomalous access, and establish an incident response plan.
 
-## 7. Những hiểu nhầm dễ dẫn tới thiết kế sai
+## 7. Misconceptions That Easily Lead to Flawed Designs
 
-**“Cơ sở dữ liệu đã mã hóa ổ đĩa nên lưu mật khẩu rõ cũng được.”** Mã hóa ổ đĩa hỗ trợ chống lộ dữ liệu khi thiết bị lưu trữ bị mất. Nó không ngăn một tài khoản ứng dụng, truy vấn DB, bản xuất CSV hoặc một log có quyền đọc hàng dữ liệu đã giải mã. Password hashing giải quyết một lớp rủi ro khác.
+**"The database already uses disk encryption, so storing plaintext passwords is fine."** Disk encryption helps protect against data exposure if storage media is physically lost. It does not stop an application account, DB query, CSV export, or log with read access from seeing decrypted rows. Password hashing addresses a different layer of risk.
 
-**“Có giới hạn 5 lần đăng nhập sai nên kẻ tấn công không thể đoán mật khẩu.”** Giới hạn số lần thử có giá trị cho luồng online. Nếu kẻ tấn công lấy được hash, họ có thể thử offline trên máy của mình. Vì vậy phải có cả cơ chế lưu mật khẩu phù hợp.
+**"We have a 5-failed-attempt limit, so attackers cannot guess passwords."** Attempt limits are valuable for the online flow. If an attacker obtains the hashes, they can run offline trials on their own hardware. Therefore, proper password storage is also required.
 
-**“Hash là một chiều nên dữ liệu bị lộ cũng hoàn toàn vô hại.”** Một chiều nghĩa là không có hàm giải mã trực tiếp. Kẻ tấn công vẫn có thể tìm ra mật khẩu bằng cách đoán những ứng viên có khả năng cao. Mật khẩu phổ biến và chi phí hash quá thấp làm rủi ro tăng mạnh.
+**"Hashes are one-way, so leaked data is completely harmless."** One-way means there is no direct decryption function. Attackers can still find passwords by guessing high-probability candidates. Common passwords and overly low hash costs sharply increase risk.
 
-**“Chỉ cần thêm salt, dùng SHA-256 là đủ.”** Salt giải quyết vấn đề trùng hash và bảng tra cứu tính sẵn; nó không biến SHA-256 thành thuật toán lưu mật khẩu có chi phí cao. Cần một cơ chế như Argon2id, scrypt, bcrypt hoặc PBKDF2 với tham số phù hợp.
+**"Just adding a salt makes SHA-256 enough."** Salt solves duplicate hashes and precomputed lookup tables; it does not turn SHA-256 into a high-cost password storage algorithm. A mechanism such as Argon2id, scrypt, bcrypt, or PBKDF2 with appropriate parameters is needed.
 
-**“Muốn hỗ trợ người dùng thì hệ thống phải xem được mật khẩu cũ.”** Bộ phận hỗ trợ không cần và không nên biết mật khẩu. Quy trình đúng là xác minh yêu cầu đặt lại mật khẩu và cho người dùng tạo mật khẩu mới, đồng thời kiểm soát token đặt lại và phiên đăng nhập.
+**"To support users, the system has to be able to view old passwords."** Support teams do not need—and should not—know passwords. The right workflow is verifying a password reset request and letting the user create a new password, while controlling reset tokens and active sessions.
 
-**“Đã hash rồi thì không cần nâng cấp.”** Phần cứng ngày càng mạnh và các thư viện thay đổi. Tổ chức phải có chiến lược chuyển đổi từ cấu hình cũ sang cấu hình tốt hơn, theo dõi lỗi tương thích và tránh buộc người dùng nhập mật khẩu vào kênh không an toàn để “nâng cấp”.
+**"Once hashed, it never needs upgrading."** Hardware grows faster and libraries evolve. Organizations must have a migration strategy from older configurations to stronger ones, monitor compatibility errors, and avoid forcing users to submit passwords over insecure channels just to "upgrade."
 
-## 8. Tình huống thực hành: đánh giá một thiết kế đăng nhập
+## 8. Practical Scenario: Evaluating a Login Design
 
-Giả sử đội phát triển đề xuất ba cách xử lý cho bảng `users`:
+Suppose an engineering team proposes three ways to handle the `users` table:
 
-| Phương án | Khi nhân viên vận hành vô tình xuất bản một bản sao lưu DB | Quyết định |
+| Option | When an operator accidentally publishes a DB backup | Decision |
 | --- | --- | --- |
-| A. Lưu `password` ở dạng rõ, bật TLS và giới hạn đăng nhập sai | Bản sao lưu đã có toàn bộ mật khẩu; TLS và giới hạn đăng nhập không ngăn người khác đọc chúng | **Bác bỏ** |
-| B. Lưu `SHA-256(password)`, không dùng salt | Không lộ trực tiếp bản rõ, nhưng có thể dò offline rất nhanh; người dùng trùng mật khẩu cho hash trùng nhau | **Bác bỏ** |
-| C. Lưu hash Argon2id với salt ngẫu nhiên và chi phí đã đo đạc; quản lý log/backup và luồng đăng nhập an toàn | Kẻ tấn công phải thử đoán trên từng bản ghi với chi phí đáng kể; vẫn cần ứng phó sự cố và đánh giá mật khẩu yếu | **Ưu tiên** |
+| A. Store `password` in plaintext, enable TLS and failed-login rate limiting | The backup already contains every password; TLS and attempt limits do not prevent others from reading them | **Reject** |
+| B. Store `SHA-256(password)`, without salt | Plaintext is not directly exposed, yet offline guessing can run very fast; identical passwords produce identical hashes | **Reject** |
+| C. Store Argon2id hashes with random salts and benchmarked cost; manage logs/backups and secure the login flow | Attackers must guess per record at significant cost; incident response and weak-password assessment are still required | **Prefer** |
 
-Nếu hệ thống hiện đang lưu mật khẩu dạng rõ, cần ngừng việc ghi mới theo cách cũ, chuyển sang password hashing được triển khai bằng thư viện đáng tin cậy, loại bỏ những bản sao không cần thiết và rà soát nơi từng tiếp nhận giá trị rõ. Khi có dấu hiệu dữ liệu cũ đã bị tiếp cận trái phép, phải xử lý như nguy cơ lộ mật khẩu thực sự: xác định tài khoản bị ảnh hưởng, vô hiệu hóa/đặt lại thông tin xác thực theo mức độ rủi ro và thông báo theo quy trình ứng phó sự cố. Chỉ chuyển cột dữ liệu hiện có thành hash **không** xóa được tác hại của những bản sao plaintext đã lộ trước đó.
+If a system currently stores plaintext passwords, stop writing new records in the old way, switch to password hashing implemented via a trusted library, purge unnecessary copies, and audit everywhere plaintext values were received. When there are signs that legacy data was accessed without authorization, treat it as an actual credential compromise: identify affected accounts, invalidate/reset credentials according to risk severity, and notify per the incident response process. Merely converting an existing column into hashes **does not** erase the damage of previously exposed plaintext copies.
 
-## 9. Ghi nhớ khi thiết kế hệ thống
+## 9. Takeaways for System Design
 
-- **Không cần khôi phục mật khẩu cũ để xác thực.** Hệ thống chỉ cần so sánh an toàn giá trị người dùng vừa nhập với password hash đã lưu.
-- **Giả định bản sao dữ liệu có thể bị lộ.** Password hashing với salt riêng và chi phí tính toán phù hợp giúp giảm tốc độ dò đoán ngoại tuyến; không bảo đảm mọi mật khẩu đều không thể bị đoán.
-- **Không đánh đồng các lớp bảo vệ.** TLS bảo vệ đường truyền, kiểm soát truy cập bảo vệ DB, rate limiting/MFA hỗ trợ đăng nhập, còn password hashing bảo vệ giá trị mật khẩu khi dữ liệu xác minh bị đánh cắp.
-- **Bảo vệ toàn bộ vòng đời.** Chọn thuật toán phù hợp, chỉnh chi phí dựa trên đo đạc, tránh log dữ liệu nhạy cảm, dùng quy trình đặt lại mật khẩu an toàn và nâng cấp hash theo thời gian.
+- **No need to recover old passwords for authentication.** The system only needs to safely compare what the user just entered against the stored password hash.
+- **Assume data copies can leak.** Password hashing with unique salts and appropriate computational cost slows offline guessing; it does not guarantee every password is unguessable.
+- **Do not conflate protection layers.** TLS protects transit, access controls protect the DB, rate limiting/MFA protect login, and password hashing protects password values when verification data is stolen.
+- **Protect the entire lifecycle.** Pick an appropriate algorithm, tune cost via benchmarks, avoid logging sensitive data, use a secure password reset flow, and upgrade hashes over time.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): phân biệt hashing và encryption, salt/pepper, lựa chọn Argon2id, scrypt, bcrypt, PBKDF2 và điều chỉnh chi phí.
-- [NIST SP 800-63B-4 — Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): yêu cầu lưu password verifier theo dạng salt + hash chống dò đoán ngoại tuyến, lưu tham số để hỗ trợ nâng cấp và giới hạn đăng nhập sai.
+- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): distinguishes hashing and encryption, salt/pepper, selecting Argon2id, scrypt, bcrypt, PBKDF2, and tuning costs.
+- [NIST SP 800-63B-4 — Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): requirements for storing password verifiers as salt + hash resistant to offline guessing, storing parameters to support upgrades, and throttling failed login attempts.

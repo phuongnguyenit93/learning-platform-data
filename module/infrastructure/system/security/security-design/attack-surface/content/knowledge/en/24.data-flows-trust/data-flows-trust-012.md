@@ -1,194 +1,194 @@
-# Serialization boundary (ranh giới tuần tự hóa dữ liệu)
+# Serialization Boundary
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích serialization và deserialization tạo ra ranh giới xử lý dữ liệu như thế nào trong API, hàng đợi, tệp, cache và giao tiếp giữa dịch vụ.
-- Nhận diện rủi ro khi dữ liệu không tin cậy đi vào parser hoặc được chuyển thành object có hành vi.
-- Phân biệt tính hợp lệ về cú pháp, tính hợp lệ theo schema, ý nghĩa nghiệp vụ và quyền thực hiện hành động.
-- Thiết kế quy trình giải tuần tự hóa có giới hạn kiểu, độ sâu, kích thước, thời gian và tài nguyên.
-- Bảo vệ chữ ký, canonicalization, encoding và các bước chuyển đổi dữ liệu xuyên suốt luồng.
-- Lập kế hoạch kiểm thử và giám sát các điểm tuần tự hóa trong bề mặt tấn công.
+- Explain how serialization and deserialization create data processing boundaries across APIs, queues, files, caches, and inter-service communication.
+- Identify risks when untrusted data enters parsers or is instantiated into objects with behavior.
+- Distinguish syntactic validity, schema validity, business semantics, and action authorization.
+- Design deserialization workflows with limits on type, nesting depth, size, time, and resources.
+- Protect signatures, canonicalization, encoding, and data transformation steps throughout the flow.
+- Plan testing and monitoring for serialization points across the attack surface.
 
-## 1. Serialization boundary là gì?
+## 1. What Is a Serialization Boundary?
 
-Serialization (tuần tự hóa) chuyển dữ liệu hoặc cấu trúc trong bộ nhớ thành một biểu diễn có thể lưu trữ hoặc truyền đi, chẳng hạn JSON, XML, YAML, Protocol Buffers, CBOR hoặc một định dạng nhị phân riêng. Deserialization (giải tuần tự hóa) đọc biểu diễn đó và tái tạo cấu trúc dữ liệu trong chương trình.
+Serialization converts in-memory data or structures into a storable or transmittable representation, such as JSON, XML, YAML, Protocol Buffers, CBOR, or a custom binary format. Deserialization reads that representation and reconstructs data structures inside a program.
 
-**Serialization boundary** là điểm mà dữ liệu đi qua một bộ mã hóa, bộ giải mã, parser hoặc bộ chuyển đổi kiểu để đổi từ một biểu diễn sang một biểu diễn khác. Ranh giới này xuất hiện ở nhiều nơi:
+A **serialization boundary** is a point where data passes through an encoder, decoder, parser, or type converter to transition from one representation to another. This boundary appears in many places:
 
-- Trình duyệt gửi JSON đến API và API phân tích request body.
-- Dịch vụ ghi sự kiện vào message broker; worker đọc và dựng lại sự kiện.
-- Ứng dụng lưu object vào cache hoặc database rồi khôi phục khi đọc.
-- Người dùng tải tệp CSV, XML, YAML, ảnh hoặc tài liệu lên hệ thống.
-- Dịch vụ nhận payload từ webhook hoặc tích hợp với đối tác.
-- Một thành phần chuyển dữ liệu từ JSON sang Protobuf, XML sang object nội bộ hoặc từ schema cũ sang schema mới.
+- A browser sends JSON to an API, and the API parses the request body.
+- A service writes an event to a message broker; a worker reads and reconstructs the event.
+- An application stores objects in a cache or database and restores them on read.
+- A user uploads CSV, XML, YAML, image, or document files to the system.
+- A service receives payloads from webhooks or partner integrations.
+- A component converts data from JSON to Protobuf, XML to internal objects, or an old schema to a new schema.
 
-Mỗi ranh giới đều có thể mở rộng bề mặt tấn công vì parser phải xử lý dữ liệu có thể bị thay đổi, bị cắt cụt, sai định dạng hoặc được tạo có chủ đích để kích hoạt đường xử lý bất thường. Khi parser dựng dữ liệu thành object, lỗi có thể đi xa hơn việc từ chối một chuỗi sai cú pháp: chương trình có thể cấp phát quá nhiều bộ nhớ, đi vào vòng lặp tốn CPU, tạo object ngoài dự kiến hoặc gọi logic khởi tạo không an toàn.
+Each boundary can expand the attack surface because parsers must handle data that may be tampered with, truncated, malformed, or crafted to trigger abnormal code paths. When a parser materializes data into objects, defects can go beyond rejecting a malformed string: the program might allocate excessive memory, spin in a CPU-heavy loop, instantiate unintended objects, or invoke unsafe initialization logic.
 
-Trong module SECURITY_SECURITY_DESIGN_ATTACK_SURFACE, cần kiểm kê các điểm tuần tự hóa như một phần của điểm vào, luồng dữ liệu và ranh giới tin cậy. Hãy xác định nguồn dữ liệu, định dạng, thư viện parser, cấu hình, kiểu được phép, consumer và quyền mà dữ liệu có thể ảnh hưởng.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, inventory serialization points as part of entry points, data flows, and trust boundaries. Document the data source, format, parser library, configuration, permitted types, consumers, and permissions the data can influence.
 
-## 2. Phân biệt các bước kiểm tra
+## 2. Distinguishing Verification Layers
 
-Một payload có thể hợp lệ ở một bước nhưng vẫn không an toàn ở bước tiếp theo. Không nên gộp tất cả thành một kết luận “dữ liệu hợp lệ”.
+A payload can pass one step yet remain unsafe at the next. Never collapse everything into a single conclusion that "data is valid."
 
-| Lớp kiểm tra | Điều được xác nhận | Ví dụ | Điều chưa được xác nhận |
+| Verification Layer | What Is Verified | Example | What Remains Unverified |
 |---|---|---|---|
-| Framing và transport | Ranh giới thông điệp, độ dài và kênh truyền được xử lý đúng. | Request có body trong giới hạn; frame không bị cắt. | Nội dung bên trong có đúng định dạng hay không. |
-| Cú pháp (syntax) | Byte hoặc văn bản tuân theo cú pháp định dạng. | JSON parse thành công; XML well-formed. | Các trường có đúng kiểu và ý nghĩa nghiệp vụ hay không. |
-| Schema và kiểu | Cấu trúc, trường, kiểu, phiên bản và miền giá trị cơ bản phù hợp hợp đồng. | `amount` là số thập phân trong miền cho phép; trường bắt buộc có mặt. | Người gửi có quyền yêu cầu hành động đó hay không. |
-| Ngữ nghĩa nghiệp vụ | Quan hệ và trạng thái dữ liệu hợp lý trong ngữ cảnh hệ thống. | Đơn hàng tồn tại; tiền tệ và số tiền khớp giao dịch. | Chủ thể có được phép thay đổi đơn hàng hay không. |
-| Xác thực và phân quyền | Danh tính nguồn và quyền đối với tài nguyên, hành động được xác minh. | Token hợp lệ; người gọi có quyền cập nhật đúng đơn hàng. | Dữ liệu có an toàn khi render, truy vấn hoặc chuyển tiếp sang parser khác hay không. |
+| Framing and transport | Message boundaries, length, and transport channel are handled properly. | Request body fits size limit; frame is untruncated. | Whether inner content is properly formatted. |
+| Syntax | Bytes or text conform to format syntax. | JSON parses cleanly; XML is well-formed. | Whether fields have valid types and business meaning. |
+| Schema and types | Structure, fields, types, version, and basic value ranges match contract. | `amount` is a decimal in allowed range; required fields exist. | Whether the sender is permitted to request that action. |
+| Business semantics | Data relationships and state make sense in system context. | Order exists; currency and amount match transaction. | Whether the principal is authorized to alter the order. |
+| Authentication and authorization | Source identity and resource/action permissions are verified. | Valid token; caller is authorized to update that order. | Whether data is safe to render, query, or pass to another parser. |
 
-JSON parser chấp nhận `{"role":"admin"}` chỉ xác nhận đây là JSON hợp lệ. Schema có thể xác nhận `role` là chuỗi. Cả hai bước không chứng minh người gửi được quyền tự chọn vai trò. Tương tự, XML well-formed không đồng nghĩa XML an toàn; một object được dựng thành công không đồng nghĩa object đó đáng tin.
+A JSON parser accepting `{"role":"admin"}` confirms only that it is valid JSON. A schema may confirm `role` is a string. Neither step proves the sender is authorized to choose that role. Likewise, well-formed XML does not mean safe XML; a successfully constructed object does not mean a trustworthy object.
 
-## 3. Vì sao ranh giới tuần tự hóa là điểm tấn công?
+## 3. Why Serialization Boundaries Are Attack Targets
 
-### Parser xử lý dữ liệu do nguồn khác kiểm soát
+### Parsers Process Externally Controlled Data
 
-Parser thường là thư viện phức tạp, xử lý nhiều trường hợp biên và có thể có lỗi triển khai. Kẻ tấn công có thể gửi dữ liệu sai cấu trúc, nesting quá sâu, số lượng phần tử quá lớn, chuỗi rất dài, giá trị số cực đoan hoặc tổ hợp trường khiến parser tiêu tốn tài nguyên bất thường.
+Parsers are often complex libraries handling many edge cases and prone to implementation flaws. Attackers can send malformed structures, excessive nesting, huge element counts, very long strings, extreme numbers, or field combinations that cause abnormal resource consumption.
 
-### Deserialization có thể tạo object mang hành vi
+### Deserialization Can Instantiate Behavioral Objects
 
-Một số framework và định dạng cho phép chỉ định kiểu cụ thể, kiểu đa hình, class name, tag hoặc object graph. Nếu ứng dụng cho phép payload chọn kiểu tùy ý, quá trình dựng object có thể kích hoạt constructor, hook, callback hoặc phương thức khôi phục trạng thái. Trong môi trường có class nguy hiểm hoặc thư viện phụ thuộc không an toàn, điều này có thể dẫn tới thực thi hành vi ngoài dự kiến, đọc/ghi tệp, truy cập mạng nội bộ hoặc thực thi mã.
+Some frameworks and formats allow specifying concrete types, polymorphic types, class names, tags, or object graphs. If an application lets payloads select arbitrary types, object construction can trigger constructors, hooks, callbacks, or state-restoration methods. In environments with dangerous classes or unsafe dependencies, this can cause unintended behavior, file read/write, internal network access, or code execution.
 
-Rủi ro thường được gọi là insecure deserialization. Không phải mọi định dạng serialization đều tự động thực thi mã; mức độ nguy hiểm phụ thuộc định dạng, thư viện, cấu hình, kiểu được phép và các gadget có sẵn trong runtime. Dù vậy, thiết kế an toàn nên tránh dựng object tùy ý từ dữ liệu không tin cậy.
+This risk is commonly termed insecure deserialization. Not every serialization format automatically executes code; severity depends on the format, library, configuration, allowed types, and gadgets present in the runtime. Even so, secure designs avoid instantiating arbitrary objects from untrusted data.
 
-### Khác biệt giữa các parser có thể làm lệch quyết định
+### Parser Differentials Can Skew Decisions
 
-Hai thành phần có thể diễn giải cùng một dữ liệu khác nhau do quy tắc về duplicate key, Unicode, số, ngày giờ, null, kiểu boolean, encoding hoặc canonicalization. Nếu gateway kiểm tra theo một cách nhưng dịch vụ phía sau parse theo cách khác, kẻ tấn công có thể vượt qua kiểm tra ở lớp trước và kích hoạt hành vi ở lớp sau.
+Two components can interpret the same data differently due to rules around duplicate keys, Unicode, numbers, dates/times, nulls, booleans, encoding, or canonicalization. If a gateway inspects one interpretation while a backend service parses another, an attacker can bypass checks at the front layer and trigger behavior in the back layer.
 
-### Dữ liệu có thể đi qua nhiều ranh giới liên tiếp
+### Data Can Cross Multiple Consecutive Boundaries
 
-Một request có thể được parse thành object, chuẩn hóa, serialize vào queue, parse lại ở worker, lưu vào database rồi serialize cho một API khác. Mỗi bước có thể thay đổi biểu diễn, mất metadata nguồn gốc hoặc làm xuất hiện ý nghĩa mới. Kiểm tra ở điểm đầu không bảo đảm dữ liệu vẫn an toàn sau mọi biến đổi.
+A request may be parsed into an object, normalized, serialized into a queue, re-parsed in a worker, stored in a database, and serialized again for another API. Each hop can alter representation, strip provenance metadata, or introduce new meanings. Validation at the first point does not guarantee data remains safe after every transformation.
 
-## 4. Các nhóm rủi ro cần nhận diện
+## 4. Risk Categories to Identify
 
-| Nhóm rủi ro | Cách xảy ra | Hậu quả có thể có |
+| Risk Category | How It Occurs | Potential Consequences |
 |---|---|---|
-| Insecure object deserialization | Payload điều khiển class, type metadata hoặc object graph được dựng. | Gọi logic ngoài dự kiến, truy cập tài nguyên hoặc thực thi mã tùy điều kiện runtime. |
-| Type confusion và polymorphic abuse | Bộ giải mã chấp nhận kiểu con hoặc subtype không nằm trong hợp đồng. | Bypass kiểm tra, ép kiểu sai, kích hoạt nhánh xử lý đặc quyền. |
-| Parser differential | Các lớp parse cùng payload theo quy tắc khác nhau. | Bypass gateway, chữ ký hoặc kiểm tra schema; diễn giải sai trường. |
-| Duplicate key và ambiguity | Một đối tượng chứa nhiều khóa trùng hoặc biểu diễn mơ hồ. | Gateway và ứng dụng chọn giá trị khác nhau. |
-| Resource exhaustion | Payload lớn, sâu, nhiều phần tử, nén quá mức hoặc cấu trúc gây CPU cao. | Cạn RAM, CPU, thread, disk hoặc làm nghẽn dịch vụ. |
-| XML external entity (XXE) | XML parser xử lý external entity hoặc DTD không cần thiết. | Đọc tài nguyên cục bộ, gọi mạng ngoài ý muốn hoặc gây SSRF tùy cấu hình. |
-| Unsafe YAML tags / constructors | YAML loader cho phép tag hoặc constructor có thể tạo kiểu tùy ý. | Dựng object không mong muốn hoặc kích hoạt hành vi trong runtime. |
-| Encoding và canonicalization | Các biểu diễn Unicode, percent encoding, dấu phân cách hoặc số được chuẩn hóa không nhất quán. | Vượt kiểm tra, sai chữ ký hoặc sai định danh tài nguyên. |
-| Schema/version drift | Producer và consumer dùng hợp đồng khác phiên bản. | Mất trường, đổi ý nghĩa, fallback nguy hiểm hoặc lỗi xử lý. |
-| Framing và truncation | Độ dài thông điệp, ranh giới frame hoặc giải nén không được kiểm tra. | Ghép thông điệp sai, bỏ qua phần dữ liệu hoặc parser mất đồng bộ. |
+| Insecure object deserialization | Payload controls class, type metadata, or object graph construction. | Unintended logic execution, resource access, or code execution depending on runtime conditions. |
+| Type confusion and polymorphic abuse | Decoder accepts subtypes not covered by the contract. | Bypassed checks, unsafe casts, or privileged code paths triggered. |
+| Parser differentials | Layers parse the same payload under differing rules. | Gateway, signature, or schema bypass; field misinterpretation. |
+| Duplicate keys and ambiguity | An object contains repeated keys or ambiguous encodings. | Gateway and application pick different values. |
+| Resource exhaustion | Oversized, deeply nested, high-element, hyper-compressed, or CPU-heavy payloads. | Exhausts RAM, CPU, threads, disk, or stalls the service. |
+| XML External Entity (XXE) | XML parser processes unnecessary external entities or DTDs. | Local file reads, unintended outbound calls, or SSRF depending on config. |
+| Unsafe YAML tags / constructors | YAML loader permits tags or constructors instantiating arbitrary types. | Unintended object creation or runtime behavior execution. |
+| Encoding and canonicalization | Unicode, percent-encoding, separators, or numbers normalized inconsistently. | Bypassed checks, broken signatures, or wrong resource identifiers. |
+| Schema/version drift | Producer and consumer run incompatible contract versions. | Lost fields, shifted semantics, unsafe fallbacks, or crashes. |
+| Framing and truncation | Message length, frame boundaries, or decompression left unchecked. | Desynchronized messages, skipped data, or parser desync. |
 
-Khi đánh giá rủi ro, hãy xét cả khả năng khai thác lẫn vị trí của parser. Một parser trong worker có quyền đọc nhiều bucket hoặc gọi dịch vụ nội bộ có tác động lớn hơn parser cô lập chỉ có quyền xử lý một tệp tạm thời.
+When assessing risk, consider both exploitability and parser placement. A parser inside a worker allowed to read multiple buckets or call internal services has far greater impact than an isolated parser handling only a single temporary file.
 
-## 5. Thiết kế ranh giới giải tuần tự hóa an toàn
+## 5. Designing Safe Deserialization Boundaries
 
-### Chọn định dạng và parser có chủ đích
+### Choose Formats and Parsers Deliberately
 
-Ưu tiên định dạng có hợp đồng rõ ràng và thư viện được duy trì. Với API và sự kiện, JSON có schema thường dễ kiểm soát hơn object serialization gắn chặt với runtime. Với giao tiếp nội bộ có yêu cầu hiệu năng hoặc schema chặt, có thể dùng Protobuf hoặc định dạng nhị phân có đặc tả rõ. Chọn định dạng không thay thế việc cấu hình parser an toàn.
+Prefer formats with explicit contracts and actively maintained libraries. For APIs and events, schema-backed JSON is usually easier to govern than runtime-coupled object serialization. For internal communication requiring performance or strict schemas, Protobuf or well-specified binary formats work well. Choosing a format never replaces configuring the parser securely.
 
-Tránh dùng cơ chế native object serialization để trao đổi dữ liệu với người dùng, đối tác hoặc giữa các miền tin cậy khác nhau. Các định dạng như Java native serialization, PHP `unserialize`, Python `pickle` và các cơ chế tương tự có thể dựng object hoặc gọi hook đặc thù runtime; chỉ dùng khi dữ liệu và môi trường thực sự nằm trong ranh giới kiểm soát chặt, đồng thời có biện pháp bảo vệ phù hợp. Không giải tuần tự hóa dữ liệu không tin cậy bằng các cơ chế này.
+Avoid native object serialization mechanisms when exchanging data with users, partners, or across distinct trust domains. Formats such as Java native serialization, PHP `unserialize`, Python `pickle`, and similar mechanisms can instantiate objects or invoke runtime-specific hooks; use them only when data and runtime sit strictly within a tightly controlled boundary with appropriate safeguards. Never deserialize untrusted data with these mechanisms.
 
-### Dùng allowlist kiểu và cấu trúc
+### Use Type and Structure Allowlists
 
-- Ánh xạ payload vào DTO hoặc cấu trúc dữ liệu đơn giản chỉ chứa trường cần thiết.
-- Tắt polymorphic typing hoặc auto type nếu ứng dụng không cần.
-- Nếu cần polymorphism, định nghĩa tập subtype cụ thể và allowlist rõ ràng.
-- Không lấy tên class, tên module hoặc đường dẫn constructor từ payload để nạp động.
-- Không cho payload điều khiển callback, factory, plugin, serializer tùy ý hoặc tham chiếu object tùy ý.
-- Loại bỏ trường không được hỗ trợ theo chính sách rõ ràng; không âm thầm diễn giải trường lạ thành quyền hoặc cấu hình.
+- Map payloads onto DTOs or simple data structures containing only required fields.
+- Disable polymorphic typing or auto-typing if the application does not require it.
+- Where polymorphism is required, define an explicit, narrow subtype allowlist.
+- Never load class names, module names, or constructor paths dynamically from payloads.
+- Never let payloads control callbacks, factories, plugins, arbitrary serializers, or arbitrary object references.
+- Reject or strip unsupported fields per explicit policy; never silently interpret unknown fields as privileges or config.
 
-### Đặt giới hạn tài nguyên trước và trong khi parse
+### Enforce Resource Limits Before and During Parsing
 
-Giới hạn cần được áp dụng ở nhiều lớp vì kiểm tra sau parse có thể đã quá muộn:
+Limits must span multiple layers because post-parse checks may arrive too late:
 
-- Kích thước body hoặc frame tối đa trước khi đọc toàn bộ vào bộ nhớ.
-- Thời gian đọc, timeout parse và deadline xử lý tổng thể.
-- Độ sâu nesting, số phần tử, số trường, độ dài chuỗi và kích thước số.
-- Tỷ lệ giải nén tối đa và tổng dung lượng sau giải nén.
-- Số object hoặc node được phép tạo; giới hạn bộ nhớ và concurrency của worker.
-- Giới hạn số bản ghi trong batch và số lần retry.
+- Maximum body or frame size before buffering the full payload into memory.
+- Read timeouts, parse timeouts, and overall processing deadlines.
+- Nesting depth, element counts, field counts, string lengths, and numeric bounds.
+- Maximum decompression ratio and total decompressed size.
+- Maximum instantiated objects/nodes; worker memory and concurrency caps.
+- Batch record limits and retry caps.
 
-Không chỉ dựa vào `Content-Length`, vì header có thể thiếu hoặc sai. Khi streaming, cần đếm byte thực tế và dừng khi vượt ngưỡng. Nếu có nén, phải giới hạn cả dữ liệu nén lẫn dữ liệu sau giải nén để tránh compression bomb.
+Do not rely solely on `Content-Length`, as headers can be missing or misleading. When streaming, count actual bytes and abort upon crossing thresholds. When compression is supported, cap both compressed and decompressed sizes to stop compression bombs.
 
-### Kiểm tra schema nghiêm ngặt
+### Enforce Strict Schema Validation
 
-Xác định trường bắt buộc, trường tùy chọn, kiểu dữ liệu, miền giá trị, độ dài, pattern, số lượng phần tử, quy tắc unknown field và phiên bản schema. Tránh ép kiểu ngầm như chuyển chuỗi tùy ý thành số hoặc chấp nhận nhiều định dạng ngày giờ không thống nhất. Với số tiền, định nghĩa chính xác đơn vị, scale, rounding và currency; không dựa vào số dấu phẩy động nhị phân nếu yêu cầu nghiệp vụ cần số thập phân chính xác.
+Specify required fields, optional fields, data types, value ranges, lengths, patterns, array bounds, unknown-field rules, and schema versions. Avoid implicit coercion such as parsing arbitrary strings into numbers or accepting inconsistent date/time formats. For monetary amounts, specify exact units, scale, rounding, and currency; never rely on binary floating point where exact decimals are required.
 
-Kiểm tra quan hệ giữa trường và trạng thái nghiệp vụ sau khi parse. Ví dụ `status=PAID` không được tự động chấp nhận chỉ vì enum hợp lệ; phải đối chiếu giao dịch và transition được phép từ trạng thái hiện tại.
+Validate cross-field relationships and business state after parsing. For example, `status=PAID` must not be accepted merely because it is a valid enum; verify against the transaction and permitted transitions from current state.
 
-### Xử lý lỗi an toàn
+### Handle Errors Safely
 
-Parser lỗi phải dẫn tới từ chối hoặc cách ly payload theo chính sách. Không tự động chuyển sang parser ít nghiêm ngặt hơn, bỏ qua xác minh chữ ký hoặc dùng chế độ permissive để “cố đọc”. Thông báo lỗi trả cho client nên ngắn gọn; log nội bộ có mã lỗi và vị trí cần thiết nhưng không lưu nguyên payload nhạy cảm hoặc bí mật.
+Parser errors must lead to rejection or quarantine per policy. Never automatically fall back to a more lenient parser, skip signature checks, or enable permissive modes to "try to read anyway." Client-facing error messages should be concise; internal logs should record error codes and locations without storing raw sensitive payloads or secrets.
 
-## 6. Encoding, canonicalization và chữ ký
+## 6. Encoding, Canonicalization, and Signatures
 
-Canonicalization là việc chuyển dữ liệu sang một biểu diễn chuẩn để các thành phần tính toán hoặc so sánh nhất quán. Đây là vấn đề quan trọng khi dữ liệu được ký, băm, so khớp chính sách hoặc dùng làm khóa định danh.
+Canonicalization converts data into a standard representation so components compute or compare consistently. This is critical when data is signed, hashed, matched against policies, or used as lookup keys.
 
-Ví dụ, hai JSON object có thể mang cùng ý nghĩa nhưng khác thứ tự khóa hoặc cách escape chuỗi. Nếu chữ ký được tính trên raw bytes, mọi thay đổi byte đều có thể làm chữ ký khác. Nếu chữ ký được tính trên canonical representation, producer và consumer phải dùng đúng cùng thuật toán canonicalization và cùng quy tắc parse.
+For example, two JSON objects may carry identical meaning while differing in key order or string escaping. If signatures cover raw bytes, any byte change alters the signature. If signatures cover a canonical representation, producer and consumer must use the exact same canonicalization algorithm and parsing rules.
 
-Các nguyên tắc thực hành:
+Practical principles:
 
-1. Xác định rõ chữ ký bao phủ raw bytes, một tập header, timestamp hay canonical representation; tuân theo đặc tả của giao thức.
-2. Khi ký raw body, xác minh chữ ký trên đúng byte sequence đã nhận trước khi parse hoặc biến đổi nội dung.
-3. Khi giao thức yêu cầu canonicalization, dùng implementation chuẩn và thống nhất phiên bản; không tự viết quy tắc sắp xếp khóa hoặc chuẩn hóa Unicode.
-4. Từ chối duplicate key và các biểu diễn mơ hồ nếu chúng có thể khiến producer, gateway và consumer diễn giải khác nhau.
-5. Xác định charset và encoding rõ ràng; tránh fallback tùy tiện giữa UTF-8, UTF-16 hoặc encoding theo locale.
-6. Sau khi parse và xác minh chữ ký, vẫn phải kiểm tra schema, nguồn gốc, tính mới, quyền và ngữ nghĩa nghiệp vụ.
+1. Clarify whether signatures cover raw bytes, selected headers, timestamps, or a canonical representation; follow the protocol specification.
+2. When signing raw bodies, verify the signature over the exact received byte sequence before parsing or transforming content.
+3. When protocols require canonicalization, use standard implementations and aligned versions; never hand-roll key sorting or Unicode normalization rules.
+4. Reject duplicate keys and ambiguous forms if they could cause producer, gateway, and consumer to interpret data differently.
+5. Specify charset and encoding explicitly; avoid arbitrary fallbacks among UTF-8, UTF-16, or locale encodings.
+6. After parsing and verifying signatures, still validate schema, provenance, freshness, permissions, and business semantics.
 
-Chữ ký hợp lệ chỉ cung cấp bằng chứng theo phạm vi mà chữ ký bao phủ. Nó không chứng minh payload đúng nghiệp vụ, chưa bị phát lại, hoặc người gửi được phép thay đổi tài nguyên đích.
+A valid signature provides evidence only for the scope it covers. It does not prove the payload is business-valid, non-replayed, or that the sender is authorized to modify the target resource.
 
-## 7. Ví dụ định dạng và cấu hình parser
+## 7. Format and Parser Configuration Examples
 
-### JSON API
+### JSON APIs
 
-Với JSON, cần quyết định cách xử lý duplicate key, số rất lớn, `null`, trường không biết và độ sâu nesting. Một số thư viện giữ giá trị cuối cùng khi khóa trùng, thư viện khác có thể giữ giá trị đầu tiên hoặc báo lỗi. Nếu API gateway và ứng dụng khác hành vi, request có thể được kiểm tra một nội dung nhưng thực thi nội dung khác.
+For JSON, decide how to handle duplicate keys, huge numbers, `null`, unknown fields, and nesting depth. Some libraries keep the last value on duplicate keys, while others keep the first or raise an error. If the API gateway and application behave differently, a request can be inspected under one payload and executed under another.
 
-Ví dụ payload:
+Example payload:
 
 ```json
 {
   "account_id": "acct-204",
   "amount": "125.50",
   "currency": "VND",
-  "memo": "Thanh toán hóa đơn"
+  "memo": "Invoice payment"
 }
 ```
 
-Ứng dụng nên parse bằng parser có giới hạn, từ chối khóa trùng, xác thực schema và kiểm tra `account_id` theo danh tính người gọi ở phía máy chủ. Trường `amount` nên có kiểu và quy tắc biểu diễn được định nghĩa trong hợp đồng; không để mỗi thành phần tự chọn cách parse số.
+The application should parse with bounded limits, reject duplicate keys, validate the schema, and verify `account_id` against the caller's identity server-side. The `amount` field should have an explicit type and representation in the contract; never let each component choose its own number-parsing behavior.
 
 ### XML
 
-Nếu không cần DTD và external entity, hãy tắt chúng. Tắt external general entities, external parameter entities và truy cập mạng/tệp từ parser; giới hạn entity expansion, độ sâu và kích thước. Cấu hình cần được xác minh trên đúng thư viện và phiên bản runtime đang triển khai. Nếu chỉ cần trao đổi dữ liệu đơn giản, cân nhắc định dạng ít tính năng hơn.
+If DTDs and external entities are unneeded, disable them. Disable external general entities, external parameter entities, and network/file access from the parser; limit entity expansion, depth, and size. Verify configuration against the exact runtime library version deployed. For simple data exchange, consider a less feature-heavy format.
 
 ### YAML
 
-YAML có hệ thống tag và kiểu phong phú. Với nội dung từ bên ngoài, dùng safe loader chỉ tạo các kiểu dữ liệu cơ bản; không cho custom constructor hoặc tag tùy ý. Hạn chế alias expansion, độ sâu và số node. Tài liệu cấu hình nội bộ cũng cần được bảo vệ quyền ghi vì một file cấu hình có thể tác động đến hành vi của dịch vụ.
+YAML features a rich tag and type system. For external content, use safe loaders constructing only basic data types; disallow custom constructors or arbitrary tags. Bound alias expansion, depth, and node counts. Internal configuration files also require write protection since config files can control service behavior.
 
-### Binary formats và schema registry
+### Binary Formats and Schema Registries
 
-Protobuf, Avro hoặc CBOR vẫn cần giới hạn kích thước, độ sâu và số trường. Schema registry giúp quản lý tương thích nhưng không tự xác thực nguồn gửi hay quyền nghiệp vụ. Cần kiểm soát ai được publish schema, quy trình review thay đổi, compatibility mode và cách consumer xử lý field mới hoặc enum chưa biết.
+Protobuf, Avro, and CBOR still require size, depth, and field-count limits. Schema registries manage compatibility but do not authenticate senders or enforce business permissions. Control who can publish schemas, review validation-relaxing changes, enforce compatibility modes, and define how consumers handle new fields or unknown enums.
 
-## 8. Ví dụ thực tế: API nhận dữ liệu và chuyển vào queue
+## 8. Real-World Example: API Ingesting Data and Publishing to a Queue
 
-Giả sử API nhận request tạo lệnh chuyển tiền, sau đó phát sự kiện cho worker xử lý. Nếu API parse JSON rồi serialize object tùy ý vào queue, ranh giới tin cậy bị kéo dài sang worker. Worker không nên giả định sự kiện đã được xác thực chỉ vì nó đến từ broker nội bộ.
+Suppose an API receives a transfer-creation request and emits an event for a worker to process. If the API parses JSON and serializes an arbitrary object into the queue, the trust boundary stretches to the worker. The worker must never assume an event is verified merely because it came from an internal broker.
 
 ```mermaid
 flowchart LR
-    A[Client / T0] --> B[HTTP framing và giới hạn body]
-    B --> C[JSON parser an toàn]
-    C --> D[Schema và quy tắc nghiệp vụ]
-    D --> E[Authentication và authorization]
-    E --> F[DTO sự kiện allowlist]
+    A[Client / T0] --> B[HTTP framing and body limit]
+    B --> C[Safe JSON parser]
+    C --> D[Schema and business rules]
+    D --> E[Authentication and authorization]
+    E --> F[Allowlisted event DTO]
     F --> G[Message broker]
-    G --> H[Worker parse và kiểm tra schema/version]
-    H --> I[Kiểm tra quyền, trạng thái và idempotency]
+    G --> H[Worker parse and schema/version check]
+    H --> I[Permission, state and idempotency checks]
     I --> J[(Ledger / database)]
 ```
 
-Ở API, kiểm tra kích thước trước khi parse, từ chối JSON mơ hồ, xác thực schema, đối chiếu tài khoản và quyền người gọi. Sau đó tạo một event DTO mới chỉ gồm các trường cần thiết, gắn event ID, schema version và metadata nguồn gốc. Không serialize nguyên object request hoặc object framework chứa session, quyền hay tham chiếu nội bộ.
+At the API, enforce size limits before parsing, reject ambiguous JSON, validate schemas, and check account ownership and caller permissions. Then construct a fresh event DTO containing only required fields, attaching event ID, schema version, and provenance metadata. Never serialize raw request objects or framework objects holding sessions, permissions, or internal references.
 
-Ở worker, xác minh producer hoặc quyền truy cập queue theo cơ chế của broker, kiểm tra version và schema lần nữa, giới hạn payload, chống xử lý lặp và kiểm tra trạng thái tài nguyên trước khi ghi. Worker có thể nhận message từ retry, dead-letter queue hoặc producer khác; do đó cần xác minh điều kiện tại consumer.
+At the worker, verify producer or queue access per broker controls, re-check version and schema, cap payload sizes, prevent duplicate execution, and verify resource state before writing. Workers can receive messages from retries, dead-letter queues, or other producers, so checks must hold at the consumer.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```text
 function createTransfer(request, principal):
@@ -214,104 +214,104 @@ function createTransfer(request, principal):
     publishToAuthorizedQueue(serializeJson(event))
 ```
 
-Đây là giả mã mô tả thứ tự và ranh giới kiểm soát. Các tên hàm, giới hạn và schema cần được thay bằng thư viện, hợp đồng và ngưỡng phù hợp với hệ thống thực tế. Worker vẫn phải thực hiện kiểm tra riêng trước khi áp dụng sự kiện.
+This pseudocode illustrates control order and boundaries. Function names, limits, and schemas must be replaced with libraries, contracts, and thresholds suited to the actual system. The worker still must perform independent checks before applying the event.
 
-## 9. Ví dụ thực tế: xử lý tệp do đối tác gửi
+## 9. Real-World Example: Processing Partner-Submitted Files
 
-Một đối tác gửi tệp XML nén theo lịch. Pipeline nhận tệp có thể gồm các bước:
+A partner sends compressed XML files on a schedule. An ingestion pipeline might proceed as follows:
 
-1. Xác thực kênh và nguồn gửi theo hợp đồng tích hợp; lưu mã đối tác, thời điểm nhận và hash của tệp gốc.
-2. Giới hạn kích thước tệp nén, loại nội dung, thời gian tải và số lần gửi.
-3. Giải nén trong vùng tạm cô lập, giới hạn tổng kích thước sau giải nén và số entry nếu là archive.
-4. Dùng XML parser đã tắt DTD/external entity; giới hạn độ sâu, số node và thời gian parse.
-5. Kiểm tra schema phiên bản được phép, sau đó kiểm tra quy tắc nghiệp vụ và quan hệ giữa các bản ghi.
-6. Chuyển dữ liệu sang DTO nội bộ allowlist; không giữ lại class metadata hoặc cấu trúc tùy ý từ parser.
-7. Đối chiếu tenant, quyền đối tác, khóa định danh và tính mới; xử lý idempotent trước khi ghi.
-8. Cách ly tệp lỗi, ghi mã lý do và cho phép phát lại có kiểm soát sau khi xử lý nguyên nhân.
+1. Authenticate channel and sender per integration contract; record partner ID, receipt timestamp, and original file hash.
+2. Cap compressed file size, content type, upload duration, and submission frequency.
+3. Decompress in an isolated staging zone, capping total decompressed size and archive entry count.
+4. Parse using an XML parser with DTDs/external entities disabled; cap depth, node count, and parse time.
+5. Validate against allowed schema versions, then validate business rules and cross-record relationships.
+6. Map data into an allowlisted internal DTO; retain no class metadata or arbitrary parser structures.
+7. Reconcile tenant, partner permissions, identifiers, and freshness; process idempotently before writing.
+8. Quarantine failed files, log reason codes, and allow controlled replay once root causes are resolved.
 
-Hash của tệp giúp nhận diện nội dung byte đã nhận; nó không chứng minh nguồn gửi nếu không có cơ chế xác thực đi kèm. Chữ ký của đối tác giúp xác minh nguồn và tính toàn vẹn trong phạm vi đã ký; vẫn phải kiểm tra schema, quyền và nội dung nghiệp vụ.
+A file hash identifies the received byte sequence; it does not prove sender identity without accompanying authentication. A partner signature proves origin and integrity within the signed scope; schemas, permissions, and business content still require verification.
 
-## 10. Quản lý schema và thay đổi phiên bản
+## 10. Managing Schemas and Version Changes
 
-Serialization boundary thường tồn tại lâu hơn một phiên bản ứng dụng. Producer có thể được nâng cấp trước consumer, message có thể nằm trong queue nhiều giờ, dữ liệu cache có thể tồn tại qua một lần deploy và tệp lưu trữ có thể được đọc lại sau nhiều năm. Vì vậy, schema evolution là một phần của thiết kế an toàn.
+Serialization boundaries often outlive a single application release. Producers may upgrade before consumers, messages may sit in queues for hours, cached data may span deployments, and archived files may be read years later. Thus, schema evolution is part of secure design.
 
-- Gắn schema version rõ ràng vào thông điệp hoặc envelope.
-- Định nghĩa chính sách tương thích: field mới có bắt buộc không, consumer cũ xử lý ra sao, enum mới được từ chối hay đưa vào trạng thái unknown.
-- Không tái sử dụng field cũ cho ý nghĩa hoặc đơn vị mới.
-- Với thay đổi không tương thích, dùng version mới hoặc migration có kiểm soát.
-- Kiểm tra schema tại cả producer và consumer; không chỉ dựa vào registry.
-- Kiểm soát quyền tạo và publish schema, review thay đổi có thể làm nới lỏng validation.
-- Lưu mẫu dữ liệu kiểm thử đại diện và trường hợp biên cho các phiên bản còn được hỗ trợ.
-- Có thời hạn loại bỏ schema cũ và kế hoạch xử lý message tồn đọng.
+- Include an explicit schema version in messages or envelopes.
+- Define compatibility policies: whether new fields are required, how legacy consumers handle them, and whether unknown enums are rejected or mapped to an unknown state.
+- Never repurpose old fields for new meanings or units.
+- For breaking changes, introduce a new version or controlled migration.
+- Validate schemas at both producers and consumers; do not rely solely on a registry.
+- Control who can create and publish schemas, reviewing changes that relax validation.
+- Keep representative test payloads and edge cases for all supported versions.
+- Set deprecation dates for legacy schemas and plans for draining old messages.
 
-Khi chuyển đổi giữa hai schema, ghi lại phiên bản nguồn, phiên bản đích và quy tắc mapping. Trường bị bỏ, đổi tên hoặc chuyển kiểu có thể làm mất thông tin bảo mật hoặc quyền sở hữu nếu migration không được thiết kế cẩn thận.
+When converting between two schemas, document source version, target version, and mapping rules. Dropped, renamed, or type-converted fields can strip security metadata or ownership if migrations are carelessly designed.
 
-## 11. Kiểm thử serialization boundary
+## 11. Testing Serialization Boundaries
 
-Kiểm thử cần bao phủ định dạng, thư viện, cấu hình và các đường đi thực tế. Các nhóm ca nên có:
+Testing must cover formats, libraries, configurations, and real execution paths. Include these categories:
 
-| Nhóm | Ca kiểm thử tiêu biểu | Kết quả mong đợi |
+| Category | Representative Test Cases | Expected Result |
 |---|---|---|
-| Cú pháp | JSON/XML/YAML sai cú pháp, byte không hợp lệ, payload bị cắt. | Từ chối có kiểm soát; parser không crash hoặc rơi vào fallback yếu hơn. |
-| Duplicate và ambiguity | JSON duplicate key, Unicode tương đương, encoding không thống nhất. | Từ chối hoặc xử lý theo một quy tắc duy nhất được tài liệu hóa. |
-| Schema và kiểu | Thiếu field, field lạ, sai kiểu, enum chưa biết, số vượt miền. | Không tạo hành động ngoài hợp đồng; lỗi được phân loại rõ. |
-| Object construction | Type metadata, class name, tag hoặc subtype không nằm trong allowlist. | Không nạp kiểu tùy ý; payload bị từ chối. |
-| Resource exhaustion | Payload lớn, nesting sâu, nhiều phần tử, chuỗi dài, archive expansion. | Bị chặn trong giới hạn; dịch vụ vẫn đáp ứng các request hợp lệ khác. |
-| XML/YAML đặc thù | DTD, external entity, alias expansion, custom tag. | Tính năng nguy hiểm bị vô hiệu hóa hoặc payload bị từ chối. |
-| Chữ ký | Raw body thay đổi, canonicalization khác, timestamp cũ, chữ ký sai. | Xác minh thất bại đúng cách; không parse/áp dụng theo luồng tin cậy. |
-| Schema evolution | Message phiên bản cũ/mới, field thêm/bỏ, enum mới. | Consumer xử lý theo compatibility policy và không nâng quyền ngoài ý muốn. |
-| Luồng nhiều chặng | Parse → transform → serialize → queue → parse lại. | Metadata nguồn gốc và quy tắc kiểm soát được duy trì ở từng chặng. |
+| Syntax | Malformed JSON/XML/YAML, invalid bytes, truncated payloads. | Controlled rejection; parser does not crash or fall back to weaker modes. |
+| Duplicates and ambiguity | Duplicate JSON keys, equivalent Unicode, inconsistent encodings. | Rejected or handled by a single documented rule. |
+| Schemas and types | Missing fields, unknown fields, wrong types, unknown enums, out-of-range numbers. | No out-of-contract actions; errors clearly categorized. |
+| Object construction | Type metadata, class names, tags, or subtypes outside allowlists. | No arbitrary types loaded; payload rejected. |
+| Resource exhaustion | Oversized payloads, deep nesting, high element counts, long strings, archive expansion. | Blocked within limits; service remains responsive to valid requests. |
+| XML/YAML specifics | DTDs, external entities, alias expansion, custom tags. | Dangerous features disabled or payloads rejected. |
+| Signatures | Altered raw body, differing canonicalization, stale timestamps, bad signatures. | Verification fails properly; payload never parsed/applied via trusted path. |
+| Schema evolution | Old/new version messages, added/removed fields, new enums. | Consumers follow compatibility policy without unintended privilege elevation. |
+| Multi-hop flows | Parse → transform → serialize → queue → re-parse. | Provenance metadata and control rules preserved at every hop. |
 
-Fuzzing hữu ích để khám phá parser crash, vòng lặp, lỗi bộ nhớ và trường hợp biên. Chỉ fuzz trong môi trường được phép, có giới hạn tài nguyên và dữ liệu thử nghiệm. Regression corpus nên lưu payload đã phát hiện lỗi, sau khi loại bỏ bí mật và dữ liệu cá nhân.
+Fuzzing effectively uncovers parser crashes, infinite loops, memory bugs, and edge cases. Fuzz only in authorized environments with resource limits and test data. Regression corpora should retain triggering payloads after stripping secrets and personal data.
 
-## 12. Giám sát và phản ứng
+## 12. Monitoring and Response
 
-Theo dõi các chỉ số và sự kiện gắn trực tiếp với parser:
+Track metrics and events tied directly to parsers:
 
-- Số payload bị từ chối theo parser, định dạng, phiên bản schema và mã lỗi.
-- Tỷ lệ parse timeout, giới hạn kích thước, giới hạn độ sâu hoặc giới hạn giải nén bị kích hoạt.
-- CPU, RAM, số worker đang bận và độ trễ theo từng loại payload.
-- Tần suất unknown field, schema mismatch và version không được hỗ trợ.
-- Số lần chữ ký sai, duplicate event, message replay và dead-letter tăng bất thường.
-- Thay đổi phiên bản thư viện parser, cấu hình parser, schema registry và quyền publish schema.
+- Rejected payloads by parser, format, schema version, and error code.
+- Rates of parse timeouts, size caps, depth caps, or decompression caps triggered.
+- CPU, RAM, active workers, and latency per payload type.
+- Frequency of unknown fields, schema mismatches, and unsupported versions.
+- Spikes in bad signatures, duplicate events, message replays, and dead-letter queues.
+- Changes to parser library versions, parser configs, schema registries, and schema publish rights.
 
-Log nên có correlation ID, producer identity, định dạng, schema version, kích thước, kết quả kiểm tra và mã lý do. Không ghi toàn bộ payload, token, khóa, mật khẩu hoặc dữ liệu nhạy cảm nếu không có nhu cầu và kiểm soát phù hợp. Với payload nghi vấn, lưu mẫu đã khử nhạy cảm trong kho cách ly có quyền truy cập hạn chế và thời hạn lưu rõ ràng.
+Logs should include correlation IDs, producer identities, formats, schema versions, sizes, validation outcomes, and reason codes. Never log full payloads, tokens, keys, passwords, or sensitive data without explicit need and safeguards. For suspicious payloads, store sanitized samples in a quarantine store with restricted access and clear retention.
 
-Khi phát hiện khai thác hoặc parser bất thường, có thể tạm giới hạn loại payload hoặc producer liên quan, cô lập worker, giữ bằng chứng, rà soát message đã được xử lý và thu hồi credential nếu có dấu hiệu lộ lọt. Không xóa log hoặc message trước khi xác định yêu cầu điều tra và quy trình lưu giữ bằng chứng.
+When exploitation or abnormal parser behavior is detected, temporarily throttle offending payload types or producers, isolate workers, preserve evidence, audit already-processed messages, and revoke credentials if leakage is suspected. Never delete logs or messages before confirming investigative and evidence-preservation requirements.
 
-## 13. Checklist rà soát một serialization boundary
+## 13. Serialization Boundary Review Checklist
 
-- [ ] Đã kiểm kê nguồn, đích, định dạng, parser, thư viện và phiên bản runtime.
-- [ ] Đã xác định dữ liệu có thể do người dùng, đối tác hoặc producer nào kiểm soát.
-- [ ] Có framing và giới hạn byte thực tế trước khi đọc toàn bộ payload.
-- [ ] Parser được cấu hình an toàn; DTD, external entity, custom constructor hoặc auto type được tắt khi không cần.
-- [ ] Kiểu và subtype được allowlist; payload không thể nạp class hoặc callback tùy ý.
-- [ ] Có giới hạn độ sâu, số node, độ dài chuỗi, kích thước giải nén, thời gian và concurrency.
-- [ ] Duplicate key, encoding và canonicalization có quy tắc nhất quán giữa gateway, producer và consumer.
-- [ ] Schema, version, kiểu, miền giá trị và quy tắc nghiệp vụ được xác minh.
-- [ ] Danh tính nguồn và quyền trên tài nguyên được kiểm tra độc lập với kết quả parse.
-- [ ] Chữ ký được xác minh đúng phạm vi byte hoặc canonical representation theo đặc tả.
-- [ ] Dữ liệu sau chuyển đổi giữ được provenance, event ID và metadata phiên bản cần thiết.
-- [ ] Consumer kiểm tra lại payload và xử lý idempotent; không tin mù quáng message từ queue nội bộ.
-- [ ] Có kiểm thử âm tính, fuzzing phù hợp, giám sát parser và quy trình cách ly payload lỗi.
-- [ ] Thay đổi schema, parser hoặc quyền publish được review và theo dõi.
+- [ ] Sources, destinations, formats, parsers, libraries, and runtime versions are inventoried.
+- [ ] Data controllable by users, partners, or producers is identified.
+- [ ] Framing and real byte limits execute before buffering full payloads.
+- [ ] Parsers are securely configured; DTDs, external entities, custom constructors, and auto-typing are disabled when unneeded.
+- [ ] Types and subtypes are allowlisted; payloads cannot load arbitrary classes or callbacks.
+- [ ] Limits exist for nesting depth, node counts, string lengths, decompressed size, time, and concurrency.
+- [ ] Duplicate keys, encodings, and canonicalization rules match across gateway, producer, and consumer.
+- [ ] Schemas, versions, types, ranges, and business rules are verified.
+- [ ] Source identity and resource permissions are verified independently of parsing success.
+- [ ] Signatures are verified over the exact byte scope or canonical representation specified.
+- [ ] Transformed data retains provenance, event IDs, and required version metadata.
+- [ ] Consumers re-validate payloads and handle them idempotently; internal queue messages are not blindly trusted.
+- [ ] Negative tests, appropriate fuzzing, parser monitoring, and quarantine procedures exist.
+- [ ] Schema, parser, or publish-permission changes are reviewed and monitored.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-**Tình huống 1:** API gateway parse JSON và xác nhận trường `role` là chuỗi. Dịch vụ phía sau dùng giá trị đó để quyết định quyền quản trị. Đây có phải kiểm soát phân quyền hợp lệ không?
+**Scenario 1:** An API gateway parses JSON and verifies the `role` field is a string. A backend service uses that value to grant administrative rights. Is this valid authorization control?
 
-**Gợi ý trả lời:** Không. Kiểm tra kiểu chỉ xác nhận cấu trúc. Vai trò phải đến từ nguồn danh tính có thẩm quyền và được gắn với principal đã xác thực; quyền trên tài nguyên và hành động phải được kiểm tra ở phía máy chủ.
+**Suggested answer:** No. Type checking verifies structure only. Roles must come from an authoritative identity source bound to an authenticated principal; resource and action permissions must be enforced server-side.
 
-**Tình huống 2:** Một payload XML có chữ ký hợp lệ nhưng parser được cấu hình cho phép external entity. Có thể xử lý ngay không?
+**Scenario 2:** An XML payload carries a valid signature, yet the parser is configured to allow external entities. Can it be processed immediately?
 
-**Gợi ý trả lời:** Không. Chữ ký không vô hiệu hóa rủi ro parser. Cần xác minh đúng phạm vi chữ ký, dùng parser tắt DTD/external entity khi không cần, giới hạn tài nguyên, kiểm tra schema và ngữ nghĩa trước khi áp dụng dữ liệu.
+**Suggested answer:** No. Signatures do not neutralize parser risks. Verify signature scope properly, use a parser with DTDs/external entities disabled when unneeded, enforce resource limits, and validate schema and semantics before applying data.
 
-**Tình huống 3:** Producer đã validate message trước khi gửi vào queue. Worker có cần parse và kiểm tra schema lại không?
+**Scenario 3:** A producer validates a message before pushing it to a queue. Does the worker still need to parse and re-validate the schema?
 
-**Gợi ý trả lời:** Có. Queue có thể nhận message từ nhiều producer, message có thể cũ hoặc được phát lại, schema có thể thay đổi và worker là điểm thực thi hành động. Consumer phải xác minh producer theo chính sách, kiểm tra schema/version, quyền, trạng thái và idempotency.
+**Suggested answer:** Yes. Queues may receive messages from multiple producers, messages may be stale or replayed, schemas may evolve, and the worker executes actions. Consumers must verify producers per policy, re-check schema/version, permissions, state, and idempotency.
 
-**Bài tập áp dụng:** Chọn một điểm serialization trong hệ thống, ví dụ API JSON, webhook, queue event, tệp XML/YAML hoặc cache object. Vẽ luồng byte → parser → cấu trúc dữ liệu → kiểm tra → hành động. Ghi rõ ai kiểm soát đầu vào, kiểu nào được phép, giới hạn tài nguyên, khác biệt parser có thể xảy ra, cách xác minh chữ ký và nơi kiểm tra quyền. Tạo ít nhất năm payload âm tính gồm sai cú pháp, sai schema, duplicate/ambiguous field, vượt giới hạn và kiểu không được phép; mô tả kết quả mong đợi ở parser và consumer.
+**Applied exercise:** Choose a serialization point in your system, such as a JSON API, webhook, queue event, XML/YAML file, or cached object. Trace bytes → parser → data structure → checks → action. Document who controls the input, which types are allowed, resource limits, potential parser differentials, how signatures are verified, and where permissions are checked. Craft at least five negative payloads covering bad syntax, bad schema, duplicate/ambiguous fields, exceeded limits, and disallowed types; describe expected outcomes at the parser and consumer.
 
-## Kết luận
+## Conclusion
 
-Serialization boundary là điểm chuyển đổi mà dữ liệu có thể bước vào parser, được dựng thành cấu trúc mới và ảnh hưởng tới hành động của ứng dụng. Thiết kế an toàn cần kiểm soát định dạng, parser, kiểu được phép, giới hạn tài nguyên, schema, canonicalization, nguồn gốc và quyền tại từng chặng. Hãy coi mọi lần parse và serialize lại là một phần của luồng dữ liệu cần kiểm kê, kiểm thử và giám sát; dữ liệu đã được parse thành công vẫn cần được xác minh theo ngữ cảnh trước khi hệ thống tin cậy hoặc thực thi.
+A serialization boundary is a transition point where data enters a parser, materializes into new structures, and influences application behavior. Secure design controls formats, parsers, allowed types, resource limits, schemas, canonicalization, provenance, and permissions at every stage. Treat every parse and re-serialization step as part of the data flow requiring inventory, testing, and monitoring; successfully parsed data still needs contextual verification before the system trusts or acts upon it.

@@ -1,73 +1,73 @@
-# Recent authentication window: Cửa sổ xác thực gần đây trong khôi phục tài khoản
+# Recent authentication window in account recovery
 
-## 1. Khái niệm và mục tiêu
+## 1. Concept and objective
 
-Trong chương **Reauthentication** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, **recent authentication window** là khoảng tuổi tối đa mà một thao tác chấp nhận đối với bằng chứng xác thực đã được kiểm tra. Nó giúp trả lời: “Người yêu cầu đã xác thực đủ gần đây để thực hiện thao tác này chưa?”
+In the **Reauthentication** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, the **recent authentication window** is the maximum age an operation accepts for verified authentication evidence. It helps answer: "Has the requester authenticated recently enough to perform this operation?"
 
-Ví dụ, một session vẫn hợp lệ để xem nội dung thông thường, nhưng sự kiện xác thực tạo ra nó đã diễn ra từ nhiều giờ trước. Khi người dùng muốn thay email recovery hoặc xóa phương tiện MFA cuối cùng, ứng dụng có thể yêu cầu bằng chứng mới thay vì chỉ dựa vào cookie còn hiệu lực.
+For example, a session may still be valid for viewing ordinary content, yet the authentication event that created it took place hours earlier. When the user wants to change their recovery email or remove the last MFA method, the application can require fresh evidence rather than relying solely on an active cookie.
 
-Trong luồng khôi phục, câu hỏi này đặc biệt quan trọng. Kẻ tấn công có thể giữ session cũ, lợi dụng một kết quả xác minh được dùng lại quá lâu, hoặc làm hệ thống coi token vừa refresh là người dùng vừa xác thực. Một cửa sổ được thiết kế đúng phải dựa trên sự kiện xác thực thật và chính sách của thao tác, không dựa trên việc trình duyệt vừa gửi request.
+In recovery flows, this question is especially critical. An attacker could hold an old session, abuse a verification result reused for too long, or make the system treat a newly refreshed token as if the user just authenticated. A properly designed window must rely on genuine authentication events and operation policy, not on the browser having just sent a request.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt độ mới của xác thực với tuổi session, hoạt động gần nhất và hạn dùng token.
-- Đặt điều kiện thời gian rõ ràng cho từng thao tác recovery nhạy cảm.
-- Lưu bằng chứng xác thực cùng chủ thể, phương thức, thời điểm và phiên bản bảo mật liên quan.
-- Xử lý session còn hạn nhưng bằng chứng quá cũ, bằng chứng còn mới nhưng không đủ mạnh, và sự kiện bảo mật làm mất hiệu lực kết quả cũ.
-- Thực thi kiểm tra phía máy chủ, kể cả khi dùng IdP và khi có request chạy đồng thời.
+- Distinguish authentication freshness from session age, latest activity, and token lifetime.
+- Set clear timing conditions for each sensitive recovery operation.
+- Store authentication evidence alongside principal, method, timestamp, and relevant security version.
+- Handle unexpired sessions with stale evidence, fresh evidence that is insufficiently strong, and security events that invalidate prior results.
+- Enforce checks server-side, including when using an IdP and under concurrent requests.
 
-Các giá trị như hai hoặc năm phút trong bài là **chính sách minh họa**, không phải cửa sổ xác thực gần đây bắt buộc chung cho mọi hệ thống.
+Values such as two or five minutes in this lesson are **illustrative policies**, not mandatory universal recent authentication windows for all systems.
 
-## 2. “Gần đây” chỉ là một chiều của quyết định
+## 2. "Recent" is only one dimension of the decision
 
-### 2.1. Những câu hỏi phải được trả lời riêng
+### 2.1. Questions that must be answered separately
 
-| Chiều đánh giá | Câu hỏi | Ví dụ không đạt |
+| Evaluation dimension | Question | Failing example |
 | --- | --- | --- |
-| Hiệu lực session | Phiên hiện tại còn được chấp nhận không? | Session đã bị thu hồi sau reset |
-| Chủ thể và phạm vi | Bằng chứng thuộc đúng tài khoản, tenant và ngữ cảnh không? | Xác thực lại nhầm tài khoản ở màn hình SSO |
-| Độ mới | Bằng chứng đã xảy ra cách đây bao lâu? | MFA thành công từ sáng nhưng thao tác vào buổi chiều |
-| Đặc tính bảo đảm | Bằng chứng có đáp ứng phương thức và điều kiện yêu cầu không? | Chỉ nhập mật khẩu trong khi thao tác yêu cầu phương án khác |
-| Quyền nghiệp vụ | Người này có được làm thao tác không? | Xác thực mới nhưng không có quyền quản trị |
-| Trạng thái bảo mật | Credential, tài khoản và kết quả xác thực còn hợp lệ không? | Credential vừa bị thu hồi vì nghi lộ |
-| Ràng buộc thao tác | Bằng chứng/quyền tạm có dùng được cho mục đích này không? | Quyền đăng ký lại MFA bị dùng để đổi email recovery |
+| Session validity | Is the current session still accepted? | Session was revoked after a reset |
+| Principal and scope | Does evidence belong to the right account, tenant, and context? | Reauthenticated with the wrong account on an SSO screen |
+| Freshness | How long ago did the evidence occur? | MFA succeeded in the morning but operation happens in the afternoon |
+| Assurance properties | Does evidence satisfy the required method and conditions? | Password only when the operation requires another plan |
+| Business permissions | Is this user allowed to perform the operation? | Fresh authentication but lacks admin privileges |
+| Security state | Are the credential, account, and authentication result still valid? | Credential was just revoked due to suspected compromise |
+| Operation binding | Can this evidence/temporary grant be used for this purpose? | Permission to re-enroll MFA used to change recovery email |
 
-Không dùng một cờ `recently_authenticated = true` để đại diện cho tất cả các chiều trên. Cờ đó không cho biết xác thực ai, bằng cách nào, khi nào, để làm gì hoặc dựa trên trạng thái tài khoản nào.
+Do not use a single `recently_authenticated = true` flag to represent all of these dimensions. Such a flag does not tell who was authenticated, how, when, for what purpose, or under what account state.
 
-### 2.2. Mới không tự đồng nghĩa mạnh
+### 2.2. Fresh does not automatically mean strong
 
-Một lần nhập mật khẩu cách đây mười giây có thể mới nhưng không đủ cho chính sách thay phương tiện MFA. Một lần xác thực mạnh cách đây ba giờ có thể đủ đặc tính nhưng không đủ mới. Cả hai trường hợp đều cần xử lý, song không nhất thiết yêu cầu cùng một bước bổ sung.
+A password entry ten seconds ago may be fresh yet insufficient for an MFA replacement policy. A strong authentication three hours ago may satisfy the properties yet lack freshness. Both cases require handling, though not necessarily the same additional step.
 
-Mức cần đạt phải xuất phát từ thao tác và mô hình rủi ro. Không xếp hạng phương thức chỉ bằng tên gọi do client gửi như `strong`, `trusted` hoặc `passkey`. Máy chủ phải biết bằng chứng nào đã được kiểm tra và những điều kiện của nó.
+The required level must derive from the operation and risk model. Do not rank methods solely by client-supplied labels like `strong`, `trusted`, or `passkey`. The server must know which evidence was verified and under what conditions.
 
-### 2.3. Cửa sổ gần đây khác timeout session
+### 2.3. Recent window differs from session timeout
 
-NIST phân biệt timeout tổng thể và timeout không hoạt động của session. Chúng quản lý việc duy trì phiên, không tự thay thế yêu cầu về độ mới của một thao tác cụ thể. Xem [NIST SP 800-63B-4, Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/).
+NIST distinguishes overall timeout and inactivity timeout for sessions. They govern session continuation and do not automatically replace freshness requirements for a specific operation. See [NIST SP 800-63B-4, Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/).
 
-Trong thiết kế ứng dụng, session có thể tiếp tục cho phép đọc dữ liệu thông thường khi cửa sổ của thao tác đổi email đã hết. Ngược lại, một sự kiện xác thực vừa xảy ra không cứu được một session đã bị thu hồi. Trước hết phải có một ngữ cảnh truy cập hợp lệ để sử dụng bằng chứng.
+In application design, a session can continue permitting ordinary data reads after the email-change window has expired. Conversely, a just-occurred authentication event cannot rescue a revoked session. There must first be a valid access context in which to use the evidence.
 
-## 3. Chọn đúng mốc thời gian
+## 3. Choosing the right timestamps
 
-### 3.1. Các mốc dễ bị nhầm
+### 3.1. Commonly confused timestamps
 
-| Mốc | Ý nghĩa trong mô hình ứng dụng | Có tự chứng minh xác thực gần đây không? |
+| Timestamp | Meaning in the application model | Does it prove recent authentication by itself? |
 | --- | --- | --- |
-| `authenticated_at` | Thời điểm bằng chứng xác thực phù hợp thực sự được kiểm tra thành công | Là mốc đầu vào nếu nguồn và ngữ cảnh hợp lệ |
-| `completed_at` | Thời điểm giao dịch xác thực nhiều bước hoàn tất | Không làm mọi bước trước đó tự mới lại |
-| `session_created_at` | Thời điểm tạo session | Không, nếu session kế thừa kết quả cũ |
-| `session_rotated_at` | Thời điểm thay session secret | Không, nếu không có xác thực mới |
-| `last_activity_at` | Thời điểm hoạt động gần nhất trong session | Không; có thể chỉ là tải trang hoặc polling |
-| `token_issued_at` | Thời điểm phát hành token | Không; token mới có thể dựa trên sự kiện cũ |
-| `token_expires_at` | Hạn chấp nhận token cụ thể | Không; token còn hạn không đồng nghĩa bằng chứng đủ mới |
-| `proof_received_at` | Thời điểm dịch vụ nhận một kết quả từ nguồn khác | Không được thay thời điểm xảy ra bằng chứng |
+| `authenticated_at` | Time suitable authentication evidence was actually verified successfully | Input baseline if source and context are valid |
+| `completed_at` | Time a multi-step authentication transaction finished | Does not make all prior steps fresh again |
+| `session_created_at` | Time the session was created | No, if the session inherited old results |
+| `session_rotated_at` | Time the session secret was rotated | No, if no fresh authentication occurred |
+| `last_activity_at` | Time of latest activity in the session | No; could just be page loads or polling |
+| `token_issued_at` | Time a token was issued | No; a new token may rest on an old event |
+| `token_expires_at` | Acceptance deadline of a specific token | No; an unexpired token does not mean fresh evidence |
+| `proof_received_at` | Time the service received a result from another source | Must not replace when the evidence actually occurred |
 
-Ví dụ: người dùng đăng nhập lúc 08:00, refresh lúc 10:00 và đổi session ID lúc 10:01. Nếu không có xác thực mới, sự kiện xác thực vẫn là 08:00. Ghi lại giờ mới vì vừa xử lý một HTTP request sẽ kéo dài độ mới mà không có bằng chứng tương ứng.
+Example: a user signs in at 08:00, refreshes at 10:00, and rotates the session ID at 10:01. Without new authentication, the authentication event remains 08:00. Recording a new time just because an HTTP request was processed extends freshness without corresponding evidence.
 
-### 3.2. Bằng chứng nhiều bước cần giữ thời điểm từng phần
+### 3.2. Multi-step evidence must retain component timestamps
 
-Giả sử chính sách minh họa yêu cầu tổ hợp mật khẩu và TOTP, cả hai đều phải mới trong năm phút. Mật khẩu được kiểm tra lúc 10:00, TOTP lúc 10:04. Không nên ghi một mốc 10:04 rồi coi mật khẩu cũng mới từ 10:04.
+Suppose an illustrative policy requires a combination of password and TOTP, both fresh within five minutes. The password is checked at 10:00, TOTP at 10:04. Do not record a single 10:04 timestamp and treat the password as also fresh from 10:04.
 
-Nếu chính sách thật sự yêu cầu mọi thành phần đều còn mới, có thể tính hạn từ từng thành phần:
+If policy truly requires every component to still be fresh, the expiration can be calculated from each component:
 
 ```text
 evidence_end = min(
@@ -76,64 +76,64 @@ evidence_end = min(
 )
 ```
 
-Kết quả tổ hợp còn phải được ràng buộc vào cùng giao dịch/ngữ cảnh mà chính sách cho phép. Không lấy mật khẩu của một lần thử trên tab A ghép với TOTP của một lần thử độc lập trên tab B chỉ vì hai mốc đều gần đây.
+The combined result must also be bound to the same transaction/context permitted by policy. Do not combine a password from an attempt in tab A with a TOTP from an independent attempt in tab B just because both timestamps are recent.
 
-Đây là mô hình minh họa cho yêu cầu theo từng thành phần. Nếu chính sách chấp nhận một authenticator khác tự đáp ứng toàn bộ phương án, hãy đánh giá phương án đó riêng; không bắt nó kế thừa thời điểm của một bước mật khẩu không cần thiết.
+This is an illustrative model for per-component requirements. If policy accepts another authenticator that satisfies the entire plan on its own, evaluate that plan separately; do not force it to inherit the timestamp of an unneeded password step.
 
-### 3.3. Không tự đặt timestamp từ client
+### 3.3. Never accept client-supplied timestamps
 
-Những trường như `authenticated_at`, phương thức đã dùng và kết quả xác minh phải được xác lập phía verifier hoặc từ nguồn được tin cậy theo giao thức. Một body có `reauthenticated_at = now` không phải bằng chứng.
+Fields like `authenticated_at`, method used, and verification result must be established on the verifier side or from a protocol-trusted source. A body containing `reauthenticated_at = now` is not evidence.
 
-Khi nhận assertion hoặc token, timestamp chỉ có ý nghĩa sau các kiểm tra hợp lệ của giao thức và ràng buộc với yêu cầu đang chờ. Đọc một payload JSON mà chưa xác minh nguồn không biến giá trị trong đó thành dữ liệu có thẩm quyền.
+When receiving an assertion or token, timestamps are meaningful only after protocol validity checks and binding to the pending request. Reading an unverified JSON payload does not turn its values into authoritative facts.
 
-## 4. Định nghĩa cửa sổ và chính sách theo thao tác
+## 4. Defining windows and per-operation policies
 
-### 4.1. Công thức cơ bản
+### 4.1. Basic formula
 
-Với một sự kiện đáp ứng đủ phương thức, một chính sách đơn giản có thể đặt:
+For an event satisfying the required method, a simple policy can state:
 
 ```text
 age = trusted_now - authenticated_at
-recent khi: 0 <= age < allowed_max_age
+recent when: 0 <= age < allowed_max_age
 
 window_end = authenticated_at + allowed_max_age
 ```
 
-Trong mô hình này, tại đúng `window_end` thì bằng chứng đã quá tuổi cho thao tác. Cần thống nhất độ chính xác timestamp và cách so sánh tại mọi nơi thực thi. Một chính sách đóng ở ranh giới không được nơi này hiểu là bao gồm giây cuối, nơi khác lại loại trừ.
+In this model, at exactly `window_end` the evidence is already too old for the operation. Timestamp precision and comparison operators must be consistent across all enforcement points. A boundary-closed policy must not be treated as inclusive of the final second in one place and exclusive in another.
 
-Đây là quy ước của thiết kế ứng dụng. Khi tích hợp giao thức ngoài, cần đọc semantics của tham số giao thức và chuyển thành quyết định cục bộ rõ ràng; không suy ra rằng mọi thư viện dùng cùng toán tử ở ranh giới.
+This is an application design convention. When integrating external protocols, read the protocol parameter semantics and translate them into clear local decisions; do not assume every library uses the same boundary operator.
 
-### 4.2. Tuổi tối đa không làm mới theo hoạt động
+### 4.2. Maximum age does not refresh with activity
 
-Cửa sổ tính từ bằng chứng đã xác minh không phải một sliding window tính lại sau mỗi request. Thao tác được cho phép lúc 10:03 không làm mốc 10:00 thành 10:03.
+The window measured from verified evidence is not a sliding window recalculated after every request. An operation allowed at 10:03 does not turn the 10:00 checkpoint into 10:03.
 
-Refresh, xoay session ID, đọc trạng thái recovery, tạo challenge hoặc ghi nhật ký đều không tự làm mới sự kiện xác thực. Chỉ sự kiện xác minh mới đáp ứng chính sách mới có thể tạo bằng chứng mới.
+Refreshes, session ID rotations, reading recovery status, generating challenges, or logging do not refresh the authentication event. Only a new policy-compliant verification event produces fresh evidence.
 
-### 4.3. Bảng chính sách minh họa
+### 4.3. Illustrative policy table
 
-| Thao tác | Ví dụ điều kiện về độ mới | Điều kiện ngoài thời gian |
+| Operation | Example freshness condition | Conditions beyond time |
 | --- | --- | --- |
-| Xem thông tin thông thường | Theo chính sách session | Session và quyền đọc hợp lệ |
-| Thay địa chỉ recovery | Bằng chứng đạt phương án cho phép trong 5 phút | Kiểm tra quyền, xác minh địa chỉ mới và xử lý thông báo riêng |
-| Xóa phương tiện MFA | Bằng chứng phù hợp trong 2 phút | Đánh giá phương tiện còn lại và rủi ro khóa tài khoản |
-| Hoàn tất thay phương tiện trong recovery | Theo chính sách quyền recovery và bằng chứng của bước này | Grant đúng mục đích, chưa dùng, đúng trạng thái tài khoản |
-| Thao tác đặc biệt nhạy cảm | Có thể yêu cầu xác thực cho từng giao dịch | Ràng buộc nội dung và tiêu thụ quyền thao tác theo thiết kế |
+| View ordinary information | Per session policy | Valid session and read permissions |
+| Change recovery address | Evidence meeting allowed plan within 5 minutes | Check permissions, verify new address, and handle notifications separately |
+| Remove MFA method | Suitable evidence within 2 minutes | Evaluate remaining methods and account lockout risk |
+| Complete method replacement in recovery | Per recovery grant policy and this step's evidence | Right-purpose grant, unused, valid account state |
+| Extra-sensitive operation | May require per-transaction authentication | Content binding and grant consumption per design |
 
-Các con số trong bảng không thay thế đánh giá rủi ro. Cần cân nhắc hậu quả, tính nhạy cảm của dữ liệu, đặc tính phương thức, khả năng bị đánh cắp session và thời gian thực tế để người dùng hoàn thành bước xác minh.
+Numbers in this table do not replace risk evaluation. Consider impact, data sensitivity, method characteristics, session theft likelihood, and realistic time for users to complete verification.
 
-Không rút ngắn cửa sổ để “bù” cho bằng chứng vốn không đạt yêu cầu. Một phương án không đủ bảo đảm cần bị loại hoặc được bổ sung theo chính sách, thay vì được cho phép trong ít giây hơn.
+Do not shorten the window to "compensate" for evidence that fails requirements. An insufficient plan should be excluded or supplemented per policy rather than allowed for fewer seconds.
 
-### 4.4. Sự kiện rủi ro có thể buộc xác thực mới ngay
+### 4.4. Risk events can force immediate fresh authentication
 
-OWASP đề cập xác thực lại sau các sự kiện như recovery, reset mật khẩu và hoạt động đáng ngờ. Xem [OWASP, Reauthentication After Risk Events](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#reauthentication-after-risk-events).
+OWASP mentions reauthentication after events such as recovery, password reset, and suspicious activity. See [OWASP, Reauthentication After Risk Events](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#reauthentication-after-risk-events).
 
-Trong ứng dụng, một thay đổi bảo mật có thể làm bằng chứng vừa xác minh không còn sử dụng được, dù chưa hết cửa sổ thời gian. Quyết định này cần có nguồn có thẩm quyền và mã lý do rõ ràng, thay vì chỉ so tuổi timestamp.
+In an application, a security change can render recently verified evidence unusable even before the time window expires. This decision requires an authoritative source and clear reason codes rather than relying solely on timestamp age comparisons.
 
-## 5. Mô hình bằng chứng xác thực
+## 5. Authentication evidence model
 
-### 5.1. Lưu sự kiện, không chỉ lưu “được phép tới lúc nào”
+### 5.1. Store events, not just "allowed until"
 
-Một bản ghi minh họa:
+An illustrative record:
 
 ```json
 {
@@ -153,88 +153,88 @@ Một bản ghi minh họa:
 }
 ```
 
-`assurance_profile` và các giá trị tham chiếu trong ví dụ là từ vựng nội bộ, không phải nhãn tiêu chuẩn mặc nhiên có nghĩa với mọi hệ thống. Máy chủ phải có ánh xạ chính sách cụ thể để biết sự kiện đáp ứng phương án nào.
+`assurance_profile` and reference values in the example are internal vocabulary, not default standard labels understood across all systems. The server must maintain explicit policy mappings to know which plans an event satisfies.
 
-Mốc kết thúc của thao tác được tính từ sự kiện và chính sách hiện hành. Nếu chỉ lưu `reauthenticated_until`, hệ thống dễ mất dấu thời điểm gốc và dùng nhầm một khoảng tuổi vốn được đặt cho thao tác khác.
+An operation's deadline is computed from the event and current policy. Storing only `reauthenticated_until` easily loses track of the origin timestamp and misapplies a duration intended for a different operation.
 
-### 5.2. Những ràng buộc cần đi cùng thời gian
+### 5.2. Constraints that must accompany time
 
-| Nhóm dữ liệu | Vai trò |
+| Data group | Role |
 | --- | --- |
-| Chủ thể, tenant, issuer | Ngăn dùng bằng chứng của người hoặc miền quản lý khác |
-| Session context và transaction | Ngăn chuyển kết quả xác minh giữa các luồng độc lập ngoài chính sách |
-| Phương thức và binding | Biết đã kiểm tra phương tiện nào, còn hợp lệ không |
-| Thời điểm xác minh và hoàn tất | Không làm bước cũ mới lại khi kết thúc giao dịch |
-| Phiên bản bảo mật/credential liên quan | Phát hiện reset hoặc thu hồi giữa các bước |
-| Nguồn và mã kết quả verifier | Phân biệt bằng chứng có thẩm quyền với lời khai client |
+| Principal, tenant, issuer | Prevents using evidence from another person or administrative domain |
+| Session context and transaction | Prevents transferring verification results across independent flows outside policy |
+| Method and binding | Tracks which method was checked and whether it remains valid |
+| Verification and completion timestamps | Prevents stale steps from appearing fresh when a transaction concludes |
+| Relevant security/credential versions | Detects resets or revocations between steps |
+| Verifier source and outcome code | Distinguishes authoritative evidence from client assertions |
 
-Một lần thay session secret có thể vẫn thuộc cùng ngữ cảnh xác thực nếu ứng dụng đã thiết kế quan hệ đó. Việc dùng `session_context_ref` không cho phép chuyển bằng chứng sang bất kỳ session nào của tài khoản; quan hệ kế thừa cần được kiểm soát phía máy chủ.
+A session secret rotation can remain within the same authentication context if the application designed that relationship. Using `session_context_ref` does not allow transferring evidence to arbitrary sessions of the account; inheritance relationships must be server-controlled.
 
-### 5.3. Bằng chứng tái sử dụng được hay quyền thao tác một lần?
+### 5.3. Reusable evidence or single-use operation grant?
 
-Cửa sổ năm phút không tự có nghĩa chỉ được dùng một lần. Nếu sản phẩm cho tái sử dụng bằng chứng trong nhóm thao tác phù hợp, nhiều request có thể hợp lệ trong cửa sổ đó.
+A five-minute window does not automatically mean single-use. If the product permits reusing evidence across an appropriate group of operations, multiple requests may be valid within that window.
 
-Với thao tác cần ràng buộc chặt, máy chủ có thể tạo một quyền riêng sau xác thực lại: đúng tài khoản, đúng loại thao tác, đúng nội dung đã xác nhận, hạn ngắn và số lần dùng giới hạn. Đây là dữ liệu cấp quyền bổ sung, khác bản thân sự kiện xác thực.
+For operations requiring tight binding, the server can create a separate grant after reauthentication: bound to the right account, operation type, confirmed payload, short lifetime, and limited usage count. This is supplementary authorization data, distinct from the authentication event itself.
 
-OWASP phân biệt xác thực người dùng với việc cho phép một giao dịch cụ thể. Xem [OWASP, Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html). Trong mô hình minh họa, một bằng chứng còn mới để chỉnh cài đặt không tự cho phép đổi bất kỳ địa chỉ recovery nào mà người dùng chưa xác nhận.
+OWASP distinguishes user authentication from authorizing a specific transaction. See [OWASP, Transaction Authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html). In the illustrative model, still-fresh evidence to adjust settings does not automatically authorize changing an unconfirmed recovery address.
 
-## 6. Luồng xác thực lại khi bằng chứng quá cũ
+## 6. Reauthentication flow when evidence is too old
 
-### 6.1. Quyết định cần bước nào
+### 6.1. Deciding which step is needed
 
-Khi người dùng yêu cầu thao tác nhạy cảm, máy chủ cần phân biệt ít nhất ba kết quả:
+When a user requests a sensitive operation, the server must distinguish at least three outcomes:
 
-| Kết quả | Ý nghĩa | Hành vi tiếp theo |
+| Outcome | Meaning | Next behavior |
 | --- | --- | --- |
-| `ALLOW` | Ngữ cảnh, quyền, phương thức, độ mới và điều kiện khác đều đạt | Thực hiện thao tác với kiểm tra lại tại điểm cần thiết |
-| `REAUTH_REQUIRED` | Có đường xác thực lại phù hợp để đáp ứng điều kiện thiếu | Khởi tạo giao dịch xác thực lại đúng phạm vi |
-| `DENY_OR_ALTERNATE_RECOVERY` | Không có quyền, tài khoản bị chặn hoặc phương tiện cần thiết không còn | Từ chối hoặc chuyển quy trình recovery riêng đã thiết kế |
+| `ALLOW` | Context, permissions, method, freshness, and other conditions pass | Execute operation with rechecks at required points |
+| `REAUTH_REQUIRED` | A suitable reauthentication path exists to satisfy missing conditions | Initiate a properly scoped reauthentication transaction |
+| `DENY_OR_ALTERNATE_RECOVERY` | Lacks permissions, account blocked, or required methods are gone | Deny or route to a separately designed recovery workflow |
 
-Đây là mã quyết định nội bộ minh họa, không phải bộ mã HTTP chuẩn cho mọi API. Một thông báo “cần đăng nhập lại” chung cho mọi lỗi có thể tạo vòng lặp nếu vấn đề thật sự là thiếu quyền hoặc phương tiện đã bị thu hồi.
+These are illustrative internal decision codes, not standard HTTP codes for every API. Returning a generic "please sign in again" message for every error can create loops when the real problem is missing permissions or a revoked method.
 
-### 6.2. Tạo challenge có ngữ cảnh
+### 6.2. Creating a contextualized challenge
 
-Giao dịch xác thực lại nên gắn với tài khoản và tenant đã xác định, session context, thao tác đang chờ, phương án được chấp nhận, hạn challenge và phiên bản bảo mật liên quan.
+A reauthentication transaction should bind to the identified account and tenant, session context, pending operation, accepted plans, challenge expiration, and relevant security version.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as API nhạy cảm
+    participant U as User
+    participant A as Sensitive API
     participant V as Verifier
-    participant S as Kho trạng thái
-    U->>A: Yêu cầu thay cài đặt recovery
-    A->>S: Đọc session, bằng chứng và chính sách
-    A-->>U: Cần xác thực lại
-    U->>V: Thực hiện challenge đúng ngữ cảnh
-    V->>S: Lưu sự kiện xác thực đã kiểm tra
-    V-->>U: Hoàn tất bước xác minh
-    U->>A: Gửi lại thao tác đã xác nhận
-    A->>S: Kiểm tra độ mới, trạng thái và quyền hiện tại
-    A->>S: Ghi thay đổi và tiêu thụ quyền một lần nếu có
-    A-->>U: Kết quả thao tác
+    participant S as State Store
+    U->>A: Request to change recovery settings
+    A->>S: Read session, evidence, and policy
+    A-->>U: Reauthentication required
+    U->>V: Complete context-bound challenge
+    V->>S: Store verified authentication event
+    V-->>U: Complete verification step
+    U->>A: Resubmit confirmed operation
+    A->>S: Check freshness, state, and current permissions
+    A->>S: Write change and consume single-use grant if any
+    A-->>U: Operation result
 ```
 
-Hạn challenge và cửa sổ dùng bằng chứng sau xác minh là hai giới hạn khác nhau. Challenge tạo lúc 10:00 nhưng được giải lúc 10:01 không có nghĩa mọi dữ liệu của giao dịch được phép tồn tại vô thời hạn kể từ đó.
+Challenge lifetime and post-verification evidence window are two distinct limits. A challenge created at 10:00 and solved at 10:01 does not mean all transaction data may persist indefinitely from then on.
 
-### 6.3. Người dùng phải xác thực đúng chủ thể
+### 6.3. The user must authenticate the right principal
 
-Với IdP có nhiều tài khoản đang đăng nhập, người dùng có thể chọn nhầm tài khoản trên màn hình xác minh. Kết quả mới của tài khoản B không được gắn vào session của tài khoản A.
+With an IdP holding multiple logged-in accounts, the user might select the wrong account on the verification screen. A fresh result for account B must not be attached to account A's session.
 
-Phải đối chiếu danh tính có thẩm quyền và ngữ cảnh đang chờ. Một `login_hint` hoặc tên hiển thị chỉ hỗ trợ trải nghiệm, không thay kiểm tra chủ thể. Thay đổi tài khoản trong lúc step-up cần được xử lý như một chuyển ngữ cảnh riêng, không tự cấp quyền cho yêu cầu ban đầu.
+Authoritative identity and pending context must be compared. A `login_hint` or display name only aids UX and does not replace principal verification. Switching accounts during step-up must be handled as a separate context switch, never granting permission to the original request.
 
-### 6.4. Khi không còn phương tiện để xác thực lại
+### 6.4. When no methods remain to reauthenticate
 
-Trong module account recovery, đây là tình huống thực tế: người dùng đang có session nhưng đã mất MFA hoặc passkey. Hệ thống không nên lặp vô tận một challenge mà họ không thể hoàn thành.
+In the account recovery module, this is a practical situation: the user has a session yet has lost MFA or their passkey. The system should not infinitely repeat a challenge they cannot complete.
 
-Có thể đề xuất phương án đã đăng ký khác nếu chính sách cho phép. Nếu không có, chuyển sang quy trình recovery có bằng chứng và kiểm soát riêng. Không tự chấp nhận session cũ, câu hỏi bảo mật hoặc email mới nhập chỉ vì cửa sổ xác thực đã hết.
+Other registered plans can be offered if policy permits. If none exist, route to a recovery workflow with its own evidence and controls. Never accept an old session, security questions, or a newly entered email merely because the authentication window expired.
 
-Thông báo cho người dùng cần giải thích thao tác đang được bảo vệ và đường tiếp tục, không tiết lộ chi tiết inventory cho người chưa được phép xem.
+User messages should explain that the operation is protected and how to proceed, without leaking inventory details to unauthorized viewers.
 
-## 7. Kiểm tra phía máy chủ và tại bước ghi thay đổi
+## 7. Server-side checks and write-time enforcement
 
-### 7.1. Bộ đánh giá độ mới
+### 7.1. Freshness evaluator
 
-Pseudocode sau chỉ minh họa cách tổ chức quyết định, không thay cho verifier của từng giao thức:
+The following pseudocode only illustrates decision organization, not a replacement for protocol-specific verifiers:
 
 ```text
 function assessRecentAuthentication(session, event, action, account, policy, now):
@@ -267,21 +267,21 @@ function assessRecentAuthentication(session, event, action, account, policy, now
     return ALLOW_WITH_EVIDENCE_END(end)
 ```
 
-Trường hợp sai chủ thể hoặc bằng chứng có dấu hiệu giả mạo có thể cần từ chối và điều tra, không chỉ nhắc nhập lại. Các nhánh `REAUTH_REQUIRED_OR_DENY` cần được chuyển thành hành vi cụ thể theo nguyên nhân và chính sách.
+Principal mismatches or signs of tampered evidence may require denial and investigation rather than just re-prompting. `REAUTH_REQUIRED_OR_DENY` branches must map to specific behavior based on cause and policy.
 
-Không chỉ chọn sự kiện có timestamp lớn nhất trong mọi sự kiện của tài khoản. Phải chọn một phương án phù hợp với thao tác và ngữ cảnh được phép sử dụng. Một event mới của luồng khôi phục hạn chế không thay một event đăng nhập đầy đủ.
+Do not simply pick the event with the highest timestamp among all account events. Select a plan suitable for the operation and permitted usage context. A fresh event from a restricted recovery flow does not replace a full login event.
 
-### 7.2. Không giữ quyết định cho phép quá lâu
+### 7.2. Do not hold allow decisions for too long
 
-Giả sử API kiểm tra độ mới lúc 10:04:59, rồi chờ khóa đến 10:05:02 mới thay email. Nếu cửa sổ kết thúc lúc 10:05, chỉ kiểm tra ở đầu request có thể không đáp ứng chính sách.
+Suppose an API checks freshness at 10:04:59, then waits on a lock until 10:05:02 before changing the email. If the window ends at 10:05, checking only at the start of the request may violate policy.
 
-Trong thiết kế này, thao tác nhạy cảm được đánh giá lại ở điểm quyết định có thẩm quyền, sau những bước chờ đáng kể và phối hợp với thay đổi trạng thái. Cần lấy thời gian phù hợp tại điểm đó; giá trị cố định từ đầu request hoặc đầu giao dịch có thể đã cũ.
+In this design, sensitive operations are re-evaluated at the authoritative decision point, after significant waits and coordinated with state mutations. Obtain the appropriate time at that point; a value captured at the start of the request or transaction may already be stale.
 
-Một quyết định hợp lệ đã được ghi nhận trước hạn có thể trả response sau hạn. Điều đó khác với việc nhận request trước hạn rồi dùng nó để giữ quyền cho công việc chưa được quyết định.
+A valid decision already recorded before the deadline may return its response after the deadline. That differs from accepting a request before the deadline and using it to hold authority for an undecided task.
 
-### 7.3. Ví dụ quyền một lần gắn với nội dung
+### 7.3. Example single-use grant bound to content
 
-Với thao tác thay địa chỉ recovery, máy chủ có thể tạo một bản ghi thao tác đang chờ, gồm tài khoản, loại thay đổi, giá trị đích đã chuẩn hóa và phiên bản của bản ghi đó. Sau khi người dùng xác thực và xác nhận đúng thao tác, quyền một lần tham chiếu tới phiên bản đã xác nhận.
+For changing a recovery address, the server can create a pending operation record containing the account, change type, canonicalized target value, and record version. Once the user authenticates and confirms the exact operation, the single-use grant references that confirmed version.
 
 ```text
 begin transaction
@@ -301,70 +301,70 @@ begin transaction
 commit transaction
 ```
 
-Nếu người dùng sửa địa chỉ sau bước xác nhận, không dùng quyền cũ cho nội dung mới. Nếu chỉ cần một cửa sổ tái sử dụng được cho một nhóm thao tác, hệ thống có thể không tạo quyền một lần, nhưng vẫn phải kiểm tra các điều kiện tương ứng ở từng request.
+If the user alters the address after confirmation, do not use the old grant for the new payload. If only a reusable window is needed for a group of operations, the system may skip creating a single-use grant while still verifying the corresponding conditions on every request.
 
-### 7.4. Cấp quyền tạm không được mở rộng cửa sổ gốc
+### 7.4. Temporary grants must not extend the original window
 
-Một quyền con có thể có hạn riêng, nhưng không tự kéo dài bằng chứng cần cho bước thực hiện:
+A sub-grant may carry its own lifetime, but does not automatically extend the evidence required at execution time:
 
 ```text
 action_grant_end = min(
     issued_at + configured_action_grant_lifetime,
     evidence_window_end,
-    parent_recovery_grant_end nếu có,
+    parent_recovery_grant_end if any,
     applicable_session_end
 )
 ```
 
-Công thức này giả định chính sách yêu cầu bằng chứng vẫn đủ mới tại bước thực hiện. Nếu một quy trình khác chỉ cần bằng chứng đủ mới khi cấp một quyền độc lập, phải mô tả rõ semantics đó và giới hạn của quyền mới. Không để hai dịch vụ tự hiểu khác nhau về việc cấp grant có “đóng băng” độ mới hay không.
+This formula assumes policy requires evidence to still be fresh at execution. If another workflow only requires fresh evidence when issuing an independent grant, clearly document those semantics and the new grant's limits. Do not leave two services with conflicting assumptions about whether issuing a grant "freezes" freshness.
 
-## 8. Sự kiện bảo mật và nguồn thời gian
+## 8. Security events and time sources
 
-### 8.1. Bằng chứng còn mới nhưng trạng thái đã đổi
+### 8.1. Fresh evidence when state has changed
 
-Một event lúc 10:06 có thể chưa đủ một phút tuổi khi tài khoản vừa reset hoặc credential vừa bị thu hồi lúc 10:06:30. So tuổi thời gian đơn thuần vẫn trả “gần đây”, nhưng event có thể không còn dùng được.
+An event at 10:06 may be under a minute old when the account resets or a credential is revoked at 10:06:30. Simple time comparison still returns "recent", yet the event may no longer be usable.
 
-Có thể liên kết event với phiên bản bảo mật của tài khoản và phiên bản binding liên quan. Trước thao tác, kiểm tra chúng theo chính sách hiện hành. Tăng phiên bản khi cần làm mất hiệu lực ngữ cảnh cũ, không chỉ khi thay một trường hiển thị.
+Events can be tied to the account's security version and related binding versions. Before operating, check them against current policy. Increment the version when old contexts must be invalidated, not merely when updating a display field.
 
-Phạm vi vô hiệu hóa phải rõ ràng. Không nhất thiết mọi thay đổi metadata đều làm mọi event hết giá trị. Tuy nhiên, một event dựa trên credential đã bị xác định bị chiếm không được tiếp tục được chấp nhận chỉ vì nó rất mới.
+Invalidation scope must be explicit. Not every metadata change must invalidate every event. However, an event based on a credential confirmed compromised must not continue to be accepted just because it is very recent.
 
-### 8.2. Recovery không được tạo vòng suy luận tin cậy
+### 8.2. Recovery must not create circular trust reasoning
 
-Giả sử quy trình recovery chỉ cấp quyền hạn chế để đăng ký MFA mới. Người dùng xác minh thành công phương tiện vừa đăng ký, rồi ứng dụng đánh dấu “vừa MFA” và cho đổi mọi kênh recovery hoặc tạo quyền quản trị. Thiết kế đó có thể đã bỏ qua hạn chế của quyết định recovery ban đầu.
+Suppose a recovery flow grants restricted permission only to enroll a new MFA. The user successfully verifies the newly enrolled method, and the application marks "fresh MFA" and allows changing all recovery channels or granting admin rights. That design may have bypassed the initial recovery decision's restrictions.
 
-Xác minh phương tiện mới chứng minh quyền kiểm soát phương tiện đó, không tự giải quyết mọi nghi ngờ về danh tính hoặc sự cố trước đó. Nếu có bước xác minh bổ sung, khoảng hạn chế sau recovery hoặc phê duyệt độc lập, những điều kiện đó vẫn phải được thực thi.
+Verifying a new method proves control over that method; it does not resolve all prior identity doubts or incidents. If there are additional verification steps, post-recovery restriction periods, or independent approvals, those conditions must still be enforced.
 
-Không dùng thao tác ghi mật khẩu mới làm mốc `authenticated_at` chỉ vì người dùng vừa gõ mật khẩu vào form reset. Xác lập credential mới và kiểm tra credential để xác thực cho một ngữ cảnh cụ thể là hai hành động có mục đích khác nhau.
+Do not use writing a new password as `authenticated_at` just because the user typed the password into a reset form. Establishing a new credential and verifying a credential to authenticate for a specific context are two actions with different purposes.
 
-### 8.3. Đồng hồ, timestamp tương lai và độ lệch
+### 8.3. Clocks, future timestamps, and skew
 
-Lưu mốc xác thực dưới dạng instant thống nhất. Dùng giờ phía máy chủ cho quyết định, không để thay múi giờ hoặc sửa đồng hồ client kéo dài cửa sổ.
+Store authentication timestamps as uniform instants. Use server-side time for decisions; never let time zone changes or client clock edits extend a window.
 
-Với event cục bộ, timestamp tương lai hoặc tuổi âm cần được xử lý như trạng thái không thể chấp nhận theo mô hình `0 <= age`. Với nguồn federated, ứng dụng cần chính sách độ lệch nhỏ, được giới hạn và giám sát; không lấy mọi tuổi âm bằng không rồi chấp nhận một sự kiện nằm xa trong tương lai.
+For local events, future timestamps or negative ages must be treated as unacceptable under `0 <= age`. For federated sources, the application needs a small, bounded, monitored skew policy; do not clamp every negative age to zero and accept an event far in the future.
 
-Nếu có dung sai, phải xác định nó áp dụng ở lớp kiểm tra giao thức nào và ảnh hưởng ra sao tới ranh giới nghiệp vụ. Dung sai không được trở thành vài phút gia hạn ngầm ở mỗi dịch vụ. Khi không bảo đảm được nguồn giờ hoặc trạng thái đủ tin cậy, không cấp quyền nhạy cảm dựa trên phỏng đoán.
+If tolerance exists, specify at which protocol check layer it applies and how it affects business boundaries. Tolerance must not turn into several minutes of implicit extension per service. When a sufficiently trustworthy clock or state cannot be guaranteed, do not grant sensitive permissions based on guesswork.
 
-Đồng hồ đơn điệu giúp đo khoảng thời gian trong một tiến trình, nhưng không tự thay thế timestamp bền vững khi chạy nhiều máy hoặc sau restart. Cần cơ chế giám sát độ lệch và chính sách vận hành phù hợp.
+Monotonic clocks help measure intervals within one process, yet cannot replace durable timestamps across multiple machines or restarts. Skew monitoring and appropriate operational policies are required.
 
-## 9. Tích hợp OIDC và API OAuth
+## 9. OIDC and OAuth API integration
 
-### 9.1. Yêu cầu và kiểm tra độ mới trong OIDC
+### 9.1. Requesting and verifying freshness in OIDC
 
-Trong OIDC, `auth_time` là lúc xác thực người dùng; `iat` là lúc cấp ID Token. Khi dùng `max_age`, ID Token phải có `auth_time`. RP vẫn cần kiểm tra kết quả theo chính sách. Xem [OpenID Connect Core, Authentication Request](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest).
+In OIDC, `auth_time` is when the user authenticated; `iat` is when the ID Token was issued. When using `max_age`, the ID Token must contain `auth_time`. The RP must still check the result against policy. See [OpenID Connect Core, Authentication Request](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest).
 
-Ví dụ yêu cầu `max_age=300` diễn đạt tuổi tối đa 300 giây. Muốn yêu cầu xác thực chủ động lại, `max_age=0` tương đương `prompt=login`. Các tham số này không tự bảo đảm đúng phương thức cần cho thao tác.
+For example, requesting `max_age=300` expresses a maximum age of 300 seconds. To require active reauthentication, `max_age=0` is equivalent to `prompt=login`. These parameters do not guarantee the exact method needed for the operation.
 
-Trong thiết kế ứng dụng, callback phải được ràng buộc vào giao dịch xác thực lại đang chờ và đúng chủ thể. Sau xác minh giao thức, kết quả vẫn phải vượt bộ đánh giá chính sách cục bộ; một response thành công không thay bước đó.
+In application design, callbacks must bind to the pending reauthentication transaction and exact principal. After protocol verification, the result must still pass the local policy evaluator; a successful response does not replace that step.
 
-### 9.2. Refresh không tạo sự kiện xác thực mới
+### 9.2. Refresh does not create a new authentication event
 
-OIDC quy định `auth_time` trong ID Token trả qua refresh, nếu có, phản ánh xác thực gốc; không thay bằng lúc cấp token mới. Xem [OpenID Connect Core, Successful Refresh Response](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse).
+OIDC specifies that `auth_time` in an ID Token returned via refresh, if present, reflects the original authentication; it is not replaced by the new token issuance time. See [OpenID Connect Core, Successful Refresh Response](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse).
 
-Nếu thiếu dữ liệu thời điểm cần thiết, ứng dụng không được tự lấy giờ nhận response làm bằng chứng gần đây. Có thể yêu cầu một luồng phù hợp để nhận bằng chứng có thể đánh giá, hoặc từ chối bước nhạy cảm khi không xác định được điều kiện.
+If required timestamp data is missing, the application must not adopt response receipt time as recent evidence. It can require an appropriate flow to obtain evaluable evidence, or deny the sensitive step when conditions cannot be determined.
 
-### 9.3. Thông báo yêu cầu step-up cho API OAuth
+### 9.3. Signaling step-up requirements for OAuth APIs
 
-RFC 9470 định nghĩa challenge `insufficient_user_authentication`, với `max_age` và `acr_values` để diễn đạt yêu cầu độ mới hoặc ngữ cảnh. Ví dụ minh họa:
+RFC 9470 defines the `insufficient_user_authentication` challenge with `max_age` and `acr_values` to express freshness or context requirements. Illustrative example:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -372,160 +372,160 @@ WWW-Authenticate: Bearer error="insufficient_user_authentication", max_age="300"
 Cache-Control: no-store
 ```
 
-Client có thể bắt đầu luồng đáp ứng yêu cầu; resource server vẫn đánh giá token mới. Xem [RFC 9470, Authentication Requirements Challenge](https://www.rfc-editor.org/rfc/rfc9470.html#section-3).
+The client can initiate a flow meeting the requirement; the resource server still evaluates the new token. See [RFC 9470, Authentication Requirements Challenge](https://www.rfc-editor.org/rfc/rfc9470.html#section-3).
 
-API cần có dữ liệu xác thực đủ tin cậy qua cơ chế tích hợp phù hợp. ID Token dành cho client không tự trở thành access token cho API. Không nhận một timestamp do client đọc rồi gửi riêng như kết quả step-up.
+The API needs sufficiently trustworthy authentication data via an appropriate integration mechanism. An ID Token meant for the client does not automatically become an API access token. Do not accept a timestamp read and forwarded separately by the client as a step-up result.
 
-### 9.4. Không suy diễn ngữ cảnh từ tên claim
+### 9.4. Do not infer context from claim names
 
-Ứng dụng phải ánh xạ những giá trị ngữ cảnh được nhà cung cấp hỗ trợ sang chính sách cục bộ đã thống nhất. Không so sánh hai chuỗi `acr` theo thứ tự chữ hoặc tự cho rằng một danh sách phương thức luôn chứng minh chống phishing, kiểm tra người dùng hay mức bảo đảm mong muốn.
+Applications must map provider-supported context values to an agreed local policy. Do not compare two `acr` strings alphabetically or assume a method list automatically proves phishing resistance, user verification, or desired assurance level.
 
-Nếu nhà cung cấp không tạo được bằng chứng đáp ứng yêu cầu, cần hiển thị đường xử lý phù hợp thay vì lặp redirect vô hạn hoặc hạ yêu cầu xuống chỉ để nhận token thành công.
+If the provider cannot produce evidence satisfying requirements, display an appropriate handling path instead of looping redirects endlessly or lowering requirements just to get a successful token.
 
-## 10. Ví dụ xuyên suốt: thay cài đặt recovery
+## 10. End-to-end example: changing recovery settings
 
-### 10.1. Giả định của ứng dụng
+### 10.1. Application assumptions
 
-Tài khoản U123 có session thông thường còn hợp lệ. Chính sách minh họa yêu cầu bằng chứng của một phương án được chấp nhận trong vòng năm phút để thay cài đặt recovery. Quy tắc thời gian là `0 <= age < 5 phút`.
+Account U123 has a valid ordinary session. Illustrative policy requires evidence of an accepted plan within five minutes to change recovery settings. The time rule is `0 <= age < 5 minutes`.
 
-Sự kiện AE42 được xác minh lúc 10:00, đúng chủ thể và ngữ cảnh, đáp ứng phương án cần thiết và gắn với `security_version = 17`. Những điều kiện khác như quyền nghiệp vụ và trạng thái credential cũng được kiểm tra ở mỗi quyết định.
+Event AE42 was verified at 10:00, matching the principal and context, satisfying the required plan, and bound to `security_version = 17`. Other conditions such as business permissions and credential state are also checked at every decision.
 
-### 10.2. Dòng thời gian
+### 10.2. Timeline
 
-| Thời điểm | Sự kiện | Quyết định liên quan đến độ mới |
+| Time | Event | Freshness-related decision |
 | --- | --- | --- |
-| 10:00 | Xác minh AE42 thành công | Cửa sổ của thao tác kết thúc lúc 10:05 |
-| 10:03 | Người dùng đọc trang cài đặt | Không đổi mốc xác thực 10:00 |
-| 10:04:30 | Client refresh token | Không đổi mốc xác thực 10:00 |
-| 10:04:59 | Quyết định thay đổi được kiểm tra | AE42 chưa quá tuổi, nhưng vẫn cần đạt các điều kiện khác |
-| 10:05:00 | Một thao tác mới được quyết định | AE42 hết cửa sổ theo quy ước minh họa |
-| 10:06 | Người dùng thực hiện xác thực mới hợp lệ AE43 | Có thể tạo cửa sổ mới từ bằng chứng mới |
-| 10:06:30 | Một sự kiện reset làm phiên bản bảo mật chuyển sang 18 và vô hiệu ngữ cảnh cũ | AE43 không tự giữ hiệu lực chỉ vì còn rất mới |
-| 10:07 | Request dùng session/bằng chứng thuộc phiên bản 17 | Bị chặn do ngữ cảnh bảo mật cũ |
+| 10:00 | AE42 verified successfully | Operation window ends at 10:05 |
+| 10:03 | User views settings page | Does not change the 10:00 authentication timestamp |
+| 10:04:30 | Client refreshes token | Does not change the 10:00 authentication timestamp |
+| 10:04:59 | Change decision checked | AE42 is not expired yet, though other conditions must still pass |
+| 10:05:00 | A new operation is decided | AE42 window expired per illustrative convention |
+| 10:06 | User completes valid new authentication AE43 | Can open a new window from the fresh evidence |
+| 10:06:30 | A reset event moves security version to 18 and invalidates old contexts | AE43 does not remain valid just because it is very recent |
+| 10:07 | Request uses session/evidence from version 17 | Blocked due to stale security context |
 
-Nếu một request tới lúc 10:04:59 nhưng chờ đến 10:05:02 mới quyết định thay đổi, nó không đạt điều kiện thời gian. Ngược lại, nếu quyết định và thay đổi đã hợp lệ tại 10:04:59, response về lúc 10:05:02 không tự làm giao dịch đó sai.
+If a request arrives at 10:04:59 yet waits until 10:05:02 to decide the change, it fails the timing condition. Conversely, if the decision and change were already valid at 10:04:59, the response returning at 10:05:02 does not invalidate that transaction.
 
-### 10.3. Bằng chứng tổ hợp không được “trẻ hóa”
+### 10.3. Composite evidence must not be "rejuvenated"
 
-Xét một lịch sử riêng: chính sách yêu cầu mật khẩu và TOTP, mỗi thành phần trong năm phút. Mật khẩu được kiểm tra lúc 10:00, TOTP lúc 10:04, cùng giao dịch được phép và chưa vượt các giới hạn khác.
+Consider a separate history: policy requires password and TOTP, each within five minutes. Password is checked at 10:00, TOTP at 10:04, within the same permitted transaction and without exceeding other limits.
 
-Tại 10:04:30, hai thành phần có tuổi lần lượt bốn phút ba mươi giây và ba mươi giây. Tại 10:06, thành phần mật khẩu đã sáu phút tuổi. Không thể lấy mốc hoàn tất 10:04 để nói cả tổ hợp mới được hai phút.
+At 10:04:30, the two components are four minutes thirty seconds and thirty seconds old, respectively. At 10:06, the password component is six minutes old. One cannot take the 10:04 completion timestamp and claim the entire combination is only two minutes old.
 
-Nếu người dùng thực hiện một phương án độc lập khác đáp ứng toàn bộ yêu cầu lúc 10:04, phương án đó có thời điểm riêng. Bộ đánh giá phải dựa vào phương án thực sự được chọn và kiểm chứng, không lấy timestamp nhỏ nhất của mọi phương thức từng tồn tại trong tài khoản.
+If the user performs another independent plan satisfying the full requirement at 10:04, that plan has its own timestamp. The evaluator must rely on the plan actually selected and verified, not pick the smallest age among every method ever used on the account.
 
-### 10.4. Đổi nội dung sau xác thực
+### 10.4. Changing payload after authentication
 
-Giả sử người dùng xác thực lại và xác nhận thay email recovery thành địa chỉ E2. Sau đó một request bị sửa để thay thành E3. Nếu thiết kế dùng quyền một lần gắn với E2, request E3 phải bị từ chối dù event xác thực vẫn còn trong năm phút.
+Suppose the user reauthenticates and confirms changing the recovery email to address E2. Afterward, a request is modified to change it to E3. If the design uses a single-use grant bound to E2, the E3 request must be denied even though the authentication event is still within five minutes.
 
-Nếu sản phẩm chủ ý chỉ dùng bằng chứng tái sử dụng được cho nhóm cài đặt, cần mô tả rõ phạm vi được phép và vẫn yêu cầu các bước xác nhận, xác minh địa chỉ và kiểm soát nghiệp vụ thích hợp. Cửa sổ thời gian không tự chứa ý nghĩa “người dùng đã đồng ý mọi thay đổi trong khoảng đó”.
+If the product intentionally uses reusable evidence for a settings group, clearly document the allowed scope and still require appropriate confirmation, address verification, and business controls. A time window does not itself mean "the user consented to any change during that interval".
 
-## 11. Request đồng thời, replay và hệ thống nhiều dịch vụ
+## 11. Concurrent requests, replay, and multi-service systems
 
-### 11.1. Xác minh trước reset, nhận kết quả sau reset
+### 11.1. Verified before reset, received after reset
 
-Một challenge bắt đầu ở phiên bản 17 có thể được giải thành công trước khi reset, nhưng kết quả được xử lý sau khi tài khoản đã chuyển sang phiên bản 18. Dịch vụ không được gắn lại kết quả cũ vào phiên bản 18 chỉ vì callback vừa tới.
+A challenge started at version 17 may be solved successfully before a reset, yet its result is processed after the account has moved to version 18. The service must not re-attach the old result to version 18 just because the callback just arrived.
 
-Kết quả phải giữ liên kết tới giao dịch và trạng thái được xác minh. Ở bước chấp nhận event hoặc cấp quyền, kiểm tra xem thay đổi bảo mật có làm ngữ cảnh đó mất hiệu lực không. Khi cần, bắt đầu một giao dịch mới theo trạng thái hiện tại.
+Results must retain links to the verified transaction and state. When accepting the event or issuing a grant, check whether a security change invalidated that context. When needed, start a new transaction under the current state.
 
-### 11.2. Nhận lại cùng kết quả không làm mới bằng chứng
+### 11.2. Re-receiving the same result does not refresh evidence
 
-Retry cùng callback hoặc cùng mã request không được thay `authenticated_at` bằng giờ nhận lần sau. Một event đã ghi nhận nên giữ thời điểm thực tế và định danh ổn định của nó.
+Retrying the same callback or request ID must not overwrite `authenticated_at` with the later receipt time. A recorded event should preserve its actual timestamp and stable identifier.
 
-Giao thức challenge cần cơ chế chống phát lại phù hợp; quyền thao tác một lần phải được tiêu thụ nguyên tử. Hai request đồng thời không được cùng dùng một quyền để thực hiện hai thay đổi nếu chính sách chỉ cho phép một lần.
+Challenge protocols need appropriate anti-replay mechanisms; single-use operation grants must be consumed atomically. Two concurrent requests must not both use one grant to apply two changes when policy permits only one.
 
-Nếu một request đã hoàn tất và response bị mất, retry có thể trả trạng thái của cùng thao tác theo cơ chế idempotency được cấp quyền. Nó không tự tạo bằng chứng xác thực mới hoặc mở lại cửa sổ đã hết.
+If a request already completed and the response was lost, retries may return the status of that same operation per authorized idempotency mechanisms. It does not create fresh authentication evidence or reopen an expired window.
 
-### 11.3. Không tin header xác thực do bên ngoài tự đặt
+### 11.3. Do not trust externally set authentication headers
 
-Một số kiến trúc dùng gateway để xác minh rồi chuyển danh tính, thời gian và ngữ cảnh vào backend. Những header này chỉ đáng tin khi backend được bảo vệ khỏi việc client tự gửi hoặc đi vòng gateway, và khi đường truyền/ràng buộc nguồn đã được thiết kế phù hợp.
+Some architectures use a gateway to verify and forward identity, timestamp, and context to backends. These headers are trustworthy only when backends are protected from direct client injection or gateway bypass, and when transport/source bindings are properly designed.
 
-Không nhận `X-Authenticated-At` hoặc `X-Reauthenticated: true` từ một request công khai rồi coi đó là kết quả verifier. Backend cần biết dữ liệu nào do thành phần có thẩm quyền xác lập và thao tác nào vẫn phải kiểm tra cục bộ.
+Do not accept `X-Authenticated-At` or `X-Reauthenticated: true` from a public request and treat it as a verifier result. Backends must know which data is established by authoritative components and which checks must still run locally.
 
-### 11.4. Cache chỉ được dùng trong giới hạn đã xác định
+### 11.4. Caching only within defined limits
 
-Nếu cache kết quả đánh giá một event, hạn cache không được vượt cửa sổ của thao tác, hạn quyền cha hoặc hạn token liên quan. Cùng một event có thể đáp ứng thao tác A nhưng quá cũ cho thao tác B; khóa cache cần phản ánh đủ chính sách và ngữ cảnh.
+If caching an event's evaluation result, cache TTL must not exceed the operation window, parent grant lifetime, or relevant token expiration. The same event might satisfy operation A while being too old for operation B; cache keys must reflect full policy and context.
 
-Cache còn phải xét thu hồi và thay đổi phiên bản. Một kết quả “mới và hợp lệ” cách đây mười giây có thể không dùng được sau reset. Với thao tác cần trạng thái hiện tại, dùng nguồn có thẩm quyền hoặc cơ chế phối hợp tương đương tại điểm thực thi.
+Caches must also account for revocations and version changes. A result that was "fresh and valid" ten seconds ago may be unusable after a reset. For operations requiring current state, use an authoritative source or equivalent coordination at the execution point.
 
-Token tự chứa được kiểm tra ngoại tuyến có thể cung cấp thời gian và ngữ cảnh đã ký, nhưng không tự cho biết tài khoản vừa bị thu hồi session hoặc đổi chính sách. Độ mới của bằng chứng và độ mới của trạng thái bảo mật là hai vấn đề phải giải quyết riêng.
+Self-contained tokens verified offline can provide signed timestamps and contexts, yet cannot by themselves reveal whether the account's session was just revoked or policy changed. Evidence freshness and security-state freshness are two issues that must be solved separately.
 
-### 11.5. Queue không giữ chỗ độ mới
+### 11.5. Queues do not preserve freshness slots
 
-Một lệnh nhạy cảm được enqueue trước khi cửa sổ kết thúc chưa chắc được phép thực hiện sau đó. Phải xác định nơi nào quyết định cấp quyền cuối cùng và nơi nào thực hiện thay đổi.
+A sensitive command enqueued before the window closes is not guaranteed to be permitted for execution later. It must be defined where final authorization is decided and where changes are applied.
 
-Nếu chính sách yêu cầu bằng chứng còn mới tại bước thay đổi, worker cần kiểm tra lại hoặc dùng một thiết kế cấp quyền có semantics rõ ràng. Một timestamp cho thấy lệnh đã vào queue trước hạn không thay điều kiện đó. Với các dịch vụ có cơ sở dữ liệu riêng, kiểm tra và ghi ở hai nơi khác nhau còn cần đánh giá khoảng trống nhất quán; event bus không tự tạo giao dịch nguyên tử xuyên hệ thống.
+If policy requires evidence to still be fresh at mutation time, workers must recheck or use an authorization design with clear semantics. A timestamp showing the command entered the queue before the deadline does not waive that condition. For services with separate databases, checking in one place and writing in another also requires evaluating consistency gaps; an event bus does not automatically create cross-system atomic transactions.
 
-## 12. Trải nghiệm người dùng và chống lạm dụng
+## 12. User experience and abuse prevention
 
-### 12.1. Yêu cầu xác thực lại đúng thời điểm
+### 12.1. Prompting for reauthentication at the right time
 
-Không nên bắt người dùng nhập một biểu mẫu dài rồi mới báo bằng chứng đã quá cũ, nếu ứng dụng có thể phát hiện sớm và chuẩn bị luồng xác minh. Tuy nhiên, kiểm tra sớm để hướng dẫn không thay kiểm tra lại lúc ghi thay đổi.
+Do not force users to fill out a long form only to tell them their evidence is too old, if the application can detect it early and prepare the verification flow. However, early guidance checks do not replace rechecking at write time.
 
-Một thông báo có thể là:
+A message might read:
 
 ```text
-Để thay thông tin khôi phục, bạn cần xác thực lại.
-Bước này giúp bảo vệ tài khoản khi phiên đăng nhập vẫn còn mở.
-Sau khi xác minh, hãy kiểm tra và xác nhận thay đổi bạn muốn thực hiện.
+To change your recovery information, you need to reauthenticate.
+This step helps protect your account while your login session remains open.
+After verifying, please review and confirm the change you want to make.
 ```
 
-Nếu phiên thông thường vẫn hợp lệ, không nhất thiết đăng xuất toàn bộ chỉ vì event quá tuổi cho một thao tác. Có thể dừng riêng thao tác đó và dẫn sang bước xác thực lại, trừ khi sự kiện rủi ro yêu cầu chấm dứt session.
+If the regular session remains valid, it is not necessary to log out completely just because an event expired for one operation. That specific operation can be paused and routed to reauthentication, unless risk events demand terminating the session.
 
-### 12.2. Giảm gián đoạn mà không kéo dài timestamp
+### 12.2. Reducing friction without extending timestamps
 
-Có thể giữ bản nháp không nhạy cảm và đích điều hướng đã kiểm tra trong lúc người dùng xác thực lại. Sau khi quay lại, đối chiếu nội dung đang chờ và kiểm tra quyền trước khi thực hiện.
+Non-sensitive drafts and checked navigation targets may be preserved while the user reauthenticates. Upon return, verify the pending payload and check permissions before executing.
 
-Không tự gửi lại một thay đổi nhạy cảm chỉ vì vừa quay về callback nếu người dùng chưa xác nhận nội dung mà chính sách yêu cầu. Cũng không sao chép trạng thái `reauthenticated` từ client để bỏ qua phần đối chiếu.
+Do not automatically resubmit a sensitive change just upon returning from a callback if the user has not confirmed the payload required by policy. Also do not copy `reauthenticated` state from the client to skip verification.
 
-Nếu quá nhiều người hết cửa sổ trước khi hoàn tất, cần đo thời gian của từng bước, khả năng truy cập, độ trễ IdP và các yêu cầu dư thừa. Điều chỉnh luồng hoặc chính sách có đánh giá; đừng sửa timestamp thành giờ hiện tại để làm chỉ số thành công đẹp hơn.
+If too many users time out before finishing, measure step durations, accessibility, IdP latency, and redundant prompts. Adjust the flow or policy with proper review; never adjust timestamps to current time to make success metrics look better.
 
-### 12.3. Kiểm soát việc khởi tạo challenge và thử bằng chứng
+### 12.3. Controlling challenge initiation and evidence attempts
 
-Endpoint xác thực lại vẫn cần giới hạn tần suất và số lần thử phù hợp. Một kẻ có session có thể cố brute force hoặc gửi nhiều push để làm phiền chủ tài khoản. Việc còn session không đồng nghĩa mọi yêu cầu challenge đều vô hại.
+Reauthentication endpoints still require appropriate rate limits and attempt caps. Someone holding a session could attempt brute force or send repeated pushes to harass the account owner. Having a session does not make every challenge request harmless.
 
-Phân biệt giới hạn chống lạm dụng, hạn challenge và cửa sổ sau xác minh. Hết hạn challenge không được làm bộ đếm thử sai tự về không sau mỗi lần tạo challenge mới nếu điều đó cho phép thử vô hạn.
+Distinguish anti-abuse limits, challenge lifetimes, and post-verification windows. Challenge expiration must not automatically reset failed-attempt counters to zero on each new challenge if that enables unlimited guessing.
 
-Không yêu cầu người dùng gửi mật khẩu, seed hoặc mã khôi phục qua trao đổi hỗ trợ để “xác thực gần đây”. Bằng chứng phải đi qua verifier và quy trình được thiết kế cho mục đích đó.
+Do not ask users to send passwords, seeds, or recovery codes over support chats to "authenticate recently". Evidence must go through verifiers and workflows designed for that purpose.
 
-### 12.4. Khi không thể tiếp tục
+### 12.4. When continuation is impossible
 
-Nếu người dùng mất mọi phương tiện, thông báo cần dẫn sang quy trình recovery được phép. Nếu thiếu quyền nghiệp vụ, giải thích kết quả phù hợp thay vì tiếp tục hỏi MFA. Nếu bằng chứng từ nhà cung cấp không có thời điểm đủ tin cậy, không hiển thị một vòng lặp đăng nhập vô hạn mà không có cách xử lý.
+If the user has lost all methods, messages must guide them to an allowed recovery workflow. If business permissions are lacking, explain the outcome appropriately instead of continuing to prompt for MFA. If provider evidence lacks sufficiently trustworthy timestamps, do not trap the user in an infinite login loop with no resolution path.
 
-Chi tiết lỗi nội bộ cần đủ cho vận hành, nhưng thông báo công khai không nên làm lộ cấu hình bảo mật của tài khoản hoặc phương thức chưa được phép hiển thị.
+Internal error details should suffice for operations, while public messages should not leak account security configuration or methods not yet permitted to be shown.
 
-## 13. Sai lầm thường gặp và dữ liệu vận hành
+## 13. Common mistakes and operational data
 
-### 13.1. Bảng đối chiếu
+### 13.1. Comparison table
 
-| Sai lầm | Vì sao sai? | Cách xử lý |
+| Mistake | Why wrong? | Mitigation |
 | --- | --- | --- |
-| Lấy hoạt động cuối làm mốc xác thực | Hoạt động có thể do polling hoặc session bị đánh cắp | Dùng sự kiện verifier đã kiểm tra |
-| Lấy thời điểm cấp token mới làm độ mới | Token có thể dựa trên xác thực cũ | Giữ thời điểm xác thực gốc phù hợp |
-| Lưu một cờ `recently_authenticated` | Không có tuổi, phương thức, chủ thể hoặc scope | Lưu event cùng ngữ cảnh và đánh giá theo thao tác |
-| Chỉ kiểm tra bằng chứng còn trong vài phút | Bằng chứng có thể sai chủ thể hoặc không đủ mạnh | Đánh giá các chiều độc lập |
-| Đặt mốc mới khi MFA nhiều bước hoàn tất | Làm thành phần đã cũ trở nên mới giả tạo | Giữ timestamp của các thành phần cần thiết |
-| Cho event trước reset tiếp tục bằng phiên bản mới | Bỏ qua sự kiện làm mất hiệu lực ngữ cảnh | Kiểm tra phiên bản và binding hiện hành |
-| Chỉ kiểm tra ở đầu request | Có thể qua hạn trong lúc chờ xử lý | Kiểm tra tại điểm quyết định nhạy cảm |
-| Quyền con có hạn vượt bằng chứng mà chính sách còn yêu cầu | Mở rộng cửa sổ ngoài ý muốn | Ràng buộc hạn theo quyền cha và semantics đã chọn |
-| Thay nội dung thao tác sau khi đã xác nhận | Độ mới không chứng minh sự đồng ý với nội dung mới | Gắn quyền một lần với thao tác/phiên bản đã phê duyệt khi cần |
-| Hạ phương thức khi người dùng không còn MFA | Biến recovery thành đường bỏ qua kiểm soát | Chuyển quy trình recovery có chính sách riêng |
+| Treating last activity as authentication timestamp | Activity can come from polling or a stolen session | Use verified verifier events |
+| Treating new token issuance time as freshness | Tokens can be based on old authentication | Preserve the appropriate original authentication timestamp |
+| Storing a single `recently_authenticated` flag | Lacks age, method, principal, or scope | Store event with context and evaluate per operation |
+| Checking only that evidence is within a few minutes | Evidence may have wrong principal or lack strength | Evaluate dimensions independently |
+| Setting a new timestamp when multi-step MFA finishes | Makes stale components appear artificially fresh | Retain timestamps of required components |
+| Letting pre-reset events continue under a new version | Ignores context-invalidating events | Verify current versions and bindings |
+| Checking only at the start of a request | Can expire while waiting for processing | Check at the sensitive decision point |
+| Sub-grant expiring later than still-required evidence | Unintentionally extends window | Bind expiration to parent grants and chosen semantics |
+| Changing operation content after confirmation | Freshness does not prove consent to new content | Bind single-use grants to approved operation/version when needed |
+| Downgrading methods when the user lacks MFA | Turns recovery into a control bypass | Route to recovery workflow with its own policy |
 
-### 13.2. Audit cho quyết định độ mới
+### 13.2. Auditing freshness decisions
 
-Một event audit có thể chứa tham chiếu tài khoản, session context, sự kiện xác thực, loại thao tác, phiên bản chính sách, thời điểm quyết định, tuổi bằng chứng hoặc mốc kết thúc, kết quả và mã lý do.
+An audit event can include account reference, session context, authentication event, operation type, policy version, decision time, evidence age or deadline, outcome, and reason code.
 
-Phân biệt các lý do như `MISSING_EVENT`, `TOO_OLD`, `METHOD_NOT_ACCEPTED`, `SUBJECT_MISMATCH`, `SECURITY_CONTEXT_CHANGED` và `ACTION_GRANT_CONSUMED`. Những mã này giúp tránh sửa sai một vấn đề bằng cách tăng cửa sổ thời gian cho tất cả trường hợp.
+Distinguish reasons such as `MISSING_EVENT`, `TOO_OLD`, `METHOD_NOT_ACCEPTED`, `SUBJECT_MISMATCH`, `SECURITY_CONTEXT_CHANGED`, and `ACTION_GRANT_CONSUMED`. These codes prevent fixing one issue by expanding time windows for every case.
 
-Không log credential, mã TOTP, bearer token, session secret hoặc nội dung dữ liệu recovery nhạy cảm. Tham chiếu sự kiện phải đủ để điều tra mà không trở thành thông tin có thể tái sử dụng để xác thực.
+Do not log credentials, TOTP codes, bearer tokens, session secrets, or sensitive recovery data content. Event references must suffice for investigation without becoming reusable authentication material.
 
-### 13.3. Chỉ số hữu ích
+### 13.3. Useful metrics
 
-- Tỷ lệ thao tác cần xác thực lại, chia theo nguyên nhân thay vì chỉ theo endpoint.
-- Thời gian từ bắt đầu challenge đến xác minh và từ xác minh đến quyết định thay đổi.
-- Tỷ lệ bị chặn do quá tuổi ngay trước bước ghi, để phát hiện luồng có độ trễ bất thường.
-- Tỷ lệ mismatch chủ thể hoặc ngữ cảnh khi xác thực qua IdP.
-- Số event trước reset/thu hồi bị cố dùng lại sau thay đổi bảo mật.
-- Số lần refresh hoặc rotation làm sai thời điểm xác thực trong dữ liệu tích hợp.
-- Tỷ lệ lặp challenge không thể hoàn tất do người dùng mất phương tiện hoặc IdP không đáp ứng yêu cầu.
+- Rate of operations requiring reauthentication, broken down by cause rather than endpoint alone.
+- Time from challenge start to verification, and from verification to change decision.
+- Rate blocked due to staleness right before write, to detect abnormal latency flows.
+- Rate of principal or context mismatches during IdP authentication.
+- Number of pre-reset/revocation events attempted for reuse after security changes.
+- Number of refreshes or rotations corrupting authentication timestamps in integration data.
+- Rate of repeated uncompletable challenges because users lost methods or the IdP did not meet requirements.
 
-Khi xem các chỉ số này, giữ riêng tuổi của bằng chứng, độ mới của trạng thái bảo mật và thời gian xử lý giao dịch. Ba đại lượng khác nhau có thể dẫn tới cùng một thông báo cần xác thực lại, nhưng cần những thay đổi thiết kế khác nhau để xử lý đúng.
+When reviewing these metrics, keep evidence age, security-state freshness, and transaction processing time separate. Three different quantities can trigger the same reauthentication prompt, yet require different design changes to resolve properly.

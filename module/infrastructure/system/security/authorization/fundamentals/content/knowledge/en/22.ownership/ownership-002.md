@@ -1,30 +1,30 @@
-# Owner transfer: chuyển quyền sở hữu tài nguyên an toàn
+# Owner transfer: safely transferring resource ownership
 
-Một tài liệu **D-101** thuộc tenant **T-ALPHA** đang do An quản lý. Khi An chuyển sang bộ phận khác, Bình được giao tiếp nhận tài liệu và trở thành chủ sở hữu mới. Nếu API chỉ nhận **newOwnerId=U-29** rồi cập nhật cột **owner_user_id**, nó có thể tạo ra nhiều vấn đề: An không có thẩm quyền chuyển, Bình chưa thuộc tenant, người dùng khác tự gán mình thành owner, quyền của An chưa bị thu hồi, hoặc thao tác ghi xảy ra sau khi chủ sở hữu đã thay đổi.
+Document **D-101** in tenant **T-ALPHA** is currently managed by An. When An moves to another department, Binh is assigned to take over the document and become the new owner. If the API merely accepts **newOwnerId=U-29** and updates the **owner_user_id** column, multiple issues can arise: An lacks authority to transfer, Binh does not belong to the tenant, another user assigns themselves as owner, An's permissions are not revoked, or a write occurs after the owner has already changed.
 
-**Owner transfer (chuyển quyền sở hữu)** là thao tác thay đổi chủ thể hoặc thực thể được hệ thống công nhận là **owner của một tài nguyên**. Trong authorization, đây không phải một lần sửa trường thông thường: nó thay đổi một **quan hệ có thể được dùng để cấp quyền**. Vì thế phải kiểm tra đầy đủ **ai được đề xuất**, **ai được chấp thuận/chấp nhận**, **ai được trở thành owner**, **tài nguyên ở tenant nào**, **chính sách nào áp dụng**, và **quyền nào thay đổi sau khi chuyển**.
+**Owner transfer** is the operation of changing the subject or entity recognized by the system as the **owner of a resource**. In authorization, this is not a routine field edit: it alters a **relationship that can be used to grant permissions**. Therefore, the system must thoroughly verify **who may propose**, **who must approve/accept**, **who may become owner**, **which tenant owns the resource**, **which policies apply**, and **which permissions change afterward**.
 
-Bài thuộc chương **Ownership**, module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Nội dung kết nối owner transfer với mô hình phân quyền **subject – action – resource – context**, phân biệt AuthN với AuthZ, scoped RBAC, ABAC, quyền trên từng object và tenant, thực thi ở server, chính sách, kiểm toán và kiểm thử lỗ hổng truy cập.
+This lesson belongs to the **Ownership** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. It connects owner transfer with the **subject – action – resource – context** authorization model, distinguishing AuthN from AuthZ, scoped RBAC, ABAC, object- and tenant-level permissions, server-side enforcement, policies, auditing, and access-control vulnerability testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Định nghĩa owner, ownership relation và owner transfer; phân biệt owner với creator, tenant và administrator.
-2. Phân biệt **chuyển owner trong cùng tenant**, **chuyển tài nguyên sang tenant khác**, **ủy quyền tạm thời** và **thay đổi role**.
-3. Định nghĩa các actor: người yêu cầu, chủ sở hữu hiện tại, người nhận, người phê duyệt và service thực thi.
-4. Thiết kế permission và guardrail cho hành động **document:transfer_owner**, không mặc định owner có mọi quyền.
-5. Quy định khi nào cần người nhận chấp thuận, khi nào cần approval độc lập, và cơ chế xử lý owner bị vô hiệu hóa.
-6. Xây dựng workflow an toàn có version, expiry, tenant membership, transactional update và audit/outbox.
-7. Phòng chống tự chiếm quyền sở hữu, IDOR/BOLA, mass assignment, TOCTOU, cache stale và chuyển owner chéo tenant.
-8. Đánh giá tác động tới quyền đọc/ghi/ACL/chia sẻ của owner cũ và owner mới, cùng quan hệ parent–child.
-9. Tạo ma trận kiểm thử cho trực tiếp API, concurrency, rollback, revoke, jobs, GraphQL và tình huống quản trị.
+1. Define owner, ownership relation, and owner transfer; distinguish owner from creator, tenant, and administrator.
+2. Distinguish **intra-tenant owner transfer**, **cross-tenant resource migration**, **temporary delegation**, and **role changes**.
+3. Define the actors: requester, current owner, recipient, approver, and executing service.
+4. Design permissions and guardrails for the **document:transfer_owner** action without assuming an owner has all permissions.
+5. Specify when recipient acceptance is required, when independent approval is required, and how to handle deactivated owners.
+6. Build a secure workflow with versioning, expiry, tenant membership, transactional updates, and audit/outbox.
+7. Prevent self-takeover of ownership, IDOR/BOLA, mass assignment, TOCTOU, stale caches, and cross-tenant owner transfers.
+8. Evaluate the impact on read/write/ACL/sharing permissions of old and new owners, along with parent–child relationships.
+9. Create a test matrix covering direct APIs, concurrency, rollbacks, revocations, jobs, GraphQL, and administrative scenarios.
 
-## 2. Owner là gì?
+## 2. What is an owner?
 
-**Owner** là chủ thể hoặc thực thể mà hệ thống gắn với một resource bằng một **quan hệ sở hữu có ngữ nghĩa bảo mật/nghiệp vụ**. Trong SaaS, một document có thể có trường **ownerUserId**, một project có **ownerTeamId**, một tenant có **billingOwner** và một service có **technicalOwner**. Các loại owner này **không giống nhau** và không nên suy ra quyền của nhau.
+An **owner** is a subject or entity bound by the system to a resource through an **ownership relation with security/business semantics**. In SaaS, a document may have **ownerUserId**, a project **ownerTeamId**, a tenant **billingOwner**, and a service **technicalOwner**. These owner types are **not identical** and permissions should not be inferred across them.
 
-Ví dụ:
+Example:
 
 ~~~text
 Document:
@@ -36,68 +36,68 @@ Document:
   version: 7
 ~~~
 
-- **ownerUserId=U-17**: An đang chịu trách nhiệm theo chính sách sở hữu tài liệu.
-- **createdBy=U-34**: Người đã tạo bản ghi; thông tin lịch sử thường không đổi khi chuyển owner.
-- **tenantId=T-ALPHA**: Tổ chức sở hữu/cách ly tài nguyên; không được thay chỉ vì đổi owner.
-- **status/version**: Thuộc tính dùng xác định transfer có hợp lệ và bảo vệ cạnh tranh cập nhật.
+- **ownerUserId=U-17**: An is currently responsible under the document ownership policy.
+- **createdBy=U-34**: The user who created the record; historical metadata usually does not change during owner transfer.
+- **tenantId=T-ALPHA**: The organization owning/isolating the resource; must not change merely because the owner changed.
+- **status/version**: Attributes used to verify transfer eligibility and protect against concurrent updates.
 
-### 2.1. Owner không phải creator
+### 2.1. Owner is not creator
 
-Creator mô tả **ai đã tạo**; owner mô tả **ai hiện chịu trách nhiệm hoặc có các quyền theo quan hệ owner**. Khi chuyển owner, thông thường chỉ **owner relation** thay đổi; lịch sử người tạo và audit không bị viết lại.
+Creator describes **who created** the resource; owner describes **who is currently responsible or holds permissions derived from the owner relation**. During an owner transfer, normally only the **owner relation** changes; creator history and audit logs are not rewritten.
 
-Nếu chính sách cấm tự phê duyệt tài liệu/hóa đơn do mình tạo, chuyển owner **không được phép xóa dấu vết creator để vượt separation of duties (SoD)**.
+If policy prohibits self-approving documents or invoices one created, transferring ownership **must not erase creator history to bypass separation of duties (SoD)**.
 
-### 2.2. Owner không phải tenant
+### 2.2. Owner is not tenant
 
-Một tài liệu của T-ALPHA được chuyển từ An sang Bình, cả hai là thành viên T-ALPHA. Tenant của tài liệu **vẫn là T-ALPHA**. Đổi **resource.tenantId** sang T-BETA là hoạt động **migration/ownership across tenants** có điều kiện, khóa ngoại, retention, key và chính sách khác; không phải owner transfer đơn giản.
+A document in T-ALPHA is transferred from An to Binh, both members of T-ALPHA. The document's tenant **remains T-ALPHA**. Changing **resource.tenantId** to T-BETA is a **migration/ownership-across-tenants** operation with different conditions, foreign keys, retention, keys, and policies; it is not a simple owner transfer.
 
-### 2.3. Owner không tự là SuperAdmin
+### 2.3. Owner is not automatically SuperAdmin
 
-Một hệ thống có thể cho owner sửa title hoặc đề xuất share, nhưng không cho đổi classification, xóa audit, xuất mọi dữ liệu, sửa global policy hoặc chuyển ownership tùy ý. Quyền theo owner là **policy được định nghĩa**, không phải đặc quyền mặc định vô hạn.
+A system may let an owner edit the title or propose shares, while forbidding changing classification, deleting audit logs, exporting all data, editing global policies, or arbitrarily transferring ownership. Owner-based permissions are **defined by policy**, not unlimited default privileges.
 
-Một role **TenantAdmin** cũng chỉ có quyền trong tenant và những action được policy cấp, không tự chuyển owner của mọi object hay mọi tenant.
+A **TenantAdmin** role likewise only has permissions within its tenant and for policy-granted actions, rather than arbitrarily transferring ownership of any object or across any tenant.
 
-## 3. Ví dụ xuyên suốt: hai tenant và một tài liệu
+## 3. Running example: two tenants and a document
 
-Dữ liệu mẫu giả định:
+Sample hypothetical data:
 
-| Tài nguyên | Tenant | Owner | Creator | Project | Status | Version |
+| Resource | Tenant | Owner | Creator | Project | Status | Version |
 |---|---|---|---|---|---|---:|
 | D-101 | T-ALPHA | U-17 (An) | U-34 | P-10 | draft | 7 |
-| D-102 | T-ALPHA | U-29 (Bình) | U-29 | P-20 | approved | 3 |
-| D-201 | T-BETA | U-70 (Dũng) | U-70 | P-90 | draft | 12 |
+| D-102 | T-ALPHA | U-29 (Binh) | U-29 | P-20 | approved | 3 |
+| D-201 | T-BETA | U-70 (Dung) | U-70 | P-90 | draft | 12 |
 
-Principal:
+Principals:
 
-| Người | Role/quan hệ | Phạm vi |
+| User | Role/relation | Scope |
 |---|---|---|
-| U-17 (An) | DocumentOwner; permission transfer-own theo policy | T-ALPHA/P-10 |
-| U-29 (Bình) | ProjectMember, đủ điều kiện nhận ownership | T-ALPHA/P-10 |
-| U-34 (Chi) | TenantOwnershipManager có approval hạn chế | T-ALPHA |
-| U-70 (Dũng) | DocumentOwner | T-BETA |
-| ownership-worker | Thực thi transfer đã được ủy quyền | Job được giao và tenant đã xác minh |
+| U-17 (An) | DocumentOwner; transfer-own permission per policy | T-ALPHA/P-10 |
+| U-29 (Binh) | ProjectMember, eligible to receive ownership | T-ALPHA/P-10 |
+| U-34 (Chi) | TenantOwnershipManager with bounded approval | T-ALPHA |
+| U-70 (Dung) | DocumentOwner | T-BETA |
+| ownership-worker | Executes authorized transfers | Assigned jobs and verified tenant |
 
-Yêu cầu **An chuyển D-101 cho Bình** có thể được Permit nếu cả hai cùng tenant, Bình có membership active, D-101 ở trạng thái cho phép, policy cho owner đề xuất transfer và Bình đã chấp nhận theo quy trình.
+A request for **An to transfer D-101 to Binh** can receive Permit if both belong to the same tenant, Binh has an active membership, D-101 is in an eligible state, policy allows the owner to propose transfer, and Binh accepts per workflow.
 
-Yêu cầu **An chuyển D-101 cho Dũng (T-BETA)** phải bị từ chối trong luồng transfer nội tenant; không thể hợp thức hóa bằng cách gửi **tenantId=T-BETA**. Nếu Chi có quyền quản lý ownership của T-ALPHA, cô ấy vẫn không trở thành GlobalAdmin và không được dùng quyền ấy để chuyển D-201 ở T-BETA.
+A request for **An to transfer D-101 to Dung (T-BETA)** must be rejected in the intra-tenant transfer flow; it cannot be legitimized by submitting **tenantId=T-BETA**. If Chi manages ownership for T-ALPHA, she still does not become GlobalAdmin and may not use that permission to transfer D-201 in T-BETA.
 
-### 3.1. Quyền trước và sau chuyển
+### 3.1. Permissions before and after transfer
 
-| Khả năng | Trước khi chuyển D-101 | Sau khi chuyển hợp lệ |
+| Capability | Before transferring D-101 | After valid transfer |
 |---|---|---|
-| U-17 có quyền dựa trên owner | Có nếu policy cho phép | Không còn do owner relation |
-| U-29 có quyền dựa trên owner | Chưa có | Có nếu role/policy và guardrail khác thỏa |
-| U-17 còn quyền khác do share/project? | Có thể | Có thể vẫn có theo grant độc lập |
-| createdBy | U-34 | Vẫn là U-34 |
-| tenantId | T-ALPHA | Vẫn là T-ALPHA |
-| resource version | 7 | Tăng theo cập nhật có kiểm soát |
-| audit trail | Lịch sử cũ | Có thêm event transfer |
+| U-17 has owner-based permissions | Yes if policy allows | No longer via owner relation |
+| U-29 has owner-based permissions | Not yet | Yes if roles/policies and other guardrails hold |
+| U-17 retains other permissions via share/project? | Possibly | May still hold via independent grants |
+| createdBy | U-34 | Remains U-34 |
+| tenantId | T-ALPHA | Remains T-ALPHA |
+| resource version | 7 | Incremented via controlled update |
+| audit trail | Previous history | Appended with transfer event |
 
-**Không đồng nhất việc mất quyền owner với việc mất mọi quyền.** Nếu An vẫn là ProjectViewer hoặc được share riêng, An có thể tiếp tục đọc theo grant độc lập. Muốn thu hồi tất cả quyền cần policy và các hành động revoke tương ứng.
+**Do not equate losing owner status with losing all permissions.** If An remains a ProjectViewer or holds an explicit share, An may continue reading via that independent grant. Revoking all access requires corresponding policies and revocation actions.
 
-## 4. Owner transfer là một action cần permission riêng
+## 4. Owner transfer is an action requiring its own permission
 
-Hành động chuyển owner nên được mô hình hóa rõ, ví dụ:
+The owner transfer action should be modeled explicitly, for example:
 
 ~~~text
 document:read
@@ -110,9 +110,9 @@ document:transfer_owner:approve
 document:transfer_owner:cancel
 ~~~
 
-Không phải hệ thống nào cũng cần tất cả permission tách biệt. Nhưng **document:update** thông thường không nên bao hàm tự động **document:transfer_owner**, vì thay owner là thay một đầu vào authorization.
+Not every system needs every separate permission. However, **document:update** should not automatically imply **document:transfer_owner**, because changing the owner changes an authorization input.
 
-### 4.1. Mô hình quyết định
+### 4.1. Decision model
 
 ~~~text
 Subject:
@@ -132,70 +132,70 @@ Decision:
   Permit | Deny | Indeterminate
 ~~~
 
-**newOwnerId** không phải một resource độc lập duy nhất; nó là **đối tượng đích của quan hệ mới**. Policy cần đánh giá quyền actor và **điều kiện hợp lệ của người nhận**. Đánh giá một phía rồi bỏ qua người nhận dễ tạo owner không truy cập được, sai tenant hoặc owner không đồng ý.
+**newOwnerId** is not just a standalone resource; it is the **target subject of the new relationship**. The policy must evaluate both the actor's authority and the **recipient's eligibility**. Checking only one side and ignoring the recipient risks creating inaccessible owners, wrong-tenant owners, or non-consenting owners.
 
-### 4.2. Hai lớp kiểm tra
+### 4.2. Two layers of checks
 
-1. **Function/action-level:** Caller có được yêu cầu/chấp thuận/thực thi transfer không?
-2. **Object/relationship-level:** Caller có quyền với đúng D-101 và target U-29 trong tenant/scope, ở trạng thái hiện tại không?
+1. **Function/action-level:** Is the caller allowed to request/accept/execute transfers?
+2. **Object/relationship-level:** Does the caller have authority over the specific D-101 and target U-29 within the tenant/scope and current state?
 
-Nếu một API chỉ kiểm tra người dùng có role Editor ở đâu đó mà không xét scope resource thì có thể gặp cả BFLA và BOLA.
+If an API merely checks that the user holds an Editor role somewhere without evaluating resource scope, it becomes vulnerable to both BFLA and BOLA.
 
-## 5. Ai được quyền chuyển Owner?
+## 5. Who is allowed to transfer owner?
 
-Một hệ thống cần đặc tả actor theo **ngữ nghĩa nghiệp vụ**, không chỉ theo tên role.
+A system must specify actors by **business semantics**, not just role names.
 
-| Actor | Quyền có thể có | Giới hạn thường cần |
+| Actor | Possible authority | Typical constraints needed |
 |---|---|---|
-| Owner hiện tại | Đề xuất chuyển tài nguyên mình đang sở hữu | Cần permission transfer-own, tenant, state, recipient phù hợp |
-| Recipient (owner mới) | Chấp nhận/từ chối đề nghị | Chỉ đối với transfer đích danh cho mình |
-| TenantOwnershipManager | Hỗ trợ chuyển khi owner rời tổ chức | Scope tenant, lý do, approval, không vượt chính sách |
-| Approver độc lập | Duyệt transfer có rủi ro cao | Không tự phê duyệt theo SoD nếu policy cấm |
-| System/workflow worker | Thực thi request đã duyệt | Job identity, expiry, version và scope |
-| Global operator (nếu có) | Hỗ trợ theo workflow break-glass riêng | Quyền ngắn hạn, audit, mục đích và scope tối thiểu |
+| Current owner | Propose transfer of owned resource | Requires transfer-own permission, matching tenant, state, eligible recipient |
+| Recipient (new owner) | Accept/reject offer | Only for transfers explicitly addressed to them |
+| TenantOwnershipManager | Assist transfers when owner departs | Tenant scope, reason, approval, cannot bypass policies |
+| Independent approver | Approve high-risk transfers | Cannot self-approve under SoD if policy forbids |
+| System/workflow worker | Execute approved requests | Job identity, expiry, version, and scope |
+| Global operator (if any) | Assist under dedicated break-glass workflow | Short-lived privilege, audit, explicit purpose, minimal scope |
 
-**Một owner đã mất membership tenant** có thể không còn quyền tự chuyển. Hệ thống nên có **admin recovery workflow** được kiểm soát, thay vì bỏ qua membership check cho mọi yêu cầu.
+**An owner who has lost tenant membership** may no longer be allowed to self-transfer. The system should provide a controlled **admin recovery workflow**, rather than skipping membership checks for all requests.
 
-### 5.1. Tại sao recipient cần đủ điều kiện?
+### 5.1. Why must the recipient be eligible?
 
-Một người nhận có thể:
+A recipient might:
 
-- Chưa thuộc tenant hoặc đã bị suspended.
-- Có membership nhưng không thuộc project có chứa resource.
-- Chưa đủ clearance để chịu trách nhiệm cho tài liệu confidential.
-- Là service account không được phép nhận owner của loại tài nguyên đó.
-- Có role xung đột với nhiệm vụ hiện tại.
-- Không chấp nhận nghĩa vụ liên quan retention, phê duyệt hoặc SLA.
+- Not belong to the tenant or be suspended.
+- Have membership, yet not belong to the project containing the resource.
+- Lack sufficient clearance to take responsibility for a confidential document.
+- Be a service account disallowed from owning that resource type.
+- Hold a role that conflicts with current duties.
+- Not accept retention, approval, or SLA obligations.
 
-Vì vậy, phải xác minh **recipient membership, trạng thái, loại principal, scope và chính sách tài nguyên**, không chỉ kiểm tra userId tồn tại.
+Therefore, verify **recipient membership, status, principal type, scope, and resource policies**, rather than only checking that `userId` exists.
 
-### 5.2. Không phải mọi trường hợp đều cần consent
+### 5.2. Not every case requires consent
 
-Một số workflow cho phép owner chủ động chuyển tài liệu nội bộ ngay. Các tài nguyên nhạy cảm, role privileged, tenant/account ownership hoặc trách nhiệm pháp lý có thể yêu cầu **recipient acceptance** và **dual approval**.
+Some workflows let an owner immediately transfer internal documents. Sensitive resources, privileged roles, tenant/account ownership, or legal accountability may require **recipient acceptance** and **dual approval**.
 
-Các bước phụ thuộc yêu cầu sản phẩm; phải xác định rõ quy trình, không mặc định mọi transfer là tức thì hoặc mọi transfer đều cần cùng một mẫu phê duyệt.
+The required steps depend on product requirements; define the flow explicitly rather than assuming every transfer is immediate or follows the exact same approval pattern.
 
-## 6. Owner transfer khác Delegation, Share và Tenant migration
+## 6. Owner transfer vs. Delegation, Share, and Tenant migration
 
-| Hành động | Điều gì thay đổi? | Quyền owner cũ | Tenant |
+| Action | What changes? | Old owner's permissions | Tenant |
 |---|---|---|---|
-| **Owner transfer** | Quan hệ owner của resource | Mất quyền owner-derived sau khi commit | Thường giữ nguyên |
-| **Share/ACL grant** | Thêm người được đọc/ghi | Owner không đổi | Giữ nguyên trừ sharing cross-tenant được kiểm soát |
-| **Delegation** | Ủy quyền một số action trong thời hạn | Owner không đổi | Scope theo delegation |
-| **Role assignment** | Grant role/permission cho principal | Owner resource không đổi | Assignment có scope |
-| **Team ownership change** | Team owner của object thay đổi | Tùy policy team membership | Thường giữ nguyên |
-| **Tenant migration** | Resource đổi tổ chức sở hữu | Cần xử lý toàn bộ mapping và quyền | **Đổi tenant**, workflow riêng |
-| **Delete ownership** | Bỏ owner mà không thay thế | Có thể làm resource orphan | Cần policy orphan/retention |
+| **Owner transfer** | Owner relation of resource | Loses owner-derived permissions after commit | Usually unchanged |
+| **Share/ACL grant** | Adds reader/writer | Owner unchanged | Unchanged except controlled cross-tenant sharing |
+| **Delegation** | Delegates certain actions for a limited time | Owner unchanged | Scoped to delegation |
+| **Role assignment** | Grants role/permission to principal | Resource owner unchanged | Scoped assignment |
+| **Team ownership change** | Object's team owner changes | Depends on team membership policy | Usually unchanged |
+| **Tenant migration** | Resource changes owning organization | Requires full mapping and permission handling | **Changes tenant**, separate workflow |
+| **Delete ownership** | Removes owner without replacement | May orphan resource | Requires orphan/retention policy |
 
-**Đừng dùng transfer để giải quyết vấn đề chỉ cần sharing.** Nếu người mới cần cùng biên tập mà An vẫn chịu trách nhiệm, share/collaborator thường phù hợp hơn. Nếu An đi vắng một tuần, có thể cần delegation có expiry thay vì chuyển ownership vĩnh viễn.
+**Do not use transfer to solve problems that only require sharing.** If a newcomer needs to co-edit while An remains accountable, share/collaborator access is usually more appropriate. If An is away for a week, a time-bounded delegation may be needed instead of permanent ownership transfer.
 
-### 6.1. Owner và legal/controller ownership
+### 6.1. Owner vs. legal/controller ownership
 
-Một ứng dụng có thể có owner nghiệp vụ, người chịu trách nhiệm phê duyệt và chủ thể sở hữu dữ liệu theo hợp đồng pháp lý. Chúng là quan hệ khác nhau. **Đổi document.owner_user_id không chuyển quyền sở hữu pháp lý của dữ liệu giữa doanh nghiệp**, trừ khi có một workflow được định nghĩa tương ứng.
+An application may have an operational owner, an approval owner, and a legal data controller under contract. These are distinct relationships. **Changing `document.owner_user_id` does not transfer legal data ownership between enterprises** unless a corresponding workflow is defined.
 
-## 7. Policy cho Owner transfer trong cùng Tenant
+## 7. Policy for intra-tenant owner transfer
 
-Một policy minh họa, **không phải DSL chuẩn của mọi engine**:
+An illustrative policy, **not standard DSL for every engine**:
 
 ~~~text
 PERMIT document:transfer_owner IF
@@ -218,102 +218,102 @@ PERMIT document:transfer_owner IF
 ELSE DO NOT PERMIT
 ~~~
 
-Điều kiện **actor.id == document.ownerId** chỉ cho phép **owner được xét trong nhánh policy**, không tự thay thế permission. Nếu một API công khai cho mọi owner chuyển bất kỳ resource nào do mình sở hữu, phải viết rõ đó là chính sách đã được review.
+The condition **actor.id == document.ownerId** only lets **the owner be evaluated in that policy branch**; it does not replace the permission requirement. If a public API allows any owner to transfer any resource they own, document clearly that this policy was intentionally reviewed.
 
 ### 7.1. Source of truth
 
-- **actor.id** từ session/token được AuthN.
-- **verifiedTenantId** từ tenant context được server xác minh.
-- **document.tenantId/ownerId/status/version** từ database hoặc resource service đáng tin.
-- **target.id, active membership, eligibility** từ IAM/membership/project policy.
-- **approval/consent** từ record đã xác minh, không từ body boolean do caller gửi.
-- **policy version/effect** từ PDP thực sự đang áp dụng.
+- **actor.id** from authenticated session/token.
+- **verifiedTenantId** from server-verified tenant context.
+- **document.tenantId/ownerId/status/version** from trusted database or resource service.
+- **target.id, active membership, eligibility** from IAM/membership/project policies.
+- **approval/consent** from verified records, never from caller-sent body booleans.
+- **policy version/effect** from the actual PDP in force.
 
-Không tin các trường **currentOwnerId**, **tenantId**, **isApproved** hay **force** do client tự khai là sự thật.
+Never trust **currentOwnerId**, **tenantId**, **isApproved**, or **force** fields asserted by the client as truth.
 
-### 7.2. Explicit Deny và giá trị thiếu
+### 7.2. Explicit Deny and missing values
 
-Nếu resource ở trạng thái locked hoặc có legal hold cấm transfer, một role TenantAdmin không được bỏ qua guardrail vì tên role rộng. Nếu PIP không lấy được membership của recipient, kết quả là **không có Permit đáng tin**; không suy “không biết bị cấm nên cho phép”.
+If a resource is locked or under a legal hold forbidding transfer, a TenantAdmin role must not override that guardrail simply because the role name sounds broad. If the PIP cannot fetch the recipient's membership, the result is **no trustworthy Permit**; never assume "unknown denial means allow".
 
-## 8. Hai mô hình workflow: trực tiếp và có chấp nhận
+## 8. Two workflow models: direct and acceptance-based
 
 ### 8.1. Direct transfer
 
-Luồng đơn giản phù hợp khi quyền và điều kiện đã đủ:
+A simple flow suitable when permissions and conditions are already satisfied:
 
-1. Actor gửi request transfer target.
-2. Server AuthN, xác minh tenant, resource và quyền của actor.
-3. Server kiểm tra recipient đủ điều kiện.
-4. Kiểm tra trạng thái, version, SoD và guardrail.
-5. Transaction cập nhật owner, version, audit/outbox.
-6. Trả kết quả, invalidation cache và phát event sau commit.
+1. Actor sends transfer target request.
+2. Server performs AuthN and verifies tenant, resource, and actor permissions.
+3. Server verifies recipient eligibility.
+4. Check state, version, SoD, and guardrails.
+5. Transaction updates owner, version, and audit/outbox.
+6. Return result, invalidate cache, and publish post-commit event.
 
-Nên dùng trực tiếp khi nghiệp vụ cho phép **chuyển không cần consent**. Không dùng direct route như đường tắt cho tài nguyên bắt buộc nhận chấp thuận.
+Use direct transfer when business rules permit **transfer without consent**. Never expose a direct route as a shortcut for resources requiring recipient acceptance.
 
-### 8.2. Transfer cần recipient acceptance
+### 8.2. Transfer requiring recipient acceptance
 
-Nếu cần đồng ý, việc gửi request chỉ tạo một **transfer intent** chưa đổi owner.
+When consent is required, submitting a request only creates a **transfer intent** without changing the owner yet.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Pending: Owner yêu cầu transfer
-    Pending --> Accepted: Recipient đồng ý
-    Pending --> Rejected: Recipient từ chối
-    Pending --> Cancelled: Caller có quyền hủy
-    Pending --> Expired: Quá hạn
-    Accepted --> PendingApproval: Nếu policy cần phê duyệt
-    Accepted --> Committed: Nếu không cần approval, re-authorize + commit
-    PendingApproval --> Committed: Approver hợp lệ, re-authorize + commit
-    PendingApproval --> Rejected: Approval bị từ chối
+    [*] --> Pending: Owner requests transfer
+    Pending --> Accepted: Recipient accepts
+    Pending --> Rejected: Recipient rejects
+    Pending --> Cancelled: Authorized caller cancels
+    Pending --> Expired: Expired
+    Accepted --> PendingApproval: If policy requires approval
+    Accepted --> Committed: If no approval needed, re-authorize + commit
+    PendingApproval --> Committed: Valid approver, re-authorize + commit
+    PendingApproval --> Rejected: Approval rejected
     Committed --> [*]
     Rejected --> [*]
     Cancelled --> [*]
     Expired --> [*]
 ~~~
 
-Sơ đồ là mô hình minh họa; hệ thống có thể dùng trạng thái **approved** hoặc **executing** tách riêng. Quan trọng là **Pending không tạo quyền owner** và trạng thái **Committed chỉ xảy ra sau update thành công**.
+The diagram is an illustrative model; a system may have separate **approved** or **executing** states. What matters is that **Pending grants no owner permissions** and **Committed occurs only after a successful update**.
 
-### 8.3. Tại sao phải re-authorize khi Accept?
+### 8.3. Why re-authorize upon Accept?
 
-Giữa lúc yêu cầu và lúc recipient chấp nhận, có thể xảy ra:
+Between request creation and recipient acceptance, the following can happen:
 
-- An mất permission transfer.
-- Bình rời tenant hoặc project.
-- D-101 bị đổi owner do yêu cầu khác.
-- D-101 được khóa/archived.
-- Policy thay đổi, thêm approval bắt buộc.
-- Intent quá hạn hoặc đã bị hủy.
+- An loses transfer permission.
+- Binh leaves the tenant or project.
+- D-101 changes owner due to another request.
+- D-101 becomes locked/archived.
+- Policy changes to require additional approval.
+- The intent expires or is cancelled.
 
-Do đó, **acceptance không phải bằng chứng vĩnh viễn rằng transfer vẫn hợp lệ**. Ngay trước commit, phải đánh giá lại policy và version/freshness phù hợp. Một token hoặc quyết định cũ chưa chắc còn hiệu lực.
+Therefore, **acceptance is not permanent proof that the transfer remains valid**. Immediately before commit, re-evaluate policy and appropriate version/freshness. An old token or decision may no longer be valid.
 
-### 8.4. Người nhận không thể “chấp nhận hộ”
+### 8.4. Recipients cannot "accept on behalf of others"
 
-API accept phải xác minh **recipient principal == intent.toOwnerId**, trừ một cơ chế đại diện có ủy quyền tường minh. Không dùng **recipientId** trong body để nói “tôi là người nhận” nếu AuthN khác.
+The accept API must verify **recipient principal == intent.toOwnerId**, barring an explicit authorized delegation mechanism. Never trust **recipientId** in the body claiming "I am the recipient" if AuthN differs.
 
-## 9. Ma trận quyền cho các hành động của Workflow
+## 9. Permission matrix for workflow actions
 
-| Bước | Action | Actor hợp lệ | Resource liên quan |
+| Step | Action | Valid actor | Related resource |
 |---|---|---|---|
-| Request | document:transfer_owner:request | Owner hoặc manager được cấp | Document và target user |
-| View pending | document:transfer_owner:read_request | Các bên được policy cho xem | TransferIntent |
-| Accept | document:transfer_owner:accept | Recipient hoặc delegate được cấp | TransferIntent đích danh |
-| Reject | document:transfer_owner:reject | Recipient hoặc approver phù hợp | TransferIntent |
-| Cancel | document:transfer_owner:cancel | Requester/owner/manager theo policy | Pending intent |
-| Approve | document:transfer_owner:approve | Approver độc lập có scope | TransferIntent và Document |
-| Commit | document:transfer_owner:execute | Worker/service được kiểm soát | Document và Intent |
-| Audit review | audit:ownership:read | Auditor có permission riêng | AuditEvent trong scope |
+| Request | document:transfer_owner:request | Owner or authorized manager | Document and target user |
+| View pending | document:transfer_owner:read_request | Parties permitted by policy | TransferIntent |
+| Accept | document:transfer_owner:accept | Recipient or authorized delegate | Addressed TransferIntent |
+| Reject | document:transfer_owner:reject | Recipient or eligible approver | TransferIntent |
+| Cancel | document:transfer_owner:cancel | Requester/owner/manager per policy | Pending intent |
+| Approve | document:transfer_owner:approve | Scoped independent approver | TransferIntent and Document |
+| Commit | document:transfer_owner:execute | Controlled worker/service | Document and Intent |
+| Audit review | audit:ownership:read | Auditor with dedicated permission | Scoped AuditEvent |
 
-Tài nguyên **TransferIntent** cũng cần object-level authorization. Một người có thể có quyền xem D-101 nhưng không được xem thông tin người nhận hoặc lý do transfer nhạy cảm, và ngược lại.
+The **TransferIntent** resource also requires object-level authorization. One person may be allowed to view D-101 without being allowed to view the recipient or sensitive transfer reason, and vice versa.
 
-### 9.1. SoD cho transfer nhạy cảm
+### 9.1. SoD for sensitive transfers
 
-Nếu policy yêu cầu phê duyệt độc lập, actor không được tự request, accept và approve cùng một giao dịch chỉ bằng việc kích hoạt các role khác nhau. Kiểm tra **identity và relationship với intent**, không chỉ tên role.
+If policy requires independent approval, an actor must not request, accept, and approve the same transaction simply by activating different roles. Check **identity and relationship to the intent**, not only role names.
 
-### 9.2. Trường hợp recipient không tồn tại
+### 9.2. Non-existent recipient case
 
-Nếu recipientId không tồn tại, ngoài tenant hoặc suspended, server nên từ chối request trước khi làm owner thay đổi. Response công khai có thể dùng lỗi chung **RECIPIENT_NOT_ELIGIBLE** để tránh lộ danh tính người dùng tenant khác.
+If `recipientId` does not exist, belongs outside the tenant, or is suspended, the server should reject the request before altering ownership. Public responses can return a generic **RECIPIENT_NOT_ELIGIBLE** error to avoid enumerating users in other tenants.
 
-## 10. Luồng bảo mật từ yêu cầu đến cập nhật
+## 10. Security flow from request to update
 
 ~~~mermaid
 sequenceDiagram
@@ -342,19 +342,19 @@ sequenceDiagram
     end
 ~~~
 
-**PEP** ở server bảo đảm không có write trước khi có Permit. **PDP** đánh giá policy, **PIP** cung cấp membership/owner/status/relationship, **PAP** quản lý phiên bản policy. Cùng một ứng dụng có thể chứa cả bốn trách nhiệm; tên thành phần không quan trọng bằng việc **không bỏ qua điểm kiểm tra**.
+The server-side **PEP** ensures no writes occur before a Permit. The **PDP** evaluates policies, the **PIP** provides membership/owner/status/relationships, and the **PAP** manages policy versions. A single application can house all four responsibilities; component names matter less than **never bypassing the checkpoint**.
 
-### 10.1. Chỉ thay owner khi đã đủ điều kiện
+### 10.1. Only change owner when all conditions are met
 
-Chuyển owner không nên diễn ra ở bước **request** nếu quy trình yêu cầu acceptance. Pending intent phải được lưu như một đối tượng riêng, không cấp owner-derived quyền cho recipient trước commit.
+Owner changes must not occur at the **request** step if the workflow requires acceptance. Pending intents must be stored as separate objects without granting owner-derived permissions to the recipient before commit.
 
-### 10.2. Sự kiện sau commit
+### 10.2. Post-commit events
 
-Event **DocumentOwnershipTransferred** có thể được phát qua transactional outbox sau khi commit. Consumers cập nhật cache/search/notification; event bị lặp phải được xử lý idempotent. Không gửi event “transfer thành công” trước khi database commit rồi để hệ thống khác cấp quyền theo thay đổi chưa xảy ra.
+A **DocumentOwnershipTransferred** event can be emitted via a transactional outbox after commit. Consumers update caches, search indexes, and notifications; duplicate events must be handled idempotently. Never emit a "transfer succeeded" event before database commit, letting downstream systems grant permissions for an unpersisted change.
 
-## 11. Mô hình dữ liệu SQL cho Owner transfer
+## 11. SQL data model for owner transfer
 
-Một schema PostgreSQL minh họa (các bảng audit/outbox bên dưới để ở mức khái niệm):
+An illustrative PostgreSQL schema (audit/outbox tables omitted at conceptual level below):
 
 ~~~sql
 CREATE TABLE tenants (
@@ -410,45 +410,45 @@ CREATE TABLE ownership_transfer_requests (
 );
 ~~~
 
-### 11.1. Vì sao khóa ngoại chứa tenant_id?
+### 11.1. Why do foreign keys include tenant_id?
 
-Một recipient U-70 chỉ có membership T-BETA không thể trở thành owner của document T-ALPHA nếu hệ thống kiểm tra đúng cặp **(tenant_id, user_id)**. Composite FK giúp ngăn một số trường hợp dữ liệu liên kết sai tenant; nó vẫn **không chứng minh membership.active=true**, không kiểm tra clearance/SoD và không thực thi permission.
+A recipient U-70 who only holds membership in T-BETA cannot become owner of a T-ALPHA document if the system enforces the **(tenant_id, user_id)** pair. Composite FKs help prevent cross-tenant data linking; they still **do not prove `membership.active=true`**, check clearance/SoD, or enforce permissions.
 
-### 11.2. CreatedBy không được sửa theo owner
+### 11.2. CreatedBy must not be altered with owner
 
-Trường **created_by_user_id** lưu sự kiện tạo object, khác với **owner_user_id**. Đừng cập nhật đồng loạt cả hai chỉ vì đổi owner. Nếu cần xóa user cũ theo chính sách dữ liệu cá nhân, phải xử lý lịch sử/nhân danh thông qua quy trình riêng thay vì tự xuyên tạc audit.
+The **created_by_user_id** column records object creation, distinct from **owner_user_id**. Do not update both simultaneously just because the owner changed. If an old user must be erased under personal data policies, handle history/anonymization through a dedicated workflow rather than falsifying audit history.
 
-### 11.3. Tại sao lưu expected_document_version?
+### 11.3. Why store expected_document_version?
 
-Một intent được lập khi D-101 ở version 7. Nếu owner hoặc status bị thay đổi trước khi accept, version có thể không còn khớp. Policy có thể yêu cầu người dùng yêu cầu lại hoặc thực hiện revalidation với các trường hợp thay đổi không ảnh hưởng. **Không âm thầm chấp nhận intent dựa trên owner đã lỗi thời.**
+An intent is created when D-101 is at version 7. If the owner or status changes before acceptance, the version may no longer match. Policy may require users to resubmit or revalidate for non-conflicting changes. **Never silently accept an intent based on an outdated owner.**
 
-### 11.4. Ràng buộc một transfer Pending
+### 11.4. Constraining a single Pending transfer
 
-Có thể chỉ cho một pending intent tại một thời điểm trên một document, hoặc cho nhiều intent nhưng chỉ một được commit. Nếu cần giới hạn một pending, dùng unique index/transaction theo **(tenant_id, document_id)** và status hợp lệ, kèm quy trình xử lý expired/cancelled. Dù có nhiều pending intent, điều kiện owner/version khi commit phải đảm bảo **chỉ một transfer hợp lệ thành công**.
+You can allow only one pending intent at a time per document, or allow multiple intents with only one committable. To restrict to one pending intent, use a unique index/transaction on **(tenant_id, document_id)** and valid statuses, paired with expiry/cancellation handling. Even with multiple pending intents, commit-time owner/version checks must guarantee **only one valid transfer succeeds**.
 
-### 11.5. Không để owner bị orphan
+### 11.5. Preventing orphaned owners
 
-Một document có ownerUserId trỏ tới user vừa bị xóa vĩnh viễn có thể không thể được quản trị. Hãy có policy offboarding: chuyển owner sang một principal/team hợp lệ trước khi xóa, hoặc quy trình recovery có quyền và audit. Không mặc định null owner được Permit trong mọi action.
+A document whose `ownerUserId` points to a permanently deleted user can become unmanageable. Implement an offboarding policy: transfer ownership to a valid principal/team before deletion, or provide an authorized, audited recovery workflow. Never treat a null owner as Permit by default for all actions.
 
-## 12. Transaction: cập nhật owner và audit nguyên tử
+## 12. Transaction: atomic owner update and audit
 
-Với **direct transfer** trong cùng database, một phác thảo giao dịch:
+For **direct transfer** in the same database, a transaction outline:
 
 ~~~sql
 BEGIN;
 
--- A. Transaction đã có authenticated actor và authorized tenant
---    từ service; không tin tenant_id do client tự khai.
+-- A. Transaction already has authenticated actor and authorized tenant
+--    from the service; never trust client-asserted tenant_id.
 SELECT id, owner_user_id, status, version
 FROM documents
 WHERE tenant_id = :verified_tenant_id
   AND id = :document_id
 FOR UPDATE;
 
--- B. Kiểm tra role/permission actor, tenant membership của người nhận,
---    project eligibility, status và legal hold.
---    Nếu policy yêu cầu consent/approval, kiểm tra intent đã hoàn thành.
---    Nếu Deny/Indeterminate -> ROLLBACK, không UPDATE.
+-- B. Verify actor role/permission, recipient tenant membership,
+--    project eligibility, status, and legal hold.
+--    If policy requires consent/approval, verify completed intent.
+--    If Deny/Indeterminate -> ROLLBACK, no UPDATE.
 
 SELECT user_id, active, membership_version
 FROM tenant_memberships
@@ -456,7 +456,7 @@ WHERE tenant_id = :verified_tenant_id
   AND user_id = :new_owner_user_id
 FOR SHARE;
 
--- C. Chỉ update nếu vẫn đúng owner/version được kiểm tra.
+-- C. Update only if checked owner/version still match.
 UPDATE documents
 SET owner_user_id = :new_owner_user_id,
     version = version + 1
@@ -467,39 +467,39 @@ WHERE tenant_id = :verified_tenant_id
   AND status = 'draft'
 RETURNING tenant_id, id, owner_user_id, version;
 
--- D. Chỉ khi chính xác 1 row được cập nhật và policy còn hợp lệ:
---    INSERT ownership audit event và outbox event trong CÙNG transaction.
---    Nếu không có row hoặc audit/outbox lỗi: ROLLBACK.
---    Các bước COMMIT/ROLLBACK phải được code transaction điều phối.
+-- D. Only when exact 1 row is updated and policy remains valid:
+--    INSERT ownership audit event and outbox event in the SAME transaction.
+--    If 0 rows or audit/outbox fails: ROLLBACK.
+--    COMMIT/ROLLBACK must be coordinated by transaction code.
 
 COMMIT;
 ~~~
 
-Đây là **phác thảo trình tự**, không phải SQL hoàn chỉnh có thể tự chạy vì các bước kiểm tra policy và điều kiện rollback nằm ở service/transaction. Phần **status='draft'** chỉ là policy ví dụ; production dùng điều kiện đã được phê duyệt. Nếu tài nguyên thuộc nhiều bảng và có liên kết cần cập nhật, phải xác định rõ tất cả thay đổi nào bắt buộc đồng bộ.
+This is a **sequence outline**, not runnable standalone SQL because policy checks and rollback conditions live in the service/transaction layer. **`status='draft'`** is an illustrative policy; production uses approved conditions. If a resource spans multiple tables with linked updates, define all changes that must stay synchronized.
 
-### 12.1. Tại sao cần kiểm tra số hàng update?
+### 12.1. Why check the updated row count?
 
-Nếu **UPDATE** trả 0 hàng, có thể owner đã đổi, version thay, document bị khóa hoặc ID ngoài scope. API **không báo thành công** và không ghi audit “owner transferred” khi row không đổi. Cân nhắc response 404/409 theo khả năng tiết lộ thông tin và hợp đồng.
+If **UPDATE** returns 0 rows, the owner may have changed, version incremented, document locked, or ID out of scope. The API **must not report success** and must not record an "owner transferred" audit entry when no row changed. Consider 404/409 responses based on information-disclosure risk and API contract.
 
-### 12.2. Khóa document không tự khóa membership từ IAM khác
+### 12.2. Locking the document does not lock membership in an external IAM
 
-Row lock trên document bảo vệ concurrent update document trong database đó. Nếu IAM hoặc membership service ở hệ thống khác, việc recipient bị revoke có thể diễn ra giữa check và commit mà lock document không chặn được. Cần **freshness/consistency contract**, version fence, transaction chung nếu khả thi hoặc recheck gần điểm ghi, đặc biệt cho action nhạy cảm.
+A row lock on the document protects against concurrent document updates in that database. If IAM or membership lives in another service, recipient revocation can occur between check and commit without the document lock blocking it. You need a **freshness/consistency contract**, version fencing, shared transaction if feasible, or near-write recheck, especially for sensitive actions.
 
-### 12.3. Thứ tự khóa và deadlock
+### 12.3. Lock ordering and deadlocks
 
-Nếu transfer ảnh hưởng nhiều object/bảng, lấy khóa theo thứ tự ổn định, giữ transaction ngắn, giới hạn thời gian và thiết kế retry khi deadlock. Không gọi dịch vụ mạng từ xa trong transaction đang giữ nhiều row lock nếu có thể tránh; nhưng cũng không bỏ qua reauthorization. Cách tối ưu phụ thuộc kiến trúc và threat model.
+If a transfer touches multiple objects/tables, acquire locks in a deterministic order, keep transactions short, set timeouts, and design deadlock retries. Avoid remote network calls while holding multiple row locks if possible, without skipping reauthorization. Optimal trade-offs depend on architecture and threat model.
 
-## 13. TypeScript/Express: direct transfer có guardrail
+## 13. TypeScript/Express: direct transfer with guardrails
 
-Ví dụ minh họa sau dành cho trường hợp sản phẩm **cho phép direct owner transfer** khi actor được cấp quyền. Nếu nghiệp vụ bắt buộc recipient acceptance, endpoint này chỉ có thể dùng trong workflow đã đáp ứng acceptance hoặc phải thay bằng flow intent.
+The following illustrative example applies when the product **allows direct owner transfer** by an authorized actor. If business rules require recipient acceptance, this endpoint can only be used inside workflows where acceptance is already satisfied, or must be replaced by the intent flow.
 
-Giả định:
+Assumptions:
 
-- **requireAuthentication** đã tạo principal tin cậy.
-- **resolveAuthorizedTenantContext** kiểm tra membership của actor trong tenant.
-- **db.transaction** cung cấp row locking, có rollback khi exception.
-- **tx.memberships**, **tx.documents**, **tx.authorization** dùng nguồn tin cậy.
-- **tx.auditOutbox** ghi audit và event trong cùng transaction.
+- **requireAuthentication** establishes a trusted principal.
+- **resolveAuthorizedTenantContext** verifies the actor's membership in the tenant.
+- **db.transaction** provides row locking and rolls back on exception.
+- **tx.memberships**, **tx.documents**, **tx.authorization** use trusted sources.
+- **tx.auditOutbox** writes audit and event inside the same transaction.
 
 ~~~ts
 type Principal = {
@@ -611,7 +611,7 @@ app.post(
           return { kind: "unavailable" };
         }
 
-        // Điều kiện nội bộ: cùng tenant, owner cũ và version phải khớp.
+        // Internal precondition: same tenant, old owner, and version must match.
         const changed = await tx.documents.updateOwnerIfCurrent({
           tenantId: ctx.tenantId,
           id: document.id,
@@ -640,7 +640,7 @@ app.post(
         };
       });
     } catch {
-      // Transaction phải rollback nếu update/audit/outbox gặp lỗi.
+      // Transaction must roll back if update/audit/outbox errors.
       return res.status(503).json({ code: "TRANSFER_NOT_COMPLETED" });
     }
 
@@ -660,25 +660,25 @@ app.post(
 );
 ~~~
 
-**Đây là code giảng giải**, không phải production drop-in. Trong hiện thực thật, **resolveAuthorizedTenantContext** cần kết quả typed thay vì mọi exception là unavailable; **tx.authorization.decide** phải kiểm tra scoped RBAC, ABAC, actor permission, project eligibility, status, legal hold, required consent/approval, các explicit Deny và freshness. Dịch vụ membership cần đảm bảo version có ý nghĩa; **getForUpdate** chỉ khóa được dữ liệu nếu membership cùng database/transaction.
+**This is pedagogical code**, not a production drop-in. In real implementations, **resolveAuthorizedTenantContext** needs typed outcomes rather than treating every exception as unavailable; **tx.authorization.decide** must evaluate scoped RBAC, ABAC, actor permission, project eligibility, status, legal hold, required consent/approval, explicit Denies, and freshness. The membership service must ensure meaningful versioning; **getForUpdate** only locks data if memberships live in the same database/transaction.
 
-Ví dụ **requiredStatus=draft** là guardrail minh họa; không ngầm hiểu tài liệu approved luôn không được chuyển owner ở mọi hệ thống. Với conflict ở bước UPDATE, nên dùng typed error để trả 409; code cố tình đơn giản hóa mapping lỗi còn 503.
+**requiredStatus=draft** is an illustrative guardrail; do not assume approved documents can never transfer ownership in every system. For conflicts during UPDATE, return a typed error mapping to 409; the snippet intentionally simplifies error mapping to 503.
 
-### 13.1. Không nhận oldOwnerId hay tenantId từ body
+### 13.1. Do not accept oldOwnerId or tenantId from the body
 
-Hàm parseTransferInput chỉ chấp nhận **newOwnerId** và **expectedVersion**. Old owner, tenant và document state đến từ nguồn server. Nếu client gửi thêm **oldOwnerId**, **tenantId**, **isApproved** hoặc **force**, ví dụ này reject payload.
+`parseTransferInput` only accepts **newOwnerId** and **expectedVersion**. Old owner, tenant, and document state come from server sources. If a client also sends **oldOwnerId**, **tenantId**, **isApproved**, or **force**, this example rejects the payload.
 
-### 13.2. Audit phải ghi owner cũ từ record đã khóa
+### 13.2. Audit must record old owner from the locked record
 
-Không ghi owner cũ bằng giá trị client gửi. Nếu actor gửi oldOwnerId=U-17 trong lúc owner thực đã là U-29, audit sẽ gây hiểu nhầm. Ghi từ resource metadata trong cùng transaction.
+Never record old owner from a client-provided value. If an actor sends `oldOwnerId=U-17` while the real owner is already `U-29`, the audit log becomes misleading. Record from resource metadata inside the same transaction.
 
-### 13.3. Transfer thành công không có nghĩa mọi permission đều mở
+### 13.3. Transfer success does not mean all permissions are open
 
-Sau khi owner đổi, người nhận vẫn cần membership tenant, role/permission tương ứng và trạng thái resource đáp ứng policy để thực hiện action. Hệ thống không nên dùng chuyển owner để bypass classification hoặc quy định không tự duyệt.
+After the owner changes, the recipient still needs tenant membership, appropriate roles/permissions, and policy-compliant resource state to perform actions. Ownership transfer must never be used to bypass classification or anti-self-approval rules.
 
-## 14. Workflow có acceptance: xác minh intent và commit
+## 14. Acceptance workflow: verifying intent and committing
 
-Khi chính sách bắt buộc recipient đồng ý, API nên tạo **transfer request** thay vì đổi owner ngay:
+When policy mandates recipient consent, the API should create a **transfer request** rather than changing owner immediately:
 
 ~~~http
 POST /api/tenants/T-ALPHA/documents/D-101/ownership-transfer-requests
@@ -691,7 +691,7 @@ Authorization: Bearer <TEST_TOKEN_U17>
 }
 ~~~
 
-Sau khi policy request Permit, server lưu intent:
+After the request policy returns Permit, the server stores the intent:
 
 ~~~json
 {
@@ -706,47 +706,47 @@ Sau khi policy request Permit, server lưu intent:
 }
 ~~~
 
-Các ID và thời gian là **dữ liệu minh họa**, không phải yêu cầu từ một hệ thống thật.
+These IDs and timestamps are **illustrative data**, not requirements from a real system.
 
-### 14.1. Accept không nhận lại resource state từ client
+### 14.1. Accept does not re-accept resource state from the client
 
 ~~~http
 POST /api/tenants/T-ALPHA/ownership-transfers/OT-701/accept
 Authorization: Bearer <TEST_TOKEN_U29>
 ~~~
 
-Server phải lấy intent đã lưu, xác minh **U-29 chính là recipient**, tenant và version phù hợp, intent chưa expired/cancelled, actor/target còn đủ điều kiện. Nếu cần approval, accept chỉ chuyển sang **pending_approval**, không thay owner ngay.
+The server must fetch the stored intent, verify **U-29 is indeed the recipient**, matching tenant and version, intent not expired/cancelled, and actor/target remain eligible. If approval is required, accept transitions to **pending_approval** without changing the owner yet.
 
-### 14.2. Approve có điều kiện SoD
+### 14.2. Approve with SoD conditions
 
-Khi approver ký duyệt, hệ thống kiểm tra scope và rule độc lập. Một policy có thể cấm requester hoặc recipient tự approve. Nếu approver không còn role hoặc đã rời tenant, không Permit dù intent được tạo lúc họ còn quyền.
+When an approver signs off, the system checks scope and independence rules. A policy may forbid the requester or recipient from self-approving. If the approver no longer holds the role or has left the tenant, do not Permit even if the intent was created while they still had authority.
 
-### 14.3. Commit intent một lần
+### 14.3. Commit intent once
 
-Khi đã đủ acceptance/approval, cần transaction:
+Once acceptance/approval are satisfied, execute a transaction:
 
-1. Khóa intent và document theo tenant.
-2. Xác minh intent còn ở trạng thái sẵn sàng.
-3. Xác minh **document.ownerId == intent.fromOwnerUserId** và version phù hợp.
-4. Recheck membership, resource policy và target eligibility.
-5. Update owner bằng CAS/conditional update.
-6. Đánh dấu intent **committed**; ghi audit/outbox trong cùng transaction.
-7. Nếu có bất kỳ lỗi nào, rollback toàn bộ; không để intent committed trong khi owner chưa đổi.
+1. Lock the intent and document within the tenant.
+2. Verify the intent is still in a ready state.
+3. Verify **document.ownerId == intent.fromOwnerUserId** and matching version.
+4. Recheck membership, resource policy, and target eligibility.
+5. Update owner via CAS/conditional update.
+6. Mark intent **committed**; write audit/outbox in the same transaction.
+7. On any error, roll back completely; never leave intent committed while owner remains unchanged.
 
-Một intent đã committed được gọi lại cần xử lý idempotent theo hợp đồng, **không chuyển lại tài nguyên lần nữa**.
+Calling a committed intent again must be handled idempotently per contract, **without transferring the resource a second time**.
 
-## 15. Transaction, TOCTOU và concurrent transfers
+## 15. Transactions, TOCTOU, and concurrent transfers
 
-**TOCTOU (time-of-check to time-of-use)** là khoảng thời gian giữa lúc quyền/metadata được kiểm tra và lúc thay đổi được ghi.
+**TOCTOU (time-of-check to time-of-use)** is the window between checking permissions/metadata and writing the change.
 
-### 15.1. Hai actor chuyển cùng một tài liệu
+### 15.1. Two actors transferring the same document
 
-Giả sử D-101 ban đầu owner=U-17, version=7:
+Suppose D-101 starts with owner=U-17, version=7:
 
-1. An yêu cầu chuyển cho Bình, dựa trên version 7.
-2. Tenant manager đồng thời yêu cầu chuyển cho Chi, cũng dựa trên version 7.
-3. Một giao dịch cập nhật trước, tăng version lên 8.
-4. Giao dịch còn lại phải thấy version/owner không khớp và **không ghi đè**.
+1. An requests transfer to Binh based on version 7.
+2. A tenant manager concurrently requests transfer to Chi, also based on version 7.
+3. One transaction updates first, incrementing version to 8.
+4. The other transaction must detect the version/owner mismatch and **not overwrite**.
 
 ~~~mermaid
 sequenceDiagram
@@ -762,57 +762,57 @@ sequenceDiagram
     DB-->>B: 0 rows / conflict
 ~~~
 
-Một cập nhật phiên bản có điều kiện ngăn **lost update** trên document. Nếu cần bảo đảm membership/approval cũng không đổi trước commit, phải xét transaction/lock/version trên những nguồn tương ứng.
+A conditional version update prevents **lost updates** on the document. If membership/approval must also be guaranteed unchanged before commit, apply transactions/locks/versions on those sources as well.
 
-### 15.2. Permission bị thu hồi giữa check và commit
+### 15.2. Permission revoked between check and commit
 
-Nếu An bị thu hồi permission transfer trong khi request đang chạy, kết quả phụ thuộc **revocation consistency contract**. Có thể yêu cầu đọc policy version hiện hành, recheck ở thời điểm commit hoặc dùng decision lease có expiry. Một transaction chỉ khóa document không bảo đảm IAM ở hệ thống khác đứng yên.
+If An's transfer permission is revoked while the request is in flight, the outcome depends on the **revocation consistency contract**. It may require reading the current policy version, rechecking at commit time, or using an expiring decision lease. Locking only the document does not freeze IAM in an external system.
 
-### 15.3. Resource đổi classification hoặc trạng thái
+### 15.3. Resource changes classification or status
 
-Nếu D-101 chuyển sang confidential hoặc locked trước commit, điều kiện mới có thể cấm transfer. Phải kiểm tra trạng thái tại điểm ghi hoặc dùng version fence; không trả success chỉ vì policy đã Permit trên status cũ.
+If D-101 becomes confidential or locked before commit, the new state may forbid transfer. Recheck state at write time or use a version fence; never return success merely because policy returned Permit on the old status.
 
-### 15.4. Retry và idempotency
+### 15.4. Retries and idempotency
 
-Client có thể timeout sau khi transaction commit. Retry cùng request **không được chuyển tài nguyên thêm lần nữa**. Có thể sử dụng idempotency key ràng buộc với actor, tenant, document, target, operation và payload hash, lưu kết quả, đặt thời hạn và so sánh request identity.
+A client may time out after the transaction commits. Retrying the same request **must not transfer the resource again**. You can use an idempotency key bound to actor, tenant, document, target, operation, and payload hash, store the result, set an expiration, and compare request identity.
 
-Không dùng key của user khác hoặc payload khác để trả kết quả ownership transfer; đó có thể là BOLA trên lịch sử job.
+Never reuse another user's key or a different payload to return an ownership transfer result; that can constitute BOLA on job history.
 
-## 16. Quyền sau transfer: Owner-derived và Explicit ACL
+## 16. Post-transfer permissions: Owner-derived and Explicit ACL
 
-Sự thay đổi quyền cần được thiết kế, không để phát sinh ngẫu nhiên từ code.
+Permission changes should be designed intentionally, not emerge accidentally from code.
 
 ### 16.1. Owner-derived permissions
 
-Nếu policy viết “người là owner hiện hành có thể update draft”, sau commit:
+If policy says "the current owner can update draft": after commit,
 
-- Old owner không còn match điều kiện **subject.id == resource.ownerId**.
-- New owner bắt đầu match điều kiện owner, **nếu** còn role permission, tenant membership và các guardrail khác.
-- API có thể Deny request đang dùng cache owner cũ nếu freshness/version phù hợp.
+- Old owner no longer matches **subject.id == resource.ownerId**.
+- New owner starts matching the owner condition, **provided** role permissions, tenant membership, and other guardrails are met.
+- The API should Deny requests using stale owner caches per freshness/version rules.
 
-Một grant dựa trên owner có thể được **tính động** thay vì phải ghi một bản ghi ACL mới. Điều đó giảm nguy cơ quên revoke, nhưng vẫn cần invalidation nếu owner được cache.
+An owner-based grant can be **computed dynamically** instead of writing a new ACL row. This reduces forgotten revocations, though cache invalidation is still needed if owner is cached.
 
-### 16.2. Explicit shares và collaborator
+### 16.2. Explicit shares and collaborators
 
-Sau transfer, các ACL đã cấp riêng có thể:
+After transfer, individually granted ACLs may:
 
-1. Giữ nguyên nếu chính sách xem chúng độc lập với owner.
-2. Bị revoke/đánh giá lại nếu policy nói share do owner cũ cấp hết hiệu lực.
-3. Chuyển sang approval của owner mới khi có workflow.
+1. Persist if policy treats them as independent of the owner.
+2. Be revoked/re-evaluated if policy invalidates shares granted by the previous owner.
+3. Require re-approval by the new owner under workflow rules.
 
-Không có lựa chọn chung cho mọi sản phẩm. Nếu policy yêu cầu revoke share, thực hiện thay đổi ACL và owner với tính nhất quán phù hợp; không để cửa sổ truy cập ngoài ý muốn.
+There is no single rule for all products. If policy requires revoking shares, perform ACL and owner updates with appropriate consistency to avoid unintended access windows.
 
-### 16.3. Owner cũ không được giữ “owner permission” vô hạn
+### 16.3. Old owner must not retain unlimited "owner permissions"
 
-Một lỗi phổ biến là API chuyển owner thành công nhưng bảng **document_owners_history** hoặc cache ACL vẫn cho An quyền owner. Historical owner nên chỉ phục vụ audit; nếu chủ thể vẫn cần quyền đọc, phải có grant riêng rõ ràng. Không dùng **createdBy** làm thay thế owner sau transfer nếu policy nói quyền theo owner hiện hành.
+A common bug occurs when the transfer API succeeds yet a **document_owners_history** table or ACL cache continues giving An owner privileges. Historical owners should serve audit purposes only; if the subject still needs read access, grant it explicitly. Never fall back to **createdBy** after transfer when policy bases permissions on current owner.
 
-### 16.4. Permission theo role không tự thay
+### 16.4. Role-based permissions do not change automatically
 
-Chuyển owner không tự gán cho Bình role TenantAdmin hay ProjectEditor. Nếu nghiệp vụ cần cấp thêm role hoặc membership, phải thực hiện workflow role assignment được phân quyền riêng; không coi owner transfer là đường tắt để tự nâng quyền.
+Transferring ownership does not automatically assign Binh `TenantAdmin` or `ProjectEditor`. If business logic requires adding a role or membership, perform a separate authorized role-assignment workflow; never treat owner transfer as a privilege-escalation shortcut.
 
-## 17. Owner transfer và tenant isolation
+## 17. Owner transfer and tenant isolation
 
-Một lệnh đơn giản:
+A simple payload:
 
 ~~~json
 {
@@ -822,58 +822,58 @@ Một lệnh đơn giản:
 }
 ~~~
 
-không được chấp nhận bởi luồng chuyển owner nội tenant nếu U-70 chỉ thuộc T-BETA. Các kiểm tra cần có:
+must be rejected by the intra-tenant transfer flow if U-70 only belongs to T-BETA. Required checks:
 
 - **resource.tenantId == verifiedTenantId**.
-- Actor có quyền transfer trong tenant đó.
-- Recipient là member hợp lệ của **resource.tenantId**.
-- Quan hệ project/classification/clearance phù hợp.
-- API không sửa **resource.tenantId** như tác dụng phụ.
-- FK/unique constraint và query không nối recipient của tenant B vào tài nguyên tenant A.
+- Actor holds transfer permission in that tenant.
+- Recipient is a valid member of **resource.tenantId**.
+- Project/classification/clearance relationships align.
+- The API does not mutate **resource.tenantId** as a side effect.
+- FKs/unique constraints and queries never join a tenant B recipient onto a tenant A resource.
 
-### 17.1. Owner có thể thuộc nhiều tenant
+### 17.1. Owners may belong to multiple tenants
 
-U-29 có thể là thành viên cả T-ALPHA và T-BETA. Điều đó không sai; owner relation vẫn phải gắn với **tenant của D-101**. Khi U-29 là owner của D-101 ở T-ALPHA, role Viewer ở T-BETA không tạo quyền sửa D-101.
+U-29 may be a member of both T-ALPHA and T-BETA. That is fine; the owner relation must still bind to **D-101's tenant**. When U-29 owns D-101 in T-ALPHA, a Viewer role in T-BETA grants no permission to edit D-101.
 
-### 17.2. Chuyển cả tài nguyên sang tenant khác
+### 17.2. Moving an entire resource to another tenant
 
-Nếu nhu cầu thật là di chuyển D-101 từ T-ALPHA sang T-BETA, cần quy trình **cross-tenant migration** riêng: ủy quyền từ bên sở hữu dữ liệu, mapping owner, project, sharing, child resources, storage keys, encryption, retention, index, billing, audit và cách xử lý dữ liệu bên nhận. Không chỉ update owner và tenantId bằng một PATCH thông thường.
+If the actual requirement is migrating D-101 from T-ALPHA to T-BETA, use a dedicated **cross-tenant migration** workflow: authorization from the data owner, mapping of owner, project, sharing, child resources, storage keys, encryption, retention, search indexes, billing, auditing, and destination handling. Do not simply patch owner and tenantId in a regular PATCH.
 
-### 17.3. TenantOwner transfer khác document owner transfer
+### 17.3. TenantOwner transfer differs from document owner transfer
 
-Chuyển owner của **chính tenant**, tài khoản thanh toán hoặc quyền quản trị tổ chức có thể làm thay đổi quyền quản trị nhiều resource. Cần permission/approval/identity verification mạnh hơn, ngăn mất admin cuối cùng, khôi phục khi principal mất quyền và audit. Không tái sử dụng mù quáng endpoint **document:transfer_owner** cho tenant-level ownership.
+Transferring ownership of the **tenant itself**, billing account, or organizational administration alters administrative authority over many resources. It requires stronger permissions, approvals, and identity verification, protection against losing the last admin, recovery when principals lose access, and auditing. Never blindly reuse **document:transfer_owner** for tenant-level ownership.
 
-## 18. Quan hệ parent–child, project, folder và file
+## 18. Parent–child relationships, projects, folders, and files
 
-Một document có thể nằm trong project/folder, kèm comment, attachment, task và export. Owner transfer của document có ảnh hưởng owner của các đối tượng con không?
+A document may live inside a project/folder alongside comments, attachments, tasks, and exports. Does transferring a document's owner affect child objects?
 
-| Đối tượng liên quan | Câu hỏi thiết kế |
+| Related object | Design question |
 |---|---|
-| Project | Document có vẫn thuộc project hiện tại không? |
-| Folder | Owner của folder có quyền quản lý document không? |
-| Attachment | Quyền tải file theo owner document hay owner attachment riêng? |
-| Comment | Creator/owner comment có bị đổi không? |
-| ACL/share | Chia sẻ do owner cũ cấp còn hiệu lực không? |
-| Task | Người chịu trách nhiệm task có đổi theo owner document không? |
-| Search index | Owner metadata và visibility có được đồng bộ không? |
-| Export job | File đã xuất trước transfer có còn được tải không? |
-| Notification | Gửi cho owner cũ/mới như thế nào mà không tiết lộ dữ liệu? |
+| Project | Does the document remain in the current project? |
+| Folder | Does the folder owner have management rights over the document? |
+| Attachment | Do file download permissions follow the document owner or a separate attachment owner? |
+| Comment | Do comment creators/owners change? |
+| ACL/share | Do shares granted by the previous owner remain valid? |
+| Task | Does task responsibility change with the document owner? |
+| Search index | Are owner metadata and visibility synchronized? |
+| Export job | Can files exported before transfer still be downloaded? |
+| Notification | How are old/new owners notified without leaking data? |
 
-### 18.1. Không tự cập nhật mọi createdBy của child
+### 18.1. Do not overwrite child createdBy fields
 
-Chuyển owner document không đồng nghĩa người khác đã viết comment hoặc tạo attachment. Giữ lịch sử creator; nếu có owner riêng ở child, policy phải quy định truyền quan hệ sở hữu hay giữ nguyên.
+Transferring a document's owner does not mean someone else wrote its comments or uploaded its attachments. Preserve creator history; if children have independent owners, policy must specify whether ownership propagates or stays intact.
 
-### 18.2. Quyền kế thừa từ parent
+### 18.2. Permissions inherited from parent
 
-Nếu document kế thừa quyền đọc từ project, chuyển owner không nhất thiết đổi project membership. Sau transfer, policy vẫn có thể cho nhiều thành viên project đọc. Cần phân biệt **ownership-derived** với **project-derived** và **explicit ACL**.
+If a document inherits read access from its project, transferring the owner does not necessarily alter project membership. Post-transfer, policy may still let project members read it. Distinguish **ownership-derived**, **project-derived**, and **explicit ACL** permissions.
 
-### 18.3. Chuyển hàng loạt
+### 18.3. Bulk transfers
 
-Một folder chứa hàng nghìn tài liệu có thể yêu cầu transfer toàn bộ. Khi đó còn là **batch function**: quyền gọi batch, quyền trên từng document, atomic/partial semantics, hạn mức, job và idempotency. Không dùng Permit cho folder như Permit tự động cho tất cả file nếu từng file có owner/tenant/classification khác nhau.
+A folder containing thousands of documents may require transferring all of them. That becomes a **batch function**: permission to invoke batch, per-document authorization, atomic/partial semantics, quotas, jobs, and idempotency. Never treat a folder-level Permit as automatic Permit for every contained file when files have differing owners, tenants, or classifications.
 
-## 19. Owner transfer trong GraphQL, API nội bộ và worker
+## 19. Owner transfer in GraphQL, internal APIs, and workers
 
-REST chỉ là một đường truy cập. Nếu sản phẩm có GraphQL:
+REST is only one access path. If the product offers GraphQL:
 
 ~~~graphql
 mutation {
@@ -890,104 +890,104 @@ mutation {
 }
 ~~~
 
-Resolver phải thực thi **cùng domain policy** như REST, không chỉ xác minh user có quyền gọi GraphQL endpoint. Input có thể dùng global node ID, alias, nested mutation; tất cả phải xác minh tenant/object/action/target.
+The resolver must enforce the **same domain policy** as REST, not merely check whether the user can call the GraphQL endpoint. Inputs may use global node IDs, aliases, or nested mutations; all must verify tenant, object, action, and target.
 
-### 19.1. Internal API không tự là trusted business actor
+### 19.1. Internal APIs are not automatically trusted business actors
 
-Service khác gọi **POST /internal/documents/transfer-owner** bằng workload credential không có nghĩa nó được quyền chuyển mọi document. Cần xác định service được ủy quyền cho workflow nào, tenant/job scope nào, principal nào yêu cầu và quyền của họ có được kiểm tra không.
+Another service calling **POST /internal/documents/transfer-owner** with workload credentials does not imply it is allowed to transfer any document. Specify which workflows, tenant/job scopes, and requesting principals the service is authorized for, and verify their permissions.
 
-### 19.2. Async transfer job
+### 19.2. Async transfer jobs
 
-Một job được tạo lúc An còn quyền có thể chạy sau khi An rời tenant. Worker cần:
+A job queued while An had permissions may execute after An leaves the tenant. The worker must:
 
-- Xác minh nguồn job và tính toàn vẹn của payload.
-- Resolve tenant từ record server, không chỉ từ string trong queue.
-- Kiểm tra trạng thái request, consent/approval, expiry.
-- Re-authorize actor/delegation theo hợp đồng trước commit.
-- Kiểm tra current owner và version của document.
-- Xử lý retry/idempotency; audit actor và workload thực thi.
-- Không tự chạy nếu PDP/PIP unavailable.
+- Verify job provenance and payload integrity.
+- Resolve tenant from server records, not merely from a queue string.
+- Check request status, consent/approval, and expiry.
+- Re-authorize actor/delegation per contract before commit.
+- Verify the document's current owner and version.
+- Handle retries/idempotency; audit both actor and executing workload.
+- Refuse to run if PDP/PIP is unavailable.
 
-Một job pending không phải một quyết định Permit có hiệu lực vĩnh viễn.
+A pending job is not a permanently valid Permit decision.
 
-### 19.3. Notification và webhooks
+### 19.3. Notifications and webhooks
 
-Sau transfer thành công, hệ thống có thể gửi notification/webhook. Payload phải được cấp quyền theo người nhận và tenant; không gửi nội dung confidential cho owner cũ nếu quyền của họ đã hết, chỉ để thông báo chuyển. Event consumer phải xác minh tenant/event version và tránh làm cache quyền quay lại trạng thái cũ khi event đến sai thứ tự.
+After a successful transfer, the system may send notifications/webhooks. Payloads must be authorized per recipient and tenant; do not send confidential content to the former owner if their access has ended—send only the transfer notice. Event consumers must validate tenant/event versions and prevent out-of-order events from reverting permission caches to stale state.
 
-## 20. Cache, search index và thay đổi quyền hiệu lực
+## 20. Caches, search indexes, and effective permission changes
 
-OwnerId thường được cache trong PIP, API gateway, DataLoader, ORM, Redis, search index hoặc CDN. Nếu cache còn oldOwner=U-17 sau khi commit owner=U-29, một request của An có thể vẫn được Permit dựa trên quan hệ owner cũ.
+`ownerId` is commonly cached in PIPs, API gateways, DataLoaders, ORMs, Redis, search indexes, or CDNs. If a cache still holds `oldOwner=U-17` after `owner=U-29` commits, a request from An may still receive Permit based on the stale owner relation.
 
-### 20.1. Invalidate owner-derived permission
+### 20.1. Invalidating owner-derived permissions
 
-Sau commit, cần invalidation hoặc version fence cho:
+After commit, invalidate or version-fence:
 
-- Resource metadata theo **(tenantId, resourceId)**.
-- Decision cache theo **subject, action, resource, context, policyVersion**.
-- Quan hệ owner trong ACL/ReBAC graph.
-- Search index và list filter theo owner.
-- Response cache/SSR của các principal bị ảnh hưởng.
-- Job đang chờ có snapshot owner cũ.
+- Resource metadata keyed by **(tenantId, resourceId)**.
+- Decision caches keyed by **subject, action, resource, context, policyVersion**.
+- Owner edges in the ACL/ReBAC graph.
+- Search indexes and owner-based list filters.
+- Response/SSR caches for affected principals.
+- Queued jobs carrying old owner snapshots.
 
-**Cache key đúng vẫn không đủ nếu cache sống lâu hơn hợp đồng thu hồi quyền.** Cần TTL, event invalidation, monotonic version và reconciliation.
+**Even a proper cache key is insufficient if entries outlive the permission revocation SLA.** Combine TTLs, event invalidation, monotonic versions, and reconciliation.
 
-### 20.2. Owner version trong policy
+### 20.2. Owner version in policy
 
-Có thể dùng **resource.version** hoặc **ownershipVersion** tách riêng để ràng buộc policy decision. Một Permit trên D-101 v7 không được dùng tùy ý khi owner đã chuyển ở v8. Khi hệ thống có nhiều loại cập nhật, ownershipVersion riêng có thể giúp tránh invalidation không cần thiết; đây là lựa chọn kiến trúc tùy rủi ro.
+You can use **resource.version** or a dedicated **ownershipVersion** to bind policy decisions. A Permit issued for D-101 v7 must not be arbitrarily reused once ownership moves to v8. When systems have frequent non-ownership edits, a dedicated `ownershipVersion` avoids unnecessary invalidation—an architectural trade-off based on risk.
 
-### 20.3. Last-known-good và fail closed
+### 20.3. Last-known-good and fail closed
 
-Một PIP đã cache owner cũ không phải nguồn Permit đáng tin vô hạn khi DB/source unreachable. Với action nhạy cảm, cần policy về maximum attribute age và revoke latency. Khi không xác minh owner/membership đúng yêu cầu, **không cấp Permit**; có thể trả lỗi tạm thời thay vì âm thầm cho phép.
+A PIP caching a previous owner is not an indefinitely trusted Permit source when the DB/source is unreachable. For sensitive actions, define policies on maximum attribute age and revocation latency. When owner/membership cannot be verified as required, **do not grant Permit**; return a temporary error rather than silently allowing.
 
-### 20.4. Event đến sai thứ tự
+### 20.4. Out-of-order events
 
-Event **OwnerChanged v8** có thể đến trước **OwnerChanged v7** ở consumer khác. Chỉ cập nhật cache với version mới hơn; không để event cũ đưa owner trở lại U-17.
+An **OwnerChanged v8** event may arrive before **OwnerChanged v7** at a downstream consumer. Only update caches with newer versions; never let an older event revert ownership back to U-17.
 
-## 21. HTTP status, thông báo và tránh tiết lộ thông tin
+## 21. HTTP statuses, messages, and preventing information disclosure
 
-| Tình huống | Phản hồi gợi ý | Bất biến |
+| Scenario | Suggested response | Invariant |
 |---|---|---|
-| Chưa xác thực | 401 hoặc challenge phù hợp | Không truy cập tài nguyên |
-| Actor thiếu permission transfer | 403/404 theo policy | Owner không đổi |
-| Document ID khác tenant | 404 hoặc 403 nhất quán | Không xác nhận dữ liệu ngoài scope |
-| Recipient không hợp lệ | 403/422 chung theo hợp đồng | Không tiết lộ membership tenant khác |
-| Pending intent cần acceptance | 202/201 cho intent, không báo owner đã chuyển | Resource.ownerId chưa đổi |
-| Intent expired/cancelled | 409/410 hoặc error phù hợp | Không thể commit intent lỗi thời |
-| Version/owner thay đổi | 409 Conflict | Không overwrite transfer khác |
-| PDP/PIP unavailable | 503 hoặc lỗi an toàn | Không fail open |
-| Transfer commit thành công | 200/204 | Owner và audit/outbox nhất quán |
+| Unauthenticated | 401 or appropriate challenge | No resource access |
+| Actor lacks transfer permission | 403/404 per policy | Owner unchanged |
+| Document ID in different tenant | Consistent 404 or 403 | Do not confirm out-of-scope data |
+| Invalid recipient | Generic 403/422 per contract | Do not disclose membership in other tenants |
+| Pending intent awaiting acceptance | 202/201 for intent, do not claim owner changed | `Resource.ownerId` unchanged |
+| Expired/cancelled intent | 409/410 or appropriate error | Cannot commit stale intent |
+| Version/owner changed | 409 Conflict | Do not overwrite concurrent transfer |
+| PDP/PIP unavailable | 503 or safe error | Never fail open |
+| Transfer commit succeeded | 200/204 | Owner and audit/outbox consistent |
 
-Không có một bảng mã HTTP bắt buộc mọi sản phẩm áp dụng; hợp đồng API cần nhất quán, tránh để error body tiết lộ owner/tenant của resource không được phép.
+No single HTTP status table is mandatory for every product; API contracts must be consistent and avoid error bodies that reveal owners or tenants of unauthorized resources.
 
-### 21.1. Phân biệt Deny, Indeterminate và NotApplicable
+### 21.1. Distinguishing Deny, Indeterminate, and NotApplicable
 
-**Deny** là policy từ chối khi có thông tin phù hợp; **Indeterminate** là không thể đánh giá, chẳng hạn PIP mất kết nối; **NotApplicable** là không có rule áp dụng. Chỉ một **Permit hợp lệ** mới cho ghi. Đừng ghi audit “user thiếu quyền” khi thật ra PDP đang unavailable.
+**Deny** is a policy refusal with sufficient facts; **Indeterminate** means evaluation failed (e.g., PIP disconnected); **NotApplicable** means no rule matched. Only a valid **Permit** allows writes. Do not log "user lacked permission" when the PDP was actually unavailable.
 
-### 21.2. Phản hồi không làm giả trạng thái
+### 21.2. Responses must not misrepresent state
 
-Nếu API chỉ tạo intent pending, không trả **ownerTransferred=true**. Nếu transaction update thất bại sau một lần retry, không báo success dựa trên request cũ. Client cần biết **request accepted** và **transfer committed** là hai sự kiện khác nhau.
+If an API only creates a pending intent, do not return **ownerTransferred=true**. If an update transaction fails after a retry, do not report success based on an earlier request. Clients must know that **request accepted** and **transfer committed** are distinct events.
 
-## 22. Audit, điều tra và vận hành Owner transfer
+## 22. Auditing, investigation, and operating owner transfer
 
-Ownership change có thể ảnh hưởng quyền tương lai, nên cần audit mạnh hơn cập nhật một trường hiển thị.
+Ownership changes affect future permissions, so auditing must go beyond logging a display field update.
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 |---|---|---|
 | requestId/transferId | req-own-201 / OT-701 | Correlation |
-| actorId/actorType | U-17 / user | Ai đề xuất/thực thi |
-| resourceType/resourceId | Document / D-101 | Tài nguyên |
-| verifiedTenantId | T-ALPHA | Scope do server xác minh |
-| oldOwnerId | U-17 | Chủ sở hữu trước commit |
-| newOwnerId | U-29 | Chủ sở hữu sau commit |
-| action | document:transfer_owner | Quyết định cần quyền riêng |
-| decision / reasonCode | Permit / OWNER_TRANSFER_ALLOWED | Kết quả policy |
-| policyVersion | v13 | Quy tắc đã sử dụng |
-| resourceVersionBefore/After | 7 / 8 | Phát hiện TOCTOU |
-| intent status / consent / approver | accepted / U-29 / U-34 | Chứng cứ workflow |
-| executionOutcome | committed / blocked / conflict | Side effect thực tế |
-| timestamp | UTC theo nguồn tin cậy | Thời điểm |
+| actorId/actorType | U-17 / user | Who proposed/executed |
+| resourceType/resourceId | Document / D-101 | Resource |
+| verifiedTenantId | T-ALPHA | Server-verified scope |
+| oldOwnerId | U-17 | Owner prior to commit |
+| newOwnerId | U-29 | Owner after commit |
+| action | document:transfer_owner | Dedicated authorization action |
+| decision / reasonCode | Permit / OWNER_TRANSFER_ALLOWED | Policy outcome |
+| policyVersion | v13 | Policy rules evaluated |
+| resourceVersionBefore/After | 7 / 8 | Detects TOCTOU |
+| intent status / consent / approver | accepted / U-29 / U-34 | Workflow evidence |
+| executionOutcome | committed / blocked / conflict | Actual side effect |
+| timestamp | UTC from trusted clock | Event time |
 
-Ví dụ event transfer đã commit:
+Example committed transfer event:
 
 ~~~json
 {
@@ -1007,171 +1007,171 @@ Ví dụ event transfer đã commit:
 }
 ~~~
 
-Không log access token, raw document content hay dữ liệu cá nhân không cần. Audit nội bộ phải được bảo vệ, có retention, khả năng truy vết thay đổi policy và event outbox, tránh cho owner mới xóa lịch sử owner cũ.
+Never log access tokens, raw document content, or unnecessary personal data. Internal audit logs must be protected with retention policies, policy-change traceability, and outbox event tracking, preventing new owners from erasing previous owner history.
 
-### 22.1. Metric và alert
+### 22.1. Metrics and alerts
 
-- Số owner transfer theo tenant/resource type và actor role.
-- Số request bị Deny do actor, recipient, tenant hoặc SoD.
-- Số transfer xung đột owner/version; tỷ lệ retry.
-- Số pending intent quá hạn hoặc kẹt approval.
-- Độ trễ từ commit đến invalidation ở PIP/cache/search.
-- Số quyết định Permit dùng owner version cũ ngoài freshness contract.
-- Số resource orphan, owner suspended hoặc owner ngoài tenant.
-- Số emergency override và approval thiếu chữ ký/xác minh.
-- Số lần audit/outbox lỗi hoặc event consumer lag.
+- Owner transfer volume by tenant, resource type, and actor role.
+- Requests Denied due to actor, recipient, tenant, or SoD.
+- Owner/version conflicts on transfer; retry rates.
+- Pending intents expired or stalled in approval.
+- Latency from commit to invalidation in PIP/cache/search.
+- Permit decisions evaluated on stale owner versions outside freshness contract.
+- Orphaned resources, suspended owners, or out-of-tenant owners.
+- Emergency overrides and approvals lacking signatures/verification.
+- Audit/outbox failures or event consumer lag.
 
-Một số lượng transfer tăng đột biến có thể do tái cơ cấu tổ chức hoặc hoạt động đáng ngờ. Cần đối chiếu ngữ cảnh, không tự kết luận hành vi tấn công chỉ từ metric.
+A spike in transfers may indicate organizational restructuring or suspicious activity. Correlate with context rather than automatically concluding an attack from metrics alone.
 
-## 23. Những lỗi triển khai thường gặp
+## 23. Common implementation mistakes
 
-### Lỗi 1: Coi owner transfer là PATCH thông thường
+### Mistake 1: Treating owner transfer as a normal PATCH
 
 ~~~ts
-// SAI: client có thể tự sửa ownerUserId bằng body.
+// WRONG: client can arbitrarily overwrite ownerUserId via body.
 await db.documents.update(req.params.id, req.body);
 ~~~
 
-**Sửa:** Field ownerId là trường bảo mật; tách action/endpoint hoặc workflow với permission riêng. API sửa title không được tự thay owner.
+**Fix:** `ownerId` is a security-sensitive field; separate the action/endpoint or workflow with dedicated permissions. Title-editing APIs must never modify ownership.
 
-### Lỗi 2: Tin oldOwnerId và tenantId từ request
+### Mistake 2: Trusting oldOwnerId and tenantId from the request
 
-Client gửi owner cũ giả để vượt rule hoặc chọn tenant khác. **Sửa:** Lấy old owner, tenant và resource status từ DB; server xác minh active tenant.
+Client sends a fake old owner to bypass rules or pick another tenant. **Fix:** Load old owner, tenant, and resource status from DB; server verifies active tenant.
 
-### Lỗi 3: Có role Editor là được chuyển owner bất kỳ
+### Mistake 3: Holding an Editor role lets you transfer any owner
 
-Editor chỉ có quyền edit một project nhưng code không ràng buộc project/tenant. **Sửa:** Scoped RBAC và object-level policy trên đúng resource.
+An Editor only has edit rights in one project, yet code fails to enforce project/tenant bounds. **Fix:** Scoped RBAC and object-level policies on the exact resource.
 
-### Lỗi 4: User tự đặt mình làm owner
+### Mistake 4: User sets themselves as owner
 
-Một endpoint cho phép PATCH ownerUserId=actorId dù actor không có quyền transfer. **Sửa:** Chặn mass assignment và kiểm tra actor transfer action; không coi recipient == actor là Permit.
+An endpoint allows `PATCH ownerUserId=actorId` even though the actor lacks transfer rights. **Fix:** Block mass assignment and check actor transfer action; never treat `recipient == actor` as Permit.
 
-### Lỗi 5: Recipient không thuộc tenant
+### Mistake 5: Recipient does not belong to tenant
 
-API chỉ kiểm tra target user tồn tại, khiến tenant A có owner U-70 thuộc B. **Sửa:** Membership active + composite FK + project/clearance eligibility.
+The API only checks that the target user exists, giving tenant A an owner U-70 from B. **Fix:** Active membership + composite FK + project/clearance eligibility.
 
-### Lỗi 6: Pending intent đã cấp quyền owner mới
+### Mistake 6: Pending intent already grants new owner permissions
 
-Người nhận chưa accept nhưng hệ thống đã thêm owner ACL. **Sửa:** Chỉ tạo quyền owner-derived sau commit; pending không tạo Permit.
+The recipient has not accepted yet, but the system already adds owner ACLs. **Fix:** Derive owner permissions only after commit; pending grants no Permit.
 
-### Lỗi 7: Accept thay người nhận bằng body
+### Mistake 7: Accepting on behalf of recipient via body
 
-U-17 gọi endpoint accept với recipientId=U-29 và server tin body. **Sửa:** So recipient principal đã AuthN với intent.toOwnerId.
+U-17 calls the accept endpoint with `recipientId=U-29` and the server trusts the body. **Fix:** Match the AuthN recipient principal against `intent.toOwnerId`.
 
-### Lỗi 8: Approval không thực sự độc lập
+### Mistake 8: Non-independent approval
 
-Requester vừa lập intent vừa dùng role khác tự approve trong workflow cấm. **Sửa:** So actor identity và SoD, không chỉ tên role.
+The requester creates the intent and uses another role to self-approve in a prohibited workflow. **Fix:** Compare actor identity and enforce SoD, not merely role names.
 
-### Lỗi 9: Hai transfer cạnh tranh ghi đè nhau
+### Mistake 9: Concurrent transfers overwrite each other
 
-Không có version/CAS, transfer B overwrite transfer A. **Sửa:** Row lock, expected owner/version và conflict.
+Without versioning/CAS, transfer B overwrites transfer A. **Fix:** Row locks, expected owner/version, and conflict handling.
 
-### Lỗi 10: Audit ghi trước commit rồi UPDATE thất bại
+### Mistake 10: Writing audit before commit when UPDATE fails
 
-Log/event nói chuyển thành công nhưng DB vẫn owner cũ. **Sửa:** Transactional audit/outbox và chỉ phát event sau commit.
+Logs/events claim transfer succeeded while DB retains the old owner. **Fix:** Transactional audit/outbox and publish events only after commit.
 
-### Lỗi 11: Old owner vẫn có quyền theo cache
+### Mistake 11: Old owner retains cached permissions
 
-Cache/PIP graph chưa invalidated, U-17 vẫn có owner-derived Permit. **Sửa:** Version, invalidation và giới hạn stale Permit.
+Cache/PIP graph is not invalidated, so U-17 still gets owner-derived Permits. **Fix:** Versioning, invalidation, and stale-Permit limits.
 
-### Lỗi 12: Transfer vô tình đổi creator hoặc tenant
+### Mistake 12: Transfer accidentally alters creator or tenant
 
-Code gán mọi field cho newOwner hoặc đổi tenant_id khi chuyển. **Sửa:** Chỉ thay owner relation đã định, giữ createdBy và tenantId.
+Code assigns all fields to `newOwner` or updates `tenant_id` during transfer. **Fix:** Update only the defined owner relation, preserving `createdBy` and `tenantId`.
 
-### Lỗi 13: Đổi owner cha và tự động đổi owner mọi child
+### Mistake 13: Changing parent owner automatically rewrites all child owners
 
-Một folder/project transfer làm thay owner comment/file không thuộc cùng quy tắc. **Sửa:** Đặc tả inheritance/cascade và quyền mỗi loại resource.
+A folder/project transfer changes owners of comments/files governed by different rules. **Fix:** Specify inheritance/cascade behavior and per-resource-type permissions.
 
-### Lỗi 14: Worker tin job và policy cũ
+### Mistake 14: Worker trusts old jobs and policies
 
-Job queue chứa ID target đã expired/revoked nhưng worker dùng credential rộng để commit. **Sửa:** Verify job, reauthorize, check intent expiry/status và version ở điểm thực thi.
+A queue job carries an expired/revoked target ID while the worker commits using broad credentials. **Fix:** Verify job, reauthorize, and check intent expiry/status and version at execution time.
 
-### Lỗi 15: Dùng cùng endpoint cho tài liệu và TenantOwner
+### Mistake 15: Sharing one endpoint for documents and TenantOwner
 
-Chuyển owner cả tenant có hậu quả lớn hơn tài liệu thường. **Sửa:** Tách chức năng/approval và kiểm tra admin continuity, MFA/step-up khi cần.
+Transferring tenant-wide ownership has far greater impact than an ordinary document. **Fix:** Separate functions/approvals and verify admin continuity and MFA/step-up as needed.
 
-### Lỗi 16: Không có quy trình khi owner rời công ty
+### Mistake 16: No workflow when owner leaves the company
 
-Resource orphan hoặc một người đã bị khóa tiếp tục được coi là owner có toàn quyền. **Sửa:** Offboarding/recovery workflow được cấp quyền, audit và ownership reassignment.
+Resources become orphaned or a locked-out user remains treated as fully authorized owner. **Fix:** Authorized, audited offboarding/recovery workflow and ownership reassignment.
 
-## 24. Ma trận kiểm thử Owner transfer
+## 24. Owner transfer test matrix
 
-Fixtures: D-101 thuộc T-ALPHA owner U-17, version=7, draft; D-102 thuộc T-ALPHA owner U-29, approved; D-201 thuộc T-BETA owner U-70, draft. U-17 có transfer-own theo policy tại P-10; U-29 là recipient hợp lệ tại T-ALPHA/P-10; U-34 là TenantOwnershipManager T-ALPHA; U-70 chỉ thuộc T-BETA. Một số ca thuộc mode direct, số khác thuộc mode acceptance; kỳ vọng phụ thuộc policy giả định được chỉ ra.
+Fixtures: D-101 belongs to T-ALPHA, owner U-17, version=7, draft; D-102 belongs to T-ALPHA, owner U-29, approved; D-201 belongs to T-BETA, owner U-70, draft. U-17 has transfer-own per policy in P-10; U-29 is an eligible recipient in T-ALPHA/P-10; U-34 is TenantOwnershipManager for T-ALPHA; U-70 belongs only to T-BETA. Some cases apply to direct mode and others to acceptance mode; expectations follow the stated hypothetical policy.
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected outcome |
 |---|---|---|
-| 1 | Caller chưa AuthN gửi transfer D-101 | Chặn, owner không đổi |
-| 2 | U-17 direct transfer D-101 cho U-29 đúng policy | Permit và commit nếu mode direct |
-| 3 | U-17 chỉ có document:update, thiếu transfer action | Deny |
-| 4 | U-29 tự đặt owner D-101 thành U-29 | Deny khi không có transfer permission |
-| 5 | U-17 gọi transfer D-102 của Bình | Deny nếu không có quyền trên D-102 |
-| 6 | U-17 chuyển D-201 của T-BETA | Deny/404, không cross-tenant |
-| 7 | Body gửi tenantId=T-BETA cho D-101 | Không đổi tenant resource |
-| 8 | Body gửi oldOwnerId giả | Reject hoặc bỏ input, luôn kiểm tra DB |
-| 9 | Header X-Role=GlobalAdmin | Không nâng quyền |
-| 10 | Recipient ID không tồn tại | Không update, response không lộ nội bộ |
-| 11 | Recipient U-70 không thuộc T-ALPHA | Deny |
-| 12 | Recipient thuộc tenant nhưng membership suspended | Deny |
-| 13 | Recipient trong tenant nhưng không đủ project eligibility | Deny |
-| 14 | Recipient không có clearance cho confidential document | Deny |
-| 15 | Target là user hiện tại (no-op transfer) | Xử lý conflict/no-op nhất quán |
-| 16 | Actor disabled hoặc rời tenant | Không được transfer thường |
-| 17 | TenantAdmin T-ALPHA transfer resource T-BETA | Deny |
-| 18 | Document status không cho transfer | Deny |
-| 19 | Document có legal hold cấm transfer | Deny |
-| 20 | Actor có explicit Deny do policy | Không được override bằng role |
-| 21 | PIP membership unavailable | Không fail open |
-| 22 | PDP trả Indeterminate | Không thực thi update |
-| 23 | Policy version của PDP cũ dưới minimum | Không chấp nhận Permit |
-| 24 | Direct mode bị dùng cho loại resource bắt buộc consent | Chặn/cần intent, không bỏ qua consent |
-| 25 | Tạo pending intent cho U-29 | Owner D-101 vẫn là U-17 |
-| 26 | U-29 accept intent đích danh | Chỉ tiến trình đúng state, chưa commit nếu cần approval |
-| 27 | U-70 thử accept intent của U-29 | Deny |
-| 28 | U-17 giả body acceptedBy=U-29 | Không tự accept hộ |
-| 29 | Recipient reject intent | Không đổi owner |
-| 30 | Requester cancel pending theo quyền | Không đổi owner, không accept được nữa |
-| 31 | Intent quá hạn | Không commit |
-| 32 | Intent đã committed bị replay | Không chuyển lại; idempotent |
-| 33 | Approval yêu cầu actor độc lập nhưng requester tự approve | Deny SoD |
-| 34 | Approver mất role trước khi approve | Deny |
-| 35 | Resource owner đã đổi sau khi tạo intent | Không commit intent cũ |
-| 36 | Document version đổi sau kiểm tra | CAS/transaction chặn overwrite |
-| 37 | Hai transfer đồng thời cùng version 7 | Chỉ một thành công, cái còn lại conflict |
-| 38 | Recipient rời tenant trước commit | Không trở thành owner trái policy |
-| 39 | Actor role bị revoke sau request trước commit | Theo revocation contract, không Permit cũ quá hạn |
-| 40 | DB update thất bại sau đánh giá Permit | Không báo success |
-| 41 | Audit/outbox bắt buộc lỗi | Transaction rollback, không committed giả |
-| 42 | API trả 403 nhưng ownerUserId đã đổi | Test FAIL: side effect trái phép |
-| 43 | Owner transfer thành công nhưng createdBy bị đổi | Test FAIL |
-| 44 | Owner transfer thành công nhưng tenantId bị đổi | Test FAIL |
-| 45 | Old owner không có grant độc lập thử quyền owner-derived | Deny sau commit |
-| 46 | Old owner vẫn có explicit share hợp lệ | Quyền share còn theo policy, không auto Deny tất cả |
-| 47 | New owner có quan hệ owner nhưng thiếu guardrail read | Không bỏ qua classification/role |
-| 48 | Cache owner v7 trả Permit sau transfer v8 quá freshness | Test phát hiện và chặn |
-| 49 | Event v7 đến sau event v8 | Consumer không revert owner |
-| 50 | GraphQL mutation transfer bypass REST check | Test phát hiện bypass |
-| 51 | Job đã queued nhưng actor bị revoke | Worker xử lý theo reauthorization contract |
-| 52 | API GET ownership-transfer-intent với ID của tenant khác | Deny object-level |
-| 53 | Transfer folder chứa child khác owner/classification | Không cascade trái policy |
-| 54 | Transfer hàng loạt có một item không được phép | Atomic/partial đúng hợp đồng |
-| 55 | Tenant owner transfer dùng quyền document transfer | Deny, chức năng riêng |
-| 56 | Emergency reassignment không có reason/approval bắt buộc | Deny, audit đầy đủ |
-| 57 | API trả Deny nhưng response lộ owner tenant khác | Test FAIL: data exposure |
-| 58 | Audit event chuyển owner hợp lệ | Ghi actor, old/new owner, tenant, version và outcome |
+| 1 | Unauthenticated caller sends transfer for D-101 | Blocked, owner unchanged |
+| 2 | U-17 direct-transfers D-101 to U-29 per policy | Permit and commit in direct mode |
+| 3 | U-17 only has `document:update`, lacks transfer action | Deny |
+| 4 | U-29 sets D-101 owner to U-29 | Deny without transfer permission |
+| 5 | U-17 transfers Binh's D-102 | Deny if lacking permission on D-102 |
+| 6 | U-17 transfers D-201 in T-BETA | Deny/404, no cross-tenant access |
+| 7 | Body sends `tenantId=T-BETA` for D-101 | Does not change resource tenant |
+| 8 | Body sends fake `oldOwnerId` | Reject or ignore input; always verify DB |
+| 9 | Header `X-Role=GlobalAdmin` | No privilege escalation |
+| 10 | Non-existent recipient ID | No update, response reveals no internal details |
+| 11 | Recipient U-70 not in T-ALPHA | Deny |
+| 12 | Recipient in tenant with suspended membership | Deny |
+| 13 | Recipient in tenant lacking project eligibility | Deny |
+| 14 | Recipient lacks clearance for confidential document | Deny |
+| 15 | Target equals current user (no-op transfer) | Handle conflict/no-op consistently |
+| 16 | Actor disabled or left tenant | Disallow normal transfer |
+| 17 | TenantAdmin T-ALPHA transfers T-BETA resource | Deny |
+| 18 | Document status forbids transfer | Deny |
+| 19 | Document under legal hold forbidding transfer | Deny |
+| 20 | Actor subject to policy explicit Deny | Cannot be overridden by role |
+| 21 | PIP membership unavailable | Must not fail open |
+| 22 | PDP returns Indeterminate | Do not execute update |
+| 23 | PDP policy version below minimum | Do not accept Permit |
+| 24 | Direct mode invoked on resource requiring consent | Block/require intent, do not bypass consent |
+| 25 | Create pending intent for U-29 | D-101 owner remains U-17 |
+| 26 | U-29 accepts addressed intent | Advances state only, does not commit if approval needed |
+| 27 | U-70 tries to accept U-29's intent | Deny |
+| 28 | U-17 sends body `acceptedBy=U-29` | Cannot accept on behalf of another |
+| 29 | Recipient rejects intent | Owner unchanged |
+| 30 | Requester cancels pending per policy | Owner unchanged, can no longer accept |
+| 31 | Expired intent | Cannot commit |
+| 32 | Replayed already-committed intent | Do not transfer again; idempotent |
+| 33 | Approval requires independent actor, requester self-approves | Deny under SoD |
+| 34 | Approver loses role before approving | Deny |
+| 35 | Resource owner changed after intent creation | Do not commit stale intent |
+| 36 | Document version changed after check | CAS/transaction blocks overwrite |
+| 37 | Two concurrent transfers on same version 7 | Only one succeeds, the other conflicts |
+| 38 | Recipient leaves tenant before commit | Must not become owner against policy |
+| 39 | Actor role revoked after request before commit | Enforce revocation contract; reject stale Permit |
+| 40 | DB update fails after Permit evaluation | Do not report success |
+| 41 | Mandatory audit/outbox fails | Transaction rolls back, no false committed state |
+| 42 | API returns 403 yet `ownerUserId` changed | Test FAILS: unauthorized side effect |
+| 43 | Owner transfer succeeds yet `createdBy` changed | Test FAILS |
+| 44 | Owner transfer succeeds yet `tenantId` changed | Test FAILS |
+| 45 | Former owner without independent grant tries owner-derived action | Deny after commit |
+| 46 | Former owner holds valid explicit share | Share access remains per policy, not blanket Deny |
+| 47 | New owner holds owner relation but lacks read guardrail | Cannot bypass classification/role |
+| 48 | Owner v7 cache returns Permit after v8 transfer past freshness | Test detects and blocks |
+| 49 | Event v7 arrives after event v8 | Consumer does not revert owner |
+| 50 | GraphQL transfer mutation bypasses REST check | Test detects bypass |
+| 51 | Job queued before actor revocation | Worker follows reauthorization contract |
+| 52 | API `GET` ownership-transfer-intent with cross-tenant ID | Object-level Deny |
+| 53 | Folder transfer containing children with different owners/classifications | No unauthorized cascade |
+| 54 | Batch transfer where one item is unauthorized | Atomic/partial per contract |
+| 55 | Tenant owner transfer using document transfer permission | Deny, separate function |
+| 56 | Emergency reassignment without required reason/approval | Deny, full audit |
+| 57 | API returns Deny yet response leaks another tenant's owner | Test FAILS: data exposure |
+| 58 | Valid owner transfer audit event | Records actor, old/new owner, tenant, version, and outcome |
 
-### 24.1. Kiểm thử không chỉ bằng status code
+### 24.1. Testing beyond status codes
 
-Với mọi ca Deny hoặc không có Permit hợp lệ, cần kiểm tra:
+For every Deny or non-valid-Permit case, verify:
 
-- **ownerUserId** và **document.version** không đổi.
-- Không có ACL, role assignment, notification, job hay file phát sinh trái phép.
-- Không có event **OwnershipTransferred** được publish khi DB rollback.
-- Pending intent không được đánh dấu committed nếu owner chưa đổi.
-- Response không tiết lộ người nhận/owner hoặc tenant ngoài quyền.
-- Cache owner và PDP decisions không phục vụ sai sau commit/revoke.
-- Audit có outcome thật và không log secret hoặc nội dung tài liệu.
+- **ownerUserId** and **document.version** are unchanged.
+- No unauthorized ACLs, role assignments, notifications, jobs, or files are created.
+- No **OwnershipTransferred** event is published on DB rollback.
+- Pending intents are not marked committed when owner has not changed.
+- Responses do not disclose recipients/owners or tenants outside scope.
+- Owner caches and PDP decisions do not serve stale grants after commit/revocation.
+- Audit logs record true outcomes without leaking secrets or document contents.
 
-### 24.2. Ví dụ integration tests
+### 24.2. Example integration tests
 
 ~~~ts
 describe("Owner transfer authorization", () => {
@@ -1216,13 +1216,13 @@ describe("Owner transfer authorization", () => {
 });
 ~~~
 
-Mã test là minh họa; credential **TEST_TOKEN_...** và fixture chỉ dùng trên môi trường kiểm thử được phép. Test concurrency phải đảm bảo fixture có policy/relationship hợp lệ và hai request thật sự cạnh tranh; nếu code trả 403 trước khi tới bước version check thì cần điều chỉnh assertion theo hợp đồng, nhưng **không được overwrite owner mới**.
+The test code is illustrative; **TEST_TOKEN_...** credentials and fixtures are solely for authorized test environments. Concurrency tests must ensure fixtures have valid policies/relationships so two requests truly race; if code returns 403 before reaching the version check, adjust assertions to match the contract, while ensuring **the new owner is never overwritten**.
 
-## 25. Bài tập tình huống: chuyển owner một project
+## 25. Case study: transferring project ownership
 
-Một nền tảng quản lý dự án cho ProjectOwner chuyển project cho user khác. Project P-10 thuộc tenant T-ALPHA, owner U-17. Bình/U-29 là thành viên T-ALPHA nhưng chưa phải thành viên P-10. Ngoài ra P-10 chứa 100 tài liệu, một số được tạo bởi U-17, một số do U-34 tạo và một số có classification confidential.
+A project management platform lets a ProjectOwner transfer a project to another user. Project P-10 belongs to tenant T-ALPHA, owner U-17. Binh/U-29 is a member of T-ALPHA but not yet a member of P-10. Moreover, P-10 contains 100 documents—some created by U-17, some by U-34, and some classified confidential.
 
-API hiện tại:
+Current API:
 
 ~~~ts
 app.patch(
@@ -1235,7 +1235,7 @@ app.patch(
 );
 ~~~
 
-Client gửi:
+Client sends:
 
 ~~~json
 {
@@ -1244,67 +1244,67 @@ Client gửi:
 }
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Nêu ít nhất tám rủi ro của API trên.
-2. Đề xuất quyền riêng để yêu cầu/chấp thuận chuyển owner project.
-3. Có nên cho Bình làm owner nếu chưa thuộc P-10 không? Cần policy nào?
-4. Các tài liệu con có tự đổi owner từ U-17 sang U-29 không? Vì sao?
-5. Chuyển owner có được làm đổi creator của tài liệu con không?
-6. Nếu U-17 bị thu hồi membership khi intent còn pending, xử lý ra sao?
-7. Nếu transfer request A và B cùng dựa trên project version 9, điều gì phải xảy ra?
-8. Nếu có worker sửa ACL và index sau commit, cần bảo vệ eventual consistency ra sao?
-9. Viết ít nhất sáu ca test âm tính, trong đó có cross-tenant và mass assignment.
+1. List at least eight risks in the API above.
+2. Propose separate permissions to request/approve project owner transfer.
+3. Should Binh become owner if not yet a member of P-10? Which policy is needed?
+4. Do child documents automatically change owner from U-17 to U-29? Why or why not?
+5. Should owner transfer alter the `creator` of child documents?
+6. If U-17's membership is revoked while an intent is still pending, how should it be handled?
+7. If transfer requests A and B both rely on project version 9, what must happen?
+8. If workers update ACLs and search indexes post-commit, how do you protect eventual consistency?
+9. Write at least six negative test cases, including cross-tenant and mass assignment.
 
-### Gợi ý lời giải
+### Suggested answers
 
-**1. Rủi ro:** Chỉ có AuthN; PATCH nhận toàn body; có thể tự đặt owner; không kiểm tra tenant/resource scope; người nhận không đủ điều kiện; cho đổi tenantId; không xem project status; không có consent/approval; không kiểm tra SoD; thiếu version/transaction/audit; có thể cascade nhầm quyền con.
+**1. Risks:** AuthN only; PATCH accepts entire body; arbitrary self-assignment of owner; no tenant/resource scope checks; ineligible recipient; allows changing `tenantId`; ignores project status; lacks consent/approval; ignores SoD; lacks versioning/transaction/auditing; risks unintended cascading to child permissions.
 
-**2. Permission:** Dùng **project:transfer_owner:request**, **project:transfer_owner:accept**, **project:transfer_owner:approve** hoặc một action transfer với scope/approval đã định. Không xem project:update là tương đương.
+**2. Permissions:** Use **project:transfer_owner:request**, **project:transfer_owner:accept**, **project:transfer_owner:approve**, or a scoped/approved transfer action. Never treat `project:update` as equivalent.
 
-**3. Recipient eligibility:** Nếu chính sách yêu cầu owner phải là project member, cần thêm membership của Bình qua quy trình có quyền riêng hoặc chặn transfer. Không tự gán membership/role cao qua owner transfer.
+**3. Recipient eligibility:** If policy requires owners to be project members, either add Binh's membership via a separately authorized workflow or block the transfer. Never silently grant high memberships/roles through owner transfer.
 
-**4. Quyền con:** Không mặc định. Nếu document owner độc lập, không đổi; nếu quyền được kế thừa từ project owner, quan hệ owner mới có thể ảnh hưởng authorization động. Cần review toàn bộ object graph.
+**4. Child permissions:** Not by default. If document owners are independent, they do not change; if permissions inherit from the project owner, the new owner relation can dynamically affect authorization. Review the full object graph.
 
-**5. Creator:** Không thay createdBy. Đó là lịch sử bất biến phục vụ audit/SoD.
+**5. Creator:** Do not change `createdBy`. It is an immutable history record for auditing and SoD.
 
-**6. Pending:** Reauthorize tại accept/commit; nếu actor mất quyền ngoài policy cho phép, intent không được tự chuyển thành commit. Có thể dùng admin recovery có approval.
+**6. Pending:** Reauthorize at accept/commit; if the actor lost authority outside policy tolerances, the intent must not commit automatically. Approved admin recovery may be used instead.
 
-**7. Concurrency:** Chỉ một transaction update version 9 thành 10; request còn lại conflict và không overwrite.
+**7. Concurrency:** Only one transaction updates version 9 to 10; the other request receives a conflict and does not overwrite.
 
-**8. Eventual consistency:** Transactional outbox, event version monotonic, invalidation cache, max stale permission age và giám sát propagation. Với dữ liệu nhạy cảm, PEP phải chặn Permit dựa trên owner metadata cũ ngoài contract.
+**8. Eventual consistency:** Transactional outbox, monotonic event versions, cache invalidation, maximum stale permission age, and propagation monitoring. For sensitive data, the PEP must block Permits relying on stale owner metadata past contract bounds.
 
-**9. Tests:** Người không phải owner tự sửa ownerUserId; owner chuyển user tenant khác; PATCH tenantId; recipient suspended; intent thiếu consent; approve cùng actor; stale version; policy timeout; cascade sai; audit/outbox fail; DB owner đổi sau 403.
+**9. Tests:** Non-owner modifies `ownerUserId`; owner transfers to another tenant's user; PATCH `tenantId`; suspended recipient; intent missing consent; same actor approves; stale version; policy timeout; improper cascade; audit/outbox failure; DB owner changes despite 403.
 
-## 26. Checklist triển khai Owner transfer an toàn
+## 26. Safe owner transfer implementation checklist
 
-- [ ] Định nghĩa owner của từng resource type, phân biệt owner, creator và tenant.
-- [ ] Không coi owner là SuperAdmin hay cho owner transfer qua PATCH thông thường.
-- [ ] Có action/permission riêng cho request, accept, approve và execute theo workflow.
-- [ ] Actor đã AuthN và có scoped role/permission trong verified tenant.
-- [ ] Resource được lấy theo tenant từ nguồn server, không tin ID/owner/tenant do client khai.
-- [ ] Recipient có membership active, đủ project/classification/role eligibility.
-- [ ] Rõ ràng khi nào cần consent, approval, SoD, step-up và emergency override.
-- [ ] Pending intent không tạo quyền owner mới; có expiry, cancel và audit.
-- [ ] Mọi bước accept/approve/commit xác minh principal và scope tương ứng.
-- [ ] Reauthorize và kiểm tra version/freshness gần thời điểm commit.
-- [ ] Dùng CAS/conditional update/transaction để tránh hai transfer overwrite nhau.
-- [ ] Owner, intent, audit và outbox có tính nhất quán trong transaction cần thiết.
-- [ ] Không tự sửa createdBy, tenantId hoặc ACL/role ngoài chính sách đã định.
-- [ ] Quyền owner-derived của owner cũ hết hiệu lực sau commit theo freshness contract.
-- [ ] Explicit share/role còn hiệu lực được xử lý riêng, không nhầm owner với mọi quyền.
-- [ ] Parent–child, attachment, file, folder và project inheritance được đặc tả.
-- [ ] Cross-tenant migration là workflow khác, không phải owner transfer nội tenant.
-- [ ] TenantOwner/account ownership có điều kiện riêng, không tái dùng document permission.
-- [ ] GraphQL, API nội bộ, worker, batch và webhook áp dụng cùng domain policy.
-- [ ] Cache/relationship graph/search index dùng version và invalidation đúng scope.
-- [ ] Retry/idempotency không gây chuyển lặp hoặc lộ transfer intent của người khác.
-- [ ] PDP/PIP unavailable hoặc dữ liệu thiếu không làm fail open.
-- [ ] Audit ghi actor, old/new owner, resource, tenant, approval, version và outcome.
-- [ ] Test self-takeover, target ngoài tenant, recipient suspended, policy Deny, stale owner.
-- [ ] Test rollback, concurrency, partial side effect, event order và permission revoke.
-- [ ] Test response, DB, ACL, queue, file, cache và audit; không chỉ HTTP status.
+- [ ] Define ownership per resource type, distinguishing owner, creator, and tenant.
+- [ ] Do not treat owner as SuperAdmin or allow owner transfer via regular PATCH.
+- [ ] Separate actions/permissions for request, accept, approve, and execute per workflow.
+- [ ] Actor is AuthN'd and holds scoped role/permission in the verified tenant.
+- [ ] Resource is fetched tenant-scoped from server sources; never trust client-asserted ID/owner/tenant.
+- [ ] Recipient has active membership and meets project/classification/role eligibility.
+- [ ] Clearly define when consent, approval, SoD, step-up, and emergency overrides apply.
+- [ ] Pending intents grant no new owner permissions; include expiry, cancellation, and auditing.
+- [ ] Every accept/approve/commit step verifies the corresponding principal and scope.
+- [ ] Reauthorize and verify version/freshness near commit time.
+- [ ] Use CAS/conditional updates/transactions to prevent concurrent transfers from overwriting each other.
+- [ ] Owner, intent, audit, and outbox maintain consistency within required transactions.
+- [ ] Do not silently modify `createdBy`, `tenantId`, or external ACLs/roles outside defined policy.
+- [ ] Former owner's owner-derived permissions expire after commit per freshness contract.
+- [ ] Remaining valid explicit shares/roles are handled separately; do not confuse owner with all permissions.
+- [ ] Specify parent–child, attachment, file, folder, and project inheritance semantics.
+- [ ] Treat cross-tenant migration as a distinct workflow, not an intra-tenant owner transfer.
+- [ ] Apply distinct conditions to TenantOwner/account ownership instead of reusing document permissions.
+- [ ] Enforce the same domain policy across GraphQL, internal APIs, workers, batches, and webhooks.
+- [ ] Version and scope-invalidate caches, relationship graphs, and search indexes.
+- [ ] Retries/idempotency must not duplicate transfers or leak others' transfer intents.
+- [ ] Unavailable PDP/PIP or missing attributes must never fail open.
+- [ ] Audit records actor, old/new owner, resource, tenant, approval, version, and outcome.
+- [ ] Test self-takeover, out-of-tenant target, suspended recipient, policy Deny, and stale owner.
+- [ ] Test rollbacks, concurrency, partial side effects, event ordering, and permission revocation.
+- [ ] Verify responses, DB, ACLs, queues, files, caches, and audits—not merely HTTP status codes.
 
-## Ghi nhớ
+## Key takeaways
 
-**Owner transfer thay đổi quan hệ sở hữu, nên cũng thay đổi cơ sở cho các quyết định authorization về sau.** Chuyển owner không đồng nghĩa đổi creator, tenant, role hay toàn bộ ACL. Hệ thống phải đánh giá **subject – action – resource – context**, permission chuyển owner, tư cách người nhận, trạng thái tài nguyên và yêu cầu consent/approval/SoD trong đúng tenant. Chỉ commit khi có **Permit hợp lệ và điều kiện đồng thời vẫn thỏa**, cập nhật owner cùng audit/outbox có kiểm soát và vô hiệu hóa quyền owner-derived lỗi thời. Phân biệt direct transfer, workflow pending và tenant migration; kiểm thử quyền, TOCTOU, cross-tenant, side effect và cache để không biến chức năng bàn giao tài nguyên thành đường leo thang đặc quyền.
+**Owner transfer alters the ownership relation and therefore alters the basis for future authorization decisions.** Transferring ownership does not equate to changing creator, tenant, roles, or all ACLs. The system must evaluate **subject – action – resource – context**, transfer permissions, recipient eligibility, resource state, and consent/approval/SoD requirements within the correct tenant. Commit only when there is a **valid Permit and concurrency conditions still hold**, update ownership atomically with audit/outbox, and invalidate stale owner-derived permissions. Separate direct transfer, pending workflows, and tenant migration; test permissions, TOCTOU, cross-tenant boundaries, side effects, and caches so resource handover never becomes a privilege-escalation vector.

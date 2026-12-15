@@ -1,74 +1,74 @@
-# Managed database
+# Managed Database
 
-Managed database là dịch vụ cơ sở dữ liệu do cloud provider vận hành một phần hoặc phần lớn hạ tầng nền tảng, bao gồm provisioning, patching, backup, replication, failover hoặc giám sát tùy sản phẩm. Tổ chức vẫn chịu trách nhiệm thiết kế quyền truy cập, phân loại dữ liệu, network exposure, cấu hình database, encryption, credential, backup policy và cách ứng dụng sử dụng dịch vụ.
+A managed database is a database service where the cloud provider operates part or most of the underlying infrastructure, including provisioning, patching, backups, replication, failover, or monitoring depending on the product. Organizations remain responsible for designing access permissions, data classification, network exposure, database configuration, encryption, credentials, backup policies, and how applications use the service.
 
-Trong quản lý cloud attack surface, managed database là tài sản dữ liệu có thể được truy cập qua control plane của cloud, data plane của database engine, public/private network endpoint, identity provider, backup/export service và các công cụ vận hành. Một database không có public IP vẫn có thể bị truy cập từ workload có network path và credential phù hợp; một database đã bật encryption at rest vẫn có thể bị lộ qua tài khoản quá quyền, query export, snapshot chia sẻ sai hoặc backup không được bảo vệ.
+In cloud attack surface management, a managed database is a data asset reachable via the cloud control plane, the database engine's data plane, public/private network endpoints, identity providers, backup/export services, and operational tools. A database without a public IP can still be accessed from workloads with valid network paths and credentials; a database with encryption at rest enabled can still be exposed via over-privileged accounts, query exports, misshared snapshots, or unprotected backups.
 
-Mục tiêu là kiểm kê database instance/cluster, endpoint, database/schema, identity, network path, encryption key, backup, replica, audit và owner. Cần hiểu ranh giới trách nhiệm giữa provider và khách hàng, hạn chế truy cập theo least privilege, bảo vệ control plane lẫn data plane, kiểm soát vòng đời dữ liệu và kiểm thử khả năng phát hiện/khôi phục. Inventory cần liên kết database với ứng dụng, môi trường, data classification, owner, network zone, IAM policy, engine/version, key, backup và bằng chứng xác minh.
+The objective is to inventory database instances/clusters, endpoints, databases/schemas, identities, network paths, encryption keys, backups, replicas, audits, and owners. Understand the boundary of responsibilities between the provider and customer, restrict access using least privilege, protect both the control plane and data plane, govern the data lifecycle, and test detection/recovery capabilities. The inventory must link databases to applications, environments, data classifications, owners, network zones, IAM policies, engine/versions, keys, backups, and verification evidence.
 
-## 1. Managed database là gì?
+## 1. What is a managed database?
 
-Managed database là dịch vụ database trong đó provider cung cấp lớp vận hành hạ tầng và một số tác vụ quản trị. Người dùng tạo instance, cluster hoặc database service thông qua console, API, CLI hoặc Infrastructure as Code (IaC), rồi kết nối bằng endpoint và credential được cấp.
+A managed database is a database service in which the provider supplies the infrastructure operations layer and certain administrative tasks. Users provision instances, clusters, or database services via console, API, CLI, or Infrastructure as Code (IaC), then connect using issued endpoints and credentials.
 
-Các dạng dịch vụ phổ biến:
+Common service types:
 
-- **Managed relational database:** dịch vụ tương thích SQL như PostgreSQL, MySQL, SQL Server hoặc engine quan hệ do provider quản lý.
-- **Managed distributed/NoSQL database:** document, key-value, wide-column hoặc graph database.
-- **Managed data warehouse:** nền tảng truy vấn phân tích và lưu trữ dữ liệu lớn.
-- **Managed cache/data store:** Redis-compatible hoặc dịch vụ key-value phục vụ ứng dụng.
-- **Serverless database:** tự động điều chỉnh năng lực hoặc tính phí theo mức sử dụng.
-- **Managed database cluster:** nhiều node, replica hoặc availability zone với failover được provider điều phối.
+- **Managed relational database:** SQL-compatible services such as PostgreSQL, MySQL, SQL Server, or provider-managed relational engines.
+- **Managed distributed/NoSQL database:** document, key-value, wide-column, or graph databases.
+- **Managed data warehouse:** analytical query platforms and large-scale data storage.
+- **Managed cache/data store:** Redis-compatible or key-value services serving applications.
+- **Serverless database:** automatically scaling capacity or billing based on usage.
+- **Managed database cluster:** multiple nodes, replicas, or availability zones with provider-orchestrated failover.
 
-Mỗi loại có mô hình mạng, authentication, backup, audit và quyền quản trị khác nhau. Không nên áp dụng một baseline duy nhất mà không xét engine, kiến trúc và chức năng thực tế.
+Each type has distinct networking, authentication, backup, audit, and administrative privilege models. Do not apply a single rigid baseline without considering the actual engine, architecture, and function.
 
-## 2. Shared responsibility: provider quản lý gì, tổ chức quản lý gì?
+## 2. Shared responsibility: what does the provider manage, and what does the organization manage?
 
-Managed không có nghĩa là provider chịu toàn bộ trách nhiệm bảo mật. Provider thường chịu trách nhiệm cho hạ tầng vật lý, host, một phần hệ điều hành, control plane và cơ chế vận hành dịch vụ. Khách hàng chịu trách nhiệm với dữ liệu, danh tính, quyền truy cập, network configuration, cấu hình database và cách tích hợp ứng dụng, tùy theo sản phẩm.
+Managed does not mean the provider bears full security responsibility. The provider typically manages physical infrastructure, hosts, portions of the operating system, the control plane, and service operations mechanisms. The customer is responsible for data, identities, access permissions, network configurations, database settings, and application integration, depending on the product.
 
-| Lớp | Provider thường quản lý | Tổ chức cần quản lý |
+| Layer | Provider typically manages | Organization must manage |
 |---|---|---|
-| Hạ tầng vật lý | Datacenter, máy chủ, storage nền tảng | Chọn region, residency và yêu cầu compliance |
-| Host/hypervisor | Bảo trì và bảo vệ lớp nền | Hiểu phạm vi dịch vụ và cấu hình tenant |
-| Database engine | Một phần patch/maintenance theo dịch vụ | Chọn version, extension, parameter và lịch maintenance |
-| Network | Fabric và endpoint service | Public/private exposure, firewall, subnet, private endpoint, egress |
-| Identity | Tích hợp IAM hoặc cơ chế auth do dịch vụ cung cấp | Principal, role, credential, MFA và quyền tối thiểu |
-| Data | Cơ chế storage và tính năng mã hóa | Phân loại, quyền đọc/ghi, retention, masking và deletion |
-| Backup | Công cụ backup/snapshot theo sản phẩm | Retention, scope, encryption, isolation, restore test |
-| Logging | Nền tảng log/metrics | Bật audit, chọn nội dung, quyền truy cập, retention và alert |
-| Availability | Hạ tầng HA/failover tùy dịch vụ | Thiết kế RTO/RPO, kiểm thử failover và ứng dụng chịu lỗi |
-| Control plane | API và console của dịch vụ | IAM policy, approval, audit và drift management |
+| Physical infrastructure | Datacenters, servers, underlying storage | Region selection, residency, and compliance requirements |
+| Host/hypervisor | Maintenance and protection of the base layer | Understanding service scope and tenant configuration |
+| Database engine | Partial patching/maintenance per service | Selecting versions, extensions, parameters, and maintenance windows |
+| Network | Fabric and service endpoints | Public/private exposure, firewalls, subnets, private endpoints, egress |
+| Identity | IAM integration or service-provided auth mechanisms | Principals, roles, credentials, MFA, and least privilege |
+| Data | Storage mechanisms and encryption features | Classification, read/write permissions, retention, masking, and deletion |
+| Backup | Backup/snapshot tooling per product | Retention, scope, encryption, isolation, restore tests |
+| Logging | Log/metrics platforms | Enabling audits, selecting content, access rights, retention, and alerts |
+| Availability | HA/failover infrastructure per service | Designing RTO/RPO, failover testing, and fault-tolerant applications |
+| Control plane | Service APIs and consoles | IAM policies, approvals, auditing, and drift management |
 
-Ma trận trách nhiệm chính xác phải dựa trên tài liệu của sản phẩm và gói dịch vụ đang dùng. Một số dịch vụ managed cho phép kiểm soát engine sâu; một số khác chỉ cung cấp API dữ liệu và abstraction cao hơn.
+Exact responsibility matrices must follow the documentation of the specific product and service tier in use. Some managed services permit deep engine control; others expose only higher-level data APIs and abstractions.
 
-## 3. Managed database nằm ở đâu trong cloud attack surface?
+## 3. Where do managed databases sit in the cloud attack surface?
 
-Database có nhiều điểm truy cập hơn một endpoint SQL. Các thành phần cần kiểm kê gồm:
+A database has more access points than just an SQL endpoint. Components to inventory include:
 
-| Thành phần | Vai trò | Rủi ro cần xem xét |
+| Component | Role | Risks to examine |
 |---|---|---|
-| Control plane API/console | Tạo, xóa, đổi cấu hình và quyền database | IAM compromise, destructive change, public exposure |
-| Database endpoint | Nhận kết nối từ ứng dụng và operator | Public access, weak authentication, TLS misconfiguration |
-| Private endpoint/network interface | Kết nối từ VPC/VNet hoặc mạng riêng | Route, DNS, peering và policy quá rộng |
-| Database engine | Xử lý query, transaction, extension và role | SQL injection, privilege escalation, vulnerable engine |
-| IAM/database identity | Xác thực workload và con người | Credential leakage, role overprivilege |
-| Secret store | Lưu password, certificate và key reference | Secret exposure, rotation gap |
-| KMS/key service | Quản lý encryption key | Key policy quá rộng, key deletion hoặc disable |
-| Backup/snapshot | Khôi phục và sao chép dữ liệu | Public/share exposure, retention và restore gap |
-| Read replica/CDC | Phân phối dữ liệu và change stream | Data copy, lag, quyền truy cập rộng |
-| Export/import pipeline | Di chuyển hoặc trích xuất dữ liệu | Exfiltration, temporary file, bucket permission |
-| Monitoring/audit | Ghi nhận hoạt động và trạng thái | Logging gap, sensitive data in logs |
-| Admin tool/bastion | Truy cập vận hành | Shared account, unmanaged workstation, network bypass |
+| Control plane API/console | Create, delete, alter configurations and database permissions | IAM compromise, destructive changes, public exposure |
+| Database endpoint | Accept connections from applications and operators | Public access, weak authentication, TLS misconfiguration |
+| Private endpoint/network interface | Connect from VPC/VNet or private networks | Overly broad routes, DNS, peering, and policies |
+| Database engine | Process queries, transactions, extensions, and roles | SQL injection, privilege escalation, vulnerable engines |
+| IAM/database identity | Authenticate workloads and humans | Credential leakage, role overprivilege |
+| Secret store | Store passwords, certificates, and key references | Secret exposure, rotation gaps |
+| KMS/key service | Manage encryption keys | Overly broad key policies, key deletion or disabling |
+| Backup/snapshot | Recover and copy data | Public/share exposure, retention and restore gaps |
+| Read replica/CDC | Distribute data and change streams | Data copies, lag, overly broad access |
+| Export/import pipeline | Move or extract data | Exfiltration, temporary files, bucket permissions |
+| Monitoring/audit | Record activities and status | Logging gaps, sensitive data in logs |
+| Admin tool/bastion | Operational access | Shared accounts, unmanaged workstations, network bypasses |
 
-Một database có thể được truy cập từ ứng dụng, job, analytics, BI tool, data pipeline, support console, bastion và dịch vụ backup. Inventory cần ghi nhận các consumer thực tế thay vì chỉ liệt kê endpoint.
+A database can be accessed from applications, jobs, analytics, BI tools, data pipelines, support consoles, bastions, and backup services. The inventory must capture actual consumers rather than merely listing endpoints.
 
-## 4. Data plane và control plane
+## 4. Data plane and control plane
 
-Hai mặt phẳng cần được bảo vệ riêng:
+Both planes must be protected independently:
 
-- **Control plane:** API/console để tạo database, đổi cấu hình, gắn network, thay key, tạo snapshot, khôi phục hoặc xóa resource.
-- **Data plane:** kết nối và query thực tế đến database, bao gồm SQL/NoSQL protocol, API data access, transaction, export và replication.
+- **Control plane:** APIs/consoles to create databases, change configurations, attach networks, swap keys, create snapshots, restore, or delete resources.
+- **Data plane:** actual connections and queries to the database, including SQL/NoSQL protocols, data access APIs, transactions, exports, and replication.
 
-Một principal chỉ có quyền xem dữ liệu có thể không cần quyền thay đổi instance; ngược lại, người có quyền quản lý instance không nhất thiết cần đọc toàn bộ dữ liệu nghiệp vụ. Tách quyền này giúp giảm tác động khi một tài khoản bị compromise.
+A principal needing only to view data may not need permissions to modify instances; conversely, someone managing instances does not necessarily need to read all business data. Separating these permissions limits impact when an account is compromised.
 
 ```mermaid
 flowchart TD
@@ -82,417 +82,417 @@ flowchart TD
     L <-- C
 ```
 
-Không dùng quyền control plane rộng để giải quyết nhu cầu query dữ liệu thông thường. Cũng không dựa vào quyền SQL trong database để thay thế IAM bảo vệ việc tạo snapshot, export hoặc đổi network exposure.
+Do not grant broad control plane permissions to solve routine data query needs. Likewise, do not rely on SQL permissions inside the database to replace IAM protecting snapshot creation, exports, or network exposure changes.
 
-## 5. Asset inventory và phân loại dữ liệu
+## 5. Asset inventory and data classification
 
-Mỗi database cần có định danh, owner và mục đích nghiệp vụ. Tên instance hoặc tag đơn lẻ không đủ để đánh giá mức rủi ro.
+Every database needs an identifier, owner, and business purpose. Instance names or standalone tags are insufficient to assess risk.
 
-Inventory tối thiểu nên trả lời:
+A minimum inventory should answer:
 
-- Database phục vụ ứng dụng, sản phẩm hoặc quy trình nào?
-- Có môi trường production, staging, development hay sandbox?
-- Engine, version, edition và topology là gì?
-- Dữ liệu nào được lưu: định danh, tài chính, dữ liệu nhạy cảm, bí mật thương mại hay dữ liệu công khai?
-- Ai là business owner, technical owner và data owner?
-- Ai có quyền quản trị instance và ai có quyền query?
-- Workload nào kết nối, từ network zone nào?
-- Có public endpoint, private endpoint, peering hoặc cross-region path không?
-- Backup, snapshot, replica và export được lưu ở đâu?
-- Encryption key và retention policy nào được áp dụng?
-- Có yêu cầu residency, retention hoặc deletion nào không?
+- Which application, product, or process does the database serve?
+- Is the environment production, staging, development, or sandbox?
+- What are the engine, version, edition, and topology?
+- What data is stored: identity, financial, sensitive, trade secrets, or public data?
+- Who are the business owner, technical owner, and data owner?
+- Who holds instance administration permissions and who holds query permissions?
+- Which workloads connect, and from which network zones?
+- Are there public endpoints, private endpoints, peering, or cross-region paths?
+- Where are backups, snapshots, replicas, and exports stored?
+- Which encryption keys and retention policies apply?
+- Are there residency, retention, or deletion requirements?
 
-Phân loại dữ liệu giúp xác định baseline. Production chứa dữ liệu nhạy cảm thường cần network isolation, access review, encryption, audit và restore test nghiêm ngặt hơn một sandbox chứa dữ liệu giả lập.
+Data classification determines the baseline. Production holding sensitive data generally requires stricter network isolation, access reviews, encryption, auditing, and restore testing than a sandbox holding mock data.
 
-## 6. Network exposure và private connectivity
+## 6. Network exposure and private connectivity
 
-Managed database có thể cung cấp public endpoint, private endpoint hoặc cả hai. Endpoint public không nhất thiết đồng nghĩa mọi người đều kết nối được; firewall/security group vẫn có thể giới hạn nguồn. Tuy nhiên, public exposure mở rộng đường tiếp cận và tăng phụ thuộc vào cấu hình chính xác.
+Managed databases may provide public endpoints, private endpoints, or both. A public endpoint does not automatically mean everyone can connect; firewalls/security groups can still restrict sources. However, public exposure widens reachability and increases reliance on exact configuration.
 
-Ưu tiên:
+Prioritize:
 
-- Dùng private connectivity cho workload nội bộ khi dịch vụ hỗ trợ.
-- Tắt public network access nếu không có yêu cầu đã được phê duyệt.
-- Nếu cần public endpoint, giới hạn source IP/range cụ thể; tránh allow-all.
-- Chỉ mở port/protocol cần thiết.
-- Giới hạn subnet, route table, security group, firewall và network ACL.
-- Kiểm tra cả IPv4 lẫn IPv6.
-- Xác minh private DNS trỏ đến endpoint đúng và không bị override ngoài ý muốn.
-- Rà soát VPC/VNet peering, transit gateway, VPN và on-prem connectivity.
-- Hạn chế đường truy cập từ development, build agent và môi trường không tin cậy đến production.
-- Định kỳ xác minh backend/database không có đường truy cập thay thế ngoài policy.
+- Use private connectivity for internal workloads when supported by the service.
+- Disable public network access unless an approved requirement exists.
+- If a public endpoint is needed, restrict to specific source IPs/ranges; avoid allow-all.
+- Open only required ports/protocols.
+- Constrain subnets, route tables, security groups, firewalls, and network ACLs.
+- Check both IPv4 and IPv6.
+- Verify private DNS resolves to the intended endpoint and cannot be unexpectedly overridden.
+- Review VPC/VNet peering, transit gateways, VPNs, and on-prem connectivity.
+- Restrict access paths from development, build agents, and untrusted environments to production.
+- Periodically verify backends/databases have no alternative access paths outside policy.
 
-Private endpoint giảm phơi lộ Internet nhưng không tự tạo authorization. Bất kỳ workload nào có network path vẫn cần identity, authentication và database permission phù hợp.
+Private endpoints reduce Internet exposure but do not automatically create authorization. Any workload with a network path still needs appropriate identity, authentication, and database permissions.
 
-## 7. Firewall, security group và subnet design
+## 7. Firewall, security group, and subnet design
 
-Network policy nên cho phép đúng nguồn và đúng port. Không mở database port cho toàn bộ VPC/VNet chỉ vì các workload cùng nằm trong cloud account.
+Network policies should allow only exact sources and ports. Do not open database ports to an entire VPC/VNet just because workloads reside in the same cloud account.
 
-Rà soát:
+Review:
 
-- Security group/firewall chỉ nhận từ workload hoặc proxy cụ thể.
-- Không dùng CIDR rộng nếu có thể tham chiếu security group, service identity hoặc subnet chuyên dụng.
-- Database subnet nằm trong vùng mạng phù hợp, không gắn public route không cần thiết.
-- Route table không tạo đường vòng từ mạng người dùng hoặc workload không tin cậy.
-- Bastion/admin access tách biệt với application traffic.
-- Network policy được review khi thêm service hoặc thay topology.
-- Có rule cho IPv6 tương đương với IPv4 nếu được bật.
-- Logging/flow logs đủ để phát hiện nguồn kết nối lạ.
-- Egress từ database hoặc proxy bị giới hạn theo nhu cầu; không để database host tùy ý truy cập Internet nếu dịch vụ cho phép kiểm soát.
+- Security groups/firewalls accept traffic only from specific workloads or proxies.
+- Avoid broad CIDRs when security groups, service identities, or dedicated subnets can be referenced.
+- Database subnets sit in appropriate network zones without unnecessary public routes.
+- Route tables create no bypass paths from user networks or untrusted workloads.
+- Bastion/admin access is separated from application traffic.
+- Network policies are reviewed when adding services or changing topology.
+- Equivalent IPv6 rules exist alongside IPv4 when enabled.
+- Logging/flow logs suffice to detect unfamiliar connection sources.
+- Egress from databases or proxies is restricted as needed; do not allow database hosts arbitrary Internet access if the service permits control.
 
-Tránh rule cho phép toàn bộ port hoặc mọi nguồn nội bộ. Nếu nhiều ứng dụng cùng dùng database, hãy xem xét proxy/connection broker hoặc network segment riêng để phân biệt consumer.
+Avoid rules permitting all ports or all internal sources. If multiple applications share a database, consider proxies/connection brokers or separate network segments to distinguish consumers.
 
-## 8. DNS, endpoint và kết nối qua proxy
+## 8. DNS, endpoints, and proxy connections
 
-Ứng dụng thường kết nối database bằng DNS endpoint do provider cấp. Endpoint có thể trỏ đến node khác sau failover hoặc maintenance. Cần dùng DNS name chính thức và thư viện client hỗ trợ reconnect, TLS verification và timeout.
+Applications typically connect to databases using provider-supplied DNS endpoints. Endpoints may point to different nodes after failover or maintenance. Use official DNS names and client libraries supporting reconnects, TLS verification, and timeouts.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Connection string dùng hostname được provider công bố, không pin IP tĩnh dễ hỏng failover.
-- DNS resolution từ workload đi qua resolver được tin cậy.
-- Không để endpoint private bị resolve thành public endpoint ngoài ý muốn.
-- TLS client xác minh hostname/certificate, không tắt kiểm tra vì lỗi môi trường.
-- Connection pool có giới hạn và đóng kết nối đúng cách.
-- Proxy hoặc database gateway có authentication, TLS và audit phù hợp.
-- DNS change hoặc endpoint replacement được theo dõi khi incident.
-- Không đưa connection string chứa password vào log hoặc error telemetry.
+- Connection strings use provider-published hostnames, not pinned static IPs that break on failover.
+- DNS resolution from workloads passes through trusted resolvers.
+- Private endpoints are not inadvertently resolved to public endpoints.
+- TLS clients verify hostnames/certificates; never disable checks due to environment errors.
+- Connection pools have limits and close connections cleanly.
+- Proxies or database gateways enforce appropriate authentication, TLS, and auditing.
+- DNS changes or endpoint replacements are monitored during incidents.
+- Connection strings containing passwords are never written to logs or error telemetry.
 
-Một số kiến trúc dùng managed proxy để pooling, IAM authentication hoặc failover. Proxy trở thành một tài sản riêng cần inventory: endpoint, identity, certificate, network path, connection limit và quyền đến database.
+Some architectures use managed proxies for pooling, IAM authentication, or failover. Proxies become separate assets requiring inventorying: endpoints, identities, certificates, network paths, connection limits, and database permissions.
 
-## 9. Identity và IAM cho control plane
+## 9. Identity and IAM for the control plane
 
-Control plane thường hỗ trợ IAM user, role, service principal, workload identity hoặc federation. Quản trị database cần phân quyền theo chức năng và scope resource.
+Control planes typically support IAM users, roles, service principals, workload identities, or federation. Database administration requires separating permissions by function and resource scope.
 
-Nguyên tắc:
+Principles:
 
-- Dùng federation và MFA cho operator thay vì user/key dài hạn khi có thể.
-- Dùng workload identity hoặc service account riêng cho từng ứng dụng/job.
-- Tách quyền read-only, database operator, backup operator, security auditor và destructive admin.
-- Không cấp quyền tạo public endpoint, export, snapshot share hoặc xóa database cho mọi developer.
-- Giới hạn role theo project/account, region, environment và resource tag khi dịch vụ hỗ trợ.
-- Dùng temporary credentials và session ngắn hạn.
-- Review quyền của service-linked role và automation principal.
-- Ghi audit cho grant/revoke role và thay đổi policy.
-- Tách quyền phê duyệt với quyền thực thi thao tác rủi ro cao.
+- Use federation and MFA for operators instead of long-lived users/keys whenever possible.
+- Use dedicated workload identities or service accounts for each application/job.
+- Separate read-only, database operator, backup operator, security auditor, and destructive admin roles.
+- Do not grant permissions to create public endpoints, exports, snapshot shares, or delete databases to every developer.
+- Scope roles by project/account, region, environment, and resource tag where supported by the service.
+- Use temporary credentials and short-lived sessions.
+- Review permissions of service-linked roles and automation principals.
+- Audit role grants/revocations and policy changes.
+- Separate approval authority from execution authority for high-risk actions.
 
-IAM control plane và database role là hai lớp khác nhau. Một ứng dụng có thể có IAM permission để kết nối nhưng vẫn cần database role giới hạn schema, table, operation hoặc row-level policy.
+Control plane IAM and database roles are two distinct layers. An application may hold IAM permissions to connect while still requiring a database role restricting schemas, tables, operations, or row-level policies.
 
-## 10. Database authentication và authorization
+## 10. Database authentication and authorization
 
-Database authentication xác định principal nào đang kết nối; authorization quyết định principal được làm gì sau khi kết nối. Không dùng một tài khoản superuser chung cho ứng dụng, migration, reporting và vận hành.
+Database authentication identifies which principal is connecting; authorization determines what the principal can do after connecting. Never share one superuser account across applications, migrations, reporting, and operations.
 
-Thiết kế role:
+Role design:
 
-- Mỗi workload có identity riêng, không chia sẻ password giữa các service.
-- Ứng dụng runtime chỉ có quyền cần thiết trên schema/table/function.
-- Migration role tách khỏi runtime role và chỉ được dùng trong deployment workflow.
-- Read-only analytics role không có quyền ghi hoặc DDL.
-- Backup/restore operator tách khỏi application identity.
-- Human operator dùng named identity, MFA và audit.
-- Dùng row-level security hoặc tenant filter khi phù hợp, nhưng vẫn kiểm tra logic ứng dụng và quyền database.
-- Thu hồi role/user không còn owner hoặc workload.
-- Không dùng tài khoản built-in quản trị làm credential thường trực cho ứng dụng.
+- Each workload has its own identity; do not share passwords across services.
+- Application runtime holds only needed permissions on schemas/tables/functions.
+- Migration roles are separated from runtime roles and used only within deployment workflows.
+- Read-only analytics roles lack write or DDL permissions.
+- Backup/restore operators are separated from application identities.
+- Human operators use named identities, MFA, and auditing.
+- Use row-level security or tenant filters where appropriate, while still verifying application logic and database permissions.
+- Revoke roles/users without remaining owners or workloads.
+- Do not use built-in administrative accounts as permanent credentials for applications.
 
-Nếu dịch vụ hỗ trợ IAM database authentication, certificate authentication hoặc short-lived token, đánh giá khả năng sử dụng để giảm password tĩnh. Cần xác minh cơ chế refresh, connection pooling và thời hạn token tương thích với ứng dụng.
+If the service supports IAM database authentication, certificate authentication, or short-lived tokens, evaluate adopting them to reduce static passwords. Verify refresh mechanisms, connection pooling, and token lifetimes are compatible with applications.
 
-## 11. Secret và connection string
+## 11. Secrets and connection strings
 
-Database credential thường xuất hiện trong connection string, environment variable, CI/CD secret, application config, notebook, log hoặc file local. Một credential có quyền rộng có thể mở đường truy cập dữ liệu trực tiếp.
+Database credentials often appear in connection strings, environment variables, CI/CD secrets, application configs, notebooks, logs, or local files. Over-privileged credentials can open direct data access paths.
 
-Biện pháp:
+Controls:
 
-- Lưu password, certificate và token trong secret manager hoặc hệ thống quản lý credential được phê duyệt.
-- Không commit credential vào source control hoặc image/container layer.
-- Không ghi connection string đầy đủ vào log, trace, crash dump hoặc error message.
-- Tách secret theo ứng dụng, môi trường và mục đích.
-- Giới hạn ai được đọc secret; workload chỉ đọc secret cần thiết.
-- Dùng credential ngắn hạn hoặc IAM auth khi phù hợp.
-- Có quy trình rotation và xử lý connection pool sau rotation.
-- Thu hồi credential ngay khi workload/nhân viên rời hệ thống hoặc có dấu hiệu compromise.
-- Quét repository và build artifact để tìm secret exposure.
+- Store passwords, certificates, and tokens in a secret manager or approved credential management system.
+- Do not commit credentials to source control or image/container layers.
+- Do not write full connection strings to logs, traces, crash dumps, or error messages.
+- Separate secrets by application, environment, and purpose.
+- Restrict who can read secrets; workloads should read only required secrets.
+- Use short-lived credentials or IAM auth where appropriate.
+- Maintain rotation procedures and handle connection pools post-rotation.
+- Revoke credentials immediately when workloads/personnel depart or show signs of compromise.
+- Scan repositories and build artifacts for secret exposure.
 
-Rotation cần phối hợp với ứng dụng để tránh outage. Một quy trình an toàn có thể tạo credential mới, cập nhật workload, xác minh kết nối, rồi thu hồi credential cũ. Không giữ song song hai credential lâu hơn khoảng chuyển đổi được phê duyệt.
+Rotation must be coordinated with applications to avoid outages. A safe process generates new credentials, updates workloads, verifies connections, and then revokes old credentials. Do not keep two credentials active in parallel longer than the approved transition window.
 
-## 12. Encryption at rest và KMS
+## 12. Encryption at rest and KMS
 
-Encryption at rest bảo vệ dữ liệu lưu trên storage, snapshot hoặc backup trước một số dạng truy cập vật lý/ngoài luồng. Nó không ngăn principal đã được database cho phép đọc dữ liệu, và không thay thế authorization.
+Encryption at rest protects data stored on storage, snapshots, or backups against certain physical/out-of-band access vectors. It does not stop principals authorized by the database from reading data, nor does it replace authorization.
 
-Rà soát:
+Review:
 
-- Database storage có encryption at rest theo baseline không?
-- Backup, snapshot, replica, export và log có được mã hóa tương ứng không?
-- Dùng provider-managed key hay customer-managed key?
-- Key policy giới hạn ai có thể encrypt/decrypt, disable, rotate hoặc schedule deletion?
-- Database service role có quyền dùng key đúng scope không?
-- Key và database có nằm cùng region/account theo yêu cầu residency không?
-- Có cảnh báo key disable, deletion schedule hoặc access bất thường không?
-- Có kế hoạch phục hồi khi key bị mất, revoke hoặc không khả dụng không?
+- Does database storage have encryption at rest per baseline?
+- Are backups, snapshots, replicas, exports, and logs encrypted accordingly?
+- Are provider-managed keys or customer-managed keys used?
+- Do key policies restrict who can encrypt/decrypt, disable, rotate, or schedule deletion?
+- Do database service roles have key permissions constrained to the right scope?
+- Do keys and databases reside in the same region/account per residency requirements?
+- Are there alerts for key disabling, deletion schedules, or abnormal access?
+- Is there a recovery plan if keys are lost, revoked, or unavailable?
 
-Customer-managed key tăng quyền kiểm soát nhưng cũng tạo trách nhiệm vận hành. Nếu key bị disable hoặc xóa, database và backup có thể không truy cập/khôi phục được. Cần bảo vệ key policy, deletion protection, approval và break-glass process.
+Customer-managed keys increase control while introducing operational responsibility. If a key is disabled or deleted, databases and backups may become inaccessible/unrecoverable. Protect key policies, deletion protection, approvals, and break-glass processes.
 
-## 13. Encryption in transit và certificate validation
+## 13. Encryption in transit and certificate validation
 
-Kết nối từ ứng dụng, operator, proxy hoặc replication channel đến database cần được bảo vệ theo threat model. Nếu chỉ mã hóa client-to-proxy mà proxy-to-database plaintext, dữ liệu vẫn có thể bị quan sát trên đoạn đường sau.
+Connections from applications, operators, proxies, or replication channels to the database must be protected per the threat model. If only client-to-proxy is encrypted while proxy-to-database is plaintext, data can still be observed on the downstream segment.
 
-Biện pháp:
+Controls:
 
-- Bật TLS cho kết nối client/database theo baseline.
-- Dùng CA bundle được tin cậy và xác minh certificate/hostname.
-- Không dùng chế độ bỏ qua certificate validation trong production.
-- Bảo vệ certificate private key và quy trình rotation.
-- Dùng mTLS nếu dịch vụ và kiến trúc yêu cầu xác thực hai chiều.
-- Xác minh TLS cho replication, proxy, backup/export và admin connection.
-- Giới hạn protocol/cipher theo khả năng dịch vụ và chuẩn tổ chức.
-- Theo dõi certificate expiry và lỗi handshake.
+- Enable TLS for client/database connections per baseline.
+- Use trusted CA bundles and verify certificates/hostnames.
+- Never disable certificate validation in production.
+- Protect certificate private keys and rotation processes.
+- Use mTLS if required by the service and architecture for mutual authentication.
+- Verify TLS for replication, proxies, backups/exports, and admin connections.
+- Restrict protocols/ciphers per service capabilities and organizational standards.
+- Monitor certificate expiry and handshake failures.
 
-Không xem việc database nằm trong private subnet là lý do đủ để bỏ TLS. Network segmentation và encryption in transit giải quyết các lớp rủi ro khác nhau.
+Do not treat a database residing in a private subnet as sufficient reason to omit TLS. Network segmentation and encryption in transit address different risk layers.
 
-## 14. Database engine, patching và maintenance
+## 14. Database engines, patching, and maintenance
 
-Provider có thể quản lý OS và một phần patching, nhưng tổ chức vẫn cần chọn engine version, cấu hình maintenance window, kiểm tra extension và theo dõi end-of-life.
+Providers may manage the OS and partial patching, yet organizations still choose engine versions, configure maintenance windows, review extensions, and track end-of-life.
 
-Rà soát:
+Review:
 
-- Engine/version còn được hỗ trợ và nhận security update không?
-- Minor/major version upgrade được lên lịch và kiểm thử thế nào?
-- Có maintenance window, failover hoặc downtime expectation không?
-- Extension, plugin, stored procedure hoặc feature nào được bật?
-- Extension có quyền filesystem/network hoặc native code không?
-- Parameter group/configuration có bật tính năng không cần thiết không?
-- Có bản vá khẩn cấp hoặc advisory ảnh hưởng đến engine đang chạy không?
-- Snapshot/backup trước thay đổi có khả năng restore được không?
-- Có môi trường staging để kiểm tra compatibility và performance không?
+- Are engines/versions still supported and receiving security updates?
+- How are minor/major version upgrades scheduled and tested?
+- Are maintenance windows, failovers, or downtime expectations defined?
+- Which extensions, plugins, stored procedures, or features are enabled?
+- Do extensions possess filesystem/network permissions or native code?
+- Do parameter groups/configurations enable unnecessary features?
+- Are there emergency patches or advisories affecting running engines?
+- Are pre-change snapshots/backups verified restorable?
+- Is there a staging environment to test compatibility and performance?
 
-Không bật extension chỉ để thử nghiệm trong production. Mỗi extension cần owner, lý do, version, quyền và quy trình cập nhật. Nếu provider không cho phép kiểm soát một bản vá cụ thể, ghi nhận giới hạn dịch vụ và biện pháp giảm thiểu.
+Do not enable extensions merely for experimentation in production. Every extension needs an owner, rationale, version, permissions, and update process. If the provider restricts control over specific patches, record service limitations and mitigating controls.
 
-## 15. Database configuration và secure baseline
+## 15. Database configuration and secure baselines
 
-Các tham số database có thể ảnh hưởng đến authentication, network, logging, encryption, execution và exposure.
+Database parameters can affect authentication, networking, logging, encryption, execution, and exposure.
 
-Những mục nên rà soát theo engine:
+Items to review per engine:
 
-- Default/admin account và password policy.
-- Remote access, listener address và allowed client source.
-- TLS requirement và certificate configuration.
-- Audit/general/connection log và mức chi tiết.
-- Dangerous extension, external function hoặc server-side file access.
-- Database/schema/table privilege và ownership.
-- Public schema hoặc default role permissions.
-- Default database, temporary object và search path.
-- Query timeout, connection limit và resource governance.
-- Parameter cho replication, logical decoding và export.
-- Backup, retention, snapshot và deletion protection.
+- Default/admin accounts and password policies.
+- Remote access, listener addresses, and allowed client sources.
+- TLS requirements and certificate configurations.
+- Audit/general/connection logs and verbosity levels.
+- Dangerous extensions, external functions, or server-side file access.
+- Database/schema/table privileges and ownership.
+- Public schemas or default role permissions.
+- Default databases, temporary objects, and search paths.
+- Query timeouts, connection limits, and resource governance.
+- Parameters for replication, logical decoding, and exports.
+- Backups, retention, snapshots, and deletion protection.
 
-Baseline cần được điều chỉnh theo sản phẩm, version và yêu cầu nghiệp vụ. Không sao chép tham số từ engine này sang engine khác; xác minh tên, ý nghĩa và default bằng tài liệu đúng phiên bản.
+Baselines must be tailored to the product, version, and business requirements. Do not copy parameters from one engine to another; verify names, meanings, and defaults against exact version documentation.
 
-## 16. SQL injection và query attack surface
+## 16. SQL injection and query attack surface
 
-Managed database vẫn có thể bị truy cập qua lỗi trong ứng dụng. SQL injection xảy ra khi dữ liệu không tin cậy được ghép vào câu query thay vì truyền như parameter. Tác động phụ thuộc quyền của database identity và logic ứng dụng.
+Managed databases remain exposed through application bugs. SQL injection occurs when untrusted data is concatenated into queries rather than passed as parameters. Impact depends on the database identity's permissions and application logic.
 
-Biện pháp:
+Controls:
 
-- Dùng prepared statement/parameterized query.
-- Không nối chuỗi input vào SQL, filter, sort expression hoặc stored procedure command.
-- Với identifier không thể parameterize như tên cột/bảng, dùng allowlist mapping.
-- Tách runtime role khỏi DDL/admin role.
-- Giới hạn quyền trên schema và object cần thiết.
-- Kiểm tra authorization ở application layer và database layer khi phù hợp.
-- Không trả raw SQL error, schema detail hoặc connection string cho client.
-- Theo dõi query bất thường, bulk export và quyền truy cập tăng đột biến.
+- Use prepared statements/parameterized queries.
+- Never concatenate inputs into SQL, filters, sort expressions, or stored procedure commands.
+- For identifiers that cannot be parameterized such as column/table names, use allowlist mapping.
+- Separate runtime roles from DDL/admin roles.
+- Restrict permissions to necessary schemas and objects.
+- Enforce authorization at the application layer and database layer where appropriate.
+- Do not return raw SQL errors, schema details, or connection strings to clients.
+- Monitor anomalous queries, bulk exports, and sudden access spikes.
 
-Stored procedure không tự động an toàn nếu bên trong ghép dynamic SQL. ORM cũng không bảo đảm mọi query đều được parameterize; rà soát raw query, migration script và reporting tool.
+Stored procedures are not automatically safe if they build dynamic SQL internally. ORMs also do not guarantee every query is parameterized; review raw queries, migration scripts, and reporting tools.
 
-## 17. Multi-tenancy và phân tách dữ liệu
+## 17. Multi-tenancy and data separation
 
-Managed database có thể dùng mô hình một database/schema cho nhiều tenant, database riêng cho từng tenant hoặc kết hợp. Lựa chọn ảnh hưởng đến mức cô lập, chi phí, vận hành và khả năng khôi phục.
+Managed databases can use one database/schema for multiple tenants, separate databases per tenant, or a hybrid model. The choice impacts isolation, cost, operations, and recoverability.
 
-Rà soát:
+Review:
 
-- Tenant được phân tách ở database, schema, table hay row level?
-- Mọi query có áp dụng tenant context đúng không?
-- Tenant ID có thể bị client thay đổi mà không được kiểm tra không?
-- Connection pool có tái sử dụng session context sai giữa tenant không?
-- Read replica, analytics và export có giữ phân tách tenant không?
-- Backup/restore có thể khôi phục một tenant mà không ảnh hưởng tenant khác không?
-- Operator/support có quyền cross-tenant được phê duyệt và audit không?
-- Test suite có kiểm tra truy cập chéo tenant ở cả read và write không?
+- Are tenants separated at the database, schema, table, or row level?
+- Do all queries enforce the correct tenant context?
+- Can tenant IDs be altered by clients without validation?
+- Can connection pools reuse stale session contexts across tenants?
+- Do read replicas, analytics, and exports preserve tenant separation?
+- Can backup/restore recover a single tenant without impacting others?
+- Do operators/support have approved and audited cross-tenant permissions?
+- Do test suites verify cross-tenant access for both reads and writes?
 
-Row-level security có thể tăng bảo vệ nhưng cần xác minh policy áp dụng cho mọi role, view, function và connection context. Không giả định một điều kiện lọc trong ứng dụng đủ bảo vệ mọi đường truy cập trực tiếp.
+Row-level security can enhance protection, but verify policies apply across all roles, views, functions, and connection contexts. Do not assume a single filter condition in application code protects every direct access path.
 
-## 18. Backup, snapshot và point-in-time recovery
+## 18. Backups, snapshots, and point-in-time recovery
 
-Backup là một bản sao dữ liệu có giá trị cao. Snapshot có thể chứa toàn bộ dữ liệu và cấu trúc database; nếu quyền chia sẻ hoặc storage policy sai, dữ liệu có thể bị lộ ngoài phạm vi database chính.
+Backups are high-value data copies. Snapshots can contain the entire dataset and database structure; if sharing or storage policies are wrong, data can leak outside the primary database's scope.
 
-Kiểm soát:
+Controls:
 
-- Bật backup theo RPO/RTO và retention policy.
-- Mã hóa backup bằng key phù hợp và giới hạn key usage.
-- Giới hạn quyền tạo, đọc, copy, share, export và xóa snapshot.
-- Tắt public snapshot/share nếu không có nhu cầu được phê duyệt.
-- Tách quyền backup operator khỏi quyền query dữ liệu.
-- Dùng account/project hoặc vault riêng để cô lập bản sao quan trọng nếu dịch vụ hỗ trợ.
-- Bảo vệ backup khỏi xóa nhầm hoặc ransomware bằng immutability/retention lock khi phù hợp.
-- Kiểm tra backup có bao gồm dữ liệu, log hoặc object liên quan cần thiết không.
-- Thử restore định kỳ và xác minh dữ liệu sau phục hồi.
-- Theo dõi backup failure, retention drift và snapshot chia sẻ ngoài tổ chức.
+- Enable backups per RPO/RTO and retention policies.
+- Encrypt backups with appropriate keys and constrain key usage.
+- Restrict permissions to create, read, copy, share, export, and delete snapshots.
+- Disable public snapshots/shares unless an approved requirement exists.
+- Separate backup operator permissions from data query permissions.
+- Use separate accounts/projects or vaults to isolate critical copies if supported by the service.
+- Protect backups against accidental deletion or ransomware using immutability/retention locks where appropriate.
+- Verify backups include all needed data, logs, or linked objects.
+- Test restores periodically and verify data post-recovery.
+- Monitor backup failures, retention drift, and snapshots shared externally.
 
-Backup thành công không đồng nghĩa restore thành công. Cần đo thời gian khôi phục, kiểm tra consistency, key availability, network/identity dependencies và quyền truy cập sau restore.
+A successful backup does not guarantee a successful restore. Measure recovery times, check consistency, key availability, network/identity dependencies, and post-restore access permissions.
 
-## 19. Replication, read replica và change data capture
+## 19. Replication, read replicas, and change data capture
 
-Replica có thể tăng khả năng đọc, giảm tải primary hoặc phục vụ analytics/DR. Tuy nhiên, replica là một bản sao dữ liệu khác với endpoint chính và cần cùng mức kiểm soát về quyền, encryption, network và lifecycle.
+Replicas can scale reads, offload primaries, or serve analytics/DR. However, a replica is another data copy with its own endpoint requiring equivalent controls for permissions, encryption, networking, and lifecycle.
 
-Rà soát:
+Review:
 
-- Replica nằm ở region/account/network nào?
-- Có cross-region hoặc cross-account replication không?
-- Replication channel có TLS và identity riêng không?
-- Read replica có thể nhận write hoặc promote thành primary theo ai?
-- Có replication lag ảnh hưởng đến kiểm soát revoke hoặc consistency không?
-- CDC/change stream có chứa dữ liệu nhạy cảm và ai có thể consume?
-- Replica có cùng retention, audit và encryption policy không?
-- Khi xóa database hoặc tenant, dữ liệu trên replica/stream được xử lý thế nào?
-- Promotion/failover có cập nhật DNS, credentials và access policy không?
+- Which region/account/network does the replica reside in?
+- Is there cross-region or cross-account replication?
+- Does the replication channel use TLS and a dedicated identity?
+- Can read replicas accept writes or be promoted to primary, and by whom?
+- Does replication lag impact revocation controls or consistency?
+- Do CDC/change streams hold sensitive data, and who can consume them?
+- Do replicas share identical retention, audit, and encryption policies?
+- When deleting databases or tenants, how is data on replicas/streams handled?
+- Does promotion/failover update DNS, credentials, and access policies?
 
-Không coi read replica là bản sao ít nhạy cảm hơn. Nó thường chứa cùng dữ liệu và có thể được truy vấn bởi công cụ analytics với phạm vi người dùng rộng hơn primary.
+Do not treat read replicas as less sensitive copies. They typically hold the same data and are often queried by analytics tools with broader user scopes than the primary.
 
-## 20. Import, export và data movement
+## 20. Imports, exports, and data movement
 
-Import/export có thể tạo đường đi dữ liệu ra khỏi database qua object storage, file transfer, data warehouse, notebook, ETL hoặc managed migration service.
+Imports/exports can create paths for data to leave the database via object storage, file transfers, data warehouses, notebooks, ETL, or managed migration services.
 
-Rủi ro:
+Risks:
 
-- Export bucket/container có quyền public hoặc cross-account quá rộng.
-- File dump chứa dữ liệu nhạy cảm được lưu lâu hơn dự kiến.
-- Temporary credential hoặc signed URL bị lộ trong log.
-- Data pipeline chạy bằng role có quyền đọc toàn bộ database.
-- Import file không được xác minh, tạo dữ liệu sai hoặc kích hoạt SQL/command behavior.
-- Snapshot copy sang region không đáp ứng residency.
-- Tool migration lưu plaintext file trên disk hoặc workstation.
+- Export buckets/containers with public or overly broad cross-account permissions.
+- Dump files holding sensitive data retained longer than intended.
+- Temporary credentials or signed URLs leaked in logs.
+- Data pipelines running under roles with read access to the entire database.
+- Unverified import files corrupting data or triggering SQL/command behaviors.
+- Snapshots copied to regions violating residency requirements.
+- Migration tools writing plaintext files to disks or workstations.
 
-Kiểm soát:
+Controls:
 
-- Phê duyệt mục đích, scope dữ liệu và đích đến trước export.
-- Chỉ cấp quyền đọc các database/schema/table cần thiết.
-- Mã hóa file, storage và kết nối.
-- Dùng bucket private, policy theo role và thời hạn.
-- Hạn chế thời gian tồn tại của file trung gian; cleanup sau job.
-- Redact/tokenize dữ liệu khi chỉ cần test hoặc analytics.
-- Ghi audit ai export, dữ liệu nào, đến đâu và lúc nào.
-- Rà soát cross-region/cross-account policy.
+- Approve purpose, data scope, and destination prior to export.
+- Grant read permissions only on needed databases/schemas/tables.
+- Encrypt files, storage, and connections.
+- Use private buckets, role-scoped policies, and time limits.
+- Limit lifetime of intermediate files; clean up post-job.
+- Redact/tokenize data when only needed for testing or analytics.
+- Audit who exported what data, where, and when.
+- Review cross-region/cross-account policies.
 
-## 21. Audit logging và monitoring
+## 21. Audit logging and monitoring
 
-Managed database thường cung cấp nhiều loại log: connection/authentication, query/audit, engine error, slow query, administrative event và cloud control-plane audit. Không phải loại nào cũng bật mặc định hoặc có cùng retention.
+Managed databases typically offer multiple log types: connection/authentication, query/audit, engine error, slow query, administrative events, and cloud control-plane audits. Not every log type is enabled by default or shares the same retention.
 
-Sự kiện cần quan sát:
+Events to observe:
 
-- Authentication success/failure và principal.
-- Role/grant/revoke, schema/table privilege change.
-- DDL, extension install và parameter change.
-- Query hoặc export bất thường theo account, volume, table hoặc thời gian.
-- Snapshot create/copy/share/delete và restore.
-- Public access, firewall, endpoint và network policy change.
-- KMS key disable, policy change hoặc deletion schedule.
-- Backup failure, restore event và replication lag.
-- Control-plane API call và IAM role assumption.
-- Database engine restart, failover, patch và version change.
+- Authentication successes/failures and principals.
+- Role/grant/revoke and schema/table privilege changes.
+- DDL, extension installations, and parameter changes.
+- Anomalous queries or exports by account, volume, table, or time.
+- Snapshot creation/copy/share/deletion and restores.
+- Public access, firewall, endpoint, and network policy changes.
+- KMS key disabling, policy changes, or deletion scheduling.
+- Backup failures, restore events, and replication lag.
+- Control-plane API calls and IAM role assumptions.
+- Database engine restarts, failovers, patches, and version changes.
 
-Log nên được gửi đến nơi lưu tập trung có quyền truy cập riêng, retention phù hợp và khả năng chống sửa đổi. Tránh ghi raw query chứa dữ liệu nhạy cảm hoặc secret; dùng audit policy, parameter redaction và data masking khi dịch vụ hỗ trợ.
+Logs should be sent to centralized storage with separate access permissions, appropriate retention, and tamper resistance. Avoid logging raw queries containing sensitive data or secrets; use audit policies, parameter redaction, and data masking when supported by the service.
 
-Alert nên dựa trên baseline và ngữ cảnh. Ví dụ, một lần export lớn từ principal ứng dụng vốn chỉ đọc một số bảng có thể đáng điều tra hơn một query lớn từ analytics role được phê duyệt.
+Alerts should rely on baselines and context. For example, a large export by an application principal that normally reads a few tables warrants closer investigation than a large query by an approved analytics role.
 
-## 22. High availability, failover và disaster recovery
+## 22. High availability, failover, and disaster recovery
 
-Managed database có thể hỗ trợ multi-zone, automatic failover, replica promotion hoặc cross-region disaster recovery. Các tính năng này cần được cấu hình và kiểm thử, không chỉ bật theo mặc định.
+Managed databases may support multi-zone, automatic failover, replica promotion, or cross-region disaster recovery. These features must be configured and tested, not left purely at defaults.
 
-Rà soát:
+Review:
 
-- RTO/RPO đã được business owner phê duyệt chưa?
-- HA topology có bao phủ failure domain cần thiết không?
-- Failover có đổi endpoint, DNS hoặc certificate behavior không?
-- Ứng dụng có retry với backoff và xử lý transaction chưa hoàn tất không?
-- Connection pool có loại bỏ connection cũ sau failover không?
-- Backup/replica có đủ để khôi phục khi region hoặc account gặp sự cố không?
-- Quy trình DR có phụ thuộc key, secret, IAM hoặc network ở cùng failure domain không?
-- Có diễn tập failover/restore định kỳ và ghi lại thời gian thực tế không?
-- Ai được phép promote replica hoặc thực hiện forced failover?
+- Have RTO/RPO been approved by the business owner?
+- Does the HA topology cover required failure domains?
+- Does failover change endpoints, DNS, or certificate behavior?
+- Do applications retry with backoff and handle incomplete transactions?
+- Do connection pools evict stale connections post-failover?
+- Are backups/replicas sufficient to recover if a region or account fails?
+- Does the DR process depend on keys, secrets, IAM, or networks in the same failure domain?
+- Are failover/restore drills executed periodically with actual times recorded?
+- Who is authorized to promote replicas or execute forced failovers?
 
-HA và backup giải quyết hai vấn đề khác nhau. Replication có thể sao chép cả thao tác xóa hoặc dữ liệu bị hỏng; backup/PITR cần thiết để phục hồi về trạng thái trước sự cố.
+HA and backups solve different problems. Replication can replicate deletions or corrupted data; backups/PITR are needed to recover to a pre-incident state.
 
-## 23. Connection pooling, proxy và serverless scaling
+## 23. Connection pooling, proxies, and serverless scaling
 
-Serverless database hoặc ứng dụng autoscaling có thể tạo số lượng kết nối tăng đột biến. Connection pool/proxy giúp quản lý số kết nối, nhưng cũng trở thành thành phần có identity, endpoint và cấu hình riêng.
+Serverless databases or autoscaling applications can generate sudden connection spikes. Connection pools/proxies help manage connection counts, yet become separate components with their own identities, endpoints, and configurations.
 
-Rà soát:
+Review:
 
-- Max connections có phù hợp với giới hạn database và tải ứng dụng không?
-- Pool có giới hạn theo service/tenant và đóng connection nhàn rỗi không?
-- Transaction/session state có bị giữ lại qua lần tái sử dụng connection không?
-- Session variable, role hoặc tenant context có được reset giữa các request không?
-- Proxy có xác minh TLS và authentication với cả client lẫn database không?
-- IAM token/password rotation có tương thích với connection pool không?
-- Serverless scaling có tạo cost spike hoặc resource exhaustion không?
-- Có rate limit và circuit breaker khi database quá tải không?
+- Do max connections match database limits and application load?
+- Do pools enforce per-service/tenant limits and close idle connections?
+- Is transaction/session state preserved across connection reuse?
+- Are session variables, roles, or tenant contexts reset between requests?
+- Do proxies verify TLS and authentication with both clients and databases?
+- Is IAM token/password rotation compatible with connection pools?
+- Can serverless scaling cause cost spikes or resource exhaustion?
+- Are rate limits and circuit breakers in place when the database is overloaded?
 
-Đặc biệt kiểm tra connection reuse trong multi-tenant application. Nếu session context hoặc role không được reset, request tiếp theo có thể kế thừa trạng thái của tenant/principal trước.
+Specifically check connection reuse in multi-tenant applications. If session contexts or roles are not reset, subsequent requests can inherit the state of a previous tenant/principal.
 
-## 24. Data exfiltration và egress control
+## 24. Data exfiltration and egress controls
 
-Database có thể bị lạm dụng làm nguồn trích xuất dữ liệu qua query, export, replication, extension hoặc công cụ quản trị. Một số engine/managed service hỗ trợ chức năng gọi external endpoint hoặc truy cập object storage; cần kiểm soát theo nhu cầu.
+Databases can be abused as data extraction sources via queries, exports, replication, extensions, or admin tools. Some engines/managed services support calling external endpoints or accessing object storage; control these per requirement.
 
-Rà soát:
+Review:
 
-- Database có outbound network access không?
-- Có extension, function hoặc integration cho phép gọi external service không?
-- Export role có thể ghi ra bucket/account nào?
-- Principal nào có thể tạo snapshot hoặc copy database?
-- Query volume và bulk read có được giám sát không?
-- Data warehouse, BI tool và notebook có quyền vượt nhu cầu không?
-- Có thể exfiltrate qua logs, error messages hoặc query result cache không?
-- Network egress và destination allowlist có áp dụng được không?
+- Does the database have outbound network access?
+- Are there extensions, functions, or integrations capable of calling external services?
+- Which buckets/accounts can export roles write to?
+- Which principals can create snapshots or copy databases?
+- Are query volumes and bulk reads monitored?
+- Do data warehouses, BI tools, and notebooks hold permissions beyond need?
+- Could exfiltration occur via logs, error messages, or query result caches?
+- Can network egress and destination allowlists be enforced?
 
-Không bật external integration chỉ để thuận tiện nếu không có owner và use case. Tách role cho export, giới hạn đích đến và ghi audit cho thao tác trích xuất dữ liệu quy mô lớn.
+Do not enable external integrations merely for convenience without an owner and use case. Separate export roles, constrain destinations, and audit large-scale data extraction.
 
-## 25. IaC, configuration drift và policy enforcement
+## 25. IaC, configuration drift, and policy enforcement
 
-Managed database thường được tạo và cập nhật qua Terraform, CloudFormation, Bicep, Pulumi, provider template hoặc API automation. Cấu hình thủ công có thể tạo drift giữa source of truth và runtime.
+Managed databases are typically created and updated via Terraform, CloudFormation, Bicep, Pulumi, provider templates, or API automation. Manual changes can introduce drift between the source of truth and runtime.
 
-Biện pháp:
+Controls:
 
-- Quản lý instance, network, IAM, encryption, backup, audit và parameter group bằng IaC khi phù hợp.
-- Dùng policy-as-code để chặn public exposure, weak TLS, backup disabled hoặc thiếu encryption.
-- Review thay đổi production và yêu cầu owner, mục đích, impact, rollback.
-- Bảo vệ state file và pipeline credential; state có thể chứa secret hoặc resource metadata nhạy cảm.
-- Phát hiện drift giữa desired state và runtime.
-- Giới hạn console mutation và ghi nhận thay đổi khẩn cấp.
-- Tự động gắn tag owner, environment, data classification và expiry.
-- Kiểm tra orphan database, snapshot, replica và endpoint.
-- Không dùng một module mặc định cho mọi loại database nếu policy khác nhau.
+- Manage instances, networks, IAM, encryption, backups, audits, and parameter groups via IaC where appropriate.
+- Use policy-as-code to block public exposure, weak TLS, disabled backups, or missing encryption.
+- Review production changes and require owner, purpose, impact, and rollback.
+- Protect state files and pipeline credentials; state may hold secrets or sensitive resource metadata.
+- Detect drift between desired state and runtime.
+- Restrict console mutations and record emergency changes.
+- Automatically tag owner, environment, data classification, and expiry.
+- Check for orphaned databases, snapshots, replicas, and endpoints.
+- Do not use one default module for every database type if policies differ.
 
-IaC không thay thế kiểm tra runtime. Một resource có thể được khai báo private nhưng bị thay đổi security group sau deploy; cần đối chiếu trạng thái thực tế và network path.
+IaC does not replace runtime checks. A resource declared private may have its security group altered post-deployment; reconcile actual state and network paths.
 
-## 26. Thiết kế inventory cho managed database
+## 26. Designing an inventory for managed databases
 
-Inventory cần mô tả database, endpoint và các bản sao dữ liệu. Có thể dùng một record chính cho instance/cluster rồi liên kết record con cho database/schema, replica, snapshot và consumer.
+The inventory must describe the database, endpoints, and data copies. A primary record can represent the instance/cluster linked to child records for databases/schemas, replicas, snapshots, and consumers.
 
-| Nhóm trường | Trường gợi ý | Mục đích |
+| Field group | Suggested fields | Purpose |
 |---|---|---|
-| Định danh | DB ID, provider resource ID, cluster ID | Liên kết tài sản |
-| Ownership | Business owner, technical owner, data owner | Giao trách nhiệm |
-| Context | Application, environment, criticality, data classification | Đánh giá tác động |
-| Engine | Product, edition, version, extension, maintenance window | Quản lý nền tảng |
-| Network | Public/private, endpoint, port, subnet, firewall, private DNS | Đánh giá exposure |
-| Consumers | Workload, BI, ETL, operator, proxy, source zone | Xác định đường truy cập |
-| Identity | IAM principals, DB users, roles, auth method | Quản lý quyền |
-| Secrets | Secret reference, rotation policy, certificate reference | Bảo vệ credential |
-| Encryption | At-rest, in-transit, KMS key reference, key policy | Quản lý mã hóa |
-| Data protection | Backup, PITR, retention, snapshot, replica, restore test | Quản lý phục hồi |
-| Operations | Audit, monitoring, failover, patch status | Theo dõi vận hành |
-| Control plane | Admin roles, IaC source, approval, drift status | Bảo vệ quản trị |
-| Lifecycle | Active, deprecated, deletion date, exception | Quản lý vòng đời |
-| Evidence | Config source, test date, observed_at, review date | Truy vết và độ mới |
+| Identification | DB ID, provider resource ID, cluster ID | Link assets |
+| Ownership | Business owner, technical owner, data owner | Assign accountability |
+| Context | Application, environment, criticality, data classification | Assess impact |
+| Engine | Product, edition, version, extensions, maintenance window | Manage platform |
+| Network | Public/private, endpoint, port, subnet, firewall, private DNS | Assess exposure |
+| Consumers | Workloads, BI, ETL, operators, proxies, source zones | Identify access paths |
+| Identity | IAM principals, DB users, roles, auth methods | Manage permissions |
+| Secrets | Secret references, rotation policies, certificate references | Protect credentials |
+| Encryption | At-rest, in-transit, KMS key references, key policies | Manage encryption |
+| Data protection | Backups, PITR, retention, snapshots, replicas, restore tests | Manage recovery |
+| Operations | Audit, monitoring, failover, patch status | Track operations |
+| Control plane | Admin roles, IaC source, approvals, drift status | Protect administration |
+| Lifecycle | Active, deprecated, deletion date, exceptions | Manage lifecycle |
+| Evidence | Config source, test date, `observed_at`, review date | Traceability and freshness |
 
-Ví dụ bản ghi:
+Example record:
 
 ```yaml
 database_id: orders-prod-primary
@@ -535,164 +535,164 @@ owner: commerce-data-platform
 lifecycle_status: active
 ```
 
-Các giá trị chỉ minh họa. Không lưu password, connection string, private key hoặc dữ liệu thực vào inventory; dùng reference đến secret manager, KMS và hệ thống IAM.
+Values are illustrative only. Do not store passwords, connection strings, private keys, or real data in the inventory; use references to the secret manager, KMS, and IAM systems.
 
-## 27. Kiểm thử managed database có phạm vi
+## 27. Scoped managed database testing
 
-Kiểm thử cần xác định account/project, database resource, endpoint, network source, principal, schema và loại thao tác được phép. Không thực hiện query phá hoại hoặc tải dữ liệu thật ngoài scope.
+Testing must define the account/project, database resource, endpoint, network source, principal, schema, and permitted operations. Do not run destructive queries or extract real data out of scope.
 
-Kế hoạch nên ghi:
+The plan should record:
 
-- Database ID, engine/version, environment và owner.
-- Endpoint, port, network zone và source được phép.
-- IAM principal và database role thử nghiệm.
-- Database/schema/table trong phạm vi và dữ liệu giả lập.
-- Kiểm tra control plane hay data plane; quyền thay đổi có được phép không.
-- Giới hạn query rate, duration, row count và export size.
-- Backup/restore test có môi trường đích riêng hay không.
-- Các thao tác cấm, điều kiện dừng và người liên hệ.
-- Log reference, config snapshot và cách xóa dữ liệu thử nghiệm.
+- Database ID, engine/version, environment, and owner.
+- Endpoint, port, network zone, and allowed sources.
+- Test IAM principals and database roles.
+- In-scope databases/schemas/tables and mock data.
+- Whether control plane or data plane is tested; whether modification rights are allowed.
+- Limits on query rate, duration, row count, and export size.
+- Whether backup/restore tests use a dedicated target environment.
+- Prohibited actions, stop conditions, and contacts.
+- Log references, config snapshots, and how test data is deleted.
 
-Các bước xác minh an toàn:
+Safe verification steps:
 
-1. Đối chiếu inventory với cấu hình runtime, IaC và provider console/API.
-2. Xác minh public/private exposure, firewall, subnet, DNS và IPv4/IPv6.
-3. Kiểm tra TLS và certificate validation từ workload thử nghiệm.
-4. Xác minh IAM role, database user và quyền thực tế bằng principal thử nghiệm.
-5. Kiểm tra runtime role không có DDL/admin/export permission ngoài nhu cầu.
-6. Xác minh secret được lấy từ secret manager và rotation hoạt động theo quy trình.
-7. Kiểm tra encryption at rest, in transit, backup và replica policy.
-8. Kiểm tra snapshot/share/export permission và cross-account exposure.
-9. Xác minh audit event được ghi và chuyển đến nơi lưu tập trung.
-10. Thực hiện restore test bằng bản backup thử nghiệm vào môi trường cô lập.
-11. Kiểm tra connection pool/session reset và tenant isolation nếu có.
-12. Sau khắc phục, lặp lại test và cập nhật inventory.
+1. Reconcile inventory with runtime configuration, IaC, and provider console/API.
+2. Verify public/private exposure, firewalls, subnets, DNS, and IPv4/IPv6.
+3. Check TLS and certificate validation from test workloads.
+4. Verify IAM roles, database users, and effective permissions using test principals.
+5. Check that runtime roles lack unneeded DDL/admin/export permissions.
+6. Verify secrets are retrieved from the secret manager and rotation follows procedure.
+7. Check encryption at rest, in transit, backup, and replica policies.
+8. Check snapshot/share/export permissions and cross-account exposure.
+9. Verify audit events are recorded and shipped to centralized storage.
+10. Execute restore tests using test backups into an isolated environment.
+11. Check connection pool/session resets and tenant isolation if applicable.
+12. Post-remediation, re-run tests and update the inventory.
 
-Không chạy benchmark/flood, xóa dữ liệu, thay key, disable encryption, promote replica hoặc restore đè production trong một bài kiểm thử thông thường. Dùng bản sao thử nghiệm, dữ liệu giả lập và change window được phê duyệt cho các thao tác có tác động.
+Do not run benchmarks/floods, delete data, swap keys, disable encryption, promote replicas, or overwrite production during routine testing. Use test copies, mock data, and approved change windows for impactful actions.
 
-## 28. Ứng phó khi managed database có dấu hiệu compromise
+## 28. Responding when a managed database shows signs of compromise
 
-Khi phát hiện credential lộ, query bất thường, public exposure hoặc snapshot chia sẻ sai, cần phối hợp giữa cloud control plane, database engine, network, secret manager và ứng dụng.
+When leaked credentials, anomalous queries, public exposure, or misshared snapshots are discovered, coordinate across the cloud control plane, database engine, network, secret manager, and applications.
 
-Quy trình xử lý:
+Response workflow:
 
-1. Xác định database ID, account/project, endpoint, engine, owner và dữ liệu liên quan.
-2. Bảo toàn audit log, control-plane event, connection metadata và network flow.
-3. Xác định principal, source network, thời gian, query/export và thao tác quản trị bất thường.
-4. Thu hẹp network access hoặc tạm chặn principal bị nghi ngờ theo quy trình ứng phó.
-5. Rotate/revoke credential, token, certificate hoặc IAM session liên quan.
-6. Kiểm tra snapshot, backup, replica, export bucket và share permission.
-7. Đánh giá dữ liệu có thể đã bị đọc, sửa, xóa hoặc sao chép.
-8. Nếu cần, khôi phục từ backup/PITR đã xác minh vào môi trường sạch.
-9. Xác minh key, identity, network và application connection trước khi mở lại dịch vụ.
-10. Cập nhật inventory, finding, owner, detection rule và bài học vận hành.
+1. Identify database ID, account/project, endpoint, engine, owner, and affected data.
+2. Preserve audit logs, control-plane events, connection metadata, and network flows.
+3. Identify principals, source networks, timestamps, anomalous queries/exports, and administrative actions.
+4. Narrow network access or temporarily block suspected principals per incident response procedure.
+5. Rotate/revoke related credentials, tokens, certificates, or IAM sessions.
+6. Inspect snapshots, backups, replicas, export buckets, and sharing permissions.
+7. Assess what data may have been read, modified, deleted, or copied.
+8. If needed, restore from verified backups/PITR into a clean environment.
+9. Verify keys, identities, networks, and application connections before reopening the service.
+10. Update inventory, findings, owners, detection rules, and operational lessons learned.
 
-Không xóa database hoặc snapshot ngay khi phát hiện bất thường nếu chúng có thể cần cho điều tra. Thực hiện containment và bảo toàn bằng chứng theo incident response plan; mọi hành động ảnh hưởng production cần được điều phối với owner và người có thẩm quyền.
+Do not delete databases or snapshots immediately upon detecting anomalies if they may be needed for investigation. Perform containment and evidence preservation per the incident response plan; any actions impacting production must be coordinated with the owner and authorized personnel.
 
-## 29. Ưu tiên rủi ro và chỉ số quản lý
+## 29. Risk prioritization and management metrics
 
-Ưu tiên dựa trên độ nhạy cảm dữ liệu, khả năng tiếp cận mạng, quyền principal, mức độ công khai của bản sao và khả năng phục hồi.
+Prioritize based on data sensitivity, network reachability, principal permissions, exposure of copies, and recoverability.
 
-| Yếu tố | Câu hỏi đánh giá |
+| Factor | Assessment question |
 |---|---|
-| Data sensitivity | Database chứa dữ liệu nào và tác động nếu bị lộ? |
-| Exposure | Có public endpoint, broad CIDR hoặc private path quá rộng không? |
-| Identity | Runtime/admin/export roles có quyền vượt nhu cầu không? |
-| Credential | Secret có tĩnh, dùng chung hoặc không rotation không? |
-| Encryption | TLS, at-rest encryption và key policy có phù hợp không? |
-| Copies | Snapshot, replica, backup và export có cùng mức bảo vệ không? |
-| Engine | Version, extension và configuration có được hỗ trợ không? |
-| Monitoring | Có audit và alert cho query/export/admin change không? |
-| Recovery | Backup có restore được trong RTO/RPO đã cam kết không? |
-| Confidence | Network, role và restore behavior đã được xác minh runtime chưa? |
+| Data sensitivity | What data does the database hold and what is the impact if exposed? |
+| Exposure | Are there public endpoints, broad CIDRs, or overly broad private paths? |
+| Identity | Do runtime/admin/export roles have permissions beyond need? |
+| Credentials | Are secrets static, shared, or unrotated? |
+| Encryption | Are TLS, at-rest encryption, and key policies appropriate? |
+| Copies | Do snapshots, replicas, backups, and exports have equivalent protection? |
+| Engine | Are versions, extensions, and configurations supported? |
+| Monitoring | Are audits and alerts active for queries/exports/admin changes? |
+| Recovery | Can backups restore within committed RTO/RPO? |
+| Confidence | Have network, role, and restore behaviors been verified at runtime? |
 
-Các trường hợp thường cần ưu tiên cao:
+Cases typically requiring high priority:
 
-- Production database có public access hoặc firewall allow-all.
-- Ứng dụng dùng superuser/shared credential hoặc role có quyền export rộng.
-- Backup/snapshot public, cross-account hoặc không mã hóa theo policy.
-- Audit không ghi nhận admin, role change, snapshot share hoặc export.
-- KMS key có policy quá rộng hoặc có thể bị disable/xóa không kiểm soát.
-- Engine hết hỗ trợ, extension không rõ owner hoặc patch bị trì hoãn.
-- Restore chưa từng được kiểm thử hoặc key/secret phụ thuộc cùng failure domain.
-- Read replica/analytics copy chứa dữ liệu nhạy cảm nhưng có quyền rộng hơn primary.
+- Production databases with public access or allow-all firewalls.
+- Applications using superuser/shared credentials or roles with broad export permissions.
+- Public, cross-account, or unencrypted backups/snapshots violating policy.
+- Audits failing to record admin actions, role changes, snapshot shares, or exports.
+- KMS keys with overly broad policies or uncontrolled disabling/deletion.
+- End-of-life engines, unowned extensions, or delayed patches.
+- Unverified restores or keys/secrets sharing the same failure domain.
+- Read replicas/analytics copies holding sensitive data with broader access than primary.
 
-Chỉ số có thể theo dõi:
+Trackable metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ database có owner và data classification | Đo độ bao phủ inventory |
-| Tỷ lệ production DB không public access | Đo giảm network exposure |
-| Tỷ lệ runtime identity theo least privilege | Đo chất lượng quyền |
-| Tỷ lệ secret/certificate được rotation theo policy | Đo quản lý credential |
-| Tỷ lệ database và backup được mã hóa | Đo encryption coverage |
-| Số snapshot/export share ngoài policy | Phát hiện data copy exposure |
-| Tỷ lệ DB có audit logging theo baseline | Đo khả năng truy vết |
-| Tỷ lệ backup có restore test đạt yêu cầu | Đo khả năng phục hồi |
-| Số DB engine/version hết hỗ trợ | Theo dõi dependency lifecycle |
-| Thời gian xử lý finding nghiêm trọng | Đo hiệu quả remediation |
+| Percentage of databases with owners and data classification | Measures inventory coverage |
+| Percentage of production DBs without public access | Measures reduction in network exposure |
+| Percentage of runtime identities following least privilege | Measures permission quality |
+| Percentage of secrets/certificates rotated per policy | Measures credential management |
+| Percentage of databases and backups encrypted | Measures encryption coverage |
+| Count of snapshots/exports shared outside policy | Detects data copy exposure |
+| Percentage of DBs with baseline audit logging | Measures traceability |
+| Percentage of backups with passing restore tests | Measures recoverability |
+| Count of unsupported DB engines/versions | Tracks dependency lifecycle |
+| Time to remediate critical findings | Measures remediation effectiveness |
 
-Mỗi chỉ số cần định nghĩa phạm vi, mẫu số, nguồn dữ liệu và chu kỳ. Không chỉ đo trạng thái cấu hình trong IaC; cần xác minh runtime, quyền thực tế và kết quả restore.
+Define scope, denominators, data sources, and cadence for each metric. Do not measure only IaC config state; verify runtime, effective permissions, and restore results.
 
-## 30. Ví dụ thực hành: rà soát managed relational database cho ứng dụng đơn hàng
+## 30. Practical example: reviewing a managed relational database for an ordering app
 
-Một ứng dụng đơn hàng chạy trên cloud sử dụng managed relational database. API workload kết nối đến database qua private endpoint; nhóm analytics đọc dữ liệu từ read replica; backup được lưu theo lịch. Trong quá trình inventory, nhóm phát hiện ứng dụng và migration job dùng chung một database account có quyền owner, firewall cho phép toàn bộ subnet ứng dụng và snapshot được copy sang một project khác mà không có owner rõ ràng.
+An ordering application runs in the cloud using a managed relational database. API workloads connect via a private endpoint; the analytics team reads from a read replica; backups run on schedule. During inventorying, the team discovers the application and migration job share one database account with owner privileges, the firewall permits the entire application subnet, and snapshots are copied to another project with no clear owner.
 
-| Quan sát | Rủi ro | Hướng xử lý |
+| Observation | Risk | Remediation |
 |---|---|---|
-| Runtime và migration dùng chung owner role | Compromise ứng dụng có thể thay schema hoặc dữ liệu rộng | Tách runtime role và migration role |
-| Firewall cho cả subnet ứng dụng | Workload không liên quan có thể thử kết nối | Chỉ cho phép workload identity/network source cụ thể |
-| Snapshot copy không owner | Dữ liệu có thể tồn tại ngoài phạm vi kiểm soát | Gắn owner, policy, encryption và retention |
-| Read replica thiếu audit tương đương | Truy vấn analytics khó truy vết | Bật audit theo baseline và giới hạn consumer |
-| Restore chưa được diễn tập | RTO/RPO chưa được xác minh | Thực hiện restore test trong môi trường cô lập |
+| Runtime and migration share owner role | Application compromise can alter schemas or broad data | Separate runtime role and migration role |
+| Firewall allows entire application subnet | Unrelated workloads can attempt connections | Allow only specific workload identities/network sources |
+| Unowned snapshot copies | Data can exist outside controlled boundaries | Assign owner, policy, encryption, and retention |
+| Read replica lacks equivalent auditing | Analytics queries hard to trace | Enable baseline auditing and restrict consumers |
+| Restore never drilled | RTO/RPO unverified | Execute restore test in isolated environment |
 
-Nhóm tạo role riêng cho runtime, migration và analytics; giới hạn network source; đưa snapshot copy vào quy trình phê duyệt; áp dụng key policy và retention; bật audit event; rồi diễn tập restore bằng dữ liệu thử nghiệm. Kiểm thử xác nhận runtime không có DDL/export permission, analytics chỉ đọc dataset được duyệt và snapshot không thể được chia sẻ ra ngoài policy. Inventory được cập nhật với endpoint, consumer, role, key, backup, replica và owner.
+The team creates dedicated roles for runtime, migration, and analytics; narrows network sources; places snapshot copies under an approval workflow; applies key policies and retention; enables audit events; and drills restores using test data. Testing confirms runtime lacks DDL/export permissions, analytics reads only approved datasets, and snapshots cannot be shared outside policy. The inventory is updated with endpoints, consumers, roles, keys, backups, replicas, and owners.
 
-Ví dụ cho thấy private endpoint và managed backup không đủ nếu role quá rộng, network rule chung hoặc bản sao dữ liệu không có owner. Cần quản lý database như một tài sản dữ liệu cùng toàn bộ đường truy cập và bản sao của nó.
+This example shows that private endpoints and managed backups are insufficient if roles are overly broad, network rules are coarse, or data copies lack owners. Manage the database as a data asset along with all its access paths and copies.
 
-## 31. Sai lầm thường gặp
+## 31. Common mistakes
 
-- **Cho rằng managed đồng nghĩa provider chịu toàn bộ bảo mật:** bỏ qua cấu hình, identity và dữ liệu thuộc trách nhiệm khách hàng.
-- **Chỉ kiểm tra database endpoint:** bỏ sót control plane, backup, snapshot, replica và export.
-- **Coi private endpoint là authorization:** workload có network path vẫn cần xác thực và quyền.
-- **Dùng superuser cho ứng dụng:** tăng tác động khi application credential bị lộ.
-- **Dùng chung credential giữa runtime và migration:** khó giới hạn và truy vết thao tác.
-- **Mã hóa primary nhưng quên backup/export:** bản sao dữ liệu có thể yếu hơn nguồn.
-- **Tin encryption at rest ngăn mọi data theft:** principal hợp lệ vẫn có thể query hoặc export.
-- **Không xác minh certificate:** TLS có thể được mã hóa nhưng không xác thực đúng endpoint.
-- **Cho phép public snapshot hoặc share rộng:** tạo đường truy cập ngoài database chính.
-- **Bật replica mà không kiểm kê consumer:** mở rộng số bản sao và đường truy cập dữ liệu.
-- **Không kiểm thử restore:** backup có thể không dùng được khi cần.
-- **Tin IaC mà không kiểm tra runtime:** drift có thể mở public access hoặc đổi role.
-- **Không kiểm soát extension và external integration:** database có thể có quyền ngoài dự kiến.
-- **Không audit export và role changes:** bỏ sót dấu hiệu exfiltration hoặc privilege escalation.
-- **Không reset connection state:** connection pool có thể giữ tenant/session context giữa request.
+- **Assuming managed means the provider handles all security:** overlooks customer-owned configuration, identity, and data responsibilities.
+- **Inspecting only the database endpoint:** misses the control plane, backups, snapshots, replicas, and exports.
+- **Treating private endpoints as authorization:** workloads with a network path still need authentication and permissions.
+- **Using superuser for applications:** magnifies impact when application credentials leak.
+- **Sharing credentials between runtime and migration:** makes it hard to constrain and trace actions.
+- **Encrypting primary while forgetting backups/exports:** data copies may have weaker protection than the source.
+- **Believing encryption at rest stops all data theft:** valid principals can still query or export.
+- **Not verifying certificates:** TLS may encrypt traffic without authenticating the right endpoint.
+- **Allowing public snapshots or broad sharing:** creates access paths bypassing the primary database.
+- **Enabling replicas without inventorying consumers:** expands data copies and access paths.
+- **Not testing restores:** backups may be unusable when needed.
+- **Trusting IaC without checking runtime:** drift can open public access or alter roles.
+- **Failing to control extensions and external integrations:** databases may gain unintended capabilities.
+- **Not auditing exports and role changes:** misses signs of exfiltration or privilege escalation.
+- **Not resetting connection state:** connection pools can retain tenant/session context across requests.
 
-## 32. Checklist quản lý managed database
+## 32. Managed database management checklist
 
-- [ ] Đã kiểm kê database, cluster, endpoint, engine/version, owner và data classification.
-- [ ] Đã xác định shared responsibility theo đúng dịch vụ và sản phẩm.
-- [ ] Control plane và data plane có identity/policy riêng.
-- [ ] Public access tắt nếu không cần; firewall chỉ cho phép nguồn và port cụ thể.
-- [ ] Private endpoint, DNS, peering, route và IPv4/IPv6 được rà soát.
-- [ ] Runtime, migration, analytics, backup và admin identity được tách riêng.
-- [ ] Database role tuân theo least privilege; không dùng shared superuser.
-- [ ] Secret được lưu trong secret manager, giới hạn truy cập và rotation.
-- [ ] TLS được yêu cầu và client xác minh certificate/hostname.
-- [ ] Encryption at rest áp dụng cho database, snapshot, backup và replica theo policy.
-- [ ] KMS key policy, rotation, disable và deletion được kiểm soát.
-- [ ] Engine/version được hỗ trợ; extension và parameter có owner.
-- [ ] SQL query dùng parameterization và raw dynamic SQL được rà soát.
-- [ ] Multi-tenant isolation được kiểm tra cả ứng dụng lẫn database policy.
-- [ ] Backup/PITR có retention, encryption, isolation và restore test.
-- [ ] Replica/CDC có network, identity, audit và lifecycle policy.
-- [ ] Import/export có scope, destination allowlist, encryption và audit.
-- [ ] Audit log bao phủ authentication, privilege, query/export và control-plane changes.
-- [ ] HA/failover/DR được diễn tập theo RTO/RPO.
-- [ ] Connection pool/proxy reset session state và giới hạn connection.
-- [ ] IaC, policy-as-code, drift detection và approval bao phủ cấu hình quan trọng.
-- [ ] Kiểm thử có scope, dữ liệu giả lập, giới hạn query và điều kiện dừng.
-- [ ] Incident response bao gồm credential, key, snapshot, replica và export.
-- [ ] Inventory có evidence, review date, exception và lifecycle status.
+- [ ] Inventoried databases, clusters, endpoints, engines/versions, owners, and data classifications.
+- [ ] Identified shared responsibilities per exact service and product.
+- [ ] Control plane and data plane have separate identities/policies.
+- [ ] Public access is disabled if unneeded; firewalls allow only specific sources and ports.
+- [ ] Private endpoints, DNS, peering, routes, and IPv4/IPv6 are reviewed.
+- [ ] Runtime, migration, analytics, backup, and admin identities are separated.
+- [ ] Database roles follow least privilege; no shared superuser.
+- [ ] Secrets are stored in a secret manager, access-restricted, and rotated.
+- [ ] TLS is required and clients verify certificates/hostnames.
+- [ ] Encryption at rest applies to databases, snapshots, backups, and replicas per policy.
+- [ ] KMS key policies, rotation, disabling, and deletion are controlled.
+- [ ] Engines/versions are supported; extensions and parameters have owners.
+- [ ] SQL queries use parameterization and raw dynamic SQL is reviewed.
+- [ ] Multi-tenant isolation is verified in both application and database policies.
+- [ ] Backups/PITR have retention, encryption, isolation, and restore tests.
+- [ ] Replicas/CDC have network, identity, audit, and lifecycle policies.
+- [ ] Imports/exports have scope, destination allowlists, encryption, and auditing.
+- [ ] Audit logs cover authentication, privileges, queries/exports, and control-plane changes.
+- [ ] HA/failover/DR are drilled per RTO/RPO.
+- [ ] Connection pools/proxies reset session state and cap connections.
+- [ ] IaC, policy-as-code, drift detection, and approvals cover critical settings.
+- [ ] Testing is scoped with mock data, query limits, and stop conditions.
+- [ ] Incident response covers credentials, keys, snapshots, replicas, and exports.
+- [ ] Inventory tracks evidence, review dates, exceptions, and lifecycle states.
 
-Managed database là tài sản cloud chứa dữ liệu và có nhiều đường truy cập qua network, identity, control plane, backup, replica và export. Khi tổ chức quản lý rõ shared responsibility, giới hạn endpoint và role, bảo vệ secret/key, giám sát data movement và kiểm thử restore, attack surface của database sẽ được kiểm soát xuyên suốt từ cấu hình dịch vụ đến dữ liệu và các bản sao.
+A managed database is a cloud asset containing data with multiple access paths across networks, identities, the control plane, backups, replicas, and exports. When organizations clarify shared responsibilities, restrict endpoints and roles, protect secrets/keys, monitor data movement, and test restores, the database attack surface is controlled end-to-end from service configuration down to data and its copies.

@@ -1,127 +1,127 @@
-# Transaction context: ngữ cảnh giao dịch trong phân quyền theo ngữ cảnh
+# Transaction Context in Context-Aware Authorization
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong một hệ thống phân quyền dựa trên thuộc tính (**ABAC — Attribute-Based Access Control**), chỉ biết người dùng có role `teacher`, `editor` hay `tenant_admin` chưa đủ để cho phép mọi thao tác tương ứng. Quyết định còn phụ thuộc vào **giao dịch cụ thể đang được yêu cầu**: thao tác gì, trên bản ghi nào, nhằm mục đích nào, tác động ra sao, ở giai đoạn nghiệp vụ nào, có phê duyệt hợp lệ chưa, và thông tin đó có còn đúng khi hệ thống thực thi hay không.
+In an attribute-based access control (**ABAC**) system, merely knowing a user holds the `teacher`, `editor`, or `tenant_admin` role is insufficient to permit all corresponding operations. The decision also depends on the **specific transaction being requested**: which operation, on which record, for what purpose, with what impact, at which workflow stage, whether valid approval exists, and whether those details still hold when the system executes.
 
-**Transaction context** là tập thông tin về **một thao tác nghiệp vụ cụ thể và trạng thái xử lý của nó** được sử dụng để đánh giá và thực thi authorization. Nó bổ sung cho danh tính/role của chủ thể và thuộc tính của tài nguyên, giúp hệ thống quyết định theo thực tế thay vì cấp quyền tĩnh quá rộng.
+**Transaction context** is the set of facts about **a specific business operation and its processing state** used to evaluate and enforce authorization. It complements subject identity/roles and resource attributes, helping the system decide according to real-world circumstances rather than overly broad static permissions.
 
-Trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, bài học này nối **subject–action–resource–context**, RBAC, ABAC, quyền theo đối tượng và tenant, thực thi ở server, quản lý chính sách, kiểm toán và kiểm thử lỗi truy cập. Ví dụ chính là **điều chỉnh điểm đã chốt** trong nền tảng học tập nhiều tenant: thao tác có hậu quả lớn nên cần kiểm tra cả giao dịch, phê duyệt và trạng thái tại thời điểm ghi.
+In the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, this lesson connects **subject–action–resource–context**, RBAC, ABAC, object- and tenant-level permissions, server-side enforcement, policy management, auditing, and access-bug testing. The main example is **adjusting finalized grades** in a multi-tenant learning platform: an operation with major consequences requiring checks on the transaction, approval, and state at write time.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích transaction context và phân biệt với **request context**, **resource attributes**, **database transaction** và **business workflow**.
-2. Nhận diện những thuộc tính giao dịch cần xét: loại giao dịch, đối tượng đích, giá trị đề xuất, mức tác động, mục đích, trạng thái, thời hạn, nguồn yêu cầu, phê duyệt và phiên bản.
-3. Thiết kế quy tắc ABAC kết hợp role, tenant, chủ sở hữu, trạng thái resource, transaction context và **phân tách nhiệm vụ**.
-4. Lấy và xác minh context từ nguồn đáng tin, không dùng claim do client tự gửi làm bằng chứng cấp quyền.
-5. Giữ quyết định có hiệu lực đến lúc thực thi bằng transaction guard, kiểm tra đồng thời, idempotency và cơ chế **fail closed**.
-6. Kiểm thử việc thay tham số giao dịch, dùng phê duyệt của giao dịch khác, chạy job trễ, truy cập chéo tenant hoặc thay đổi trạng thái sau bước kiểm tra.
+1. Explain transaction context and distinguish it from **request context**, **resource attributes**, **database transactions**, and **business workflows**.
+2. Identify transaction attributes to consider: operation type, target binding, proposed values, impact level, purpose, state, deadlines, request source, approvals, and versions.
+3. Design ABAC rules combining role, tenant, ownership, resource state, transaction context, and **separation of duties**.
+4. Gather and verify context from trusted sources without using client-submitted claims as authorization proof.
+5. Keep decisions valid until execution via transaction guards, concurrency checks, idempotency, and **fail closed** mechanisms.
+6. Test altering transaction parameters, reusing another transaction's approval, delayed jobs, cross-tenant access, or state mutations after check time.
 
-## 1. Transaction context là gì?
+## 1. What Is Transaction Context?
 
-Có thể mô hình hóa một yêu cầu:
+A request can be modeled as:
 
 ```text
 authorize(subject, action, resource, context) -> Permit | Deny
 
-subject  : ai yêu cầu, vai trò và membership hợp lệ
-action   : hành động nghiệp vụ đang cần thực hiện
-resource : đối tượng cụ thể bị tác động
-context  : những điều kiện bổ sung để quyết định
+subject  : who is requesting, valid roles and membership
+action   : business operation to execute
+resource : specific target object affected
+context  : additional conditions for making the decision
 ```
 
-**Transaction context** là phần ngữ cảnh mô tả **lần thực hiện action này**, có thể gồm thông tin đề xuất thay đổi, giá trị liên quan, số bước đã hoàn thành và những bảo đảm đang có hiệu lực. Các giá trị transaction context không thay thế subject hay resource; chúng giúp policy quyết định chính xác hơn.
+**Transaction context** is the part of context describing **this execution of the action**, potentially including proposed change details, related values, completed steps, and active guarantees. Transaction context values do not replace subject or resource; they enable more accurate policy decisions.
 
-Ví dụ một giảng viên An đã được gán role `teacher` tại tenant A, và có quyền chấm bài cho khóa học `course-42`. Hai yêu cầu có cùng subject, action cấp cao và tài nguyên nhưng có thể cần kết quả khác nhau:
+For example, instructor An holds the `teacher` role in tenant A and is authorized to grade course `course-42`. Two requests sharing the same subject, high-level action, and resource can require different outcomes:
 
-| Trường hợp | Transaction context | Kết quả minh họa |
+| Case | Transaction Context | Illustrative Outcome |
 | --- | --- | --- |
-| Nhập điểm trong kỳ chấm còn mở | Bài chưa chốt, được phân công, thao tác chấm thông thường | Có thể `Permit` |
-| Sửa điểm **sau khi đã chốt** | Điểm đã công bố, không có phê duyệt thay đổi | `Deny` |
-| Sửa điểm đã chốt có đề xuất được phê duyệt | Đúng người đề xuất, người duyệt độc lập, approval chưa hết hạn và khớp giá trị điểm | Có thể `Permit` |
-| Cố dùng approval cho điểm 8,5 để sửa thành 10 | Giá trị đề xuất không khớp approval | `Deny` |
-| Approval đúng nhưng khóa học thuộc tenant khác | Không khớp tenant/resource | `Deny` |
-| Approval đã bị thu hồi khi hệ thống chuẩn bị ghi | Transaction context không còn hiệu lực | Không được commit theo chính sách |
+| Entering grades while grading period is open | Scores unfinalized, assigned instructor, routine grading operation | May `Permit` |
+| Editing grades **after finalization** | Grades published, no change approval | `Deny` |
+| Editing finalized grades with approved proposal | Right proposer, independent reviewer, unexpired approval matching grade value | May `Permit` |
+| Trying to use approval for grade 8.5 to set grade 10 | Proposed value mismatches approval | `Deny` |
+| Valid approval yet course belongs to another tenant | Tenant/resource mismatch | `Deny` |
+| Approval revoked just as the system prepares to write | Transaction context no longer valid | Must not commit per policy |
 
-Những quy tắc trên là **ví dụ nghiệp vụ để học phân quyền**, không phải quy định chung cho tất cả trường học. Một sản phẩm có thể có chính sách sửa điểm khác, nhưng điều kiện nào được chọn cũng cần được viết rõ và thực thi đáng tin cậy.
+These rules are **business examples for practicing authorization**, not universal regulations for every school. A product may have different grade-editing policies, yet whatever conditions are chosen must be clearly stated and reliably enforced.
 
-## 2. Phân biệt ba nghĩa dễ nhầm của “transaction”
+## 2. Distinguishing Three Confused Meanings of “Transaction”
 
-| Thuật ngữ | Ý nghĩa | Vai trò trong authorization |
+| Term | Meaning | Role in Authorization |
 | --- | --- | --- |
-| **Business transaction** | Một việc nghiệp vụ hoàn chỉnh, ví dụ duyệt hoàn tiền hoặc điều chỉnh điểm | Xác định action, dữ liệu ảnh hưởng, người thực hiện, người phê duyệt, hậu quả |
-| **Transaction context** | Thuộc tính của *lần thực hiện* business transaction | Là đầu vào ABAC: trạng thái, giá trị, lý do, thời hạn, approval, phiên bản |
-| **Database transaction** | Cơ chế lưu trữ nhóm thao tác đọc/ghi có tính nhất quán/atomicity theo DB | Giúp bảo đảm điều kiện quyền vẫn đúng ở lúc commit; không tự định nghĩa người nào có quyền |
+| **Business transaction** | A complete business task, such as approving a refund or adjusting a grade | Defines action, affected data, executor, approver, and consequences |
+| **Transaction context** | Attributes of *this execution* of a business transaction | ABAC inputs: state, values, justification, deadlines, approvals, versions |
+| **Database transaction** | Storage mechanism grouping reads/writes with DB consistency/atomicity | Helps ensure permission conditions remain valid at commit; does not itself define who has permission |
 
-Một database transaction có thể commit rất chính xác về mặt ACID nhưng vẫn **trái quyền** nếu ứng dụng cho phép người không đúng role thay điểm. Ngược lại, PDP có thể trả `Permit` đúng tại thời điểm kiểm tra nhưng thao tác ghi sau đó **không còn hợp lệ** vì approval hoặc role bị thu hồi.
+A database transaction can commit with impeccable ACID semantics yet still be **unauthorized** if the application lets an unauthorized role alter grades. Conversely, a PDP can legitimately return `Permit` at check time, yet the subsequent write is **no longer valid** because an approval or role was revoked.
 
-Do đó cần cả hai:
+Therefore both are needed:
 
-1. **ABAC/PDP:** xác định giao dịch có được phép theo chính sách hay không.
-2. **PEP và transaction guard:** bảo đảm chỉ những thay đổi đã được cho phép mới thực sự được ghi và phát sinh side effect.
+1. **ABAC/PDP:** determines whether the transaction is permitted under policy.
+2. **PEP and transaction guards:** guarantee that only authorized changes actually persist and trigger side effects.
 
-### Transaction context khác request context
+### Transaction Context Differs from Request Context
 
-Request context thường chứa thông tin xử lý kỹ thuật như trace ID, HTTP method, route, session hoặc IP. Transaction context tập trung vào **ý nghĩa và trạng thái của việc nghiệp vụ**, chẳng hạn `gradeCorrectionId`, giá trị điểm mới, approval và hạn áp dụng. Chúng có thể nằm chung trong một object ở code nhưng **không cùng nguồn tin cậy và không cùng ý nghĩa**.
+Request context typically carries technical processing info such as trace ID, HTTP method, route, session, or IP. Transaction context focuses on **the business meaning and state**, such as `gradeCorrectionId`, new grade value, approval, and validity window. They may reside in the same code object, yet **do not share the same trust provenance or semantics**.
 
-Ví dụ một header `X-Request-Id` giúp truy vết; nó **không** tự chứng minh giáo viên được sửa điểm. Một `approvalId` trong body là **tham chiếu** đến phê duyệt; bản thân chuỗi ID không chứng minh phê duyệt đó hợp lệ.
+For example, an `X-Request-Id` header helps tracing; it **does not** prove a teacher may edit grades. An `approvalId` in a body is a **reference** to an approval; the ID string itself does not prove that approval is valid.
 
-## 3. Thành phần nào nên thuộc transaction context?
+## 3. What Belongs in Transaction Context?
 
-Mọi thuộc tính đều phải có **ý nghĩa và nguồn tin cậy**. Không cần nhồi mọi dữ kiện vào mọi quyết định.
+Every attribute must have **clear meaning and trusted provenance**. There is no need to cram every fact into every decision.
 
-| Nhóm thuộc tính | Ví dụ | Tại sao ảnh hưởng quyền? |
+| Attribute Group | Examples | Why Does It Affect Authorization? |
 | --- | --- | --- |
-| **Operation type** | `grade:correct_finalized`, `report:export`, `course:publish` | Các thao tác có độ nhạy và quy trình khác nhau |
-| **Target binding** | `enrollmentId`, `courseId`, `tenantId`, phiên bản | Tránh dùng approval hoặc quyền của đối tượng này cho đối tượng khác |
-| **Proposed change** | Điểm cũ/điểm mới, trường bị đổi, số hàng được xuất | Đánh giá mức độ tác động và bảo đảm khớp điều đã phê duyệt |
-| **Workflow state** | `draft`, `submitted`, `approved`, `executed`, `revoked` | Chỉ cho hành động ở giai đoạn hợp lệ |
-| **Approval evidence** | Phê duyệt độc lập, người duyệt, phạm vi, thời hạn | Không cho tự phê duyệt hoặc dùng lại sự chấp thuận sai mục đích |
-| **Time** | Thời gian server, hạn nộp, hạn sửa điểm, TTL phê duyệt | Quyền có thể chỉ hợp lệ trong một cửa sổ thời gian |
-| **Purpose/justification** | Lý do yêu cầu, mã ticket, mã case | Hỗ trợ quy trình kiểm soát và audit; cần kiểm chứng khi là điều kiện |
-| **Channel & assurance** | Session đã MFA gần đây, nguồn giao dịch, workload identity | Có thể tăng yêu cầu xác thực ở hành động nhạy cảm |
-| **Risk/impact** | Số đối tượng, dữ liệu nhạy cảm, mức thay đổi | Đưa ra điều kiện phê duyệt hoặc phạm vi hành động |
-| **Execution state** | Idempotency key, attempt, version, trạng thái đã commit | Ngăn lặp thao tác và dùng quyết định không còn phù hợp |
+| **Operation type** | `grade:correct_finalized`, `report:export`, `course:publish` | Operations differ in sensitivity and workflow |
+| **Target binding** | `enrollmentId`, `courseId`, `tenantId`, version | Prevent using one object's approval or permission for another |
+| **Proposed change** | Old/new grade, modified fields, exported row count | Assess impact and ensure match with what was approved |
+| **Workflow state** | `draft`, `submitted`, `approved`, `executed`, `revoked` | Permit actions only in valid stages |
+| **Approval evidence** | Independent approval, approver, scope, expiry | Prevent self-approval or repurposing approvals |
+| **Time** | Server time, submission deadline, edit cutoff, approval TTL | Permissions may be valid only within a time window |
+| **Purpose/justification** | Request reason, ticket ID, case ID | Supports controls and auditing; must be verified when required |
+| **Channel & assurance** | Session with recent MFA, transaction origin, workload identity | Can elevate auth requirements for sensitive actions |
+| **Risk/impact** | Object count, sensitive data, magnitude of change | Triggers approval conditions or operation limits |
+| **Execution state** | Idempotency key, attempt, version, committed status | Prevents duplicate execution and stale decisions |
 
-**Thuộc tính dùng để quyết định và metadata phục vụ vận hành có thể khác nhau.** Ví dụ trace ID thường dùng để liên kết log, không nên cho phép quyền dựa trên việc trace ID có tồn tại. Idempotency key giúp xử lý retry, nhưng **không phải bằng chứng cấp quyền**.
+**Decision-making attributes and operational metadata can differ.** For example, a trace ID links logs; never grant access based on a trace ID existing. An idempotency key handles retries, yet **is not authorization evidence**.
 
-## 4. Tại sao role và resource thôi chưa đủ?
+## 4. Why Role and Resource Alone Are Insufficient
 
-Giả sử một giảng viên có action `grade:correct_finalized` theo role trong tenant A. Quyền đó có thể cần điều kiện bổ sung:
+Suppose an instructor holds `grade:correct_finalized` by role in tenant A. That right may require extra conditions:
 
 ```text
-Permit nếu:
-  actor là teacher được phân công ở course
-  AND enrollment thuộc tenant của actor
-  AND điểm hiện ở trạng thái finalized
-  AND correction request hợp lệ, chưa bị thực thi
-  AND nội dung sửa đúng với đề xuất đã được phê duyệt
-  AND người duyệt có thẩm quyền, độc lập với người đề xuất
-  AND approval đang approved, chưa thu hồi, chưa hết hạn
-  AND resource version chưa thay đổi ngoài phạm vi cho phép
-Ngược lại: Deny hoặc lỗi an toàn
+Permit if:
+  actor is the teacher assigned to the course
+  AND enrollment belongs to actor's tenant
+  AND grade is currently finalized
+  AND correction request is valid and unexecuted
+  AND edit content matches the approved proposal
+  AND approver is authorized and independent from proposer
+  AND approval is approved, unrevoked, and unexpired
+  AND resource version has not changed beyond allowed bounds
+Otherwise: Deny or safe error
 ```
 
-Một role chỉ trả lời câu hỏi **ai có thể tham gia loại nghiệp vụ này**. Transaction context trả lời **lần thực hiện hiện tại đã đáp ứng điều kiện đặc biệt chưa**.
+A role only answers **who may participate in this category of operation**. Transaction context answers **whether the current execution satisfies the specific conditions**.
 
-### Ví dụ khác: hoàn tiền học phí
+### Another Example: Tuition Refunds
 
-Một nhân viên có thể có action `refund:request` nhưng giá trị hoàn tiền, tài khoản nhận, người phê duyệt và trạng thái khoản thanh toán thay đổi theo từng giao dịch. Một policy minh họa:
+A staff member may hold `refund:request`, yet refund amount, recipient account, approver, and payment state vary per transaction. An illustrative policy:
 
-| Giao dịch | Context | Yêu cầu có thể khác nhau |
+| Transaction | Context | Potentially Different Requirements |
 | --- | --- | --- |
-| Hoàn khoản nhỏ theo quy trình chuẩn | Khoản thanh toán thuộc tenant, không hoàn quá số tiền còn hợp lệ | Người phụ trách có quyền xử lý theo giới hạn |
-| Hoàn giá trị cao | `amountMinorUnits` lớn hơn ngưỡng nội bộ đã quy định | Cần phê duyệt hoặc MFA/role mạnh hơn |
-| Thay tài khoản nhận | Thay đối tượng thụ hưởng | Cần action riêng, không gộp vào “sửa ghi chú” |
-| Hoàn lần thứ hai | Giao dịch gốc đã được hoàn một phần/toàn bộ | Phải kiểm tra số dư và trạng thái trong transaction |
+| Small refund via standard workflow | Payment belongs to tenant, refund does not exceed remaining refundable amount | Assigned handler has permission within limits |
+| High-value refund | `amountMinorUnits` exceeds internal threshold | Requires approval or stronger MFA/role |
+| Changing payout account | Alters beneficiary object | Separate action; never fold into “edit note” |
+| Second refund | Original transaction already partially/fully refunded | Must check balance and state inside transaction |
 
-Ngưỡng nào được dùng phụ thuộc chính sách sản phẩm. Nếu lưu tiền, nên dùng **đơn vị nguyên nhỏ nhất hoặc decimal chính xác**, kiểm soát đơn vị tiền và tỷ giá từ nguồn tin cậy; không so sánh số thập phân client tự gửi mà không chuẩn hóa rồi dùng để cấp quyền.
+Exact thresholds depend on product policy. When storing money, use **smallest integer minor units or exact decimals**, verifying currency and exchange rates from trusted sources; never compare unnormalized client-sent floats to make access decisions.
 
-## 5. Quyết định dựa vào transaction context phải gắn đúng đối tượng
+## 5. Transaction-Context Decisions Must Bind to the Exact Target
 
-Một approval có thể hợp lệ về chữ ký nhưng vẫn **không có giá trị cho giao dịch đang xét**.
+An approval may carry a valid signature yet still be **invalid for the transaction under evaluation**.
 
-Ví dụ hệ thống có:
+Suppose the system holds:
 
 ```text
 Approval A-77:
@@ -136,88 +136,88 @@ Approval A-77:
   expiresAt: 2026-12-02T00:00:00Z
 ```
 
-Kẻ tấn công không được dùng `A-77` cho:
+An attacker must not use `A-77` for:
 
-- `enrollment-43` hoặc tài nguyên thuộc tenant B;
-- điểm mới `10` thay vì `8.5`;
-- một đề xuất khác có `proposalId` khác;
-- bản ghi `enrollment-42` đã đổi dữ liệu từ version 14 sang version 15 mà chính sách yêu cầu duyệt lại;
-- giao dịch đã thực hiện xong hoặc approval đã hết hạn/thu hồi.
+- `enrollment-43` or resources in tenant B;
+- new grade `10` instead of `8.5`;
+- a different proposal with another `proposalId`;
+- `enrollment-42` after its data moved from version 14 to version 15 when policy requires re-approval;
+- an already-executed transaction or an expired/revoked approval.
 
-**Binding là điều kiện cốt lõi.** Chỉ kiểm tra `approval.status == approved` mà không gắn approval với actor, action, đối tượng, nội dung thay đổi và phiên bản là lỗi phân quyền.
+**Binding is a core requirement.** Checking only `approval.status == approved` without binding the approval to actor, action, object, proposed change, and version is an authorization flaw.
 
-### “Có lý do” khác “lý do được xác minh”
+### “Has a Reason” Differs from “Verified Reason”
 
-Người đề xuất có thể nhập `reason="Phát hiện nhập nhầm điểm"`. Server có thể kiểm tra lý do đủ định dạng, không rỗng và ghi vào audit. Nhưng **một chuỗi lý do do client viết không chứng minh sự kiện đó thực sự xảy ra**.
+A proposer might enter `reason="Discovered grading typo"`. The server can validate format, non-emptiness, and log it in audits. However, **a client-written reason string does not prove the event actually occurred**.
 
-Nếu policy yêu cầu xác nhận lý do chính đáng, cần trạng thái review từ người có thẩm quyền, ticket/case đã xác minh hoặc một quy trình nghiệp vụ tin cậy. Không viết `if (req.body.reason) return Permit` cho action đặc quyền cao.
+If policy requires verifying a legitimate justification, rely on review status from an authorized party, a verified ticket/case, or a trusted workflow. Never write `if (req.body.reason) return Permit` for high-privilege actions.
 
-## 6. Transaction context khác nhau theo giai đoạn workflow
+## 6. Transaction Context Varies Across Workflow Stages
 
-Cùng một đề xuất có thể đi qua nhiều giai đoạn; mỗi bước cần action và điều kiện riêng.
+The same proposal can pass through multiple stages; each step requires its own action and conditions.
 
 ```mermaid
 flowchart TD
-    A[Người đề xuất tạo correction] --> B[Submitted]
-    B --> C{Người duyệt độc lập có quyền?}
-    C -->|Không| R[Rejected / Denied]
-    C -->|Có| D[Approved với scope, version, expiry]
-    D --> E{Người thực hiện còn quyền và context hợp lệ?}
-    E -->|Không| F[Expired / Revoked / Conflict]
-    E -->|Có| G[Thực thi với transaction guard]
-    G --> H[Applied + ghi audit và outbox]
-    H --> I[Không chạy lại thao tác]
+    A[Proposer creates correction] --> B[Submitted]
+    B --> C{Authorized independent reviewer?}
+    C -->|No| R[Rejected / Denied]
+    C -->|Yes| D[Approved with scope, version, expiry]
+    D --> E{Executor still authorized and context valid?}
+    E -->|No| F[Expired / Revoked / Conflict]
+    E -->|Yes| G[Execute with transaction guard]
+    G --> H[Applied + write audit and outbox]
+    H --> I[Prevent re-execution]
 ```
 
-Các action có thể bao gồm:
+Actions may include:
 
-| Bước nghiệp vụ | Canonical action | Ngữ cảnh phải kiểm tra |
+| Business Step | Canonical Action | Context to Check |
 | --- | --- | --- |
-| Tạo đề xuất | `grade:propose_correction` | Actor được phụ trách course, bản ghi đã finalized, lý do hợp lệ |
-| Phê duyệt | `grade:approve_correction` | Reviewer có thẩm quyền, **khác người đề xuất**, đề xuất còn submitted |
-| Thực thi | `grade:correct_finalized` | Actor được ủy quyền, approval còn hiệu lực, nội dung và version khớp |
-| Hủy đề xuất | `grade:cancel_correction` | Người yêu cầu/role được phép, trạng thái cho phép hủy |
-| Thu hồi phê duyệt | `grade:revoke_approval` | Reviewer/admin đủ quyền, chưa thực thi theo quy tắc |
-| Đọc lịch sử | `grade:read_correction_history` | Quyền đọc dữ liệu nhạy cảm và phạm vi tenant/course |
+| Create proposal | `grade:propose_correction` | Actor assigned to course, record finalized, valid reason |
+| Approve | `grade:approve_correction` | Authorized reviewer, **distinct from proposer**, proposal still submitted |
+| Execute | `grade:correct_finalized` | Authorized actor, valid approval, matching content and version |
+| Cancel proposal | `grade:cancel_correction` | Allowed requester/role, cancellable state |
+| Revoke approval | `grade:revoke_approval` | Sufficiently privileged reviewer/admin, unexecuted per rules |
+| Read history | `grade:read_correction_history` | Sensitive-data read permission and tenant/course scope |
 
-Không nên chỉ dùng action `grade:update` cho tất cả bước. **Được đề xuất không đồng nghĩa được duyệt; được duyệt không đồng nghĩa được thực thi mọi nội dung.**
+Never lump all steps into a single `grade:update` action. **Being proposed does not mean approved; being approved does not mean arbitrary content may execute.**
 
-### Phân tách nhiệm vụ — Separation of Duties (SoD)
+### Separation of Duties (SoD)
 
-Giả sử policy yêu cầu người duyệt độc lập:
+Suppose policy mandates an independent reviewer:
 
 ```text
 approverId != requesterId
-AND approver đã được cấp grade:approve_correction
-AND approval gắn với proposal/resource/tenant/value/version
+AND approver was granted grade:approve_correction
+AND approval binds to proposal/resource/tenant/value/version
 ```
 
-Kiểm tra `approverId != requesterId` chỉ có ý nghĩa nếu **ID của hai người đã được xác thực**; không tin `approverId` do người đề xuất tự gửi. Người duyệt phải được xác minh role/thẩm quyền **lúc thực hiện hành động phê duyệt**. Tùy mức rủi ro, chính sách có thể yêu cầu quyền của reviewer vẫn có hiệu lực ở lúc sử dụng approval.
+Checking `approverId != requesterId` is meaningful only when **both people's IDs are authenticated**; never trust an `approverId` supplied by the proposer. The reviewer's role/authority must be verified **at the moment of performing the approval action**. Depending on risk, policy may require the reviewer's authority to still hold when the approval is consumed.
 
-Role senior trong RBAC hierarchy cũng không được tự động bỏ qua quy tắc SoD. Một người có cả hai role vẫn không được tự phê duyệt đề xuất của mình khi policy cấm.
+Senior roles in an RBAC hierarchy must not automatically bypass SoD rules. One person holding both roles is still forbidden from self-approving their own proposal when policy prohibits it.
 
-## 7. Transaction context được thu thập từ đâu?
+## 7. Where Is Transaction Context Collected From?
 
-Một transaction context hữu ích cần tách **dữ liệu đề nghị** khỏi **sự thật được xác minh**.
+A useful transaction context separates **proposed inputs** from **verified facts**.
 
-| Thuộc tính | Client có thể cung cấp? | Nguồn đáng tin để quyết định |
+| Attribute | Can Client Provide It? | Trusted Source for Decisions |
 | --- | --- | --- |
-| `enrollmentId`, `proposalId` | Có, như định danh tham chiếu | Backend xác minh đối tượng và quan hệ |
-| Điểm mới `proposedGrade` | Có, như giá trị **đề xuất** | Validation runtime và đối chiếu approval có thẩm quyền |
-| Lý do sửa `reason` | Có, như tuyên bố của người yêu cầu | Review/ticket nếu policy yêu cầu xác minh |
-| `actorId`, role, membership | Không được tự chứng nhận | Session đã xác thực và IAM/membership |
-| Tenant của enrollment | Không được tự chứng nhận | Resource repository/source-of-truth |
-| Điểm cũ, trạng thái, version | Không được tự chứng nhận | Bản ghi hiện hành ở backend |
-| `approval.status`, người duyệt | Client chỉ nêu approval ID | Approval service/workflow có thẩm quyền |
-| Thời điểm và hạn hiệu lực | Client có thể gửi để hiển thị | Đồng hồ server, expiry được lưu tin cậy |
-| Trạng thái MFA | Không được tự chứng nhận | Authentication/session service đã kiểm tra |
-| Mức rủi ro | Client không quyết định | Risk engine hoặc quy tắc backend được quản trị |
-| Policy version | Không do client tùy chọn | PAP/PDP đang có hiệu lực |
-| Trace/correlation ID | Có thể từ client nhưng cần chuẩn hóa | Chỉ phục vụ truy vết, không chứng minh quyền |
+| `enrollmentId`, `proposalId` | Yes, as reference identifiers | Backend verifies target object and relationships |
+| New grade `proposedGrade` | Yes, as **proposed** value | Runtime validation and matching against authoritative approval |
+| Edit reason `reason` | Yes, as requester's claim | Review/ticket if policy requires verification |
+| `actorId`, role, membership | Must not self-attest | Authenticated session and IAM/membership |
+| Enrollment's tenant | Must not self-attest | Resource repository/source of truth |
+| Prior grade, status, version | Must not self-attest | Current backend record |
+| `approval.status`, approver | Client specifies approval ID only | Authoritative approval service/workflow |
+| Timestamps and lifetimes | Client may display only | Server clock, reliably stored expiry |
+| MFA status | Must not self-attest | Verified authentication/session service |
+| Risk level | Client never decides | Risk engine or governed backend rules |
+| Policy version | Client cannot choose | Active PAP/PDP |
+| Trace/correlation ID | May come from client, needs sanitization | Tracing only; never proves permission |
 
-### Trust boundary: đừng để payload “đầu độc” ngữ cảnh
+### Trust Boundary: Do Not Let Payloads “Poison” Context
 
-Request nguy hiểm:
+Dangerous request:
 
 ```http
 POST /api/grade-corrections/correction-77/apply
@@ -233,62 +233,62 @@ Content-Type: application/json
 }
 ```
 
-Các trường `approved`, `approverId`, `tenantId` và `mfaVerified` trong body **không phải bằng chứng**. Backend chỉ nên lấy input thực sự được phép, chẳng hạn `proposalId` và giá trị dự kiến đã được kiểm tra; sau đó tải approval và enrollment từ nguồn tin cậy.
+Fields `approved`, `approverId`, `tenantId`, and `mfaVerified` in the body **are not evidence**. The backend should accept only legitimately permitted inputs, such as `proposalId` and the intended value after validation; then load the approval and enrollment from trusted sources.
 
-**Attribute trust** đòi xác định nguồn gốc, thẩm quyền, toàn vẹn, thời điểm hiệu lực, scope và binding. Dữ liệu đã ký hoặc được gửi qua mạng nội bộ vẫn phải có ngữ nghĩa và thẩm quyền phù hợp.
+**Attribute trust** demands verifying provenance, authority, integrity, validity period, scope, and binding. Signed data or data arriving over an internal network still needs appropriate semantics and authority.
 
-## 8. PEP, PDP, PIP và PAP trong giao dịch nhạy cảm
+## 8. PEP, PDP, PIP, and PAP in Sensitive Transactions
 
-| Thành phần | Trách nhiệm với transaction context |
+| Component | Responsibility for Transaction Context |
 | --- | --- |
-| **PEP — Policy Enforcement Point** | Xác định canonical action, buộc đi qua quyết định, bảo vệ điểm ghi/tải và áp nghĩa vụ |
-| **PDP — Policy Decision Point** | Đánh giá rule trên subject–action–resource–transaction context |
-| **PIP — Policy Information Point** | Cung cấp membership, resource state, approval, thời hạn và thuộc tính tin cậy |
-| **PAP — Policy Administration Point** | Quản lý rule, ngưỡng, SoD, version và quy trình duyệt policy |
+| **PEP — Policy Enforcement Point** | Fixes canonical action, routes through decision, guards write/download points, applies obligations |
+| **PDP — Policy Decision Point** | Evaluates rules over subject–action–resource–transaction context |
+| **PIP — Policy Information Point** | Supplies membership, resource state, approval, deadlines, and trusted attributes |
+| **PAP — Policy Administration Point** | Manages rules, thresholds, SoD, versions, and policy approval workflows |
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Giảng viên
+    participant U as Instructor
     participant P as API / PEP
     participant I as PIP: membership + approval + DB
     participant D as PDP
     participant S as Domain service / DB
-    U->>P: Yêu cầu thực thi correction-77
-    P->>P: Xác thực và cố định action
-    P->>I: Tải enrollment, proposal, approval, role
-    I-->>P: Dữ liệu tin cậy có version
+    U->>P: Request executing correction-77
+    P->>P: Authenticate and fix action
+    P->>I: Load enrollment, proposal, approval, role
+    I-->>P: Versioned trusted data
     P->>D: subject, action, resource, transaction context
-    alt Permit hợp lệ
+    alt Valid Permit
         D-->>P: Permit + constraints
-        P->>S: Commit với guard và idempotency
-        S-->>P: Applied hoặc Conflict/Denied
-        P-->>U: Kết quả thực thi
-    else Deny hoặc thiếu dữ liệu tin cậy
+        P->>S: Commit with guard and idempotency
+        S-->>P: Applied or Conflict/Denied
+        P-->>U: Execution outcome
+    else Deny or missing trusted data
         D-->>P: Deny / Indeterminate
-        P-->>U: Từ chối hoặc lỗi an toàn
+        P-->>U: Denial or safe error
     end
 ```
 
-PDP có thể cùng tiến trình với API hoặc là dịch vụ riêng. Điều quan trọng không nằm ở số lượng microservice mà là **các thuộc tính đúng và hiện hành được dùng đúng chỗ**, và **không có đường thực thi bỏ qua PEP**.
+The PDP can run in-process with the API or as a separate service. What matters is not microservice count, but that **accurate, current attributes are used in the right places** and **no execution path bypasses the PEP**.
 
-## 9. Ví dụ TypeScript: mô hình dữ liệu đã xác minh
+## 9. TypeScript Example: Verified Data Model
 
-Ta dùng một quy tắc minh họa:
+We use an illustrative rule set:
 
-- Người thực hiện là `teacher` đang phụ trách course trong đúng tenant.
-- Enrollment đã có điểm finalized và vẫn trong cửa sổ điều chỉnh theo policy ví dụ (48 giờ).
-- Có đề xuất/phê duyệt được gắn chặt với **người yêu cầu, đúng enrollment, tenant, điểm mới và version gốc**.
-- Người duyệt độc lập, approval còn hiệu lực, chưa thu hồi.
-- Không cho ghi nếu trạng thái thay đổi trước commit.
+- Executor is a `teacher` assigned to the course in the matching tenant.
+- Enrollment has a finalized grade and remains within the illustrative adjustment window (48 hours).
+- Proposal/approval is tightly bound to **requester, exact enrollment, tenant, new grade, and original version**.
+- Independent reviewer, approval currently valid and unrevoked.
+- Disallow writing if state changes prior to commit.
 
-### 9.1. Các kiểu
+### 9.1. Types
 
 ```ts
 type VerifiedActor = {
-  userId: string;                 // Từ session đã xác thực.
-  tenantId: string;               // Membership của tenant này đã xác minh.
+  userId: string;                 // From authenticated session.
+  tenantId: string;               // Verified membership in this tenant.
   roles: ReadonlySet<"teacher" | "viewer" | "academic_manager">;
   assignedCourseIds: ReadonlySet<string>;
 };
@@ -325,7 +325,7 @@ type VerifiedCorrectionContext = {
   proposedGrade: number;
   validatedReasonPresent: boolean;
   evaluatedAtMs: number;         // Server clock.
-  approval: CorrectionApproval;   // Backend đã xác minh source và binding.
+  approval: CorrectionApproval;   // Backend verified source and binding.
 };
 
 type Decision =
@@ -333,13 +333,13 @@ type Decision =
   | { effect: "Deny"; reason: string };
 ```
 
-Ở đây `VerifiedCorrectionContext` là **type/hợp đồng**. Tên kiểu không bảo đảm trust; chỉ tầng xác thực, các repository và resolver có kiểm chứng mới được phép tạo dữ liệu có ý nghĩa này.
+Here `VerifiedCorrectionContext` is a **type/contract**. A type name does not guarantee trust; only authenticated layers, repositories, and verified resolvers may construct data with this meaning.
 
-### 9.2. Resolver dựng context tin cậy
+### 9.2. Resolver Building Trusted Context
 
 ```ts
-// Các repository, context và hàm parse là interface minh họa.
-// Input từ client chỉ được xem là đề nghị, không phải bằng chứng.
+// Repositories, context, and parse helpers are illustrative interfaces.
+// Client input is treated strictly as a proposal, not evidence.
 async function resolveCorrection(
   actor: VerifiedActor,
   proposalId: string,
@@ -356,7 +356,7 @@ async function resolveCorrection(
   );
   if (!enrollment) return null;
 
-  // Binding chống dùng proposal ở tenant hoặc resource khác.
+  // Binding prevents reusing proposal in another tenant or resource.
   if (
     proposal.tenantId !== enrollment.tenantId ||
     enrollment.tenantId !== actor.tenantId ||
@@ -365,8 +365,8 @@ async function resolveCorrection(
     return null;
   }
 
-  // Đề xuất phải bất biến sau khi gửi duyệt; không áp approval
-  // cho điểm khác hoặc version tài nguyên đã thay đổi.
+  // Proposal must be immutable once submitted for review; never apply approval
+  // to a different grade or changed resource version.
   if (
     proposal.proposedGrade !== proposedGrade ||
     proposal.baseEnrollmentVersion !== enrollment.version
@@ -377,7 +377,7 @@ async function resolveCorrection(
   const approval = await approvalRepository.findByProposalId(proposalId);
   if (!approval) return null;
 
-  // Không chấp nhận approval không thuộc đề xuất/tài nguyên/tenant.
+  // Reject approvals not belonging to this proposal/resource/tenant.
   if (
     approval.proposalId !== proposalId ||
     approval.enrollmentId !== enrollment.id ||
@@ -395,7 +395,7 @@ async function resolveCorrection(
       kind: "grade:correct_finalized",
       tenantId: enrollment.tenantId,
       proposalId,
-      proposedGrade,              // Đã được runtime validation kiểm tra.
+      proposedGrade,              // Already checked by runtime validation.
       validatedReasonPresent: proposal.reason.trim().length > 0,
       evaluatedAtMs: Date.now(),
       approval,
@@ -404,13 +404,13 @@ async function resolveCorrection(
 }
 ```
 
-Resolver giả định các nguồn backend có **thẩm quyền và bảo vệ dữ liệu ghi**, và `approvalRepository` không trả giá trị do client tự sửa. Nếu có lỗi kết nối, code gọi resolver phải phân biệt lỗi kỹ thuật với “không tìm thấy” để trả lỗi và audit đúng. Đừng bắt exception từ PIP rồi tự tạo approval `approved`.
+The resolver assumes backend sources are **authoritative and write-protected**, and `approvalRepository` never returns client-modifiable values. On connection errors, callers of the resolver must distinguish technical faults from “not found” to return errors and audit properly. Never catch a PIP exception and synthesize an `approved` approval.
 
-**Thiết kế an toàn bổ sung:** resolver so khớp điểm/version của proposal với request, enrollment và approval. Hệ thống thực tế phải bảo vệ bản đề xuất khỏi sửa đổi sau khi đã duyệt (immutable proposal hoặc hash nội dung được phê duyệt) và kiểm tra trạng thái vòng đời của proposal. Không nên cho sửa đề xuất sau khi đã approve mà không hủy/duyệt lại.
+**Additional security design:** the resolver matches the proposal's grade/version against the request, enrollment, and approval. Real systems must protect proposals from edits after approval (immutable proposals or a hash of approved content) and check the proposal's lifecycle state. Never allow editing an approved proposal without cancelling/re-approving.
 
-## 10. PDP: đánh giá role, resource và transaction context
+## 10. PDP: Evaluating Role, Resource, and Transaction Context
 
-### 10.1. Quy tắc ở mức code
+### 10.1. Code-Level Rules
 
 ```ts
 const CORRECTION_WINDOW_MS = 48 * 60 * 60 * 1000;
@@ -462,22 +462,22 @@ function decideCorrection(
 }
 ```
 
-Hàm `decideCorrection` là **PDP minh họa**, không tự tải dữ liệu và không ghi điểm. Các kiểm tra nguồn dữ liệu tin cậy nằm ở resolver và luồng tạo approval. `a.approverId !== actor.userId` chỉ phòng *self-approval* theo ID; hệ thống phải bảo đảm **người phê duyệt được xác thực và có quyền `grade:approve_correction`** khi phát hành approval, không chỉ lưu một chuỗi `approverId` tùy ý.
+`decideCorrection` is an **illustrative PDP**, performing no data loading or grade writes. Trusted-source checks reside in the resolver and approval-creation flow. `a.approverId !== actor.userId` only blocks ID-based *self-approval*; the system must ensure **the approver was authenticated and held `grade:approve_correction`** when issuing the approval, not merely storing an arbitrary `approverId` string.
 
-Giới hạn 48 giờ và thang điểm 0–10 là **quy tắc mẫu** của bài tập, không phải quy định mặc định của ngành giáo dục. Giá trị thời gian, loại dữ liệu điểm và ngoại lệ nghiệp vụ cần lấy từ policy đã được phê duyệt.
+The 48-hour limit and 0–10 grading scale are **exercise sample rules**, not universal education-sector standards. Time bounds, grade data types, and business exceptions must come from approved policies.
 
-### 10.2. Vì sao cần cả approval và version?
+### 10.2. Why Are Both Approval and Version Needed?
 
-Giả sử có approval sửa `enrollment-42` từ 7,5 thành 8,5 khi version đang là 14. Nếu một giáo viên khác đã sửa thành 9 ở version 15, việc áp approval cũ mà không kiểm tra lại có thể **ghi đè quyết định mới**.
+Suppose an approval exists to change `enrollment-42` from 7.5 to 8.5 at version 14. If another teacher already updated it to 9 at version 15, applying the old approval without re-checking could **overwrite the newer decision**.
 
-Ràng buộc `baseEnrollmentVersion` với version hiện hành giúp yêu cầu phải **được xét lại** khi dữ liệu gốc thay đổi. Tương tự, approval phải gắn với **đúng giá trị điểm mới** để không bị dùng như permission chung “sửa bất cứ điểm nào”.
+Binding `baseEnrollmentVersion` to the current version ensures the request must **be reconsidered** when underlying data changes. Likewise, the approval must bind to the **exact new grade value** so it cannot act as a blanket permission to “set any grade.”
 
-## 11. PEP: thực thi tại server và guard tại điểm ghi
+## 11. PEP: Server-Side Enforcement and Write-Time Guards
 
-Handler không được tin cờ `approved` từ request. Nó cố định action `grade:correct_finalized`, lấy actor có membership đúng tenant, dựng context từ backend, gọi PDP và chặn trước khi ghi.
+The handler must never trust an `approved` flag from the request. It fixes action `grade:correct_finalized`, loads the actor with right-tenant membership, builds context from the backend, calls the PDP, and gates before writing.
 
 ```ts
-// Interface req/res, repo, parse và audit là ví dụ.
+// req/res, repo, parse, and audit interfaces are illustrative.
 async function applyGradeCorrection(
   req: RequestContext,
   res: ResponseContext,
@@ -489,8 +489,8 @@ async function applyGradeCorrection(
   if (!actor) return res.sendStatus(401);
 
   const command = parseGradeCorrectionCommand(req.body);
-  // Chỉ nhận proposalId và proposedGrade theo schema.
-  // Không nhận approved, approverId, tenantId, role từ body.
+  // Accept only proposalId and proposedGrade per schema.
+  // Reject approved, approverId, tenantId, role from body.
   if (!command.ok) return res.sendStatus(400);
 
   let resolved;
@@ -514,12 +514,12 @@ async function applyGradeCorrection(
     return res.sendStatus(403);
   }
 
-  // Hợp đồng bắt buộc: transaction/guard phải tái xác minh:
-  // - actor vẫn có membership, role và course assignment;
-  // - proposal + approval vẫn đúng tenant, resource, giá trị,
-  //   người duyệt độc lập, expiry và chưa bị revoke/consume;
-  // - enrollment chưa đổi version, state, thời hạn sửa;
-  // - idempotency và các trạng thái không bị thực thi hai lần.
+  // Mandatory contract: transaction/guard must re-verify:
+  // - actor still has membership, role, and course assignment;
+  // - proposal + approval still match tenant, resource, value,
+  //   independent approver, expiry, and not revoked/consumed;
+  // - enrollment has not changed version, state, or edit deadline;
+  // - idempotency and states prevent double execution.
   const outcome = await gradeRepository.applyCorrectionWithGuards({
     actorId: actor.userId,
     tenantId: actor.tenantId,
@@ -541,29 +541,29 @@ async function applyGradeCorrection(
 }
 ```
 
-**Giới hạn của ví dụ:** các hàm repository, parser, audit và service là interface minh họa. Tên `applyCorrectionWithGuards` và tham số `approvalRevision` **không tự tạo an toàn**. Repository phải hiện thực các kiểm tra này trong transaction hoặc cơ chế tương đương với quy tắc nhất quán đã xác định. Nếu approval được lưu ở một service khác DB, cần thiết kế sự nhất quán xuyên hệ thống (revision/lease/đặt trạng thái “consumed”, hoặc quy trình commit có kiểm soát), không chỉ hi vọng một lần đọc từ xa luôn còn đúng.
+**Limitations of the example:** repository, parser, audit, and service functions are illustrative interfaces. Naming something `applyCorrectionWithGuards` and passing `approvalRevision` **does not magically make it safe**. The repository must implement these checks inside a transaction or equivalent consistency mechanism with well-defined guarantees. If approvals live in a separate database/service, design cross-system consistency (revisions/leases/atomic “consumed” states, or controlled commit workflows), rather than hoping a remote read stays true.
 
-Một luồng khác có thể tách hẳn `propose`, `approve` và `apply`; nguyên tắc không đổi: **mọi action nhạy cảm phải được kiểm tra tại đường thực thi của chính nó**.
+Another design can cleanly separate `propose`, `approve`, and `apply`; the principle remains constant: **every sensitive action must be checked along its own execution path**.
 
-### Không tin trạng thái từ frontend
+### Do Not Trust Frontend State
 
-Một giao diện có thể hiện “Đã duyệt” và bật nút “Áp dụng”. Điều đó hỗ trợ UX, **không thay thế kiểm tra phía server**. User có thể gửi trực tiếp HTTP request từ script với proposal/approval ID khác hoặc thay `proposedGrade`.
+A UI may display “Approved” and enable an “Apply” button. That aids UX, **not server-side security**. A user can issue HTTP requests directly from a script with a different proposal/approval ID or altered `proposedGrade`.
 
-## 12. TOCTOU: transaction context thay đổi giữa check và commit
+## 12. TOCTOU: Transaction Context Changing Between Check and Commit
 
-Ví dụ điều kiện cạnh tranh:
+Example race condition:
 
 ```text
-t0: Enrollment version 14, correction approved, teacher còn quyền.
-t1: PDP trả Permit cho grade:correct_finalized.
-t2: Admin thu hồi teacher hoặc reviewer thu hồi approval.
-t3: Một request khác cập nhật enrollment lên version 15.
-t4: Request ban đầu cố ghi grade và phát GradeCorrected.
+t0: Enrollment version 14, correction approved, teacher still authorized.
+t1: PDP returns Permit for grade:correct_finalized.
+t2: Admin revokes teacher or reviewer revokes approval.
+t3: Another request updates enrollment to version 15.
+t4: Original request attempts to write grade and emit GradeCorrected.
 ```
 
-Nếu PEP chỉ kiểm tra ở `t1`, quyết định có thể đã lỗi thời ở `t4`. Đây là **time-of-check/time-of-use (TOCTOU)**.
+If the PEP only checks at `t1`, the decision may already be stale by `t4`. This is **time-of-check/time-of-use (TOCTOU)**.
 
-Một phần SQL guard trên resource:
+Partial SQL guard on the resource:
 
 ```sql
 UPDATE enrollments
@@ -575,23 +575,23 @@ WHERE id = :enrollment_id
   AND version = :approved_base_version;
 ```
 
-Câu lệnh trên **chưa kiểm tra** approval, role, assignment hoặc thời hạn. Phải bảo đảm những điều kiện này trong cùng cơ chế nhất quán khi ghi. Ví dụ với nguồn dữ liệu cùng database có thể sử dụng transaction có khóa/kiểm soát phiên bản phù hợp và ràng buộc record approval; với nhiều nguồn khác nhau cần hợp đồng hiệu lực rõ ràng.
+This statement **does not check** approval, role, assignment, or deadlines. Those conditions must be enforced within the same consistency boundary at write time. For example, when sources share a database, use a transaction with appropriate locking/versioning and bind the approval record; across separate sources, establish explicit validity contracts.
 
-### Ba điều kiện quan trọng ở lúc commit
+### Three Essential Conditions at Commit Time
 
-1. **Authorization vẫn hợp lệ:** actor, role, tenant, approval và dữ liệu điều kiện chưa bị thu hồi/đổi theo quy tắc hiệu lực.
-2. **Business invariant vẫn hợp lệ:** tài nguyên đúng trạng thái, số tiền/điểm đúng phạm vi, không dùng approval hai lần.
-3. **Operation atomic/observable:** điểm và trạng thái proposal/approval được ghi nhất quán; event và audit về thành công không được phát nếu transaction không commit.
+1. **Authorization remains valid:** actor, role, tenant, approval, and conditional facts have not been revoked/changed per validity rules.
+2. **Business invariants remain valid:** resource in right state, amounts/grades within bounds, approval not used twice.
+3. **Atomic/observable operation:** grade and proposal/approval state persist consistently; success events and audits are never emitted if the transaction fails to commit.
 
-Một `Permit` không phải cam kết rằng request chắc chắn thành công. Giao dịch có thể thất bại vì optimistic locking, approval bị thu hồi hoặc điều kiện business đổi; audit cần ghi **Permit + Conflict/Denied**, không ghi nhầm thành Applied.
+A `Permit` is not a guarantee the request will succeed. The transaction may fail due to optimistic locking, approval revocation, or changed business state; audits must record **Permit + Conflict/Denied**, never falsely recording Applied.
 
-## 13. Idempotency, retry và chống thực thi trùng
+## 13. Idempotency, Retries, and Preventing Duplicate Execution
 
-Một giao dịch nghiệp vụ nhạy cảm dễ bị lặp do timeout, client retry, queue redelivery hoặc mạng không trả kịp response. **Idempotency** giúp một lần thao tác nghiệp vụ không bị thực thi hai lần ngoài ý muốn.
+Sensitive business transactions are prone to duplication from timeouts, client retries, queue redeliveries, or lost responses. **Idempotency** ensures a single business operation does not execute twice unintentionally.
 
-### Dùng idempotency key đúng cách
+### Using Idempotency Keys Properly
 
-Ví dụ:
+Example:
 
 ```text
 idempotencyKey = "correction-77:apply"
@@ -603,35 +603,35 @@ binding:
   approvedInputDigest = hash(grade + resource + proposal version)
 ```
 
-Backend lưu kết quả/transaction ID theo khóa và binding tương ứng. Nếu cùng khóa được gửi lại với **payload khác**, phải từ chối như xung đột hoặc theo hợp đồng, không coi đó là một lần áp dụng mới được phép.
+The backend records the outcome/transaction ID keyed by the key and its binding. If the same key arrives again with a **different payload**, reject it as a conflict or per contract—never treat it as a newly permitted application.
 
-Lưu ý:
+Notes:
 
-- **Idempotency không chứng minh authorization.** Người không được phép không thể dùng idempotency key của người khác để hưởng quyền.
-- Với retry sau khi quyền đã thu hồi, không chạy lại thao tác; nếu chỉ đọc trạng thái trước đó, phản hồi cũng phải tuân theo quyền xem thông tin giao dịch.
-- Với worker, redelivery sau khi commit không được phát thêm event/điều chỉnh điểm lần hai.
-- Nếu policy yêu cầu approval chỉ sử dụng một lần, trạng thái `applied/consumed` phải được cập nhật một cách nguyên tử với kết quả phù hợp.
+- **Idempotency does not prove authorization.** An unauthorized caller cannot supply someone else's idempotency key to borrow permissions.
+- On retry after permissions are revoked, do not re-run the operation; if returning prior status, that response must also obey transaction-viewing permissions.
+- For workers, redelivery after commit must not emit duplicate events or apply the grade change twice.
+- If policy requires single-use approvals, the `applied/consumed` state must transition atomically with the outcome.
 
-Một hệ thống có thể chọn “trả lại kết quả đã commit” cho retry hợp lệ, nhưng **không được coi retry là một lần thực thi mới bỏ qua PEP**.
+A system may choose to “return the already-committed outcome” for valid retries, yet **never treat a retry as a fresh execution bypassing the PEP**.
 
-## 14. Multi-tenant, nhiều đối tượng và bulk transaction
+## 14. Multi-Tenant, Multi-Object, and Bulk Transactions
 
-Một transaction context có thể chứa **nhiều tài nguyên**. Ví dụ giảng viên thực hiện `grade:bulk_finalize` trên 30 enrollment thuộc khóa học. Không thể chỉ kiểm tra role với khóa học đầu tiên và giả định tất cả hàng đều hợp lệ.
+A transaction context can span **multiple resources**. For instance, an instructor executes `grade:bulk_finalize` across 30 enrollments in a course. You cannot check role on only the first row and assume all rows qualify.
 
-### Với batch/bulk
+### Handling Batch/Bulk Operations
 
-| Vấn đề | Điều kiện cần |
+| Issue | Required Condition |
 | --- | --- |
-| Một enrollment thuộc tenant B | Không được ghi dưới quyền của tenant A |
-| Một enrollment đã khóa, một enrollment còn draft | Chính sách áp từng đối tượng, trừ khi có quyền bulk đặc biệt rõ ràng |
-| Người dùng không phụ trách một course trong batch | Không được chuyển quyền từ course khác sang |
-| Dữ liệu trường `gradePublished` có thể thay đổi | Phải xét action riêng hoặc điều kiện của batch được cấp |
-| Một phần batch thất bại | Hợp đồng all-or-nothing hoặc per-item outcomes phải được định nghĩa |
-| Bulk cập nhật có thể phát nhiều event | Audit/event theo từng đối tượng hoặc transaction tổng với scope rõ |
+| One enrollment belongs to tenant B | Must not be modified under tenant A's rights |
+| One enrollment locked, another still draft | Policy applies per object unless explicit bulk rules dictate otherwise |
+| User not assigned to one course in the batch | Permissions from another course must not carry over |
+| `gradePublished` field could change | Must evaluate the distinct action or granted bulk constraints |
+| Partial batch failure | All-or-nothing vs per-item outcomes contract must be defined |
+| Bulk updates may emit many events | Per-object audits/events or aggregate transaction with clear scope |
 
-Đối với thao tác all-or-nothing, chỉ commit khi **mọi điều kiện** cần thiết đều hợp lệ. Với per-item outcomes, mỗi mục phải được kiểm tra độc lập và tránh tiết lộ sự tồn tại tài nguyên ngoài quyền trong phản hồi.
+For all-or-nothing operations, commit only when **all** required conditions succeed. For per-item outcomes, evaluate each item independently and avoid leaking out-of-scope resource existence in responses.
 
-### Tenant context phải nhất quán xuyên suốt
+### Tenant Context Must Stay Consistent End-to-End
 
 ```text
 subject tenant: A
@@ -640,95 +640,95 @@ approval tenant: A
 job payload tenant: A
 ```
 
-Dù approval và job đều ghi tenant A, resource thực tế thuộc B. **Không được chọn A vì có nhiều nguồn cùng nói A**. Resource tenant authoritative và membership/approval scope phải khớp, nếu không thao tác bị từ chối.
+Even though approval and job both state tenant A, the real resource belongs to B. **Never pick A by majority vote.** Authoritative resource tenant and membership/approval scope must agree, or the operation is denied.
 
-Khi tạo tài nguyên mới, target có thể là **virtual resource/collection** thay vì bản ghi đã tồn tại; quyền tạo phải được xác định trên parent/tenant đáng tin và các giá trị owner/tenant mới phải được server gán hoặc xác minh.
+When creating new resources, the target may be a **virtual resource/collection** rather than an existing record; creation rights must be determined on a trusted parent/tenant, and new owner/tenant fields must be server-assigned or verified.
 
-## 15. Transaction context trong worker và service nội bộ
+## 15. Transaction Context in Workers and Internal Services
 
-Tác vụ nền có thể thực thi **lâu sau khi request ban đầu được cho phép**:
+Background tasks can execute **long after the initial request was permitted**:
 
 ```text
-09:00: An yêu cầu xuất báo cáo tenant A, policy Permit.
-09:05: Role của An bị thu hồi.
-09:10: Worker bắt đầu truy vấn bằng service account.
+09:00: An requests tenant A report export; policy Permits.
+09:05: An's role is revoked.
+09:10: Worker begins querying using a service account.
 ```
 
-Nếu worker chỉ đọc `isAuthorized=true` từ queue rồi xuất toàn bộ dữ liệu, service có quyền mạnh trở thành **confused deputy**.
+If the worker merely reads `isAuthorized=true` from a queue and exports all data, a highly privileged service becomes a **confused deputy**.
 
-Cần quy định một trong các mô hình:
+Choose and enforce one of these models:
 
-1. **Đánh giá lại khi worker chạy:** xác minh actor, action, dataset, tenant, field list và trạng thái quyền hiện hành.
-2. **Ủy nhiệm/capability giới hạn:** có nguồn phát hành hợp lệ, ràng buộc actor/action/resource/tenant/payload, TTL và quy tắc thu hồi rõ ràng.
-3. **Hủy task khi quyền thay đổi:** nếu tác vụ nhạy cảm không được chạy sau thời điểm thu hồi, worker phải dừng hoặc chuyển vào luồng điều tra.
-4. **Đánh giá lại tại bước download:** file tạo ra là resource riêng; quyền `report:download` không tự phát sinh từ `report:export`.
+1. **Re-evaluate when the worker runs:** verify actor, action, dataset, tenant, field list, and current permission status.
+2. **Bounded delegation/capability:** valid issuer, bound to actor/action/resource/tenant/payload, clear TTL and revocation rules.
+3. **Cancel tasks on permission changes:** if sensitive tasks must not run after revocation, the worker must halt or divert to investigation.
+4. **Re-evaluate at download time:** generated files are separate resources; `report:download` does not automatically derive from `report:export`.
 
-Transaction context của worker cần liên kết đến **proposal/transaction ID, actor đã ủy nhiệm, tenant, dữ liệu được duyệt và thời điểm**. Không chỉ tin role/service credential rộng hoặc một boolean trong message.
+A worker's transaction context should reference **the proposal/transaction ID, delegated actor, tenant, approved dataset, and timestamp**. Never rely solely on a broad service credential or a boolean flag inside a message.
 
-### Ủy nhiệm khác “chạy như admin”
+### Delegation Differs from “Running as Admin”
 
-Service có thể cần quyền database để hoàn thành tác vụ, nhưng quyền hạ tầng đó không được sử dụng để vượt ranh giới nghiệp vụ của người yêu cầu. Worker phải giữ **nguồn ủy nhiệm** và enforce phạm vi chính xác khi truy vấn và tạo kết quả.
+A service may need database privileges to perform work, yet those infrastructure rights must never be used to cross the requester's business boundaries. The worker must preserve **delegation provenance** and enforce exact scope when querying and generating output.
 
-## 16. Risk context và step-up: điều kiện bổ sung, không phải đường vòng
+## 16. Risk Context and Step-Up: Supplementary Conditions, Not Shortcuts
 
-Một số giao dịch có mức rủi ro khác nhau tùy thời điểm, thiết bị, kênh hoặc phạm vi tác động. Policy có thể yêu cầu:
+Transactions can carry different risk levels depending on timing, device, channel, or blast radius. Policy can require:
 
-- **MFA/step-up gần đây** khi xuất dữ liệu nhạy cảm hoặc sửa nhiều kết quả cùng lúc.
-- **Phê duyệt bổ sung** khi giá trị hoặc phạm vi giao dịch vượt ngưỡng nội bộ.
-- **Chặn hoặc điều tra** khi risk engine phát hiện dấu hiệu bất thường.
-- **Hạn chế kênh** hoặc yêu cầu thiết bị đã được quản lý cho một action đặc biệt.
-- **Giới hạn tần suất** khi số lần thao tác vượt mức cho phép.
+- **Recent MFA/step-up** when exporting sensitive data or modifying many results at once.
+- **Additional approval** when transaction value or scope exceeds internal thresholds.
+- **Block or review** when the risk engine detects anomalies.
+- **Channel restrictions** or managed device requirements for special actions.
+- **Rate limits** when operation frequency exceeds allowed bounds.
 
-Các tín hiệu này cũng cần **attribute trust**:
+These signals likewise require **attribute trust**:
 
-| Tín hiệu | Nguồn nên dùng | Không nên tin |
+| Signal | Source to Use | Untrusted Source |
 | --- | --- | --- |
-| MFA gần đây | Session/IdP xác minh, kèm thời điểm hoàn tất | `mfaVerified=true` do client gửi |
-| Device posture | Hệ thống quản lý/attestation có thẩm quyền | User-Agent hoặc tên thiết bị |
-| IP nguồn | Trusted proxy chain/connection context được chuẩn hóa | Header forwarded tùy ý |
-| Risk score | Service đánh giá rủi ro có hợp đồng/version | `risk=low` do client gửi |
-| Mức độ tác động | Thống kê/giá trị backend chuẩn hóa theo transaction | Chỉ dựa vào số record do body tự khai |
+| Recent MFA | Verified session/IdP with completion timestamp | Client-sent `mfaVerified=true` |
+| Device posture | Authoritative management/attestation system | User-Agent or device name |
+| Source IP | Normalized trusted proxy chain/connection context | Arbitrary forwarded headers |
+| Risk score | Versioned/contracted risk assessment service | Client-sent `risk=low` |
+| Impact magnitude | Backend-normalized stats/values for the transaction | Relying solely on body-declared record counts |
 
-**Risk thấp không tạo permission mới.** Người không có quyền `report:export` vẫn bị từ chối dù thiết bị đáng tin và MFA vừa hoàn thành. Step-up là điều kiện tăng bảo đảm của một hành động đã được phân quyền, **không phải thay thế RBAC/ABAC/object/tenant check**.
+**Low risk does not create new permissions.** Someone lacking `report:export` is still denied even on a trusted device with fresh MFA. Step-up raises assurance for an already-authorized action; **it does not replace RBAC/ABAC/object/tenant checks**.
 
-Các tín hiệu rủi ro không hoàn hảo; chính sách cần biết cách xử lý khi signal không khả dụng, stale hoặc không đủ độ tin cậy, tránh tự suy thành “low risk” rồi mở quyền.
+Risk signals are imperfect; policies must specify how to handle unavailable, stale, or low-confidence signals, avoiding assuming “low risk” and opening access.
 
-## 17. Fail closed, dữ liệu thiếu và lỗi ngữ cảnh
+## 17. Fail Closed, Missing Data, and Context Errors
 
-Policy theo giao dịch thường phụ thuộc nhiều nguồn. Sự cố dễ gặp:
+Transaction-based policies often depend on multiple sources. Common failures:
 
-| Tình trạng | Kết quả có thể xác định | Hành vi an toàn |
+| Condition | Determinable Outcome | Safe Behavior |
 | --- | --- | --- |
-| Actor không có role cần thiết | `Deny` rõ ràng | Không thực hiện |
-| Approval thuộc giao dịch khác | `Deny` | Không dùng approval sai binding |
-| Approval đã hết hạn/thu hồi | `Deny` | Không thực hiện |
-| Không tải được approval do timeout | Không thể kết luận | Dừng, phản hồi lỗi dịch vụ phù hợp |
-| Không tải được status/version resource | Thiếu dữ liệu thiết yếu | Không đoán trạng thái có lợi |
-| Risk/MFA signal bắt buộc không khả dụng | Không chứng minh được điều kiện | Không bỏ qua yêu cầu |
-| Policy engine `NotApplicable` hoặc `Indeterminate` | Không có Permit hợp lệ | Không tự chuyển thành Allow |
-| Guard/transaction ghi thất bại | Permit trước đó không còn đủ | Không commit hoặc phát event thành công |
+| Actor lacks required role | Explicit `Deny` | Do not execute |
+| Approval belongs to another transaction | `Deny` | Do not use misbound approval |
+| Approval expired/revoked | `Deny` | Do not execute |
+| Unable to load approval due to timeout | Indeterminate | Halt, return appropriate service error |
+| Unable to load resource status/version | Missing essential data | Never guess favorable state |
+| Mandatory risk/MFA signal unavailable | Condition unproven | Do not bypass requirement |
+| Policy engine `NotApplicable` or `Indeterminate` | No valid Permit | Never convert to Allow |
+| Write guard/transaction fails | Prior Permit no longer sufficient | Do not commit or emit success event |
 
-Ví dụ sai:
+Anti-patterns:
 
 ```ts
-// Sai: lỗi PIP tự biến thành approval hợp lệ.
+// WRONG: PIP error turned into a valid approval.
 const approval = await loadApproval(id)
   .catch(() => ({ status: "approved" }));
 
-// Sai: chỉ chặn chính xác Deny; undefined thành Allow.
+// WRONG: checking only exact Deny; undefined becomes Allow.
 if (decision?.effect !== "Deny") {
   await applySensitiveTransaction();
 }
 
-// Sai: tin kết quả từ client thay vì workflow.
+// WRONG: trusting client result instead of workflow.
 const isApproved = req.body.approved === true;
 ```
 
-Khi không thể đánh giá context, phản hồi có thể là `503`; khi đã đánh giá và thiếu quyền, có thể là `403`; khi cần che giấu tài nguyên khác tenant có thể là `404`. **Fail closed nói về không thực thi thao tác trái quyền**, không buộc mọi lỗi cùng mã HTTP.
+When context cannot be evaluated, respond with `503`; when evaluated and unauthorized, `403`; when concealing cross-tenant existence, `404`. **Fail closed is about never executing unauthorized operations**, not forcing every failure to use the same HTTP status.
 
-## 18. Audit: tách quyết định khỏi giao dịch thực sự
+## 18. Auditing: Separating Decisions from Actual Execution
 
-Một audit record tốt phải liên kết **giao dịch nghiệp vụ, nguồn thông tin phân quyền, kết quả PDP và kết quả commit**.
+A good audit record links **the business transaction, authorization data sources, PDP decision, and commit outcome**.
 
 ```json
 {
@@ -750,93 +750,93 @@ Một audit record tốt phải liên kết **giao dịch nghiệp vụ, nguồn
 }
 ```
 
-Đây là ví dụ, không phải schema chuẩn. Nếu PDP cho phép nhưng transaction phát hiện approval đã bị thu hồi trước khi ghi, phải ghi **Permit + Conflict/Denied**, không ghi “đã sửa điểm”.
+This is an example, not a standard schema. If the PDP permitted yet the transaction detected that the approval was revoked before write, record **Permit + Conflict/Denied**, never “grade edited.”
 
-Nên ghi nhận:
+Record:
 
-- Actor và người phê duyệt theo định danh đáng tin.
-- Canonical action và **đối tượng/tenant**.
-- Transaction/proposal/approval ID, version và trạng thái quan trọng.
-- Policy version, decision, reason code và kết quả thực thi.
-- Idempotency/retry metadata khi cần, nhưng không ghi secret.
-- Trace/correlation giúp liên hệ API, worker, database và outbox.
+- Actor and approver using trusted identifiers.
+- Canonical action and **object/tenant**.
+- Transaction/proposal/approval IDs, versions, and key states.
+- Policy version, decision, reason code, and execution outcome.
+- Idempotency/retry metadata if needed, without logging secrets.
+- Trace/correlation IDs linking API, worker, database, and outbox.
 
-**Không tự động log điểm số cũ/mới, thông tin cá nhân, access token, secret hay toàn bộ payload** vào log thông thường. Nếu cần lưu bằng chứng thay đổi điểm, dùng kho audit có kiểm soát truy cập, toàn vẹn và retention phù hợp. Nếu audit bắt buộc là một **obligation** của policy, phải bảo đảm cơ chế ghi bền vững trước khi công bố thành công (ví dụ transaction/outbox) hoặc dừng theo chính sách.
+**Do not automatically dump old/new grades, personal details, access tokens, secrets, or full payloads** into general logs. When grade-change proof is required, use an audit store with strict access controls, integrity protection, and appropriate retention. If mandatory auditing is a policy **obligation**, ensure durable persistence before announcing success (e.g., transaction/outbox) or halt per policy.
 
-## 19. Các lỗi thường gặp với transaction context
+## 19. Common Mistakes with Transaction Context
 
-### 19.1. Chỉ kiểm tra role, bỏ qua điều kiện của giao dịch
+### 19.1. Checking Role Only, Ignoring Transaction Conditions
 
-Teacher có quyền `grade:correct_finalized` nên API cho sửa mọi điểm đã khóa, không cần phê duyệt. **Khắc phục:** kiểm tra workflow, approval, nội dung thay đổi, tenant, trạng thái và thời hạn.
+A teacher has `grade:correct_finalized`, so the API lets them edit any locked grade without approval. **Fix:** check workflow, approval, change content, tenant, state, and deadlines.
 
-### 19.2. Tin `approved=true` từ body hoặc queue
+### 19.2. Trusting `approved=true` from Body or Queue
 
-Client/job có thể tự khai phê duyệt. **Khắc phục:** tải approval từ workflow source có thẩm quyền và xác minh binding.
+Clients/jobs can self-declare approval. **Fix:** fetch approval from the authoritative workflow source and verify bindings.
 
-### 19.3. Approval chỉ gắn ID tài nguyên mà không gắn giá trị đề xuất
+### 19.3. Binding Approval Only to Resource ID, Not Proposed Value
 
-Approval cho sửa 8,5 bị dùng để ghi 10. **Khắc phục:** bind approval với proposal, giá trị/field được đổi, version và actor/action theo chính sách.
+An approval to adjust to 8.5 is reused to write 10. **Fix:** bind approval to proposal, changed values/fields, version, and actor/action per policy.
 
-### 19.4. Người đề xuất tự duyệt
+### 19.4. Proposer Self-Approving
 
-API chỉ kiểm tra `approverId` có mặt, không xác thực người duyệt hoặc so sánh với requester. **Khắc phục:** kiểm tra SoD ở action phê duyệt và khi sử dụng evidence.
+The API checks only that `approverId` is present without authenticating the reviewer or comparing against the requester. **Fix:** enforce SoD on the approval action and when consuming evidence.
 
-### 19.5. Dùng role của tenant A tại tenant B
+### 19.5. Using Tenant A Roles in Tenant B
 
-Actor có membership teacher của A, nhưng correction thuộc B. **Khắc phục:** đối chiếu actor, resource, proposal và approval trên đúng tenant.
+Actor holds teacher membership in A, while the correction belongs to B. **Fix:** verify actor, resource, proposal, and approval all match the right tenant.
 
-### 19.6. Phân loại “giao dịch nhỏ” theo số do client gửi
+### 19.6. Classifying “Small Transactions” from Client Numbers
 
-Client khai `amount=0` để qua ngưỡng nhưng DB thực tế cần hoàn số khác. **Khắc phục:** chuẩn hóa và tính giá trị ảnh hưởng từ dữ liệu nghiệp vụ có thẩm quyền, dùng đơn vị/tiền tệ nhất quán.
+Client sends `amount=0` to slip under a threshold while DB owes a different amount. **Fix:** normalize and compute affected amounts from authoritative business data using consistent currency/units.
 
-### 19.7. Dùng approval đã hết hạn hoặc bị thu hồi
+### 19.7. Using Expired or Revoked Approvals
 
-PDP/PEP dùng cache quá cũ. **Khắc phục:** version, TTL, invalidation và guard tại điểm ghi.
+PDP/PEP use overly stale caches. **Fix:** versioning, TTLs, invalidation, and write-time guards.
 
-### 19.8. Phê duyệt một lần nhưng ghi nhiều lần
+### 19.8. One Approval, Multiple Writes
 
-Retry hoặc queue redelivery tạo hai giao dịch. **Khắc phục:** idempotency binding và đánh dấu consumed/applied nguyên tử.
+Retries or queue redeliveries create duplicate transactions. **Fix:** idempotency binding and atomic `consumed/applied` state updates.
 
-### 19.9. PEP chỉ đặt ở bước đầu workflow
+### 19.9. PEP Placed Only at Workflow Start
 
-API tạo đề xuất kiểm tra quyền, còn API approve/apply không kiểm tra. **Khắc phục:** mỗi action nhạy cảm có PEP riêng, kể cả worker và RPC nội bộ.
+Proposal-creation API checks permissions, while approve/apply APIs skip checks. **Fix:** every sensitive action needs its own PEP, including workers and internal RPCs.
 
-### 19.10. Báo thành công trước khi commit hoặc side effect chạy trước quyền
+### 19.10. Reporting Success Before Commit or Side Effects Running Before Checks
 
-Event được phát trước khi transaction guard nhận ra role đã bị thu hồi. **Khắc phục:** transaction/outbox đáng tin, không công bố Applied khi chưa commit.
+An event is published before the transaction guard notices the role was revoked. **Fix:** reliable transaction/outbox patterns; never announce Applied before commit.
 
-### 19.11. Nhầm risk context với permission
+### 19.11. Confusing Risk Context with Permission
 
-MFA/risk score tốt được dùng để bỏ qua thiếu quyền nghiệp vụ. **Khắc phục:** phải có role/action/object/tenant hợp lệ trước, risk chỉ bổ sung điều kiện.
+Good MFA/risk score is used to waive missing business permissions. **Fix:** valid role/action/object/tenant must pass first; risk only adds conditions.
 
-### 19.12. Bỏ qua dữ liệu từ chối của một phần batch
+### 19.12. Skipping Denials on Part of a Batch
 
-Batch được cấp theo phần tử đầu tiên rồi áp cho tất cả. **Khắc phục:** chính sách per-item hoặc all-or-nothing và kiểm tra phạm vi từng object.
+A batch is authorized off its first element and applied to all items. **Fix:** per-item or all-or-nothing policy checking every object's scope.
 
-## 20. Ma trận kiểm thử giao dịch có điều kiện
+## 20. Conditional Transaction Testing Matrix
 
-Giả sử chính sách ví dụ phần 9–11, correction `correction-77` thuộc `enrollment-42` ở tenant A.
+Assume the example policy from sections 9–11, with `correction-77` belonging to `enrollment-42` in tenant A.
 
-| Chủ thể | Transaction context | Kỳ vọng |
+| Subject | Transaction Context | Expected |
 | --- | --- | --- |
-| Teacher A được phân công | Enrollment finalized, approval hợp lệ, đúng điểm/version, trong 48h | Có thể `Permit` |
-| Viewer A | Context và approval hợp lệ nhưng thiếu role teacher | `Deny` |
-| Teacher A không được phân công | Course khác | `Deny` |
-| Teacher A | Enrollment thuộc tenant B | `Deny` |
-| Teacher A | Approval dùng cho enrollment khác | `Deny` |
-| Teacher A | Approval cho điểm 8,5, request 10 | `Deny` |
-| Teacher A | Approval do chính actor tự duyệt | `Deny` |
-| Teacher A | Approval đã revoked/expired | `Deny` |
-| Teacher A | Enrollment version đã đổi | `Deny`/`Conflict` |
-| Teacher A | Cửa sổ 48h đã kết thúc | `Deny` |
-| Teacher A | PIP approval timeout | Không thực thi, trả lỗi dịch vụ phù hợp |
-| Teacher A | Retry cùng key sau khi applied | Không ghi lần thứ hai |
-| Teacher A | Retry cùng key nhưng payload khác | Conflict/reject, không ghi |
-| Teacher A | Role bị thu hồi giữa PDP và commit | Guard không commit trái chính sách |
-| Admin tenant A | Gửi correction cho tenant B | Không dùng role A tại B |
-| Worker service account | Queue `isAuthorized=true` không có ủy nhiệm hợp lệ | Không thay dữ liệu bằng quyền service |
+| Assigned teacher in A | Finalized enrollment, valid approval, matching grade/version, within 48h | May `Permit` |
+| Viewer in A | Valid context and approval yet lacks teacher role | `Deny` |
+| Unassigned teacher in A | Different course | `Deny` |
+| Teacher in A | Enrollment belongs to tenant B | `Deny` |
+| Teacher in A | Approval belonging to a different enrollment | `Deny` |
+| Teacher in A | Approval for 8.5, request sends 10 | `Deny` |
+| Teacher in A | Approval self-approved by actor | `Deny` |
+| Teacher in A | Approval revoked/expired | `Deny` |
+| Teacher in A | Enrollment version changed | `Deny`/`Conflict` |
+| Teacher in A | 48h window closed | `Deny` |
+| Teacher in A | Approval PIP timeout | Do not execute; return appropriate service error |
+| Teacher in A | Retry with same key after applied | Do not write a second time |
+| Teacher in A | Retry with same key yet different payload | Conflict/reject, no write |
+| Teacher in A | Role revoked between PDP and commit | Guard does not commit violating policy |
+| Tenant A admin | Submits correction for tenant B | Cannot use A's role in B |
+| Worker service account | Queue message `isAuthorized=true` without valid delegation | Never mutate data using service privileges |
 
-### 20.1. Unit test PDP
+### 20.1. PDP Unit Tests
 
 ```ts
 const permit = decideCorrection(validTeacher, finalizedRecord, validCtx);
@@ -867,79 +867,79 @@ expect(
 ).toBe("Deny");
 ```
 
-Các biến là **fixture minh họa**; cần xây fixture đủ các thuộc tính tenant, approval, resource, role và timestamp. Test PDP không thay thế test đường tải context và transaction guard.
+Variables are **illustrative fixtures**; build fixtures covering all tenant, approval, resource, role, and timestamp attributes. PDP tests do not replace testing context loading and transaction guards.
 
-### 20.2. Integration test có fault injection
+### 20.2. Integration Tests with Fault Injection
 
 ```text
-Given: Teacher được phân công ở tenant A, correction-77 được duyệt
-When:  Teacher gọi POST /grade-corrections/correction-77/apply
-Then:  server dùng action grade:correct_finalized
-And:   chỉ đúng enrollment, điểm và trạng thái được phép thay đổi
-And:   audit/outbox phản ánh thao tác Applied
+Given: Assigned teacher in tenant A, correction-77 approved
+When:  Teacher calls POST /grade-corrections/correction-77/apply
+Then:  server uses action grade:correct_finalized
+And:   only the authorized enrollment, grade, and state change
+And:   audit/outbox reflect Applied
 
-Given: correction-77 chỉ được duyệt cho điểm 8.5
-When:  client gửi proposedGrade=10 và approved=true
-Then:  backend không tin cờ approved trong body
-And:   từ chối vì nội dung không khớp approval
-And:   enrollment không thay đổi
+Given: correction-77 approved only for grade 8.5
+When:  client sends proposedGrade=10 and approved=true
+Then:  backend distrusts approved flag in body
+And:   denies because content mismatches approval
+And:   enrollment remains unchanged
 
-Given: PDP đã trả Permit ở version 14
-When:  approval bị thu hồi trước lúc ghi
-Then:  transaction guard từ chối hoặc báo conflict
-And:   không có event GradeCorrected
+Given: PDP returned Permit at version 14
+When:  approval is revoked before write time
+Then:  transaction guard denies or reports conflict
+And:   no GradeCorrected event is emitted
 
-Given: một worker nhận lại message đã xử lý
-When:  worker retry với cùng idempotency key và payload
-Then:  không áp lại grade, không phát thêm event
+Given: a worker redelivers an already-processed message
+When:  worker retries with the same idempotency key and payload
+Then:  grade is not re-applied, no extra event emitted
 
-Given: PIP approval không phản hồi
-When:  API cố thực thi correction
-Then:  không tạo approval giả hoặc bỏ qua policy
-And:   không ghi, audit ghi lỗi nguồn context
+Given: approval PIP is unresponsive
+When:  API attempts to execute correction
+Then:  no fake approval is created and policy is not bypassed
+And:   no write occurs; audit logs context source error
 ```
 
-**Kiểm thử cần đọc lại database và hệ quả thật**, không chỉ assert mã HTTP. Kiểm tra thêm audit, message queue, file export, lịch sử sửa điểm và response có vô tình lộ bản ghi khác tenant không.
+**Tests must re-read the database and real side effects**, not merely assert HTTP status codes. Also inspect audits, message queues, export files, grade histories, and whether responses accidentally leak records from other tenants.
 
-### 20.3. Kiểm thử concurrency và nhiều service
+### 20.3. Concurrency and Multi-Service Testing
 
-Nên có các bài test cho:
+Include tests for:
 
-1. Hai request đồng thời dùng cùng approval và version.
-2. Người duyệt thu hồi approval đúng lúc người thực hiện đang commit.
-3. Role/assignment bị gỡ giữa kiểm tra quyền và thao tác ghi.
-4. Một instance dùng policy cũ còn instance khác dùng policy mới.
-5. Cache membership/approval stale hoặc bị gắn sai tenant/proposal.
-6. Job bị trì hoãn, token hết hạn, worker dùng service credential riêng.
-7. Database và approval service không cùng transaction: mô phỏng mất kết nối và quy tắc retry.
-8. Thao tác được phép nhưng audit/outbox bắt buộc gặp lỗi.
-9. Approval có đúng ID nhưng giá trị/version/actor không khớp.
-10. Các endpoint GraphQL, RPC, batch hoặc admin tool thực hiện cùng action phải kiểm tra tương đương.
+1. Two concurrent requests using the same approval and version.
+2. Reviewer revoking approval right as the executor commits.
+3. Role/assignment removed between permission check and write.
+4. One instance running an older policy while another runs a newer policy.
+5. Stale membership/approval cache or misbound tenant/proposal cache.
+6. Delayed job, expired token, worker using dedicated service credentials.
+7. Database and approval service outside the same transaction: simulate disconnects and retry rules.
+8. Permitted operation where mandatory audit/outbox fails.
+9. Approval has matching ID yet mismatched value/version/actor.
+10. GraphQL, RPC, batch, or admin-tool endpoints executing the same action enforce equivalent checks.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercise
 
-Một nền tảng đào tạo nhiều tenant cung cấp:
+A multi-tenant learning platform provides:
 
-- `grade:correct_finalized` để sửa điểm đã chốt.
-- `course:publish` để công bố khóa học đã được duyệt.
-- `report:export` để tạo file thống kê theo tenant và cột được cấp.
-- `membership:assign_role` để tenant admin gán role thấp trong tenant.
+- `grade:correct_finalized` to adjust finalized grades.
+- `course:publish` to publish approved courses.
+- `report:export` to generate statistics files scoped by tenant and granted columns.
+- `membership:assign_role` for tenant admins to assign lower roles inside the tenant.
 
-Hãy làm:
+Tasks:
 
-1. **Phân loại context:** lập bảng subject, action, resource, transaction context và nguồn tin cậy cho cả bốn thao tác.
-2. **Định nghĩa giao dịch:** chọn action sửa điểm và viết state machine `submitted → approved → applied`, kèm `rejected/revoked/expired`. Gắn approval với actor, tenant, đối tượng, giá trị và version.
-3. **Thiết kế policy RBAC + ABAC:** ai được đề xuất, ai được duyệt, ai được thực thi, yêu cầu SoD và giới hạn thời gian.
-4. **Thiết kế PEP:** chọn điểm kiểm tra tại API, domain service, transaction ghi và worker. Làm sao bảo đảm publish/export không bị bỏ quyền do đi qua đường phụ?
-5. **Xử lý đồng thời:** mô tả cách chặn khi approval/role bị thu hồi hoặc resource đổi trạng thái sau lúc PDP trả Permit.
-6. **Chống replay:** thiết kế idempotency key gắn actor, action, tenant, proposal và payload; mô tả kết quả retry khi đã applied.
-7. **Kiểm thử:** lập ít nhất tám ca gồm sai tenant, sai approval, tự duyệt, điểm không khớp, hết hạn, retry, PIP timeout và TOCTOU.
-8. **Audit:** đề xuất một log phân biệt authorization decision, transaction outcome, approval version và policy version, không lộ dữ liệu nhạy cảm quá mức.
+1. **Classify context:** tabulate subject, action, resource, transaction context, and trusted sources for all four operations.
+2. **Define transaction:** choose the grade-adjustment action and write a `submitted → approved → applied` state machine including `rejected/revoked/expired`. Bind approvals to actor, tenant, object, value, and version.
+3. **Design RBAC + ABAC policy:** who may propose, who may approve, who may execute, SoD rules, and time limits.
+4. **Design PEP:** pick check points at the API, domain service, write transaction, and worker. How do you ensure publish/export cannot bypass permissions via secondary paths?
+5. **Handle concurrency:** describe how to block when approval/role is revoked or resource state changes after the PDP returns Permit.
+6. **Prevent replay:** design an idempotency key bound to actor, action, tenant, proposal, and payload; describe retry behavior once applied.
+7. **Testing:** create at least eight cases covering wrong tenant, wrong approval, self-approval, mismatched grade, expiration, retries, PIP timeout, and TOCTOU.
+8. **Auditing:** propose a log distinguishing authorization decision, transaction outcome, approval version, and policy version without over-exposing sensitive data.
 
-**Tự đánh giá:** Giảng viên có role teacher và một approval đã được duyệt cho `enrollment-42` từ 7,5 lên 8,5; họ đổi payload thành điểm 10 và API vẫn cho phép vì chỉ kiểm tra `approval.status == approved`. Lỗi là gì? **Approval không được gắn với nội dung và phiên bản giao dịch được phê duyệt**. PEP/PDP phải xác minh đầy đủ binding với actor, action, tenant, resource, giá trị đề xuất, version và thời hạn, và transaction guard phải tái kiểm tra trước commit.
+**Self-assessment:** An instructor holds the teacher role and an approved correction for `enrollment-42` from 7.5 to 8.5; they alter the payload to grade 10 and the API still allows it because it checks only `approval.status == approved`. What is the flaw? **The approval is not bound to the approved transaction content and version**. PEP/PDP must verify full binding to actor, action, tenant, resource, proposed value, version, and expiration, and the transaction guard must re-verify before commit.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Transaction context là những điều kiện của chính lần thực hiện hành động nghiệp vụ**: trạng thái, dữ liệu đề xuất thay đổi, giá trị, approval, người tham gia, phạm vi tenant, thời hạn, risk và version. Nó giúp ABAC quyết định **một người có role hợp lệ có được phép thực hiện giao dịch cụ thể này hay không**, thay vì mở quyền vô điều kiện theo role.
+**Transaction context encompasses the conditions of the specific business action execution**: state, proposed changes, values, approvals, participants, tenant scope, deadlines, risk, and versions. It helps ABAC decide **whether a user with a valid role is permitted to perform this specific transaction**, rather than granting unconditional role-wide access.
 
-Các thuộc tính phải đến từ **nguồn có thẩm quyền**, khớp đúng subject–action–resource–context và được xác minh tại thời điểm cần thiết. PDP đưa ra quyết định; PEP phải chặn khi không có `Permit` hợp lệ, giới hạn dữ liệu và kiểm tra lại các điều kiện quan trọng tại điểm ghi. **SoD, approval binding, transaction guard, idempotency, fail closed, audit và kiểm thử concurrency** giúp ngăn leo thang quyền, dùng lại phê duyệt, thay đổi ngoài tenant và các thao tác sai quyền khi trạng thái giao dịch thay đổi.
+Attributes must originate from **authoritative sources**, match the right subject–action–resource–context, and be verified at the necessary time. The PDP renders decisions; the PEP must block without a valid `Permit`, constrain data, and re-verify critical conditions at write time. **SoD, approval binding, transaction guards, idempotency, fail closed, auditing, and concurrency testing** prevent privilege escalation, approval reuse, cross-tenant edits, and unauthorized actions when transaction state shifts.

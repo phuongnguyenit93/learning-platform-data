@@ -1,182 +1,182 @@
 # Access token
 
-## 1. Access token đại diện cho quyền truy cập đã được cấp
+## 1. An access token represents granted access
 
-Access token là credential mà client xuất trình để truy cập tài nguyên được bảo vệ. Trong OAuth, authorization server phát hành token dựa trên một cơ sở cấp quyền; resource server kiểm tra token và quyết định có cho phép request truy cập tài nguyên hay không. Đây là vai trò được định nghĩa trong [RFC 6749 — Access Token](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.4).
+An access token is a credential that a client presents to access protected resources. In OAuth, the authorization server issues a token based on an authorization grant; the resource server validates the token and decides whether to allow the request to access the resource. This is the role defined in [RFC 6749 — Access Token](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.4).
 
-Ví dụ, người dùng cho phép ứng dụng quản lý đơn hàng đọc đơn của mình. Ứng dụng nhận access token dành cho Orders API với phạm vi `orders:read`. Token đó không mặc nhiên cho phép sửa đơn hàng, đọc đơn của người khác hoặc gọi Payments API.
+For example, a user authorizes an order-management application to read their orders. The application receives an access token intended for the Orders API with the `orders:read` scope. That token does not implicitly allow modifying orders, reading other users' orders, or calling the Payments API.
 
-Một cách nhìn hữu ích trong thiết kế yêu cầu bảo mật là:
+A useful perspective in security requirements design is:
 
 ```text
-Access token trả lời một phần câu hỏi:
-    Credential này được phát hành bởi ai,
-    dành cho tài nguyên nào,
-    đại diện cho chủ thể hoặc quan hệ ủy quyền nào,
-    với những giới hạn nào?
+An access token partially answers the question:
+    Who issued this credential,
+    for which resource,
+    representing which subject or delegation relationship,
+    and under what constraints?
 
-Resource server vẫn phải quyết định:
-    Request cụ thể này có được phép thực hiện ngay bây giờ không?
+The resource server must still decide:
+    Is this specific request allowed to execute right now?
 ```
 
-Đăng nhập thành công và sở hữu access token không phải quyền truy cập không giới hạn. Token có thể đúng chữ ký nhưng sai audience, hết hạn, thiếu scope, đã bị thu hồi hoặc không được phép truy cập đối tượng nghiệp vụ được yêu cầu.
+Successfully logging in and possessing an access token does not grant unlimited access. A token may have a valid signature yet have the wrong audience, be expired, lack the required scope, have been revoked, or lack permission to access the requested business object.
 
-Mục tiêu của việc đặc tả access token là chuyển câu “API chỉ nhận người có quyền” thành các điều kiện cấp, kiểm tra, sử dụng, hết hạn và thu hồi có thể quan sát và kiểm chứng.
+The goal of specifying access tokens is to turn "the API only accepts authorized callers" into observable and verifiable conditions for issuance, validation, usage, expiration, and revocation.
 
-## 2. Phân biệt access token với các credential khác
+## 2. Distinguishing access tokens from other credentials
 
-| Thành phần | Mục đích chính | Nơi sử dụng theo thiết kế thông thường |
+| Component | Primary purpose | Typical usage location by design |
 |---|---|---|
-| Access token | Truy cập tài nguyên được bảo vệ trong phạm vi được cấp | Resource server hoặc API đích |
-| Refresh token | Yêu cầu access token mới theo grant đang được duy trì | Authorization server, không phải API nghiệp vụ |
-| ID token | Cung cấp thông tin về sự kiện xác thực cho client theo OpenID Connect | Client nhận ID token và kiểm tra theo giao thức |
-| Client credential | Chứng minh danh tính hoặc quyền của client với hệ thống liên quan | Chẳng hạn token endpoint với phương thức xác thực đã đăng ký |
-| Session ID | Tham chiếu đến phiên trong cơ chế quản lý phiên của ứng dụng | Thành phần tiếp nhận và kiểm tra phiên |
-| API key | Credential có ngữ nghĩa do API quy định | API hoặc gateway có chính sách tương ứng |
+| Access token | Access protected resources within the granted scope | Target resource server or API |
+| Refresh token | Request a new access token under a maintained grant | Authorization server, not business APIs |
+| ID token | Provide authentication event information to the client per OpenID Connect | Client receives the ID token and validates it per the protocol |
+| Client credential | Prove the client's identity or authority to the relevant system | For example, the token endpoint using a registered authentication method |
+| Session ID | Reference a session in the application's session management mechanism | Component that receives and validates sessions |
+| API key | Credential whose semantics are defined by the API | API or gateway with a corresponding policy |
 
-Không được thay thế các loại credential chỉ vì chúng đều là chuỗi ký tự hoặc đều có định dạng JWT. Resource server phải nhận đúng loại token theo contract của mình.
+Different credential types must not be substituted for one another merely because they are all strings or share the JWT format. A resource server must accept only the exact token type defined by its contract.
 
-Một lỗi điển hình là API chấp nhận ID token vì token đó có cùng issuer và chữ ký hợp lệ. Nhưng ID token thường được phát hành cho client, không phải bằng chứng cấp quyền gọi API đó. Cần tách rõ các quy tắc tiếp nhận để tránh nhầm loại token.
+A typical mistake is an API accepting an ID token because it shares the same issuer and has a valid signature. However, an ID token is typically issued for the client, not as proof of authorization to call that API. Acceptance rules must be clearly separated to avoid token-type confusion.
 
-API key cũng không tự mang đầy đủ ý nghĩa OAuth access token. Nếu một hệ thống sử dụng API key, phải đặc tả riêng chủ thể, scope, thời hạn, cách thu hồi và khả năng giới hạn phạm vi của loại credential đó.
+An API key also does not inherently carry the full semantics of an OAuth access token. If a system uses API keys, it must separately specify the subject, scope, lifetime, revocation method, and scope-limiting capabilities of that credential type.
 
-### Chủ thể người dùng và chủ thể ứng dụng
+### User subjects and application subjects
 
-Access token có thể xuất hiện trong hai bối cảnh khác nhau:
+An access token can appear in two different contexts:
 
-- Client truy cập theo một quan hệ ủy quyền liên quan đến người dùng.
-- Client truy cập bằng quyền của chính ứng dụng hoặc workload.
+- The client accesses resources under a delegation relationship associated with a user.
+- The client accesses resources using the permissions of the application or workload itself.
 
-Resource server cần biết loại chủ thể mà contract cho phép. Không được mặc định mọi `sub` đều là một nhân viên hoặc người dùng cuối. Nếu cùng một không gian định danh chứa cả ứng dụng và người dùng, phải ngăn việc nhầm một client thành người dùng đặc quyền.
+The resource server needs to know which subject types the contract permits. It must not assume every `sub` represents an employee or end user. If the same identifier namespace contains both applications and users, the system must prevent mistaking a client for a privileged user.
 
-Các quy tắc như “chỉ người dùng đã hoàn thành xác thực bổ sung mới được phê duyệt giao dịch” không thể áp dụng cho token ứng dụng chỉ bằng cách kiểm tra trường `sub` có tồn tại.
+Rules such as "only users who have completed step-up authentication may approve a transaction" cannot be applied to an application token simply by checking that the `sub` field exists.
 
-## 3. Luồng trách nhiệm giữa các thành phần
+## 3. Flow of responsibilities across components
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant A as Authorization server
     participant R as Resource server
-    C->>A: Yêu cầu token theo grant và chính sách được phép
-    A->>A: Kiểm tra client, grant, tài nguyên, scope
-    A-->>C: Access token và metadata thời hạn
-    C->>R: Request tài nguyên kèm access token
-    R->>R: Kiểm tra token và quyền trên request
-    R-->>C: Kết quả hoặc từ chối
+    C->>A: Request token per allowed grant and policy
+    A->>A: Validate client, grant, resource, and scope
+    A-->>C: Access token and lifetime metadata
+    C->>R: Resource request with access token
+    R->>R: Validate token and authorization for the request
+    R-->>C: Result or denial
 ```
 
-Sơ đồ này không mô tả đầy đủ một grant cụ thể. Các bước xác thực người dùng, consent hoặc chứng minh danh tính workload phụ thuộc giao thức và kiến trúc được chọn.
+This diagram does not depict a complete specific grant flow. User authentication steps, consent, or workload identity proof depend on the chosen protocol and architecture.
 
-Trách nhiệm cần được xác định rõ:
+Responsibilities must be clearly defined:
 
-| Thành phần | Trách nhiệm bảo mật chính |
+| Component | Primary security responsibility |
 |---|---|
-| Authorization server | Chỉ cấp token trên cơ sở hợp lệ; giới hạn tài nguyên, quyền, thời hạn và đối tượng nhận |
-| Client | Bảo vệ token; chỉ gửi đến dịch vụ được phép; không tự suy ra quyền để bỏ qua quyết định của server |
-| Resource server | Kiểm tra token theo contract; áp dụng authorization cho hành động và đối tượng cụ thể |
-| Nền tảng vận hành | Bảo vệ kênh truyền, cấu hình tin cậy, khóa, credential, log và cơ chế thu hồi |
+| Authorization server | Issue tokens only on a valid basis; constrain resources, permissions, lifetime, and intended recipients |
+| Client | Protect the token; send it only to authorized services; do not infer permissions to bypass server decisions |
+| Resource server | Validate the token according to the contract; enforce authorization for the specific action and target object |
+| Operational platform | Protect transport channels, trust configurations, keys, credentials, logs, and revocation mechanisms |
 
-Client yêu cầu một scope không có nghĩa authorization server phải cấp scope đó. Quyền được phát hành phải nằm trong giới hạn của client, grant, chủ thể và chính sách hiện hành.
+A client requesting a scope does not mean the authorization server must grant that scope. Issued permissions must stay within the limits of the client, grant, subject, and active policy.
 
-Nếu request yêu cầu scope ngoài quyền được phép, hệ thống phải xử lý theo contract của giao thức và ứng dụng: từ chối hoặc cấp tập quyền hẹp hơn với metadata đúng. Không âm thầm phát hành quyền rộng hơn chỉ để client hoạt động được.
+If a request asks for scopes beyond what is allowed, the system must handle it according to the protocol and application contract: reject it or issue a narrower permission set with accurate metadata. Never silently issue broader permissions just to make the client work.
 
-## 4. Định dạng token và cách sử dụng là hai chiều khác nhau
+## 4. Token format and usage model are two independent dimensions
 
-### 4.1. Opaque token và token tự chứa
+### 4.1. Opaque tokens and self-contained tokens
 
-| Đặc điểm | Opaque token | Token tự chứa, chẳng hạn JWT được ký |
+| Characteristic | Opaque token | Self-contained token, such as a signed JWT |
 |---|---|---|
-| Cách nhận metadata ở API | Tra cứu hoặc introspection theo thiết kế | Đọc và kiểm tra các claim theo profile |
-| Khả năng kiểm tra cục bộ | Thường cần dữ liệu trạng thái hoặc cache | Có thể kiểm tra mật mã cục bộ với khóa và cấu hình tin cậy |
-| Tác động khi thay đổi quyền | Phụ thuộc nguồn trạng thái và cache | Claim cũ không tự thay đổi sau khi token được phát hành |
-| Thu hồi trước hết hạn | Cần bảo đảm mọi nơi biết trạng thái mới | Cần cơ chế kiểm tra trạng thái hoặc chấp nhận giới hạn chờ hết hạn |
-| Dữ liệu lộ cho bên giữ token | Có thể chỉ là một giá trị tham chiếu | JWT chỉ ký có thể cho phép đọc payload |
+| How API retrieves metadata | Lookup or introspection by design | Read and validate claims according to profile |
+| Local validation capability | Typically requires state data or a cache | Can be validated cryptographically locally using keys and trust config |
+| Impact when permissions change | Depends on the state source and cache | Existing claims do not automatically change after issuance |
+| Revocation before expiration | Requires ensuring all enforcement points know the new state | Requires a status-check mechanism or accepting the expiration wait window |
+| Data exposed to token holder | Can be merely an opaque reference value | A signed-only JWT allows reading the payload |
 
-Không có kết luận chung rằng opaque token luôn an toàn hơn JWT hoặc JWT luôn nhanh và phù hợp hơn. Lựa chọn phải phục vụ yêu cầu về trạng thái, độ trễ, ranh giới tin cậy, riêng tư và khả năng vận hành.
+There is no universal conclusion that opaque tokens are always more secure than JWTs, or that JWTs are always faster and more suitable. The choice must serve requirements around statefulness, latency, trust boundaries, privacy, and operability.
 
-Client nên sử dụng token theo contract và metadata được trả về, không phụ thuộc việc tự giải mã access token để điều khiển nghiệp vụ. Một hệ thống có thể đổi định dạng token mà không thay vai trò của nó.
+Clients should use tokens according to the contract and returned metadata, rather than relying on decoding access tokens themselves to drive business logic. A system should be able to change token formats without changing the token's role.
 
-### 4.2. Bearer token và token ràng buộc bên gửi
+### 4.2. Bearer tokens and sender-constrained tokens
 
-Bearer token cho phép bên sở hữu token sử dụng nó mà không cần chứng minh một khóa mật mã gắn với token. Vì vậy, token phải được bảo vệ khi lưu và truyền. Xem [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html#section-1).
+A bearer token allows any party possessing the token to use it without proving possession of a cryptographic key bound to the token. Therefore, the token must be protected in storage and in transit. See [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html#section-1).
 
-Token ràng buộc bên gửi yêu cầu thêm bằng chứng liên quan đến một khóa hoặc cơ chế đã được xác định. Lấy được riêng chuỗi token có thể chưa đủ để sử dụng nó, nếu resource server thực hiện đầy đủ kiểm tra ràng buộc đó.
+A sender-constrained token additionally requires proof tied to a specified key or mechanism. Obtaining the raw token string alone is insufficient to use it, provided the resource server fully enforces that binding check.
 
-Hai chiều này độc lập:
+These two dimensions are independent:
 
 ```text
-Định dạng:       opaque hoặc tự chứa
-Cách sử dụng:    bearer hoặc ràng buộc bên gửi theo giao thức
+Format:       opaque or self-contained
+Usage model:  bearer or protocol-defined sender-constrained
 ```
 
-Một JWT không tự trở thành token chống replay chỉ vì có chữ ký. Chữ ký của issuer không phải bằng chứng rằng người đang gửi request là client ban đầu.
+A JWT does not automatically become replay-resistant just because it has a signature. The issuer's signature is not proof that the party sending the request is the original client.
 
-RFC 9700 đề cập hạn chế đặc quyền và các biện pháp hạn chế replay, bao gồm audience restriction và sender-constrained token. Việc áp dụng phải dựa trên kiến trúc và giao thức được triển khai. Xem [RFC 9700 — Token Replay Prevention](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.2).
+RFC 9700 addresses privilege restriction and replay mitigation measures, including audience restriction and sender-constrained tokens. Adoption must be based on the deployed architecture and protocols. See [RFC 9700 — Token Replay Prevention](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.2).
 
-## 5. Những ràng buộc cần có trong contract của access token
+## 5. Required constraints in the access token contract
 
-Các thuộc tính dưới đây có thể nằm trực tiếp trong token hoặc là metadata được nguồn có thẩm quyền liên kết với opaque token.
+The attributes below may reside directly inside the token or in metadata linked to an opaque token by an authoritative source.
 
-| Ràng buộc | Câu hỏi cần trả lời | Lỗi nếu bỏ qua |
+| Constraint | Question to answer | Failure if omitted |
 |---|---|---|
-| Issuer | Ai có thẩm quyền phát hành token này? | Nhận token từ một nguồn không được tin cậy |
-| Audience hoặc tài nguyên đích | Token được phép sử dụng ở dịch vụ nào? | Token của dịch vụ A bị dùng tại dịch vụ B |
-| Chủ thể và client | Ai hoặc ứng dụng nào liên quan đến quyền đã cấp? | Nhầm người dùng, workload hoặc quan hệ ủy quyền |
-| Scope và các giới hạn quyền | Token cho phép những nhóm thao tác nào? | Quyền rộng hơn mục đích đã cấp |
-| Thời gian | Token bắt đầu và ngừng được chấp nhận khi nào? | Token chưa có hiệu lực hoặc đã hết hạn vẫn sử dụng được |
-| Trạng thái thu hồi | Có quyết định vô hiệu hóa trước hết hạn không? | Credential bị lộ vẫn tiếp tục được chấp nhận |
-| Tenant hoặc miền nghiệp vụ | Quyền được sử dụng trong phạm vi tổ chức nào? | Truy cập chéo tenant |
-| Ràng buộc bên gửi, nếu có | Người gửi có đáp ứng bằng chứng bổ sung không? | Token bị sao chép có thể bị dùng sai bên gửi |
+| Issuer | Who has authority to issue this token? | Accepting tokens from an untrusted source |
+| Audience or target resource | Which service is permitted to accept this token? | Token for service A is accepted by service B |
+| Subject and client | Which user or application is associated with the granted permissions? | Confusing users, workloads, or delegation relationships |
+| Scope and permission limits | Which groups of operations does the token permit? | Permissions broader than intended |
+| Time bounds | When does the token start and stop being accepted? | Not-yet-valid or expired tokens remain usable |
+| Revocation status | Has a decision been made to invalidate it before expiration? | Compromised credentials continue to be accepted |
+| Tenant or business domain | Within which organizational boundary may the permissions be used? | Cross-tenant access |
+| Sender binding, if any | Does the sender provide the required additional proof? | Copied tokens can be used by an unauthorized sender |
 
-### 5.1. Issuer và audience không thay thế nhau
+### 5.1. Issuer and audience are not interchangeable
 
-Token từ issuer tin cậy nhưng dành cho một API khác vẫn phải bị từ chối ở API hiện tại. Ngược lại, có claim audience giống tên API không làm một issuer không tin cậy trở nên hợp lệ.
+A token from a trusted issuer that is intended for a different API must still be rejected by the current API. Conversely, having an audience claim matching the API's name does not make an untrusted issuer valid.
 
-Ví dụ:
+For example:
 
 ```text
-Issuer được phép: https://identity.example.test/
-Orders API nhận audience: orders-api
-Payments API nhận audience: payments-api
+Allowed issuer: https://identity.example.test/
+Orders API accepts audience: orders-api
+Payments API accepts audience: payments-api
 
 Token aud = orders-api:
-    có thể đi tiếp qua kiểm tra audience của Orders API;
-    không được chấp nhận tại Payments API chỉ vì cùng issuer.
+    may proceed past the Orders API audience check;
+    must not be accepted at the Payments API merely because of the same issuer.
 ```
 
-Audience phải được so sánh theo contract chính xác, không dùng khớp tiền tố hoặc chuỗi con tùy tiện. `orders-api-admin` không mặc nhiên tương đương `orders-api`.
+Audience must be compared strictly according to the contract, without arbitrary prefix or substring matching. `orders-api-admin` is not implicitly equivalent to `orders-api`.
 
-Nếu có nhiều audience, thiết kế phải ngăn ngữ nghĩa scope trở nên mơ hồ giữa các tài nguyên. Không cấp một token rộng cho mọi dịch vụ chỉ vì các dịch vụ cùng thuộc một tổ chức.
+If multiple audiences are used, the design must prevent scope semantics from becoming ambiguous across resources. Do not issue one broad token for all services simply because those services belong to the same organization.
 
-### 5.2. Scope không phải toàn bộ authorization
+### 5.2. Scope is not the entirety of authorization
 
-Giả sử token có scope `orders:read`. Đây có thể là điều kiện cần để đọc đơn, nhưng chưa chứng minh người dùng được đọc đơn `order-9001`.
+Suppose a token carries the `orders:read` scope. This may be a necessary condition to read orders, but it does not prove the user is allowed to read order `order-9001`.
 
-Resource server còn phải kiểm tra quan hệ với tài nguyên: đơn đó thuộc tenant nào, chủ thể có quyền trong tenant đó không, quyền sở hữu hoặc ủy quyền có phù hợp không và trạng thái nghiệp vụ có cho phép hành động không.
+The resource server must also check relationships to the resource: which tenant owns that order, whether the subject has permissions in that tenant, whether ownership or delegation matches, and whether the business state allows the action.
 
 ```text
-Cho phép đọc một đơn hàng =
-    token hợp lệ cho Orders API
-    AND có scope orders:read
-    AND loại chủ thể được endpoint cho phép
-    AND chủ thể có quyền trên chính đơn hàng
-    AND ràng buộc tenant và chính sách hiện hành đạt
+Allow reading an order =
+    token valid for Orders API
+    AND has scope orders:read
+    AND subject type permitted by endpoint
+    AND subject has permission on that specific order
+    AND tenant constraints and active policies pass
 ```
 
-Thay `orderId` trong URL là một ca kiểm thử authorization, ngay cả khi token giữ nguyên và hoàn toàn hợp lệ.
+Swapping the `orderId` in the URL is an authorization test case, even when the token remains unchanged and completely valid.
 
-### 5.3. Thời hạn phải có số đo và giả định rõ ràng
+### 5.3. Lifetimes must have explicit measurements and assumptions
 
-“Access token sống ngắn” không phải yêu cầu có thể nghiệm thu. Cần quy định thời lượng tối đa, nguồn thời gian, biên kiểm tra và độ lệch đồng hồ được chấp nhận.
+"Short-lived access tokens" is not an acceptable acceptance criterion. You must specify the maximum lifetime, time source, boundary checks, and acceptable clock skew.
 
-Ví dụ, một hệ thống có thể chọn thời lượng phát hành tối đa 300 giây và độ lệch đồng hồ cho phép tối đa 30 giây. Các con số này là chính sách minh họa. Nếu resource server cho phép thời gian lệch sau `exp`, khoảng chấp nhận thực tế có thể dài hơn thời lượng phát hành và phải được tính vào đánh giá rủi ro.
+For example, a system might choose a maximum issued lifetime of 300 seconds and a maximum allowed clock skew of 30 seconds. These numbers are illustrative policy choices. If the resource server allows clock skew past `exp`, the effective acceptance window can exceed the issued lifetime and must be accounted for in the risk assessment.
 
-Không cập nhật `exp` phía client, không coi hoạt động liên tục là lý do tự gia hạn cùng token và không lấy timestamp do client tự khai làm thời điểm hiện tại có thẩm quyền.
+Do not update `exp` on the client side, do not treat continuous activity as a reason to silently extend the same token, and do not take a client-asserted timestamp as the authoritative current time.
 
-## 6. Ví dụ JWT access token và giới hạn của ví dụ
+## 6. JWT access token example and limitations of the example
 
-Giả sử hệ thống chọn profile JWT access token theo RFC 9068. Header minh họa:
+Suppose the system chooses the JWT access token profile per RFC 9068. Illustrative header:
 
 ```json
 {
@@ -186,7 +186,7 @@ Giả sử hệ thống chọn profile JWT access token theo RFC 9068. Header mi
 }
 ```
 
-Payload minh họa:
+Illustrative payload:
 
 ```json
 {
@@ -202,17 +202,17 @@ Payload minh họa:
 }
 ```
 
-Đây chỉ là cấu trúc giải thích. Nó không có chữ ký và không phải token hợp lệ để dùng thật. `tenant_id` là claim riêng của ứng dụng, cần schema và ngữ nghĩa được thỏa thuận; không phải cứ có claim cùng tên là đáng tin.
+This is purely an explanatory structure. It has no signature and is not a valid token for real use. `tenant_id` is an application-specific claim requiring an agreed schema and semantics; merely seeing a claim with that name does not make it trustworthy.
 
-`jti` có thể giúp định danh token trong cơ chế theo dõi hoặc thu hồi. Sự tồn tại của `jti` không tự biến token thành credential dùng một lần. Nếu muốn giới hạn số lần sử dụng, hệ thống phải thực thi trạng thái hoặc giao thức tương ứng.
+`jti` can help identify a token in tracking or revocation mechanisms. The mere presence of `jti` does not make a token a single-use credential. If usage counts must be restricted, the system must enforce corresponding state or protocol controls.
 
-Với profile RFC 9068, resource server phải kiểm tra loại token, issuer, audience, chữ ký và thời hạn theo quy tắc của profile. Chỉ giải mã payload không phải xác minh token. Xem [RFC 9068 — Validating JWT Access Tokens](https://www.rfc-editor.org/rfc/rfc9068.html#section-4).
+With the RFC 9068 profile, the resource server must validate token type, issuer, audience, signature, and lifetime according to the profile's rules. Merely decoding the payload is not token validation. See [RFC 9068 — Validating JWT Access Tokens](https://www.rfc-editor.org/rfc/rfc9068.html#section-4).
 
-Một JWT chỉ ký không bảo mật nội dung bằng mã hóa. Không đặt mật khẩu, client secret hoặc dữ liệu cá nhân không cần thiết trong payload. Các claim được đưa vào phải có mục đích rõ ràng cho dịch vụ nhận token và đáp ứng yêu cầu riêng tư của hệ thống.
+A signed-only JWT does not protect its contents via encryption. Do not place passwords, client secrets, or unnecessary personal data in the payload. Included claims must have a clear purpose for the receiving service and satisfy the system's privacy requirements.
 
-## 7. Resource server phải kiểm tra theo một chuỗi đầy đủ
+## 7. The resource server must validate using a complete chain
 
-Một chuỗi kiểm tra khái niệm có thể được mô tả bằng mã giả:
+A conceptual validation chain can be described in pseudocode:
 
 ```text
 handleProtectedRequest(request):
@@ -233,33 +233,33 @@ handleProtectedRequest(request):
     executeBusinessOperation()
 ```
 
-Đây không phải hướng dẫn tự viết thư viện kiểm tra token. Các thao tác mật mã và giao thức phải do thành phần phù hợp thực hiện. Mã giả chỉ thể hiện những ràng buộc không được bỏ sót trước khi gọi logic nghiệp vụ.
+This is not a guide to writing a custom token-validation library. Cryptographic and protocol operations must be handled by appropriate components. The pseudocode only illustrates the constraints that must not be skipped before invoking business logic.
 
-### 7.1. Không để token tự chọn chính sách tin cậy
+### 7.1. Do not let the token select the trust policy
 
-Header và payload nhận từ mạng chưa đáng tin trước khi được kiểm tra. Giá trị như `alg`, `kid`, `iss` hoặc địa chỉ tìm khóa không được làm ứng dụng tự động tin một thuật toán, khóa hoặc máy chủ mới.
+Headers and payloads received over the network are untrusted prior to verification. Values such as `alg`, `kid`, `iss`, or key-lookup locations must not cause the application to automatically trust a new algorithm, key, or server.
 
-Ví dụ, một yêu cầu có issuer lạ không được khiến API tự tải khóa từ một URL bất kỳ rồi chấp nhận token bằng khóa vừa tải. Nếu cần dùng issuer chưa kiểm tra để định tuyến bước xác minh, chỉ được ánh xạ vào các cấu hình tin cậy đã được cho phép; sau đó vẫn phải xác minh token theo cấu hình được chọn.
+For example, a request bearing an unknown issuer must not cause the API to dynamically download keys from an arbitrary URL and accept the token using the downloaded key. If an unverified issuer must be used to route the verification step, it may only map to pre-approved trust configurations; the token must then still be verified against the selected configuration.
 
-`kid` chỉ là dữ liệu chọn khóa trong cơ chế được kiểm soát. Không dùng trực tiếp nó làm đường dẫn tệp, lệnh truy vấn không an toàn hoặc cách bỏ qua kiểm tra khi không tìm thấy khóa.
+`kid` is only key-selection data within a controlled mechanism. Do not use it directly as a file path, an unsafe query parameter, or a way to bypass verification when a key is not found.
 
-### 7.2. Không bỏ qua kiểm tra khi khóa hoặc metadata gặp lỗi
+### 7.2. Do not bypass validation when keys or metadata fail
 
-Khóa lạ, chữ ký sai hoặc thuật toán ngoài chính sách phải làm token bị từ chối. Không chuyển sang chế độ “chỉ decode” khi hệ thống danh tính không phản hồi.
+Unknown keys, invalid signatures, or disallowed algorithms must cause the token to be rejected. Never fall back to a "decode-only" mode when the identity system is unresponsive.
 
-Nếu sử dụng khóa đã cache và còn trong giới hạn tin cậy, cách tiếp tục kiểm tra phải tuân thủ chính sách vận hành đã đặc tả. Không đồng nhất việc nguồn metadata tạm lỗi với việc mọi token đều không kiểm tra được; cũng không coi lỗi đó là quyền bỏ qua xác minh.
+If cached keys are used while still within trust limits, continuation of validation must follow a specified operational policy. Do not equate a temporary metadata source failure with all tokens being unverifiable, and do not treat such an error as permission to skip verification.
 
-### 7.3. Opaque token và introspection
+### 7.3. Opaque tokens and introspection
 
-Với opaque token, API có thể tra cứu nguồn nội bộ hoặc dùng introspection được bảo vệ. RFC 7662 mô tả introspection để lấy trạng thái hoạt động và metadata phục vụ quyết định truy cập. Xem [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html#section-2).
+For opaque tokens, the API may query an internal source or use protected introspection. RFC 7662 describes introspection for obtaining active status and metadata to support access decisions. See [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html#section-2).
 
-Kết quả `active: true` chưa thay thế kiểm tra audience, scope và quyền trên đối tượng. Dữ liệu phải đến từ endpoint có thẩm quyền qua kênh được xác thực, với caller được phép truy vấn.
+An `active: true` response does not replace audience, scope, and object-level permission checks. Data must come from an authoritative endpoint over an authenticated channel, with an authorized caller.
 
-Nếu cache kết quả introspection, TTL và giới hạn độ cũ phải khớp thời hạn token cùng yêu cầu thu hồi. Khi không còn dữ liệu đủ mới cho một thao tác nhạy cảm, hệ thống phải xử lý theo chính sách đã chọn, không tự chuyển sang cho phép.
+If introspection results are cached, the TTL and staleness limits must align with token lifetimes and revocation requirements. When sufficiently fresh data is unavailable for a sensitive operation, the system must handle it per the chosen policy and never fall back to allowing access.
 
-## 8. Truyền và lưu token theo đúng ranh giới tin cậy
+## 8. Transmit and store tokens along proper trust boundaries
 
-Một request bearer token thường có dạng:
+A bearer token request typically looks like:
 
 ```http
 GET /orders/order-9001 HTTP/1.1
@@ -267,97 +267,97 @@ Host: orders.example.test
 Authorization: Bearer <access-token>
 ```
 
-Ký hiệu `<access-token>` là chỗ giữ chỗ, không phải giá trị credential. Request thực phải được truyền qua kênh bảo mật và chỉ đến máy chủ được phép nhận token.
+`<access-token>` is a placeholder, not a credential value. Actual requests must be transmitted over a protected channel and sent only to servers authorized to receive the token.
 
-### 8.1. Không để token trở thành dữ liệu chẩn đoán thông thường
+### 8.1. Do not let tokens become ordinary diagnostic data
 
-Token có thể đi qua gateway, reverse proxy, ứng dụng, tracing, bộ thu lỗi và hệ thống hỗ trợ khách hàng. Yêu cầu che dữ liệu chỉ ở một lớp không bảo đảm các lớp còn lại không lưu token.
+Tokens may pass through gateways, reverse proxies, applications, tracing, error collectors, and customer support tools. Redacting data at only one layer does not guarantee the remaining layers do not store tokens.
 
-Một chính sách có thể quy định:
+A policy might specify:
 
-> Access token thô không được xuất hiện trong URL, log, tracing attribute, thông báo lỗi, analytics hoặc tài liệu hỗ trợ được tạo tự động. Các thành phần phải có cấu hình loại bỏ hoặc che credential trước khi phát dữ liệu ra ngoài ranh giới xử lý được phép.
+> Raw access tokens must not appear in URLs, logs, tracing attributes, error messages, analytics, or automatically generated support artifacts. Components must be configured to strip or redact credentials before emitting data outside authorized processing boundaries.
 
-Đây là chính sách của hệ thống ví dụ, cần thực thi cả ở những công cụ thu request tự động. Không để cơ chế debug bật trong production vô hiệu hóa yêu cầu này.
+This is an example system policy and must also be enforced in automated request-capture tools. Do not allow debug modes enabled in production to disable this requirement.
 
-Không dùng token thật trong README, ảnh chụp màn hình hoặc dữ liệu test được chia sẻ. Nếu cần nhận diện token trong điều tra, dùng định danh được thiết kế cho audit hoặc một cơ chế fingerprint được kiểm soát; không mặc định log toàn bộ token để tiện đối chiếu.
+Do not use real tokens in READMEs, screenshots, or shared test data. If a token needs to be identified during an investigation, use an audit-designed identifier or a controlled fingerprinting mechanism; do not log the full token by default for convenience.
 
-### 8.2. Không gửi token tới mọi dịch vụ downstream
+### 8.2. Do not forward tokens to every downstream service
 
-Một dịch vụ nhận token của Orders API không mặc nhiên được chuyển tiếp nguyên token đó đến Payments API, dịch vụ phân tích hoặc một URL do người dùng cung cấp.
+A service that receives a token for the Orders API is not implicitly allowed to forward that same token to the Payments API, an analytics service, or a user-supplied URL.
 
-Trước khi chuyển tiếp cần kiểm tra:
+Before forwarding, verify:
 
-- Dịch vụ đích có được phép nhận credential đó không?
-- Audience của token có phù hợp không?
-- Có cần một credential khác với scope hẹp hơn hoặc quan hệ ủy quyền rõ hơn không?
-- Người gọi ban đầu và ứng dụng trung gian được ghi nhận, phân biệt như thế nào?
+- Is the target service authorized to receive that credential?
+- Is the token's audience appropriate?
+- Is a different credential with narrower scopes or a clearer delegation relationship required?
+- How are the original caller and the intermediate application recorded and distinguished?
 
-Không dùng một token quản trị chung cho mọi lời gọi giữa dịch vụ chỉ để tránh thiết kế quyền. Cách làm đó làm mất khả năng giới hạn tác động và quy trách nhiệm cho từng quan hệ truy cập.
+Do not use a single shared administrative token for all inter-service calls merely to avoid designing permissions. That practice destroys blast-radius containment and accountability for each access relationship.
 
-### 8.3. Nơi giữ token phụ thuộc loại client
+### 8.3. Where tokens are kept depends on the client type
 
-Client chạy ở máy chủ có thể giữ token phía server trong ranh giới được kiểm soát. Ứng dụng native có cơ chế lưu bí mật của nền tảng nhưng vẫn phải tính đến mất thiết bị hoặc client bị xâm nhập. JavaScript chạy trong trình duyệt có rủi ro bị mã cùng origin truy cập vào dữ liệu mà nó có quyền đọc.
+Server-side clients can hold tokens on the server within controlled boundaries. Native applications can use platform-provided secret storage, while still accounting for device loss or client compromise. JavaScript running in a browser faces the risk of same-origin code accessing any data it is permitted to read.
 
-Vì vậy cần chọn kiến trúc lưu token theo mô hình đe dọa. Nếu dùng backend giữ token thay cho trình duyệt, phải bảo vệ cả phiên giữa trình duyệt và backend. Nếu credential được gửi tự động bằng cookie, phải đánh giá CSRF; nếu token được mã JavaScript đọc, phải đánh giá khả năng lộ token khi có XSS. Không có một lựa chọn lưu trữ tự loại bỏ mọi rủi ro.
+Therefore, the token storage architecture must be chosen based on the threat model. If a backend holds tokens on behalf of a browser, the session between the browser and the backend must also be protected. If credentials are sent automatically via cookies, CSRF must be evaluated; if tokens are readable by JavaScript, token exposure under XSS must be evaluated. No single storage option automatically eliminates all risks.
 
-Cookie `HttpOnly` hạn chế JavaScript đọc giá trị cookie, nhưng không chứng minh ứng dụng đã miễn nhiễm XSS hoặc CSRF. Phải tách yêu cầu chống đánh cắp credential khỏi yêu cầu ngăn thực hiện hành động trái phép qua một client đang có phiên.
+An `HttpOnly` cookie restricts JavaScript from reading the cookie value, but does not prove the application is immune to XSS or CSRF. Requirements to prevent credential theft must be separated from requirements to prevent unauthorized actions performed through an active client session.
 
-## 9. Vòng đời, thay đổi quyền và thu hồi
+## 9. Lifecycle, permission changes, and revocation
 
-Access token cần được xem như một phần của vòng đời cấp quyền:
+An access token must be viewed as part of an authorization lifecycle:
 
 ```text
-Grant và chính sách cho phép
-    → phát hành token có giới hạn
-    → resource server kiểm tra trên request
-    → hết hạn hoặc thu hồi theo sự kiện
-    → chỉ phát hành token mới khi cơ sở cấp quyền vẫn hợp lệ
+Grant and authorization policy
+    → issue bounded token
+    → resource server validates on request
+    → expire or revoke on event
+    → issue new token only while the underlying grant remains valid
 ```
 
-### 9.1. Hết hạn không phải cùng một cơ chế với thu hồi
+### 9.1. Expiration is not the same mechanism as revocation
 
-Hết hạn dựa trên giới hạn thời gian của token. Thu hồi là quyết định ngừng chấp nhận token hoặc quan hệ cấp quyền trước giới hạn đó.
+Expiration relies on the token's time limit. Revocation is the decision to stop accepting a token or authorization relationship prior to that limit.
 
-Nếu JWT được resource server kiểm tra hoàn toàn offline, xóa token khỏi client hoặc thu hồi refresh token không làm chữ ký của access token đã phát hành mất hiệu lực. Muốn ngừng chấp nhận trước hạn cần cơ chế phù hợp như kiểm tra trạng thái hoặc một quyết định kiến trúc khác có hiệu lực tại resource server.
+If a JWT is validated completely offline by the resource server, deleting the token from the client or revoking the refresh token does not invalidate the signature of an already issued access token. Stopping acceptance before expiration requires an appropriate mechanism such as status checks or another architectural control enforced at the resource server.
 
-Tuổi thọ ngắn giảm thời gian credential có thể bị lạm dụng sau rò rỉ, nhưng không tự đáp ứng một yêu cầu thu hồi nhanh hơn tuổi thọ còn lại.
+Short lifetimes reduce the window during which a leaked credential can be abused, but do not by themselves satisfy a revocation requirement faster than the remaining lifetime.
 
-### 9.2. Quyền trong token có thể đã cũ
+### 9.2. Permissions inside a token can become stale
 
-Một token được cấp lúc 09:00 có role `payment_approver`. Đến 09:01, người dùng bị gỡ role. Nếu resource server chỉ đọc claim đã ký mà không có cơ chế cập nhật trạng thái, token có thể vẫn mang role đó đến khi hết hạn.
+A token issued at 09:00 contains the `payment_approver` role. At 09:01, the user is stripped of that role. If the resource server only reads signed claims without a state-update mechanism, the token may continue carrying that role until it expires.
 
-Thiết kế phải chọn rõ:
+The design must explicitly choose:
 
-- Cho phép sử dụng quyền chụp tại thời điểm phát hành trong một khoảng đã chấp thuận.
-- Kiểm tra chính sách hoặc entitlement hiện hành tại thời điểm xử lý.
-- Thu hồi token hoặc phiên liên quan khi có sự kiện thay đổi quyền.
-- Kết hợp các cơ chế, với giới hạn độ cũ đo được.
+- Allow using permissions captured at issuance time within an approved window.
+- Check active policies or entitlements at request-processing time.
+- Revoke related tokens or sessions when a permission-change event occurs.
+- Combine mechanisms, with a measurable staleness limit.
 
-Không thể đồng thời hứa “thay đổi quyền có hiệu lực trong năm giây” và dùng token quyền cũ trong nhiều phút mà không có cách kiểm tra bổ sung.
+You cannot simultaneously promise "permission changes take effect within five seconds" and honor stale-permission tokens for many minutes without an additional check.
 
-### 9.3. Viết rõ phạm vi và thời hạn thu hồi
+### 9.3. Explicitly state revocation scope and deadlines
 
-Một yêu cầu minh họa:
+An illustrative requirement:
 
-> Từ thời điểm `T0` mà quyết định thu hồi quyền được commit tại nguồn có thẩm quyền, mọi quyết định authorization mới của các API thuộc phạm vi phải từ chối quyền chỉ đến từ grant bị thu hồi muộn nhất tại `T0 + 5 giây`. Kiểm tra phải bao gồm token và cache được tạo trước `T0`.
+> From the time `T0` when a permission revocation decision is committed at the authoritative source, all new authorization decisions across in-scope APIs must reject permissions derived solely from the revoked grant no later than `T0 + 5 seconds`. Checks must cover tokens and caches created prior to `T0`.
 
-Con số năm giây là chính sách của ví dụ. Cần phân biệt thời điểm nhận yêu cầu, commit thu hồi, ngừng cấp token mới và thời điểm API thực sự từ chối token đã có.
+Five seconds is an example policy number. You must distinguish the time a request is received, when revocation is committed, when new token issuance stops, and when APIs actually reject existing tokens.
 
-Nếu chỉ thu hồi một token, các token khác từ cùng grant có còn hợp lệ không? Nếu khóa tài khoản, token ứng dụng độc lập có bị tác động không? Nếu logout một thiết bị, các phiên khác có giữ nguyên không? Những câu hỏi này phải được trả lời ở contract vòng đời thay vì để từng API tự suy đoán.
+If only a single token is revoked, do other tokens from the same grant remain valid? If an account is locked, are standalone application tokens affected? If one device logs out, do other sessions remain intact? These questions must be answered in the lifecycle contract rather than left for individual APIs to guess.
 
-### 9.4. Công việc đã bắt đầu cần chính sách riêng
+### 9.4. Already-started work needs its own policy
 
-Thu hồi access token không tự hoàn tác giao dịch đã commit hoặc dữ liệu đã tải. Với công việc dài, hàng đợi và kết nối liên tục, cần quy định các điểm kiểm tra lại quyền và hành vi khi token hết hạn hoặc grant bị thu hồi.
+Revoking an access token does not automatically roll back committed transactions or previously downloaded data. For long-running jobs, queues, and persistent connections, you must specify permission re-check points and behavior when a token expires or a grant is revoked.
 
-Ví dụ, một job xuất dữ liệu được tạo bằng token hợp lệ nhưng chưa chạy. Hệ thống phải biết job đại diện một ủy quyền độc lập sau khi được chấp nhận hay phải kiểm tra lại quyền lúc thực hiện. Không sao chép token vào message rồi coi đó là đủ cho một công việc chạy nhiều giờ sau.
+For example, a data-export job is created with a valid token but has not yet executed. The system must know whether the job represents an independent authorization once accepted or must re-verify permissions at execution time. Do not copy a token into a queue message and assume that suffices for a job running hours later.
 
-## 10. Phản hồi lỗi và quan sát vận hành
+## 10. Error responses and operational observability
 
-Phản hồi cần giúp client xử lý đúng mà không tiết lộ credential hoặc chi tiết nhạy cảm của chính sách.
+Responses must help the client handle errors appropriately without exposing credentials or sensitive policy details.
 
-Trong cơ chế bearer token, RFC 6750 phân biệt token không hợp lệ với quyền scope không đủ; các trường hợp tương ứng thường sử dụng HTTP 401 và 403 cùng ngữ nghĩa challenge được đặc tả. Xem [RFC 6750 — Error Codes](https://www.rfc-editor.org/rfc/rfc6750.html#section-3.1).
+In the bearer token mechanism, RFC 6750 distinguishes invalid tokens from insufficient scope permissions; corresponding cases typically use HTTP 401 and 403 with specified challenge semantics. See [RFC 6750 — Error Codes](https://www.rfc-editor.org/rfc/rfc6750.html#section-3.1).
 
-Ví dụ token đã hết hạn hoặc không hợp lệ:
+Example of an expired or invalid token:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -365,7 +365,7 @@ WWW-Authenticate: Bearer error="invalid_token"
 Cache-Control: no-store
 ```
 
-Ví dụ token hợp lệ nhưng thiếu scope theo contract của endpoint:
+Example of a valid token lacking the scope required by the endpoint contract:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -373,111 +373,111 @@ WWW-Authenticate: Bearer error="insufficient_scope"
 Cache-Control: no-store
 ```
 
-Đây là các ví dụ có credential được gửi và được xử lý trong cơ chế bearer. Khi request hoàn toàn không có credential hoặc sai cấu trúc, phải áp dụng quy tắc của giao thức cho đúng trường hợp, không sao chép cùng một payload lỗi vào mọi tình huống.
+These examples apply when a credential is sent and processed under the bearer mechanism. When a request has no credential at all or is malformed, protocol rules for that exact case must be applied rather than copying the same error payload into every situation.
 
-Một lỗi truy cập đối tượng cũng có thể cần quy tắc phản hồi riêng để không lộ sự tồn tại của tài nguyên. Không buộc mọi từ chối nghiệp vụ phải khai báo thiếu scope nếu scope thực ra đã đủ.
+An object-level access error may also require separate response rules so as not to leak resource existence. Do not force every business denial to report insufficient scope when the scope was actually sufficient.
 
-Phía vận hành cần phân biệt được các nhóm nguyên nhân như sai issuer, sai audience, hết hạn, chữ ký sai, trạng thái thu hồi, thiếu scope và lỗi nguồn kiểm tra. Thông tin chi tiết được bảo vệ trong hệ thống quan sát, không phản chiếu raw token hoặc mọi cấu hình nội bộ về client.
+Operations need to distinguish cause categories such as wrong issuer, wrong audience, expiration, invalid signature, revocation status, missing scope, and validation-source errors. Detailed information should be protected within observability systems rather than reflecting raw tokens or full internal configurations back to the client.
 
-Client không nên lặp vô hạn việc lấy token mới khi lỗi thực chất là sai audience hoặc thiếu quyền. Mọi vòng retry phải có giới hạn và xử lý riêng các lỗi không thể giải quyết bằng refresh.
+Clients must not infinitely loop requesting new tokens when the actual error is wrong audience or insufficient permissions. Every retry loop must be bounded and handle errors that cannot be resolved by refreshing separately.
 
-## 11. Ví dụ đặc tả cho Orders API
+## 11. Example specification for the Orders API
 
-Giả sử hệ thống có Orders API và Payments API tách biệt. Orders API tiếp nhận access token từ issuer đã cấu hình, chỉ cho đọc đơn trong tenant mà chủ thể được cấp quyền.
+Suppose the system has separate Orders API and Payments API services. The Orders API accepts access tokens from a configured issuer, allowing only reading orders within tenants for which the subject has been granted access.
 
-Các lựa chọn minh họa:
+Illustrative choices:
 
-- Audience của Orders API là `orders-api`.
-- Scope đọc đơn là `orders:read`.
-- Token người dùng và token workload được phân biệt theo contract của issuer.
-- Thời lượng phát hành access token tối đa 300 giây.
-- Độ lệch đồng hồ cho phép tối đa 30 giây, được tính vào thời gian chấp nhận.
-- Quyền bị thu hồi phải ngừng được dùng tại quyết định mới trong tối đa năm giây từ commit thu hồi.
+- The Orders API audience is `orders-api`.
+- The order-reading scope is `orders:read`.
+- User tokens and workload tokens are distinguished per the issuer contract.
+- Maximum access token issued lifetime is 300 seconds.
+- Maximum allowed clock skew is 30 seconds, factored into acceptance times.
+- Revoked permissions must cease to be honored in new decisions within at most five seconds of revocation commit.
 
-Điều cuối buộc thiết kế phải có cơ chế thu hồi hoặc kiểm tra quyền hiện hành phù hợp; chỉ dựa vào token 300 giây không đáp ứng yêu cầu đó.
+The last item forces the design to include an appropriate revocation or live permission check; relying solely on a 300-second token does not meet that requirement.
 
-| ID | Yêu cầu | Tiêu chí chấp nhận |
+| ID | Requirement | Acceptance criterion |
 |---|---|---|
-| AT-01 | Orders API chỉ chấp nhận access token theo loại và profile đã cấu hình | ID token, refresh token và client credential không được dùng thay access token dù có cấu trúc tương tự |
-| AT-02 | Issuer phải thuộc cấu hình tin cậy và metadata xác minh phải đến từ nguồn được phép | Token tự ký hoặc token từ issuer lạ bị từ chối; không tự tải khóa từ URL tùy ý trong token |
-| AT-03 | Audience phải chứa đúng `orders-api` theo contract | Token dành cho `payments-api` hoặc giá trị chỉ giống tiền tố không được truy cập Orders API |
-| AT-04 | JWT phải được xác minh chữ ký với thuật toán và khóa được phép trước khi tin claim | Sửa payload, chữ ký sai, `alg=none`, thuật toán ngoài chính sách hoặc khóa không được tin đều bị từ chối |
-| AT-05 | Token phải thỏa thời hạn và độ lệch đồng hồ đã đặc tả | Kiểm thử trước, đúng và sau các biên thời gian; không chấp nhận sai khác ngoài giới hạn |
-| AT-06 | Endpoint đọc đơn cần `orders:read` cùng quyền trên đơn được yêu cầu | Token đủ scope nhưng truy cập đơn ngoài quyền hoặc khác tenant vẫn bị từ chối |
-| AT-07 | Loại chủ thể và quan hệ với client phải phù hợp endpoint | Token workload không được diễn giải thành người dùng chỉ vì `sub` trùng một chuỗi định danh |
-| AT-08 | Authorization server không phát hành scope hoặc tài nguyên vượt quyền được phép của client và grant | Sửa yêu cầu token để xin quyền cao hơn không làm xuất hiện quyền ngoài chính sách |
-| AT-09 | Mọi điểm thực thi phải ngừng dùng quyền bị thu hồi trong tối đa năm giây từ `T0` | Replay token cũ qua các node và cache đã có trước thu hồi không vượt giới hạn |
-| AT-10 | Nguồn kiểm tra gặp lỗi không được khiến API bỏ qua xác minh hoặc dùng dữ liệu quá cũ cho thao tác nhạy cảm | Tiêm lỗi metadata/introspection; API tuân thủ chính sách độ cũ và không chuyển sang chỉ decode |
-| AT-11 | Token thô không được xuất hiện trong các kênh quan sát thuộc phạm vi | Token canary trong môi trường kiểm thử không xuất hiện nguyên dạng ở gateway log, tracing, lỗi và analytics |
-| AT-12 | Credential chỉ được gửi qua cơ chế và đến dịch vụ được phép | Query parameter mang token hoặc chuyển tiếp sang đích ngoài chính sách không trở thành đường truy cập hợp lệ |
-| AT-13 | Phản hồi lỗi phải đúng ngữ nghĩa giao thức và không làm lộ credential | Token lỗi và scope thiếu được xử lý phân biệt; thông báo không chứa raw token |
-| AT-14 | Việc đổi khóa và cấu hình token phải giữ các quy tắc tin cậy và thu hồi | Khóa mới được tiếp nhận qua nguồn đã cấu hình; khóa bị loại bỏ không được chấp nhận vượt chính sách |
+| AT-01 | Orders API only accepts access tokens matching the configured type and profile | ID tokens, refresh tokens, and client credentials cannot be used in place of access tokens even if similarly structured |
+| AT-02 | The issuer must be in the trusted configuration and verification metadata must come from an authorized source | Self-signed tokens or tokens from unknown issuers are rejected; keys are not fetched from arbitrary URLs in tokens |
+| AT-03 | Audience must contain the exact `orders-api` value per the contract | Tokens intended for `payments-api` or prefix-only matches cannot access the Orders API |
+| AT-04 | JWT signatures must be verified using approved algorithms and keys before trusting claims | Modified payloads, invalid signatures, `alg=none`, disallowed algorithms, or untrusted keys are all rejected |
+| AT-05 | Tokens must satisfy the specified lifetime and clock skew limits | Test before, at, and after time boundaries; no acceptance beyond the defined skew |
+| AT-06 | Order-read endpoints require `orders:read` plus permission on the requested order | Tokens with sufficient scope attempting to access unauthorized orders or other tenants are still rejected |
+| AT-07 | Subject type and client relationship must be appropriate for the endpoint | Workload tokens are not interpreted as human users merely because `sub` matches a user identifier format |
+| AT-08 | The authorization server does not issue scopes or resources exceeding what the client and grant are permitted | Modifying token requests to ask for higher privileges does not produce out-of-policy permissions |
+| AT-09 | All enforcement points must stop honoring revoked permissions within at most five seconds from `T0` | Replaying old tokens across nodes and caches that existed before revocation does not exceed the window |
+| AT-10 | Validation-source failures must not cause the API to skip verification or use overly stale data for sensitive operations | Inject metadata/introspection failures; the API obeys the staleness policy and does not fall back to decode-only |
+| AT-11 | Raw tokens must not appear in in-scope observability channels | Canary tokens in test environments do not appear verbatim in gateway logs, traces, errors, or analytics |
+| AT-12 | Credentials may only be sent via approved mechanisms and to authorized services | Tokens in query parameters or forwarded to out-of-policy destinations do not succeed as valid access paths |
+| AT-13 | Error responses must follow protocol semantics and not expose credentials | Malformed/invalid tokens and missing scopes are handled distinctly; messages contain no raw tokens |
+| AT-14 | Key rotation and token configuration changes must preserve trust and revocation rules | New keys are ingested via configured sources; retired keys are not accepted beyond policy limits |
 
-Tập yêu cầu này kết nối rủi ro với thành phần chịu trách nhiệm. AT-08 thuộc quá trình cấp token, AT-04 thuộc kiểm tra mật mã, AT-06 thuộc authorization nghiệp vụ và AT-11 cần nhiều lớp vận hành cùng thực hiện.
+This requirement set connects risks to responsible components. AT-08 belongs to token issuance, AT-04 to cryptographic validation, AT-06 to business authorization, and AT-11 requires multiple operational layers to enforce together.
 
-### Ma trận kết quả cho một endpoint đọc đơn
+### Result matrix for an order-read endpoint
 
-| Token | Quyền trên đơn | Kết quả mong đợi |
+| Token | Permission on order | Expected result |
 |---|---|---|
-| Hợp lệ, đúng audience, có `orders:read` | Có quyền trong tenant phù hợp | Có thể xử lý request nếu các điều kiện nghiệp vụ khác đạt |
-| Hợp lệ về chữ ký nhưng sai audience | Bất kỳ | Từ chối ở bước kiểm tra token |
-| Hợp lệ, đúng audience nhưng thiếu scope | Có quyền trên đối tượng | Từ chối theo yêu cầu scope |
-| Hợp lệ và đủ scope | Không có quyền trên đối tượng | Từ chối authorization trên đối tượng |
-| Đã bị thu hồi theo cơ chế đang áp dụng | Có quyền trước đó | Từ chối sau mốc hiệu lực thu hồi |
-| Là ID token thay vì access token | Có thông tin định danh đúng | Từ chối sai loại credential |
+| Valid, correct audience, has `orders:read` | Authorized within the appropriate tenant | Request may proceed if other business conditions pass |
+| Valid signature but wrong audience | Any | Rejected at token validation step |
+| Valid, correct audience, but missing scope | Authorized on object | Rejected due to scope requirement |
+| Valid and sufficient scope | Unauthorized on object | Rejected at object-level authorization |
+| Revoked per active mechanism | Previously authorized | Rejected after revocation effective point |
+| Is an ID token instead of an access token | Valid identity info | Rejected due to wrong credential type |
 
-Ma trận giúp tránh một phép kiểm tra duy nhất kiểu “token valid” che khuất nhiều điều kiện có kết quả khác nhau.
+This matrix prevents a single check like "token valid" from obscuring distinct conditions that yield different outcomes.
 
-## 12. Các tình huống kiểm thử từ góc nhìn lạm dụng
+## 12. Test scenarios from an abuse perspective
 
-### Tình huống A — Dùng token giữa hai API
+### Scenario A — Cross-API token reuse
 
-Lấy token hợp lệ dành cho Orders API và gửi đến Payments API. Giữ nguyên issuer và chữ ký để chứng minh lỗi không nằm ở việc sửa token.
+Obtain a valid token intended for the Orders API and send it to the Payments API. Keep the issuer and signature intact to demonstrate the failure is not caused by tampering with the token.
 
-Kết quả mong đợi là Payments API từ chối vì token không dành cho tài nguyên đó. Nếu API chỉ kiểm tra chữ ký, bài kiểm thử sẽ phát hiện ranh giới audience chưa được thực thi.
+The expected outcome is that the Payments API rejects it because the token is not intended for that resource. If the API only checks the signature, this test will expose the missing audience boundary.
 
-### Tình huống B — Thay đổi đối tượng nhưng giữ token
+### Scenario B — Changing the object while keeping the token
 
-Đăng nhập bằng một tài khoản có quyền đọc đơn A, sau đó thay `orderId` thành đơn B thuộc người dùng hoặc tenant khác.
+Log in with an account authorized to read order A, then change `orderId` to order B belonging to a different user or tenant.
 
-Token có thể vượt toàn bộ kiểm tra mật mã và scope. Resource server vẫn phải từ chối nếu chủ thể không có quyền trên đơn B. Đây là bằng chứng kiểm tra token và kiểm tra quyền đối tượng đã được tách đúng trách nhiệm.
+The token may pass all cryptographic and scope checks. The resource server must still reject the request if the subject lacks permission on order B. This proves token validation and object-level authorization responsibilities are properly separated.
 
-### Tình huống C — Đưa ID token vào header gọi API
+### Scenario C — Sending an ID token in the API authorization header
 
-Gửi một ID token được phát hành hợp lệ từ cùng hệ thống danh tính đến endpoint nhận access token.
+Send a validly issued ID token from the same identity system to an endpoint expecting an access token.
 
-API phải từ chối theo contract của access token. Kiểm thử cần tránh kết luận chỉ dựa vào cùng khóa ký hoặc sự tồn tại của `sub`; những điều đó không đủ phân biệt mục đích credential.
+The API must reject it per the access token contract. Testing must avoid concluding validity based solely on the same signing key or the presence of `sub`; those are insufficient to distinguish credential purpose.
 
-### Tình huống D — Thu hồi trong lúc cache còn nóng
+### Scenario D — Revocation while caches are warm
 
-Gọi nhiều node để chúng có token hoặc kết quả introspection trong cache. Thu hồi grant hoặc quyền theo phạm vi kiểm thử rồi tiếp tục dùng token cũ qua từng node.
+Call multiple nodes so they hold the token or introspection result in cache. Revoke the grant or permissions within the test scope, then continue using the old token against each node.
 
-Đo từ mốc commit thu hồi đến quyết định từ chối thực tế. Một phản hồi thành công từ endpoint thu hồi không thay thế kết quả quan sát tại resource server.
+Measure from revocation commit to actual denial decisions. A successful response from the revocation endpoint does not substitute for observing enforcement at the resource server.
 
-### Tình huống E — Không tìm thấy khóa hoặc nguồn kiểm tra lỗi
+### Scenario E — Missing key or validation-source failure
 
-Gửi token có `kid` không biết, hoặc làm nguồn metadata/introspection không truy cập được trong môi trường kiểm thử.
+Send a token with an unknown `kid`, or make the metadata/introspection source unreachable in the test environment.
 
-Ứng dụng không được bỏ qua chữ ký, tin claim chưa xác minh hoặc dùng dữ liệu quá cũ ngoài chính sách. Đồng thời cần quan sát khả năng kiểm soát số lần tải metadata để request độc hại không gây khuếch đại chi phí.
+The application must not skip signature checks, trust unverified claims, or use stale data beyond policy. Also observe controls on metadata fetch frequency so malicious requests cannot trigger amplification.
 
-### Tình huống F — Credential rò rỉ qua tầng trung gian
+### Scenario F — Credential leakage through intermediary layers
 
-Sử dụng token canary chỉ dành cho môi trường kiểm thử, gửi request qua gateway và các đường lỗi đã xác định. Tìm giá trị canary trong các kênh quan sát được cấp quyền kiểm tra.
+Use a test-only canary token, sending requests through the gateway and defined error paths. Search for the canary value across authorized observability channels.
 
-Kết quả không được chỉ dựa vào log ứng dụng chính. Proxy, tracing và bộ thu lỗi tự động cũng có thể nhận bản sao header. Dữ liệu kiểm thử có chứa credential phải được quản lý và dọn theo quy trình của môi trường.
+Results must not rely solely on main application logs. Proxies, tracing, and automated error collectors may also capture header copies. Test data containing credentials must be managed and cleaned up per environment procedures.
 
-## 13. Những cách đặc tả cần tránh
+## 13. Specification pitfalls to avoid
 
-| Cách viết mơ hồ hoặc sai | Điều cần làm rõ |
+| Vague or incorrect phrasing | What must be clarified |
 |---|---|
-| API chỉ cần JWT hợp lệ | Loại token, issuer, audience, thuật toán, thời gian, trạng thái và authorization |
-| Có chữ ký thì token được mã hóa | Phân biệt tính toàn vẹn với tính bí mật của payload |
-| Có scope đọc là đọc được mọi bản ghi | Kiểm tra quyền trên hành động, đối tượng và tenant |
-| Token sống ngắn | Thời lượng tối đa, độ lệch đồng hồ và ngân sách rủi ro |
-| Logout xong thì mọi access token hết hiệu lực | Phạm vi, cơ chế truyền thu hồi và thời hạn tại resource server |
-| Gỡ role có hiệu lực ngay | Cách xử lý claim cũ, cache và kiểm tra quyền hiện hành |
-| Dùng một token cho mọi microservice | Audience, scope và quan hệ ủy quyền cần thiết cho từng đích |
-| Không log token ở backend là đủ | Kiểm tra cả gateway, proxy, tracing, lỗi và công cụ hỗ trợ |
-| `jti` làm token không thể dùng lại | Nêu cơ chế thực thi nếu cần chống replay hoặc giới hạn sử dụng |
+| The API just needs a valid JWT | Token type, issuer, audience, algorithm, time bounds, status, and authorization |
+| Being signed means the token is encrypted | Distinguish payload integrity from confidentiality |
+| Having read scope allows reading all records | Enforce action, object, and tenant permissions |
+| Short-lived tokens | Maximum lifetime, clock skew, and risk budget |
+| Logging out invalidates all access tokens | Scope, revocation propagation mechanism, and deadlines at the resource server |
+| Removing a role takes effect immediately | Handling stale claims, caches, and live permission checks |
+| Use one token for all microservices | Audience, scope, and delegation relationships needed for each target |
+| Not logging tokens in the backend is enough | Check gateways, proxies, tracing, errors, and support tools |
+| `jti` prevents token reuse | Specify the enforcement mechanism if replay prevention or usage limits are needed |
 
-Access token chỉ trở thành một kiểm soát bảo mật có thể kiểm chứng khi cả bên phát hành, client và resource server cùng tuân thủ một contract rõ ràng. Contract đó phải chỉ ra quyền được cấp, giới hạn tài nguyên và thời gian, cách xác minh, cách thay đổi hoặc chấm dứt quyền, rồi liên kết từng điều kiện với bằng chứng kiểm thử cụ thể.
+An access token only becomes a verifiable security control when the issuer, client, and resource server all adhere to an explicit contract. That contract must state the granted permissions, resource and time limits, validation rules, how permissions are changed or terminated, and tie each condition to concrete test evidence.

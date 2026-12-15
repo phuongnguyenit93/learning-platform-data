@@ -1,191 +1,191 @@
-# Pattern matching trong phân loại dữ liệu tự động
+# Pattern matching in automated data classification
 
-## 1. Pattern matching là gì và giải quyết vấn đề nào?
+## 1. What is pattern matching and what problem does it solve?
 
-**Pattern matching (khớp mẫu)** là phương pháp xác định những đoạn dữ liệu phù hợp với một quy tắc về **chuỗi, cấu trúc, định dạng, từ khóa hoặc ngữ cảnh** đã được mô tả trước. Trong phân loại dữ liệu tự động, kết quả khớp mẫu được dùng làm **tín hiệu** cho biết tài sản có khả năng chứa một nhóm thông tin cần xem xét, chẳng hạn dữ liệu liên hệ, mã định danh, secret, điều khoản hợp đồng hoặc thông tin nội bộ.
+**Pattern matching** is a method for identifying data segments that conform to predefined rules regarding **strings, structures, formats, keywords, or context**. In automated data classification, pattern matching results serve as **signals** indicating that an asset likely contains a category of information requiring review, such as contact details, identifiers, secrets, contract clauses, or internal information.
 
-Ví dụ, bộ quét nhận thấy văn bản có cụm **“access_token=”** đi kèm chuỗi ký tự có dạng giá trị cấu hình. Đây là tín hiệu cần kiểm tra: giá trị có thể là secret thật, chuỗi minh họa hoặc nội dung được trích dẫn từ tài liệu hướng dẫn. **Khớp mẫu không tự chứng minh giá trị là secret đang hoạt động**, càng không tự động xác định toàn bộ tài liệu thuộc nhãn nào.
+For example, a scanner detects the phrase **“access_token=”** followed by a character string shaped like a configuration value. This is a signal requiring inspection: the value might be a real secret, an illustrative string, or content quoted from a tutorial. **A pattern match does not prove the value is an active secret**, much less automatically determine the classification label of the entire document.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, pattern matching giúp hỗ trợ chuỗi công việc **kiểm kê → phát hiện dấu hiệu dữ liệu nhạy cảm → đánh giá tác động và mục đích xử lý → đề xuất nhãn → gắn control → kiểm tra lại trong toàn bộ vòng đời**. Nó đặc biệt hữu ích khi tổ chức cần rà soát nhiều file, dòng log, payload API, bảng xuất CSV hoặc tài liệu phi cấu trúc mà người quản trị không thể đọc thủ công từng mục.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, pattern matching supports the workflow **inventory → sensitive data signal detection → impact and purpose assessment → label proposal → control assignment → lifecycle re-verification**. It is especially useful when an organization must inspect numerous files, log lines, API payloads, CSV exports, or unstructured documents that administrators cannot review manually item by item.
 
-Một hệ thống hoạt động tốt không chỉ “tìm được chuỗi”, mà còn phải biết **khớp ở đâu, quy tắc nào đã khớp, phạm vi nào được quét, tín hiệu đáng tin đến mức nào, ai được xem bằng chứng và hành động gì được phép tiếp theo**.
+A well-functioning system does not merely "find strings"; it must also know **where the match occurred, which rule matched, what scope was scanned, how reliable the signal is, who may view the evidence, and what actions are permitted next**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt pattern matching với xác thực giá trị, phân loại theo ngữ cảnh và quyết định cấp quyền.
-2. Thiết kế các quy tắc từ khóa, regex, kiểm tra định dạng và điều kiện bổ sung để giảm cảnh báo sai.
-3. Xây pipeline phát hiện có kiểm soát đầu vào, khả năng quét, metadata bằng chứng và cơ chế review.
-4. Hiểu false positive, false negative, precision, recall và giới hạn của điểm tin cậy.
-5. Áp dụng biện pháp tránh ReDoS, xử lý tài liệu quá lớn, Unicode, log và bản sao chứa thông tin nhạy cảm.
-6. Biến tín hiệu thành nhãn đề xuất và control đúng mục đích, có thể kiểm tra và truy vết.
+1. Distinguish pattern matching from value validation, contextual classification, and authorization decisions.
+2. Design keyword rules, regexes, format checks, and supplementary conditions to reduce false alerts.
+3. Build a detection pipeline with input controls, scan coverage tracking, evidence metadata, and review workflows.
+4. Understand false positives, false negatives, precision, recall, and the limitations of confidence scores.
+5. Apply measures to prevent ReDoS and handle oversized documents, Unicode, logs, and copies containing sensitive data.
+6. Translate signals into proposed labels and purpose-bound controls that are verifiable and traceable.
 
-## 2. Pattern matching không đồng nghĩa classification
+## 2. Pattern matching is not classification
 
-Hãy tách bốn lớp trách nhiệm:
+Separate four layers of responsibility:
 
-| Lớp | Trả lời câu hỏi | Kết quả ví dụ |
+| Layer | Question answered | Example result |
 | --- | --- | --- |
-| **Detection (phát hiện)** | Có đoạn nào phù hợp với mẫu được định nghĩa không? | Một chuỗi khớp mẫu dạng token. |
-| **Validation (kiểm tra giá trị)** | Chuỗi đó có cấu trúc hợp lệ hơn theo quy tắc bổ sung không? | Độ dài và tập ký tự đáp ứng bộ kiểm tra định dạng. |
-| **Contextual assessment (đánh giá ngữ cảnh)** | Giá trị có ý nghĩa gì trong tài liệu, có thể gây tác động gì nếu lộ? | Chuỗi nằm trong file cấu hình sản xuất, không phải bài hướng dẫn minh họa. |
-| **Classification & enforcement** | Nên gắn nhãn nào và áp dụng quyền/chia sẻ/retention gì? | Đề xuất nhãn bảo vệ cao; hạn chế chia sẻ và yêu cầu owner xem xét. |
+| **Detection** | Does any segment match a defined pattern? | A string matches a token-like pattern. |
+| **Validation** | Does the string have a more valid structure under additional rules? | Length and character set satisfy a format validator. |
+| **Contextual assessment** | What does the value mean in the document, and what impact would exposure cause? | The string sits in a production config file, not an illustrative tutorial. |
+| **Classification & enforcement** | Which label should be assigned and what access/sharing/retention applies? | Propose a high protection label; restrict sharing and require owner review. |
 
-Một mẫu số điện thoại có thể khớp với **dữ liệu test**, thông tin liên lạc đã được phép công khai hoặc số cá nhân trong hồ sơ khách hàng. Nhãn của cả tài sản phải phụ thuộc nội dung kết hợp, mục đích, người nhận và chính sách tổ chức. Không thể kết luận mọi chuỗi trông giống số điện thoại đều là thông tin cá nhân của một người đã xác minh.
+A phone number pattern can match **test data**, publicly approved contact info, or personal numbers in customer records. An asset's overall label must depend on combined content, purpose, recipients, and organizational policy. You cannot conclude that every phone-number-like string is personal data of a verified individual.
 
-Ngược lại, một tài liệu chiến lược kinh doanh hoặc ghi chú nhạy cảm có thể **không chứa bất kỳ mẫu dễ phát hiện nào**. Không khớp regex không phải bằng chứng tài liệu an toàn. Đây là lý do cần kết hợp pattern matching với metadata tài sản, phân loại dựa trên ngữ cảnh và review có thẩm quyền.
+Conversely, a business strategy document or sensitive note may **contain no easily detectable patterns at all**. Matching no regex is not proof that a document is safe. This is why pattern matching must be combined with asset metadata, context-based classification, and authorized review.
 
-## 3. Các dạng pattern thường dùng
+## 3. Common pattern types
 
-| Dạng | Cơ chế | Ví dụ use case | Điểm cần cẩn trọng |
+| Type | Mechanism | Example use case | Caution points |
 | --- | --- | --- | --- |
-| **Exact match** | Khớp nguyên văn một từ/cụm. | Phát hiện nhãn “CONFIDENTIAL” trong header. | Không hiểu ngữ cảnh phủ định; có thể xuất hiện trong tài liệu hướng dẫn. |
-| **Keyword dictionary** | Khớp từ/cụm theo từ điển và biến thể. | “Nội bộ”, “không công bố”, “bí mật kinh doanh”. | Đa nghĩa, tiếng Việt có dấu/không dấu, ngôn ngữ khác. |
-| **Regular expression (regex)** | Mẫu hình thức gồm ký tự, vị trí, tập ký tự, số lần lặp. | Trường “token=” hoặc mã có định dạng cố định. | False positive, false negative, hiệu năng và ReDoS. |
-| **Format + validation** | Khớp sơ bộ rồi kiểm tra thêm độ dài, checksum hoặc quy tắc định dạng. | Một số loại mã định danh, số tài khoản hoặc mã thẻ. | Checksum hợp lệ không chứng minh danh tính hay quyền sở hữu. |
-| **Context window** | Xem các từ xuất hiện gần mẫu. | “API key”, “production”, “example”, “redacted”. | Ngữ cảnh có thể trải qua nhiều dòng, bảng, attachment. |
-| **Compound rule** | Kết hợp nhiều tín hiệu AND/OR, khoảng cách và trọng số. | Số liên hệ + địa chỉ + thông tin giao dịch. | Cần định nghĩa cách phối hợp, xử lý xung đột. |
-| **Location/metadata rule** | Xét nguồn, đường dẫn logic, nhãn sẵn có, chủ sở hữu. | File trong kho hợp đồng nội bộ. | Vị trí lưu không đảm bảo nội dung hoặc nhãn đúng. |
-| **Allowlist/exception rule** | Nhận diện trường hợp minh họa hoặc nguồn đã được duyệt. | Bộ dữ liệu giả có mã tham chiếu cố định. | Ngoại lệ quá rộng có thể che giấu giá trị thật. |
+| **Exact match** | Matches a literal word or phrase. | Detecting a “CONFIDENTIAL” label in a header. | Does not understand negation context; may appear in tutorials. |
+| **Keyword dictionary** | Matches words/phrases from a dictionary and variants. | “Internal”, “non-public”, “trade secret”. | Polysemy, diacritics vs. unaccented Vietnamese, multiple languages. |
+| **Regular expression (regex)** | Formal pattern of characters, positions, classes, and repetitions. | “token=” fields or fixed-format codes. | False positives, false negatives, performance, and ReDoS. |
+| **Format + validation** | Preliminary match followed by length, checksum, or format checks. | Certain identifier types, account numbers, or card numbers. | A valid checksum does not prove identity or ownership. |
+| **Context window** | Inspects words appearing near the match. | “API key”, “production”, “example”, “redacted”. | Context may span across lines, tables, or attachments. |
+| **Compound rule** | Combines multiple signals with AND/OR, proximity, and weights. | Contact number + address + transaction info. | Requires defining combination logic and conflict resolution. |
+| **Location/metadata rule** | Examines source, logical path, existing labels, owner. | Files in an internal contracts repository. | Storage location does not guarantee accurate content or labels. |
+| **Allowlist/exception rule** | Identifies illustrative cases or approved sources. | Synthetic datasets with fixed reference codes. | Overly broad exceptions can conceal real values. |
 
-Trong thực tế, các quy tắc tốt thường gồm **phát hiện + kiểm tra bổ sung + ngữ cảnh + giới hạn phạm vi + quyết định cần review**, thay vì một regex duy nhất.
+In practice, strong rules combine **detection + supplementary validation + context + scope limits + review decision**, rather than relying on a single regex.
 
-### Quy tắc tốt cần chỉ rõ đơn vị áp dụng
+### Good rules specify the unit of application
 
-Một pattern có thể khớp ở **một trường database, một đoạn văn, một trang PDF, một ô Excel, một file đính kèm hoặc toàn bộ gói tài liệu**. Nhãn hiệu lực có thể được áp ở cấp khác. Ví dụ: chỉ một dòng chứa secret trong file cấu hình có thể đủ để yêu cầu bảo vệ cả file, trong khi một báo cáo tổng hợp đã được đánh giá lại có thể không cần kế thừa toàn bộ nhãn của dữ liệu nguồn.
+A pattern may match at **a database field, a paragraph, a PDF page, an Excel cell, an attachment, or an entire document package**. The effective label may apply at a different granularity. For example, a single line holding a secret inside a configuration file can warrant protecting the entire file, whereas a re-evaluated aggregated report may not need to inherit every label of its source data.
 
-## 4. Thiết kế regex: từ biểu thức đến bằng chứng
+## 4. Designing regex: from expressions to evidence
 
-Regex hữu ích khi có **dấu hiệu hình thức đủ rõ**, chẳng hạn một mã nội bộ theo định dạng “DOC-” theo sau là sáu chữ số, hoặc câu gán cấu hình có khóa “access_token”. Nhưng phải xác định regex dùng để tìm **ứng viên cần kiểm tra**, không phải quyết định dữ liệu thật hay giả.
+Regex is helpful when there are **clear formal indicators**, such as an internal code formatted as “DOC-” followed by six digits, or a configuration assignment with key “access_token”. However, regex must be positioned as finding **candidates for verification**, not deciding whether data is real or fake.
 
-### 4.1. Một số mẫu minh họa
+### 4.1. Illustrative patterns
 
-| Mục tiêu | Regex minh họa | Ý nghĩa và giới hạn |
+| Target | Illustrative regex | Meaning and limitations |
 | --- | --- | --- |
-| Mã tài liệu giả định | \bDOC-[0-9]{6}\b | Phát hiện chuỗi DOC- và sáu chữ số; không chứng minh tài liệu tồn tại. |
-| Trường gán dạng token | (?i)\baccess[_ -]?token\s*[:=]\s*[A-Za-z0-9_-]{12,64}\b | Dò chuỗi có khóa gợi ý secret; có thể trùng mã mẫu trong hướng dẫn. |
-| Nhãn nội bộ | (?i)\bCONFIDENTIAL\b | Phát hiện từ chỉ mức bảo vệ trong văn bản Latin; không tự khẳng định nhãn file. |
-| Mã đơn ví dụ | \bORD-[A-Z0-9]{8}\b | Khớp quy ước mã đơn **giả định**, cần kiểm tra theo schema thực tế. |
+| Hypothetical document ID | \bDOC-[0-9]{6}\b | Detects DOC- and six digits; does not prove the document exists. |
+| Token-like assignment | (?i)\baccess[_ -]?token\s*[:=]\s*[A-Za-z0-9_-]{12,64}\b | Probes for strings with secret-like keys; may match sample code in guides. |
+| Internal label | (?i)\bCONFIDENTIAL\b | Detects a protection-level keyword in Latin text; does not verify the file's label. |
+| Example order ID | \bORD-[A-Z0-9]{8}\b | Matches a **hypothetical** order ID convention; must be checked against actual schemas. |
 
-**Chú ý:** các biểu thức trong bảng là **regex để dạy cách thiết kế mẫu**, không phải bộ nhận diện chuẩn cho toàn bộ thông tin cá nhân, secret hoặc chứng từ. Cú pháp boundary **\b** và cách viết cờ **(?i)** khác nhau về hỗ trợ/Unicode tùy regex engine; cần kiểm thử bằng chính runtime triển khai. Khi đặt regex trong chuỗi Java/JSON/YAML, quy tắc escape còn phụ thuộc lớp chứa.
+**Note:** the expressions in this table are **teaching regexes**, not standard recognizers for all personal data, secrets, or documents. Support for **\b** word boundaries and **(?i)** flags varies across regex engines, especially with Unicode; always test with the actual deployment runtime. When embedding regex inside Java/JSON/YAML strings, escaping rules also depend on the enclosing format.
 
-### 4.2. Những cấu phần cần hiểu
+### 4.2. Components to understand
 
-- **Character class:** [A-Z], [0-9] cho nhóm ký tự.
-- **Quantifier:** {6} chính xác sáu ký tự; {12,64} từ 12 đến 64 ký tự.
-- **Anchor:** ^, $ cho đầu/cuối chuỗi hoặc dòng theo chế độ runtime.
-- **Boundary:** \b giúp giảm một số lần khớp bên trong từ, nhưng không giải quyết mọi trường hợp Unicode.
-- **Grouping:** (?:...) dùng để nhóm lựa chọn không cần capture; (...) khi cần capture có chủ đích.
-- **Alternation:** foo|bar cho hai khả năng.
-- **Flag:** case-insensitive, multiline, Unicode-aware theo engine.
+- **Character class:** [A-Z], [0-9] for character sets.
+- **Quantifier:** {6} for exactly six characters; {12,64} for 12 to 64 characters.
+- **Anchor:** ^, $ for start/end of string or line depending on runtime mode.
+- **Boundary:** \b reduces certain mid-word matches, though it does not handle all Unicode or punctuation cases.
+- **Grouping:** (?:...) for non-capturing alternation groups; (...) when intentional capture is needed.
+- **Alternation:** foo|bar for two alternatives.
+- **Flag:** case-insensitive, multiline, Unicode-aware depending on the engine.
 
-Không nên mở rộng một regex ngắn thành biểu thức chứa hàng chục nhóm lồng nhau chỉ để tránh mọi trường hợp sai. Khi logic gồm nhiều điều kiện, **tách bước khớp sơ bộ và bước validator bằng code thường dễ kiểm chứng hơn**.
+Avoid expanding a concise regex into dozens of nested groups just to eliminate every edge case. When logic involves multiple conditions, **separating preliminary matching from a code-based validator is usually easier to verify**.
 
-### 4.3. Validation sau matching
+### 4.3. Post-matching validation
 
-Với một trường có thuật toán kiểm tra chữ số, có thể:
+For a field with a digit-verification algorithm, you can:
 
-1. Khớp ứng viên có chiều dài và ký tự hợp lý.
-2. Chuẩn hóa những dấu phân tách được phép.
-3. Kiểm tra cấu trúc và checksum nếu chuẩn định dạng thật sự áp dụng.
-4. Xem thêm ngữ cảnh: trường trong hồ sơ thật hay tài liệu test?
-5. Trả về **tín hiệu có lý do** cho classifier.
+1. Match candidates with plausible length and characters.
+2. Normalize permitted separator characters.
+3. Validate structure and checksum if a real format standard genuinely applies.
+4. Check context: is the field in a real record or a test document?
+5. Return a **signal with rationale** to the classifier.
 
-Checksum hợp lệ **không xác minh người sở hữu, tài khoản đang hoạt động hay dữ liệu được phép xử lý**. Mẫu không đạt checksum cũng có thể là dữ liệu nhạy cảm sai định dạng do lỗi nhập liệu; không được tự kết luận có thể công khai.
+A valid checksum **does not verify the owner, an active account, or permitted processing**. Candidates failing checksums may still be sensitive data mistyped during entry; never assume they can be made public.
 
-## 5. Ngữ cảnh quyết định giá trị của một match
+## 5. Context determines the value of a match
 
-Một quy tắc không chỉ cần biết “có chuỗi giống token”, mà cần xem **các dấu hiệu xung quanh và nguồn dữ liệu**.
+A rule needs more than "a token-like string exists"—it must examine **surrounding signals and data provenance**.
 
-### 5.1. Tín hiệu hỗ trợ
+### 5.1. Supporting signals
 
-Ví dụ, một match dạng gán khóa sẽ đáng xem xét hơn nếu nó xuất hiện trong file cấu hình, nằm gần từ “production”, hoặc được sử dụng bởi thành phần kết nối dịch vụ. Nhưng các điều kiện này **không chứng minh secret còn hiệu lực**. Nếu nghi có secret thật, cần xác minh qua quy trình an toàn; không dùng thử token trên dịch vụ ngoài thẩm quyền để “kiểm tra”.
+For instance, a key-assignment match warrants closer attention if it appears in a config file, sits near the word “production”, or is used by a service connector. Yet these conditions **do not prove the secret is still active**. When a real secret is suspected, verify via secure workflows; never test tokens against unauthorized external services to "check" them.
 
-### 5.2. Tín hiệu làm giảm độ chắc chắn
+### 5.2. Signals that reduce certainty
 
-Các từ “sample”, “example”, “dummy”, “redacted”, “placeholder” có thể báo đây là dữ liệu minh họa. Tuy nhiên, một file tên “test” vẫn có thể chứa token sản xuất bị dán nhầm. **Không nên dùng một từ khóa ngoại lệ để vô hiệu hóa mọi cảnh báo**.
+Words like “sample”, “example”, “dummy”, “redacted”, or “placeholder” may indicate illustrative data. However, a file named “test” can still hold an accidentally pasted production token. **Never use a single exception keyword to suppress all alerts.**
 
-### 5.3. Cửa sổ ngữ cảnh và cấu trúc tài liệu
+### 5.3. Context windows and document structure
 
-Tín hiệu có thể ở đầu dòng, ngữ cảnh ở dòng kế tiếp, còn dữ liệu liên quan nằm trong bảng hoặc attachment. Cửa sổ cố định 30 ký tự có thể quá hẹp; cửa sổ quá rộng lại tạo match sai quan hệ. Cần chọn theo định dạng, trích xuất và thử nghiệm thực tế.
+A signal may sit at the start of a line, its context on the next line, and related data inside a table or attachment. A fixed 30-character window may be too narrow; an overly wide window creates false correlations. Choose windows based on format, extraction design, and empirical testing.
 
-| Match | Ngữ cảnh giả định | Đánh giá sơ bộ |
+| Match | Hypothetical context | Preliminary assessment |
 | --- | --- | --- |
-| DOC-123456 | Ví dụ minh họa định dạng trong hướng dẫn đào tạo. | Có mẫu, chưa phải tín hiệu nhạy cảm đáng kể nếu không có dữ liệu khác. |
-| access_token=EXAMPLETOKENONLY1234 | Trang hướng dẫn có chú thích “giá trị giả”. | Có tín hiệu theo mẫu; có thể chuyển review hoặc giảm ưu tiên theo quy tắc đủ chặt. |
-| access_token=... | File cấu hình triển khai vào môi trường thật. | Cần bảo vệ và kiểm tra secret theo quy trình có thẩm quyền. |
-| Tên + số liên hệ + địa chỉ | Bảng giao nhận khách hàng trong tệp export. | Cần xét tổ hợp định danh, mục đích và phạm vi lộ lọt. |
+| DOC-123456 | Format illustration in a training guide. | Pattern present, not significant sensitivity signal without other data. |
+| access_token=EXAMPLETOKENONLY1234 | Documentation page annotated "dummy value". | Pattern signal present; may route to review or lower priority under sufficiently strict rules. |
+| access_token=... | Config file deployed to production environment. | Must protect and inspect secret via authorized process. |
+| Name + contact number + address | Customer delivery table in an export file. | Assess combined identifiers, purpose, and exposure scope. |
 
-**Không đưa nguyên match nhạy cảm vào kết quả hiển thị rộng** chỉ để giải thích tại sao detector khớp; lưu loại tín hiệu, vị trí hoặc tham chiếu bằng chứng là đủ trong nhiều trường hợp.
+**Do not expose raw sensitive matches in broad display outputs** merely to explain why a detector fired; storing signal type, location, or an evidence reference suffices in many cases.
 
-## 6. Chuẩn hóa dữ liệu trước matching: lợi ích và rủi ro
+## 6. Normalizing data before matching: benefits and risks
 
-Nội dung thực tế có thể chứa **Unicode, tiếng Việt có dấu, chữ hoa/thường, khoảng trắng không chuẩn, dấu phân tách, chữ từ OCR và ký tự tương đồng hình thức**.
+Real-world content may contain **Unicode, accented Vietnamese, mixed casing, non-standard whitespace, separators, OCR output, and visually similar homoglyphs**.
 
-### 6.1. Những bước có thể cần
+### 6.1. Steps that may be needed
 
-- **Xác định encoding:** giải mã đúng, ghi lỗi khi không thể đọc. Không coi file không đọc được là không nhạy cảm.
-- **Phân đoạn nội dung:** văn bản, bảng, trang PDF, ảnh được OCR, header và attachment.
-- **Chuẩn hóa xuống dòng và khoảng trắng** nếu không làm mất ý nghĩa và vị trí tham chiếu.
-- **Case folding/Unicode normalization** cho những quy tắc phù hợp, có kiểm thử về thay đổi ký tự.
-- **Xử lý định dạng phân tách** (dấu cách, dấu gạch) khi chuẩn loại dữ liệu cho phép.
-- **Giữ thông tin nguồn/vị trí:** để kết quả có thể truy lại đúng trang, ô hoặc đoạn.
+- **Determine encoding:** decode properly and log errors when unreadable. Never treat unreadable files as non-sensitive.
+- **Segment content:** prose, tables, PDF pages, OCR-extracted images, headers, and attachments.
+- **Normalize newlines and whitespace** provided meaning and reference positions are not lost.
+- **Case folding/Unicode normalization** for appropriate rules, tested against character transformations.
+- **Handle separator formatting** (spaces, hyphens) where data-type standards permit.
+- **Preserve source/location info:** so findings trace back to the exact page, cell, or paragraph.
 
-### 6.2. Không chuẩn hóa mù quáng
+### 6.2. Do not normalize blindly
 
-Chuẩn hóa có thể khiến hai chuỗi khác nhau trở thành cùng dạng; với token, secret hoặc mã có phân biệt chữ hoa/thường, việc chuyển thành chữ thường có thể phá hủy giá trị. Việc xóa mọi dấu câu cũng có thể khiến những chuỗi không hợp lệ trở thành mẫu có vẻ hợp lệ.
+Normalization can collapse two distinct strings into the same form; for tokens, secrets, or case-sensitive codes, lowercasing can destroy the value. Stripping all punctuation can also turn invalid strings into apparently valid patterns.
 
-**Thiết kế tốt:** áp dụng normalizer riêng theo từng loại tín hiệu. Giữ nội dung nguồn ở kho được bảo vệ; lớp phát hiện có thể dùng bản biến đổi tạm thời, nhưng phải quản lý quyền, thời hạn và lỗi. Đừng ghi cả dữ liệu trước và sau chuẩn hóa vào log.
+**Good design:** apply signal-specific normalizers. Keep original content in a protected store; the detection layer can operate on temporary transformed views, with strict control over access, lifetime, and errors. Never log both raw and normalized data.
 
-### 6.3. Phân biệt match không thấy và không quét được
+### 6.3. Distinguishing no-match from unscanned
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| **SCAN_COMPLETE_NO_MATCH** | Nội dung thuộc phạm vi hỗ trợ đã quét xong và không có match theo bộ quy tắc hiện tại. |
-| **MATCH_FOUND** | Có một hoặc nhiều tín hiệu theo mẫu. |
-| **PARTIAL_SCAN** | Chỉ quét được một phần, ví dụ một số trang/attachment. |
-| **UNSUPPORTED_FORMAT** | Công cụ không trích xuất được loại file. |
-| **SCAN_FAILED** | Có lỗi đọc, timeout, quá hạn mức hoặc lỗi parser. |
+| **SCAN_COMPLETE_NO_MATCH** | Supported-scope content was fully scanned with no matches under the current ruleset. |
+| **MATCH_FOUND** | One or more pattern signals were found. |
+| **PARTIAL_SCAN** | Only part of the asset was scanned, e.g., some pages/attachments. |
+| **UNSUPPORTED_FORMAT** | Tool could not extract the file type. |
+| **SCAN_FAILED** | Read error, timeout, quota exceeded, or parser failure. |
 
-Ngay cả **SCAN_COMPLETE_NO_MATCH** cũng không đồng nghĩa dữ liệu đã được chứng minh an toàn: bộ quy tắc có giới hạn và không bao quát mọi thông tin nhạy cảm. Với PARTIAL_SCAN, UNSUPPORTED_FORMAT hoặc SCAN_FAILED, cần bảo vệ tạm và quy trình xử lý thiếu bao phủ theo chính sách.
+Even **SCAN_COMPLETE_NO_MATCH** does not mean the data is proven safe: rulesets have limits and do not cover all sensitive information. For PARTIAL_SCAN, UNSUPPORTED_FORMAT, or SCAN_FAILED, interim protection and policy-defined handling of coverage gaps are required.
 
-## 7. Pipeline pattern matching trong phân loại tự động
+## 7. Pattern matching pipeline in automated classification
 
 ~~~mermaid
 flowchart TD
-    A["Asset mới hoặc phiên bản thay đổi"] --> B["Inventory, owner, mục đích, nguồn"]
-    B --> C["Đọc định dạng / text / OCR có kiểm soát"]
-    C --> D{"Đã đọc đủ phạm vi?"}
-    D -- "Không" --> E["Ghi scan status và bảo vệ tạm"]
-    D -- "Có" --> F["Chuẩn hóa theo từng loại tín hiệu"]
+    A["New asset or changed version"] --> B["Inventory, owner, purpose, source"]
+    B --> C["Controlled format / text / OCR extraction"]
+    C --> D{"Full scope extracted?"}
+    D -- "No" --> E["Record scan status and apply interim protection"]
+    D -- "Yes" --> F["Signal-specific normalization"]
     F --> G["Match regex / dictionary / metadata"]
     G --> H["Validator + context + exceptions"]
-    H --> I["Tín hiệu, reason code, coverage, rule version"]
-    E --> J["Review queue theo mức tác động"]
-    I --> K{"Đủ điều kiện auto-decision?"}
-    K -- "Không / xung đột" --> J
-    K -- "Có theo policy" --> L["Nhãn đề xuất/đã xác nhận theo thẩm quyền"]
-    J --> M["Reviewer có quyền đánh giá"]
+    H --> I["Signals, reason codes, coverage, rule version"]
+    E --> J["Impact-based review queue"]
+    I --> K{"Eligible for auto-decision?"}
+    K -- "No / conflict" --> J
+    K -- "Yes per policy" --> L["Proposed/confirmed label by authority"]
+    J --> M["Authorized reviewer evaluates"]
     M --> L
-    L --> N["Thực thi phân quyền, DLP, chia sẻ, retention"]
-    N --> O["Kiểm tra enforcement + audit"]
-    O --> P{"Nội dung, rule, mục đích đổi?"}
-    P -- "Có" --> B
-    P -- "Không" --> Q["Rà soát định kỳ"]
+    L --> N["Enforce access, DLP, sharing, retention"]
+    N --> O["Verify enforcement + audit"]
+    O --> P{"Content, rules, or purpose changed?"}
+    P -- "Yes" --> B
+    P -- "No" --> Q["Periodic review"]
 ~~~
 
-### Input và output cần có hợp đồng
+### Inputs and outputs require a clear contract
 
-**Đầu vào:** asset ID, phiên bản, nguồn, loại định dạng, mục đích scan, chính sách truy cập và tập nội dung được phép phân tích.
+**Inputs:** asset ID, version, source, format type, scan purpose, access policy, and the content subset permitted for analysis.
 
-**Đầu ra:** scan status, rule ID/version, signal type, vị trí match an toàn, số match được giới hạn, validation status, mức độ tin cậy đã hiểu đúng định nghĩa và danh sách lý do review. Không bắt buộc trả lại nguyên văn tất cả chuỗi khớp.
+**Outputs:** scan status, rule ID/version, signal type, safe match location, bounded match count, validation status, properly scoped confidence level, and review reason list. Returning every matched string verbatim is not required.
 
-**Enforcement:** hệ thống đích vẫn phải thực hiện quyền truy cập, giới hạn trường/bản ghi, điều kiện chia sẻ, retention và chính sách bảo vệ bản sao. Một nhãn được lưu trong catalog nhưng quyền export không đổi **chưa phải control có hiệu lực**.
+**Enforcement:** target systems must still enforce access rights, field/record limits, sharing conditions, retention, and copy-protection policies. A label stored in a catalog while export permissions remain unchanged **is not an effective control**.
 
-## 8. Ví dụ Java: detector sơ bộ không ghi giá trị nhạy cảm
+## 8. Java example: preliminary detector that avoids logging sensitive values
 
-Ví dụ sau dùng Java để phát hiện **cụm gán khóa có dạng token** trong văn bản ngắn. Đây chỉ là một detector dùng cho mục đích giảng dạy: không kiểm tra secret có thật, không quét tài liệu nhị phân hoặc thay thế công cụ quản lý secret.
+The following Java example detects **token-like key-assignment phrases** in short text. This is strictly a teaching detector: it does not verify real secrets, scan binary documents, or replace secret management tools.
 
 ~~~java
 import java.util.ArrayList;
@@ -209,14 +209,14 @@ public final class ExamplePatternDetector {
             throw new IllegalArgumentException("text is required");
         }
         if (text.length() > MAX_SCAN_CHARS) {
-            // Không cắt âm thầm rồi báo SCAN_COMPLETE.
+            // Do not silently truncate and report SCAN_COMPLETE.
             throw new IllegalArgumentException("scan exceeds approved limit");
         }
 
         List<Signal> signals = new ArrayList<>();
         Matcher matcher = TOKEN_ASSIGNMENT.matcher(text);
         while (matcher.find() && signals.size() < MAX_SIGNALS) {
-            // Chỉ lưu vị trí và loại tín hiệu; KHÔNG lưu matcher.group(1).
+            // Store only position and signal type; DO NOT store matcher.group(1).
             signals.add(new Signal(
                 "POSSIBLE_SECRET_ASSIGNMENT",
                 matcher.start(),
@@ -229,46 +229,46 @@ public final class ExamplePatternDetector {
 }
 ~~~
 
-### Đọc ví dụ đúng cách
+### Reading the example properly
 
-- Chuỗi regex trong Java cần **hai dấu gạch chéo ngược trong string literal** để regex engine nhận \b, \s. Ví dụ dùng nhóm không capture cho tên khóa và một nhóm capture cho ứng viên, nhưng **không trả giá trị capture**.
-- **MAX_SCAN_CHARS** tránh việc đầu vào không giới hạn được đưa trực tiếp vào một bước scan. Trong hệ thống thật cần xử lý file lớn theo chính sách, ví dụ phân đoạn/stream hoặc chuyển queue; khi chỉ quét một phần phải báo trạng thái PARTIAL_SCAN.
-- **MAX_SIGNALS** là giới hạn kết quả; nếu có thêm match sau khi chạm trần, cần báo trạng thái **truncated result** ở lớp điều phối. Đoạn mã trên chỉ minh họa detector nên **chưa tạo trạng thái bao phủ**.
-- Vị trí **start/end** là chỉ số UTF-16 trong chuỗi Java, không phải offset byte của file gốc. Khi scan qua OCR/normalize, cần mapping vị trí phù hợp cho reviewer.
-- Độ dài, tên khóa và tập ký tự chỉ là ví dụ; secret thật có thể có cấu trúc khác hoặc chứa ký tự ngoài mẫu.
-- Không được dùng method này để xác thực sự tồn tại/hiệu lực của token. Trường hợp nghi lộ secret cần được xử lý qua quy trình bảo mật có thẩm quyền.
+- Java regex strings require **double backslashes in string literals** so the regex engine receives \b and \s. The example uses a non-capturing group for the key name and a capturing group for the candidate, yet **does not return the captured value**.
+- **MAX_SCAN_CHARS** prevents unbounded input from entering a single scan step directly. Production systems must handle large files per policy, e.g., chunking/streaming or queuing; partial scans must report PARTIAL_SCAN.
+- **MAX_SIGNALS** caps output volume; if further matches exist beyond the cap, the orchestration layer must report a **truncated result** status. The snippet above illustrates only the detector and **does not yet emit coverage status**.
+- **start/end** indices are UTF-16 code units in a Java String, not raw byte offsets in the original file. When scanning after OCR/normalization, positions must be mapped appropriately for reviewers.
+- Lengths, key names, and character sets are illustrative only; real secrets may follow other structures or contain characters outside the pattern.
+- Never use this method to validate token existence or liveness. Suspected secret exposure must go through authorized security procedures.
 
-### Ví dụ kiểm tra bằng dữ liệu giả
+### Testing example with synthetic data
 
 ~~~text
 Input 1: "access_token=EXAMPLETOKENONLY1234"
-  => 1 POSSIBLE_SECRET_ASSIGNMENT (tín hiệu, chưa xác định secret thật)
+  => 1 POSSIBLE_SECRET_ASSIGNMENT (signal only, real secret not confirmed)
 
-Input 2: "Tài liệu hướng dẫn không chứa cấu hình truy cập."
-  => 0 match theo quy tắc này
+Input 2: "This guide document contains no access configuration."
+  => 0 matches under this rule
 
-Input 3: PDF scan không thể trích xuất
-  => UNSUPPORTED_FORMAT hoặc SCAN_FAILED, không phải "không nhạy cảm"
+Input 3: Unextractable scanned PDF
+  => UNSUPPORTED_FORMAT or SCAN_FAILED, never "non-sensitive"
 ~~~
 
-Không đưa giá trị giả trong ví dụ vào một hệ thống thật rồi coi đó là secret cần thu hồi; mục đích là minh họa **dạng tín hiệu và cách xử lý bằng chứng**.
+Do not feed dummy values from examples into a production system and treat them as secrets needing revocation; the goal is to illustrate **signal structure and evidence handling**.
 
-## 9. Quy tắc kết hợp nhiều pattern và ưu tiên nhãn
+## 9. Multi-pattern combination rules and label precedence
 
-Một document có nhiều match không có nghĩa phải cộng điểm tùy ý. Nên tổ chức **rule registry** để quản lý điều kiện, phạm vi và hệ quả.
+Multiple matches in a document do not justify summing arbitrary scores. A **rule registry** should govern conditions, scopes, and outcomes.
 
-### 9.1. Ba kiểu phối hợp
+### 9.1. Three combination modes
 
-**OR:** chỉ cần một trong các tín hiệu có tác động cao xuất hiện là đủ để cần review. Ví dụ có khả năng lộ secret đặc quyền hoặc tệp chứa dấu hiệu thông tin riêng tư đặc biệt.
+**OR:** any single high-impact signal appearing is enough to require review. For example, potential exposure of a privileged secret or a file containing indicators of special private information.
 
-**AND:** phải có các tín hiệu liên quan mới đề xuất loại tài sản. Ví dụ “mã tham chiếu khách hàng” + “thông tin liên hệ” trong cùng bảng/đoạn giúp nhận diện tập hồ sơ, nhưng cần kiểm tra ngữ cảnh và phạm vi kết hợp.
+**AND:** related signals must co-occur to propose an asset type. For instance, "customer reference ID" + "contact info" in the same table/paragraph helps identify a profile dataset, provided context and scope are checked.
 
-**Proximity/context:** các tín hiệu phải nằm gần nhau trong một cửa sổ đã được hiệu chuẩn, hoặc ở cùng ô/bản ghi/attachment. Cách này tránh gán quan hệ giữa một từ khóa trong phần giới thiệu và giá trị khác ở phụ lục xa hàng chục trang.
+**Proximity/context:** signals must appear near one another within a calibrated window, or within the same cell/record/attachment. This avoids correlating a keyword in the introduction with an unrelated value in an appendix dozens of pages away.
 
-### 9.2. Mẫu policy-as-data
+### 9.2. Policy-as-data template
 
 ~~~yaml
-# Quy tắc minh họa: cần hiệu chuẩn và phê duyệt trước khi triển khai.
+# Illustrative rule: requires calibration and approval before deployment.
 rule_id: possible_token_assignment_v1
 description: "Detect assignment-like strings that might contain a secret"
 rule_version: 1
@@ -310,22 +310,22 @@ review_triggers:
   - new_external_recipient
 ~~~
 
-File YAML này là **mô tả chính sách**, không phải một định dạng được một nền tảng cụ thể tự động thực thi. Trong triển khai thật, cần cơ chế dịch rule thành detector, kiểm tra tính hợp lệ của cấu hình, duyệt thay đổi và kiểm chứng enforcement.
+This YAML file is a **policy specification**, not a format automatically executed by a specific platform. Production implementation requires translating rules into detectors, validating configuration, reviewing changes, and verifying enforcement.
 
-### Quy tắc kế thừa và ngoại lệ
+### Inheritance and exception rules
 
-Việc file được gắn nhãn Confidential từ trước là thông tin quan trọng. Nếu detector mới không thấy match, **không tự hạ nhãn**: có thể nội dung nhạy cảm không theo mẫu, phần quét thiếu hoặc mục đích/chính sách yêu cầu bảo vệ cao hơn. Hạ nhãn hoặc công bố phải qua quy trình có thẩm quyền.
+A file previously labeled Confidential is vital information. If a new detector finds no match, **do not auto-downgrade**: sensitive content may not fit the pattern, parts of the file may be unscanned, or policy/purpose may require higher protection. Downgrading or publishing must go through an authorized workflow.
 
-Ngoại lệ cho file mẫu nên có **phạm vi rõ** (ID, phiên bản, nguồn, thời hạn) thay vì ngoại lệ theo từ khóa “test” ở mọi nơi. Khi file thay đổi hoặc được chuyển sang môi trường khác, ngoại lệ có thể không còn phù hợp.
+Exceptions for sample files should have **narrow, explicit scope** (ID, version, source, expiration) rather than a blanket exception for the keyword “test” everywhere. When a file changes or moves to another environment, the exception may no longer hold.
 
-## 10. Độ chính xác: false positive, false negative và cách đo
+## 10. Accuracy: false positives, false negatives, and measurement
 
-Khi pattern matching tạo tín hiệu về một nhóm dữ liệu nhạy cảm, cần đánh giá kết quả trên **tập tham chiếu được gắn nhãn theo tiêu chí rõ ràng**, gồm cả trường hợp khó và dữ liệu không khớp.
+When pattern matching generates signals for a sensitive data category, results must be evaluated on a **clearly labeled reference dataset**, including hard cases and non-matching data.
 
-| Kết quả | Tài liệu thực sự có tín hiệu cần bảo vệ | Tài liệu không có tín hiệu theo tiêu chí |
+| Outcome | Document truly has signal needing protection | Document has no signal per criteria |
 | --- | --- | --- |
-| **Detector báo match** | True positive (TP) | False positive (FP) |
-| **Detector không báo match** | False negative (FN) | True negative (TN) |
+| **Detector reports match** | True positive (TP) | False positive (FP) |
+| **Detector reports no match** | False negative (FN) | True negative (TN) |
 
 ~~~text
 Precision = TP / (TP + FP)
@@ -334,153 +334,153 @@ FPR       = FP / (FP + TN)
 FNR       = FN / (FN + TP)
 ~~~
 
-Với bài toán nhiều nhãn, phải định nghĩa rõ **positive** ở đây là gì (ví dụ “có khả năng chứa secret” hay “cần nhãn từ Confidential trở lên”). Không được áp công thức nhị phân một cách không giải thích cho thang Public/Internal/Confidential/Restricted.
+For multi-label problems, **positive** must be clearly defined (e.g., "potentially contains a secret" vs. "requires Confidential or higher"). Do not apply binary formulas without explanation across a Public/Internal/Confidential/Restricted scale.
 
-### Ví dụ trên tập thử
+### Example on a test set
 
-Giả sử 200 tài liệu giả đã được reviewer đánh giá; trong đó 40 tài liệu thật sự chứa tín hiệu nhạy cảm theo tiêu chí thử. Detector trả:
+Suppose 200 synthetic documents were evaluated by reviewers, of which 40 truly contain sensitive signals per test criteria. The detector returns:
 
-| | Có tín hiệu thật | Không có tín hiệu thật |
+| | Has true signal | No true signal |
 | --- | ---: | ---: |
-| **Có match** | TP = 36 | FP = 9 |
-| **Không match** | FN = 4 | TN = 151 |
+| **Match** | TP = 36 | FP = 9 |
+| **No match** | FN = 4 | TN = 151 |
 
-Ta có **precision = 36/45 = 80%**, **recall = 36/40 = 90%**, **FPR = 9/160 ≈ 5,6%**. Dù recall 90%, **bốn tài liệu nhạy cảm vẫn bị bỏ sót**. Nếu đó là secret sản xuất hoặc dữ liệu tác động cao, hậu quả có thể lớn. Vì vậy cần đánh giá **mức độ nghiêm trọng của FN và FP**, không chỉ tỷ lệ trung bình.
+This yields **precision = 36/45 = 80%**, **recall = 36/40 = 90%**, **FPR = 9/160 ≈ 5.6%**. Despite 90% recall, **four sensitive documents were still missed**. If those hold production secrets or high-impact data, consequences can be severe. Thus, the **severity of FNs and FPs** must be assessed, not just average rates.
 
-### Độ bao phủ phải được đo riêng
+### Coverage must be measured separately
 
-Nếu hệ thống chỉ quét được 70% trang của một tài liệu, precision/recall tính trên phần đã quét không phản ánh toàn file. Cần đo **scan coverage** theo file, trang, attachment và nguồn. Cũng phải thử các dạng dữ liệu “khó”: ảnh scan, tiếng Việt không dấu, ký tự gần giống nhau, file nén/nhúng hoặc nội dung bị cắt khi quá giới hạn.
+If the system scans only 70% of a document's pages, precision/recall on the scanned portion does not reflect the whole file. Track **scan coverage** by file, page, attachment, and source. You must also test "hard" data: scanned images, unaccented Vietnamese, homoglyphs, compressed/embedded files, or truncated content.
 
-Không thể đo recall bằng cách chỉ review những file đã bị cảnh báo. Phải **lấy mẫu cả nhóm không có match**, có gắn nhãn tham chiếu độc lập, để tìm false negative.
+You cannot measure recall by reviewing only flagged files. You must **sample unflagged items as well**, using independent reference labels, to uncover false negatives.
 
-## 11. Hiệu năng và an toàn của regex trên dữ liệu không tin cậy
+## 11. Performance and safety of regex on untrusted data
 
-Detector thường xử lý văn bản do người dùng gửi lên hoặc do hệ thống bên ngoài cung cấp. Regex viết kém có thể gây **ReDoS (Regular Expression Denial of Service)**: thời gian khớp tăng quá mạnh trên chuỗi đặc biệt, làm cạn tài nguyên.
+Detectors often process user-submitted text or externally supplied content. Poorly written regexes can cause **ReDoS (Regular Expression Denial of Service)**: matching time explodes on pathological strings, exhausting resources.
 
-### 11.1. Nguồn rủi ro
+### 11.1. Risk sources
 
-- Quantifier lồng nhau có nhánh tìm kiếm mơ hồ, như ví dụ kinh điển **(a+)+** khi khớp sai ở cuối chuỗi.
-- Alternation chồng lấn nhiều nhánh; biểu thức dùng nhiều dấu “.*” trên văn bản dài.
-- File lớn hoặc input liên tục mà không giới hạn số ký tự, số match, thời gian và số file cùng quét.
-- Nhiều regex chạy tuần tự trên bản text OCR hàng chục MB mà không có cơ chế kiểm soát.
-- Mẫu được chỉnh trực tiếp qua giao diện hoặc người dùng không tin cậy mà không có bước review.
+- Nested quantifiers with ambiguous search branches, such as the classic **(a+)+** failing near the end of a string.
+- Overlapping multi-branch alternations; expressions using multiple “.*” wildcards over long text.
+- Large files or continuous streams lacking caps on character count, match count, time, and concurrent scans.
+- Multiple regexes running sequentially over tens of MBs of OCR text without resource controls.
+- Patterns edited directly via a UI or by untrusted users without review.
 
-### 11.2. Biện pháp thiết kế
+### 11.2. Design mitigations
 
-1. **Ưu tiên regex tuyến tính, đơn giản và có giới hạn độ dài**, giảm cấu trúc mơ hồ.
-2. **Giới hạn input và số kết quả**, báo rõ trạng thái PARTIAL_SCAN/TRUNCATED khi dừng.
-3. **Đặt ngân sách xử lý và cơ chế hủy**, cô lập tác vụ scan nặng khỏi đường phục vụ API quan trọng; đừng nhầm timeout tầng ngoài với khả năng regex engine tự hủy tức thời.
-4. **Kiểm tra mẫu trên input dài và trường hợp đối kháng** trong môi trường thử được kiểm soát.
-5. **Không cho cấu hình pattern tùy ý từ người dùng không có thẩm quyền**; duyệt phiên bản rule trước khi triển khai.
-6. **Theo dõi thời gian scan, lỗi, số tác vụ chờ và tài liệu chưa xử lý**.
-7. **Sử dụng regex engine hoặc thuật toán phù hợp** nếu cần bảo đảm giới hạn độ phức tạp cho tập pattern đã định.
+1. **Prefer linear, simple, length-bounded regexes**, minimizing ambiguous constructs.
+2. **Bound input size and result counts**, explicitly reporting PARTIAL_SCAN/TRUNCATED upon cutoff.
+3. **Enforce processing budgets and cancellation**, isolating heavy scan jobs from critical API serving paths; do not confuse an outer timeout with instant regex engine self-cancellation.
+4. **Test patterns against long strings and adversarial inputs** in a controlled test environment.
+5. **Disallow arbitrary pattern configuration by unauthorized users**; review rule versions before rollout.
+6. **Monitor scan duration, errors, queue depth, and unprocessed documents**.
+7. **Use appropriate regex engines or algorithms** when complexity guarantees are needed for a defined pattern set.
 
-Không nên giảm nguy cơ bằng cách **cắt âm thầm nội dung** rồi ghi nhận “đã quét đầy đủ”. Việc gián đoạn cần ảnh hưởng trạng thái kết quả, điều kiện chia sẻ và hàng đợi xử lý theo chính sách.
+Never mitigate performance risk by **silently truncating content** while reporting "full scan complete." Any interruption must update result status, sharing conditions, and processing queues per policy.
 
-## 12. Từ match sang nhãn: chính sách dựa trên tác động và mục đích
+## 12. From match to label: impact- and purpose-based policy
 
-Giả sử tổ chức dùng hệ nhãn minh họa **Public → Internal → Confidential → Restricted**. Pattern matching có thể đề xuất tín hiệu về thông tin định danh, dữ liệu nội bộ hoặc secret; **không có ánh xạ pháp lý/phổ quát một–một** từ tín hiệu sang nhãn.
+Suppose an organization uses an illustrative **Public → Internal → Confidential → Restricted** label scale. Pattern matching can propose signals for identifiers, internal data, or secrets; **there is no universal one-to-one mapping** from signal to label.
 
-| Tình huống | Detector báo gì? | Bước đánh giá và hành động |
+| Scenario | What does the detector report? | Assessment and action steps |
 | --- | --- | --- |
-| Tài liệu có tiêu đề “Internal”, hướng dẫn làm việc thông thường. | Từ khóa mức Internal. | Xác nhận nội dung và trạng thái công bố; có thể gợi ý Internal. |
-| CSV gồm tên, liên hệ, địa chỉ và giao dịch của nhiều người. | Nhiều tín hiệu định danh + ngữ cảnh dữ liệu khách. | Đánh giá aggregate impact, mục đích, quyền và nhãn bảo vệ cao phù hợp. |
-| File cấu hình có khả năng chứa secret còn hiệu lực. | Token-like assignment + source context. | Bảo vệ tạm, chuyển kiểm tra secret, không công khai/hạ nhãn. |
-| Báo cáo đã tổng hợp, nhóm lớn và phê duyệt phát hành. | Không có định danh trực tiếp. | Đánh giá lại khả năng suy luận và chính sách công bố; không tự coi Public. |
-| PDF scan không đọc được trang cuối. | Không match ở phần quét thành công. | PARTIAL_SCAN, cần xử lý thiếu bao phủ; không suy ra nhãn thấp. |
+| Document titled "Internal", ordinary work guidelines. | Internal-level keyword. | Confirm content and publication status; may suggest Internal. |
+| CSV with names, contacts, addresses, and transactions of many individuals. | Multiple identifier signals + customer data context. | Assess aggregate impact, purpose, permissions, and appropriate high protection label. |
+| Config file potentially holding an active secret. | Token-like assignment + source context. | Apply interim protection, route for secret inspection, do not publish or downgrade. |
+| Aggregated report with large groups approved for release. | No direct identifiers. | Re-evaluate inference risk and publication policy; do not assume Public. |
+| Scanned PDF with unreadable final pages. | No match in successfully scanned portion. | PARTIAL_SCAN, handle coverage gap; do not infer a low label. |
 
-**Classification là một bước quản trị; authorization là bước thực thi.** Sau khi nhãn được chấp thuận, hệ thống vẫn cần kiểm soát ai được xem, dùng cho mục đích nào, chia sẻ tới bên nhận nào, dữ liệu cần giữ bao lâu. Nhãn không thay thế đánh giá điều kiện xử lý dữ liệu cá nhân hoặc nghĩa vụ hợp đồng.
+**Classification is a governance step; authorization is an enforcement step.** Once a label is approved, the system must still control who can view, for what purpose, to which recipients data may be shared, and how long it is retained. Labels do not replace assessments of personal data processing conditions or contractual obligations.
 
-## 13. Data map và bảo vệ dữ liệu trong chính pipeline matching
+## 13. Data map and protecting data inside the matching pipeline itself
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn: DB, file, email, API"] --> I["Inventory + kiểm tra quyền"]
+    S["Sources: DB, file, email, API"] --> I["Inventory + permission check"]
     I --> P["Parser / extractor / OCR"]
-    P --> N["Normalizer có giới hạn"]
+    P --> N["Bounded normalizer"]
     N --> M["Matcher + validator"]
-    M --> D["Tín hiệu, version, coverage"]
+    M --> D["Signals, version, coverage"]
     D --> R["Review / label policy"]
-    R --> E["Enforcement tại nguồn/đích"]
-    P -. "Chỉ metadata cần thiết" .-> L[("Log pipeline")]
-    D -. "Bằng chứng tối thiểu" .-> A[("Audit store")]
-    P -. "Text tạm theo lịch" .-> T[("Cache kiểm soát")]
+    R --> E["Source/destination enforcement"]
+    P -. "Necessary metadata only" .-> L[("Pipeline logs")]
+    D -. "Minimal evidence" .-> A[("Audit store")]
+    P -. "Scheduled temp text" .-> T[("Controlled cache")]
     E --> X["Export / sharing / retention"]
 ~~~
 
-Một pipeline phân loại có thể làm phát sinh **bản OCR text, thumbnail, snippet, cache, message queue, dead-letter queue, embedding và log**. Nếu chúng chứa dữ liệu gốc hoặc khả năng tái tạo nội dung, phải được đưa vào inventory/data map, quản lý quyền, nhãn và retention. **Không chỉ bảo vệ file ban đầu rồi để pipeline quét tạo một kho dữ liệu nhạy cảm mới.**
+A classification pipeline can generate **OCR text, thumbnails, snippets, caches, message queues, dead-letter queues, embeddings, and logs**. If these contain original data or allow content reconstruction, they must be added to the inventory/data map with governed access, labels, and retention. **Do not protect only the original file while letting the scanning pipeline create a new sensitive data store.**
 
-### 13.1. Phạm vi và căn cứ xử lý
+### 13.1. Scope and processing basis
 
-Trước khi quét, xác định mục đích và quyền của hệ thống phân loại. Scanner có thể cần đọc dữ liệu nhạy cảm để thực hiện nhiệm vụ được phê duyệt, nhưng **không vì thế mà được quyền sao chép toàn bộ dữ liệu sang nhà cung cấp ngoài hoặc dùng cho mục đích khác**.
+Before scanning, define the purpose and permissions of the classification system. A scanner may need to read sensitive data to perform its approved task, yet **that grants no authority to copy all data to external providers or repurpose it**.
 
 ### 13.2. Evidence minimization
 
-Kết quả nên ghi **asset_ref, version, rule_id/version, signal type, location_ref, count, reason_code, scan status, thời điểm và tham chiếu quyết định review**. Chỉ khi có căn cứ kỹ thuật/nghiệp vụ rõ mới giữ trích đoạn; trích đoạn phải có quyền và lịch riêng. Tránh logging matcher.group() hoặc nguyên request body.
+Results should record **asset_ref, version, rule_id/version, signal type, location_ref, count, reason_code, scan status, timestamp, and review decision reference**. Keep snippets only when clear technical/business grounds exist; snippets require dedicated permissions and retention schedules. Avoid logging matcher.group() or full request bodies.
 
-### 13.3. Log, test và backup
+### 13.3. Logs, tests, and backups
 
-Dữ liệu match có thể lọt vào thông báo lỗi, trace, queue xử lý lại hoặc bản sao lưu. Kiểm thử bằng dữ liệu giả; log nên dùng mã lỗi và mã tham chiếu. Với backup, xác định lịch giữ, quyền phục hồi và cách xử lý dữ liệu đã hết hạn sau restore.
+Matched data can leak into error messages, traces, retry queues, or backups. Test with synthetic data; logs should use error codes and reference IDs. For backups, define retention schedules, restore permissions, and handling of expired data after restoration.
 
-## 14. Vận hành rule registry và quản lý thay đổi
+## 14. Operating a rule registry and change management
 
-Pattern matching có xu hướng tăng dần về số rule. Nếu không quản lý, tổ chức khó biết **rule nào gây cảnh báo**, khi nào detector đổi, ai chấp thuận và liệu có rule vô hiệu hóa lẫn nhau.
+Pattern matching tends to grow in rule count over time. Without governance, organizations struggle to know **which rule triggered an alert**, when a detector changed, who approved it, and whether rules cancel one another out.
 
-### Metadata rule tối thiểu
+### Minimum rule metadata
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| **rule_id, version** | Định danh và phiên bản, giúp tái hiện quyết định. |
-| **owner** | Đơn vị chịu trách nhiệm mục đích và chất lượng quy tắc. |
-| **data_category** | Loại dữ liệu/tín hiệu mà rule nhắm tới. |
-| **source/content_type** | Định dạng và phạm vi nguồn được hỗ trợ. |
-| **pattern_ref** | Tham chiếu tới biểu thức đã được duyệt. |
-| **preprocessing** | Quy tắc normalize và giới hạn trích xuất. |
-| **validators/exception_scope** | Kiểm tra và ngoại lệ có phạm vi rõ. |
-| **signal & proposed_action** | Loại tín hiệu và chính sách review/enforcement. |
-| **evaluation_result** | Precision/recall/FN theo tập thử và ngày đánh giá. |
-| **review_triggers** | Thời điểm cần đánh giá lại rule. |
+| **rule_id, version** | Identifier and version, enabling decision reproducibility. |
+| **owner** | Team accountable for rule purpose and quality. |
+| **data_category** | Type of data/signal targeted by the rule. |
+| **source/content_type** | Supported formats and source scope. |
+| **pattern_ref** | Reference to the approved expression. |
+| **preprocessing** | Normalization rules and extraction limits. |
+| **validators/exception_scope** | Checks and narrowly scoped exceptions. |
+| **signal & proposed_action** | Signal type and review/enforcement policy. |
+| **evaluation_result** | Precision/recall/FN on test corpus and evaluation date. |
+| **review_triggers** | Events requiring rule re-evaluation. |
 
-### Chu trình thay đổi
+### Change lifecycle
 
-1. Owner đề xuất rule mới và mô tả tình huống cần phát hiện.
-2. Security/privacy hoặc nhóm có thẩm quyền xem xét tác động và dữ liệu được phép xử lý.
-3. Tạo tập test có nhãn tham chiếu với dữ liệu nhân tạo hoặc dữ liệu được phép sử dụng.
-4. Kiểm thử độ chính xác, nhóm lỗi và hiệu năng trên input dài/định dạng khác nhau.
-5. Đặt chính sách ngưỡng, trạng thái chưa chắc chắn và điều kiện review.
-6. Triển khai có version, ghi nhận thay đổi và khả năng quay lui khi cần.
-7. Theo dõi false positive/negative, hiệu năng, mức bao phủ và hiệu lực thực thi.
-8. Đánh giá lại khi định dạng, luật, data category, ngôn ngữ, môi trường hoặc nhu cầu thay đổi.
+1. Owner proposes a new rule and describes the scenario to detect.
+2. Security/privacy or authorized team reviews impact and permitted data processing.
+3. Create a reference-labeled test set using synthetic or authorized data.
+4. Test accuracy, failure modes, and performance on long inputs/diverse formats.
+5. Configure threshold policies, uncertainty states, and review conditions.
+6. Deploy with versioning, change records, and rollback capability.
+7. Monitor false positives/negatives, performance, coverage, and enforcement effectiveness.
+8. Re-evaluate when formats, regulations, data categories, languages, environments, or needs change.
 
-**Không tự áp rule mới để công khai hàng loạt file đang bảo vệ cao.** Khi engine hoặc policy thay đổi, kết quả có thể khác nhưng quyền chỉ được thay đổi theo quy trình được phê duyệt.
+**Never roll out a new rule to mass-publish previously highly protected files.** When engines or policies change, outputs may shift, yet permissions must only change via approved workflows.
 
-## 15. Ví dụ xuyên suốt: phát hiện dữ liệu nhạy cảm trong kho tài liệu giao hàng
+## 15. End-to-end example: detecting sensitive data in a delivery document store
 
-### Bối cảnh
+### Context
 
-Một đơn vị vận hành có các tài sản sau:
+An operations unit manages a document repository containing these assets:
 
-| Tài sản | Nội dung | Nhận định sơ bộ |
+| Asset | Content | Preliminary assessment |
 | --- | --- | --- |
-| **A – Hướng dẫn giao hàng** | Quy trình, ví dụ mã đơn giả và câu “CONFIDENTIAL” trong phần giải thích. | Keyword có thể gây false positive về nhãn cao. |
-| **B – CSV giao nhận** | Mã đơn, tên, điện thoại, địa chỉ, thời gian giao. | Tổ hợp thông tin có thể nhận diện nhiều người; cần đánh giá impact. |
-| **C – File cấu hình** | Chuỗi dạng access_token chưa xác minh còn hiệu lực. | Tín hiệu có khả năng liên quan secret, cần chuyển xử lý có thẩm quyền. |
-| **D – PDF scan** | 10 trang, extractor đọc được 7, có ảnh chụp biên nhận. | Không có match trong 7 trang không nói gì về 3 trang còn lại. |
-| **E – Báo cáo theo tỉnh** | Chỉ số giao đúng hạn theo khu vực, có một nhóm nhỏ. | Không có định danh trực tiếp nhưng có thể suy luận qua nhóm nhỏ. |
+| **A – Delivery guide** | Procedures, dummy order ID examples, and "CONFIDENTIAL" in an explanation. | Keyword may trigger a high-label false positive. |
+| **B – Delivery CSV** | Order ID, name, phone, address, delivery time. | Combination of info can identify many individuals; impact assessment needed. |
+| **C – Config file** | Unverified access_token-like string of unknown liveness. | Potential secret signal, needs routing to authorized handler. |
+| **D – Scanned PDF** | 10 pages, extractor reads 7, contains receipt photos. | No match across 7 pages says nothing about the remaining 3 pages. |
+| **E – Regional report** | On-time delivery metrics by region, including one small group. | No direct identifiers, yet small-group inference is possible. |
 
-### Quy trình quyết định
+### Decision workflow
 
-**A:** không nên dùng “CONFIDENTIAL” trong nội dung như bằng chứng duy nhất rằng chính file thuộc nhãn Confidential; cần xét tài liệu là hướng dẫn, phạm vi người nhận và quyết định công bố.
+**A:** do not use "CONFIDENTIAL" in body text as sole proof that the file itself belongs to Confidential; inspect whether it is a guide, its audience scope, and publication decision.
 
-**B:** detector có thể báo số liên hệ/địa chỉ; classifier cần xét **mục đích sử dụng, số bản ghi, khả năng liên kết và bên được phép nhận**. Nếu chỉ cần thống kê, nên giảm dữ liệu trước khi chuyển sang kho phân tích.
+**B:** detectors may flag contact numbers/addresses; the classifier must consider **intended purpose, record volume, linkability, and authorized recipients**. If only statistics are needed, minimize data before moving to the analytics store.
 
-**C:** hạn chế chia sẻ theo chính sách và báo người phụ trách security xác minh. Không ghi nguyên giá trị nghi là token vào ticket hoặc log. Nếu xác nhận lộ secret thật, xử lý thu hồi/luân chuyển theo quy trình, kiểm tra bản sao liên quan.
+**C:** restrict sharing per policy and alert security staff to verify safely. Do not record raw token-like values in tickets or logs. If real secret exposure is confirmed, execute revocation/rotation procedures and inspect related copies.
 
-**D:** đánh dấu PARTIAL_SCAN, xử lý OCR/quét bổ sung hoặc review có quyền; không cho phép hạ nhãn do không thấy kết quả.
+**D:** mark PARTIAL_SCAN, run supplementary OCR/scanning or authorized review; prohibit downgrading due to absence of matches.
 
-**E:** đưa vào review về **granularity, nhóm nhỏ, kết hợp dữ liệu bên ngoài và quyền export**. Không có match kiểu số điện thoại không đủ kết luận báo cáo có thể công bố.
+**E:** route to review for **granularity, small groups, external data linkage, and export permissions**. Having no phone-number matches is insufficient to conclude the report can be made public.
 
-### Kết quả mong đợi từ scanner
+### Expected output from scanner
 
 ~~~yaml
 asset_ref: delivery-document-sample-01
@@ -509,97 +509,97 @@ evidence:
   full_document_copied_to_audit: false
 ~~~
 
-**Đây là dữ liệu giả minh họa schema**; không ngụ ý tài sản A–E là cùng một file hoặc số liệu trên là kết quả quét thực tế. Trong thực thi, audit record phải tham chiếu đúng tài sản/phiên bản và phản ánh dữ liệu đã xử lý thật.
+**This is synthetic data illustrating the schema**; it does not imply assets A–E are a single file or that the metrics represent a real scan. In implementation, audit records must reference the exact asset/version and reflect actually processed data.
 
-## 16. Kiểm thử pattern matching trước khi triển khai
+## 16. Testing pattern matching before deployment
 
-| Ca kiểm thử | Dữ liệu giả hoặc tình huống | Kỳ vọng |
+| Test case | Synthetic data or scenario | Expectation |
 | --- | --- | --- |
-| **Positive cơ bản** | Chuỗi cấu hình giả khớp pattern. | Phát tín hiệu đúng rule, không ghi raw value. |
-| **False positive** | Tài liệu hướng dẫn chứa keyword hoặc token giả. | Có tín hiệu nhưng review/ngữ cảnh không tự kết luận secret thật. |
-| **False negative** | Dữ liệu nhạy cảm được viết ở định dạng mà regex hiện tại không nhận ra. | Tập thử phát hiện lỗ hổng; backlog điều chỉnh rule. |
-| **Unicode/tiếng Việt** | Văn bản có dấu, không dấu, ký tự kết hợp. | Normalizer và boundary có hành vi đúng theo đặc tả từng rule. |
-| **OCR không đầy đủ** | PDF scan có các trang mờ hoặc trang không đọc được. | Báo PARTIAL_SCAN, không ghi SCAN_COMPLETE_NO_MATCH. |
-| **File quá lớn** | Đầu vào vượt hạn mức. | Không scan vô hạn; có trạng thái/định tuyến xử lý lại. |
-| **Regex hiệu năng xấu** | Chuỗi dài, gần khớp nhưng thất bại ở cuối. | Giới hạn thời gian/tài nguyên được kiểm chứng, không treo đường API. |
-| **Match nhiều lần** | Nhiều chuỗi giả khớp trên một file. | Count cap và trạng thái kết quả bị cắt rõ ràng. |
-| **Ngoại lệ quá rộng** | File tên “test” nhưng chứa tín hiệu nghiêm trọng giả. | Không tự bỏ qua chỉ vì tên hoặc từ khóa “test”. |
-| **Thay đổi phiên bản** | File đã duyệt được thêm nội dung mới. | Trigger quét/review lại; không dựa vào quyết định cũ. |
-| **Bảo vệ dữ liệu** | Chuỗi đánh dấu giả có vẻ nhạy cảm trong nguồn. | Không lọt vào log/trace/ticket hoặc bản xuất trái chính sách. |
-| **Enforcement** | Đề xuất nhãn cao nhưng lưu trữ vẫn có link công khai. | Có cảnh báo mismatch và xử lý quyền trước khi coi hoàn tất. |
-| **Quyền reviewer** | Tài khoản không thuộc nhóm đánh giá xem evidence. | Bị từ chối, không lộ trích đoạn hoặc nội dung gốc. |
-| **Backup/test/retention** | Bản OCR text giả quá hạn hoặc được phục hồi. | Có vòng đời/giới hạn quyền phù hợp, đối soát sau restore. |
+| **Basic positive** | Dummy config string matching pattern. | Fires signal for correct rule, logs no raw value. |
+| **False positive** | Guide document with keywords or dummy token. | Signal recorded, yet review/context does not auto-conclude real secret. |
+| **False negative** | Sensitive data formatted in a way current regex misses. | Test suite reveals gap; logged to rule backlog. |
+| **Unicode/Vietnamese** | Text with diacritics, without diacritics, combining characters. | Normalizer and boundaries behave per each rule's spec. |
+| **Incomplete OCR** | Scanned PDF with blurry or unreadable pages. | Reports PARTIAL_SCAN, never SCAN_COMPLETE_NO_MATCH. |
+| **Oversized file** | Input exceeding limit. | Bounded scan; status/re-processing routing recorded. |
+| **Pathological regex** | Long, near-matching string failing at the end. | Verified time/resource caps, does not stall API path. |
+| **Multiple matches** | Many matching dummy strings in one file. | Count cap and explicit truncated-result status. |
+| **Overbroad exception** | File named "test" containing synthetic severe signal. | Not skipped merely because of "test" name or keyword. |
+| **Version change** | Approved file receives newly added content. | Triggers re-scan/re-review; does not rely on stale decision. |
+| **Data protection** | Synthetic sensitive-looking string in source. | Does not leak into logs/traces/tickets or unauthorized exports. |
+| **Enforcement** | High label proposed while storage still has a public link. | Mismatch alert raised and permissions remediated before completion. |
+| **Reviewer permissions** | Account outside review group accesses evidence. | Denied, no exposure of snippets or original content. |
+| **Backup/test/retention** | Expired or restored synthetic OCR text. | Appropriate lifecycle/permission limits, post-restore reconciliation. |
 
-### Các tiêu chí nghiệm thu nên tách riêng
+### Acceptance criteria should be separated
 
-**Detection correctness:** đúng rule, đúng phạm vi, xử lý chuỗi đặc biệt và đếm match có giới hạn.
+**Detection correctness:** accurate rules, accurate scope, handling of special strings, and bounded match counting.
 
-**Coverage correctness:** phân biệt đã quét hết, thiếu trang, không hỗ trợ định dạng, lỗi hoặc bị cắt.
+**Coverage correctness:** distinguishing complete scans, missing pages, unsupported formats, errors, or truncation.
 
-**Security of pipeline:** không có secret/raw data trong log; quyền scanner/reviewer/tác vụ export được giới hạn; có kiểm soát tài liệu không đáng tin.
+**Security of pipeline:** no secrets/raw data in logs; bounded scanner/reviewer/exporter permissions; controls for untrusted documents.
 
-**Policy correctness:** tín hiệu phù hợp được chuyển review/đề xuất nhãn, không tự hạ bảo vệ; có bằng chứng owner và phiên bản.
+**Policy correctness:** appropriate signals routed to review/label proposals without auto-downgrading protection; owner and version evidence retained.
 
-**Operational correctness:** latency, retry, dedup, timeout, khả năng xử lý backlog và cập nhật khi tài liệu/rule thay đổi.
+**Operational correctness:** latency, retry, deduplication, timeout, backlog handling, and updates when documents/rules change.
 
-## 17. Các sai lầm phổ biến và cách sửa
+## 17. Common mistakes and fixes
 
-| Sai lầm | Vì sao sai | Cách cải thiện |
+| Mistake | Why it is wrong | Improvement |
 | --- | --- | --- |
-| Regex khớp là dữ liệu cá nhân/secret thật. | Regex chỉ xác định hình dạng. | Validator, ngữ cảnh, review và thẩm định tác động. |
-| Không match nghĩa là file Public. | Pattern không bao quát mọi nội dung nhạy cảm. | Phân biệt no-match với kết luận phân loại; xét chính sách/owner. |
-| OCR không đọc được nhưng báo sạch. | Không có bằng chứng về phần chưa quét. | Báo coverage và trạng thái incomplete. |
-| Viết một regex cho mọi định dạng. | Hệ engine, cấu trúc file, Unicode và cách encode khác nhau. | Tách rule theo loại dữ liệu và kiểm thử theo định dạng. |
-| Tự động hạ nhãn dựa trên detector mới. | Có thể công khai dữ liệu do false negative hoặc thay rule. | Phê duyệt downgrade, giữ mức bảo vệ tạm. |
-| Dùng một từ “example” làm allowlist toàn cục. | Secret thật có thể nằm trong file test/example. | Ngoại lệ theo asset/version/scope, có review và hết hạn. |
-| Ghi toàn bộ match để debug. | Tạo kho dữ liệu nhạy cảm thứ cấp. | Chỉ ghi loại tín hiệu, vị trí, lý do và tham chiếu có quyền. |
-| Không kiểm soát regex đầu vào. | Dễ gây xử lý kéo dài và ReDoS. | Giới hạn nguồn rule, tài nguyên, mẫu an toàn và kiểm thử. |
-| Chỉ tối ưu precision. | Có thể bỏ sót nhiều tài sản nhạy cảm. | Đo recall, FN, coverage và mức tác động của sai sót. |
-| Chỉ tối ưu recall. | Cảnh báo tràn ngập, reviewer quá tải. | Đo FP, precision, ngữ cảnh và phân luồng rủi ro. |
-| Đồng nhất nhãn với quyền truy cập. | Gắn nhãn không tự chặn link hoặc export. | Test enforcement ở hệ thống lưu, API, DLP và chia sẻ. |
-| Không quản lý log/cache/backup của scanner. | Dữ liệu nhạy cảm bị nhân bản trong pipeline. | Inventory, quyền, retention, xóa và kiểm tra bản sao. |
-| Không kiểm tra tài liệu đã đổi phiên bản. | Nhãn cũ không phản ánh nội dung mới. | Trigger rescan/review theo content version và rule version. |
+| Regex match equals real personal data/secret. | Regex only identifies shape. | Validators, context, review, and impact assessment. |
+| No match means the file is Public. | Patterns do not cover all sensitive content. | Separate no-match from classification decision; consult policy/owner. |
+| OCR failed yet reported clean. | No evidence for unscanned portions. | Report coverage and incomplete status. |
+| Writing one regex for all formats. | Engines, file structures, Unicode, and encodings differ. | Split rules by data type and test per format. |
+| Auto-downgrading based on a new detector. | Risk of exposing data due to false negatives or rule edits. | Require downgrade approval, maintain interim protection. |
+| Using the word "example" as a global allowlist. | Real secrets may reside in test/example files. | Asset/version/scope-bounded exceptions with review and expiry. |
+| Logging full matches for debugging. | Creates a secondary sensitive data store. | Log only signal type, location, reason, and authorized reference. |
+| Uncontrolled input regexes. | Risks long processing times and ReDoS. | Restrict rule sources, resources, safe patterns, and testing. |
+| Optimizing only precision. | Risks missing many sensitive assets. | Measure recall, FN, coverage, and error impact. |
+| Optimizing only recall. | Flood of alerts, reviewer fatigue. | Measure FP, precision, context, and risk-based routing. |
+| Equating labels with access rights. | Labeling does not automatically block links or exports. | Test enforcement across storage, APIs, DLP, and sharing. |
+| Failing to govern scanner logs/caches/backups. | Sensitive data gets replicated inside the pipeline. | Inventory, access control, retention, deletion, and copy audits. |
+| Ignoring document version changes. | Old labels do not reflect new content. | Trigger rescan/review on content version and rule version changes. |
 
-## 18. Bài tập thực hành: thiết kế bộ phát hiện cho một kho tài liệu
+## 18. Practical exercise: designing a detector for a document repository
 
-**Bối cảnh.** Một đội vận hành có kho tài liệu gồm file Markdown hướng dẫn, CSV giao nhận, PDF scan, file cấu hình và báo cáo tổng hợp. Nhóm muốn đưa vào một pattern scanner để **gợi ý nhãn, phát hiện secret và giảm nguy cơ chia sẻ dữ liệu vượt mục đích**.
+**Context.** An operations team manages a repository containing Markdown guides, delivery CSVs, scanned PDFs, config files, and summary reports. They want to introduce a pattern scanner to **propose labels, detect secrets, and reduce the risk of over-purpose data sharing**.
 
-Quy tắc sơ bộ của nhóm là: “Nếu file chứa chuỗi trông giống số điện thoại hoặc chữ CONFIDENTIAL thì gắn Confidential; nếu không khớp gì thì Public. Chạy regex trên tối đa 10.000 ký tự đầu tiên và ghi toàn bộ match vào log để kiểm chứng”.
+The team's preliminary rule is: "If a file contains a phone-number-like string or the word CONFIDENTIAL, mark it Confidential; if nothing matches, mark Public. Run regex on up to the first 10,000 characters and log every full match for verification."
 
-### Yêu cầu
+### Requirements
 
-1. Chỉ ra **ít nhất sáu điểm không an toàn hoặc thiếu chính xác** trong thiết kế ban đầu, bao gồm trường hợp scan thiếu, dữ liệu giả và log.
-2. Đề xuất **hai quy tắc khớp mẫu**: một rule cho mã tham chiếu nội bộ theo format giả định, một rule cho chuỗi dạng secret. Mô tả phạm vi, validator, nguồn hỗ trợ và điều kiện review; không cần nhận diện mọi định dạng trên đời.
-3. Thiết kế schema tín hiệu tối thiểu có rule ID/version, loại tín hiệu, vị trí, coverage và trạng thái, **không chứa raw secret**.
-4. Vẽ data map từ file gốc tới parser/OCR, matcher, review queue, nhãn, DLP, log, backup và tác vụ retention.
-5. Tạo tập test **có cả trường hợp match đúng, match sai, bỏ sót, Unicode, PDF scan thiếu và đầu vào dài gây chậm**.
-6. Đề xuất tiêu chí để một tài liệu được tự gắn nhãn theo policy, khi nào bắt buộc review và khi nào chặn hạ nhãn.
-7. Tính precision/recall từ bảng 200 tài liệu ở mục 10, rồi giải thích vì sao precision 80% hoặc recall 90% chưa đủ để quyết định tự công bố các file.
-8. Đưa ra quy trình khi phát hiện khả năng có secret thật trong file đã chia sẻ cho bên thứ ba; phân biệt hành động điều tra, thu hồi, cập nhật nhãn và xử lý bản sao.
+1. Identify **at least six unsafe or inaccurate flaws** in the initial design, including incomplete scans, synthetic data, and logging.
+2. Propose **two pattern-matching rules**: one for an internal reference code following a hypothetical format, and one for a secret-like string. Describe scope, validators, supporting sources, and review conditions; covering every format in existence is unnecessary.
+3. Design a minimal signal schema containing rule ID/version, signal type, location, coverage, and status, **without containing raw secrets**.
+4. Draw a data map from source files through parser/OCR, matcher, review queue, labels, DLP, logs, backups, and retention jobs.
+5. Create a test suite **covering true matches, false matches, missed cases, Unicode, incomplete scanned PDFs, and long inputs causing slowdowns**.
+6. Propose criteria for when a document may be auto-labeled under policy, when review is mandatory, and when downgrades are blocked.
+7. Calculate precision/recall from the 200-document table in Section 10, then explain why 80% precision or 90% recall is insufficient to auto-publish files.
+8. Outline a procedure when a potentially real secret is detected in a file already shared with a third party; distinguish investigation, revocation, label updates, and copy handling.
 
-### Hướng phân tích tham khảo
+### Reference analysis guide
 
-Quy tắc **“no match = Public”** bỏ qua mọi thông tin nhạy cảm không theo mẫu và dữ liệu chưa quét. Cắt 10.000 ký tự đầu nhưng vẫn báo “đã quét đủ” là sai. Ghi toàn bộ match vào log có thể làm lộ dữ liệu. Chữ “CONFIDENTIAL” trong hướng dẫn có thể chỉ là ví dụ, còn một tài liệu thực sự nhạy cảm có thể không chứa từ đó. Các trường dữ liệu như địa chỉ và lịch sử giao dịch có thể tạo tác động lớn khi kết hợp dù regex riêng không phát hiện đầy đủ.
+The **"no match = Public"** rule misses all non-patterned sensitive information and unscanned data. Truncating at the first 10,000 characters while reporting "full scan complete" is wrong. Logging every full match can leak data. "CONFIDENTIAL" inside a guide may simply be an example, while an actually sensitive document might omit the word. Fields like addresses and transaction history can create high impact when combined even if individual regexes fail to detect them fully.
 
-Một quy trình tốt tách **match, validation, context và owner review**, có trạng thái PARTIAL_SCAN và bảo vệ tạm. Không dùng matcher để tự xác minh secret đang hoạt động; chuyển người có thẩm quyền đánh giá và xử lý thu hồi/luân chuyển nếu cần. Review và enforcement phải xét **toàn bộ file, bản sao, người nhận và khả năng tiếp tục chia sẻ**.
+A sound workflow separates **match, validation, context, and owner review**, using a PARTIAL_SCAN state and interim protection. Never use a matcher to self-verify active secrets; escalate to authorized personnel for assessment and revocation/rotation if needed. Review and enforcement must cover **the entire file, copies, recipients, and ongoing sharing channels**.
 
-Với bảng mục 10, precision bằng **36/(36+9) = 80%**, recall bằng **36/(36+4) = 90%**. Dù nhiều cảnh báo đúng, bốn tài liệu nhạy cảm bị bỏ sót vẫn có thể gây hậu quả lớn; cần xét loại tài liệu và mức tác động, không chỉ một tỷ lệ.
+From the Section 10 table, precision is **36/(36+9) = 80%**, and recall is **36/(36+4) = 90%**. Although many alerts are accurate, four missed sensitive documents can still cause major consequences; document type and impact level must be weighed, not just a single ratio.
 
-## 19. Checklist thiết kế pattern matching
+## 19. Pattern matching design checklist
 
-1. **Mục đích detector rõ chưa?** Đang tìm nhóm dữ liệu nào, để phục vụ use case và quyết định gì?
-2. **Đơn vị scan và phạm vi nguồn rõ chưa?** Cột, bản ghi, file, trang, attachment, ảnh/OCR, log hay dữ liệu dẫn xuất?
-3. **Quy tắc có phiên bản và owner không?** Có biết regex, validator, normalizer và ngữ cảnh áp dụng?
-4. **Có giới hạn hiệu năng không?** Kiểm tra ReDoS, đầu vào lớn, thời gian, số match và trạng thái khi cắt?
-5. **Coverage được ghi thật không?** Không nhầm không khớp với chưa quét, scan lỗi hoặc định dạng không hỗ trợ?
-6. **Có kiểm tra false positive/false negative không?** Có tập tham chiếu đại diện, bao gồm cả tài liệu không bị cảnh báo?
-7. **Tín hiệu có tách khỏi nhãn không?** Không tự nâng/hạ nhãn chỉ từ match nếu thiếu ngữ cảnh và chính sách?
-8. **Có ngưỡng review dựa trên tác động không?** Secret nghi ngờ, kết quả xung đột, hạ nhãn hoặc chia sẻ ngoài có được xét riêng?
-9. **Bằng chứng có tối thiểu không?** Có tránh lưu raw match, token, request body và trích đoạn nhạy cảm trong log/ticket?
-10. **Quyền scanner và reviewer đúng nhiệm vụ không?** Có kiểm soát truy cập tài sản gốc, bằng chứng và export?
-11. **Nhãn có được thực thi không?** DLP, API, link chia sẻ, search, backup và file xuất có tuân theo quyết định?
-12. **Bản sao của pipeline được quản lý chưa?** OCR text, cache, queue, index, staging/test và backup có retention và xóa?
-13. **Đã đặt trigger quét lại chưa?** Khi nội dung, rule, parser, ngôn ngữ, bên nhận hoặc mục đích thay đổi?
-14. **Có thể giải thích quyết định không?** Asset/version, rule/version, reason code, trạng thái review và bằng chứng kiểm tra có truy vết được?
+1. **Is the detector's purpose clear?** Which data category is being sought, and for which use case and decision?
+2. **Are scan units and source scope clear?** Columns, records, files, pages, attachments, images/OCR, logs, or derived data?
+3. **Do rules have versions and owners?** Are regexes, validators, normalizers, and applicable contexts known?
+4. **Are performance bounds enforced?** Checked for ReDoS, large inputs, timeouts, match caps, and truncation statuses?
+5. **Is coverage recorded truthfully?** No confusion between no-match and unscanned, failed scan, or unsupported format?
+6. **Are false positives/false negatives evaluated?** Is there a representative reference set, including unflagged documents?
+7. **Are signals separated from labels?** No automatic upgrades/downgrades purely from matches without context and policy?
+8. **Are review thresholds impact-based?** Are suspected secrets, conflicting outcomes, downgrades, or external shares handled separately?
+9. **Is evidence minimized?** Are raw matches, tokens, request bodies, and sensitive snippets kept out of logs/tickets?
+10. **Are scanner and reviewer permissions least-privilege?** Is access to source assets, evidence, and exports controlled?
+11. **Are labels enforced?** Do DLP, APIs, sharing links, search, backups, and exports obey decisions?
+12. **Are pipeline copies governed?** Do OCR text, caches, queues, indexes, staging/test, and backups have retention and deletion?
+13. **Are re-scan triggers configured?** Triggered when content, rules, parsers, languages, recipients, or purposes change?
+14. **Are decisions explainable?** Are asset/version, rule/version, reason codes, review status, and inspection evidence traceable?
 
-**Pattern matching là một công cụ phát hiện có cấu trúc, không phải lời chứng nhận rằng dữ liệu đã được phân loại đúng hoặc an toàn để công khai.** Giá trị thực của nó nằm ở **mẫu được định nghĩa và kiểm thử tốt, ngữ cảnh được đánh giá, độ bao phủ minh bạch, quyền truy cập giới hạn và sự liên kết với nhãn, mục đích, minimization và control ở mọi điểm xử lý**. Khi quản lý được cả sai sót lẫn dữ liệu do scanner tạo ra, tổ chức có thể mở rộng phân loại tự động mà không biến chính pipeline thành nơi tập trung và rò rỉ thông tin nhạy cảm.
+**Pattern matching is a structured detection tool, not a certification that data is accurately classified or safe to publish.** Its true value lies in **well-defined and tested patterns, evaluated context, transparent coverage, bounded access, and linkage to labels, purpose, minimization, and controls at every processing point**. By managing both errors and scanner-generated data, organizations can scale automated classification without turning the pipeline itself into a concentration and leak point for sensitive information.

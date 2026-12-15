@@ -1,134 +1,134 @@
-# Thu hồi token trong Leaver lifecycle
+# Token Revocation in the Leaver Lifecycle
 
-## 1. Vì sao Leaver phải thu hồi token?
+## 1. Why Must Leaver Revoke Tokens?
 
-Trong **Identity and Access Management (IAM)**, *thu hồi token* (token revocation) là quá trình khiến một token không còn được chấp nhận theo chính sách, có thể diễn ra trước thời điểm hết hạn tự nhiên. Đây là bước quan trọng của **Leaver lifecycle**: khi nhân viên, nhà thầu hoặc đối tác rời tổ chức, IAM phải chặn những đường truy cập còn hiệu lực, bao gồm credential đã được phát hành từ trước.
+In **Identity and Access Management (IAM)**, *token revocation* is the process of causing a token to no longer be accepted under policy, potentially prior to its natural expiration. This is a critical step of the **Leaver lifecycle**: when an employee, contractor, or partner leaves the organization, IAM must block remaining valid access paths, including previously issued credentials.
 
-Ví dụ, người dùng đã đăng nhập vào ứng dụng báo cáo qua **Single Sign-On (SSO)** và nhận access token có hạn 30 phút. Sau 5 phút, bộ phận nhân sự xác nhận người đó nghỉ việc và hệ thống **Identity Provider (IdP)** khóa tài khoản. Nếu API báo cáo chỉ kiểm tra chữ ký và thời hạn của token, access token cũ vẫn có thể được chấp nhận cho tới khi hết hạn. **Khóa account không mặc nhiên thu hồi mọi token và session đã được cấp.**
+For example, a user logs into a reporting app via **Single Sign-On (SSO)** and receives an access token valid for 30 minutes. Five minutes later, HR confirms the user's departure and the **Identity Provider (IdP)** locks the account. If the reporting API only validates the token's signature and expiration, the old access token can still be accepted until it expires. **Locking an account does not inherently revoke all issued tokens and sessions.**
 
-Một quy trình đầy đủ cần trả lời:
+A complete workflow needs to answer:
 
-1. Danh tính này có những **token, phiên, khóa API hoặc credential nào**, ở những hệ thống nào?
-2. **Ai phát hành** token và **ai thực thi** quyết định chấp nhận token?
-3. Cơ chế thu hồi của từng loại token có tác dụng **ngay lập tức, có độ trễ hay chỉ khi hết hạn**?
-4. Quyết định thu hồi có căn cứ từ **nguồn HR, người bảo trợ hoặc chính sách quyền** nào?
-5. Sau khi gửi lệnh thu hồi, **bằng chứng nào** cho thấy API và ứng dụng đích thực sự đã chặn truy cập?
+1. Which **tokens, sessions, API keys, or credentials** does this identity hold, and in which systems?
+2. **Who issued** the token and **who enforces** the decision to accept it?
+3. Does the revocation mechanism for each token type take effect **immediately, with latency, or only upon expiration**?
+4. Which **HR source, sponsor, or access policy** justifies the revocation decision?
+5. After issuing revocation commands, **what evidence** shows that target APIs and apps actually blocked access?
 
-Đích đến của bước này là giảm **quyền truy cập tồn dư** (*residual access*) trong toàn bộ mô hình **Joiner–Mover–Leaver (JML)**, không chỉ thay đổi trạng thái một bản ghi tài khoản.
+The goal of this step is to reduce **residual access** across the entire **Joiner–Mover–Leaver (JML)** model, not merely change the status of an account record.
 
-## 2. Phân biệt các đối tượng cần thu hồi
+## 2. Distinguishing Objects Requiring Revocation
 
-Trong IAM, danh tính, tài khoản, phiên đăng nhập, token và quyền truy cập có vòng đời khác nhau:
+In IAM, identities, accounts, login sessions, tokens, and access permissions have distinct lifecycles:
 
-| Đối tượng | Mục đích | Hành động khi Leaver |
+| Object | Purpose | Action during Leaver |
 | --- | --- | --- |
-| **Identity** | Bản ghi danh tính số của chủ thể | Chuyển trạng thái theo quan hệ làm việc còn hiệu lực |
-| **Account** | Tài khoản tại IdP hoặc ứng dụng | Vô hiệu hóa hoặc thu hồi theo chính sách |
-| **SSO session** | Phiên đăng nhập tại IdP | Kết thúc hoặc chặn khả năng tái xác thực |
-| **Application session** | Phiên riêng của ứng dụng, thường gắn cookie | Kết thúc tại ứng dụng đích |
-| **Access token** | Cho phép gọi API/tài nguyên trong phạm vi và thời hạn | Làm resource server từ chối token không còn hợp lệ |
-| **Refresh token** | Được client dùng để xin access token mới | Thu hồi refresh token hoặc grant liên quan |
-| **ID token (OIDC)** | Chứng minh sự kiện xác thực cho client | Quản lý phiên ứng dụng, không dùng như access token gọi API |
-| **Entitlement** | Vai trò, nhóm, quyền trên tài nguyên | Thu hồi hoặc tính lại quyền hiệu lực |
-| **PAT, API key, SSH key** | Credential đặc thù sản phẩm hoặc tích hợp | Thu hồi theo cơ chế riêng của hệ thống cấp phát |
+| **Identity** | Digital identity record of the subject | Transition status per active employment relationship |
+| **Account** | Account at IdP or application | Disable or revoke per policy |
+| **SSO session** | Login session at IdP | Terminate or block re-authentication capability |
+| **Application session** | App-specific session, often cookie-backed | Terminate at target application |
+| **Access token** | Authorizes API/resource calls within scope and lifetime | Cause resource server to reject invalid tokens |
+| **Refresh token** | Used by client to obtain new access tokens | Revoke refresh token or related grant |
+| **ID token (OIDC)** | Proves authentication event to a client | Manage client session; do not use as an API access token |
+| **Entitlements** | Roles, groups, resource permissions | Revoke or recompute effective permissions |
+| **PAT, API key, SSH key** | Product- or integration-specific credentials | Revoke via the issuing system's dedicated mechanism |
 
-Một số tình huống dễ nhầm:
+Common points of confusion:
 
-- Thu hồi **refresh token** có thể ngăn cấp access token mới, nhưng access token đã cấp có thể vẫn được chấp nhận.
-- Kết thúc phiên IdP có thể chặn đăng nhập mới nhưng không tự kết thúc tất cả session của từng ứng dụng.
-- Xóa nhóm trong IdP không tự thu hồi token đang mang claim quyền cũ nếu resource server không đánh giá lại.
-- SCIM báo tài khoản đã bị vô hiệu hóa không đủ để chứng minh API key, PAT hoặc token ứng dụng cục bộ cũng đã mất hiệu lực.
-- Thu hồi một token không bảo đảm những token khác của cùng người trên thiết bị và client khác đã bị thu hồi.
+- Revoking a **refresh token** can prevent issuing new access tokens, yet already-issued access tokens may still be accepted.
+- Terminating an IdP session can block new logins without automatically ending all individual app sessions.
+- Removing groups in the IdP does not automatically revoke tokens carrying old permission claims unless the resource server re-evaluates them.
+- SCIM reporting an account as disabled is insufficient proof that API keys, PATs, or local app tokens are invalidated.
+- Revoking one token does not guarantee other tokens for the same user on other devices and clients are revoked.
 
-## 3. Những loại token quan trọng trong Leaver
+## 3. Key Token Types in Leaver
 
-### 3.1. Access token
+### 3.1. Access Tokens
 
-Access token thường được cấp bởi **authorization server** cho một client dùng khi yêu cầu tài nguyên từ **resource server**. Token có thể mang hoặc gắn với audience, scope, thời hạn và quyền. Hai dạng thường gặp:
+An access token is typically issued by an **authorization server** to a client for requesting resources from a **resource server**. Tokens may carry or be bound to audience, scope, lifetime, and permissions. Two common forms:
 
-- **Opaque token:** chuỗi không tự chứa toàn bộ thông tin để API tự kết luận; resource server có thể cần hỏi authorization server hoặc kho trạng thái.
-- **Self-contained token, thường là JWT:** API có thể kiểm tra chữ ký, issuer, audience, thời hạn và claim mà không cần gọi máy chủ phát hành cho mỗi request.
+- **Opaque token:** a string that does not self-contain all data for the API to decide locally; the resource server may need to query the authorization server or state store.
+- **Self-contained token, often JWT:** the API can verify signature, issuer, audience, expiration, and claims without calling the issuer on every request.
 
-JWT không phải là loại token “không thể thu hồi”. Vấn đề nằm ở **cách kiểm tra token tại resource server**. Nếu API chỉ kiểm tra chữ ký hợp lệ và token chưa hết hạn thì việc thay đổi trạng thái người dùng tại IdP không làm token cũ tự mất hiệu lực.
+JWT is not an "unrevocable" token format. The issue lies in **how the resource server validates tokens**. If an API checks only signature validity and expiration, changing user status in the IdP does not automatically invalidate old tokens.
 
-### 3.2. Refresh token
+### 3.2. Refresh Tokens
 
-Refresh token cho phép client lấy access token mới mà không cần yêu cầu người dùng đăng nhập lại mỗi lần. Vì có thể kéo dài thời gian truy cập, refresh token hoặc grant liên quan thường phải được thu hồi khi Leaver. Hệ thống có thể hỗ trợ **refresh token rotation**, quản lý token family và phát hiện tái sử dụng; phạm vi thu hồi tùy nhà cung cấp và cách cấu hình.
+A refresh token lets a client obtain new access tokens without requiring the user to log in again every time. Because they can extend access duration, refresh tokens or related grants usually must be revoked during Leaver. Systems may support **refresh token rotation**, token family management, and reuse detection; revocation scope depends on the provider and configuration.
 
-**Không mặc định** rằng khi revoke một refresh token thì tất cả access token và phiên ứng dụng liên quan đều bị hủy ngay. Hành vi đó cần được kiểm chứng tại nền tảng sử dụng.
+**Do not assume** that revoking a refresh token immediately cancels all related access tokens and app sessions. That behavior must be verified on the platform in use.
 
-### 3.3. ID token
+### 3.3. ID Tokens
 
-Trong **OpenID Connect (OIDC)**, ID token thể hiện kết quả xác thực cho client trong một ngữ cảnh đăng nhập. **ID token không phải token được thiết kế để thay access token khi gọi API**. Khi Leaver, cần xử lý logout và session của client, đồng thời bảo đảm API không chấp nhận ID token sai mục đích.
+In **OpenID Connect (OIDC)**, an ID token represents an authentication outcome for a client in a login context. **An ID token is not designed to replace an access token when calling APIs.** During Leaver, handle client logout and sessions while ensuring APIs do not accept ID tokens improperly.
 
-### 3.4. Session cookie, SAML và token cục bộ
+### 3.4. Session Cookies, SAML, and Local Tokens
 
-Một ứng dụng có thể tạo session cookie riêng sau khi xác thực bằng OIDC hoặc **SAML**. Khi IdP khóa người dùng, session ứng dụng vẫn có thể còn hạn nếu không có cơ chế liên kết trạng thái hoặc logout. Các ứng dụng SaaS và công cụ DevOps còn có thể cấp **personal access token (PAT)**, CLI token hay API key độc lập. Những credential này cần kiểm kê và thu hồi riêng ở hệ thống đích.
+An application may create its own session cookie after authenticating via OIDC or **SAML**. When the IdP locks the user, the app session may remain valid unless status linkage or logout mechanisms exist. SaaS apps and DevOps tools may also issue independent **personal access tokens (PATs)**, CLI tokens, or API keys. These credentials must be inventoried and revoked separately at target systems.
 
-## 4. Mô hình trách nhiệm của các hệ thống
+## 4. System Responsibility Model
 
 ~~~mermaid
 flowchart TD
-    HR["HRIS / nguồn bảo trợ<br/>Sự kiện Leaver có thẩm quyền"] --> IAM["IAM governance<br/>Đối soát danh tính và phạm vi quyền"]
-    IAM --> IDP["IdP / Authorization Server<br/>Vô hiệu account, thu hồi grant/session"]
-    IAM --> APP["Ứng dụng đích<br/>Kết thúc session, PAT, token cục bộ"]
-    IAM --> PROV["Provisioning / SCIM / API<br/>Thu hồi tài khoản, nhóm, role"]
-    IDP --> RS["Resource Server / API<br/>Quyết định chấp nhận access token"]
+    HR["HRIS / sponsor source<br/>Authoritative Leaver event"] --> IAM["IAM governance<br/>Reconcile identity and access scope"]
+    IAM --> IDP["IdP / Authorization Server<br/>Disable account, revoke grants/sessions"]
+    IAM --> APP["Target applications<br/>End sessions, PATs, local tokens"]
+    IAM --> PROV["Provisioning / SCIM / API<br/>Revoke accounts, groups, roles"]
+    IDP --> RS["Resource Server / API<br/>Decide access token acceptance"]
     APP --> RS
-    PROV --> VERIFY["Đối soát trạng thái thực tế"]
+    PROV --> VERIFY["Reconcile actual state"]
     RS --> VERIFY
-    VERIFY --> AUD["Bằng chứng / audit / ngoại lệ"]
+    VERIFY --> AUD["Evidence / audit / exceptions"]
 ~~~
 
-**HRIS** xác định trạng thái quan hệ lao động và mốc hiệu lực; **IAM** ra quyết định theo chính sách và điều phối; **IdP/authorization server** quản lý account và những token, grant, session thuộc quyền của nó; **resource server** là nơi thực thi việc từ chối request mang token; **ứng dụng** có thể giữ session và credential riêng.
+**HRIS** defines employment relationship status and effective timestamps; **IAM** makes policy decisions and orchestrates; the **IdP/authorization server** manages accounts and its own tokens, grants, and sessions; the **resource server** enforces rejection of token-bearing requests; and **applications** may hold separate sessions and credentials.
 
-**SCIM (System for Cross-domain Identity Management)** thường giúp đồng bộ vòng đời user và group, nhưng **không phải giao thức thu hồi access token hay phiên SSO**. Vì vậy, phản hồi SCIM thành công chỉ chứng minh một phần quy trình, không thay thế bằng chứng từ resource server và ứng dụng đích.
+**SCIM (System for Cross-domain Identity Management)** typically synchronizes user and group lifecycles, but **is not a protocol for revoking access tokens or SSO sessions**. Therefore, a successful SCIM response proves only part of the workflow and does not replace evidence from resource servers and target applications.
 
-## 5. Nguồn phát sinh Leaver và mốc thu hồi
+## 5. Leaver Sources and Revocation Cutoffs
 
-Một sự kiện Leaver có thể đến từ HRIS, hệ thống quản trị nhà thầu hoặc quy trình khẩn cấp được ủy quyền. Cần xác minh nguồn tin cậy, đối chiếu đúng **person, worker, employment, identity và account**, đồng thời lưu phiên bản hoặc mã sự kiện để tránh xử lý sai dữ liệu cũ.
+A Leaver event may come from HRIS, contractor governance systems, or authorized emergency workflows. Verify the trusted source, accurately correlate **person, worker, employment, identity, and account**, and record versions or event IDs to avoid misprocessing stale data.
 
-| Trường hợp | Ý nghĩa với token |
+| Case | Impact on tokens |
 | --- | --- |
-| Nghỉ việc theo lịch | Tính mốc cắt quyền từ ngày hiệu lực và múi giờ được phê duyệt |
-| Chấm dứt khẩn cấp | Thu hồi theo quyết định khẩn cấp được ủy quyền, không chờ batch thông thường |
-| Hết phân công dự án | Thu hồi quyền/token gắn phạm vi dự án đã hết hạn nếu cần, không nhất thiết khóa toàn bộ identity |
-| Chuyển vai trò hoặc organization | Đánh giá lại token mang role, claim, scope cũ để tránh quyền tồn dư |
-| Kết thúc một trong nhiều hợp đồng | Tính lại quyền từ mọi quan hệ còn hợp lệ; thu hồi đúng phần đã hết căn cứ |
-| Gia hạn hoặc hủy quyết định nghỉ việc | Cập nhật lịch theo bản ghi mới nhất; kiểm tra lại các quyền được phép duy trì |
+| Scheduled departure | Compute cutoff from approved effective date and timezone |
+| Emergency termination | Revoke per authorized emergency decision without waiting for regular batches |
+| Project assignment end | Revoke project-scoped permissions/tokens if needed, without necessarily locking the whole identity |
+| Role or organization transfer | Re-evaluate tokens carrying old role, claim, or scope values to prevent residual access |
+| End of one among multiple contracts | Recompute permissions from all still-valid relationships; revoke only what lost its basis |
+| Departure extended or canceled | Update schedule from the latest record; review permissions allowed to remain |
 
-**End date dạng ngày lịch** cần quy tắc rõ ràng. Chẳng hạn nếu ngày 30/11/2026 là **ngày cuối cùng còn hiệu lực** theo múi giờ Việt Nam, mốc cắt quyền minh họa là **01/12/2026 00:00 +07:00**, tức **30/11/2026 17:00 UTC**. Nếu HR dùng ngữ nghĩa khác, mốc cắt cũng khác. Không tự đổi ngày lịch thành 00:00 UTC khi chưa xác định quy tắc.
+**Calendar end dates** need explicit rules. For instance, if November 30, 2026 is the **last valid working day** in Vietnam time, an illustrative cutoff is **2026-12-01 00:00 +07:00**, i.e., **2026-11-30 17:00 UTC**. If HR uses different semantics, the cutoff differs too. Do not automatically convert calendar dates to 00:00 UTC without defining the rule.
 
-Ngoài mốc nghiệp vụ, cần phân biệt **thời điểm IAM nhận sự kiện**, **thời điểm gửi lệnh thu hồi** và **thời điểm API thực sự từ chối truy cập**. Một sự kiện HR đã qua hạn không cho phép ghi lùi thời gian thực thi kỹ thuật.
+In addition to business timestamps, distinguish **when IAM received the event**, **when revocation commands were sent**, and **when the API actually denied access**. A past-due HR event does not permit backdating technical execution timestamps.
 
-## 6. Kiểm kê token và các đường truy cập
+## 6. Inventorying Tokens and Access Paths
 
-Trước khi đóng ca Leaver, IAM cần liệt kê những hệ thống mà người rời tổ chức có tài khoản, grant, session và credential liên quan.
+Before closing a Leaver case, IAM must list systems where the departing individual holds related accounts, grants, sessions, and credentials.
 
-| Nguồn cần kiểm tra | Đường truy cập có thể còn | Biện pháp phù hợp |
+| Source to inspect | Potential remaining access paths | Appropriate measure |
 | --- | --- | --- |
-| IdP | Refresh token, grant, SSO session | Chặn đăng nhập, thu hồi grant và phiên được hỗ trợ |
-| Ứng dụng OIDC/OAuth | Application session, access token, refresh token | Revoke token và logout theo khả năng ứng dụng |
-| Ứng dụng SAML | Phiên tại Service Provider, cookie | Kết thúc phiên SP, phối hợp logout nếu hỗ trợ |
-| SaaS qua SCIM | Account, group, role, PAT nội bộ | Deactivate và xử lý riêng token/ACL ứng dụng |
-| Cloud hoặc DevOps | CLI token, PAT, session đặc quyền, SSH key | Thu hồi principal, khóa, credential hoặc quyền đặc biệt |
-| API nội bộ | JWT cũ, cache quyền, access token tự phát hành | Kiểm tra trạng thái thu hồi ở gateway/resource server |
-| Thiết bị, ứng dụng di động | Token và phiên lưu trên thiết bị | Thu hồi khi online, xử lý giới hạn TTL/offline |
-| Service/workload identity | Client credential, API key, certificate | Đánh giá owner, secret và grant đúng phạm vi workload |
+| IdP | Refresh tokens, grants, SSO sessions | Block login, revoke supported grants and sessions |
+| OIDC/OAuth apps | Application sessions, access tokens, refresh tokens | Revoke tokens and trigger logout per app capabilities |
+| SAML apps | Service Provider sessions, cookies | End SP sessions, coordinate logout if supported |
+| SaaS via SCIM | Accounts, groups, roles, internal PATs | Deactivate and separately handle app tokens/ACLs |
+| Cloud or DevOps | CLI tokens, PATs, privileged sessions, SSH keys | Revoke principals, keys, credentials, or special permissions |
+| Internal APIs | Old JWTs, permission caches, self-issued access tokens | Check revocation status at gateway/resource server |
+| Devices, mobile apps | Tokens and sessions stored on devices | Revoke when online, manage TTL/offline limits |
+| Service/workload identities | Client credentials, API keys, certificates | Review owner, secrets, and workload-scoped grants |
 
-**Không coi việc đã đăng xuất web là bằng chứng PAT hoặc CLI token không thể gọi API.** Chúng có thể hoạt động độc lập. Tương tự, việc một danh tính không còn trong nhóm IdP không chứng minh mọi ACL trực tiếp và tài khoản cục bộ đã bị xóa.
+**Do not treat web logout as proof that PATs or CLI tokens cannot call APIs.** They can operate independently. Likewise, an identity no longer appearing in an IdP group does not prove all direct ACLs and local accounts are removed.
 
-### Thu hồi theo đúng scope
+### Scope-Accurate Revocation
 
-Trong tổ chức đa tenant hoặc người có nhiều hợp đồng, một người có thể rời organization A nhưng vẫn có quan hệ được duyệt với B. IAM phải phân biệt grant thuộc A và B, xác định account nào là dùng chung, đồng thời tránh vô hiệu nhầm quyền hợp lệ của B. Ngược lại, không được để token phạm vi A tiếp tục hoạt động chỉ vì người đó vẫn làm ở B.
+In multi-tenant organizations or where someone holds multiple contracts, a user may leave Organization A while retaining an approved relationship with Organization B. IAM must distinguish grants belonging to A vs. B, identify shared accounts, and avoid mistakenly disabling B's valid permissions. Conversely, A-scoped tokens must not continue working just because the person still works at B.
 
-## 7. Cơ chế thu hồi OAuth 2.0
+## 7. OAuth 2.0 Revocation Mechanisms
 
-### 7.1. Token revocation theo RFC 7009
+### 7.1. Token Revocation per RFC 7009
 
-OAuth 2.0 mô tả cơ chế client yêu cầu **authorization server** thu hồi token. Tùy triển khai, có thể thu hồi refresh token, access token và ảnh hưởng grant/token liên quan. Client phải thực hiện xác thực client theo yêu cầu của authorization server.
+OAuth 2.0 describes a mechanism for a client to request an **authorization server** to revoke a token. Depending on implementation, refresh tokens, access tokens, and related grants/tokens may be revoked. The client must perform client authentication as required by the authorization server.
 
-Ví dụ minh họa yêu cầu tới một endpoint giả định:
+Illustrative request to a hypothetical endpoint:
 
 ~~~http
 POST /oauth2/revoke HTTP/1.1
@@ -138,106 +138,106 @@ Content-Type: application/x-www-form-urlencoded
 token=TOKEN_PLACEHOLDER&token_type_hint=refresh_token
 ~~~
 
-Đây là hình thức minh họa, không có token hoặc client secret thật, và chưa bao gồm phần xác thực client cần thiết. **token_type_hint** là gợi ý loại token; khả năng hỗ trợ và phạm vi thu hồi phụ thuộc nhà cung cấp.
+This is illustrative only—containing no real token or client secret, and omitting required client authentication. **token_type_hint** is a hint about the token type; actual support and revocation scope depend on the provider.
 
-**Phản hồi thành công của endpoint không chứng minh mọi token/phiên đã hết hiệu lực.** Giao thức có thể trả phản hồi thành công cho cả token vốn đã không hợp lệ. Phải xác minh phạm vi revoke và trạng thái ở nơi sử dụng.
+**A successful endpoint response does not prove all tokens/sessions are invalidated.** The protocol may return success even for tokens that were already invalid. Revocation scope and state at consumption points must be verified.
 
-### 7.2. Token introspection theo RFC 7662
+### 7.2. Token Introspection per RFC 7662
 
-Resource server có thể hỏi authorization server về trạng thái token thông qua **introspection**, nếu hệ sinh thái hỗ trợ. Sau khi authorization server đánh dấu token bị thu hồi, API có thể từ chối token dựa trên trạng thái trả về.
+Resource servers can query the authorization server about token state via **introspection**, if the ecosystem supports it. Once the authorization server marks a token revoked, APIs can reject it based on the returned status.
 
-Tuy nhiên:
+However:
 
-- Introspection có thể dùng **cache**, gây độ trễ thấy trạng thái mới.
-- Resource server vẫn phải kiểm tra audience, scope và quyền truy cập thực tế.
-- Hệ thống cần quy định hành vi khi endpoint introspection không sẵn sàng.
-- Một kết quả token còn active không có nghĩa request được phép truy cập mọi tài nguyên.
+- Introspection may use **caching**, introducing latency before the new state is seen.
+- The resource server must still check audience, scope, and actual access permissions.
+- The system must define behavior when the introspection endpoint is unavailable.
+- A result indicating a token is active does not mean the request is authorized for every resource.
 
-## 8. JWT xác thực offline và phương án chặn trước hạn
+## 8. Offline-Validated JWTs and Pre-Expiry Blocking Options
 
-Với JWT có chữ ký hợp lệ và chưa hết hạn, API xác minh offline có thể tiếp tục chấp nhận dù IdP đã vô hiệu tài khoản. Một số phương án:
+For JWTs with valid signatures and unexpired lifetimes, offline-verifying APIs can continue accepting them even after the IdP disables the account. Several options exist:
 
-1. **TTL access token ngắn:** thu hẹp khoảng thời gian token cũ còn được chấp nhận khi không có kiểm tra chủ động.
-2. **Denylist theo mã token hoặc định danh jti:** resource server/gateway kiểm tra token cụ thể có bị thu hồi hay không.
-3. **Security epoch hoặc phiên bản quyền:** API so sánh thời điểm/phần version của token với mốc chặn hoặc quyền hiện hành.
-4. **Tra cứu trạng thái phiên/grant hoặc policy:** xác minh qua cơ chế có trạng thái đủ mới tại mỗi request hoặc tại điểm kiểm soát tập trung.
-5. **Gateway xác thực tập trung:** tập trung logic thu hồi, với điều kiện mọi đường truy cập cần bảo vệ đi qua gateway.
+1. **Short access token TTLs:** narrow the window during which old tokens remain accepted without active checks.
+2. **Denylist by token ID or `jti`:** the resource server/gateway checks whether a specific token has been revoked.
+3. **Security epoch or permission version:** the API compares the token's timestamp/version against the revocation cutoff or current permissions.
+4. **Session/grant or policy state lookup:** verify via sufficiently fresh state at each request or a centralized control point.
+5. **Centralized authentication gateway:** centralize revocation logic, provided all protected traffic flows through the gateway.
 
-Ví dụ, access token có TTL 15 phút, được cấp sát trước mốc nghỉ việc. Nếu không có cơ chế chặn trước hạn, token có thể được chấp nhận gần **15 phút sau mốc Leaver** (còn phụ thuộc độ lệch đồng hồ và chính sách kiểm tra). TTL ngắn **giới hạn** rủi ro chứ không thay thế khả năng revoke tức thời.
+For example, an access token has a 15-minute TTL and was issued right before the departure cutoff. Without pre-expiry blocking, the token may be accepted for nearly **15 minutes after the Leaver cutoff** (also subject to clock skew and validation policy). Short TTLs **bound** risk rather than replacing immediate revocation.
 
-Việc xoay **khóa ký JWT dùng chung** chỉ để thu hồi token của một người có thể vô hiệu hóa rất nhiều token hợp lệ. Đây không phải phương án mặc định cho từng ca Leaver; xoay khóa cần quy trình riêng và đánh giá phạm vi tác động.
+Rotating a **shared JWT signing key** solely to revoke one person's token can invalidate huge numbers of legitimate tokens. It is not the default response for individual Leaver cases; key rotation requires its own workflow and impact assessment.
 
-Token ràng buộc với client hoặc khóa, chẳng hạn **mTLS** hoặc **DPoP** khi được hỗ trợ, có thể giảm nguy cơ phát lại token bị đánh cắp. Tuy nhiên, cơ chế ràng buộc này **không thay thế việc chặn quyền** khi quan hệ lao động đã kết thúc.
+Tokens bound to clients or keys, such as **mTLS** or **DPoP** where supported, reduce replay risk for stolen tokens. However, token binding **does not replace access blocking** once the employment relationship ends.
 
-## 9. Kết thúc SSO session và phiên ứng dụng
+## 9. Terminating SSO Sessions and Application Sessions
 
-Khi người dùng đăng nhập SSO, có thể tồn tại đồng thời **session IdP**, session của nhiều ứng dụng web, phiên mobile và token gọi API. Các hoạt động này cần được xử lý theo khả năng sản phẩm:
+When a user logs in via SSO, an **IdP session**, multiple web app sessions, mobile sessions, and API tokens can coexist. These must be handled according to product capabilities:
 
-| Hành động | Kết quả thường đạt | Còn cần kiểm tra |
+| Action | Typical outcome | Still needs verification |
 | --- | --- | --- |
-| Vô hiệu account IdP | Ngăn xác thực mới tại IdP | Access token và phiên ứng dụng hiện hữu |
-| Revoke refresh token/grant | Chặn khả năng làm mới token trong phạm vi grant | Access token đã cấp |
-| Logout IdP | Kết thúc session SSO tại IdP | Session riêng của từng ứng dụng |
-| Logout ứng dụng | Kết thúc phiên tại ứng dụng đó | Phiên ở IdP và ứng dụng khác |
-| Back-channel logout / API session | Kết thúc phiên ở hệ thống hỗ trợ | Hệ thống không hỗ trợ và token API độc lập |
-| SCIM deactivation | Thay trạng thái user ở hệ thống hỗ trợ | PAT, cookie, ACL và token không tự thu hồi |
+| Disable IdP account | Prevents new authentication at IdP | Existing access tokens and app sessions |
+| Revoke refresh token/grant | Blocks token refresh within grant scope | Already-issued access tokens |
+| IdP logout | Ends SSO session at IdP | Individual application sessions |
+| Application logout | Ends session at that application | Sessions at IdP and other applications |
+| Back-channel logout / API session | Ends sessions in supporting systems | Non-supporting systems and independent API tokens |
+| SCIM deactivation | Updates user status in supporting systems | PATs, cookies, ACLs, and non-auto-revoked tokens |
 
-Với **OIDC**, cơ chế như RP-initiated logout hoặc back-channel logout có thể hỗ trợ đồng bộ phiên nếu triển khai đúng. Với **SAML**, cần kiểm tra khả năng Single Logout và vòng đời phiên của **Service Provider (SP)**. Không giả định mọi ứng dụng tự kết thúc phiên khi IdP thay đổi trạng thái.
+With **OIDC**, mechanisms such as RP-initiated logout or back-channel logout can help synchronize sessions when properly implemented. With **SAML**, inspect Single Logout support and **Service Provider (SP)** session lifecycles. Never assume all apps automatically terminate sessions when IdP status changes.
 
-### Thời điểm thu hồi và tình huống race condition
+### Revocation Timing and Race Conditions
 
-Một yêu cầu làm mới token có thể chạy **đồng thời** với thao tác revoke. Thiết kế cần kiểm tra trạng thái grant/identity một cách nhất quán để không phát hành token mới sau mốc mất quyền. Nếu token đã kịp phát hành, resource server vẫn cần cơ chế từ chối quyền không còn hợp lệ.
+A token refresh request can execute **concurrently** with a revocation operation. Designs must check grant/identity status atomically or consistently so no new token is minted past the cutoff. If a token was already issued right before cutoff, the resource server still needs mechanisms to reject invalid access.
 
-## 10. Phối hợp RBAC, ABAC và provisioning
+## 10. Coordinating RBAC, ABAC, and Provisioning
 
-Thu hồi token phải đi cùng việc đánh giá lại **quyền thực tế**:
+Token revocation must accompany re-evaluation of **actual permissions**:
 
-- **RBAC (Role-Based Access Control):** thu hồi role hoặc group không còn căn cứ công việc; kiểm tra role kế thừa và role ứng dụng cục bộ.
-- **ABAC (Attribute-Based Access Control):** cập nhật các thuộc tính có thẩm quyền như trạng thái làm việc, assignment, organization và thời hạn; đảm bảo policy engine/API đánh giá thông tin mới.
-- **Provisioning/deprovisioning:** cập nhật IdP, SCIM hoặc API để vô hiệu hóa account và entitlement ở hệ thống đích.
-- **Resource server:** thực thi quyền trên từng request; không dùng một claim đã cũ làm căn cứ duy nhất nếu yêu cầu thu hồi phải có hiệu lực trước lúc token hết hạn.
+- **RBAC (Role-Based Access Control):** revoke roles or groups lacking a work basis; inspect inherited and app-local roles.
+- **ABAC (Attribute-Based Access Control):** update authoritative attributes such as employment status, assignment, organization, and expiration; ensure policy engines/APIs evaluate fresh data.
+- **Provisioning/deprovisioning:** update IdP, SCIM, or APIs to disable target accounts and entitlements.
+- **Resource server:** enforce authorization per request; never rely solely on stale claims if revocation must take effect before token expiration.
 
-Ví dụ, token có claim role=ProjectReader khi được phát hành cho Dự án Atlas. Sau khi người dùng đổi dự án, claim không tự đổi thành Nova. Nếu resource server chỉ dựa vào claim ấy, việc xóa role Atlas tại IdP có thể chưa đủ để chặn truy cập. IAM cần bảo đảm API **đánh giá lại entitlement hoặc từ chối token cũ** theo chính sách.
+For example, a token carries `role=ProjectReader` issued for Project Atlas. When the user changes projects, the claim does not automatically update to Nova. If the resource server trusts only that claim, removing the Atlas role at the IdP may not block access. IAM must ensure APIs **re-evaluate entitlements or reject stale tokens** per policy.
 
-### Thu hồi tài khoản dịch vụ khác với người rời việc
+### Revoking Service Accounts Differently from Departing Humans
 
-Người phụ trách một workload rời tổ chức không đồng nghĩa workload đó không còn cần thiết. Cần chuyển trách nhiệm sở hữu, rà soát client credential/secret và thu hồi mọi PAT hoặc khóa cá nhân đã được workload dùng. Nếu workload cũng ngừng hoạt động, áp dụng deprovisioning cho **chính workload identity** và token liên quan.
+A workload owner leaving the organization does not mean the workload itself is unneeded. Transfer ownership, review client credentials/secrets, and revoke any personal PATs or keys used by the workload. If the workload itself is retired, deprovision **that workload identity** and its tokens.
 
-## 11. Quy trình thu hồi token có thể xác minh
+## 11. Verifiable Token Revocation Workflow
 
 ~~~mermaid
 flowchart TD
-    A["HRIS / sponsor xác nhận Leaver"] --> B["Kiểm tra nguồn, identity, ngày hiệu lực"]
-    B --> C["Kiểm kê tài khoản, client, grant, token, session và PAT"]
-    C --> D["Tính quyền còn hợp lệ và quyền phải thu hồi"]
-    D --> E["Chặn xác thực mới và phát hành token mới"]
-    E --> F["Revoke refresh token/grant, kết thúc phiên"]
-    F --> G["Chặn access token cũ tại resource server"]
-    G --> H["Thu hồi account, role, ACL, token cục bộ"]
-    H --> I["Đối soát quyền và kiểm tra hệ thống đích"]
-    I --> J{"Đủ bằng chứng thu hồi?"}
-    J -->|"Có"| K["Đóng hạng mục, lưu audit"]
-    J -->|"Không"| L["PARTIAL / FAILED, retry và xử lý ngoại lệ"]
+    A["HRIS / sponsor confirms Leaver"] --> B["Verify source, identity, effective date"]
+    B --> C["Inventory accounts, clients, grants, tokens, sessions, and PATs"]
+    C --> D["Compute still-valid vs. revocable access"]
+    D --> E["Block new authentication and new token issuance"]
+    E --> F["Revoke refresh tokens/grants, end sessions"]
+    F --> G["Block old access tokens at resource servers"]
+    G --> H["Revoke accounts, roles, ACLs, local tokens"]
+    H --> I["Reconcile access and inspect target systems"]
+    I --> J{"Sufficient revocation evidence?"}
+    J -->|"Yes"| K["Close items, store audit"]
+    J -->|"No"| L["PARTIAL / FAILED, retry and handle exceptions"]
     L --> I
 ~~~
 
-Các hành động độc lập **có thể thực hiện song song**, đặc biệt khi phải chặn truy cập khẩn cấp. Sơ đồ thể hiện các phụ thuộc logic và cổng xác minh, không yêu cầu chờ hệ thống này kết thúc rồi mới được xử lý hệ thống khác.
+Independent actions **can run in parallel**, especially during urgent access blocking. The diagram represents logical dependencies and verification gates, not a requirement to finish one system before starting another.
 
-**Bước 1 – Xác nhận sự kiện.** Lấy nguồn có thẩm quyền, liên kết chính xác person/worker/employment/identity và mốc mất quyền. Kiểm tra bản ghi mới nhất để không dùng sự kiện đã bị gia hạn hoặc hủy.
+**Step 1 – Confirm the event.** Obtain authoritative source data, accurately link person/worker/employment/identity, and confirm cutoff timestamp. Check the latest record to avoid acting on an extended or canceled event.
 
-**Bước 2 – Xác định phạm vi.** Tìm mọi tài khoản, grant, client, session, PAT, khóa và quyền phát sinh từ quan hệ đã kết thúc; kiểm tra những quan hệ công việc vẫn còn hiệu lực.
+**Step 2 – Define scope.** Find all accounts, grants, clients, sessions, PATs, keys, and permissions originating from the ended relationship; check any remaining valid employment relationships.
 
-**Bước 3 – Ngăn cấp mới.** Vô hiệu khả năng xác thực và cấp token/grant mới theo chính sách, xử lý refresh token và các session liên quan.
+**Step 3 – Prevent new issuance.** Disable authentication and new token/grant issuance per policy, handling refresh tokens and related sessions.
 
-**Bước 4 – Thu hồi quyền hiện hữu.** Kích hoạt cơ chế từ chối access token còn hạn ở API, chấm dứt phiên ứng dụng, thu hồi PAT/API key và xóa ACL, role, group không còn căn cứ.
+**Step 4 – Revoke existing access.** Trigger rejection of unexpired access tokens at APIs, end app sessions, revoke PATs/API keys, and remove unjustified ACLs, roles, and groups.
 
-**Bước 5 – Đọc lại kết quả.** Kiểm tra account, grant, session và quyền hiệu lực tại các điểm thực thi; xử lý các mục chưa đạt bằng retry idempotent, cảnh báo và phân công owner.
+**Step 5 – Read back results.** Check accounts, grants, sessions, and effective permissions at enforcement points; handle unmet items with idempotent retries, alerts, and owner assignment.
 
-**Bước 6 – Đóng khi có chứng cứ.** Chỉ đánh dấu hoàn tất khi mọi hệ thống **bắt buộc** đạt tiêu chí hoặc ngoại lệ còn mở đã được báo rõ, không trình bày kết quả một phần thành thành công toàn bộ.
+**Step 6 – Close with evidence.** Mark complete only when all **mandatory** systems meet criteria or open exceptions are explicitly reported—never present partial outcomes as full success.
 
-## 12. Mã giả cho luồng Leaver
+## 12. Pseudocode for the Leaver Flow
 
-Ví dụ dưới đây chỉ minh họa trách nhiệm kỹ thuật, không phải API thực tế của một nhà cung cấp:
+The following illustrates technical responsibilities only, not a real provider API:
 
 ~~~text
 handleLeaver(event):
@@ -268,20 +268,20 @@ handleLeaver(event):
     return COMPLETED if case.allRequiredTargetsVerified() else PARTIAL
 ~~~
 
-Một hệ thống triển khai thật còn cần quyền gọi API, retry, timeout, rate limit, kiểm soát cập nhật cạnh tranh, lưu trạng thái công việc bất đồng bộ và xác nhận đã đọc lại ở từng đích. **Idempotency** giúp xử lý sự kiện trùng mà không gây tác động lặp ngoài ý muốn; **versioning** giúp ngăn sự kiện HR cũ ghi đè quyết định mới.
+A real implementation also needs API authorization, retries, timeouts, rate limits, concurrency control, asynchronous job state persistence, and per-target readback confirmation. **Idempotency** handles duplicate events without unintended side effects; **versioning** prevents stale HR events from overwriting newer decisions.
 
-## 13. Thời gian thu hồi thực tế và giới hạn cache
+## 13. Actual Revocation Time and Cache Limits
 
-Ngay cả sau khi một grant đã được thu hồi, độ trễ vẫn có thể xuất hiện:
+Even after a grant is revoked, latency can still occur due to:
 
-- **TTL access token** và độ lệch đồng hồ được cho phép khi xác minh.
-- **Cache introspection** hoặc cache quyền trên API.
-- **Thời gian lan truyền trạng thái revoke** tới nhiều gateway, node hoặc region.
-- **Session cookie** tại ứng dụng không đồng bộ ngay với IdP.
-- **Credential ngoại tuyến** hoặc thiết bị chưa kết nối lại.
-- **Thời gian retry** khi đích bị lỗi hoặc chậm.
+- **Access token TTL** and allowed verification clock skew.
+- **Introspection cache** or API permission caching.
+- **Revocation propagation time** across gateways, nodes, or regions.
+- **Session cookies** at apps not synchronized immediately with the IdP.
+- **Offline credentials** or devices not yet reconnected.
+- **Retry delays** when targets fail or respond slowly.
 
-Cần lưu tách biệt:
+Store timestamps separately:
 
 ~~~text
 businessCutoffAt       = 2026-12-01T00:00:00+07:00
@@ -290,39 +290,39 @@ grantRevokedAt         = 2026-12-01T00:00:04+07:00
 accessDeniedVerifiedAt = 2026-12-01T00:00:11+07:00
 ~~~
 
-Trong ví dụ, API được xác minh đã từ chối sau mốc cắt **11 giây**. Kết quả này **chỉ chứng minh phạm vi API đã kiểm tra**, không tự chứng minh mọi SaaS hoặc API khác đều bị chặn.
+In this example, the API was verified to deny access **11 seconds** after the cutoff. This result **proves only the tested API scope**, and does not prove all other SaaS apps or APIs are blocked.
 
-Với những API nhạy cảm, cần quy định cách xử lý khi hệ thống introspection hoặc nguồn trạng thái thu hồi không sẵn sàng. Việc **fail-open** có thể tiếp tục cho truy cập dù không xác minh được quyền; **fail-closed** hạn chế rủi ro nhưng ảnh hưởng tính sẵn sàng. Chính sách dự phòng phải được chọn theo mức rủi ro và thiết kế trước.
+For sensitive APIs, define behavior when introspection or revocation-status sources are unavailable. **Fail-open** may continue allowing access without verifying permissions; **fail-closed** limits risk at the cost of availability. Fallback policies must be chosen by risk level and designed upfront.
 
-## 14. Tài khoản dịch vụ, robot và credential người dùng bị dùng sai mục đích
+## 14. Service Accounts, Bots, and Misused User Credentials
 
-Trong môi trường DevOps, một nhân viên có thể tạo **PAT cá nhân** cho pipeline CI/CD, lưu API key trong secret store hoặc dùng token CLI chạy tác vụ tự động. Nếu nhân viên nghỉ việc, những credential đó phải được rà soát:
+In DevOps environments, an employee might create a **personal PAT** for a CI/CD pipeline, store an API key in a secret store, or use a CLI token to run automated tasks. When that employee leaves, such credentials must be reviewed:
 
-| Tình huống | Rủi ro | Hướng xử lý |
+| Situation | Risk | Remediation approach |
 | --- | --- | --- |
-| PAT cá nhân dùng cho pipeline | Pipeline vẫn hoạt động dưới danh tính đã nghỉ | Di chuyển sang workload identity có owner, thu hồi PAT cũ |
-| API key biết bởi người nghỉ việc | Người cũ có thể giữ bản sao key | Xoay/thu hồi key, kiểm tra client và giới hạn phạm vi |
-| Workload identity không còn owner | Không ai chịu trách nhiệm quyền và secret | Chỉ định owner/đội vận hành mới và rà soát quyền |
-| OAuth client có quyền quá rộng | Token máy ảnh hưởng nhiều tài nguyên | Giảm scope/role, áp dụng phân tách theo môi trường/tenant |
-| Tài khoản bot không còn workload | Credential tồn dư dù dịch vụ ngừng chạy | Vô hiệu workload identity, token và secret |
+| Personal PAT used for pipeline | Pipeline continues operating under a departed identity | Migrate to an owned workload identity, revoke old PAT |
+| API key known to departing person | Former employee may retain a copy of the key | Rotate/revoke key, inspect clients, and restrict scope |
+| Workload identity lacks an owner | Nobody accountable for permissions and secrets | Assign new owner/operations team and review permissions |
+| Overly broad OAuth client permissions | Machine tokens impact excessive resources | Narrow scopes/roles, enforce per-environment/tenant isolation |
+| Bot account with no remaining workload | Residual credentials after service shutdown | Disable workload identity, tokens, and secrets |
 
-Không nên xóa ngay bot sản xuất vẫn có nhiệm vụ hợp lệ chỉ vì người owner nghỉ việc. Quy trình cần **chuyển quyền sở hữu và thu hồi đặc quyền cá nhân**, đồng thời đánh giá credential máy riêng. Với workload đã kết thúc, phải thu hồi đúng token và quyền của workload đó.
+Do not immediately delete production bots serving valid tasks just because their owner departed. Workflows must **transfer ownership and revoke personal privileges** while evaluating machine credentials separately. For retired workloads, properly revoke that workload's tokens and permissions.
 
-## 15. Bằng chứng kiểm toán và tiêu chí hoàn tất
+## 15. Audit Evidence and Completion Criteria
 
-Một log “revoke request sent” chỉ chứng minh đã gửi yêu cầu, chưa chứng minh thành công. Hồ sơ Leaver nên lưu:
+A "revoke request sent" log proves only that a request was sent, not that revocation succeeded. A Leaver record should store:
 
-| Dữ liệu kiểm toán | Mục đích |
+| Audit data | Purpose |
 | --- | --- |
-| Mã sự kiện HR và nguồn có thẩm quyền | Truy ra căn cứ bắt đầu thu hồi |
-| Identity/account/client/tenant tham chiếu | Xác định đúng phạm vi mà không ghi secret |
-| Thời điểm nghiệp vụ và thời điểm xử lý | Tính độ trễ |
-| Phạm vi grant/session/token/PAT phải thu hồi | Không bỏ sót đường truy cập |
-| Chính sách và phiên bản, người phê duyệt khi cần | Giải thích quyết định |
-| Kết quả từng target, thời điểm đọc lại và bằng chứng | Đánh giá quyền hiệu lực thực tế |
-| Ngoại lệ, retry, owner, thời hạn khắc phục | Không che các đường truy cập chưa chặn |
+| HR event ID and authoritative source | Traces the basis for initiating revocation |
+| Identity/account/client/tenant references | Defines exact scope without logging secrets |
+| Business cutoff and processing timestamps | Computes latency |
+| In-scope grants/sessions/tokens/PATs to revoke | Prevents missed access paths |
+| Policy, version, and approvers where required | Explains the decision |
+| Per-target results, readback time, and evidence | Evaluates actual effective permissions |
+| Exceptions, retries, owners, remediation deadlines | Avoids hiding unblocked access paths |
 
-Ví dụ JSON minh họa:
+Illustrative JSON example:
 
 ~~~json
 {
@@ -355,81 +355,81 @@ Ví dụ JSON minh họa:
 }
 ~~~
 
-**PARTIAL** có nghĩa chưa được xác nhận hoàn tất vì SaaS còn PAT chưa có bằng chứng thu hồi. Nếu hệ thống thực tế có nhiều client và token, cần trạng thái riêng cho những hạng mục bắt buộc, không dùng một cờ chung che lỗi.
+**PARTIAL** means completion is not yet confirmed because the SaaS app still has a PAT without revocation evidence. Real systems with many clients and tokens require per-item statuses for mandatory items rather than one global flag masking errors.
 
-**Không ghi nguyên access token, refresh token, cookie, client secret, private key hoặc mã khôi phục** trong log hay tài liệu. Nếu cần liên kết sự kiện, dùng mã token hoặc giá trị tham chiếu/định danh băm phù hợp chính sách, đồng thời bảo vệ chính log khỏi truy cập không có thẩm quyền.
+**Never record raw access tokens, refresh tokens, cookies, client secrets, private keys, or recovery codes** in logs or documentation. When event correlation is needed, use a token ID or policy-compliant reference/hashed identifier, and protect logs themselves from unauthorized access.
 
-## 16. Kiểm thử và giám sát quyền truy cập tồn dư
+## 16. Testing and Monitoring Residual Access
 
-### Kiểm thử theo từng lớp
+### Layered Testing
 
-| Kiểm tra | Kết quả mong đợi | Điều chưa thể kết luận |
+| Check | Expected result | What cannot yet be concluded |
 | --- | --- | --- |
-| Đăng nhập mới qua IdP | Bị từ chối theo trạng thái Leaver | Token cũ đã bị chặn ở API |
-| Yêu cầu làm mới bằng grant đã revoke | Không thể xin access token mới | Access token cũ đã mất hiệu lực |
-| Yêu cầu API bằng token đã revoke trên tài nguyên kiểm thử | API từ chối theo chính sách | Mọi API khác cũng đã từ chối |
-| Đọc lại session tại ứng dụng | Session không còn hợp lệ | Phiên của client/thiết bị khác đã mất hiệu lực |
-| Đọc lại SCIM/account/role | Trạng thái đích khớp mục tiêu | PAT và khóa riêng của ứng dụng cũng đã thu hồi |
-| Kiểm kê credential máy/cá nhân | Không còn credential do người Leaver sở hữu trái chính sách | Tất cả secret chưa quản trị đã được phát hiện |
+| New login via IdP | Denied per Leaver status | Old tokens are blocked at APIs |
+| Refresh request with revoked grant | Cannot obtain a new access token | Old access tokens are invalidated |
+| API call with revoked token on test resource | API denies per policy | All other APIs also deny |
+| Application session readback | Session is no longer valid | Sessions on other clients/devices are invalidated |
+| SCIM/account/role readback | Target state matches goal | App-specific PATs and keys are also revoked |
+| Machine/personal credential inventory | No residual policy-violating credentials owned by Leaver | All unmanaged secrets have been discovered |
 
-Các phép thử cần được thực hiện bởi hệ thống hoặc người được ủy quyền, ưu tiên **token kiểm thử có phạm vi hẹp và tài nguyên thử nghiệm**. Không đưa bearer token sản xuất vào lịch sử shell, ticket, báo cáo hoặc tài liệu học tập.
+Tests must be performed by authorized systems or personnel, preferring **narrowly scoped test tokens and test resources**. Never paste production bearer tokens into shell histories, tickets, reports, or learning materials.
 
-### Chỉ số vận hành
+### Operational Metrics
 
-- **Time to effective revocation:** độ trễ từ mốc mất quyền đến lúc hệ thống đích xác nhận từ chối truy cập.
-- **Unrevoked grants:** số grant/refresh token vẫn có thể cấp credential mới sau Leaver.
-- **Active sessions after cutoff:** số phiên còn sử dụng được ngoài giới hạn chính sách.
-- **Revocation propagation lag:** độ trễ đồng bộ denylist, introspection, epoch hoặc cache.
-- **Local token/PAT orphaned:** token không còn chủ thể hoặc quan hệ làm việc hợp lệ.
-- **Targets pending/failed:** những hệ thống chưa xử lý hoặc chưa có bằng chứng.
-- **Use of revoked token:** tín hiệu token bị dùng lại, có thể do retry, cache hoặc hành vi bất thường cần xem xét.
+- **Time to effective revocation:** delay from cutoff timestamp until target system confirms access denial.
+- **Unrevoked grants:** number of grants/refresh tokens still capable of issuing new credentials post-Leaver.
+- **Active sessions after cutoff:** number of sessions still usable outside policy limits.
+- **Revocation propagation lag:** synchronization delay for denylists, introspection, epochs, or caches.
+- **Orphaned local tokens/PATs:** tokens lacking a valid subject or employment relationship.
+- **Targets pending/failed:** systems not yet processed or lacking evidence.
+- **Use of revoked token:** signals of token reuse, potentially from retries, caches, or anomalous behavior requiring review.
 
-Không có một TTL hay SLA chung phù hợp tất cả tổ chức. Ngưỡng cần phản ánh độ nhạy tài nguyên, các ràng buộc vận hành và rủi ro của từng loại danh tính.
+No single TTL or SLA fits all organizations. Thresholds must reflect resource sensitivity, operational constraints, and the risk profile of each identity type.
 
-## 17. Tình huống thực hành
+## 17. Practical Scenario
 
-**Bối cảnh:** Bình đăng nhập bằng SSO vào hệ thống báo cáo và một SaaS có SCIM. Quyết định chấm dứt hợp đồng có hiệu lực lúc **15:00 ngày 23/11/2026** theo giờ Việt Nam. IAM nhận sự kiện đúng giờ, IdP đã khóa tài khoản và SCIM đã đặt account SaaS về trạng thái inactive.
+**Context:** Binh logs in via SSO to a reporting system and a SCIM-enabled SaaS app. Termination takes effect at **15:00 on November 23, 2026** Vietnam time. IAM receives the event on time, the IdP locks the account, and SCIM sets the SaaS account to inactive.
 
-Tại **15:03**, một JWT cũ của Bình vẫn gọi được API báo cáo vì token có hạn đến **15:14**; API chỉ kiểm tra chữ ký và exp. Ngoài ra, Bình có một **PAT** được SaaS phát hành độc lập.
+At **15:03**, one of Binh's old JWTs still calls the reporting API because the token expires at **15:14**; the API checks only signature and `exp`. Additionally, Binh holds a **PAT** independently issued by the SaaS app.
 
-**Vấn đề:** khóa IdP chặn đăng nhập mới nhưng chưa đủ với JWT xác minh offline; SCIM deactivation có thể không tự thu hồi PAT. Vì thế, trạng thái Leaver vẫn phải là **chưa xác minh hoàn tất**.
+**Issue:** locking the IdP blocks new logins but is insufficient for offline-verified JWTs; SCIM deactivation may not automatically revoke PATs. Hence, Leaver status must remain **unverified/incomplete**.
 
-**Hướng xử lý:**
+**Remediation:**
 
-1. Kiểm tra sự kiện HR, danh tính và phạm vi quyền cần chấm dứt.
-2. Ngăn cấp token mới và revoke refresh token/grant liên quan.
-3. Áp dụng cơ chế chặn JWT cũ tại resource server: denylist, security epoch hoặc policy recheck nếu nền tảng hỗ trợ. Nếu chỉ có TTL, ghi rõ **giới hạn cửa sổ truy cập tồn dư** và biện pháp xử lý rủi ro.
-4. Kết thúc phiên IdP và ứng dụng; thu hồi PAT tại SaaS qua API/quy trình riêng.
-5. Đọc lại account, group, role và quyền hiệu lực tại từng hệ thống; dùng kiểm thử được ủy quyền để xác minh API từ chối.
-6. Ghi thời điểm đã yêu cầu, thời điểm từng hệ thống hoàn tất và thời điểm xác minh; giao owner xử lý mục còn mở.
+1. Verify the HR event, identity, and scope of access to terminate.
+2. Prevent new token issuance and revoke related refresh tokens/grants.
+3. Enforce blocking of old JWTs at the resource server via denylist, security epoch, or policy recheck if supported. If relying solely on TTL, document the **residual-access window limit** and risk controls.
+4. End IdP and app sessions; revoke the PAT in the SaaS app via its dedicated API/process.
+5. Read back accounts, groups, roles, and effective permissions in each system; use authorized tests to confirm API denial.
+6. Record request time, per-system completion time, and verification time; assign owners for open items.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. **Revoke refresh token có luôn làm JWT access token cũ mất hiệu lực không?** Không; tùy cơ chế của authorization server và resource server.
-2. **RFC 7009 trả kết quả thành công là đủ bằng chứng chưa?** Chưa; cần xác định phạm vi thu hồi và kiểm tra nơi sử dụng.
-3. **SCIM inactive có bảo đảm PAT riêng của SaaS đã bị hủy không?** Không mặc nhiên; cần kiểm tra cách SaaS quản lý PAT.
-4. **Nếu Bình vẫn còn hợp đồng hợp lệ với organization khác?** Cần tính lại quyền, thu hồi phần hết căn cứ và giữ phần thực sự được phép.
-5. **Vì sao TTL ngắn chưa bảo đảm revoke tức thì?** Token cũ vẫn có thể được chấp nhận đến khi hết hạn nếu resource server không kiểm tra trạng thái mới.
+1. **Does revoking a refresh token always invalidate old JWT access tokens?** No; it depends on authorization server and resource server mechanisms.
+2. **Is an RFC 7009 success response sufficient evidence?** No; you must confirm revocation scope and verify at consumption points.
+3. **Does SCIM `inactive` guarantee SaaS-specific PATs are canceled?** Not by default; inspect how the SaaS app manages PATs.
+4. **What if Binh still has a valid contract with another organization?** Recompute permissions, revoke what lost its basis, and retain what is genuinely permitted.
+5. **Why does a short TTL not guarantee immediate revocation?** Old tokens can still be accepted until expiration if resource servers do not check fresh status.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-| Câu hỏi | Điều cần xác nhận |
+| Question | What to confirm |
 | --- | --- |
-| Sự kiện Leaver đúng người, đúng thời điểm? | Nguồn có thẩm quyền, phiên bản mới nhất và ID ổn định |
-| Đã kiểm kê token/grant/session/PAT? | Tất cả hệ thống, client, thiết bị và tenant liên quan |
-| Đã chặn phát hành credential mới? | IdP, grant/refresh token và phiên phù hợp |
-| Access token đã phát hành bị chặn thế nào? | Introspection, denylist, security epoch, policy recheck hoặc TTL đã được chấp nhận |
-| Đã xử lý SSO và session ứng dụng? | Kiểm tra từng ứng dụng, RP/SP và thiết bị liên quan |
-| Đã xử lý token ứng dụng cục bộ? | PAT, API key, SSH key, CLI token ngoài IdP |
-| Quyền thực tế đã bị thu hồi? | Role, group, ACL, quyền chia sẻ, kiểm soát RBAC/ABAC |
-| Có quan hệ làm việc khác còn hiệu lực? | Thu hồi đúng scope, không vô hiệu nhầm quyền hợp lệ |
-| Workload/service account có phụ thuộc người Leaver? | Chuyển owner, xoay secret khi cần, thu hồi credential cá nhân |
-| Có sự kiện đến trễ, trùng hoặc gia hạn? | Idempotency, versioning, cập nhật lịch đúng mốc |
-| Có target chưa xác minh? | Trạng thái PARTIAL/FAILED, owner, retry và cảnh báo |
-| Có bằng chứng kiểm toán an toàn? | Mốc HR, quyết định IAM, kết quả đích, không lộ token |
+| Is the Leaver event for the right person and time? | Authoritative source, latest version, and durable ID |
+| Have tokens/grants/sessions/PATs been inventoried? | All related systems, clients, devices, and tenants |
+| Is new credential issuance blocked? | IdP, grants/refresh tokens, and relevant sessions |
+| How are already-issued access tokens blocked? | Introspection, denylist, security epoch, policy recheck, or accepted TTL |
+| Are SSO and application sessions handled? | Inspect each application, RP/SP, and related device |
+| Are local application tokens handled? | PATs, API keys, SSH keys, CLI tokens outside the IdP |
+| Are actual permissions revoked? | Roles, groups, ACLs, shared permissions, RBAC/ABAC controls |
+| Are other employment relationships active? | Scope-accurate revocation without disabling valid access |
+| Do workloads/service accounts depend on the Leaver? | Transfer owner, rotate secrets as needed, revoke personal credentials |
+| Are late, duplicate, or extended events handled? | Idempotency, versioning, accurate schedule updates |
+| Are any targets unverified? | PARTIAL/FAILED status, owner, retries, and alerts |
+| Is audit evidence secure? | HR timestamps, IAM decisions, target outcomes, no exposed tokens |
 
-## 19. Tổng kết
+## 19. Summary
 
-**Thu hồi token trong Leaver lifecycle** là quá trình chặn việc sử dụng credential đã phát hành, ngăn cấp credential mới, kết thúc phiên và loại bỏ quyền truy cập thực tế khi một quan hệ công việc không còn hợp lệ. **HRIS/nguồn bảo trợ** cung cấp căn cứ; **IAM** điều phối; **IdP/authorization server** quản lý account, grant và phiên; **SSO/SCIM** hỗ trợ các phần việc tương ứng; còn **resource server và ứng dụng đích** phải thực sự từ chối token hoặc quyền đã hết căn cứ.
+**Token revocation in the Leaver lifecycle** is the process of blocking the use of issued credentials, preventing new credential issuance, ending sessions, and removing actual access permissions when a work relationship is no longer valid. **HRIS/sponsor sources** supply the basis; **IAM** orchestrates; the **IdP/authorization server** manages accounts, grants, and sessions; **SSO/SCIM** handle their respective parts; and **resource servers and target applications** must actually reject tokens or permissions whose basis has expired.
 
-Trong mô hình **Joiner–Mover–Leaver**, việc phân biệt access token, refresh token, ID token, session và PAT; hiểu giới hạn của JWT xác minh offline, cache, TTL; cùng với quản lý tài khoản dịch vụ, quyền theo từng organization và kiểm toán có thể kiểm chứng là điều kiện thiết yếu để giảm **quyền truy cập tồn dư**. Chỉ nên coi hạng mục hoàn tất khi mọi điểm kiểm soát bắt buộc đã được xác minh hoặc ngoại lệ còn mở đã được ghi rõ phạm vi, người chịu trách nhiệm và thời hạn xử lý.
+In the **Joiner–Mover–Leaver** model, distinguishing access tokens, refresh tokens, ID tokens, sessions, and PATs; understanding the limits of offline-verified JWTs, caches, and TTLs; and combining service-account governance, per-organization scoping, and verifiable auditing are essential to reducing **residual access**. Items should only be considered complete when every mandatory control point is verified or remaining open exceptions have documented scope, accountable owners, and remediation deadlines.

@@ -1,105 +1,105 @@
 # Sensitive data access
 
-## 1. Vì sao truy cập dữ liệu nhạy cảm cần step-up?
+## 1. Why does accessing sensitive data require step-up?
 
-Một người dùng có thể đã đăng nhập và có session hợp lệ, nhưng điều đó không có nghĩa mọi dữ liệu hoặc hành động đều nên được mở trong suốt vòng đời session. **Sensitive data access** là tình huống ứng dụng yêu cầu một mức xác thực mạnh hơn hoặc mới hơn trước khi cho phép xem, tải xuống, xuất hoặc chia sẻ dữ liệu có tác động lớn nếu bị lộ.
+A user may already be logged in with a valid session, yet that does not mean all data or actions should remain unlocked throughout the session's lifetime. **Sensitive data access** refers to scenarios where an application requires stronger or fresher authentication before permitting users to view, download, export, or share data whose exposure carries high impact.
 
-Ví dụ, người dùng có thể được phép xem trang tổng quan thông thường bằng session hiện tại, nhưng khi mở hồ sơ sức khỏe, thông tin tài chính, dữ liệu nhân sự, bí mật kinh doanh hoặc bản xuất chứa dữ liệu của nhiều người, hệ thống có thể yêu cầu xác thực lại bằng passkey hoặc MFA. Quyết định này được gọi là **step-up authentication**.
+For example, a user may be allowed to view a standard dashboard using their current session, but when opening health records, financial information, HR data, trade secrets, or multi-person data exports, the system may require re-authentication via passkey or MFA. This decision is called **step-up authentication**.
 
-Step-up là một phần của authorization context: hệ thống đánh giá danh tính, quyền, độ nhạy của tài nguyên, mục đích sử dụng, thời điểm xác thực và mức assurance trước khi tiết lộ dữ liệu. Nó không thay thế authorization. Người dùng xác thực mạnh vẫn chỉ được xem dữ liệu mà họ có quyền truy cập.
+Step-up is part of the authorization context: the system evaluates identity, permissions, resource sensitivity, purpose of use, authentication timestamp, and assurance level before disclosing data. It does not replace authorization. A strongly authenticated user is still only allowed to view data they are authorized to access.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, bài học này kết nối credential, password, MFA, passkey, authentication context, session và trust boundary. Thiết kế đúng cần trả lời ba câu hỏi: ai đang yêu cầu dữ liệu, họ có quyền xem dữ liệu đó không, và bằng chứng xác thực hiện tại có đủ mạnh và đủ mới cho hành động này không?
+Within the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, this lesson connects credentials, passwords, MFA, passkeys, authentication contexts, sessions, and trust boundaries. Proper design answers three questions: who is requesting the data, are they permitted to view that data, and is the current authentication evidence strong enough and fresh enough for this action?
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân loại dữ liệu và xác định hành động nào cần step-up.
-- Phân biệt authentication, authorization, freshness và assurance.
-- Thiết kế policy theo principal, resource, action, purpose và risk context.
-- Chọn phương thức step-up phù hợp, ưu tiên phương thức chống phishing khi rủi ro yêu cầu.
-- Ràng buộc kết quả step-up với dữ liệu, hành động và transaction cụ thể.
-- Thực thi policy ở backend/API và kiểm soát dữ liệu được trả về.
-- Bảo vệ session, cache, export, audit và quy trình break-glass.
-- Kiểm thử cả trường hợp được phép, bị từ chối, replay và context hết hạn.
+- Classify data and determine which actions require step-up.
+- Distinguish authentication, authorization, freshness, and assurance.
+- Design policies based on principal, resource, action, purpose, and risk context.
+- Select appropriate step-up methods, prioritizing phishing-resistant methods when risk demands.
+- Bind step-up results to specific data, actions, and transactions.
+- Enforce policies in the backend/API and control returned data.
+- Protect sessions, caches, exports, audits, and break-glass workflows.
+- Test permitted cases, denials, replays, and expired contexts.
 
-## 2. Dữ liệu nhạy cảm là gì?
+## 2. What is sensitive data?
 
-Dữ liệu nhạy cảm là dữ liệu mà việc tiết lộ, sửa đổi hoặc sử dụng sai có thể gây tổn hại cho cá nhân, tổ chức hoặc hệ thống. Mức độ nhạy cảm phụ thuộc vào bối cảnh, luật áp dụng, nghĩa vụ hợp đồng và tác động thực tế.
+Sensitive data is data whose disclosure, modification, or misuse can harm individuals, organizations, or systems. Sensitivity depends on context, applicable laws, contractual obligations, and real-world impact.
 
-Ví dụ:
+Examples:
 
-- **Dữ liệu cá nhân:** địa chỉ nhà, số định danh, ngày sinh, thông tin liên hệ riêng tư.
-- **Dữ liệu tài chính:** số dư, lịch sử giao dịch, thông tin thanh toán, hồ sơ tín dụng.
-- **Dữ liệu sức khỏe:** hồ sơ khám chữa bệnh, chẩn đoán, kết quả xét nghiệm, đơn thuốc.
-- **Dữ liệu nhân sự:** lương, đánh giá hiệu suất, hồ sơ kỷ luật, thông tin nghỉ phép.
-- **Dữ liệu tổ chức hạn chế:** kế hoạch kinh doanh, hợp đồng, báo cáo điều tra, thông tin khách hàng.
-- **Bí mật kỹ thuật:** khóa API, token, private key, cấu hình bảo mật và thông tin vận hành nhạy cảm.
+- **Personal data:** home address, national ID numbers, date of birth, private contact details.
+- **Financial data:** balances, transaction history, payment details, credit records.
+- **Health data:** medical records, diagnoses, lab results, prescriptions.
+- **HR data:** salary, performance reviews, disciplinary records, leave details.
+- **Restricted organizational data:** business plans, contracts, investigation reports, customer data.
+- **Technical secrets:** API keys, tokens, private keys, security configurations, and sensitive operational info.
 
-Không phải mọi trường dữ liệu trong một hồ sơ đều có cùng mức độ nhạy cảm. Ví dụ, tên hiển thị có thể ít nhạy cảm hơn số định danh hoặc thông tin tài khoản ngân hàng. Policy nên phân loại theo trường hoặc nhóm dữ liệu khi hệ thống có thể thực hiện.
+Not every field in a record shares the same sensitivity. For example, a display name may be less sensitive than a national ID number or bank account details. Policies should classify by field or data group whenever the system supports it.
 
-### 2.1. Phân loại theo tác động
+### 2.1. Classification by impact
 
-Một mô hình phân loại minh họa:
+An illustrative classification model:
 
-| Mức | Ví dụ | Hướng kiểm soát |
+| Level | Examples | Control direction |
 | --- | --- | --- |
-| **Public** | Nội dung công khai, tài liệu đã xuất bản | Không cần step-up chỉ vì đọc dữ liệu |
-| **Internal** | Tài liệu nội bộ không chứa dữ liệu cá nhân nhạy cảm | Session hợp lệ và quyền theo vai trò |
-| **Confidential** | Hồ sơ khách hàng, hợp đồng, dữ liệu nhân sự | Có thể yêu cầu xác thực mới hơn, giới hạn tải và audit |
-| **Restricted / Highly sensitive** | Hồ sơ sức khỏe, dữ liệu tài chính đặc biệt, bí mật quản trị | Step-up mạnh, purpose check, giới hạn phiên truy cập, kiểm soát export và giám sát |
+| **Public** | Public content, published documents | No step-up needed solely for reading data |
+| **Internal** | Internal documents without sensitive personal data | Valid session and role-based permissions |
+| **Confidential** | Customer records, contracts, HR data | May require fresher authentication, download limits, and auditing |
+| **Restricted / Highly sensitive** | Health records, specialized financial data, admin secrets | Strong step-up, purpose checks, session access limits, export controls, and monitoring |
 
-Đây là ví dụ để xây policy; tên mức và yêu cầu cụ thể phải theo hệ thống phân loại dữ liệu của tổ chức. Không áp dụng một ngưỡng step-up cố định cho mọi lĩnh vực.
+These are examples for policy building; exact tier names and requirements must align with the organization's data classification scheme. Do not apply a single fixed step-up threshold across all domains.
 
-### 2.2. Xem, tải, xuất và chia sẻ có rủi ro khác nhau
+### 2.2. Viewing, downloading, exporting, and sharing carry different risks
 
-Policy không nên chỉ xét tên trang hoặc loại bản ghi. Cùng một dữ liệu có thể được truy cập theo nhiều cách:
+Policies should not evaluate only page names or record types. The same data can be accessed in multiple ways:
 
-| Action | Rủi ro thường gặp | Policy có thể cân nhắc |
+| Action | Common risk | Policy considerations |
 | --- | --- | --- |
-| Xem một bản ghi | Tiết lộ dữ liệu cho người không có quyền | Authorization; step-up nếu dữ liệu rất nhạy cảm hoặc context cũ |
-| Xem hàng loạt bản ghi | Lộ dữ liệu trên quy mô lớn | Step-up, giới hạn số lượng, purpose và audit |
-| Tải tệp | Dữ liệu rời khỏi môi trường kiểm soát | Step-up, watermark, expiry và download audit |
-| Xuất báo cáo | Tập hợp nhiều nguồn dữ liệu | Step-up mạnh, phê duyệt hoặc dual control |
-| Chia sẻ với người khác | Mở rộng đối tượng nhận dữ liệu | Reauth, kiểm tra recipient, scope và thời hạn chia sẻ |
-| In hoặc copy | Tạo bản sao khó thu hồi | Hạn chế theo policy, audit và kiểm soát thiết bị |
-| Thay đổi hoặc xóa | Tác động tính toàn vẹn và khả năng khôi phục | Step-up, xác nhận transaction và quyền riêng |
+| Viewing a single record | Disclosing data to unauthorized party | Authorization; step-up if data is highly sensitive or context is stale |
+| Viewing records in bulk | Large-scale data exposure | Step-up, volume limits, purpose, and auditing |
+| Downloading a file | Data leaves controlled environment | Step-up, watermarking, expiry, and download audit |
+| Exporting a report | Aggregating multiple data sources | Strong step-up, approval, or dual control |
+| Sharing with others | Expanding recipient audience | Reauth, recipient check, scope, and share expiration |
+| Printing or copying | Creating hard-to-revoke copies | Policy restrictions, auditing, and device controls |
+| Modifying or deleting | Impact on integrity and recoverability | Step-up, transaction confirmation, and separate permissions |
 
-Một lần step-up cho phép xem một bản ghi không mặc nhiên cấp quyền xuất toàn bộ dữ liệu cùng loại.
+A single step-up allowing someone to view one record does not implicitly grant permission to export all data of that type.
 
-## 3. Bốn quyết định cần tách biệt
+## 3. Four decisions to separate
 
-Khi người dùng yêu cầu dữ liệu nhạy cảm, hệ thống cần đánh giá riêng bốn khía cạnh:
+When a user requests sensitive data, the system must evaluate four aspects independently:
 
-1. **Authentication:** chủ thể nào đang kiểm soát session hoặc credential?
-2. **Authorization:** chủ thể đó có quyền trên resource và action này không?
-3. **Freshness:** lần xác thực đáng tin cậy gần nhất xảy ra cách đây bao lâu?
-4. **Assurance:** lần xác thực dùng phương thức và mức bảo đảm nào?
+1. **Authentication:** which principal controls the session or credential?
+2. **Authorization:** does that principal have permission for this resource and action?
+3. **Freshness:** how long ago did the most recent trustworthy authentication occur?
+4. **Assurance:** which method and confidence level did that authentication use?
 
-Ví dụ: nhân viên có quyền xem hồ sơ khách hàng trong phạm vi phụ trách. Session của họ vẫn còn hạn nhưng authentication đã xảy ra từ hôm trước. Policy yêu cầu xác thực lại trong vòng 10 phút khi mở hồ sơ tài chính. Người dùng cần step-up. Sau khi xác thực lại thành công, hệ thống vẫn phải kiểm tra họ có quyền xem đúng khách hàng đó hay không.
+Example: an employee is authorized to view customer records within their assigned scope. Their session is still valid, yet authentication occurred yesterday. Policy requires re-authentication within 10 minutes when opening financial records. The user must step up. After successful re-authentication, the system must still verify they are authorized to view that specific customer.
 
 ~~~mermaid
 flowchart TD
-    A[Request dữ liệu nhạy cảm] --> B{Principal đã được xác thực?}
-    B -- Không --> X[401 / yêu cầu đăng nhập]
-    B -- Có --> C{Có quyền trên resource và action?}
-    C -- Không --> Y[403 / từ chối]
-    C -- Có --> D{Freshness và assurance đáp ứng policy?}
-    D -- Có --> E[Tiếp tục kiểm tra purpose và giới hạn dữ liệu]
-    D -- Không --> F[Yêu cầu step-up]
-    F --> G{Step-up hợp lệ và đúng context?}
-    G -- Không --> Z[Từ chối / giữ dữ liệu chưa tiết lộ]
-    G -- Có --> E
-    E --> H{Các điều kiện khác đạt?}
-    H -- Không --> Y
-    H -- Có --> I[Trả dữ liệu theo phạm vi được phép]
+    A[Sensitive data request] --> B{Principal authenticated?}
+    B -- No --> X[401 / require login]
+    B -- Yes --> C{Permitted on resource and action?}
+    C -- No --> Y[403 / deny]
+    C -- Yes --> D{Freshness and assurance meet policy?}
+    D -- Yes --> E[Continue checking purpose and data limits]
+    D -- No --> F[Require step-up]
+    F --> G{Step-up valid and right context?}
+    G -- No --> Z[Deny / keep data undisclosed]
+    G -- Yes --> E
+    E --> H{Other conditions met?}
+    H -- No --> Y
+    H -- Yes --> I[Return permitted data scope]
 ~~~
 
-Step-up không thể sửa một quyết định authorization bị từ chối. Một người dùng không có quyền trên hồ sơ vẫn phải bị từ chối, dù vừa hoàn tất passkey hoặc MFA.
+Step-up cannot fix a denied authorization decision. A user without permission on a record must still be denied, even right after completing passkey or MFA.
 
-## 4. Xây dựng policy truy cập dữ liệu nhạy cảm
+## 4. Building a sensitive data access policy
 
-Một policy tốt xét nhiều yếu tố thay vì chỉ kiểm tra role hoặc yêu cầu nhập lại password.
+A sound policy considers multiple factors instead of merely checking a role or asking to re-enter a password.
 
-Có thể biểu diễn quyết định:
+Decision expression:
 
 ~~~text
 allow_sensitive_access =
@@ -112,170 +112,170 @@ allow_sensitive_access =
     AND risk_policy_allows
 ~~~
 
-Đây là mô hình logic khái niệm. Hệ thống thực tế cần định nghĩa cách xử lý missing context, lỗi IdP, risk signal không xác định và các ngoại lệ.
+This is a conceptual logic model. Production systems must define how to handle missing contexts, IdP failures, unknown risk signals, and exceptions.
 
 ### 4.1. Principal
 
-Principal là danh tính đã được xác minh mà hệ thống dùng để ra quyết định. Cần ràng buộc principal với tenant, tổ chức, nhóm và trạng thái tài khoản. Không dùng tên hiển thị hoặc email tự khai làm khóa authorization nếu chúng có thể thay đổi hoặc trùng lặp.
+The principal is the verified identity the system uses to make decisions. Bind principals to tenant, organization, groups, and account status. Never use display names or self-declared emails as authorization keys if they can change or collide.
 
-### 4.2. Resource và action
+### 4.2. Resource and action
 
-Resource cần được xác định cụ thể: bản ghi nào, trường nào, tập dữ liệu nào, tenant nào. Action cần phân biệt read, export, download, share, update, delete và các thao tác khác.
+Resources must be specifically identified: which record, which fields, which dataset, which tenant. Actions must distinguish read, export, download, share, update, delete, and others.
 
-Không nên kiểm tra quyền ở giao diện rồi giả định backend đã an toàn. API phải tự kiểm tra resource và action trên mỗi request.
+Do not check permissions in the UI and assume the backend is safe. APIs must independently check resource and action on every request.
 
 ### 4.3. Purpose of use
 
-Một số hệ thống cần biết vì sao người dùng truy cập dữ liệu: điều trị bệnh nhân, xử lý yêu cầu hỗ trợ, kiểm toán, điều tra sự cố hoặc thực hiện nhiệm vụ nhân sự.
+Some systems need to know why a user is accessing data: patient care, handling a support ticket, auditing, incident investigation, or performing HR duties.
 
-Purpose có thể là thuộc tính của request hoặc workflow được cấp quyền. Hệ thống cần xác định purpose có hợp lệ với vai trò, resource và chính sách hay không. Một ô văn bản tự do do người dùng nhập không tự tạo ra quyền truy cập.
+Purpose can be a request attribute or an authorized workflow property. The system must determine whether the purpose is valid for the role, resource, and policy. A free-text box filled in by the user does not grant access permission by itself.
 
 ### 4.4. Authentication context
 
-Context có thể bao gồm:
+Context may include:
 
-- Issuer và subject đã được xác minh.
-- Thời điểm xác thực gần nhất.
-- Phương thức đã dùng: password, passkey, security key, certificate hoặc MFA.
-- ACR/AMR hoặc assurance mapping theo hợp đồng với issuer.
-- Thời điểm MFA hoặc user verification được hoàn tất.
-- Session ID và authentication event ID.
-- Mức rủi ro và trạng thái recovery/credential change nếu có.
+- Verified issuer and subject.
+- Most recent authentication timestamp.
+- Method used: password, passkey, security key, certificate, or MFA.
+- ACR/AMR or assurance mapping per issuer contract.
+- Timestamp when MFA or user verification completed.
+- Session ID and authentication event ID.
+- Risk level and recovery/credential change status if applicable.
 
-Chỉ tin context lấy từ token/assertion đã xác minh hoặc từ backend nội bộ có integrity bảo vệ. Không tin các header như X-MFA-Verified do browser tự gửi.
+Trust only context obtained from verified tokens/assertions or from integrity-protected internal backends. Never trust headers like `X-MFA-Verified` sent directly by a browser.
 
-## 5. Khi nào nên yêu cầu step-up?
+## 5. When should step-up be required?
 
-Một policy có thể yêu cầu step-up khi:
+A policy may require step-up when:
 
-- Dữ liệu thuộc nhóm confidential hoặc restricted.
-- Người dùng truy cập dữ liệu lần đầu trong một phiên hoặc từ một thiết bị mới.
-- Authentication time vượt quá freshness window.
-- Context hiện tại không đáp ứng assurance cần thiết.
-- Người dùng yêu cầu export, download hoặc chia sẻ số lượng lớn.
-- Tài khoản vừa khôi phục, đổi password, đổi email hoặc thay phương thức MFA.
-- Hành vi truy cập khác thường hoặc tín hiệu rủi ro tăng.
-- Một thao tác có tác động lớn hoặc khó đảo ngược.
+- Data belongs to confidential or restricted categories.
+- User accesses the data for the first time in a session or from a new device.
+- Authentication time exceeds the freshness window.
+- Current context fails to meet required assurance.
+- User requests bulk export, download, or sharing.
+- Account recently underwent recovery, password change, email change, or MFA change.
+- Access behavior is anomalous or risk signals escalate.
+- An operation has major or irreversible impact.
 
-Không nên yêu cầu step-up cho mọi request bất kể rủi ro. Điều đó làm tăng ma sát, gây mệt mỏi MFA và có thể khiến người dùng chấp thuận prompt theo thói quen. Hãy áp dụng theo dữ liệu, action, context và mức tác động.
+Do not require step-up on every request regardless of risk. Doing so adds friction, causes MFA fatigue, and can condition users to accept prompts habitually. Apply based on data, action, context, and impact.
 
 ### 5.1. Freshness window
 
-Freshness window là khoảng tuổi tối đa của authentication event được chấp nhận cho một hành động. Ví dụ minh họa:
+A freshness window is the maximum accepted age of an authentication event for an action. Illustrative examples:
 
-| Hành động | Freshness có thể cân nhắc |
+| Action | Consider freshness |
 | --- | --- |
-| Xem nội dung nội bộ thông thường | Session hợp lệ; không nhất thiết cần xác thực mới |
-| Xem hồ sơ cá nhân nhạy cảm | Xác thực trong khoảng thời gian ngắn hơn theo policy |
-| Tải hồ sơ tài chính | Xác thực mới và assurance phù hợp |
-| Thay đổi phương thức recovery | Xác thực rất mới, step-up mạnh |
-| Xuất dữ liệu hàng loạt | Xác thực mới, purpose và có thể cần phê duyệt bổ sung |
+| Viewing routine internal content | Valid session; new authentication not necessarily needed |
+| Viewing sensitive personal records | Authentication within a shorter window per policy |
+| Downloading financial records | Fresh authentication and appropriate assurance |
+| Changing recovery methods | Very recent authentication, strong step-up |
+| Bulk data export | Fresh authentication, purpose, and potentially additional approval |
 
-Không dùng các con số ví dụ làm mặc định chung. Chủ sở hữu dữ liệu và đội bảo mật phải xác định ngưỡng theo threat model, yêu cầu pháp lý, giá trị dữ liệu và khả năng xác thực.
+Do not use example numbers as universal defaults. Data owners and security teams must set thresholds according to threat models, legal requirements, data value, and authentication capabilities.
 
 ### 5.2. Assurance window
 
-Freshness và assurance là hai chiều độc lập. Một password vừa được nhập có thể mới nhưng không đáp ứng yêu cầu phishing-resistant MFA. Một passkey đã dùng cách đây nhiều giờ có thể mạnh nhưng không còn đủ mới.
+Freshness and assurance are two independent dimensions. A recently entered password may be fresh yet fail phishing-resistant MFA requirements. A passkey used hours ago may be strong yet no longer fresh enough.
 
-Policy có thể yêu cầu đồng thời:
-- Authentication age không vượt quá giới hạn.
-- ACR/AMR hoặc event nội bộ xác nhận phương thức đạt yêu cầu.
-- User verification đã xảy ra nếu policy cần.
-- Credential chưa bị thu hồi và tài khoản không ở trạng thái rủi ro.
-- Step-up thuộc đúng session/transaction đang yêu cầu dữ liệu.
+Policies can simultaneously require:
+- Authentication age does not exceed the limit.
+- ACR/AMR or internal events confirm the method meets requirements.
+- User verification occurred if mandated by policy.
+- Credential has not been revoked and account is not in a risky state.
+- Step-up belongs to the exact session/transaction requesting the data.
 
-## 6. Chọn phương thức step-up
+## 6. Choosing a step-up method
 
-Chọn phương thức theo mức rủi ro và môi trường người dùng. Không phải mọi MFA đều có cùng khả năng chống phishing.
+Select methods according to risk level and user environment. Not all MFA offers the same phishing resistance.
 
-| Phương thức | Đặc điểm | Khi cân nhắc |
+| Method | Characteristics | When to consider |
 | --- | --- | --- |
-| **Passkey / WebAuthn** | Khóa công khai, ràng buộc origin và RP ID; có thể yêu cầu user verification | Ưu tiên cho ứng dụng web hiện đại khi thiết bị hỗ trợ |
-| **Security key FIDO2** | Authenticator phần cứng, chống phishing tốt | Dữ liệu đặc biệt nhạy cảm hoặc tài khoản đặc quyền |
-| **Authenticator app TOTP** | Mã dùng một lần dựa trên secret và thời gian | Phương án MFA phổ biến; vẫn có thể bị phishing/relay |
-| **Push approval** | Người dùng chấp thuận trên thiết bị | Cần number matching và thông tin ngữ cảnh; tránh prompt mù |
-| **SMS OTP** | Mã gửi qua mạng điện thoại | Phương án hạn chế khi không có lựa chọn tốt hơn; rủi ro SIM swap/SS7 |
-| **Password re-entry** | Nhập lại password hiện tại | Có thể xác nhận biết secret nhưng không chống phishing tốt; không đủ cho policy đòi MFA mạnh |
-| **Client certificate / mTLS** | Chứng minh kiểm soát private key của thiết bị/workload | Truy cập service hoặc môi trường quản lý phù hợp |
+| **Passkey / WebAuthn** | Public key, bound to origin and RP ID; can require user verification | Preferred for modern web apps when supported by devices |
+| **FIDO2 security key** | Hardware authenticator, strong phishing resistance | Highly sensitive data or privileged accounts |
+| **TOTP authenticator app** | One-time codes based on secret and time | Common MFA option; still vulnerable to real-time phishing/relay |
+| **Push approval** | User approves on device | Requires number matching and context details; avoid blind prompts |
+| **SMS OTP** | Codes sent over telecom network | Limited option when better choices are unavailable; SIM swap/SS7 risks |
+| **Password re-entry** | Re-entering current password | Confirms secret knowledge but lacks strong phishing resistance; insufficient for strong MFA policies |
+| **Client certificate / mTLS** | Proves control of device/workload private key | Suitable for service access or managed environments |
 
-### 6.1. Ưu tiên chống phishing khi cần
+### 6.1. Prioritize phishing resistance when needed
 
-Khi dữ liệu có tác động cao, nên cân nhắc passkey/WebAuthn hoặc security key FIDO2. WebAuthn gắn credential với origin/RP ID, giúp chống các trang phishing giả mạo domain hợp lệ. Tuy vậy, ứng dụng vẫn phải xác minh challenge, origin, RP ID hash, chữ ký, user presence và user verification theo policy.
+For high-impact data, consider passkey/WebAuthn or FIDO2 security keys. WebAuthn binds credentials to origin/RP ID, defending against phishing sites spoofing legitimate domains. Nevertheless, applications must still verify challenge, origin, RP ID hash, signature, user presence, and user verification per policy.
 
-Không tuyên bố mọi passkey đều đảm bảo cùng mức assurance trong mọi hoàn cảnh. Cần biết credential được đồng bộ hay gắn thiết bị, thiết bị có khóa màn hình an toàn hay không và issuer/IdP khẳng định context nào.
+Never claim all passkeys provide identical assurance under all circumstances. Know whether credentials are synced or device-bound, whether devices enforce secure screen locks, and which context the issuer/IdP asserts.
 
-### 6.2. MFA fatigue và push bombing
+### 6.2. MFA fatigue and push bombing
 
-Nếu ứng dụng gửi quá nhiều push prompt hoặc yêu cầu step-up lặp lại không có lý do, người dùng có thể chấp thuận chỉ để prompt biến mất. Giảm rủi ro bằng:
+If an application sends too many push prompts or repeats step-up requests without clear cause, users may approve just to dismiss the prompt. Reduce risk by:
 
-- Number matching hoặc challenge hiển thị trên màn hình.
-- Hiển thị rõ ứng dụng, hành động và dữ liệu đang được truy cập.
-- Rate limit prompt và phát hiện nhiều lần từ chối.
-- Không gửi push tự động cho mỗi API request.
-- Dùng passkey/security key cho hành động đặc biệt nhạy cảm khi phù hợp.
-- Có thông báo và quy trình xử lý khi người dùng nhận prompt không chủ động.
+- Number matching or challenges displayed on screen.
+- Clearly displaying the application, action, and data being accessed.
+- Rate-limiting prompts and detecting repeated denials.
+- Never sending automatic pushes for every API request.
+- Using passkeys/security keys for particularly sensitive actions where appropriate.
+- Providing alerts and handling procedures when users receive unsolicited prompts.
 
-## 7. Luồng step-up trước khi tiết lộ dữ liệu
+## 7. Step-up flow prior to data disclosure
 
-Một luồng an toàn phải giữ dữ liệu nhạy cảm ở trạng thái chưa được trả về cho tới khi toàn bộ policy đạt.
+A secure flow must keep sensitive data withheld until the entire policy passes.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant W as Web / Client
     participant API as Backend API
     participant P as Policy Engine
     participant I as Identity Provider
     participant D as Data Store
-    U->>W: Mở dữ liệu nhạy cảm
+    U->>W: Open sensitive data
     W->>API: Request resource + action
     API->>P: Principal, resource, action, context
-    P->>P: Kiểm tra authorization, purpose, freshness, assurance
-    alt Context hiện tại đủ
-        P-->>API: Allow theo phạm vi
-    else Cần step-up
+    P->>P: Check authorization, purpose, freshness, assurance
+    alt Current context sufficient
+        P-->>API: Allow within scope
+    else Step-up needed
         P-->>API: Require step-up
-        API-->>W: Challenge / redirect tới IdP
-        W->>I: Reauthentication hoặc MFA
-        I-->>W: Kết quả xác thực
-        W->>API: Gửi kết quả / tiếp tục transaction
-        API->>P: Xác minh context mới
-        P-->>API: Allow hoặc deny
+        API-->>W: Challenge / redirect to IdP
+        W->>I: Reauthentication or MFA
+        I-->>W: Authentication result
+        W->>API: Send result / resume transaction
+        API->>P: Verify new context
+        P-->>API: Allow or deny
     end
-    API->>D: Đọc đúng resource và fields được phép
-    D-->>API: Dữ liệu đã giới hạn
-    API-->>W: Trả response sau authorization
+    API->>D: Read exact permitted resource and fields
+    D-->>API: Restricted data
+    API-->>W: Return response post-authorization
 ~~~
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-1. Backend kiểm tra quyền trước khi tiết lộ dữ liệu.
-2. Nếu cần step-up, chỉ trả challenge hoặc trạng thái pending, không trả trước một phần dữ liệu nhạy cảm.
-3. Kết quả xác thực phải được xác minh ở server.
-4. Sau step-up, chạy lại authorization và purpose policy.
-5. Chỉ lấy những trường dữ liệu cần thiết.
-6. Challenge phải hết hạn và chỉ được dùng trong transaction phù hợp.
-7. Side effect hoặc dữ liệu được trả về chỉ sau khi quyết định cuối cùng là allow.
+1. Backend checks permissions before disclosing data.
+2. If step-up is required, return only a challenge or pending status—never pre-return partial sensitive data.
+3. Authentication results must be verified on the server.
+4. After step-up, re-run authorization and purpose policies.
+5. Fetch only the necessary fields.
+6. Challenges must expire and only apply to the appropriate transaction.
+7. Side effects or data are returned only after the final decision is allow.
 
-Không để frontend tự quyết định rằng người dùng đã step-up. Giao diện chỉ hiển thị flow; backend là nơi thực thi policy.
+Never let the frontend decide the user has stepped up. The UI only renders the flow; the backend enforces policy.
 
-## 8. Ràng buộc step-up với resource và transaction
+## 8. Binding step-up to resources and transactions
 
-Một kết quả step-up chung chung có thể bị tái sử dụng sai mục đích. Ví dụ, người dùng vừa xác thực để xem hồ sơ A; attacker cố đổi request thành hồ sơ B hoặc export toàn bộ tenant bằng cùng kết quả đó.
+A generic step-up result can be misused outside its intended scope. For instance, a user just authenticated to view record A; an attacker tries altering the request to record B or exporting the entire tenant using that same result.
 
-Cần ràng buộc bằng transaction hoặc access grant có phạm vi:
+Bind via scoped transactions or access grants:
 
-- Principal cụ thể.
-- Session hoặc authentication event cụ thể.
-- Resource ID hoặc tập resource có giới hạn.
-- Action cụ thể: view, download, export hoặc share.
-- Purpose đã được phê duyệt nếu áp dụng.
-- Audience/API cụ thể.
-- Thời hạn ngắn.
-- Nonce/challenge dùng một lần hoặc cơ chế chống replay.
-- Các tham số giao dịch quan trọng, chẳng hạn loại báo cáo và phạm vi dữ liệu.
+- Specific principal.
+- Specific session or authentication event.
+- Specific resource ID or bounded resource set.
+- Specific action: view, download, export, or share.
+- Approved purpose if applicable.
+- Specific audience/API.
+- Short expiration.
+- Single-use nonce/challenge or anti-replay mechanism.
+- Critical transaction parameters, such as report type and data scope.
 
-Ví dụ grant khái niệm:
+Conceptual grant example:
 
 ~~~json
 {
@@ -291,242 +291,242 @@ Ví dụ grant khái niệm:
 }
 ~~~
 
-Đây là mô hình minh họa, không phải schema chuẩn. Không nhất thiết phải phát hành một token riêng; hệ thống có thể lưu grant server-side gắn với session. Điều quan trọng là phạm vi và thời hạn được backend kiểm tra.
+This is an illustrative model, not a standard schema. Issuing a separate token is not strictly necessary; the system can store grants server-side bound to the session. What matters is that scope and lifetime are enforced by the backend.
 
-### 8.1. Không biến step-up thành quyền rộng
+### 8.1. Do not turn step-up into broad access
 
-Sau khi user hoàn tất MFA, không nên đặt một cờ toàn cục như mfa_recent=true rồi mở mọi dữ liệu nhạy cảm trong thời gian dài. Grant cần giới hạn theo resource/action và policy. Nếu sản phẩm cần một freshness window rộng hơn, vẫn phải kiểm tra lại quyền và purpose cho mỗi request.
+After a user completes MFA, do not set a global flag like `mfa_recent=true` that opens all sensitive data indefinitely. Grants should be scoped by resource/action and policy. If a product needs a broader freshness window, permissions and purpose must still be re-checked on every request.
 
-### 8.2. Challenge one-time và chống replay
+### 8.2. One-time challenges and anti-replay
 
-Challenge step-up cần gắn với session, principal và transaction. Khi thành công, server tiêu thụ challenge theo thao tác nguyên tử. Một callback hoặc assertion bị gửi lại không được tạo thêm grant hoặc thực hiện hành động lần thứ hai.
+Step-up challenges must bind to session, principal, and transaction. Upon success, the server consumes the challenge atomically. A replayed callback or assertion must not issue another grant or execute an action a second time.
 
-Nếu challenge hết hạn, session đổi principal hoặc transaction bị sửa, yêu cầu flow mới. Không chấp nhận response xác thực cũ chỉ vì chữ ký của nó hợp lệ.
+If a challenge expires, the session switches principal, or the transaction is edited, require a new flow. Never accept an old authentication response merely because its signature is valid.
 
-## 9. Enforcement tại API và data layer
+## 9. Enforcement at the API and data layers
 
-Kiểm soát ở frontend không đủ. API có thể được gọi trực tiếp, qua mobile client, script, browser console hoặc một service khác.
+Frontend controls are insufficient. APIs can be invoked directly via mobile clients, scripts, browser consoles, or other services.
 
-Backend cần:
+The backend must:
 
-- Xác minh access token/session và issuer.
-- Kiểm tra audience, expiry, scope và token purpose.
-- Resolve principal và tenant từ nguồn tin cậy.
-- Kiểm tra quyền resource/action ở phía server.
-- Đánh giá authentication freshness và assurance.
-- Kiểm tra purpose, case assignment hoặc quan hệ công việc.
-- Lấy đúng các field được phép, không trả toàn bộ record rồi ẩn field ở frontend.
-- Ghi audit quyết định và dữ liệu đã truy cập theo policy.
-- Áp dụng giới hạn pagination, bulk access, export và rate.
+- Verify access token/session and issuer.
+- Check audience, expiry, scope, and token purpose.
+- Resolve principal and tenant from trusted sources.
+- Enforce resource/action permissions server-side.
+- Evaluate authentication freshness and assurance.
+- Check purpose, case assignment, or work relationship.
+- Retrieve only permitted fields; never return full records and hide fields in the frontend.
+- Audit decisions and accessed data per policy.
+- Apply pagination, bulk access, export, and rate limits.
 
 ### 9.1. Field-level authorization
 
-Một người dùng có thể được xem thông tin liên hệ nhưng không được xem số định danh hoặc thông tin thanh toán. Vì vậy, authorization nên có thể áp dụng tới field hoặc data projection.
+A user may be permitted to view contact details but not national ID numbers or payment info. Therefore, authorization should support field-level rules or data projections.
 
-Ví dụ:
-- Hỗ trợ khách hàng được xem tên và trạng thái đơn hàng.
-- Chỉ nhân viên được phân công mới xem địa chỉ giao hàng đầy đủ.
-- Thông tin thanh toán chỉ hiển thị dạng mask; truy cập đầy đủ cần step-up và quyền chuyên biệt.
-- Nhân sự chỉ xem hồ sơ lương trong phạm vi nhân viên được phân quyền.
+Examples:
+- Customer support can view order name and status.
+- Only assigned staff view the full shipping address.
+- Payment info is masked; full access requires step-up and specialized permissions.
+- HR only views salary records within their assigned employee scope.
 
-Không trả dữ liệu nhạy cảm trong JSON rồi chỉ dùng CSS hoặc JavaScript để che. Dữ liệu đã gửi tới client có thể bị đọc qua DevTools, cache, extension hoặc log.
+Never send sensitive data in JSON and merely mask it with CSS or JavaScript. Data delivered to the client can be read via DevTools, caches, extensions, or logs.
 
-### 9.2. Bulk access và export
+### 9.2. Bulk access and export
 
-Truy cập hàng loạt có rủi ro cao hơn mở từng record. Policy có thể yêu cầu:
-- Step-up riêng cho export.
-- Mục đích và phạm vi dữ liệu rõ.
-- Ngưỡng số lượng bản ghi.
-- Phê duyệt thứ hai với tập dữ liệu lớn.
-- File mã hóa hoặc link tải ngắn hạn.
-- Watermark hoặc đánh dấu người xuất.
-- Audit số lượng, loại dữ liệu và người nhận.
-- Hạn chế tải lặp và phát hiện hành vi bất thường.
+Bulk access carries higher risk than opening individual records. Policy may require:
+- Separate step-up for exports.
+- Explicit purpose and data scope.
+- Record-count thresholds.
+- Secondary approval for large datasets.
+- Encrypted files or short-lived download links.
+- Watermarking or tagging the exporter.
+- Auditing record counts, data types, and recipients.
+- Rate-limiting repeated downloads and detecting anomalous behavior.
 
-Không cho phép một grant xem một bản ghi được dùng để tải file tổng hợp.
+Never permit a grant for viewing a single record to be used to download an aggregated file.
 
-## 10. Session, cache và thời hạn truy cập
+## 10. Sessions, caching, and access duration
 
-Dữ liệu nhạy cảm có thể tiếp tục tồn tại sau khi server đã từ chối request mới: browser cache, back-forward cache, service worker, CDN, proxy, file tạm hoặc ứng dụng client có thể giữ bản sao.
+Sensitive data can persist after the server stops honoring new requests: browser caches, back-forward caches, service workers, CDNs, proxies, temporary files, or client apps may retain copies.
 
-Cần cân nhắc:
+Consider:
 
-- Dùng cache-control phù hợp, thường là no-store cho response rất nhạy cảm.
-- Không đưa dữ liệu nhạy cảm vào URL hoặc query string.
-- Không lưu session ID, access token hoặc nội dung hồ sơ trong localStorage nếu có lựa chọn an toàn hơn.
-- Kiểm soát service worker và offline cache.
-- Link tải có thời hạn ngắn, audience/scope phù hợp và không dùng bearer URL lâu dài.
-- Thu hồi grant khi logout, session revoke, credential change hoặc risk event theo policy.
-- Xem xét absolute timeout ngay cả khi session có hoạt động liên tục.
-- Xóa dữ liệu khỏi UI khi session hết hạn hoặc chuyển user.
+- Using appropriate `Cache-Control`, typically `no-store` for highly sensitive responses.
+- Never putting sensitive data in URLs or query strings.
+- Avoiding storing session IDs, access tokens, or record contents in `localStorage` when safer options exist.
+- Controlling service workers and offline caches.
+- Using short-lived download links with appropriate audience/scope, avoiding long-lived bearer URLs.
+- Revoking grants upon logout, session revocation, credential change, or risk events per policy.
+- Considering absolute timeouts even during continuous session activity.
+- Clearing data from UI when the session expires or switches users.
 
-Cookie HttpOnly giúp hạn chế JavaScript đọc cookie session nhưng không ngăn script XSS thực hiện request trong context của trang. CSP, output encoding, dependency hygiene và CSRF defense vẫn quan trọng.
+`HttpOnly` cookies help prevent JavaScript from reading session cookies, yet do not prevent XSS scripts from making requests in the page's context. CSP, output encoding, dependency hygiene, and CSRF defenses remain vital.
 
-## 11. Purpose limitation và quyền riêng tư
+## 11. Purpose limitation and privacy
 
-Step-up không tự tạo cơ sở hợp pháp để xem dữ liệu. Một người dùng có thể xác thực mạnh nhưng vẫn không có mục đích hợp lệ để truy cập hồ sơ.
+Step-up does not itself establish a lawful basis to view data. A user may authenticate strongly yet still lack a valid purpose to access a record.
 
-Hệ thống nên:
-- Chỉ yêu cầu dữ liệu cần thiết cho nhiệm vụ.
-- Giới hạn purpose theo vai trò và workflow.
-- Hiển thị cho người dùng lý do truy cập khi phù hợp.
-- Tránh lưu dữ liệu nhạy cảm trong audit log.
-- Ghi loại dữ liệu, resource ID, action và purpose thay vì sao chép nội dung.
-- Áp dụng retention cho grant, audit và dữ liệu tạm.
-- Tách quyền đọc, export và chia sẻ.
-- Có quy trình truy cập khẩn cấp được giám sát.
+Systems should:
+- Request only data necessary for the task.
+- Restrict purpose by role and workflow.
+- Display access rationale to users when appropriate.
+- Avoid storing sensitive data in audit logs.
+- Log data type, resource ID, action, and purpose rather than copying contents.
+- Enforce retention limits on grants, audits, and temporary data.
+- Separate read, export, and share permissions.
+- Maintain monitored emergency access procedures.
 
-Không dùng việc user đã hoàn tất MFA để hợp thức hóa việc thu thập hoặc xử lý dữ liệu vượt quá mục đích được phép.
+Never use a user's MFA completion to justify collecting or processing data beyond permitted purposes.
 
-## 12. Break-glass và truy cập khẩn cấp
+## 12. Break-glass and emergency access
 
-Một số môi trường có thể cần truy cập khẩn cấp khi hệ thống xác thực chính hoặc IdP gặp sự cố. Ví dụ, nhân viên y tế cần xem thông tin tối thiểu để xử lý tình huống cấp cứu. Cơ chế này thường gọi là **break-glass access**.
+Some environments require emergency access when primary authentication systems or the IdP suffer outages. For example, healthcare staff needing minimal info to handle a medical emergency. This mechanism is commonly called **break-glass access**.
 
-Một policy break-glass nên:
-- Giới hạn cho vai trò và tình huống cụ thể.
-- Yêu cầu lý do và mã case hoặc incident.
-- Dùng xác thực mạnh nhất khả dụng trong điều kiện khẩn cấp.
-- Giới hạn resource, field và thời gian truy cập.
-- Hiển thị cảnh báo rõ rằng truy cập được ghi nhận và review.
-- Gửi thông báo tới owner hoặc đội giám sát.
-- Audit đầy đủ và review hậu kiểm bắt buộc.
-- Thu hồi grant khi tình huống kết thúc.
+A break-glass policy should:
+- Restrict to specific roles and scenarios.
+- Require a reason and case or incident ID.
+- Use the strongest authentication available under emergency conditions.
+- Restrict resources, fields, and access duration.
+- Display a clear warning that access is logged and reviewed.
+- Notify owners or monitoring teams.
+- Mandate full auditing and post-incident review.
+- Revoke grants once the emergency ends.
 
-Break-glass không nên là tài khoản dùng chung, mật khẩu tĩnh hoặc bypass không ghi log. Không để ngoại lệ khẩn cấp trở thành đường truy cập thường xuyên. Nếu hệ thống cần cho phép tiếp tục hoạt động khi IdP down, phải thiết kế và kiểm thử trước, với giới hạn và kiểm soát rõ.
+Break-glass must not be shared accounts, static passwords, or unlogged bypasses. Never let emergency exceptions become routine access paths. If a system must remain operational during an IdP outage, design and test it beforehand with explicit boundaries and controls.
 
-## 13. Rủi ro và cách phòng tránh
+## 13. Risks and mitigations
 
-| Mối đe dọa | Cách xảy ra | Kiểm soát |
+| Threat | How it occurs | Control |
 | --- | --- | --- |
-| **Session theft** | Attacker lấy cookie/token rồi truy cập dữ liệu | TLS, secure cookie, revoke, freshness và step-up theo risk |
-| **MFA fatigue** | User chấp thuận push prompt không chủ động | Number matching, rate limit, thông tin hành động rõ |
-| **Phishing / AiTM** | Attacker relay password/OTP qua trang giả | Passkey/security key, origin binding, không chỉ dựa OTP |
-| **Step-up replay** | Dùng lại assertion/challenge thành công | Nonce, transaction binding, expiry và consume-once |
-| **Privilege escalation** | Step-up xong được mở rộng quyền toàn hệ thống | Giữ authorization riêng, resource/action scope |
-| **IDOR/BOLA** | Thay resource ID trong request để đọc hồ sơ khác | Object-level authorization tại API |
-| **Bulk exfiltration** | Dùng quyền xem để export số lượng lớn | Export policy riêng, quota, approval và audit |
-| **XSS** | Script độc hại gọi API bằng session người dùng | Output encoding, CSP, secure development và step-up không thay XSS defense |
-| **CSRF** | Browser gửi request tự động với cookie | SameSite phù hợp, CSRF token, Origin/Fetch Metadata |
-| **Cache leakage** | Dữ liệu vẫn có trong cache sau logout | Cache-Control, kiểm soát client cache và xóa state |
-| **Recovery abuse** | Attacker dùng recovery yếu để đạt context mới | Re-proofing, delay, notification và revoke session |
-| **Insider misuse** | Nhân viên hợp lệ xem dữ liệu ngoài nhiệm vụ | Purpose enforcement, least privilege, audit và review |
-| **Break-glass abuse** | Ngoại lệ khẩn cấp bị lạm dụng | Scope nhỏ, time limit, alert và hậu kiểm |
+| **Session theft** | Attacker steals cookie/token to access data | TLS, secure cookies, revocation, freshness, and risk-based step-up |
+| **MFA fatigue** | User approves unsolicited push prompts | Number matching, rate limits, clear action details |
+| **Phishing / AiTM** | Attacker relays password/OTP via spoofed site | Passkey/security key, origin binding, avoid relying solely on OTP |
+| **Step-up replay** | Reusing successful assertion/challenge | Nonce, transaction binding, expiry, and consume-once |
+| **Privilege escalation** | System-wide permissions unlocked post-step-up | Keep authorization separate, resource/action scope |
+| **IDOR/BOLA** | Altering resource ID in request to read other records | Object-level authorization at API |
+| **Bulk exfiltration** | Using view permissions to export at scale | Separate export policy, quotas, approvals, and auditing |
+| **XSS** | Malicious script calls API using user's session | Output encoding, CSP, secure development; step-up does not replace XSS defense |
+| **CSRF** | Browser automatically sends requests with cookies | Appropriate SameSite, CSRF tokens, Origin/Fetch Metadata |
+| **Cache leakage** | Data remains in cache after logout | `Cache-Control`, client cache controls, and state clearing |
+| **Recovery abuse** | Attacker exploits weak recovery to get fresh context | Re-proofing, delays, notifications, and session revocation |
+| **Insider misuse** | Authorized employee views data outside duties | Purpose enforcement, least privilege, auditing, and review |
+| **Break-glass abuse** | Emergency exception abused | Small scope, time limit, alerting, and post-event review |
 
-## 14. Ví dụ: truy cập hồ sơ tài chính
+## 14. Example: accessing financial records
 
-Giả sử nhân viên hỗ trợ được phép xem thông tin tài khoản của khách hàng trong case đang được giao. Dữ liệu gồm tên, trạng thái tài khoản, số dư và thông tin giao dịch.
+Suppose a support representative is permitted to view account details of customers in an assigned case. Data includes name, account status, balance, and transaction history.
 
-Một policy có thể hoạt động như sau:
+A policy might work as follows:
 
-1. Người dùng đăng nhập và có session hợp lệ.
-2. API kiểm tra principal là nhân viên đang hoạt động và thuộc nhóm hỗ trợ phù hợp.
-3. API kiểm tra case được giao cho nhân viên và khách hàng nằm trong phạm vi case.
-4. Policy xác định số dư và giao dịch là dữ liệu nhạy cảm; session hiện tại có authentication time quá cũ.
-5. Backend yêu cầu step-up bằng passkey hoặc phương thức được policy chấp nhận.
-6. IdP trả kết quả; backend xác minh issuer, audience, authentication time, ACR/AMR và transaction binding.
-7. Backend chạy lại object-level authorization và purpose check.
-8. API chỉ trả các trường cần thiết cho case, mask thông tin không cần thiết và ghi audit.
-9. Nếu nhân viên yêu cầu export toàn bộ lịch sử giao dịch, policy đánh giá đó là action khác và yêu cầu quyền/step-up/phê duyệt riêng.
+1. User logs in and holds a valid session.
+2. API checks that the principal is an active employee in the appropriate support group.
+3. API checks that the case is assigned to the employee and the customer falls within case scope.
+4. Policy classifies balance and transactions as sensitive data; current session's authentication time is too old.
+5. Backend requests step-up via passkey or a policy-accepted method.
+6. IdP returns result; backend verifies issuer, audience, authentication time, ACR/AMR, and transaction binding.
+7. Backend re-runs object-level authorization and purpose checks.
+8. API returns only fields needed for the case, masks unneeded details, and writes an audit entry.
+9. If the employee requests exporting the entire transaction history, policy treats it as a distinct action requiring separate permissions/step-up/approval.
 
-Trong ví dụ này, step-up xác nhận context xác thực mới hơn. Nó không thay thế việc nhân viên phải được giao case và có mục đích công việc hợp lệ.
+In this example, step-up verifies a fresher authentication context. It does not replace the requirement that the employee be assigned to the case with a valid work purpose.
 
 ~~~mermaid
 flowchart TD
-    A[Nhân viên mở hồ sơ tài chính] --> B[Kiểm tra nhân viên và case assignment]
-    B --> C{Có quyền xem hồ sơ?}
-    C -- Không --> X[Từ chối]
-    C -- Có --> D[Đánh giá độ nhạy và purpose]
-    D --> E{Auth freshness + assurance đạt?}
-    E -- Không --> F[Passkey / MFA step-up]
-    F --> G{Context hợp lệ, đúng transaction?}
-    G -- Không --> X
-    G -- Có --> H[Kiểm tra lại authorization]
-    E -- Có --> H
-    H --> I[Trả fields được phép, mask phần còn lại]
+    A[Employee opens financial record] --> B[Verify employee and case assignment]
+    B --> C{Permitted to view record?}
+    C -- No --> X[Deny]
+    C -- Yes --> D[Evaluate sensitivity and purpose]
+    D --> E{Auth freshness + assurance met?}
+    E -- No --> F[Passkey / MFA step-up]
+    F --> G{Valid context, right transaction?}
+    G -- No --> X
+    G -- Yes --> H[Re-check authorization]
+    E -- Yes --> H
+    H --> I[Return permitted fields, mask rest]
     I --> J[Audit resource, action, purpose]
 ~~~
 
-## 15. Kiểm thử sensitive data access
+## 15. Testing sensitive data access
 
-Kiểm thử cần xác nhận dữ liệu không bị tiết lộ trước khi policy hoàn tất.
+Testing must confirm that data is never disclosed prior to full policy satisfaction.
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Session hợp lệ, quyền hợp lệ, context đủ mới | Trả dữ liệu đúng phạm vi |
-| Session hết hạn | Yêu cầu đăng nhập lại |
-| Session hợp lệ nhưng authentication quá cũ | Yêu cầu step-up trước khi trả dữ liệu |
-| User không có quyền trên resource | Từ chối dù step-up thành công |
-| ACR/AMR không đạt policy | Từ chối hoặc yêu cầu phương thức phù hợp |
-| Token issuer/audience sai | Từ chối |
-| Step-up response hết hạn | Từ chối và yêu cầu flow mới |
-| Reuse challenge hoặc callback | Từ chối replay |
-| Thay resource ID sau step-up | Từ chối nếu không thuộc grant |
-| Đổi action view thành export | Đánh giá policy export riêng |
-| Thay purpose sau khi xác thực | Từ chối hoặc yêu cầu transaction mới |
-| User vừa recovery hoặc đổi MFA | Áp dụng hạn chế/step-up theo policy |
-| XSS hoặc CSRF test | Kiểm soát tương ứng vẫn có hiệu lực |
-| API bị gọi trực tiếp bỏ qua frontend | Backend vẫn kiểm tra đầy đủ |
-| Browser cache/back-forward sau logout | Không lộ dữ liệu theo policy |
-| Break-glass được kích hoạt | Có scope, expiry, alert và hậu kiểm |
-| Bulk request vượt quota | Rate limit hoặc yêu cầu phê duyệt |
-| Audit event được tạo | Không chứa token, session ID hoặc dữ liệu nhạy cảm thô |
+| Valid session, valid permissions, sufficiently fresh context | Return scoped data |
+| Expired session | Require re-login |
+| Valid session but stale authentication | Require step-up before returning data |
+| User lacks permission on resource | Deny even if step-up succeeds |
+| ACR/AMR fails policy | Deny or require appropriate method |
+| Wrong token issuer/audience | Deny |
+| Expired step-up response | Deny and require new flow |
+| Reused challenge or callback | Reject replay |
+| Changed resource ID after step-up | Deny if outside grant |
+| Switched action from view to export | Evaluate separate export policy |
+| Changed purpose after authentication | Deny or require new transaction |
+| User recently recovered or changed MFA | Enforce restrictions/step-up per policy |
+| XSS or CSRF test | Corresponding controls remain effective |
+| API called directly bypassing frontend | Backend still performs full checks |
+| Browser cache/back-forward after logout | No data leakage per policy |
+| Break-glass activated | Enforces scope, expiry, alerts, and post-review |
+| Bulk request exceeds quota | Rate limit or require approval |
+| Audit event generated | Free of tokens, session IDs, or raw sensitive data |
 
-### 15.1. Kiểm tra dữ liệu trước challenge
+### 15.1. Checking data before challenge
 
-Một lỗi phổ biến là frontend tải toàn bộ hồ sơ trước, sau đó mới hiển thị màn hình step-up để mở khóa các trường nhạy cảm. Nếu dữ liệu đã nằm trong response, việc ẩn nó bằng UI không có tác dụng bảo mật.
+A common bug is when the frontend fetches the entire record first and then displays a step-up modal to unlock sensitive fields. If the data is already inside the response, hiding it in the UI provides zero security.
 
-Hãy kiểm tra Network tab và API response: trước khi step-up, server chỉ được trả dữ liệu mà session hiện tại được phép xem. Các trường yêu cầu step-up phải không xuất hiện trong response, cache hoặc dữ liệu preload.
+Inspect the Network tab and API responses: prior to step-up, the server may only return data the current session is permitted to view. Fields requiring step-up must not appear in responses, caches, or preloaded payloads.
 
-## 16. Checklist review policy
+## 16. Policy review checklist
 
-| Câu hỏi | Dấu hiệu thiết kế tốt |
+| Question | Sign of good design |
 | --- | --- |
-| Dữ liệu đã được phân loại? | Có owner, sensitivity và tác động rò rỉ |
-| Action có được phân biệt? | View, export, download, share và modify có policy riêng |
-| Principal/resource/tenant có rõ? | Object-level authorization phía backend |
-| Purpose có hợp lệ? | Gắn với workflow/role, không chỉ ô nhập tự do |
-| Freshness được đánh giá? | Dựa trên authentication event đáng tin cậy |
-| Assurance có đáp ứng? | Phương thức/ACR/AMR được mapping và kiểm tra |
-| Step-up có chống phishing khi cần? | Passkey/FIDO2 hoặc phương thức phù hợp rủi ro |
-| Context có transaction binding? | Principal, resource, action, purpose và expiry được ràng buộc |
-| Challenge có one-time? | Replay bị từ chối bằng consume-once |
-| Backend thực thi policy? | Không phụ thuộc frontend hoặc hidden field |
-| Field-level access có áp dụng? | Chỉ trả dữ liệu cần thiết |
-| Export có policy riêng? | Quota, approval, watermark và audit |
-| Session/cache có an toàn? | Idle/absolute timeout, no-store khi phù hợp |
-| Recovery có được xem xét? | Session/credential change ảnh hưởng policy |
-| Break-glass có kiểm soát? | Lý do, scope, expiry, alert và hậu kiểm |
-| Audit không lộ dữ liệu? | Metadata đủ điều tra, không lưu secret hoặc nội dung nhạy cảm |
-| Có negative tests? | Replay, IDOR, context cũ, wrong audience và cache leakage |
+| Is data classified? | Has owner, sensitivity, and exposure impact |
+| Are actions distinguished? | View, export, download, share, and modify have separate policies |
+| Are principal/resource/tenant clear? | Object-level authorization in backend |
+| Is purpose valid? | Tied to workflow/role, not just free-text input |
+| Is freshness evaluated? | Based on reliable authentication events |
+| Is assurance met? | Methods/ACR/AMR mapped and verified |
+| Is step-up phishing-resistant when needed? | Passkey/FIDO2 or risk-appropriate method |
+| Does context have transaction binding? | Principal, resource, action, purpose, and expiry bound |
+| Is challenge one-time? | Replays rejected via consume-once |
+| Does backend enforce policy? | Independent of frontend or hidden fields |
+| Is field-level access applied? | Only necessary data returned |
+| Do exports have separate policy? | Quotas, approvals, watermarks, and auditing |
+| Are sessions/caches secure? | Idle/absolute timeouts, `no-store` where appropriate |
+| Is recovery considered? | Session/credential changes affect policy |
+| Is break-glass controlled? | Reason, scope, expiry, alerts, and post-review |
+| Do audits avoid leaking data? | Sufficient metadata for investigation without storing secrets or sensitive payloads |
+| Are negative tests present? | Replay, IDOR, stale context, wrong audience, and cache leakage |
 
-### Tình huống tự kiểm tra
+### Self-check scenarios
 
-**Tình huống 1:** Nhân viên vừa hoàn tất passkey. Có thể cho họ xem mọi hồ sơ tài chính trong hệ thống không?
+**Scenario 1:** An employee just completed a passkey. Can they be allowed to view all financial records in the system?
 
-**Trả lời:** Không. Passkey step-up chỉ cải thiện authentication context. Backend vẫn phải kiểm tra quyền trên từng resource, action, tenant và purpose.
+**Answer:** No. Passkey step-up only improves authentication context. The backend must still check permissions per resource, action, tenant, and purpose.
 
-**Tình huống 2:** Frontend tải toàn bộ hồ sơ rồi dùng CSS che số tài khoản cho tới khi người dùng MFA. Thiết kế này có an toàn không?
+**Scenario 2:** Frontend loads the whole record and uses CSS to mask the account number until the user completes MFA. Is this design secure?
 
-**Trả lời:** Không. Dữ liệu đã được gửi tới client và có thể đọc qua Network/DevTools. Backend phải giữ các trường nhạy cảm và chỉ trả sau khi policy đạt.
+**Answer:** No. The data was already transmitted to the client and can be read via Network/DevTools. The backend must withhold sensitive fields and only return them after policy passes.
 
-**Tình huống 3:** Người dùng step-up để xem hồ sơ A rồi thay ID thành hồ sơ B. Có được dùng lại kết quả không?
+**Scenario 3:** User steps up to view record A, then swaps the ID to record B. Can the result be reused?
 
-**Trả lời:** Không nếu grant được ràng buộc với hồ sơ A. Server cần kiểm tra resource/action và transaction binding.
+**Answer:** Not if the grant is bound to record A. The server must check resource/action and transaction binding.
 
-**Tình huống 4:** Session vừa gửi heartbeat nên last activity mới. Có đủ chứng minh authentication mới không?
+**Scenario 4:** Session just sent a heartbeat so last activity is recent. Does that prove fresh authentication?
 
-**Trả lời:** Không. Heartbeat chỉ là hoạt động của session; không tạo authentication event mới.
+**Answer:** No. A heartbeat is only session activity; it does not create a new authentication event.
 
-**Tình huống 5:** Người dùng không có quyền xem dữ liệu nhưng hoàn tất MFA mạnh. Có được truy cập không?
+**Scenario 5:** User lacks permission to view data yet completes strong MFA. Are they granted access?
 
-**Trả lời:** Không. Authentication và authorization là hai quyết định riêng. Thiếu quyền trên resource thì phải từ chối.
+**Answer:** No. Authentication and authorization are two separate decisions. Missing resource permissions must result in denial.
 
-**Tình huống 6:** Một nhân viên dùng break-glass để truy cập hồ sơ khẩn cấp. Có thể bỏ audit vì đây là trường hợp đặc biệt không?
+**Scenario 6:** An employee uses break-glass for emergency record access. Can auditing be skipped because it is an exceptional case?
 
-**Trả lời:** Không. Truy cập khẩn cấp cần audit và hậu kiểm rõ hơn, cùng scope và thời hạn giới hạn.
+**Answer:** No. Emergency access requires even stricter auditing and post-event review, alongside bounded scope and duration.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-**Sensitive data access cần đánh giá cả quyền truy cập lẫn chất lượng của authentication context tại thời điểm yêu cầu dữ liệu.** Step-up được dùng khi session hiện tại quá cũ, assurance chưa đủ hoặc rủi ro/action yêu cầu xác thực mạnh hơn. Nó không cấp quyền rộng và không thay thế kiểm tra principal, resource, action và purpose.
+**Sensitive data access requires evaluating both access permissions and the quality of the authentication context at the time data is requested.** Step-up is used when the current session is too old, assurance is insufficient, or risk/action demands stronger authentication. It does not grant broad permissions and does not replace checking principal, resource, action, and purpose.
 
-Thiết kế an toàn phân loại dữ liệu, đặt policy theo rủi ro, ưu tiên phương thức chống phishing khi cần, ràng buộc step-up với transaction và thực thi ở backend trước khi tiết lộ dữ liệu. Kiểm soát field-level access, export, cache, session, audit và break-glass để dữ liệu không bị lộ qua đường vòng.
+Secure design classifies data, sets risk-based policies, prefers phishing-resistant methods when required, binds step-up to transactions, and enforces controls in the backend prior to data disclosure. Control field-level access, exports, caches, sessions, audits, and break-glass so data cannot leak through side paths.

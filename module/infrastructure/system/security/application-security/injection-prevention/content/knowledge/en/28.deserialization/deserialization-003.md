@@ -1,34 +1,34 @@
-# Type allowlist
+# Type Allowlist
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **type allowlist** (danh sách kiểu được phép) trong deserialization: chỉ chuyển dữ liệu bên ngoài thành các kiểu **được ứng dụng khai báo trước**, mặc định từ chối những kiểu còn lại.
-- Phân biệt **data format**, **schema**, **type discriminator**, **class name**, **runtime object**, **object graph** và **gadget**; hiểu vì sao việc tự khôi phục đối tượng theo tên lớp từ client tạo ranh giới thực thi nguy hiểm.
-- Thiết kế **fixed DTO**, mapping rõ từ tag nghiệp vụ sang một số kiểu cụ thể, và chính sách từ chối loại không nhận biết.
-- Biết giới hạn của **denylist**, package-prefix allowlist, parser safe mode, custom deserializer và native serialization filter; không xem allowlist là thuốc chữa mọi lỗi.
-- Đọc được ví dụ an toàn hơn trong Java/Jackson, Java native serialization, Python JSON/PyYAML/pickle, .NET và JavaScript mà không nhầm một cơ chế với cơ chế khác.
-- Kiểm tra **nested types, collections, polymorphic fields, type aliases, schema versioning, recursion, payload size** cùng các nguồn dữ liệu gián tiếp như queue, cache, database và file.
-- Xây test từ chối unknown type IDs, unexpected object graphs, malformed input, resource exhaustion và kiểm **authorization** sau parse.
+- Explain a **type allowlist** in deserialization: converting external data only into types **pre-declared by the application**, rejecting all others by default.
+- Distinguish **data format**, **schema**, **type discriminator**, **class name**, **runtime object**, **object graph**, and **gadget**; understand why automatically restoring objects from client-supplied class names creates a dangerous execution boundary.
+- Design **fixed DTOs**, explicit mappings from business tags to concrete types, and policies that reject unrecognized types.
+- Understand the limitations of **denylists**, package-prefix allowlists, parser safe modes, custom deserializers, and native serialization filters; never treat an allowlist as a silver bullet.
+- Read safer examples across Java/Jackson, Java native serialization, Python JSON/PyYAML/pickle, .NET, and JavaScript without confusing one mechanism for another.
+- Inspect **nested types, collections, polymorphic fields, type aliases, schema versioning, recursion, and payload size** as well as indirect data sources such as queues, caches, databases, and files.
+- Build tests that reject unknown type IDs, unexpected object graphs, malformed input, and resource exhaustion, and verify **authorization** after parsing.
 
-Bài thuộc chương **Deserialization**, module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module khảo sát lỗi injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi (SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection). Ở đây ranh giới đặc biệt là **serialized data → runtime types/object graph**: khi một parser được phép chọn class, constructor, converter hoặc hook theo input, dữ liệu có thể được nâng thành hành vi. Không có SPECIAL_NOTE bổ sung.
+This lesson belongs to the **Deserialization** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module investigates injection flaws where untrusted data is interpreted as commands, queries, or executable syntax (SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection). Here, the specific boundary is **serialized data -> runtime types/object graph**: when a parser is permitted to select classes, constructors, converters, or hooks based on input, data can be elevated into behavior. There is no additional SPECIAL_NOTE.
 
-## 1. Từ dữ liệu sang đối tượng: đâu là điểm rủi ro?
+## 1. From Data to Objects: Where Is the Risk Point?
 
-Giả sử một API nhận yêu cầu gửi thông báo:
+Suppose an API receives a request to send a notification:
 
 ~~~json
 {
   "channel": "email",
   "recipient": "user@example.test",
-  "message": "Xin chào"
+  "message": "Hello"
 }
 ~~~
 
-Backend cần tạo **một lệnh nghiệp vụ đã được kiểm soát** như `EmailNotification`, không cần cho caller chọn class name của bất kỳ thư viện nào.
+The backend needs to create **a controlled business command** such as `EmailNotification`, without letting the caller pick any library's class name.
 
-Thiết kế nguy hiểm khi input lại được dùng như:
+A dangerous design arises when input is used like this:
 
 ~~~json
 {
@@ -39,156 +39,156 @@ Thiết kế nguy hiểm khi input lại được dùng như:
 }
 ~~~
 
-Nếu deserializer **tự động khởi tạo lớp được chỉ bởi tên trong payload**, nó có thể mở rộng tập đối tượng mà người gửi được phép làm xuất hiện trong runtime. Những lớp và cơ chế đặc biệt như constructor, setters, type converters, magic methods hoặc callback có thể tạo side effects tùy ngôn ngữ, thư viện và cấu hình.
+If the deserializer **automatically instantiates the class named in the payload**, it can expand the set of objects the sender is allowed to materialize at runtime. Special classes and mechanisms such as constructors, setters, type converters, magic methods, or callbacks can cause side effects depending on the language, library, and configuration.
 
-Không phải mọi object được deserialize đều dẫn tới code execution. Nhưng để ngăn **quyền chọn runtime type**, ứng dụng cần câu trả lời rõ: **danh sách kiểu nào được phép hình thành từ một ranh giới không tin cậy?**
+Not every deserialized object leads to code execution. However, to prevent **runtime type selection authority**, the application needs a clear answer: **which exact list of types is permitted to be formed across an untrusted boundary?**
 
-## 2. Khái niệm: type allowlist là gì?
+## 2. Concept: What Is a Type Allowlist?
 
-**Type allowlist** là tập hữu hạn những kiểu mà một đường deserialize được phép tạo hoặc gắn vào một vị trí. Tập này do **code hoặc cấu hình tin cậy** xác định, không do payload tự bổ sung.
+A **type allowlist** is a finite set of types that a deserialization path is permitted to instantiate or bind at a given position. This set is defined by **trusted code or configuration**, never appended to by the payload itself.
 
-Ví dụ:
+Example:
 
 ~~~text
-Phần tử nghiệp vụ: NotificationCommand
-Chỉ nhận:
-  - email  → EmailNotificationDto
-  - sms    → SmsNotificationDto
+Business element: NotificationCommand
+Accept only:
+  - email  -> EmailNotificationDto
+  - sms    -> SmsNotificationDto
 
-Không nhận:
+Reject:
   - arbitrary Java class name
   - unknown discriminator
   - arbitrary plugin implementation
-  - bất kỳ subtype nào chỉ vì kế thừa base class
+  - any subtype merely because it inherits from a base class
 ~~~
 
-Nguyên tắc **default deny**:
+**Default deny** principle:
 
-1. Kiểu mong đợi được xác định trước.
-2. Nếu cần đa hình, discriminator là **enum/tag nghiệp vụ ổn định**, không phải fully qualified class name.
-3. Mỗi tag ánh xạ đến đúng **một DTO/converter được review**.
-4. Loại không có mapping phải được từ chối, không fallback sang reflection, class loader hoặc type resolver tổng quát.
-5. Sau khi parse được kiểu hợp lệ, vẫn kiểm **schema, giá trị, quyền hành động và resource limits**.
+1. Expected types are predetermined.
+2. If polymorphism is required, the discriminator is a **stable business enum/tag**, not a fully qualified class name.
+3. Each tag maps to **exactly one reviewed DTO/converter**.
+4. Unmapped types must be rejected, never falling back to reflection, a class loader, or a general type resolver.
+5. After parsing a valid type, still check **schema, values, action permissions, and resource limits**.
 
-Allowlist giải quyết **tập kiểu có thể được tạo**, chứ không thay các lớp phòng vệ còn lại.
+An allowlist addresses **the set of types that can be created**, rather than replacing the remaining layers of defense.
 
-## 3. Vì sao đây là một dạng injection ở ranh giới type?
+## 3. Why Is This an Injection at the Type Boundary?
 
-Một payload dữ liệu bình thường:
+A normal data payload:
 
 ~~~text
 Serialized string/bytes
      ↓
-Parser đọc cú pháp JSON/XML/YAML/binary
+Parser reads JSON/XML/YAML/binary syntax
      ↓
-Object materializer tạo runtime value
+Object materializer constructs runtime value
      ↓
-Business logic sử dụng value
+Business logic uses value
 ~~~
 
-Nếu caller có thể chọn runtime class:
+If the caller can choose the runtime class:
 
 ~~~mermaid
 flowchart TD
   U["Untrusted bytes / JSON / YAML / binary"] --> P["Parser"]
-  P --> D{"Ai chọn runtime type?"}
-  D -->|"Code định nghĩa fixed DTO"| F["Known DTO + schema validation"]
-  D -->|"Payload điều khiển class name"| X["Dynamic class resolver"]
+  P --> D{"Who chooses the runtime type?"}
+  D -->|"Code defines fixed DTO"| F["Known DTO + schema validation"]
+  D -->|"Payload controls class name"| X["Dynamic class resolver"]
   X --> R["Arbitrary permitted classes / hooks / gadgets"]
   F --> B["Authorization + business logic"]
   R --> B
-  B --> O["Side effects theo quyền ứng dụng"]
+  B --> O["Side effects under application privileges"]
 ~~~
 
-Ở nhánh nguy hiểm, người gửi **không chỉ chọn dữ liệu**, mà còn ảnh hưởng **thực thể/hành vi** mà runtime phải khởi tạo hoặc xử lý. Đó là trust-boundary violation tương tự tinh thần injection, dù cơ chế khác SQL hoặc shell.
+In the dangerous branch, the sender **not only selects data**, but also influences **the entity/behavior** that the runtime must instantiate or process. That is a trust-boundary violation similar in spirit to injection, even though the mechanism differs from SQL or shell commands.
 
-Tên lớp trong payload không phải lúc nào cũng nguy hiểm nếu chỉ được đọc như text. Rủi ro phát sinh khi code **resolve và instantiate** nó hoặc giao tiếp với các hooks có side effects.
+A class name in a payload is not always dangerous if it is merely read as text. Risk arises when code **resolves and instantiates** it or interacts with hooks that have side effects.
 
-## 4. Những khái niệm dễ bị nhầm
+## 4. Commonly Confused Concepts
 
-| Khái niệm | Ý nghĩa | Có đủ để bảo vệ không? |
+| Concept | Meaning | Sufficient Protection by Itself? |
 | --- | --- | --- |
-| **Parser** | Đọc cú pháp input | Không, có thể chỉ tạo map hoặc vật thể phức tạp |
-| **Fixed DTO** | Kiểu đầu ra do code chỉ định | Tốt để thu hẹp bề mặt, vẫn cần schema và quyền |
-| **Type discriminator** | Tag như `kind:"email"` | Chỉ an toàn nếu mapping hữu hạn và tin cậy |
-| **Class name** | Tên runtime như package + class | Không nên nhận từ bên ngoài làm quyền khởi tạo |
-| **Type allowlist** | Tập kiểu được phép | Giảm bề mặt type, không chặn mọi side effect |
-| **Value validation** | Kiểm range/format/enum | Cần bổ sung sau khi chọn type |
-| **Object graph** | Toàn bộ các đối tượng lồng nhau | Phải xem cả nested types, không chỉ root |
-| **Gadget** | Class/method có thể tạo side effect trong một chuỗi deserialization | Không thể chỉ suy an toàn từ tên lớp |
-| **Authorization** | Kiểm principal được thực hiện action nào | Không thể thay bằng allowed type |
-| **Resource limits** | Max bytes/depth/array/refs/time | Cần để chống DoS và parser abuse |
+| **Parser** | Reads input syntax | No, it may just build maps or complex objects |
+| **Fixed DTO** | Output type specified by code | Good for narrowing the surface; still needs schema and permissions |
+| **Type discriminator** | Tag such as `kind:"email"` | Safe only if the mapping is finite and trusted |
+| **Class name** | Runtime name such as package + class | Should not be accepted from outside as authority to instantiate |
+| **Type allowlist** | Set of permitted types | Reduces type surface; does not block all side effects |
+| **Value validation** | Checks range/format/enum | Needed additionally after choosing the type |
+| **Object graph** | Entire tree/graph of nested objects | Must inspect nested types as well, not only root |
+| **Gadget** | Class/method capable of causing side effects in a deserialization chain | Safety cannot be inferred solely from class name |
+| **Authorization** | Checks which actions a principal may perform | Cannot be replaced by an allowed type |
+| **Resource limits** | Max bytes/depth/array/refs/time | Needed against DoS and parser abuse |
 
-Ví dụ: một DTO `DeleteFileCommand` có thể nằm trong allowlist nhưng **người gọi chưa được phép xóa file đó**. Loại hợp lệ không chứng minh hành động hợp lệ.
+For example: a `DeleteFileCommand` DTO may be in the allowlist, yet **the caller is not authorized to delete that file**. A valid type does not prove a valid action.
 
-## 5. Mô hình nguồn → trust boundary → sink
+## 5. Source -> Trust Boundary -> Sink Model
 
-Nguồn không tin cậy gồm:
+Untrusted sources include:
 
-- JSON API, webhook, form hoặc multipart metadata.
-- Queue messages do tenant khác, microservice khác hoặc producer bị compromise đưa tới.
-- Cache entries, database records có thể do user hoặc đối tác chỉnh.
-- YAML/JSON config được upload, backup/import files.
-- Cookies/session data nếu client được sửa hoặc signature không được verify đúng.
-- Object storage, archive contents, XML/SOAP, serialized binary blobs.
-- Kết quả AI hoặc tool/agent được lấy từ văn bản không tin cậy.
+- JSON APIs, webhooks, forms, or multipart metadata.
+- Queue messages delivered by another tenant, another microservice, or a compromised producer.
+- Cache entries and database records modifiable by users or partners.
+- Uploaded YAML/JSON configs, backup/import files.
+- Cookies/session data if client-modifiable or if signatures are not properly verified.
+- Object storage, archive contents, XML/SOAP, and serialized binary blobs.
+- AI or tool/agent outputs derived from untrusted text.
 
-**Không coi dữ liệu đáng tin chỉ vì nó đi qua database hoặc queue.** Nếu có actor khác điều khiển được bytes thì tại điểm deserialize nó vẫn là dữ liệu không đáng tin.
+**Do not treat data as trusted simply because it passed through a database or queue.** If another actor controls the bytes, then at the point of deserialization it remains untrusted data.
 
-Các sink rủi ro:
+Risky sinks:
 
-- `ObjectInputStream.readObject()` trên serialized Java objects.
-- Python `pickle.loads()` hoặc tương tự đối với untrusted data.
-- Ruby `Marshal.load` hoặc PHP `unserialize` với object hooks nếu dùng tùy tiện.
-- YAML loader cho phép instantiation of application-specific objects.
-- JSON/XML library bật **polymorphic type resolution** từ type id/class name không kiểm soát.
-- Dynamic reflection/plugin loading từ trường `type`, `class` hoặc `module`.
-- Converter có logic tùy ý được tự chọn bằng data.
+- `ObjectInputStream.readObject()` on serialized Java objects.
+- Python `pickle.loads()` or similar on untrusted data.
+- Ruby `Marshal.load` or PHP `unserialize` with object hooks when used indiscriminately.
+- YAML loaders allowing instantiation of application-specific objects.
+- JSON/XML libraries enabling **polymorphic type resolution** from uncontrolled type IDs or class names.
+- Dynamic reflection/plugin loading from a `type`, `class`, or `module` field.
+- Converters with arbitrary logic selected via data.
 
-Một parser chỉ tạo string/list/map **không tự là gadget instantiator**, nhưng code nghiệp vụ vẫn có thể sai khi dùng kết quả để gọi dynamic methods, build expressions hoặc mutate object prototypes.
+A parser that only creates strings/lists/maps **is not itself a gadget instantiator**, but business code can still go wrong by using the result to call dynamic methods, build expressions, or mutate object prototypes.
 
-## 6. Nguyên tắc thiết kế: schema-first, type-second, action-last
+## 6. Design Principle: Schema-First, Type-Second, Action-Last
 
 ~~~text
 Input bytes
    ↓
 Request size / content type / transport policy
    ↓
-Syntax parser → JSON primitives / DTO cố định
+Syntax parser -> JSON primitives / fixed DTO
    ↓
-Type allowlist (chỉ khi thực sự cần union)
+Type allowlist (only when a union is genuinely needed)
    ↓
 Validate nested schema + enum + length + range
    ↓
-Map sang domain command có kiểu do server định nghĩa
+Map to a domain command with server-defined types
    ↓
 Authenticate + authorize principal / resource / action
    ↓
-Chạy business handler đã đăng ký cố định
+Run statically registered business handler
 ~~~
 
-Tách ba câu hỏi:
+Separate three questions:
 
-1. **Có phải dữ liệu thuộc kiểu được hỗ trợ không?**
-2. **Giá trị của kiểu ấy có hợp lệ không?**
-3. **Chủ thể hiện tại có quyền thực hiện hành động tương ứng không?**
+1. **Does the data belong to a supported type?**
+2. **Are the values of that type valid?**
+3. **Is the current principal authorized to perform the corresponding action?**
 
-Không dùng `type` field từ request để trực tiếp chọn tên method, bean, module, shell command hay runtime class. Không dùng deserialization như một **factory tổng quát** cho bất kỳ class được nạp trong tiến trình.
+Do not use a request's `type` field to directly select a method name, bean, module, shell command, or runtime class. Do not use deserialization as a **general-purpose factory** for any class loaded in the process.
 
-## 7. Cố định root DTO thường tốt hơn polymorphic deserialization
+## 7. Fixing the Root DTO Is Often Better Than Polymorphic Deserialization
 
-Nếu API chỉ nhận một cấu trúc:
+If an API only accepts one structure:
 
 ~~~json
 {
   "recipient": "user@example.test",
-  "message": "Xin chào"
+  "message": "Hello"
 }
 ~~~
 
-hãy parse thẳng vào DTO kiểu `EmailRequest`, không cần `@class`, `__type`, `$type` hay resolver đa hình.
+parse directly into an `EmailRequest` DTO type, without needing `@class`, `__type`, `$type`, or a polymorphic resolver.
 
-Một thiết kế dữ liệu tốt:
+A good data design:
 
 ~~~text
 EmailRequest
@@ -197,78 +197,78 @@ EmailRequest
   scheduleAt: ISO date-time (optional)
 ~~~
 
-Sau khi parse:
+After parsing:
 
-- Validate email/length và loại ký tự không phù hợp.
-- Kiểm account có quyền gửi thông báo đến recipient không.
-- Áp quota/rate limit và chống spam.
-- Xử lý side effects qua service đã cố định.
-- Không cho client chọn implementation `EmailService`, `TemplateEngine` hoặc `FileWriter`.
+- Validate email/length and reject inappropriate characters.
+- Check whether the account is authorized to notify the recipient.
+- Apply quotas/rate limits and anti-spam controls.
+- Handle side effects through a fixed service.
+- Do not let the client choose the implementation of `EmailService`, `TemplateEngine`, or `FileWriter`.
 
-**Nếu bài toán không thật sự cần subtype**, tránh bật polymorphic deserialization toàn cục. Giảm số lớp được phép thường hiệu quả hơn viết một allowlist rất lớn.
+**If the problem does not genuinely need subtypes**, avoid enabling polymorphic deserialization globally. Reducing the number of permitted classes is usually more effective than writing a very large allowlist.
 
-## 8. Khi cần đa hình: dùng tag nghiệp vụ thay vì class name
+## 8. When Polymorphism Is Needed: Use Business Tags Instead of Class Names
 
-Một request có hai dạng:
+A request has two forms:
 
 ~~~json
 {
   "kind": "email",
   "recipient": "user@example.test",
-  "message": "Xin chào"
+  "message": "Hello"
 }
 ~~~
 
-hoặc:
+or:
 
 ~~~json
 {
   "kind": "sms",
   "phone": "+84900000000",
-  "message": "Nhắc lịch"
+  "message": "Reminder"
 }
 ~~~
 
-Một registry được code quản lý:
+A code-managed registry:
 
 ~~~text
-email  → EmailRequestDto
-sms    → SmsRequestDto
-other  → reject
+email  -> EmailRequestDto
+sms    -> SmsRequestDto
+other  -> reject
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Wire protocol không phụ thuộc package/class names.
-- Deploy refactor tên class không làm đổi contract API.
-- Không thể chọn class ngoài registry bằng cách khai `@class`.
-- Mỗi kind có schema riêng, quota và authorization riêng.
-- Dễ test những tag không được hỗ trợ và tài liệu hóa version.
+- Wire protocol does not depend on package/class names.
+- Refactoring class names during deployment does not break the API contract.
+- Classes outside the registry cannot be selected by declaring `@class`.
+- Each kind has its own schema, quotas, and authorization.
+- Easy to test unsupported tags and document versions.
 
-**Không dùng tag như một tên lớp gián tiếp:** gọi `Class.forName(kind)`, `import_module(kind)` hoặc truy tìm service name theo raw string vẫn giữ nguyên nguy cơ dynamic type selection.
+**Do not use a tag as an indirect class name:** calling `Class.forName(kind)`, `import_module(kind)`, or looking up service names from raw strings preserves the dynamic type-selection risk.
 
-## 9. JavaScript: JSON.parse không tự tạo class tùy ý
+## 9. JavaScript: JSON.parse Does Not Automatically Instantiate Arbitrary Classes
 
-JavaScript có thể đọc JSON thành object thông thường:
+JavaScript can read JSON into plain objects:
 
 ~~~js
 const raw = '{"kind":"email","recipient":"user@example.test","message":"Hi"}';
 const data = JSON.parse(raw);
 ~~~
 
-`JSON.parse` **không thực thi JavaScript** và không tự dựng một instance của application class chỉ vì object có thuộc tính `"kind"` hoặc `"@class"`.
+`JSON.parse` **does not execute JavaScript** and does not automatically construct an instance of an application class simply because the object has a `"kind"` or `"@class"` property.
 
-Nhưng lỗi có thể xuất hiện nếu code tiếp tục:
+However, a flaw can arise if code continues with:
 
 ~~~js
-// KHÔNG NÊN: type field điều khiển dynamic module loading.
+// AVOID: type field controls dynamic module loading.
 const Type = require("./types/" + data.kind);
 const instance = new Type(data);
 ~~~
 
-hoặc sử dụng tên method/constructor từ input mà không kiểm soát.
+or uses method/constructor names from input without control.
 
-Một hướng có allowlist:
+An allowlisted approach:
 
 ~~~js
 const HANDLERS = Object.freeze({
@@ -284,16 +284,16 @@ function dispatchMessage(input, principal) {
     throw new Error("Unsupported message kind");
   }
 
-  // Mỗi handler thực hiện schema validation và authorization.
+  // Each handler performs schema validation and authorization.
   return HANDLERS[input.kind](input, principal);
 }
 ~~~
 
-Đoạn code giả định handlers là các hàm được developer viết, không phải dynamic module paths. Việc dùng `Object.hasOwn` giúp tránh truy vấn property kế thừa; với maps phức tạp có thể dùng `Map` với keys cố định.
+The snippet assumes handlers are developer-written functions, not dynamic module paths. Using `Object.hasOwn` avoids querying inherited properties; for complex maps, a `Map` with fixed keys can be used.
 
-## 10. JavaScript: phòng vệ type allowlist không thay prototype protection
+## 10. JavaScript: Type Allowlist Defense Does Not Replace Prototype Protection
 
-Dữ liệu JSON có thể chứa các keys như:
+JSON data may contain keys like:
 
 ~~~json
 {
@@ -303,20 +303,20 @@ Dữ liệu JSON có thể chứa các keys như:
 }
 ~~~
 
-Việc `JSON.parse` không tự thay `Object.prototype` có nghĩa bản thân cú parse chưa là prototype pollution. Nhưng code sau đó **deep merge không an toàn** vào object đích có thể gây lỗi tùy thư viện và phiên bản.
+That `JSON.parse` does not alter `Object.prototype` on its own means parsing itself is not yet prototype pollution. However, subsequent code performing an **unsafe deep merge** into a target object can cause vulnerabilities depending on the library and version.
 
-Hướng kiểm soát:
+Control measures:
 
-- Không merge raw object lên cấu hình, user/session hoặc instances có đặc quyền.
-- Tạo DTO mới từ **known keys**, không copy tất cả fields.
-- Từ chối unexpected properties theo contract nếu phù hợp.
-- Nếu có arbitrary dictionary, định nghĩa rõ những key bị cấm hoặc dùng map không có prototype theo API.
-- Không tin `kind`/`role`/`constructor` field là quyền nghiệp vụ.
-- Cập nhật thư viện serialize/merge và test keys đặc biệt trong nested objects.
+- Do not merge raw objects onto configurations, users/sessions, or privileged instances.
+- Construct a new DTO from **known keys**, rather than copying all fields.
+- Reject unexpected properties per contract when appropriate.
+- If an arbitrary dictionary is needed, explicitly define forbidden keys or use a prototype-less map per API.
+- Do not trust `kind`/`role`/`constructor` fields as business privileges.
+- Keep serialization/merge libraries updated and test special keys inside nested objects.
 
-Type allowlist giải quyết **dynamic type selection**, còn prototype pollution liên quan **object property semantics**; cần bảo vệ đúng ranh giới.
+A type allowlist solves **dynamic type selection**, whereas prototype pollution involves **object property semantics**; protect each boundary properly.
 
-## 11. Mapping explicit trong JavaScript: tạo DTO hẹp
+## 11. Explicit Mapping in JavaScript: Creating a Narrow DTO
 
 ~~~js
 function expectPlainObject(v) {
@@ -371,45 +371,45 @@ function parseNotification(input) {
 }
 ~~~
 
-Đây là **minh họa allowlist hai kiểu/shape**, không phải đầy đủ validator email/phone. Một object bất kỳ do input gửi **không** được dùng làm domain command trực tiếp; parser tạo object mới chỉ có fields được phê duyệt. Business handler còn cần xác minh principal, quota, recipient policy và side effects.
+This is an **illustration of a two-type/shape allowlist**, not a complete email/phone validator. Arbitrary objects sent by input are **not** used directly as domain commands; the parser constructs a new object containing only approved fields. The business handler still needs to verify the principal, quotas, recipient policy, and side effects.
 
-## 12. Type allowlist phải là “default deny”, không phải denylist
+## 12. A Type Allowlist Must Be "Default Deny," Not a Denylist
 
-Một denylist thường trông như:
+A denylist typically looks like:
 
 ~~~text
-Không cho class A
-Không cho class B
-Không cho class C
-Mọi class khác đều được
+Disallow class A
+Disallow class B
+Disallow class C
+Allow every other class
 ~~~
 
-Nó dễ thất bại vì:
+It easily fails because:
 
-- Dependency mới có thể thêm class có behavior nhạy cảm.
-- Có nhiều alias, inner classes, proxies, arrays hoặc wrappers.
-- Một class không nguy hiểm độc lập nhưng có thể tham gia **object graph** phức tạp.
-- Type resolver có thể chuẩn hóa class name theo cách khác validator.
-- Class loader/plugin có thể nạp class ở runtime.
-- Security patch hoặc library upgrade có thể thay behavior.
-- Rất khó liệt kê toàn bộ gadgets/hook paths.
+- New dependencies can introduce classes with sensitive behavior.
+- Many aliases, inner classes, proxies, arrays, or wrappers exist.
+- A class harmless in isolation can participate in a complex **object graph**.
+- The type resolver may normalize class names differently from the validator.
+- Class loaders/plugins can load classes at runtime.
+- Security patches or library upgrades can alter behavior.
+- Enumerating every gadget/hook path is exceedingly difficult.
 
-Allowlist đúng:
+A proper allowlist:
 
 ~~~text
-Từ bên ngoài, chỉ nhận:
+From external sources, accept only:
   EmailRequestDto
   SmsRequestDto
 
-Mọi type khác:
+Every other type:
   Reject
 ~~~
 
-**Tránh allowlist quá rộng** như `com.company.*` nếu package đó còn chứa service, config, helper, file/network handlers hoặc subtype tùy ý. “Thuộc package của mình” không chứng minh class an toàn để deserialize.
+**Avoid overly broad allowlists** like `com.company.*` if that package also contains services, configs, helpers, file/network handlers, or arbitrary subtypes. "Belonging to our own package" does not prove a class is safe to deserialize.
 
-## 13. Java/Jackson: DTO cố định không cần dynamic class names
+## 13. Java/Jackson: Fixed DTOs Need No Dynamic Class Names
 
-Đối với API JSON chỉ có một shape, ưu tiên định nghĩa record/DTO cố định:
+For a JSON API with a single shape, prefer defining a fixed record/DTO:
 
 ~~~java
 public record EmailRequest(
@@ -418,7 +418,7 @@ public record EmailRequest(
 ) {}
 ~~~
 
-Và deserialize trực tiếp:
+And deserialize directly:
 
 ~~~java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -432,19 +432,19 @@ mapper.configure(
 EmailRequest dto = mapper.readValue(jsonBytes, EmailRequest.class);
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Kiểu đích `EmailRequest.class` do code quyết định.
-- Không cần trường `@class`, `$type` hay user-supplied fully qualified class name.
-- Unknown fields bị từ chối theo cấu hình đã chọn.
-- Sau parse vẫn phải validate non-null, email, độ dài, quota và quyền của người gọi.
-- **Không bật default typing hoặc type resolver đa hình toàn cục** chỉ để deserialize DTO này.
+- The target type `EmailRequest.class` is decided by code.
+- No `@class`, `$type`, or user-supplied fully qualified class name is needed.
+- Unknown fields are rejected per the chosen configuration.
+- Post-parse validation must still verify non-null, email format, length, quotas, and caller permissions.
+- **Do not enable default typing or global polymorphic type resolvers** just to deserialize this DTO.
 
-Nếu API có authentication và nhiều loại lệnh, nên có các DTO cụ thể riêng cho từng endpoint; đừng để một generic deserialization endpoint tự tạo mọi domain service theo input.
+If an API requires authentication and multiple command types, define separate concrete DTOs per endpoint; do not let one generic deserialization endpoint instantiate any domain service from input.
 
-## 14. Jackson: explicit mapping từ kind đến DTO
+## 14. Jackson: Explicit Mapping from Kind to DTO
 
-Nếu thật sự cần đa hình, có thể làm **hai giai đoạn**: đọc JSON tree rồi chọn từ registry của code.
+If polymorphism is truly needed, use **two stages**: read the JSON tree, then select from a code-owned registry.
 
 ~~~java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -479,21 +479,21 @@ public Object parseKnownNotification(byte[] jsonBytes) throws Exception {
 }
 ~~~
 
-`Object` là return type của ví dụ để tập trung vào mapping; trong ứng dụng thật nên định nghĩa **interface/sealed domain result** và tách request DTO khỏi domain entity. Các DTO ở ví dụ dùng Java record và Jackson version có hỗ trợ record.
+`Object` is the return type in the example to focus on mapping; in a real application define an **interface/sealed domain result** and separate request DTOs from domain entities. The example DTOs use Java records and a Jackson version supporting records.
 
-Yêu cầu bổ sung:
+Additional requirements:
 
-1. Cấp **input byte limit trước khi gọi `readTree`**.
-2. Áp **nesting/number/length constraints** phù hợp với Jackson version.
-3. Validate nội dung mỗi DTO: không đủ chỉ biết nó thuộc kiểu `EmailDto`.
-4. Kiểm authorization ở handler tương ứng; `kind="sms"` không cấp quyền gửi SMS.
-5. Mỗi trường hợp ngoài registry phải từ chối, không có fallback `Class.forName(tag)`.
+1. Enforce an **input byte limit before calling `readTree`**.
+2. Apply **nesting/number/length constraints** appropriate to the Jackson version.
+3. Validate the contents of each DTO: knowing it is an `EmailDto` is not enough.
+4. Check authorization in the corresponding handler; `kind="sms"` does not grant permission to send SMS.
+5. Every case outside the registry must be rejected, with no `Class.forName(tag)` fallback.
 
-Cách này cho code review thấy chính xác **hai kiểu có thể được tạo**.
+This approach lets code review show the exact **two types that can be created**.
 
-## 15. Jackson polymorphism: chỉ đăng ký subtype cụ thể
+## 15. Jackson Polymorphism: Register Only Concrete Subtypes
 
-Jackson hỗ trợ type discriminator dạng **tên nghiệp vụ**, không cần type id là tên class. Ví dụ:
+Jackson supports type discriminators using **business names**, without requiring type IDs to be class names. Example:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -517,52 +517,52 @@ public record SmsCommand(String phone, String message)
     implements NotificationCommand {}
 ~~~
 
-Ở đây `kind` được ánh xạ theo **những tên định nghĩa trong code**. Nếu type id không được khai báo, deserializer phải **fail closed**; tránh cấu hình fallback sang một class mặc định quá rộng hoặc bỏ qua unknown subtype rồi coi đó là success.
+Here `kind` is mapped according to **names defined in code**. If a type ID is undeclared, the deserializer must **fail closed**; avoid configuring a fallback to an overly broad default class or ignoring unknown subtypes and treating them as success.
 
-Các nguyên tắc:
+Principles:
 
-- Ưu tiên `JsonTypeInfo.Id.NAME` với **tập tên hữu hạn**, không chọn `Id.CLASS`/`Id.MINIMAL_CLASS` từ untrusted payload.
-- Không gọi `activateDefaultTyping(...)` trên untrusted JSON chỉ vì cần hỗ trợ vài subtype.
-- Không để classpath scanning/plugin registry tự đăng ký mọi subtype mà không review.
-- Nếu dùng `PolymorphicTypeValidator`, hiểu chính xác nó kiểm kiểu nào, ở đâu; package prefix hoặc base-type predicate quá rộng có thể cho phép nhiều class ngoài dự định.
-- Kiểm **nested polymorphic fields** và unknown type names bằng regression tests.
-- Không coi annotation là đủ bảo mật dữ liệu: sau parse phải validate value và quyền.
+- Prefer `JsonTypeInfo.Id.NAME` with a **finite set of names**, rather than `Id.CLASS`/`Id.MINIMAL_CLASS` from untrusted payloads.
+- Do not call `activateDefaultTyping(...)` on untrusted JSON merely to support a few subtypes.
+- Do not let classpath scanning/plugin registries auto-register all subtypes without review.
+- If using `PolymorphicTypeValidator`, understand exactly which types it checks and where; overly broad package prefixes or base-type predicates can admit unintended classes.
+- Test **nested polymorphic fields** and unknown type names with regression tests.
+- Do not treat annotations as sufficient data security: validate values and permissions after parsing.
 
-## 16. Vì sao Jackson default typing cần được kiểm soát chặt?
+## 16. Why Must Jackson Default Typing Be Strictly Controlled?
 
-Một codebase có thể bật global polymorphic typing để lưu/khôi phục object graph tiện lợi. Rủi ro lớn là dữ liệu ngoài có thể ảnh hưởng **runtime class name hoặc subtype** mà resolver lựa chọn.
+A codebase might enable global polymorphic typing to conveniently store/restore object graphs. The major risk is that external data can influence **the runtime class name or subtype** selected by the resolver.
 
-Anti-pattern về thiết kế:
+Design anti-pattern:
 
 ~~~text
-Input JSON chứa type metadata
+Input JSON containing type metadata
     ↓
 Global polymorphic type resolution
     ↓
-Tạo class dựa trên package/classpath rộng
+Instantiate class across broad package/classpath
     ↓
-Deserialization hooks hoặc behavior không mong muốn
+Deserialization hooks or unintended behavior
 ~~~
 
-Giảm rủi ro bằng **không nhận arbitrary class names** và dùng DTO/union hữu hạn. Khi có legacy system buộc deserialize polymorphic objects, hãy:
+Reduce risk by **not accepting arbitrary class names** and using finite DTOs/unions. When a legacy system must deserialize polymorphic objects:
 
-1. Bóc tách thành endpoint/field có tập DTO nhỏ nhất có thể.
-2. Dùng type tags do code định nghĩa, không tin raw class names.
-3. Bật explicit subtype allowlist + validator cho library/version cụ thể.
-4. Kiểm hiệu lực với array/list/map và nested objects, không chỉ root.
-5. Giới hạn depth, token count, string length, numeric length, bytes.
-6. Test unknown type id, class ngoài allowlist, version migration.
-7. Theo dõi dependency vulnerabilities và tối thiểu hóa runtime classpath.
+1. Isolate into endpoints/fields with the smallest possible set of DTOs.
+2. Use code-defined type tags; never trust raw class names.
+3. Enable an explicit subtype allowlist + validator for the specific library/version.
+4. Verify enforcement on arrays/lists/maps and nested objects, not just root.
+5. Limit depth, token count, string length, numeric length, and bytes.
+6. Test unknown type IDs, out-of-allowlist classes, and version migrations.
+7. Monitor dependency vulnerabilities and minimize the runtime classpath.
 
-Không thể tuyên bố một string prefix như `com.company.safe` luôn bảo đảm an toàn: class con, proxy, subclass và dependency thay đổi có thể mở rộng object graph ngoài ý định.
+You cannot claim a string prefix like `com.company.safe` always guarantees safety: child classes, proxies, subclasses, and dependency changes can expand the object graph unintentionally.
 
-## 17. Java native serialization: ObjectInputFilter là một lớp giảm rủi ro
+## 17. Java Native Serialization: ObjectInputFilter Is a Risk-Reduction Layer
 
-Java `ObjectInputStream` có thể dựng **object graph** từ binary serialized stream. Đối với nguồn không tin cậy, ưu tiên **không dùng Java native serialization**; chọn JSON/CBOR/Protobuf với DTO/schema cố định.
+Java `ObjectInputStream` can construct an **object graph** from a binary serialized stream. For untrusted sources, prefer **not using Java native serialization**; choose JSON/CBOR/Protobuf with fixed DTOs/schemas.
 
-Khi buộc hỗ trợ legacy stream, các bộ lọc như `ObjectInputFilter` (trên các Java versions hỗ trợ) có thể hạn chế class và độ phức tạp.
+When legacy stream support is unavoidable, filters like `ObjectInputFilter` (on supporting Java versions) can restrict classes and complexity.
 
-Mẫu minh họa về chính sách:
+Illustrative policy pattern:
 
 ~~~java
 import java.io.ObjectInputFilter;
@@ -601,22 +601,22 @@ ObjectInputFilter filter = info -> {
 try (ObjectInputStream in = new ObjectInputStream(inputStream)) {
     in.setObjectInputFilter(filter);
     Object value = in.readObject();
-    // Vẫn xác minh root type, schema và quyền nghiệp vụ.
+    // Still verify root type, schema, and business permissions.
 }
 ~~~
 
-**Giới hạn cực kỳ quan trọng:**
+**Extremely important limitations:**
 
-- Đây là **ví dụ học thuật**, không phải bộ lọc production hoàn chỉnh cho arbitrary object graph. Class library, proxy, array, recursion, references và custom serialization hooks cần được phân tích theo từng stream thực.
-- `serialClass()==null` hoặc primitive/array metadata phải được hiểu theo tài liệu JDK; `UNDECIDED` không đồng nghĩa với một chính sách allowlist tổng thể đủ chặt.
-- Việc một type nằm trong allowlist **không bảo đảm `readObject`, `readResolve` hoặc các hooks liên quan là side-effect-free**.
-- Lọc class và áp quota chỉ là **defense in depth** cho một định dạng vốn có bề mặt lớn; an toàn hơn là **chuyển giao thức khỏi Java native object serialization**.
+- This is an **educational example**, not a complete production filter for arbitrary object graphs. Library classes, proxies, arrays, recursion, references, and custom serialization hooks must be analyzed for each real stream.
+- `serialClass()==null` and primitive/array metadata must be understood per JDK documentation; `UNDECIDED` does not equate to a sufficiently strict overall allowlist policy.
+- Being in the allowlist **does not guarantee `readObject`, `readResolve`, or related hooks are side-effect-free**.
+- Class filtering and quotas are only **defense in depth** for a format with an inherently large surface; **migrating the protocol off Java native object serialization** is safer.
 
-Không tự dùng pattern package wildcard rộng chỉ vì dễ chạy test.
+Do not arbitrarily use broad package wildcard patterns just to make tests pass easily.
 
-## 18. Python JSON: strict discriminator mapping
+## 18. Python JSON: Strict Discriminator Mapping
 
-Python có thể dùng `json.loads` để đọc primitive structures, rồi chuyển thành dataclass được đăng ký.
+Python can use `json.loads` to read primitive structures, then convert them into registered dataclasses.
 
 ~~~python
 import json
@@ -678,13 +678,13 @@ def parse_notification(raw: str):
     raise ValueError("Unknown kind")
 ~~~
 
-Ví dụ ngăn unknown tags và unexpected fields, không cho input quyết định Python class theo `module.ClassName`.
+The example blocks unknown tags and unexpected fields, preventing input from choosing a Python class via `module.ClassName`.
 
-**Chưa đủ cho production:** Cần kiểm email/phone format, message length, recursion/depth/time/resource constraints, server authorization và error handling. JSON có thể chứa cây nested lớn dù bytes đã giới hạn; không nên chỉ dựa vào `len` rồi bỏ mọi giới hạn còn lại. `parse_constant` trong ví dụ chỉ minh họa việc từ chối `NaN`/`Infinity` nonstandard thay vì âm thầm chấp nhận.
+**Not yet sufficient for production:** Email/phone format, message length, recursion/depth/time/resource constraints, server authorization, and error handling must still be enforced. JSON can hold a large nested tree even when bytes are bounded; do not rely solely on `len` and skip all other limits. `parse_constant` in the example only illustrates rejecting non-standard `NaN`/`Infinity` rather than silently accepting them.
 
-## 19. PyYAML: SafeLoader khác allowlist nghiệp vụ
+## 19. PyYAML: SafeLoader Differs from a Business Allowlist
 
-YAML hỗ trợ nhiều biểu diễn phức tạp hơn JSON, bao gồm **tags, anchors và aliases**. Một số loaders có khả năng tạo các đối tượng Python tùy lớp/tag; không dùng loader tùy tiện cho YAML không tin cậy.
+YAML supports richer representations than JSON, including **tags, anchors, and aliases**. Some loaders can instantiate Python objects by class/tag; do not use arbitrary loaders for untrusted YAML.
 
 ~~~python
 import yaml
@@ -698,47 +698,47 @@ message: Hello
 data = yaml.safe_load(raw)
 ~~~
 
-`safe_load` dùng loader hướng tới các YAML data types cơ bản, không có quyền tự instantiate arbitrary Python classes theo unsafe tags. Nhưng **nó chưa cho biết** `kind` có nằm trong allowlist nghiệp vụ hay không, message dài bao nhiêu, có key lặp hay không hoặc nested aliases có phù hợp quota hay không.
+`safe_load` uses a loader aimed at basic YAML data types, without permission to instantiate arbitrary Python classes via unsafe tags. However, **it does not tell you** whether `kind` is in the business allowlist, how long `message` is, whether duplicate keys exist, or whether nested aliases fit within quotas.
 
-Đối với untrusted YAML:
+For untrusted YAML:
 
-1. Ưu tiên JSON nếu không cần tính năng YAML.
-2. Dùng safe loader và cập nhật phiên bản thư viện.
-3. Đặt giới hạn bytes, nesting, aliases, thời gian/bộ nhớ.
-4. Từ chối application-specific object tags nếu contract không cho.
-5. Sau khi tạo map/list/scalar, **chạy schema/type allowlist** như với JSON.
-6. Không gọi dynamic imports hoặc class constructors dựa trên YAML tags.
+1. Prefer JSON if YAML features are unnecessary.
+2. Use a safe loader and keep the library updated.
+3. Set limits on bytes, nesting, aliases, and time/memory.
+4. Reject application-specific object tags if disallowed by the contract.
+5. After constructing maps/lists/scalars, **run schema/type allowlists** just as with JSON.
+6. Never invoke dynamic imports or class constructors driven by YAML tags.
 
-**SafeLoader là hạn chế khả năng của parser**, không thay policy kiểu nghiệp vụ và quyền hành động.
+**SafeLoader restricts parser capabilities**; it does not replace business type policies and action permissions.
 
-## 20. Python pickle: không coi restricted class list là “safe pickle”
+## 20. Python Pickle: Do Not Treat a Restricted Class List as "Safe Pickle"
 
-Python `pickle` là định dạng serialization có khả năng tái tạo object graph và gọi nhiều cơ chế của Python runtime. Dữ liệu pickle **không đáng tin không nên được đưa vào `pickle.loads`/`Unpickler.load`**.
+Python `pickle` is a serialization format capable of reconstructing object graphs and invoking many Python runtime mechanisms. **Untrusted pickle data should not be passed into `pickle.loads`/`Unpickler.load`**.
 
-Ví dụ cần tránh:
+Pattern to avoid:
 
 ~~~python
 import pickle
 
-# KHÔNG AN TOÀN với dữ liệu từ request, đối tác, file không tin cậy.
+# UNSAFE with data from requests, partners, or untrusted files.
 object_from_client = pickle.loads(untrusted_bytes)
 ~~~
 
-Với hệ thống legacy, đôi khi có đề xuất override `Unpickler.find_class` để chỉ cho phép vài globals. **Đừng tuyên bố đây là một sandbox tổng quát cho pickle từ nguồn ngoài**: nhiều loại object/hook, callable được cho phép, extension, graph complexity, semantics và dependency changes vẫn phải phân tích. Một class “được phép” có thể có behavior không thích hợp để tạo từ bytes do attacker chọn.
+For legacy systems, overriding `Unpickler.find_class` to allow only a few globals is sometimes proposed. **Do not claim this is a general-purpose sandbox for external pickle data**: allowed object/hook types, callables, extensions, graph complexity, semantics, and dependency changes still require analysis. Even an "allowed" class may exhibit behavior unsuitable for construction from attacker-chosen bytes.
 
-Ưu tiên:
+Preferences:
 
-- Từ chối pickle từ untrusted parties.
-- Chuyển payload sang JSON/typed schema hoặc định dạng data-only phù hợp.
-- Nếu cần migration legacy, xử lý trong môi trường được cách ly, dữ liệu có nguồn xác thực, quota và thủ tục kiểm chứng riêng.
-- Không dùng chữ ký/secret như một lý do bỏ mọi kiểm tra về graph, version và resource policy.
-- Với persisted pickle từ ổ đĩa nội bộ, vẫn cần phân tích ai có thể ghi file/cache/backup đó.
+- Reject pickle from untrusted parties.
+- Migrate payloads to JSON/typed schemas or an appropriate data-only format.
+- If legacy migration is needed, process in an isolated environment with authenticated data sources, quotas, and dedicated verification procedures.
+- Never use a signature/secret as an excuse to skip graph, version, and resource policy checks.
+- For persisted pickle files on local disk, still analyze who has write access to that file/cache/backup.
 
-**Ranh giới mạnh nhất là không giải mã native executable serialization từ người ngoài**, thay vì cố làm tất cả Python classes “an toàn” bằng một denylist.
+**The strongest boundary is refusing to decode native executable serialization from external parties**, rather than trying to make all Python classes "safe" via a denylist.
 
-## 21. .NET: System.Text.Json polymorphism khai báo subtype
+## 21. .NET: System.Text.Json Polymorphism with Declared Subtypes
 
-Một ví dụ C# sử dụng explicit derived type metadata cho `System.Text.Json` trên các .NET versions hỗ trợ:
+A C# example using explicit derived-type metadata for `System.Text.Json` on supporting .NET versions:
 
 ~~~csharp
 using System.Text.Json;
@@ -755,54 +755,54 @@ public sealed record EmailDto(string Recipient, string Message)
 public sealed record SmsDto(string Phone, string Message)
     : NotificationDto;
 
-// json phải nằm trong giới hạn size và schema.
+// json must stay within size and schema limits.
 NotificationDto? dto =
     JsonSerializer.Deserialize<NotificationDto>(json);
 ~~~
 
-Các derived types được **đăng ký trong code**, thay vì lấy assembly/type name từ untrusted JSON. Cấu hình fallback/unknown discriminator handling có thể khác theo version/options: **test unknown `$kind` phải bị từ chối** trong chính cấu hình triển khai; không mở rộng registry tự động theo assembly scan.
+Derived types are **registered in code**, rather than taking assembly/type names from untrusted JSON. Fallback/unknown discriminator handling can vary across versions/options: **test that unknown `$kind` is rejected** under the exact deployed configuration; do not auto-expand the registry via assembly scanning.
 
-Cần thêm:
+Also required:
 
-- Kiểm field types, required fields, range/length và unknown keys.
-- Giới hạn depth/bytes và quotas của request.
-- Authorization theo principal và action sau khi biết kind.
-- Không bật polymorphic deserialization cho tất cả domain entities chỉ vì một union request.
-- Tránh trả toàn bộ exception/type names về client.
+- Check field types, required fields, ranges/lengths, and unknown keys.
+- Enforce depth/byte limits and request quotas.
+- Enforce principal and action authorization once the kind is known.
+- Do not enable polymorphic deserialization across all domain entities just for one union request.
+- Avoid returning full exception/type names to the client.
 
-Nếu dùng **Newtonsoft.Json**, không bật `TypeNameHandling.All` hoặc các chế độ dynamic type metadata tương tự cho untrusted JSON. Custom serialization binder/known types chỉ là một phần của chính sách; ưu tiên DTO cố định và explicit mapping.
+If using **Newtonsoft.Json**, do not enable `TypeNameHandling.All` or similar dynamic type metadata modes for untrusted JSON. Custom serialization binders/known types are only part of a policy; prefer fixed DTOs and explicit mapping.
 
-## 22. PHP, Ruby và các native object formats
+## 22. PHP, Ruby, and Other Native Object Formats
 
-Một số hệ sinh thái có native serialization gắn với object lifecycle:
+Several ecosystems have native serialization tied to object lifecycles:
 
-- PHP `unserialize`: object instantiation và magic methods như `__wakeup`/`__destruct` có thể có side effects tùy lớp.
-- Ruby `Marshal.load`: không nên gọi trên input không tin cậy.
-- Java native `ObjectInputStream`: rộng hơn một schema dữ liệu cố định.
-- Python pickle: không phải parser data-only.
-- XML object serializer có khả năng tạo known/derived types theo cách cấu hình.
+- PHP `unserialize`: object instantiation and magic methods like `__wakeup`/`__destruct` can have side effects depending on the class.
+- Ruby `Marshal.load`: should not be called on untrusted input.
+- Java native `ObjectInputStream`: broader than a fixed data schema.
+- Python pickle: not a data-only parser.
+- XML object serializers capable of creating known/derived types depending on configuration.
 
-PHP có option như `allowed_classes`, nhưng điều này **không biến một native object format thành một sandbox chắc chắn** cho dữ liệu ngoài; magic methods, nested structures và resource exhaustion vẫn quan trọng.
+PHP offers options like `allowed_classes`, yet this **does not turn a native object format into a solid sandbox** for external data; magic methods, nested structures, and resource exhaustion still matter.
 
-Hướng ưu tiên xuyên ngôn ngữ: **JSON/CBOR/Protobuf hoặc format data-only + kiểu/schema cố định + validation + authorization**. Các format này cũng phải có limits và parser implementation được duy trì; “data-only” không miễn trừ DoS hay business logic abuse.
+Cross-language preference: **JSON/CBOR/Protobuf or data-only formats + fixed types/schemas + validation + authorization**. These formats also require limits and maintained parser implementations; "data-only" does not exempt them from DoS or business logic abuse.
 
-## 23. XML, SOAP và known types
+## 23. XML, SOAP, and Known Types
 
-Với XML serialization, ứng dụng có thể nhận một DTO cố định hoặc một **known-types collection**. Khi XML/schema cho phép type discriminator, đừng để raw class name/namespace từ client tự chọn mọi implementation.
+With XML serialization, an application may accept a fixed DTO or a **known-types collection**. When XML/schema permits a type discriminator, do not let client-supplied raw class names/namespaces select arbitrary implementations.
 
-Các điều cần phân biệt:
+Distinguish clearly:
 
-- **Type allowlist**: những class/contract nào có thể materialize?
-- **XML parser policy**: có cho external entities/DTDs/XXE không?
-- **Schema validation**: XML elements và attributes có đúng contract không?
-- **Resource limits**: nesting, entity expansion, bytes và thời gian.
-- **Authorization**: caller được phép làm gì sau khi parse?
+- **Type allowlist**: which classes/contracts may be materialized?
+- **XML parser policy**: are external entities/DTDs/XXE allowed?
+- **Schema validation**: do XML elements and attributes match the contract?
+- **Resource limits**: nesting, entity expansion, bytes, and time.
+- **Authorization**: what is the caller permitted to do after parsing?
 
-Một XML serializer có known types vẫn không giải quyết **XXE** nếu XML parser trước đó được cấu hình không an toàn. Ngược lại, vô hiệu hóa XXE cũng không tự giới hạn type graph.
+An XML serializer with known types still does not solve **XXE** if the underlying XML parser is configured insecurely. Conversely, disabling XXE does not restrict the type graph on its own.
 
-## 24. Nested polymorphism: allowlist tại root chưa đủ
+## 24. Nested Polymorphism: Root-Level Allowlist Is Not Enough
 
-Một payload có thể có shape hợp lệ ở top level:
+A payload may have a valid top-level shape:
 
 ~~~json
 {
@@ -815,24 +815,24 @@ Một payload có thể có shape hợp lệ ở top level:
 }
 ~~~
 
-Nếu `attachments` có thể chứa arbitrary objects và library dùng `List<Object>`, dynamic type metadata hoặc generic converter, allowlist root `EmailDto` **không bảo đảm nested types an toàn**.
+If `attachments` can hold arbitrary objects and the library uses `List<Object>`, dynamic type metadata, or generic converters, allowlisting the root `EmailDto` **does not guarantee nested types are safe**.
 
-Tại mỗi field:
+At every field:
 
-- Có cần subtype không? Nếu không, dùng **concrete DTO**.
-- Nếu có union, định nghĩa tag/value set cho union đó.
-- Mọi list/map elements được parse theo schema cụ thể.
-- Không cho object graph có arbitrary `Class`, `Object`, interface hoặc plugin type resolvers.
-- Nested discriminators không tự có quyền từ root type; cần kiểm riêng.
-- Kiểm tổng nodes, depth, list length và reference count khi format hỗ trợ graphs.
+- Are subtypes needed? If not, use a **concrete DTO**.
+- If there is a union, define the tag/value set for that union.
+- Parse all list/map elements against concrete schemas.
+- Do not allow object graphs with arbitrary `Class`, `Object`, interfaces, or plugin type resolvers.
+- Nested discriminators do not inherit authority from the root type; verify them individually.
+- Check total nodes, depth, list lengths, and reference counts if the format supports graphs.
 
-Một API “chỉ nhận EmailDto” nhưng để `options: Map<String,Object>` rồi load plugin dựa trên value vẫn có thể mở lại dynamic behavior ở downstream.
+An API claiming to "accept only EmailDto" while leaving `options: Map<String,Object>` and loading plugins from values can still reopen dynamic behavior downstream.
 
-## 25. Object graph và các đường tạo side effects
+## 25. Object Graphs and Pathways to Side Effects
 
-Serialization không chỉ là lấy giá trị từng field. Một số runtime formats có thể dựng **object graph** gồm nhiều tham chiếu, subtype, collections, custom constructors và lifecycle hooks.
+Serialization is not merely extracting individual field values. Some runtime formats can construct an **object graph** involving references, subtypes, collections, custom constructors, and lifecycle hooks.
 
-Ví dụ về vùng cần đánh giá:
+Example areas to evaluate:
 
 ~~~text
 Root: MessageDto
@@ -845,81 +845,81 @@ Root: MessageDto
       └── LinkAttachmentDto
 ~~~
 
-Nếu library tạo nested object theo class name trong payload, một allowlist chỉ kiểm **root class** chưa chặn các subtype không mong muốn trong `context`, `retryPolicy` hoặc attachments.
+If a library instantiates nested objects from class names inside the payload, an allowlist checking only the **root class** fails to stop unwanted subtypes inside `context`, `retryPolicy`, or `attachments`.
 
-**Kiểm từng node/field**:
+**Inspect every node/field**:
 
-1. Có đúng type dự kiến không?
-2. Có thuộc set subtype đã được review không?
-3. Có getter/setter/callback/constructor mang side effects không?
-4. Có reference graph bất thường như cycles hoặc quá nhiều objects không?
-5. Có thể tạo một capability như filesystem/network handle ngoài ý định không?
-6. Có còn công cụ dùng reflection hoặc dynamic dispatch sau khi parse không?
+1. Is it the expected type?
+2. Does it belong to the reviewed subtype set?
+3. Are there getters/setters/callbacks/constructors with side effects?
+4. Is there an abnormal reference graph such as cycles or excessive object counts?
+5. Could it create an unintended capability like a filesystem/network handle?
+6. Are any tools using reflection or dynamic dispatch after parsing?
 
-Một class chỉ an toàn với đối tượng do code tạo không nhất thiết an toàn với **mọi trạng thái field do attacker kiểm soát**.
+A class safe only with code-constructed objects is not necessarily safe with **arbitrary attacker-controlled field state**.
 
-## 26. Tại sao package prefix và kế thừa base class có thể quá rộng?
+## 26. Why Package Prefixes and Base-Class Inheritance Can Be Too Broad
 
-Hai allowlist trông hợp lý nhưng có thể không chặt:
+Two seemingly reasonable allowlists that may not be tight enough:
 
 ~~~text
 Allow every class under com.example.application
 Allow every subtype of BaseCommand
 ~~~
 
-Trong cùng package/base type có thể tồn tại:
+Within the same package/base type there may exist:
 
-- Các subclass internal-only mà API không bao giờ được dùng.
-- Class thử nghiệm hoặc backward-compatibility type còn nằm trên classpath.
-- Proxy/adapters do framework tạo.
-- Thực thể domain có lifecycle hooks, callbacks hoặc service references.
-- Một kiểu mới được thêm khi nâng dependency nhưng chưa được threat-model review.
+- Internal-only subclasses that the API should never expose.
+- Experimental or backward-compatibility types still sitting on the classpath.
+- Framework-generated proxies/adapters.
+- Domain entities carrying lifecycle hooks, callbacks, or service references.
+- A new type added during a dependency upgrade without threat-model review.
 
-Một registry an toàn hơn:
+A safer registry:
 
 ~~~text
-wire kind="email"  → com.example.api.EmailRequestDto
-wire kind="sms"    → com.example.api.SmsRequestDto
-wire kind khác     → REJECT
+wire kind="email"  -> com.example.api.EmailRequestDto
+wire kind="sms"    -> com.example.api.SmsRequestDto
+other wire kind    -> REJECT
 ~~~
 
-Nếu bắt buộc dùng subtype validator cấp runtime, kiểm chính xác **kiểu nào được phép**, không chỉ predicate kiểm có là subclass của một base class rất rộng. Với dynamic plugins, phân tách **quyền cài plugin** khỏi **quyền gửi dữ liệu**; dữ liệu client không thể tự thêm implementation mới vào allowlist.
+If a runtime subtype validator must be used, verify **exact permitted types**, not merely a predicate checking whether a class subclasses a very broad base class. With dynamic plugins, separate **permission to install plugins** from **permission to submit data**; client data cannot add new implementations into the allowlist.
 
-## 27. Kiểu có trong allowlist không có nghĩa object có quyền
+## 27. A Type in the Allowlist Does Not Mean the Object Is Authorized
 
-Giả sử hai command types đều được cho phép:
+Suppose two command types are both allowed:
 
 ~~~text
 CreateReportDto
 DeleteReportDto
 ~~~
 
-Một người dùng thường có thể được phép tạo báo cáo nhưng **không được xóa** báo cáo của người khác.
+A regular user may be permitted to create reports yet **prohibited from deleting** someone else's report.
 
-Sau deserialization:
+After deserialization:
 
 ~~~mermaid
 flowchart TD
   A["Known DTO type"] --> B["Validate data and resource IDs"]
-  B --> C{"Caller có quyền action này?"}
-  C -->|"Không"| D["Reject / audit safe metadata"]
-  C -->|"Có"| E["Execute fixed business handler"]
+  B --> C{"Is caller authorized for this action?"}
+  C -->|"No"| D["Reject / audit safe metadata"]
+  C -->|"Yes"| E["Execute fixed business handler"]
 ~~~
 
-Phòng vệ cần:
+Defenses needed:
 
-- Authenticate request hoặc xác minh producer identity.
-- Authorize theo `principal + tenant + resource + action`.
-- Không lấy role/owner từ input rồi tin là server authority.
-- Không dùng giá trị class/tag hợp lệ làm bằng chứng user có capability.
-- Không để DTO gọi side effects trong constructor; handler sau authorization mới thực hiện.
-- Áp rate limits và quota theo hành động.
+- Authenticate the request or verify producer identity.
+- Authorize by `principal + tenant + resource + action`.
+- Never take role/owner from input and trust it as server authority.
+- Never treat a valid class/tag value as proof that the user holds the capability.
+- Never let a DTO trigger side effects in its constructor; execute only in the post-authorization handler.
+- Apply per-action rate limits and quotas.
 
-**Type allowlist hạn chế lớp đối tượng được tạo, không phải danh sách lệnh mà mọi người đều được thực hiện.**
+**A type allowlist restricts which object classes can be instantiated, not a list of commands everyone is allowed to execute.**
 
-## 28. Mass assignment, unknown fields và nullable values
+## 28. Mass Assignment, Unknown Fields, and Nullable Values
 
-Một DTO type hợp lệ vẫn có thể chứa các fields không nên cho client sửa:
+A valid DTO type can still contain fields that the client should not modify:
 
 ~~~json
 {
@@ -931,22 +931,22 @@ Một DTO type hợp lệ vẫn có thể chứa các fields không nên cho cli
 }
 ~~~
 
-Nếu deserializer đổ toàn bộ fields vào **domain entity** rồi lưu database, đây có thể là **mass assignment/overposting**, không phải chỉ type injection.
+If the deserializer pours all fields into a **domain entity** and saves it to the database, that can constitute **mass assignment/overposting**, not only type injection.
 
-Phòng vệ:
+Defenses:
 
-1. **Request DTO khác domain entity**; chỉ ánh xạ các fields có thể được sửa.
-2. Từ chối hoặc bỏ qua unknown fields theo contract có chủ đích; với security-sensitive APIs, fail closed thường dễ audit hơn.
-3. Kiểm required fields, `null`, empty string, enum, numeric range.
-4. Không tin client-supplied `ownerId`, `role`, `permissions`, `approved`.
-5. Các trường server-managed chỉ được tính sau authentication/authorization.
-6. Kiểm nested objects, không chỉ root fields.
+1. **Request DTOs differ from domain entities**; map only editable fields.
+2. Reject or ignore unknown fields per an intentional contract; for security-sensitive APIs, failing closed is usually easier to audit.
+3. Check required fields, `null`, empty strings, enums, and numeric ranges.
+4. Never trust client-supplied `ownerId`, `role`, `permissions`, `approved`.
+5. Server-managed fields must be computed only after authentication/authorization.
+6. Check nested objects, not only root fields.
 
-Một allowlist có thể rất ngắn nhưng vẫn có logic mass-assignment nguy hiểm nếu DTO chứa các trường đặc quyền không được kiểm.
+An allowlist can be very short and still suffer dangerous mass-assignment logic if the DTO includes unchecked privileged fields.
 
-## 29. Duplicate keys, aliases và type discriminator ambiguity
+## 29. Duplicate Keys, Aliases, and Type Discriminator Ambiguity
 
-Các JSON parsers có thể có chính sách khác nhau với **duplicate keys**:
+JSON parsers can have differing policies for **duplicate keys**:
 
 ~~~json
 {
@@ -956,128 +956,128 @@ Các JSON parsers có thể có chính sách khác nhau với **duplicate keys**
 }
 ~~~
 
-Nếu gateway, validator, logger và deserializer chọn **giá trị khác nhau** cho cùng key, có thể tạo bất nhất giữa phần đã kiểm và phần sẽ thực thi.
+If the gateway, validator, logger, and deserializer pick **different values** for the same key, inconsistencies can arise between what was checked and what executes.
 
-Chính sách nên xác định:
+Policies should define:
 
-- Reject duplicate keys ở parser khi input không đáng tin và contract yêu cầu unique keys.
-- Discriminator `kind` chỉ có **một representation chính thức**.
-- Enum values có case sensitivity rõ; không auto-trim/normalize ở bước sau khi kiểm.
-- Không tin aliases lỏng lẻo như `type`, `$type`, `@class`, `class` nếu không thuộc protocol.
-- Không có fallback từ unknown kind sang một concrete class “gần giống”.
-- Nếu dùng JSON Schema hoặc Protobuf `oneof`, kiểm chính sách với **unknown fields/variants** và version thật.
+- Reject duplicate keys in the parser when input is untrusted and the contract requires unique keys.
+- The `kind` discriminator has **one canonical representation**.
+- Enum values have explicit case sensitivity; do not auto-trim/normalize after checking.
+- Do not trust loose aliases such as `type`, `$type`, `@class`, `class` unless part of the protocol.
+- No fallback from an unknown kind to a "similar" concrete class.
+- If using JSON Schema or Protobuf `oneof`, verify policies for **unknown fields/variants** and exact versions.
 
-**Cùng một byte stream phải được các lớp bảo vệ hiểu theo cùng một semantics.**
+**The same byte stream must be interpreted with identical semantics across all defense layers.**
 
-## 30. Versioning: thay đổi allowlist theo API contract
+## 30. Versioning: Evolving the Allowlist with the API Contract
 
-Một API có thể hỗ trợ:
+An API may support:
 
 ~~~json
 {"schemaVersion": 1, "kind": "email", "recipient": "...", "message": "..."}
 ~~~
 
-Sau đó thêm subtype mới:
+Later adding a new subtype:
 
 ~~~json
 {"schemaVersion": 2, "kind": "push", "deviceId": "...", "message": "..."}
 ~~~
 
-Không nên tự mở quyền nhận mọi class khi xuất hiện phiên bản mới. Quy trình an toàn:
+Do not automatically allow all classes when a new version appears. Safe process:
 
-1. Tài liệu hóa **version → kind → DTO schema**.
-2. Chỉ thêm type mới sau code review, security review, owner và tests.
-3. Nếu API v1 không nhận `push`, tiếp tục reject trong v1.
-4. Không dùng `defaultImpl` rộng để “hỗ trợ mọi kiểu tương lai”.
-5. Với producer/consumer khác version, có migration logic rõ và fail closed ở nơi chưa hiểu.
-6. Sunset kiểu cũ sau thời gian tương thích, loại khỏi allowlist khi không dùng.
-7. Log unknown tag bằng **mã lỗi và loại dữ liệu có giới hạn**, không dump payload nhạy cảm.
+1. Document **version -> kind -> DTO schema**.
+2. Add new types only after code review, security review, owner sign-off, and tests.
+3. If API v1 does not accept `push`, continue rejecting it in v1.
+4. Do not use a broad `defaultImpl` to "support all future types."
+5. When producers/consumers differ in version, maintain explicit migration logic and fail closed where unknown.
+6. Sunset old types after the compatibility window and remove them from the allowlist once unused.
+7. Log unknown tags with **bounded error codes and type labels**, without dumping sensitive payloads.
 
-Type alias ổn định giúp refactor class nội bộ mà không buộc public payload mang tên package/class.
+Stable type aliases allow refactoring internal classes without forcing public payloads to carry package/class names.
 
-## 31. Resource limits: allowlist không ngăn deserialization DoS
+## 31. Resource Limits: An Allowlist Does Not Prevent Deserialization DoS
 
-Ngay cả object hợp lệ có thể tiêu thụ tài nguyên lớn:
+Even valid objects can consume massive resources:
 
 ~~~json
 {
   "kind": "email",
   "recipient": "user@example.test",
-  "message": "rất nhiều ký tự..."
+  "message": "very many characters..."
 }
 ~~~
 
-Các trường hợp cần xét:
+Cases to examine:
 
-- Payload bytes quá lớn hoặc JSON nesting sâu.
-- Danh sách có hàng triệu elements dù element type hợp lệ.
-- References/cycles trong native object graph.
-- YAML aliases/anchors tạo cấu trúc khó xử lý.
-- Strings/numbers quá dài, regex validation có chi phí cao.
-- Recursive schema hoặc custom validators không có depth limit.
-- Nhiều requests song song dẫn tới memory/CPU exhaustion.
-- Compression/decompression trước parse gây kích thước nở lớn.
+- Oversized payload bytes or deep JSON nesting.
+- Lists with millions of elements even when element types are valid.
+- References/cycles in native object graphs.
+- YAML aliases/anchors producing hard-to-process structures.
+- Overly long strings/numbers, expensive regex validation.
+- Recursive schemas or custom validators lacking depth limits.
+- Many concurrent requests leading to memory/CPU exhaustion.
+- Pre-parse compression/decompression causing size inflation.
 
-Một chính sách có nhiều lớp:
+A multi-layered policy:
 
-| Lớp | Giới hạn ví dụ |
+| Layer | Example Limits |
 | --- | --- |
 | Gateway/HTTP | Content-Length/body bytes/timeouts |
-| Parser | Depth, token count, string/number length |
+| Parser | Depth, token count, string/number lengths |
 | Deserializer | Array length, node/ref count, allowed types |
-| DTO validator | Field max length, item count, regex complexity |
-| Business handler | Rate limit, quota, processing time |
+| DTO validator | Field max lengths, item counts, regex complexity |
+| Business handler | Rate limits, quotas, processing time |
 | Queue consumer | Message size, retry budget, dead-letter policy |
-| Logs | Không ghi raw payload/tokens, giới hạn độ dài |
+| Logs | Do not log raw payloads/tokens; bound lengths |
 
-Các con số phải phù hợp nghiệp vụ và infrastructure, không copy một giá trị cố định cho mọi API. **Reject sớm** trước khi cấp phát đối tượng lớn nếu có thể.
+Thresholds must match business needs and infrastructure, rather than copying a fixed number across every API. **Reject early** before allocating large objects whenever possible.
 
-## 32. Serialization format và chữ ký dữ liệu
+## 32. Serialization Formats and Data Signatures
 
-Payload có chữ ký/HMAC hoặc được vận chuyển qua TLS có thể bảo vệ **origin/integrity** ở một số ranh giới, nhưng không tự đảm bảo:
+Signed/HMAC payloads or TLS transport can protect **origin/integrity** at certain boundaries, yet they do not by themselves guarantee:
 
-- Kiểu nằm trong allowlist.
-- Người gửi được phép thực hiện action đó.
-- Nội dung hợp lệ với schema version hiện tại.
-- Object graph không gây resource exhaustion.
-- Library/dependency không có vulnerability.
-- Replay message được ngăn nếu nghiệp vụ yêu cầu.
+- The type is in the allowlist.
+- The sender is authorized to perform that action.
+- The content is valid under the current schema version.
+- The object graph will not cause resource exhaustion.
+- Libraries/dependencies are free of vulnerabilities.
+- Message replay is prevented when business logic requires it.
 
-Khi một microservice tin cậy nhưng bị compromise, chữ ký service identity vẫn không biến mọi serialized object thành an toàn. Type allowlist nên gắn với **contract của người nhận**, không chỉ niềm tin vào kênh truyền.
+When a trusted microservice is compromised, a service-identity signature still does not make arbitrary serialized objects safe. The type allowlist should be tied to **the receiver's contract**, not merely trust in the transport channel.
 
-Với dữ liệu từ user trực tiếp, không cần cố dùng native serialization kèm chữ ký để thay API JSON đơn giản. **Tránh capability-rich formats là một lựa chọn kiến trúc**, không chỉ một bộ lọc.
+For direct user data, avoid trying to use signed native serialization in place of a simple JSON API. **Avoiding capability-rich formats is an architectural choice**, not merely a filter.
 
-## 33. Queue, cache và stored deserialization: rủi ro second-order
+## 33. Queues, Caches, and Stored Deserialization: Second-Order Risks
 
-Một chuỗi dễ bị bỏ sót:
+An easily missed chain:
 
 ~~~text
 User-controlled JSON
    ↓
-API validate tương đối rộng
+API performs relatively broad validation
    ↓
 Message queue / DB / cache / object storage
    ↓
-Worker sử dụng generic deserializer
+Worker uses generic deserializer
    ↓
-Worker có quyền filesystem/network rộng hơn API
+Worker holds broader filesystem/network privileges than the API
 ~~~
 
-Dữ liệu được lưu ở giữa **không trở thành trusted**. Với từng consumer:
+Intermediate stored data **does not become trusted**. For each consumer:
 
-- Xác định schema và allowlist **riêng cho message type mà consumer nhận**.
-- Không deserialize binary objects từ queue do nhiều tenant/producer cùng ghi.
-- Authenticate producer nếu có; vẫn áp schema/permission ở consumer.
-- Tách worker quyền cao khỏi parsing dữ liệu ngoài bằng kiến trúc phù hợp.
-- Không dùng `kind` field làm tên job class/module import trực tiếp.
-- Có retry budget, quarantine/dead-letter queue cho unknown types, malformed messages.
-- Khi schema nâng version, deploy/migration theo kế hoạch; không mở wildcard types để tránh lỗi queue.
+- Define a schema and allowlist **specific to the message types that consumer accepts**.
+- Do not deserialize binary objects from a queue shared by multiple tenants/producers.
+- Authenticate producers if applicable; still apply schema/permission checks at the consumer.
+- Separate high-privilege workers from external data parsing through appropriate architecture.
+- Never use a `kind` field directly as a job class name or dynamic module import.
+- Maintain retry budgets and quarantine/dead-letter queues for unknown types and malformed messages.
+- During schema version upgrades, deploy/migrate systematically; never open wildcard types to silence queue errors.
 
-Đây là một ví dụ **injection ở bước sau**, không phải chỉ lỗi request handler đầu tiên.
+This is an example of **second-order injection**, not merely a flaw in the initial request handler.
 
-## 34. Failure mode: parser lỗi phải fail closed
+## 34. Failure Mode: Parser Errors Must Fail Closed
 
-Một implementation không nên:
+An implementation must not do:
 
 ~~~text
 Unknown type
@@ -1089,7 +1089,7 @@ Try reflection / instantiate by name
 Proceed anyway
 ~~~
 
-Hướng rõ ràng hơn:
+A clearer approach:
 
 ~~~text
 Unknown kind / invalid schema / resource limit
@@ -1103,41 +1103,41 @@ Log bounded metadata and correlate trace
 No object side effects, no partial business action
 ~~~
 
-Trong ứng dụng thật:
+In real applications:
 
-- Exception deserialization không trả raw stack trace/class names cho client.
-- Không log toàn bộ payload chứa PII, secrets hoặc malicious data.
-- Không retry vô hạn message schema sai.
-- Nếu có transaction, rollback state/side effects nếu lỗi validation.
-- Với batch, định nghĩa rõ reject cả batch hay từng record; tránh partial processing im lặng.
-- Không coi `null`, default-constructed instance hoặc unknown enum là một command hợp lệ.
+- Deserialization exceptions must not return raw stack traces/class names to clients.
+- Do not log full payloads containing PII, secrets, or malicious data.
+- Do not infinitely retry messages with invalid schemas.
+- If using transactions, roll back state/side effects on validation failure.
+- For batches, explicitly define whether to reject the entire batch or individual records; avoid silent partial processing.
+- Never treat `null`, default-constructed instances, or unknown enums as valid commands.
 
-## 35. Đánh giá package/plugin registry khi nâng dependency
+## 35. Evaluating Package/Plugin Registries During Dependency Upgrades
 
-Khi thêm thư viện hoặc plugin:
+When adding a library or plugin:
 
-1. Có đăng ký thêm subtype hoặc type alias tự động không?
-2. Có thay đổi default typing, deserializer hooks, module discovery không?
-3. Base class được allowlist có thêm concrete subclasses không?
-4. Có lớp chứa file/network/process/reflective side effects xuất hiện trong graph không?
-5. JSON/YAML/XML/parser dependency có advisory cần cập nhật không?
-6. ObjectInputFilter hoặc custom converter có còn được áp ở tất cả code paths không?
-7. Có bypass khi chuyển sang array/map/nullable field?
-8. Dữ liệu cũ có version migration làm mở fallback kiểu lạ không?
-9. Worker khác có đọc cùng payload bằng thư viện cấu hình khác không?
-10. Test unknown type vẫn reject trên runtime version triển khai không?
+1. Does it automatically register new subtypes or type aliases?
+2. Does it alter default typing, deserializer hooks, or module discovery?
+3. Does an allowlisted base class gain new concrete subclasses?
+4. Do classes containing file/network/process/reflective side effects appear in the graph?
+5. Do JSON/YAML/XML/parser dependencies have advisories requiring updates?
+6. Is `ObjectInputFilter` or a custom converter still applied across all code paths?
+7. Is there a bypass when switching to arrays/maps/nullable fields?
+8. Does legacy data version migration open an unexpected type fallback?
+9. Do other workers read the same payload using differently configured libraries?
+10. Do tests confirm unknown types are still rejected on the deployed runtime version?
 
-**Type allowlist là một hợp đồng cần được bảo trì**, không phải một danh sách được viết một lần rồi tự an toàn vĩnh viễn.
+**A type allowlist is a contract that must be maintained**, not a list written once and permanently safe.
 
-## 36. Unit test JavaScript: chỉ hai kiểu được nhận
+## 36. JavaScript Unit Tests: Accepting Only Two Types
 
-Với `parseNotification` ở mục 11:
+Using `parseNotification` from section 11:
 
 ~~~js
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-test("nhận đúng hai kinds đã đăng ký", () => {
+test("accepts only the two registered kinds", () => {
   const email = JSON.parse(
     '{"kind":"email","recipient":"u@example.test","message":"Hi"}'
   );
@@ -1159,7 +1159,7 @@ test("nhận đúng hai kinds đã đăng ký", () => {
   });
 });
 
-test("từ chối unknown kind", () => {
+test("rejects unknown kind", () => {
   for (const kind of [
     "", "file", "process", "Email", "EMAIL", "../plugin"
   ]) {
@@ -1169,7 +1169,7 @@ test("từ chối unknown kind", () => {
   }
 });
 
-test("từ chối non-object và wrong field types", () => {
+test("rejects non-object and wrong field types", () => {
   for (const input of [
     null,
     [],
@@ -1181,7 +1181,7 @@ test("từ chối non-object và wrong field types", () => {
   }
 });
 
-test("từ chối extra fields", () => {
+test("rejects extra fields", () => {
   assert.throws(() => parseNotification({
     kind: "email",
     recipient: "u@example.test",
@@ -1191,14 +1191,14 @@ test("từ chối extra fields", () => {
 });
 ~~~
 
-Đây là test **shape/type allowlist**. Trong production còn cần tests về email/phone validation, authorization, quota và dữ liệu rất lớn hoặc nested.
+These are **shape/type allowlist** tests. Production also requires tests for email/phone validation, authorization, quotas, and very large or deeply nested data.
 
-## 37. Regression test: class-like metadata và prototype keys
+## 37. Regression Tests: Class-Like Metadata and Prototype Keys
 
-Các test nên bảo đảm input không kích hoạt dynamic type lookup:
+Tests should verify input cannot trigger dynamic type lookup:
 
 ~~~js
-test("không tin tên class trong payload", () => {
+test("does not trust class names in payload", () => {
   const input = JSON.parse(
     '{"kind":"email","recipient":"u@example.test",' +
     '"message":"Hi","@class":"other.Class"}'
@@ -1206,7 +1206,7 @@ test("không tin tên class trong payload", () => {
   assert.throws(() => parseNotification(input));
 });
 
-test("không nhận unexpected prototype-like keys", () => {
+test("does not accept unexpected prototype-like keys", () => {
   const input = JSON.parse(
     '{"kind":"email","recipient":"u@example.test",' +
     '"message":"Hi","__proto__":{"isAdmin":true}}'
@@ -1214,7 +1214,7 @@ test("không nhận unexpected prototype-like keys", () => {
   assert.throws(() => parseNotification(input));
 });
 
-test("không tự dynamic-import unknown kinds", () => {
+test("does not dynamic-import unknown kinds", () => {
   const input = {
     kind: "../internal",
     recipient: "u@example.test",
@@ -1224,150 +1224,150 @@ test("không tự dynamic-import unknown kinds", () => {
 });
 ~~~
 
-Tại đây string `@class` chỉ là trường dữ liệu; nguy hiểm bắt đầu nếu code giao quyền resolve/instantiate theo trường đó. Không cần sử dụng class gadget hoặc payload nguy hiểm thật để kiểm chứng logic từ chối.
+Here the string `@class` is merely a data field; danger begins if code delegates authority to resolve/instantiate based on that field. There is no need to use real gadget classes or harmful payloads to verify rejection logic.
 
-Với Java/Python/.NET, cần một bộ test tương đương dựa trên **serializer/deserializer đang chạy thật**, thay vì suy từ test JavaScript.
+For Java/Python/.NET, an equivalent test suite must run against the **actual running serializer/deserializer**, rather than extrapolating from JavaScript tests.
 
-## 38. Ma trận kiểm thử type allowlist
+## 38. Type Allowlist Testing Matrix
 
-| Nhóm | Đầu vào / điều kiện | Kỳ vọng |
+| Category | Input / Condition | Expected Outcome |
 | --- | --- | --- |
-| Fixed DTO | JSON đúng schema | Chỉ tạo DTO mong đợi |
-| Known tag | `kind=email` | Chỉ tạo Email DTO |
-| Known tag | `kind=sms` | Chỉ tạo SMS DTO |
+| Fixed DTO | Schema-valid JSON | Creates only expected DTO |
+| Known tag | `kind=email` | Creates only Email DTO |
+| Known tag | `kind=sms` | Creates only SMS DTO |
 | Unknown tag | `kind=file` | Reject |
-| Type case | `Email` khác `email` | Không tự alias nếu contract không cho |
-| Class metadata | `@class=other.Class` | Không resolve class tùy ý |
-| Class metadata | `$type=other.Assembly` | Không dynamic instantiate |
-| Fallback | Unknown subtype | Reject, không `Object/any` |
+| Type case | `Email` differs from `email` | Do not auto-alias unless allowed by contract |
+| Class metadata | `@class=other.Class` | No arbitrary class resolution |
+| Class metadata | `$type=other.Assembly` | No dynamic instantiation |
+| Fallback | Unknown subtype | Reject, no `Object/any` |
 | Nested type | Known root, unknown attachment type | Reject |
-| Collection | List item sai type | Reject |
-| Unexpected fields | `isAdmin`, `approved`, `ownerId` | Không mass-assign |
-| Wrong fields | Object thay string | Reject |
-| Null | Missing/nullable fields | Áp required/optional contract |
-| Duplicate keys | Hai trường `kind` | Reject hoặc policy nhất quán |
-| Prototype keys | `__proto__`, `constructor` | Không merge gây prototype pollution |
-| Unknown enum | Giá trị chưa hỗ trợ | Reject |
-| Bytes | Payload quá lớn | Reject trước parse |
-| Depth | Nested quá sâu | Bị giới hạn |
-| Array length | Danh sách quá dài | Reject |
-| Graph refs | Quá nhiều references/cycles | Bị giới hạn nếu format hỗ trợ |
-| Native serialization | Class ngoài allowlist | Reject hoặc không deserialize format |
-| YAML | Unsafe object tags | Không instantiate arbitrary object |
-| Versioning | Tag v2 trên API v1 | Reject hoặc explicit migration |
-| Queue | Unknown type trong message | Quarantine/dead-letter, không retry vô hạn |
-| Authorization | User thiếu quyền với known command | Reject action |
-| Library update | Registry/typing thay đổi | Regression tests PASS |
+| Collection | List item of wrong type | Reject |
+| Unexpected fields | `isAdmin`, `approved`, `ownerId` | No mass assignment |
+| Wrong fields | Object instead of string | Reject |
+| Null | Missing/nullable fields | Enforce required/optional contract |
+| Duplicate keys | Two `kind` fields | Reject or enforce consistent policy |
+| Prototype keys | `__proto__`, `constructor` | Do not merge causing prototype pollution |
+| Unknown enum | Unsupported value | Reject |
+| Bytes | Oversized payload | Reject before parsing |
+| Depth | Overly deep nesting | Bounded |
+| Array length | Overly long list | Reject |
+| Graph refs | Too many references/cycles | Bounded if format supports graphs |
+| Native serialization | Out-of-allowlist class | Reject or refuse format |
+| YAML | Unsafe object tags | No arbitrary object instantiation |
+| Versioning | v2 tag on v1 API | Reject or explicit migration |
+| Queue | Unknown type in message | Quarantine/dead-letter, no infinite retries |
+| Authorization | User lacks permission for known command | Reject action |
+| Library update | Registry/typing changes | Regression tests PASS |
 
-Bảng này cho thấy **type allowlist chỉ là một cột trong nhiều ranh giới**. Kiểm đúng kiểu mà bỏ quyền, quota hoặc nested data vẫn để lại lỗ hổng.
+This table shows that **a type allowlist is just one pillar among many boundaries**. Checking types accurately while neglecting permissions, quotas, or nested data still leaves vulnerabilities.
 
-## 39. Những anti-pattern cần phát hiện
+## 39. Anti-Patterns to Detect
 
-| Anti-pattern | Rủi ro |
+| Anti-Pattern | Risk |
 | --- | --- |
-| `Class.forName(request.type)` | Raw input điều khiển runtime class |
-| `import_module(payload.module)` | Dynamic import theo dữ liệu |
+| `Class.forName(request.type)` | Raw input controls runtime class |
+| `import_module(payload.module)` | Data-driven dynamic import |
 | `pickle.loads(untrusted)` | Native object graph/hook execution risk |
-| `ObjectInputStream.readObject()` từ request | Java native serialization untrusted |
-| Jackson default typing toàn cục | Mở class selection ngoài vài DTO cần thiết |
-| Newtonsoft `TypeNameHandling.All` với JSON ngoài | Dynamic type metadata |
-| YAML unsafe loader trên input ngoài | Object tag instantiation |
-| Allowlist `com.company.*` | Quá nhiều class được phép |
-| Chấp nhận mọi subclass của base rộng | Có thể cho các subtype ngoài business contract |
-| Chỉ kiểm root type | Nested polymorphic types còn bị bỏ qua |
-| Unknown kind fallback sang default class | Không fail closed |
-| Domain entity trực tiếp làm request DTO | Mass assignment |
-| Cho phép user-supplied `ownerId` | Authorization bypass |
-| Không kiểm depth/bytes | Resource exhaustion |
-| Producer signed nên bỏ schema validation | Kênh tin cậy không xác minh data semantics |
-| Parse unknown type rồi chỉ log warning | Có thể đã tạo side effects trước khi reject |
-| Khi lỗi chuyển sang generic reflection factory | Mất default-deny |
+| `ObjectInputStream.readObject()` from request | Untrusted Java native serialization |
+| Global Jackson default typing | Opens class selection beyond the few needed DTOs |
+| Newtonsoft `TypeNameHandling.All` on external JSON | Dynamic type metadata |
+| YAML unsafe loader on external input | Object tag instantiation |
+| `com.company.*` allowlist | Too many classes permitted |
+| Accepting all subclasses of a broad base class | May admit subtypes outside the business contract |
+| Checking only root type | Nested polymorphic types remain overlooked |
+| Unknown kind falls back to default class | Fails open |
+| Domain entity used directly as request DTO | Mass assignment |
+| Allowing user-supplied `ownerId` | Authorization bypass |
+| No depth/byte checks | Resource exhaustion |
+| Producer signed so schema validation skipped | Trusted channel does not verify data semantics |
+| Parse unknown type then merely log warning | Side effects may already occur before rejection |
+| Falling back to generic reflection factory on error | Loses default-deny |
 
-## 40. Các tình huống tự phân tích
+## 40. Self-Analysis Scenarios
 
-**Tình huống A — API chỉ cần EmailRequest nhưng bật global default typing.** 
+**Scenario A — API only needs EmailRequest yet enables global default typing.**
 
-*Phân tích:* Không cần quyền chọn subtype; deserialize vào fixed DTO, tắt dynamic type resolver và validate values.
+*Analysis:* Subtype selection authority is unnecessary; deserialize into a fixed DTO, disable dynamic type resolvers, and validate values.
 
-**Tình huống B — Kind được dùng làm package/class name.**
+**Scenario B — Kind is used as a package/class name.**
 
-*Phân tích:* Dù tag “trông như enum”, dynamic `Class.forName` vẫn để input chọn type. Dùng mapping hữu hạn `email → EmailDto`, `sms → SmsDto`.
+*Analysis:* Even if the tag "looks like an enum," dynamic `Class.forName` still lets input pick the type. Use a finite mapping `email -> EmailDto`, `sms -> SmsDto`.
 
-**Tình huống C — Chỉ allowlist `BaseCommand`.**
+**Scenario C — Allowlisting only `BaseCommand`.**
 
-*Phân tích:* Có thể vô tình cho mọi subclass, kể cả nội bộ; cần exact approved concrete types theo API contract.
+*Analysis:* Can accidentally admit every subclass, including internal ones; require exact approved concrete types per API contract.
 
-**Tình huống D — Root DTO hợp lệ nhưng nested `options` là arbitrary object.**
+**Scenario D — Root DTO is valid, yet nested `options` is an arbitrary object.**
 
-*Phân tích:* Object graph còn polymorphism hoặc dynamic dispatch ở field lồng. Kiểm nested schema/type allowlist.
+*Analysis:* The object graph still allows polymorphism or dynamic dispatch in the nested field. Enforce nested schema/type allowlists.
 
-**Tình huống E — Python pickle đến từ cache.**
+**Scenario E — Python pickle comes from cache.**
 
-*Phân tích:* Cache có thể bị người khác ghi hoặc bị compromise. Đừng coi storage location là bằng chứng payload có thể deserialize an toàn; ưu tiên data-only format.
+*Analysis:* Cache may be writable by others or compromised. Do not treat storage location as proof that a payload is safe to deserialize; prefer a data-only format.
 
-**Tình huống F — YAML safe_load thành dict chứa `kind=delete`.**
+**Scenario F — YAML `safe_load` produces a dict containing `kind=delete`.**
 
-*Phân tích:* Safe loader hạn chế Python object tags, không chặn business command không được cấp quyền. Dùng schema + type allowlist + authorization.
+*Analysis:* Safe loader restricts Python object tags; it does not block unauthorized business commands. Use schema + type allowlist + authorization.
 
-**Tình huống G — Jackson `@JsonSubTypes` đã khóa hai tags, nhưng người dùng gửi SMS không được phép.**
+**Scenario G — Jackson `@JsonSubTypes` locks down two tags, yet a user sends an unauthorized SMS.**
 
-*Phân tích:* Type hợp lệ, action không hợp lệ. Backend phải kiểm principal/recipient/quota.
+*Analysis:* Valid type, unauthorized action. The backend must check principal/recipient/quotas.
 
-**Tình huống H — Signed message từ partner.**
+**Scenario H — Signed message from a partner.**
 
-*Phân tích:* Chữ ký xác thực nguồn nhưng consumer vẫn cần schema, allowlist, version, permissions và resource limits.
+*Analysis:* The signature authenticates the source, yet the consumer still needs schema, allowlist, version, permission, and resource-limit checks.
 
-**Tình huống I — Phần mềm được nâng version và có subtype mới.**
+**Scenario I — Software is upgraded and gains a new subtype.**
 
-*Phân tích:* Registry không tự mở rộng nếu chưa review; chạy regression unknown-type tests, cập nhật mapping có chủ đích.
+*Analysis:* The registry must not auto-expand without review; run unknown-type regression tests and update mappings deliberately.
 
-**Tình huống J — Duplicate `kind` keys.**
+**Scenario J — Duplicate `kind` keys.**
 
-*Phân tích:* Parser/validator có thể hiểu khác nhau. Reject duplicates hoặc dùng một canonical parse result làm nguồn validation/execution.
+*Analysis:* Parsers/validators may interpret differently. Reject duplicates or use one canonical parse result as the source for both validation and execution.
 
-**Tình huống K — Payload có 200 tầng nested objects đều thuộc type hợp lệ.**
+**Scenario K — Payload has 200 levels of nested objects, all of valid types.**
 
-*Phân tích:* Allowlist không chặn DoS. Cần depth, bytes, nodes, array length, timeouts.
+*Analysis:* An allowlist does not stop DoS. Depth, byte, node, array-length, and timeout limits are needed.
 
-**Tình huống L — Deserialize xong rồi gán tất cả fields vào User entity.**
+**Scenario L — Deserialize then assign all fields onto a User entity.**
 
-*Phân tích:* Đây là mass assignment. Map từ DTO được review, giữ các fields đặc quyền server-managed.
+*Analysis:* This is mass assignment. Map from reviewed DTOs and keep privileged fields server-managed.
 
-## 41. Checklist triển khai và review
+## 41. Implementation and Review Checklist
 
-- [ ] Tách data input khỏi quyền khởi tạo runtime class.
-- [ ] Nếu chỉ có một shape, dùng **fixed DTO** và không bật polymorphic typing.
-- [ ] Nếu cần union, type discriminator là **stable enum tag**, không phải class name.
-- [ ] Allowlist chứa **exact approved concrete types**, mặc định reject unknown.
-- [ ] Không cho untrusted input nạp module/class/plugin hoặc chọn constructor.
-- [ ] Không dùng denylist hoặc package-prefix rộng thay allowlist.
-- [ ] Kiểm mọi nested polymorphic fields, arrays, maps và references.
-- [ ] Unknown tag, wrong case, alias không khai báo, nullable sai đều fail closed.
-- [ ] Schema xác định required/optional fields, unknown keys, duplicate keys, length và range.
-- [ ] Request DTO tách domain entities; không mass-assign role/owner/permissions.
-- [ ] Có byte/depth/node/ref/array limits và quota theo action.
-- [ ] Native object formats như pickle, Java ObjectInputStream, PHP unserialize không được dùng cho untrusted data nếu có thể tránh.
-- [ ] Nếu legacy bắt buộc dùng native object format, filter là **defense in depth**, cần isolation, class graph review và migration plan.
-- [ ] Safe YAML/XML parser được cấu hình đúng, nhưng business type allowlist vẫn riêng.
-- [ ] .NET/Java/Python/JS serializers có registry/known types theo API contract.
-- [ ] Khi nâng dependency, kiểm subtype discovery, type metadata và default typing.
-- [ ] Không tin queue/cache/DB/partner/AI output chỉ vì nằm trong hạ tầng nội bộ.
-- [ ] Verify producer identity/signature khi liên quan, không bỏ schema/permission.
-- [ ] Backend kiểm principal, tenant, resource và action **sau khi parse**.
-- [ ] Handlers có side effects chỉ chạy sau validation/authorization.
-- [ ] Test known types, unknown types, nested unknowns, class-like metadata, mass assignment.
-- [ ] Test duplicate tags, nonstandard numbers, null, control characters, Unicode.
-- [ ] Test resource exhaustion, malformed input và failure không có side effects.
-- [ ] Log lỗi theo metadata có giới hạn, không dump raw secrets/payload.
-- [ ] Có versioning/migration rõ, không fallback wildcard để tương thích.
-- [ ] Có regression tests trên serializer/runtime/framework versions sản xuất.
+- [ ] Separate data input from authority to instantiate runtime classes.
+- [ ] If only one shape is needed, use a **fixed DTO** and do not enable polymorphic typing.
+- [ ] If a union is needed, the type discriminator is a **stable enum tag**, not a class name.
+- [ ] Allowlist contains **exact approved concrete types**, rejecting unknown ones by default.
+- [ ] Do not let untrusted input load modules/classes/plugins or pick constructors.
+- [ ] Do not substitute denylists or broad package prefixes for an allowlist.
+- [ ] Check all nested polymorphic fields, arrays, maps, and references.
+- [ ] Unknown tags, wrong case, undeclared aliases, and invalid nullables fail closed.
+- [ ] Schema defines required/optional fields, unknown keys, duplicate keys, lengths, and ranges.
+- [ ] Request DTOs are separated from domain entities; do not mass-assign roles/owners/permissions.
+- [ ] Enforce byte/depth/node/ref/array limits and per-action quotas.
+- [ ] Native object formats such as pickle, Java ObjectInputStream, and PHP unserialize are avoided for untrusted data wherever possible.
+- [ ] If legacy mandates native object formats, filters are **defense in depth**, requiring isolation, class graph review, and a migration plan.
+- [ ] Safe YAML/XML parsers are configured properly, yet business type allowlists remain separate.
+- [ ] .NET/Java/Python/JS serializers maintain registries/known types per API contract.
+- [ ] When upgrading dependencies, inspect subtype discovery, type metadata, and default typing.
+- [ ] Do not trust queue/cache/DB/partner/AI outputs solely because they reside in internal infrastructure.
+- [ ] Verify producer identity/signatures when applicable without skipping schema/permission checks.
+- [ ] Backend checks principal, tenant, resource, and action **after parsing**.
+- [ ] Handlers with side effects execute only after validation/authorization.
+- [ ] Test known types, unknown types, nested unknowns, class-like metadata, and mass assignment.
+- [ ] Test duplicate tags, non-standard numbers, nulls, control characters, and Unicode.
+- [ ] Test resource exhaustion, malformed input, and failure without side effects.
+- [ ] Log errors using bounded metadata, without dumping raw secrets/payloads.
+- [ ] Maintain clear versioning/migration without wildcard fallbacks for compatibility.
+- [ ] Maintain regression tests on production serializer/runtime/framework versions.
 
-## 42. Ghi nhớ
+## 42. Key Takeaways
 
-- **Type allowlist trong deserialization** là tập **kiểu được phép tạo từ dữ liệu ngoài** do code kiểm soát, không phải danh sách “class trông an toàn” do payload gợi ý.
-- **Ưu tiên fixed DTO.** Nếu thật sự cần polymorphism, dùng **discriminator nghiệp vụ → exact approved subtype**, unknown type phải bị từ chối.
-- **Denylist, package prefix và base-class predicate rộng không đủ**: nested graph, class mới, hooks và dependency updates có thể vượt mục đích allowlist.
-- **Không dùng native executable serialization cho untrusted bytes** nếu có lựa chọn data-only format; các class filters là defense in depth, không phải sandbox.
-- **Type đúng chưa đủ**: tiếp tục kiểm schema, required fields, unknown fields, quotas, principal, resource và authorization.
-- **Parser, type resolver, object graph, business handler và transport** là các ranh giới riêng. Bảo vệ phải được áp **đúng nơi dữ liệu được diễn giải**.
-- **Tập kiểu cho phép phải được kiểm thử và bảo trì** khi API version, thư viện, plugin, queue consumer hoặc domain model thay đổi.
+- **A type allowlist in deserialization** is a code-controlled set of **types permitted to be created from external data**, not a list of "safe-looking classes" suggested by the payload.
+- **Prefer fixed DTOs.** When polymorphism is genuinely needed, map **business discriminator -> exact approved subtype**; unknown types must be rejected.
+- **Denylists, package prefixes, and broad base-class predicates are insufficient:** nested graphs, new classes, hooks, and dependency updates can exceed the allowlist's intent.
+- **Avoid native executable serialization for untrusted bytes** whenever a data-only format is viable; class filters are defense in depth, not a sandbox.
+- **Right type is not enough:** continue checking schema, required fields, unknown fields, quotas, principal, resource, and authorization.
+- **Parser, type resolver, object graph, business handler, and transport** are distinct boundaries. Defenses must be applied **exactly where data is interpreted**.
+- **The permitted type set must be tested and maintained** whenever API versions, libraries, plugins, queue consumers, or domain models change.

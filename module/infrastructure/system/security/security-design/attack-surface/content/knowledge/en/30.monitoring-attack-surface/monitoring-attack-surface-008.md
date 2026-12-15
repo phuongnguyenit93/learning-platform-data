@@ -1,78 +1,78 @@
 # Configuration drift monitoring
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, bài học này thuộc chương **Monitoring attack surface**. Bài học hướng dẫn cách phát hiện khi cấu hình thực tế của hệ thống lệch khỏi trạng thái mong muốn hoặc baseline bảo mật. Sai lệch có thể xuất hiện do thay đổi thủ công, pipeline, tự động mở rộng, cập nhật của nhà cung cấp hoặc hành động trái phép. Theo dõi drift giúp phát hiện sớm điểm phơi bày mới, quyền vượt mức, logging bị tắt và các thay đổi làm suy yếu ranh giới bảo mật.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, this lesson belongs to the **Monitoring attack surface** chapter. It explains how to detect when a system's actual configuration diverges from its desired state or security baseline. Drift can arise from manual changes, pipelines, autoscaling, provider updates, or unauthorized actions. Monitoring drift helps catch new exposures, excessive permissions, disabled logging, and changes that weaken security boundaries early.
 
-## 1. Configuration drift là gì?
+## 1. What is configuration drift?
 
-**Configuration drift** là sự khác biệt giữa cấu hình đang có hiệu lực và cấu hình mong muốn đã được phê duyệt. Trạng thái mong muốn có thể được mô tả trong Infrastructure as Code (IaC), configuration management, policy, baseline hoặc một nguồn cấu hình chuẩn khác.
+**Configuration drift** is the divergence between the currently effective configuration and the approved desired configuration. The desired state may be described in Infrastructure as Code (IaC), configuration management, policies, baselines, or another authoritative configuration source.
 
-Drift có thể xuất hiện ở nhiều lớp:
+Drift can occur across multiple layers:
 
-- Cloud resource: public access, security group, route, IAM policy, encryption hoặc logging.
-- Hệ điều hành: service, package, firewall, user, permission và runtime setting.
-- Container và orchestration: image, manifest, privileged mode, network policy, service account và admission rule.
-- Ứng dụng: debug mode, feature flag, endpoint, CORS, session và authentication setting.
-- Database và storage: network binding, account privilege, backup, retention và access policy.
-- Monitoring và security control: audit, alert, agent, log forwarding và endpoint protection.
+- Cloud resources: public access, security groups, routes, IAM policies, encryption, or logging.
+- Operating systems: services, packages, firewalls, users, permissions, and runtime settings.
+- Containers and orchestration: images, manifests, privileged mode, network policies, service accounts, and admission rules.
+- Applications: debug mode, feature flags, endpoints, CORS, session, and authentication settings.
+- Databases and storage: network bindings, account privileges, backups, retention, and access policies.
+- Monitoring and security controls: auditing, alerts, agents, log forwarding, and endpoint protection.
 
-Không phải mọi khác biệt đều là rủi ro. Một thay đổi có thể được phê duyệt nhưng chưa cập nhật nguồn khai báo; một thay đổi khẩn cấp có thể cần thiết để khôi phục dịch vụ. Ngược lại, một thay đổi nhỏ như mở thêm cổng, cấp wildcard permission hoặc tắt audit có thể tạo đường tấn công mới. Vì vậy, drift cần được phát hiện, đối chiếu với change record và đánh giá theo tác động.
+Not every discrepancy is a risk. A change may be approved yet not yet reflected in the declarative source; an emergency change may be needed to restore service. Conversely, a small change such as opening an extra port, granting wildcard permissions, or disabling auditing can create a new attack path. Therefore, drift must be detected, correlated against change records, and assessed by impact.
 
-## 2. Vì sao cần giám sát liên tục?
+## 2. Why is continuous monitoring needed?
 
-Môi trường cloud và ứng dụng thay đổi thường xuyên. Nếu chỉ review cấu hình khi phát hành, một thay đổi sau đó có thể tồn tại lâu mà không được phát hiện.
+Cloud and application environments change frequently. If configuration is reviewed only at release time, a subsequent modification can persist undetected for a long time.
 
-| Nguồn drift | Ví dụ | Rủi ro |
+| Drift source | Example | Risk |
 |---|---|---|
-| Thay đổi thủ công | Operator mở port hoặc public access qua console | Tạo điểm vào ngoài quy trình review |
-| Pipeline sai | Module IaC hoặc tham số deploy thay đổi ngoài dự kiến | Nhiều tài nguyên nhận cấu hình yếu |
-| Quyền bị sửa | Role được thêm quyền quản trị rộng | Tăng phạm vi tác động của credential |
-| Tự động mở rộng | Instance mới dùng template cũ hoặc khác baseline | Một phần hệ thống không được bảo vệ đồng nhất |
-| Cập nhật nhà cung cấp | Default hoặc behavior của dịch vụ thay đổi | Cấu hình hiệu lực khác với kỳ vọng |
-| Agent bị tắt | Audit hoặc security agent ngừng gửi dữ liệu | Mất khả năng phát hiện và điều tra |
-| Tài nguyên mồ côi | Public IP, DNS record hoặc bucket không còn owner | Điểm phơi bày không được quản lý |
-| Hành động trái phép | Kẻ tấn công sửa firewall, logging hoặc IAM | Che giấu hoạt động và mở rộng quyền |
+| Manual change | Operator opens a port or public access via console | Creates an entry point outside the review process |
+| Faulty pipeline | IaC module or deploy parameter changes unexpectedly | Multiple resources receive weak configurations |
+| Modified permissions | Role granted broad administrative privileges | Increases blast radius of credentials |
+| Autoscaling | New instances use an outdated template or differ from baseline | Part of the system lacks uniform protection |
+| Provider update | Service defaults or behaviors change | Effective configuration differs from expectations |
+| Disabled agent | Audit or security agent stops sending data | Loss of detection and investigation visibility |
+| Orphaned resource | Public IP, DNS record, or bucket loses its owner | Unmanaged exposure point |
+| Unauthorized action | Attacker modifies firewalls, logging, or IAM | Conceals activity and escalates privileges |
 
-Giám sát drift giúp thu hẹp thời gian từ khi cấu hình thay đổi đến khi tổ chức biết và xử lý. Đây là một phần của việc theo dõi thay đổi bề mặt tấn công.
+Drift monitoring narrows the window between when configuration changes and when the organization detects and handles it. It is an integral part of attack surface change monitoring.
 
-## 3. Xác định desired state và nguồn sự thật
+## 3. Defining desired state and sources of truth
 
-Muốn phát hiện drift, cần xác định trạng thái nào là chuẩn. Có thể có nhiều nguồn mô tả cấu hình: IaC, policy-as-code, baseline, manifest, hệ thống configuration management và thông số được phê duyệt. Hãy chỉ định nguồn có thẩm quyền cho từng loại tài sản và quy tắc xử lý khi các nguồn mâu thuẫn.
+To detect drift, you must define which state is authoritative. Configuration may be described across multiple sources: IaC, policy-as-code, baselines, manifests, configuration management systems, and approved parameters. Designate the authoritative source for each asset type and establish conflict-resolution rules.
 
-Một định nghĩa desired state nên có:
+A desired-state definition should include:
 
-- Tài sản, môi trường và phạm vi áp dụng.
-- Thuộc tính cần giám sát và giá trị hoặc điều kiện mong muốn.
-- Phiên bản của module, policy hoặc baseline.
-- Owner chịu trách nhiệm và người phê duyệt thay đổi.
-- Mức độ quan trọng và hậu quả nếu thuộc tính bị thay đổi.
-- Ngoại lệ hợp lệ, phạm vi và thời hạn.
-- Cách thu thập observed state và xác minh kết quả.
+- Asset, environment, and applicable scope.
+- Monitored attributes and desired values or conditions.
+- Version of the module, policy, or baseline.
+- Accountable owner and change approver.
+- Criticality and consequences if the attribute changes.
+- Valid exceptions, scope, and expiration.
+- How observed state is collected and results verified.
 
-Ví dụ, một security group có thể được khai báo trong IaC với ingress chỉ cho phép từ load balancer. Desired state cần xác định cả port, protocol, source và tài nguyên đích. Chỉ kiểm tra xem security group có tồn tại hay không sẽ không phát hiện việc một rule `0.0.0.0/0` được thêm vào.
+For example, a security group may be declared in IaC with ingress allowed only from a load balancer. Desired state must specify port, protocol, source, and target resource. Checking merely whether the security group exists will fail to detect an added `0.0.0.0/0` rule.
 
-Không coi Terraform state hoặc file khai báo là bằng chứng đầy đủ về cấu hình đang chạy. Cần lấy observed state từ API, agent hoặc control plane thực tế rồi so sánh với desired state. Nếu một thuộc tính không thể quan sát, ghi rõ khoảng trống thay vì mặc định không có drift.
+Do not treat Terraform state or declarative files as full proof of the running configuration. Collect observed state from actual APIs, agents, or the control plane and compare it against desired state. If an attribute cannot be observed, record the gap explicitly instead of assuming zero drift.
 
-## 4. Các cách phát hiện drift
+## 4. Ways to detect drift
 
-### So sánh định kỳ
+### Periodic comparison
 
-Theo lịch, thu thập cấu hình thực tế và so sánh với desired state. Chu kỳ có thể khác nhau theo mức rủi ro: tài sản công khai, IAM, network và logging cần theo dõi thường xuyên hơn tài sản ít quan trọng. Cần cân bằng độ trễ phát hiện, chi phí API và tải của hệ thống.
+On a schedule, collect live configuration and compare against desired state. Cadence can vary by risk: public assets, IAM, networking, and logging require more frequent checks than lower-criticality assets. Balance detection latency, API cost, and system load.
 
 ### Event-driven monitoring
 
-Nhận sự kiện từ cloud audit log, control plane, hệ thống quản lý cấu hình hoặc nền tảng triển khai khi có thay đổi. Cách này giúp phát hiện nhanh hành động như mở public access, thêm IAM permission hoặc tắt logging. Event cần được đối chiếu với trạng thái hiện tại để tránh cảnh báo dựa trên sự kiện cũ hoặc bị đảo ngược ngay sau đó.
+Ingest events from cloud audit logs, control planes, configuration management systems, or deployment platforms when changes occur. This rapidly detects actions like enabling public access, adding IAM permissions, or disabling logging. Reconcile events against current state to avoid alerting on stale events or changes immediately reverted.
 
-### Agent và runtime observation
+### Agents and runtime observation
 
-Agent trên host, container hoặc workload có thể thu thập service, package, file permission, process và setting đang chạy. Cần bảo vệ agent, xác thực nguồn dữ liệu, giám sát heartbeat và phát hiện khi agent bị tắt hoặc mất kết nối. Dữ liệu agent không thay thế quan sát ở cloud control plane hoặc network.
+Agents on hosts, containers, or workloads can collect running services, packages, file permissions, processes, and settings. Protect agents, authenticate data sources, monitor heartbeats, and detect when agents are disabled or disconnected. Agent data does not replace cloud control-plane or network observation.
 
-### Policy-as-code và admission control
+### Policy-as-code and admission control
 
-Policy có thể kiểm tra cấu hình trong pull request, pipeline hoặc lúc tạo tài nguyên. Cách này ngăn một số drift trước khi triển khai. Tuy nhiên, thay đổi thủ công ngoài pipeline vẫn có thể xảy ra, vì vậy cần kiểm tra trạng thái runtime.
+Policies can check configurations in pull requests, pipelines, or at resource creation time. This prevents some drift prior to deployment. However, manual out-of-pipeline changes can still occur, so runtime state checking remains essential.
 
-## 5. Kiến trúc giám sát drift
+## 5. Drift monitoring architecture
 
-Một luồng giám sát tham khảo gồm nguồn desired state, bộ thu thập observed state, bộ so sánh, hệ thống phân tích rủi ro và quy trình phản hồi.
+A reference monitoring pipeline comprises desired-state sources, observed-state collectors, an evaluator, risk analysis, and a response workflow.
 
 ```mermaid
 flowchart LR
@@ -89,60 +89,60 @@ flowchart LR
     A -->|Approved remediation| D
 ```
 
-Bộ so sánh cần chuẩn hóa dữ liệu trước khi so sánh. Ví dụ, thứ tự phần tử trong danh sách không nhất thiết làm thay đổi ý nghĩa policy; giá trị mặc định có thể được biểu diễn khác nhau giữa API và IaC. Nếu không chuẩn hóa, hệ thống có thể tạo nhiều false positive. Ngược lại, chuẩn hóa quá mức có thể bỏ qua khác biệt bảo mật như nguồn CIDR, quyền action hoặc trạng thái public access.
+The evaluator must normalize data before comparing. For example, list element ordering does not necessarily alter policy semantics; default values may be represented differently between APIs and IaC. Without normalization, the system generates excessive false positives. Conversely, over-normalization can obscure security-relevant differences such as source CIDRs, action permissions, or public access state.
 
-Mỗi drift finding nên chứa tài sản, thuộc tính thay đổi, desired value, observed value, thời điểm, actor hoặc nguồn thay đổi nếu biết, mức rủi ro, bằng chứng, owner và trạng thái xử lý.
+Each drift finding should include asset, changed attribute, desired value, observed value, timestamp, actor or change source if known, risk level, evidence, owner, and handling status.
 
-## 6. Phân loại và ưu tiên drift
+## 6. Classifying and prioritizing drift
 
-Không xử lý mọi drift theo cùng một thứ tự. Ưu tiên dựa trên tài sản, mức phơi bày, quyền được cấp, dữ liệu, khả năng bị khai thác và dấu hiệu thay đổi trái phép.
+Do not handle all drift in the same order. Prioritize based on asset, exposure, granted permissions, data, exploitability, and indicators of unauthorized change.
 
-| Mức ưu tiên tham khảo | Ví dụ | Hành động ban đầu |
+| Reference priority | Examples | Initial action |
 |---|---|---|
-| Khẩn cấp | Public database, wildcard admin permission, audit bị tắt trên control plane quan trọng | Xác minh ngay, hạn chế exposure hoặc thu hồi quyền theo quy trình ứng phó |
-| Cao | Port quản trị mở rộng, encryption bị tắt, service account có quyền ngoài phạm vi | Giao owner xử lý sớm và theo dõi sát |
-| Trung bình | Agent hoặc log forwarding lệch cấu hình trên một nhóm workload | Điều tra nguyên nhân và khắc phục theo hạn |
-| Thấp / thông tin | Metadata không ảnh hưởng policy hoặc thay đổi đã được phê duyệt nhưng chưa đồng bộ nguồn khai báo | Cập nhật nguồn chuẩn và đóng finding có bằng chứng |
+| Urgent | Public database, wildcard admin permissions, auditing disabled on critical control plane | Verify immediately, restrict exposure or revoke permissions per response process |
+| High | Administrative port widened, encryption disabled, service account given out-of-scope permissions | Assign to owner for prompt handling and track closely |
+| Medium | Agent or log forwarding misconfigured across a group of workloads | Investigate root cause and remediate within SLA |
+| Low / informational | Metadata not affecting policy or approved change not yet synced to declarative source | Update authoritative source and close finding with evidence |
 
-Các mức trên là ví dụ; tổ chức cần định nghĩa tiêu chí, SLA và quy trình escalation riêng. Nếu drift có dấu hiệu do kẻ tấn công tạo ra, xử lý như một sự kiện bảo mật: bảo toàn bằng chứng, xác định actor, kiểm tra các thay đổi liên quan và đánh giá khả năng credential đã bị chiếm.
+These levels are illustrative; organizations must define their own criteria, SLAs, and escalation workflows. If drift appears attacker-induced, treat it as a security incident: preserve evidence, identify the actor, inspect related changes, and evaluate potential credential compromise.
 
-## 7. Phân biệt drift hợp lệ và drift không được phép
+## 7. Distinguishing legitimate drift from unauthorized drift
 
-Một thay đổi có thể hợp lệ khi có change request, owner, phê duyệt và thời hạn. Để phân biệt, kết hợp:
+A change may be legitimate when backed by a change request, owner, approval, and expiry. To distinguish them, combine:
 
-- Audit event: principal nào thay đổi, từ nguồn nào và thời điểm nào.
-- Change record: ticket, pull request, deployment hoặc emergency change tương ứng.
-- Desired state: commit hoặc phiên bản baseline có hiệu lực tại thời điểm thay đổi.
-- Exception register: ngoại lệ, người phê duyệt và ngày hết hạn.
-- Observed state: cấu hình hiện tại sau khi thay đổi.
+- Audit events: which principal made the change, from which source, and when.
+- Change records: corresponding ticket, pull request, deployment, or emergency change.
+- Desired state: commit or baseline version in effect at the time of change.
+- Exception register: exceptions, approvers, and expiration dates.
+- Observed state: current configuration following the change.
 
-Không tự động đóng drift chỉ vì actor là tài khoản quản trị. Tài khoản hợp lệ có thể bị chiếm hoặc bị dùng sai. Cần đối chiếu với thay đổi đã được phê duyệt và phạm vi hành động.
+Do not automatically dismiss drift simply because the actor is an administrative account. Valid accounts can be compromised or misused. Cross-check against approved changes and action scope.
 
-Nếu thay đổi khẩn cấp được chấp nhận, ghi nhận lý do, người thực hiện, tác động, biện pháp bù và thời hạn đưa trạng thái về chuẩn. Khi hoàn tất, cập nhật nguồn khai báo nếu thay đổi là vĩnh viễn hoặc khôi phục cấu hình theo desired state.
+If an emergency change is accepted, record the rationale, actor, impact, compensating controls, and deadline to return to baseline. Once resolved, update the declarative source if the change is permanent or restore configuration to the desired state.
 
-## 8. Phản hồi và khắc phục drift
+## 8. Responding to and remediating drift
 
-Quy trình phản hồi nên có các bước:
+The response workflow should include these steps:
 
-1. Xác minh finding và thu thập cấu hình hiệu lực cùng audit evidence.
-2. Xác định thay đổi có được phê duyệt không và có dấu hiệu xâm nhập không.
-3. Đánh giá tài sản, dữ liệu, quyền và attack path bị ảnh hưởng.
-4. Chọn hành động: khôi phục desired state, tạo ngoại lệ có thời hạn, cô lập tài sản hoặc chuyển sang incident response.
-5. Thực hiện thay đổi qua nguồn cấu hình có kiểm soát và ghi nhận người phê duyệt.
-6. Thu thập observed state mới, chạy lại evaluator và xác minh finding đã được xử lý.
-7. Cập nhật ticket, owner, exception và bài học để ngăn tái diễn.
+1. Verify the finding and collect effective configuration alongside audit evidence.
+2. Determine whether the change was approved and check for signs of intrusion.
+3. Assess affected assets, data, permissions, and attack paths.
+4. Select an action: restore desired state, create a time-bound exception, isolate the asset, or escalate to incident response.
+5. Apply changes through a controlled configuration source and record the approver.
+6. Collect new observed state, re-run the evaluator, and verify the finding is resolved.
+7. Update tickets, owners, exceptions, and lessons learned to prevent recurrence.
 
-Không nên tự động sửa mọi drift mà không xét ngữ cảnh. Một rule firewall mới có thể phục vụ thay đổi production đã được phê duyệt; tự động xóa rule có thể gây gián đoạn. Ngược lại, một public access trái phép có thể cần hành động khẩn cấp. Auto-remediation chỉ phù hợp khi tài sản, desired state, quyền thực thi, rollback và tác động đã được kiểm thử rõ ràng.
+Do not auto-remediate every drift without context. A new firewall rule may support an approved production change; automatically deleting it can cause an outage. Conversely, unauthorized public access may demand urgent action. Auto-remediation is appropriate only when assets, desired state, execution permissions, rollbacks, and impacts have been thoroughly tested.
 
-## 9. Ví dụ: phát hiện bucket bị mở public
+## 9. Example: detecting a bucket opened to public access
 
-Một bucket lưu báo cáo nội bộ được khai báo private trong IaC. Một người vận hành thay đổi policy qua console để cho phép public read nhằm chia sẻ tệp tạm thời. Hệ thống drift nhận event thay đổi policy, đọc lại effective policy và so sánh với desired state.
+A bucket storing internal reports is declared private in IaC. An operator modifies the policy via the console to allow public reads for temporary file sharing. The drift system receives the policy-change event, re-reads the effective policy, and compares it against desired state.
 
-**Finding:** thuộc tính public access chuyển từ `disabled` sang `enabled`; tài sản chứa dữ liệu nội bộ; không có change request hoặc exception tương ứng. Mức ưu tiên tăng vì dữ liệu có thể truy cập từ bên ngoài.
+**Finding:** `public_access` attribute changed from `disabled` to `enabled`; the asset contains internal data; no matching change request or exception exists. Priority escalates because the data is externally reachable.
 
-**Phản hồi:** xác minh phạm vi dữ liệu và lịch sử truy cập, liên hệ owner, tắt public access theo quy trình khẩn cấp đã được phê duyệt, thu hồi URL hoặc credential chia sẻ nếu có, kiểm tra log truy cập và đánh giá liệu dữ liệu đã bị tải xuống. Sau đó kiểm tra lại effective policy, cập nhật ticket và rà soát quyền cho phép thay đổi bucket.
+**Response:** verify data scope and access history, contact the owner, disable public access per the approved emergency workflow, revoke any shared URLs or credentials if present, inspect access logs, and assess whether data was downloaded. Afterward, re-verify the effective policy, update the ticket, and review permissions allowing bucket modifications.
 
-Ví dụ bản ghi drift:
+Example drift record:
 
 ```text
 asset: internal-report-bucket
@@ -158,53 +158,53 @@ action: verify_access_logs_and_restore_private_policy
 owner: storage-platform-team
 ```
 
-Đây là bản ghi minh họa. Trong thực tế, cần xác minh policy kế thừa, public access block ở cấp cao hơn, signed URL, ACL và các đường truy cập khác trước khi kết luận bucket đã được bảo vệ.
+This record is illustrative. In practice, verify inherited policies, higher-level public access blocks, signed URLs, ACLs, and other access paths before concluding the bucket is secured.
 
-## 10. Giảm false positive và bảo vệ dữ liệu giám sát
+## 10. Reducing false positives and protecting monitoring data
 
-Drift monitor có thể báo sai khi API trả về thứ tự khác, trường mặc định bị ẩn, tài nguyên được tái tạo hoặc provider thay đổi cách biểu diễn. Để cải thiện chất lượng:
+Drift monitors can misreport when APIs return different ordering, default fields are omitted, resources are recreated, or providers change representations. To improve quality:
 
-- Chuẩn hóa cấu trúc và giá trị trước khi so sánh nhưng giữ nguyên khác biệt có ý nghĩa bảo mật.
-- Gắn finding với asset ID ổn định, account/project, region và môi trường.
-- Xử lý tài nguyên ephemeral theo vòng đời và owner.
-- Đối chiếu event với trạng thái hiện tại thay vì chỉ dựa vào event stream.
-- Ghi rõ thuộc tính không quan sát được và giới hạn của nguồn dữ liệu.
-- Dùng exception có phạm vi và thời hạn; không tạo allowlist vô thời hạn để làm giảm số cảnh báo.
+- Normalize structures and values before comparison while preserving security-meaningful differences.
+- Bind findings to stable asset IDs, accounts/projects, regions, and environments.
+- Handle ephemeral resources according to lifecycle and owner.
+- Cross-check events against current state rather than relying solely on event streams.
+- Document unobservable attributes and data source limitations.
+- Use scoped, time-bound exceptions; never create permanent allowlists just to lower alert counts.
 
-Desired state, observed state và audit log có thể chứa thông tin nhạy cảm về topology, account, role và tên tài nguyên. Hạn chế quyền truy cập, mã hóa dữ liệu lưu trữ và truyền, bảo vệ log khỏi sửa đổi và tránh đưa secret vào alert hoặc ticket.
+Desired state, observed state, and audit logs can contain sensitive information about topology, accounts, roles, and resource names. Restrict access, encrypt data at rest and in transit, protect logs against tampering, and avoid placing secrets in alerts or tickets.
 
-## 11. Kiểm thử hệ thống drift monitoring
+## 11. Testing the drift monitoring system
 
-Kiểm thử cả khả năng phát hiện, phân loại và phản hồi:
+Test detection, classification, and response capabilities:
 
-1. Thay một security group để mở cổng ngoài desired state; xác nhận event và drift finding được tạo.
-2. Thêm quyền IAM ngoài policy; xác nhận evaluator phát hiện đúng principal, action và resource.
-3. Tắt audit hoặc agent trên một workload; hệ thống phải cảnh báo mất telemetry, không coi việc thiếu dữ liệu là không có drift.
-4. Thay cấu hình hợp lệ qua pipeline và cập nhật desired state; không tạo finding kéo dài sau khi trạng thái hội tụ.
-5. Tạo thay đổi khẩn cấp có exception và thời hạn; xác nhận finding được gắn exception và xuất hiện lại khi hết hạn.
-6. Tạo drift qua console ngoài pipeline; xác nhận event-driven hoặc periodic scan phát hiện.
-7. Tạo tài nguyên ephemeral rồi xóa; xác nhận inventory và finding được đóng theo vòng đời, không để tài sản mồ côi.
-8. Mô phỏng provider biểu diễn cùng giá trị theo hai dạng tương đương; kiểm tra chuẩn hóa không tạo cảnh báo sai.
-9. Thử auto-remediation trong môi trường kiểm thử; xác nhận quyền, điều kiện, rollback và audit.
-10. Kiểm tra quyền đọc dashboard và log; chỉ người được phép mới xem được chi tiết hạ tầng.
+1. Modify a security group to open a port outside desired state; confirm events and drift findings are generated.
+2. Add out-of-policy IAM permissions; confirm the evaluator detects the exact principal, action, and resource.
+3. Disable auditing or an agent on a workload; the system must alert on lost telemetry rather than treating missing data as zero drift.
+4. Deploy a legitimate configuration change through the pipeline and update desired state; ensure no persistent finding remains after convergence.
+5. Introduce an emergency change with a time-bound exception; confirm the finding attaches the exception and reappears upon expiration.
+6. Introduce drift via the console outside the pipeline; confirm event-driven or periodic scans detect it.
+7. Create and delete an ephemeral resource; confirm inventories and findings close with the lifecycle, leaving no orphaned assets.
+8. Simulate a provider representing the same value in two equivalent forms; verify normalization prevents false alerts.
+9. Test auto-remediation in a test environment; verify permissions, conditions, rollback, and auditing.
+10. Verify read permissions on dashboards and logs; ensure only authorized personnel can view infrastructure details.
 
-Theo dõi thời gian từ thay đổi đến phát hiện, thời gian từ phát hiện đến khắc phục, tỷ lệ drift có owner, số ngoại lệ quá hạn, false positive, số tài sản không có telemetry và số lần auto-remediation thất bại. Chỉ số cần phân tách theo mức rủi ro và loại tài sản.
+Track time from change to detection, time from detection to remediation, percentage of drift with owners, overdue exceptions, false positives, assets lacking telemetry, and failed auto-remediations. Break down metrics by risk level and asset type.
 
-## 12. Checklist configuration drift monitoring
+## 12. Configuration drift monitoring checklist
 
-- [ ] Desired state có nguồn chuẩn, phiên bản, owner và phạm vi rõ ràng.
-- [ ] Observed state được thu thập từ API, control plane hoặc runtime phù hợp.
-- [ ] Có cả phát hiện định kỳ và event-driven cho tài sản quan trọng.
-- [ ] Bộ so sánh chuẩn hóa dữ liệu nhưng không bỏ qua khác biệt bảo mật.
-- [ ] Finding ghi desired value, observed value, actor/source, thời điểm và bằng chứng.
-- [ ] Drift được phân loại theo exposure, quyền, dữ liệu và attack path.
-- [ ] Thay đổi hợp lệ được liên kết với change record hoặc exception có thời hạn.
-- [ ] Mất telemetry hoặc agent bị tắt được phát hiện riêng.
-- [ ] Auto-remediation có điều kiện, quyền, rollback và audit được kiểm thử.
-- [ ] Finding được retest sau khắc phục và cập nhật nguồn desired state.
-- [ ] Log và dashboard được bảo vệ khỏi truy cập hoặc sửa đổi trái phép.
-- [ ] Có metric về detection latency, remediation time, false positive và exception quá hạn.
+- [ ] Desired state has an authoritative source, version, owner, and clear scope.
+- [ ] Observed state is collected from appropriate APIs, control planes, or runtime.
+- [ ] Both periodic and event-driven detection exist for critical assets.
+- [ ] Evaluators normalize data without ignoring security differences.
+- [ ] Findings record desired value, observed value, actor/source, timestamp, and evidence.
+- [ ] Drift is classified by exposure, permissions, data, and attack paths.
+- [ ] Legitimate changes are linked to change records or time-bound exceptions.
+- [ ] Lost telemetry or disabled agents are detected separately.
+- [ ] Auto-remediation has tested conditions, permissions, rollbacks, and auditing.
+- [ ] Findings are retested after remediation and desired-state sources updated.
+- [ ] Logs and dashboards are protected from unauthorized access or modification.
+- [ ] Metrics track detection latency, remediation time, false positives, and overdue exceptions.
 
-## Kết luận
+## Conclusion
 
-Configuration drift monitoring so sánh trạng thái thực tế với trạng thái bảo mật mong muốn để phát hiện thay đổi ngoài dự kiến. Cần có nguồn chuẩn rõ ràng, dữ liệu runtime đáng tin cậy, so sánh có ngữ nghĩa, phân loại theo rủi ro và quy trình phản hồi gắn với change record. Giám sát liên tục cùng retest sau khắc phục giúp phát hiện sớm cấu hình làm mở rộng bề mặt tấn công.
+Configuration drift monitoring compares actual state against desired security state to detect unexpected changes. It requires clear authoritative sources, reliable runtime data, semantic comparison, risk-based classification, and a response workflow tied to change records. Continuous monitoring paired with post-remediation retesting helps detect configurations expanding the attack surface early.

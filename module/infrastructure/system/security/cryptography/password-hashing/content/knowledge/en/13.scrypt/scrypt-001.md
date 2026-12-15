@@ -1,133 +1,133 @@
-# scrypt là gì? Password KDF có yêu cầu bộ nhớ lớn
+# What Is scrypt? A Memory-Hard Password KDF
 
-## 1. Tổng quan: scrypt được dùng để làm gì?
+## 1. Overview: What Is scrypt Used For?
 
-**scrypt** là một hàm dẫn xuất khóa từ mật khẩu (*password-based key derivation function*, hay **password KDF**) được thiết kế để làm cho việc thử đoán hàng loạt mật khẩu trở nên tốn kém không chỉ về thời gian tính toán mà còn về **bộ nhớ**. Nó thường được dùng để tạo giá trị xác minh mật khẩu trong cơ sở dữ liệu; cũng có thể dẫn xuất khóa mật mã từ passphrase trong những hệ thống có thiết kế và quản lý khóa phù hợp.
+**scrypt** is a password-based key derivation function (**password KDF**) designed to make bulk password guessing costly not only in computation time but also in **memory**. It is commonly used to generate password verification values in databases; it can also derive cryptographic keys from passphrases in systems with proper key design and key management.
 
-Bài **“scrypt là gì”** thuộc chương **scrypt**, nằm trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Module hướng tới lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành dùng salt, hiệu chỉnh chi phí, nâng cấp hash và bảo vệ đăng nhập. scrypt là một lựa chọn password KDF có tính *memory-hard* đáng chú ý khi thiết kế hoặc bảo trì hệ thống xác thực.
+The lesson **“What Is scrypt”** belongs to the **scrypt** chapter in the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The module focuses on storing and verifying passwords securely against offline guessing threats, distinguishing password hashing from general encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; practicing salt usage, cost tuning, hash upgrades, and login protection. scrypt is a notable *memory-hard* password KDF option when designing or maintaining authentication systems.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **memory hardness** của scrypt và lý do chỉ dùng SHA-256 thông thường không đủ để lưu mật khẩu.
-- Mô tả ở mức khái niệm các giai đoạn PBKDF2, ROMix, BlockMix trong scrypt.
-- Đọc và hiểu các tham số `N`, `r`, `p`, salt và độ dài khóa dẫn xuất.
-- Tính ước lượng bộ nhớ làm việc, đánh giá độ trễ và số phép xác minh đồng thời.
-- Viết ví dụ tạo và xác minh password hash bằng `hashlib.scrypt`, lưu metadata và hạn chế đầu vào không tin cậy.
-- So sánh scrypt với Argon2id, bcrypt, PBKDF2 và xác định cách nâng cấp hash trong vòng đời mật khẩu.
+- Explain the **memory hardness** of scrypt and why plain SHA-256 is insufficient for storing passwords.
+- Describe conceptually the PBKDF2, ROMix, and BlockMix stages in scrypt.
+- Read and understand the `N`, `r`, `p`, salt, and derived key length parameters.
+- Estimate working memory, evaluate latency, and assess concurrent verification capacity.
+- Write examples to create and verify password hashes using `hashlib.scrypt`, store metadata, and restrict untrusted inputs.
+- Compare scrypt with Argon2id, bcrypt, and PBKDF2, and determine how to upgrade hashes across the password lifecycle.
 
-## 2. Vì sao scrypt ra đời: dò đoán mật khẩu ngoại tuyến
+## 2. Why scrypt Was Created: Offline Password Guessing
 
-Giả sử ứng dụng lưu `SHA256(password)`. Nếu bảng hash bị lộ, đối thủ có thể chạy SHA-256 trên nhiều ứng viên và đối chiếu với hash đã đánh cắp, không phải gửi yêu cầu vào endpoint đăng nhập. Một hàm băm nhanh là ưu điểm khi kiểm tra toàn vẹn tệp, nhưng lại là bất lợi khi dữ liệu đầu vào là **mật khẩu con người có thể đoán được**.
+Suppose an application stores `SHA256(password)`. If the hash table is leaked, an adversary can run SHA-256 across many candidates and compare against the stolen hashes without sending requests to the login endpoint. A fast hash function is an advantage when verifying file integrity, but it is a disadvantage when the input is a **guessable human password**.
 
-Thêm salt ngẫu nhiên cho từng bản ghi giúp hai tài khoản dùng cùng mật khẩu không có hash giống nhau và làm giảm lợi thế của kết quả tính sẵn dùng chung. Tuy nhiên, phép `SHA256(salt || password)` vẫn rẻ cho mỗi ứng viên. Vì vậy password hashing cần KDF chuyên dụng có **work factor**.
+Adding a per-record random salt ensures two accounts using the same password do not share the same hash and reduces the advantage of shared precomputed results. However, `SHA256(salt || password)` remains cheap per candidate. Therefore, password hashing requires a dedicated KDF with a **work factor**.
 
-scrypt do Colin Percival thiết kế, được mô tả chuẩn trong **RFC 7914**. Ý tưởng quan trọng là buộc phép dẫn xuất duy trì và truy cập một lượng dữ liệu bộ nhớ đáng kể. Khi đối thủ muốn chạy nhiều phép thử cùng lúc trên CPU, GPU hoặc phần cứng chuyên dụng, họ phải trả giá cho dung lượng và băng thông bộ nhớ, hoặc chấp nhận đánh đổi thêm công việc tính toán.
+scrypt was designed by Colin Percival and is standardized in **RFC 7914**. The key idea is to force the derivation to maintain and access a significant amount of memory data. When an adversary wants to run many guesses concurrently on CPUs, GPUs, or specialized hardware, they must pay for memory capacity and bandwidth, or accept trading memory for additional computation.
 
 ```mermaid
 flowchart TD
-    A["Bản hash và salt bị lộ"] --> B["Đối thủ thử mật khẩu ứng viên"]
-    B --> C["scrypt với N, r, p của từng bản ghi"]
-    C --> D["Tính toán và sử dụng vùng bộ nhớ làm việc"]
-    D --> E{"Kết quả khớp hash?"}
-    E -- "Không" --> B
-    E -- "Có" --> F["Tìm được mật khẩu ứng viên"]
+    A["Leaked hash and salt"] --> B["Adversary tries candidate password"]
+    B --> C["scrypt with per-record N, r, p"]
+    C --> D["Compute and access working memory region"]
+    D --> E{"Result matches hash?"}
+    E -- "No" --> B
+    E -- "Yes" --> F["Candidate password found"]
 ```
 
-**Không có nghĩa GPU không thể tính scrypt.** GPU có bộ nhớ riêng và đối thủ có thể dùng nhiều thiết bị hoặc những cách đánh đổi thời gian–bộ nhớ. Mục tiêu là tăng **chi phí kinh tế và tài nguyên** của việc thử đoán, không phải chứng minh tuyệt đối không ai đoán được mật khẩu. Một mật khẩu phổ biến có thể bị thử trúng ngay lần đầu dù scrypt đã cấu hình tốt.
+**This does not mean GPUs cannot compute scrypt.** GPUs have their own memory, and adversaries can use multiple devices or time–memory trade-offs. The goal is to raise the **economic and resource cost** of guessing, not to provide an absolute guarantee that no one can guess a password. A common password can still be guessed on the very first attempt even when scrypt is well configured.
 
-## 3. Cấu trúc thuật toán scrypt ở mức khái niệm
+## 3. Conceptual Structure of the scrypt Algorithm
 
-scrypt không chỉ đơn giản lặp SHA-256 một số lần. Theo thiết kế chuẩn, scrypt sử dụng các thành phần gồm **PBKDF2-HMAC-SHA-256**, **ROMix** và **BlockMix** (với lõi **Salsa20/8** trong cấu hình chuẩn).
+scrypt does not simply iterate SHA-256 a number of times. By standard design, scrypt uses components including **PBKDF2-HMAC-SHA-256**, **ROMix**, and **BlockMix** (with a **Salsa20/8** core in the standard configuration).
 
-Luồng khái quát:
+High-level flow:
 
 ```text
-                 Mật khẩu + salt
+                 Password + salt
                        |
                        v
-        PBKDF2-HMAC-SHA-256 (khởi tạo)
+        PBKDF2-HMAC-SHA-256 (initial)
                        |
                        v
-              Các khối dữ liệu B
+                 Data blocks B
                        |
-             p nhánh xử lý ROMix
-          (có sử dụng BlockMix)
-                       |
-                       v
-                 Dữ liệu B mới
+             p ROMix processing branches
+                 (using BlockMix)
                        |
                        v
-          PBKDF2-HMAC-SHA-256 (cuối)
+                   New data B
+                       |
+                       v
+         PBKDF2-HMAC-SHA-256 (final)
                        |
                        v
             Derived key / hash bytes
 ```
 
-Sơ đồ trên là mô tả để học ý tưởng, **không phải đặc tả đủ để tự viết scrypt**. Trong scrypt chuẩn, PBKDF2 được gọi với số vòng phù hợp với cấu trúc scrypt; chính các lần xử lý ROMix/BlockMix mới tạo ra phần yêu cầu bộ nhớ đáng kể. Vì thế không được suy luận rằng scrypt “chỉ là PBKDF2 với rất nhiều vòng”.
+The diagram above is a conceptual illustration for learning, **not a complete specification for implementing scrypt yourself**. In standard scrypt, PBKDF2 is invoked with a round count fitting scrypt's structure; it is the ROMix/BlockMix operations that generate the substantial memory requirement. Therefore, do not conclude that scrypt is “just PBKDF2 with a huge number of iterations.”
 
-### ROMix và đặc tính memory-hard
+### ROMix and Memory-Hard Properties
 
-ROMix tạo và sử dụng một vùng lưu trữ các trạng thái trung gian. Các bước truy cập về sau phụ thuộc vào dữ liệu đã được tính, làm cho việc bỏ bớt bộ nhớ không trở thành một tối ưu miễn phí. Đối thủ có thể cố tính lại trạng thái thay vì lưu chúng, nhưng sẽ phải trả thêm công việc tính toán — một dạng **time–memory trade-off**.
+ROMix creates and uses a storage region of intermediate states. Later access steps depend on previously computed data, making discarding memory a non-free optimization. An adversary may attempt to recompute states instead of storing them, but doing so incurs extra computation — a form of **time–memory trade-off**.
 
-**BlockMix** là thành phần biến đổi các khối dữ liệu trong ROMix; việc dùng **Salsa20/8** ở đây không đồng nghĩa scrypt đang mã hóa mật khẩu bằng một thuật toán encryption. Kết quả scrypt là **dữ liệu dẫn xuất một chiều**, không có thao tác “giải mã hash để lấy mật khẩu gốc”.
+**BlockMix** is the component that transforms data blocks within ROMix; using **Salsa20/8** here does not mean scrypt is encrypting the password with an encryption cipher. The output of scrypt is **one-way derived data**, with no operation to “decrypt the hash to recover the original password.”
 
-Các thư viện được bảo trì đã xử lý cấu trúc chi tiết, kiểm tra tham số và định dạng byte. Ứng dụng nên dùng API scrypt có sẵn thay vì triển khai ROMix, BlockMix hoặc phép so sánh mật mã từ đầu.
+Maintained libraries already handle the detailed structure, parameter validation, and byte formatting. Applications should use an established scrypt API instead of implementing ROMix, BlockMix, or cryptographic comparison from scratch.
 
-## 4. Các tham số của scrypt: N, r và p
+## 4. scrypt Parameters: N, r, and p
 
-scrypt có ba tham số chi phí quan trọng:
+scrypt has three key cost parameters:
 
-| Tham số | Vai trò | Điểm cần nhớ |
+| Parameter | Role | Key Points |
 | --- | --- | --- |
-| **N** | *CPU/memory cost parameter*; điều khiển mức công việc và vùng nhớ chính của ROMix. | Trong scrypt chuẩn, `N` là lũy thừa của 2 lớn hơn 1. Tăng `N` thường tăng cả thời gian lẫn bộ nhớ. |
-| **r** | *Block size parameter*; ảnh hưởng kích thước khối, công việc và vùng nhớ. | Tăng `r` làm vùng nhớ làm việc chính tăng gần tuyến tính khi giữ `N` cố định. |
-| **p** | *Parallelization parameter*; điều khiển lượng công việc ROMix theo số nhánh. | Tăng `p` thường tăng tổng công việc; không thể luôn coi peak RAM của một lời gọi sẽ nhân đúng `p`. |
+| **N** | *CPU/memory cost parameter*; controls the workload and primary memory region of ROMix. | In standard scrypt, `N` is a power of 2 greater than 1. Increasing `N` generally increases both time and memory. |
+| **r** | *Block size parameter*; affects block size, computation, and memory region. | Increasing `r` scales the main working memory nearly linearly when `N` is held constant. |
+| **p** | *Parallelization parameter*; controls the amount of ROMix work by branch count. | Increasing `p` generally increases total work; peak RAM of a single call cannot always be assumed to multiply by `p`. |
 
-Ngoài ra:
+In addition:
 
-- **Salt**: byte ngẫu nhiên riêng cho từng lần tạo hash; được lưu kèm kết quả và dùng lại khi xác minh.
-- **Mật khẩu**: đầu vào cần xử lý nhất quán, thường được chuyển thành byte UTF-8 ở tầng ứng dụng.
-- **`dkLen`**: độ dài khóa/giá trị dẫn xuất đầu ra; trong các API Python thường là `dklen`. Đây **không phải** work factor.
+- **Salt**: random bytes unique to each hash generation; stored alongside the output and reused during verification.
+- **Password**: input that must be handled consistently, typically encoded into UTF-8 bytes at the application layer.
+- **`dkLen`**: length of the output derived key/value; in Python APIs this is typically `dklen`. This is **not** a work factor.
 
-Khác với `p` của Argon2id (tham số số làn song song), `p` của scrypt tham gia cấu trúc scrypt theo cách riêng. Không quy đổi trực tiếp các tham số giữa hai thuật toán chỉ vì cùng tên.
+Unlike Argon2id's `p` (the parallel lane count parameter), scrypt's `p` participates in the scrypt structure in its own way. Do not convert parameters directly between the two algorithms simply because they share the same name.
 
-### Ước lượng bộ nhớ chính
+### Estimating Primary Memory
 
-Với scrypt chuẩn, một xấp xỉ thường dùng cho vùng nhớ lớn chủ đạo của ROMix là:
+For standard scrypt, a common approximation for the dominant ROMix memory region is:
 
 \[
-M_{\text{core}}\approx128\times N\times r\quad\text{byte}.
+M_{\text{core}}\approx128\times N\times r\quad\text{bytes}.
 \]
 
-Ví dụ lấy `N = 2^{15} = 32768`, `r = 8`:
+For example, taking `N = 2^{15} = 32768`, `r = 8`:
 
 \[
-128\times32768\times8=33\,554\,432\ \text{byte}
+128\times32768\times8=33\,554\,432\ \text{bytes}
 =32\ \text{MiB}.
 \]
 
-Đây là **bộ nhớ chủ đạo**, không phải lượng RAM chính xác được cấp phát. Còn overhead, buffer, thư viện và cách tổ chức các nhánh `p`; tổng RAM cần đo trên hệ thống thực tế.
+This is the **primary memory**, not the exact total RAM allocated. There is also overhead, buffers, library allocations, and how the `p` branches are organized; total RAM must be measured on the actual system.
 
-| Cấu hình minh họa | Vùng nhớ ROMix chính ước tính | Nhận xét |
+| Illustrative Configuration | Estimated Main ROMix Memory | Notes |
 | --- | ---: | --- |
-| `N=2^14, r=8` | 16 MiB | Mốc minh họa để đo, không mặc nhiên là cấu hình khuyến nghị. |
-| `N=2^15, r=8` | 32 MiB | Cần tính thêm RAM cho request song song. |
-| `N=2^16, r=8` | 64 MiB | Thường tăng yêu cầu RAM và thời gian so với cấu hình trước. |
-| `N=2^15, r=16` | 64 MiB | Tăng `r` có thể làm yêu cầu bộ nhớ chính tăng. |
+| `N=2^14, r=8` | 16 MiB | Illustrative baseline for measurement, not a default recommended configuration. |
+| `N=2^15, r=8` | 32 MiB | Must account for additional RAM for concurrent requests. |
+| `N=2^16, r=8` | 64 MiB | Typically increases RAM and time requirements compared to the previous configuration. |
+| `N=2^15, r=16` | 64 MiB | Increasing `r` can raise primary memory requirements. |
 
-Các con số là phép tính ước lượng theo công thức, **không phải kết quả benchmark và không có ý nghĩa là “cấu hình nào mạnh bao nhiêu bit”**.
+These numbers are formula-based estimates, **not benchmark results, and do not mean “how many bits of strength a configuration has.”**
 
-### Hiểu đúng khi thay đổi p
+### Understanding Changes to p Properly
 
-Ở mức mô hình, scrypt tổ chức `p` khối công việc ROMix. Nếu triển khai xử lý tuần tự các khối, một vùng RAM lớn có thể được sử dụng lại, trong khi tổng số phép tính tăng. Nếu triển khai thực thi nhiều nhánh song song, peak RAM và throughput có thể khác. Vì thế cần đo **thời gian, RAM cực đại và số phép thử đồng thời** trên chính thư viện/hạ tầng sử dụng.
+At the model level, scrypt organizes `p` ROMix work units. If an implementation processes the units sequentially, a single large memory buffer can be reused while total computation increases. If an implementation executes multiple branches in parallel, peak RAM and throughput may differ. Therefore, you must measure **latency, peak RAM, and concurrent operations** on the actual library and infrastructure in use.
 
-Không chọn `p` thật lớn để “tăng bảo mật miễn phí” và không cho dữ liệu hash tùy ý yêu cầu những giá trị `N,r,p` ngoài chính sách máy chủ.
+Do not set `p` very high for “free extra security,” and do not allow arbitrary hash records to request `N,r,p` values outside server policy.
 
-## 5. Salt và định dạng lưu trữ của scrypt
+## 5. Salt and Storage Format for scrypt
 
-**Salt phải ngẫu nhiên, đủ dài và riêng cho mỗi bản hash.** Ví dụ 16 byte (128 bit) sinh bằng CSPRNG là một lựa chọn phổ biến khi triển khai password KDF. Salt **không cần bí mật**, nhưng phải được lưu đúng cùng với tham số và kết quả dẫn xuất.
+**Salt must be random, sufficiently long, and unique per hash.** For instance, 16 bytes (128 bits) generated via a CSPRNG is a common choice when implementing a password KDF. The salt **does not need to be secret**, but it must be stored accurately alongside the parameters and derived output.
 
-Một record minh họa:
+An illustrative record:
 
 ```text
 algorithm: scrypt-v1
@@ -139,30 +139,30 @@ salt:      <base64-encoded-16-random-bytes>
 digest:    <base64-encoded-32-derived-bytes>
 ```
 
-`scrypt-v1` trong ví dụ là **nhãn định dạng nội bộ tự đặt**, không phải tên định dạng PHC chuẩn được bảo đảm tương thích giữa thư viện. Các đoạn `<...>` là chỗ giữ chỗ. Trong môi trường thực tế, có thể dùng định dạng của thư viện được bảo trì thay vì xây dựng format riêng; nếu phải lưu trường riêng, cần có **phiên bản schema và danh sách tham số được phép**.
+`scrypt-v1` in this example is a **custom internal format label**, not a standard PHC format name guaranteed to be compatible across libraries. Segments in `<...>` are placeholders. In production environments, you can use a maintained library's format instead of inventing your own; if you must store separate fields, include a **schema version and an allowlist of permitted parameters**.
 
-Khi tạo mật khẩu mới:
+When creating a new password:
 
-1. Sinh salt ngẫu nhiên từ CSPRNG.
-2. Chọn cấu hình scrypt đã được benchmark và phê duyệt.
-3. Dẫn xuất hash với mật khẩu và salt.
-4. Lưu **thuật toán/phiên bản, N, r, p, salt, dklen, digest** trong bản ghi.
+1. Generate a random salt from a CSPRNG.
+2. Select a benchmarked and approved scrypt profile.
+3. Derive the hash from the password and salt.
+4. Store **algorithm/version, N, r, p, salt, dklen, digest** in the record.
 
-Khi đăng nhập:
+On login:
 
-1. Tra cứu bản ghi theo định danh, trong phạm vi được phép.
-2. Kiểm tra định dạng và giới hạn tham số của hash cũ.
-3. Sử dụng **salt và tham số đã lưu** để tính lại giá trị dẫn xuất từ mật khẩu vừa nhập.
-4. So sánh kết quả bằng phương thức chống rò rỉ thời gian như `hmac.compare_digest`, hoặc API `verify` của thư viện cao cấp.
-5. Chỉ tiếp tục xác thực khi khớp, còn kiểm tra trạng thái tài khoản/MFA/phiên là các bước độc lập.
+1. Look up the record by identifier within allowed scope.
+2. Validate the format and parameter bounds of the stored hash.
+3. Use the **stored salt and parameters** to recompute the derived value from the submitted password.
+4. Compare the results using a timing-leak-resistant method such as `hmac.compare_digest`, or a high-level library's `verify` API.
+5. Proceed with authentication only on a match, treating account state, MFA, and session checks as independent steps.
 
-**Không tạo salt mới lúc xác minh.** Với cùng mật khẩu, một salt mới sẽ tạo giá trị dẫn xuất khác, khiến phép so sánh thất bại.
+**Do not generate a new salt during verification.** With the same password, a new salt produces a different derived value, causing the comparison to fail.
 
-## 6. Thực hành Python bằng hashlib.scrypt
+## 6. Python Practice Using hashlib.scrypt
 
-Thư viện chuẩn Python cung cấp `hashlib.scrypt` (dựa trên khả năng hỗ trợ của bản Python/OpenSSL đang dùng). Ví dụ sau minh họa cách sinh salt, lưu tham số và xác minh với giá trị đã lưu. **Đây là code giáo dục, không phải dịch vụ xác thực hoàn chỉnh**; cần được rà soát thư viện, giới hạn tài nguyên và xử lý lỗi trước khi triển khai.
+The Python standard library provides `hashlib.scrypt` (depending on support from the Python/OpenSSL build in use). The following example illustrates generating a salt, storing parameters, and verifying against the stored value. **This is educational code, not a complete authentication service**; it requires library review, resource limits, and error handling before deployment.
 
-Các giá trị `N=2^15, r=8, p=1` chỉ dùng để minh họa. Chúng cần được so sánh với hướng dẫn và đo tải thực tế, không được coi là tham số bắt buộc cho mọi dịch vụ.
+The values `N=2^15, r=8, p=1` are illustrative only. They must be checked against current guidance and real load measurements, not treated as mandatory parameters for every service.
 
 ```python
 import base64
@@ -173,7 +173,7 @@ import secrets
 PROFILE = {"n": 2**15, "r": 8, "p": 1}
 SALT_LEN = 16
 DK_LEN = 32
-MAXMEM = 64 * 1024 * 1024  # Giới hạn hỗ trợ của API, không thay giới hạn RAM hệ thống.
+MAXMEM = 64 * 1024 * 1024  # API-level guard, does not replace system RAM limits.
 
 
 def encode_bytes(data: bytes) -> str:
@@ -207,8 +207,8 @@ def hash_password(password: str) -> dict:
 
 
 def verify_password(password: str, record: dict) -> bool:
-    # Ví dụ này chỉ chấp nhận đúng một profile đã phê duyệt.
-    # Hệ thống có hash cũ cần danh sách profile cũ được kiểm soát.
+    # This example accepts only one approved profile.
+    # Systems with legacy hashes need a controlled list of legacy profiles.
     if not isinstance(record, dict) or record.get("algorithm") != "scrypt-v1":
         return False
     for field in ("n", "r", "p", "dklen"):
@@ -229,7 +229,7 @@ def verify_password(password: str, record: dict) -> bool:
             return False
         actual = hashlib.scrypt(
             password.encode("utf-8"),
-            salt=salt,  # Salt cũ từ bản ghi, KHÔNG sinh mới.
+            salt=salt,  # Stored salt from record, DO NOT generate a new one.
             n=record["n"],
             r=record["r"],
             p=record["p"],
@@ -238,8 +238,8 @@ def verify_password(password: str, record: dict) -> bool:
         )
         return hmac.compare_digest(actual, expected)
     except (KeyError, TypeError, ValueError, MemoryError):
-        # Trong hệ thống thực tế, phân biệt lỗi dữ liệu và lỗi tài nguyên
-        # trong log nội bộ, không ghi password hoặc digest vào log.
+        # In production systems, distinguish data errors from resource errors
+        # in internal logs; never log passwords or digests.
         return False
 
 
@@ -248,53 +248,53 @@ assert verify_password("example-only-do-not-use", demo_record)
 assert not verify_password("wrong-password", demo_record)
 ```
 
-Các điểm quan trọng:
+Key takeaways:
 
-- `secrets.token_bytes(16)` dùng CSPRNG; không lấy timestamp, username hay `random.random()` làm salt.
-- `hashlib.scrypt` tính đầu ra byte, không tạo chuỗi record tự mô tả; **ứng dụng phải lưu metadata** nếu sử dụng API này.
-- `maxmem` là giới hạn hỗ trợ trong API để tránh yêu cầu tài nguyên vượt mức, **không thay thế** giám sát RSS, giới hạn tiến trình, số worker hoặc rate limit.
-- So sánh bằng `hmac.compare_digest` đối với hai dãy byte đã được kiểm tra độ dài.
-- Ví dụ chỉ hỗ trợ **một** cấu hình có sẵn, tránh nhận `N,r,p` tùy ý. Hệ thống thực tế có thể dùng danh sách profile cũ đã phê duyệt và một cấu hình hiện hành cho hash mới.
-- Trong hệ thống đăng nhập thực, lỗi bản ghi hoặc hết tài nguyên đều phải **không cấp quyền**, nhưng cần được phân loại riêng trong quan sát nội bộ thay vì luôn ghi thành “người dùng nhập sai”.
+- `secrets.token_bytes(16)` uses a CSPRNG; do not use timestamps, usernames, or `random.random()` as a salt.
+- `hashlib.scrypt` computes raw output bytes and does not produce a self-describing record string; **the application must store metadata** when using this API.
+- `maxmem` is an API-level guard to prevent excessive resource requests, **not a substitute** for RSS monitoring, process limits, worker counts, or rate limiting.
+- Compare with `hmac.compare_digest` on two byte sequences whose lengths have already been checked.
+- The example supports only **one** preset profile to avoid accepting arbitrary `N,r,p`. Real systems can maintain an allowlist of approved legacy profiles and a current profile for new hashes.
+- In a real login system, record errors or resource exhaustion must **deny access**, but should be categorized separately in internal observability rather than always logged as “user entered wrong password.”
 
-Trong môi trường thực tế, việc chấp nhận hash cũ thường cần cơ chế kiểm tra version và danh sách tham số hợp lệ, không nên khóa cứng mọi bản ghi cũ theo cấu hình hiện tại như hàm ví dụ. Có thể dùng thư viện cấp cao cung cấp định dạng và API `verify` nếu nền tảng hỗ trợ.
+In production environments, accepting legacy hashes typically requires version checking and an allowlist of valid parameters rather than hardcoding all legacy records to the current profile as in the example function. Prefer a high-level library that provides a standard format and `verify` API if your platform supports it.
 
-### Vì sao phải xác minh với salt cũ?
+### Why Must You Verify with the Stored Salt?
 
 ```text
-ĐÚNG:
-  stored_record -> lấy salt cũ, N/r/p cũ
-  candidate     -> scrypt(candidate, salt cũ, N/r/p cũ)
-  so sánh an toàn với digest đã lưu
+CORRECT:
+  stored_record -> read stored salt, stored N/r/p
+  candidate     -> scrypt(candidate, stored salt, stored N/r/p)
+  securely compare against stored digest
 
-SAI:
-  candidate     -> sinh salt ngẫu nhiên mới
-  tạo record mới rồi so cả chuỗi với record cũ
+INCORRECT:
+  candidate     -> generate new random salt
+  build new record and compare the two strings
 ```
 
-Hai record của **cùng một mật khẩu** được tạo độc lập với salt mới thường khác nhau; đó là hành vi bình thường, không phải lỗi thuật toán.
+Two records for **the same password** generated independently with fresh salts will normally differ; that is expected behavior, not an algorithm bug.
 
-## 7. Chọn tham số: bảo mật ngoại tuyến và tải đăng nhập
+## 7. Choosing Parameters: Offline Security vs. Login Load
 
-Chi phí scrypt phải đủ lớn để khiến đối thủ trả thêm giá khi thử đoán ngoại tuyến, nhưng vẫn chấp nhận được đối với lượt xác minh hợp lệ. Không thể suy ra ngưỡng tối ưu chỉ từ một con số trên laptop.
+scrypt's cost must be high enough to impose meaningful cost on an adversary guessing offline, yet remain acceptable for legitimate verification requests. An optimal threshold cannot be inferred from a single number measured on a laptop.
 
-Một quy trình thực tế:
+A practical process:
 
-1. **Chọn thư viện và profile khởi đầu** dựa trên tài liệu hiện hành, yêu cầu tương thích và ngân sách tài nguyên. Ghi rõ phiên bản thư viện, hệ điều hành và phần cứng.
-2. **Benchmark nhiều mức `N,r,p`** trên hệ thống giống production, trước hết theo từng request rồi theo tải đồng thời.
-3. Đo thời gian trung vị và p95/p99, số phép xác minh/giây, CPU, **RAM cực đại**, băng thông bộ nhớ và độ sâu hàng đợi.
-4. **Giới hạn tài nguyên**: số phép KDF đang chạy cùng lúc, timeout, hàng đợi và áp dụng rate limit; không cho hash lỗi kích hoạt cấu hình quá nặng.
-5. Chọn cấu hình thỏa mục tiêu vận hành mà vẫn tăng giá của mỗi phép thử ngoại tuyến; ghi nhận ngày đánh giá lại và chiến lược nâng cấp hash.
+1. **Select a library and starting profile** based on current documentation, compatibility requirements, and resource budgets. Document the library version, OS, and hardware.
+2. **Benchmark multiple `N,r,p` levels** on a production-like system, first per request and then under concurrent load.
+3. Measure median and p95/p99 latency, verifications per second, CPU, **peak RAM**, memory bandwidth, and queue depth.
+4. **Enforce resource limits**: maximum concurrent KDF operations, timeouts, bounded queues, and rate limits; prevent malformed hashes from triggering excessive configurations.
+5. Choose a configuration that meets operational targets while raising the cost of each offline guess; record a review date and a hash upgrade strategy.
 
-Ví dụ, nếu vùng nhớ ROMix chính ở một profile là **32 MiB**, khi có 64 phép scrypt đang chạy đồng thời, phép nhân đơn giản cho ra:
+For example, if the primary ROMix memory region in a profile is **32 MiB**, with 64 concurrent scrypt operations, simple multiplication gives:
 
 \[
 64\times32\text{ MiB}=2048\text{ MiB}=2\text{ GiB}.
 \]
 
-Con số này **chưa tính overhead**. Nếu instance chỉ có 2 GiB RAM, không thể dành toàn bộ RAM cho scrypt mà bỏ qua ứng dụng, DB client, bộ đệm và hệ điều hành. Có thể cần giới hạn phép xác minh đồng thời xuống mức thấp hơn, dùng hàng đợi có giới hạn hoặc tăng tài nguyên.
+This figure **excludes overhead**. If an instance only has 2 GiB of RAM, you cannot dedicate all RAM to scrypt while ignoring the application, DB clients, caches, and OS. You may need to cap concurrent verifications lower, use a bounded queue, or increase resources.
 
-### Benchmark minh họa, không phải kết quả đo
+### Illustrative Benchmark, Not Production Results
 
 ```python
 from statistics import median
@@ -317,122 +317,122 @@ for n in (2**14, 2**15):
     print(n, "median_verify_cost_ms:", round(median(durations_ms), 1))
 ```
 
-Đoạn mã chỉ minh họa cách thu mẫu **độ trễ tính scrypt đơn lẻ** trên dữ liệu giả; nó không đo bộ nhớ thực tế, tải đồng thời hoặc giới hạn tốc độ của đối thủ. Để benchmark production, cần phép đo thêm RAM resident/native của tiến trình, số worker, giới hạn OpenSSL, khởi động/warm-up, tình huống request xấu và các percentile theo tải thực tế. Không chạy bài thử tải cao trên hệ thống đang phục vụ người dùng.
+This snippet only illustrates sampling **single-call scrypt latency** on synthetic data; it does not measure real memory, concurrent load, or an adversary's guessing rate. For production benchmarking, also measure process resident/native RAM, worker count, OpenSSL limits, warm-up behavior, bad-request paths, and percentiles under realistic load. Never run heavy load tests against a live user-facing system.
 
-## 8. scrypt so với Argon2id, bcrypt và PBKDF2
+## 8. scrypt Compared to Argon2id, bcrypt, and PBKDF2
 
-| Thuật toán | Điểm mạnh liên quan password hashing | Tham số chi phí chính | Giới hạn cần chú ý |
+| Algorithm | Password-Hashing Strengths | Primary Cost Parameters | Limitations to Note |
 | --- | --- | --- | --- |
-| **scrypt** | Memory-hard; có thể tăng yêu cầu bộ nhớ và công việc của mỗi phép thử. | `N,r,p` | Cần quản lý bộ nhớ và giới hạn tài nguyên; API thấp thường cần tự lưu metadata. |
-| **Argon2id** | Memory-hard, có các tham số bộ nhớ, thời gian và mức song song; thường được ưu tiên cho hệ thống mới. | `m,t,p` | Cần benchmark trên môi trường thật và dùng đúng verifier/định dạng. |
-| **bcrypt** | Được triển khai rộng, có work factor tăng chi phí tính toán. | `cost` | Nhiều triển khai có giới hạn 72 byte đầu vào; không có memory cost lớn như scrypt. |
-| **PBKDF2-HMAC** | Chuẩn hóa và phổ biến trong nhiều môi trường tương thích/tuân thủ. | `iterations` và PRF | Chủ yếu tăng chi phí tính toán, không memory-hard như scrypt/Argon2id. |
-| **SHA-256 đơn lẻ** | Nhanh và phù hợp cho kiểm tra toàn vẹn dữ liệu. | Không có work factor dành cho mật khẩu | **Không thích hợp** để lưu mật khẩu, kể cả chỉ thêm salt. |
+| **scrypt** | Memory-hard; raises both memory and computation requirements per guess. | `N,r,p` | Requires memory management and resource caps; low-level APIs often require manual metadata storage. |
+| **Argon2id** | Memory-hard with configurable memory, time, and parallelism; typically preferred for new systems. | `m,t,p` | Must be benchmarked on target hardware and used with proper verifier/format handling. |
+| **bcrypt** | Widely deployed, with a work factor that increases computational cost. | `cost` | Many implementations have a 72-byte input limit; lacks large memory cost like scrypt. |
+| **PBKDF2-HMAC** | Standardized and widely available in compatibility/compliance environments. | `iterations` and PRF | Primarily increases computational cost; not memory-hard like scrypt/Argon2id. |
+| **Plain SHA-256** | Fast and well-suited for data integrity checks. | No password work factor | **Unsuitable** for password storage, even with a salt. |
 
-Một lời gọi PBKDF2 có hàng trăm nghìn vòng và một lời gọi scrypt với `N=32768` là hai phép tính khác cấu trúc; không thể so mức chống đoán bằng cách so các con số thô. Tương tự, `p` của scrypt và `p` của Argon2id có ý nghĩa triển khai khác nhau.
+A PBKDF2 call with hundreds of thousands of iterations and a scrypt call with `N=32768` have completely different structures; guessing resistance cannot be compared by comparing raw parameter numbers. Likewise, scrypt's `p` and Argon2id's `p` have different implementation semantics.
 
-scrypt vẫn là một KDF được dùng trong các hệ thống hiện có; lựa chọn chuyển sang Argon2id hay tiếp tục dùng scrypt cần cân nhắc triển khai, mức độ được duy trì của thư viện, kiểm thử tương thích và cách nâng cấp bản hash của người dùng.
+scrypt remains a widely used KDF in existing systems; choosing between migrating to Argon2id or continuing with scrypt depends on implementation support, library maintenance, compatibility testing, and user hash upgrade paths.
 
-## 9. scrypt không thay thế các lớp bảo vệ khác
+## 9. scrypt Does Not Replace Other Security Layers
 
-### Salt, pepper và KDF
+### Salt, Pepper, and KDF
 
-- **Salt** ngẫu nhiên, riêng cho từng bản hash và được lưu cùng hash, làm giảm khả năng tận dụng chung phép tính giữa nhiều tài khoản.
-- **scrypt** làm các phép thử với từng salt trở nên tốn thời gian và bộ nhớ hơn.
-- **Pepper** nếu có là bí mật bổ sung được quản lý **tách khỏi** cơ sở dữ liệu hash, theo một thiết kế mật mã đã được đánh giá; không thể thay thế salt hay scrypt.
+- A random **salt**, unique per hash and stored alongside it, reduces the reuse of computation across multiple accounts.
+- **scrypt** makes guesses against each individual salt much more expensive in time and memory.
+- A **pepper**, if used, is an additional secret managed **separately from** the hash database under an evaluated cryptographic design; it cannot replace a salt or scrypt.
 
-Không tự trộn pepper vào salt theo cách không có đặc tả hoặc khả năng xoay vòng. Một thiết kế pepper thiếu kế hoạch quản lý khóa có thể khiến toàn bộ tài khoản không còn xác minh được khi khóa bị mất.
+Do not mix a pepper into a salt using an ad-hoc scheme without a specification or rotation capability. A pepper design lacking key management planning can render all accounts unverifiable if the key is lost.
 
-### Bảo vệ đường đăng nhập trực tuyến
+### Protecting the Online Login Path
 
-scrypt được tính ngay cả khi mật khẩu sai. Vì thế một lượng lớn yêu cầu đăng nhập có thể tiêu tốn CPU/RAM của máy chủ:
+scrypt is computed even when a password is incorrect. Therefore, a flood of login requests can exhaust server CPU/RAM:
 
-- Bật **rate limit đa tín hiệu** và kiểm soát tốc độ theo tài khoản/nguồn yêu cầu, không chỉ IP.
-- Giới hạn **số phép KDF đồng thời**, kích thước hàng đợi và cấu hình tối đa được phép đọc từ hash.
-- Xử lý tài khoản không tồn tại bằng thông báo chung; nếu dùng dummy KDF để giảm khác biệt thời gian, phải tính cả chi phí tài nguyên của bước đó.
-- Bảo vệ mọi request bằng TLS, không đưa mật khẩu vào URL, log, analytics, trace hoặc lỗi trả cho người dùng.
-- Dùng **MFA**, quản lý phiên và kiểm soát bất thường khi phù hợp; mật khẩu đúng chưa nhất thiết đủ để cấp quyền truy cập.
+- Enable **multi-signal rate limiting** and throttling by account/request source, not IP alone.
+- Limit **concurrent KDF operations**, queue size, and maximum parameters allowed to be parsed from hashes.
+- Handle nonexistent accounts with generic responses; if using a dummy KDF to reduce timing differences, include its resource cost in capacity planning.
+- Protect all requests with TLS, and never place passwords in URLs, logs, analytics, traces, or user-facing errors.
+- Use **MFA**, session management, and anomaly detection where appropriate; a correct password alone is not necessarily sufficient to grant access.
 
-**Rate limit không ngăn dò đoán ngoại tuyến** trên hash bị đánh cắp; ngược lại, work factor không thay thế các lớp chống bot và bảo vệ phiên của endpoint đăng nhập.
+**Rate limiting does not prevent offline guessing** on stolen hashes; conversely, a work factor does not replace bot defenses and session protection on the login endpoint.
 
-## 10. Nâng cấp tham số hoặc di chuyển thuật toán
+## 10. Upgrading Parameters or Migrating Algorithms
 
-Khả năng chỉnh `N,r,p` tạo ra yêu cầu quan trọng: **mỗi bản ghi phải biết cấu hình đã dùng khi tạo nó**. Khi tăng cost cho hash mới, không được giả định tất cả hash cũ tự nhiên có cost mới.
+Being able to tune `N,r,p` creates an essential requirement: **each record must record the configuration used to create it**. When raising the cost for new hashes, never assume all legacy hashes automatically inherit the new cost.
 
 ```mermaid
 flowchart TD
-    A["Người dùng gửi mật khẩu qua TLS"] --> B["Lấy record gồm salt và tham số scrypt cũ"]
-    B --> C["Kiểm tra schema và profile cũ được phép"]
-    C --> D["Dẫn xuất scrypt với salt, N/r/p cũ"]
-    D --> E{"Digest khớp?"}
-    E -- "Không" --> F["Từ chối xác thực, lỗi chung và ghi nhận nội bộ"]
-    E -- "Có" --> G{"Cần nâng cấp profile hoặc thuật toán?"}
-    G -- "Không" --> J["Kiểm tra trạng thái tài khoản, MFA"]
-    G -- "Có" --> H["Tạo hash mới với salt mới và cấu hình hiện hành"]
-    H --> I["Cập nhật có điều kiện theo bản ghi cũ"]
+    A["User submits password over TLS"] --> B["Fetch record with stored salt and scrypt params"]
+    B --> C["Validate schema and allowed legacy profile"]
+    C --> D["Derive scrypt with stored salt and N/r/p"]
+    D --> E{"Digest matches?"}
+    E -- "No" --> F["Reject authentication, generic error and internal logging"]
+    E -- "Yes" --> G{"Upgrade profile or algorithm?"}
+    G -- "No" --> J["Check account status and MFA"]
+    G -- "Yes" --> H["Create new hash with fresh salt and current profile"]
+    H --> I["Conditionally update against previous record"]
     I --> J
-    J --> K["Cấp phiên chỉ sau khi đủ điều kiện"]
+    J --> K["Issue session only after all checks pass"]
 ```
 
-Sau khi xác minh thành công bằng scrypt với profile cũ, ứng dụng có thể tạo hash mới bằng scrypt với profile mới hoặc bằng Argon2id. **Không thể trực tiếp chuyển đổi một hash scrypt thành Argon2id hash của mật khẩu gốc nếu không biết mật khẩu**. Nếu tài khoản không đăng nhập trong thời gian dài hoặc hash cũ không thể xác minh an toàn, cần có quy trình đặt lại mật khẩu.
+After successfully verifying with an old scrypt profile, the application can generate a new hash using an updated scrypt profile or Argon2id. **You cannot directly convert a scrypt hash into an Argon2id hash of the original password without knowing the password.** If an account has not logged in for a long time or a legacy hash can no longer be safely verified, a password reset flow is required.
 
-Để tránh ghi đè mật khẩu mới khi hai request cùng cập nhật, dùng phương thức cập nhật **có điều kiện** trên phiên bản record hoặc hash cũ. Quy tắc cập nhật phải xét cả thay đổi mật khẩu đồng thời và trạng thái tài khoản; chỉ rehash thành công không có nghĩa đã vượt qua yêu cầu MFA.
+To avoid overwriting a newer password when two requests update concurrently, perform a **conditional update** keyed on the record version or previous hash. Update rules must account for concurrent password changes and account state; a successful rehash alone does not mean MFA requirements have been satisfied.
 
-## 11. Các lỗi thường gặp khi triển khai scrypt
+## 11. Common Mistakes When Implementing scrypt
 
-| Sai lầm | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng scrypt nhưng mọi tài khoản có cùng salt. | Có thể nhận ra các hash giống nhau và tận dụng phép tính giữa các record. | Sinh salt riêng từ CSPRNG mỗi lần tạo hash. |
-| Tạo salt mới khi verify. | Mật khẩu đúng không tạo digest khớp với bản ghi cũ. | Dùng salt đã lưu trong record. |
-| Chỉ lưu digest, không lưu `N,r,p` và salt. | Không thể xác minh chính xác sau thay đổi cấu hình. | Lưu đủ metadata, định dạng có phiên bản. |
-| Cho record tùy ý chỉ định `N` cực lớn. | Có thể làm hết RAM/CPU hoặc gây DoS. | Kiểm tra profile được phê duyệt, giới hạn bộ nhớ và số verify đồng thời. |
-| Nghĩ `p=4` luôn làm RAM gấp bốn. | Hiểu nhầm giữa số nhánh công việc và bộ nhớ của từng triển khai. | Tính vùng nhớ chính, rồi đo peak RAM thực tế. |
-| Nghĩ `N=2^15` mạnh hơn Argon2id `t=3` vì số lớn hơn. | So sánh tham số khác đơn vị/cơ chế. | Dựa vào mô hình đe dọa và đo thực tế cho từng KDF. |
-| Coi salt 128 bit là cộng 128 bit cho entropy mật khẩu. | Mật khẩu yếu vẫn có thể bị thử trúng sớm. | Đánh giá mật khẩu khó đoán và chi phí phép thử riêng biệt. |
-| Tự viết ROMix/BlockMix để tối ưu. | Tăng nguy cơ sai thuật toán, lỗi bảo mật và không tương thích. | Dùng triển khai được duy trì, có kiểm thử/đánh giá. |
-| Tăng `N` không kiểm tra tải đồng thời. | Xác minh chậm, OOM hoặc mất khả năng phục vụ. | Benchmark latency, throughput và RAM theo nhiều mức đồng thời. |
-| Chỉ dựa vào scrypt để chống chiếm tài khoản. | Không ngăn credential stuffing và lộ phiên. | Kết hợp MFA, rate limit, giám sát và quản lý phiên. |
+| Using scrypt with the same salt across all accounts. | Identical hashes become detectable and computation can be shared across records. | Generate a unique CSPRNG salt for every hash creation. |
+| Generating a new salt during verification. | The correct password fails to produce a matching digest against the stored record. | Use the salt stored in the record. |
+| Storing only the digest without `N,r,p` and salt. | Cannot verify accurately after configuration changes. | Store complete metadata in a versioned format. |
+| Allowing arbitrary records to specify huge `N` values. | Can exhaust RAM/CPU or cause DoS. | Enforce approved profile checks, memory caps, and concurrency limits. |
+| Assuming `p=4` always quadruples RAM. | Confuses work branches with implementation-specific memory allocation. | Calculate core memory, then measure actual peak RAM. |
+| Assuming `N=2^15` is stronger than Argon2id `t=3` because the number is larger. | Compares parameters with different units and mechanisms. | Evaluate based on threat model and real measurements for each KDF. |
+| Treating a 128-bit salt as adding 128 bits of entropy to the password. | Weak passwords can still be guessed quickly. | Evaluate password unpredictability and per-guess cost separately. |
+| Implementing custom ROMix/BlockMix for optimization. | Increases risk of algorithm bugs, security flaws, and incompatibility. | Use a maintained, tested, and reviewed implementation. |
+| Increasing `N` without testing concurrent load. | Slow verification, OOM, or service outage. | Benchmark latency, throughput, and RAM across concurrency levels. |
+| Relying solely on scrypt to prevent account takeover. | Does not prevent credential stuffing or session hijacking. | Combine with MFA, rate limiting, monitoring, and session management. |
 
-## 12. Tình huống thực hành
+## 12. Practical Scenarios
 
-**Tình huống A — Hai bản hash khác nhau dù mật khẩu giống nhau.** Một người đổi mật khẩu thành đúng chuỗi đang dùng, ứng dụng tạo record scrypt mới và nhận digest khác record cũ.
+**Scenario A — Two hashes differ for the same password.** A user changes their password to the exact same string currently in use; the application creates a new scrypt record and gets a different digest from the old record.
 
-*Giải thích:* Mỗi lần hash có salt mới. Hai digest khác nhau là điều mong đợi; hệ thống xác minh bằng salt đúng của từng record, không dựa vào việc so sánh hai chuỗi hash.
+*Explanation:* Each hash generation uses a fresh salt. Two different digests are expected; the system verifies using each record's stored salt, not by comparing two hash strings.
 
-**Tình huống B — RAM tăng đột biến khi đăng nhập cao điểm.** Một instance chạy 80 lần scrypt đồng thời ở cấu hình có vùng nhớ ROMix chính khoảng 32 MiB mỗi phép.
+**Scenario B — Sudden RAM spike during peak login traffic.** An instance runs 80 concurrent scrypt calls with a profile whose main ROMix memory is roughly 32 MiB per call.
 
-*Giải thích:* Riêng vùng nhớ chủ đạo ước tính `80 × 32 MiB = 2.560 MiB = 2,5 GiB`, chưa tính overhead. Cần giảm số phép KDF thực sự chạy đồng thời, đo peak RAM và thiết lập hàng đợi/backpressure, rate limit, scale theo tải.
+*Explanation:* Core memory alone is estimated at `80 × 32 MiB = 2,560 MiB = 2.5 GiB`, excluding overhead. You must reduce concurrent KDF executions, measure peak RAM, and enforce bounded queues/backpressure, rate limiting, and load scaling.
 
-**Tình huống C — Định tăng N cho mọi tài khoản bằng cách thay cấu hình ứng dụng.** Sau khi thay `N`, code mới tính lại scrypt bằng tham số mới rồi so với digest lưu cũ.
+**Scenario C — Attempting to raise N for all accounts by changing app config.** After increasing `N`, new code recomputes scrypt with the new parameter and compares against the old stored digest.
 
-*Giải thích:* Hash cũ phải được xác minh bằng `N,r,p` đã dùng khi tạo. Sau khi mật khẩu đúng, mới tạo hash mới với salt và profile hiện hành, cập nhật có điều kiện.
+*Explanation:* Legacy hashes must be verified using the `N,r,p` used at creation time. Only after the password is verified correct should a new hash be generated with a fresh salt and current profile, then conditionally updated.
 
-**Tình huống D — Đối thủ có bảng hash và danh sách mật khẩu phổ biến.** Hệ thống dùng scrypt có salt riêng và cost phù hợp, nhưng người dùng đặt mật khẩu `123456`.
+**Scenario D — An adversary has the hash table and a common-password list.** The system uses scrypt with per-record salts and an appropriate cost, but a user chose `123456`.
 
-*Giải thích:* Salt buộc đối thủ tính cho từng bản ghi và scrypt làm mỗi phép thử tốn tài nguyên. Nhưng mật khẩu rất phổ biến vẫn có thể nằm ngay trong những ứng viên đầu tiên. Cần chính sách mật khẩu mạnh, phát hiện mật khẩu đã lộ, MFA và kế hoạch ứng phó rò rỉ.
+*Explanation:* Salt forces per-record computation and scrypt makes each guess resource-intensive. However, very common passwords can still appear among the very first candidates tested. Strong password policies, breached-password detection, MFA, and breach response plans are required.
 
-### Checklist trước khi đưa scrypt vào production
+### Pre-Production Checklist for scrypt
 
-- [ ] Hiểu vì sao password KDF memory-hard khác SHA-256 thông thường và khác mã hóa hai chiều.
-- [ ] Dùng thư viện scrypt được bảo trì; không tự triển khai ROMix, BlockMix.
-- [ ] Tạo salt riêng bằng CSPRNG cho từng bản hash, thường chọn 16 byte hoặc theo yêu cầu thư viện.
-- [ ] Lưu thuật toán/phiên bản, `N,r,p`, salt, `dklen` và digest trong record được định nghĩa rõ.
-- [ ] Xác minh bằng tham số và salt đã lưu, so sánh digest bằng API an toàn.
-- [ ] Dùng whitelist profile được phê duyệt, giới hạn cost, bộ nhớ, kích thước đầu vào, số phép KDF đồng thời.
-- [ ] Benchmark độ trễ, peak RAM, thông lượng và tải đồng thời trên hạ tầng đại diện.
-- [ ] Có quy trình nâng cấp hash sau đăng nhập thành công và cập nhật record có điều kiện.
-- [ ] Bảo vệ bảng hash, backup và secrets; không log mật khẩu, pepper hoặc digest đầy đủ.
-- [ ] Kết hợp rate limit, MFA, giám sát bất thường và chính sách phiên an toàn.
+- [ ] Understand why a memory-hard password KDF differs from plain SHA-256 and two-way encryption.
+- [ ] Use a maintained scrypt library; never implement ROMix or BlockMix yourself.
+- [ ] Generate a unique salt via CSPRNG for every hash, commonly 16 bytes or per library requirements.
+- [ ] Store algorithm/version, `N,r,p`, salt, `dklen`, and digest in a clearly defined record format.
+- [ ] Verify using stored parameters and salt, and compare digests with a timing-safe API.
+- [ ] Enforce an approved profile allowlist, bounding cost, memory, input size, and concurrent KDF calls.
+- [ ] Benchmark latency, peak RAM, throughput, and concurrent load on representative infrastructure.
+- [ ] Have a post-login hash upgrade process with conditional record updates.
+- [ ] Protect hash tables, backups, and secrets; never log passwords, peppers, or full digests.
+- [ ] Combine rate limiting, MFA, anomaly monitoring, and secure session policies.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**scrypt là password KDF memory-hard**, được thiết kế để tăng chi phí thử đoán mật khẩu bằng cả công việc tính toán lẫn yêu cầu bộ nhớ. Các tham số `N,r,p` phải được chọn theo mô hình tấn công, khả năng vận hành và benchmark thực tế. Salt ngẫu nhiên riêng làm các bản hash độc lập; scrypt khiến mỗi phép thử theo salt ấy tốn kém hơn.
+**scrypt is a memory-hard password KDF** designed to raise the cost of password guessing using both computation and memory requirements. Parameters `N,r,p` must be selected based on the threat model, operational capacity, and real benchmarks. Unique random salts keep hash records independent; scrypt makes each guess against that salt more expensive.
 
-Khi triển khai, hãy **lưu đầy đủ metadata**, xác minh bằng salt/cost cũ và chỉ rehash với salt mới sau khi mật khẩu được xác minh đúng. Bảo vệ đăng nhập bằng rate limit, MFA, quản lý phiên và kiểm soát tài nguyên vì cùng chi phí KDF tác động tới cả đối thủ lẫn máy chủ hợp lệ.
+When implementing scrypt, **store complete metadata**, verify with stored salt/cost, and rehash with a fresh salt only after the password has been verified correct. Protect login endpoints with rate limiting, MFA, session management, and resource controls because the same KDF cost affects both adversaries and legitimate servers.
 
-### Tài liệu tham khảo
+### References
 
-- RFC 7914, [The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — định nghĩa chuẩn, PBKDF2, ROMix, BlockMix và tham số `N,r,p`.
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — thực hành chọn Argon2id, scrypt, bcrypt, PBKDF2, salt và hiệu chỉnh work factor.
-- Python, [`hashlib.scrypt` documentation](https://docs.python.org/3/library/hashlib.html#hashlib.scrypt) — API và tham số của thư viện chuẩn.
-- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — các nguyên tắc lưu và xác minh bí mật xác thực.
+- RFC 7914, [The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — standard definition, PBKDF2, ROMix, BlockMix, and `N,r,p` parameters.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — guidance on choosing Argon2id, scrypt, bcrypt, PBKDF2, salts, and tuning work factors.
+- Python, [`hashlib.scrypt` documentation](https://docs.python.org/3/library/hashlib.html#hashlib.scrypt) — standard library API and parameters.
+- NIST, [SP 800-63B: Digital Identity Guidelines](https://pages.nist.gov/800-63-4/sp800-63b.html) — principles for storing and verifying authentication secrets.

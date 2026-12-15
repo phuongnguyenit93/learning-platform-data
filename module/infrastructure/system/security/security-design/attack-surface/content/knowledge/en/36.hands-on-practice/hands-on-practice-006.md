@@ -1,367 +1,367 @@
-# Tìm surface bị bỏ quên
+# Finding Forgotten Surface
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau bài thực hành này, người học có thể:
+After this hands-on practice, learners can:
 
-- Nhận diện các loại tài sản và điểm vào thường bị bỏ sót trong inventory attack surface.
-- Kết hợp dữ liệu DNS, chứng thư, cloud, code, CI/CD, identity, network và quan sát vận hành để tìm tài sản chưa được quản lý.
-- Phân biệt tài sản mới, tài sản cũ, shadow IT, tài sản orphaned và dấu vết không còn hoạt động.
-- Xác minh quyền sở hữu, khả năng truy cập, mục đích và mức độ nhạy cảm của tài sản.
-- Ưu tiên xử lý theo khả năng tiếp cận, quyền, dữ liệu, mức phơi lộ và bằng chứng.
-- Thiết lập quy trình phát hiện liên tục và cập nhật inventory khi hệ thống thay đổi.
+- Identify asset types and entry points commonly missed in attack surface inventories.
+- Combine DNS, certificate, cloud, code, CI/CD, identity, network, and operational telemetry to uncover unmanaged assets.
+- Distinguish new assets, legacy assets, shadow IT, orphaned assets, and inactive remnants.
+- Verify ownership, reachability, purpose, and sensitivity of discovered assets.
+- Prioritize remediation based on reachability, privileges, data, exposure level, and evidence.
+- Establish continuous discovery processes and inventory updates whenever systems change.
 
-## 1. Tình huống thực hành
+## 1. Practice Scenario
 
-Một công ty cho rằng inventory attack surface của mình đã đầy đủ vì đã ghi nhận website chính, API gateway, các cụm Kubernetes production và database. Trong một đợt rà soát, nhóm an ninh phát hiện nhiều tài sản không xuất hiện trong danh sách:
+A company believes its attack surface inventory is complete because it tracks the main website, API gateway, production Kubernetes clusters, and databases. During a review, the security team discovers numerous assets absent from the catalog:
 
-- Một subdomain thử nghiệm còn trỏ tới load balancer cũ.
-- Một API version cũ vẫn hoạt động và có chức năng export dữ liệu.
-- Một hostname quản trị được tạo bởi nhóm dự án nhưng không có owner hiện tại.
-- Một storage bucket chứa bản export và log cũ.
-- Một cloud function có quyền đọc secret và gọi metadata service.
-- Một webhook receiver được cấu hình từ SaaS nhưng không nằm trong sơ đồ luồng dữ liệu.
-- Một IPv6 address có listener khác với cấu hình IPv4 đã rà soát.
-- Một CI runner cũ còn credential triển khai production.
+- A test subdomain still pointing to a legacy load balancer.
+- An old API version still active and offering a data export function.
+- An administrative hostname created by a project team lacking a current owner.
+- A storage bucket containing old exports and logs.
+- A cloud function permitted to read secrets and call the metadata service.
+- A webhook receiver configured from SaaS yet missing from data flow diagrams.
+- An IPv6 address running a different listener than the reviewed IPv4 configuration.
+- A legacy CI runner retaining production deployment credentials.
 
-Các tài sản này xuất hiện vì hệ thống thay đổi qua nhiều nhóm, cloud account, nhà cung cấp và vòng đời release. Inventory được cập nhật thủ công theo dự án nên không theo kịp DNS, tài nguyên tạm, tích hợp mới và endpoint cũ.
+These assets emerged because systems evolved across multiple teams, cloud accounts, vendors, and release cycles. Because the inventory was updated manually on a per-project basis, it fell behind DNS changes, temporary resources, new integrations, and legacy endpoints.
 
-Bài thực hành xây dựng quy trình tìm surface bị bỏ quên bằng nhiều nguồn dữ liệu, sau đó xác minh từng phát hiện và đưa vào inventory có owner.
+This practice establishes a multi-source workflow to locate forgotten surface, verify each finding, and bring assets under owned inventory.
 
-## 2. Surface bị bỏ quên là gì?
+## 2. What Is Forgotten Surface?
 
-Surface bị bỏ quên là tài sản, điểm vào, đường giao tiếp, danh tính hoặc chức năng có ảnh hưởng tới khả năng bị tấn công nhưng chưa được ghi nhận, chưa có owner rõ ràng, chưa được đánh giá hoặc không còn nằm trong quy trình kiểm soát hiện tại.
+Forgotten surface comprises assets, entry points, communication paths, identities, or functions that affect attackability yet remain unrecorded, lack clear owners, remain unassessed, or fall outside current control processes.
 
-Các thuật ngữ thường gặp:
+Common terms:
 
-- **Shadow IT:** hệ thống hoặc dịch vụ được triển khai, mua hoặc tích hợp ngoài quy trình quản lý chính thức.
-- **Orphaned asset:** tài sản còn tồn tại nhưng owner đã rời nhóm, dự án kết thúc hoặc không ai chịu trách nhiệm.
-- **Forgotten endpoint:** API, route, hostname hoặc cổng quản trị cũ vẫn hoạt động sau khi chức năng đã thay thế.
-- **Temporary asset:** môi trường thử nghiệm, preview, ephemeral deployment hoặc tài nguyên hỗ trợ được tạo tạm nhưng chưa được dọn.
-- **Unmanaged integration:** webhook, OAuth app, SaaS connector, service account hoặc API key chưa có inventory và owner.
-- **Unknown exposure:** tài sản có thể truy cập từ một miền mạng nhưng khả năng tiếp cận hoặc kiểm soát chưa được xác minh.
+- **Shadow IT:** systems or services deployed, procured, or integrated outside formal governance processes.
+- **Orphaned asset:** an existing asset whose owner has left the team, whose project ended, or for which no one is accountable.
+- **Forgotten endpoint:** legacy APIs, routes, hostnames, or admin ports remaining active after functions were superseded.
+- **Temporary asset:** test environments, previews, ephemeral deployments, or support resources created temporarily and never cleaned up.
+- **Unmanaged integration:** webhooks, OAuth apps, SaaS connectors, service accounts, or API keys missing from inventory and ownership.
+- **Unknown exposure:** an asset reachable from a network domain whose reachability or controls have not been verified.
 
-Không phải mọi bản ghi cũ đều là tài sản đang hoạt động. DNS record có thể đã stale, certificate có thể còn hạn dù service đã tắt, IP có thể được tái cấp cho chủ thể khác. Cần xác minh bằng nhiều nguồn và ghi rõ mức tin cậy trước khi kết luận.
+Not every legacy record represents an active asset. DNS records may be stale, certificates may remain valid after a service shuts down, and IPs may be reassigned to other entities. Verify via multiple sources and record confidence levels before drawing conclusions.
 
-## 3. Vì sao surface bị bỏ quên nguy hiểm?
+## 3. Why Is Forgotten Surface Dangerous?
 
-Tài sản ngoài inventory thường không được vá, không có logging, không có owner và không nằm trong quy trình review. Kẻ tấn công có thể tìm thấy chúng trước đội vận hành vì DNS, certificate, cloud endpoint hoặc API vẫn công khai.
+Uninventoried assets typically go unpatched, unlogged, unowned, and unreviewed. Attackers can discover them ahead of operations because DNS, certificates, cloud endpoints, or APIs remain public.
 
-| Nhóm bị bỏ sót | Nguyên nhân phổ biến | Rủi ro |
+| Overlooked Category | Common Causes | Risks |
 |---|---|---|
-| Subdomain và hostname cũ | Dự án ngừng nhưng DNS chưa xóa | Subdomain takeover, trang cũ, endpoint thử nghiệm |
-| API version cũ | Client cũ còn dùng hoặc chưa có deprecation | Authorization yếu, dữ liệu cũ, chức năng chưa được vá |
-| IPv6 | Chỉ rà soát IPv4 hoặc firewall rule chưa đồng bộ | Listener hoặc policy khác với đường IPv4 |
-| Cloud resource tạm | Preview, test, sandbox hoặc PoC không được dọn | Public storage, function, database hoặc console bị lộ |
-| SaaS và webhook | Tích hợp do nhóm nghiệp vụ tự tạo | Data flow không rõ, token dài hạn, webhook giả mạo |
-| Identity và credential | Service account hoặc API key không có owner | Quyền tồn tại sau khi dự án kết thúc |
-| CI/CD và build | Runner, artifact registry hoặc deploy key cũ | Đường vào supply chain và production |
-| Storage và backup | Snapshot, export hoặc bucket cũ | Rò rỉ dữ liệu và credential |
-| Management plane | Dashboard hoặc console phụ không có trong sơ đồ | Quyền quản trị tập trung và khả năng thay đổi hệ thống |
-| Egress và callback | Luồng outbound không được kiểm kê | Rò rỉ dữ liệu, SSRF hoặc kết nối tới dịch vụ ngoài |
+| Legacy subdomains and hostnames | Project ended but DNS left behind | Subdomain takeover, stale pages, test endpoints |
+| Legacy API versions | Old clients still use them or deprecation missed | Weak authorization, stale data, unpatched functions |
+| IPv6 | Only IPv4 reviewed or firewall rules out of sync | Listeners or policies differing from IPv4 paths |
+| Temporary cloud resources | Previews, tests, sandboxes, or PoCs not cleaned up | Exposed public storage, functions, databases, or consoles |
+| SaaS and webhooks | Integrations set up directly by business teams | Unclear data flows, long-lived tokens, spoofed webhooks |
+| Identities and credentials | Unowned service accounts or API keys | Permissions persisting after project completion |
+| CI/CD and build | Old runners, artifact registries, or deploy keys | Entry points into supply chain and production |
+| Storage and backups | Old snapshots, exports, or buckets | Data and credential leakage |
+| Management plane | Secondary dashboards or consoles absent from diagrams | Centralized admin privileges and system modification capabilities |
+| Egress and callbacks | Uninventoried outbound flows | Data exfiltration, SSRF, or external connections |
 
-Một tài sản bị bỏ quên có thể trở thành mắt xích đầu tiên của attack path. Ví dụ, subdomain cũ trỏ tới dịch vụ cloud không còn owner; kẻ tấn công chiếm được hostname đó, thu thập token từ callback hoặc lợi dụng trust giữa ứng dụng và dịch vụ nội bộ.
+A forgotten asset can serve as the initial link in an attack path. For example, a stale subdomain pointing to an unowned cloud service could let an attacker claim that hostname, harvest callback tokens, or exploit trust between applications and internal services.
 
-## 4. Các nhóm surface thường bị bỏ sót
+## 4. Commonly Overlooked Surface Categories
 
-### 4.1. DNS, domain và certificate
+### 4.1. DNS, Domains, and Certificates
 
-Tìm các bản ghi A, AAAA, CNAME, MX, TXT, NS, SRV và các subdomain liên quan. Đặc biệt chú ý:
+Inspect A, AAAA, CNAME, MX, TXT, NS, SRV records and associated subdomains. Pay special attention to:
 
-- Subdomain của staging, dev, test, preview, demo, beta, old, legacy và admin.
-- CNAME trỏ tới dịch vụ cloud/SaaS không còn được quản lý.
-- Hostname có certificate nhưng không có trong inventory.
-- Domain phụ dùng cho upload, download, image, static asset, callback hoặc API.
-- Wildcard DNS hoặc wildcard certificate che giấu số lượng host thực tế.
-- IPv6 AAAA record có thể dẫn tới địa chỉ và listener khác IPv4.
+- Subdomains for `staging`, `dev`, `test`, `preview`, `demo`, `beta`, `old`, `legacy`, and `admin`.
+- CNAMEs pointing to unmanaged cloud/SaaS services.
+- Hostnames holding certificates yet absent from inventory.
+- Secondary domains used for uploads, downloads, images, static assets, callbacks, or APIs.
+- Wildcard DNS or wildcard certificates masking actual host counts.
+- IPv6 AAAA records pointing to addresses and listeners distinct from IPv4.
 
-Certificate Transparency log có thể giúp nhận diện hostname từng được cấp certificate công khai. Đây là nguồn khám phá, không phải bằng chứng một dịch vụ đang hoạt động hoặc thuộc quyền sở hữu hiện tại.
+Certificate Transparency logs help identify hostnames ever issued public certificates. This is a discovery source—not proof that a service is active or currently owned.
 
-### 4.2. API, web application và giao thức
+### 4.2. APIs, Web Applications, and Protocols
 
-Tìm endpoint cũ, route ẩn, API version, GraphQL schema, gRPC service, WebSocket, webhook, file upload/download, health/debug endpoint và admin route. Đối chiếu API specification với route thực tế, gateway, code và log.
+Search for legacy endpoints, hidden routes, API versions, GraphQL schemas, gRPC services, WebSockets, webhooks, file upload/download paths, health/debug endpoints, and admin routes. Reconcile API specifications against actual routes, gateways, code, and logs.
 
-Các dấu hiệu đáng chú ý:
+Notable indicators:
 
-- `/v1`, `/legacy`, `/internal`, `/debug`, `/test`, `/export` hoặc route không có trong tài liệu.
-- GraphQL introspection hoặc resolver chưa được review.
-- WebSocket endpoint không có trong API inventory.
-- Endpoint callback nhận dữ liệu từ bên ngoài nhưng thiếu owner.
-- Giao thức phụ như FTP, SFTP, SMTP, SSH, RDP hoặc database listener.
-- HTTP/HTTPS listener trên IPv6 chưa được kiểm tra.
+- `/v1`, `/legacy`, `/internal`, `/debug`, `/test`, `/export`, or undocumented routes.
+- Unreviewed GraphQL introspection or resolvers.
+- WebSocket endpoints absent from API inventory.
+- Callback endpoints accepting external inputs without owners.
+- Secondary protocols such as FTP, SFTP, SMTP, SSH, RDP, or database listeners.
+- Unchecked HTTP/HTTPS listeners on IPv6.
 
-### 4.3. Cloud, container và serverless
+### 4.3. Cloud, Containers, and Serverless
 
-Rà soát cloud account, project, subscription, region và cluster. Tìm resource không có tag owner, tài nguyên được tạo ngoài IaC, load balancer cũ, public IP, bucket, snapshot, function, managed database, queue và container registry.
+Audit cloud accounts, projects, subscriptions, regions, and clusters. Look for resources lacking owner tags, out-of-IaC resources, legacy load balancers, public IPs, buckets, snapshots, functions, managed databases, queues, and container registries.
 
-Trong Kubernetes, chú ý namespace thử nghiệm, Service kiểu LoadBalancer/NodePort, Ingress cũ, orphaned PVC, CronJob, Job, custom resource, dashboard, operator và service account. Một resource không còn Pod đang chạy vẫn có thể để lại storage, public endpoint hoặc credential.
+In Kubernetes, examine test namespaces, `LoadBalancer`/`NodePort` Services, legacy Ingresses, orphaned PVCs, CronJobs, Jobs, custom resources, dashboards, operators, and service accounts. A resource with no running Pods may still leave behind storage, public endpoints, or credentials.
 
-### 4.4. Identity, secret và tích hợp
+### 4.4. Identities, Secrets, and Integrations
 
-Tìm user, group, service account, OAuth client, API key, access key, SSH key, certificate, webhook secret và token không có owner hoặc không có ngày hết hạn. Đối chiếu danh tính với workload, pipeline, SaaS integration và cloud IAM.
+Search for unowned or non-expiring users, groups, service accounts, OAuth clients, API keys, access keys, SSH keys, certificates, webhook secrets, and tokens. Reconcile identities with workloads, pipelines, SaaS integrations, and cloud IAM.
 
-Credential cũ có thể tiếp tục có quyền dù tài sản ban đầu đã ngừng. Cần xác minh last-used, scope, issuer, audience, quyền được gán và quy trình thu hồi. Không đưa giá trị secret vào inventory hoặc báo cáo.
+Old credentials can retain privileges long after the original asset stops running. Verify last-used timestamps, scopes, issuers, audiences, granted permissions, and revocation processes. Never place secret values into inventories or reports.
 
-### 4.5. CI/CD, developer tooling và supply chain
+### 4.5. CI/CD, Developer Tooling, and Supply Chain
 
-Kiểm kê runner, agent, build service, artifact registry, package repository, preview deployment, code hosting integration, deploy key và webhook. Xác định runner có thể truy cập production network, secret store hoặc management plane không.
+Inventory runners, agents, build services, artifact registries, package repositories, preview deployments, code hosting integrations, deploy keys, and webhooks. Determine whether runners can reach production networks, secret stores, or management planes.
 
-Các môi trường preview theo pull request có thể tạo hostname và endpoint mới tự động. Cần kiểm soát thời hạn tồn tại, dữ liệu được dùng, credential, quyền mạng và việc dọn sau khi merge hoặc đóng pull request.
+Pull-request preview environments can automatically spin up new hostnames and endpoints. Control lifespans, permitted data, credentials, network permissions, and cleanup upon PR merge or closure.
 
-### 4.6. Storage, backup và observability
+### 4.6. Storage, Backups, and Observability
 
-Rà soát bucket, file share, snapshot, disk image, backup, export, log archive, metrics endpoint, tracing collector và dashboard. Các tài sản này thường chứa dữ liệu nhạy cảm hoặc thông tin hạ tầng dù không phải ứng dụng chính.
+Inspect buckets, file shares, snapshots, disk images, backups, exports, log archives, metrics endpoints, tracing collectors, and dashboards. These assets often contain sensitive data or infrastructure details even though they are not primary applications.
 
-Đặc biệt kiểm tra quyền public/read, presigned URL, lifecycle, retention, encryption, access log và danh tính có thể tải dữ liệu.
+Specifically check public/read permissions, presigned URLs, lifecycles, retention, encryption, access logs, and identities able to download data.
 
-### 4.7. Bên thứ ba và hệ thống ngoại vi
+### 4.7. Third Parties and Peripheral Systems
 
-Các hệ thống SaaS, payment provider, email provider, analytics, support portal, CRM, identity broker và managed service có thể tạo endpoint hoặc luồng dữ liệu ngoài sơ đồ. Ghi owner hợp đồng, technical owner, dữ liệu trao đổi, phương thức xác thực, webhook và quy trình offboarding.
+SaaS tools, payment providers, email providers, analytics, support portals, CRMs, identity brokers, and managed services can introduce undocumented endpoints or data flows. Record contract owners, technical owners, exchanged data, authentication methods, webhooks, and offboarding processes.
 
-## 5. Quy trình tìm surface bị bỏ quên
+## 5. Process for Finding Forgotten Surface
 
-### Bước 1 — Chốt phạm vi và quyền khám phá
+### Step 1 — Lock Scope and Discovery Authorization
 
-Ghi module, domain gốc, cloud account, project, region, cluster, môi trường, đơn vị sở hữu và thời điểm kiểm kê. Xác định rõ tài sản thuộc tổ chức, tài sản do nhà cung cấp quản lý và phạm vi được phép kiểm tra.
+Document modules, root domains, cloud accounts, projects, regions, clusters, environments, owning units, and inventory timestamps. Clearly separate organization-owned assets, vendor-managed assets, and authorized testing boundaries.
 
-Trước khi chạy discovery chủ động, xác nhận dải mạng, hostname, tài khoản, thời gian và mức tải được phép. Ưu tiên nguồn dữ liệu thụ động và API inventory có quyền đọc. Không mở rộng sang domain, IP hoặc tài khoản bên thứ ba chỉ vì chúng xuất hiện trong một bản ghi.
+Before active discovery, confirm permitted network ranges, hostnames, accounts, timeframes, and load limits. Prioritize passive sources and read-only inventory APIs. Never expand into third-party domains, IPs, or accounts merely because they appear in a record.
 
-### Bước 2 — Tạo baseline từ inventory hiện có
+### Step 2 — Build a Baseline from Existing Inventory
 
-Thu thập asset ID, hostname, IP, service, owner, environment, business purpose, data classification, network zone và trạng thái. Chuẩn hóa chữ hoa/thường, FQDN, IPv4/IPv6, cloud resource ID và tên service để giảm bản ghi trùng.
+Gather asset IDs, hostnames, IPs, services, owners, environments, business purposes, data classifications, network zones, and statuses. Normalize casing, FQDNs, IPv4/IPv6, cloud resource IDs, and service names to minimize duplicate records.
 
-Ghi snapshot và nguồn. Nếu hai nguồn mâu thuẫn, giữ cả hai bằng chứng và đánh dấu cần xác minh; không tự chọn nguồn thuận tiện.
+Record snapshot and source. When two sources conflict, preserve both pieces of evidence and flag for verification; never arbitrarily pick the convenient source.
 
-### Bước 3 — Khám phá từ DNS và certificate
+### Step 3 — Discover from DNS and Certificates
 
-Đối chiếu zone file hoặc DNS provider API, passive DNS, certificate inventory và Certificate Transparency. Tìm host mới, host cũ, CNAME chưa rõ đích, AAAA record và certificate không có owner.
+Reconcile zone files or DNS provider APIs, passive DNS, certificate inventories, and Certificate Transparency. Identify new hosts, legacy hosts, CNAMEs with unclear targets, AAAA records, and unowned certificates.
 
-Với mỗi hostname mới, kiểm tra:
+For each new hostname, check:
 
-- Domain có thuộc phạm vi tổ chức hoặc vendor được ủy quyền không?
-- DNS hiện trỏ tới tài nguyên nào và thời điểm record được thay đổi?
-- Có listener hoặc response từ dịch vụ không?
-- Certificate có SAN, issuer, thời hạn và fingerprint gì?
-- Host có trong IaC, CMDB, repository hoặc release record không?
-- CNAME có trỏ tới dịch vụ cloud/SaaS đã bị xóa hoặc không còn được kiểm soát không?
+- Does the domain belong to the organization or an authorized vendor?
+- Which resource does DNS currently point to, and when did the record change?
+- Is a listener or service response present?
+- What are the certificate's SANs, issuer, validity period, and fingerprint?
+- Does the host appear in IaC, CMDB, repositories, or release records?
+- Does a CNAME point to a deleted or unmanaged cloud/SaaS resource?
 
-Không kết luận takeover chỉ dựa trên CNAME hoặc lỗi phân giải. Cần xác minh trạng thái resource đích và quyền kiểm soát theo quy trình được phép.
+Never conclude takeover vulnerability solely from a CNAME or resolution error. Verify target resource status and control through authorized procedures.
 
-### Bước 4 — Khám phá từ cloud và hạ tầng
+### Step 4 — Discover from Cloud and Infrastructure
 
-Đối chiếu cloud resource inventory theo mọi account/project/region trong phạm vi. Tìm public IP, load balancer, listener, storage, database, function, container service, snapshot, key, secret, queue và tài nguyên không có tag owner.
+Inspect cloud resource inventories across all in-scope accounts/projects/regions. Locate public IPs, load balancers, listeners, storage, databases, functions, container services, snapshots, keys, secrets, queues, and unowned/untagged resources.
 
-So sánh resource với IaC và deployment record. Tài nguyên không có trong IaC có thể là thay đổi thủ công, tài nguyên do controller tạo, tài nguyên tạm hoặc tài nguyên ngoài quản lý. Cần truy vết creator, audit event, tag, network attachment và phụ thuộc trước khi phân loại.
+Compare resources against IaC and deployment records. Resources absent from IaC may be manual changes, controller-created resources, temporary resources, or unmanaged assets. Trace creators, audit events, tags, network attachments, and dependencies before classifying.
 
-### Bước 5 — Khám phá từ ứng dụng và code
+### Step 5 — Discover from Applications and Code
 
-Đối chiếu OpenAPI/Swagger, GraphQL schema, gRPC definition, route table, API gateway, reverse proxy và code. Tìm endpoint không có trong tài liệu, version cũ, route admin, debug, export, upload, callback và giao thức phụ.
+Reconcile OpenAPI/Swagger, GraphQL schemas, gRPC definitions, route tables, API gateways, reverse proxies, and code. Locate undocumented endpoints, legacy versions, admin, debug, export, upload, and callback routes, plus secondary protocols.
 
-Đối chiếu log access để tìm host/path đang được gọi nhưng không có trong inventory. Một endpoint không xuất hiện trong traffic gần đây vẫn có thể hoạt động; log ít hoặc thiếu không chứng minh endpoint đã ngừng.
+Inspect access logs for active hosts/paths absent from inventory. An endpoint absent from recent traffic may still be live; sparse or missing logs do not prove an endpoint is retired.
 
-### Bước 6 — Khám phá identity và tích hợp
+### Step 6 — Discover Identities and Integrations
 
-Tìm service account, OAuth app, API key, webhook, credential và role không có owner. Đối chiếu last-used, issuer, scope, audience, tài nguyên được truy cập và ứng dụng tiêu thụ. Rà soát các tích hợp SaaS cùng callback URL và token grant.
+Search for unowned service accounts, OAuth apps, API keys, webhooks, credentials, and roles. Inspect last-used timestamps, issuers, scopes, audiences, accessed resources, and consuming applications. Review SaaS integrations along with callback URLs and token grants.
 
-Đánh dấu credential không rõ owner hoặc có quyền rộng để xác minh. Không thu thập giá trị secret vào bảng; chỉ lưu ID hoặc reference an toàn, owner, scope, trạng thái và ngày xoay vòng.
+Flag credentials lacking clear owners or holding broad permissions for verification. Never collect secret values into spreadsheets; store only safe IDs or references, owners, scopes, statuses, and rotation dates.
 
-### Bước 7 — Đối chiếu nhiều nguồn và loại bỏ false positive
+### Step 7 — Correlate Multiple Sources and Eliminate False Positives
 
-Một phát hiện đáng tin cậy nên có nhiều bằng chứng độc lập khi có thể. Ví dụ hostname có trong CT log, DNS còn phân giải và cloud inventory có load balancer cùng tag ứng dụng là bằng chứng mạnh hơn một kết quả tìm kiếm đơn lẻ.
+A reliable finding should be corroborated by multiple independent pieces of evidence where possible. For instance, a hostname appearing in CT logs, resolving in DNS, and backed by a load balancer with matching app tags in cloud inventory is stronger evidence than a single search hit.
 
-Phân loại phát hiện:
+Classify findings:
 
-- `confirmed-active`: tài sản đang tồn tại và có bằng chứng hoạt động.
-- `configured-not-observed`: cấu hình cho thấy tài sản tồn tại nhưng chưa thấy traffic.
-- `historical/stale`: chỉ còn dấu vết lịch sử, chưa có bằng chứng hiện tại.
-- `duplicate`: cùng tài sản đã được ghi dưới ID hoặc tên khác.
-- `third-party`: thuộc vendor/đối tác, cần xác minh quan hệ và phạm vi.
-- `unknown-owner`: chưa xác định được người chịu trách nhiệm.
-- `false-positive`: đã có bằng chứng rõ rằng phát hiện không thuộc phạm vi hoặc không phải tài sản.
+- `confirmed-active`: asset exists with evidence of active operation.
+- `configured-not-observed`: configuration shows asset exists, though no traffic observed yet.
+- `historical/stale`: historical traces only; no current evidence.
+- `duplicate`: same asset already recorded under another ID or name.
+- `third-party`: belongs to vendor/partner; verify relationship and scope.
+- `unknown-owner`: accountable party not yet identified.
+- `false-positive`: clear evidence shows finding is out of scope or not an asset.
 
-Không xóa bản ghi chỉ vì không truy cập được tại thời điểm kiểm tra. Giữ trạng thái lịch sử và bằng chứng để có thể truy vết khi tài sản xuất hiện lại.
+Do not delete records merely because they were unreachable at check time. Retain historical states and evidence to preserve traceability if the asset reappears.
 
-### Bước 8 — Xác minh khả năng truy cập và tác động
+### Step 8 — Verify Reachability and Impact
 
-Với tài sản đang hoạt động, xác định nguồn truy cập, port, protocol, xác thực, authorization, dữ liệu và chức năng. Kiểm tra public/private route, proxy, VPN, peering, IPv6, egress và đường truy cập trực tiếp.
+For active assets, determine access sources, ports, protocols, authentication, authorization, data, and functions. Check public/private routes, proxies, VPNs, peering, IPv6, egress, and direct access paths.
 
-Đối với chức năng nhạy cảm, dùng tài khoản kiểm thử được cấp để xác minh quyền. Không thử đăng nhập bằng credential không rõ nguồn, không khai thác hệ thống ngoài phạm vi và không thực hiện thao tác phá hủy để chứng minh rủi ro.
+For sensitive functions, verify permissions using issued test accounts. Never attempt logins using unknown credentials, exploit out-of-scope systems, or run destructive actions to prove risk.
 
-### Bước 9 — Gắn owner, ưu tiên và xử lý
+### Step 9 — Assign Owners, Prioritize, and Remediate
 
-Tìm owner từ tag, repository, deployment pipeline, DNS change, cloud audit, ticket và đơn vị nghiệp vụ. Nếu không xác định được, giao nhóm quản trị tài sản hoặc incident triage chịu trách nhiệm xác minh.
+Trace ownership via tags, repositories, deployment pipelines, DNS changes, cloud audits, tickets, and business units. If indeterminate, assign asset governance or incident triage to verify.
 
-Ưu tiên theo:
+Prioritize by:
 
-- Public reachable hoặc có đường vào từ miền không tin cậy.
-- Quyền quản trị, thực thi, export hoặc thay đổi dữ liệu.
-- Dữ liệu nhạy cảm, credential hoặc dữ liệu nhiều tenant.
-- Mức độ lỗi thời, thiếu vá, thiếu logging hoặc không có owner.
-- Đường liên kết tới cloud control plane, CI/CD, identity hoặc hệ thống trọng yếu.
-- Độ tin cậy và độ mới của bằng chứng.
+- Public reachability or paths from untrusted domains.
+- Administrative, execution, export, or data modification privileges.
+- Sensitive data, credentials, or multi-tenant data.
+- Staleness, missing patches, missing logging, or lack of owner.
+- Connectivity paths to cloud control planes, CI/CD, identity, or critical systems.
+- Evidence confidence and recency.
 
-Biện pháp có thể gồm đưa tài sản vào inventory, giới hạn truy cập, thu hồi credential, gỡ endpoint, đóng listener, xóa DNS sau khi xác nhận phụ thuộc, cập nhật owner hoặc mở hồ sơ sự cố.
+Treatments may include onboarding into inventory, restricting access, revoking credentials, removing endpoints, closing listeners, deleting DNS after dependency checks, updating owners, or opening incident records.
 
-### Bước 10 — Cập nhật và thiết lập discovery liên tục
+### Step 10 — Update and Establish Continuous Discovery
 
-Tích hợp phát hiện vào quy trình tạo tài nguyên, DNS change, certificate issuance, API release, cloud deployment, identity provisioning và offboarding. Thiết lập đối soát định kỳ để phát hiện tài sản mới, stale hoặc mất owner.
+Embed discovery into resource creation, DNS changes, certificate issuance, API releases, cloud deployments, identity provisioning, and offboarding. Schedule periodic reconciliations to catch new, stale, or orphaned assets.
 
-Mỗi phát hiện cần có nguồn, thời điểm, trạng thái, owner, quyết định và ngày review. Giữ lịch sử để phân tích tài sản xuất hiện rồi biến mất hoặc tái xuất hiện.
+Every finding needs a source, timestamp, status, owner, decision, and review date. Retain history to analyze assets that appear, vanish, or reappear.
 
-## 6. Nguồn dữ liệu và giá trị bằng chứng
+## 6. Data Sources and Evidence Value
 
-| Nguồn | Có thể phát hiện | Giới hạn cần lưu ý |
+| Source | What It Can Discover | Limitations to Note |
 |---|---|---|
-| DNS provider / zone | Hostname, record mới, CNAME, AAAA, MX, TXT | Không chứng minh service còn hoạt động |
-| Certificate Transparency | Hostname từng có certificate công khai | Không chứng minh owner hiện tại hoặc endpoint reachable |
-| Cloud inventory/API | Resource, public IP, listener, bucket, function, IAM | Có thể thiếu SaaS và account chưa được kết nối |
-| IaC repository | Cấu hình dự kiến và lịch sử thay đổi | Drift hoặc thay đổi thủ công có thể không xuất hiện |
-| API specification | Endpoint và schema được tài liệu hóa | Có thể cũ hoặc thiếu route thực tế |
-| Source code / route table | Handler, resolver, endpoint, feature flag | Code chưa chắc đã deploy; dynamic route có thể khó tìm |
-| Gateway / proxy log | Host/path đang được gọi, nguồn và response | Log retention và sampling có thể tạo điểm mù |
-| Identity provider | User, OAuth app, service identity và đăng nhập | Không nhất thiết cho biết mọi credential cục bộ |
-| CI/CD và registry | Runner, artifact, deploy key, image và release | Có thể thiếu pipeline do team tự vận hành |
-| EDR / network telemetry | Process, connection, listener và host activity | Chỉ bao phủ thiết bị/agent được quản lý |
-| CMDB / service catalog | Owner, mục đích, criticality và lifecycle | Có thể cập nhật chậm hoặc thiếu tài sản tạm |
-| Vendor inventory | SaaS, integration, endpoint và trách nhiệm | Cần xác minh hợp đồng và dữ liệu trao đổi |
+| DNS provider / zone | Hostnames, new records, CNAME, AAAA, MX, TXT | Does not prove service is still running |
+| Certificate Transparency | Hostnames ever issued public certificates | Does not prove current ownership or reachability |
+| Cloud inventory/API | Resources, public IPs, listeners, buckets, functions, IAM | May miss SaaS and unlinked accounts |
+| IaC repository | Intended configuration and change history | Drift or manual changes may be absent |
+| API specification | Documented endpoints and schemas | May be stale or omit actual routes |
+| Source code / route tables | Handlers, resolvers, endpoints, feature flags | Code may be undeployed; dynamic routes hard to find |
+| Gateway / proxy logs | Active hosts/paths, sources, and responses | Log retention and sampling create blind spots |
+| Identity provider | Users, OAuth apps, service identities, and logins | May not reflect all local credentials |
+| CI/CD and registries | Runners, artifacts, deploy keys, images, and releases | May miss team-managed pipelines |
+| EDR / network telemetry | Processes, connections, listeners, host activity | Covers only managed devices/agents |
+| CMDB / service catalog | Owners, purposes, criticality, and lifecycle | Updates may lag or omit temporary assets |
+| Vendor inventory | SaaS, integrations, endpoints, responsibilities | Requires verifying contracts and data exchange |
 
-Không nguồn nào đủ để bao phủ toàn bộ surface. Hãy kết hợp nguồn cấu hình, nguồn quan sát và nguồn sở hữu để giảm điểm mù.
+No single source covers the entire surface. Combine configuration, observational, and ownership sources to minimize blind spots.
 
-## 7. Mẫu ghi nhận phát hiện
+## 7. Finding Recording Template
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| `finding_id` | Mã phát hiện ổn định |
-| `asset_identifier` | FQDN, IP, cloud resource ID, API route hoặc identity ID |
+| `finding_id` | Stable finding code |
+| `asset_identifier` | FQDN, IP, cloud resource ID, API route, or identity ID |
 | `asset_type` | Web, API, cloud resource, identity, storage, pipeline, integration |
-| `first_seen` / `last_seen` | Thời điểm phát hiện đầu tiên và gần nhất |
-| `source_evidence` | DNS, CT, cloud API, log, IaC, code hoặc audit event |
-| `owner` | Owner đã xác minh hoặc nhóm chịu trách nhiệm tìm owner |
-| `purpose` | Mục đích nghiệp vụ hoặc chưa rõ |
-| `reachability` | Public, partner, VPN, internal, local hoặc unknown |
-| `authentication` | Anonymous, SSO, OAuth, mTLS, API key hoặc chưa rõ |
-| `permissions` | Quyền và scope có thể đạt được |
-| `data` | Loại dữ liệu và độ nhạy cảm, không ghi giá trị secret |
-| `status` | Active, stale, duplicate, third-party, unknown-owner hoặc false-positive |
-| `risk` | Mức ưu tiên và lý do |
-| `action` | Xác minh, giới hạn, gỡ, vá, thu hồi hoặc chấp nhận ngoại lệ |
-| `due_date` | Hạn xử lý hoặc ngày review tiếp theo |
+| `first_seen` / `last_seen` | First and most recent discovery timestamps |
+| `source_evidence` | DNS, CT, cloud API, logs, IaC, code, or audit event |
+| `owner` | Verified owner or team tasked with locating an owner |
+| `purpose` | Business purpose or unknown |
+| `reachability` | Public, partner, VPN, internal, local, or unknown |
+| `authentication` | Anonymous, SSO, OAuth, mTLS, API key, or unknown |
+| `permissions` | Achievable privileges and scopes |
+| `data` | Data types and sensitivity; never record secret values |
+| `status` | Active, stale, duplicate, third-party, unknown-owner, or false-positive |
+| `risk` | Priority level and rationale |
+| `action` | Verify, restrict, remove, patch, revoke, or accept exception |
+| `due_date` | Remediation deadline or next review date |
 
-Ví dụ bản ghi rút gọn:
+Abbreviated record example:
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 |---|---|
 | Asset | `preview-old.example.test` |
-| Loại | Hostname / load balancer |
-| Bằng chứng | DNS CNAME còn tồn tại; cloud inventory có listener HTTPS; không có owner trong CMDB |
-| Khả năng truy cập | Public DNS; reachable cần xác minh từ nguồn thử nghiệm được phép |
-| Mục đích | Preview deployment cũ, chưa xác nhận |
-| Rủi ro | Cao nếu backend có dữ liệu hoặc credential production; hiện cần xác minh |
-| Hành động | Tìm deployment creator, kiểm tra dữ liệu, giới hạn truy cập và dọn sau khi xác nhận phụ thuộc |
+| Type | Hostname / load balancer |
+| Evidence | DNS CNAME exists; cloud inventory shows HTTPS listener; no owner in CMDB |
+| Reachability | Public DNS; reachability to be verified from authorized test source |
+| Purpose | Legacy preview deployment, unconfirmed |
+| Risk | High if backend holds production data or credentials; currently needs verification |
+| Action | Locate deployment creator, inspect data, restrict access, clean up after dependency check |
 
-## 8. Tình huống thực hành có hướng dẫn
+## 8. Guided Practice Scenario
 
-Giả sử nhóm được giao rà soát domain `example.test` và cloud account `commerce-prod`. Kết quả khám phá ban đầu có:
+Assume the team is tasked with reviewing domain `example.test` and cloud account `commerce-prod`. Initial discovery returns:
 
-| Phát hiện | Dữ liệu ban đầu | Việc xác minh tiếp theo |
+| Finding | Initial Data | Next Verification Steps |
 |---|---|---|
-| `api-v1.example.test` | DNS còn phân giải; API v2 đang được tài liệu hóa | Kiểm tra listener, traffic, owner client cũ, auth policy và dữ liệu |
-| `preview-123.example.test` | Certificate log ghi nhận hostname; DNS hiện tại không có record | Xác minh lịch sử, không coi là active chỉ từ CT log |
-| `files-old.example.test` | CNAME tới storage endpoint | Xác minh bucket ownership, public access, object data và lifecycle |
-| `hooks.example.test` | Có traffic webhook nhưng không có service catalog entry | Xác minh vendor, signing secret reference, event type và owner |
-| `runner-legacy-02` | VM private, có role deploy và lần dùng credential gần đây | Xác minh pipeline, quyền production, owner và nhu cầu duy trì |
-| `db-export-snapshot` | Snapshot database không có tag owner | Xác minh nguồn, dữ liệu, encryption, access policy và retention |
-| IPv6 listener | AAAA record trỏ tới host có cổng HTTPS | Đối chiếu IPv6 firewall và listener với policy IPv4 |
+| `api-v1.example.test` | DNS still resolves; API v2 is documented | Check listener, traffic, legacy client owners, auth policy, and data |
+| `preview-123.example.test` | Certificate log shows hostname; current DNS has no record | Verify history; do not mark active from CT log alone |
+| `files-old.example.test` | CNAME to storage endpoint | Check bucket ownership, public access, object data, and lifecycle |
+| `hooks.example.test` | Webhook traffic present but absent from service catalog | Check vendor, signing secret reference, event types, and owner |
+| `runner-legacy-02` | Private VM with deploy role and recent credential usage | Check pipelines, production privileges, owner, and retention need |
+| `db-export-snapshot` | Database snapshot lacking owner tag | Check source, data, encryption, access policy, and retention |
+| IPv6 listener | AAAA record points to host with HTTPS port | Reconcile IPv6 firewall and listener against IPv4 policy |
 
-### Cách xử lý theo bằng chứng
+### Evidence-Based Handling
 
-1. `api-v1` có listener và trả response từ nguồn thử nghiệm trong phạm vi. Nhóm xác minh policy, owner và client còn sử dụng. Nếu không còn nhu cầu, lập kế hoạch deprecation và tắt theo change process.
-2. `preview-123` chỉ có dấu vết certificate cũ, DNS hiện không phân giải và không tìm thấy resource hoạt động. Ghi `historical/stale`, lưu bằng chứng và đưa vào kiểm tra định kỳ; không kết luận có lỗ hổng hiện tại.
-3. `files-old` trỏ tới storage endpoint. Nhóm kiểm tra cloud resource, bucket policy và object metadata bằng quyền đọc. Nếu bucket còn public hoặc chứa dữ liệu nhạy cảm, giới hạn truy cập và mở finding.
-4. `hooks` có traffic thực tế. Nhóm truy vết API gateway, vendor configuration và secret reference để xác định nguồn gửi, xác minh chữ ký và owner.
-5. `runner-legacy-02` có quyền deploy production. Nhóm kiểm tra last-used, pipeline và audit; nếu runner không còn cần, thu hồi credential rồi gỡ sau khi bảo toàn bằng chứng và xác minh phụ thuộc.
-6. `db-export-snapshot` có thể chứa dữ liệu production. Nhóm xác định owner, encryption, quyền restore, retention và việc xóa an toàn.
-7. IPv6 listener được kiểm tra riêng từ nguồn được phép; nhóm đối chiếu firewall, route và certificate, sau đó cập nhật inventory cùng policy.
+1. `api-v1` has a listener and responds from an in-scope test source. The team verifies policy, owner, and remaining clients. If no longer needed, plan deprecation and shutdown via change management.
+2. `preview-123` shows only an old certificate trace; DNS no longer resolves and no active resource exists. Mark `historical/stale`, preserve evidence, and place on periodic checks; do not report a current vulnerability.
+3. `files-old` points to a storage endpoint. The team checks cloud resources, bucket policies, and object metadata with read permissions. If the bucket remains public or holds sensitive data, restrict access and open a finding.
+4. `hooks` sees real traffic. The team traces API gateway, vendor configs, and secret references to confirm sender, signature verification, and owner.
+5. `runner-legacy-02` holds production deployment rights. The team inspects last-used timestamps, pipelines, and audits; if unneeded, revoke credentials and decommission after preserving evidence and confirming dependencies.
+6. `db-export-snapshot` may contain production data. The team identifies owner, encryption, restore permissions, retention, and secure deletion.
+7. The IPv6 listener is tested separately from an authorized source; the team reconciles firewalls, routes, and certificates, then updates inventory and policies.
 
-### Kết quả cần bàn giao
+### Deliverables
 
-- Danh sách tài sản mới, stale, duplicate, third-party và unknown-owner.
-- Bằng chứng cùng mức tin cậy cho mỗi phát hiện.
-- Danh sách public/internal exposure chưa đúng thiết kế.
-- Tài sản có quyền cao, dữ liệu nhạy cảm hoặc credential chưa rõ owner.
-- Kế hoạch xử lý, owner, thời hạn và cách retest.
-- Nguồn dữ liệu cần tích hợp để phát hiện liên tục.
+- List of new, stale, duplicate, third-party, and unknown-owner assets.
+- Evidence and confidence level for each finding.
+- List of public/internal exposures deviating from design.
+- Assets with high privileges, sensitive data, or unowned credentials.
+- Remediation plan with owners, deadlines, and retest steps.
+- Data sources to integrate for continuous discovery.
 
-## 9. Ưu tiên xử lý
+## 9. Remediation Prioritization
 
-| Mức độ | Ví dụ | Hướng xử lý |
+| Severity | Examples | Handling Direction |
 |---|---|---|
-| Nghiêm trọng | Tài sản public không rõ owner có quyền quản trị hoặc chứa credential/dữ liệu nhạy cảm; có bằng chứng truy cập trái phép | Kích hoạt quy trình sự cố, giới hạn truy cập, bảo toàn bằng chứng và rà soát danh tính/dữ liệu |
-| Cao | API cũ public, bucket lộ dữ liệu, runner có quyền production không owner, admin endpoint bị bỏ quên | Giới hạn hoặc thu hồi đường vào, xác minh tác động và giao owner khắc phục |
-| Trung bình | Hostname hoặc service cũ còn hoạt động nhưng chưa thấy dữ liệu/quyền nhạy cảm | Xác minh owner, phụ thuộc, deprecation và lịch gỡ |
-| Thấp | Dấu vết lịch sử, duplicate hoặc metadata thiếu nhưng không có tài sản active | Cập nhật trạng thái, giữ bằng chứng và theo dõi tái xuất hiện |
+| Critical | Unowned public asset with admin rights or holding credentials/sensitive data; evidence of unauthorized access | Trigger incident process, restrict access, preserve evidence, review identities/data |
+| High | Public legacy API, exposed bucket, unowned runner with production rights, forgotten admin endpoint | Restrict or revoke entry paths, assess impact, assign owner to remediate |
+| Medium | Active legacy hostname or service without sensitive data/privileges observed | Verify owner, dependencies, deprecation, and removal schedule |
+| Low | Historical traces, duplicates, or missing metadata without active assets | Update status, retain evidence, monitor for reappearance |
 
-Mức độ phải dựa trên bằng chứng và khả năng thực thi. Không xếp mọi tài sản unknown thành nghiêm trọng, nhưng cũng không mặc định chúng ít rủi ro. Cần xem xét quyền và dữ liệu mà tài sản có thể cung cấp.
+Severity must rely on evidence and exploitability. Do not classify every unknown asset as critical, yet never default them to low risk. Evaluate the privileges and data the asset could expose.
 
-## 10. Duy trì discovery liên tục
+## 10. Maintaining Continuous Discovery
 
-Để giảm việc tài sản bị bỏ quên, gắn kiểm kê với các sự kiện vòng đời:
+To curb forgotten surface, hook inventorying into lifecycle events:
 
-- Domain hoặc DNS record mới được tạo.
-- Certificate mới được cấp hoặc sắp hết hạn.
-- Public IP, load balancer, ingress hoặc listener mới xuất hiện.
-- Cloud resource, namespace, workload hoặc storage được tạo.
-- API route, schema, webhook hoặc OAuth app được thêm.
-- Service account, API key hoặc role mới được cấp.
-- Pipeline, runner, artifact repository hoặc preview environment được tạo.
-- Dự án, tenant, nhà cung cấp hoặc môi trường bị ngừng.
+- New domain or DNS record created.
+- New certificate issued or nearing expiration.
+- New public IP, load balancer, ingress, or listener appearing.
+- Cloud resource, namespace, workload, or storage created.
+- API route, schema, webhook, or OAuth app added.
+- New service account, API key, or role granted.
+- Pipeline, runner, artifact registry, or preview environment created.
+- Project, tenant, vendor, or environment retired.
 
-Thiết lập đối soát giữa IaC, cloud inventory, DNS, CMDB, API catalog và log. Mỗi sự kiện cần có owner, trạng thái và thời hạn. Với tài sản tạm, đặt TTL hoặc ngày hết hạn ngay khi tạo; nếu cần kéo dài, owner phải xác nhận lại mục đích và quyền.
+Establish reconciliation across IaC, cloud inventory, DNS, CMDB, API catalog, and logs. Every event needs an owner, status, and deadline. For temporary assets, set TTLs or expiration dates at creation; extensions require owner re-confirmation of purpose and privileges.
 
-## 11. Những sai lầm cần tránh
+## 11. Mistakes to Avoid
 
-**Chỉ tìm hostname public.** Surface còn gồm private endpoint, IPv6, egress, identity, storage, webhook, CI/CD và management plane.
+**Searching only for public hostnames.** Surface also includes private endpoints, IPv6, egress, identities, storage, webhooks, CI/CD, and management planes.
 
-**Coi mọi kết quả discovery là tài sản active.** Certificate cũ, DNS stale hoặc IP đã tái cấp có thể tạo false positive. Cần xác minh trạng thái và quyền sở hữu.
+**Treating every discovery hit as an active asset.** Old certificates, stale DNS, or reassigned IPs generate false positives. Verify status and ownership.
 
-**Chỉ dùng CMDB.** CMDB có thể thiếu shadow IT, resource tạm và tích hợp SaaS. Đối chiếu cloud, DNS, code, log và identity.
+**Relying solely on the CMDB.** CMDBs often miss shadow IT, temporary resources, and SaaS integrations. Reconcile cloud, DNS, code, logs, and identities.
 
-**Bỏ qua IPv6.** Firewall hoặc scanner chỉ bao phủ IPv4 có thể bỏ sót listener và route IPv6.
+**Ignoring IPv6.** Firewalls or scanners covering only IPv4 can miss IPv6 listeners and routes.
 
-**Chỉ kiểm tra ứng dụng chính.** Backup, export, log, preview, runner và credential cũ có thể tạo đường vào hoặc dữ liệu rò rỉ.
+**Checking only primary applications.** Backups, exports, logs, previews, runners, and legacy credentials can introduce entry points or data leaks.
 
-**Gỡ tài sản ngay khi thấy không có owner.** Tài sản có thể còn phụ thuộc hoặc chứa bằng chứng. Xác minh, bảo toàn và theo quy trình change/incident trước khi gỡ.
+**Deleting unowned assets immediately.** Assets may still serve dependencies or hold forensic evidence. Verify, preserve, and follow change/incident workflows before removal.
 
-**Không theo dõi sau khi phát hiện.** Inventory nhanh lỗi thời nếu không có owner, thời hạn, TTL và discovery theo sự kiện.
+**Failing to track after discovery.** Inventories decay rapidly without owners, deadlines, TTLs, and event-driven discovery.
 
-## 12. Checklist tìm surface bị bỏ quên
+## 12. Checklist for Finding Forgotten Surface
 
-- [ ] Chốt domain, cloud account, region, cluster, môi trường và phạm vi được phép.
-- [ ] Đối chiếu CMDB, service catalog và inventory ứng dụng.
-- [ ] Tìm DNS A/AAAA/CNAME/MX/TXT/NS/SRV, subdomain và certificate mới/cũ.
-- [ ] Kiểm tra IPv4 và IPv6, public IP, listener, load balancer và route.
-- [ ] Tìm API version cũ, route debug/admin/export, GraphQL, gRPC, WebSocket và webhook.
-- [ ] Rà soát cloud resource, bucket, snapshot, function, database và tài nguyên không có owner.
-- [ ] Rà soát Kubernetes service, ingress, namespace, PVC, Job, CronJob và service account.
-- [ ] Rà soát OAuth app, API key, service account, certificate và secret reference.
-- [ ] Kiểm kê CI/CD runner, deploy key, artifact registry và preview environment.
-- [ ] Kiểm tra backup, export, log, metrics và storage.
-- [ ] Đối chiếu vendor/SaaS integration, callback và data flow.
-- [ ] Xác minh owner, mục đích, khả năng truy cập, quyền và dữ liệu.
-- [ ] Phân biệt active, stale, duplicate, third-party, unknown-owner và false-positive.
-- [ ] Ưu tiên, giao owner, thời hạn và bước retest.
-- [ ] Thiết lập discovery liên tục, TTL và quy trình offboarding.
+- [ ] Lock domains, cloud accounts, regions, clusters, environments, and authorized scope.
+- [ ] Reconcile CMDB, service catalog, and application inventories.
+- [ ] Search DNS A/AAAA/CNAME/MX/TXT/NS/SRV, subdomains, and new/old certificates.
+- [ ] Check IPv4 and IPv6, public IPs, listeners, load balancers, and routes.
+- [ ] Search legacy API versions, debug/admin/export routes, GraphQL, gRPC, WebSockets, and webhooks.
+- [ ] Audit cloud resources, buckets, snapshots, functions, databases, and unowned resources.
+- [ ] Audit Kubernetes services, ingresses, namespaces, PVCs, Jobs, CronJobs, and service accounts.
+- [ ] Audit OAuth apps, API keys, service accounts, certificates, and secret references.
+- [ ] Inventory CI/CD runners, deploy keys, artifact registries, and preview environments.
+- [ ] Check backups, exports, logs, metrics, and storage.
+- [ ] Reconcile vendor/SaaS integrations, callbacks, and data flows.
+- [ ] Verify owner, purpose, reachability, privileges, and data.
+- [ ] Distinguish active, stale, duplicate, third-party, unknown-owner, and false-positive findings.
+- [ ] Prioritize, assign owners, deadlines, and retest steps.
+- [ ] Establish continuous discovery, TTLs, and offboarding processes.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Vì sao Certificate Transparency log không đủ để chứng minh một hostname đang hoạt động?
-2. Những nguồn nào có thể giúp tìm API version cũ hoặc endpoint không có trong tài liệu?
-3. Vì sao phải kiểm tra IPv6 cùng với IPv4?
-4. Một CI runner cũ trong private subnet có thể tạo rủi ro gì?
-5. Làm thế nào để phân biệt tài sản stale với tài sản active nhưng không có traffic gần đây?
-6. Những trường nào cần có trong finding để giao owner và xử lý được?
-7. Làm thế nào để gắn discovery với quy trình tạo và ngừng tài nguyên?
+1. Why are Certificate Transparency logs insufficient to prove a hostname is active?
+2. Which sources help uncover legacy API versions or undocumented endpoints?
+3. Why must IPv6 be checked alongside IPv4?
+4. What risks can an old CI runner in a private subnet create?
+5. How do you distinguish a stale asset from an active asset with no recent traffic?
+6. Which fields must a finding contain to assign an owner and remediate?
+7. How can discovery be integrated into resource creation and retirement workflows?
 
-## Kết luận
+## Conclusion
 
-Surface bị bỏ quên thường nằm ở những phần thay đổi nhanh hoặc ít được quản lý: DNS và certificate cũ, API version, IPv6, cloud resource tạm, storage, identity, SaaS, webhook và CI/CD. Tìm kiếm hiệu quả cần kết hợp dữ liệu cấu hình, quan sát, code và quyền sở hữu; sau đó xác minh trạng thái, khả năng truy cập và tác động trước khi xử lý. Inventory chỉ bền vững khi discovery được gắn với vòng đời tài sản, có owner, bằng chứng, thời hạn và cơ chế rà soát liên tục.
+Forgotten surface often accumulates in fast-changing or lightly governed areas: legacy DNS and certificates, API versions, IPv6, temporary cloud resources, storage, identities, SaaS, webhooks, and CI/CD. Effective searching combines configuration, observational, code, and ownership sources, then verifies status, reachability, and impact prior to action. An inventory stays sustainable only when discovery is tied to the asset lifecycle with owners, evidence, deadlines, and continuous review mechanisms.

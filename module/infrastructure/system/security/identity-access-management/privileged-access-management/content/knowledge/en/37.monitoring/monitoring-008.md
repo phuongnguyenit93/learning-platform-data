@@ -1,151 +1,151 @@
-# Mass privilege assignment: giám sát việc cấp đặc quyền hàng loạt
+# Mass privilege assignment: monitoring bulk privilege grants
 
-## 1. Bài toán cần phát hiện trong PAM
+## 1. The problem to detect in PAM
 
-Mass privilege assignment là tình huống nhiều danh tính được cấp đặc quyền trong một khoảng thời gian ngắn, hoặc một thay đổi nhỏ làm đặc quyền lan tới rất nhiều danh tính và tài nguyên. Đây là một tín hiệu cần điều tra, chưa phải kết luận rằng có tấn công.
+Mass privilege assignment is a situation where many identities are granted elevated privileges within a short period, or a small change propagates elevated privileges to a large number of identities and resources. This is a signal requiring investigation, not yet a conclusion of an attack.
 
-Trong chương Monitoring của Privileged Access Management (PAM), mục tiêu của việc giám sát này là trả lời được bốn câu hỏi:
+In the Monitoring chapter of Privileged Access Management (PAM), the goal of this monitoring is to answer four questions:
 
-- Ai hoặc cơ chế nào đã tạo ra thay đổi quyền?
-- Những danh tính nào thực sự có thêm khả năng quản trị?
-- Khả năng đó áp dụng lên những tài nguyên nhạy cảm nào, trong bao lâu?
-- Thay đổi có khớp với phê duyệt, phạm vi và thời hạn đã được cho phép không?
+- Who or which mechanism created the privilege change?
+- Which identities actually gained additional administrative capabilities?
+- To which sensitive resources do those capabilities apply, and for how long?
+- Does the change match approved authorization, scope, and duration?
 
-Một thay đổi có thể hợp lệ: triển khai mô hình vai trò mới, chuyển hệ thống PAM, khôi phục dịch vụ, hoặc cấp quyền JIT cho một ca bảo trì. Cũng có thể đó là lỗi đồng bộ, cấu hình nhầm nhóm, tài khoản dịch vụ bị chiếm dụng, hay hành động cố ý tạo nhiều đường truy cập quản trị để duy trì hiện diện.
+A change may be legitimate: rolling out a new role model, migrating PAM systems, service recovery, or granting JIT privileges for a maintenance shift. Or it may be a sync bug, misconfigured group, compromised service account, or deliberate action creating multiple admin access paths to maintain persistence.
 
-Ví dụ, thêm một tài khoản vào nhóm quản trị là một sự kiện cấp quyền. Gắn vai trò quản trị cho một nhóm chứa hàng trăm tài khoản cũng chỉ có thể tạo ra một sự kiện ở hệ thống nguồn. Vì vậy, chỉ đếm số dòng log sẽ bỏ qua một trong những trường hợp nguy hiểm nhất: ít thao tác nhưng phạm vi ảnh hưởng rất lớn.
+For example, adding one account to an admin group is one grant event. Assigning an admin role to a group containing hundreds of accounts might also generate just one event in the source system. Therefore, counting log lines alone misses one of the most dangerous scenarios: few operations with massive blast radius.
 
-Sau bài học, người học cần có thể thiết kế quy tắc phát hiện, xây dựng dữ liệu điều tra và chọn biện pháp thu hồi phù hợp mà không làm gián đoạn hàng loạt hệ thống chỉ vì một cảnh báo chưa được xác minh.
+After this lesson, learners should be able to design detection rules, construct investigative data, and choose appropriate revocation measures without disrupting systems en masse over an unverified alert.
 
-## 2. Phân biệt thao tác cấp quyền và quyền có hiệu lực
+## 2. Distinguishing grant operations from effective privileges
 
-### 2.1. Ba lớp cần theo dõi
+### 2.1. Three layers to track
 
-| Lớp quan sát | Ví dụ | Câu hỏi chính |
+| Observation layer | Examples | Key question |
 |---|---|---|
-| Thao tác quản trị | Thêm thành viên nhóm, gắn role, sửa policy | Điều gì vừa thay đổi? |
-| Quan hệ cấp quyền | Danh tính A có role B trong scope C | Có bao nhiêu quan hệ mới? |
-| Quyền có hiệu lực | A có thể quản trị máy chủ, lấy secret hoặc phê duyệt quyền | Khả năng thực tế đã tăng thế nào? |
+| Administrative operation | Adding group members, binding roles, editing policy | What just changed? |
+| Grant relationship | Identity A holds role B in scope C | How many new relationships exist? |
+| Effective privilege | A can administer servers, fetch secrets, or approve privileges | How did actual capability increase? |
 
-Một thao tác có thể sinh nhiều quan hệ cấp quyền. Một quan hệ cấp quyền có thể mở ra nhiều quyền có hiệu lực. Ngược lại, một người đã có quyền tương đương từ đường khác thì việc thêm một nhóm mới có thể không tăng quyền có hiệu lực ngay lúc đó, nhưng vẫn tạo thêm đường duy trì quyền cần được quản lý.
+One operation can produce multiple grant relationships. One grant relationship can unlock many effective privileges. Conversely, if someone already holds equivalent privileges via another path, adding a new group might not increase effective privileges at that instant yet still creates an extra persistence path that must be managed.
 
-Giám sát tốt phải lưu cả thay đổi cấu hình lẫn tác động có hiệu lực. Không được bỏ qua một assignment đáng ngờ chỉ vì tại thời điểm đánh giá người nhận đã có quyền tương đương.
+Good monitoring must store both configuration changes and effective impact. Never ignore a suspicious assignment merely because the recipient already had equivalent privileges at evaluation time.
 
-### 2.2. Những hình thức thường gặp
+### 2.2. Common forms
 
-- Thêm nhiều người hoặc tài khoản dịch vụ vào nhóm quản trị hệ điều hành.
-- Gán role quản trị trên nhiều project, subscription, tenant hoặc vùng tài nguyên.
-- Cấp khả năng checkout secret hay truy cập nhiều safes trong vault.
-- Gắn quyền truy cập tới nhiều target qua session proxy của PAM.
-- Cấp nhiều JIT activation cùng lúc hoặc đổi từ quyền có thời hạn thành thường trực.
-- Đổi một policy khiến một nhóm rộng có thể tự phê duyệt hoặc cấp quyền cho người khác.
-- Mở rộng scope của một role từ một ứng dụng sang toàn bộ môi trường.
-- Gắn quyền cho một nhóm lồng nhau, khiến các thành viên gián tiếp được hưởng quyền.
+- Adding multiple humans or service accounts to OS admin groups.
+- Assigning admin roles across multiple projects, subscriptions, tenants, or resource regions.
+- Granting secret checkout rights or access to multiple safes in a vault.
+- Attaching access rights to many targets through the PAM session proxy.
+- Granting multiple JIT activations simultaneously or converting time-bound rights to permanent.
+- Changing a policy so a broad group can self-approve or grant privileges to others.
+- Expanding a role's scope from one application to an entire environment.
+- Granting privileges to a nested group, causing indirect members to inherit access.
 
-Các ví dụ trên dùng thuật ngữ trung lập theo sản phẩm. Hệ thống thực tế phải ánh xạ chúng vào cơ chế đánh giá quyền của từng nền tảng; không phải mọi nền tảng đều hỗ trợ nhóm lồng nhau hay cùng một kiểu kế thừa.
+These examples use vendor-neutral terminology. Real systems must map them to each platform's privilege evaluation model; not every platform supports nested groups or identical inheritance rules.
 
-### 2.3. Không giới hạn ở tài khoản con người
+### 2.3. Not limited to human accounts
 
-Danh tính nhận quyền có thể là người dùng, tài khoản máy, workload identity, service account hoặc một nhóm. Với danh tính tự động, việc không có phiên đăng nhập tương tác không làm thay đổi mức nhạy cảm của quyền mới.
+Privilege recipients can be users, machine accounts, workload identities, service accounts, or groups. For automated identities, lacking interactive login sessions does not diminish the sensitivity of newly acquired privileges.
 
-Ví dụ, một service account vừa được quyền đọc secret của nhiều ứng dụng có thể tạo ra rủi ro lớn dù nó không được gắn nhãn “administrator”. Phạm vi đặc quyền phải dựa trên khả năng thực tế như quản trị, truy cập credential, sửa chính sách hoặc cấp quyền tiếp, thay vì chỉ tìm tên role chứa chữ `admin`.
+For instance, a service account newly granted secret-read rights across multiple apps can create major risk even without an "administrator" label. Privilege scope must rely on actual capabilities—such as administration, credential access, policy editing, or further privilege granting—rather than searching for role names containing `admin`.
 
-## 3. Mô hình tác động: người nhận, quyền và scope
+## 3. Impact model: recipients, privileges, and scope
 
-Một mô hình đơn giản để chuẩn hóa một quan hệ quyền là:
+A simple model to normalize a privilege relationship is:
 
 ```text
 grant = (subject_id, permission_set_id, resource_scope_id)
 ```
 
-Thời hạn, điều kiện sử dụng, trạng thái kích hoạt và đường kế thừa là thuộc tính của quan hệ. Khi so sánh trước và sau, các thuộc tính này vẫn phải được xét; bỏ điều kiện hoặc kéo dài thời hạn có thể làm tăng đặc quyền dù ba định danh trên không đổi.
+Expiration, usage conditions, activation state, and inheritance paths are attributes of the relationship. When comparing before and after, these attributes must still be considered; removing conditions or extending duration can increase privilege even when the three identifiers above remain unchanged.
 
-Với một thao tác đã xác nhận áp dụng tại thời điểm t:
+For an operation confirmed applied at time t:
 
 ```text
-E_before = tập quyền có hiệu lực ngay trước thay đổi
-E_after  = tập quyền có hiệu lực sau thay đổi
+E_before = set of effective privileges immediately before the change
+E_after  = set of effective privileges after the change
 
 new_effective_grants = E_after \ E_before
-new_subjects = distinct subject_id trong new_effective_grants
+new_subjects = distinct subject_id in new_effective_grants
 ```
 
-Phép hiệu tập hợp chỉ có ý nghĩa khi hai snapshot dùng cùng cách chuẩn hóa quyền, scope, điều kiện và cùng phiên bản ngữ nghĩa đánh giá. Nếu thiếu dữ liệu để giải quyết các điều kiện đó, ghi kết quả là chưa xác định hoặc ước lượng; không biểu diễn bằng tập rỗng.
+Set difference is meaningful only when both snapshots use the same normalization of privileges, scopes, conditions, and evaluation semantics version. If data is missing to resolve those conditions, record results as undetermined or estimated rather than representing them as an empty set.
 
-### 3.1. Sự kiện ít nhưng tác động lớn
+### 3.1. Few events, large impact
 
-Giả sử nhóm `ops-oncall` có 40 danh tính và được gắn một vai trò đặc quyền trên một cụm máy chủ. Trước thay đổi, 6 danh tính đã có quyền tương đương trong cùng scope. Nếu tất cả thành viên còn lại đều đủ điều kiện hưởng quyền, kết quả là:
+Suppose group `ops-oncall` has 40 identities and is bound to a privileged role on a server cluster. Before the change, 6 identities already had equivalent privileges in the same scope. If all remaining members are eligible to inherit the privilege, the result is:
 
 ```text
-Số sự kiện cấp quyền nguồn:          1
-Số thành viên nhóm tại thời điểm đó: 40
-Số danh tính tăng quyền có hiệu lực: 34
+Source grant events:                      1
+Group members at that time:              40
+Identities with increased effective priv: 34
 ```
 
-Con số 34 phải được đối chiếu với membership tại thời điểm sự kiện, điều kiện áp dụng, phạm vi tài nguyên và chính sách nền tảng. Nếu chỉ có membership hiện tại, hệ thống chưa thể khẳng định cả 34 người đã nhận quyền tại thời điểm trước đó.
+The figure 34 must be verified against membership at event time, eligibility conditions, resource scope, and platform policies. Having only current membership is insufficient to assert all 34 received privileges at the earlier time.
 
-Ngoài 34 người tăng quyền có hiệu lực, cả 40 người đều có thêm một đường cấp quyền. Đường mới này vẫn cần bằng chứng phê duyệt và có thể khiến quyền tồn tại sau khi những đường cũ bị thu hồi.
+Beyond the 34 whose effective privileges increased, all 40 gained a new privilege path. That new path still needs approval evidence and can keep privileges alive after older paths are revoked.
 
-### 3.2. Nhiều grant không đồng nghĩa nhiều người
+### 3.2. Many grants do not mean many people
 
-Nếu 12 danh tính cùng được cấp hai vai trò đặc quyền khác nhau, hệ thống có thể ghi nhận 24 quan hệ cấp quyền nhưng chỉ có 12 người nhận duy nhất.
+If 12 identities are each granted two distinct privileged roles, the system may record 24 grant relationships yet only 12 unique recipients.
 
-| Chỉ số | Giá trị trong ví dụ | Ý nghĩa |
+| Metric | Value in example | Meaning |
 |---|---:|---|
-| Thao tác cấp quyền thành công | 24 | Khối lượng thay đổi tại nguồn |
-| Quan hệ grant mới | 24 | Số cặp quyền/scope được tạo cho các danh tính |
-| Danh tính nhận quyền duy nhất | 12 | Độ rộng về người nhận |
-| Vai trò đặc quyền khác nhau | 2 | Độ rộng về khả năng được cấp |
-| Scope khác nhau | Phụ thuộc dữ liệu | Độ rộng về tài nguyên |
+| Successful grant operations | 24 | Volume of changes at source |
+| New grant relationships | 24 | Number of privilege/scope pairs created for identities |
+| Distinct privilege recipients | 12 | Breadth across recipients |
+| Distinct privileged roles | 2 | Breadth across capabilities granted |
+| Distinct scopes | Data-dependent | Breadth across resources |
 
-Nếu mỗi sự kiện được chuyển tiếp hai lần, lượng bản tin có thể tăng lên 48. Sau khử trùng lặp, các chỉ số nghiệp vụ vẫn phải giữ nguyên.
+If each event is forwarded twice, message volume can rise to 48. After deduplication, business metrics must remain unchanged.
 
-### 3.3. Không dùng số dư cuối cùng để che mất phơi lộ
+### 3.3. Do not use net ending balance to hide exposure
 
-Trong một cửa sổ năm phút, một danh tính được cấp quyền lúc 10:00 và bị thu hồi lúc 10:03. Cuối cửa sổ, nó không còn quyền, nhưng đã có ba phút để sử dụng quyền đó.
+Within a five-minute window, an identity is granted privileges at 10:00 and revoked at 10:03. By window end, it no longer holds privileges, yet had three minutes to use them.
 
-Cần phân biệt:
+Distinguish:
 
-- `added_during_window`: các quan hệ được thêm trong cửa sổ.
-- `removed_during_window`: các quan hệ bị gỡ trong cửa sổ.
-- `active_at_window_end`: các quan hệ còn hiệu lực khi kết thúc cửa sổ.
-- `exposure_intervals`: khoảng thời gian mỗi quyền có hiệu lực.
+- `added_during_window`: relationships added during the window.
+- `removed_during_window`: relationships removed during the window.
+- `active_at_window_end`: relationships still active when the window closes.
+- `exposure_intervals`: time intervals each privilege remained active.
 
-Không lấy số cấp trừ số thu hồi rồi kết luận không có rủi ro. Việc cấp rồi gỡ nhanh có thể là kiểm thử hợp lệ, lỗi automation hoặc dấu vết cần điều tra.
+Never subtract revocations from grants and conclude there was no risk. Rapid grant-and-remove could be valid testing, automation bugs, or a trace needing investigation.
 
-## 4. Dữ liệu tối thiểu cho quy tắc phát hiện
+## 4. Minimal data for detection rules
 
-### 4.1. Nguồn dữ liệu
+### 4.1. Data sources
 
-Theo dõi audit trail của PAM, hệ thống định danh, nền tảng tài nguyên và công cụ tự động hóa. Nếu tổ chức có thể cấp quyền trực tiếp ngoài PAM, log PAM đơn lẻ không đủ để khẳng định toàn bộ thay đổi đã được quan sát.
+Monitor audit trails of PAM, identity systems, resource platforms, and automation tools. If the organization permits granting privileges directly outside PAM, PAM logs alone are insufficient to claim all changes were observed.
 
-Nguồn bổ trợ thường gồm lịch sử membership, danh mục đặc quyền, inventory tài nguyên, thông tin người sở hữu, log phê duyệt JIT/JEA, kết quả luân chuyển credential và hoạt động sử dụng quyền sau khi cấp.
+Supplementary sources typically include membership history, privilege catalogs, resource inventories, owner metadata, JIT/JEA approval logs, credential rotation outcomes, and post-grant privilege usage.
 
-Log ở control plane cho biết thay đổi cấu hình đã xảy ra. Log phiên, truy cập vault hoặc thao tác trên target cung cấp bằng chứng quyền đó đã được sử dụng. Hai nhóm bằng chứng cần được liên kết nhưng không được thay thế lẫn nhau.
+Control plane logs show that configuration changes occurred. Session logs, vault accesses, or target operations provide evidence that those privileges were used. Both evidence groups must be linked without substituting for one another.
 
-### 4.2. Các trường chuẩn hóa
+### 4.2. Normalized fields
 
-| Nhóm | Trường gợi ý | Lý do cần |
+| Group | Suggested fields | Why needed |
 |---|---|---|
-| Định danh sự kiện | `source_system`, `tenant_id`, `event_id` | Khử trùng lặp và tách miền tin cậy |
-| Thời gian | `event_time`, `ingest_time` | Xử lý log đến muộn và đo độ trễ |
-| Chủ thể thực thi | `actor_id`, `actor_type` | Xác định ai thực sự gọi thao tác |
-| Người khởi xướng | `initiator_id`, `request_id` | Truy ngược người yêu cầu qua automation |
-| Người nhận | `subject_id`, `subject_type` | Đếm người nhận và phân tích tác động |
-| Thay đổi | `action`, `result`, `operation_id` | Phân biệt thêm, gỡ, sửa và kết quả |
-| Quyền | `role_id`, `permission_set_id`, `privilege_class` | Nhận diện khả năng nhạy cảm |
-| Scope | `resource_scope_id`, `environment`, `tier` | Đánh giá độ rộng và mức ảnh hưởng |
-| Vòng đời | `valid_from`, `valid_until`, `activation_state` | Phân biệt eligible, active và permanent |
-| Phê duyệt | `change_id`, `approval_id`, `policy_version` | Đối chiếu với quyết định đã cho phép |
-| Nguồn gọi | `session_id`, `client_id`, `source_ip` | Liên kết hoạt động và ngữ cảnh truy cập |
+| Event identity | `source_system`, `tenant_id`, `event_id` | Deduplicate and isolate trust domains |
+| Time | `event_time`, `ingest_time` | Handle late logs and measure latency |
+| Executing actor | `actor_id`, `actor_type` | Identify who actually invoked the operation |
+| Initiator | `initiator_id`, `request_id` | Trace requester through automation |
+| Recipient | `subject_id`, `subject_type` | Count recipients and analyze impact |
+| Change | `action`, `result`, `operation_id` | Distinguish add, remove, edit, and outcome |
+| Privilege | `role_id`, `permission_set_id`, `privilege_class` | Identify sensitive capabilities |
+| Scope | `resource_scope_id`, `environment`, `tier` | Assess breadth and impact severity |
+| Lifecycle | `valid_from`, `valid_until`, `activation_state` | Distinguish eligible, active, and permanent |
+| Approval | `change_id`, `approval_id`, `policy_version` | Cross-check against authorized decisions |
+| Call origin | `session_id`, `client_id`, `source_ip` | Correlate activity and access context |
 
-Không phải nguồn nào cũng có đủ các trường này. Hệ thống phải ghi rõ trường thiếu, nguồn thay thế và mức tin cậy của phép suy diễn. Địa chỉ IP hoặc tên hiển thị không phải định danh actor ổn định.
+Not every source provides all fields. Systems must document missing fields, fallback sources, and inference confidence. IP addresses or display names are not stable actor identifiers.
 
-Định danh phải có namespace. Ví dụ, cùng một chuỗi `svc-provision` ở hai tenant không được tự động gộp thành một actor. Việc liên kết hai danh tính thuộc cùng một người chỉ thực hiện khi có ánh xạ được quản lý.
+Identifiers must be namespaced. For instance, the same `svc-provision` string across two tenants must not automatically merge into one actor. Linking two identities belonging to the same human happens only via managed mappings.
 
-### 4.3. Sự kiện minh họa
+### 4.3. Illustrative event
 
-Đây là cấu trúc nội bộ để học cách phân tích, không phải schema API của một sản phẩm cụ thể:
+This is an internal structure for learning analysis, not an API schema for a specific product:
 
 ```json
 {
@@ -170,146 +170,146 @@ Không phải nguồn nào cũng có đủ các trường này. Hệ thống ph�
 }
 ```
 
-Một chuỗi `change_id` trong log chỉ là khóa để tra cứu. Nó không chứng minh thay đổi được duyệt. Phải đối chiếu bản ghi phê duyệt độc lập về người nhận, quyền, scope, thời gian, người duyệt và điều kiện sử dụng.
+A `change_id` string in a log is only a lookup key. It does not prove the change was approved. Cross-check independent approval records for recipients, privileges, scope, timestamps, approvers, and usage conditions.
 
-Không đưa password, token, private key hay nội dung secret vào sự kiện. Bằng chứng cần tham chiếu tới định danh credential và hệ thống lưu trữ được kiểm soát, thay vì sao chép giá trị bí mật sang SIEM hoặc ticket.
+Do not include passwords, tokens, private keys, or secret contents in events. Evidence should reference credential identifiers and controlled storage systems instead of copying secret values into SIEMs or tickets.
 
-## 5. Thiết kế nhiều phép phát hiện bổ trợ
+## 5. Designing multiple complementary detections
 
-### 5.1. Phát hiện theo actor
+### 5.1. Actor-based detection
 
-Trong một cửa sổ thời gian, đếm số danh tính nhận đặc quyền từ cùng actor trong cùng tenant. Cách này phù hợp để nhận ra tài khoản quản trị hoặc service account đột ngột cấp quyền cho nhiều người.
+Within a time window, count distinct identities receiving elevated privileges from the same actor in the same tenant. This catches an admin account or service account suddenly granting privileges to many people.
 
-Hạn chế: một chiến dịch có thể chia thao tác qua nhiều actor. Một actor tự động hóa dùng chung cũng có thể gộp nhiều yêu cầu độc lập thành một dòng hoạt động lớn. Vì vậy cần giữ `request_id` và người khởi xướng để tách những yêu cầu hợp lệ, đồng thời vẫn giữ tổng thể theo actor để phát hiện lỗi automation.
+Limitation: a campaign can split operations across multiple actors. A shared automation actor can also aggregate many independent requests into one large stream. Keep `request_id` and initiator to separate legitimate requests while keeping the actor-level view to catch automation bugs.
 
-### 5.2. Phát hiện theo nhóm hoặc role
+### 5.2. Group- or role-based detection
 
-Theo dõi tổng số thành viên mới của một nhóm đặc quyền hay số người nhận cùng một role, kể cả khi được nhiều actor thêm vào.
+Track total new members of a privileged group or total recipients of the same role, even when added by multiple actors.
 
-Phép phát hiện này có thể bắt được việc nhiều tài khoản bị chiếm dụng cùng bổ sung người vào một nhóm. Tuy nhiên, không được suy ra mọi actor trong cửa sổ đều tham gia cùng một sự cố nếu chưa có bằng chứng liên hệ.
+This detection can catch multiple compromised accounts collaboratively adding members to a group. However, never infer every actor in the window participated in the same incident without linking evidence.
 
-### 5.3. Phát hiện theo scope
+### 5.3. Scope-based detection
 
-Một actor có thể chỉ cấp quyền cho một danh tính nhưng gán trên hàng trăm hệ thống. Đây là khối lượng cấp quyền theo chiều tài nguyên, không phải theo số người nhận.
+An actor might grant privileges to only one identity yet bind them across hundreds of systems. This is grant volume along the resource dimension rather than recipient count.
 
-Theo dõi số scope, mức nhạy cảm, phạm vi kế thừa và thay đổi từ scope hẹp sang scope gốc. Số lượng scope chỉ là một chỉ số: một quyền ở scope quản trị gốc có thể ảnh hưởng lớn hơn nhiều quyền trên các môi trường thử nghiệm riêng biệt.
+Track scope counts, sensitivity levels, inheritance breadth, and shifts from narrow scopes to root scopes. Scope count is only one indicator: one privilege at a root admin scope can have greater impact than many privileges across isolated test environments.
 
-### 5.4. Phát hiện theo mức lan truyền
+### 5.4. Fan-out / propagation-based detection
 
-Tính số danh tính hoặc tài nguyên bị tác động bởi một thay đổi đơn lẻ: gắn role vào nhóm lớn, sửa policy dùng chung, thêm nhóm vào nhóm có quyền, hay mở rộng quyền của một role đã được sử dụng rộng.
+Compute the number of identities or resources impacted by a single change: binding a role to a large group, editing a shared policy, nesting a group into a privileged group, or expanding permissions on a widely used role.
 
 ```text
-Thay đổi nhỏ ở nguồn
+Small source change
        ↓
-Nhóm / role / policy dùng chung
+Shared group / role / policy
        ↓
-Nhiều danh tính và tài nguyên có thêm đặc quyền
+Many identities and resources gain elevated privileges
 ```
 
-Với nhánh này, một sự kiện thành công có thể đủ để cảnh báo. Ngưỡng số thao tác không được trở thành điều kiện bắt buộc cho mọi phép phát hiện.
+With this branch, a single successful event can suffice to alert. Operation-count thresholds must not be mandatory for every detection.
 
-### 5.5. Phát hiện theo tốc độ thấp trong thời gian dài
+### 5.5. Low-and-slow detection over longer windows
 
-Ngoài cửa sổ ngắn, theo dõi tổng số người hoặc grant mới trong giờ, ngày hoặc chu kỳ vận hành phù hợp. Điều này giúp nhận ra việc phân tán cấp quyền để không vượt ngưỡng ngắn hạn.
+Alongside short windows, monitor total new recipients or grants over hours, days, or relevant operational cycles. This catches spreading grants over time to stay below short-term thresholds.
 
-So sánh với baseline của đúng actor, nhóm công việc và loại thay đổi. Không dùng trung bình toàn tổ chức để đánh giá một tài khoản khôi phục hiếm khi hoạt động hoặc một service account provisioning có nhịp chạy định kỳ rõ ràng.
+Compare against baselines for the exact actor, work group, and change type. Never use an organization-wide average to judge a rarely active recovery account or a provisioning service account with clear periodic bursts.
 
-## 6. Ngưỡng, baseline và độ ưu tiên
+## 6. Thresholds, baselines, and prioritization
 
-### 6.1. Ngưỡng minh họa
+### 6.1. Illustrative thresholds
 
-Giả sử môi trường thực hành đặt các ngưỡng sau:
+Suppose a practice environment sets these thresholds:
 
-| Tín hiệu | Điều kiện minh họa |
+| Signal | Illustrative condition |
 |---|---|
-| Cấp quyền cho nhiều danh tính | Ít nhất 10 người nhận đặc quyền duy nhất trong 5 phút |
-| Nhiều quan hệ quyền | Ít nhất 20 grant mới trong 5 phút |
-| Lan truyền từ một thay đổi | Ít nhất 25 người có thêm quyền có hiệu lực |
-| Mở rộng tài nguyên | Một danh tính nhận quyền quản trị trên ít nhất 15 scope trong 10 phút |
+| Granting privileges to many identities | At least 10 distinct privileged recipients within 5 minutes |
+| Many privilege relationships | At least 20 new grants within 5 minutes |
+| Fan-out from a single change | At least 25 people gain effective privileges |
+| Resource expansion | One identity receives admin privileges across at least 15 scopes within 10 minutes |
 
-Đây là số liệu để làm bài tập, không phải ngưỡng an toàn hay khuyến nghị dùng chung cho sản xuất. Cần hiệu chỉnh bằng dữ liệu lịch sử, khả năng điều tra và mục tiêu phát hiện của tổ chức.
+These numbers are for exercises, not safe thresholds or generic production recommendations. Calibrate with historical data, investigative capacity, and organizational detection goals.
 
-Một sự kiện dưới tất cả ngưỡng vẫn có thể cần ưu tiên rất cao nếu nó tạo quyền quản trị tầng định danh hoặc quyền sửa cơ chế kiểm soát PAM.
+An event below all thresholds can still warrant very high priority if it creates identity-tier admin privileges or rights to modify PAM controls.
 
-### 6.2. Những yếu tố tăng mức ưu tiên
+### 6.2. Factors increasing priority
 
-- Quyền mới cho phép quản lý định danh, thay đổi policy hoặc cấp quyền tiếp.
-- Scope chứa hệ thống xác thực, vault, nền tảng quản trị hoặc dữ liệu nhạy cảm.
-- Actor, người nhận hoặc cơ chế cấp quyền chưa từng xuất hiện trong quy trình đó.
-- Thời hạn mới dài hơn phê duyệt, bỏ ngày hết hạn hoặc đổi sang permanent.
-- Thay đổi xảy ra qua đường ngoài quy trình PAM được quản lý.
-- Có đăng nhập bất thường, thay đổi phương thức xác thực hoặc truy cập secret liên quan.
-- Người nhận sử dụng quyền ngay sau khi được cấp, nhất là để tạo quyền tiếp hoặc sửa audit.
-- Có nhiều lần thất bại trước loạt cấp quyền thành công.
+- New privileges allow managing identities, editing policies, or granting further privileges.
+- Scope contains authentication systems, vaults, management planes, or sensitive data.
+- Actor, recipient, or granting mechanism has never appeared in that workflow.
+- New duration exceeds approval, removes expiration, or switches to permanent.
+- Change occurs outside the managed PAM workflow.
+- Accompanied by unusual logins, authenticator changes, or related secret accesses.
+- Recipients use privileges immediately after grant, especially to create more privileges or alter auditing.
+- Multiple failures precede the streak of successful grants.
 
-Các yếu tố này là ngữ cảnh để ưu tiên, không tự chứng minh ý đồ xấu. Không có hoạt động sử dụng quyền cũng không chứng minh loạt cấp quyền là vô hại.
+These factors provide prioritization context, not automatic proof of malicious intent. Lack of privilege usage also does not prove a bulk grant is harmless.
 
-### 6.3. Tách rủi ro và độ tin cậy dữ liệu
+### 6.3. Separate risk from data confidence
 
-Hai chiều đánh giá cần được giữ riêng:
+Keep two evaluation dimensions separate:
 
 ```text
-Risk:       hậu quả tiềm tàng của quyền và scope bị tác động
-Confidence: mức chắc chắn về sự kiện, phép tính tác động và liên kết danh tính
+Risk:       potential consequences of affected privileges and scopes
+Confidence: certainty of events, impact calculation, and identity linkage
 ```
 
-Một thay đổi trên hệ thống cực kỳ nhạy cảm có thể có rủi ro cao nhưng độ tin cậy trung bình vì thiếu lịch sử membership. Cách xử lý phù hợp là ưu tiên xác minh dữ liệu, không tự hạ mức rủi ro về thấp.
+A change on a critically sensitive system may carry high risk yet medium confidence due to missing membership history. The right response is prioritizing data verification, not lowering risk to low.
 
-Tương tự, thiếu snapshot không được coi là “không có người bị ảnh hưởng”. Cảnh báo nên hiển thị `impact_state=unknown` cùng số người quan sát được, thay vì xuất một con số 0 có vẻ chính xác.
+Likewise, a missing snapshot must not be treated as "zero people affected". Alerts should display `impact_state=unknown` alongside observed counts rather than outputting a misleadingly precise 0.
 
-## 7. Pipeline phát hiện có thể kiểm tra được
+## 7. Testable detection pipeline
 
-Một pipeline thực tế thường có các bước sau:
+A practical pipeline typically has these steps:
 
 ```text
 Audit events
-  → kiểm tra nguồn, thời gian, namespace
-  → chuẩn hóa hành động và kết quả
-  → khử bản tin trùng
-  → nhận diện đặc quyền và scope
-  → bổ sung membership / policy / approval
-  → tính nhiều loại cửa sổ và tác động
-  → tạo hoặc cập nhật cảnh báo
-  → lưu bằng chứng, phân công xử lý
+  → validate source, timestamps, namespace
+  → normalize actions and outcomes
+  → deduplicate messages
+  → identify privileges and scopes
+  → enrich with membership / policy / approval
+  → compute multiple window types and impact
+  → create or update alerts
+  → store evidence, assign handling
 ```
 
-### 7.1. Chọn đúng loại kết quả
+### 7.1. Select the right outcome types
 
-Chỉ đưa thao tác đã thành công vào bộ đếm quyền được cấp. Một request được chấp nhận, một workflow được phê duyệt hoặc một API trả về trạng thái đang xử lý chưa nhất thiết có nghĩa quyền đã áp dụng.
+Include only confirmed successful operations in granted-privilege counters. An accepted request, approved workflow, or API returning in-progress does not necessarily mean privileges were applied.
 
-Các thao tác thất bại vẫn được lưu và phân tích trong phép phát hiện riêng. Nếu trộn chúng vào số người thực sự nhận quyền, cảnh báo sẽ mô tả sai tác động.
+Failed operations are still stored and analyzed in a separate detection. Mixing them into counts of people who actually received privileges misrepresents impact in alerts.
 
-Đối với batch, cần quan sát kết quả từng phần. Một yêu cầu cấp cho 100 danh tính có thể chỉ thành công cho 7. Báo cáo phải phân biệt số người được yêu cầu, số đã xác nhận thành công và số chưa xác định.
+For batches, observe per-item outcomes. A request targeting 100 identities may succeed for only 7. Reports must distinguish requested, confirmed-succeeded, and undetermined counts.
 
-### 7.2. Khử trùng lặp có ngữ cảnh
+### 7.2. Context-aware deduplication
 
-Nếu nguồn bảo đảm `event_id` duy nhất trong một miền đã định nghĩa, có thể dùng khóa gồm nguồn, tenant và ID đó. Nếu bảo đảm khác, adapter phải xây khóa theo đặc tả của nguồn.
+If a source guarantees `event_id` uniqueness within a defined domain, use a key combining source, tenant, and that ID. If guarantees differ, adapters must build keys per source specifications.
 
-Không khử trùng lặp chỉ bằng `(actor, subject, role)` vì hai lần cấp ở thời điểm khác nhau hoặc scope khác nhau có thể là hai thay đổi độc lập. Một operation chứa nhiều người nhận cũng không được thu gọn thành một người chỉ vì dùng chung `operation_id`.
+Never deduplicate solely by `(actor, subject, role)`, because two grants at different times or scopes can be independent changes. One operation containing multiple recipients must also never collapse into one recipient solely for sharing an `operation_id`.
 
-Sau khử trùng lặp bản tin, tiếp tục tính `distinct` cho người nhận và quan hệ grant trong cửa sổ. Hai bước này giải quyết hai vấn đề khác nhau.
+After message deduplication, compute `distinct` for recipients and grant relationships in the window. These two steps solve two different problems.
 
-### 7.3. Cửa sổ thời gian và log đến muộn
+### 7.3. Time windows and late-arriving logs
 
-Dùng thời điểm sự kiện để mô tả thứ tự nghiệp vụ, đồng thời lưu thời điểm tiếp nhận để đo độ trễ. Các cửa sổ trượt chồng lấn giúp giảm khả năng bỏ sót một loạt thay đổi nằm hai phía ranh giới cửa sổ cố định.
+Use event time to describe business order while retaining ingestion time to measure latency. Overlapping sliding windows reduce the risk of missing a burst straddling fixed window boundaries.
 
-Nếu engine hỗ trợ event-time và watermark, cần cấu hình giới hạn trễ phù hợp với nguồn. Nếu không, có thể tái tính một khoảng nhìn lại hữu hạn và cập nhật cảnh báo theo khóa tương quan ổn định.
+If the engine supports event-time and watermarks, configure lateness limits matching the source. Otherwise, recompute a bounded lookback interval and update alerts via stable correlation keys.
 
-Không được bỏ im lặng sự kiện đến quá muộn. Ghi nhận vào luồng xử lý bổ sung, tạo cảnh báo bổ sung hoặc đánh dấu báo cáo trước đó cần điều chỉnh theo chính sách đã định.
+Never silently drop overly late events. Route them to a supplementary handling stream, emit supplementary alerts, or mark prior reports as needing adjustment per policy.
 
-Một cảnh báo có thể có nhiều phiên bản khi dữ liệu mới làm số người nhận tăng. Phân biệt cập nhật cảnh báo với một sự cố mới để tránh vừa gửi trùng vừa mất lịch sử tác động.
+An alert may have multiple revisions as new data increases recipient counts. Distinguish alert updates from new incidents to avoid both duplicate notifications and losing impact history.
 
-### 7.4. Snapshot quyền và lịch sử membership
+### 7.4. Privilege snapshots and membership history
 
-Lưu mốc hoặc phiên bản dữ liệu dùng để giải quyết quyền tại thời điểm sự kiện. Khi nhóm thay đổi sau đó, kết quả điều tra trước đây vẫn phải giải thích được.
+Store point-in-time markers or data versions used to resolve privileges at event time. When groups change later, past investigation outcomes must remain explainable.
 
-Nếu hệ thống chỉ cho biết thời điểm kiểm tra hiện tại, kết luận nên là “quan sát quyền hiện tại” và tách khỏi “tái dựng quyền tại thời điểm thay đổi”. Độ trễ lan truyền chính sách cũng có thể khiến control plane và target tạm thời khác nhau.
+If a system provides only current inspection state, label conclusions as "current observed privileges" separate from "reconstructed privileges at change time". Policy propagation lag can also temporarily make control planes and targets differ.
 
-Không giả định gỡ một assignment ở nguồn đồng nghĩa mọi session, token hoặc credential đã hết khả năng sử dụng. Đây là việc cần kiểm tra riêng trong quá trình ứng phó.
+Never assume removing an assignment at the source terminates all spawned sessions, tokens, or credentials. Verify that separately during response.
 
-## 8. Thuật toán minh họa không phụ thuộc sản phẩm
+## 8. Vendor-neutral illustrative algorithm
 
-Đoạn giả mã dưới đây mô tả một phép phát hiện theo actor. Nó giả định nguồn đã cung cấp kết quả áp dụng và lớp chuẩn hóa có thể nhận diện đặc quyền. Đây không phải mã cấu hình để triển khai trực tiếp lên SIEM.
+The pseudocode below describes an actor-based detection. It assumes sources provide application outcomes and the normalization layer recognizes elevated privileges. This is not configuration code to deploy directly to a SIEM.
 
 ```text
 on_event(event):
@@ -328,7 +328,7 @@ on_event(event):
     changes = extract_privilege_increases(normalized)
 
     for change in changes:
-        # Bao gồm add, mở scope, bỏ điều kiện, tăng thời hạn...
+        # Includes add, scope expansion, condition removal, duration extension...
         if not change.is_privileged_increase:
             continue
 
@@ -367,46 +367,46 @@ on_event(event):
     evaluate_role_scope_and_long_window_correlations(normalized)
 ```
 
-Việc `approval` được tìm thấy không làm dừng pipeline. Kết quả đối chiếu được đưa vào cảnh báo và luồng phân loại. Một thay đổi có ticket hợp lệ nhưng vượt danh sách người nhận hoặc vượt scope vẫn phải lộ rõ.
+Finding an `approval` does not halt the pipeline. Cross-check results flow into alerts and triage. A change with a valid ticket that exceeds the recipient list or scope must still surface clearly.
 
-Khi `impact` chưa xác định đầy đủ, phép phát hiện theo thao tác hoặc grant quan sát trực tiếp vẫn hoạt động. Nhánh lan truyền cần nêu rõ kết quả là xác nhận, giới hạn dưới hay chưa xác định; không tự tạo danh sách người bị tác động để lấp dữ liệu thiếu.
+When `impact` is not fully resolved, detections based on directly observed operations or grants still run. The fan-out branch must state whether results are confirmed, lower-bound, or undetermined; never fabricate affected-user lists to fill missing data.
 
-Để triển khai thuật toán này, tổ chức còn phải xác định state retention, khóa cập nhật cảnh báo, chính sách log đến muộn và khả năng tái xử lý. Những quyết định đó phải được kiểm thử bằng đặc tính nguồn dữ liệu thực tế.
+To deploy this algorithm, organizations must also define state retention, alert update locking, late-log policies, and reprocessing capabilities. Those decisions must be tested against real data-source characteristics.
 
-## 9. Nhận diện thay đổi được phê duyệt đúng cách
+## 9. Recognizing properly approved changes
 
-### 9.1. Phê duyệt phải khớp phạm vi
+### 9.1. Approvals must match scope
 
-Một thay đổi hàng loạt chỉ được coi là khớp kế hoạch khi kiểm tra được ít nhất:
+A bulk change counts as matching plan only after checking at least:
 
-- Actor thực thi hoặc đường automation nằm trong phạm vi cho phép.
-- Người nhận cụ thể hoặc tiêu chí lựa chọn người nhận khớp bản phê duyệt.
-- Tập quyền, scope và môi trường đúng với yêu cầu.
-- Khoảng thời gian thực thi và thời hạn quyền đều hợp lệ.
-- Người duyệt đủ thẩm quyền, đáp ứng yêu cầu tách nhiệm vụ của quy trình.
-- Điều kiện đi kèm như JIT, MFA hoặc session monitoring được áp dụng khi quy trình yêu cầu.
+- Executing actor or automation path falls within authorized scope.
+- Specific recipients or recipient-selection criteria match the approval.
+- Privilege sets, scopes, and environments match the request.
+- Execution timeframe and privilege durations are both valid.
+- Approvers hold sufficient authority and satisfy workflow separation of duties.
+- Accompanying conditions like JIT, MFA, or session monitoring are enforced when required.
 
-Việc cùng xuất hiện một ticket ID trên nhiều sự kiện không đủ để coi tất cả đều được duyệt. Phải phát hiện ticket hết hạn, được tái dùng hoặc được gắn vào thay đổi ngoài nội dung ban đầu.
+Seeing the same ticket ID across many events is insufficient to treat all as approved. Detect expired tickets, reused tickets, or tickets attached to out-of-scope changes.
 
-### 9.2. Ngoại lệ có thời hạn và có bằng chứng
+### 9.2. Time-bound, evidence-backed exceptions
 
-Trong một đợt migration hợp lệ, có thể áp dụng ngoại lệ hẹp cho actor, nhóm người nhận, loại quyền, scope và thời gian xác định. Ngoại lệ cần chủ sở hữu, hạn hết hiệu lực và tiêu chí kết thúc.
+During a valid migration, a narrow exception can apply to a specific actor, recipient group, privilege type, scope, and timeframe. Exceptions need an owner, expiration time, and completion criteria.
 
-Một ngoại lệ có thể chuyển cảnh báo sang hàng đợi kiểm tra thay đổi dự kiến hoặc giảm thông báo lặp. Nó không nên làm mất sự kiện nguồn, bỏ đối chiếu thực tế hay che những thay đổi vượt kế hoạch.
+An exception may route alerts to a planned-change verification queue or reduce repeated notifications. It must not drop source events, skip actual reconciliation, or hide unplanned changes.
 
-Không miễn toàn bộ service account provisioning chỉ vì nó thường xuyên cấp quyền. Đây chính là tài khoản có thể gây tác động rộng khi cấu hình sai hoặc bị chiếm dụng.
+Never exempt provisioning service accounts wholesale merely because they grant privileges frequently. These are precisely the accounts capable of wide impact when misconfigured or compromised.
 
-Tài khoản break-glass cũng cần giám sát. Quy trình khẩn cấp có thể thay đổi tốc độ phê duyệt và cách liên hệ người chịu trách nhiệm, nhưng không xóa nhu cầu lưu bằng chứng, giới hạn thời gian và rà soát sau sử dụng.
+Break-glass accounts still need monitoring. Emergency procedures may alter approval speed and contact workflows, yet never remove the need for evidence retention, time limits, and post-use review.
 
-### 9.3. JIT và JEA không tự loại bỏ rủi ro hàng loạt
+### 9.3. JIT and JEA do not automatically eliminate bulk risk
 
-Nhiều quyền ngắn hạn đồng thời vẫn có thể gây tác động lớn trong thời gian chúng hoạt động. JIT giúp giới hạn thời gian, nhưng không thay thế kiểm soát người nhận và scope.
+Many concurrent short-lived privileges can still cause major impact while active. JIT limits duration, yet does not replace recipient and scope controls.
 
-JEA giới hạn khả năng thực thi theo mô hình được áp dụng, nhưng hàng loạt người cùng được phép thực hiện một tác vụ nhạy cảm vẫn cần được giám sát. Theo dõi cả sự thay đổi từ quyền eligible sang active, từ tập lệnh hạn chế sang quyền rộng hơn, hoặc từ thời hạn ngắn sang quyền thường trực.
+JEA restricts execution capabilities per the applied model, yet large numbers of people simultaneously permitted a sensitive task still warrant monitoring. Track shifts from eligible to active privileges, from restricted command sets to broader rights, or from short durations to standing privileges.
 
-## 10. Nội dung cần có trong một cảnh báo
+## 10. Required contents of an alert
 
-Một cảnh báo hữu ích không chỉ ghi “đã vượt ngưỡng 10”. Nó cần giúp người xử lý xác định nguyên nhân và phạm vi mà không phải tự ghép lại toàn bộ dữ liệu ban đầu.
+A useful alert says more than "exceeded threshold 10". It should let handlers determine root cause and scope without manually reassembling all initial data.
 
 ```text
 Alert: Mass privileged assignment
@@ -427,157 +427,157 @@ Confidence: high
 Evidence: source event references, grant diff, approval version
 ```
 
-Ví dụ này mô tả 12 người được cấp quyền trong cửa sổ và chỉ còn 8 người có quyền khi kiểm tra. Cả 12 vẫn thuộc phạm vi điều tra lịch sử sử dụng quyền.
+This example depicts 12 people granted privileges in the window, with only 8 still holding privileges at inspection time. All 12 remain in scope for privilege-usage history investigation.
 
-Phần bằng chứng cần giữ định danh sự kiện, thời điểm truy vấn, phiên bản policy hoặc membership, kết quả trước/sau, lý do đánh giá mức ưu tiên và thay đổi của chính cảnh báo. Quyền truy cập danh sách người nhận phải phù hợp vì dữ liệu này có thể tiết lộ cấu trúc quản trị của tổ chức.
+Evidence should retain event IDs, query timestamps, policy or membership versions, before/after results, prioritization rationale, and changes to the alert itself. Access to recipient lists must be controlled because such data can reveal organizational governance structures.
 
-## 11. Quy trình điều tra và ứng phó
+## 11. Investigation and response workflow
 
-### 11.1. Xác minh sự kiện trước khi sửa trạng thái
+### 11.1. Verify events before altering state
 
-Kiểm tra nguồn log, kết quả áp dụng, lỗi parsing, bản tin lặp và độ lệch thời gian. Đối chiếu một mẫu thay đổi với control plane hoặc nguồn audit độc lập nếu có.
+Check log sources, application outcomes, parsing errors, duplicate messages, and time skew. Cross-check a sample of changes against the control plane or independent audit sources if available.
 
-Phân biệt “quyền vừa được cấp” với “pipeline vừa nhận được log cũ”. Cả hai đều có thể cần xử lý, nhưng mức khẩn cấp và câu hỏi điều tra khác nhau.
+Distinguish "privileges just granted" from "pipeline just received old logs". Both may need action, yet urgency and investigative questions differ.
 
-### 11.2. Xác định người và cơ chế tạo thay đổi
+### 11.2. Identify the person and mechanism creating the change
 
-Liên kết actor tới phiên quản trị, workload hoặc pipeline. Nếu dùng tài khoản dịch vụ, tìm người khởi xướng, phiên chạy, phiên bản cấu hình và nguồn phê duyệt.
+Link the actor to an admin session, workload, or pipeline. If a service account was used, find the initiator, run ID, configuration version, and approval source.
 
-Không quy trách nhiệm cho chủ sở hữu service account chỉ từ tên tài khoản. Chủ sở hữu là đầu mối điều tra; người thực hiện thực tế cần được chứng minh bằng bằng chứng tương quan.
+Never blame the service account owner solely from the account name. The owner is an investigative contact; the actual operator must be proven with correlation evidence.
 
-### 11.3. Khoanh phạm vi được duyệt và phạm vi vượt
+### 11.3. Partition approved scope from excess scope
 
-Tạo ba tập riêng: thay đổi khớp phê duyệt, thay đổi chắc chắn vượt phê duyệt và thay đổi chưa đủ dữ liệu để kết luận. So sánh người nhận, quyền, scope, điều kiện và thời hạn.
+Build three separate sets: changes matching approval, changes definitely exceeding approval, and changes lacking enough data to conclude. Compare recipients, privileges, scopes, conditions, and durations.
 
-Kiểm tra cả khả năng cấp quyền tiếp. Một người nhận có thể đã tạo credential, thêm thành viên khác, sửa policy hoặc mở session trong thời gian có đặc quyền.
+Also check for downstream privilege creation. A recipient may have created credentials, added other members, modified policies, or opened sessions while holding elevated privileges.
 
-### 11.4. Chọn biện pháp ngăn chặn có phạm vi
+### 11.4. Choose scoped containment measures
 
-Tùy bằng chứng và thẩm quyền đã được tổ chức cấp, biện pháp có thể bao gồm tạm dừng workflow đang tiếp tục cấp quyền, khóa đường automation bị lạm dụng, thu hồi các grant vượt phê duyệt hoặc cô lập phiên liên quan.
+Depending on evidence and organizational authority, measures may include pausing workflows still granting privileges, disabling abused automation paths, revoking out-of-approval grants, or isolating related sessions.
 
-Không tự động vô hiệu hóa toàn bộ danh tính trong cảnh báo chỉ vì đạt ngưỡng số lượng. Danh sách người nhận có thể chứa tài khoản vận hành thiết yếu, tài khoản được duyệt và tài khoản chưa xác minh cùng lúc.
+Never automatically disable every identity in an alert solely for hitting a count threshold. Recipient lists may simultaneously contain essential operations accounts, approved accounts, and unverified accounts.
 
-Nếu cần giữ một phần quyền để duy trì dịch vụ, dùng một đường truy cập thay thế được kiểm soát, có phạm vi và thời hạn rõ ràng. Mọi quyết định giữ quyền trong sự cố phải có người chịu trách nhiệm và bằng chứng.
+If keeping partial privileges is needed to sustain services, use a controlled alternate access path with clear scope and expiration. Every decision to retain privileges during an incident must have an accountable owner and evidence.
 
-### 11.5. Thu hồi quyền và xác minh khả năng truy cập còn lại
+### 11.5. Revoke privileges and verify remaining access
 
-Trước khi gỡ, kiểm tra trạng thái hiện tại và đường cấp quyền cụ thể. Tránh dùng snapshot cũ để ghi đè toàn bộ membership, vì thao tác đó có thể xóa thay đổi hợp lệ đã phát sinh sau đó.
+Before removing, inspect current state and exact grant paths. Avoid overwriting entire memberships from an old snapshot, as that can erase newer legitimate changes.
 
-Ưu tiên thao tác thu hồi nhắm đúng assignment, kiểm tra phiên bản hoặc điều kiện tiền đề khi nền tảng hỗ trợ. Sau khi thu hồi, xác minh quyền có hiệu lực trên hệ thống liên quan và xem còn đường kế thừa nào khác không.
+Prefer targeted assignment revocations, checking version or precondition guards when supported by the platform. After revoking, verify effective privileges on relevant systems and check whether other inheritance paths remain.
 
-Việc gỡ role hoặc membership không bảo đảm chấm dứt mọi khả năng truy cập đã phát sinh. Cần xem xét session đang mở, token còn hạn, bản sao credential và khả năng truy cập ngoài PAM. Luân chuyển credential hoặc kết thúc phiên theo phạm vi phơi lộ đã xác minh và quy trình ứng phó của tổ chức.
+Removing a role or membership does not guarantee termination of all spawned access. Inspect open sessions, valid tokens, credential copies, and non-PAM access paths. Rotate credentials or terminate sessions according to verified exposure scope and organizational response procedures.
 
-### 11.6. Hoàn tất điều tra và cải thiện kiểm soát
+### 11.6. Complete investigation and improve controls
 
-Lưu mốc cấp, sử dụng, thu hồi và xác minh; các hành động đã thực hiện; người phê duyệt ứng phó; cùng phần tác động còn chưa biết. Xác định nguyên nhân là thay đổi hợp lệ, lỗi quy trình, lỗi automation hay sự cố bảo mật dựa trên bằng chứng.
+Save timestamps of grant, usage, revocation, and verification; actions taken; response approvers; and remaining unknown impact. Determine root cause as valid change, process error, automation bug, or security incident based on evidence.
 
-Nếu là hoạt động hợp lệ, điều chỉnh baseline hoặc ngoại lệ hẹp. Nếu là lỗi, bổ sung giới hạn người nhận, scope, thời hạn và cơ chế kiểm tra trước khi áp dụng batch. Nếu là sự cố, tìm các đường quyền phát sinh tiếp theo thay vì kết thúc ngay khi grant đầu tiên đã bị gỡ.
+If legitimate activity, tune baselines or narrow exceptions. If a bug, add limits on recipients, scopes, durations, and pre-batch validation checks. If an incident, hunt for downstream privilege paths rather than stopping once the initial grant is removed.
 
-## 12. Bài thực hành với dữ liệu giả lập
+## 12. Practice lab with synthetic data
 
-### 12.1. Bối cảnh và giới hạn
+### 12.1. Context and boundaries
 
-Dùng log giả lập trong môi trường học tập, không cấp quyền thật trên production. Một service account `svc-provision` thực hiện yêu cầu cấp hai loại đặc quyền trên `production-cluster-a` cho 12 danh tính giả lập.
+Use synthetic logs in a learning environment; do not grant real privileges in production. A service account `svc-provision` executes requests granting two privilege types on `production-cluster-a` to 12 synthetic identities.
 
-Phê duyệt độc lập `CHG-TRAIN-204` chỉ cho phép 8 người trong danh sách `user-001` đến `user-008`, với đúng hai loại quyền đó và thời hạn một giờ. Bốn người từ `user-009` đến `user-012` nằm ngoài danh sách được duyệt.
+Independent approval `CHG-TRAIN-204` authorizes only 8 people listed from `user-001` through `user-008`, for exactly those two privilege types and a one-hour duration. Four people from `user-009` through `user-012` lie outside the approved list.
 
-Giả định baseline xác nhận cả 12 chưa có các quyền tương đương trong scope này. Mỗi grant có một sự kiện thành công riêng, định danh sự kiện duy nhất, và kết quả lan truyền đã được xác nhận. Mỗi sự kiện được chuyển tiếp hai lần để kiểm tra khử trùng lặp.
+Assume baseline confirms all 12 had no equivalent privileges in this scope beforehand. Each grant has its own success event, unique event ID, and confirmed propagation result. Each event is forwarded twice to test deduplication.
 
-### 12.2. Chuỗi dữ liệu
+### 12.2. Event sequence
 
-| Thời điểm | Dữ liệu giả lập | Kết quả cần nhận ra |
+| Timestamp | Synthetic data | Outcomes to recognize |
 |---|---|---|
-| 10:00–10:03 | 24 sự kiện cấp thành công cho 12 người × 2 quyền | 24 grant mới, 12 người nhận |
-| 10:00–10:04 | Các bản sao chuyển tiếp của cùng 24 sự kiện | Không tăng số grant hay người nhận |
-| 10:04 | Gỡ hai quyền của từng người trong nhóm 4 người ngoài phê duyệt | 8 grant đã thu hồi, lịch sử phơi lộ vẫn còn |
-| 10:06 | Một sự kiện cấp thành công có event-time 10:02 đến muộn | Cập nhật cửa sổ hoặc xử lý đến muộn theo chính sách |
-| 10:07 | 30 lần cấp quyền bị từ chối cho các danh tính khác | Phân tích nỗ lực riêng, không tính vào quyền đã cấp |
+| 10:00–10:03 | 24 successful grant events for 12 people × 2 privileges | 24 new grants, 12 recipients |
+| 10:00–10:04 | Forwarded duplicates of the same 24 events | No increase in grants or recipients |
+| 10:04 | Two privileges removed from each of the 4 unapproved people | 8 grants revoked, exposure history remains |
+| 10:06 | One successful grant event with late event-time 10:02 arrives | Update window or handle late arrival per policy |
+| 10:07 | 30 denied grant attempts for other identities | Analyze attempts separately; do not count toward granted privileges |
 
-Để kiểm tra số liệu cơ sở, chạy trước ba dòng đầu. Dòng sự kiện đến muộn là một ca kiểm thử độc lập; khai báo rõ người nhận và grant mới hay trùng trước khi tính kết quả mong đợi.
+To verify baseline figures, run the first three rows first. The late-event row is an independent test case; declare explicitly whether its recipient and grant are new or duplicate before computing expected results.
 
-### 12.3. Kết quả mong đợi của ca cơ sở
+### 12.3. Expected results for the baseline case
 
-Với cửa sổ từ 10:00 đến trước 10:05:
+For the window from 10:00 to before 10:05:
 
 ```text
-Bản tin cấp quyền nhận được:             48
-Sự kiện cấp thành công sau khử trùng:     24
-Grant mới trong cửa sổ:                  24
-Người nhận đặc quyền duy nhất:           12
-Người nhận khớp phê duyệt:                8
-Người nhận ngoài phê duyệt:               4
-Grant đã thu hồi trước cuối cửa sổ:       8
-Grant còn hiệu lực ở cuối cửa sổ:        16
-Người còn quyền ở cuối cửa sổ:            8
+Grant messages received:                  48
+Successful grant events after dedup:      24
+New grants in window:                     24
+Distinct privileged recipients:           12
+Recipients matching approval:              8
+Recipients outside approval:               4
+Grants revoked before window end:          8
+Grants active at window end:              16
+People holding privileges at window end:   8
 ```
 
-Ngưỡng 10 người hoặc 20 grant đều bị vượt. Cảnh báo phải giữ 12 người trong phạm vi điều tra, đánh dấu 4 người ngoài phê duyệt và cho biết các grant của họ đã được gỡ. Không đóng cảnh báo chỉ vì quyền hiện tại của bốn người đó đã hết.
+Thresholds of 10 people or 20 grants are both exceeded. The alert must keep all 12 people in investigation scope, flag the 4 unapproved people, and show their grants were removed. Never close the alert merely because those four people no longer hold privileges now.
 
-### 12.4. Ca lan truyền qua nhóm
+### 12.4. Group propagation case
 
-Thay bộ dữ liệu bằng một sự kiện gắn role đặc quyền vào nhóm có 40 thành viên, trong đó 6 người đã có quyền tương đương từ trước. Giả định đã giải quyết đầy đủ điều kiện và membership tại thời điểm thay đổi.
+Replace the dataset with one event binding a privileged role to a 40-member group, where 6 people already held equivalent privileges beforehand. Assume eligibility conditions and membership at change time are fully resolved.
 
-Kết quả cần nhận ra là 1 sự kiện nguồn, 40 người có đường cấp quyền mới và 34 người tăng quyền có hiệu lực. Nhánh phát hiện lan truyền phải hoạt động dù nhánh đếm 10 thao tác không đạt ngưỡng.
+Expected outcomes are 1 source event, 40 people gaining a new privilege path, and 34 people gaining effective privileges. The fan-out detection branch must fire even though the 10-operation counter branch does not hit its threshold.
 
-Sau đó bỏ lịch sử membership và chỉ giữ membership hiện tại. Kết quả tái dựng phải chuyển sang chưa xác định hoặc ước lượng có ghi rõ cơ sở; không tiếp tục khẳng định 34 là số người tăng quyền trong quá khứ.
+Next, drop membership history and keep only current membership. Reconstructed results must shift to undetermined or estimated with stated basis; do not continue asserting 34 as the historical privilege increase.
 
-### 12.5. Các kiểm thử bổ sung quan trọng
+### 12.5. Key supplementary tests
 
-- Chia 12 người nhận qua hai actor để kiểm tra tương quan theo role và scope.
-- Đặt một nửa sự kiện trước ranh giới phút thứ năm và một nửa sau ranh giới để kiểm tra cửa sổ trượt.
-- Dùng cùng tên actor ở hai tenant để xác nhận dữ liệu không bị gộp sai.
-- Giữ số người nhận bằng một nhưng mở rộng tới nhiều scope để kiểm tra chiều tài nguyên.
-- Gắn ticket hợp lệ nhưng kéo dài quyền thành thường trực để kiểm tra đối chiếu thời hạn.
-- Chỉ gửi trạng thái đang xử lý để xác nhận pipeline chưa tính quyền là đã áp dụng.
-- Gửi sự kiện sửa policy làm tăng quyền mà không có hành động `add` để kiểm tra chuẩn hóa ngữ nghĩa.
-- Mô phỏng lỗi nguồn membership để kiểm tra việc hiển thị tác động chưa xác định.
+- Split 12 recipients across two actors to verify role- and scope-based correlation.
+- Place half of events before the five-minute boundary and half after to verify sliding windows.
+- Use the same actor name across two tenants to verify data does not merge wrongly.
+- Keep recipient count at one yet expand across many scopes to test the resource dimension.
+- Attach a valid ticket yet extend privileges to permanent to test duration cross-checking.
+- Send only in-progress status to confirm the pipeline does not count privileges as applied yet.
+- Send a policy-edit event that increases privileges without an `add` action to test semantic normalization.
+- Simulate membership-source failure to verify undetermined impact display.
 
-## 13. Đo chất lượng vận hành của phép giám sát
+## 13. Measuring operational quality of monitoring
 
-Theo dõi chất lượng dữ liệu cùng với số cảnh báo. Ít cảnh báo có thể do hoạt động ổn định, nhưng cũng có thể do mất log hoặc thay đổi schema làm detector ngừng nhận diện hành động cấp quyền.
+Monitor data quality alongside alert counts. Few alerts may mean stable operations, or lost logs or schema changes causing detectors to stop recognizing grant actions.
 
-| Chỉ số | Câu hỏi mà chỉ số giúp trả lời |
+| Metric | Question the metric helps answer |
 |---|---|
-| Độ bao phủ nguồn cấp quyền | Các đường thay đổi trực tiếp ngoài PAM có được quan sát không? |
-| Độ trễ tiếp nhận | Quyền có thể bị sử dụng bao lâu trước khi sự kiện tới nơi phân tích? |
-| Tỷ lệ giải quyết tác động | Bao nhiêu thay đổi có đủ membership, policy và scope để đánh giá? |
-| Tỷ lệ gắn được người khởi xướng | Có truy ngược automation tới yêu cầu cụ thể được không? |
-| Thời gian phát hiện | Mất bao lâu từ thay đổi đầu tiên tới cảnh báo có thể xử lý? |
-| Thời gian xác minh và ngăn chặn | Quy trình có thu hẹp phơi lộ đủ nhanh không? |
-| Cảnh báo trùng và đóng sai | Tương quan và cập nhật trạng thái có làm tăng tải hoặc bỏ sót không? |
-| Tỷ lệ ngoại lệ hết hạn đúng lúc | Ngoại lệ có trở thành miễn trừ lâu dài ngoài ý muốn không? |
+| Grant source coverage | Are direct changes outside PAM being observed? |
+| Ingestion latency | How long can privileges be used before events reach analytics? |
+| Impact resolution rate | How many changes have enough membership, policy, and scope data to evaluate? |
+| Initiator linkage rate | Can automation be traced back to specific requests? |
+| Time to detect | How long from first change to an actionable alert? |
+| Time to verify and contain | Does the process narrow exposure fast enough? |
+| Duplicate and misclosed alerts | Do correlation and state updates add load or miss cases? |
+| Timely exception expiration rate | Are exceptions turning into unintended permanent exemptions? |
 
-Tỷ lệ cảnh báo không phải sự cố cần được phân loại theo nguyên nhân: thay đổi đúng kế hoạch, ngưỡng chưa phù hợp, thiếu dữ liệu hay lỗi chuẩn hóa. Không gộp tất cả thành một lý do “false positive” rồi miễn toàn bộ actor.
+Non-incident alert rates should be categorized by cause: planned change, ill-fitted threshold, missing data, or normalization bug. Never lump all into one "false positive" bucket and exempt an entire actor.
 
-Việc kiểm thử định kỳ có thể dùng replay log và tình huống tổng hợp. Một bài kiểm tra tốt phải chứng minh được cả ca gây cảnh báo lẫn ca không gây cảnh báo, cùng tác động của log trùng, log muộn và dữ liệu thiếu.
+Periodic testing can use log replays and synthetic scenarios. A good test proves both alerting cases and non-alerting cases, plus the effects of duplicate logs, late logs, and missing data.
 
-## 14. Sai lầm thường gặp
+## 14. Common mistakes
 
-**Chỉ đếm sự kiện.** Một thay đổi trên nhóm lớn có thể mở đặc quyền cho nhiều người nhưng chỉ tạo một dòng audit. Bổ sung phân tích mức lan truyền và quyền có hiệu lực.
+**Counting events only.** One change on a large group can open elevated privileges for many people while generating only one audit line. Add fan-out and effective-privilege analysis.
 
-**Chỉ nhìn tên role.** Quyền đọc credential, quản lý policy hay phê duyệt truy cập có thể đặc biệt nhạy cảm dù không mang tên quản trị. Duy trì danh mục đặc quyền theo khả năng.
+**Looking only at role names.** Credential reading, policy management, or access approval rights can be highly sensitive without bearing an admin name. Maintain a capability-based privilege catalog.
 
-**Tin vào ticket ID do sự kiện tự khai.** Một mã yêu cầu không thay cho bản phê duyệt độc lập. Đối chiếu nội dung và thời hạn của quyết định được duyệt.
+**Trusting self-reported ticket IDs in events.** A request code does not replace independent approval. Cross-check content and validity of approved decisions.
 
-**Miễn mọi hoạt động của automation.** Tài khoản automation thường có khả năng cấp quyền rộng. Giữ giám sát và ngoại lệ theo phạm vi cụ thể.
+**Exempting all automation activity.** Automation accounts often hold broad privilege-granting power. Maintain monitoring and narrowly scoped exceptions.
 
-**Trừ hết quyền đã thu hồi khỏi số phơi lộ.** Cách này che đi khoảng thời gian quyền đã được sử dụng. Giữ lịch sử cấp, thu hồi và sử dụng quyền.
+**Subtracting revoked privileges from exposure counts.** This hides the duration privileges were usable. Retain grant, revocation, and usage history.
 
-**Dùng membership hiện tại như lịch sử chắc chắn.** Thay đổi nhóm sau sự kiện làm sai phép tái dựng. Gắn phiên bản dữ liệu và mức tin cậy vào kết quả.
+**Treating current membership as certain history.** Post-event group edits distort reconstruction. Attach data versions and confidence levels to results.
 
-**Tự động gỡ toàn bộ quyền theo snapshot cũ.** Thao tác có thể ảnh hưởng thay đổi hợp lệ mới hơn hoặc dịch vụ thiết yếu. Thu hồi đúng assignment, kiểm tra trạng thái hiện tại và xác minh sau thao tác.
+**Automatically removing all privileges from old snapshots.** This can disrupt newer valid changes or essential services. Revoke specific assignments, check current state, and verify post-action.
 
-**Cho rằng thu hồi role đã kết thúc mọi truy cập.** Session, token hoặc credential đã được lấy ra có thể cần xử lý riêng. Xác minh khả năng truy cập thực tế và phần phơi lộ tiếp theo.
+**Assuming role revocation ended all access.** Already-obtained sessions, tokens, or credentials may need separate handling. Verify actual reachability and downstream exposure.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Vì sao một sự kiện gắn role vào nhóm có thể cần ưu tiên hơn 30 sự kiện cấp quyền riêng lẻ?
-2. Khác biệt giữa số bản tin, số thao tác, số grant và số người nhận duy nhất là gì?
-3. Một người đã có quyền tương đương có làm assignment mới trở nên không đáng quan tâm không?
-4. Vì sao gỡ toàn bộ quyền trước khi kết thúc cửa sổ không xóa được rủi ro của cửa sổ đó?
-5. Cần đối chiếu những gì trước khi kết luận loạt cấp quyền khớp ticket được duyệt?
-6. Khi thiếu lịch sử membership, cảnh báo nên mô tả tác động như thế nào?
-7. Làm sao phát hiện một chiến dịch chia việc cấp quyền qua nhiều actor?
-8. Sau khi thu hồi assignment, những loại khả năng truy cập nào còn phải kiểm tra?
+1. Why might one event binding a role to a group deserve higher priority than 30 individual grant events?
+2. What is the difference between message count, operation count, grant count, and distinct recipient count?
+3. Does a person already holding equivalent privileges make a new assignment unworthy of attention?
+4. Why does removing all privileges before a window closes not erase the risk of that window?
+5. What must be cross-checked before concluding a bulk grant matches an approved ticket?
+6. When membership history is missing, how should an alert describe impact?
+7. How do you detect a campaign splitting privilege grants across multiple actors?
+8. After revoking an assignment, what types of access capability still must be checked?
 
-Hướng trả lời: tập trung vào tác động có hiệu lực, đường cấp quyền mới, scope, vòng đời và bằng chứng tại thời điểm thay đổi. Một quy tắc giám sát Mass privilege assignment có giá trị khi nó chỉ ra được ai đã tăng quyền, tăng quyền trên đâu, có khớp phê duyệt không và điều gì cần xác minh để kiểm soát phần phơi lộ còn lại.
+Answer guide: focus on effective impact, new privilege paths, scope, lifecycle, and evidence at change time. A mass privilege assignment monitoring rule is valuable when it shows who gained privileges, on what, whether it matched approvals, and what must be verified to control remaining exposure.

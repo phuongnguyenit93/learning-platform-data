@@ -1,10 +1,10 @@
-# Token generator
+# Token Generator
 
-## 1. Token generator là gì trong Authorization Server?
+## 1. What Is the Token Generator in an Authorization Server?
 
-Trong chương **Authorization server** thuộc module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`, **token generator** là thành phần của **Authorization Server (AS)** chịu trách nhiệm **tạo ra giá trị token và metadata tương ứng** theo kết quả xác thực client, kiểm tra grant, chính sách cấp quyền và loại token cần phát hành. Token generator có thể sinh chuỗi **opaque** không đoán được, dựng **JWT claims**, ký JWT bằng khóa tin cậy, đặt thời hạn và liên kết token với authorization/grant trong hệ thống.
+In the **Authorization server** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module, the **token generator** is the **Authorization Server (AS)** component responsible for **generating token values and corresponding metadata** based on client authentication outcomes, grant validation, authorization policy, and the token type to issue. A token generator can produce unpredictable **opaque** strings, assemble **JWT claims**, sign JWTs with a trusted key, set expiration times, and link tokens to authorizations/grants in the system.
 
-Ví dụ:
+Example:
 
 ~~~text
 Resource owner:       Alice
@@ -15,7 +15,7 @@ Requested scope:      orders.read
 Target resource:      orders-api
 ~~~
 
-Sau khi xác thực Alice, kiểm client, redirect URI, PKCE, consent và resource policy, AS có thể tạo một **JWT access token (AT)**:
+After authenticating Alice and verifying client, redirect URI, PKCE, consent, and resource policy, the AS can generate a **JWT access token (AT)**:
 
 ~~~json
 {
@@ -30,40 +30,40 @@ Sau khi xác thực Alice, kiểm client, redirect URI, PKCE, consent và resour
 }
 ~~~
 
-Đây là **payload minh họa**, không phải JWT hoàn chỉnh hoặc token hợp lệ. Token thực cần header/payload/signature đúng profile, key/algorithm trust và **thời gian thực**, không dùng timestamps trong ví dụ để chạy production.
+This is an **illustrative payload**, not a complete JWT or valid token. Real tokens require profile-compliant headers/payloads/signatures, key/algorithm trust, and **current real timestamps**—never run production using timestamps from examples.
 
-> **Nguyên tắc:** **Token generator không được tự quyết định cấp quyền bằng cách tin các tham số do client gửi.** Trước khi generate phải có **authenticated client, validated grant, granted scopes, permitted resource/audience, subject/actor/tenant context và AS policy**. Sau khi generate phải bảo đảm **ký/ngẫu nhiên hóa đúng, lưu trạng thái cần thiết, chống phát trùng hoặc dùng lại trái phép, bảo vệ secret và đưa token qua kênh phù hợp**.
+> **Principle:** **The token generator must never make authorization decisions itself by trusting parameters sent by the client.** Prior to generation, you must have an **authenticated client, validated grant, granted scopes, permitted resource/audience, subject/actor/tenant context, and AS policy**. After generation, ensure **proper signing/randomization, persistence of required state, prevention of duplicate issuance or unauthorized reuse, secret protection, and delivery over an appropriate channel**.
 
-Token generator là **mắt xích** trong quá trình token issuance, không đồng nghĩa toàn bộ Authorization Server. Một JWT được ký đúng nhưng `aud=admin-api` do client tự chọn có thể là token **hợp lệ về chữ ký nhưng sai ủy quyền**.
+The token generator is one **link** in the token issuance chain, not the entire Authorization Server. A properly signed JWT with client-chosen `aud=admin-api` is **cryptographically valid yet unauthorized**.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Vẽ ranh giới giữa **token endpoint/grant authentication**, **authorization policy**, **token generator**, **authorization persistence**, **key management** và **Resource Server validation**.
-2. Phân biệt **JWT access token, opaque access token, refresh token, OIDC ID token, authorization code** và các credential liên quan.
-3. Thiết kế giá trị token với **cryptographic randomness, uniqueness, signing algorithms, `kid`, issuer/audience binding, claims minimization, TTL và token purpose**.
-4. Hiểu cách AS phát token cho **Authorization Code + PKCE, Client Credentials, Refresh Token, Token Exchange** mà không nhầm danh tính người dùng và service.
-5. Triển khai và tùy biến Spring Authorization Server bằng **`OAuth2TokenGenerator`, `DelegatingOAuth2TokenGenerator`, `JwtGenerator`, `OAuth2AccessTokenGenerator`, `OAuth2RefreshTokenGenerator` và token customizers**.
-6. Phân tích lỗi **claim injection, weak randomness, key rotation, duplicate issuance, refresh-token race, resource confusion, token exfiltration và revocation**.
-7. Viết test dương/âm, kiểm thử fault injection và kiểm tra vận hành trước production.
+1. Draw boundaries between **token endpoint/grant authentication**, **authorization policy**, **token generator**, **authorization persistence**, **key management**, and **Resource Server validation**.
+2. Distinguish **JWT access tokens, opaque access tokens, refresh tokens, OIDC ID tokens, authorization codes**, and related credentials.
+3. Design token values with **cryptographic randomness, uniqueness, signing algorithms, `kid`, issuer/audience binding, claims minimization, TTL, and token purpose**.
+4. Understand how the AS issues tokens for **Authorization Code + PKCE, Client Credentials, Refresh Token, and Token Exchange** without conflating user and service identities.
+5. Implement and customize Spring Authorization Server using **`OAuth2TokenGenerator`, `DelegatingOAuth2TokenGenerator`, `JwtGenerator`, `OAuth2AccessTokenGenerator`, `OAuth2RefreshTokenGenerator`, and token customizers**.
+6. Analyze bugs involving **claim injection, weak randomness, key rotation, duplicate issuance, refresh-token races, resource confusion, token exfiltration, and revocation**.
+7. Write positive/negative tests, fault-injection tests, and pre-production operational checks.
 
-Tất cả URLs `example.test`, token claims, client IDs, timestamps, mã và secrets trong bài chỉ là **giả định học tập**. Trong hệ thống thực, lựa chọn token profile và tham số bảo mật phải được kiểm chứng theo phiên bản framework, AS/RS contract và security policy.
+All `example.test` URLs, token claims, client IDs, timestamps, codes, and secrets in this lesson are **educational assumptions**. In real systems, token profiles and security parameters must be verified against the framework version, AS/RS contract, and security policy.
 
-## 2. Token generator đứng ở đâu trong OAuth 2.0/OIDC?
+## 2. Where Does the Token Generator Sit in OAuth 2.0/OIDC?
 
-### 2.1. Bốn vai trò và ranh giới trách nhiệm
+### 2.1. Four Roles and Responsibility Boundaries
 
-| Thành phần | Trách nhiệm chính | Không được làm |
+| Component | Primary Responsibility | What It Must Not Do |
 | --- | --- | --- |
-| **Resource Owner / End-user** | Xác thực/đồng ý quyền khi flow yêu cầu | Không tự “đúc” claims quyền cho API |
-| **OAuth Client / OIDC RP** | Yêu cầu grant, thực hiện PKCE/client auth, giữ tokens đúng loại | Không tự sửa `aud`/`scope` rồi ký lại token như AS |
-| **Authorization Server / OP** | Kiểm client/grant, áp policy, tạo và quản lý tokens, keys, revocation/introspection | Không phát quyền ngoài approved scopes/resources |
-| **Resource Server** | Kiểm token phù hợp API: issuer, signature/`active`, audience, purpose, scope, expiry, ACL | Không nhận JWT chỉ vì chuỗi có ba phần Base64url |
+| **Resource Owner / End-User** | Authenticates and approves permissions when required by the flow | Never "mint" API permission claims themselves |
+| **OAuth Client / OIDC RP** | Requests grants, performs PKCE/client auth, stores tokens by type | Never alter `aud`/`scope` and re-sign tokens like an AS |
+| **Authorization Server / OP** | Checks clients/grants, enforces policy, generates and manages tokens, keys, revocation/introspection | Never grant permissions beyond approved scopes/resources |
+| **Resource Server** | Validates API-appropriate tokens: issuer, signature/`active`, audience, purpose, scope, expiry, ACL | Never accept a JWT merely because it has three Base64url segments |
 
-Token generator là **thành phần nội bộ AS**. API business không nên gọi token generator để “lấy token đại diện Alice” mỗi khi thiếu quyền. Điều đó bỏ qua mô hình delegation/actor/policy và dễ tạo **confused deputy**.
+The token generator is an **internal AS component**. Business APIs should not invoke the token generator to "grab a token representing Alice" whenever privileges are lacking. Doing so bypasses delegation/actor/policy models and easily causes **confused deputy** vulnerabilities.
 
-### 2.2. Từ token request đến một token hợp lệ
+### 2.2. From Token Request to a Valid Token
 
 ~~~mermaid
 flowchart LR
@@ -79,11 +79,11 @@ flowchart LR
     RS -->|"JWT verification or introspection"| VAL["Issuer, audience, time, type, scope, ACL"]
 ~~~
 
-Sơ đồ thể hiện **luồng logic**; bước generation, signing và persistence có thể chạy trong một transaction/processing pipeline theo implementation. **Không** suy thứ tự vật lý “persist luôn sau sign” là bắt buộc. Bất biến quan trọng là **không trả token thành công khi grant/authorization state không được commit nhất quán theo contract**.
+The diagram illustrates **logical flow**; generation, signing, and persistence can execute within one transaction/pipeline depending on implementation. Do **not** assume the physical ordering "persist always after sign" is mandatory. The key invariant is **never returning a successful token response if grant/authorization state did not commit consistently per contract**.
 
-### 2.3. Authenticator, policy, generator và token validator khác nhau
+### 2.3. Authenticator, Policy, Generator, and Token Validator Differ
 
-Ví dụ token endpoint nhận:
+Example token endpoint request:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -94,60 +94,60 @@ Authorization: Basic <registered-confidential-client-credential>
 grant_type=authorization_code&code=<one-time-code>&redirect_uri=https%3A%2F%2Fclient.example.test%2Fcallback&code_verifier=<pkce-verifier>
 ~~~
 
-Một triển khai an toàn cần lần lượt giải quyết:
+A secure implementation resolves in order:
 
-1. **Client authentication:** caller thực sự là confidential client được đăng ký, hoặc đúng loại public client.
-2. **Grant validation:** code còn hạn, đúng client/redirect, PKCE S256 khớp, chưa được sử dụng.
-3. **Policy:** subject Alice, approved scopes/resources, tenant, consent, restrictions và risk controls.
-4. **Generation:** sinh AT và token khác nếu flow cho phép; gắn đúng claims/type/expiry và dùng khóa/CSPRNG.
-5. **Commit/state:** code được consume nguyên tử; grant/token records, refresh family và revocation metadata nhất quán.
-6. **Response:** trả token qua HTTPS body, `Cache-Control: no-store`; không đưa AT/RT vào redirect URL.
+1. **Client authentication:** caller is genuinely the registered confidential client, or valid public client type.
+2. **Grant validation:** code is unexpired, matches client/redirect, PKCE `S256` matches, unused.
+3. **Policy:** subject Alice, approved scopes/resources, tenant, consent, restrictions, and risk controls.
+4. **Generation:** generate AT and other tokens if permitted by flow; attach accurate claims/type/expiry using keys/CSPRNG.
+5. **Commit/state:** code is atomically consumed; grant/token records, refresh family, and revocation metadata remain consistent.
+6. **Response:** return tokens in HTTPS body, `Cache-Control: no-store`; never place AT/RT in redirect URLs.
 
-**Token generator chỉ trực tiếp chịu bước 4**, nhưng phải có **đầu vào đáng tin từ bước 1–3**, phối hợp với bước 5 và 6. Đừng gán việc “authorize user có được xem order 123 không” cho một lớp chỉ xây JWT.
+**The token generator directly handles only step 4**, yet requires **trusted inputs from steps 1–3** and coordination with steps 5 and 6. Never assign "authorize whether the user can view order 123" to a class whose job is building JWTs.
 
-### 2.4. Không phải grant nào cũng có user
+### 2.4. Not Every Grant Has a User
 
-Với `grant_type=client_credentials`, AS phát AT cho **machine client/service principal**. Không được tự tạo `sub=alice` hoặc `roles=user-admin` từ tham số client request. Nếu hệ thống dùng `sub` cho service identity, đó là profile/issuer policy riêng; Resource Server phải biết phân biệt user-delegated và app-only authority.
+With `grant_type=client_credentials`, the AS issues an AT for a **machine client/service principal**. Never fabricate `sub=alice` or `roles=user-admin` from client request parameters. If the system uses `sub` for service identities, that is a specific profile/issuer policy; the Resource Server must distinguish user-delegated from app-only authorities.
 
-Với OAuth Token Exchange (RFC 8693), subject/actor có thể được giữ hoặc thay đổi theo **AS delegation policy**, không theo chuỗi `subject_token`/`requested_subject` mà client tự chọn. Token generator nhận **quyết định đã phê duyệt**, không biến token exchange thành identity minting tùy ý.
+With OAuth Token Exchange (RFC 8693), subject/actor can be preserved or changed according to **AS delegation policy**, not client-chosen `subject_token`/`requested_subject` strings. The token generator receives an **approved decision**, never turning token exchange into arbitrary identity minting.
 
-## 3. Các loại token: generator phải biết đang tạo credential gì
+## 3. Token Types: The Generator Must Know Which Credential It Is Building
 
-### 3.1. Bảng đối chiếu
+### 3.1. Comparison Table
 
-| Loại credential | Bên tạo / bên dùng | Biểu diễn điển hình | Mục đích / lifecycle |
+| Credential Type | Creator / Consumer | Typical Representation | Purpose / Lifecycle |
 | --- | --- | --- | --- |
-| **OAuth access token (JWT)** | AS phát, RS nhận | JWS JWT với `iss`/`aud`/`scope`/`exp` và profile phù hợp | Cho API đúng resource; có TTL ngắn, JWT offline validation/revocation trade-offs |
-| **OAuth access token (opaque)** | AS phát, RS tra AS | Chuỗi random tham chiếu vào server-side token state | AS quản trị metadata/revocation, RS introspection (`active`/audience/scope) |
-| **Refresh token** | AS phát, **client** giữ/gửi AS | Thường random opaque, có thể format khác theo AS | Xin AT mới theo approved grant; rotation/family/reuse detection/revocation |
-| **OIDC ID token** | OP phát, OIDC RP xác minh | JWT authentication assertion | Xác nhận sự kiện/subject đăng nhập, `aud=client_id`, `nonce` khi dùng; **không gọi business API** |
-| **Authorization code** | AS phát, client đổi ở token endpoint | Random opaque, TTL ngắn | **Single-use**; client/redirect/PKCE binding; không phải bearer AT |
-| **Device/user code** | AS phát trong Device Authorization Grant | Code ngẫu nhiên theo định dạng/UX policy | Bind device authorization transaction; polling interval/expiry và single grant issuance |
-| **Client assertion JWT** | Client tạo, AS xác minh | Signed JWT với `iss/sub=client_id`, `aud=token_endpoint` | Xác thực client tại AS, **không phải AT do AS cấp cho RS** |
-| **DPoP proof JWT** | Client tạo, AS/RS xác minh | Per-request signed proof, `jti`/`iat`/`htm`/`htu` | Chứng minh sender key possession; **không phải AT** |
+| **OAuth access token (JWT)** | AS issues, RS consumes | JWS JWT with `iss`/`aud`/`scope`/`exp` and proper profile | For API matching resource; short TTL, offline JWT validation/revocation trade-offs |
+| **OAuth access token (opaque)** | AS issues, RS queries AS | Random string referencing server-side token state | AS governs metadata/revocation; RS introspects (`active`/audience/scope) |
+| **Refresh token** | AS issues, **client** holds/sends to AS | Typically random opaque; format may vary by AS | Obtains new ATs per approved grant; rotation/family/reuse detection/revocation |
+| **OIDC ID token** | OP issues, OIDC RP verifies | JWT authentication assertion | Confirms login event/subject, `aud=client_id`, `nonce` when used; **never call business APIs** |
+| **Authorization code** | AS issues, client exchanges at token endpoint | Random opaque, short TTL | **Single-use**; client/redirect/PKCE binding; not a bearer AT |
+| **Device/user code** | AS issues in Device Authorization Grant | Random code formatted per UX policy | Binds device authorization transaction; polling interval/expiry and single grant issuance |
+| **Client assertion JWT** | Client creates, AS verifies | Signed JWT with `iss/sub=client_id`, `aud=token_endpoint` | Authenticates client at AS; **not an AT issued by AS for RS** |
+| **DPoP proof JWT** | Client creates, AS/RS verifies | Per-request signed proof, `jti`/`iat`/`htm`/`htu` | Proves sender key possession; **not an AT** |
 
-Token generator theo nghĩa hẹp trong Spring Authorization Server chủ yếu xử lý OAuth AS-issued tokens (authorization code/AT/RT/ID token theo flow, generator implementation và version). **Client assertion và DPoP proof không được AS tạo thay client**; chúng ở bảng để tránh nhầm các JWT cùng định dạng.
+Narrowly speaking, the token generator in Spring Authorization Server mainly handles AS-issued OAuth tokens (authorization code/AT/RT/ID token depending on flow, generator implementation, and version). **Client assertions and DPoP proofs are not generated by the AS for the client**; they appear in the table to prevent confusing JWTs that look structurally similar.
 
-### 3.2. Opaque không có nghĩa là yếu; JWT không có nghĩa là tốt hơn
+### 3.2. Opaque Does Not Mean Weak; JWT Does Not Mean Superior
 
-**Opaque AT**:
+**Opaque AT:**
 
-- Giá trị có thể là random reference đủ entropy, không lộ claims cho holder.
-- AS lưu metadata và revocation state; RS phụ thuộc trusted introspection hoặc AS-mediated contract.
-- Dễ có near-real-time revocation theo **cache freshness và AS availability**; không tự bảo đảm mọi RS biết revoke tức thì.
+- Value can be a high-entropy random reference, revealing no claims to the holder.
+- AS stores metadata and revocation state; RS relies on trusted introspection or an AS-mediated contract.
+- Supports near-real-time revocation bounded by **cache freshness and AS availability**; does not guarantee instant revocation across all RSs by magic.
 
-**JWT AT**:
+**JWT AT:**
 
-- RS có thể verify chữ ký/ký hiệu thời hạn offline qua trusted JWKS.
-- Giảm network introspection nhưng **claims có thể stale** tới `exp` nếu không có denylist/session checks.
-- JWT payload **Base64url encoding không phải encryption**; bất kỳ holder nào có JWT có thể decode claims nếu không dùng JWE.
-- Phải kiểm signature/issuer/audience/type/expiry/scope/ACL; chữ ký đúng không tự cấp quyền.
+- RS can verify signatures/expiration offline via trusted JWKS.
+- Reduces network introspection, yet **claims can become stale** until `exp` without denylists/session checks.
+- JWT payload **Base64url encoding is not encryption**; any holder can decode claims unless JWE is used.
+- Must verify signature/issuer/audience/type/expiry/scope/ACL; a valid signature alone does not grant permissions.
 
-Chọn dựa vào **latency, AS availability, privacy, key distribution, token size, revocation SLA, partner integration và threat model**, không dựa trên khẩu hiệu “JWT luôn nhanh” hoặc “opaque luôn an toàn”.
+Choose based on **latency, AS availability, privacy, key distribution, token size, revocation SLA, partner integrations, and threat model**—never slogans like "JWT is always faster" or "opaque is always safer."
 
-### 3.3. OIDC ID token không thay OAuth access token
+### 3.3. OIDC ID Tokens Do Not Replace OAuth Access Tokens
 
-Một OIDC login có thể trả cả:
+An OIDC login may return both:
 
 ~~~json
 {
@@ -159,18 +159,18 @@ Một OIDC login có thể trả cả:
 }
 ~~~
 
-Token generator phải **tạo hai token theo hai profiles khác nhau**:
+The token generator must **build two tokens under two distinct profiles**:
 
 ~~~text
 ID token audience = client_id / RP.
 Access token audience = intended resource server.
 ~~~
 
-Một OIDC ID token có thể mang `auth_time`, `nonce`, `amr`/`acr` khi áp dụng; không tự gán API `orders.write` vào ID token để Resource Server tiêu thụ. Resource API phải từ chối ID token đưa trong `Authorization: Bearer`.
+An OIDC ID token may include `auth_time`, `nonce`, `amr`/`acr` where applicable; never attach API `orders.write` to an ID token for Resource Server consumption. Resource APIs must reject ID tokens sent in `Authorization: Bearer`.
 
-### 3.4. JWT access token profile và explicit typing
+### 3.4. JWT Access Token Profile and Explicit Typing
 
-Theo **RFC 9068 JWT Profile for OAuth 2.0 Access Tokens**, JWT AT dùng header `typ` mang `at+jwt` hoặc media type tương đương theo chuẩn:
+Per **RFC 9068 JWT Profile for OAuth 2.0 Access Tokens**, a JWT AT uses the `typ` header carrying `at+jwt` or an equivalent standard media type:
 
 ~~~json
 {
@@ -180,13 +180,13 @@ Theo **RFC 9068 JWT Profile for OAuth 2.0 Access Tokens**, JWT AT dùng header `
 }
 ~~~
 
-JWT header/payload phải được ký bằng đúng AS private key và verify tại RS bằng trusted issuer keyset. **`typ` giúp tránh cross-JWT confusion** (RFC 8725), nhưng không thay `aud`, `iss` và scope checks. Không phải mọi legacy JWT AT đều triển khai RFC 9068; **bảo vệ purpose cần một validator/profile tách biệt có contract rõ**, không chỉ chấp nhận mọi JWT cùng signing key.
+JWT header/payload must be signed with the exact AS private key and verified at the RS using the trusted issuer keyset. **`typ` mitigates cross-JWT confusion** (RFC 8725), yet does not replace `aud`, `iss`, and scope checks. Not all legacy JWT ATs implement RFC 9068; **protecting token purpose requires dedicated validators/profiles with clear contracts**, not accepting every JWT signed with the same key.
 
-## 4. Các bất biến bảo mật mà token generator phải duy trì
+## 4. Security Invariants the Token Generator Must Uphold
 
-### 4.1. Danh sách bất biến
+### 4.1. Invariant Checklist
 
-Một token hợp lệ do AS phát cần bảo đảm:
+A valid AS-issued token must guarantee:
 
 ~~~text
 The trusted AS authenticated the client (when required).
@@ -204,24 +204,24 @@ No duplicate redemption or refresh-token family resurrection occurs.
 Token values are returned only to authorized client over secure channel.
 ~~~
 
-**Quan hệ tập con**: granted scopes không được vượt approved policy. Nếu user chỉ đồng ý `orders.read`, AS không tự tạo `orders.admin` do client gửi `scope` ở token endpoint.
+**Subset relation:** granted scopes must never exceed approved policy. If the user approved only `orders.read`, the AS must not mint `orders.admin` from a `scope` parameter sent at the token endpoint.
 
-### 4.2. Các kiểm tra nằm ở những lớp khác nhau
+### 4.2. Checks Live at Different Layers
 
-| Điều kiện | Nơi kiểm chính | Vì sao không đặt trọn trong token generator? |
+| Condition | Primary Enforcement Point | Why Not Put Everything Inside the Token Generator? |
 | --- | --- | --- |
-| Client secret/`private_key_jwt`/mTLS | Token endpoint/client authentication | Generator không trực tiếp nhận credential browser để tự tin |
-| Code single-use, redirect URI, PKCE | Authorization-code grant provider + state store | Cần transaction/atomic consumption, không chỉ claims building |
-| User consent/admin policy/tenant rights | AS authorization policy | Không để customizer tự sinh `scope=admin` |
-| Token type, aud/iss/expiry/claims | Generator + profile policy | Generator nhận approved context và xây token đúng |
-| Key operations/randomness | Crypto provider/JWK/KMS/HSM | Không nhúng private key vào business controller |
-| Refresh-token rotation/replay | Grant provider + durable token-family store | Generation mới phải gắn atomic lifecycle |
-| Audience/scope/object ACL | Resource Server | AT hợp lệ không tự nói user đọc được từng bản ghi |
-| Revocation/introspection | AS token-state service + RS cache policy | Ký JWT không tự cập nhật quyền đã thay đổi |
+| Client secret/`private_key_jwt`/mTLS | Token endpoint/client authentication | Generator does not directly verify browser/client credentials to trust them |
+| Single-use code, redirect URI, PKCE | Authorization-code grant provider + state store | Requires transactional/atomic consumption, not just claim construction |
+| User consent/admin policy/tenant rights | AS authorization policy | Prevent customizers from inventing `scope=admin` |
+| Token type, `aud`/`iss`/expiry/claims | Generator + profile policy | Generator receives approved context and builds compliant tokens |
+| Key operations/randomness | Crypto provider/JWK/KMS/HSM | Never embed private keys inside business controllers |
+| Refresh-token rotation/replay | Grant provider + durable token-family store | New generation must tie into atomic lifecycle |
+| Audience/scope/object ACL | Resource Server | A valid AT does not itself prove the user may read a specific record |
+| Revocation/introspection | AS token-state service + RS cache policy | Signing a JWT does not update permissions that change afterward |
 
-### 4.3. Fail closed khi thiếu dữ kiện đáng tin
+### 4.3. Fail Closed When Trusted Context Is Missing
 
-Nếu AS không xác định được approved target audience, tenant binding, key ký, authorization record, client authentication hoặc grant state, nó **không nên** phát token với:
+If the AS cannot determine an approved target audience, tenant binding, signing key, authorization record, client authentication, or grant state, it **must never** issue a token with:
 
 ~~~json
 {
@@ -231,13 +231,13 @@ Nếu AS không xác định được approved target audience, tenant binding, 
 }
 ~~~
 
-để “tránh downtime”. Một generator thiếu context phải **từ chối phát hành/throw lỗi có kiểm soát** hoặc chuyển sang một policy được phê duyệt có đặc tả riêng; không dùng broad permissive defaults.
+to "avoid downtime." A generator lacking trusted context must **refuse issuance / throw a controlled error** or apply an explicitly approved, documented policy—never broad permissive defaults.
 
-## 5. Đầu vào được phép: Token generation context
+## 5. Permitted Inputs: Token Generation Context
 
-### 5.1. Context không phải “bản sao request HTTP”
+### 5.1. Context Is Not a "Copy of the HTTP Request"
 
-Một **generation context** đáng tin cậy nên được tạo sau khi AS đã **xác thực và phê duyệt**. Ví dụ mô hình:
+A trusted **generation context** should be assembled only after the AS has **authenticated and authorized**. Example model:
 
 ~~~json
 {
@@ -256,7 +256,7 @@ Một **generation context** đáng tin cậy nên được tạo sau khi AS đ�
 }
 ~~~
 
-Đây là **application-specific pseudomodel**, không phải schema OAuth/Spring bắt buộc. Giá trị mỗi trường phải lấy từ **trusted grant state/registration/server policy**. Không làm:
+This is an **application-specific pseudomodel**, not a mandatory OAuth/Spring schema. Every field's value must come from **trusted grant state/registration/server policy**. Never do this:
 
 ~~~java
 // Anti-pattern: client input is not an authorization decision.
@@ -265,49 +265,49 @@ String scopes = request.getParameter("scope");
 return signJwt(audience, scopes, request.getParameter("sub"));
 ~~~
 
-Caller có thể yêu cầu scope/resource, nhưng **AS quyết định granted scopes và allowed audience**. Tương tự, `sub` user phải từ validated user authentication/grant, không phải `?sub=admin`.
+The caller may request scopes/resources, yet **the AS decides granted scopes and allowed audiences**. Likewise, user `sub` must come from validated user authentication/grant, not `?sub=admin`.
 
-### 5.2. Phân biệt request, approved grant và issued token
+### 5.2. Distinguishing Request, Approved Grant, and Issued Token
 
-| Thông tin | Client có thể yêu cầu | AS phải phê duyệt | Generator lấy từ |
+| Information | Client Can Request | AS Must Approve | Generator Reads From |
 | --- | --- | --- | --- |
-| `scope` | `orders.read orders.write` | Chỉ `orders.read` được user/client phép | Authorized scope set |
-| `resource` / audience | `payments-api` | Client chỉ được `orders-api` → từ chối | Approved resource target |
-| `sub` | Không được tự chỉ định tùy tiện cho delegated user | User/session được xác thực hoặc token exchange policy | Verified subject/actor |
-| `client_id` | Định danh đăng ký | Client auth/binding hợp lệ | Registered/authenticated client |
-| `tenant` | Có thể là hint/route request | Policy kiểm grant và subject thuộc tenant nào | Trusted tenant identity |
-| `expires_in` | Không có quyền tự đặt vô hạn | AS/token policy cấp TTL | TokenSettings/policy |
-| `cnf` key binding | DPoP key/mTLS certificate theo profile | AS xác minh proof và binding | Verified holder public key/fingerprint |
+| `scope` | `orders.read orders.write` | Only `orders.read` allowed by user/client | Authorized scope set |
+| `resource` / audience | `payments-api` | Client allowed only `orders-api` → reject | Approved resource target |
+| `sub` | Cannot arbitrarily specify for delegated user | Authenticated user/session or token exchange policy | Verified subject/actor |
+| `client_id` | Registered identifier | Valid client auth/binding | Registered/authenticated client |
+| `tenant` | May be a routing hint | Policy checks grant and subject tenant membership | Trusted tenant identity |
+| `expires_in` | Has no right to request infinite lifetime | AS/token policy sets TTL | `TokenSettings`/policy |
+| `cnf` key binding | DPoP key/mTLS certificate per profile | AS verifies proof and binding | Verified holder public key/fingerprint |
 
-Nếu client xin `orders.write` mà chỉ được phép `orders.read`, AS có thể **thu hẹp** scope khi contract cho phép hoặc từ chối theo policy, nhưng không phát write scope. Nếu client xin resource không được phép, thông thường phải từ chối hoặc áp resource policy rõ; đừng âm thầm phát `aud=*`.
+If a client asks for `orders.write` while permitted only `orders.read`, the AS may **narrow** scopes when allowed by contract or reject per policy, never granting write scope. If a client requests an unpermitted resource, normally reject or apply explicit resource policy; never silently emit `aud=*`.
 
-### 5.3. Claims cần được namespace và xác minh semantics
+### 5.3. Claims Must Be Namespaced and Semantically Verified
 
-AS có thể đặt custom claims như `tenant_id`, `department`, `roles`. Các claims này phải có:
+The AS may include custom claims such as `tenant_id`, `department`, `roles`. Such claims require:
 
-- **Định nghĩa chủ sở hữu:** hệ thống nào là nguồn dữ liệu đáng tin, cập nhật và revoke khi nào.
-- **Schema và cardinality:** string, list, URI, enum; không cho user tùy ý inject bất kỳ JSON.
-- **Audience:** claim chỉ xuất hiện khi resource cần nó; không lộ PII tới mọi APIs.
-- **Lifetime:** thông tin có thể đổi nhanh (vai trò, nhóm, thuê bao) có thể stale tới `exp`.
-- **Authorization contract:** RS có được phép dùng claim như quyền hay chỉ hiển thị UI?
+- **Clear ownership:** which system is the authoritative source, and when claims update or get revoked.
+- **Schema and cardinality:** string, list, URI, enum; never let users inject arbitrary JSON.
+- **Audience scoping:** include claims only when the target resource needs them; avoid leaking PII to every API.
+- **Lifetime:** fast-changing attributes (roles, groups, subscriptions) can go stale until `exp`.
+- **Authorization contract:** is the RS permitted to treat the claim as authority or merely UI display?
 
-Ví dụ `roles=["admin"]` trong token không thể tự hợp pháp nếu lấy từ client request. Cần role policy thuộc AS/domain authority; RS vẫn phải kiểm object/tenant ACL với bản ghi thực.
+For instance, `roles=["admin"]` in a token is invalid if copied from a client request. Role policies must originate from the AS/domain authority, and the RS must still check object/tenant ACLs against live records.
 
-### 5.4. Generated context không phải chứng chỉ quyền vô điều kiện
+### 5.4. Generation Context Is Not Unconditional Privilege
 
-Ngay cả khi AS cấp `scope=orders.read`, RS vẫn phải kiểm Alice có quyền đọc **order 123**. Token generator không thay nghiệp vụ quản lý đơn hàng; nó giới hạn **khả năng được trình token** đến API, không chứng minh dữ liệu cụ thể thuộc ai.
+Even if the AS grants `scope=orders.read`, the RS must still check whether Alice is allowed to view **order 123**. The token generator does not replace order-management business logic; it constrains **where the token can be presented**, not which specific records belong to whom.
 
-## 6. Tạo opaque token và mã bí mật: entropy, uniqueness, lookup
+## 6. Generating Opaque Tokens and Secret Codes: Entropy, Uniqueness, Lookup
 
-### 6.1. Opaque token là một **bearer secret**
+### 6.1. An Opaque Token Is a **Bearer Secret**
 
-Giả sử opaque AT:
+Suppose an opaque AT is:
 
 ~~~text
 AT-EXAMPLE-MAuN8b99xJ42t-opaque-reference
 ~~~
 
-Nó có thể được AS ánh xạ sang:
+The AS may map it to:
 
 ~~~text
 token fingerprint:  <protected-token-lookup-key>
@@ -321,11 +321,11 @@ revoked:            false
 purpose:            ACCESS_TOKEN
 ~~~
 
-**Không dùng token value làm public database ID hoặc log correlation key**. Ai lấy được opaque token còn hiệu lực có thể trình đến RS; **định dạng không đọc được không làm token mất tính bearer**.
+**Never use token values as public database IDs or log correlation keys.** Anyone holding an active opaque token can present it to the RS; **an unreadable format does not stop it from being a bearer credential**.
 
-### 6.2. Dùng CSPRNG, không dùng UUID dự đoán hoặc PRNG yếu
+### 6.2. Use a CSPRNG, Never Predictable UUIDs or Weak PRNGs
 
-Opaque bearer reference phải đủ entropy để chống đoán/brute force. Một ví dụ Java 17:
+Opaque bearer references need enough entropy to defeat guessing/brute force. Java 17 example:
 
 ~~~java
 import java.security.SecureRandom;
@@ -345,9 +345,9 @@ public final class OpaqueTokenValueFactory {
 }
 ~~~
 
-Đây là **mẫu sinh random bearer secret**, không phải implementation đầy đủ của `OAuth2TokenGenerator`. 32 bytes từ `SecureRandom` cho xấp xỉ 256-bit entropy khi nguồn ngẫu nhiên đáp ứng yêu cầu; **không có một độ dài 32 bytes bắt buộc cho mọi token OAuth**. Token generator trong framework nên dùng CSPRNG đã được kiểm chứng, với strength theo threat model/profile.
+This is an **illustrative random bearer secret factory**, not a full `OAuth2TokenGenerator` implementation. 32 bytes from `SecureRandom` yield roughly 256 bits of entropy when backed by a proper entropy source; **no single 32-byte length is mandated across all OAuth tokens**. Framework token generators should use vetted CSPRNGs with strength matching the threat model/profile.
 
-**Không nên**:
+**Avoid:**
 
 ~~~java
 // Predictable, unsafe examples. Do not use:
@@ -356,20 +356,20 @@ String tokenB = Integer.toString(new java.util.Random().nextInt());
 String tokenC = "token-" + userId + "-" + sequence.incrementAndGet();
 ~~~
 
-Date/time, counter, username hoặc pseudo-random không bảo mật làm token dễ đoán và có nguy cơ enumeration. **UUIDv4** thường dùng nguồn random để uniqueness nhưng không tự là bảo đảm đủ entropy cho mọi secret lifecycle; phải xét exact implementation và số bit ngẫu nhiên.
+Timestamps, counters, usernames, or non-cryptographic PRNGs make tokens predictable and enumerable. **UUIDv4** uses randomness for uniqueness yet does not automatically guarantee sufficient entropy for every secret lifecycle; verify exact implementations and random bit counts.
 
-### 6.3. Entropy khác uniqueness và collision handling
+### 6.3. Entropy Differs From Uniqueness and Collision Handling
 
-Hai điều kiện độc lập:
+Two independent requirements:
 
-1. **Unpredictability:** attacker không đoán được token tiếp theo.
-2. **Uniqueness:** không có hai valid records vô tình trùng token value/lookup key.
+1. **Unpredictability:** attackers cannot guess the next token.
+2. **Uniqueness:** no two valid records accidentally share a token value/lookup key.
 
-CSPRNG mạnh làm collision cực hiếm nhưng không thay **unique database constraint** và hệ thống xử lý collision an toàn. Nếu cố tình sinh lại một token trùng mà code tự overwrite record Alice bằng metadata Bob, đó có thể gây **cross-user token substitution**.
+A strong CSPRNG makes collisions exceedingly rare, yet never replaces **unique database constraints** and safe collision handling. If code reuses or collides on a token value and overwrites Alice's record with Bob's metadata, **cross-user token substitution** can result.
 
-### 6.4. Lưu token reference an toàn
+### 6.4. Storing Token References Safely
 
-Một thiết kế có thể lưu:
+A design may store:
 
 ~~~text
 token_lookup_key = HMAC-SHA256(server_secret, raw_token)
@@ -379,21 +379,21 @@ expires_at = server-controlled timestamp
 status = ACTIVE
 ~~~
 
-HMAC lookup là **lựa chọn thiết kế**, không phải RFC bắt buộc. Nếu lưu hash/HMAC:
+HMAC lookup is a **design choice**, not an RFC requirement. When storing hashes/HMACs:
 
-- Chỉ chấp nhận token **đầy đủ chính xác**, không substring/prefix lookup.
-- Bảo vệ HMAC secret và lookup store, chống side-channel/probing.
-- Xác định cách rotate lookup secret mà không làm token đang active bị hỏng, hoặc có migration/dual-key policy.
-- Không thay token ký JWT bằng việc HMAC token value rồi giả vờ đã verify JWT; đây là **state lookup cho opaque bearer**.
-- Không log raw token, HMAC key hoặc full lookup data.
+- Match only the **exact full token**, never substring/prefix lookups.
+- Protect the HMAC secret and lookup store against side channels/probing.
+- Define how to rotate the lookup secret without breaking active tokens, or maintain a migration/dual-key policy.
+- Never replace JWT signature verification by HMAC-ing a token value and pretending JWT verification occurred; this is strictly **state lookup for opaque bearers**.
+- Never log raw tokens, HMAC keys, or full lookup values.
 
-### 6.5. Device/user code có yêu cầu khác opaque AT
+### 6.5. Device/User Codes Have Different Constraints Than Opaque ATs
 
-**Device code** và **user code** trong RFC 8628 cùng liên kết một device authorization transaction, nhưng user code thường **được người dùng gõ** và có giới hạn UX/độ dài. Do entropy user code có thể thấp hơn opaque AT, AS phải có **expiry, rate limiting, polling interval, binding, verification UI và abuse detection**. Không dùng một user code dễ gõ như bearer AT dài hạn.
+**Device codes** and **user codes** in RFC 8628 both tie to a device authorization transaction, yet user codes are **typed by humans** and have UX/length constraints. Because user-code entropy may be lower than opaque ATs, the AS must enforce **expiry, rate limiting, polling intervals, binding, verification UI, and abuse detection**. Never treat an easy-to-type user code like a long-lived bearer AT.
 
-### 6.6. Token value không nên tiết lộ trong logs/URLs
+### 6.6. Token Values Must Not Leak in Logs or URLs
 
-Khi token được phát thành công, client nhận qua token endpoint response body trên TLS:
+Once issued, the client receives tokens in the token endpoint response body over TLS:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -409,11 +409,11 @@ Pragma: no-cache
 }
 ~~~
 
-Đây là **response body minh họa**. Không đưa AT/RT trong `Location: /home?token=...`, URL fragment của app hoặc query media download; token endpoint response cũng phải được scrub ở proxies/APM. `Cache-Control: no-store` quan trọng nhưng không thay TLS, storage isolation và client authentication.
+This is an **illustrative response body**. Never put AT/RTs in `Location: /home?token=...`, app URL fragments, or media download query strings; token endpoint responses must also be scrubbed in proxies/APM. `Cache-Control: no-store` is essential yet does not replace TLS, storage isolation, and client authentication.
 
-## 7. Tạo JWT: JWS, key material, `kid` và KMS/HSM
+## 7. Generating JWTs: JWS, Key Material, `kid`, and KMS/HSM
 
-### 7.1. Một JWT có ba phần nhưng **chữ ký phải được kiểm**
+### 7.1. A JWT Has Three Parts, Yet **Signatures Must Be Verified**
 
 JWT JWS Compact Serialization:
 
@@ -421,11 +421,11 @@ JWT JWS Compact Serialization:
 BASE64URL(protected_header) . BASE64URL(payload) . BASE64URL(signature)
 ~~~
 
-Token generator dựng header/payload và dùng **private signing key** hoặc symmetric secret theo algorithm/key profile. Resource Server phải chọn **trusted issuer keyset**, kiểm JWS signature, token type/purpose, audience/time/scope. Không chỉ `Base64.decode(jwt)` rồi tin `sub` hoặc `roles`.
+The token generator constructs header/payload and signs with a **private signing key** or symmetric secret per algorithm/key profile. The Resource Server must pick the **trusted issuer keyset**, verify the JWS signature, token type/purpose, and audience/timestamps/scope. Never simply `Base64.decode(jwt)` and trust `sub` or `roles`.
 
-### 7.2. JWS không mã hóa claims
+### 7.2. JWS Does Not Encrypt Claims
 
-Ví dụ payload:
+Example payload:
 
 ~~~json
 {
@@ -436,11 +436,11 @@ Ví dụ payload:
 }
 ~~~
 
-Người cầm JWT có thể đọc payload Base64url. Vì vậy **đừng đưa salary, địa chỉ, số định danh, health data, secret hoặc roles nội bộ không cần thiết vào JWT AT**. JWT **ký** bảo vệ integrity/authenticity nhưng không bảo mật payload. Khi thực sự cần confidentiality có thể đánh giá **JWE** hoặc opaque reference theo AS/RS contract, không coi JWE tự giải quyết audience/authorization.
+Any holder of a JWT can decode the Base64url payload. Therefore, **never embed salaries, addresses, national IDs, health data, secrets, or unnecessary internal roles inside a JWT AT**. A **signed** JWT guarantees integrity/authenticity, not payload confidentiality. When confidentiality is truly required, evaluate **JWE** or opaque references per AS/RS contract, without assuming JWE solves audience/authorization by itself.
 
-### 7.3. Chọn thuật toán và khóa theo trust contract
+### 7.3. Choosing Algorithms and Keys Per Trust Contract
 
-AS có thể dùng các JWS algorithms được phê duyệt như RSA-PSS, RS256, ES256 hoặc EdDSA tùy thư viện/RS compatibility. Ví dụ:
+The AS may use approved JWS algorithms such as RSA-PSS, RS256, ES256, or EdDSA depending on library/RS compatibility. Example:
 
 ~~~json
 {
@@ -450,17 +450,17 @@ AS có thể dùng các JWS algorithms được phê duyệt như RSA-PSS, RS256
 }
 ~~~
 
-**Không**:
+**Never:**
 
-- Tin `alg=none` hoặc tự thay JWS algorithm bằng request của client.
-- Dùng RSA public key làm HMAC secret trong một verifier lẫn algorithm family.
-- Follow `jku`/`x5u` từ JWT header chưa verify để tải attacker JWKS/SSRF.
-- Giả định `kid` là URL/identity toàn cục; `kid` chỉ chọn key trong **trusted issuer-specific keyset**.
-- Dùng cùng một static HMAC secret hardcoded trong mọi source/CI/browser app.
+- Trust `alg=none` or switch JWS algorithms based on client parameters.
+- Use an RSA public key as an HMAC secret in a verifier mixing algorithm families.
+- Follow `jku`/`x5u` from an unverified JWT header to fetch an attacker's JWKS/SSRF target.
+- Assume `kid` is a URL or globally unique identity; `kid` only selects a key within a **trusted issuer-specific keyset**.
+- Hardcode the same static HMAC secret across source repos/CI/browser apps.
 
-### 7.4. JWK/JWKS và private/public key
+### 7.4. JWK/JWKS and Private/Public Keys
 
-Mô hình thường gặp:
+Common model:
 
 ~~~text
 AS:
@@ -474,11 +474,11 @@ RS:
   check aud/type/scope/expiry and domain ACL
 ~~~
 
-Public JWKS **không** được chứa private RSA `d/p/q` hoặc symmetric secret `k`. AS có thể có nhiều keys trong rotation period; mỗi token có `kid` gắn active signing key. **Không bắt buộc mọi AS phải dùng KMS/HSM**, nhưng production phải có key governance, restricted access, backups, rotation, audit và incident response.
+Public JWKS **must never** contain private RSA `d/p/q` or symmetric secret `k`. The AS may publish multiple keys during rotation windows; each token carries a `kid` pointing to the active signing key. **Not every AS is required to use KMS/HSM**, yet production demands key governance, restricted access, backups, rotation, audits, and incident response.
 
-### 7.5. Signing key rotation cần thời gian giao nhau
+### 7.5. Signing Key Rotation Requires Overlap
 
-Ví dụ:
+Example:
 
 ~~~text
 T0: AS signs AT with K-old, kid=old.
@@ -489,30 +489,30 @@ T4: Once no valid old tokens depend on K-old (plus cache/skew),
     AS can retire public old key according to policy.
 ~~~
 
-Không xóa K-old quá sớm làm RS từ chối valid AT, nhưng cũng không giữ compromised key vô hạn. Cache TTL, token lifetime và clock skew tạo **rotation overlap budget**; khi khóa bị lộ phải ưu tiên incident plan, revoke/denylist và thay key theo rủi ro, không luôn chờ token tự hết hạn.
+Do not delete K-old too early and break valid AT verification at RSs, yet do not retain compromised keys indefinitely. Cache TTL, token lifetime, and clock skew form the **rotation overlap budget**; on key compromise, prioritize the incident plan, revocation/denylisting, and emergency key replacement rather than always waiting for tokens to expire.
 
-### 7.6. KMS/HSM latency và failure modes
+### 7.6. KMS/HSM Latency and Failure Modes
 
-Nếu ký JWT bằng remote KMS/HSM:
+When signing JWTs via remote KMS/HSM:
 
-- Cấu hình key ID/algorithm/permissions cố định hoặc allowlist.
-- Không fallback “ký bằng test key” khi KMS timeout.
-- Không log raw JWT/signing input chứa PII hoặc private key reference bí mật.
-- Giới hạn signing concurrency/timeout, retry an toàn theo token issuance state.
-- Không mint hai bộ token chỉ vì signing response mất và request được retry.
-- Monitor signing errors/latency/key rotation và RS JWKS readiness.
+- Pin or allowlist key IDs/algorithms/permissions.
+- Never fall back to "signing with a test key" on KMS timeouts.
+- Never log raw JWTs/signing inputs containing PII or confidential private key references.
+- Bound signing concurrency/timeouts and retry safely per token issuance state.
+- Never mint two sets of tokens merely because a signing response dropped and the request retried.
+- Monitor signing errors/latency/key rotation and RS JWKS readiness.
 
-Hệ thống phải phân biệt **signing successful** với **grant/authorization commit successful**. Một JWT đã ký nhưng token state không được persist đúng có thể tạo token ngoài ý muốn nếu được gửi trước transaction commit; cần thiết kế consistency rõ theo loại token.
+Systems must separate **signing succeeded** from **grant/authorization commit succeeded**. Signing a JWT when token state fails to persist can leak unauthorized tokens if emitted prior to transaction commit; define clear consistency rules per token type.
 
-### 7.7. Self-contained JWT không tự đảm bảo revocation
+### 7.7. Self-Contained JWTs Do Not Guarantee Instant Revocation
 
-RS verify JWT offline có thể chấp nhận AT tới `exp` ngay cả khi AS revoke grant/RT, trừ khi RS có denylist/session-state check hoặc giải pháp khác. Token generator không thể “đổi chữ ký của JWT đã cấp” sau logout. Cần thiết kế **AT TTL và revocation SLA** cùng AS/RS; opaque introspection có trade-off khác về latency/caching.
+An RS verifying JWTs offline may continue accepting ATs until `exp` even after the AS revokes the grant/RT, unless the RS uses denylists/session-state checks or other mechanisms. The token generator cannot "alter the signature of an already-issued JWT" after logout. Design **AT TTL and revocation SLAs** jointly across AS/RS; opaque introspection carries different latency/caching trade-offs.
 
-## 8. JWT claims đúng nghĩa: issuer, audience, scope, type, subject
+## 8. Meaningful JWT Claims: Issuer, Audience, Scope, Type, Subject
 
-### 8.1. Claims không thể chọn tùy tiện
+### 8.1. Claims Cannot Be Picked Arbitrarily
 
-Một OAuth JWT AT theo profile:
+An OAuth JWT AT per profile:
 
 ~~~json
 {
@@ -528,48 +528,48 @@ Một OAuth JWT AT theo profile:
 }
 ~~~
 
-| Claim | Ý nghĩa | Nguồn phải đáng tin | RS phải làm gì? |
+| Claim | Meaning | Required Trusted Source | What Must the RS Do? |
 | --- | --- | --- | --- |
-| `iss` | AS đã phát token | Configured AS issuer | Exact expected issuer allowlist |
-| `sub` | Subject của token theo AS profile | Verified user/service identity/grant | Không nhầm user với client; đối chiếu domain principal |
-| `aud` | Intended resource(s) | Approved resource policy | **Expected audience của chính RS** |
-| `client_id` | OAuth client nhận token | Registered/authenticated client | Áp client/partner policy nếu cần |
+| `iss` | AS that issued the token | Configured AS issuer | Exact expected issuer allowlist |
+| `sub` | Token subject per AS profile | Verified user/service identity/grant | Never confuse user with client; map to domain principal |
+| `aud` | Intended resource(s) | Approved resource policy | **Expected audience of this specific RS** |
+| `client_id` | OAuth client receiving token | Registered/authenticated client | Enforce client/partner policies if needed |
 | `scope` | Granted OAuth capabilities | AS approval/consent/scope policy | Exact scope matching + domain ACL |
-| `iat` | Issuance timestamp | AS trusted clock | Sanity/age checks theo profile |
-| `nbf` | Not-before timestamp | AS trusted clock | Từ chối token trước thời gian valid |
+| `iat` | Issuance timestamp | AS trusted clock | Sanity/age checks per profile |
+| `nbf` | Not-before timestamp | AS trusted clock | Reject tokens before valid window |
 | `exp` | Expiry timestamp | AS token lifetime policy | Reject expired; bounded skew |
-| `jti` | Token identifier | AS unique generator | Correlation/replay-denylist nếu thiết kế, không phải bí mật |
-| `cnf` | Sender-constrained key/cert binding | AS validated DPoP/mTLS context | Verify holder proof/cert khi token bound |
-| `tenant_id` (custom) | Tenant domain | Trusted AS/tenant service | So với resource/record tenant, không tin header client |
+| `jti` | Token identifier | AS unique generator | Correlation/replay-denylist if designed; not a secret |
+| `cnf` | Sender-constrained key/cert binding | AS validated DPoP/mTLS context | Verify holder proof/cert when token is bound |
+| `tenant_id` (custom) | Tenant domain | Trusted AS/tenant service | Match against resource/record tenant; never trust client headers |
 
-Theo RFC 9068, một số claims có tính **required** cho JWT AT profile. Bảng trên diễn giải chung; **không** có nghĩa mọi loại token phải có toàn bộ chúng hoặc `scope`/`nbf` luôn bắt buộc ở mọi profile. AS/RS phải thỏa thuận **profile và bộ required claims chính xác**, đặc biệt khi chuyển từ legacy JWT sang RFC 9068.
+Under RFC 9068, certain claims are **required** for the JWT AT profile. The table above is general; **not** every token type contains all of them or always requires `scope`/`nbf` across all profiles. AS and RS must agree on the **exact profile and required claims**, particularly when migrating from legacy JWTs to RFC 9068.
 
-### 8.2. `iss` cần nhất quán và stable
+### 8.2. `iss` Must Be Consistent and Stable
 
-Issuer phải có giá trị chuẩn hóa, phù hợp metadata và RS trust config. Không phát JWT với:
+The issuer must have a canonical value matching metadata and RS trust configuration. Never issue JWTs with:
 
 ~~~text
 iss = http://localhost:9000   (in production)
 ~~~
 
-chỉ vì container AS nhìn thấy `Host: localhost` qua reverse proxy. Issuer cần được cấu hình/định tuyến đáng tin, không lấy trực tiếp untrusted `Host`/`X-Forwarded-Host`. RS phải so đúng issuer (theo parser/profile) và JWKS thuộc issuer đó.
+merely because the AS container saw `Host: localhost` behind a reverse proxy. Configure/route the issuer reliably rather than reading untrusted `Host`/`X-Forwarded-Host` headers. The RS must validate the exact issuer (per parser/profile) and fetch JWKS belonging to that issuer.
 
-### 8.3. `aud` là recipient binding, không phải hostname tùy ý
+### 8.3. `aud` Is Recipient Binding, Not an Arbitrary Hostname
 
-Nếu AS phát AT cho `orders-api`, token dành `payments-api` **không được** chấp nhận tại orders. Nếu AS phát multi-audience có chủ ý, các RS liên quan phải kiểm membership exact và đánh giá blast radius. Client gửi `resource=admin-api` không có nghĩa generator được tự tạo `aud=admin-api`; phải qua resource policy.
+If the AS issues an AT for `orders-api`, a token intended for `payments-api` **must not** be accepted at orders. If the AS intentionally issues multi-audience tokens, participating RSs must verify exact membership and assess blast radius. A client sending `resource=admin-api` does not allow the generator to emit `aud=admin-api`; it must pass resource policy.
 
-### 8.4. `scope` không phải quyền object và không thay `aud`
+### 8.4. `scope` Is Not Object Permission and Does Not Replace `aud`
 
 ~~~text
 AT-1: aud=orders-api, scope=orders.read
 AT-2: aud=payments-api, scope=orders.read
 ~~~
 
-Orders chỉ chấp nhận AT-1 nếu mọi điều kiện khác đúng. Khi Alice đọc order của Bob cùng tenant, **scope orders.read chưa chứng minh owner/entitlement**; RS còn kiểm ACL. Không dùng string substring search (`scope.contains("read")`), phải parse grants thành **set** với exact scope names.
+Orders accepts AT-1 only when all other checks pass. If Alice reads Bob's order in the same tenant, **`orders.read` alone does not prove ownership/entitlement**; the RS must still check ACLs. Never use substring matching (`scope.contains("read")`); parse scopes into a **set** with exact names.
 
-### 8.5. `sub` của app-only vs user-delegated access
+### 8.5. `sub` in App-Only vs. User-Delegated Access
 
-Không giả định `sub` luôn là email user:
+Never assume `sub` is always a user's email:
 
 ~~~text
 Authorization Code:
@@ -582,11 +582,11 @@ Client Credentials:
   no resource owner Alice
 ~~~
 
-RS/AS cần rõ model `grant_type`/client identity/actor claims. Một machine token có thể được quyền machine-only operations, không tự có user entitlements hoặc quyền impersonation.
+RS/AS need clear models for `grant_type`/client identity/actor claims. A machine token may authorize machine-only operations without holding user entitlements or impersonation rights.
 
-### 8.6. Claim injection và tenant escalation
+### 8.6. Claim Injection and Tenant Escalation
 
-Tấn công:
+Attack:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -595,55 +595,55 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=orders.read&tenant_id=company-b&sub=admin
 ~~~
 
-Nếu customizer dùng `request.getParameter("tenant_id")` và `sub` để build JWT, attacker có thể tạo token đúng chữ ký nhưng giả danh tenant/admin.
+If a customizer reads `request.getParameter("tenant_id")` and `sub` into the JWT, the attacker gets a validly signed token impersonating another tenant/admin.
 
-**Phòng vệ:** token generator lấy `tenant_id`, service subject và granted scopes từ **trusted registration/authorization policy**; thông tin client request chỉ làm input đề nghị để **được kiểm duyệt**, không phải claim source.
+**Defense:** the token generator sources `tenant_id`, service subject, and granted scopes from **trusted registration/authorization policy**; client request parameters serve strictly as **reviewed proposals**, never claim sources.
 
-### 8.7. `jti` và token replay
+### 8.7. `jti` and Token Replay
 
-Một `jti` ngẫu nhiên/duy nhất giúp theo dõi JWT hoặc denylist trong một số hệ thống. Nhưng:
+A random/unique `jti` helps track JWTs or build denylists in some systems. However:
 
-- `jti` **không tự ngăn bearer token replay** nếu RS không có sender constraint/replay policy.
-- Một JWT AT có cùng `jti` mà bị copy có thể được trình nhiều lần trong TTL theo bearer semantics.
-- Nếu AS bảo vệ replay bằng denylist, phải có store freshness/expiry và tránh cross-issuer `jti` collision.
-- Không sử dụng `jti` như refresh-token rotation identifier khi chưa có thiết kế family/grant rõ.
+- `jti` **does not prevent bearer token replay** unless the RS enforces sender constraints or replay tracking.
+- A copied JWT AT carrying a `jti` can still be replayed repeatedly within its TTL under bearer semantics.
+- If defending replay with a denylist, ensure store freshness/expiry and avoid cross-issuer `jti` collisions.
+- Never use `jti` as a refresh-token rotation identifier without an explicit family/grant design.
 
-## 9. Thời gian sống: token TTL và clock safety
+## 9. Lifetimes: Token TTL and Clock Safety
 
-### 9.1. Các mốc thời gian
+### 9.1. Timestamps
 
-Token generator thường xác định:
+The token generator typically computes:
 
 \[
 \text{expiresAt} = \text{issuedAt} + \text{configuredLifetime}
 \]
 
-Với JWT:
+For JWTs:
 
 \[
 \texttt{exp} > \texttt{iat}
 \]
 
-Đây là **mô hình cơ bản**, không phải mọi token cần `iat` giống nhau; expiration/grant policy phải tương thích token profile và AS/RS clocks. Dùng **trusted server clock** và time duration arithmetic an toàn; không nhận arbitrary `expires_in=999999999` từ client.
+This is the **baseline model**; not every token type uses `iat` identically; expiration/grant policy must align with the token profile and AS/RS clocks. Use a **trusted server clock** and overflow-safe duration arithmetic; never accept arbitrary `expires_in=999999999` from clients.
 
-### 9.2. TTL của các token khác nhau
+### 9.2. TTLs of Different Token Types
 
-| Token | TTL thường chọn | Lưu ý |
+| Token | Typical TTL Choice | Notes |
 | --- | --- | --- |
-| Authorization code | Rất ngắn; RFC 6749 khuyến nghị tối đa **10 phút** | **Single-use** dù còn hạn |
-| OAuth access token | Ngắn theo risk/AS/client/resource policy | Cân bằng API latency và exposure/revocation |
-| Refresh token | Dài hơn AT khi được cấp | Rotation/reuse detection, absolute/inactivity lifetime và revocation |
-| OIDC ID token | Theo OP/RP authentication policy | Không đồng nhất với AT TTL, check `nonce`/`auth_time` theo flow |
-| Device code | Theo device grant policy/`expires_in` | Polling interval, approval deadline, no replay grant |
-| User code | Theo device transaction | Human-entered; online guess rate limiting |
+| Authorization code | Very short; RFC 6749 recommends max **10 minutes** | **Single-use** even before expiry |
+| OAuth access token | Short per risk/AS/client/resource policy | Balances API latency vs. exposure/revocation window |
+| Refresh token | Longer than AT when issued | Rotation/reuse detection, absolute/inactivity lifetime, and revocation |
+| OIDC ID token | Per OP/RP authentication policy | Not automatically equal to AT TTL; check `nonce`/`auth_time` per flow |
+| Device code | Per device grant policy/`expires_in` | Polling interval, approval deadline, no grant replay |
+| User code | Per device transaction | Human-entered; online guessing rate limits |
 
-**Không có một TTL duy nhất đúng cho mọi ứng dụng.** Ví dụ AT 5 phút/RT 8 giờ trong phần Java chỉ là minh họa. API tài chính high-risk có thể cần step-up/revocation nhanh; application nội bộ low-risk có profile khác.
+**No single TTL fits all applications.** The 5-minute AT / 8-hour RT in the Java examples are illustrative only. High-risk financial APIs may need fast step-up/revocation; low-risk internal tools have different profiles.
 
-### 9.3. Clock skew cần giới hạn
+### 9.3. Clock Skew Must Be Bounded
 
-AS và RS có thể lệch vài giây. Một RS thường có bounded clock skew khi xác minh `exp`/`nbf`, nhưng không được cấu hình nới quá rộng để token hết hạn từ lâu vẫn được nhận.
+AS and RS clocks can drift by a few seconds. An RS typically permits bounded clock skew when verifying `exp`/`nbf`, yet must never widen skew so far that long-expired tokens remain accepted.
 
-Các test cần có:
+Tests to include:
 
 ~~~text
 AT issued at 10:00:00
@@ -654,11 +654,11 @@ AT expires at 10:05:00
 10:07:00 → reject under short skew budget
 ~~~
 
-Khi AS ký token với clock nhảy ngược hoặc `exp≤iat`, generator phải fail/protect profile chứ không tự phát token vô hạn. Kiểm timezone, epoch units (seconds vs milliseconds), overflow và maximum duration.
+If the AS clock jumps backward or `exp ≤ iat`, the generator must fail/protect the profile rather than issuing infinite tokens. Check timezones, epoch units (seconds vs. milliseconds), integer overflow, and maximum duration caps.
 
-### 9.4. Absolute/inactivity TTL của refresh tokens
+### 9.4. Absolute/Inactivity TTLs on Refresh Tokens
 
-Refresh rotation không mặc nhiên làm grant sống mãi. Một chính sách có thể có:
+Refresh rotation does not mean a grant lives forever. A policy may enforce:
 
 ~~~text
 Refresh token family created: 2026-11-23 00:00 UTC.
@@ -668,21 +668,21 @@ AT lifetime:                  5 minutes.
 RT rotation:                  enabled.
 ~~~
 
-Mỗi RT mới không được vô hạn hóa absolute expiry nếu policy nói không. AS cần quản lý server-side family/grant expiry bên cạnh từng token `exp`. Khi user logout hoặc consent bị thu hồi, chính sách revoke phải áp cho family/grant liên quan; client không tự “làm mới RT” bằng cách tái dùng token cũ.
+Each newly rotated RT must not extend absolute expiry indefinitely if policy forbids it. The AS must track server-side family/grant expiration alongside individual token `exp`. When users log out or withdraw consent, revocation policy must apply to the related family/grant; clients cannot "renew an RT" by reusing an old token.
 
-### 9.5. TTL và key rotation
+### 9.5. TTL and Key Rotation
 
-Một JWT AT đã phát với K-old cần key verification đến khi token hết hạn theo overlap policy. Khi tăng AT TTL từ 5 phút lên 2 giờ, team phải đánh giá lại:
+A JWT AT signed with K-old needs key verification until expiration under overlap policy. When increasing AT TTL from 5 minutes to 2 hours, the team must re-evaluate:
 
 - JWKS rotation overlap.
-- RS/cache refresh.
-- Blast radius khi AT leak.
-- Revocation SLA và logout semantics.
+- RS/cache refresh timings.
+- Blast radius if an AT leaks.
+- Revocation SLA and logout semantics.
 - Stale roles/tenant claims.
 
-**Thay TTL của generator là thay đổi security contract**, không chỉ tuning performance.
+**Changing generator TTLs changes the security contract**, not just performance tuning.
 
-## 10. Phát token theo grant: Code, Client Credentials, Refresh và Token Exchange
+## 10. Issuing Tokens by Grant: Code, Client Credentials, Refresh, and Token Exchange
 
 ### 10.1. Authorization Code + PKCE
 
@@ -709,13 +709,13 @@ sequenceDiagram
 
 **Security invariants:**
 
-- `code` short TTL, single-use; AS bind đúng client/redirect/PKCE S256.
-- User subject và scopes lấy từ original authorization grant, **không** tự đổi ở token endpoint.
-- AT phát cho đúng resource/audience; ID token nếu OIDC `openid` và conditions hợp lệ.
-- RT tùy client/grant/policy, không bắt buộc mọi code exchange.
-- Hai requests redeem cùng code đồng thời: **tối đa một successful redemption**; không mint đôi.
+- `code` has short TTL and single use; AS binds client/redirect/PKCE `S256`.
+- User subject and scopes come from the original authorization grant, **never** modified at the token endpoint.
+- AT is issued for the exact resource/audience; ID token if OIDC `openid` and conditions pass.
+- RT depends on client/grant/policy, not mandatory on every code exchange.
+- Two concurrent requests redeeming the same code: **at most one successful redemption**; no double minting.
 
-### 10.2. Client Credentials (machine-to-machine)
+### 10.2. Client Credentials (Machine-to-Machine)
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -726,7 +726,7 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=inventory.read
 ~~~
 
-AS xác thực service client, áp client registration/scopes/resource policy rồi phát AT cho machine identity. **Không cấp RT trong Client Credentials Grant theo RFC 6749 `4.4.3: refresh token SHOULD NOT be included.** Nếu một vendor extension có lifecycle khác, phải hiểu đúng contract thay vì coi RT là mặc định. Không tự gắn Alice làm `sub` cho machine grant.
+The AS authenticates the service client, applies client registration/scopes/resource policy, and issues an AT for the machine identity. **Do not issue an RT in the Client Credentials Grant per RFC 6749 §4.4.3: "A refresh token SHOULD NOT be included."** If a vendor extension defines a different lifecycle, understand that explicit contract rather than treating RTs as default. Never set Alice as `sub` on a machine grant.
 
 ### 10.3. Refresh Token Grant
 
@@ -739,19 +739,19 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=<current-rt>
 ~~~
 
-AS phải:
+The AS must:
 
-1. Xác thực/bind client và RT/grant theo policy.
-2. Xác minh RT active, chưa expired/revoked/reused trái family policy.
-3. Áp lại scope/resource/consent/policy; không phát quyền mới ngoài approved grant.
-4. Phát AT mới; nếu rotation bật, phát RT mới và **atomically invalidate old RT**.
-5. Ghi issued grant/family state, ngăn old RT được dùng lại để phát tiếp.
+1. Authenticate/bind client and RT/grant per policy.
+2. Verify RT is active and not expired/revoked/reused against family policy.
+3. Re-enforce scope/resource/consent/policy; never grant new permissions beyond the approved grant.
+4. Issue a new AT; if rotation is enabled, issue a new RT and **atomically invalidate the old RT**.
+5. Persist updated grant/family state, preventing the old RT from being reused.
 
-Đừng gọi generator “sinh một RT mới” rồi bỏ qua **reuse detection**. Nếu RT bị đánh cắp/replayed, cần token-family revocation/quarantine theo security BCP và AS policy.
+Never invoke the generator to "mint a new RT" while skipping **reuse detection**. If an RT is stolen/replayed, revoke/quarantine the token family per Security BCP and AS policy.
 
 ### 10.4. OAuth Token Exchange (RFC 8693)
 
-Một service cần token audience-bound cho downstream có thể dùng token exchange khi AS hỗ trợ:
+A service needing an audience-bound token for a downstream call may use token exchange when supported by the AS:
 
 ~~~text
 Caller service-a holds AT aud=service-a, subject=alice.
@@ -760,45 +760,45 @@ AS validates subject token, caller/actor, target, scopes/policy.
 Generator issues NEW AT aud=service-b with constrained authority.
 ~~~
 
-Nếu caller tự gửi `requested_token_type=...`/`resource=admin-api`/`scope=admin.write`, AS chỉ phát theo **approved token exchange policy**, không sao chép nguyên claims của subject token hoặc “nâng quyền” dựa trên service trust. Subject/actor semantics phải rõ, không giả impersonation.
+If the caller sends `requested_token_type=...`/`resource=admin-api`/`scope=admin.write`, the AS issues strictly per **approved token exchange policy**, never copying subject token claims blindly or escalating privileges via service trust. Subject/actor semantics must remain clear without arbitrary impersonation.
 
-### 10.5. Device Authorization Grant và generator
+### 10.5. Device Authorization Grant and the Generator
 
-Theo RFC 8628, AS có thể sinh **device code** và **user code** để người dùng hoàn tất xác thực trên thiết bị khác. Device code phải gắn client/device transaction, expiry và polling rate; user code cần format dễ gõ và chống đoán online.
+Per RFC 8628, the AS can generate a **device code** and **user code** so users complete authentication on another device. Device codes bind to the client/device transaction, expiry, and polling rate; user codes need human-friendly formatting and online guessing defenses.
 
-Sau khi người dùng chấp thuận, device polling hợp lệ dẫn đến **một authorization grant/token issuance**, không phát AT vô hạn khi nhiều polling requests cùng “winner”. `authorization_pending`/`slow_down`/`expired_token` và `access_denied` là **device grant protocol outcomes**; generator chỉ tạo token khi grant đã được authorize.
+After user approval, valid device polling leads to **one authorization grant/token issuance**, never issuing unlimited ATs if multiple polling requests race. `authorization_pending`/`slow_down`/`expired_token` and `access_denied` are **device grant protocol outcomes**; the generator only creates tokens once the grant is authorized.
 
-### 10.6. Không nhầm refresh với phát lại Authorization Code
+### 10.6. Do Not Confuse Refresh With Replaying Authorization Codes
 
-Sau Code Flow thành công:
+After a successful Code Flow:
 
 ~~~text
 Code C1 → consumed permanently.
 RT R1   → may refresh AT later according to policy.
 ~~~
 
-Client **không** dùng lại C1 khi AT hết hạn. Nếu token endpoint timeout sau khi AS commit issuance, replay C1 không phải “idempotent retry tạo token giống cũ”; AS phải từ chối reused code. Client có thể phải khởi động **authorization transaction mới** nếu không nhận được token và không có safe recovery contract.
+The client **must never** reuse C1 when the AT expires. If the token endpoint times out after the AS commits issuance, replaying C1 is not an "idempotent retry returning identical tokens"; the AS must reject reused codes. The client may have to initiate a **new authorization transaction** if tokens did not arrive and no approved safe recovery contract exists.
 
-## 11. Spring Authorization Server: `OAuth2TokenGenerator` và các thành phần
+## 11. Spring Authorization Server: `OAuth2TokenGenerator` and Related Components
 
-Spring Authorization Server (SAS) có mô hình **`OAuth2TokenGenerator<T extends OAuth2Token>`** để tạo token theo `OAuth2TokenContext`. Trong những phiên bản SAS có API tương ứng, các triển khai thường dùng:
+Spring Authorization Server (SAS) models token creation with **`OAuth2TokenGenerator<T extends OAuth2Token>`** driven by `OAuth2TokenContext`. In SAS versions providing these APIs, common implementations include:
 
-| Thành phần Spring Authorization Server | Chức năng | Lưu ý |
+| Spring Authorization Server Component | Function | Notes |
 | --- | --- | --- |
-| `OAuth2TokenGenerator` | Contract tạo token từ generation context | Không phải token endpoint/grant validator |
-| `DelegatingOAuth2TokenGenerator` | Thử tuần tự các generators cho đúng token type/context | Thứ tự/format quyết định generator nào trả token |
-| `JwtGenerator` | Tạo JWT thông qua `JwtEncoder`, thường cho self-contained AT và OIDC ID token | Ký JWS đúng key/typ/profile, chỉ dùng approved claims |
-| `OAuth2AccessTokenGenerator` | Tạo OAuth access token, thường dùng cho reference/opaque AT | Có claims customizer cho access token metadata |
-| `OAuth2RefreshTokenGenerator` | Tạo refresh token | Rotation/grant lifecycle vẫn do provider/authorization service phối hợp |
-| `OAuth2AuthorizationCodeGenerator` | Tạo authorization code nếu bản SAS hỗ trợ thành phần này | Code single-use/PKCE/expiry thuộc toàn authorization flow |
-| `JwtEncodingContext` | Context cho `JwtGenerator` và `OAuth2TokenCustomizer<JwtEncodingContext>` | Tùy biến JWS header/claims theo token type |
-| `OAuth2TokenClaimsContext` | Context cho `OAuth2AccessTokenGenerator` customizer | Tùy biến claims metadata của reference AT theo contract |
-| `OAuth2AuthorizationService` | Lưu/tra cứu authorization và token state | Quan trọng cho replay/revocation/refresh lifecycle |
-| `RegisteredClientRepository` | Client registration, grants, redirect URI, scopes, token settings | Không cho browser tự khai registration metadata |
+| `OAuth2TokenGenerator` | Contract for generating tokens from generation context | Not a token endpoint or grant validator |
+| `DelegatingOAuth2TokenGenerator` | Tries generators sequentially for the matching token type/context | Order/format governs which generator produces the token |
+| `JwtGenerator` | Generates JWTs via `JwtEncoder`, typically for self-contained ATs and OIDC ID tokens | Signs JWS with right key/`typ`/profile using approved claims only |
+| `OAuth2AccessTokenGenerator` | Generates OAuth access tokens, typically for reference/opaque ATs | Supports claims customizer for access token metadata |
+| `OAuth2RefreshTokenGenerator` | Generates refresh tokens | Rotation/grant lifecycle remains coordinated by provider/authorization service |
+| `OAuth2AuthorizationCodeGenerator` | Generates authorization codes if supported by SAS version | Single-use/PKCE/expiry span the full authorization flow |
+| `JwtEncodingContext` | Context for `JwtGenerator` and `OAuth2TokenCustomizer<JwtEncodingContext>` | Customizes JWS headers/claims by token type |
+| `OAuth2TokenClaimsContext` | Context for `OAuth2AccessTokenGenerator` customizers | Customizes reference AT claims metadata per contract |
+| `OAuth2AuthorizationService` | Saves/retrieves authorization and token state | Crucial for replay/revocation/refresh lifecycles |
+| `RegisteredClientRepository` | Client registrations, grants, redirect URIs, scopes, token settings | Never allow browsers to supply registration metadata |
 
-**Version note:** API class names/builder methods và default token generator chain có thể thay đổi theo SAS version. Kiểm tài liệu của phiên bản đang chạy và chạy integration tests, không chỉ biên dịch một snippet rồi suy bảo mật của toàn flow.
+**Version note:** API class names, builder methods, and default token generator chains vary across SAS versions. Check documentation for your running version and run integration tests rather than assuming a compiling snippet secures the entire flow.
 
-### 11.1. Luồng logic của `DelegatingOAuth2TokenGenerator`
+### 11.1. Logical Flow of `DelegatingOAuth2TokenGenerator`
 
 ~~~mermaid
 flowchart TD
@@ -812,11 +812,11 @@ flowchart TD
     R -->|"No supported generator"| ERR["Generation fails; no token issuance"]
 ~~~
 
-Sơ đồ mô tả khả năng **delegation**; không giả định mọi request sẽ chạy qua JWT rồi opaque rồi refresh theo đúng trình tự trong tất cả SAS versions/configurations. Mỗi generator có thể trả **token** hoặc `null` khi context/token type không phù hợp; nếu không có generator hỗ trợ, flow phải fail chứ không phát generic untyped credential.
+This diagram illustrates **delegation** capability; do not assume every request runs through JWT, then opaque, then refresh in that exact sequence across all SAS versions/configs. Each generator returns a **token** or `null` if the context/token type does not apply; if no generator supports it, the flow must fail rather than emitting generic untyped credentials.
 
-### 11.2. `RegisteredClient` quyết định grant và token format
+### 11.2. `RegisteredClient` Governs Grants and Token Formats
 
-Mẫu Java/Spring Authorization Server:
+Java/Spring Authorization Server sample:
 
 ~~~java
 import java.time.Duration;
@@ -865,20 +865,20 @@ final class SalesDashboardRegistration {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `client_secret_basic` là **client authentication** của confidential client; secret thật phải từ secret manager, không hardcode/log.
-- `requireProofKey(true)` yêu cầu PKCE theo client config; cần AS/client hỗ trợ `S256` và kiểm authorization request/token exchange thực.
-- `authorizationCodeTimeToLive` điều khiển code TTL trong API/version tương ứng; code vẫn **single-use**.
-- `accessTokenFormat(SELF_CONTAINED)` cấu hình **format** của AT, không tự cấu hình JWKS signer, audience/claims hoặc revocation.
-- `reuseRefreshTokens(false)` liên quan rotation behavior, **không thay** transactionally safe RT family reuse detection.
-- `requireAuthorizationConsent(true)` liên quan user consent, **không cho customizer tự thêm scopes**.
+- `client_secret_basic` is **client authentication** for a confidential client; real secrets must come from a secret manager, never hardcoded or logged.
+- `requireProofKey(true)` requires PKCE per client config; AS/client must actually support `S256` and verify authorization requests/token exchanges.
+- `authorizationCodeTimeToLive` sets code TTL per API/version; codes remain **single-use**.
+- `accessTokenFormat(SELF_CONTAINED)` sets the AT **format**, without itself configuring JWKS signers, audiences/claims, or revocation.
+- `reuseRefreshTokens(false)` relates to rotation behavior, **not replacing** transactionally safe RT family reuse detection.
+- `requireAuthorizationConsent(true)` enables user consent, **never letting customizers inject extra scopes**.
 
-**Cần có** `RegisteredClientRepository`/password encoder/JWKSource/authorization service và server security filters đúng phiên bản; snippet này chỉ dựng registration. Nếu client là public SPA/native, không lưu static secret nhúng trong JS/app, dùng client authentication `NONE`, Code+PKCE và redirect URI profile phù hợp.
+**You also need** `RegisteredClientRepository`, password encoder, `JWKSource`, authorization service, and version-appropriate server security filters; this snippet builds registration only. If the client is a public SPA/native app, do not embed static secrets in JS/apps—use `NONE` client authentication, Code+PKCE, and an appropriate redirect URI profile.
 
-### 11.3. Chọn opaque access token
+### 11.3. Choosing Opaque Access Tokens
 
-Với client/resource cần introspection, AS có thể đăng ký:
+For clients/resources needing introspection, the AS can register:
 
 ~~~java
 .tokenSettings(TokenSettings.builder()
@@ -889,11 +889,11 @@ Với client/resource cần introspection, AS có thể đăng ký:
         .build())
 ~~~
 
-Đây là **method chain trong `RegisteredClient` builder**, không phải class/file hoàn chỉnh. `REFERENCE` thường kích hoạt reference/opaque AT generator khi chain đúng; phải kiểm AS đang lưu/đáp introspection metadata, RS có client auth đến endpoint và kiểm `active`/audience/scope/token purpose.
+This is a **method chain inside a `RegisteredClient` builder**, not a standalone class/file. `REFERENCE` typically triggers the reference/opaque AT generator when the chain is wired properly; verify that the AS persists/serves introspection metadata and that the RS authenticates to the endpoint and validates `active`/audience/scope/token purpose.
 
-### 11.4. `JwtEncoder` và key material
+### 11.4. `JwtEncoder` and Key Material
 
-Một wiring ý tưởng:
+Conceptual wiring:
 
 ~~~java
 import com.nimbusds.jose.proc.SecurityContext;
@@ -909,11 +909,11 @@ JwtEncoder jwtEncoder(
 }
 ~~~
 
-**Không tạo `JWKSource` bằng key hardcoded ở production.** Source phải được cấp quyền ký, có key lifecycle và JWKS publication phù hợp. KMS/HSM integration có thể cần custom `JwtEncoder` và remote signing policy; không bắt buộc dùng Nimbus `JWKSource` nếu kiến trúc khác, nhưng AS/RS vẫn phải có compatible signature algorithm, `kid` và trusted verification keys.
+**Never build `JWKSource` with hardcoded keys in production.** The source must hold signing authority, key lifecycles, and proper JWKS publication. KMS/HSM integration may require a custom `JwtEncoder` and remote signing policy; Nimbus `JWKSource` is not strictly mandatory if using another architecture, yet AS/RS still require compatible signature algorithms, `kid`, and trusted verification keys.
 
 ### 11.5. Custom `DelegatingOAuth2TokenGenerator`
 
-Khi thực sự cần thay chain mặc định:
+When replacing the default chain is genuinely required:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -949,11 +949,11 @@ OAuth2TokenGenerator<?> tokenGenerator(
 }
 ~~~
 
-**Không copy nguyên chain vào mọi deployment**: SAS mặc định có thể tự cấu hình generator theo `JwtEncoder`, `JWKSource` và token-format settings; custom bean có thể ghi đè wiring mặc định hoặc ảnh hưởng issuance khác (OIDC ID token, authorization code/device/custom grants). Khi tự thay chain, **phải** test Authorization Code + PKCE, Refresh Token, Client Credentials, OIDC ID token và các extensions đang hỗ trợ. Nếu framework phiên bản cụ thể dùng generator riêng cho authorization code/device grants, giữ đúng chain/endpoint integration; không tự giả định ba generators ở ví dụ là đủ cho mọi loại grant.
+**Do not copy this chain blindly into every deployment**: SAS by default can auto-configure generators from `JwtEncoder`, `JWKSource`, and token-format settings; a custom bean can override default wiring or break other issuances (OIDC ID tokens, authorization codes/device/custom grants). When overriding the chain, **you must** test Authorization Code + PKCE, Refresh Token, Client Credentials, OIDC ID tokens, and any enabled extensions. If your framework version uses dedicated generators for authorization code/device grants, preserve proper chain/endpoint integration—never assume the three generators above suffice for all grant types.
 
-### 11.6. Test sau khi đăng ký generator
+### 11.6. Testing After Registering a Generator
 
-Một bean khởi tạo thành công **không chứng minh** token issuance an toàn. Cần xác minh:
+A bean instantiating cleanly **does not prove** token issuance is secure. Verify:
 
 ~~~text
 Registered client has SELF_CONTAINED AT.
@@ -969,15 +969,15 @@ AS generates valid OIDC ID token for client_id and verified subject.
 RS rejects ID token as OAuth AT.
 ~~~
 
-Không dùng “token bắt đầu bằng eyJ” làm bằng chứng chắc chắn token thuộc đúng type hoặc có thể được RS chấp nhận.
+Never treat "the token starts with `eyJ`" as proof that the token has the right type or will be accepted by an RS.
 
-## 12. Spring JWT customizer: claims có điều kiện theo token purpose
+## 12. Spring JWT Customizer: Conditional Claims by Token Purpose
 
 ### 12.1. `OAuth2TokenCustomizer<JwtEncodingContext>`
 
-JWT customizer có thể chỉnh JWS header và JWT claims **trước signing**. Quy tắc đầu tiên: **chỉ thay access-token claims khi token type là access token**; không tự đưa audience của business API vào ID token.
+A JWT customizer can adjust JWS headers and JWT claims **before signing**. First rule: **modify access-token claims only when token type is access token**; never inject business API audiences into ID tokens.
 
-Ví dụ với một policy component do ứng dụng tự xây:
+Example using an application-defined policy component:
 
 ~~~java
 import java.util.List;
@@ -1011,11 +1011,11 @@ OAuth2TokenCustomizer<JwtEncodingContext> jwtCustomizer(
 }
 ~~~
 
-`ApprovedTokenPolicy` và `ApprovedTokenAttributes` là **domain abstractions phải triển khai riêng**, không phải classes Spring cung cấp. `resolve(...)` chỉ được trả audience/tenant sau khi kiểm **trusted registration, actual subject/actor, grant, scopes, resource request và tenant authority**. Không lấy audience từ HTTP header hoặc query do browser điều khiển. Với AT không gắn tenant, policy có thể **không đặt claim tenant** thay vì để `tenant_id="*"`.
+`ApprovedTokenPolicy` and `ApprovedTokenAttributes` are **domain abstractions you must implement yourself**, not Spring-provided classes. `resolve(...)` must only return audience/tenant after validating **trusted registration, actual subject/actor, grant, scopes, resource request, and tenant authority**. Never take audience from browser-controlled HTTP headers or queries. For non-tenant-scoped ATs, policy may **omit the tenant claim** rather than emitting `tenant_id="*"`.
 
-### 12.2. Policy component nên có một allowlist có thể kiểm chứng
+### 12.2. Policy Components Should Enforce a Verifiable Allowlist
 
-Ví dụ hợp đồng logic:
+Example logical contract:
 
 ~~~text
 Registered client: sales-dashboard
@@ -1029,9 +1029,9 @@ Any other resource or arbitrary tenant requested:
   DENY issuance or apply explicitly documented narrowing.
 ~~~
 
-**Chính sách này thuộc AS**, không nằm trong JWT builder. Với nhiều clients/resources, dùng registry/policy engine/bounded ABAC; không hardcode global `aud=orders-api` cho tất cả clients rồi cho mọi token đi qua cùng API.
+**This policy belongs to the AS**, not inside the JWT builder. Across multiple clients/resources, use a registry/policy engine/bounded ABAC; never hardcode a global `aud=orders-api` for all clients and let every token hit the same API.
 
-### 12.3. Tại sao không lấy `request.getParameter("roles")`?
+### 12.3. Why Never Read `request.getParameter("roles")`?
 
 ~~~java
 // VULNERABLE CUSTOMIZER IDEA: never use client-supplied role.
@@ -1039,15 +1039,15 @@ context.getClaims().claim(
         "roles", request.getParameter("roles"));
 ~~~
 
-Attacker có thể gửi `roles=admin`; AS ký claim giả, RS có thể tin. **Signature chỉ chứng minh AS đã ký**, không chứng minh claim có nguồn phù hợp. Custom claims phải đến từ trusted directory/entitlement service, verified principal và scoped AS policy.
+An attacker can submit `roles=admin`; the AS signs the forged claim, and the RS may trust it. **A signature proves only that the AS signed it**, not that the claim came from a valid authority. Custom claims must originate from trusted directories/entitlement services, verified principals, and scoped AS policy.
 
-### 12.4. Không tạo `sub` mới từ một username string
+### 12.4. Never Invent a New `sub` From a Username String
 
-Với user-delegated code flow, subject đến từ original authenticated authorization. Với `client_credentials`, subject/identity là machine principal theo profile. **Không gán cùng `sub` cho hai user chỉ vì email giống nhau**; hệ thống OIDC dùng `(iss, sub)` như identity binding, và customizer không được phép tự biến service principal thành Alice.
+In user-delegated code flows, the subject comes from the original authenticated authorization. In `client_credentials`, subject/identity is a machine principal per profile. **Never assign the same `sub` to two users merely because emails match**; OIDC uses `(iss, sub)` as identity binding, and customizers must never turn a service principal into Alice.
 
-### 12.5. ID token customizer là nhánh khác
+### 12.5. ID Token Customization Is a Separate Branch
 
-OIDC ID token có claims phục vụ authentication:
+OIDC ID tokens carry claims serving authentication:
 
 ~~~json
 {
@@ -1061,26 +1061,26 @@ OIDC ID token có claims phục vụ authentication:
 }
 ~~~
 
-AS/OP phải áp OIDC Core rules (claim presence theo flow/request, `nonce` khi áp dụng, `auth_time` khi requested/required, audience/`azp` semantics). Không đặt `aud=orders-api` cho ID token vì đang tạo JWT ở cùng `JwtGenerator`; phải phân biệt bằng **token type/context**.
+The AS/OP must follow OIDC Core rules (claim presence per flow/request, `nonce` when applicable, `auth_time` when requested/required, audience/`azp` semantics). Never attach `aud=orders-api` to an ID token merely because the same `JwtGenerator` builds both JWTs; branch explicitly by **token type/context**.
 
-Trong một số Spring Authorization Server versions, ID token customization qua `JwtEncodingContext` dựa trên `context.getTokenType()` có giá trị `id_token`/OIDC constant; hãy dùng đúng API/constant của phiên bản và test token output với OIDC RP thật. **Tùy biến OIDC claims không thay thế ID token signature/issuer/nonce validation tại RP.**
+In certain Spring Authorization Server versions, ID token customization inside `JwtEncodingContext` checks `context.getTokenType()` against the `id_token`/OIDC constant; use the exact API/constant of your version and test token output against a real OIDC RP. **Customizing OIDC claims does not replace ID token signature/issuer/nonce validation at the RP.**
 
-### 12.6. Claims minimization và kích thước JWT
+### 12.6. Claims Minimization and JWT Size
 
-Không đưa toàn bộ roles/group lists, địa chỉ, hồ sơ cá nhân hoặc session state vào JWT chỉ vì customizer làm được. JWT quá lớn có thể:
+Do not pack full role/group lists, addresses, personal profiles, or session state into JWTs merely because a customizer can. Oversized JWTs can:
 
-- Bị reverse proxy từ chối vì HTTP header size.
-- Rò PII vì payload Base64url decode được.
-- Làm stale entitlements khi group membership thay đổi.
-- Tăng bề mặt token substitution nếu cùng token được gửi nhiều RS.
+- Be rejected by reverse proxies due to HTTP header size limits.
+- Leak PII because payloads are Base64url-decodable.
+- Cause stale entitlements when group memberships change.
+- Widen token substitution exposure if the same token reaches multiple RSs.
 
-Tốt hơn: chỉ đặt **minimum audience-specific claims**, dùng domain API/entitlement service hoặc opaque introspection khi cần dữ liệu động; định nghĩa schema/size limits và test worst-case group count.
+Better: include only **minimal audience-specific claims**, calling domain APIs/entitlement services or opaque introspection when dynamic data is needed; define schema/size caps and test worst-case group counts.
 
-## 13. Spring opaque token customizer: metadata cho introspection
+## 13. Spring Opaque Token Customizer: Metadata for Introspection
 
 ### 13.1. `OAuth2TokenCustomizer<OAuth2TokenClaimsContext>`
 
-Với reference/opaque AT, giá trị token có thể chỉ là random secret; metadata do AS lưu. SAS `OAuth2AccessTokenGenerator` hỗ trợ customizer cho access-token claims khi phù hợp.
+For reference/opaque ATs, the token value itself may be just a random secret; metadata is persisted by the AS. SAS's `OAuth2AccessTokenGenerator` supports a customizer for access-token claims where appropriate.
 
 ~~~java
 import java.util.List;
@@ -1113,11 +1113,11 @@ referenceTokenCustomizer(ApprovedTokenPolicy policy) {
 }
 ~~~
 
-Ví dụ cần imports/bean wiring đúng SAS version. **Không** hiểu `OAuth2TokenClaimsContext` là introspection response HTTP: AS phải **lưu metadata** trong authorization service và cấu hình introspection endpoint cho RS được phép, có client authentication và profile scope/audience semantics.
+This example requires imports/bean wiring matching your SAS version. Do **not** mistake `OAuth2TokenClaimsContext` for the HTTP introspection response itself: the AS must **persist metadata** in the authorization service and configure the introspection endpoint for authorized RSs with client authentication and profile scope/audience semantics.
 
-### 13.2. `active=true` chưa chứng minh đúng resource
+### 13.2. `active=true` Does Not Prove the Right Resource
 
-Response minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -1131,11 +1131,11 @@ Response minh họa:
 }
 ~~~
 
-Resource Server `payments-api` phải **từ chối** vì audience là `orders-api`. Theo RFC 7662, các fields ngoài `active` có thể **optional**; nếu AS không trả `aud`, cần một **caller-specific/resource-bound introspection contract** đã được kiểm chứng hoặc thay đổi AS để cung cấp đủ binding, không chỉ tin `active=true` chung cho mọi tokens.
+Resource Server `payments-api` must **reject** because the audience is `orders-api`. Under RFC 7662, fields besides `active` can be **optional**; if the AS omits `aud`, establish a verified **caller-specific/resource-bound introspection contract** or update the AS to supply full bindings rather than trusting a generic `active=true` across all tokens.
 
-### 13.3. Introspection cache và revocation freshness
+### 13.3. Introspection Caching and Revocation Freshness
 
-Một RS có thể cache positive introspection responses để giảm latency. Phải bảo đảm:
+An RS can cache positive introspection responses to reduce latency. Ensure:
 
 ~~~text
 cache key includes trusted AS / RS caller / token fingerprint
@@ -1145,17 +1145,17 @@ revoked token must become rejected within promised SLA
 cache failure never turns "unknown" into active=true
 ~~~
 
-Nếu AS đã revoke RT/grant nhưng RS dùng cached `active=true` quá lâu, token có thể vẫn được chấp nhận. **Generator không tự điều khiển mọi RS cache**; AS/RS cần hợp đồng chung về trạng thái token.
+If the AS revokes an RT/grant yet the RS holds cached `active=true` too long, revoked tokens remain accepted. **The generator alone does not control RS caches**; AS and RS must share an agreed token-state contract.
 
-### 13.4. Opaque AT không tự động là “RT”
+### 13.4. An Opaque AT Is Not Interchangeable With an RT
 
-Một chuỗi opaque có thể là AT, RT, code hoặc device code. **AS token purpose metadata** phải ngăn client gửi RT tới RS rồi được introspection trả active như AT; `token_type_hint=access_token` từ caller chỉ là hint, không chứng minh token type. RS phải xác minh contract và chỉ chấp nhận access-token purpose.
+An opaque string could be an AT, RT, authorization code, or device code. **AS token purpose metadata** must prevent clients from presenting an RT to an RS and seeing introspection return `active` as an AT; `token_type_hint=access_token` from the caller is strictly a hint, not proof of token type. The RS must verify the contract and accept only access-token purpose.
 
-## 14. Generation, persistence và atomicity: sinh token không đồng nghĩa đã cấp thành công
+## 14. Generation, Persistence, and Atomicity: Minting a Token Is Not Successful Issuance
 
-### 14.1. Ba mốc khác nhau
+### 14.1. Three Distinct Milestones
 
-Một request token có thể trải qua:
+A token request passes through:
 
 ~~~text
 GENERATED:
@@ -1169,11 +1169,11 @@ DELIVERED:
   Authorized OAuth client actually receives token endpoint response.
 ~~~
 
-Ba mốc **không đồng nhất**. Một JWT được ký trong memory chưa chắc đã được ghi trạng thái hoặc gửi tới client. Một grant đã commit nhưng HTTP response bị mất sẽ tạo **unknown outcome** ở client. Token generator không được tự biến lỗi request network thành lý do phát **một bộ token khác** mà không kiểm grant lifecycle.
+These three milestones **are not identical**. A JWT signed in memory is not guaranteed to be persisted or received by the client. A grant committed whose HTTP response drops leaves the client with an **unknown outcome**. The token generator must never turn a network error into an excuse to issue **another set of tokens** without checking the grant lifecycle.
 
-### 14.2. Authorization code chỉ đổi thành công một lần
+### 14.2. Authorization Codes Redeem Successfully Only Once
 
-Giả sử `C1` là code hợp lệ. Hai requests đến đồng thời:
+Suppose `C1` is a valid code. Two requests arrive concurrently:
 
 ~~~mermaid
 sequenceDiagram
@@ -1190,7 +1190,7 @@ sequenceDiagram
     B-->>B: Reject reused code; no token generation success
 ~~~
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~java
 // VULNERABLE: two AS replicas may both mint token families.
@@ -1203,9 +1203,9 @@ if (code.isActive()) {
 }
 ~~~
 
-**Đúng:** cần **atomic one-winner consumption/issuance** qua DB transaction, conditional update, unique grant-issuance key hoặc cơ chế nhất quán tương đương. Kiểm status rồi update hai bước không bảo vệ trên nhiều AS nodes. `synchronized` trong một JVM không bảo vệ giữa Pods.
+**Correct:** enforce **atomic one-winner consumption/issuance** via DB transactions, conditional updates, unique grant-issuance keys, or equivalent consistency controls. Reading status and updating in two steps fails across multiple AS nodes. In-JVM `synchronized` does not protect across Pods.
 
-### 14.3. SQL CAS minh họa
+### 14.3. Illustrative SQL CAS
 
 ~~~sql
 BEGIN;
@@ -1227,9 +1227,9 @@ RETURNING authorization_id;
 COMMIT;
 ~~~
 
-Đây là **SQL/persistence pseudocode**, không phải schema Spring SAS/DDL production. PKCE verifier phải được kiểm với stored challenge; redirect URI phải so đúng request gốc; subject/scopes/audience phải đến từ authorization record. Một conditional update **không tự** bảo vệ nếu service phát JWT/RT ở database khác hoặc gửi response **trước commit**.
+This is **SQL/persistence pseudocode**, not a production Spring SAS schema/DDL. PKCE verifier must be checked against the stored challenge; `redirect_uri` must match the original request; subject/scopes/audience must come from the authorization record. A conditional update **alone does not** protect if the service mints JWT/RTs in another database or sends responses **before commit**.
 
-### 14.4. Mất response sau commit
+### 14.4. Response Lost After Commit
 
 ~~~text
 T0 Client sends POST /token code=C1, PKCE verifier V1.
@@ -1240,36 +1240,36 @@ T4 Client sees timeout and retries C1.
 T5 AS rejects C1 as already redeemed.
 ~~~
 
-AS không được “giúp” bằng cách:
+The AS must not "help" by doing:
 
 ~~~text
 if (usedCode && sameVerifier)
     return previouslyIssuedRefreshTokenAndAccessToken;
 ~~~
 
-Điều này có thể **cho attacker có bản sao request** nhận lại credential từ token endpoint, phá single-use semantics. **Internal idempotency** ngăn tạo hai grants là đúng; **external repeat redemption** trả lại AT/RT từ một code đã dùng là thứ cần tránh trong Authorization Code Flow chuẩn. Client nên bắt đầu authorization flow **mới** nếu token không đến và không có một extension bảo mật chuyên biệt đã được duyệt.
+Doing so lets **an attacker holding a captured copy of the request** retrieve credentials again from the token endpoint, breaking single-use semantics. **Internal idempotency** preventing duplicate grants is right; **external repeat redemption** re-returning AT/RTs for an already-used code is what must be avoided in standard Authorization Code Flows. The client should start a **new** authorization flow if tokens never arrived and no dedicated approved recovery contract exists.
 
-### 14.5. Refresh-token rotation và concurrent redemption
+### 14.5. Refresh-Token Rotation and Concurrent Redemption
 
-Giả sử R1 là RT hiện tại và hai workers đồng thời dùng:
+Suppose R1 is the current RT and two workers use it concurrently:
 
 ~~~text
 Worker A: refresh R1 -> wants AT2 + RT2.
 Worker B: refresh R1 -> wants AT3 + RT3.
 ~~~
 
-Nếu AS không có **atomic rotate** thì R1 có thể phát hai RT descendants, làm mất token-family replay detection. Một chính sách rotation nên:
+Without **atomic rotation**, R1 can spawn two RT descendants, breaking token-family replay detection. A rotation policy should:
 
-1. Xác minh R1 active/bound đúng client/grant.
-2. Cấp **tối đa một successful rotation** cho family/version hiện tại.
-3. Invalidate R1 khi commit R2/AT2.
-4. Ghi parent/child/grant/family state đủ để phát hiện reuse.
-5. Khi R1 bị replay, áp revoke/quarantine family theo security BCP/policy.
-6. Không để worker retry sau timeout hồi sinh R1 hoặc lưu R2 sau logout.
+1. Verify R1 is active and bound to the right client/grant.
+2. Permit **at most one successful rotation** for the current family/version.
+3. Invalidate R1 upon committing R2/AT2.
+4. Record parent/child/grant/family state sufficient to detect reuse.
+5. When R1 is replayed, revoke/quarantine the family per Security BCP/policy.
+6. Prevent a worker retrying after timeout from resurrecting R1 or saving R2 after logout.
 
-**Token generator có thể sinh R2**, nhưng **grant provider/persistence** cần đảm bảo R2 không trở thành một “nhánh” ngoài ý muốn do concurrent requests.
+**The token generator can generate R2**, while the **grant provider/persistence** ensures R2 never becomes an unintended parallel branch from concurrent requests.
 
-### 14.6. Logout race với background refresh
+### 14.6. Logout Race With Background Refresh
 
 ~~~text
 T0 Background worker starts refresh with R1.
@@ -1278,7 +1278,7 @@ T2 AS refresh R1 succeeds before revocation propagates.
 T3 Worker stores R2 again into token cache after logout.
 ~~~
 
-Một BFF có thể sử dụng **session/grant generation fencing** và compare-and-set:
+A BFF can use **session/grant generation fencing** with compare-and-set:
 
 ~~~text
 load grant generation = 7
@@ -1288,22 +1288,22 @@ worker save only if generation is still 7 and ACTIVE
 CAS fails → discard R2; reconcile grant/revocation safely
 ~~~
 
-Đây là **client and AS lifecycle coordination**, không chỉ generator crypto. Đừng dùng một singleton refresh token store; cache phải partition theo issuer/client/user/tenant/grant/resource và phục vụ logout/revocation đúng scope.
+This requires **client and AS lifecycle coordination**, not just generator cryptography. Never use a singleton refresh token store; partition caches by issuer/client/user/tenant/grant/resource and honor logout/revocation scopes.
 
-### 14.7. Token signing thành công nhưng DB commit thất bại
+### 14.7. Token Signing Succeeds Yet DB Commit Fails
 
-Nếu AS đã ký JWT AT nhưng database transaction fail:
+If the AS signs a JWT AT yet the database transaction fails:
 
-- **Không trả JWT** như token được phát hợp lệ nếu contract đòi server-side grant state.
-- Nếu JWT đã được trả trước commit, RS có thể vẫn chấp nhận offline JWT dù AS không có authorization record: cần xem đây là issuance-consistency failure.
-- Với opaque AT, RS introspection thường thấy inactive/unknown khi record chưa persist, nhưng không nên dựa vào điều đó để bỏ transaction correctness.
-- Với RT, record không tồn tại hoặc mapping inconsistent làm refresh/revocation unpredictable.
+- **Never return the JWT** as a validly issued token if the contract requires server-side grant state.
+- If a JWT was returned before commit, an offline RS may keep accepting it despite the AS lacking an authorization record: treat this as an issuance-consistency failure.
+- For opaque ATs, RS introspection typically sees inactive/unknown if unpersisted, yet never rely on that in place of transaction correctness.
+- For RTs, missing or inconsistent records make refresh/revocation unpredictable.
 
-Điều khiển **response-after-commit** khi cần và dùng outbox/unique issuance keys hoặc transactional persistence phù hợp. Không giả định một distributed mutex TTL ngắn thay unique/atomic durable constraint.
+Enforce **response-after-commit** where needed and use outboxes/unique issuance keys or transactional persistence. Never assume a short-TTL distributed mutex replaces unique/atomic durable constraints.
 
-### 14.8. Multi-region, cache và failover
+### 14.8. Multi-Region, Caches, and Failover
 
-Trong active-active AS:
+In active-active AS deployments:
 
 ~~~text
 Region A sees code C1 unused.
@@ -1313,25 +1313,25 @@ B issues grant G2.
 Later both replicate "REDEEMED".
 ~~~
 
-Giải pháp cần **single authoritative write path**, strong-consistent CAS/quorum hoặc region/partition affinity có fencing và durable issuance constraints. Khi không chứng minh được one-winner, **fail closed**; không chuyển sang local in-memory generator/cache và tiếp tục cấp token để duy trì availability.
+Solutions require a **single authoritative write path**, strongly consistent CAS/quorum, or region/partition affinity with fencing and durable issuance constraints. When one-winner cannot be guaranteed, **fail closed**; never fall back to a local in-memory generator/cache and keep minting tokens for availability.
 
-### 14.9. Authorization service trong Spring là một security dependency
+### 14.9. The Authorization Service in Spring Is a Security Dependency
 
-Spring `OAuth2AuthorizationService` lưu/truy cập authorization state và các tokens được liên kết. Với production cluster, persistence adapter phải được đánh giá:
+Spring `OAuth2AuthorizationService` persists/accesses authorization state and associated tokens. For a production cluster, evaluate your persistence adapter for:
 
-- Atomicity trên grant/redemption/rotation, không chỉ Java object serialization.
-- Token-state lookup uniqueness và expires/revoked mapping.
-- Concurrent requests trên **cùng grant/code/refresh family** qua nhiều nodes.
-- Crash/restart/DB rollback/replica lag.
-- Credential encryption at rest, access controls, log redaction và retention.
+- Atomicity on grants/redemption/rotation, not just Java object serialization.
+- Unique token-state lookups and expiration/revocation mappings.
+- Concurrent requests targeting the **same grant/code/refresh family** across nodes.
+- Crashes/restarts/DB rollbacks/replica lag.
+- Credential encryption at rest, access controls, log redaction, and retention.
 
-Không suy “đã cài `JdbcOAuth2AuthorizationService` nên mọi race automatically solved” nếu không có integration/fault-injection tests trên **datastore/isolation level cụ thể**.
+Never assume "we configured `JdbcOAuth2AuthorizationService` so all races are automatically solved" without integration/fault-injection testing against your **exact datastore and isolation level**.
 
-## 15. Threat model của token generator
+## 15. Threat Model of the Token Generator
 
-### 15.1. Claim injection
+### 15.1. Claim Injection
 
-Attacker gửi:
+Attacker sends:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -1341,83 +1341,83 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=payments.admin&aud=admin-api&sub=alice&tenant_id=company-b
 ~~~
 
-Nếu AS tự đọc và ký raw parameters thành claims, token đúng chữ ký nhưng giả quyền/subject/tenant. **Defense:** authenticated client, allowed grant, validated scope/resource policy, subject/actor nguồn tin cậy, customizer không lấy untrusted request claims.
+If the AS reads and signs raw parameters into claims, tokens carry valid signatures with forged privileges/subjects/tenants. **Defense:** authenticated client, allowed grant, validated scope/resource policy, trusted subject/actor source, customizers never reading untrusted request claims.
 
-### 15.2. Weak randomness / predictable opaque bearer
+### 15.2. Weak Randomness / Predictable Opaque Bearers
 
-AS dùng token value từ epoch timestamp + user ID, attacker có thể đoán các AT đang active. **Defense:** CSPRNG, entropy đủ theo token type, exact match lookup, collision-resistant durable constraints, rate limiting và revoke khi compromise.
+If the AS derives token values from epoch timestamps + user IDs, attackers can predict active ATs. **Defense:** CSPRNG, token-type-appropriate entropy, exact-match lookup, collision-resistant durable constraints, rate limiting, and revocation on compromise.
 
-### 15.3. Key trust/algorithm confusion
+### 15.3. Key Trust / Algorithm Confusion
 
-AS chọn `alg` từ client param hoặc RS tải `jku` untrusted, có thể tạo token forging/acceptance. **Defense:** trusted AS key policy, approved algorithms, signer private key protected, JWKS public-only, `kid` scoped to issuer, RS verify exact issuer/audience/type.
+If the AS picks `alg` from client params or the RS fetches untrusted `jku`, token forgery/acceptance can occur. **Defense:** trusted AS key policy, approved algorithms, protected signer private keys, public-only JWKS, issuer-scoped `kid`, RS verifying exact issuer/audience/type.
 
-### 15.4. Overbroad audience/scope
+### 15.4. Overbroad Audience/Scope
 
-Một client xin `orders.read` nhưng generator phát `aud=["*"]`, `scope="admin"`, khiến token bị dùng tại nhiều APIs. **Defense:** approval policy trước generation, resource indicators RFC 8707, least-privilege audiences/scopes, RS domain ACL.
+Client requests `orders.read` yet generator emits `aud=["*"]`, `scope="admin"`, letting the token work across multiple APIs. **Defense:** pre-generation approval policy, RFC 8707 resource indicators, least-privilege audiences/scopes, RS domain ACLs.
 
-### 15.5. Cross-JWT confusion
+### 15.5. Cross-JWT Confusion
 
-AS ký ID token và JWT AT bằng cùng key, RS chỉ verify signature rồi chấp nhận ID token. **Defense:** explicit token typing RFC 8725/RFC 9068, per-purpose validators, correct `aud` and scope. JWT ID token là **authentication assertion cho RP**, không phải bearer AT cho API.
+AS signs ID tokens and JWT ATs with the same key; RS checks only the signature and accepts an ID token. **Defense:** explicit token typing (RFC 8725/RFC 9068), per-purpose validators, accurate `aud` and scopes. A JWT ID token is an **authentication assertion for the RP**, not a bearer AT for APIs.
 
-### 15.6. Token exfiltration từ response/logs
+### 15.6. Token Exfiltration From Responses/Logs
 
-Proxy/APM log `Authorization`, token endpoint body hoặc redirect `?access_token=...`. **Defense:** TLS/certificate validation, HTTPS token endpoint, `Cache-Control: no-store`, no bearer tokens in URL, logging redaction/retention và protected client storage.
+Proxies/APM log `Authorization`, token endpoint bodies, or redirects `?access_token=...`. **Defense:** TLS/certificate validation, HTTPS token endpoint, `Cache-Control: no-store`, no bearer tokens in URLs, log redaction/retention, and protected client storage.
 
-### 15.7. Replay Authorization Code
+### 15.7. Authorization Code Replay
 
-Hai AS nodes đổi cùng code thành hai grants vì kiểm `USED` không nguyên tử. **Defense:** atomic code consumption and grant issuance, one-winner assertion, deny used codes and consider revoke previously issued tokens per RFC 6749.
+Two AS nodes exchange the same code into two grants because `USED` checks are non-atomic. **Defense:** atomic code consumption and grant issuance, one-winner assertion, deny used codes, and consider revoking previously issued tokens per RFC 6749.
 
-### 15.8. Refresh-token theft/replay
+### 15.8. Refresh-Token Theft/Replay
 
-Attacker lấy RT rồi rotate thành RT2, trong khi legitimate client còn RT1. **Defense:** rotation with reuse detection/token family, client binding, DPoP/mTLS sender constraints khi phù hợp, revocation/consent/session policy và replay audit.
+Attacker steals an RT and rotates to RT2 while the legitimate client still holds RT1. **Defense:** rotation with reuse detection/token families, client binding, DPoP/mTLS sender constraints when applicable, revocation/consent/session policies, and replay audits.
 
-### 15.9. Bearer AT theft và replay tại Resource Server
+### 15.9. Bearer AT Theft and Replay at the Resource Server
 
-Code+PKCE/generator có thể hoạt động đúng nhưng AT bị lấy từ logs và replay. **Defense:** AT audience/scope/expiry, short TTL, sender-constrained access tokens (RFC 9449 DPoP/RFC 8705 mTLS) khi phù hợp, RS revocation/status/ACL. **DPoP proof là credential do client tạo**, AS chỉ bind AT với verified key/proof.
+Code+PKCE/generator may work properly yet ATs leak from logs and are replayed. **Defense:** AT audience/scope/expiry, short TTL, sender-constrained access tokens (RFC 9449 DPoP/RFC 8705 mTLS) when applicable, RS revocation/status/ACL checks. **DPoP proofs are client-generated credentials**; the AS merely binds the AT to the verified key/proof.
 
-### 15.10. Consent/role freshness
+### 15.10. Consent/Role Freshness
 
-User bị rút quyền payroll nhưng JWT AT còn `roles=["payroll-admin"]` đến khi `exp`. **Defense:** TTL/denylist/online policy checks cho high-risk actions; không coi JWT claims là dynamic live authorization database.
+User loses payroll privileges, yet a JWT AT still carries `roles=["payroll-admin"]` until `exp`. **Defense:** short TTLs/denylists/online policy checks for high-risk actions; never treat JWT claims as a live authorization database.
 
-### 15.11. Side channels và oracle
+### 15.11. Side Channels and Oracles
 
-Token issuance endpoint có thể tiết lộ user existence/grant status qua error details, timing hoặc logs. **Defense:** standard OAuth error codes, bounded error detail, rate limiting, consistent client authentication, audit không raw tokens. Không biến lookup fingerprint thành một endpoint tra “Alice đã login chưa?” cho client bất kỳ.
+The token issuance endpoint may leak user existence/grant status via error details, timing, or logs. **Defense:** standard OAuth error codes, bounded error detail, rate limiting, consistent client authentication, audits without raw tokens. Never let lookup fingerprints act as an endpoint letting arbitrary clients check "did Alice log in?"
 
-### 15.12. Test signing key trong production
+### 15.12. Test Signing Key in Production
 
-AS fallback từ HSM timeout sang static dev private key. Attacker đã biết key có thể forge JWT. **Defense:** deployment config guard, key custody, separate test/prod issuers, fail closed nếu signer unavailable, prevent test keys from promotion and scan build artifacts.
+AS falls back from an HSM timeout to a static dev private key. Attackers knowing the dev key forge arbitrary JWTs. **Defense:** deployment config guards, key custody, separate test/prod issuers, fail closed when signers are unavailable, block test keys from promotion, and scan build artifacts.
 
-### 15.13. Subject/actor confusion khi token exchange
+### 15.13. Subject/Actor Confusion in Token Exchange
 
-Service A có quyền mạnh và xin token `sub=alice` cho admin API dù Alice chưa đồng ý. **Defense:** actor/subject/target delegation policy RFC 8693, no arbitrary impersonation, audience-constrained downstream AT và accurate audit.
+Service A holds strong privileges and asks for a `sub=alice` token targeting an admin API even though Alice never consented. **Defense:** RFC 8693 actor/subject/target delegation policy, no arbitrary impersonation, audience-constrained downstream ATs, and accurate auditing.
 
-### 15.14. Introspection cache mix-up
+### 15.14. Introspection Cache Mix-Up
 
-AS trả `active=true` cho opaque token dùng ở HR, `payments-api` dùng kết quả cache và cho phép. **Defense:** AS introspection response/RS caller contract có **audience/purpose binding**, cache partition theo AS/RS/resource, RS tự kiểm scope và ACL.
+AS returns `active=true` for an opaque token used at HR, and `payments-api` reads that cached entry and grants access. **Defense:** AS introspection response / RS caller contract with **audience/purpose binding**, cache partitioned by AS/RS/expected resource, RS verifying scopes and ACLs independently.
 
-## 16. Vận hành: keys, metrics, rollback và incident response
+## 16. Operations: Keys, Metrics, Rollback, and Incident Response
 
-### 16.1. Những chỉ số nên theo dõi
+### 16.1. Metrics to Monitor
 
-| Metric minh họa | Đo lường | Ý nghĩa bảo mật |
+| Illustrative Metric | Measures | Security Significance |
 | --- | --- | --- |
-| `as_token_issued_total` theo token type/client/policy | Issuance thành công | Bất thường khi số token hoặc scope tăng |
-| `as_token_generation_failure_total` theo cause | Generator/crypto/policy lỗi | Key outage, missing aud, unsafe fallback |
-| `as_jwt_sign_latency_seconds` | Signing KMS/HSM latency | Có thể ảnh hưởng retry/concurrency |
-| `as_signing_key_unknown_total` | RS key lookup problem | Rotation/JWKS drift hoặc attacker JWT |
-| `as_opaque_collision_total` | Lookup uniqueness conflict | CSPRNG/persistence bug, cần alert |
-| `as_code_redeem_conflict_total` | Dùng lại/concurrent authorization code | One-winner enforcement/replay signal |
-| `as_refresh_reuse_detected_total` | Old RT reused after rotation | Theft hoặc race/client bug |
-| `as_invalid_audience_request_total` | Xin resource không được policy cho | Client misconfiguration/privilege probing |
-| `as_token_claims_policy_denied_total` | Không có đủ trusted claims/tenant | Fail-closed policy audit |
-| `as_token_revocation_total` theo outcome | RT/AT/grant revocation | SLA/logout monitoring |
-| `as_introspection_active_false_total` | Token inactive/expired/revoked | Resource server behavior |
-| `as_token_response_unknown_total` | Token endpoint response lost/timed out | Idempotency/retry analysis |
-| `as_token_family_duplicate_descendant_total` | Rotation branch/unique constraint conflict | **Security alert**, kiểm multi-node issuance |
+| `as_token_issued_total` by token type/client/policy | Successful issuance | Anomalies when token volume or scopes spike |
+| `as_token_generation_failure_total` by cause | Generator/crypto/policy errors | Key outages, missing `aud`, unsafe fallback triggers |
+| `as_jwt_sign_latency_seconds` | Signing KMS/HSM latency | Can impact retries/concurrency |
+| `as_signing_key_unknown_total` | RS key lookup issues | Rotation/JWKS drift or attacker JWTs |
+| `as_opaque_collision_total` | Lookup uniqueness conflicts | CSPRNG/persistence bug; requires alert |
+| `as_code_redeem_conflict_total` | Reused/concurrent authorization codes | One-winner enforcement/replay signal |
+| `as_refresh_reuse_detected_total` | Old RT reused post-rotation | Theft or race/client bug |
+| `as_invalid_audience_request_total` | Out-of-policy resource requests | Client misconfiguration/privilege probing |
+| `as_token_claims_policy_denied_total` | Insufficient trusted claims/tenant | Fail-closed policy auditing |
+| `as_token_revocation_total` by outcome | RT/AT/grant revocations | SLA/logout monitoring |
+| `as_introspection_active_false_total` | Inactive/expired/revoked tokens | Resource server behavior |
+| `as_token_response_unknown_total` | Lost/timed-out token endpoint responses | Idempotency/retry analysis |
+| `as_token_family_duplicate_descendant_total` | Rotation branch/unique constraint conflicts | **Security alert**; check multi-node issuance |
 
-Tên là **ví dụ**, không phải standard Spring metrics. Không dùng raw AT/RT/ID token, `jti`, email/`sub`, client secrets hoặc full JWT payload trong labels/logs. Nên dùng registered client ID, issuer ref, token purpose, policy version, reason code và protected correlation ID.
+Names are **examples**, not standard Spring metrics. Never put raw AT/RT/ID tokens, `jti`, email/`sub`, client secrets, or full JWT payloads into labels/logs. Use registered client IDs, issuer refs, token purposes, policy versions, reason codes, and protected correlation IDs.
 
-### 16.2. Audit event bảo vệ bí mật
+### 16.2. Secret-Safe Audit Event
 
 ~~~json
 {
@@ -1434,151 +1434,151 @@ Tên là **ví dụ**, không phải standard Spring metrics. Không dùng raw A
 }
 ~~~
 
-Không log raw token value, refresh family secret, signing key, client assertion, PKCE verifier hoặc full HTTP body. Nếu phải truy vết token, dùng protected non-reversible fingerprint hoặc grant reference có access control/retention.
+Never log raw token values, refresh family secrets, signing keys, client assertions, PKCE verifiers, or full HTTP bodies. If token tracing is needed, use protected non-reversible fingerprints or grant references with access controls and retention.
 
-### 16.3. Key rotation runbook
+### 16.3. Key Rotation Runbook
 
-1. Tạo/gắn K-new trong protected key store, kiểm algorithm và permissions.
-2. Publish **public K-new** qua trusted JWKS, không lộ private material.
-3. Kiểm RS trust/JWKS refresh nhận K-new; test JWT ký bằng K-new.
-4. Chuyển active signer sang K-new, phát `kid=new`.
-5. Duy trì K-old verification đúng overlap budget cho tokens hợp lệ.
-6. Ghi metrics reject/unknown kid, canary, rollback có kiểm soát.
-7. Sau expiry/cache/skew policy, retire K-old; nếu compromised, ưu tiên revocation/incident plan khác bình thường.
+1. Create/import K-new in the protected key store; verify algorithm and permissions.
+2. Publish **public K-new** via trusted JWKS without exposing private material.
+3. Verify RS trust/JWKS refreshes pick up K-new; test JWTs signed with K-new.
+4. Switch active signer to K-new, emitting `kid=new`.
+5. Keep K-old verification active across the overlap budget for valid tokens.
+6. Monitor unknown-`kid`/reject metrics, canary, and controlled rollback.
+7. After expiry/cache/skew policy elapses, retire K-old; if compromised, execute the emergency revocation/incident plan instead of normal overlap.
 
-Không coi rotation thành công chỉ vì AS phát JWT mới; **RS phải verify được token mới** mà không tin `jku` không được kiểm soát. Key compromise có thể buộc revoke/denylist và emergency process.
+Never treat rotation as successful merely because the AS mints new JWTs; **the RS must successfully verify new tokens** without trusting uncontrolled `jku` headers. Key compromise may force revocation/denylisting and emergency procedures.
 
-### 16.4. AS outage và fail closed
+### 16.4. AS Outages and Fail-Closed Behavior
 
-Nếu datastore/token signer unavailable:
+If the datastore or token signer is unavailable:
 
-- Trả error token endpoint thích hợp; **không** tự sinh unsigned JWT hay opaque token không được persist.
-- Không bypass client authentication, grant validation, PKCE hoặc audience checks.
-- Không tự đổi `aud`/`scope` thành wildcard.
-- Không trả lại AT/RT từ unprotected retry cache.
-- Monitor unknown outcomes và có recovery semantics cho client.
+- Return appropriate token endpoint errors; **never** emit unsigned JWTs or unpersisted opaque tokens.
+- Never bypass client authentication, grant validation, PKCE, or audience checks.
+- Never swap `aud`/`scope` to wildcards.
+- Never re-serve AT/RTs from an unprotected retry cache.
+- Monitor unknown outcomes and provide client recovery semantics.
 
-Đây là trade-off **availability vs authorization integrity**. Một token được phát không kiểm soát có thể tồn tại sau khi hệ thống hồi phục và gây ảnh hưởng rộng.
+This is the **availability vs. authorization integrity** trade-off. An unvalidated token issued during an outage can persist after recovery and cause widespread damage.
 
-### 16.5. Incident khi phát hiện token generator phát sai quyền
+### 16.5. Incident When the Token Generator Issues Excessive Privileges
 
-Nếu generator phát `aud=payments-api` cho client chỉ được `orders-api`:
+If the generator emits `aud=payments-api` for a client allowed only `orders-api`:
 
-1. Dừng/canary rollback policy change làm phát sai, bảo đảm rollback không khôi phục key/permission yếu.
-2. Xác định **token purpose, client, issuer, audience, scopes, subject/tenant và grant refs** qua audit metadata, không raw tokens.
-3. Kiểm RS nào đã chấp nhận token sai; khoanh vùng object/tenant data accessed.
-4. Thu hồi RT/grants/tokens khi AS hỗ trợ; với JWT offline RS cần denylist/session state/TTL strategy.
-5. Kiểm key compromise/credential leakage có xảy ra hay chỉ là claim-mapping bug.
-6. Bổ sung tests không cho role/resource/tenant claim lấy từ untrusted request.
-7. Đánh giá privacy/compliance response theo mức độ truy cập sai.
-8. Cập nhật runbook và policy/registration change control.
+1. Halt/canary-roll back the policy change causing bad issuance, ensuring rollback does not restore weaker keys/permissions.
+2. Identify **token purpose, client, issuer, audience, scopes, subject/tenant, and grant refs** via audit metadata, not raw tokens.
+3. Check which RSs accepted the bad tokens; scope exposed object/tenant data.
+4. Revoke RTs/grants/tokens where AS supports it; for offline JWT RSs, apply denylist/session-state/TTL strategies.
+5. Verify whether key compromise/credential leakage occurred or strictly a claim-mapping bug.
+6. Add tests ensuring role/resource/tenant claims never come from untrusted requests.
+7. Assess privacy/compliance response matching unauthorized access scope.
+8. Update runbooks and policy/registration change controls.
 
-**Không báo “đã khắc phục toàn bộ” chỉ vì generator mới phát claims đúng**: các AT sai đã phát trước đó có thể còn `exp` và được RS tin nếu không có revoke/denylist.
+**Never report "fully remediated" merely because the new generator emits correct claims**: previously issued bad ATs may still hold valid `exp` and remain trusted by RSs unless revoked/denylisted.
 
-## 17. Ma trận kiểm thử token generator (85 ca)
+## 17. Token Generator Test Matrix (85 Cases)
 
-Thiết lập **test AS/OP** với các clients:
+Configure a **test AS/OP** with clients:
 
 - `sales-dashboard` confidential Authorization Code + PKCE, OAuth/OIDC scopes.
 - `inventory-sync` confidential Client Credentials, machine identity.
 - `mobile-app` public client Code + PKCE.
-- `partner-client` chỉ được audience/scope hạn chế.
-- `orders-api`/`payments-api` là hai Resource Servers có trust/audience khác nhau.
-- JWT signer/JWKS test, opaque reference token store, refresh family, fake clock và shared DB/AS nodes.
+- `partner-client` restricted to narrow audience/scopes.
+- `orders-api`/`payments-api` as two Resource Servers with separate trusts/audiences.
+- Test JWT signer/JWKS, opaque reference token store, refresh families, fake clock, and shared DB/AS nodes.
 
-Kiểm thử **đúng ba kết quả**: token output/profile, AS durable state/grant và RS **accept/reject** theo recipient. Không kết luận generator an toàn chỉ vì `POST /token` trả HTTP 200. Token và key trong tests đều là **fixture vô hại**, không lấy production credential.
+Assert **all three outcomes**: token output/profile, AS durable state/grant, and RS **accept/reject** per recipient. Never conclude a generator is secure merely because `POST /token` returns HTTP 200. Tokens and keys in tests must all be **harmless fixtures**, never production credentials.
 
-| ID | Trường hợp | Kết quả mong đợi |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| G01 | Confidential client Code+PKCE hợp lệ, approved `orders.read` | AS phát AT đúng audience/scope và commit grant |
-| G02 | OIDC Code Flow có `openid`, đúng subject/nonce/issuer | AS phát ID token đúng RP audience; RP verify được |
-| G03 | Client Credentials của service hợp lệ | AS phát app-only AT, không giả end-user |
-| G04 | Opaque AT được tạo cho resource đúng | Random reference, metadata/introspection đầy đủ và RS chấp nhận đúng resource |
-| G05 | JWT AT theo RFC 9068 | JWS signature hợp lệ, `typ=at+jwt`, required claims/profile đúng |
-| G06 | Client xin AT `aud=orders-api` và scope `orders.read` được phép | AS phát audience/scope đúng approved resource |
-| G07 | Client gửi `scope=orders.admin` vượt registration/consent | AS không tự cấp admin scope |
-| G08 | Client gửi `resource=payments-api` không được phép | AS từ chối hoặc policy narrowing có đặc tả, không wildcard |
-| G09 | Client gửi `sub=admin` trong token request | AS không lấy client input làm verified subject |
-| G10 | Client gửi `tenant_id=company-b` cho user tenant A | AS không tạo claim tenant B trái policy |
-| G11 | `client_id` thuộc client khác với authenticated client | Token endpoint từ chối/binding đúng |
-| G12 | Confidential client secret/private_key_jwt không hợp lệ | Không gọi successful token issuance |
-| G13 | Public client không có secret nhưng PKCE S256 đúng | Có thể đổi code hợp lệ một lần theo public registration |
-| G14 | Public client thiếu/sai PKCE verifier | Từ chối, không phát AT/RT |
-| G15 | Authorization code hết hạn | `invalid_grant`, không mint token |
-| G16 | Authorization code đã redeemed | `invalid_grant`, không mint thêm token |
-| G17 | Code thuộc client A đem đổi cho client B | Từ chối cross-client binding |
-| G18 | Code đổi với redirect URI khác request gốc | Từ chối redirect mismatch |
-| G19 | Code có correct PKCE nhưng issuer/AS mix-up | Không gửi code/verifier tới AS lạ; flow bị từ chối |
-| G20 | AT đúng `iss`, `aud=orders-api`, scope đủ, time valid | Orders RS chấp nhận token layer |
-| G21 | Cùng JWT AT nhưng `aud=payments-api` gửi orders | Orders từ chối wrong audience |
-| G22 | ID token hợp lệ đưa làm bearer tại orders | RS từ chối sai token type/purpose |
-| G23 | RT dạng opaque còn active đưa làm bearer tới orders | RS không coi RT là AT |
-| G24 | Client assertion JWT đưa vào business API | RS từ chối |
-| G25 | DPoP proof JWT đưa làm bearer AT | RS từ chối wrong token purpose |
-| G26 | JWT AT không có `exp` khi profile yêu cầu | AS không phát hoặc RS từ chối |
-| G27 | JWT AT `exp≤iat` | Generator/profile guard từ chối |
-| G28 | JWT `nbf` ở tương lai ngoài bounded skew | RS từ chối |
-| G29 | JWT `exp` đã qua ngoài bounded skew | RS từ chối |
-| G30 | `iat` dạng milliseconds thay vì NumericDate seconds | Test phát hiện sai epoch units/profile |
-| G31 | AT lifetime client request cố nâng lên 1 năm | AS giữ configured TTL/policy cap |
-| G32 | RT rotation không kéo dài absolute grant expiry trái policy | AS giới hạn family lifecycle |
-| G33 | Code TTL 2 phút, dùng lại sau 10 giây đã consumed | Không redeem lần hai dù còn hạn |
-| G34 | AS CSPRNG tạo nhiều opaque tokens | High entropy/unpredictability tests và không dễ đoán |
-| G35 | Generator giả dùng timestamp + sequence làm opaque token | Security tests/static checks phát hiện |
-| G36 | Opaque token collision được inject có chủ đích | DB uniqueness/handling không overwrite token record khác user |
-| G37 | Opaque token fingerprint lookup partial/prefix match | Không chấp nhận token thiếu/mang suffix bất kỳ |
-| G38 | Opaque AT bị revoke, introspection `active=false` | RS từ chối theo cache freshness contract |
-| G39 | Opaque AT active=true nhưng `aud=payments-api` được hỏi tại orders | Orders từ chối |
-| G40 | Introspection thiếu `aud` nhưng caller-bound contract không có | Fail closed; không chỉ dùng active=true |
-| G41 | Introspection request có `token_type_hint=access_token` nhưng token là RT | Không được đổi mục đích RT thành AT |
-| G42 | RS shared positive introspection cache giữa audiences | Test phát hiện cache trust-context substitution |
-| G43 | JWT signed bằng active trusted signing key | RS verify đúng signature/kid/issuer |
-| G44 | JWT có `alg=none` hoặc algorithm không allowlisted | RS từ chối |
-| G45 | JWT header `jku` trỏ attacker JWKS | RS không tự trust key từ header |
-| G46 | JWT dùng `kid` cùng chuỗi với key từ issuer khác | RS không cross-issuer trust |
-| G47 | AS JWKS public response vô tình chứa private JWK params | Security test bắt lỗi nghiêm trọng |
-| G48 | AS ký token với K-new đã publish, RS refresh JWKS | RS verify JWT mới |
-| G49 | K-old bị bỏ trước khi tokens K-old hết hạn | Canary phát hiện valid-token rejection/regression |
-| G50 | Signing KMS/HSM outage | AS fail closed, không ký bằng dev key |
-| G51 | JWT AT thiếu `aud` do customizer bug | Resource validator từ chối |
-| G52 | JWT AT `typ=JWT` thay `at+jwt` khi profile bắt buộc | RS từ chối cross-JWT confusion |
-| G53 | OIDC ID token `aud=sales-dashboard` | RP nhận đúng, RS orders từ chối |
-| G54 | OIDC ID token `nonce` sai request gốc khi nonce được sử dụng | RP từ chối login |
-| G55 | OIDC ID token `iss` sai trusted issuer | RP từ chối |
-| G56 | OIDC `aud` có nhiều clients, `azp` sai profile | RP từ chối theo OIDC rules |
-| G57 | JWT customizer chạy cho ID token và gắn `typ=at+jwt` sai | Test phát hiện token-purpose contamination |
-| G58 | Opaque customizer không lưu `aud` theo contract | AS/RS integration test fail thay vì bỏ audience |
-| G59 | Machine AT từ client credentials được trình tại user-only route | RS/domain authorization từ chối |
-| G60 | AT `scope=orders.read` nhưng order thuộc tenant khác | RS domain ACL từ chối |
-| G61 | Service A xin token exchange cho `service-b` đúng policy | AS phát new audience-bound delegated AT |
-| G62 | Service A xin token exchange `admin.write` trái delegation | AS từ chối privilege escalation |
-| G63 | Service A forward nguyên AT `aud=service-a` tới service-b | B từ chối wrong audience |
-| G64 | DPoP-bound AT và proof/key/`ath`/`htu` đúng | RS chấp nhận sender layer nếu AT/policy đúng |
-| G65 | DPoP proof sai key/`jti` replay | RS từ chối |
-| G66 | mTLS-bound AT và cert fingerprint sai | RS từ chối sender binding |
-| G67 | Sender proof đúng nhưng AT wrong audience | RS vẫn từ chối |
-| G68 | Hai requests cùng code C1 trên hai AS nodes | **Tối đa một** successful redemption/grant commit |
-| G69 | 100 concurrent token requests cùng code C1 | One-winner, no duplicate RT families |
-| G70 | CAS loser trả 0 rows | Không phát token từ loser |
-| G71 | AS signs JWT nhưng DB transaction rollback | Không có externally successful issuance ngoài policy |
-| G72 | Grant G1 commit, HTTP 200 response bị mất | Client outcome unknown; C1 không được redeem lần hai |
-| G73 | Token endpoint retry C1 sau response loss | Từ chối reuse, không resend AT/RT từ cache |
-| G74 | Redis/DB failover làm code C1 có vẻ chưa dùng | Durable CAS/unique issuance chặn replay |
-| G75 | Multi-region eventual-consistency race | Fail closed hoặc one-winner; không hai grants |
-| G76 | RT R1 refresh một lần, rotation thành R2 | R1 invalidated, R2 active, AT mới đúng policy |
-| G77 | RT R1 bị dùng lại sau rotation | AS detect reuse, revoke/quarantine family theo policy |
-| G78 | Hai concurrent refresh requests cùng R1 | Tối đa một successful rotation; không hai RT descendants |
-| G79 | Refresh worker ghi R2 sau khi logout/session generation changed | CAS/fencing ngăn resurrection |
-| G80 | Consent/role bị rút sau AT JWT đã cấp | RS revocation/TTL/domain checks theo SLA, không suy JWT đổi tự động |
-| G81 | Token response gửi trong HTTP `Location` query | Regression test phát hiện và cấm AT/RT URL leakage |
-| G82 | Token endpoint proxy/APM log raw code, RT, client secret hoặc AT | Redaction/security tests phát hiện |
-| G83 | Spring `SELF_CONTAINED` registration nhưng JWT signer/config thiếu | AS fail safely, không tự tạo opaque/unsigned token sai contract |
-| G84 | Spring `REFERENCE` AT introspection và JS customizer claims | Output/metadata đúng contract, không nhầm OIDC ID token |
-| G85 | Thay `OAuth2TokenGenerator` bean custom rồi chạy Code, RT, OIDC, client credentials và device flow | Mỗi supported flow hoạt động đúng, không bypass policy |
+| G01 | Valid confidential client Code+PKCE, approved `orders.read` | AS issues AT with exact audience/scope and commits grant |
+| G02 | OIDC Code Flow with `openid`, valid subject/nonce/issuer | AS issues ID token with RP audience; RP verifies it |
+| G03 | Valid service Client Credentials | AS issues app-only AT without faking an end-user |
+| G04 | Opaque AT generated for valid resource | Random reference, full metadata/introspection, accepted by right RS |
+| G05 | JWT AT per RFC 9068 | Valid JWS signature, `typ=at+jwt`, required profile claims match |
+| G06 | Client requests permitted AT `aud=orders-api` and `scope=orders.read` | AS issues audience/scope for approved resource |
+| G07 | Client sends `scope=orders.admin` exceeding registration/consent | AS never auto-grants admin scope |
+| G08 | Client sends unpermitted `resource=payments-api` | AS rejects or applies documented policy narrowing, never wildcard |
+| G09 | Client sends `sub=admin` in token request | AS ignores client input as verified subject |
+| G10 | Client sends `tenant_id=company-b` for tenant A user | AS refuses emitting tenant B claim against policy |
+| G11 | `client_id` belongs to a different client than authenticated caller | Token endpoint rejects/enforces binding |
+| G12 | Invalid confidential client secret/`private_key_jwt` | Never reaches successful token issuance |
+| G13 | Public client without secret yet valid PKCE `S256` | Exchanges valid code once per public registration |
+| G14 | Public client missing/wrong PKCE verifier | Rejects, issues no AT/RT |
+| G15 | Expired authorization code | `invalid_grant`, mints no token |
+| G16 | Already-redeemed authorization code | `invalid_grant`, mints no extra token |
+| G17 | Code issued to client A presented by client B | Rejects cross-client binding |
+| G18 | Code exchanged with `redirect_uri` differing from original request | Rejects redirect mismatch |
+| G19 | Code with valid PKCE under issuer/AS mix-up | Never sends code/verifier to wrong AS; flow rejected |
+| G20 | AT with valid `iss`, `aud=orders-api`, sufficient scope, valid time | Orders RS accepts token layer |
+| G21 | Same JWT AT with `aud=payments-api` sent to orders | Orders rejects wrong audience |
+| G22 | Valid ID token presented as bearer at orders | RS rejects wrong token type/purpose |
+| G23 | Active opaque RT presented as bearer at orders | RS does not accept RT as AT |
+| G24 | Client assertion JWT sent to business API | RS rejects |
+| G25 | DPoP proof JWT presented as bearer AT | RS rejects wrong token purpose |
+| G26 | JWT AT missing `exp` when required by profile | AS refuses to issue or RS rejects |
+| G27 | JWT AT with `exp ≤ iat` | Generator/profile guard rejects |
+| G28 | JWT `nbf` in future beyond bounded skew | RS rejects |
+| G29 | JWT `exp` in past beyond bounded skew | RS rejects |
+| G30 | `iat` in milliseconds instead of NumericDate seconds | Test catches wrong epoch units/profile |
+| G31 | Client attempts to raise AT lifetime to 1 year | AS enforces configured TTL/policy cap |
+| G32 | RT rotation attempts to extend absolute grant expiry past policy | AS enforces family lifecycle cap |
+| G33 | Code TTL 2 minutes, already consumed, replayed after 10 seconds | Never redeemed twice even while unexpired |
+| G34 | AS CSPRNG produces many opaque tokens | High entropy/unpredictability tests pass; unpredictable |
+| G35 | Mock generator using timestamp + sequence for opaque tokens | Security tests/static checks catch it |
+| G36 | Deliberately injected opaque token collision | DB uniqueness/handling never overwrites another user's token record |
+| G37 | Opaque token fingerprint lookup partial/prefix match | Rejects truncated tokens or arbitrary suffixes |
+| G38 | Opaque AT revoked, introspection returns `active=false` | RS rejects per cache freshness contract |
+| G39 | Opaque AT `active=true` with `aud=payments-api` queried at orders | Orders rejects |
+| G40 | Introspection omits `aud` while no caller-bound contract exists | Fails closed; never trusts `active=true` alone |
+| G41 | Introspection request sends `token_type_hint=access_token` for an RT | Never re-purposes an RT as an AT |
+| G42 | RS shares positive introspection cache across audiences | Test catches cache trust-context substitution |
+| G43 | JWT signed with active trusted signing key | RS verifies signature/`kid`/issuer |
+| G44 | JWT has `alg=none` or non-allowlisted algorithm | RS rejects |
+| G45 | JWT header `jku` points to attacker JWKS | RS never auto-trusts keys from header |
+| G46 | JWT uses `kid` matching string of key from another issuer | RS avoids cross-issuer trust |
+| G47 | AS public JWKS response accidentally leaks private JWK params | Security test catches critical bug |
+| G48 | AS signs tokens with published K-new, RS refreshes JWKS | RS verifies new JWTs |
+| G49 | K-old retired before K-old tokens expire | Canary catches valid-token rejection/regression |
+| G50 | Signing KMS/HSM outage | AS fails closed; never signs with dev key |
+| G51 | JWT AT missing `aud` due to customizer bug | Resource validator rejects |
+| G52 | JWT AT `typ=JWT` instead of `at+jwt` when profile requires it | RS rejects cross-JWT confusion |
+| G53 | OIDC ID token `aud=sales-dashboard` | RP accepts validly; orders RS rejects |
+| G54 | OIDC ID token `nonce` mismatches original request when nonce used | RP rejects login |
+| G55 | OIDC ID token `iss` mismatches trusted issuer | RP rejects |
+| G56 | OIDC `aud` lists multiple clients with invalid `azp` per profile | RP rejects per OIDC rules |
+| G57 | JWT customizer runs on ID token and injects `typ=at+jwt` | Test catches token-purpose contamination |
+| G58 | Opaque customizer fails to persist `aud` per contract | AS/RS integration test fails rather than dropping audience |
+| G59 | Machine AT from client credentials presented on user-only route | RS/domain authorization rejects |
+| G60 | AT `scope=orders.read` yet order belongs to another tenant | RS domain ACL rejects |
+| G61 | Service A requests token exchange for `service-b` within policy | AS issues new audience-bound delegated AT |
+| G62 | Service A requests token exchange `admin.write` outside delegation | AS rejects privilege escalation |
+| G63 | Service A forwards raw AT `aud=service-a` to `service-b` | B rejects wrong audience |
+| G64 | DPoP-bound AT with valid proof/key/`ath`/`htu` | RS accepts sender layer when AT/policy pass |
+| G65 | DPoP proof wrong key/`jti` replay | RS rejects |
+| G66 | mTLS-bound AT with wrong cert fingerprint | RS rejects sender binding |
+| G67 | Sender proof valid yet AT has wrong audience | RS still rejects |
+| G68 | Two requests with same code C1 across two AS nodes | **At most one** successful redemption/grant commit |
+| G69 | 100 concurrent token requests for same code C1 | One-winner, no duplicate RT families |
+| G70 | CAS loser returns 0 rows | Loser issues no tokens |
+| G71 | AS signs JWT yet DB transaction rolls back | No externally successful out-of-policy issuance |
+| G72 | Grant G1 commits, HTTP 200 response drops | Client outcome unknown; C1 cannot redeem twice |
+| G73 | Token endpoint retries C1 after response loss | Rejects reuse; never resends cached AT/RT |
+| G74 | Redis/DB failover makes code C1 appear unused | Durable CAS/unique issuance blocks replay |
+| G75 | Multi-region eventual-consistency race | Fails closed or one-winner; never two grants |
+| G76 | RT R1 refreshes once, rotates to R2 | R1 invalidated, R2 active, new AT matches policy |
+| G77 | RT R1 reused after rotation | AS detects reuse, revokes/quarantines family per policy |
+| G78 | Two concurrent refresh requests with same R1 | At most one successful rotation; never two RT descendants |
+| G79 | Refresh worker writes R2 after logout/session generation changed | CAS/fencing blocks resurrection |
+| G80 | Consent/role revoked after JWT AT issued | RS revocation/TTL/domain checks per SLA; never assume JWT auto-updates |
+| G81 | Token response returned in HTTP `Location` query | Regression test detects and bans AT/RT URL leakage |
+| G82 | Token endpoint proxy/APM logs raw code, RT, client secret, or AT | Redaction/security tests catch leak |
+| G83 | Spring `SELF_CONTAINED` registration missing JWT signer/config | AS fails safely; never emits opaque/unsigned token breaking contract |
+| G84 | Spring `REFERENCE` AT introspection and JS customizer claims | Output/metadata match contract; never confused with OIDC ID token |
+| G85 | Custom `OAuth2TokenGenerator` bean tested across Code, RT, OIDC, client credentials, device flow | Every supported flow works without policy bypass |
 
-### 17.1. Positive controls là bắt buộc
+### 17.1. Positive Controls Are Mandatory
 
-Để kiểm đúng audience của AT, test:
+To validate AT audience checks properly, test:
 
 ~~~text
 Positive:
@@ -1593,9 +1593,9 @@ Negative:
   → Orders resource server rejects.
 ~~~
 
-Nếu cả hai token đều bị từ chối vì RS không tải được trusted JWKS, test **chưa chứng minh** audience validator. Nếu cùng token `aud=orders-api` bị từ chối ở domain ACL vì order thuộc Bob, hãy tách **token validation** và **object authorization** để test đúng lớp.
+If both tokens fail because the RS could not fetch the trusted JWKS, the test **has not proved** the audience validator works. If the `aud=orders-api` token is rejected in domain ACL because the order belongs to Bob, separate **token validation** from **object authorization** to test the right layer.
 
-### 17.2. Token generator claim policy tests
+### 17.2. Token Generator Claim Policy Tests
 
 ~~~text
 Setup:
@@ -1617,9 +1617,9 @@ Test D: request sub=admin
   → generated token subject must remain trusted principal.
 ~~~
 
-Khi một request bị AS từ chối trước generator, đó là kết quả đúng **AS policy**; đừng tự đưa test malicious request vào customizer rồi chỉ assert nó ignore param khi token provider chưa xác thực client.
+When the AS rejects a request prior to the generator, that is the right **AS policy** behavior; do not feed malicious requests straight into a customizer and merely assert it ignores a param while client authentication was skipped.
 
-### 17.3. Atomic Code Grant test bằng concurrency barrier
+### 17.3. Atomic Code Grant Test With Concurrency Barriers
 
 ~~~text
 Setup:
@@ -1638,9 +1638,9 @@ Require:
   replay status remains denied after crash/restart.
 ~~~
 
-Một test `synchronized` trong cùng JVM không mô phỏng hai AS Pods. Cần chạy trên **real shared authorization store**, DB isolation config, two-node deployment, replication/failover scenario và xác nhận tokens thật sự được minted/committed.
+A `synchronized` test inside one JVM does not simulate two AS Pods. Run against a **real shared authorization store**, realistic DB isolation config, two-node deployment, replication/failover scenarios, and verify actually minted/committed tokens.
 
-### 17.4. Refresh rotation and logout race
+### 17.4. Refresh Rotation and Logout Race
 
 ~~~text
 Worker Refresh reads R1, generation=7, waits at barrier.
@@ -1651,23 +1651,23 @@ Release Refresh; even if AS returns R2,
 R2 must not restore authenticated session.
 ~~~
 
-Test server-side **RT family state** riêng với client token cache. Không chỉ kiểm UI đã logout; thử refresh R1/R2 theo AS policy, kiểm revoked grants và RS ability to reject old AT theo expiry/revocation SLA.
+Test server-side **RT family state** separately from client token caches. Do not check only that the UI logged out; try refreshing R1/R2 against AS policy, verify revoked grants, and check the RS's ability to reject old ATs within the expiry/revocation SLA.
 
-### 17.5. Fault injection với KMS, store và HTTP
+### 17.5. Fault Injection Across KMS, Store, and HTTP
 
-| Lỗi được tiêm | Kết quả an toàn |
+| Injected Fault | Safe Outcome |
 | --- | --- |
-| KMS signing timeout | Không fallback unsigned/test signing key; không commit issuance trái policy |
-| DB commit failure sau JWT signing | Không trả token như success trước durable commit |
-| HTTP 200 bị mất sau commit | Client unknown outcome; AS vẫn deny replay code |
-| JWKS publish fail khi bắt đầu key mới | Rollback signing switch hoặc đảm bảo RS verification path, không phát tokens RS không verify được |
-| Opaque introspection endpoint tạm outage | RS fail closed hoặc dùng cache còn hợp lệ trong budget, không auto active=true |
-| Redis failover/replication lag | Durable one-winner code/refresh issuance state vẫn đúng |
-| Clock jump / `exp` overflow | Generator không phát token quá hạn/vô hạn |
+| KMS signing timeout | Never falls back to unsigned/test signing key; never commits out-of-policy issuance |
+| DB commit failure after JWT signing | Never returns token as success before durable commit |
+| HTTP 200 dropped after commit | Client outcome unknown; AS still denies code replay |
+| JWKS publish fails when activating new key | Roll back signing switch or ensure RS verification path; never emit unverifiable tokens |
+| Opaque introspection endpoint temporarily down | RS fails closed or uses valid in-budget cache; never auto-returns `active=true` |
+| Redis failover/replication lag | Durable one-winner code/refresh issuance state remains intact |
+| Clock jump / `exp` overflow | Generator never emits expired/infinite tokens |
 
-### 17.6. Các tests phải kiểm privacy/transport
+### 17.6. Tests Must Verify Privacy/Transport
 
-Một bộ test end-to-end nên xác nhận:
+End-to-end tests should assert:
 
 ~~~text
 NO access_token / refresh_token / id_token in:
@@ -1683,13 +1683,13 @@ YES:
   - RS audience/scope/expiry/type/ACL checks
 ~~~
 
-PKCE verifier, authorization code và client credentials cũng là bí mật cần redaction. Trong test dùng fake values, không thu thập raw production tokens để “kiểm tính ngẫu nhiên”.
+PKCE verifiers, authorization codes, and client credentials are also secrets requiring redaction. Use synthetic values in tests; never harvest raw production tokens to "check randomness."
 
-## 18. Bảy tình huống thực tế: triệu chứng, nguyên nhân và sửa đúng
+## 18. Seven Real-World Scenarios: Symptoms, Root Causes, and Proper Fixes
 
-### Tình huống A: AS ký JWT hợp lệ nhưng phát nhầm audience admin
+### Scenario A: AS Signs Valid JWT Yet Emits Admin Audience by Mistake
 
-**Bối cảnh:** `sales-dashboard` chỉ được gọi `orders-api`. Một developer thêm customizer:
+**Context:** `sales-dashboard` is allowed only `orders-api`. A developer adds a customizer:
 
 ~~~java
 // ANTI-PATTERN: client-controlled audience, do not deploy.
@@ -1697,250 +1697,250 @@ context.getClaims().audience(
         List.of(request.getParameter("audience")));
 ~~~
 
-Attacker gửi `audience=admin-api`. JWT được AS ký đúng và `exp` còn hạn, nhưng **admin-api** đang chỉ verify chữ ký/issuer và chấp nhận token.
+An attacker sends `audience=admin-api`. The JWT is validly signed by the AS and unexpired, while **`admin-api`** verifies only signature/issuer and accepts the token.
 
-**Nguyên nhân:** Claim injection ở AS generator kết hợp thiếu recipient policy ở RS. **Chữ ký đúng không bảo đảm AS đã duyệt quyền.**
+**Root cause:** Claim injection in the AS generator combined with missing recipient policy at the RS. **A valid signature does not guarantee the AS approved the privilege.**
 
-**Sửa:** AS approved-resource policy lấy từ client registration/grant/subject, không từ raw client input; RS check expected `aud=admin-api`, scope và ACL. Rà soát tokens đã phát sai, revoke/denylist theo SLA, thêm negative tests cho unauthorized resource. Không chỉ đổi `aud` ở một UI mà bỏ server-side validation.
+**Fix:** AS approved-resource policy must source from client registration/grant/subject, never raw client input; RS checks expected `aud=admin-api`, scope, and ACLs. Audit misissued tokens, revoke/denylist per SLA, and add negative tests for unauthorized resources. Never merely change `aud` in one UI without server-side validation.
 
-### Tình huống B: Opaque token đoán được bằng timestamp
+### Scenario B: Predictable Opaque Tokens Built From Timestamps
 
-**Bối cảnh:** Hệ thống tự viết opaque AT value:
+**Context:** A system builds custom opaque AT values:
 
 ~~~text
 opaque_token = "at-" + epochMillis + "-" + clientId
 ~~~
 
-Attacker suy thời điểm phát, đoán token values và thử introspection/API. Một số token đoán trúng có thể còn hiệu lực.
+Attackers infer issuance windows, guess token values, and probe introspection/APIs. Some guessed tokens are still valid.
 
-**Nguyên nhân:** Giá trị bearer token thiếu entropy; có prefix/time/client ID không làm nó an toàn.
+**Root cause:** Bearer token values lack entropy; prefixes/timestamps/client IDs do not make them secure.
 
-**Sửa:** CSPRNG entropy đủ mạnh, token collision constraints, exact lookup, rate limiting/replay monitoring, revoke exposed tokens và xóa source tạo token yếu. Không chỉ Base64 encode timestamp hoặc UUID predictable để “làm token nhìn ngẫu nhiên”.
+**Fix:** Sufficient CSPRNG entropy, token collision constraints, exact lookup, rate limiting/replay monitoring, revoke exposed tokens, and delete weak generator code. Never merely Base64-encode timestamps or predictable UUIDs to "make tokens look random."
 
-### Tình huống C: Có JWT signer nhưng không cấu hình mục đích token
+### Scenario C: Valid JWT Signer Yet Missing Token Purpose
 
-**Bối cảnh:** AS phát OIDC ID token và OAuth AT bằng cùng JWS signing key. `orders-api` kiểm signature/expiry, chấp nhận mọi JWT của issuer, nên client gửi ID token làm Bearer và gọi API thành công.
+**Context:** AS issues OIDC ID tokens and OAuth ATs with the same JWS signing key. `orders-api` checks signature/expiry and accepts any JWT from the issuer, allowing clients to send an ID token as Bearer and call the API successfully.
 
-**Nguyên nhân:** Cross-JWT token confusion (RFC 8725), thiếu token type/purpose và audience validation.
+**Root cause:** Cross-JWT token confusion (RFC 8725), missing token type/purpose and audience validation.
 
-**Sửa:** JWT AT profile RFC 9068 nếu AS/RS hỗ trợ: `typ=at+jwt`, `aud=orders-api`, scopes; OIDC ID token có `aud=client_id` và RP validation riêng. RS verify issuer/signature/typ/aud/expiry/scope/ACL; không dùng một generic decoder “mọi JWT cùng key đều hợp lệ”.
+**Fix:** RFC 9068 JWT AT profile if supported by AS/RS: `typ=at+jwt`, `aud=orders-api`, scopes; OIDC ID tokens carry `aud=client_id` with dedicated RP validation. RS verifies issuer/signature/`typ`/aud/expiry/scope/ACL; never use a generic decoder where "any JWT with the same key is valid."
 
-### Tình huống D: KMS timeout làm AS fallback sang khóa test
+### Scenario D: KMS Timeout Causes AS Fallback to Test Key
 
-**Bối cảnh:** Token endpoint gặp KMS latency, team thêm fallback private key trong config để “không mất login”. Một test key đã xuất hiện trong development artifact; attacker ký JWT claims tùy ý và RS tin JWKS cũ.
+**Context:** The token endpoint experiences KMS latency; the team adds a fallback private key in config to "prevent login downtime." A test key appeared in a development artifact; attackers forge arbitrary JWT claims and the RS trusts an old JWKS.
 
-**Nguyên nhân:** **Crypto fail-open**, key custody và môi trường test/prod không tách rời. JWT signing thành công không đồng nghĩa token do trusted production security process phát hành.
+**Root cause:** **Crypto fail-open**, poor key custody, and unseparated test/prod environments. Successful JWT signing does not mean the token came from a trusted production security process.
 
-**Sửa:** Fail closed khi KMS key/signer không sẵn, harden permission/key IDs, phát trusted JWKS chính xác, rotation và incident response. Không đưa private signing keys vào source hoặc logs; kiểm RS key trust và token purpose/audience ngay cả khi signer hợp lệ.
+**Fix:** Fail closed when KMS keys/signers are unavailable, harden permissions/key IDs, publish accurate trusted JWKS, rotate, and execute incident response. Never put private signing keys in source or logs; enforce RS key trust and token purpose/audience even when the signer is legitimate.
 
-### Tình huống E: Double-mint refresh token trên hai AS nodes
+### Scenario E: Double-Minted Refresh Tokens Across Two AS Nodes
 
-**Bối cảnh:** Hai request Refresh Token Grant dùng RT R1 cùng lúc. Node A sinh RT R2, Node B sinh RT R3, cả hai save dù R1 đáng lẽ single-use theo rotation policy.
+**Context:** Two Refresh Token Grant requests submit RT R1 simultaneously. Node A generates RT R2, Node B generates RT R3, and both save despite R1 being single-use under rotation policy.
 
-**Nguyên nhân:** Generator tạo values đúng nhưng **authorization persistence không atomic**, không có one-winner family transition. Status cuối của R1 có thể là revoked mà vẫn có hai descendants active.
+**Root cause:** The generator created valid values, yet **authorization persistence was non-atomic**, lacking a one-winner family transition. R1 ends up revoked while leaving two active descendants.
 
-**Sửa:** Durable RT family, compare-and-set generation/version, unique descendant constraint, reused-old-RT detection/revocation và fail-closed khi store unavailable. Test trên hai nodes/barrier cùng datastore, không chỉ test `OAuth2RefreshTokenGenerator` unit.
+**Fix:** Durable RT family, compare-and-set generation/version, unique descendant constraint, reused-old-RT detection/revocation, and fail-closed behavior if the store is unavailable. Test across two nodes/barriers against a real datastore, not just `OAuth2RefreshTokenGenerator` unit tests.
 
-### Tình huống F: Opaque introspection trả active nhưng sai Resource Server
+### Scenario F: Opaque Introspection Returns Active for the Wrong Resource Server
 
-**Bối cảnh:** AS phát opaque AT với metadata `aud=hr-api`. `payroll-api` gọi introspection và thấy `active=true`, cho phép vì code RS chỉ đọc cờ `active`.
+**Context:** AS issues an opaque AT with metadata `aud=hr-api`. `payroll-api` calls introspection, sees `active=true`, and grants access because the RS code checks only the `active` flag.
 
-**Nguyên nhân:** Introspection status được coi là toàn bộ authorization. AS generator có thể phát audience đúng nhưng RS đã **bỏ resource binding**.
+**Root cause:** Introspection status was mistaken for full authorization. The AS generator may have emitted the right audience, yet the RS **omitted resource binding**.
 
-**Sửa:** AS cung cấp aud/purpose metadata hoặc RS-specific introspection contract được test; RS so audience/scopes/object ACL. Cache introspection phải partition theo AS/RS/expected resource và bounded freshness. Không sửa bằng cách làm mọi AT có `aud=["hr-api","payroll-api"]`.
+**Fix:** AS supplies `aud`/purpose metadata or a tested RS-specific introspection contract; RS matches audience/scopes/object ACLs. Introspection caches must partition by AS/RS/expected resource with bounded freshness. Never "fix" this by putting `aud=["hr-api","payroll-api"]` on every AT.
 
-### Tình huống G: JWT AT đã cấp vẫn được RS chấp nhận sau logout
+### Scenario G: Already-Issued JWT AT Remains Accepted by RS After Logout
 
-**Bối cảnh:** Alice nhận JWT AT `exp=10:15` và RT R1. Tại 10:02 Alice logout, RP hủy session, AS revoke RT. Attacker đã đánh cắp JWT AT và vẫn gọi `orders-api` lúc 10:04; RS chỉ verify JWS/exp.
+**Context:** Alice receives a JWT AT with `exp=10:15` and RT R1. At `10:02` Alice logs out, the RP clears the session, and the AS revokes the RT. An attacker who stole the JWT AT still calls `orders-api` at `10:04`; the RS checks only JWS/exp.
 
-**Nguyên nhân:** Token generator và RS đang dùng **self-contained JWT offline validation**, còn revocation chủ yếu tác động RT/grant. JWT signature và `exp` không tự đổi khi logout.
+**Root cause:** Token generator and RS rely on **offline self-contained JWT validation**, whereas revocation acts primarily on RT/grants. JWT signatures and `exp` do not automatically change on logout.
 
-**Sửa:** Thiết kế logout/AT revocation SLA từ trước: AT TTL ngắn, denylist/session-state checks, opaque introspection nếu phù hợp và sender-constrained AT cho threat model. Không tuyên bố “logout đã hủy mọi token” nếu RS còn accept JWT cũ; đo thực tế freshness của RS.
+**Fix:** Design logout/AT revocation SLAs upfront: short AT TTLs, denylists/session-state checks, opaque introspection where fitting, and sender-constrained ATs for the threat model. Never claim "logout invalidated every token" if RSs still accept old JWTs; measure actual RS freshness.
 
-## 19. Checklist production cho token generator và token issuance
+## 19. Production Checklist for Token Generator and Token Issuance
 
-### 19.1. Grant/policy trước generation
+### 19.1. Pre-Generation Grants and Policy
 
-1. **Registered clients:** Client ID, authentication method, allowed grants, redirect URIs, scopes/resources rõ và được quản trị?
-2. **Client authentication:** Confidential client secret/private-key JWT/mTLS kiểm theo registration, public client không bị gắn static secret giả?
-3. **PKCE:** Code Flow dùng S256 khi policy yêu cầu, code verifier gắn authorization transaction đúng?
-4. **Single-use authorization code:** Code TTL ngắn và atomic one-winner trên mọi AS nodes?
-5. **Subject:** Verified user/service/actor identity không lấy raw `sub` từ token request?
-6. **Scope:** Granted scope là kết quả consent/admin/AS policy, không tự mở rộng từ requested scope?
-7. **Resource/audience:** Issuer/resource indicators được AS approve, không wildcard/default broad?
-8. **Tenant/actor:** Các claims multi-tenant/delegation có source tin cậy và policy ràng buộc?
-9. **Token exchange:** Client/subject/actor/target/scope được phép trước khi mint downstream AT?
-10. **Fail closed:** Thiếu authorization context/consent/registration/entitlement không tự phát token?
+1. **Registered clients:** Are client ID, authentication method, allowed grants, redirect URIs, and scopes/resources explicit and governed?
+2. **Client authentication:** Are confidential client secrets/private-key JWTs/mTLS checked per registration, and public clients free of fake static secrets?
+3. **PKCE:** Does Code Flow enforce `S256` when required by policy, with `code_verifier` bound to the exact authorization transaction?
+4. **Single-use authorization codes:** Are codes short-lived and atomically one-winner across all AS nodes?
+5. **Subject:** Do verified user/service/actor identities never pull raw `sub` from token requests?
+6. **Scope:** Are granted scopes derived from consent/admin/AS policy, never expanded from requested scopes?
+7. **Resource/audience:** Are issuer/resource indicators approved by the AS without wildcards or broad defaults?
+8. **Tenant/actor:** Do multi-tenant/delegation claims originate from trusted sources bound by policy?
+9. **Token exchange:** Are client/subject/actor/target/scopes authorized before minting downstream ATs?
+10. **Fail closed:** Does missing authorization context/consent/registration/entitlement halt token issuance?
 
-### 19.2. Format, entropy và token purpose
+### 19.2. Format, Entropy, and Token Purpose
 
-11. **Token profiles:** JWT AT, opaque AT, RT, OIDC ID token, code/device code có purpose và validator riêng?
-12. **Entropy:** Opaque AT/RT/code sinh từ CSPRNG đủ mạnh, không timestamp/counter?
-13. **Uniqueness:** Token fingerprints/IDs có unique constraint và collision handling an toàn?
-14. **JWT AT typing:** RFC 9068 `typ=at+jwt`/profile được áp nếu contract dùng; ID token không bị gắn AT type?
-15. **Issuer:** `iss` ổn định/trusted, không lấy untrusted Host/Forwarded header?
-16. **Audience:** AT audience theo RS, ID token audience theo RP/client, không tráo?
-17. **Subject/client:** `sub`/`client_id`/`azp`/actor semantics được định nghĩa theo grant/profile?
-18. **Scope:** Claims chứa exact authorized scopes, không substring hoặc client-injected role?
-19. **Custom claims:** PII tối thiểu, schema/size/retention rõ, không đưa arbitrary business object vào JWT?
-20. **Sender binding:** DPoP/mTLS `cnf` chỉ gắn khi proof/certificate đã được xác minh đúng profile?
+11. **Token profiles:** Do JWT AT, opaque AT, RT, OIDC ID token, and code/device codes each have dedicated purposes and validators?
+12. **Entropy:** Are opaque AT/RT/codes generated via strong CSPRNG, never timestamps or counters?
+13. **Uniqueness:** Do token fingerprints/IDs enforce unique constraints and safe collision handling?
+14. **JWT AT typing:** Is RFC 9068 `typ=at+jwt`/profile enforced when required by contract, without contaminating ID tokens?
+15. **Issuer:** Is `iss` stable/trusted, never taken from untrusted `Host`/`Forwarded` headers?
+16. **Audience:** Are AT audiences scoped to RSs and ID token audiences scoped to RPs/clients without cross-use?
+17. **Subject/client:** Are `sub`/`client_id`/`azp`/actor semantics clearly defined per grant/profile?
+18. **Scope:** Do claims hold exact authorized scopes, never substrings or client-injected roles?
+19. **Custom claims:** Is PII minimized with clear schema/size/retention limits, keeping arbitrary business objects out of JWTs?
+20. **Sender binding:** Is DPoP/mTLS `cnf` attached only after proof/certificate verification per profile?
 
-### 19.3. Crypto, keys và thời gian
+### 19.3. Cryptography, Keys, and Time
 
-21. **JWS algorithms:** Allowlist thuật toán và key types được phê duyệt, không `alg=none`/algorithm confusion?
-22. **Private keys:** KMS/HSM/keystore bảo vệ signing key, không hardcode hoặc publish trong JWKS?
-23. **JWKS:** Public keys chỉ từ issuer trusted metadata/config, `kid` scoped, không follow attacker `jku`?
-24. **Rotation:** Overlap key validity, RS JWKS refresh/caches, emergency key compromise procedure?
-25. **KMS outage:** Fail closed, không fallback dev signer hoặc bỏ signature?
-26. **TTL:** AT/RT/ID/code/device lifetimes theo policy, không do client tự đặt?
-27. **Timestamps:** `iat`, `nbf`, `exp`/epoch units/overflow/bounded skew được kiểm?
-28. **Revocation SLA:** JWT offline vs opaque introspection và RS cache freshness đã định lượng?
-29. **Claims freshness:** Role/tenant changes trong JWT không bị coi là live ACL vô hạn?
-30. **Token sizes:** JWT header size/claims cardinality/privacy và gateway limits được test?
+21. **JWS algorithms:** Are algorithms and key types allowlisted without `alg=none`/algorithm confusion?
+22. **Private keys:** Do KMS/HSM/keystores protect signing keys without hardcoding or leaking in JWKS?
+23. **JWKS:** Are public keys sourced strictly from trusted issuer metadata/config, with scoped `kid`, never following attacker `jku`?
+24. **Rotation:** Are overlap validity windows, RS JWKS refresh/caches, and emergency key-compromise procedures in place?
+25. **KMS outage:** Does the AS fail closed rather than falling back to dev signers or skipping signatures?
+26. **TTL:** Are AT/RT/ID/code/device lifetimes governed by policy rather than client parameters?
+27. **Timestamps:** Are `iat`, `nbf`, `exp`, epoch units, overflow, and bounded skew validated?
+28. **Revocation SLA:** Are offline JWT vs. opaque introspection and RS cache freshness quantified?
+29. **Claims freshness:** Are role/tenant claims in JWTs prevented from acting as perpetual live ACLs?
+30. **Token sizes:** Are JWT header sizes, claim cardinality, privacy, and gateway limits tested?
 
-### 19.4. State/persistence và concurrency
+### 19.4. State/Persistence and Concurrency
 
-31. **Authorization service:** Persistent grant/token state có bảo vệ encryption/access controls/retention?
-32. **Code CAS:** Concurrent redeem cùng code chỉ commit một grant/token family?
-33. **RT rotation:** Old RT invalidated atomically, reuse detection/family revocation theo policy?
-34. **No double-mint:** DB retry/queue redelivery/KMS timeout không phát hai RT descendants?
-35. **Lost response:** HTTP 200 mất không dẫn AS trả lại token qua insecure replay code cache?
-36. **Commit-before-response:** Grant/token-state consistency được bảo đảm trước khi coi request success?
-37. **Multi-node:** Đã test 2+ AS nodes, DB isolation, Redis failover, replication lag và region partition?
-38. **Logout race:** Background refresh không thể ghi RT mới vào session đã invalidated?
-39. **Opaque introspection:** `active`/audience/token purpose/scopes mapping đúng, RS-specific caller authentication?
-40. **Error handling:** Khi policy/crypto/store unavailable, không phát bearer token “tạm thời”?
+31. **Authorization service:** Is persistent grant/token state protected with encryption, access controls, and retention?
+32. **Code CAS:** Do concurrent redemptions of the same code commit at most one grant/token family?
+33. **RT rotation:** Are old RTs atomically invalidated with reuse detection/family revocation per policy?
+34. **No double-mint:** Do DB retries, queue redeliveries, and KMS timeouts avoid minting two RT descendants?
+35. **Lost response:** Does a dropped HTTP 200 avoid re-serving tokens from an insecure code-replay cache?
+36. **Commit-before-response:** Is grant/token-state consistency guaranteed before reporting request success?
+37. **Multi-node:** Are 2+ AS nodes, DB isolation, Redis failover, replication lag, and region partitions tested?
+38. **Logout race:** Are background refreshes prevented from writing new RTs into invalidated sessions?
+39. **Opaque introspection:** Are `active`/audience/token purpose/scope mappings accurate with RS-specific caller authentication?
+40. **Error handling:** When policy/crypto/stores are unavailable, are "temporary" bearer tokens never issued?
 
-### 19.5. Spring integration, vận hành và test
+### 19.5. Spring Integration, Operations, and Testing
 
-41. **SAS versions:** `OAuth2TokenGenerator`, `JwtGenerator`, customizers và `TokenSettings` tương thích phiên bản đang deploy?
-42. **Generator chain:** Thay `DelegatingOAuth2TokenGenerator` không làm hỏng ID token, code, RT/device/custom grants?
-43. **SELF_CONTAINED vs REFERENCE:** Registration dùng format đúng, RS có validators/introspection tương ứng?
-44. **JWT customizer:** Chỉ chỉnh AT claims cho `ACCESS_TOKEN`, không làm ô nhiễm OIDC ID token profile?
-45. **Opaque customizer:** Claims metadata được persist và RS introspection nhận contract đúng?
-46. **Resource server tests:** Verify đúng issuer, signature/`active`, audience, purpose, time, scopes và object/tenant ACL?
-47. **Negative tests:** Wrong scope/aud/tenant/subject, code replay, RT reuse, key errors và token-type confusion đều được test?
-48. **Positive tests:** Có valid issued tokens/flows được accept trước khi kiểm wrong-audience hoặc expiry cases?
-49. **Log/privacy:** Không raw AT/RT/ID/code/verifier/client secret trong body logs, URL/redirects, APM hoặc support tools?
-50. **Operations:** Metrics, signer rotation runbook, token revocation/incident response và issuance policy change control đã có owner?
+41. **SAS versions:** Are `OAuth2TokenGenerator`, `JwtGenerator`, customizers, and `TokenSettings` verified against the deployed version?
+42. **Generator chain:** Does overriding `DelegatingOAuth2TokenGenerator` preserve ID tokens, codes, RT/device/custom grants?
+43. **`SELF_CONTAINED` vs. `REFERENCE`:** Do registrations use the intended format paired with matching RS validators/introspection?
+44. **JWT customizer:** Does it touch AT claims solely for `ACCESS_TOKEN`, avoiding contaminating OIDC ID token profiles?
+45. **Opaque customizer:** Is claims metadata persisted and delivered cleanly over the RS introspection contract?
+46. **Resource server tests:** Do tests verify issuer, signature/`active`, audience, purpose, timestamps, scopes, and object/tenant ACLs?
+47. **Negative tests:** Are wrong scope/aud/tenant/subject, code replay, RT reuse, key errors, and token-type confusion tested?
+48. **Positive tests:** Are valid issued tokens/flows verified as accepted before testing wrong-audience or expiration rejections?
+49. **Log/privacy:** Are raw AT/RT/ID/code/verifier/client secrets absent from body logs, URLs/redirects, APM, and support tools?
+50. **Operations:** Do metrics, signer rotation runbooks, token revocation/incident response, and issuance policy change controls have clear owners?
 
-## 20. Câu hỏi tự kiểm tra, tài liệu tham khảo và kết luận
+## 20. Self-Check Questions, References, and Conclusion
 
-### 20.1. Hai mươi hai câu hỏi tự kiểm tra
+### 20.1. Twenty-Two Self-Check Questions
 
-**Câu 1. Token generator khác token endpoint như thế nào?**
+**Question 1. How does the token generator differ from the token endpoint?**
 
-**Token endpoint** xử lý OAuth request/grant/client authentication; **token generator** tạo giá trị token và metadata/claims theo một context **đã được AS xác thực và phê duyệt**. Authorization persistence và RS validation là các lớp khác.
+The **token endpoint** handles OAuth requests/grants/client authentication; the **token generator** builds token values and metadata/claims from a context **already authenticated and approved by the AS**. Authorization persistence and RS validation are separate layers.
 
-**Câu 2. Có thể cho token generator lấy `scope=admin` trực tiếp từ HTTP request không?**
+**Question 2. Can the token generator read `scope=admin` directly from the HTTP request?**
 
-Không. Client có thể **yêu cầu** scope nhưng AS phải kiểm grant/client/subject/consent/policy; generator chỉ nhận **authorized scopes**. Nếu customizer đưa raw `scope` vào JWT, AS đang ký một quyền chưa được phê duyệt.
+No. Clients can **request** scopes, yet the AS must verify grants/clients/subjects/consent/policy; the generator receives only **authorized scopes**. If a customizer copies raw `scope` into a JWT, the AS signs unapproved privileges.
 
-**Câu 3. Opaque AT có thể là một chuỗi random và RS không đọc được claims không?**
+**Question 3. Can an opaque AT be a random string whose claims the RS cannot read directly?**
 
-Có. Opaque AT thường là một reference secret được AS ánh xạ tới metadata; RS dùng trusted introspection và vẫn phải kiểm `active`/audience/purpose/scope/ACL theo contract.
+Yes. An opaque AT is typically a reference secret mapped by the AS to metadata; the RS uses trusted introspection and must still verify `active`/audience/purpose/scope/ACLs per contract.
 
-**Câu 4. JWT ký số có giữ bí mật các claims không?**
+**Question 4. Does signing a JWT keep its claims confidential?**
 
-Không. JWT JWS bảo vệ authenticity/integrity; payload có thể Base64url decode. Không nhét PII/secret vào JWT. Nếu cần confidentiality, đánh giá JWE hoặc opaque format cùng policy/phần mềm phù hợp.
+No. JWS JWTs protect authenticity/integrity; payloads are Base64url-decodable. Never put PII/secrets in JWTs. If confidentiality is needed, evaluate JWE or opaque formats with appropriate policies/software.
 
-**Câu 5. Một JWT có chữ ký đúng có tự cấp quyền gọi mọi API trong tổ chức không?**
+**Question 5. Does a validly signed JWT automatically grant permission to call every API in an organization?**
 
-Không. Resource Server cần **expected issuer, audience, token type, expiry, scope và domain ACL**; ký đúng không chứng minh AT dành cho RS đó.
+No. Resource Servers check **expected issuer, audience, token type, expiration, scope, and domain ACLs**; a valid signature does not prove the AT was meant for that RS.
 
-**Câu 6. Refresh token có phải access token thứ hai với TTL dài không?**
+**Question 6. Is a refresh token just a second access token with a longer TTL?**
 
-Không. RT dành cho **AS token endpoint** để xin AT mới theo grant/client policy; nó có rotation/reuse/revocation riêng và không được RS chấp nhận như AT.
+No. RTs go to the **AS token endpoint** to obtain new ATs per grant/client policy; they have distinct rotation/reuse/revocation rules and must not be accepted by an RS as ATs.
 
-**Câu 7. ID token OIDC có dùng làm Bearer AT được không?**
+**Question 7. Can an OIDC ID token be used as a Bearer AT?**
 
-Không. ID token là authentication assertion cho RP/client, `aud` thường là client ID, có validation `nonce`/`auth_time`/`azp` theo OIDC. API cần OAuth access token profile đúng recipient/scope.
+No. ID tokens are authentication assertions for the RP/client, `aud` is typically the client ID, and they carry OIDC validations (`nonce`/`auth_time`/`azp`). APIs need OAuth access token profiles targeting the right recipient/scope.
 
-**Câu 8. Tại sao opaque token cần CSPRNG?**
+**Question 8. Why do opaque tokens require a CSPRNG?**
 
-Nó là **bearer secret**. Nếu giá trị dễ đoán bằng timestamp/counter/`Random` yếu, attacker có thể guess token còn active và gọi RS. Entropy cao, uniqueness constraints và online abuse controls đều cần.
+They are **bearer secrets**. If predictable via timestamps/counters/weak `Random`, attackers can guess active tokens and call RSs. High entropy, uniqueness constraints, and online abuse controls are all essential.
 
-**Câu 9. Một token có `jti` duy nhất thì có tự chống bearer replay không?**
+**Question 9. Does a unique `jti` on a token prevent bearer replay automatically?**
 
-Không. `jti` chỉ là identifier; nếu RS không lưu trạng thái chống replay, sender proof hoặc revocation policy, cùng AT bearer vẫn có thể được trình lại trong TTL.
+No. `jti` is merely an identifier; unless the RS tracks replay state, requires sender proof, or enforces revocation, the same bearer AT can be replayed repeatedly within its TTL.
 
-**Câu 10. `kid` trong JWT header có được dùng làm URL tìm signing key tự do không?**
+**Question 10. Can `kid` in a JWT header be used as a URL to fetch signing keys freely?**
 
-Không. `kid` là selector trong **trusted issuer-specific JWKS**. Không để token chưa verify chỉ định attacker `jku`/`x5u` hoặc ép verifier chuyển thuật toán.
+No. `kid` is a selector within a **trusted issuer-specific JWKS**. Never let unverified tokens specify attacker `jku`/`x5u` URLs or force verifiers to switch algorithms.
 
-**Câu 11. Khi xoay khóa, vì sao cần overlap giữa K-old và K-new?**
+**Question 11. During key rotation, why is overlap between K-old and K-new needed?**
 
-AT đã cấp bởi K-old có thể còn hợp lệ tới `exp`. RS cần verification key tương ứng trong transition window; K-new phải được publish/caches nhận trước khi AS ký bằng nó. Key compromise có thể cần emergency revoke thay vì overlap bình thường.
+ATs issued under K-old may remain valid until `exp`. RSs need the corresponding verification key during the transition window; K-new must be published and cached before the AS starts signing with it. Key compromise may require emergency revocation instead of normal overlap.
 
-**Câu 12. Nếu KMS signing unavailable, AS có nên ký bằng khóa thử nghiệm?**
+**Question 12. If KMS signing is unavailable, should the AS sign with a test key?**
 
-Không. Đó là fail-open security flaw. AS nên trả lỗi có kiểm soát, không phát token không tin cậy; khôi phục signer/KMS qua operational runbook.
+No. That is a fail-open security flaw. The AS should return a controlled error and refuse to issue untrusted tokens, restoring the signer/KMS via operational runbooks.
 
-**Câu 13. `OAuth2TokenFormat.SELF_CONTAINED` và `REFERENCE` khác nhau ở đâu?**
+**Question 13. How do `OAuth2TokenFormat.SELF_CONTAINED` and `REFERENCE` differ?**
 
-Trong Spring Authorization Server, `SELF_CONTAINED` thường dùng JWT AT có thể verify offline, còn `REFERENCE` thường tạo opaque AT tra metadata/introspection. **TokenSettings không tự bảo đảm** audience/type/claims hoặc revocation; phải cấu hình generator, AS state và RS đúng.
+In Spring Authorization Server, `SELF_CONTAINED` typically yields offline-verifiable JWT ATs, whereas `REFERENCE` typically generates opaque ATs backed by metadata/introspection. **`TokenSettings` alone does not guarantee** audience/type/claims or revocation; configure generators, AS state, and RSs properly.
 
-**Câu 14. `DelegatingOAuth2TokenGenerator` làm gì?**
+**Question 14. What does `DelegatingOAuth2TokenGenerator` do?**
 
-Nó điều phối nhiều `OAuth2TokenGenerator` dựa trên token context/type/format. Có thể kết hợp `JwtGenerator`, `OAuth2AccessTokenGenerator` và `OAuth2RefreshTokenGenerator`. Khi thay default chain, phải test OIDC ID token/code/device/custom grants theo version.
+It coordinates multiple `OAuth2TokenGenerator` instances based on token context/type/format, such as combining `JwtGenerator`, `OAuth2AccessTokenGenerator`, and `OAuth2RefreshTokenGenerator`. When replacing the default chain, test OIDC ID tokens/codes/device/custom grants for your version.
 
-**Câu 15. Vì sao `JwtEncodingContext` cần kiểm token type trước khi thêm claims?**
+**Question 15. Why must `JwtEncodingContext` check token type before adding claims?**
 
-Vì cùng JWT generator có thể tạo **OAuth AT** và **OIDC ID token**. Nếu customizer gắn `typ=at+jwt`, `aud=orders-api` cho ID token, sẽ tạo cross-token-type confusion và phá OIDC RP validation.
+Because the same JWT generator can create both **OAuth ATs** and **OIDC ID tokens**. Adding `typ=at+jwt` and `aud=orders-api` to an ID token causes cross-token-type confusion and breaks OIDC RP validation.
 
-**Câu 16. Có thể đặt `exp` lấy từ `expires_in` do client gửi để tăng khả dụng không?**
+**Question 16. Can `exp` be set from a client-sent `expires_in` to improve availability?**
 
-Không. Client không quyết định token TTL vượt AS/token policy; generator tính thời hạn từ **trusted server clock** và registered client settings/risk policy, với giới hạn tối đa và overflow/skew checks.
+No. Clients do not override AS/token TTL policies; the generator computes lifetimes from a **trusted server clock** and registered client settings/risk policy, with maximum caps and overflow/skew checks.
 
-**Câu 17. Vì sao generator hoạt động đúng nhưng hai AS nodes vẫn có thể phát hai RT từ cùng code?**
+**Question 17. Why can two AS nodes still mint two RTs from the same code even when the generator works properly?**
 
-Vì lỗi có thể nằm ở **grant consumption/persistence atomicity**, không phải crypto generator. Cần one-winner CAS/transaction/unique issuance state giữa nodes, không chỉ `synchronized` ở một JVM.
+Because the flaw can reside in **grant consumption/persistence atomicity**, not the cryptographic generator. Cross-node one-winner CAS/transactions/unique issuance state are required—not single-JVM `synchronized`.
 
-**Câu 18. Nếu AS commit grant nhưng HTTP 200 bị mất, client có quyền dùng lại code để nhận AT/RT không?**
+**Question 18. If the AS commits a grant yet the HTTP 200 drops, may the client reuse the code to receive AT/RTs?**
 
-Không theo Authorization Code Flow chuẩn. Code single-use; AS phải từ chối reuse. Client coi outcome unknown và thực hiện authorization mới nếu cần, không yêu cầu AS resend token từ một code đã consumed như insecure idempotency cache.
+Not in standard Authorization Code Flow. Codes are single-use; the AS must reject reuse. The client treats the outcome as unknown and initiates a fresh authorization if needed rather than asking the AS to replay tokens from an already-consumed code like an insecure idempotency cache.
 
-**Câu 19. Refresh-token rotation có tự phát hiện kẻ tấn công không?**
+**Question 19. Does refresh-token rotation automatically detect attackers?**
 
-Không chỉ bằng việc tạo R2. AS cần **durable family relationship, atomic invalidation của R1, detection khi R1 reused, policy revoke/quarantine** và sender binding khi phù hợp. Hai concurrent refresh requests cần được test.
+Not merely by creating R2. The AS requires **durable family lineage, atomic invalidation of R1, detection when R1 is reused, revoke/quarantine policies**, and sender binding where applicable. Concurrent refresh requests must be tested.
 
-**Câu 20. Tại sao `active=true` từ introspection chưa đủ cho mọi Resource Server?**
+**Question 20. Why is `active=true` from introspection insufficient for every Resource Server?**
 
-Vì token có thể active nhưng **`aud` dành cho API khác**, hoặc token là RT/khác purpose. RS phải kiểm resource/purpose/scope theo AS introspection contract, có caller-specific binding khi metadata thiếu và domain ACL riêng.
+Because an active token may have **`aud` targeting another API**, or be an RT/different purpose. The RS must verify resource/purpose/scope per the AS introspection contract, with caller-specific binding if metadata is absent plus domain ACLs.
 
-**Câu 21. JWT AT đã cấp và còn `exp` có tự bị từ chối ngay sau logout không?**
+**Question 21. Are already-issued, unexpired JWT ATs automatically rejected immediately after logout?**
 
-Không nếu RS chỉ verify JWT offline và không có status/denylist check. Cần đánh giá AT TTL, revoke/grant state, RS introspection/session checks, sender constraints và revocation freshness SLA.
+No if the RS verifies JWTs offline without status/denylist checks. Evaluate AT TTL, revoke/grant state, RS introspection/session checks, sender constraints, and revocation freshness SLAs.
 
-**Câu 22. Test quan trọng nhất khi thay custom token generator là gì?**
+**Question 22. What is the most important test when replacing a custom token generator?**
 
-Một tập **positive/negative integration tests** từ grant hợp lệ đến RS acceptance, cộng concurrency/fault injection: đúng scopes/aud/type/issuer/key, code single-use, RT rotation one-winner, OIDC ID token tách biệt, opaque introspection, wrong audience rejection, KMS/DB outage fail-closed.
+A suite of **positive/negative integration tests** from valid grant through RS acceptance, plus concurrency/fault injection: accurate scopes/`aud`/type/issuer/keys, single-use codes, one-winner RT rotation, isolated OIDC ID tokens, opaque introspection, wrong-audience rejection, and fail-closed KMS/DB outages.
 
-### 20.2. Tài liệu tiêu chuẩn và hướng dẫn triển khai
+### 20.2. Standards and Implementation Guides
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): token endpoint, authorization grants, access/refresh tokens, authorization code single-use và client binding.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): PKCE, bearer/refresh token protection, resource isolation, reuse detection và security practices cho AS/RS.
-- [RFC 7636 — Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636): `code_verifier`, `code_challenge`/S256, authorization code interception protection.
-- [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519): `iss`/`sub`/`aud`/`iat`/`nbf`/`exp`/`jti` và JWT NumericDate semantics.
-- [RFC 7515 — JSON Web Signature](https://www.rfc-editor.org/rfc/rfc7515): JWS, protected headers, signature algorithms và key usage.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): token endpoint, authorization grants, access/refresh tokens, single-use authorization codes, and client binding.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): PKCE, bearer/refresh token protection, resource isolation, reuse detection, and security practices for AS/RS.
+- [RFC 7636 — Proof Key for Code Exchange](https://www.rfc-editor.org/rfc/rfc7636): `code_verifier`, `code_challenge`/`S256`, authorization code interception protection.
+- [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519): `iss`/`sub`/`aud`/`iat`/`nbf`/`exp`/`jti` and JWT NumericDate semantics.
+- [RFC 7515 — JSON Web Signature](https://www.rfc-editor.org/rfc/rfc7515): JWS, protected headers, signature algorithms, and key usage.
 - [RFC 7517 — JSON Web Key](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS, key types/`kid`, public verification keys.
-- [RFC 7516 — JSON Web Encryption](https://www.rfc-editor.org/rfc/rfc7516): JWE confidentiality, khác với JWS signature.
-- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm confusion, key trust, cross-JWT confusion, explicit typing và issuer/audience checks.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): `typ=at+jwt`, OAuth JWT AT required claims/profile và resource server validation.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): opaque/active token metadata, RS caller authorization, optional claims và cache/security concerns.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): AT/RT revocation endpoint và contract.
+- [RFC 7516 — JSON Web Encryption](https://www.rfc-editor.org/rfc/rfc7516): JWE confidentiality, distinct from JWS signatures.
+- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm confusion, key trust, cross-JWT confusion, explicit typing, and issuer/audience checks.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): `typ=at+jwt`, OAuth JWT AT required claims/profile, and resource server validation.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): opaque/active token metadata, RS caller authorization, optional claims, and cache/security concerns.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): AT/RT revocation endpoint and contract.
 - [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): resource-bound access token requests, audience restriction.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): actor/subject/target token semantics và downstream delegation.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained access tokens và proof key binding.
-- [RFC 8705 — OAuth 2.0 Mutual TLS](https://www.rfc-editor.org/rfc/rfc8705): mTLS client authentication và certificate-bound access tokens.
-- [RFC 8628 — OAuth 2.0 Device Authorization Grant](https://www.rfc-editor.org/rfc/rfc8628): device code/user code generation, verification và polling lifecycle.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): actor/subject/target token semantics and downstream delegation.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained access tokens and proof key binding.
+- [RFC 8705 — OAuth 2.0 Mutual TLS](https://www.rfc-editor.org/rfc/rfc8705): mTLS client authentication and certificate-bound access tokens.
+- [RFC 8628 — OAuth 2.0 Device Authorization Grant](https://www.rfc-editor.org/rfc/rfc8628): device code/user code generation, verification, and polling lifecycle.
 - [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token profile, `iss`, `aud`, `nonce`/`auth_time`, RP/OP responsibilities.
 - [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): issuer/OP metadata/JWKS trust.
 - [Spring Authorization Server — Core Model Components](https://docs.spring.io/spring-authorization-server/reference/core-model-components.html): `RegisteredClient`/`TokenSettings`, `OAuth2AuthorizationService`, `OAuth2TokenGenerator`/customizers.
-- [Spring Authorization Server — Protocol Endpoints](https://docs.spring.io/spring-authorization-server/reference/protocol-endpoints.html): authorization/token/introspection/revocation endpoints và grant policies.
-- [Spring Authorization Server — Configuration Model](https://docs.spring.io/spring-authorization-server/reference/configuration-model.html): AS filters/beans/generator wiring và customization.
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): trusted `JwtDecoder`, issuer/audience/expiry validation và scope mapping.
+- [Spring Authorization Server — Protocol Endpoints](https://docs.spring.io/spring-authorization-server/reference/protocol-endpoints.html): authorization/token/introspection/revocation endpoints and grant policies.
+- [Spring Authorization Server — Configuration Model](https://docs.spring.io/spring-authorization-server/reference/configuration-model.html): AS filters/beans/generator wiring and customization.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): trusted `JwtDecoder`, issuer/audience/expiry validation, and scope mapping.
 - [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): `OpaqueTokenIntrospector`, active/metadata validation.
-- [Spring Security — OAuth2 Login and Client](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/index.html): client registration, authorization code flow và protected token usage.
+- [Spring Security — OAuth2 Login and Client](https://docs.spring.io/spring-security/reference/servlet/oauth2/login/index.html): client registration, authorization code flow, and protected token usage.
 
-**Điểm cần ghi nhớ:** **Token generator trong Authorization Server là thành phần tạo giá trị và claims của token từ context đã được AS xác thực/ủy quyền**, không phải nơi cấp quyền tùy ý theo request client. Generator có thể tạo **opaque AT với CSPRNG và server-side metadata**, **JWT AT với JWS signer/JWKS, `iss`/`aud`/`typ`/`scope`/`exp`**, **refresh token** theo grant rotation policy và **OIDC ID token** dành cho RP — mỗi loại có mục đích và validation riêng. Spring Authorization Server cung cấp **`OAuth2TokenGenerator`, `DelegatingOAuth2TokenGenerator`, `JwtGenerator`, `OAuth2AccessTokenGenerator`, `OAuth2RefreshTokenGenerator` và customizers** để cấu hình pipeline theo phiên bản. **Crypto đúng chưa đủ:** phải kiểm client/grant/policy, ký/ngẫu nhiên hóa an toàn, cấp token cho đúng resource/subject, commit authorization state **nguyên tử** khi cần, chống code replay/refresh-token reuse, bảo vệ key/token/logs, theo dõi revocation và để Resource Server kiểm issuer/audience/type/time/scope/object ACL. **Một JWT ký hợp lệ vẫn là lỗi bảo mật nếu AS phát sai quyền hoặc RS nhận sai token purpose.**
+**Key takeaway:** **The token generator in an Authorization Server constructs token values and claims from a context already authenticated and authorized by the AS**, never arbitrarily granting permissions from client requests. It can generate **opaque ATs with CSPRNG and server-side metadata**, **JWT ATs with a JWS signer/JWKS, `iss`/`aud`/`typ`/`scope`/`exp`**, **refresh tokens** under grant rotation policies, and **OIDC ID tokens** for RPs—each with its own purpose and validation rules. Spring Authorization Server provides **`OAuth2TokenGenerator`, `DelegatingOAuth2TokenGenerator`, `JwtGenerator`, `OAuth2AccessTokenGenerator`, `OAuth2RefreshTokenGenerator`, and customizers** to configure the pipeline per version. **Valid cryptography alone is not enough:** enforce client/grant/policy checks, sign/randomize securely, scope tokens to the exact resource/subject, commit authorization state **atomically** when required, block code replay/refresh-token reuse, protect keys/tokens/logs, monitor revocation, and rely on Resource Servers to verify issuer/audience/type/time/scope/object ACLs. **Even a validly signed JWT is a security bug if the AS issued excess privileges or the RS accepted the wrong token purpose.**

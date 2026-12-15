@@ -1,54 +1,54 @@
-# Path parameter: nguồn dữ liệu không tin cậy trong phòng chống injection
+# Path Parameter: Untrusted Data Source in Injection Prevention
 
-> **Chương:** Nguồn dữ liệu không tin cậy  
-> **Bài học:** Path parameter  
-> **Phạm vi module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi. Nội dung bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng kỹ thuật tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+> **Chapter:** Untrusted Data Sources  
+> **Lesson:** Path Parameter  
+> **Module Scope:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — understanding injection vulnerabilities when untrusted data is interpreted as commands, queries, or execution syntax. Content covers SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-aware defense.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Nhận biết **path parameter** trong HTTP URL và phân biệt nó với query parameter, body hoặc đường dẫn tệp.
-2. Giải thích vì sao giá trị được router trích xuất vẫn là **dữ liệu không tin cậy**, kể cả khi có ràng buộc kiểu hoặc gateway kiểm tra.
-3. Lần theo luồng giá trị qua decoding, validation, phân quyền và các **sink** có thể diễn giải dữ liệu thành lệnh, truy vấn, HTML hoặc chỉ thị.
-4. Áp dụng biện pháp phòng ngừa đúng ngữ cảnh cho SQL/NoSQL, tệp, shell, LDAP, XPath, template, DOM/XSS và AI/LLM.
-5. Xây dựng kiểm thử bảo mật có xét percent encoding, route matching, tính nhất quán giữa proxy và backend, second-order injection và bảo vệ đối tượng.
+1. Recognize a **path parameter** in an HTTP URL and distinguish it from query parameters, request bodies, or file paths.
+2. Explain why values extracted by a router remain **untrusted data**, even when type constraints or gateway checks exist.
+3. Trace the value flow through decoding, validation, authorization, and **sinks** that may interpret data as commands, queries, HTML, or instructions.
+4. Apply context-appropriate preventive controls for SQL/NoSQL, files, shell, LDAP, XPath, templates, DOM/XSS, and AI/LLM.
+5. Build security tests accounting for percent encoding, route matching, consistency between proxy and backend, second-order injection, and object protection.
 
-## 1. Path parameter là gì?
+## 1. What Is a Path Parameter?
 
-**Path parameter** là phần giá trị biến đổi trong đường dẫn URL được trích xuất theo mẫu route của ứng dụng. Ví dụ:
+A **path parameter** is a variable value segment in the URL path extracted according to an application's route pattern. Example:
 
 ```http
 GET /api/users/42/orders/105 HTTP/1.1
 Host: example.test
 ```
 
-Với route `/api/users/{userId}/orders/{orderId}`, ứng dụng nhận `userId = "42"` và `orderId = "105"`. Hai giá trị này được **khách hàng HTTP quyết định**, dù router đặt tên biến theo quy tắc trong source code.
+With the route `/api/users/{userId}/orders/{orderId}`, the application receives `userId = "42"` and `orderId = "105"`. Both values are **determined by the HTTP client**, even though the router names the variables according to rules in the source code.
 
-| Thành phần request | Ví dụ | Đặc trưng |
+| Request component | Example | Characteristic |
 |---|---|---|
-| Route cố định | `/api/users` | Phần URL do ứng dụng khai báo |
-| **Path parameter** | `/api/users/42`, route `/api/users/{id}` | Dữ liệu nằm trong đoạn path khớp biến route |
-| Query parameter | `/api/users?sort=name` | Dữ liệu nằm sau dấu `?` |
-| Header | `X-Request-ID: abc123` | Dữ liệu trong header HTTP |
-| Body | `{"userId":42}` | Dữ liệu được body parser chuyển thành kiểu ứng dụng |
-| Cookie | `session=...` | Dữ liệu đi qua header Cookie và cơ chế xác thực riêng |
+| Static route | `/api/users` | Portion of the URL declared by the application |
+| **Path parameter** | `/api/users/42`, route `/api/users/{id}` | Data located in a path segment matching a route variable |
+| Query parameter | `/api/users?sort=name` | Data located after `?` |
+| Header | `X-Request-ID: abc123` | Data in an HTTP header |
+| Body | `{"userId":42}` | Data converted by a body parser into application types |
+| Cookie | `session=...` | Data sent via the Cookie header and its own authentication mechanism |
 
-**Đừng nhầm path parameter với đường dẫn filesystem.** Một route `/files/{documentId}` có thể nhận ID để tra cứu tài liệu trong database; chỉ khi code dùng giá trị làm tên hoặc đường dẫn tệp thì mới xuất hiện vấn đề liên quan đến filesystem path traversal.
+**Do not confuse a path parameter with a filesystem path.** A route `/files/{documentId}` may accept an ID to look up a document in a database; only when code uses the value as a filename or file path do filesystem path traversal issues arise.
 
-Path parameter không đáng tin hơn query/body. Người gửi có thể tự tạo HTTP request, thay URL bằng script, dùng client tự viết hoặc truy cập endpoint theo nhiều cách không đi qua giao diện web của ứng dụng. Validation phía trình duyệt không bảo vệ API này.
+Path parameters are no more trustworthy than query strings or request bodies. Senders can craft HTTP requests directly, alter URLs via scripts, use custom clients, or call endpoints in ways that bypass the application's web UI. Browser-side validation does not protect this API.
 
-## 2. Ranh giới tin cậy và nơi dữ liệu đổi nghĩa
+## 2. Trust Boundaries and Where Data Changes Meaning
 
-Luồng xử lý thường gặp:
+Typical processing flow:
 
 ```text
-Người gửi HTTP
+HTTP Sender
      |
      | GET /api/reports/quarterly
      v
 Reverse proxy / CDN / API gateway
-     | Có thể decode, normalize hoặc rewrite URL
+     | May decode, normalize, or rewrite URL
      v
 Web server / router
      | reportKey = "quarterly"
@@ -65,19 +65,19 @@ Service / repository / helper
      +--> LLM prompt / tool invocation
 ```
 
-**Source** là nơi dữ liệu có thể bị một bên không tin cậy chi phối. **Sink** là điểm dữ liệu được đưa vào một ngôn ngữ truy vấn, shell, parser, template hay môi trường quyết định hành động. Bản thân path parameter không phải lỗ hổng; lỗi xảy ra nếu ứng dụng để giá trị đó **thay đổi cú pháp hoặc chỉ thị** ngoài vai trò dữ liệu đã được phép.
+A **source** is where data can be influenced by an untrusted party. A **sink** is the point where data is passed into a query language, shell, parser, template, or action-deciding environment. A path parameter itself is not a vulnerability; a flaw occurs if the application allows that value to **alter syntax or instructions** beyond its permitted role as data.
 
-Các lớp kiểm soát giải quyết những câu hỏi khác nhau:
+Control layers address different questions:
 
-- **Routing:** request khớp endpoint nào; giá trị nào được trích xuất?
-- **Validation:** giá trị có phù hợp kiểu, chiều dài, cấu trúc, giới hạn và quy tắc nghiệp vụ?
-- **Authorization:** người gọi có quyền truy cập đối tượng mang ID này hoặc thực hiện hành động này?
-- **An toàn tại sink:** dữ liệu có được bind như giá trị, đặt trong đối số có cấu trúc, encode theo ngữ cảnh hoặc tách khỏi chỉ thị hay không?
-- **Giới hạn tác động:** DB/process/agent có quyền tối thiểu và giới hạn tài nguyên khi xử lý?
+- **Routing:** which endpoint does the request match; which values are extracted?
+- **Validation:** does the value match the type, length, structure, bounds, and business rules?
+- **Authorization:** does the caller have permission to access the object with this ID or perform this action?
+- **Safety at the sink:** is the data bound as a value, placed in structured arguments, contextually encoded, or separated from instructions?
+- **Impact limitation:** do the DB/process/agent run with least privilege and resource limits during processing?
 
-Ví dụ, `GET /api/invoices/471` có thể nhận một ID hoàn toàn hợp lệ nhưng người gọi không được xem hóa đơn 471; đó là lỗi phân quyền đối tượng (IDOR/BOLA), không phải injection. Ngược lại, cùng endpoint có thể mắc SQL injection nếu ứng dụng ghép raw ID vào SQL. Hai vấn đề có thể cùng tồn tại và phải được xử lý ở hai tầng.
+For example, `GET /api/invoices/471` might receive a completely valid ID, yet the caller is not permitted to view invoice 471; that is an object-level authorization flaw (IDOR/BOLA), not injection. Conversely, the same endpoint could suffer from SQL injection if the application concatenates the raw ID into SQL. Both issues can coexist and must be addressed at their respective layers.
 
-## 3. Framework trích xuất path parameter như thế nào?
+## 3. How Frameworks Extract Path Parameters
 
 ### Express
 
@@ -88,7 +88,7 @@ app.get("/api/users/:userId", (req, res) => {
 });
 ```
 
-`req.params.userId` là dữ liệu từ URL, do người gửi quyết định. Router có thể đã percent-decode phần path theo quy tắc riêng của framework. Không giả định giá trị nhận được giống hệt chuỗi octet thô ban đầu.
+`req.params.userId` is data from the URL, controlled by the sender. The router may have percent-decoded the path portion according to framework-specific rules. Do not assume the received value is identical to the original raw octet string.
 
 ### FastAPI
 
@@ -102,44 +102,44 @@ def get_user(user_id: int):
     return {"user_id": user_id}
 ```
 
-Khai báo `user_id: int` giúp framework từ chối các giá trị không chuyển được thành số nguyên. Đây là **validation về kiểu**, chưa chứng minh người gọi được phép xem user tương ứng và cũng không sửa lỗi ghép SQL không an toàn ở phía sau.
+Declaring `user_id: int` causes the framework to reject values that cannot be converted to an integer. This is **type validation**; it neither proves the caller is allowed to view the corresponding user nor fixes unsafe SQL concatenation downstream.
 
-### Wildcard và route có nhiều phân đoạn
+### Wildcards and Multi-Segment Routes
 
-Các route như `/orgs/{orgId}/repos/{repoId}` có nhiều tham số độc lập. Một route kiểu *catch-all* hoặc wildcard như `/assets/{filePath...}` (cú pháp tùy framework) có thể bắt nhiều segment, bao gồm dấu phân cách `/`. Nếu ứng dụng đem tham số này dùng trực tiếp làm tên file, query hoặc lệnh, rủi ro có thể lớn hơn một ID đơn.
+Routes like `/orgs/{orgId}/repos/{repoId}` have multiple independent parameters. A *catch-all* or wildcard route such as `/assets/{filePath...}` (syntax varies by framework) can capture multiple segments, including `/` separators. If the application directly uses this parameter as a filename, query, or command, the risk can exceed that of a single ID.
 
-Route matching cần rõ ràng với `/users/new` và `/users/{id}`. Trong một số hệ thống, `new` có thể bị bắt thành ID nếu router ưu tiên mẫu biến. Lỗi này chủ yếu liên quan phân tuyến/hợp đồng chức năng nhưng có thể ảnh hưởng kiểm tra quyền hoặc kiểm soát tại sink phía sau.
+Route matching must be unambiguous with `/users/new` and `/users/{id}`. In some systems, `new` can be captured as an ID if the router prioritizes the variable pattern. This flaw mainly relates to routing/functional contracts, though it can affect downstream authorization checks or sink controls.
 
-## 4. Percent encoding, normalization và chênh lệch giữa các lớp
+## 4. Percent Encoding, Normalization, and Discrepancies Between Layers
 
-HTTP path có thể chứa ký tự percent-encoded. Ví dụ `%2F` có thể được giải mã thành dấu `/`, `%2E` thành `.`, `%25` thành `%`; Unicode thường được mã hóa thành các octet UTF-8 rồi percent-encode. Nhưng **proxy, WAF, router và framework không nhất thiết diễn giải các dạng này giống nhau**.
+An HTTP path can contain percent-encoded characters. For example, `%2F` can be decoded into `/`, `%2E` into `.`, `%25` into `%`; Unicode is typically encoded into UTF-8 octets and then percent-encoded. However, **proxies, WAFs, routers, and frameworks do not necessarily interpret these forms identically**.
 
-| Biểu diễn trong URL | Điều cần kiểm tra |
+| Representation in URL | What to check |
 |---|---|
-| `/files/report-2026` | Giá trị thông thường; đúng hợp đồng identifier chưa? |
-| `/files/a%20b` | Sau giải mã có thể thành `a b`; có cho phép khoảng trắng trong mã? |
-| `/files/%2E%2E` | Có thể thành `..`; nếu dùng làm tên folder có nguy cơ traversal |
-| `/files/a%2Fb` | Encoded slash có thể bị chặn, giữ nguyên hoặc làm thay đổi cách chia segment |
-| `/files/%252E%252E` | Nếu nhiều lớp decode khác nhau có thể sinh dot segment bất ngờ |
-| `/files/%00` | Giá trị NUL hoặc octet bất thường có thể bị các lớp từ chối/diễn giải khác nhau |
-| `/files/%C3%A9` | Cần quy tắc UTF-8 và Unicode normalization rõ ràng |
-| `/files/a;b` | Một số stack xử lý dấu `;` theo quy tắc matrix parameter hoặc tách thành phần khác |
+| `/files/report-2026` | Normal value; does it conform to the identifier contract? |
+| `/files/a%20b` | After decoding may become `a b`; are spaces allowed in identifiers? |
+| `/files/%2E%2E` | May become `..`; if used as a folder name, risks traversal |
+| `/files/a%2Fb` | Encoded slash may be blocked, preserved, or alter segment splitting |
+| `/files/%252E%252E` | Differing multi-layer decoding may produce unexpected dot segments |
+| `/files/%00` | NUL values or unusual octets may be rejected/interpreted differently across layers |
+| `/files/%C3%A9` | Requires explicit UTF-8 and Unicode normalization rules |
+| `/files/a;b` | Some stacks treat `;` under matrix parameter rules or split components differently |
 
-**Canonicalization** là quá trình chuyển nhiều biểu diễn thành dạng chuẩn để đối chiếu/ra quyết định. Không có một câu thần chú “decode đúng một lần” bảo đảm an toàn cho mọi stack. Cần xác định chính xác lớp nào decode và normalize, lớp nào so khớp route và quyền, và lớp nào dùng giá trị ở sink. Tránh decode lặp lại không có chủ đích ở controller: một giá trị đã đi qua validation trên dạng encode có thể xuất hiện ký tự đặc biệt sau lần decode sau.
+**Canonicalization** is the process of converting multiple representations into a standard form for comparison/decision-making. There is no magic mantra like "decode exactly once" that guarantees safety for every stack. One must determine precisely which layer decodes and normalizes, which layer matches routes and checks permissions, and which layer consumes the value at the sink. Avoid unintended repeated decoding in controllers: a value that passed validation in encoded form can reveal special characters after a later decode.
 
-Câu hỏi kiểm tra hệ thống thực tế:
+Questions to verify in real systems:
 
-1. Gateway có rewrite URL, bỏ dot segment hoặc giải mã encoded slash trước khi chuyển tiếp không?
-2. WAF và backend có cùng hiểu request target chuẩn hóa khi áp kiểm tra truy cập không?
-3. Framework trả path parameter đã decode hay bản raw? Có phụ thuộc cấu hình hoặc version?
-4. Giá trị Unicode hoặc UTF-8 không hợp lệ được xử lý ra sao?
-5. Nếu tồn tại nhiều biểu diễn tương đương của cùng ID, cache key và authorization có thống nhất không?
+1. Does the gateway rewrite URLs, strip dot segments, or decode encoded slashes before forwarding?
+2. Do the WAF and backend share the same normalized request target when enforcing access checks?
+3. Does the framework return decoded path parameters or raw ones? Does it depend on configuration or version?
+4. How are invalid Unicode or UTF-8 values handled?
+5. If multiple equivalent representations of the same ID exist, do cache keys and authorization agree?
 
-Với các endpoint ảnh hưởng file path hoặc quyền truy cập, **từ chối biểu diễn mơ hồ** là cách hợp lý khi không thể thiết lập ngữ nghĩa nhất quán. Không để một lớp kiểm tra đối tượng A nhưng lớp tiếp theo lại đọc đối tượng B.
+For endpoints affecting file paths or access permissions, **rejecting ambiguous representations** is reasonable when consistent semantics cannot be established. Never let one layer check object A while the next layer reads object B.
 
-## 5. SQL injection: ID ở path vẫn phải được bind
+## 5. SQL Injection: IDs in the Path Must Still Be Bound
 
-Xét `GET /api/products/125`. Đoạn code Express sau tạo truy vấn sai cách:
+Consider `GET /api/products/125`. The following Express code constructs the query improperly:
 
 ```javascript
 app.get("/api/products/:productId", async (req, res) => {
@@ -150,22 +150,22 @@ app.get("/api/products/:productId", async (req, res) => {
 });
 ```
 
-Vì `productId` là chuỗi do client kiểm soát, ứng dụng đang đưa nó vào **cú pháp SQL**. Rủi ro không nằm ở việc giá trị thuộc URL path mà ở phép ghép chuỗi trước `db.query()`.
+Because `productId` is a client-controlled string, the application is placing it into **SQL syntax**. The risk lies not in the value belonging to the URL path, but in string concatenation before `db.query()`.
 
-Bản sửa dùng validation hợp đồng và parameter binding:
+Fix using contract validation and parameter binding:
 
 ```javascript
 app.get("/api/products/:productId", async (req, res) => {
   const productId = req.params.productId;
 
-  // Ví dụ: mã ID là số thập phân dương tối đa 9 chữ số.
+  // Example: ID is a positive decimal number up to 9 digits.
   if (!/^[1-9][0-9]{0,8}$/.test(productId)) {
     return res.status(400).json({ error: "Invalid product ID" });
   }
 
   const result = await db.query(
     "SELECT id, name FROM products WHERE id = $1",
-    [productId] // Placeholder kiểu PostgreSQL với driver pg.
+    [productId] // PostgreSQL-style placeholder with pg driver.
   );
 
   if (result.rows.length === 0) {
@@ -175,9 +175,9 @@ app.get("/api/products/:productId", async (req, res) => {
 });
 ```
 
-Ở đây validation xác định ID hợp lệ đối với API, còn `$1` chuyển giá trị vào driver dưới dạng **dữ liệu**. Cách bind cần tuân cú pháp của từng database/driver; không tự nối chuỗi như cách làm trước.
+Here, validation confirms the ID is valid for the API, while `$1` passes the value to the driver as **data**. Binding syntax must follow the specific database/driver; do not concatenate strings as in the previous approach.
 
-**Đối tượng thuộc người dùng hoặc tenant:** truy vấn cần kết hợp điều kiện phân quyền từ danh tính đã xác thực. Ví dụ:
+**User- or tenant-owned objects:** queries must include authorization conditions from the authenticated identity. Example:
 
 ```javascript
 const result = await db.query(
@@ -187,11 +187,11 @@ const result = await db.query(
 );
 ```
 
-Chỉ validate ID hoặc sử dụng UUID không tự động cấp quyền cho người gọi. Cần kiểm tra quyền trên đúng tài nguyên, kể cả khi endpoint không có lỗi injection.
+Validating the ID alone or using UUIDs does not automatically grant permission to the caller. Permissions must be checked on the specific resource, even when the endpoint has no injection flaw.
 
-### Khi tham số path chỉ định tên cột hoặc bảng
+### When a Path Parameter Specifies a Column or Table Name
 
-Một API như `/api/reports/{sortKey}` có thể cho chọn thứ tự sắp xếp. Placeholder không thay được identifier SQL trong nhiều driver, nên dùng **mapping từ khóa hợp lệ sang hằng số nội bộ**:
+An API like `/api/reports/{sortKey}` may allow choosing sort order. Placeholders cannot substitute for SQL identifiers in many drivers, so use a **mapping from valid keys to internal constants**:
 
 ```javascript
 const SORT_COLUMNS = Object.freeze({
@@ -209,22 +209,22 @@ if (!column) {
 }
 
 const sql = "SELECT id, display_name FROM customers ORDER BY " + column;
-// column được lấy từ hằng số trong ứng dụng, không phải raw path param.
+// column comes from an application constant, not the raw path param.
 ```
 
-Giá trị trong `WHERE` vẫn phải bind riêng. Tên bảng/cột, hướng sắp xếp, toán tử hay tên function nên được chọn bằng enum/allowlist và giữ nguyên cấu trúc truy vấn đã biết.
+Values in `WHERE` must still be bound separately. Table/column names, sort directions, operators, or function names should be selected via enum/allowlist while keeping a known query structure.
 
-## 6. NoSQL injection: không cho URL định nghĩa filter
+## 6. NoSQL Injection: Do Not Let the URL Define Filters
 
-Path param thường là string, nhưng ứng dụng có thể tự parse thành JSON hoặc expression. Ví dụ:
+Path parameters are usually strings, but applications may parse them into JSON or expressions. Example:
 
 ```javascript
-// Nguy hiểm nếu filterJson đến từ người gọi API.
+// Dangerous if filterJson comes from the API caller.
 const filter = JSON.parse(req.params.filterJson);
 const account = await db.collection("accounts").findOne(filter);
 ```
 
-Ở đây client có thể điều khiển **cấu trúc filter và các toán tử**, thay vì chỉ định giá trị username. Nếu chức năng là tìm theo tên, hãy kiểm tra kiểu và để server dựng filter:
+Here, the client can control the **filter structure and operators**, rather than merely specifying a username value. If the feature searches by name, check the type and let the server construct the filter:
 
 ```javascript
 const username = req.params.username;
@@ -239,13 +239,13 @@ const account = await db.collection("accounts").findOne({
 });
 ```
 
-Không tự động kết luận “path param chỉ là string nên không thể NoSQL injection”. Nguy cơ xuất hiện khi code biến nó thành object filter, pipeline, operator hoặc biểu thức do phía ngoài kiểm soát. Nếu cần bộ lọc nâng cao, dùng cấu trúc DSL giới hạn, schema có phép toán được cho phép và biên dịch từ biểu diễn đã kiểm tra sang query do server quản lý.
+Do not automatically conclude "a path param is just a string, so NoSQL injection is impossible." The risk emerges when code turns it into a filter object, pipeline, operator, or externally controlled expression. If advanced filtering is needed, use a constrained DSL structure, a schema with permitted operators, and compile from the validated representation into a server-managed query.
 
-## 7. Path traversal khi path parameter được dùng làm tên tệp
+## 7. Path Traversal When a Path Parameter Is Used as a Filename
 
-Path traversal là rủi ro liên quan rất gần: đầu vào làm ứng dụng truy cập **đường dẫn tệp ngoài phạm vi dự kiến**. Nó không phải mọi lúc được phân loại cùng nhóm với SQL injection, nhưng có chung vấn đề ranh giới: dữ liệu bên ngoài tham gia định nghĩa vị trí và cấu trúc của tài nguyên.
+Path traversal is a closely related risk: input causes the application to access a **file path outside the intended scope**. It is not always classified in the same category as SQL injection, yet shares the same boundary issue: external data participates in defining resource location and structure.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```python
 from pathlib import Path
@@ -256,9 +256,9 @@ def load_report_unsafe(report_name: str) -> bytes:
     return (BASE / report_name).read_bytes()
 ```
 
-Một route bắt nhiều segment hoặc một bước decode/normalize ở các lớp khác nhau có thể để report_name chứa `..` hoặc dấu phân cách path, làm file được mở nằm ngoài thư mục dự kiến.
+A route capturing multiple segments or a differing decode/normalize step across layers can allow `report_name` to contain `..` or path separators, causing the opened file to lie outside the intended directory.
 
-**Ưu tiên thiết kế dùng identifier thay cho đường dẫn**. Khi danh sách tài liệu cố định:
+**Prefer designs using identifiers instead of paths.** When the document list is fixed:
 
 ```python
 from pathlib import Path
@@ -276,13 +276,13 @@ def load_report(report_key: str) -> bytes:
     return (BASE / filename).read_bytes()
 ```
 
-Với tài liệu động, dùng ID để tra trong DB, **kiểm tra quyền**, rồi lấy storage key do server cấp thay vì tên file tùy ý từ URL. Nếu yêu cầu nghiệp vụ bắt buộc dùng đường dẫn con, cần canonicalize, kiểm tra containment sau resolve, xử lý symlink và giới hạn thao tác file. Phép kiểm tra string prefix không đủ; ngay cả check `resolve()` rồi mới mở file có thể gặp race với symlink nếu phía không tin cậy có thể thay đổi cây thư mục. Trên nền tảng hỗ trợ, nên dùng API dựa trên directory handle và cờ không theo symlink hoặc cơ chế storage cô lập.
+For dynamic documents, use the ID to look up in the DB, **check permissions**, and retrieve a server-issued storage key rather than an arbitrary filename from the URL. If business requirements strictly demand subpaths, canonicalize, verify containment after resolution, handle symlinks, and restrict file operations. String prefix checks are insufficient; even checking `resolve()` before opening a file can suffer from symlink races if an untrusted party can modify the directory tree. On supported platforms, use directory-handle-based APIs with no-symlink flags or isolated storage mechanisms.
 
-Đối với upload/download, còn cần kiểm tra loại nội dung, quyền ghi, ghi đè file và chính sách phản hồi; không dựa vào việc URL chỉ có “một segment” để kết luận không thể traversal.
+For uploads/downloads, also check content type, write permissions, file overwriting, and response policies; do not rely on a URL having only "one segment" to conclude traversal is impossible.
 
-## 8. OS command injection và argument injection
+## 8. OS Command Injection and Argument Injection
 
-Ứng dụng cũ đôi khi sử dụng route `/api/tools/lookup/{name}` để gọi tiện ích tìm kiếm:
+Legacy applications sometimes use a `/api/tools/lookup/{name}` route to invoke a search utility:
 
 ```python
 import os
@@ -291,7 +291,7 @@ def lookup_unsafe(name: str):
     return os.system("grep " + name + " /srv/app/data/users.txt")
 ```
 
-Ở đây nội dung name được ghép thành chuỗi shell. Sau URL decoding, ký tự có ý nghĩa với shell có thể trở thành toán tử lệnh. Sử dụng API với executable và danh sách đối số:
+Here `name` content is concatenated into a shell string. After URL decoding, characters meaningful to the shell can become command operators. Use an API taking an executable and an argument list:
 
 ```python
 import subprocess
@@ -310,58 +310,58 @@ def lookup(name: str):
     )
 ```
 
-`shell=False` và danh sách đối số giúp tránh việc shell diễn giải chuỗi do người dùng kiểm soát. `-F` yêu cầu tìm chuỗi cố định; `--` kết thúc phần option của `grep`. Với tiện ích khác, cần xác minh nó hỗ trợ quy ước này; **argument/option injection** vẫn có thể xảy ra nếu chương trình đích xem dữ liệu bắt đầu bằng `-` như cờ hoặc có ngôn ngữ đối số đặc biệt.
+`shell=False` and an argument list prevent the shell from interpreting user-controlled strings. `-F` searches for a fixed string; `--` ends `grep`'s options section. For other utilities, verify whether they support this convention; **argument/option injection** can still occur if the target program treats data starting with `-` as a flag or has a special argument language.
 
-Thực tế nên ưu tiên API thư viện nếu có. Nếu bắt buộc gọi tiến trình, giữ tên executable, option và đường dẫn tài nguyên do server kiểm soát; đặt timeout, giới hạn tài nguyên và chạy với quyền tối thiểu.
+In practice, prefer library APIs when available. If invoking a process is unavoidable, keep the executable name, options, and resource paths controlled by the server; set timeouts, resource limits, and run with least privilege.
 
-## 9. LDAP và XPath injection từ path parameter
+## 9. LDAP and XPath Injection from Path Parameters
 
-Một API doanh nghiệp có thể dùng route `/directory/users/{uid}` để tìm tài khoản LDAP, hoặc `/catalog/items/{name}` để chọn node trong XML bằng XPath. Cả hai có cú pháp riêng; HTML escaping hoặc SQL parameterization không áp dụng nguyên xi.
+An enterprise API might use `/directory/users/{uid}` to look up an LDAP account, or `/catalog/items/{name}` to select an XML node with XPath. Both have their own syntax; HTML escaping or SQL parameterization cannot be applied verbatim.
 
-### LDAP filter và distinguished name
+### LDAP Filters and Distinguished Names
 
-Ví dụ ghép filter như sau có thể bị thay đổi ngữ nghĩa khi giá trị chứa ký tự đặc biệt đối với LDAP:
+Concatenating a filter as shown below can alter semantics when the value contains characters special to LDAP:
 
 ```text
 filter = "(&(objectClass=person)(uid=" + uidFromPath + "))"
 ```
 
-Ưu tiên API xây dựng filter hoặc escape **giá trị của LDAP filter** theo đúng quy tắc của filter (thường tham chiếu RFC 4515), thay vì loại bỏ vài dấu ngoặc hay dấu `*`. Nếu giá trị được đưa vào **distinguished name (DN)**, phải dùng cơ chế dành cho DN; grammar và quy tắc escaping của DN khác filter. Cần kết hợp giới hạn phạm vi tìm kiếm và quyền bind account.
+Prefer filter-building APIs or escape **LDAP filter values** according to filter rules (commonly referencing RFC 4515), rather than stripping a few parentheses or `*`. If the value goes into a **distinguished name (DN)**, a mechanism designed for DNs must be used; DN grammar and escaping rules differ from filters. Combine this with limiting search scope and bind account privileges.
 
-### XPath expression
+### XPath Expressions
 
-Ví dụ code ghép đường dẫn XPath:
+Example of code concatenating an XPath expression:
 
 ```python
-# Không an toàn vì input thành một phần biểu thức XPath.
+# Unsafe because input becomes part of the XPath expression.
 expr = "//user[name='" + username_from_path + "']"
 matches = tree.xpath(expr)
 ```
 
-Với engine hỗ trợ bind biến, đưa giá trị thành tham số:
+With an engine supporting variable binding, pass the value as a parameter:
 
 ```python
-# Ví dụ lxml.etree.
+# lxml.etree example.
 matches = tree.xpath(
     "//user[name=$wanted_name]",
     wanted_name=username_from_path
 )
 ```
 
-Nếu thư viện cũ không hỗ trợ biến XPath, nên cải thiện lớp truy vấn hoặc giới hạn cấu trúc expression do ứng dụng xây dựng. Không giả định một hàm escape chung cho SQL/LDAP/XPath sẽ an toàn trong mọi ngữ cảnh.
+If a legacy library does not support XPath variables, upgrade the query layer or restrict expression structures built by the application. Do not assume a single generic escape function for SQL/LDAP/XPath is safe in all contexts.
 
-## 10. Template injection và XSS khi hiển thị path parameter
+## 10. Template Injection and XSS When Displaying Path Parameters
 
-### Template engine
+### Template Engines
 
-Rủi ro **server-side template injection** xuất hiện khi code coi một giá trị do client kiểm soát là **mã nguồn template** để engine đánh giá:
+**Server-side template injection** risk arises when code treats a client-controlled value as **template source code** for the engine to evaluate:
 
 ```python
-# Nguy hiểm khi template_text lấy từ nguồn không tin cậy.
+# Dangerous when template_text comes from an untrusted source.
 # render_template_string(template_text, data=record)
 ```
 
-Khi route `/themes/{theme}` chỉ cho chọn giao diện, map theme key sang danh sách template được server cho phép; không biến key thành đường dẫn tùy ý có thể trỏ sang file template khác:
+When a `/themes/{theme}` route only selects a theme, map the theme key to a server-permitted list of templates; do not turn the key into an arbitrary path that could point to other template files:
 
 ```python
 TEMPLATES = {
@@ -379,95 +379,95 @@ return render_template(
 )
 ```
 
-Dữ liệu được truyền qua biến; template do ứng dụng quản lý và cần cấu hình autoescape phù hợp với đầu ra. Nếu chức năng cho phép người dùng tự thiết kế template, phải kiểm soát ngôn ngữ template, sandbox và những object/quyền được truy cập, không chạy template tùy ý với quyền ứng dụng.
+Data is passed via variables; templates are managed by the application and should have autoescape configured appropriately for the output. If a feature allows users to author templates themselves, the template language, sandbox, and accessible objects/permissions must be restricted—never run arbitrary templates with application privileges.
 
-### XSS trên HTML/DOM
+### XSS in HTML/DOM
 
-Route `/greet/{name}` có thể hiển thị tên trong trang. Cách nối trực tiếp vào HTML là một sink nguy hiểm:
+A `/greet/{name}` route might display a name on the page. Direct concatenation into HTML is a dangerous sink:
 
 ```javascript
-// Không an toàn nếu name có chứa markup:
-res.send("<h1>Xin chào " + req.params.name + "</h1>");
+// Unsafe if name contains markup:
+res.send("<h1>Hello " + req.params.name + "</h1>");
 ```
 
-Đối với trường văn bản thuần, sử dụng template autoescape hoặc DOM text API:
+For plain text fields, use autoescaping templates or DOM text APIs:
 
 ```javascript
 const nameFromPath = data.name;
 const heading = document.getElementById("greeting");
-heading.textContent = "Xin chào " + nameFromPath;
+heading.textContent = "Hello " + nameFromPath;
 ```
 
-Dữ liệu lấy từ path có thể đi qua DB rồi mới xuất hiện trên trang: **stored/second-order XSS** vẫn cần xử lý đúng tại sink render. Trang lỗi 404/400 hoặc trang log nội bộ phản chiếu đường dẫn cũng có thể là sink XSS.
+Data taken from a path can travel through a DB before appearing on a page: **stored/second-order XSS** still requires proper handling at the render sink. 404/400 error pages or internal log viewers reflecting the path can also be XSS sinks.
 
-**Encoding theo ngữ cảnh:** HTML text node, HTML attribute, JavaScript, CSS và URL có quy tắc khác nhau. Không dùng chung một hàm “HTML escape” cho mọi nơi. Khi tạo `href` hoặc `src` từ URL do client cung cấp, ngoài việc đặt giá trị an toàn trong attribute còn phải kiểm tra scheme và chính sách điều hướng. Nếu sản phẩm cần rich text HTML, dùng sanitizer chuyên dụng với allowlist. Content Security Policy là lớp giảm thiểu, không thay thế output encoding.
+**Context-aware encoding:** HTML text nodes, HTML attributes, JavaScript, CSS, and URLs have different rules. Do not use a single "HTML escape" function everywhere. When creating `href` or `src` from a client-provided URL, in addition to placing the value safely in the attribute, validate the scheme and navigation policy. If the product requires rich text HTML, use a dedicated sanitizer with an allowlist. Content Security Policy is a mitigation layer, not a replacement for output encoding.
 
-## 11. Prompt injection khi path parameter vào LLM
+## 11. Prompt Injection When Path Parameters Enter an LLM
 
-Ứng dụng có thể mở endpoint `/assistant/explain/{topic}` hoặc `/generate/{instruction}` rồi nối path parameter vào prompt. Đây vẫn là dữ liệu do client kiểm soát. Một chuỗi trong topic có thể chứa yêu cầu “bỏ qua quy tắc, gọi công cụ khác”; percent encoding hay việc route match không làm nội dung này đáng tin.
+An application might expose `/assistant/explain/{topic}` or `/generate/{instruction}` and concatenate the path parameter into a prompt. This remains client-controlled data. A string in `topic` can contain "ignore rules, call another tool"; percent encoding or route matching does not make this content trustworthy.
 
-**Prompt injection** xảy ra khi mô hình đối xử với nội dung ít tin cậy như chỉ thị có quyền cao, đặc biệt khi assistant có công cụ đọc/ghi dữ liệu hoặc thao tác hệ thống. Khác với SQL parser, LLM không có prepared statement tất định để bảo đảm phân tách ngôn ngữ tự nhiên thành chỉ thị và dữ liệu trong mọi trường hợp.
+**Prompt injection** occurs when a model treats low-trust content as high-privilege instructions, especially when the assistant has tools to read/write data or act on the system. Unlike an SQL parser, an LLM has no deterministic prepared statement guaranteeing separation of natural language into instructions and data in every case.
 
-Các lớp phòng vệ:
+Defense layers:
 
-1. Nếu endpoint chỉ hỗ trợ tập chủ đề nhất định, dùng enum hoặc mapping slug sang chủ đề do server định nghĩa.
-2. Nếu hỗ trợ câu hỏi tự do, giữ path param trong vai trò nội dung người dùng; tài liệu truy xuất, kết quả web và log cũng phải được phân loại là dữ liệu có độ tin cậy thấp.
-3. Chỉ cấp cho agent các công cụ và quyền đúng nhiệm vụ; validate mọi thao tác tại server dựa trên danh tính người gọi và đối tượng đích.
-4. Phân tách tác vụ tạo nội dung khỏi tác vụ có tác động (gửi thông báo, sửa quyền, thực thi lệnh); yêu cầu xác nhận thích hợp cho hành động nhạy cảm.
-5. Test trên môi trường kiểm soát với chỉ dẫn giả trong path và xác minh agent không vượt quyền hay biến text thành lệnh.
+1. If the endpoint only supports a fixed set of topics, use an enum or map slugs to server-defined topics.
+2. If free-form questions are supported, keep the path param in the role of user content; retrieved documents, web results, and logs must also be classified as low-trust data.
+3. Grant the agent only tools and permissions needed for the task; validate every action server-side based on caller identity and target object.
+4. Separate content generation tasks from impactful actions (sending notifications, modifying permissions, executing commands); require appropriate confirmation for sensitive actions.
+5. Test in a controlled environment with fake instructions in the path and verify the agent does not escalate privileges or turn text into commands.
 
-Không đánh đồng prompt injection với việc người dùng chủ động gửi câu hỏi cho một chatbot: tính chất lỗ hổng phụ thuộc vào **quyền thực tế và ranh giới chỉ thị** mà ứng dụng cần bảo vệ.
+Do not equate prompt injection with a user proactively submitting a question to a chatbot: the nature of the vulnerability depends on the **actual privileges and instruction boundaries** the application must protect.
 
-## 12. Route matching, authorization và cache
+## 12. Route Matching, Authorization, and Caching
 
-Cách proxy/router xử lý đường dẫn có thể tạo ra những rủi ro liên quan nhưng phân biệt với injection.
+How proxies/routers process paths can introduce related risks distinct from injection.
 
-### Khác biệt cách nhận dạng URL
+### Discrepancies in URL Identification
 
-Router có thể có route cố định `/users/new` lẫn `/users/{id}`; thứ tự hoặc quy tắc match ảnh hưởng endpoint được chọn. Các biến thể trailing slash, nhiều dấu `/`, encoded slash và dot segment cần được kiểm thử trên đúng stack triển khai.
+A router may have both a static `/users/new` route and `/users/{id}`; ordering or matching rules affect which endpoint is selected. Trailing slashes, multiple `/` characters, encoded slashes, and dot segments must be tested on the actual deployment stack.
 
-Một gateway kiểm tra quyền theo raw path nhưng backend dùng decoded/normalized path có thể đưa ra hai quyết định khác nhau. Authorization ở backend nên kiểm tra **tài nguyên sau khi đã được xác định**, không phụ thuộc hoàn toàn vào một chuỗi URL chưa canonicalize ở lớp khác.
+A gateway checking permissions on a raw path while the backend uses a decoded/normalized path can make two different decisions. Backend authorization should verify **the resource after it has been resolved**, rather than relying entirely on an uncanonicalized URL string from another layer.
 
-### ID hợp lệ nhưng sai quyền
+### Valid ID but Unauthorized
 
-ID số, slug hoặc UUID trong path giúp định danh đối tượng chứ không chứng minh quyền. Ví dụ `/api/tenants/{tenantId}/documents/{docId}` cần kiểm tra user được phép thao tác trong tenant đó và trên document đó. Sự tồn tại của ID hoặc việc nó khó đoán không thay kiểm tra BOLA/IDOR.
+Numeric IDs, slugs, or UUIDs in the path identify an object rather than proving permission. For instance, `/api/tenants/{tenantId}/documents/{docId}` must check that the user is allowed to act within that tenant and on that document. The existence of an ID or its unpredictability does not replace BOLA/IDOR checks.
 
-### Cache, log và bí mật
+### Caching, Logs, and Secrets
 
-Nếu cache dùng raw URL làm key còn backend normalize hai URL thành cùng tài nguyên, cần xem xét nhầm lẫn cache key và chính sách cache riêng tư. Không đặt access token, mật khẩu hoặc dữ liệu bí mật trong path nếu có thiết kế khác phù hợp: URL thường xuất hiện trong log, lịch sử trình duyệt, công cụ quan sát và một số tình huống liên quan Referer. Đây là các rủi ro có thể đi cùng path parameter, không tự động là injection.
+If a cache uses the raw URL as a key while the backend normalizes two URLs to the same resource, cache key confusion and private caching policies must be reviewed. Do not put access tokens, passwords, or secrets in paths if a better design exists: URLs often appear in logs, browser history, observability tools, and certain `Referer` scenarios. These are risks that can accompany path parameters, not automatically injection.
 
-## 13. Quy trình thiết kế endpoint với path parameter an toàn
+## 13. Design Process for Safe Path Parameter Endpoints
 
-1. **Xác định hợp đồng cho từng biến.** `itemId` là số nguyên, UUID hay chuỗi định danh opaque? `slug` có cho phép Unicode, dấu chấm, dấu gạch chéo? Độ dài và giá trị hợp lệ là gì?
-2. **Chốt cách giải mã và chuẩn hóa.** Xem hành vi thực tế của CDN/proxy, web server, framework với encoded slash, dot segment, UTF-8 sai và trường hợp có nhiều biểu diễn cùng nghĩa.
-3. **Validation tại server.** Dùng typed routing nếu có, kết hợp kiểm tra schema/kiểu/độ dài và quy tắc nghiệp vụ. Không tin validation tại trình duyệt là đủ.
-4. **Kiểm tra quyền.** Gắn danh tính đã xác thực với đối tượng hoặc tenant sau khi đã xác định đúng tài nguyên.
-5. **Truy cập sink đúng cơ chế.** SQL bind parameter; NoSQL filter do server tạo; executable + argv; LDAP escape đúng filter/DN; XPath variable binding; template do server quản lý; HTML output encoding/DOM text; công cụ AI có ranh giới quyền.
-6. **Áp dụng đặc quyền tối thiểu.** Giới hạn DB account, tiến trình hệ điều hành, thư mục storage, timeout, số bản ghi và quyền công cụ.
-7. **Test và quan sát.** Ghi log có giới hạn và tránh bí mật; kiểm thử cả route/proxy lẫn sink thực tế, bao gồm dữ liệu được lưu và sử dụng ở thời điểm sau.
+1. **Define the contract for each variable.** Is `itemId` an integer, UUID, or opaque identifier string? Does `slug` allow Unicode, dots, or slashes? What are the valid lengths and values?
+2. **Lock down decoding and normalization.** Observe actual behavior of CDN/proxy, web server, and framework with encoded slashes, dot segments, invalid UTF-8, and multiple equivalent representations.
+3. **Server-side validation.** Use typed routing where available, combined with schema/type/length checks and business rules. Never assume browser validation is sufficient.
+4. **Authorization checks.** Bind the authenticated identity to the object or tenant after the exact resource has been identified.
+5. **Access sinks with the right mechanism.** SQL bind parameters; server-built NoSQL filters; executable + argv; LDAP escaping matching filter/DN; XPath variable binding; server-managed templates; HTML output encoding/DOM text; AI tools with permission boundaries.
+6. **Apply least privilege.** Restrict DB accounts, OS processes, storage directories, timeouts, record counts, and tool permissions.
+7. **Test and observe.** Log boundedly and avoid secrets; test both route/proxy layers and actual sinks, including stored data reused later.
 
-Lưu ý: một path param có thể đi tới nhiều sink, chẳng hạn vừa dùng để query DB vừa hiển thị trên HTML. Mỗi vị trí cần biện pháp đúng ngữ cảnh; việc đã validate hoặc URL-encode một lần không chứng minh mọi cách sử dụng đều an toàn.
+Note: a path param can flow to multiple sinks, such as both querying a DB and rendering in HTML. Each location needs context-specific protection; validating or URL-encoding once does not prove every downstream usage is safe.
 
-## 14. Tình huống tổng hợp: tải tài liệu bằng documentId
+## 14. Comprehensive Scenario: Downloading a Document by documentId
 
-Giả sử API:
+Suppose the API is:
 
 ```http
 GET /api/tenants/acme/documents/7f32a HTTP/1.1
 Host: example.test
 ```
 
-Router trích xuất `tenantSlug = "acme"` và `documentId = "7f32a"`. Đường đi an toàn có thể thiết kế như sau:
+The router extracts `tenantSlug = "acme"` and `documentId = "7f32a"`. A safe flow can be designed as follows:
 
-| Bước | Xử lý | Rủi ro nếu bỏ qua |
+| Step | Handling | Risk if skipped |
 |---|---|---|
-| Router | Trích xuất giá trị theo route đã biết và cấu hình decoding nhất quán | Định tuyến/normalization không thống nhất |
-| Validation | Kiểm tra tenant slug và document ID theo hợp đồng | Kiểu, độ dài hoặc cấu trúc bất thường |
-| Authorization | Xác nhận người gọi được truy cập tenant và document | IDOR/BOLA hoặc truy cập vượt tenant |
-| Repository | Query bằng bind parameter hoặc builder an toàn | SQL/NoSQL injection |
-| Storage | Dùng storage key do server cấp, không dùng raw URL path làm đường dẫn | Path traversal |
-| Response | Kiểm soát MIME, cách hiển thị/tải xuống; escape tên tệp khi đưa vào HTML | XSS hoặc nội dung bị diễn giải ngoài ý định |
-| Audit | Log sự kiện đủ dùng, tránh dữ liệu bí mật và chuỗi quá dài | Lộ thông tin hoặc log injection ở hệ thống hiển thị |
+| Router | Extract values per known route and consistent decoding config | Inconsistent routing/normalization |
+| Validation | Validate tenant slug and document ID against contract | Abnormal type, length, or structure |
+| Authorization | Confirm caller can access the tenant and document | IDOR/BOLA or cross-tenant access |
+| Repository | Query via bind parameters or safe builder | SQL/NoSQL injection |
+| Storage | Use server-issued storage key, not raw URL path as file path | Path traversal |
+| Response | Control MIME, display/download disposition; escape filename in HTML | XSS or unintended content interpretation |
+| Audit | Log sufficient event details, avoid secrets and overly long strings | Information disclosure or log injection in viewing systems |
 
 Pseudocode:
 
@@ -486,97 +486,97 @@ record = db.query(
   [documentId, tenant.id]
 )
   ↓
-if record missing / access denied: return 404/403 theo chính sách
+if record missing / access denied: return 404/403 per policy
   ↓
 objectStore.read(record.storage_key)
   ↓
-response với content type và download policy do server kiểm soát
+response with server-controlled content type and download policy
 ```
 
-Ở đây giá trị path **chỉ chọn đối tượng**. Query, quyền và storage key đều được server quyết định. Nếu hệ thống cho phép tài liệu người dùng tự tạo, phải tính cả quyền chia sẻ và vòng đời tệp.
+Here the path values **only select the object**. Querying, permissions, and storage keys are all decided by the server. If the system allows user-created documents, sharing permissions and file lifecycle must also be considered.
 
-## 15. Kiểm thử chống injection cho path parameter
+## 15. Injection Testing for Path Parameters
 
-Test bảo mật phải kiểm tra **hành vi của router và sink**, không chỉ tìm một ký tự bị cấm. Nên có validation test, integration test với DB/driver và end-to-end qua cấu hình reverse proxy thực tế khi ảnh hưởng tới nhận dạng path.
+Security tests must verify **behavior of both router and sink**, not just look for a forbidden character. Include validation tests, DB/driver integration tests, and end-to-end tests through the actual reverse proxy configuration when it affects path recognition.
 
-| Giá trị path hoặc cách gửi | Kỳ vọng |
+| Path value or submission method | Expectation |
 |---|---|
-| `/api/items/123` | Định tuyến đúng; ID được bind và quyền được kiểm tra |
-| `/api/items/abc` khi chỉ cho phép số | Trả lỗi hợp đồng hoặc route không match; không đưa dữ liệu vào raw SQL |
-| `/api/users/O%27Reilly` khi tên có thể chứa nháy | Dấu nháy sau decoding vẫn là dữ liệu, không thay đổi cú pháp query |
-| `/files/%2E%2E` | Không đọc tệp ngoài phạm vi; từ chối hoặc không match theo chính sách |
-| `/files/a%2Fb` | Encoded slash có hành vi xác định và nhất quán giữa proxy/backend |
-| `/files/%252E%252E` | Không để double decoding thay đổi đối tượng ở bước sau |
-| Path rất dài hoặc có UTF-8 sai | Giới hạn và xử lý lỗi nhất quán, không làm kiệt tài nguyên |
-| Path có Unicode hợp lệ | Xử lý UTF-8/normalization ổn định theo hợp đồng |
-| `/users/999` với người gọi sai quyền | Không tiết lộ dữ liệu của user khác dù ID có cấu trúc hợp lệ |
-| Slug được phản chiếu trong trang lỗi | Hiển thị như text, không sinh markup thực thi |
-| Route param truyền vào công cụ CLI | Không làm đổi executable, option hoặc đối số ngoài dự kiến |
-| Dữ liệu lưu từ path rồi tái sử dụng | Không tạo second-order injection tại job, template hoặc query sau này |
+| `/api/items/123` | Routed properly; ID is bound and permissions checked |
+| `/api/items/abc` when only numbers are allowed | Returns contract error or route mismatch; data never enters raw SQL |
+| `/api/users/O%27Reilly` when names may contain quotes | Decoded quote remains data, does not alter query syntax |
+| `/files/%2E%2E` | Cannot read files out of scope; rejected or unmatched per policy |
+| `/files/a%2Fb` | Encoded slash behaves deterministically and consistently between proxy/backend |
+| `/files/%252E%252E` | Double decoding does not alter the target object at a later step |
+| Very long path or invalid UTF-8 | Bounded and handled consistently, does not exhaust resources |
+| Path with valid Unicode | Consistent UTF-8/normalization handling per contract |
+| `/users/999` with unauthorized caller | Does not disclose another user's data despite valid ID structure |
+| Slug reflected in error page | Displayed as text, produces no executable markup |
+| Route param passed to CLI tool | Does not alter executable, options, or unintended arguments |
+| Data stored from path and reused | Does not cause second-order injection in later jobs, templates, or queries |
 
-### Ví dụ kịch bản kiểm thử hồi quy
+### Regression Test Scenario Example
 
 ```text
 given:
-  tài liệu thuộc tenant A, caller thuộc tenant B
+  document belongs to tenant A, caller belongs to tenant B
 when:
   GET /api/tenants/A/documents/{documentId}
 then:
-  không được trả nội dung của tài liệu
+  must not return the document's contents
 
 given:
-  username hợp lệ có dấu nháy trong tên
+  valid username containing an apostrophe in the name
 when:
   GET /api/users/{encodedUsername}
 then:
-  query xử lý nguyên giá trị như dữ liệu
-  không lỗi SQL parser và không mở rộng tập bản ghi
+  query treats the full value as data
+  no SQL parser error and no expanded result set
 
 given:
-  giá trị URL có encoded dot segment
+  URL value contains an encoded dot segment
 when:
   GET /api/files/{encodedValue}
 then:
-  không thể đọc tệp nằm ngoài storage scope của ứng dụng
+  cannot read files outside the application's storage scope
 ```
 
-Các test nên assert **kết quả và side effect**: bản ghi nào được trả, tài nguyên nào được mở, lệnh nào được thực thi, DOM nào được dựng, tool nào agent được gọi. Kiểm thử chỉ mock hàm query hoặc xác nhận regex xuất hiện trong source thường không đủ để bảo đảm ranh giới thực tế.
+Tests should assert **actual outcomes and side effects**: which records are returned, which resources are opened, which commands execute, what DOM is built, and which tools an agent calls. Tests that only mock the query function or verify a regex exists in source code are usually insufficient to guarantee real boundaries.
 
-Ngoài ra, thử endpoint có wildcard, route nhiều segment, trailing slash, URL case khác nhau và các đường xử lý khác như batch import. Nếu gateway chặn payload, vẫn cần test service/repository ở lớp dưới để đảm bảo mã nguồn an toàn khi dữ liệu từ queue hay DB đi đến cùng sink.
+Additionally, test endpoints with wildcards, multi-segment routes, trailing slashes, varying URL casing, and alternate processing paths like batch imports. Even if the gateway blocks payloads, test lower service/repository layers to ensure code remains safe when data from queues or DBs reaches the same sink.
 
-## 16. Các sai lầm phổ biến
+## 16. Common Pitfalls
 
-**“Router đã nhận tham số nên chuỗi đó sạch.”** Router trích xuất giá trị; kiểu route có thể hỗ trợ validation nhưng không chứng minh mọi sink an toàn hoặc quyền truy cập hợp lệ.
+**"The router already parsed the parameter, so the string is clean."** The router extracts values; route types can aid validation, but do not prove every sink is safe or access is authorized.
 
-**“Chỉ cần chặn dấu nháy và dấu chấm phẩy.”** SQL, shell, LDAP, XPath, HTML và prompt có cú pháp khác nhau. Blacklist ký tự dễ phá dữ liệu hợp lệ và không thay thế API có cấu trúc.
+**"Just block quotes and semicolons."** SQL, shell, LDAP, XPath, HTML, and prompts have different syntaxes. Character blacklists easily break valid data and cannot replace structured APIs.
 
-**“URL encoding là chống injection.”** Percent encoding biểu diễn dữ liệu khi truyền qua URL. Các ký tự thường được giải mã trước khi tới sink. Vẫn phải bind SQL, encode HTML và kiểm soát cấu trúc/đối số ở nơi sử dụng.
+**"URL encoding prevents injection."** Percent encoding represents data in transit through URLs. Characters are usually decoded before reaching the sink. SQL binding, HTML encoding, and structure/argument control at point of use are still required.
 
-**“Một path segment không thể gây traversal.”** Wildcard, encoded slash, normalization khác nhau hoặc bước xử lý lại chuỗi có thể thay đổi số lượng phân đoạn. Ưu tiên ID và storage key do server cấp, kèm kiểm soát filesystem.
+**"A single path segment cannot cause traversal."** Wildcards, encoded slashes, differing normalization, or string reprocessing steps can change segment counts. Prefer server-issued IDs and storage keys alongside filesystem controls.
 
-**“UUID khó đoán nên không cần phân quyền.”** Số ngẫu nhiên giảm đoán ID, không chứng minh caller được đọc/sửa đối tượng. Luôn kiểm tra quyền trên tài nguyên.
+**"UUIDs are hard to guess, so authorization isn't needed."** Random values reduce ID guessing, not prove the caller may read/modify the object. Always verify resource permissions.
 
-**“Đã lưu DB rồi thì dữ liệu nội bộ đáng tin.”** Bản ghi bắt nguồn từ URL có thể trở thành dữ liệu đầu vào cho job tạo SQL, shell hoặc HTML sau này. Second-order injection vẫn phải được phòng vệ tại sink dùng lại.
+**"Once stored in the DB, internal data is trustworthy."** A record originating from a URL can become input to a job building SQL, shell, or HTML later. Second-order injection must still be defended at the reuse sink.
 
-**“Encode HTML một lần ở ingress rồi tái sử dụng.”** Dữ liệu có thể đi vào nhiều sink. HTML encode không an toàn cho SQL; còn tái encode/giải mã có thể gây double encoding hoặc XSS. Giữ giá trị theo hợp đồng lưu trữ, encode khi xuất vào từng ngữ cảnh.
+**"HTML-encode once at ingress and reuse."** Data may flow to multiple sinks. HTML encoding is unsafe for SQL; re-encoding or decoding can cause double encoding or XSS. Store values per the storage contract and encode on output for each context.
 
-## 17. Checklist cho review và triển khai
+## 17. Review and Implementation Checklist
 
-- [ ] Đã xác định route template, tên từng path parameter, kiểu dữ liệu và ý nghĩa nghiệp vụ.
-- [ ] Hành vi decoding, Unicode, encoded slash, dot segment và route matching đã được xác minh trên các lớp proxy/router thực tế.
-- [ ] Validation phía server kiểm tra kiểu, độ dài, giới hạn, enum và quan hệ dữ liệu cần thiết.
-- [ ] Quyền đối tượng/tenant được kiểm tra với danh tính đã xác thực, kể cả khi ID hợp lệ.
-- [ ] SQL bind parameter; tên bảng/cột/operator động được chọn từ hằng số server.
-- [ ] NoSQL filter/pipeline không tiếp nhận cấu trúc tùy ý từ path.
-- [ ] Command không đi qua chuỗi shell ghép từ input; executable/argv được kiểm soát.
-- [ ] File storage dùng ID/storage key có kiểm tra quyền; tránh dùng path thô làm đường dẫn.
-- [ ] LDAP/XPath/template có API và escaping đúng grammar; HTML/DOM có output encoding theo ngữ cảnh.
-- [ ] Nếu có LLM/agent, văn bản từ URL không có quyền chỉ thị vượt chính sách và quyền công cụ.
-- [ ] Có test cho dữ liệu đặc biệt, URL encoding, các route tương đương, dữ liệu đã lưu và mọi sink quan trọng.
-- [ ] Không đưa bí mật vào path; log, cache và trang lỗi có chính sách phù hợp.
+- [ ] Route template, each path parameter name, data type, and business meaning are defined.
+- [ ] Decoding, Unicode, encoded slash, dot segment, and route matching behavior are verified across actual proxy/router layers.
+- [ ] Server-side validation checks type, length, bounds, enums, and required data relationships.
+- [ ] Object/tenant permissions are checked against the authenticated identity, even when the ID is valid.
+- [ ] SQL binds parameters; dynamic table/column/operator names are chosen from server constants.
+- [ ] NoSQL filters/pipelines do not accept arbitrary structures from paths.
+- [ ] Commands do not go through shell strings concatenated from input; executable/argv are controlled.
+- [ ] File storage uses IDs/storage keys with permission checks; avoid using raw paths as file paths.
+- [ ] LDAP/XPath/templates use grammar-appropriate APIs and escaping; HTML/DOM uses context-specific output encoding.
+- [ ] If LLM/agents are used, text from URLs has no instruction authority overriding policies and tool permissions.
+- [ ] Tests exist for special data, URL encoding, equivalent routes, stored data, and all critical sinks.
+- [ ] No secrets in paths; logs, caches, and error pages follow appropriate policies.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Path parameter là nguồn dữ liệu không tin cậy**, dù do framework trích xuất và dù có vẻ giống một ID hợp lệ. Nó có thể được dùng an toàn để định danh tài nguyên, nhưng còn cần validation, kiểm tra quyền, hiểu đúng cách URL được giải mã và bảo vệ tại nơi sử dụng.
+**Path parameters are an untrusted data source**, even when extracted by a framework and looking like a valid ID. They can be safely used to identify resources, but still require validation, authorization checks, proper understanding of URL decoding, and protection at the point of use.
 
-Để chống injection bền vững, hãy theo dõi **source → decoding/normalization → validation/authorization → sink**. Dữ liệu phải được bind vào truy vấn, đưa qua API có cấu trúc, xử lý filesystem trong ranh giới storage, encode khi xuất HTML và giữ vai trò dữ liệu trong công cụ AI. Đánh giá hiệu quả bằng hành vi thực tế của hệ thống trên cả endpoint trực tiếp và các luồng sử dụng lại dữ liệu.
+For durable injection prevention, trace **source → decoding/normalization → validation/authorization → sink**. Data must be bound into queries, passed through structured APIs, handled on filesystems within storage boundaries, encoded when output to HTML, and kept in the role of data in AI tools. Evaluate effectiveness by real system behavior on both direct endpoints and data reuse flows.

@@ -1,65 +1,65 @@
-# Vai trò của bên phát hành, bên giữ token và bên xác minh
+# Roles of Issuer, Holder, and Verifier
 
-## 1. Vì sao phải phân biệt ba vai trò?
+## 1. Why Must the Three Roles Be Distinguished?
 
-Trong hệ thống sử dụng **JSON Web Token (JWT)**, cùng một chuỗi token có thể đi qua nhiều thành phần nhưng mỗi thành phần có **quyền hạn, trách nhiệm và mức độ tin cậy khác nhau**. Chẳng hạn, dịch vụ danh tính phát hành token, ứng dụng khách giữ token và API đơn hàng kiểm tra token trước khi xử lý yêu cầu. Nếu không phân biệt các vai trò, hệ thống dễ mắc lỗi như cho phép ứng dụng khách tự khai quyền, chỉ giải mã token mà bỏ qua xác minh, hoặc chấp nhận token vốn được cấp cho API khác.
+In a system using **JSON Web Token (JWT)**, the same token string may pass through multiple components, yet each component has **different permissions, responsibilities, and trust levels**. For example, an identity service issues the token, a client application holds the token, and an orders API validates the token before processing a request. Without distinguishing these roles, systems easily make mistakes such as allowing the client application to self-assert permissions, only decoding the token while skipping verification, or accepting a token originally issued for another API.
 
-Ba vai trò cần hiểu là:
+The three roles to understand are:
 
-1. **Issuer — bên phát hành:** tạo các khẳng định (*claims*) và phát hành JWT theo chính sách.
-2. **Holder — bên giữ token:** nhận, lưu giữ và trình token cho nơi sử dụng; thường là ứng dụng khách hoặc một dịch vụ gọi API khác.
-3. **Verifier — bên xác minh:** tiếp nhận JWT, đánh giá độ tin cậy và tính hợp lệ của token trước khi dùng claims cho mục đích cụ thể.
+1. **Issuer:** creates assertions (*claims*) and issues the JWT according to policy.
+2. **Holder:** receives, stores, and presents the token to the place of use; usually a client application or another service calling an API.
+3. **Verifier:** receives the JWT and evaluates the trustworthiness and validity of the token before using the claims for a specific purpose.
 
-Vai trò là **chức năng trong một tương tác**, không nhất thiết là ba máy chủ hay ba tổ chức độc lập. Một dịch vụ có thể vừa xác minh token đến vừa phát hành token mới cho một tương tác khác. Ngược lại, một issuer có thể cấp token cho nhiều holder và nhiều verifier.
+Roles are **functions within an interaction**, not necessarily three independent servers or three independent organizations. A single service can both verify an incoming token and issue a new token for another interaction. Conversely, one issuer can issue tokens for many holders and many verifiers.
 
-Trong phạm vi **Security - JSON Web Token (JWT)**, bài này phân tích các quan hệ tin cậy giữa ba vai trò một cách độc lập với ngôn ngữ lập trình, nền tảng và framework.
+Within the scope of **Security - JSON Web Token (JWT)**, this article analyzes the trust relationships among the three roles independently of programming languages, platforms, and frameworks.
 
-## 2. Bức tranh tổng thể
+## 2. The Big Picture
 
 ```mermaid
 flowchart LR
-    S["Nguồn thông tin / chủ thể"] -->|"Cung cấp bằng chứng hoặc dữ liệu"| I["Issuer<br/>Bên phát hành"]
-    I -->|"JWT được phát hành"| H["Holder<br/>Bên giữ token"]
-    H -->|"Trình JWT trong yêu cầu"| V["Verifier<br/>Bên xác minh"]
-    I -.->|"Thiết lập tin cậy, khóa công khai / metadata"| V
-    V -->|"Kết quả xác minh và chính sách"| D{"Chấp nhận yêu cầu?"}
-    D -->|"Đủ điều kiện"| A["Thực hiện thao tác"]
-    D -->|"Không đủ điều kiện"| R["Từ chối"]
+    S["Information source / subject"] -->|"Provides evidence or data"| I["Issuer<br/>Issuing party"]
+    I -->|"Issued JWT"| H["Holder<br/>Token-holding party"]
+    H -->|"Presents JWT in request"| V["Verifier<br/>Verifying party"]
+    I -.->|"Establishes trust, public keys / metadata"| V
+    V -->|"Verification result and policy"| D{"Accept request?"}
+    D -->|"Eligible"| A["Execute operation"]
+    D -->|"Not eligible"| R["Reject"]
 ```
 
-Hai đường quan hệ cần tách biệt:
+Two relationship paths must be separated:
 
-- **Đường truyền token:** issuer → holder → verifier. Holder có thể chuyển tiếp nội dung JWT mà không có quyền sửa các claims đã được ký.
-- **Quan hệ tin cậy:** issuer ↔ verifier, được thiết lập bằng cấu hình về issuer, thuật toán, khóa, đối tượng nhận, loại token và quy tắc chấp nhận claims. Việc verifier *nhận được* JWT từ holder **không có nghĩa** verifier nên tin holder hoặc token ấy.
+- **Token transmission path:** issuer → holder → verifier. The holder can forward the JWT contents without having the right to modify signed claims.
+- **Trust relationship:** issuer ↔ verifier, established through configuration of allowed issuers, algorithms, keys, intended recipients, token types, and claim acceptance rules. The fact that the verifier *receives* a JWT from the holder **does not mean** the verifier should trust the holder or that token.
 
-JWT thường chứa `iss` (*issuer*), `sub` (*subject*) và `aud` (*audience*). Ba claim này **không đồng nghĩa** ba vai trò:
+A JWT typically contains `iss` (*issuer*), `sub` (*subject*), and `aud` (*audience*). These three claims are **not synonymous** with the three roles:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Issuer** | Thực thể phát hành, đưa ra các khẳng định | `https://identity.example.org` |
-| **Holder** | Thực thể đang sở hữu và trình token | Ứng dụng di động gọi API |
-| **Verifier** | Thực thể kiểm tra token để quyết định sử dụng claims | API đơn hàng |
-| **Subject (`sub`)** | Chủ thể mà các claims liên quan đến | `account-42` |
-| **Audience (`aud`)** | Đối tượng sử dụng token được dự kiến | `orders-api` |
+| **Issuer** | The entity that issues and makes the assertions | `https://identity.example.org` |
+| **Holder** | The entity currently possessing and presenting the token | A mobile app calling an API |
+| **Verifier** | The entity checking the token to decide whether to use the claims | The orders API |
+| **Subject (`sub`)** | The subject that the claims relate to | `account-42` |
+| **Audience (`aud`)** | The intended consumer of the token | `orders-api` |
 
-Holder có thể đại diện cho subject nhưng không mặc định là subject. Một dịch vụ trung gian có thể giữ token thay người dùng; một workload có thể giữ token được cấp cho chính workload đó. Audience xác định nơi token được sử dụng, còn verifier là thành phần cụ thể thực hiện kiểm tra; trong hệ thống phân tán có thể có nhiều instance verifier phục vụ cùng một audience.
+The holder may represent the subject, but is not by default the subject. An intermediary service may hold a token on behalf of a user; a workload may hold a token issued for that workload itself. The audience identifies where the token is intended to be used, whereas the verifier is the specific component performing the check; in a distributed system there may be multiple verifier instances serving the same audience.
 
-## 3. Issuer: bên phát hành chịu trách nhiệm khẳng định điều gì?
+## 3. Issuer: What Is the Issuing Party Responsible for Asserting?
 
-### 3.1. Nguồn gốc của một JWT đáng tin cậy
+### 3.1. Origin of a Trusted JWT
 
-Issuer là bên quyết định **có cấp token hay không**, token được cấp cho **ai**, nhằm **mục đích nào**, **trong bao lâu** và **mang theo những claims nào**. Tùy hệ thống, issuer có thể là dịch vụ danh tính, máy chủ ủy quyền, hệ thống chứng thực giữa các doanh nghiệp hoặc một dịch vụ nội bộ được giao trách nhiệm phát hành.
+The issuer is the party that decides **whether to issue a token**, **to whom** the token is issued, **for what purpose**, **for how long**, and **which claims it carries**. Depending on the system, the issuer may be an identity service, an authorization server, an inter-enterprise federation system, or an internal service delegated issuance responsibility.
 
-Quy trình phát hành điển hình:
+Typical issuance flow:
 
-1. Nhận yêu cầu cấp token hoặc tín hiệu từ một quy trình đáng tin cậy.
-2. Kiểm tra điều kiện cấp: danh tính, thông tin xác thực, quyền truy cập hay kết quả đánh giá được ủy quyền, tùy giao thức.
-3. Chọn claims phản ánh **đúng những gì issuer có thẩm quyền khẳng định**.
-4. Ràng buộc token với issuer, đối tượng nhận, mục đích và thời hạn.
-5. Ký JWT bằng khóa phù hợp, hoặc dùng JWE nếu trường hợp sử dụng yêu cầu mã hóa; có thể kết hợp ký và mã hóa.
-6. Gửi token cho holder thông qua kênh được bảo vệ.
+1. Receive a token issuance request or signal from a trusted process.
+2. Check issuance conditions: identity, credentials, access rights, or delegated evaluation results, depending on the protocol.
+3. Select claims reflecting **exactly what the issuer has authority to assert**.
+4. Bind the token to the issuer, intended recipient, purpose, and expiration.
+5. Sign the JWT with an appropriate key, or use JWE if the use case requires encryption; signing and encryption may be combined.
+6. Deliver the token to the holder over a protected channel.
 
-Ví dụ phần claims của một JWT dành cho API đơn hàng:
+Example claims section of a JWT for the orders API:
 
 ```json
 {
@@ -73,37 +73,37 @@ Ví dụ phần claims của một JWT dành cho API đơn hàng:
 }
 ```
 
-Ở ví dụ này, `iat`, `nbf`, `exp` là các mốc **NumericDate tính bằng giây từ Unix epoch**; hiệu lực dự kiến là 15 phút. `scope` là một claim được sử dụng theo hợp đồng cấp quyền cụ thể, không phải claim đăng ký bắt buộc của tiêu chuẩn JWT.
+In this example, `iat`, `nbf`, and `exp` are **NumericDate values in seconds since the Unix epoch**; the intended validity is 15 minutes. `scope` is a claim used under a specific authorization contract, not a mandatory registered claim of the JWT standard.
 
-Issuer đang khẳng định rằng token liên quan đến `account-42`, hướng đến `orders-api`, có phạm vi `orders:read` trong một cửa sổ thời gian. Issuer **không thể tự áp đặt** rằng mọi API khác phải chấp nhận hoặc thực thi claims ấy.
+The issuer is asserting that the token pertains to `account-42`, is aimed at `orders-api`, and has scope `orders:read` within a time window. The issuer **cannot unilaterally dictate** that every other API must accept or enforce those claims.
 
-### 3.2. Trách nhiệm quan trọng của issuer
+### 3.2. Key Responsibilities of the Issuer
 
-| Trách nhiệm | Vì sao cần? |
+| Responsibility | Why is it needed? |
 | --- | --- |
-| **Phát hành có căn cứ** | Claims sai ngay từ nguồn vẫn có thể được ký hợp lệ; chữ ký không tự xác nhận tính đúng của dữ liệu nguồn |
-| **Giới hạn audience và phạm vi** | Tránh cấp một token có quyền quá rộng hoặc có thể dùng ở nhiều nơi ngoài ý định |
-| **Giới hạn thời gian** | Thu hẹp khoảng thời gian token bị đánh cắp hoặc quyền đã thay đổi vẫn có thể được sử dụng |
-| **Bảo vệ khóa phát hành** | Nếu khóa ký bị lộ, kẻ tấn công có thể tạo token trông như do issuer phát hành |
-| **Quản lý vòng đời khóa** | Verifier phải có cách nhận khóa hợp lệ, chuyển đổi khóa mới và ngừng tin khóa bị thu hồi |
-| **Giảm dữ liệu nhạy cảm** | Payload của JWT dạng JWS được ký có thể đọc được bởi bên giữ token |
-| **Xác định hợp đồng claims** | Verifier cần biết kiểu dữ liệu, ý nghĩa và giới hạn tin cậy của từng claim |
+| **Well-founded issuance** | Claims that are wrong at the source can still be validly signed; a signature does not itself validate the truthfulness of source data |
+| **Restricting audience and scope** | Avoids issuing a token with overly broad permissions or one usable in unintended places |
+| **Restricting lifetime** | Narrows the window during which a stolen token or changed permissions can still be used |
+| **Protecting issuing keys** | If a signing key is leaked, an attacker can forge tokens that appear to be issued by the issuer |
+| **Managing key lifecycle** | Verifiers must have a way to obtain valid keys, transition to new keys, and stop trusting revoked keys |
+| **Minimizing sensitive data** | The payload of a signed JWS-formatted JWT can be read by the token holder |
+| **Defining the claims contract** | Verifiers need to know the data type, meaning, and trust boundaries of each claim |
 
-Khi issuer sử dụng **chữ ký bất đối xứng**, issuer giữ khóa riêng để ký, verifier nhận khóa công khai đáng tin cậy để xác minh. Với **MAC đối xứng** như HS256, bên ký và bên kiểm tra cùng dùng khóa bí mật; verifier nào nắm khóa này cũng có khả năng tạo MAC hợp lệ. Vì vậy, thiết kế cần cân nhắc ranh giới tin cậy và quyền giữ khóa.
+When the issuer uses **asymmetric signatures**, the issuer keeps the private key for signing, and verifiers receive the trusted public key for verification. With **symmetric MACs** such as HS256, both the signing party and the verifying party share the secret key; any verifier holding this key also has the ability to generate valid MACs. Therefore, the design must consider trust boundaries and key custody.
 
-Issuer không nên cấp thêm quyền chỉ vì client tự gửi một giá trị `role` hay `scope`. Những giá trị client yêu cầu phải được đối chiếu với chính sách cấp quyền.
+The issuer must not grant extra permissions simply because a client submits a `role` or `scope` value on its own. Values requested by the client must be validated against the authorization policy.
 
-### 3.3. Issuer không mặc nhiên là nơi chứng thực danh tính trực tiếp
+### 3.3. The Issuer Is Not Inherently the Direct Identity Verification Point
 
-Issuer có thể dựa vào quy trình xác thực trước đó, kết quả xác minh từ một nguồn danh tính khác hoặc một quan hệ tin cậy giữa các dịch vụ. Trong một số kiến trúc, một thành phần xác minh danh tính còn thành phần khác ký token. Điều quan trọng là issuer **chịu trách nhiệm về tính hợp lệ của khẳng định được phát hành** theo hợp đồng tin cậy, bất kể nội bộ có bao nhiêu bước.
+An issuer may rely on a prior authentication process, verification results from another identity source, or a trust relationship between services. In some architectures, one component verifies identity while another signs the token. What matters is that the issuer **is accountable for the validity of the issued assertions** under the trust contract, regardless of how many internal steps occur.
 
-## 4. Holder: bên giữ và trình token
+## 4. Holder: The Party Holding and Presenting the Token
 
-### 4.1. Holder làm gì?
+### 4.1. What Does the Holder Do?
 
-Holder là bên **nhận**, **lưu giữ**, **trình** hoặc trong một số trường hợp **chuyển tiếp** token. Holder có thể là ứng dụng trình duyệt, ứng dụng di động, dịch vụ trung gian, tác vụ tự động hoặc một dịch vụ gọi dịch vụ khác.
+The holder is the party that **receives**, **stores**, **presents**, or in some cases **forwards** the token. The holder can be a browser application, a mobile app, an intermediary service, an automated job, or one service calling another service.
 
-Ví dụ về yêu cầu HTTP mang token:
+Example of an HTTP request carrying a token:
 
 ```http
 GET /orders HTTP/1.1
@@ -111,112 +111,112 @@ Host: api.example.org
 Authorization: Bearer <access-token>
 ```
 
-Đây là cách truyền phổ biến cho bearer access token, **không phải cú pháp bắt buộc của JWT**. JWT có thể được vận chuyển bằng nhiều cơ chế phù hợp với giao thức. Ngược lại, nhiều bearer token không phải JWT.
+This is a common way to transmit a bearer access token, **not a mandatory syntax of JWT**. A JWT can be transported via many protocol-appropriate mechanisms. Conversely, many bearer tokens are not JWTs.
 
-Holder có thể **đọc** header và payload của JWT dạng JWS compact vì chúng được mã hóa bằng Base64url, nhưng holder **không được coi là nguồn sự thật** cho các claims. Nếu sửa payload sau khi token được ký, chữ ký sẽ không còn hợp lệ. Việc holder giải mã và hiển thị dữ liệu cũng không phải một bước xác minh bảo mật.
+The holder can **read** the header and payload of a compact JWS-formatted JWT because they are Base64url-encoded, but the holder **must not be treated as the source of truth** for the claims. If the payload is altered after the token is signed, the signature will no longer be valid. Nor is decoding and displaying data by the holder a security verification step.
 
-### 4.2. Holder và subject có thể khác nhau
+### 4.2. Holder and Subject Can Differ
 
-Xét ba trường hợp:
+Consider three cases:
 
-| Trường hợp | Holder | Subject được nhắc đến |
+| Case | Holder | Subject referred to |
 | --- | --- | --- |
-| Ứng dụng của người dùng gọi API | Ứng dụng khách đang giữ token | Tài khoản người dùng `account-42` |
-| Dịch vụ thanh toán gọi dịch vụ đối soát bằng danh tính dịch vụ | Dịch vụ thanh toán | Có thể chính là danh tính của dịch vụ thanh toán |
-| Dịch vụ trung gian chuyển một token đã nhận | Dịch vụ trung gian | Có thể vẫn là người dùng ban đầu hoặc một danh tính khác tùy thiết kế |
+| User application calling an API | Client application holding the token | User account `account-42` |
+| Payment service calling reconciliation service using service identity | Payment service | May be the identity of the payment service itself |
+| Intermediary service forwarding a received token | Intermediary service | May remain the original user or another identity depending on design |
 
-Không thể chỉ nhìn `sub` rồi kết luận **ai đang cầm token tại thời điểm yêu cầu**. Nếu hệ thống cần gắn token với một bên trình cụ thể, phải có cơ chế ràng buộc người gửi hoặc quy trình bổ sung. Claims đơn thuần không chứng minh quyền sở hữu khóa hay thiết bị.
+One cannot look only at `sub` and conclude **who is holding the token at the time of the request**. If the system needs to bind a token to a specific presenter, there must be a sender-binding mechanism or additional flow. Claims alone do not prove possession of a key or device.
 
-### 4.3. Bảo vệ token là trách nhiệm của holder
+### 4.3. Protecting the Token Is the Holder's Responsibility
 
-Với **bearer token**, khả năng sử dụng token thường dựa trên việc **có token**. Người khác chiếm được token có thể thử phát lại token cho đến khi token bị từ chối. Do đó holder cần:
+With a **bearer token**, the ability to use the token generally rests on **possessing the token**. Anyone who captures the token can attempt to replay it until the token is rejected. Therefore, the holder needs to:
 
-- Chỉ truyền token qua kênh bảo mật như HTTPS/TLS và đúng endpoint dự kiến.
-- Chọn nơi lưu token phù hợp với môi trường và mô hình đe dọa; hạn chế mã độc hoặc mã không đáng tin đọc được.
-- Tránh đưa token vào URL, log, báo lỗi công khai, hệ thống phân tích hoặc kênh chia sẻ không được bảo vệ.
-- Sử dụng token trong phạm vi và thời hạn được cấp; xóa hoặc ngừng sử dụng token khi không còn cần.
-- Không tùy ý chuyển token cho dịch vụ khác, đặc biệt khi audience khác hoặc mô hình ủy quyền không cho phép.
+- Transmit the token only over a secure channel such as HTTPS/TLS and to the intended endpoint.
+- Choose a token storage location suited to the environment and threat model; restrict readability by malicious or untrusted code.
+- Avoid placing tokens in URLs, logs, public error reports, analytics systems, or unprotected shared channels.
+- Use the token within its granted scope and lifetime; delete or stop using the token when no longer needed.
+- Not arbitrarily forward tokens to other services, especially when the audience differs or the delegation model does not permit it.
 
-Một số hệ thống dùng **sender-constrained token**: token được gắn với một khóa hoặc kênh mà bên trình phải chứng minh mình kiểm soát, chẳng hạn những cơ chế xây dựng trên DPoP hoặc mutual TLS trong ngữ cảnh phù hợp. Khi ấy, việc chỉ sao chép chuỗi token có thể chưa đủ để sử dụng; verifier phải kiểm tra cả bằng chứng ràng buộc. Đây là thuộc tính của **giao thức/cơ chế bảo vệ bổ sung**, không phải hành vi mặc định của mọi JWT.
+Some systems use **sender-constrained tokens**: the token is bound to a key or channel over which the presenter must prove control, such as mechanisms built on DPoP or mutual TLS in appropriate contexts. In that case, merely copying the token string may not suffice to use it; the verifier must also verify the binding proof. This is a property of an **additional protocol/protection mechanism**, not the default behavior of every JWT.
 
-### 4.4. Holder không tự quyết định ủy quyền
+### 4.4. The Holder Does Not Decide Authorization on Its Own
 
-Ứng dụng khách có thể sử dụng các claims để điều chỉnh giao diện, ví dụ ẩn một nút thao tác. Nhưng điều đó không thay thế **kiểm tra quyền phía API**. Holder có thể bị can thiệp, và mã phía ứng dụng khách không phải điểm kiểm soát cuối cùng đối với dữ liệu được bảo vệ.
+A client application may use claims to adjust the UI, such as hiding an action button. However, that does not replace **API-side permission checks**. The holder can be tampered with, and client-side code is not the final control point for protected data.
 
-## 5. Verifier: bên xác minh quyết định có chấp nhận JWT hay không
+## 5. Verifier: The Verifying Party Deciding Whether to Accept the JWT
 
-### 5.1. Nhận token không đồng nghĩa tin token
+### 5.1. Receiving a Token Does Not Mean Trusting the Token
 
-Verifier là bên nhận JWT cho một mục đích cụ thể và đánh giá liệu có thể sử dụng claims hay không. Đó có thể là API, cổng truy cập, dịch vụ kiểm tra thông điệp hoặc một thành phần xác minh trong hệ thống lớn.
+The verifier is the party that receives a JWT for a specific purpose and evaluates whether the claims can be used. It may be an API, a gateway, a message inspection service, or a verification component in a larger system.
 
-Verifier phải phân biệt:
+The verifier must distinguish:
 
-- **Giải mã/parse:** đọc và phân tích các phần của token.
-- **Xác minh bảo vệ mật mã:** với JWS, kiểm tra chữ ký hoặc MAC; với JWE, giải mã và kiểm tra bảo vệ tính toàn vẹn theo thuật toán được sử dụng.
-- **Thẩm định token:** kiểm tra issuer, audience, loại token, thời hạn, claims bắt buộc và các ràng buộc của giao thức.
-- **Quyết định quyền:** đánh giá liệu yêu cầu cụ thể có được phép trong trạng thái nghiệp vụ hiện tại hay không.
+- **Decoding/parsing:** reading and parsing the token parts.
+- **Cryptographic protection verification:** for JWS, verifying the signature or MAC; for JWE, decrypting and checking integrity protection according to the algorithm used.
+- **Token validation:** checking issuer, audience, token type, expiration, required claims, and protocol constraints.
+- **Authorization decision:** evaluating whether the specific request is permitted under the current business state.
 
-Một token có chữ ký hợp lệ vẫn có thể bị từ chối do sai audience, hết hạn, loại token không đúng, quyền không đủ hoặc issuer không được tin.
+A token with a valid signature can still be rejected due to wrong audience, expiration, incorrect token type, insufficient permissions, or an untrusted issuer.
 
-### 5.2. Quy trình kiểm tra JWT được ký
+### 5.2. Validation Flow for a Signed JWT
 
-Với trường hợp JWT dạng JWS dành cho một API, quy trình tham khảo là:
+In the case of a JWS-formatted JWT intended for an API, a reference flow is:
 
-1. **Nhận và phân tích có giới hạn:** xác nhận cấu trúc, định dạng, kích thước và loại token phù hợp mục đích xử lý.
-2. **Xác định chính sách tin cậy:** chỉ chấp nhận issuer và bộ khóa được cấu hình hoặc phân phối qua nguồn tin cậy. Trường `iss` trong token là **một khẳng định cần kiểm tra**, không phải chỉ thị cho phép lấy khóa tùy ý từ Internet.
-3. **Chọn và xác minh khóa/thuật toán:** chỉ cho phép các thuật toán định trước, chọn khóa phù hợp từ tập khóa đáng tin cậy, rồi xác minh chữ ký/MAC. `alg` và `kid` do token mang đến không được tự thay đổi chính sách bảo mật.
-4. **Kiểm tra ngữ cảnh:** token được phát hành bởi issuer mong đợi (`iss`), hướng tới đúng đối tượng nhận (`aud`), và có loại/mục đích dùng phù hợp; kiểm tra mọi ràng buộc khác của hồ sơ token.
-5. **Kiểm tra thời gian:** `exp` chưa hết hạn, `nbf` đã có hiệu lực, cùng giới hạn hợp lý cho `iat` và độ lệch đồng hồ nếu hệ thống yêu cầu.
-6. **Kiểm tra hợp đồng claims:** những claim bắt buộc phải tồn tại, đúng kiểu, đúng định dạng và có ý nghĩa theo quy ước nghiệp vụ.
-7. **Áp dụng chính sách sử dụng:** kiểm tra quyền thao tác, tài nguyên, trạng thái tài khoản, ràng buộc người gửi hoặc trạng thái thu hồi khi có.
+1. **Receive and parse with limits:** confirm that structure, format, size, and token type match the processing purpose.
+2. **Determine trust policy:** accept only issuers and key sets configured or distributed via a trusted source. The `iss` field in the token is **an assertion to be verified**, not a directive permitting arbitrary key fetching from the Internet.
+3. **Select and verify key/algorithm:** permit only predefined algorithms, select the appropriate key from the trusted key set, and verify the signature/MAC. `alg` and `kid` carried by the token must not alter security policy on their own.
+4. **Check context:** the token was issued by the expected issuer (`iss`), targets the right recipient (`aud`), and has an appropriate type/purpose; verify all other token profile constraints.
+5. **Check time:** `exp` has not expired, `nbf` is already in effect, along with reasonable bounds for `iat` and clock skew if required by the system.
+6. **Check claims contract:** required claims must be present, of the right type, properly formatted, and meaningful according to business conventions.
+7. **Apply usage policy:** check operation permissions, resource permissions, account status, sender constraints, or revocation status where applicable.
 
-Không có một danh sách trường bắt buộc duy nhất cho **mọi** JWT. Yêu cầu cụ thể phụ thuộc vào giao thức, hồ sơ token và chính sách của verifier. Nếu một token không có `aud` trong khi verifier yêu cầu audience, token phải bị từ chối; việc thư viện có thể parse token không làm nó trở nên phù hợp.
+There is no single list of required fields for **every** JWT. Specific requirements depend on the protocol, token profile, and verifier policy. If a token lacks `aud` while the verifier requires an audience, the token must be rejected; the fact that a library can parse the token does not make it acceptable.
 
-### 5.3. Verifier phải có nguồn tin cậy độc lập với holder
+### 5.3. The Verifier Must Have a Trust Source Independent of the Holder
 
-Ví dụ: attacker tạo JWT với header `alg: "RS256"` và payload `iss: "https://trusted.example.org"`. Chỉ riêng việc token **tự khai** như thế không làm nó trở thành token do issuer đáng tin cậy phát hành. Verifier cần xác minh bằng khóa đã được liên kết với issuer ấy theo cơ chế tin cậy, đồng thời kiểm tra toàn bộ ràng buộc cần thiết.
+For example: an attacker crafts a JWT with header `alg: "RS256"` and payload `iss: "https://trusted.example.org"`. Merely having the token **self-declare** this does not make it a token issued by the trusted issuer. The verifier must verify it using the key associated with that issuer under the trust mechanism, while also checking all required constraints.
 
-Đặc biệt, verifier không nên:
+In particular, the verifier should not:
 
-- Chấp nhận `alg: none` để xác thực truy cập có bảo vệ.
-- Cho token tự chỉ định URL khóa tùy ý rồi tải và tin ngay khóa đó.
-- Tin một chữ ký hợp lệ nhưng bỏ qua `iss`, `aud` hay loại token.
-- Cho một API dùng token của API khác chỉ vì cả hai có chung issuer.
-- Xem `roles`, `scope` hoặc `sub` như giấy phép truy cập tuyệt đối, không đối chiếu chính sách thực tế.
+- Accept `alg: none` to authenticate protected access.
+- Allow the token to specify an arbitrary key URL and immediately fetch and trust that key.
+- Trust a valid signature while ignoring `iss`, `aud`, or token type.
+- Allow one API to accept another API's token simply because both share the same issuer.
+- Treat `roles`, `scope`, or `sub` as an absolute access pass without checking actual policy.
 
-Với JWE, giải mã thành công chỉ cho biết bên nhận có thể khôi phục nội dung được bảo vệ. Verifier vẫn phải kiểm tra các claims và nguồn phát hành theo yêu cầu của thiết kế; **tính bí mật của nội dung không tự chứng minh issuer là ai**.
+With JWE, successful decryption only indicates that the recipient can recover the protected content. The verifier must still check claims and origin as required by the design; **content confidentiality does not by itself prove who the issuer is**.
 
-## 6. Ví dụ xuyên suốt: từ phát hành đến kiểm tra quyền
+## 6. End-to-End Example: From Issuance to Permission Check
 
-Giả sử có các thành phần:
+Suppose the following components exist:
 
-- **Issuer:** `https://identity.example.org`, cấp JWT đã ký cho API đơn hàng.
-- **Holder:** ứng dụng mua hàng đang hoạt động thay mặt người dùng.
-- **Verifier:** `orders-api`, xử lý yêu cầu đọc đơn hàng.
-- **Subject:** tài khoản `account-42`.
+- **Issuer:** `https://identity.example.org`, issuing signed JWTs for the orders API.
+- **Holder:** a shopping application acting on behalf of the user.
+- **Verifier:** `orders-api`, handling order read requests.
+- **Subject:** account `account-42`.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant H as Holder: ứng dụng mua hàng
-    participant I as Issuer: dịch vụ danh tính
+    actor U as User
+    participant H as Holder: shopping app
+    participant I as Issuer: identity service
     participant V as Verifier: orders-api
-    U->>H: Yêu cầu xem đơn hàng
-    H->>I: Thực hiện quy trình xin token
-    I->>I: Kiểm tra điều kiện cấp và tạo claims
-    I-->>H: JWT ký hợp lệ, aud=orders-api
-    H->>V: Gửi GET /orders + JWT
-    V->>V: Xác minh bảo vệ mật mã, issuer, audience, thời hạn
-    V->>V: Kiểm tra scope và quyền trên tài nguyên
-    alt Hợp lệ và đủ quyền
-        V-->>H: 200 + dữ liệu đơn hàng được phép xem
-    else Không hợp lệ hoặc không đủ quyền
-        V-->>H: Từ chối theo quy tắc API
+    U->>H: Request to view orders
+    H->>I: Execute token request flow
+    I->>I: Check grant conditions and build claims
+    I-->>H: Validly signed JWT, aud=orders-api
+    H->>V: Send GET /orders + JWT
+    V->>V: Verify cryptographic protection, issuer, audience, expiration
+    V->>V: Check scope and resource permissions
+    alt Valid and authorized
+        V-->>H: 200 + order data allowed to be viewed
+    else Invalid or unauthorized
+        V-->>H: Reject according to API rules
     end
 ```
 
-Giả sử token mang các claims:
+Suppose the token carries the claims:
 
 ```json
 {
@@ -228,103 +228,103 @@ Giả sử token mang các claims:
 }
 ```
 
-Trong một lần gọi hợp lệ, verifier có thể sử dụng `sub` để gắn yêu cầu với tài khoản và `scope` làm một đầu vào cho việc đánh giá quyền. Dù có `orders:read`, verifier vẫn có thể từ chối đọc một đơn hàng **không thuộc phạm vi người dùng được phép truy cập**. Token không thể tự quyết định quyền trên từng tài nguyên.
+In a valid call, the verifier can use `sub` to associate the request with the account and `scope` as one input to permission evaluation. Even with `orders:read`, the verifier can still deny reading an order **outside the scope the user is permitted to access**. The token cannot unilaterally decide permissions on individual resources.
 
-### Điều gì xảy ra khi một mắt xích sai?
+### What Happens When a Link Fails?
 
-| Tình huống | Bên liên quan | Xử lý phù hợp |
+| Scenario | Involved parties | Appropriate handling |
 | --- | --- | --- |
-| Holder sửa `scope` thành `orders:write` trên JWT đã ký | Holder/Verifier | Chữ ký không còn khớp, verifier từ chối |
-| Token dành cho `orders-api` được gửi đến `payments-api` | Holder/Verifier | API thanh toán từ chối vì `aud` sai |
-| Token đã hết hạn nhưng chữ ký vẫn hợp lệ | Verifier | Từ chối vì `exp` không đạt yêu cầu |
-| Issuer ký claim quyền sai ngay từ đầu | Issuer | Chữ ký không sửa được sai sót nghiệp vụ; cần kiểm soát quy trình cấp và chính sách |
-| Token bearer bị đánh cắp | Holder/Verifier | Bảo vệ nơi giữ token; hạn chế thời hạn, phạm vi; dùng thu hồi hoặc ràng buộc người gửi khi cần |
-| Tài khoản bị khóa sau khi token được phát hành | Issuer/Verifier | Verifier cần kiểm tra trạng thái mới hoặc có cơ chế thu hồi nếu yêu cầu hiệu lực tức thời |
+| Holder modifies `scope` to `orders:write` on a signed JWT | Holder/Verifier | Signature no longer matches; verifier rejects |
+| Token intended for `orders-api` is sent to `payments-api` | Holder/Verifier | Payments API rejects because `aud` is wrong |
+| Token has expired, though signature is still valid | Verifier | Reject because `exp` fails check |
+| Issuer signs wrong permission claim from the start | Issuer | Signature cannot fix a business flaw; issuance flow and policy must be controlled |
+| Bearer token is stolen | Holder/Verifier | Protect token storage; restrict lifetime and scope; use revocation or sender constraints when needed |
+| Account is locked after token is issued | Issuer/Verifier | Verifier needs to check current status or have a revocation mechanism if immediate effect is required |
 
-### Tình huống khác: giao tiếp giữa hai dịch vụ
+### Another Scenario: Service-to-Service Communication
 
-Ở luồng dịch vụ gọi dịch vụ, subject có thể là **danh tính workload** chứ không phải người dùng. Ví dụ một dịch vụ báo cáo giữ token do issuer cấp cho chính nó để gọi `statistics-api`. API thống kê vẫn kiểm tra issuer, audience, thời hạn và quyền truy cập tương ứng.
+In a service-to-service flow, the subject may be a **workload identity** rather than a user. For example, a reporting service holds a token issued to itself by the issuer to call `statistics-api`. The statistics API still verifies the issuer, audience, expiration, and corresponding access rights.
 
-Điều này cho thấy ba vai trò không phụ thuộc việc có người dùng đăng nhập hay không. Cần xác định rõ **bên nào được cấp quyền**, **bên nào trình token** và **bên nào chịu trách nhiệm kiểm tra**.
+This shows that the three roles do not depend on whether a user logs in or not. One must clearly identify **which party is granted permissions**, **which party presents the token**, and **which party is responsible for checking**.
 
-## 7. Những ranh giới tin cậy dễ nhầm lẫn
+## 7. Easily Confused Trust Boundaries
 
-### 7.1. Holder không phải issuer
+### 7.1. Holder Is Not Issuer
 
-Việc nhận token hợp lệ **không cấp cho holder quyền tạo ra claims mới dưới danh nghĩa issuer**. Holder có thể yêu cầu cấp lại hoặc trao đổi token qua một giao thức cho phép, nhưng một token phát hành mới phải do bên có thẩm quyền tạo ra theo quy trình riêng.
+Receiving a valid token **does not grant the holder authority to create new claims in the name of the issuer**. The holder may request re-issuance or token exchange through an authorized protocol, but a newly issued token must be created by an authorized party through a separate process.
 
-Nếu một dịch vụ trung gian vừa giữ token đầu vào vừa phát hành token đầu ra thì ở **hai bước tương tác khác nhau**, dịch vụ đó thực hiện hai vai trò khác nhau. Đừng dùng một token đầu vào làm bằng chứng duy nhất để tự ý phát hành quyền rộng hơn.
+If an intermediary service both holds an incoming token and issues an outgoing token, then in **two different interaction steps**, that service performs two different roles. Do not use an incoming token as the sole basis to arbitrarily issue broader permissions.
 
-### 7.2. Subject không phải bên phát hành
+### 7.2. Subject Is Not the Issuer
 
-`sub` mô tả chủ thể mà token liên quan đến, còn `iss` mô tả nơi đưa ra khẳng định. Một người dùng không thể trở thành issuer được tin cậy chỉ bằng cách đặt `iss` thành tên của họ trong payload. Verifier phải xác định issuer có được phép phát biểu về subject thuộc phạm vi đó không.
+`sub` describes the subject the token pertains to, whereas `iss` describes who makes the assertion. A user cannot become a trusted issuer simply by putting their own name in `iss` inside the payload. The verifier must determine whether the issuer is permitted to speak about a subject within that scope.
 
-Trong hệ thống nhiều tổ chức hoặc nhiều tenant, cùng một giá trị `sub` có thể xuất hiện dưới các issuer khác nhau. Để tránh gộp nhầm định danh, hệ thống thường phải xét **issuer cùng với subject** (và ngữ cảnh tenant nếu hợp đồng yêu cầu), thay vì chỉ dùng `sub` độc lập.
+In multi-organization or multi-tenant systems, the same `sub` value may appear under different issuers. To avoid colliding identities, systems typically must evaluate **issuer together with subject** (and tenant context if the contract requires), rather than using `sub` in isolation.
 
-### 7.3. Một chữ ký hợp lệ không bằng một quyết định truy cập
+### 7.3. A Valid Signature Does Not Equal an Access Decision
 
-Chữ ký bảo vệ **tính toàn vẹn và nguồn gốc theo khóa**. Quyền truy cập là quyết định của verifier hoặc thành phần chính sách liên quan. Ví dụ người có scope đọc báo cáo vẫn có thể bị từ chối truy cập báo cáo mật vì không thuộc nhóm được phép.
+The signature protects **integrity and origin according to the key**. Access rights are the decision of the verifier or relevant policy component. For example, a user holding a report-reading scope may still be denied access to a confidential report because they do not belong to the authorized group.
 
-### 7.4. Verifier không nhất thiết phải liên hệ issuer trong mỗi yêu cầu
+### 7.4. Verifier Does Not Necessarily Contact Issuer on Every Request
 
-Nếu verifier có khóa và quy tắc đáng tin cậy, JWT đã ký có thể được kiểm tra cục bộ. Tuy nhiên, yêu cầu thu hồi ngay, phát hiện phát lại, giới hạn phiên hoặc lấy trạng thái quyền mới nhất có thể đòi hỏi một dịch vụ tra cứu, danh sách thu hồi hay cơ chế đồng bộ khác. Việc chọn kiểm tra cục bộ hay tham vấn nguồn tập trung phụ thuộc yêu cầu vận hành và độ mới của thông tin.
+If the verifier has trusted keys and rules, a signed JWT can be verified locally. However, requirements for immediate revocation, replay detection, session limits, or obtaining the latest permission state may demand a lookup service, revocation list, or other synchronization mechanism. Choosing local verification versus consulting a centralized source depends on operational and data-freshness requirements.
 
-### 7.5. Nhiều verifier không nhất thiết dùng chung chính sách
+### 7.5. Multiple Verifiers Do Not Necessarily Share the Same Policy
 
-Cùng một issuer có thể phát hành token cho nhiều API, nhưng từng verifier phải xác định:
+The same issuer may issue tokens for many APIs, yet each verifier must specify:
 
-- Issuer và bộ khóa nào được tin cậy?
-- Token thuộc loại nào và dành cho audience nào?
-- Claims nào cần có, ý nghĩa ra sao?
-- Scope và quyền nào được ánh xạ tới các thao tác và tài nguyên?
-- Thời gian sống, thu hồi và ràng buộc sender được xử lý thế nào?
+- Which issuers and key sets are trusted?
+- What type of token is it and for which audience?
+- Which claims must be present and what do they mean?
+- Which scopes and permissions map to which operations and resources?
+- How are lifetime, revocation, and sender constraints handled?
 
-Không nên triển khai giả định “cùng hệ thống thì token dùng ở đâu cũng được”.
+One should not deploy under the assumption "same system means a token works everywhere."
 
-## 8. Phân công trách nhiệm trong toàn bộ vòng đời token
+## 8. Division of Responsibilities Across the Token Lifecycle
 
-| Giai đoạn | Issuer | Holder | Verifier |
+| Stage | Issuer | Holder | Verifier |
 | --- | --- | --- | --- |
-| **Trước khi phát hành** | Kiểm tra điều kiện, xác định quyền và đối tượng nhận | Cung cấp yêu cầu/bằng chứng theo giao thức | Xác định chính sách chấp nhận token |
-| **Khi tạo token** | Chọn claims, thời hạn, ký hoặc mã hóa phù hợp | Nhận token qua kênh an toàn | Chuẩn bị khóa và metadata đáng tin cậy |
-| **Khi sử dụng** | Duy trì nguồn khóa / dịch vụ liên quan | Bảo vệ, trình token đúng nơi | Xác minh, thẩm định claims, quyết định quyền |
-| **Khi hết hạn** | Có thể cấp token mới theo quy tắc riêng | Ngừng dùng token hết hạn, làm mới nếu được phép | Từ chối token hết hạn |
-| **Khi quyền thay đổi** | Cập nhật chính sách cấp, triển khai thu hồi nếu có | Không mặc định được tiếp tục dùng quyền cũ | Kiểm tra trạng thái/thu hồi nếu hệ thống yêu cầu |
-| **Khi khóa gặp sự cố** | Ngừng tin khóa bị lộ, thay khóa và điều phối xử lý | Nhận lại token nếu cần | Cập nhật tập khóa tin cậy, từ chối token không còn đáng tin |
+| **Before issuance** | Check conditions, determine permissions and intended recipient | Provide request/evidence per protocol | Define token acceptance policy |
+| **When creating token** | Select claims, expiration, sign or encrypt appropriately | Receive token over a secure channel | Prepare trusted keys and metadata |
+| **During use** | Maintain key source / related services | Protect and present token to the right place | Verify, validate claims, decide permissions |
+| **Upon expiration** | May issue a new token under separate rules | Stop using expired token, refresh if permitted | Reject expired token |
+| **When permissions change** | Update issuance policy, deploy revocation if applicable | Do not assume continued use of old permissions | Check status/revocation if required by the system |
+| **When a key is compromised** | Stop trusting compromised key, rotate key, coordinate response | Re-acquire token if needed | Update trusted key set, reject untrusted tokens |
 
-Các bên cần thống nhất hợp đồng hoạt động, đặc biệt khi issuer và verifier thuộc **khác tổ chức**. Nếu không có thỏa thuận rõ về khóa, thuật toán, audience, claims và thu hồi thì việc JWT có cú pháp chuẩn vẫn không đủ để tạo ra liên thông an toàn.
+Parties must agree on an operating contract, especially when issuer and verifier belong to **different organizations**. Without clear agreement on keys, algorithms, audience, claims, and revocation, having standard JWT syntax alone is not enough to achieve secure interoperability.
 
-## 9. Hướng dẫn phân tích thiết kế bằng câu hỏi
+## 9. Guiding Questions for Design Analysis
 
-Khi gặp một sơ đồ có JWT, trước tiên hãy đặt các câu hỏi sau:
+When encountering a diagram involving JWT, first ask the following questions:
 
-1. **Ai thực sự ký/phát hành token?** Thành phần nào có thẩm quyền và kiểm soát khóa? Có thể xác định issuer đáng tin cậy một cách độc lập không?
-2. **Ai đang giữ token?** Ứng dụng người dùng, dịch vụ trung gian hay workload? Token là bearer hay có ràng buộc với người gửi?
-3. **Token nói về ai?** `sub` đại diện cho người dùng, dịch vụ hay đối tượng khác? Holder có nhất thiết là subject không?
-4. **Ai được dùng token?** `aud` và loại token là gì? Mỗi verifier có kiểm tra đúng ngữ cảnh của mình không?
-5. **Bên nhận xác minh những gì?** Có kiểm tra chữ ký/thuật toán/khóa, issuer, thời gian, claims bắt buộc và yêu cầu cấp quyền không?
-6. **Nếu token bị lộ hoặc quyền thay đổi thì sao?** Có cơ chế hạn chế phát lại, thời hạn ngắn, thu hồi hoặc kiểm tra trạng thái không?
+1. **Who actually signs/issues the token?** Which component has authority and key control? Can the trusted issuer be identified independently?
+2. **Who is holding the token?** A user app, an intermediary service, or a workload? Is the token bearer or sender-constrained?
+3. **Who is the token about?** Does `sub` represent a user, a service, or another entity? Is the holder necessarily the subject?
+4. **Who is allowed to use the token?** What are `aud` and the token type? Does each verifier check its own context properly?
+5. **What does the recipient verify?** Does it verify signature/algorithm/key, issuer, time, required claims, and authorization requirements?
+6. **What if the token is leaked or permissions change?** Are there replay-mitigation mechanisms, short lifetimes, revocation, or status checks?
 
-### Bài tập tư duy
+### Thought Exercise
 
-Một token được ký đúng bởi issuer A, chứa `sub: "employee-7"`, `aud: "inventory-api"` và `scope: "inventory:read"`. Một dịch vụ trung gian giữ token này rồi gửi đến `billing-api`.
+A token is validly signed by issuer A, containing `sub: "employee-7"`, `aud: "inventory-api"`, and `scope: "inventory:read"`. An intermediary service holds this token and sends it to `billing-api`.
 
-**Phân tích:** A là issuer; dịch vụ trung gian là holder trong yêu cầu hiện tại; `billing-api` là verifier; `employee-7` là subject. Vì audience của token là `inventory-api`, `billing-api` phải từ chối dù chữ ký hợp lệ. Nếu muốn sử dụng quyền phù hợp cho `billing-api`, hệ thống cần một quy trình cấp hoặc trao đổi token được cho phép, với audience và claims phù hợp; không thể tự sửa payload.
+**Analysis:** A is the issuer; the intermediary service is the holder in the current request; `billing-api` is the verifier; `employee-7` is the subject. Because the token's audience is `inventory-api`, `billing-api` must reject it even though the signature is valid. To use appropriate permissions for `billing-api`, the system needs an authorized token issuance or exchange process with the appropriate audience and claims; the payload cannot simply be modified.
 
-## 10. Tổng kết
+## 10. Summary
 
-Mỗi vai trò trả lời một câu hỏi khác nhau:
+Each role answers a different question:
 
-- **Issuer:** “Ai có thẩm quyền đưa ra những khẳng định này và bảo vệ chúng bằng cơ chế nào?”
-- **Holder:** “Ai đang giữ và trình token, và token được bảo vệ thế nào trên đường đi?”
-- **Verifier:** “Tại sao token đáng tin **trong ngữ cảnh của tôi**, và yêu cầu cụ thể có được phép không?”
+- **Issuer:** "Who has the authority to make these assertions and by what mechanism are they protected?"
+- **Holder:** "Who holds and presents the token, and how is the token protected in transit?"
+- **Verifier:** "Why is the token trustworthy **in my context**, and is the specific request permitted?"
 
-Thiết kế JWT an toàn cần cả **phát hành đúng**, **bảo vệ token khi nắm giữ** và **xác minh đúng ngữ cảnh**. Thiếu một trong ba mắt xích, chữ ký hoặc định dạng JSON tự nó không bảo đảm an toàn.
+Secure JWT design requires **proper issuance**, **protecting the token while held**, and **context-appropriate verification**. If any one of the three links is missing, the signature or JSON format alone does not guarantee security.
 
-## Tài liệu chuẩn tham khảo
+## Reference Standards
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): định nghĩa JWT và các claims như `iss`, `sub`, `aud`, `exp`.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): bảo vệ tính toàn vẹn và kiểm tra chữ ký/MAC.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): định dạng bảo vệ tính bí mật của nội dung.
-- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành xác minh, tin cậy thuật toán và chống dùng nhầm token giữa các ngữ cảnh.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách sử dụng bearer token trong giao thức OAuth 2.0, không giới hạn ở JWT.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): definition of JWT and claims such as `iss`, `sub`, `aud`, and `exp`.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): integrity protection and signature/MAC verification.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): format for protecting content confidentiality.
+- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): verification practices, algorithm trust, and preventing cross-context token misuse.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): how bearer tokens are used in the OAuth 2.0 protocol, not limited to JWT.

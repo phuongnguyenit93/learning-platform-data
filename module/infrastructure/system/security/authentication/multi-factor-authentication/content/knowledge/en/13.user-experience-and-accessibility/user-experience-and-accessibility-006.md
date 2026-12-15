@@ -1,598 +1,598 @@
-# Hành trình đổi phương thức, hết hạn mã và mất kết nối khi đang xác thực
+# Method Switching, Code Expiration, and Disconnections During Authentication
 
-Người dùng nhập đúng mật khẩu, chọn nhận mã OTP qua SMS, nhưng tin nhắn đến chậm. Họ chuyển sang ứng dụng xác thực, rồi ứng dụng thông báo **mã vừa hết hạn**. Cùng lúc, điện thoại mất mạng và yêu cầu push còn đang chờ. Nếu hệ thống chỉ thiết kế cho luồng “nhận mã → nhập đúng → đăng nhập”, người dùng rất dễ bị mắc kẹt, nhấn gửi lại liên tục, vô tình chấp thuận yêu cầu không do mình tạo hoặc bỏ cuộc.
+A user enters the right password and chooses to receive an OTP via SMS, but the text arrives late. They switch to an authenticator app, only for the app to show that **the code just expired**. At the same time, the phone loses network connectivity while a push prompt is still pending. If a system is built only for the happy path—"receive code → enter correctly → sign in"—users easily get stuck, mash resend, accidentally approve requests they did not initiate, or abandon the flow.
 
-**Trải nghiệm xác thực đa yếu tố (MFA) an toàn** cần bảo vệ cả những thời điểm không thuận lợi: **đổi phương thức**, **hết hạn hoặc không nhận được mã**, **mất kết nối**, **chuyển giữa nhiều thiết bị** và **người dùng cần công nghệ hỗ trợ**. Mục tiêu không phải làm mọi lỗi trở thành đăng nhập thành công, mà là giúp người dùng **biết trạng thái hiện tại, có lựa chọn hợp lệ, không mất dữ liệu cần thiết và không bị dẫn sang đường yếu hơn**.
+**A secure MFA experience** must also protect the messy moments: **switching methods**, **expired or undelivered codes**, **dropped connections**, **moving across devices**, and **users relying on assistive technologies**. The goal is not to turn every error into a successful login, but to ensure users **know the current state, have valid options, do not lose non-sensitive work, and are never funneled into weaker security**.
 
-Bài thuộc chương **Trải nghiệm và khả năng tiếp cận** của kiến thức **bảo mật xác thực đa yếu tố**, áp dụng chung cho mọi hệ thống, không gắn với ngôn ngữ lập trình, framework hay nhà cung cấp.
+This lesson belongs to the **User Experience and Accessibility** chapter of **multi-factor authentication security**, applicable across all systems regardless of programming language, framework, or vendor.
 
-> **Nguyên tắc:** Khi xác thực gặp trục trặc, hệ thống phải **phục hồi hành trình người dùng**, không tự động **giảm yêu cầu bảo mật**. Chuyển phương thức chỉ được chọn trong tập yếu tố đã đăng ký và được chính sách chấp nhận; nếu không còn yếu tố hợp lệ, cần đi vào **quy trình khôi phục tài khoản riêng**.
+> **Principle:** When authentication hits trouble, the system should **recover the user's journey**, never automatically **lower security requirements**. Method switching may choose only among registered, policy-approved factors; if no valid factor remains, direct the user into a **separate account recovery workflow**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **chọn lại phương thức MFA**, **gửi lại thử thách**, **thử lại mã**, **hủy yêu cầu** và **khôi phục tài khoản**.
-- Mô hình hóa trạng thái của một bước xác thực đang chờ, kể cả **hết hạn, ngắt mạng, đổi thiết bị và người dùng hủy**.
-- Xây dựng thông báo **mã hết hạn**, **mã không chính xác**, **không nhận được thông báo** và **đang chờ kết nối** dễ hiểu nhưng không tiết lộ thông tin nhạy cảm.
-- Giải thích sự khác nhau giữa **SMS OTP do server phát**, **TOTP tự sinh offline**, **HOTP**, **push/OOB** và **FIDO2/passkey** khi xảy ra sự cố.
-- Chỉ ra các điểm cần chống **phishing, replay, thử mã hàng loạt, gửi thông báo dồn dập, hạ phương thức và nhầm phiên**.
-- Áp dụng nguyên tắc tiếp cận của **WCAG 2.2**, bao gồm hỗ trợ công cụ quản lý mật khẩu, dán mã, bàn phím, trình đọc màn hình và giới hạn thời gian.
-- Viết luồng kiểm thử cho mạng chập chờn, thiết bị mất kết nối, đổi phương thức giữa chừng và người dùng có nhu cầu hỗ trợ tiếp cận.
+- Distinguish **re-selecting an MFA method**, **resending a challenge**, **retrying a code**, **cancelling a request**, and **account recovery**.
+- Model the state of a pending authentication step, including **expiration, disconnects, device changes, and user cancellation**.
+- Craft messages for **expired codes**, **incorrect codes**, **missing notifications**, and **pending connectivity** that stay helpful without leaking sensitive info.
+- Explain differences among **server-issued SMS OTPs**, **offline-generated TOTP**, **HOTP**, **push/OOB**, and **FIDO2/passkeys** during failures.
+- Identify defenses against **phishing, replay, brute-force guessing, notification flooding, method downgrades, and session confusion**.
+- Apply **WCAG 2.2** accessibility principles, including password manager support, pasting codes, keyboard access, screen readers, and time limits.
+- Design test flows for flaky networks, disconnected devices, mid-flow method switches, and users with accessibility needs.
 
-## 2. Trước hết, phân biệt năm hành động
+## 2. First, Distinguish Five Actions
 
-| Hành động người dùng | Ý nghĩa | Hệ quả bảo mật cần xử lý |
-| --- | --- | --- |
-| **Thử lại** | Nhập một mã khác hoặc thực hiện lại thao tác trong cùng yêu cầu | Giữ giới hạn thử; không làm mã cũ sống lại |
-| **Gửi lại mã/yêu cầu** | Tạo một thử thách mới hoặc gửi lại theo cơ chế của phương thức | Xác định mã nào còn hiệu lực, giới hạn tần suất và chống đua trạng thái |
-| **Đổi phương thức** | Chọn một authenticator khác **đã được đăng ký** và nằm trong tập được phép | Ràng buộc cùng account/phiên/mục đích; không tự hạ mức bảo đảm |
-| **Hủy xác thực** | Dừng yêu cầu hiện tại, không tiếp tục cấp quyền | Vô hiệu hóa yêu cầu đang chờ và kiểm tra kết quả đến muộn |
-| **Khôi phục tài khoản** | Không còn cách dùng một yếu tố hợp lệ; phải chứng minh quyền kiểm soát theo quy trình khác | Không xem như đổi phương thức thông thường; kiểm tra danh tính, liên kết lại yếu tố và quyền |
+| User action | Meaning | Security consequence to handle |
+|---|---|---|
+| **Retry** | Enter another code or repeat the action within the same request | Keep attempt limits; never revive old codes |
+| **Resend code/prompt** | Generate a fresh challenge or resend per the method's mechanism | Define which code remains valid; rate-limit and prevent race conditions |
+| **Switch method** | Pick another **already-registered**, policy-allowed authenticator | Bind to the same account/session/purpose; never auto-lower assurance |
+| **Cancel authentication** | Stop the current request without granting access | Invalidate the pending challenge and block late callbacks |
+| **Account recovery** | No valid factor remains usable; must prove ownership via a different workflow | Never treat as ordinary method switching; verify identity and re-bind factors/privileges |
 
-Ví dụ, lựa chọn **“Dùng khóa bảo mật đã đăng ký”** thay cho SMS là đổi phương thức. Nhưng **“Tôi mất mọi thiết bị, hãy gửi email để tắt MFA”** là một đề nghị **khôi phục** có rủi ro cao, không phải bước chuyển lựa chọn ngang hàng.
+For example, choosing **"Use registered security key"** instead of SMS is method switching. Saying **"I lost all my devices; email me to turn off MFA"** is high-risk **recovery**, not a peer option.
 
-## 3. Hành trình chuẩn và điểm đứt gãy
+## 3. Standard Journey and Failure Points
 
-Một luồng có thể gồm:
+A typical flow may run as follows:
 
-1. Người dùng nhập định danh và hoàn thành bước xác thực ban đầu nếu chính sách yêu cầu.
-2. Dịch vụ xác định **mức bảo đảm và phương thức còn hợp lệ** cho tài khoản/hành động.
-3. Người dùng chọn một phương thức được phép, hoặc dịch vụ dùng phương thức ưu tiên đã đăng ký.
-4. Verifier tạo yêu cầu đang chờ, gắn **account, session, purpose, authenticator/method, hạn và trạng thái**.
-5. Người dùng nhận mã, xác nhận trên thiết bị hoặc thực hiện passkey.
-6. Verifier kiểm tra **đúng thử thách, đúng phương tiện, đúng thời gian, chưa dùng lại**.
-7. Chỉ khi đạt toàn bộ chính sách, dịch vụ mới hoàn tất xác thực hoặc cho phép hành động.
+1. User provides an identifier and passes initial authentication if required by policy.
+2. Service determines the required **assurance level and currently valid methods** for the account/action.
+3. User picks a permitted method, or the service selects a registered default.
+4. Verifier creates a pending request bound to **account, session, purpose, authenticator/method, expiration, and state**.
+5. User receives a code, confirms on a device, or completes a passkey prompt.
+6. Verifier validates **right challenge, right authenticator, within lifetime, not replayed**.
+7. Only when all policy checks pass does the service complete authentication or authorize the action.
 
-**Điểm dễ hỏng** nằm ở bước 3–6: người dùng không nhận được thông báo, chọn nhầm thiết bị, thời hạn đã qua, quét QR không mở được, mất mạng sau khi bấm xác nhận, hoặc dùng trình đọc màn hình không biết thông báo lỗi đã thay đổi.
+**Fragile points** sit in steps 3–6: missing notifications, picking the wrong device, elapsed deadlines, unreadable QR codes, losing network after tapping Confirm, or screen readers missing updated error messages.
 
-### Bản đồ tình huống
+### Incident Map
 
-| Sự cố | Trạng thái người dùng cần biết | Lối tiếp tục an toàn |
-| --- | --- | --- |
-| SMS chưa đến | Đang chờ; có thể gửi lại sau giới hạn | Đợi, gửi lại có kiểm soát hoặc chọn yếu tố khác |
-| TOTP không khớp | Mã không còn hợp lệ hoặc sai; không tiết lộ seed | Xem đồng hồ thiết bị, dùng mã hiện tại, thử lại trong giới hạn |
-| Push không xuất hiện | Chưa có xác nhận; có thể thiết bị offline | Mở app chính thức/kiểm tra mạng, thử lại hoặc đổi yếu tố |
-| Mã vừa hết hạn | Yêu cầu đã hết hiệu lực | Xin thử thách mới, không nhập lại mã cũ |
-| Mất mạng khi gửi mã | Kết quả có thể chưa rõ | Kiểm tra trạng thái server, tránh tự tạo nhiều giao dịch |
-| Chuyển phương thức | Phương thức cũ không còn là lựa chọn của yêu cầu hiện tại | Thử thách mới gắn cùng mục đích, đúng mức bảo đảm |
-| Mất tất cả thiết bị | Không thể hoàn tất MFA thông thường | Quy trình recovery riêng, không tự cấp phiên đầy đủ |
+| Incident | State user needs to know | Safe continuation path |
+|---|---|---|
+| SMS not yet arrived | Pending; can resend after cooldown | Wait, throttled resend, or switch to another factor |
+| TOTP mismatch | Code invalid or stale; never expose seed | Check device clock, use current code, retry within budget |
+| Push does not appear | No confirmation yet; device may be offline | Open official app / check network, retry, or switch factor |
+| Code just expired | Challenge is no longer valid | Request fresh challenge; do not re-enter old code |
+| Network drops while submitting | Outcome may be uncertain | Query server state; avoid triggering duplicate transactions |
+| Switch method | Previous method no longer valid for this step | Fresh challenge bound to same purpose and assurance |
+| Lost all devices | Normal MFA cannot complete | Dedicated recovery flow; never grant full session |
 
-## 4. Máy trạng thái cho một bước MFA
+## 4. State Machine for an MFA Step
 
-Hệ thống cần một **trạng thái phía verifier** thay vì chỉ dựa vào trang đang mở.
+The system needs a **verifier-side state machine** rather than relying solely on the open webpage.
 
 ```mermaid
 flowchart TD
     A["PRIMARY_STEP_DONE"] --> B["CHOOSE_ALLOWED_FACTOR"]
     B --> C["CHALLENGE_PENDING"]
-    C -->|"Bằng chứng hợp lệ"| D["VERIFIED_ONCE"]
-    C -->|"Mã sai, còn lượt"| C
-    C -->|"Hết hạn"| E["EXPIRED"]
-    C -->|"Đổi phương thức"| F["SWITCHING"]
-    C -->|"Hủy"| G["CANCELLED"]
-    C -->|"Lỗi kết nối"| H["RESULT_UNKNOWN_OR_WAITING"]
-    H -->|"Tra trạng thái an toàn"| C
-    H -->|"Server đã hoàn tất"| D
-    H -->|"Hết hạn / hủy"| E
-    F -->|"Yếu tố khác được phép"| B
-    E -->|"Tạo thử thách mới có giới hạn"| B
-    D --> I{"Đủ policy và đúng mục đích?"}
-    I -->|"Có"| J["AUTHENTICATED_OR_AUTHORIZED"]
-    I -->|"Không"| K["DENIED_OR_STEP_UP_REQUIRED"]
+    C -->|"Valid proof"| D["VERIFIED_ONCE"]
+    C -->|"Wrong code, budget left"| C
+    C -->|"Expired"| E["EXPIRED"]
+    C -->|"Switch method"| F["SWITCHING"]
+    C -->|"Cancel"| G["CANCELLED"]
+    C -->|"Network error"| H["RESULT_UNKNOWN_OR_WAITING"]
+    H -->|"Safe status check"| C
+    H -->|"Server completed"| D
+    H -->|"Expired / cancelled"| E
+    F -->|"Another allowed factor"| B
+    E -->|"New challenge within limits"| B
+    D --> I{"Meets policy and right purpose?"}
+    I -->|"Yes"| J["AUTHENTICATED_OR_AUTHORIZED"]
+    I -->|"No"| K["DENIED_OR_STEP_UP_REQUIRED"]
 ```
 
-**Trạng thái ngắt mạng ở giao diện không nhất thiết có nghĩa verifier chưa xử lý.** Một phản hồi HTTP bị mất có thể khiến người dùng nhìn thấy “không thành công” dù server đã nhận đúng OTP. Khi kết nối trở lại, nên **đối chiếu trạng thái yêu cầu** thay vì chấp nhận lại cùng mã hoặc cấp nhiều phiên/giao dịch ngoài ý muốn.
+**A UI disconnect does not prove the verifier never processed the request.** A lost HTTP response can make the screen say "failed" even though the server accepted the OTP. When connectivity returns, **reconcile request state** rather than accepting the same code twice or issuing duplicate sessions/transactions.
 
-### Những thuộc tính cần lưu
+### Attributes to Track
 
 ```text
-request_id          : định danh yêu cầu không mang quyền
-account_ref         : tài khoản đã phân giải tại verifier
-session_ref         : phiên / bước đăng nhập đang chờ
-purpose             : LOGIN hoặc STEP_UP hoặc AUTHORIZE_ACTION
-required_assurance  : mức và đặc tính phương thức được yêu cầu
-selected_factor_ref : phương tiện hiện được chọn
-challenge_ref       : thử thách / OTP transaction hiện hành
-expires_at          : thời hạn ở phía server
+request_id          : unprivileged request identifier
+account_ref         : verifier-resolved account
+session_ref         : pending login/step session
+purpose             : LOGIN or STEP_UP or AUTHORIZE_ACTION
+required_assurance  : required level and method properties
+selected_factor_ref : currently active authenticator
+challenge_ref       : active challenge / OTP transaction
+expires_at          : server-enforced expiration
 state               : PENDING / VERIFIED / EXPIRED / CANCELLED...
-attempt_budget      : chính sách giới hạn thử tổng thể
+attempt_budget      : overall retry throttling policy
 ```
 
-Đây là **mô hình khái niệm**, không phải định dạng triển khai bắt buộc. Không đưa OTP, seed, mã khôi phục, khóa riêng hoặc session token thật vào log.
+This is a **conceptual model**, not a mandated schema. Never write OTPs, seeds, recovery codes, private keys, or live session tokens into logs.
 
-## 5. Đổi phương thức giữa chừng: giữ ý định, thay thử thách
+## 5. Switching Methods Mid-Flow: Keep Intent, Replace Challenge
 
-Khi người dùng đang chờ SMS nhưng muốn dùng passkey, dịch vụ cần **giữ ngữ cảnh bảo mật quan trọng** và **thay phần phụ thuộc phương thức**.
+When a user waiting on SMS switches to a passkey, the service must **preserve critical security context** while **replacing method-specific state**.
 
-**Nên giữ:**
+**Preserve:**
 
-- Account/subject và phiên/yêu cầu đang xác thực.
-- **Mục đích**: đăng nhập, thêm yếu tố, xác thực lại hay phê duyệt hành động.
-- Mức bảo đảm tối thiểu, điều kiện chống phishing/UV nếu chính sách yêu cầu.
-- Ngân sách chống lạm dụng áp dụng theo tài khoản và luồng, không được reset vô điều kiện.
+- Account/subject and authenticating session/request.
+- **Purpose:** sign-in, enrollment, reauthentication, or action approval.
+- Minimum assurance floor, phishing resistance, and UV rules if mandated by policy.
+- Abuse-prevention budgets scoped to the account and flow—never reset unconditionally.
 
-**Cần tạo hoặc xử lý lại:**
+**Recreate or update:**
 
-- Authenticator được chọn và **tập phương thức được phép**.
-- Challenge/OTP transaction mới của phương thức mới.
-- Hạn, số lần gửi lại, trạng thái và liên hệ với yêu cầu cũ.
-- Trạng thái đang chờ của phương thức trước, tránh hai đường cùng tự hoàn tất.
+- Selected authenticator and **permitted method subset**.
+- Fresh challenge/OTP transaction for the new method.
+- Expiration, resend count, state, and link to the prior request.
+- Pending state of the old method, preventing two paths from both completing.
 
-### Quy tắc an toàn
+### Safety Rules
 
-1. Chỉ hiển thị phương thức **đã đăng ký, còn hoạt động, phù hợp mức bảo đảm**.
-2. Người dùng chọn phương thức khác từ **giao diện chính thức**; không nhận chỉ thị chuyển phương thức từ tin nhắn lạ.
-3. Verifier đánh dấu yêu cầu cũ **không còn được dùng để hoàn tất chính yêu cầu này** và mở thử thách mới.
-4. Kết quả đến muộn từ push/SMS cũ phải **không được hoàn tất** yêu cầu đã chuyển, nếu chính sách chỉ cho một thử thách active.
-5. Nếu tất cả yếu tố được phép đều không khả dụng, hiển thị **đường recovery** thay vì hạ yêu cầu.
-6. Ghi sự kiện chuyển đổi có kiểm toán, tránh lộ toàn bộ danh sách yếu tố cho người chưa được xác thực thích hợp.
+1. Display only methods that are **registered, active, and satisfy the assurance level**.
+2. Users switch via the **official interface**; never obey method-switch prompts sent via unfamiliar messages.
+3. The verifier marks the old challenge **no longer valid to complete this request** before opening the new one.
+4. Late results from the old push/SMS must **never complete** the switched request if policy allows only one active challenge.
+5. If no allowed factors remain usable, show **recovery** instead of lowering requirements.
+6. Audit switch events while avoiding leaking the full factor list to unverified callers.
 
-**Chuyển phương thức không phải thao tác thêm phương tiện mới.** Đăng ký khóa mới hoặc số điện thoại mới yêu cầu **quy trình liên kết authenticator riêng**, không chỉ chọn trong danh sách ở trang MFA.
+**Switching methods is not enrolling a new factor.** Adding a new key or phone number requires a **dedicated authenticator-binding workflow**, not an inline choice on the MFA prompt.
 
-## 6. Tính tương đương bảo đảm: lối dự phòng không được yếu hơn chính sách
+## 6. Assurance Equivalence: Fallbacks Must Not Undercut Policy
 
-Một màn hình có thể đặt **“Dùng phương thức khác”** cạnh **“Quên thiết bị?”**, nhưng hai lựa chọn không thể có cùng quyền.
+A screen may put **"Use another method"** beside **"Lost your device?"**, yet those two options cannot share the same privileges.
 
-| Chính sách của hành động | Có thể cho chuyển sang | Không được mặc định chấp nhận |
-| --- | --- | --- |
-| MFA hai yếu tố thông thường | Một authenticator khác đã bind, đạt yêu cầu | Chỉ mật khẩu hoặc câu hỏi bảo mật |
-| Yêu cầu **phishing-resistant** | FIDO2/passkey đáp ứng điều kiện hoặc phương thức khác thực sự chống phishing | TOTP/SMS chỉ vì sẵn có |
-| Yêu cầu **UV** ở WebAuthn | Credential được verifier kiểm tra UV hợp lệ | Khóa chỉ có UP hoặc “chạm để đồng ý” |
-| Xác thực lại để đổi MFA | Yếu tố dự phòng được policy cho phép, đủ mới | Một phiên đã tồn tại lâu hoặc email liên hệ mới |
-| Phê duyệt giao dịch cụ thể | Phương thức đạt yêu cầu cộng kiểm tra đúng giao dịch | Một OTP từ yêu cầu đăng nhập khác |
+| Action policy | Safe to switch to | Must never accept by default |
+|---|---|---|
+| Standard two-factor MFA | Another bound, compliant authenticator | Password alone or secret questions |
+| **Phishing-resistant** required | Compliant FIDO2/passkey or other truly phishing-resistant method | TOTP/SMS simply because available |
+| **UV** required in WebAuthn | Credential with verifier-checked UV | UP-only key or "tap to confirm" |
+| Reauthentication to change MFA | Policy-allowed, sufficiently fresh backup factor | Long-lived old session or newly typed contact email |
+| Specific transaction approval | Compliant method plus payload binding | An OTP from a different login request |
 
-**Một phương thức có thể đạt MFA mà không chống phishing**, như mật khẩu + TOTP, nhưng không thay thế đương nhiên cho chính sách yêu cầu **chống phishing**.
+**A method can satisfy MFA without resisting phishing**, such as password + TOTP, yet cannot automatically substitute where policy requires **phishing resistance**.
 
-Đối với người không dùng được sinh trắc, **passkey/khóa có PIN** có thể là lựa chọn tương đương nếu đáp ứng yêu cầu. Hỗ trợ khả năng tiếp cận **không có nghĩa phải giảm bảo mật**.
+For users unable to use biometrics, a **passkey/key with a PIN** can offer an equivalent path if compliant. Accessibility support **does not mean weakening security**.
 
-## 7. Thiết kế giao diện chọn và đổi phương thức
+## 7. Designing the Selection and Switching Interface
 
-Giao diện nên trả lời bốn câu hỏi: **Tôi đang làm gì? Đang chờ ở đâu? Có thể đổi sang gì? Chọn xong thì điều gì xảy ra?**
+The UI should answer four questions: **What am I doing? What am I waiting on? What can I switch to? What happens when I switch?**
 
-Đề xuất:
+Recommendations:
 
-- Hiển thị một tiêu đề theo nhiệm vụ: **“Xác minh để đăng nhập”** hoặc **“Xác minh trước khi đổi email khôi phục”**.
-- Mô tả phương thức đang dùng và thiết bị đích ở mức **đã che bớt thông tin**, nếu không gây lộ danh tính.
-- Nút **“Dùng phương thức khác”** có nhãn rõ, dùng được bằng bàn phím/trình đọc màn hình.
-- Danh sách phương thức chỉ gồm **phương tiện còn được phép**; đặt tên dễ phân biệt: “Khóa bảo mật”, “Ứng dụng tạo mã”, “Điện thoại kết thúc ••42”.
-- Khi chọn phương thức mới, thông báo **“Yêu cầu SMS trước đó sẽ không còn dùng cho lượt xác minh này”** nếu đó là chính sách thực tế.
-- Không bắt người dùng nhập lại thông tin hồ sơ hoặc nội dung giao dịch **không liên quan** chỉ vì đổi phương thức.
-- Có đường **“Hủy xác thực”** rõ ràng và đường **“Tôi không còn phương tiện nào”** dẫn tới recovery chính thức.
+- Show a task-focused heading: **"Verify to sign in"** or **"Verify before changing your recovery email."**
+- Describe the current method and destination in **masked form** when doing so does not leak identity.
+- Label **"Use another method"** clearly so keyboards and screen readers operate it cleanly.
+- List only **still-permitted methods** with clear names: "Security key," "Authenticator app," "Phone ending in ••42."
+- Upon switching, clarify **"Your previous SMS request will no longer work for this sign-in"** if that reflects actual policy.
+- Do not force re-entering unrelated profile or transaction details merely because the user switched MFA methods.
+- Provide clear **"Cancel sign-in"** and **"I no longer have any of these"** links leading to official recovery.
 
-### Cẩn trọng với thông tin tài khoản
+### Caution With Account Details
 
-Trước khi xác minh đủ, việc liệt kê “Bạn đã đăng ký khóa FIDO và số +84…” có thể làm lộ thông tin về tài khoản. Thiết kế cần bảo vệ **chống liệt kê tài khoản** theo ngữ cảnh; chỉ cung cấp chi tiết sau khi luồng đã có mức tin cậy phù hợp.
+Before sufficient verification, listing "You enrolled a FIDO key and +84…" leaks account details. Protect against **account enumeration** contextually; disclose specifics only once the flow holds appropriate trust.
 
-## 8. Mã OTP hết hạn: giải thích đúng loại thời gian
+## 8. Expired OTPs: Explain the Right Kind of Timing
 
-Một mã OTP có thể hết hạn vì:
+An OTP can expire because:
 
-- **SMS/push challenge** do verifier phát đã vượt TTL quy định.
-- **TOTP** bước thời gian đã chuyển sang khoảng mới.
-- **Recovery code hoặc OTP transaction** đã bị sử dụng, hủy hoặc thu hồi.
-- **Yêu cầu xác thực** đã hết hạn dù mã người dùng nhập tưởng như đúng.
-- Chính sách giới hạn thử hoặc trạng thái tài khoản đã thay đổi.
+- A verifier-issued **SMS/push challenge** exceeded its TTL.
+- A **TOTP** time step rolled into the next window.
+- A **recovery code or OTP transaction** was consumed, cancelled, or revoked.
+- The overall **authentication request** expired even if the user's code looked right.
+- Attempt-limit policy or account status changed.
 
-**Không dùng một thông báo “Sai mã” cho mọi tình huống** nếu có thể cung cấp chẩn đoán an toàn hơn, nhưng cũng không tiết lộ thông tin nội bộ giúp kẻ tấn công đoán mã hoặc dò tài khoản.
+**Do not reuse a generic "Wrong code" message for every case** when safer diagnostics help, while avoiding internal hints that aid guessing or enumeration.
 
-### Hành vi khi hết hạn
+### Behavior on Expiration
 
-1. Verifier là nơi **quyết định hiệu lực cuối cùng**, không tin bộ đếm ngược của client.
-2. Giao diện giải thích đơn giản: **“Mã này đã hết hiệu lực. Hãy dùng mã hiện tại hoặc yêu cầu mã mới.”**
-3. Cho phép hành động tiếp theo phù hợp loại phương thức.
-4. Đảm bảo mã cũ **không được chấp nhận sau khi đã hủy/tiêu thụ**.
-5. Giữ lại những dữ liệu thao tác không nhạy cảm để người dùng không phải bắt đầu lại toàn bộ hành trình.
-6. Tránh tự động gửi mã mới liên tục, gây spam hoặc khóa ngoài ý muốn.
+1. The verifier is the **sole authority on validity**, never trusting client countdowns.
+2. Give simple copy: **"This code has expired. Enter the current code or request a new one."**
+3. Offer the next action suited to the method type.
+4. Ensure old codes **cannot be accepted after cancellation or consumption**.
+5. Keep non-sensitive context so users need not restart the entire workflow.
+6. Avoid auto-resending codes repeatedly, causing spam or accidental lockouts.
 
-**Thời gian mã** và **thời gian phiên** là hai đồng hồ khác nhau. Một thử thách SMS có thể hết hạn trong khi phiên đang chờ vẫn cho phép chọn phương thức khác.
+**Code lifetime** and **session lifetime** are two separate clocks. An SMS challenge can expire while the pending login flow still lets the user choose another method.
 
-## 9. “Gửi lại mã” khác nhau tùy phương thức
+## 9. "Resend Code" Means Different Things by Method
 
-| Phương thức | Khi người dùng nói “gửi lại” | Điều cần làm |
-| --- | --- | --- |
-| **OTP do verifier phát qua SMS/thoại** | Phát/gửi lại bí mật cho một yêu cầu | Chính sách rõ về **mã cũ còn hợp lệ hay bị thay thế**, TTL, hạn gửi, one-use |
-| **OTP do verifier phát qua email** | Gửi một mã thông điệp tới hộp thư | Đánh giá đúng mục đích; **email không được xem là OOB authenticator theo NIST SP 800-63B-4** |
-| **TOTP** | **Không có mã để server gửi lại**; ứng dụng tự tính từ seed và đồng hồ | Hướng dẫn mở ứng dụng lấy mã hiện tại, kiểm tra thời gian đồng bộ |
-| **HOTP** | Authenticator tạo mã theo counter, không phải tin nhắn gửi lại | Quản lý cửa sổ counter/resynchronization theo chính sách |
-| **Push/OOB** | Có thể tạo yêu cầu push mới | Hủy/giới hạn request cũ, chống push fatigue và xác nhận nhầm |
-| **Passkey/WebAuthn** | Có thể tạo **challenge mới** cho nghi thức xác thực | Kiểm tra lại đúng RP/credential/UP/UV và ngữ cảnh; không “gửi OTP” |
-| **Recovery code** | Không có thao tác “gửi lại cùng bộ mã” thông thường | Chuyển sang recovery có kiểm soát nếu đã mất bộ mã |
+| Method | When users ask to "resend" | What to do |
+|---|---|---|
+| **Verifier-issued SMS/voice OTP** | Generate/deliver a fresh secret for the request | Clear policy on **whether old codes expire immediately**, TTL, send caps, single-use |
+| **Verifier-issued email OTP** | Send a message code to a mailbox | Assess suitability; **email is not an OOB authenticator under NIST SP 800-63B-4** |
+| **TOTP** | **Server has no code to resend**; app computes from seed and clock | Instruct opening the app for the current code and checking time sync |
+| **HOTP** | Authenticator steps by counter, not pushed messages | Manage counter window/resynchronization per policy |
+| **Push/OOB** | Can issue a new push request | Cancel/limit old requests; stop push fatigue and accidental approvals |
+| **Passkey/WebAuthn** | Can issue a **fresh challenge** for the ceremony | Re-verify RP/credential/UP/UV and context; never "send OTP" |
+| **Recovery codes** | No normal "resend same set" action | Route to controlled recovery if codes are lost |
 
-### Chọn một chính sách rõ cho mã do server phát
+### Pick a Clear Policy for Server-Issued Codes
 
-Ví dụ dễ hiểu và an toàn: khi gửi SMS OTP mới cho **cùng yêu cầu**, verifier **vô hiệu hóa mã SMS cũ**, ghi hạn và chỉ chấp nhận mã mới một lần. Nếu hệ thống dùng chính sách khác, giao diện phải mô tả đúng để không làm người dùng lẫn lộn.
+A clear, safe rule: when issuing a new SMS OTP for **the same request**, the verifier **invalidates the old SMS code**, sets a TTL, and accepts the new code only once. If your system keeps prior codes briefly valid, document that accurately in UI copy so users aren't confused.
 
-**Lưu ý:** Việc hủy OTP do server phát trong **một yêu cầu** không làm seed TOTP toàn tài khoản tự biến mất. Với TOTP, verifier phải quản lý **cửa sổ thời gian, chống dùng lại mã và giới hạn thử** theo đặc tính riêng.
+**Note:** Invalidating a server-issued OTP for **one request** does not erase an account's TOTP seed. For TOTP, the verifier manages **time windows, replay prevention, and attempt limits** per its own rules.
 
-## 10. TOTP offline: mã vẫn sinh được nhưng không chắc xác minh được
+## 10. Offline TOTP: Codes Generate Locally, Yet Verification Still Needs Rules
 
-TOTP thường được tạo **ngay trên thiết bị**, kể cả khi điện thoại không có Internet, miễn ứng dụng còn seed và đồng hồ hợp lệ. Tuy nhiên:
+TOTP normally generates **right on the device**, even without Internet, provided the app holds the seed and an accurate clock. Still:
 
-- Website/verifier vẫn cần **nhận mã và kiểm tra tại server** để hoàn tất đăng nhập từ xa.
-- Đồng hồ thiết bị lệch có thể khiến mã hợp lệ với người dùng nhưng **không khớp cửa sổ** mà verifier chấp nhận.
-- TOTP có **cửa sổ hiệu lực**; quá trình sao chép/gõ có thể khiến mã đổi ngay trước khi gửi.
-- Mã TOTP có thể bị phishing trong thời gian thực; **không chống phishing theo RP/origin** như WebAuthn.
-- Một mã đã chấp nhận trong bước thời gian tương ứng cần được **chống replay**, không cho dùng lại tùy tiện.
+- Websites/verifiers must **receive and check the code server-side** for remote login.
+- Clock skew on the device can make a user-visible code **miss the verifier's accepted window**.
+- TOTP uses **short intervals**; copying/typing delays can cause rotation right before submission.
+- TOTP codes can be phished in real time; they **do not bind to RP/origin** like WebAuthn.
+- Accepted codes within a time step need **replay protection** rather than unlimited reuse.
 
-### Lời nhắc hữu ích
+### Helpful Prompt
 
-> **Mã ứng dụng không được chấp nhận.** Hãy mở ứng dụng xác thực và dùng **mã đang hiển thị mới nhất**. Kiểm tra cài đặt ngày giờ tự động của thiết bị. Nếu vẫn không dùng được, chọn **Dùng phương thức khác**.
+> **App code not accepted.** Open your authenticator app and enter the **newest displayed code**. Check your device's automatic date and time settings. If it still fails, choose **Use another method**.
 
-Không khuyên người dùng **tự thay đổi giờ thủ công** để “khớp mã” hoặc gửi ảnh QR/seed cho bộ phận hỗ trợ. Nếu nhiều người liên tục bị lệch đồng hồ, đội vận hành cần phân tích đồng bộ thời gian và chính sách cửa sổ xác minh; **nới quá rộng cửa sổ** có thể tăng cơ hội thử mã trái phép.
+Never tell users to **manually shift their clock** to "match codes" or send QR/seed screenshots to support. If clock drift hits many users, operations should analyze time sync and window policy; **widening windows too far** increases guessing exposure.
 
-## 11. Push MFA: mất mạng, yêu cầu đến muộn và thông báo dồn dập
+## 11. Push MFA: Connectivity Loss, Late Prompts, and Prompt Floods
 
-Push cần ứng dụng/thiết bị phụ tiếp cận verifier qua một đường phù hợp. Các lý do thất bại:
+Push relies on the secondary device/app reaching the verifier over an appropriate channel. Failure causes include:
 
-- Thiết bị tắt mạng, chế độ tiết kiệm pin hoặc hạn chế thông báo nền.
-- Điện thoại đổi mạng, roaming hoặc nhà cung cấp push chậm.
-- Người dùng đã đăng xuất ứng dụng xác thực hoặc thiết bị không còn được bind.
-- Yêu cầu đã hết hạn nhưng thông báo đến **sau đó**.
-- Có nhiều yêu cầu push cạnh tranh khiến người dùng không biết yêu cầu nào do mình tạo.
+- Disabled data, battery saver modes, or blocked background notifications.
+- Network handoffs, roaming, or delayed push providers.
+- Signed-out authenticator app or unbound device.
+- Expired request whose push arrives **late**.
+- Competing push prompts leaving users unsure which one they created.
 
-### Thiết kế đúng
+### Proper Design
 
-1. Ứng dụng chính cho biết **“Đang chờ xác nhận trên thiết bị đã đăng ký”**.
-2. Nếu không thấy push, cho phép người dùng **mở ứng dụng bảo mật chính thức** và xem yêu cầu đang chờ nếu cơ chế hỗ trợ.
-3. Giới hạn **tần suất và tổng số yêu cầu** để chống *MFA fatigue/push bombing*.
-4. Mỗi phản hồi push phải gắn **đúng request, account, authenticator và mục đích**.
-5. Không chấp nhận “Approve” cho một yêu cầu **đã hủy, hết hạn hoặc được thay thế**.
-6. Nếu chuyển sang phương thức khác, kết quả push cũ **không được hoàn tất** phiên yêu cầu đã chuyển.
-7. Cho người dùng **Từ chối/Báo cáo không phải tôi**; kích hoạt xử lý dấu hiệu tấn công.
-8. Khi đánh giá tuân thủ OOB, đối chiếu nghi thức cụ thể; **chạm “Đồng ý” chung chung không tự chứng minh chuyển bí mật/ràng buộc yêu cầu đầy đủ**.
+1. Primary app displays **"Waiting for confirmation on your registered device."**
+2. If push does not pop up, let users **open the official authenticator app** directly to view pending prompts where supported.
+3. Cap **request rate and total pending prompts** to defeat *MFA fatigue/push bombing*.
+4. Bind every push response to **exact request, account, authenticator, and purpose**.
+5. Reject "Approve" for any **cancelled, expired, or superseded** request.
+6. Upon switching methods, late push responses **must never complete** the switched flow.
+7. Let users tap **Deny / Not me** and trigger security incident handling.
+8. For OOB compliance, check the exact protocol; **generic "Approve" taps do not satisfy secret transfer or full request binding**.
 
-**Thông báo nhiều lần không phải dấu hiệu nên bấm chấp thuận cho xong.** Giao diện nên dạy người dùng chỉ xác nhận yêu cầu **họ vừa khởi tạo**.
+**Repeated prompts never mean "tap Approve to clear them."** UI copy should teach users to confirm only requests **they just initiated**.
 
-## 12. Mất kết nối ở thiết bị chính: trạng thái không chắc chắn
+## 12. Primary Device Disconnects: Uncertain Outcome
 
-Ví dụ người dùng nhập OTP hợp lệ, nhấn **Xác minh**, nhưng Wi-Fi ngắt ngay sau khi request được gửi.
+Suppose a user types a valid OTP and hits **Verify**, then Wi-Fi drops right after the request leaves.
 
-Có hai khả năng:
+Two possibilities exist:
 
-- Server **chưa nhận** yêu cầu xác minh.
-- Server **đã xác minh thành công**, nhưng phản hồi không đến được trình duyệt.
+- The server **never received** the verification request.
+- The server **verified successfully**, but the response got lost in transit.
 
-Nếu client tự gửi lại cùng OTP liên tục, có thể gặp kết quả “mã đã dùng” dù **lần đầu đã thành công**. Nếu client tự chuyển sang trạng thái thành công mà không hỏi server, lại tạo nguy cơ **bỏ qua xác minh**.
+If the client blindly resubmits the same OTP, it may receive "code already used" even though **the first attempt succeeded**. If the client blindly assumes success without asking the server, it creates a **verification bypass**.
 
-### Cách xử lý
+### How to Handle
 
-- Hiển thị thông báo trung tính: **“Kết nối bị gián đoạn. Chưa xác định được kết quả. Chúng tôi sẽ kiểm tra khi có mạng.”**
-- Nếu hệ thống có khả năng tra cứu trạng thái yêu cầu an toàn, **đối chiếu trạng thái ở server** khi mạng phục hồi.
-- Nếu server báo đã hoàn tất, khôi phục giao diện theo **phiên được server xác nhận**.
-- Nếu server báo chưa hoàn tất, người dùng có thể thử lại theo trạng thái thực tế và giới hạn thử.
-- Nếu yêu cầu đã hết hạn, cho phép khởi tạo yêu cầu mới phù hợp.
-- Không gửi đi gửi lại **hành động nghiệp vụ nhạy cảm** chỉ vì mạng timeout; cần request/transaction ID và cơ chế chống thực thi trùng.
+- Show neutral status: **"Connection interrupted. Outcome uncertain. We will check once reconnected."**
+- Where safe status lookup exists, **query request state from the server** upon reconnection.
+- If the server reports completion, restore UI to the **server-confirmed session**.
+- If still pending, let the user retry within real state and attempt budgets.
+- If expired, let the user start a fresh challenge.
+- Never auto-replay **sensitive business actions** on network timeouts; use request/transaction IDs and idempotency checks.
 
-**Phía server luôn là nguồn sự thật.** Giao diện mất mạng không tự tạo bằng chứng xác thực hoặc quyền truy cập.
+**The server is always the source of truth.** An offline UI never proves authentication or grants access.
 
-## 13. Retry, idempotency và yêu cầu đồng thời
+## 13. Retries, Idempotency, and Concurrent Requests
 
-Sự cố mạng thường khiến người dùng nhấn **Gửi lại**, **Xác minh** hoặc **Đổi phương thức** nhiều lần. Hệ thống cần quy tắc để các thao tác đồng thời không làm trạng thái rối.
+Flaky networks tempt users to tap **Resend**, **Verify**, or **Switch method** repeatedly. Systems need rules so concurrent actions cannot corrupt state.
 
-**Ví dụ race condition:**
+**Race condition example:**
 
-1. Người dùng đang chờ OTP SMS của yêu cầu A.
-2. Họ nhấn **Đổi sang passkey**.
-3. Ngay lúc đó SMS A được nhập/auto-fill và gửi xác minh.
-4. Yêu cầu passkey B cũng hoàn tất.
+1. User awaits SMS OTP for request A.
+2. User clicks **Switch to passkey**.
+3. Just then, SMS A auto-fills and submits.
+4. Passkey request B also completes.
 
-Nếu cả A và B đều có thể cấp phiên hoặc phê duyệt giao dịch riêng, có nguy cơ **hai kết quả thành công** hoặc cấp quyền ngoài ý định.
+If both A and B can mint sessions or approve transactions independently, the system risks **double execution** or unintended authorization.
 
-**Biện pháp:**
+**Safeguards:**
 
-- Chuyển trạng thái pending → switched/cancelled/verified bằng **thao tác nguyên tử** hoặc cơ chế tương đương.
-- Xác định rõ **thử thách đang hoạt động**, không dựa vào thứ tự request tới giao diện.
-- Dùng request ID/idempotency key khi phù hợp; khi retry, server có thể trả **trạng thái đã biết** thay vì thực thi lại.
-- Khi OTP đã chấp nhận, đánh dấu **đã tiêu thụ** và không nhận replay.
-- Bảo vệ cả **cửa sổ gửi lại** lẫn **tổng ngân sách thử sai**, kể cả khi người dùng đổi phương thức.
-- Hủy các pending challenge liên quan khi logout, hết hạn phiên hoặc nghi ngờ bị chiếm.
+- Transition `pending → switched/cancelled/verified` using **atomic updates** or equivalent locking.
+- Track a single **active challenge**, never trusting arrival order at the UI.
+- Use request IDs/idempotency keys where appropriate so retries return **the settled state** instead of re-executing.
+- Mark accepted OTPs **consumed** immediately to block replay.
+- Enforce both **resend cooldowns** and **total attempt budgets**, even across method switches.
+- Invalidate related pending challenges on logout, session expiry, or suspected compromise.
 
-**Không reset bộ đếm thử sai vô hạn khi người dùng chọn phương thức mới.** Một kẻ tấn công có thể lợi dụng chuyển phương thức để nhân số lần đoán nếu giới hạn không được áp dụng ở mức tài khoản/yêu cầu phù hợp.
+**Never reset failure counters infinitely when users switch methods.** Attackers will hop between methods to multiply guessing attempts unless budgets apply across account/request scopes.
 
-## 14. Khả năng tiếp cận là một phần của an ninh xác thực
+## 14. Accessibility Is Part of Authentication Security
 
-Một thiết kế MFA gây khó cho người sử dụng trình đọc màn hình, người có hạn chế vận động, trí nhớ hoặc khả năng nhìn có thể khiến họ **tránh bật MFA, chia sẻ mã với người khác hoặc phụ thuộc vào một đường recovery yếu**.
+An MFA design that blocks screen reader users or people with motor, memory, or visual limitations pushes them to **avoid MFA, share codes with helpers, or depend on weak recovery**.
 
-Các nhóm nhu cầu cần xét:
+Groups to consider:
 
-- **Thị giác:** người khiếm thị/nhìn kém, phóng đại chữ, tương phản, trình đọc màn hình.
-- **Vận động:** khó chạm nút nhỏ, thao tác chính xác, chuyển giữa thiết bị hoặc nhập mã nhanh.
-- **Nhận thức/ghi nhớ:** khó nhớ/chép mã, khó giải CAPTCHA, khó theo nhiều bước không rõ.
-- **Thính giác:** không thể dựa vào hướng dẫn chỉ bằng cuộc gọi âm thanh.
-- **Điều kiện thiết bị/mạng:** không sở hữu smartphone, điện thoại yếu, vùng phủ sóng kém, roaming.
-- **Tình huống tạm thời:** tay bị thương, điện thoại hết pin, đổi máy, đi công tác.
+- **Vision:** blind/low-vision users, text zoom, contrast, screen readers.
+- **Motor:** tiny targets, fine precision, rapid device switching, fast typing.
+- **Cognition/memory:** memorizing/copying strings, solving CAPTCHAs, unclear multi-step flows.
+- **Hearing:** audio-only phone verification.
+- **Device/network limits:** no smartphone, older hardware, poor coverage, roaming.
+- **Temporary situations:** injured hands, dead battery, phone replacement, travel.
 
-**Không mặc định sinh trắc học là phương pháp duy nhất dễ dùng.** Một khóa bảo mật có PIN, passkey với phương thức kích hoạt thay thế hoặc authenticator phần cứng phù hợp có thể đạt yêu cầu mà không đòi một loại cảm biến cụ thể.
+**Never assume biometrics are the only user-friendly option.** A security key with a PIN, passkeys with alternative activation, or compliant hardware authenticators work without needing a specific sensor.
 
-## 15. WCAG 2.2: xác thực có thể tiếp cận
+## 15. WCAG 2.2: Accessible Authentication
 
-WCAG 2.2 đưa ra các tiêu chí về truy cập nội dung web, trong đó có **Accessible Authentication (Minimum), 3.3.8**, và **Accessible Authentication (Enhanced), 3.3.9**.
+WCAG 2.2 specifies web accessibility criteria including **3.3.8 Accessible Authentication (Minimum)** and **3.3.9 Accessible Authentication (Enhanced)**.
 
-Các nguyên tắc liên quan:
+Relevant principles:
 
-| Chủ đề | Cách áp dụng trong MFA |
-| --- | --- |
-| **Không đòi bài kiểm tra trí nhớ bắt buộc khi không có giải pháp hỗ trợ/thay thế** | Cho phép password manager, tự điền/dán mã hoặc phương thức khác phù hợp tiêu chí |
-| **Dùng được bằng bàn phím** | Có thể chọn phương thức, nhập OTP, gửi lại và hủy mà không cần chuột |
-| **Trình đọc màn hình biết lỗi/trạng thái** | Cập nhật “Mã đã hết hạn” hoặc “Đang chờ” bằng thông báo trạng thái có thể được công nghệ hỗ trợ nhận biết |
-| **Nhãn và hướng dẫn rõ** | Ô nhập mã có tên, định dạng, yêu cầu và lỗi gắn đúng trường |
-| **Thời gian và chuyển màn hình** | Không gây mất dữ liệu không cần thiết, hướng dẫn khi giới hạn thời gian ảnh hưởng tới thao tác |
-| **Phóng to/tương phản/kích thước vùng chạm** | Nút chuyển phương thức và gửi lại đọc, chạm được trên màn hình nhỏ |
-| **Không phụ thuộc màu sắc/âm thanh đơn lẻ** | Kết quả xác thực có văn bản rõ và trạng thái không chỉ thể hiện bằng màu/âm báo |
+| Topic | Application in MFA |
+|---|---|
+| **No mandatory memory tests without support/alternatives** | Allow password managers, autofill/paste, or compliant alternative methods |
+| **Keyboard operability** | Select methods, enter OTPs, resend, and cancel without a mouse |
+| **Screen readers perceive errors/states** | Expose "Code expired" or "Pending" via assistive-tech status messages |
+| **Clear labels and instructions** | Bind name, format, requirements, and errors directly to code inputs |
+| **Timing and screen changes** | Avoid losing non-secret data; guide users when timers affect input |
+| **Zoom / contrast / target size** | Method switchers and resend buttons remain readable and tappable on small screens |
+| **No color-only or audio-only cues** | Verification results use clear text rather than color or sound alone |
 
-**Cẩn trọng với yêu cầu thời gian:** mã OTP có TTL vì an ninh; WCAG có những điều kiện và ngoại lệ cụ thể đối với giới hạn thời gian. Không mặc định mọi bộ đếm mã đều được miễn mọi tiêu chí, cũng không kéo dài OTP vô hạn để “đạt accessibility”. Thay vào đó, **thiết kế một lối tiếp tục hợp lệ khi hết hạn** và đối chiếu tiêu chí WCAG áp dụng.
+**Handle timing carefully:** OTPs have TTLs for security; WCAG defines specific requirements and exceptions for time limits. Do not assume all code timers are automatically exempt, nor make OTPs live forever for "accessibility." Instead, **design a clean restart path upon expiry** and check against applicable WCAG criteria.
 
-Nguồn: [W3C – WCAG 2.2](https://www.w3.org/TR/WCAG22/), đặc biệt 3.3.8, 3.3.9, 2.1.1, 2.2.1, 2.2.6 và 4.1.3.
+Reference: [W3C – WCAG 2.2](https://www.w3.org/TR/WCAG22/), especially 3.3.8, 3.3.9, 2.1.1, 2.2.1, 2.2.6, and 4.1.3.
 
-## 16. Ô nhập OTP: ưu tiên hỗ trợ, không đặt bẫy
+## 16. OTP Inputs: Assist Users Instead of Setting Traps
 
-Một số giao diện chia mã thành sáu ô nhỏ, chặn dán và đặt đồng hồ đếm ngược rất gắt. Điều đó có thể tạo rào cản **không cần thiết**.
+Some UIs split codes into six tiny boxes, block paste, and run aggressive countdowns, creating **needless barriers**.
 
-### Khuyến nghị
+### Recommendations
 
-- Có **nhãn đầy đủ**: “Mã xác minh gồm 6 chữ số” và mô tả phương thức đang dùng.
-- Cho phép **dán toàn bộ mã** và tích hợp tự điền khi nền tảng hỗ trợ, với thao tác người dùng thích hợp.
-- Có thể dùng **một ô nhập** với hỗ trợ phím số; nếu chia ô phải bảo đảm di chuyển bằng bàn phím, dán mã và trình đọc màn hình hoạt động đúng.
-- Không vô hiệu hóa **password manager, copy/paste hoặc công cụ hỗ trợ** một cách tùy tiện.
-- Không xóa toàn bộ form/giao dịch khi chỉ có lỗi mã.
-- Khi gửi sai, làm rõ trường lỗi và hướng giải quyết; không **đặt lại giới hạn thử sai**.
-- Khi OTP hết hạn, cho phép yêu cầu mã mới hoặc đổi phương thức trong policy.
+- Use a **full label**: "6-digit verification code" and identify the active method.
+- Allow **pasting the full code** and platform autofill where supported with appropriate user action.
+- Consider a **single numeric-friendly field**; if using split boxes, verify keyboard navigation, paste, and screen reader behavior work seamlessly.
+- Never arbitrarily disable **password managers, copy/paste, or assistive tools**.
+- Do not clear the entire form or transaction on a code typo.
+- On error, highlight the affected field and next step without **resetting attempt budgets**.
+- When an OTP expires, let users request a new code or switch methods within policy.
 
-**Tự điền SMS không tự là bằng chứng MFA đủ bảo đảm.** Verifier vẫn phải kiểm tra mã, thời hạn, account, request, one-use và giới hạn thử. Tính năng tự điền còn cần được đánh giá về quyền truy cập tin nhắn và nguy cơ phishing trong bối cảnh cụ thể.
+**SMS autofill does not by itself prove high-assurance MFA.** The verifier still checks code, expiry, account, request, single-use, and attempt limits. Autofill must also be evaluated for message-access permissions and phishing context.
 
-## 17. Đồng hồ và thông báo thời gian cho mọi người
+## 17. Timers and Time Notices for Everyone
 
-Một đồng hồ đếm ngược chỉ hiển thị bằng màu đỏ hoặc cập nhật mỗi giây có thể gây khó cho người dùng công nghệ hỗ trợ.
+A red countdown updating every second can overwhelm assistive-tech users.
 
-**Nên làm:**
+**Do:**
 
-- Hiển thị **mốc trạng thái dễ hiểu** như “Mã còn hiệu lực trong khoảng 1 phút” nếu giao diện có đủ dữ liệu, nhưng **server quyết định hạn thực tế**.
-- Không yêu cầu người dùng phải quan sát từng giây mới biết làm gì.
-- Tránh liên tục phát thông báo từng giây qua trình đọc màn hình; ưu tiên **thông báo ở các mốc hữu ích**, có nội dung ngắn.
-- Khi hết hạn, hiển thị hành động tiếp theo **“Lấy mã mới”** hoặc **“Dùng phương thức khác”**.
-- Không tự động xóa thông tin không bí mật người dùng đã nhập khi hết hạn.
-- Không dùng thay đổi màu hoặc biểu tượng đồng hồ là tín hiệu duy nhất.
-- Với thao tác cần thời gian nhiều hơn, cung cấp một **phương thức MFA tương đương** cho phép người dùng hoàn tất trong điều kiện phù hợp, thay vì tự hạ mức bảo đảm.
+- Show **clear milestone text** like "Code valid for about 1 minute" when accurate, while letting **the server enforce actual expiry**.
+- Never require watching every second tick down to know what to do.
+- Avoid announcing every second via screen reader live regions; prefer **brief milestone announcements**.
+- Upon expiration, show **"Get new code"** or **"Use another method."**
+- Preserve non-secret user input across code expiration.
+- Never rely solely on color shifts or clock icons.
+- For tasks needing extra time, offer an **equivalent-assurance MFA method** suited to the user rather than dropping assurance.
 
-**Đồng hồ client chỉ hỗ trợ trải nghiệm**, không được tính TTL bảo mật dựa duy nhất vào đồng hồ điện thoại/trình duyệt vốn có thể sai lệch.
+**Client timers are strictly UX aids**; never enforce security TTLs from phone or browser clocks that can drift or be manipulated.
 
-## 18. Chuyển giữa ứng dụng và thiết bị: giữ đúng ngữ cảnh
+## 18. Switching Between Apps and Devices: Preserve Context
 
-Một số người dùng mở website trên laptop và ứng dụng xác thực trên điện thoại; người khác mở cả hai trên cùng điện thoại rồi **chuyển ứng dụng**.
+Some users run websites on a laptop and authenticators on a phone; others run both on one phone and **switch apps**.
 
-Rủi ro trải nghiệm:
+UX pitfalls:
 
-- Khi quay lại browser, trang **tự tải lại** và xóa yêu cầu đang chờ.
-- Deep link mở sai tài khoản hoặc sai phiên.
-- Trình duyệt đã đóng tab hoặc hệ điều hành loại ứng dụng khỏi bộ nhớ.
-- Một phiên login khác đã mở trên cùng thiết bị; người dùng nhập mã vào nhầm màn hình.
-- Thông báo push đến trễ, không còn tương ứng yêu cầu mới.
+- Returning to the browser **reloads the page** and wipes the pending challenge.
+- Deep links open the wrong account or session.
+- The browser closes the tab or the OS kills the background app.
+- Another login tab is open on the same device; user types the code into the wrong screen.
+- Late push alerts arrive for an already-superseded prompt.
 
-**Thiết kế phù hợp:**
+**Sound design:**
 
-1. Duy trì **request ID và trạng thái phía server**, không chỉ trong bộ nhớ giao diện.
-2. Khi người dùng quay lại, tra trạng thái pending theo phiên hiện tại; nếu hết hạn thì giải thích.
-3. Hiển thị **mục đích và dịch vụ** đang được xác thực để người dùng tự đối chiếu.
-4. Không tự chấp nhận phản hồi từ một tab/tài khoản khác.
-5. Nếu dùng QR/number matching, thực hiện nghi thức được tiêu chuẩn và policy chấp nhận; không coi chỉ “hai thiết bị” là MFA.
-6. Có đường thao tác bằng bàn phím hoặc hỗ trợ khác khi việc quét QR không khả thi.
+1. Persist **request ID and state server-side**, not just in frontend memory.
+2. On return, look up the pending state for the current session; explain cleanly if expired.
+3. Display **purpose and service** being verified so users can cross-check.
+4. Never accept responses across mismatched tabs or accounts.
+5. For QR/number matching, follow standard- and policy-compliant ceremonies; two devices alone do not prove MFA.
+6. Provide keyboard/accessible alternatives when QR scanning is impossible.
 
-**Cùng thiết bị không nhất thiết có nghĩa thiếu kênh độc lập**, nhưng cần đánh giá mô hình đe dọa và giao thức riêng; một thiết bị bị chiếm quyền có thể là điểm lỗi chung.
+**Same-device flows do not automatically lack separation**, yet require evaluating threat models and protocols—a compromised device can become a single point of failure.
 
-## 19. Thông báo lỗi: rõ ràng với người dùng, tiết chế với kẻ tấn công
+## 19. Error Messages: Clear to Users, Careful Around Attackers
 
-| Tình huống | Cách diễn đạt nên dùng | Không nên |
-| --- | --- | --- |
-| OTP sai | “Mã không hợp lệ. Kiểm tra mã đang hiển thị và thử lại.” | Hiển thị số lần còn lại quá chi tiết nếu gây lộ chính sách bảo vệ |
-| OTP hết hạn | “Mã đã hết hiệu lực. Hãy dùng mã mới hoặc chọn phương thức khác.” | “Đăng nhập thất bại” không giải thích đường tiếp tục |
-| Không nhận SMS | “Tin nhắn có thể đến chậm. Bạn có thể chờ hoặc gửi lại sau khi nút khả dụng.” | Tự gửi 10 SMS liên tiếp |
-| Push đến chậm | “Chưa nhận xác nhận. Chỉ chấp thuận yêu cầu do bạn vừa khởi tạo.” | “Cứ bấm đồng ý trên điện thoại” |
-| Mất mạng | “Kết nối bị gián đoạn. Kết quả chưa xác định; hãy kết nối lại để kiểm tra.” | Ghi “sai mã” khi server chưa phản hồi |
-| Đổi phương thức | “Bạn đang chuyển sang khóa bảo mật. Yêu cầu trước sẽ không còn dùng cho lượt này.” | Giữ đồng thời nhiều thử thách có thể cấp quyền |
-| Không có phương thức hợp lệ | “Không thể tiếp tục bằng các phương thức hiện có. Xem cách khôi phục tài khoản.” | Cho nút “Bỏ qua MFA” |
-| Quá nhiều thử sai | “Tạm thời chưa thể xác minh. Hãy thử lại theo hướng dẫn hoặc liên hệ hỗ trợ chính thức.” | Tiết lộ chi tiết thuật toán chống đoán |
-| Nghi request lạ | “Nếu bạn không bắt đầu đăng nhập này, hãy từ chối và báo cáo.” | Khuyến khích chia sẻ OTP với nhân viên hỗ trợ |
+| Scenario | Recommended phrasing | Avoid |
+|---|---|---|
+| Wrong OTP | "Invalid code. Check the current code and try again." | Revealing exact remaining guesses if that aids policy probing |
+| Expired OTP | "This code has expired. Use a new code or choose another method." | "Login failed" with no continuation path |
+| SMS not received | "Messages may be delayed. Wait briefly or resend once available." | Automatically blasting 10 SMS messages |
+| Delayed push | "No confirmation received yet. Approve only prompts you just started." | "Just tap Approve on your phone" |
+| Network drop | "Connection lost. Result uncertain; reconnect to verify." | Saying "wrong code" when server never replied |
+| Method switch | "Switching to security key. The prior prompt will no longer work for this attempt." | Leaving multiple live challenges capable of granting access |
+| No valid method left | "Cannot continue with current methods. View account recovery options." | Showing a "Skip MFA" button |
+| Too many failures | "Unable to verify right now. Wait and retry or contact official support." | Exposing anti-brute-force algorithm thresholds |
+| Suspected unknown request | "If you did not start this login, deny and report it." | Encouraging users to read OTPs to support |
 
-Không nên biến thông báo quá chung thành **mù thông tin** khiến người dùng liên tục thử lại. Nhưng trong giai đoạn chưa đủ xác thực, tránh những thông điệp giúp dò tài khoản hoặc danh sách phương tiện đã đăng ký.
+Never turn neutrality into **useless vagueness** that leaves users hammering retry. At the same time, before sufficient verification, avoid messages that enable account enumeration or leak enrolled factors.
 
-## 20. Chống lạm dụng mà không gây khóa oan
+## 20. Anti-Abuse Without False Lockouts
 
-**Khó khăn:** nếu giới hạn quá chặt, người dùng mạng kém dễ bị khóa. Nếu quá lỏng, kẻ tấn công có thể dò OTP, gây spam push hoặc khai thác chuyển phương thức.
+**Tension:** overly strict limits lock out users on poor networks; overly loose limits invite OTP guessing, push spam, or method-hopping abuse.
 
-Phân tầng biện pháp:
+Layered controls:
 
-- **Rate limit xác minh mã** ở mức yêu cầu, account và các tín hiệu phù hợp.
-- **Giới hạn gửi lại** theo kênh nhận và thời gian, chống spam tới số/email.
-- **Giới hạn push** để giảm MFA fatigue.
-- **Không reset toàn bộ lỗi thử mã** chỉ vì người dùng đổi phương thức hoặc tải lại trang.
-- Cân nhắc thời gian chờ tăng dần khi có hành vi bất thường, nhưng tránh cơ chế mà người lạ có thể dễ dàng gây **khóa vĩnh viễn** tài khoản hợp lệ.
-- Có đường **hỗ trợ/khôi phục chính thức** khi bị khóa sai hoặc không còn phương tiện.
-- Kiểm tra thay đổi phương thức nhiều lần nhằm né policy, nhưng không tự coi mỗi lần người dùng chọn lại là hành vi xấu.
+- **Verify rate limits** scoped per request, account, and relevant signals.
+- **Resend limits** per destination channel and window to stop SMS/email flooding.
+- **Push caps** to prevent MFA fatigue.
+- **Preserve failure counters** across method switches and page reloads.
+- Use progressive backoff for anomalies while avoiding mechanisms where strangers can **permanently lock out** legitimate accounts.
+- Maintain **official support/recovery** for false lockouts or lost devices.
+- Monitor repeated method switches for policy-evasion attempts without assuming every switch is malicious.
 
-NIST SP 800-63B-4 và OWASP đều coi **giới hạn thử, bảo vệ OTP, vòng đời authenticator và chống replay** là các thành phần quan trọng. Các ngưỡng số lần cụ thể phải theo **tiêu chuẩn/chính sách được áp dụng**, không suy từ ví dụ UX trong bài.
+Both NIST SP 800-63B-4 and OWASP treat **attempt limits, OTP protection, authenticator lifecycle, and replay prevention** as core controls. Exact numeric thresholds must follow **applicable standards and policy**, never hardcoded UX examples.
 
-## 21. Ba tình huống thực tế
+## 21. Three Real-World Scenarios
 
-### Tình huống A – SMS đến sau khi người dùng đã đổi sang passkey
+### Scenario A — SMS Arrives After Switching to Passkey
 
-**Bối cảnh:** người dùng nhập mật khẩu, yêu cầu SMS; sau 40 giây chưa nhận được mã, họ chọn **Dùng passkey**. SMS đến muộn khi WebAuthn đang mở.
+**Context:** User enters password, requests SMS; after 40 seconds with no text, clicks **Use passkey**. The SMS arrives while WebAuthn is open.
 
-**Luồng mong đợi:**
+**Expected flow:**
 
-1. Verifier đánh dấu thử thách SMS của **lượt đang chờ** không còn được dùng để hoàn tất lượt này.
-2. Tạo WebAuthn challenge mới, giữ account/session/purpose và mức yêu cầu.
-3. Giao diện hiển thị rõ người dùng đang dùng **passkey**, không tự điền SMS vào form còn sót.
-4. Nếu SMS cũ được gửi xác minh do thao tác trễ, verifier **từ chối theo trạng thái yêu cầu**.
-5. Nếu passkey thành công, verifier hoàn tất đúng một lần; không tạo thêm session/giao dịch từ SMS đến muộn.
+1. Verifier marks the SMS challenge for **this pending attempt** invalid for completion.
+2. Creates a fresh WebAuthn challenge keeping account/session/purpose and assurance level.
+3. UI clearly shows **passkey** is active and does not auto-submit SMS into leftover fields.
+4. If the late SMS is submitted, verifier **rejects it per request state**.
+5. If passkey passes, verifier completes exactly once; no duplicate session/transaction from the late SMS.
 
-**Bài học:** trải nghiệm đổi phương thức cần **đồng bộ trạng thái server**, không chỉ đổi màn hình.
+**Lesson:** method switching requires **server-side state synchronization**, not just swapping UI views.
 
-### Tình huống B – TOTP đổi mã ngay lúc người dùng nhập
+### Scenario B — TOTP Rotates Mid-Typing
 
-**Bối cảnh:** người dùng mở app TOTP lúc đồng hồ sắp sang chu kỳ mới, gõ chậm, mã không được chấp nhận.
+**Context:** User opens TOTP near the end of an interval, types slowly, and the code fails.
 
-**Luồng mong đợi:**
+**Expected flow:**
 
-1. Thông báo **“Mã không hợp lệ hoặc đã hết hiệu lực”** và hướng dẫn lấy mã đang hiển thị mới nhất.
-2. Không yêu cầu người dùng gỡ ứng dụng hoặc quét lại QR.
-3. Không tự mở rộng cửa sổ TOTP quá rộng để sửa lỗi.
-4. Nếu lỗi tái diễn, kiểm tra đồng bộ ngày giờ và thử yếu tố hợp lệ khác.
-5. Giữ ngân sách chống đoán và ghi trạng thái an toàn.
+1. Show **"Code invalid or expired"** and guide entering the newest displayed code.
+2. Do not tell the user to reinstall the app or rescan the QR code.
+3. Do not arbitrarily widen TOTP acceptance windows to hide the error.
+4. If failures persist, advise checking automatic time sync and offer another valid factor.
+5. Maintain guessing budgets and safe state tracking.
 
-**Bài học:** TOTP sinh offline không phụ thuộc SMS, nhưng **thời gian thiết bị và thời gian verifier** ảnh hưởng khả năng chấp nhận.
+**Lesson:** offline TOTP avoids SMS delays, yet **device and verifier clock alignment** governs acceptance.
 
-### Tình huống C – Push được duyệt nhưng laptop mất Wi-Fi
+### Scenario C — Push Approved While Laptop Loses Wi-Fi
 
-**Bối cảnh:** người dùng bắt đầu step-up ở laptop, nhận push trên điện thoại và chấp thuận đúng yêu cầu. Laptop mất mạng trước khi nhận phản hồi.
+**Context:** User starts step-up on a laptop, approves push on phone, and laptop loses Wi-Fi before receiving the response.
 
-**Luồng mong đợi:**
+**Expected flow:**
 
-1. Ứng dụng ghi **“Kết nối gián đoạn, đang kiểm tra kết quả”**, không ghi ngay thất bại.
-2. Khi mạng trở lại, client **tra trạng thái** của yêu cầu hiện tại.
-3. Nếu verifier đã ghi nhận thành công và session còn hợp lệ, giao diện tiếp tục đúng mục đích.
-4. Nếu server chưa xử lý hoặc yêu cầu đã hết hạn, mở lối thử lại hợp lệ; không chấp nhận push cũ ngoài hạn.
-5. Không cho một phản hồi push cấp quyền **hai lần** hoặc phê duyệt giao dịch khác.
+1. App displays **"Connection interrupted, checking status"** instead of failing outright.
+2. Once online, client **polls/checks status** for the active request.
+3. If verifier recorded success and the session remains valid, UI proceeds for the exact purpose.
+4. If unprocessed or expired, offer a valid retry path; reject expired late pushes.
+5. Never let one push response authorize **twice** or approve a different transaction.
 
-**Bài học:** khả năng phục hồi sau lỗi mạng phải giữ tính **one-use, session binding và transaction binding**.
+**Lesson:** network recovery must uphold **single-use, session binding, and transaction binding**.
 
-## 22. Khi nào phải chuyển sang khôi phục tài khoản?
+## 22. When Must the Flow Escalate to Account Recovery?
 
-**Đổi phương thức trong phiên** chỉ phù hợp khi vẫn còn **authenticator đã đăng ký và được chính sách cho phép**.
+**In-session method switching** applies only when a **registered, policy-compliant authenticator** remains usable.
 
-Cần quy trình recovery riêng khi:
+Dedicated recovery is required when:
 
-- Người dùng **mất mọi thiết bị** hoặc không còn credential hợp lệ.
-- Authenticator đã bị khóa, bị thu hồi hoặc hỏng không thể dùng.
-- Số điện thoại/email khôi phục đã thay đổi/không còn thuộc quyền kiểm soát.
-- Người dùng không thể đáp ứng mức bảo đảm yêu cầu bằng bất kỳ phương thức đang có.
-- Có dấu hiệu tài khoản bị chiếm và thông tin liên hệ hoặc yếu tố hiện hữu không còn tin cậy.
+- The user **lost all devices** or has no valid credentials left.
+- Authenticators are locked, revoked, or physically broken.
+- Recovery phone/email changed or is no longer controlled by the user.
+- Remaining methods cannot satisfy the required assurance level.
+- Compromise is suspected and current contacts or factors are untrusted.
 
-Recovery phải kiểm tra **quyền kiểm soát tài khoản** bằng bằng chứng thay thế và quản lý **liên kết phương tiện mới**, không mặc định xóa MFA. Sau đó cần xét **session/token cũ**, thông báo thay đổi và yêu cầu xác thực mới đúng mức bảo đảm.
+Recovery must verify **account ownership** via alternative evidence and manage **binding new authenticators**, rather than simply turning off MFA. Review **existing sessions/tokens**, send alerts, and require fresh authentication at the required assurance level.
 
-**Đừng “giúp” người dùng bằng cách âm thầm đăng ký một số mới từ màn hình chọn phương thức**, bởi kẻ tấn công cũng có thể khai số do họ kiểm soát.
+**Never "help" users by letting them register a brand-new phone number straight from the method switcher**, as attackers could supply a number they control.
 
-## 23. Kiểm thử chức năng, bảo mật và tiếp cận
+## 23. Functional, Security, and Accessibility Testing
 
-Các kiểm thử chỉ thực hiện trong **môi trường/tài khoản/thiết bị được ủy quyền**.
+Run tests only in **authorized environments, accounts, and devices**.
 
-| Ca kiểm thử | Kết quả mong đợi |
-| --- | --- |
-| SMS OTP đến muộn sau khi chuyển sang passkey | Mã cũ không hoàn tất yêu cầu đã chuyển |
-| Đổi phương thức nhiều lần | Chỉ có thử thách được phép hiện hành; chống spam và sai trạng thái |
-| Phương thức thay thế yếu hơn policy | Không được chọn hoặc bị từ chối tại verifier |
-| Thử đổi sang authenticator chưa đăng ký | Không được dùng; chuyển sang recovery khi thích hợp |
-| Một mã OTP đã dùng gửi lại | Từ chối replay |
-| Hai request xác minh đồng thời | Chỉ một lần tiêu thụ/chấp nhận theo policy |
-| OTP do server phát đã hết hạn | Có đường xin mã mới và không chấp nhận mã cũ |
-| “Gửi lại TOTP” | Giao diện hướng dẫn lấy mã trong app, không giả vờ server gửi seed/mã |
-| Đồng hồ TOTP sai | Có hướng dẫn an toàn; không tự mở cửa sổ xác minh quá rộng |
-| Push nhận sau khi yêu cầu đã hủy | Không được phép duyệt yêu cầu cũ |
-| Gửi push hàng loạt | Bị giới hạn; có chức năng từ chối/báo cáo |
-| Mất mạng trước khi request xác minh đến server | Có trạng thái chưa hoàn tất và lối thử lại |
-| Mất mạng sau khi server chấp nhận mã | Khi kết nối lại hiển thị kết quả từ server, không chấp nhận OTP lần hai |
-| Đăng xuất trong lúc MFA pending | Yêu cầu cũ không cấp quyền |
-| Account bị khóa/thu hồi quyền giữa chừng | Kết quả MFA không bỏ qua trạng thái tài khoản |
-| Phiên tab A dùng kết quả MFA của tab B | Không tự hoàn tất sai session/purpose |
-| Trình đọc màn hình báo OTP hết hạn | Có thông báo trạng thái dễ nhận biết, không phát từng giây |
-| Chỉ dùng bàn phím để chọn yếu tố và xác minh | Hoàn thành hành trình không cần chuột |
-| Dán toàn bộ mã vào ô nhập | Hoạt động đúng, không chặn paste tùy tiện |
-| Phóng to nội dung và màn hình nhỏ | Nút/chữ không mất và không bị che, có thể thao tác |
-| Người dùng không thể dùng sinh trắc | Có phương thức kích hoạt/đăng nhập phù hợp đạt policy |
-| SMS không nhận được do roaming | Có lựa chọn khác nếu đã đăng ký và được phép |
-| Nhấn gửi lại liên tục | Không gây flood, không reset ngân sách thử sai |
-| Không còn phương thức nào | Chỉ dẫn recovery an toàn; không có nút bỏ MFA |
-| Thông báo lỗi có liên kết lạ | Không dẫn người dùng nhập OTP vào miền giả |
-| API gọi trực tiếp bỏ qua giao diện MFA | Server vẫn enforce assurance/độ mới/mục đích |
+| Test case | Expected result |
+|---|---|
+| Late SMS OTP submitted after switching to passkey | Old code cannot complete the switched request |
+| Repeated method switching | Only the current permitted challenge stays active; spam and state drift blocked |
+| Switching to a factor weaker than policy | Not offered or rejected by verifier |
+| Attempting to switch to an unregistered authenticator | Disallowed; directed to recovery where appropriate |
+| Replaying an already-used OTP | Replay rejected |
+| Two simultaneous verification submits | Accepted/consumed at most once per policy |
+| Server-issued OTP expired | Fresh-code path works; expired code rejected |
+| "Resend TOTP" | UI directs checking the app rather than pretending server resends seeds/codes |
+| Skewed TOTP clock | Safe guidance; acceptance window not stretched overly wide |
+| Push approved after request cancelled | Stale approval cannot succeed |
+| Push bombing | Rate-limited; deny/report controls available |
+| Network drops before submit reaches server | Incomplete state preserved with clean retry |
+| Network drops after server accepts code | Reconnect displays server result; OTP not accepted a second time |
+| Logout while MFA pending | Prior request cannot grant access |
+| Account locked/revoked mid-flow | MFA success does not override account status |
+| Tab A session tries using Tab B MFA result | Cannot cross-complete wrong session/purpose |
+| Screen reader announces OTP expiry | Clear status notice without per-second spam |
+| Keyboard-only factor selection and verification | Entire journey operable without mouse |
+| Pasting full code into input | Works cleanly without arbitrary paste blocking |
+| Zoomed text and narrow viewport | Buttons/copy unclipped and operable |
+| User unable to use biometrics | Compliant activation/login option available |
+| SMS unreachable while roaming | Another registered, permitted method selectable |
+| Spamming resend | Does not flood channel or reset failure budgets |
+| No methods left | Safe recovery guidance; no "Skip MFA" button |
+| Error message with suspicious link | Never tricks users into typing OTPs on fake domains |
+| API called directly bypassing MFA UI | Server still enforces assurance, freshness, and purpose |
 
-**Kiểm thử bằng công nghệ hỗ trợ thật**, gồm ít nhất bàn phím, trình đọc màn hình và phóng to nội dung trên các nền tảng mục tiêu; chỉ nhìn vào ảnh màn hình hoặc chạy công cụ tự động chưa đủ chứng minh trải nghiệm tiếp cận đạt yêu cầu.
+**Test with real assistive technologies**—at minimum keyboard, screen reader, and zoom on target platforms; visual inspection or automated scans alone cannot prove accessible usability.
 
-## 24. Bài tập tự đánh giá
+## 24. Self-Check Questions
 
-**Câu 1.** Người dùng đang chờ SMS, chọn passkey rồi nhận SMS muộn. Có nên chấp nhận cả hai để “trải nghiệm tốt hơn” không?
+**Q1.** A user waiting on SMS switches to passkey, then receives the late SMS. Should both be accepted for "better UX"?
 
-**Đáp án:** Không. Verifier phải có trạng thái rõ về phương thức/challenge được phép và xử lý phản hồi đến muộn; nếu phương thức cũ đã hủy thì không dùng nó để hoàn tất lượt đang chờ.
+**A:** No. The verifier must track a single valid method/challenge state and reject late responses once the prior method was cancelled.
 
-**Câu 2.** TOTP trên điện thoại không có mạng có thể tạo mã không?
+**Q2.** Can a phone without network access still generate TOTP codes?
 
-**Đáp án:** **Thường có**, vì mã dựa vào seed và đồng hồ. Nhưng xác minh đăng nhập từ xa vẫn cần verifier nhận và kiểm tra mã; đồng hồ lệch cũng có thể gây từ chối.
+**A:** **Usually yes**, because TOTP uses the seed and local clock. However, remote login verification still requires sending the code to the verifier, and clock drift can cause rejection.
 
-**Câu 3.** Tại sao không nên chặn dán mã OTP để “bắt người dùng gõ bằng tay”?
+**Q3.** Why shouldn't OTP pasting be blocked to "force manual typing"?
 
-**Đáp án:** Điều đó gây khó cho công cụ hỗ trợ và người dùng có hạn chế vận động/nhận thức, nhưng không làm verifier chống phishing hay replay tốt hơn. Phải bảo vệ ở phía server và hỗ trợ copy/paste phù hợp.
+**A:** Blocking paste harms assistive-tech users and people with motor or cognitive barriers without stopping phishing or replay. Enforce defenses server-side while supporting safe copy/paste.
 
-**Câu 4.** Người dùng bấm xác minh, mạng ngắt; giao diện không biết kết quả. Có nên coi là sai mã và trừ lượt ngay trên client?
+**Q4.** User clicks Verify and the network drops; the client doesn't know the outcome. Should the client assume wrong code and decrement retries locally?
 
-**Đáp án:** Không. Cần xác định **server có nhận/xác minh không** và đồng bộ lại trạng thái. Không tự quyết định thành công/thất bại ở client.
+**A:** No. Determine **whether the server received and verified the code** and sync state from the server rather than guessing pass/fail on the client.
 
-**Câu 5.** Ứng dụng yêu cầu FIDO2 chống phishing nhưng nút “Dùng phương thức khác” cho chuyển sang SMS OTP. Có vấn đề gì?
+**Q5.** An app mandates phishing-resistant FIDO2, yet "Use another method" lets users switch to SMS OTP. What is the flaw?
 
-**Đáp án:** Đây có thể là **downgrade**. Tập phương thức đổi phải giữ các yêu cầu bảo đảm bắt buộc; nếu không còn phương thức đủ mức, từ chối hoặc dùng quy trình recovery/ngoại lệ hợp lệ riêng, không tự đánh dấu đã đạt chuẩn.
+**A:** That creates a **downgrade**. Switchable options must uphold required assurance floors; if none qualify, deny or route to a separate controlled recovery/exception process.
 
-**Câu 6.** Một người dùng không thể quét QR do hạn chế thị giác. Có phải nên bỏ MFA?
+**Q6.** A user cannot scan QR codes due to low vision. Should MFA be disabled for them?
 
-**Đáp án:** Không. Cần lối xác thực tương đương và có thể tiếp cận, chẳng hạn phương thức sử dụng bàn phím/PIN hoặc authenticator phù hợp. Khả năng tiếp cận không đồng nghĩa giảm bảo đảm.
+**A:** No. Provide an equivalent, accessible authentication path—such as keyboard/PIN-capable methods or suitable authenticators. Accessibility never means lowering assurance.
 
-**Câu 7.** Người dùng gửi lại SMS ba lần rồi chọn push; hệ thống cấp lại toàn bộ ngân sách thử sai cho phương thức mới. Rủi ro?
+**Q7.** A user retries SMS three times then switches to push, and the system resets the full failure budget for the new method. What is the risk?
 
-**Đáp án:** Kẻ tấn công có thể **lách giới hạn thử** bằng cách đổi phương thức liên tục. Giới hạn cần được quản lý ở những phạm vi phù hợp (tài khoản, yêu cầu, kênh) và không reset tùy tiện.
+**A:** Attackers can **bypass attempt limits** by hopping across methods. Manage budgets at appropriate scopes (account, request, channel) without resetting arbitrarily.
 
-## 25. Checklist thiết kế hành trình MFA
+## 25. MFA Journey Design Checklist
 
-### Trạng thái và bảo mật
+### State and Security
 
-- [ ] Đã phân biệt **thử lại, gửi lại, đổi phương thức, hủy và recovery**.
-- [ ] Verifier lưu **account, session/request, purpose, required assurance và trạng thái challenge**.
-- [ ] Đổi phương thức chỉ chọn trong **tập yếu tố đã đăng ký, đang hoạt động và đủ mức bảo đảm**.
-- [ ] Chuyển phương thức/hủy/hết hạn có quy tắc cho **kết quả đến muộn**.
-- [ ] TTL và việc dùng lại mã được kiểm tra phía **server**, không tin đồng hồ client.
-- [ ] Chống replay và yêu cầu đồng thời bằng cập nhật trạng thái nguyên tử hoặc cơ chế tương đương.
-- [ ] Giới hạn thử và gửi lại không bị xóa vô điều kiện khi chuyển yếu tố.
-- [ ] Không tự hạ từ phishing-resistant sang OTP yếu hơn nếu chính sách không cho.
-- [ ] Không có đường “Bỏ qua MFA” khi mất kết nối hoặc không nhận được mã.
-- [ ] Đường recovery tách biệt, có xác minh và kiểm soát liên kết yếu tố mới.
+- [ ] Distinguished **retry, resend, method switch, cancel, and recovery**.
+- [ ] Verifier stores **account, session/request, purpose, required assurance, and challenge state**.
+- [ ] Method switching selects only from **registered, active, policy-compliant factors**.
+- [ ] Switching, cancellation, and expiry define rules for **late callbacks/responses**.
+- [ ] TTL and single-use are enforced **server-side**, never trusting client clocks.
+- [ ] Replay and concurrent requests prevented via atomic state updates or equivalent.
+- [ ] Attempt and resend budgets are not unconditionally wiped on method switches.
+- [ ] No silent downgrade from phishing-resistant methods to weaker OTPs against policy.
+- [ ] No "Skip MFA" bypass on network loss or missing codes.
+- [ ] Recovery is separate, identity-verified, and controls binding new factors.
 
-### Trải nghiệm và khả năng tiếp cận
+### Experience and Accessibility
 
-- [ ] Người dùng biết **đang xác minh cho mục đích nào** và phương thức hiện hành.
-- [ ] Có **Dùng phương thức khác**, **Thử lại** hoặc **Hủy** ở những trạng thái phù hợp.
-- [ ] Thông báo hết hạn và lỗi mạng nêu **hành động tiếp theo rõ ràng**.
-- [ ] Gửi lại mã theo đúng cơ chế SMS/TOTP/push/passkey, không đánh đồng.
-- [ ] Có hỗ trợ **copy/paste, password manager/tự điền** khi phù hợp.
-- [ ] Điều hướng bằng bàn phím, trình đọc màn hình, phóng to và thiết bị chạm được kiểm thử.
-- [ ] Không chỉ dùng màu sắc, âm thanh hoặc đồng hồ nhảy mỗi giây để truyền trạng thái.
-- [ ] Không yêu cầu người dùng nhớ/chép thông tin một cách không cần thiết; đã đối chiếu WCAG 2.2.
-- [ ] Có lựa chọn đạt mức bảo đảm cho người không có smartphone hoặc không thể dùng sinh trắc.
-- [ ] Không xóa dữ liệu giao dịch không bí mật chỉ vì hết hạn OTP.
+- [ ] Users know **what purpose they are verifying for** and which method is active.
+- [ ] **Use another method**, **Retry**, or **Cancel** appear at appropriate states.
+- [ ] Expiration and network messages specify **clear next steps**.
+- [ ] Resend behavior matches SMS, TOTP, push, and passkey mechanics accurately.
+- [ ] **Copy/paste and password managers/autofill** work where appropriate.
+- [ ] Keyboard navigation, screen readers, zoom, and touch targets are tested.
+- [ ] Status never relies on color, audio, or per-second timer ticks alone.
+- [ ] Avoids unnecessary memorization/transcription; checked against WCAG 2.2.
+- [ ] Compliant options exist for users without smartphones or unable to use biometrics.
+- [ ] Non-secret transaction inputs are preserved when OTPs expire.
 
-### Vận hành
+### Operations
 
-- [ ] Khi mạng phục hồi, giao diện **đối chiếu trạng thái server**.
-- [ ] Có idempotency/chống thực thi trùng cho các thao tác có hậu quả.
-- [ ] Push có giới hạn tần suất, từ chối và báo cáo yêu cầu lạ.
-- [ ] Log ghi request ID, loại phương thức, trạng thái/lỗi và thời điểm **không lộ OTP/seed/token**.
-- [ ] Đã kiểm thử các luồng mạng chập chờn, mã trễ, đổi tab, session revoke và API trực tiếp.
-- [ ] Có hướng dẫn hỗ trợ chính thức, không khuyến khích chia sẻ OTP hoặc truy cập link lạ.
-- [ ] Đã đánh giá tác động bảo mật của **mọi phương thức dự phòng** chứ không chỉ luồng chính.
+- [ ] UI **reconciles server state** when connectivity returns.
+- [ ] Idempotency prevents duplicate execution of impactful actions.
+- [ ] Push includes rate limits, deny, and suspicious-request reporting.
+- [ ] Logs capture request ID, method type, state/error, and timestamp **without leaking OTPs/seeds/tokens**.
+- [ ] Tested flaky networks, delayed codes, tab switching, session revocation, and direct API calls.
+- [ ] Official support guidance avoids secret sharing or untrusted links.
+- [ ] Security impact of **every fallback path** is evaluated alongside the primary path.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Đổi phương thức không phải khôi phục tài khoản**; chỉ đổi giữa các yếu tố đã liên kết và đủ mức bảo đảm.
-- **Hết hạn mã là một trạng thái bình thường** cần có lối tiếp tục hợp lệ, không phải lý do bỏ MFA.
-- **TOTP có thể sinh offline, nhưng verifier vẫn cần nhận bằng chứng**; SMS, push và WebAuthn có cơ chế thử lại khác nhau.
-- **Mất kết nối không chứng minh thành công hoặc thất bại**. Trạng thái phải được đồng bộ lại từ verifier.
-- **Chống replay, rate limit, session binding và bảo đảm phương thức** phải tồn tại dù giao diện đổi nhiều lần.
-- **Trải nghiệm dễ tiếp cận giúp người dùng duy trì MFA mạnh**: hỗ trợ dán mã, trình đọc màn hình, bàn phím, thời gian và phương thức thay thế phù hợp.
-- **Không để một luồng fallback yếu hơn phá toàn bộ chính sách.** Khi không còn yếu tố đáp ứng, chuyển sang recovery được bảo vệ.
+- **Method switching is not account recovery**; switch only among bound, assurance-compliant factors.
+- **Code expiration is a normal state** needing clean continuation, never an excuse to disable MFA.
+- **TOTP generates offline, yet verifiers still check proof**; SMS, push, and WebAuthn each retry differently.
+- **Lost connectivity proves neither success nor failure.** Re-sync state from the verifier.
+- **Replay defense, rate limits, session binding, and method assurance** must hold no matter how often the UI switches methods.
+- **Accessible UX sustains strong MFA:** support pasting, screen readers, keyboards, reasonable timing, and proper alternatives.
+- **Never let a weaker fallback undermine the entire policy.** When no compliant factor remains, escalate to protected recovery.
 
-### Tài liệu tham khảo
+### References
 
-- [W3C – Web Content Accessibility Guidelines (WCAG) 2.2](https://www.w3.org/TR/WCAG22/): Accessible Authentication, keyboard access, timing, status messages, target size và hỗ trợ công nghệ trợ năng.
-- [W3C – Understanding Accessible Authentication (Minimum)](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum.html): giảm yêu cầu kiểm tra chức năng nhận thức khi xác thực, hỗ trợ công cụ và phương thức thay thế.
-- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): OTP, OOB, phương thức bị hạn chế, giới hạn thử, xác thực lại và vòng đời authenticator.
-- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): lựa chọn yếu tố, MFA fatigue, thay phương tiện và recovery.
-- [OWASP – Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): error messages, login throttling, reauthentication và khả năng chống lạm dụng.
-- [OWASP – Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): phiên, timeout, bảo vệ token và thu hồi.
-- [W3C – Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/): challenge, RP/origin binding, UP/UV và xác minh phản hồi passkey.
+- [W3C – Web Content Accessibility Guidelines (WCAG) 2.2](https://www.w3.org/TR/WCAG22/): Accessible Authentication, keyboard access, timing, status messages, target size, and assistive-technology support.
+- [W3C – Understanding Accessible Authentication (Minimum)](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum.html): reducing cognitive function tests during authentication, assisting tools, and alternatives.
+- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): OTP, OOB, restricted methods, attempt limits, reauthentication, and authenticator lifecycle.
+- [OWASP – Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): factor choices, MFA fatigue, factor replacement, and recovery.
+- [OWASP – Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): error messages, login throttling, reauthentication, and abuse prevention.
+- [OWASP – Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): sessions, timeouts, token protection, and revocation.
+- [W3C – Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/): challenges, RP/origin binding, UP/UV, and passkey verification.
 
-**Phạm vi:** Các mốc thời gian, mô hình trạng thái và thông điệp ví dụ chỉ giúp thiết kế/đánh giá UX–security. Tiêu chí WCAG và bảo đảm MFA cần được đối chiếu **phiên bản tiêu chuẩn, công nghệ mục tiêu, chính sách tổ chức và thử nghiệm với người dùng/công nghệ hỗ trợ**; không tự tuyên bố đạt tuân thủ chỉ vì đã có nút “Dùng phương thức khác”.
+**Scope:** Timing values, state models, and sample copy here guide UX–security design and review. WCAG conformance and MFA assurance must be verified against the **applicable standard version, target technologies, organizational policy, and testing with real users/assistive tools**—never claim compliance merely because a "Use another method" button exists.

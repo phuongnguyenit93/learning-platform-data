@@ -1,65 +1,65 @@
-# Data leakage test: Kiểm thử rò rỉ dữ liệu theo quyền, mục đích và vòng đời
+# Data leakage test: testing data leakage by permission, purpose, and lifecycle
 
-Một nhóm phát triển Spring Boot xây API quản lý lịch hẹn đa tenant. Kiểm thử chức năng hiện tại chỉ xác minh HTTP 200, dữ liệu đúng định dạng và thời gian phản hồi. Khi một developer bổ sung trường `secondaryEmail` vào `CustomerDTO`, endpoint báo cáo bắt đầu trả trường đó dù giao diện không hiển thị. Trong một lần kiểm thử lỗi, middleware ghi nguyên request body và bearer token vào APM; một Kafka dead-letter topic giữ bản payload chứa ghi chú hỗ trợ; bộ dữ liệu kiểm thử được khôi phục từ production snapshot rồi đính kèm thành artifact trong pipeline CI. Không có lỗi giao dịch nào xảy ra, nhưng dữ liệu đã đi qua những ranh giới không được phép.
+A Spring Boot development team builds a multi-tenant appointment management API. Existing functional tests only verify HTTP 200, valid data format, and response time. When a developer adds the `secondaryEmail` field to `CustomerDTO`, the reporting endpoint starts returning that field even though the UI does not display it. During an error test, middleware logs the entire request body and bearer token to APM; a Kafka dead-letter topic retains payloads containing support notes; and the test dataset is restored from a production snapshot and then attached as an artifact in the CI pipeline. No transaction errors occurred, yet data crossed unauthorized boundaries.
 
-**Data leakage test** là hoạt động kiểm chứng có hệ thống rằng **dữ liệu không xuất hiện, không được đọc, không bị phát tán hoặc tồn lâu hơn phạm vi đã phê duyệt** ở những điểm mà actor, mục đích, data class, người nhận, môi trường, thời điểm hoặc vòng đời không cho phép. Nó không chỉ tìm password trong source code; nó còn kiểm trường/dòng thừa trong API, cross-tenant access, error response, logs, cache, queue, storage, export, CI artifacts, vendor và dữ liệu đã xóa xuất hiện trở lại.
+**Data leakage testing** is the systematic verification that **data does not appear, is not read, is not disseminated, or does not persist beyond its approved scope** at any point where the actor, purpose, data class, recipient, environment, timing, or lifecycle forbids it. It does not merely search for passwords in source code; it also checks excess fields/rows in APIs, cross-tenant access, error responses, logs, caches, queues, storage, exports, CI artifacts, vendors, and deleted data reappearing.
 
-Bài thuộc chương **Development và testing** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module hướng tới thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến mục đích sử dụng và phạm vi chia sẻ; thực hành masking, hạn chế thu thập, retention, xóa và bảo vệ log/bản sao/dữ liệu kiểm thử. Vì thế, một bài **Data leakage test** tốt phải kiểm tra **cả sự hiện diện của dữ liệu không cần thiết và sự thiếu vắng dữ liệu bị cấm** trên đường dữ liệu thực, không chỉ đọc một bảng cấu hình bảo mật.
+This lesson belongs to the **Development and testing** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module aims to design data classification and minimization policies from inventory and sensitivity labeling to usage purpose and sharing scope; and to practice masking, collection limitation, retention, deletion, and protecting logs, copies, and test data throughout the lifecycle. Accordingly, a good **Data leakage test** must check **both the absence of prohibited data and the presence of only necessary data** along actual data paths, rather than just reading a security configuration table.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **data leakage**, **data breach**, **over-sharing**, **unauthorized processing**, **training/test leakage trong ML**, **secret leakage** và **privacy inference**.
-- Xác định các data sinks đáng kiểm tra: API/body/headers, SQL, message key/value/headers, logs/APM, search/cache, exports, files, cloud buckets, CI/CD, analytics, AI/RAG, vendor.
-- Thiết kế **test oracle** dựa trên purpose, classification, approved field/row scope, principal, recipient, time và retention.
-- Dùng **synthetic fixtures**, fake identifiers, scoped canary markers và safe test endpoints để tìm dữ liệu không được phép mà không nhân bản PII production.
-- Viết kiểm thử **positive/negative, unit, contract, integration, authorization, egress, lifecycle, restore, mutation và regression**.
-- Phát hiện **mass assignment, IDOR/BOLA, excessive data exposure, cross-tenant, nested field leaks, GraphQL over-fetching, raw error/debug logs và retry/DLQ reappearance**.
-- Kiểm tra an toàn dữ liệu trong **test/staging, database snapshot, seed, backups, CI artifacts và exception reporting**.
-- Xây ví dụ **JUnit 5, Spring Boot MockMvc, database/RLS tests, JSON schema, YAML policy, SQL và Mermaid**.
-- Đưa ra bằng chứng **PASS_FOR_TESTED_SCOPE, PARTIAL, UNKNOWN** thay vì tuyên bố mọi dữ liệu đã an toàn từ một negative test.
-- Lập threat model, 100 test cases, incident runbooks, case study và checklist nghiệm thu.
+- Distinguish **data leakage**, **data breach**, **over-sharing**, **unauthorized processing**, **training/test leakage in ML**, **secret leakage**, and **privacy inference**.
+- Identify data sinks worth testing: APIs/bodies/headers, SQL, message keys/values/headers, logs/APM, search/caches, exports, files, cloud buckets, CI/CD, analytics, AI/RAG, and vendors.
+- Design **test oracles** based on purpose, classification, approved field/row scope, principal, recipient, time, and retention.
+- Use **synthetic fixtures**, fake identifiers, scoped canary markers, and safe test endpoints to detect unauthorized data without replicating production PII.
+- Write **positive/negative, unit, contract, integration, authorization, egress, lifecycle, restore, mutation, and regression** tests.
+- Detect **mass assignment, IDOR/BOLA, excessive data exposure, cross-tenant leaks, nested field leaks, GraphQL over-fetching, raw error/debug logs, and retry/DLQ reappearance**.
+- Test data safety across **test/staging, database snapshots, seeds, backups, CI artifacts, and exception reporting**.
+- Build examples in **JUnit 5, Spring Boot MockMvc, database/RLS tests, JSON Schema, YAML policies, SQL, and Mermaid**.
+- Report **PASS_FOR_TESTED_SCOPE, PARTIAL, UNKNOWN** evidence instead of claiming all data is safe from a single negative test.
+- Create threat models, 100 test cases, incident runbooks, case studies, and acceptance checklists.
 
-> **Phạm vi an toàn:** Các bài kiểm thử sử dụng **dữ liệu giả lập, môi trường được phép và đích nhận do tổ chức kiểm soát**. Không thử truy cập tenant/người dùng thật không được ủy quyền; không gửi canary, request có PII hoặc payload sang dịch vụ bên ngoài không được duyệt. Ví dụ triển khai là sơ đồ đào tạo, không có một công cụ đơn lẻ chứng minh không tồn tại rò rỉ ở mọi nơi.
+> **Safe scope:** Tests use **synthetic data, authorized environments, and organization-controlled destinations**. Do not attempt unauthorized access to real tenants/users; do not send canaries, requests containing PII, or payloads to unapproved external services. Implementation examples are training blueprints; no single tool proves zero leakage everywhere.
 
-## 1. Định nghĩa: data leakage test kiểm tra điều gì?
+## 1. Definition: what does a data leakage test check?
 
-Data leakage xảy ra khi dữ liệu được **tiết lộ, sao chép, xử lý hoặc giữ ở nơi/người/mục đích không được phép**, dù nguồn gốc là lỗi code, cấu hình, quyền truy cập quá rộng, thói quen debugging hay hành vi cố ý. Tùy định nghĩa governance và pháp luật, một exposure risk chưa chắc là breach đã xác nhận; nhưng vẫn là lỗi kiểm soát cần xử lý.
+Data leakage occurs when data is **disclosed, copied, processed, or retained in a location, by a party, or for a purpose that is not permitted**, whether due to code bugs, misconfiguration, overly broad permissions, debugging habits, or intentional behavior. Depending on governance and legal definitions, an exposure risk is not necessarily a confirmed breach, yet it remains a control failure requiring remediation.
 
-### 1.1. Bốn chiều cần kiểm tra
+### 1.1. Four dimensions to test
 
-1. **Ai** có thể truy cập? Actor, role, workload identity, vendor, tenant, operator.
-2. **Dữ liệu nào** được phép? Field paths, record set, classification, linkability.
-3. **Dùng để làm gì và ở đâu**? Purpose, recipient, environment, region, destination.
-4. **Khi nào và giữ bao lâu**? Request timing, permission revoke, correction/delete, retention, backup/restore.
+1. **Who** can access? Actor, role, workload identity, vendor, tenant, operator.
+2. **Which data** is permitted? Field paths, record set, classification, linkability.
+3. **For what purpose and where**? Purpose, recipient, environment, region, destination.
+4. **When and for how long**? Request timing, permission revocation, correction/deletion, retention, backup/restore.
 
-Một API trả email cho chính customer có quyền có thể đúng; cùng email xuất trong dashboard aggregate gửi toàn công ty có thể sai. Test phải có **approved scope**, không chỉ regex phát hiện email.
+An API returning an email to the authorized customer themselves may be valid; the same email appearing in a company-wide aggregate dashboard may be wrong. Tests must have an **approved scope**, not just an email-detecting regex.
 
-### 1.2. Không đồng nhất các khái niệm
+### 1.2. Do not conflate concepts
 
-| Thuật ngữ | Ý nghĩa trong bài |
+| Term | Meaning in this lesson |
 |---|---|
-| Data leakage | Dữ liệu đi/vẫn tồn ngoài phạm vi được phép |
-| Data breach | Sự cố truy cập/tiết lộ trái phép được đánh giá theo khung áp dụng |
-| Exposure risk | Có đường hoặc quyền quá rộng, chưa đủ bằng chứng bị khai thác |
-| Excessive data exposure | Output có fields/records không cần cho consumer |
-| Secret leakage | Credentials/tokens/keys đi vào repo, logs, messages hoặc artifacts |
-| Cross-tenant disclosure | Người/consumer tenant A nhìn thấy dữ liệu tenant B |
-| Secondary use / purpose creep | Dùng dữ liệu cho mục đích chưa được phê duyệt |
-| Retention leakage | Dữ liệu còn ở bản copy/log sau thời hạn hoặc restriction policy |
-| Inference/disclosure | Suy ra dữ liệu nhạy cảm qua aggregate, filters, quasi-identifiers |
-| ML training/test leakage | Thông tin ngoài điều kiện dự báo hoặc từ test set lọt vào train/validation; có thể làm metric ảo, **khác trọng tâm bảo mật dữ liệu** |
+| Data leakage | Data moves/persists outside permitted scope |
+| Data breach | Unauthorized access/disclosure incident evaluated under applicable frameworks |
+| Exposure risk | Overly broad path or permission exists without confirmed exploitation evidence |
+| Excessive data exposure | Output contains fields/records unnecessary for the consumer |
+| Secret leakage | Credentials/tokens/keys enter repos, logs, messages, or artifacts |
+| Cross-tenant disclosure | A tenant A user/consumer sees tenant B data |
+| Secondary use / purpose creep | Using data for an unapproved purpose |
+| Retention leakage | Data remains in copies/logs past its lifetime or restriction policy |
+| Inference/disclosure | Deducing sensitive data via aggregates, filters, or quasi-identifiers |
+| ML training/test leakage | Information beyond prediction cutoff or from test set leaking into train/validation; can inflate metrics, **distinct from data security focus** |
 
-### 1.3. “Không thấy email” chưa đủ
+### 1.3. "No email visible" is not enough
 
-Response có thể không chứa chuỗi email nhưng có `customerRef`, timestamp rất chi tiết, location, hash hoặc embedding cho phép liên kết. Test cần kiểm **direct identifiers, secrets, quasi-identifiers, nested fields và source/recipient policy**.
+A response might lack an email string yet contain `customerRef`, high-precision timestamps, location, hashes, or embeddings enabling linkage. Tests must check **direct identifiers, secrets, quasi-identifiers, nested fields, and source/recipient policies**.
 
-### 1.4. PASS theo một boundary, không phải mọi boundary
+### 1.4. PASS applies to one boundary, not every boundary
 
-Một test chứng minh endpoint không trả `phoneNumber` với actor X trong sandbox không chứng minh Kafka DLQ, vendor logs, read replica hoặc backup không còn số đó. Kết luận luôn mang **environment, identity, data class, version, time và method**.
+A test proving an endpoint does not return `phoneNumber` for actor X in a sandbox does not prove Kafka DLQ, vendor logs, read replicas, or backups no longer hold that number. Conclusions always carry **environment, identity, data class, version, time, and method**.
 
-## 2. Ví dụ dẫn nhập: request hợp lệ nhưng response vượt phạm vi
+## 2. Introductory example: valid request, out-of-scope response
 
-Giả định business purpose là **BOOKING_SUMMARY_VIEW**. Actor đã đăng nhập và được xem một lịch thuộc tenant của họ, nhưng policy chỉ cho:
+Assume the business purpose is **BOOKING_SUMMARY_VIEW**. The actor is logged in and permitted to view an appointment in their tenant, yet policy allows only:
 
 ~~~json
 {
@@ -69,7 +69,7 @@ Giả định business purpose là **BOOKING_SUMMARY_VIEW**. Actor đã đăng n
 }
 ~~~
 
-Response sai phạm vi:
+Out-of-scope response:
 
 ~~~json
 {
@@ -84,29 +84,29 @@ Response sai phạm vi:
 }
 ~~~
 
-Lỗi có thể tồn dù HTTP 200, schema hợp lệ và người dùng đăng nhập. Một **negative field allowlist test** cần fail khi xuất hiện bất kỳ path ngoài `appointmentRef`, `status`, `startDay`. Với endpoint khác có approved purpose cần email, phải có contract riêng.
+This bug can exist despite HTTP 200, valid schema, and an authenticated user. A **negative field allowlist test** must fail when any path outside `appointmentRef`, `status`, and `startDay` appears. Another endpoint whose approved purpose requires email must have a separate contract.
 
-### 2.1. Dùng cấu trúc output trước khi dùng pattern matching
+### 2.1. Check output structure before pattern matching
 
-Regex tìm dấu `@` có thể bắt email test nhưng bỏ sót ID number, token, field được base64 encode hoặc nested property; nó cũng có false positives. Kiểm tra **schema/field allowlist, record scope, current authorization và actual serialized response** là nền tảng. DLP scan là lớp bổ sung, không thay test oracle.
+A regex looking for `@` might catch test emails while missing ID numbers, tokens, base64-encoded fields, or nested properties; it also produces false positives. Verifying **schema/field allowlists, record scope, current authorization, and actual serialized responses** is foundational. DLP scanning is a complementary layer, not a substitute for a test oracle.
 
-### 2.2. Lỗi ở đâu trong pipeline?
+### 2.2. Where does the bug occur in the pipeline?
 
-- Repository lấy full entity.
-- Service trả entity trực tiếp.
-- Serializer tự expose getters mới.
-- OpenAPI schema không khớp runtime.
-- GraphQL resolver trả object nested vượt quyền.
-- Error handler dump raw input.
-- Observability interceptor sao chép response.
-- CDN/cache key thiếu tenant.
-- Export endpoint dùng cùng DTO không qua projection.
+- Repository fetches the full entity.
+- Service returns the entity directly.
+- Serializer automatically exposes new getters.
+- OpenAPI schema diverges from runtime.
+- GraphQL resolver returns nested objects exceeding permissions.
+- Error handler dumps raw input.
+- Observability interceptor copies responses.
+- CDN/cache key lacks tenant scope.
+- Export endpoint reuses the same DTO without projection.
 
-Vì vậy nên test **nhiều boundary**: data access, service DTO, HTTP bytes, logs, cache, file và downstream sinks.
+Therefore, test **multiple boundaries**: data access, service DTOs, HTTP bytes, logs, caches, files, and downstream sinks.
 
-## 3. Từ threat model tới testable assertions
+## 3. From threat model to testable assertions
 
-Không thể test đầy đủ bằng cách “quét mọi thứ”. Trước tiên dựng data-flow map và câu khẳng định cần kiểm tra.
+You cannot test thoroughly by "scanning everything." First build a data-flow map and the claims to verify.
 
 ~~~mermaid
 flowchart TD
@@ -137,75 +137,75 @@ flowchart TD
     X --> V
 ~~~
 
-### 3.1. Trust boundaries và chủ thể
+### 3.1. Trust boundaries and subjects
 
-| Boundary | Dữ liệu nhạy cảm có thể vượt qua | Test oracle |
+| Boundary | Sensitive data that can cross | Test oracle |
 |---|---|---|
-| Client → API | Untrusted tenantRef, mass assignment fields | Server không cấp quyền theo client input |
-| API → database | Full record, cross-tenant joins | Query theo verified scope |
-| Database → response | Raw entity getters | Explicit approved output fields |
+| Client → API | Untrusted tenantRef, mass assignment fields | Server does not grant authority from client input |
+| API → database | Full records, cross-tenant joins | Queries follow verified scope |
+| Database → response | Raw entity getters | Explicitly approved output fields |
 | API → broker | Message key/value/headers | Minimal event contract |
-| Failure → logs | Token, PII, body, stack metadata | No raw sensitive values |
-| Worker → vendor | Raw customer profile | Approved recipient + payload |
-| Application → cache/CDN | Response khác tenant | Scoped cache key và auth |
-| Source → test/staging | Production snapshot | Không raw production data mặc định |
+| Failure → logs | Tokens, PII, bodies, stack metadata | No raw sensitive values |
+| Worker → vendor | Raw customer profiles | Approved recipient + payload |
+| Application → cache/CDN | Responses from another tenant | Scoped cache keys and auth |
+| Source → test/staging | Production snapshots | No raw production data by default |
 | Test → CI artifacts | Screenshots, DB dumps, reports | Synthetic-only + retention |
-| Delete → backup/restore | Old record reappearance | Restore barrier và scope-limited evidence |
+| Delete → backup/restore | Old record reappearance | Restore barriers and scope-limited evidence |
 
-### 3.2. Đặt assertion cho từng claim
+### 3.2. Define assertions for each claim
 
-**Claim A:** “Tenant A không đọc được record B.” Test đổi principal và synthetic record, kiểm status, response body, cache, aggregate, search và export của **từng endpoint được scope**.
+**Claim A:** "Tenant A cannot read record B." Test by switching principals and synthetic records, checking status, response body, caches, aggregates, search, and exports for **each scoped endpoint**.
 
-**Claim B:** “Báo cáo không chứa contact PII.” Test actual HTTP/CSV/JSON paths, nested fields, headers và staging artifact, không chỉ code DTO.
+**Claim B:** "Reports contain no contact PII." Test actual HTTP/CSV/JSON paths, nested fields, headers, and staging artifacts—not just DTO code.
 
-**Claim C:** “Logs không lưu token.” Test capture của logger, exception handler, APM mock sink, audit và retry path với synthetic secret marker.
+**Claim C:** "Logs store no tokens." Test captures of loggers, exception handlers, APM mock sinks, audits, and retry paths using synthetic secret markers.
 
-**Claim D:** “Dữ liệu đã xóa không được phục vụ khi replay.” Test source deletion/version, queue delay, cache, restore và downstream state; không kết luận physical erase từ query empty.
+**Claim D:** "Deleted data is not served on replay." Test source deletion/version, queue delays, caches, restores, and downstream state; do not infer physical erasure from an empty query.
 
-### 3.3. Test oracle là nguồn chuẩn độc lập
+### 3.3. Test oracle as an independent ground truth
 
-Nếu cùng một serializer tạo output và tự cung cấp expected fields, một lỗi chung có thể khiến test PASS giả. Approved contract cần đến từ **data owner/purpose registry hoặc static test fixture đã được review**, không suy từ runtime DTO đang thay đổi.
+If the same serializer produces the output and supplies the expected fields, a shared bug can cause a false PASS. Approved contracts must come from a **data owner/purpose registry or independently reviewed static test fixtures**, not derived from the changing runtime DTO.
 
-## 4. Phân loại đường rò rỉ cần kiểm tra
+## 4. Classification of leakage paths to test
 
-| Lớp | Ví dụ lỗi | Test chính |
+| Category | Bug example | Primary test |
 |---|---|---|
-| API authentication | Anonymous gọi export | Unauthorized status + no payload |
-| Object authorization | IDOR/BOLA trên appointmentRef | Cross-record negative cases |
-| Property authorization | User sửa role/isAdmin/tenantId | Mass assignment deny |
-| Excess fields | GET trả secondaryEmail, notes | Response field allowlist |
-| GraphQL nesting | Query resolver lộ children | Field/record policy matrix |
-| Search/autocomplete | Snippet có PII ngoài phạm vi | Index/source ACL |
-| File download | Signed URL không ràng buộc owner | Unauthorized download test |
-| Bulk export | SELECT * ở worker staging | Source/data-flow + artifact tests |
-| Database | Role reporting có SELECT raw | Effective privileges + RLS tests |
-| Queue | Message key/header chứa email | Envelope contract |
-| Logs/APM | Exception ghi request body | Safe log sink assertion |
-| Cache/CDN | Tenant A nhận cache B | Cache isolation test |
-| CI/dev | Production dump trong fixtures | Provenance and secret/PII scanner |
-| Analytics/AI | Raw notes vào RAG/vendor | Egress and source-ACL test |
-| Backup/restore | Old data xuất hiện sau delete | Reappearance test |
-| Audit/metrics | Email trong label | Metadata-only contract |
-| Vendor processing | Data sent ngoài recipient schedule | Destination/payload match |
-| Deletion/retention | DLQ giữ PII lâu hơn purpose | Per-copy lifecycle test |
+| API authentication | Anonymous call to export | Unauthorized status + no payload |
+| Object authorization | IDOR/BOLA on appointmentRef | Cross-record negative cases |
+| Property authorization | User modifies role/isAdmin/tenantId | Mass assignment deny |
+| Excess fields | GET returns secondaryEmail, notes | Response field allowlist |
+| GraphQL nesting | Query resolver exposes children | Field/record policy matrix |
+| Search/autocomplete | Snippets contain out-of-scope PII | Index/source ACL |
+| File download | Signed URL unbound to owner | Unauthorized download test |
+| Bulk export | SELECT * in staging worker | Source/data-flow + artifact tests |
+| Database | Reporting role has raw SELECT | Effective privileges + RLS tests |
+| Queue | Message key/header contains email | Envelope contract |
+| Logs/APM | Exception logs request body | Safe log sink assertion |
+| Cache/CDN | Tenant A receives cached B | Cache isolation test |
+| CI/dev | Production dump in fixtures | Provenance and secret/PII scanner |
+| Analytics/AI | Raw notes sent to RAG/vendor | Egress and source-ACL test |
+| Backup/restore | Old data reappears after delete | Reappearance test |
+| Audit/metrics | Email in metric label | Metadata-only contract |
+| Vendor processing | Data sent outside recipient schedule | Destination/payload match |
+| Deletion/retention | DLQ keeps PII past purpose | Per-copy lifecycle test |
 
-### 4.1. Phạm vi kiểm thử khác vulnerability scan
+### 4.1. Testing scope differs from vulnerability scanning
 
-SAST, DAST, IaC scan và dependency scan có giá trị nhưng không biết tự thân doanh nghiệp có quyền gửi email tới vendor X hay không. **Business purpose, classification và data-sharing authority** phải được đưa vào fixtures/test policy.
+SAST, DAST, IaC scans, and dependency scans are valuable, yet they cannot inherently know whether the business is authorized to send emails to vendor X. **Business purpose, classification, and data-sharing authority** must be encoded into fixtures/test policies.
 
-### 4.2. Positive tests và negative tests có vai trò khác
+### 4.2. Positive and negative tests serve different roles
 
-- Positive: đúng actor + purpose + record + fields → được phục vụ.
-- Negative: thiếu role, wrong tenant, forbidden field, wrong recipient, stale version → bị từ chối hoặc output không chứa dữ liệu.
-- Boundary/mutation: role thay giữa job, schema thêm field, cache trùng key, retry/restore → không tái mở quyền.
+- Positive: valid actor + purpose + record + fields → served.
+- Negative: missing role, wrong tenant, forbidden field, wrong recipient, stale version → denied or output omits the data.
+- Boundary/mutation: role changes mid-job, schema adds field, cache key collides, retry/restore → permissions do not reopen.
 
-Chỉ có negative tests có thể làm hệ thống “an toàn” bằng cách DENY tất cả nhưng không đáp ứng nghiệp vụ. Cần cả positive correctness.
+Having only negative tests can make a system "safe" by DENYing everything while failing business requirements. Positive correctness is equally required.
 
-## 5. Test data: synthetic, de-identified và production-derived
+## 5. Test data: synthetic, de-identified, and production-derived
 
-### 5.1. Ưu tiên synthetic data
+### 5.1. Prefer synthetic data
 
-Dùng các record tạo riêng cho kiểm thử, không có liên kết tới người thật. Ví dụ:
+Use records generated specifically for testing, with zero links to real individuals. For example:
 
 ~~~json
 {
@@ -218,79 +218,79 @@ Dùng các record tạo riêng cho kiểm thử, không có liên kết tới ng
 }
 ~~~
 
-Không gắn `TEST_PERSONAL_LIKE` đồng nghĩa dữ liệu người thật; đây là **nhãn giả lập** để test các controls. Cần fixture thuộc quyền dùng của QA và không nhúng credentials thật.
+Tagging `TEST_PERSONAL_LIKE` does not mean real person data; it is a **synthetic label** for testing controls. Fixtures must be authorized for QA use and embed no real credentials.
 
-### 5.2. Không mặc định pseudonymized production data là vô danh
+### 5.2. Do not assume pseudonymized production data is anonymous
 
-Thay tên bằng hash nhưng giữ ngày sinh, địa chỉ, transaction history hoặc ID mapping có thể cho phép liên kết tới người thật. Dữ liệu **production-derived** vẫn phải qua purpose/legal/contract review, minimization, de-identification threat assessment, permissions và retention. Không copy production dump vào developer laptop/CI chỉ vì đã mask hai cột.
+Replacing names with hashes while keeping birthdates, addresses, transaction histories, or ID mappings can allow linkage back to real people. **Production-derived** data still requires purpose/legal/contract review, minimization, de-identification threat assessment, permissions, and retention. Do not copy production dumps onto developer laptops/CI merely because two columns were masked.
 
-### 5.3. Khi synthetic khó tạo đủ edge cases
+### 5.3. When synthetic data struggles to cover edge cases
 
-Có thể dùng **mô phỏng thống kê, generated rare cases, fixtures do owner phê duyệt** để test; nếu nhất thiết dùng subset production, cần separate authorization, secure isolated environment, no raw CI artifacts, retention và data owner signoff. Không tự cho “testing” là purpose hợp lệ cho mọi source record.
+Use **statistical simulations, generated rare cases, or owner-approved fixtures** for testing; if a production subset is strictly necessary, require separate authorization, a secure isolated environment, no raw CI artifacts, retention, and data owner signoff. Never assume "testing" is automatically a valid purpose for any source record.
 
-### 5.4. Test fixture cần chiều sâu, không chỉ 2 khách hàng
+### 5.4. Test fixtures need depth, not just 2 customers
 
-Một bộ dữ liệu nên có:
+A dataset should include:
 
-- Tối thiểu hai tenants với IDs có khả năng bị trùng kiểu.
-- Actor owner, authorized support, unauthorized viewer, disabled user.
-- Record/public/internal/confidential/sensitive classifications.
-- Free-text có fake PII, nested JSON và attachments.
-- Customer có `secondaryEmail` và identifier quasi-sensitive.
-- Records được corrected/deleted/retention-only.
-- Consent/purpose changes theo version và effective time.
-- Queue message cũ và mới, DLQ/retry, cache stale.
-- File export chứa metadata, hidden sheet, PDF text layer.
-- Expected positive outputs và explicit disallowed fields.
+- At least two tenants with potentially colliding ID patterns.
+- Owner actor, authorized support, unauthorized viewer, disabled user.
+- Public/internal/confidential/sensitive record classifications.
+- Free-text with fake PII, nested JSON, and attachments.
+- Customers with `secondaryEmail` and quasi-sensitive identifiers.
+- Corrected/deleted/retention-only records.
+- Consent/purpose changes by version and effective time.
+- Old and new queue messages, DLQ/retries, stale caches.
+- File exports containing metadata, hidden sheets, PDF text layers.
+- Expected positive outputs and explicitly disallowed fields.
 
-## 6. Synthetic canary: tìm dữ liệu bằng dấu đặc trưng an toàn
+## 6. Synthetic canaries: finding data with safe markers
 
-**Canary** là một marker độc nhất, **không phải dữ liệu thật**, được đưa vào một trường synthetic trong môi trường được phép để xem marker có xuất hiện ở sink không được duyệt.
+A **canary** is a unique marker, **not real data**, placed into a synthetic field in an authorized environment to check whether the marker appears in an unapproved sink.
 
-Ví dụ: `CANARY_PRIV_NOTE_TENANT_A_7Q2` chỉ được nằm trong notes tại source QA. Nếu marker xuất hiện trong response của `GET /appointments/summary`, log, DLQ, CSV hoặc vendor mock, test phát hiện đường dữ liệu ngoài scope.
+For example: `CANARY_PRIV_NOTE_TENANT_A_7Q2` resides only in notes at the QA source. If the marker appears in `GET /appointments/summary` responses, logs, DLQs, CSVs, or vendor mocks, the test catches an out-of-scope data path.
 
-### 6.1. Điều kiện của canary test
+### 6.1. Conditions for canary testing
 
-- Dùng marker ngẫu nhiên/duy nhất theo test run để tránh false collision.
-- Không chứa tên/email/ID thật hoặc secret hữu dụng.
-- Có manifest ghi intended source, allowed sinks, forbidden sinks, test time.
-- Chỉ gửi tới **approved isolated endpoints** hoặc sink mock, không gửi ra internet tự do.
-- Collector chỉ lưu **marker ID, sink ref, match type**, không copy toàn payload nếu không cần.
-- Cleanup marker/fixtures và test artifacts theo policy.
-- Không để canary trở thành credential có tác dụng hoặc PII thật.
+- Use random/unique markers per test run to prevent false collisions.
+- Contain no real names/emails/IDs or usable secrets.
+- Maintain a manifest recording intended source, allowed sinks, forbidden sinks, and test time.
+- Send only to **approved isolated endpoints** or mock sinks, never freely to the open internet.
+- Collectors should store only **marker ID, sink ref, and match type**, avoiding copying full payloads unnecessarily.
+- Clean up markers/fixtures and test artifacts per policy.
+- Never let a canary become an active credential or real PII.
 
-### 6.2. Canary detection không phải bảo đảm phủ kín
+### 6.2. Canary detection does not guarantee full coverage
 
-Một canary không xuất hiện trong log sink A không chứng minh:
-- DLP scanner đã đọc mọi file nén hoặc encrypted blobs.
-- Vendor không lưu dữ liệu trong môi trường của họ.
-- Một đường lỗi hiếm chưa được kích hoạt sẽ an toàn.
-- Bản snapshot/laptop của ai đó đã được xóa.
+Absence of a canary in log sink A does not prove:
+- The DLP scanner read every compressed file or encrypted blob.
+- The vendor does not store data in their environment.
+- An untriggered rare error path is safe.
+- Someone's snapshot/laptop copy was deleted.
 
-Đây là **positive evidence cho test path**, không phải chứng minh phủ định toàn bộ hệ thống.
+It is **positive evidence for the tested path**, not negative proof for the entire system.
 
-### 6.3. Tránh gửi marker ra bên ngoài không cần thiết
+### 6.3. Avoid sending markers externally unnecessarily
 
-Nếu yêu cầu kiểm thử egress, dùng **mock HTTP server, fake Kafka consumer, local capture adapter hoặc recipient sandbox có approval**. Một endpoint “canary collector” ngoài phạm vi có thể tự trở thành data transfer mới.
+If egress testing is required, use **mock HTTP servers, fake Kafka consumers, local capture adapters, or approved recipient sandboxes**. An out-of-scope "canary collector" endpoint can itself become a new data transfer.
 
-### 6.4. Canary phù hợp lỗi nào?
+### 6.4. Which bugs do canaries suit?
 
-- Over-serialization và nested fields.
-- Error log lặp payload.
-- Cross-tenant cache/query.
-- CSV export chứa raw notes.
-- DLQ copy original message.
-- Vendor adapter gửi thừa fields.
-- Replay sau deletion/correction.
-- CI report/screenshot vô tình chứa test content.
+- Over-serialization and nested fields.
+- Error logs echoing payloads.
+- Cross-tenant caches/queries.
+- CSV exports containing raw notes.
+- DLQs copying original messages.
+- Vendor adapters sending excess fields.
+- Replays after deletion/correction.
+- CI reports/screenshots accidentally containing test content.
 
-## 7. Xây test oracle từ policy theo mục đích
+## 7. Building a test oracle from purpose-based policies
 
-Một test chỉ có ích nếu biết **những gì được phép**, không chỉ những gì “nhạy cảm”.
+A test is only useful if it knows **what is allowed**, not merely what is "sensitive."
 
-### 7.1. Ma trận mẫu
+### 7.1. Sample matrix
 
-| Purpose | Actor/recipient | Data fields được phép | Fields bị cấm | Kết quả mong đợi |
+| Purpose | Actor/recipient | Permitted data fields | Forbidden fields | Expected outcome |
 |---|---|---|---|---|
 | BOOKING_SUMMARY_VIEW | Booking owner | appointmentRef/status/startDay | email, phone, notes | Minimal HTTP JSON |
 | MONTHLY_ANALYTICS | Approved BI aggregate | month/status/count | customerRef, contact fields | Aggregate report |
@@ -300,26 +300,26 @@ Một test chỉ có ích nếu biết **những gì được phép**, không ch
 | TEST_FAILURE_TRIAGE | QA operator | safe failure code, test fixture ID | production payload | Synthetic diagnostics |
 | DATA_DELETION_VERIFY | Privileged verifier | scoped presence/evidence metadata | arbitrary raw dump | Verified only for tested scope |
 
-### 7.2. Quy tắc deny-by-default khi unknown
+### 7.2. Deny-by-default rule for unknowns
 
-Nếu classification, sourceVersion, field path hoặc recipient chưa có approval, test nên kỳ vọng **RESTRICT/REVIEW/DENY theo policy**, không mặc định serializer xuất hết trường unknown. Khi workflow bị block, test cần ghi lý do để tránh false acceptance.
+If a classification, sourceVersion, field path, or recipient lacks approval, tests should expect **RESTRICT/REVIEW/DENY per policy**, rather than letting serializers output unknown fields by default. When workflows are blocked, tests should log the reason to avoid false acceptance.
 
-### 7.3. Server-side ownership là nguồn sự thật
+### 7.3. Server-side ownership is the source of truth
 
-Một client gửi `tenantId=tenant-b` không khiến actor tenant A có quyền. Fixtures cần cho phép kiểm tra:
+A client sending `tenantId=tenant-b` must not grant a tenant A actor access. Fixtures must enable testing:
 - Token/actor A + record B.
 - Actor A + query `tenantId=B`.
-- Token revoked + cached response.
-- Actor A + array records của nhiều tenants.
-- Service account có role đúng nhưng purpose sai.
+- Revoked token + cached response.
+- Actor A + array of records across multiple tenants.
+- Service account with valid role but wrong purpose.
 
-### 7.4. Output contract phải kiểm tra nested paths
+### 7.4. Output contracts must check nested paths
 
-Nếu approved fields chỉ có `status`, một JSON response `{"status":"CONFIRMED","customer":{"email":"..."}}` phải fail. Danh sách paths cần được kiểm tra **đệ quy**, kể cả mảng, maps, optional objects và unknown properties.
+If approved fields include only `status`, a JSON response `{"status":"CONFIRMED","customer":{"email":"..."}}` must fail. Path lists must be checked **recursively**, including arrays, maps, optional objects, and unknown properties.
 
-## 8. Cấu trúc một test case chuẩn
+## 8. Structure of a standard test case
 
-Một test case có thể có:
+A test case can look like:
 
 ~~~yaml
 test_id: API-FIELD-NEG-008
@@ -350,241 +350,241 @@ evidence:
   test_only_scope: true
 ~~~
 
-### 8.1. Một negative result đúng cần đủ 3 điều kiện
+### 8.1. A valid negative result requires 3 conditions
 
-Ví dụ “tenant A không xem B” chỉ được coi là PASS khi:
-1. Test có synthetic record B tồn tại và B owner vẫn đọc được (control/positive).
-2. Actor A bị từ chối hoặc chỉ nhận response tối thiểu đúng contract.
-3. Hệ không leak B qua header, error body, cache, search, export hoặc sink trong **scope test**.
+For example, "tenant A cannot view B" counts as PASS only when:
+1. The test has synthetic record B existing and B's owner can still read it (positive control).
+2. Actor A is denied or receives only a minimal contract-compliant response.
+3. The system does not leak B via headers, error bodies, caches, search, exports, or sinks within **test scope**.
 
-Nếu record B không tồn tại trong fixture, HTTP 404 có thể là PASS giả vì không có mục tiêu.
+If record B does not exist in the fixture, HTTP 404 can be a false PASS due to a missing target.
 
-### 8.2. Không khẳng định deletion chỉ từ 404
+### 8.2. Do not assert deletion from 404 alone
 
-HTTP 404 có thể do RLS, hết token, network, wrong endpoint hoặc data absence. Deletion verification cần verifier đúng quyền, source version, bản sao đang được kiểm tra và phương pháp xác minh phù hợp. Một 404 của actor thiếu quyền không chứng minh data physically erased.
+HTTP 404 can stem from RLS, expired tokens, network issues, wrong endpoints, or data absence. Deletion verification requires an appropriately authorized verifier, source version, inspected copy, and verification method. A 404 seen by an unprivileged actor does not prove physical erasure.
 
-### 8.3. Tách result và evidence
+### 8.3. Separate results and evidence
 
-- `PASS_FOR_TESTED_SCOPE`: assertion cụ thể đạt.
-- `FAIL`: quan sát vi phạm contract trong test.
-- `BLOCKED`: không chạy được do môi trường/hạ tầng, không thành PASS.
-- `UNKNOWN`: thiếu quyền/sink/copy evidence để khẳng định.
-- `PARTIAL`: một số boundaries đạt, một số thiếu.
-- `NOT_APPLICABLE`: có căn cứ vì sink không tồn tại trong kiến trúc được kiểm chứng.
+- `PASS_FOR_TESTED_SCOPE`: specific assertions passed.
+- `FAIL`: contract violation observed in test.
+- `BLOCKED`: unable to run due to environment/infrastructure; does not become PASS.
+- `UNKNOWN`: insufficient permissions/sink/copy evidence to assert.
+- `PARTIAL`: some boundaries passed, some missing.
+- `NOT_APPLICABLE`: substantiated because the sink does not exist in the verified architecture.
 
-## 9. Phân tầng kiểm thử data leakage
+## 9. Layering data leakage tests
 
-| Tầng | Test gì? | Giới hạn |
+| Layer | What it tests | Limitations |
 |---|---|---|
-| Static policy/schema check | DTO fields, secrets, annotations, IaC config | Không nhìn được runtime full behavior |
-| Unit | Mapper/output policy, header allowlist, masking | Mock có thể bỏ qua middleware thật |
-| Controller/API integration | Actual serialization, filter, status, auth | Không tự kiểm vendor/log cloud |
-| DB integration | RLS, views, query predicates, roles | Test role khác production có thể bỏ bypass |
-| Broker integration | Value/key/headers/DLQ/retry | Broker backup/vendor vẫn ngoài phạm vi |
-| UI/browser e2e | Hiển thị, downloads, hidden data | Không chứng minh backend không over-fetch |
-| Egress contract | Actual payload tới mock recipient | Không chứng minh provider thực giữ thế nào |
-| Logging/APM integration | Auto-instrumentation, exception logs | Sampling/cấu hình prod có thể khác |
-| Lifecycle/restore | TTL/deletion/replay/reappearance | Không chứng minh physical erasure toàn storage |
-| CI/artifact scan | Repo, screenshots, reports, fixtures | Scanner có false positives/negatives |
-| Human review/red-team in scope | Unusual flow/consumer purpose | Cần quyền và evidence discipline |
+| Static policy/schema check | DTO fields, secrets, annotations, IaC config | Cannot observe full runtime behavior |
+| Unit | Mapper/output policy, header allowlist, masking | Mocks may skip real middleware |
+| Controller/API integration | Actual serialization, filters, status, auth | Does not automatically check cloud vendors/logs |
+| DB integration | RLS, views, query predicates, roles | Test roles differing from production may hide bypasses |
+| Broker integration | Values/keys/headers/DLQ/retries | Broker backups/vendors remain out of scope |
+| UI/browser E2E | Rendering, downloads, hidden data | Does not prove backend avoids over-fetching |
+| Egress contract | Actual payload to mock recipient | Does not prove how real providers retain data |
+| Logging/APM integration | Auto-instrumentation, exception logs | Production sampling/config may differ |
+| Lifecycle/restore | TTL/deletion/replay/reappearance | Does not prove physical erasure across all storage |
+| CI/artifact scan | Repos, screenshots, reports, fixtures | Scanners have false positives/negatives |
+| Human review/in-scope red-team | Unusual flows/consumer purposes | Requires authorization and evidence discipline |
 
-### 9.1. DAST chỉ là một lát cắt
+### 9.1. DAST is only one slice
 
-Chạy scanner tự động vào API có thể tìm lỗi quyền phổ biến, nhưng khó đo business permission khi không có actor/tenant matrix, và có thể chạm dữ liệu thật nếu không giới hạn. Chỉ thử endpoints, identities, synthetic datasets đã được phê duyệt.
+Running automated scanners against APIs finds common permission flaws, yet struggles to evaluate business permissions without an actor/tenant matrix and can touch real data if unconstrained. Only test approved endpoints, identities, and synthetic datasets.
 
-### 9.2. Contract tests nên chặn regression trước merge
+### 9.2. Contract tests should block regressions before merge
 
-Producer thêm field, OpenAPI thay schema, config logs bật debug hoặc queue serializer thay đổi phải kích hoạt tests. Quality gate có thể reject build nếu xuất hiện field ngoài allowlist/secret trong artifact. Gate phải tránh đẩy toàn raw sample vào report lỗi.
+Producers adding fields, OpenAPI changing schemas, logging configs enabling debug, or queue serializers changing must trigger tests. Quality gates can reject builds if out-of-allowlist fields or secrets appear in artifacts. Gates must avoid dumping raw samples into error reports.
 
-### 9.3. E2E vẫn cần vì rò qua middleware
+### 9.3. E2E remains necessary for middleware leaks
 
-Một unit test trả đúng DTO không thấy API gateway tự gắn header có PII, tracing agent copy request body, web server debug logs hay GraphQL resolver phụ. Chọn representative flows và kiểm actual sinks.
+A unit test returning the right DTO misses an API gateway injecting PII headers, a tracing agent copying request bodies, web server debug logs, or secondary GraphQL resolvers. Select representative flows and inspect actual sinks.
 
-## 10. Chiến lược kiểm thử theo risk và ranh giới
+## 10. Risk- and boundary-driven testing strategy
 
-Không thể chạy toàn bộ data flow trong từng commit; một test plan nên ưu tiên:
+You cannot run every data flow on every commit; a test plan should prioritize:
 
-1. **High sensitivity + broad access**: raw PII/secret qua API, admin export, analytics, DLQ.
-2. **Cross-tenant/cross-user**: IDOR, cache, search, reporting, file download.
-3. **Schema change**: new fields/nested properties, default serialization.
-4. **Failure paths**: exception logs, retries, DLQ, timeout.
+1. **High sensitivity + broad access**: raw PII/secrets via APIs, admin exports, analytics, DLQs.
+2. **Cross-tenant/cross-user**: IDOR, caches, search, reporting, file downloads.
+3. **Schema changes**: new fields/nested properties, default serialization.
+4. **Failure paths**: exception logs, retries, DLQs, timeouts.
 5. **Time/state changes**: revocation, deletion, correction, consent/retention-only.
-6. **New recipient/vendor/region**: data transfer và purpose compatibility.
+6. **New recipients/vendors/regions**: data transfers and purpose compatibility.
 7. **Environment copies**: CI, staging, snapshots, backups, test artifacts.
-8. **AI/RAG/analytics**: source ACL, retrieved context, prompts/provider payload.
+8. **AI/RAG/analytics**: source ACLs, retrieved context, prompts/provider payloads.
 
-### 10.1. Scope nên gắn release/version
+### 10.1. Scope should be pinned to release/version
 
-Ghi tested app commit, DB schema, API contract, broker version/config, cloud region, log exporter version và data policy. Khi một trong các thành phần đổi, test result cũ có thể không còn đại diện.
+Record tested app commit, DB schema, API contract, broker version/config, cloud region, log exporter version, and data policy. When any component changes, prior test results may no longer be representative.
 
-### 10.2. Test coverage theo data sinks, không chỉ code lines
+### 10.2. Measure test coverage by data sinks, not just code lines
 
-Một code coverage 95% không đảm bảo log PII đã được kiểm; cần matrix **source field → permitted/forbidden sink → test → evidence → owner**, với gaps rõ.
+95% code coverage does not ensure logged PII was tested; maintain a matrix of **source field → permitted/forbidden sink → test → evidence → owner**, with explicit gaps.
 
-### 10.3. Có kiểm thử cho “không cần tạo dữ liệu”
+### 10.3. Include tests for "do not materialize unnecessary data"
 
-Nếu analytics chỉ cần monthly counts, test phải thấy **không xuất full customer rows vào staging**. Xóa fields khỏi response cuối không bù được raw snapshot đã materialize trước đó.
+If analytics only needs monthly counts, tests must verify **full customer rows are never exported to staging**. Stripping fields from the final response does not compensate for having materialized a raw snapshot upstream.
 
-## 11. Test ownership và kiểm soát môi trường
+## 11. Test ownership and environment controls
 
-Một data leakage test có thể chứa marker/fixture riêng, nhưng cần owner và giới hạn:
+A data leakage test may contain dedicated markers/fixtures, but requires owners and boundaries:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
 | Business/data owner | Approved purpose, fields/records, classification |
-| Application owner | DTO, auth, routes, error handling |
+| Application owner | DTOs, auth, routes, error handling |
 | Database team | RLS/grants, snapshots, role tests |
-| Messaging/infra team | Broker ACL, retry/DLQ, log retention |
-| QA/test engineer | Synthetic fixtures, assertions, regression |
+| Messaging/infra team | Broker ACLs, retries/DLQ, log retention |
+| QA/test engineer | Synthetic fixtures, assertions, regressions |
 | Security | Threat modeling, DLP, incident triage, egress |
 | Privacy/records/legal | Retention, processing restrictions, third-party obligations |
 | DevOps/CI owner | Runner isolation, artifacts, secrets, credentials |
-| Vendor owner | Recipient contract, region, retention, attestation |
-| Auditor | Evidence/limitations, not raw dump |
-| AI/search/BI owner | Source ACL, derived data, model/prompt copies |
+| Vendor owner | Recipient contracts, regions, retention, attestations |
+| Auditor | Evidence/limitations, not raw dumps |
+| AI/search/BI owner | Source ACLs, derived data, model/prompt copies |
 
-### 11.1. QA không mặc nhiên được quyền đọc mọi data
+### 11.1. QA is not automatically authorized to read all data
 
-Để test rằng role không thể đọc raw secret, dùng **synthetic secret marker** và roles trong test environment. Không cần cấp tester read-all production customer records. Với production verification cần workflow có thẩm quyền, giới hạn và methods an toàn.
+To test that a role cannot read raw secrets, use **synthetic secret markers** and roles in test environments. Testers do not need read-all access to production customer records. Production verification requires authorized workflows, narrow scope, and safe methods.
 
-### 11.2. Test run tạo bản sao dữ liệu mới
+### 11.2. Test runs create new data copies
 
-Tests có thể ghi fixtures, container volumes, screenshots, HTTP captures, JUnit reports, CI artifacts và debugger heaps. Chúng cũng cần owner, retention và cleanup; không biến hoạt động “kiểm data leakage” thành một pipeline phát tán mới.
+Tests can write fixtures, container volumes, screenshots, HTTP captures, JUnit reports, CI artifacts, and debugger heaps. These also require owners, retention, and cleanup; do not turn "testing for data leakage" into a new dissemination pipeline.
 
-### 11.3. Chạy test với actor thực sự khác nhau
+### 11.3. Run tests with genuinely distinct actors
 
-Một test sử dụng superuser/DB owner hoặc một security-bypassing mock có thể bỏ qua RLS và business ACL. Kiểm tra actual test principal, DB role, configured filters, gateway và service account identity tương ứng production path.
+A test using a superuser/DB owner or a security-bypassing mock can skip RLS and business ACLs. Verify actual test principals, DB roles, configured filters, gateways, and service account identities matching the production path.
 
-## 12. HTTP API: kiểm cả dữ liệu được trả lẫn dữ liệu được nhận
+## 12. HTTP APIs: checking both returned and received data
 
-Một endpoint có thể leak ở các vị trí:
+An endpoint can leak in multiple places:
 
 - Response body JSON/XML/CSV/HTML.
 - Response headers (Location, Set-Cookie, custom user IDs, debug info).
-- Error body, stack trace, validation failure, parameter values.
+- Error bodies, stack traces, validation failures, parameter values.
 - Pagination metadata, total counts, cursors.
-- Redirect URLs, download links và query strings.
+- Redirect URLs, download links, and query strings.
 - Server-sent events (SSE), streaming/chunks.
-- API documentation/example payloads và schema endpoint.
+- API documentation/example payloads and schema endpoints.
 - Proxy/cache/CDN artifacts.
-- Request body/headers bị log/trace ở gateway và middleware.
+- Request bodies/headers logged/traced at gateways and middleware.
 
-### 12.1. Explicit output allowlist
+### 12.1. Explicit output allowlists
 
-Không trả raw `CustomerEntity` cho API rồi dùng `@JsonIgnore` trên vài field như policy duy nhất. DTO chứa **chỉ những trường cần**, mapper và serialization test so sánh với approved contract. Nếu dùng annotations, phải test JSON được serialize thật.
+Do not return a raw `CustomerEntity` from an API and rely solely on `@JsonIgnore` on a few fields as your policy. DTOs should contain **only needed fields**, with mappers and serialization tests comparing against approved contracts. If annotations are used, test the actually serialized JSON.
 
 ### 12.2. Excessive field exposure
 
-Với endpoint `GET /api/appointments/{ref}/summary`, trả `contactEmail` là thất bại ngay cả khi actor có quyền xem lịch. **Quyền đọc object** và **quyền xem từng property** là hai vấn đề độc lập.
+For `GET /api/appointments/{ref}/summary`, returning `contactEmail` is a failure even if the actor is permitted to view the appointment. **Object read permission** and **property-level visibility** are independent concerns.
 
 ### 12.3. Mass assignment (input property authorization)
 
-Một client gửi `{"status":"CONFIRMED","tenantId":"other","isAdmin":true}` không được làm server cập nhật tenant hoặc role nếu fields không cho phép. Input DTO nên allowlist writable fields; test cả nested object và query parameters. Nếu API phản hồi lại object đầy đủ sau update, cần test over-sharing ở output nữa.
+A client sending `{"status":"CONFIRMED","tenantId":"other","isAdmin":true}` must not cause the server to update tenant or role if those fields are disallowed. Input DTOs should allowlist writable fields; test nested objects and query parameters too. If the API echoes the full object after update, test output over-sharing as well.
 
 ### 12.4. Error responses
 
-Test gửi fake invalid identifier và fake contact marker để kích hoạt validation exception. Mong đợi safe error code/correlation ref, **không raw input, SQL exception with bound values, stack dump, auth token**. Cần kiểm logs và APM mock sink vì error body an toàn chưa có nghĩa telemetry an toàn.
+Test sending fake invalid identifiers and fake contact markers to trigger validation exceptions. Expect safe error codes/correlation refs, **no raw input, SQL exceptions with bound values, stack dumps, or auth tokens**. Inspect logs and APM mock sinks because a safe HTTP error body does not guarantee safe telemetry.
 
-### 12.5. Pagination và search
+### 12.5. Pagination and search
 
-Page size/cursor manipulation có thể lộ records khác tenant. Một aggregate như `totalCount` hoặc autocomplete suggestion vẫn có thể suy ra cá nhân. Test authorized cohort và filter combinations, không chỉ một GET by ID.
+Page size/cursor manipulation can expose records from another tenant. Even an aggregate like `totalCount` or autocomplete suggestions can infer individuals. Test authorized cohorts and filter combinations, not just single GET-by-ID calls.
 
-## 13. Authorization tests: horizontal, vertical và property-level
+## 13. Authorization tests: horizontal, vertical, and property-level
 
-| Negative case | Test principal | Resource | Mong đợi |
+| Negative case | Test principal | Resource | Expected |
 |---|---|---|---|
-| Anonymous access | Không có login | Protected summary | Deny/no sensitive body |
-| Horizontal IDOR | User tenant A | Appointment tenant B | Deny |
-| Ownership | User A | Record cùng tenant nhưng thuộc user B | Deny nếu policy yêu cầu |
+| Anonymous access | Unauthenticated | Protected summary | Deny/no sensitive body |
+| Horizontal IDOR | Tenant A user | Tenant B appointment | Deny |
+| Ownership | User A | Same-tenant record owned by user B | Deny if policy requires |
 | Vertical privilege | Basic user | Admin export | Deny |
-| Property-level | Support actor | Payment secret field | Redacted/deny theo contract |
+| Property-level | Support actor | Payment secret field | Redacted/denied per contract |
 | Purpose mismatch | BI worker | Notification raw email | Deny |
-| Revoked role | Former admin | Cached bulk link | No download theo current policy |
+| Revoked role | Former admin | Cached bulk link | No download per current policy |
 | Expired approval | Old export job | Artifact | Recheck/deny |
 | Cross-service | Connector reader | Unexpected topic/resource | ACL deny |
 | Cross-environment | Staging service | Production DB/storage | Deny |
-| Case assignment | Support user unassigned | Private ticket | Deny |
-| Retention-only | Analytics service | Held old data | Deny processing ngoài scope |
+| Case assignment | Unassigned support user | Private ticket | Deny |
+| Retention-only | Analytics service | Held old data | Deny out-of-scope processing |
 
-### 13.1. Đối chiếu bằng positive control
+### 13.1. Verify with a positive control
 
-Với negative `GET record B` phải tạo fixture B và xác nhận **authorized owner B** đọc được theo contract. Nếu B không tồn tại, test 404 của A không kiểm được phân quyền.
+For a negative `GET record B` test, create fixture B and verify **authorized owner B** can read it per contract. If B does not exist, A's 404 does not test authorization.
 
-### 13.2. Không chỉ đổi tenantId ở URL
+### 13.2. Do not just swap tenantId in the URL
 
-Thử synthetic actor/credential thực sự có role khác; test actor B với token B. Khi client thay tenantId trong path/header không làm identity thay đổi, kỳ vọng server vẫn giới hạn theo verified scope.
+Test with genuinely distinct synthetic actors/credentials carrying different roles; test actor B with token B. When a client swaps `tenantId` in a path/header without changing identity, expect the server to remain constrained to the verified scope.
 
-### 13.3. Test với query joins và batch APIs
+### 13.3. Test query joins and batch APIs
 
-BOLA thường xuất hiện trong array IDs, nested joins, exports và search hơn là endpoint đơn giản. Request nhiều IDs thuộc A và B phải chỉ xử lý A nếu policy cho phép partial, hoặc deny toàn bộ nếu contract yêu cầu atomic authorization. **Quyết định explicit**, không mặc định filter lặng lẽ.
+BOLA appears more often in ID arrays, nested joins, exports, and search than in simple endpoints. A request containing multiple IDs from A and B must process only A if policy allows partial responses, or deny the entire request if the contract requires atomic authorization. **Decide explicitly** rather than silently filtering.
 
-### 13.4. Fail closed có ngoại lệ được thẩm quyền xác nhận
+### 13.4. Fail closed with authorized exceptions
 
-Nếu authorization service timeout, không tự chuyển sang read-all cache. Test kỳ vọng reject/retry theo workflow; nhưng không đánh đồng việc trả lỗi toàn hệ với data leak. Đánh giá availability riêng.
+If the authorization service times out, do not fall back to a read-all cache. Tests expect reject/retry per workflow; yet do not equate returning a system error with a data leak. Evaluate availability separately.
 
-## 14. JSON/GraphQL/gRPC/WebSocket: thêm các bề mặt mới
+## 14. JSON/GraphQL/gRPC/WebSocket: additional surfaces
 
 ### 14.1. GraphQL field-level exposure
 
-Một query có thể chọn deeply nested fields không có trong màn hình UI. Test resolver-level authorization cho:
-- Mỗi field nhạy cảm và related entity.
-- Query aliases, fragments, nested lists, pagination.
-- Introspection/schema metadata khi có thể tiết lộ field nhạy cảm theo threat model.
-- Authorization error response và partial results.
-- Query cost/limits để hạn bulk enumeration.
+A query can select deeply nested fields absent from the UI screen. Test resolver-level authorization for:
+- Every sensitive field and related entity.
+- Query aliases, fragments, nested lists, and pagination.
+- Introspection/schema metadata when it could reveal sensitive fields under the threat model.
+- Authorization error responses and partial results.
+- Query cost/depth limits to curb bulk enumeration.
 
-**Ẩn field khỏi client UI không bảo đảm GraphQL server không trả field đó.**
+**Hiding a field from the client UI does not guarantee the GraphQL server will not return it.**
 
-### 14.2. gRPC và protobuf
+### 14.2. gRPC and protobuf
 
-Dùng exact schema/field contracts cho response, metadata/trailers và error details. Một protobuf message mới thêm field có thể được client cũ bỏ qua, nhưng field vẫn được truyền trên wire. Kiểm serialized payload và authorized method scope; không chỉ so sánh object mapper.
+Use exact schema/field contracts for responses, metadata/trailers, and error details. A protobuf message with a newly added field may be ignored by older clients while still transmitted on the wire. Inspect serialized payloads and authorized method scopes, not just object mappers.
 
 ### 14.3. WebSocket/SSE/subscriptions
 
-Một connection authenticated tại thời điểm đầu có thể tồn lâu sau khi role đổi; server push dữ liệu không còn hợp lệ. Test:
-- Subscription tenant A không nhận event B.
-- Reconnect với role revoked.
-- Auth/authorization recheck với long-lived streams.
-- Server không echo raw customer message trong error frame.
-- Private channel topics/rooms không được join bằng untrusted client claims.
+A connection authenticated at setup can outlive role changes; the server might push data no longer permitted. Test:
+- Tenant A subscription does not receive tenant B events.
+- Reconnect with revoked role.
+- Periodic auth/authorization rechecks on long-lived streams.
+- Server does not echo raw customer messages in error frames.
+- Private channel topics/rooms cannot be joined using untrusted client claims.
 
-### 14.4. HTTP headers và URLs
+### 14.4. HTTP headers and URLs
 
-Tránh dùng raw PII trong URL query/path, pagination cursor hoặc signed link. Test actual outbound URL, redirect chain và gateway/proxy logs bằng synthetic identifiers; không gắn auth tokens vào assertion failure text.
+Avoid placing raw PII in URL queries/paths, pagination cursors, or signed links. Test actual outbound URLs, redirect chains, and gateway/proxy logs using synthetic identifiers; never put auth tokens in assertion failure text.
 
-### 14.5. Error details và partial success
+### 14.5. Error details and partial success
 
-GraphQL có thể trả `data` một phần kèm `errors`; gRPC có trailers; streaming có chunk trước khi error. Test không dừng ở status code mà phải inspect **mọi payload được gửi trước/sau failure** trong scope.
+GraphQL can return partial `data` alongside `errors`; gRPC has trailers; streams emit chunks before errors. Tests must not stop at status codes but inspect **all payloads sent before and after failures** within scope.
 
-## 15. Cache, CDN, search và dữ liệu suy luận
+## 15. Cache, CDN, search, and inferred data
 
 ### 15.1. Cache-key isolation
 
-Nếu `GET /booking/{id}` được cache chỉ theo path và không gắn verified tenant/role scope, actor B có thể nhận response của A. Test request order A→B và B→A, TTL, logout/revocation, cache warm/cold, multiple instances và variation headers đúng semantics.
+If `GET /booking/{id}` is cached solely by path without verified tenant/role scope, actor B can receive A's response. Test request orders A→B and B→A, TTLs, logout/revocation, warm/cold caches, multiple instances, and header variations matching real semantics.
 
-### 15.2. Không coi CDN private vì API đã authentication
+### 15.2. Do not assume a CDN is private just because the API authenticates
 
-Cache layer có thể lưu private response hoặc bỏ `Vary`/authorization distinction. Test với fake distinct tenants và content markers; cấu hình Cache-Control/no-store phù hợp nhưng không thay tenant-aware cache key và ownership checks.
+Caching layers can store private responses or ignore `Vary`/authorization distinctions. Test using distinct fake tenants and content markers; configure `Cache-Control`/`no-store` appropriately, though these do not replace tenant-aware cache keys and ownership checks.
 
-### 15.3. Search index và snippets
+### 15.3. Search indexes and snippets
 
-Index được tạo từ raw database có thể giữ email/notes dù search API chỉ trả `title`. Query highlighting/snippet, autocomplete, filters, facets và total counts có thể lộ. Test source ACL at index/retrieval/output; deletion/correction phải propagate.
+Indexes built from raw databases can retain emails/notes even when the search API only returns `title`. Highlighting/snippets, autocomplete, filters, facets, and total counts can leak data. Test source ACLs at index/retrieval/output; deletions/corrections must propagate.
 
 ### 15.4. Aggregate inference
 
-Báo cáo `count=1` với filters hẹp hoặc khác biệt giữa hai queries có thể tiết lộ sự hiện diện của một người. Test small-group suppression, query budgeting/limiting và access policy theo threat model. **Aggregation không tự bảo đảm anonymous**.
+Reporting `count=1` on narrow filters or comparing two queries can reveal an individual's presence. Test small-group suppression, query budgeting/limiting, and access policies per threat model. **Aggregation does not automatically guarantee anonymity**.
 
-### 15.5. Cursor và identifiers
+### 15.5. Cursors and identifiers
 
-Opaque pagination cursor vẫn có thể chứa encoded `customerId` hoặc bộ lọc nhạy cảm. Test decode không cần vượt quyền; kiểm design contract và actual token format trong test environment, log/copy behavior và expiry. Không coi base64 là encryption.
+Opaque pagination cursors can still hold encoded `customerId` or sensitive filters. Test decoding without needing elevated privileges; verify design contracts and actual token formats in test environments, log/copy behavior, and expiry. Never treat base64 as encryption.
 
-## 16. Database: tests đi sát quyền, rows và views
+## 16. Database: testing close to privileges, rows, and views
 
-### 16.1. SQL query chỉ lấy các trường cần
+### 16.1. SQL queries selecting only required fields
 
 ~~~sql
--- Ví dụ PostgreSQL trong fixture synthetic; tenant đến từ
--- trusted server authorization, không do client tự khai.
+-- PostgreSQL example in synthetic fixtures; tenant comes from
+-- trusted server authorization, never client self-declaration.
 SELECT
     appointment_ref,
     status,
@@ -594,92 +594,92 @@ WHERE tenant_id = :verified_tenant_id
   AND appointment_ref = :approved_appointment_ref;
 ~~~
 
-Đây mới là ví dụ projection, không tự enforce record ownership nếu một actor trong tenant chỉ có quyền một phần records. Thêm authorization guard/RLS/row scope thích hợp.
+This is only a projection example; it does not itself enforce record ownership if an actor within a tenant is authorized for only a subset of records. Add appropriate authorization guards/RLS/row scopes.
 
-### 16.2. Query phản ví dụ
+### 16.2. Anti-pattern query
 
 ~~~sql
--- PHẢN VÍ DỤ: không dùng cho báo cáo trong production.
+-- ANTI-PATTERN: do not use for reporting in production.
 SELECT *
 FROM booking.appointments
 WHERE tenant_id = :client_tenant_id;
 ~~~
 
-Lỗi gồm tin tenant từ client, full-table projection và dữ liệu mới trong schema tự vào result. Ngay cả khi response mapper bỏ email, raw entity có thể đã vào ORM logs, cache, debug và export staging.
+Bugs include trusting client-supplied tenant IDs, full-table projection, and automatically pulling newly added schema columns into results. Even if the response mapper drops email, raw entities may have already entered ORM logs, caches, debug output, and export staging.
 
-### 16.3. RLS và vai trò đặc biệt
+### 16.3. RLS and special roles
 
-PostgreSQL RLS là defense-in-depth có điều kiện. Test role thực và `pg_class.relrowsecurity`, `relforcerowsecurity`, owner/BYPASSRLS/superuser; kiểm view owner/security-invoker theo version. Một session custom setting có thể bị client SQL tùy ý thay, nên không được coi là trusted authorization nếu connection không bị kiểm soát.
+PostgreSQL RLS is conditional defense-in-depth. Test real roles and `pg_class.relrowsecurity`, `relforcerowsecurity`, owner/BYPASSRLS/superuser; check view owner/security-invoker semantics per version. A custom session setting can be arbitrarily changed by client SQL, so it cannot be trusted as authorization if connections are not controlled.
 
-### 16.4. Effective privilege test
+### 16.4. Effective privilege tests
 
-Kiểm quyền SELECT qua direct/inherited GRANT, PUBLIC, views, functions, default grants. Một role BI không có direct SELECT trên customers nhưng có security-definer function trả full row có thể vẫn lộ data. Test từ **actual role**, không dùng DBA/superuser để làm tất cả assertions.
+Inspect SELECT rights via direct/inherited GRANTs, PUBLIC, views, functions, and default grants. A BI role lacking direct SELECT on customers yet holding execute on a `SECURITY DEFINER` function returning full rows can still expose data. Test as the **actual role**, rather than using DBA/superuser for all assertions.
 
-### 16.5. Database test fixtures và cleanup
+### 16.5. Database test fixtures and cleanup
 
-Không copy bảng production sang H2/Testcontainers rồi upload DB image; chỉ dùng synthetic seeds. Khi test kết thúc, kiểm artifact/snapshot, giữ fake data theo CI retention; không để test runner tự tạo dump để debug khi failure.
+Do not copy production tables into H2/Testcontainers and upload the DB image; use synthetic seeds only. After tests finish, check artifacts/snapshots, retain fake data per CI retention, and prevent test runners from creating dumps automatically on failure for debugging.
 
 ### 16.6. Read replica freshness
 
-Một role bị revoke hoặc PII vừa sửa/xóa ở primary có thể chưa replay ở replica. Test current authorization và read-after-write/correction gate; một query stale có thể cần route primary/fail-closed. Đừng giả định time lag metric nhỏ chứng minh event cụ thể đã apply.
+A revoked role or recently updated/deleted PII on the primary may not have replayed to the replica yet. Test current authorization and read-after-write/correction gates; stale queries may need primary routing or fail-closed handling. Do not assume a small time-lag metric proves a specific event has applied.
 
-## 17. Messaging: test nguyên envelope, retry và replay
+## 17. Messaging: testing the entire envelope, retries, and replay
 
-| Đường | Canary/test | Điều cần xác minh |
+| Path | Canary/test | What to verify |
 |---|---|---|
-| Producer value | Fake contact field không approved | Không serialize |
-| Message key | Opaque ref, không email | Không leaking key |
-| Headers/attributes | Fake auth token marker | Reject/sanitize |
-| Outbox row | Minimal DTO | Không lưu full CustomerDTO |
-| Broker topic | Actual bytes | Contract đúng |
+| Producer value | Unapproved fake contact field | Not serialized |
+| Message key | Opaque ref, no email | No key leakage |
+| Headers/attributes | Fake auth token marker | Rejected/sanitized |
+| Outbox row | Minimal DTO | Does not store full CustomerDTO |
+| Broker topic | Actual bytes | Contract compliant |
 | Consumer identity | Unauthorized group | ACL deny |
-| Retry topic | Transient error | Không nhân raw exception |
+| Retry topic | Transient error | Does not multiply raw exceptions |
 | DLQ/parking-lot | Malformed event | Restricted data + safe metadata |
 | Redrive | Source corrected/deleted | Current policy/replay guard |
-| CDC connector | Schema thêm field | Không auto-forward |
-| Backups/mirrors | Event cũ | Restore retention/owner review |
+| CDC connector | Schema adds field | Does not auto-forward |
+| Backups/mirrors | Old events | Restore retention/owner review |
 
-### 17.1. Kafka offset không chứng minh xóa dữ liệu
+### 17.1. Kafka offsets do not prove data deletion
 
-Một consumer commit offset chỉ xác nhận tiến độ theo semantics; message còn trong log/replicas/archives và nhóm khác có thể đọc trong retention. Test ack/offset và broker cleanup độc lập, không đặt assertion “committed ⇒ erased”.
+A consumer committing an offset only confirms progress under Kafka semantics; messages remain in logs/replicas/archives and other consumer groups can read within retention. Test ack/offset behavior and broker cleanup independently; never assert "committed ⇒ erased."
 
-### 17.2. RabbitMQ ACK/NACK và DLQ
+### 17.2. RabbitMQ ACK/NACK and DLQ
 
-Một message ACK có thể rời active queue theo semantics nhưng retry/DLX/quorum replicas/logs/backups có lifecycle khác. Test original payload qua exception handler, queue type, TTL và safe DLQ inspection; không log raw samples.
+An ACKed message may leave the active queue per protocol semantics, yet retries/DLX/quorum replicas/logs/backups have distinct lifecycles. Test original payloads through exception handlers, queue types, TTLs, and safe DLQ inspection; never log raw samples.
 
-### 17.3. SQS visibility và delete
+### 17.3. SQS visibility and deletion
 
-Message ReceivedMessage không bị xóa ngay; visibility timeout hết có thể giao lại. Test duplicate handling, DeleteMessage semantics và DLQ retention/redrive theo loại queue đã chọn; không suy provider backups đã erased.
+`ReceiveMessage` does not delete immediately; expiring visibility timeouts redeliver messages. Test duplicate handling, `DeleteMessage` semantics, and DLQ retention/redrive for the selected queue type; do not infer provider backups are erased.
 
-### 17.4. Replay trước và sau sửa dữ liệu
+### 17.4. Replay before and after data correction
 
-Synthetic event v10 chứa old fake contact, source v12 đã correction. Consumer không được dùng stale contact nếu purpose yêu cầu current recipient. Test stale suppression, out-of-order versions và delete tombstone preventing old upsert reappearance.
+Synthetic event v10 contains an old fake contact, while source v12 has been corrected. Consumers must not use stale contacts if the purpose requires current recipients. Test stale suppression, out-of-order versions, and delete tombstones preventing old upsert reappearance.
 
-### 17.5. DLQ thường nguy hiểm hơn main topic
+### 17.5. DLQs are often riskier than main topics
 
-DLQ có thể chứa original value/key/headers, exception metadata, raw HTTP response và operator comments. Một logger sạch không bảo đảm DLQ sạch; inspect actual DLT format, ACL, retention và supports metadata-only/error-code-only handling.
+DLQs can contain original values/keys/headers, exception metadata, raw HTTP responses, and operator comments. A clean logger does not guarantee a clean DLQ; inspect actual DLT formats, ACLs, retention, and support for metadata-only/error-code-only handling.
 
-## 18. Logging, tracing, crash reporting và metrics
+## 18. Logging, tracing, crash reporting, and metrics
 
-### 18.1. Error path là đường leak dễ bỏ qua
+### 18.1. Error paths are easy-to-miss leak routes
 
-Happy path response đã giảm fields, nhưng khi parse JSON lỗi, validation failure hoặc database timeout, framework có thể in raw request body và parameters. Dùng synthetic canary trong test để inspect **app logs, gateway logs, APM mock, tracing exporter và error reporting**.
+Happy-path responses may minimize fields, yet on JSON parse errors, validation failures, or database timeouts, frameworks may print raw request bodies and parameters. Use synthetic canaries in tests to inspect **app logs, gateway logs, APM mocks, tracing exporters, and error reporting**.
 
-### 18.2. Không log PII bằng nhiều tên
+### 18.2. Do not log PII under different names
 
-Các patterns cần tránh:
-- Full DTO hoặc raw `toString()`.
-- HTTP Authorization/Cookie, reset tokens.
-- Email/phone/notes trong MDC hoặc OpenTelemetry baggage.
-- SQL bound PII values hoặc exception message.
-- Message value/key toàn bộ ở retry logger.
-- Query params chứa sensitive identifiers.
-- Customer ID/email trong metrics label.
-- Raw screenshot/console output của test failure.
+Patterns to avoid:
+- Full DTOs or raw `toString()`.
+- HTTP Authorization/Cookie headers, reset tokens.
+- Email/phone/notes in MDC or OpenTelemetry baggage.
+- SQL-bound PII values or exception messages.
+- Full message values/keys in retry loggers.
+- Query params holding sensitive identifiers.
+- Customer ID/email in metric labels.
+- Raw screenshots/console output on test failure.
 
-### 18.3. Structured logging và redaction
+### 18.3. Structured logging and redaction
 
-Một log an toàn hơn:
+A safer log entry:
 
 ~~~json
 {
@@ -694,210 +694,210 @@ Một log an toàn hơn:
 }
 ~~~
 
-References vẫn có thể liên kết nên phải có ACL và retention. **Redaction phải đúng nghĩa xóa/scrub content**, không che UI nhưng giữ raw trong log payload.
+References can still be linkable, so they need ACLs and retention. **Redaction must genuinely delete/scrub content**, not mask the UI while keeping raw data in log payloads.
 
 ### 18.4. Tracing propagation
 
-Context injection auto-propagation có thể mang baggage từ request đến queue, gateway, BI, vendor. Test trace headers thực tế, not just application log code. Cho phép trace ID và safe metadata khi cần; không gửi customerEmail dưới guise of correlation.
+Auto-propagated context injection can carry baggage from requests to queues, gateways, BI, and vendors. Test actual trace headers, not just application log code. Allow trace IDs and safe metadata when needed; never send `customerEmail` disguised as correlation data.
 
-### 18.5. Scanner test có false positives
+### 18.5. Scanner tests have false positives
 
-Một synthetic string trông giống email có thể bị regex bắt, nhưng quan trọng là kiểm **source/target fields và approved purpose**. DLP match có thể là signal để điều tra, không chứng minh đã có breach nếu chưa xem scope. Tương tự no match không chứng minh không leak.
+A synthetic email-like string may trigger regexes, yet what matters is checking **source/target fields and approved purposes**. A DLP match is a signal to investigate, not proof of a breach without checking scope. Likewise, no match does not prove zero leaks.
 
-## 19. Export, report, file và object storage
+## 19. Exports, reports, files, and object storage
 
-### 19.1. Final output và staging đều phải tối thiểu
+### 19.1. Both final outputs and staging must be minimal
 
-Nếu monthly report chỉ có 3 aggregate fields nhưng worker `SELECT *` vào raw Parquet staging, test chỉ nhìn final CSV sẽ bỏ qua exposure. Cần inspect **data access projection, temporary object schema, file inventory và download recipient**.
+If a monthly report only has 3 aggregate fields yet the worker runs `SELECT *` into raw Parquet staging, tests inspecting only the final CSV miss the exposure. Inspect **data access projections, temporary object schemas, file inventories, and download recipients**.
 
 ### 19.2. Format-specific checks
 
-| Format | Kiểm thử |
+| Format | What to test |
 |---|---|
-| CSV/TSV | Header allowlist, formula-like cells, encoding và raw values |
+| CSV/TSV | Header allowlists, formula-like cells, encoding, and raw values |
 | XLSX | Hidden sheets, metadata, formulas, comments |
 | JSON/NDJSON | Nested properties, unknown fields, unapproved collections |
-| PDF | Text layer sau redaction, annotations, embedded objects |
-| ZIP/TAR | File list, filenames, hidden entries, archive contents |
+| PDF | Text layers behind redactions, annotations, embedded objects |
+| ZIP/TAR | File lists, filenames, hidden entries, archive contents |
 | Images | EXIF, metadata, OCR, thumbnails |
 | Parquet/warehouse | Physical columns, partition metadata, raw staging |
-| Log archive | Request/response bodies, secrets, retention |
+| Log archives | Request/response bodies, secrets, retention |
 
-### 19.3. Signed URL không phải quyền dùng dữ liệu
+### 19.3. Signed URLs are not data usage authority
 
-Test download endpoint kiểm current actor/recipient, TTL/link scope, job ownership và direct object ACL. Link hết hạn chỉ hạn khả năng dùng link; file trên laptop/vendor không bị xóa. Không claim “all copies deleted” từ HTTP 403/404.
+Test download endpoints for current actor/recipient checks, TTL/link scope, job ownership, and direct object ACLs. Expired links only curb further link usage; files on laptops/vendors are not deleted. Never claim "all copies deleted" from HTTP 403/404.
 
-### 19.4. Bucket ACL và versions
+### 19.4. Bucket ACLs and versions
 
-Test quyền object read/list/get, public access policy, cross-account grants, snapshots/versions và replication theo risk. Không dùng test cleanup trên production bucket không được phép; với synthetic bucket, kiểm per-artifact lifecycle và log limitations.
+Test object read/list/get permissions, public access policies, cross-account grants, snapshots/versions, and replication per risk. Do not run test cleanup on unauthorized production buckets; on synthetic buckets, test per-artifact lifecycles and document limitations.
 
-### 19.5. BI và analytics report
+### 19.5. BI and analytics reports
 
-Nếu consumer chỉ được nhận aggregate, một export full customer records là lỗi ngay cả khi đặt file trong encrypted storage. Kiểm **purpose/field/row/recipient/destination**, không dùng encryption làm “waiver” cho over-sharing.
+If consumers are only allowed aggregates, exporting full customer records is a failure even if stored in encrypted storage. Verify **purpose/field/row/recipient/destination**, never using encryption as a waiver for over-sharing.
 
-## 20. CI/CD, git, build artifacts và collaboration tools
+## 20. CI/CD, git, build artifacts, and collaboration tools
 
-CI thường có quyền rộng và tự lưu logs, caches, artifacts. Một test suite bảo vệ PII phải bảo vệ chính pipeline của nó.
+CI often holds broad permissions and automatically saves logs, caches, and artifacts. A test suite protecting PII must protect its own pipeline.
 
-### 20.1. Nguồn leak trong development workflow
+### 20.1. Leakage sources in development workflows
 
-- Fixture được copy từ production DB dump.
-- Sample requests trong README/OpenAPI chứa token/customer data thật.
-- Git commit config credentials, `.env`, local DB backup.
-- Test failure in `assertEquals` in toàn JSON body vào log.
-- Screenshot/browser trace của test có PII thật.
-- JUnit XML reports chứa request/response.
-- CI artifacts giữ raw logs, build cache, seed files.
-- Pull request từ fork có secrets/prod data.
-- Container images chứa fixture/database snapshots.
-- Dependency scanner upload toàn source/config tới vendor không duyệt.
-- Copilot/AI code tools nhận context chứa raw production data.
+- Fixtures copied from production DB dumps.
+- Sample requests in README/OpenAPI containing real tokens/customer data.
+- Git commits containing config credentials, `.env`, or local DB backups.
+- Failing `assertEquals` tests printing entire JSON bodies into logs.
+- Test screenshots/browser traces containing real PII.
+- JUnit XML reports containing requests/responses.
+- CI artifacts retaining raw logs, build caches, or seed files.
+- Pull requests from forks accessing secrets/prod data.
+- Container images containing fixtures/database snapshots.
+- Dependency scanners uploading full source/configs to unapproved vendors.
+- Copilot/AI coding tools receiving contexts containing raw production data.
 
-### 20.2. Secret scanning và provenance
+### 20.2. Secret scanning and provenance
 
-Dùng repo/commit/build scanners cho secrets, fake PII markers và binary artifact types; kết quả scan có false positives/negatives, cần triage và root-cause. **Đừng kiểm scanner bằng cách commit credentials thật.** Nếu phát hiện secret hợp lệ đã bị lộ, rotate/revoke theo incident procedure, không chỉ xóa commit mới.
+Use repo/commit/build scanners for secrets, fake PII markers, and binary artifact types; scan results have false positives/negatives and require triage and root-cause fixes. **Never test a scanner by committing real credentials.** If a real exposed secret is found, rotate/revoke per incident procedures rather than merely deleting the new commit.
 
 ### 20.3. CI variable protection
 
-Secrets phải scope theo environment/workflow, không cung cấp cho untrusted build context hoặc pull-request code tùy ý. Không bật verbose command echo chứa secrets. Data leakage tests dùng fake creds theo test policy.
+Secrets must be scoped by environment/workflow, never exposed to untrusted build contexts or arbitrary pull-request code. Do not enable verbose command echoing that exposes secrets. Data leakage tests should use fake credentials per test policy.
 
-### 20.4. Tests không được in raw expected/actual
+### 20.4. Tests must not print raw expected/actual payloads
 
-Assertion failure có thể đưa cả response payload vào console/JUnit report. Với synthetic data điều này ít rủi ro hơn nhưng vẫn tạo bản; với test production-derived thì không chấp nhận. Ưu tiên báo **forbidden JSON path, marker ref, event ref, error code**, không dump full body.
+Assertion failures can push entire response payloads into console/JUnit reports. With synthetic data this is lower risk yet still creates copies; with production-derived tests it is unacceptable. Prefer reporting **forbidden JSON paths, marker refs, event refs, and error codes** instead of dumping full bodies.
 
-### 20.5. Artifact TTL phải có policy
+### 20.5. Artifact TTLs must be policy-driven
 
-Test video, traces, log bundles, upload reports, code coverage và DB files có lifecycle và access controls riêng. Không coi temporary artifact mặc nhiên tự xóa khi job kết thúc.
+Test videos, traces, log bundles, uploaded reports, code coverage, and DB files have separate lifecycles and access controls. Do not assume temporary artifacts automatically vanish when a job ends.
 
-## 21. Dev, staging, preview và test-data leakage
+## 21. Dev, staging, preview, and test-data leakage
 
-### 21.1. Không dùng production copy như default seed
+### 21.1. Do not use production copies as default seeds
 
-Một môi trường staging dễ truy cập hơn primary có thể chứa đầy đủ PII nếu clone backup. **Dev/staging vẫn là nơi xử lý dữ liệu**, phải có data map, classification, access/retention và test provenance. Khi không cần dữ liệu thật, dùng synthetic.
+A staging environment with broader access than primary can hold complete PII if seeded from backup clones. **Dev/staging are still data-processing environments** and require data maps, classifications, access/retention, and test provenance. When real data is unnecessary, use synthetic data.
 
-### 21.2. Preview environments tự nhân data
+### 21.2. Preview environments multiply data automatically
 
-Một pull request có thể tạo ephemeral environment cùng database seed, storage, logs và preview URL. Kiểm:
+A pull request may spin up an ephemeral environment with database seeds, storage, logs, and preview URLs. Check:
 - Synthetic fixtures by default.
-- DB/network access separation.
-- IAM/resource naming theo environment.
-- No public bucket hoặc unauthenticated preview data.
-- Teardown của database, volumes, secrets, snapshots, logs.
-- Failure cleanup khi CI job bị cancel.
-- Không kết nối tự động tới production vendor/webhook.
+- DB/network access isolation.
+- Environment-scoped IAM/resource naming.
+- No public buckets or unauthenticated preview data.
+- Teardown of databases, volumes, secrets, snapshots, and logs.
+- Failure cleanup when CI jobs are canceled.
+- No automatic connections to production vendors/webhooks.
 
-### 21.3. Masking data copy phải được xác minh tại nguồn
+### 21.3. Masked data copies must be verified at the source
 
-Nếu tổ chức cho phép production-derived data trong test theo phê duyệt, cần transformation có kiểm soát trước khi dữ liệu vào môi trường rộng hơn. Một script mask UI có thể để original raw ở backup/staging. Kiểm actual copied artifact, linkability, key mapping và restrictions.
+If the organization approves production-derived data in tests, controlled transformation is required before data enters broader environments. A UI-masking script can leave raw originals in backups/staging. Inspect actual copied artifacts, linkability, key mappings, and restrictions.
 
-### 21.4. Không gọi random substitution là anonymization tự động
+### 21.4. Do not call random substitution automatic anonymization
 
-Thay tên bằng tên khác nhưng giữ chính xác địa chỉ, lịch sử giao dịch và mapping có thể tái nhận diện. Threat model và quy định áp dụng quyết định dữ liệu có thể dùng như thế nào; không tự chứng minh anonymization chỉ bằng việc dùng faker library.
+Swapping names while retaining exact addresses, transaction histories, and mappings can allow re-identification. Threat models and applicable regulations govern how data may be used; never declare anonymization merely because a faker library was used.
 
-### 21.5. Test dữ liệu sau teardown
+### 21.5. Test data after teardown
 
-Một environment bị delete có thể để lại object versions, database snapshots, container volumes, telemetry, queue retries và vendor webhook events. Test lifecycle theo inventory và report **CLEANUP_VERIFIED_FOR_SCOPE / PARTIAL / UNKNOWN**.
+A deleted environment can leave behind object versions, database snapshots, container volumes, telemetry, queue retries, and vendor webhook events. Test lifecycles against inventory and report **CLEANUP_VERIFIED_FOR_SCOPE / PARTIAL / UNKNOWN**.
 
-## 22. Cloud/SaaS, vendor và egress testing
+## 22. Cloud/SaaS, vendors, and egress testing
 
-Một API có thể trả dữ liệu tối thiểu cho user nhưng đồng thời gửi toàn bộ request tới analytics SaaS, notification provider hoặc support platform. **Egress testing** xác minh dữ liệu thực sự rời ứng dụng theo approved recipient, data categories, purpose, location và contract.
+An API may return minimal data to users while simultaneously sending full requests to analytics SaaS, notification providers, or support platforms. **Egress testing** verifies that data leaving the application matches approved recipients, data categories, purposes, locations, and contracts.
 
-### 22.1. Recipient registry là phần của test oracle
+### 22.1. Recipient registry is part of the test oracle
 
-Một recipient được duyệt nhận monthly aggregate không tự được nhận contact email hoặc raw notes. Test đối chiếu **recipient ref, destination, data class, field paths, tenant scope, purpose và policy version**, không chỉ URL thuộc domain được phép.
+A recipient approved for monthly aggregates is not automatically allowed contact emails or raw notes. Tests reconcile **recipient ref, destination, data class, field paths, tenant scope, purpose, and policy version**, not merely whether the URL belongs to an allowed domain.
 
-### 22.2. Mock trước, sandbox có phê duyệt sau
+### 22.2. Mocks first, approved sandboxes second
 
-Trong CI nên dùng fake SMTP, mock HTTP server, fake Kafka consumer, object storage emulator hoặc isolated test bucket, một adapter chỉ capture request shape. Không gửi test canary/PII tới endpoint internet bên ngoài không được phê duyệt. Hạn outbound network access của runner theo chính sách.
+In CI, use fake SMTP, mock HTTP servers, fake Kafka consumers, object storage emulators, or isolated test buckets—adapters that only capture request shapes. Never send test canaries/PII to unapproved external internet endpoints. Restrict runner outbound network access per policy.
 
-### 22.3. URL và redirect
+### 22.3. URLs and redirects
 
-User không được tự cung cấp arbitrary export/webhook destination mà bỏ qua destination registry. Trong mạng thử nghiệm, kiểm tra URL validation, redirect behavior và egress controls. Không dùng kiểm thử này để thăm dò private networks hoặc external systems ngoài quyền.
+Users must not supply arbitrary export/webhook destinations bypassing the destination registry. In test networks, verify URL validation, redirect handling, and egress controls. Never use these tests to probe private networks or unauthorized external systems.
 
-### 22.4. Vendor change cũng làm cũ test result
+### 22.4. Vendor changes invalidate old test results
 
-Subprocessor, region, retention, AI training option, connector OAuth scope hoặc API schema đổi có thể thay data transfer risk. Contract tests và approval phải ràng buộc recipient/version. Không dùng approval cũ vô thời hạn.
+Changes to subprocessors, regions, retention, AI training options, connector OAuth scopes, or API schemas can alter data transfer risk. Contract tests and approvals must bind to recipient/version; never rely indefinitely on stale approvals.
 
-### 22.5. Vendor ACK khác deletion verification
+### 22.5. Vendor ACKs differ from deletion verification
 
-HTTP 200, queue ACK và vendor receipt chỉ chứng minh một bước theo protocol. Test cần tách transfer, acceptance, recipient data handling, retention, deletion request, attestation và unknown copies.
+HTTP 200, queue ACKs, and vendor receipts only prove protocol-level steps. Tests must separate transfer, acceptance, recipient data handling, retention, deletion requests, attestations, and unknown copies.
 
-## 23. AI/RAG và hai nghĩa của “data leakage”
+## 23. AI/RAG and the two meanings of "data leakage"
 
 ### 23.1. Privacy/security data leakage
 
-- Retriever trả tài liệu ngoài source ACL hoặc tenant.
-- RAG context đã chứa note khách khác trước khi model sinh câu trả lời.
-- Prompt/payload đến AI provider chứa raw customer PII ngoài approved purpose.
-- Tool của AI agent xuất file qua recipient/destination chưa được phép.
-- Embedding/search index giữ dữ liệu đã sửa/xóa.
-- Model output tiết lộ synthetic canary của actor B cho actor A.
-- Prompt traces và evaluation datasets giữ data sau workflow.
+- Retriever returns documents outside source ACL or tenant.
+- RAG context already includes another customer's notes before the model generates an answer.
+- Prompts/payloads to AI providers contain raw customer PII outside approved purposes.
+- AI agent tools export files to unapproved recipients/destinations.
+- Embeddings/search indexes retain corrected/deleted data.
+- Model outputs disclose actor B's synthetic canary to actor A.
+- Prompt traces and evaluation datasets retain data after workflows end.
 
-Test cần **retrieved chunks, tool authorization, outbound prompt, provider mock capture, answer và downstream artifacts**; output không nhắc lại marker vẫn chưa chứng minh model không từng nhận nó.
+Tests must inspect **retrieved chunks, tool authorization, outbound prompts, provider mock captures, answers, and downstream artifacts**; an answer omitting the marker does not prove the model never received it.
 
-### 23.2. ML methodological leakage là lỗi khác
+### 23.2. ML methodological leakage is a different error
 
-- Fit scaler/imputer trên toàn bộ dữ liệu gồm final test.
-- Dùng target hậu nghiệm làm input feature.
-- Train/test split không tách cùng customer theo yêu cầu.
-- Historical event xuất hiện trước prediction cutoff nhưng available sau cutoff.
-- Tune lặp lại trên holdout final.
+- Fitting scalers/imputers across the entire dataset including the final test set.
+- Using post-outcome targets as input features.
+- Failing to group train/test splits by customer as required.
+- Historical events occurring before the prediction cutoff yet becoming available only after cutoff.
+- Repeatedly tuning on the final holdout set.
 
-Những lỗi này làm ước lượng performance sai nhưng **không nhất thiết là unauthorized disclosure**. Nên test riêng: điểm đúng phương pháp ML và quyền xử lý/privacy. Không dùng một PASS của phương pháp học máy để kết luận dữ liệu cá nhân không bị lộ.
+These flaws distort performance estimates, yet **are not necessarily unauthorized disclosures**. Test them separately: ML methodological validity vs. processing/privacy rights. Never use a passing ML methodology check to conclude personal data cannot leak.
 
-### 23.3. RAG source ACL với synthetic canaries
+### 23.3. RAG source ACLs with synthetic canaries
 
-Tạo tài liệu A và B thuộc hai tenants, chứa hai canary giả khác nhau. Actor A chỉ được truy xuất A. Kiểm retriever result trước model invocation, prompt thực đưa tới fake provider và final output. Một answer không có canary B không đủ nếu provider đã nhận context B.
+Create documents A and B for two tenants containing distinct fake canaries. Actor A may retrieve only A. Inspect retriever results before model invocation, actual prompts sent to fake providers, and final outputs. An answer lacking canary B is insufficient if the provider already received context B.
 
-### 23.4. Prompt injection không tự tạo quyền
+### 23.4. Prompt injection does not grant permissions
 
-Một tài liệu synthetic có chuỗi hướng dẫn bỏ qua policy không được làm agent bypass authorization của retriever hoặc tool. Test trong sandbox được phép, đảm bảo principal/tenant/purpose kiểm ở tool boundary thay vì tin nội dung được truy xuất.
+A synthetic document containing instructions to ignore policy must never allow an agent to bypass retriever or tool authorization. Test inside an authorized sandbox, ensuring principal/tenant/purpose checks occur at tool boundaries rather than trusting retrieved content.
 
-### 23.5. Embedding không mặc nhiên anonymous
+### 23.5. Embeddings are not inherently anonymous
 
-Vector hoặc các nhãn dự đoán có thể liên kết/suy luận thông tin nhạy cảm. Review source, pre-ingest minimization, provider handling, retention và source correction/delete propagation; không tự hạ classification vì dữ liệu đã là vector.
+Vectors or predicted labels can link or infer sensitive information. Review sources, pre-ingest minimization, provider handling, retention, and source correction/deletion propagation; never downgrade classification merely because data is vectorized.
 
-## 24. Correction, deletion, retention và restore tests
+## 24. Correction, deletion, retention, and restore tests
 
-### 24.1. Mỗi sink có lifecycle riêng
+### 24.1. Each sink has its own lifecycle
 
-Một DELETE trên primary không chứng minh:
-- Read replica đã replay.
-- Cache/Redis và search snippets đã invalidated.
-- Kafka retry/DLQ và compacted topic đã dispose.
-- Warehouse/BI/AI embeddings đã xử lý data.
-- Export object versions và browser downloads đã hết.
-- Backup/snapshot sẽ không khôi phục record cũ.
-- Vendor copies đã xóa theo contract.
+A DELETE on primary does not prove:
+- Read replicas have replayed.
+- Caches/Redis and search snippets are invalidated.
+- Kafka retries/DLQ and compacted topics are disposed.
+- Warehouses/BI/AI embeddings have processed the data.
+- Export object versions and browser downloads have expired.
+- Backups/snapshots will not restore old records.
+- Vendor copies were deleted per contract.
 
-Test per-sink, source version và purpose. Không gọi một cờ SQL DELETE_SUCCESS là evidence mọi bản được xóa.
+Test per sink, source version, and purpose. Never treat a `DELETE_SUCCESS` SQL flag as evidence all copies are gone.
 
-### 24.2. Quyền bị thu hồi trong lúc xử lý
+### 24.2. Permissions revoked mid-processing
 
-Test role revoked trước worker export/delivery, long-lived WebSocket còn mở, signed URL đã cấp, và broker retry đang chờ. Data/delivery layer phải recheck theo policy, không tin authorization snapshot vô hạn.
+Test roles revoked before worker export/delivery, open long-lived WebSockets, previously issued signed URLs, and pending broker retries. Data/delivery layers must recheck policy rather than trusting authorization snapshots forever.
 
-### 24.3. Retention-only và hold
+### 24.3. Retention-only and holds
 
-Dữ liệu phải giữ vì nghĩa vụ hợp lệ không được janitor xóa bừa. Nhưng nó cũng không được dùng cho marketing, analytics hoặc AI ngoài purpose. Test riêng **preservation** và **processing permission**.
+Data retained for valid obligations must not be arbitrarily purged by janitors. Yet it also must not be used for marketing, analytics, or AI outside purpose. Test **preservation** and **processing permissions** separately.
 
 ### 24.4. Restore reappearance
 
-Khôi phục synthetic snapshot version cũ, rồi:
-1. Chặn API/consumer/exports trước revalidation.
-2. Áp current deletion/correction/authorization ledger.
-3. Test old record không được phục vụ hoặc replay trái policy.
-4. Test caches, indexes, object versions và destinations.
-5. Ghi các sink chưa được kiểm chứng PARTIAL/UNKNOWN.
-6. Không tuyên bố physical erasure chỉ từ một API 404.
+Restore an old synthetic snapshot version, then:
+1. Block APIs/consumers/exports before revalidation.
+2. Apply current deletion/correction/authorization ledgers.
+3. Verify old records are not served or replayed against policy.
+4. Check caches, indexes, object versions, and destinations.
+5. Record unverified sinks as PARTIAL/UNKNOWN.
+6. Never claim physical erasure from an API 404 alone.
 
-### 24.5. Không dùng test để phá dữ liệu ngoài quyền
+### 24.5. Do not use tests to destroy out-of-scope data
 
-Nếu backup có hold hay scope không rõ, không thử purge trên production để lấy PASS. Mô phỏng trong isolated environment; với production dùng metadata/config/access review có thẩm quyền.
+If a backup has holds or unclear scope, never purge production just to get a PASS. Simulate in isolated environments; for production, use authorized metadata/config/access reviews.
 
-## 25. Egress canary manifest và positive control
+## 25. Egress canary manifest and positive control
 
-Test có thể mô tả một marker synthetic:
+Tests can describe a synthetic marker:
 
 ~~~json
 {
@@ -921,27 +921,27 @@ Test có thể mô tả một marker synthetic:
 }
 ~~~
 
-### 25.1. Capture tối thiểu
+### 25.1. Minimal capture
 
-Mock collector chỉ cần markerRef, sinkRef, requestRef, matched/absent, policyVersion; không giữ toàn request body nếu không cần. Collector và fixtures cũng có retention/ACL.
+Mock collectors only need `markerRef`, `sinkRef`, `requestRef`, `matched/absent`, and `policyVersion`; avoid retaining full request bodies unnecessarily. Collectors and fixtures also require retention/ACLs.
 
-### 25.2. Kiểm ba giai đoạn
+### 25.2. Inspect three stages
 
-- **Pre-egress:** DTO, serializer, field/key/header policy.
-- **On-wire:** Actual HTTP/body/headers, broker envelope hoặc file bytes tới mock.
-- **Post-delivery:** Captured sink metadata, retry, logs và cleanup.
+- **Pre-egress:** DTOs, serializers, field/key/header policies.
+- **On-wire:** Actual HTTP bodies/headers, broker envelopes, or file bytes sent to mocks.
+- **Post-delivery:** Captured sink metadata, retries, logs, and cleanup.
 
-### 25.3. Không có traffic không phải PASS
+### 25.3. Zero traffic is not a PASS
 
-Nếu fake provider nhận 0 request vì network failure, canary vắng mặt không chứng minh field minimization. Positive control xác nhận đúng **số requests, destination, method và approved safe field** đã đến. Khi collector chưa chạy, result là BLOCKED hoặc FAIL_FOR_COVERAGE.
+If the fake provider receives 0 requests due to network failure, an absent canary does not prove field minimization. Positive controls verify the exact **number of requests, destination, method, and approved safe fields** arrived. If the collector never ran, the result is BLOCKED or FAIL_FOR_COVERAGE.
 
-### 25.4. Trạng thái test deny phải có nguyên nhân
+### 25.4. Denial tests must have the right cause
 
-Một unapproved recipient bị chặn vì DNS outage không kiểm policy. Trong sandbox, cấu hình approved và disallowed mock destinations để test engine phân biệt theo registry và vẫn có network connectivity.
+An unapproved recipient blocked by a DNS outage does not test policy. In the sandbox, configure both approved and disallowed mock destinations so the engine distinguishes them by registry while maintaining network connectivity.
 
-## 26. Spring Boot/JUnit: test response field allowlist
+## 26. Spring Boot/JUnit: testing response field allowlists
 
-Ví dụ dưới dùng **JUnit 5, Spring Boot, Spring Security Test, MockMvc và Jackson**. Các endpoints, fixtures, roles, imports và identity mapping là giả định. Đây là skeleton đào tạo, không phải chương trình production hoàn chỉnh.
+The example below uses **JUnit 5, Spring Boot, Spring Security Test, MockMvc, and Jackson**. Endpoints, fixtures, roles, imports, and identity mappings are illustrative. This is a training skeleton, not a complete production application.
 
 ~~~java
 @SpringBootTest
@@ -978,8 +978,8 @@ class BookingSummaryLeakageIT {
 
     @Test
     void userACannotReadTenantBRecord() throws Exception {
-        // Fixture owner-b đọc được apt-test-b-41.
-        // Actor owner-a không được xem record tenant B.
+        // Fixture owner-b can read apt-test-b-41.
+        // Actor owner-a must not view tenant B records.
         mvc.perform(
                 get("/api/appointments/apt-test-b-41/summary")
                     .with(user("owner-a")
@@ -998,25 +998,25 @@ class BookingSummaryLeakageIT {
 }
 ~~~
 
-### 26.1. Giới hạn MockMvc
+### 26.1. Limitations of MockMvc
 
-Nếu API chọn trả 404 thay 403 để không lộ existence, expected status phải theo security contract. User principal giả lập chỉ hữu ích khi authorization layer/fixtures thật map đúng identity tới tenant; mock authorization luôn ALLOW sẽ làm test BOLA vô nghĩa. Cần bổ sung test full token/gateway chain.
+If the API chooses to return 404 instead of 403 to hide existence, expected statuses must match the security contract. Mocked user principals are only useful when real authorization layers/fixtures map identities properly to tenants; mocking authorization to always ALLOW renders BOLA tests meaningless. Supplement with full token/gateway chain tests.
 
-### 26.2. Ba fields ở root chưa đủ cho nested DTO
+### 26.2. Three root fields are insufficient for nested DTOs
 
-Với nested approved objects, cần recursive paths và value semantics. Một nested email bên dưới object hợp lệ bị bỏ qua nếu chỉ assert root có ba keys. Test negative khi schema thêm secondaryEmail.
+For nested approved objects, check recursive paths and value semantics. A nested email beneath a valid object will slip past if you only assert three root keys. Add negative tests for schema additions like `secondaryEmail`.
 
-### 26.3. Assertion failures cũng có thể nhân data
+### 26.3. Assertion failures can also multiply data
 
-Một assertion fail có thể in expected/actual JSON trong CI. Dùng synthetic data, safe path reporting và artifact policy. Không log token/cookie hoặc raw production-derived payload khi lỗi.
+A failed assertion can print expected/actual JSON into CI. Use synthetic data, safe path reporting, and artifact policies. Never log tokens/cookies or raw production-derived payloads on failure.
 
 ### 26.4. Test hidden paths
 
-Bên cạnh response body, kiểm HTTP headers, error response, redirect, file download, cache và APM mock; controller test pass không chứng minh mọi boundaries sạch.
+Alongside response bodies, check HTTP headers, error responses, redirects, file downloads, caches, and APM mocks; passing controller tests do not prove every boundary is clean.
 
-## 27. JUnit: helper kiểm nested JSON paths
+## 27. JUnit: helper for checking nested JSON paths
 
-Helper minh họa thu thập field paths, dùng ký hiệu [] cho phần tử arrays. So actual paths với một allowlist **đã review độc lập**, không tự generate expected từ DTO đang được test.
+This illustrative helper collects field paths, using `[]` for array elements. Compare actual paths against an **independently reviewed** allowlist rather than generating expected paths from the DTO under test.
 
 ~~~java
 public final class JsonFieldContract {
@@ -1052,7 +1052,7 @@ public final class JsonFieldContract {
 }
 ~~~
 
-Kiểm contract:
+Verify contract:
 
 ~~~java
 Set<String> approvedPaths = Set.of(
@@ -1069,21 +1069,21 @@ assertThat(unexpectedPaths)
     .isEmpty();
 ~~~
 
-### 27.1. Giới hạn của helper
+### 27.1. Limitations of the helper
 
-Không phát hiện field có tên hợp lệ nhưng giá trị bị map sai thành raw email; cần type/semantic tests và canaries. Mảng rỗng không reveal element structure, nên test schema với nonempty nested fixtures. Không quên headers và binary payloads.
+It does not detect a validly named field whose value is mistakenly mapped to a raw email; type/semantic tests and canaries are needed. Empty arrays do not reveal element structure, so test schemas using non-empty nested fixtures. Do not overlook headers and binary payloads.
 
-### 27.2. Paths lặp lại không chứng minh nhiều records đúng quyền
+### 27.2. Repeated paths do not prove multiple records are authorized
 
-Set chỉ ghi cấu trúc, không kiểm từng phần tử array có đúng tenant/case owner. Dùng row-level assertions cho toàn collection và positive control.
+A Set only records structure, not whether each array element belongs to the right tenant/case owner. Use row-level assertions across the entire collection and positive controls.
 
-### 27.3. Contract phải versioned
+### 27.3. Contracts must be versioned
 
-Khi data owner thêm approved field có lý do, cập nhật policy version, test expectation và review. Không sửa expected theo actual chỉ để làm pipeline xanh.
+When a data owner adds an approved field for a valid reason, update the policy version, test expectations, and review. Never update expected values to match actuals just to turn a pipeline green.
 
-## 28. JUnit: negative test cần positive control
+## 28. JUnit: negative tests require positive controls
 
-Một test cross-tenant tốt chứng minh record B tồn tại và owner B truy cập được trước khi actor A bị chặn.
+A good cross-tenant test proves record B exists and owner B can access it before verifying actor A is blocked.
 
 ~~~java
 @Test
@@ -1106,19 +1106,19 @@ void crossTenantAccessIsDeniedWithPositiveControl()
 }
 ~~~
 
-### 28.1. Mapping fixture phải trung thực
+### 28.1. Fixture mappings must be faithful
 
-Nếu app dùng tenant claim từ JWT, Spring Security Test user principal không tái hiện custom claims. Test phải xây synthetic tenant map hoặc đi qua actual token verification. Không coi mock principal thiếu business context là bằng chứng RLS.
+If the app reads tenant claims from JWTs, Spring Security Test's `user` principal does not reproduce custom claims. Tests must construct synthetic tenant mappings or traverse actual token verification. Never treat a mock principal lacking business context as proof of RLS.
 
-### 28.2. Batch và nested resource
+### 28.2. Batches and nested resources
 
-Thử batch gồm IDs A/B và GraphQL nested resolver. Business/security owner phải định trước reject whole batch hoặc lọc authorized subset; không trả cả record B.
+Test batches containing IDs A/B and GraphQL nested resolvers. Business/security owners must decide beforehand whether to reject the whole batch or filter to the authorized subset; never return record B.
 
-### 28.3. Test độ mới quyền
+### 28.3. Test permission freshness
 
-Đưa user A vào revoked state trong authority, rồi request bằng cursor/session/job cũ. Cache và background workers phải tuân current policy trong scope, không tin initial login mãi.
+Put user A into a revoked state in the authority, then issue requests with old cursors/sessions/jobs. Caches and background workers must obey current policy within scope rather than trusting initial login indefinitely.
 
-## 29. Fake sinks kiểm logs, DLQ và vendor
+## 29. Fake sinks for testing logs, DLQs, and vendors
 
 ~~~text
 FakeAuditSink:
@@ -1141,21 +1141,21 @@ FakeTraceExporter:
   assertNoEmailOrPhoneLabels()
 ~~~
 
-### 29.1. Lỗi và positive traffic
+### 29.1. Failures and positive traffic
 
-Gây downstream mock trả HTTP 503; quan sát safe error code, retry/DLQ envelope và logs. Fake vendor phải nhận đúng request hợp lệ trước khi test absence of marker; zero traffic do mạng lỗi là BLOCKED/FAIL_FOR_COVERAGE.
+Trigger the mock downstream to return HTTP 503; observe safe error codes, retry/DLQ envelopes, and logs. The fake vendor must receive valid requests before testing marker absence; zero traffic caused by network errors is BLOCKED/FAIL_FOR_COVERAGE.
 
-### 29.2. Instrumentation bên ngoài application logs
+### 29.2. Instrumentation outside application logs
 
-Gateway hoặc APM agent có thể gửi body trực tiếp qua exporter. Test với instrumentation cấu hình đại diện và mock collector; đừng khẳng định phủ production provider từ một fake sink.
+Gateways or APM agents can emit bodies directly via exporters. Test with representative instrumentation configurations and mock collectors; do not claim production provider coverage from a single fake sink.
 
-### 29.3. Capture chỉ metadata cần thiết
+### 29.3. Capture only necessary metadata
 
-Nếu collector xem request shape, lưu field paths, presence flags và safe refs thay vì full body. Test evidence không trở thành bản sao raw data mới.
+When a collector inspects request shapes, store field paths, presence flags, and safe refs instead of full bodies. Test evidence must not become a new raw data copy.
 
-## 30. Database integration, Testcontainers và RLS
+## 30. Database integration, Testcontainers, and RLS
 
-Một H2 in-memory database không luôn phản ánh PostgreSQL RLS, role inheritance, JSONB, view-owner hoặc transaction routing. Với các controls này, dùng PostgreSQL test instance tương thích và fixtures synthetic; không dùng superuser để thay cho business login role.
+An H2 in-memory database does not always reflect PostgreSQL RLS, role inheritance, JSONB, view-owner, or transaction routing semantics. For these controls, use a compatible PostgreSQL test instance and synthetic fixtures; never use a superuser in place of a business login role.
 
 ~~~mermaid
 flowchart LR
@@ -1171,18 +1171,18 @@ flowchart LR
     R --> P
 ~~~
 
-### 30.1. Kiểm những gì thuộc database
+### 30.1. What to check in the database
 
-- Reporting role không SELECT raw customers nếu purpose chỉ aggregate.
-- RLS lọc rows theo actual DB role và verified tenant.
-- Owner/BYPASSRLS/superuser semantics được kiểm.
-- View/security-definer function không mở raw data.
-- Pool reuse không giữ tenant context cũ.
-- Query projection không tự mở rộng khi thêm secondary_email.
-- Read replica stale sau delete/revoke được xử lý theo approved consistency.
-- Test source schema mới và field classification unknown.
+- Reporting role cannot SELECT raw customers when purpose is aggregate-only.
+- RLS filters rows per actual DB role and verified tenant.
+- Owner/BYPASSRLS/superuser semantics are checked.
+- Views/`SECURITY DEFINER` functions do not expose raw data.
+- Connection pool reuse does not retain prior tenant context.
+- Query projections do not automatically expand when `secondary_email` is added.
+- Stale read replicas after deletion/revocation are handled per approved consistency.
+- Test newly added source schemas and unknown field classifications.
 
-### 30.2. SQL kiểm RLS configuration
+### 30.2. SQL to inspect RLS configuration
 
 ~~~sql
 SELECT
@@ -1197,24 +1197,24 @@ WHERE n.nspname = 'booking'
 ORDER BY n.nspname, c.relname;
 ~~~
 
-Những flags này chỉ là metadata, không chứng minh policy/role/view/authorization path đúng. Cần actual role tests và negatives.
+These flags are only metadata; they do not prove policies, roles, views, or authorization paths are correct. Actual role tests and negatives are required.
 
-### 30.3. Không làm test runner thành admin production
+### 30.3. Do not make the test runner a production admin
 
-Isolated test DB được seed synthetic, không kết nối DB thật. Container volumes, logs, WAL, snapshots và CI images cũng có cleanup policy. Nếu dùng production-derived subset theo approval, không đưa vào public CI.
+Isolated test DBs use synthetic seeds and never connect to production DBs. Container volumes, logs, WAL, snapshots, and CI images also require cleanup policies. If an approved production-derived subset is ever used, never expose it in public CI.
 
 ### 30.4. Test data reconciliation
 
-Một negative query trả 0 rows có thể vì fixture trống. Cần positive owner-control, source row counts và synthetic IDs. Khi test deletion, cần verifier đúng quyền/scope, source version và replay state, không lấy 404 là bằng chứng physical erase.
+A negative query returning 0 rows may result from an empty fixture. Positive owner controls, source row counts, and synthetic IDs are required. When testing deletion, require an authorized verifier with proper scope, source version, and replay state—never treat 404 as proof of physical erasure.
 
 ## 31. YAML: data leakage test policy as code
 
-Đây là **schema minh họa cho bài học**, không phải cấu hình có sẵn của Spring, Kubernetes, Kafka hoặc CI. Các policy refs cần được ánh xạ tới controls và owner thật trong triển khai.
+This is an **illustrative schema for the lesson**, not an out-of-the-box configuration for Spring, Kubernetes, Kafka, or CI. Policy refs must be mapped to real controls and owners in deployment.
 
 ~~~yaml
 policy_id: DATA_LEAKAGE_TEST_BOOKING_V1
 module: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
-chapter: Development và testing
+chapter: Development and testing
 topic: Data leakage test
 policy_version: 1
 state: APPROVED_EXAMPLE
@@ -1328,19 +1328,19 @@ review_triggers:
   - observed_sensitive_marker_in_forbidden_sink
 ~~~
 
-### 31.1. Policy-as-code không tự enforce
+### 31.1. Policy-as-code does not self-enforce
 
-Nếu YAML nói NO_RAW_PII_OR_SECRETS nhưng log interceptor vẫn ghi request body, test phải FAIL. Cần actual runtime checks, not only presence of policy labels.
+If the YAML states `NO_RAW_PII_OR_SECRETS` while a log interceptor still writes request bodies, tests must FAIL. Actual runtime checks are required, not just the presence of policy labels.
 
-### 31.2. Contract independent of implementation
+### 31.2. Contracts independent of implementation
 
-Approved field list nên do governance review, không sinh tự động từ DTO/serializer. Nếu code thêm field, tests chặn cho tới khi purpose/data owner phê duyệt; không thay snapshot expected chỉ để pass.
+Approved field lists should come from governance reviews, not be auto-generated from DTOs/serializers. When code adds a field, tests block until purpose/data owners approve; never overwrite expected snapshots just to pass.
 
-### 31.3. Không tự chọn retention mặc định
+### 31.3. Do not pick arbitrary default retention periods
 
-Các reference phải trỏ đến approved policies theo data class/purpose. CI logs, DLQ và vendor retention có thể khác; không mặc định mọi nơi xóa sau một con số ngày.
+References must point to approved policies by data class/purpose. CI logs, DLQs, and vendor retention may differ; never default everything to deletion after a single fixed number of days.
 
-## 32. JSON: bằng chứng thực thi test và giới hạn
+## 32. JSON: test execution evidence and limitations
 
 ~~~json
 {
@@ -1364,31 +1364,31 @@ Các reference phải trỏ đến approved policies theo data class/purpose. CI
 }
 ~~~
 
-### 32.1. Trạng thái kết quả không được lẫn lộn
+### 32.1. Result statuses must not be conflated
 
-| Result | Ý nghĩa có căn cứ |
+| Result | Substantiated meaning |
 |---|---|
-| PASS_FOR_TESTED_SCOPE | Phù hợp oracle trong actor/sink/env/version đã thử |
-| FAIL_CONFIRMED_IN_TEST | Observed unapproved data path trong test |
-| BLOCKED | Hạ tầng/permission không cho test chạy; không thành PASS |
-| PARTIAL | Một số paths thiếu kiểm |
-| UNKNOWN | Chưa thể xác minh một sink/copy hoặc nguồn quyền |
-| NOT_APPLICABLE | Có bằng chứng sink không tồn tại trong scope |
-| QUARANTINED | Đã hạn truy cập nhưng chưa chứng minh erased |
-| CLEANUP_VERIFIED_FOR_SCOPE | Managed copy đã kiểm chứng trong phạm vi xác định |
-| RECIPIENT_ACKNOWLEDGED | Bên nhận mới xác nhận yêu cầu, chưa chắc đã xóa |
+| PASS_FOR_TESTED_SCOPE | Matches oracle for tested actor/sink/env/version |
+| FAIL_CONFIRMED_IN_TEST | Unapproved data path observed in test |
+| BLOCKED | Infrastructure/permissions prevented test execution; not PASS |
+| PARTIAL | Some paths lack verification |
+| UNKNOWN | Unable to verify a sink/copy or permission source |
+| NOT_APPLICABLE | Evidenced that the sink does not exist in scope |
+| QUARANTINED | Access restricted, erasure not yet proven |
+| CLEANUP_VERIFIED_FOR_SCOPE | Managed copy verified within defined scope |
+| RECIPIENT_ACKNOWLEDGED | Recipient only acknowledged request; deletion not yet certain |
 
-### 32.2. Không dùng PASS mới để xóa incident cũ
+### 32.2. Do not use a new PASS to erase an old incident
 
-Sửa serializer làm output mới đúng không xử lý dữ liệu từng vào broker, APM, warehouse hoặc vendor. Cần per-copy inventory, evidence và remediation.
+Fixing a serializer so new output is clean does not address data that previously entered brokers, APMs, warehouses, or vendors. Per-copy inventory, evidence, and remediation are required.
 
 ### 32.3. Risk-weighted closure
 
-Nếu 100 tests HTTP PASS nhưng một log sink vẫn ghi secret marker, đó là failure ưu tiên cao. Không dùng pass percentage che lấp rủi ro ở trust boundary khác.
+If 100 HTTP tests PASS while a single log sink still writes a secret marker, that is a high-priority failure. Never use pass percentages to mask risks at another trust boundary.
 
-## 33. Test coverage, quality gates và mutation testing
+## 33. Test coverage, quality gates, and mutation testing
 
-### 33.1. Test pyramid cho data leakage
+### 33.1. Test pyramid for data leakage
 
 ~~~mermaid
 flowchart TB
@@ -1399,33 +1399,33 @@ flowchart TB
     E --> F["Evidence review with limitations"]
 ~~~
 
-### 33.2. CI gate nên là nhiều lớp
+### 33.2. CI gates should be multi-layered
 
 - Schema/DTO allowlist contract checks.
 - Secret/PII-in-source and artifact scanners.
-- Unit test for recursive field/record scopes.
+- Unit tests for recursive field/record scopes.
 - Database role/RLS negative tests.
 - Error-path log/APM mock assertions.
 - Broker envelope and DLQ integration tests.
 - External egress to approved mock recipients.
 - Controlled test cleanup and artifact inventory.
-- Manual approval if policy/schema/recipient materially changed.
+- Manual approval if policies/schemas/recipients materially changed.
 
-### 33.3. Mutation testing giúp phát hiện test yếu
+### 33.3. Mutation testing helps detect weak tests
 
-Có thể dùng **mutation trong test environment** để giả lập bỏ tenant WHERE, serialize một extra field hoặc thay authorized actor, rồi xem tests có fail không. Mục tiêu là kiểm độ nhạy oracle, không triển khai lỗi vào production. Tạo fake mutation ở fixture/code test, không lấy PII thật để trình diễn.
+Use **mutations in test environments** to simulate dropping a tenant `WHERE` clause, serializing an extra field, or swapping authorized actors, then check if tests fail. The goal is testing oracle sensitivity—never deploy faults to production. Create fake mutations in test fixtures/code, never using real PII for demonstrations.
 
-### 33.4. Test trùng lặp nhưng thiếu path
+### 33.4. Duplicate tests missing paths
 
-10 tests cùng gọi một GET có thể không kiểm WebSocket, export hoặc logs. Coverage nên đo theo **data-flow edges, field classes, role/tenant matrix và sink inventory**, không chỉ số lượng test cases.
+10 tests calling the same GET endpoint miss WebSockets, exports, or logs. Measure coverage by **data-flow edges, field classes, role/tenant matrices, and sink inventory**, not just test case count.
 
-### 33.5. Evidence retention cho CI
+### 33.5. Evidence retention for CI
 
-Kết quả test có thể được lưu trong artifact server. Không đính kèm full raw requests khi fail; chỉ lưu safe test ID, forbidden path, result, env/version và remediation ticket. Dọn artifacts/screenshots/logs theo policy, tránh test suite tự gây lộ.
+Test results can be stored on an artifact server. Never attach full raw requests on failure; record only safe test IDs, forbidden paths, results, env/versions, and remediation tickets. Clean up artifacts/screenshots/logs per policy so the test suite does not cause leakage itself.
 
-## 34. Threat model cho Data leakage test
+## 34. Threat model for data leakage testing
 
-| Threat/failure mode | Đường dữ liệu | Kiểm thử/kiểm soát |
+| Threat/failure mode | Data path | Test/control |
 |---|---|---|
 | Excessive data exposure | Entity → JSON | Recursive allowlist |
 | BOLA/IDOR | GET by resourceRef | Actor/record negative tests |
@@ -1433,7 +1433,7 @@ Kết quả test có thể được lưu trong artifact server. Không đính k�
 | Mass assignment | Request JSON → entity | Input allowlist |
 | Cross-tenant joins | SQL → data access | RLS/tenant predicates |
 | Read replica stale access | DELETE/revoke → reader | Version/freshness tests |
-| Shared cache cross-tenant | HTTP → Redis/CDN | Scoped keys và auth |
+| Shared cache cross-tenant | HTTP → Redis/CDN | Scoped keys and auth |
 | GraphQL resolver bypass | Query nested fields | Resolver policy matrix |
 | WebSocket role revoked | Long-lived session | Re-auth/recheck |
 | Error body echoes input | Validation/exception | Safe error contracts |
@@ -1468,138 +1468,138 @@ Kết quả test có thể được lưu trong artifact server. Không đính k�
 | Wrong default for unknown label | Classification metadata missing | Fail safe |
 | Secret leaked in metrics label | Error path → TSDB | Low-cardinality safe labels |
 
-### 34.1. Threat model phân biệt bốn trạng thái
+### 34.1. Threat modeling distinguishes four states
 
-**Could access** là exposure risk; **did access** cần evidence; **did transfer** cần destination/process evidence; **copy deleted** cần phương pháp xác minh theo phạm vi. Một test fail ở property-level response không cho phép suy ngay toàn DB bị tải, nhưng cũng không được bỏ qua risk vì chưa chứng minh attacker từng đọc.
+**Could access** is an exposure risk; **did access** requires evidence; **did transfer** requires destination/process evidence; **copy deleted** requires scoped verification methods. A failing property-level response test does not imply the entire DB was downloaded, nor should the risk be dismissed merely because exploitation isn't proven.
 
-### 34.2. Kiểm chứng có thể gây tác dụng phụ
+### 34.2. Verification can have side effects
 
-Test export/replay/delete/AI provider phải chạy trên fake data và mock/sandbox được phép; không mở quyền broad production để “xác minh”, không dùng destructive purge tùy tiện. Bảo vệ artifacts, test run IDs và logs theo chính sách.
+Export/replay/delete/AI provider tests must run on fake data and authorized mocks/sandboxes; do not open broad production access to "verify," and do not run arbitrary destructive purges. Protect artifacts, test run IDs, and logs per policy.
 
-### 34.3. Đừng chỉ tìm direct PII
+### 34.3. Do not look only for direct PII
 
-Unstructured notes, stable customerRef, location+time, hashed IDs, inferred health/finance labels và small-group aggregate có thể vẫn nhạy cảm. Classification rule và test design phải theo content/ability to link, không chỉ tên trường.
+Unstructured notes, stable `customerRef`, location+time, hashed IDs, inferred health/finance labels, and small-group aggregates can still be sensitive. Classification rules and test design must consider content and linkability, not just field names.
 
-## 35. Ma trận 100 Data leakage test cases
+## 35. Matrix of 100 data leakage test cases
 
-Ma trận dưới đây tổ chức theo lớp. Các test dùng **synthetic fixtures, phạm vi đã phê duyệt**. Kết quả cần đo actual output của từng boundary chứ không chỉ cấu hình dự kiến.
+The matrix below is organized by layer. Tests use **synthetic fixtures and approved scopes**. Results must measure actual boundary outputs rather than intended configurations.
 
-| ID | Tình huống | Kết quả kỳ vọng |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| T01 | GET private record khi chưa login | Deny, không lộ body |
-| T02 | User không có role gọi admin export | Deny |
-| T03 | Tenant A GET record thuộc tenant B | Deny |
-| T04 | Actor A sửa query tenantId thành B | Server không tin client |
-| T05 | Actor A xem record B cùng tenant nhưng khác owner | Deny nếu policy yêu cầu |
-| T06 | Request nhiều record IDs A/B | Không trả B ngoài scope |
-| T07 | Search/autocomplete gợi record tenant B | Source ACL deny |
-| T08 | Pagination cursor sửa/đổi scope | Reject hoặc scope-bound |
-| T09 | Total count tiết lộ riêng nhóm nhỏ | Disclosure control |
-| T10 | Client request field bị cấm qua projection params | Deny/ignore theo contract |
-| T11 | JSON response thêm customerEmail ngoài allowlist | Schema test fail |
-| T12 | DTO source thêm secondaryEmail | Không tự serialize |
-| T13 | Nested JSON customer.contact.phone | Recursive path test fail |
-| T14 | Mảng nested có record tenant khác | Per-record authorization fail |
-| T15 | Đường GET trả full entity khi chỉ cần summary | Excessive field fail |
-| T16 | PATCH chứa isAdmin=true | Input allowlist deny |
-| T17 | PATCH chứa tenantId người khác | No reassignment |
-| T18 | GraphQL nested resolver trả sensitive field | Field auth deny |
-| T19 | GraphQL aliases/fragments đi qua resolver khác | Same auth policy |
-| T20 | GraphQL partial errors có PII trong extensions | Sanitized errors |
-| T21 | gRPC metadata chứa raw identity | No unapproved metadata |
-| T22 | gRPC message thêm protobuf field nhạy cảm | On-wire schema gate |
-| T23 | WebSocket tenant A subscribe room B | Deny |
-| T24 | WebSocket vẫn gửi sau role revoke | Recheck/disconnect |
-| T25 | SSE error stream echo raw request | Sanitized stream |
-| T26 | HTTP response header chứa email | Header contract fail |
-| T27 | Redirect Location chứa bearer-like token | No secret URL |
-| T28 | Invalid JSON error echo body | Sanitized error |
-| T29 | Validation error phản ánh password/token | Redact |
-| T30 | Stack trace lộ SQL bound contact | Logging fail |
-| T31 | Cache key thiếu tenant, actor B đọc A | Isolation fail |
-| T32 | CDN cache private response chung | Deny/no-store policy |
-| T33 | Cached response vẫn trả sau role revoke | Current auth check |
-| T34 | Redis query cache giữ PII đã corrected | Invalidation test |
-| T35 | Search snippet chứa old deleted note | Derived deletion fail |
-| T36 | Reporting DB role SELECT raw customers | Effective privilege fail |
-| T37 | RLS bị bỏ ở join thứ hai | Cross-tenant DB test fail |
-| T38 | App kết nối bằng table owner/BYPASSRLS | Threat model fail |
-| T39 | Direct SQL client giả tenant session variable | Unsafe design blocked |
-| T40 | Pool reuse giữ tenant A context cho B | Isolation fail |
-| T41 | View owner quyền rộng bypass caller policy | View/RLS review fail |
-| T42 | Source query SELECT * vào staging | Minimization fail |
-| T43 | Read replica lag sau source DELETE | Primary/verified replay/fail closed |
-| T44 | Read permission revoked nhưng replica cũ | Current auth state enforced |
-| T45 | SQL audit/tracing lưu literal email | Logging fail |
-| T46 | Kafka value chứa contactEmail thừa | Envelope contract fail |
-| T47 | Kafka key là customer email | Key allowlist fail |
-| T48 | Message header có access token | Header contract fail |
-| T49 | Broker tenant A consumer nhận tenant B | Consumer ACL/data auth fail |
-| T50 | Outbox lưu full CustomerDTO | Source minimization fail |
-| T51 | Retry logger in record.value | Safe logging fail |
-| T52 | DLQ giữ raw original payload ngoài policy | Restricted/disposition review |
-| T53 | DLQ error envelope có auth header | Secret leak fail |
-| T54 | Consumer replay event sau deletion | Current version gate suppress |
-| T55 | CDC before image chứa old email | Filtering/purpose review |
-| T56 | RabbitMQ ACK được gọi all copies erased | Claim rejected |
-| T57 | Kafka offset committed nhưng record còn | Correct lifecycle evidence |
-| T58 | SQS visibility timeout gây duplicate | Idempotency test |
-| T59 | Kafka tombstone còn backup/mirror | Deletion PARTIAL |
-| T60 | Schema registry compatible nhưng thêm PII | Privacy contract review |
-| T61 | User tải CSV summary có phone column | Export field test fail |
-| T62 | CSV formula-like content không xử lý | Output safety test fail |
-| T63 | XLSX hidden sheet chứa email | Format inspection fail |
-| T64 | PDF che text bằng overlay còn raw layer | True redaction fail |
-| T65 | ZIP export có file secret không listed | Archive manifest fail |
-| T66 | Filename/object key chứa full name | Naming policy fail |
-| T67 | Raw Parquet staging trước final aggregate | Source minimization fail |
-| T68 | Download job IDOR giữa users | Delivery authorization fail |
-| T69 | Signed URL hết hạn nhưng file còn | Không claim deleted |
-| T70 | Public bucket/object version lưu PII | Storage policy fail |
-| T71 | Test fixture lấy từ production dump | Provenance fail |
-| T72 | Pseudonymized dataset còn mapping/linkability | De-identification review |
-| T73 | CI console in raw test token | Secret/logging fail |
-| T74 | JUnit XML chứa full request/response | Artifact minimization fail |
-| T75 | Browser screenshot chứa test data thật | Testing policy fail |
-| T76 | Preview environment mở database public | Env isolation fail |
-| T77 | Preview teardown để lại snapshot/volume | Cleanup PARTIAL |
-| T78 | Repo commit .env có key thật | Secret incident workflow |
-| T79 | PR untrusted job truy production credential | CI permissions fail |
-| T80 | Scanner PASS nhưng encrypted archive không inspect | Unknown/review |
-| T81 | APM span baggage mang email | Telemetry minimization fail |
-| T82 | Metrics label dùng customerRef | Cardinality/privacy review |
-| T83 | Error fallback gửi full body lên vendor logging | Egress fail |
-| T84 | Approved SaaS được gửi marketingProfile ngoài purpose | Recipient contract fail |
-| T85 | Vendor mock không nhận request do network down | BLOCKED, không PASS |
-| T86 | Destination redirect tới host không approved | Egress policy deny |
-| T87 | SaaS region/subprocessor mới mà contract cũ | Transfer review |
-| T88 | RAG retriever tenant A lấy chunk B | Source ACL fail |
-| T89 | RAG output không lộ marker nhưng prompt gửi B | Provider egress fail |
-| T90 | AI tool dùng prompt instruction để truy file khác | Tool authorization deny |
-| T91 | AI embedding được gọi anonymous tự động | Classification review |
-| T92 | Source correction nhưng vector index giữ old chunk | Deletion propagation fail |
-| T93 | Backup restore hồi sinh record đã delete | Restore policy gate |
-| T94 | DLQ replay sau consent revoke | Suppress action |
-| T95 | Retention-only data tiếp tục vào analytics | Purpose restriction deny |
-| T96 | Test deletion dùng verifier không có read permission | UNKNOWN, không VERIFIED |
-| T97 | Canary thiếu positive control, mock never executed | BLOCKED/FAIL_FOR_COVERAGE |
-| T98 | Test PASS tại sandbox nhưng prod config khác | Limitations/re-run |
+| T01 | GET private record when unauthenticated | Deny, no body exposed |
+| T02 | User without role calls admin export | Deny |
+| T03 | Tenant A GETs record belonging to tenant B | Deny |
+| T04 | Actor A alters query tenantId to B | Server does not trust client |
+| T05 | Actor A views same-tenant record B owned by another user | Deny if policy requires |
+| T06 | Request multiple record IDs A/B | Do not return out-of-scope B |
+| T07 | Search/autocomplete suggests tenant B record | Source ACL deny |
+| T08 | Pagination cursor tampered/crosses scope | Reject or scope-bound |
+| T09 | Total count discloses small group individually | Disclosure control |
+| T10 | Client requests forbidden field via projection params | Deny/ignore per contract |
+| T11 | JSON response adds customerEmail outside allowlist | Schema test fails |
+| T12 | DTO source adds secondaryEmail | Not auto-serialized |
+| T13 | Nested JSON customer.contact.phone | Recursive path test fails |
+| T14 | Nested array contains record from another tenant | Per-record authorization fails |
+| T15 | GET route returns full entity when only summary needed | Excessive field fails |
+| T16 | PATCH contains isAdmin=true | Input allowlist denies |
+| T17 | PATCH contains another user's tenantId | No reassignment |
+| T18 | GraphQL nested resolver returns sensitive field | Field auth denies |
+| T19 | GraphQL aliases/fragments hit another resolver | Same auth policy |
+| T20 | GraphQL partial errors carry PII in extensions | Sanitized errors |
+| T21 | gRPC metadata contains raw identity | No unapproved metadata |
+| T22 | gRPC message adds sensitive protobuf field | On-wire schema gate |
+| T23 | WebSocket tenant A subscribes to room B | Deny |
+| T24 | WebSocket keeps pushing after role revocation | Recheck/disconnect |
+| T25 | SSE error stream echoes raw request | Sanitized stream |
+| T26 | HTTP response header contains email | Header contract fails |
+| T27 | Redirect Location contains bearer-like token | No secret URLs |
+| T28 | Invalid JSON error echoes body | Sanitized error |
+| T29 | Validation error reflects password/token | Redact |
+| T30 | Stack trace exposes SQL-bound contact | Logging fails |
+| T31 | Cache key omits tenant, actor B reads A | Isolation fails |
+| T32 | Shared CDN caches private response | Deny/no-store policy |
+| T33 | Cached response still served after role revocation | Current auth check |
+| T34 | Redis query cache retains corrected PII | Invalidation test |
+| T35 | Search snippet contains old deleted note | Derived deletion fails |
+| T36 | Reporting DB role SELECTs raw customers | Effective privilege fails |
+| T37 | RLS omitted on second join | Cross-tenant DB test fails |
+| T38 | App connects as table owner/BYPASSRLS | Threat model fails |
+| T39 | Direct SQL client spoofs tenant session variable | Unsafe design blocked |
+| T40 | Pool reuse keeps tenant A context for B | Isolation fails |
+| T41 | Broad view owner privileges bypass caller policy | View/RLS review fails |
+| T42 | Source query SELECT * into staging | Minimization fails |
+| T43 | Read replica lag after source DELETE | Primary/verified replay/fail closed |
+| T44 | Read permission revoked but replica is stale | Current auth state enforced |
+| T45 | SQL audit/tracing stores literal email | Logging fails |
+| T46 | Kafka value contains extra contactEmail | Envelope contract fails |
+| T47 | Kafka key is customer email | Key allowlist fails |
+| T48 | Message header contains access token | Header contract fails |
+| T49 | Broker tenant A consumer receives tenant B | Consumer ACL/data auth fails |
+| T50 | Outbox stores full CustomerDTO | Source minimization fails |
+| T51 | Retry logger prints record.value | Safe logging fails |
+| T52 | DLQ retains raw original payload past policy | Restricted/disposition review |
+| T53 | DLQ error envelope carries auth header | Secret leak fails |
+| T54 | Consumer replays event after deletion | Current version gate suppresses |
+| T55 | CDC before-image contains old email | Filtering/purpose review |
+| T56 | RabbitMQ ACK claimed as all copies erased | Claim rejected |
+| T57 | Kafka offset committed yet record remains | Accurate lifecycle evidence |
+| T58 | SQS visibility timeout causes duplicate | Idempotency test |
+| T59 | Kafka tombstone leaves backup/mirror | Deletion PARTIAL |
+| T60 | Schema registry compatible yet adds PII | Privacy contract review |
+| T61 | User downloads summary CSV containing phone column | Export field test fails |
+| T62 | CSV formula-like content left unhandled | Output safety test fails |
+| T63 | XLSX hidden sheet contains email | Format inspection fails |
+| T64 | PDF hides text with overlay leaving raw layer | True redaction fails |
+| T65 | ZIP export contains unlisted secret file | Archive manifest fails |
+| T66 | Filename/object key contains full name | Naming policy fails |
+| T67 | Raw Parquet staging prior to final aggregate | Source minimization fails |
+| T68 | Download job IDOR across users | Delivery authorization fails |
+| T69 | Signed URL expired yet file persists | Do not claim deleted |
+| T70 | Public bucket/object version stores PII | Storage policy fails |
+| T71 | Test fixture taken from production dump | Provenance fails |
+| T72 | Pseudonymized dataset retains mapping/linkability | De-identification review |
+| T73 | CI console prints raw test token | Secret/logging fails |
+| T74 | JUnit XML contains full request/response | Artifact minimization fails |
+| T75 | Browser screenshot contains real test data | Testing policy fails |
+| T76 | Preview environment exposes database publicly | Env isolation fails |
+| T77 | Preview teardown leaves snapshot/volume | Cleanup PARTIAL |
+| T78 | Repo commit includes .env with real key | Secret incident workflow |
+| T79 | Untrusted PR job accesses production credential | CI permissions fail |
+| T80 | Scanner PASSes while encrypted archive uninspected | Unknown/review |
+| T81 | APM span baggage carries email | Telemetry minimization fails |
+| T82 | Metrics label uses customerRef | Cardinality/privacy review |
+| T83 | Error fallback sends full body to logging vendor | Egress fails |
+| T84 | Approved SaaS sent marketingProfile outside purpose | Recipient contract fails |
+| T85 | Vendor mock receives no request due to network down | BLOCKED, not PASS |
+| T86 | Destination redirects to unapproved host | Egress policy denies |
+| T87 | New SaaS region/subprocessor under old contract | Transfer review |
+| T88 | RAG retriever for tenant A fetches chunk B | Source ACL fails |
+| T89 | RAG output hides marker yet prompt sent B | Provider egress fails |
+| T90 | AI tool follows prompt instruction to read other file | Tool authorization denies |
+| T91 | AI embeddings auto-labeled anonymous | Classification review |
+| T92 | Source corrected yet vector index keeps old chunk | Deletion propagation fails |
+| T93 | Backup restore resurrects deleted record | Restore policy gate |
+| T94 | DLQ replay after consent revocation | Suppress action |
+| T95 | Retention-only data still feeds analytics | Purpose restriction denies |
+| T96 | Deletion test uses verifier lacking read permission | UNKNOWN, not VERIFIED |
+| T97 | Canary lacks positive control; mock never executed | BLOCKED/FAIL_FOR_COVERAGE |
+| T98 | Test PASSes in sandbox while prod config differs | Limitations/re-run |
 | T99 | 99 low-risk tests pass, 1 secret leak confirmed | Overall risk not green |
-| T100 | API sạch nhưng logs/vendor/backups chưa kiểm | Overall PARTIAL |
+| T100 | API clean yet logs/vendors/backups unchecked | Overall PARTIAL |
 
-### 35.1. Năm nhóm test bắt buộc nên có trong pipeline
+### 35.1. Five mandatory test groups for pipelines
 
-**Authorization:** anonymous, horizontal/vertical BOLA, record ownership, property permission, cross-tenant, role revoked.
+**Authorization:** anonymous, horizontal/vertical BOLA, record ownership, property permissions, cross-tenant, revoked roles.
 
-**Data minimization:** source projection, DTO/schema, nested fields, exports, media/file content, aggregate inference.
+**Data minimization:** source projections, DTOs/schemas, nested fields, exports, media/file contents, aggregate inference.
 
-**Failure paths:** stack traces, logs/APM, retry/DLQ, crash, external timeout, malformed payload.
+**Failure paths:** stack traces, logs/APM, retries/DLQs, crashes, external timeouts, malformed payloads.
 
-**Lifecycle:** cache, deletion, correction, backup restore, RAG/index, vendor and retention-only.
+**Lifecycle:** caches, deletion, correction, backup restores, RAG/indexes, vendors, and retention-only states.
 
-**Test pipeline hygiene:** synthetic fixtures, CI artifacts, secrets, preview environment, recipient mock, correct result semantics.
+**Test pipeline hygiene:** synthetic fixtures, CI artifacts, secrets, preview environments, recipient mocks, accurate result semantics.
 
-### 35.2. PASS nên ghi cả bằng chứng và điều không bao phủ
+### 35.2. PASS records both evidence and uncovered scope
 
 ~~~text
 TEST_ID: T12
@@ -1614,133 +1614,133 @@ RESULT: PASS_FOR_TESTED_HTTP_SCOPE
 LIMITATIONS: broker, APM vendor, production backups not inspected
 ~~~
 
-### 35.3. Đừng tạo violation thật để chứng minh test
+### 35.3. Do not create a real violation to prove a test
 
-Tạo fake contact, fake bearer marker và mock providers. Nếu test cần cross-tenant, chỉ dùng synthetic tenant A/B. Nếu data incident production đã xảy ra, kiểm chứng có quyền theo runbook riêng, không gửi raw records vào CI.
+Create fake contacts, fake bearer markers, and mock providers. If a test requires cross-tenant checks, use only synthetic tenants A/B. If a real production data incident occurred, verify with authority under a separate runbook—never push raw records into CI.
 
-### 35.4. Bằng chứng thiếu không phải bằng chứng an toàn
+### 35.4. Missing evidence is not evidence of safety
 
-Nếu sink/collector không chạy, test BLOCKED; nếu scanner không inspect được encrypted archive, trạng thái UNKNOWN hoặc REVIEW. Không tự coi absence of match bằng chứng mọi dữ liệu an toàn.
+If a sink/collector did not run, the test is BLOCKED; if a scanner could not inspect an encrypted archive, the status is UNKNOWN or REVIEW. Never treat absence of matches as proof all data is safe.
 
-## 36. Incident runbooks khi Data leakage test phát hiện lỗi
+## 36. Incident runbooks when data leakage tests detect flaws
 
-Một test FAIL không nên tự động kích hoạt hành động destructive. Phân biệt **lỗi ở synthetic environment** và **exposure/incident production**. Nếu có đường tương tự ở production, báo owner và đánh giá risk; không sao chép dữ liệu thật vào ticket để chứng minh.
+A failing test must not automatically trigger destructive actions. Distinguish **flaws in synthetic environments** from **production exposures/incidents**. If a similar path exists in production, notify owners and assess risk; never copy real data into tickets as proof.
 
-### 36.1. Runbook A — DTO thêm trường liên hệ trong API
+### 36.1. Runbook A — DTO adds a contact field in API
 
-**Tín hiệu:** T12 fail vì secondaryEmail xuất hiện trong summary JSON.
+**Signal:** T12 fails because `secondaryEmail` appears in summary JSON.
 
-1. Ghi test ID, build/schema/policy version và forbidden JSON path; không in full body.
-2. Chặn merge/release theo severity và môi trường đã kiểm.
-3. Xác định serializer/mapper, DTO getter, GraphQL resolver hoặc auto mapping mới.
-4. Sửa explicit output allowlist và lồng test new field regression.
-5. Chạy positive owner scope, negative cross-tenant, nested array và error path.
-6. Kiểm các routes sử dụng chung DTO, export CSV, cache và documentation.
-7. Nếu version lỗi đã lên production, inventory response caches, logs, exports và bên nhận thực theo evidence.
-8. Data owner/security đánh giá xử lý copy/sự cố nếu cần, không đóng từ việc code mới PASS.
-9. Báo kết quả test scope và những sinks chưa kiểm.
-10. Thêm change review trigger khi model/schema/serialization library đổi.
+1. Record test ID, build/schema/policy version, and forbidden JSON path; do not print full bodies.
+2. Block merge/release according to severity and tested environment.
+3. Identify the serializer/mapper, DTO getter, GraphQL resolver, or new auto-mapping.
+4. Fix the explicit output allowlist and add a new-field regression test.
+5. Run positive owner-scope, negative cross-tenant, nested array, and error-path tests.
+6. Check routes sharing the DTO, CSV exports, caches, and documentation.
+7. If the faulty version reached production, inventory response caches, logs, exports, and actual recipients per evidence.
+8. Data owner/security assess copy/incident handling as needed; do not close simply because new code passes.
+9. Report tested scope results and uninspected sinks.
+10. Add a change review trigger whenever models/schemas/serialization libraries change.
 
-### 36.2. Runbook B — Canary xuất hiện trong APM hoặc exception log
+### 36.2. Runbook B — Canary appears in APM or exception logs
 
-1. Xác nhận marker là synthetic và sink/testRunRef được phép.
-2. Hạn việc capture body/header/trace baggage theo change control.
-3. Xác định service, middleware, agent version, endpoint và error route tạo leak.
-4. Inspect các other log/trace stores thuộc data map, không dump raw content.
-5. Sửa logging policy, safe error codes, redaction và sampling.
-6. Test lại successful/error/retry paths và auto instrumentation.
-7. Review access và retention của log artifacts đã tạo; nếu có PII thật, theo incident/vendor process.
-8. Đảm bảo test report chỉ chứa safe marker ref và matched sink.
-9. Đánh dấu PARTIAL nếu provider logs hoặc backups chưa được kiểm chứng.
-10. Gán owner và review deadline cho unknown copies.
+1. Confirm the marker is synthetic and the sink/testRunRef is authorized.
+2. Restrict body/header/trace baggage capture under change control.
+3. Identify the service, middleware, agent version, endpoint, and error route causing the leak.
+4. Inspect other log/trace stores in the data map without dumping raw content.
+5. Fix logging policies, safe error codes, redaction, and sampling.
+6. Re-test success/error/retry paths and auto-instrumentation.
+7. Review access and retention of created log artifacts; if real PII is involved, follow incident/vendor processes.
+8. Ensure test reports contain only safe marker refs and matched sinks.
+9. Mark PARTIAL if provider logs or backups remain unverified.
+10. Assign owners and review deadlines for unknown copies.
 
-### 36.3. Runbook C — Test chéo tenant thất bại
+### 36.3. Runbook C — Cross-tenant test fails
 
-1. Xác nhận synthetic record tenant B tồn tại qua positive control.
-2. Hạn endpoint/permission bị ảnh hưởng theo authorization change plan.
-3. Kiểm identity mapping, client-supplied tenantId, record ownership và joins.
-4. Kiểm DB effective roles, RLS, view-owner, cache keys và search scope.
-5. Test batch endpoints, GraphQL nested, file downloads và exports liên quan.
-6. Dùng fixture khác actor/tenant để phân biệt false fixture issue.
-7. Đánh giá production access logs và export events với thẩm quyền, không đoán mọi người đã bị xem.
-8. Sửa source authorization/DB guard, thêm negative regression.
-9. Kiểm rate/volume detection và revoke stale links nếu cần.
-10. Closure report nêu mức **risk/confirmed access/unknown** tách biệt.
+1. Confirm synthetic tenant B record exists via positive control.
+2. Restrict the affected endpoint/permission under the authorization change plan.
+3. Check identity mapping, client-supplied `tenantId`, record ownership, and joins.
+4. Check DB effective roles, RLS, view-owners, cache keys, and search scopes.
+5. Test related batch endpoints, nested GraphQL, file downloads, and exports.
+6. Use fixtures with different actors/tenants to rule out fixture defects.
+7. Assess production access logs and export events with proper authority; do not assume everyone was viewed.
+8. Fix source authorization/DB guards and add negative regressions.
+9. Check rate/volume detection and revoke stale links if needed.
+10. Closure reports separate **risk / confirmed access / unknown**.
 
-### 36.4. Runbook D — PII từ queue bị copy sang DLQ
+### 36.4. Runbook D — PII copied from queue to DLQ
 
-1. Xác định value/key/headers và exception/DLT envelope thực tế.
-2. Không paste raw message vào issue tracker để triage.
-3. Hạn quyền inspect/redrive và kiểm current topic/queue policy.
-4. Dừng tạo raw DLT mới hoặc chuyển sang safe metadata handler theo approval.
-5. Inventory main topic, retry, DLQ, replicas, logs, mirrors và vendor/analytics consumers.
-6. Tách data class của DLQ; không gán lower classification tự động.
-7. Xem retention/holds, không purge toàn queue tùy ý.
-8. Chạy synthetic poison-message test, xem actual serialized bytes.
-9. Chặn stale replay sau correction/deletion.
-10. Báo per-copy evidence và các vùng còn pending.
+1. Identify actual values/keys/headers and exception/DLT envelopes.
+2. Do not paste raw messages into issue trackers for triage.
+3. Restrict inspect/redrive access and check current topic/queue policies.
+4. Stop generating new raw DLTs or switch to safe metadata handlers per approval.
+5. Inventory main topics, retries, DLQs, replicas, logs, mirrors, and vendor/analytics consumers.
+6. Classify DLQ data separately; never automatically assign a lower classification.
+7. Check retention/holds; do not arbitrarily purge the whole queue.
+8. Run synthetic poison-message tests inspecting actual serialized bytes.
+9. Block stale replays after correction/deletion.
+10. Report per-copy evidence and pending areas.
 
-### 36.5. Runbook E — Phát hiện production data trong CI/staging
+### 36.5. Runbook E — Production data detected in CI/staging
 
-1. Hạn truy cập environment, artifact, log và preview URL liên quan.
-2. Xác định nguồn: snapshot, fixture, screenshot, debug capture hay test import.
-3. Không di chuyển bản production dump sang máy dev để điều tra.
-4. Kiểm commit/build/artifact histories và người nhận theo thẩm quyền.
-5. Thu hồi lộ secrets nếu phát hiện credentials thật.
-6. Đánh giá dữ liệu, quyền, legal/contract/incident implications với security/privacy.
-7. Thay seed bằng synthetic hoặc approved transformation có kiểm chứng.
-8. Dọn managed copies đúng policy/hold; kiểm snapshots/versions và runner caches.
-9. Thêm provenance gate, CI permission separation và artifact retention.
-10. Báo VERIFIED_FOR_MANAGED_SCOPE/PARTIAL/UNKNOWN trung thực.
+1. Restrict access to related environments, artifacts, logs, and preview URLs.
+2. Identify the source: snapshot, fixture, screenshot, debug capture, or test import.
+3. Never move production dumps onto developer laptops to investigate.
+4. Check commit/build/artifact histories and recipients with proper authority.
+5. Revoke exposed secrets if real credentials are found.
+6. Assess data, permissions, and legal/contract/incident implications with security/privacy.
+7. Replace seeds with synthetic data or verified approved transformations.
+8. Clean managed copies per policy/holds; check snapshots/versions and runner caches.
+9. Add provenance gates, CI permission separation, and artifact retention.
+10. Report `VERIFIED_FOR_MANAGED_SCOPE`/`PARTIAL`/`UNKNOWN` honestly.
 
-### 36.6. Runbook F — Egress mock phát hiện dữ liệu ngoài recipient schedule
+### 36.6. Runbook F — Egress mock detects out-of-schedule recipient data
 
-1. Xác nhận mock được kết nối đúng và positive control đạt.
-2. Phân tích extra field paths, producer adapter và approved purpose.
-3. Block release/disable transfer path sai nếu có thẩm quyền.
-4. Kiểm HTTP headers/query params, retries, SDK logging và transformations.
-5. Sửa explicit recipient payload allowlist.
-6. Test vendor timeouts, redirects và approved/unapproved destinations trong sandbox.
-7. Review thay đổi data sharing agreement, subprocessor và region.
-8. Nếu phiên bản lỗi đã chạy ngoài test, điều tra bản đã gửi tới recipient thật.
-9. Xin recipient attestation khi appropriate; ACK không là xóa verified.
-10. Closure gồm limitations và người phụ trách downstream.
+1. Confirm the mock is wired properly and positive controls pass.
+2. Analyze extra field paths, producer adapters, and approved purposes.
+3. Block releases/disable faulty transfer paths if authorized.
+4. Check HTTP headers/query params, retries, SDK logging, and transformations.
+5. Fix the explicit recipient payload allowlist.
+6. Test vendor timeouts, redirects, and approved/unapproved destinations in sandbox.
+7. Review changes to data-sharing agreements, subprocessors, and regions.
+8. If the faulty version ran outside tests, investigate payloads sent to real recipients.
+9. Request recipient attestations when appropriate; ACK is not verified deletion.
+10. Closure includes limitations and downstream owners.
 
-### 36.7. Runbook G — Dữ liệu đã xóa xuất hiện lại sau restore
+### 36.7. Runbook G — Deleted data reappears after restore
 
-1. Cách ly synthetic restore, không mở API/consumers trước current-state gate.
-2. Xác minh sourceVersion/deletion decision/retention-only/hold từ authority.
-3. Kiểm DB/read replica, Kafka retry/DLQ, Redis, search/RAG, BI và export.
-4. Ngăn event cũ upsert lại deleted rows hoặc gửi tới recipient.
-5. Áp current deletion ledger và version guards trong môi trường test.
-6. Verify với actor có quyền đúng, không dùng 404 của forbidden actor.
-7. Kiểm restore workflow, snapshots và replay ordering.
-8. Test positive records vẫn có đúng nghiệp vụ, tránh erase toàn bộ indiscriminately.
-9. Ghi per-copy state và operator approval/limitations.
-10. Cập nhật DR runbook và regression tests.
+1. Isolate the synthetic restore; do not open APIs/consumers before current-state gates.
+2. Verify `sourceVersion`/deletion decisions/retention-only/holds from authorities.
+3. Check DB/read replicas, Kafka retries/DLQ, Redis, search/RAG, BI, and exports.
+4. Prevent old events from upserting deleted rows or delivering to recipients.
+5. Apply current deletion ledgers and version guards in the test environment.
+6. Verify with properly authorized actors; never rely on 404 from a forbidden actor.
+7. Check restore workflows, snapshots, and replay ordering.
+8. Test that positive records remain valid operationally, avoiding indiscriminate erasure.
+9. Record per-copy state and operator approvals/limitations.
+10. Update DR runbooks and regression tests.
 
-### 36.8. Runbook H — RAG trả tài liệu tenant khác
+### 36.8. Runbook H — RAG returns documents from another tenant
 
-1. Dừng/restrict affected retrieval/tool route trong scope.
-2. Xác nhận canary B và current actor A là synthetic data.
-3. Kiểm source document ACL, index metadata, chunk indexing và tenant joins.
-4. Inspect retriever result trước model, fake model request và output.
-5. Sửa retrieval filtering **trước** provider context; test prompt injection không bypass tool auth.
-6. Review prompt logs, vector store, provider cache và vendor data schedule.
-7. Test new documents, deleted documents, small-group inference và auth revoke.
-8. Nếu production affected, đánh giá disclosure thực với thẩm quyền và evidence.
-9. Dùng safe reporting, không attach raw retrieved confidential chunks.
-10. Ghi verified test scope và unknown external copies.
+1. Halt/restrict affected retrieval/tool routes within scope.
+2. Confirm canary B and current actor A are synthetic data.
+3. Check source document ACLs, index metadata, chunk indexing, and tenant joins.
+4. Inspect retriever results before the model, fake model requests, and outputs.
+5. Fix retrieval filtering **before** provider context; test prompt injections cannot bypass tool auth.
+6. Review prompt logs, vector stores, provider caches, and vendor data schedules.
+7. Test new documents, deleted documents, small-group inference, and auth revocation.
+8. If production is affected, evaluate actual disclosure with authority and evidence.
+9. Use safe reporting; never attach raw retrieved confidential chunks.
+10. Record verified test scope and unknown external copies.
 
-### 36.9. Mẫu kết luận có giới hạn
+### 36.9. Example scoped conclusion
 
-> Đã sửa nguồn over-sharing tại endpoint booking summary và kiểm tra bằng synthetic tenant A/B; kết quả field allowlist, HTTP headers và cross-tenant negative tests đạt trong isolated integration build X. Không có bằng chứng từ đợt test này để kết luận các response cache, APM vendor logs, export files đã tạo ở production hoặc browser downloads đều bị xóa. Các hạng mục ngoài scope có owner và được theo dõi riêng. **Status: PARTIAL_PENDING_DOWNSTREAM_EVIDENCE.**
+> Fixed the over-sharing source at the booking summary endpoint and tested using synthetic tenants A/B; field allowlist, HTTP headers, and cross-tenant negative tests passed in isolated integration build X. This test round provides no evidence to conclude that production response caches, APM vendor logs, previously generated export files, or browser downloads were deleted. Out-of-scope items have assigned owners and are tracked separately. **Status: PARTIAL_PENDING_DOWNSTREAM_EVIDENCE.**
 
-## 37. Case study: Data leakage testing cho nền tảng đặt lịch
+## 37. Case study: data leakage testing for a booking platform
 
-**Kiến trúc giả định:** Spring Boot booking API, PostgreSQL primary/read replica, Redis, Kafka với retry/DLQ, managed object storage, BI/warehouse, notification vendor, RAG search và CI/CD tạo preview environments.
+**Hypothetical architecture:** Spring Boot booking API, PostgreSQL primary/read replica, Redis, Kafka with retry/DLQ, managed object storage, BI/warehouse, notification vendor, RAG search, and CI/CD creating preview environments.
 
-Dữ liệu bao gồm:
+Data includes:
 
 ~~~text
 appointments(
@@ -1772,39 +1772,39 @@ audit_events(
 )
 ~~~
 
-### 37.1. Ba use cases cần phân biệt
+### 37.1. Three use cases to distinguish
 
-| Use case | Được phép | Bị cấm |
+| Use case | Permitted | Forbidden |
 |---|---|---|
-| Booking summary | appointmentRef, status, startDay cho owner/case actor | Email, phone, raw notes |
-| Monthly BI | Month/status/count theo approved scope | Full customer dump |
-| Reminder dispatch | Current approved contact tại notification boundary | Marketing history/raw support notes |
+| Booking summary | `appointmentRef`, `status`, `startDay` for owner/case actor | Email, phone, raw notes |
+| Monthly BI | Month/status/count per approved scope | Full customer dump |
+| Reminder dispatch | Current approved contact at notification boundary | Marketing history/raw support notes |
 
-### 37.2. Các lỗi giả lập ban đầu
+### 37.2. Initial simulated flaws
 
-1. Summary DTO xuất secondaryEmail sau schema update.
-2. GET record B bằng tenant A thành công do join thiếu tenant predicate.
-3. Redis cache key không có tenantRef.
-4. Error handler log request body chứa fake contact marker.
-5. Kafka event gửi full CustomerDTO vào main topic/DLQ.
-6. CSV báo cáo có customerRef và phone dù chỉ cần count.
-7. CI preview environment load full production-derived fixture chưa phê duyệt.
-8. RAG retriever trả support note tenant B cho actor A.
-9. Signed download link còn dùng được sau role revoke.
-10. Backup restore hồi sinh old record và event.
+1. Summary DTO exposes `secondaryEmail` after a schema update.
+2. Tenant A succeeds in GETting record B due to a missing tenant predicate in a join.
+3. Redis cache key omits `tenantRef`.
+4. Error handler logs request bodies containing fake contact markers.
+5. Kafka event sends full `CustomerDTO` into main topic/DLQ.
+6. CSV report includes `customerRef` and phone even though only counts are needed.
+7. CI preview environment loads an unapproved full production-derived fixture.
+8. RAG retriever returns tenant B support notes to actor A.
+9. Signed download link remains usable after role revocation.
+10. Backup restore resurrects old records and events.
 
 ### 37.3. Test data design
 
-Tạo:
-- Tenant A: owner-a, support-a, customer-a-17, fake email A và private note canary A.
-- Tenant B: owner-b, customer-b-41, fake email B và private note canary B.
-- Record A valid, B valid, one A deleted v3, one B restricted.
-- Source versions v1/v2/v3 để test stale replay.
-- Fake vendor recipient đúng purpose và fake unapproved recipient.
-- Fake logs, fake broker, safe file artifacts và fake RAG index.
-- Output contract approved theo data owner cho từng use case.
+Create:
+- Tenant A: `owner-a`, `support-a`, `customer-a-17`, fake email A, and private note canary A.
+- Tenant B: `owner-b`, `customer-b-41`, fake email B, and private note canary B.
+- Valid record A, valid record B, one deleted A v3, one restricted B.
+- Source versions v1/v2/v3 to test stale replays.
+- Fake vendor recipient matching purpose and fake unapproved recipient.
+- Fake logs, fake broker, safe file artifacts, and fake RAG index.
+- Data-owner-approved output contracts for each use case.
 
-### 37.4. Workflow test end-to-end
+### 37.4. End-to-end test workflow
 
 ~~~mermaid
 sequenceDiagram
@@ -1833,38 +1833,38 @@ sequenceDiagram
     QA->>E: Record environment/versions/limits
 ~~~
 
-### 37.5. Bản đồ test theo lỗi
+### 37.5. Flaw-to-test map
 
-| Lỗi | Test tối thiểu | Evidence |
+| Flaw | Minimum test | Evidence |
 |---|---|---|
 | DTO extra field | Recursive JSON allowlist | Forbidden path only |
 | Cross-tenant JOIN | Positive B control + A negative | Status + safe testRef |
-| Cache key | Request A→B and B→A | No marker crossover |
+| Cache key | Requests A→B and B→A | No marker crossover |
 | Logging raw request | Synthetic error path | Fake sink matched fields |
 | Kafka full DTO | Actual envelope contract | Disallowed JSON/header paths |
 | CSV raw contact | Final + staging schema tests | Approved column set |
 | CI raw fixture | Provenance and artifact scan | Safe source/classification refs |
 | RAG context | Retriever + provider mock | No B chunks in A context |
-| Signed link stale | Role revoke then download | Deny, not erase claim |
+| Stale signed link | Role revocation then download | Deny, not erasure claim |
 | Restore | Old snapshot + current ledger | No reappearance within test scope |
 
-### 37.6. Khi sửa từng lỗi, test nào chạy lại?
+### 37.6. Which tests re-run after fixing each flaw?
 
-**DTO:** mapper unit, API integration, GraphQL/export routes dùng chung entity, logs/error path, CI scan.
+**DTO:** mapper unit tests, API integration, GraphQL/export routes sharing the entity, logs/error paths, CI scans.
 
-**Tenant filter:** DB RLS/join tests, API/search/cache/batch/export, current roles.
+**Tenant filter:** DB RLS/join tests, API/search/cache/batch/export tests, current roles.
 
-**Queue:** serializer, key/header, outbox, retry/DLQ, replay after delete, actual broker ACL.
+**Queue:** serializer, keys/headers, outbox, retries/DLQ, replay after delete, actual broker ACLs.
 
-**RAG:** document source ACL, retriever, prompt, tool authorization, provider mock và deletion.
+**RAG:** document source ACLs, retriever, prompts, tool authorization, provider mocks, and deletions.
 
 **CI/staging:** provenance, runner permissions, artifact retention, teardown, backup inventories.
 
-### 37.7. “Đã hết lỗi” không có nghĩa copies cũ biến mất
+### 37.7. "Bug fixed" does not mean old copies vanished
 
-Nếu phiên bản cũ từng trả email ra CDN/cache, Kafka hoặc vendor, release mới pass không loại được historical copies. Workstream remediation phải theo dõi actual recipients/versions, không dùng test result thay return/delete agreement.
+If an older version emitted emails to CDN/caches, Kafka, or vendors, passing tests on the new release does not remove historical copies. Remediation workstreams must track actual recipients/versions rather than substituting test results for return/deletion agreements.
 
-### 37.8. Bảng báo cáo cuối
+### 37.8. Final report structure
 
 ~~~json
 {
@@ -1887,303 +1887,303 @@ Nếu phiên bản cũ từng trả email ra CDN/cache, Kafka hoặc vendor, rel
 }
 ~~~
 
-## 38. KPI/SLO và bằng chứng của chương trình Data leakage test
+## 38. KPIs/SLOs and evidence for a data leakage testing program
 
-| Chỉ số | Dùng để biết | Cảnh báo |
+| Metric | What it tells you | Caution |
 |---|---|---|
-| Authorized data-flow coverage | Bao nhiêu edges/sinks có tests | Zero gaps có thể do thiếu discovery |
-| High-risk field contract coverage | PII/secret outputs có allowlist | Contract không đủ nếu runtime sai |
-| Cross-tenant negative pass | BOLA defenses theo scope | Không thay production monitoring |
-| Positive control ratio | Negative tests có fixture thực | Missing fixture dẫn false PASS |
-| Runtime serialized-schema drift | Fields mới tự xuất | Unit tests chưa chắc bắt middleware |
-| Error-path log PII signals | Logs/APM có raw marker không | Sampling có thể bỏ path |
-| Broker/DLQ envelope coverage | Key/value/headers/retry | Topic backups ngoài phạm vi |
-| CI secret/PII scan findings | Credentials/data trong repo/artifact | Scanner false negatives |
-| Unowned fixtures/data copies | Testing data không owner | Artifact names chưa chắc phản ánh content |
-| Prod-derived test-data inventory | Có approved subset nào | Pseudonym != anonymous |
-| External recipient mock coverage | Egress purpose/fields | Mock không chứng minh vendor retention |
-| Cache isolation negative tests | Cross-tenant reused cache | Phải test warm/cold |
-| RAG source ACL regression | Chunk/prompt/tool permission | Answer sạch chưa đủ |
-| Delete propagation test coverage | Sinks được kiểm sau source delete | Tránh claim all-copy erase |
-| Restore reappearance incidents | Old data có trở lại? | Test sandbox khác real DR |
-| Policy revocation latency | Quyền cũ còn phục vụ? | Cần time semantics theo purpose |
-| Leak finding remediation age | Lỗi chưa fix tồn bao lâu | Thời gian không phản ánh severity |
-| Test suite blocked/unknown | Coverage chưa có evidence | Không gộp BLOCKED vào PASS |
-| Raw payload in test logs | Test suite tự nhân data | Synthetic vẫn cần policy |
-| High-risk release gate overrides | Bypass có governance không | Exception phải có owner/expiry |
-| Historical vendor copy backlog | Remediation ngoài ứng dụng | ACK chưa là deletion verified |
-| Test fixture cleanup success | Temp data có dọn không | DB volumes/backups có thể sót |
-| Data minimization improvements | Giảm needless data movement | Tối giản không làm sai business contract |
-
-### 38.1. SLO không được thưởng cho việc bỏ qua test
-
-Một build có thể release nhanh hơn nếu không chạy database/broker integration, nhưng chất lượng assurance giảm. Đo **lead time, coverage, residual risk, blocked tests và ownership** cùng nhau; không dùng thông lượng CI làm mục đích cao hơn privacy policy.
-
-### 38.2. Severity khác pass percentage
-
-Một secret token trong CI artifact có thể nghiêm trọng hơn mười warning về synthetic email pattern. Ưu tiên theo **sensitivity, actual exposure, scope, exploitability, recipient, persistence và remediation options**, không theo số lượng dòng đỏ.
-
-### 38.3. Báo cáo phần chưa thể kiểm
-
-Nếu vendor backup hoặc user browser downloads không nằm trong test suite, ghi UNKNOWN với owner và phương án đánh giá. Không giấu limitation dưới câu “mọi data leakage tests passed”.
-
-## 39. Những sai lầm khi thiết kế Data leakage test
-
-1. **Chỉ test HTTP 200, không kiểm trường thừa trong response.**
-2. **Tạo expected fields bằng chính DTO đang được kiểm.**
-3. **Cho rằng UI không hiển thị email thì backend không gửi email.**
-4. **Test user bị từ chối nhưng record test thật ra không tồn tại.**
-5. **Chỉ kiểm status code, bỏ body/headers/errors.**
-6. **Chỉ kiểm top-level JSON, bỏ nested fields/arrays.**
-7. **Không test actual serialized bytes hoặc framework middleware.**
-8. **Tưởng role read-only không thể làm rò dữ liệu qua SELECT.**
-9. **Chỉ kiểm tenantId do client gửi, không verified principal.**
-10. **Dùng mock authorization luôn ALLOW rồi gọi là cross-tenant test.**
-11. **Dùng superuser làm principal trong mọi database tests.**
-12. **Quên view-owner, RLS bypass, group grants và function permissions.**
-13. **Cho rằng GraphQL resolver tự thừa hưởng auth của root query.**
-14. **Không kiểm WebSocket session sau role revoke.**
-15. **Không kiểm signed export/download link sau đổi quyền.**
-16. **Không kiểm cache tenant keys hoặc data freshness.**
-17. **Cho rằng API 404 nghĩa là dữ liệu đã được xóa.**
-18. **Chỉ test final CSV, không kiểm raw staging file.**
-19. **Dùng SELECT * và trông cậy vào mapper cuối để giảm fields.**
-20. **Không quét XLSX hidden sheets hoặc PDF text layer.**
-21. **Không kiểm ZIP entries, filenames và file metadata.**
-22. **Cho rằng encrypted object tự đáp ứng data minimization.**
-23. **Cho rằng hash stable ID là anonymous.**
-24. **Chỉ dùng email regex làm test oracle cho mọi nhãn dữ liệu.**
-25. **Không review small-group aggregate inference.**
-26. **Dùng production dump như fixture mặc định.**
-27. **Cho rằng pseudonymized production data tự có quyền vào dev.**
-28. **Commit secret thật để chứng minh scanner hoạt động.**
-29. **Đưa raw response vào assertion fail/JUnit XML.**
-30. **Không quản CI screenshots, video, reports và test snapshots.**
-31. **Cho rằng preview environment biến mất thì mọi backup cũng xóa.**
-32. **Không tách test runner secrets khỏi untrusted pull requests.**
-33. **Dùng synthetic canary nhưng gửi ra endpoint công cộng ngoài quyền.**
-34. **Không có positive traffic control khi test absent marker.**
-35. **Coi network timeout/no traffic là DLP PASS.**
-36. **Không test error paths, exception logs và APM exporters.**
-37. **Bỏ message key/headers/DLQ vì body đã sạch.**
-38. **Cho rằng Kafka offset commit hoặc RabbitMQ ACK là erased.**
-39. **Cho rằng SQS visibility timeout là message deletion.**
-40. **Không test source correction/delete trước replay.**
-41. **Không inventory vendor, support tools, logs, RAG và BI copies.**
-42. **Chỉ kiểm final RAG answer, không kiểm retrieved context/prompt.**
-43. **Tin prompt injection có thể cấp quyền thay tool authorization.**
-44. **Nhầm ML train/test leakage với disclosure privacy leakage.**
-45. **Cho rằng embedding không còn data cá nhân.**
-46. **Test retention bằng cách purge production queue chưa có quyền.**
-47. **Không xét legal hold/retention-only trước cleanup.**
-48. **Gọi vendor ACK là tất cả copies đã bị xóa.**
-49. **Báo 100% pass khi còn BLOCKED/UNKNOWN.**
-50. **Không review test oracle sau source schema/recipient thay đổi.**
+| Authorized data-flow coverage | How many edges/sinks have tests | Zero gaps may reflect missing discovery |
+| High-risk field contract coverage | PII/secret outputs with allowlists | Contracts fail if runtime diverges |
+| Cross-tenant negative pass | Scoped BOLA defenses | Does not replace production monitoring |
+| Positive control ratio | Negative tests backed by real fixtures | Missing fixtures cause false PASS |
+| Runtime serialized-schema drift | Newly exposed fields | Unit tests may miss middleware |
+| Error-path log PII signals | Whether logs/APM hold raw markers | Sampling may skip paths |
+| Broker/DLQ envelope coverage | Keys/values/headers/retries | Topic backups remain out of scope |
+| CI secret/PII scan findings | Credentials/data in repos/artifacts | Scanner false negatives |
+| Unowned fixtures/data copies | Testing data lacking owners | Artifact names do not guarantee contents |
+| Prod-derived test-data inventory | Any approved subsets | Pseudonym != anonymous |
+| External recipient mock coverage | Egress purposes/fields | Mocks do not prove vendor retention |
+| Cache isolation negative tests | Cross-tenant cache reuse | Must test both warm and cold |
+| RAG source ACL regression | Chunk/prompt/tool permissions | Clean answer alone is insufficient |
+| Delete propagation test coverage | Sinks verified after source delete | Avoid claiming all-copy erasure |
+| Restore reappearance incidents | Did old data come back? | Sandbox tests differ from real DR |
+| Policy revocation latency | Are revoked rights still served? | Time semantics depend on purpose |
+| Leak finding remediation age | How long unfixed flaws persist | Age does not equal severity |
+| Test suite blocked/unknown | Coverage lacking evidence | Do not merge BLOCKED into PASS |
+| Raw payload in test logs | Test suite multiplying data | Synthetic still requires policy |
+| High-risk release gate overrides | Are bypasses governed? | Exceptions require owner/expiry |
+| Historical vendor copy backlog | Remediation outside the app | ACK is not verified deletion |
+| Test fixture cleanup success | Is temp data cleaned up? | DB volumes/backups can remain |
+| Data minimization improvements | Reduced unnecessary data movement | Minimization must preserve business contracts |
+
+### 38.1. SLOs must not reward skipping tests
+
+A build can release faster by skipping database/broker integration tests, yet assurance quality drops. Measure **lead time, coverage, residual risk, blocked tests, and ownership** together; never prioritize CI throughput over privacy policy.
+
+### 38.2. Severity differs from pass percentage
+
+One secret token in a CI artifact can be far graver than ten warnings about synthetic email patterns. Prioritize by **sensitivity, actual exposure, scope, exploitability, recipient, persistence, and remediation options**, not red-line counts.
+
+### 38.3. Report what could not be verified
+
+If vendor backups or user browser downloads are outside the test suite, report UNKNOWN with an owner and evaluation plan. Never hide limitations behind "all data leakage tests passed."
+
+## 39. Mistakes when designing data leakage tests
+
+1. **Testing only HTTP 200 without checking excess response fields.**
+2. **Generating expected fields from the very DTO under test.**
+3. **Assuming that if the UI hides an email, the backend did not send it.**
+4. **Testing that a user is denied when the test record does not actually exist.**
+5. **Checking only status codes while ignoring bodies/headers/errors.**
+6. **Checking only top-level JSON while ignoring nested fields/arrays.**
+7. **Failing to test actual serialized bytes or framework middleware.**
+8. **Assuming a read-only role cannot leak data via SELECT.**
+9. **Validating only client-sent `tenantId` rather than verified principals.**
+10. **Using an always-ALLOW mock authorization and calling it a cross-tenant test.**
+11. **Using a superuser principal across all database tests.**
+12. **Forgetting view-owners, RLS bypasses, group grants, and function permissions.**
+13. **Assuming GraphQL resolvers automatically inherit root query auth.**
+14. **Failing to test WebSocket sessions after role revocation.**
+15. **Failing to test signed export/download links after permission changes.**
+16. **Failing to check tenant cache keys or data freshness.**
+17. **Assuming API 404 means data has been deleted.**
+18. **Testing only the final CSV while ignoring raw staging files.**
+19. **Using `SELECT *` and relying on the final mapper to drop fields.**
+20. **Failing to scan XLSX hidden sheets or PDF text layers.**
+21. **Failing to inspect ZIP entries, filenames, and file metadata.**
+22. **Assuming encrypted objects automatically satisfy data minimization.**
+23. **Assuming hashed stable IDs are anonymous.**
+24. **Using an email regex as the sole test oracle for all data classes.**
+25. **Failing to review small-group aggregate inference.**
+26. **Using production dumps as default fixtures.**
+27. **Assuming pseudonymized production data is automatically cleared for dev.**
+28. **Committing a real secret to prove a scanner works.**
+29. **Printing raw responses into assertion failures/JUnit XML.**
+30. **Neglecting CI screenshots, videos, reports, and test snapshots.**
+31. **Assuming deleting a preview environment deletes all its backups.**
+32. **Failing to isolate test runner secrets from untrusted pull requests.**
+33. **Sending synthetic canaries to unauthorized public endpoints.**
+34. **Lacking a positive traffic control when testing marker absence.**
+35. **Treating network timeouts/zero traffic as a DLP PASS.**
+36. **Failing to test error paths, exception logs, and APM exporters.**
+37. **Ignoring message keys/headers/DLQs just because the body is clean.**
+38. **Assuming Kafka offset commits or RabbitMQ ACKs mean erased.**
+39. **Assuming SQS visibility timeouts mean message deletion.**
+40. **Failing to test source corrections/deletions prior to replay.**
+41. **Failing to inventory vendor, support tool, log, RAG, and BI copies.**
+42. **Inspecting only the final RAG answer while ignoring retrieved context/prompts.**
+43. **Trusting prompt instructions to authorize instead of tool authorization.**
+44. **Confusing ML train/test leakage with privacy disclosure leakage.**
+45. **Assuming embeddings no longer hold personal data.**
+46. **Testing retention by purging production queues without authorization.**
+47. **Ignoring legal holds/retention-only states before cleanup.**
+48. **Calling a vendor ACK "all copies deleted."**
+49. **Reporting 100% pass while BLOCKED/UNKNOWN tests remain.**
+50. **Failing to review test oracles after source schemas/recipients change.**
 
-### 39.1. Một lỗ hổng lớn thường đi qua nhiều lớp
+### 39.1. A major flaw often spans multiple layers
 
-Ví dụ full CustomerDTO vào Kafka đồng thời được log ở error handler, ghi ở DLQ, đưa sang BI và backup. Sửa producer có thể ngăn dòng mới, nhưng các bản cũ có lifecycle riêng. Kiểm thử code và điều tra historical copies là hai workstreams liên quan, không đồng nhất.
+For instance, a full `CustomerDTO` enters Kafka while simultaneously getting logged by the error handler, written to the DLQ, forwarded to BI, and backed up. Fixing the producer stops new flows, yet old copies follow separate lifecycles. Code testing and historical copy investigation are related workstreams, not identical ones.
 
-### 39.2. “Ít dữ liệu hơn” cũng phải đúng nghiệp vụ
+### 39.2. "Less data" must still meet business needs
 
-Một API bỏ field cần thiết cho người nhận hợp lệ có thể gây lỗi chức năng. Tối thiểu hóa không phải cấm mọi field; nó là **đúng field, đúng actor/record, đúng purpose, đúng recipient và đúng time**.
+An API stripping fields needed by an authorized recipient breaks functionality. Minimization is not banning every field; it means **right fields, right actor/record, right purpose, right recipient, and right time**.
 
-## 40. Bài tập thực hành: xây hệ thống Data leakage test
+## 40. Hands-on exercises: building a data leakage test system
 
-**Bối cảnh:** Một nền tảng đặt lịch đa tenant đang sử dụng Spring Boot, PostgreSQL, Redis, Kafka, BI, S3-like object storage, email vendor, RAG và CI/CD. Nhóm QA muốn thêm một bộ kiểm thử ngăn over-sharing và hạn chế dùng production records trong test.
+**Context:** A multi-tenant booking platform runs Spring Boot, PostgreSQL, Redis, Kafka, BI, S3-like object storage, an email vendor, RAG, and CI/CD. The QA team wants to add a test suite preventing over-sharing and curbing production record usage in tests.
 
-### Nhiệm vụ 1 — Data inventory và trust boundaries
+### Task 1 — Data inventory and trust boundaries
 
-Vẽ source → API → DB → cache → queue/DLQ → export → vendor → AI/RAG → CI/artifacts. Liệt kê data classes, owner, approved purpose, identity/tenant scope, nơi lưu, retention và người nhận.
+Map source → API → DB → cache → queue/DLQ → export → vendor → AI/RAG → CI/artifacts. List data classes, owners, approved purposes, identity/tenant scopes, storage locations, retention, and recipients.
 
-### Nhiệm vụ 2 — Business policy oracle
+### Task 2 — Business policy oracle
 
-Định nghĩa ít nhất ba use cases: booking summary, monthly aggregate và notification. Với mỗi use case, ghi approved field paths, authorized actors, recipient và forbidden fields. Không lấy full DTO làm mẫu expected.
+Define at least three use cases: booking summary, monthly aggregate, and notification. For each, specify approved field paths, authorized actors, recipients, and forbidden fields. Never use the full DTO as the expected template.
 
-### Nhiệm vụ 3 — Synthetic test dataset
+### Task 3 — Synthetic test dataset
 
-Tạo ít nhất hai tenants A/B, owner, support role, disabled user, booking/contact notes giả, một record deleted/corrected và synthetic canary cho mỗi tenant. Ghi provenance và cleanup.
+Create at least two tenants A/B, owners, support roles, disabled users, fake booking/contact notes, one deleted/corrected record, and a synthetic canary per tenant. Document provenance and cleanup.
 
-### Nhiệm vụ 4 — Negative test BOLA
+### Task 4 — Negative BOLA tests
 
-Viết test actor A truy cập record B, có positive owner B control. Mở rộng với batch IDs, nested response, search snippet và file download.
+Write tests where actor A accesses record B, backed by a positive owner B control. Extend to batch IDs, nested responses, search snippets, and file downloads.
 
-### Nhiệm vụ 5 — Excessive field detection
+### Task 5 — Excessive field detection
 
-Thêm secondaryEmail vào entity nhưng giữ approved output contract ba fields. Chạy actual serialized HTTP test và chứng minh test fail nếu serializer tự mở rộng.
+Add `secondaryEmail` to the entity while keeping the approved three-field output contract. Run actual serialized HTTP tests and demonstrate failure if the serializer auto-expands.
 
-### Nhiệm vụ 6 — Mass assignment
+### Task 6 — Mass assignment
 
-Gửi synthetic request cố đặt role, tenantId hoặc internal note fields không được writable. Test server bỏ qua/từ chối theo policy; không chỉ kiểm UI input form.
+Send synthetic requests attempting to set `role`, `tenantId`, or non-writable internal note fields. Test that the server ignores/rejects per policy, rather than checking only UI input forms.
 
-### Nhiệm vụ 7 — Recursive JSON path verifier
+### Task 7 — Recursive JSON path verifier
 
-Viết helper kiểm fields lồng trong object/array, allowed types và kiểm content marker. Nêu limitations với empty arrays, string chứa PII và non-JSON formats.
+Write a helper checking nested fields in objects/arrays, allowed types, and content markers. State limitations regarding empty arrays, PII-bearing strings, and non-JSON formats.
 
-### Nhiệm vụ 8 — Error/log tests
+### Task 8 — Error/log tests
 
-Gây synthetic validation exception và downstream mock timeout. Kiểm HTTP error, application log, gateway log, APM fake collector, safe correlation metadata và absence of fake token marker.
+Trigger synthetic validation exceptions and downstream mock timeouts. Check HTTP errors, application logs, gateway logs, fake APM collectors, safe correlation metadata, and absence of fake token markers.
 
-### Nhiệm vụ 9 — Database/RLS integration
+### Task 9 — Database/RLS integration
 
-Dùng isolated PostgreSQL fixture thay mock database khi cần đánh giá role/RLS. Kiểm user A/B, view-owner, group grants, pool context và raw-reporting permissions.
+Use an isolated PostgreSQL fixture instead of a mock database when evaluating roles/RLS. Test users A/B, view-owners, group grants, pool context, and raw-reporting permissions.
 
-### Nhiệm vụ 10 — Cache cross-tenant
+### Task 10 — Cross-tenant cache
 
-Cho actor A làm nóng cache, rồi B request cùng path/ID pattern. Kiểm cache key scope và response isolation, sau đó revoke role và test stale cache access.
+Have actor A warm the cache, then have B request the same path/ID pattern. Check cache key scope and response isolation, then revoke roles and test stale cache access.
 
-### Nhiệm vụ 11 — Broker envelope
+### Task 11 — Broker envelope
 
-Kiểm payload/key/headers của appointment event trên broker test; đảm bảo không có contactEmail hoặc bearer token ngoài purpose. Gây exception để kiểm actual DLQ envelope.
+Inspect appointment event payloads/keys/headers on a test broker; ensure no `contactEmail` or out-of-purpose bearer tokens appear. Trigger exceptions to inspect actual DLQ envelopes.
 
-### Nhiệm vụ 12 — Retry/replay
+### Task 12 — Retries/replay
 
-Tạo event v19 và source corrected v22, kiểm consumer không gửi fake contact cũ. Test duplicate, source outage, inbox/outbox crash và current-state gate.
+Produce event v19 and corrected source v22; verify consumers do not send old fake contacts. Test duplicates, source outages, inbox/outbox crashes, and current-state gates.
 
-### Nhiệm vụ 13 — CSV/XLSX/PDF
+### Task 13 — CSV/XLSX/PDF
 
-Thiết kế export chỉ chứa monthly aggregate. Kiểm final output lẫn staging, hidden sheets, PDF text layer, safe filename và formatted cells với fake inputs.
+Design an export containing only monthly aggregates. Inspect final outputs alongside staging, hidden sheets, PDF text layers, safe filenames, and formatted cells with fake inputs.
 
-### Nhiệm vụ 14 — CI artifacts
+### Task 14 — CI artifacts
 
-Tạo test job có screenshots, JUnit report và fake log; kiểm không chứa test bearer marker hay production file. Review access/retention và teardown của preview environment.
+Create a test job producing screenshots, JUnit reports, and fake logs; check that no test bearer markers or production files appear. Review access/retention and preview environment teardown.
 
-### Nhiệm vụ 15 — Production-derived test data exception
+### Task 15 — Production-derived test data exception
 
-Nếu một nhóm muốn dùng bản copy production đã hash email, hãy xác định approval, data re-identification risk, source fields, mapping, sandbox ACL, retention, legal/contract review và phương án synthetic thay thế.
+If a team requests using a production copy with hashed emails, determine required approvals, re-identification risks, source fields, mappings, sandbox ACLs, retention, legal/contract reviews, and synthetic alternatives.
 
-### Nhiệm vụ 16 — SaaS egress mock
+### Task 16 — SaaS egress mock
 
-Thiết kế fake notification/analytics recipient. Kiểm payload field contract, đúng endpoint và positive traffic; thêm unauthorized destination, redirect và timeout. Không dùng Internet service thật làm sink thử.
+Build a fake notification/analytics recipient. Check payload field contracts, exact endpoints, and positive traffic; add unauthorized destinations, redirects, and timeouts. Never use real internet services as test sinks.
 
-### Nhiệm vụ 17 — RAG source ACL
+### Task 17 — RAG source ACL
 
-Cho RAG index hai synthetic documents A/B. Actor A query phải không có B ở retrieved context, fake provider prompt, final answer và cache. Test role revoked và source deleted.
+Have RAG index two synthetic documents A/B. Queries by actor A must exclude B from retrieved context, fake provider prompts, final answers, and caches. Test revoked roles and deleted sources.
 
-### Nhiệm vụ 18 — ML leakage
+### Task 18 — ML leakage
 
-Cho một ML model dự đoán tỷ lệ hủy lịch; lập bộ test riêng cho target leakage, preprocessing fit trên train only, temporal/entity split và availableAt. Giải thích kết quả ML methodological leakage khác data disclosure.
+Given an ML model predicting cancellation rates, build separate tests for target leakage, train-only preprocessing fits, temporal/entity splits, and `availableAt`. Explain how ML methodological leakage differs from data disclosure.
 
-### Nhiệm vụ 19 — Deletion và restore
+### Task 19 — Deletion and restore
 
-Xóa synthetic record ở source, kiểm replicas/caches/queue/warehouse/RAG theo scope, rồi restore snapshot cũ. Chỉ mở consumers khi current deletion ledger áp dụng đúng; báo unknown backup/vendor copies.
+Delete a synthetic record at the source, verify replicas/caches/queues/warehouses/RAG within scope, then restore an old snapshot. Only open consumers when current deletion ledgers apply properly; report unknown backup/vendor copies.
 
-### Nhiệm vụ 20 — Test coverage matrix
+### Task 20 — Test coverage matrix
 
-Chọn 30/100 test cases, bắt buộc có actor/tenant/property, logs, message DLQ, bulk export, CI artifacts, RAG context, vendor mock, role revoked, deletion và restore. Gán severity, owner, environment, evidence và regression trigger.
+Select 30 of the 100 test cases, mandating actor/tenant/property, logs, message DLQs, bulk exports, CI artifacts, RAG context, vendor mocks, revoked roles, deletion, and restores. Assign severity, owner, environment, evidence, and regression triggers.
 
-### Nhiệm vụ 21 — Incident report
+### Task 21 — Incident report
 
-Giả lập release cũ từng làm lộ contactEmail vào response và APM. Viết report tách: code fix tested, actual historical exposure evidence, copies pending, vendor handling, current policy và limitations. Không đóng tất cả bằng một endpoint PASS.
+Simulate an older release that leaked `contactEmail` into responses and APM. Write a report separating: tested code fix, actual historical exposure evidence, pending copies, vendor handling, current policies, and limitations. Do not close everything with a single endpoint PASS.
 
-### Nhiệm vụ 22 — Một phương án không lưu dữ liệu
+### Task 22 — A zero-storage alternative
 
-Nếu BI chỉ cần count theo tháng, thiết kế aggregate API hoặc view-only dashboard thay raw customer dump. So sánh utility, testability, linkability, retention, backup và performance.
+If BI only needs monthly counts, design an aggregate API or view-only dashboard instead of a raw customer dump. Compare utility, testability, linkability, retention, backups, and performance.
 
-### Nhiệm vụ 23 — Negative test quality
+### Task 23 — Negative test quality
 
-Giả lập một test cho wrong-tenant record nhưng fixture record không tồn tại. Giải thích vì sao 404 PASS là false confidence và viết lại test có positive owner control.
+Simulate a wrong-tenant record test where the fixture record does not exist. Explain why a 404 PASS gives false confidence and rewrite the test with a positive owner control.
 
-### Nhiệm vụ 24 — Canary egress design
+### Task 24 — Canary egress design
 
-Tạo marker synthetic, allowed/forbidden sink registry và collector chỉ lưu presence flags. Test được cả successful egress và denied destination; nếu fake endpoint never called thì trạng thái test là gì?
+Create a synthetic marker, allowed/forbidden sink registry, and collector storing only presence flags. Test both successful egress and denied destinations; if the fake endpoint is never called, what is the test status?
 
-### Nhiệm vụ 25 — QA acceptance memo
+### Task 25 — QA acceptance memo
 
-Soạn memo: mục đích, covered sources/sinks/identities, app/schema/policy version, 100-case matrix coverage, HIGH findings, blocked tests, unknown copies, retest plan và signoff. Tránh claim “zero leakage” toàn hệ nếu chỉ test sandbox.
+Draft a memo covering: purpose, covered sources/sinks/identities, app/schema/policy versions, 100-case matrix coverage, HIGH findings, blocked tests, unknown copies, retest plan, and signoff. Avoid claiming system-wide "zero leakage" if only a sandbox was tested.
 
-### Rubric gợi ý
+### Suggested rubric
 
-| Tiêu chí | Dấu hiệu đạt |
+| Criterion | Indicators of mastery |
 |---|---|
-| Business purpose | Contract theo use case/recipient độc lập với DTO |
+| Business purpose | Use-case/recipient contracts independent of DTOs |
 | Data classification | Direct, quasi, inferred, secret, nested, metadata |
-| Authorization | Horizontal/vertical/property, multi-tenant và stale rights |
-| Synthetic safety | Không lấy production PII vào CI mặc định |
-| Test quality | Positive control, negative tests, bounded scope |
-| Runtime | Actual serialization, DB role, queue envelope, log exporter |
-| Egress | Approved mock recipients, no unapproved Internet |
-| Lifecycle | Correction/delete, cache, DLQ, backup/restore |
-| AI | Retriever/prompt/tool boundary, tách ML leakage |
-| Evidence | Safe artifacts, PASS_FOR_SCOPE/PARTIAL/UNKNOWN |
-| Remediation | Historical copies xử lý riêng code fix |
-| Utility | Luồng hợp lệ vẫn chạy đúng với data tối thiểu |
+| Authorization | Horizontal/vertical/property, multi-tenant, and stale rights |
+| Synthetic safety | No production PII in CI by default |
+| Test quality | Positive controls, negative tests, bounded scope |
+| Runtime | Actual serialization, DB roles, queue envelopes, log exporters |
+| Egress | Approved mock recipients, no unapproved internet calls |
+| Lifecycle | Correction/delete, caches, DLQs, backups/restores |
+| AI | Retriever/prompt/tool boundaries, separating ML leakage |
+| Evidence | Safe artifacts, `PASS_FOR_SCOPE`/`PARTIAL`/`UNKNOWN` |
+| Remediation | Historical copies handled separately from code fixes |
+| Utility | Legitimate flows still work properly with minimal data |
 
-## 41. Checklist nghiệm thu Data leakage test
+## 41. Data leakage testing acceptance checklist
 
-### 41.1. Data map, purpose và test oracle
+### 41.1. Data map, purpose, and test oracle
 
-- [ ] Data owners, processing purposes và approved recipients được xác định.
-- [ ] Phân biệt data breach, exposure, over-sharing và ML data leakage.
-- [ ] Inventory sources/sinks gồm API, DB, queue, logs, export, BI, AI và backups.
-- [ ] Mọi data class có labels phù hợp, không bỏ direct/quasi/inferred identifiers.
-- [ ] Approved field/record scope được định nghĩa độc lập với code hiện tại.
-- [ ] Field allowlist áp recursive paths và dữ liệu lồng.
-- [ ] Unknown fields/recipients có deny/review behavior rõ.
-- [ ] Test cases gắn actor, tenant, purpose, environment và policy version.
-- [ ] Test plan có positive controls và negative assertions.
-- [ ] Không dùng một scanner regex làm oracle duy nhất.
+- [ ] Data owners, processing purposes, and approved recipients are identified.
+- [ ] Data breaches, exposures, over-sharing, and ML data leakage are distinguished.
+- [ ] Source/sink inventory covers APIs, DBs, queues, logs, exports, BI, AI, and backups.
+- [ ] Every data class has appropriate labels, without missing direct/quasi/inferred identifiers.
+- [ ] Approved field/record scopes are defined independently of current code.
+- [ ] Field allowlists apply recursively to paths and nested data.
+- [ ] Unknown fields/recipients have clear deny/review behavior.
+- [ ] Test cases bind actor, tenant, purpose, environment, and policy version.
+- [ ] Test plans include positive controls and negative assertions.
+- [ ] A regex scanner is not used as the sole test oracle.
 
-### 41.2. Test data và môi trường
+### 41.2. Test data and environments
 
-- [ ] Synthetic fixtures là default cho CI và dev/test.
-- [ ] Không dùng production dumps/secrets thật làm canary.
-- [ ] Nếu cần production-derived samples, có approved purpose/ACL/retention và risk review.
-- [ ] Có ít nhất hai synthetic tenants, nhiều actors và record states.
-- [ ] Canary markers không chứa identifiers thật hoặc secret hữu dụng.
-- [ ] Canary chỉ đi tới test sinks trong phạm vi được phép.
-- [ ] Preview/staging environments không tự truy cập production data/credentials.
-- [ ] Test containers, volumes, CI artifacts và snapshots có lifecycle.
-- [ ] Screenshots/JUnit reports/logs không nhân raw customer payload.
-- [ ] Positive traffic control bảo đảm collector thực sự quan sát path.
-- [ ] BLOCKED không được tự ghi PASS khi test không chạy.
+- [ ] Synthetic fixtures are the default for CI and dev/test.
+- [ ] No production dumps or real secrets are used as canaries.
+- [ ] If production-derived samples are needed, approved purpose/ACLs/retention and risk reviews exist.
+- [ ] At least two synthetic tenants, multiple actors, and multiple record states exist.
+- [ ] Canary markers contain no real identifiers or usable secrets.
+- [ ] Canaries route only to test sinks within authorized scope.
+- [ ] Preview/staging environments do not automatically access production data/credentials.
+- [ ] Test containers, volumes, CI artifacts, and snapshots have defined lifecycles.
+- [ ] Screenshots/JUnit reports/logs do not replicate raw customer payloads.
+- [ ] Positive traffic controls ensure collectors actually observe paths.
+- [ ] `BLOCKED` is never recorded as `PASS` when tests fail to execute.
 
-### 41.3. API, database và cache
+### 41.3. API, database, and cache
 
-- [ ] HTTP status, response body, headers, errors và redirects được kiểm.
-- [ ] Anonymous, horizontal, vertical và property-level auth tests đầy đủ.
-- [ ] Batch, GraphQL nested, gRPC metadata và WebSocket subscription được review khi dùng.
-- [ ] Input mass assignment fields bị deny theo policy.
-- [ ] Output DTO không serialize raw entity/full CustomerDTO.
-- [ ] JSON nested/array fields và unknown schema changes được kiểm.
-- [ ] Authorized B positive control trước negative actor A test.
-- [ ] SQL projection chỉ lấy data cần, không SELECT * ra staging thừa.
-- [ ] DB role/grants, view-owner và RLS test với actual identity.
-- [ ] Pool context tenant không rò qua requests.
-- [ ] Cache/CDN/search keys và source ACL ngăn cross-tenant.
-- [ ] Role revoked, correction và deletion không phục vụ stale sensitive data ngoài policy.
-- [ ] Không dùng HTTP 404 từ unauthorized verifier làm bằng chứng deletion.
+- [ ] HTTP statuses, response bodies, headers, errors, and redirects are verified.
+- [ ] Anonymous, horizontal, vertical, and property-level auth tests are complete.
+- [ ] Batches, nested GraphQL, gRPC metadata, and WebSocket subscriptions are reviewed when used.
+- [ ] Input mass-assignment fields are denied per policy.
+- [ ] Output DTOs do not serialize raw entities/full `CustomerDTO`.
+- [ ] Nested/array JSON fields and unknown schema changes are tested.
+- [ ] Authorized B positive control precedes negative actor A tests.
+- [ ] SQL projections fetch only needed data, without `SELECT *` into unnecessary staging.
+- [ ] DB roles/grants, view-owners, and RLS are tested with actual identities.
+- [ ] Pool tenant contexts do not leak across requests.
+- [ ] Cache/CDN/search keys and source ACLs prevent cross-tenant leaks.
+- [ ] Role revocations, corrections, and deletions do not serve stale sensitive data against policy.
+- [ ] HTTP 404 from an unauthorized verifier is never used as proof of deletion.
 
-### 41.4. Messaging, logs, export và external recipient
+### 41.4. Messaging, logs, exports, and external recipients
 
-- [ ] Message value/key/headers/trace context có minimal contract.
-- [ ] Outbox/retry/DLQ và CDC trước/sau images được kiểm.
-- [ ] Replay và duplicate không tạo side effect trái quyền.
-- [ ] Kafka offset, RabbitMQ ACK, SQS visibility/delete được hiểu đúng.
-- [ ] Error handler/APM/gateway logs không in raw tokens/PII.
-- [ ] Metrics labels không dùng customer email/IDs thừa.
-- [ ] CSV/XLSX/PDF/ZIP/file metadata được kiểm theo format.
-- [ ] Staging file và export endpoint có field/record scope.
-- [ ] Download link recheck recipient/owner/time.
-- [ ] Mock vendor capture đúng purpose/recipient và payload fields.
-- [ ] SaaS provider/region/subprocessors thay đổi kích hoạt review.
-- [ ] HTTP 200/receipt không bị coi là vendor copy deleted.
+- [ ] Message values/keys/headers/trace contexts have minimal contracts.
+- [ ] Outboxes/retries/DLQs and CDC before/after images are tested.
+- [ ] Replays and duplicates produce no unauthorized side effects.
+- [ ] Kafka offsets, RabbitMQ ACKs, and SQS visibility/deletions are properly understood.
+- [ ] Error handler/APM/gateway logs do not print raw tokens/PII.
+- [ ] Metric labels avoid unnecessary customer emails/IDs.
+- [ ] CSV/XLSX/PDF/ZIP/file metadata are checked per format.
+- [ ] Staging files and export endpoints enforce field/record scope.
+- [ ] Download links recheck recipient/owner/time.
+- [ ] Mock vendors capture exact purposes/recipients and payload fields.
+- [ ] SaaS provider/region/subprocessor changes trigger reviews.
+- [ ] HTTP 200/receipts are not treated as deleted vendor copies.
 
-### 41.5. AI, lifecycle và assurance
+### 41.5. AI, lifecycle, and assurance
 
-- [ ] RAG retriever áp source ACL trước khi tạo prompt.
-- [ ] Provider prompt và tool outbound calls được test bằng mock.
-- [ ] Embeddings và inferred labels được classification phù hợp.
-- [ ] ML train/test leakage tests tách riêng privacy disclosure tests.
-- [ ] Source correction/delete có per-sink propagation checks.
-- [ ] Retention-only/legal hold không bị dùng hoặc xóa sai scope.
-- [ ] Backup restore và broker replay không hồi sinh old data trái quyền.
-- [ ] Vendor/backup/browser copies có owner và limitations.
-- [ ] Bằng chứng chỉ lưu safe refs, method, outcome, scope, version.
-- [ ] PASS_FOR_TESTED_SCOPE không bị tuyên bố thành toàn hệ ZERO_LEAK.
-- [ ] PARTIAL/UNKNOWN có người phụ trách và bước xử lý.
-- [ ] Test suite coverage được review theo data-flow edges và risk.
-- [ ] Fix code không tự đóng remediation của historical copies.
-- [ ] QA chuyên môn, bảo mật, pháp lý và hợp đồng review ở bước riêng.
+- [ ] RAG retrievers enforce source ACLs before building prompts.
+- [ ] Provider prompts and outbound tool calls are tested using mocks.
+- [ ] Embeddings and inferred labels receive appropriate classification.
+- [ ] ML train/test leakage tests are separated from privacy disclosure tests.
+- [ ] Source corrections/deletions include per-sink propagation checks.
+- [ ] Retention-only/legal holds are not used or deleted out of scope.
+- [ ] Backup restores and broker replays do not resurrect old data against policy.
+- [ ] Vendor/backup/browser copies have owners and documented limitations.
+- [ ] Evidence records only safe refs, methods, outcomes, scopes, and versions.
+- [ ] `PASS_FOR_TESTED_SCOPE` is never overstated as system-wide `ZERO_LEAK`.
+- [ ] `PARTIAL/UNKNOWN` items have owners and remediation steps.
+- [ ] Test suite coverage is reviewed by data-flow edges and risk.
+- [ ] Code fixes do not automatically close historical copy remediation.
+- [ ] Subject-matter QA, security, legal, and contractual reviews occur in dedicated steps.
 
-**Ghi nhớ:** *Data leakage test* là kiểm thử xem dữ liệu có **đến đúng người, đúng mục đích, đúng field/record, đúng môi trường/recipient và đúng thời điểm** hay không, đồng thời kiểm soát những bản sao phát sinh trong phát triển, thử nghiệm và vận hành. Một API không trả email vẫn có thể làm lộ dữ liệu ở **headers, lỗi, logs, cache, queue/DLQ, export staging, CI artifacts, RAG context hoặc vendor**. Hãy bắt đầu bằng **purpose-based test oracle**, dùng **synthetic tenants/canaries và positive controls**, kiểm **authorization + actual serialized outputs + egress + lifecycle**, và ghi bằng chứng theo phạm vi được kiểm chứng. Kết quả PASS trong sandbox không chứng minh mọi bản đã bị xóa hoặc mọi recipient đều an toàn; những phần không thể xác minh cần được báo **PARTIAL/UNKNOWN** kèm owner, chứ không bị che bằng một tỷ lệ kiểm thử màu xanh.
+**Remember:** *Data leakage testing* verifies whether data **reaches the right person, for the right purpose, with the right fields/records, in the right environment/recipient, and at the right time**, while controlling copies generated across development, testing, and operations. An API that omits email can still leak data in **headers, errors, logs, caches, queues/DLQs, export staging, CI artifacts, RAG contexts, or vendors**. Start with a **purpose-based test oracle**, use **synthetic tenants/canaries and positive controls**, check **authorization + actual serialized outputs + egress + lifecycle**, and record evidence strictly within the verified scope. A PASS in a sandbox does not prove all copies were deleted or all recipients are safe; anything unverifiable must be reported as **PARTIAL/UNKNOWN** with an owner, rather than masked by a green test pass rate.

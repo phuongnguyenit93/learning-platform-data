@@ -1,569 +1,569 @@
-# Xác định trust boundary
+# Defining the Trust Boundary
 
-## 1. Trust boundary giúp đặt yêu cầu bảo mật đúng chỗ
+## 1. Trust Boundaries Help Place Security Requirements in the Right Spots
 
-Một hệ thống có thể có nhiều lớp bảo vệ nhưng vẫn gặp sự cố nếu thành phần nhận dữ liệu tin vào những điều chưa được xác minh. API có thể tin mã tổ chức do trình duyệt gửi; tác vụ nền có thể tin quyền ghi trong thông điệp; công cụ hỗ trợ có thể dùng đặc quyền rộng hơn phạm vi khách hàng cần hỗ trợ.
+A system can have many layers of protection and still suffer an incident if a component receiving data trusts unverified assertions. An API might trust an organization ID sent by a browser; a background job might trust permissions written in a message; a support tool might exercise privileges broader than the customer scope needing assistance.
 
-Các tình huống này có điểm chung: dữ liệu, danh tính hoặc quyền hạn đi từ một bối cảnh sang bối cảnh khác nhưng giả định tin cậy không được xem xét lại.
+These situations share a common trait: data, identities, or privileges move from one context to another without re-examining trust assumptions.
 
-**Trust boundary**, hay **ranh giới tin cậy**, là đường phân định giữa những miền có giả định tin cậy, quyền hạn hoặc cơ chế kiểm soát khác nhau. Khi một luồng đi qua ranh giới này, nhóm cần xác định bên nhận được phép tin điều gì, phải xác minh điều gì và phải làm gì nếu không xác minh được.
+A **trust boundary** is the line separating domains that have different trust assumptions, privileges, or control mechanisms. When a flow crosses this boundary, the team must determine what the receiver is allowed to trust, what it must verify, and what it must do if verification fails.
 
-Xác định trust boundary tạo đầu vào trực tiếp cho mô hình đe dọa và yêu cầu bảo mật:
+Defining trust boundaries supplies direct input to threat modeling and security requirements:
 
 ```text
-Luồng dữ liệu, danh tính hoặc quyền hạn
+Flow of data, identity, or privileges
                   |
                   v
-Điểm thay đổi giả định tin cậy
+Point where trust assumptions change
                   |
                   v
-Tình huống lạm dụng và rủi ro
+Abuse scenarios and risks
                   |
                   v
-Yêu cầu bảo mật và nơi thực thi
+Security requirements and enforcement points
                   |
                   v
-Tiêu chí chấp nhận và bằng chứng kiểm chứng
+Acceptance criteria and verification evidence
 ```
 
-Sau bài học này, người học có thể nhận diện các miền tin cậy, đánh dấu điểm chuyển, ghi lại giả định và chuyển chúng thành yêu cầu về xác thực, phân quyền, dữ liệu, logging và phục hồi.
+After this lesson, learners can identify trust domains, mark transition points, record assumptions, and turn them into requirements for authentication, authorization, data, logging, and recovery.
 
-## 2. Phân biệt ranh giới tin cậy với những ranh giới khác
+## 2. Distinguishing Trust Boundaries from Other Boundaries
 
-### 2.1. Ranh giới hệ thống và ranh giới tin cậy
+### 2.1. System Boundary and Trust Boundary
 
-**System boundary** xác định những thành phần thuộc hệ thống đang được phân tích. **Trust boundary** xác định nơi giả định tin cậy thay đổi.
+The **system boundary** identifies which components belong to the system under analysis. The **trust boundary** identifies where trust assumptions change.
 
-Một dịch vụ xử lý báo cáo có thể bao gồm API, hàng đợi, tác vụ nền, cơ sở dữ liệu và kho tệp trong cùng một ranh giới hệ thống. Tuy nhiên:
+A report-processing service may include an API, queue, background job, database, and file store inside the same system boundary. However:
 
-- Trình duyệt gửi dữ liệu vào API qua một ranh giới tin cậy.
-- API gửi công việc để tác vụ nền thực hiện bằng danh tính khác qua một ranh giới tin cậy.
-- Một truy vấn chuyển từ ngữ cảnh tổ chức A sang tài nguyên của B chạm tới ranh giới cách ly khách hàng.
-- Người vận hành khôi phục bản sao lưu vào môi trường mới đi qua ranh giới quyền vận hành và vòng đời dữ liệu.
+- The browser sends data to the API across a trust boundary.
+- The API dispatches a job for the background task to run under a different identity across a trust boundary.
+- A query shifting from organization A's context to B's resources touches the customer isolation boundary.
+- An operator restoring a backup into a new environment crosses operational privilege and data-lifecycle boundaries.
 
-Ranh giới tin cậy có thể nằm bên trong hệ thống hoặc trùng với giao diện bên ngoài. Vẽ đường bao hệ thống chưa đủ để tìm mọi điểm cần kiểm soát.
+Trust boundaries can sit inside the system boundary or coincide with external interfaces. Drawing a system perimeter is insufficient to find every point needing control.
 
-### 2.2. Vị trí mạng, thành phần triển khai và miền quyền
+### 2.2. Network Location, Deployment Components, and Privilege Domains
 
-| Loại phân định | Ví dụ | Điều không thể tự suy ra |
+| Demarcation Type | Examples | What Cannot Be Automatically Inferred |
 |---|---|---|
-| Mạng | Mạng công khai, mạng ứng dụng, mạng quản trị | Cùng mạng không có nghĩa mọi yêu cầu đều được phép |
-| Triển khai | Tiến trình, máy ảo, cụm xử lý | Hai tiến trình tách biệt có thể dùng cùng đặc quyền quá rộng |
-| Tổ chức | Nhóm sản phẩm, vận hành, nhà cung cấp | Cùng công ty không đồng nghĩa cùng quyền đọc dữ liệu |
-| Danh tính | Người dùng, tài khoản dịch vụ, pipeline | Xác thực thành công chưa xác định đầy đủ quyền tài nguyên |
-| Dữ liệu | Tổ chức A, tổ chức B, dữ liệu công khai, dữ liệu hạn chế | Cùng cơ sở dữ liệu không làm mất nhu cầu cách ly |
-| Vòng đời | Dữ liệu đang phục vụ, bản sao lưu, môi trường phục hồi | Dữ liệu cũ vẫn có thể chứa bí mật và quyền đã hết hiệu lực |
+| Network | Public network, application network, management network | Same network does not mean all requests are permitted |
+| Deployment | Processes, virtual machines, processing clusters | Two isolated processes may share overly broad privileges |
+| Organizational | Product team, operations, vendor | Same company does not mean same data-read permissions |
+| Identity | Users, service accounts, pipelines | Successful authentication does not fully establish resource permissions |
+| Data | Organization A, organization B, public data, restricted data | Same database does not eliminate isolation needs |
+| Lifecycle | Serving data, backups, recovery environment | Old data may still contain expired secrets and permissions |
 
-Một thay đổi về mạng hoặc nơi triển khai là dấu hiệu cần xem xét. Việc kết luận có ranh giới tin cậy phải dựa vào sự khác biệt về chủ thể, quyền, dữ liệu và giả định kiểm soát.
+A change in network or deployment location is a signal to examine. Concluding a trust boundary exists must rest on differences in principals, permissions, data, and control assumptions.
 
-### 2.3. Miền tin cậy là công cụ mô hình hóa
+### 2.3. Trust Domains Are a Modeling Tool
 
-Một miền tin cậy nhóm những thành phần có các giả định liên quan đủ giống nhau cho mục đích phân tích. Cách nhóm phụ thuộc vào mức chi tiết.
+A trust domain groups components whose relevant assumptions are sufficiently similar for analysis purposes. Grouping depends on the level of detail.
 
-Ở mức bối cảnh, có thể gom các dịch vụ ứng dụng vào một miền. Khi phân tích xuất báo cáo, cần tách API, bên gửi thông điệp và tác vụ có quyền đọc dữ liệu. Sơ đồ chi tiết hơn phải giải thích được vì sao từng điểm chuyển cần hoặc không cần kiểm soát bổ sung.
+At the context level, application services might be grouped into one domain. When analyzing report exports, separate the API, message sender, and jobs with data-read permissions. More detailed diagrams must explain why each transition point does or does not need additional controls.
 
-Không nên gắn nhãn “tin cậy” cho một miền rồi bỏ qua mọi đầu vào của nó. Thành phần trong miền vẫn có thể bị lỗi, bị cấu hình sai hoặc xử lý dữ liệu bắt nguồn từ người dùng.
+One should not label a domain “trusted” and ignore all its inputs. Components inside a domain can still have bugs, misconfigurations, or process data originating from users.
 
-## 3. Tin điều gì, trong điều kiện nào?
+## 3. What to Trust, Under What Conditions?
 
-Độ tin cậy cần gắn với một khẳng định cụ thể. API có thể tin rằng một dịch vụ danh tính đã xác thực người dùng theo cơ chế được chấp nhận; API vẫn phải quyết định người dùng đó có được đọc báo cáo cụ thể hay không.
+Trust must attach to a specific assertion. The API may trust that an identity service authenticated a user via an accepted mechanism; the API must still decide whether that user may read a particular report.
 
-Có thể phân tích theo các chiều sau:
+Analysis can follow these dimensions:
 
-| Chiều cần xem xét | Câu hỏi tại điểm nhận |
+| Dimension to Examine | Question at Receiving Point |
 |---|---|
-| Nguồn gốc | Ai thực sự tạo dữ liệu hoặc yêu cầu này? |
-| Danh tính | Bằng chứng nào xác lập chủ thể gửi hoặc chủ thể được đại diện? |
-| Tính toàn vẹn | Nội dung có thể bị sửa giữa nơi tạo và nơi nhận không? |
-| Quyền hạn | Chủ thể được làm hành động nào với tài nguyên nào? |
-| Tổ chức sở hữu | Dữ liệu và yêu cầu thuộc khách hàng hoặc tổ chức nào? |
-| Mục đích sử dụng | Bằng chứng, token hoặc tệp có dành cho thành phần nhận này không? |
-| Thời gian | Quyền và dữ liệu có còn hiệu lực tại thời điểm sử dụng không? |
-| Mức nhạy cảm | Bên nhận có được phép tiếp cận các trường dữ liệu này không? |
-| Khả năng vận hành | Khi phụ thuộc không sẵn sàng, bên nhận xử lý thế nào? |
+| Origin | Who actually created this data or request? |
+| Identity | Which evidence establishes the sending or represented principal? |
+| Integrity | Could content have been altered between creation and receipt? |
+| Authority | Which actions on which resources may the principal perform? |
+| Owning organization | Which customer or organization do the data and request belong to? |
+| Intended purpose | Is the assertion, token, or file intended for this receiving component? |
+| Timeliness | Are permissions and data still valid at time of use? |
+| Sensitivity | Is the recipient permitted to access these data fields? |
+| Operability | When a dependency is unavailable, how does the receiver handle it? |
 
-Ba suy luận thường gây sai lệch:
+Three inferences commonly cause errors:
 
-1. **“Kết nối đã mã hóa nên nội dung hợp lệ.”** Bảo vệ kênh truyền không tự chứng minh quyền nghiệp vụ hoặc tính đúng đắn của dữ liệu.
-2. **“Dữ liệu lấy từ cơ sở dữ liệu nên an toàn.”** Dữ liệu có thể bắt nguồn từ đầu vào người dùng hoặc thuộc tổ chức khác.
-3. **“Thông điệp do dịch vụ nội bộ gửi nên có thể làm theo mọi chỉ dẫn.”** Dịch vụ nhận vẫn cần biết nguồn được phép, phạm vi hành động và ngữ cảnh đại diện.
+1. **“The connection is encrypted, so the content is valid.”** Channel protection does not by itself prove business permissions or data correctness.
+2. **“Data came from the database, so it is safe.”** Data may have originated from user input or belong to another organization.
+3. **“Messages sent by an internal service mean all instructions can be followed.”** The receiving service still needs to know authorized sources, action scope, and delegation context.
 
-Một lần kiểm tra chỉ xác nhận những thuộc tính mà nó thực sự kiểm tra. Kiểm tra cấu trúc thông điệp không xác lập quyền đọc dữ liệu; xác minh danh tính không bảo đảm tệp thuộc đúng tổ chức.
+A check confirms only the properties it actually checks. Schema validation does not establish data-read permission; identity verification does not ensure a file belongs to the right organization.
 
-## 4. Quy trình xác định trust boundary
+## 4. Process for Defining Trust Boundaries
 
-### Bước 1: Chọn chức năng và phạm vi phân tích
+### Step 1: Choose the Function and Analysis Scope
 
-Bắt đầu bằng một hành vi cụ thể như “người dùng yêu cầu tạo và tải báo cáo của tổ chức mình”. Nêu rõ những luồng liên quan: đăng nhập, tạo công việc, xử lý nền, lưu kết quả, tải tệp, ghi log và phục hồi.
+Start with a concrete behavior such as “user requests generating and downloading their organization's report.” State related flows: login, job creation, background processing, result storage, file download, logging, and recovery.
 
-Phạm vi cần bao gồm các đường có thể tác động đến tính bí mật, toàn vẹn hoặc sẵn sàng của chức năng, kể cả đường quản trị và phát hành.
+Scope must cover paths that can affect confidentiality, integrity, or availability of the function, including administrative and release paths.
 
-### Bước 2: Liệt kê thành phần, chủ thể và quyền thực thi
+### Step 2: List Components, Principals, and Execution Privileges
 
-Với mỗi thành phần, ghi:
+For each component, record:
 
-- Chức năng và dữ liệu xử lý.
-- Danh tính dùng để nhận yêu cầu, gọi dịch vụ hoặc truy cập kho dữ liệu.
-- Chủ thể mà thành phần có thể đại diện.
-- Đặc quyền thực tế và cơ chế cấp quyền.
-- Người quản lý mã, cấu hình, bí mật và vận hành.
+- Function and data processed.
+- Identities used to receive requests, call services, or access data stores.
+- Principals the component can act on behalf of.
+- Effective privileges and permission-granting mechanisms.
+- Who manages code, configuration, secrets, and operations.
 
-Đặc biệt chú ý thành phần có khả năng đọc dữ liệu của nhiều tổ chức, thay đổi quyền hoặc tạo bản phát hành.
+Pay special attention to components capable of reading multi-organization data, altering permissions, or producing releases.
 
-### Bước 3: Vẽ luồng dữ liệu và luồng điều khiển
+### Step 3: Draw Data Flows and Control Flows
 
-Luồng dữ liệu cho biết nội dung đi đâu. Luồng điều khiển cho biết ai có thể yêu cầu hoặc thay đổi hành vi.
+Data flows show where content goes. Control flows show who can request or alter behavior.
 
-Ví dụ, pipeline có thể không nhận dữ liệu báo cáo trong hoạt động bình thường nhưng có quyền thay mã API. Luồng đó có ảnh hưởng trực tiếp tới mức bảo vệ dữ liệu và cần được đưa vào phân tích.
+For example, a pipeline may never receive report data in normal operations yet has permission to change API code. That flow directly impacts data protection levels and must enter the analysis.
 
-Với xử lý bất đồng bộ, vẽ đầy đủ bên gửi, hàng đợi, bên nhận, kho trạng thái công việc và nơi lưu kết quả. Ghi rõ thời điểm thực hiện có thể khác thời điểm người dùng được cấp quyền.
+For asynchronous processing, draw sender, queue, receiver, job status store, and result storage completely. Note explicitly that execution time may differ from when the user held permissions.
 
-### Bước 4: Tìm nơi giả định tin cậy thay đổi
+### Step 4: Find Where Trust Assumptions Change
 
-Đặt các câu hỏi tại từng cạnh và kho dữ liệu:
+Ask at every edge and data store:
 
-- Chủ thể hoặc danh tính dịch vụ có thay đổi không?
-- Quyền thực thi có lớn hơn quyền của người khởi tạo không?
-- Dữ liệu có chuyển giữa các tổ chức không?
-- Nơi nhận có do bên khác kiểm soát không?
-- Dữ liệu có đổi từ đầu vào thành chỉ dẫn, truy vấn hoặc tên tài nguyên không?
-- Quyền có thể bị thu hồi trong khoảng chờ xử lý không?
-- Nội dung có được sao chép sang log, tệp, sao lưu hoặc môi trường khác không?
-- Thành phần nào đang dùng một khẳng định do bên gửi tự cung cấp?
+- Does the principal or service identity change?
+- Are execution privileges broader than the initiator's permissions?
+- Does data cross between organizations?
+- Is the destination controlled by another party?
+- Does data shift from input into instructions, queries, or resource names?
+- Can permissions be revoked while awaiting processing?
+- Is content copied to logs, files, backups, or other environments?
+- Which component relies on an assertion self-supplied by the sender?
 
-Mỗi câu trả lời chỉ ra một điểm cần đánh giá. Sau đó nhóm ghi rõ lý do xác lập ranh giới thay vì đánh dấu cơ học mọi đường kết nối.
+Each answer pinpoints an item to evaluate. Then the team documents the rationale for establishing the boundary rather than mechanically marking every connection.
 
-### Bước 5: Xem xét cả hai chiều
+### Step 5: Examine Both Directions
 
-Đầu vào qua ranh giới có thể làm giả danh tính, yêu cầu vượt quyền hoặc đưa dữ liệu sai vào hệ thống. Đầu ra qua ranh giới có thể làm lộ dữ liệu, cấp liên kết mang quyền truy cập hoặc sao chép bí mật sang kho ít được bảo vệ hơn.
+Inbound crossings can spoof identities, request out-of-scope actions, or inject bad data into the system. Outbound crossings can expose data, issue bearer download links, or copy secrets into less-protected stores.
 
-Ví dụ, trình duyệt gửi mã báo cáo cần được kiểm tra quyền. Phản hồi tải báo cáo cũng cần bảo đảm đúng tổ chức, đúng nội dung và không bị lưu vào bộ nhớ đệm dùng chung ngoài chính sách.
+For instance, a report ID sent by a browser needs permission checks. A report download response also needs guarantees of rightful organization, rightful content, and not being cached in shared caches outside policy.
 
-### Bước 6: Ghi giả định, trách nhiệm và hành vi lỗi
+### Step 6: Record Assumptions, Responsibilities, and Failure Behavior
 
-Mỗi ranh giới cần có người chịu trách nhiệm và các khẳng định có thể xác minh.
+Every boundary needs an accountable owner and verifiable claims.
 
-Thay vì ghi “hàng đợi an toàn”, hãy ghi:
+Instead of writing “queue is secure,” write:
 
-> Chỉ các danh tính dịch vụ được phê duyệt được gửi công việc xuất báo cáo. Nhóm vận hành quản lý quyền gửi và nhận; nhóm phát triển kiểm tra cấu trúc, tham chiếu công việc và phạm vi xử lý của thông điệp.
+> Only approved service identities may submit report export jobs. Operations manages send and receive permissions; development validates message structure, job references, and processing scope.
 
-Tiếp theo cần mô tả khi quyền không xác định được, thông điệp không hợp lệ hoặc dịch vụ chính sách gián đoạn thì dừng, từ chối, thử lại hay chuyển xử lý thủ công.
+Next, describe whether to halt, deny, retry, or escalate to manual handling when permissions cannot be determined, messages are invalid, or the policy service is disrupted.
 
-### Bước 7: Liên kết ranh giới với mô hình đe dọa và yêu cầu
+### Step 7: Link Boundaries to Threat Model and Requirements
 
-Mỗi ranh giới quan trọng cần truy được tới:
+Each critical boundary should trace to:
 
 ```text
-Mã ranh giới
-  -> giả định và tình huống lạm dụng
-  -> rủi ro
-  -> yêu cầu bảo mật
-  -> thành phần thực thi
-  -> tiêu chí chấp nhận
-  -> bằng chứng và chủ sở hữu
+Boundary ID
+  -> assumptions and abuse scenarios
+  -> risks
+  -> security requirements
+  -> enforcing components
+  -> acceptance criteria
+  -> evidence and owner
 ```
 
-Danh sách này giúp kiểm tra xem đã có nơi thực thi yêu cầu hay chỉ mới có một câu mô tả trên tài liệu.
+This checklist verifies whether an enforcement point actually exists for the requirement or only a sentence in documentation.
 
-## 5. Ví dụ: dịch vụ tạo báo cáo cho nhiều tổ chức
+## 5. Example: Multi-Organization Report Generation Service
 
-### 5.1. Bối cảnh và chính sách được chọn
+### 5.1. Context and Chosen Policy
 
-Người dùng thuộc tổ chức A hoặc B có thể yêu cầu tạo báo cáo theo quyền của mình. API tiếp nhận công việc, tác vụ nền đọc dữ liệu và ghi tệp kết quả. Người dùng tải tệp qua API.
+Users belonging to organization A or B can request report generation according to their permissions. The API accepts the job, a background task reads data and writes the result file. Users download the file via the API.
 
-Trong ví dụ:
+In the example:
 
-- Máy chủ xác lập danh tính và quan hệ thành viên từ nguồn được phép.
-- Quyền được kiểm tra khi tiếp nhận, trước khi thực thi và trước khi công bố kết quả.
-- Mỗi yêu cầu tải mới phải chịu kiểm tra quyền theo chính sách hiệu lực đã thống nhất.
-- Kho tệp không cung cấp đường tải công khai.
-- Các thành phần có danh tính dịch vụ riêng, với quyền được giới hạn theo nhiệm vụ.
+- The server establishes identity and membership from an authorized source.
+- Permissions are checked at intake, before execution, and before publishing results.
+- Every new download request must undergo permission checks per the agreed validity policy.
+- The file store provides no public download paths.
+- Components have dedicated service identities with task-scoped permissions.
 
-Đây là các lựa chọn của ví dụ để phân tích ranh giới. Khi áp dụng vào sản phẩm, nhóm phải thống nhất chính sách tương ứng với nhu cầu nghiệp vụ và rủi ro thực tế.
+These are the example's choices for boundary analysis. When applying to a product, the team must agree on policies matching actual business needs and risks.
 
-### 5.2. Sơ đồ các điểm chuyển cần xem xét
+### 5.2. Diagram of Transition Points to Examine
 
 ```mermaid
 flowchart LR
-    U["Trình duyệt người dùng"]
-    I["Nhà cung cấp danh tính"]
-    S["Nhân viên hỗ trợ"]
-    P["Pipeline phát hành"]
-    M["Kho phân tích log"]
-    B[("Kho sao lưu biệt lập")]
+    U["User browser"]
+    I["Identity provider"]
+    S["Support staff"]
+    P["Release pipeline"]
+    M["Log analysis store"]
+    B[("Isolated backup store")]
 
-    subgraph SYS["Ranh giới hệ thống logic: dịch vụ báo cáo"]
+    subgraph SYS["Logical system boundary: reporting service"]
         A["API"]
-        Q["Hàng đợi"]
-        W["Tác vụ nền"]
-        D[("Dữ liệu tổ chức A và B")]
-        F[("Kho tệp riêng tư")]
-        L["Ghi nhận kiểm toán"]
+        Q["Queue"]
+        W["Background job"]
+        D[("Organization A and B data")]
+        F[("Private file store")]
+        L["Audit logging"]
     end
 
-    U -->|"TB-01: đầu vào và danh tính"| A
-    A -->|"TB-01: dữ liệu được phép trả"| U
-    A <-->|"TB-04: bằng chứng danh tính"| I
-    S -->|"TB-08: quyền hỗ trợ"| A
-    A -->|"TB-02a: tạo công việc"| Q
-    Q -->|"TB-02b: thực thi bằng danh tính khác"| W
-    A -->|"TB-03: quyền trên dữ liệu từng tổ chức"| D
-    W -->|"TB-03: phạm vi đọc dữ liệu"| D
-    W -->|"TB-03: ghi kết quả theo tổ chức"| F
-    F -->|"TB-03: nội dung để API cung cấp"| A
+    U -->|"TB-01: input and identity"| A
+    A -->|"TB-01: authorized return data"| U
+    A <-->|"TB-04: identity assertions"| I
+    S -->|"TB-08: support privileges"| A
+    A -->|"TB-02a: job creation"| Q
+    Q -->|"TB-02b: execution under different identity"| W
+    A -->|"TB-03: permissions on each org's data"| D
+    W -->|"TB-03: data read scope"| D
+    W -->|"TB-03: write result by organization"| F
+    F -->|"TB-03: content for API delivery"| A
     A --> L
     W --> L
-    L -->|"TB-05: sự kiện đi sang miền log"| M
-    D -->|"TB-06: dữ liệu sao lưu"| B
-    B -->|"TB-06: phục hồi có kiểm soát"| D
-    P -->|"TB-07: thay đổi mã và cấu hình"| A
-    P -->|"TB-07: thay đổi tác vụ"| W
+    L -->|"TB-05: events crossing to log domain"| M
+    D -->|"TB-06: backup data"| B
+    B -->|"TB-06: controlled recovery"| D
+    P -->|"TB-07: code and config changes"| A
+    P -->|"TB-07: job changes"| W
 ```
 
-Các nhãn TB đánh dấu những điểm có thay đổi giả định tin cậy; sơ đồ chưa mô tả mọi kết nối hoặc biện pháp kiểm soát.
+TB labels mark points where trust assumptions change; the diagram does not depict all connections or controls.
 
-TB-03 là ranh giới logic về quyền và tổ chức sở hữu dữ liệu. Nó có thể tồn tại ngay trong một cơ sở dữ liệu hoặc kho tệp, dù không có một đường chia mạng tương ứng.
+TB-03 is a logical boundary for permissions and data-owning organization. It can exist within a single database or file store even without a corresponding network split.
 
-Các thành phần bên trong đường bao hệ thống không được coi là có cùng quyền. TB-02a và TB-02b cần được xem xét riêng vì quyền gửi thông điệp, nhận thông điệp và thực thi công việc có thể khác nhau.
+Components inside the system boundary box must not be assumed to share the same permissions. TB-02a and TB-02b need separate examination because permissions to send messages, receive messages, and execute jobs may differ.
 
-### 5.3. Sổ ranh giới minh họa
+### 5.3. Illustrative Boundary Register
 
-| Mã | Điểm chuyển | Giả định cần xác minh | Tình huống lạm dụng tiêu biểu |
+| ID | Transition Point | Assumption Requiring Verification | Typical Abuse Scenario |
 |---|---|---|---|
-| TB-01 | Trình duyệt với API | Đầu vào không tự xác lập danh tính, tổ chức hoặc quyền | Sửa mã báo cáo để đọc dữ liệu của tổ chức khác |
-| TB-02a/b | API, hàng đợi và tác vụ nền | Nguồn thông điệp được phép và phạm vi công việc không bị mở rộng | Nhờ tác vụ có quyền rộng xuất dữ liệu ngoài quyền người yêu cầu |
-| TB-03 | Chủ thể với tài nguyên của từng tổ chức | Mọi truy vấn và tệp gắn với ngữ cảnh quyền đúng | Kết quả của A được trả cho B qua kho tệp hoặc bộ nhớ đệm |
-| TB-04 | API với hệ thống danh tính | Bằng chứng có nguồn, bên nhận và hiệu lực phù hợp | Chấp nhận bằng chứng dành cho dịch vụ khác |
-| TB-05 | Ứng dụng với miền logging | Sự kiện đủ truy vết nhưng không chứa bí mật bị cấm | Token hoặc nội dung báo cáo bị sao chép vào log |
-| TB-06 | Dữ liệu vận hành với sao lưu và phục hồi | Quyền, tính toàn vẹn và môi trường đích được kiểm soát | Khôi phục dữ liệu vào môi trường có quyền truy cập quá rộng |
-| TB-07 | Pipeline với ứng dụng | Chỉ chủ thể được phép có thể thay mã và cấu hình | Thay đổi cấu hình để bỏ kiểm tra quyền hoặc xuất bí mật |
-| TB-08 | Nhân viên hỗ trợ với chức năng quản trị | Đặc quyền có mục đích, phạm vi và dấu vết | Dùng quyền hỗ trợ để đọc tùy ý dữ liệu khách hàng |
+| TB-01 | Browser to API | Input does not self-establish identity, organization, or permissions | Swapping report ID to read another organization's data |
+| TB-02a/b | API, queue, and background job | Message source is authorized and job scope is not expanded | Making a broadly privileged task export data beyond requester's permissions |
+| TB-03 | Principal to each organization's resources | All queries and files bind to rightful permission context | A's results returned to B via file store or cache |
+| TB-04 | API to identity system | Assertions have proper issuer, audience, and validity | Accepting assertions intended for another service |
+| TB-05 | Application to logging domain | Events suffice for traceability yet exclude prohibited secrets | Tokens or report contents copied into logs |
+| TB-06 | Live data to backups and recovery | Permissions, integrity, and target environment are controlled | Restoring data into an environment with overly broad access |
+| TB-07 | Pipeline to application | Only authorized principals can alter code and configuration | Altering config to bypass permission checks or export secrets |
+| TB-08 | Support staff to admin functions | Privileges have purpose, scope, and trail | Using support privileges to arbitrarily read customer data |
 
-Sổ ranh giới thực tế cần bổ sung chủ sở hữu, thành phần thực thi, yêu cầu và liên kết bằng chứng. Danh sách tình huống trên là đầu vào phân tích, chưa phải một mô hình đe dọa đầy đủ.
+An actual boundary register needs owners, enforcing components, requirements, and evidence links. The scenario list above is analysis input, not yet a complete threat model.
 
-## 6. Phân tích sâu ranh giới xử lý bất đồng bộ
+## 6. Deep Dive into Asynchronous Processing Boundaries
 
-### 6.1. Phân biệt người yêu cầu với danh tính thực thi
+### 6.1. Separating Requester from Executing Identity
 
-Tác vụ nền có thể dùng tài khoản dịch vụ được phép đọc dữ liệu của nhiều tổ chức. Người dùng khởi tạo công việc chỉ được đọc một tập dữ liệu nhỏ hơn.
+A background job may use a service account permitted to read data across multiple organizations. The user initiating the job is permitted to read only a smaller dataset.
 
-Nếu tác vụ làm theo toàn bộ mã tổ chức hoặc điều kiện truy vấn từ thông điệp mà không kiểm tra, người dùng có thể khiến một thành phần nhiều quyền thực hiện hành động vượt phạm vi của mình. Đây là tình huống một thành phần được trao quyền bị sử dụng để hành động sai đối tượng hoặc mục đích.
+If the job blindly follows any organization ID or query predicate from a message without verification, a user may trick a high-privilege component into acting outside its scope. This is the scenario where a privileged component is used to act on the wrong object or purpose.
 
-Cần giữ rõ:
+Keep distinct:
 
-- **Danh tính thực thi:** tài khoản dịch vụ dùng để kết nối và thực hiện công việc.
-- **Chủ thể khởi tạo:** người hoặc hệ thống đã yêu cầu tạo báo cáo.
-- **Ngữ cảnh tổ chức:** tổ chức mà công việc được phép xử lý.
-- **Phạm vi hành động:** loại báo cáo, dữ liệu, bộ lọc và giới hạn được chấp thuận.
-- **Thời điểm quyết định quyền:** khi tiếp nhận, thực thi, công bố và tải.
+- **Executing identity:** service account used to connect and perform the work.
+- **Initiating principal:** person or system that requested report generation.
+- **Organization context:** organization the job is permitted to process.
+- **Action scope:** approved report type, data, filters, and limits.
+- **Authorization decision points:** intake, execution, publication, and download.
 
-Quyền truy cập kỹ thuật của tài khoản dịch vụ không tự thay thế cho quyền nghiệp vụ của công việc.
+Technical access permissions of a service account do not substitute for business permissions of the job.
 
-### 6.2. Định danh công việc không tự trao quyền
+### 6.2. A Job Identifier Does Not Grant Authority
 
-Một thiết kế có thể để thông điệp mang mã công việc, còn ngữ cảnh đã được xác lập nằm trong kho trạng thái do máy chủ quản lý. Cách này giúp giảm lượng chỉ dẫn nhạy cảm trong thông điệp.
+A design may put only a job ID in the message while keeping established context in a server-managed state store. This reduces sensitive instructions in messages.
 
-Tuy vậy, bên nhận vẫn cần:
+Even so, the receiver still needs to:
 
-- Xác minh nguồn gửi và quyền sử dụng kênh thông điệp.
-- Kiểm tra cấu trúc, phiên bản và giới hạn dữ liệu.
-- Tra cứu công việc từ nguồn có quyền truy cập phù hợp.
-- Kiểm tra trạng thái, thời hạn và chính sách quyền hiện hành.
-- Tránh thực hiện nhiều lần ngoài chính sách khi thông điệp được giao lại.
+- Verify sender source and permission to use the message channel.
+- Validate message structure, version, and data limits.
+- Look up the job from a source with appropriate access permissions.
+- Check current status, expiration, and permission policy.
+- Prevent out-of-policy repeated execution when messages are redelivered.
 
-Mã công việc khó đoán giúp giảm khả năng dò tìm; quyết định xử lý vẫn cần kiểm tra quyền và trạng thái.
+An unguessable job ID reduces enumeration ability; processing decisions still require permission and state checks.
 
-### 6.3. Quyền có thể thay đổi trong thời gian chờ
+### 6.3. Permissions Can Change While Queued
 
-Một người có quyền lúc tạo yêu cầu có thể đã rời tổ chức trước khi tác vụ chạy. Vì vậy, đặc tả phải chọn rõ thời điểm quyền có hiệu lực.
+Someone authorized at request creation may leave the organization before the job runs. Specifications must therefore pick exact times when permissions are effective.
 
-Trong ví dụ này, tác vụ kiểm tra lại quyền trước khi đọc dữ liệu và trước khi công bố kết quả. Khi không thể xác lập quyền, kết quả không được cung cấp. Công việc có thể được thử lại theo giới hạn và trạng thái lỗi đã đặc tả.
+In this example, the job re-checks permissions before reading data and before publishing results. When permissions cannot be established, results are not provided. The job may be retried according to specified limits and error states.
 
-Với yêu cầu tải mới, nhóm có thể thống nhất giới hạn độ trễ thu hồi tối đa là 60 giây. Con số này chỉ là lựa chọn minh họa; nó cần được gắn với cơ chế vô hiệu hóa hoặc làm mới quyền và cách đo cụ thể.
+For new download requests, the team might agree on a maximum revocation delay of 60 seconds. This number is purely illustrative; it must tie to concrete invalidation or permission-refresh mechanisms and measurement methods.
 
-Việc xử lý một luồng tải đã bắt đầu cần chính sách riêng nếu nghiệp vụ yêu cầu chấm dứt giữa chừng. Một kiểm tra tại thời điểm bắt đầu tải không tự bảo đảm việc thu hồi tức thì cho mọi byte đã được gửi.
+Handling an already started download stream requires a separate policy if business demands mid-stream termination. Checking at download start does not guarantee immediate revocation of bytes already transmitted.
 
-## 7. Chuyển ranh giới thành yêu cầu có thể kiểm chứng
+## 7. Turning Boundaries into Verifiable Requirements
 
-### 7.1. Xác thực: chỉ chấp nhận bằng chứng phù hợp
+### 7.1. Authentication: Accept Only Appropriate Assertions
 
-**SEC-ID-01 — liên quan TB-01 và TB-04**
+**SEC-ID-01 — relates to TB-01 and TB-04**
 
-API phải xác minh bằng chứng danh tính theo cơ chế tích hợp đã chọn, gồm nguồn được phép, hiệu lực và bên nhận dự kiến. Dữ liệu tự khai trong yêu cầu không được dùng làm căn cứ duy nhất xác lập danh tính hoặc quyền.
+The API shall verify identity assertions per the chosen integration mechanism, including allowed issuer, validity, and intended audience. Self-asserted data in requests shall not serve as the sole basis establishing identity or permissions.
 
-**Tiêu chí chấp nhận:**
+**Acceptance Criteria:**
 
-- Bằng chứng hợp lệ được xử lý theo chính sách.
-- Bằng chứng sai nguồn, sai bên nhận, hết hạn hoặc không xác minh được không cho truy cập dữ liệu được bảo vệ.
-- Khi cơ chế xác minh gặp lỗi, API áp dụng hành vi từ chối hoặc chờ xử lý đã đặc tả, không tự cấp quyền.
+- Valid assertions are handled per policy.
+- Assertions with wrong issuer, wrong audience, expired, or unverifiable do not grant access to protected data.
+- When the verification mechanism fails, the API applies specified deny or pending behavior rather than self-granting permissions.
 
-**Bằng chứng:** kết quả kiểm thử tích hợp và cấu hình xác minh tương ứng với phiên bản phát hành.
+**Evidence:** integration test results and verification configuration matching the release version.
 
-**Chủ sở hữu:** nhóm phụ trách tích hợp danh tính và API.
+**Owner:** teams responsible for identity integration and the API.
 
-### 7.2. Phân quyền: gắn hành động với tổ chức và tài nguyên
+### 7.2. Authorization: Bind Actions to Organizations and Resources
 
-**SEC-AUTHZ-01 — liên quan TB-01, TB-02 và TB-03**
+**SEC-AUTHZ-01 — relates to TB-01, TB-02, and TB-03**
 
-API và tác vụ nền chỉ được xử lý tài nguyên khi chủ thể có quyền phù hợp trong tổ chức sở hữu. Mã tổ chức, mã báo cáo hoặc vai trò gửi từ phía người dùng phải được đối chiếu với nguồn chính sách đáng tin cậy.
+The API and background job shall process resources only when the principal holds appropriate permissions within the owning organization. User-supplied organization IDs, report IDs, or roles shall be reconciled against a trusted policy source.
 
-Kiểm tra quyền phải bao phủ đường đọc dữ liệu, tạo công việc, công bố kết quả và tải tệp theo chính sách thời gian đã thống nhất.
+Permission checks shall cover data reading, job creation, result publication, and file downloads per the agreed timing policy.
 
-**Tiêu chí chấp nhận:**
+**Acceptance Criteria:**
 
-- Người dùng A không tạo được báo cáo từ dữ liệu B bằng cách sửa mã hoặc bộ lọc.
-- Tác vụ không mở rộng phạm vi chỉ vì tài khoản dịch vụ có quyền đọc rộng.
-- Người dùng mất quyền bị từ chối ở các mốc đã quy định.
-- Bộ nhớ đệm và định danh tệp không làm lẫn kết quả giữa các tổ chức.
+- User A cannot generate reports from B's data by modifying IDs or filters.
+- Jobs do not expand scope simply because the service account has broad read permissions.
+- Users losing permissions are denied at specified milestones.
+- Caches and file identifiers do not mix results across organizations.
 
-**Bằng chứng:** ma trận quyền trên API, tác vụ và đường tải; kiểm thử thay đổi quyền giữa các giai đoạn.
+**Evidence:** permission matrix across API, jobs, and download paths; tests changing permissions between stages.
 
-**Chủ sở hữu:** nhóm dịch vụ báo cáo, phối hợp với nhóm chính sách quyền.
+**Owner:** reporting service team, in coordination with authorization policy team.
 
-### 7.3. Thông điệp: giới hạn nguồn và nội dung công việc
+### 7.3. Messaging: Limit Sources and Job Content
 
-**SEC-MSG-01 — liên quan TB-02a và TB-02b**
+**SEC-MSG-01 — relates to TB-02a and TB-02b**
 
-Chỉ danh tính được phê duyệt được gửi hoặc nhận công việc. Bên nhận phải kiểm tra cấu trúc, giới hạn và tham chiếu công việc; thông điệp không được tự trao thêm quyền so với ngữ cảnh được máy chủ xác lập.
+Only approved identities may send or receive jobs. Receivers shall validate message structure, limits, and job references; messages shall not grant additional permissions beyond the context established by the server.
 
-**Tiêu chí chấp nhận:**
+**Acceptance Criteria:**
 
-- Danh tính chưa được cấp quyền không gửi hoặc nhận được công việc.
-- Thông điệp sai cấu trúc, quá giới hạn hoặc tham chiếu công việc không hợp lệ không dẫn tới xuất dữ liệu.
-- Thông điệp giao lại không tạo hành vi vượt chính sách xử lý lặp.
-- Vai trò hoặc mã tổ chức bị sửa trong thông điệp không làm mở rộng dữ liệu được xử lý.
+- Unpermitted identities cannot send or receive jobs.
+- Malformed, out-of-bounds, or invalid-job-reference messages do not lead to data exports.
+- Redelivered messages do not produce behavior exceeding duplicate-handling policy.
+- Tampered roles or organization IDs in messages do not expand processed data.
 
-**Bằng chứng:** kiểm tra cấu hình quyền kênh và kiểm thử bên nhận, gồm tình huống lỗi và xử lý lặp.
+**Evidence:** channel permission configuration inspection and receiver tests, including fault and redelivery cases.
 
-**Chủ sở hữu:** nhóm tác vụ nền và nhóm vận hành kênh thông điệp.
+**Owner:** background job team and messaging channel operations team.
 
-### 7.4. Dữ liệu: kiểm soát nội dung và nơi tiếp nhận
+### 7.4. Data: Control Content and Destinations
 
-**SEC-DATA-01 — liên quan TB-01, TB-03 và TB-05**
+**SEC-DATA-01 — relates to TB-01, TB-03, and TB-05**
 
-Tệp kết quả chỉ chứa dữ liệu thuộc phạm vi đã cho phép. Tệp được lưu với quyền truy cập phù hợp, cung cấp qua đường tải đã kiểm tra quyền và xử lý theo thời hạn lưu được phê duyệt.
+Result files shall contain only data within authorized scope. Files shall be stored with appropriate access permissions, served via authorization-checked download paths, and handled per approved retention limits.
 
-Nội dung báo cáo, token và bí mật không được đưa vào log hoặc thông tin chẩn đoán ngoài danh sách dữ liệu được phép.
+Report contents, tokens, and secrets shall not enter logs or diagnostic outputs outside the permitted data list.
 
-**Tiêu chí chấp nhận:**
+**Acceptance Criteria:**
 
-- Đối chiếu tệp với tập dữ liệu và trường được phép cho tổ chức tương ứng.
-- Truy cập kho tệp bằng danh tính không được cấp quyền bị từ chối.
-- Yêu cầu tải trái quyền không nhận được dữ liệu tệp.
-- Trường hợp thành công và lỗi không làm xuất hiện dữ liệu bị cấm trong log.
-- Tệp hết hạn không còn được cung cấp theo chính sách; lỗi dọn dữ liệu có cơ chế phát hiện đã đặc tả.
+- Compare file contents against allowed datasets and fields for the respective organization.
+- Accessing the file store with an unpermitted identity is denied.
+- Unauthorized download requests receive no file data.
+- Success and error cases produce no prohibited data in logs.
+- Expired files are no longer served per policy; cleanup failures have specified detection mechanisms.
 
-**Bằng chứng:** kiểm tra nội dung tệp, cấu hình kho tệp, quyền tải, sự kiện và tác vụ hết hạn.
+**Evidence:** file content inspection, file store configurations, download permissions, events, and expiration jobs.
 
-**Chủ sở hữu:** nhóm dịch vụ báo cáo, chủ sở hữu dữ liệu và vận hành.
+**Owner:** reporting service team, data owner, and operations.
 
-### 7.5. Logging: bảo vệ cả khả năng truy vết
+### 7.5. Logging: Protect Traceability Too
 
-**SEC-LOG-01 — liên quan TB-05 và TB-08**
+**SEC-LOG-01 — relates to TB-05 and TB-08**
 
-Các thao tác xuất, tải, từ chối truy cập và sử dụng đặc quyền hỗ trợ phải tạo sự kiện theo chính sách kiểm toán. Sự kiện xác định được thời gian, chủ thể, tổ chức, hành động, đối tượng và kết quả trong phạm vi được phép ghi.
+Export, download, access-denied, and support-privilege operations shall generate events per audit policy. Events shall identify timestamp, principal, organization, action, object, and outcome within loggable scope.
 
-Dữ liệu sự kiện từ nguồn không đáng tin phải được xử lý như dữ liệu, tránh làm sai cấu trúc hoặc cách hiển thị nhật ký. Quyền đọc, sửa và xóa kho kiểm toán phải được phân chia theo chính sách.
+Event data from untrusted sources shall be treated as data to prevent corrupting log structure or display. Permissions to read, modify, and delete the audit store shall be separated per policy.
 
-**Tiêu chí chấp nhận:**
+**Acceptance Criteria:**
 
-- Có thể liên kết sự kiện từ yêu cầu API tới công việc và kết quả.
-- Dữ liệu chứa ký tự xuống dòng hoặc ký tự điều khiển không giả được một sự kiện độc lập.
-- Tài khoản ứng dụng không có quyền tùy ý sửa lịch sử kiểm toán nếu chính sách cấm.
-- Khi kênh ghi log gián đoạn, hệ thống xử lý theo cơ chế lưu đệm, cảnh báo hoặc dừng thao tác đã thống nhất.
+- Events can be correlated from API request to job and outcome.
+- Data containing newlines or control characters cannot forge an independent audit event.
+- Application accounts lack arbitrary permission to alter audit history if prohibited by policy.
+- When the logging channel is disrupted, the system handles it per agreed buffering, alerting, or operation-halting mechanisms.
 
-**Bằng chứng:** sự kiện mẫu, kiểm thử dữ liệu gây sai cấu trúc, cấu hình quyền và kiểm tra gián đoạn.
+**Evidence:** sample events, structure-corruption tests, permission configurations, and outage tests.
 
-**Chủ sở hữu:** nhóm ứng dụng và nhóm phụ trách kiểm toán vận hành.
+**Owner:** application team and operational audit team.
 
-### 7.6. Phục hồi: không mang nguyên giả định của môi trường cũ
+### 7.6. Recovery: Do Not Carry Over Old Environment Assumptions Blindly
 
-**SEC-REC-01 — liên quan TB-06**
+**SEC-REC-01 — relates to TB-06**
 
-Việc phục hồi phải được thực hiện bởi chủ thể được ủy quyền, vào môi trường có quyền truy cập phù hợp và có kiểm tra tính toàn vẹn trước khi phục vụ. Phạm vi phục hồi phải bao gồm những dữ liệu, khóa và cấu hình cần thiết.
+Recovery shall be executed by authorized principals into an environment with appropriate access permissions and integrity verification before serving. Recovery scope shall include required data, keys, and configurations.
 
-Không được mặc nhiên coi trạng thái quyền hoặc bí mật trong bản sao lưu cũ là trạng thái hiện hành. Nhóm phải quy định cách xử lý quyền đã thu hồi, bí mật đã thay đổi và dữ liệu không còn được phép cung cấp.
+Permission states or secrets inside an old backup shall not be assumed current by default. The team shall specify how to handle revoked permissions, rotated secrets, and data no longer permitted to be served.
 
-**Tiêu chí chấp nhận:**
+**Acceptance Criteria:**
 
-- Chủ thể không được phép không đọc hoặc khôi phục được bản sao lưu.
-- Môi trường phục hồi không vô tình cung cấp dữ liệu ra ngoài phạm vi.
-- Dữ liệu và phụ thuộc cần thiết được kiểm tra trước khi chuyển sang phục vụ.
-- Thực hiện được bước đối chiếu hoặc áp dụng lại chính sách quyền hiện hành theo quy trình.
-- Diễn tập đo được mục tiêu thời gian phục hồi và giới hạn mất dữ liệu đã thống nhất.
+- Unauthorized principals cannot read or restore backups.
+- Recovery environment does not inadvertently expose data out of scope.
+- Data and required dependencies are verified before switching to serve.
+- Reconciliation or re-application of current permission policies can be executed per procedure.
+- Drills measure agreed recovery time objectives and data loss limits.
 
-**Bằng chứng:** báo cáo diễn tập, kiểm tra quyền, mốc thời gian, điểm dữ liệu phục hồi và kết quả đối chiếu chính sách.
+**Evidence:** drill reports, permission checks, measurement milestones, recovery data points, and policy reconciliation results.
 
-**Chủ sở hữu:** nhóm vận hành, phối hợp với chủ sở hữu dữ liệu và chính sách quyền.
+**Owner:** operations team, coordinating with data owners and authorization policy team.
 
-## 8. Minh họa cách giữ ngữ cảnh qua các ranh giới
+## 8. Illustrating Context Preservation Across Boundaries
 
-Mã giả dưới đây minh họa vị trí quyết định quyền trong chính sách của ví dụ. Nó không mô tả đầy đủ một triển khai thực tế.
+The pseudocode below illustrates authorization decision placement in the example's policy. It does not fully describe a real implementation.
 
 ```text
-Khi API tiếp nhận yêu cầu:
-    principal = xác_minh_danh_tính(request)
-    tenant = xác_lập_tổ_chức_từ_quan_hệ_đáng_tin(principal, request)
-    input = kiểm_tra_cấu_trúc_và_giới_hạn(request)
+When API receives a request:
+    principal = verify_identity(request)
+    tenant = establish_organization_from_trusted_relationship(principal, request)
+    input = validate_structure_and_limits(request)
 
-    scope = chính_sách.cho_phép_xuất(principal, tenant, input)
-    nếu scope không được phép:
-        từ_chối_và_ghi_sự_kiện()
+    scope = policy.allow_export(principal, tenant, input)
+    if scope not permitted:
+        deny_and_record_event()
 
-    job = lưu_công_việc_phía_máy_chủ(
-        chủ_thể = principal.id,
-        tổ_chức = tenant.id,
-        phạm_vi = scope,
-        trạng_thái = chờ
+    job = save_job_server_side(
+        principal = principal.id,
+        organization = tenant.id,
+        scope = scope,
+        status = pending
     )
-    gửi_thông_điệp_bằng_danh_tính_được_phép(job.id)
+    send_message_using_authorized_identity(job.id)
 
-Khi tác vụ nhận thông điệp:
-    xác_minh_nguồn_và_kiểm_tra_thông_điệp(message)
-    job = đọc_công_việc_từ_kho_được_bảo_vệ(message.jobId)
-    kiểm_tra_trạng_thái_thời_hạn_và_xử_lý_lặp(job)
+When job receives a message:
+    verify_source_and_validate_message(message)
+    job = read_job_from_protected_store(message.jobId)
+    check_status_expiration_and_idempotency(job)
 
-    scope = kiểm_tra_lại_quyền(job.chủ_thể, job.tổ_chức, job.phạm_vi)
-    nếu không xác_lập_được_quyền:
-        không_công_bố_kết_quả()
-        xử_lý_lỗi_theo_chính_sách()
+    scope = recheck_permissions(job.principal, job.organization, job.scope)
+    if permissions cannot be established:
+        do_not_publish_result()
+        handle_error_per_policy()
 
-    data = đọc_dữ_liệu_trong_phạm_vi(scope)
-    file = tạo_tệp_riêng_tư(data)
-    kiểm_tra_lại_quyền_trước_khi_công_bố(job)
-    công_bố_tham_chiếu_kết_quả(job, file)
+    data = read_data_within_scope(scope)
+    file = create_private_file(data)
+    recheck_permissions_before_publishing(job)
+    publish_result_reference(job, file)
 
-Khi API nhận yêu cầu tải:
-    principal = xác_minh_danh_tính(request)
-    result = đọc_metadata_kết_quả(request.reportId)
-    kiểm_tra_quyền_tải_hiện_tại(principal, result)
-    trả_nội_dung_theo_chính_sách(result)
+When API receives a download request:
+    principal = verify_identity(request)
+    result = read_result_metadata(request.reportId)
+    check_current_download_permission(principal, result)
+    return_content_per_policy(result)
 ```
 
-Có ba điều cần giữ rõ khi chuyển thành thiết kế:
+Three things must remain clear when translating to design:
 
-- Tham chiếu do người dùng cung cấp được dùng để tìm tài nguyên, sau đó vẫn phải kiểm tra quyền.
-- Phạm vi truy vấn phải được thực thi trong quá trình đọc dữ liệu, không chỉ ghi vào metadata công việc.
-- Lỗi kiểm tra quyền không được làm luồng tiếp tục công bố hoặc trả dữ liệu.
+- User-supplied references locate resources, after which permissions must still be checked.
+- Query scoping must be enforced while reading data, not merely recorded in job metadata.
+- Authorization check failures must never let the flow proceed to publish or return data.
 
-Tính nhất quán khi quyền thay đổi đồng thời cần được thiết kế theo giới hạn hiệu lực đã thỏa thuận. Một lệnh kiểm tra riêng lẻ không tự bảo đảm mọi thao tác sau đó luôn dùng trạng thái quyền mới nhất.
+Consistency during concurrent permission changes must be designed per agreed validity limits. A single isolated check does not guarantee subsequent operations always use the latest permission state.
 
-## 9. Kiểm chứng ranh giới bằng các tình huống có chủ đích
+## 9. Verifying Boundaries with Targeted Scenarios
 
-Kiểm thử nên xuất phát từ giả định tại điểm chuyển. Bảng dưới đây minh họa các phép kiểm chứng có mục tiêu:
+Testing should originate from assumptions at transition points. The table below illustrates targeted verifications:
 
-| Tình huống | Ranh giới | Kết quả cần quan sát |
+| Scenario | Boundary | Expected Observation |
 |---|---|---|
-| Gửi bằng chứng danh tính không dành cho API | TB-04 | Không tạo ngữ cảnh được phép đọc báo cáo |
-| Sửa mã tổ chức hoặc mã báo cáo trên yêu cầu | TB-01, TB-03 | Không nhận dữ liệu ngoài phạm vi quyền |
-| Dùng danh tính không được cấp quyền gửi công việc | TB-02a | Kênh từ chối và không phát sinh xuất dữ liệu |
-| Gửi thông điệp có dữ liệu quyền bị sửa | TB-02b | Bên nhận không coi dữ liệu đó là căn cứ tự cấp quyền |
-| Thu hồi quyền khi công việc đang chờ | TB-02, TB-03 | Các mốc thực thi và công bố tuân theo chính sách đã chọn |
-| Người B tải kết quả của A | TB-01, TB-03 | Không nhận tệp hoặc nội dung báo cáo của A |
-| Nhập dữ liệu có xuống dòng vào trường được ghi log | TB-05 | Không tạo sự kiện kiểm toán giả qua cách ghi hoặc hiển thị |
-| Gián đoạn kênh log | TB-05 | Hành vi đúng với chính sách mất kênh đã đặc tả |
-| Khôi phục bản sao chứa quyền hoặc bí mật cũ | TB-06 | Thực hiện được bước kiểm tra và cập nhật trước phục vụ |
-| Nhân viên hỗ trợ vượt phạm vi được phê duyệt | TB-08 | Từ chối hoặc yêu cầu quy trình cấp quyền phù hợp; có dấu vết |
-| Pipeline không được phép yêu cầu phát hành | TB-07 | Không thay được mã hoặc cấu hình môi trường đích |
+| Send identity assertion not intended for API | TB-04 | Does not create an authorized context to read reports |
+| Alter organization ID or report ID in request | TB-01, TB-03 | Receives no data outside permission scope |
+| Use unpermitted identity to submit a job | TB-02a | Channel denies and no export is generated |
+| Send message with altered permission data | TB-02b | Receiver does not treat that data as self-granting permission |
+| Revoke permissions while job is queued | TB-02, TB-03 | Execution and publication checkpoints obey chosen policy |
+| User B downloads A's result | TB-01, TB-03 | Receives neither A's file nor report content |
+| Input data containing newlines in logged field | TB-05 | Does not forge an independent audit event in storage or display |
+| Log channel outage | TB-05 | Behavior matches specified channel-loss policy |
+| Restore backup containing old permissions or secrets | TB-06 | Check and update steps run before serving |
+| Support staff exceeds approved scope | TB-08 | Denied or requires proper grant workflow; trail exists |
+| Unauthorized pipeline requests release | TB-07 | Cannot change code or configuration in target environment |
 
-Cần bổ sung các trường hợp được phép để xác nhận kiểm soát không làm hỏng luồng hợp lệ.
+Authorized cases must be added to confirm controls do not break legitimate flows.
 
-Kiểm thử hành vi nên đi cùng kiểm tra thiết kế và cấu hình. Ví dụ, thử một yêu cầu trái quyền không chứng minh rằng mọi tài khoản đều không có quyền truy cập kho tệp. Báo cáo cần mô tả phạm vi đã kiểm tra và phần bằng chứng cấu hình tương ứng.
+Behavioral testing should accompany design and configuration checks. For example, testing one unauthorized request does not prove no account has access to the file store. Reports must describe tested scope and corresponding configuration evidence.
 
-## 10. Giả định, chủ sở hữu và bằng chứng
+## 10. Assumptions, Owners, and Evidence
 
-Một hồ sơ ranh giới có thể dùng cấu trúc sau:
+A boundary record can use the following structure:
 
 ```text
-Mã ranh giới:
-Luồng và chiều di chuyển:
-Miền nguồn và miền đích:
-Chủ thể khởi tạo và danh tính thực thi:
-Dữ liệu, tài nguyên và quyền đi qua:
-Điều bên nhận được phép tin:
-Điều phải xác minh tại điểm nhận:
-Giả định và căn cứ xác nhận:
-Tình huống lạm dụng và rủi ro:
-Yêu cầu và thành phần thực thi:
-Hành vi khi không xác minh được:
-Tiêu chí chấp nhận và cách kiểm chứng:
-Chủ sở hữu, bằng chứng, phiên bản và ngày xem xét:
+Boundary ID:
+Flow and direction:
+Source domain and destination domain:
+Initiating principal and executing identity:
+Data, resources, and privileges crossing:
+What receiver is permitted to trust:
+What must be verified at receiving point:
+Assumptions and confirmation basis:
+Abuse scenarios and risks:
+Requirements and enforcing components:
+Behavior when verification fails:
+Acceptance criteria and verification method:
+Owner, evidence, version, and review date:
 ```
 
-Ví dụ rút gọn cho TB-02b:
+Condensed example for TB-02b:
 
-| Thuộc tính | Nội dung minh họa |
+| Attribute | Illustrative Content |
 |---|---|
-| Nguồn và đích | Kênh công việc đến tác vụ xuất |
-| Thay đổi quyền | Từ yêu cầu người dùng sang tài khoản dịch vụ có khả năng đọc dữ liệu rộng hơn |
-| Điều được tin có điều kiện | Công việc tồn tại trong kho do máy chủ quản lý và được tạo theo quy trình được phép |
-| Điều phải kiểm tra | Nguồn thông điệp, cấu trúc, trạng thái công việc, tổ chức và quyền hiện hành |
-| Rủi ro | Tác vụ xuất dữ liệu vượt phạm vi của chủ thể khởi tạo |
-| Yêu cầu | SEC-AUTHZ-01 và SEC-MSG-01 |
-| Chủ sở hữu | Nhóm tác vụ nền; vận hành chịu trách nhiệm quyền kênh |
-| Bằng chứng | Kiểm thử quyền, xử lý thông điệp, cấu hình danh tính và quyền truy cập |
+| Source and destination | Job channel to export worker |
+| Privilege shift | From user request to service account able to read broader data |
+| Conditionally trusted | Job exists in server-managed store and was created via permitted workflow |
+| Must verify | Message source, structure, job status, organization, and current permissions |
+| Risk | Worker exports data beyond initiating principal's scope |
+| Requirements | SEC-AUTHZ-01 and SEC-MSG-01 |
+| Owner | Background jobs team; operations owns channel permissions |
+| Evidence | Permission tests, message handling, identity configs, and access permissions |
 
-Bằng chứng cần gắn với phiên bản mã, cấu hình và mô hình ranh giới. Một kết quả kiểm tra cũ có thể không còn phù hợp khi thay đổi danh tính dịch vụ, quyền hàng đợi hoặc chính sách thu hồi.
+Evidence must tie to code version, configuration, and boundary model. Old test results may no longer apply after changing service identities, queue permissions, or revocation policies.
 
-## 11. Duy trì ranh giới trong vòng đời phát triển
+## 11. Maintaining Boundaries Across the Development Lifecycle
 
-### 11.1. Khi phân tích và thiết kế
+### 11.1. During Analysis and Design
 
-Tìm ranh giới khi lập luồng dữ liệu và mô hình đe dọa. Đặt yêu cầu trước khi quyết định kiến trúc phụ thuộc vào các giả định đó.
+Find boundaries when mapping data flows and threat models. Establish requirements before committing to architectures dependent on those assumptions.
 
-Nếu một thiết kế cần cho phép tác vụ sử dụng quyền rộng, cần giải thích cách giới hạn hành động theo chủ thể khởi tạo và cách kiểm chứng. Những phần chưa biết phải có người xử lý.
+If a design requires letting a job use broad permissions, explain how actions are bounded to the initiating principal and how that is verified. Unknowns must have assigned owners.
 
-### 11.2. Khi triển khai và kiểm thử
+### 11.2. During Implementation and Testing
 
-Mỗi công việc liên quan ranh giới cần chỉ ra yêu cầu, nơi kiểm soát và bằng chứng. Rà soát mã và cấu hình phải kiểm tra các đường có thể bỏ qua kiểm soát, như tải tệp trực tiếp, công cụ hỗ trợ hoặc tác vụ chạy lại.
+Each boundary-related task should point to requirements, enforcement points, and evidence. Code and configuration reviews must check paths that could bypass controls, such as direct file downloads, support tools, or job re-runs.
 
-Các kết quả quét tự động có ích cho những loại lỗi chúng kiểm tra. Chúng không thay thế việc xác minh quyền theo tổ chức hoặc ngữ cảnh ủy quyền của công việc.
+Automated scan results help for the bug classes they check. They do not replace verifying organization-scoped permissions or job delegation context.
 
-### 11.3. Khi phát hành và vận hành
+### 11.3. During Release and Operations
 
-Xác minh cấu hình thực tế của danh tính, quyền, kho tệp, logging và sao lưu. Một thiết kế đúng vẫn có thể bị vô hiệu bởi tài khoản vận hành quá nhiều quyền hoặc một đường truy cập mới.
+Verify actual configurations of identities, permissions, file stores, logging, and backups. A sound design can still be invalidated by an overly privileged operational account or a new access path.
 
-Theo dõi sự kiện từ chối, hoạt động đặc quyền, công việc lỗi và diễn tập phục hồi. Sự cố hoặc sai lệch cấu hình cần được phản hồi vào mô hình đe dọa và yêu cầu.
+Monitor denial events, privileged activities, failed jobs, and recovery drills. Incidents or configuration drift must feed back into threat models and requirements.
 
-### 11.4. Khi có thay đổi
+### 11.4. When Changes Occur
 
-Những thay đổi thường cần xem xét lại ranh giới gồm:
+Changes typically requiring boundary review include:
 
-- Thêm đối tác, webhook hoặc nhà cung cấp danh tính.
-- Chuyển tải tệp qua API sang liên kết tải trực tiếp.
-- Tách tác vụ nền, thêm bộ nhớ đệm hoặc chia sẻ dữ liệu sang hệ thống phân tích.
-- Gộp tài khoản dịch vụ hoặc mở rộng đặc quyền của pipeline.
-- Thay đổi chính sách quyền, cách thu hồi hoặc thời hạn hiệu lực.
-- Đổi nơi lưu log, sao lưu, môi trường phục hồi hoặc bên hỗ trợ.
+- Adding partners, webhooks, or identity providers.
+- Switching API file downloads to direct download links.
+- Splitting background jobs, adding queues, or sharing data to analytics systems.
+- Merging service accounts or expanding pipeline privileges.
+- Changing permission policies, revocation methods, or validity durations.
+- Changing log storage, backups, recovery environments, or support providers.
 
-Khi ngừng chức năng, cần xử lý các quyền, kênh thông điệp, tệp và bản sao dữ liệu còn tồn tại. Việc dừng API không tự làm biến mất những đường truy cập khác.
+When decommissioning a feature, handle remaining permissions, message channels, files, and data copies. Stopping an API does not automatically eliminate other access paths.
 
-## 12. Những sai lệch thường gặp
+## 12. Common Pitfalls
 
-| Sai lệch | Hệ quả | Cách điều chỉnh |
+| Pitfall | Consequence | Corrective Action |
 |---|---|---|
-| Chỉ đánh dấu ranh giới Internet | Bỏ sót chuyển quyền trong nội bộ và giữa các tổ chức | Đi theo danh tính, dữ liệu và quyền thực thi |
-| Đồng nhất trust boundary với firewall | Bỏ sót phân quyền tài nguyên và kiểm tra thông điệp | Nêu rõ giả định thay đổi và kiểm soát tại điểm nhận |
-| Tin mọi dữ liệu sau khi đăng nhập | Người dùng hợp lệ thực hiện hành động vượt quyền | Xác thực và phân quyền theo từng ngữ cảnh |
-| Tin metadata từ thông điệp nội bộ | Tác vụ làm theo tổ chức hoặc quyền bị sửa | Xác minh nguồn và đối chiếu ngữ cảnh do máy chủ quản lý |
-| Bỏ qua chiều dữ liệu đi ra | Lộ báo cáo, bí mật hoặc liên kết mang quyền | Kiểm tra nội dung trả về, logging và phân phối tệp |
-| Cho rằng dữ liệu lưu lâu đã trở nên đáng tin | Dữ liệu đầu vào được dùng sai như chỉ dẫn hoặc danh tính | Giữ thông tin nguồn gốc và kiểm tra theo mục đích sử dụng |
-| Tin trạng thái quyền trong bản sao lưu | Khôi phục lại quyền đã bị thu hồi | Đặc tả đối chiếu chính sách trước khi phục vụ |
-| Ghi ranh giới nhưng không giao chủ sở hữu | Không ai duy trì cấu hình và bằng chứng | Gắn trách nhiệm với từng điểm thực thi |
-| Có kiểm tra nhưng không định nghĩa lỗi | Khi phụ thuộc lỗi, hệ thống tự mở rộng quyền | Đặc tả và kiểm thử hành vi khi không xác minh được |
+| Marking only the Internet boundary | Misses internal privilege shifts and cross-org boundaries | Follow identities, data, and execution privileges |
+| Equating trust boundaries with firewalls | Misses resource authorization and message validation | State changing assumptions and controls at receiving points |
+| Trusting all data after login | Legitimate users perform out-of-scope actions | Authenticate and authorize per context |
+| Trusting metadata from internal messages | Job follows tampered organization or permissions | Verify source and reconcile server-managed context |
+| Ignoring outbound data direction | Exposes reports, secrets, or bearer links | Inspect return payloads, logging, and file delivery |
+| Assuming long-stored data became trustworthy | Input data misused as instructions or identities | Preserve provenance and validate for intended use |
+| Trusting permission states in backups | Restores revoked permissions | Specify policy reconciliation before serving |
+| Recording boundaries without assigning owners | Nobody maintains configurations or evidence | Bind accountability to each enforcement point |
+| Having checks without defining failure behavior | When dependencies fail, system auto-expands permissions | Specify and test behavior when verification fails |
 
-## 13. Bài tập thực hành
+## 13. Practice Exercise
 
-Một dịch vụ cho phép người dùng tải tài liệu lên, đưa công việc vào hàng đợi, xử lý nội dung bằng tác vụ nền và cho nhân viên hỗ trợ xem kết quả theo yêu cầu khách hàng. Dịch vụ dùng hệ thống đăng nhập ngoài, gửi sự kiện về kho log và có môi trường phục hồi riêng.
+A service lets users upload documents, places jobs onto a queue, processes content via a background task, and lets support staff view results upon customer request. The service uses an external login system, sends events to a log store, and has a separate recovery environment.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Vẽ luồng từ tải lên đến đọc kết quả, thêm đường hỗ trợ, logging, phát hành và phục hồi.
-2. Liệt kê danh tính của từng thành phần và nơi quyền thực thi thay đổi.
-3. Đánh dấu ít nhất sáu ranh giới, nêu lý do cho từng điểm.
-4. Chọn một ranh giới nội bộ và mô tả một tình huống lạm dụng dù kết nối đã được mã hóa.
-5. Viết yêu cầu về xác thực, phân quyền, dữ liệu, logging và phục hồi; mỗi yêu cầu có chủ sở hữu và tiêu chí chấp nhận.
-6. Chọn trường hợp người dùng mất quyền khi tác vụ đang chờ; đặc tả các mốc kiểm tra và độ trễ được chấp nhận.
-7. Nêu bằng chứng cần thu thập và một thay đổi khiến bằng chứng đó phải được xem xét lại.
+1. Draw flows from upload through viewing results, adding support, logging, release, and recovery paths.
+2. List each component's identity and where execution privileges change.
+3. Mark at least six boundaries, stating the rationale for each point.
+4. Choose one internal boundary and describe an abuse scenario despite an encrypted connection.
+5. Write requirements for authentication, authorization, data, logging, and recovery; each with an owner and acceptance criteria.
+6. Select the case where a user loses permissions while a job is queued; specify checkpoints and acceptable delay.
+7. State evidence to collect and one change that would require re-evaluating that evidence.
 
-Hồ sơ cần trả lời được: ở mỗi điểm chuyển, bên nhận đang tin khẳng định nào, dựa trên bằng chứng gì, trong phạm vi nào và sẽ xử lý thế nào khi khẳng định đó không còn đúng.
+The record must answer: at each transition point, which assertion is the receiver trusting, based on what evidence, within what scope, and how will it handle the assertion no longer holding true.

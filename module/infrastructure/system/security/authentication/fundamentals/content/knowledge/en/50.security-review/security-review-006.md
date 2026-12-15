@@ -1,165 +1,165 @@
 # Secret review
 
-**Secret review** là hoạt động kiểm tra cách một hệ thống tạo, lưu trữ, phân phối, sử dụng, luân chuyển và thu hồi thông tin bí mật. Mục tiêu là bảo đảm chỉ đúng chủ thể được phép mới có thể sử dụng secret, trong đúng phạm vi và thời gian cần thiết; secret không bị lộ qua mã nguồn, log, bản dựng, thiết bị người dùng hoặc quy trình hỗ trợ; và tổ chức có thể phản ứng khi secret bị nghi ngờ xâm phạm.
+**Secret review** is the evaluation of how a system generates, stores, distributes, uses, rotates, and revokes confidential information. The goal is to ensure only authorized principals can use a secret, within the right scope and timeframe; that secrets are not leaked via source code, logs, build artifacts, user devices, or support workflows; and that the organization can respond if a secret is suspected of compromise.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, secret gắn trực tiếp với credential và ranh giới tin cậy. Mật khẩu, API key, OAuth client secret, khóa riêng ký token, khóa giải mã, seed TOTP và mã khôi phục đều có thể trao quyền xác thực hoặc khôi phục quyền truy cập. Một secret bị lộ có thể cho phép kẻ tấn công giả mạo người dùng, dịch vụ hoặc nhà phát hành token. Vì vậy, đánh giá secret phải xem xét cả tính bí mật, tính toàn vẹn, khả năng thu hồi, phạm vi quyền và bằng chứng kiểm toán.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, secrets directly underpin credentials and trust boundaries. Passwords, API keys, OAuth client secrets, token-signing private keys, decryption keys, TOTP seeds, and recovery codes can all grant authentication or access recovery. A leaked secret can allow an attacker to impersonate users, services, or token issuers. Therefore, evaluating secrets must examine confidentiality, integrity, revocability, privilege scope, and audit evidence.
 
-Một secret không an toàn chỉ vì nó được mã hóa trong cơ sở dữ liệu. Nếu khóa giải mã nằm cùng nơi, tài khoản ứng dụng có quyền đọc toàn bộ secret, giá trị bị ghi vào log hoặc secret tồn tại vô thời hạn trong pipeline, ranh giới bảo vệ đã bị phá vỡ. Secret review cần theo dõi toàn bộ vòng đời và đường đi của secret từ lúc sinh ra đến khi bị hủy.
+A secret is not secure merely because it is encrypted in a database. If the decryption key resides in the same place, an application account can read all secrets, values are logged, or secrets persist indefinitely in pipelines, the protection boundary is broken. Secret review must trace the full lifecycle and path of every secret from generation to destruction.
 
-## 1. Secret là gì và cần bảo vệ điều gì?
+## 1. What is a secret and what must be protected?
 
-Secret là dữ liệu mà việc tiết lộ cho chủ thể không được phép có thể làm mất tính bí mật hoặc cho phép thực hiện một hành động được bảo vệ. Secret thường có khả năng chứng minh quyền sở hữu, cấp quyền, giải mã dữ liệu hoặc tạo chữ ký số.
+A secret is data whose disclosure to an unauthorized principal compromises confidentiality or permits performing a protected action. Secrets typically prove ownership, grant privileges, decrypt data, or create digital signatures.
 
-Một số loại secret thường gặp trong hệ thống xác thực:
+Common secret types in authentication systems:
 
-| Loại | Công dụng | Hậu quả khi bị lộ |
+| Type | Purpose | Impact of Exposure |
 |---|---|---|
-| Mật khẩu | Chứng minh người dùng biết một giá trị đã đăng ký | Chiếm tài khoản nếu không có kiểm soát bổ sung |
-| API key | Xác thực ứng dụng hoặc khách hàng gọi API | Gọi API bằng danh tính của chủ key, tiêu thụ quota hoặc truy cập dữ liệu |
-| OAuth client secret | Xác thực confidential client với authorization server | Mạo danh client và có thể nhận token theo quyền của client |
-| Khóa riêng ký token | Ký JWT hoặc assertion | Tạo token giả có vẻ hợp lệ với bên xác minh |
-| Khóa riêng TLS/mTLS | Chứng minh danh tính máy chủ hoặc workload | Mạo danh endpoint hoặc workload |
-| Seed TOTP | Sinh mã xác thực theo thời gian | Tạo mã MFA của tài khoản nếu có đủ thông tin liên quan |
-| Mã khôi phục | Khôi phục quyền truy cập khi mất yếu tố xác thực | Vượt qua luồng MFA hoặc account recovery |
-| Refresh token | Cấp access token mới | Duy trì quyền truy cập lâu dài nếu chưa bị thu hồi |
-| Khóa mã hóa dữ liệu | Mở dữ liệu được bảo vệ | Đọc dữ liệu hoặc giải mã bản sao lưu |
-| Secret dùng để ký webhook | Chứng minh webhook được tạo bởi bên gửi | Giả mạo sự kiện đến hệ thống nhận |
+| Password | Proves the user knows a registered value | Account takeover if no additional controls exist |
+| API key | Authenticates an application or client calling an API | API calls under the key owner's identity, quota abuse, or data access |
+| OAuth client secret | Authenticates a confidential client to an authorization server | Client impersonation and potential token issuance under client privileges |
+| Token-signing private key | Signs JWTs or assertions | Forging tokens that appear valid to verifiers |
+| TLS/mTLS private key | Proves server or workload identity | Endpoint or workload impersonation |
+| TOTP seed | Generates time-based authentication codes | Generating MFA codes for the account given related details |
+| Recovery code | Restores access when an authentication factor is lost | Bypassing MFA or account recovery flows |
+| Refresh token | Issues new access tokens | Long-lived access persistence until revoked |
+| Data encryption key | Unlocks protected data | Reading data or decrypting backups |
+| Webhook signing secret | Proves a webhook originated from the sender | Spoofing events sent to receiving systems |
 
-Không phải mọi thông tin nhạy cảm đều là secret. Email, username, tenant ID, issuer, key ID, certificate công khai, JWKS công khai và khóa công khai có thể cần bảo vệ về quyền riêng tư hoặc tính toàn vẹn, nhưng không có cùng tính chất với khóa riêng hoặc mật khẩu. Đánh giá sai loại dữ liệu có thể dẫn đến chọn sai cơ chế: mã hóa một giá trị vốn cần so khớp, hoặc lưu một giá trị có thể khôi phục dưới dạng bản rõ.
+Not all sensitive data is a secret. Emails, usernames, tenant IDs, issuers, key IDs, public certificates, public JWKS, and public keys may need privacy or integrity protection, but they do not share the same properties as private keys or passwords. Misclassifying data can lead to wrong controls: encrypting a value meant only for verification, or storing a recoverable value in plaintext.
 
-### 1.1. Phân biệt các khái niệm gần nhau
+### 1.1. Distinguishing Related Concepts
 
-- **Identity:** danh tính mà hệ thống cần nhận biết, ví dụ một người dùng hoặc workload.
-- **Credential:** dữ liệu hoặc vật thể được dùng để chứng minh danh tính hay quyền sở hữu, ví dụ mật khẩu, passkey, chứng chỉ hoặc API key.
-- **Authenticator:** phương tiện thực hiện việc xác thực, ví dụ khóa bảo mật, ứng dụng TOTP hoặc passkey trong thiết bị.
-- **Secret:** phần thông tin bí mật cần giữ khỏi chủ thể không được phép, ví dụ seed TOTP hoặc khóa riêng.
-- **Token:** vật mang thông tin xác thực hoặc quyền đã được cấp. Một số token là bearer secret: ai sở hữu nó có thể sử dụng nó cho đến khi hết hạn hoặc bị thu hồi.
-- **Public key/certificate:** thông tin công khai dùng để xác minh chữ ký hoặc danh tính chứng chỉ; khóa riêng tương ứng mới là secret.
+- **Identity:** the identity a system recognizes, such as a user or workload.
+- **Credential:** data or an artifact used to prove identity or ownership, such as a password, passkey, certificate, or API key.
+- **Authenticator:** the means performing authentication, such as a security key, TOTP app, or passkey on a device.
+- **Secret:** confidential information kept from unauthorized principals, such as a TOTP seed or private key.
+- **Token:** a carrier of authentication information or granted privileges. Some tokens are bearer secrets: whoever holds them can use them until expiry or revocation.
+- **Public key/certificate:** public information used to verify signatures or certificate identities; only the corresponding private key is a secret.
 
-Một passkey WebAuthn thường giữ khóa riêng trong authenticator hoặc môi trường bảo vệ của thiết bị. Máy chủ lưu credential ID, public key và metadata cần thiết để xác minh chữ ký. Máy chủ không cần lưu khóa riêng của passkey. Đây là ví dụ quan trọng về thiết kế giảm secret tập trung.
+A WebAuthn passkey typically keeps the private key inside the authenticator or the device's protected environment. The server stores the credential ID, public key, and metadata required to verify signatures. The server never needs to store the passkey's private key. This is a critical example of reducing centralized secrets.
 
-## 2. Mô hình đe dọa và ranh giới tin cậy
+## 2. Threat Model and Trust Boundaries
 
-Secret review bắt đầu bằng việc xác định ai có thể lấy secret, thông qua đường nào và có thể làm gì sau khi lấy được. Không chỉ xem xét hacker bên ngoài. Nhân viên nội bộ, tài khoản CI/CD, extension trình duyệt, thư viện bên thứ ba, workload bị xâm nhập, bản sao lưu và hệ thống quan sát đều có thể trở thành đường rò rỉ.
+Secret review starts by identifying who can obtain a secret, via what paths, and what they can do with it. Do not consider only external hackers. Insiders, CI/CD accounts, browser extensions, third-party libraries, compromised workloads, backups, and observability systems can all become leak paths.
 
-### 2.1. Tài sản cần lập danh mục
+### 2.1. Assets to Inventory
 
-Với mỗi secret, hãy ghi lại tối thiểu:
+For each secret, record at minimum:
 
-- Mục đích và loại secret.
-- Chủ sở hữu nghiệp vụ và nhóm vận hành.
-- Ứng dụng, môi trường, tenant và workload được phép sử dụng.
-- Nguồn tạo secret và nơi lưu bản gốc.
-- Các bản sao, cache, bản sao lưu và nơi secret được phân phối.
-- Quyền đọc, quyền sử dụng, quyền xoay vòng và quyền thu hồi.
-- Thời hạn, thời điểm phát hành, lần sử dụng gần nhất và trạng thái hiện tại.
-- Cơ chế phát hiện lộ lọt và quy trình xử lý sự cố.
+- Purpose and secret type.
+- Business owner and operational team.
+- Authorized applications, environments, tenants, and workloads.
+- Generation source and authoritative storage location.
+- Copies, caches, backups, and distribution destinations.
+- Read, use, rotation, and revocation permissions.
+- Expiration, issuance timestamp, last used time, and current status.
+- Leak detection mechanisms and incident response procedures.
 
-Không ghi giá trị secret vào danh mục. Dùng định danh, fingerprint hoặc prefix không nhạy cảm để tham chiếu. Fingerprint cần được tạo theo cách không làm lộ secret có entropy thấp.
+Never record actual secret values in inventories. Use identifiers, fingerprints, or non-sensitive prefixes for reference. Fingerprints must be computed in ways that do not reveal low-entropy secrets.
 
-### 2.2. Xác định các chủ thể và đường tấn công
+### 2.2. Identifying Actors and Attack Paths
 
-Các câu hỏi quan trọng khi lập threat model:
+Key threat modeling questions:
 
-1. Ai có thể đọc secret trong môi trường chạy?
-2. Ai có thể sửa pipeline, image, manifest hoặc cấu hình để lấy secret?
-3. Ai có quyền quản trị secret manager, KMS hoặc HSM?
-4. Secret có xuất hiện trong log, tracing, crash dump, telemetry hay ticket hỗ trợ không?
-5. Secret có được dùng chung giữa môi trường phát triển, staging và production không?
-6. Một workload bị xâm nhập có thể đọc secret của workload khác không?
-7. Secret có thể được dùng từ thiết bị cá nhân hoặc mạng không tin cậy không?
-8. Nếu secret bị lộ, tổ chức có biết nó đã được dùng ở đâu và thu hồi được trong bao lâu không?
+1. Who can read the secret in the runtime environment?
+2. Who can modify pipelines, images, manifests, or configs to extract the secret?
+3. Who holds administrative permissions over the secret manager, KMS, or HSM?
+4. Do secrets appear in logs, tracing, crash dumps, telemetry, or support tickets?
+5. Are secrets shared across development, staging, and production environments?
+6. Can a compromised workload read another workload's secrets?
+7. Can the secret be used from personal devices or untrusted networks?
+8. If leaked, can the organization determine where it was used and revoke it within target timeframes?
 
-### 2.3. Ranh giới tin cậy cần vẽ
+### 2.3. Trust Boundaries to Diagram
 
-Một sơ đồ tối thiểu có thể thể hiện đường đi của secret:
+A minimal diagram can depict the secret path:
 
 ~~~mermaid
 flowchart LR
-    A[Secret issuer hoặc KMS] -->|Cấp secret| B[Secret manager]
-    B -->|Cấp theo danh tính workload| C[Ứng dụng xác thực]
-    C -->|Dùng trong bộ nhớ| D[IdP hoặc dịch vụ phụ thuộc]
-    C -->|Log đã che dữ liệu| E[Hệ thống quan sát]
+    A[Secret issuer or KMS] -->|Issue secret| B[Secret manager]
+    B -->|Deliver via workload identity| C[Authentication application]
+    C -->|In-memory use| D[IdP or dependent service]
+    C -->|Redacted logs| E[Observability platform]
     F[CI/CD identity] -->|Deploy workload| C
-    G[Operator có phê duyệt] -->|Quản trị vòng đời| B
+    G[Approved operator] -->|Lifecycle admin| B
 ~~~
 
-Sơ đồ phải thể hiện được nơi secret được tạo, nơi lưu, cách xác minh danh tính workload, các bản sao, người có quyền quản trị và nơi secret có thể vô tình đi vào. Nếu một mũi tên mang secret bản rõ đi qua một hệ thống không cần biết giá trị đó, cần xem lại thiết kế.
+The diagram must show where secrets are generated, where they are stored, how workload identity is verified, copies, administrative access, and places where secrets might inadvertently enter. If an arrow carries a plaintext secret through a system that does not need to know its value, revisit the design.
 
-## 3. Phân loại và chọn cách lưu trữ
+## 3. Classification and Storage Selection
 
-Không có một cách lưu duy nhất phù hợp cho mọi loại secret. Hãy xác định hệ thống cần **so sánh**, **sử dụng để tạo giá trị mới**, hay **khôi phục lại giá trị gốc**.
+No single storage method fits all secret types. Determine whether the system needs to **compare**, **use to derive/sign values**, or **recover the original value**.
 
-| Dữ liệu | Hệ thống cần làm gì? | Cách bảo vệ thường phù hợp |
+| Data | What the System Needs to Do | Typically Appropriate Protection |
 |---|---|---|
-| Mật khẩu người dùng | Xác minh giá trị được nhập | Lưu password verifier bằng thuật toán băm mật khẩu chuyên dụng, có salt riêng |
-| API key ngẫu nhiên, chỉ dùng để xác minh | So khớp key được trình bày | Lưu hash/HMAC của key; hiển thị secret đầy đủ một lần khi tạo |
-| Mã khôi phục ngẫu nhiên dùng một lần | Xác minh và đánh dấu đã tiêu thụ | Lưu verifier/hash, trạng thái sử dụng và thời hạn |
-| Seed TOTP | Tạo mã xác thực theo thời gian | Mã hóa có xác thực; giới hạn quyền giải mã và kiểm toán truy cập |
-| OAuth client secret cần gửi cho IdP | Lấy lại giá trị để xác thực client | Lưu trong secret manager hoặc kho mã hóa có kiểm soát |
-| Khóa riêng ký token | Ký dữ liệu | Ưu tiên thao tác ký bên trong HSM/KMS; hạn chế tối đa xuất khóa |
-| Khóa giải mã dữ liệu | Giải mã dữ liệu | KMS/HSM và envelope encryption, tách quyền quản lý khóa với dữ liệu |
-| Public key hoặc chứng chỉ công khai | Xác minh chữ ký hoặc chuỗi tin cậy | Có thể công bố; cần bảo vệ tính toàn vẹn, nguồn gốc và cấu hình tin cậy |
+| User password | Verify entered value | Store password verifier via dedicated password hashing with unique salt |
+| Random API key, verification-only | Match presented key | Store hash/HMAC of key; display full secret once on creation |
+| Random one-time recovery code | Verify and mark consumed | Store verifier/hash, usage state, and expiry |
+| TOTP seed | Generate time-based auth codes | Authenticated encryption; restrict decryption rights and audit access |
+| OAuth client secret sent to IdP | Retrieve value to authenticate client | Store in secret manager or access-controlled encrypted vault |
+| Token-signing private key | Sign data | Prefer signing operations inside HSM/KMS; minimize key export |
+| Data decryption key | Decrypt data | KMS/HSM and envelope encryption; separate key management from data |
+| Public key or public certificate | Verify signatures or trust chains | Can be public; protect integrity, origin, and trust configuration |
 
-### 3.1. Mật khẩu không được lưu dưới dạng có thể giải mã
+### 3.1. Passwords Must Not Be Stored in Decryptable Form
 
-Mật khẩu người dùng thường cần được xác minh, không cần lấy lại bản gốc. Lưu bằng thuật toán băm mật khẩu chuyên dụng như Argon2id, scrypt hoặc bcrypt với salt riêng cho từng tài khoản và tham số chi phí phù hợp. Cân nhắc pepper được bảo vệ riêng nếu kiến trúc có thể vận hành và xoay vòng an toàn.
+User passwords usually need only verification, not recovery of the plaintext. Store using dedicated password hashing functions like Argon2id, scrypt, or bcrypt with a unique per-account salt and appropriate cost parameters. Consider a separately protected pepper if the architecture can operate and rotate it safely.
 
-Không dùng mã hóa có thể giải mã để lưu password verifier. Không dùng MD5, SHA-1 hoặc SHA-256 đơn lẻ để băm mật khẩu vì chúng quá nhanh trước tấn công dò đoán ngoại tuyến. Khi xác minh, cần giới hạn tốc độ, phát hiện credential stuffing và xử lý thông báo lỗi nhất quán.
+Never use reversible encryption to store password verifiers. Never use bare MD5, SHA-1, or SHA-256 to hash passwords because they are far too fast against offline guessing attacks. During verification, apply rate limits, credential stuffing detection, and consistent error responses.
 
-### 3.2. Secret ngẫu nhiên có thể dùng verifier
+### 3.2. Random Secrets Can Use Verifiers
 
-API key hoặc mã khôi phục có entropy cao, được tạo bằng bộ sinh số ngẫu nhiên mật mã và chỉ cần so sánh khi người dùng trình bày có thể lưu dưới dạng hash hoặc HMAC. Vì hệ thống không cần lấy lại giá trị gốc, việc giữ bản có thể giải mã tạo thêm rủi ro không cần thiết.
+High-entropy API keys or recovery codes generated by a cryptographic random generator and used solely for comparison upon presentation can be stored as hashes or HMACs. Because the system does not need to recover the original value, keeping a decryptable copy adds unnecessary risk.
 
-Một API key nên có phần định danh công khai hoặc prefix để tìm bản ghi và phần secret ngẫu nhiên đủ mạnh. Ví dụ cấu trúc minh họa:
+An API key should have a public identifier or prefix for record lookup paired with a strong random secret portion. Illustrative structure:
 
 ~~~text
 ak_live_<public-id>.<random-secret>
 ~~~
 
-`public-id` chỉ giúp định tuyến đến bản ghi; nó không phải bằng chứng xác thực. Hệ thống chỉ lưu verifier của `random-secret`, không lưu toàn bộ chuỗi. Khi xác minh, cần giới hạn tốc độ, so sánh an toàn và ghi nhận key ID đã dùng mà không ghi secret.
+`public-id` only routes to the record; it is not authentication proof. The system stores only a verifier of `random-secret`, never the full string. When verifying, enforce rate limits, constant-time comparison, and log the key ID without logging the secret.
 
-### 3.3. Secret cần khôi phục phải được mã hóa
+### 3.3. Recoverable Secrets Must Be Encrypted
 
-Seed TOTP, OAuth client secret và một số khóa mã hóa cần được lấy lại để thực hiện phép toán. Các giá trị này phải được mã hóa khi lưu bằng thuật toán mã hóa có xác thực (AEAD), với khóa mã hóa được quản lý độc lập.
+TOTP seeds, OAuth client secrets, and certain encryption keys must be retrieved to perform operations. These values must be encrypted at rest using authenticated encryption (AEAD) with independently managed encryption keys.
 
-Không tự thiết kế thuật toán mã hóa. Dùng thư viện và dịch vụ quản lý khóa được duy trì. Lưu metadata cần thiết như key version, nonce/IV, authentication tag và định danh khóa. Không dùng lại nonce với cùng khóa khi thuật toán yêu cầu nonce duy nhất.
+Do not invent custom encryption algorithms. Use maintained libraries and key management services. Store required metadata such as key version, nonce/IV, authentication tag, and key identifier. Never reuse a nonce with the same key when the algorithm requires nonce uniqueness.
 
-### 3.4. Khóa riêng nên được giữ trong ranh giới bảo vệ
+### 3.4. Private Keys Should Stay Inside Protection Boundaries
 
-Với khóa ký token hoặc khóa TLS, ưu tiên tạo và sử dụng khóa trong HSM/KMS hoặc thiết bị bảo mật phù hợp. Ứng dụng được cấp quyền thực hiện thao tác ký thay vì đọc khóa riêng ra bộ nhớ nếu kiến trúc cho phép.
+For token-signing keys or TLS keys, prefer generating and using keys inside an HSM/KMS or appropriate secure hardware. Grant the application permission to invoke signing operations rather than reading the private key into memory when the architecture allows.
 
-Nếu cần sao lưu hoặc di chuyển khóa, phải có quy trình bảo vệ, phân quyền, kiểm toán và thử khôi phục. Việc xuất khóa riêng cần được xem là ngoại lệ có rủi ro cao và phải có lý do rõ ràng.
+If backup or key migration is required, enforce protection, access controls, auditing, and restore testing. Exporting a private key should be treated as a high-risk exception with clear justification.
 
-## 4. Tạo secret đúng cách
+## 4. Generating Secrets Properly
 
-Secret phải được sinh bằng nguồn ngẫu nhiên mật mã (cryptographically secure pseudorandom number generator, CSPRNG). Không dùng thời gian, số thứ tự, tên người dùng, email, hash của dữ liệu công khai hoặc bộ sinh ngẫu nhiên không phù hợp làm secret.
+Secrets must be generated with a cryptographically secure pseudorandom number generator (CSPRNG). Never use timestamps, sequence numbers, usernames, emails, hashes of public data, or non-cryptographic RNGs as secrets.
 
-### 4.1. Entropy và khả năng đoán
+### 4.1. Entropy and Predictability
 
-Entropy đo mức độ khó đoán của giá trị. Với một secret được chọn đều từ không gian có \(N\) khả năng, entropy lý tưởng là:
+Entropy measures how unpredictable a value is. For a secret chosen uniformly from a space of \(N\) possibilities, ideal entropy is:
 
 \[
-H = \log_2(N) \text{ bit}
+H = \log_2(N) \text{ bits}
 \]
 
-Một chuỗi dài nhưng được tạo từ mẫu dễ đoán vẫn có entropy thấp. Ví dụ, ghép tên dịch vụ với ngày triển khai không tạo ra secret mạnh. Ngược lại, chuỗi ngẫu nhiên đủ dài từ CSPRNG có thể có entropy cao dù không dễ đọc.
+A long string constructed from predictable patterns still has low entropy. For example, combining a service name with a deployment date does not produce a strong secret. Conversely, a sufficiently long random string from a CSPRNG can achieve high entropy even if less human-readable.
 
-Đối với API key hoặc token bearer, nên dùng giá trị ngẫu nhiên có ít nhất khoảng 128 bit entropy; nhiều hệ thống chọn 256 bit để có biên an toàn rộng. Con số thực tế phụ thuộc thời hạn, khả năng thử trực tuyến, mức quyền và cách giới hạn tốc độ. Với mật khẩu do con người chọn, cần chính sách độ dài, blocklist mật khẩu phổ biến/bị lộ và password hashing phù hợp; không thể suy ra entropy thực chỉ từ số ký tự.
+For API keys or bearer tokens, use random values with at least ~128 bits of entropy; many systems choose 256 bits for wide safety margins. Exact sizes depend on lifetime, online guessing capability, privilege level, and rate limiting. For human-chosen passwords, enforce length policies, common/breached password blocklists, and proper password hashing; real entropy cannot be inferred purely from character count.
 
-### 4.2. Sinh và cấp phát
+### 4.2. Generation and Provisioning
 
-Một quy trình tạo secret an toàn cần:
+A secure secret generation process needs:
 
-- Sinh bằng CSPRNG của nền tảng hoặc dịch vụ tin cậy.
-- Tránh tự viết PRNG hoặc thuật toán mật mã.
-- Không dùng chung một secret cho nhiều khách hàng, tenant hoặc môi trường.
-- Gắn định danh, chủ sở hữu, mục đích, thời điểm tạo và thời hạn.
-- Hiển thị secret cho người nhận qua kênh an toàn, tối thiểu số lần cần thiết.
-- Không đưa secret vào URL, query string, tên file, tên branch hoặc thông điệp commit.
-- Có trạng thái thu hồi và quy trình thay thế ngay từ lúc tạo.
+- Generation via platform CSPRNG or trusted service.
+- Avoiding custom PRNGs or cryptographic primitives.
+- Never sharing one secret across multiple customers, tenants, or environments.
+- Attaching identifier, owner, purpose, creation time, and expiration.
+- Displaying secrets to recipients over secure channels, the minimum number of times needed.
+- Never placing secrets in URLs, query strings, file names, branch names, or commit messages.
+- Having revocation state and replacement workflows ready from creation.
 
-Ví dụ dưới đây mô tả một secret placeholder trong tài liệu cấu hình. Giá trị thật phải được cấp bởi secret manager khi triển khai:
+The example below shows a secret placeholder in a config file. Real values must be injected by the secret manager at deployment:
 
 ~~~yaml
 authentication:
@@ -168,345 +168,345 @@ authentication:
   client_secret_ref: "secret://production/workforce-api/client-secret"
 ~~~
 
-Ứng dụng chỉ nhận tham chiếu và danh tính cần thiết để lấy secret. Không commit giá trị thật vào repository, kể cả repository private.
+The application receives only the reference and the identity required to retrieve the secret. Never commit real values to repositories, even private ones.
 
-## 5. Lưu trữ và mã hóa secret
+## 5. Storing and Encrypting Secrets
 
-### 5.1. Dùng secret manager hoặc kho khóa chuyên dụng
+### 5.1. Use Dedicated Secret Managers or Key Vaults
 
-Một secret manager giúp tập trung hóa việc lưu, phân phối, phân quyền, kiểm toán và xoay vòng secret. HSM/KMS phù hợp cho khóa mã hóa và ký. Dịch vụ được chọn cần hỗ trợ các thuộc tính mà hệ thống thực sự cần: kiểm soát truy cập theo danh tính, audit log, phiên bản, rotation, replication, backup và khả năng thu hồi.
+A secret manager centralizes storage, distribution, access control, auditing, and rotation. HSMs/KMS suit encryption and signing keys. Selected services should provide capabilities the system actually needs: identity-based access control, audit logs, versioning, rotation, replication, backups, and revocation.
 
-Secret manager không tự động bảo đảm an toàn. Nếu mọi workload đều có quyền đọc mọi secret, việc tập trung chỉ tạo ra một kho có phạm vi ảnh hưởng lớn. Mỗi secret phải có policy cấp quyền riêng theo workload, môi trường và mục đích.
+A secret manager does not automatically guarantee security. If every workload can read every secret, centralization merely creates a high-blast-radius target. Every secret needs scoped access policies per workload, environment, and purpose.
 
-### 5.2. Envelope encryption
+### 5.2. Envelope Encryption
 
-Với dữ liệu secret cần lưu dạng có thể khôi phục, có thể dùng envelope encryption:
+For secret data requiring recoverable storage, envelope encryption can be used:
 
-1. Tạo một data encryption key (DEK) cho dữ liệu hoặc nhóm dữ liệu theo thiết kế.
-2. Dùng DEK để mã hóa dữ liệu bằng AEAD.
-3. Dùng key encryption key (KEK) trong KMS/HSM để bảo vệ DEK.
-4. Lưu ciphertext, nonce, authentication tag, phiên bản thuật toán và wrapped DEK.
-5. Khi cần giải mã, workload được xác thực và cấp quyền yêu cầu KMS mở DEK, sau đó giải mã dữ liệu.
+1. Generate a data encryption key (DEK) for the data or data group per design.
+2. Use the DEK to encrypt data with AEAD.
+3. Use a key encryption key (KEK) inside KMS/HSM to protect the DEK.
+4. Store ciphertext, nonce, authentication tag, algorithm version, and wrapped DEK.
+5. When decryption is needed, an authenticated and authorized workload requests KMS to unwrap the DEK, then decrypts the data.
 
-DEK và KEK có mục đích khác nhau. Không lưu KEK trong cùng cơ sở dữ liệu với ciphertext. Cần kiểm soát ai có quyền gọi thao tác decrypt, vì quyền đó có thể tương đương quyền đọc secret.
+DEK and KEK serve distinct purposes. Never store the KEK in the same database as the ciphertext. Strictly control who has permission to invoke `decrypt`, as that permission can equate to reading the secret.
 
-### 5.3. Quản lý nonce, tag và metadata
+### 5.3. Managing Nonces, Tags, and Metadata
 
-Với AEAD như AES-GCM hoặc ChaCha20-Poly1305, cần tuân thủ yêu cầu nonce/IV của thuật toán và thư viện. Không tự tạo nonce bằng timestamp hoặc bộ đếm không được đồng bộ. Không bỏ qua authentication tag khi giải mã. Dữ liệu giải mã chỉ được chấp nhận khi kiểm tra xác thực thành công.
+With AEAD such as AES-GCM or ChaCha20-Poly1305, follow the algorithm and library's nonce/IV requirements. Never generate nonces from timestamps or unsynchronized counters. Never ignore the authentication tag during decryption. Decrypted data is accepted only after authentication verification succeeds.
 
-Metadata không phải secret nhưng cần bảo vệ tính toàn vẹn. Gắn ciphertext với ngữ cảnh bằng associated data (AAD) nếu phù hợp, ví dụ tenant ID, secret ID, loại dữ liệu và phiên bản schema. Điều này giúp ngăn tráo ciphertext giữa các bản ghi hoặc tenant.
+Non-secret metadata still needs integrity protection. Bind ciphertext to context using associated data (AAD) when appropriate—such as tenant ID, secret ID, data type, and schema version. This prevents swapping ciphertext across records or tenants.
 
-### 5.4. Bảo vệ bản sao lưu
+### 5.4. Protecting Backups
 
-Bản sao lưu thường chứa secret cũ, phiên bản secret đã thu hồi và khóa bọc dữ liệu. Cần:
+Backups frequently contain old secrets, revoked secret versions, and key-wrapping keys. Ensure:
 
-- Mã hóa bản sao lưu và bảo vệ khóa giải mã độc lập.
-- Giới hạn người có thể tạo, tải xuống, khôi phục hoặc xóa bản sao.
-- Dùng bản sao bất biến hoặc kiểm soát chống sửa/xóa trái phép.
-- Ghi log thao tác restore và kiểm tra tính toàn vẹn.
-- Xác định chính sách retention và cách xóa an toàn theo yêu cầu.
-- Đánh giá liệu secret đã thu hồi có thể bị phục hồi lại từ backup hay không.
+- Backups are encrypted with independently protected decryption keys.
+- Strict limits on who can create, download, restore, or delete backups.
+- Immutable backups or controls against unauthorized modification/deletion.
+- Logging of restore operations and integrity verification.
+- Defined retention policies and secure deletion per requirements.
+- Assessment of whether revoked secrets could be resurrected from backups.
 
-Sau restore, không tự động kích hoạt lại secret cũ. Cần đối chiếu trạng thái thu hồi, phiên bản và thời điểm hết hạn từ nguồn có thẩm quyền.
+After a restore, never automatically reactivate old secrets. Reconcile revocation state, versions, and expiration timestamps against the authoritative source.
 
-## 6. Cấp quyền và phân phối secret
+## 6. Authorizing and Distributing Secrets
 
-Secret chỉ nên được cung cấp cho workload hoặc người vận hành có nhu cầu thực sự. Quyền đọc secret và quyền sử dụng secret là hai quyền khác nhau. Ví dụ, một dịch vụ có thể cần gọi thao tác ký trong HSM nhưng không cần đọc khóa riêng.
+Secrets should be provided only to workloads or operators with a genuine need. Permission to read a secret and permission to use a secret are distinct. For instance, a service may need to invoke a signing operation inside an HSM without ever reading the private key.
 
-### 6.1. Danh tính workload thay cho credential dùng chung
+### 6.1. Workload Identity Instead of Shared Credentials
 
-Ưu tiên xác thực workload bằng danh tính ngắn hạn hoặc cơ chế federation phù hợp với nền tảng. Ví dụ, CI/CD có thể dùng OIDC federation để nhận quyền tạm thời từ cloud provider thay vì giữ access key dài hạn trong repository secret.
+Prefer authenticating workloads using short-lived platform identities or federation. For example, CI/CD can use OIDC federation to obtain temporary credentials from a cloud provider rather than keeping long-lived access keys in repository secrets.
 
-Một quy trình phân phối tốt thường gồm:
+A sound distribution workflow typically involves:
 
-1. Workload chứng minh danh tính bằng cơ chế của nền tảng.
-2. Secret manager xác minh danh tính, môi trường và thuộc tính workload.
-3. Policy xác định secret cụ thể mà workload được phép nhận.
-4. Secret được cấp với thời hạn và phạm vi phù hợp.
-5. Mọi lần đọc hoặc sử dụng được ghi audit mà không ghi giá trị secret.
-6. Khi workload bị xóa, đổi danh tính hoặc bị nghi ngờ xâm nhập, quyền cấp secret được thu hồi.
+1. Workload proves its identity via platform mechanisms.
+2. Secret manager verifies workload identity, environment, and attributes.
+3. Policy determines the specific secrets the workload may receive.
+4. Secrets are issued with appropriate lifetimes and scopes.
+5. Every read or use is audited without logging the secret value.
+6. When a workload is deleted, renamed, or suspected of compromise, secret access is revoked.
 
-### 6.2. Quyền tối thiểu và tách nhiệm vụ
+### 6.2. Least Privilege and Separation of Duties
 
-Không dùng một tài khoản quản trị có quyền đọc, ghi, xóa và cấp mọi secret cho tất cả ứng dụng. Tách các vai trò như:
+Never use a single admin account with permission to read, write, delete, and grant all secrets across all applications. Separate roles such as:
 
-- Người sở hữu nghiệp vụ phê duyệt mục đích và phạm vi.
-- Nhóm vận hành quản lý cấu hình và vòng đời.
-- Dịch vụ chạy chỉ đọc hoặc sử dụng secret cụ thể.
-- Nhóm bảo mật giám sát, điều tra và phê duyệt ngoại lệ.
-- Quản trị KMS/HSM quản lý khóa gốc theo kiểm soát riêng.
+- Business owner approving purpose and scope.
+- Operations team managing configuration and lifecycle.
+- Running service holding read-only or use-only rights for specific secrets.
+- Security team monitoring, investigating, and approving exceptions.
+- KMS/HSM administrators managing root keys under dedicated controls.
 
-Với khóa ký có ảnh hưởng rộng, cân nhắc phê duyệt nhiều bên (dual control hoặc quorum) cho thao tác nhạy cảm như kích hoạt, xuất, khôi phục hoặc thu hồi.
+For high-impact signing keys, consider multi-party approval (dual control or quorum) for sensitive operations like activation, export, recovery, or revocation.
 
-### 6.3. Secret trong biến môi trường, file và container
+### 6.3. Secrets in Environment Variables, Files, and Containers
 
-Biến môi trường tiện cho ứng dụng nhưng có thể xuất hiện trong thông tin chẩn đoán, process inspection, crash dump hoặc công cụ quản trị. File secret có thể an toàn nếu quyền truy cập, quyền mount, vòng đời và xóa được kiểm soát. Secret volume hoặc agent có thể giảm việc ghi vào image, nhưng vẫn cần bảo vệ quyền đọc trong runtime.
+Environment variables are convenient for apps yet can surface in diagnostics, process inspection, crash dumps, or admin tools. Secret files can be safe if file permissions, mount rights, lifecycles, and cleanup are controlled. Secret volumes or agents avoid baking secrets into images, but runtime read permissions still require protection.
 
-Khi đánh giá, hãy hỏi:
+When assessing, ask:
 
-- Secret có được bake vào image hoặc layer của container không?
-- Secret có xuất hiện trong build argument, command line hoặc process list không?
-- Volume có được mount cho mọi container trong pod không cần thiết không?
-- File có quyền truy cập quá rộng hoặc tồn tại trên disk lâu hơn cần thiết không?
-- Debug endpoint, shell access hoặc crash dump có thể đọc secret không?
-- Workload khác cùng node có thể truy cập file hoặc memory không?
-- Khi pod/container bị thay thế, secret cũ có còn trong cache hoặc volume không?
+- Are secrets baked into container images or layers?
+- Do secrets appear in build arguments, command lines, or process lists?
+- Are volumes unnecessarily mounted to every container in a pod?
+- Do files have overly broad permissions or persist on disk longer than needed?
+- Can debug endpoints, shell access, or crash dumps read secrets?
+- Can co-located workloads on the same node access files or memory?
+- When a pod/container is replaced, do old secrets remain in caches or volumes?
 
-Không có một cơ chế phân phối nào tự động an toàn. Chọn dựa trên mô hình đe dọa của nền tảng và xác minh bằng quyền thực tế.
+No single distribution mechanism is automatically safe. Choose based on the platform threat model and verify actual permissions.
 
-## 7. Sử dụng secret đúng phạm vi
+## 7. Scoping Secret Usage Properly
 
-Secret tốt vẫn có thể bị lạm dụng nếu hệ thống cho phép dùng ở quá nhiều nơi hoặc trong thời gian quá dài.
+Even a well-generated secret can be abused if the system permits using it in too many places or for too long.
 
-### 7.1. Giới hạn quyền và thời hạn
+### 7.1. Constraining Privileges and Lifetimes
 
-- Cấp quyền tối thiểu cần thiết cho từng secret.
-- Phân tách production, staging, development và sandbox.
-- Phân tách tenant hoặc khách hàng nếu ranh giới yêu cầu.
-- Dùng access token ngắn hạn và refresh token có rotation/reuse detection khi phù hợp.
-- Hạn chế scope, audience và loại thao tác mà secret cho phép.
-- Áp dụng quota, rate limit và phát hiện hành vi bất thường.
-- Không dùng một API key toàn quyền cho mọi tích hợp.
-- Thu hồi quyền khi workload, nhân viên hoặc đối tác không còn nhu cầu.
+- Grant the minimum privileges needed for each secret.
+- Separate production, staging, development, and sandbox environments.
+- Separate tenants or customers where boundaries demand.
+- Use short-lived access tokens and refresh tokens with rotation/reuse detection where appropriate.
+- Restrict scopes, audiences, and permitted operations for each secret.
+- Apply quotas, rate limits, and anomaly detection.
+- Never use a single all-powerful API key across all integrations.
+- Revoke privileges when workloads, employees, or partners no longer need them.
 
-### 7.2. Không đưa secret vào phía client
+### 7.2. Never Put Secrets on the Client Side
 
-Ứng dụng web chạy trong trình duyệt và ứng dụng mobile được phân phối đến thiết bị người dùng không thể giữ một secret chung ở trạng thái bí mật trước chủ sở hữu thiết bị hoặc người có khả năng phân tích ứng dụng. Obfuscation, mã hóa trong binary hoặc đặt secret trong JavaScript bundle không tạo ra ranh giới bí mật đáng tin cậy.
+Web apps running in browsers and mobile apps distributed to user devices cannot keep a shared secret confidential from device owners or anyone analyzing the app. Obfuscation, binary encryption, or placing secrets in JavaScript bundles does not establish a trustworthy confidentiality boundary.
 
-Với OAuth/OIDC:
+For OAuth/OIDC:
 
-- Public client như SPA hoặc ứng dụng native không thể dựa vào client secret nhúng trong app để chứng minh danh tính client.
-- Dùng Authorization Code Flow với PKCE cho public client theo hướng dẫn giao thức.
-- Confidential client chạy phía máy chủ mới có thể giữ credential riêng trong môi trường được kiểm soát.
-- Cân nhắc private_key_jwt hoặc mTLS cho xác thực client nếu hệ sinh thái hỗ trợ và vận hành được.
-- Không đặt access token, refresh token hoặc mã khôi phục trong URL.
-- Dùng redirect URI chính xác và kiểm tra state/nonce theo giao thức.
+- Public clients like SPAs or native apps cannot rely on an embedded client secret to prove client identity.
+- Use the Authorization Code Flow with PKCE for public clients per protocol guidance.
+- Server-side confidential clients can hold private credentials in controlled environments.
+- Consider `private_key_jwt` or mTLS for client authentication where supported and operable.
+- Never place access tokens, refresh tokens, or recovery codes in URLs.
+- Use exact redirect URIs and verify `state`/`nonce` per protocol.
 
-Nếu một secret phải được phân phối đến mọi bản cài đặt, hãy xem nó là dữ liệu công khai và thiết kế xác thực dựa trên cơ chế khác.
+If a secret must be shipped to every installation, treat it as public data and design authentication around other mechanisms.
 
-### 7.3. Bearer secret và token
+### 7.3. Bearer Secrets and Tokens
 
-Bearer token có đặc tính: chủ thể sở hữu token có thể sử dụng token trong phạm vi hiệu lực. Vì vậy:
+Bearer tokens carry a core property: whoever holds the token can use it within its validity scope. Therefore:
 
-- Không ghi token vào log hoặc telemetry.
-- Không truyền qua URL hoặc referrer.
-- Giới hạn audience và scope.
-- Dùng thời hạn ngắn phù hợp với hành trình.
-- Bảo vệ refresh token bằng rotation, phát hiện tái sử dụng và thu hồi theo thiết kế.
-- Xem xét sender-constrained token hoặc mTLS/DPoP khi phù hợp.
-- Thu hồi token hoặc phiên khi phát hiện rò rỉ, mất thiết bị hoặc thay đổi bảo mật quan trọng.
+- Never write tokens to logs or telemetry.
+- Never transmit them in URLs or referrers.
+- Restrict audience and scope.
+- Use short lifetimes aligned with the user journey.
+- Protect refresh tokens with rotation, reuse detection, and revocation by design.
+- Consider sender-constrained tokens or mTLS/DPoP where appropriate.
+- Revoke tokens or sessions upon leak detection, lost devices, or major security changes.
 
-JWT ký số không tự động được mã hóa. Claim trong JWS thường có thể đọc bởi người sở hữu token. Không đưa mật khẩu, seed MFA, secret nội bộ hoặc dữ liệu nhạy cảm không cần thiết vào payload.
+Signed JWTs are not automatically encrypted. Claims in a JWS are typically readable by anyone holding the token. Never place passwords, MFA seeds, internal secrets, or unnecessary sensitive data inside payloads.
 
-### 7.4. Không tái sử dụng secret giữa các giao thức
+### 7.4. Do Not Reuse Secrets Across Protocols
 
-Một secret dùng để ký webhook không nên đồng thời dùng làm khóa ký JWT, khóa mã hóa dữ liệu hoặc mật khẩu tài khoản. Việc dùng chung làm tăng phạm vi ảnh hưởng và khiến xoay vòng phức tạp.
+A secret used to sign webhooks should never simultaneously act as a JWT signing key, data encryption key, or account password. Reuse expands blast radius and complicates rotation.
 
-Dùng khóa độc lập theo mục đích và thuật toán. Nếu cần dẫn xuất nhiều khóa từ một khóa gốc, dùng KDF chuẩn với context/label rõ ràng và quản lý khóa gốc trong ranh giới bảo vệ.
+Use independent keys per purpose and algorithm. If multiple keys must be derived from a root key, use a standard KDF with explicit context/labels and protect the root key within a secure boundary.
 
-## 8. Vòng đời secret: tạo, cấp phát, xoay vòng và thu hồi
+## 8. Secret Lifecycle: Creation, Provisioning, Rotation, and Revocation
 
-Một secret không có chủ sở hữu, ngày hết hạn hoặc quy trình thu hồi là một rủi ro tồn đọng. Secret review cần đánh giá toàn bộ vòng đời.
+A secret lacking an owner, expiration date, or revocation workflow is lingering risk. Secret review must assess the entire lifecycle.
 
-### 8.1. Tạo và đăng ký
+### 8.1. Creation and Registration
 
-Khi tạo secret, hệ thống nên ghi nhận:
+When creating a secret, the system should record:
 
-- Secret ID hoặc key ID.
-- Loại secret, chủ sở hữu, mục đích và workload được phép dùng.
-- Môi trường, tenant và phạm vi quyền.
-- Thuật toán hoặc phiên bản khóa nếu có.
-- Thời điểm tạo, thời hạn, lịch xoay vòng và trạng thái.
-- Cách cấp phát và nơi lưu verifier/ciphertext.
-- Quy trình thu hồi và liên hệ chịu trách nhiệm.
+- Secret ID or key ID.
+- Secret type, owner, purpose, and authorized workloads.
+- Environment, tenant, and privilege scope.
+- Algorithm or key version, if applicable.
+- Creation timestamp, expiration, rotation schedule, and status.
+- Provisioning method and verifier/ciphertext storage location.
+- Revocation procedure and accountable contact.
 
-Không ghi giá trị secret vào metadata hoặc audit event.
+Never record the secret value in metadata or audit events.
 
-### 8.2. Phân phối và tiếp nhận
+### 8.2. Distribution and Onboarding
 
-Người nhận chỉ nên thấy secret khi thực sự cần. Với API key hoặc mã khôi phục, hiển thị một lần và yêu cầu lưu trong password manager hoặc secret store được phê duyệt. Với service secret, cấp trực tiếp cho workload qua danh tính được xác thực. Tránh gửi secret trong email, chat, issue tracker hoặc file đính kèm không có bảo vệ phù hợp.
+Recipients should see secrets only when strictly necessary. For API keys or recovery codes, display once and require storage in an approved password manager or secret store. For service secrets, deliver directly to workloads via authenticated identities. Avoid sending secrets via email, chat, issue trackers, or unprotected attachments.
 
-### 8.3. Xoay vòng (rotation)
+### 8.3. Rotation
 
-Rotation thay thế secret cũ bằng secret mới theo quy trình kiểm soát. Một luồng xoay vòng điển hình:
+Rotation replaces an old secret with a new one via a controlled workflow. A typical rotation sequence:
 
-1. Tạo secret mới và đăng ký phiên bản mới.
-2. Cấp secret mới cho workload được phép.
-3. Cập nhật consumer và xác nhận hoạt động bằng secret mới.
-4. Theo dõi để phát hiện consumer còn dùng secret cũ.
-5. Thu hồi secret cũ sau thời gian chuyển tiếp đã định.
-6. Kiểm tra không còn bản sao hoặc dependency đang dùng phiên bản cũ.
-7. Ghi nhận kết quả và cập nhật lịch xoay vòng.
+1. Generate a new secret and register the new version.
+2. Deliver the new secret to authorized workloads.
+3. Update consumers and verify functionality with the new secret.
+4. Monitor to detect any consumers still using the old secret.
+5. Revoke the old secret after the defined transition window.
+6. Verify no copies or dependencies still rely on the old version.
+7. Record the result and update the rotation schedule.
 
-Không phải loại secret nào cũng có thể tồn tại song song. Với khóa ký token, có thể cần công bố public key mới trước, ký bằng khóa mới và giữ public key cũ trong thời gian token cũ còn hiệu lực. Với mật khẩu người dùng, quy trình đổi mật khẩu khác với xoay API key tự động. Với seed TOTP, thay seed cần một quy trình đăng ký authenticator mới và thu hồi seed cũ.
+Not all secret types can coexist in parallel. For token-signing keys, you may need to publish the new public key first, sign with the new key, and keep the old public key available while old tokens remain valid. User password changes differ from automated API key rotation. Rotating a TOTP seed requires enrolling a new authenticator and revoking the old seed.
 
-### 8.4. Thu hồi khẩn cấp
+### 8.4. Emergency Revocation
 
-Khi secret bị nghi ngờ lộ:
+When a secret is suspected of exposure:
 
-- Xem secret là đã bị xâm phạm cho đến khi chứng minh ngược lại.
-- Thu hồi hoặc vô hiệu hóa secret qua nguồn có thẩm quyền.
-- Xoay hoặc tạo secret thay thế từ nguồn tin cậy.
-- Thu hồi token, phiên hoặc credential phát sinh từ secret nếu cần.
-- Kiểm tra log sử dụng, IP/thiết bị, scope và tài nguyên bị truy cập.
-- Xác định thời điểm lộ, thời điểm sử dụng cuối và phạm vi ảnh hưởng.
-- Thông báo cho các chủ thể chịu trách nhiệm theo quy trình sự cố.
-- Lưu bằng chứng mà không sao chép giá trị secret vào báo cáo.
-- Kiểm tra secret có còn trong cache, bản sao lưu, artifact, image hoặc lịch sử repository hay không.
+- Treat the secret as compromised until proven otherwise.
+- Revoke or disable the secret at the authoritative source.
+- Rotate or issue a replacement secret from a trusted source.
+- Revoke derived tokens, sessions, or credentials as needed.
+- Inspect usage logs, IPs/devices, scopes, and accessed resources.
+- Determine exposure window, last usage time, and impact scope.
+- Notify responsible parties per incident workflows.
+- Preserve evidence without copying raw secret values into reports.
+- Check whether the secret remains in caches, backups, artifacts, images, or repository history.
 
-Chỉ xóa file chứa secret khỏi nhánh hiện tại không đủ xử lý sự cố. Secret có thể còn trong Git history, fork, cache, artifact, log và bản sao của người dùng. Điều quan trọng là thu hồi giá trị đã lộ và xác minh mọi consumer đã chuyển sang giá trị mới.
+Simply deleting a secret file from the current branch does not resolve the incident. Secrets can persist in Git history, forks, caches, artifacts, logs, and user copies. The priority is revoking the exposed value and verifying all consumers have switched to the replacement.
 
-### 8.5. Hết hạn và hủy an toàn
+### 8.5. Expiration and Secure Destruction
 
-Khi secret không còn cần thiết, thu hồi quyền, xóa bản lưu theo chính sách, hủy hoặc vô hiệu hóa khóa liên quan và xác nhận các bản sao lưu được xử lý theo retention. Với khóa trong HSM/KMS, dùng thao tác disable/destroy theo quy trình của nền tảng; cần hiểu rằng việc hủy khóa có thể làm dữ liệu đã mã hóa không thể khôi phục.
+When a secret is no longer needed, revoke permissions, purge stored copies per policy, destroy or disable associated keys, and ensure backups follow retention rules. For HSM/KMS keys, use platform disable/destroy operations; understand that destroying a key may render encrypted data unrecoverable.
 
-Không xóa khóa giải mã trước khi xác nhận dữ liệu, backup và nghĩa vụ lưu trữ đã được xử lý. Không giữ khóa vô thời hạn chỉ vì chưa biết ai đang dùng; cần xác định owner và dependency để đóng vòng đời có kiểm soát.
+Never delete a decryption key before confirming dependent data, backups, and retention obligations are addressed. Conversely, do not retain keys indefinitely merely because usage is unknown; identify owners and dependencies to retire them cleanly.
 
-## 9. Các điểm rò rỉ thường gặp
+## 9. Common Leak Points
 
-Secret thường bị lộ ở nơi không được xem là kho secret. Review cần kiểm tra toàn bộ đường đi của dữ liệu.
+Secrets often leak in places not considered secret stores. Reviews must inspect the entire data path.
 
-| Vị trí | Cách rò rỉ | Kiểm soát cần xem xét |
+| Location | How Leaks Happen | Controls to Consider |
 |---|---|---|
-| Git repository | Commit file `.env`, private key, token hoặc cấu hình | Secret scanning, pre-commit, CI scan, thu hồi ngay khi phát hiện |
-| CI/CD | Log command, build argument, artifact, cache | Masking, OIDC federation, quyền pipeline tối thiểu, artifact hygiene |
-| Container image | Secret nằm trong layer hoặc history | Build không nhận secret qua layer, mount lúc runtime |
-| Log ứng dụng | In header Authorization, cookie, exception hoặc request body | Redaction tại nguồn, allowlist field, kiểm thử log |
-| APM/tracing | Ghi URL, header, span attribute hoặc payload | Scrub dữ liệu nhạy cảm và giới hạn quyền truy cập |
-| Browser/mobile | Secret trong bundle, source map, binary hoặc local storage | Không nhúng secret chung; dùng flow dành cho public client |
-| Crash dump | Memory có token, key hoặc password | Hạn chế dump, kiểm soát truy cập, retention và xử lý sau sự cố |
-| Ticket/chat/email | Nhân viên dán secret để nhờ hỗ trợ | Hướng dẫn không chia sẻ, công cụ gửi secret có thời hạn |
-| Backup/export | Bản sao có secret cũ hoặc khóa bọc | Mã hóa, quyền riêng, retention, kiểm tra restore |
-| Metrics/analytics | Secret vô tình trở thành label hoặc event property | Không đưa secret vào label, lọc trước khi gửi |
-| Shell/process list | Secret nằm trong argument hoặc history | Tránh truyền secret qua command line, bảo vệ shell history |
-| Test fixture | Credential production được dùng trong test | Dữ liệu giả, secret riêng theo môi trường, tự động thu hồi |
+| Git repository | Committing `.env` files, private keys, tokens, or configs | Secret scanning, pre-commit hooks, CI scans, immediate revocation on detection |
+| CI/CD | Command logs, build args, artifacts, caches | Masking, OIDC federation, least-privilege pipelines, artifact hygiene |
+| Container image | Secrets baked into layers or history | Never pass secrets into image layers; mount at runtime |
+| Application logs | Printing `Authorization` headers, cookies, exceptions, or request bodies | Source redaction, field allowlists, log testing |
+| APM/tracing | Recording URLs, headers, span attributes, or payloads | Scrub sensitive data and restrict access |
+| Browser/mobile | Secrets in bundles, source maps, binaries, or local storage | Never embed shared secrets; use public-client flows |
+| Crash dumps | Memory containing tokens, keys, or passwords | Restrict dumps, control access, manage retention and post-incident cleanup |
+| Tickets/chat/email | Staff pasting secrets for troubleshooting | Guidance against sharing, time-limited secret-sharing tools |
+| Backups/exports | Copies holding old secrets or wrapping keys | Encryption, separate permissions, retention, restore verification |
+| Metrics/analytics | Secrets accidentally placed in labels or event properties | Exclude secrets from labels, filter before emission |
+| Shell/process lists | Secrets passed in arguments or command history | Avoid CLI secret arguments, protect shell history |
+| Test fixtures | Production credentials used in tests | Synthetic fixtures, per-environment secrets, automated cleanup |
 
-### 9.1. Log và telemetry
+### 9.1. Logs and Telemetry
 
-Không ghi password, seed MFA, API key, OAuth client secret, access/refresh token, session cookie, private key hoặc mã khôi phục. Nếu cần điều tra, ghi metadata an toàn như secret ID, actor ID, action, result, timestamp, source và correlation ID.
+Never log passwords, MFA seeds, API keys, OAuth client secrets, access/refresh tokens, session cookies, private keys, or recovery codes. When needed for investigation, log safe metadata such as secret ID, actor ID, action, result, timestamp, source, and correlation ID.
 
-Redaction phải được thực hiện càng gần nguồn dữ liệu càng tốt. Chỉ dựa vào bộ lọc ở hệ thống log cuối có thể bỏ sót bản sao trong message queue, agent hoặc trace exporter. Dùng allowlist các trường được phép ghi thay vì ghi toàn bộ object rồi cố xóa trường nhạy cảm.
+Redaction must happen as close to the data source as possible. Relying solely on filters at the final log sink leaves copies exposed inside message queues, agents, or trace exporters. Allowlist permitted fields rather than logging entire objects and attempting to strip sensitive keys.
 
-Cần kiểm thử cả đường lỗi. Exception, retry log, debug mode và audit event thường chứa dữ liệu mà log bình thường đã che.
+Test error paths as well. Exceptions, retry logs, debug modes, and audit events frequently contain data scrubbed from normal logs.
 
-### 9.2. Repository và lịch sử commit
+### 9.2. Repositories and Commit History
 
-Secret scanner có thể phát hiện mẫu phổ biến nhưng không chứng minh repository không có secret. Kết hợp scanner với quy tắc review, quyền ghi, branch protection và kiểm tra lịch sử khi cần. Khi scanner phát hiện một secret thật:
+Secret scanners catch common patterns but cannot prove a repository is secret-free. Combine scanners with review rules, write permissions, branch protection, and history checks when needed. When a scanner flags a real secret:
 
-1. Xác minh loại secret và owner mà không phát tán giá trị.
-2. Thu hồi hoặc xoay secret ngay.
-3. Kiểm tra log và hoạt động sử dụng.
-4. Xác định artifact, fork, cache và người đã truy cập.
-5. Dọn dữ liệu khỏi nơi lưu trữ theo quy trình, nhưng không coi việc rewrite history là biện pháp thay thế thu hồi.
-6. Bổ sung kiểm soát để ngăn tái diễn.
+1. Confirm secret type and owner without spreading the value.
+2. Revoke or rotate the secret immediately.
+3. Inspect logs and usage activity.
+4. Identify affected artifacts, forks, caches, and readers.
+5. Purge data from storage per process, but never treat history rewriting as a substitute for revocation.
+6. Add controls to prevent recurrence.
 
-### 9.3. Pipeline và artifact
+### 9.3. Pipelines and Artifacts
 
-Pipeline thường có quyền cao và có thể truy cập nhiều môi trường. Review cần kiểm tra quyền của người có thể sửa pipeline, dependency, runner và workflow. Một pull request không đáng tin cậy không được phép đọc secret production chỉ vì pipeline có quyền đó.
+Pipelines typically carry high privileges across multiple environments. Reviews must examine who can edit pipelines, dependencies, runners, and workflows. Untrusted pull requests must never access production secrets merely because the pipeline holds those rights.
 
-Không đưa secret vào Docker build argument hoặc image layer. Không in toàn bộ environment khi debug. Không dùng artifact chứa `.env`, keystore hoặc file cấu hình thật. Cân nhắc ephemeral runner, short-lived credential và tách pipeline build khỏi pipeline deploy production.
+Never pass secrets via Docker build args or image layers. Never dump full environments during debugging. Never distribute artifacts holding `.env` files, keystores, or real configs. Consider ephemeral runners, short-lived credentials, and separating build pipelines from production deploy pipelines.
 
-## 10. Bảo vệ secret trong runtime
+## 10. Protecting Secrets at Runtime
 
-Secret có thể bị lộ sau khi đã được cấp hợp lệ. Khi ứng dụng đang chạy, giá trị có thể xuất hiện trong heap, native memory, file tạm, swap, crash dump hoặc công cụ debug.
+A secret can still leak after legitimate delivery. While running, values can sit in the heap, native memory, temp files, swap, crash dumps, or debugging tools.
 
-Các câu hỏi cần đặt ra:
+Questions to ask:
 
-- Secret được nạp khi khởi động hay lấy theo nhu cầu?
-- Giá trị tồn tại trong memory bao lâu?
-- Có cache không? Cache có thời hạn và cơ chế xóa không?
-- Secret có bị copy qua nhiều object hoặc thread không?
-- Có endpoint debug/actuator cho phép dump cấu hình không?
-- Ai có thể attach debugger hoặc đọc process memory?
-- Crash dump được lưu ở đâu, ai có thể tải và khi nào bị xóa?
-- Khi workload dừng, secret có bị lưu trong volume hoặc file tạm không?
-- Secret có bị serialize vào session, queue hoặc retry payload không?
+- Is the secret loaded at startup or fetched on demand?
+- How long does the value remain in memory?
+- Is it cached? Do caches have expirations and eviction mechanisms?
+- Is the secret copied across multiple objects or threads?
+- Do debug/actuator endpoints expose configuration dumps?
+- Who can attach a debugger or read process memory?
+- Where are crash dumps stored, who can download them, and when are they deleted?
+- When a workload stops, do secrets linger in volumes or temp files?
+- Are secrets serialized into sessions, queues, or retry payloads?
 
-Nên giảm số lần copy, giới hạn thời gian tồn tại, không đưa secret vào exception và tránh giữ giá trị trong object sống lâu hơn cần thiết. Việc xóa memory trong runtime managed như JVM có thể không bảo đảm xóa mọi bản sao do garbage collection, string immutability và tối ưu hóa runtime. Vì vậy, kiểm soát quyền truy cập process, hạn chế dump và giảm thời gian tồn tại thường quan trọng hơn tuyên bố rằng ứng dụng đã “zeroize” hoàn toàn.
+Minimize copies, bound lifetimes, keep secrets out of exceptions, and avoid retaining values in long-lived objects. Zeroizing memory in managed runtimes like the JVM cannot guarantee wiping every copy due to garbage collection, string immutability, and runtime optimizations. Consequently, process access controls, restricting dumps, and shortening lifetimes are often more reliable than claiming an app completely “zeroizes” memory.
 
-## 11. Quản trị khóa và thuật toán
+## 11. Key Governance and Algorithms
 
-Secret review phải xem cả thuật toán, cách sử dụng và quyền thao tác khóa. Một thuật toán mạnh vẫn có thể thất bại nếu nonce bị dùng lại, khóa bị lộ hoặc policy cho phép workload không phù hợp thực hiện decrypt.
+Secret review must evaluate algorithms, usage patterns, and key operation permissions. A strong algorithm still fails if nonces are reused, keys leak, or policies permit inappropriate workloads to call `decrypt`.
 
-### 11.1. Phân tách khóa theo mục đích
+### 11.1. Separating Keys by Purpose
 
-Dùng khóa khác nhau cho:
+Use distinct keys for:
 
-- Ký token và assertion.
-- Mã hóa dữ liệu và backup.
-- Xác thực webhook.
-- Xác thực client hoặc workload.
-- Dẫn xuất key theo từng tenant hoặc ứng dụng.
+- Signing tokens and assertions.
+- Encrypting data and backups.
+- Authenticating webhooks.
+- Authenticating clients or workloads.
+- Deriving per-tenant or per-application keys.
 
-Không tái sử dụng khóa giữa môi trường production và non-production. Gắn metadata về thuật toán, key ID, mục đích, chủ sở hữu, thời hạn và trạng thái. Bên xác minh phải có cách nhận biết key ID và từ chối thuật toán ngoài allowlist.
+Never reuse keys across production and non-production environments. Attach metadata for algorithm, key ID, purpose, owner, expiry, and status. Verifiers must identify key IDs and reject algorithms outside the allowlist.
 
-### 11.2. Quản lý khóa ký token
+### 11.2. Managing Token-Signing Keys
 
-Với JWT hoặc assertion:
+For JWTs or assertions:
 
-- Khóa riêng ký phải nằm trong ranh giới bảo vệ thích hợp.
-- Bên xác minh dùng public key lấy từ nguồn tin cậy.
-- Kiểm tra `alg` theo cấu hình cho phép; không tin thuật toán do token tự khai báo.
-- Xác minh `iss`, `aud`, `exp`, `nbf` và claim cần thiết.
-- Có quy trình phát hành, công bố, xoay vòng và thu hồi khóa.
-- Không để public key cũ bị loại trước khi token hợp lệ hết hạn nếu thiết kế cần xác minh token cũ.
-- Nếu khóa riêng bị lộ, thu hồi khóa, phát hành khóa mới và xử lý token đã ký bằng khóa cũ.
+- Signing private keys must reside inside appropriate protection boundaries.
+- Verifiers obtain public keys from trusted sources.
+- Validate `alg` against allowed configurations; never trust token-asserted algorithms.
+- Verify `iss`, `aud`, `exp`, `nbf`, and required claims.
+- Maintain processes for issuance, publication, rotation, and revocation.
+- Do not drop old public keys before valid tokens expire if design requires verifying existing tokens.
+- If a private key leaks, revoke the key, issue a new one, and address tokens signed by the old key.
 
-Không đưa private key vào JWKS. JWKS công khai chỉ chứa public key và metadata công khai cần thiết.
+Never put private keys into JWKS. Public JWKS endpoints hold only public keys and necessary public metadata.
 
-### 11.3. Khóa mã hóa và quyền decrypt
+### 11.3. Encryption Keys and Decryption Permissions
 
-Quyền decrypt thường nhạy cảm hơn quyền đọc ciphertext. Một ứng dụng có thể không cần quyền quản lý KEK nhưng vẫn cần quyền yêu cầu giải mã một loại dữ liệu. Cần giới hạn theo resource, context, tenant và mục đích.
+Decryption permission is often more sensitive than ciphertext read access. An application might not need KEK management rights yet still need permission to request decryption for a data class. Scope permissions by resource, context, tenant, and purpose.
 
-Dùng audit log cho thao tác encrypt/decrypt, rotate, disable và destroy. Cảnh báo khi một workload đọc lượng secret bất thường, truy cập ngoài thời gian hoặc gọi KMS từ vị trí không mong đợi.
+Audit encrypt/decrypt, rotate, disable, and destroy operations. Alert when a workload reads anomalous secret volumes, accesses outside normal hours, or calls KMS from unexpected locations.
 
-### 11.4. Xoay vòng khóa và tương thích dữ liệu
+### 11.4. Key Rotation and Data Compatibility
 
-Xoay KEK có thể chỉ cần bọc lại DEK mà không phải mã hóa lại toàn bộ dữ liệu, tùy kiến trúc. Xoay DEK hoặc khóa dữ liệu có thể yêu cầu mã hóa lại dữ liệu. Phải lập kế hoạch cho dữ liệu đang hoạt động, bản sao lưu, cache và consumer chưa nâng cấp.
+Rotating a KEK may only require re-wrapping DEKs without re-encrypting all data, depending on architecture. Rotating DEKs or data keys may require re-encrypting data. Plan for active data, backups, caches, and un-upgraded consumers.
 
-Không xóa key version cũ trước khi xác nhận dữ liệu cần giải mã đã được chuyển hoặc không còn cần thiết. Ngược lại, không giữ key version đã bị xâm phạm hoạt động chỉ để duy trì tương thích.
+Never delete old key versions before confirming data requiring decryption has been migrated or is no longer needed. Conversely, never keep a compromised key version active merely to preserve compatibility.
 
-## 12. Quy trình thực hiện một secret review
+## 12. Executing a Secret Review
 
-Một cuộc review có thể được thực hiện theo các bước sau.
+A review can follow these steps:
 
-### Bước 1: Xác định phạm vi
+### Step 1: Define Scope
 
-Ghi rõ ứng dụng, môi trường, tenant, hành trình xác thực và loại secret cần xem xét. Bao gồm cả hệ thống bên ngoài như IdP, KMS, CI/CD, log platform và nhà cung cấp MFA nếu có liên quan.
+Specify applications, environments, tenants, authentication journeys, and secret types under review. Include external systems such as IdPs, KMS, CI/CD, log platforms, and MFA providers where relevant.
 
-### Bước 2: Thu thập sơ đồ và danh mục
+### Step 2: Gather Diagrams and Inventories
 
-Yêu cầu sơ đồ luồng secret, danh sách secret ID, owner, workload consumer, quyền truy cập, nơi lưu, thời hạn và cách xoay vòng. Không yêu cầu gửi giá trị thật của secret cho người review.
+Request secret flow diagrams, lists of secret IDs, owners, consumer workloads, access policies, storage locations, expiries, and rotation methods. Never ask for actual secret values to be sent to the reviewer.
 
-### Bước 3: Kiểm tra thiết kế lưu trữ
+### Step 3: Inspect Storage Design
 
-Xác định loại dữ liệu có cần khôi phục hay chỉ cần xác minh. Kiểm tra password hashing, mã hóa AEAD, quản lý nonce, KMS/HSM, tách khóa, quyền decrypt và backup.
+Identify which data needs recovery versus verification only. Inspect password hashing, AEAD encryption, nonce management, KMS/HSM usage, key separation, decryption permissions, and backups.
 
-### Bước 4: Kiểm tra quyền và đường phân phối
+### Step 4: Inspect Permissions and Distribution Paths
 
-Đánh giá workload identity, IAM policy, quyền của operator, CI/CD, secret manager, container và môi trường phát triển. Kiểm tra xem một workload có thể lấy secret của workload khác không.
+Evaluate workload identities, IAM policies, operator rights, CI/CD, secret managers, containers, and development environments. Check whether one workload can fetch another workload's secrets.
 
-### Bước 5: Kiểm tra cách sử dụng
+### Step 5: Inspect Usage
 
-Xác định secret có bị nhúng ở client, dùng sai audience/scope, chia sẻ giữa môi trường hoặc tồn tại lâu hơn cần thiết không. Kiểm tra token bearer, client authentication và các luồng ký/xác minh.
+Check whether secrets are embedded in clients, used with overly broad audiences/scopes, shared across environments, or retained longer than needed. Review bearer tokens, client authentication, and signing/verification flows.
 
-### Bước 6: Kiểm tra điểm rò rỉ
+### Step 6: Inspect Leak Points
 
-Dùng secret scanner và kiểm tra cấu hình log, trace, crash dump, repository, artifact, ticket, backup và test fixture. Không sao chép secret tìm được vào báo cáo.
+Use secret scanners and inspect configs for logs, traces, crash dumps, repositories, artifacts, tickets, backups, and test fixtures. Never copy discovered secrets into reports.
 
-### Bước 7: Kiểm tra vòng đời
+### Step 7: Inspect Lifecycle
 
-Xác minh owner, expiry, rotation, revocation, break-glass, quy trình xử lý lộ lọt và việc dọn các bản sao cũ. Thử diễn tập xoay vòng hoặc thu hồi trong môi trường an toàn.
+Verify owners, expirations, rotation, revocation, break-glass procedures, leak response runbooks, and cleanup of old copies. Test rotation or revocation drills in safe environments.
 
-### Bước 8: Ghi nhận phát hiện và xác minh khắc phục
+### Step 8: Document Findings and Verify Remediation
 
-Mỗi phát hiện cần có bằng chứng đã che secret, tài sản bị ảnh hưởng, đường khai thác, hậu quả, mức độ nghiêm trọng, owner và thời hạn xử lý. Sau khi sửa, kiểm tra lại bằng hành vi thực tế và log kiểm toán.
+Each finding needs redacted evidence, affected assets, attack paths, impact, severity, owner, and due date. After fixes, verify through live behavior and audit logs.
 
-## 13. Ví dụ review một confidential client
+## 13. Example: Reviewing a Confidential Client
 
-Giả sử một backend gọi authorization server để lấy token truy cập API. Backend là confidential client và có client secret.
+Suppose a backend calls an authorization server to obtain API access tokens. The backend is a confidential client holding a client secret.
 
-### 13.1. Thiết kế có vấn đề
+### 13.1. Problematic Design
 
 ~~~yaml
 oauth:
@@ -514,9 +514,9 @@ oauth:
   client_secret: "REAL_SECRET_VALUE"
 ~~~
 
-Nếu file này được commit vào repository, secret có thể tồn tại trong lịch sử Git, fork, CI cache và artifact. Nếu cùng giá trị được dùng ở staging và production, một sự cố ở staging có thể ảnh hưởng production. Nếu backend ghi toàn bộ cấu hình khi khởi động, secret còn có thể đi vào log.
+If this file is committed to a repository, the secret can persist in Git history, forks, CI caches, and artifacts. If the same value is shared across staging and production, a staging incident can compromise production. If the backend logs its full configuration at startup, the secret also enters logs.
 
-### 13.2. Thiết kế được cải thiện
+### 13.2. Improved Design
 
 ~~~yaml
 oauth:
@@ -525,166 +525,165 @@ oauth:
   client_secret_ref: "secret://production/workforce-api/oauth-client"
 ~~~
 
-Backend lấy secret qua danh tính workload và policy chỉ cho phép đọc đúng secret trong môi trường production. Secret manager ghi audit event cho thao tác đọc nhưng không ghi giá trị. Secret có owner, thời hạn và quy trình rotation. CI/CD dùng danh tính federation ngắn hạn để deploy và không cần lưu một cloud access key dài hạn.
+The backend fetches the secret via workload identity under a policy permitting reads only for that exact secret in production. The secret manager logs an audit event for the read without logging the value. The secret has an owner, expiration, and rotation process. CI/CD deploys using short-lived federated identities and stores no long-lived cloud access keys.
 
-Nếu authorization server hỗ trợ, tổ chức có thể đánh giá private_key_jwt hoặc mTLS để xác thực confidential client. Khóa riêng cần được bảo vệ trong KMS/HSM hoặc môi trường phù hợp; public key được đăng ký theo quy trình có kiểm soát.
+If supported by the authorization server, the organization can evaluate `private_key_jwt` or mTLS for confidential client authentication. Private keys must be protected in KMS/HSM or suitable environments; public keys are registered via governed workflows.
 
-### 13.3. Kế hoạch xử lý khi secret bị lộ
+### 13.3. Leak Response Plan
 
-Nếu phát hiện secret trong commit:
+If a secret is discovered in a commit:
 
-1. Xác định client ID và secret ID liên quan mà không dán giá trị vào ticket.
-2. Thu hồi hoặc thay thế client secret tại authorization server.
-3. Cấp secret mới và cập nhật secret manager.
-4. Triển khai backend, xác minh token mới được cấp đúng.
-5. Thu hồi token hoặc grant có thể bị ảnh hưởng theo khả năng của hệ thống.
-6. Kiểm tra audit log, token issuance và API access trong khoảng thời gian nghi ngờ.
-7. Kiểm tra log, artifact, fork và cache; xử lý các bản sao theo quy trình.
-8. Bổ sung scanner, rule review và quyền CI/CD để ngăn tái diễn.
+1. Identify the affected client ID and secret ID without pasting the value into tickets.
+2. Revoke or replace the client secret at the authorization server.
+3. Issue a new secret and update the secret manager.
+4. Deploy the backend and verify new tokens are issued properly.
+5. Revoke potentially affected tokens or grants within system capabilities.
+6. Inspect audit logs, token issuance, and API access during the suspected window.
+7. Check logs, artifacts, forks, and caches; handle copies per procedure.
+8. Add scanners, review rules, and CI/CD permission constraints to prevent recurrence.
 
-Không được xem việc xóa dòng khỏi commit mới là hoàn tất. Secret đã xuất hiện trong repository phải được coi là có khả năng đã bị sao chép.
+Never consider removing a line from a new commit as complete. Any secret committed to a repository must be treated as potentially copied.
 
-## 14. Kiểm thử kiểm soát secret
+## 14. Testing Secret Controls
 
-Một thiết kế chỉ có giá trị khi có thể kiểm chứng. Có thể xây dựng các nhóm kiểm thử sau:
+A design has value only when verifiable. Build the following test suites:
 
-| Nhóm kiểm thử | Tình huống | Kết quả mong đợi |
+| Test Group | Scenario | Expected Result |
 |---|---|---|
-| Quyền truy cập | Workload A yêu cầu secret của workload B | Bị từ chối và có audit event |
-| Môi trường | Workload staging yêu cầu secret production | Bị từ chối |
-| Secret hết hạn | Workload sử dụng secret đã hết hạn | Bị từ chối hoặc yêu cầu cấp mới theo policy |
-| Thu hồi | Secret bị thu hồi nhưng consumer vẫn giữ cache | Consumer ngừng chấp nhận trong giới hạn đã định |
-| Rotation | Hai phiên bản tồn tại trong thời gian chuyển tiếp | Consumer chuyển sang phiên bản mới, phiên bản cũ bị thu hồi đúng lúc |
-| Logging | Gửi request lỗi có Authorization header | Log không chứa token hoặc secret |
-| CI/CD | Pipeline từ pull request không tin cậy yêu cầu secret production | Không được cấp secret |
-| Container | Quét image và layer sau build | Không tìm thấy secret triển khai |
-| Backup | Khôi phục bản sao có secret đã thu hồi | Secret cũ không được kích hoạt lại |
-| KMS/HSM | Workload ngoài policy yêu cầu decrypt/sign | Thao tác bị từ chối và ghi audit |
-| Phát hiện lộ | Scanner tìm thấy secret giả lập trong repository test | Pipeline cảnh báo hoặc chặn theo policy |
-| Khôi phục sự cố | Secret bị nghi ngờ lộ và cần xoay khẩn cấp | Có thể thu hồi, thay thế và xác minh consumer |
+| Access control | Workload A requests Workload B's secret | Denied with an audit event |
+| Environment | Staging workload requests production secret | Denied |
+| Expired secret | Workload uses an expired secret | Denied or re-issuance required per policy |
+| Revocation | Secret is revoked while consumer holds cache | Consumer stops accepting within defined bound |
+| Rotation | Two versions coexist during transition | Consumers switch to new version; old version revoked on schedule |
+| Logging | Send failed request containing `Authorization` header | Logs contain no token or secret |
+| CI/CD | Pipeline from untrusted pull request requests production secret | Secret is not granted |
+| Container | Scan image and layers post-build | No deployment secrets found |
+| Backup | Restore snapshot containing revoked secret | Old secret is not reactivated |
+| KMS/HSM | Out-of-policy workload calls decrypt/sign | Operation denied and audited |
+| Leak detection | Scanner spots synthetic secret in test repository | Pipeline alerts or blocks per policy |
+| Incident recovery | Secret suspected leaked requiring emergency rotation | Can revoke, replace, and verify consumers |
 
-Kiểm thử không nên dùng secret production thật. Tạo fixture riêng, có thời hạn, scope nhỏ và quy trình tự động dọn dẹp. Với kiểm thử quyền, xác minh cả trường hợp được phép lẫn bị từ chối; một hệ thống chỉ kiểm tra happy path sẽ bỏ sót lỗi phân quyền.
+Tests must never use real production secrets. Create dedicated, short-lived, narrowly scoped fixtures with automated cleanup. For access tests, verify both allowed and denied cases; testing only happy paths misses authorization flaws.
 
-## 15. Đánh giá phát hiện và mức độ nghiêm trọng
+## 15. Rating Findings and Severity
 
-Mức độ phát hiện nên dựa trên khả năng khai thác, phạm vi quyền, thời hạn, mức độ phơi lộ và tác động nghiệp vụ.
+Finding severity should reflect exploitability, privilege scope, lifetime, exposure, and business impact.
 
-| Mức độ | Ví dụ | Hành động gợi ý |
+| Severity | Examples | Suggested Action |
 |---|---|---|
-| Critical | Khóa riêng ký token production bị lộ; secret quản trị toàn hệ thống có thể truy cập công khai | Thu hồi/disable ngay, xử lý sự cố, đánh giá token và dữ liệu bị ảnh hưởng |
-| High | Client secret production dùng chung nhiều môi trường; workload không liên quan đọc được seed MFA | Hạn chế quyền, xoay secret, kiểm tra truy cập và mở rộng phạm vi điều tra |
-| Medium | Secret có thời hạn dài, rotation thủ công khó kiểm soát hoặc log có thể lộ một phần token | Lập kế hoạch khắc phục có hạn, giảm scope và bổ sung kiểm thử |
-| Low | Metadata hoặc quy trình quản lý thiếu owner nhưng chưa có đường truy cập trái phép | Bổ sung owner, inventory, expiry và quy trình kiểm soát |
+| Critical | Production token-signing private key exposed; system-wide admin secret publicly accessible | Revoke/disable immediately, trigger incident response, assess affected tokens and data |
+| High | Production client secret shared across environments; unrelated workload can read MFA seeds | Restrict permissions, rotate secrets, audit access, expand investigation scope |
+| Medium | Long-lived secret, error-prone manual rotation, or logs exposing partial tokens | Schedule timed remediation, reduce scope, add tests |
+| Low | Metadata or management workflow missing owner without unauthorized access path | Add owner, inventory, expiry, and governance workflows |
 
-Đây là khung tham khảo. Tổ chức cần dùng thang mức độ và SLA phản ứng phù hợp với quy trình quản trị rủi ro của mình. Một secret có quyền nhỏ nhưng tồn tại trên hàng nghìn thiết bị có thể có phạm vi ảnh hưởng lớn; một secret có quyền cao nhưng được bảo vệ trong HSM và có kiểm soát chặt vẫn cần đánh giá theo threat model cụ thể.
+This is a reference framework. Organizations must apply severity scales and response SLAs aligned with their risk management processes. A low-privilege secret distributed across thousands of devices may still carry a wide blast radius; a high-privilege secret protected inside an HSM with strict controls still needs evaluation against the specific threat model.
 
-### 15.1. Nội dung một finding tốt
+### 15.1. Contents of a Good Finding
 
-Một finding cần có:
+A finding requires:
 
-- Tiêu đề mô tả vấn đề và tài sản.
-- Mô tả ngắn đường khai thác.
-- Bằng chứng đã che hoặc thay thế giá trị secret.
-- Chủ thể có thể khai thác và điều kiện cần có.
-- Hậu quả đối với xác thực, token, phiên hoặc dữ liệu.
-- Phạm vi ảnh hưởng và mức độ nghiêm trọng.
-- Biện pháp khắc phục ưu tiên và biện pháp giảm thiểu tạm thời.
-- Người chịu trách nhiệm và thời hạn xử lý.
-- Kết quả xác minh sau khắc phục.
+- Title describing the issue and asset.
+- Brief description of the attack path.
+- Redacted or substituted secret evidence.
+- Threat actor and required preconditions.
+- Impact on authentication, tokens, sessions, or data.
+- Blast radius and severity.
+- Prioritized remediation and temporary mitigations.
+- Accountable owner and due date.
+- Post-remediation verification results.
 
-Không đưa giá trị secret, token còn hiệu lực hoặc thông tin cho phép tái tạo secret vào finding. Bằng chứng phải đủ để tái hiện vấn đề trong môi trường kiểm soát mà không tạo thêm bản sao secret.
+Never include raw secret values, active tokens, or information enabling secret reconstruction in findings. Evidence must suffice to reproduce the issue in a controlled environment without creating another copy of the secret.
 
-## 16. Tình huống thực tế: API key bị lộ qua log
+## 16. Real-World Scenario: API Key Leaked via Logs
 
-Một dịch vụ xác thực gọi hệ thống kiểm tra rủi ro bằng API key. Khi nhà cung cấp trả về HTTP 500, middleware ghi toàn bộ request headers vào log để debug. Header `Authorization` chứa API key. Log được gửi đến nền tảng quan sát mà nhiều nhóm kỹ thuật có quyền đọc.
+An authentication service calls a risk-scoring system using an API key. When the provider returns HTTP 500, middleware dumps all request headers into logs for debugging. The `Authorization` header contains the API key. Logs are shipped to an observability platform accessible by many engineering teams.
 
-Phân tích:
+Analysis:
 
-1. Secret được cấp đúng và lưu đúng trong secret manager, nhưng bị lộ ở bước sử dụng.
-2. Phạm vi người có thể đọc log rộng hơn phạm vi được phép sử dụng API key.
-3. Việc lỗi 500 kích hoạt logging làm đường rò rỉ chỉ xuất hiện trong tình huống bất thường.
-4. API key có thể tiếp tục hoạt động sau khi log bị lộ nếu không có expiry hoặc rotation.
-5. Không thể kết luận key chưa bị lạm dụng chỉ vì chưa có cảnh báo.
+1. The secret was provisioned and stored properly in a secret manager, yet leaked at usage time.
+2. Log readers cover a wider audience than principals authorized to use the API key.
+3. Logging triggered only on 500 errors meant the leak path surfaced only under anomalous conditions.
+4. The API key could remain active after log exposure if it lacked expiration or rotation.
+5. One cannot assume the key wasn't abused merely because no alerts fired.
 
-Cách xử lý:
+Resolution:
 
-- Thu hồi hoặc xoay API key và xác minh dịch vụ dùng key mới.
-- Kiểm tra audit log của nhà cung cấp và log truy cập nội bộ trong khoảng thời gian nghi ngờ.
-- Giới hạn quyền truy cập log, retention và khả năng export.
-- Sửa middleware theo allowlist, luôn loại bỏ Authorization và cookie.
-- Kiểm thử cả đường lỗi và retry.
-- Thêm secret scanning hoặc rule phát hiện token trong log.
-- Ghi nhận finding và kiểm tra các dịch vụ khác dùng cùng middleware.
+- Revoke or rotate the API key and verify the service uses the new key.
+- Inspect the provider's audit logs and internal access logs across the suspected window.
+- Restrict log read access, retention, and export capabilities.
+- Fix the middleware using an allowlist, always stripping `Authorization` and cookies.
+- Test error and retry paths.
+- Add secret scanning or rules detecting tokens in logs.
+- Record the finding and inspect other services sharing the same middleware.
 
-Bài học là secret review phải kiểm tra đường đi end-to-end, bao gồm cả lỗi, retry và hệ thống quan sát. Bảo vệ kho lưu trữ mà bỏ qua log không đủ để giữ secret.
+The lesson is that secret reviews must inspect end-to-end paths, including errors, retries, and observability systems. Protecting the vault while ignoring logs is insufficient to keep secrets safe.
 
-## 17. Checklist secret review
+## 17. Secret Review Checklist
 
-Trước khi chấp thuận một thiết kế xác thực, hãy kiểm tra:
+Before approving an authentication design, verify:
 
-- [ ] Đã lập danh mục secret theo loại, owner, môi trường, tenant và workload.
-- [ ] Đã xác định secret nào cần so khớp, secret nào cần khôi phục và secret nào nên giữ trong HSM/KMS.
-- [ ] Mật khẩu được lưu bằng password hashing chuyên dụng với salt riêng; không lưu bản có thể giải mã.
-- [ ] API key và mã khôi phục ngẫu nhiên chỉ lưu verifier khi không cần khôi phục giá trị gốc.
-- [ ] Seed TOTP và secret cần khôi phục được mã hóa có xác thực, khóa bảo vệ tách biệt.
-- [ ] Khóa riêng ký token và TLS được bảo vệ trong ranh giới phù hợp, có kiểm soát sử dụng và thu hồi.
-- [ ] Secret được tạo bằng CSPRNG, có entropy phù hợp và không dùng lại giữa môi trường.
-- [ ] Public client không chứa client secret hoặc khóa chung trong browser/mobile bundle.
-- [ ] Workload dùng danh tính riêng và chỉ nhận secret đúng phạm vi cần thiết.
-- [ ] Quyền đọc, sử dụng, xoay vòng, quản trị và hủy secret được phân tách phù hợp.
-- [ ] Secret không xuất hiện trong repository, image, build artifact, command line hoặc shell history.
-- [ ] Log, trace, metric, exception và crash dump không chứa secret hoặc bearer token.
-- [ ] Có expiry, rotation, revoke, owner và quy trình xử lý khi lộ lọt.
-- [ ] Backup được mã hóa, quyền độc lập và restore không kích hoạt lại secret đã thu hồi.
-- [ ] Có audit log cho thao tác đọc, ký, giải mã, xoay vòng và thu hồi.
-- [ ] Có kiểm thử quyền cho phép/từ chối, rotation, revoke, log redaction và CI/CD.
-- [ ] Finding không chứa giá trị secret; có owner, mức độ và kết quả xác minh.
+- [ ] Secrets are inventoried by type, owner, environment, tenant, and workload.
+- [ ] Identified which secrets require matching, which require recovery, and which belong in HSM/KMS.
+- [ ] Passwords are stored using dedicated password hashing with unique salts; no decryptable copies.
+- [ ] Random API keys and recovery codes store only verifiers when plaintext recovery is unneeded.
+- [ ] TOTP seeds and recoverable secrets use authenticated encryption with separated protection keys.
+- [ ] Token-signing and TLS private keys are kept in appropriate protection boundaries with usage and revocation controls.
+- [ ] Secrets are generated via CSPRNG with adequate entropy and never reused across environments.
+- [ ] Public clients contain no client secrets or shared keys in browser/mobile bundles.
+- [ ] Workloads use dedicated identities and receive only narrowly scoped secrets.
+- [ ] Read, use, rotation, administrative, and destruction permissions are properly separated.
+- [ ] Secrets do not appear in repositories, images, build artifacts, command lines, or shell histories.
+- [ ] Logs, traces, metrics, exceptions, and crash dumps contain no secrets or bearer tokens.
+- [ ] Expiration, rotation, revocation, owners, and leak response workflows exist.
+- [ ] Backups are encrypted with independent keys, and restores do not reactivate revoked secrets.
+- [ ] Audit logs cover read, sign, decrypt, rotate, and revoke operations.
+- [ ] Tests cover allow/deny permissions, rotation, revocation, log redaction, and CI/CD.
+- [ ] Findings contain no raw secret values; include owner, severity, and verification results.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1. Vì sao mật khẩu người dùng thường nên được lưu bằng password hashing thay vì mã hóa có thể giải mã?**
+**1. Why should user passwords typically be stored with password hashing rather than reversible encryption?**
 
-Vì hệ thống chỉ cần xác minh mật khẩu người dùng nhập, không cần lấy lại mật khẩu gốc. Password hashing chuyên dụng làm tăng chi phí dò đoán ngoại tuyến nếu cơ sở dữ liệu bị lộ.
+Because the system only needs to verify the password entered by the user, not recover the original plaintext. Dedicated password hashing raises the cost of offline guessing if the database is leaked.
 
-**2. Vì sao seed TOTP cần được bảo vệ khác với password verifier?**
+**2. Why must TOTP seeds be protected differently from password verifiers?**
 
-Máy chủ cần dùng seed để tính mã TOTP, nên phải có khả năng khôi phục giá trị gốc. Do đó cần mã hóa có xác thực và kiểm soát quyền giải mã.
+The server needs the seed to compute TOTP codes, so it must be able to recover the original value. This requires authenticated encryption and strict access controls on decryption.
 
-**3. Một API key ngẫu nhiên chỉ dùng để xác minh có nhất thiết phải lưu bản rõ không?**
+**3. Does a random API key used strictly for verification need to be stored in plaintext?**
 
-Không. Có thể lưu verifier/hash của phần secret ngẫu nhiên và chỉ hiển thị giá trị đầy đủ khi tạo.
+No. You can store a verifier/hash of the random secret part and display the full value only once at creation.
 
-**4. Vì sao không thể giữ client secret trong ứng dụng mobile?**
+**4. Why can't a client secret be kept safe inside a mobile app?**
 
-Ứng dụng được phân phối đến thiết bị người dùng; người kiểm soát thiết bị có thể phân tích binary, memory hoặc cấu hình. Secret chung nhúng trong ứng dụng không thể được giữ bí mật đáng tin cậy.
+The app is distributed to user devices; anyone controlling a device can inspect the binary, memory, or configuration. A shared secret embedded in the app cannot reliably remain confidential.
 
-**5. Nếu secret đã bị commit lên Git nhưng sau đó bị xóa khỏi file, sự cố đã được xử lý chưa?**
+**5. If a secret was committed to Git and then deleted from the file, is the incident resolved?**
 
-Chưa. Secret có thể còn trong history, fork, cache, artifact và bản sao của người khác. Cần thu hồi/rotation, điều tra việc sử dụng và xử lý các bản sao theo quy trình.
+No. The secret may persist in history, forks, caches, artifacts, and other people's copies. Revocation/rotation, usage investigation, and governed cleanup of copies are required.
 
-**6. Vì sao cần phân biệt quyền đọc secret với quyền sử dụng secret?**
+**6. Why separate permission to read a secret from permission to use a secret?**
 
-Một workload có thể cần thực hiện ký hoặc giải mã mà không cần nhìn thấy khóa riêng. Giới hạn thao tác giúp giảm nguy cơ secret bị trích xuất.
+A workload may need to sign or decrypt without ever seeing the private key. Restricting operations reduces the risk of key extraction.
 
-**7. Rotation khác revocation như thế nào?**
+**7. How does rotation differ from revocation?**
 
-Rotation thay thế secret cũ bằng secret mới theo một quy trình chuyển tiếp. Revocation vô hiệu hóa quyền sử dụng secret. Khi secret bị lộ, cần thu hồi khẩn cấp và cấp giá trị thay thế nếu dịch vụ vẫn cần hoạt động.
+Rotation replaces an old secret with a new one via a transition workflow. Revocation disables the right to use a secret. When a secret is leaked, emergency revocation and issuing a replacement value are required if the service must keep operating.
 
-**8. Vì sao secret scanner không thể chứng minh hệ thống không có secret bị lộ?**
+**8. Why can't a secret scanner prove a system has no leaked secrets?**
 
-Scanner chỉ phát hiện các mẫu và nguồn dữ liệu mà nó có thể kiểm tra. Secret có thể bị che, mã hóa, nằm trong log, artifact, thiết bị hoặc hệ thống bên ngoài.
+Scanners detect only known patterns across data sources they can inspect. Secrets may be obfuscated, encoded, or located in logs, artifacts, devices, or external systems.
 
-**9. Khi khôi phục backup, vì sao không nên tự động kích hoạt lại mọi secret có trong bản sao?**
+**9. When restoring a backup, why shouldn't all secrets in the snapshot be reactivated automatically?**
 
-Bản sao có thể chứa secret đã bị thu hồi hoặc phiên bản cũ. Cần đối chiếu trạng thái hiện hành và chỉ kích hoạt secret được phê duyệt.
+The snapshot may contain revoked secrets or outdated versions. Current state must be reconciled from the authoritative source so only approved secrets remain active.
 
-**10. Điều kiện nào chứng minh một secret review đã hoàn tất?**
+**10. What conditions prove a secret review is complete?**
 
-Danh mục, luồng dữ liệu, quyền truy cập, lưu trữ, phân phối, vòng đời, điểm rò rỉ và kiểm thử đã được đánh giá; phát hiện có bằng chứng an toàn, owner và kế hoạch xử lý; các biện pháp quan trọng đã được xác minh.
+Inventories, data flows, access controls, storage, distribution, lifecycles, leak points, and tests have been evaluated; findings have safe evidence, owners, and remediation plans; and critical controls have been verified.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Secret review phải theo dõi secret trong toàn bộ vòng đời và mọi ranh giới mà nó đi qua. Mỗi loại secret cần cách bảo vệ phù hợp với mục đích: mật khẩu cần password hashing, secret ngẫu nhiên chỉ dùng để xác minh có thể lưu verifier, secret cần khôi phục phải được mã hóa có xác thực, còn khóa riêng quan trọng nên được giữ trong HSM/KMS hoặc ranh giới bảo vệ tương đương.
+Secret review must follow secrets across their entire lifecycle and every boundary they cross. Each secret type needs protection fitted to its purpose: passwords require password hashing, random verification-only secrets can use verifiers, recoverable secrets require authenticated encryption, and critical private keys belong in HSMs/KMS or equivalent boundaries.
 
-Một thiết kế tốt giới hạn quyền theo workload, môi trường và mục đích; không nhúng secret vào client; tránh rò rỉ qua repository, pipeline, log và runtime; có rotation, revocation và audit; đồng thời kiểm thử cả trường hợp được phép lẫn bị từ chối. Khi phát hiện secret bị lộ, cần xem nó là đã bị xâm phạm, thu hồi hoặc thay thế, điều tra việc sử dụng và xử lý các bản sao. Chỉ khi tổ chức kiểm soát được nơi secret tồn tại, ai có thể dùng nó và cách vô hiệu hóa nó thì ranh giới xác thực mới có thể được tin cậy.
-
+A sound design scopes privileges by workload, environment, and purpose; avoids embedding secrets in clients; prevents leaks across repositories, pipelines, logs, and runtime; enforces rotation, revocation, and auditing; and tests both allowed and denied paths. When an exposed secret is discovered, treat it as compromised, revoke or replace it, investigate usage, and clean up copies. Only when an organization controls where secrets exist, who can use them, and how to disable them can authentication boundaries be trusted.

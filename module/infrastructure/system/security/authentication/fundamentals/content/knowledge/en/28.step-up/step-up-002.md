@@ -1,375 +1,375 @@
-# Trigger step-up — Khi nào cần yêu cầu xác thực tăng cường?
+# Step-up triggers — When to require elevated authentication?
 
-> **Chương:** Step-up  
-> **Chủ đề:** Trigger step-up
+> **Chapter:** Step-up  
+> **Topic:** Step-up triggers
 
-**Step-up authentication** là việc yêu cầu người dùng chứng minh lại danh tính bằng phương thức hoặc mức bảo đảm cao hơn trước khi tiếp tục một hành động cụ thể. Một session đang hoạt động có thể đủ để đọc nội dung thông thường, nhưng chưa đủ để thay đổi email khôi phục, thêm passkey, xuất dữ liệu nhạy cảm, phê duyệt thanh toán hoặc thực hiện thao tác quản trị. Hệ thống cần nhận biết thời điểm rủi ro hoặc mức nhạy cảm của hành động vượt quá mức xác thực hiện tại và kích hoạt step-up.
+**Step-up authentication** is the practice of requiring a user to re-verify their identity with a stronger method or higher assurance level before continuing a specific action. An active session may be sufficient for reading ordinary content, but not for changing a recovery email, adding a passkey, exporting sensitive data, approving a payment, or performing an administrative operation. The system must recognize when an action's risk or sensitivity exceeds the current authentication level and trigger step-up.
 
-**Trigger step-up** là quy tắc quyết định *khi nào* cần nâng mức xác thực, dựa trên hành động, ngữ cảnh phiên, thời điểm xác thực gần nhất, tín hiệu rủi ro và yêu cầu chính sách. Trigger tốt phải gắn với một mục đích rõ ràng, có thể giải thích và kiểm thử; kết quả step-up phải gắn với đúng người dùng, phiên, hành động và khoảng thời gian được phép.
+A **step-up trigger** is a rule that decides *when* authentication needs to be elevated, based on the action, session context, most recent authentication timestamp, risk signals, and policy requirements. Good triggers are tied to a clear purpose, explainable, and testable; the step-up result must be bound to the exact user, session, action, and permitted time window.
 
-Bài học thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, kết nối credential, password, MFA, passkey, certificate, token, session, SSO và recovery. Người học sẽ thiết kế trigger dựa trên độ nhạy của hành động và thay đổi rủi ro, phân biệt reauthentication với step-up, xác minh authentication context và ngăn việc dùng lại kết quả step-up cho giao dịch khác.
+This lesson belongs to the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, connecting credentials, passwords, MFA, passkeys, certificates, tokens, sessions, SSO, and recovery. Learners will design triggers based on action sensitivity and risk changes, distinguish reauthentication from step-up, verify authentication contexts, and prevent step-up results from being reused for other transactions.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích step-up authentication và phân biệt với đăng nhập mới, reauthentication và MFA enrollment.
-2. Xác định trigger từ hành động nhạy cảm, tuổi của lần xác thực, thay đổi thiết bị, tín hiệu bất thường và chính sách tổ chức.
-3. Phân loại hành động theo mức tác động và yêu cầu assurance tương ứng.
-4. Thiết kế policy server-side kết hợp action, session context, risk signal và authentication method.
-5. Yêu cầu xác thực mới qua password, MFA, passkey hoặc phương thức phù hợp với rủi ro.
-6. Kiểm tra kết quả step-up theo auth_time, acr, amr hoặc trạng thái nội bộ đã xác minh.
-7. Ràng buộc kết quả step-up với đúng session, purpose, resource và thời hạn.
-8. Xử lý từ chối, timeout, yếu tố dự phòng, retry và tình huống không thể hoàn tất step-up.
-9. Xây dựng test plan cho trigger, bypass, replay và race condition.
+1. Explain step-up authentication and distinguish it from initial login, reauthentication, and MFA enrollment.
+2. Identify triggers from sensitive actions, authentication age, device changes, anomalous signals, and organizational policy.
+3. Classify actions by impact level and corresponding assurance requirements.
+4. Design server-side policies combining action, session context, risk signals, and authentication methods.
+5. Require fresh authentication via password, MFA, passkey, or a method commensurate with the risk.
+6. Verify step-up results using `auth_time`, `acr`, `amr`, or verified internal state.
+7. Bind step-up results to the exact session, purpose, resource, and expiration window.
+8. Handle rejections, timeouts, backup factors, retries, and situations where step-up cannot be completed.
+9. Build a test plan for triggers, bypasses, replays, and race conditions.
 
-## 2. Step-up giải quyết vấn đề gì?
+## 2. What problem does step-up solve?
 
-Một session không nên được xem là có cùng mức tin cậy trong toàn bộ vòng đời. Người dùng có thể đã đăng nhập từ nhiều giờ trước bằng password, nhưng hiện tại muốn thay đổi phương thức khôi phục hoặc xuất dữ liệu của cả tổ chức. Session vẫn hợp lệ, song bằng chứng xác thực có thể quá cũ hoặc không đủ mạnh cho hành động đó.
+A session should not be treated as having the same trust level throughout its entire lifecycle. A user might have logged in hours ago with a password, and now wants to change recovery methods or export data for the entire organization. The session is still valid, yet the authentication evidence may be too stale or too weak for that action.
 
-Step-up cho phép hệ thống yêu cầu thêm bằng chứng đúng lúc mà không buộc người dùng đăng nhập lại cho mọi thao tác.
+Step-up enables the system to request additional evidence at the right time without forcing the user to log in again for every operation.
 
-### 2.1. Ví dụ
+### 2.1. Examples
 
-- Người dùng đọc tài liệu khóa học: session thông thường có thể đủ.
-- Người dùng xem bảng điểm cá nhân: có thể yêu cầu session còn mới theo policy.
-- Giảng viên xuất toàn bộ bảng điểm: cần xác thực gần đây và MFA/passkey theo policy.
-- Quản trị viên thêm một tài khoản quản trị khác: cần phương thức chống phishing và xác nhận quyền hiện tại.
-- Người dùng đổi email khôi phục hoặc thêm passkey: cần xác thực lại trước khi thay đổi credential.
-- Hệ thống phát hiện session từ thiết bị hoặc vị trí bất thường: có thể yêu cầu step-up hoặc chặn hành động tùy rủi ro.
+- User reads course materials: a normal session may suffice.
+- User views personal grades: policy may require a fresh session.
+- Instructor exports all grades: requires recent authentication and MFA/passkey per policy.
+- Administrator adds another admin account: requires a phishing-resistant method and confirmation of current permissions.
+- User changes recovery email or adds a passkey: requires reauthentication before modifying credentials.
+- System detects a session from an unusual device or location: may trigger step-up or block the action depending on risk.
 
-### 2.2. Vì sao không yêu cầu MFA ở mọi request?
+### 2.2. Why not require MFA on every request?
 
-Yêu cầu xác thực quá thường xuyên gây mệt mỏi, khiến người dùng chấp nhận prompt một cách máy móc, làm giảm khả năng phát hiện yêu cầu giả mạo và tăng tải hỗ trợ. Ngược lại, không có trigger khiến session cũ hoặc bị đánh cắp có thể thực hiện hành động nhạy cảm.
+Requesting authentication too frequently causes fatigue, leading users to approve prompts mechanically, reducing their ability to spot forged requests, and increasing support load. Conversely, lacking triggers allows stale or stolen sessions to carry out sensitive actions.
 
-Mục tiêu là **yêu cầu đúng mức xác thực tại đúng thời điểm, cho đúng hành động**. Không dùng một điểm rủi ro tổng quát thay thế việc phân loại tác động nghiệp vụ.
+The objective is to **require the right level of authentication at the right time, for the right action**. Do not use a generic risk score as a substitute for classifying business impact.
 
-## 3. Phân biệt step-up, reauthentication và MFA
+## 3. Distinguishing step-up, reauthentication, and MFA
 
-Các khái niệm liên quan nhưng không đồng nghĩa:
+Related concepts that are not synonymous:
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Example |
 | --- | --- | --- |
-| **Authentication** | Thiết lập danh tính khi bắt đầu truy cập | Đăng nhập bằng passkey |
-| **MFA** | Dùng nhiều yếu tố/phương thức theo mô hình xác thực | Password và security key |
-| **Reauthentication** | Xác thực lại để chứng minh người dùng vẫn kiểm soát credential | Nhập lại password trước khi đổi email |
-| **Step-up** | Nâng mức xác thực hoặc độ mới của bằng chứng cho một hành động | Yêu cầu passkey UV trước khi cấp quyền admin |
-| **Credential enrollment** | Thêm phương thức xác thực mới vào account | Đăng ký passkey thứ hai |
-| **Transaction confirmation** | Xác nhận một giao dịch cụ thể và nội dung của nó | Xác nhận người nhận và số tiền |
+| **Authentication** | Establish identity at access start | Logging in with a passkey |
+| **MFA** | Use multiple factors/methods per authentication model | Password and security key |
+| **Reauthentication** | Authenticate again to prove the user still controls the credential | Re-entering password before changing email |
+| **Step-up** | Elevate authentication level or evidence freshness for an action | Requiring UV passkey before granting admin permissions |
+| **Credential enrollment** | Add a new authentication method to the account | Registering a second passkey |
+| **Transaction confirmation** | Confirm a specific transaction and its contents | Confirming recipient and amount |
 
-Reauthentication có thể chỉ lặp lại cùng phương thức, trong khi step-up có thể yêu cầu phương thức mạnh hơn, MFA hoặc assurance class cao hơn. Một prompt nhập lại password không tự động tạo ra phishing resistance hoặc MFA.
+Reauthentication may simply repeat the same method, whereas step-up may require a stronger method, MFA, or a higher assurance class. A password re-entry prompt does not automatically create phishing resistance or MFA.
 
-MFA cũng không tự động đồng nghĩa step-up thành công. Hệ thống phải biết phương thức đã dùng, mức assurance được xác minh và hành động đang yêu cầu.
+MFA also does not automatically equate to successful step-up. The system must know which method was used, the verified assurance level, and the requested action.
 
-## 4. Những nhóm trigger chính
+## 4. Main trigger categories
 
-Trigger nên đến từ một hoặc nhiều nhóm sau. Hệ thống cần kết hợp chúng với policy và ngữ cảnh thay vì yêu cầu người dùng step-up chỉ vì một tín hiệu yếu đơn lẻ.
+Triggers should originate from one or more of the following categories. The system should combine them with policy and context rather than forcing step-up over a single weak signal.
 
-### 4.1. Trigger theo độ nhạy của hành động
+### 4.1. Triggers by action sensitivity
 
-Đây thường là nhóm trigger dễ giải thích và ổn định nhất:
+This is typically the most explainable and stable trigger category:
 
-- Thay đổi password, email, số điện thoại hoặc recovery channel;
-- Thêm, gỡ hoặc thay đổi passkey, MFA authenticator, security key hay certificate;
-- Tạo API key, personal access token hoặc credential tích hợp;
-- Liên kết/gỡ liên kết IdP hoặc tài khoản bên ngoài;
-- Xem, xuất hoặc tải dữ liệu cá nhân/nhạy cảm;
-- Phê duyệt thanh toán, hoàn tiền hoặc thay đổi thông tin nhận tiền;
-- Thay đổi role, quyền quản trị, tenant owner hoặc policy bảo mật;
-- Thực hiện hành động có tính không thể đảo ngược hoặc ảnh hưởng nhiều người.
+- Changing password, email, phone number, or recovery channel;
+- Adding, removing, or modifying a passkey, MFA authenticator, security key, or certificate;
+- Creating an API key, personal access token, or integration credential;
+- Linking/unlinking an IdP or external account;
+- Viewing, exporting, or downloading personal/sensitive data;
+- Approving payments, issuing refunds, or changing payout details;
+- Changing roles, admin permissions, tenant owner, or security policies;
+- Performing irreversible actions or actions affecting many users.
 
-Hành động có tác động lớn nên có trigger rõ trong policy. Không chỉ dựa vào giao diện: API phải tự xác định action nhạy cảm và yêu cầu step-up ngay cả khi được gọi trực tiếp.
+High-impact actions should have explicit triggers in policy. Do not rely solely on the UI: APIs must independently identify sensitive actions and require step-up even when called directly.
 
-### 4.2. Trigger theo độ mới của authentication
+### 4.2. Triggers by authentication freshness
 
-Một session có thể vẫn còn hiệu lực nhưng lần xác thực gần nhất đã quá lâu đối với hành động đang thực hiện.
+A session may still be valid, yet the most recent authentication may be too old for the action being performed.
 
-Ví dụ:
+Examples:
 
-- Quản trị viên phải xác thực trong 5 phút gần nhất trước khi thay đổi policy;
-- Người dùng phải xác thực lại trước khi thay recovery email;
-- Giao dịch có giá trị cao yêu cầu step-up trong một cửa sổ ngắn;
-- Phiên hỗ trợ khách hàng cần reauthentication trước khi xem dữ liệu định danh.
+- Administrators must authenticate within the last 5 minutes before changing a policy;
+- Users must reauthenticate before changing recovery email;
+- High-value transactions require step-up within a tight window;
+- Customer support sessions require reauthentication before viewing identity data.
 
-Giá trị thời gian phải dựa trên risk assessment và tiêu chuẩn nội bộ. Không có một thời hạn chung phù hợp mọi sản phẩm. Cần phân biệt:
+Time thresholds must be based on risk assessment and internal standards. No single timeout fits every product. Distinguish:
 
-- **Session age:** thời gian từ khi session được tạo;
-- **Authentication age:** thời gian từ lần người dùng thực sự xác thực;
-- **Step-up age:** thời gian từ lần hoàn tất step-up cho purpose cụ thể.
+- **Session age:** time since the session was created;
+- **Authentication age:** time since the user actually authenticated;
+- **Step-up age:** time since step-up completed for a specific purpose.
 
-Refresh access token hoặc cập nhật last_seen không làm cho authentication trở nên mới hơn. Không thay auth_time bằng iat của access token hoặc ID token mới được phát hành.
+Refreshing an access token or updating `last_seen` does not make authentication fresher. Do not replace `auth_time` with the `iat` of a newly issued access token or ID token.
 
-### 4.3. Trigger theo thay đổi ngữ cảnh
+### 4.3. Triggers by context change
 
-Các tín hiệu có thể cho thấy session đang được dùng trong điều kiện khác thường:
+Signals that may indicate a session is being used under unusual conditions:
 
-- Thiết bị mới hoặc thiết bị chưa được đăng ký;
-- Browser profile, hệ điều hành hoặc client context thay đổi đáng kể;
-- IP/network thay đổi bất thường theo bối cảnh;
-- Đăng nhập từ vị trí địa lý không phù hợp với hoạt động gần đây;
-- Session chuyển từ mạng đáng tin cậy sang mạng có rủi ro cao;
-- Thiết bị không còn tuân thủ yêu cầu quản lý của tổ chức;
-- Session có dấu hiệu bị chia sẻ hoặc sử dụng đồng thời bất thường.
+- New or unregistered device;
+- Significant change in browser profile, OS, or client context;
+- Unusual IP/network change given the context;
+- Login from a geographic location inconsistent with recent activity;
+- Session moving from a trusted network to a high-risk network;
+- Device no longer meeting organizational compliance requirements;
+- Session showing signs of sharing or unusual concurrent use.
 
-Đây là tín hiệu rủi ro, không phải bằng chứng danh tính chắc chắn. IP có thể đổi vì mạng di động, VPN, NAT hoặc roaming; user-agent có thể bị giả mạo. Không nên khóa tài khoản hoặc ép step-up liên tục chỉ vì địa chỉ IP thay đổi.
+These are risk signals, not definitive proof of identity. IPs can change due to mobile networks, VPNs, NAT, or roaming; user-agents can be spoofed. Do not lock accounts or force constant step-up solely because an IP address changed.
 
-### 4.4. Trigger theo hành vi bất thường
+### 4.4. Triggers by anomalous behavior
 
-Ví dụ:
+Examples:
 
-- Tải dữ liệu với tốc độ hoặc số lượng khác xa hành vi bình thường;
-- Thực hiện nhiều thao tác nhạy cảm trong thời gian ngắn;
-- Thay đổi nhiều credential/recovery setting liên tiếp;
-- Tạo nhiều API key hoặc invitation;
-- Thử truy cập nhiều tenant/resource không liên quan;
-- Hoạt động sau một cảnh báo compromise hoặc password reset.
+- Downloading data at a speed or volume far outside normal behavior;
+- Performing multiple sensitive operations in a short window;
+- Changing multiple credential/recovery settings consecutively;
+- Creating many API keys or invitations;
+- Attempting to access multiple unrelated tenants/resources;
+- Activity following a compromise alert or password reset.
 
-Hành vi bất thường cần được đánh giá theo loại account, công việc và lịch sử có liên quan. Một giảng viên tải nhiều bảng điểm trong thời điểm kết thúc học kỳ có thể là hành vi hợp lệ; một tài khoản học viên tải cùng lượng dữ liệu có thể đáng ngờ.
+Anomalous behavior must be evaluated relative to account type, job function, and relevant history. An instructor downloading many grade sheets at the end of a term may be legitimate; a student account downloading the same volume of data may be suspicious.
 
-### 4.5. Trigger theo thay đổi trạng thái danh tính
+### 4.5. Triggers by identity state change
 
-Step-up hoặc từ chối hành động có thể được yêu cầu khi:
+Step-up or action denial may be required when:
 
-- Password vừa được reset;
-- MFA/passkey vừa được thêm hoặc gỡ;
-- Recovery channel vừa thay đổi;
-- Tài khoản vừa được khôi phục sau suspension;
-- Người dùng vừa liên kết một IdP mới;
-- Tenant membership hoặc role vừa thay đổi;
-- Có cảnh báo credential compromise.
+- Password was recently reset;
+- MFA/passkey was recently added or removed;
+- Recovery channel recently changed;
+- Account was recently restored after suspension;
+- User recently linked a new IdP;
+- Tenant membership or role recently changed;
+- There is a credential compromise alert.
 
-Trong một số trường hợp, step-up không đủ. Nếu tài khoản đang bị suspend hoặc có bằng chứng compromise, phải chặn và đi vào quy trình recovery/incident response thay vì chỉ yêu cầu thêm MFA.
+In some cases, step-up is insufficient. If an account is suspended or shows evidence of compromise, block it and route to recovery/incident response rather than just asking for more MFA.
 
-### 4.6. Trigger theo chính sách tổ chức hoặc pháp lý
+### 4.6. Triggers by organizational or regulatory policy
 
-Tổ chức có thể yêu cầu:
+Organizations may require:
 
-- MFA cho mọi tài khoản quản trị;
-- Phương thức chống phishing cho thao tác quản trị quan trọng;
-- Reauthentication khi truy cập dữ liệu thuộc nhóm được bảo vệ;
-- Step-up khi làm việc ngoài thiết bị/mạng được quản lý;
-- Authentication context cụ thể theo hợp đồng IdP hoặc quy định áp dụng.
+- MFA for all administrative accounts;
+- Phishing-resistant methods for critical administrative operations;
+- Reauthentication when accessing protected data categories;
+- Step-up when working outside managed devices/networks;
+- Specific authentication contexts per IdP contract or applicable regulations.
 
-Policy phải có owner, phạm vi, lý do và quy trình thay đổi. Không để mỗi ứng dụng tự diễn giải mức assurance theo cách khác nhau.
+Policies must have an owner, scope, rationale, and change process. Do not let each application interpret assurance levels differently.
 
-## 5. Phân loại hành động và yêu cầu assurance
+## 5. Classifying actions and assurance requirements
 
-Một ma trận action-to-assurance giúp các nhóm phát triển áp dụng policy nhất quán.
+An action-to-assurance matrix helps development teams apply policies consistently.
 
-| Nhóm hành động | Tác động nếu bị lạm dụng | Trigger gợi ý |
+| Action category | Impact if abused | Suggested trigger |
 | --- | --- | --- |
-| Đọc nội dung thông thường | Thấp | Session hợp lệ |
-| Cập nhật hồ sơ không nhạy cảm | Trung bình | Session hợp lệ; step-up khi ngữ cảnh rủi ro cao |
-| Xem dữ liệu cá nhân nhạy cảm | Cao | Authentication gần đây hoặc MFA theo policy |
-| Xuất dữ liệu số lượng lớn | Cao | Step-up, giới hạn export và audit |
-| Đổi password/recovery channel | Rất cao | Reauthentication mạnh; thông báo và cooldown nếu phù hợp |
-| Thêm/gỡ passkey hoặc MFA | Rất cao | Step-up với credential hiện có; không chỉ tin session |
-| Tạo API key hoặc certificate | Cao/rất cao | MFA/passkey, giới hạn scope, hiển thị secret một lần |
-| Cấp role quản trị | Rất cao | Phương thức chống phishing, approval và audit |
-| Phê duyệt giao dịch giá trị cao | Rất cao | Step-up và xác nhận nội dung giao dịch |
-| Khôi phục account | Rất cao | Recovery proofing và kiểm soát riêng; không bypass bằng step-up thông thường |
+| Reading normal content | Low | Valid session |
+| Updating non-sensitive profile | Medium | Valid session; step-up on high-risk context |
+| Viewing sensitive personal data | High | Recent authentication or MFA per policy |
+| Bulk data export | High | Step-up, export limits, and audit |
+| Changing password/recovery channel | Very high | Strong reauthentication; notification and cooldown if appropriate |
+| Adding/removing passkey or MFA | Very high | Step-up with existing credential; do not trust session alone |
+| Creating API key or certificate | High/very high | MFA/passkey, scope limits, one-time secret display |
+| Granting admin role | Very high | Phishing-resistant method, approval, and audit |
+| Approving high-value transaction | Very high | Step-up and transaction content confirmation |
+| Account recovery | Very high | Recovery proofing and separate controls; never bypass via normal step-up |
 
-Các nhãn thấp/trung bình/cao là ví dụ để thiết kế policy, không phải phân loại pháp lý. Mỗi tổ chức cần đánh giá hậu quả, khả năng đảo ngược, phạm vi dữ liệu và threat model của mình.
+Low/medium/high labels are examples for policy design, not legal classifications. Each organization must evaluate consequences, reversibility, data scope, and its threat model.
 
-### 5.1. Phương thức cần yêu cầu
+### 5.1. Required methods
 
-Không phải mọi phương thức đều có cùng mức bảo đảm:
+Not all methods carry the same level of assurance:
 
-- **Password:** chứng minh người dùng biết bí mật; có thể bị phishing hoặc reuse.
-- **OTP qua SMS/email:** dễ triển khai nhưng có rủi ro phishing, SIM swap, chuyển tiếp hoặc chiếm hộp thư.
-- **TOTP:** giảm phụ thuộc SMS nhưng mã vẫn có thể bị phishing/relay theo thời gian.
-- **Push approval:** cần chống push fatigue và ưu tiên number matching/context display.
-- **Passkey/WebAuthn:** có thể chống phishing nhờ ràng buộc RP ID/origin; kiểm tra user verification theo policy.
-- **Security key:** phù hợp thao tác đặc quyền khi được enrollment và xác minh đúng.
-- **Client certificate:** chứng minh quyền kiểm soát private key trong ngữ cảnh TLS; cần kiểm tra chain, purpose và principal.
+- **Password:** proves the user knows a secret; vulnerable to phishing or reuse.
+- **SMS/email OTP:** easy to deploy but carries risks of phishing, SIM swap, forwarding, or mailbox takeover.
+- **TOTP:** reduces SMS dependency, though codes remain vulnerable to real-time phishing/relay.
+- **Push approval:** requires push fatigue protections and prefers number matching/context display.
+- **Passkey/WebAuthn:** can resist phishing via RP ID/origin binding; verify user verification per policy.
+- **Security key:** suitable for privileged operations when properly enrolled and verified.
+- **Client certificate:** proves control of a private key in TLS context; verify chain, purpose, and principal.
 
-Yêu cầu step-up phải nói rõ loại phương thức hoặc mức assurance chấp nhận. Không ghi chung “MFA required” nếu một OTP qua SMS và một security key được xem như tương đương trong policy của hệ thống.
+Step-up requirements must specify acceptable method types or assurance levels. Do not vaguely state "MFA required" if SMS OTP and a security key are treated as equivalent under your system's policy.
 
-## 6. Đánh giá rủi ro: kết hợp hành động và ngữ cảnh
+## 6. Risk assessment: combining action and context
 
-Một policy step-up thường có hai trục:
+A step-up policy typically has two axes:
 
-1. **Inherent risk:** mức rủi ro vốn có của hành động, bất kể ai thực hiện;
-2. **Contextual risk:** tín hiệu về session, thiết bị, vị trí, hành vi và trạng thái account tại thời điểm đó.
+1. **Inherent risk:** the intrinsic risk of the action, regardless of who performs it;
+2. **Contextual risk:** signals about the session, device, location, behavior, and account state at that moment.
 
-Hành động cấp quyền admin có inherent risk cao nên luôn cần step-up. Một hành động đọc thông tin thông thường có thể chỉ cần step-up khi contextual risk tăng đáng kể.
+Granting admin privileges has high inherent risk and therefore always requires step-up. Reading routine information may only require step-up when contextual risk rises significantly.
 
 ~~~mermaid
 flowchart TD
-    A["Request tới action/resource"] --> B["Xác thực session và account state"]
-    B --> C["Phân loại inherent action risk"]
-    C --> D["Đánh giá context: auth age, device, behavior, network"]
-    D --> E{"Đủ assurance hiện tại?"}
-    E -->|"Có"| F["Kiểm tra authorization"]
-    E -->|"Không"| G["Tạo step-up challenge cho purpose"]
-    G --> H{"Step-up đạt policy?"}
-    H -->|"Không / hết hạn"| I["Từ chối hoặc yêu cầu recovery/support"]
-    H -->|"Có"| J["Gắn proof với session + action + TTL"]
+    A["Request to action/resource"] --> B["Authenticate session and account state"]
+    B --> C["Classify inherent action risk"]
+    C --> D["Evaluate context: auth age, device, behavior, network"]
+    D --> E{"Current assurance sufficient?"}
+    E -->|"Yes"| F["Check authorization"]
+    E -->|"No"| G["Create step-up challenge for purpose"]
+    G --> H{"Step-up meets policy?"}
+    H -->|"No / expired"| I["Deny or require recovery/support"]
+    H -->|"Yes"| J["Bind proof to session + action + TTL"]
     J --> F
-    F --> K{"Được phép?"}
-    K -->|"Có"| L["Thực hiện action và audit"]
-    K -->|"Không"| M["Deny"]
+    F --> K{"Permitted?"}
+    K -->|"Yes"| L["Execute action and audit"]
+    K -->|"No"| M["Deny"]
 ~~~
 
-### 6.1. Không dùng risk score như quyết định duy nhất
+### 6.1. Do not use a risk score as the sole decision
 
-Risk engine có thể trả về điểm hoặc mức low/medium/high, nhưng quyết định cần được ràng buộc với policy cụ thể. Ví dụ:
+A risk engine may return a score or low/medium/high level, but the decision must be bound to concrete policy. For example:
 
-- Hành động admin luôn yêu cầu passkey/security key dù risk score thấp;
-- Tải dữ liệu cá nhân cần auth_time gần đây;
-- Đăng nhập từ thiết bị lạ có thể yêu cầu step-up, nhưng tài khoản đang suspended phải bị chặn;
-- Một IP bất thường không tự động chứng minh compromise.
+- Admin actions always require a passkey/security key even when the risk score is low;
+- Downloading personal data requires recent `auth_time`;
+- Login from an unfamiliar device may require step-up, whereas a suspended account must be blocked;
+- An anomalous IP does not automatically prove compromise.
 
-Không cho một điểm risk thấp ghi đè yêu cầu assurance bắt buộc của action. Cũng không để một tín hiệu yếu đơn lẻ tạo ra step-up vô hạn hoặc khóa tài khoản.
+Do not let a low risk score override an action's mandatory assurance requirement. Nor should a single weak signal trigger infinite step-ups or account lockouts.
 
-### 6.2. Tín hiệu rủi ro phải có nguồn và độ tin cậy
+### 6.2. Risk signals must have source and confidence
 
-Mỗi signal nên có source, timestamp, độ tin cậy và thời hạn sử dụng. Device posture từ MDM có thể đáng tin hơn user-agent; vị trí suy ra từ IP có thể không chính xác. Dữ liệu cũ không nên tiếp tục ảnh hưởng quyết định như thể nó vừa xảy ra.
+Each signal should carry source, timestamp, confidence, and TTL. Device posture from MDM may be more trustworthy than a user-agent; IP-derived location may be inaccurate. Stale data should not continue influencing decisions as if it just occurred.
 
-### 6.3. Chế độ fail
+### 6.3. Failure modes
 
-Khi risk service hoặc device posture provider không khả dụng, policy phải quy định:
+When the risk service or device posture provider is unavailable, policy must define:
 
-- Hành động bắt buộc assurance cao: fail closed hoặc chuyển sang phương thức xác minh thay thế đã được duyệt;
-- Hành động rủi ro thấp: có thể tiếp tục theo baseline policy;
-- Không tự động hạ assurance chỉ vì dịch vụ đánh giá rủi ro bị lỗi;
-- Ghi nhận degraded mode và cảnh báo vận hành.
+- High-assurance mandatory actions: fail closed or route to an approved alternative verification method;
+- Low-risk actions: may proceed under baseline policy;
+- Never automatically downgrade assurance simply because the risk evaluation service failed;
+- Log degraded mode and alert operations.
 
-## 7. Trigger theo độ mới của authentication
+## 7. Triggers by authentication freshness
 
-Độ mới cần dựa trên thời điểm xác thực thực sự, không phải thời điểm token được refresh.
+Freshness must be based on the actual authentication timestamp, not when a token was refreshed.
 
-### 7.1. Ba mốc thời gian
+### 7.1. Three timestamps
 
-| Mốc | Ý nghĩa | Không nên nhầm với |
+| Timestamp | Meaning | Must not be confused with |
 | --- | --- | --- |
-| **auth_time** | Lần người dùng được xác thực tại OP/IdP | iat của token |
-| **session_created_at** | Thời điểm RP tạo session | Lần step-up gần nhất |
-| **step_up_at** | Thời điểm hoàn tất step-up cho một purpose | last_seen hoặc access-token refresh |
+| **auth_time** | When the user authenticated at the OP/IdP | Token `iat` |
+| **session_created_at** | When the RP created the session | Most recent step-up |
+| **step_up_at** | When step-up completed for a purpose | `last_seen` or access-token refresh |
 
-Nếu user đăng nhập lúc 09:00, refresh access token lúc 14:00 và thực hiện hành động nhạy cảm lúc 15:00, auth_time vẫn có thể là 09:00. Không được coi token mới phát hành lúc 14:00 là bằng chứng người dùng vừa xác thực.
+If a user logs in at 09:00, refreshes the access token at 14:00, and performs a sensitive action at 15:00, `auth_time` may still be 09:00. Do not treat the new token issued at 14:00 as proof the user just authenticated.
 
 ### 7.2. Max authentication age
 
-Policy có thể quy định authentication không được cũ hơn một khoảng thời gian:
+Policy may specify that authentication cannot be older than a given duration:
 
 ~~~text
 if now - session.auth_time > policy.max_auth_age:
     require_step_up(reason = "AUTHENTICATION_TOO_OLD")
 ~~~
 
-Giá trị max_auth_age cần gắn với action và assurance. Với thao tác quản trị, có thể là vài phút; với dữ liệu ít nhạy cảm, có thể không cần giới hạn riêng. Các con số phải được quyết định theo rủi ro và trải nghiệm.
+`max_auth_age` values must be tied to the action and assurance. For administrative operations, it may be a few minutes; for less sensitive data, no separate limit may be needed. Numbers must be decided based on risk and user experience.
 
-### 7.3. Xác thực lại tại IdP
+### 7.3. Re-authenticating at the IdP
 
-Với OIDC, RP có thể yêu cầu xác thực gần đây bằng max_age hoặc yêu cầu authentication context theo hợp đồng với OP. Sau callback, RP vẫn phải kiểm tra auth_time, acr/amr và các claim liên quan. Chỉ gửi tham số yêu cầu không chứng minh IdP đã thực hiện step-up.
+With OIDC, an RP can request recent authentication using `max_age` or request an authentication context per contract with the OP. After the callback, the RP must still check `auth_time`, `acr`/`amr`, and related claims. Merely sending request parameters does not prove the IdP performed step-up.
 
-Với SAML, SP có thể yêu cầu AuthnContext hoặc ForceAuthn theo profile/khả năng IdP; sau đó xác minh AuthnContext và thời điểm xác thực trong assertion. Không giả định mọi IdP diễn giải cùng một context URI giống nhau.
+With SAML, an SP may request `AuthnContext` or `ForceAuthn` per profile/IdP capability; then verify `AuthnContext` and authentication timestamp in the assertion. Do not assume all IdPs interpret the same context URI identically.
 
-## 8. Trigger khi thêm hoặc thay đổi credential
+## 8. Triggers when adding or changing credentials
 
-Các thao tác thay đổi credential có rủi ro đặc biệt: nếu attacker đã chiếm session, họ có thể thêm phương thức do mình kiểm soát rồi tiếp tục truy cập sau khi nạn nhân đổi password.
+Credential modification operations carry special risk: if an attacker hijacked a session, they could add a method they control and retain access even after the victim changes their password.
 
-### 8.1. Thêm passkey
+### 8.1. Adding a passkey
 
-Yêu cầu step-up bằng credential đã có trước khi tạo WebAuthn challenge. Challenge phải gắn với account, session và purpose “add passkey”. Sau khi xác minh registration response, thông báo tới kênh đã đăng ký. Không cho phép passkey vừa được tạo tự xác minh chính thao tác thêm nó.
+Require step-up using an existing credential before generating a WebAuthn registration challenge. The challenge must be bound to the account, session, and purpose "add passkey". After verifying the registration response, notify registered channels. Do not allow the newly created passkey to verify the very operation adding it.
 
-### 8.2. Thay MFA authenticator
+### 8.2. Replacing an MFA authenticator
 
-Gỡ authenticator cũ hoặc thay số điện thoại phải yêu cầu phương thức hiện tại hoặc recovery proofing đủ mạnh. Nếu người dùng mất thiết bị, đi vào recovery flow có kiểm soát; không cho helpdesk bypass chỉ bằng thông tin công khai.
+Removing an old authenticator or changing a phone number must require an existing method or sufficiently strong recovery proofing. If the user lost their device, route into a controlled recovery flow; do not allow helpdesk bypass based solely on public information.
 
-### 8.3. Đổi password và recovery channel
+### 8.3. Changing password and recovery channel
 
-Trước khi đổi password/email/phone, yêu cầu reauthentication hoặc step-up. Sau thay đổi, thu hồi hoặc đánh giá lại session, refresh token và authenticator theo policy. Gửi thông báo tới kênh cũ nếu còn tin cậy và áp dụng cooldown khi hành động có nguy cơ bị chiếm dụng.
+Before changing password/email/phone, require reauthentication or step-up. After the change, revoke or re-evaluate sessions, refresh tokens, and authenticators per policy. Notify the old channel if still trusted and apply a cooldown when the action risks takeover.
 
-### 8.4. Liên kết IdP hoặc tài khoản
+### 8.4. Linking an IdP or account
 
-Yêu cầu xác thực lại tài khoản hiện tại trước khi liên kết IdP mới. Kết quả từ IdP mới chỉ chứng minh subject tại issuer đó; RP phải kiểm tra subject chưa gắn với account khác và yêu cầu xác nhận. Không liên kết chỉ vì email trùng.
+Require reauthentication of the current account before linking a new IdP. The result from the new IdP only proves the subject at that issuer; the RP must check that the subject is not attached to another account and require confirmation. Do not link merely on matching email.
 
-## 9. Trigger theo session và thiết bị
+## 9. Triggers by session and device
 
-Session context cung cấp tín hiệu về lần xác thực, client và trạng thái thiết bị. Cần xác định tín hiệu nào đủ tin cậy để kích hoạt step-up.
+Session context provides signals about authentication events, clients, and device state. Determine which signals are trustworthy enough to trigger step-up.
 
-### 9.1. Session mới hoặc session bị thay đổi
+### 9.1. New or altered sessions
 
-Có thể yêu cầu step-up khi:
+Step-up may be required when:
 
-- Session vừa được tạo từ recovery;
-- Session được khôi phục sau thời gian dài;
-- Session credential có dấu hiệu bị sao chép;
-- Thiết bị mới thực hiện hành động có tác động lớn;
-- Session được tạo bằng phương thức yếu hơn yêu cầu của action;
-- Session có trạng thái hoặc version không đồng nhất.
+- Session was just created from recovery;
+- Session was resumed after a long period;
+- Session credential shows signs of cloning;
+- A new device performs a high-impact action;
+- Session was created with a weaker method than the action requires;
+- Session has inconsistent state or version.
 
 ### 9.2. Device posture
 
-Thiết bị quản lý có thể cung cấp trạng thái mã hóa, lock screen, OS patch hoặc compliance. Nếu policy yêu cầu thiết bị đạt chuẩn, step-up trên một thiết bị không tuân thủ có thể không đủ; cần chặn action hoặc yêu cầu chuyển sang thiết bị được quản lý.
+Managed devices can report encryption state, lock screen, OS patch level, or compliance. If policy requires a compliant device, step-up on a non-compliant device may be insufficient; block the action or require switching to a managed device.
 
-### 9.3. IP và vị trí
+### 9.3. IP and location
 
-Không gắn cứng session với IP. Hãy dùng thay đổi IP/vị trí như tín hiệu cùng các bằng chứng khác, có ngưỡng và thời gian hợp lý. Ví dụ “impossible travel” chỉ là chỉ báo, vì VPN, proxy và dữ liệu định vị sai có thể tạo false positive.
+Do not hard-bind sessions to IP addresses. Use IP/location changes as signals alongside other evidence, with reasonable thresholds and timeframes. For example, "impossible travel" is only an indicator, since VPNs, proxies, and inaccurate geolocation can cause false positives.
 
-## 10. Trigger theo hành vi và giao dịch
+## 10. Triggers by behavior and transaction
 
-Đối với hành động có tác động tài chính hoặc dữ liệu lớn, trigger nên gắn với chính giao dịch đang được thực hiện.
+For actions with significant financial or data impact, triggers should be bound to the exact transaction being executed.
 
 ### 10.1. Transaction confirmation
 
-Step-up xác nhận người dùng hiện diện và kiểm soát credential, nhưng chưa chắc bảo vệ nội dung giao dịch khỏi bị thay đổi sau khi xác nhận. Nếu cần xác nhận nội dung, challenge phải gắn với các thuộc tính quan trọng:
+Step-up confirms the user is present and controls a credential, but does not necessarily protect transaction contents from being modified after confirmation. If content confirmation is needed, the challenge must bind to critical attributes:
 
-- Người nhận hoặc tài khoản đích;
-- Số tiền/đơn vị tiền tệ;
-- Loại hành động;
-- Tài nguyên hoặc phạm vi dữ liệu;
-- Mã giao dịch duy nhất;
-- Thời điểm và thời hạn.
+- Recipient or destination account;
+- Amount and currency;
+- Action type;
+- Resource or data scope;
+- Unique transaction identifier;
+- Timestamp and expiration.
 
-Nếu nội dung thay đổi sau khi người dùng xác nhận, challenge cũ phải mất hiệu lực và cần xác nhận lại. Với thanh toán hoặc phê duyệt quan trọng, cân nhắc transaction signing/confirmation phù hợp thay vì chỉ yêu cầu OTP chung.
+If contents change after user confirmation, the old challenge must be invalidated and re-confirmation required. For payments or critical approvals, consider appropriate transaction signing/confirmation instead of just asking for a generic OTP.
 
-### 10.2. Export dữ liệu
+### 10.2. Data export
 
-Khi xuất dữ liệu, step-up có thể là điều kiện cần nhưng chưa đủ. Kết hợp:
+When exporting data, step-up may be necessary but not sufficient. Combine:
 
-- Authorization theo tenant, lớp học và loại dữ liệu;
-- Giới hạn số bản ghi, tốc độ và định dạng;
-- Audit người yêu cầu, thời điểm và phạm vi;
-- Watermark hoặc kiểm soát tải xuống nếu phù hợp;
-- Kiểm tra session và auth_time ngay trước khi tạo export job;
-- Revoke/cancel job nếu account bị suspend trong lúc xử lý.
+- Authorization by tenant, course/class, and data type;
+- Record count, rate, and format limits;
+- Auditing requester, timestamp, and scope;
+- Watermarking or download controls where appropriate;
+- Re-checking session and `auth_time` right before creating the export job;
+- Revoking/canceling the job if the account is suspended during processing.
 
-### 10.3. Hành động nhiều bước
+### 10.3. Multi-step actions
 
-Nếu quy trình gồm tạo yêu cầu rồi phê duyệt, step-up có thể cần ở bước phê duyệt hoặc ngay trước commit. Không chỉ kiểm tra ở đầu quy trình rồi để một phiên dài hạn tiếp tục thực hiện mọi bước mà không đánh giá thay đổi.
+If a workflow consists of request creation followed by approval, step-up may be needed at the approval step or right before commit. Do not check only at the start of the workflow and allow a long-lived session to carry out every subsequent step without evaluating changes.
 
-## 11. Policy engine và quyết định step-up
+## 11. Policy engine and step-up decision
 
-Trigger nên được mô tả thành policy rõ ràng, có thể version hóa, audit và kiểm thử.
+Triggers should be expressed as explicit policies that can be versioned, audited, and tested.
 
-### 11.1. Đầu vào của policy
+### 11.1. Policy inputs
 
-- Principal và account state;
-- Tenant, client/application và resource;
-- Action hoặc transaction type;
-- Session ID/reference và trạng thái;
-- auth_time, auth_method, acr/amr hoặc assurance nội bộ;
-- step_up_at, step_up_purpose và expiry;
-- Device posture, network/context và risk signals;
-- Yêu cầu assurance tối thiểu của action;
-- Phương thức dự phòng được phép.
+- Principal and account state;
+- Tenant, client/application, and resource;
+- Action or transaction type;
+- Session ID/reference and status;
+- `auth_time`, `auth_method`, `acr`/`amr`, or internal assurance;
+- `step_up_at`, `step_up_purpose`, and expiry;
+- Device posture, network/context, and risk signals;
+- Minimum assurance requirement of the action;
+- Allowed backup methods.
 
-### 11.2. Đầu ra của policy
+### 11.2. Policy outputs
 
-Policy có thể trả:
+Policy may return:
 
-- **ALLOW:** bằng chứng hiện tại đủ và authorization tiếp tục;
-- **STEP_UP:** yêu cầu một assurance/method cụ thể;
-- **DENY:** account/action không được phép hoặc có rủi ro không thể xử lý bằng step-up;
-- **RECOVERY_REQUIRED:** credential/account cần được khôi phục hoặc điều tra;
-- **REVIEW_REQUIRED:** cần approval/human review.
+- **ALLOW:** current evidence is sufficient and authorization proceeds;
+- **STEP_UP:** requires a specific assurance/method;
+- **DENY:** account/action is not permitted or risk cannot be mitigated via step-up;
+- **RECOVERY_REQUIRED:** credential/account needs recovery or investigation;
+- **REVIEW_REQUIRED:** requires approval/human review.
 
-Không gộp DENY với STEP_UP. Nếu user không thuộc tenant hoặc account bị suspended, yêu cầu MFA thêm không làm hành động trở nên hợp lệ.
+Do not conflate DENY with STEP_UP. If the user does not belong to the tenant or the account is suspended, asking for extra MFA does not make the action valid.
 
-### 11.3. Ví dụ policy
+### 11.3. Policy example
 
 ~~~text
 policy: publish_grades
@@ -390,173 +390,173 @@ policy: view_course_material
   on_contextual_risk: STEP_UP_OR_DENY_BY_SIGNAL
 ~~~
 
-Đây là ví dụ minh họa, không phải giá trị chuẩn cho mọi hệ thống. Policy thực tế cần xác định chính xác phương thức, nguồn assurance, timeout và cách xử lý lỗi.
+These are illustrative examples, not standard defaults for every system. Actual policies must specify exact methods, assurance sources, timeouts, and error handling.
 
-## 12. Gắn kết quả step-up với đúng hành động
+## 12. Binding step-up results to the exact action
 
-Một step-up thành công không nên trở thành giấy phép chung cho mọi hành động trong thời gian dài. Kết quả cần được ràng buộc:
+A successful step-up must not become a blanket pass for all actions over an extended period. Results should be bound to:
 
 - Principal/subject;
-- Session hoặc authentication transaction;
+- Session or authentication transaction;
 - Tenant/client;
 - Purpose/action;
-- Resource hoặc transaction reference khi cần;
-- Assurance/method đã đạt;
-- auth_time/step_up_at;
-- Thời hạn hiệu lực;
-- Trạng thái consumed/revoked.
+- Resource or transaction reference when needed;
+- Achieved assurance/method;
+- `auth_time`/`step_up_at`;
+- Validity period;
+- Consumed/revoked status.
 
 ### 12.1. Purpose binding
 
-Ví dụ, step-up để thêm passkey không tự động cho phép xuất bảng điểm hoặc thay recovery email. Nếu người dùng đổi action trong khi challenge đang chờ, server phải đánh giá lại policy và có thể tạo challenge mới.
+For example, stepping up to add a passkey must not automatically allow exporting grades or changing recovery email. If the user switches actions while a challenge is pending, the server must re-evaluate policy and potentially issue a new challenge.
 
 ### 12.2. One-time action grant
 
-Với thao tác rất nhạy cảm, kết quả step-up có thể cấp một grant dùng một lần gắn với transaction ID. Server tiêu thụ grant nguyên tử khi thực hiện action. Điều này giảm nguy cơ người dùng hoàn tất một challenge rồi attacker dùng lại kết quả cho một request khác.
+For highly sensitive operations, the step-up result may issue a single-use grant bound to a transaction ID. The server atomically consumes the grant when executing the action. This reduces the risk of a user completing a challenge and an attacker reusing the result for another request.
 
-### 12.3. Không tin client báo đã step-up
+### 12.3. Do not trust client claims of completed step-up
 
-Client có thể hiển thị màn hình “verified”, nhưng server phải xác minh bằng chứng do IdP/authenticator phát hành và cập nhật trạng thái server-side. Không nhận một boolean như step_up=true từ browser/app làm bằng chứng.
+The client may display a "verified" screen, yet the server must verify the evidence issued by the IdP/authenticator and update server-side state. Never accept a boolean like `step_up=true` from a browser/app as proof.
 
-## 13. Step-up trong OIDC và SAML
+## 13. Step-up in OIDC and SAML
 
-Khi dùng federation, RP có thể yêu cầu IdP thực hiện xác thực gần đây hoặc mức assurance cụ thể. RP vẫn phải kiểm tra kết quả trả về.
+When using federation, an RP can ask the IdP to perform recent authentication or satisfy a specific assurance level. The RP must still verify the returned results.
 
 ### 13.1. OIDC
 
-Các tham số thường liên quan:
+Commonly involved parameters:
 
-- **max_age:** yêu cầu thời điểm xác thực gần nhất không cũ hơn khoảng quy định;
-- **prompt=login:** yêu cầu OP tương tác đăng nhập theo semantics của OIDC;
-- **acr_values:** yêu cầu một authentication context class;
-- **auth_time:** claim dùng để kiểm tra độ mới khi được yêu cầu;
-- **acr/amr:** context và phương thức xác thực được OP báo cáo.
+- **max_age:** requires most recent authentication to be no older than the specified interval;
+- **prompt=login:** asks the OP for interactive login per OIDC semantics;
+- **acr_values:** requests an authentication context class;
+- **auth_time:** claim used to check freshness when requested;
+- **acr/amr:** authentication context and methods reported by the OP.
 
-RP cần hiểu mapping với từng OP. Một OP có thể không hỗ trợ context cụ thể hoặc có thể trả context thấp hơn; RP phải từ chối action nếu policy không đạt. Không coi prompt=login là bằng chứng MFA hoặc phishing resistance.
+RPs must understand mappings per OP. An OP might not support a specific context or might return a lower context; the RP must deny the action if policy is not satisfied. Do not treat `prompt=login` as proof of MFA or phishing resistance.
 
 ### 13.2. SAML
 
-SAML có thể dùng AuthnRequest với ForceAuthn hoặc RequestedAuthnContext theo profile. SP kiểm tra AuthnInstant và AuthnContextClassRef trong assertion. Các URI/context phải được hai bên thống nhất; không tự suy luận mức bảo đảm từ tên chuỗi.
+SAML can use `AuthnRequest` with `ForceAuthn` or `RequestedAuthnContext` per profile. The SP checks `AuthnInstant` and `AuthnContextClassRef` in the assertion. Context URIs must be mutually agreed upon; do not infer assurance levels solely from string names.
 
 ### 13.3. Local authentication
 
-Nếu ứng dụng tự quản lý password/MFA/passkey, verifier phải ghi lại kết quả xác thực và thời điểm theo server-side context. Step-up không được dựa vào claim do client tự gửi hoặc một trường last_login cập nhật khi refresh token.
+If the application manages passwords/MFA/passkeys itself, the verifier must record authentication results and timestamps in server-side context. Step-up must not rely on client-asserted claims or a `last_login` field updated on token refresh.
 
-## 14. UX và cách xử lý khi step-up thất bại
+## 14. UX and handling step-up failures
 
-Prompt step-up cần nói rõ vì sao hệ thống yêu cầu thêm xác thực và người dùng đang xác nhận hành động nào. Không tiết lộ chi tiết detection có thể giúp attacker né kiểm soát.
+Step-up prompts should clearly state why additional authentication is requested and which action the user is confirming. Do not leak detection details that could help attackers evade controls.
 
-### 14.1. Prompt rõ ràng
+### 14.1. Clear prompts
 
-Ví dụ thông báo:
+Example messages:
 
-- “Để thay đổi email khôi phục, hãy xác thực lại bằng passkey.”
-- “Bạn cần xác nhận lại danh tính trước khi xuất bảng điểm của trường.”
-- “Phiên này đã đăng nhập từ lâu. Hãy xác thực lại trước khi thay đổi quyền quản trị.”
+- "To change your recovery email, please re-authenticate with your passkey."
+- "You need to re-verify your identity before exporting school grades."
+- "This session was logged in a while ago. Please re-authenticate before changing admin permissions."
 
-Tránh prompt mơ hồ như “Security check required” mà không có ngữ cảnh hành động.
+Avoid vague prompts like "Security check required" without action context.
 
-### 14.2. Không có phương thức được yêu cầu
+### 14.2. Lacking the required method
 
-Nếu người dùng không có security key/passkey phù hợp:
+If the user lacks an appropriate security key/passkey:
 
-- Cung cấp phương thức thay thế đã được policy phê duyệt;
-- Nếu không có phương thức đủ mạnh, chuyển sang recovery/support;
-- Không tự hạ yêu cầu assurance chỉ để hoàn tất thao tác;
-- Giải thích cách thiết lập phương thức phù hợp sau khi người dùng phục hồi account.
+- Offer a policy-approved alternative method;
+- If no sufficiently strong method is available, route to recovery/support;
+- Never silently lower assurance requirements just to complete the operation;
+- Explain how to enroll an appropriate method once the user recovers the account.
 
-### 14.3. Timeout và hủy
+### 14.3. Timeouts and cancellation
 
-Challenge cần TTL và transaction state. Nếu timeout hoặc người dùng hủy, action không được thực hiện. Nếu người dùng thử lại, tạo transaction mới theo policy; không tái sử dụng challenge đã hết hạn.
+Challenges require TTLs and transaction state. On timeout or user cancellation, the action must not execute. If the user retries, create a new transaction per policy; do not reuse expired challenges.
 
-### 14.4. Giảm prompt fatigue
+### 14.4. Reducing prompt fatigue
 
-- Không trigger lại nhiều lần cho cùng một action khi bằng chứng vẫn còn hiệu lực;
-- Dùng single-flight cho challenge đang diễn ra trong cùng session/purpose;
-- Không gửi push liên tục; giới hạn số lần và cooldown;
-- Hiển thị context/number matching cho push approval;
-- Không để attacker dễ dàng tạo step-up prompt vô hạn nhằm gây phiền hoặc ép người dùng bấm chấp thuận.
+- Do not re-trigger multiple times for the same action while valid evidence remains active;
+- Use single-flight handling for an ongoing challenge within the same session/purpose;
+- Do not send repeated pushes; enforce attempt limits and cooldowns;
+- Display context/number matching for push approvals;
+- Prevent attackers from easily generating unlimited step-up prompts to annoy or coerce users into clicking approve.
 
-## 15. Xử lý lỗi, retry và race condition
+## 15. Error handling, retries, and race conditions
 
-Step-up thường diễn ra qua nhiều request: bắt đầu challenge, xác minh credential, rồi thực hiện action. Cần bảo vệ tính nhất quán giữa các bước.
+Step-up often spans multiple requests: initiating the challenge, verifying credentials, then executing the action. Consistency across steps must be protected.
 
 ### 15.1. Challenge state
 
-Mỗi challenge cần có:
+Every challenge needs:
 
-- Challenge ID ngẫu nhiên;
-- Subject, session, tenant và client;
-- Purpose/action và resource/transaction binding;
-- Phương thức/assurance yêu cầu;
-- Thời điểm tạo, hết hạn và trạng thái;
-- Nonce/challenge của authenticator hoặc IdP transaction;
-- Số lần thử và trạng thái consumed.
+- Random challenge ID;
+- Subject, session, tenant, and client;
+- Purpose/action and resource/transaction binding;
+- Required method/assurance;
+- Creation time, expiration, and status;
+- Authenticator nonce/challenge or IdP transaction;
+- Attempt count and consumed status.
 
 ### 15.2. Atomic consumption
 
-Nếu hai request cùng xác minh một challenge, chỉ một request được tiêu thụ thành công. Nếu challenge dùng để phê duyệt giao dịch, transaction commit phải bảo đảm grant không bị dùng hai lần.
+If two requests concurrently verify the same challenge, only one request may consume it successfully. If the challenge approves a transaction, transaction commit must ensure the grant cannot be used twice.
 
-### 15.3. Session thay đổi trong lúc challenge
+### 15.3. Session changes mid-challenge
 
-Nếu session bị revoke, account bị suspend, tenant membership bị xóa hoặc credential bị thay đổi trong khi step-up đang diễn ra, kết quả cũ không được tự động cấp quyền. Trước khi commit action, kiểm tra lại trạng thái principal/session và authorization.
+If the session is revoked, account suspended, tenant membership removed, or credential changed while step-up is underway, stale results must not automatically authorize the action. Before committing the action, re-verify principal/session state and authorization.
 
 ### 15.4. Idempotency
 
-Nếu response của action bị mất sau khi commit, client có thể retry. Cần idempotency key cho nghiệp vụ và lưu kết quả đã thực hiện. Không dùng lại challenge step-up như một cách retry action không giới hạn.
+If the action response is lost after commit, the client may retry. Business idempotency keys and stored execution outcomes are required. Do not reuse a step-up challenge as a way to infinitely retry an action.
 
-## 16. Threat model cho trigger step-up
+## 16. Threat model for step-up triggers
 
-| Threat | Mục tiêu attacker | Kiểm soát |
+| Threat | Attacker goal | Control |
 | --- | --- | --- |
-| Session hijacking | Dùng session đánh cắp cho action nhạy cảm | Step-up, session risk, sender constraint và revoke |
-| Stale authentication | Dùng lần login cũ để thay credential | Max auth age và reauthentication |
-| MFA fatigue | Làm người dùng chấp thuận prompt giả | Context display, number matching, rate limit |
-| Step-up bypass | Gọi API trực tiếp bỏ qua UI | Enforcement server-side tại action |
-| Challenge replay | Dùng lại kết quả step-up | Nonce, purpose binding, TTL và one-time consumption |
-| Cross-action reuse | Dùng proof cho action khác | Purpose/resource binding |
-| Cross-tenant reuse | Dùng proof của tenant A tại tenant B | Tenant binding và current membership check |
-| Risk signal spoofing | Làm giả device/IP/context để hạ yêu cầu | Nguồn tín hiệu tin cậy và policy baseline |
-| Prompt DoS | Kích hoạt liên tục để làm phiền người dùng | Rate limit, single-flight, cooldown |
-| Recovery bypass | Dùng recovery yếu để vượt step-up mạnh | Recovery assurance riêng, review và audit |
-| TOCTOU | Session/role thay đổi sau khi step-up nhưng trước commit | Kiểm tra lại state và authorization ở điểm commit |
+| Session hijacking | Use stolen session for sensitive action | Step-up, session risk, sender constraints, and revocation |
+| Stale authentication | Use old login to change credentials | Max auth age and reauthentication |
+| MFA fatigue | Trick user into approving forged prompt | Context display, number matching, rate limit |
+| Step-up bypass | Call API directly bypassing UI | Server-side enforcement at action |
+| Challenge replay | Reuse step-up result | Nonce, purpose binding, TTL, and one-time consumption |
+| Cross-action reuse | Use proof for a different action | Purpose/resource binding |
+| Cross-tenant reuse | Use tenant A proof at tenant B | Tenant binding and current membership check |
+| Risk signal spoofing | Spoof device/IP/context to lower requirements | Trusted signal sources and baseline policy |
+| Prompt DoS | Trigger repeatedly to harass user | Rate limit, single-flight, cooldown |
+| Recovery bypass | Use weak recovery to bypass strong step-up | Separate recovery assurance, review, and audit |
+| TOCTOU | Session/role changes after step-up before commit | Re-check state and authorization at commit time |
 
-## 17. Ví dụ xuyên suốt: giảng viên xuất bảng điểm
+## 17. End-to-end example: instructor exporting grades
 
-Một giảng viên đã đăng nhập vào nền tảng học tập bằng password và MFA. Session còn hiệu lực nhưng authentication đã diễn ra từ nhiều giờ trước. Giảng viên muốn xuất bảng điểm của toàn bộ lớp.
+An instructor is logged into a learning platform with a password and MFA. The session is valid, but authentication occurred hours ago. The instructor wants to export grades for the entire class.
 
 ### 17.1. Trigger
 
-API nhận yêu cầu export và đánh giá:
+The API receives the export request and evaluates:
 
-1. Account đang active;
-2. Membership của giảng viên trong tenant/lớp còn hiệu lực;
-3. Action export có inherent risk cao;
-4. auth_time vượt max_auth_age của policy;
-5. Session chưa có step-up grant hợp lệ cho purpose export.
+1. Account is active;
+2. Instructor's membership in the tenant/class is valid;
+3. Export action carries high inherent risk;
+4. `auth_time` exceeds the policy's `max_auth_age`;
+5. Session lacks a valid step-up grant for the export purpose.
 
-Policy trả STEP_UP, yêu cầu passkey có user verification hoặc security key theo cấu hình tổ chức.
+Policy returns `STEP_UP`, requiring a passkey with user verification or security key per organizational configuration.
 
-### 17.2. Xác minh
+### 17.2. Verification
 
-1. Server tạo challenge gắn với subject, session, tenant, lớp học và export request.
-2. Người dùng xác thực bằng phương thức được yêu cầu.
-3. Verifier kiểm tra challenge, origin/RP ID hoặc authentication context từ IdP.
-4. Server lưu step-up result với purpose export, thời hạn ngắn và transaction reference.
-5. Trước khi tạo export job, server kiểm tra lại session, account, membership và quyền export.
-6. Server tiêu thụ grant theo transaction, tạo job và audit phạm vi dữ liệu.
+1. Server generates a challenge bound to subject, session, tenant, class, and export request.
+2. User authenticates with the required method.
+3. Verifier checks challenge, origin/RP ID, or authentication context from the IdP.
+4. Server saves the step-up result with purpose export, short TTL, and transaction reference.
+5. Before creating the export job, server re-checks session, account, membership, and export permission.
+6. Server consumes the grant per transaction, creates the job, and audits data scope.
 
-### 17.3. Điều gì xảy ra nếu request thay đổi?
+### 17.3. What happens if the request changes?
 
-Nếu người dùng thay lớp học, tenant hoặc phạm vi dữ liệu sau khi step-up, grant cũ không còn khớp. Server phải đánh giá lại authorization và yêu cầu challenge mới nếu transaction binding thay đổi.
+If the user switches class, tenant, or data scope after step-up, the old grant no longer matches. The server must re-evaluate authorization and require a new challenge if transaction binding changed.
 
-### 17.4. Điều gì xảy ra nếu account bị khóa giữa chừng?
+### 17.4. What happens if the account is locked midway?
 
-Nếu account bị suspend sau khi xác minh nhưng trước khi export job commit, server kiểm tra account state ở điểm commit và từ chối. Step-up không ghi đè trạng thái account hoặc membership.
+If the account is suspended after verification but before the export job commits, the server checks account state at commit time and denies. Step-up does not override account state or membership.
 
-## 18. Pseudocode policy và step-up flow
+## 18. Policy and step-up flow pseudocode
 
-### 18.1. Quyết định trigger
+### 18.1. Trigger decision
 
 ~~~text
 evaluate_action(request, session):
@@ -587,7 +587,7 @@ evaluate_action(request, session):
     return ALLOW_TO_AUTHORIZATION
 ~~~
 
-### 18.2. Tạo challenge
+### 18.2. Challenge creation
 
 ~~~text
 begin_step_up(subject, session, request, policy):
@@ -608,7 +608,7 @@ begin_step_up(subject, session, request, policy):
     return challenge_options_for_allowed_method()
 ~~~
 
-### 18.3. Hoàn tất và thực hiện action
+### 18.3. Completion and action execution
 
 ~~~text
 complete_step_up_and_execute(challenge_id, proof, request):
@@ -631,109 +631,109 @@ complete_step_up_and_execute(challenge_id, proof, request):
     commit
 ~~~
 
-Đây là pseudocode khái niệm. Triển khai thực tế cần thư viện xác thực đã được kiểm chứng, xử lý transaction boundary, phân tán session store, khóa đồng thời, rollback và side effect ngoài database. Nếu action gọi hệ thống ngoài, cần outbox/idempotency hoặc cơ chế commit tương ứng.
+This is conceptual pseudocode. Actual implementation requires vetted authentication libraries, transaction boundary handling, distributed session stores, concurrency locks, rollbacks, and external side-effect handling. If the action calls external systems, an outbox/idempotency or corresponding commit mechanism is required.
 
-## 19. Kiểm thử trigger step-up
+## 19. Testing step-up triggers
 
-Test trong môi trường được phép với user, tenant, session và authenticator giả lập.
+Test in an authorized environment with simulated users, tenants, sessions, and authenticators.
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected outcome |
 | --- | --- | --- |
-| Baseline | Đọc tài liệu với session hợp lệ | Không yêu cầu step-up ngoài policy |
-| Sensitive action | Thay recovery email | Bắt buộc step-up theo policy |
-| Auth age | auth_time vượt max age | Trigger step-up |
-| Token refresh | Access token vừa refresh nhưng auth_time cũ | Vẫn trigger nếu vượt max age |
-| Assurance | Session password-only gọi action yêu cầu phishing resistance | Yêu cầu phương thức phù hợp |
-| Wrong method | Người dùng dùng phương thức không nằm allowlist | Không cấp step-up grant |
-| Wrong purpose | Challenge cho add-passkey dùng để export data | Từ chối |
-| Wrong resource | Challenge cho lớp A dùng cho lớp B | Từ chối |
-| Wrong tenant | Grant tenant A dùng ở tenant B | Từ chối |
-| Expired challenge | Challenge hết hạn | Từ chối và yêu cầu transaction mới |
-| Replay | Dùng lại challenge/grant đã consumed | Từ chối |
-| Concurrent consume | Hai request tiêu thụ cùng challenge | Chỉ một request thành công |
-| Session revoke | Session bị revoke trong lúc step-up | Không thực hiện action |
-| Account suspend | Account bị suspend trước commit | DENY |
-| Membership change | Role/tenant membership bị thu hồi giữa flow | DENY tại điểm commit |
-| Risk signal | Thiết bị mới có tín hiệu rủi ro phù hợp | Trigger theo policy |
-| Weak signal | Chỉ IP thay đổi do mobile network | Không tự động khóa account |
-| Risk service outage | Risk engine không khả dụng | Áp dụng fail mode đã định, không tự hạ baseline |
-| Prompt fatigue | Nhiều request cùng purpose trong một session | Single-flight/cooldown/rate limit |
-| Transaction change | Số tiền/resource thay đổi sau xác nhận | Grant cũ không còn hợp lệ |
-| API bypass | Gọi API trực tiếp không qua UI | Server vẫn enforce step-up |
-| Logging | Bật audit/trace | Không log OTP, challenge secret, token hoặc private key |
+| Baseline | Reading materials with valid session | No step-up required outside policy |
+| Sensitive action | Changing recovery email | Step-up enforced per policy |
+| Auth age | `auth_time` exceeds max age | Trigger step-up |
+| Token refresh | Access token just refreshed but `auth_time` is old | Still triggers if exceeding max age |
+| Assurance | Password-only session calls action requiring phishing resistance | Require appropriate method |
+| Wrong method | User uses method outside allowlist | Do not issue step-up grant |
+| Wrong purpose | Challenge for add-passkey used to export data | Reject |
+| Wrong resource | Challenge for class A used for class B | Reject |
+| Wrong tenant | Grant from tenant A used in tenant B | Reject |
+| Expired challenge | Challenge expired | Reject and require new transaction |
+| Replay | Reuse consumed challenge/grant | Reject |
+| Concurrent consume | Two requests consume same challenge | Only one request succeeds |
+| Session revoke | Session revoked during step-up | Action not executed |
+| Account suspend | Account suspended before commit | DENY |
+| Membership change | Role/tenant membership revoked mid-flow | DENY at commit time |
+| Risk signal | New device with relevant risk signals | Trigger per policy |
+| Weak signal | Only IP changed due to mobile network | Do not auto-lock account |
+| Risk service outage | Risk engine unavailable | Apply defined fail mode; do not auto-downgrade baseline |
+| Prompt fatigue | Multiple requests for same purpose in one session | Single-flight/cooldown/rate limit |
+| Transaction change | Amount/resource changed after confirmation | Old grant no longer valid |
+| API bypass | Direct API call bypassing UI | Server still enforces step-up |
+| Logging | Audit/trace enabled | Do not log OTP, challenge secret, token, or private key |
 
-### 19.1. Bất biến bảo mật
+### 19.1. Security invariants
 
-- Hành động bắt buộc step-up không thể thực hiện bằng cách bỏ qua giao diện;
-- Kết quả step-up chỉ áp dụng cho đúng subject, session, purpose và resource;
-- Token refresh không làm auth_time mới hơn;
-- Challenge và grant chỉ được tiêu thụ một lần theo policy;
-- Session/account/membership được kiểm tra lại trước khi commit;
-- Step-up không vượt qua authorization hoặc account suspension;
-- Không hạ assurance bắt buộc khi risk service gặp lỗi;
-- Không ghi credential hoặc proof nhạy cảm vào log.
+- Actions requiring step-up cannot be performed by bypassing the UI;
+- Step-up results apply only to the exact subject, session, purpose, and resource;
+- Token refresh does not make `auth_time` fresher;
+- Challenges and grants are consumed only once per policy;
+- Session/account/membership are re-checked before commit;
+- Step-up does not bypass authorization or account suspension;
+- Mandatory assurance is not lowered when the risk service fails;
+- Sensitive credentials or proofs are never written to logs.
 
-## 20. Những lỗi triển khai thường gặp
+## 20. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ trigger step-up ở UI | API trực tiếp bỏ qua kiểm soát | Enforcement tại server/API |
-| Coi mọi MFA là ngang nhau | Phương thức yếu đáp ứng nhầm action mạnh | Allowlist method và assurance rõ |
-| Dùng iat thay auth_time | Token refresh làm bằng chứng trông mới | Dùng thời điểm authentication thực |
-| Step-up một lần cho mọi action | Proof bị dùng lại ngoài mục đích | Purpose/resource binding |
-| Không có TTL hoặc one-time use | Challenge/grant bị replay | TTL, nonce và atomic consumption |
-| Không kiểm tra lại authorization | Role bị thu hồi nhưng action vẫn chạy | Recheck tại điểm commit |
-| Dùng IP làm điều kiện duy nhất | False positive và dễ né | Kết hợp signal có nguồn và confidence |
-| Hạ policy khi IdP/risk service lỗi | Fail-open cho action nhạy cảm | Fail mode rõ và phương thức thay thế |
-| Prompt liên tục | MFA fatigue và UX kém | Single-flight, cooldown, risk policy |
-| Recovery yếu hơn step-up | Attacker đi đường recovery để bypass | Recovery assurance và review riêng |
-| Không gắn giao dịch | Nội dung thay đổi sau xác nhận | Transaction binding/confirmation |
-| Tin client báo step-up thành công | Boolean giả mạo | Server-side verification và state |
+| Triggering step-up only in UI | Direct API calls bypass control | Server/API enforcement |
+| Treating all MFA equally | Weak method mistakenly satisfies strong action | Explicit method allowlists and assurance |
+| Using `iat` instead of `auth_time` | Token refresh makes old proof look fresh | Use actual authentication timestamp |
+| One-time step-up for all actions | Proof reused outside intended purpose | Purpose/resource binding |
+| Missing TTL or one-time use | Challenge/grant replayed | TTL, nonce, and atomic consumption |
+| Not re-checking authorization | Role revoked yet action still runs | Recheck at commit time |
+| Using IP as sole condition | False positives and easy evasion | Combine signals with source and confidence |
+| Downgrading policy when IdP/risk service fails | Fail-open on sensitive actions | Clear fail mode and alternative methods |
+| Continuous prompting | MFA fatigue and poor UX | Single-flight, cooldown, risk policy |
+| Recovery weaker than step-up | Attacker uses recovery route to bypass | Separate recovery assurance and review |
+| Not binding transaction | Contents changed after confirmation | Transaction binding/confirmation |
+| Trusting client claim of step-up success | Forged boolean | Server-side verification and state |
 
-## 21. Checklist production
+## 21. Production checklist
 
-1. **Action inventory:** Đã liệt kê các hành động nhạy cảm và hậu quả nếu bị lạm dụng?
-2. **Baseline assurance:** Mỗi action yêu cầu mức xác thực nào, có lý do và owner?
-3. **Trigger:** Dựa trên action, auth age, session/device, behavior hay account state?
-4. **Time semantics:** Phân biệt auth_time, session age và step_up_at?
-5. **Method policy:** Phương thức được phép có đáp ứng phishing resistance/user verification khi cần?
-6. **Server enforcement:** Mọi API path đều kiểm tra step-up, kể cả request không qua UI?
-7. **Context:** Risk signal có nguồn, timestamp, confidence và TTL?
-8. **Fail mode:** Risk/IdP outage không làm action nhạy cảm tự hạ assurance?
-9. **Purpose binding:** Step-up gắn subject, session, tenant, action, resource và transaction?
-10. **Freshness:** Challenge/grant có TTL và giới hạn reuse phù hợp?
-11. **Atomicity:** Challenge/grant được consume một lần; race condition được xử lý?
-12. **Commit check:** Account, session, membership và authorization được kiểm tra lại trước khi thực hiện?
-13. **UX:** Prompt giải thích action, có phương thức thay thế được duyệt và hạn chế prompt fatigue?
-14. **Recovery:** Người mất authenticator có recovery flow riêng, đủ assurance và audit?
-15. **Monitoring:** Có metric trigger rate, completion, failure, false positive, abuse và latency?
-16. **Privacy:** Không log proof, OTP, token hoặc thông tin thiết bị vượt mục đích?
-17. **Testing:** Đã test replay, cross-purpose, cross-tenant, bypass, race, stale session và transaction tampering?
+1. **Action inventory:** Are sensitive actions and consequences of abuse listed?
+2. **Baseline assurance:** Does each action specify required authentication level, rationale, and owner?
+3. **Trigger:** Based on action, auth age, session/device, behavior, or account state?
+4. **Time semantics:** Are `auth_time`, session age, and `step_up_at` distinguished?
+5. **Method policy:** Do allowed methods satisfy phishing resistance/user verification when needed?
+6. **Server enforcement:** Do all API paths check step-up, including requests bypassing UI?
+7. **Context:** Do risk signals carry source, timestamp, confidence, and TTL?
+8. **Fail mode:** Do risk/IdP outages avoid auto-lowering assurance on sensitive actions?
+9. **Purpose binding:** Does step-up bind subject, session, tenant, action, resource, and transaction?
+10. **Freshness:** Do challenges/grants have appropriate TTLs and reuse limits?
+11. **Atomicity:** Are challenges/grants consumed once; are race conditions handled?
+12. **Commit check:** Are account, session, membership, and authorization re-checked before execution?
+13. **UX:** Do prompts explain the action, offer approved alternatives, and mitigate prompt fatigue?
+14. **Recovery:** Do users who lose authenticators have a separate recovery flow with sufficient assurance and audit?
+15. **Monitoring:** Are metrics collected for trigger rate, completion, failure, false positives, abuse, and latency?
+16. **Privacy:** Are logs free of proofs, OTPs, tokens, or unnecessary device info?
+17. **Testing:** Have replay, cross-purpose, cross-tenant, bypass, race, stale session, and transaction tampering been tested?
 
-## 22. Bài tập tình huống
+## 22. Case study exercise
 
-Một nền tảng học tập yêu cầu MFA khi đăng nhập. Sau khi đăng nhập, mọi session có trường mfa_verified=true trong 30 ngày. Người dùng có thể đổi email khôi phục, thêm passkey, xuất toàn bộ bảng điểm và cấp quyền quản trị mà không xác thực lại. Ứng dụng chỉ kiểm tra step-up ở frontend. Khi access token được refresh, backend cập nhật last_authenticated_at thành thời điểm hiện tại.
+A learning platform requires MFA at login. After logging in, every session holds `mfa_verified=true` for 30 days. Users can change recovery email, add passkeys, export all grades, and grant admin roles without re-authenticating. The application only checks step-up in the frontend. When an access token is refreshed, the backend updates `last_authenticated_at` to the current time.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Chỉ ra ít nhất **tám rủi ro** trong trigger, freshness, authorization và session handling.
-2. Phân loại bốn hành động nhạy cảm theo inherent risk và yêu cầu assurance.
-3. Thiết kế trigger dựa trên action và auth_time thay vì thời điểm refresh token.
-4. Xác định phương thức step-up phù hợp cho thêm passkey và cấp quyền quản trị.
-5. Thiết kế purpose/resource binding cho thao tác export bảng điểm.
-6. Đề xuất enforcement server-side và kiểm tra lại quyền tại điểm commit.
-7. Viết test cho challenge replay, cross-action reuse, API bypass và session bị revoke giữa flow.
+1. Identify at least **eight risks** across triggers, freshness, authorization, and session handling.
+2. Classify the four sensitive actions by inherent risk and assurance requirements.
+3. Design triggers based on action and `auth_time` rather than token refresh time.
+4. Select appropriate step-up methods for adding passkeys and granting admin roles.
+5. Design purpose/resource binding for exporting grades.
+6. Propose server-side enforcement and permission re-checks at commit time.
+7. Write tests for challenge replay, cross-action reuse, API bypass, and mid-flow session revocation.
 
-**Gợi ý đối chiếu:** MFA lúc login không tạo quyền MFA vô thời hạn; refresh token không cập nhật auth_time; mỗi action có assurance riêng; step-up grant gắn purpose/resource/TTL; API phải enforce và recheck account/session/membership trước commit.
+**Reference hints:** MFA at login does not grant indefinite MFA clearance; token refresh does not update `auth_time`; each action requires distinct assurance; step-up grants bind purpose/resource/TTL; APIs must enforce and recheck account/session/membership before commit.
 
-## 23. Ghi nhớ
+## 23. Key takeaways
 
-- **Trigger step-up** quyết định khi nào bằng chứng xác thực hiện tại không đủ cho hành động hoặc ngữ cảnh đang diễn ra.
-- Trigger ổn định nhất thường xuất phát từ độ nhạy của action; auth age, thiết bị, hành vi và trạng thái account bổ sung ngữ cảnh rủi ro.
-- Phân biệt session age, auth_time và step_up_at. Refresh token hoặc hoạt động nền không làm lần xác thực trở nên mới hơn.
-- Không phải mọi MFA đều có cùng assurance; action nhạy cảm có thể yêu cầu passkey/security key chống phishing hoặc context cụ thể.
-- Step-up phải được enforce server-side và gắn với đúng subject, session, purpose, resource, transaction và TTL.
-- Challenge/grant cần one-time consumption, chống replay và xử lý race; account/session/membership/authorization phải được kiểm tra lại trước commit.
-- Step-up không thay thế authorization, recovery proofing hoặc xử lý account compromise; có trường hợp phải DENY hoặc chuyển sang recovery.
+- **Step-up triggers** decide when current authentication evidence is insufficient for the ongoing action or context.
+- The most stable triggers usually come from action sensitivity; auth age, device, behavior, and account state add risk context.
+- Distinguish session age, `auth_time`, and `step_up_at`. Token refreshes or background activity do not make authentication fresher.
+- Not all MFA carries the same assurance; sensitive actions may require phishing-resistant passkeys/security keys or specific contexts.
+- Step-up must be enforced server-side and bound to the exact subject, session, purpose, resource, transaction, and TTL.
+- Challenges/grants need one-time consumption, anti-replay, and race handling; account/session/membership/authorization must be re-checked before commit.
+- Step-up does not replace authorization, recovery proofing, or compromise handling; some cases require DENY or routing to recovery.
 
-Trigger step-up an toàn khi hệ thống giải thích được **hành động nào cần thêm bằng chứng, vì sao session hiện tại chưa đủ, phương thức nào đáp ứng policy và kết quả chỉ được dùng trong phạm vi nào**. Điều đó giúp giảm prompt không cần thiết mà vẫn bảo vệ những thao tác có tác động lớn.
+Step-up triggers are secure when the system can explain **which action needs additional evidence, why the current session is insufficient, which method satisfies policy, and within what scope the result may be used**. This reduces unnecessary prompts while protecting high-impact operations.

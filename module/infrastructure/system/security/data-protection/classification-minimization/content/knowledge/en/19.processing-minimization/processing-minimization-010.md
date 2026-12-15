@@ -1,45 +1,45 @@
-# Giảm dữ liệu đưa vào analytics — Tối thiểu hóa dữ liệu cho phân tích và báo cáo
+# Minimizing Data Passed to Analytics — Data Minimization for Analytics and Reporting
 
-## 1. Vấn đề: analytics cần câu trả lời, không mặc định cần dữ liệu thô
+## 1. The Problem: Analytics Needs Answers, Not Raw Data by Default
 
-**Giảm dữ liệu đưa vào analytics** là việc chủ động giới hạn **loại thông tin, số bản ghi, độ chi tiết, thời gian quan sát, đối tượng nhận và thời gian lưu** của dữ liệu được thu thập, truyền hoặc xử lý nhằm tạo chỉ số, dashboard, báo cáo hay mô hình phân tích.
+**Minimizing data passed to analytics** means deliberately restricting the **data types, record counts, granularity, observation window, recipients, and retention period** of data collected, transmitted, or processed to build metrics, dashboards, reports, or analytical models.
 
-Trong chương **Minimization xử lý** của module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, đây là phần kết nối **phân loại dữ liệu** với một nguyên tắc kỹ thuật: *chỉ xử lý những dữ liệu cần để trả lời câu hỏi đã được xác định*. Một warehouse có khả năng chứa toàn bộ production database không có nghĩa warehouse **nên** nhận toàn bộ dữ liệu.
+Within the **Processing Minimization** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, this connects **data classification** to an engineering principle: *process only the data needed to answer the specified question*. Just because a warehouse can hold the entire production database does not mean it **should** receive all of it.
 
-Ví dụ, nhóm vận hành hỏi:
+For example, the operations team asks:
 
-> Trong tháng vừa qua, tỷ lệ đơn giao trễ theo nhóm khu vực là bao nhiêu?
+> Over the past month, what was the late-delivery rate by regional group?
 
-Để trả lời, có thể chỉ cần số đơn đến hạn, số đơn giao trễ, tháng và nhóm khu vực. Không mặc định cần tên người nhận, email, số điện thoại, địa chỉ cụ thể, nội dung chat, mã thanh toán hay lịch sử mua hàng của từng khách.
+Answering this may require only counts of due orders, counts of late orders, the month, and regional groups. It does not by default need recipient names, emails, phone numbers, exact street addresses, chat transcripts, payment tokens, or individual purchase histories.
 
-Điều quan trọng là phân biệt:
+Distinguish clearly between:
 
-- **Phân tích được phê duyệt:** một mục đích, một nhóm chỉ số và phạm vi người sử dụng đã được xác định.
-- **Dữ liệu có thể truy xuất:** bất cứ thứ gì hệ thống nguồn đang lưu, có thể nhiều hơn đáng kể so với nhu cầu phân tích.
-- **Dữ liệu thực sự cần xử lý:** tập trường và bản ghi nhỏ nhất đủ tạo kết quả chính xác, tin cậy và phù hợp với nghĩa vụ áp dụng.
-- **Dữ liệu được phép công bố:** có thể còn ít chi tiết hơn dữ liệu được dùng tạm thời để tính toán.
+- **Approved analysis:** a defined purpose, metric set, and user scope.
+- **Queryable data:** whatever the source system stores, often far broader than analytical need.
+- **Data genuinely needed for processing:** the smallest set of fields and records sufficient to produce accurate, reliable results compliant with applicable obligations.
+- **Data cleared for publication:** potentially even less detailed than data used transiently to compute results.
 
-**Mục tiêu không phải làm analytics vô dụng.** Mục tiêu là giảm dữ liệu thô và rủi ro không cần thiết mà vẫn bảo đảm độ đúng, khả năng giải thích và mức độ hữu ích của chỉ số.
+**The goal is not to make analytics useless.** The goal is cutting unneeded raw data and risk while preserving metric accuracy, explainability, and usefulness.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chuyển mục tiêu phân tích thành **metric specification** và danh sách trường tối thiểu.
-2. Thiết kế event instrumentation hạn chế thu thập mặc định các định danh và payload thô.
-3. Lựa chọn giữa phân tích tại nguồn, aggregation, projection, sampling, data mart và việc cần giữ dữ liệu chi tiết.
-4. Đánh giá rủi ro **join/linkability**, nhóm nhỏ, dữ liệu thời gian/vị trí và suy luận qua dashboard.
-5. Phân biệt pseudonymization, hashing, tokenization, masking và dữ liệu tổng hợp; không đánh đồng chúng với ẩn danh hoàn toàn.
-6. Xây dựng kiểm soát cho ETL/ELT, warehouse, BI, analytics SDK, nhà cung cấp và các pipeline AI.
-7. Quy định nhãn, mục đích, quyền, retention, xóa và khả năng truy vết cho dataset analytics.
-8. Kiểm thử việc không phát sinh trường không cần, không mở rộng người nhận và không lưu dữ liệu quá hạn.
+1. Translate analytical goals into a **metric specification** and minimal field list.
+2. Design event instrumentation that avoids collecting identifiers and raw payloads by default.
+3. Choose appropriately among source-side analysis, aggregation, projection, sampling, data marts, and retaining detailed data.
+4. Evaluate risks of **joins/linkability**, small groups, temporal/location data, and inference through dashboards.
+5. Distinguish pseudonymization, hashing, tokenization, masking, and aggregates; never equate them with full anonymization.
+6. Build controls across ETL/ELT, warehouses, BI, analytics SDKs, vendors, and AI pipelines.
+7. Specify labels, purposes, permissions, retention, deletion, and traceability for analytics datasets.
+8. Test that unneeded fields never emerge, recipients stay bounded, and expired data is not retained.
 
-## 2. Vì sao “thu thập tất cả rồi lọc sau” không phải minimization?
+## 2. Why "Collect Everything, Filter Later" Is Not Minimization
 
-Một pipeline thường gặp:
+A common pipeline:
 
 ~~~text
-Production DB / ứng dụng
+Production DB / application
   -> raw event SDK
   -> queue / landing bucket
   -> warehouse staging
@@ -48,56 +48,56 @@ Production DB / ứng dụng
   -> CSV export / vendor
 ~~~
 
-Nếu raw event chứa `email`, `phone`, `full_address` hoặc `request_body` thì việc xóa các cột đó **chỉ ở dashboard cuối** không xóa rủi ro tại queue, bucket, staging và các bản sao đã phát sinh.
+If raw events carry `email`, `phone`, `full_address`, or `request_body`, dropping those columns **only in the final dashboard** does not remove risk from queues, buckets, staging, and spawned copies.
 
-| Quyết định thiết kế | Hệ quả |
+| Design choice | Consequence |
 |---|---|
-| Thu toàn bộ request rồi lọc ở warehouse | Dữ liệu dư đã đi qua collector, network, queue và log |
-| Sao chép toàn bộ bảng khách hàng để làm báo cáo đơn giao trễ | Tăng nơi lưu thông tin liên hệ không liên quan |
-| Dùng `SELECT *` ở ETL | Cột nhạy cảm mới có thể tự đi vào analytics khi schema đổi |
-| Gửi raw chat tới công cụ phân tích chủ đề | Bên nhận có thể thấy PII, secret và câu chuyện riêng tư |
-| Hash ID khách hàng rồi coi dữ liệu đã ẩn danh | Có thể tiếp tục theo dõi và liên kết hành vi một người |
-| Chỉ giới hạn quyền dashboard | Người có quyền query warehouse hoặc export vẫn có thể đọc bản thô |
+| Collect full requests then filter in warehouse | Excess data already passed collectors, networks, queues, and logs |
+| Copy full customer table for late-delivery reports | Multiplies storage of unrelated contact info |
+| Use `SELECT *` in ETL | New sensitive columns flow automatically into analytics on schema changes |
+| Send raw chats to topic-analysis tools | Recipients can see PII, secrets, and private conversations |
+| Hash customer IDs and call data anonymous | Continues enabling tracking and linking one person's behavior |
+| Restrict only dashboard permissions | Users with warehouse query or export rights can still read raw tables |
 
-**Nguyên tắc ưu tiên:** trước khi dữ liệu rời khỏi nơi được kiểm soát, hãy xác định **phần nào không cần thu, phần nào không cần chuyển, phần nào có thể tổng hợp**. Chỉ những phần thực sự cần mới đi tiếp.
+**Priority principle:** before data leaves controlled zones, determine **what need not be collected, what need not be transferred, and what can be aggregated**. Only genuinely required pieces advance.
 
-### 2.1. Phân biệt thu thập, xử lý và lưu giữ
+### 2.1. Distinguishing Collection, Processing, and Storage
 
-Ba câu hỏi độc lập:
+Three independent questions:
 
-1. **Collection minimization:** có cần phát sinh/gửi field này ngay từ đầu không?
-2. **Processing minimization:** có cần đưa field vào phép JOIN, phân loại, phân tích, huấn luyện hoặc chuyển đổi không?
-3. **Storage minimization:** có cần materialize và lưu bản sao, và nếu có thì trong bao lâu?
+1. **Collection minimization:** must this field be emitted/sent from the start?
+2. **Processing minimization:** must this field enter JOINs, classification, analysis, training, or transformations?
+3. **Storage minimization:** must copies be materialized and stored, and if so, for how long?
 
-Một trường được giữ tạm trong bộ nhớ để tính tổng hợp có thể không cần lưu ở warehouse. Nhưng xử lý tạm thời vẫn là xử lý dữ liệu, cần căn cứ mục đích, quyền truy cập và môi trường phù hợp.
+A field held briefly in memory to compute an aggregate may not need warehouse storage. Yet temporary processing remains data processing requiring purpose alignment, access controls, and proper environments.
 
-## 3. Bắt đầu từ câu hỏi nghiệp vụ và metric specification
+## 3. Start with the Business Question and Metric Specification
 
-Bước đầu tiên không phải viết SQL, mà là **định nghĩa chỉ số**.
+The first step is not writing SQL; it is **defining the metric**.
 
-Ví dụ yêu cầu: “Đánh giá chất lượng giao hàng theo tháng”.
+Example request: "Evaluate monthly delivery quality."
 
-Một bản đặc tả:
+A specification:
 
-| Thành phần | Giá trị minh họa | Vai trò |
+| Element | Illustrative value | Role |
 |---|---|---|
-| **Business question** | Tỷ lệ đơn giao sau hạn hẹn | Xác định quyết định cần hỗ trợ |
-| **Metric** | `late_delivery_rate` | Tên chỉ số chuẩn |
-| **Numerator** | Số đơn hoàn tất sau thời hạn giao | Cần quy tắc “trễ” rõ |
-| **Denominator** | Số đơn đủ điều kiện trong kỳ | Tránh dùng số đơn hủy sai |
-| **Time grain** | Tháng | Không lưu timestamp đến mili-giây nếu không cần |
-| **Geographic grain** | Nhóm vùng đủ rộng | Không cần địa chỉ nhà |
-| **Dimensions** | `report_month`, `region_group` | Phạm vi phân tích |
-| **Filters** | Chỉ đơn hợp lệ, tenant được phê duyệt | Giới hạn dữ liệu |
-| **Owner** | Delivery analytics owner | Người chịu trách nhiệm |
-| **Purpose** | `delivery_quality_reporting` | Căn cứ xử lý |
-| **Recipient** | Đội vận hành giao hàng | Không tự mở cho marketing |
-| **Retention** | Theo chính sách reporting được phê duyệt | Không giữ raw vô thời hạn |
-| **Disclosure review** | Kiểm tra nhóm nhỏ và suy luận | Bảo vệ kết quả |
+| **Business question** | Share of orders delivered after promised deadline | Defines the decision supported |
+| **Metric** | `late_delivery_rate` | Standardized metric name |
+| **Numerator** | Completed orders delivered past deadline | Needs clear "late" rule |
+| **Denominator** | Eligible orders in the period | Avoids invalid canceled-order distortion |
+| **Time grain** | Month | Avoid millisecond timestamps if unneeded |
+| **Geographic grain** | Broad regional group | No street address needed |
+| **Dimensions** | `report_month`, `region_group` | Scope of breakdown |
+| **Filters** | Valid orders only, approved tenants | Bounds the dataset |
+| **Owner** | Delivery analytics owner | Accountable role |
+| **Purpose** | `delivery_quality_reporting` | Processing basis |
+| **Recipient** | Delivery operations team | Not auto-opened to marketing |
+| **Retention** | Per approved reporting policy | Do not keep raw indefinitely |
+| **Disclosure review** | Check small groups and inference | Protects outputs |
 
-### 3.1. Từ chỉ số đến tập trường
+### 3.1. From Metric to Field Set
 
-Giả sử nguồn có:
+Suppose the source holds:
 
 ~~~text
 orders(
@@ -117,39 +117,39 @@ orders(
 )
 ~~~
 
-Để tính tỷ lệ giao trễ theo tháng/nhóm vùng:
+To compute monthly late-delivery rate by regional group:
 
-- Có thể cần: trạng thái đủ điều kiện, thời hạn hẹn, thời điểm giao thực tế, kỳ báo cáo và nhóm vùng.
-- Có thể cần một **khóa chống đếm trùng trong vùng xử lý đáng tin**, nếu đơn phát sinh nhiều event.
-- **Không mặc định cần**: tên, email, số điện thoại, địa chỉ chi tiết, token thanh toán, nội dung chat hay lịch sử đặt hàng đầy đủ.
+- Potentially needed: eligible status, promised deadline, actual delivery time, reporting period, regional group.
+- Potentially needed: a **deduplication key inside the trusted processing zone** if orders emit multiple events.
+- **Not needed by default**: name, email, phone, street address, payment tokens, chat transcripts, or full order history.
 
-Nếu business yêu cầu phân tích khác, phải viết **metric specification mới** rồi review trường cần bổ sung. Không “dự phòng dữ liệu” bằng cách copy tất cả PII vì các câu hỏi tương lai chưa xác định.
+If business asks for a different analysis, write a **new metric specification** and review added fields. Never "stockpile data" by copying all PII for undefined future questions.
 
-### 3.2. Data necessity matrix
+### 3.2. Data Necessity Matrix
 
-| Trường nguồn | Cần để tính chỉ số? | Cách xử lý tốt hơn |
+| Source field | Needed to compute metric? | Better handling |
 |---|---|---|
-| `promised_delivery_at` | Có, trong phép tính | Tính chậm/đúng hạn tại nguồn; không cần gửi timestamp thô khi không dùng |
-| `delivered_at` | Có, trong phép tính | Chuyển thành cờ `late` hoặc bucket đã duyệt |
-| `status` | Có | Chỉ giữ trạng thái ảnh hưởng mẫu số |
-| `region_group` | Có | Nhóm khu vực đủ rộng, không gửi địa chỉ |
-| `tenant_id` | Có để scope nội bộ | Dùng để kiểm soát truy cập; chỉ truyền nếu output thực sự cần |
-| `order_id` | Có thể cần chống trùng tạm thời | Dùng trong xử lý có quyền, không lưu vào data mart tổng hợp |
-| `customer_id` | Không cho chỉ số cơ bản | Không đưa vào output và tránh xử lý nếu không cần |
-| `email` / `phone` | Không | Không collect hoặc transfer sang analytics |
-| `delivery_address` | Không | Chỉ nhóm vùng tại nguồn khi phù hợp |
-| `payment_reference` | Không | Không đưa vào pipeline |
-| `order_total` | Không cho tỷ lệ giao trễ | Không thu chỉ vì có trong bảng |
+| `promised_delivery_at` | Yes, in computation | Compute late/on-time at source; omit raw timestamp if unused |
+| `delivered_at` | Yes, in computation | Convert to `late` flag or approved bucket |
+| `status` | Yes | Keep only statuses affecting denominator |
+| `region_group` | Yes | Broad regional group; do not send street address |
+| `tenant_id` | Yes for internal scope | Enforce access scope; include in output only if truly needed |
+| `order_id` | Potentially needed transiently for dedup | Use in authorized compute; do not store in summary mart |
+| `customer_id` | No for basic metric | Exclude from output and avoid processing if unneeded |
+| `email` / `phone` | No | Do not collect or send to analytics |
+| `delivery_address` | No | Broaden to region at source where suitable |
+| `payment_reference` | No | Exclude from pipeline |
+| `order_total` | No for late-delivery rate | Do not collect merely because the table has it |
 
-**Bằng chứng minimization** là mapping rõ giữa *chỉ số → phép tính → trường thật sự cần*, không phải một câu tuyên bố “dataset đã được xử lý PII”.
+**Minimization evidence** is a clear mapping of *metric → calculation → genuinely needed fields*, not a vague claim that "the dataset had PII handled."
 
-## 4. Thiết kế event analytics không thu dữ liệu quá mức
+## 4. Designing Analytics Events Without Over-Collection
 
-Analytics thường nhận sự kiện click, view, conversion, lỗi, tương tác sản phẩm và hành vi phiên. Một SDK có thể thu metadata mặc định nhiều hơn những gì nhóm thiết kế dự định.
+Analytics often receives clicks, views, conversions, errors, product interactions, and session events. SDKs may capture more default metadata than designers intend.
 
-### 4.1. Event trước và sau khi tối thiểu hóa
+### 4.1. Events Before and After Minimization
 
-**Ví dụ event quá rộng:**
+**Overly broad event example:**
 
 ~~~json
 {
@@ -167,7 +167,7 @@ Analytics thường nhận sự kiện click, view, conversion, lỗi, tương t
 }
 ~~~
 
-**Ví dụ sự kiện cho mục đích đo chất lượng giao hàng:**
+**Event tailored to measuring delivery quality:**
 
 ~~~json
 {
@@ -180,40 +180,40 @@ Analytics thường nhận sự kiện click, view, conversion, lỗi, tương t
 }
 ~~~
 
-Trường `count: 1` vẫn có thể tạo ra rủi ro khi kết hợp với sự kiện hiếm, timestamp truyền hoặc metadata vận chuyển; đây là **hình thức giảm trường**, không tự chứng nhận dữ liệu đã ẩn danh. Nếu analytics chỉ cần tỷ lệ tổng, có thể tổng hợp nhiều sự kiện trong vùng nguồn và gửi kết quả sau khi kiểm tra ngưỡng/disclosure.
+Even `count: 1` can introduce risk when combined with rare events, transmission timestamps, or shipping metadata; this is **field reduction**, not a certification of anonymity. If analytics needs only total rates, aggregate multiple events inside the source zone and emit results after threshold/disclosure checks.
 
-### 4.2. Event taxonomy
+### 4.2. Event Taxonomy
 
-Nên định nghĩa **event contract** cho mỗi loại event:
+Define an **event contract** for each event type:
 
-| Mục | Ví dụ |
+| Item | Example |
 |---|---|
 | Event name | `delivery_outcome_count` |
 | Purpose ID | `delivery_quality_reporting` |
 | Allowed fields | `reportMonth`, `regionGroup`, `deliveryOutcome`, `count` |
 | Prohibited fields | `email`, `phone`, `fullAddress`, `rawRequest`, `accessToken` |
-| Type/format | Tháng dạng `YYYY-MM`, vùng từ danh mục được duyệt |
-| Validation | Reject hoặc quarantine field không hợp lệ |
-| Destination | Analytics collector được duyệt |
-| Retention | Chính sách report aggregate |
+| Type/format | Month as `YYYY-MM`, region from approved catalog |
+| Validation | Reject or quarantine invalid fields |
+| Destination | Approved analytics collector |
+| Retention | Aggregate reporting policy |
 | Owner | Delivery analytics owner |
 | Review triggers | New field, destination, purpose, classification change |
 
-### 4.3. Metadata mặc định của SDK
+### 4.3. Default SDK Metadata
 
-Không chỉ kiểm tra custom event properties. Một SDK có thể xử lý hoặc gửi:
+Do not inspect only custom event properties. SDKs may process or transmit:
 
-- IP, device ID, advertising ID, cookie/session ID.
-- Referrer, URL đầy đủ và query parameters.
-- User-agent, trình duyệt, thông tin thiết bị.
-- Vị trí chính xác hoặc suy luận vị trí.
-- Screen recordings, heatmaps, session replay.
-- Nội dung form, chat, search terms, error logs.
-- Automatic page view và event enrichment.
+- IPs, device IDs, advertising IDs, cookie/session IDs.
+- Referrers, full URLs, and query parameters.
+- User-agents, browsers, device details.
+- Precise or inferred geolocation.
+- Screen recordings, heatmaps, session replays.
+- Form contents, chats, search terms, error logs.
+- Automatic page views and event enrichment.
 
-Việc các trường này có được thu và lưu hay không phụ thuộc **SDK, cấu hình, proxy, vùng xử lý và hợp đồng dịch vụ thực tế**; không mặc định một cờ cấu hình có thể chặn mọi dữ liệu tại mọi điểm nhận. Cần kiểm tra traffic thực, tài liệu nhà cung cấp và nơi lưu phát sinh.
+Whether these fields are collected and stored depends on the **actual SDK, configuration, proxies, processing regions, and service agreements**; never assume one config flag blocks all data at every receiving point. Inspect live traffic, vendor docs, and resulting storage.
 
-### 4.4. Schema allowlist thay vì “thu trước, bỏ sau”
+### 4.4. Schema Allowlists Instead of "Collect First, Drop Later"
 
 ~~~text
 function acceptAnalyticsEvent(event, trustedContext):
@@ -238,39 +238,39 @@ function acceptAnalyticsEvent(event, trustedContext):
     auditContractDecisionWithoutPayload(event.name, contract.version)
 ~~~
 
-Đây là **giả mã**, không phải thư viện thực thi. DLP có false negative nên **schema allowlist và phép chiếu** là lớp chủ động quan trọng hơn việc trông chờ detector nhận diện mọi dữ liệu nhạy cảm.
+This is **pseudocode**, not an executable library. DLP has false negatives, so **schema allowlists and projection** form a critical proactive layer rather than trusting detectors to catch all sensitive data.
 
-## 5. Giảm dữ liệu tại nguồn trước khi sang warehouse
+## 5. Reducing Data at Source Before Entering the Warehouse
 
-Một pipeline tốt thường **thu hẹp dữ liệu sớm** và tránh materialize raw dữ liệu ở những vùng không cần.
+A sound pipeline **narrows data early** and avoids materializing raw data where unnecessary.
 
 ~~~mermaid
 flowchart TD
     A["Business metric + approved purpose"] --> B["Metric-to-field mapping"]
     B --> C["Authorized source data<br/>role, tenant, retention"]
-    C --> D["Project / filter<br/>trường và dòng cần thiết"]
-    D --> E["Compute / aggregate<br/>trong vùng tin cậy"]
-    E --> F{"Output disclosure<br/>và recipient review"}
-    F -->|"Chưa đạt"| G["Giảm grain hoặc hạn quyền<br/>review tiếp"]
-    F -->|"Đạt"| H["Approved analytics dataset"]
+    C --> D["Project / filter<br/>needed fields and rows"]
+    D --> E["Compute / aggregate<br/>inside trusted zone"]
+    E --> F{"Output disclosure<br/>& recipient review"}
+    F -->|"Fails"| G["Coarsen grain or restrict access<br/>re-review"]
+    F -->|"Passes"| H["Approved analytics dataset"]
     H --> I["Warehouse / dashboard<br/>role + field scope"]
     H --> J["Copy registry + lifecycle"]
     G --> E
     J --> K["Retention / deletion / audit"]
 ~~~
 
-Các quyết định cần được ghi rõ:
+Document these decisions explicitly:
 
-1. **Filter sớm:** đúng tenant, đúng mục đích, khoảng thời gian và trạng thái.
-2. **Projection sớm:** chỉ các field cần cho phép tính.
-3. **Aggregation trước transfer:** nếu downstream chỉ cần tổng thì không đưa từng dòng.
-4. **Review output:** đánh giá khả năng suy luận và rủi ro nhóm nhỏ.
-5. **Destination scope:** dataset, user, role và quyền export.
-6. **Lifecycle:** chỉ giữ bản sao thực sự cần, xác định retention từ đầu.
+1. **Early filtering:** right tenant, purpose, time range, and status.
+2. **Early projection:** only fields needed for computation.
+3. **Pre-transfer aggregation:** if downstream only needs totals, do not send individual rows.
+4. **Output review:** assess inference potential and small-group risks.
+5. **Destination scope:** datasets, users, roles, and export permissions.
+6. **Lifecycle:** retain only genuinely needed copies with upfront retention rules.
 
-### 5.1. Ví dụ SQL tính tỷ lệ giao trễ
+### 5.1. SQL Example Computing Late Delivery Rate
 
-Một truy vấn minh họa trên nguồn đã được cấp quyền:
+An illustrative query against an authorized source:
 
 ~~~sql
 WITH eligible_orders AS (
@@ -308,53 +308,53 @@ SELECT
 FROM aggregate_result;
 ~~~
 
-**Phạm vi:** `orders_for_approved_delivery_reporting` là nguồn/view giả định đã áp authorization và purpose. `DATE_TRUNC` có cú pháp theo một số SQL dialect, không phải SQL phổ quát. Định nghĩa kỳ báo cáo theo *ngày hẹn giao* là một lựa chọn nghiệp vụ; nếu tổ chức tính theo *ngày giao thực tế*, metric phải đổi nhất quán.
+**Scope:** `orders_for_approved_delivery_reporting` is a hypothetical source/view already enforcing authorization and purpose. `DATE_TRUNC` belongs to specific SQL dialects, not universal SQL. Defining periods by *promised date* is a business choice; if measured by *actual delivery date*, the metric must change consistently.
 
-**Vấn đề tính đúng:** nếu có nhiều event giao thành công cho cùng một đơn, cần chọn bản ghi nguồn chuẩn hoặc khử trùng theo một ID trong vùng xử lý có quyền; không thể dùng `COUNT(*)` trên raw event không chuẩn rồi coi mỗi dòng là một đơn.
+**Accuracy issue:** if multiple delivery-success events exist per order, pick the canonical source record or deduplicate by an ID inside an authorized zone—never run `COUNT(*)` over unnormalized raw events treating each row as one order.
 
-### 5.2. Nếu downstream cần drill-down thì sao?
+### 5.2. What If Downstream Needs Drill-Down?
 
-Tính năng drill-down không nhất thiết yêu cầu tải **mọi bản ghi chi tiết lên dashboard hoặc warehouse chung**. Các lựa chọn:
+Drill-down features do not require loading **all detailed records into general dashboards or shared warehouses**. Options:
 
-- Chỉ lưu kết quả aggregate; truy vấn nguồn qua API có quyền khi drill-down.
-- Lưu dataset chi tiết trong vùng quản trị hạn chế, tách khỏi data mart tổng hợp.
-- Chỉ cung cấp drill-down cho nhóm có nhiệm vụ và đúng tenant/record.
-- Hạn số lượng, trường và khoảng thời gian trả về.
-- Audit truy vấn hoặc xuất dữ liệu chi tiết theo chính sách.
+- Store only aggregates; query sources via an authorized API upon drill-down.
+- Keep detailed datasets in a tightly governed zone separated from summary data marts.
+- Limit drill-down to staff with matching duties, tenants, and records.
+- Cap returned row counts, fields, and time spans.
+- Audit detailed queries or exports per policy.
 
-**Khả năng trả lời câu hỏi bổ sung** cần được thiết kế như chức năng có quyền, không phải lý do mặc định copy toàn production.
+**Follow-up question capability** must be built as an authorized feature, not an excuse to copy all of production by default.
 
-## 6. Granularity: giảm độ chi tiết mà vẫn giữ chỉ số hữu ích
+## 6. Granularity: Reducing Resolution While Keeping Useful Metrics
 
-Ngoài việc bỏ trường, có thể giảm **độ phân giải**:
+Beyond dropping fields, reduce **resolution**:
 
-| Trục dữ liệu | Độ chi tiết cao | Dạng giảm độ chi tiết | Rủi ro còn lại |
+| Data axis | High granularity | Reduced granularity | Residual risk |
 |---|---|---|---|
-| Thời gian | Timestamp đến mili-giây | Ngày/tuần/tháng | Sự kiện hiếm vẫn có thể nhận diện |
-| Vị trí | Địa chỉ/số nhà/điểm tọa độ | Nhóm vùng phù hợp | Vùng ít người vẫn rủi ro |
-| Hành vi | Mọi click và đường dẫn | Số phiên hoặc sự kiện theo nhóm | Chuỗi hành vi hiếm có thể lộ |
-| Giá trị | Số tiền từng giao dịch | Tổng/doanh thu theo kỳ | Nhóm chỉ có một khách dễ suy luận |
-| Tuổi | Ngày sinh đầy đủ | Nhóm tuổi nếu được phép | Nhóm nhỏ kết hợp biến khác có thể nhận diện |
-| Định danh | User ID lâu dài | Không có ID hoặc ID ngắn hạn khi thực sự cần | ID tạm vẫn liên kết trong khoảng có hiệu lực |
-| Văn bản tự do | Chat nguyên văn | Chủ đề/phân loại đã duyệt | Topic hiếm hoặc trích dẫn có thể nhạy cảm |
+| Time | Millisecond timestamps | Day/week/month | Rare events remain identifiable |
+| Location | Street address / GPS coordinates | Appropriate regional group | Low-population areas remain risky |
+| Behavior | Every click and path | Session or grouped event counts | Rare behavioral sequences can leak |
+| Value | Exact amount per transaction | Period totals/revenue | Single-customer groups allow inference |
+| Age | Full date of birth | Age brackets if permitted | Small groups combined with other vars identify |
+| Identifier | Long-lived user ID | No ID, or short-lived scoped ID when truly needed | Temporary IDs still link within active window |
+| Free text | Verbatim chat | Approved topics/classifications | Rare topics or quotes can remain sensitive |
 
-**Không có một mức group size, độ rộng vùng hay kỳ thời gian phù hợp cho mọi dataset.** Cần dựa trên threat model, người nhận, mức độ hiếm, khả năng JOIN và chức năng truy vấn.
+**No single group size, region width, or time span fits all datasets.** Decisions depend on threat models, recipients, rarity, joinability, and query features.
 
-### 6.1. Nhóm nhỏ và nguy cơ disclosure
+### 6.1. Small Groups and Disclosure Risk
 
-Báo cáo “doanh thu theo tháng của một khu vực” có thể tiết lộ giá trị giao dịch của một khách hàng nếu khu vực chỉ có một đơn. Dù không có tên/email, việc người nhận biết “chỉ có một cửa hàng ở vùng đó” có thể đủ để suy ra thông tin.
+A report of "monthly revenue by region" can reveal a customer's transaction amount if the region had only one order. Even without names/emails, knowing "only one store operates in that area" suffices for deduction.
 
-Biện pháp có thể xem xét:
+Controls to consider:
 
-- Gộp các khu vực/nhóm thời gian nhỏ.
-- Suppress cell hoặc không xuất nhóm dưới ngưỡng có căn cứ.
-- Giới hạn các truy vấn chênh lệch và kết hợp nhiều filter.
-- Áp quyền khác nhau cho dữ liệu chi tiết và dashboard tổng hợp.
-- Sử dụng kỹ thuật thống kê bảo vệ riêng tư khi phù hợp và được đánh giá.
+- Merge small regions or time buckets.
+- Suppress cells or withhold groups below a justified threshold.
+- Block differencing queries and multi-filter combinations.
+- Enforce distinct permissions for detail data vs. summary dashboards.
+- Apply evaluated statistical privacy techniques where fitting.
 
-Không quảng bá `HAVING COUNT(*) >= N` như bằng chứng ẩn danh hoàn toàn: nhiều truy vấn có thể được **trừ chênh lệch**, và số lượng bản ghi không tương đương số chủ thể độc lập.
+Never advertise `HAVING COUNT(*) >= N` as complete anonymity: overlapping queries can be **subtracted (differencing)**, and record counts do not equal independent subjects.
 
-### 6.2. Ví dụ SQL suppression đơn giản
+### 6.2. Simple SQL Suppression Example
 
 ~~~sql
 WITH grouped AS (
@@ -376,69 +376,69 @@ FROM grouped
 WHERE distinct_customers >= :approved_min_group_size;
 ~~~
 
-Đây chỉ là **một kiểm tra phụ trợ**. `customer_ref` có thể được dùng nội bộ để đếm chủ thể rồi **không xuất**; dữ liệu vẫn cần được phân quyền trong vùng tính. Ngưỡng `approved_min_group_size` phải do chính sách và đánh giá rủi ro quyết định, không có số cố định cho mọi ngữ cảnh.
+This is **only a supplementary check**. `customer_ref` can be used internally to count subjects and **omitted from output**; data still requires authorization in the compute zone. `approved_min_group_size` must come from policy and risk reviews, with no universal constant across contexts.
 
-Cần kiểm tra thêm khả năng suy luận từ tổng các nhóm, truy vấn lặp, snapshot qua thời gian hoặc dữ liệu nguồn đã có ở bên nhận. Khi rủi ro vẫn cao, cần hạn chế query, thay đổi grouping hoặc dùng phương pháp khác.
+Also inspect inference from group sums, repeated queries, longitudinal snapshots, or auxiliary data already held by recipients. When risk stays high, restrict queries, adjust groupings, or choose another method.
 
-## 7. Pseudonymization, hashing, tokenization và ẩn danh
+## 7. Pseudonymization, Hashing, Tokenization, and Anonymization
 
-Đổi dạng định danh có thể giảm rủi ro nhưng **không tự chứng minh dữ liệu đã ẩn danh**.
+Changing identifier representations reduces risk, yet **does not by itself prove data is anonymous**.
 
-| Kỹ thuật | Có thể giúp gì? | Giới hạn |
+| Technique | What can it help with? | Limitations |
 |---|---|---|
-| **Loại bỏ định danh trực tiếp** | Không còn email/tên ở bảng đầu ra | Các trường khác có thể tái nhận dạng |
-| **Pseudonymization** | Thay ID thật bằng mã thay thế | Vẫn có thể liên kết hành vi; bảng ánh xạ còn tồn tại |
-| **Hashing** | Bảo vệ biểu diễn hoặc hỗ trợ đối chiếu | Hash giá trị đoán được có thể bị đối chiếu từ điển |
-| **Tokenization** | Tách giá trị thật khỏi hệ thống nhận | Token có thể tra ngược hoặc dùng làm ID liên kết |
-| **Encryption** | Bảo vệ dữ liệu lưu/truyền | Bên được giải mã vẫn thấy dữ liệu gốc |
-| **Aggregation** | Giảm độ chi tiết từng bản ghi | Nhóm nhỏ, differencing, truy vấn kết hợp vẫn có nguy cơ |
-| **Sampling** | Giảm khối lượng cần xử lý | Không mặc định giảm nhạy cảm của mỗi bản ghi mẫu |
-| **Synthetic data** | Giảm nhu cầu dùng dữ liệu thật cho test/demo | Cần đánh giá cách sinh để tránh tái hiện bản ghi thật |
-| **Differential privacy** | Có thể giới hạn rò rỉ từ thống kê theo mô hình được thiết kế | Cần xác định đơn vị bảo vệ, ngân sách riêng tư và thành phần truy vấn; có đánh đổi độ chính xác |
+| **Strip direct identifiers** | Removes emails/names from output tables | Remaining fields can still re-identify |
+| **Pseudonymization** | Replaces real IDs with substitute codes | Behaviors stay linkable; mapping tables exist |
+| **Hashing** | Obscures representation or aids matching | Hashes of guessable domains fall to dictionary checks |
+| **Tokenization** | Isolates real values from receiving systems | Tokens may be reversible or serve as link keys |
+| **Encryption** | Protects stored/transmitted data | Decrypting parties still see original data |
+| **Aggregation** | Reduces per-record detail | Small groups, differencing, combined queries remain risky |
+| **Sampling** | Cuts processing volume | Does not lower sensitivity of sampled records |
+| **Synthetic data** | Cuts real-data needs for tests/demos | Generation must avoid reproducing real records |
+| **Differential privacy** | Bounds statistical leakage under designed models | Requires defining protection unit, privacy budget, query composition; trades accuracy |
 
-### 7.1. Hash email không phải “xóa định danh”
+### 7.1. Hashing Emails Is Not "Deleting Identity"
 
-Ví dụ một analytics pipeline thay email bằng `SHA256(email)`. Cùng email sẽ tạo cùng hash nếu không có cơ chế bổ sung; người có danh sách email ứng viên có thể tính hash đối chiếu. Điều này tạo một **định danh bền vững**, có thể kết hợp nhiều hoạt động của cùng người.
+Suppose an analytics pipeline replaces emails with `SHA256(email)`. Identical emails produce identical hashes unless hardened; anyone holding a candidate email list can compute matching hashes. This creates a **persistent identifier** capable of linking one person's activity over time.
 
-Khi nghiệp vụ không cần nhận biết từng người, cách tốt hơn thường là **không đưa email hoặc hash email vào analytics**.
+When the business does not need to distinguish individuals, **omitting emails and email hashes from analytics entirely** is usually better.
 
-### 7.2. Khi thật sự cần định danh theo phiên
+### 7.2. When Session-Level Linking Is Truly Needed
 
-Một số chỉ số như phân tích bước chuyển trong một phiên có thể cần liên kết vài sự kiện. Khi đó nên:
+Metrics like single-session funnel drop-off may require linking a few events. Then:
 
-- Xác định mục đích và thời gian liên kết cần thiết.
-- Cân nhắc ID có phạm vi/tuổi thọ giới hạn, không dùng định danh bền vững toàn sản phẩm nếu không cần.
-- Giới hạn khả năng join cross-purpose/cross-vendor.
-- Bảo vệ ID như dữ liệu có thể liên kết, không gọi là Public mặc định.
-- Xóa/hạn chế liên kết khi thời gian nghiệp vụ kết thúc.
+- Define the exact purpose and required linking window.
+- Prefer scoped, short-lived IDs over product-wide persistent IDs when possible.
+- Prevent cross-purpose and cross-vendor joins.
+- Protect IDs as linkable data; never mark Public by default.
+- Delete/expire linkage once the operational window ends.
 
-### 7.3. Differential privacy không phải “thêm noise là xong”
+### 7.3. Differential Privacy Is Not "Just Add Noise"
 
-Nếu dùng differential privacy, phải định nghĩa **ai/đối tượng nào được bảo vệ**, dữ liệu đóng góp tối đa của một chủ thể, cách giới hạn contribution, thuật toán, ngân sách riêng tư được theo dõi và cách xuất bản nhiều kết quả. Không tùy ý thêm nhiễu vào tổng rồi khẳng định có bảo đảm toán học.
+When using differential privacy, define **who/what unit is protected**, maximum contribution per subject, contribution bounding, algorithm, tracked privacy budget, and multi-release composition. Never add arbitrary noise to totals and claim mathematical guarantees.
 
-Trong nhiều tình huống, bước đầu hiệu quả hơn vẫn là **không thu các trường không cần**, giảm số bản sao và phân quyền output.
+Often, a higher-leverage first step remains **not collecting unneeded fields**, cutting copies, and governing output access.
 
-## 8. Sampling: giảm xử lý nhưng không phá tính đại diện
+## 8. Sampling: Cutting Volume Without Destroying Representativeness
 
-**Sampling** có thể giúp giảm khối lượng analytics khi việc đọc mọi bản ghi không cần thiết. Tuy nhiên:
+**Sampling** reduces analytics volume when reading every record is unnecessary. However:
 
-- Mẫu cần đại diện cho chỉ số cần ước lượng.
-- Dữ liệu hiếm có thể quan trọng với cảnh báo sự cố hoặc sai lệch chất lượng.
-- Lấy mẫu theo người khác lấy mẫu theo event; người hoạt động nhiều có thể bị tính nhiều lần.
-- Mẫu không tự bảo đảm an toàn riêng tư nếu vẫn chứa PII.
-- Kết quả cần có phương pháp ước lượng, độ không chắc chắn và mức sai số phù hợp.
+- Samples must represent the metric being estimated.
+- Rare anomalies matter for incident alerts and quality skew.
+- User-level sampling differs from event-level sampling; active users appear disproportionately.
+- Sampling provides zero privacy protection if sampled records still contain PII.
+- Outputs need valid estimation methods, uncertainty bounds, and acceptable error margins.
 
-Ví dụ: nếu chỉ muốn xu hướng latency của API, một tập số đo đã lọc payload và lấy mẫu có phương pháp có thể đủ. Nhưng nếu cần **tổng số yêu cầu thất bại** cho điều tra sự cố hoặc đối soát tài chính, sampling không nhất thiết phù hợp.
+Example: to track API latency trends, payload-stripped, methodologically sampled measurements can suffice. Yet to count **total failed transactions** for incident investigations or financial reconciliation, sampling is rarely appropriate.
 
-### 8.1. Không dùng sampling để biện minh cho lưu raw PII
+### 8.1. Never Use Sampling to Justify Storing Raw PII
 
-“Chỉ lưu 5% người dùng nhưng lưu đủ email, địa chỉ, lịch sử” vẫn có thể xử lý thông tin quá mức nếu chỉ số không cần các trường đó. Hãy **giảm trường và độ chi tiết trước**, sau đó quyết định có cần sampling hay không.
+"Keep only 5% of users, yet keep full email, address, and history" still over-processes data if metrics do not need those fields. **Minimize fields and granularity first**, then decide whether sampling helps.
 
-## 9. JOIN, segmentation và khả năng tái nhận dạng
+## 9. JOINs, Segmentation, and Re-Identification Potential
 
-Một dataset không có tên người có thể trở nên nhạy cảm sau phép JOIN.
+A nameless dataset can become sensitive after a `JOIN`.
 
-Ví dụ:
+Example:
 
 ~~~text
 events(session_ref, event_time, product_category)
@@ -446,29 +446,29 @@ orders(customer_ref, session_ref, purchase_total)
 customers(customer_ref, region, email)
 ~~~
 
-Một pipeline JOIN có thể biến lịch sử xem sản phẩm thành lịch sử mua của người cụ thể. Ngay cả khi dashboard cuối chỉ hiển thị “segment A”, nơi staging vẫn từng chứa dữ liệu có khả năng nhận diện.
+A pipeline `JOIN` can turn product-browsing logs into a specific person's purchase history. Even if the final dashboard shows only "Segment A," staging still held identifiable data.
 
-### 9.1. Nguyên tắc trước khi JOIN
+### 9.1. Rules Before Joining
 
-1. **Purpose:** phép nối có cần để tạo metric đã duyệt không?
-2. **Join key:** có thể thay bằng phép tính ở nguồn hoặc thống kê tổng hợp không?
-3. **Data scope:** cần bao nhiêu trường và bao nhiêu thời gian lịch sử?
-4. **Linkability:** kết quả có cho biết hành vi của một chủ thể không?
-5. **Access:** ai được phép đọc bảng trung gian chứa join key?
-6. **Lifecycle:** bảng staging/JOIN result được xóa khi nào?
-7. **Output:** có cần suppression, giảm grain hoặc kiểm soát query không?
+1. **Purpose:** is the join needed to build the approved metric?
+2. **Join keys:** can it be replaced by source-side computation or summary stats?
+3. **Data scope:** how many fields and how much history are needed?
+4. **Linkability:** does the result reveal an individual's behavior?
+5. **Access:** who can read intermediate tables holding join keys?
+6. **Lifecycle:** when are staging/JOIN outputs deleted?
+7. **Output:** are suppression, coarsening, or query limits needed?
 
-### 9.2. Không mở rộng quyền chỉ vì hai dataset đều được phép ở nguồn
+### 9.2. Do Not Expand Permissions Because Both Sources Are Accessible
 
-Một nhóm có quyền xem bảng sự kiện theo purpose A và bảng khách hàng theo purpose B **không tự có quyền** JOIN chúng thành hồ sơ hành vi chi tiết cho purpose C. Phải xem ràng buộc mục đích, bên nhận, điều kiện nguồn, nhãn đầu ra và tác động mới.
+A team permitted to read events for purpose A and customers for purpose B **does not automatically gain permission** to `JOIN` them into detailed behavioral profiles for purpose C. Assess purpose constraints, recipients, source conditions, output labels, and new impact.
 
-### 9.3. Segmentation có thể gây tiết lộ gián tiếp
+### 9.3. Segmentation Can Cause Indirect Disclosure
 
-Nhóm “khách đã mua 1 sản phẩm rất hiếm tại vùng nhỏ” có thể dễ suy ra danh tính hơn nhóm “tất cả khách theo tháng”. Trước khi tạo segment hoặc chia sẻ danh sách nhóm, hãy xem mức độ hiếm, đặc tính bảo vệ, khả năng JOIN và liệu mục đích có thật sự cần **danh sách từng người** hay chỉ cần số liệu tổng hợp.
+A group of "customers who bought 1 rare item in a small area" is far easier to identify than "all monthly customers." Before creating segments or sharing member lists, review rarity, protected traits, joinability, and whether the goal truly requires **individual lists** or just summary counts.
 
-## 10. Thiết kế tầng dữ liệu analytics và phân quyền
+## 10. Designing Analytics Data Layers and Access Controls
 
-Một kiến trúc có thể có nhiều tầng, mỗi tầng có phạm vi xử lý khác nhau:
+An architecture can have multiple tiers, each with a distinct processing scope:
 
 ~~~mermaid
 flowchart LR
@@ -483,21 +483,21 @@ flowchart LR
     L --> D["Deletion / revalidation"]
 ~~~
 
-Đây là mô hình minh họa. Không nhất thiết phải có `Restricted detail zone`; nếu nhu cầu chỉ cần aggregate, có thể bỏ toàn bộ nhánh đó.
+This is an illustrative model. A `Restricted detail zone` is not mandatory; if needs require only aggregates, omit that entire branch.
 
-### 10.1. Vùng tạm xử lý không phải vùng miễn bảo vệ
+### 10.1. Temporary Compute Zones Are Not Exempt from Protection
 
-Staging, scratch table, spill-to-disk hoặc checkpoint có thể chứa raw PII. Cần:
+Staging, scratch tables, disk spills, and checkpoints can hold raw PII. Require:
 
-- ACL tối thiểu, mã hóa theo chính sách, phân vùng môi trường.
-- Time-to-live và cleanup cả khi job **thành công, thất bại hoặc retry**.
-- Hạn quyền truy cập của data scientist/BI không cần xem dữ liệu thô.
-- Không log sample rows, exception payload hoặc secret.
-- Khả năng đối soát bản sao với inventory/lineage.
+- Least-privilege ACLs, policy-compliant encryption, environment isolation.
+- Time-to-live and cleanup across **success, failure, and retries**.
+- Restrict access of data scientists/BI roles who do not need raw views.
+- Never log sample rows, exception payloads, or secrets.
+- Reconcile copies against inventory/lineage.
 
-### 10.2. Data mart cho người dùng rộng hơn
+### 10.2. Data Marts for Broader Audiences
 
-Data mart được duyệt có thể giữ:
+An approved data mart might store:
 
 ~~~text
 delivery_monthly_quality(
@@ -509,43 +509,43 @@ delivery_monthly_quality(
 )
 ~~~
 
-Không cần kéo `email`, `phone`, `customer_id`, `order_id` và địa chỉ chi tiết xuống bảng này. Tuy vậy, **không mặc định data mart là Public**. Cần đánh giá small cells, nguồn/công bố, quyền, mục đích và khả năng đối chiếu dữ liệu từ bên ngoài.
+Do not pull `email`, `phone`, `customer_id`, `order_id`, or street addresses into this table. Even so, **never default the data mart to Public**. Assess small cells, publication origins, permissions, purpose, and external matchability.
 
-### 10.3. Row-level access và field-level access trong BI
+### 10.3. Row-Level and Field-Level Access in BI
 
-- Người dùng BI có thể chỉ được xem số liệu của tenant hoặc nhóm mà họ được phân công.
-- Một analyst hợp lệ có thể không được export file hoặc query staging.
-- Một dashboard có thể lọc tenant nhưng **tài khoản warehouse** có quyền toàn bảng: cần kiểm tra quyền ở tầng đích.
-- Authorized drill-down phải kiểm tra record scope trước khi trả dữ liệu, không chỉ ẩn hàng trên UI.
+- BI users may view only metrics for their assigned tenants or groups.
+- Authorized analysts may still be barred from exporting files or querying staging.
+- A dashboard may filter tenants while the **warehouse account** holds whole-table grants: enforce permissions at the destination layer too.
+- Authorized drill-downs must check record scope before returning data, not just hide rows in UI.
 
-### 10.4. Giảm số bản sao phân tích
+### 10.4. Reducing Analytical Copy Proliferation
 
-Nhiều dashboard có thể dùng chung một data mart đã được quản lý thay vì mỗi nhóm xuất bản raw CSV riêng. Nhưng reuse cũng cần review purpose: dùng chung một tài sản không cho phép tự mở mọi mục đích xử lý.
+Multiple dashboards can share one governed data mart instead of each team exporting separate raw CSVs. Reuse still triggers purpose review: sharing one asset does not auto-approve every new processing goal.
 
-## 11. Gắn nhãn và provenance cho analytics output
+## 11. Labeling and Provenance for Analytics Outputs
 
-Nhãn dữ liệu không tự mất khi chuyển sang warehouse. Hệ thống cần phân loại cả:
+Data labels do not vanish upon entering a warehouse. Classify:
 
-- Source raw columns và record scope.
-- Staging/transient materialization.
-- JOIN output.
-- Báo cáo aggregate đã qua kiểm tra.
-- Search index, feature store, model training/evaluation artifacts.
-- File export, cache dashboard và bản sao nhà cung cấp.
+- Raw source columns and record scope.
+- Staging/transient materializations.
+- JOIN outputs.
+- Verified aggregate reports.
+- Search indexes, feature stores, model training/evaluation artifacts.
+- Export files, dashboard caches, and vendor copies.
 
-### 11.1. Nhãn có thể khác nhau giữa source và output
+### 11.1. Source and Output Labels May Differ
 
-| Tài sản | Đặc điểm | Nhãn tham khảo |
+| Asset | Characteristic | Reference label |
 |---|---|---|
-| `customers.email` | Định danh liên hệ | Restricted theo chính sách minh họa |
-| Raw order events có `customer_id` | Lịch sử giao dịch gắn với người | Confidential/Restricted tùy ngữ cảnh |
-| Staging chứa raw JOIN | Ghép danh tính và giao dịch | Bảo vệ ít nhất ở mức rủi ro thực |
-| `monthly_delivery_by_broad_region` | Chỉ số tổng hợp theo tháng/vùng | Cần đánh giá và phê duyệt nhãn đầu ra |
-| Export của báo cáo tổng hợp | Người nhận khác, file có thể được tải xuống | Đánh giá lại recipient và điều kiện chia sẻ |
+| `customers.email` | Contact identifier | Restricted per illustrative policy |
+| Raw order events with `customer_id` | User-linked transaction history | Confidential/Restricted depending on context |
+| Staging holding raw JOIN | Combines identity and transactions | Protect at least at actual risk level |
+| `monthly_delivery_by_broad_region` | Monthly/regional summary metrics | Requires output label review and approval |
+| Export of summary report | Different recipient; downloadable file | Re-evaluate recipient and sharing terms |
 
-**Không tự động hạ nhãn vì bỏ một cột hoặc mã hóa file.** Nếu muốn hạ mức bảo vệ, cần xác minh khả năng nhận diện, khóa nối, nhóm nhỏ, truy vấn chênh lệch, metadata và mục đích.
+**Never auto-downgrade labels merely for dropping one column or encrypting a file.** Lowering protection requires verifying identifiability, link keys, small groups, differencing queries, metadata, and purpose.
 
-### 11.2. Mẫu metadata lineage
+### 11.2. Sample Lineage Metadata
 
 ~~~yaml
 dataset_id: analytics.delivery_monthly_quality
@@ -587,41 +587,41 @@ lifecycle:
   deletion_or_revalidation_on_source_change: reviewed_by_owner
 ~~~
 
-Đây là **metadata mô tả**, không phải cấu hình chạy sẵn. `output_provisional_level: internal` là một đề xuất; `needs_disclosure_review` nghĩa là **chưa được xác nhận hạ nhãn** và không được tự mở rộng quyền theo nhãn đề nghị.
+This is **descriptive metadata**, not live config. `output_provisional_level: internal` is a proposal; `needs_disclosure_review` means **downgrading is unconfirmed** and permissions must not widen under the proposed label.
 
-## 12. Retention và deletion: không để analytics thành kho lịch sử vô hạn
+## 12. Retention and Deletion: Keep Analytics from Becoming an Infinite History Store
 
-Một mục đích phân tích có thể cần một chuỗi thời gian, nhưng không có nghĩa phải giữ dữ liệu thô của từng người vĩnh viễn.
+An analytical purpose may need time-series data, without implying individual raw records must stay forever.
 
-### 12.1. Tách vòng đời theo lớp
+### 12.1. Separate Lifecycles by Layer
 
-| Lớp | Câu hỏi retention | Biện pháp |
+| Layer | Retention question | Measure |
 |---|---|---|
-| Raw event ingress | Có cần lưu, hay chỉ xử lý streaming? | Không tạo bản sao lâu dài khi không cần |
-| Landing/staging | Cần bao lâu để xử lý và khắc phục lỗi? | TTL, cleanup, giới hạn quyền |
-| Detailed analytics dataset | Có mục đích thật sự đòi record-level history? | Hạn scope, review định kỳ |
-| Aggregate report | Cần giữ kỳ báo cáo nào để so sánh? | Chính sách reporting và khả năng suy luận |
-| Dashboard/query cache | Có cần cache lâu hoặc theo user không? | TTL, invalidation, scope-aware access |
-| Model feature/embedding | Có tái liên kết về chủ thể không? | Lineage, mục đích, retention riêng |
-| Export/CSV/partner | Ai giữ và khi nào xóa? | Recipient register, hợp đồng, xác nhận xử lý |
-| Backup | Khi nào hết hạn, xử lý khi restore? | Backup lifecycle và reapply deletion/ACL |
+| Raw event ingress | Must it be stored, or only streamed? | Avoid persistent copies when unneeded |
+| Landing/staging | How long is needed for processing and recovery? | TTL, cleanup, restricted access |
+| Detailed analytics dataset | Does a purpose genuinely demand record-level history? | Scoped limits, periodic reviews |
+| Aggregate reports | Which periods are needed for comparison? | Reporting policy and inference risk |
+| Dashboard/query caches | Need long caches or per-user caches? | TTL, invalidation, scope-aware access |
+| Model features/embeddings | Can they re-link to subjects? | Dedicated lineage, purpose, retention |
+| Exports/CSVs/partners | Who holds them and when do they delete? | Recipient register, contracts, handling confirmation |
+| Backups | When do they expire; how handle restores? | Backup lifecycle and re-applying deletion/ACLs |
 
-Không có con số “giữ raw analytics đúng X ngày” áp dụng cho mọi hoạt động. Thời hạn phải dựa trên mục đích, nghĩa vụ, giá trị của số liệu, khả năng kỹ thuật và chính sách áp dụng.
+No universal rule like "keep raw analytics for X days" fits every activity. Retention depends on purpose, obligations, metric value, technical feasibility, and applicable policies.
 
-### 12.2. Xóa nguồn và dữ liệu phân tích phái sinh
+### 12.2. Source Deletions and Derived Analytics Data
 
-Khi có yêu cầu xử lý/xóa dữ liệu hợp lệ, hãy xác định:
+On valid data-handling/deletion requests, check:
 
-1. Dataset chi tiết nào còn record liên kết với chủ thể?
-2. Có bảng JOIN, feature, search/vector index, event replay hoặc cache nào cần cập nhật/xóa?
-3. Aggregate có còn thông tin có thể liên kết/suy ra cá nhân không?
-4. Có bản export/nhà cung cấp nào đã nhận dữ liệu phải xử lý theo phạm vi cam kết không?
-5. Những backup nào có bản ghi cũ, và cơ chế ngăn **tái xuất** sau restore là gì?
-6. Có nghĩa vụ lưu giữ hợp lệ nào hạn chế việc xóa ngay không?
+1. Which detailed datasets still hold records linked to the subject?
+2. Which JOIN tables, features, search/vector indexes, event replays, or caches need updates/deletion?
+3. Do aggregates retain linkable/inferable individual information?
+4. Did exports/vendors receive data requiring handling within committed scope?
+5. Which backups retain old records, and what prevents **re-surfacing** after restore?
+6. Are there valid retention obligations restricting immediate deletion?
 
-**Không mặc định mọi aggregate đều phải xóa từng khi có yêu cầu đối với dữ liệu nguồn**, cũng không mặc định mọi aggregate vô danh. Quyết định phụ thuộc nội dung đầu ra, khả năng liên kết, nghĩa vụ và cơ sở xử lý áp dụng. Cần ghi trạng thái và bằng chứng cho các đích liên quan.
+**Never assume every aggregate must be deleted on every source request, nor assume all aggregates are exempt.** Decisions depend on output content, linkability, obligations, and applicable processing basis. Record status and evidence across relevant targets.
 
-### 12.3. Ví dụ tracking trạng thái
+### 12.3. Sample Status Tracking
 
 ~~~yaml
 case_id: analytics-delete-2026-014
@@ -645,30 +645,30 @@ targets:
 case_status: not_fully_verified
 ~~~
 
-Các trạng thái này là minh họa, không phải bằng chứng đã xóa. Không tuyên bố **completed everywhere** khi có đích chưa được xác minh.
+These statuses are illustrative, not proof of deletion. Never declare **completed everywhere** while any target remains unverified.
 
-## 13. Analytics SDK và bên thứ ba: giảm dữ liệu ngoài phạm vi tin cậy
+## 13. Analytics SDKs and Third Parties: Minimizing Data Outside Trust Boundaries
 
-Nếu ứng dụng gửi analytics đến SaaS, cần quản lý bên nhận, nơi xử lý, điều kiện lưu và những bản phụ mà provider có thể tạo.
+When sending analytics to SaaS tools, govern recipients, processing locations, retention terms, and secondary copies vendors may create.
 
-### 13.1. Checklist trước khi kết nối nhà cung cấp
+### 13.1. Pre-Integration Checklist
 
-- Mục đích analytics cụ thể là gì? Tính năng nào thật sự cần?
-- Event/field nào được gửi **theo mặc định**, kể cả IP và URL?
-- Có auto-capture form, session replay, heatmap hoặc error body không?
-- Có thể tắt hoặc giới hạn collection tại **nguồn** không?
-- Dữ liệu được xử lý/lưu tại đâu, có bên nhận phụ hoặc subprocessors không?
-- Có được phép chia sẻ cho mục đích khác hoặc sử dụng dữ liệu theo điều kiện dịch vụ nào?
-- Retention, deletion/export và quyền truy cập của nhà cung cấp như thế nào?
-- Có cần đồng ý/lựa chọn từ người dùng hoặc cơ sở xử lý khác theo quy định áp dụng không?
-- Hệ thống có chuyển secret, token, query parameters hoặc PII qua đường tích hợp không?
-- Khi ngừng provider, dữ liệu, SDK, khóa, jobs và bản sao cũ được xử lý ra sao?
+- What is the exact analytics purpose? Which features are genuinely needed?
+- Which events/fields are sent **by default**, including IPs and URLs?
+- Are form auto-capture, session replay, heatmaps, or error bodies enabled?
+- Can collection be disabled or capped **at the source**?
+- Where is data processed/stored, and are there sub-recipients or subprocessors?
+- Under what service terms may the vendor reuse or share data?
+- What are vendor retention, deletion/export, and access controls?
+- Are user consent/choices or other bases required under applicable rules?
+- Do integration paths carry secrets, tokens, query parameters, or PII?
+- When terminating the provider, how are data, SDKs, keys, jobs, and legacy copies handled?
 
-Không suy đoán rằng nhà cung cấp “không lưu” chỉ vì tài liệu marketing nói dữ liệu “được ẩn danh”. Cần xem **cấu hình và điều kiện dịch vụ thực tế** cùng luồng mạng và nơi lưu.
+Never infer a vendor "stores nothing" from marketing stating data is "anonymized." Inspect **actual configurations, service terms, network traffic, and resulting storage**.
 
-### 13.2. Không đưa raw URL/query parameters khi không cần
+### 13.2. Omit Raw URLs and Query Parameters When Unneeded
 
-URL có thể chứa `order_id`, email, invite token, search phrase hoặc session keys. Analytics theo page route thường chỉ cần **tên mẫu route** như `/orders/:id` thay vì URL đầy đủ.
+URLs can carry `order_id`, emails, invite tokens, search phrases, or session keys. Page-route analytics generally needs only a **route template** like `/orders/:id` instead of the full URL.
 
 ~~~json
 {
@@ -679,99 +679,99 @@ URL có thể chứa `order_id`, email, invite token, search phrase hoặc sessi
 }
 ~~~
 
-Ngay cả một event đã giảm field cũng cần đánh giá người nhận và tần suất; không thu thêm unique ID hoặc referrer chỉ vì SDK hỗ trợ.
+Even a reduced event requires evaluating recipients and frequency; never collect extra unique IDs or referrers simply because the SDK supports them.
 
-## 14. Analytics và AI/ML: giảm dữ liệu trước feature engineering và huấn luyện
+## 14. Analytics and AI/ML: Minimize Data Before Feature Engineering and Training
 
-Analytics có thể mở rộng sang phân nhóm, dự báo hoặc ML. Các quy trình này thường tạo:
+Analytics often extends into clustering, forecasting, or ML. These workflows typically produce:
 
-- Feature tables chứa ID và hành vi người dùng.
-- Dataset train/validation/test.
-- Model checkpoint, embeddings và vector indexes.
-- Notebook, sample export và experiment artifacts.
-- Prompt, transcript, model input/output và evaluation logs.
+- Feature tables holding IDs and user behaviors.
+- Train/validation/test datasets.
+- Model checkpoints, embeddings, and vector indexes.
+- Notebooks, sample exports, and experiment artifacts.
+- Prompts, transcripts, model inputs/outputs, and evaluation logs.
 
-### 14.1. Hỏi “mô hình cần gì” trước khi kéo dữ liệu
+### 14.1. Ask "What Does the Model Need?" Before Pulling Data
 
-Một mô hình dự báo **khối lượng đơn theo tuần** có thể chỉ cần số liệu tổng theo chuỗi thời gian, không cần hồ sơ từng khách hàng. Một mô hình ở mức cá nhân có thể cần nhiều dữ liệu hơn nhưng phải có **mục đích, phạm vi và căn cứ riêng**, không tự kế thừa quyền từ nhiệm vụ báo cáo tổng hợp.
+A model forecasting **weekly order volume** may need only aggregate time-series counts, not individual customer profiles. An individual-level model may need more data yet requires its own **purpose, scope, and basis**, rather than inheriting rights from summary reporting tasks.
 
-### 14.2. Feature engineering có thể tạo rủi ro liên kết
+### 14.2. Feature Engineering Can Create Linkage Risks
 
-Feature `number_of_orders_last_30_days` gắn `customer_id` vẫn là dữ liệu về từng người. Một vector/embedding từ chat cũng có thể mang thông tin nhạy cảm dù không trực tiếp chứa câu văn gốc. Vì vậy:
+A `number_of_orders_last_30_days` feature tied to `customer_id` remains per-person data. Chat embeddings/vectors can carry sensitive info without storing verbatim text. Therefore:
 
-- Chỉ tạo feature cần thiết cho mục tiêu đã duyệt.
-- Giảm độ chi tiết hoặc tổng hợp khi có thể.
-- Giới hạn quyền train/evaluate/inference và truy xuất feature.
-- Không log raw rows, prompt hoặc secret khi không cần.
-- Kiểm soát copy trong notebook, object storage và provider.
-- Có lineage và chính sách xử lý khi dữ liệu nguồn thay đổi hoặc hết mục đích.
+- Create only features needed for approved goals.
+- Reduce granularity or aggregate where possible.
+- Restrict train/evaluate/inference and feature-store access.
+- Avoid logging raw rows, prompts, or secrets unnecessarily.
+- Control copies across notebooks, object storage, and providers.
+- Maintain lineage and policies for source changes or end of purpose.
 
-### 14.3. Không tái dùng dữ liệu chỉ vì sẵn trong warehouse
+### 14.3. Never Reuse Data Merely Because It Sits in the Warehouse
 
-Việc “dữ liệu đã nằm trong warehouse” không tự tạo quyền dùng cho một mô hình mới, quảng cáo mới hoặc chia sẻ với bên nhận mới. Cần **purpose change review**, đánh giá nhãn, người nhận, rủi ro và vòng đời của output.
+"Data is already in the warehouse" grants zero authority to reuse it for a new model, new advertising, or new recipient. Run a **purpose change review** evaluating labels, recipients, risks, and output lifecycles.
 
-## 15. Bảo đảm độ đúng, khả năng kiểm toán và tính tái lập với ít dữ liệu hơn
+## 15. Preserving Accuracy, Auditability, and Reproducibility with Less Data
 
-Một phản đối thường gặp là “không giữ raw thì không thể giải thích kết quả”. Có thể thiết kế **reproducibility** mà không copy vô hạn mọi bản ghi.
+A frequent pushback is "without keeping raw data, we can't explain numbers." Design **reproducibility** without infinite raw copying.
 
-### 15.1. Những thứ có thể lưu thay vì bản thô
+### 15.1. What Can Be Stored Instead of Raw Records
 
-- Metric definition, business rules và SQL/query version.
-- Nguồn và schema version, thời điểm truy vấn.
-- Data quality statistics: tỷ lệ null, số event trùng, số bản ghi loại khỏi mẫu số.
-- Version của hợp đồng dữ liệu và chính sách classification.
-- Aggregation outputs và quyền đã được duyệt.
-- Chữ ký/hash của artifact hoặc tham chiếu immutable theo thiết kế khi thích hợp, không coi hash là dữ liệu vô danh.
-- Lineage/source snapshot reference nếu thật sự cần tái lập và snapshot có retention hợp lệ.
+- Metric definitions, business rules, and SQL/query versions.
+- Source and schema versions and query timestamps.
+- Data quality statistics: null rates, duplicate event counts, records excluded from denominators.
+- Versions of data contracts and classification policies.
+- Aggregation outputs and approved permissions.
+- Artifact signatures/hashes or immutable references per design when suitable—never treating hashes as anonymous data.
+- Lineage/source snapshot references when reproducibility genuinely requires them and snapshots hold valid retention.
 
-Khi nghĩa vụ đối soát đòi giữ dữ liệu chi tiết, hãy **tách vùng restricted với mục đích rõ**, quyền hạn chế và thời hạn phù hợp, không tự mở cho mọi dashboard.
+When reconciliation obligations demand detailed records, **isolate a restricted zone with explicit purpose**, tight permissions, and matching retention—never open it to general dashboards.
 
-### 15.2. Kiểm tra sai lệch số liệu
+### 15.2. Preventing Metric Distortion
 
-Giảm trường hoặc aggregate sớm phải tránh:
+Early field reduction or aggregation must avoid:
 
-- **Đếm trùng** cùng order do retry/event duplication.
-- Đếm cả order `CANCELLED` vào denominator không phù hợp.
-- Nhầm timezone dẫn đến lệch kỳ tháng.
-- Bỏ dữ liệu có giá trị null một cách sai lệch.
-- Sampling thiên lệch nhóm người hoạt động nhiều.
-- Không phản ánh late-arriving events hoặc backfill.
-- Thay đổi định nghĩa chỉ số nhưng không tăng version.
+- **Double-counting** orders from retries/duplicate events.
+- Counting `CANCELLED` orders improperly in denominators.
+- Timezone mismatches shifting monthly cutoffs.
+- Skewed dropping of nulls.
+- Sampling biased toward heavy users.
+- Missing late-arriving events or backfills.
+- Changing metric definitions without incrementing versions.
 
-**Minimization thành công** cần đo cả dữ liệu dư đã giảm **và** chất lượng số liệu vẫn đáp ứng mục đích được phê duyệt.
+**Successful minimization** verifies both reduced excess data **and** metrics meeting approved business accuracy.
 
-## 16. Quy trình triển khai data minimization cho analytics
+## 16. Workflow for Implementing Analytics Data Minimization
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Register use case:** business question, owner, purpose, recipient, hạn thời gian.
-2. **Specify metrics:** định nghĩa phép tính, grain, filters, denominator và các trường cần.
-3. **Classify source:** loại dữ liệu, nhãn, khả năng liên kết và nghĩa vụ áp dụng.
-4. **Choose architecture:** API/view/compute near data/aggregate trước transfer; chỉ materialize khi cần.
-5. **Define allowlist:** contract các field và event được phép, reject unknown fields.
-6. **Set access and environment:** row/field authorization, nơi xử lý, vendor review, encryption và audit.
-7. **Review output disclosure:** nhóm nhỏ, khả năng suy luận, danh sách người nhận và khả năng query lặp.
-8. **Set lifecycle:** retention, cleanup tạm, xóa, backup/restore và copy registry.
-9. **Validate with tests:** chức năng/độ đúng, dữ liệu dư không xuất hiện, access và deletion.
-10. **Monitor & revalidate:** schema change, purpose change, new recipient, new model, policy/label updates.
+1. **Register use case:** business question, owner, purpose, recipients, time bounds.
+2. **Specify metrics:** computation, grain, filters, denominators, and required fields.
+3. **Classify sources:** data categories, labels, linkability, applicable obligations.
+4. **Choose architecture:** API/view/near-source compute/pre-transfer aggregation; materialize only when needed.
+5. **Define allowlists:** contracts for allowed fields and events; reject unknown fields.
+6. **Set access and environment:** row/field authorization, processing locations, vendor reviews, encryption, audits.
+7. **Review output disclosure:** small groups, inference potential, recipients, repeated-query surface.
+8. **Set lifecycle:** retention, temp cleanup, deletion, backup/restore, copy registry.
+9. **Validate with tests:** correctness/function, zero unneeded fields, permissions, deletion.
+10. **Monitor & revalidate:** schema changes, purpose changes, new recipients, new models, policy/label updates.
 
 ~~~mermaid
 flowchart TD
     U["Analytics use case"] --> M["Metric spec<br/>purpose + grain + fields"]
     M --> S["Source classification<br/>row + field scope"]
     S --> D{"Need raw records<br/>outside source?"}
-    D -->|"Không"| A["Aggregate / project<br/>near source"]
-    D -->|"Có căn cứ"| R["Restricted processing zone<br/>minimum scope + TTL"]
+    D -->|"No"| A["Aggregate / project<br/>near source"]
+    D -->|"Justified"| R["Restricted processing zone<br/>minimum scope + TTL"]
     R --> A
     A --> V["Quality + inference review"]
     V --> P{"Approved output?"}
-    P -->|"Chưa"| F["Redesign grouping / access"]
+    P -->|"Not yet"| F["Redesign grouping / access"]
     F --> A
-    P -->|"Có"| W["Analytics destination<br/>contract + RBAC + lifecycle"]
+    P -->|"Yes"| W["Analytics destination<br/>contract + RBAC + lifecycle"]
     W --> L["Lineage + copy register<br/>retention + deletion"]
 ~~~
 
-### 16.1. Policy gate cho một luồng analytics
+### 16.1. Policy Gate for an Analytics Flow
 
 ~~~text
 function approveAnalyticsFlow(request, source, policy):
@@ -809,11 +809,11 @@ function approveAnalyticsFlow(request, source, policy):
     return approvedPlanWithEnforcementTests(plan, output)
 ~~~
 
-Đây là giả mã thiết kế, không phải trình thực thi tự động. `requiredFields` vẫn có thể phải bao gồm khóa khử trùng tạm hoặc biến hỗ trợ quality check; phải giải thích vì sao trường đó cần, không dùng “đã đưa trong code” làm căn cứ.
+This is design pseudocode, not an automated runner. `requiredFields` may still include transient deduplication keys or quality-check variables; justify why each field is required rather than citing "it's already in the code."
 
-## 17. Mẫu hợp đồng dữ liệu cho reporting
+## 17. Sample Data Contract for Reporting
 
-Ví dụ YAML minh họa:
+Illustrative YAML example:
 
 ~~~yaml
 contract_id: delivery-quality-reporting
@@ -879,36 +879,36 @@ lineage:
     - retention_change
 ~~~
 
-**Quan trọng:** trường `output_approval_status: pending_review` nghĩa là nhãn đầu ra vẫn chưa được duyệt; không được tự thay quyền warehouse dựa trên `output_provisional: internal`. Các giá trị và đường dẫn policy ở đây chỉ là ví dụ; phải có owner, tài liệu thực và enforcement trong hệ thống triển khai.
+**Important:** `output_approval_status: pending_review` means the output label is not yet approved; never alter warehouse permissions based on `output_provisional: internal`. Values and policy paths here are examples; real deployments require owners, documentation, and live enforcement.
 
-## 18. Kiểm thử: chứng minh analytics thật sự nhận ít dữ liệu hơn
+## 18. Testing: Proving Analytics Truly Receives Less Data
 
-Chỉ nhìn dashboard “không thấy email” là chưa đủ. Cần kiểm tra cả **payload gửi đi, quyền, nơi lưu, sự kiện lỗi và bản sao phái sinh**.
+Looking at the dashboard and seeing "no email displayed" is insufficient. Test **outbound payloads, permissions, storage locations, error events, and derived copies**.
 
-| Ca kiểm thử | Thiết lập | Kỳ vọng |
+| Test case | Setup | Expectation |
 |---|---|---|
-| Event SDK thêm field email | Developer thêm `email` vào event | Collector reject/quarantine vì ngoài allowlist |
-| Auto-capture URL | Page URL chứa token trong query | Analytics chỉ nhận route template đã duyệt |
-| New source schema column | Bảng nguồn thêm `customer_phone` | ETL không tự xuất qua `SELECT *` |
-| Quét lưu lượng mạng | Client gửi event | Không có field/metadata bị cấm theo cấu hình |
-| Duplicate delivery events | Một đơn có nhiều event retry | Metric không đếm một đơn thành nhiều |
-| Null/timezone | Thời gian giao lệch múi giờ | Số liệu đúng định nghĩa và kỳ |
-| Cross-tenant report | Analyst tenant A query | Không xem số liệu ngoài scope được duyệt |
-| Drill-down | User dashboard yêu cầu xem đơn | Authorization ở nguồn/đích trước trả bản ghi |
-| Small-group inference | Vùng chỉ có một chủ thể | Review/suppression/hạn quyền theo policy |
-| Differencing | Hai filter gần giống nhau | Có biện pháp giảm suy luận qua query lặp |
-| Raw staging | Job thành công hoặc thất bại | Cleanup/TTL được kiểm chứng, không raw copy vô hạn |
-| Logs/APM | Pipeline phát exception | Không ghi PII/secret hoặc sample row |
-| Analytics vendor | Gửi event ra SaaS | Đúng contract và không có trường/metadata không được phép |
-| New purpose | Marketing muốn dùng dataset giao hàng | Purpose change review, không tự mở quyền |
-| New recipient | File export gửi đối tác mới | Recipient review, giới hạn trường và thời gian |
-| Hash identity | Email được hash để làm user key | Không coi tự động là anonymous/public |
-| Feature store | ML pipeline dùng hành vi khách hàng | Chỉ feature được duyệt; lineage và retention |
-| Delete record | Nguồn đã xử lý yêu cầu xóa | Các đích có trạng thái và bằng chứng theo policy |
-| Restore backup | Khôi phục data warehouse từ snapshot | Reapply ACL/nhãn/deletion records trước sử dụng |
-| Copy inventory | Phát hiện bucket không có owner | Được giới hạn/rà xét, không xem là copy hợp lệ |
+| Event SDK adds `email` | Developer adds `email` to event | Collector rejects/quarantines out-of-allowlist field |
+| Auto-captured URL | Page URL holds token in query | Analytics receives only approved route template |
+| New source schema column | Source table adds `customer_phone` | ETL does not leak it via `SELECT *` |
+| Network traffic inspection | Client emits events | Zero prohibited fields/metadata per configuration |
+| Duplicate delivery events | One order emits multiple retry events | Metric does not multi-count one order |
+| Nulls/timezones | Delivery timestamps cross timezone boundaries | Numbers match definitions and periods |
+| Cross-tenant report | Tenant A analyst queries | Cannot view metrics outside approved scope |
+| Drill-down | Dashboard user requests order details | Authorization enforced at source/target before returning records |
+| Small-group inference | Region has only one subject | Reviewed/suppressed/restricted per policy |
+| Differencing | Two nearly identical filters | Measures limit inference across repeated queries |
+| Raw staging | Job succeeds or fails | Cleanup/TTL verified; no unbounded raw copies |
+| Logs/APM | Pipeline throws exception | Zero PII/secrets or sample rows written |
+| Analytics vendor | Events sent to SaaS | Matches contract; no unpermitted fields/metadata |
+| New purpose | Marketing wants delivery dataset | Triggers purpose change review; no auto-grant |
+| New recipient | Export sent to new partner | Recipient review, capped fields, bounded duration |
+| Hashed identifier | Email hashed as user key | Not automatically treated as anonymous/public |
+| Feature store | ML pipeline uses customer behavior | Approved features only; lineage and retention intact |
+| Record deletion | Source processed deletion request | Targets record statuses and evidence per policy |
+| Backup restore | Warehouse restored from snapshot | ACLs/labels/deletion records re-applied pre-use |
+| Copy inventory | Ownerless bucket discovered | Restricted/reviewed; never treated as valid copy |
 
-### 18.1. Test với dữ liệu giả lập
+### 18.1. Synthetic Data Test Case
 
 ~~~yaml
 test_case: minimal_delivery_analytics
@@ -942,9 +942,9 @@ expected_output_excludes:
   - delivery_address
 ~~~
 
-Bộ dữ liệu chỉ có hai đơn để **kiểm tra phép tính và schema**, không đủ để kết luận bảng kết quả có thể được công bố rộng. Với môi trường thật, phải đánh giá nhóm nhỏ và khả năng suy luận trước khi cho người nhận xem.
+This two-order dataset tests **calculations and schemas**, not whether the result table can be broadly published. In live systems, evaluate small groups and inference prior to recipient exposure.
 
-### 18.2. Bất biến kiểm thử cho pipeline
+### 18.2. Pipeline Test Invariants
 
 ~~~text
 for each analytics_dataset in inventory:
@@ -966,11 +966,11 @@ for each raw_temporary_copy:
     assert deletion_verification_is_recorded(raw_temporary_copy)
 ~~~
 
-Đây là các **invariant mong muốn**, không phải mã chạy trực tiếp. Detector nhạy cảm vẫn có false negative; test field allowlist và policy source giúp giảm phụ thuộc vào việc nhận diện chuỗi nhạy cảm.
+These are **desired invariants**, not directly runnable code. Sensitive-pattern detectors have false negatives; testing field allowlists and source policies reduces dependence on string detection.
 
-## 19. Tình huống thực hành: analytics cho nền tảng thương mại
+## 19. Practical Scenario: Analytics for a Commerce Platform
 
-Một hệ thống thương mại lưu:
+A commerce system stores:
 
 ~~~text
 customers(
@@ -993,46 +993,46 @@ product_catalog(
 )
 ~~~
 
-Theo hệ phân loại mẫu: thông tin liên hệ và địa chỉ chi tiết cần bảo vệ ở mức Restricted; lịch sử giao dịch gắn mã khách hàng là Confidential; nội dung chat và attachment có thể chứa mức nhạy cảm khác nhau; thông tin sản phẩm đã công bố có thể Public.
+Under the sample classification: contact details and street addresses require Restricted protection; customer-linked transaction histories are Confidential; chat content and attachments vary in sensitivity; published product details can be Public.
 
-### 19.1. Năm yêu cầu phân tích
+### 19.1. Five Analytics Requests
 
-**A — Delivery quality:** đội vận hành muốn biết tỷ lệ giao trễ theo tháng và nhóm vùng.
+**A — Delivery quality:** operations wants monthly late-delivery rate by regional group.
 
-**B — Product trends:** đội sản phẩm muốn biết nhóm sản phẩm nào được xem/mua nhiều; SDK hiện gửi `user_id` lâu dài, full URL, IP và event body.
+**B — Product trends:** product wants popular viewed/purchased product categories; the SDK currently sends persistent `user_id`, full URLs, IPs, and event bodies.
 
-**C — Support quality:** nhóm hỗ trợ cần số ticket theo loại và thời gian giải quyết; dự án đề xuất gửi mọi transcript và ảnh hóa đơn đến một nhà cung cấp phân tích bên ngoài.
+**C — Support quality:** support wants ticket counts by category and resolution time; a proposal suggests sending all transcripts and receipt images to an external analytics vendor.
 
-**D — Finance:** đội tài chính muốn tổng doanh thu theo tenant được phân công, hiện job copy toàn bộ `orders` vào warehouse.
+**D — Finance:** finance wants total revenue per assigned tenant; currently a job copies all of `orders` to the warehouse.
 
-**E — ML forecasting:** nhóm ML muốn dự báo lượng đơn tuần tới nhưng đề xuất tạo feature store chứa email, địa chỉ và lịch sử mỗi người.
+**E — ML forecasting:** ML wants to forecast next week's order volume and proposes a feature store holding each person's email, address, and history.
 
-### 19.2. Yêu cầu người học
+### 19.2. Learner Tasks
 
-1. Viết business question và metric specification cho từng yêu cầu.
-2. Xác định **tập field tối thiểu**, những field chỉ cần xử lý tạm và những field tuyệt đối không cần đưa vào output.
-3. Đề xuất **kiến trúc giảm dữ liệu trước transfer** cho ít nhất ba luồng.
-4. Thiết kế một event contract cho product trends không tự thu thông tin cá nhân dư thừa.
-5. Phân tích nguy cơ small-group disclosure khi báo cáo theo vùng hoặc tenant ít giao dịch.
-6. Giải thích vì sao `hash(user_id)` không tự thành anonymous và khi nào có thể bỏ hoàn toàn user ID.
-7. Đánh giá việc gửi transcript/file của support đến vendor: purpose, fields, recipient, retention và bản sao phái sinh.
-8. Tạo YAML data contract cho một metric, gồm scope, nhãn, người nhận và vòng đời.
-9. Thiết kế test khi source schema thêm cột `customer_phone`.
-10. Đề xuất quy trình xử lý yêu cầu xóa ở nguồn, warehouse, feature store, logs, exports, vendor và backup.
-11. Nêu phương án giữ khả năng giải thích số liệu mà không lưu raw dataset vô hạn.
-12. Đề xuất chỉ số chứng minh dữ liệu analytics đã giảm và kết quả vẫn đúng.
+1. Write business questions and metric specifications for each request.
+2. Identify the **minimal field set**, fields used only transiently, and fields strictly excluded from output.
+3. Propose **pre-transfer data reduction architectures** for at least three flows.
+4. Design an event contract for product trends that avoids over-collecting personal data.
+5. Analyze small-group disclosure risks when reporting by low-volume regions or tenants.
+6. Explain why `hash(user_id)` is not anonymous and when user IDs can be dropped completely.
+7. Assess sending support transcripts/files to a vendor: purpose, fields, recipient, retention, and derived copies.
+8. Create a YAML data contract for one metric covering scope, labels, recipients, and lifecycle.
+9. Design a test checking behavior when the source schema adds `customer_phone`.
+10. Propose a workflow handling deletion requests across sources, warehouses, feature stores, logs, exports, vendors, and backups.
+11. Describe how to maintain metric explainability without retaining raw datasets indefinitely.
+12. Propose metrics proving analytics data shrank while results stayed accurate.
 
-### 19.3. Gợi ý giải pháp
+### 19.3. Solution Guidance
 
-| Nhu cầu | Dữ liệu thật sự phục vụ câu hỏi | Cách giảm dữ liệu |
+| Request | Data genuinely serving the question | Data-reduction approach |
 |---|---|---|
-| **A — Delivery** | Trạng thái đủ điều kiện, mốc giao/hẹn và nhóm vùng | Tính cờ trễ + aggregate theo tháng/vùng tại nguồn, bỏ liên hệ/địa chỉ |
-| **B — Product** | Danh mục sản phẩm, kỳ đo, số lượt hoặc số đơn | Hạn chế user ID bền vững, URL query, IP, raw payload; event allowlist |
-| **C — Support** | Loại ticket, thời gian xử lý, trạng thái đóng | Lưu metric/topic đã duyệt; không gửi transcript/ảnh hóa đơn nếu không cần |
-| **D — Finance** | Tổng order amount theo kỳ và tenant được phép | Phép tổng hợp row-scoped, không full customer export |
-| **E — Forecasting** | Chuỗi thời gian số đơn và biến giải thích đủ căn cứ | Ưu tiên aggregate time series, không tạo feature cá nhân nếu mục tiêu không yêu cầu |
+| **A — Delivery** | Eligible statuses, delivery/due timestamps, regional group | Compute late flag + aggregate by month/region at source; drop contacts/addresses |
+| **B — Product** | Product category, period, view/order counts | Strip persistent user IDs, URL queries, IPs, raw payloads; event allowlists |
+| **C — Support** | Ticket category, resolution duration, closed status | Store approved metrics/topics; omit transcripts/receipt images unless needed |
+| **D — Finance** | Order amount sums per period and authorized tenant | Row-scoped aggregation; no full customer exports |
+| **E — Forecasting** | Time series of order counts and justified predictors | Prefer aggregate time series; avoid personal features if goal does not require them |
 
-### 19.4. Ví dụ SQL cho Finance
+### 19.4. Finance SQL Example
 
 ~~~sql
 SELECT
@@ -1046,72 +1046,71 @@ WHERE status = 'COMPLETED'
 GROUP BY tenant_id, DATE_TRUNC('month', placed_at);
 ~~~
 
-`orders_for_approved_finance` là nguồn giả định đã scope đúng tenant và purpose, không phải bảng cho mọi người dùng truy vấn. Dữ liệu đầu ra còn `tenant_id` nên vẫn cần row-level access và recipient review. Hãy xác định quy ước doanh thu của tổ chức (đơn hoàn tất, hoàn trả, thuế, chiết khấu, tiền tệ…) trước khi dùng phép `SUM` trong vận hành thực tế.
+`orders_for_approved_finance` is a hypothetical source already scoped by tenant and purpose, not an open table for all users. Output still retains `tenant_id`, requiring row-level access and recipient review. Align on the organization's revenue definition (completed orders, refunds, taxes, discounts, currency, etc.) before using `SUM` in live operations.
 
-### 19.5. Tiêu chí đạt
+### 19.5. Passing Criteria
 
-Một lời giải tốt chứng minh được:
+A strong solution demonstrates:
 
-- **Tại sao mỗi field được đưa vào analytics là cần thiết** cho phép tính đã duyệt.
-- Các điểm sao chép dữ liệu thô đã được loại bỏ hoặc giảm tối đa theo nhu cầu thực.
-- Dữ liệu không bị mở rộng mục đích/recipient do tích hợp sẵn với warehouse hoặc vendor.
-- Output không tự được công bố khi còn nguy cơ suy luận hay liên kết.
-- Dataset còn có owner, label, quyền, retention, lineage và khả năng kiểm chứng xóa.
-- Chất lượng metric vẫn được kiểm tra sau khi thay đổi pipeline.
+- **Why every field entering analytics is necessary** for the approved calculation.
+- Raw copying points are eliminated or reduced to genuine necessity.
+- Data does not silently expand purposes/recipients via existing warehouse or vendor integrations.
+- Outputs are never auto-published while inference or linkage risks remain.
+- Datasets carry owners, labels, permissions, retention, lineage, and deletion verifiability.
+- Metric quality continues to be tested after pipeline changes.
 
-## 20. Sai lầm thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| “Thu mọi thứ, lọc ở dashboard” | Raw PII đã đi qua nhiều vùng lưu và bên nhận | Project/aggregate trước transfer |
-| Không có metric specification | Không chứng minh được trường nào cần | Map business question → metric → fields |
-| Gửi toàn bộ request body qua analytics SDK | Ghi nhận secret, liên hệ, tài khoản | Event contract và deny unknown fields |
-| Không kiểm tra auto-capture metadata | IP/URL/session replay đi ngoài dự kiến | Audit SDK config và network egress |
-| Coi hash ID là anonymous | Có thể tiếp tục nhận diện và nối hành vi | Bỏ ID nếu không cần; đánh giá linkability |
-| Coi aggregate luôn vô danh | Nhóm nhỏ và query chênh lệch tiết lộ dữ liệu | Disclosure review, giới hạn truy vấn/nhóm |
-| Chỉ dùng suppression với ngưỡng tùy tiện | Không bảo vệ khỏi mọi phép suy luận | Threat model, nhiều lớp kiểm soát |
-| Thêm noise rồi gọi differential privacy | Không có bảo đảm toán học thực tế | Thiết kế/đánh giá contribution và privacy budget |
-| Sampling nhưng vẫn giữ raw PII | Giảm dung lượng nhưng không giảm nhu cầu xử lý từng người | Field minimization trước sampling |
-| ETL dùng `SELECT *` | Cột mới chảy thẳng sang warehouse | Schema allowlist và kiểm thử hồi quy |
-| JOIN hai nguồn để làm “future analytics” | Tạo hồ sơ chi tiết ngoài purpose | Review mục đích và rủi ro tổ hợp |
-| Data mart có nhãn thấp tự động | Đánh giá thiếu linkability và nguồn | Output classification với evidence |
-| Dashboard lọc nhưng warehouse mở rộng | User query/export raw bên dưới | Enforce row/field permissions ở đích |
-| Dùng CSV export thay shared data mart | Nhiều bản sao khó thu hồi | Hạn export, owner và retention |
-| Gửi transcript/file cho vendor để đếm ticket | Bên thứ ba thấy dữ liệu không cần | Tính metric/topic tại vùng tin cậy |
-| Giữ staging vô thời hạn “để debug” | Dữ liệu dư trở thành kho ngầm | TTL, cleanup khi fail/retry, evidence riêng nếu cần |
-| Chỉ xóa primary | Feature/index/vendor còn dữ liệu | Data map và deletion reconciliation |
-| Quên backup khi xóa/restore | Bản ghi/ACL cũ có thể tái xuất | Lifecycle và restore gate |
-| Dùng ít dữ liệu nhưng metric sai | Quyết định nghiệp vụ sai, giảm độ tin cậy | Test denominator, dedup, timezone và dữ liệu đến trễ |
-| Thấy warehouse sẵn có rồi tái dùng cho mục đích mới | Mở rộng xử lý ngoài review | Purpose change và recipient review |
-| Đo thành công chỉ bằng số GB giảm | Có thể mất dữ liệu cần đối soát hoặc không giảm field nhạy cảm | Kết hợp necessity, quality, lifecycle và access coverage |
+| "Collect everything, filter at dashboard" | Raw PII traverses many stores and recipients | Project/aggregate before transfer |
+| Missing metric specification | Cannot prove which fields are needed | Map business question → metric → fields |
+| Send full request bodies via analytics SDK | Captures secrets, contacts, accounts | Event contracts and deny unknown fields |
+| Ignore auto-captured metadata | IPs/URLs/session replays leak unexpectedly | Audit SDK configs and network egress |
+| Treat hashed IDs as anonymous | Continues identifying and linking behavior | Drop IDs when unneeded; evaluate linkability |
+| Treat aggregates as always anonymous | Small groups and differencing queries leak data | Disclosure review; restrict queries/groups |
+| Rely on suppression with arbitrary thresholds | Fails against all inference methods | Threat models, layered controls |
+| Add noise and call it differential privacy | Lacks real mathematical guarantees | Design/evaluate contribution bounds and privacy budgets |
+| Sample while keeping raw PII | Shrinks volume without cutting per-person processing | Minimize fields before sampling |
+| ETL uses `SELECT *` | New columns flow straight into warehouse | Schema allowlists and regression tests |
+| `JOIN` two sources for "future analytics" | Builds detailed profiles out of purpose | Review purpose and combination risks |
+| Auto-assign low labels to data marts | Misses linkability and source context | Evidenced output classification |
+| Dashboard filters while warehouse stays wide | Users query/export underlying raw data | Enforce row/field access at destination |
+| Use CSV exports instead of shared data marts | Spawns hard-to-revoke copies | Cap exports, assign owners and retention |
+| Send transcripts/files to vendor just to count tickets | Third parties see unneeded data | Compute metrics/topics in trusted zones |
+| Keep staging indefinitely "for debugging" | Excess data becomes a shadow warehouse | TTLs, cleanup on fail/retry, separate minimal evidence |
+| Delete only primary stores | Features/indexes/vendors keep data | Data maps and deletion reconciliation |
+| Forget backups during delete/restore | Stale records/ACLs re-emerge | Lifecycle and restore gates |
+| Minimize data yet break metrics | Wrong business decisions; eroded trust | Test denominators, dedup, timezones, late data |
+| Reuse existing warehouse tables for new goals | Expands processing without review | Purpose-change and recipient reviews |
+| Measure success solely by GB reduced | May drop audit data or leave sensitive fields intact | Combine necessity, quality, lifecycle, and access coverage |
 
-## 21. Checklist triển khai giảm dữ liệu đưa vào analytics
+## 21. Analytics Data Minimization Implementation Checklist
 
-- [ ] Mỗi luồng analytics có business question, owner, purpose và người nhận cụ thể.
-- [ ] Có metric specification rõ mẫu số/tử số, grain, filters và thời gian.
-- [ ] Từng field được map tới nhu cầu phép tính, không chỉ “có thể hữu ích”.
-- [ ] Đã xem giải pháp aggregate/projection tại nguồn trước khi copy raw.
-- [ ] Chỉ thu/truyền trường và bản ghi cần cho mục đích đã được duyệt.
-- [ ] Analytics event có schema allowlist, type validation và version.
-- [ ] Unknown field và raw sensitive payload bị từ chối hoặc review theo policy.
-- [ ] Đã kiểm tra metadata mặc định của SDK: IP, URL, session ID, replay, form fields.
-- [ ] Không chuyển secret, token, email, địa chỉ hoặc raw chat nếu phép tính không cần.
-- [ ] Data contract quy định destination và recipient, không cho gửi đến nhà cung cấp tự động.
-- [ ] Khi cần ID để khử trùng hoặc tính số chủ thể, ID được xử lý tối thiểu trong vùng tin cậy.
-- [ ] Không coi hashing, tokenization, encryption hay pseudonymization tự tạo ẩn danh.
-- [ ] Có đánh giá small-group disclosure, linkability, segmentation và query differencing.
-- [ ] Sampling có phương pháp và kiểm thử sai lệch; không dùng sampling thay field minimization.
-- [ ] Có row-level và field-level access ở warehouse, BI, search và export.
-- [ ] Staging, cache, logs, queue, feature store và notebook có scope/TTL phù hợp.
-- [ ] Data lineage, classification và output approval được ghi cho mọi dataset cần quản lý.
-- [ ] Mục đích mới và người nhận mới phải được review trước khi dùng lại dataset.
-- [ ] Retention có căn cứ; xóa/giới hạn sử dụng được đối soát ở nguồn, đích và bản sao.
-- [ ] Backup/restore tái áp ACL, label và deletion decisions hiện hành khi cần.
-- [ ] Không tự tuyên bố đã xóa mọi nơi khi vẫn có đích `pending_verification`.
-- [ ] Test phát hiện cột mới từ source không lọt qua analytics pipeline.
-- [ ] Có kiểm thử độ đúng metric: đếm trùng, null, timezone, trạng thái, backfill và sampling bias.
-- [ ] Đo việc giảm field/bản sao nhạy cảm cùng chất lượng báo cáo, không chỉ giảm dung lượng.
-- [ ] Review lại khi schema, metric, purpose, recipient, vendor hoặc chính sách thay đổi.
+- [ ] Defined specific business question, owner, purpose, and recipients for each analytics flow.
+- [ ] Documented metric specifications clarifying numerators/denominators, grain, filters, and time bounds.
+- [ ] Mapped each field to computational necessity rather than "might be useful."
+- [ ] Evaluated source-side aggregation/projection before copying raw data.
+- [ ] Collected/transmitted only fields and records needed for approved purposes.
+- [ ] Enforced schema allowlists, type validation, and versioning on analytics events.
+- [ ] Rejected or quarantined unknown fields and raw sensitive payloads per policy.
+- [ ] Audited default SDK metadata: IPs, URLs, session IDs, replays, form fields.
+- [ ] Excluded secrets, tokens, emails, addresses, and raw chats unless computations require them.
+- [ ] Specified destinations and recipients in data contracts; blocked automatic vendor forwarding.
+- [ ] Kept IDs needed for deduplication or distinct counts minimally processed inside trusted zones.
+- [ ] Avoided equating hashing, tokenization, encryption, or pseudonymization with anonymization.
+- [ ] Evaluated small-group disclosure, linkability, segmentation, and query differencing.
+- [ ] Designed sampling methodically with bias tests; never used sampling instead of field minimization.
+- [ ] Enforced row-level and field-level access across warehouses, BI, search, and exports.
+- [ ] Scoped and TTL-bounded staging, caches, logs, queues, feature stores, and notebooks.
+- [ ] Recorded data lineage, classification, and output approvals for all managed datasets.
+- [ ] Required reviews for new purposes and new recipients before reusing datasets.
+- [ ] Based retention on clear grounds; reconciled deletions/restrictions across sources, targets, and copies.
+- [ ] Configured backup/restore to re-apply current ACLs, labels, and deletion decisions.
+- [ ] Refrained from declaring deleted everywhere while any target stays `pending_verification`.
+- [ ] Tested that new source columns cannot slip through analytics pipelines.
+- [ ] Tested metric accuracy: double-counting, nulls, timezones, statuses, backfills, and sampling bias.
+- [ ] Measured reductions in sensitive fields/copies alongside report quality, not storage alone.
+- [ ] Triggered re-reviews when schemas, metrics, purposes, recipients, vendors, or policies change.
 
-**Điểm cần ghi nhớ:** *Giảm dữ liệu đưa vào analytics* bắt đầu bằng **câu hỏi cần trả lời**, không phải khả năng trích xuất dữ liệu. Khi xác định metric và trường tối thiểu, tổ chức có thể **lọc, tổng hợp và kiểm soát tại nguồn** để tránh đưa PII, bí mật và bản ghi chi tiết không cần thiết qua nhiều lớp ETL, warehouse, dashboard và nhà cung cấp. Các kỹ thuật biến đổi giúp giảm rủi ro nhưng không tự tạo ẩn danh; cần đánh giá **khả năng suy luận, quyền, mục đích, nhãn, retention và xóa**. Analytics tốt là analytics **đủ dữ liệu để đúng, nhưng không xử lý nhiều hơn mức có thể giải trình**.
-
+**Key takeaway:** *Minimizing data passed to analytics* begins with the **question to answer**, not extraction capabilities. Once minimal metrics and fields are defined, organizations can **filter, aggregate, and govern at the source**, keeping unneeded PII, secrets, and granular records out of ETL layers, warehouses, dashboards, and vendors. Transformations reduce risk yet do not automatically anonymize; evaluate **inference potential, permissions, purposes, labels, retention, and deletion**. Good analytics has **enough data to be accurate, without processing more than can be justified**.

@@ -1,42 +1,42 @@
-# Claims tổ chức trong token và ràng buộc tài nguyên
+# Organization Claims in Tokens and Resource Constraints
 
-## 1. Một claim tổ chức chưa tự tạo cách ly dữ liệu
+## 1. An Organization Claim Alone Does Not Create Data Isolation
 
-Một access token có thể nói rằng người dùng thuộc tổ chức Acme. API vẫn phải xác định yêu cầu hiện tại đang thao tác tenant nào và tài nguyên được truy cập thực sự thuộc tenant nào.
+An access token may state that a user belongs to the Acme organization. The API must still determine which tenant the current request is operating on and which tenant the accessed resource actually belongs to.
 
-Lỗi nguy hiểm là chỉ kiểm tra token có một organization rồi cho phép đọc đối tượng theo ID:
-
-```text
-Token có organization -> cho đọc mọi documentId
-```
-
-Cách kiểm tra đó bỏ mất mối quan hệ giữa chủ thể, tổ chức, hành động và tài nguyên.
-
-Một quyết định đúng cần nối đủ các phần:
+A dangerous mistake is checking only that the token has an organization and then allowing objects to be read by ID:
 
 ```text
-Token hợp lệ
-AND caller được phép trong tenant được chọn
-AND caller có quyền cho hành động trong tenant đó
-AND tài nguyên thuộc phạm vi tenant tương ứng
-AND những điều kiện nghiệp vụ còn lại đều đạt
+Token has organization -> allow reading any documentId
 ```
 
-Trong Keycloak, Organizations giúp biểu diễn tổ chức và membership trong realm. Claim được đưa vào token là đầu vào của hợp đồng phân quyền; API vẫn là nơi thực thi ràng buộc dữ liệu.
+That check drops the relationship between principal, organization, action, and resource.
 
-## 2. Phân biệt organization, tenant và resource
+A sound decision must connect all parts:
 
-Ba khái niệm có thể được ánh xạ với nhau nhưng không tự đồng nhất:
+```text
+Valid token
+AND caller is permitted in the selected tenant
+AND caller has permission for the action in that tenant
+AND the resource belongs to that tenant's scope
+AND all remaining business conditions are met
+```
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+In Keycloak, Organizations helps model organizations and memberships within a realm. Claims placed in tokens are inputs to the authorization contract; the API remains the enforcement point for data constraints.
+
+## 2. Distinguish Organization, Tenant, and Resource
+
+These three concepts can be mapped to one another but are not automatically identical:
+
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Organization | Đối tượng tổ chức trong mô hình danh tính | Acme trong Keycloak |
-| Tenant | Ranh giới dữ liệu hoặc nghiệp vụ của ứng dụng | Không gian hóa đơn của Acme |
-| Resource | Đối tượng cụ thể được truy cập | Hóa đơn `INV-1042` |
+| Organization | Organizational entity in the identity model | Acme in Keycloak |
+| Tenant | Data or business boundary in the application | Acme's billing workspace |
+| Resource | Specific object being accessed | Invoice `INV-1042` |
 
-Một ứng dụng có thể ánh xạ một organization tới một tenant. Ứng dụng khác có thể cần nhiều workspace bên trong một organization. Phải định nghĩa quan hệ này rõ ràng, không suy từ tên hiển thị giống nhau.
+One application may map one organization to one tenant. Another application may need multiple workspaces inside one organization. Define this relationship explicitly rather than inferring it from matching display names.
 
-Ví dụ hợp đồng:
+Contract example:
 
 ```text
 Keycloak organization ID: org-acme-id
@@ -44,39 +44,39 @@ Application tenant ID:   tenant-acme
 Mapping:                 org-acme-id -> tenant-acme
 ```
 
-Nếu ứng dụng dùng trực tiếp organization ID làm tenant key, cần lưu và kiểm tra nó một cách nhất quán. Nếu có bảng ánh xạ riêng, bảng đó là dữ liệu bảo mật cần được quản lý và audit.
+If the application uses the organization ID directly as the tenant key, store and check it consistently. If there is a separate mapping table, that table is security data that must be governed and audited.
 
-Tên organization, alias và domain email phục vụ những mục đích khác nhau. Không dùng một tên hiển thị có thể đổi làm khóa duy nhất cho cách ly dữ liệu.
+Organization name, alias, and email domain serve different purposes. Do not use a mutable display name as the sole key for data isolation.
 
-## 3. Đưa thông tin organization vào token
+## 3. Putting Organization Information into Tokens
 
-Việc có organization trong realm chưa bảo đảm mọi token tự có claim tổ chức.
+Having organizations in a realm does not guarantee every token automatically carries organization claims.
 
-Cần kiểm tra các thành phần liên quan trên phiên bản Keycloak đang dùng:
+Check the relevant components on the Keycloak version in use:
 
-1. Khả năng Organizations và membership đã được cấu hình.
-2. Client scope và protocol mapper tổ chức được gắn đúng client.
-3. Yêu cầu đăng nhập hoặc xin token có scope phù hợp theo thiết kế.
-4. Mapper có đưa claim vào access token mà API nhận hay chỉ vào ID token hoặc nơi khác.
-5. Định dạng và độ chi tiết claim đáp ứng hợp đồng của API.
+1. Organizations capability and memberships are configured.
+2. The organization client scope and protocol mappers are attached to the right client.
+3. Login or token requests include the appropriate scope per design.
+4. Whether the mapper places the claim into the access token received by the API or only into the ID token or elsewhere.
+5. Claim format and granularity satisfy the API's contract.
 
-Ở các phiên bản hỗ trợ các lựa chọn organization scope tương ứng, có thể gặp:
+In versions supporting the corresponding organization scope options, you may encounter:
 
-| Dạng scope | Ý nghĩa cần xác minh trong triển khai |
+| Scope Form | Meaning to Verify in Deployment |
 | --- | --- |
-| `organization` | Yêu cầu ngữ cảnh organization theo hành vi của flow |
-| `organization:<alias>` | Yêu cầu ngữ cảnh một organization được chỉ định |
-| `organization:*` | Yêu cầu thông tin về nhiều hoặc toàn bộ membership theo khả năng hỗ trợ |
+| `organization` | Requests organization context according to flow behavior |
+| `organization:<alias>` | Requests context for a specified organization |
+| `organization:*` | Requests information about multiple or all memberships per supported capability |
 
-Cú pháp và hành vi cụ thể phải được đối chiếu với phiên bản, mapper và luồng đang dùng. Không xem scope do caller yêu cầu là một lệnh tự cấp membership hoặc bỏ qua điều kiện truy cập organization.
+Exact syntax and behavior must be verified against the version, mapper, and flow in use. Do not treat a caller-requested scope as a command that self-grants membership or bypasses organization access conditions.
 
-Việc token có chuỗi `organization` trong claim `scope` cũng không thay thế việc kiểm tra claim tổ chức thật sự cần cho quyết định.
+The presence of the string `organization` in the token's `scope` claim also does not substitute for inspecting the actual organization claim needed for the decision.
 
-Đặc biệt, thông tin đã xuất hiện trong ID token của ứng dụng web không có nghĩa access token gửi tới API có cùng thông tin. Kiểm tra đúng loại token trên đường request thật.
+Specifically, information appearing in a web app's ID token does not mean the access token sent to the API carries the same data. Inspect the right token type on the actual request path.
 
-## 4. Đọc claim theo một schema đã thống nhất
+## 4. Reading Claims According to an Agreed Schema
 
-Một hình dạng claim có thể gặp khi cấu hình phù hợp là object theo alias organization, có dữ liệu như ID bên trong:
+One claim shape you may encounter when configured appropriately is an object keyed by organization alias containing data such as ID inside:
 
 ```json
 {
@@ -91,28 +91,28 @@ Một hình dạng claim có thể gặp khi cấu hình phù hợp là object t
 }
 ```
 
-Đây là trích đoạn minh họa, không phải cam kết mọi mapper hoặc phiên bản đều phát cùng schema. Việc có ID hoặc attribute bổ sung có thể phụ thuộc tùy chọn mapper.
+This is an illustrative excerpt, not a guarantee that every mapper or version emits the exact same schema. Inclusion of IDs or additional attributes may depend on mapper options.
 
-API cần quy định:
+The API needs to specify:
 
-- Tên claim chính xác.
-- Kiểu dữ liệu và các field bắt buộc.
-- Giá trị nào là định danh ổn định.
-- Claim biểu diễn một organization đang hoạt động hay một tập membership.
-- Cách xử lý claim thiếu, rỗng, sai kiểu hoặc có nhiều phần tử.
-- Nguồn và ý nghĩa của các attribute bổ sung.
+- Exact claim name.
+- Data type and required fields.
+- Which value serves as the stable identifier.
+- Whether the claim represents one active organization or a set of memberships.
+- How missing, empty, mistyped, or multi-element claims are handled.
+- Source and meaning of any additional attributes.
 
-Không lấy phần tử đầu tiên trong object hoặc danh sách làm tenant đang hoạt động. Thứ tự dữ liệu không phải một quyết định bảo mật.
+Do not take the first element in an object or list as the active tenant. Data ordering is not a security decision.
 
-Nếu cùng API chấp nhận token từ nhiều client, phải bảo đảm các token đó tuân thủ profile claim được chấp nhận. Một claim cùng tên nhưng được tạo từ nguồn khác không tự có cùng ý nghĩa phân quyền.
+If the same API accepts tokens from multiple clients, ensure those tokens conform to the accepted claim profile. A claim with the same name generated from a different source does not automatically carry the same authorization semantics.
 
-## 5. Một organization đang hoạt động và một tập membership là hai hợp đồng khác nhau
+## 5. One Active Organization and a Set of Memberships Are Two Different Contracts
 
-### Hợp đồng một tenant cho mỗi ngữ cảnh token
+### Single-Tenant-per-Token-Context Contract
 
-Ứng dụng có thể thiết kế token hoặc phiên làm việc gắn với một organization đã chọn. API yêu cầu tenant của request khớp ngữ cảnh đó.
+An application may design tokens or sessions bound to a single selected organization. The API requires the request's tenant to match that context.
 
-Ví dụ claim tùy biến về mặt thiết kế:
+Custom-designed claim example:
 
 ```json
 {
@@ -120,48 +120,48 @@ Ví dụ claim tùy biến về mặt thiết kế:
 }
 ```
 
-`active_tenant_id` là tên minh họa do ứng dụng thiết kế, không phải claim mặc định phải có của Keycloak. Nguồn cấp claim phải kiểm tra lựa chọn hợp lệ; không sao chép một tham số do caller tự gửi vào claim rồi coi là quyền.
+`active_tenant_id` is an illustrative application-designed name, not a default claim guaranteed by Keycloak. The claim-issuing source must validate the choice; do not copy a caller-sent parameter into a claim and treat it as a permission.
 
-Mô hình này làm rõ ngữ cảnh nhưng cần luồng chuyển tenant và cấp hoặc xác nhận ngữ cảnh mới phù hợp.
+This model clarifies context, but requires appropriate tenant-switching flows and issuance or confirmation of the new context.
 
-### Hợp đồng token mang nhiều membership
+### Multi-Membership Token Contract
 
-Token có thể biểu diễn người dùng thuộc cả Acme và Northwind. Khi đó request phải chọn một tenant, và API xác nhận tenant đó thuộc tập được phép.
+A token may represent a user belonging to both Acme and Northwind. The request must then select a tenant, and the API confirms that tenant is in the permitted set.
 
 ```text
-Membership trong token: Acme, Northwind
-Request chọn: Acme
-=> tiếp tục kiểm tra quyền của caller trong Acme
+Memberships in token: Acme, Northwind
+Request selects: Acme
+=> proceed to check caller permissions in Acme
 
-Request chọn: Contoso
-=> từ chối vì ngoài tập được phép
+Request selects: Contoso
+=> deny as outside the permitted set
 ```
 
-Có nhiều membership không có nghĩa mọi hành động đều được phép trong mọi organization. Phải tiếp tục đánh giá role hoặc permission trong đúng phạm vi.
+Holding multiple memberships does not mean every action is permitted in every organization. Roles or permissions must still be evaluated within the exact scope.
 
-Nếu request thiếu tenant trong khi token có nhiều membership, yêu cầu chọn rõ hoặc xử lý theo một quy tắc đáng tin cậy đã được định nghĩa. Không tự đoán từ phần tử đầu tiên, email hoặc domain truy cập.
+If a request omits the tenant while the token holds multiple memberships, require an explicit selection or apply a defined, trustworthy rule. Do not guess from the first element, email, or access domain.
 
-## 6. Chữ ký đúng chưa làm mọi nguồn dữ liệu trở thành nguồn cấp quyền
+## 6. A Valid Signature Does Not Make Every Data Source an Authorization Authority
 
-API phải xác minh chữ ký, issuer, audience, thời hạn và profile access token trước khi dùng claim. Tuy nhiên, cũng cần hiểu claim được tạo từ đâu.
+The API must validate signature, issuer, audience, expiration, and access token profile before using claims. However, it is also necessary to understand where claims originate.
 
-Một mapper có thể đưa dữ liệu vào token từ những nguồn có mức tin cậy khác nhau. Nếu một attribute do người dùng tự sửa được dùng để tạo `tenant_id` hoặc role quản trị, chữ ký hợp lệ chỉ chứng minh Keycloak đã phát hành dữ liệu theo cấu hình đó; nó không sửa một nguồn cấp quyền đã thiết kế sai.
+A mapper can place data into tokens from sources with differing levels of trust. If a user-editable attribute is used to produce `tenant_id` or an admin role, a valid signature only proves Keycloak issued the data per that configuration; it does not fix a poorly designed authority source.
 
-Với claim phục vụ phân quyền, cần xác định:
+For claims used in authorization, determine:
 
-| Câu hỏi | Ý nghĩa |
+| Question | Significance |
 | --- | --- |
-| Ai được sửa nguồn dữ liệu? | Tránh người dùng tự tăng quyền bằng profile |
-| Membership được xác lập bằng quy trình nào? | Phân biệt lời mời, quản trị và gợi ý email |
-| Mapper áp dụng cho client nào? | Giữ hợp đồng nhất quán giữa các bên gọi |
-| Attribute nào được đưa vào token? | Tránh lộ dữ liệu và claim không cần thiết |
-| Khi nguồn dữ liệu đổi, token cũ còn dùng được bao lâu? | Xác định độ trễ thu hồi |
+| Who can modify the data source? | Prevents users from self-escalating via profile edits |
+| By what workflow is membership established? | Distinguishes invitations, administration, and email hints |
+| Which clients receive the mapper? | Keeps contracts consistent across callers |
+| Which attributes are emitted into tokens? | Avoids unnecessary data exposure and bloat |
+| When the data source changes, how long do old tokens remain usable? | Determines revocation latency |
 
-Không coi domain email hoặc organization ID do frontend gửi là bằng chứng membership. Chúng có thể là đầu vào lựa chọn, phải được đối chiếu với nguồn quyền đáng tin cậy.
+Do not treat an email domain or frontend-supplied organization ID as proof of membership. They can serve as selection inputs that must be verified against a trustworthy permission source.
 
-## 7. Role toàn realm không tự là role trong mọi tenant
+## 7. Realm-Wide Roles Are Not Automatically Roles in Every Tenant
 
-Giả sử token có:
+Suppose a token contains:
 
 ```json
 {
@@ -177,15 +177,15 @@ Giả sử token có:
 }
 ```
 
-Không thể tự suy rằng người dùng là `invoice-admin` trong cả hai organization. Claim role có thể chỉ mô tả quyền ở cấp ứng dụng hoặc một nguồn cấp không có chiều tenant.
+One cannot infer that the user is `invoice-admin` in both organizations. The role claim may describe application-wide permissions or come from a source lacking a tenant dimension.
 
-Ứng dụng cần chọn mô hình:
+The application must choose a model:
 
-- Role đó thật sự có phạm vi toàn ứng dụng, được quản trị như quyền xuyên tenant.
-- Quyền theo tenant nằm trong một nguồn authorization riêng, được kiểm tra với organization đang chọn.
-- Token có một cấu trúc quyền theo tenant đã được thiết kế và phát hành từ nguồn tin cậy.
+- The role truly has application-wide scope, governed as a cross-tenant privilege.
+- Per-tenant permissions reside in a separate authorization source, evaluated against the selected organization.
+- Tokens carry a designed per-tenant permission structure issued from a trusted source.
 
-Ví dụ một claim tùy biến cho phương án thứ ba:
+Example custom claim for the third option:
 
 ```json
 {
@@ -196,13 +196,13 @@ Ví dụ một claim tùy biến cho phương án thứ ba:
 }
 ```
 
-`tenant_roles` chỉ là mô hình minh họa, không phải cấu trúc mặc định của Organizations. Nếu sử dụng, phải xây dựng hợp đồng mapper, nguồn dữ liệu và cách xác minh phù hợp.
+`tenant_roles` is merely an illustrative model, not a default Organizations structure. If used, build appropriate mapper contracts, data sources, and verification logic.
 
-Lỗi cần tránh là nhân mọi role với mọi membership. Quyền quản trị ở Acme không tự mở quyền quản trị tại Northwind.
+The mistake to avoid is multiplying every role across every membership. Administrative rights in Acme must not unlock administrative rights in Northwind.
 
-## 8. Đối chiếu tenant của request với tenant của tài nguyên
+## 8. Matching the Request's Tenant with the Resource's Tenant
 
-Ví dụ endpoint:
+Endpoint example:
 
 ```http
 GET /tenants/tenant-acme/invoices/INV-1042 HTTP/1.1
@@ -210,22 +210,22 @@ Host: api.example.com
 Authorization: Bearer <access-token>
 ```
 
-API không chỉ kiểm tra token cho phép `tenant-acme`; nó còn phải xác định `INV-1042` thật sự nằm trong tenant đó.
+The API not only checks that the token permits `tenant-acme`; it must also verify that `INV-1042` truly resides in that tenant.
 
-Luồng xử lý:
+Processing flow:
 
 ```text
-1. Xác thực access token.
-2. Đọc và kiểm tra schema claim organization theo hợp đồng.
-3. Xác định tenant được yêu cầu từ route hoặc ngữ cảnh ứng dụng.
-4. Đối chiếu tenant với membership hoặc tenant đang hoạt động.
-5. Kiểm tra quyền hành động trong tenant đó.
-6. Tra tài nguyên với cả tenant và ID.
-7. Kiểm tra điều kiện nghiệp vụ còn lại.
-8. Trả dữ liệu hoặc cập nhật.
+1. Validate the access token.
+2. Read and validate the organization claim schema against the contract.
+3. Determine the requested tenant from the route or application context.
+4. Match the tenant against memberships or the active tenant.
+5. Check action permissions within that tenant.
+6. Look up the resource using both tenant and ID.
+7. Check remaining business conditions.
+8. Return data or perform update.
 ```
 
-Ví dụ truy vấn:
+Query example:
 
 ```sql
 SELECT id, tenant_id, status, version
@@ -234,35 +234,35 @@ WHERE tenant_id = :authorized_tenant_id
   AND id = :invoice_id;
 ```
 
-`:authorized_tenant_id` phải là kết quả kiểm tra, không chỉ sao chép tham số URL.
+`:authorized_tenant_id` must come from the verification outcome, not merely copying a URL parameter.
 
-Nếu token gắn với Acme nhưng request trỏ Northwind, API phải từ chối hoặc yêu cầu chuyển ngữ cảnh theo thiết kế. Không âm thầm chọn tenant từ một nguồn trong khi các phần khác của thao tác vẫn dùng tenant khác.
+If the token is bound to Acme while the request targets Northwind, the API must deny or require a context switch per design. Do not silently take the tenant from one source while other parts of the operation use another tenant.
 
-Khi tài nguyên không có tenant trong mô hình dữ liệu, phải có một quan hệ sở hữu hoặc ánh xạ đủ tin cậy để thực hiện kiểm tra tương đương. Không xem một ID khó đoán là ranh giới tenant.
+When a resource lacks a tenant field in the data model, there must be a trustworthy ownership relationship or mapping to perform the equivalent check. Do not treat an unpredictable ID as a tenant boundary.
 
-## 9. Ràng buộc trong cơ sở dữ liệu và thao tác ghi
+## 9. Constraints in the Database and Write Operations
 
-Kiểm tra ở tầng ứng dụng cần được hỗ trợ bởi thiết kế dữ liệu nhất quán.
+Application-layer checks should be backed by consistent data design.
 
-Các lựa chọn có ích gồm:
+Useful options include:
 
-| Thiết kế | Lợi ích |
+| Design | Benefit |
 | --- | --- |
-| Khóa hoặc chỉ mục theo `(tenant_id, id)` khi phù hợp | Tránh đọc nhầm đối tượng cùng ID nghiệp vụ |
-| Quan hệ tham chiếu giữ chiều tenant | Ngăn một bản ghi tenant A tham chiếu nhầm dữ liệu tenant B |
-| Truy vấn có điều kiện tenant | Giữ phạm vi trên mọi thao tác đọc và ghi |
-| Kiểm tra phiên bản hoặc khóa phù hợp | Giữ nhất quán khi trạng thái thay đổi đồng thời |
-| Tenant không được sửa trong endpoint thường | Tránh chuyển chủ sở hữu bằng mass assignment |
+| Keys or indexes on `(tenant_id, id)` where appropriate | Prevents reading the wrong object sharing a business ID |
+| Foreign-key relationships preserving the tenant dimension | Prevents a tenant A record from referencing tenant B data |
+| Queries with tenant conditions | Preserves scope across all reads and writes |
+| Version checks or appropriate locking | Preserves consistency under concurrent state changes |
+| Tenant immutable in ordinary endpoints | Prevents ownership transfer via mass assignment |
 
-Ví dụ, endpoint cập nhật mô tả hóa đơn không nên cho caller đồng thời thay `tenant_id` hoặc organization ID trong body. Nếu có nghiệp vụ chuyển tài nguyên giữa tenant, đó là thao tác đặc biệt, cần quyền và kiểm tra ở cả phía nguồn lẫn phía đích theo chính sách.
+For example, an endpoint updating an invoice description should not let the caller simultaneously alter `tenant_id` or organization ID in the body. If transferring resources between tenants is a supported business operation, it is a specialized operation requiring permissions and checks on both source and destination sides per policy.
 
-Khi đối tượng có thể đổi tenant, token hoặc cache quyền theo resource ID cũ có thể không còn biểu diễn đúng ngữ cảnh. API phải kiểm tra tenant hiện tại, đồng thời xử lý liên kết, quyền chia sẻ và cache theo quy trình chuyển.
+When an object can change tenants, tokens or permission caches keyed by the old resource ID may no longer represent the right context. The API must check the current tenant while handling links, shared permissions, and caches as part of the transfer workflow.
 
-Việc đánh giá permission từ dịch vụ bên ngoài và cập nhật cơ sở dữ liệu không tự là một giao dịch nguyên tử. Những điều kiện bắt buộc tại thời điểm ghi, như tenant hiện tại và trạng thái đối tượng, cần được giữ nhất quán bằng cơ chế phù hợp.
+Evaluating permissions from an external service and updating the database do not form an atomic transaction by themselves. Conditions mandatory at write time, such as current tenant and object state, must be kept consistent via an appropriate mechanism.
 
-## 10. Permission theo resource/scope cần gắn với ranh giới dữ liệu
+## 10. Resource/Scope Permissions Must Bind to Data Boundaries
 
-Khi dùng Authorization Services, token có thể mang quyền như:
+When using Authorization Services, tokens can carry permissions such as:
 
 ```json
 {
@@ -277,110 +277,110 @@ Khi dùng Authorization Services, token có thể mang quyền như:
 }
 ```
 
-Permission này phải được đối chiếu với tài nguyên thật mà endpoint phục vụ. API cần duy trì ánh xạ giữa resource ID trong hệ thống phân quyền và ID nghiệp vụ cùng tenant của đối tượng.
+This permission must be matched against the actual resource served by the endpoint. The API must maintain a mapping between the resource ID in the authorization system and the object's business ID and tenant.
 
-Không lấy một `rsid` do caller gửi trong body để kiểm tra rồi đọc một hóa đơn khác từ URL. Không coi mọi resource có scope `read` là tương đương.
+Do not take an `rsid` sent by the caller in the body to evaluate authorization and then read a different invoice from the URL. Do not treat all resources with scope `read` as interchangeable.
 
-Nếu permission không chứa chiều tenant một cách trực tiếp, phải bảo đảm ánh xạ resource đủ rõ và kiểm tra dữ liệu hiện tại. Một resource từng thuộc Acme không nên tiếp tục mở dữ liệu của Northwind sau một lần chuyển tenant chỉ vì ID không đổi.
+If the permission does not carry a tenant dimension directly, ensure the resource mapping is unambiguous and verify current data. A resource that once belonged to Acme must not continue granting unauthorized access to Northwind data after a tenant transfer simply because the ID stayed the same.
 
-Attribute như `tenant_id` trên resource cũng chưa tự là một policy so sánh tenant. Phải biết nơi nào thực sự đánh giá ràng buộc đó và kiểm thử đường thực thi API.
+An attribute like `tenant_id` on a resource is also not a tenant-comparison policy by itself. Know where that constraint is actually evaluated and test the API execution path.
 
-## 11. Token cũ, membership mới và thu hồi quyền
+## 11. Stale Tokens, New Memberships, and Permission Revocation
 
-Claim trong một token thường là ảnh chụp thông tin tại thời điểm cấp. Sau khi người dùng rời organization hoặc bị đổi role, một JWT đã phát hành không tự thay đổi nội dung.
+Claims in a token are typically a snapshot of information at issuance time. After a user leaves an organization or has roles changed, an already-issued JWT does not automatically mutate its contents.
 
-Ví dụ:
-
-```text
-09:00 -> Token có membership Acme được cấp
-09:05 -> Người dùng bị gỡ khỏi Acme
-09:06 -> API nhận lại token cũ còn hạn
-```
-
-Hiệu lực lúc 09:06 phụ thuộc thiết kế xác minh, thu hồi, cache và thời hạn. Không mặc định sửa membership sẽ lập tức chặn mọi request tại API tự xác minh JWT.
-
-Cần xác định:
-
-- Mức trễ thu hồi chấp nhận được.
-- Thời hạn access token và cache quyết định.
-- Khi nào cần đánh giá membership hoặc quyền mới nhất.
-- Cách xử lý các thao tác rủi ro cao ngay trước thời điểm ghi.
-- Cách kết thúc phiên và chặn khẩn cấp khi cần.
-
-Introspection hoặc kiểm tra trực tuyến chỉ có giá trị đúng với thông tin và cơ chế mà nó thật sự đánh giá. Không suy rằng `active=true` tự chứng minh membership hiện tại và mọi điều kiện nghiệp vụ đều còn đúng.
-
-## 12. Cache, danh sách và công việc nền
-
-### Cache phải giữ ngữ cảnh phân quyền
-
-Một cache chỉ dùng `resourceId` làm key có thể trả dữ liệu tenant A cho caller tenant B nếu hai request vô tình dùng cùng khóa.
-
-Cache dữ liệu hoặc quyết định cần xét những chiều liên quan như issuer, tenant, tài nguyên, hành động, danh tính hoặc tập quyền và phiên bản chính sách theo thiết kế. Không phải cache nào cũng cần toàn bộ các chiều, nhưng phải chứng minh việc bỏ một chiều không làm trộn phạm vi.
-
-Không dùng raw token làm nhãn log hoặc chỉ số. Với phản hồi đã xác thực, cấu hình cache chia sẻ và CDN phù hợp; chỉ thêm một header không thay thế việc hiểu đúng cache key và chính sách lưu.
-
-### Danh sách không được rò rỉ qua số đếm
-
-Endpoint danh sách, tìm kiếm, thống kê và export phải áp dụng cùng ranh giới tenant. Không lọc bản ghi trả về nhưng vẫn đưa tổng số hoặc dữ liệu tổng hợp của tenant khác.
-
-### Job nền phải mang ngữ cảnh rõ ràng
-
-Một job tạo bởi người dùng cần ghi nhận tenant và chủ thể hoặc mô hình ủy quyền phù hợp. Khi chạy và khi tải kết quả, kiểm tra quyền theo chính sách đã xác định.
-
-Không gửi một `tenantId` không được kiểm tra vào hàng đợi rồi để worker có đặc quyền thực hiện mọi yêu cầu. Token hoặc thông tin xác thực của worker không tự thay thế quyền của người tạo job.
-
-## 13. Service account trong hệ thống nhiều tenant
-
-Một token `client_credentials` không nhất thiết có membership tổ chức theo cách của người dùng. API phải có hợp đồng riêng cho workload.
-
-Ví dụ, dịch vụ đồng bộ của Acme có thể được cấu hình chỉ được xử lý `tenant-acme`. Phạm vi đó cần đến từ registry, claim hoặc cơ chế quyền được quản trị đáng tin cậy.
-
-Không áp dụng quy tắc:
+Example:
 
 ```text
-Không có claim organization -> đây là tài khoản máy -> cho tất cả tenant
+09:00 -> Token with Acme membership is issued
+09:05 -> User is removed from Acme
+09:06 -> API receives the still-unexpired old token
 ```
 
-Đó là một đường mở quyền ngoài dự kiến. Thiếu claim bắt buộc phải bị xử lý theo profile; workload xuyên tenant cần được cấp rõ, có chủ sở hữu và audit riêng.
+Effectiveness at 09:06 depends on validation, revocation, caching, and lifetime design. Do not assume modifying membership immediately blocks every request at an API doing local JWT verification.
 
-Khi dịch vụ gọi tiếp dịch vụ khác thay người dùng, cần giữ mô hình delegation hoặc ngữ cảnh tin cậy phù hợp. Một header `X-Tenant-Id` hoặc `X-User-Id` từ caller không được tự trở thành bằng chứng quyền. Dịch vụ nhận vẫn phải kiểm tra nguồn và ý nghĩa của ngữ cảnh đó.
+Determine:
 
-## 14. Tối thiểu hóa claim và giảm nhầm lẫn profile
+- Acceptable revocation latency.
+- Access token and decision cache lifetimes.
+- When live evaluation of membership or permissions is required.
+- How high-risk operations are handled immediately prior to writes.
+- How sessions are terminated and emergency blocks enforced when needed.
 
-Không phải API nào cũng cần toàn bộ organization, domain và attribute của người dùng.
+Introspection or online checks are only as good as the information and mechanism they actually evaluate. Do not infer that `active=true` proves current membership and all business conditions remain valid.
 
-Token mang mọi membership có thể làm tăng kích thước header và tiết lộ những quan hệ tổ chức mà API không cần biết. Chọn phạm vi organization phù hợp với tác vụ và dữ liệu tối thiểu phục vụ quyết định.
+## 12. Caches, Lists, and Background Jobs
 
-Rà soát:
+### Caches Must Preserve Authorization Context
 
-- API cần một tenant đang hoạt động hay một tập membership?
-- Có cần tên hiển thị, domain và attribute hay chỉ cần ID?
-- Cùng claim có được phát cho những client không cần nó không?
-- Token có vượt giới hạn header của proxy hoặc server không?
-- Phiên bản schema thay đổi được triển khai như thế nào?
+A cache keyed solely by `resourceId` can return tenant A data to a tenant B caller if two requests happen to use the same key.
 
-Thay mapper hoặc client scope là thay đổi hợp đồng bảo mật. Kiểm tra token mới và API trước khi áp dụng rộng, không chỉ kiểm tra giao diện đăng nhập vẫn hoạt động.
+Data or decision caches must consider relevant dimensions such as issuer, tenant, resource, action, identity or permission set, and policy version per design. Not every cache needs every dimension, but prove that omitting a dimension cannot mix scopes.
 
-## 15. Ma trận kiểm thử claim và ràng buộc tài nguyên
+Do not use raw tokens as log labels or metrics. For authenticated responses, configure shared caches and CDNs appropriately; adding a single header does not substitute for understanding cache keys and storage policies.
 
-| Ca thử | Kết quả mong muốn |
+### Lists Must Not Leak Through Counts
+
+List, search, statistics, and export endpoints must apply the same tenant boundary. Do not filter returned records while still including totals or aggregates from other tenants.
+
+### Background Jobs Must Carry Explicit Context
+
+A job created by a user must record the tenant and actor or appropriate delegation model. Both at execution and when downloading results, verify permissions per defined policy.
+
+Do not push an unchecked `tenantId` onto a queue and let a privileged worker execute any request. The worker's token or credentials do not replace the job creator's permissions.
+
+## 13. Service Accounts in Multi-Tenant Systems
+
+A `client_credentials` token does not necessarily have organization memberships the way a user does. The API must have a dedicated contract for workloads.
+
+For example, Acme's sync service may be configured to process only `tenant-acme`. That scope must come from a trustworthy governed registry, claim, or permission mechanism.
+
+Do not apply the rule:
+
+```text
+No organization claim -> this is a machine account -> allow all tenants
+```
+
+That is an unintended privilege-opening path. Missing required claims must be handled per profile; cross-tenant workloads must be explicitly provisioned, owned, and audited separately.
+
+When one service calls another downstream on behalf of a user, preserve an appropriate delegation model or trusted context. An `X-Tenant-Id` or `X-User-Id` header from a caller must not become permission proof on its own. The receiving service must still verify the source and semantics of that context.
+
+## 14. Claim Minimization and Reducing Profile Confusion
+
+Not every API needs all of a user's organizations, domains, and attributes.
+
+Tokens carrying all memberships can inflate header sizes and disclose organizational relationships the API does not need to know. Select the organization scope fitting the task and the minimum data needed for decisions.
+
+Review:
+
+- Does the API need a single active tenant or a set of memberships?
+- Are display names, domains, and attributes needed, or only the ID?
+- Are the same claims issued to clients that do not need them?
+- Do tokens exceed proxy or server header limits?
+- How are schema version changes rolled out?
+
+Changing a mapper or client scope is a security contract change. Test new tokens and APIs before broad rollout, rather than merely checking that the login UI still works.
+
+## 15. Claim and Resource Constraint Test Matrix
+
+| Test Case | Expected Outcome |
 | --- | --- |
-| Token hợp lệ, đúng tenant và đúng quyền | Truy cập thành công trong phạm vi |
-| Token thiếu claim organization bắt buộc | Bị từ chối theo profile |
-| Claim rỗng, sai kiểu hoặc thiếu ID bắt buộc | Không tự suy tenant mặc định |
-| Nhiều membership nhưng request không xác định ngữ cảnh cần thiết | Yêu cầu chọn rõ hoặc từ chối theo hợp đồng |
-| Caller sửa tenant trong route hoặc header | Không vượt membership và quyền |
-| Caller có role quản trị tại A, chỉ là reader tại B | Không được dùng role A để ghi dữ liệu B |
-| Token của issuer khác có organization ID giống | Không được coi là cùng tenant nếu ngoài ánh xạ tin cậy |
-| Permission cho resource A dùng với resource B | Bị từ chối |
-| Tài nguyên chuyển tenant sau khi token được cấp | Không mở dữ liệu tenant mới trái phép |
-| Membership bị thu hồi | Hiệu lực quan sát được khớp chính sách thời hạn |
-| Cache đã có dữ liệu của tenant khác | Không trả dữ liệu chéo tenant |
-| Danh sách, count và export | Cùng ranh giới dữ liệu được áp dụng |
-| Service account không có claim người dùng | Chỉ được phép theo profile workload rõ ràng |
-| Người dùng tự sửa attribute nguồn claim | Không thể tự tăng membership hoặc role |
-| Job nền và tải kết quả | Ngữ cảnh tenant và quyền vẫn được kiểm tra |
+| Valid token, right tenant, and right permissions | Access succeeds within scope |
+| Token missing required organization claim | Rejected per profile |
+| Empty claim, wrong type, or missing required ID | Does not infer a default tenant |
+| Multiple memberships while request omits required context | Requires explicit selection or rejects per contract |
+| Caller tampers with tenant in route or header | Does not bypass membership and permissions |
+| Caller has admin role in A, reader only in B | Cannot use A's role to write B's data |
+| Token from different issuer with same organization ID | Not treated as same tenant if outside trusted mapping |
+| Permission for resource A used on resource B | Rejected |
+| Resource transfers tenant after token issuance | Does not grant unauthorized access to new tenant's data |
+| Membership revoked | Observed effective timing matches lifetime policy |
+| Cache already warm with another tenant's data | Does not return cross-tenant data |
+| Lists, counts, and exports | Same data boundaries enforced |
+| Service account without user claims | Permitted only per explicit workload profile |
+| User edits claim source attribute | Cannot self-escalate memberships or roles |
+| Background jobs and result downloads | Tenant context and permissions remain enforced |
 
-Kiểm tra nội dung phản hồi và trạng thái dữ liệu, không chỉ mã HTTP. Một `200` trả nhầm tenant là thất bại nghiêm trọng dù token hoàn toàn hợp lệ về mật mã.
+Verify response contents and data state, not just HTTP status codes. A `200` returning the wrong tenant is a critical failure even if the token is completely valid cryptographically.
 
-Claim organization là một phần của chuỗi bằng chứng. Cách ly tenant chỉ hình thành khi nguồn claim được quản trị đúng, API chọn đúng ngữ cảnh, quyền được đánh giá trong đúng phạm vi và tài nguyên được ràng buộc với tenant ở mọi đường đọc hoặc ghi.
+Organization claims are one part of the chain of evidence. Tenant isolation is achieved only when claim sources are properly governed, APIs select the right context, permissions are evaluated within the exact scope, and resources are bound to the tenant across every read or write path.

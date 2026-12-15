@@ -1,311 +1,311 @@
-# Risk appetite
+# Risk Appetite
 
-## 1. Khẩu vị rủi ro là gì?
+## 1. What Is Risk Appetite?
 
-**Risk appetite — khẩu vị rủi ro** là định hướng về loại và mức rủi ro mà tổ chức sẵn sàng theo đuổi hoặc duy trì khi thực hiện mục tiêu. Trong an toàn thông tin, định hướng này giúp trả lời: để đạt mục tiêu kinh doanh hoặc vận hành, tổ chức sẵn sàng đối diện với những bất định nào, ở mức nào và trong điều kiện nào?
+**Risk appetite** is the orientation regarding the types and levels of risk an organization is willing to pursue or retain when pursuing its objectives. In information security, this orientation helps answer: to achieve business or operational objectives, which uncertainties is the organization willing to face, at what levels, and under what conditions?
 
-Ví dụ, một nền tảng cộng tác có thể chấp nhận rủi ro báo cáo thống kê cập nhật chậm để giảm chi phí vận hành, nhưng có khẩu vị rất thấp đối với việc tài liệu của khách thuê này bị khách thuê khác đọc được. Hai chức năng cùng thuộc một sản phẩm nhưng cần giới hạn vận hành, kiểm soát và mức bằng chứng khác nhau.
+For example, a collaboration platform might accept the risk of delayed statistical report updates to cut operational costs, yet have a very low appetite for one tenant's documents being read by another tenant. Both functions belong to the same product but require different operational limits, controls, and evidence levels.
 
-Khẩu vị rủi ro không phải tỷ lệ sự cố mà nhóm được quyền gây ra. Nó cũng không phải một lần phê duyệt bỏ qua kiểm soát. Đây là cơ sở để đặt giới hạn, lựa chọn cách xử lý rủi ro và xác định trường hợp phải chuyển cấp quyết định.
+Risk appetite is not an incident quota that teams are permitted to cause. Nor is it a blanket approval to bypass controls. It is the basis for setting limits, choosing risk treatments, and identifying cases requiring escalation.
 
-Trong module xây dựng yêu cầu bảo mật, vai trò của khẩu vị rủi ro là nối các mục tiêu cấp tổ chức với những quyết định cụ thể về xác thực, phân quyền, bảo vệ dữ liệu, logging và phục hồi. Câu “chúng ta có khẩu vị thấp với rò rỉ dữ liệu” chỉ trở nên hữu ích khi chuyển được thành phạm vi bảo vệ, điều kiện phát hành và tiêu chí kiểm chứng.
+In the security requirements module, the role of risk appetite is to link organization-level objectives with concrete decisions on authentication, authorization, data protection, logging, and recovery. Saying "we have a low appetite for data leaks" only becomes useful when translated into protection scopes, release conditions, and verification criteria.
 
-## 2. Phân biệt các khái niệm gần nhau
+## 2. Distinguishing Related Concepts
 
-Thuật ngữ có thể được các tổ chức dùng theo cách khác nhau. Khi xây dựng yêu cầu, cần thống nhất định nghĩa nội bộ và cách ánh xạ giữa các cấp. Bài học này sử dụng cách phân biệt sau:
+Organizations may use terminology differently. When writing requirements, align internal definitions and mappings across levels. This lesson uses the following distinctions:
 
-| Khái niệm | Ý nghĩa làm việc | Câu hỏi điển hình |
+| Concept | Working Meaning | Typical Question |
 |---|---|---|
-| **Risk capacity — khả năng chịu đựng rủi ro** | Mức tác động hoặc phơi nhiễm mà tổ chức có thể chịu trước khi đe dọa nghiêm trọng khả năng hoạt động hoặc mục tiêu trọng yếu | Nếu rủi ro xảy ra, tổ chức còn có thể duy trì hoạt động không? |
-| **Risk appetite — khẩu vị rủi ro** | Loại và mức rủi ro tổ chức sẵn sàng duy trì để theo đuổi mục tiêu, trong giới hạn được phép | Chúng ta chủ động sẵn sàng đối diện với loại rủi ro nào? |
-| **Risk tolerance — ngưỡng dung sai rủi ro** | Biên độ hoặc giới hạn cụ thể cho một mục tiêu, loại rủi ro hay kết quả | Sai lệch đến đâu thì phải can thiệp hoặc chuyển cấp? |
-| **Operational limit — giới hạn vận hành** | Quy tắc hoặc ngưỡng áp dụng vào hoạt động để giữ phơi nhiễm trong vùng đã duyệt | Khi nào chặn thao tác, giảm phạm vi hoặc cảnh báo? |
-| **Risk acceptance — chấp nhận rủi ro** | Quyết định có thẩm quyền đối với một rủi ro cụ thể, trong phạm vi và thời hạn xác định | Ai chấp nhận rủi ro còn lại này và dựa trên bằng chứng nào? |
+| **Risk capacity** | The level of impact or exposure an organization can bear before severely threatening viability or critical objectives | If the risk materializes, can the organization still continue operating? |
+| **Risk appetite** | Types and levels of risk the organization is willing to retain in pursuing objectives, within permitted boundaries | Which types of risk are we proactively willing to face? |
+| **Risk tolerance** | Specific margin or limit for an objective, risk type, or outcome | How much deviation triggers intervention or escalation? |
+| **Operational limit** | Rules or thresholds applied operationally to keep exposure within approved bounds | When to block actions, narrow scope, or alert? |
+| **Risk acceptance** | Authorized decision for a specific risk, within defined scope and duration | Who accepts this residual risk and based on what evidence? |
 
-Khả năng chịu đựng không có nghĩa tổ chức muốn dùng hết khả năng đó. Một doanh nghiệp có thể đủ nguồn lực khắc phục một sự cố lớn nhưng vẫn chọn khẩu vị rất thấp với loại sự cố làm mất niềm tin của khách hàng.
+Having capacity does not mean the organization wants to exhaust that capacity. A business may have enough resources to recover from a major incident yet still choose a very low appetite for incident types that destroy customer trust.
 
-Ngược lại, một tuyên bố khẩu vị cao không làm tăng khả năng chịu thiệt hại thực tế. Các quyết định cần xét đồng thời nguồn lực, nghĩa vụ áp dụng, mức tập trung rủi ro và các hậu quả khó phục hồi.
+Conversely, stating a high appetite does not increase actual capacity to absorb loss. Decisions must simultaneously weigh resources, applicable obligations, risk concentration, and hard-to-recover consequences.
 
-### 2.1. Ví dụ đi từ định hướng tới giới hạn
+### 2.1. Example Moving from Orientation to Limits
 
-- **Mục tiêu:** cho phép khách hàng truy cập tài liệu dự án đúng quyền và ổn định.
-- **Khẩu vị:** rất thấp đối với tiết lộ tài liệu giữa các khách thuê; có thể duy trì một mức rủi ro gián đoạn ngắn đã được đánh giá để cân đối chi phí.
-- **Dung sai:** xác định tác động gián đoạn tối đa cho chức năng cốt lõi và điều kiện phải chuyển cấp khi không đáp ứng được.
-- **Giới hạn vận hành:** từ chối yêu cầu không xác định được quyền; ngăn phát hành khi còn đường truy cập chéo khách thuê đã được xác nhận; cảnh báo khi kiểm thử phục hồi không đạt mục tiêu.
-- **Chấp nhận cụ thể:** người có thẩm quyền xem xét một phương án tạm thời, với phạm vi, kiểm soát bù, ngày hết hạn và rủi ro còn lại được ghi nhận.
+- **Objective:** enable customers to access project documents reliably and with proper permissions.
+- **Appetite:** very low for cross-tenant document disclosure; willing to retain a small, assessed risk of brief disruption to balance costs.
+- **Tolerance:** defines maximum outage impact for core functions and conditions requiring escalation when unmet.
+- **Operational limits:** deny requests where permissions cannot be determined; block release when confirmed cross-tenant access paths remain; alert when recovery tests miss targets.
+- **Specific acceptance:** an authorized party reviews a temporary workaround with documented scope, compensating controls, expiration date, and residual risk.
 
-Các nghĩa vụ bắt buộc và các điều kiện không cho phép ngoại lệ phải được ghi riêng. Một người quản lý dự án không thể dùng tuyên bố khẩu vị để tự cho phép vượt thẩm quyền hoặc bỏ qua nghĩa vụ áp dụng.
+Mandatory obligations and non-waivable conditions must be recorded separately. A project manager cannot invoke an appetite statement to exceed authority or ignore applicable obligations.
 
-## 3. Xác định rủi ro trước khi nói cao hay thấp
+## 3. Define Risk Before Saying High or Low
 
-### 3.1. Mô tả bằng kịch bản
+### 3.1. Describing via Scenarios
 
-Một tuyên bố như “rủi ro API cao” quá rộng để đưa ra quyết định. Nên mô tả ít nhất:
+A statement like "API risk is high" is too broad for decision-making. Describe at least:
 
-> Do điều kiện hoặc điểm yếu X, tác nhân hoặc sự kiện Y có thể gây hành vi Z trên tài sản A, dẫn đến hậu quả B đối với mục tiêu C.
+> Due to condition or weakness X, actor or event Y could cause action Z on asset A, leading to consequence B for objective C.
 
-Ví dụ:
+Example:
 
-> Do luồng tải tệp không kiểm tra quan hệ khách thuê tại thời điểm truy cập, người dùng của khách thuê A có thể đổi mã tệp để tải tài liệu của B, gây tiết lộ nội dung dự án và mất niềm tin vào khả năng cô lập dữ liệu.
+> Because the file download flow does not verify tenant membership at access time, a user from tenant A could change the file ID to download B's documents, disclosing project contents and undermining trust in data isolation.
 
-Mô tả này chỉ ra tài sản, đường tấn công và tác động. Từ đó mới có thể xem rủi ro thuộc loại nào trong khẩu vị đã duyệt và cần kiểm soát gì.
+This description identifies asset, attack path, and impact. Only from there can we determine where the risk falls under approved appetite and which controls are required.
 
-### 3.2. Đánh giá nhiều chiều tác động
+### 3.2. Multi-Dimensional Impact Assessment
 
-| Chiều tác động | Câu hỏi cần đặt ra |
+| Impact Dimension | Questions to Ask |
 |---|---|
-| Bí mật và quyền riêng tư | Ai có thể biết dữ liệu nào; phạm vi người hoặc khách hàng bị ảnh hưởng ra sao? |
-| Toàn vẹn | Ai có thể sửa dữ liệu, cấu hình, quyền hoặc bằng chứng; quyết định nghiệp vụ nào có thể sai? |
-| Sẵn sàng | Chức năng nào dừng, trong bao lâu, có đường phục hồi hay phương án thay thế nào? |
-| Tài chính và vận hành | Chi phí trực tiếp, thời gian nhân sự, gián đoạn quy trình và nguồn lực phục hồi là gì? |
-| Niềm tin và quan hệ khách hàng | Hậu quả đối với cam kết sản phẩm và khả năng tiếp tục hợp tác là gì? |
-| Nghĩa vụ áp dụng | Có điều kiện bắt buộc nào không được vượt qua bằng quyết định nội bộ thông thường? |
-| Mức tập trung | Một lỗi có thể ảnh hưởng một đối tượng hay nhiều khách thuê và nhiều dịch vụ cùng lúc? |
+| Confidentiality and privacy | Who could learn which data; how broad is the affected group or customer scope? |
+| Integrity | Who could alter data, configuration, permissions, or evidence; which business decisions could go wrong? |
+| Availability | Which functions stop, for how long, and what recovery paths or workarounds exist? |
+| Financial and operational | What are direct costs, staff time, process disruption, and recovery resources? |
+| Trust and customer relations | What are the consequences for product commitments and ongoing collaboration? |
+| Applicable obligations | Are there mandatory conditions that cannot be overridden by ordinary internal decisions? |
+| Concentration | Could one bug affect a single object or many tenants and services simultaneously? |
 
-Không nên lấy điểm trung bình để làm biến mất một tác động vượt giới hạn. Một rủi ro có xác suất ước lượng thấp nhưng hậu quả làm mất khả năng vận hành vẫn cần được xem xét riêng.
+Do not average scores to erase an out-of-bounds impact. A risk with low estimated probability yet consequences that halt operations still requires separate review.
 
-### 3.3. Phạm vi đánh giá phải rõ
+### 3.3. Assessment Scope Must Be Clear
 
-Khẩu vị có thể áp dụng ở cấp tổ chức, sản phẩm, chức năng hoặc danh mục rủi ro. Một dự án không nên tự đặt mức chấp nhận rộng hơn định hướng cấp trên nếu không được ủy quyền.
+Appetite may apply at organization, product, feature, or risk-category level. A project should not set a broader acceptance level than higher-level guidance unless delegated.
 
-Phải ghi rõ môi trường, dữ liệu, nhóm người dùng, khoảng thời gian và giả định. Một thử nghiệm chỉ dùng dữ liệu tổng hợp trong môi trường cô lập có thể có quyết định khác với tính năng phục vụ dữ liệu khách hàng thật. Nếu phạm vi thay đổi, kết luận cũ cần được xem lại.
+Document environment, data, user groups, timeframe, and assumptions. A test using only synthetic data in an isolated environment may warrant a different decision than a feature serving live customer data. When scope changes, prior conclusions must be revisited.
 
-## 4. Viết tuyên bố khẩu vị có thể sử dụng được
+## 4. Writing Usable Appetite Statements
 
-### 4.1. Thành phần tối thiểu
+### 4.1. Minimum Components
 
-Một tuyên bố hữu ích nên gồm:
+A useful statement should include:
 
-1. **Mục tiêu được hỗ trợ:** tăng khả năng phục vụ, rút ngắn thời gian đưa tính năng ra thị trường hoặc bảo vệ một cam kết trọng yếu.
-2. **Loại rủi ro:** tiết lộ dữ liệu, thay đổi trái phép, gián đoạn, mất khả năng điều tra hoặc phụ thuộc bên cung cấp.
-3. **Định hướng chấp nhận:** rất thấp, thấp, có giới hạn hay sẵn sàng thử nghiệm trong phạm vi nào.
-4. **Ranh giới:** dữ liệu, khách hàng, chức năng và môi trường nằm trong phạm vi.
-5. **Giới hạn và điều kiện chuyển cấp:** khi nào phải xử lý, thu hẹp hoặc dừng hoạt động liên quan.
-6. **Chủ sở hữu, thẩm quyền và thời điểm rà soát:** ai quyết định, ai theo dõi và khi nào phải cập nhật.
+1. **Supported objective:** increasing serviceability, shortening time to market, or protecting a critical commitment.
+2. **Risk category:** data disclosure, unauthorized modification, disruption, loss of investigative capability, or supplier dependency.
+3. **Acceptance orientation:** very low, low, bounded, or willing to experiment within which bounds.
+4. **Boundaries:** data, customers, features, and environments in scope.
+5. **Limits and escalation conditions:** when remediation, scope reduction, or halting related activity is required.
+6. **Owner, authority, and review timing:** who decides, who monitors, and when updates are mandatory.
 
-“Khẩu vị thấp” có thể là điểm bắt đầu để trao đổi, nhưng không đủ làm tiêu chí nghiệm thu. Cần có cách diễn giải nhất quán thành dung sai, giới hạn và yêu cầu.
+"Low appetite" can be a starting point for discussion, yet is insufficient as an acceptance criterion. It must be translated consistently into tolerances, limits, and requirements.
 
-### 4.2. Ví dụ tuyên bố theo loại rủi ro
+### 4.2. Example Statements by Risk Category
 
-| Loại rủi ro | Tuyên bố minh họa | Quyết định cần dẫn xuất |
+| Risk Category | Illustrative Statement | Decisions to Derive |
 |---|---|---|
-| Tiết lộ tài liệu giữa khách thuê | Có khẩu vị rất thấp vì cô lập dữ liệu là cam kết cốt lõi của sản phẩm | Mọi đường đọc và xuất phải kiểm tra phạm vi; lỗi chéo khách thuê đã xác nhận là điều kiện chặn phát hành |
-| Chiếm quyền quản trị | Có khẩu vị rất thấp với hành động quản trị không gắn được danh tính và bằng chứng xác minh phù hợp | Xác thực tăng cường, giới hạn quyền, nhật ký và kiểm thử các đường khôi phục |
-| Gián đoạn báo cáo tổng hợp | Có thể chấp nhận một mức rủi ro cập nhật chậm nếu không ảnh hưởng giao dịch và có thông báo rõ | Tách báo cáo khỏi luồng cốt lõi; đặt ngưỡng trễ, cảnh báo và phương án xử lý |
-| Mất bằng chứng kiểm toán | Có khẩu vị thấp với khoảng trống làm không thể điều tra thay đổi quyền hoặc xuất dữ liệu | Lưu sự kiện đáng tin cậy, phát hiện mất thu thập và kiểm soát khi ghi bằng chứng thất bại |
-| Thử nghiệm tính năng mới | Sẵn sàng thử trong phạm vi cô lập, có giới hạn phơi nhiễm và khả năng quay lại | Giới hạn đối tượng, dữ liệu, thời gian; đặt tiêu chí dừng và đánh giá lại trước mở rộng |
+| Cross-tenant document disclosure | Very low appetite because data isolation is a core product commitment | All read and export paths must check scope; confirmed cross-tenant bug is a release blocker |
+| Administrative privilege takeover | Very low appetite for admin actions not tied to identity and proper verification evidence | Step-up authentication, permission limits, logging, and recovery path testing |
+| Aggregate reporting disruption | Willing to accept bounded delayed-update risk if transactions are unaffected and clearly indicated | Isolate reporting from core flows; set delay thresholds, alerts, and handling procedures |
+| Loss of audit evidence | Low appetite for gaps making permission changes or data exports uninvestigable | Reliable event storage, collection-loss detection, and controls on evidence-write failure |
+| New feature experimentation | Willing to test in isolated scope with bounded exposure and rollback capability | Limit audience, data, duration; set stop criteria and re-evaluate before expansion |
 
-Chấp nhận bất định trong thử nghiệm không đồng nghĩa được dùng dữ liệu thật ngoài phạm vi đã duyệt. Cần phân biệt lợi ích của thử nghiệm với hậu quả mà tổ chức sẵn sàng chịu nếu giả định sai.
+Accepting uncertainty in experiments does not mean using real data outside approved scope. Distinguish the benefits of experimentation from consequences the organization is willing to bear if assumptions fail.
 
-### 4.3. Tách điều kiện bắt buộc khỏi mục tiêu cải thiện
+### 4.3. Separating Mandatory Conditions from Improvement Targets
 
-Một tổ chức có thể đặt điều kiện bắt buộc rằng mọi truy cập tài liệu phải được phân quyền ở máy chủ. Đồng thời, tổ chức có mục tiêu tăng độ bao phủ kiểm thử hoặc giảm thời gian phát hiện lỗi. Mục tiêu cải thiện chưa đạt không tự đồng nghĩa được bỏ điều kiện bắt buộc.
+An organization may set a mandatory condition that all document access must be authorized server-side. Simultaneously, it has a target to increase test coverage or shorten bug detection time. Unmet improvement targets do not automatically permit waiving mandatory conditions.
 
-Tương tự, khẩu vị rất thấp không phải lời bảo đảm không bao giờ có sự cố. Ý nghĩa thực thi là yêu cầu kiểm soát và bằng chứng nghiêm hơn, giới hạn phơi nhiễm chặt hơn và thẩm quyền rõ khi có bất định hoặc sai lệch.
+Likewise, very low appetite is not a promise that incidents will never occur. In practice, it means stricter control and evidence requirements, tighter exposure limits, and clear authority when uncertainty or discrepancies arise.
 
-## 5. Đánh giá rủi ro để so với khẩu vị
+## 5. Assessing Risk to Compare Against Appetite
 
-### 5.1. Rủi ro vốn có, hiện tại và mục tiêu
+### 5.1. Inherent, Current, and Target Risk
 
-**Rủi ro vốn có** mô tả rủi ro trước tập kiểm soát đang được xem xét. Phải nêu rõ giả định đã bỏ những kiểm soát nào, vì đánh giá “không có bất kỳ kiểm soát nào” thường không phản ánh một kiến trúc khả thi.
+**Inherent risk** describes risk prior to the control set under consideration. Explicitly state which controls were assumed absent, because assessing "no controls whatsoever" rarely reflects a viable architecture.
 
-**Rủi ro còn lại hiện tại** là rủi ro sau các kiểm soát đã được triển khai, xét theo bằng chứng hiện có về hiệu lực của chúng. **Rủi ro còn lại mục tiêu** là mức dự kiến sau phương án xử lý chưa hoàn tất.
+**Current residual risk** is risk after implemented controls, evaluated by current evidence of their effectiveness. **Target residual risk** is the expected level after incomplete treatment plans.
 
-Không được dùng rủi ro mục tiêu như thể đó là trạng thái đang có. Một dòng kế hoạch “sẽ bổ sung kiểm tra khách thuê” chưa chứng minh API hiện tại đã ngăn được truy cập trái quyền.
+Do not treat target risk as if it were the existing state. A roadmap line saying "will add tenant checks" does not prove the current API prevents unauthorized access.
 
-Ví dụ hồ sơ đánh giá nên tách:
+Assessment records should separate:
 
-| Nội dung | Câu hỏi cần trả lời |
+| Element | Question to Answer |
 |---|---|
-| Kịch bản và tài sản | Ai có thể gây ra sự kiện gì, dữ liệu và mục tiêu nào chịu tác động? |
-| Kiểm soát hiện hữu | Cơ chế nào thực sự đang chạy ở phạm vi nào? |
-| Bằng chứng và khoảng trống | Có kết quả kiểm thử, cấu hình vận hành và quan sát nào; còn điều gì chưa biết? |
-| Rủi ro còn lại hiện tại | Sau kiểm soát đã chứng minh, khả năng và tác động được đánh giá ra sao? |
-| Phương án xử lý | Sửa gì, thu hẹp gì, ai làm và khi nào hoàn tất? |
-| Rủi ro mục tiêu | Mức dự kiến sau xử lý, với những giả định nào? |
-| So sánh với giới hạn | Trong vùng được ủy quyền, cần chuyển cấp hay vi phạm điều kiện bắt buộc? |
+| Scenario and assets | Who can cause what event, affecting which data and objectives? |
+| Existing controls | Which mechanisms are actually running and in what scope? |
+| Evidence and gaps | What test results, runtime configs, and observations exist; what remains unknown? |
+| Current residual risk | After proven controls, how are likelihood and impact assessed? |
+| Treatment plan | What gets fixed, what gets narrowed, who does it, and when does it finish? |
+| Target risk | Expected post-treatment level, under what assumptions? |
+| Comparison with limits | Within delegated bounds, requires escalation, or violates mandatory conditions? |
 
-### 5.2. Giữ ý nghĩa của thang đo
+### 5.2. Preserving Scale Meaning
 
-Nếu dùng mức thấp, trung bình và cao, cần định nghĩa bằng ví dụ và tiêu chí tác động. Nếu dùng ma trận xác suất–tác động, cần thống nhất khoảng thời gian và cách xếp hạng.
+If using low, medium, and high levels, define them with examples and impact criteria. If using a likelihood–impact matrix, align on timeframe and ranking rules.
 
-Các nhãn thứ bậc không tự có ý nghĩa số học. Nhân điểm 4 với điểm 5 có thể là quy ước ưu tiên của tổ chức, nhưng kết quả 20 không phải số tiền tổn thất hay xác suất sự cố. Cũng không nên cộng các điểm của nhiều rủi ro rồi coi tổng đó là mức tổn thất kỳ vọng.
+Ordinal labels carry no inherent arithmetic meaning. Multiplying 4 by 5 may be an organizational prioritization convention, yet the product 20 is neither loss value nor incident probability. Nor should you sum scores across risks and treat the sum as expected loss.
 
-Một ngưỡng chung trên ma trận có thể bỏ sót khác biệt giữa các loại rủi ro. Rủi ro tiết lộ dữ liệu và rủi ro báo cáo cập nhật chậm có thể cùng nhãn “trung bình” nhưng thuộc hai vùng khẩu vị khác nhau.
+A single matrix threshold can miss differences across risk types. Data disclosure risk and delayed reporting risk might share a "medium" label yet sit in two different appetite zones.
 
-### 5.3. Ước lượng định lượng không thay thế đánh giá hậu quả lớn
+### 5.3. Quantitative Estimates Do Not Replace Large-Impact Assessment
 
-Một mô hình đơn giản có thể dùng:
+A simple model might use:
 
 ```text
-Tổn thất kỳ vọng trong năm
-    = Tần suất sự kiện ước lượng trong năm
-      × Tổn thất trung bình ước lượng mỗi sự kiện
+Annual expected loss
+    = Estimated annual event frequency
+      × Estimated average loss per event
 ```
 
-Ví dụ hoàn toàn giả định:
+Purely hypothetical example:
 
-| Kịch bản | Tần suất giả định | Tổn thất giả định mỗi sự kiện | Tổn thất kỳ vọng theo mô hình |
+| Scenario | Assumed Frequency | Assumed Loss per Event | Model Expected Loss |
 |---|---|---|---|
-| Nhiều sự cố gián đoạn nhỏ | 0,5 sự kiện/năm | 200 triệu đồng | 100 triệu đồng/năm |
-| Sự cố hiếm có tác động rất lớn | 0,01 sự kiện/năm | 10 tỷ đồng | 100 triệu đồng/năm |
+| Many minor outage incidents | 0.5 events/year | 200 million VND | 100 million VND/year |
+| Rare high-impact incident | 0.01 events/year | 10 billion VND | 100 million VND/year |
 
-Hai giá trị kỳ vọng bằng nhau không làm hai kịch bản tương đương. Sự cố thứ hai có thể vượt khả năng chịu đựng hoặc giới hạn của loại rủi ro liên quan. Tần suất sự kiện cũng không được diễn giải tùy ý thành xác suất có ít nhất một sự kiện nếu chưa có mô hình thích hợp.
+Equal expected values do not make the two scenarios equivalent. The second incident might exceed risk capacity or category limits. Event frequency must also not be arbitrarily interpreted as the probability of at least one event without an appropriate model.
 
-Các con số trong ví dụ không phải số liệu thực nghiệm. Khi dùng số liệu thật, cần ghi nguồn, khoảng bất định, giả định và mức tin cậy. Không nên chọn một con số chính xác bề ngoài để che việc thiếu dữ liệu.
+Numbers in examples are not empirical statistics. When using real data, document sources, uncertainty intervals, assumptions, and confidence. Do not pick an ostensibly precise number to mask a lack of data.
 
-### 5.4. Xem xét rủi ro tích lũy và phụ thuộc
+### 5.4. Examining Cumulative Risk and Dependencies
 
-Nhiều ngoại lệ nhỏ có thể cùng phụ thuộc vào một nhà cung cấp danh tính, một hệ thống quản lý khóa hoặc một tài khoản quản trị. Khi phụ thuộc chung bị ảnh hưởng, tác động có thể vượt xa từng đánh giá riêng lẻ.
+Multiple minor exceptions may all rely on one identity provider, one key management system, or one admin account. When a shared dependency is compromised, total impact can far exceed individual assessments.
 
-Rà soát tổng thể cần tìm quan hệ chung và tránh đếm trùng cùng một kịch bản. Một lỗ hổng ở thư viện được mười dịch vụ dùng không tự đồng nghĩa có mười sự kiện độc lập. Ngược lại, việc mỗi nhóm tự chấp nhận một phần rủi ro có thể che phạm vi ảnh hưởng toàn sản phẩm.
+Holistic reviews must search for common dependencies and avoid double-counting the same scenario. A vulnerability in a library used by ten services does not automatically mean ten independent events. Conversely, each team locally accepting a piece of risk can obscure product-wide exposure.
 
-Chưa thấy sự cố không chứng minh rủi ro thấp. Có thể hệ thống chưa bị tấn công, chưa có đủ quan sát hoặc chưa phát hiện được hành vi. Bằng chứng về kiểm soát và khả năng phát hiện phải được xem cùng số liệu sự cố.
+Seeing no incidents does not prove low risk. The system might not have been attacked yet, visibility might be insufficient, or behavior might have gone undetected. Control and detection evidence must be reviewed alongside incident counts.
 
-## 6. Ví dụ chuyển khẩu vị thành giới hạn của sản phẩm
+## 6. Example Translating Appetite into Product Limits
 
-Giả sử một nền tảng lưu và chia sẻ tài liệu theo khách thuê. Chức năng đọc, cập nhật và xuất tài liệu là cốt lõi; bảng thống kê sử dụng là chức năng hỗ trợ. Các giá trị dưới đây đều là quyết định minh họa của dự án.
+Suppose a platform stores and shares documents by tenant. Reading, updating, and exporting documents are core; usage statistics dashboards are supporting. All values below are illustrative project decisions.
 
-| Loại rủi ro và khẩu vị | Dung sai hoặc điều kiện quyết định | Giới hạn vận hành dẫn xuất |
+| Risk Category and Appetite | Tolerance or Decision Condition | Derived Operational Limits |
 |---|---|---|
-| Rất thấp với tiết lộ chéo khách thuê | Không phê duyệt phát hành tính năng còn đường đọc chéo đã được xác nhận và chưa xử lý | Kiểm thử quyền cho đường đọc, tải tệp, xuất, tác vụ nền; khi phát hiện lỗi trên hệ thống đang chạy phải khoanh vùng đường bị ảnh hưởng |
-| Rất thấp với chiếm quyền quản trị | Hành động đặc quyền phải gắn được danh tính, quyền và mức xác minh đã quy định | Kiểm tra xác thực tăng cường, quyền theo hành động và các đường cấp lại quyền |
-| Thấp với mất bằng chứng xuất dữ liệu | Không bắt đầu xuất nếu chưa ghi nhận được sự kiện yêu cầu vào nơi lưu bền vững được thiết kế | Chặn trước khi trả nội dung nếu không ghi được; theo dõi và đối soát kết quả xuất |
-| Có giới hạn với gián đoạn chức năng cốt lõi | Mục tiêu phục hồi 60 phút và mất dữ liệu tối đa 15 phút theo kịch bản đã duyệt | Sao lưu, bảo vệ phụ thuộc và diễn tập; không đạt phải có phương án xử lý hoặc quyết định đúng thẩm quyền |
-| Rộng hơn với trễ bảng thống kê | Có thể chấp nhận dữ liệu trễ tối đa 24 giờ nếu không dùng để quyết định quyền hoặc giao dịch | Hiển thị thời điểm dữ liệu, cảnh báo sớm và giữ luồng thống kê tách khỏi luồng cốt lõi |
+| Very low for cross-tenant disclosure | Do not approve feature release while confirmed unresolved cross-tenant read paths remain | Test authorization across reads, downloads, exports, background jobs; on live systems, contain affected paths immediately upon finding |
+| Very low for admin privilege takeover | Privileged actions must tie to identity, permissions, and defined verification levels | Enforce step-up auth, action-level permissions, and credential re-issuance checks |
+| Low for loss of export audit evidence | Do not begin export unless the request event is durably recorded in designated storage | Block before returning content if logging fails; monitor and reconcile export outcomes |
+| Bounded for core function outage | 60-minute recovery target and max 15-minute data loss per approved scenario | Backups, dependency protection, and drills; missing targets requires remediation or authorized decision |
+| Broader for statistics dashboard delay | Up to 24-hour data lag acceptable if unused for authorization or transactions | Display data timestamp, early alerting, and isolate statistics flow from core path |
 
-**RTO — mục tiêu thời gian phục hồi** xác định khoảng thời gian cần để khôi phục chức năng theo điều kiện đã đặc tả. **RPO — mục tiêu điểm phục hồi** xác định mức mất dữ liệu theo khoảng thời gian có thể chấp nhận khi phục hồi. Trong ví dụ, 60 phút là RTO và 15 phút là RPO cho phạm vi đã nêu.
+**RTO — recovery time objective** defines the time allowed to restore functions under specified conditions. **RPO — recovery point objective** defines acceptable data loss expressed as a time window upon recovery. In the example, 60 minutes is RTO and 15 minutes is RPO for the stated scope.
 
-RTO không phải thời gian cho phép mọi sự cố đều kéo dài mà không cần hành động. RPO cũng không tự chứng minh đã đáp ứng chỉ vì có lịch chạy sao lưu mỗi 15 phút. Cần xác minh bản sao thực sự có thể sử dụng, các phụ thuộc cần thiết còn hoạt động và dữ liệu phục hồi đạt mốc yêu cầu.
+RTO is not permission for every outage to drag on without action. RPO is not automatically met merely because backups run every 15 minutes. Copies must be verified usable, needed dependencies operational, and restored data meeting target timestamps.
 
-Độ trễ thống kê 24 giờ là một giới hạn kết quả, chưa phải yêu cầu triển khai hoàn chỉnh. Cần xác định mốc đo, nguồn thời gian, loại dữ liệu, cách phát hiện và ai xử lý khi vượt ngưỡng.
+A 24-hour statistics lag is an outcome limit, not yet a complete implementation requirement. Measurement points, time sources, data types, detection methods, and responders on breach must be specified.
 
-## 7. Viết yêu cầu bảo mật từ các quyết định đó
+## 7. Writing Security Requirements from Those Decisions
 
-### 7.1. Chuỗi truy vết
+### 7.1. Traceability Chain
 
 ```mermaid
 flowchart TD
-    O[Mục tiêu tổ chức và sản phẩm] --> A[Khẩu vị theo loại rủi ro]
-    A --> T[Dung sai, điều kiện bắt buộc và thẩm quyền]
-    S[Tài sản, đe dọa và tác động] --> R[Đánh giá rủi ro còn lại]
-    R --> D[So sánh và quyết định xử lý]
+    O[Organization and product objectives] --> A[Appetite by risk category]
+    A --> T[Tolerances, mandatory conditions, and authority]
+    S[Assets, threats, and impacts] --> R[Residual risk assessment]
+    R --> D[Comparison and treatment decision]
     T --> D
-    D --> Q[Yêu cầu bảo mật và yêu cầu bằng chứng]
-    Q --> C[Thiết kế và triển khai kiểm soát]
-    C --> E[Kiểm thử và bằng chứng vận hành]
+    D --> Q[Security and evidence requirements]
+    Q --> C[Control design and implementation]
+    C --> E[Testing and operational evidence]
     E --> R
 ```
 
-Đánh giá rủi ro không chỉ diễn ra một lần trước phát triển. Khi bằng chứng cho thấy kiểm soát không đạt, hoặc kiến trúc thay đổi, phải đánh giá lại rủi ro còn lại và quyết định liên quan.
+Risk assessment does not happen only once before development. When evidence shows controls fail, or architecture changes, residual risk and related decisions must be re-evaluated.
 
-### 7.2. Bộ yêu cầu minh họa
+### 7.2. Illustrative Requirement Set
 
-| Mã | Yêu cầu | Bằng chứng chấp nhận |
+| ID | Requirement | Acceptance Evidence |
 |---|---|---|
-| RA-01 | Mỗi chức năng đọc, tải và xuất tài liệu phải nằm trong danh sách đường truy cập có chủ sở hữu, tài sản và rủi ro chéo khách thuê liên quan trước nghiệm thu. | Đối chiếu API, đường tải trực tiếp, tác vụ nền và công cụ quản trị với danh sách; đường chưa được đánh giá không được bỏ qua cổng nghiệm thu. |
-| RA-02 | Mọi đường truy cập tài liệu phải kiểm tra quyền và phạm vi khách thuê ở phía máy chủ; khách thuê không được xác định chỉ từ trường do bên gọi tự khai. | Kiểm thử người dùng khác quyền, khác khách thuê, tham chiếu bị tráo và đường tải trực tiếp; không trả nội dung ngoài quyền và không tạo tác dụng phụ trái phép. |
-| RA-03 | Các hành động quản trị đã liệt kê phải yêu cầu mức xác thực tăng cường được phê duyệt, được thực thi tại thời điểm hành động và không có đường thay thế yếu hơn ngoài quy trình được duyệt. | Thử phiên chưa đủ mức, phiên hết hạn xác minh, API gọi trực tiếp và đường khôi phục; mọi đường đều tuân thủ chính sách. |
-| RA-04 | Kho tài liệu, bản sao và luồng truyền phải áp dụng biện pháp bảo vệ dữ liệu đã được phê duyệt; quyền dùng khóa hoặc đọc bản rõ phải giới hạn theo vai trò và phạm vi. | Kiểm tra cấu hình và quyền thực tế; vai trò không được cấp không thể đọc bản rõ hoặc sử dụng phép giải mã tương ứng. |
-| RA-05 | Trước khi bắt đầu xuất nội dung, hệ thống phải lưu bền vững sự kiện yêu cầu xuất gồm danh tính, khách thuê, phạm vi và mã tương quan; phải bổ sung hoặc đối soát kết quả kết thúc. | Gây lỗi nơi ghi sự kiện trước khi xuất; không có nội dung được trả khi chưa ghi được. Với thao tác đã bắt đầu, có thể đối soát kết quả hoặc phát hiện trường hợp chưa rõ. |
-| RA-06 | Sự kiện thay đổi quyền và xuất dữ liệu phải tới hệ thống giám sát trong 5 phút; mất thu thập hoặc vượt độ trễ phải tạo cảnh báo theo luồng vận hành đã duyệt. | Đối chiếu thao tác thử với sự kiện đến nơi nhận, đo độ trễ và thử gián đoạn thu thập; cảnh báo đủ thông tin, không chứa bí mật hoặc bản rõ tài liệu. |
-| RA-07 | Khi không xác định được quyền truy cập tài liệu, hệ thống phải từ chối hoặc trì hoãn thao tác theo hợp đồng lỗi; không chuyển sang cho phép truy cập để duy trì khả năng phục vụ. | Gây gián đoạn phụ thuộc phân quyền, thử các bản sao dịch vụ và bộ nhớ đệm; không có đường mặc định mở quyền. |
-| RA-08 | Trong kịch bản mất kho phục vụ đã duyệt, hệ thống phải khôi phục chức năng cốt lõi trong RTO 60 phút và đạt RPO 15 phút, bao gồm dữ liệu, quyền, khóa và phụ thuộc cần thiết. | Diễn tập từ mốc sự cố đã định, kiểm tra mốc dữ liệu và quyền sau phục hồi; không chỉ ghi nhận thời điểm cơ sở dữ liệu chạy lại. |
-| RA-09 | Bảng thống kê phải hiển thị mốc dữ liệu; khi độ trễ đạt 12 giờ phải cảnh báo sớm, và khi vượt 24 giờ phải thực hiện phương án xử lý đã được phê duyệt. | Tạo dữ liệu trễ ở hai phía các mốc biên, đo từ mốc nguồn đã quy định; xác minh hiển thị, cảnh báo và hành động xử lý. |
-| RA-10 | Quyết định chấp nhận rủi ro hoặc ngoại lệ phải có phạm vi, người có thẩm quyền, rủi ro còn lại, kiểm soát bù, chủ sở hữu và ngày hết hạn; hết hạn không được tự gia hạn. | Thử hồ sơ thiếu điều kiện, sai thẩm quyền và hết hạn; cổng quyết định hoặc quy trình có kiểm soát không coi đó là phê duyệt hợp lệ. |
-| RA-11 | Trước mở rộng sang loại dữ liệu, khách thuê hoặc kiến trúc làm tăng phạm vi ảnh hưởng, phải đánh giá lại rủi ro và đối chiếu khẩu vị liên quan. | Hồ sơ thay đổi thể hiện tác động, yêu cầu cần cập nhật và quyết định; không dùng nguyên quyết định cũ cho phạm vi mới. |
+| RA-01 | Every document read, download, and export function must be in an inventoried access-path list with owners, assets, and cross-tenant risks prior to acceptance. | Reconcile APIs, direct download paths, background jobs, and admin tools against inventory; unassessed paths cannot bypass acceptance gates. |
+| RA-02 | Every document access path must verify permissions and tenant scope server-side; tenant must not be determined solely from caller-supplied fields. | Test different roles, different tenants, swapped references, and direct download paths; no unauthorized content returned and no unauthorized side effects. |
+| RA-03 | Listed administrative actions must require approved step-up authentication enforced at action time with no weaker alternate path outside approved process. | Test insufficient assurance sessions, expired verification, direct API calls, and recovery paths; all paths obey policy. |
+| RA-04 | Document stores, copies, and transfer streams must apply approved data protection measures; key usage or plaintext read rights must be scoped by role and boundary. | Inspect runtime configs and permissions; ungranted roles cannot read plaintext or invoke corresponding decryption operations. |
+| RA-05 | Before starting content export, the system must durably log an export-request event containing identity, tenant, scope, and correlation ID; completion outcomes must be logged or reconciled. | Inject failure into event sink before export; no content returned when logging fails. For started operations, outcomes are reconcilable or unknowns flagged. |
+| RA-06 | Permission changes and export events must reach monitoring within 5 minutes; collection loss or excess latency must alert via approved operational flows. | Correlate test actions with arriving events, measure latency, and test collection disruption; alerts carry enough info without secrets or plaintext documents. |
+| RA-07 | When document access permissions cannot be determined, the system must deny or defer the operation per error contract; do not fail open to preserve availability. | Disrupt authorization dependency, test replicas and caches; no default-allow path exists. |
+| RA-08 | Under approved serving-store loss scenarios, the system must restore core functions within 60-minute RTO and meet 15-minute RPO, including data, permissions, keys, and required dependencies. | Drill from defined incident timestamp, verify data point and post-restore permissions; do not merely record when database restarts. |
+| RA-09 | Statistics dashboard must display data timestamp; alert early at 12-hour lag and execute approved handling plan past 24 hours. | Inject lagged data across boundaries, measure from defined source timestamp; verify display, alert, and remediation action. |
+| RA-10 | Risk acceptance or exception decisions must include scope, authorized approver, residual risk, compensating controls, owner, and expiration date; expired items must not auto-renew. | Test incomplete records, wrong authority, and expired items; decision gates or controlled processes reject them as valid approvals. |
+| RA-11 | Before expanding into data types, tenants, or architectures that enlarge impact scope, re-assess risks and compare against relevant appetite. | Change records show impact, updated requirements, and decisions; do not reuse old approvals for new scope. |
 
-Các yêu cầu không chỉ mô tả có công cụ hay không. Chẳng hạn, RA-05 quy định hành vi khi logging thất bại; RA-08 yêu cầu bằng chứng phục hồi cả dữ liệu lẫn quyền; RA-10 quy định hiệu lực của quyết định. Đây là cách biến định hướng rủi ro thành kết quả có thể quan sát.
+Requirements do not merely state whether a tool exists. For example, RA-05 mandates behavior when logging fails; RA-08 requires recovery evidence for both data and permissions; RA-10 governs decision validity. This turns risk orientation into observable outcomes.
 
-### 7.3. Mẫu một yêu cầu có truy vết
+### 7.3. Traceable Requirement Template
 
 ```text
-Mã: RA-02
-Tài sản: tài liệu dự án và quan hệ sở hữu theo khách thuê.
-Kịch bản: người dùng thay tham chiếu để truy cập tài liệu khách thuê khác.
-Khẩu vị liên quan: rất thấp với tiết lộ chéo khách thuê.
-Hành vi bắt buộc: kiểm tra danh tính, quyền và phạm vi tại mọi đường truy cập.
-Khi thiếu bằng chứng quyền: từ chối hoặc trì hoãn, không trả nội dung.
-Bằng chứng: kiểm thử chéo khách thuê, kiểm tra đường tải và cấu hình phục vụ.
-Điều kiện nghiệm thu: không còn trường hợp đọc chéo đã được xác nhận chưa xử lý.
-Người xác nhận rủi ro còn lại: chủ sở hữu rủi ro theo phân quyền quyết định.
+ID: RA-02
+Asset: project documents and tenant ownership relationships.
+Scenario: user swaps reference to access another tenant's document.
+Relevant appetite: very low for cross-tenant disclosure.
+Mandatory behavior: verify identity, permissions, and scope at all access paths.
+When permission evidence missing: deny or defer, return no content.
+Evidence: cross-tenant tests, download path checks, and serving configs.
+Acceptance condition: no unresolved confirmed cross-tenant read paths remain.
+Residual risk confirmer: risk owner per decision delegation.
 ```
 
-Điều kiện nghiệm thu nêu trên không chứng minh đã phát hiện mọi lỗi có thể tồn tại. Nó phải đi cùng phạm vi kiểm tra và mức đảm bảo đã chọn để kết luận không vượt quá bằng chứng.
+The acceptance condition above does not prove every possible bug has been found. It must accompany the inspection scope and chosen assurance level so conclusions do not exceed evidence.
 
-## 8. Khẩu vị rủi ro ảnh hưởng thế nào đến mức đảm bảo?
+## 8. How Does Risk Appetite Affect Assurance Levels?
 
-**Mức đảm bảo** thể hiện mức tin cậy có căn cứ rằng các yêu cầu và kiểm soát đáp ứng mục tiêu trong phạm vi đã xác định. Một thiết kế có nhiều kiểm soát chưa chắc có mức đảm bảo cao nếu không có bằng chứng về cách chúng được triển khai và hoạt động.
+**Assurance level** expresses substantiated confidence that requirements and controls meet objectives within a defined scope. A design with many controls may still lack high assurance without evidence of how they are implemented and operate.
 
-Khi khẩu vị thấp, tác động lớn hoặc độ bất định cao, thường cần tăng chất lượng và độ sâu của bằng chứng. Điều đó có thể gồm:
+When appetite is low, impact is high, or uncertainty is significant, evidence quality and depth generally must increase. This may include:
 
-- Rà soát mô hình đe dọa và ranh giới tin cậy, kể cả luồng quản trị và khôi phục.
-- Kiểm thử phủ định với chủ thể đã xác thực nhưng không đủ quyền, thay vì chỉ thử yêu cầu ẩn danh.
-- Kiểm tra cấu hình triển khai, quyền của dịch vụ và các đường truy cập ngoài giao diện chính.
-- Thử lỗi phụ thuộc và phục hồi để xác minh hành vi khi kiểm soát không sẵn sàng.
-- Rà soát bởi người đủ năng lực và có mức độc lập phù hợp với quyết định rủi ro.
+- Threat model and trust boundary reviews, including admin and recovery flows.
+- Negative testing with authenticated yet under-privileged subjects, not merely anonymous requests.
+- Inspecting deployment configurations, service permissions, and access paths outside the primary UI.
+- Dependency failure and recovery tests to verify behavior when controls are unavailable.
+- Review by competent personnel with independence commensurate to the risk decision.
 
-Không nên biến “rủi ro thấp hơn” thành lý do bỏ mọi kiểm soát nền tảng. Có thể giảm phạm vi thử chuyên sâu theo rủi ro, nhưng vẫn phải đáp ứng những điều kiện bắt buộc của hệ thống.
+Do not turn "lower risk" into an excuse to drop foundational controls. Deep specialized testing scope may scale with risk, yet mandatory system conditions must still be met.
 
-### 8.1. Yêu cầu về bằng chứng cũng cần cụ thể
+### 8.1. Evidence Requirements Must Also Be Specific
 
-Ví dụ với đường xuất tài liệu có tác động lớn:
+Example for a high-impact document export path:
 
-> Trước khi mở tính năng xuất cho dữ liệu sản xuất, phải có rà soát ranh giới khách thuê, kiểm thử truy cập trái quyền trên các đường xuất và tải, thử lỗi nơi ghi sự kiện và xác nhận cấu hình phục vụ. Người đánh giá đủ thẩm quyền phải ghi phạm vi đã kiểm tra, phiên bản và các khoảng trống còn lại.
+> Before enabling export for production data, complete a tenant-boundary review, unauthorized access testing across export and download paths, event-sink failure tests, and serving configuration verification. An authorized reviewer must document inspected scope, version, and remaining gaps.
 
-Bằng chứng cần gắn với phiên bản phần mềm, cấu hình và môi trường liên quan. Kết quả thử của phiên bản cũ có thể không còn đủ sau khi thay đường tải hoặc cơ chế phân quyền.
+Evidence must tie to relevant software version, configuration, and environment. Old version test results may no longer suffice after changing download paths or authorization mechanisms.
 
-Nếu chưa đủ bằng chứng để kết luận rủi ro nằm trong giới hạn, cần ghi rõ mức chưa biết. Có thể tiếp tục công việc độc lập hoặc thử trong phạm vi hẹp đã được duyệt, đồng thời chưa mở phần phơi nhiễm cần bằng chứng còn thiếu. Thiếu thông tin không phải căn cứ để mặc định rủi ro bằng không.
+If evidence is insufficient to conclude risk lies within bounds, explicitly record the unknown. Independent work or narrow approved testing can proceed while withholding exposure needing missing evidence. Lack of information is not a basis for assuming zero risk.
 
-### 8.2. Phân biệt thước đo kiểm soát với thước đo rủi ro
+### 8.2. Distinguishing Control Metrics from Risk Metrics
 
-| Thước đo | Điều có thể cho biết | Điều chưa thể kết luận chỉ từ thước đo đó |
+| Metric | What It Can Show | What Cannot Be Concluded from It Alone |
 |---|---|---|
-| Tỷ lệ chức năng có kiểm thử phân quyền | Mức bao phủ của hoạt động kiểm chứng theo danh sách hiện có | Tất cả đường truy cập đã được kiểm kê hoặc không còn lỗi |
-| Số ngoại lệ và tuổi ngoại lệ | Mức tích lũy sai lệch, khả năng xử lý đúng hạn | Mọi ngoại lệ có tác động ngang nhau hoặc có thể cộng thành xác suất |
-| Độ trễ sự kiện kiểm toán | Hiệu lực thu thập theo điểm đo | Nội dung sự kiện đầy đủ, đúng và không thể bị sửa |
-| Kết quả diễn tập RTO/RPO | Khả năng phục hồi trong kịch bản và điều kiện đã thử | Mọi kịch bản sự cố đều phục hồi được tương tự |
-| Số sự cố đã phát hiện | Những sự kiện hệ thống quan sát và xác nhận được | Không có sự cố chưa phát hiện hoặc rủi ro tự động giảm |
-| Mức thay đổi phạm vi dữ liệu | Dấu hiệu phơi nhiễm có thể tăng | Mức tác động mới nếu chưa đánh giá quan hệ và độ nhạy dữ liệu |
+| % of functions with authz tests | Coverage of verification activities against current inventory | All access paths are inventoried or zero bugs remain |
+| Exception count and age | Accumulation of deviations, timely remediation ability | All exceptions have equal impact or sum into probabilities |
+| Audit event latency | Collection effectiveness at measurement point | Event content is complete, accurate, and immutable |
+| RTO/RPO drill results | Recoverability under tested scenario and conditions | All incident scenarios recover identically |
+| Detected incidents | Events observed and confirmed by the system | Zero undetected incidents or risk automatically decreased |
+| Data scope change rate | Sign that exposure may have increased | New impact level without evaluating relationships and sensitivity |
 
-Tỷ lệ bao phủ cao không được dùng để che một đường có tác động lớn chưa kiểm tra. Cần xem nội dung của khoảng trống và loại rủi ro, thay vì chỉ đặt màu xanh cho một tỷ lệ tổng hợp.
+High coverage percentages must not mask an unexamined high-impact path. Inspect the substance of gaps and risk categories rather than turning an aggregate percentage green.
 
-## 9. Ra quyết định khi rủi ro ở trong hoặc ngoài giới hạn
+## 9. Making Decisions Inside or Outside Boundaries
 
-### 9.1. Các phương án xử lý
+### 9.1. Treatment Options
 
-| Phương án | Ý nghĩa | Ví dụ |
+| Option | Meaning | Example |
 |---|---|---|
-| Giảm rủi ro | Giảm khả năng, tác động hoặc cả hai bằng kiểm soát và thay đổi thiết kế | Thêm kiểm tra quyền, giới hạn phạm vi xuất và cải thiện phát hiện |
-| Tránh rủi ro | Không thực hiện hoặc thay đổi hoạt động làm phát sinh rủi ro không phù hợp | Chưa mở chức năng xuất hàng loạt khi chưa có kiểm soát cần thiết |
-| Chia sẻ hoặc chuyển giao một phần | Phân bổ một số tác động hoặc trách nhiệm thực hiện theo phương án phù hợp | Dùng dịch vụ chuyên trách, kèm yêu cầu, giám sát và đánh giá phụ thuộc |
-| Chấp nhận rủi ro còn lại | Giữ rủi ro trong phạm vi và thẩm quyền đã xác định | Cho phép một phương án tạm thời với kiểm soát bù, thời hạn và theo dõi |
+| Reduce risk | Lower likelihood, impact, or both via controls and design changes | Add permission checks, limit export scope, and improve detection |
+| Avoid risk | Do not perform or alter activity generating unsuitable risk | Hold bulk export feature until necessary controls exist |
+| Share or partially transfer | Allocate some impact or execution duties appropriately | Use specialized service with requirements, monitoring, and dependency review |
+| Accept residual risk | Retain risk within defined scope and authority | Allow temporary workaround with compensating controls, deadline, and tracking |
 
-Thuê bên khác thực hiện một chức năng không làm biến mất rủi ro đối với sản phẩm. Có thể giảm một loại rủi ro và tăng loại khác, chẳng hạn phụ thuộc nhà cung cấp hoặc tập trung dữ liệu. Cần đánh giá phần còn lại và bằng chứng của toàn luồng.
+Hiring an external party to run a function does not eliminate product risk. It may lower one risk category while raising another, such as vendor dependency or data concentration. Residual parts and end-to-end evidence must be assessed.
 
-### 9.2. Quy tắc quyết định theo trạng thái
+### 9.2. State-Based Decision Rules
 
-| Trạng thái đánh giá | Hành động cần xác định |
+| Assessment State | Action to Define |
 |---|---|
-| Trong giới hạn, đáp ứng điều kiện bắt buộc và đủ bằng chứng | Người được ủy quyền xác nhận quyết định và tiếp tục giám sát |
-| Gần giới hạn hoặc giả định dễ thay đổi | Bổ sung cảnh báo sớm, hạn chế phơi nhiễm và chuẩn bị phương án xử lý |
-| Vượt giới hạn thuộc thẩm quyền hiện tại | Chuyển cấp với phương án giảm, tránh hoặc quyết định của cấp có quyền |
-| Vi phạm điều kiện không cho phép ngoại lệ | Dừng hoặc thu hẹp phần hoạt động liên quan cho tới khi đáp ứng điều kiện |
-| Chưa đủ bằng chứng để đánh giá | Thu thập bằng chứng, giảm phạm vi thử hoặc giữ phần chức năng chưa đủ điều kiện ngoài vận hành |
+| Within bounds, mandatory conditions met, sufficient evidence | Delegated party confirms decision and continues monitoring |
+| Near boundary or fragile assumptions | Add early alerts, restrict exposure, and prepare treatment plan |
+| Exceeds current delegated authority | Escalate with reduction, avoidance, or higher-authority decision |
+| Violates non-waivable conditions | Stop or narrow related activity until conditions are satisfied |
+| Insufficient evidence to assess | Gather evidence, narrow test scope, or keep unverified features out of operation |
 
-Việc rủi ro nằm trong khẩu vị không tự tạo phê duyệt cho mọi thay đổi. Vẫn cần đúng người quyết định và đúng quy trình cho phạm vi đó. Ngược lại, việc chuyển cấp không đảm bảo sẽ được chấp nhận; cấp quyết định có thể yêu cầu sửa thiết kế hoặc giảm phạm vi.
+Risk sitting within appetite does not auto-approve every change. The right decision-maker and process for that scope are still required. Conversely, escalation does not guarantee acceptance; decision authority may require redesign or scope reduction.
 
-Không nên sửa nhãn mức rủi ro hoặc nới ngưỡng chỉ để kịp ngày phát hành. Nếu định hướng tổ chức thực sự thay đổi, phải ghi nhận căn cứ, hệ quả và thẩm quyền, rồi cập nhật các yêu cầu phụ thuộc.
+Do not alter risk labels or loosen thresholds just to hit a release date. If organizational orientation genuinely shifts, record rationale, implications, and authority, then update dependent requirements.
 
-## 10. Quản lý chấp nhận rủi ro và ngoại lệ có thời hạn
+## 10. Managing Risk Acceptance and Time-Bound Exceptions
 
-### 10.1. Một quyết định cần có gì?
+### 10.1. What Should a Decision Contain?
 
-Hồ sơ cần ghi rõ rủi ro cụ thể, phạm vi phơi nhiễm, kiểm soát đang có, bằng chứng, phần chưa biết, lý do chọn phương án, người chịu trách nhiệm và người phê duyệt. Với phương án tạm thời, cần có ngày kết thúc, điều kiện dừng sớm và kế hoạch xử lý lâu dài.
+Records must state the specific risk, exposure scope, existing controls, evidence, unknowns, rationale for chosen option, owner, and approver. Temporary arrangements require an end date, early stop conditions, and a long-term remediation plan.
 
-**Chủ sở hữu rủi ro** chịu trách nhiệm về quyết định trong phạm vi được giao. **Chủ sở hữu kiểm soát** chịu trách nhiệm triển khai hoặc vận hành biện pháp. Nhóm bảo mật cung cấp phân tích và đánh giá, nhưng không mặc nhiên có quyền thay mặt đơn vị nghiệp vụ chấp nhận mọi hậu quả.
+The **risk owner** is accountable for decisions within assigned scope. The **control owner** is responsible for implementing or operating measures. Security teams supply analysis and assessment, yet do not implicitly hold authority to accept all consequences on behalf of business units.
 
-Một hồ sơ minh họa ở trạng thái đề xuất:
+An illustrative record in proposed state:
 
 ```yaml
 risk_id: RISK-REPORTING-DELAY-01
@@ -332,67 +332,67 @@ approval_reference: required_before_activation
 expiry_action: stop_using_the_temporary_arrangement_and_follow_approved_plan
 ```
 
-Đây là mẫu đề xuất, không phải một phê duyệt có hiệu lực. Trước khi sử dụng, cần đánh giá liệu kiểm tra thủ công và khả năng can thiệp có thực sự giữ rủi ro trong giới hạn không. Nếu không đủ người trực, không đo được độ trễ hoặc không có cách xử lý trước ngưỡng, việc điền đủ trường không làm phương án trở nên chấp nhận được.
+This is a proposal template, not a valid approval. Before use, assess whether manual checks and intervention capability actually keep risk within bounds. Without staffing, lag measurement, or pre-threshold handling, filling out every field does not make the option acceptable.
 
-### 10.2. Kiểm soát bù và thời hạn phải có hiệu lực thực tế
+### 10.2. Compensating Controls and Deadlines Must Be Effective in Practice
 
-Kiểm soát bù phải tác động tới cùng kịch bản rủi ro hoặc giải thích rõ phần nào được giảm. Tăng logging không tự thay thế kiểm tra quyền ngăn người dùng tải tài liệu của người khác. Đào tạo cũng không tự thay thế một kiểm soát kỹ thuật khi đường tấn công không phụ thuộc hành vi nhân viên.
+Compensating controls must act on the same risk scenario or clearly explain which part is reduced. Increasing logging does not replace authorization checks preventing one user from downloading another's documents. Training does not replace a technical control when the attack path does not depend on employee behavior.
 
-Khi hết hạn, phải biết chính xác phương án nào còn được phép: đã có kiểm soát chính, chức năng bị thu hẹp, hay quyết định mới được xem xét đúng thẩm quyền. Không nên tự gia hạn vì chưa có sự cố.
+Upon expiration, know precisely which option remains permitted: primary controls exist, feature narrowed, or a new decision reviewed by proper authority. Do not auto-renew simply because no incident occurred.
 
-Ngoại lệ lặp lại cần được xem ở cấp tổng thể. Nhiều hồ sơ tạm thời cho cùng một thiếu sót có thể cho thấy thiết kế hoặc nguồn lực đang không phù hợp với khẩu vị đã tuyên bố.
+Repeated exceptions require holistic review. Multiple temporary records for the same weakness can indicate design or resourcing is misaligned with stated appetite.
 
-## 11. Ví dụ ra quyết định dưới áp lực phát hành
+## 11. Decision-Making Under Release Pressure Example
 
-Nhóm sản phẩm muốn mở chức năng xuất tài liệu vào cuối tuần. Kiểm thử phát hiện người dùng A có thể tải tệp xuất của khách thuê B nếu biết tham chiếu. Nhóm đề xuất giữ liên kết khó đoán và thêm cảnh báo truy cập vì “chưa có sự cố thực tế”.
+A product team wants to launch document export over the weekend. Testing discovers user A can download tenant B's export file if they know the reference. The team proposes keeping links unguessable and adding access alerts because "no real incident has occurred."
 
-Chuỗi quyết định cần được phân tích như sau:
+The decision chain should be analyzed as follows:
 
-1. **Đối chiếu kịch bản:** đây là đường tiết lộ chéo khách thuê đã được xác nhận, thuộc loại khẩu vị rất thấp và vi phạm điều kiện phát hành trong ví dụ.
-2. **Xem kiểm soát được đề xuất:** tham chiếu khó đoán không thay kiểm tra quyền; cảnh báo chỉ hỗ trợ phát hiện, không ngăn việc tải nội dung khi có tham chiếu.
-3. **Phân biệt hiện tại và mục tiêu:** kế hoạch sửa sau cuối tuần chưa làm giảm rủi ro hiện tại của chức năng đang mở.
-4. **Chọn phương án:** sửa và kiểm chứng trước khi mở, hoặc chưa mở chức năng xuất; có thể tiếp tục phần sản phẩm độc lập đã đủ điều kiện.
-5. **Xác minh sau xử lý:** thử chéo khách thuê trên yêu cầu tạo, tải, dùng lại liên kết, đường API cũ và tác vụ nền; đối chiếu cấu hình thực tế.
-6. **Ghi nhận quyết định:** lưu rủi ro còn lại, phạm vi bằng chứng, người xác nhận và điều kiện cần đánh giá lại.
+1. **Match against scenario:** this is a confirmed cross-tenant disclosure path, falling under very low appetite and violating release criteria in the example.
+2. **Examine proposed controls:** unguessable references do not replace authorization checks; alerts only support detection and do not prevent downloading content once the reference is known.
+3. **Separate current from target:** a plan to fix after the weekend does not reduce current risk of an open feature.
+4. **Choose option:** fix and verify before opening, or withhold the export feature; independent qualifying product parts may proceed.
+5. **Verify post-treatment:** test cross-tenant across creation, download, link reuse, legacy APIs, and background jobs; reconcile runtime configuration.
+6. **Record decision:** save residual risk, evidence scope, confirmer, and reassessment conditions.
 
-Trong một tình huống khác, bảng thống kê chỉ cập nhật chậm hơn mục tiêu tối ưu nhưng còn trong dung sai đã duyệt, không ảnh hưởng quyền truy cập hay giao dịch. Người có thẩm quyền có thể chấp nhận phương án tạm thời nếu đủ bằng chứng, kiểm soát theo dõi và giới hạn thời gian. Quyết định khác nhau vì loại rủi ro, hậu quả và ranh giới khác nhau, không chỉ vì cùng một hạn phát hành.
+In another situation, a statistics dashboard updates slower than optimal yet stays within approved tolerance without affecting access rights or transactions. An authorized party can accept a temporary arrangement with adequate evidence, tracking controls, and time limits. Decisions differ because risk type, consequences, and boundaries differ—not merely due to sharing the same release deadline.
 
-## 12. Rà soát khẩu vị trong vòng đời phát triển
+## 12. Reviewing Appetite Across the Development Lifecycle
 
-Khẩu vị cần được chuyển thành đầu vào cho đặc tả và được rà soát khi điều kiện quan trọng thay đổi. Những tác nhân điển hình gồm:
+Appetite must feed into specifications and be reviewed when material conditions change. Typical triggers include:
 
-- Bổ sung dữ liệu nhạy cảm hơn hoặc chức năng quản trị, xuất dữ liệu mới.
-- Tăng số khách thuê, khối lượng dữ liệu hoặc phạm vi ảnh hưởng của một lỗi.
-- Đổi kiến trúc cô lập, nhà cung cấp danh tính, nơi giữ khóa hoặc phương án phục hồi.
-- Phát hiện kiểm soát không hoạt động như giả định, có sự cố hoặc diễn tập không đạt.
-- Tích lũy nhiều ngoại lệ, thay đổi năng lực vận hành hoặc nghĩa vụ áp dụng.
+- Adding more sensitive data or new administrative and export functions.
+- Increasing tenant count, data volume, or potential blast radius of a single bug.
+- Changing isolation architecture, identity providers, key storage, or recovery plans.
+- Finding controls failing assumptions, experiencing incidents, or failing drills.
+- Accumulating exceptions, shifts in operational capacity, or changing applicable obligations.
 
-Trong bước thiết kế, các nhóm thống nhất kịch bản và giới hạn. Trong phát triển, yêu cầu được nối với kiểm soát và kiểm thử. Trước phát hành, người có thẩm quyền xem bằng chứng của trạng thái thực tế. Khi vận hành, số liệu và sự kiện cập nhật đánh giá rủi ro; các thay đổi quan trọng quay lại bước đặc tả.
+During design, teams align on scenarios and limits. During development, requirements link to controls and tests. Before release, authorized parties inspect evidence of the actual state. In operations, metrics and events update risk assessments; major changes loop back to specification.
 
-Không nên đóng hồ sơ chỉ vì đã viết xong một yêu cầu. Cần biết kiểm soát đã triển khai ở đâu, bằng chứng nào còn hiệu lực và ai đang theo dõi giới hạn liên quan.
+Do not close a record just because a requirement was written. Know where controls are deployed, which evidence remains valid, and who tracks the relevant limits.
 
-## 13. Sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Handling |
 |---|---|---|
-| Một nhãn “khẩu vị thấp” cho mọi loại rủi ro | Không phân biệt được quyết định cần nghiêm hay có thể linh hoạt | Tách theo loại tác động, mục tiêu và phạm vi |
-| Đồng nhất khả năng chịu thiệt hại với mong muốn chấp nhận | Dùng hết biên an toàn mà không có chủ đích | Xác định capacity, appetite và dung sai riêng |
-| Dùng điểm ma trận như tiền hoặc xác suất | Tạo độ chính xác giả và ưu tiên sai | Nêu rõ ý nghĩa thang đo và giới hạn tính toán |
-| Đánh giá bằng kiểm soát mới nằm trong kế hoạch | Rủi ro hiện tại bị trình bày thấp hơn thực tế | Tách hiện tại, mục tiêu và bằng chứng triển khai |
-| Chưa có sự cố nên coi rủi ro chấp nhận được | Bỏ qua khả năng chưa phát hiện hoặc chưa bị khai thác | Xem bằng chứng kiểm soát, quan sát và độ bất định |
-| Tăng cảnh báo để thay mọi kiểm soát phòng ngừa | Không giảm đường gây thiệt hại theo cách đã tuyên bố | Đối chiếu kiểm soát bù với kịch bản và tác động |
-| Mỗi nhóm tự chấp nhận mà không nhìn phụ thuộc chung | Rủi ro tích lũy vượt phạm vi ủy quyền | Rà soát tổng thể, tập trung và tương quan |
-| Ngoại lệ không có ngày hết hạn hoặc tự gia hạn | Phương án tạm thời thành trạng thái lâu dài không được xem lại | Gắn chủ sở hữu, điều kiện dừng, thời hạn và cơ chế đánh giá mới |
+| One "low appetite" label for all risk types | Fails to distinguish strict vs. flexible decisions | Split by impact type, objective, and scope |
+| Equating loss capacity with willingness to accept | Exhausts safety margins unintentionally | Define capacity, appetite, and tolerance separately |
+| Treating matrix scores as money or probability | Creates false precision and misprioritizes | State scale meaning and calculation limits clearly |
+| Assessing using planned controls | Current risk portrayed lower than reality | Separate current, target, and implementation evidence |
+| No incidents so risk is deemed acceptable | Ignores undetected or unexploited possibilities | Review control evidence, visibility, and uncertainty |
+| Adding alerts to replace all preventive controls | Fails to reduce harm path as claimed | Match compensating controls to scenario and impact |
+| Teams self-accepting without seeing shared dependencies | Cumulative risk exceeds delegated scope | Holistic review of concentration and correlation |
+| Exceptions lacking expiration or auto-renewing | Temporary arrangement becomes unreviewed permanent state | Attach owner, stop criteria, duration, and re-evaluation mechanism |
 
-## 14. Kết quả cần có để sử dụng khẩu vị rủi ro
+## 14. Required Outputs to Operationalize Risk Appetite
 
-Người xây dựng yêu cầu bảo mật cần tạo được:
+Security requirements authors must produce:
 
-1. **Tuyên bố theo loại rủi ro:** mục tiêu, phạm vi, định hướng và người có thẩm quyền.
-2. **Giới hạn thực thi:** dung sai, điều kiện bắt buộc, cảnh báo sớm và hành động khi vượt ngưỡng.
-3. **Hồ sơ đánh giá:** kịch bản, tác động, giả định, độ bất định, kiểm soát hiện tại và rủi ro còn lại.
-4. **Yêu cầu kiểm chứng được:** xác thực, phân quyền, dữ liệu, logging và phục hồi phù hợp với loại rủi ro.
-5. **Yêu cầu về mức đảm bảo:** phạm vi đánh giá, chất lượng bằng chứng, phiên bản và vai trò xác nhận.
-6. **Quyết định có hiệu lực:** người chấp nhận đúng thẩm quyền, thời hạn, kiểm soát bù và tác nhân cần rà soát lại.
+1. **Statements by risk category:** objectives, scope, orientation, and decision authorities.
+2. **Enforceable limits:** tolerances, mandatory conditions, early warnings, and threshold actions.
+3. **Assessment records:** scenarios, impacts, assumptions, uncertainty, existing controls, and residual risk.
+4. **Verifiable requirements:** authentication, authorization, data, logging, and recovery matched to risk type.
+5. **Assurance requirements:** review scope, evidence quality, version, and confirmation roles.
+6. **Valid decisions:** proper authority acceptance, duration, compensating controls, and reassessment triggers.
 
-Khẩu vị rủi ro có giá trị khi giúp các nhóm đưa ra quyết định nhất quán trước những đánh đổi cụ thể. Khi được nối với tài sản, mô hình đe dọa, yêu cầu và bằng chứng, nó trở thành cơ sở để xác định điều kiện phát triển, phát hành và vận hành phù hợp với mục tiêu của tổ chức.
+Risk appetite delivers value when it helps teams make consistent decisions on concrete trade-offs. Once connected to assets, threat models, requirements, and evidence, it becomes the basis for defining development, release, and operational conditions aligned with organizational goals.

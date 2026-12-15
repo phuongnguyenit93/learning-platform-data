@@ -1,142 +1,142 @@
-# Gán role cho service account theo quyền tối thiểu
+# Assigning Least-Privilege Roles to Service Accounts
 
-Service account cho phép một dịch vụ, tác vụ nền hoặc công cụ tự động nhận access token mà không có người dùng tương tác. Khi dùng client credentials, bên gọi đang hành động với danh tính của chính workload đó.
+A service account allows a service, background job, or automation tool to obtain an access token without an interactive user. When using client credentials, the caller acts under the workload's own identity.
 
-Một sai lầm phổ biến là cấp một role quản trị rộng để tác vụ chạy được rồi xem việc lấy token thành công là đã cấu hình xong. Trên thực tế, quyền cần được giới hạn từ role gán cho service account, role được phép đưa vào token cho đến cách API thực thi quyền trên từng tài nguyên.
+A common mistake is granting a broad administrative role to get the job running and then treating successful token retrieval as configuration complete. In practice, permissions must be bounded across the roles assigned to the service account, the roles permitted into the token, and how the API enforces permissions on each resource.
 
-Bài học trình bày cách thiết kế và gán role tối thiểu trong Keycloak, kiểm tra quyền hiệu lực và vận hành thay đổi quyền. Nội dung áp dụng cho các dịch vụ và API nói chung, không phụ thuộc ngôn ngữ hay framework.
+This lesson explains how to design and assign least-privilege roles in Keycloak, verify effective permissions, and manage permission changes operationally. The content applies to services and APIs in general, independent of language or framework.
 
-## 1. Service account đại diện cho ai?
+## 1. Who Does a Service Account Represent?
 
-Giả sử một tác vụ `stock-report-job-prod` cần đọc dữ liệu tồn kho mỗi giờ. Nó không cần đăng nhập thay nhân viên và không cần thay đổi số lượng hàng.
+Suppose a job `stock-report-job-prod` needs to read inventory data every hour. It does not need to log in on behalf of an employee and does not need to modify stock quantities.
 
-Trong Keycloak, tác vụ có thể sử dụng một client được bật xác thực client và khả năng service account phù hợp. Keycloak quản lý một danh tính service account gắn với client đó.
+In Keycloak, the job can use a client with client authentication and appropriate service account capability enabled. Keycloak manages a service account identity bound to that client.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 sequenceDiagram
-    participant J as Tác vụ báo cáo tồn kho
+    participant J as Inventory reporting job
     participant K as Keycloak
     participant A as Warehouse API
-    J->>K: Client credentials và xác thực client
-    K->>K: Xác định service account và quyền hiệu lực
+    J->>K: Client credentials and client authentication
+    K->>K: Resolve service account and effective permissions
     K-->>J: Access token
     J->>A: Bearer access token
-    A->>A: Xác minh token, audience và quyền đọc
-    A-->>J: Dữ liệu trong phạm vi được phép
+    A->>A: Verify token, audience, and read permission
+    A-->>J: Data within permitted scope
 ```
 
-Danh tính này khác với:
+This identity is distinct from:
 
-- Người dùng quản trị đang thao tác trong Admin Console.
-- Một tài khoản LDAP dùng để tìm kiếm thư mục.
-- Tài khoản hệ điều hành chạy tiến trình.
-- Client đại diện API nhận token.
+- An administrative user operating in the Admin Console.
+- An LDAP account used for directory lookups.
+- The operating system account running the process.
+- The client representing the API that receives the token.
 
-Tên của service account trong giao diện có thể mang tiền tố như `service-account-...`, nhưng không nên dùng một chuỗi tên hiển thị làm bằng chứng phân quyền. API cần dựa vào token đã được xác minh và chính sách đã định.
+The service account's name in the UI may carry a prefix like `service-account-...`, but a display name string should not be used as authorization evidence. The API must rely on verified tokens and defined policies.
 
-## 2. Chuyển yêu cầu nghiệp vụ thành danh sách quyền
+## 2. Turning Business Requirements into a Permission List
 
-Trước khi gán role, hãy mô tả những thao tác workload thực sự cần làm.
+Before assigning roles, describe the operations the workload actually needs to perform.
 
-| Workload | Thao tác cần | Tài nguyên | Thao tác không cần |
+| Workload | Needed Operations | Resources | Unneeded Operations |
 |---|---|---|---|
-| Tác vụ báo cáo tồn kho | Xem danh sách và chi tiết | Kho thuộc phạm vi báo cáo | Điều chỉnh tồn kho, xóa sản phẩm |
-| Dịch vụ nhập hàng | Tạo phiếu nhập theo quy trình | Đơn vị hoặc kho được giao | Quản trị người dùng Keycloak |
-| Công cụ đối soát tài khoản | Đọc dữ liệu định danh được duyệt | Realm hoặc tập tài khoản được giao | Tự cấp role quản trị cho mình |
+| Inventory reporting job | View list and details | Warehouses within reporting scope | Adjust stock, delete products |
+| Goods receipt service | Create receiving slips per workflow | Assigned unit or warehouse | Administer Keycloak users |
+| Account reconciliation tool | Read approved identity data | Assigned realm or account set | Grant itself administrative roles |
 
-Một yêu cầu như “gọi Warehouse API” quá rộng. Cần biết endpoint nào, thao tác nào và giới hạn dữ liệu nào.
+A requirement such as "call Warehouse API" is too broad. You need to know which endpoints, which operations, and which data boundaries apply.
 
-Role mô tả khả năng nghiệp vụ, còn giới hạn theo tenant, chủ sở hữu hoặc từng kho có thể cần chính sách bổ sung tại API. Một role `stock.read` không tự giải quyết việc service account được đọc kho nào.
+Roles describe business capabilities, whereas restrictions by tenant, owner, or individual warehouse may require additional policies at the API. A `stock.read` role does not by itself determine which warehouses the service account may read.
 
-Khi hai nhiệm vụ có yêu cầu khác nhau, nên cân nhắc tách client hoặc danh tính workload. Không bắt một tác vụ chỉ đọc giữ luôn quyền ghi chỉ vì nó được triển khai cùng một hệ thống.
+When two tasks have different requirements, consider separating clients or workload identities. Do not force a read-only job to hold write permissions simply because it is deployed in the same system.
 
-## 3. Chọn realm role hay client role
+## 3. Choosing Realm Roles vs. Client Roles
 
-Keycloak có hai nhóm role quan trọng:
+Keycloak has two key role groups:
 
-| Loại role | Phạm vi định nghĩa | Trường hợp phù hợp |
+| Role Type | Definition Scope | Suitable Use Case |
 |---|---|---|
-| Realm role | Thuộc realm | Khái niệm quyền chung được nhiều thành phần hiểu và quản trị thống nhất |
-| Client role | Thuộc một client cụ thể | Quyền riêng của một API hoặc ứng dụng |
+| Realm role | Belongs to the realm | Shared permission concepts understood and governed uniformly across components |
+| Client role | Belongs to a specific client | Permissions specific to an API or application |
 
-Với một API cụ thể, client role thường giúp làm rõ chủ sở hữu và tránh nhầm role cùng tên ở các hệ thống khác nhau.
+For a specific API, client roles often clarify ownership and prevent collisions between identically named roles across different systems.
 
-Ví dụ:
+Example:
 
 ```text
-Client đại diện API:
+Client representing API:
 warehouse-api
 
-Client roles của warehouse-api:
+Client roles of warehouse-api:
 stock.read
 stock.adjust
 product.manage
 ```
 
-Client của tác vụ báo cáo là `stock-report-job-prod`. Service account của client này được gán role `stock.read` thuộc **warehouse-api**.
+The reporting job's client is `stock-report-job-prod`. This client's service account is assigned the `stock.read` role belonging to **warehouse-api**.
 
-Không nhất thiết định nghĩa role ở client của bên gọi chỉ vì service account gắn với client đó. Điều quan trọng là API và bên quản trị thống nhất role thuộc không gian tên nào.
+It is not necessary to define roles on the caller's client just because the service account is bound to that client. What matters is that the API and administrators agree on which namespace the roles belong to.
 
-Hai role tên `read` thuộc hai client khác nhau không phải cùng một quyền. API không nên tìm một chuỗi `read` ở bất kỳ đâu trong token rồi chấp nhận.
+Two roles named `read` under two different clients are not the same permission. An API should not search for a `read` string anywhere in the token and accept it.
 
-### 3.1. Realm role không mặc nhiên nguy hiểm
+### 3.1. Realm Roles Are Not Inherently Dangerous
 
-Realm role có thể được thiết kế rất hẹp và rõ nghĩa. Ngược lại, một client role cũng có thể cực kỳ rộng nếu ứng dụng diễn giải nó là toàn quyền.
+A realm role can be designed to be very narrow and well-defined. Conversely, a client role can be overly broad if the application interprets it as full access.
 
-Quyền tối thiểu phụ thuộc ý nghĩa thực tế và tập thao tác được mở, không chỉ phụ thuộc loại role. Cần chọn loại giúp quản trị và kiểm tra chính sách rõ nhất.
+Least privilege depends on the actual semantics and the set of operations unlocked, not merely on the role type. Choose the type that makes governance and policy verification clearest.
 
-## 4. Role được gán chưa chắc là role xuất hiện trong token
+## 4. Assigned Roles Are Not Necessarily Roles in the Token
 
-Đối với service account, cần phân biệt ít nhất ba tập:
+For a service account, distinguish at least three sets:
 
-1. Role gán cho danh tính service account, bao gồm quyền hiệu lực qua composite hoặc kế thừa áp dụng.
-2. Role được scope mappings của client và client scopes cho phép sử dụng trong ngữ cảnh cấp token.
-3. Role mà protocol mapper thực sự biểu diễn trong token hoặc dữ liệu liên quan.
+1. Roles assigned to the service account identity, including effective permissions through composites or applied inheritance.
+2. Roles permitted by the scope mappings of the client and client scopes for token issuance.
+3. Roles that protocol mappers actually render into the token or related payloads.
 
-Có thể dùng mô hình khái niệm:
+A conceptual model can be used:
 
 ```text
-Role có hiệu lực để đưa vào ngữ cảnh token
-  = role service account có
-    ∩ role scope cho phép
+Effective roles eligible for token context
+  = service account's roles
+    ∩ roles permitted by role scope
 
-Role quan sát được trong token
-  = kết quả được các mapper đang áp dụng biểu diễn
+Observable roles in token
+  = result rendered by applied mappers
 ```
 
-Mô hình này giúp điều tra lỗi nhưng không thay thế tài liệu của phiên bản cụ thể, nhất là khi dùng composite, mapper tùy chỉnh hoặc client scope tùy chọn.
+This model helps investigate errors, though it does not replace documentation for a specific version, especially when using composites, custom mappers, or optional client scopes.
 
-### 4.1. Tác động của Full Scope Allowed
+### 4.1. Impact of Full Scope Allowed
 
-Khi `Full Scope Allowed` cho phép phạm vi rộng, nhiều role đã gán cho service account có thể được đưa vào ngữ cảnh token mà không bị thu hẹp theo danh sách role scope như thiết kế hạn chế.
+When `Full Scope Allowed` permits a broad scope, many roles assigned to the service account can enter the token context without being narrowed to a restricted role scope list.
 
-Với một workload có nhiệm vụ rõ ràng, nên xác định role cần dùng và cấu hình role scope hẹp thay vì mặc định cho phép mọi role đã có.
+For a workload with a well-defined task, define the needed roles and configure a narrow role scope rather than allowing all existing roles by default.
 
-Tuy nhiên, tắt Full Scope Allowed không đủ nếu các scope mappings hoặc client scopes liên quan vẫn cho phép quyền rộng. Phải kiểm tra kết quả hiệu lực.
+However, disabling Full Scope Allowed is insufficient if related scope mappings or client scopes still allow broad permissions. Effective results must be verified.
 
-### 4.2. Scope không tự tạo ra role
+### 4.2. Scopes Do Not Create Roles
 
-Một request có tham số:
+A request with parameter:
 
 ```text
 scope=stock.adjust
 ```
 
-không tự làm service account nhận quyền điều chỉnh tồn kho. OAuth scope, tên client scope trong Keycloak và role là các khái niệm liên quan nhưng không đồng nhất.
+does not cause the service account to receive stock adjustment permissions. OAuth scopes, Keycloak client scope names, and roles are related concepts, not identical ones.
 
-Nếu có client scope tùy chọn, nó vẫn phải được cấu hình và được client phép sử dụng. Các mapper hoặc role scope của nó cần được kiểm tra. Không để API hiểu mọi chuỗi do bên gọi yêu cầu là quyền đã được cấp.
+If an optional client scope exists, it must still be configured and permitted for the client. Its mappers and role scopes must be inspected. Do not let an API treat any string requested by the caller as a granted permission.
 
-### 4.3. Mapper không thay thế quyết định cấp quyền
+### 4.3. Mappers Do Not Replace Authorization Decisions
 
-Một mapper có thể đưa giá trị vào claim, nhưng việc tạo ra một chuỗi trông như role không chứng minh quyền đó đã được xét đúng qua mô hình phân quyền mong muốn.
+A mapper can insert values into a claim, but producing a string that looks like a role does not prove that permission was evaluated through the intended authorization model.
 
-Cần kiểm tra mapper có đang phát hành claim cố định, dùng nguồn dữ liệu tùy chỉnh hoặc mở rộng quyền ngoài role mappings không. Tất cả claim được API dùng để phân quyền đều là một phần của thiết kế an ninh.
+Check whether mappers are issuing hardcoded claims, using custom data sources, or expanding permissions outside role mappings. Every claim the API uses for authorization is part of the security design.
 
-## 5. Composite role có thể che quyền rộng
+## 5. Composite Roles Can Hide Broad Permissions
 
-Giả sử có composite role:
+Suppose there is a composite role:
 
 ```text
 warehouse.operator
@@ -145,63 +145,63 @@ warehouse.operator
 └── product.manage
 ```
 
-Nếu gán `warehouse.operator` cho tác vụ báo cáo, tác vụ có thể nhận quyền vượt nhu cầu dù giao diện chỉ thấy một role được gán trực tiếp.
+If `warehouse.operator` is assigned to the reporting job, the job may receive permissions beyond its needs even though the UI shows only one directly assigned role.
 
-Cần kiểm tra role hiệu lực sau khi mở rộng composite, không chỉ danh sách trực tiếp. Cũng cần rà soát các quyền mặc định hoặc kế thừa nếu chúng có mặt trong thiết kế.
+Effective roles must be inspected after expanding composites, not just the direct assignment list. Also review default or inherited permissions if present in the design.
 
-Một rủi ro khác là composite thay đổi sau này. Khi người quản trị thêm `stock.adjust` vào composite mà nhiều service account đang dùng, quyền của chúng có thể mở rộng mà không ai trực tiếp sửa từng tài khoản.
+Another risk is future changes to composites. When an administrator adds `stock.adjust` to a composite shared by many service accounts, their permissions expand without anyone editing each account directly.
 
-Đối với workload chỉ có một chức năng, gán role chuyên biệt thường dễ đánh giá hơn một composite theo chức danh hoặc vai trò vận hành rộng.
+For a single-function workload, assigning specialized roles is usually easier to evaluate than a broad job-title or operational composite.
 
-Không nên giữ role quản trị rộng ở service account rồi chỉ dựa vào scope để che nó khỏi token hiện tại. Nếu scope được mở lại hoặc client scope khác được áp dụng, quyền đang nằm sẵn có thể xuất hiện. Hãy thu hẹp cả tập quyền được gán và tập quyền được phép phát hành.
+Do not leave broad administrative roles on a service account and rely solely on scopes to hide them from the current token. If scopes are reopened or another client scope is applied, those dormant permissions can surface. Narrow both the assigned permission set and the issuable permission set.
 
-## 6. Ví dụ cấu hình quyền chỉ đọc cho tác vụ báo cáo
+## 6. Example Read-Only Permission Configuration for a Reporting Job
 
-Thiết kế mục tiêu:
+Target design:
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative Value |
 |---|---|
 | Realm | `workforce` |
-| Client bên gọi | `stock-report-job-prod` |
-| Client đại diện API | `warehouse-api` |
-| Role được gán | Client role `warehouse-api:stock.read` |
-| Role không gán | `stock.adjust`, `product.manage`, mọi quyền quản trị Keycloak không liên quan |
-| Audience token | Bao gồm `warehouse-api` theo thiết kế của API |
-| Phạm vi dữ liệu | Các kho được tác vụ báo cáo phép đọc |
+| Caller client | `stock-report-job-prod` |
+| Client representing API | `warehouse-api` |
+| Assigned role | Client role `warehouse-api:stock.read` |
+| Unassigned roles | `stock.adjust`, `product.manage`, all unrelated Keycloak administrative permissions |
+| Token audience | Includes `warehouse-api` per API design |
+| Data scope | Warehouses the reporting job is permitted to read |
 
-### Bước 1: Xác nhận client và khả năng service account
+### Step 1: Confirm Client and Service Account Capability
 
-Tạo hoặc chọn đúng client của workload. Bật phương thức xác thực client và khả năng service account theo giao diện phiên bản đang sử dụng.
+Create or select the workload's client. Enable client authentication and service account capability according to the active version's UI.
 
-Không dùng client của một ứng dụng trình duyệt công khai làm danh tính giữ bí mật cho tác vụ nền. Danh tính workload cần có phương thức xác thực phù hợp và chủ sở hữu vận hành rõ ràng.
+Do not use a public browser application client as a secret-holding identity for a background job. A workload identity needs an appropriate authentication method and a clear operational owner.
 
-### Bước 2: Định nghĩa role ở API
+### Step 2: Define Roles on the API
 
-Trong client `warehouse-api`, tạo hoặc xác nhận role `stock.read` có ý nghĩa cụ thể và được API thực thi.
+In the `warehouse-api` client, create or confirm the `stock.read` role with a specific meaning enforced by the API.
 
-Tài liệu quyền cần mô tả role này mở những thao tác nào. Một tên role tốt không đủ nếu mọi endpoint ở backend vẫn cho phép tùy ý.
+Permission documentation should describe which operations this role unlocks. A good role name is insufficient if backend endpoints still permit arbitrary access.
 
-### Bước 3: Gán role cho đúng service account
+### Step 3: Assign the Role to the Correct Service Account
 
-Mở phần service account role mappings của `stock-report-job-prod` theo giao diện thực tế. Chọn role thuộc `warehouse-api` và chỉ gán `stock.read`.
+Open the service account role mappings section of `stock-report-job-prod` in the actual UI. Select roles belonging to `warehouse-api` and assign only `stock.read`.
 
-Kiểm tra cả các role đã có, composite và quyền hiệu lực. Không cộng thêm role cần thiết lên một danh sách quyền rộng rồi xem là đã đạt tối thiểu.
+Check existing roles, composites, and effective permissions. Do not simply add the required role onto an already broad permission list and call it least privilege.
 
-### Bước 4: Thu hẹp role scope
+### Step 4: Narrow the Role Scope
 
-Kiểm tra Full Scope Allowed, scope mappings và các client scopes được liên kết. Chỉ cho phép tập role cần dùng trong ngữ cảnh cấp token của tác vụ.
+Inspect Full Scope Allowed, scope mappings, and linked client scopes. Permit only the role set needed in the job's token issuance context.
 
-Vị trí thao tác có thể nằm ở client hoặc dedicated client scope tùy phiên bản. Điều cần xác minh là kết quả hiệu lực, không chỉ tên menu.
+Menu locations may be on the client or a dedicated client scope depending on version. What must be verified is the effective result, not just menu labels.
 
-### Bước 5: Cấu hình audience và mapper phù hợp
+### Step 5: Configure Appropriate Audience and Mappers
 
-API cần biết token được dành cho nó. Kiểm tra cách claim `aud` được tạo bởi các mapper đang áp dụng; cấu hình audience rõ ràng khi cần.
+The API needs to know the token is intended for it. Check how the `aud` claim is produced by active mappers; configure explicit audience when needed.
 
-Không mặc định `azp` hoặc tên client bên gọi thay thế được audience. Một token hợp lệ do Keycloak phát hành không có nghĩa mọi API trong tổ chức đều phải nhận nó.
+Do not assume `azp` or the caller client name replaces audience. A valid token issued by Keycloak does not mean every API in the organization must accept it.
 
-### Bước 6: Cấp token mới và kiểm tra
+### Step 6: Issue a New Token and Inspect
 
-Dùng luồng client credentials với phương thức xác thực đã cấu hình. Ví dụ HTTP khái niệm với client secret basic:
+Use the client credentials flow with the configured authentication method. Conceptual HTTP example using client secret basic:
 
 ```http
 POST /realms/workforce/protocol/openid-connect/token HTTP/1.1
@@ -212,13 +212,13 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials
 ```
 
-Giá trị header là chỗ trống minh họa, không phải credential thật. Base64 trong Basic authentication không phải mã hóa bảo mật; phải dùng HTTPS và bảo vệ bí mật ở phía workload.
+Header values are illustrative placeholders, not real credentials. Base64 in Basic authentication is not cryptographic encryption; HTTPS must be used and secrets protected on the workload side.
 
-Không ghi request chứa credential hoặc access token vào log. Đọc role từ access token dành cho API, không dùng một loại token khác chỉ vì nó dễ giải mã.
+Do not log requests containing credentials or access tokens. Read roles from the access token intended for the API, not from another token type just because it is easier to decode.
 
-## 7. Đọc token để kiểm tra quyền hiệu lực
+## 7. Reading the Token to Verify Effective Permissions
 
-Một payload JWT đã được rút gọn và thay dữ liệu có thể có dạng:
+An abbreviated and redacted JWT payload may look like:
 
 ```json
 {
@@ -235,190 +235,190 @@ Một payload JWT đã được rút gọn và thay dữ liệu có thể có d�
 }
 ```
 
-Đây là minh họa cấu trúc, không phải token để sử dụng. `aud` cũng có thể được biểu diễn như một mảng tùy nội dung và cấu hình.
+This is a structural illustration, not a usable token. `aud` may also be represented as an array depending on content and configuration.
 
-Cần kiểm tra:
+Check:
 
-- Issuer có đúng realm và môi trường không?
-- Audience có bao gồm đúng API không?
-- Bên gọi có phải client dự kiến không, nếu chính sách dùng thông tin này?
-- Role có nằm đúng `resource_access` của API không?
-- Có role không cần thiết xuất hiện ở client khác hoặc `realm_access` không?
-- Thời hạn token có phù hợp rủi ro và vận hành không?
+- Does the issuer match the correct realm and environment?
+- Does the audience include the correct API?
+- Is the caller the expected client, if policy uses this field?
+- Is the role located in the API's `resource_access` entry?
+- Are unneeded roles appearing under other clients or `realm_access`?
+- Is the token lifetime aligned with risk and operations?
 
-`sub` và các claim danh tính khác cần được hiểu theo cấu hình thực tế. Không suy ra mọi giá trị subject luôn bằng một tên service account hiển thị trong giao diện.
+`sub` and other identity claims should be understood per actual configuration. Do not assume every subject value always equals a service account name shown in the UI.
 
-### 7.1. Giải mã JWT không phải xác minh JWT
+### 7.1. Decoding a JWT Is Not Verifying a JWT
 
-Việc đọc payload chỉ giúp quan sát. API phải xác minh chữ ký, khóa tin cậy, issuer, audience, thời gian hiệu lực và các yêu cầu khác theo thiết kế.
+Reading the payload is only for observation. The API must verify the signature, trusted keys, issuer, audience, validity timestamps, and other requirements per design.
 
-Một payload tự tạo có chứa `stock.read` không được phép vượt qua kiểm tra chỉ vì chuỗi role nhìn đúng. Tương tự, một ID token hoặc một token của realm khác không trở thành access token hợp lệ cho API này.
+A self-crafted payload containing `stock.read` must not pass validation merely because the role string looks right. Likewise, an ID token or a token from another realm does not become a valid access token for this API.
 
-Nếu deployment sử dụng cách xử lý token khác, chẳng hạn introspection, cần kiểm tra hợp đồng và độ mới dữ liệu theo cơ chế đó. Không suy ra mọi kiểu token đều có cùng cấu trúc JWT hoặc cùng hành vi thu hồi.
+If the deployment uses another token handling method, such as introspection, check the contract and data freshness for that mechanism. Do not assume all token types share the same JWT structure or revocation behavior.
 
-## 8. API vẫn phải thực thi quyền theo thao tác và dữ liệu
+## 8. The API Must Still Enforce Operation and Data Permissions
 
-Keycloak phát hành thông tin quyền theo cấu hình. API là nơi phải quyết định request cụ thể có được thực hiện không.
+Keycloak issues permission data as configured. The API is where decisions must be made on whether a specific request is allowed to execute.
 
-Ví dụ hợp đồng quyền:
+Example permission contract:
 
-| Thao tác API | Role cần | Giới hạn bổ sung |
+| API Operation | Required Role | Additional Restriction |
 |---|---|---|
-| Xem tồn kho | `warehouse-api:stock.read` | Chỉ kho và tenant được phép |
-| Điều chỉnh tồn kho | `warehouse-api:stock.adjust` | Quy tắc nghiệp vụ và phạm vi ghi |
-| Quản lý danh mục | `warehouse-api:product.manage` | Phạm vi quản trị sản phẩm |
+| View inventory | `warehouse-api:stock.read` | Permitted warehouses and tenants only |
+| Adjust inventory | `warehouse-api:stock.adjust` | Business rules and write scope |
+| Manage catalog | `warehouse-api:product.manage` | Product administration scope |
 
-API không nên:
+The API should not:
 
-- Chấp nhận role cùng tên từ một client khác mà không có chủ đích.
-- Chỉ kiểm tra token hợp lệ rồi cho phép mọi endpoint.
-- Cho phép bên gọi tự chọn tenant chỉ bằng một header chưa được ràng buộc với quyền.
-- Dùng tên service account như một ngoại lệ bỏ qua toàn bộ kiểm tra.
-- Trả về toàn bộ dữ liệu rồi trông chờ tác vụ tự bỏ phần không được phép xem.
+- Unintentionally accept an identically named role from another client.
+- Simply verify the token is valid and then allow every endpoint.
+- Let the caller choose a tenant via a header not bound to permissions.
+- Treat a service account name as an exemption bypassing all checks.
+- Return all data and expect the job to filter out unauthorized records.
 
-Nếu role chỉ giải quyết loại thao tác, phạm vi đối tượng vẫn phải được kiểm soát bằng chính sách hoặc dữ liệu phân quyền phù hợp. Một danh tính chỉ đọc vẫn có thể gây rò rỉ lớn nếu được đọc mọi tenant.
+If roles only address operation types, object scope must still be controlled via appropriate policies or authorization data. A read-only identity can still cause a major leak if allowed to read all tenants.
 
-## 9. Khi service account gọi Admin REST API của Keycloak
+## 9. When a Service Account Calls the Keycloak Admin REST API
 
-Một số tác vụ cần quản trị danh tính, ví dụ đọc người dùng để đối soát. Những quyền này khác role nghiệp vụ của Warehouse API.
+Some jobs need identity administration, such as reading users for reconciliation. These permissions differ from Warehouse API business roles.
 
-Trong một realm, các role quản trị thường liên quan client quản trị như `realm-management`. Những role như xem, truy vấn hoặc quản lý người dùng có mức quyền và hành vi riêng; cần đối chiếu tài liệu và kiểm thử của phiên bản đang dùng.
+Within a realm, administrative roles typically relate to the management client such as `realm-management`. Roles like viewing, querying, or managing users have distinct privilege levels and behaviors; check the documentation and test against the running version.
 
-Không gán `realm-admin` chỉ để chạy một thao tác đọc. Không coi một role có tên “manage” là quyền chỉ sửa một thuộc tính cụ thể.
+Do not assign `realm-admin` just to run a read operation. Do not treat a role named "manage" as permission to edit only one specific attribute.
 
-Quy trình phù hợp là:
+The proper workflow is:
 
-1. Liệt kê chính xác Admin REST endpoint và phương thức cần dùng.
-2. Xác định role hoặc cơ chế quyền quản trị chi tiết được phiên bản hỗ trợ.
-3. Gán quyền đủ cho các thao tác đã được duyệt.
-4. Kiểm tra cả đọc thành công và thao tác ngoài phạm vi bị từ chối.
-5. Rà soát khả năng tự cấp quyền, quản lý client hoặc sửa những tài khoản đặc quyền.
+1. List the exact Admin REST endpoints and methods required.
+2. Identify the roles or fine-grained administrative permission mechanisms supported by the version.
+3. Assign permissions sufficient for the approved operations.
+4. Test both successful reads and denied out-of-scope operations.
+5. Review abilities to self-escalate, manage clients, or modify privileged accounts.
 
-Nếu yêu cầu là “chỉ cập nhật email cho một tập người dùng”, một role quản lý người dùng rộng có thể không đáp ứng quyền tối thiểu đó. Cần kiểm tra khả năng phân quyền quản trị chi tiết, phạm vi áp dụng và đường thực thi được hỗ trợ, hoặc thiết kế một lớp nghiệp vụ có kiểm soát phù hợp.
+If the requirement is "only update email for a subset of users", a broad user management role may not satisfy least privilege. Inspect fine-grained admin permission capabilities, applicable scopes, and supported execution paths, or design a controlled business wrapper layer.
 
-Tách service account quản trị danh tính khỏi service account nghiệp vụ thông thường giúp giảm phạm vi ảnh hưởng và làm rõ trách nhiệm kiểm toán.
+Separating identity-administration service accounts from regular business service accounts reduces blast radius and clarifies audit accountability.
 
-## 10. Bộ kiểm thử quyền tối thiểu
+## 10. Least-Privilege Test Suite
 
-Kiểm thử nên chứng minh quyền cần thiết hoạt động và quyền ngoài phạm vi bị chặn. Thực hiện các thao tác ghi trên môi trường và dữ liệu thử được phép, không dùng một request điều chỉnh tồn kho thật trong production để “thử quyền”.
+Testing should prove required permissions work and out-of-scope permissions are blocked. Run write tests in an authorized test environment with test data, never using a real inventory adjustment request in production to "test permissions".
 
-| Kịch bản | Kết quả mong đợi cho tác vụ chỉ đọc |
+| Scenario | Expected Result for Read-Only Job |
 |---|---|
-| Lấy token bằng credential hợp lệ | Thành công theo cấu hình client |
-| Lấy token bằng credential sai | Thất bại |
-| Gọi endpoint đọc trong phạm vi | Thành công |
-| Gọi endpoint ghi | Bị từ chối vì thiếu quyền |
-| Đọc tài nguyên tenant ngoài phạm vi | Bị từ chối theo chính sách |
-| Token không có audience của API | Bị từ chối |
-| Token hết hiệu lực | Bị từ chối |
-| Token có role `read` ở một client không liên quan | Không được xem là quyền đọc của Warehouse API |
-| Yêu cầu scope không được phép | Không tự xuất hiện quyền mới |
-| Thay đổi composite liên quan | Không âm thầm mở quyền ngoài thiết kế đã duyệt |
+| Obtain token with valid credentials | Succeeds per client configuration |
+| Obtain token with wrong credentials | Fails |
+| Call in-scope read endpoint | Succeeds |
+| Call write endpoint | Rejected for insufficient permission |
+| Read out-of-scope tenant resource | Rejected per policy |
+| Token without API audience | Rejected |
+| Expired token | Rejected |
+| Token with `read` role on an unrelated client | Not treated as Warehouse API read permission |
+| Request unpermitted scope | No new permission appears |
+| Change related composite | Does not silently open permissions beyond approved design |
 
-API thường phân biệt lỗi xác thực và thiếu quyền bằng các trạng thái như 401 và 403 theo hợp đồng của nó. Điều quan trọng là request không được thực hiện trái phép; chính sách che giấu tài nguyên hoặc giao thức có thể làm mã trạng thái chi tiết khác nhau.
+APIs typically distinguish authentication failures from insufficient permissions with statuses like 401 and 403 per their contract. What matters is that unauthorized requests do not execute; resource-hiding policies or protocols may cause exact status codes to vary.
 
-Sau thay đổi role hoặc scope, cấp access token mới để kiểm tra. Một token cũ không phản ánh tự động danh sách role vừa được sửa.
+After changing roles or scopes, obtain a new access token to test. An old token does not automatically reflect the newly edited role list.
 
-## 11. Điều tra khi thiếu role hoặc có quá nhiều role
+## 11. Troubleshooting Missing Roles or Excess Roles
 
-### 11.1. Đã gán role nhưng token không có
+### 11.1. Role Assigned but Missing in Token
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Có đang cấp token cho đúng realm và đúng client không?
-2. Role có được gán cho service account của client đó không?
-3. Role thuộc realm hay thuộc client nào?
-4. Composite hoặc phạm vi kế thừa có được hiểu đúng không?
-5. Full Scope Allowed và role scope mappings cho phép role đó không?
-6. Client scope liên quan có được áp dụng không?
-7. Protocol mapper có đưa role vào claim mà API đọc không?
-8. Có đang xem một access token mới không?
+1. Are tokens being issued for the right realm and right client?
+2. Is the role assigned to that client's service account?
+3. Does the role belong to the realm or which client?
+4. Are composites or inheritance scopes understood accurately?
+5. Do Full Scope Allowed and role scope mappings allow that role?
+6. Is the relevant client scope applied?
+7. Does the protocol mapper place the role in the claim the API reads?
+8. Are you inspecting a newly issued access token?
 
-Không tăng lên role quản trị rộng để che việc mapper hoặc scope đang sai.
+Do not escalate to broad admin roles to mask a misconfigured mapper or scope.
 
-### 11.2. Token có role ngoài nhu cầu
+### 11.2. Token Has Unneeded Roles
 
-Kiểm tra:
+Check:
 
-- Role trực tiếp còn thừa từ giai đoạn thử.
-- Composite role mở rộng quá lớn.
-- Role mặc định hoặc kế thừa áp dụng ngoài dự kiến.
-- Full Scope Allowed quá rộng.
-- Scope mappings và client scopes chung mang nhiều quyền.
-- Mapper phát hành claim cố định hoặc tùy chỉnh vượt thiết kế.
+- Leftover direct roles from a testing phase.
+- Overly broad composite role expansion.
+- Unexpectedly applied default or inherited roles.
+- Overly broad Full Scope Allowed.
+- Shared scope mappings and client scopes carrying excess permissions.
+- Mappers issuing hardcoded or custom claims beyond the design.
 
-Gỡ quyền thừa ở nguồn phù hợp và cấp token mới để xác nhận. Chỉ xóa một claim khỏi token không thu hồi role mà danh tính vẫn đang giữ cho những ngữ cảnh khác.
+Remove excess permissions at the proper source and obtain a new token to confirm. Merely removing a claim from the token does not revoke the role the identity still holds for other contexts.
 
-## 12. Thay đổi và thu hồi quyền trong vận hành
+## 12. Operational Permission Changes and Revocation
 
-Mỗi service account nên có:
+Each service account should have:
 
-- Chủ sở hữu nghiệp vụ và kỹ thuật.
-- Mục đích, môi trường và các API được gọi.
-- Danh sách role cần thiết cùng lý do.
-- Cách xác thực client và quản lý credential.
-- Thời hạn rà soát hoặc điều kiện ngừng sử dụng.
-- Quy trình khẩn cấp khi credential bị lộ.
+- A business and technical owner.
+- Purpose, environment, and target APIs.
+- List of required roles and justification.
+- Client authentication method and credential management.
+- Review period or decommissioning criteria.
+- Emergency procedure if credentials are exposed.
 
-Không dùng chung một client giữa phát triển, thử nghiệm và production. Cũng không nên chia sẻ một danh tính toàn quyền cho nhiều tác vụ không cùng mục đích chỉ để giảm số client cần quản lý.
+Do not share one client across development, testing, and production. Nor should one full-privilege identity be shared across unrelated tasks merely to reduce the number of clients to manage.
 
-Các bản sao của cùng một workload có thể dùng chung danh tính nếu phù hợp thiết kế. Cần tách danh tính theo ranh giới trách nhiệm và rủi ro, không máy móc tạo một client cho từng tiến trình nếu điều đó không có giá trị quản trị.
+Replicas of the same workload may share an identity if design-appropriate. Split identities along responsibility and risk boundaries, without mechanically creating a client per process if it adds no governance value.
 
-### 12.1. Gỡ role không sửa token đã phát hành
+### 12.1. Removing a Role Does Not Edit Issued Tokens
 
-Với access token tự chứa đã được API xác minh cục bộ, những claim cũ có thể vẫn được chấp nhận đến khi token hết hạn theo chính sách của API.
+For self-contained access tokens verified locally by the API, old claims may continue to be accepted until token expiration per API policy.
 
-Vì thế, quy trình thu hồi cần xét:
+Therefore, revocation procedures must consider:
 
-- Role và scope của các token mới.
-- Thời gian sống token đang tồn tại.
-- Cách API kiểm tra trạng thái hoặc chính sách bổ sung nếu có.
-- Phiên, cache hoặc credential khác liên quan.
-- Khả năng ngăn bên gọi tiếp tục lấy token mới.
+- Roles and scopes of new tokens.
+- Lifetimes of existing tokens.
+- How the API checks status or supplemental policies, if any.
+- Related sessions, caches, or other credentials.
+- Ability to prevent the caller from continuing to obtain new tokens.
 
-Không mặc định mọi API sẽ hỏi lại Keycloak cho mỗi request hoặc mọi kiểu introspection đều cập nhật lại ý nghĩa role theo cùng cách. Phải kiểm tra cơ chế triển khai thực tế.
+Do not assume every API queries Keycloak on every request or that every introspection mode updates role semantics in the same way. Check the actual deployment mechanism.
 
-### 12.2. Bảo vệ credential không thay thế quyền tối thiểu
+### 12.2. Protecting Credentials Does Not Replace Least Privilege
 
-Secret store, private key và phương thức xác thực client mạnh giúp giảm khả năng lộ danh tính. Tuy nhiên, nếu credential bị lộ, quyền của service account vẫn quyết định phạm vi bị ảnh hưởng.
+Secret stores, private keys, and strong client authentication reduce the likelihood of identity compromise. However, if credentials are exposed, the service account's permissions still dictate the blast radius.
 
-Cần thực hiện cả hai: xác thực workload phù hợp và gán quyền hẹp. Luân chuyển credential không tự thu hẹp những role được cấp quá rộng.
+Do both: authenticate workloads properly and assign narrow permissions. Rotating credentials does not shrink overly broad roles.
 
-## 13. Mẫu hồ sơ cấp quyền để kiểm tra
+## 13. Permission Record Template for Auditing
 
-Một hồ sơ ngắn có thể ghi:
+A brief record might state:
 
 ```text
 Workload: stock-report-job-prod
-Mục đích: tạo báo cáo tồn kho theo giờ
-Chủ sở hữu: nhóm báo cáo vận hành
-API đích: warehouse-api
-Role được phép: warehouse-api:stock.read
-Phạm vi dữ liệu: các kho của đơn vị được duyệt
-Quyền không được cấp: điều chỉnh tồn kho, quản lý sản phẩm, quản trị realm
-Role scope: chỉ phục vụ quyền đọc đã duyệt
+Purpose: generate hourly inventory reports
+Owner: operations reporting team
+Target API: warehouse-api
+Permitted role: warehouse-api:stock.read
+Data scope: warehouses of approved business units
+Disallowed permissions: inventory adjustment, product management, realm administration
+Role scope: restricted to approved read permission only
 Audience: warehouse-api
-Bằng chứng: token mới đúng claim; đọc được; ghi và đọc ngoài phạm vi bị từ chối
-Rà soát lại: khi đổi nhiệm vụ, API, composite hoặc client scope liên quan
+Evidence: new token has right claims; reads succeed; writes and out-of-scope reads rejected
+Review trigger: changes to mission, API, composites, or related client scopes
 ```
 
-Đây là mẫu hồ sơ quản trị, không phải cấu trúc import của Keycloak. Không đặt secret hoặc access token vào hồ sơ.
+This is a governance record template, not a Keycloak import structure. Never put secrets or access tokens into the record.
 
-Việc quản lý cấu hình bằng công cụ tự động có thể giúp phát hiện chênh lệch, nhưng bản cấu hình được kiểm tra phải mô tả cả role, scope, mapper và audience có ảnh hưởng. Chỉ theo dõi role gán trực tiếp có thể bỏ qua các đường mở rộng quyền khác.
+Managing configuration with automated tools can help detect drift, but audited configuration files must cover all affecting roles, scopes, mappers, and audiences. Tracking only directly assigned roles can miss other permission-expansion paths.
 
-## 14. Bài tập thiết kế
+## 14. Design Exercise
 
-Một tác vụ tổng hợp báo cáo đang dùng service account có composite `warehouse.operator`. Composite chứa `stock.read`, `stock.adjust` và `product.manage`. Full Scope Allowed đang bật. Tác vụ chỉ cần đọc dữ liệu của hai kho, nhưng API hiện chỉ kiểm tra có bất kỳ role nào tên `read` trong token rồi trả về mọi kho.
+A report aggregation job currently uses a service account with the composite `warehouse.operator`. The composite contains `stock.read`, `stock.adjust`, and `product.manage`. Full Scope Allowed is enabled. The job only needs to read data for two warehouses, yet the API currently checks only whether any role named `read` exists in the token and then returns all warehouses.
 
-Hãy đề xuất thay đổi với các nội dung:
+Propose changes covering:
 
-1. Danh sách role nên giữ và role nên gỡ khỏi service account.
-2. Cách thu hẹp role scope và kiểm tra composite.
-3. Vị trí claim role mà API cần kiểm tra.
-4. Audience cần có và cách chứng minh token dành cho API.
-5. Cách giới hạn dữ liệu về đúng hai kho.
-6. Những kiểm thử đọc, ghi và truy cập ngoài phạm vi.
-7. Ảnh hưởng đến token đã phát hành trước thay đổi.
-8. Chủ sở hữu và điều kiện phải rà soát lại quyền.
+1. Which roles to keep and which to remove from the service account.
+2. How to narrow role scopes and inspect composites.
+3. The role claim location the API should verify.
+4. The required audience and how to prove the token is meant for the API.
+5. How to restrict data to the exact two warehouses.
+6. Read, write, and out-of-scope access tests.
+7. Impact on tokens issued prior to the change.
+8. Owner and triggers requiring permission re-review.
 
-Một thiết kế đạt yêu cầu phải làm rõ quyền được cấp, quyền được phát hành và quyền được API thực thi. Service account chỉ nên làm được đúng công việc đã được giao, với phạm vi dữ liệu và vòng đời quyền có thể kiểm tra được.
+A satisfactory design must clarify granted permissions, issued permissions, and API-enforced permissions. A service account should only be able to perform its assigned work, with verifiable data scope and permission lifecycle.

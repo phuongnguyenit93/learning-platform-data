@@ -1,455 +1,455 @@
-# Phân nhóm migration wave
+# Grouping Migration Waves
 
-## 1. Mục tiêu của việc chia wave trong một dự án PAM
+## 1. Purpose of Splitting Waves in a PAM Project
 
-Một dự án Privileged Access Management (PAM) thường phải chuyển nhiều loại tài khoản và đường truy cập đang tồn tại sang cơ chế kiểm soát mới: tài khoản quản trị cá nhân, tài khoản dùng chung, tài khoản dịch vụ, khóa SSH, tác vụ tự động hoặc phiên quản trị của nhà cung cấp. Nếu chuyển tất cả cùng lúc, một lỗi connector hoặc một phụ thuộc chưa được phát hiện có thể đồng thời ảnh hưởng nhiều dịch vụ.
+A Privileged Access Management (PAM) project typically must transition many existing account types and access paths into new control mechanisms: individual administrative accounts, shared accounts, service accounts, SSH keys, automated tasks, or vendor administrative sessions. Moving everything at once risks having a connector bug or undiscovered dependency impact multiple services simultaneously.
 
-**Migration wave** là một nhóm đơn vị chuyển đổi được tổ chức trong cùng một nhịp triển khai, có phạm vi xác định, nguồn lực hỗ trợ, điều kiện bắt đầu và tiêu chí nghiệm thu riêng. Wave không chỉ là danh sách máy chủ được đưa vào vault. Nó phải thể hiện được đường truy cập đặc quyền nào sẽ thay đổi, ai chịu trách nhiệm, ứng dụng nào phụ thuộc và cách khôi phục nếu chuyển đổi thất bại.
+A **migration wave** is a group of transition units organized in the same deployment cadence, with defined scope, support resources, entry conditions, and its own acceptance criteria. A wave is not just a list of servers put into a vault. It must show which privileged access paths will change, who is accountable, which applications depend on them, and how to recover if the transition fails.
 
-Ví dụ, mục tiêu của một wave có thể là:
+For example, a wave goal might be:
 
-> Chuyển đường SSH quản trị của 12 máy Linux môi trường kiểm thử sang truy cập qua PAM; ánh xạ được danh tính người dùng, kiểm tra khả năng thu hồi quyền và thu thập được bằng chứng phiên theo chính sách áp dụng.
+> Migrate administrative SSH paths for 12 test-environment Linux servers to PAM-mediated access; map user identities, test privilege revocation capability, and collect session evidence per applicable policy.
 
-Mục tiêu trên cụ thể hơn “onboard 12 máy”, vì nó xác định hành vi cần đạt sau chuyển đổi. Nếu 12 tài khoản đã có trong vault nhưng người quản trị vẫn dùng khóa cũ để đi trực tiếp, mục tiêu kiểm soát chưa đạt.
+The goal above is more specific than "onboard 12 servers," because it defines the post-transition behavior required. If 12 accounts sit in the vault while administrators still use old keys to connect directly, the control objective has not been met.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định đơn vị chuyển đổi phù hợp thay vì đếm tài khoản một cách tách rời.
-- Phân nhóm theo rủi ro, phụ thuộc, mức sẵn sàng và khả năng hỗ trợ.
-- Chọn pilot đủ tính đại diện, rồi mở rộng phạm vi có kiểm soát.
-- Thiết kế điều kiện vào wave, nghiệm thu, tạm dừng và rollback.
-- Giải thích tại sao một hệ thống được xếp vào wave cụ thể bằng dữ liệu có thể kiểm tra.
+- Define proper transition units instead of counting accounts in isolation.
+- Group by risk, dependencies, readiness, and support capacity.
+- Select a representative pilot, then expand scope under control.
+- Design wave entry, acceptance, pause, and rollback conditions.
+- Explain why a system was placed in a specific wave using verifiable data.
 
-Các con số, tên dịch vụ và ngưỡng trong bài là ví dụ để thực hành lập kế hoạch. Khi triển khai, tổ chức phải xác định ngưỡng của mình dựa trên kiến trúc, chính sách và thử nghiệm thực tế.
+Numbers, service names, and thresholds in this lesson are examples for practicing planning. During implementation, organizations must define their own thresholds based on architecture, policies, and actual testing.
 
-## 2. Wave, batch và đơn vị chuyển đổi
+## 2. Wave, Batch, and Transition Unit
 
-### 2.1. Phân biệt ba khái niệm
+### 2.1. Distinguish Three Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ trong PAM |
+| Concept | Meaning | Example in PAM |
 |---|---|---|
-| Chương trình migration | Toàn bộ phạm vi chuyển đổi hướng tới mô hình kiểm soát đích | Chuẩn hóa truy cập đặc quyền cho hạ tầng và ứng dụng |
-| Wave | Nhóm triển khai có mục tiêu, chủ sở hữu, cửa sổ thay đổi và gate nghiệm thu | Chuyển truy cập quản trị của một nhóm nền tảng kiểm thử |
-| Batch | Phần nhỏ thực thi trong một wave, được kiểm tra trước khi mở rộng | Triển khai 2 máy, quan sát, rồi triển khai tiếp 4 máy |
+| Migration program | Full scope of transition toward the target control model | Standardize privileged access for infrastructure and applications |
+| Wave | Deployment group with objective, owner, change window, and acceptance gate | Migrate administrative access for a test platform group |
+| Batch | Small execution slice within a wave, verified before expanding | Deploy 2 machines, observe, then deploy 4 more |
 
-Một wave có thể gồm nhiều batch. Việc batch đầu tiên thành công không có nghĩa được tự động triển khai toàn bộ phần còn lại. Người điều phối phải đối chiếu điều kiện tiếp tục đã đặt ra.
+A wave may consist of multiple batches. The first batch succeeding does not authorize automatically deploying the rest. Coordinators must check against preset continuation criteria.
 
-Không nên hiểu wave là “cứ mỗi tuần 100 tài khoản”. Cùng 100 tài khoản, một nhóm có thể chỉ phục vụ quản trị tương tác, trong khi nhóm khác tham gia hàng trăm tác vụ chạy nền. Khối lượng thực và mức ảnh hưởng rất khác nhau.
+Do not treat a wave as "100 accounts every week." Across 100 accounts, one group may serve only interactive administration while another participates in hundreds of background tasks. Actual effort and impact differ vastly.
 
-### 2.2. Đơn vị chuyển đổi phải chứa được quan hệ phụ thuộc
+### 2.2. Transition Units Must Capture Dependency Relationships
 
-Đơn vị đơn giản nhất thường được hình dung là:
-
-```text
-Một tài khoản → Một đối tượng được onboard
-```
-
-Trong thực tế, nên mô tả đơn vị bằng một cụm quan hệ:
+The simplest unit is often imagined as:
 
 ```text
-Danh tính hoặc tài khoản
-    + tài nguyên đích
-    + đường truy cập
-    + nơi sử dụng credential
-    + chủ sở hữu nghiệp vụ và kỹ thuật
-    + hành vi kiểm soát cần đạt
+One account -> One onboarded object
 ```
 
-Một đơn vị có thể là “nhóm quản trị vận hành truy cập SSH vào cụm ứng dụng A qua broker”, thay vì chỉ là “tài khoản root”. Với tài khoản dịch vụ, đơn vị có thể là “credential của dịch vụ báo cáo và toàn bộ consumer phải cập nhật khi credential thay đổi”.
-
-Ví dụ:
-
-- `svc-report` được một tác vụ định kỳ và một dịch vụ xuất dữ liệu sử dụng.
-- Tác vụ định kỳ lấy credential từ file cấu hình.
-- Dịch vụ xuất dữ liệu giữ credential trong bộ nhớ tới khi khởi động lại.
-- Cả hai dùng cùng một danh tính trên cơ sở dữ liệu.
-
-Nếu chỉ chuyển credential vào vault và bật rotation mà chưa xử lý hai consumer, hệ thống có thể hoạt động ban ngày nhưng lỗi ở lần chạy tác vụ ban đêm. Đơn vị migration phải ghi nhận cả hai consumer, hoặc phải có một thay đổi tách credential được thiết kế và kiểm chứng trước.
-
-**Đơn vị chuyển đổi không nhất thiết trùng đơn vị quyền hạn.** Gom nhiều consumer để phối hợp thay đổi không có nghĩa duy trì một tài khoản đặc quyền dùng chung là thiết kế tốt. Việc tách danh tính và giảm quyền vẫn cần được xử lý theo mô hình đích đã thống nhất.
-
-### 2.3. Một lesson quan trọng: hoàn tất onboarding khác hoàn tất kiểm soát
-
-Một đơn vị có thể đi qua nhiều mốc:
+In practice, a unit should be described by a cluster of relationships:
 
 ```text
-Đã kiểm kê
-→ Đã xác minh phụ thuộc
-→ Đã cấu hình PAM
-→ Đã kiểm thử đường truy cập mới
-→ Đã kiểm thử vòng đời credential
-→ Đã xử lý đường truy cập cũ theo kế hoạch
-→ Đã bàn giao vận hành
+Identity or account
+    + target resource
+    + access path
+    + credential usage locations
+    + business and technical owners
+    + target control behavior
 ```
 
-Kế hoạch wave phải xác định mốc nào là điều kiện “hoàn tất”. Không gộp các mốc thành một cột “done” thiếu bằng chứng.
+A unit might be "operations admin group accessing SSH on application cluster A via broker," rather than just "root account." For service accounts, a unit might be "reporting service credential and all consumers that must update when the credential changes."
 
-## 3. Chuẩn bị dữ liệu trước khi phân nhóm
+Example:
 
-Phân wave dựa trên inventory chưa được xác minh thường tạo ra một lịch triển khai đẹp nhưng khó thực hiện. Cần có đủ dữ liệu để trả lời: chuyển cái gì, ảnh hưởng ai, phụ thuộc vào đâu và ai có quyền quyết định.
+- `svc-report` is used by a scheduled task and a data-export service.
+- The scheduled task fetches credentials from a configuration file.
+- The data-export service caches credentials in memory until restart.
+- Both use the same identity on the database.
 
-### 3.1. Bộ thông tin tối thiểu
+Merely placing the credential in a vault and enabling rotation without handling both consumers may leave the system working during the day yet failing during the nightly job run. The migration unit must capture both consumers, or there must be a pre-designed and verified credential-separation change.
 
-| Nhóm dữ liệu | Nội dung cần biết | Tác dụng khi xếp wave |
+**Transition unit does not necessarily equal entitlement unit.** Grouping multiple consumers to coordinate changes does not mean keeping a shared privileged account is a good design. Separating identities and reducing privileges still must follow the agreed target model.
+
+### 2.3. Key Lesson: Completing Onboarding Differs from Completing Controls
+
+A unit may pass through several milestones:
+
+```text
+Inventoried
+-> Dependencies verified
+-> PAM configured
+-> New access path tested
+-> Credential lifecycle tested
+-> Legacy access path handled per plan
+-> Handed over to operations
+```
+
+Wave plans must define which milestone represents "done." Do not collapse milestones into a single unverified "done" column.
+
+## 3. Prepare Data Before Grouping
+
+Planning waves from an unverified inventory often produces a tidy schedule that fails in execution. Sufficient data is needed to answer: what moves, who is impacted, what depends on it, and who holds decision authority.
+
+### 3.1. Minimum Dataset
+
+| Data Group | Required Information | Effect on Wave Placement |
 |---|---|---|
-| Định danh | ID đơn vị, tài khoản, tài nguyên, môi trường | Tránh trùng phạm vi hoặc bỏ sót |
-| Chủ sở hữu | Chủ dịch vụ, người quản trị tài khoản, người vận hành consumer | Có người xác nhận tác động và nghiệm thu |
-| Mức quan trọng | Chức năng nghiệp vụ, mức chịu gián đoạn, thời điểm nhạy cảm | Giới hạn phạm vi ảnh hưởng |
-| Kiểu sử dụng | Tương tác, dịch vụ, automation, vendor access | Chọn quy trình chuyển đổi phù hợp |
-| Credential | Mật khẩu, khóa, certificate hoặc token; cơ chế cập nhật consumer | Đánh giá rotation và phương án khôi phục |
-| Phụ thuộc | Consumer, scheduler, node dự phòng, trust, đường quản trị | Xác định thứ tự và nhóm phối hợp |
-| Kỹ thuật PAM | Phương thức kết nối, yêu cầu mạng, khả năng tích hợp đã kiểm chứng | Tránh xếp lịch khi chưa đủ điều kiện |
-| Kiểm soát đích | Least privilege, JIT/JEA nếu áp dụng, approval, ghi phiên, thu hồi | Xác định tiêu chí chấp nhận |
-| Vận hành | Cửa sổ thay đổi, lịch trực, khả năng quan sát, hỗ trợ | Đặt wave vào thời điểm có thể xử lý lỗi |
-| Khôi phục | Runbook, truy cập khẩn cấp, quyền thực hiện, thời gian đã thử | Đánh giá khả năng phục hồi |
+| Identification | Unit ID, account, resource, environment | Avoid scope overlap or omissions |
+| Ownership | Service owner, account admin, consumer operator | Ensures someone confirms impact and acceptance |
+| Criticality | Business function, outage tolerance, sensitive periods | Bounds blast radius |
+| Usage pattern | Interactive, service, automation, vendor access | Selects proper transition procedure |
+| Credential | Password, key, certificate, or token; consumer update mechanism | Evaluates rotation and recovery plan |
+| Dependencies | Consumers, schedulers, standby nodes, trust, management paths | Determines sequence and coordination group |
+| PAM technicals | Connection method, network needs, verified integration support | Prevents scheduling before prerequisites exist |
+| Target controls | Least privilege, JIT/JEA if applicable, approval, recording, revocation | Defines acceptance criteria |
+| Operations | Change windows, on-call schedules, observability, support | Schedules wave when errors can be handled |
+| Recovery | Runbooks, emergency access, execution rights, tested duration | Evaluates recoverability |
 
-Không lưu giá trị secret vào bảng phân wave, ticket, manifest hoặc tài liệu nghiệm thu. Những nơi này chỉ lưu định danh và tham chiếu tới hệ thống quản lý secret, nếu có.
+Do not store secret values in wave tables, tickets, manifests, or acceptance docs. Those artifacts store only identifiers and references to secret management systems, if applicable.
 
-### 3.2. Gắn mức tin cậy cho dữ liệu
+### 3.2. Assign Confidence Levels to Data
 
-Một cột “có phụ thuộc” chưa đủ nếu không biết dữ liệu đến từ đâu. Có thể sử dụng trạng thái:
+A "has dependencies" column is insufficient without knowing where the data came from. Statuses can be used:
 
-- **Đã xác minh:** chủ sở hữu và dữ liệu vận hành hỗ trợ cùng một kết luận.
-- **Đã khai báo, cần kiểm chứng:** có thông tin từ đội ứng dụng nhưng chưa thử.
-- **Chưa biết:** chưa xác định được consumer hoặc phạm vi sử dụng.
+- **Verified:** owner and operational data support the same conclusion.
+- **Reported, needs verification:** information received from app team but untested.
+- **Unknown:** consumers or usage scope not yet identified.
 
-Đừng biến “chưa biết” thành “không có”. Đơn vị có consumer chưa rõ không nên vào wave rotation tự động chỉ vì inventory không liệt kê lỗi.
+Do not turn "unknown" into "none." Units with unknown consumers must not enter automated rotation waves simply because inventory listed no errors.
 
-Có thể dùng nhiều nguồn để xác minh: cấu hình được phép truy cập, log xác thực, lịch scheduler, sơ đồ ứng dụng và xác nhận của chủ sở hữu. Việc tìm phụ thuộc phải tuân theo quyền truy cập được cấp; không thu thập hoặc sao chép credential để “kiểm tra cho tiện”.
+Multiple sources can verify data: authorized configs, auth logs, scheduler calendars, app diagrams, and owner confirmations. Discovering dependencies must obey granted access rights; do not collect or copy credentials for "convenient checking."
 
-### 3.3. Tách việc làm sạch dữ liệu khỏi ngày cutover
+### 3.3. Separate Data Cleanup from Cutover Day
 
-Một wave không nên vừa phát hiện chủ sở hữu, vừa sửa tài khoản dùng chung, vừa thử connector lần đầu và vừa chuyển production. Các việc chuẩn bị có thể là những hạng mục riêng:
+A single wave should not simultaneously discover owners, fix shared accounts, test a connector for the first time, and migrate production. Preparation tasks can be tracked as separate items:
 
 ```text
-Đơn vị U-17
-  Owner: chưa xác nhận
-  Consumers: thiếu scheduler dự phòng
-  Readiness: chưa đạt
-  Việc chuẩn bị: xác nhận owner và diễn tập cập nhật cả hai scheduler
-  Wave triển khai: chưa cam kết
+Unit U-17
+  Owner: unconfirmed
+  Consumers: missing standby scheduler
+  Readiness: not met
+  Prep work: confirm owner and rehearse updating both schedulers
+  Deployment wave: uncommitted
 ```
 
-Gán ngày cutover trước khi xử lý các việc này sẽ tạo áp lực đánh dấu sẵn sàng khi bằng chứng chưa đủ.
+Assigning a cutover date before clearing these items creates pressure to mark readiness prematurely without evidence.
 
-## 4. Các trục phân nhóm cần sử dụng
+## 4. Grouping Axes to Apply
 
-Không có một tiêu chí duy nhất đủ để chia wave. Cần kết hợp các trục dưới đây và ghi rõ lý do ưu tiên.
+No single criterion suffices to split waves. Combine the axes below and document prioritization rationale.
 
-### 4.1. Mức rủi ro bảo mật hiện tại
+### 4.1. Current Security Risk
 
-Xem xét quyền đang có và mức phơi nhiễm:
+Examine existing privileges and exposure:
 
-- Tài khoản có đặc quyền cao hoặc quyền lan rộng.
-- Credential dùng chung và khó gắn với một cá nhân.
-- Credential tồn tại lâu, khó rotation hoặc đã phân phối tới nhiều nơi.
-- Có đường truy cập trực tiếp bỏ qua kiểm soát.
-- Tài khoản còn hoạt động nhưng chủ sở hữu không rõ.
+- Accounts with high privileges or broad lateral privileges.
+- Shared credentials difficult to attribute to an individual.
+- Long-lived credentials, hard to rotate, or distributed to many places.
+- Direct access paths bypassing controls.
+- Active accounts with unclear ownership.
 
-Rủi ro hiện tại cao làm tăng nhu cầu xử lý sớm. Nó không tự chứng minh rằng hệ thống đã đủ điều kiện migration.
+High current risk increases urgency to remediate early. It does not by itself prove the system is ready for migration.
 
-Nếu một đơn vị có rủi ro cao nhưng chưa sẵn sàng, cần ưu tiên công việc chuẩn bị và áp dụng biện pháp tạm thời được chấp thuận. Không nên âm thầm đẩy đơn vị đó về cuối chương trình chỉ vì khó chuyển.
+If a high-risk unit is not yet ready, prioritize preparation work and apply approved interim controls. Do not quietly push it to the end of the program just because it is hard to migrate.
 
-### 4.2. Mức ảnh hưởng khi thay đổi
+### 4.2. Change Impact (Blast Radius)
 
-Đây là trục khác với rủi ro bảo mật hiện tại. Cần đánh giá:
+This axis differs from current security risk. Evaluate:
 
-- Bao nhiêu dịch vụ bị ảnh hưởng nếu xác thực thất bại?
-- Có node, vùng hoặc cụm dự phòng nào dùng cùng credential không?
-- Lỗi có xuất hiện ngay hay chỉ ở tác vụ cuối ngày?
-- Có thể khôi phục đường quản trị mà vẫn giữ kiểm soát không?
-- Cửa sổ nào cho phép kiểm tra đủ luồng nghiệp vụ?
+- How many services fail if authentication breaks?
+- Do standby nodes, regions, or clusters share the same credential?
+- Do errors appear immediately or only during end-of-day jobs?
+- Can management paths be recovered while retaining controls?
+- Which window allows testing full business flows?
 
-Một tài khoản ít quyền trên hệ thống thanh toán vẫn có thể gây gián đoạn lớn nếu ứng dụng phụ thuộc vào nó. Ngược lại, một tài khoản quản trị ở môi trường thử nghiệm có thể mang quyền cao nhưng phạm vi nghiệp vụ hạn chế.
+A low-privilege account on a payment system can still cause a major outage if the application relies on it. Conversely, an admin account in a test environment may hold high privileges with limited business impact.
 
-### 4.3. Độ phức tạp và tính tương đồng kỹ thuật
+### 4.3. Technical Complexity and Similarity
 
-Các đơn vị cùng loại thường chia sẻ runbook và bài kiểm thử:
+Units of the same type often share runbooks and test cases:
 
-- Cùng phương thức quản trị tương tác.
-- Cùng cơ chế phân phối credential tới consumer.
-- Cùng mô hình hệ điều hành hoặc thiết bị.
-- Cùng kiểu phê duyệt và thu hồi quyền.
-- Cùng đường mạng tới thành phần PAM.
+- Same interactive administration method.
+- Same credential distribution mechanism to consumers.
+- Same OS or device model.
+- Same approval and privilege revocation style.
+- Same network path to PAM components.
 
-Tuy nhiên, cùng hệ điều hành chưa đủ để gom chung. Hai máy Linux có thể sử dụng SSH khác nhau: một máy có khóa cá nhân được quản lý tốt; máy còn lại có automation phụ thuộc khóa đặt cứng. Chỉ dùng nhãn “Linux” sẽ che mất khác biệt quan trọng.
+However, sharing an OS is insufficient for grouping. Two Linux hosts may use SSH differently: one has well-managed individual keys; the other has automation dependent on hardcoded keys. Using only a "Linux" label hides critical differences.
 
-### 4.4. Phụ thuộc nghiệp vụ và vận hành
+### 4.4. Business and Operational Dependencies
 
-Cần cân nhắc:
+Consider:
 
-- Một consumer dùng credential từ nhiều hệ thống.
-- Nhiều tài khoản cùng phục vụ một chuỗi giao dịch.
-- Cùng đội vận hành, cùng lịch trực hoặc cùng cửa sổ thay đổi.
-- Các thành phần dự phòng phải giữ khả năng quản trị trong suốt cutover.
-- Một nhóm người quản trị dùng chung thiết bị truy cập hoặc đường mạng.
+- One consumer using credentials from multiple systems.
+- Multiple accounts serving one transaction chain.
+- Shared operations team, on-call rotation, or change window.
+- Standby components needing preserved manageability throughout cutover.
+- Admin groups sharing jump hosts or network paths.
 
-Có phụ thuộc không đồng nghĩa phải chuyển tất cả đồng thời. Cần xác định đó là ràng buộc về **thứ tự**, **tính nhất quán** hay chỉ là **phối hợp**.
+Having dependencies does not mean everything must move simultaneously. Determine whether the constraint is **ordering**, **consistency**, or merely **coordination**.
 
-### 4.5. Mức sẵn sàng thực tế
+### 4.5. Practical Readiness
 
-Một đơn vị sẵn sàng cần có bằng chứng cho các điều kiện đã chọn, ví dụ:
+A ready unit needs evidence for selected conditions, such as:
 
-- Owner xác nhận phạm vi và kịch bản nghiệm thu.
-- Kết nối và quyền kỹ thuật cần thiết đã được kiểm tra.
-- Consumer được thống kê và có phương án cập nhật.
-- Runbook đã thử trong môi trường phù hợp.
-- Người thực hiện, người quyết định dừng và người hỗ trợ đã được bố trí.
-- Phương án truy cập khẩn cấp được kiểm chứng.
-- Không vướng thời kỳ đóng băng thay đổi hoặc xung đột với đợt triển khai khác.
+- Owner confirms scope and acceptance scenarios.
+- Connectivity and required technical privileges tested.
+- Consumers cataloged with update plans.
+- Runbook tested in an appropriate environment.
+- Executors, stop decision-maker, and support staff assigned.
+- Emergency access plan verified.
+- No change freezes or conflicting deployments.
 
-Một ô đánh dấu “ready” do riêng đội PAM điền không thay thế xác nhận của các đội có hệ thống chịu tác động.
+A "ready" checkbox filled solely by the PAM team does not substitute for confirmation from teams owning impacted systems.
 
-## 5. Xử lý phụ thuộc trước khi chốt wave
+## 5. Resolve Dependencies Before Locking Waves
 
-### 5.1. Lập đồ thị phụ thuộc ở mức đủ dùng
+### 5.1. Build a Fit-for-Purpose Dependency Graph
 
-Một sơ đồ nhỏ thường giúp phát hiện việc không thể làm độc lập:
+A small diagram often catches items that cannot be executed independently:
 
 ```mermaid
 flowchart LR
-    A[Chuẩn bị kết nối và chính sách PAM] --> B[Kiểm thử luồng truy cập]
-    B --> C[Chuyển đường quản trị tương tác]
-    D[Kiểm kê consumer của credential dịch vụ] --> E[Chuẩn bị consumer lấy credential mới]
-    E --> F[Cutover credential dịch vụ]
-    F --> G[Kiểm tra consumer và tác vụ định kỳ]
-    G --> H[Đóng đường truy cập cũ theo kế hoạch]
+    A[Prepare PAM connectivity and policies] --> B[Test access flows]
+    B --> C[Transition interactive admin paths]
+    D[Inventory service credential consumers] --> E[Prepare consumers for new retrieval]
+    E --> F[Cut over service credential]
+    F --> G[Verify consumers and scheduled tasks]
+    G --> H[Close legacy access paths per plan]
 ```
 
-Sơ đồ minh họa quan hệ trước sau; nó không yêu cầu mọi ứng dụng phải có cùng quy trình.
+The diagram illustrates prerequisite relationships; it does not require every application to follow the exact same process.
 
-Với mỗi cạnh, ghi rõ ý nghĩa:
+For each edge, state its meaning clearly:
 
-| Loại quan hệ | Cách xử lý trong kế hoạch |
+| Relationship Type | Plan Handling |
 |---|---|
-| A phải sẵn sàng trước B | Đặt A ở công việc chuẩn bị hoặc wave trước B |
-| A và B cần chuyển trạng thái nhất quán | Tạo nhóm phối hợp và runbook có điểm kiểm soát |
-| A và B dùng chung nguồn lực hỗ trợ | Tránh triển khai đồng thời vượt sức đội hỗ trợ |
-| A và B là các thành phần dự phòng | Chọn thứ tự giữ khả năng phục hồi; không làm mất cả hai đường cùng lúc |
-| A liên quan B nhưng hoạt động độc lập | Có thể tách wave nếu đã kiểm chứng giả định độc lập |
+| A must be ready before B | Put A in prep work or an earlier wave than B |
+| A and B must transition state consistently | Create a coordinated group and checkpointed runbook |
+| A and B share support resources | Avoid simultaneous deployment exceeding support capacity |
+| A and B are redundant components | Order transitions to retain recoverability; never break both paths at once |
+| A relates to B yet operates independently | Can split waves once independence assumption is verified |
 
-### 5.2. Gom nhóm liên kết chặt, nhưng không mở rộng vô hạn
+### 5.2. Group Tightly Coupled Items Without Unbounded Expansion
 
-Giả sử `svc-report` có ba consumer phải cập nhật trong cùng một cutover để tránh dùng credential không còn hợp lệ. Ba consumer này tạo thành một nhóm phối hợp chặt.
+Suppose `svc-report` has three consumers that must update in the same cutover to avoid invalid credentials. These three consumers form a tightly coupled group.
 
-Nhưng hệ thống báo cáo còn lấy dữ liệu từ nhiều nguồn khác. Điều đó không có nghĩa toàn bộ kho dữ liệu phải chuyển vào cùng wave. Chỉ gom những thành phần mà thay đổi của một bên làm bên còn lại không thể đáp ứng điều kiện nghiệm thu.
+Yet the reporting system pulls data from many other sources. That does not mean the entire data warehouse must move into the same wave. Group only components where changing one side prevents the other from meeting acceptance criteria.
 
-Nếu nhóm liên kết quá lớn, cần một thiết kế chuẩn bị để giảm độ gắn kết: tách danh tính, đổi cách consumer lấy secret hoặc chia luồng sử dụng. Đây là thay đổi kiến trúc có chủ sở hữu và kiểm thử riêng; người lập wave không được giả định việc tách đã có sẵn.
+If a coupled group grows too large, prep design is needed to reduce coupling: splitting identities, changing secret retrieval methods, or dividing usage flows. That is an architectural change with its own owner and tests; wave planners must not assume decoupling already exists.
 
-### 5.3. Tránh phụ thuộc vòng bằng giả định ngầm
+### 5.3. Avoid Circular Dependencies from Hidden Assumptions
 
-Ví dụ:
+Example:
 
-- PAM cần một đường quản trị để khôi phục thành phần của chính nó.
-- Đường quản trị đó lại yêu cầu toàn bộ PAM đang hoạt động.
-- Không có đường khẩn cấp đã thử ngoài chuỗi phụ thuộc này.
+- PAM needs an administrative path to recover its own components.
+- That administrative path requires all of PAM to be functioning.
+- No tested emergency path exists outside this dependency chain.
 
-Nếu đưa các thành phần vào cùng wave mà không giải quyết vòng phụ thuộc, lỗi PAM có thể đồng thời làm mất đường khôi phục. Kế hoạch phải xác định một cơ chế phục hồi được quản lý độc lập với điểm lỗi đang xét, có kiểm soát cấp quyền, ghi nhận sử dụng và quy trình hậu kiểm.
+Putting those components into the same wave without breaking the cycle means a PAM failure can simultaneously destroy recovery access. The plan must establish an independently managed recovery mechanism outside the failure domain under review, with authorization controls, usage logging, and post-use review.
 
-Không dùng tài khoản đặc quyền “giấu riêng” làm giải pháp. Đường phục hồi cũng phải có owner, chính sách bảo vệ và bằng chứng kiểm thử.
+Do not use "secretly stashed" privileged accounts as a solution. Recovery paths also require owners, protection policies, and test evidence.
 
-## 6. Quy trình xây dựng danh sách wave
+## 6. Process for Building the Wave Schedule
 
-### Bước 1 — Chốt mục tiêu kiểm soát và đơn vị nghiệm thu
+### Step 1 — Lock Control Objectives and Acceptance Units
 
-Ghi mục tiêu thành hành vi có thể quan sát:
-
-```text
-Không đủ: Đưa tài khoản vào PAM.
-
-Cụ thể hơn:
-- Người quản trị dùng danh tính cá nhân để yêu cầu truy cập.
-- Quyền được giới hạn theo phạm vi và thời gian đã phê duyệt.
-- Truy cập tới tài nguyên đúng đường được kiểm soát.
-- Thu hồi quyền và hết hạn được kiểm tra theo thiết kế.
-- Bằng chứng phiên hoặc sự kiện được thu thập theo chính sách.
-- Đường truy cập cũ được xử lý và đối chiếu.
-```
-
-JIT, JEA, vault, rotation và ghi phiên không phải một gói bắt buộc giống nhau cho mọi tài khoản. Chọn kiểm soát phù hợp với kiểu sử dụng và khả năng tích hợp đã xác minh, rồi thể hiện rõ phần nào thuộc wave.
-
-### Bước 2 — Áp dụng các điều kiện bắt buộc
-
-Trước khi chấm điểm, lọc các điều kiện không được bù trừ:
-
-- Không có owner chịu trách nhiệm.
-- Phụ thuộc quan trọng chưa được xác minh.
-- Chưa có phương án khôi phục khả thi.
-- Chưa thử luồng nghiệp vụ cần nghiệm thu.
-- Chưa có cách cấp và thu hồi quyền theo thiết kế.
-- Cửa sổ thay đổi không đủ thời gian thao tác, kiểm tra và dự phòng.
-
-Các đơn vị chưa đạt nằm trong danh sách chuẩn bị. Có thể ưu tiên xử lý chúng, nhưng chưa cam kết cutover.
-
-Điểm rủi ro cao không được bù cho việc thiếu đường khôi phục. Đây là lý do cần tách điều kiện bắt buộc khỏi điểm ưu tiên.
-
-### Bước 3 — Tạo các nhóm kỹ thuật và phụ thuộc
-
-Phân các đơn vị đã đủ thông tin thành nhóm có runbook tương đồng. Sau đó bổ sung ràng buộc từ đồ thị phụ thuộc và khả năng hỗ trợ.
-
-Kết quả có thể là:
-
-- Nhóm quản trị SSH tương tác, ít phụ thuộc consumer.
-- Nhóm tài khoản dịch vụ với consumer đã hỗ trợ cơ chế lấy secret mới.
-- Nhóm automation cần triển khai adapter trước.
-- Nhóm vendor access có lịch bảo trì và đội hỗ trợ riêng.
-- Nhóm hệ thống cũ cần một phương án ngoại lệ có thời hạn.
-
-Mỗi nhóm vẫn cần chia tiếp theo mức ảnh hưởng và môi trường. Không gom production và thử nghiệm chỉ để đạt số lượng đẹp.
-
-### Bước 4 — Xếp thứ tự ưu tiên bằng dữ liệu
-
-Có thể dùng điểm để hỗ trợ so sánh những đơn vị đã qua điều kiện bắt buộc:
+Express goals as observable behaviors:
 
 ```text
-Điểm ưu tiên minh họa
-    = 0,45 × rủi ro bảo mật hiện tại
-    + 0,30 × giá trị kiểm soát đạt được
-    + 0,25 × mức sẵn sàng
+Insufficient: Put account into PAM.
+
+More specific:
+- Administrators use individual identities to request access.
+- Privileges are scoped to approved target and duration.
+- Access reaches resources via the controlled path.
+- Privilege revocation and expiration are tested per design.
+- Session or event evidence is collected per policy.
+- Legacy access paths are addressed and reconciled.
 ```
 
-Mỗi thành phần được đánh giá trên cùng thang 1–5 với mô tả cụ thể. Hệ số chỉ là ví dụ; không phải công thức chuẩn của PAM.
+JIT, JEA, vaulting, rotation, and session recording are not a single mandatory bundle for every account. Select controls matching usage pattern and verified integration capability, and clearly state which belong to the wave.
 
-Độ phức tạp triển khai và mức ảnh hưởng được dùng tiếp để thiết kế wave, không nên chỉ trừ vào điểm khiến mọi hệ thống khó tự động bị đẩy về cuối.
+### Step 2 — Apply Non-Compensable Mandatory Gates
 
-Một quyết định xếp thứ tự cần ghi cả lý do bằng lời:
+Before scoring, filter out non-negotiable blockers:
 
-> Đơn vị U-08 có rủi ro cao và consumer đã kiểm chứng. Đưa vào wave sớm sau pilot, nhưng tách batch nhỏ vì thuộc production và dùng lịch trực chuyên biệt.
+- No accountable owner.
+- Critical dependencies unverified.
+- No feasible recovery plan.
+- Acceptance business flows untested.
+- No mechanism to grant and revoke privileges per design.
+- Change window insufficient for execution, testing, and recovery buffer.
 
-### Bước 5 — Chọn pilot có tính đại diện
+Units failing gates stay in the preparation backlog. Their prep work can be prioritized, but cutover cannot be committed.
 
-Pilot cần đủ nhỏ để xử lý lỗi, nhưng đủ thực tế để tạo ra bài học có ích:
+A high risk score must not compensate for lacking a recovery path. This is why mandatory conditions are separated from priority scoring.
 
-- Có phương thức truy cập và chính sách tương tự nhóm sắp mở rộng.
-- Có owner tham gia trực tiếp.
-- Có kịch bản thất bại cần thử.
-- Có kiểm thử thu hồi và truy cập khẩn cấp.
-- Có cách quan sát kết quả từ phía dịch vụ, không chỉ phía PAM.
+### Step 3 — Form Technical and Dependency Cohorts
 
-Chỉ chọn máy lab không có người sử dụng có thể giúp kiểm tra kết nối, nhưng chưa kiểm tra được quy trình yêu cầu quyền, hỗ trợ người dùng hoặc tác động tới công việc vận hành.
+Group units with sufficient data into cohorts sharing similar runbooks. Then overlay constraints from the dependency graph and support capacity.
 
-Pilot cũng không tự chứng minh thiết kế phù hợp cho mọi nền tảng khác. Khi xuất hiện kiểu tích hợp mới, cần một pilot hoặc batch xác nhận riêng cho kiểu đó.
+Results may look like:
 
-### Bước 6 — Đặt kích thước wave và các batch
+- Interactive SSH admin cohort with minimal consumer dependencies.
+- Service account cohort whose consumers already support the new secret retrieval mechanism.
+- Automation cohort needing an adapter deployed first.
+- Vendor access cohort with dedicated maintenance schedules and support teams.
+- Legacy systems cohort requiring time-bounded exception plans.
 
-Kích thước phải phù hợp với nhiều giới hạn đồng thời: công suất triển khai, khả năng kiểm thử, hỗ trợ ứng dụng, thời gian khôi phục và phạm vi gián đoạn chấp nhận được.
+Each cohort still requires subdivision by impact and environment. Do not mix production and test just to reach neat batch counts.
 
-Không sử dụng số lượng tài khoản như thước đo duy nhất. Có thể quy đổi khối lượng thành đơn vị công việc ước lượng, nhưng phải hiệu chỉnh bằng dữ liệu từ các wave trước.
+### Step 4 — Prioritize Using Data
 
-### Bước 7 — Chốt gate, runbook và người quyết định
-
-Mỗi wave cần có:
-
-- Điều kiện bắt đầu.
-- Điều kiện chuyển từ batch này sang batch tiếp theo.
-- Tiêu chí nghiệm thu.
-- Điều kiện tạm dừng hoặc rollback.
-- Người có quyền quyết định và người thay thế.
-- Danh sách bằng chứng phải thu thập.
-- Thời gian quan sát sau cutover.
-- Cách xử lý các đơn vị chưa hoàn thành.
-
-Không để các quyết định này chỉ xuất hiện khi sự cố đã xảy ra.
-
-## 7. Xác định kích thước wave bằng năng lực thực tế
-
-### 7.1. Tính theo cửa sổ thay đổi
-
-Giả sử một cửa sổ có 240 phút. Cần giữ:
-
-- 30 phút kiểm tra trước thay đổi.
-- 45 phút kiểm tra dịch vụ và thu thập bằng chứng cuối cửa sổ.
-- 45 phút dự phòng khôi phục.
-- 120 phút còn lại cho triển khai và kiểm tra từng batch.
-
-Nếu một đơn vị cùng loại cần trung bình 15 phút xử lý trong điều kiện đã diễn tập, một luồng thực thi có thể đáp ứng tối đa lý thuyết 8 đơn vị:
+Scoring can help compare units that passed mandatory gates:
 
 ```text
-120 phút / 15 phút mỗi đơn vị = 8 đơn vị
+Illustrative priority score
+    = 0.45 x current security risk
+    + 0.30 x control value gained
+    + 0.25 x readiness level
 ```
 
-Đây chưa phải cam kết wave 8 đơn vị. Cần xét thêm nguồn lực và giới hạn ảnh hưởng.
+Evaluate each component on the same 1–5 scale with explicit rubrics. Weights are illustrative only, not a universal PAM formula.
 
-### 7.2. Lấy giới hạn chặt nhất
+Deployment complexity and impact are used next to shape wave design, rather than penalizing scores so heavily that hard-to-automate systems get pushed to the end.
 
-Giả sử cùng một loại đơn vị:
+A prioritization decision must record written rationale:
 
-| Ràng buộc | Năng lực cho cửa sổ đang xét |
+> Unit U-08 has high risk and verified consumers. Placed in an early wave after pilot, split into a small batch because it is production and uses a specialized on-call schedule.
+
+### Step 5 — Select a Representative Pilot
+
+A pilot must be small enough to handle failures, yet realistic enough to generate useful lessons:
+
+- Uses access methods and policies similar to the expansion cohort.
+- Has direct owner participation.
+- Has failure scenarios to test.
+- Includes revocation and emergency access testing.
+- Observes results from the service side, not just PAM's side.
+
+Selecting only unused lab hosts tests connectivity, but fails to test access request workflows, user support, or operational impact.
+
+A pilot also does not automatically validate the design for other platforms. Whenever a new integration pattern appears, run a dedicated pilot or validation batch for that pattern.
+
+### Step 6 — Size Waves and Batches
+
+Sizing must fit multiple simultaneous limits: deployment capacity, test capacity, application support, recovery time, and acceptable outage scope.
+
+Do not use account count as the sole metric. Work may be normalized into estimated effort units, calibrated with actual data from earlier waves.
+
+### Step 7 — Lock Gates, Runbooks, and Decision Makers
+
+Each wave needs:
+
+- Entry criteria.
+- Batch-to-batch progression criteria.
+- Acceptance criteria.
+- Pause or rollback triggers.
+- Authorized decision maker and backup.
+- Required evidence checklist.
+- Post-cutover observation duration.
+- Handling plan for incomplete units.
+
+Do not invent these decisions only after an incident occurs.
+
+## 7. Sizing Waves by Real Capacity
+
+### 7.1. Calculate Against the Change Window
+
+Suppose a change window is 240 minutes. Reserve:
+
+- 30 minutes for pre-change checks.
+- 45 minutes for end-of-window service checks and evidence collection.
+- 45 minutes for recovery buffer.
+- 120 minutes remaining for batch deployment and testing.
+
+If one unit of the same type takes an average of 15 minutes in rehearsed conditions, one execution stream theoretically supports at most 8 units:
+
+```text
+120 minutes / 15 minutes per unit = 8 units
+```
+
+This is not yet a commitment to an 8-unit wave. Resource capacity and blast-radius limits must also be checked.
+
+### 7.2. Take the Tightest Constraint
+
+Suppose for the same unit type:
+
+| Constraint | Capacity in Current Window |
 |---|---:|
-| Đội PAM triển khai và kiểm tra kỹ thuật | 8 đơn vị |
-| Đội ứng dụng nghiệm thu | 5 đơn vị |
-| Đội hỗ trợ xác minh người dùng | 6 đơn vị |
-| Phạm vi ảnh hưởng được chấp thuận | 4 đơn vị |
+| PAM team deployment and technical checks | 8 units |
+| Application team acceptance | 5 units |
+| Support team user verification | 6 units |
+| Approved blast radius | 4 units |
 
-Kích thước wave không vượt 4 đơn vị nếu muốn đáp ứng tất cả các ràng buộc. Có thể chia thành hai batch, mỗi batch 2 đơn vị, với điểm kiểm tra ở giữa.
+Wave size must not exceed 4 units to satisfy all constraints. It can split into two batches of 2 units each, with a checkpoint in between.
 
-Cách lấy giá trị nhỏ nhất chỉ dùng được khi các con số đang đo cùng loại đơn vị. Không so trực tiếp “8 tài khoản tương tác” với “5 ứng dụng có 20 consumer” rồi coi đó là cùng năng lực.
+Taking the minimum works only when figures measure the same unit type. Do not directly compare "8 interactive accounts" against "5 apps with 20 consumers" and treat them as equal capacity.
 
-### 7.3. Chừa năng lực xử lý sai lệch
+### 7.3. Reserve Capacity for Variance
 
-Lịch sử wave trước có thể cho thấy thời gian trung bình 15 phút nhưng một số trường hợp cần 40 phút. Nếu kế hoạch chỉ dùng trung bình, cửa sổ sẽ dễ hết trước khi hoàn thành kiểm tra.
+History from prior waves may show a 15-minute average while some cases took 40 minutes. Planning solely on the average risks exhausting the window before testing completes.
 
-Cần dùng dữ liệu về độ biến thiên, các lỗi lặp lại và thời gian hỗ trợ thực tế để chọn dự phòng. Sau một wave có nhiều lỗi phụ thuộc, nên giảm phạm vi hoặc sửa runbook trước khi tăng tốc.
+Use variance data, recurring errors, and real support time to size buffers. After a wave with multiple dependency errors, reduce scope or refine the runbook before accelerating.
 
-Không tự tăng mức song song chỉ vì còn nhiều tài khoản chờ. Song song làm giảm thời gian lịch trong một số trường hợp nhưng cũng tăng số sự cố đội hỗ trợ phải xử lý cùng lúc.
+Do not increase parallelism merely because many accounts remain in the backlog. Parallelism reduces calendar time in some cases, yet increases concurrent incidents support teams must handle.
 
-## 8. Ví dụ phân nhóm cho một tổ chức giả định
+## 8. Grouping Example for a Hypothetical Organization
 
-Một tổ chức có các nhóm đơn vị sau. “Đơn vị” trong bảng là cụm truy cập hoặc cụm credential cùng consumer đã được định nghĩa, không phải số tài khoản thô.
+An organization has the following unit groups. "Unit" in the table is a defined access or credential-plus-consumer cluster, not a raw account count.
 
-| Nhóm | Phạm vi | Mức ảnh hưởng | Tình trạng chính |
+| Group | Scope | Impact Level | Key Status |
 |---|---|---|---|
-| A | 6 đơn vị SSH tương tác ở môi trường kiểm thử | Thấp | Owner rõ, đường truy cập và phương án phục hồi đã thử |
-| B | 12 đơn vị SSH tương tác ở production | Trung bình | Cùng kiểu tích hợp A, cần hai đội ứng dụng nghiệm thu |
-| C | 3 đơn vị credential cho tác vụ báo cáo | Cao | Đã biết consumer, cần quan sát tác vụ theo lịch |
-| D | 2 đơn vị automation của hệ thống cũ | Cao | Còn vị trí lưu credential chưa xác minh |
-| E | 4 đơn vị vendor access theo lịch bảo trì | Trung bình | Có thời hạn truy cập và yêu cầu hỗ trợ ngoài giờ |
+| A | 6 interactive SSH units in test environment | Low | Clear owners, access and recovery paths tested |
+| B | 12 interactive SSH units in production | Medium | Same integration pattern as A; needs two app teams for acceptance |
+| C | 3 credential units for reporting tasks | High | Consumers known; scheduled tasks need observation |
+| D | 2 automation units on legacy systems | High | Unverified credential storage locations remain |
+| E | 4 vendor access units on maintenance schedule | Medium | Time-bounded access; requires after-hours support |
 
-Một cách phân nhóm hợp lý:
+A reasonable grouping plan:
 
-| Giai đoạn | Phạm vi đề xuất | Lý do và điều kiện |
+| Phase | Proposed Scope | Rationale and Conditions |
 |---|---|---|
-| Chuẩn bị | Kết nối, chính sách, inventory, đường khôi phục; giải quyết dữ liệu của D | Làm rõ điều kiện trước khi đặt ngày cutover |
-| Wave 1 — pilot | 2 đơn vị thuộc A | Xác nhận luồng yêu cầu, truy cập, thu hồi, quan sát và hỗ trợ |
-| Wave 2 | 4 đơn vị còn lại của A và một batch nhỏ thuộc B theo cửa sổ riêng | Kiểm chứng runbook lặp lại, rồi xác nhận khác biệt production |
-| Wave 3 | Phần B đã sẵn sàng, chia theo đội ứng dụng và giới hạn ảnh hưởng | Mở rộng mẫu đã kiểm chứng |
-| Wave 4 | C, chia theo cụm consumer và lịch chạy tác vụ | Không dùng kết quả SSH tương tác để thay kiểm thử rotation dịch vụ |
-| Wave 5 | E theo cửa sổ nhà cung cấp và đội hỗ trợ | Có thử hết hạn, thu hồi và quy trình hỗ trợ |
-| Chưa chốt cutover | D | Ưu tiên làm rõ phụ thuộc; đưa vào wave sau khi đạt gate |
+| Preparation | Connectivity, policies, inventory, recovery paths; resolve D's data | Clarify conditions before setting cutover dates |
+| Wave 1 — pilot | 2 units from A | Validate request, access, revocation, observability, and support flows |
+| Wave 2 | Remaining 4 units of A and one small batch of B in separate window | Verify repeatable runbook, then confirm production differences |
+| Wave 3 | Ready units of B, split by app team and blast-radius cap | Scale the verified pattern |
+| Wave 4 | C, split by consumer cluster and task schedules | Do not use interactive SSH results to substitute for service rotation tests |
+| Wave 5 | E aligned with vendor and support windows | Test expiration, revocation, and support workflows |
+| Cutover uncommitted | D | Prioritize dependency clarification; schedule into wave after passing gates |
 
-Wave 4 hoặc Wave 5 có thể được đưa lên sớm hơn nếu đủ điều kiện và có đội hỗ trợ độc lập. Số wave không phải một lịch tuyến tính bất biến; các phụ thuộc và giới hạn nguồn lực mới quyết định việc nào có thể làm song song.
+Wave 4 or Wave 5 may move earlier if prerequisites are met and independent support teams exist. Wave numbers are not an immutable linear schedule; dependencies and resource limits determine what can run in parallel.
 
-### 8.1. Vì sao không gom B và C?
+### 8.1. Why Not Combine B and C?
 
-B là truy cập tương tác, còn C ảnh hưởng consumer chạy nền. Cần các kiểu xác minh khác nhau:
+B is interactive access, while C affects background consumers. Different verifications are required:
 
-- Với B: yêu cầu quyền, kết nối, ánh xạ danh tính, phạm vi quyền, thu hồi và bằng chứng phiên.
-- Với C: consumer lấy được credential hiện hành, cập nhật đồng bộ, retry không tạo khóa tài khoản và tác vụ định kỳ chạy thành công.
+- For B: access request, connection, identity mapping, privilege scope, revocation, and session evidence.
+- For C: consumers retrieve current credentials, update consistently, retries avoid lockouts, and scheduled tasks succeed.
 
-Gộp B và C chỉ vì cùng production sẽ tạo ra wave có runbook và điều kiện nghiệm thu không đồng nhất.
+Merging B and C simply because both are production creates a wave with inconsistent runbooks and acceptance criteria.
 
-### 8.2. Vì sao D không được biến mất khỏi kế hoạch?
+### 8.2. Why Must D Not Disappear from the Plan?
 
-Chưa chốt cutover không có nghĩa bỏ D khỏi chương trình. D cần một owner và mốc hoàn thành công việc chuẩn bị:
+Leaving cutover uncommitted does not remove D from the program. D needs an owner and prep completion milestones:
 
 ```text
 D-01:
-  Việc còn thiếu: xác minh consumer dự phòng và nơi cấu hình credential.
-  Owner xử lý: đội ứng dụng hệ thống cũ.
-  Bằng chứng cần có: danh sách consumer được xác nhận và diễn tập cập nhật.
-  Biện pháp tạm thời: theo quyết định quản trị rủi ro có thời hạn.
-  Ngày đánh giá lại: được ghi trong kế hoạch.
+  Missing items: verify standby consumer and credential config location.
+  Remediation owner: legacy system application team.
+  Required evidence: confirmed consumer list and update rehearsal.
+  Interim measure: per time-bounded risk management decision.
+  Review date: recorded in the plan.
 ```
 
-Nếu chỉ dùng KPI “tỷ lệ tài khoản đã onboard”, đội triển khai có thể hoàn thành các phần dễ và bỏ lại phần rủi ro nhất. Danh sách chưa sẵn sàng phải được theo dõi công khai trong phạm vi quản trị dự án.
+Relying solely on the KPI "percentage of accounts onboarded" tempts teams to finish easy items and leave the highest-risk items behind. Unready lists must be tracked transparently under project governance.
 
-## 9. Manifest cho một wave
+## 9. Manifest for a Wave
 
-Một manifest giúp gắn phạm vi, bằng chứng và quyết định vào cùng một tài liệu. Ví dụ dưới đây là cấu trúc minh họa cho bài học, không phải schema bắt buộc của một sản phẩm PAM.
+A manifest binds scope, evidence, and decisions into one document. The example below is an illustrative structure for this lesson, not a mandatory schema of a PAM product.
 
 ```yaml
 waveId: PAM-W03
-purpose: Chuyển truy cập quản trị SSH của nhóm ứng dụng nội bộ
+purpose: Transition administrative SSH access for internal application group
 environment: production
 changeRef: CHG-DEMO-030
 
@@ -490,278 +490,278 @@ gates:
   closureEvidenceRef: evidence/PAM-W03/closure
 ```
 
-Các tham chiếu phải trỏ tới bằng chứng và runbook thật trong hệ thống được tổ chức lựa chọn. Không sử dụng một chuỗi “pass” trong manifest như bằng chứng tự thân.
+References must point to real evidence and runbooks in the organization's chosen systems. Do not use a `"pass"` string inside a manifest as self-proving evidence.
 
-Manifest nên có phiên bản hoặc lịch sử thay đổi. Sau khi chốt phạm vi, thêm một đơn vị cần được đánh giá tác động tới phụ thuộc, kiểm thử, hỗ trợ và khả năng khôi phục; không thêm chỉ bằng cách sửa danh sách cuối ngày.
+Manifests should be versioned or have change history. After locking scope, adding a unit requires assessing impact on dependencies, testing, support, and recoverability; do not add units via last-minute list edits.
 
-## 10. Gate triển khai và tiêu chí tạm dừng
+## 10. Deployment Gates and Stop Criteria
 
-### 10.1. Gate vào wave
+### 10.1. Wave Entry Gate
 
-Trước cutover, kiểm tra tối thiểu các mục đã được xác định trong thiết kế:
+Before cutover, verify at minimum the items defined in design:
 
-- Phạm vi và owner được xác nhận.
-- Kết nối tới tài nguyên đích và tới hệ thống bằng chứng hoạt động.
-- Chính sách truy cập đã kiểm tra bằng các tình huống được phép và bị từ chối.
-- Consumer và phụ thuộc đã được xử lý.
-- Quy trình rotation hoặc thay đổi credential đã diễn tập nếu thuộc phạm vi.
-- Đường khẩn cấp và runbook khôi phục sẵn sàng.
-- Đội ứng dụng có mặt và có tiêu chí kiểm tra dịch vụ.
-- Không có xung đột thay đổi ảnh hưởng giả định của runbook.
+- Scope and owners confirmed.
+- Connectivity to target resources and evidence systems works.
+- Access policies tested with permitted and denied scenarios.
+- Consumers and dependencies resolved.
+- Rotation or credential-change workflow rehearsed if in scope.
+- Emergency path and recovery runbook ready.
+- Application team present with service test criteria.
+- No conflicting changes affecting runbook assumptions.
 
-Một mục chưa đạt cần có quyết định xử lý rõ. Nếu đó là điều kiện bắt buộc, không được chuyển thành “sẽ kiểm tra sau”.
+An unmet item needs an explicit resolution decision. If it is a mandatory prerequisite, do not convert it to "test later."
 
-### 10.2. Gate giữa các batch
+### 10.2. Inter-Batch Gate
 
-Một batch chỉ mở đường cho batch tiếp theo nếu các kiểm tra của nó đạt yêu cầu:
-
-```text
-Kết nối thành công
-    + thực hiện được công việc được phép
-    + từ chối được việc ngoài phạm vi theo thiết kế
-    + không có lỗi dịch vụ mới chưa giải thích
-    + thu thập được bằng chứng cần thiết
-    + còn đủ thời gian dự phòng khôi phục
-```
-
-Nếu thời gian còn lại chỉ đủ triển khai nhưng không đủ kiểm tra và khôi phục, cần dừng mở rộng dù batch trước thành công.
-
-### 10.3. Tiêu chí tạm dừng phải quan sát được
-
-Ví dụ các điều kiện cần dừng để đánh giá:
-
-- Không gắn được phiên với danh tính yêu cầu truy cập.
-- Consumer quan trọng xác thực thất bại sau đổi credential.
-- Mất đường quản trị cả thành phần chính và dự phòng.
-- Có truy cập ngoài phạm vi được phê duyệt.
-- Bằng chứng bắt buộc không được thu thập.
-- Xuất hiện phụ thuộc chưa được khai báo.
-- Không còn đủ thời gian thực hiện phương án khôi phục.
-
-Tùy điều kiện, quyết định có thể là sửa tại chỗ trong phạm vi runbook, rollback một batch hoặc dừng toàn wave. Không phải lỗi nào cũng cần rollback tất cả, nhưng không được tiếp tục mở rộng khi chưa hiểu phạm vi tác động.
-
-Các ngưỡng định lượng như số lỗi hoặc thời gian mất kết nối cần gắn với mức quan trọng của hệ thống. Không sử dụng một tỷ lệ lỗi chung để chấp nhận việc một dịch vụ trọng yếu đã ngừng hoạt động.
-
-## 11. Thiết kế rollback cho migration PAM
-
-### 11.1. Rollback không chỉ là khôi phục cấu hình
-
-Một thay đổi PAM có thể tác động đồng thời:
-
-- Chính sách cấp quyền.
-- Phương thức kết nối.
-- Credential trên tài nguyên đích.
-- Cấu hình consumer.
-- Bộ nhớ đệm của ứng dụng.
-- Đường mạng hoặc quy tắc chặn truy cập cũ.
-
-Vì vậy, runbook cần xác định trạng thái hiện tại của từng thành phần trước khi chọn hành động khôi phục.
-
-Nếu credential trên đích đã đổi, chép lại file cấu hình cũ có thể đưa consumer về một giá trị không còn hợp lệ. Khôi phục cấu hình và khôi phục khả năng xác thực là hai việc phải được kiểm tra cùng nhau.
-
-### 11.2. Phục hồi an toàn sau rotation
-
-Giả sử cutover gồm:
+One batch clears the way for the next only if its checks pass:
 
 ```text
-T0: Consumer dùng credential C0.
-T1: Credential trên đích được thay đổi sang C1.
-T2: Consumer được cập nhật để sử dụng C1.
-T3: Kiểm tra nghiệp vụ.
+Connection succeeds
+    + permitted work executes properly
+    + out-of-scope work denied per design
+    + no unexplained new service errors
+    + required evidence collected
+    + sufficient recovery buffer remains
 ```
 
-Nếu T2 chỉ thành công một phần, cần biết consumer nào đã chuyển và credential nào đang có hiệu lực trên đích. Không được giả định C0 vẫn dùng được.
+If remaining time suffices only for deployment without testing and recovery, halt expansion even if the prior batch succeeded.
 
-Một phương án phục hồi có thể là cập nhật các consumer còn lại tới trạng thái credential hiện hành. Phương án khác có thể cần một thay đổi credential mới được phối hợp. Lựa chọn phải dựa trên cơ chế hỗ trợ thực tế, trạng thái hệ thống và runbook đã được thử.
+### 10.3. Stop Criteria Must Be Observable
 
-Không hứa hẹn có thể “đổi lại mật khẩu cũ” trong mọi trường hợp. Chính sách lịch sử mật khẩu, cơ chế của hệ thống đích hoặc yêu cầu bảo mật có thể làm hành động đó không phù hợp.
+Example conditions requiring pause and evaluation:
 
-### 11.3. Không sử dụng bypass không thời hạn làm rollback
+- Unable to attribute session to the requesting identity.
+- Critical consumer fails authentication after credential change.
+- Loss of administrative access to both primary and standby components.
+- Access occurs outside approved scope.
+- Mandatory evidence not collected.
+- Undeclared dependency surfaces.
+- Insufficient time remains to execute recovery plan.
 
-Nếu phương án phục hồi cần mở lại một đường truy cập cũ, phải quy định:
+Depending on conditions, the decision may be in-place remediation within runbook scope, rolling back one batch, or halting the whole wave. Not every error requires rolling back everything, yet expansion must stop until blast radius is understood.
 
-- Ai phê duyệt và ai được sử dụng.
-- Phạm vi tài nguyên và thời hạn hiệu lực.
-- Cách ghi nhận truy cập.
-- Cách đóng lại đường đó.
-- Ai xác nhận hoàn tất sau phục hồi.
+Quantitative thresholds like error counts or outage duration must tie to system criticality. Do not use a generic error percentage to accept a critical service going down.
 
-Một đường bypass được mở trong sự cố nhưng không đóng lại sẽ làm giảm giá trị của toàn bộ wave. Theo dõi nó như một hạng mục chưa hoàn thành cho tới khi được xử lý hoặc chuyển thành ngoại lệ có trách nhiệm và thời hạn rõ ràng.
+## 11. Designing Rollback for PAM Migration
 
-### 11.4. Không ngắt đường cứu hộ trước khi đường mới được kiểm chứng
+### 11.1. Rollback Is Not Just Restoring Configs
 
-Thứ tự thay đổi phải giữ một khả năng phục hồi được quản lý phù hợp trong suốt quá trình. Tuy nhiên, cũng không để hai đường truy cập tồn tại vô thời hạn mà không kiểm soát.
+A PAM change can simultaneously affect:
 
-Kế hoạch cần một mốc đóng đường cũ và một kiểm tra xác nhận sau đó. Với hệ thống dự phòng, chuyển đổi theo thứ tự không làm mất khả năng quản trị của toàn cụm nếu một thành phần gặp lỗi.
+- Authorization policies.
+- Connection methods.
+- Credentials on target resources.
+- Consumer configurations.
+- Application caches.
+- Network paths or rules blocking legacy access.
 
-## 12. Quan sát sau cutover và nghiệm thu wave
+Therefore, runbooks must determine the current state of each component before choosing recovery actions.
 
-### 12.1. Chọn thời gian quan sát theo hành vi thực
+If the credential on the target has already changed, restoring an old config file may revert consumers to an invalid value. Restoring configurations and restoring authentication capability must be verified together.
 
-Một phiên quản trị tương tác thường cho kết quả sớm. Một credential dùng bởi tác vụ cuối tuần có thể chưa được kiểm chứng nếu chỉ quan sát 30 phút sau thay đổi.
+### 11.2. Safe Recovery After Rotation
 
-Cần lập danh sách các hoạt động phải diễn ra:
+Suppose cutover consists of:
 
-- Đăng nhập và công việc quản trị thông thường.
-- Thu hồi hoặc hết hạn quyền.
-- Lần rotation thuộc thiết kế nghiệm thu.
-- Khởi động lại consumer nếu đó là lúc credential được đọc lại.
-- Tác vụ định kỳ quan trọng.
-- Chuyển đổi sang thành phần dự phòng khi có trong kế hoạch kiểm thử.
+```text
+T0: Consumers use credential C0.
+T1: Credential on target changes to C1.
+T2: Consumers update to use C1.
+T3: Business verification.
+```
 
-Không nhất thiết chờ mọi lịch chạy tự nhiên nếu có thể kiểm thử tương đương một cách được chấp thuận. Nhưng phải chứng minh phép thử phản ánh đúng hành vi cần xác minh.
+If T2 succeeds only partially, determine which consumers switched and which credential is currently active on the target. Do not assume C0 still works.
 
-### 12.2. Kết hợp tín hiệu từ PAM và từ dịch vụ
+One recovery option may be updating remaining consumers to the current credential state. Another may require a coordinated new credential change. The choice must reflect actual supported mechanisms, system state, and tested runbooks.
 
-Một bảng điều khiển PAM xanh không chứng minh ứng dụng khỏe. Nghiệm thu cần dữ liệu từ cả hai phía:
+Do not promise "reverting to the old password" in all cases. Password history policies, target mechanisms, or security rules may make that inappropriate.
 
-| Phía kiểm tra | Ví dụ bằng chứng |
+### 11.3. Do Not Use Unbounded Bypasses as Rollback
+
+If recovery requires reopening a legacy access path, specify:
+
+- Who approves and who may use it.
+- Resource scope and validity deadline.
+- How access is logged.
+- How that path will be re-closed.
+- Who verifies completion post-recovery.
+
+A bypass opened during an incident and never closed undermines the entire wave. Track it as an open incomplete item until remediated or converted into an owned, time-bounded exception.
+
+### 11.4. Do Not Sever Rescue Paths Before New Paths Are Verified
+
+Transition order must preserve appropriately managed recovery capability throughout. Yet do not leave two uncontrolled access paths open indefinitely either.
+
+Plans need a milestone for closing legacy paths and a post-closure confirmation check. For redundant systems, sequence transitions so administrative capability for the entire cluster is never lost if one component fails.
+
+## 12. Post-Cutover Observation and Wave Acceptance
+
+### 12.1. Choose Observation Duration Based on Actual Behavior
+
+An interactive administrative session yields quick results. A credential used by a weekend job may remain untested if observed only 30 minutes post-change.
+
+List all activities that must occur:
+
+- Routine login and administrative tasks.
+- Privilege revocation or expiration.
+- Rotation cycles belonging to acceptance design.
+- Consumer restarts if that is when credentials reload.
+- Critical scheduled tasks.
+- Failover to standby components when included in the test plan.
+
+Waiting for every natural schedule is not always mandatory if an approved equivalent test exists. However, the test must prove it accurately reflects the behavior being verified.
+
+### 12.2. Combine Signals from PAM and Services
+
+A green PAM dashboard does not prove applications are healthy. Acceptance requires data from both sides:
+
+| Check Side | Evidence Example |
 |---|---|
-| Cấp quyền | Yêu cầu được phê duyệt đúng phạm vi và thời hạn |
-| Tài nguyên đích | Xác thực và thực thi thao tác đúng quyền |
-| Consumer | Kết nối thành công, tác vụ hoàn thành, không dùng credential cũ |
-| Dịch vụ | Các kiểm tra nghiệp vụ quan trọng đạt yêu cầu |
-| Thu hồi | Hành vi thu hồi được thử và giải thích theo cơ chế thiết kế |
-| Giám sát | Phiên, sự kiện và cảnh báo cần thiết có thể tra cứu |
-| Đường truy cập cũ | Đã đóng hoặc được quản lý như ngoại lệ có thời hạn |
+| Authorization | Request approved for exact scope and duration |
+| Target resource | Authenticates and executes operations with right privileges |
+| Consumer | Connects successfully, completes tasks, does not use old credential |
+| Service | Critical business checks pass |
+| Revocation | Revocation behavior tested and explained per designed mechanism |
+| Monitoring | Required sessions, events, and alerts are searchable |
+| Legacy access path | Closed or managed as a time-bounded exception |
 
-Hết hạn một quyền không mặc định đồng nghĩa mọi phiên đang mở đều bị kết thúc ngay. Cần kiểm tra cơ chế thực tế và ghi rõ hành vi được nghiệm thu.
+Expiring an entitlement does not automatically terminate all open sessions immediately. Verify actual mechanism behavior and record what was accepted.
 
-### 12.3. Phân loại kết quả của từng đơn vị
+### 12.3. Classify Outcomes per Unit
 
-Có thể sử dụng các trạng thái vận hành sau:
+Operational statuses can be used:
 
-- **Hoàn tất:** đạt toàn bộ tiêu chí nghiệm thu đã thống nhất.
-- **Đang quan sát:** cutover thành công nhưng còn kịch bản cần kiểm tra.
-- **Cần xử lý bổ sung:** tồn tại hạng mục chưa đạt, có owner và thời hạn.
-- **Đã rollback:** quay về trạng thái vận hành đã xác minh theo runbook.
-- **Hoãn:** chưa thực hiện cutover do gate không đạt.
+- **Completed:** met all agreed acceptance criteria.
+- **Observing:** cutover succeeded, yet remaining scenarios await verification.
+- **Remediation needed:** unmet items exist, with owner and deadline.
+- **Rolled back:** reverted to verified operational state per runbook.
+- **Deferred:** cutover not executed because entry gate failed.
 
-Các nhãn trên là ví dụ cho kế hoạch migration thực tế. Không nên đổi mọi trạng thái chưa hoàn tất thành “thành công có lưu ý” để làm đẹp báo cáo.
+These labels are examples for practical migration plans. Do not convert every incomplete status into "success with caveats" to polish reports.
 
-## 13. Chỉ số đánh giá chất lượng phân wave
+## 13. Metrics Evaluating Wave-Grouping Quality
 
-Số lượng tài khoản đã onboard cho biết tiến độ một phần, nhưng chưa đủ để đánh giá kết quả.
+Onboarded account counts show partial progress, yet do not evaluate outcomes.
 
-Nên theo dõi các chỉ số theo đúng phạm vi đã định nghĩa:
+Track metrics against the exact defined scope:
 
-| Chỉ số | Câu hỏi nó trả lời |
+| Metric | Question It Answers |
 |---|---|
-| Đơn vị đạt toàn bộ nghiệm thu / đơn vị thuộc phạm vi | Bao nhiêu đơn vị thực sự hoàn tất kiểm soát đích? |
-| Đơn vị hoãn do thiếu readiness | Công việc chuẩn bị có tạo được dữ liệu đáng tin không? |
-| Phụ thuộc chưa biết được phát hiện khi cutover | Inventory có bỏ sót những gì? |
-| Số lần rollback và nguyên nhân | Runbook hoặc thiết kế đang yếu ở đâu? |
-| Thời gian khôi phục đã quan sát | Dự phòng trong cửa sổ có đủ không? |
-| Đường bypass còn hiệu lực quá hạn | Kiểm soát mới có đang bị đi vòng không? |
-| Sự cố của consumer trong giai đoạn quan sát | Thử nghiệm credential và phụ thuộc có đầy đủ không? |
-| Tải hỗ trợ theo batch | Kích thước wave có vượt năng lực đội vận hành không? |
+| Units passing full acceptance / in-scope units | How many units actually achieved target controls? |
+| Units deferred for lack of readiness | Did preparation work produce reliable data? |
+| Unknown dependencies discovered at cutover | What did inventory miss? |
+| Rollback count and causes | Where are runbooks or designs weak? |
+| Observed recovery times | Are buffers within windows sufficient? |
+| Bypass paths active past deadline | Are new controls being bypassed? |
+| Consumer incidents during observation | Were credential and dependency tests adequate? |
+| Support load per batch | Did wave size exceed operational capacity? |
 
-Khi tính tỷ lệ, phải giữ rõ mẫu số. Không loại các đơn vị khó ra khỏi phạm vi chỉ để làm tăng phần trăm hoàn thành. Nếu phạm vi thay đổi có lý do, ghi nhận quyết định và công bố cách tính mới.
+When computing percentages, keep denominators transparent. Do not exclude hard units from scope just to boost completion percentages. If scope changes legitimately, record the decision and publish the updated calculation.
 
-Các chỉ số dùng để điều chỉnh wave sau. Nếu cùng một lỗi lặp lại, tăng số lượng triển khai sẽ khuếch đại lỗi thay vì tạo hiệu quả.
+Metrics guide adjustments for subsequent waves. If the same error repeats, scaling up deployment volume amplifies failures rather than efficiency.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-### Chia theo số tài khoản bằng nhau
+### Splitting by Equal Account Counts
 
-Hai wave có cùng 50 tài khoản nhưng một wave chỉ có quản trị tương tác, wave kia có nhiều consumer chạy nền. Khối lượng và rủi ro không tương đương.
+Two waves both have 50 accounts, yet one has only interactive administration while the other has many background consumers. Effort and risk are not equivalent.
 
-**Cách xử lý:** định nghĩa đơn vị chuyển đổi, ước lượng công sức và áp dụng giới hạn nghiệm thu, hỗ trợ, khôi phục.
+**Resolution:** define transition units, estimate effort, and apply acceptance, support, and recovery capacity limits.
 
-### Chọn toàn bộ hệ thống dễ cho nhiều wave đầu
+### Putting All Easy Systems into Many Early Waves
 
-Đội triển khai tạo tiến độ nhanh nhưng không học được cách xử lý ứng dụng trọng yếu hoặc phụ thuộc phức tạp.
+The deployment team generates fast progress yet learns nothing about handling critical apps or complex dependencies.
 
-**Cách xử lý:** pilot vừa sức, có tính đại diện; đồng thời ưu tiên công việc chuẩn bị cho các nhóm rủi ro cao.
+**Resolution:** keep pilots manageable yet representative; simultaneously prioritize preparation work for high-risk groups.
 
-### Đặt tất cả tài khoản quản trị cao nhất vào wave đầu
+### Putting All Highest-Privilege Accounts into the First Wave
 
-Mức quyền cao làm tăng nhu cầu kiểm soát, nhưng đưa toàn bộ vào một thay đổi chưa được kiểm chứng có thể mở rộng phạm vi sự cố.
+High privilege increases control urgency, yet putting all into an untested change can widen incident blast radius.
 
-**Cách xử lý:** áp dụng biện pháp tạm thời phù hợp, kiểm chứng đường khôi phục và chuyển theo nhóm nhỏ có chủ đích.
+**Resolution:** apply appropriate interim measures, verify recovery paths, and transition in deliberate small batches.
 
-### Gom toàn bộ hệ thống cùng nền tảng
+### Grouping All Systems of the Same Platform
 
-Cùng là Windows, Linux hoặc thiết bị mạng nhưng cách sử dụng credential và phụ thuộc có thể rất khác.
+Systems may all be Windows, Linux, or network devices, yet credential usage and dependencies can vary widely.
 
-**Cách xử lý:** phân nhóm theo kiểu truy cập và vòng đời credential, rồi xét nền tảng để tái sử dụng runbook.
+**Resolution:** group by access pattern and credential lifecycle, then consider platform to reuse runbooks.
 
-### Coi đưa vào vault là hoàn tất
+### Treating Vault Onboarding as Complete
 
-Credential đã được lưu nhưng consumer vẫn dùng bản cũ, quyền chưa giảm và truy cập trực tiếp vẫn tồn tại.
+Credentials are stored, yet consumers still use old copies, privileges remain unreduced, and direct access persists.
 
-**Cách xử lý:** nghiệm thu hành vi kiểm soát và đường truy cập, không chỉ kiểm tra đối tượng đã xuất hiện trong công cụ.
+**Resolution:** accept control behavior and access paths, not merely whether objects appear in the tool.
 
-### Mở rộng khi còn lỗi chưa rõ
+### Expanding While Unexplained Errors Remain
 
-Một lỗi ở batch nhỏ có thể là dấu hiệu của phụ thuộc phổ biến.
+One error in a small batch may signal a widespread dependency.
 
-**Cách xử lý:** dừng mở rộng, xác định phạm vi, sửa runbook và kiểm chứng trước batch tiếp theo.
+**Resolution:** halt expansion, determine scope, fix the runbook, and verify before the next batch.
 
-### Rollback bằng cách khôi phục file cũ
+### Rolling Back by Restoring Old Files
 
-File cũ có thể chứa credential không còn hiệu lực hoặc mở lại đường truy cập không được quản lý.
+Old files may contain invalid credentials or reopen unmanaged access paths.
 
-**Cách xử lý:** runbook theo trạng thái thực của tài nguyên, credential và consumer; kiểm tra dịch vụ cùng kiểm soát sau phục hồi.
+**Resolution:** base runbooks on actual state of resources, credentials, and consumers; verify both services and controls after recovery.
 
-## 15. Bài tập thực hành có lời giải định hướng
+## 15. Practice Exercises with Guided Solutions
 
-### Bài tập 1 — Một credential có nhiều consumer
+### Exercise 1 — One Credential with Multiple Consumers
 
-Có một tài khoản dịch vụ được dùng bởi bốn consumer. Hai consumer hỗ trợ lấy secret từ cơ chế mới. Hai consumer còn lại chỉ đọc cấu hình khi khởi động. Chủ dự án muốn chia bốn consumer vào bốn wave để mỗi wave nhỏ.
+One service account is used by four consumers. Two consumers support fetching secrets from the new mechanism. The other two only read configurations at startup. The project lead wants to put the four consumers into four waves so each wave is small.
 
-**Câu hỏi:** cách chia đó có an toàn chỉ vì số consumer mỗi wave ít không?
+**Question:** is that split safe simply because each wave has few consumers?
 
-**Định hướng trả lời:**
+**Guided answer:**
 
-Không thể kết luận an toàn. Cần biết credential trên đích được thay đổi thế nào và bốn consumer có thể cùng hoạt động với các trạng thái credential khác nhau hay không. Nếu chỉ có một credential hiện hành và rotation làm credential cũ mất hiệu lực, chia độc lập có thể làm các consumer chưa chuyển bị lỗi.
+It cannot be concluded safe. You must know how the target credential changes and whether the four consumers can operate concurrently across different credential states. If only one active credential exists and rotation invalidates the old credential, splitting independently can break unmigrated consumers.
 
-Cần một runbook phối hợp cho cả cụm, hoặc thiết kế tách danh tính/cơ chế cập nhật đã được xác minh trước. Hai consumer đọc cấu hình lúc khởi động cần kịch bản cập nhật, khởi động lại, kiểm tra và khôi phục cụ thể.
+A coordinated runbook for the entire cluster is needed, or a pre-verified identity-separation / update mechanism design. The two startup-reading consumers need specific update, restart, verification, and recovery steps.
 
-### Bài tập 2 — Hai đơn vị có cùng điểm ưu tiên
+### Exercise 2 — Two Units with Equal Priority Scores
 
-U-A và U-B đều đạt điểm ưu tiên 4,2/5. U-A có owner và runbook khôi phục đã thử. U-B có đặc quyền cao hơn nhưng chưa xác định đủ consumer.
+U-A and U-B both score 4.2/5 in priority. U-A has an owner and tested recovery runbook. U-B has higher privilege but lacks complete consumer identification.
 
-**Câu hỏi:** có nên đưa cả hai vào cùng wave vì điểm bằng nhau?
+**Question:** should both enter the same wave because their scores match?
 
-**Định hướng trả lời:**
+**Guided answer:**
 
-Không. Điểm không thay thế điều kiện bắt buộc. U-B chưa đạt gate về phụ thuộc, cần được ưu tiên chuẩn bị và quản lý rủi ro tạm thời. U-A có thể triển khai nếu đạt các điều kiện còn lại. Quyết định phải ghi rõ phần công việc giúp U-B sẵn sàng, thay vì đẩy U-B về cuối mà không có kế hoạch.
+No. Scores do not replace mandatory gates. U-B has not passed the dependency gate and must be prioritized for preparation and interim risk management. U-A can deploy if remaining conditions pass. Decisions must explicitly record the prep work needed to ready U-B rather than pushing U-B to the end without a plan.
 
-### Bài tập 3 — Batch đầu thành công nhưng hết thời gian dự phòng
+### Exercise 3 — First Batch Succeeds, Buffer Exhausted
 
-Wave có ba batch. Sau batch đầu, kết nối và nghiệp vụ đều tốt, nhưng việc xử lý một sai lệch đã tiêu hết phần dự phòng. Người triển khai muốn tiếp tục vì hai batch còn lại “giống hệt”.
+A wave has three batches. After batch one, connectivity and business logic look good, yet resolving a discrepancy consumed the entire buffer. The deployer wants to continue because the remaining two batches are "identical."
 
-**Câu hỏi:** nên quyết định thế nào?
+**Question:** what should the decision be?
 
-**Định hướng trả lời:**
+**Guided answer:**
 
-Dừng mở rộng khi không còn đủ thời gian kiểm tra và khôi phục theo runbook. Thành công của batch đầu không loại bỏ khả năng lỗi ở batch sau. Ghi lại sai lệch, cập nhật ước lượng và lên lại cửa sổ cho phần chưa thực hiện. Không dùng cảm giác tương đồng để vượt điều kiện tiếp tục.
+Halt expansion when insufficient time remains for testing and recovery per runbook. Batch one succeeding does not eliminate failure risk in later batches. Record the variance, update estimates, and reschedule a window for the remaining portion. Do not rely on perceived similarity to override continuation criteria.
 
-### Bài tập 4 — Tác vụ cuối tuần chưa chạy
+### Exercise 4 — Weekend Task Has Not Run Yet
 
-Một tài khoản đã được chuyển và ứng dụng ban ngày hoạt động. Tác vụ quan trọng chỉ chạy cuối tuần, chưa có phép thử tương đương được thống nhất.
+An account transitioned and daytime applications work. A critical task runs only on weekends, with no agreed equivalent test.
 
-**Câu hỏi:** wave có thể nghiệm thu hoàn tất ngay trong ngày cutover không?
+**Question:** can the wave be accepted complete on cutover day?
 
-**Định hướng trả lời:**
+**Guided answer:**
 
-Chưa đủ cơ sở nếu tác vụ đó thuộc tiêu chí nghiệm thu. Có thể ghi trạng thái đang quan sát, duy trì hỗ trợ và xác định mốc kiểm tra. Muốn nghiệm thu sớm cần một thử nghiệm tương đương được owner chấp thuận và có bằng chứng phù hợp; không suy diễn từ luồng ban ngày.
+Insufficient basis if that task is part of acceptance criteria. Mark status as observing, maintain support, and set a verification milestone. Early acceptance requires an owner-approved equivalent test with proper evidence; do not extrapolate from daytime flows.
 
-## 16. Checklist trước khi công bố một wave
+## 16. Pre-Wave Publication Checklist
 
-- [ ] Mỗi đơn vị có ID, owner, tài nguyên đích, đường truy cập và mục tiêu kiểm soát.
-- [ ] Phụ thuộc được phân loại thành thứ tự, phối hợp, nhất quán hoặc nguồn lực.
-- [ ] Dữ liệu chưa biết được ghi nhận, có việc chuẩn bị và người chịu trách nhiệm.
-- [ ] Pilot đủ đại diện cho kiểu tích hợp sẽ mở rộng.
-- [ ] Điều kiện bắt buộc được tách khỏi điểm ưu tiên.
-- [ ] Kích thước và độ song song phù hợp với năng lực nghiệm thu, hỗ trợ và khôi phục.
-- [ ] Có gate vào wave, giữa batch và khi đóng wave.
-- [ ] Điều kiện dừng có thể quan sát và có người ra quyết định.
-- [ ] Rollback xét cả trạng thái credential, consumer, quyền và đường truy cập.
-- [ ] Thời gian quan sát bao phủ các hành vi và tác vụ quan trọng.
-- [ ] Đường truy cập cũ được đóng hoặc có ngoại lệ có thời hạn và owner.
-- [ ] Bằng chứng không chứa secret và đủ để giải thích quyết định nghiệm thu.
-- [ ] Các đơn vị hoãn hoặc rollback vẫn nằm trong kế hoạch theo dõi.
+- [ ] Each unit has ID, owner, target resource, access path, and control objectives.
+- [ ] Dependencies are classified as ordering, coordination, consistency, or resource constraints.
+- [ ] Unknown data is logged with preparation tasks and accountable owners.
+- [ ] Pilot is representative enough for the integration pattern being scaled.
+- [ ] Mandatory gates are separated from priority scores.
+- [ ] Sizing and parallelism fit acceptance, support, and recovery capacity.
+- [ ] Gates exist for wave entry, inter-batch, and wave closure.
+- [ ] Stop conditions are observable with assigned decision makers.
+- [ ] Rollback considers credential, consumer, privilege, and access-path state.
+- [ ] Observation duration covers critical behaviors and tasks.
+- [ ] Legacy access paths are closed or covered by time-bounded, owned exceptions.
+- [ ] Evidence contains no secrets and suffices to explain acceptance decisions.
+- [ ] Deferred or rolled-back units remain in the tracking plan.
 
-Một kế hoạch wave tốt biến inventory thành những thay đổi có thể thực hiện, quan sát và khôi phục. Chất lượng phân nhóm thể hiện ở việc mỗi wave đạt được kiểm soát PAM đã đặt ra trong phạm vi ảnh hưởng chấp nhận được, đồng thời tạo dữ liệu đáng tin để điều chỉnh wave tiếp theo.
+A strong wave plan turns inventory into changes that can be executed, observed, and recovered. Grouping quality shows when each wave achieves its PAM controls within acceptable blast radius while generating reliable data to calibrate the next wave.

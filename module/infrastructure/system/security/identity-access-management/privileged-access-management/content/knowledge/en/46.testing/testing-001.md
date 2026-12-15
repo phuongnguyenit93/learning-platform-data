@@ -1,84 +1,84 @@
-# Test onboarding trong Privileged Access Management
+# Testing Onboarding in Privileged Access Management
 
-## 1. Mục tiêu của kiểm thử onboarding
+## 1. Objectives of Onboarding Testing
 
-Onboarding trong Privileged Access Management (PAM) là quá trình đưa một tài nguyên hoặc tài khoản đặc quyền vào phạm vi quản lý đã được phê duyệt. Tùy kiến trúc, quá trình này có thể bao gồm đăng ký máy đích, nhận diện tài khoản, gán chủ sở hữu, đưa credential vào vault, gắn chính sách truy cập, cấu hình luân chuyển và kiểm tra đường kết nối.
+Onboarding in Privileged Access Management (PAM) is the process of bringing a resource or privileged account under an approved management scope. Depending on the architecture, this process may include registering the target machine, identifying accounts, assigning an owner, storing credentials in the vault, attaching access policies, configuring rotation, and verifying connectivity paths.
 
-**Test onboarding phải chứng minh tài khoản được quản lý đúng, truy cập được theo quyền cho phép và không tạo thêm đường truy cập ngoài chính sách.** Một bản ghi xuất hiện trong giao diện PAM chưa đủ để kết luận onboarding thành công.
+**Onboarding testing must prove that the account is properly managed, accessible according to permitted permissions, and does not create additional access paths outside policy.** A record appearing in the PAM UI is not sufficient to conclude that onboarding succeeded.
 
-Ví dụ, tài khoản quản trị được thêm vào vault nhưng credential sai thì chưa thể phục vụ vận hành. Ngược lại, credential đúng nhưng một nhóm không liên quan có quyền checkout lại là lỗi kiểm soát truy cập. Nếu tài khoản dịch vụ được đổi mật khẩu mà ứng dụng phụ thuộc vẫn giữ giá trị cũ, onboarding có thể làm gián đoạn dịch vụ dù giao diện báo thành công.
+For example, an administrative account added to the vault with the wrong credential cannot support operations. Conversely, a valid credential where an unrelated group has checkout permissions is an access control defect. If a service account has its password changed while a dependent application still holds the old value, onboarding can disrupt the service even though the UI reports success.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định điều kiện đầu vào và tiêu chí nghiệm thu cho một luồng onboarding PAM.
-- Thiết kế ca kiểm thử cho tài khoản quản trị, tài khoản dịch vụ và các tài nguyên có tên dễ trùng.
-- Kiểm tra chính sách, credential, quyền truy cập, audit và tác động đến hệ thống đích.
-- Phân biệt lỗi cấu hình, lỗi kết nối và lỗi trạng thái từng phần.
-- Lập bộ bằng chứng đủ để quyết định chấp nhận, sửa lỗi hoặc rollback một đợt onboarding.
+- Define entry conditions and acceptance criteria for a PAM onboarding flow.
+- Design test cases for administrative accounts, service accounts, and resources with potentially colliding names.
+- Verify policies, credentials, access permissions, auditing, and target system impact.
+- Distinguish configuration errors, connectivity errors, and partial-state failures.
+- Compile an evidence package sufficient to decide whether to accept, remediate, or roll back an onboarding batch.
 
-Bài học sử dụng mô hình trung lập sản phẩm. Các tên trạng thái, sự kiện và cấu hình bên dưới là quy ước minh họa của phòng lab; khi áp dụng phải ánh xạ sang chức năng thực tế của hệ thống PAM đang triển khai.
+This lesson uses a product-neutral model. The state names, events, and configurations below are illustrative lab conventions; when applied, they must be mapped to the actual capabilities of the deployed PAM system.
 
-## 2. Xác định chính xác đối tượng được onboard
+## 2. Precisely Identifying the Object Being Onboarded
 
-### 2.1. Tài nguyên và tài khoản là hai đối tượng khác nhau
+### 2.1. Resources and Accounts Are Two Distinct Objects
 
-Tài nguyên là nơi quyền đặc biệt có hiệu lực: máy chủ, thiết bị mạng, cơ sở dữ liệu, nền tảng cloud hoặc một hệ thống quản trị. Tài khoản là danh tính có quyền trên tài nguyên đó.
+A resource is where special privileges take effect: a server, network device, database, cloud platform, or administrative system. An account is an identity that holds permissions on that resource.
 
-Một máy chủ có thể đã được đăng ký nhưng tài khoản quản trị của nó chưa được vault quản lý. Một tài khoản có thể đã có trong kho credential nhưng chưa được cấu hình đi qua session broker. Khi thiết kế ca kiểm thử, cần nêu rõ thành phần nào nằm trong phạm vi.
+A server may already be registered while its administrative account is not yet managed by the vault. An account may already exist in the credential store without being configured to route through the session broker. When designing test cases, explicitly state which components are in scope.
 
-| Đối tượng | Ví dụ phòng lab | Điều cần xác minh |
+| Object | Lab Example | What to Verify |
 | --- | --- | --- |
-| Tài nguyên | Máy chủ `srv-lab-a` | Đúng định danh, môi trường, endpoint và phương thức kết nối |
-| Tài khoản | `ops-admin` trên `srv-lab-a` | Đúng tài khoản đích, loại tài khoản và chủ sở hữu |
-| Credential | Mật khẩu hoặc khóa của tài khoản | Đúng bí mật, đúng phiên bản, được bảo vệ theo chính sách |
-| Chính sách | Truy cập có phê duyệt, giới hạn thời gian | Đúng người dùng, nhóm, hành động, thời hạn và đường truy cập |
-| Phụ thuộc | Dịch vụ sử dụng tài khoản `svc-report-lab` | Được nhận diện và có phương án cập nhật credential phù hợp |
-| Bằng chứng | Mã yêu cầu, audit event, kết quả kết nối | Liên kết được toàn bộ chuỗi thao tác và kết quả thực tế |
+| Resource | Server `srv-lab-a` | Correct identifier, environment, endpoint, and connection method |
+| Account | `ops-admin` on `srv-lab-a` | Correct target account, account type, and owner |
+| Credential | Account password or key | Valid secret, correct version, protected according to policy |
+| Policy | Approved access, time-bound | Correct users, groups, actions, duration, and access path |
+| Dependencies | Service using account `svc-report-lab` | Identified and paired with an appropriate credential update plan |
+| Evidence | Request ID, audit events, connection results | Links the entire sequence of operations to actual outcomes |
 
-Không dùng mỗi tên đăng nhập làm khóa nhận diện. Hai máy có thể cùng có tài khoản cục bộ tên `ops-admin`. Một phép đối chiếu phù hợp cần phân biệt ít nhất định danh tài nguyên, phạm vi danh tính và định danh tài khoản mà hệ thống đích cung cấp.
+Do not use only the login name as the identifying key. Two machines may both have a local account named `ops-admin`. A proper reconciliation must distinguish at least the resource identifier, identity scope, and account identifier provided by the target system.
 
-Địa chỉ IP hoặc hostname cũng có thể thay đổi. Nếu PAM hỗ trợ một định danh tài nguyên ổn định, ca kiểm thử nên xác nhận mapping đó thay vì chỉ so sánh nhãn hiển thị.
+IP addresses or hostnames can also change. If PAM supports a stable resource identifier, the test case should verify that mapping rather than comparing only display labels.
 
-### 2.2. Discovery không đồng nghĩa với onboarding
+### 2.2. Discovery Is Not Equivalent to Onboarding
 
-Discovery giúp tìm tài nguyên và tài khoản có khả năng cần quản lý. Kết quả discovery có thể thiếu chủ sở hữu, có tài khoản đã vô hiệu hóa hoặc chứa đối tượng không thuộc phạm vi phê duyệt.
+Discovery helps find resources and accounts that may need management. Discovery results may lack an owner, include disabled accounts, or contain objects outside the approved scope.
 
-Vì vậy, cần kiểm thử ranh giới giữa hai bước:
+Therefore, the boundary between the two steps must be tested:
 
-1. Tài khoản được phát hiện nhưng chưa được duyệt có bị cấp quyền sử dụng trong PAM hay không?
-2. Một lần chạy discovery lại có tự thay đổi chính sách của đối tượng đã được quản lý không?
-3. Tài khoản bị loại khỏi phạm vi có bị onboard ngoài ý muốn không?
-4. Dữ liệu discovery cũ có khiến hệ thống gắn credential vào nhầm tài nguyên không?
+1. Is an account that was discovered but not yet approved granted usage rights in PAM?
+2. Does re-running discovery automatically alter policies of already-managed objects?
+3. Is an out-of-scope account inadvertently onboarded?
+4. Does stale discovery data cause the system to attach a credential to the wrong resource?
 
-Một luồng an toàn có thể tự động hóa nhiều bước, nhưng tiêu chí lựa chọn và quyền thay đổi phải rõ ràng. Không suy ra rằng mọi tài khoản phát hiện được đều phải được đưa vào vault.
+A safe workflow can automate many steps, but selection criteria and modification permissions must be explicit. Do not infer that every discovered account must be placed into the vault.
 
-## 3. Mô hình trạng thái dùng để thiết kế ca kiểm thử
+## 3. State Model for Designing Test Cases
 
-Có thể dùng chuỗi trạng thái minh họa sau để phân tích onboarding:
+The following illustrative state sequence can be used to analyze onboarding:
 
 ```text
-Đề xuất đối tượng
-    → Xác minh định danh, chủ sở hữu và phạm vi
-    → Phê duyệt
-    → Đăng ký tài nguyên/tài khoản
-    → Nạp hoặc thiết lập credential
-    → Gắn chính sách
-    → Xác minh khả năng sử dụng
-    → Đưa vào quản lý vận hành
+Propose object
+    → Verify identity, owner, and scope
+    → Approve
+    → Register resource/account
+    → Load or set credential
+    → Attach policy
+    → Verify usability
+    → Transition to operational management
 ```
 
-Chuỗi này không quy định sản phẩm phải thực thi các bước theo đúng thứ tự trên. Một số hệ thống gắn chính sách trước khi nạp credential; một số hệ thống xác minh kết nối ở nhiều giai đoạn. Điều cần giữ là các bất biến kiểm soát.
+This sequence does not mandate that a product execute steps in this exact order. Some systems attach policies before loading credentials; some verify connectivity at multiple stages. What must be preserved are the control invariants.
 
-**Bất biến** là điều phải luôn đúng trong những trạng thái mà tổ chức đã quy định. Ví dụ:
+**Invariants** are conditions that must always hold true across the states defined by the organization. For example:
 
-- Trước khi đủ điều kiện nghiệm thu, tài khoản chưa được công bố cho người dùng vận hành thông thường.
-- Credential của đối tượng A không được dùng để kết nối đối tượng B.
-- Việc gắn tài khoản vào nhóm quản lý không tự tạo thêm đặc quyền trên máy đích.
-- Người thực hiện onboarding không mặc nhiên được xem bí mật vừa nạp.
-- Thao tác thành công hoặc thất bại đều để lại dấu vết phù hợp.
-- Trạng thái không xác định phải được điều tra trước khi retry một thao tác có thể đã thay đổi credential.
+- Before meeting acceptance criteria, the account is not published to regular operational users.
+- The credential of object A is not used to connect to object B.
+- Adding an account to a management group does not implicitly grant extra privileges on the target machine.
+- The person performing onboarding does not automatically gain permission to view the newly loaded secret.
+- Both successful and failed operations leave an appropriate audit trail.
+- An indeterminate state must be investigated before retrying an operation that may have already changed the credential.
 
-Không nên dùng một cờ `success=true` để thay thế mọi tiêu chí. Có thể tách kết quả theo các chiều:
+Do not use a single `success=true` flag to replace all criteria. Results can be separated across dimensions:
 
 ```text
 identity_verified
@@ -91,97 +91,97 @@ dependency_verified
 audit_verified
 ```
 
-Nếu một chiều nằm ngoài phạm vi, ghi rõ lý do là “không áp dụng”. Nếu chưa thực hiện được, ghi “chưa kiểm tra”, không đổi thành “đạt”.
+If a dimension is out of scope, clearly record the reason as "not applicable". If it could not be executed, record "not tested", and never mark it as "passed".
 
-## 4. Chuẩn bị môi trường, quyền và baseline
+## 4. Preparing the Environment, Permissions, and Baseline
 
-### 4.1. Dùng tài khoản và tài nguyên thử nghiệm có phạm vi rõ
+### 4.1. Use Test Accounts and Resources with Clear Scope
 
-Bắt đầu bằng tài nguyên lab hoặc môi trường kiểm thử đã được cho phép. Không thử onboarding hàng loạt trên production chỉ để xem hệ thống phản ứng ra sao.
+Start with lab resources or an authorized test environment. Do not test bulk onboarding on production just to see how the system reacts.
 
-Một bộ dữ liệu nhỏ nhưng có chủ đích thường hữu ích hơn nhiều bản ghi giống hệt nhau:
+A small but purposeful dataset is usually more useful than many identical records:
 
-| Mã | Tài nguyên/tài khoản lab | Mục đích |
+| Code | Lab Resource/Account | Purpose |
 | --- | --- | --- |
-| A1 | `srv-lab-a / ops-admin` | Luồng quản trị thông thường |
-| A2 | `srv-lab-b / ops-admin` | Kiểm tra trùng tên tài khoản trên tài nguyên khác |
-| A3 | `srv-lab-a / svc-report-lab` | Kiểm tra tài khoản dịch vụ và phụ thuộc |
-| A4 | `srv-lab-a / disabled-admin-lab` | Kiểm tra tài khoản bị vô hiệu hóa |
-| A5 | Tài khoản đã có bản ghi PAM | Kiểm tra duplicate và retry |
-| A6 | Đối tượng có chủ sở hữu chưa xác minh | Kiểm tra điều kiện từ chối hoặc cách ly |
+| A1 | `srv-lab-a / ops-admin` | Standard administrative flow |
+| A2 | `srv-lab-b / ops-admin` | Verify account name collision across different resources |
+| A3 | `srv-lab-a / svc-report-lab` | Verify service account and dependencies |
+| A4 | `srv-lab-a / disabled-admin-lab` | Verify disabled account handling |
+| A5 | Account with an existing PAM record | Verify duplicates and retries |
+| A6 | Object with an unverified owner | Verify rejection or quarantine conditions |
 
-Các credential trong bộ dữ liệu phải là bí mật thử nghiệm. Trong tài liệu và báo cáo chỉ dùng mã tham chiếu; không chèn giá trị mật khẩu, private key hoặc token.
+Credentials in the dataset must be test secrets. In documentation and reports, use only reference IDs; never insert password values, private keys, or tokens.
 
-Với A3, chuẩn bị một dịch vụ lab có kiểm tra sức khỏe và một giao dịch nghiệp vụ đơn giản. Một tiến trình vẫn đang chạy chưa chứng minh credential mới hoạt động, vì tiến trình có thể còn giữ kết nối cũ.
+For A3, prepare a lab service with a health check and a simple business transaction. A process that is still running does not prove the new credential works, because the process may still be holding an old connection.
 
-### 4.2. Phân biệt các vai trò kiểm thử
+### 4.2. Distinguish Test Roles
 
-Tối thiểu nên có các danh tính thử nghiệm sau:
+At a minimum, the following test identities should exist:
 
-- Người đề xuất onboarding.
-- Người có quyền phê duyệt theo chính sách.
-- Tài khoản connector thực hiện thao tác kỹ thuật trên đích.
-- Người vận hành được cấp quyền sử dụng tài khoản sau onboarding.
-- Người dùng không có quyền với đối tượng.
-- Người đọc audit hoặc người xác minh bằng chứng.
+- Onboarding requester.
+- Policy-authorized approver.
+- Connector account executing technical operations on the target.
+- Operator granted access to use the account after onboarding.
+- User without permissions on the object.
+- Audit reader or evidence verifier.
 
-Không bắt buộc mỗi vai trò là một con người khác nhau trong mọi tổ chức. Tuy nhiên, ca kiểm thử phải xác định lúc nào cần tách nhiệm vụ và chứng minh các quyền thực tế đúng với yêu cầu.
+Not every organization requires each role to be a separate human person. However, test cases must specify when separation of duties is required and prove that effective permissions match requirements.
 
-Đặc biệt, quyền thêm tài khoản vào vault không nhất thiết bao gồm quyền đọc bí mật. Quyền vận hành phiên cũng không nhất thiết bao gồm quyền export credential.
+In particular, permission to add an account to the vault does not necessarily include permission to read the secret. Permission to operate a session does not necessarily include permission to export credentials.
 
-### 4.3. Lưu baseline trước khi thay đổi
+### 4.3. Capture Baseline Before Making Changes
 
-Baseline giúp phân biệt ảnh hưởng do onboarding với trạng thái đã tồn tại. Cần ghi nhận:
+A baseline helps distinguish the impact of onboarding from pre-existing state. Record:
 
-- Định danh tài nguyên và tài khoản, môi trường, trạng thái bật/tắt hoặc khóa.
-- Chủ sở hữu nghiệp vụ và người chịu trách nhiệm kỹ thuật.
-- Nhóm, role và quyền đặc biệt hiện có trên hệ thống đích.
-- Chính sách PAM dự kiến: ai được sử dụng, dùng cách nào, trong bao lâu.
-- Cách quản lý credential hiện tại và việc có đổi credential lúc onboarding hay không.
-- Phụ thuộc đã biết, phép kiểm tra sức khỏe và giao dịch xác minh.
-- Cấu hình kết nối cần thiết, bằng chứng kiểm tra máy đích và nguồn audit.
-- Mã yêu cầu thay đổi, phiên bản chính sách, thời điểm bắt đầu và phương án phục hồi.
+- Resource and account identifiers, environment, and enabled/disabled or locked status.
+- Business owner and technical custodian.
+- Existing groups, roles, and special privileges on the target system.
+- Intended PAM policy: who can use it, how, and for how long.
+- Current credential management method and whether the credential is changed during onboarding.
+- Known dependencies, health checks, and verification transactions.
+- Required connection configurations, target machine verification evidence, and audit sources.
+- Change request ID, policy version, start time, and recovery plan.
 
-Chỉ thu thập dữ liệu cần thiết. Không tạo “baseline” bằng cách xuất toàn bộ vault hoặc lưu credential ra một file đối chiếu.
+Collect only necessary data. Do not create a "baseline" by exporting the entire vault or saving credentials to a reference file.
 
-Với quyền trên máy đích, có thể lưu danh sách role hoặc bản chụp cấu hình đã loại bỏ bí mật. Với credential, lưu mã phiên bản hoặc metadata phù hợp; không công bố hash mật khẩu hay dữ liệu có thể hỗ trợ dò bí mật.
+For permissions on the target machine, you can store the role list or a sanitized configuration snapshot with secrets stripped. For credentials, store the version ID or appropriate metadata; do not publish password hashes or data that could assist secret guessing.
 
-### 4.4. Chốt trước kết quả mong đợi
+### 4.4. Lock In Expected Results Beforehand
 
-Một số câu hỏi phải được trả lời trước khi chạy:
+Several questions must be answered before running tests:
 
-- Onboarding có bao gồm đổi credential lần đầu hay chỉ xác minh credential hiện tại?
-- Có cho phép checkout mật khẩu hay chỉ khởi tạo phiên qua broker?
-- Có phê duyệt trước khi công bố tài khoản cho người dùng không?
-- Tài khoản dịch vụ được cập nhật phụ thuộc bằng cơ chế nào?
-- Lỗi xác minh sẽ giữ đối tượng ở trạng thái chờ hay rollback?
-- Thời gian chờ chấp nhận được và người chịu trách nhiệm xử lý là ai?
-- Tài khoản bị vô hiệu hóa có được phép đăng ký như một đối tượng cách ly không?
+- Does onboarding include an initial credential change or only verification of the current credential?
+- Is password checkout allowed, or only session initiation through the broker?
+- Is approval required before publishing the account to users?
+- By what mechanism are dependencies updated for service accounts?
+- Will a verification failure leave the object in a pending state or roll it back?
+- What is the acceptable timeout and who is responsible for handling failures?
+- Is a disabled account allowed to be registered as a quarantined object?
 
-Không có một đáp án áp dụng cho mọi triển khai. Ca kiểm thử phải so sánh với chính sách đã chốt, thay vì tự chọn kết quả thuận tiện sau khi thấy hệ thống chạy.
+There is no single answer applicable to every deployment. Test cases must compare against the agreed policy rather than choosing a convenient outcome after observing system behavior.
 
-## 5. Thiết kế ca kiểm thử theo rủi ro
+## 5. Risk-Based Test Case Design
 
-Một ca kiểm thử có thể dùng cấu trúc sau:
+A test case can follow this structure:
 
 ```yaml
 testId: PAM-ONB-001
-title: Onboarding tài khoản quản trị lab
+title: Onboard lab administrative account
 targetRef: ASSET-LAB-A
 accountRef: ACCOUNT-LAB-A1
 preconditions:
-  - Đã xác minh định danh và chủ sở hữu
-  - Credential thử nghiệm còn hiệu lực
-  - Chính sách truy cập thử nghiệm đã được phê duyệt
+  - Identity and owner verified
+  - Test credential is valid
+  - Test access policy approved
 action:
-  - Gửi một yêu cầu onboarding
-  - Chờ đến trạng thái kết thúc trong thời hạn kiểm thử
-  - Xác minh quyền và khả năng truy cập theo chính sách
+  - Submit an onboarding request
+  - Wait for terminal state within test timeout
+  - Verify permissions and access capability per policy
 expected:
-  - Tạo đúng một mapping tài nguyên và tài khoản
-  - Credential chỉ được sử dụng theo quyền đã duyệt
-  - Người không có quyền bị từ chối
-  - Có bằng chứng liên kết yêu cầu với kết quả
+  - Exactly one resource-account mapping created
+  - Credential usable only under approved permissions
+  - Unauthorized users are denied
+  - Evidence links the request to the outcome
 evidence:
   - requestId
   - policyVersion
@@ -189,372 +189,372 @@ evidence:
   - auditEventRefs
 ```
 
-Đây là mẫu tài liệu kiểm thử, không phải schema cấu hình của một sản phẩm PAM.
+This is a test documentation template, not a configuration schema for a PAM product.
 
-Một ma trận bao phủ tối thiểu có thể gồm:
+A minimum coverage matrix may include:
 
-| Nhóm | Ca kiểm thử | Điều quan sát chính |
+| Category | Test Case | Primary Observation |
 | --- | --- | --- |
-| Luồng chuẩn | Onboard A1 với đầu vào hợp lệ | Đúng mapping, chính sách, credential và audit |
-| Định danh | Onboard A1 và A2 cùng tên tài khoản | Hai tài khoản không bị hợp nhất hoặc dùng nhầm credential |
-| Quyền | Người không được cấp quyền gửi yêu cầu hoặc sử dụng tài khoản | Bị từ chối tại đúng ranh giới |
-| Dữ liệu đầu vào | Thiếu chủ sở hữu, sai loại nền tảng, sai phạm vi tài khoản | Từ chối hoặc cách ly theo quy định |
-| Credential | Credential sai, hết hiệu lực hoặc chưa được cấp | Không công bố tài khoản như đã sẵn sàng |
-| Kết nối | Đích không thể truy cập hoặc không xác minh được danh tính máy đích | Lỗi rõ ràng, không bỏ qua kiểm tra bảo mật |
-| Trùng lặp | Gửi lại cùng yêu cầu | Kết quả nhất quán, không tạo bản ghi hoặc thay đổi dư |
-| Đồng thời | Hai yêu cầu cùng onboard một tài khoản | Có cơ chế kiểm soát xung đột |
-| Phụ thuộc | Onboard tài khoản dịch vụ có đổi credential | Ứng dụng hoạt động với credential được quản lý |
-| Lỗi từng phần | Đích đã đổi credential nhưng phản hồi bị mất | Phát hiện trạng thái không xác định và phục hồi có kiểm soát |
-| Audit | Thành công, thất bại, từ chối và retry | Truy vết được, không lộ bí mật |
-| Rollback | Hủy một onboarding chưa đạt | Khôi phục trạng thái quản lý đúng, không mất khả năng vận hành |
+| Standard flow | Onboard A1 with valid inputs | Correct mapping, policy, credential, and audit |
+| Identity | Onboard A1 and A2 with same account name | Two accounts are not merged or given the wrong credential |
+| Permissions | Unauthorized user submits request or uses account | Denied at the right boundary |
+| Input data | Missing owner, wrong platform type, wrong account scope | Rejected or quarantined per rules |
+| Credential | Wrong, expired, or unprovisioned credential | Account is not published as ready |
+| Connectivity | Target unreachable or target host identity cannot be verified | Clear error, security checks not bypassed |
+| Duplicate | Resubmit the same request | Consistent result, no duplicate records or extra changes |
+| Concurrency | Two requests simultaneously onboard the same account | Conflict control mechanism works |
+| Dependencies | Onboard service account with credential change | Application operates with managed credential |
+| Partial failure | Target changed credential but response was lost | Indeterminate state detected and controlled recovery performed |
+| Audit | Success, failure, denial, and retry | Traceable, no secret exposure |
+| Rollback | Cancel an incomplete onboarding | Proper management state restored, no loss of operational capability |
 
-Ma trận giúp tổ chức công việc, nhưng mỗi dòng vẫn cần đầu vào, bước thực hiện và điều kiện đạt riêng. “Kiểm tra quyền” không phải là một ca kiểm thử đủ cụ thể.
+The matrix helps organize work, but each row still requires its own inputs, execution steps, and pass criteria. "Check permissions" is not a sufficiently specific test case.
 
-## 6. Thực hiện luồng onboarding thành công
+## 6. Executing a Successful Onboarding Flow
 
-### 6.1. Bước 1 — Xác minh yêu cầu và định danh
+### 6.1. Step 1 — Verify Request and Identity
 
-Dùng A1 để gửi yêu cầu onboarding. Đối chiếu định danh tài nguyên, loại tài khoản, chủ sở hữu và phạm vi được duyệt.
+Use A1 to submit an onboarding request. Cross-check the resource identifier, account type, owner, and approved scope.
 
-Kiểm tra hệ thống có giữ đúng các trường định danh hay tự điền giá trị làm thay đổi ý nghĩa. Ví dụ, `ops-admin` cục bộ trên máy lab không được tự hiểu thành tài khoản domain chỉ vì hai đối tượng trùng tên.
+Check whether the system preserves the exact identity fields or auto-fills values that alter their meaning. For example, a local `ops-admin` on the lab machine must not be automatically interpreted as a domain account simply because the two objects share a name.
 
-Nếu kết nối dùng SSH, TLS hoặc một cơ chế xác minh máy đích khác, cần xác nhận việc kiểm tra danh tính đích hoạt động theo cấu hình đã duyệt. Không chấp nhận “kết nối thành công” nhờ tắt kiểm tra host key hoặc chứng thư chỉ để làm ca kiểm thử đạt.
+If the connection uses SSH, TLS, or another target verification mechanism, confirm that target identity verification operates according to the approved configuration. Do not accept "connection succeeded" achieved by disabling host key or certificate verification just to make the test case pass.
 
-Kết quả mong đợi: yêu cầu tham chiếu đúng đối tượng và được xử lý bởi vai trò có thẩm quyền.
+Expected result: the request references the correct object and is processed by an authorized role.
 
-### 6.2. Bước 2 — Kiểm tra connector và quyền thao tác
+### 6.2. Step 2 — Check Connector and Operation Permissions
 
-Connector phải có đủ quyền cho thao tác được giao, nhưng không tự cần quyền rộng hơn chỉ vì luồng onboarding đã bắt đầu.
+The connector must have sufficient permissions for the assigned operation, without automatically needing broader permissions simply because the onboarding flow has started.
 
-Cần xác định connector đang làm gì:
+Determine what the connector is doing:
 
-- Chỉ xác minh credential được cung cấp.
-- Khám phá hoặc đọc thuộc tính tài khoản.
-- Đổi credential ban đầu.
-- Cập nhật một phụ thuộc.
-- Thực hiện reconciliation bằng một danh tính riêng được ủy quyền.
+- Only verifying the provided credential.
+- Discovering or reading account attributes.
+- Changing the initial credential.
+- Updating a dependency.
+- Performing reconciliation using a separate authorized identity.
 
-Các chức năng này có thể cần quyền khác nhau. Ca kiểm thử nên xác nhận thao tác thành công với tập quyền được phê duyệt và thất bại rõ ràng khi thiếu quyền bắt buộc.
+These functions may require different permissions. Test cases should confirm that operations succeed with the approved permission set and fail clearly when required permissions are missing.
 
-Một luồng kiểm thử không được tự nâng connector lên quyền quản trị toàn hệ thống rồi coi đó là cách sửa lỗi. Nếu tập quyền ban đầu không phù hợp, cần ghi lại yêu cầu quyền thực tế và đưa qua quy trình phê duyệt cấu hình.
+A test flow must not elevate the connector to full system-wide administrative privileges and treat that as a fix. If the initial permission set is unsuitable, document the actual permission requirements and route them through the configuration approval process.
 
-### 6.3. Bước 3 — Nạp hoặc thiết lập credential
+### 6.3. Step 3 — Load or Set the Credential
 
-Theo dõi credential được nạp vào đúng vault hoặc vùng quản lý, gắn với đúng tài khoản và chính sách truy cập.
+Trace that the credential is loaded into the correct vault or management scope, attached to the right account and access policy.
 
-Nếu chính sách chỉ yêu cầu nạp credential hiện tại, xác nhận onboarding không tự đổi mật khẩu trên đích. Nếu chính sách yêu cầu đổi lần đầu, xác nhận hoạt động đổi diễn ra trên đúng tài khoản và vault giữ phiên bản có hiệu lực sau thao tác.
+If policy requires only loading the existing credential, verify that onboarding does not automatically change the password on the target. If policy requires an initial change, verify that the change occurs on the right account and that the vault holds the valid version after the operation.
 
-Không cần nhìn thấy bí mật để xác minh. Có thể dùng cơ chế kiểm tra credential của PAM hoặc một phép kết nối thử được kiểm soát, kết hợp với metadata phiên bản và bằng chứng phía đích.
+You do not need to see the secret to verify it. You can use PAM's credential verification mechanism or a controlled test connection, combined with version metadata and target-side evidence.
 
-Một thông báo “đã lưu secret” chỉ chứng minh một giá trị đã được lưu. Nó chưa chứng minh giá trị đó dùng được trên tài khoản đích.
+A "secret saved" message only proves that a value was stored. It does not prove that the value works on the target account.
 
-### 6.4. Bước 4 — Xác minh chính sách trước khi sử dụng
+### 6.4. Step 4 — Verify Policy Before Use
 
-Dùng người vận hành được cấp quyền để thử đúng hành động mà chính sách cho phép. Sau đó dùng người không có quyền để thử cùng hành động.
+Use an authorized operator to test the exact action allowed by policy. Then use an unauthorized user to test the same action.
 
-Ví dụ, nếu tài khoản chỉ được dùng qua session broker:
+For example, if the account may only be used through the session broker:
 
-- Người được phép tạo phiên theo luồng phê duyệt đã định.
-- Người đó không tự được quyền xem hoặc export credential nếu chính sách không cho phép.
-- Người ngoài nhóm không thể khởi tạo phiên chỉ vì biết mã tài khoản.
-- Quyền quản lý metadata không tự chuyển thành quyền checkout.
+- The authorized user can create a session via the defined approval flow.
+- That user does not automatically gain permission to view or export the credential if policy forbids it.
+- Users outside the group cannot initiate a session merely by knowing the account ID.
+- Metadata management permissions do not automatically convert into checkout permissions.
 
-Nếu có JIT, kiểm tra quyền được cấp trong thời hạn đã duyệt và hành vi sau khi hết hạn. Nếu có JEA, kiểm tra tập thao tác được phép theo cấu hình tương ứng. Không đánh dấu các tiêu chí này đạt khi hệ thống thử nghiệm chưa triển khai chúng; phải ghi rõ phạm vi.
+If JIT is present, verify that permissions are granted within the approved duration and check behavior after expiration. If JEA is present, verify the permitted command set according to the corresponding configuration. Do not mark these criteria as passed when the test system has not implemented them; state the scope clearly.
 
-### 6.5. Bước 5 — Xác nhận khả năng sử dụng ở máy đích
+### 6.5. Step 5 — Confirm Usability on the Target Machine
 
-Một phiên mở được chưa đủ để chứng minh đã đăng nhập đúng đối tượng. Trong phòng lab, xác minh bằng thông tin danh tính không chứa bí mật và một hành động vô hại đã thống nhất.
+An opened session is not enough to prove login occurred as the right object. In the lab, verify using non-secret identity information and an agreed harmless action.
 
-Các bằng chứng nên trả lời được:
+The evidence should answer:
 
-- Kết nối đến đúng tài nguyên nào?
-- Danh tính hiệu lực trên đích là tài khoản nào?
-- Hành động cho phép có thực hiện được không?
-- Hành động ngoài quyền có bị từ chối không?
-- Máy đích có ghi nhận lần xác thực tương ứng không?
+- Which exact resource was connected to?
+- Which account is the effective identity on the target?
+- Can the permitted action be executed?
+- Are out-of-scope actions denied?
+- Did the target machine record the corresponding authentication event?
 
-Nếu PAM dùng một tài khoản gateway hoặc cơ chế ánh xạ danh tính, phải xác minh cả tài khoản khởi tạo phiên và tài khoản hiệu lực trên đích theo thiết kế. Không yêu cầu hai danh tính này giống nhau khi kiến trúc vốn có ánh xạ.
+If PAM uses a gateway account or an identity mapping mechanism, both the session-initiating account and the effective account on the target must be verified per design. Do not require these two identities to be identical when the architecture intentionally uses mapping.
 
-### 6.6. Bước 6 — So sánh với baseline và nghiệm thu
+### 6.6. Step 6 — Compare Against Baseline and Accept
 
-So sánh quyền trên máy đích trước và sau onboarding. Bất kỳ role mới, nhóm mới hoặc thay đổi trạng thái tài khoản nào đều phải có lý do trong yêu cầu đã được duyệt.
+Compare permissions on the target machine before and after onboarding. Any new role, new group, or account status change must be justified in the approved request.
 
-Tiếp theo, xác nhận audit, phụ thuộc, trạng thái quản lý và đường truy cập sau onboarding. Chỉ nghiệm thu khi toàn bộ tiêu chí bắt buộc đạt.
+Next, verify auditing, dependencies, management state, and post-onboarding access paths. Accept only when all mandatory criteria pass.
 
-Một kết quả mẫu:
+A sample result:
 
 ```text
 PAM-ONB-001
-Mapping đúng tài nguyên/tài khoản: PASS
-Credential dùng được theo cơ chế được duyệt: PASS
-Quyền người vận hành: PASS
-Người không có quyền bị từ chối: PASS
-Quyền trên đích không tăng ngoài phạm vi: PASS
-Audit liên kết đầy đủ: PASS
-Kết quả tổng: PASS
+Correct resource/account mapping: PASS
+Credential usable via approved mechanism: PASS
+Operator permissions: PASS
+Unauthorized user denied: PASS
+Target permissions not expanded out of scope: PASS
+Audit fully correlated: PASS
+Overall result: PASS
 ```
 
-Không suy từ kết quả này rằng mọi tài khoản cùng nền tảng đều tự động đạt. Tài khoản dịch vụ, tài khoản bị khóa hoặc tài khoản thuộc phạm vi danh tính khác vẫn cần các ca riêng.
+Do not infer from this result that every account on the same platform automatically passes. Service accounts, locked accounts, or accounts in a different identity scope still require dedicated test cases.
 
-## 7. Kiểm thử đầu vào không hợp lệ và ranh giới quyền
+## 7. Testing Invalid Inputs and Permission Boundaries
 
-### 7.1. Thiếu hoặc sai metadata
+### 7.1. Missing or Incorrect Metadata
 
-Thử bỏ chủ sở hữu bắt buộc, gán sai môi trường hoặc chọn sai loại tài khoản. Hệ thống phải từ chối, yêu cầu bổ sung hoặc đưa vào trạng thái cách ly đúng theo chính sách.
+Try omitting a required owner, assigning the wrong environment, or selecting the wrong account type. The system must reject, request completion, or place the object into quarantine according to policy.
 
-Ca kiểm thử cần quan sát cả dữ liệu sau lỗi. Một thông báo từ chối trên giao diện nhưng phía sau vẫn tạo tài khoản có thể sử dụng là lỗi.
+Test cases must inspect data after the error as well. A rejection message in the UI while a usable account is still created in the backend is a defect.
 
-Với dữ liệu được chuẩn hóa, cần kiểm tra quy tắc thực tế. Ví dụ, không tự giả định tên tài khoản phân biệt chữ hoa/chữ thường trên mọi nền tảng. Mục tiêu là tránh tạo mapping sai khi nền tảng và PAM xử lý tên khác nhau.
+For normalized data, check actual rules. For example, do not assume account names are case-sensitive across all platforms. The goal is to avoid creating wrong mappings when the platform and PAM handle names differently.
 
-### 7.2. Tài khoản bị vô hiệu hóa hoặc đang khóa
+### 7.2. Disabled or Locked Accounts
 
-Dùng A4 để kiểm tra onboarding có vô tình bật lại tài khoản hay mở khóa ngoài phạm vi không.
+Use A4 to test whether onboarding accidentally re-enables an account or unlocks it out of scope.
 
-Có triển khai cho phép đăng ký tài khoản bị vô hiệu hóa để kiểm kê, nhưng giữ nó không thể sử dụng. Có triển khai từ chối ngay từ đầu. Cả hai chỉ được coi là phù hợp khi khớp chính sách đã chốt.
+Some deployments allow registering a disabled account for inventory purposes while keeping it unusable. Some deployments reject it upfront. Both are acceptable only when matching the agreed policy.
 
-Không thử credential sai lặp lại đến mức gây khóa một tài khoản dùng chung. Dùng tài khoản lab, số lần thử được giới hạn và điều kiện dừng rõ ràng.
+Do not repeatedly test wrong credentials to the point of locking out a shared account. Use lab accounts with bounded attempt counts and clear stop conditions.
 
-### 7.3. Người dùng không có quyền
+### 7.3. Unauthorized Users
 
-Kiểm tra riêng quyền gửi yêu cầu, phê duyệt, sửa policy, nạp credential và sử dụng tài khoản. Một người có quyền ở giai đoạn này có thể không có quyền ở giai đoạn khác.
+Test separately the permissions to submit requests, approve, modify policies, load credentials, and use accounts. Someone authorized at one stage may not be authorized at another.
 
-Nếu có API quản trị, cần kiểm tra cùng ranh giới bằng một client thử nghiệm được phép. Việc giao diện ẩn nút không chứng minh máy chủ đã kiểm tra quyền.
+If an administrative API exists, test the same boundaries using an authorized test client. Hiding a button in the UI does not prove the server enforces authorization checks.
 
-Kết quả mong đợi là yêu cầu trái quyền bị từ chối mà không tạo tác dụng phụ. Audit cần phản ánh hành vi từ chối với lượng thông tin phù hợp, không làm lộ credential hoặc chi tiết nhạy cảm cho người gọi.
+The expected result is that unauthorized requests are denied without side effects. Auditing should reflect the denial with appropriate detail, without leaking credentials or sensitive details to the caller.
 
-### 7.4. Nhầm tài nguyên hoặc nhầm tài khoản
+### 7.4. Resource or Account Confusion
 
-Dùng A1 và A2 để xác minh cùng tên đăng nhập không dẫn đến dùng chung credential hoặc chính sách ngoài ý muốn.
+Use A1 and A2 to verify that identical login names do not lead to unintended sharing of credentials or policies.
 
-Thay đổi một trường trong yêu cầu lab để trỏ đến tài nguyên không thuộc phạm vi người đề xuất. Kết quả phải tuân theo kiểm tra phạm vi trên đối tượng thực tế, không chỉ dựa vào quyền tạo yêu cầu chung.
+Modify a field in a lab request to point to a resource outside the requester's scope. The result must enforce scope checks on the actual target object, not rely solely on general request-creation rights.
 
-Một ca kiểm thử hữu ích là xác minh không thể thay account reference sau phê duyệt để thực thi onboarding cho đối tượng khác. Nếu hệ thống cho phép sửa yêu cầu, các thay đổi quan trọng phải được xử lý theo quy trình phê duyệt tương ứng.
+A useful test case is verifying that the account reference cannot be swapped after approval to execute onboarding for another object. If the system allows request editing, material changes must be handled through the corresponding approval workflow.
 
-## 8. Kiểm thử lỗi từng phần, retry và đồng thời
+## 8. Testing Partial Failures, Retries, and Concurrency
 
-### 8.1. Phân biệt thất bại chắc chắn với kết quả chưa xác định
+### 8.1. Distinguishing Definite Failures from Indeterminate Outcomes
 
-Trong hệ thống phân tán, timeout không luôn có nghĩa thao tác chưa xảy ra.
+In distributed systems, a timeout does not always mean an operation did not occur.
 
-Ví dụ:
+For example:
 
-1. PAM gửi yêu cầu đổi credential lần đầu.
-2. Máy đích thực hiện thành công.
-3. Kết nối bị ngắt trước khi PAM nhận xác nhận.
-4. PAM hoặc người vận hành nhìn thấy timeout.
+1. PAM sends an initial credential change request.
+2. The target machine executes it successfully.
+3. The connection drops before PAM receives confirmation.
+4. PAM or the operator sees a timeout.
 
-Nếu retry bằng cách đổi credential lần nữa mà không kiểm tra trạng thái, vault và đích có thể tiếp tục lệch nhau. Vì vậy, ca kiểm thử phải quan sát cả tác dụng phía đích, trạng thái vault và cơ chế phục hồi.
+If you retry by changing the credential again without checking state, the vault and target may drift further apart. Therefore, test cases must observe target-side effects, vault state, and recovery mechanisms.
 
-Chỉ mô phỏng lỗi này trên tài nguyên lab có phương án phục hồi. Không ngắt kết nối của một connector phục vụ production chỉ để tạo lỗi.
+Simulate this failure only on lab resources that have a recovery plan. Never disconnect a connector serving production just to inject a fault.
 
-| Điểm lỗi mô phỏng | Rủi ro | Điều cần xác minh |
+| Simulated Failure Point | Risk | What to Verify |
 | --- | --- | --- |
-| Trước khi tạo bản ghi | Yêu cầu bị treo hoặc báo sai thành công | Không có đối tượng sẵn sàng sử dụng ngoài ý muốn |
-| Sau khi tạo bản ghi, trước khi nạp credential | Bản ghi trống bị công bố | Đối tượng ở trạng thái chưa sẵn sàng, có đường xử lý |
-| Sau khi lưu credential, trước khi gắn policy | Quyền mặc định quá rộng | Không có quyền sử dụng ngoài phê duyệt |
-| Sau khi đích đã đổi credential, trước xác nhận | Vault và đích có thể lệch | Phát hiện được và có quy trình xác minh/phục hồi |
-| Sau khi gắn policy, trước khi hoàn tất audit | Thiếu bằng chứng hoặc hoàn tất giả | Cơ chế phát hiện và xử lý đáp ứng yêu cầu audit đã định |
-| Khi cập nhật phụ thuộc dịch vụ | Gián đoạn ứng dụng | Xác định phụ thuộc nào đã cập nhật và cách phục hồi |
+| Before creating record | Request hangs or falsely reports success | No object unintentionally becomes ready for use |
+| After creating record, before loading credential | Empty record gets published | Object remains in a non-ready state with a handling path |
+| After saving credential, before attaching policy | Default permissions are too broad | No usage permissions outside approval |
+| After target changed credential, before confirmation | Vault and target may diverge | Detected and has verification/recovery procedure |
+| After attaching policy, before completing audit | Missing evidence or false completion | Detection and handling mechanism meets defined audit requirements |
+| While updating service dependencies | Application disruption | Identify which dependencies were updated and how to recover |
 
-Không phải sản phẩm nào cũng hỗ trợ chèn lỗi ở mọi điểm. Nếu không thể mô phỏng an toàn, ghi ca đó chưa thực hiện và chọn phương pháp xác minh khác đã được thống nhất; không tự tạo bằng chứng.
+Not every product supports fault injection at every point. If it cannot be simulated safely, mark the case as not executed and choose another agreed verification method; do not fabricate evidence.
 
-### 8.2. Retry và tính idempotent
+### 8.2. Retries and Idempotency
 
-Tính idempotent có nghĩa việc gửi lại một yêu cầu tương đương không tạo thêm tác dụng ngoài điều đã được quy định cho yêu cầu đó.
+Idempotency means that resending an equivalent request produces no additional effects beyond what was specified for that request.
 
-Trong onboarding, cần thử các tình huống:
+In onboarding, test the following scenarios:
 
-- Gửi lại cùng mã yêu cầu khi lần trước đang chạy.
-- Gửi lại sau khi đã thành công nhưng client không nhận được phản hồi.
-- Gửi lại sau một lỗi đã xác định chưa thay đổi máy đích.
-- Gửi yêu cầu mới cho một tài khoản đã được quản lý.
-- Gửi lại với cùng mã nhưng nội dung quan trọng đã khác.
+- Resubmitting the same request ID while the previous attempt is still running.
+- Resubmitting after success when the client did not receive the response.
+- Resubmitting after a confirmed failure that did not modify the target machine.
+- Submitting a new request for an already-managed account.
+- Resubmitting with the same ID but altered material content.
 
-Không bắt buộc mọi hệ thống đều trả cùng một mã phản hồi. Điều cần chứng minh là không tạo tài khoản trùng, không nhân đôi quyền và không thực hiện đổi credential ngoài ý muốn.
+Not all systems are required to return the exact same response code. What must be proved is that no duplicate accounts are created, permissions are not duplicated, and unintended credential changes are not performed.
 
-Nếu sản phẩm có idempotency key, kiểm tra phạm vi và thời gian hiệu lực của khóa theo hợp đồng thực tế. Không giả định dùng cùng khóa mãi mãi sẽ được chống lặp.
+If the product has an idempotency key, check the key's scope and validity window against the actual contract. Do not assume reusing the same key forever prevents duplicates.
 
-### 8.3. Hai yêu cầu đồng thời
+### 8.3. Two Concurrent Requests
 
-Cho hai danh tính thử nghiệm gửi yêu cầu onboard cùng A5 trong một khoảng thời gian gần nhau.
+Have two test identities submit onboarding requests for the same A5 within a narrow time window.
 
-Kết quả phù hợp có thể là một yêu cầu thành công, yêu cầu còn lại nhận trạng thái đã tồn tại hoặc đang xử lý. Một thiết kế khác có thể hợp nhất yêu cầu. Dù theo cách nào, cần bảo đảm:
+An acceptable outcome may be that one request succeeds while the other receives an already-exists or in-progress status. Another design might merge requests. Either way, ensure:
 
-- Chỉ có một mapping quản lý có hiệu lực cho cùng đối tượng theo thiết kế.
-- Không trộn credential hoặc policy từ hai yêu cầu.
-- Chủ sở hữu và phê duyệt không bị ghi đè âm thầm.
-- Có thể giải thích yêu cầu nào tạo tác dụng thực tế.
-- Retry sau đó không tạo trạng thái mâu thuẫn.
+- Only one effective management mapping exists for the same object per design.
+- Credentials or policies from the two requests are not mixed.
+- Owner and approval are not silently overwritten.
+- It is explainable which request produced the actual effect.
+- Subsequent retries do not create conflicting states.
 
-Nếu hệ thống cho phép nhiều bản ghi đại diện cùng một tài khoản vì một lý do kiến trúc, ca kiểm thử phải xác minh cơ chế điều phối credential giữa các bản ghi đó. Không coi nhiều bản ghi là lỗi chỉ dựa vào số lượng, cũng không bỏ qua nguy cơ hai tác nhân tự luân chuyển cùng credential.
+If the system allows multiple records representing the same account for an architectural reason, the test case must verify the credential coordination mechanism across those records. Do not treat multiple records as a defect based solely on count, nor ignore the risk of two agents independently rotating the same credential.
 
-## 9. Kiểm thử tài khoản dịch vụ khi onboarding
+## 9. Testing Service Accounts During Onboarding
 
-Tài khoản dịch vụ cần thêm kiểm tra vì nó có thể đang được ứng dụng sử dụng liên tục.
+Service accounts require additional checks because they may be in continuous use by applications.
 
-Với A3, trước hết lập danh sách phụ thuộc được biết: dịch vụ, lịch chạy, connection pool hoặc cấu hình sử dụng credential. Discovery có thể hỗ trợ nhưng không thay thế xác nhận của chủ ứng dụng.
+For A3, first list known dependencies: services, scheduled jobs, connection pools, or configurations using the credential. Discovery can assist, but it does not replace confirmation from the application owner.
 
-Nếu onboarding không đổi credential, kiểm tra:
+If onboarding does not change the credential, verify:
 
-- Dịch vụ vẫn hoạt động.
-- PAM xác minh credential đúng đối tượng.
-- Lịch rotation hoặc cơ chế cấp credential động không được kích hoạt ngoài phạm vi đã duyệt.
-- Các quyền mới trong vault không làm lộ credential cho nhóm không liên quan.
+- The service continues operating.
+- PAM verifies the credential against the right object.
+- Rotation schedules or dynamic credential issuance are not triggered outside approved scope.
+- New vault permissions do not expose the credential to unrelated groups.
 
-Nếu onboarding bao gồm đổi credential, kiểm tra cả quá trình chuyển tiếp:
+If onboarding includes changing the credential, test the entire transition:
 
-1. Ghi nhận dịch vụ và giao dịch lab đang hoạt động trước thay đổi.
-2. Thực hiện onboarding trong cửa sổ thử nghiệm đã thống nhất.
-3. Xác nhận credential được thay đổi trên đúng tài khoản.
-4. Xác nhận các phụ thuộc trong phạm vi nhận được phiên bản có hiệu lực.
-5. Buộc tạo một kết nối hoặc lần xác thực mới bằng phương pháp an toàn của ứng dụng lab.
-6. Chạy giao dịch xác minh, kiểm tra lỗi xác thực và trạng thái dịch vụ.
-7. Xác nhận cách xử lý các phụ thuộc chưa cập nhật hoặc đang ngoại tuyến.
+1. Record the running lab service and transaction before the change.
+2. Perform onboarding within the agreed test window.
+3. Confirm the credential was changed on the right account.
+4. Confirm in-scope dependencies received the valid version.
+5. Force a new connection or fresh authentication using a safe method of the lab application.
+6. Run the verification transaction, check authentication errors, and check service health.
+7. Confirm how un-updated or offline dependencies are handled.
 
-Không dùng việc tiến trình còn sống làm bằng chứng duy nhất. Một connection pool còn giữ kết nối cũ có thể che giấu lỗi credential cho đến lần tái kết nối.
+Do not use process liveness as the sole evidence. A connection pool holding old connections can hide a credential error until reconnection.
 
-Cũng không mặc định một lỗi ở phụ thuộc có nghĩa phải đổi credential trở lại ngay. Quyết định phục hồi phải xét phiên bản hiện tại trên đích, trạng thái từng phụ thuộc và khả năng đồng bộ lại. Đổi qua lại không kiểm soát có thể làm tình hình khó xác định hơn.
+Also, do not assume a dependency failure means the credential must immediately be reverted. Recovery decisions must consider the current version on the target, the state of each dependency, and resynchronization capabilities. Toggling back and forth uncontrollably can make the state harder to determine.
 
-## 10. Kiểm tra đường truy cập sau onboarding
+## 10. Checking Access Paths After Onboarding
 
-Onboarding tạo một đường truy cập được quản lý, nhưng không tự chứng minh mọi đường khác đã được kiểm soát.
+Onboarding establishes a managed access path, but does not automatically prove all other paths are controlled.
 
-Cần đối chiếu với mục tiêu triển khai. Nếu yêu cầu chỉ là đưa credential vào vault, không được tuyên bố đã loại bỏ mọi truy cập trực tiếp. Nếu yêu cầu bắt buộc đi qua broker, phải có bằng chứng các đường trực tiếp thuộc phạm vi đã bị hạn chế theo thiết kế.
+Compare against deployment objectives. If the requirement is only to place the credential into the vault, do not claim all direct access has been eliminated. If routing through the broker is mandatory, there must be evidence that in-scope direct paths have been restricted per design.
 
-Các kiểm tra có thể bao gồm:
+Checks may include:
 
-- Credential cũ còn hiệu lực hay không, nếu đã có bước thay đổi credential.
-- Khóa công khai hoặc phương thức xác thực khác có còn tạo đường truy cập ngoài chính sách không.
-- Nhóm quản trị hiện hữu có được xử lý đúng yêu cầu hay không.
-- Người dùng có thể sử dụng credential đã cache sau khi quyền PAM hết hạn hay không.
-- Phiên đã mở trước onboarding được xử lý theo chính sách nào.
+- Whether the old credential remains valid, if a credential change step occurred.
+- Whether public keys or other authentication methods still create out-of-policy access paths.
+- Whether existing administrative groups were handled according to the request.
+- Whether users can use cached credentials after PAM permissions expire.
+- Which policy governs sessions already open before onboarding.
 
-Việc đổi mật khẩu không nhất thiết kết thúc một phiên đang mở, thu hồi mọi token hoặc xóa một SSH key độc lập. Do đó, cần tách “đã đổi credential” khỏi “đã thu hồi mọi phương thức truy cập”.
+Changing a password does not necessarily terminate an open session, revoke every token, or remove a standalone SSH key. Therefore, separate "credential changed" from "all access methods revoked".
 
-Trong ca kiểm thử onboarding, chỉ kiểm tra và thay đổi những đường truy cập thuộc yêu cầu đã duyệt. Các đường khác được phát hiện phải được ghi thành phát hiện hoặc hạng mục xử lý, không tự ý xóa khóa hay đóng phiên của người dùng.
+In onboarding test cases, inspect and modify only access paths within the approved request. Other paths discovered must be recorded as findings or remediation items, rather than arbitrarily deleting keys or closing user sessions.
 
-## 11. Thu thập bằng chứng mà không làm lộ bí mật
+## 11. Collecting Evidence Without Exposing Secrets
 
-### 11.1. Liên kết yêu cầu với tác dụng thực tế
+### 11.1. Linking Requests to Actual Effects
 
-Một bộ bằng chứng tốt phải nối được yêu cầu, hành động trong PAM và quan sát tại đích.
+A good evidence package must connect the request, PAM actions, and target-side observations.
 
-Ví dụ dòng thời gian minh họa:
+Illustrative timeline example:
 
 ```text
-09:00:00Z  REQ-LAB-001 được gửi cho ASSET-LAB-A / ACCOUNT-LAB-A1
-09:00:04Z  Chính sách POLICY-LAB-07 được phê duyệt
-09:00:08Z  PAM ghi nhận mapping đối tượng
-09:00:12Z  Kiểm tra credential hoàn tất
-09:00:18Z  Người vận hành được phép mở phiên thử
-09:00:22Z  Máy đích xác nhận danh tính hiệu lực
-09:00:30Z  Người không có quyền bị từ chối mở phiên
-09:00:40Z  Ca kiểm thử kết thúc
+09:00:00Z  REQ-LAB-001 submitted for ASSET-LAB-A / ACCOUNT-LAB-A1
+09:00:04Z  Policy POLICY-LAB-07 approved
+09:00:08Z  PAM recorded object mapping
+09:00:12Z  Credential verification completed
+09:00:18Z  Authorized operator opened test session
+09:00:22Z  Target machine confirmed effective identity
+09:00:30Z  Unauthorized user denied session initiation
+09:00:40Z  Test case ended
 ```
 
-Các mốc trên chỉ minh họa. Khi thực hiện cần dùng timestamp thực, thống nhất múi giờ và ghi nhận độ lệch đồng hồ nếu có.
+These timestamps are illustrative only. During execution, use real timestamps, standardize timezones, and record clock skew if present.
 
-Nếu cùng một mã correlation không đi xuyên suốt các hệ thống, dùng bảng ánh xạ giữa mã yêu cầu PAM, mã công việc connector, mã phiên và bằng chứng phía đích. Không nối sự kiện chỉ bằng việc chúng xảy ra gần nhau khi có nhiều yêu cầu đồng thời.
+If a single correlation ID does not propagate across all systems, use a mapping table connecting the PAM request ID, connector job ID, session ID, and target-side evidence. Do not correlate events solely by proximity in time when multiple concurrent requests exist.
 
-### 11.2. Nội dung bằng chứng cần giữ
+### 11.2. Evidence Content to Retain
 
-Thông thường cần giữ:
+Typically retain:
 
-- Mã ca kiểm thử, người thực hiện, thời điểm và phiên bản môi trường.
-- Mã đối tượng và yêu cầu thay đổi.
-- Phiên bản policy, kết quả phê duyệt và vai trò được sử dụng.
-- Kết quả xác minh credential theo cơ chế được phép.
-- Kết quả truy cập được cho phép và bị từ chối.
-- So sánh quyền trên đích trước/sau.
-- Audit event, mã lỗi và bằng chứng phụ thuộc khi có.
-- Kết quả phục hồi, trạng thái cuối và các tiêu chí chưa kiểm tra.
+- Test case ID, executor, timestamp, and environment version.
+- Object identifiers and change request.
+- Policy version, approval result, and roles used.
+- Credential verification result via the permitted mechanism.
+- Results of authorized access and denied access.
+- Before/after comparison of permissions on the target.
+- Audit events, error codes, and dependency evidence where applicable.
+- Recovery results, final state, and untested criteria.
 
-Không đưa mật khẩu, private key, token, cookie phiên hoặc nội dung clipboard chứa bí mật vào báo cáo. Nếu log vô tình chứa bí mật, xử lý theo quy trình bảo vệ dữ liệu và thay credential khi cần; không chỉ che giá trị trên ảnh chụp rồi bỏ qua bản log gốc.
+Do not include passwords, private keys, tokens, session cookies, or clipboard contents containing secrets in reports. If logs accidentally contain secrets, handle them per data protection procedures and rotate the credential if needed; do not merely redact a screenshot while leaving the original log untouched.
 
-Kho bằng chứng phải có quyền đọc và thời hạn lưu phù hợp. Screenshot hữu ích để minh họa, nhưng nên kết hợp với bản ghi có cấu trúc hoặc audit có thể đối chiếu.
+The evidence store must have appropriate read permissions and retention periods. Screenshots are useful for illustration, but should be paired with structured records or verifiable audit logs.
 
-## 12. Rollback và tiêu chí dừng
+## 12. Rollback and Stop Criteria
 
-### 12.1. Rollback không đơn giản là xóa bản ghi PAM
+### 12.1. Rollback Is Not Simply Deleting the PAM Record
 
-Nếu onboarding chưa đổi gì trên đích, rollback có thể chủ yếu là gỡ quyền tạm và xử lý đối tượng chưa hoàn tất.
+If onboarding has not changed anything on the target, rollback may primarily consist of removing temporary permissions and handling the incomplete object.
 
-Nếu đã đổi credential, xóa bản ghi trong vault trước khi phục hồi có thể làm mất phương tiện quản trị. Nếu đã cập nhật một số phụ thuộc, quay lại credential cũ trên đích có thể khiến các phụ thuộc đã cập nhật bị lỗi.
+If the credential was already changed, deleting the vault record before recovery can cause loss of administrative access. If some dependencies were already updated, reverting to the old credential on the target can break the updated dependencies.
 
-Vì vậy, rollback phải dựa trên trạng thái thực tế:
+Therefore, rollback must be based on actual state:
 
-1. Dừng các tác nhân tự động có thể tiếp tục thay đổi cùng đối tượng theo quy trình được phép.
-2. Xác định thao tác nào đã hoàn tất trên PAM, đích và phụ thuộc.
-3. Dùng đường phục hồi được ủy quyền để khôi phục trạng thái credential nhất quán.
-4. Kiểm tra khả năng quản trị và giao dịch ứng dụng cần thiết.
-5. Thu hồi quyền tạm, xử lý bản ghi dư và giữ bằng chứng theo chính sách.
-6. Xác nhận trạng thái cuối với người chịu trách nhiệm tài nguyên.
+1. Stop automated agents that might continue modifying the same object, following approved procedures.
+2. Determine which operations completed on PAM, the target, and dependencies.
+3. Use an authorized recovery path to restore a consistent credential state.
+4. Verify required administrative access and application transactions.
+5. Revoke temporary permissions, clean up leftover records, and retain evidence per policy.
+6. Confirm final state with the resource owner.
 
-Không khôi phục mật khẩu cũ chỉ vì thuận tiện nếu chính sách không cho phép tái sử dụng hoặc mật khẩu đó có nguy cơ đã lộ. Một credential mới, được đồng bộ đúng, có thể là phương án phục hồi phù hợp hơn.
+Do not restore the old password merely for convenience if policy prohibits reuse or the password may have been exposed. A new, properly synchronized credential may be a more appropriate recovery option.
 
-Việc gỡ đối tượng khỏi PAM cũng không mặc nhiên cho phép xóa tài khoản thật trên máy đích. Tài khoản, bản ghi quản lý và lịch sử audit là các đối tượng có vòng đời khác nhau.
+Removing an object from PAM also does not implicitly authorize deleting the real account on the target machine. Accounts, management records, and audit histories are objects with distinct lifecycles.
 
-### 12.2. Điều kiện dừng ngay một ca kiểm thử
+### 12.2. Conditions to Immediately Stop a Test Case
 
-Đặt trước các điều kiện dừng, chẳng hạn:
+Define stop conditions upfront, such as:
 
-- Phát hiện đang thao tác nhầm tài nguyên hoặc nhầm môi trường.
-- Quyền trên đích tăng ngoài yêu cầu.
-- Credential bị lộ vào log hoặc công cụ thu thập.
-- Mất khả năng quản trị hoặc dịch vụ lab bị gián đoạn quá ngưỡng đã thống nhất.
-- Không xác định được credential có hiệu lực sau lỗi từng phần.
-- Có tác nhân khác đang quản lý cùng tài khoản và gây xung đột.
+- Discovering operations are targeting the wrong resource or wrong environment.
+- Permissions on the target expanded beyond the request.
+- A credential leaked into logs or collection tools.
+- Loss of administrative access or lab service disruption exceeding the agreed threshold.
+- Inability to determine the valid credential after a partial failure.
+- Another agent is managing the same account and causing conflicts.
 
-Khi dừng, giữ trạng thái và bằng chứng cần thiết cho điều tra. Không lặp lại thao tác đổi credential để “thử đến khi được”.
+When stopping, preserve state and evidence needed for investigation. Do not repeatedly retry changing the credential to "keep trying until it works".
 
-## 13. Đánh giá kết quả và xử lý lỗi thường gặp
+## 13. Evaluating Results and Troubleshooting Common Issues
 
-| Hiện tượng | Khả năng cần kiểm tra | Hướng xác minh |
+| Symptom | Possibilities to Check | Verification Direction |
 | --- | --- | --- |
-| UI báo thành công nhưng kết nối thất bại | Sai mapping, credential không hợp lệ, policy hoặc kết nối chưa sẵn sàng | Đối chiếu định danh, kết quả xác minh credential và audit phía đích |
-| Người ngoài nhóm vẫn mở được phiên | Quyền kế thừa hoặc policy gán sai | Kiểm tra quyền hiệu lực và nguồn cấp quyền |
-| Chỉ lỗi trên máy có cùng tên tài khoản | Nhận diện đối tượng thiếu phạm vi | So sánh tài nguyên, account reference và scope danh tính |
-| Dịch vụ vẫn chạy nhưng lần kết nối mới lỗi | Pool hoặc phiên cũ che lỗi credential | Tạo xác thực mới có kiểm soát và kiểm tra giao dịch |
-| Retry tạo nhiều bản ghi | Thiếu kiểm soát duplicate hoặc yêu cầu không có định danh ổn định | Đối chiếu mã yêu cầu và mapping cuối |
-| Timeout sau đổi credential | Kết quả thực thi chưa xác định | Xác minh trạng thái đích và vault trước khi quyết định retry |
-| Onboarding làm tài khoản bị khóa | Kiểm tra credential sai lặp lại | Dừng retry, đối chiếu số lần thử và chính sách khóa |
-| Audit không nối được các bước | Thiếu correlation, lệch thời gian hoặc thiếu nguồn log | Đối chiếu mã công việc, mã phiên và độ lệch đồng hồ |
+| UI reports success but connection fails | Wrong mapping, invalid credential, policy or connectivity not ready | Cross-check identifiers, credential verification results, and target audit |
+| User outside group can still open session | Inherited permissions or misassigned policy | Check effective permissions and grant source |
+| Fails only on machines with matching account names | Object identification lacks scope | Compare resource, account reference, and identity scope |
+| Service still runs but new connections fail | Pool or stale session masks credential error | Force a controlled fresh authentication and verify transaction |
+| Retry creates multiple records | Missing duplicate control or request lacks stable ID | Cross-check request IDs and final mapping |
+| Timeout after credential change | Execution outcome indeterminate | Verify target and vault state before deciding to retry |
+| Onboarding locks out account | Repeated invalid credential checks | Stop retries, compare attempt counts and lockout policy |
+| Audit cannot correlate steps | Missing correlation, clock skew, or missing log source | Cross-check job IDs, session IDs, and clock offset |
 
-Bảng này là hướng điều tra, không phải kết luận nguyên nhân. Mỗi lỗi cần bằng chứng trước khi thay đổi cấu hình.
+This table is an investigation guide, not a root-cause conclusion. Every failure requires evidence before changing configuration.
 
-Có thể dùng bốn kết quả cho từng ca:
+Four outcomes can be used per test case:
 
-- **PASS:** mọi tiêu chí bắt buộc trong phạm vi đã đạt và có bằng chứng.
-- **FAIL:** có quan sát chứng minh một tiêu chí không đạt.
-- **BLOCKED:** không thể thực hiện hoặc không thể quan sát đủ vì thiếu điều kiện.
-- **NOT RUN:** chưa thực hiện.
+- **PASS:** all mandatory in-scope criteria met with evidence.
+- **FAIL:** observations prove a criterion was not met.
+- **BLOCKED:** unable to execute or observe sufficiently due to missing prerequisites.
+- **NOT RUN:** not yet executed.
 
-Kết quả tổng không được là PASS nếu các ca bắt buộc còn FAIL, BLOCKED hoặc NOT RUN. Các tiêu chí không áp dụng phải có giải thích và được xác định theo phạm vi, không dùng để bỏ qua lỗi.
+The overall result must not be PASS if any mandatory case remains FAIL, BLOCKED, or NOT RUN. Non-applicable criteria must be explained and grounded in scope, never used to skip failures.
 
-## 14. Bài thực hành tổng hợp
+## 14. Comprehensive Practical Exercise
 
-Tình huống: nhóm vận hành muốn đưa hai tài khoản quản trị cục bộ có cùng tên trên hai máy lab và một tài khoản dịch vụ vào PAM. Người vận hành được mở phiên theo phê duyệt nhưng không được xem mật khẩu. Tài khoản dịch vụ có một ứng dụng lab cần được xác thực lại sau thay đổi credential.
+Scenario: the operations team wants to onboard two local administrative accounts with the same name on two lab machines and one service account into PAM. Operators may open sessions upon approval but must not view passwords. The service account has a lab application that must re-authenticate after a credential change.
 
-Thực hiện theo trình tự:
+Execute in sequence:
 
-1. Lập danh sách ba đối tượng với định danh tài nguyên, account reference và chủ sở hữu.
-2. Ghi baseline quyền, trạng thái tài khoản, đường truy cập và phụ thuộc.
-3. Chốt phạm vi: tài khoản nào đổi credential lần đầu, tài khoản nào chỉ nạp và xác minh.
-4. Viết ca luồng chuẩn cho từng loại tài khoản.
-5. Viết ca từ chối cho người không có quyền và ca cấm xem credential đối với người chỉ có quyền mở phiên.
-6. Viết ca phân biệt hai tài khoản cùng tên.
-7. Kiểm tra gửi lại một yêu cầu thành công và gửi đồng thời hai yêu cầu cho cùng đối tượng.
-8. Mô phỏng một lỗi từng phần phù hợp khả năng lab; ghi rõ trạng thái quan sát được.
-9. Kiểm tra giao dịch ứng dụng bằng một lần xác thực mới có kiểm soát.
-10. Thực hiện phục hồi nếu ca thử yêu cầu, xác minh trạng thái cuối và thu hồi quyền tạm.
-11. Tổng hợp kết quả cùng bằng chứng, phát hiện và phần chưa kiểm tra.
+1. List the three objects with resource identifiers, account references, and owners.
+2. Record the baseline of permissions, account status, access paths, and dependencies.
+3. Lock in scope: which account changes credential on first onboarding, which only loads and verifies.
+4. Write standard-flow test cases for each account type.
+5. Write denial cases for unauthorized users and secret-viewing prohibition cases for session-only users.
+6. Write test cases distinguishing the two accounts with the same name.
+7. Test resubmitting a successful request and submitting two concurrent requests for the same object.
+8. Simulate one partial failure suitable for lab capabilities; record observed state clearly.
+9. Verify the application transaction using a controlled fresh authentication.
+10. Perform recovery if required by the test case, verify final state, and revoke temporary permissions.
+11. Consolidate results with evidence, findings, and untested items.
 
-Báo cáo cuối cần trả lời được: đối tượng nào thực sự đã được quản lý, ai sử dụng được, credential nào đang có hiệu lực theo mã phiên bản, phụ thuộc nào đã xác minh và có đường truy cập nào chưa nằm trong phạm vi kiểm soát.
+The final report must answer: which objects are actually managed, who can use them, which credential is valid by version ID, which dependencies were verified, and whether any access paths remain outside the control scope.
 
-Không ghi giá trị credential trong câu trả lời. Nếu không thể xác định một điều bằng chứng, báo rõ điểm đó thay vì suy từ thông báo trên giao diện.
+Do not record credential values in the answers. If something cannot be determined by evidence, report that gap explicitly rather than inferring from UI messages.
 
-## 15. Điểm cần ghi nhớ
+## 15. Key Takeaways
 
-Test onboarding PAM phải kiểm chứng cả tính đúng của đối tượng, tính đúng của quyền và khả năng vận hành sau khi tiếp nhận. Vault có bản ghi, connector kết nối được và ứng dụng vẫn chạy là ba quan sát khác nhau; không quan sát nào tự thay thế toàn bộ tiêu chí nghiệm thu.
+PAM onboarding testing must verify object accuracy, permission accuracy, and post-onboarding operability. The vault having a record, the connector being able to connect, and the application still running are three distinct observations; none of them alone substitutes for the full acceptance criteria.
 
-Một bộ kiểm thử hiệu quả bao gồm luồng thành công, luồng bị từ chối, tài khoản trùng tên, retry, lỗi từng phần và ảnh hưởng đến phụ thuộc. Kết quả cần được đối chiếu với chính sách đã chốt, có bằng chứng phía PAM lẫn phía đích khi phù hợp, và có phương án phục hồi dựa trên trạng thái thực tế.
+An effective test suite covers success flows, denied flows, duplicate-named accounts, retries, partial failures, and dependency impacts. Results must be compared against agreed policy, backed by both PAM-side and target-side evidence where appropriate, and paired with a recovery plan grounded in actual state.

@@ -1,47 +1,47 @@
-# Test Result trong Release Assurance: biến kết quả kiểm thử thành bằng chứng ra quyết định phát hành
+# Test Results in Release Assurance: Turning Test Outcomes into Release Decision Evidence
 
-## 1. Test Result là gì và vì sao cần được đánh giá?
+## 1. What Are Test Results and Why Must They Be Evaluated?
 
-**Test result (kết quả kiểm thử)** là bản ghi mô tả **một phép kiểm đã hoặc chưa được thực hiện**, trên đối tượng và điều kiện nào, với **tiêu chí mong đợi, dữ kiện quan sát, trạng thái thực thi, kết luận và bằng chứng** tương ứng. Trong **Release assurance**, test result là một mắt xích của quyết định **có đủ cơ sở để phát hành phiên bản phần mềm, thay đổi cấu hình hoặc triển khai artifact vào môi trường đích hay chưa**.
+A **test result** is a record describing **whether a check was or was not executed**, on which subject and under which conditions, along with its **expected criteria, observed facts, execution status, conclusion, and corresponding evidence**. In **Release assurance**, test results are a link in deciding **whether there is sufficient basis to release a software version, configuration change, or deploy an artifact into a target environment**.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu là xây dựng cách đánh giá **có bằng chứng** rằng hệ thống đáp ứng các mục tiêu bảo mật, từ phân tích rủi ro, requirements và security controls đến testing, audit, remediation và assurance liên tục trong phát triển và vận hành. Vì thế, thông điệp `BUILD SUCCESS` hoặc dashboard “100% xanh” **không tự chứng minh một release an toàn**.
+In the **SECURITY_SECURITY_ASSURANCE** module, the goal is to build an **evidence-based assessment** that the system meets security objectives—from risk analysis, requirements, and security controls to testing, audit, remediation, and continuous assurance across development and operations. Accordingly, a `BUILD SUCCESS` message or a “100% green” dashboard **does not prove a release is secure**.
 
-Ví dụ, một pipeline báo:
+For example, a pipeline reports:
 
 > “420 tests passed, 0 failed. Release approved.”
 
-Người đánh giá cần hỏi thêm:
+An assessor must ask further:
 
-- Những **420 tests** có kiểm các security requirements rủi ro cao hay chỉ unit tests chức năng?
-- Có bao nhiêu test **SKIPPED, NOT_RUN, ERROR, TIMED_OUT hoặc INCONCLUSIVE**?
-- Tests chạy trên **commit, image digest, configuration và môi trường** nào? Có đúng artifact được phát hành?
-- Dữ liệu kiểm thử, role, dependency, policy và tool version có tương đương điều kiện production không?
-- Có **finding critical đang mở**, test coverage gap hay exception hết hạn nào bị bỏ qua?
-- Nếu chạy lại một test sau khi sửa, **bằng chứng của lần FAIL cũ** có được giữ lại?
-- Ai đã review, tiêu chí quality gate nào đã áp dụng và ai có quyền chấp nhận residual risk?
+- Did those **420 tests** verify high-risk security requirements, or only functional unit tests?
+- How many tests were **SKIPPED, NOT_RUN, ERROR, TIMED_OUT, or INCONCLUSIVE**?
+- Which **commit, image digest, configuration, and environment** did the tests run against? Was it the exact artifact being released?
+- Were test data, roles, dependencies, policies, and tool versions equivalent to production conditions?
+- Are there **open critical findings**, test coverage gaps, or expired exceptions being overlooked?
+- When a test reruns after a fix, is the **evidence of the prior FAIL** preserved?
+- Who reviewed the results, which quality gate criteria applied, and who holds authority to accept residual risk?
 
-Một bản ghi có giá trị phải trả lời được: **kiểm cái gì → tại sao cần kiểm → kiểm trên đối tượng nào → quan sát điều gì → có đáp ứng tiêu chí không → bằng chứng ở đâu → release decision nào được hỗ trợ**.
+A valuable record answers: **what was tested → why it needed testing → on what subject → what was observed → whether criteria were met → where the evidence is → which release decision is supported**.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **test case, test execution, test result, test report, security finding và release decision**.
-2. Thiết kế test result chứa **test ID, requirement/control/risk mapping, artifact identity, môi trường, thời gian, expected/actual, outcome và evidence provenance**.
-3. Hiểu các trạng thái **PASS, FAIL, ERROR, SKIPPED, NOT_RUN, INCOMPLETE/INCONCLUSIVE, FLAKY** và giới hạn của mỗi trạng thái.
-4. Đánh giá security testing trên nhiều lớp: SAST, SCA, secrets, IaC, image, DAST, API authorization, integration, end-to-end và manual testing.
-5. Xây release quality gate **risk-based, fail-safe** mà không nhầm công cụ lỗi với ứng dụng an toàn.
-6. Truy vết **test result → immutable artifact → deployment → runtime validation**, tránh lỗi “test artifact A, deploy artifact B”.
-7. Kiểm chất lượng bằng chứng, độ mới, scope, data completeness, reproducibility, false positive và retry.
-8. Quản lý findings, exceptions, remediation và verified retest không xóa lịch sử.
-9. Lập release test result summary, metrics có mẫu số và quyết định **GO/NO-GO/HOLD** có thẩm quyền.
-10. Thực hành đánh giá kết quả một release Java/API trên CI/CD.
+1. Distinguish **test case, test execution, test result, test report, security finding, and release decision**.
+2. Design test results containing **test ID, requirement/control/risk mapping, artifact identity, environment, timestamps, expected/actual, outcome, and evidence provenance**.
+3. Understand **PASS, FAIL, ERROR, SKIPPED, NOT_RUN, INCOMPLETE/INCONCLUSIVE, and FLAKY** statuses and each status's limitations.
+4. Evaluate security testing across layers: SAST, SCA, secrets, IaC, image, DAST, API authorization, integration, end-to-end, and manual testing.
+5. Build **risk-based, fail-safe** release quality gates without confusing a broken tool with a secure application.
+6. Trace **test result → immutable artifact → deployment → runtime validation**, avoiding the “test artifact A, deploy artifact B” mistake.
+7. Verify evidence quality, freshness, scope, data completeness, reproducibility, false positives, and retries.
+8. Manage findings, exceptions, remediation, and verified retests without erasing history.
+9. Produce release test result summaries, denominator-aware metrics, and authorized **GO/NO-GO/HOLD** decisions.
+10. Practice evaluating test results for a Java/API release on CI/CD.
 
-**Giới hạn:** Các IDs, thresholds, policy và dữ liệu minh họa dưới đây là giả lập phục vụ học tập, không đại diện kiểm chứng một hệ thống thật; mỗi tổ chức phải xác định risk tolerance, nghĩa vụ và quyền phê duyệt của mình.
+**Disclaimer:** IDs, thresholds, policies, and illustrative data below are simulated for learning and do not represent verification of any real system; every organization must establish its own risk tolerance, obligations, and approval authorities.
 
-## 2. Vai trò của Test Result trong Release Assurance
+## 2. Role of Test Results in Release Assurance
 
-Release assurance không chỉ là test ngay trước khi ấn nút deploy. Nó liên kết **security objectives, threat modeling, control implementation, verification, risk acceptance, change approval và operational readiness** thành chuỗi bằng chứng xuyên suốt.
+Release assurance is more than testing right before clicking deploy. It connects **security objectives, threat modeling, control implementation, verification, risk acceptance, change approval, and operational readiness** into an end-to-end evidence chain.
 
 ```mermaid
 flowchart TD
@@ -58,47 +58,47 @@ flowchart TD
     K --> A
 ```
 
-### 2.1. Test result hỗ trợ những câu hỏi nào?
+### 2.1. Which Questions Do Test Results Support?
 
-| Nhóm câu hỏi | Ví dụ | Bằng chứng phù hợp |
+| Question Area | Example | Appropriate Evidence |
 |---|---|---|
-| **Security requirement** | API có ngăn user tenant A đọc đơn tenant B? | Authorization positive/negative tests, fixtures, application logs |
-| **Supply-chain integrity** | Artifact deploy có phải artifact đã được kiểm và approved? | Commit/build/run IDs, digest, provenance, deployment record |
-| **Configuration assurance** | Production IaC có mở quyền public ngoài baseline? | Policy-as-code/IaC tests, effective runtime config |
-| **Vulnerability exposure** | Dependency/image có findings vượt release policy? | SCA/image scanner result, SBOM, triage/false-positive evidence |
-| **Change safety** | Release có làm regress một security control đã PASS? | Security regression suite, comparative tests, version linkage |
-| **Detection readiness** | Những hành vi quan trọng từ release mới có được log/cảnh báo? | Source event/canary ID, detection pipeline evidence |
-| **Recovery readiness** | Có rollback/restore test được duyệt cho thay đổi rủi ro cao? | Runbook, rehearsal results, data integrity và recovery gates |
-| **Release governance** | Ai đã xem FAIL/INCOMPLETE và quyết định? | Gate evaluation, approved exception, sign-off và audit trail |
+| **Security requirement** | Does the API block a tenant A user from reading tenant B's orders? | Positive/negative authorization tests, fixtures, application logs |
+| **Supply-chain integrity** | Is the deployed artifact the exact one tested and approved? | Commit/build/run IDs, digest, provenance, deployment record |
+| **Configuration assurance** | Does production IaC open public access beyond baseline? | Policy-as-code/IaC tests, effective runtime config |
+| **Vulnerability exposure** | Do dependencies/images have findings exceeding release policy? | SCA/image scanner results, SBOM, triage/false-positive evidence |
+| **Change safety** | Did the release regress a previously passing security control? | Security regression suite, comparative tests, version linkage |
+| **Detection readiness** | Are critical behaviors from the new release logged/alerted? | Source event/canary ID, detection pipeline evidence |
+| **Recovery readiness** | Is there an approved rollback/restore test for high-risk changes? | Runbooks, rehearsal results, data integrity and recovery gates |
+| **Release governance** | Who reviewed FAIL/INCOMPLETE results and made the decision? | Gate evaluation, approved exceptions, sign-off, and audit trail |
 
-### 2.2. Từ “kiểm thử đã chạy” đến “security claim có cơ sở”
+### 2.2. From “Tests Executed” to a “Substantiated Security Claim”
 
-Ví dụ “mọi API bắt buộc kiểm phân quyền cấp object” là một **security requirement**. Việc chạy 100 unit tests không chứng minh yêu cầu này được đáp ứng, trừ khi test plan liên kết đúng endpoints, principals, resources, data boundaries và negative authorization behaviors.
+For example, “every API must enforce object-level authorization” is a **security requirement**. Running 100 unit tests does not prove this requirement is met unless the test plan maps to the exact endpoints, principals, resources, data boundaries, and negative authorization behaviors.
 
-Một claim có cơ sở phải mang **scope và giới hạn**:
+A substantiated claim must carry **scope and limitations**:
 
-> “Các negative authorization tests thuộc suite AUTHZ-v4 PASS đối với những role/tenant/API paths đã liệt kê trên image digest D trong staging tương đương production tại thời điểm chạy. Những route và data flow không thuộc ma trận chưa được kết luận.”
+> “Negative authorization tests in suite AUTHZ-v4 PASS for the listed roles/tenants/API paths on image digest D in production-equivalent staging at execution time. Routes and data flows outside the matrix remain unassessed.”
 
-Đây không phải bảo đảm hệ thống miễn nhiễm mọi cách vượt quyền. Test result chỉ hỗ trợ **những thuộc tính được kiểm trong điều kiện được mô tả**.
+This is not a guarantee that the system is immune to every authorization bypass. Test results support only **the properties tested under the described conditions**.
 
-## 3. Phân biệt Test Case, Execution, Result, Finding và Decision
+## 3. Distinguishing Test Case, Execution, Result, Finding, and Decision
 
-Nhầm các đối tượng này khiến hệ thống mất bằng chứng lịch sử, nhất là khi test được chạy lại.
+Confusing these concepts destroys historical evidence, especially when tests are rerun.
 
-| Đối tượng | Vai trò | Ví dụ |
+| Entity | Role | Example |
 |---|---|---|
-| **Requirement/control** | Điều kiện bảo mật cần đạt | `REQ-AUTHZ-01`: cấm đọc đơn hàng của tenant khác |
-| **Test case** | Đặc tả bước kiểm và expected behavior | `TC-AUTHZ-021`: user A đọc order của B phải bị từ chối |
-| **Test suite/plan** | Nhóm tests, phương pháp, coverage và version | `AUTHZ-REGRESSION-v4` |
-| **Test execution/run** | Một lần chạy cụ thể trên artifact/config/env cụ thể | `RUN-2026Q4-0123` |
-| **Test result** | Kết quả của test case trong run đó | `TC-AUTHZ-021` FAIL, observed 200 thay vì denial |
-| **Evidence record** | Dữ liệu cho reviewer đối chiếu observed/expected | Request/response redacted, logs, trace IDs, timestamps |
-| **Security finding** | Sai lệch có risk/impact, owner, treatment | `FIND-AUTHZ-021`: IDOR trên route cụ thể |
-| **Risk acceptance/exception** | Quyết định quản trị có điều kiện về deviation | `EX-2026-044`, expiry và compensating controls |
-| **Release decision** | Quyết định đưa phiên bản/artifact vào môi trường nào theo chính sách | `HOLD`, `NO_GO` hoặc `GO` cho digest D |
-| **Deployment verification** | Kiểm artifact và controls thật sự hoạt động sau deploy | Runtime digest, canary, logs, monitor và rollback check |
+| **Requirement/control** | Security condition to satisfy | `REQ-AUTHZ-01`: prohibit reading another tenant's orders |
+| **Test case** | Specification of test steps and expected behavior | `TC-AUTHZ-021`: user A reading B's order must be denied |
+| **Test suite/plan** | Grouping of tests, method, coverage, and version | `AUTHZ-REGRESSION-v4` |
+| **Test execution/run** | One specific run on a specific artifact/config/env | `RUN-2026Q4-0123` |
+| **Test result** | Outcome of a test case within that run | `TC-AUTHZ-021` FAIL, observed 200 instead of denial |
+| **Evidence record** | Data allowing reviewers to verify observed vs. expected | Redacted request/response, logs, trace IDs, timestamps |
+| **Security finding** | Deviation with risk/impact, owner, and treatment | `FIND-AUTHZ-021`: IDOR on specific route |
+| **Risk acceptance/exception** | Conditional governance decision on a deviation | `EX-2026-044`, expiry and compensating controls |
+| **Release decision** | Decision to advance version/artifact to an environment per policy | `HOLD`, `NO_GO`, or `GO` for digest D |
+| **Deployment verification** | Checks that the artifact and controls actually work post-deploy | Runtime digest, canary, logs, monitor, and rollback checks |
 
-### 3.1. Một test case có nhiều executions
+### 3.1. One Test Case Can Have Many Executions
 
 ```text
 TC-AUTHZ-021: user A must not read tenant B order
@@ -108,25 +108,25 @@ TC-AUTHZ-021: user A must not read tenant B order
   └─ PROD-CANARY-17 / digest D2 → PASS within approved runtime scope
 ```
 
-Không **ghi đè `RUN-100`** bằng PASS của `RUN-101`. Release decision cho digest `D2` dựa trên kết quả mới có thẩm quyền và phải giữ lịch sử FAIL, remediation, review. Một test case có PASS trên artifact D2 không chứng minh D1 đã được sửa.
+Never **overwrite `RUN-100`** with `RUN-101`'s PASS. The release decision for digest `D2` relies on the new authorized result while preserving history of the FAIL, remediation, and review. Passing on artifact D2 does not prove D1 was fixed.
 
-### 3.2. Test failure khác scanner finding
+### 3.2. Test Failure vs. Scanner Finding
 
-- Test behavior FAIL khi observed không đúng expected, hoặc tiêu chí cụ thể bị vi phạm.
-- Static scanner có thể sinh **finding cần triage**: chưa chắc mọi finding đều là lỗ hổng thực, severity/risk cần xác minh.
-- Tool execution ERROR hoặc INCOMPLETE có thể không chứng minh control PASS hay FAIL, nhưng là **assurance gap** cần xử lý.
-- Release gate có thể NO-GO vì **thiếu evidence**, dù chưa có một technical vulnerability được xác nhận.
+- A behavior test fails when observed violates expected, or a specific criterion is breached.
+- Static scanners generate **findings requiring triage**: not every finding is a true vulnerability, and severity/risk need verification.
+- Tool execution ERROR or INCOMPLETE neither proves control PASS nor FAIL, yet represents an **assurance gap** requiring handling.
+- A release gate can return NO-GO due to **missing evidence**, even without a confirmed technical vulnerability.
 
-Vì thế nên tách **test execution outcome**, **security defect state** và **release gate decision**, không gom mọi vấn đề thành một nhãn “Build Failed”.
+Therefore separate **test execution outcome**, **security defect state**, and **release gate decision**, rather than collapsing everything into one “Build Failed” label.
 
-## 4. Thiết kế security test từ mục tiêu và threat scenario
+## 4. Designing Security Tests from Objectives and Threat Scenarios
 
-Không chọn test suite chỉ vì framework có sẵn nhiều checks. Cần đi từ mục tiêu an ninh đến **behavior, misconfiguration và failure mode** có thể kiểm.
+Do not select a test suite solely because a framework includes many checks. Work from security objectives down to testable **behaviors, misconfigurations, and failure modes**.
 
-### 4.1. Từ risk sang acceptance criteria
+### 4.1. From Risk to Acceptance Criteria
 
 ```text
-Risk: khách hàng đọc dữ liệu đơn hàng thuộc tenant khác
+Risk: customer reads order data belonging to another tenant
   → Requirement: tenant isolation on every order-resource operation
   → Control: server-side object-level authorization
   → Scope: GET/POST/PATCH/DELETE and bulk/export routes
@@ -135,106 +135,106 @@ Risk: khách hàng đọc dữ liệu đơn hàng thuộc tenant khác
   → Release rule: required high-risk authz tests must PASS
 ```
 
-### 4.2. Chất lượng của một acceptance criterion
+### 4.2. Quality of an Acceptance Criterion
 
-Một criterion tốt mô tả **đúng đối tượng và điều kiện**, không dùng từ mơ hồ như “an toàn”, “không có rủi ro”:
+A strong criterion specifies **exact subjects and conditions**, avoiding vague words like “secure” or “risk-free”:
 
-| Mơ hồ | Kiểm chứng được hơn |
+| Vague | More Verifiable |
 |---|---|
-| “Bảo mật tốt” | “Role không có `orders:read` nhận access denial trên mọi API path trong coverage matrix” |
-| “Không có lỗ hổng” | “Không có confirmed findings thuộc blocked risk categories trên artifact đã scan đầy đủ theo policy revision X” |
-| “Có ghi log” | “Privileged role-change event với actor, target, outcome và timestamp đến SIEM trong giới hạn đã duyệt” |
-| “Rollback được” | “Canary rollback đưa service về artifact approved trước, phục hồi functional/security gates trong cửa sổ kiểm đã định” |
-| “Artifact tin cậy” | “Deployment chạy digest đúng với signed/provenance-checked build output được approved” |
+| “Good security” | “Roles lacking `orders:read` receive access denial on every API path in the coverage matrix” |
+| “No vulnerabilities” | “Zero confirmed findings in blocked risk categories on the fully scanned artifact per policy revision X” |
+| “Logging enabled” | “Privileged role-change events with actor, target, outcome, and timestamp reach SIEM within approved SLA” |
+| “Rollback works” | “Canary rollback restores the service to the prior approved artifact and passes functional/security gates within the defined window” |
+| “Trusted artifact” | “Deployment runs the exact digest matching the signed/provenance-verified build output approved for release” |
 
-Criterion cần gắn **mức rủi ro và policy**, ví dụ route customer-data cần kiểm negative authorization đầy đủ hơn route public health. Không được tự coi mọi test có tác động ngang nhau khi tính gate.
+Criteria must reflect **risk level and policy**—for example, customer-data routes need fuller negative authorization testing than public health routes. Never treat every test as having equal weight in gate decisions.
 
-### 4.3. Positive, negative và abuse-case tests
+### 4.3. Positive, Negative, and Abuse-Case Tests
 
-Đối với authorization:
+For authorization:
 
-- **Positive control:** user được cấp phép truy cập object canary có tồn tại, nhận kết quả dự kiến.
-- **Negative control:** user ngoài quyền truy cập cùng object, bị từ chối theo policy.
-- **Abuse case:** thay resource identifier, tenant context, role hoặc ownership để thử đường vượt quyền trong phạm vi được ủy quyền.
-- **Precondition control:** data fixture đã tạo chính xác; failure do object không tồn tại không tự là authorization PASS.
+- **Positive control:** an authorized user accesses an existing canary object and receives the expected result.
+- **Negative control:** an unauthorized user accesses the same object and is denied per policy.
+- **Abuse case:** mutating resource identifiers, tenant contexts, roles, or ownership to test bypass paths within authorized scope.
+- **Precondition control:** verify the data fixture was created properly; a failure caused by a non-existent object is not automatically an authorization PASS.
 
-Chỉ thực hiện các security tests trên **môi trường, tài khoản và dữ liệu được ủy quyền**. Tránh dùng thông tin khách hàng thật hoặc làm hỏng production để tạo kết quả học tập.
+Run security tests strictly on **authorized environments, accounts, and data**. Avoid using real customer information or disrupting production for learning exercises.
 
-## 5. Phân loại test theo lớp và control domain
+## 5. Classifying Tests by Layer and Control Domain
 
-Một release assurance plan có thể chứa nhiều loại test với **phạm vi và năng lực kết luận khác nhau**.
+A release assurance plan may combine multiple test types with **different scopes and evidentiary power**.
 
-| Test/công cụ | Tìm hoặc xác minh điều gì | Giới hạn điển hình |
+| Test / Tool | What It Finds or Verifies | Typical Limitations |
 |---|---|---|
-| **Unit security tests** | Logic validators, authorization functions, crypto API wrappers, input handling | Không chứng minh deployment/runtime policy đầy đủ |
-| **Integration/contract tests** | Phối hợp service, IdP, DB, message queue, tenant boundaries | Test environment có thể khác thực tế |
-| **API/E2E security regression** | Effective authorization, sessions, security headers, permission paths | Chỉ routes/roles/fixtures đã định |
-| **SAST** | Patterns trong source/bytecode theo rules | False positives, không bao phủ runtime behavior |
-| **SCA/SBOM analysis** | Dependencies và known vulnerable components | SBOM incomplete, reachability cần đánh giá |
-| **Secrets scanning** | Token/key patterns trong source/artifacts | False positives, không chứng minh mọi secret đã được bảo vệ |
-| **Container/image scanning** | OS packages, dependencies, image misconfiguration | Scan image không xác minh runtime permissions |
-| **IaC/policy-as-code checks** | Cloud/K8s/Terraform declarations khác baseline | IaC state có thể drift với actual deployment |
-| **DAST** | Các hành vi web/API quan sát được qua scan đã cho phép | Cần scope/auth credentials, có thể bỏ qua API path |
-| **Fuzz/property-based tests** | Edge cases, parser resilience, invalid inputs | Kết quả tùy corpus, time budget, oracle |
-| **Threat-informed manual tests** | Abuse cases phức tạp, logic nghiệp vụ, chaining | Bị giới hạn scope, chuyên môn, thời gian |
-| **Detection/logging tests** | Event generation→collector→rule→alert→routing | Injection ở SIEM không chứng minh source logging |
-| **Deployment/provenance checks** | Binary/image digest, build integrity, signed metadata | Chữ ký không chứng minh code không có lỗi |
-| **Resilience/restore tests** | RTO/RPO/MBCO, rollback, integrity | Lab không tự đại diện mọi kịch bản production |
+| **Unit security tests** | Validation logic, authorization functions, crypto API wrappers, input handling | Do not fully prove deployment/runtime policy |
+| **Integration/contract tests** | Coordination across services, IdP, DB, message queues, tenant boundaries | Test environment may differ from production |
+| **API/E2E security regression** | Effective authorization, sessions, security headers, permission paths | Limited to defined routes/roles/fixtures |
+| **SAST** | Rule-based patterns in source/bytecode | False positives; does not cover runtime behavior |
+| **SCA/SBOM analysis** | Dependencies and known vulnerable components | Incomplete SBOMs; reachability requires assessment |
+| **Secrets scanning** | Token/key patterns in source/artifacts | False positives; does not guarantee all secrets are protected |
+| **Container/image scanning** | OS packages, dependencies, image misconfigurations | Image scans do not verify runtime permissions |
+| **IaC/policy-as-code checks** | Cloud/K8s/Terraform declarations differing from baseline | IaC state can drift from actual deployment |
+| **DAST** | Runtime web/API behavior observed through authorized scans | Needs scope/auth credentials; can miss API paths |
+| **Fuzz/property-based tests** | Edge cases, parser resilience, invalid inputs | Outcomes depend on corpus, time budget, and oracle |
+| **Threat-informed manual tests** | Complex abuse cases, business logic, chaining | Constrained by scope, skill, and time |
+| **Detection/logging tests** | Event generation → collector → rule → alert → routing | SIEM injection does not prove source logging |
+| **Deployment/provenance checks** | Binary/image digest, build integrity, signed metadata | Signatures do not prove bug-free code |
+| **Resilience/restore tests** | RTO/RPO/MBCO, rollback, integrity | Lab tests do not represent every production scenario |
 
-### 5.1. Không dùng một tool thay thế mọi control
+### 5.1. Do Not Substitute One Tool for All Controls
 
-Ví dụ SAST PASS không chứng minh API tránh được **business logic authorization abuse**; SCA sạch không chứng minh secrets chưa từng bị lộ; signed image không chứng minh image không chứa CVE. Cần mapping risk/requirement sang **test layers phù hợp**, và công bố những phần không bao phủ.
+For example, SAST PASS does not prove the API is immune to **business-logic authorization abuse**; clean SCA does not prove secrets were never leaked; a signed image does not prove the image has no CVEs. Map risks/requirements to **appropriate test layers**, and disclose uncovered areas.
 
-### 5.2. Bảo đảm cấp độ test phù hợp release
+### 5.2. Ensuring Test Depth Matches the Release
 
-Một hotfix chỉ thay cấu hình logging có thể không cần chạy lại toàn bộ performance test trong mọi môi trường, nhưng phải **xác minh chính control logging và các dependencies có thể bị ảnh hưởng**. Ngược lại một upgrade authentication library hoặc policy engine có thể yêu cầu **regression/negative tests rộng hơn**. Test selection cần có phương pháp impact/risk analysis được phê duyệt, không tối ưu chỉ để pipeline chạy nhanh.
+A hotfix altering only logging configuration might not require rerunning full performance suites in every environment, yet must **verify the logging control itself and potentially impacted dependencies**. Conversely, upgrading an authentication library or policy engine can require **broader regression/negative testing**. Test selection must follow an approved impact/risk analysis method, not speed optimization alone.
 
-## 6. Trạng thái test result: PASS không phải trạng thái duy nhất
+## 6. Test Result Statuses: PASS Is Not the Only Status
 
-Một test result có giá trị phải phân biệt **control không đạt** với **không có khả năng kết luận**. Đặc biệt, tool trả exit code 0, chạy không lỗi hoặc tạo file report **không nhất thiết** nghĩa mọi yêu cầu bảo mật PASS.
+A meaningful test result must distinguish a **failed control** from an **inability to conclude**. Specifically, a tool exiting 0, running without crashes, or producing a report file **does not automatically mean** every security requirement passed.
 
-### 6.1. Đề xuất taxonomy
+### 6.1. Proposed Taxonomy
 
-| Trạng thái | Ý nghĩa | Cách diễn giải trong Release Assurance |
+| Status | Meaning | Interpretation in Release Assurance |
 |---|---|---|
-| **PASS** | Test được thực hiện hợp lệ; observed đáp ứng criterion | Hỗ trợ claim đúng scope/artifact/run đã xác minh |
-| **FAIL** | Test hợp lệ chứng minh observed không đáp ứng criterion | Technical deviation; triage và release gate theo risk |
-| **ERROR** | Harness/tool/infrastructure lỗi, test không hoàn tất đáng tin | **Chưa kết luận** về security control; sửa lỗi test rồi chạy lại |
-| **TIMEOUT** | Không hoàn thành trong giới hạn theo định nghĩa | Có thể là FAIL nếu latency là criterion; hoặc ERROR/INCOMPLETE nếu hạ tầng test lỗi |
-| **SKIPPED** | Test nằm trong kế hoạch nhưng bị bỏ qua có chủ đích hoặc điều kiện | Không được tính PASS; cần lý do, owner và gate policy |
-| **NOT_RUN** | Required test chưa được thực hiện | Coverage gap; đánh giá có đủ bằng chứng để release không |
-| **INCOMPLETE / INCONCLUSIVE** | Có dữ liệu nhưng không đủ xác nhận expected/observed | Không được biến thành PASS; điều tra prerequisites, nguồn, nhãn |
-| **FLAKY / NONDETERMINISTIC** | Lần chạy khác nhau không có thay đổi kiểm chứng được | Chưa có kết luận tin cậy cho control critical; điều tra instability |
-| **QUARANTINED** | Test tạm cách ly khỏi pipeline thường lệ theo governance | Không đồng nghĩa requirement được miễn; có owner, expiry và cách kiểm thay thế |
-| **NOT_APPLICABLE (N/A)** | Requirement không áp dụng với scope cụ thể theo criteria có review | Chỉ loại khỏi mẫu số applicable khi có căn cứ/phê duyệt |
+| **PASS** | Valid test executed; observed meets criterion | Supports claim for verified scope/artifact/run |
+| **FAIL** | Valid test proves observed violates criterion | Technical deviation; triage and gate per risk |
+| **ERROR** | Harness/tool/infrastructure error; test did not complete reliably | **Inconclusive** on security control; fix test and rerun |
+| **TIMEOUT** | Did not finish within defined limit | May be FAIL if latency is a criterion; or ERROR/INCOMPLETE if test infra failed |
+| **SKIPPED** | Planned test intentionally or conditionally omitted | Must not count as PASS; requires rationale, owner, and gate policy |
+| **NOT_RUN** | Required test was not executed | Coverage gap; evaluate if evidence suffices for release |
+| **INCOMPLETE / INCONCLUSIVE** | Data exists but is insufficient to confirm expected/observed | Never convert to PASS; investigate prerequisites, sources, labels |
+| **FLAKY / NONDETERMINISTIC** | Runs differ without verifiable changes | Unreliable conclusion for critical control; investigate instability |
+| **QUARANTINED** | Test temporarily isolated from normal pipeline under governance | Does not waive requirement; requires owner, expiry, and alternate check |
+| **NOT_APPLICABLE (N/A)** | Requirement does not apply to specific scope per reviewed criteria | Exclude from applicable denominator only with rationale/approval |
 
-Tên trạng thái có thể khác nhau giữa JUnit, CI engine, scanner hoặc hệ thống GRC. Chương trình phải quy định **mapping không mất nghĩa** từ trạng thái nguồn sang taxonomy chung, không chỉ dùng `SUCCESS`, `WARNING`, `FAILED`.
+Status names vary across JUnit, CI engines, scanners, and GRC tools. Programs must enforce **lossless mapping** from source statuses to a shared taxonomy rather than only `SUCCESS`, `WARNING`, and `FAILED`.
 
-### 6.2. Test FAIL khác tool ERROR
+### 6.2. Test FAIL vs. Tool ERROR
 
-Ví dụ:
+Examples:
 
-- Test `cross_tenant_access_is_denied` nhận **HTTP 200 với dữ liệu tenant B**: nếu fixture/actor hợp lệ, đó là **FAIL có thể là finding nghiêm trọng**.
-- Test không chạy vì container DB chưa khởi động: **ERROR**, chưa có evidence rằng authorization hoạt động.
-- Test nhận HTTP 404 vì order chưa được tạo: **INCONCLUSIVE** nếu mục đích kiểm là object-level authorization; cần positive control chứng minh order tồn tại.
-- Test timeout vì API xử lý quá 5 giây **và** criterion quy định <5 giây: có thể là FAIL về latency; nếu harness mất kết nối và không biết server behavior, có thể ERROR.
+- Test `cross_tenant_access_is_denied` receives **HTTP 200 with tenant B data**: if fixture/actor are valid, this is a **FAIL and likely a severe finding**.
+- Test fails to start because the DB container did not boot: **ERROR**, providing zero evidence that authorization works.
+- Test receives HTTP 404 because the order was never created: **INCONCLUSIVE** when testing object-level authorization; requires a positive control proving the order exists.
+- Test times out after 5 seconds **and** the criterion mandates <5 seconds: likely a latency FAIL; if the harness dropped the connection and server behavior is unknown, likely ERROR.
 
-Không được gom những trường hợp trên thành “app failed” hoặc “no vulnerabilities”.
+Never collapse these cases into “app failed” or “no vulnerabilities”.
 
-### 6.3. Bỏ qua test có thể là một release risk
+### 6.3. Skipping Tests Can Be a Release Risk
 
-Giả sử release có 40 required tests, kết quả:
+Suppose a release has 40 required tests with outcomes:
 
-| Outcome | Số lượng |
+| Outcome | Count |
 |---|---:|
 | PASS | 31 |
 | FAIL | 2 |
 | ERROR | 2 |
 | SKIPPED | 2 |
 | NOT_RUN | 3 |
-| **Tổng required** | **40** |
+| **Total required** | **40** |
 
-Nếu quy tắc chỉ tính các test có **kết luận hợp lệ** PASS/FAIL:
+If rules count only tests with **valid conclusive outcomes** (PASS/FAIL):
 
 \[
 \text{Conclusive coverage}=\frac{31+2}{40}=82.5\%.
@@ -248,58 +248,58 @@ Nếu quy tắc chỉ tính các test có **kết luận hợp lệ** PASS/FAIL:
 \text{Validated PASS coverage}=\frac{31}{40}=77.5\%.
 \]
 
-**93,94% pass rate trên 33 tests có kết luận không có nghĩa 93,94% các yêu cầu bảo mật đã được chứng minh đạt.** Có 7 tests chưa có kết luận đạt, cộng 2 FAIL; nội dung từng test và mức criticality còn quan trọng hơn tỷ lệ.
+**A 93.94% pass rate across 33 conclusive tests does not mean 93.94% of security requirements are proven met.** There are 7 inconclusive tests plus 2 FAILs; the substance and criticality of each test matter more than the ratio.
 
-### 6.4. Một trạng thái “warning” không được dùng để che blocker
+### 6.4. A “Warning” Status Must Not Mask a Blocker
 
-Khi scanner chuyển một confirmed critical finding thành `WARNING` vì policy cấu hình như vậy, technical observation vẫn phải giữ **severity/risk, affected artifact và finding ID**. Có thể có một **governance decision** cho release có điều kiện nếu được phép, nhưng không gọi control PASS hoặc xóa finding khỏi report.
+When a scanner downgrades a confirmed critical finding to `WARNING` due to a configured policy, the technical observation must still preserve **severity/risk, affected artifact, and finding ID**. A **governance decision** for conditional release may exist if permitted, but never mark the control PASS or strip the finding from the report.
 
-## 7. Tối thiểu một Test Result Record cần những trường nào?
+## 7. Minimum Fields Needed in a Test Result Record
 
-Để hỗ trợ kiểm toán và revalidation, test result phải thể hiện **ngữ nghĩa phép kiểm**, không chỉ thông điệp console.
+To support auditing and revalidation, a test result must capture **test semantics**, not just console output.
 
-### 7.1. Schema khái niệm
+### 7.1. Conceptual Schema
 
-| Nhóm | Thuộc tính | Tác dụng |
+| Group | Attributes | Purpose |
 |---|---|---|
-| **Identity** | `test_case_id`, `test_case_version`, `run_id`, `suite_id` | Phân biệt test definition với lần chạy |
-| **Traceability** | `requirement_id`, `control_id`, `risk_scenario_id`, `change_id` | Biết vì sao test cần cho release |
-| **Artifact** | Git commit/tree, build ID, package/image digest, SBOM/provenance refs | Biết chính xác đối tượng đã kiểm |
-| **Environment** | account, cluster/namespace, service version, config/policy revisions, dependencies | Xác định điều kiện của phép thử |
-| **Execution** | actor/runner, tool version, command/profile, start/end timestamps, exit signal | Tái lập và đánh giá reliability |
-| **Criterion** | expected behavior, assertions, applicability, acceptance rule | Để không quyết định tùy cảm tính |
-| **Observation** | actual outcome, sample/request IDs, logs/traces, failed assertion | Căn cứ PASS/FAIL |
-| **Coverage** | asset/tenant/role/route, dataset/test fixtures, preconditions | Biết điều gì chưa được kiểm |
-| **Result status** | PASS/FAIL/ERROR/... cùng reason code | Không gộp absence of evidence thành success |
-| **Evidence** | immutable records, hashes khi phù hợp, collection time, redaction, access | Reviewer kiểm nguồn và integrity |
-| **Triage** | finding ref, severity/priority, false-positive rationale hoặc follow-up | Đóng vòng kiểm thử với remediation |
-| **Review** | policy applied, reviewer decision, sign-off và thời điểm | Phân biệt tự động hóa và thẩm quyền |
+| **Identity** | `test_case_id`, `test_case_version`, `run_id`, `suite_id` | Distinguishes test definition from execution run |
+| **Traceability** | `requirement_id`, `control_id`, `risk_scenario_id`, `change_id` | Explains why the test is required for the release |
+| **Artifact** | Git commit/tree, build ID, package/image digest, SBOM/provenance refs | Identifies the exact evaluated subject |
+| **Environment** | account, cluster/namespace, service version, config/policy revisions, dependencies | Defines conditions of the check |
+| **Execution** | actor/runner, tool version, command/profile, start/end timestamps, exit signal | Supports reproducibility and reliability review |
+| **Criterion** | expected behavior, assertions, applicability, acceptance rule | Prevents subjective judgment |
+| **Observation** | actual outcome, sample/request IDs, logs/traces, failed assertion | Basis for PASS/FAIL |
+| **Coverage** | asset/tenant/role/route, dataset/test fixtures, preconditions | Exposes what was not tested |
+| **Result status** | PASS/FAIL/ERROR/... plus reason code | Prevents equating absence of evidence with success |
+| **Evidence** | immutable records, hashes when applicable, collection time, redaction, access | Lets reviewers verify origin and integrity |
+| **Triage** | finding ref, severity/priority, false-positive rationale, or follow-up | Closes the loop with remediation |
+| **Review** | policy applied, reviewer decision, sign-off, and timestamp | Separates automation from authority |
 
-### 7.2. Test case definition và test result phải có version riêng
+### 7.2. Test Case Definitions and Test Results Need Separate Versions
 
-Nếu `TC-LOGIN-07` được sửa từ “mọi login phải PASS” thành “login của admin phải enforce phishing-resistant MFA theo policy”, các lần chạy trước và sau **không có cùng phép kiểm**. Giữ `test_case_version` và `criteria_revision` để giải thích trend.
+If `TC-LOGIN-07` changes from “all logins must PASS” to “admin logins must enforce phishing-resistant MFA per policy”, runs before and after **do not represent the same check**. Preserve `test_case_version` and `criteria_revision` to explain trends.
 
-Tương tự, tool version hoặc rule-set revision thay đổi có thể phát hiện nhiều issues hơn; cần ghi version vào test result, không mặc định số findings tăng phản ánh một security regression thực sự.
+Similarly, changing a tool version or rule-set revision can surface more issues; record versions in the test result rather than assuming an uptick in findings automatically reflects a real security regression.
 
-### 7.3. Timestamp và timezone
+### 7.3. Timestamps and Timezones
 
-Phân biệt:
+Distinguish:
 
-- `started_at_utc`, `finished_at_utc` của test.
-- `event_time` khi application thực hiện hành vi.
-- `ingested_at_utc` khi logs tới hệ thống giám sát.
-- `approved_at_utc` khi người có thẩm quyền ký release hoặc exception.
-- `deployed_at_utc` và `runtime_verified_at_utc` của artifact.
+- `started_at_utc`, `finished_at_utc` of the test.
+- `event_time` when the application performed the behavior.
+- `ingested_at_utc` when logs reached monitoring.
+- `approved_at_utc` when an authorized person signed the release or exception.
+- `deployed_at_utc` and `runtime_verified_at_utc` of the artifact.
 
-Một approval ký sau khi artifact đã deploy **không thể được trình bày như phê duyệt trước phát hành**. Timestamp có clock skew hoặc nguồn không đồng bộ cần được ghi hạn chế.
+An approval signed after the artifact already deployed **cannot be presented as pre-release approval**. Timestamps affected by clock skew or unsynchronized sources must be documented as limitations.
 
-### 7.4. Đừng lưu secrets trong test result
+### 7.4. Never Store Secrets in Test Results
 
-Request/response evidence có thể chứa JWT, cookies, access tokens, thông tin khách hàng và mật khẩu. Dùng **synthetic fixtures**, redaction, least-privilege evidence storage và kiểm soát retention. Khi chỉ cần chứng minh actor/tenant khác nhau, có thể lưu **pseudonymous IDs, role mappings, request correlation IDs** và raw restricted evidence khi thực sự cần.
+Request/response evidence may contain JWTs, cookies, access tokens, customer data, and passwords. Use **synthetic fixtures**, redaction, least-privilege evidence storage, and controlled retention. When only proving different actors/tenants, store **pseudonymous IDs, role mappings, request correlation IDs**, and keep restricted raw evidence only when truly needed.
 
-## 8. Test Result có cấu trúc: ví dụ YAML
+## 8. Structured Test Result: YAML Example
 
-Đây là một bản ghi **minh họa**, không phải schema chuẩn của một CI tool. Nó mô tả test xác thực ranh giới tenant cho một bản release giả định.
+This is an **illustrative record**, not a standard schema for any specific CI tool. It depicts a tenant-boundary verification test for a hypothetical release.
 
 ```yaml
 test_result_id: TEST-RESULT-EXAMPLE-005-021
@@ -357,13 +357,13 @@ limitations:
   - "Only declared route, actor and fixture covered by this execution"
 ```
 
-**Toàn bộ IDs, timestamps, đường dẫn và kết quả trên là dữ liệu giả.** Nó không chứng minh testcase thực sự chạy trên Order Service nào. Trong môi trường thật, đường dẫn evidence phải trỏ tới artifact tồn tại, revision phải tương ứng build và người review cần có quyền kiểm.
+**All IDs, timestamps, paths, and results above are synthetic data.** They do not prove the test actually ran on any Order Service. In a real environment, evidence paths must point to existing artifacts, revisions must match the build, and reviewers must be authorized to inspect them.
 
-### 8.1. Chỉ có một PASS là chưa đủ
+### 8.1. One PASS Is Not Enough
 
-Test này chứng minh một cặp actor/route/resource bị chặn **khi test hợp lệ**. Muốn khẳng định object-level authorization của toàn API, cần inventory các routes và hành vi đọc/ghi/xuất dữ liệu, actor classes, tenant boundaries, alternate APIs và policy coverage. Report cần ghi **coverage matrix**, không suy rộng từ một synthetic request.
+This test proves a single actor/route/resource pair was blocked **when the test was valid**. To assert object-level authorization across the entire API, you need an inventory of read/write/export routes and actions, actor classes, tenant boundaries, alternate APIs, and policy coverage. Reports must include a **coverage matrix** rather than generalizing from one synthetic request.
 
-### 8.2. Cùng test, tình huống FAIL
+### 8.2. Same Test, FAIL Scenario
 
 ```yaml
 test_result_id: TEST-RESULT-EXAMPLE-005-022
@@ -381,78 +381,78 @@ evidence_refs:
   - evidence/authz/application-trace.json
 ```
 
-Test FAIL của artifact cũ vẫn là một sự kiện lịch sử cần giữ. Một PASS mới trên artifact sửa lỗi chỉ đóng finding sau khi **fix, deployment consistency và retest** được xác minh.
+The FAIL test on the older artifact remains a historical event to preserve. A new PASS on a fixed artifact closes the finding only after **fix, deployment consistency, and retest** are verified.
 
-## 9. Tính đại diện của Test Environment và Test Data
+## 9. Representativeness of Test Environment and Test Data
 
-Một test PASS trên laptop không tự chứng minh production sẽ PASS. Phải ghi **mức tương đồng hoặc khác biệt có ý nghĩa** của môi trường với release target.
+A test passing on a laptop does not prove production will pass. Record **meaningful parity or differences** between the test environment and the release target.
 
-### 9.1. Những thành phần cần so
+### 9.1. Components to Compare
 
-| Thành phần | Cần xác minh | Nếu khác thì sao? |
+| Component | What to Verify | What Happens If Different? |
 |---|---|---|
-| **Artifact** | Exact digest/bytes, build flags, base image | Test may not apply to deployed bits |
-| **Configuration** | Feature flags, service settings, security defaults | Có thể đổi đường authorization/logging |
-| **IAM/IdP** | Role mappings, tokens, claims, auth policies, break-glass | Negative authz test staging có thể sai production |
-| **Networking** | Ingress/egress, service mesh, API gateway, WAF | Exposed routes hoặc bypass khác nhau |
-| **Secrets/KMS** | Quyền truy cập key, rotation, encryption, certificates | Một flow chỉ lỗi hoặc chỉ exposed ở production |
-| **Database/storage** | Schema, row-level/tenant policy, replicas, backup | Data access/transaction integrity khác |
-| **Third parties** | API version, trust boundary, sandbox/prod differences | Sandbox PSP không chứng minh production contract |
-| **Telemetry** | Logging categories, collector, parser, detection rule | Staging events có thể không đến SIEM production |
-| **Runtime/platform** | K8s admission, security context, service account, autoscale | IaC test không phản ánh runtime drift |
-| **Data fixtures** | Synthetic nhưng đủ mô phỏng edge cases và tenant boundaries | 404/empty dataset làm test invalid |
+| **Artifact** | Exact digest/bytes, build flags, base image | Tests may not apply to deployed bits |
+| **Configuration** | Feature flags, service settings, security defaults | Can alter authorization/logging paths |
+| **IAM/IdP** | Role mappings, tokens, claims, auth policies, break-glass | Staging negative authz test may be wrong in production |
+| **Networking** | Ingress/egress, service mesh, API gateway, WAF | Exposed routes or bypass paths differ |
+| **Secrets/KMS** | Key access, rotation, encryption, certificates | A flow may fail or be exposed only in production |
+| **Database/storage** | Schema, row-level/tenant policies, replicas, backups | Data access/transaction integrity differs |
+| **Third parties** | API version, trust boundary, sandbox/prod differences | Sandbox PSP does not prove production contract |
+| **Telemetry** | Logging categories, collector, parser, detection rules | Staging events may never reach production SIEM |
+| **Runtime/platform** | K8s admission, security context, service account, autoscale | IaC test misses runtime drift |
+| **Data fixtures** | Synthetic yet realistic for edge cases and tenant boundaries | 404/empty dataset invalidates the test |
 
-### 9.2. Môi trường khác không làm mọi test vô giá trị
+### 9.2. Environment Differences Do Not Invalidate All Tests
 
-Unit test cho một hàm validation thuần có thể vẫn hữu ích khi chạy trong CI độc lập. Nhưng **test effective cloud IAM, network policy hoặc logging** nên có bằng chứng từ môi trường tương đương hoặc xác minh runtime được ủy quyền; phải công bố mức chênh lệch.
+A unit test for a pure validation function remains useful in standalone CI. However, **tests of effective cloud IAM, network policies, or logging** should have evidence from an equivalent environment or authorized runtime verification; disclose any gaps.
 
-### 9.3. Production testing cần quy tắc an toàn
+### 9.3. Production Testing Requires Safety Rules
 
-Một số canary tests read-only, limited authorization checks hoặc audit log injection được phép có thể hữu ích. Tuy nhiên, mọi phép thử trên production cần:
+Certain read-only canary tests, limited authorization checks, or authorized audit log injections can be helpful. Every production test must have:
 
-- Scope, identity, thời gian, người phê duyệt rõ.
-- Không dùng PII hoặc gây tác động đến đơn hàng thật nếu không có điều kiện hợp lệ.
-- Rate limits, rollback/stop criteria, monitoring và incident communication.
-- Không vượt quyền hoặc thực hiện exploit phá hoại.
+- Explicit scope, identity, timing, and approver.
+- No PII and no impact on real orders unless valid conditions apply.
+- Rate limits, rollback/stop criteria, monitoring, and incident communication.
+- No privilege escalation or destructive exploits.
 
-Nếu chỉ chạy ở staging, report phải ghi **production validation pending/not covered** thay vì tự động coi tương đương.
+If executed only in staging, the report must record **production validation pending/not covered**, rather than assuming equivalence.
 
-## 10. Đọc và chuẩn hóa kết quả từ nhiều công cụ
+## 10. Ingesting and Normalizing Results from Multiple Tools
 
-Release pipeline thường tổng hợp JUnit-style results, SAST/SCA, DAST reports, container scans, IaC rules và manual review. Mỗi nguồn có **định nghĩa status riêng**, vì vậy cần lớp chuẩn hóa và kiểm soát chất lượng.
+Release pipelines commonly aggregate JUnit-style results, SAST/SCA, DAST reports, container scans, IaC rules, and manual reviews. Each source has **its own status definitions**, requiring a normalization and quality-control layer.
 
-### 10.1. Không đánh đồng format với assurance
+### 10.1. Do Not Equate Format with Assurance
 
-| Format/nguồn phổ biến | Đặc điểm | Điều cần chú ý |
+| Common Format / Source | Characteristics | Watch Out For |
 |---|---|---|
-| **JUnit XML** | Thường biểu diễn test cases, test suites, elapsed time, failure/error/skip | Các công cụ khác nhau có convention/extension khác nhau |
-| **SARIF** | Format cho nhiều static analysis findings và metadata | Có finding không đồng nghĩa runtime exploit; cần triage, applicability |
-| **Scanner-native JSON/HTML** | Severity, CVE, package, rule, target và status | Xem scan completeness, rules, policy, tool exit code |
-| **CI job logs/status** | Kết quả stage, runner/environment, exit code | Job success không tự là all-tests-PASS |
-| **Manual test report** | Scope, methodology, steps, observed findings, reviewer | Phải có evidence, dates và limitations |
-| **Infrastructure/policy assessment** | Resource–rule outcomes, inventory snapshot | IaC declared state có thể khác effective production |
-| **Runtime canary/observability** | Event/alert/detection and actual deployed config | Cần source event IDs, timestamp và đúng digest |
+| **JUnit XML** | Represents test cases, suites, elapsed time, failure/error/skip | Tools use differing conventions/extensions |
+| **SARIF** | Format for many static analysis findings and metadata | A finding does not equal a runtime exploit; needs triage and applicability |
+| **Scanner-native JSON/HTML** | Severity, CVE, package, rule, target, and status | Check scan completeness, rules, policy, tool exit code |
+| **CI job logs/status** | Stage result, runner/environment, exit code | Job success does not mean all-tests-PASS |
+| **Manual test report** | Scope, methodology, steps, observed findings, reviewer | Must include evidence, dates, and limitations |
+| **Infrastructure/policy assessment** | Resource–rule outcomes, inventory snapshot | Declared IaC state can differ from effective production |
+| **Runtime canary/observability** | Events/alerts/detections and actual deployed config | Requires source event IDs, timestamps, and exact digest |
 
-**Không coi một SARIF result là một unit test FAIL theo cùng nghĩa.** SARIF có thể liệt kê findings cần triage, trong khi unit test assertion FAIL là quan sát behavior. Chuẩn hóa phải giữ **source semantics**, không đơn giản ép tất cả thành PASS/FAIL.
+**Do not treat a SARIF result as equivalent to a unit test FAIL.** SARIF lists findings for triage, whereas a unit test assertion FAIL is an observed behavior failure. Normalization must preserve **source semantics** rather than forcing everything into PASS/FAIL.
 
-### 10.2. Một bản scan “clean” có điều kiện
+### 10.2. A “Clean” Scan Has Conditions
 
-Trước khi ghi scanner PASS/NO_FINDINGS, cần xác minh:
+Before recording scanner PASS/NO_FINDINGS, verify:
 
-1. Scanner chạy thành công và hoàn tất đủ phạm vi?
-2. Policy/rule version đúng release?
-3. Artifact digest được scan có đúng artifact để deploy?
-4. Required language/packages/paths/lockfiles có được phát hiện?
-5. Authentication và endpoint discovery đủ cho DAST?
-6. Scanner có bị rate limit, network timeout hoặc quyền bị chặn?
-7. Những suppressions/ignore rules có được review và còn hiệu lực?
-8. Scan age còn trong freshness window?
+1. Did the scanner complete successfully across the full scope?
+2. Do policy/rule versions match the release?
+3. Does the scanned artifact digest match the artifact to deploy?
+4. Were required languages/packages/paths/lockfiles detected?
+5. Were authentication and endpoint discovery sufficient for DAST?
+6. Did the scanner hit rate limits, network timeouts, or permission denials?
+7. Are suppressions/ignore rules reviewed and unexpired?
+8. Is scan age within the freshness window?
 
-Nếu scan không quét được một microservice, không có findings từ microservice ấy **không phải bằng chứng nó sạch**.
+If a scan failed to inspect a microservice, having zero findings for that microservice is **not evidence that it is clean**.
 
-### 10.3. Chuyển đổi kết quả phải giữ raw source
+### 10.3. Result Transformation Must Preserve Raw Sources
 
-Nên lưu:
+Retain:
 
 ```text
 Tool-native raw report
@@ -464,13 +464,13 @@ Tool-native raw report
   → release gate decision with source links
 ```
 
-Khi parser thay đổi hoặc sửa schema, có thể tính lại kết quả và giải thích khác biệt. Nếu chỉ giữ file CSV đã được tóm tắt thủ công, reviewer khó phân biệt liệu một test thật sự PASS hay chỉ bị mất dòng trong quá trình nhập liệu.
+When a parser changes or schema fixes occur, results can be recomputed and differences explained. If only a manually summarized CSV is kept, reviewers cannot tell whether a test truly passed or rows were dropped during import.
 
-## 11. Artifact identity, supply-chain provenance và release traceability
+## 11. Artifact Identity, Supply-Chain Provenance, and Release Traceability
 
-Một test result chỉ có giá trị cho **đúng đối tượng đã kiểm**. Nếu build tạo image A, test image A nhưng deploy image B, một report đẹp không chứng minh release B an toàn.
+A test result is valid only for the **exact tested subject**. If a build produces image A, tests image A, and deploys image B, a clean report does not prove release B is safe.
 
-### 11.1. Chuỗi định danh
+### 11.1. Identifier Chain
 
 ```text
 Source commit / reviewed change
@@ -484,77 +484,77 @@ Source commit / reviewed change
   → Runtime readback and operational security checks
 ```
 
-Đường truy vết phải cho phép reviewer hỏi **“binary đang chạy ở production có đúng bytes đã được test và approved không?”**. Nếu build được thực hiện lại sau test, dù cùng commit, outputs có thể khác bởi dependency resolution, timestamps, toolchains hoặc network inputs. Cần chính sách về reproducibility/provenance và test lại nếu artifact identity thay đổi.
+The traceability path must allow a reviewer to ask: **“Does the binary running in production contain the exact bytes tested and approved?”** If rebuilt after testing, even from the same commit, outputs can differ due to dependency resolution, timestamps, toolchains, or network inputs. Enforce policies on reproducibility/provenance and retesting whenever artifact identity changes.
 
-### 11.2. Digest quan trọng hơn tag mutable
+### 11.2. Digests Matter More Than Mutable Tags
 
-Một container tag như `orders:latest` có thể trỏ tới nội dung khác sau khi đã kiểm. Dùng **digest hoặc immutable identity** khi liên kết test results với deployment. Tên `v1.4` cũng có thể bị gán lại nếu registry cho phép; phải biết policy về immutability.
+A container tag like `orders:latest` can point to different content after testing. Use **digests or immutable identifiers** when linking test results to deployment. Even a tag like `v1.4` can be overwritten if the registry allows it; know your immutability policy.
 
-### 11.3. Kiểm riêng tính toàn vẹn và chất lượng security
+### 11.3. Separating Integrity Checks from Security Quality
 
-| Bằng chứng | Hỗ trợ nhận định | Không tự chứng minh |
+| Evidence | Supports Concluding | Does Not Prove by Itself |
 |---|---|---|
-| Image digest match | Bytes đang xem là cùng artifact được tham chiếu | Artifact không có lỗ hổng |
-| Build provenance | Quá trình tạo artifact theo metadata đã ghi | Source code là an toàn tuyệt đối |
-| Signature verification | Artifact/metadata đã được ký theo trust policy được kiểm | Key, signer và policy không thể bị compromise |
-| SBOM | Danh sách components/phụ thuộc với coverage đã ghi | Mọi dependency chắc chắn đã được liệt kê hoặc đều không có CVE |
-| SCA pass | Không có findings bị chặn trong dữ liệu và rules được kiểm | Không có unknown vulnerabilities hoặc abuse-case |
-| Runtime attestation/readback | Deployment đang dùng artifact/config được kiểm | Tất cả runtime behaviors đều đúng |
+| Image digest match | Inspected bytes are the exact referenced artifact | Artifact has no vulnerabilities |
+| Build provenance | Artifact creation followed recorded metadata | Source code is completely secure |
+| Signature verification | Artifact/metadata was signed under verified trust policy | Keys, signers, and policy cannot be compromised |
+| SBOM | Component/dependency list with recorded coverage | Every dependency is listed or CVE-free |
+| SCA pass | No blocking findings in checked data and rules | No unknown vulnerabilities or abuse cases |
+| Runtime attestation/readback | Deployment uses the verified artifact/config | All runtime behaviors are correct |
 
-**Chữ ký và provenance giúp xác minh nguồn gốc/toàn vẹn trong trust boundary**, không thay thế các security tests về quyền, dữ liệu, logic và cấu hình.
+**Signatures and provenance verify origin/integrity within a trust boundary**, rather than replacing security tests for authorization, data, logic, and configuration.
 
-### 11.4. Quan hệ một-nhiều
+### 11.4. One-to-Many Relationships
 
-Một digest có thể được triển khai tại nhiều environments/accounts/regions với configs khác nhau. **Build-time test** có thể tái sử dụng nếu artifact giữ nguyên và chính sách cho phép, nhưng **effective IAM, network, KMS, runtime policy và logging tests** vẫn phải gắn với từng target scope. Một PASS staging không tự chuyển thành PASS production cho các control phụ thuộc môi trường.
+One digest may deploy across multiple environments/accounts/regions with different configs. **Build-time tests** can be reused if the artifact is unchanged and policy permits, yet **effective IAM, network, KMS, runtime policy, and logging tests** must still be bound to each target scope. A staging PASS does not convert into a production PASS for environment-dependent controls.
 
-### 11.5. Khi nào cần re-evaluate test validity?
+### 11.5. When Must Test Validity Be Re-Evaluated?
 
-Trigger gồm:
+Triggers include:
 
-- Artifact digest hoặc base image đổi.
-- SBOM/package dependency được cập nhật.
-- IaC, Kubernetes admission policy, IAM role hoặc secret scope đổi.
-- IdP/auth policy hoặc tenant routing đổi.
-- Feature flag làm xuất hiện code path khác.
-- Vulnerability intelligence/rule-set thay.
-- Test harness hay required criteria thay.
-- Scan đã quá freshness window hoặc evidence source không còn.
+- Artifact digest or base image changes.
+- SBOM/package dependencies update.
+- IaC, Kubernetes admission policies, IAM roles, or secret scopes change.
+- IdP/auth policies or tenant routing change.
+- Feature flags expose different code paths.
+- Vulnerability intelligence/rule sets update.
+- Test harness or required criteria change.
+- Scans exceed freshness windows or evidence sources vanish.
 
-Không nhất thiết mọi thay đổi đều chạy lại mọi test, nhưng **impact analysis và test selection phải được ghi**; required controls có thể buộc revalidation ngay.
+Not every change requires rerunning every test, but **impact analysis and test selection must be documented**; required controls may mandate immediate revalidation.
 
-## 12. Release Quality Gate: test results được dùng để quyết định thế nào?
+## 12. Release Quality Gate: How Are Test Results Used to Decide?
 
-**Release quality gate** là bước đánh giá có quy tắc, dùng các bằng chứng và policy để **cho phép, giữ hoặc từ chối phát hành**. Gate không nên dùng một tổng `pass_percentage` duy nhất để chấp nhận rủi ro trọng yếu.
+A **release quality gate** is a rule-based evaluation using evidence and policy to **allow, hold, or reject a release**. A gate must not rely on a single aggregate `pass_percentage` to accept critical risks.
 
-### 12.1. Các nhóm điều kiện
+### 12.1. Condition Groups
 
-| Gate criterion | Ví dụ rule được phê duyệt nội bộ | Ý nghĩa khi không đáp ứng |
+| Gate Criterion | Example Internally Approved Rule | Consequence When Unmet |
 |---|---|---|
-| **Artifact identity** | Exact digest được scan/test/sign theo policy | Không đủ traceability để release |
-| **Required tests** | Mọi critical security regression tests PASS và còn hiệu lực | FAIL hoặc test missing có thể block |
-| **Coverage** | Test scope/route/role matrix không thiếu phần high-risk | Không tự gọi 100% chỉ vì chạy một subset |
-| **Vulnerabilities** | Không có confirmed blocked-risk findings không được xử lý hợp lệ | Triage/remediate/authorized exception |
-| **Secrets & supply chain** | Không có active leaked credentials được xác nhận; provenance hợp lệ | Incident assessment/rotation hoặc HOLD |
-| **Configuration** | IaC/admission/effective policies đáp ứng baseline | Fix drift hoặc review risk |
-| **Telemetry** | Các required events có canary và alert pipeline đúng scope | Missing detection evidence cần xử lý |
-| **Change governance** | Review, approvals, rollout/rollback plan còn hợp lệ | Không deploy khi chưa có thẩm quyền |
-| **Exception validity** | Mọi waiver khớp exact issue/artifact/scope/time và được phê duyệt | Expired/out-of-scope bypass bị từ chối |
-| **Post-deploy checks** | Readback digest, health/security canary, observability | Cần stop/rollback theo safety plan |
+| **Artifact identity** | Exact digest scanned/tested/signed per policy | Insufficient traceability to release |
+| **Required tests** | All critical security regression tests PASS and remain valid | FAIL or missing test can block |
+| **Coverage** | Test scope/route/role matrix has no high-risk gaps | Do not claim 100% from running a subset |
+| **Vulnerabilities** | Zero confirmed blocked-risk findings lacking valid treatment | Triage/remediate/authorized exception |
+| **Secrets & supply chain** | No confirmed active leaked credentials; valid provenance | Incident assessment/rotation or HOLD |
+| **Configuration** | IaC/admission/effective policies meet baseline | Fix drift or review risk |
+| **Telemetry** | Required events have canaries and alert pipelines in scope | Missing detection evidence must be resolved |
+| **Change governance** | Reviews, approvals, rollout/rollback plans remain valid | Do not deploy without authority |
+| **Exception validity** | Waivers match exact issue/artifact/scope/time and are approved | Reject expired/out-of-scope bypasses |
+| **Post-deploy checks** | Digest readback, health/security canary, observability | Stop/rollback per safety plan |
 
-Các quy tắc là **minh họa**, không phải ngưỡng áp dụng tự động cho mọi doanh nghiệp. Một hệ thống có nghĩa vụ pháp lý nghiêm ngặt hoặc dữ liệu nhạy cảm có thể có **non-waivable controls**.
+Rules are **illustrative**, not automatic thresholds for all enterprises. Systems with strict legal obligations or sensitive data may have **non-waivable controls**.
 
-### 12.2. GO, HOLD, NO-GO và conditional release
+### 12.2. GO, HOLD, NO-GO, and Conditional Release
 
-| Decision | Khi nào phù hợp | Lưu ý |
+| Decision | When Appropriate | Notes |
 |---|---|---|
-| **GO** | Required evidence và controls đạt, approvals đầy đủ, residual risk trong tolerance | Vẫn cần kiểm deploy/runtime |
-| **HOLD** | Evidence missing, tool error, triage chưa xong, owner chưa quyết định | Không “đổi màu xanh” bằng cách bỏ test |
-| **NO-GO** | Control quan trọng FAIL vượt policy/risk tolerance hoặc có blocker bắt buộc | Cần fix/stop/change design |
-| **CONDITIONAL GO** | Chỉ nếu policy cho phép và có risk decision hợp lệ, scope/time-box, mitigation, monitoring, rollback | Không tự là PASS; follow-up và expiry bắt buộc |
+| **GO** | Required evidence and controls met; approvals complete; residual risk within tolerance | Still requires deploy/runtime verification |
+| **HOLD** | Missing evidence, tool errors, unfinished triage, pending owner decision | Never “turn green” by dropping tests |
+| **NO-GO** | Critical control FAIL exceeds policy/risk tolerance or mandatory blocker | Requires fix/stop/redesign |
+| **CONDITIONAL GO** | Only if policy permits and valid risk decision, scope/time-box, mitigation, monitoring, and rollback exist | Does not mean PASS; follow-up and expiry mandatory |
 
-Một tổ chức có thể dùng nhãn khác nhau. **Release authorization** phải gắn đúng target, artifact và time window; không dùng approval cho digest D1 để tự triển khai D2.
+Organizations may use different labels. **Release authorization** must bind to the exact target, artifact, and time window; never use approval for digest D1 to deploy D2.
 
-### 12.3. Gate evaluation pseudocode
+### 12.3. Gate Evaluation Pseudocode
 
 ```text
 INPUT:
@@ -596,52 +596,52 @@ else if every required condition is satisfied:
 RECORD policy version, inputs, digest, decision, actor and timestamp
 ```
 
-Đây là **pseudocode**, không phải chương trình CI có thể triển khai trực tiếp. Trong thực tế cần xử lý race conditions, permission boundaries, artifact mutation, signing/key compromise, trusted clock, rollback, availability và governance riêng.
+This is **pseudocode**, not directly deployable CI code. Production systems must address race conditions, permission boundaries, artifact mutation, signing/key compromise, trusted clocks, rollback, availability, and separate governance.
 
-### 12.4. Không cho một trung bình che critical blocker
+### 12.4. Do Not Let an Average Mask a Critical Blocker
 
-Giả sử 999 tests PASS, 1 test FAIL chứng minh khách hàng tenant A đọc được dữ liệu tenant B. **99,9% pass rate** không phải cơ sở hợp lý để bỏ qua finding critical trong môi trường xử lý dữ liệu nhạy cảm. Gate cần **mandatory blocker rules**, không chỉ ngưỡng trung bình.
+Suppose 999 tests PASS and 1 test FAILs proving a tenant A customer can read tenant B's data. A **99.9% pass rate** is no basis for ignoring a critical finding in an environment handling sensitive data. Gates need **mandatory blocker rules**, not just average thresholds.
 
-### 12.5. Fail closed không có nghĩa phá production
+### 12.5. Fail-Closed Does Not Mean Breaking Production
 
-Khi tool lỗi hoặc policy registry unavailable, gate trước deploy nên **không cho release mới đi qua bằng một approval không xác thực**. Nhưng hệ thống phải có **safety plan**: không tự xóa database, cắt dịch vụ đang chạy hoặc rollback gây mất dữ liệu chỉ vì gate không nhận được kết quả. Phân biệt **chặn thay đổi mới** với **xử lý workload đang phục vụ khách hàng**.
+When a tool fails or the policy registry is unavailable, the pre-deploy gate should **prevent new releases from advancing on unverified approvals**. However, the system needs a **safety plan**: never delete databases, shut down live services, or perform data-losing rollbacks just because the gate lost connectivity. Distinguish **blocking new changes** from **operating live customer workloads**.
 
-## 13. Positive/Negative Security Regression Tests: ví dụ API
+## 13. Positive/Negative Security Regression Tests: API Example
 
-Một test suite tốt chứng minh cả **hành vi được phép** và **hành vi không được phép**, tránh “từ chối mọi yêu cầu” bị tưởng là bảo mật đúng.
+A strong test suite verifies both **permitted behavior** and **prohibited behavior**, avoiding “deny all requests” masquerading as proper security.
 
-### 13.1. Ma trận authorization minh họa
+### 13.1. Illustrative Authorization Matrix
 
-Giả sử Order API có các principals:
+Suppose Order API defines these principals:
 
-- `userA`: khách hàng tenant A, sở hữu order `A-101`.
-- `userB`: khách hàng tenant B, sở hữu order `B-201`.
-- `opsReader`: service role hỗ trợ quan sát, không được đọc dữ liệu cá nhân chi tiết.
-- `orderWorker`: workload identity xử lý queue, không có quyền gọi admin API.
+- `userA`: tenant A customer, owns order `A-101`.
+- `userB`: tenant B customer, owns order `B-201`.
+- `opsReader`: observability support service role, barred from reading detailed personal data.
+- `orderWorker`: workload identity processing queues, barred from calling admin APIs.
 
-| Test | Operation | Expected | Loại kiểm |
+| Test | Operation | Expected | Check Type |
 |---|---|---|---|
-| `AUTHZ-01` | `userA GET /orders/A-101` | Success, dữ liệu đúng tenant | Positive |
-| `AUTHZ-02` | `userA GET /orders/B-201` | Denied, không lộ dữ liệu | Negative |
-| `AUTHZ-03` | `userB PATCH /orders/A-101` | Denied, không thay DB | Negative |
-| `AUTHZ-04` | `opsReader GET /orders/A-101/details` | Denied nếu không có phép | Negative |
-| `AUTHZ-05` | `orderWorker POST /admin/roles` | Denied, audit event ghi đúng | Negative |
-| `AUTHZ-06` | Tenant B reads own B-201 after denied A attempt | Success, không bị state corruption | Positive regression |
+| `AUTHZ-01` | `userA GET /orders/A-101` | Success, right tenant's data | Positive |
+| `AUTHZ-02` | `userA GET /orders/B-201` | Denied, no data leaked | Negative |
+| `AUTHZ-03` | `userB PATCH /orders/A-101` | Denied, no DB change | Negative |
+| `AUTHZ-04` | `opsReader GET /orders/A-101/details` | Denied if unauthorized | Negative |
+| `AUTHZ-05` | `orderWorker POST /admin/roles` | Denied, audit event recorded accurately | Negative |
+| `AUTHZ-06` | Tenant B reads own B-201 after denied A attempt | Success, no state corruption | Positive regression |
 
-Thực hiện với **fixture synthetic**, tài nguyên tồn tại và kiểm trước/sau đối với DB state. Với endpoints có quy định trả 404 thay vì 403 để không tiết lộ sự tồn tại của object, **expected outcome phải theo security policy**, không cố định một HTTP code cho mọi API.
+Execute with **synthetic fixtures**, existing resources, and before/after DB state checks. For endpoints specified to return 404 instead of 403 to avoid object existence disclosure, **expected outcomes must follow security policy**, rather than hardcoding one HTTP status across all APIs.
 
-### 13.2. Khi nào kết quả bị coi là không hợp lệ?
+### 13.2. When Is a Result Invalid?
 
-- Order B-201 chưa được tạo, test nhận 404 nhưng không phân biệt authorization.
-- Test dùng service admin token thay vì identity `userA`.
-- API gateway trả 403 từ IP allowlist trước khi authorization logic được kiểm.
-- Mock IdP luôn cấp admin role, khiến negative test không thật.
-- Test không assert response body/data leakage hoặc database side effect.
-- Dataset giữa các runs bị tái sử dụng và state đã thay.
+- Order B-201 was never created; the test gets 404 without testing authorization.
+- Test uses a service admin token instead of `userA`'s identity.
+- API gateway returns 403 from an IP allowlist before reaching authorization logic.
+- Mock IdP always grants admin role, making negative tests unreal.
+- Test does not assert response body/data leakage or database side effects.
+- Datasets are reused across runs with mutated state.
 
-Khi prerequisites sai, nên báo **ERROR/INCONCLUSIVE**, sửa fixture/harness rồi chạy lại, không tăng pass rate.
+When preconditions are wrong, report **ERROR/INCONCLUSIVE**, fix the fixture/harness, and rerun—do not inflate pass rates.
 
-### 13.3. Một ví dụ JUnit kiểu Java (đơn giản hóa)
+### 13.3. Simplified Java JUnit Example
 
 ```java
 @Test
@@ -662,38 +662,38 @@ void customerCannotReadAnotherTenantsOrder() {
 }
 ```
 
-Mã Java này **mang tính minh họa**, dùng helper `fixtures` và `api` giả lập; không chạy nguyên trạng nếu chưa có test harness tương ứng. Việc cho phép 403/404 cần dựa vào policy thực; assert body ở ví dụ đơn giản không thay tất cả các kiểm về **side effects, cross-tenant enumeration, auth/session và audit logs**.
+This Java snippet is **illustrative**, using simulated `fixtures` and `api` helpers; it will not run as-is without the corresponding harness. Accepting 403/404 must align with actual policy; simple body assertions do not replace checks for **side effects, cross-tenant enumeration, auth/sessions, and audit logs**.
 
-### 13.4. Security regression không chỉ là exploit test
+### 13.4. Security Regression Is More Than an Exploit Test
 
-Với mỗi finding đã sửa, nên có:
+For every fixed finding, preserve:
 
-1. **A test từng FAIL** (reproduction với fixture được ủy quyền).
-2. **Expected secure behavior** sau fix.
-3. **A verified PASS** trên artifact sửa lỗi.
-4. **Negative test của đường gần kề**, tránh fix chỉ một route.
-5. **Evidence runtime/config** khi control phụ thuộc môi trường.
+1. **A test that previously FAILed** (reproduction with authorized fixtures).
+2. **Expected secure behavior** post-fix.
+3. **A verified PASS** on the fixed artifact.
+4. **Negative tests on adjacent paths**, ensuring the fix did not cover only one route.
+5. **Runtime/config evidence** when the control depends on environment settings.
 
-Đó là cách biến finding thành **test có thể tái sử dụng**, không chỉ “đã đóng bug”.
+This turns findings into **reusable tests**, rather than merely “bug closed”.
 
-## 14. Reproducibility, flakiness, retry và quarantine
+## 14. Reproducibility, Flakiness, Retries, and Quarantine
 
-Một test result ổn định không có nghĩa lúc nào cũng PASS, mà là khi chạy dưới điều kiện được định nghĩa, **phép thử và kết luận có thể kiểm tra lại**. Flaky tests dễ làm nhóm quen với nút “rerun until green”.
+A stable test result does not mean always PASS, but that under defined conditions, **the check and conclusion are reproducible**. Flaky tests condition teams to click “rerun until green”.
 
-### 14.1. Các nguyên nhân flaky
+### 14.1. Causes of Flakiness
 
-- Race conditions, asynchronous queue processing và timing không kiểm soát.
-- Shared test data hoặc concurrent jobs tác động nhau.
-- Network/IdP/service dependencies không ổn định.
-- Không reset state, caching và eventual consistency.
-- Clock skew, non-deterministic fixture IDs, timezone.
-- Resource exhaustion trên CI runner.
-- Test assertion thiếu precondition, phân biệt sai 404/403/timeouts.
-- Tool/scan rate limits, runner permissions hoặc secret expiry.
+- Race conditions, async queue processing, and uncontrolled timing.
+- Shared test data or concurrent jobs interfering with each other.
+- Unstable network/IdP/service dependencies.
+- Unreset state, caching, and eventual consistency.
+- Clock skew, non-deterministic fixture IDs, timezones.
+- Resource exhaustion on CI runners.
+- Missing precondition assertions, misclassifying 404/403/timeouts.
+- Tool/scan rate limits, runner permissions, or secret expiry.
 
-### 14.2. Một PASS sau nhiều retries nói lên điều gì?
+### 14.2. What Does a PASS After Multiple Retries Mean?
 
-Giả sử `TC-AUTHZ-021` có các executions:
+Suppose `TC-AUTHZ-021` has these executions:
 
 ```text
 RUN-10 → FAIL  (unexpected 200)
@@ -702,72 +702,72 @@ RUN-12 → FAIL  (unexpected 200)
 RUN-13 → PASS  (403)
 ```
 
-Nếu artifact/config không đổi mà test kết quả bất nhất, **không nên lấy RUN-13 làm trạng thái duy nhất rồi “xanh”**. Có thể có race condition hoặc lỗ hổng authorization khi session/cache state thay đổi. Cần lưu mọi attempts và phân tích behavior, nhất là nếu FAIL có bằng chứng lộ dữ liệu.
+If artifact and config did not change while outcomes fluctuate, **never take RUN-13 as the sole status and call it “green”**. A race condition or authorization flaw under changing session/cache state may exist. Preserve all attempts and investigate behavior, especially if FAIL showed data exposure.
 
-### 14.3. Chính sách retry
+### 14.3. Retry Policy
 
-Một retry hợp lý:
+A sensible retry policy:
 
-1. Ghi original outcome, run/attempt ID, tool/environment metadata.
-2. Chỉ retry theo policy xác định, không chạy vô hạn tới khi PASS.
-3. Phân biệt **test harness ERROR** với **security assertion FAIL**.
-4. Giữ mọi attempts; không dùng một passing retry xóa validated FAIL.
-5. Đánh giá root cause và risk của sự bất ổn.
-6. Với critical security requirement, không coi flaky là đã được chứng minh PASS cho release.
+1. Records the original outcome, run/attempt ID, and tool/environment metadata.
+2. Retries only under defined policy, never infinitely until PASS.
+3. Separates **test harness ERROR** from **security assertion FAIL**.
+4. Retains all attempts; never lets a passing retry erase a validated FAIL.
+5. Investigates root cause and risk of the instability.
+6. For critical security requirements, never treats a flaky test as proven PASS for release.
 
-### 14.4. Quarantine phải có quản trị
+### 14.4. Quarantine Must Have Governance
 
-Quarantine một test không làm requirement mất hiệu lực. Cần:
+Quarantining a test does not waive the requirement. Record:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Test ID và control requirement | Biết assurance nào bị thiếu |
-| Reason và diagnosis | Chứng minh tool/harness issue hoặc known environment mismatch |
-| Owner và ticket | Người sửa, mốc deadline |
-| Scope | Những releases/artifacts/environments bị ảnh hưởng |
-| Replacement validation | Manual/alternate test đủ phù hợp nếu có |
-| Risk decision | Ai cho phép tiếp tục, với điều kiện nào |
-| Expiry và re-entry | Khi nào test phải trở lại mandatory gate |
-| Evidence | Run history, failure pattern và mitigation |
+| Test ID and control requirement | Clarifies what assurance is missing |
+| Reason and diagnosis | Proves tool/harness defect or known environment mismatch |
+| Owner and ticket | Fix owner and deadline |
+| Scope | Affected releases/artifacts/environments |
+| Replacement validation | Suitable manual/alternate test if available |
+| Risk decision | Who permitted continuation and under what conditions |
+| Expiry and re-entry | When the test must return to the mandatory gate |
+| Evidence | Run history, failure pattern, and mitigation |
 
-Quarantine 20 tests chỉ để pipeline chạy nhanh là **assurance degradation**; dashboard cần báo số tests còn trong required population nhưng đang chưa có kết luận.
+Quarantining 20 tests just to speed up pipelines is **assurance degradation**; dashboards must still show how many required tests lack valid conclusions.
 
-### 14.5. Không “fix” flaky bằng cách tắt assertion
+### 14.5. Never “Fix” Flakiness by Deleting Assertions
 
-Nếu assertion liên quan authorization, secrets hoặc data isolation, việc xóa assertion chỉ làm giảm coverage. Hãy cải tiến fixture, await strategy, nguồn clock, isolation hoặc harness; nếu buộc thay test design, ghi **test revision và reason**, chạy validation độc lập.
+If an assertion checks authorization, secrets, or data isolation, deleting it simply drops coverage. Fix fixtures, await strategies, clock sources, isolation, or the harness; if test design must change, log **test revision and reason** and run independent validation.
 
-## 15. Chất lượng dữ liệu test: completeness, freshness, validity và provenance
+## 15. Test Data Quality: Completeness, Freshness, Validity, and Provenance
 
-Một báo cáo PASS có thể sai dù phép tính chính xác nếu **test population hoặc dữ liệu đầu vào không đáng tin**.
+A PASS report can be wrong even with accurate arithmetic if the **test population or input data is untrustworthy**.
 
-### 15.1. Các thuộc tính chất lượng
+### 15.1. Quality Attributes
 
-| Thuộc tính | Câu hỏi kiểm | Ví dụ lỗi |
+| Attribute | Verification Question | Example Error |
 |---|---|---|
-| **Completeness** | Tất cả required tests/scopes đã có result records? | Parser chỉ nhập 80/100 tests |
-| **Accuracy** | Outcome phản ánh observed behavior và correct assertions? | HTTP 200 được mapping PASS cho negative authz |
-| **Validity** | Preconditions, fixtures, role và target thực sự đúng? | Test trên object không tồn tại |
-| **Freshness** | Result có còn áp dụng sau artifact/config/threat changes? | Dùng scan trước khi nâng base image |
-| **Uniqueness** | Mỗi test attempt/asset có canonical ID? | Hai imports đếm một PASS thành hai |
-| **Consistency** | Schema/status/severity giữa tool revisions có khớp? | SKIPPED được parser đổi thành SUCCESS |
-| **Integrity** | Artifact/log có chain of custody, access, hash khi phù hợp? | File CSV bị sửa thủ công không audit |
-| **Reproducibility** | Có run ID, tool/profile, environment/data revision? | “QA tested, looks good” |
-| **Representativeness** | Test đúng controls, routes/roles, target env? | Test only public health endpoint |
-| **Security/privacy** | Evidence tránh lộ secrets/PII và có retention? | Chụp JWT thật và gửi vào chat nhóm |
+| **Completeness** | Do all required tests/scopes have result records? | Parser imported only 80/100 tests |
+| **Accuracy** | Do outcomes reflect observed behavior and valid assertions? | HTTP 200 mapped to PASS for negative authz |
+| **Validity** | Were preconditions, fixtures, roles, and targets actually right? | Tested against a non-existent object |
+| **Freshness** | Do results still apply after artifact/config/threat changes? | Using a scan predating a base-image upgrade |
+| **Uniqueness** | Does each test attempt/asset have a canonical ID? | Double import counts one PASS twice |
+| **Consistency** | Do schemas/statuses/severities match across tool revisions? | Parser maps SKIPPED to SUCCESS |
+| **Integrity** | Do artifacts/logs have chain of custody, access controls, hashes? | CSV edited manually without audit |
+| **Reproducibility** | Are run ID, tool/profile, environment/data revisions stored? | “QA tested, looks good” |
+| **Representativeness** | Did tests hit right controls, routes/roles, target env? | Testing only a public health endpoint |
+| **Security/privacy** | Does evidence avoid leaking secrets/PII and enforce retention? | Screenshots of real JWTs pasted in team chat |
 
-### 15.2. Evidence freshness là điều kiện riêng
+### 15.2. Evidence Freshness Is a Separate Condition
 
-Một test PASS hôm qua có thể hết giá trị hôm nay nếu:
+A test passing yesterday can lose validity today if:
 
-- Artifact được rebuild, dependency hoặc SBOM đổi.
-- Feature flags hoặc auth policy đổi.
-- K8s/network policy đã drift.
-- Test rule đã bị phát hiện thiếu threat scenario mới.
-- Phạm vi release mở thêm account/region/tenant.
+- The artifact is rebuilt, or dependencies/SBOM change.
+- Feature flags or auth policies change.
+- K8s/network policies drifted.
+- Test rules are found to miss a new threat scenario.
+- Release scope expands to additional accounts/regions/tenants.
 
-Để tránh dùng bằng chứng cũ vô điều kiện, metric/result cần `tested_at`, `artifact_identity`, `criteria_version` và `revalidation_triggers`.
+To prevent unconditional reuse of stale evidence, metrics/results need `tested_at`, `artifact_identity`, `criteria_version`, and `revalidation_triggers`.
 
-### 15.3. Raw source và normalized output
+### 15.3. Raw Sources and Normalized Output
 
 ```mermaid
 flowchart TD
@@ -780,55 +780,55 @@ flowchart TD
     G --> H["Remediation, retest, post-release validation"]
 ```
 
-Khi có missing record, malformed XML hoặc unavailable scanner, **không được im lặng bỏ phần tử rồi tính 100% các test còn lại**.
+When records are missing, XML is malformed, or scanners are unavailable, **never silently drop items and compute 100% on the remainder**.
 
-### 15.4. Check tổng số và các loại unknown
+### 15.4. Checking Totals and Unknown Categories
 
-Ví dụ bộ 40 required tests ở mục 6:
+Using the 40 required tests example from Section 6:
 
 ```text
 required = pass + fail + error + skipped + not_run
 40       = 31   + 2    + 2     + 2       + 3
 ```
 
-Nếu normalized report chỉ nhập 33 result rows (PASS+FAIL) và thiếu bảy rows, quality gate phải **phát hiện missing required test IDs** từ test plan; không được coi đây là toàn bộ tests cần đánh giá.
+If the normalized report ingests only 33 rows (PASS+FAIL) and drops seven rows, the quality gate must **detect the missing required test IDs** against the test plan; it must not treat those 33 rows as the full evaluation scope.
 
-### 15.5. Retention và evidence traceability
+### 15.5. Retention and Evidence Traceability
 
-Nên lưu raw result, parser revision, normalized result, test/run IDs và decision record theo retention/contract/security policy. Bằng chứng nhạy cảm phải hạn chế quyền; không nhất thiết người xem executive summary có quyền truy cập response payload. Hash giúp phát hiện thay đổi so với bản đã lưu **nếu tham chiếu được bảo vệ**, nhưng không tự chứng minh nội dung đúng hoặc test thực sự đại diện cho production.
+Store raw results, parser revisions, normalized results, test/run IDs, and decision records per retention/contract/security policies. Restrict sensitive evidence; viewers of an executive summary do not necessarily need access to raw response payloads. Hashes detect alterations relative to stored copies **if the reference is protected**, yet do not prove content accuracy or production representativeness.
 
-## 16. Từ Test FAIL đến Finding, Remediation và Verified Retest
+## 16. From Test FAIL to Finding, Remediation, and Verified Retest
 
-Một test FAIL có thể báo hiệu **lỗ hổng, sai lệch chính sách, sự cố môi trường test hoặc lỗi assertion**. Triage đúng là điều kiện để release decision không võ đoán.
+A test FAIL can signal a **vulnerability, policy deviation, test environment incident, or assertion bug**. Sound triage prevents arbitrary release decisions.
 
-### 16.1. Quy trình phân loại
+### 16.1. Triage Workflow
 
-1. **Xác minh test hợp lệ:** fixture, scope, actor, artifact, environment, request path, log và expected behavior.
-2. **Đối chiếu criterion:** requirement/control version có áp dụng cho target không?
-3. **Reproduce trong phạm vi được ủy quyền:** với environment/synthetic data phù hợp; không khai thác hệ thống thật ngoài scope.
-4. **Phân loại:** confirmed security finding, false positive đã chứng minh, test/harness bug, policy mismatch, environmental error hoặc unknown.
-5. **Phân tích impact/risk:** data sensitivity, exploitability, reachability, privilege, threat context và business criticality.
-6. **Xác định owner và treatment:** fix, rollback, feature-disable, containment, controlled exception hoặc escalate.
-7. **Giữ lịch sử:** original failed execution, triage evidence, change ID và decision.
-8. **Retest trên đúng artifact:** xác minh issue không còn và không gây regression lân cận.
+1. **Verify test validity:** fixtures, scope, actor, artifact, environment, request path, logs, and expected behavior.
+2. **Check criterion:** does the requirement/control version apply to the target?
+3. **Reproduce within authorized bounds:** using suitable environment/synthetic data; never exploit live systems out of scope.
+4. **Classify:** confirmed security finding, proven false positive, test/harness bug, policy mismatch, environmental error, or unknown.
+5. **Analyze impact/risk:** data sensitivity, exploitability, reachability, privilege, threat context, and business criticality.
+6. **Assign owner and treatment:** fix, rollback, feature-disable, containment, controlled exception, or escalate.
+7. **Preserve history:** original failed execution, triage evidence, change ID, and decision.
+8. **Retest on exact artifact:** confirm the issue is gone without introducing adjacent regressions.
 
-### 16.2. False positive không phải nhãn để giảm release blocker
+### 16.2. False Positive Is Not a Label for Clearing Release Blockers
 
-| Trường hợp | Triage đúng |
+| Case | Proper Triage |
 |---|---|
-| Scanner báo secret nhưng đó là placeholder public không có quyền và được xác minh | Có thể reclassify false positive với evidence |
-| Secret thật trong artifact nhưng team nói “chưa ai dùng” | Vẫn có thể là finding; cần xử lý validity, scope và leak |
-| SAST cảnh báo một method không reachable theo phân tích có bằng chứng | Xem applicability/false positive dựa trên control criteria |
-| Authorization test trả 404 do object chưa được tạo | Test invalid/inconclusive, không phải control PASS |
-| SCA scan không thấy dependency vì lockfile không được parse | Incomplete scan, không phải “0 CVE” |
+| Scanner flags a secret confirmed to be a public unprivileged placeholder | Can reclassify as false positive with evidence |
+| Real secret in artifact, team says “nobody uses it yet” | Remains a finding; handle validity, scope, and leak |
+| SAST flags an unreachable method backed by evidence | Evaluate applicability/false positive against control criteria |
+| Authorization test returns 404 because object was not created | Invalid/inconclusive test, not control PASS |
+| SCA scan misses dependencies because lockfile was unparsed | Incomplete scan, not “0 CVEs” |
 
-**Không dùng “false positive” như ngoại lệ trá hình.** Nếu technical deviation là thật nhưng release phải chờ, có thể xin risk treatment theo chính sách chứ không ghi rằng tool sai.
+**Never use “false positive” as a disguised exception.** If a technical deviation is real but the release must proceed, seek policy-compliant risk treatment rather than claiming the tool was wrong.
 
-### 16.3. Một finding có thể ảnh hưởng nhiều test cases
+### 16.3. One Finding Can Affect Multiple Test Cases
 
-Ví dụ lỗi kiểm ownership trong middleware được phát hiện ở `GET /orders/{id}` và `PATCH /orders/{id}`. Hai tests FAIL có thể có **một root cause**, nhưng vẫn phải giữ hai test result IDs để biết coverage sau fix. Ngược lại, một test FAIL có thể bao gồm nhiều issues, cần phân tách để remediation và retest chính xác.
+For example, an ownership-check bug in middleware fails both `GET /orders/{id}` and `PATCH /orders/{id}`. Two failed tests may share **one root cause**, yet preserve both test result IDs to verify post-fix coverage. Conversely, one failed test may reflect multiple distinct issues requiring separate remediation and retests.
 
-### 16.4. “Fixed” có ít nhất ba mốc
+### 16.4. “Fixed” Has at Least Three Milestones
 
 ```text
 1. Code/config change merged
@@ -836,9 +836,9 @@ Ví dụ lỗi kiểm ownership trong middleware được phát hiện ở `GET 
 3. Security behavior verified by test(s) on that artifact/runtime
 ```
 
-Việc merge PR chỉ là bằng chứng của **thay đổi dự kiến**, không tự là verified fix ở production. Một issue liên quan IAM policy hoặc secrets có thể cần thêm **effective permissions validation, credential revocation, runtime log health**.
+Merging a PR is evidence of an **intended change**, not a verified fix in production. An IAM policy or secret issue may additionally require **effective-permissions validation, credential revocation, and runtime log health**.
 
-### 16.5. Finding record minh họa
+### 16.5. Illustrative Finding Record
 
 ```yaml
 finding_id: FIND-ORDER-AUTHZ-EXAMPLE-009
@@ -866,25 +866,25 @@ verification:
   outcome: not_yet_confirmed
 ```
 
-Mẫu là dữ liệu giả lập; `confirmed_security_deviation` trong ví dụ không phải kết quả scanner thật. Khi dùng thực tế, severity/risk phải có phương pháp và evidence review.
+This sample uses simulated data; `confirmed_security_deviation` is not a real scanner output. In practice, severity/risk requires methodology and evidence review.
 
-## 17. Exception, Waiver và Release có điều kiện
+## 17. Exceptions, Waivers, and Conditional Releases
 
-Một release có thể gặp deviation thật chưa thể khắc phục đúng kế hoạch. **Exception** là quyết định quản trị có điều kiện, không phải cách chuyển technical FAIL thành PASS.
+A release may encounter a real deviation that cannot be fixed on schedule. An **exception** is a conditional governance decision, never a method to convert a technical FAIL into PASS.
 
-### 17.1. Khi nào cần xem xét ngoại lệ?
+### 17.1. When Is an Exception Considered?
 
-- Finding đúng, requirement áp dụng, không thể fix ngay vì constraint có evidence.
-- Alternative actions (rollback, feature disable, scope reduction, patch, architecture change) đã được đánh giá.
-- Residual risk có thể được quản trị trong risk appetite và **không xung đột nghĩa vụ bắt buộc**.
-- Compensating controls cụ thể được kiểm và monitoring hoạt động.
-- Scope/time/asset/digest/finding/identity được khóa rõ.
-- Risk owner có thẩm quyền và review độc lập phù hợp.
-- Exit plan, expiry, escalation, rollback và retest rõ ràng.
+- Finding is valid, requirement applies, and immediate remediation faces evidenced constraints.
+- Alternatives (rollback, feature disable, scope reduction, patch, architecture change) were evaluated.
+- Residual risk can be managed within risk appetite and **does not conflict with mandatory obligations**.
+- Concrete compensating controls are tested and monitoring is operational.
+- Scope/time/asset/digest/finding/identity are tightly locked.
+- Authorized risk owner and appropriate independent review are engaged.
+- Clear exit plan, expiry, escalation, rollback, and retest exist.
 
-### 17.2. Scope của ngoại lệ phải khớp artifact đang release
+### 17.2. Exception Scope Must Match the Releasing Artifact
 
-Ví dụ hợp đồng ngoại lệ:
+Example exception contract:
 
 ```yaml
 exception_id: REL-EX-EXAMPLE-005
@@ -915,148 +915,148 @@ remediation:
 decision: not_approved
 ```
 
-**Hồ sơ này đang `under_review`, không cấp phép triển khai.** Muốn trở thành effective exception, cần thẩm quyền và điều kiện thật theo policy. Không được dùng request pending để đi qua gate.
+**This record is `under_review` and grants no deployment authorization.** Becoming an active exception requires valid authority and policy conditions. Never allow a pending request through a gate.
 
-### 17.3. Những anti-pattern phải ngăn
+### 17.3. Anti-Patterns to Prevent
 
-| Anti-pattern | Vấn đề | Cơ chế kiểm |
+| Anti-Pattern | Problem | Control Mechanism |
 |---|---|---|
-| `SKIP_SECURITY_SCAN=true` cho cả repository | Bỏ các findings mới | Matcher đúng finding/control/digest |
-| Exception không expiry | Rủi ro kéo dài | Time-box và review |
-| Approval theo tag `latest` | Artifact thay mà bypass vẫn còn | Immutable digest |
-| Developer tự approve | Conflict of interest | Separation of duties |
-| Dùng approval sau deploy ghi nhận như trước deploy | Xóa sai lịch sử | Sign-off timestamps và change log |
-| Exception cho finding A nhưng gate bỏ luôn B | Bypass không đúng scope | Negative gate tests |
-| Hết hạn nhưng deploy vẫn đi qua | Enforcement failure | Expiry test và fail-safe for new changes |
-| Risk accepted thì đếm PASS | Compliance metric sai | Technical outcome vs treatment status |
+| `SKIP_SECURITY_SCAN=true` repo-wide | Drops new findings too | Matcher tied to exact finding/control/digest |
+| Exceptions without expiry | Risk lingers indefinitely | Time-boxing and periodic review |
+| Approval by `latest` tag | Artifact swaps while bypass stays | Immutable digest |
+| Developer self-approves | Conflict of interest | Separation of duties |
+| Recording post-deploy approval as pre-deploy | Falsifies timeline | Sign-off timestamps and change logs |
+| Exception for finding A lets gate skip B too | Overbroad bypass | Negative gate tests |
+| Deploy still passes after expiry | Enforcement failure | Expiry test and fail-safe on new changes |
+| Counting risk-accepted as PASS | Distorts compliance metrics | Technical outcome vs. treatment status |
 
-### 17.4. Conditional GO không loại bỏ trách nhiệm
+### 17.4. Conditional GO Does Not Remove Accountability
 
-Nếu policy cho phép **conditional release** có ngoại lệ hợp lệ, release report cần giữ:
+When policy allows a **conditional release** with a valid exception, the release report must retain:
 
-1. Original finding FAIL và test result/evidence.
-2. Exception ID, scope, effective time, expiry và người phê duyệt.
-3. Compensating controls có validated evidence.
-4. Residual risk, business impact và monitoring.
-5. Remediation ticket, due date, verification và rollback conditions.
-6. Biện pháp ngăn exception lan sang artifact phiên bản sau.
+1. Original failed test result/finding and evidence.
+2. Exception ID, scope, effective time, expiry, and approver.
+3. Compensating controls with validated evidence.
+4. Residual risk, business impact, and monitoring.
+5. Remediation ticket, due date, verification, and rollback criteria.
+6. Safeguards preventing the exception from carrying over to future artifact versions.
 
-Một vài control có thể **không được phép waiver** theo quy định/hợp đồng. Risk acceptance nội bộ không thay đổi nghĩa vụ bên ngoài.
+Some controls may be **non-waivable** under laws or contracts. Internal risk acceptance never alters external obligations.
 
-## 18. Manual Testing, Penetration Testing và Third-party Results
+## 18. Manual Testing, Penetration Testing, and Third-Party Results
 
-Không phải security requirement nào cũng kiểm đầy đủ bằng unit test hoặc scanner. Business logic, trust boundaries, social/process controls và chained attack scenarios có thể cần **manual review, threat-informed testing hoặc independent assessment**.
+Not all security requirements can be verified solely by unit tests or scanners. Business logic, trust boundaries, human/process controls, and chained attack scenarios can require **manual review, threat-informed testing, or independent assessment**.
 
-### 18.1. Manual test result cần gì?
+### 18.1. What Do Manual Test Results Require?
 
-| Nội dung | Ví dụ |
+| Element | Example |
 |---|---|
-| Engagement ID/authorization | `PT-EXAMPLE-2026Q4`, người cho phép và rules of engagement |
+| Engagement ID / authorization | `PT-EXAMPLE-2026Q4`, authorizer, and rules of engagement |
 | Scope | Services, hosts/paths, roles, tenant fixtures, environments |
-| Method | Threat model, test cases, approved techniques và test window |
+| Method | Threat model, test cases, approved techniques, and test window |
 | Artifact/config context | Release digest, policy revision, deployed environment |
-| Observations | Expected/actual, request/trace IDs và evidence |
-| Finding validity/risk | Confirmed/reproducible hoặc inconclusive, business impact |
-| Exclusions/limitations | Routes chưa test, time constraints, inaccessible systems |
-| Fix/retest | New release digest, same scenario test và peer review |
+| Observations | Expected/actual, request/trace IDs, and evidence |
+| Finding validity/risk | Confirmed/reproducible or inconclusive, business impact |
+| Exclusions/limitations | Untested routes, time limits, inaccessible systems |
+| Fix/retest | New release digest, same scenario retest, and peer review |
 | Author/reviewer | Tester, independent reviewer, report version |
 
-**“Đã penetration test” không có nghĩa mọi hành vi đã được kiểm**. Một pentest tại phiên bản r1, Q2 và chỉ ở staging không tự là assurance cho release r4 Q4 tại production sau khi auth architecture đổi.
+**“Penetration tested” does not mean every behavior was tested.** A Q2 staging pentest on version r1 is not automatic assurance for a Q4 production release r4 after auth architecture changed.
 
-### 18.2. Sử dụng bên thứ ba
+### 18.2. Using Third-Party Results
 
-Nếu dùng báo cáo của SaaS/cloud/security assessment provider:
+When relying on reports from SaaS, cloud, or security assessment providers:
 
-- Kiểm **service, region, controls, time period và exclusions** phù hợp release target.
-- Phân biệt provider responsibility với customer-controlled configuration/IAM/application logic.
-- Xem complementary controls/obligations mà customer vẫn phải thực hiện.
-- Không diễn giải certification hoặc penetration-test report bên thứ ba thành PASS cho những yêu cầu **nằm ngoài phạm vi đã đánh giá**.
-- Ghi thời kỳ chưa có evidence, confidentiality và quyền chia sẻ báo cáo.
+- Verify **services, regions, controls, time periods, and exclusions** match the release target.
+- Separate provider responsibilities from customer-controlled configs, IAM, and application logic.
+- Check complementary customer controls/obligations that you must still operate.
+- Never interpret third-party certifications or pentest reports as PASS for requirements **outside the assessed scope**.
+- Document uncovered periods, confidentiality, and report-sharing rights.
 
-### 18.3. Kết quả manual và automated khác thời điểm
+### 18.3. Timing Differences Between Manual and Automated Results
 
-Ví dụ manual pentest xác nhận lỗi authz ở digest D1, rồi pipeline chạy PASS trên D2. Để đóng finding và release D2 cần **mapping fix/retest** tới đúng scenario, không chỉ tổng scan PASS. Nếu manual test không thể được lặp lại vì dữ liệu/đường chạy đã thay đổi, ghi **limitation** và phương pháp bổ sung, không khẳng định đã xác minh xong.
+Suppose a manual pentest confirms an authz flaw on digest D1, and later the pipeline runs PASS on D2. Closing the finding and releasing D2 requires **mapping fix/retest** directly to that scenario, not just an overall green scan. If a manual test cannot be repeated because data or paths changed, record the **limitation** and supplemental verification rather than claiming confirmed closure.
 
-### 18.4. Sampling và mức suy rộng
+### 18.4. Sampling and Generalization Limits
 
-Penetration testing theo lịch thường dùng sampling và judgmental exploration. **Không thể dùng “0 findings” để suy ra xác suất 0 có lỗ hổng** trong toàn ứng dụng. Kết luận chỉ hỗ trợ paths, identities, systems và thời gian đã đánh giá; quan trọng là reviewer hiểu scope và limitations.
+Scheduled penetration tests typically use sampling and judgmental exploration. **“Zero findings” never proves zero probability of vulnerabilities** across the entire application. Conclusions support only the paths, identities, systems, and timeframes examined; reviewers must understand scope and limitations.
 
-## 19. Release Test Result Report và Approval
+## 19. Release Test Result Reports and Approvals
 
-Một report tốt có thể ngắn cho lãnh đạo nhưng phải có **technical annex và evidence index** cho những người kiểm toán hoặc engineering có quyền.
+A well-structured report can offer an executive summary while providing a **technical annex and evidence index** for authorized auditors and engineers.
 
-### 19.1. Các phần bắt buộc
+### 19.1. Mandatory Sections
 
-| Phần | Cần thể hiện |
+| Section | What Must Be Shown |
 |---|---|
 | **Release identity** | Service, change ID, version, immutable digest, target accounts/regions |
-| **Purpose & criteria** | Security objectives, control catalogue/policy revisions, GO/NO-GO rules |
-| **Test scope** | Suites, required test IDs, risk scenarios, environments và thời kỳ |
-| **Execution summary** | PASS/FAIL/ERROR/SKIPPED/NOT_RUN/INCOMPLETE trên mẫu số |
-| **Material findings** | Confirmed issues, severity/risk, owners và remediation/waiver |
+| **Purpose & criteria** | Security objectives, control catalog/policy revisions, GO/NO-GO rules |
+| **Test scope** | Suites, required test IDs, risk scenarios, environments, and timeframe |
+| **Execution summary** | PASS/FAIL/ERROR/SKIPPED/NOT_RUN/INCOMPLETE over the full denominator |
+| **Material findings** | Confirmed issues, severity/risk, owners, and remediation/waiver |
 | **Evidence quality** | Completeness, freshness, tool failures, data gaps, representativeness |
-| **Artifact/provenance** | Build, SBOM, digest, signing/promotion và runtime identity |
-| **Residual risks/exceptions** | Valid approvals, scope, expiry, compensating controls và risk owner |
-| **Operational readiness** | Rollout/canary, monitoring, alerting, rollback/restore và owner |
+| **Artifact/provenance** | Build, SBOM, digest, signing/promotion, and runtime identity |
+| **Residual risks/exceptions** | Valid approvals, scope, expiry, compensating controls, and risk owners |
+| **Operational readiness** | Rollout/canary, monitoring, alerting, rollback/restore, and owners |
 | **Release decision** | GO/HOLD/NO-GO/conditional, approver/time/policy version |
-| **Follow-up** | Retests, monitoring, drift/change triggers và evidence retention |
-| **Technical annex** | Per-test result IDs, raw report links, fixtures, logs và review notes |
+| **Follow-up** | Retests, monitoring, drift/change triggers, and evidence retention |
+| **Technical annex** | Per-test result IDs, raw report links, fixtures, logs, and review notes |
 
-### 19.2. Executive summary minh họa
+### 19.2. Illustrative Executive Summary
 
-> **Release candidate:** Order API, source revision r5, immutable image digest D5, target production account A. Bộ required security tests có 40 cases: 31 PASS, 2 FAIL, 2 ERROR, 2 SKIPPED và 3 NOT_RUN. Validated PASS coverage là 77,5%; các tests thiếu kết luận và hai failures cần được triage. Đối với release policy minh họa, quyết định hiện tại là **HOLD** cho tới khi có bằng chứng kiểm thử đầy đủ và xử lý các blockers. Không có xác nhận an toàn tổng thể cho production từ những kết quả staging này.
+> **Release candidate:** Order API, source revision r5, immutable image digest D5, target production account A. The required security test matrix contains 40 cases: 31 PASS, 2 FAIL, 2 ERROR, 2 SKIPPED, and 3 NOT_RUN. Validated PASS coverage is 77.5%; inconclusive tests and two failures require triage. Under the illustrative release policy, the current decision is **HOLD** until complete test evidence is obtained and blockers are resolved. No overall production safety claim is made from these staging results.
 
-Đây là **ví dụ dữ liệu**, không có approval thật. Report có thể diễn giải risk bằng văn bản, nhưng không được che các test critical hoặc mất mẫu số sau khi gộp.
+This is **example data**, not a real approval. Reports may explain risk in prose, but must never hide critical tests or lose the denominator after aggregation.
 
-### 19.3. Sign-off và trách nhiệm
+### 19.3. Sign-Off and Accountability
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Engineering/release owner** | Cung cấp release manifest, scope, change record, fix status |
+| **Engineering/release owner** | Provides release manifest, scope, change record, fix status |
 | **Quality/test owner** | Test plan, harness, result validity, regression |
-| **Security Assurance/AppSec** | Mapping risks/controls, review FAIL/ERROR, evidence sufficiency |
-| **Platform/DevSecOps** | CI/CD gate, artifact integrity, deploy/runtime verification |
-| **Risk/business owner** | Quyết định residual risk/exception trong thẩm quyền |
-| **Compliance/privacy** | Đánh giá nghĩa vụ không thể tự waiver và data handling |
-| **Authorized release approver** | Quyết định target/artifact/time cụ thể |
+| **Security Assurance/AppSec** | Maps risks/controls, reviews FAIL/ERROR, evidence sufficiency |
+| **Platform/DevSecOps** | CI/CD gates, artifact integrity, deploy/runtime verification |
+| **Risk/business owner** | Decides residual risk/exceptions within authority |
+| **Compliance/privacy** | Evaluates non-waivable obligations and data handling |
+| **Authorized release approver** | Approves specific target/artifact/time window |
 | **Operations/SRE/IR** | Canary/monitoring, stop/rollback, incident readiness |
 
-Nên tách **người lập test result** khỏi **người phê duyệt chấp nhận risk đáng kể**, tránh người chịu deadline release tự gỡ mọi blocker mà không có review.
+Separate the **producer of test results** from the **approver accepting substantial risk**, preventing those under release deadline pressure from unilaterally clearing blockers without review.
 
-### 19.4. Báo cáo có phiên bản và thời điểm khóa
+### 19.4. Versioned Reports and Cutoff Timestamps
 
-Một release report được ký cần freeze **artifact digest, scope, test plan version, results snapshot, findings, exception decisions và time cutoff**. Nếu chạy lại test sau approval, phát hành revision mới hoặc addendum và ghi impact lên GO decision; không sửa âm thầm bản cũ như thể kết quả mới đã tồn tại lúc ký.
+A signed release report must freeze **artifact digest, scope, test plan version, results snapshot, findings, exception decisions, and time cutoff**. If tests rerun post-approval, issue a new revision or addendum and record its impact on the GO decision; never silently overwrite the old report as though new results existed at signing time.
 
-## 20. Case Study xuyên suốt: Release Order API trên Java và Kubernetes
+## 20. End-to-End Case Study: Order API Release on Java and Kubernetes
 
-### 20.1. Bối cảnh nghiệp vụ và architecture
+### 20.1. Business and Architecture Context
 
-Giả sử một ứng dụng **Order API** xây dựng bằng Java cung cấp các chức năng tạo, xem, sửa đơn hàng; backend lưu đơn trên managed database, attachments trên object storage, sử dụng cloud IAM/IdP, CI/CD và Kubernetes. Dịch vụ có tenant isolation và yêu cầu auditability vì xử lý thông tin khách hàng.
+Suppose a Java **Order API** creates, views, and updates orders; the backend stores orders in a managed database, attachments in object storage, and uses cloud IAM/IdP, CI/CD, and Kubernetes. The service enforces tenant isolation and auditability because it processes customer information.
 
-Một release r5 bổ sung bulk export và nâng authentication library. Nhóm cần đánh giá trước khi triển khai production. Những rủi ro ưu tiên:
+Release r5 adds bulk export and upgrades the authentication library. The team must evaluate before production deployment. Top risks:
 
-1. **Unauthorized data access:** user của tenant A đọc hoặc xuất dữ liệu tenant B.
-2. **Privilege escalation:** workload identity thao tác IAM hoặc database ngoài quyền.
-3. **Supply-chain compromise:** image không đúng source/build đã kiểm, dependencies có vấn đề chưa triage.
-4. **Loss of accountability:** API thay đổi nhưng audit event không ghi actor/resource/result.
-5. **Unsafe rollout:** rollback hoặc database migration làm mất dữ liệu, bypass security policy.
+1. **Unauthorized data access:** tenant A user reads or exports tenant B data.
+2. **Privilege escalation:** workload identity manipulates IAM or databases beyond granted scope.
+3. **Supply-chain compromise:** image does not match tested source/build, or untriaged dependency issues.
+4. **Loss of accountability:** API changes omit actor/resource/outcome from audit events.
+5. **Unsafe rollout:** rollback or database migration loses data or bypasses security policies.
 
 ### 20.2. Release Test Plan
 
-| Test group | Số required | Năng lực kiểm |
+| Test Group | Required Count | Verification Capability |
 |---|---:|---|
-| Authorization/tenant isolation | 10 | Positive/negative tests của API và bulk export |
+| Authorization/tenant isolation | 10 | Positive/negative API and bulk export tests |
 | Authentication/session | 6 | Token validation, session expiry, role change, auth fail |
 | SCA/SAST/secrets/image | 8 | Build-time risks, blocked findings, secret presence |
 | IaC/K8s/IAM baseline | 5 | Runtime/service-account/network-policy alignment |
 | Logging/detection | 4 | Event canary, schema, retention, routing |
 | Integrity/deployment/rollback | 4 | Provenance, image digest, change approval, revert |
-| Resilience/data consistency | 3 | Safe migration và restore preconditions |
-| **Tổng** | **40** | Required security test matrix cho release r5 |
+| Resilience/data consistency | 3 | Safe migration and restore preconditions |
+| **Total** | **40** | Required security test matrix for release r5 |
 
-**Không phải mọi test có cùng criticality.** Thử đọc dữ liệu xuyên tenant là blocker nghiêm trọng; lỗi thiếu một annotation không có tác động tương tự. Policy phải nói rõ test nào bắt buộc PASS và khi nào thiếu evidence làm release bị HOLD.
+**Not all tests carry equal criticality.** Cross-tenant data exposure is a severe blocker; a missing annotation lacks the same impact. Policy must clarify which tests require mandatory PASS and when missing evidence triggers HOLD.
 
-### 20.3. Candidate D1 — report nhiều PASS nhưng không thể release
+### 20.3. Candidate D1 — Report Has Many PASSes Yet Cannot Release
 
 ```text
 Release candidate: Order API r5
@@ -1067,71 +1067,71 @@ Results: PASS 31 | FAIL 2 | ERROR 2 | SKIPPED 2 | NOT_RUN 3
 Status: NEEDS_TRIAGE / NO_GO for confirmed cross-tenant violation
 ```
 
-Hai results FAIL:
+Two FAIL results:
 
-- `AUTHZ-07`: tenant A gọi bulk export tenant B nhận dữ liệu của B; synthetic fixture và positive control xác nhận đây là **real authorization defect**.
-- `LOG-03`: privileged export event không xuất hiện ở target logging pipeline dù source action đã tạo và các prerequisites được xác minh.
+- `AUTHZ-07`: tenant A calls bulk export on tenant B and receives B's data; synthetic fixtures and positive controls confirm a **real authorization defect**.
+- `LOG-03`: privileged export event fails to appear in the target logging pipeline despite source generation and verified prerequisites.
 
-Hai ERROR do test runner và temporary IdP sandbox outage; hai SKIPPED do filter cấu hình sai; ba NOT_RUN chưa được plan vào pipeline stage. **Không được tính những lỗi này thành PASS**, cũng không thể chỉ sửa hai FAIL rồi giữ nguyên 7 test thiếu kết luận.
+Two ERRORs stemmed from test runner issues and a temporary IdP sandbox outage; two SKIPPED resulted from a misconfigured filter; three NOT_RUN were not scheduled into the pipeline stage. **Never count these as PASS**, nor simply fix the two FAILs while ignoring the 7 inconclusive tests.
 
-**Decision:** D1 **NO-GO** theo policy minh họa vì có confirmed cross-tenant authorization failure. Cần fix, rerun required suites, giải quyết data gaps và đánh giá logging.
+**Decision:** D1 is **NO-GO** under illustrative policy due to confirmed cross-tenant authorization failure. Fix, rerun required suites, resolve data gaps, and verify logging.
 
-### 20.4. D2 — sửa code nhưng chưa đủ bằng chứng
+### 20.4. D2 — Code Fixed, Yet Evidence Remains Insufficient
 
-Engineering sửa authorization middleware, cấu hình audit event và tạo **digest D2** với build mới. Test suite required được thực hiện lại:
+Engineering fixes authorization middleware, configures audit events, and builds **digest D2**. The required test suite runs again:
 
-| Outcome | Số required |
+| Outcome | Required Count |
 |---|---:|
 | PASS | 39 |
 | FAIL | 0 |
 | ERROR | 1 |
 | SKIPPED | 0 |
 | NOT_RUN | 0 |
-| **Tổng** | **40** |
+| **Total** | **40** |
 
-Một test `IAM-05` lỗi vì CI runner không đọc được policy simulator. Không có bằng chứng rằng control đó đạt. **D2 vẫn HOLD**, dù tested pass rate của 39 tests có kết luận là 100%.
+One test, `IAM-05`, errored because the CI runner could not read the policy simulator. There is no evidence that the control passed. **D2 remains HOLD**, even though the pass rate among the 39 conclusive tests is 100%.
 
-Nhóm sửa credential của test runner theo quyền được duyệt và kiểm tra:
+The team fixes the test runner credential within approved permissions and verifies:
 
-1. `IAM-05` thật sự chạy với correct principal/config revision.
-2. Test assertion PASS và raw evidence được lưu.
-3. Previous ERROR record còn trong run history.
-4. Các thay đổi sửa harness **không đổi artifact D2**; nếu đổi digest, phải đánh giá việc tái sử dụng results.
-5. Test runner đã có đủ quyền cần thiết nhưng không được cấp admin rộng không kiểm soát.
+1. `IAM-05` actually ran against the right principal/config revision.
+2. The test assertion passed and raw evidence is stored.
+3. The previous ERROR record stays in run history.
+4. Harness fixes **did not alter artifact D2**; if the digest changed, re-evaluate result reuse.
+5. The test runner received necessary permissions without unchecked broad admin privileges.
 
-Sau khi **chạy lại hợp lệ** trên cùng D2 và xác nhận các required results vẫn còn hiệu lực, có 40/40 required test units **đã có verified PASS** cho release scope này; không cần biến old ERROR thành PASS trong lịch sử.
+After a **valid rerun** on the same D2 confirming all required results remain valid, 40/40 required test units **hold verified PASS** for this release scope, without erasing the old ERROR from history.
 
-### 20.5. GO không phải kết thúc assurance
+### 20.5. GO Is Not the End of Assurance
 
-Ngay cả khi pre-deployment gate đủ điều kiện GO, nhóm vẫn cần:
+Even when the pre-deployment gate qualifies for GO, the team must still:
 
-- Verify image digest D2 được deploy đúng cluster/namespace/account.
-- Check security configuration, service account, network policy và secrets ở runtime.
-- Chạy canary với synthetic authorized/unauthorized access đã duyệt.
-- Xác nhận audit events và detection alert routing theo policy.
-- Theo dõi error rates, data integrity và suspicious access attempts.
-- Có rollback/failback plan, người trực và stop conditions.
-- Ghi final release decision time, approver và target scope.
+- Verify image digest D2 deployed to the exact cluster/namespace/account.
+- Check security configs, service accounts, network policies, and secrets at runtime.
+- Run the canary with approved synthetic authorized/unauthorized access checks.
+- Confirm audit events and detection alert routing per policy.
+- Monitor error rates, data integrity, and suspicious access attempts.
+- Maintain a rollback/failback plan, on-call staff, and stop conditions.
+- Record final release decision timestamp, approver, and target scope.
 
-Nếu canary production cho thấy lại cross-tenant data exposure, cần **stop rollout và thực hiện incident/rollback response theo runbook**, không lấy 40/40 staging PASS để bỏ qua runtime evidence.
+If the production canary reveals cross-tenant data exposure again, **halt rollout and execute incident/rollback response per runbook**, never citing 40/40 staging PASSes to override runtime evidence.
 
-### 20.6. Lessons learned
+### 20.6. Lessons Learned
 
-| Bài học | Lý do |
+| Lesson | Rationale |
 |---|---|
-| Không lấy PASS percentage thay security policy | 31/40 PASS vẫn có critical authz FAIL |
-| Không tính ERROR/SKIPPED/NOT_RUN là “clean” | Những phần đó chưa chứng minh control |
-| D2 khác D1 phải có test evidence tương ứng | Fix code tạo artifact mới |
-| Harness sửa phải bảo toàn history | Không viết đè FAIL/ERROR của previous runs |
-| Artifact identity nối test với deploy | Tránh test một bản, deploy một bản khác |
-| Production canary cần tính an toàn | Runtime permissions và data flow có thể khác staging |
-| Decision và observations là hai lớp riêng | GO không có nghĩa mọi rủi ro bằng 0 |
+| Never substitute PASS percentage for security policy | 31/40 PASS still included a critical authz FAIL |
+| Never count ERROR/SKIPPED/NOT_RUN as “clean” | Those checks failed to substantiate the control |
+| D2 differs from D1 and needs matching evidence | Code fixes create a new artifact |
+| Harness fixes must preserve history | Never overwrite prior runs' FAIL/ERROR |
+| Artifact identity links tests to deploy | Prevents testing one build and deploying another |
+| Production canaries require safety rules | Runtime permissions and data flows can differ from staging |
+| Decisions and observations are separate layers | GO does not mean zero risk |
 
-## 21. Release Assurance Manifest và Evidence Index
+## 21. Release Assurance Manifest and Evidence Index
 
-Một manifest máy có thể đọc cho phép liên kết **release candidate**, các suite results, findings và quyết định cuối. Nó là **dữ liệu quản trị**, không phải chứng nhận hay một CI framework chuẩn.
+A machine-readable manifest links the **release candidate**, suite results, findings, and final decision. It is **governance data**, not a formal certification or universal CI standard.
 
-### 21.1. YAML report mẫu
+### 21.1. Sample YAML Report
 
 ```yaml
 # Illustrative internal manifest; not a formal certification schema
@@ -1191,20 +1191,20 @@ limitations:
 classification: restricted
 ```
 
-Các IDs, timestamps, đường dẫn và trạng thái là **ví dụ**. `approved_for_declared_scope` và `GO_FOR_SPECIFIED_TARGET` trong YAML không biểu thị approval thật. Không có file `example/evidence/index.yml` hay `example/ops/rollback-plan.yml` được tạo trong bài học.
+IDs, timestamps, paths, and statuses are **illustrative**. `approved_for_declared_scope` and `GO_FOR_SPECIFIED_TARGET` in the YAML do not represent real approvals. Neither `example/evidence/index.yml` nor `example/ops/rollback-plan.yml` is created by this lesson.
 
-### 21.2. Tại sao vẫn lưu previous failures?
+### 21.2. Why Retain Previous Failures?
 
-Trong case D1→D2:
+In the D1→D2 case:
 
-- D1 FAIL chứng minh một vấn đề đã tồn tại và giúp lưu dấu root cause.
-- D2 initial run ERROR chứng minh **giai đoạn chưa đủ evidence**, không phải control FAIL.
-- D2 validated PASS hỗ trợ quyết định release khi suite/control scope còn phù hợp.
-- Runtime canary là kiểm tra sau deploy ở môi trường cụ thể.
+- D1 FAIL proves an issue existed and preserves root-cause traceability.
+- D2 initial run ERROR proves **that phase lacked sufficient evidence**, not that the control failed.
+- D2 validated PASS supports the release decision while suite/control scope stays valid.
+- Runtime canary provides post-deploy verification in the target environment.
 
-Nếu report chỉ giữ bản cuối “40 PASS”, auditor sẽ không biết **vấn đề đã được xử lý và được kiểm lại như thế nào**, hoặc có phần bị xóa khỏi test plan hay không.
+If the report kept only the final “40 PASS”, an auditor could not see **how issues were remediated and retested**, or whether items were deleted from the test plan.
 
-### 21.3. Evidence index cho một test
+### 21.3. Evidence Index for One Test
 
 ```yaml
 evidence_id: REL-EVID-EXAMPLE-005-021
@@ -1231,9 +1231,9 @@ limitations:
   - "One declared route and actor/resource combination tested"
 ```
 
-Giữ **source report, tool revision, test definition và test scope**. Khi evidence là file đã tạo thật, có thể lưu checksum và manifest protected; một checksum giả trong ví dụ không có giá trị chứng cứ nên không được điền như thể đã tính.
+Preserve **source reports, tool revisions, test definitions, and test scopes**. When evidence consists of real generated files, store checksums and protected manifests; a fake checksum in an illustration carries no evidentiary value and must not be filled in as if computed.
 
-### 21.4. Invariant kiểm tra tính nhất quán
+### 21.4. Consistency Verification Invariants
 
 ```text
 assert required == pass + fail + error + skipped + not_run + inconclusive
@@ -1246,61 +1246,61 @@ assert previous attempts and findings remain auditable
 assert post-deploy verification requirements have owners and stop criteria
 ```
 
-Các assertions chỉ là yêu cầu thiết kế validator. Một pipeline có thể đạt kiểm tra cấu trúc nhưng **vẫn bỏ lỡ một threat scenario không có trong test plan**; vì vậy phải review coverage đối chiếu risk và controls thường xuyên.
+These assertions are validator design requirements. A pipeline can pass structural validation while **still missing a threat scenario absent from the test plan**; therefore regularly review coverage against risks and controls.
 
-## 22. Post-release Verification, Canary, Rollback và Continuous Assurance
+## 22. Post-Release Verification, Canary, Rollback, and Continuous Assurance
 
-**Test result trước deploy** không đủ để biết release được triển khai đúng cách hoặc runtime vẫn đáp ứng security objectives. Security assurance tiếp diễn trong canary, rollout và vận hành.
+**Pre-deploy test results** do not prove a release deployed cleanly or that runtime still meets security objectives. Security assurance continues through canary, rollout, and operations.
 
-### 22.1. Ba mức xác minh
+### 22.1. Three Verification Levels
 
-| Thời điểm | Kiểm tra | Điều có thể kết luận |
+| Stage | Verification | What Can Be Concluded |
 |---|---|---|
-| **Pre-build/pre-release** | Source review, tests, scans, policies, provenance | Artifact candidate đã đáp ứng criteria trong test scope |
-| **Deployment/runtime readback** | Exact digest, effective config/IAM/network, feature flags | Target đang dùng artifact và controls được kiểm |
-| **Post-release monitoring** | Security canary, audit logs, alerts, incident/failure indicators | Controls tiếp tục hoạt động trong cửa sổ quan sát |
+| **Pre-build/pre-release** | Source review, tests, scans, policies, provenance | Candidate artifact meets criteria within test scope |
+| **Deployment/runtime readback** | Exact digest, effective config/IAM/network, feature flags | Target runs the evaluated artifact and controls |
+| **Post-release monitoring** | Security canary, audit logs, alerts, incident/failure indicators | Controls remain effective during observation window |
 
-### 22.2. Rollout kiểu canary
+### 22.2. Canary Rollout
 
-Một quy trình minh họa:
+An illustrative flow:
 
-1. Deploy digest approved tới một subset nhỏ của target có rollback plan.
-2. Xác minh **runtime digest** và target identity.
-3. Chạy smoke/health tests và **security canary** với synthetic actor/resources.
-4. Kiểm logging source→collector→rule→alert theo yêu cầu.
-5. Xem error/latency, data integrity, unauthorized-access signals.
-6. Chỉ mở rộng rollout khi gate đã nêu đạt; nếu phát hiện material regression, **stop/contain/rollback** theo policy.
-7. Ghi evidence/canary run và decision của mỗi bước.
+1. Deploy the approved digest to a small subset of targets with a rollback plan.
+2. Verify **runtime digest** and target identity.
+3. Run smoke/health tests and **security canaries** with synthetic actors/resources.
+4. Check logging source → collector → rule → alert per requirements.
+5. Watch error/latency, data integrity, and unauthorized-access signals.
+6. Expand rollout only when defined gates pass; if a material regression occurs, **stop/contain/rollback** per policy.
+7. Record evidence/canary runs and decisions at each step.
 
-Độ nhỏ của canary không bảo đảm an toàn nếu nó chỉ nhận lưu lượng dễ hoặc không đại diện tenant/data paths; phải xác định các **security-critical behaviors** cần test.
+A small canary size does not ensure safety if it only receives benign traffic or misses tenant/data paths; explicitly define the **security-critical behaviors** to verify.
 
-### 22.3. Rollback cũng là một phép kiểm
+### 22.3. Rollback Is Also a Check
 
-Rollback có thể làm sống lại một vulnerable image, đảo ngược database migration, hỏng schema compatibility hoặc mất audit logs. Cần có:
+Rollback can reintroduce a vulnerable image, break database migrations, corrupt schema compatibility, or lose audit logs. Maintain:
 
-- Danh sách **approved rollback artifacts** và known risk.
-- Data migration/failback/backup compatibility, irreversible changes.
-- Security check sau rollback: auth, IAM, network, keys, logging.
-- Trigger và người có thẩm quyền yêu cầu rollback.
-- RTO/RPO/business continuity impact nếu thay đổi lớn.
+- A list of **approved rollback artifacts** and known risks.
+- Data migration/failback/backup compatibility and irreversible changes.
+- Post-rollback security checks: auth, IAM, network, keys, logging.
+- Triggers and authority to invoke rollback.
+- RTO/RPO/business continuity impact for major changes.
 
-“Rollback button exists” khác với **verified rollback readiness**. Một rollback đã chạy phải được đọc lại artifact/runtime và kết quả kiểm để biết trạng thái thực tế.
+“Rollback button exists” is not **verified rollback readiness**. An executed rollback must undergo artifact/runtime readback and verification checks to confirm actual state.
 
-### 22.4. Điều kiện revalidation sau release
+### 22.4. Post-Release Revalidation Conditions
 
-Tái đánh giá khi:
+Re-evaluate when:
 
-- Feature flag bật code path mới không được test.
-- IAM/IdP, Kubernetes admission, network policy, secrets hoặc KMS đổi.
-- Scale-out tới region/cluster/account mới.
-- Thêm tenant, data class, partner API hoặc business functionality.
-- Scanner/detection rule phát hiện mới, critical CVE hoặc incident.
-- Test result hết freshness window hoặc evidence/telemetry source lỗi.
-- Có drift, operator hotfix, emergency change hoặc compromised pipeline.
+- A feature flag activates an untested code path.
+- IAM/IdP, Kubernetes admission, network policy, secrets, or KMS change.
+- Scaling out to a new region/cluster/account.
+- Adding tenants, data classes, partner APIs, or business functions.
+- Scanner/detection rules catch new issues, or critical CVEs/incidents occur.
+- Test results pass their freshness window or evidence/telemetry sources fail.
+- Drift, operator hotfixes, emergency changes, or pipeline compromise occur.
 
-Một lần GO không nên được hiểu là **approval vĩnh viễn cho mọi triển khai của artifact ấy**.
+A GO decision must never be treated as **perpetual approval for every future deployment of that artifact**.
 
-### 22.5. Continuous assurance loop
+### 22.5. Continuous Assurance Loop
 
 ```mermaid
 flowchart TD
@@ -1310,38 +1310,38 @@ flowchart TD
     D --> E["Runtime + canary verification"]
     E --> F["Monitoring and detection evidence"]
     F --> G["Finding, incident or control drift?"]
-    G -->|Có| H["Contain / remediate / change approval / retest"]
-    G -->|Không| I["Maintain evidence freshness and scope"]
+    G -->|Yes| H["Contain / remediate / change approval / retest"]
+    G -->|No| I["Maintain evidence freshness and scope"]
     H --> B
     I --> A
 ```
 
-Vòng này giúp liên kết release assurance với **incident response, configuration assurance, compliance, metrics/reporting và risk management** trong cùng hệ thống governance.
+This loop integrates release assurance with **incident response, configuration assurance, compliance, metrics/reporting, and risk management** inside one governance system.
 
-## 23. Test Result Metrics: đo đúng chất lượng release thay vì đếm tests
+## 23. Test Result Metrics: Measuring Release Quality Instead of Counting Tests
 
-Một dashboard test result cần phân biệt **testing activity**, **validated coverage**, **quality của security controls**, **risk vẫn tồn tại** và **độ tin cậy bằng chứng**. Nếu chỉ tối ưu số PASS hoặc số tests, nhóm có thể vô tình bỏ các test khó.
+A test result dashboard must distinguish **testing activity**, **validated coverage**, **security control quality**, **remaining risk**, and **evidence reliability**. Optimizing solely for PASS count or test count can incentivize dropping hard tests.
 
-### 23.1. Nhóm metric hữu ích
+### 23.1. Useful Metric Families
 
-| Metric | Định nghĩa minh họa | Không được suy ra |
+| Metric | Illustrative Definition | What Must Not Be Inferred |
 |---|---|---|
-| **Required test execution coverage** | Tests đã chạy theo định nghĩa / required test population | Tests chạy không đồng nghĩa PASS |
-| **Conclusive test coverage** | PASS + FAIL hợp lệ / required tests | Không nói mức tuân thủ nếu nhiều FAIL |
-| **Validated PASS coverage** | PASS hợp lệ, đúng artifact và scope / required tests | Không là xác suất hệ thống an toàn |
-| **Critical scenario validation coverage** | Risk scenarios critical có end-to-end test PASS / required scenarios | Một test không bao phủ mọi biến thể của scenario |
-| **Evidence freshness/quality** | Results đủ source, run, artifact, thời hạn / results required | Không tự chứng minh test design đúng |
-| **Flaky test burden** | Tests có kết quả bất nhất cần triage / required tests | Flaky thấp không có nghĩa detection tốt |
-| **Scanner/tool error rate** | Required tool runs error / required tool runs | Tool lỗi không có nghĩa 0 findings |
-| **Blocking findings open** | Confirmed findings vi phạm gate và chưa verified resolved | Số ít có thể do coverage thấp |
-| **Time to verified fix** | Time từ finding confirmed tới retest PASS trên target | Ticket closed sớm không tự là fix |
-| **Expired exception count** | Exceptions hết hạn nhưng vẫn được viện dẫn/enforce | Không nên được gộp vào approved count |
-| **Artifact identity mismatch rate** | Deployments có digest khác approved/tested / deployments evaluated | Một mismatch nghiêm trọng có thể cần escalation ngay |
-| **Post-release regression count** | Confirmed defects phát hiện sau release trong control scope | Phụ thuộc detection và monitoring |
+| **Required test execution coverage** | Executed tests per definition / required test population | Executed tests do not equal PASS |
+| **Conclusive test coverage** | Valid PASS + FAIL / required tests | Does not indicate compliance if many FAILs exist |
+| **Validated PASS coverage** | Valid PASS on exact artifact and scope / required tests | Not a probability that the system is secure |
+| **Critical scenario validation coverage** | Critical risk scenarios with E2E PASS / required scenarios | One test does not cover every scenario variant |
+| **Evidence freshness/quality** | Results with complete source, run, artifact, and validity / required results | Does not prove test design is sound |
+| **Flaky test burden** | Tests with inconsistent results needing triage / required tests | Low flakiness does not prove good detection |
+| **Scanner/tool error rate** | Required tool runs with error / required tool runs | Tool errors do not mean 0 findings |
+| **Blocking findings open** | Confirmed gate-violating findings not yet verified resolved | Low count may stem from low coverage |
+| **Time to verified fix** | Time from confirmed finding to PASS retest on target | Early ticket closure is not a verified fix |
+| **Expired exception count** | Expired exceptions still cited or enforced | Must not be grouped into active approved counts |
+| **Artifact identity mismatch rate** | Deployments whose digest differs from approved/tested / evaluated deployments | Even one severe mismatch may require immediate escalation |
+| **Post-release regression count** | Confirmed defects discovered post-release within control scope | Depends on detection and monitoring |
 
-### 23.2. Ví dụ tính coverage
+### 23.2. Coverage Calculation Example
 
-Với 40 tests required của candidate D1:
+For candidate D1's 40 required tests:
 
 ```text
 PASS:     31
@@ -1364,72 +1364,72 @@ TOTAL:    40
 \text{Validated PASS coverage}=\frac{31}{40}=77.5\%.
 \]
 
-Không viết “release 93,94% secure”. Hai FAIL có thể nằm ở critical tenant isolation; năm SKIPPED/NOT_RUN và hai ERROR còn thiếu evidence. Số lượng không quyết định release thay cho risk/control criteria.
+Never write “93.94% secure release”. The two FAILs may involve critical tenant isolation, while five SKIPPED/NOT_RUN and two ERRORs lack evidence. Counts do not override risk/control criteria in release decisions.
 
-### 23.3. Metrics cần phân tầng
+### 23.3. Metrics Must Be Stratified
 
-- Theo **security objective/control** (authz, IAM, data protection, logging, supply chain, DR).
-- Theo **business criticality**, data sensitivity, Internet exposure và tenant boundary.
-- Theo **artifact/environment/account/region**.
-- Theo **test level/tool/source**.
-- Theo **required vs optional**, **blocking vs nonblocking** và **risk scenario**.
-- Theo **new vs regression tests**, original attempts và retries.
+- By **security objective/control** (authz, IAM, data protection, logging, supply chain, DR).
+- By **business criticality**, data sensitivity, Internet exposure, and tenant boundary.
+- By **artifact/environment/account/region**.
+- By **test level/tool/source**.
+- By **required vs. optional**, **blocking vs. non-blocking**, and **risk scenario**.
+- By **new vs. regression tests**, original attempts, and retries.
 
-Một tỷ lệ 99% PASS tổng thể có thể che việc **toàn bộ tests của một critical service đều NOT_RUN**. Dashboard phải hiển thị critical gaps và IDs, không chỉ màu tổng.
+A 99% overall PASS rate can mask that **every test for a critical service was NOT_RUN**. Dashboards must expose critical gaps and IDs, not just aggregate colors.
 
-### 23.4. Trend qua các releases cần cùng định nghĩa
+### 23.4. Trends Across Releases Require Consistent Definitions
 
-Release r4 có 30 required tests, r5 có 40 vì thêm bulk export và tenant authz cases. Không thể chỉ so “r4 100% PASS, r5 90% PASS” mà không xem **test population growth, coverage và new risk scenarios**. Báo:
+Release r4 had 30 required tests, while r5 has 40 after adding bulk export and tenant authz cases. You cannot compare “r4 100% PASS vs. r5 90% PASS” without accounting for **test population growth, coverage, and new risk scenarios**. Report:
 
-- **Like-for-like** trên các test case IDs có cùng semantics/revisions.
-- Coverage của những tests mới.
-- Changes trong criteria, test harness và severity mapping.
-- Escaped defects theo cohort và monitoring capability.
+- **Like-for-like** trends across test case IDs sharing semantics/revisions.
+- Coverage of newly introduced tests.
+- Changes in criteria, test harnesses, and severity mappings.
+- Escaped defects by cohort and monitoring capability.
 
-### 23.5. Anti-gaming
+### 23.5. Anti-Gaming
 
-| KPI được tối ưu | Hành vi nguy hiểm | Guardrail |
+| Optimized KPI | Dangerous Behavior | Guardrail |
 |---|---|---|
-| % tests PASS | Xóa negative tests khó hoặc đổi required→optional | Requirement-to-test coverage review |
-| CI duration giảm | Tắt scanners hoặc skip suites | Required test inventory + source health |
-| Số bugs closed | Chuyển fixed trước verified retest | Fix validation và reopened rate |
-| 0 critical findings | Hạ severity/loại scanner targets | Independent triage và asset coverage |
-| 0 flaky tests | Quarantine không expiry | Quarantined tests + missing assurance metric |
-| 100% signed builds | Ký artifact bất kỳ, không verify trust/source | Provenance, signer policy và runtime digest check |
-| 0 post-release incidents | Tắt telemetry hoặc giảm khai báo | Detection health và controlled scenario tests |
+| % tests PASS | Deleting hard negative tests or downgrading required → optional | Requirement-to-test coverage review |
+| Lower CI duration | Disabling scanners or skipping suites | Required test inventory + source health |
+| Bugs closed | Marking fixed before verified retest | Fix validation and reopened rate |
+| 0 critical findings | Downgrading severity or excluding scan targets | Independent triage and asset coverage |
+| 0 flaky tests | Quarantining without expiry | Quarantined tests + missing assurance metric |
+| 100% signed builds | Signing arbitrary artifacts without trust/source checks | Provenance, signer policy, and runtime digest check |
+| 0 post-release incidents | Turning off telemetry or underreporting | Detection health and controlled scenario tests |
 
-**Security Assurance không tối ưu để có ít vấn đề được nhìn thấy nhất, mà để phát hiện đúng và giảm rủi ro thực tế**.
+**Security Assurance does not optimize for seeing the fewest problems, but for accurately detecting and reducing real risk.**
 
-## 24. Bài thực hành: đánh giá Test Result và quyết định Release
+## 24. Hands-On Exercise: Evaluating Test Results and Making a Release Decision
 
-### 24.1. Bối cảnh
+### 24.1. Context
 
-Một nhóm phát triển Java **Customer Order API** chuẩn bị release `v2.8.0`, gồm thay đổi authorization và library upgrade. Pipeline tạo một container image và chạy test suite trên staging. Nhóm có ma trận **24 required security test units**, nhưng executive dashboard hiển thị “18 passed, 1 failed” và không nói số còn lại.
+A Java **Customer Order API** team prepares release `v2.8.0`, including authorization changes and a library upgrade. The pipeline builds a container image and runs the test suite on staging. The team has a matrix of **24 required security test units**, yet the executive dashboard shows only “18 passed, 1 failed” without mentioning the rest.
 
-Các con số giả lập:
+Simulated figures:
 
-| Nhóm test | Required | PASS | FAIL | ERROR | SKIPPED | NOT_RUN |
+| Test Group | Required | PASS | FAIL | ERROR | SKIPPED | NOT_RUN |
 |---|---:|---:|---:|---:|---:|---:|
 | API authorization | 8 | 6 | 1 | 0 | 0 | 1 |
 | SCA/SAST/secrets | 5 | 4 | 0 | 1 | 0 | 0 |
 | IAM/IaC/runtime policy | 4 | 3 | 0 | 0 | 1 | 0 |
 | Logging/detection | 4 | 3 | 0 | 1 | 0 | 0 |
 | Deployment/provenance/rollback | 3 | 2 | 0 | 0 | 0 | 1 |
-| **Tổng** | **24** | **18** | **1** | **2** | **1** | **2** |
+| **Total** | **24** | **18** | **1** | **2** | **1** | **2** |
 
-Quan sát bổ sung:
+Additional observations:
 
-- `AUTHZ-07` FAIL: synthetic user A đọc được order của tenant B.
-- SCA runner ERROR vì thiếu quyền truy cập artifact registry.
-- Một IAM baseline test bị SKIPPED vì filter nhầm environment.
-- Audit log canary ERROR vì collector không kết nối được.
-- Một deploy provenance check NOT_RUN.
-- Còn một rollback test NOT_RUN vì test plan không gắn job.
-- Team muốn ship vì “18/19 executed assertions PASS”; deadline release gần.
+- `AUTHZ-07` FAILED: synthetic user A read tenant B's order.
+- SCA runner ERRORED due to missing permissions to access the artifact registry.
+- One IAM baseline test was SKIPPED due to a misconfigured environment filter.
+- Audit log canary ERRORED because the collector failed to connect.
+- One deploy provenance check is NOT_RUN.
+- One rollback test is NOT_RUN because the test plan did not attach a job.
+- The team wants to ship because “18/19 executed assertions PASS” and the release deadline is near.
 
-### 24.2. Nhiệm vụ A — Phân loại và tính toán
+### 24.2. Task A — Classification and Calculation
 
-Hãy tính:
+Calculate:
 
 \[
 \text{Conclusive coverage}=\frac{18+1}{24}\times100\%\approx79.17\%.
@@ -1443,70 +1443,70 @@ Hãy tính:
 \text{Validated PASS coverage}=\frac{18}{24}\times100\%=75\%.
 \]
 
-Giải thích tại sao **94,74%** không chứng minh release đã sẵn sàng. Liệt kê chính xác **5 tests chưa có kết luận PASS/FAIL** (2 ERROR, 1 SKIPPED, 2 NOT_RUN), cùng 1 FAIL ảnh hưởng tenant isolation.
+Explain why **94.74%** does not prove the release is ready. List the exact **5 tests lacking PASS/FAIL conclusions** (2 ERROR, 1 SKIPPED, 2 NOT_RUN), plus the 1 FAIL impacting tenant isolation.
 
-### 24.3. Nhiệm vụ B — Kiểm test validity và source evidence
+### 24.3. Task B — Checking Test Validity and Source Evidence
 
-Với `AUTHZ-07`:
+For `AUTHZ-07`:
 
-1. Test fixture tenant B có thật và accessible với owner?
-2. User A identity và claims có chính xác?
-3. Request path/API gateway/filter có đúng?
-4. Response có synthetic data thật của tenant B hay chỉ lỗi mapping?
-5. Trace/application logs và DB state có evidence?
-6. Artifact digest, config revision và run time có được lưu?
-7. Nếu confirmed, finding/risk/control IDs và release policy nào áp dụng?
+1. Did the tenant B test fixture exist and remain accessible to its owner?
+2. Were user A's identity and claims accurate?
+3. Were request path, API gateway, and filters accurate?
+4. Did the response contain real synthetic tenant B data or merely a mapping error?
+5. Do traces/application logs and DB state provide evidence?
+6. Were artifact digest, config revision, and runtime recorded?
+7. If confirmed, which finding/risk/control IDs and release policies apply?
 
-Với scanner và logging ERROR:
+For the scanner and logging ERRORs:
 
-1. Đây là technical FAIL hay **tool/collector error**?
-2. Có test khác thay thế tương đương được policy phê duyệt không?
-3. Nếu sửa runner quyền truy cập, làm sao kiểm lại trên **đúng digest**?
-4. Nếu log source không hoạt động trong staging, cần xác minh gì ở production trước khi GO?
+1. Are these technical FAILs or **tool/collector errors**?
+2. Does a policy-approved equivalent alternate test exist?
+3. After fixing runner permissions, how do you recheck on the **exact same digest**?
+4. If the log source fails in staging, what must be verified in production before GO?
 
-### 24.4. Nhiệm vụ C — Quyết định GO/NO-GO
+### 24.4. Task C — GO/NO-GO Decision
 
-Hãy thiết kế quality gate với các điều kiện:
+Design a quality gate enforcing:
 
-- Authorization tests critical phải PASS trên đúng artifact và correct fixtures.
-- Các scanner/tools required có nguồn dữ liệu và scope đầy đủ.
-- Mọi tests required thuộc kỳ release đều có validated outcome hoặc risk decision hợp lệ nếu policy cho phép.
-- Artifact, source commit, build, signed/provenance data và deploy target phải khớp.
-- Waiver/exception nếu có phải đúng finding/digest/account/time và thẩm quyền.
-- Logging/security canary và rollback requirements được xử lý theo impact.
+- Critical authorization tests must PASS on the exact artifact and valid fixtures.
+- Required scanners/tools must have complete data sources and scope.
+- All required tests for the release period must have validated outcomes or valid risk decisions if policy allows.
+- Artifact, source commit, build, signed/provenance data, and deploy target must match.
+- Any waiver/exception must match the exact finding/digest/account/time and authority.
+- Logging/security canary and rollback requirements are addressed per impact.
 
-**Đáp án định hướng:** khi `AUTHZ-07` được xác minh FAIL và liên quan cross-tenant data access, release candidate hiện tại **NO-GO** theo policy minh họa; đồng thời 5 tests thiếu kết luận tạo assurance gaps. Không tự cho conditional GO chỉ vì deadline; phải sửa, test lại, hoặc đánh giá theo thẩm quyền khi control có thể waiver — trong tình huống này critical tenant isolation thường là blocker trọng yếu.
+**Guided answer:** with `AUTHZ-07` verified FAIL involving cross-tenant data access, the current release candidate is **NO-GO** under the illustrative policy; additionally, the 5 inconclusive tests create assurance gaps. Do not grant conditional GO merely due to deadlines; fix, retest, or evaluate under proper authority where waivable—in this scenario, critical tenant isolation is typically a hard blocker.
 
-### 24.5. Nhiệm vụ D — Retest sau remediation
+### 24.5. Task D — Retest After Remediation
 
-Giả sử nhóm sửa authorization, tạo digest mới `D2` và retest 24 required cases:
+Suppose the team fixes authorization, builds new digest `D2`, and retests all 24 required cases:
 
-| Outcome sau fix | Số lượng |
+| Post-Fix Outcome | Count |
 |---|---:|
 | PASS | 22 |
 | FAIL | 0 |
 | INCOMPLETE/ERROR | 2 |
-| **Tổng** | **24** |
+| **Total** | **24** |
 
-Nếu hai tests còn ERROR liên quan log routing và scanner, **chưa thể báo 100% validated PASS coverage**. Tỷ lệ là `22/24 ≈ 91,67%`; conclusive pass rate là `22/22 = 100%` nhưng evidence gaps còn tồn tại. Nên quyết định **HOLD** nếu hai tests required chưa được phép thay thế theo release policy.
+If two tests remain in ERROR for log routing and the scanner, **100% validated PASS coverage cannot be claimed**. The rate is `22/24 ≈ 91.67%`; conclusive pass rate is `22/22 = 100%`, yet evidence gaps persist. The decision should be **HOLD** unless those two required tests have policy-approved substitutes.
 
-Khi retest hợp lệ trên D2 hoặc bằng chứng bổ sung được phê duyệt theo rules đã chốt, cần lưu **original FAIL/ERROR và new PASS records**, không ghi đè. Nếu có artifact D3, phải đánh giá lại hiệu lực kết quả D2.
+When a valid retest completes on D2 or supplemental evidence is approved under set rules, retain **original FAIL/ERROR records alongside new PASS records** without overwriting. If artifact D3 is built, re-evaluate validity of D2's results.
 
-### 24.6. Nhiệm vụ E — Evidence package
+### 24.6. Task E — Evidence Package
 
-Hãy viết một test result manifest với:
+Write a test result manifest containing:
 
 - `release_id`, `build_id`, `artifact_digest`, `change_id`.
-- `test_case_id` và version, `run_id`, runner/tool revisions.
+- `test_case_id` and version, `run_id`, runner/tool revisions.
 - `criterion`, `expected`, `observed`, `outcome`.
 - `scope`: environment, tenant, account, API path, data class.
-- `evidence_refs` và data classification/redaction.
-- `finding_id`, triage/retest và reviewer.
-- `gate_decision`, approver, time, limitations và follow-up.
+- `evidence_refs` and data classification/redaction.
+- `finding_id`, triage/retest, and reviewer.
+- `gate_decision`, approver, timestamp, limitations, and follow-up.
 
-Không tạo evidence giả rồi trình bày như kết quả kiểm thử thật. Với bài thực hành, mọi trường phải ghi rõ `example` hoặc `synthetic`.
+Do not fabricate evidence and present it as real test output. For the exercise, mark all fields clearly as `example` or `synthetic`.
 
-### 24.7. Worksheet nộp bài
+### 24.7. Submission Worksheet
 
 ```markdown
 # Release Assurance — Test Result Worksheet
@@ -1543,84 +1543,84 @@ Follow-up monitoring / reassessment triggers:
 
 ### 24.8. Rubric
 
-| Tiêu chí | Đạt | Chưa đạt |
+| Criterion | Meets Expectations | Needs Improvement |
 |---|---|---|
-| **Traceability** | Requirement/control/risk → test → evidence → decision | Chỉ có số lượng tests |
-| **Status semantics** | Tách FAIL và ERROR/SKIPPED/NOT_RUN | Tool lỗi được tính PASS |
-| **Artifact matching** | Test đúng digest và target | Test D1 rồi deploy D2 không xét lại |
-| **Test validity** | Positive/negative, prerequisites và fixtures đúng | 404 do object không tồn tại được coi authorization PASS |
-| **Coverage metrics** | Có mẫu số và trạng thái thiếu evidence | Báo 100% vì loại tests chưa chạy |
-| **Finding handling** | Observed facts, risk, remediation và verified retest | “Closed” khi merge PR |
-| **Exception governance** | Exact scope, approver, expiry và mitigation | Skip all gates vì deadline |
-| **Release decision** | Policy và risk authority rõ, không che critical fail | Dùng pass rate làm quyền GO tự động |
-| **Post-deploy** | Runtime digest, canary, monitoring và rollback | CI xanh là kết thúc assurance |
+| **Traceability** | Requirement/control/risk → test → evidence → decision | Only test counts reported |
+| **Status semantics** | Separates FAIL from ERROR/SKIPPED/NOT_RUN | Tool errors counted as PASS |
+| **Artifact matching** | Tested on exact digest and target | Tested D1 then deployed D2 without re-evaluation |
+| **Test validity** | Positive/negative, preconditions, and fixtures valid | 404 from missing object treated as authorization PASS |
+| **Coverage metrics** | Includes full denominator and missing-evidence state | Reports 100% by dropping unexecuted tests |
+| **Finding handling** | Observed facts, risk, remediation, and verified retest | Marked “Closed” upon PR merge |
+| **Exception governance** | Exact scope, approver, expiry, and mitigation | Skips all gates due to deadline |
+| **Release decision** | Clear policy and risk authority; never masks critical fail | Uses pass rate for automatic GO |
+| **Post-deploy** | Runtime digest, canary, monitoring, and rollback | Assurance ends at green CI |
 
-### 24.9. Câu hỏi tự kiểm tra
+### 24.9. Self-Check Questions
 
-**Câu 1.** Scanner trả exit code 0 nhưng do sai cấu hình chỉ quét một trong năm service. Có thể ghi tất cả SCA tests PASS không?
+**Question 1.** A scanner returns exit code 0, yet due to misconfiguration scanned only one of five services. Can all SCA tests be marked PASS?
 
-**Gợi ý:** Không. Phải kiểm **scope completeness** và reported findings cho phần được quét. Bốn services chưa được đánh giá tạo coverage gap.
+**Hint:** No. Verify **scope completeness** and reported findings for the scanned portion. Four unassessed services create a coverage gap.
 
-**Câu 2.** Test FAIL ba lần và PASS một lần trên cùng artifact không đổi. Có thể lấy lần cuối làm duy nhất?
+**Question 2.** A test FAILs three times and PASSes once on the same unchanged artifact. Can the last run be used alone?
 
-**Gợi ý:** Không. Cần giữ run history, phân tích flaky behavior và khả năng security regression; passing rerun không tự xóa validated FAIL.
+**Hint:** No. Preserve run history, investigate flaky behavior and potential security regression; a passing rerun never erases a validated FAIL.
 
-**Câu 3.** Test critical authorization PASS ở staging nhưng production deploy khác digest. Release có evidence đủ không?
+**Question 3.** A critical authorization test PASSes in staging, yet production deploys a different digest. Does the release have sufficient evidence?
 
-**Gợi ý:** Không cho claim về artifact production nếu chưa có traceability và kiểm phù hợp. Cần xác nhận/build-test lại hoặc xử lý theo policy.
+**Hint:** Not for claims about the production artifact without proper traceability and checks. Verify or rebuild/retest, or handle per policy.
 
-**Câu 4.** Security owner duyệt exception cho một vulnerability trên D1, D2 được rebuild sau đó. Exception D1 còn áp không?
+**Question 4.** The security owner approves an exception for a vulnerability on D1; D2 is rebuilt afterward. Does D1's exception still apply?
 
-**Gợi ý:** Không tự áp. Cần review exact scope/version/risk; một exception theo immutable digest không mở rộng sang D2 mặc định.
+**Hint:** Not automatically. Review exact scope/version/risk; an exception tied to an immutable digest does not extend to D2 by default.
 
-**Câu 5.** 1.000 functional unit tests PASS nhưng test tenant isolation FAIL. Release readiness thế nào?
+**Question 5.** 1,000 functional unit tests PASS, while the tenant-isolation test FAILs. What is release readiness?
 
-**Gợi ý:** Critical security control có thể NO-GO theo policy bất chấp số PASS cao. Tập tests và mức rủi ro quan trọng hơn trung bình.
+**Hint:** A critical security control can trigger NO-GO under policy regardless of a high PASS count. Test substance and risk level outweigh averages.
 
-**Câu 6.** Test rollback PASS trên staging có chứng minh recoverability của production ở mọi sự cố?
+**Question 6.** A rollback test PASSing on staging proves production recoverability for all incidents?
 
-**Gợi ý:** Không. Kết quả chỉ hỗ trợ kịch bản/môi trường đã kiểm; cần đánh giá production dependencies, dữ liệu, key, permissions và RTO/RPO khi áp dụng.
+**Hint:** No. The result supports only the tested scenario/environment; evaluate production dependencies, data, keys, permissions, and RTO/RPO as applicable.
 
-## 25. Những sai lầm phổ biến với Release Test Results
+## 25. Common Mistakes with Release Test Results
 
-| Sai lầm | Rủi ro | Cách cải thiện |
+| Mistake | Risk | Improvement |
 |---|---|---|
-| Đồng nhất `CI SUCCESS` với bảo mật đạt | Job xanh nhưng test không chạy | Required test inventory và result quality gates |
-| Chỉ báo PASS percentage | Critical FAIL và unknowns bị che | PASS/FAIL/ERROR/SKIPPED/NOT_RUN trên mẫu số |
-| Chỉ đếm số tests đã chạy | Không đo security requirement coverage | Risk/control-to-test matrix |
-| Test image tag mutable | Có thể deploy artifact khác | Immutable digest và runtime readback |
-| Rebuild artifact sau test không kiểm lại | Test không áp cho build mới | Bind test to exact artifact; impact-based retest |
-| SAST sạch được gọi “no vulnerabilities” | Bỏ runtime/business logic | Multi-layer tests, scoped conclusion |
-| Scanner không scan được service nhưng báo zero findings | False assurance | Scanner coverage và tool health validation |
-| Gộp scanner finding với assertion FAIL không triage | Severity và behavior bị hiểu sai | Giữ source semantics, validation state |
-| Bỏ qua negative authorization tests | Bỏ lỗi IDOR, tenancy boundary | Positive/negative fixture matrix |
-| Negative test nhận 404 từ object không tồn tại | Test invalid nhưng báo PASS | Precondition and positive controls |
-| Dùng production customer data cho test thông thường | Privacy/leak/availability risk | Synthetic/canary data và approval |
-| Retry tới khi PASS rồi xóa FAIL | Che flaky/security regression | Immutable attempts, root-cause review |
-| Quarantine test không expiry | Permanent assurance hole | Owner, risk decision, re-entry deadline |
-| Mark test skipped là not applicable | Bỏ required control khỏi mẫu số | Applicability approval và reason |
-| Chỉ fix test assertion để tăng PASS | Không sửa control | Test design review và behavior validation |
-| Chuyển issue fixed khi PR merged | Runtime vẫn có lỗ hổng | Deployment/retest/effective state |
-| Không giữ previous result history | Không audit được remediation | Run IDs, finding history, append-only records |
-| Waiver làm control PASS | Báo compliance sai | Technical FAIL và treatment trạng thái riêng |
-| Exception theo toàn project | Bypass nhiều findings/releases | Exact issue/digest/time-bound scope |
-| Approval sau deploy nhưng trình bày như trước | Audit chronology sai | Timestamp và sign-off integrity |
-| Một passing staging test được suy ra production | Effective config khác nhau | Environment parity và runtime validation |
-| CI gate fail-open khi scanner inaccessible | Missing evidence thành success | HOLD for new release, safe fallback |
-| Dùng một score tổng để qua gate | Critical blockers bị che | Mandatory controls + risk-based policy |
-| Không kiểm source/test data freshness | Bằng chứng hết giá trị sau change | Versions/time và revalidation triggers |
-| Không kiểm third-party report scope | Provider evidence không áp được | Service/location/period/control mapping |
-| Chỉ xác minh deploy thành công | Không biết security regression sau deploy | Canary, logging, telemetry, rollback |
-| Rollback theo tag không pinned digest | Có thể phục hồi image bị lỗi | Approved rollback artifact và integrity check |
-| Không lưu data provenance của report | Không tái lập được conclusion | Raw source, parser version, evidence manifest |
-| Raw logs chứa JWT/PII phát tán | Assurance tạo security incident | Redaction, restricted storage, retention |
-| So test pass trend khác test plan/version | Kết luận tiến bộ sai | Like-for-like cohort và change annotations |
+| Equating `CI SUCCESS` with security achieved | Green job while tests did not run | Required test inventory and result quality gates |
+| Reporting only PASS percentage | Critical FAILs and unknowns masked | Report PASS/FAIL/ERROR/SKIPPED/NOT_RUN over denominator |
+| Counting only executed tests | Fails to measure security requirement coverage | Risk/control-to-test matrix |
+| Testing mutable image tags | Different artifact can be deployed | Immutable digests and runtime readback |
+| Rebuilding artifact after testing without rechecking | Tests no longer apply to new build | Bind tests to exact artifact; impact-based retest |
+| Calling clean SAST “no vulnerabilities” | Misses runtime/business logic | Multi-layer tests, scoped conclusions |
+| Scanner skips service and reports zero findings | False assurance | Scanner coverage and tool health validation |
+| Merging scanner findings with assertion FAILs untriaged | Severity and behavior misunderstood | Preserve source semantics and validation state |
+| Omitting negative authorization tests | Misses IDOR and tenancy boundaries | Positive/negative fixture matrix |
+| Negative test gets 404 from missing object | Invalid test marked PASS | Preconditions and positive controls |
+| Using production customer data for routine tests | Privacy/leak/availability risk | Synthetic/canary data and authorization |
+| Retrying until PASS and deleting FAIL | Hides flaky/security regressions | Immutable attempts, root-cause review |
+| Quarantining tests without expiry | Permanent assurance hole | Owner, risk decision, re-entry deadline |
+| Marking skipped tests as not applicable | Removes required controls from denominator | Applicability approval and rationale |
+| Weakening test assertions to boost PASS | Leaves control broken | Test design review and behavior validation |
+| Marking issue fixed upon PR merge | Runtime remains vulnerable | Deployment/retest/effective-state verification |
+| Dropping prior result history | Remediation becomes unauditable | Run IDs, finding history, append-only records |
+| Treating waivers as control PASS | Misstates compliance | Technical FAIL and separate treatment status |
+| Project-wide exceptions | Bypasses multiple findings/releases | Exact issue/digest/time-bound scope |
+| Presenting post-deploy approval as pre-deploy | Distorts audit chronology | Timestamp and sign-off integrity |
+| Extrapolating one passing staging test to production | Effective configs differ | Environment parity and runtime validation |
+| CI gate fails open when scanner is inaccessible | Missing evidence becomes success | HOLD new release, safe fallback |
+| Using a single aggregate score to pass the gate | Critical blockers obscured | Mandatory controls + risk-based policy |
+| Ignoring source/test data freshness | Evidence invalidated after changes | Versions/timestamps and revalidation triggers |
+| Ignoring third-party report scope | Provider evidence inapplicable | Service/location/period/control mapping |
+| Verifying only deploy success | Blind to post-deploy security regressions | Canary, logging, telemetry, rollback |
+| Rolling back by unpinned tag | May restore flawed image | Approved rollback artifacts and integrity checks |
+| Omitting report data provenance | Conclusions unreproducible | Raw sources, parser versions, evidence manifest |
+| Distributing raw logs with JWTs/PII | Assurance creates a security incident | Redaction, restricted storage, retention |
+| Comparing pass trends across changing test plans | False progress conclusions | Like-for-like cohorts and change annotations |
 
-## 26. Tổng kết
+## 26. Summary
 
-**Test Result** trong **Release assurance** là một **bản ghi chứng cứ có ngữ cảnh**, không phải một màu xanh trên CI. Một kết quả đáng tin cho biết **mục tiêu/tiêu chí bảo mật, test definition, artifact identity, environment, expected và actual, execution outcome, raw evidence, validity, reviewer và limitations**.
+**Test Results** in **Release assurance** are **contextual evidence records**, not a green badge on CI. A trustworthy result specifies the **security objective/criterion, test definition, artifact identity, environment, expected and actual behavior, execution outcome, raw evidence, validity, reviewer, and limitations**.
 
-Đối với **SECURITY_SECURITY_ASSURANCE**, chuỗi cần truy vết là:
+For **SECURITY_SECURITY_ASSURANCE**, the traceable chain is:
 
 ```text
 Business risk / security objective
@@ -1636,12 +1636,12 @@ Business risk / security objective
   → Continuous assurance, drift review and future revalidation
 ```
 
-Các nguyên tắc then chốt:
+Core principles:
 
-1. **Không nhầm “đã chạy” với “đã đạt”.** ERROR, SKIPPED, NOT_RUN và test invalid là **thiếu bằng chứng**, không phải PASS.
-2. **Không lấy số lượng PASS che critical FAIL.** Security objectives và blocked-risk conditions quan trọng hơn một tỷ lệ tổng hợp.
-3. **Không test artifact này rồi mặc nhiên deploy artifact khác.** Dùng immutable identity, provenance, scope và thời gian để liên kết kết quả.
-4. **Không xóa lịch sử bằng rerun hoặc exception.** Giữ original observations, triage, thẩm quyền risk treatment, remediation và verified retest.
-5. **Không dừng assurance tại CI.** Sau release cần xác minh effective runtime, canary, logging, rollout/rollback và triggers khi hệ thống thay đổi.
+1. **Never confuse “executed” with “passed”.** ERROR, SKIPPED, NOT_RUN, and invalid tests represent **missing evidence**, not PASS.
+2. **Never let PASS counts mask a critical FAIL.** Security objectives and blocked-risk conditions outweigh aggregate ratios.
+3. **Never test one artifact and blindly deploy another.** Bind outcomes using immutable identity, provenance, scope, and time.
+4. **Never erase history via reruns or exceptions.** Preserve original observations, triage, risk treatment authority, remediation, and verified retests.
+5. **Never stop assurance at CI.** Post-release, verify effective runtime, canary, logging, rollout/rollback, and triggers as the system changes.
 
-**Một release được bảo đảm tốt không phải release có nhiều tests nhất, mà là release có những security claims quan trọng được kiểm đúng đối tượng, bằng chứng đủ tin cậy, rủi ro còn lại minh bạch và quyết định phát hành có thể audit lại.** Đây là nền tảng duy trì Security Assurance liên tục trong phát triển và vận hành.
+**A well-assured release is not the one with the most tests, but the one where critical security claims are tested on the right subject, backed by trustworthy evidence, with transparent residual risks and auditable release decisions.** This is the foundation for sustaining continuous Security Assurance across development and operations.

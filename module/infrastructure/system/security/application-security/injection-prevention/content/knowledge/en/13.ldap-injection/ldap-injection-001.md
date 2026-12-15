@@ -1,44 +1,44 @@
-# LDAP injection là gì? Nguyên nhân, tác động và cách phòng chống
+# What Is LDAP Injection? Causes, Impact, and Prevention
 
-## 1. Tổng quan
+## 1. Overview
 
-**LDAP injection** là một dạng lỗ hổng injection xảy ra khi ứng dụng đưa dữ liệu không đáng tin vào **cú pháp truy vấn hoặc tên đối tượng LDAP** mà không giữ được ranh giới giữa *giá trị dữ liệu* và *biểu thức điều khiển*. Kẻ tấn công có thể khiến ứng dụng tìm sai đối tượng, thay đổi ý nghĩa bộ lọc, trả về nhiều bản ghi hơn dự kiến, hoặc thao tác trên một đối tượng thư mục không đúng mục tiêu.
+**LDAP injection** is an injection vulnerability that occurs when an application inserts untrusted data into **LDAP query syntax or object names** without preserving the boundary between *data values* and *control expressions*. An attacker can cause the application to look up the wrong object, alter the meaning of a filter, return more records than intended, or operate on an unintended directory object.
 
-LDAP là viết tắt của **Lightweight Directory Access Protocol**, giao thức thường dùng để truy cập dịch vụ thư mục như danh sách người dùng, nhóm, đơn vị tổ chức, thuộc tính tài khoản và các thực thể quản trị. Nhiều ứng dụng doanh nghiệp dùng LDAP hoặc sản phẩm hỗ trợ LDAP để tra cứu tài khoản, tìm nhóm, đồng bộ hồ sơ và tham gia quy trình đăng nhập.
+LDAP stands for **Lightweight Directory Access Protocol**, a protocol commonly used to access directory services such as user lists, groups, organizational units, account attributes, and administrative entities. Many enterprise applications use LDAP or LDAP-enabled products for account lookup, group search, profile synchronization, and participation in the login workflow.
 
-Trong module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`, chủ đề chung là **ngăn dữ liệu ngoài bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi**. Những nguyên tắc như kiểm tra kiểu dữ liệu, giữ cấu trúc do server kiểm soát, dùng API an toàn, escaping theo đúng ngữ cảnh và kiểm tra quyền xuất hiện ở SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection. Riêng bài **LDAP injection là gì** tập trung vào cú pháp LDAP filter, tên DN/RDN, đường đi của dữ liệu và những lỗi phổ biến trong tìm kiếm/xác thực thư mục.
+In the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module, the overarching theme is **preventing external data from being interpreted as commands, queries, or executable syntax**. Principles such as type validation, keeping query structure server-controlled, using safe APIs, context-appropriate escaping, and authorization checks apply across SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection. Specifically, this lesson on **what LDAP injection is** focuses on LDAP filter syntax, DN/RDN names, data flow paths, and common mistakes in directory search and authentication.
 
-Ví dụ một service nhận tên đăng nhập và muốn tìm đúng một người dùng có `uid=alice`:
+For example, suppose a service receives a username and wants to find a single user with `uid=alice`:
 
 ~~~text
-Input mong đợi:
+Expected input:
   alice
 
-LDAP filter dự kiến:
+Expected LDAP filter:
   (&(objectClass=person)(uid=alice))
 ~~~
 
-Nếu lập trình viên ghép nguyên chuỗi từ request thành filter, người gửi có thể tác động đến cách LDAP server **phân tích filter**, đặc biệt nếu input chứa các ký tự mang ý nghĩa trong ngôn ngữ filter. Chẳng hạn ký tự `*` trong một filter được dùng như wildcard hoặc bộ lọc hiện diện tùy vị trí; vì vậy `(uid=*)` không có cùng nghĩa với việc tìm một user có giá trị uid là ký tự `*`.
+If the developer concatenates the raw string from the request directly into the filter, the sender can influence how the LDAP server **parses the filter**, especially if the input contains characters that carry special meaning in the filter language. For instance, the `*` character in a filter acts as a wildcard or presence filter depending on its position; therefore, `(uid=*)` does not have the same meaning as searching for a user whose `uid` value is the literal `*` character.
 
-**Cần phân biệt hai khẳng định:**
+**Two claims must be distinguished:**
 
-- Một chuỗi user-controlled làm thay đổi filter chỉ vì được nối vào text truy vấn là **lỗ hổng thiết kế**.
-- Lỗ hổng đó có thực sự cho phép bỏ qua xác thực hoặc truy cập dữ liệu ngoài quyền hay không còn phụ thuộc vào **cấu trúc filter, quyền service account, cách ứng dụng xử lý kết quả và các kiểm soát độc lập**.
+- Allowing a user-controlled string to alter a filter simply because it is concatenated into the query text is a **design vulnerability**.
+- Whether that vulnerability actually allows authentication bypass or unauthorized data access depends on the **filter structure, service account privileges, how the application handles results, and independent controls**.
 
-### Mục tiêu sau bài học
+### Learning Objectives
 
-1. Hiểu LDAP, entry, attribute, DN, RDN, search base, scope và filter.
-2. Giải thích vì sao nối input vào filter hoặc DN có thể tạo LDAP injection.
-3. Phân biệt **escaping giá trị trong LDAP search filter** với **escaping thành phần DN**.
-4. Sử dụng thư viện/API phù hợp thay cho tự ghép cú pháp LDAP.
-5. Biết cách kiểm tra quyền, xử lý kết quả và thiết kế đăng nhập mà không nhầm tra cứu LDAP với xác thực danh tính.
-6. Xây ma trận kiểm thử cho ký tự đặc biệt, quyền tenant, Unicode, parser và trường hợp dữ liệu đã lưu được dùng lại.
+1. Understand LDAP, entries, attributes, DN, RDN, search base, scope, and filters.
+2. Explain why concatenating input into a filter or DN can create LDAP injection.
+3. Distinguish **escaping values in an LDAP search filter** from **escaping DN components**.
+4. Use appropriate libraries/APIs instead of manually assembling LDAP syntax.
+5. Know how to enforce authorization, handle results, and design login flows without confusing LDAP lookup with identity authentication.
+6. Build a test matrix for special characters, tenant permissions, Unicode, parsers, and cases where stored data is reused.
 
-## 2. Những khái niệm LDAP tối thiểu
+## 2. Essential LDAP Concepts
 
-Một LDAP directory thường lưu dữ liệu dạng cây. Mỗi đối tượng là một **entry**, được nhận diện bằng **Distinguished Name (DN)** và có tập **attributes**.
+An LDAP directory typically stores data in a tree structure. Each object is an **entry**, identified by a **Distinguished Name (DN)** and containing a set of **attributes**.
 
-Ví dụ một entry minh họa:
+Example of an illustrative entry:
 
 ~~~ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -49,19 +49,19 @@ sn: Nguyen
 mail: alice@example.org
 ~~~
 
-| Thuật ngữ | Nghĩa | Liên quan đến bảo mật |
+| Term | Meaning | Security Relevance |
 | --- | --- | --- |
-| **Entry** | Một đối tượng trong thư mục | Cần kiểm tra entry được trả về có đúng tài khoản/tài nguyên dự kiến không |
-| **Attribute** | Trường dữ liệu như `uid`, `mail`, `member` | Không cho client quyết định tên attribute/query structure tùy ý |
-| **DN** | Tên phân biệt đầy đủ của entry | Cú pháp riêng, **không dùng filter escaping** để tạo DN |
-| **RDN** | Một thành phần của DN, ví dụ `uid=alice` | Giá trị RDN phải được escape/compose đúng quy tắc DN |
-| **Search base** | DN gốc của vùng tìm kiếm | Phải do server chọn và giới hạn theo quyền |
-| **Search scope** | Tìm trong base, một cấp hoặc subtree | Scope quá rộng có thể lộ nhiều entry hơn dự kiến |
-| **Filter** | Biểu thức quyết định entry nào khớp | Dữ liệu không tin cậy phải ở vai trò **assertion value** |
-| **Bind** | Thao tác xác lập danh tính cho LDAP connection | Không đồng nghĩa chỉ cần tìm thấy một entry là đã đăng nhập |
-| **ACL** | Quyền đọc/ghi entry và attribute | Lớp hạn chế hậu quả ngay cả khi filter bị thao túng |
+| **Entry** | An object in the directory | Must verify that the returned entry matches the expected account/resource |
+| **Attribute** | A data field such as `uid`, `mail`, `member` | Do not let clients arbitrarily choose attribute names or query structure |
+| **DN** | The full distinguished name of an entry | Has its own syntax; **do not use filter escaping** to construct a DN |
+| **RDN** | A component of a DN, e.g. `uid=alice` | RDN values must be escaped/composed according to DN rules |
+| **Search base** | The root DN of the search area | Must be chosen by the server and restricted by permissions |
+| **Search scope** | Search within the base, one level, or subtree | An overly broad scope can expose more entries than intended |
+| **Filter** | An expression determining which entries match | Untrusted data must remain in the role of an **assertion value** |
+| **Bind** | The operation establishing identity for an LDAP connection | Finding an entry does not mean the user is logged in |
+| **ACL** | Read/write permissions on entries and attributes | A layer limiting impact even if a filter is manipulated |
 
-Một thao tác tìm kiếm LDAP thường có ít nhất ba thành phần quan trọng:
+An LDAP search operation typically has at least three key components:
 
 ~~~text
 search_base:  ou=people,dc=example,dc=org
@@ -69,54 +69,54 @@ search_scope: SUBTREE
 search_filter: (&(objectClass=person)(uid=alice))
 ~~~
 
-Kết quả còn phụ thuộc vào quyền của kết nối, quy tắc so khớp của directory schema, cách server xử lý alias/referral và những giới hạn tài nguyên được cấu hình.
+Results also depend on connection privileges, directory schema matching rules, how the server handles aliases/referrals, and configured resource limits.
 
-### 2.1. LDAP filter khác SQL và khác DN
+### 2.1. LDAP Filters Differ from SQL and from DNs
 
-LDAP filter không phải SQL. Nó có ngữ pháp riêng, thường biểu diễn dạng tiền tố (*prefix notation*):
+An LDAP filter is not SQL. It has its own grammar, typically written in *prefix notation*:
 
 ~~~text
 (uid=alice)                                      Equality
-(uid=*)                                          Presence: có thuộc tính uid
-(cn=Ali*)                                        Substring: bắt đầu bằng "Ali"
+(uid=*)                                          Presence: has the uid attribute
+(cn=Ali*)                                        Substring: starts with "Ali"
 (&(objectClass=person)(uid=alice))               AND
 (|(uid=alice)(mail=alice@example.org))           OR
 (!(accountStatus=disabled))                      NOT
 ~~~
 
-Các ví dụ chỉ minh họa cú pháp; **attribute và quy tắc matching** thực tế phụ thuộc schema và LDAP server. Không phải mọi attribute đều hỗ trợ cùng các phép so sánh hoặc matching rule.
+These examples only illustrate syntax; actual **attributes and matching rules** depend on the schema and LDAP server. Not every attribute supports the same comparison operators or matching rules.
 
-Đồng thời, một DN như `uid=alice,ou=people,dc=example,dc=org` không phải biểu thức filter. Dấu phẩy, dấu cộng, dấu bằng hoặc khoảng trắng có thể có ý nghĩa trong biểu diễn tên LDAP. **Hai ngữ cảnh này dùng hai bộ quy tắc escaping khác nhau**.
+At the same time, a DN such as `uid=alice,ou=people,dc=example,dc=org` is not a filter expression. Commas, plus signs, equals signs, or spaces can carry meaning in LDAP name representation. **These two contexts use two different sets of escaping rules**.
 
-## 3. LDAP injection xảy ra ở đâu?
+## 3. Where Does LDAP Injection Occur?
 
-Nguồn dữ liệu không tin cậy có thể là:
+Untrusted data sources can include:
 
-- Form đăng nhập, tự tìm kiếm nhân viên hoặc khôi phục tài khoản.
-- API lấy email, mã nhân viên, bộ phận hoặc tên nhóm từ HTTP query.
-- Webhook, file CSV, hàng đợi sự kiện hoặc dữ liệu đồng bộ từ hệ thống nhân sự.
-- Giá trị đã được lưu trong database rồi được tái sử dụng để tạo một LDAP query khác.
-- Đầu ra từ trợ lý AI hoặc công cụ tìm kiếm nếu được đưa vào một LDAP client.
+- Login forms, employee self-lookup, or account recovery.
+- APIs taking email, employee ID, department, or group name from an HTTP query.
+- Webhooks, CSV files, event queues, or synchronized data from an HR system.
+- Values already stored in a database and then reused to build another LDAP query.
+- Outputs from an AI assistant or search tool if passed into an LDAP client.
 
-Điểm nguy hiểm nằm ở **ranh giới từ dữ liệu sang cú pháp LDAP**:
+The dangerous point lies at the **boundary from data to LDAP syntax**:
 
 ~~~mermaid
 flowchart TD
-    A["Input không tin cậy<br/>HTTP, file, webhook, AI"] --> B["Parse và kiểm tra kiểu"]
-    B --> C{"Lắp LDAP query thế nào?"}
-    C --> D["Ghép raw input vào<br/>filter hoặc DN text"]
-    C --> E["Escape/bind theo context<br/>+ cấu trúc server kiểm soát"]
-    D --> F["LDAP parser<br/>có thể đổi nghĩa filter/DN"]
-    E --> G["LDAP parser<br/>giá trị vẫn là data"]
+    A["Untrusted input<br/>HTTP, file, webhook, AI"] --> B["Parse and type-check"]
+    B --> C{"How is the LDAP query built?"}
+    C --> D["Concatenate raw input into<br/>filter or DN text"]
+    C --> E["Context-specific escape/bind<br/>+ server-controlled structure"]
+    D --> F["LDAP parser<br/>may alter filter/DN meaning"]
+    E --> G["LDAP parser<br/>value remains data"]
     F --> H["Directory search/bind/modify"]
     G --> H
-    I["ACL, search base, scope,<br/>least privilege"] -. "giảm phạm vi" .-> H
+    I["ACL, search base, scope,<br/>least privilege"] -. "limits scope" .-> H
 ~~~
 
-Ví dụ thao tác nguy hiểm trong Python:
+Example of a dangerous operation in Python:
 
 ~~~python
-# Ví dụ ANTI-PATTERN, không dùng cho input từ bên ngoài.
+# ANTI-PATTERN example; do not use for external input.
 username = request_data["username"]
 
 search_filter = "(&(objectClass=person)(uid=" + username + "))"
@@ -126,105 +126,105 @@ connection.search(
 )
 ~~~
 
-Chuỗi `username` được đặt thẳng vào **LDAP filter grammar**. Nếu người dùng gửi một giá trị có ký tự đặc biệt, ứng dụng có thể tìm sai kiểu đối tượng hoặc tạo expression không còn tương ứng với tra cứu bằng chuỗi literal.
+The `username` string is placed directly into the **LDAP filter grammar**. If the user sends a value containing special characters, the application may match the wrong object type or produce an expression that no longer corresponds to a literal string lookup.
 
-Một số kết quả có thể xảy ra:
+Several outcomes may occur:
 
-1. Query bị lỗi cú pháp, có thể gây từ chối dịch vụ ở mức nghiệp vụ hoặc làm lộ thông tin qua thông báo lỗi.
-2. Bộ lọc có thể trả **nhiều entry** hơn dự kiến.
-3. Nếu ứng dụng “lấy bản ghi đầu tiên” rồi xem là tài khoản đã xác thực, kết quả sai có thể dẫn đến **nhầm danh tính**.
-4. Nếu query dùng cho nhóm/quyền, ứng dụng có thể gắn sai membership hoặc quyết định sai quyền truy cập.
-5. Nếu thao tác cập nhật dùng DN do người dùng kiểm soát, có thể tác động **nhầm entry**.
+1. The query suffers a syntax error, potentially causing business-level denial of service or leaking information through error messages.
+2. The filter may return **more entries** than intended.
+3. If the application "takes the first record" and treats it as the authenticated account, incorrect results can lead to **identity confusion**.
+4. If the query is used for groups/permissions, the application may assign the wrong membership or make incorrect access control decisions.
+5. If an update operation uses a user-controlled DN, it may affect the **wrong entry**.
 
-Không phải mọi đầu vào đặc biệt đều tạo được một filter hợp lệ. Hãy đánh giá **đường dữ liệu và parser thực tế**, không suy diễn mức tác động chỉ từ một ký tự.
+Not every special input produces a valid filter. Evaluate the **actual data path and parser**, rather than inferring impact from a single character alone.
 
-## 4. Vì sao ký tự đặc biệt trong filter quan trọng?
+## 4. Why Do Special Characters in Filters Matter?
 
-Cú pháp LDAP search filter được mô tả trong **RFC 4515**. Khi một chuỗi được dùng làm **giá trị để so sánh** trong filter, một số ký tự có vai trò cú pháp và phải được escape.
+LDAP search filter syntax is specified in **RFC 4515**. When a string is used as a **comparison value** in a filter, certain characters have syntactic roles and must be escaped.
 
-| Ký tự gốc trong giá trị | Dạng escape ở LDAP filter | Giải thích |
+| Original Character in Value | Escaped Form in LDAP Filter | Explanation |
 | --- | --- | --- |
-| `*` | `\2a` | Không cho dấu sao bị hiểu như wildcard/presence |
-| `(` | `\28` | Không cho dấu mở ngoặc bị hiểu như cấu trúc filter |
-| `)` | `\29` | Không cho dấu đóng ngoặc kết thúc cấu trúc filter |
-| `\` | `\5c` | Không cho backslash kích hoạt escape sequence ngoài ý muốn |
-| NUL (byte `0x00`) | `\00` | Mã hóa ký tự NUL theo cú pháp assertion value |
+| `*` | `\2a` | Prevents the asterisk from being interpreted as a wildcard/presence |
+| `(` | `\28` | Prevents the opening parenthesis from being interpreted as filter structure |
+| `)` | `\29` | Prevents the closing parenthesis from ending a filter structure |
+| `\` | `\5c` | Prevents the backslash from triggering an unintended escape sequence |
+| NUL (byte `0x00`) | `\00` | Encodes the NUL byte according to assertion value syntax |
 
-Các chuỗi `\2a`, `\28`, `\29`, `\5c` và `\00` là **escape sequence của LDAP filter**, không phải HTML entity, URL encoding hoặc escape của SQL.
+The sequences `\2a`, `\28`, `\29`, `\5c`, and `\00` are **LDAP filter escape sequences**, not HTML entities, URL encoding, or SQL escapes.
 
-Ví dụ tìm người dùng có ký tự `*` trong giá trị uid:
+Example of searching for a user with a `*` character in the `uid` value:
 
 ~~~text
-Input cần được xem là giá trị literal:
+Input to be treated as a literal value:
   team*
 
-Không an toàn nếu nối trực tiếp:
+Unsafe if concatenated directly:
   (uid=team*)
 
-Sau khi escape filter value:
+After escaping the filter value:
   (uid=team\2a)
 ~~~
 
-- `(uid=team*)` là filter substring theo cú pháp LDAP.
-- `(uid=team\2a)` biểu diễn **ký tự dấu sao literal** trong assertion value, không phải wildcard.
+- `(uid=team*)` is a substring filter in LDAP syntax.
+- `(uid=team\2a)` represents a **literal asterisk character** in the assertion value, not a wildcard.
 
-**Lưu ý về biểu diễn:** RFC 4515 sử dụng escape theo octet/UTF-8 khi cần. Với Unicode, không nên phát minh cách escape ký tự bằng regex hoặc thao tác từng ký tự theo giả định ASCII. Dùng thư viện LDAP có hỗ trợ chuỗi Unicode và filter escaping đúng phiên bản.
+**Representation note:** RFC 4515 uses octet/UTF-8 escaping when necessary. For Unicode, do not invent character escaping via regex or character-by-character manipulation under ASCII assumptions. Use an LDAP library that supports Unicode strings and version-appropriate filter escaping.
 
-### 4.1. Vì sao “chặn dấu sao” chưa đủ?
+### 4.1. Why "Blocking Asterisks" Is Not Enough
 
-Một denylist chỉ cấm `*` không giải quyết các ký tự đặc biệt khác và không xử lý lỗi **DN construction**, **search scope** hoặc **authorization**. Nó còn có thể chặn nhầm dữ liệu hợp lệ nếu một thuộc tính cho phép ký tự đó.
+A denylist that only forbids `*` does not address other special characters and does not solve flaws in **DN construction**, **search scope**, or **authorization**. It can also mistakenly block valid data if an attribute allows that character.
 
-Cách đúng là:
+The right approach is:
 
-- Kiểm tra **hợp đồng nghiệp vụ**: field username cho phép ký tự nào, độ dài bao nhiêu, có bắt buộc thuộc tính duy nhất không?
-- Encode/escape giá trị **đúng ngữ cảnh LDAP filter** khi tạo query.
-- Không dùng raw input để quyết định toàn bộ biểu thức filter.
-- Giới hạn search base, scope, thuộc tính được trả về và quyền của LDAP service account.
+- Validate the **business contract**: which characters does the username field allow, what length is permitted, and must the attribute be unique?
+- Encode/escape the value **for the LDAP filter context** when building the query.
+- Never use raw input to determine the overall filter expression.
+- Restrict the search base, scope, returned attributes, and privileges of the LDAP service account.
 
-### 4.2. Không được tự decode sau khi đã escape
+### 4.2. Never Decode After Escaping
 
-Giả sử lớp API URL-decode, lớp ứng dụng kiểm tra input, sau đó một helper lại decode hoặc Unicode-normalize khác đi **sau bước escaping**. Giá trị ở LDAP sink có thể khác giá trị được kiểm tra.
+Suppose the API layer URL-decodes input, the application layer validates it, and then a helper decodes or applies a different Unicode normalization **after the escaping step**. The value reaching the LDAP sink may differ from the value that was checked.
 
-Hãy xác định pipeline rõ ràng: **parse transport → validate/normalize theo hợp đồng → tạo LDAP filter value đúng context → gọi LDAP API**. Sau khi escape, không coi chuỗi đã escape là “raw user value” để tiếp tục biến đổi rồi nối vào filter khác.
+Define a clear pipeline: **transport parsing → validate/normalize per contract → build context-correct LDAP filter value → invoke LDAP API**. Once escaped, do not treat the escaped string as a "raw user value" to transform further and concatenate into another filter.
 
-## 5. Phân biệt LDAP filter escaping và DN escaping
+## 5. Distinguishing LDAP Filter Escaping from DN Escaping
 
-Đây là một trong những điểm dễ gây lỗi nhất. Có hai vấn đề riêng:
+This is one of the most error-prone areas. There are two separate concerns:
 
-1. **LDAP search filter:** diễn giải biểu thức như `(&(objectClass=person)(uid=...))`. Giá trị trong filter phải dùng escaping theo **RFC 4515**.
-2. **DN/RDN:** diễn giải tên đối tượng như `cn=Alice,ou=people,dc=example,dc=org`. Giá trị RDN phải dùng escaping/quoting theo **RFC 4514** hoặc API tạo DN của thư viện.
+1. **LDAP search filter:** interprets expressions such as `(&(objectClass=person)(uid=...))`. Values inside a filter must use **RFC 4515** escaping.
+2. **DN/RDN:** interprets object names such as `cn=Alice,ou=people,dc=example,dc=org`. RDN values must use **RFC 4514** escaping/quoting or the library's DN construction API.
 
-Ví dụ tên hiển thị có dấu phẩy:
+Example of a display name containing a comma:
 
 ~~~text
-Giá trị cần lưu làm RDN:
+Value to store as RDN:
   Smith, Alice
 
-RDN được tạo theo quy tắc DN:
+RDN constructed according to DN rules:
   cn=Smith\, Alice
 
 DN:
   cn=Smith\, Alice,ou=people,dc=example,dc=org
 ~~~
 
-Dấu phẩy ở `Smith\, Alice` là **phần giá trị cn**, không phải dấu phân cách giữa hai RDN. Nếu ứng dụng ghép chuỗi `"cn=" + user_input + ",ou=people,..."` mà không dùng DN-aware API, tên có dấu phẩy hoặc một số ký tự đặc biệt khác có thể làm thay đổi cách phân tích tên.
+The comma in `Smith\, Alice` is **part of the `cn` value**, not a delimiter between two RDNs. If an application concatenates `"cn=" + user_input + ",ou=people,..."` without using a DN-aware API, a name containing a comma or other special characters can alter how the name is parsed.
 
-Bộ quy tắc DN có các trường hợp như dấu phẩy, dấu cộng, dấu nháy, backslash, dấu `<`, `>`, dấu chấm phẩy, dấu bằng trong các ngữ cảnh, và cách biểu diễn khoảng trắng hoặc dấu `#` ở vị trí đặc biệt. Không nên lấy **hàm escape filter** áp dụng cho DN rồi giả định an toàn.
+DN rules cover cases such as commas, plus signs, quotes, backslashes, `<`, `>`, semicolons, equals signs in various contexts, and how leading/trailing spaces or `#` in special positions are represented. You should not apply a **filter-escaping function** to a DN and assume it is safe.
 
-| Nếu dữ liệu sẽ đi vào... | Nên dùng | Không nên dùng |
+| If data goes into... | Use | Do not use |
 | --- | --- | --- |
-| `(uid=VALUE)` | LDAP **filter assertion-value escaping** hoặc API filter parameter | Raw interpolation, URL encoding, HTML escaping |
-| `cn=VALUE,ou=...` | **DN/RDN escaping** hoặc DN builder | Filter escaping thay cho DN escaping |
-| Tên attribute | Fixed attribute name hoặc allowlist | Input tự do rồi escape như một value |
-| Search base | DN cố định/có kiểm soát; DN builder đúng context | Raw `baseDn` từ request |
-| Scope search | Enum do server quyết định | Cho client chọn unrestricted subtree/global search |
-| Group membership | DN đã xác minh và membership check của server | Tin vào chuỗi `memberOf` do client gửi |
+| `(uid=VALUE)` | LDAP **filter assertion-value escaping** or filter parameter API | Raw interpolation, URL encoding, HTML escaping |
+| `cn=VALUE,ou=...` | **DN/RDN escaping** or DN builder | Filter escaping instead of DN escaping |
+| Attribute name | Fixed attribute name or allowlist | Arbitrary input escaped as if it were a value |
+| Search base | Fixed/controlled DN; context-appropriate DN builder | Raw `baseDn` from the request |
+| Search scope | Server-determined enum | Letting clients choose unrestricted subtree/global search |
+| Group membership | Verified DN and server-side membership check | Trusting a client-supplied `memberOf` string |
 
-**Không tồn tại một hàm `escapeLDAP()` chung cho mọi ngữ cảnh.** Tên hàm và hợp đồng của thư viện rất quan trọng.
+**There is no universal `escapeLDAP()` function for all contexts.** Function names and library contracts matter.
 
-## 6. Ví dụ phòng vệ bằng Python ldap3
+## 6. Defensive Example with Python ldap3
 
-Thư viện `ldap3` cung cấp `escape_filter_chars` cho giá trị được đưa vào search filter. Dưới đây là một ví dụ **truy vấn tài khoản**, không phải một hàm đăng nhập hoàn chỉnh.
+The `ldap3` library provides `escape_filter_chars` for values placed into a search filter. Below is an example of an **account lookup**, not a complete login function.
 
 ~~~python
 from ldap3 import SUBTREE
@@ -233,7 +233,7 @@ from ldap3.utils.conv import escape_filter_chars
 PEOPLE_BASE = "ou=people,dc=example,dc=org"
 
 def find_user_by_uid(connection, raw_uid: object):
-    # Contract của ứng dụng: chỉ nhận một chuỗi uid đơn.
+    # Application contract: accept only a single uid string.
     if type(raw_uid) is not str:
         raise ValueError("uid must be a string")
     if not 1 <= len(raw_uid) <= 64:
@@ -243,7 +243,7 @@ def find_user_by_uid(connection, raw_uid: object):
 
     escaped_uid = escape_filter_chars(raw_uid)
 
-    # Chỉ phần assertion value động; cấu trúc filter là literal.
+    # Only the assertion value is dynamic; filter structure is literal.
     search_filter = (
         "(&(objectClass=inetOrgPerson)(uid="
         + escaped_uid
@@ -258,7 +258,7 @@ def find_user_by_uid(connection, raw_uid: object):
         size_limit=2,
     )
 
-    # Tùy nhu cầu, xử lý tình trạng lỗi từ kết nối và search result.
+    # Handle connection and search result errors as needed.
     entries = list(connection.entries)
     if len(entries) == 0:
         return None
@@ -267,31 +267,31 @@ def find_user_by_uid(connection, raw_uid: object):
     return entries[0]
 ~~~
 
-Điểm phòng vệ trong code:
+Defensive points in this code:
 
-- `raw_uid` được kiểm tra kiểu và giới hạn độ dài; ví dụ không cho NUL.
-- `escape_filter_chars` giữ ký tự đặc biệt là **giá trị** thay vì filter syntax.
-- `objectClass`, `uid`, cấu trúc `AND`, search base và scope không đến từ client.
-- Chỉ yêu cầu một số attribute cần thiết.
-- Không xem kết quả 2 entry hoặc nhiều hơn là tương đương một người dùng duy nhất.
-- Giới hạn số entry trả về giúp kiểm soát cardinality, nhưng vẫn cần time limit, paging và ACL theo môi trường thực tế.
+- `raw_uid` is type-checked and length-bounded; for example, NUL is disallowed.
+- `escape_filter_chars` keeps special characters as **values** rather than filter syntax.
+- `objectClass`, `uid`, the `AND` structure, search base, and scope do not come from the client.
+- Only required attributes are requested.
+- Two or more returned entries are not treated as equivalent to a single user.
+- Limiting the number of returned entries helps control cardinality, though real environments still require time limits, paging, and ACLs.
 
-**Giới hạn:** `size_limit=2` trong ví dụ là yêu cầu gửi cho LDAP server, không thay một kiểm soát tải toàn hệ thống. Không nên dựa vào một giới hạn do server thực hiện để suy luận rằng tất cả kết quả tìm kiếm đều được trả đầy đủ. Trạng thái từ server như `sizeLimitExceeded`, timeout, referral hoặc lỗi kết nối phải được xử lý **phân biệt với “không tìm thấy”**. Với search chỉ cần một entry duy nhất, cần cơ chế nhận diện và kiểm tra kết quả/metadata thích hợp thay vì âm thầm chấp nhận bản ghi đầu tiên.
+**Limitation:** `size_limit=2` in this example is a request sent to the LDAP server, not a substitute for system-wide load controls. Do not rely on a server-enforced limit to infer that all search results were returned completely. Server statuses such as `sizeLimitExceeded`, timeouts, referrals, or connection errors must be handled **distinctly from "not found"**. For searches requiring a single entry, proper result/metadata inspection is needed instead of silently accepting the first record.
 
-### 6.1. Tại sao không chỉ dùng regex chữ và số?
+### 6.1. Why Not Just Use an Alphanumeric Regex?
 
-Một schema có thể có `uid` chỉ chấp nhận chữ cái, số, gạch nối; trong trường hợp đó, allowlist có thể hữu ích như **input policy**. Tuy nhiên:
+A schema might restrict `uid` to letters, digits, and hyphens; in that case, an allowlist is useful as an **input policy**. However:
 
-- Nó không có nghĩa giá trị đã được “escape cho LDAP”.
-- Những hệ thống khác có thể hỗ trợ ký tự Unicode hoặc định danh khác.
-- Một field như `displayName` hoặc `mail` cần tập giá trị rộng hơn.
-- Khi code được tái sử dụng với field khác, nếu nối filter mà không escape, lỗi vẫn xuất hiện.
+- It does not mean the value has been "escaped for LDAP."
+- Other systems may support Unicode characters or different identifiers.
+- A field such as `displayName` or `mail` requires a broader character set.
+- When code is reused with another field, concatenating into a filter without escaping still introduces a vulnerability.
 
-**Validation và context-specific escaping là hai lớp bổ sung**, không thay thế nhau.
+**Validation and context-specific escaping are two complementary layers**, not substitutes for each other.
 
-## 7. Ví dụ an toàn với Java JNDI: filter arguments
+## 7. Safe Example with Java JNDI: Filter Arguments
 
-JNDI có một biến thể `DirContext.search` cho phép truyền **filter expression có placeholder** và **mảng giá trị**. Với LDAP provider hỗ trợ đúng hợp đồng, API này thực hiện xử lý/escaping cần thiết cho filter arguments thay vì tự nối chuỗi raw input.
+JNDI provides an overload of `DirContext.search` that accepts a **filter expression with placeholders** and an **array of values**. With an LDAP provider that properly supports this contract, the API performs the necessary processing/escaping for filter arguments instead of manual raw string concatenation.
 
 ~~~java
 import javax.naming.NamingEnumeration;
@@ -314,7 +314,7 @@ public final class UserLookup {
         controls.setCountLimit(2);
         controls.setTimeLimit(3000);
 
-        // Cấu trúc filter cố định, {0} đại diện cho assertion value.
+        // Fixed filter structure; {0} represents the assertion value.
         String filter = "(&(objectClass=inetOrgPerson)(uid={0}))";
 
         NamingEnumeration<SearchResult> results =
@@ -341,28 +341,28 @@ public final class UserLookup {
 }
 ~~~
 
-Hàm trên chỉ minh họa **lookup**. Khi triển khai thực tế phải xử lý lỗi size limit/time limit, referral, unique-identity mapping và resource cleanup của connection; không coi một kết quả từ `SearchResult` là bằng chứng người gửi đã xác thực.
+This function only illustrates **lookup**. Production implementations must handle size/time limit errors, referrals, unique-identity mapping, and connection resource cleanup; do not treat a `SearchResult` as proof that the sender has authenticated.
 
-### 7.1. Đúng API quan trọng hơn tên “prepared”
+### 7.1. The Right API Matters More Than the Word "Prepared"
 
-Một số SDK có API filter builder, parameter binding hoặc object search criteria; một số khác chỉ nhận filter string. Cần đọc docs theo phiên bản:
+Some SDKs provide filter builder APIs, parameter binding, or object search criteria; others only accept a filter string. Always read the version-specific documentation:
 
-1. Placeholder dùng cho **value** hay thay cả expression?
-2. API có escape ký tự đặc biệt theo **RFC 4515** không?
-3. Nó nhận `String`, `byte[]` hay một kiểu attribute object?
-4. Search base và DN có dùng parser riêng không?
-5. Có đường code nào vẫn ghép raw filter ở helper hoặc thư viện khác không?
+1. Are placeholders used for **values** or for substituting an entire expression?
+2. Does the API escape special characters according to **RFC 4515**?
+3. Does it accept `String`, `byte[]`, or an attribute object type?
+4. Do search base and DN use a separate parser?
+5. Is there any code path still concatenating raw filters in another helper or library?
 
-Đừng suy ra rằng SQL prepared statement có thể dùng trực tiếp cho LDAP. **Filter grammar, DN grammar và API thực thi khác nhau**.
+Do not assume SQL prepared statements translate directly to LDAP. **Filter grammar, DN grammar, and execution APIs are different**.
 
-## 8. Xây DN/RDN bằng API thay vì nối text
+## 8. Building DNs/RDNs via API Instead of Text Concatenation
 
-Khi cần tạo DN cho một entry mới, nên sử dụng **DN-aware API**. Ví dụ với Java JNDI, có thể escape giá trị RDN:
+When constructing a DN for a new entry, use a **DN-aware API**. For example, with Java JNDI, you can escape RDN values:
 
 ~~~java
 import javax.naming.ldap.Rdn;
 
-// Chỉ minh họa xây tên entry dưới một base DN cố định.
+// Illustrates constructing an entry name under a fixed base DN.
 String userProvidedCn = "Smith, Alice";
 String escapedCn = Rdn.escapeValue(userProvidedCn);
 
@@ -370,99 +370,99 @@ String dn = "cn=" + escapedCn
           + ",ou=people,dc=example,dc=org";
 ~~~
 
-`Rdn.escapeValue` xử lý giá trị theo ngữ cảnh RDN, không phải filter. Với các thao tác phức tạp hơn, dùng `LdapName`/`Rdn` để parse/compose tên và tránh lỗi thứ tự thành phần hoặc những thành phần được escape hai lần.
+`Rdn.escapeValue` handles values in the RDN context, not the filter context. For more complex operations, use `LdapName`/`Rdn` to parse/compose names and avoid component ordering bugs or double-escaped components.
 
-Khi **modify/delete/rename**, ứng dụng còn phải:
+When performing **modify/delete/rename**, the application must also:
 
-- Xác định entry đích qua ID/DN đã được server kiểm chứng và đúng base/tenant.
-- Kiểm tra quyền thao tác theo user, nhóm và tenant, không chỉ dựa vào việc DN có đúng cú pháp.
-- Không cho client tự quyết định thuộc tính nhạy cảm, object class hoặc vùng thư mục.
-- Kiểm tra conflict và invariant khi đổi RDN, chuyển OU hoặc sửa membership.
-- Dùng connection với quyền ghi tối thiểu thay vì service account toàn quyền.
+- Identify the target entry via a server-verified ID/DN within the right base/tenant.
+- Check operation permissions by user, group, and tenant, rather than relying solely on syntactic validity of the DN.
+- Never allow clients to arbitrarily specify sensitive attributes, object classes, or directory regions.
+- Validate conflicts and invariants when changing an RDN, moving an OU, or editing membership.
+- Use a connection with minimal write privileges rather than a full-privilege service account.
 
-**Escaping ngăn input phá cú pháp tên; authorization ngăn thao tác trên đối tượng ngoài quyền.** Cả hai đều cần.
+**Escaping prevents input from breaking name syntax; authorization prevents acting on unauthorized objects.** Both are required.
 
-## 9. LDAP injection trong luồng xác thực
+## 9. LDAP Injection in Authentication Flows
 
-LDAP thường được dùng như một thành phần trong đăng nhập, nhưng cần phân biệt:
+LDAP is often used as a component in login, but three steps must be distinguished:
 
-- **User lookup:** tìm entry hoặc DN ứng với định danh người dùng.
-- **Authentication/bind:** LDAP server xác minh credential theo cơ chế được cấu hình.
-- **Authorization:** ứng dụng quyết định tài khoản đó được phép làm gì, dựa trên nhóm/role/tenant được kiểm chứng.
+- **User lookup:** finding the entry or DN corresponding to a user identifier.
+- **Authentication/bind:** the LDAP server verifies credentials according to the configured mechanism.
+- **Authorization:** the application decides what the account is allowed to do, based on verified groups/roles/tenants.
 
-Một **lỗi thiết kế nghiêm trọng** là tìm thấy bất kỳ entry nào khớp rồi xem đó là đăng nhập thành công, hoặc đưa user ID/password vào một filter rồi coi việc filter trả về record là xác minh mật khẩu.
+A **critical design flaw** is finding any matching entry and treating it as a successful login, or putting user ID/password into a filter and treating a returned record as password verification.
 
-### 9.1. Luồng khuyến nghị ở mức khái niệm
+### 9.1. Recommended Conceptual Flow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận username + password"] --> B["Kiểm tra kiểu, giới hạn<br/>và password không rỗng"]
-    B --> C["Service connection ít quyền<br/>lookup bằng filter escaped/bound"]
-    C --> D{"Có đúng một identity?"}
-    D -->|Không| E["Từ chối theo chính sách<br/>không lộ tài khoản tồn tại"]
-    D -->|Có| F["Lấy DN chính xác đã tìm được"]
-    F --> G["Thực hiện LDAP bind/xác thực<br/>qua TLS với credential"]
-    G --> H{"Bind thành công?"}
-    H -->|Không| E
-    H -->|Có| I["Map sang internal user ID<br/>và kiểm tra trạng thái/quyền"]
-    I --> J["Tạo session theo chính sách"]
+    A["Receive username + password"] --> B["Check types, bounds,<br/>and non-empty password"]
+    B --> C["Low-privilege service connection<br/>lookup with escaped/bound filter"]
+    C --> D{"Exactly one identity?"}
+    D -->|No| E["Reject per policy<br/>without leaking account existence"]
+    D -->|Yes| F["Obtain exact discovered DN"]
+    F --> G["Perform LDAP bind/authentication<br/>over TLS with credentials"]
+    G --> H{"Bind succeeded?"}
+    H -->|No| E
+    H -->|Yes| I["Map to internal user ID<br/>and check status/permissions"]
+    I --> J["Create session per policy"]
 ~~~
 
-Đây là sơ đồ nguyên tắc, không phải quy trình dùng chung cho mọi directory. Một số sản phẩm hỗ trợ SASL, Kerberos, OIDC hoặc các kiến trúc identity federation; nên dùng cơ chế xác thực được tổ chức phê duyệt và thư viện phù hợp.
+This is a conceptual diagram, not a universal flow for every directory. Some products support SASL, Kerberos, OIDC, or identity federation architectures; use organization-approved authentication mechanisms and appropriate libraries.
 
-### 9.2. Những lỗi cần tránh
+### 9.2. Mistakes to Avoid
 
-1. **Dựng DN trực tiếp từ username** mà không dùng DN escaping và xác minh phạm vi.
-2. **Ghép username/password vào LDAP search filter** như thể filter là nơi kiểm chứng password.
-3. **Chấp nhận anonymous bind hoặc empty password** như bằng chứng đăng nhập. Tùy cấu hình server, thao tác bind với credential rỗng có thể mang ngữ nghĩa khác xác thực tài khoản; hãy từ chối mật khẩu rỗng theo contract và kiểm tra kết quả bind thật.
-4. **Chọn entry đầu tiên** nếu nhiều kết quả, thay vì kiểm tra định danh duy nhất.
-5. **Cho phép fallback** từ bind thất bại sang một search rộng hoặc quyền cũ.
-6. **Để client tự khai group/role**, thay vì xác minh membership qua directory và chính sách ứng dụng.
-7. **Gửi credential qua kết nối không được bảo vệ** hoặc ghi password/secret vào log.
-8. **Không giới hạn tốc độ**, khiến dịch vụ bị lạm dụng brute force, enumeration hoặc quá tải.
+1. **Constructing a DN directly from username** without DN escaping and scope verification.
+2. **Concatenating username/password into an LDAP search filter** as if a filter were where passwords are verified.
+3. **Accepting anonymous bind or empty password** as proof of login. Depending on server configuration, binding with empty credentials may have a semantics other than account authentication; reject empty passwords per contract and verify genuine bind results.
+4. **Picking the first entry** when multiple results are returned, instead of enforcing a unique identity.
+5. **Allowing fallback** from a failed bind to a broader search or legacy privilege.
+6. **Letting clients self-declare groups/roles**, instead of verifying membership through the directory and application policy.
+7. **Sending credentials over an unprotected connection** or writing passwords/secrets to logs.
+8. **Lacking rate limiting**, leaving the service open to brute force, enumeration, or overload.
 
-### 9.3. Cách xử lý lỗi tránh enumeration
+### 9.3. Error Handling to Avoid Enumeration
 
-Lỗi “người dùng không tồn tại” và “sai mật khẩu” có thể vô tình cung cấp tín hiệu enumeration qua response hoặc thời gian xử lý. Ứng dụng nên có thông điệp lỗi phù hợp, rate limiting, monitoring và chính sách phản hồi được thiết kế. Tuy nhiên, không nên che giấu những lỗi hạ tầng như timeout như thể đó là một lần đăng nhập thất bại vĩnh viễn; ở log nội bộ phải giữ mã lỗi/trace đủ cho vận hành nhưng **không lộ dữ liệu nhạy cảm** ra client.
+"User does not exist" and "wrong password" errors can unintentionally provide enumeration signals via responses or processing timing. Applications should use appropriate error messages, rate limiting, monitoring, and a deliberate response policy. However, do not mask infrastructure errors like timeouts as if they were permanent login failures; internal logs must retain sufficient error codes/traces for operations while **exposing no sensitive data** to the client.
 
-## 10. LDAP injection trong tra cứu nhóm và cấp quyền
+## 10. LDAP Injection in Group Lookup and Authorization
 
-Một ứng dụng có thể truy vấn group membership để quyết định quyền vào màn hình quản trị. Rủi ro tăng lên khi input từ request được phép thay đổi:
+An application may query group membership to decide access to an admin screen. Risk increases when request input is allowed to alter:
 
-- Tên nhóm/OU tìm kiếm.
-- Điều kiện `member` hoặc `memberOf`.
-- Scope `SUBTREE` hoặc search base.
-- Attribute cần truy xuất.
-- Logic chuyển membership thành quyền trong ứng dụng.
+- Group/OU search names.
+- `member` or `memberOf` conditions.
+- `SUBTREE` scope or search base.
+- Attributes to retrieve.
+- Logic converting membership into application permissions.
 
-Ví dụ mô hình tìm kiếm nhóm:
+Example group search pattern:
 
 ~~~text
-Mục tiêu hợp lệ:
-  Xác định group mà user DN đã xác thực là thành viên.
+Valid goal:
+  Determine which groups an authenticated user DN belongs to.
 
-Filter minh họa:
+Illustrative filter:
   (&(objectClass=groupOfNames)(member=USER_DN_VALUE))
 ~~~
 
-`USER_DN_VALUE` phải được đưa vào **filter như một assertion value** bằng escaping phù hợp, dù bản thân nó là một DN đã được tạo đúng. Nếu xây filter bằng cách ghép trực tiếp một DN chứa dấu ngoặc, backslash hoặc dấu sao, việc DN đã “escape theo DN” không có nghĩa nó đã escape đúng **LDAP filter**.
+`USER_DN_VALUE` must be placed into the **filter as an assertion value** with appropriate escaping, even if it is itself a properly constructed DN. If a filter is built by directly concatenating a DN containing parentheses, backslashes, or asterisks, the fact that the DN was "DN-escaped" does not mean it is properly escaped for an **LDAP filter**.
 
-Một luồng phân quyền an toàn cần:
+A secure authorization flow requires:
 
-1. Xác thực người dùng; lấy **định danh/DN từ nguồn đã xác minh**.
-2. Tra cứu membership theo schema thực tế của directory và API query an toàn.
-3. Đọc đúng thuộc tính hoặc cơ chế nested group mà directory hỗ trợ; không mặc định `memberOf` luôn có sẵn hoặc phản ánh mọi nested membership.
-4. Map group được phép sang **role nội bộ** bằng cấu hình do server quyết định.
-5. Đảm bảo account/tenant được phép sử dụng group đó.
-6. Dùng authorization ở endpoint/service, không chỉ ẩn UI.
+1. Authenticating the user; obtaining the **identifier/DN from a verified source**.
+2. Querying membership according to the directory's actual schema and safe query APIs.
+3. Reading the proper attribute or nested-group mechanism supported by the directory; do not assume `memberOf` is always present or reflects all nested memberships.
+4. Mapping permitted groups to **internal roles** via server-determined configuration.
+5. Ensuring the account/tenant is authorized to use that group.
+6. Enforcing authorization at the endpoint/service, not merely hiding UI elements.
 
-**Một filter được escaped đúng vẫn có thể sai quyền** nếu ứng dụng đồng nhất hai user có tên gần giống, lấy nhầm group hoặc trao role theo một tên group do client cung cấp.
+**A properly escaped filter can still produce wrong permissions** if the application conflates two similarly named users, selects the wrong group, or grants roles based on a client-supplied group name.
 
-## 11. Multi-tenant, search base và scope
+## 11. Multi-Tenant, Search Base, and Scope
 
-Khi nhiều tổ chức cùng sử dụng một directory, search base và ACL trở thành biện pháp quan trọng chống **lộ dữ liệu ngang tenant**.
+When multiple organizations share a single directory, the search base and ACLs become critical controls against **cross-tenant data exposure**.
 
-Ví dụ:
+For example:
 
 ~~~text
 Tenant A:
@@ -472,113 +472,113 @@ Tenant B:
   ou=people,ou=tenant-b,dc=example,dc=org
 ~~~
 
-Nếu client có thể tự gửi một `base_dn` rộng hơn như `dc=example,dc=org`, kết quả tìm kiếm có thể mở ra ngoài tenant, **ngay cả khi filter assertion value đã escape chính xác**.
+If a client can send a broader `base_dn` such as `dc=example,dc=org`, search results can spill outside the tenant, **even if the filter assertion value is correctly escaped**.
 
-Hướng thiết kế:
+Design guidance:
 
-- Backend ánh xạ **tenant đã xác thực** sang search base cố định hoặc một cấu hình được kiểm soát.
-- Search scope được giới hạn theo nhu cầu: `BASE`, `LEVEL`/one-level hoặc `SUBTREE` tương ứng SDK.
-- Service account chỉ có quyền đọc các subtree/attributes cần thiết; dùng connection/role riêng cho thao tác ghi.
-- Xác định cách xử lý referrals, alias dereferencing và kết quả từ server khác; tránh tự động mở rộng vùng tin cậy ngoài dự kiến.
-- Giới hạn thời gian, kích thước kết quả, số lượng query, phân trang và rate limit.
-- Kiểm tra authorization trên internal user ID/resource; không xem search base là bằng chứng duy nhất về quyền nghiệp vụ.
+- The backend maps the **authenticated tenant** to a fixed search base or a controlled configuration.
+- Search scope is restricted as needed: `BASE`, `LEVEL`/one-level, or `SUBTREE` per the SDK.
+- The service account only has read permissions on required subtrees/attributes; use a separate connection/role for write operations.
+- Define handling for referrals, alias dereferencing, and results from other servers; avoid automatically expanding trust boundaries unexpectedly.
+- Enforce time limits, result size limits, query counts, pagination, and rate limiting.
+- Check authorization on internal user IDs/resources; do not treat the search base as sole proof of business authorization.
 
-### 11.1. Escaping không giải quyết IDOR
+### 11.1. Escaping Does Not Solve IDOR
 
-Ví dụ người dùng nhập một mã nhân viên hợp lệ và được escape đúng. Nếu backend tra cứu và trả hồ sơ **của bất kỳ ai có mã đó**, đây có thể là lỗi **Broken Object Level Authorization (BOLA/IDOR)** chứ không phải LDAP filter injection. Cách sửa là **kiểm tra quyền của actor đối với entry/thuộc tính**, không phải thêm ký tự vào denylist.
+Suppose a user enters a valid employee ID and it is properly escaped. If the backend looks up and returns the profile **of anyone with that ID**, this can be a **Broken Object Level Authorization (BOLA/IDOR)** flaw rather than LDAP filter injection. The fix is to **check the actor's permission on the entry/attribute**, not to add characters to a denylist.
 
-### 11.2. Quyền LDAP service account ảnh hưởng tới mức tác động
+### 11.2. LDAP Service Account Privileges Affect Impact
 
-Nếu ứng dụng tìm kiếm bằng tài khoản có quyền đọc toàn bộ directory, một lỗi query có thể làm lộ nhiều dữ liệu hơn. Nếu service account chỉ đọc vùng và thuộc tính cần thiết, phạm vi hậu quả bị hạn chế. Với thao tác ghi, quyền hạn chế càng quan trọng để tránh lạm dụng modify, move, delete hoặc update group membership.
+If the application searches using an account with read access to the entire directory, a query flaw can expose much more data. If the service account only reads the necessary subtree and attributes, the blast radius is constrained. For write operations, minimal privileges are even more critical to prevent abuse of modify, move, delete, or group membership updates.
 
-## 12. Canonicalization và các khác biệt parser
+## 12. Canonicalization and Parser Differentials
 
-Một dữ liệu LDAP có thể đi qua nhiều lớp: URL decode, JSON parse, Unicode normalization, application validation, filter escaping, directory schema matching và kiểm soát quyền. Mỗi lớp có thể định nghĩa tính “tương đương” khác nhau.
+LDAP data can pass through many layers: URL decoding, JSON parsing, Unicode normalization, application validation, filter escaping, directory schema matching, and access controls. Each layer may define "equivalence" differently.
 
-Những câu hỏi cần xem xét:
+Questions to consider:
 
-- Input đến từ URL query đã được framework decode chưa? Có helper nào **decode lại** không?
-- Chuỗi Unicode được lưu/so sánh theo quy tắc nào? Có case folding hoặc normalization ở tầng ứng dụng không?
-- Attribute `uid`, `cn`, `mail` có matching rule nào theo schema?
-- Nếu username case-insensitive theo directory, điều đó có được ứng dụng xác minh đúng và xử lý account collision không?
-- Có null byte, invalid encoding hoặc ký tự điều khiển nào bị từ chối theo input contract không?
-- Giá trị đã escape có bị một lớp khác coi như raw text rồi ghép sang **ngữ cảnh DN** không?
+- Has input from a URL query already been decoded by the framework? Does any helper **decode it again**?
+- Under what rules are Unicode strings stored/compared? Is case folding or normalization applied at the application layer?
+- What matching rules do `uid`, `cn`, and `mail` attributes follow in the schema?
+- If usernames are case-insensitive in the directory, does the application verify this properly and handle account collisions?
+- Are null bytes, invalid encodings, or control characters rejected by the input contract?
+- Could an already-escaped value be treated as raw text by another layer and concatenated into a **DN context**?
 
-Đừng dùng `lower()`, NFKC hoặc “bỏ ký tự đặc biệt” trên mọi trường rồi mặc định đó là cùng một identity. Việc đồng nhất tên đăng nhập, email, display name và DN phải theo quy tắc thực tế của directory và chính sách tài khoản.
+Do not blindly apply `lower()`, NFKC, or "strip special characters" across all fields and assume they represent the same identity. Reconciling usernames, emails, display names, and DNs must follow the actual directory rules and account policies.
 
-**Pipeline nên thống nhất:**
+**Recommended unified pipeline:**
 
 ~~~text
 Transport decoding
-    -> Parse thành đúng kiểu dữ liệu
-    -> Validate theo field contract
-    -> Normalize có chủ đích nếu cần
-    -> Chọn search base/scope/filter structure trên server
-    -> Escape/bind đúng LDAP filter/DN context
-    -> Thực thi LDAP operation
-    -> Kiểm tra số entry, danh tính và authorization
+    -> Parse into the proper data type
+    -> Validate against field contract
+    -> Intentional normalization if needed
+    -> Select search base/scope/filter structure on the server
+    -> Escape/bind for the exact LDAP filter/DN context
+    -> Execute LDAP operation
+    -> Verify entry count, identity, and authorization
 ~~~
 
-Trong pipeline này, không được tái sử dụng một chuỗi đã escape cho LDAP filter như một chuỗi “đã an toàn cho mọi sink”. Khi đưa cùng giá trị sang SQL, HTML, shell, template hoặc AI tool, phải áp dụng biện pháp của **sink mới**.
+In this pipeline, do not reuse a string already escaped for an LDAP filter as a string "safe for every sink." When passing the same value to SQL, HTML, shell, templates, or AI tools, apply the controls of the **new sink**.
 
-## 13. Phòng thủ theo chiều sâu
+## 13. Defense in Depth
 
-Không có một lớp duy nhất đảm bảo mọi lỗi LDAP injection và rủi ro liên quan biến mất.
+No single layer guarantees that all LDAP injection flaws and related risks disappear.
 
-| Lớp | Biện pháp | Ngăn hoặc giới hạn điều gì? |
+| Layer | Control | What It Prevents or Limits |
 | --- | --- | --- |
-| **Input contract** | Kiểu dữ liệu, độ dài, field hợp lệ | Object/array bất ngờ, quá tải, sai định dạng |
-| **Filter construction** | API filter binding/escaping RFC 4515 | Giá trị trở thành filter operator/cấu trúc |
-| **DN construction** | DN/RDN parser/builder RFC 4514 | Giá trị thay đổi cấu trúc DN |
-| **Server-controlled query** | Fixed base/scope/attributes và allowlist | Client chọn vùng tìm kiếm/thuộc tính nhạy cảm |
-| **Directory ACL** | Least privilege cho bind/service account | Giới hạn dữ liệu đọc/ghi khi query lỗi |
-| **Authentication** | Bind/identity provider chuẩn, xử lý empty password | Nhầm query result với xác thực |
-| **Authorization** | Kiểm tra role, tenant, membership và resource | BOLA/IDOR, nhầm group/role |
-| **Transport security** | LDAP qua TLS và kiểm tra chứng chỉ | Lộ credential/directory data trên đường truyền |
-| **Resource control** | Size/time limit, rate limiting | Enumeration/DoS và truy vấn quá rộng |
-| **Observability** | Log metadata, audit, error classification | Điều tra lỗi mà không lộ secret/PII |
+| **Input contract** | Data type, length, valid fields | Unexpected objects/arrays, overload, malformed formats |
+| **Filter construction** | Filter binding/RFC 4515 escaping API | Values turning into filter operators/structure |
+| **DN construction** | RFC 4514 DN/RDN parser/builder | Values altering DN structure |
+| **Server-controlled query** | Fixed base/scope/attributes and allowlist | Clients choosing search regions or sensitive attributes |
+| **Directory ACL** | Least privilege for bind/service account | Limits read/write exposure when queries fail |
+| **Authentication** | Standard bind/identity provider, empty-password handling | Confusing a query result with authentication |
+| **Authorization** | Role, tenant, membership, and resource checks | BOLA/IDOR, group/role confusion |
+| **Transport security** | LDAP over TLS with certificate verification | Credential/directory data exposure in transit |
+| **Resource control** | Size/time limits, rate limiting | Enumeration/DoS and overly broad queries |
+| **Observability** | Metadata logging, audit, error classification | Troubleshooting without leaking secrets/PII |
 
-### 13.1. TLS không thay thế escaping
+### 13.1. TLS Does Not Replace Escaping
 
-Dùng LDAPS hoặc StartTLS với kiểm tra chứng chỉ giúp bảo vệ đường truyền và giảm rủi ro nghe lén/giả mạo kết nối. Nó **không** ngăn một filter bị ghép sai ở tầng ứng dụng. Ngược lại, escaping đúng không bảo vệ password gửi qua kết nối không an toàn.
+Using LDAPS or StartTLS with certificate validation protects data in transit and reduces eavesdropping/spoofing risks. It does **not** prevent a malformed filter from being concatenated at the application layer. Conversely, proper escaping does not protect passwords sent over an insecure connection.
 
-### 13.2. Không tự động cho phép mọi referral
+### 13.2. Do Not Automatically Follow All Referrals
 
-LDAP referrals có thể chỉ client tới server khác. Tùy SDK, referral handling được cấu hình khác nhau. Cần định nghĩa các endpoint được tin cậy, credential forwarding, yêu cầu TLS và chính sách cho phép đi qua vùng directory khác. Điều này liên quan đến **trust boundary** và bảo vệ bí mật, không đơn thuần là filter injection.
+LDAP referrals can direct the client to another server. Depending on the SDK, referral handling is configured differently. Define trusted endpoints, credential forwarding, TLS requirements, and policies governing traversal into other directory regions. This touches on **trust boundaries** and secret protection, not merely filter injection.
 
-### 13.3. Log và thông báo lỗi
+### 13.3. Logging and Error Messages
 
-Không ghi raw password, bind credential hoặc toàn bộ thông tin thư mục vào log ứng dụng. Có thể ghi metadata như trace ID, thao tác lookup, kết quả theo loại, thời gian và mã lỗi LDAP sau khi loại bí mật. Nếu dashboard hiển thị một giá trị từ LDAP, **HTML output encoding** hoặc safe DOM API vẫn cần thiết để chống stored XSS.
+Do not log raw passwords, bind credentials, or full directory dumps in application logs. You may log metadata such as trace ID, lookup operation, outcome category, duration, and LDAP error code after stripping secrets. If a dashboard renders a value from LDAP, **HTML output encoding** or safe DOM APIs are still required to prevent stored XSS.
 
-## 14. Ma trận kiểm thử LDAP injection
+## 14. LDAP Injection Testing Matrix
 
-Kiểm thử cần xác nhận **kết quả cuối cùng và quyền**, không chỉ “filter parse thành công”.
+Testing must verify **final outcomes and permissions**, not merely that "the filter parsed successfully."
 
-| Trường hợp | Input hoặc điều kiện | Kỳ vọng |
+| Case | Input or Condition | Expectation |
 | --- | --- | --- |
-| Tài khoản thông thường | `alice` | Trả đúng entry của `alice` |
-| Dấu sao literal | `team*` | Không biến thành wildcard tìm nhiều user |
-| Dấu ngoặc | Giá trị có `(` hoặc `)` | Không thay cấu trúc filter |
-| Backslash | Giá trị chứa `\` | Không kích hoạt escape không dự kiến |
-| NUL/control | Chuỗi chứa ký tự điều khiển | Xử lý theo contract, không cắt chuỗi hay đổi semantics |
-| Unicode | Tên/thuộc tính quốc tế hóa | Encoding/normalization theo schema và thư viện |
-| Cú pháp giống LDAP filter | Dữ liệu dạng `(uid=*)` | Được coi là literal hoặc từ chối theo contract |
-| DN có dấu phẩy | `Smith, Alice` | Tạo đúng RDN, không tạo thêm DN component |
-| DN có khoảng trắng đầu/cuối | Tên hợp lệ theo chính sách | RDN escaping/validation nhất quán |
-| Không tìm thấy | Username không tồn tại | Không coi là xác thực thành công |
-| Nhiều kết quả | Filter trả hơn một entry | Từ chối mơ hồ, không lấy entry đầu tiên |
-| Password rỗng | `""` hoặc null | Không chấp nhận anonymous/unauthenticated bind là đăng nhập |
-| Tenant khác | Cùng uid/mail giữa hai subtree | Không trả hoặc gắn sai entry ngoài tenant |
-| Scope/basedn ngoài phạm vi | Input cố chọn global base | Bị server policy từ chối/không cho điều khiển |
-| Group lookup | DN chứa ký tự filter đặc biệt | Group membership xác minh đúng, không tự cấp role |
-| Directory error | Timeout, referral, size limit | Fail closed theo thao tác nhạy cảm, không nhầm “không tồn tại” |
-| Cường độ tìm kiếm | Query lặp, filter rộng | Rate/time/size limits hoạt động |
-| Dữ liệu lưu rồi dùng lại | Email/uid từ DB hoặc webhook | Vẫn escape/bind tại LDAP sink mới |
-| Output HTML | Display name từ LDAP | Render như text hoặc encode theo context |
+| Normal account | `alice` | Returns only `alice`'s entry |
+| Literal asterisk | `team*` | Does not become a wildcard matching multiple users |
+| Parentheses | Value containing `(` or `)` | Does not alter filter structure |
+| Backslash | Value containing `\` | Does not trigger unexpected escape behavior |
+| NUL/control | String containing control characters | Handled per contract; no truncation or semantic change |
+| Unicode | Internationalized names/attributes | Encoded/normalized per schema and library |
+| LDAP-filter-like syntax | Input like `(uid=*)` | Treated as literal or rejected per contract |
+| DN with comma | `Smith, Alice` | Produces a single RDN without adding a DN component |
+| DN with leading/trailing space | Policy-valid name | Consistent RDN escaping/validation |
+| Not found | Non-existent username | Not treated as successful authentication |
+| Multiple results | Filter matches more than one entry | Rejects ambiguity; does not pick the first entry |
+| Empty password | `""` or null | Anonymous/unauthenticated bind not accepted as login |
+| Different tenant | Same `uid`/`mail` across two subtrees | Does not return or bind an out-of-tenant entry |
+| Out-of-scope base/scope | Input tries to select global base | Rejected by server policy / cannot be controlled |
+| Group lookup | DN containing filter special chars | Group membership verified accurately; no self-granted roles |
+| Directory error | Timeout, referral, size limit | Fails closed on sensitive ops; not confused with "not found" |
+| Search intensity | Repeated queries, broad filters | Rate/time/size limits take effect |
+| Stored data reused | Email/uid from DB or webhook | Escaped/bound again at the new LDAP sink |
+| HTML output | Display name from LDAP | Rendered as text or contextually encoded |
 
-### 14.1. Test giữ nguyên filter structure
+### 14.1. Testing Filter Structure Preservation
 
-Để kiểm tra thư viện filter escaping ở đơn vị nhỏ, dùng dữ liệu giả có ký tự đặc biệt:
+To unit-test a filter-escaping library in isolation, use mock inputs containing special characters:
 
 ~~~python
 from ldap3.utils.conv import escape_filter_chars
@@ -595,59 +595,59 @@ assert make_uid_filter("alice") == "(&(objectClass=inetOrgPerson)(uid=alice))"
 assert make_uid_filter("*") == r"(&(objectClass=inetOrgPerson)(uid=\2a))"
 ~~~
 
-Đây là test **hành vi escaping với một thư viện/phiên bản cụ thể**, không phải proof rằng toàn bộ ứng dụng không thể LDAP injection. Để tránh phụ thuộc vào định dạng hex uppercase/lowercase nếu thư viện thay đổi cách biểu diễn tương đương, trong test production nên kiểm tra theo hợp đồng parser và hành vi tra cứu thực tế, không chỉ snapshot một chuỗi.
+This tests **escaping behavior for a specific library/version**, not proof that the entire application is immune to LDAP injection. To avoid depending on uppercase/lowercase hex formatting if a library changes equivalent representations, production tests should assert against parser contracts and actual lookup behavior rather than snapshots of a single string.
 
-### 14.2. Test tích hợp với directory sandbox
+### 14.2. Integration Testing with a Directory Sandbox
 
-Một bộ test tích hợp nên:
+An integration test suite should:
 
-1. Khởi tạo LDAP directory **cô lập** với hai subtree tenant và các entry giả.
-2. Tạo một tài khoản có ký tự đặc biệt trong thuộc tính được phép, nếu schema hỗ trợ.
-3. Tra cứu bằng connection/service role tương ứng production.
-4. So sánh **DN/ID chính xác** và số entry trả về.
-5. Test bind thất bại/thành công theo cơ chế authentication được chọn; từ chối mật khẩu rỗng.
-6. Test group membership và trường hợp cùng uid/mail ở tenant khác.
-7. Xác minh search base, scope, size limit, time limit và referral policy.
-8. Xác nhận không lộ password/secret vào response/log.
+1. Stand up an **isolated** LDAP directory with two tenant subtrees and dummy entries.
+2. Create an account containing special characters in an allowed attribute, if supported by the schema.
+3. Query using the connection/service role matching production.
+4. Compare the **exact DN/ID** and returned entry count.
+5. Test failed/successful binds under the chosen authentication mechanism; reject empty passwords.
+6. Test group membership and identical `uid`/`mail` across different tenants.
+7. Verify search base, scope, size limit, time limit, and referral policy.
+8. Confirm no passwords/secrets leak into responses or logs.
 
-Không cần truy vấn directory doanh nghiệp thật hoặc dùng payload phá hoại để học nguyên tắc. Môi trường test phải được cấu hình không thể ghi nhầm vào thư mục production.
+There is no need to query real corporate directories or use destructive payloads to learn these principles. Test environments must be configured so they cannot accidentally write to production directories.
 
-## 15. Những lỗi thiết kế dễ nhầm với LDAP injection
+## 15. Design Flaws Easily Confused with LDAP Injection
 
-### 15.1. Tìm thấy một entry không chứng minh đã xác thực
+### 15.1. Finding an Entry Does Not Prove Authentication
 
-Một endpoint tìm user có thể trả một entry đúng. Điều đó chỉ chứng minh **entry tồn tại và service account được phép đọc nó**. Nếu ứng dụng tự đánh dấu session là đã đăng nhập, đây là lỗi authentication logic. Injection có thể làm nó nghiêm trọng hơn nhưng không phải nguyên nhân duy nhất.
+A user-lookup endpoint may return a valid entry. That only proves **the entry exists and the service account is allowed to read it**. If the application marks the session as logged in on that basis, that is an authentication logic flaw. Injection can worsen it, but it is not the sole root cause.
 
-### 15.2. Filter đã escape vẫn có thể thiếu authorization
+### 15.2. An Escaped Filter Can Still Lack Authorization
 
-Một request tìm mã nhân viên khác có thể hoàn toàn đúng cú pháp và không phải injection. Nhưng nếu actor không có quyền xem hồ sơ đó, việc trả dữ liệu vẫn là lỗi authorization. Kiểm tra quyền theo actor/resource và chỉ trả các attribute cần thiết.
+A request querying another employee's ID can be completely valid syntactically and not an injection. Yet if the actor lacks permission to view that profile, returning the data is still an authorization flaw. Check permissions per actor/resource and return only required attributes.
 
-### 15.3. Raw DN được parse hợp lệ nhưng vẫn ngoài quyền
+### 15.3. A Validly Parsed Raw DN Can Still Be Out of Bounds
 
-Một DN có thể hợp lệ về cú pháp và nằm ngoài subtree người gọi được phép thao tác. DN escaping chỉ bảo đảm **cách đặt tên**, không bảo đảm quyền truy cập.
+A DN can be syntactically valid while pointing outside the subtree the caller is allowed to operate on. DN escaping only guarantees **how the name is formed**, not access permission.
 
-### 15.4. Case-insensitive matching và account collision
+### 15.4. Case-Insensitive Matching and Account Collision
 
-LDAP matching rules có thể không phân biệt hoa/thường với một số attribute. Nếu ứng dụng lại dùng thuật toán canonicalization khác để map `uid` sang user ID nội bộ, có thể liên kết sai tài khoản. Cần dùng định danh ổn định, ràng buộc issuer/directory và quy tắc unique mapping.
+LDAP matching rules can be case-insensitive for certain attributes. If the application uses a different canonicalization algorithm to map `uid` to an internal user ID, it may link the wrong account. Use stable identifiers, issuer/directory bindings, and unique mapping rules.
 
-### 15.5. Dữ liệu từ LDAP không tự an toàn để hiển thị
+### 15.5. Data from LDAP Is Not Automatically Safe for Display
 
-`cn`, `displayName` hoặc thuộc tính mô tả có thể chứa ký tự HTML hoặc văn bản mạo danh hướng dẫn AI. Khi hiển thị trên web cần output encoding; khi đưa vào agent cần kiểm soát nguồn, tool ACL và quyền hành động. Không coi “đã ở directory” là đủ đáng tin cho mọi sink.
+`cn`, `displayName`, or description attributes may contain HTML characters or text masquerading as AI instructions. Web rendering requires output encoding; passing values into an agent requires source controls, tool ACLs, and action permissions. Never treat "already in the directory" as sufficient trust for every sink.
 
-## 16. Case study: tìm nhân viên qua LDAP
+## 16. Case Study: Employee Lookup via LDAP
 
-Giả sử một cổng nội bộ có endpoint:
+Suppose an internal portal exposes an endpoint:
 
 ~~~text
 GET /api/people?uid=<user_input>
 ~~~
 
-Hệ thống kết nối directory bằng service account để tìm hồ sơ rồi trả tên, email và nhóm công việc.
+The system connects to the directory via a service account to look up a profile and return name, email, and work groups.
 
-### 16.1. Thiết kế ban đầu
+### 16.1. Initial Design
 
 ~~~python
-# Anti-pattern: user input đi thẳng vào LDAP filter.
+# Anti-pattern: user input goes straight into the LDAP filter.
 uid = request.args["uid"]
 
 filter_text = "(uid=" + uid + ")"
@@ -658,16 +658,16 @@ ldap_connection.search(
 return ldap_connection.entries[0]
 ~~~
 
-Các lỗi có thể có:
+Potential flaws:
 
-- Input có thể thay đổi filter grammar.
-- Search base rộng hơn nhu cầu.
-- Không kiểm tra số lượng kết quả hoặc trạng thái LDAP.
-- Không áp dụng tenant/actor ACL.
-- Trả nguyên entry có thể vô tình lộ attribute không được phép.
-- Không kiểm tra kết quả trả về có đúng user yêu cầu theo identity policy.
+- Input can alter the filter grammar.
+- Search base is broader than necessary.
+- Does not check result count or LDAP status.
+- Does not enforce tenant/actor ACLs.
+- Returning the whole entry can accidentally expose unauthorized attributes.
+- Does not verify whether the returned result matches the requested user per identity policy.
 
-### 16.2. Thiết kế cải tiến
+### 16.2. Improved Design
 
 ~~~python
 from ldap3 import SUBTREE
@@ -679,7 +679,7 @@ def search_visible_person(connection, authenticated_actor, uid):
     if type(uid) is not str or not 1 <= len(uid) <= 64:
         raise ValueError("Invalid uid")
 
-    # Server lấy base theo tenant đã xác minh, không tin base từ request.
+    # Server derives base from verified tenant; never trusts request base.
     base = directory_base_for_actor(authenticated_actor)
     filter_text = (
         "(&(objectClass=inetOrgPerson)(uid="
@@ -695,74 +695,74 @@ def search_visible_person(connection, authenticated_actor, uid):
         size_limit=2,
     )
 
-    # Pseudocode kiểm tra trạng thái LDAP và kết quả:
+    # Pseudocode checking LDAP status and results:
     ensure_search_succeeded_without_truncation(connection)
     entries = list(connection.entries)
     if len(entries) != 1:
-        return None  # Hoặc lỗi ambiguous theo API contract.
+        return None  # Or ambiguous error per API contract.
 
     entry = entries[0]
     authorize_view_directory_entry(authenticated_actor, entry)
     return serialize_allowed_fields(entry, ALLOWED_RETURN_ATTRIBUTES)
 ~~~
 
-Ba helper cuối là **điểm tích hợp nghiệp vụ cần tự triển khai**, không phải API có sẵn của `ldap3`. Họ nhắc rằng escaping chỉ giải quyết **filter value**, còn error handling, authorization và response schema phải được thiết kế thêm.
+The last three helpers are **business integration points to implement**, not built-in `ldap3` APIs. They serve as a reminder that escaping only addresses the **filter value**, while error handling, authorization, and response schemas must also be designed.
 
-Khi trả response JSON, API cần serialize kiểu dữ liệu an toàn; khi frontend hiển thị `cn`, dùng `textContent` hoặc autoescaping phù hợp, không tự nối `innerHTML` từ thuộc tính LDAP.
+When returning JSON responses, the API must serialize data types safely; when the frontend displays `cn`, use `textContent` or appropriate autoescaping rather than concatenating LDAP attributes into `innerHTML`.
 
-### 16.3. Kết quả cần chứng minh bằng test
+### 16.3. Outcomes to Prove with Tests
 
-- Tra cứu `alice` trả đúng ID của Alice trong tenant của actor.
-- Giá trị có `*` không biến thành presence/substring search ngoài ý định.
-- Actor tenant A không xem được entry của tenant B dù biết uid.
-- Không trả bản ghi đầu tiên nếu nhiều entry cùng khớp.
-- Timeout/size-limit lỗi không được xem là một lookup thành công.
-- Response chỉ gồm các trường được công bố, không có password hash, secret hoặc cấu trúc directory không cần thiết.
+- Looking up `alice` returns Alice's exact ID within the actor's tenant.
+- A value containing `*` does not turn into an unintended presence/substring search.
+- An actor in Tenant A cannot view Tenant B entries even when knowing the `uid`.
+- The first record is not returned when multiple entries match.
+- Timeout/size-limit errors are not treated as a successful lookup.
+- The response includes only published fields, without password hashes, secrets, or unnecessary directory structure.
 
-## 17. Checklist review LDAP injection
+## 17. LDAP Injection Review Checklist
 
-1. **Nguồn không tin cậy:** username, email, tên nhóm, DN, file import, webhook hoặc kết quả AI đến từ đâu?
-2. **Ngữ cảnh chính xác:** chuỗi được dùng làm filter assertion value, DN/RDN, attribute name, search base hay một LDAP control?
-3. **Filter escaping:** dùng RFC 4515 hoặc API filter parameter, không nối raw input?
-4. **DN escaping:** dùng RFC 4514/DN builder riêng; có tránh áp nhầm filter escaping?
-5. **Cấu trúc server-controlled:** attribute, operator, filter tree, base, scope và returning attributes có allowlist không?
-6. **Validation:** type, độ dài, NUL/điều khiển, Unicode, null, empty và duplicate input có contract rõ?
-7. **Canonicalization:** decode/normalize diễn ra trước khi escape, có nhất quán giữa các tầng không?
-8. **LDAP server semantics:** schema/matching rules, alias/referral, search result limit và lỗi đã được hiểu đúng chưa?
-9. **Authentication:** không xem search hit là đăng nhập; không chấp nhận anonymous/empty-password bind?
-10. **Authorization:** identity mapping, tenant, role/group membership và ACL được kiểm tra độc lập chưa?
-11. **Transport:** TLS, chứng chỉ, credential forwarding và endpoint referrals có chính sách không?
-12. **Least privilege:** service account chỉ có quyền thao tác trên entry/attribute cần thiết?
-13. **Hiệu năng:** timeout, size limit, rate limit, số lượng query và logging có giới hạn?
-14. **Kiểm thử:** có case `*`, dấu ngoặc, backslash, DN comma, Unicode, nhiều tenant và multiple matches?
-15. **Sink tiếp theo:** dữ liệu LDAP được đưa vào SQL, HTML, shell, template hoặc agent có được bảo vệ theo ngữ cảnh mới không?
+1. **Untrusted sources:** Where do usernames, emails, group names, DNs, imported files, webhooks, or AI outputs originate?
+2. **Exact context:** Is the string used as a filter assertion value, DN/RDN, attribute name, search base, or LDAP control?
+3. **Filter escaping:** Is RFC 4515 or a filter parameter API used instead of raw input concatenation?
+4. **DN escaping:** Is a separate RFC 4514/DN builder used, avoiding accidental use of filter escaping?
+5. **Server-controlled structure:** Are attributes, operators, filter tree, base, scope, and returning attributes allowlisted?
+6. **Validation:** Do types, lengths, NUL/control chars, Unicode, null, empty, and duplicate inputs have a clear contract?
+7. **Canonicalization:** Do decoding and normalization occur before escaping, and consistently across layers?
+8. **LDAP server semantics:** Are schema/matching rules, aliases/referrals, search result limits, and errors properly understood?
+9. **Authentication:** Are search hits never treated as login, and are anonymous/empty-password binds rejected?
+10. **Authorization:** Are identity mapping, tenant, role/group membership, and ACLs checked independently?
+11. **Transport:** Are TLS, certificate validation, credential forwarding, and referral endpoints governed by policy?
+12. **Least privilege:** Does the service account only hold permissions on required entries/attributes?
+13. **Performance:** Are timeouts, size limits, rate limits, query counts, and logging bounded?
+14. **Testing:** Are `*`, parentheses, backslashes, DN commas, Unicode, multi-tenant, and multiple-match cases covered?
+15. **Downstream sinks:** Is LDAP data passed to SQL, HTML, shell, templates, or agents protected for each new context?
 
-## 18. Câu hỏi luyện tập
+## 18. Practice Questions
 
-**Câu 1 — Khác biệt giữa hai filter.** Vì sao `(uid=team*)` và `(uid=team\2a)` có ý nghĩa khác nhau? Nếu người dùng nhập `team*` nhưng muốn tìm đúng ký tự `*`, ứng dụng cần làm gì?
+**Question 1 — Difference between two filters.** Why do `(uid=team*)` and `(uid=team\2a)` mean different things? If a user enters `team*` wanting to match the literal `*` character, what must the application do?
 
-*Gợi ý:* ký tự sao là wildcard trong filter, còn `\2a` biểu diễn literal value. Dùng filter-value escaping hoặc API binding phù hợp.
+*Hint:* The asterisk is a wildcard in filters, whereas `\2a` represents the literal value. Use filter-value escaping or appropriate API binding.
 
-**Câu 2 — DN có dấu phẩy.** Người dùng có tên `Smith, Alice` và ứng dụng muốn tạo entry mới dưới `ou=people,dc=example,dc=org`. Có thể dùng chuỗi `"cn=" + name + ",ou=people,..."` mà không escape không?
+**Question 2 — DN with a comma.** A user is named `Smith, Alice` and the application wants to create a new entry under `ou=people,dc=example,dc=org`. Can it use `"cn=" + name + ",ou=people,..."` without escaping?
 
-*Gợi ý:* dấu phẩy có ý nghĩa phân cách RDN. Dùng DN/RDN builder hoặc escaping theo DN context, không phải filter escaping.
+*Hint:* The comma serves as an RDN delimiter. Use a DN/RDN builder or DN-context escaping, not filter escaping.
 
-**Câu 3 — Search rồi login.** Một endpoint thực hiện LDAP search theo username, nếu có kết quả thì tạo phiên đăng nhập. Đây có phải xác thực hợp lệ không?
+**Question 3 — Search then login.** An endpoint runs an LDAP search by username and, if a result is found, creates a login session. Is this valid authentication?
 
-*Gợi ý:* search hit chỉ chứng minh entry tồn tại. Cần cơ chế bind/identity provider xác thực credential, sau đó map identity và authorization.
+*Hint:* A search hit only proves the entry exists. A bind/identity provider mechanism is needed to verify credentials, followed by identity mapping and authorization.
 
-**Câu 4 — Tenant boundary.** Search filter đã escape nhưng client được gửi `base_dn=dc=example,dc=org`. Vấn đề gì còn lại?
+**Question 4 — Tenant boundary.** The search filter is escaped, yet the client is allowed to pass `base_dn=dc=example,dc=org`. What problem remains?
 
-*Gợi ý:* phạm vi tìm kiếm có thể bị mở rộng; search base/scope và ACL phải được quyết định theo authenticated tenant, không chỉ filter assertion value.
+*Hint:* Search scope can be broadened; search base/scope and ACLs must be determined by the authenticated tenant, not just filter assertion values.
 
-**Câu 5 — Stored data.** Email người dùng được lưu bằng SQL parameterization, sau đó service đồng bộ đọc lại và ghép vào LDAP filter. Có thể bỏ escaping vì dữ liệu đã nằm trong database không?
+**Question 5 — Stored data.** A user's email was stored using SQL parameterization, and later a sync service reads it back and concatenates it into an LDAP filter. Can escaping be skipped because the data came from the database?
 
-*Gợi ý:* không. Tại **LDAP sink**, giá trị vẫn là dữ liệu không tin cậy; SQL parameterization không áp dụng cho cú pháp LDAP.
+*Hint:* No. At the **LDAP sink**, the value is still untrusted data; SQL parameterization does not apply to LDAP syntax.
 
-## 19. Tổng kết
+## 19. Summary
 
-**LDAP injection xảy ra khi ứng dụng để dữ liệu không tin cậy thay đổi cách LDAP server diễn giải filter hoặc tên đối tượng**, thay vì giữ dữ liệu ở vai trò giá trị. Hai ranh giới quan trọng nhất là **LDAP search filter (RFC 4515)** và **DN/RDN (RFC 4514)**, có quy tắc biểu diễn/escaping khác nhau. Không dùng một hàm escape chung hay denylist ký tự để thay thế việc chọn đúng API theo ngữ cảnh.
+**LDAP injection occurs when an application allows untrusted data to alter how the LDAP server interprets a filter or object name**, instead of keeping the data in the role of a value. The two most important boundaries are **LDAP search filters (RFC 4515)** and **DNs/RDNs (RFC 4514)**, which follow different representation and escaping rules. Never use a single generic escape function or character denylist as a substitute for choosing the right context-specific API.
 
-Phòng vệ bền vững kết hợp **strict input contract, filter parameter/escaping, DN builder, cấu trúc filter do server kiểm soát, search base/scope hạn chế, least-privilege LDAP ACL, TLS, xác thực danh tính đúng quy trình và authorization theo resource/tenant**. Kiểm thử phải đối chiếu entry thực tế và phạm vi quyền; không dừng ở việc filter parse được hoặc chỉ kiểm tra một chuỗi dấu sao.
+Durable defense combines a **strict input contract, filter parameters/escaping, DN builders, server-controlled filter structure, restricted search base/scope, least-privilege LDAP ACLs, TLS, proper identity authentication, and resource/tenant authorization**. Testing must check actual returned entries and permission boundaries, rather than stopping at whether a filter parses or testing a single asterisk string.
 
-Cuối cùng, một giá trị đọc từ LDAP vẫn có thể gây SQL injection, XSS, template injection, command injection hoặc prompt injection nếu bị đưa sang sink khác mà không có kiểm soát tương ứng. **Nguyên tắc xuyên suốt là không cho dữ liệu trở thành cú pháp hay chỉ dẫn có thẩm quyền ở bất kỳ ranh giới tin cậy nào.**
+Finally, a value read from LDAP can still cause SQL injection, XSS, template injection, command injection, or prompt injection if passed to another sink without corresponding controls. **The overarching principle is never to allow data to become syntax or authoritative instructions at any trust boundary.**

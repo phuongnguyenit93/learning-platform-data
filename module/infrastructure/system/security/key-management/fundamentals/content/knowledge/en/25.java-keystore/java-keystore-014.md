@@ -1,103 +1,103 @@
-# Quản lý KeyStore trong deployment
+# Managing KeyStore in Deployment
 
-Quản lý Java KeyStore trong deployment là quá trình đưa certificate, private key và trust material tới đúng ứng dụng, đúng môi trường, với quyền truy cập và vòng đời được kiểm soát. Một keystore có thể được tạo đúng nhưng vẫn gây sự cố hoặc rò rỉ khóa nếu được đóng gói vào container image, truyền password qua command line, mount sai quyền, dùng chung giữa staging và production hoặc không được rotation khi certificate sắp hết hạn.
+Managing Java KeyStore in deployment is the process of delivering certificates, private keys, and trust material to the right application, in the right environment, with controlled access permissions and lifecycles. A keystore may be generated correctly yet still cause outages or key leaks if packaged inside a container image, passed passwords via command line, mounted with wrong permissions, shared between staging and production, or left unrotated when certificates approach expiration.
 
-Trong Java, KeyStore là API chuẩn để truy cập key entry và trusted certificate entry. Khi triển khai, cần quyết định loại keystore, nơi lưu, cách cấp credential, cách ứng dụng nạp store, cách cấu hình TLS và cách cập nhật mà không làm gián đoạn dịch vụ. Private key phải được bảo vệ như secret; truststore thường chứa public certificate nhưng vẫn cần bảo vệ tính toàn vẹn vì thay trust anchor có thể thay đổi đối tượng mà ứng dụng tin cậy.
+In Java, `KeyStore` is the standard API for accessing key entries and trusted certificate entries. During deployment, you must decide keystore type, storage location, credential delivery, how applications load the store, TLS configuration, and how to update without service disruption. Private keys must be protected as secrets; truststores generally contain public certificates yet still require integrity protection because altering a trust anchor can change whom the application trusts.
 
-Bài học này kết nối Java KeyStore với vòng đời khóa mật mã: tạo và cấp phát, lưu trữ, sử dụng, backup, rotation, thu hồi và destruction. Các ví dụ dùng PKCS12 cho file-based deployment, đồng thời chỉ ra khi nào nên dùng PKCS11/HSM hoặc dịch vụ quản lý secret bên ngoài.
+This lesson connects Java KeyStore with the cryptographic key lifecycle: generation and provisioning, storage, usage, backup, rotation, revocation, and destruction. Examples use PKCS12 for file-based deployments while also indicating when to use PKCS11/HSM or an external secret management service.
 
-## 1. Vai trò của KeyStore trong production
+## 1. Role of KeyStore in production
 
-Ứng dụng Java thường cần certificate và key material trong các tình huống như:
+Java applications often need certificates and key material in scenarios such as:
 
-- TLS server: chứng minh danh tính máy chủ và thiết lập kết nối bảo mật.
-- TLS client/mTLS: xác thực workload hoặc người dùng với dịch vụ từ xa.
-- Ký số: ký artifact, tài liệu hoặc thông điệp bằng private key.
-- Xác minh chữ ký: lấy public key/certificate và kiểm tra chữ ký.
-- Kết nối tới hệ thống nội bộ: tin cậy private CA hoặc certificate của đối tác.
-- Mã hóa dữ liệu: sử dụng key entry hoặc tích hợp với KMS/HSM theo kiến trúc ứng dụng.
+- TLS server: proving server identity and establishing secure connections.
+- TLS client/mTLS: authenticating workloads or users to remote services.
+- Digital signing: signing artifacts, documents, or messages with a private key.
+- Signature verification: obtaining public keys/certificates and verifying signatures.
+- Connecting to internal systems: trusting private CAs or partner certificates.
+- Data encryption: using key entries or integrating with a KMS/HSM per application architecture.
 
-KeyStore giúp ứng dụng truy cập các đối tượng đó qua một API thống nhất. Nó không tự quyết định ai được phép dùng khóa, secret được phân phối ra sao, certificate có đúng danh tính hay không, hoặc khi nào cần rotation. Những quyết định đó thuộc cấu hình deployment, IAM, PKI, secret management và quy trình vận hành.
+KeyStore gives applications access to those objects through a unified API. It does not decide who may use a key, how secrets are distributed, whether a certificate has the right identity, or when rotation is required. Those decisions belong to deployment configuration, IAM, PKI, secret management, and operational workflows.
 
-Một triển khai an toàn phải trả lời được các câu hỏi: file hoặc token nào chứa key; ai có thể đọc hoặc sử dụng; credential được cấp qua kênh nào; ứng dụng xác minh alias và certificate ra sao; cách cập nhật và rollback như thế nào; bản backup và bản cũ được giữ trong bao lâu; ai xác nhận thao tác.
+A secure deployment must answer: which file or token holds the key; who can read or use it; through which channel credentials are supplied; how the application verifies aliases and certificates; how updates and rollbacks work; how long backups and old copies are kept; and who approves operations.
 
-## 2. Phân biệt keystore và truststore
+## 2. Distinguishing keystore and truststore
 
-Hai thuật ngữ thường được dùng trong cấu hình TLS nhưng có mục đích khác nhau.
+Both terms are common in TLS configuration but serve different purposes.
 
-| Thành phần | Nội dung thường chứa | Dùng để làm gì? | Mức bảo vệ |
+| Component | Typical contents | What is it used for? | Protection level |
 |---|---|---|---|
-| Keystore | Private key entry và certificate chain tương ứng; đôi khi có trusted certificate entry | Cung cấp danh tính của chính ứng dụng khi ký hoặc bắt tay TLS | Rất nhạy cảm nếu có private key; hạn chế đọc, sao chép và quyền sử dụng |
-| Truststore | Trusted certificate entry, thường là CA certificate hoặc certificate được pin | Xác định CA/đối tượng mà ứng dụng chấp nhận | Thường không chứa bí mật, nhưng phải bảo vệ tính toàn vẹn và quyền ghi |
+| Keystore | `PrivateKeyEntry` and corresponding certificate chain; occasionally `TrustedCertificateEntry` | Provides the application's own identity when signing or during TLS handshakes | Highly sensitive if holding private keys; restrict reading, copying, and usage rights |
+| Truststore | `TrustedCertificateEntry`, typically CA certificates or pinned certificates | Defines CAs/entities accepted by the application | Typically holds no secrets, yet integrity and write permissions must be protected |
 
-Trong TLS server, keystore chứa private key và certificate của server. Truststore có thể không cần nếu server không xác thực client certificate. Trong mTLS, server cần truststore để xác minh certificate client. Ở phía client, truststore dùng để xác minh server; client keystore chỉ cần khi client phải trình certificate của mình.
+In a TLS server, the keystore holds the server's private key and certificate. A truststore may not be needed if the server does not authenticate client certificates. In mTLS, the server needs a truststore to verify client certificates. On the client side, the truststore is used to verify the server; a client keystore is only needed when the client must present its own certificate.
 
-Không nên mặc định mọi file có tên `truststore` đều an toàn để thay đổi công khai. Nếu attacker thêm CA của họ vào truststore, ứng dụng có thể tin certificate giả cho nhiều dịch vụ. Truststore cần quy trình thay đổi và phê duyệt tương tự một cấu hình bảo mật quan trọng.
+Never assume every file named `truststore` is safe to modify publicly. If an attacker adds their own CA to the truststore, the application may trust forged certificates for many services. Truststores require change control and approval processes comparable to critical security configurations.
 
-## 3. Chọn loại KeyStore
+## 3. Choosing a KeyStore type
 
-Java hỗ trợ nhiều loại keystore thông qua provider. Loại phù hợp phụ thuộc định dạng, runtime, khả năng tương thích và nơi lưu key material.
+Java supports multiple keystore types through providers. The right type depends on format, runtime, compatibility, and where key material is stored.
 
-| Loại | Đặc điểm | Tình huống triển khai |
+| Type | Characteristics | Deployment scenario |
 |---|---|---|
-| PKCS12 | Định dạng chuẩn phổ biến, có thể chứa private key, certificate chain và trusted certificate | Lựa chọn mặc định hợp lý cho file-based deployment hiện đại |
-| JKS | Định dạng keystore Java truyền thống | Hệ thống cũ hoặc môi trường cần tương thích với tooling legacy |
-| PKCS11 | Keystore abstraction ánh xạ tới token/HSM qua PKCS#11 provider | Private key cần được giữ trong HSM hoặc token, không lưu như file thông thường |
-| Windows-MY/Windows-ROOT | Truy cập certificate store của Windows qua provider tương ứng | Ứng dụng chạy trên Windows và dùng certificate store do hệ điều hành quản lý |
-| Provider-specific | Định dạng hoặc token do nhà cung cấp triển khai | Khi hệ thống cần tích hợp KMS/HSM hoặc nền tảng riêng |
+| PKCS12 | Widely adopted standard format capable of holding private keys, certificate chains, and trusted certificates | Reasonable default choice for modern file-based deployments |
+| JKS | Traditional Java keystore format | Legacy systems or environments requiring compatibility with legacy tooling |
+| PKCS11 | KeyStore abstraction mapping to a token/HSM via a PKCS#11 provider | Private keys must remain inside an HSM or token, not stored as regular files |
+| Windows-MY/Windows-ROOT | Accesses Windows certificate stores via the corresponding provider | Applications running on Windows using OS-managed certificate stores |
+| Provider-specific | Vendor-implemented format or token | When the system needs integration with a specific KMS/HSM or platform |
 
-PKCS12 thường là lựa chọn tốt cho deployment dùng file vì tính tương thích rộng. JKS vẫn có thể gặp trong hệ thống cũ; không nên đổi định dạng trong cùng một thay đổi production nếu chưa kiểm tra toolchain, password, alias, certificate chain và ứng dụng tiêu thụ.
+PKCS12 is usually a good choice for file-based deployments due to broad interoperability. JKS may still appear in legacy systems; do not switch formats inside the same production change without verifying toolchains, passwords, aliases, certificate chains, and consuming applications.
 
-Từ JDK 9, PKCS12 trở thành định dạng keystore mặc định của JDK thay cho JKS trong nhiều luồng mặc định. Tuy nhiên, ứng dụng production nên khai báo rõ `KeyStore` type thay vì phụ thuộc vào default của runtime.
+Since JDK 9, PKCS12 became the JDK's default keystore format in place of JKS across many default flows. However, production applications should explicitly declare the `KeyStore` type instead of relying on runtime defaults.
 
-### 3.1. File keystore và HSM khác nhau
+### 3.1. File keystores vs. HSMs
 
-File-based keystore lưu dữ liệu trong file được bảo vệ bằng password và cơ chế mã hóa của định dạng. Tiến trình có quyền đọc file và password có thể yêu cầu provider truy cập private key; vì vậy cần bảo vệ file, credential và môi trường chạy.
+A file-based keystore stores data in a file protected by passwords and format encryption mechanisms. A process with permission to read the file and password can ask the provider to access the private key; hence files, credentials, and execution environments must be protected.
 
-PKCS11 KeyStore truy cập object trong token/HSM. Ứng dụng thường nạp keystore bằng `load(null, pin)` sau khi cấu hình provider. Không có file PKCS12 cần mount, và việc backup/restore phụ thuộc cơ chế của token hoặc nhà cung cấp HSM. Không dùng `KeyStore.store()` như giả định rằng toàn bộ HSM token sẽ được backup thành file.
+A `PKCS11` KeyStore accesses objects in a token/HSM. Applications typically load the keystore with `load(null, pin)` after configuring the provider. There is no PKCS12 file to mount, and backup/restore depends on token or HSM vendor mechanisms. Never treat `KeyStore.store()` as an assumption that the entire HSM token is backed up to a file.
 
-Nếu yêu cầu quy định private key không được rời khỏi HSM, file PKCS12 không đáp ứng mục tiêu đó chỉ vì file được mã hóa bằng password. Hãy dùng PKCS11 hoặc dịch vụ quản lý khóa có security boundary đáp ứng yêu cầu.
+If policy requires private keys never to leave an HSM, a PKCS12 file does not meet that requirement merely because it is encrypted with a password. Use PKCS11 or a key management service whose security boundary satisfies the requirement.
 
-## 4. Mô hình phân phối KeyStore trong deployment
+## 4. KeyStore distribution models in deployment
 
-Một kiến trúc thường dùng là tạo hoặc nhập key vào hệ thống quản lý khóa, tạo certificate qua CA, lưu bản triển khai trong secret manager hoặc HSM, rồi cấp quyền cho workload lấy đúng phiên bản khi khởi động.
+A common architecture generates or imports keys in a key management system, issues certificates via a CA, stores deployment artifacts in a secret manager or HSM, and grants workloads permission to fetch the right version at startup.
 
 ```mermaid
 flowchart TD
-    A[PKI / CA cấp certificate] --> B[KeyStore hoặc key object được tạo]
+    A[PKI / CA issues certificate] --> B[KeyStore or key object created]
     B --> C[Secret manager / HSM]
-    D[Deployment pipeline] --> E[Phê duyệt release và secret reference]
+    D[Deployment pipeline] --> E[Release approval and secret reference]
     E --> F[Workload identity]
-    C --> G[Runtime mount hoặc PKCS11 provider]
+    C --> G[Runtime mount or PKCS11 provider]
     F --> G
-    G --> H[Java application nạp KeyStore]
+    G --> H[Java application loads KeyStore]
     H --> I[SSLContext / Signature / Key operation]
-    I --> J[Audit và monitoring]
+    I --> J[Auditing and monitoring]
 ```
 
-Deployment pipeline nên lưu tham chiếu tới secret version hoặc key ID thay vì lưu bản sao private key trong source repository. Runtime workload dùng identity riêng để lấy secret hoặc gọi HSM. Quyền cấp phát cần giới hạn theo application, environment, namespace và mục đích.
+Deployment pipelines should store references to secret versions or key IDs rather than storing copies of private keys in source repositories. Runtime workloads use their own identities to fetch secrets or call the HSM. Provisioning permissions must be scoped by application, environment, namespace, and purpose.
 
-Các mô hình phổ biến:
+Common patterns:
 
-- Secret manager cấp file hoặc credential lúc khởi động.
-- Orchestrator mount secret thành file chỉ đọc vào container.
-- CSI driver hoặc external secret integration đồng bộ secret từ hệ thống quản lý bên ngoài.
-- HSM/PKCS11 provider cho phép ứng dụng dùng key handle mà không cần file private key.
-- Certificate manager tự động cấp và gia hạn certificate, sau đó cập nhật secret được workload sử dụng.
+- Secret manager delivers files or credentials at startup.
+- Orchestrator mounts secrets as read-only files into containers.
+- CSI drivers or external secret integrations sync secrets from external management systems.
+- HSM/PKCS11 providers let applications use key handles without private key files.
+- Certificate managers automatically issue and renew certificates, then update secrets consumed by workloads.
 
-Chọn mô hình dựa trên yêu cầu bảo vệ key material, khả năng reload, thời gian sẵn sàng, audit và recovery. Không phải nền tảng nào cũng có cùng semantics về đồng bộ secret, cache hoặc rotation.
+Choose a pattern based on key material protection requirements, reload capabilities, availability SLAs, auditing, and recovery. Not every platform shares the same semantics for secret synchronization, caching, or rotation.
 
-## 5. Không đóng gói private key vào source hoặc image
+## 5. Never package private keys into source or images
 
-Không commit keystore production, private key, store password, key password, PIN hoặc credential truy cập secret manager vào Git. File có đuôi `.p12`, `.pfx`, `.jks`, `.pem` hay tên như `server-keystore` phải được kiểm tra nội dung trước khi phân loại; phần mở rộng không cho biết chắc nó có chứa private key hay không.
+Never commit production keystores, private keys, store passwords, key passwords, PINs, or secret manager access credentials into Git. Files ending in `.p12`, `.pfx`, `.jks`, `.pem` or named like `server-keystore` must have their contents inspected before classification; extensions do not reliably indicate whether they contain private keys.
 
-Không copy keystore production vào container image bằng `COPY`, build argument hoặc layer build. Image thường được lưu trong registry, cache, mirror, máy developer và hệ thống scan; xóa file ở layer sau không loại bỏ dữ liệu đã có trong layer trước. Nếu build thực sự cần secret, dùng cơ chế secret mount của build system và giới hạn thời gian truy cập. Tốt hơn, cấp secret khi runtime nếu build không cần dùng key.
+Never copy production keystores into container images via `COPY`, build arguments, or build layers. Images are typically stored in registries, caches, mirrors, developer workstations, and scanning systems; deleting a file in a later layer does not remove data from earlier layers. If a build genuinely requires a secret, use the build system's secret-mount mechanism and limit access duration. Better yet, supply secrets at runtime if the build does not need the key.
 
-Không dùng chung keystore giữa development, test, staging và production. Mỗi môi trường cần key pair, certificate, trust policy và quyền riêng. Nếu một môi trường thử nghiệm bị compromise, attacker không được dùng cùng private key để giả mạo production.
+Never share keystores across development, test, staging, and production. Every environment needs separate key pairs, certificates, trust policies, and permissions. If a test environment is compromised, an attacker must not be able to use the same private key to impersonate production.
 
-### 5.1. `.gitignore` chỉ là lớp hỗ trợ
+### 5.1. `.gitignore` is only an auxiliary layer
 
-Có thể thêm pattern để tránh vô tình đưa file vào commit:
+Patterns can be added to help avoid accidental commits:
 
 ```gitignore
 *.p12
@@ -108,66 +108,66 @@ Có thể thêm pattern để tránh vô tình đưa file vào commit:
 *.pem
 ```
 
-Pattern này chỉ hỗ trợ phòng ngừa. Nó có thể bỏ qua cả public certificate hoặc fixture cần lưu trong repository, và không xóa secret đã được commit trước đó. Nếu private key đã vào Git history, phải coi là có nguy cơ lộ: chặn sử dụng, rotation/revoke theo incident response, xử lý history và bản clone/cache theo quy trình tổ chức.
+These patterns are purely preventive aids. They might ignore public certificates or fixtures that belong in the repository, and they do not remove secrets committed earlier. If a private key enters Git history, treat it as exposed: block usage, rotate/revoke per incident response, and remediate history and clones/caches per organizational procedures.
 
-## 6. Lưu password và credential
+## 6. Storing passwords and credentials
 
-File keystore có thể được bảo vệ bằng store password; private key entry cũng có thể có cơ chế bảo vệ riêng. PKCS12 ở mức định dạng có các trường bảo vệ nội dung và kiểm tra tính toàn vẹn, nhưng provider và công cụ Java có thể áp dụng giới hạn riêng; một số implementation yêu cầu store password và key password giống nhau hoặc bỏ qua key password khác biệt. Hãy xác minh hành vi của đúng JDK/provider và file được tạo. Không giả định password của container và password của từng key entry luôn độc lập hoặc có cùng semantics.
+File keystores can be protected with a store password; private key entries may also have separate protection mechanisms. At the format level, PKCS12 has fields for content protection and integrity checks, though Java providers and tools may enforce specific constraints; some implementations require matching store and key passwords or ignore distinct key passwords. Verify behavior on the exact JDK/provider and generated file. Do not assume container passwords and per-entry passwords are always independent or share identical semantics.
 
-Các nguyên tắc triển khai:
+Deployment principles:
 
-- Lấy password từ secret manager, workload identity hoặc credential channel được bảo vệ.
-- Không hardcode password trong source, Dockerfile, Helm values công khai, manifest ConfigMap hoặc file cấu hình được commit.
-- Tránh truyền password bằng command line vì có thể lộ trong process list, shell history, job log hoặc telemetry.
-- Không ghi password, PIN hoặc private key vào log, exception message, tracing span hay crash report.
-- Cấp quyền đọc secret theo workload identity và environment; không dùng một credential chung cho mọi service.
-- Có quy trình rotate password và cập nhật đồng bộ với secret version được deployment tham chiếu.
-- Hạn chế thời gian tồn tại của password trong memory; xóa mảng `char[]` theo best-effort sau khi dùng.
+- Obtain passwords from a secret manager, workload identity, or protected credential channel.
+- Never hardcode passwords in source, Dockerfiles, public Helm values, ConfigMap manifests, or committed config files.
+- Avoid passing passwords via command line because they can leak in process listings, shell history, job logs, or telemetry.
+- Never write passwords, PINs, or private keys to logs, exception messages, tracing spans, or crash reports.
+- Grant secret read permissions per workload identity and environment; avoid one shared credential across all services.
+- Maintain password rotation workflows synchronized with secret versions referenced by deployments.
+- Limit password lifetime in memory; clear `char[]` arrays best-effort after use.
 
-Environment variable có thể tiện lợi hơn hardcode nhưng không phải secret manager. Tùy hệ điều hành và cách chạy, giá trị có thể xuất hiện trong process inspection, diagnostic dump, crash dump hoặc công cụ quản trị. Nếu dùng environment variable, cần giới hạn quyền truy cập process và hệ thống quan sát; ưu tiên file credential hoặc API secret manager khi nền tảng hỗ trợ.
+Environment variables may be more convenient than hardcoding, yet they are not a secret manager. Depending on the OS and execution method, values can surface in process inspection, diagnostic dumps, crash dumps, or admin tools. If environment variables are used, restrict process access and observability systems; prefer credential files or secret manager APIs when supported by the platform.
 
-## 7. Quyền file và filesystem
+## 7. File permissions and filesystem security
 
-Với file-based keystore, bảo vệ filesystem là một phần của key management. Một tiến trình khác có quyền đọc file và password có thể sử dụng private key, dù ứng dụng chính không bao giờ xuất key material.
+For file-based keystores, filesystem protection is part of key management. Another process with file read permissions and the password can use the private key, even if the main application never exports key material.
 
-Các kiểm soát thường dùng:
+Common controls:
 
-- Đặt keystore trong thư mục riêng, không nằm trong web root hoặc thư mục static.
-- Chỉ user/group của workload được đọc file; ví dụ mode `0400` hoặc `0440` tùy cách quản lý user/group.
-- Mount read-only nếu ứng dụng không cần ghi keystore.
-- Bảo vệ parent directory và symlink để người khác không thay file bằng một file giả.
-- Xác minh owner, mode, đường dẫn thực và phiên bản secret trước khi load.
-- Trên Windows, dùng ACL giới hạn service account và administrator được ủy quyền.
-- Hạn chế backup agent, support bundle, antivirus quarantine và file indexing truy cập nội dung secret.
-- Xử lý file tạm và bản copy theo cùng chính sách; xóa file gốc không xóa backup hoặc snapshot.
+- Place keystores in dedicated directories outside web roots or static directories.
+- Allow only the workload's user/group to read the file; e.g., mode `0400` or `0440` depending on user/group management.
+- Mount read-only if the application does not need to write to the keystore.
+- Protect parent directories and symlinks so others cannot swap the file with a spoofed file.
+- Verify owner, mode, real path, and secret version before loading.
+- On Windows, use ACLs restricted to the service account and authorized administrators.
+- Restrict backup agents, support bundles, antivirus quarantines, and file indexing from accessing secret contents.
+- Handle temporary files and copies under the same policy; deleting the original file does not remove backups or snapshots.
 
-Không dùng quyền `0777` để khắc phục lỗi permission. Nếu container chạy bằng non-root user, hãy cấu hình owner/group hoặc `fsGroup` phù hợp thay vì mở quyền đọc cho mọi user.
+Never use `0777` permissions to fix permission errors. If a container runs as a non-root user, configure owner/group or `fsGroup` properly rather than opening read access to all users.
 
-## 8. Cấu hình đường dẫn và alias
+## 8. Path and alias configuration
 
-Đường dẫn keystore nên được cấu hình riêng theo môi trường. Không hardcode đường dẫn máy developer như `C:\Users\...` hoặc `/home/alice/...` vào ứng dụng. Dùng một đường dẫn runtime rõ ràng, ví dụ `/run/secrets/app-keystore.p12`, và kiểm tra file tồn tại, là regular file, quyền đọc phù hợp và không bị trỏ ra ngoài thư mục secret dự kiến.
+Keystore paths should be configured per environment. Never hardcode developer machine paths like `C:\Users\...` or `/home/alice/...` in applications. Use a clear runtime path, such as `/run/secrets/app-keystore.p12`, and verify that the file exists, is a regular file, has appropriate read permissions, and does not resolve outside the intended secret directory.
 
-Alias là tên tham chiếu tới entry trong keystore. Ứng dụng phải xác minh alias được cấu hình có tồn tại và là key entry nếu cần private key. Không giả định keystore chỉ có một alias hoặc alias luôn giống tên file. Khi cấp certificate mới, alias có thể thay đổi theo quy ước của CA hoặc toolchain.
+An alias is a reference name for an entry inside the keystore. The application must verify that the configured alias exists and is a key entry when a private key is needed. Do not assume a keystore contains only one alias or that the alias always matches the filename. When issuing a new certificate, the alias may change per CA or toolchain conventions.
 
-Metadata deployment nên ghi:
+Deployment metadata should record:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `keystore_type` | PKCS12, JKS, PKCS11 hoặc provider-specific |
-| `secret_reference` | Tham chiếu secret/version; không lưu secret value |
-| `key_alias` | Alias entry ứng dụng cần sử dụng |
-| `key_id` / `key_version` | Định danh khóa logic và phiên bản |
-| `certificate_serial` | Đối chiếu certificate đang triển khai |
-| `certificate_fingerprint` | Đối chiếu chính xác certificate |
-| `not_after` | Theo dõi thời điểm hết hạn |
-| `owner` / `environment` | Xác định trách nhiệm và phạm vi |
-| `rotation_policy` | Chu kỳ, trigger và quy trình thay thế |
+| `keystore_type` | PKCS12, JKS, PKCS11, or provider-specific |
+| `secret_reference` | Reference to secret/version; never store the secret value |
+| `key_alias` | Entry alias the application needs to use |
+| `key_id` / `key_version` | Logical key identifier and version |
+| `certificate_serial` | Cross-check deployed certificate |
+| `certificate_fingerprint` | Exact certificate verification |
+| `not_after` | Monitor expiration timestamp |
+| `owner` / `environment` | Define accountability and scope |
+| `rotation_policy` | Cycle, triggers, and replacement workflow |
 
-Không đưa password hoặc raw private key vào metadata. Fingerprint và serial có thể công khai nhưng cần được bảo vệ tính toàn vẹn để tránh gắn nhầm key version.
+Never put passwords or raw private keys in metadata. Fingerprints and serials are public yet must be integrity-protected to prevent misbinding key versions.
 
-## 9. Nạp PKCS12 trong Java
+## 9. Loading PKCS12 in Java
 
-Ví dụ sau nạp PKCS12 từ đường dẫn runtime. Password được cấp qua một abstraction `SecretProvider`, để phần đọc secret phụ thuộc nền tảng mà không gắn credential vào source code.
+The following example loads PKCS12 from a runtime path. The password is supplied via a `SecretProvider` abstraction so secret retrieval depends on the platform without embedding credentials in source code.
 
 ```java
 import java.io.InputStream;
@@ -208,11 +208,11 @@ public final class KeyStoreLoader {
 }
 ```
 
-Đây là ví dụ tối giản. Production cần kiểm tra symlink/path policy, secret version, alias dự kiến, certificate validity và public key/certificate mapping. `Arrays.fill` chỉ xóa mảng đang giữ trong đoạn mã; JVM/provider có thể đã tạo bản sao nội bộ và không thể khẳng định toàn bộ dấu vết trong memory đã biến mất.
+This is a minimal example. Production needs symlink/path policy checks, secret version verification, expected alias checks, certificate validity checks, and public key/certificate mapping checks. `Arrays.fill` only clears the array held in this snippet; the JVM/provider may have created internal copies and complete erasure in memory cannot be assumed.
 
-Với file-based PKCS12, provider phải giải mã key entry để ứng dụng sử dụng; private key object hoặc dữ liệu liên quan có thể tồn tại trong memory của JVM. Password mã hóa file không tạo ra thuộc tính non-exportable như HSM. Nếu yêu cầu private key không rời security boundary, hãy dùng PKCS11/HSM thay vì xem file PKCS12 được mã hóa là tương đương.
+With file-based PKCS12, the provider must decrypt the key entry for the application to use it; private key objects or related data may reside in JVM memory. File encryption passwords do not create non-exportable properties like an HSM. If policy requires private keys never to leave a security boundary, use PKCS11/HSM instead of treating password-encrypted PKCS12 files as equivalent.
 
-Nếu ứng dụng cần dùng private key, hãy kiểm tra entry type và lấy key bằng alias. Không in đối tượng key, encoded bytes hoặc password ra log.
+If the application needs a private key, verify the entry type and retrieve the key by alias. Never log key objects, encoded bytes, or passwords.
 
 ```java
 import java.security.Key;
@@ -254,13 +254,13 @@ public final class KeyEntryAccess {
 }
 ```
 
-Với Java 8, pattern matching `instanceof` chưa có; cần viết cast theo cú pháp Java 8. Ví dụ này dùng cú pháp Java hiện đại. Password cho key entry có thể là `null` nếu provider/keystore cho phép hoặc password giống store password; hãy dùng đúng semantics của file và provider đã tạo.
+In Java 8, pattern matching `instanceof` is unavailable; write a Java 8 cast instead. This example uses modern Java syntax. The key entry password may be `null` if permitted by the provider/keystore or identical to the store password; follow the exact semantics of the generated file and provider.
 
-Hai hàm minh họa chủ động xóa mảng password được truyền vào, vì vậy caller phải chuyển quyền sở hữu mảng đó cho hàm và không dùng lại sau lời gọi. Nếu PKCS12/provider yêu cầu cùng một password để load store và mở key entry, secret provider cần cấp hai mảng `char[]` mới có cùng giá trị; không truyền lại mảng đã bị xóa.
+Both helper methods actively clear the password arrays passed in, so callers transfer ownership of those arrays and must not reuse them after the call. If PKCS12/provider requires the same password to load the store and open the key entry, the secret provider must supply two fresh `char[]` arrays holding the same value; never pass back an array that has already been cleared.
 
-## 10. Tạo SSLContext từ keystore và truststore
+## 10. Creating SSLContext from keystore and truststore
 
-Để TLS server hoặc client dùng certificate, Java thường khởi tạo `KeyManagerFactory` từ keystore và `TrustManagerFactory` từ truststore, sau đó tạo `SSLContext`.
+To allow a TLS server or client to use certificates, Java typically initializes `KeyManagerFactory` from the keystore and `TrustManagerFactory` from the truststore, then constructs an `SSLContext`.
 
 ```java
 import java.security.KeyStore;
@@ -304,17 +304,17 @@ public final class TlsContextFactory {
 }
 ```
 
-`identityStore` cung cấp certificate/private key của chính workload; `trustStore` xác định CA mà workload tin cậy. Đối với TLS client thông thường, có thể chỉ cần truststore. Đối với mTLS, client cần cả hai. TLS server cần identity store; nếu yêu cầu client certificate, server cũng cần truststore để xác minh client.
+`identityStore` supplies the workload's own certificate/private key; `trustStore` defines the CAs trusted by the workload. A standard TLS client may only need a truststore. In mTLS, the client needs both. A TLS server needs an identity store; if requiring client certificates, the server also needs a truststore to verify clients.
 
-Hàm ví dụ nhận `privateKeyPassword` và xóa mảng sau khi `KeyManagerFactory` khởi tạo. Caller cần cấp một mảng mới và không tái sử dụng mảng đó sau lời gọi.
+The example method takes `privateKeyPassword` and clears the array once `KeyManagerFactory` initializes. Callers must supply a fresh array and never reuse it after the call.
 
-Không tạo `TrustManager` chấp nhận mọi certificate hoặc tắt hostname verification để khắc phục lỗi kết nối. Hãy sửa chain, SAN, trust anchor, thời gian hệ thống hoặc cấu hình endpoint đúng nguyên nhân. Nếu dùng custom `SSLContext`, cần xác minh hostname ở TLS client vẫn được thực hiện theo API/client library đang dùng.
+Never create a `TrustManager` that accepts all certificates or disable hostname verification to fix connection errors. Fix the chain, SAN, trust anchor, system clock, or endpoint configuration at the root cause. When using a custom `SSLContext`, ensure hostname verification on the TLS client remains enforced per the API/client library in use.
 
-## 11. Cấu hình ứng dụng theo môi trường
+## 11. Environment-specific application configuration
 
-Ứng dụng nên nhận đường dẫn, alias, loại keystore và secret reference từ cấu hình deployment. Giá trị cụ thể của password được nạp từ secret channel ở runtime.
+Applications should receive paths, aliases, keystore types, and secret references from deployment configuration. Actual password values are loaded from a secret channel at runtime.
 
-Ví dụ cấu hình không chứa secret value:
+Example configuration containing no secret values:
 
 ```yaml
 security:
@@ -332,32 +332,32 @@ security:
     client-auth: NEED
 ```
 
-`password-secret-ref` là tên tham chiếu minh họa cho ứng dụng hoặc secret manager; không phải thuộc tính chuẩn của Java. Không lưu password thật trong YAML được commit. Có thể lưu `path` và alias trong cấu hình, nhưng cần bảo vệ tính toàn vẹn của cấu hình vì attacker có thể đổi path hoặc alias để ứng dụng dùng nhầm key.
+`password-secret-ref` is an illustrative reference name for the application or secret manager; it is not a standard Java property. Never store real passwords inside committed YAML. `path` and alias may reside in configuration, yet configuration integrity must be protected because an attacker could change paths or aliases to make the application use the wrong key.
 
-Nếu dùng Spring Boot hoặc framework khác, hãy ánh xạ cấu hình vào abstraction của framework nhưng vẫn giữ các nguyên tắc: secret được cấp runtime, type được khai báo rõ, identity và trust được tách, certificate được kiểm tra và reload có kiểm soát.
+When using Spring Boot or another framework, map settings to the framework's abstractions while preserving these principles: secrets supplied at runtime, type explicitly declared, identity and trust separated, certificates verified, and controlled reloads.
 
-## 12. Deployment trong container
+## 12. Container deployments
 
-Container image nên chứa ứng dụng và dependency, còn keystore/private key được cấp lúc runtime. Cách này giảm số nơi lưu bản sao key material và cho phép thay secret mà không build lại image.
+Container images should hold only the application and dependencies, while keystores/private keys are supplied at runtime. This reduces how many places store copies of key material and enables rotating secrets without rebuilding images.
 
-Một mô hình container:
+A container pattern:
 
-1. Image chạy bằng non-root user.
-2. Runtime platform lấy keystore từ secret manager hoặc volume secret.
-3. File được mount read-only vào đường dẫn ổn định.
-4. Password được cấp qua file credential hoặc API secret manager.
-5. Ứng dụng xác minh file, alias và certificate trước khi mở listener.
-6. Monitoring theo dõi secret version, certificate expiry và lỗi TLS.
+1. The image runs as a non-root user.
+2. The runtime platform fetches the keystore from a secret manager or secret volume.
+3. The file is mounted read-only at a stable path.
+4. Passwords are supplied via credential files or secret manager APIs.
+5. The application verifies the file, alias, and certificate before opening listeners.
+6. Monitoring tracks secret version, certificate expiration, and TLS errors.
 
-Không mount toàn bộ thư mục host chứa key vào container. Chỉ mount đúng file hoặc secret cần thiết. Không dùng writable shared volume cho private key nếu ứng dụng không cần ghi; nếu cần tạo keystore mới, dùng quy trình provisioning riêng rồi chuyển bản đã phê duyệt sang runtime.
+Never mount an entire host directory containing keys into a container. Mount only the exact required file or secret. Never use a writable shared volume for private keys if the application does not need to write; if generating new keystores is required, use a separate provisioning workflow and deliver the approved version to runtime.
 
-### 12.1. Docker Compose và local development
+### 12.1. Docker Compose and local development
 
-Local development có thể dùng secret file được tạo ngoài repository và mount vào container. `.env` chỉ nên chứa giá trị không nhạy cảm hoặc tham chiếu; tránh commit password và file keystore. Các secret của developer không được dùng lại trong staging/production.
+Local development can use secret files generated outside the repository and mounted into containers. `.env` should contain only non-sensitive values or references; avoid committing passwords and keystore files. Developer secrets must never be reused in staging/production.
 
-Với Docker Swarm, Docker secrets có thể được mount thành file trong container theo cơ chế của Swarm. Với Docker Compose thông thường, semantics phụ thuộc phiên bản và cấu hình; không mặc định mọi khai báo `secrets` đều có mã hóa at-rest giống một secret manager chuyên dụng. Kiểm tra cách nền tảng lưu, phân phối và bảo vệ secret.
+With Docker Swarm, Docker secrets can be mounted as files inside containers per Swarm's mechanism. With standard Docker Compose, semantics depend on version and configuration; do not assume every `secrets` declaration provides at-rest encryption like a dedicated secret manager. Inspect how the platform stores, distributes, and protects secrets.
 
-### 12.2. Ví dụ Dockerfile
+### 12.2. Dockerfile example
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -371,24 +371,24 @@ EXPOSE 8443
 ENTRYPOINT ["java", "-jar", "/app/orders-service.jar"]
 ```
 
-Dockerfile không copy keystore hoặc password. Runtime mount file vào `/run/secrets` và cấp quyền đọc cho UID/GID `10001` theo cơ chế của nền tảng. Không dùng `ARG KEYSTORE_PASSWORD` hoặc `ENV KEYSTORE_PASSWORD=...` để đưa production secret vào image.
+The Dockerfile copies neither keystores nor passwords. Runtime mounts files into `/run/secrets` and grants read access to UID/GID `10001` via platform mechanisms. Never use `ARG KEYSTORE_PASSWORD` or `ENV KEYSTORE_PASSWORD=...` to bake production secrets into images.
 
-## 13. Deployment trên Kubernetes
+## 13. Kubernetes deployments
 
-Kubernetes Secret giúp đưa dữ liệu nhạy cảm tới Pod, nhưng giá trị trong manifest thường được biểu diễn Base64. Base64 là encoding, không phải encryption. Cần cấu hình encryption at rest cho dữ liệu Secret trong etcd, RBAC tối thiểu, audit, bảo vệ etcd backup và giới hạn quyền đọc Secret.
+Kubernetes Secrets help deliver sensitive data to Pods, though values in manifests are typically Base64-encoded. Base64 is encoding, not encryption. Configure encryption at rest for Secret data in etcd, least-privilege RBAC, auditing, etcd backup protection, and restricted Secret read permissions.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Dùng Secret volume hoặc CSI/external secret integration; không đặt private key trong ConfigMap.
-- Giới hạn `get/list/watch` Secret theo namespace và service account.
-- Không cấp quyền đọc mọi Secret cho mọi workload trong namespace nếu không cần.
-- Dùng workload identity để lấy secret từ secret manager bên ngoài khi có thể.
-- Mount file read-only và đặt `runAsNonRoot`, `runAsUser`, `fsGroup` phù hợp.
-- Không truyền store password vào command line hoặc log.
-- Bảo vệ backup etcd và kiểm soát ai có thể đọc manifest rendered trong CI/CD.
-- Theo dõi Secret version và rollout để chắc chắn Pod đã nạp phiên bản mới.
+- Use Secret volumes or CSI/external secret integrations; never put private keys in ConfigMaps.
+- Scope Secret `get/list/watch` permissions by namespace and service account.
+- Do not grant permission to read all Secrets to every workload in a namespace unless needed.
+- Use workload identity to retrieve secrets from external secret managers whenever possible.
+- Mount files read-only and set appropriate `runAsNonRoot`, `runAsUser`, and `fsGroup`.
+- Never pass store passwords on the command line or in logs.
+- Protect etcd backups and control who can read rendered manifests in CI/CD.
+- Monitor Secret versions and rollouts to confirm Pods have loaded the new version.
 
-Ví dụ Pod tham chiếu Secret đã được provision trước:
+Example Pod referencing a pre-provisioned Secret:
 
 ```yaml
 apiVersion: apps/v1
@@ -427,25 +427,25 @@ spec:
             defaultMode: 0440
 ```
 
-Manifest không chứa nội dung Secret. `orders-tls-v7` phải được tạo và quản lý qua quy trình secret provisioning có kiểm soát. Nếu password cũng được lưu trong Kubernetes Secret, cần mount riêng hoặc dùng external secret integration; tránh đặt password vào cùng một ConfigMap.
+The manifest contains no Secret contents. `orders-tls-v7` must be created and managed through a controlled secret provisioning workflow. If the password is also stored in a Kubernetes Secret, mount it separately or use external secret integration; avoid putting passwords inside ConfigMaps.
 
-### 13.1. Cập nhật Secret và reload
+### 13.1. Secret updates and reloads
 
-Kubernetes cập nhật nội dung Secret volume theo cơ chế eventual update, nhưng ứng dụng không tự động nạp lại KeyStore đã load trong memory. Một ứng dụng có thể tiếp tục dùng SSLContext cũ cho tới khi reload hoặc restart. Mount qua `subPath` không tự nhận cập nhật Secret theo cơ chế projected volume thông thường.
+Kubernetes updates Secret volume contents via eventual updates, yet applications do not automatically reload a KeyStore already loaded in memory. An application may continue using the old `SSLContext` until reloaded or restarted. Mounting via `subPath` does not receive automatic Secret updates under standard projected volume mechanics.
 
-Các cách triển khai rotation thường gặp:
+Common rotation deployment approaches:
 
-- Tạo Secret version mới, cập nhật Pod template và rolling deployment.
-- Dùng controller/sidecar báo thay đổi secret, sau đó ứng dụng reload SSLContext một cách an toàn.
-- Dùng certificate manager/CSI driver có cơ chế cập nhật file, kết hợp reload hoặc rollout rõ ràng.
+- Create a new Secret version, update the Pod template, and run a rolling deployment.
+- Use a controller/sidecar to signal secret changes, after which the application safely reloads `SSLContext`.
+- Use a certificate manager/CSI driver that updates files, paired with an explicit reload or rollout.
 
-Không coi việc Secret object đã cập nhật là bằng chứng mọi Pod đã sử dụng certificate mới. Cần theo dõi phiên bản đang chạy và xác minh handshake từ bên ngoài.
+Do not treat an updated Secret object as proof that every Pod is using the new certificate. Monitor running versions and verify handshakes externally.
 
-## 14. Deployment trên máy chủ và systemd
+## 14. Host and systemd deployments
 
-Với ứng dụng Java chạy trực tiếp trên VM hoặc máy chủ, có thể đặt keystore trong thư mục do service account quản lý, hoặc dùng systemd credentials nếu phiên bản systemd hỗ trợ. Cách cấp credential phải phù hợp với OS, quyền admin và cơ chế backup.
+For Java applications running directly on VMs or bare-metal servers, keystores can be placed in directories managed by the service account, or use systemd credentials if supported by the systemd version. Credential delivery must match the OS, admin privileges, and backup mechanisms.
 
-Ví dụ unit file rút gọn:
+Abbreviated unit file example:
 
 ```ini
 [Service]
@@ -463,253 +463,253 @@ ProtectHome=true
 ReadOnlyPaths=/etc/orders/tls
 ```
 
-`LoadCredential` chỉ khả dụng trên các phiên bản systemd hỗ trợ; cần kiểm tra phiên bản và quyền truy cập của credential source. Ứng dụng có thể đọc credential từ thư mục do systemd cung cấp, thay vì lấy password qua command line. Ví dụ unit cần được điều chỉnh theo filesystem và hardening policy thực tế.
+`LoadCredential` is only available on supported systemd versions; verify the version and access permissions of the credential source. The application can read the credential from the systemd-provided directory instead of taking passwords on the command line. Unit examples must be tailored to the actual filesystem and hardening policy.
 
-Không cấp quyền ghi rộng vào `/etc/orders/tls`. Nếu rotation yêu cầu cập nhật file, một agent được ủy quyền có thể ghi bản mới vào staging path, kiểm tra fingerprint/chain rồi atomic rename hoặc kích hoạt rollout theo runbook.
+Do not grant broad write permissions on `/etc/orders/tls`. If rotation requires updating the file, an authorized agent can write the new version to a staging path, verify fingerprint/chain, and atomically rename or trigger a rollout per runbook.
 
-## 15. Cấu hình TLS server và mTLS
+## 15. Configuring TLS servers and mTLS
 
-Keystore deployment thường gắn với TLS listener. Server phải trình certificate chain phù hợp và chứng minh sở hữu private key. Client phải kiểm tra trust chain và hostname. Với mTLS, hai phía còn xác minh certificate của nhau theo trust policy.
+Keystore deployments are typically tied to TLS listeners. Servers must present an appropriate certificate chain and prove private key ownership. Clients must verify the trust chain and hostname. In mTLS, both sides also verify each other's certificates per trust policy.
 
-| Vai trò | Keystore | Truststore |
+| Role | Keystore | Truststore |
 |---|---|---|
-| HTTPS server không yêu cầu client cert | Certificate/private key server | Có thể không cần custom truststore |
-| HTTPS server yêu cầu mTLS | Certificate/private key server | CA được phép cấp client certificate |
-| HTTPS client thông thường | Không cần nếu không có client authentication | CA được phép cấp server certificate |
-| HTTPS client dùng mTLS | Certificate/private key client | CA được phép cấp server certificate |
+| HTTPS server without client certs | Server certificate/private key | Custom truststore may not be needed |
+| HTTPS server requiring mTLS | Server certificate/private key | CAs permitted to issue client certificates |
+| Standard HTTPS client | Not needed without client authentication | CAs permitted to issue server certificates |
+| HTTPS client using mTLS | Client certificate/private key | CAs permitted to issue server certificates |
 
-Phải kiểm tra SAN của certificate server khớp hostname mà client truy cập. Một truststore có CA hợp lệ không làm certificate sai hostname trở thành hợp lệ. Tương tự, certificate còn hạn nhưng đã bị thu hồi hoặc có EKU không phù hợp vẫn phải bị từ chối theo policy.
+Verify that the server certificate's SAN matches the hostname accessed by clients. A truststore containing a valid CA does not make a certificate with the wrong hostname valid. Similarly, an unexpired certificate that has been revoked or lacks the right EKU must still be rejected per policy.
 
-Không tắt hostname verification hoặc dùng trust-all manager trong production. Nếu cần private CA, cài đúng CA certificate vào truststore thay vì bỏ kiểm tra certificate.
+Never disable hostname verification or use a trust-all manager in production. If a private CA is needed, install the right CA certificate into the truststore rather than skipping certificate verification.
 
-## 16. Startup validation và readiness
+## 16. Startup validation and readiness
 
-Ứng dụng nên phát hiện sớm lỗi KeyStore trước khi nhận traffic. Startup validation có thể kiểm tra:
+Applications should detect KeyStore errors early before receiving traffic. Startup validation can verify:
 
-- File/token truy cập được và loại KeyStore đúng.
-- Secret reference/version tồn tại và password load thành công.
-- Alias được cấu hình tồn tại và là private key entry khi cần.
-- Certificate chain có certificate phù hợp, đúng SAN/EKU và còn thời hạn theo policy.
-- Private key tương ứng có thể thực hiện một phép ký thử hoặc thao tác kiểm tra được phê duyệt.
-- Truststore có trust anchor dự kiến và không chứa CA ngoài policy.
-- Secret version, certificate serial/fingerprint và key version khớp deployment manifest.
+- The file/token is accessible and the KeyStore type is accurate.
+- The secret reference/version exists and the password loads successfully.
+- The configured alias exists and is a private key entry when required.
+- The certificate chain contains the right certificate, valid SAN/EKU, and is within policy validity period.
+- The corresponding private key can perform a test signature or approved check operation.
+- The truststore contains expected trust anchors and no unapproved CAs.
+- Secret version, certificate serial/fingerprint, and key version match the deployment manifest.
 
-Readiness probe chỉ nên báo ready sau khi TLS context và key material cần thiết đã được nạp. Liveness probe không nên phụ thuộc vào việc secret manager tạm thời chậm nếu ứng dụng đã khởi động an toàn và có thể tiếp tục phục vụ. Phân biệt lỗi cấu hình vĩnh viễn với lỗi dependency tạm thời để tránh restart loop.
+Readiness probes should report ready only after the TLS context and necessary key material are loaded. Liveness probes should not fail on temporary secret manager slowness if the application already started safely and can continue serving. Distinguish permanent configuration errors from transient dependency errors to avoid restart loops.
 
-Không log password hoặc encoded private key khi startup validation thất bại. Log nên có secret reference, alias, certificate serial/fingerprint, provider và mã lỗi đã được làm sạch.
+Never log passwords or encoded private keys when startup validation fails. Logs should include sanitized secret reference, alias, certificate serial/fingerprint, provider, and error code.
 
-## 17. Rotation và certificate renewal trong deployment
+## 17. Rotation and certificate renewal in deployment
 
-Rotation có thể thay private key, certificate hoặc cả hai. Renewal có thể cấp certificate mới trên cùng key pair nếu policy cho phép; khi private key bị compromise, cần key pair mới. Lịch rotation nên được quyết định theo cryptoperiod, mức rủi ro, yêu cầu CA, sự kiện compromise và khả năng vận hành.
+Rotation may replace the private key, the certificate, or both. Renewal can issue a new certificate for the same key pair if policy allows; when a private key is compromised, a new key pair is required. Rotation schedules should be driven by cryptoperiod, risk level, CA requirements, compromise events, and operational capability.
 
-Một quy trình rotation có kiểm soát:
+A controlled rotation workflow:
 
-1. Tạo key version mới trong HSM hoặc tạo keystore mới ở provisioning environment.
-2. Gửi CSR và hoàn tất xác minh/approval với CA.
-3. Kiểm tra certificate mới: SAN, issuer, validity, KU/EKU, chain và public key mapping.
-4. Lưu keystore mới dưới secret version mới; cập nhật metadata inventory.
-5. Triển khai canary hoặc rolling update, bảo đảm workload có thể nạp file và credential.
-6. Xác minh TLS handshake, mTLS và các client phụ thuộc.
-7. Theo dõi lỗi, latency, certificate serial và secret version đang hoạt động.
-8. Hoàn tất rollout; giữ overlap theo thời gian cần thiết.
-9. Thu hồi certificate cũ nếu cần và theo dõi CRL/OCSP propagation.
-10. Hủy private key cũ sau khi xử lý dependency, backup, retention và yêu cầu xác minh lịch sử.
+1. Generate a new key version inside the HSM or create a new keystore in the provisioning environment.
+2. Submit CSR and complete CA verification/approvals.
+3. Verify the new certificate: SAN, issuer, validity, KU/EKU, chain, and public key mapping.
+4. Store the new keystore under a new secret version; update inventory metadata.
+5. Perform canary or rolling deployment, ensuring workloads can load the file and credentials.
+6. Verify TLS handshakes, mTLS, and dependent clients.
+7. Monitor errors, latency, certificate serials, and active secret versions.
+8. Complete rollout; maintain overlap for the necessary duration.
+9. Revoke the old certificate if required and monitor CRL/OCSP propagation.
+10. Destroy the old private key after addressing dependencies, backups, retention, and historical verification needs.
 
 ```mermaid
 flowchart TD
-    A[Phát hiện đến hạn hoặc yêu cầu rotation] --> B[Tạo key pair/version mới]
-    B --> C[CSR và CA issuance]
-    C --> D[Kiểm tra certificate và chain]
-    D --> E[Đưa keystore vào secret version mới]
-    E --> F[Rolling deployment hoặc reload]
-    F --> G{Tất cả workload handshake thành công?}
-    G -->|Không| H[Giữ phiên bản cũ và điều tra]
+    A[Expiration approaching or rotation requested] --> B[Generate new key pair/version]
+    B --> C[CSR and CA issuance]
+    C --> D[Inspect certificate and chain]
+    D --> E[Place keystore in new secret version]
+    E --> F[Rolling deployment or reload]
+    F --> G{All workload handshakes succeed?}
+    G -->|No| H[Keep old version and investigate]
     H --> F
-    G -->|Có| I[Hoàn tất cutover và theo dõi]
-    I --> J[Revoke/retire certificate cũ nếu cần]
-    J --> K[Đánh giá backup và dependency trước destruction]
+    G -->|Yes| I[Complete cutover and monitor]
+    I --> J[Revoke/retire old certificate if needed]
+    J --> K[Assess backups and dependencies before destruction]
 ```
 
-Không xóa keystore cũ ngay sau khi deploy bản mới. Một số dữ liệu, chữ ký lịch sử hoặc client cũ có thể còn phụ thuộc private key/certificate trước đó. Với signing key, public key/certificate cũ có thể cần giữ để verify chữ ký đã tạo. Với encryption key, dữ liệu cũ có thể cần decrypt. Thời điểm destruction phải dựa trên dependency inventory và policy.
+Do not delete the old keystore immediately after deploying the new version. Some data, historical signatures, or legacy clients may still depend on the prior private key/certificate. For signing keys, old public keys/certificates may be needed to verify previously created signatures. For encryption keys, old data may require decryption. Destruction timing must be based on dependency inventory and policy.
 
-### 17.1. Blue/green và rolling deployment
+### 17.1. Blue/green and rolling deployments
 
-Rolling deployment giúp thay từng nhóm instance để duy trì availability. Blue/green có thể giữ hai phiên bản song song trong giai đoạn chuyển tiếp. Cả hai cách cần bảo đảm certificate mới đã được tin cậy bởi client, truststore có CA cần thiết và mọi endpoint có thể phục vụ đúng chain.
+Rolling deployments replace instance groups gradually to preserve availability. Blue/green deployments can keep both versions side by side during transition. Both approaches must ensure the new certificate is trusted by clients, truststores contain the necessary CAs, and every endpoint serves the right chain.
 
-Nếu certificate pinning được sử dụng, phải cập nhật pin hoặc có backup pin trước cutover. Nếu CA intermediate thay đổi, cần kiểm tra chain và trust store của client cũ. Với mTLS, server và client có thể cần overlap trust policy để hai thế hệ certificate giao tiếp trong giai đoạn migration.
+If certificate pinning is used, update pins or have backup pins ready before cutover. If intermediate CAs change, verify chains and trust stores on legacy clients. For mTLS, servers and clients may need overlapping trust policies so two certificate generations can communicate during migration.
 
-## 18. Reload KeyStore an toàn
+## 18. Safe KeyStore reloading
 
-Nhiều ứng dụng chỉ nạp KeyStore một lần khi khởi động. Thay file trên disk không tự thay private key hoặc certificate đang nằm trong `SSLContext`, `KeyManager` hay connection pool. Cần có cơ chế reload được thiết kế rõ.
+Many applications load the KeyStore only once at startup. Replacing a file on disk does not automatically update the private key or certificate sitting inside an `SSLContext`, `KeyManager`, or connection pool. An explicit reload mechanism must be designed.
 
-Một mô hình reload:
+A reload pattern:
 
-1. Phát hiện secret version mới.
-2. Nạp keystore/truststore mới vào object độc lập.
-3. Kiểm tra alias, key entry, certificate, chain, expiry và trust policy.
-4. Tạo `KeyManagerFactory`, `TrustManagerFactory` và `SSLContext` mới.
-5. Chạy health check hoặc handshake thử tới endpoint kiểm thử.
-6. Atomically chuyển reference của ứng dụng sang SSLContext mới.
-7. Cho connection cũ drain theo timeout; tạo connection mới bằng context mới.
-8. Ghi audit và metric xác nhận phiên bản đang hoạt động.
+1. Detect the new secret version.
+2. Load the new keystore/truststore into an independent object.
+3. Verify alias, key entry, certificate, chain, expiration, and trust policy.
+4. Create new `KeyManagerFactory`, `TrustManagerFactory`, and `SSLContext`.
+5. Run a health check or test handshake against a test endpoint.
+6. Atomically swap the application's reference to the new `SSLContext`.
+7. Let old connections drain per timeout; create new connections using the new context.
+8. Record audit logs and metrics confirming the active version.
 
-Không thay đổi object `SSLContext` đang được nhiều thread dùng bằng cách mutate tùy tiện. Có thể dùng immutable context mới và `AtomicReference` để chuyển phiên bản. Việc thay context không tự thay certificate trên mọi connection đã mở; TLS session, connection pool và long-lived connection cần được xử lý theo policy.
+Never mutate an `SSLContext` object currently used by multiple threads arbitrarily. Build a new immutable context and use `AtomicReference` to swap versions. Replacing the context does not automatically replace certificates on already-open connections; TLS sessions, connection pools, and long-lived connections must be handled per policy.
 
-## 19. Truststore rotation và CA rollover
+## 19. Truststore rotation and CA rollover
 
-Truststore rotation có thể liên quan tới việc thêm CA mới, thay intermediate hoặc loại bỏ root CA không còn tin cậy. Đây là thay đổi trust boundary, có thể ảnh hưởng mọi kết nối TLS của ứng dụng.
+Truststore rotation can involve adding a new CA, changing intermediates, or removing an untrusted root CA. This alters the trust boundary and can affect all TLS connections in the application.
 
-Một quy trình CA rollover an toàn thường gồm:
+A safe CA rollover workflow typically includes:
 
-- Xác định CA cũ, CA mới, các chain và client/server phụ thuộc.
-- Thêm trust anchor mới trước khi chuyển certificate server/client sang issuer mới.
-- Triển khai truststore mới tới workload và xác minh các kết nối vẫn thành công.
-- Chuyển dần certificate sang CA mới.
-- Theo dõi certificate cũ, CRL/OCSP và các client chưa cập nhật.
-- Loại trust anchor cũ sau khi không còn dependency hoặc khi có incident buộc phải loại bỏ.
+- Identify old CA, new CA, chains, and dependent clients/servers.
+- Add the new trust anchor before switching server/client certificates to the new issuer.
+- Deploy the new truststore to workloads and verify connections continue succeeding.
+- Gradually migrate certificates to the new CA.
+- Monitor old certificates, CRL/OCSP, and un-updated clients.
+- Remove the old trust anchor once no dependencies remain or when an incident forces removal.
 
-Không xóa CA cũ khỏi truststore trước khi các endpoint đã chuyển nếu không có kế hoạch outage được phê duyệt. Ngược lại, khi CA root/intermediate bị compromise, có thể phải loại bỏ trust khẩn cấp và chấp nhận ảnh hưởng dịch vụ theo incident response.
+Never remove an old CA from the truststore before endpoints have migrated unless an approved outage plan exists. Conversely, when a root/intermediate CA is compromised, emergency trust removal may be necessary, accepting service impact per incident response.
 
-## 20. Backup và recovery của keystore
+## 20. Keystore backup and recovery
 
-Backup keystore phải bảo vệ cả file và password/credential cần để mở nó. Backup file mà mất password có thể không dùng được; backup password mà không kiểm soát file cũng làm tăng khả năng truy cập trái phép. Cần tách quyền, mã hóa backup và kiểm thử restore.
+Keystore backups must protect both the file and the passwords/credentials needed to open it. Backing up a file while losing its password can make it unusable; backing up passwords without controlling file access increases unauthorized access risk. Separate permissions, encrypt backups, and test restoration.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ backup key còn cần cho decrypt, verify, recovery hoặc yêu cầu retention.
-- Mã hóa backup và lưu trong storage độc lập với workload chính.
-- Giới hạn quyền đọc, tải xuống, restore và xóa backup.
-- Bảo vệ backup password/KEK riêng và có quorum khi cần.
-- Ghi inventory liên kết file, key ID/version, certificate serial và checksum.
-- Kiểm thử restore trong môi trường cô lập; xác minh alias, key entry, chain và khả năng sử dụng.
-- Giữ backup theo retention policy; xử lý legal hold và destruction riêng.
-- Không copy production keystore sang môi trường test để thuận tiện.
+- Back up only keys still needed for decryption, verification, recovery, or retention requirements.
+- Encrypt backups and store them in storage independent from primary workloads.
+- Restrict permissions to read, download, restore, and delete backups.
+- Protect backup passwords/KEKs separately and use quorum when needed.
+- Maintain inventory linking files, key IDs/versions, certificate serials, and checksums.
+- Test restoration in an isolated environment; verify aliases, key entries, chains, and usability.
+- Retain backups per retention policy; handle legal holds and destruction separately.
+- Never copy production keystores to test environments for convenience.
 
-Với PKCS11/HSM, backup/restore thường là cơ chế vendor-specific, có thể cần security domain, backup appliance, quorum hoặc wrapped backup package. Không giả định export private key là cách backup hợp lệ. Với secret manager, kiểm tra replication, version history, deletion recovery window và quyền khôi phục theo tài liệu provider.
+With PKCS11/HSM, backup/restore is typically a vendor-specific mechanism that may require a security domain, backup appliance, quorum, or wrapped backup package. Do not assume exporting private keys is a valid backup method. With secret managers, inspect replication, version history, deletion recovery windows, and restoration permissions in the provider documentation.
 
-## 21. Thu hồi và xử lý khi keystore bị lộ
+## 21. Revocation and handling exposed keystores
 
-Nếu file keystore hoặc password bị lộ, phải xem xét cả private key material và quyền sử dụng. Chỉ xóa file trên máy chủ không làm key pair cũ mất hiệu lực. Nếu private key có thể đã bị sao chép, cần chặn sử dụng, tạo key pair mới, cấp certificate mới, thu hồi certificate cũ và đánh giá dữ liệu/chữ ký phụ thuộc.
+If a keystore file or password is exposed, evaluate both private key material and usage permissions. Merely deleting the file on a host does not invalidate the old key pair. If the private key may have been copied, block usage, generate a new key pair, issue a new certificate, revoke the old certificate, and assess dependent data/signatures.
 
-Runbook sự cố nên bao gồm:
+An incident runbook should include:
 
-1. Xác định secret version, alias, key ID, certificate serial/fingerprint và phạm vi deployment.
-2. Thu hồi credential/identity có quyền đọc hoặc dùng keystore.
-3. Cô lập workload hoặc chặn thao tác ký/giải mã theo mức độ sự cố.
-4. Tạo key pair mới trong security boundary phù hợp.
-5. Cấp certificate mới và triển khai theo quy trình khẩn cấp.
-6. Revoke certificate cũ và kiểm tra CRL/OCSP/trust propagation.
-7. Rà soát image, registry, Git history, backup, snapshot, logs và support bundle.
-8. Giữ bằng chứng cần thiết cho điều tra; không xóa dấu vết trước khi được phép.
-9. Xử lý backup/replica và destruction của key cũ theo incident policy.
-10. Ghi audit, nguyên nhân gốc và hành động ngăn tái diễn.
+1. Identify secret version, alias, key ID, certificate serial/fingerprint, and deployment scope.
+2. Revoke credentials/identities permitted to read or use the keystore.
+3. Isolate workloads or block signing/decryption operations per incident severity.
+4. Generate a new key pair within an appropriate security boundary.
+5. Issue a new certificate and deploy via emergency procedures.
+6. Revoke the old certificate and verify CRL/OCSP/trust propagation.
+7. Audit images, registries, Git history, backups, snapshots, logs, and support bundles.
+8. Preserve evidence needed for investigation; do not destroy traces before authorized.
+9. Handle backups/replicas and destruction of the old key per incident policy.
+10. Document audit records, root cause, and preventive actions.
 
-Nếu chỉ password bị lộ nhưng file không bị lộ, mức độ ảnh hưởng vẫn cần đánh giá theo khả năng truy cập file và provider. Nếu private key đã lộ, đổi password trên cùng keystore không tạo ra key pair mới và không khắc phục compromise.
+If only the password was exposed while the file was not, assess impact based on file access exposure and provider behavior. If the private key was exposed, changing the password on the same keystore does not generate a new key pair and does not remediate the compromise.
 
-## 22. Giám sát và audit
+## 22. Monitoring and auditing
 
-Deployment cần có khả năng trả lời phiên bản keystore nào đang được workload sử dụng và certificate nào đang được trình bày. Các trường giám sát hữu ích:
+Deployments must be able to answer which keystore version is active on each workload and which certificate is being presented. Useful monitoring fields:
 
-| Metric/event | Ý nghĩa |
+| Metric/event | Meaning |
 |---|---|
-| Secret version loaded | Phiên bản secret đang hoạt động trên từng instance |
-| KeyStore load success/failure | Phát hiện lỗi file, password hoặc provider |
-| Active certificate serial/fingerprint | Đối chiếu certificate đang được triển khai |
-| Certificate expiry days | Cảnh báo trước khi certificate hết hạn |
-| TLS handshake failure | Phát hiện chain, hostname, trust hoặc key mismatch |
-| Trust validation failure | Phát hiện CA/chain không được chấp nhận |
-| Rotation rollout progress | Theo dõi số instance đã cập nhật |
-| HSM operation errors/latency | Theo dõi PKCS11/KMS khi dùng key handle |
-| Secret access audit | Xác định workload/person nào đã truy cập secret |
-| Keystore file permission drift | Phát hiện quyền hoặc owner bị thay đổi |
+| Secret version loaded | Active secret version on each instance |
+| KeyStore load success/failure | Detects file, password, or provider errors |
+| Active certificate serial/fingerprint | Cross-checks the deployed certificate |
+| Certificate expiry days | Alerts before certificates expire |
+| TLS handshake failure | Detects chain, hostname, trust, or key mismatches |
+| Trust validation failure | Detects unaccepted CAs/chains |
+| Rotation rollout progress | Tracks how many instances have updated |
+| HSM operation errors/latency | Monitors PKCS11/KMS when using key handles |
+| Secret access audit | Identifies which workload/person accessed secrets |
+| Keystore file permission drift | Detects altered permissions or owners |
 
-Log chỉ nên chứa metadata cần thiết: secret reference, alias, serial, fingerprint, provider, key version và error code đã được làm sạch. Không log password, PIN, private key, encoded key bytes hoặc toàn bộ secret payload.
+Logs should contain only necessary metadata: secret reference, alias, serial, fingerprint, provider, key version, and sanitized error code. Never log passwords, PINs, private keys, encoded key bytes, or full secret payloads.
 
-## 23. Cấu hình TLS qua system properties
+## 23. Configuring TLS via system properties
 
-Java hỗ trợ một số system property như `javax.net.ssl.keyStore`, `javax.net.ssl.keyStoreType`, `javax.net.ssl.trustStore` và các property liên quan. Chúng có thể tiện cho ứng dụng đơn giản nhưng cần thận trọng:
+Java supports system properties such as `javax.net.ssl.keyStore`, `javax.net.ssl.keyStoreType`, `javax.net.ssl.trustStore`, and related properties. These can be convenient for simple applications but require caution:
 
-- Property là cấu hình ở phạm vi JVM và có thể ảnh hưởng nhiều thư viện.
-- Password đặt qua `javax.net.ssl.keyStorePassword` có thể lộ trong process arguments hoặc diagnostic output nếu truyền trên command line.
-- Một cấu hình global khó đáp ứng nhiều trust domain hoặc nhiều client với policy khác nhau.
-- Thay system property sau khi SSLContext đã khởi tạo không bảo đảm context đang dùng được cập nhật.
+- Properties are JVM-wide settings and can affect multiple libraries.
+- Passwords set via `javax.net.ssl.keyStorePassword` can leak in process arguments or diagnostic outputs if passed on the command line.
+- One global configuration cannot easily serve multiple trust domains or multiple clients with distinct policies.
+- Changing system properties after `SSLContext` initialization does not guarantee active contexts update.
 
-Với ứng dụng phức tạp, nên nạp KeyStore rõ ràng và tạo SSLContext riêng cho từng trust domain hoặc use case. Nếu dùng system property, lấy giá trị qua secret channel được bảo vệ và kiểm tra hành vi của thư viện sử dụng JSSE.
+For complex applications, explicitly load KeyStores and create separate `SSLContext` instances per trust domain or use case. If using system properties, obtain values through a protected secret channel and inspect how libraries using JSSE behave.
 
-## 24. Tình huống thực tế: triển khai mTLS cho dịch vụ Orders
+## 24. Real-world scenario: deploying mTLS for the Orders service
 
-Một dịch vụ `orders` chạy ba replica trên Kubernetes và cần mTLS tới `inventory`. Ban đầu nhóm đóng gói `orders-client.p12` cùng password vào image. Khi image được đẩy lên registry và dùng ở staging, cùng một private key xuất hiện ở nhiều môi trường.
+An `orders` service runs three replicas on Kubernetes and needs mTLS to `inventory`. Initially, the team packaged `orders-client.p12` along with its password into the image. When the image was pushed to the registry and used in staging, the exact same private key appeared across multiple environments.
 
-Nhóm chuyển sang cấp certificate riêng cho từng environment. CA nội bộ xác minh workload identity, cấp certificate client có SAN/identity phù hợp và lưu private key theo policy. Secret provisioning tạo Secret version `orders-client-v7`; Pod mount keystore read-only vào `/run/secrets/tls`. Password được cấp riêng qua external secret integration và chỉ service account của `orders` có quyền đọc. Truststore chứa CA nội bộ được cập nhật qua một version riêng.
+The team switched to issuing separate certificates per environment. An internal CA verified workload identity, issued a client certificate with the proper SAN/identity, and stored the private key per policy. Secret provisioning created Secret version `orders-client-v7`; Pods mounted the keystore read-only at `/run/secrets/tls`. Passwords were delivered separately via external secret integration, readable solely by the `orders` service account. The truststore holding the internal CA was updated under its own version.
 
-Java service nạp PKCS12, kiểm tra alias `orders-mtls-v7`, khởi tạo KeyManagerFactory và TrustManagerFactory, rồi tạo SSLContext. Readiness chỉ thành công sau khi load và kiểm tra certificate. Monitoring ghi secret version, serial và ngày hết hạn, không ghi password.
+The Java service loaded PKCS12, verified alias `orders-mtls-v7`, initialized `KeyManagerFactory` and `TrustManagerFactory`, and constructed `SSLContext`. Readiness succeeded only after loading and validating the certificate. Monitoring logged secret version, serial, and expiration date without logging passwords.
 
-Khi certificate sắp hết hạn, nhóm tạo key pair và certificate mới, provision Secret version `v8`, cập nhật Pod template để rolling deployment. Họ kiểm tra handshake từ cả ba replica, sau đó thu hồi certificate cũ khi không còn client phụ thuộc. Private key cũ được xử lý theo backup/retention policy và destruction runbook. Image registry không chứa file keystore; staging có key riêng.
+When the certificate approached expiration, the team generated a new key pair and certificate, provisioned Secret version `v8`, and updated the Pod template for a rolling deployment. They verified handshakes from all three replicas, then revoked the old certificate once no dependent clients remained. The old private key was handled per backup/retention policy and the destruction runbook. Image registries contained no keystore files; staging held its own separate keys.
 
-## 25. Các lỗi thường gặp khi triển khai
+## 25. Common deployment mistakes
 
-- **Đóng gói production keystore vào image:** mọi bản image, cache và registry có thể trở thành bản sao key.
-- **Commit password trong cấu hình:** secret có thể tồn tại lâu trong Git history và bản clone.
-- **Dùng chung key giữa môi trường:** compromise staging có thể ảnh hưởng production.
-- **Nhầm keystore với truststore:** ứng dụng có thể thiếu private key hoặc tin sai CA.
-- **Không khai báo rõ type:** runtime/provider khác nhau có thể diễn giải định dạng không như dự kiến.
-- **Không kiểm tra alias:** ứng dụng có thể dùng nhầm certificate hoặc không tìm thấy private key.
-- **Mở quyền file quá rộng:** user khác trong host/container có thể đọc keystore.
-- **Dùng Base64 như encryption:** Kubernetes Secret được encode không có nghĩa dữ liệu đã mã hóa at rest.
-- **Cập nhật Secret nhưng không reload:** Pod vẫn tiếp tục dùng SSLContext/certificate cũ.
-- **Dùng `subPath` và mong file tự cập nhật:** projected Secret update không hoạt động như mong đợi với kiểu mount này.
-- **Tắt hostname verification:** mở đường cho MITM dù certificate chain có thể hợp lệ.
-- **Trust-all manager:** bỏ qua chính sách tin cậy để chữa lỗi tạm thời.
-- **Không kiểm tra backup:** bản keystore cũ vẫn có thể được phục hồi hoặc sử dụng.
-- **Đổi password nhưng giữ private key đã compromise:** key pair cũ vẫn bị lộ.
-- **Xóa key cũ ngay sau rotation:** dữ liệu lịch sử hoặc chữ ký cũ có thể không còn xử lý được.
-- **Không theo dõi certificate expiry:** hết hạn có thể làm gián đoạn TLS hoặc API.
-- **Không xác minh mọi replica:** một số instance có thể vẫn trình certificate cũ sau rollout.
+- **Packaging production keystores into images:** every image, cache, and registry becomes a key copy.
+- **Committing passwords in configuration:** secrets persist long-term in Git history and clones.
+- **Sharing keys across environments:** a staging compromise can impact production.
+- **Confusing keystore with truststore:** applications may lack private keys or trust the wrong CA.
+- **Not explicitly declaring type:** different runtimes/providers may interpret formats unexpectedly.
+- **Not checking aliases:** applications may use the wrong certificate or fail to find the private key.
+- **Overly broad file permissions:** other users on the host/container can read the keystore.
+- **Treating Base64 as encryption:** an encoded Kubernetes Secret does not mean data is encrypted at rest.
+- **Updating a Secret without reloading:** Pods continue using the old `SSLContext`/certificate.
+- **Using `subPath` and expecting automatic file updates:** projected Secret updates do not work as expected with this mount type.
+- **Disabling hostname verification:** opens the door to MITM even when certificate chains are valid.
+- **Trust-all managers:** bypasses trust policies as a temporary workaround.
+- **Not auditing backups:** old keystore copies can still be restored or used.
+- **Changing passwords while keeping a compromised private key:** the old key pair remains exposed.
+- **Deleting old keys immediately after rotation:** historical data or old signatures can become unreadable/unverifiable.
+- **Not monitoring certificate expiration:** expirations can disrupt TLS or APIs.
+- **Not verifying all replicas:** some instances may still present old certificates after rollout.
 
-## 26. Checklist trước khi đưa KeyStore vào production
+## 26. Pre-production KeyStore checklist
 
-- [ ] Đã xác định mục đích: TLS server, mTLS client, signing, trust hay use case khác.
-- [ ] Đã chọn rõ PKCS12, JKS, PKCS11 hoặc provider phù hợp.
-- [ ] Đã tách identity keystore khỏi truststore theo đúng vai trò.
-- [ ] Key pair/certificate thuộc đúng environment và workload.
-- [ ] Private key được cấp qua secret manager, HSM hoặc cơ chế runtime được phê duyệt.
-- [ ] Không có keystore/password trong Git, Docker image, build layer hoặc artifact không được phép.
-- [ ] Password/PIN được cấp riêng qua secret channel; không hardcode hoặc log.
-- [ ] File nằm ngoài web root, mount read-only và có owner/mode/ACL phù hợp.
-- [ ] Đường dẫn, symlink, alias và secret version được xác minh khi startup.
-- [ ] Certificate chain, SAN, KU/EKU, validity và fingerprint được kiểm tra.
-- [ ] Truststore chỉ chứa CA/anchor được phê duyệt và có kiểm soát integrity.
-- [ ] TLS hostname verification được bật; không có trust-all manager.
-- [ ] Readiness chỉ thành công sau khi KeyStore và TLS context sẵn sàng.
-- [ ] Có quy trình rotation, renewal, reload và rollback.
-- [ ] Mọi replica được xác minh đã nạp phiên bản mới.
-- [ ] Có cảnh báo expiry, TLS failures, secret access và permission drift.
-- [ ] Backup được mã hóa, phân quyền và kiểm thử restore.
-- [ ] Có quy trình revoke, incident response và destruction cho key cũ.
-- [ ] Inventory liên kết secret reference, key version, alias, serial, owner và expiry.
-- [ ] Audit evidence không chứa private key, password, PIN hoặc recovery share.
+- [ ] Purpose identified: TLS server, mTLS client, signing, trust, or other use case.
+- [ ] Explicitly chosen PKCS12, JKS, PKCS11, or appropriate provider.
+- [ ] Identity keystore separated from truststore according to respective roles.
+- [ ] Key pair/certificate belong to the right environment and workload.
+- [ ] Private keys delivered via secret manager, HSM, or approved runtime mechanism.
+- [ ] No keystores/passwords in Git, Docker images, build layers, or unauthorized artifacts.
+- [ ] Passwords/PINs delivered separately via secret channels; never hardcoded or logged.
+- [ ] Files kept outside web roots, mounted read-only, with proper owner/mode/ACL.
+- [ ] Paths, symlinks, aliases, and secret versions verified at startup.
+- [ ] Certificate chain, SAN, KU/EKU, validity, and fingerprint validated.
+- [ ] Truststore contains only approved CAs/anchors with integrity controls.
+- [ ] TLS hostname verification enabled; no trust-all managers present.
+- [ ] Readiness succeeds only after KeyStore and TLS context are ready.
+- [ ] Procedures exist for rotation, renewal, reload, and rollback.
+- [ ] Every replica verified to have loaded the new version.
+- [ ] Alerts configured for expiration, TLS failures, secret access, and permission drift.
+- [ ] Backups encrypted, access-controlled, and restore-tested.
+- [ ] Procedures exist for revocation, incident response, and destruction of old keys.
+- [ ] Inventory links secret reference, key version, alias, serial, owner, and expiration.
+- [ ] Audit evidence contains no private keys, passwords, PINs, or recovery shares.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-check questions
 
-1. Keystore và truststore khác nhau như thế nào trong TLS server và TLS client?
-2. Vì sao PKCS12 thường phù hợp với file-based deployment hiện đại?
-3. Khi nào nên dùng PKCS11/HSM thay cho file PKCS12?
-4. Vì sao private key không nên được copy vào Docker image hoặc Git repository?
-5. Base64 trong Kubernetes Secret có bảo vệ dữ liệu như encryption không?
-6. Tại sao cần RBAC, encryption at rest và audit cho Kubernetes Secret?
-7. Store password và key password có vai trò gì? Vì sao cần kiểm tra semantics của provider?
-8. Vì sao environment variable không luôn là nơi lưu secret tốt nhất?
-9. `KeyStore.load(InputStream, password)` và `KeyStore.load(null, pin)` khác nhau trong PKCS12 và PKCS11 ra sao?
-10. Vì sao phải kiểm tra alias và `isKeyEntry` trước khi lấy private key?
-11. `KeyManagerFactory` và `TrustManagerFactory` nhận những loại KeyStore nào?
-12. Vì sao truststore cần bảo vệ tính toàn vẹn dù thường chỉ chứa public certificate?
-13. Tại sao thay file keystore trên disk không tự cập nhật SSLContext đang chạy?
-14. Vì sao Kubernetes Secret mount qua `subPath` cần được xem xét riêng khi rotation?
-15. Khi nào cần rolling restart và khi nào có thể reload SSLContext an toàn?
-16. Vì sao phải giữ overlap giữa certificate cũ và mới trong một số lần rotation?
-17. Khi private key bị compromise, tại sao chỉ đổi store password là chưa đủ?
-18. Những dependency nào cần kiểm tra trước khi destruction private key cũ?
-19. Cần theo dõi những metric nào để biết mọi replica đã dùng certificate mới?
-20. Backup keystore cần bảo vệ file, password và recovery path như thế nào?
+1. How do keystore and truststore differ in a TLS server and a TLS client?
+2. Why is PKCS12 generally suitable for modern file-based deployments?
+3. When should PKCS11/HSM be used instead of a PKCS12 file?
+4. Why should private keys never be copied into Docker images or Git repositories?
+5. Does Base64 in a Kubernetes Secret protect data like encryption?
+6. Why are RBAC, encryption at rest, and auditing required for Kubernetes Secrets?
+7. What roles do store passwords and key passwords serve? Why must provider semantics be verified?
+8. Why are environment variables not always the best place to store secrets?
+9. How do `KeyStore.load(InputStream, password)` and `KeyStore.load(null, pin)` differ in PKCS12 and PKCS11?
+10. Why must alias existence and `isKeyEntry` be checked before retrieving a private key?
+11. Which KeyStore types do `KeyManagerFactory` and `TrustManagerFactory` accept?
+12. Why does a truststore require integrity protection even though it typically holds only public certificates?
+13. Why does replacing a keystore file on disk not automatically update a running `SSLContext`?
+14. Why do Kubernetes Secrets mounted via `subPath` require special attention during rotation?
+15. When is a rolling restart needed and when can `SSLContext` be reloaded safely?
+16. Why must an overlap between old and new certificates be maintained during certain rotations?
+17. When a private key is compromised, why is changing only the store password insufficient?
+18. Which dependencies must be checked before destroying an old private key?
+19. Which metrics should be monitored to confirm all replicas are using the new certificate?
+20. How must keystore backups protect files, passwords, and recovery paths?
 
-Quản lý KeyStore trong deployment là một phần của vận hành vòng đời khóa. Khi private key được cấp đúng lúc, đúng workload, qua secret channel có kiểm soát; khi ứng dụng xác minh alias, certificate và trust policy; và khi rotation, backup, revoke cùng destruction có bằng chứng rõ ràng, hệ thống Java có thể sử dụng KeyStore an toàn mà vẫn duy trì khả năng triển khai và phục hồi dịch vụ.
+Managing KeyStore in deployment is part of operating the key lifecycle. When private keys are provisioned at the right time, to the right workload, through a controlled secret channel; when applications verify aliases, certificates, and trust policies; and when rotation, backup, revocation, and destruction have clear evidence, Java systems can use KeyStore securely while maintaining deployability and service recoverability.

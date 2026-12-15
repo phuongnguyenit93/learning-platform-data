@@ -1,238 +1,238 @@
-# Time synchronization — Đặc tả yêu cầu đồng bộ thời gian cho giám sát và phát hiện
+# Time synchronization — Specifying time synchronization requirements for monitoring and detection
 
-## 1. Vì sao đồng bộ thời gian là yêu cầu bảo mật?
+## 1. Why is time synchronization a security requirement?
 
-Một hệ thống có thể ghi đủ log nhưng vẫn khó phát hiện tấn công nếu các máy ghi nhận thời gian khác nhau. Đồng bộ thời gian tạo mốc tham chiếu để đối chiếu đăng nhập, thay đổi quyền, truy cập dữ liệu và phản ứng sự cố. Trong thiết kế yêu cầu bảo mật, mục tiêu là chuyển rủi ro về thời gian thành điều kiện đo được và tiêu chí kiểm thử cụ thể.
+A system may record plenty of logs yet still fail to detect attacks if machines record timestamps differently. Time synchronization establishes a reference frame to reconcile logins, privilege changes, data accesses, and incident responses. In security requirements design, the goal is turning timing risks into measurable conditions and concrete test criteria.
 
-Trong phạm vi module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, yêu cầu không dừng ở câu “các máy phải đồng bộ NTP”. Cần chỉ rõ thành phần nào phải đồng bộ, nguồn nào được tin cậy, sai lệch bao nhiêu là chấp nhận được, cách phát hiện mất đồng bộ và hành vi khi không thể tin thời gian của một thành phần.
+Within module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, requirements do not stop at "machines must sync NTP." Specify which components must sync, which sources are trusted, how much skew is acceptable, how loss of sync is detected, and behavior when a component's time cannot be trusted.
 
-Ví dụ, một cuộc tấn công diễn ra theo trình tự thực tế:
+For example, an attack proceeds in real sequence:
 
-1. Kẻ tấn công đăng nhập vào tài khoản nhân viên.
-2. Tài khoản đó được cấp thêm quyền.
-3. Một lượng lớn hồ sơ được xuất ra ngoài.
+1. Attacker logs into an employee account.
+2. That account receives additional privileges.
+3. Large numbers of records are exported externally.
 
-Nếu máy cấp quyền chạy nhanh hơn máy xuất dữ liệu bốn phút, màn hình điều tra có thể hiển thị việc xuất hồ sơ trước khi quyền được cấp. Một rule chỉ ghép sự kiện trong cửa sổ hai phút có thể bỏ sót chuỗi này.
+If the privilege-granting host runs four minutes ahead of the data-export host, investigation screens may show records exported before privileges were granted. A rule correlating events within a two-minute window may miss the chain entirely.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Liên kết rủi ro lệch giờ với yêu cầu xác thực, logging, detection và phục hồi.
-- Phân biệt thời điểm sự kiện, thời điểm tiếp nhận và thời gian dùng để đo khoảng kéo dài.
-- Viết yêu cầu có phạm vi, ngưỡng, độ mới của phép đo, chủ sở hữu và bằng chứng nghiệm thu.
-- Xây dựng kiểm thử lệch giờ, mất nguồn giờ, chỉnh đồng hồ và phục hồi.
+- Link clock-skew risks to authentication, logging, detection, and recovery requirements.
+- Distinguish event time, ingestion time, and duration-measuring clocks.
+- Write requirements specifying scope, thresholds, measurement freshness, owners, and acceptance evidence.
+- Construct tests for clock skew, lost time sources, clock adjustments, and recovery.
 
-Các giá trị số trong bài là giả định cho một hệ thống minh họa, không phải ngưỡng bắt buộc áp dụng cho mọi sản phẩm hoặc tiêu chuẩn.
+Numeric values in this lesson are assumptions for an illustrative system, not mandatory thresholds for every product or standard.
 
-## 2. Các khái niệm cần thống nhất
+## 2. Concepts to align on
 
-### 2.1. Giờ đồng hồ và đồng hồ đơn điệu
+### 2.1. Wall clock and monotonic clock
 
-**Giờ đồng hồ — wall clock** thể hiện thời gian lịch, chẳng hạn `2026-11-27T08:15:30.250Z`. Giá trị này có thể thay đổi khi đồng bộ, khi quản trị viên chỉnh giờ hoặc khi môi trường ảo hóa điều chỉnh đồng hồ. Nó phù hợp để gắn thời điểm cho sự kiện và đối chiếu giữa các hệ thống.
+**Wall clock** expresses calendar time, such as `2026-11-27T08:15:30.250Z`. This value can shift during sync, admin clock adjustments, or virtualization clock adjustments. It suits timestamping events and cross-system correlation.
 
-**Đồng hồ đơn điệu — monotonic clock** phục vụ đo thời gian đã trôi qua trong phạm vi mà nền tảng bảo đảm. Nó thường phù hợp hơn cho timeout, thời lượng xử lý và backoff vì không phụ thuộc thao tác chỉnh giờ lịch. Cần xác nhận hành vi khi suspend, resume hoặc khởi động lại theo nền tảng cụ thể; không so trực tiếp một giá trị đơn điệu giữa hai máy hoặc qua hai lần khởi động.
+**Monotonic clock** measures elapsed duration within platform-guaranteed bounds. It usually suits timeouts, processing durations, and backoffs because calendar adjustments do not alter it. Verify behavior across suspend, resume, or reboots per platform; never compare raw monotonic values across two hosts or across reboots.
 
-Một yêu cầu có thể viết:
+A requirement might state:
 
-> Audit event phải có timestamp UTC để đối chiếu giữa các hệ thống. Việc đo thời lượng nội bộ phải dùng nguồn thời gian phù hợp với nền tảng, không bị kéo dài hoặc rút ngắn ngoài thiết kế bởi thao tác chỉnh giờ lịch.
+> Audit events must carry UTC timestamps for cross-system reconciliation. Internal duration measurements must use a platform-appropriate time source that is neither stretched nor shortened beyond design by calendar clock adjustments.
 
-### 2.2. Offset, drift và độ không chắc chắn
+### 2.2. Offset, drift, and uncertainty
 
-Trong bài này, **offset** là chênh lệch giữa giờ máy và giờ tham chiếu tại cùng thời điểm:
+In this lesson, **offset** is the difference between a machine's clock and reference time at the same instant:
 
 ```text
-offset = thời_gian_máy - thời_gian_tham_chiếu
+offset = machine_time - reference_time
 ```
 
-Offset dương nghĩa là máy chạy trước; offset âm nghĩa là máy chạy sau. Nếu máy hiển thị `08:15:33` khi tham chiếu là `08:15:30`, offset là `+3 giây`.
+Positive offset means the machine runs ahead; negative offset means behind. If the machine displays `08:15:33` when reference is `08:15:30`, offset is `+3 seconds`.
 
-**Drift** mô tả mức đồng hồ tự lệch thêm theo thời gian. Một máy vừa đồng bộ đúng vẫn có thể sai dần khi mất nguồn tham chiếu. Nếu tốc độ lệch được ước lượng là 40 phần triệu và được coi là ổn định, sau hai giờ mức lệch tăng thêm xấp xỉ:
+**Drift** describes how a clock diverges further over time. A freshly synced machine gradually drifts once its reference disappears. If drift rate is estimated at 40 parts per million and assumed steady, after two hours additional skew reaches approximately:
 
 ```text
-40 × 10^-6 × 7.200 giây = 0,288 giây
+40 × 10^-6 × 7,200 seconds = 0.288 seconds
 ```
 
-Đây là phép ước lượng minh họa, không phải bảo đảm cho phần cứng thực tế. Khởi động lại, thay đổi môi trường hoặc chỉnh giờ có thể làm mô hình mất hiệu lực.
+This is an illustrative estimate, not a hardware guarantee. Reboots, environmental shifts, or clock steps can invalidate the model.
 
-Phép đo offset có **độ không chắc chắn**, do độ trễ mạng, bất đối xứng đường truyền và chất lượng tham chiếu. Một điều kiện nghiệm thu bảo thủ có thể là:
+Offset measurements carry **uncertainty** from network latency, path asymmetry, and reference quality. A conservative acceptance condition may be:
 
 ```text
-|offset_ước_lượng| + biên_không_chắc_chắn ≤ ngân_sách_sai_lệch
+|estimated_offset| + uncertainty_bound ≤ skew_budget
 ```
 
-Chỉ dùng điều kiện này khi phương pháp đo cung cấp biên sai số có ý nghĩa đã được xác định. Một đại lượng độ phân tán thống kê không tự động trở thành biên sai số bảo đảm. Nếu công cụ chỉ cung cấp ước lượng, yêu cầu phải ghi rõ mức tin cậy và giới hạn của bằng chứng.
+Use this condition only when the measurement method provides a meaningfully defined error bound. Statistical dispersion alone does not automatically become a guaranteed error bound. If tools supply only estimates, requirements must record confidence levels and evidence limits.
 
-### 2.3. Độ phân giải khác độ chính xác
+### 2.3. Resolution differs from accuracy
 
-| Khái niệm | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| Độ phân giải | Timestamp biểu diễn đến mức nào? | Có ba chữ số phần giây |
-| Độ chính xác | Timestamp gần thời gian tham chiếu đến đâu? | Nằm trong ngân sách sai lệch 1 giây |
-| Định dạng và múi giờ | Hai bên có hiểu cùng một mốc không? | Chuỗi UTC có hậu tố `Z` |
+| Concept | Question | Example |
+|---|---|---|
+| Resolution | To what precision is the timestamp represented? | Has three fractional-second digits |
+| Accuracy | How close is the timestamp to reference time? | Within a 1-second skew budget |
+| Format and timezone | Do both sides interpret the same instant? | UTC string ending in `Z` |
 
-Timestamp biểu diễn mili giây vẫn có thể sai vài phút. Hậu tố `Z` thể hiện cách biểu diễn theo UTC, không chứng minh máy đã đồng bộ.
+Millisecond-formatted timestamps can still be off by minutes. The `Z` suffix shows UTC representation, not that the machine is synchronized.
 
-Lưu UTC giúp tránh nhầm múi giờ trong pipeline. Giao diện có thể chuyển sang giờ địa phương nhưng cần hiển thị rõ múi giờ và giữ giá trị gốc để đối chiếu. Chuẩn hóa định dạng không sửa được một đồng hồ đang chạy sai.
+Storing UTC avoids timezone confusion in pipelines. UIs can convert to local time while clearly labeling time zones and retaining raw values for reconciliation. Format normalization cannot fix a wrong clock.
 
-## 3. Từ mô hình đe dọa đến yêu cầu
+## 3. From threat model to requirements
 
-Các tài sản cần bảo vệ gồm tính đúng đắn của timeline, hiệu lực kiểm soát dựa trên thời gian, khả năng phát hiện tấn công và độ tin cậy của bằng chứng sự cố.
+Assets to protect include timeline accuracy, validity of time-based controls, attack detection capability, and reliability of incident evidence.
 
-| Rủi ro hoặc tình huống | Hậu quả | Hướng đặc tả |
-| --- | --- | --- |
-| Máy ứng dụng lệch so với máy xác thực | Kiểm tra thời hạn thông tin xác thực không nhất quán | Ngân sách sai lệch cho thành phần quyết định thời hạn |
-| Các nguồn log lệch nhau | Rule tương quan bỏ sót hoặc ghép nhầm | Ngưỡng sai lệch gắn với cửa sổ detection |
-| Tác nhân trái quyền chỉnh giờ hoặc đổi nguồn | Timeline bị thao túng, kiểm soát thời gian suy yếu | Giới hạn quyền, audit và cảnh báo thay đổi |
-| Nguồn tham chiếu sai hoặc bị can thiệp | Nhiều máy cùng đồng bộ một giờ sai | Bảo vệ nguồn và đối chiếu đủ độc lập |
-| Mất kết nối nguồn giờ | Độ lệch tăng dần nhưng trạng thái vẫn xanh | Giới hạn tuổi phép đo, tuổi đồng bộ và trạng thái suy giảm |
-| Khởi động, resume hoặc phục hồi snapshot | Timestamp nhảy, dữ liệu cũ xuất hiện lại | Kiểm tra sức khỏe thời gian trước tác vụ nhạy cảm |
-| Pipeline giám sát mất metric | Không phân biệt được khỏe với không còn quan sát | TTL dữ liệu và kiểm tra mất tín hiệu ngoài pipeline |
+| Risk or scenario | Consequence | Specification direction |
+|---|---|---|
+| App host skewed vs. auth host | Inconsistent credential expiration checks | Skew budgets for expiration-deciding components |
+| Log sources skewed relative to each other | Correlation rules miss or mis-join events | Skew thresholds tied to detection windows |
+| Unauthorized actor alters clock or source | Manipulated timelines, weakened time controls | Restricted permissions, auditing, and change alerts |
+| Reference source wrong or tampered | Multiple hosts sync to one wrong time | Protect sources and sufficiently independent cross-checks |
+| Lost connectivity to time source | Skew grows while status stays green | Measurement age limits, sync age limits, and degraded states |
+| Reboot, resume, or snapshot restore | Timestamps jump, old data reappears | Time health checks prior to sensitive operations |
+| Monitoring pipeline drops metrics | Cannot tell healthy from unobservable | Data TTLs and out-of-pipeline loss checks |
 
-**Các máy đồng ý với nhau chưa đủ để khẳng định giờ đúng.** Nếu chúng cùng phụ thuộc một nguồn sai, sai lệch nội bộ vẫn có thể rất nhỏ. Kiến trúc cần nêu nguồn gốc tin cậy và mức độc lập thực tế giữa các tham chiếu; nhiều địa chỉ máy chủ chưa chắc tương đương nhiều miền lỗi độc lập.
+**Hosts agreeing with each other does not prove time is accurate.** If all depend on one faulty source, internal spread remains tiny. Architecture must identify trusted origins and real independence across references; multiple server addresses do not guarantee independent failure domains.
 
-Đồng bộ giờ cũng không chứng minh một log là xác thực. Quyền ghi, đường truyền, nơi lưu trữ và khả năng phát hiện sửa đổi log vẫn cần yêu cầu riêng.
+Time sync also does not prove a log is authentic. Write permissions, transport, storage, and tamper detection still need separate requirements.
 
-## 4. Phạm vi và trách nhiệm kiến trúc
+## 4. Architectural scope and responsibilities
 
-Trước khi chọn ngưỡng, cần xác định các thành phần có quyết định bảo mật phụ thuộc thời gian:
+Before selecting thresholds, identify components whose security decisions depend on time:
 
-- Dịch vụ danh tính, gateway và ứng dụng kiểm tra thời hạn thông tin xác thực.
-- Máy ứng dụng, cơ sở dữ liệu và hàng đợi phát sinh audit event.
-- Bộ thu log, pipeline, kho lưu trữ và engine tương quan.
-- Máy quản trị, nền tảng ảo hóa và lớp cung cấp giờ cho workload.
-- Công cụ điều tra, lịch chạy và hệ thống phục hồi sử dụng timestamp.
+- Identity services, gateways, and applications checking credential validity periods.
+- Application hosts, databases, and queues emitting audit events.
+- Log collectors, pipelines, storage, and correlation engines.
+- Management hosts, virtualization layers, and workload time-delivery layers.
+- Investigation tools, schedulers, and recovery systems relying on timestamps.
 
-Mô hình trách nhiệm có thể mô tả như sau:
+A responsibility model can be depicted as:
 
 ```text
-Nguồn giờ được phê duyệt
+Approved time source
           |
           v
-Cơ chế phân phối / đồng bộ của nền tảng
+Platform distribution / synchronization mechanism
           |
           v
-Host hoặc môi trường chạy workload
+Host or workload runtime environment
           |
-          +--> Ứng dụng ghi event_time và định danh nguồn
+          +--> Applications log event_time and source ID
           |
-          +--> Đo offset, độ mới và trạng thái nguồn
+          +--> Measure offset, freshness, and source status
                               |
                               v
-                   Giám sát sức khỏe thời gian
+                    Time health monitoring
                               |
                               v
-                   Cảnh báo + xử lý + phục hồi
+                    Alerting + handling + recovery
 ```
 
-Đây là kiến trúc logic, không bắt buộc phải có máy chủ thời gian nội bộ. Với hạ tầng được quản lý, phải xác định phần nhà cung cấp bảo đảm và phần đội ứng dụng tự quan sát.
+This is a logical architecture rather than mandating internal time servers. On managed infrastructure, clarify what providers guarantee vs. what application teams observe independently.
 
-Container thường nhận giờ từ host hoặc nền tảng. Cài thêm một tiến trình trong từng container không mặc nhiên tạo ra đồng hồ độc lập đáng tin hơn. Cần xác nhận cơ chế thực tế và giao trách nhiệm cho đúng lớp.
+Containers usually inherit time from hosts or platforms. Running an extra daemon inside every container does not automatically yield a more trustworthy independent clock. Confirm actual mechanisms and assign accountability to the right layer.
 
-| Chủ thể | Trách nhiệm chính |
-| --- | --- |
-| Đội nền tảng | Nguồn giờ, cấu hình đồng bộ, sức khỏe host và quyền chỉnh giờ |
-| Đội ứng dụng | Chọn loại đồng hồ, ghi timestamp/correlation ID, xử lý trạng thái suy giảm |
-| Đội detection/SOC | Rule có xét độ lệch và đến muộn, cảnh báo chất lượng, điều tra timeline |
-| Chủ sở hữu yêu cầu bảo mật | Phê duyệt ngân sách sai lệch, ngoại lệ và tiêu chí nghiệm thu |
+| Entity | Primary responsibility |
+|---|---|
+| Platform team | Time sources, sync configuration, host health, and clock-adjustment permissions |
+| Application team | Selecting clock types, recording timestamps/correlation IDs, handling degraded states |
+| Detection/SOC team | Rules accounting for skew and lateness, quality alerts, timeline investigation |
+| Security requirement owner | Approving skew budgets, exceptions, and acceptance criteria |
 
-Một yêu cầu cần có một đầu mối chịu trách nhiệm nghiệm thu, kể cả khi nhiều đội cùng triển khai.
+Requirements need a single acceptance lead even when multiple teams collaborate on implementation.
 
-## 5. Chọn ngân sách sai lệch theo rủi ro
+## 5. Selecting skew budgets by risk
 
-### 5.1. Gắn với cửa sổ detection
+### 5.1. Tying to detection windows
 
-Giả sử rule liên kết việc tăng quyền với xuất dữ liệu trong hai phút. Nếu chênh lệch đồng hồ giữa hai nguồn lên đến vài phút, rule không còn thực thi đúng ý định.
+Suppose a rule links privilege escalation with data export within two minutes. If clock skew between the two sources spans minutes, the rule stops working as intended.
 
-Nếu A và B đều có biên sai lệch tối đa 1 giây so với cùng tham chiếu đủ tin cậy, chênh lệch giữa hai máy có thể đến 2 giây:
+If A and B each hold a max error bound of 1 second against the same trusted reference, skew between the two hosts can reach 2 seconds:
 
 ```text
-biên_sai_lệch_giữa_A_và_B ≤ biên_A + biên_B
+skew_bound_between_A_and_B ≤ bound_A + bound_B
 ```
 
-Không dùng ngưỡng của một máy như ngưỡng giữa mọi cặp máy. Ngoài sai lệch đồng hồ, cần tính thời gian phát sinh log, vận chuyển, xử lý và chính sách đến muộn. Những đại lượng này không cùng bản chất và cần được quan sát riêng.
+Never apply a single-host bound as the bound between every pair of hosts. Beyond clock skew, account for log generation, transport, processing, and late-arrival policies. These quantities differ in nature and require separate observation.
 
-### 5.2. Gắn với xác thực và chống phát lại
+### 5.2. Tying to authentication and replay protection
 
-Dung sai khi kiểm tra thời hạn thông tin xác thực cần xuất phát từ ngân sách sai lệch và yêu cầu nghiệp vụ. Tăng dung sai có thể kéo dài khoảng chấp nhận quá thời hạn danh nghĩa; nó không khắc phục nguyên nhân lệch giờ.
+Tolerances on credential expiration checks must derive from skew budgets and business needs. Widening tolerances extends acceptance windows past nominal expirations; it does not fix clock-skew root causes.
 
-Yêu cầu phải nêu người quyết định dung sai, thành phần áp dụng và hành vi tại ranh giới. Không tự động tăng dung sai khi mất nguồn giờ.
+Requirements must name who approves tolerances, where they apply, and exact boundary behavior. Never automatically widen tolerances when time sources vanish.
 
-Đồng hồ chính xác hỗ trợ kiểm soát chống phát lại dựa trên thời gian. Tùy giao thức, vẫn có thể cần nonce, định danh duy nhất hoặc trạng thái đã sử dụng; đồng bộ thời gian không thay thế chúng.
+Accurate clocks aid time-based anti-replay controls. Depending on protocols, nonces, unique identifiers, or used-state tracking may still be necessary; time synchronization does not replace them.
 
-### 5.3. Phân biệt tỷ lệ vận hành với điều kiện an toàn
+### 5.3. Distinguishing operational percentages from safety conditions
 
-“99,9% mẫu nằm trong 1 giây” không tương đương “mọi thành phần nhạy cảm luôn nằm trong 1 giây”. Nếu dùng tỷ lệ, cần quy định mẫu số: số mẫu đo, số phút vận hành hay số workload.
+"99.9% of samples within 1 second" does not equal "all sensitive components are always within 1 second." If using percentages, specify denominators: measured samples, operational minutes, or workloads.
 
-Mẫu thiếu phải được báo riêng; không được loại bỏ rồi tuyên bố toàn hệ thống khỏe. Với tác vụ có giới hạn chặt, phải có điều kiện cho phép thực hiện và hành vi khi vi phạm. Kiểm tra định kỳ chỉ cung cấp bằng chứng tại thời điểm đo, không bảo đảm đồng hồ không thay đổi giữa hai mẫu.
+Missing samples must be reported separately rather than dropped to claim system-wide health. For tightly bounded operations, define execution preconditions and violation behaviors. Periodic checks prove state only at measurement moments, not that clocks stayed unchanged between samples.
 
-## 6. Bộ yêu cầu minh họa có thể kiểm chứng
+## 6. Illustrative verifiable requirement set
 
-### 6.1. Bối cảnh và định nghĩa trạng thái khỏe
+### 6.1. Context and healthy-state definitions
 
-Xét cổng quản trị có đăng nhập, thay đổi quyền và xuất hồ sơ. Rule tương quan dùng cửa sổ hai phút. Host chạy xác thực, cổng quản trị và pipeline audit thuộc nhóm quan trọng.
+Consider an admin portal with logins, privilege changes, and record exports. Correlation rules use two-minute windows. Hosts running authentication, the admin portal, and audit pipelines belong to the critical tier.
 
-Giả định thiết kế:
+Design assumptions:
 
-- Ngân sách sai lệch: 1 giây so với tham chiếu được phê duyệt, tính cả biên không chắc chắn.
-- Chu kỳ lấy mẫu sức khỏe: 30 giây; tuổi mẫu tối đa: 60 giây.
-- Biên không chắc chắn tối đa của phép đo: 100 mili giây.
-- Tuổi lần đồng bộ thành công gần nhất: không quá 300 giây.
-- Nguồn và phương pháp kiểm tra phải đáp ứng mức tin cậy đã được phê duyệt.
+- Skew budget: 1 second relative to approved reference, including uncertainty bound.
+- Health sampling cadence: 30 seconds; max sample age: 60 seconds.
+- Max measurement uncertainty bound: 100 milliseconds.
+- Age of last successful sync: no more than 300 seconds.
+- Sources and measurement methods must meet approved trust levels.
 
-Một host chỉ được đánh giá `healthy` khi đồng thời đạt tất cả điều kiện. `Degraded` biểu thị đã có bằng chứng vi phạm. `Unknown` biểu thị thiếu hoặc không tin được bằng chứng hiện tại; nó không đủ điều kiện khỏe.
+A host evaluates `healthy` only when all conditions pass simultaneously. `Degraded` indicates evidenced violation. `Unknown` indicates missing or untrustworthy current evidence; it does not qualify as healthy.
 
-Các con số cần được xác nhận là khả thi trên hạ tầng thật và đủ cho rủi ro nghiệp vụ trước khi đưa vào đặc tả chính thức.
+Numbers must be confirmed feasible on real infrastructure and adequate for business risk before finalizing formal specs.
 
-### 6.2. Yêu cầu, chủ sở hữu và bằng chứng
+### 6.2. Requirements, owners, and evidence
 
-| ID | Yêu cầu minh họa | Chủ sở hữu | Nghiệm thu |
-| --- | --- | --- | --- |
-| TIME-01 | Mọi host quan trọng phải dùng nguồn và cơ chế đồng bộ được duyệt; chỉ chủ thể được phân quyền mới được đổi cấu hình hoặc chỉnh giờ. | Nền tảng | Đối chiếu danh mục với cấu hình hiệu lực; thử thay đổi trái quyền phải bị từ chối và ghi nhận. |
-| TIME-02 | Mỗi host phải cung cấp mẫu sức khỏe mỗi 30 giây, gồm offset, biên không chắc chắn, thời điểm đo, nguồn tham chiếu và tuổi đồng bộ thành công. | Nền tảng | Kiểm tra từng host ở tải đại diện; đánh giá toàn bộ điều kiện mục 6.1, không chỉ trạng thái tiến trình. |
-| TIME-03 | Khi mẫu mới vi phạm điều kiện khỏe, host phải chuyển degraded trong chu kỳ đánh giá không quá 30 giây; khi tuổi mẫu vượt 60 giây hoặc bằng chứng không tin được, chuyển unknown trong cùng giới hạn đánh giá. | Nền tảng | Tiêm lệch giờ, độ không chắc chắn quá mức và mất mẫu; đo chuyển trạng thái bằng quan sát độc lập. |
-| TIME-04 | Hai mẫu liên tiếp vượt ngân sách 1 giây phải phát cảnh báo trong 120 giây từ lúc lỗi bắt đầu. Mẫu vượt 5 giây hoặc mất tín hiệu quá 60 giây phải phát cảnh báo trong 60 giây từ khi điều kiện tương ứng phát sinh. | Detection | Ghi nhận thời điểm tiêm lỗi, lấy mẫu, kích hoạt và nhận cảnh báo bằng tham chiếu độc lập. |
-| TIME-05 | Audit đăng nhập, thay đổi quyền và xuất hồ sơ phải có event_time UTC, event_id, định danh nguồn và tham chiếu chất lượng thời gian. Bộ tiếp nhận phải thêm ingested_at. | Ứng dụng | Kiểm tra schema và mẫu từng loại; timestamp gốc được giữ khi có vấn đề thời gian. |
-| TIME-06 | Thay đổi nguồn, cấu hình đồng bộ và thao tác chỉnh giờ được nền tảng quan sát phải có audit gửi ra ngoài host. | Nền tảng | Tìm được tác nhân, kết quả, cấu hình trước/sau khi có thể cung cấp và thời điểm tiếp nhận độc lập. |
-| TIME-07 | Rule hai phút phải công bố cách xét sai lệch giữa nguồn, dung sai đến muộn và xử lý sự kiện không đáng tin; không âm thầm bỏ chúng. | Detection | Phát lại dữ liệu chuẩn với sai lệch và độ trễ; đối chiếu ghép chuỗi, cảnh báo chất lượng và nhánh đến muộn. |
-| TIME-08 | Tác vụ nhạy cảm phải tuân theo chính sách đã duyệt khi degraded/unknown; không tự nới thời hạn xác thực hoặc tắt audit để tiếp tục. | Ứng dụng | Tiêm từng trạng thái; kiểm tra quyết định cho phép, chặn hoặc xếp hàng theo từng loại tác vụ. |
-| TIME-09 | Sau khởi động, resume, phục hồi snapshot hoặc đồng bộ lại, cần ba mẫu liên tiếp đạt toàn bộ điều kiện để trở về healthy; mẫu lỗi hoặc thiếu phải đặt lại bộ đếm. | Nền tảng | Thử từng tình huống; có bằng chứng ba mẫu mới đạt trước khi khôi phục tác vụ phụ thuộc trạng thái. |
-| TIME-10 | Việc pipeline giám sát ngừng hoạt động phải được phát hiện bởi cơ chế kiểm tra sống nằm ngoài miền lỗi của pipeline đó. | Nền tảng | Dừng thu thập/xử lý; cơ chế bên ngoài vẫn thông báo mất khả năng quan sát theo TIME-04. |
+| ID | Illustrative requirement | Owner | Acceptance |
+|---|---|---|---|
+| TIME-01 | All critical hosts must use approved sources and sync mechanisms; only authorized principals may edit config or adjust clocks. | Platform | Reconcile inventory against active config; unauthorized change attempts are denied and audited. |
+| TIME-02 | Every host must emit health samples every 30 seconds, including offset, uncertainty bound, measurement time, reference source, and successful sync age. | Platform | Inspect every host under representative load; evaluate all Section 6.1 conditions, not just daemon liveness. |
+| TIME-03 | When a new sample violates healthy criteria, host transitions to degraded within an evaluation cycle ≤ 30 seconds; when sample age exceeds 60 seconds or evidence is untrusted, transition to unknown within the same bound. | Platform | Inject skew, excessive uncertainty, and dropped samples; verify transitions via independent observation. |
+| TIME-04 | Two consecutive samples exceeding the 1-second budget must emit an alert within 120 seconds from fault onset. Samples exceeding 5 seconds or signal loss over 60 seconds must alert within 60 seconds from when the condition arises. | Detection | Record fault-injection, sampling, trigger, and alert receipt timestamps using an independent reference. |
+| TIME-05 | Auth, privilege-change, and record-export audits must carry UTC `event_time`, `event_id`, source ID, and time-quality reference. Ingestion must append `ingested_at`. | Application | Inspect schemas and samples per type; original timestamps preserved when time issues occur. |
+| TIME-06 | Platform-observable source changes, sync config edits, and clock adjustments must emit off-host audits. | Platform | Locate actor, outcome, before/after config where available, and independent receipt time. |
+| TIME-07 | Two-minute rules must publish how inter-source skew, late-arrival tolerance, and untrusted-time events are handled rather than silently dropping them. | Detection | Replay reference datasets with skew and lag; verify sequence matching, quality alerts, and late branches. |
+| TIME-08 | Sensitive operations must follow approved policies when degraded/unknown; never relax auth lifetimes or disable audits to continue. | Application | Inject each state; verify allow, block, or queue decisions per operation category. |
+| TIME-09 | After reboot, resume, snapshot restore, or resync, require three consecutive passing samples to return to healthy; failed or missing samples reset the counter. | Platform | Test each scenario; confirm three fresh passing samples precede restoring time-dependent tasks. |
+| TIME-10 | Halts in the monitoring pipeline itself must be detected by liveness checks outside that pipeline's failure domain. | Platform | Stop collection/processing; external mechanism still reports observability loss per TIME-04. |
 
-Với TIME-04, “lúc lỗi bắt đầu” trong kiểm thử là lúc bộ kiểm thử độc lập ghi nhận điều kiện vượt ngưỡng, không phải lúc dashboard hiển thị. Với mất tín hiệu, điều kiện kích hoạt là khi tuổi mẫu vượt 60 giây; thời hạn cảnh báo được tính từ mốc đó.
+For TIME-04, "fault onset" in testing means when the independent test harness records threshold breach, not when a dashboard updates. For signal loss, the trigger arises when sample age crosses 60 seconds; alert deadlines run from that point.
 
-Ngân sách độ trễ cảnh báo phải tính cả chờ lấy mẫu, truyền metric, đánh giá và gửi thông báo. Các ngưỡng trên chỉ nhất quán nếu chu kỳ và độ trễ thực tế cho phép đạt thời hạn đầu cuối. Những vi phạm điều kiện khỏe khác, như tuổi đồng bộ quá 300 giây hoặc độ không chắc chắn quá mức, cần chính sách cảnh báo riêng trong triển khai chính thức; bảng này không mặc định chúng cùng thuộc nhánh vượt offset.
+Alert latency budgets must cover sample wait, metric transport, evaluation, and notification delivery. These thresholds stay consistent only if real cadences and delays permit meeting end-to-end deadlines. Other health violations—like sync age over 300 seconds or excessive uncertainty—need separate alert policies in formal deployments; this table does not lump them into the offset-breach branch by default.
 
-Nếu nền tảng không quan sát được thao tác chỉnh giờ hoặc không cung cấp phép đo đáp ứng yêu cầu, phải ghi nhận khoảng trống thiết kế. Không đánh dấu đạt bằng một trường có tên tương tự nhưng ý nghĩa khác.
+If platforms cannot observe manual clock steps or provide qualifying measurements, document the design gap. Never mark passing using a similarly named field with different semantics.
 
-### 6.3. Mẫu đặc tả cho một yêu cầu
+### 6.3. Specification template for a requirement
 
 ```text
 ID: TIME-03
-Rủi ro: R-TIME-02 — tương quan sai do timestamp không đáng tin
-Phạm vi: host xác thực, cổng quản trị, pipeline audit trong danh mục duyệt
+Risk: R-TIME-02 — wrong correlation due to untrusted timestamps
+Scope: auth hosts, admin portal, audit pipeline in approved catalog
 Healthy:
-  - Mẫu hợp lệ, tuổi mẫu không quá 60 giây
-  - |offset| + uncertainty không quá 1 giây
-  - uncertainty không quá 100 mili giây
-  - Lần đồng bộ thành công gần nhất không quá 300 giây
-Vi phạm:
-  - Có bằng chứng không đạt: degraded
-  - Thiếu hoặc không tin bằng chứng: unknown
-  - Cập nhật trạng thái theo chu kỳ đánh giá không quá 30 giây
-  - Truyền trạng thái cho detection và chính sách tác vụ nhạy cảm
-  - Giữ log, đánh dấu chất lượng, không sửa timestamp gốc
-Chủ sở hữu: đội nền tảng
-Phối hợp: đội ứng dụng và detection
-Kiểm thử: T-TIME-01, T-TIME-02, T-TIME-03, T-TIME-05
-Bằng chứng: cấu hình hiệu lực, chuỗi metric, trạng thái và kết quả thử
+  - Valid sample, age ≤ 60 seconds
+  - |offset| + uncertainty ≤ 1 second
+  - uncertainty ≤ 100 milliseconds
+  - Last successful sync ≤ 300 seconds ago
+Violation:
+  - Failing evidence present: degraded
+  - Evidence missing or untrusted: unknown
+  - Update state within evaluation cycle ≤ 30 seconds
+  - Propagate state to detection and sensitive-task policies
+  - Retain logs, flag quality, never overwrite original timestamps
+Owner: platform team
+Collaborators: application and detection teams
+Tests: T-TIME-01, T-TIME-02, T-TIME-03, T-TIME-05
+Evidence: active configuration, metric series, state transitions, and test outcomes
 ```
 
-Trong dự án thật, tên đội và danh mục host phải liên kết tới đối tượng thực tế có người chịu trách nhiệm.
+In real projects, team names and host catalogs must link to actual accountable entities.
 
-## 7. Timestamp trong logging và detection
+## 7. Timestamps in logging and detection
 
-### 7.1. Tách thời điểm sự kiện và thời điểm tiếp nhận
+### 7.1. Separating event time and ingestion time
 
-Ví dụ audit event sau khi bộ tiếp nhận bổ sung dữ liệu:
+Example audit event after ingestion enrichment:
 
 ```json
 {
@@ -253,177 +253,177 @@ Ví dụ audit event sau khi bộ tiếp nhận bổ sung dữ liệu:
 }
 ```
 
-`Event_time` do thành phần phát sự kiện ghi; `ingested_at` do bộ tiếp nhận bổ sung. Mẫu sức khỏe tham chiếu phải đủ mới. Các trường này cần kiểm soát nguồn gửi và quyền sửa; không tin nhãn `healthy` tùy ý do client cung cấp.
+`event_time` is recorded by the emitting component; `ingested_at` is added at ingestion. Referenced health samples must be sufficiently fresh. These fields require emitter validation and edit controls; never trust arbitrary `healthy` labels supplied by clients.
 
-Chênh lệch giữa hai timestamp có thể gợi ý chậm vận chuyển, nhưng còn chịu ảnh hưởng sai lệch của cả máy phát và máy thu. Giá trị âm không có nghĩa sự kiện “đến trước khi xảy ra”; nó có thể là dấu hiệu lệch giờ hoặc lỗi dữ liệu.
+The gap between both timestamps hints at transport lag, yet reflects clock errors of both emitter and receiver. Negative differences do not mean events "arrived before happening"; they can signal clock skew or data bugs.
 
-Không ghi đè `event_time` bằng `ingested_at` để dashboard trông đúng thứ tự. Nếu cần thời điểm hiệu chỉnh, lưu thành trường dẫn xuất riêng với phương pháp, phiên bản và mức không chắc chắn; luôn giữ timestamp gốc.
+Never overwrite `event_time` with `ingested_at` to make dashboards look properly ordered. If adjusted timestamps are needed, store them in a separate derived field with method, version, and uncertainty; always preserve original timestamps.
 
-### 7.2. Đồng bộ giờ không tạo thứ tự toàn cục
+### 7.2. Clock sync does not establish global total order
 
-Hai sự kiện cách nhau 200 mili giây không thể được xếp thứ tự chắc chắn chỉ bằng timestamp nếu mỗi nguồn có thể sai tới 1 giây. Có thể hình dung mỗi thời điểm là một khoảng:
-
-```text
-Sự kiện A: [timestamp_A - biên_A, timestamp_A + biên_A]
-Sự kiện B: [timestamp_B - biên_B, timestamp_B + biên_B]
-```
-
-Nếu hai khoảng chồng nhau, dữ liệu thời gian chưa đủ chứng minh thứ tự. Cần kết hợp correlation ID, quan hệ request/response, mã giao dịch và sequence theo nguồn.
-
-Sequence cần ghép với định danh nguồn và phiên chạy nếu nó đặt lại sau khởi động; nó không tự tạo thứ tự giữa mọi máy. Timeline điều tra phải phân biệt thứ tự hiển thị theo timestamp với quan hệ nhân quả đã có bằng chứng.
-
-### 7.3. Đặc tả sự kiện đến muộn
-
-Giả sử rule có cửa sổ hành vi hai phút và chấp nhận sự kiện vận chuyển chậm thêm 60 giây:
-
-- Cửa sổ hành vi xác định các sự kiện thuộc chuỗi cần phát hiện.
-- Dung sai đến muộn xác định engine chờ hoặc cập nhật kết quả đến khi nào.
-
-Khi mất mạng mười phút, dữ liệu phục hồi có thể vượt dung sai. Yêu cầu cần chỉ rõ sẽ tái xử lý, chuyển sang điều tra hồi cứu hay tạo cảnh báo chất lượng. Tăng cửa sổ hành vi chỉ để chứa log chậm có thể tạo ghép nhầm.
-
-Rule dùng thời điểm tiếp nhận có thể hữu ích khi giờ nguồn không đáng tin, nhưng kết quả thể hiện hành vi quan sát tại bộ tiếp nhận. Không được trình bày như trình tự thực tế đã được chứng minh.
-
-## 8. Bảo vệ nguồn giờ và quyền chỉnh thời gian
-
-Đường phân phối thời gian là một phụ thuộc bảo mật. Thiết kế cần bao gồm:
-
-1. **Nguồn và đường đi được phê duyệt:** xác định tham chiếu, cơ chế phân phối, miền lỗi và cách phát hiện nguồn bất thường.
-2. **Quyền tối thiểu:** giới hạn người có thể đổi nguồn, chính sách đồng bộ hoặc giờ hệ thống; ghi audit cho thay đổi và kết quả.
-3. **Bảo vệ tính xác thực của nguồn:** chọn cơ chế phù hợp với giao thức và nền tảng. Chỉ giới hạn địa chỉ mạng không tự chứng minh nguồn trả lời đáng tin.
-4. **Quan sát sai lệch:** theo dõi offset tăng mạnh, thay nguồn, chỉnh nhảy giờ và host ngừng cung cấp mẫu.
-5. **Đối chiếu đủ độc lập:** tránh để một nguồn hoặc một miền quản trị làm sai cả nguồn chính lẫn hệ thống kiểm tra.
-
-Nhiều nguồn có thể tăng khả năng chịu lỗi, nhưng cần đặc tả cách chọn nguồn, xử lý bất đồng và hành vi khi không xác định được nguồn đáng tin.
-
-Một nguồn được xác thực vẫn có thể báo giờ sai hoặc không còn truy cập được. Vì vậy bảo vệ đường truyền không thay thế giám sát độ chính xác, độ mới và độ sẵn sàng.
-
-Audit thay đổi thời gian nên được chuyển ra ngoài host theo giới hạn truyền log đã định. Nếu host bị kiểm soát hoàn toàn, log tự báo có thể không đầy đủ; đối chiếu từ nền tảng hoặc nguồn độc lập giúp giảm điểm mù.
-
-## 9. Suy giảm và phục hồi
-
-### 9.1. Mất nguồn không đồng nghĩa lập tức sai giờ
-
-Một máy có thể tiếp tục tương đối đúng sau khi mất nguồn. Khoảng thời gian này chỉ được chấp nhận nếu có mô hình lệch và bằng chứng còn đủ cho ngân sách yêu cầu. Không giữ trạng thái khỏe vô thời hạn dựa trên lần đồng bộ cũ.
-
-| Trạng thái | Ý nghĩa | Cách sử dụng trong detection |
-| --- | --- | --- |
-| healthy | Bằng chứng mới và đạt mọi điều kiện | Dùng timestamp trong giới hạn đã đặc tả |
-| degraded | Có bằng chứng vi phạm | Đánh dấu timeline, cảnh báo và áp dụng chính sách tác vụ |
-| unknown | Thiếu hoặc không tin được bằng chứng | Xử lý điểm mù; không coi là khỏe; giữ dữ liệu để điều tra |
-
-Nếu pipeline giám sát chết, chính nó không thể bảo đảm sẽ gửi cảnh báo. Cần cơ chế mất tín hiệu ngoài miền lỗi liên quan, với kênh thông báo còn hoạt động khi pipeline bị thử lỗi.
-
-### 9.2. Quyết định theo loại tác vụ
-
-Ví dụ chính sách cho cổng quản trị:
-
-- Tạm chặn cấp quyền quản trị mới khi thành phần quyết định ở trạng thái degraded hoặc unknown.
-- Tiếp tục ghi audit với nhãn chất lượng; nếu chưa chuyển được thì dùng cơ chế lưu đệm đã đặc tả.
-- Cho phép một số tra cứu ít nhạy cảm theo ngoại lệ được duyệt, có giới hạn và giám sát.
-- Nếu có truy cập khẩn cấp, đặc tả riêng người phê duyệt và audit; không ngầm bỏ kiểm tra thời hạn.
-
-Đó là lựa chọn của ví dụ. Chính sách thực tế phải cân bằng rủi ro an ninh và rủi ro gián đoạn theo chức năng, rồi được kiểm thử như đã phê duyệt.
-
-### 9.3. Khôi phục nhưng giữ dấu vết
-
-Quy trình xử lý nên yêu cầu:
-
-1. Xác định host, nguồn, phạm vi ảnh hưởng và khoảng thời gian nghi ngờ.
-2. Lưu cấu hình, metric và audit trước khi can thiệp nếu tình huống cho phép.
-3. Xác minh nguồn, chọn cách hiệu chỉnh phù hợp với nền tảng; đánh giá tác động chỉnh nhảy hoặc chỉnh dần.
-4. Xác nhận mẫu mới đạt điều kiện phục hồi; không chỉ kiểm tra tiến trình đang chạy.
-5. Đánh dấu dữ liệu trong khoảng ảnh hưởng, tái chạy detection cần thiết và ghi kết luận điều tra.
-
-Chỉnh giờ lùi có thể khiến timestamp lặp lại hoặc đảo thứ tự nhìn thấy. Không dùng timestamp đơn độc làm định danh duy nhất của audit event. Cần kiểm thử cả ảnh hưởng tới cache, lịch chạy, timeout và kiểm soát thời hạn.
-
-Hệ thống cũng cần quy định cách xử lý các điều chỉnh thời gian đặc biệt, chẳng hạn chính sách giây nhuận hoặc làm giãn hiệu chỉnh nếu nền tảng sử dụng. Các miền áp dụng chính sách khác nhau cần được đánh giá khả năng tạo chênh lệch tạm thời; không mặc định cùng biểu diễn UTC là đủ để loại rủi ro này.
-
-## 10. Ma trận kiểm thử nghiệm thu
-
-Thử thay đổi đồng hồ trong môi trường cô lập với dữ liệu giả và quyền hạ tầng phù hợp. Bộ kiểm thử phải có tham chiếu độc lập với đồng hồ bị tiêm lỗi; dùng chính đồng hồ đó để đo độ trễ cảnh báo sẽ làm sai bằng chứng.
-
-| Test ID | Điều kiện thử | Kết quả mong đợi | Truy vết |
-| --- | --- | --- | --- |
-| T-TIME-01 | Tạo offset dương và âm, ngay dưới/bằng/trên 1 giây sau khi cộng biên không chắc chắn. | Áp dụng đúng điều kiện ≤ 1 giây; vượt ngưỡng chuyển suy giảm; hai mẫu liên tiếp tạo cảnh báo đúng hạn. | TIME-02, 03, 04 |
-| T-TIME-02 | Ngắt nguồn giờ nhưng giữ đường metric; chờ tuổi đồng bộ vượt 300 giây. | Tuổi đồng bộ được phản ánh; không còn healthy khi điều kiện mất hiệu lực dù offset còn nhỏ. | TIME-02, 03 |
-| T-TIME-03 | Dừng gửi metric hoặc dừng pipeline giám sát trong các lượt riêng. | Quá tuổi mẫu chuyển unknown; cơ chế bên ngoài vẫn thông báo theo thời hạn. | TIME-03, 04, 10 |
-| T-TIME-04 | Thử đổi nguồn/chỉnh giờ bằng tài khoản trái quyền rồi bằng tài khoản được phép. | Lần trái quyền bị từ chối; lần hợp lệ có audit ngoài host và đủ dấu vết. | TIME-01, 06 |
-| T-TIME-05 | Khởi động, resume, phục hồi snapshot; chèn một mẫu lỗi giữa các mẫu đạt. | Bộ đếm đạt được đặt lại; chỉ khỏe sau ba mẫu mới liên tiếp; tác vụ theo đúng chính sách. | TIME-03, 08, 09 |
-| T-TIME-06 | Phát chuỗi đăng nhập → tăng quyền → xuất hồ sơ với sai lệch và vận chuyển chậm trong giới hạn cho phép. | Rule phát hiện đúng chuỗi; không ghép sự kiện của chủ thể khác; giữ timestamp gốc. | TIME-05, 07 |
-| T-TIME-07 | Cho event đến trễ vượt dung sai hoặc từ nguồn có chất lượng unknown. | Đi vào nhánh xử lý đến muộn/hồi cứu và thời gian không tin cậy; không bị bỏ im lặng. | TIME-05, 07 |
-| T-TIME-08 | Tạo offset vượt 5 giây trong khi đường cảnh báo còn hoạt động. | Cảnh báo đến trong 60 giây từ lúc lỗi được bộ kiểm thử độc lập ghi nhận. | TIME-04 |
-| T-TIME-09 | Cho nguồn chính và nguồn cùng phụ thuộc báo một giờ sai; tham chiếu kiểm tra độc lập vẫn đúng. | Phát hiện bất đồng hoặc hạ chất lượng; không kết luận khỏe chỉ vì nhiều nguồn đồng ý. | TIME-01, 02, 03 |
-| T-TIME-10 | Chỉnh giờ lịch tiến/lùi khi tác vụ có timeout; ở lượt khác làm biên không chắc chắn vượt 100 mili giây. | Thời lượng đúng theo cơ chế nền tảng; giữ timestamp gốc; phép đo quá bất định không được coi là khỏe. | TIME-02, 03, 05, 08 |
-
-Mỗi lượt thử cần giữ cấu hình, danh mục thành phần, phiên bản rule, thời điểm tiêm lỗi và kết quả. “Có log” chưa đủ để đạt; phải đúng trường dữ liệu, chuyển trạng thái, thời hạn và hành vi nghiệp vụ.
-
-Kiểm thử ranh giới cần xét quy tắc làm tròn. Dashboard hiển thị `1,0 giây` không chứng minh mẫu gốc `1,04 giây` đạt giới hạn `1 giây`.
-
-## 11. Truy vết qua vòng đời phát triển
-
-Chuỗi truy vết tối thiểu:
+Two events 200 milliseconds apart cannot be ordered with certainty by timestamps alone if each source may err by up to 1 second. Picture each timestamp as an interval:
 
 ```text
-Mục tiêu bảo mật
-  → Rủi ro thời gian
-  → Yêu cầu TIME-xx
-  → Quyết định kiến trúc và trách nhiệm triển khai
-  → Test T-TIME-xx
-  → Bằng chứng nghiệm thu
-  → Metric, cảnh báo và quy trình vận hành
+Event A: [timestamp_A - bound_A, timestamp_A + bound_A]
+Event B: [timestamp_B - bound_B, timestamp_B + bound_B]
 ```
 
-| Mục tiêu | Rủi ro | Yêu cầu | Thiết kế và kiểm chứng |
-| --- | --- | --- | --- |
-| Phát hiện xuất hồ sơ sau tăng quyền | Lệch timestamp làm bỏ sót liên kết hai phút | TIME-02, 05, 07 | Đồng bộ host; hai timestamp; rule có độ lệch/đến muộn; T-TIME-01, 06, 07 |
-| Giữ hiệu lực kiểm soát thời hạn | Đồng hồ sai nhưng tác vụ nhạy cảm tiếp tục | TIME-03, 08, 09 | Trạng thái sức khỏe đi vào quyết định nghiệp vụ; T-TIME-01, 05, 10 |
-| Giữ khả năng điều tra | Chỉnh giờ hoặc đổi nguồn không có dấu vết | TIME-01, 05, 06 | Quyền hạn chế; audit ngoài host; timestamp gốc và sequence; T-TIME-04, 06 |
-| Không mất quan sát âm thầm | Dashboard giữ màu xanh sau khi metric dừng | TIME-03, 04, 10 | TTL mẫu; unknown; kiểm tra ngoài miền lỗi; T-TIME-03 |
+If both intervals overlap, temporal data alone cannot prove ordering. Combine correlation IDs, request/response causality, transaction IDs, and per-source sequences.
 
-Khi đổi cửa sổ detection, cơ chế xác thực hoặc vùng triển khai, cần đánh giá lại ngân sách thời gian và test liên quan. Đồng bộ thời gian là yêu cầu cần được duy trì trong vận hành.
+Sequences must pair with source instance and boot/session IDs if they reset on restart; they do not establish ordering across arbitrary machines. Investigative timelines must distinguish display order by timestamp from evidenced causal order.
 
-Ngoại lệ phải có phạm vi, lý do, biện pháp bù, người phê duyệt và ngày hết hạn. Không xóa host chưa đáp ứng khỏi mẫu số chỉ để tăng tỷ lệ đạt.
+### 7.3. Specifying late-arriving events
 
-## 12. Những lỗi đặc tả thường gặp
+Suppose a rule uses a two-minute behavior window and accepts events delayed in transport up to 60 seconds:
 
-| Cách viết hoặc cách làm | Vấn đề | Cách cải thiện |
-| --- | --- | --- |
-| “Hệ thống phải dùng NTP.” | Nêu cơ chế, chưa nêu kết quả cần đạt | Thêm phạm vi, nguồn, ngân sách sai lệch, độ mới và kiểm thử |
-| “Log dùng UTC là đủ.” | Múi giờ đúng không chứng minh đồng hồ đúng | Đo sức khỏe và truyền chất lượng vào pipeline |
-| “Có ba nguồn nên tin cậy.” | Có thể cùng phụ thuộc một điểm sai | Nêu miền lỗi, cách đối chiếu và xử lý bất đồng |
-| “Tiến trình chạy là đã đồng bộ.” | Có thể sống nhưng không nhận được giờ mới | Kiểm tra offset, độ không chắc chắn và tuổi đồng bộ |
-| “Không có metric thì chưa có lỗi.” | Mất quan sát bị hiểu là khỏe | TTL, unknown và cảnh báo ngoài pipeline |
-| “Timestamp nhỏ hơn nghĩa là xảy ra trước.” | Khoảng sai số có thể chồng lấn | Kết hợp nhân quả, correlation ID và sequence theo nguồn |
-| “Tăng dung sai xác thực để hết lỗi.” | Mở rộng khoảng chấp nhận ngoài chủ đích | Sửa nguồn lệch giờ, phê duyệt dung sai theo rủi ro |
-| “Sửa timestamp cũ cho đúng thứ tự.” | Làm mất bằng chứng gốc | Giữ gốc, thêm dữ liệu dẫn xuất có phương pháp truy vết |
-| “Cảnh báo khi bất thường.” | Không thể nghiệm thu khách quan | Quy định ngưỡng, thời hạn đầu cuối và điều kiện phục hồi |
+- The behavior window defines which events belong to the target sequence.
+- Late-arrival tolerance defines how long the engine waits or updates results.
 
-## 13. Bài tập áp dụng
+During a ten-minute network outage, recovered data can exceed tolerance. Requirements must specify whether to reprocess, route to retroactive investigation, or emit quality alerts. Widening behavior windows merely to accommodate slow logs risks false joins.
 
-Một hệ thống có dịch vụ đăng nhập, cấp quyền và xuất báo cáo. Rule cần phát hiện người dùng xuất hơn 1.000 hồ sơ trong hai phút sau khi được cấp quyền mới. Hiện mỗi dịch vụ chỉ ghi một trường `timestamp`; một số host không có metric đồng bộ.
+Ingestion-time rules can help when source clocks are untrusted, yet results represent behavior observed at ingestion—never presented as proven actual event sequences.
 
-Hãy thực hiện:
+## 8. Protecting time sources and clock-edit permissions
 
-1. Nêu ba kịch bản rủi ro thời gian và ánh xạ tới mục tiêu detection hoặc xác thực.
-2. Chọn ngân sách sai lệch cho từng nhóm thành phần; giải thích sai lệch một máy và giữa hai nguồn.
-3. Viết năm yêu cầu có ID, phạm vi, ngưỡng, độ mới, hành vi suy giảm, chủ sở hữu và bằng chứng.
-4. Đề xuất schema giữ thời điểm phát sinh, tiếp nhận và dữ liệu đủ để điều tra host lệch giờ.
-5. Thiết kế test lệch dương/âm, mất metric, đến muộn và phục hồi snapshot.
-6. Chỉ rõ tác vụ cần tạm chặn khi thời gian không đủ tin cậy và tác vụ có thể tiếp tục theo ngoại lệ.
+Time distribution paths are a security dependency. Designs must include:
 
-Đáp án tốt cần giải thích vì sao ngưỡng phù hợp rủi ro, dữ liệu nào chứng minh đạt và ai xử lý khi bằng chứng không còn đáng tin. Chọn công cụ đồng bộ chỉ là một phần triển khai.
+1. **Approved sources and paths:** define references, distribution mechanisms, failure domains, and how anomalous sources are detected.
+2. **Least privilege:** restrict who can change sources, sync policies, or system clocks; audit edits and outcomes.
+3. **Source authenticity protection:** pick mechanisms suited to protocols and platforms. Network-address filtering alone does not prove replies come from trusted sources.
+4. **Skew observation:** watch sudden offset jumps, source switches, stepped clocks, and hosts stopping samples.
+5. **Sufficiently independent cross-checks:** prevent one source or administrative domain from corrupting both primary sources and checkers.
 
-## 14. Checklist chấp nhận yêu cầu
+Multiple sources improve fault tolerance, yet specify source selection, disagreement handling, and behavior when no trusted source can be identified.
 
-- Đã bao quát thành phần tạo sự kiện, quyết định thời hạn và tương quan log chưa?
-- Nguồn giờ, miền tin cậy, quyền cấu hình và đối chiếu có rõ ràng không?
-- Ngưỡng có đơn vị, biên không chắc chắn, tuổi mẫu và tuổi đồng bộ không?
-- Có phân biệt giờ lịch, thời lượng và thứ tự nhân quả không?
-- Timestamp gốc, thời điểm tiếp nhận và dữ liệu dẫn xuất có được giữ riêng không?
-- Rule có xử lý đến muộn, thời gian không tin cậy và tái xử lý không?
-- Mất metric có dẫn tới unknown thay vì giữ trạng thái khỏe không?
-- Cảnh báo có ngưỡng, thời hạn đầu cuối và tham chiếu độc lập khi thử không?
-- Tác vụ nhạy cảm và điều kiện phục hồi có được đặc tả cụ thể không?
-- Có liên kết rủi ro → yêu cầu → thiết kế → test → bằng chứng → chủ sở hữu không?
+An authenticated source can still serve wrong time or become unreachable. Transport protection therefore does not replace accuracy, freshness, and availability monitoring.
 
-Đồng bộ thời gian có giá trị bảo mật khi hệ thống chứng minh được mức sai lệch chấp nhận, nhận biết lúc bằng chứng mất hiệu lực và xử lý nhất quán trong logging, detection, xác thực và phục hồi.
+Clock-change audits should ship off-host within defined log-delivery bounds. If a host is fully compromised, self-reported logs may be incomplete; platform or independent-source checks help reduce blind spots.
+
+## 9. Degradation and recovery
+
+### 9.1. Losing a source does not immediately make clocks wrong
+
+A machine may stay relatively accurate after losing its time source. That interval is acceptable only if drift models and remaining evidence satisfy required budgets. Never hold `healthy` indefinitely based on stale syncs.
+
+| State | Meaning | Usage in detection |
+|---|---|---|
+| `healthy` | Fresh evidence meeting all criteria | Use timestamps within specified bounds |
+| `degraded` | Evidenced violation exists | Flag timelines, alert, and apply task policies |
+| `unknown` | Missing or untrusted evidence | Handle blind spots; never treat as healthy; retain data for investigation |
+
+If the monitoring pipeline dies, it cannot guarantee delivering alerts about itself. Require signal-loss detection outside its failure domain, using channels that remain functional during pipeline fault tests.
+
+### 9.2. Decisions by operation category
+
+Example policy for an admin portal:
+
+- Temporarily block new administrative privilege grants when decision-making components are `degraded` or `unknown`.
+- Keep writing audits with quality flags; if undeliverable, buffer under specified mechanics.
+- Permit selected low-sensitivity lookups under approved, bounded, monitored exceptions.
+- If emergency access exists, specify approvers and audits separately; never silently drop expiration checks.
+
+These are illustrative choices. Real policies must balance security risks against availability impacts per function, then verify as approved.
+
+### 9.3. Recovering while preserving trails
+
+Handling procedures should require:
+
+1. Identify affected hosts, sources, impact scope, and suspected timeframe.
+2. Capture configs, metrics, and audits before intervening if conditions allow.
+3. Verify sources, select platform-appropriate adjustments; weigh impacts of stepping vs. slewing clocks.
+4. Confirm fresh samples satisfy recovery conditions rather than merely checking daemon status.
+5. Tag data inside the affected span, rerun detection as needed, and record investigation conclusions.
+
+Stepping clocks backward can repeat timestamps or invert visible ordering. Never use bare timestamps alone as unique audit event IDs. Test impacts on caches, schedulers, timeouts, and expiration controls too.
+
+Systems must also define handling for special time adjustments, such as leap seconds or smearing if platforms use them. Domains applying differing policies must be assessed for temporary divergence; UTC formatting alone does not eliminate this risk.
+
+## 10. Acceptance test matrix
+
+Perform clock-modification tests in isolated environments with synthetic data and proper infrastructure permissions. Test harnesses must have a reference clock independent of the fault-injected clock; measuring alert latency using the broken clock invalidates evidence.
+
+| Test ID | Test condition | Expected outcome | Traceability |
+|---|---|---|---|
+| T-TIME-01 | Inject positive and negative offsets just below, at, and above 1 second after adding uncertainty bounds. | Enforces `≤ 1s` accurately; threshold breach enters degraded; two consecutive samples alert on time. | TIME-02, 03, 04 |
+| T-TIME-02 | Cut time source while keeping metric path; wait for sync age > 300s. | Sync age reflected; exits healthy once condition expires even while offset stays small. | TIME-02, 03 |
+| T-TIME-03 | Stop emitting metrics or halt monitoring pipeline in separate runs. | Exceeding sample age turns unknown; external mechanism still notifies within deadline. | TIME-03, 04, 10 |
+| T-TIME-04 | Attempt source edits/clock steps via unauthorized then authorized accounts. | Unauthorized denied; valid edits produce off-host audits and complete trails. | TIME-01, 06 |
+| T-TIME-05 | Reboot, resume, snapshot restore; inject one failing sample among passing ones. | Passing counter resets; healthy only after three consecutive fresh samples; tasks follow policy. | TIME-03, 08, 09 |
+| T-TIME-06 | Emit login → privilege grant → export sequence with permitted skew and transport lag. | Rule detects chain accurately; avoids merging other principals; preserves original timestamps. | TIME-05, 07 |
+| T-TIME-07 | Deliver events past late tolerance or from `unknown`-quality sources. | Enters late/retroactive and untrusted-time branches rather than silently dropping. | TIME-05, 07 |
+| T-TIME-08 | Inject offset > 5s while alert path remains live. | Alert arrives within 60s from when independent harness logs breach. | TIME-04 |
+| T-TIME-09 | Make primary and co-dependent sources report identical wrong time while independent checker stays right. | Detects disagreement or degrades quality; does not report healthy merely because sources agree. | TIME-01, 02, 03 |
+| T-TIME-10 | Step calendar clock forward/back during timeout-bound tasks; in another run push uncertainty > 100ms. | Durations behave per platform rules; raw timestamps kept; overly uncertain readings fail healthy check. | TIME-02, 03, 05, 08 |
+
+Each test run must retain configs, component lists, rule versions, fault-injection timestamps, and outcomes. "Logs exist" is insufficient; exact fields, transitions, deadlines, and business behavior must hold.
+
+Boundary tests must consider rounding rules. Dashboards showing `1.0s` do not prove an underlying `1.04s` sample met a `1s` limit.
+
+## 11. Traceability across the development lifecycle
+
+Minimum traceability chain:
+
+```text
+Security objective
+  → Time risk
+  → TIME-xx requirement
+  → Architectural decision and implementation owner
+  → T-TIME-xx test
+  → Acceptance evidence
+  → Metrics, alerts, and operational procedures
+```
+
+| Objective | Risk | Requirements | Design and verification |
+|---|---|---|---|
+| Detect exports after privilege increase | Skewed timestamps drop two-minute joins | TIME-02, 05, 07 | Host sync; dual timestamps; skew/late-aware rules; T-TIME-01, 06, 07 |
+| Uphold expiration controls | Wrong clocks let sensitive tasks proceed | TIME-03, 08, 09 | Health states feed business decisions; T-TIME-01, 05, 10 |
+| Preserve investigative capability | Untraced clock edits or source switches | TIME-01, 05, 06 | Restricted rights; off-host audits; raw timestamps and sequences; T-TIME-04, 06 |
+| Prevent silent observability loss | Dashboards stay green after metrics stop | TIME-03, 04, 10 | Sample TTL; unknown states; external checks; T-TIME-03 |
+
+When changing detection windows, authentication mechanisms, or deployment regions, re-evaluate time budgets and tests. Time synchronization requires continuous operational maintenance.
+
+Exceptions need scope, rationale, compensating controls, approvers, and expiration dates. Never strip non-compliant hosts from denominators just to raise pass percentages.
+
+## 12. Common specification mistakes
+
+| Phrasing or practice | Issue | Improvement |
+|---|---|---|
+| "System must use NTP." | Names a mechanism without required outcomes | Add scope, sources, skew budgets, freshness, and tests |
+| "UTC logs are enough." | Correct timezone does not prove accurate clocks | Measure health and pass quality into pipelines |
+| "Three sources means reliable." | May all depend on one faulty origin | Specify failure domains, cross-checks, and disagreement handling |
+| "Daemon running means synced." | Process can stay up without receiving fresh time | Check offsets, uncertainty, and sync age |
+| "No metrics means no errors." | Blindness mistaken for health | TTL, unknown states, and out-of-pipeline alerts |
+| "Smaller timestamp means happened earlier." | Error intervals may overlap | Combine causality, correlation IDs, and per-source sequences |
+| "Widen auth tolerance to stop errors." | Expands acceptance window unintentionally | Fix clock skew causes; approve tolerances by risk |
+| "Rewrite old timestamps to fix order." | Destroys original evidence | Retain originals; add derived fields with traceable methods |
+| "Alert when anomalous." | Cannot verify objectively | Specify thresholds, end-to-end deadlines, and recovery criteria |
+
+## 13. Applied exercise
+
+A system has login, privilege-grant, and report-export services. A rule must detect users exporting over 1,000 records within two minutes after receiving new privileges. Currently each service logs only one `timestamp` field; several hosts lack sync metrics.
+
+Complete:
+
+1. Identify three time-risk scenarios and map them to detection or auth goals.
+2. Choose skew budgets per component tier; explain single-host vs. inter-source skew.
+3. Write five numbered requirements with IDs, scope, thresholds, freshness, degraded behavior, owners, and evidence.
+4. Propose a schema retaining event time, ingest time, and data needed to investigate skewed hosts.
+5. Design tests for positive/negative skew, lost metrics, late arrival, and snapshot restore.
+6. Specify which tasks halt when time is untrusted and which continue under exceptions.
+
+Strong answers explain why thresholds match risks, what data proves compliance, and who handles untrusted evidence. Choosing sync tools is only one implementation piece.
+
+## 14. Requirement acceptance checklist
+
+- Are event-emitting, expiration-deciding, and log-correlating components covered?
+- Are time sources, trust domains, config permissions, and cross-checks explicit?
+- Do thresholds carry units, uncertainty bounds, sample age, and sync age?
+- Are wall clock, elapsed duration, and causal ordering distinguished?
+- Are original timestamps, ingestion times, and derived values stored separately?
+- Do rules handle late arrival, untrusted time, and reprocessing?
+- Do missing metrics lead to `unknown` rather than keeping `healthy`?
+- Do alerts have thresholds, end-to-end deadlines, and independent test references?
+- Are sensitive operations and recovery criteria concretely specified?
+- Is there end-to-end traceability: risk → requirement → design → test → evidence → owner?
+
+Time synchronization carries security value when systems prove acceptable skew limits, recognize when evidence loses validity, and handle timing consistently across logging, detection, authentication, and recovery.

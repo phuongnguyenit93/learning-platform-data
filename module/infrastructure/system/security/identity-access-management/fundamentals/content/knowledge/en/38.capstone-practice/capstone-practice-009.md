@@ -1,83 +1,83 @@
-# Thiết kế SSO boundary
+# Designing an SSO Boundary
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objective
 
-Một hệ thống có Single Sign-On (SSO) tốt cho phép người dùng chuyển giữa những ứng dụng được phép mà không phải nhập lại thông tin đăng nhập ở mọi ứng dụng. Thiết kế đó vẫn phải giữ được giới hạn: ai được đăng nhập ở đâu, ứng dụng nào được tin nguồn danh tính nào, phiên nào được dùng cho thao tác nào và sự cố ở một thành phần lan sang những thành phần nào.
+A good Single Sign-On (SSO) system lets users move between permitted applications without re-entering login credentials at every application. That design must still preserve boundaries: who may log in where, which application trusts which identity source, which session may be used for which operation, and how an incident in one component spreads to others.
 
-**SSO boundary là ranh giới của sự tin cậy khi tái sử dụng kết quả xác thực.** Đường biên này được thực thi bằng cấu hình federation, client, issuer, phiên, token, tài khoản nội bộ và chính sách truy cập. Nó không chỉ là một đường bao quanh các ứng dụng trên sơ đồ.
+**An SSO boundary is the trust boundary when reusing authentication results.** This boundary is enforced through federation, client, issuer, session, token, internal account, and access policy configurations. It is not merely a box drawn around applications on a diagram.
 
-Trong bài thực hành này, bạn thiết kế SSO cho một nền tảng SaaS có khách hàng, nhân viên vận hành và trang quản trị đặc quyền. Sản phẩm đầu ra là một bản thiết kế có thể kiểm chứng: sơ đồ luồng, bảng tin cậy, quy tắc ánh xạ danh tính, chính sách phiên, xử lý vòng đời và tập kiểm thử âm. Đây là phần thực hành tổng hợp của nền tảng IAM, kết nối xác thực, MFA, RBAC/ABAC, federation, tenant và nguyên tắc ít quyền nhất.
+In this practice lab, you design SSO for a SaaS platform with customers, operations staff, and a privileged administration portal. The output is a verifiable design: flow diagrams, trust tables, identity mapping rules, session policies, lifecycle handling, and a negative test suite. This is an integrative practice of IAM fundamentals, connecting authentication, MFA, RBAC/ABAC, federation, tenancy, and least privilege.
 
-Sau bài học, bạn cần giải thích được hai quyết định khác nhau:
+After the lesson, you need to explain two distinct decisions:
 
-- Người dùng có thể tận dụng phiên đăng nhập sẵn có ở nguồn nào?
-- Ứng dụng có được cấp phiên và quyền truy cập cụ thể cho người đó hay không?
+- From which source may a user leverage an existing login session?
+- Should the application issue a session and specific access permissions to that person?
 
-Một câu trả lời thuận tiện cho câu hỏi đầu không thay thế được quyết định bảo vệ tài nguyên ở câu hỏi sau.
+A convenient answer to the first question does not substitute for the resource-protection decision in the second question.
 
-## 2. Đề bài: nền tảng An Phú Cloud
+## 2. Problem Statement: An Phu Cloud Platform
 
-An Phú Cloud cung cấp dịch vụ quản lý đơn hàng cho nhiều doanh nghiệp. Hệ thống có các thành phần sau:
+An Phu Cloud provides an order management service for multiple enterprises. The system comprises the following components:
 
-| Thành phần | Người sử dụng | Tài nguyên chính |
+| Component | Users | Primary Resources |
 |---|---|---|
-| Customer Portal | Thành viên của tenant Alpha hoặc Beta | Đơn hàng và thông tin doanh nghiệp |
-| Reporting | Thành viên có quyền xem báo cáo | Báo cáo của đúng tenant |
-| Support Console | Nhân viên hỗ trợ nội bộ | Phiếu hỗ trợ và dữ liệu được cho phép |
-| Admin Console | Nhân viên vận hành đặc quyền | Cấu hình federation, quyền và tác vụ khẩn cấp |
-| Orders API | Backend của các ứng dụng | Đơn hàng, trạng thái xử lý và thao tác nghiệp vụ |
+| Customer Portal | Members of tenant Alpha or Beta | Orders and enterprise information |
+| Reporting | Members with report-viewing permission | Reports of the exact tenant |
+| Support Console | Internal support staff | Support tickets and authorized data |
+| Admin Console | Privileged operations staff | Federation config, permissions, and emergency tasks |
+| Orders API | Backend of the applications | Orders, processing status, and business operations |
 
-Nhân viên nội bộ đăng nhập qua Workforce IdP. Khách hàng Alpha và Beta có IdP doanh nghiệp riêng; nền tảng dùng Customer Identity Broker để quản lý các kết nối đó và phát hành danh tính thống nhất cho ứng dụng khách hàng.
+Internal employees log in via the Workforce IdP. Customers Alpha and Beta have their own enterprise IdPs; the platform uses a Customer Identity Broker to manage those connections and issue unified identities to customer applications.
 
-Một người có thể vừa là nhân viên An Phú Cloud, vừa là thành viên doanh nghiệp Alpha. Đây là hai bối cảnh sử dụng, không phải bằng chứng rằng mọi tài khoản và quyền của họ phải được gộp.
+One person may simultaneously be an An Phu Cloud employee and a member of enterprise Alpha. These are two usage contexts, not proof that all their accounts and permissions should be merged.
 
-Đề bài đưa ra các yêu cầu:
+The problem states the following requirements:
 
-1. Từ Customer Portal sang Reporting, người dùng hợp lệ có thể tận dụng phiên SSO tại Customer Identity Broker.
-2. Phiên khách hàng không tạo phiên nhân viên hoặc quản trị viên.
-3. Support Console không mặc nhiên cho phép đọc mọi tenant. Mỗi lần truy cập phải có quyền hỗ trợ tương ứng.
-4. Admin Console yêu cầu mức xác thực mạnh và đủ mới cho tác vụ nhạy cảm.
-5. Token phát hành cho Reporting không được sử dụng như token dành cho Orders API.
-6. Khi một thành viên bị loại khỏi tenant, phiên SSO còn ở IdP không được làm sống lại tư cách thành viên đã bị thu hồi.
-7. Khi đăng xuất, giao diện phải mô tả đúng phạm vi tác động và hệ thống phải đo được độ trễ thu hồi.
+1. Moving from Customer Portal to Reporting, valid users can leverage the SSO session at Customer Identity Broker.
+2. Customer sessions do not create employee or administrator sessions.
+3. Support Console does not implicitly permit reading all tenants. Each access requires corresponding support authorization.
+4. Admin Console requires strong and sufficiently fresh authentication for sensitive tasks.
+5. Tokens issued for Reporting must not be usable as tokens for Orders API.
+6. When a member is removed from a tenant, an existing SSO session at the IdP must not revive the revoked membership.
+7. Upon logout, the UI must accurately describe the scope of impact and the system must be able to measure revocation latency.
 
-Những thời lượng và mức dịch vụ trong bài là giả định của bài thực hành. Chúng cần được điều chỉnh theo mức rủi ro, khả năng sản phẩm và yêu cầu vận hành thực tế.
+The durations and service levels in this lesson are practice lab assumptions. They must be tuned to risk, product capabilities, and real operational requirements.
 
-## 3. Tách bốn loại ranh giới trước khi chọn công nghệ
+## 3. Separating Four Boundary Types Before Choosing Technologies
 
-### 3.1. Ranh giới danh tính
+### 3.1. Identity Boundary
 
-Ranh giới danh tính xác định nguồn nào có quyền khẳng định một người là ai và ứng dụng sẽ ánh xạ khẳng định đó thành tài khoản nội bộ nào.
+The identity boundary determines which source has authority to assert who someone is and which internal account the application maps that assertion to.
 
-Customer Identity Broker và Workforce IdP có thể dùng cùng một sản phẩm triển khai nhưng vẫn phải được xem là hai miền tin cậy riêng trong thiết kế. Ngược lại, tách hai tên miền không tự tạo ra sự cô lập nếu chúng vẫn dùng chung tài khoản quản trị, khóa ký hoặc quyền cấu hình không có kiểm soát.
+Customer Identity Broker and Workforce IdP may use the same deployed product, yet must still be treated as two separate trust domains in design. Conversely, separating two domain names does not create isolation if they share admin accounts, signing keys, or uncontrolled configuration rights.
 
-Bản thiết kế cần ghi rõ phạm vi của từng issuer, nhóm người dùng được chấp nhận và bên chịu trách nhiệm cấu hình kết nối. Với broker, phải xem xét cả hai chặng: IdP khách hàng tới broker và broker tới ứng dụng.
+The design document must specify each issuer's scope, accepted user groups, and the party responsible for configuring connections. With a broker, both legs must be examined: customer IdP to broker, and broker to application.
 
-### 3.2. Ranh giới phiên
+### 3.2. Session Boundary
 
-Có ít nhất ba loại trạng thái liên quan:
+At least three types of state are involved:
 
-- Phiên tại IdP hoặc broker, giúp quyết định có cần yêu cầu người dùng xác thực lại hay không.
-- Phiên tại từng ứng dụng, giúp ứng dụng nhận biết những lần truy cập tiếp theo.
-- Token và grant, phục vụ việc gọi API hoặc xin token mới theo quyền đã được cấp.
+- Session at the IdP or broker, helping decide whether the user must re-authenticate.
+- Session at each application, helping the application recognize subsequent requests.
+- Tokens and grants, used to call APIs or request new tokens per granted permissions.
 
-Một phiên IdP không phải là cookie phiên chung cho toàn bộ ứng dụng. Đóng phiên Customer Portal cũng chưa chứng minh Reporting hoặc Workforce IdP đã đóng phiên tương ứng.
+An IdP session is not a shared session cookie across all applications. Closing the Customer Portal session also does not prove Reporting or Workforce IdP closed their corresponding sessions.
 
-### 3.3. Ranh giới token và tài nguyên
+### 3.3. Token and Resource Boundary
 
-Mỗi API phải xác định token nào dành cho mình, được phát hành bởi nguồn nào và cho phép hành động gì. Việc cùng dùng một IdP không biến mọi token thành bằng chứng có thể trao đổi tùy ý giữa các API.
+Each API must define which tokens are intended for it, issued by which source, and permitting which actions. Sharing the same IdP does not turn every token into evidence freely exchangeable across APIs.
 
-Trong bài này, mỗi ứng dụng có client riêng; mỗi API có audience và tập quyền được định nghĩa rõ. Việc cấp token cho Orders API là một quyết định riêng với việc đăng nhập Reporting.
+In this lesson, each application has its own client; each API has an explicitly defined audience and permission set. Issuing tokens for Orders API is a separate decision from logging into Reporting.
 
-### 3.4. Ranh giới tenant và đặc quyền
+### 3.4. Tenant and Privilege Boundary
 
-Tenant là phạm vi dữ liệu và tư cách thành viên. Đặc quyền là mức quyền thực hiện những hành động có ảnh hưởng lớn. Hai ranh giới này không được suy ra chỉ từ tên miền email, URL mà trình duyệt gửi hoặc sự tồn tại của một phiên đăng nhập.
+Tenant is a scope of data and membership. Privilege is the permission level to execute high-impact actions. Neither boundary may be inferred solely from email domains, URLs sent by the browser, or the existence of a login session.
 
-Một nhân viên hỗ trợ có thể được phép xử lý một phiếu của Alpha nhưng không được đổi cấu hình SSO của Alpha. Một khách hàng quản trị tenant có thể quản lý thành viên Alpha nhưng không phải quản trị viên nền tảng.
+A support agent may be permitted to handle an Alpha ticket without being allowed to modify Alpha's SSO configuration. A customer tenant admin can manage Alpha members without being a platform administrator.
 
-## 4. Kiến trúc tham chiếu và bảng tin cậy
+## 4. Reference Architecture and Trust Table
 
-Thiết kế lựa chọn tách luồng khách hàng và nhân viên. Admin Console dùng client riêng trong miền workforce, với chính sách xác thực, phê duyệt và phiên nghiêm ngặt hơn.
+The design chooses to separate customer and employee flows. Admin Console uses its own client in the workforce domain, with stricter authentication, approval, and session policies.
 
 ```mermaid
 flowchart LR
@@ -96,61 +96,61 @@ flowchart LR
     AC --> MG[Management API]
 ```
 
-Mỗi mũi tên ở phần đăng nhập đại diện cho một quan hệ federation được cấu hình, không phải việc chuyển nguyên phiên trình duyệt giữa các ứng dụng. Những mũi tên tới API còn cần quyền gọi và quyết định truy cập tài nguyên.
+Each arrow in the login section represents a configured federation relationship, not passing an entire browser session between applications. Arrows to APIs additionally require calling permissions and resource access decisions.
 
-Bảng tin cậy là hợp đồng của thiết kế:
+The trust table is the contract of the design:
 
-| Bên nhận | Nguồn danh tính chấp nhận | Client hoặc audience liên quan | Điều kiện bổ sung |
+| Relying Party | Accepted Identity Source | Related Client or Audience | Additional Conditions |
 |---|---|---|---|
-| Customer Portal | Customer broker đã cấu hình | Client portal riêng | Tài khoản và membership đang hoạt động |
-| Reporting | Customer broker đã cấu hình | Client reporting riêng | Quyền xem báo cáo ở tenant hiện tại |
-| Support Console | Workforce IdP | Client support riêng | Nhân viên đang hoạt động, có vai trò hỗ trợ |
-| Admin Console | Workforce IdP | Client admin riêng | Nhân viên được cấp quyền đặc biệt, mức xác thực phù hợp |
-| Orders API | Authorization server được cấu hình cho API | Audience Orders API | Scope hoặc permission và quyền trên đối tượng |
-| Management API | Authorization server được cấu hình cho quản trị | Audience Management API | Chính sách đặc quyền, kiểm tra thao tác cụ thể |
+| Customer Portal | Configured customer broker | Dedicated portal client | Active account and membership |
+| Reporting | Configured customer broker | Dedicated reporting client | Report-viewing permission in current tenant |
+| Support Console | Workforce IdP | Dedicated support client | Active employee with support role |
+| Admin Console | Workforce IdP | Dedicated admin client | Specially authorized employee, appropriate auth strength |
+| Orders API | Authorization server configured for API | Orders API audience | Scope or permission and object-level permission |
+| Management API | Authorization server configured for admin | Management API audience | Privilege policy, specific operation checks |
 
-Một API không cần chấp nhận mọi issuer đang được công ty sử dụng. Trường hợp tích hợp nhiều nguồn phải khai báo từng quan hệ tin cậy và cách chuẩn hóa principal; không mở rộng danh sách issuer chỉ để làm một ca đăng nhập đang lỗi chạy được.
+An API need not accept every issuer used by the company. When integrating multiple sources, declare each trust relationship and how principals are normalized; never widen the issuer list merely to make a failing login case work.
 
-### Vì sao không dùng một client cho mọi ứng dụng?
+### Why Not Use One Client for All Applications?
 
-Dùng client riêng giúp giới hạn callback, cấu hình token, credential, quyền vận hành và phạm vi thay đổi. Nhóm Reporting có thể thay callback của Reporting mà không có quyền sửa callback của Admin Console.
+Using separate clients restricts callbacks, token configs, credentials, operational permissions, and change blast radius. The Reporting team can change Reporting's callback without holding permission to edit Admin Console's callback.
 
-Đây là sự giảm phụ thuộc và giảm phạm vi ảnh hưởng, chưa phải cô lập tuyệt đối. Nếu cùng một tài khoản quản trị có thể sửa tất cả client hoặc cùng một broker bị xâm phạm, nhiều ứng dụng vẫn có thể bị ảnh hưởng. Vì vậy, bản thiết kế phải ghi nhận cả quyền quản trị control plane, không chỉ luồng đăng nhập người dùng.
+This reduces coupling and blast radius, though it is not absolute isolation. If the same admin account can edit all clients or the same broker is compromised, multiple applications can still be impacted. Therefore, the design must document control-plane admin permissions as well, not solely user login flows.
 
-## 5. Luồng đăng nhập hợp lệ qua ranh giới
+## 5. Valid Login Flow Across Boundaries
 
-Bài thực hành chọn OpenID Connect với Authorization Code Flow cho ứng dụng web có backend. Backend giữ token và phát hành phiên ứng dụng; trình duyệt giữ cookie phiên phù hợp với ứng dụng đó.
+The practice lab chooses OpenID Connect with Authorization Code Flow for web applications having a backend. The backend holds tokens and issues application sessions; the browser holds session cookies matching that application.
 
-Luồng từ Customer Portal sang Reporting:
+Flow from Customer Portal to Reporting:
 
-1. Người dùng đã có phiên ở Customer Portal và phiên SSO tại Customer Identity Broker.
-2. Khi mở Reporting, trình duyệt chưa có phiên Reporting.
-3. Reporting khởi tạo giao dịch đăng nhập của chính nó, gắn với client, callback và bối cảnh dự kiến.
-4. Broker xem xét phiên SSO hiện có và chính sách của Reporting. Có thể hoàn tất mà không yêu cầu nhập lại mật khẩu, hoặc yêu cầu tương tác bổ sung.
-5. Reporting nhận kết quả của giao dịch, hoàn tất kiểm tra giao thức bằng thư viện được hỗ trợ.
-6. Reporting ánh xạ danh tính ngoài sang tài khoản nội bộ, kiểm tra trạng thái và membership.
-7. Reporting tạo một phiên riêng. Khi gọi API, nó dùng credential hoặc token được cấp đúng mục đích.
-8. Reporting API kiểm tra quyền đọc từng tài nguyên của tenant.
+1. The user already has a session in Customer Portal and an SSO session at Customer Identity Broker.
+2. When opening Reporting, the browser lacks a Reporting session.
+3. Reporting initiates its own login transaction, bound to its expected client, callback, and context.
+4. The broker evaluates the existing SSO session and Reporting's policy. It may complete without prompting for password again, or require additional interaction.
+5. Reporting receives the transaction outcome and completes protocol checks using a supported library.
+6. Reporting maps the external identity to an internal account, checking status and memberships.
+7. Reporting creates its own session. When calling APIs, it uses purpose-bound credentials or tokens.
+8. Reporting API verifies read permission for each tenant resource.
 
-OpenID Connect mô tả ID Token và cách bên nhận kiểm tra kết quả xác thực, gồm issuer, audience, thời hạn và nonce khi áp dụng; ứng dụng phải dùng quy trình validation phù hợp với flow. Không coi việc giải mã JSON trong token là xác thực token. [OpenID Connect Core, ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
+OpenID Connect specifies the ID Token and how receivers validate authentication results, including issuer, audience, expiration, and nonce when applicable; applications must use the validation workflow fitting the flow. Never treat decoding JSON inside a token as validating the token. [OpenID Connect Core, ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
 
-Thiết kế chọn PKCE và kiểm soát giao dịch đăng nhập, đồng thời đăng ký callback chính xác. Không nhận URL callback tùy ý từ query parameter hoặc dùng wildcard để “hỗ trợ mọi tenant”. Các biện pháp chống đánh cắp code, chuyển hướng sai và lẫn authorization server cần đi cùng nhau. [RFC 9700, bảo vệ luồng redirect](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1).
+The design chooses PKCE and login transaction controls, along with exact callback registration. Do not accept arbitrary callback URLs from query parameters or use wildcards to "support all tenants." Defenses against code theft, open redirects, and authorization server mix-ups must work together. [RFC 9700, Redirect Flow Protection](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1).
 
-Thông tin `returnTo` của ứng dụng cũng phải có giới hạn. Có thể lưu một đường dẫn nội bộ đã được kiểm tra trong trạng thái giao dịch phía server; không biến callback hợp lệ thành một bước trung chuyển tới URL bên ngoài.
+The application's `returnTo` info must also be bounded. A validated internal path can be stored in server-side transaction state; never turn a valid callback into an open relay to external URLs.
 
-### Ba bằng chứng cần tách biệt
+### Three Distinct Pieces of Evidence
 
-| Bằng chứng | Có thể giúp chứng minh | Không đủ để quyết định |
+| Evidence | Can Help Prove | Insufficient to Decide |
 |---|---|---|
-| Kết quả xác thực hợp lệ | Người dùng đã được nguồn tin cậy xác thực | Quyền đọc mọi dữ liệu |
-| Membership đang hoạt động | Người dùng thuộc tenant theo hệ thống có thẩm quyền | Có mọi vai trò trong tenant |
-| Quyền trên hành động và tài nguyên | Principal được thực hiện thao tác cụ thể | Mọi thao tác tương lai vẫn được phép |
+| Valid authentication result | User was authenticated by a trusted source | Permission to read all data |
+| Active membership | User belongs to tenant per authoritative system | Holds all roles in the tenant |
+| Action and resource permissions | Principal may perform specific operation | All future operations remain permitted |
 
-Ví dụ, người dùng vẫn đăng nhập thành công tại broker nhưng đã bị xóa khỏi Alpha. Reporting phải từ chối cấp quyền vào Alpha, dù broker vừa xác thực người đó thành công.
+For example, a user still logs in successfully at the broker yet has been removed from Alpha. Reporting must deny access to Alpha, even though the broker just authenticated that user successfully.
 
-## 6. Ánh xạ danh tính qua broker
+## 6. Mapping Identities Across the Broker
 
-Thiết kế cần một mô hình ánh xạ có thể kiểm toán:
+The design needs an auditable mapping model:
 
 ```text
 External identity
@@ -165,38 +165,38 @@ Tenant memberships
   tenantId + membershipState + roleAssignments
 ```
 
-Đối với OIDC, cặp `iss` và `sub` là cơ sở nhận diện subject trong phạm vi issuer. Email là thuộc tính liên lạc; việc có cùng email không đủ làm bằng chứng gộp tài khoản hoặc cấp quyền. [OpenID Connect Core, Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+For OIDC, the `iss` and `sub` pair is the basis for identifying a subject within the issuer's scope. Email is a contact attribute; sharing the same email is insufficient proof to merge accounts or grant permissions. [OpenID Connect Core, Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-Nếu broker phát hành subject khác nhau theo client, lớp ánh xạ phải được thiết kế tương ứng; không giả định mọi ứng dụng sẽ nhìn thấy cùng một chuỗi `sub`. Khi cần liên kết tài khoản, phải có quy trình chứng minh quyền kiểm soát và lưu lịch sử liên kết, thay vì so sánh email rồi gộp tự động.
+If the broker issues different subjects per client, the mapping layer must be designed accordingly; do not assume every application sees the same `sub` string. When account linking is needed, there must be a flow proving control and storing linking history, rather than matching emails and auto-merging.
 
-Với An Phú Cloud, thiết kế chọn:
+For An Phu Cloud, the design chooses:
 
-- Ứng dụng khách hàng nhận danh tính từ broker, ánh xạ tới `internalUserId`.
-- Membership và vai trò lấy từ kho quyền có thẩm quyền của nền tảng.
-- Workforce có ánh xạ riêng cho tài khoản nhân viên.
-- Việc một người có mặt trong cả hai miền không tự sinh quyền chéo.
-- Nhận lời mời hoặc cấp phát thành viên là quy trình riêng, có kiểm tra tenant và quyền của người mời.
+- Customer apps receive identities from the broker, mapped to `internalUserId`.
+- Memberships and roles come from the platform's authoritative permission store.
+- Workforce has separate mappings for employee accounts.
+- A person existing in both domains does not automatically generate cross-domain permissions.
+- Accepting invitations or provisioning members is a separate workflow, checking tenant and inviter permissions.
 
-Broker có thể giữ thông tin nguồn upstream phục vụ điều tra. Ứng dụng chỉ dùng thông tin upstream để ra quyết định khi hợp đồng claim đã xác định rõ ý nghĩa và broker thực thi ràng buộc tương ứng. Một chuỗi `upstreamTenant=Alpha` không có hợp đồng kiểm soát không nên được xem như membership đã được phê duyệt.
+The broker may retain upstream source info for investigation. Applications use upstream info for decisions only when the claim contract clearly defines its meaning and the broker enforces corresponding constraints. An `upstreamTenant=Alpha` string lacking a control contract should not be treated as an approved membership.
 
-### Cấp phát vừa lúc cần đặc biệt chú ý điều gì?
+### What Must Be Watched Closely in Just-in-Time Provisioning?
 
-Just-in-time provisioning có thể tạo hồ sơ tối thiểu sau lần đăng nhập đầu tiên. Nhưng chính sách “người nào đăng nhập được từ kết nối Alpha đều thành admin Alpha” sẽ biến lỗi cấu hình federation thành lỗi cấp quyền lớn.
+Just-in-time provisioning can create a minimal profile after first login. However, a policy saying "anyone logging in from Alpha's connection becomes an Alpha admin" turns a federation misconfiguration into a major privilege-granting flaw.
 
-Trong bài này, provisioning chỉ được tạo hoặc liên kết hồ sơ theo chính sách đã phê duyệt. Membership và vai trò cần điều kiện riêng. Đặc biệt, tài khoản hoặc membership đã bị vô hiệu hóa không được tự khôi phục chỉ vì một lần đăng nhập federation mới.
+In this lesson, provisioning may only create or link profiles per approved policy. Memberships and roles require separate conditions. In particular, disabled accounts or memberships must not automatically be restored merely because of a new federated login.
 
-## 7. Bảo vệ ranh giới tenant trên từng request
+## 7. Protecting Tenant Boundaries on Every Request
 
-Giả sử một request đến:
+Assume a request arrives:
 
 ```http
 GET /tenants/beta/orders/ORD-1042
 Cookie: __Host-portal-session=<opaque-session-id>
 ```
 
-Phiên hợp lệ của người dùng Alpha không cho phép request này đọc dữ liệu Beta. Server phải xác định tenant đích, kiểm tra membership phù hợp và kiểm tra tài nguyên thực sự thuộc tenant đó.
+A valid Alpha user session does not permit this request to read Beta data. The server must determine the target tenant, verify matching membership, and verify the resource actually belongs to that tenant.
 
-Một cách tổ chức quyết định:
+One way to structure the decision:
 
 ```text
 allow =
@@ -208,11 +208,11 @@ allow =
     AND contextMeetsPolicy
 ```
 
-Đây là biểu thức thiết kế, không phải một middleware hoàn chỉnh. Bên thực thi cần xử lý nhất quán khi dữ liệu chưa có, cache hết hạn hoặc dịch vụ quyền không khả dụng.
+This is a design expression, not a complete middleware. Implementers must handle missing data, expired caches, or unavailable permission services consistently.
 
-Khi người dùng thuộc nhiều tenant, thao tác chuyển tenant phải thay đổi bối cảnh được server kiểm tra. Không chỉ sửa một biến frontend. Các cache quyền, cache dữ liệu và truy vấn cũng cần mang tenant trong khóa hoặc điều kiện lọc để tránh trả dữ liệu từ bối cảnh trước.
+When a user belongs to multiple tenants, switching tenants must change the server-verified context. Never just modify a frontend variable. Permission caches, data caches, and queries must also include tenant in keys or filter predicates to avoid returning data from the previous context.
 
-Đối với Support Console, thiết kế chọn quyền hỗ trợ theo nhiệm vụ:
+For Support Console, the design chooses task-based support permissions:
 
 ```text
 workforce principal
@@ -223,96 +223,96 @@ workforce principal
   + ticket reference
 ```
 
-Nhân viên hỗ trợ được gán xử lý Alpha trong một khoảng thời gian không trở thành thành viên toàn quyền Alpha. Nhật ký phải ghi principal nhân viên thực sự và tenant đích; nếu có chế độ hành động thay mặt khách hàng, cần lưu cả người khởi tạo và danh tính được đại diện.
+A support agent assigned to handle Alpha for a period does not become a full Alpha member. Logs must record the actual employee principal and target tenant; if a mode for acting on a customer's behalf exists, store both the initiator and the represented identity.
 
-Không dùng một tài khoản quản trị chung cho cả nhóm hỗ trợ. Điều đó làm mất liên kết giữa phiên, người chịu trách nhiệm và quyết định cấp quyền.
+Never use a shared admin account for the entire support team. Doing so breaks the link between session, accountable person, and authorization decision.
 
-## 8. Ranh giới phiên, cookie và trình duyệt
+## 8. Session, Cookie, and Browser Boundaries
 
-SSO trong thiết kế này được thực hiện qua các giao dịch federation, còn mỗi ứng dụng giữ phiên riêng.
+SSO in this design operates through federation transactions, while each application maintains its own session.
 
-Ví dụ cookie của Customer Portal:
+Customer Portal cookie example:
 
 ```http
 Set-Cookie: __Host-portal-session=<random-opaque-value>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Đây là minh họa cho một cookie host-only, không có thuộc tính `Domain`. Chính sách cookie thực tế cần kiểm thử cùng phương thức callback và trình duyệt được hỗ trợ. Giá trị `SameSite` không thay thế việc ràng buộc giao dịch đăng nhập hoặc bảo vệ CSRF cho các thao tác thay đổi dữ liệu.
+This illustrates a host-only cookie without a `Domain` attribute. Actual cookie policies must be tested with supported callback methods and browsers. `SameSite` values do not replace binding login transactions or CSRF protection for state-changing operations.
 
-Trong thiết kế An Phú Cloud:
+In the An Phu Cloud design:
 
-- Portal và Reporting không dùng cookie phiên với `Domain=.anphu.example`.
-- Session ID có tính ngẫu nhiên phù hợp; server quản lý trạng thái phiên và thời hạn.
-- Backend thay session ID khi hoàn tất đăng nhập hoặc thay đổi mức đặc quyền.
-- Token không được đưa vào URL điều hướng, log hoặc thông báo lỗi.
-- Ứng dụng phía server giữ token ở nơi dành cho credential, với quyền truy cập giới hạn.
-- Các response chứa dữ liệu nhạy cảm cần chính sách cache phù hợp.
+- Portal and Reporting do not use session cookies with `Domain=.anphu.example`.
+- Session IDs have adequate randomness; the server manages session state and timeouts.
+- The backend rotates session IDs upon login completion or privilege-level changes.
+- Tokens are never placed in navigation URLs, logs, or error messages.
+- Server-side applications keep tokens in credential storage with restricted access.
+- Responses containing sensitive data require appropriate cache policies.
 
-Host-only cookie làm hẹp phạm vi cookie được gửi tới host khác. Tuy vậy, các subdomain có thể vẫn thuộc cùng một “site” theo mô hình trình duyệt. Nếu cần cô lập mạnh hơn trước một ứng dụng ít tin cậy cùng miền, phải đánh giá origin, khả năng chạy script, cấu hình reverse proxy và cả việc dùng miền tách biệt. Chỉ đặt tên cookie khác nhau chưa giải quyết được mọi quan hệ tin cậy trong trình duyệt.
+Host-only cookies narrow the scope of cookies sent to other hosts. However, subdomains can still belong to the same "site" under browser models. If stronger isolation is needed against a less-trusted app on the same domain, evaluate origins, script execution capabilities, reverse proxy configs, and using separate domains. Simply naming cookies differently does not resolve all trust relationships in the browser.
 
-Bài thực hành giả định ứng dụng web có backend. Nếu thay bằng SPA giữ token trong trình duyệt, hoặc ứng dụng di động, phải thiết kế lại nơi lưu credential và cơ chế callback theo loại client; không sao chép nguyên cấu hình server-side.
+The practice lab assumes web applications with backends. If replaced by SPAs holding tokens in the browser, or mobile apps, redesign credential storage and callback mechanisms for that client type; do not copy server-side configs verbatim.
 
-## 9. Ranh giới quản trị và xác thực tăng cường
+## 9. Administrative Boundaries and Step-Up Authentication
 
-Admin Console có client riêng, policy riêng và phiên riêng. Người dùng đã đăng nhập Support Console có thể tận dụng một phần trải nghiệm SSO nhưng vẫn cần đạt điều kiện của Admin Console.
+Admin Console has its own client, policy, and session. A user already logged into Support Console can leverage part of the SSO experience yet must still satisfy Admin Console's conditions.
 
-Thiết kế đề xuất ba lớp kiểm tra:
+The design proposes three checking layers:
 
-1. Tài khoản workforce đang hoạt động và được cấp quyền quản trị nền tảng.
-2. Bằng chứng xác thực đáp ứng mức bảo đảm được tổ chức chấp nhận.
-3. Với hành động có ảnh hưởng lớn, bằng chứng đủ mới và hành động được chính sách cho phép.
+1. Active workforce account granted platform administration permissions.
+2. Authentication evidence meeting the organization's accepted assurance level.
+3. For high-impact actions, sufficiently fresh evidence and policy-permitted action.
 
-Ví dụ thời lượng do bài thực hành chọn:
+Example durations chosen by the practice lab:
 
-| Bối cảnh | Idle timeout | Absolute timeout | Điều kiện bổ sung |
+| Context | Idle Timeout | Absolute Timeout | Additional Conditions |
 |---|---|---|---|
-| Customer Portal | 30 phút | 8 giờ | Membership còn hiệu lực |
-| Reporting | 20 phút | 8 giờ | Quyền báo cáo của tenant |
-| Support Console | 15 phút | 4 giờ | Phân công hỗ trợ còn hiệu lực |
-| Admin Console | 10 phút | 1 giờ | Mức xác thực quản trị |
-| Đổi kết nối federation | Theo giao dịch | Theo giao dịch | Xác thực tăng cường trong 5 phút gần nhất và phê duyệt phù hợp |
+| Customer Portal | 30 minutes | 8 hours | Membership remains valid |
+| Reporting | 20 minutes | 8 hours | Tenant report permission |
+| Support Console | 15 minutes | 4 hours | Support assignment remains valid |
+| Admin Console | 10 minutes | 1 hour | Administrative auth level |
+| Change federation connection | Per transaction | Per transaction | Step-up auth within last 5 minutes and proper approval |
 
-Các con số không phải khuyến nghị phổ quát hoặc yêu cầu của giao thức. Chúng giúp người học tạo các ca kiểm thử rõ ràng.
+These numbers are not universal recommendations or protocol requirements. They help learners create clear test cases.
 
-Với OIDC, hệ thống có thể dùng các cơ chế như `max_age`, `auth_time`, `acr` hoặc `amr` khi được hỗ trợ, nhưng phải xác định ý nghĩa của chúng trong hợp đồng với IdP. Không chấp nhận một chuỗi `acr` không được ánh xạ chính sách hoặc suy ra “có MFA mạnh” từ một giá trị bất kỳ.
+With OIDC, systems can use mechanisms like `max_age`, `auth_time`, `acr`, or `amr` when supported, but must define their meanings in the contract with the IdP. Never accept an unmapped `acr` string or infer "has strong MFA" from an arbitrary value.
 
-Nếu ứng dụng yêu cầu xác thực tăng cường, nó phải kiểm tra kết quả trả về trước khi cho phép thao tác. Việc đã gửi tham số yêu cầu tới IdP không chứng minh yêu cầu đó đã được đáp ứng.
+If an application requests step-up authentication, it must verify the returned result before allowing the operation. Having sent request parameters to the IdP does not prove the requirement was satisfied.
 
-Một client riêng trong cùng Workforce IdP vẫn phụ thuộc vào control plane và khóa ký của IdP đó. Với yêu cầu cô lập cao, nhóm thiết kế phải đánh giá cả miền quản trị độc lập, account đặc quyền riêng, quy trình phê duyệt và khả năng phục hồi. Không có cấu hình một dòng nào tự tạo ra ranh giới đặc quyền hoàn chỉnh.
+A separate client within the same Workforce IdP still depends on that IdP's control plane and signing keys. For high isolation requirements, the design team must also evaluate independent admin domains, dedicated privileged accounts, approval workflows, and recovery capabilities. No single-line configuration creates a complete privilege boundary on its own.
 
-## 10. Đăng xuất, vô hiệu hóa và thời gian thu hồi
+## 10. Logout, Deactivation, and Revocation Latency
 
-Một nút “Đăng xuất” có thể mang nhiều ý nghĩa. Giao diện và backend phải thống nhất ý nghĩa đang cung cấp.
+A "Logout" button can carry multiple meanings. UI and backend must align on the exact meaning provided.
 
-| Sự kiện | Đối tượng bị tác động theo thiết kế | Điều chưa được tự động bảo đảm |
+| Event | Affected Objects in Design | What Is Not Automatically Guaranteed |
 |---|---|---|
-| Đăng xuất Portal | Phiên Portal và credential do Portal quản lý theo chính sách | Phiên Reporting hoặc IdP cũng kết thúc |
-| Yêu cầu đăng xuất tại IdP | Phiên SSO thuộc phạm vi IdP xử lý | Mọi phiên cục bộ ở mọi ứng dụng đã đóng |
-| Thu hồi refresh token | Khả năng dùng token đó xin token mới | Mọi access token đã phát hành lập tức mất hiệu lực tại mọi API |
-| Vô hiệu hóa membership Alpha | Quyền truy cập Alpha | Phiên ở tenant khác hoặc phiên workforce cũng kết thúc |
-| Khóa tài khoản nội bộ | Quyền của tài khoản trong phạm vi nền tảng | Tài khoản upstream cũng bị khóa |
+| Portal logout | Portal session and Portal-managed credentials per policy | Reporting or IdP session also ends |
+| Request logout at IdP | SSO session within IdP's handling scope | All local sessions across all apps are closed |
+| Revoke refresh token | Ability to use that token to obtain new tokens | All issued access tokens immediately become invalid at every API |
+| Deactivate Alpha membership | Alpha access permissions | Sessions in other tenants or workforce sessions also end |
+| Lock internal account | Account permissions within platform scope | Upstream account is also locked |
 
-RP-Initiated Logout cho phép ứng dụng yêu cầu OpenID Provider đăng xuất người dùng. Khả năng thông báo tới các ứng dụng khác cần cơ chế và hỗ trợ tương ứng; không thể suy ra từ việc redirect tới endpoint logout. [OpenID Connect RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html).
+RP-Initiated Logout allows an application to ask the OpenID Provider to log the user out. Notifying other applications requires corresponding mechanisms and support; it cannot be inferred from redirecting to the logout endpoint. [OpenID Connect RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html).
 
-Token revocation là một cơ chế riêng. Đối với access token tự chứa được API kiểm tra cục bộ, cần thiết kế cách API biết trạng thái thu hồi hoặc chấp nhận khoảng tồn tại còn lại. Không giả định một yêu cầu revoke tự biến mọi bản sao token thành dữ liệu không thể sử dụng ở mọi nơi. [RFC 7009, Token Revocation và implementation considerations](https://www.rfc-editor.org/rfc/rfc7009.html#section-3).
+Token revocation is a separate mechanism. For self-contained access tokens checked locally by APIs, you must design how APIs learn revocation state or accept the remaining lifetime window. Do not assume one revoke request turns every token copy into unusable data everywhere. [RFC 7009, Token Revocation and implementation considerations](https://www.rfc-editor.org/rfc/rfc7009.html#section-3).
 
-Trong bài thực hành, nhóm đặt mục tiêu: thay đổi membership phải được thực thi tại các điểm truy cập liên quan trong tối đa 60 giây. Đây là yêu cầu của đề bài, cần chứng minh bằng đo đạc.
+In the practice lab, the team sets a target: membership changes must be enforced at relevant access points within at most 60 seconds. This is a problem requirement that must be proven by measurement.
 
-Một phương án đáp ứng gồm:
+One compliant approach includes:
 
-- Kho membership là nguồn có thẩm quyền.
-- Quyết định truy cập dùng dữ liệu còn đủ mới, có giới hạn tuổi cache.
-- Sự kiện thay đổi quyền có khả năng làm mất hiệu lực cache và phiên liên quan.
-- Tác vụ đặc quyền kiểm tra trạng thái quyền theo chính sách chặt hơn.
-- Có đo đạc từ thời điểm ghi thay đổi tới lần từ chối đầu tiên ở từng điểm thực thi.
+- Membership store is the authoritative source.
+- Access decisions use sufficiently fresh data with bounded cache age.
+- Permission-change events can invalidate related caches and sessions.
+- Privileged tasks check permission state under tighter policy.
+- Measurements exist from when the change is recorded to the first denial at each enforcement point.
 
-Nếu một API chỉ tin membership được đóng trong JWT có hạn 15 phút và không kiểm tra thêm trạng thái, thiết kế đó chưa chứng minh được mục tiêu 60 giây. Cần đổi thời hạn hoặc bổ sung điểm kiểm tra và cơ chế lan truyền trạng thái.
+If an API only trusts membership embedded in a 15-minute JWT without extra state checks, that design has not proven the 60-second target. Expiration must be changed or state checks and propagation mechanisms added.
 
-Lưu ý thời gian cache không phải toàn bộ độ trễ: còn có hàng đợi sự kiện, retry, các node chưa cập nhật và request đang chạy. Kiểm thử cần bao gồm cả đường xử lý chậm, không chỉ trạng thái ổn định.
+Note that cache time is not the entirety of latency: event queues, retries, un-updated nodes, and in-flight requests also exist. Testing must include slow paths, not just steady state.
 
-## 11. Cấu hình thiết kế mẫu
+## 11. Sample Design Configuration
 
-Mẫu sau là tài liệu mô tả chủ đích, không phải schema có thể nạp trực tiếp vào một sản phẩm IAM. Không có secret trong bản thiết kế.
+The sample below is intent documentation, not a schema directly loadable into an IAM product. There are no secrets in the design.
 
 ```yaml
 ssoBoundary:
@@ -366,13 +366,13 @@ ssoBoundary:
     membershipEnforcementTargetSeconds: 60
 ```
 
-Cấu hình vẫn cần một tài liệu đi kèm cho biết authorization server nào được API chấp nhận, credential được quản lý ra sao, ai được sửa client, upstream nào được nối vào broker và cơ chế rollback khi cấu hình sai.
+Configuration still requires an accompanying document stating which authorization servers APIs accept, how credentials are managed, who may edit clients, which upstreams connect to the broker, and rollback mechanisms on misconfiguration.
 
-Không cho phép tenant tự thêm issuer hoặc URL metadata rồi lập tức được tin. Thay đổi kết nối federation là thay đổi quan hệ tin cậy: cần xác minh bên yêu cầu, kiểm tra endpoint được phép, kiểm thử danh tính và ghi nhận phê duyệt.
+Do not let tenants add issuers or metadata URLs and immediately trust them. Changing federation connections changes trust relationships: verify the requester, validate allowed endpoints, test identities, and record approval.
 
-## 12. Mô hình quyết định trong ứng dụng
+## 12. Decision Model in the Application
 
-Đoạn mã giả Java sau diễn tả thứ tự phân tách xác thực và cấp quyền. Nó không triển khai việc kiểm tra OIDC, cookie, token hoặc quản lý transaction.
+The Java pseudocode below expresses the order separating authentication and authorization. It does not implement OIDC checks, cookies, tokens, or transaction management.
 
 ```java
 Decision authorize(
@@ -404,51 +404,51 @@ Decision authorize(
 }
 ```
 
-Đối với luồng support, cần một nhánh policy riêng có kiểm tra phân công hỗ trợ thay vì tạo membership giả cho nhân viên. Với tác vụ quản trị nền tảng, cần policy đặc quyền riêng thay vì tái sử dụng vai trò quản trị tenant.
+For support flows, use a dedicated policy branch checking support assignments rather than creating fake customer memberships for employees. For platform admin tasks, use a dedicated privilege policy rather than reusing tenant admin roles.
 
-Những mã lý do nội bộ giúp điều tra, nhưng response gửi ra ngoài không nhất thiết phải tiết lộ tài khoản, tenant hoặc tài nguyên tồn tại. Tài liệu thiết kế phải chỉ ra thông tin nào được ghi vào audit và thông tin nào được trả cho client.
+Internal reason codes aid investigation, while external responses need not reveal whether an account, tenant, or resource exists. Design docs must state what gets written to audits versus returned to clients.
 
-API cũng không tin một header như `X-User-Id` chỉ vì request đến từ mạng nội bộ. Nếu gateway truyền danh tính đã xác minh, phải có hợp đồng tin cậy giữa gateway và API, bảo vệ đường truyền, loại bỏ header do client tự gửi và ngăn đường truy cập bỏ qua gateway. Phương án xác thực trực tiếp tại API vẫn cần kiểm tra token phù hợp với API đó.
+APIs also must not trust a header like `X-User-Id` merely because a request arrived from an internal network. If a gateway passes verified identity down, there must be a trust contract between gateway and API, transport protection, stripping of client-supplied headers, and prevention of gateway-bypass paths. Direct API authentication still requires checking tokens matching that API.
 
-## 13. Kiểm thử ranh giới bằng tình huống âm
+## 13. Testing Boundaries with Negative Scenarios
 
-Kiểm thử thuận xác nhận người dùng đi được qua luồng dự kiến. Kiểm thử âm chứng minh những luồng không được cho phép thực sự bị chặn.
+Positive tests confirm users traverse expected flows. Negative tests prove unpermitted flows are genuinely blocked.
 
-| Ca kiểm thử | Thao tác | Kết quả mong đợi và bằng chứng |
+| Test Case | Action | Expected Outcome and Evidence |
 |---|---|---|
-| SSO khách hàng hợp lệ | Alpha mở Reporting sau khi đăng nhập Portal | Reporting có phiên riêng, quyền Alpha được kiểm tra |
-| Lẫn miền workforce | Dùng kết quả đăng nhập khách hàng cho Admin Console | Từ chối; audit ghi sai miền tin cậy |
-| Sai client nhận kết quả | Đưa ID Token của Portal vào giao dịch Reporting | Không tạo phiên Reporting |
-| Sai audience API | Gọi Orders API bằng token dành cho Reporting API | Từ chối tại điểm kiểm tra token |
-| Callback ngoài danh sách | Yêu cầu redirect về host do người dùng cung cấp | Giao dịch bị chặn, không gửi code tới host đó |
-| Giao dịch không khớp | Trả callback không gắn với giao dịch khởi tạo | Không tạo phiên |
-| Truy cập chéo tenant | Người Alpha đổi đường dẫn sang Beta | Không trả dữ liệu Beta |
-| Membership đã thu hồi | Giữ phiên IdP, thử vào Alpha sau khi bị loại | Không cấp lại membership; từ chối trong mục tiêu đã đặt |
-| Tự nâng quyền | Sửa role hoặc tenant trong request frontend | Server không nhận giá trị đó làm quyền có thẩm quyền |
-| MFA chưa đạt | Mở Admin Console với bằng chứng không đáp ứng policy | Yêu cầu xác thực bổ sung hoặc từ chối |
-| Bằng chứng quá cũ | Thử đổi federation sau cửa sổ xác thực tăng cường | Không thực hiện thay đổi trước khi đáp ứng điều kiện |
-| Nhầm phạm vi logout | Đăng xuất Portal rồi kiểm tra Reporting | Kết quả đúng với hợp đồng logout, không suy đoán |
-| Cache quyền chậm | Thu hồi membership khi một node chưa nhận sự kiện | Đo độ trễ thực tế; quá mục tiêu thì ca kiểm thử thất bại |
-| IdP không khả dụng | Tạo đăng nhập mới khi IdP bị lỗi | Báo lỗi có kiểm soát; không tự hạ mức kiểm tra |
-| Xoay khóa | Thay khóa ký theo quy trình vận hành | Khóa hợp lệ được cập nhật; lỗi không dẫn tới bỏ kiểm tra chữ ký |
+| Valid customer SSO | Alpha opens Reporting after Portal login | Reporting creates its own session, Alpha permissions checked |
+| Workforce domain mix-up | Use customer login result for Admin Console | Denied; audit logs wrong trust domain |
+| Wrong client receiving result | Pass Portal's ID Token into Reporting transaction | Does not create Reporting session |
+| Wrong API audience | Call Orders API with token meant for Reporting API | Denied at token validation point |
+| Unlisted callback | Request redirect to user-supplied host | Transaction blocked, code not sent to that host |
+| Mismatched transaction | Return callback unbound to initiating transaction | Does not create session |
+| Cross-tenant access | Alpha user switches path to Beta | Does not return Beta data |
+| Revoked membership | Keep IdP session, try entering Alpha after removal | Membership not re-granted; denied within set target |
+| Self-escalation | Modify role or tenant in frontend request | Server does not accept that value as authoritative permission |
+| Insufficient MFA | Open Admin Console with evidence failing policy | Requires extra auth or denies |
+| Stale evidence | Try changing federation after step-up window | Change not executed before meeting conditions |
+| Misunderstood logout scope | Log out of Portal then check Reporting | Matches logout contract, no assumptions |
+| Slow permission cache | Revoke membership while one node lacks event | Measure real latency; exceeding target fails test |
+| IdP unavailable | Start new login while IdP fails | Controlled error; does not downgrade checks |
+| Key rotation | Rotate signing keys per runbook | Valid keys updated; errors do not skip signature checks |
 
-Không ghi access token, refresh token, authorization code hoặc cookie thật vào báo cáo kiểm thử. Dùng correlation ID và các thuộc tính audit đủ cho việc đối chiếu.
+Never record real access tokens, refresh tokens, authorization codes, or cookies in test reports. Use correlation IDs and sufficient audit attributes for reconciliation.
 
-Đối với lỗi IdP, các phiên hiện có có thể tiếp tục hay phải dừng là quyết định riêng, phụ thuộc thời hạn phiên, mức rủi ro và độ mới dữ liệu quyền. Bản thiết kế phải chỉ rõ hành vi cho phiên hiện có, đăng nhập mới và hành động đặc quyền. Không dùng thông báo chung “fail closed” thay cho ba quyết định đó.
+For IdP failures, whether existing sessions may continue or must halt is a separate decision depending on session lifetime, risk level, and permission data freshness. The design doc must specify behavior for existing sessions, new logins, and privileged actions. Do not use a generic "fail closed" phrase in place of those three decisions.
 
-## 14. Vận hành và giới hạn phạm vi ảnh hưởng
+## 14. Operations and Blast Radius Containment
 
-SSO tập trung giúp quản lý trải nghiệm và chính sách xác thực, đồng thời làm một số thành phần trở thành điểm phụ thuộc quan trọng. Bản thiết kế cần giải thích được các kịch bản vận hành sau.
+Centralized SSO eases managing user experience and authentication policies while turning certain components into critical dependencies. The design must explain the following operational scenarios.
 
-**Một client bị lộ credential:** có thể vô hiệu hóa và thay credential của client đó, dừng grant liên quan, điều tra token và kiểm tra cấu hình callback. Không mặc định rằng cần đổi khóa ký toàn IdP, cũng không mặc định sự cố chỉ ảnh hưởng một client nếu control plane đã bị truy cập.
+**One client has credentials compromised:** disable and rotate that client's credentials, halt related grants, investigate tokens, and check callback configs. Do not assume the entire IdP's signing keys need rotation, nor assume impact stops at one client if the control plane was accessed.
 
-**Một kết nối khách hàng bị cấu hình sai:** cô lập kết nối đó, xác định tài khoản và phiên được tạo qua kết nối, kiểm tra membership có bị cấp sai hay không. Ranh giới tenant phải hỗ trợ việc giới hạn ảnh hưởng trong lúc sửa cấu hình.
+**One customer connection is misconfigured:** isolate that connection, identify accounts and sessions created via it, and check whether memberships were wrongly granted. Tenant boundaries must support containing impact while fixing configuration.
 
-**Quyền quản trị IdP bị xâm phạm:** xem đây là sự cố của miền tin cậy. Chỉ tách client sẽ không đủ; cần quy trình xác minh lại cấu hình, credential, khóa, session và các quan hệ federation liên quan.
+**IdP admin rights are compromised:** treat as a trust-domain incident. Separating clients alone will not suffice; a process is needed to re-verify configs, credentials, keys, sessions, and related federation relationships.
 
-**Sự kiện thu hồi bị gián đoạn:** hệ thống cần nhận biết dữ liệu quyền quá cũ. Với hành động nhạy cảm, không tiếp tục cho phép vô hạn chỉ vì cache từng ghi nhận quyền hợp lệ.
+**Revocation events are disrupted:** the system must detect stale permission data. For sensitive actions, do not keep permitting indefinitely merely because a cache once recorded valid permissions.
 
-Audit tối thiểu của bài thực hành cần liên kết được:
+Minimal auditing for the practice lab must correlate:
 
 ```text
 correlationId
@@ -464,19 +464,19 @@ policyVersion
 sessionReference
 ```
 
-`sessionReference` là định danh phục vụ đối chiếu theo chính sách bảo vệ log, không phải session secret. Log cũng cần phân quyền đọc, giới hạn dữ liệu cá nhân và thời hạn lưu phù hợp.
+`sessionReference` is an identifier for correlation per log protection policy, not a session secret. Logs also require read access control, PII minimization, and appropriate retention periods.
 
-## 15. Sản phẩm bàn giao của bài thực hành
+## 15. Practice Lab Deliverables
 
-Bản thiết kế hoàn chỉnh nên có sáu phần gắn với nhau:
+A complete design should have six interconnected parts:
 
-1. Sơ đồ xác định IdP, broker, ứng dụng, API và các chặng vượt ranh giới.
-2. Bảng tin cậy ghi issuer, client, callback, audience, chủ sở hữu và điều kiện chấp nhận.
-3. Mô hình ánh xạ tài khoản, membership, tenant và quy trình liên kết hoặc cấp phát.
-4. Hợp đồng phiên và vòng đời: timeout, xác thực tăng cường, logout, khóa tài khoản, thu hồi quyền.
-5. Bảng kiểm thử có đầu vào, kết quả mong đợi và bằng chứng cần thu thập.
-6. Quy trình vận hành khi thay đổi federation, xoay credential, lỗi IdP hoặc sự cố miền tin cậy.
+1. Diagram identifying IdPs, broker, applications, APIs, and boundary crossings.
+2. Trust table listing issuers, clients, callbacks, audiences, owners, and acceptance conditions.
+3. Account mapping, membership, tenant model, and linking or provisioning workflows.
+4. Session and lifecycle contract: timeouts, step-up auth, logout, account lock, permission revocation.
+5. Test table with inputs, expected outcomes, and evidence to collect.
+6. Operational procedures for federation changes, credential rotation, IdP failures, or trust-domain incidents.
 
-Một bản thiết kế đạt yêu cầu phải trả lời được câu hỏi cụ thể như: “Người dùng vừa đăng nhập thành công tại Alpha IdP nhưng đã mất membership Alpha thì điều gì xảy ra ở Reporting, tại bước nào và sau bao lâu?”. Nếu câu trả lời chỉ là “SSO đã xác thực rồi”, ranh giới cấp quyền vẫn chưa được thiết kế đủ.
+A passing design must answer concrete questions like: "A user just logged in successfully at Alpha IdP but lost Alpha membership—what happens at Reporting, at which step, and after how long?" If the answer is only "SSO already authenticated them", the authorization boundary is not yet adequately designed.
 
-Giá trị của SSO boundary nằm ở việc cho phép tái sử dụng kết quả xác thực trong phạm vi đã định, đồng thời giữ các quyết định về ứng dụng, tenant, tài nguyên và đặc quyền ở đúng nơi có thẩm quyền. Trải nghiệm đăng nhập liền mạch và giới hạn truy cập rõ ràng cần được chứng minh bằng cùng một bản thiết kế.
+The value of an SSO boundary lies in enabling reuse of authentication results within defined bounds while keeping application, tenant, resource, and privilege decisions at their rightful authorities. Seamless login experience and explicit access boundaries must be proven by the same design.

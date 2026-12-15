@@ -1,41 +1,41 @@
 # Passkey
 
-Passkey là credential FIDO dùng cặp khóa mật mã để đăng nhập không cần mật khẩu. Credential có thể gắn thiết bị hoặc được đồng bộ. [FIDO Alliance: Passkeys](https://fidoalliance.org/passkeys/).
+A passkey is a FIDO credential using a cryptographic key pair for passwordless login. Credentials can be device-bound or synced. [FIDO Alliance: Passkeys](https://fidoalliance.org/passkeys/).
 
-Đối với IAM, giá trị của passkey không chỉ nằm ở trải nghiệm đăng nhập. Nó thay đổi dữ liệu mà dịch vụ phải giữ, cách credential được liên kết với tài khoản và cách quản lý đăng ký, thu hồi, dự phòng, khôi phục. Một nút “Đăng nhập bằng passkey” chỉ là phần giao diện của cả vòng đời đó.
+For IAM, the value of passkeys goes beyond login UX. It changes what data the service must retain, how credentials are bound to accounts, and how registration, revocation, backup, and recovery are managed. A "Sign in with passkey" button is only the UI surface of that entire lifecycle.
 
-## 1. Passkey không phải mật khẩu dài hơn
+## 1. A Passkey Is Not a Longer Password
 
-Với mật khẩu, người dùng cung cấp một bí mật để dịch vụ xác minh. Nếu bí mật bị lấy qua trang giả hoặc bị dùng lại giữa nhiều dịch vụ, tài khoản có thể gặp rủi ro. OTP bổ sung một bằng chứng khác, nhưng mã nhập thủ công vẫn có thể bị chuyển tiếp khi còn hiệu lực.
+With passwords, users supply a secret for the service to verify. If the secret is captured via a fake site or reused across services, the account is at risk. OTP adds another piece of evidence, yet manually entered codes can still be relayed while valid.
 
-Với passkey, thao tác đăng nhập không yêu cầu người dùng tiết lộ khóa riêng cho dịch vụ. Một thử thách mới được dùng trong mỗi giao dịch; authenticator tạo phản hồi để dịch vụ kiểm tra bằng khóa công khai đã liên kết với tài khoản. Cách xác minh phía server được mô tả trong [hướng dẫn xác thực passkey của Google](https://developers.google.com/identity/passkeys/developer-guides/server-authentication).
+With passkeys, logging in does not require the user to reveal a private key to the service. A fresh challenge is used in each transaction; the authenticator produces a response that the service verifies with the public key bound to the account. Server-side verification is described in [Google's passkey server authentication guide](https://developers.google.com/identity/passkeys/developer-guides/server-authentication).
 
-Điều cần thay đổi trong tư duy thiết kế là: dịch vụ không hỏi “người dùng vừa nhập đúng bí mật chưa?”, mà hỏi “phản hồi này có hợp lệ cho credential, dịch vụ và giao dịch mà mình đang xác minh không?”. Credential ID chỉ giúp tìm hồ sơ; có đúng ID không đồng nghĩa đã chứng minh được quyền sử dụng credential.
+The required shift in design mindset is: the service does not ask "did the user just type the right secret?", it asks "is this response valid for the credential, service, and transaction I am verifying?". A Credential ID only helps locate a record; having the right ID does not prove permission to use the credential.
 
-Passkey cũng không phải API key hoặc bearer token. Một session được tạo sau xác thực có thể sử dụng cookie hay token, nhưng đó là lớp khác. Không dùng tên “passkey” để chỉ mọi chuỗi bí mật giúp gọi API.
+A passkey is also not an API key or bearer token. A session created after authentication may use cookies or tokens, but that is a separate layer. Do not use the term "passkey" to refer to arbitrary secret strings used to call APIs.
 
-## 2. Các thành phần trong luồng passkey
+## 2. Components in a Passkey Flow
 
-Trong ứng dụng web, các vai trò thường được nhìn nhận như sau:
+In web applications, responsibilities are typically divided as follows:
 
-| Thành phần | Trách nhiệm trong kiến trúc |
+| Component | Architectural Responsibility |
 |---|---|
-| Người dùng | Chọn tài khoản và thực hiện tương tác xác thực được yêu cầu |
-| Ứng dụng phía client | Nhận options từ server, gọi API của nền tảng và gửi phản hồi về server |
-| Trình duyệt hoặc nền tảng | Điều phối thao tác với authenticator |
-| Authenticator hoặc passkey provider | Tạo, giữ và sử dụng credential theo khả năng của cơ chế |
-| Relying Party, gọi tắt là RP | Dịch vụ đăng ký credential và xác minh lần đăng nhập |
-| Kho tài khoản và credential | Lưu liên kết với chủ thể cùng dữ liệu xác minh và trạng thái quản lý |
+| User | Chooses account and performs required authentication interaction |
+| Client application | Fetches options from server, invokes platform APIs, and sends response back to server |
+| Browser or platform | Coordinates operations with the authenticator |
+| Authenticator or passkey provider | Creates, stores, and uses credentials per mechanism capability |
+| Relying Party, abbreviated RP | Service that registers credentials and verifies logins |
+| Account and credential store | Stores bindings to subjects along with verification material and management state |
 
-Trên web, WebAuthn cung cấp API cho việc tạo và sử dụng credential khóa công khai; phía client dùng `navigator.credentials.create()` khi đăng ký và `navigator.credentials.get()` khi xác thực. Cả hai thao tác vẫn cần phía server xử lý kết quả. [Google: tạo passkey](https://web.dev/articles/passkey-registration).
+On the web, WebAuthn provides APIs for creating and using public-key credentials; the client uses `navigator.credentials.create()` for registration and `navigator.credentials.get()` for authentication. Both operations still require server-side processing of the result. [Google: Create a passkey](https://web.dev/articles/passkey-registration).
 
-Đối với người xây hệ thống, bảng trên là cách phân công trách nhiệm. Frontend không được tự kết luận đăng nhập thành công chỉ vì một hộp thoại đã đóng. Kho credential không được tự coi một khóa công khai mới gửi lên là đã thuộc về đúng tài khoản. Mỗi lớp phải trả kết quả cho bước xác minh có thẩm quyền.
+For system builders, this table assigns accountability. The frontend must not conclude login succeeded just because a dialog closed. The credential store must not treat a newly submitted public key as already belonging to the right account. Each layer must hand results to an authoritative verification step.
 
-## 3. Khóa, credential ID và user handle
+## 3. Keys, Credential ID, and User Handle
 
-Một hồ sơ passkey ở phía dịch vụ cần liên kết được credential với tài khoản. Hướng dẫn đăng ký phía server nêu việc lưu credential ID, khóa công khai và dữ liệu liên quan sau khi xác minh; đồng thời kiểm tra credential ID chưa bị đăng ký cho người dùng khác. [Google: đăng ký passkey phía server](https://developers.google.com/identity/passkeys/developer-guides/server-registration).
+A service-side passkey record must link the credential to an account. Server registration guides specify saving the credential ID, public key, and related data after verification, while checking that the credential ID has not already been registered to another user. [Google: Server-side passkey registration](https://developers.google.com/identity/passkeys/developer-guides/server-registration).
 
-Mô hình dữ liệu khái niệm cho ứng dụng IAM:
+Conceptual data model for an IAM application:
 
 ```text
 PasskeyRecord
@@ -54,212 +54,212 @@ PasskeyRecord
   verificationMetadata
 ```
 
-Đây là mô hình thiết kế, không phải schema đầy đủ của giao thức. Thư viện xác minh có thể cần thêm dữ liệu, và cách mã hóa khóa công khai phải nhất quán với thư viện được sử dụng.
+This is a design model, not a complete protocol schema. Verification libraries may require extra fields, and public-key encoding must match the library in use.
 
-`accountId` là định danh tài khoản trong hệ thống. `userHandle` dùng cho liên kết tài khoản trong luồng xác thực; nên được thiết kế như định danh ổn định, không phụ thuộc việc người dùng đổi email. `credentialId` xác định credential. `userProvidedLabel`, chẳng hạn “Khóa dự phòng”, chỉ phục vụ hiển thị, không có giá trị chứng minh loại phần cứng hay độ tin cậy.
+`accountId` is the system's account identifier. `userHandle` is used for account association in authentication flows; it should be designed as a stable identifier independent of user email changes. `credentialId` identifies the credential. `userProvidedLabel`, such as "Backup key," is for display only and carries no proof of hardware model or trustworthiness.
 
-Trong thiết kế của bài học, đặt ràng buộc duy nhất phù hợp với RP và credential ID tại tầng dữ liệu, tránh hai request đồng thời liên kết cùng một credential với các tài khoản khác nhau. Không dùng một kiểm tra ở frontend để thay thế ràng buộc nhất quán phía server.
+In this lesson's design, enforce an appropriate uniqueness constraint on RP and credential ID at the data tier to prevent two concurrent requests from binding the same credential to different accounts. Do not rely on a frontend check instead of server-side consistency constraints.
 
-Không lưu khóa riêng của người dùng trong cơ sở dữ liệu credential của RP. Nếu một luồng yêu cầu người dùng gửi khóa riêng để “kích hoạt passkey”, cần xem lại mô hình: đó không phải trách nhiệm thông thường của RP trong kiến trúc này.
+Never store a user's private key in the RP's credential database. If a flow asks the user to send a private key to "activate a passkey," re-examine the model: that is not an RP's normal responsibility in this architecture.
 
-## 4. Đăng ký passkey là một thao tác bảo mật
+## 4. Passkey Registration Is a Security Operation
 
-Đăng ký tạo ra một phương thức có thể đăng nhập vào tài khoản. Vì vậy, người đang có một phiên bị chiếm đoạt không được dễ dàng gắn credential của họ rồi duy trì quyền truy cập lâu dài.
+Registration creates a method capable of logging into an account. Therefore, someone holding a hijacked session must not easily attach their credential and retain long-term access.
 
-Với một tài khoản đã tồn tại, thiết kế nên yêu cầu mức xác thực phù hợp trước khi cho thêm passkey, liên kết giao dịch đăng ký với đúng phiên và tài khoản, rồi thông báo thay đổi sau khi hoàn tất. Những biện pháp này bảo vệ quá trình gắn credential với chủ thể, ngoài phần xác minh mật mã.
+For an existing account, the design should require an appropriate authentication level before allowing passkey addition, bind the registration transaction to the right session and account, and notify of changes upon completion. These controls protect binding the credential to the subject, beyond cryptographic verification.
 
-Luồng đăng ký ở mức khái niệm:
+Conceptual registration flow:
 
-1. Server xác định tài khoản và tạo giao dịch đăng ký có thời hạn.
-2. Server tạo challenge cùng các lựa chọn phù hợp với chính sách.
-3. Client yêu cầu nền tảng tạo credential.
-4. Client gửi kết quả về đúng giao dịch đang chờ.
-5. Server xác minh phản hồi theo giao thức và chính sách đã chọn.
-6. Server lưu credential vào đúng tài khoản, tiêu thụ giao dịch và ghi sự kiện quản lý.
+1. Server identifies the account and creates a time-limited registration transaction.
+2. Server generates a challenge and options matching policy.
+3. Client prompts the platform to create a credential.
+4. Client sends the result back to the exact pending transaction.
+5. Server verifies the response per protocol and chosen policy.
+6. Server saves the credential to the right account, consumes the transaction, and logs a management event.
 
-Hướng dẫn đăng ký của Google tách rõ việc tạo credential ở client và việc server xác minh trước khi lưu. Việc promise phía client trả về thành công chưa thay thế bước xác minh tại RP. [Google: luồng tạo passkey](https://web.dev/articles/passkey-registration).
+Google's registration guide separates client credential creation from server verification before storage. A client promise resolving successfully does not replace verification at the RP. [Google: Passkey creation flow](https://web.dev/articles/passkey-registration).
 
-Trong một thiết kế nhiều tenant, cần phân biệt tài khoản toàn ứng dụng với tư cách thành viên tenant. Nếu cùng một tài khoản tham gia A và B, thêm passkey cho tài khoản không tự cấp role tại B. Nếu hệ thống dùng các tài khoản độc lập theo tenant, giao dịch đăng ký phải mang đủ ngữ cảnh để không gắn nhầm credential sang tài khoản cùng email ở nơi khác.
+In a multi-tenant design, distinguish application-wide accounts from tenant memberships. If one account belongs to both A and B, adding a passkey to that account does not grant roles in B. If the system uses separate accounts per tenant, the registration transaction must carry enough context so a credential is not bound to an account with the same email elsewhere.
 
-Với người dùng mới, cần giải quyết riêng cách tạo và xác minh tài khoản ban đầu. Passkey giúp chứng minh khả năng sử dụng credential sau khi đã liên kết; nó không tự chứng minh danh tính pháp lý hoặc quyền sở hữu một địa chỉ email.
+For new users, handle initial account creation and verification separately. A passkey proves ability to use a credential after binding; it does not by itself prove legal identity or ownership of an email address.
 
-## 5. Xác thực bằng passkey
+## 5. Authenticating with a Passkey
 
-Một luồng đăng nhập có thể bắt đầu từ username hoặc cho người dùng chọn credential sẵn có. Với credential có thể được khám phá bởi nền tảng, người dùng có thể chọn tài khoản mà không cần gõ username trước; server vẫn phải xác minh quan hệ giữa credential và tài khoản được nhận diện. [Google: xác thực passkey phía server](https://developers.google.com/identity/passkeys/developer-guides/server-authentication).
+A login flow can start from a username or let the user pick an available credential. With platform-discoverable credentials, users can choose an account without typing a username first; the server must still verify the relationship between the credential and the identified account. [Google: Server-side passkey authentication](https://developers.google.com/identity/passkeys/developer-guides/server-authentication).
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant C as Client
-    participant R as RP server
+    participant R as RP Server
     participant A as Authenticator
-    C->>R: Bắt đầu giao dịch xác thực
-    R-->>C: Challenge và options
-    C->>A: Yêu cầu dùng credential
-    A->>U: Tương tác hoặc xác minh theo yêu cầu
-    U-->>A: Hoàn tất thao tác tại thiết bị
-    A-->>C: Phản hồi xác thực
-    C->>R: Gửi phản hồi
-    R->>R: Xác minh credential và giao dịch
-    R-->>C: Tạo session nếu mọi kiểm tra đạt
+    C->>R: Start authentication transaction
+    R-->>C: Challenge and options
+    C->>A: Request credential usage
+    A->>U: Interaction or verification as required
+    U-->>A: Complete action on device
+    A-->>C: Authentication response
+    C->>R: Submit response
+    R->>R: Verify credential and transaction
+    R-->>C: Create session if all checks pass
 ```
 
-Tại server, những kiểm tra cốt lõi gồm loại thao tác, challenge, origin, RP ID hash, cờ hiện diện hoặc xác minh người dùng theo yêu cầu, quan hệ tài khoản–credential và chữ ký. Đây là các bước trong [WebAuthn, phần xác minh assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion).
+On the server, core checks include operation type, challenge, origin, RP ID hash, required user presence or user verification flags, account–credential relationship, and signature. These are the steps in [WebAuthn, verifying an authentication assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion).
 
-Ngoài kiểm tra giao thức, ứng dụng cần chặn credential đã thu hồi, tài khoản đã khóa và giao dịch hết hạn. Trạng thái challenge phải chống sử dụng thành công lặp lại, kể cả hai request chạy đồng thời. Đó là trách nhiệm quản lý trạng thái của hệ thống, không được suy ra chỉ từ việc chữ ký hợp lệ.
+Beyond protocol checks, the application must block revoked credentials, locked accounts, and expired transactions. Challenge state must prevent repeated successful use, including under concurrent requests. That is system state-management responsibility and cannot be inferred merely from a valid signature.
 
-Khi một tài khoản đã được chọn trước, phản hồi của tài khoản khác không được dùng để nâng mức xác thực cho phiên hiện tại. Ví dụ đang xác thực lại cho phiên của An thì passkey hợp lệ của Bình phải bị từ chối trong giao dịch đó, thay vì được coi là “có ai đó xác thực thành công”.
+When an account is pre-selected, a response from a different account must not elevate authentication for the current session. For example, while reauthenticating An's session, a valid passkey from Binh must be rejected in that transaction rather than treated as "someone authenticated successfully."
 
-## 6. Ràng buộc dịch vụ và khả năng chống phishing
+## 6. Service Binding and Phishing Resistance
 
-Passkey được thiết kế cho xác thực chống phishing thông qua cơ chế ràng buộc với RP. Một trang giả không thể đơn giản yêu cầu người dùng đọc rồi gửi một mã có thể dùng lại tại dịch vụ thật như cách dụ nhập OTP. [FIDO Alliance: Passkeys](https://fidoalliance.org/passkeys/).
+Passkeys are designed for phishing-resistant authentication through RP binding. A fake page cannot simply ask users to read out and submit a code reusable on the real service the way OTP phishing works. [FIDO Alliance: Passkeys](https://fidoalliance.org/passkeys/).
 
-RP ID và origin có vai trò khác nhau trong việc xác minh; WebAuthn yêu cầu đối chiếu chúng với giá trị RP mong đợi. [WebAuthn: xác minh assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion).
+RP ID and origin serve distinct verification roles; WebAuthn requires matching them against expected RP values. [WebAuthn: Verifying an Assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion).
 
-Trong ví dụ thiết kế, hệ thống đăng nhập đặt tại `https://iam.example.com`. Nhóm phát triển lưu cấu hình RP và origin được chấp nhận ở server. Khi nhận request, server không lấy một origin tùy ý từ body rồi dùng chính nó làm giá trị kỳ vọng. Cũng không cho phép mọi hostname chỉ vì chúng có chữ “example” trong chuỗi.
+In our design example, the login system is hosted at `https://iam.example.com`. The team stores accepted RP and origin configurations on the server. On receiving a request, the server does not take an arbitrary origin from the body and use it as the expected value. Nor does it permit any hostname merely because it contains the substring "example".
 
-Điểm quan trọng là không đánh tráo khả năng chống phishing với khả năng chống mọi kiểu chiếm tài khoản. Nếu kẻ tấn công kiểm soát thiết bị, chiếm session sau đăng nhập, thêm credential qua luồng khôi phục yếu hoặc khai thác ứng dụng, họ có thể đi theo đường khác. Thiết kế cần nêu rõ passkey bảo vệ bước xác thực nào và các bước còn lại dựa vào kiểm soát gì.
+Crucially, do not confuse phishing resistance with immunity to all forms of account takeover. If an attacker compromises the device, steals a post-login session, adds a credential through weak recovery, or exploits the application, they can take another path. The design must clearly state which authentication step passkeys protect and what controls protect the remaining steps.
 
-Không tự viết một giao thức “ký challenge bằng khóa riêng” rồi mặc nhiên gọi nó là passkey với đầy đủ đặc tính WebAuthn. Chữ ký là một thành phần; cách ràng buộc và xác minh ngữ cảnh mới làm nên kết quả bảo mật của toàn luồng.
+Do not write a custom "sign a challenge with a private key" protocol and assume it is a passkey with full WebAuthn properties. Signing is one component; context binding and verification produce the overall flow's security outcome.
 
-## 7. User presence, user verification và MFA
+## 7. User Presence, User Verification, and MFA
 
-User presence và user verification là hai khái niệm riêng. Một tương tác hiện diện không tự chứng minh authenticator đã kiểm tra PIN hoặc sinh trắc. Với chính sách yêu cầu xác minh người dùng, RP cần yêu cầu và kiểm tra kết quả tương ứng; chỉ đặt nhãn “passkey” trên màn hình không đủ. [passkeys.dev: user verification](https://passkeys.dev/docs/use-cases/bootstrapping/#a-note-about-user-verification).
+User presence and user verification are two distinct concepts. A presence interaction does not prove the authenticator checked a PIN or biometric. When policy requires user verification, the RP must require and verify the corresponding result; putting a "passkey" label on screen is not enough. [passkeys.dev: User Verification](https://passkeys.dev/docs/use-cases/bootstrapping/#a-note-about-user-verification).
 
-Trong thiết kế quản trị của bài học, chọn chính sách yêu cầu user verification cho đăng nhập và xác thực lại trước hành động nhạy cảm. Đây là lựa chọn của hệ thống minh họa. Cấu hình client cần phù hợp, nhưng quyết định cuối cùng vẫn nằm ở server: không chấp nhận client tự gửi `verified: true` như bằng chứng.
+In this lesson's administrative design, policy requires user verification for login and reauthentication before sensitive actions. That is a choice of the illustrative system. Client options should align, but the final decision stays on the server: never accept a client sending `verified: true` as proof.
 
-PIN hoặc sinh trắc tại thiết bị không phải mật khẩu của website. Người xây giao diện không được tạo một form trong website để yêu cầu nhập PIN mở khóa thiết bị rồi chuyển nó tới backend. Người dùng cần được hướng dẫn tương tác với giao diện do nền tảng cung cấp.
+Device PINs or biometrics are not website passwords. UI developers must not build a form inside the website asking users to type their device unlock PIN and send it to the backend. Users should be guided to interact with platform-provided prompts.
 
-Tương tự, không nên đếm số màn hình để kết luận MFA. Một trải nghiệm chỉ có một hộp thoại có thể bao gồm sử dụng credential và xác minh tại authenticator; nhiều hộp thoại cũng có thể chỉ kiểm tra lặp lại cùng một loại bí mật. Khi đánh giá chính sách, hãy hỏi những điều kiện nào được thực thi và bằng chứng nào RP thực sự kiểm tra.
+Similarly, do not count screens to claim MFA. A single dialog experience can combine credential usage and authenticator verification; multiple dialogs can also merely re-check the same secret type. When evaluating policy, ask which conditions are enforced and what evidence the RP actually verifies.
 
-## 8. Passkey đồng bộ và passkey gắn thiết bị
+## 8. Synced Passkeys and Device-Bound Passkeys
 
-FIDO phân biệt passkey được đồng bộ qua dịch vụ quản lý với passkey gắn thiết bị. Hai loại có chung cách sử dụng credential để đăng nhập nhưng khác mô hình lưu giữ và tính sẵn có khi người dùng đổi thiết bị. [FIDO Alliance: các loại passkey](https://fidoalliance.org/passkeys/).
+FIDO distinguishes passkeys synced via a management service from device-bound passkeys. Both share how credentials are used at login, yet differ in storage models and availability when a user changes devices. [FIDO Alliance: Types of passkeys](https://fidoalliance.org/passkeys/).
 
-Để xây chính sách IAM, có thể so sánh các câu hỏi vận hành:
+To craft IAM policy, compare these operational questions:
 
-| Câu hỏi | Passkey có thể đồng bộ | Passkey gắn thiết bị |
+| Question | Syncable Passkey | Device-Bound Passkey |
 |---|---|---|
-| Khi đổi máy, cần xác minh điều gì? | Quy trình khôi phục và đưa credential tới máy mới của provider | Người dùng còn authenticator cũ hoặc phương thức dự phòng không |
-| Khi mất một máy, cần xử lý gì? | Xem cả máy bị mất, tài khoản provider và các phiên dịch vụ | Xem credential trên authenticator bị mất và khả năng dùng dự phòng |
-| Có thể coi lần đăng nhập là từ đúng một máy vật lý không? | Không nên suy như vậy chỉ từ credential | Cần bằng chứng phù hợp trước khi đưa ra kết luận về thiết bị |
-| Thu hồi ở RP cần nhắm tới gì? | Credential mà RP chấp nhận, kể cả khi có nhiều bản sao | Credential tương ứng với thiết bị cần thu hồi |
+| When switching devices, what must be verified? | Provider's recovery and credential provisioning process | Whether the user still has the old authenticator or backup method |
+| When losing a device, what must be handled? | Review the lost device, provider account, and service sessions | Review credentials on the lost authenticator and backup availability |
+| Can login be assumed to come from one specific physical machine? | Should not infer that solely from the credential | Needs appropriate evidence before making device claims |
+| What must RP revocation target? | The credential accepted by the RP, even if multiple copies exist | The credential corresponding to the device to be revoked |
 
-Bảng này là khung câu hỏi thiết kế, không phải cam kết về mọi sản phẩm. Không suy từ tên hệ điều hành hoặc nhãn “điện thoại” rằng khóa chắc chắn không thể đồng bộ. Cũng không suy rằng một credential không có dấu hiệu đã backup là bằng chứng đủ về phần cứng không xuất khóa.
+This table is a design-question framework, not a guarantee about every product. Do not infer from an OS name or "phone" label that a key definitely cannot sync. Nor assume that a credential with no sign of backup is sufficient proof of non-exportable hardware.
 
-Nếu tổ chức cần bảo đảm về loại authenticator, cần chính sách attestation và đánh giá bằng chứng phù hợp. WebAuthn tách việc xác minh credential khỏi quyết định tin cậy vào thuộc tính authenticator. [WebAuthn: đăng ký credential](https://www.w3.org/TR/webauthn-3/#sctn-registering-a-new-credential).
+If an organization requires assurances about authenticator type, attestation policy and appropriate evidence evaluation are needed. WebAuthn separates credential verification from trusting authenticator properties. [WebAuthn: Registering a New Credential](https://www.w3.org/TR/webauthn-3/#sctn-registering-a-new-credential).
 
-Về kiến trúc, điều này dẫn đến hai công việc riêng: kiểm tra một phản hồi xác thực có hợp lệ không, và đánh giá authenticator đó có đáp ứng yêu cầu của môi trường không. Không để một chuỗi mô tả do người dùng nhập thay thế công việc thứ hai.
+Architecturally, this leads to two separate tasks: checking whether an authentication response is valid, and evaluating whether that authenticator meets environmental requirements. Do not let a user-entered description string substitute for the second task.
 
-## 9. Đăng nhập chéo thiết bị không đồng nghĩa sao chép passkey
+## 9. Cross-Device Login Does Not Mean Copying a Passkey
 
-Người dùng có thể dùng authenticator ở thiết bị khác để đăng nhập tại máy đang mở dịch vụ. Trong luồng cross-device authentication, credential ở một thiết bị được dùng cho giao dịch xác thực trên thiết bị còn lại. Điều đó khác với việc đồng bộ credential vào kho lưu trữ của máy mới. [FIDO Alliance: cross-device authentication](https://fidoalliance.org/passkeys/).
+Users can use an authenticator on another device to log into a machine where the service is open. In cross-device authentication, a credential on one device serves an authentication transaction on the other device. That differs from syncing the credential into the new machine's store. [FIDO Alliance: Cross-device authentication](https://fidoalliance.org/passkeys/).
 
-Ví dụ, An mở dịch vụ trên laptop và dùng điện thoại để hoàn tất xác thực. Từ góc nhìn quản lý tài khoản, không nên tự tạo một hồ sơ “passkey mới trên laptop” chỉ vì laptop vừa có session. Nếu muốn đăng ký thêm passkey trên laptop, đó phải là một giao dịch đăng ký riêng với thông tin cho người dùng.
+For example, An opens the service on a laptop and uses a phone to complete authentication. From an account-management perspective, do not automatically create a "new passkey on laptop" record just because the laptop now holds a session. Registering an additional passkey on the laptop must be a separate registration transaction informed to the user.
 
-Thiết kế cũng cần cảnh báo phù hợp với máy dùng chung. Đăng nhập xong trên một máy mượn không có nghĩa nên lưu thêm credential trên máy đó. Giao diện đăng ký nên nêu rõ hành động nào đang được thực hiện và cho phép người dùng bỏ qua.
+Designs also need appropriate warnings for shared machines. Logging in on a borrowed machine does not mean you should save an extra credential there. Registration UIs should state clearly what action is occurring and let users skip.
 
-Không coi mọi mã QR có chữ “passkey” là đáng tin cậy. Người dùng vẫn cần đi từ dịch vụ đúng, và ứng dụng phải sử dụng luồng nền tảng phù hợp. Tự xây một luồng quét QR rồi gửi cookie phiên sang nơi khác không tự có đặc tính bảo mật của cơ chế cross-device chuẩn.
+Do not trust every QR code labeled "passkey." Users still must originate from the real service, and applications must use appropriate platform flows. Building a custom QR-scan flow that ships session cookies elsewhere does not inherit the security properties of standard cross-device mechanisms.
 
-## 10. Mô hình quản lý vòng đời trong IAM
+## 10. Lifecycle Management Model in IAM
 
-Một tài khoản nên có danh sách credential quản lý được, thay vì một cờ duy nhất `hasPasskey`. Cờ đó không cho biết credential nào đã bị mất, credential nào được thêm trái phép hoặc credential nào đang cần thu hồi.
+An account should have a manageable list of credentials rather than a single `hasPasskey` flag. That flag cannot tell which credential was lost, which was added without authorization, or which needs revocation.
 
-Các thao tác quản lý quan trọng:
+Important management operations:
 
-- Liệt kê credential với nhãn, thời điểm tạo, lần dùng gần nhất và trạng thái phù hợp.
-- Thêm credential sau khi thỏa điều kiện xác thực và chính sách tài khoản.
-- Đổi nhãn hiển thị mà không đổi liên kết tài khoản–credential.
-- Thu hồi một credential cụ thể tại RP.
-- Ghi lại sự kiện thêm, thu hồi và các trường hợp xác thực thất bại cần theo dõi.
-- Cung cấp quy trình dự phòng và khôi phục có trách nhiệm rõ ràng.
+- List credentials with label, creation time, last used time, and appropriate status.
+- Add credentials after satisfying authentication conditions and account policy.
+- Rename display labels without altering the account–credential binding.
+- Revoke a specific credential at the RP.
+- Log addition, revocation, and authentication failure events needing monitoring.
+- Provide backup and recovery workflows with clear accountability.
 
-Trước khi cho xóa credential cuối cùng, hệ thống cần giải quyết khả năng tiếp tục truy cập. Có thể yêu cầu người dùng thiết lập một phương thức thay thế phù hợp hoặc đi qua luồng quản lý tài khoản đã định nghĩa. Không để một thao tác vô tình biến việc khôi phục thành cuộc trao đổi không có tiêu chí với nhân viên hỗ trợ.
+Before allowing deletion of the last credential, the system must address continued access. It may require setting up an appropriate alternative method or going through a defined account-management flow. Do not accidentally turn recovery into an unstructured conversation with support staff lacking criteria.
 
-Thu hồi ở RP và xóa khỏi passkey provider là hai việc khác nhau về quyền quản lý. Trong thiết kế của bài học, RP đặt credential sang trạng thái không được chấp nhận và lưu bằng chứng. Nó không tuyên bố đã xóa mọi bản sao trong các kho mà RP không kiểm soát.
+Revoking at the RP and deleting from a passkey provider are different actions in terms of management authority. In this lesson's design, the RP sets the credential to an unaccepted state and retains evidence. It does not claim to have deleted every copy in stores outside RP control.
 
-Việc bảo vệ tài khoản provider, máy dùng chung và các authenticator dự phòng cần được đưa vào hướng dẫn người dùng. Một dự phòng bị bỏ quên hoặc được người khác kiểm soát vẫn có thể là đường truy cập vào tài khoản.
+Protecting provider accounts, shared machines, and backup authenticators should be included in user guidance. An abandoned or externally controlled backup can still serve as an entry path into the account.
 
-## 11. Khôi phục và di chuyển phương thức đăng nhập
+## 11. Recovery and Migrating Login Methods
 
-Passkey không làm biến mất nhu cầu khôi phục. Người dùng có thể mất authenticator, mất quyền truy cập provider hoặc không còn thiết bị tương thích. Tổ chức cần chọn cách xác minh người yêu cầu trước khi cho tạo credential mới.
+Passkeys do not eliminate the need for recovery. Users can lose authenticators, lose access to their provider, or lack compatible devices. Organizations must decide how to verify requesters before letting them create new credentials.
 
-Các câu hỏi cần trả lời trong chính sách:
+Questions policy must answer:
 
-1. Người dùng có thể đăng ký credential dự phòng độc lập không?
-2. Khi không còn credential dùng được, bằng chứng khôi phục nào được chấp nhận?
-3. Ai được duyệt hỗ trợ và làm sao ngăn tự ý bỏ qua điều kiện?
-4. Có cần thời gian chờ, thông báo hoặc hạn chế hành động sau khôi phục không?
-5. Credential cũ và session hiện hành được xử lý thế nào?
+1. Can users register an independent backup credential?
+2. When no usable credential remains, what recovery evidence is accepted?
+3. Who is permitted to approve support assistance, and how are arbitrary bypasses prevented?
+4. Are waiting periods, notifications, or post-recovery action restrictions needed?
+5. How are old credentials and active sessions handled?
 
-Trong giai đoạn chuyển từ mật khẩu, có thể còn nhiều đường đăng nhập. Nếu đường mật khẩu hoặc khôi phục vẫn cho phép chiếm tài khoản với điều kiện yếu hơn, chỉ thêm passkey chưa giải quyết đường đó. Cần đánh giá toàn bộ các cách lấy một session hợp lệ, không chỉ cách được quảng bá là mặc định.
+During migration from passwords, multiple login paths may coexist. If the password or recovery path still permits account takeover under weaker conditions, merely adding passkeys leaves that path open. Evaluate all ways to obtain a valid session, not just the promoted default.
 
-Về trải nghiệm, một giao diện có thể kết hợp lựa chọn passkey và mật khẩu trong quá trình chuyển đổi. Conditional UI là một cách đưa passkey vào gợi ý đăng nhập của trình duyệt. [Google: đăng nhập bằng passkey qua autofill](https://web.dev/articles/passkey-form-autofill).
+For UX, an interface can combine passkey and password choices during transition. Conditional UI is one way to surface passkeys inside browser login prompts. [Google: Sign in with a passkey via autofill](https://web.dev/articles/passkey-form-autofill).
 
-Người thiết kế cần tránh vừa quảng bá “không cần mật khẩu” vừa yêu cầu người dùng phải nhớ một mật khẩu cũ để thực hiện mọi bước dự phòng mà không giải thích. Lựa chọn đường khôi phục là quyết định riêng về khả năng sử dụng và rủi ro, cần được mô tả rõ.
+Designers should avoid marketing "no password needed" while still requiring users to remember an old password for every fallback step without explanation. Choosing recovery paths is a dedicated usability and risk decision that must be clearly documented.
 
-## 12. Phiên, xác thực lại và quyền truy cập
+## 12. Sessions, Reauthentication, and Access Control
 
-Sau khi passkey được xác minh, hệ thống thường tạo session. Từ thời điểm đó, cơ chế bảo vệ cookie hoặc token, thời hạn, đăng xuất và thu hồi quyết định khả năng tiếp tục truy cập.
+After a passkey is verified, the system typically creates a session. From that point on, cookie or token protections, lifetimes, logout, and revocation govern continued access.
 
-Nếu một kẻ tấn công chiếm được bearer token đang được chấp nhận, họ có thể không cần thực hiện lại passkey cho từng request. Vì vậy không được coi mọi yêu cầu trong một session là có một chữ ký passkey mới.
+If an attacker steals an accepted bearer token, they may not need to perform passkey authentication again on every request. Therefore, never treat every request inside a session as carrying a fresh passkey signature.
 
-Passkey có thể được dùng để xác thực lại trước hành động nhạy cảm. Luồng đó phải gắn với tài khoản đang thao tác, thay vì cho phép xác thực thành công bằng bất kỳ tài khoản nào. [passkeys.dev: reauthentication](https://passkeys.dev/docs/use-cases/reauth/).
+Passkeys can be used for reauthentication before sensitive actions. That flow must bind to the acting account rather than letting any account succeed. [passkeys.dev: Reauthentication](https://passkeys.dev/docs/use-cases/reauth/).
 
-Trong ví dụ quản trị tenant, server có thể yêu cầu một lần xác thực gần đây trước khi đổi role, rồi kiểm tra permission hiện tại trên đúng tenant. Một lần passkey thành công không cấp thêm role, không bỏ qua trạng thái đình chỉ và không chứng minh người dùng được phép tác động tài khoản khác.
+In a tenant administration example, the server may require recent authentication before changing roles, and then check current permissions on the exact tenant. A successful passkey check does not grant new roles, bypass suspension, or prove the user may affect another account.
 
-Khi credential được báo mất hoặc bị thu hồi, chính sách cần xác định có chấm dứt các session liên quan hay không và thực hiện qua cơ chế tương ứng. Đổi trạng thái credential không tự làm một token đã phát hành mất hiệu lực ở mọi hệ thống.
+When a credential is reported lost or revoked, policy must specify whether related sessions are terminated and enforce it via the appropriate mechanism. Changing credential status does not automatically invalidate already-issued tokens across all systems.
 
-## 13. Các lỗi triển khai cần nhận diện
+## 13. Implementation Mistakes to Catch
 
-| Lỗi | Hệ quả trong mô hình xác thực |
+| Mistake | Consequence in Authentication Model |
 |---|---|
-| Tin kết quả thành công của client | Bỏ mất bước xác minh có thẩm quyền |
-| Chấp nhận credential ID như một bí mật | Người biết ID có thể giả mạo nếu không cần bằng chứng mật mã |
-| Gắn credential theo email tùy ý trong body | Có nguy cơ liên kết sang tài khoản không được phép |
-| Dùng challenge cố định hoặc không quản lý trạng thái | Không bảo vệ đúng từng giao dịch xác thực |
-| Lấy RP hoặc origin kỳ vọng từ request không tin cậy | Tự làm yếu kiểm tra ràng buộc dịch vụ |
-| Bỏ yêu cầu xác minh người dùng ở server | Không thực thi chính sách đã công bố |
-| Chỉ lưu một cờ tài khoản có passkey | Khó quản lý thêm, mất, thu hồi và điều tra từng credential |
-| Thu hồi credential nhưng bỏ qua session | Có thể để đường truy cập đã được thiết lập tiếp tục hoạt động |
-| Cho khôi phục dễ hơn nhiều so với đăng nhập | Tạo đường vòng để thay credential |
-| Coi passkey là bằng chứng quyền quản trị | Trộn xác thực với phân quyền |
+| Trusting client-side success results | Skips authoritative verification |
+| Treating credential ID as a secret | Anyone knowing the ID can impersonate if cryptographic proof is omitted |
+| Binding credentials by arbitrary email in body | Risks binding to an unauthorized account |
+| Using static challenges or unmanaged state | Fails to protect individual authentication transactions |
+| Taking expected RP or origin from untrusted request | Weakens service-binding verification |
+| Omitting server-side user verification check | Fails to enforce published policy |
+| Storing only a boolean flag that account has a passkey | Hard to manage additions, loss, revocation, and per-credential investigation |
+| Revoking credential while ignoring sessions | Can leave established access paths active |
+| Making recovery far easier than login | Creates a bypass to swap credentials |
+| Treating a passkey as proof of admin privilege | Conflates authentication with authorization |
 
-Một lưu ý kỹ thuật khác là bộ đếm chữ ký: WebAuthn xem bất thường bộ đếm là tín hiệu có thể cần đánh giá, không phải bằng chứng duy nhất về sao chép authenticator. [WebAuthn: kiểm tra bộ đếm trong assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion).
+Another technical note concerns signature counters: WebAuthn treats counter anomalies as a signal that may warrant evaluation, not sole proof of authenticator cloning. [WebAuthn: Checking Signature Counter in Assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion).
 
-Khi triển khai thực tế, dùng thư viện xác minh phù hợp và cấu hình theo chính sách; ứng dụng vẫn chịu trách nhiệm về liên kết tài khoản, giao dịch, trạng thái thu hồi và session. Đoạn mã gọi một hàm verify không thay thế việc hiểu các đầu vào tin cậy mà hàm đó cần.
+In real implementations, use a suitable verification library configured per policy; the application remains responsible for account binding, transactions, revocation state, and sessions. Calling a verify function does not replace understanding the trusted inputs that function needs.
 
-## 14. Bài tập áp dụng
+## 14. Practice Exercise
 
-Thiết kế đăng nhập cho một cổng quản trị có tài khoản tham gia nhiều tenant. Một tài khoản được đăng ký nhiều passkey, có thể thu hồi riêng từng credential và phải xác thực lại trước khi thay đổi quyền.
+Design login for an admin portal whose accounts participate in multiple tenants. An account can register multiple passkeys, revoke each credential individually, and must reauthenticate before changing permissions.
 
-Các đầu ra cần tạo:
+Required outputs:
 
-1. Luồng đăng ký, chỉ rõ cách xác định tài khoản và bảo vệ việc thêm credential.
-2. Luồng đăng nhập từ username và từ lựa chọn credential, chỉ rõ bước xác định chủ thể.
-3. Mô hình credential với trạng thái quản lý và ràng buộc dữ liệu.
-4. Chính sách user verification, session, thu hồi và khôi phục.
-5. Bộ kiểm thử với trạng thái dữ liệu và kết quả mong đợi.
+1. Registration flow specifying how the account is identified and how adding credentials is protected.
+2. Login flows starting from username and from credential selection, specifying subject identification.
+3. Credential model with management states and data constraints.
+4. Policies for user verification, sessions, revocation, and recovery.
+5. Test suite with data states and expected outcomes.
 
-Các ca kiểm thử tối thiểu:
+Minimum test cases:
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to Prove |
 |---|---|
-| Đăng ký hợp lệ cho tài khoản đang được xác thực | Credential gắn đúng tài khoản và chỉ kích hoạt sau xác minh |
-| Gửi cùng credential để gắn vào tài khoản khác | Bị chặn bởi kiểm tra liên kết và ràng buộc dữ liệu |
-| Đăng nhập với phản hồi hợp lệ | Tạo session cho đúng chủ thể |
-| Gửi lại phản hồi đã dùng thành công | Không tạo thêm phiên xác thực từ giao dịch đã tiêu thụ |
-| Hai request đồng thời dùng cùng giao dịch | Chỉ một kết quả được chấp nhận theo trạng thái giao dịch |
-| Origin hoặc RP không khớp cấu hình | Bị từ chối |
-| Không đáp ứng user verification bắt buộc | Bị từ chối theo chính sách |
-| Xác thực lại cho An bằng credential của Bình | Không nâng mức tin cậy cho session của An |
-| Credential đã thu hồi hoặc tài khoản đã khóa | Không đăng nhập mới được |
-| Người dùng chỉ có role ở tenant A | Không được thao tác tenant B dù đăng nhập mạnh |
-| Credential bị mất nhưng session cũ còn | Hành vi phù hợp với chính sách thu hồi phiên đã chọn |
-| Không còn credential sử dụng được | Chỉ khôi phục qua quy trình đã định nghĩa, có dấu vết |
+| Valid registration for an authenticated account | Credential binds to right account and activates only after verification |
+| Submitting same credential to bind to another account | Blocked by binding checks and data constraints |
+| Login with valid response | Creates session for the right subject |
+| Replaying a previously successful response | Does not create another session from a consumed transaction |
+| Two concurrent requests using the same transaction | At most one accepted outcome per transaction state |
+| Origin or RP mismatch with configuration | Rejected |
+| Missing required user verification | Rejected per policy |
+| Reauthenticating An using Binh's credential | Does not elevate trust for An's session |
+| Revoked credential or locked account | Cannot create new logins |
+| User holds role only in tenant A | Cannot act in tenant B despite strong login |
+| Credential lost while old session persists | Behavior matches chosen session revocation policy |
+| No usable credential remains | Recovers only through defined workflow with audit trail |
 
-Nghiệm thu khi người học giải thích được ba liên kết: credential với chủ thể, phản hồi với đúng giao dịch và kết quả xác thực với session. Sau đó phải chứng minh phân quyền vẫn được kiểm tra riêng cho từng tài nguyên và tenant.
+Acceptance requires explaining three bindings: credential to subject, response to exact transaction, and authentication outcome to session. Then prove authorization is still checked separately for every resource and tenant.
 
-Passkey giúp thay đổi cách chứng minh quyền truy cập tài khoản bằng credential mật mã. Kết quả vận hành phụ thuộc cả việc xác minh giao thức lẫn cách hệ thống quản lý đăng ký, dự phòng, thu hồi, khôi phục và phiên đã tạo.
+Passkeys transform how account access is proven using cryptographic credentials. Operational outcomes depend on both protocol verification and how the system manages registration, backups, revocation, recovery, and issued sessions.

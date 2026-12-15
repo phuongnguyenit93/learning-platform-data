@@ -1,338 +1,338 @@
-# Quyền hạn chế xử lý
+# Right to Restriction of Processing
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **quyền yêu cầu hạn chế xử lý dữ liệu cá nhân** và sự khác biệt giữa **tạm giới hạn những cách sử dụng dữ liệu** với **xóa dữ liệu**, **phản đối xử lý** hoặc **rút lại sự đồng ý**.
-2. Nhận diện các tình huống có thể phát sinh yêu cầu hạn chế xử lý và hiểu rằng **điều kiện, phạm vi quyền, ngoại lệ và thời hạn** phải căn cứ vào pháp luật áp dụng.
-3. Thiết kế quy trình tiếp nhận, xác minh, xác định phạm vi, áp dụng biện pháp, phối hợp các hệ thống và thông báo kết quả cho cá nhân.
-4. Đưa trạng thái hạn chế xử lý vào **cổng kiểm tra quyền, pipeline dữ liệu, báo cáo, mô hình AI, cache, queue và hệ thống đối tác**, thay vì chỉ hiện nhãn trên giao diện.
-5. Quản lý việc **gỡ hạn chế có điều kiện**, giữ bằng chứng kiểm toán tối thiểu, tránh khôi phục nhầm các hoạt động đã bị dừng và xem xét các quyền dữ liệu khác.
-6. Áp dụng **Privacy by Design**, tối thiểu hóa dữ liệu, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư trong suốt quá trình thực hiện quyền.
+1. Explain the **right to request restriction of personal data processing** and the difference between **temporarily limiting ways data is used** versus **erasing data**, **objecting to processing**, or **withdrawing consent**.
+2. Identify situations that can trigger a restriction request and understand that **conditions, scope of rights, exceptions, and deadlines** must be grounded in applicable law.
+3. Design a workflow for intake, verification, scoping, enforcing measures, coordinating systems, and communicating results to individuals.
+4. Embed processing restriction states into **permission gates, data pipelines, reports, AI models, caches, queues, and partner systems**, rather than merely displaying a UI label.
+5. Manage **conditional lifting of restrictions**, retain minimal audit evidence, prevent accidental reactivation of stopped activities, and consider other data rights.
+6. Apply **Privacy by Design**, data minimization, sharing governance, retention, erasure, and privacy impact assessments throughout rights execution.
 
-> **Ý chính:** Hạn chế xử lý thường không có nghĩa là phải xóa ngay dữ liệu, và cũng không phải “khóa mọi hoạt động kỹ thuật” trong mọi trường hợp. Mục tiêu là **ngăn những hoạt động xử lý không còn được phép trong một hoàn cảnh xác định**, đồng thời quản lý dữ liệu, ngoại lệ, thời điểm xem xét lại và quyền của chủ thể dữ liệu một cách có thể chứng minh.
+> **Core takeaway:** Restriction of processing usually does not mean deleting data immediately, nor does it mean "locking every technical operation" in all cases. The objective is to **prevent processing activities no longer permitted in a defined circumstance**, while governing data, exceptions, review milestones, and data subject rights in a provable manner.
 
-**Lưu ý pháp lý:** Quyền hạn chế xử lý không có nội dung và điều kiện hoàn toàn giống nhau ở mọi quốc gia. Một số ví dụ trong bài dựa trên cấu trúc của **Điều 18 GDPR** để minh họa logic quản trị; không được coi đó là danh sách điều kiện hoặc nghĩa vụ tự động áp dụng tại Việt Nam hay ở một hệ thống pháp luật khác. Tổ chức phải xác định văn bản hiện hành, phạm vi áp dụng, vai trò các bên, loại dữ liệu và những điều kiện cụ thể trước khi ban hành quy trình.
+**Legal note:** The right to restriction of processing does not carry identical content and conditions across every country. Some examples in this lesson draw on the structure of **GDPR Article 18** to illustrate governance logic; they must not be treated as a list of conditions or obligations automatically applying in Vietnam or another legal system. Organizations must determine effective legislation, applicability scope, party roles, data categories, and specific conditions before issuing procedures.
 
-## 2. Quyền hạn chế xử lý là gì?
+## 2. What Is the Right to Restriction of Processing?
 
-### 2.1. Ý nghĩa thực tiễn
+### 2.1. Practical Meaning
 
-**Hạn chế xử lý (restriction of processing)** là việc đặt ra giới hạn có hiệu lực đối với hoạt động xử lý dữ liệu cá nhân thuộc một phạm vi nhất định. Ví dụ, tổ chức có thể cần **tạm ngừng sử dụng một dữ liệu đang bị tranh chấp về độ chính xác** cho việc đưa ra quyết định, trong khi vẫn giữ dữ liệu ở trạng thái kiểm soát phù hợp để kiểm tra thông tin.
+**Restriction of processing** is placing effective limits on personal data processing activities within a defined scope. For example, an organization may need to **temporarily pause using data whose accuracy is contested** for making decisions, while still retaining the data in a suitably controlled state to verify the information.
 
-Một hệ thống có thể vẫn lưu một bản ghi nhưng phải ngăn một số hoạt động:
+A system may continue storing a record yet must prevent certain operations:
 
-- Không sử dụng dữ liệu để tính điểm, phân loại hoặc ra quyết định mới trong thời gian hạn chế.
-- Không đưa dữ liệu vào chiến dịch tiếp thị hoặc xử lý thứ cấp không được phép.
-- Không gửi dữ liệu đến một số bên nhận hoặc pipeline phân tích đang nằm trong phạm vi bị hạn chế.
-- Không tự động tái kích hoạt xử lý khi có một job chạy lại hoặc khi bản backup được phục hồi.
-- Vẫn thực hiện những hoạt động được phép hoặc cần thiết theo điều kiện pháp luật thực tế, với quyền truy cập và phạm vi tối thiểu.
+- Do not use the data for scoring, classification, or new decisions during restriction.
+- Do not feed the data into marketing campaigns or unpermitted secondary processing.
+- Do not send the data to certain recipients or analytics pipelines within the restricted scope.
+- Do not automatically reactivate processing when a job reruns or a backup is restored.
+- Still perform activities permitted or required under actual legal conditions, with minimal access permissions and scope.
 
-**Điểm then chốt:** “Dữ liệu vẫn nằm trong database” không đủ để kết luận yêu cầu đã được xử lý; phải xem **hệ thống còn làm gì với dữ liệu ấy**.
+**Key point:** "Data still sits in the database" is not enough to conclude a request was handled; examine **what the system still does with that data**.
 
-### 2.2. Một cách hiểu an toàn
+### 2.2. A Safe Mental Model
 
-Thay vì nghĩ “mỗi người có một cờ `is_restricted` và cờ này chặn tất cả”, hãy đặt câu hỏi:
+Instead of thinking "each person has one `is_restricted` flag blocking everything", ask:
 
-**Đối tượng dữ liệu nào → mục đích/thao tác nào bị hạn chế → căn cứ và thời điểm nào → hệ thống/bên nhận nào phải áp dụng → ngoại lệ nào thực sự được phép → khi nào và bằng cách nào có thể gỡ hạn chế?**
+**Which data object → which purposes/operations are restricted → what basis and timestamp → which systems/recipients must enforce → which exceptions are genuinely permitted → when and how can restriction be lifted?**
 
-Không nên tạo một trạng thái “tắt tài khoản” để thay cho hạn chế xử lý nếu việc đó làm cá nhân mất quyền sử dụng một chức năng không liên quan, hoặc không chặn được những pipeline phía sau.
+Do not create an "account disabled" state as a substitute for restriction of processing if doing so deprives the individual of unrelated features or fails to block downstream pipelines.
 
-### 2.3. Ví dụ mở đầu
+### 2.3. Opening Example
 
-Một nền tảng học tập lưu điểm bài kiểm tra cho học viên. Học viên báo rằng điểm đã được ghi sai do lỗi đồng bộ và yêu cầu không sử dụng kết quả ấy để phân loại xét thưởng trong lúc kiểm tra. Nếu tình huống thuộc quyền/điều kiện hạn chế xử lý theo chế độ áp dụng, hệ thống cần:
+A learning platform stores quiz scores for learners. A learner reports that a score was recorded wrongly due to a sync bug and requests not using that result for award ranking while under investigation. If the situation falls under restriction rights/conditions in the applicable regime, the system must:
 
-1. Tiếp nhận và xác minh yêu cầu.
-2. Khoanh đúng **bản ghi điểm đang bị tranh chấp**.
-3. Ngăn hoặc điều chỉnh các hoạt động **đang dựa trên điểm chưa được xác minh**, trong phạm vi cần thiết.
-4. Kiểm tra bản ghi gốc, lịch sử cập nhật và kết quả từ hệ thống nộp bài.
-5. Thực hiện việc cập nhật/ra quyết định và thông báo theo yêu cầu áp dụng.
-6. Xem xét điều kiện và cách thức gỡ hạn chế, thay vì tự động bỏ cờ khi một tác vụ nền hoàn tất.
+1. Receive and verify the request.
+2. Isolate the exact **disputed score record**.
+3. Prevent or adjust activities **relying on the unverified score**, within necessary scope.
+4. Inspect original records, update history, and submission system logs.
+5. Execute updates/decisions and notify per applicable requirements.
+6. Review conditions and methods for lifting the restriction, rather than automatically clearing the flag when a background task finishes.
 
-## 3. Vì sao cần quyền hạn chế xử lý?
+## 3. Why Is the Right to Restriction of Processing Needed?
 
-### 3.1. Tránh hậu quả trong thời gian kiểm tra tranh chấp
+### 3.1. Preventing Harm While Investigating Disputes
 
-Nếu một người nghi ngờ hồ sơ chứa sai sót, việc hệ thống vẫn dùng giá trị đó để tự động từ chối quyền lợi có thể gây hại trước khi tranh chấp được giải quyết. Hạn chế xử lý phù hợp có thể giúp **tránh tạo thêm hậu quả từ dữ liệu đang được xem xét**.
+If someone suspects a record contains errors, allowing the system to keep using that value to automatically deny benefits can cause harm before the dispute is resolved. Appropriate restriction helps **prevent further consequences from data under review**.
 
-### 3.2. Không buộc phải chọn giữa “giữ và dùng” với “xóa”
+### 3.2. Avoiding a Binary Choice Between "Keep and Use" vs. "Delete"
 
-Có trường hợp chủ thể dữ liệu **không muốn xóa ngay** vì cần bản ghi để chứng minh quyền lợi hoặc giải quyết tranh chấp, nhưng cũng không muốn tổ chức tiếp tục dùng dữ liệu cho các mục đích không phù hợp. Quyền hạn chế tạo một trạng thái khác với xóa hoàn toàn, trong phạm vi mà luật cho phép.
+Sometimes data subjects **do not want immediate deletion** because they need the record to prove rights or resolve a dispute, yet also do not want the organization to keep exploiting the data for unsuitable purposes. Restriction creates a distinct state from full erasure within legal limits.
 
-### 3.3. Thúc đẩy xử lý dữ liệu có trách nhiệm
+### 3.3. Promoting Accountable Data Processing
 
-Một quy trình hạn chế xử lý buộc tổ chức biết dữ liệu cá nhân đang ở đâu, ai dùng, pipeline nào sinh dữ liệu dẫn xuất, các đối tác nào nhận và còn những quyết định nào dựa trên dữ liệu đó. Nhờ vậy nó gắn với **khám phá dữ liệu, giới hạn mục đích, chính xác dữ liệu, kiểm soát chia sẻ và trách nhiệm giải trình**.
+A restriction workflow forces the organization to know where personal data resides, who uses it, which pipelines generate derived data, which partners receive it, and what decisions depend on it. Thus it connects directly to **data discovery, purpose limitation, data accuracy, sharing controls, and accountability**.
 
-### 3.4. Giảm nguy cơ từ quyết định tự động
+### 3.4. Reducing Risks from Automated Decisions
 
-Trong hệ thống sử dụng quy tắc hoặc mô hình AI, một giá trị bị tranh chấp có thể lan thành **điểm số, nhãn dự đoán, phân nhóm hoặc quyết định**. Chỉ sửa bản ghi nguồn nhưng không xử lý những kết quả còn liên quan có thể không giải quyết được tác động. Cần xác định **quan hệ phụ thuộc** để ngăn các bước xử lý thuộc phạm vi bị hạn chế.
+In systems using rules or AI models, a contested value can propagate into **scores, predictive labels, segments, or decisions**. Fixing only the source record without handling related outputs may fail to address the impact. Identify **dependencies** to block processing steps within the restricted scope.
 
-## 4. Hạn chế xử lý khác những quyền hoặc hành động nào?
+## 4. How Does Restriction Differ from Other Rights or Actions?
 
-| Khái niệm | Trọng tâm | Ví dụ minh họa | Điểm dễ nhầm |
+| Concept | Focus | Illustrative example | Common confusion |
 | --- | --- | --- | --- |
-| **Hạn chế xử lý** | Giới hạn cách xử lý dữ liệu trong điều kiện, phạm vi cụ thể | Tạm không dùng điểm đang tranh chấp để xếp hạng | Không nhất thiết xóa dữ liệu hoặc khóa toàn bộ tài khoản |
-| **Xóa dữ liệu** | Loại bỏ dữ liệu trong phạm vi quyền/nghĩa vụ áp dụng | Xử lý dữ liệu đã hết căn cứ và thuộc yêu cầu xóa | Xóa trên UI chưa chắc xóa khỏi bản sao; không phải lúc nào cũng được xóa ngay |
-| **Chỉnh sửa dữ liệu** | Sửa thông tin không đúng/không đầy đủ theo điều kiện phù hợp | Sửa ngày nộp bài bị ghi sai | Việc sửa có thể cần thời gian; trong lúc đó có thể phát sinh nhu cầu hạn chế |
-| **Phản đối xử lý** | Không chấp nhận một hoạt động xử lý theo quyền/điều kiện cụ thể | Phản đối xử lý vì một mục đích nhất định | Một số khuôn khổ cho phép hạn chế trong lúc xác minh phản đối |
-| **Rút lại đồng ý** | Chấm dứt sự đồng ý làm căn cứ cho hoạt động liên quan | Tắt mục đích tiếp thị đang dựa vào consent | Không đồng nghĩa mọi xử lý phải dừng hoặc mọi dữ liệu phải xóa |
-| **Giới hạn mục đích** | Không xử lý dữ liệu vượt mục đích xác định | Không dùng email đăng nhập để bán danh sách quảng cáo | Là nguyên tắc xuyên suốt, không chỉ được áp dụng sau yêu cầu cá nhân |
-| **Đình chỉ dịch vụ/tài khoản** | Ngừng chức năng theo quy trình vận hành | Tạm khóa đăng nhập vì nghi ngờ chiếm quyền | Không tự động tương đương với thực thi quyền hạn chế xử lý |
-| **Ẩn khỏi màn hình** | Không còn hiển thị ở một giao diện | Ẩn bài đăng hoặc kết quả tìm kiếm | Dữ liệu có thể vẫn được xử lý ở phía sau |
+| **Restriction of processing** | Limit how data is processed within specific conditions and scope | Temporarily not using a disputed grade for ranking | Does not necessarily delete data or lock the entire account |
+| **Erasure of data** | Remove data within applicable rights/obligations | Processing data lacking basis and under erasure request | UI deletion may not erase copies; immediate deletion not always allowed |
+| **Rectification of data** | Fix wrong or incomplete info under appropriate conditions | Correct wrongly recorded submission date | Fixing takes time; restriction needs may arise meanwhile |
+| **Objection to processing** | Reject a processing activity under specific rights/conditions | Objecting to processing for a particular purpose | Some frameworks allow restriction while verifying objection |
+| **Withdrawal of consent** | End consent as the basis for related activities | Turning off marketing purposes relying on consent | Does not mean all processing stops or all data must be deleted |
+| **Purpose limitation** | Not processing data beyond defined purposes | Not using login email to sell ad lists | Ongoing principle across lifecycle, not only post-request |
+| **Service / account suspension** | Halt functionality per operational workflow | Temporarily locking login on suspected takeover | Not automatically equivalent to executing restriction rights |
+| **Hiding from screen** | No longer shown in a UI | Hiding a post or search result | Data may still be processed in the backend |
 
-**Không suy luận pháp lý từ việc nút “Tắt” xuất hiện:** Cần phân biệt thay đổi cài đặt sản phẩm với việc thực hiện một quyền theo pháp luật. Quy trình có thể phối hợp nhiều cơ chế nhưng phải nói rõ cái nào đã được thực hiện.
+**Do not infer legal effect merely from an "Off" toggle appearing:** Distinguish product settings changes from exercising a statutory right. Workflows may combine mechanisms yet must state clearly which one was executed.
 
-## 5. Những trường hợp tham khảo theo Điều 18 GDPR
+## 5. Reference Cases Under GDPR Article 18
 
-Để hình dung một khuôn khổ cụ thể, **Điều 18(1) GDPR** đưa ra các tình huống có thể làm phát sinh quyền yêu cầu hạn chế xử lý đối với bộ điều kiện của quy định này:
+To illustrate one concrete framework, **GDPR Article 18(1)** specifies scenarios that may trigger a right to obtain restriction of processing under that regulation's conditions:
 
-| Tình huống theo GDPR | Ý nghĩa tóm lược | Ví dụ |
+| GDPR Scenario | Summary meaning | Example |
 | --- | --- | --- |
-| **Cá nhân tranh chấp độ chính xác** | Hạn chế trong khoảng cần để bên kiểm soát xác minh tính chính xác | Điểm thi hoặc thông tin tài khoản bị cho là sai |
-| **Hoạt động xử lý không hợp pháp nhưng cá nhân phản đối xóa và yêu cầu hạn chế thay thế** | Không mặc định tiếp tục xử lý chỉ vì dữ liệu còn tồn tại | Cá nhân muốn giữ dữ liệu làm bằng chứng nhưng không muốn tổ chức tiếp tục dùng |
-| **Bên kiểm soát không còn cần dữ liệu cho mục đích xử lý nhưng cá nhân cần dữ liệu cho việc thiết lập, thực hiện hoặc bảo vệ yêu cầu pháp lý** | Có thể giữ có giới hạn thay vì xóa theo vòng đời thông thường | Hồ sơ liên quan tranh chấp cần lưu làm bằng chứng |
-| **Cá nhân phản đối theo Điều 21(1), chờ kiểm tra xem căn cứ chính đáng của bên kiểm soát có vượt trội hay không** | Hạn chế trong thời gian xác minh theo điều kiện tương ứng | Phản đối một hoạt động xử lý, việc cân nhắc chưa hoàn tất |
+| **Individual contests accuracy** | Restricted for a period enabling the controller to verify accuracy | Exam grade or account info claimed wrong |
+| **Processing is unlawful and individual opposes erasure, requesting restriction instead** | Do not keep processing merely because data still exists | Individual wants data kept as evidence without organization continuing use |
+| **Controller no longer needs data for processing purposes, yet individual needs it to establish, exercise, or defend legal claims** | Can be retained with limits instead of normal lifecycle deletion | Dispute records needed as proof |
+| **Individual objected under Article 21(1), pending verification whether legitimate grounds of controller override** | Restricted during verification under corresponding conditions | Objecting to a processing activity while balancing test is incomplete |
 
-**Các điểm phải hiểu đúng trong chính phạm vi GDPR:**
+**Points to understand accurately within GDPR itself:**
 
-- Không phải mọi yêu cầu “xin tạm dừng” đều tự động thỏa một trong bốn trường hợp nêu trên; cần xác minh và đánh giá yêu cầu.
-- Khi dữ liệu bị hạn chế, **việc lưu trữ** có vị trí pháp lý riêng; những thao tác xử lý khác chỉ được thực hiện theo các điều kiện/ngoại lệ mà Điều 18(2) cho phép, chẳng hạn với sự đồng ý, yêu cầu pháp lý, bảo vệ quyền của người khác hoặc lý do lợi ích công quan trọng theo quy định cụ thể. Không diễn giải rộng thành một giấy phép tiếp tục xử lý bình thường.
-- Theo Điều 18(3), có nghĩa vụ **thông tin trước khi gỡ hạn chế** trong phạm vi quy định đó.
-- Việc thông báo cho các bên nhận dữ liệu về hạn chế theo Điều 19 có điều kiện và ngoại lệ riêng, không phải lúc nào cũng có thể gửi vô hạn đến mọi nơi.
-- Những yêu cầu về xác minh, thời gian phản hồi, ngoại lệ và quyền khác phải được xem trong **toàn bộ khuôn khổ áp dụng**, không chỉ một điều khoản tách rời.
+- Not every request saying "please pause" automatically satisfies one of these four scenarios; verification and assessment are required.
+- When data is restricted, **storage** holds a distinct legal position; other processing operations may occur only under conditions/exceptions permitted by Article 18(2), such as with consent, legal claims, protecting another's rights, or important public interest grounds under specific rules. Do not interpret broadly as a license for normal ongoing processing.
+- Under Article 18(3), there is a duty to **inform before lifting restriction** within that rule's scope.
+- Communicating restrictions to recipients under Article 19 carries its own conditions and exceptions, not boundless transmission everywhere.
+- Requirements on verification, response times, exceptions, and other rights must be viewed within the **entire applicable framework**, not one isolated clause.
 
-**Không chuyển nguyên bốn trường hợp này thành danh mục bắt buộc trong pháp luật Việt Nam** nếu chưa có đối chiếu độc lập với văn bản hiện hành và hoạt động xử lý thực tế. Các hệ thống pháp luật khác có thể dùng thuật ngữ, điều kiện và thủ tục không giống GDPR.
+**Do not copy these four scenarios verbatim as a mandatory checklist under Vietnamese law** without independent cross-checking against current statutes and actual processing activities. Other legal systems may use different terms, conditions, and procedures.
 
-## 6. Khi nào một tổ chức cần sàng lọc yêu cầu hạn chế?
+## 6. When Should an Organization Screen for Restriction Requests?
 
-### 6.1. Không đợi người dùng nêu đúng thuật ngữ
+### 6.1. Do Not Wait for Users to Cite Exact Terminology
 
-Một người có thể viết:
+Someone might write:
 
-- “Thông tin trong hồ sơ của tôi bị sai, đừng dùng nó để chấm điểm trong lúc kiểm tra.”
-- “Tôi không muốn dữ liệu này tiếp tục được đưa vào mô hình cho đến khi giải quyết khiếu nại.”
-- “Xin giữ lại hồ sơ làm bằng chứng nhưng ngừng khai thác cho mục đích khác.”
-- “Tôi phản đối việc sử dụng thông tin của mình, hãy tạm ngưng cho tới khi có quyết định.”
+- "My profile info is wrong, do not use it for grading while checking."
+- "I do not want this data fed into the model until the complaint is resolved."
+- "Please keep records as evidence but stop exploiting them for other purposes."
+- "I object to using my info; please pause until a decision is made."
 
-Một quy trình thân thiện nên **phân loại theo nội dung và mục đích yêu cầu**, không từ chối chỉ vì cá nhân không viết nguyên cụm “quyền hạn chế xử lý”.
+A user-friendly workflow should **classify by actual content and intent**, rather than rejecting because the individual did not write the exact phrase "right to restriction of processing".
 
-### 6.2. Sàng lọc trước khi kết luận
+### 6.2. Screen Before Concluding
 
-Cần trả lời:
+Answer:
 
-1. Người yêu cầu thuộc chủ thể dữ liệu nào? Tư cách đại diện có liên quan không?
-2. Dữ liệu cụ thể và hoạt động nào đang được đề cập?
-3. Quy định nào áp dụng cho tổ chức, dữ liệu và hoạt động?
-4. Yêu cầu có thuộc căn cứ hạn chế theo quy định đó không?
-5. Cần áp dụng biện pháp tức thời nào để ngăn hậu quả trong lúc đánh giá mà không vượt quyền hoặc gây hại?
-6. Có xử lý nào được phép/được yêu cầu tiếp tục trong giai đoạn hạn chế không?
-7. Những hệ thống, bên nhận và dữ liệu phát sinh nào nằm trong phạm vi?
-8. Kết quả sẽ được kiểm chứng và phản hồi thế nào?
+1. Which data subject category does the requester belong to? Is representation relevant?
+2. Which specific data and activities are referenced?
+3. Which regulations apply to the organization, data, and activities?
+4. Does the request meet restriction grounds under those regulations?
+5. What interim measure is needed to prevent harm during assessment without overreaching or causing harm?
+6. Is any processing permitted/required to continue during restriction?
+7. Which systems, recipients, and derived data fall within scope?
+8. How will outcomes be verified and communicated?
 
-Khi chưa xác định rõ phạm vi, không nên **xóa bừa dữ liệu làm bằng chứng**, cũng không nên tiếp tục tất cả các hoạt động mặc định mà không cân nhắc rủi ro.
+When scope is still unclear, do not **blindly delete data needed as evidence**, nor continue all default activities without weighing risks.
 
-### 6.3. Đừng biến mọi tranh chấp thành “hạn chế toàn bộ”
+### 6.3. Do Not Turn Every Dispute into "Restrict Everything"
 
-Trường hợp tranh chấp một giá trị trong hồ sơ không nhất thiết cho phép tắt toàn bộ hoạt động cần cho tài khoản, điều tra an toàn hoặc bảo vệ quyền người khác. Cần phân định phạm vi theo luật và mục đích thực tế.
+Disputing one profile value does not necessarily justify shutting down all activities needed for account security, safety investigations, or protecting others' rights. Scope must be demarcated by law and real purpose.
 
-Tuy nhiên, cũng không được thu hẹp phạm vi quá mức: nếu điểm sai đã được sao chép sang dữ liệu dẫn xuất và danh sách phân loại, việc chỉ chặn truy vấn tại một bảng có thể không đạt mục tiêu.
+Conversely, do not narrow scope excessively: if a wrong score was already copied to derived datasets and ranking lists, blocking queries on a single table may fail to achieve the goal.
 
-## 7. Quy trình tiếp nhận và thực hiện yêu cầu
+## 7. Workflow for Intake and Execution
 
-### 7.1. Quy trình tổng quát
+### 7.1. Overall Workflow
 
 ```mermaid
 flowchart TD
-    A["Nhận yêu cầu / phát hiện tranh chấp"] --> B["Xác minh người yêu cầu phù hợp"]
-    B --> C["Xác định luật, quyền, dữ liệu và hoạt động liên quan"]
-    C --> D{"Yêu cầu thuộc phạm vi được xử lý?"}
-    D -- "Chưa rõ" --> E["Đánh giá với privacy/pháp chế; cân nhắc biện pháp tạm bảo vệ"]
-    D -- "Có" --> F["Lập phạm vi hạn chế và ngoại lệ có căn cứ"]
-    D -- "Không" --> G["Giải thích kết quả và quyền liên quan theo quy định"]
+    A["Receive request / detect dispute"] --> B["Verify requester proportionately"]
+    B --> C["Identify law, right, data, and related activities"]
+    C --> D{"Request within handleable scope?"}
+    D -- "Unclear" --> E["Assess with privacy/legal; consider interim protective measure"]
+    D -- "Yes" --> F["Define restriction scope and grounded exceptions"]
+    D -- "No" --> G["Explain outcome and related rights per regulations"]
     E --> F
-    F --> H["Áp dụng cổng chặn ở nguồn và pipeline liên quan"]
-    H --> I["Đồng bộ downstream, bên nhận, cache, queue"]
-    I --> J["Kiểm chứng, ghi nhận và phản hồi"]
-    J --> K["Giám sát căn cứ/tình trạng tranh chấp"]
-    K --> L{"Có điều kiện gỡ hạn chế hợp lệ?"}
-    L -- "Chưa" --> K
-    L -- "Có" --> M["Đánh giá, thông tin trước khi gỡ nếu áp dụng"]
-    M --> N["Gỡ đúng phạm vi, đối soát và ghi dấu vết"]
+    F --> H["Apply blocking gates at source and related pipelines"]
+    H --> I["Sync downstream, recipients, caches, queues"]
+    I --> J["Verify, record, and respond"]
+    J --> K["Monitor grounds/dispute status"]
+    K --> L{"Valid condition to lift restriction?"}
+    L -- "Not yet" --> K
+    L -- "Yes" --> M["Assess, inform prior to lifting if applicable"]
+    M --> N["Lift within exact scope, reconcile, and log trail"]
 ```
 
-Sơ đồ chỉ thể hiện **trình tự quản trị tham khảo**. Một yêu cầu có thể cần xử lý khác tùy điều kiện luật định, tính khẩn cấp, ngoại lệ và thời hạn. Nhánh “chưa rõ” không có nghĩa tự động quyết định quyền đã được chấp nhận; việc áp dụng biện pháp tạm thời cần có căn cứ và quản trị thích hợp.
+The diagram depicts only a **reference governance sequence**. A request may require different handling depending on statutory conditions, urgency, exceptions, and deadlines. The "Unclear" branch does not mean automatically accepting the right; applying interim measures requires valid grounds and governance.
 
-### 7.2. Bước 1 – Tiếp nhận qua nhiều kênh
+### 7.2. Step 1 – Multi-Channel Intake
 
-Yêu cầu có thể đến từ cổng tài khoản, biểu mẫu hỗ trợ, email, điện thoại hoặc người đại diện hợp lệ. Nhân viên cần biết cách phân loại mà không buộc cá nhân sử dụng thuật ngữ pháp lý.
+Requests may arrive via account portals, support forms, email, phone, or valid representatives. Staff must know how to classify without forcing individuals to use legal jargon.
 
-Nên ghi **mã yêu cầu, thời điểm, kênh, người tiếp nhận, nội dung phạm vi cần thiết** và cách liên hệ an toàn; không chép toàn bộ thông tin nhạy cảm vào nhiều hệ thống quản lý vé nếu một tham chiếu là đủ.
+Record **request ID, timestamp, channel, intake agent, necessary scope details**, and secure contact methods; avoid copying full sensitive info across multiple ticketing tools when one reference suffices.
 
-### 7.3. Bước 2 – Xác minh người yêu cầu tương xứng
+### 7.3. Step 2 – Proportionate Requester Verification
 
-Cần tránh kẻ khác lợi dụng tính năng hạn chế để phá hoạt động tài khoản hoặc tiết lộ thông tin. Tuy nhiên, **không mặc định yêu cầu ảnh giấy tờ đầy đủ** nếu có thể xác minh qua phiên đăng nhập, phương thức xác thực phù hợp hoặc bước xác minh giới hạn.
+Prevent others from abusing restriction features to disrupt accounts or leak information. Yet **do not demand full ID photos by default** if login sessions, suitable auth methods, or limited verification steps work.
 
-Đối với trẻ em hoặc người có đại diện, cần đánh giá tư cách và phạm vi đại diện theo quy định áp dụng, đồng thời cân nhắc lợi ích/quyền riêng tư của chính người có dữ liệu.
+For children or represented persons, assess representation standing and scope per applicable rules, while considering the data subject's own interests/privacy.
 
-### 7.4. Bước 3 – Xác định tính hợp lệ và giới hạn
+### 7.4. Step 3 – Determine Validity and Boundaries
 
-Bộ phận phụ trách đánh giá điều kiện của quyền, trường dữ liệu, mục đích và thao tác liên quan. Nếu một yêu cầu được nêu quá rộng hoặc không rõ, có thể cần trao đổi để hiểu **chủ thể muốn ngừng xử lý gì** mà không gây trì hoãn không phù hợp.
+The accountable team evaluates right conditions, data fields, purposes, and operations involved. If a request is overly broad or vague, communicate to understand **what the subject wants paused** without causing improper delay.
 
-Một số tình huống có thể đòi bảo toàn dữ liệu, một số đòi ngừng xử lý thứ cấp; không áp dụng một mẫu mặc định “xóa và khóa tài khoản”.
+Some cases call for preserving data, others for halting secondary processing; do not apply a default template of "delete and lock account".
 
-### 7.5. Bước 4 – Áp dụng trạng thái có hiệu lực
+### 7.5. Step 4 – Enforce Effective State
 
-Ghi nhận trạng thái hạn chế trong hệ thống đáng tin, đưa điều kiện vào cổng truy cập/xử lý, xử lý những job đã xếp hàng và truyền trạng thái đến các hệ thống phụ thuộc. Đặt người chịu trách nhiệm đối soát và xử lý lỗi.
+Record the restriction state in a trusted system, wire conditions into access/processing gates, handle queued jobs, and propagate state to dependent systems. Assign owners for reconciliation and error handling.
 
-**Đánh dấu trạng thái trong CRM không đủ** nếu kho phân tích và dịch vụ gửi thông báo vẫn tiếp tục xử lý dữ liệu nằm trong phạm vi bị hạn chế.
+**Marking a status in CRM is insufficient** if analytics warehouses and notification services continue processing data within restricted scope.
 
-### 7.6. Bước 5 – Kiểm chứng và phản hồi
+### 7.6. Step 5 – Verify and Respond
 
-Ghi lại hoạt động nào đã bị hạn chế, hệ thống/bên nhận nào đã xác nhận, ngoại lệ được áp dụng, việc nào đang chờ, các mốc rà soát và cách cá nhân có thể liên hệ. Không thông báo “đã dừng mọi xử lý” khi thực tế chỉ một phần pipeline đã cập nhật.
+Document which activities were restricted, which systems/recipients confirmed, exceptions applied, pending tasks, review milestones, and how the individual can follow up. Never report "all processing stopped" when only part of a pipeline updated.
 
-### 7.7. Bước 6 – Theo dõi và kết thúc
+### 7.7. Step 6 – Monitor and Conclude
 
-Hạn chế có thể tồn tại đến khi một điều kiện cụ thể được giải quyết. Khi định gỡ hạn chế, cần xác định căn cứ đã thay đổi, kiểm tra các quyền hoặc ràng buộc còn hiệu lực, thông báo trước nếu quy định yêu cầu và đối soát sau khi khôi phục hoạt động được phép.
+A restriction may persist until a specific condition resolves. When considering lifting, confirm grounds changed, check remaining valid rights or constraints, notify beforehand if regulations require, and reconcile after resuming permitted operations.
 
-## 8. Tìm đúng dữ liệu và phạm vi hạn chế
+## 8. Finding the Right Data and Restriction Scope
 
-### 8.1. Cần dữ liệu inventory và lineage
+### 8.1. Inventory and Lineage Are Required
 
-Khi một cá nhân yêu cầu không dùng dữ liệu X, phải xác định:
+When an individual requests not using data X, identify:
 
-- **Kho chuẩn** chứa dữ liệu X.
-- Những bản sao đồng bộ, cache, search index và bảng báo cáo giữ X.
-- Pipeline ETL/ELT, stream, queue đang chuyển X.
-- Nhãn, điểm số và dự đoán **dẫn xuất** từ X.
-- Nhân viên, bộ phận và hệ thống nào có quyền truy cập.
-- Bên thứ ba hoặc nhà thầu phụ nào đã nhận X theo phạm vi có liên quan.
-- Những bản ghi hỗn hợp liên quan nhiều người hoặc nhiều mục đích.
+- **Canonical stores** holding data X.
+- Replicas, caches, search indices, and reporting tables holding X.
+- ETL/ELT pipelines, streams, and queues transmitting X.
+- Labels, scores, and predictions **derived** from X.
+- Which employees, teams, and systems have read/write permissions.
+- Which third parties or subcontractors received X within relevant scope.
+- Mixed records involving multiple people or multiple purposes.
 
-Nếu thiếu bản đồ, tổ chức có thể đánh dấu hồ sơ nguồn nhưng vẫn để dữ liệu cũ được sử dụng bởi một mô hình hoặc chiến dịch bên ngoài.
+Without mapping, an organization might flag a source profile while stale data continues feeding an external model or campaign.
 
-### 8.2. Phân loại phạm vi theo nhiều chiều
+### 8.2. Multi-Dimensional Scope Classification
 
-| Chiều | Ví dụ phạm vi | Nguy cơ khi bỏ qua |
+| Dimension | Scope example | Risk if overlooked |
 | --- | --- | --- |
-| **Chủ thể dữ liệu** | Học viên A | Chặn nhầm hồ sơ người khác |
-| **Trường hoặc tập dữ liệu** | Điểm bài số 5 đang tranh chấp | Để dữ liệu dẫn xuất từ điểm cũ tiếp tục chạy |
-| **Mục đích** | Xếp hạng cấp học bổng | Tắt cả chức năng học tập không liên quan |
-| **Thao tác** | Ra quyết định, chia sẻ, lập hồ sơ | Chỉ ẩn UI nhưng pipeline vẫn dự đoán |
-| **Kho/luồng** | Database, warehouse, model feature store | Bỏ sót bản sao downstream |
-| **Bên nhận** | Nhà cung cấp phân tích | Không phối hợp với bên đã được chuyển dữ liệu |
-| **Thời gian** | Trong thời gian xác minh tranh chấp | Gỡ quá sớm hoặc để trạng thái vô hạn không rà soát |
-| **Ngoại lệ được phép** | Lưu giữ có kiểm soát hoặc xử lý theo điều kiện cụ thể | Chặn cả thao tác phải tiếp tục hoặc để ngoại lệ quá rộng |
+| **Data subject** | Learner A | Blocking the wrong person's profile |
+| **Field or dataset** | Contested score on lesson 5 | Letting derived data from old score keep running |
+| **Purpose** | Scholarship eligibility ranking | Shutting down unrelated learning features |
+| **Operation** | Decision-making, sharing, profiling | Hiding UI only while backend pipelines keep predicting |
+| **Store / flow** | Database, warehouse, model feature store | Missing downstream copies |
+| **Recipient** | Analytics provider | Failing to coordinate with parties already sent data |
+| **Duration** | While accuracy dispute is verified | Lifting too early or leaving indefinitely unreviewed |
+| **Permitted exceptions** | Controlled retention or processing under specific conditions | Blocking mandatory tasks or making exceptions too broad |
 
-**Không nên coi “toàn bộ tài khoản bị hạn chế” là kết luận mặc định**. Tổ chức cần xác định chính xác phạm vi pháp lý và hệ thống có thể thực thi nó đến đâu. Nếu giới hạn kỹ thuật chưa đủ tinh, phải đánh giá biện pháp an toàn tạm thời và kế hoạch khắc phục.
+**Do not make "entire account restricted" the default conclusion.** Organizations must determine exact legal scope and how finely systems can enforce it. Where technical granularity lags, assess interim safety measures and remediation plans.
 
-### 8.3. Dữ liệu kết hợp nhiều người
+### 8.3. Data Combining Multiple People
 
-Một hồ sơ hợp đồng có thể chứa tên hai bên, một ảnh lớp chứa nhiều học viên hoặc một yêu cầu hỗ trợ có thông tin của người thứ ba. Cần cân nhắc quyền của các chủ thể khác và điều kiện xử lý theo từng bản ghi; không tự ý hạn chế/xóa toàn bộ tài liệu bất chấp tác động tới người liên quan.
+A contract record may hold two parties' names, a class photo holds many learners, or a support request holds third-party info. Weigh other subjects' rights and per-record processing conditions; do not arbitrarily restrict/delete whole documents regardless of impact on concerned people.
 
-## 9. Những thao tác nào cần kiểm soát khi dữ liệu đang bị hạn chế?
+## 9. Which Operations Need Controls While Data Is Restricted?
 
-| Loại thao tác | Cách đánh giá trong giai đoạn hạn chế | Ví dụ kỹ thuật |
+| Operation type | How to assess during restriction | Technical example |
 | --- | --- | --- |
-| **Lưu dữ liệu** | Xem điều kiện được tiếp tục lưu, bảo mật và mục đích | Giữ bản ghi đang tranh chấp ở kho kiểm soát |
-| **Hiển thị/truy cập** | Kiểm tra ai được phép xem trong phạm vi nào | Chỉ người có thẩm quyền xử lý yêu cầu được mở hồ sơ |
-| **Cập nhật và xác minh** | Có được phép để kiểm tra/cải chính không, theo điều kiện nào | Đối chiếu bản gốc và điều chỉnh khi phù hợp |
-| **Phân tích/thống kê** | Có dùng dữ liệu cá nhân bị hạn chế cho mục đích không được phép không? | Chặn job xây đặc trưng hoặc báo cáo cá nhân |
-| **Lập hồ sơ/AI** | Có tạo điểm/nhãn hoặc quyết định mới từ dữ liệu bị hạn chế không? | Không tính điểm mới cho quyết định thuộc phạm vi chặn |
-| **Ra quyết định tự động** | Có thể gây hậu quả trong lúc tranh chấp không? | Không dùng điểm chưa xác minh để từ chối |
-| **Tiếp thị/gửi thông báo** | Mục đích nào bị ảnh hưởng; còn hoạt động nào được phép? | Ngừng chiến dịch liên quan nhưng vẫn xét thông báo cần thiết riêng |
-| **Chia sẻ/ xuất dữ liệu** | Bên nhận và mục đích có thuộc ngoại lệ hoặc phạm vi được phép không? | Chặn API export trong lúc hạn chế |
-| **Sao lưu/khôi phục** | Giữ theo chính sách backup phù hợp, không tái kích hoạt xử lý bị chặn | Restore không làm mất trạng thái hạn chế |
-| **Xóa dữ liệu** | Xác định có được/ phải xóa theo quyền/nghĩa vụ hay cần giữ phục vụ tranh chấp | Không xóa chứng cứ mà cá nhân cần giữ trong trường hợp phù hợp |
+| **Storing data** | Check conditions for continued storage, security, and purpose | Keep disputed record in controlled store |
+| **Display / access** | Check who may view within what scope | Only authorized request handlers can open case |
+| **Updates & verification** | Permitted for checking/rectification, under what conditions? | Cross-check original and adjust when appropriate |
+| **Analytics / statistics** | Is restricted personal data used for impermissible purposes? | Block feature-building jobs or individual reports |
+| **Profiling / AI** | Generating new scores/labels or decisions from restricted data? | Do not compute new scores for blocked-scope decisions |
+| **Automated decisions** | Could it cause harm during a dispute? | Do not use unverified score to deny |
+| **Marketing / notifications** | Which purposes are affected; what remains permitted? | Stop relevant campaigns yet check essential notices separately |
+| **Sharing / data exports** | Are recipient and purpose under exceptions or permitted scope? | Block export APIs during restriction |
+| **Backups / recovery** | Retain per suitable backup policy without reactivating blocked processing | Restores do not erase restriction state |
+| **Deletion** | Determine if deletable/mandatory per rights/duties or kept for dispute | Do not delete evidence individual needs preserved when applicable |
 
-Không thể lập bảng “luôn được phép” hoặc “luôn cấm” cho tất cả hoạt động nếu chưa xét luật áp dụng và hoàn cảnh. Đặc biệt, **giữ dữ liệu vì một ngoại lệ** không có nghĩa được sử dụng dữ liệu ấy cho các mục đích không liên quan.
+No universal table of "always permitted" or "always banned" exists across all laws and contexts. In particular, **retaining data under an exception** does not permit using that data for unrelated purposes.
 
-## 10. Phân biệt trạng thái hạn chế với cờ đồng ý
+## 10. Distinguishing Restriction State from Consent Flags
 
-Giả sử một ứng dụng lưu hai loại trạng thái:
+Suppose an application stores two states:
 
-- `consent_marketing = false`: thể hiện người dùng không cho phép mục đích tiếp thị đang dựa trên consent.
-- `processing_restriction = active`: thể hiện một yêu cầu/điều kiện hạn chế xử lý cụ thể được xác định theo quy định áp dụng.
+- `consent_marketing = false`: indicates the user does not allow consent-based marketing purposes.
+- `processing_restriction = active`: indicates a specific processing restriction request/condition determined under applicable regulations.
 
-Hai trạng thái này có thể cùng tồn tại nhưng **không thay thế nhau**:
+These two states can coexist yet **do not replace each other**:
 
-1. Rút lại đồng ý cho một mục đích có thể làm ngừng hoạt động dựa trên consent ấy mà không phải mọi khi đều phát sinh quyền hạn chế theo một điều khoản riêng.
-2. Hạn chế xử lý do tranh chấp độ chính xác có thể liên quan đến một dữ liệu đang được dùng theo điều kiện xử lý khác, không phụ thuộc consent.
-3. Không được coi `consent = true` như cách vượt qua một hạn chế còn hiệu lực.
-4. Không nên tự ý đổi căn cứ xử lý chỉ để tiếp tục hoạt động mà người dùng đang có quyền yêu cầu hạn chế, khi điều kiện pháp lý không cho phép.
+1. Withdrawing consent for one purpose may stop activities relying on that consent without always triggering a right to restriction under a separate clause.
+2. Restriction due to an accuracy dispute may concern data processed under a non-consent condition.
+3. Never treat `consent = true` as a way to bypass an active restriction.
+4. Do not arbitrarily switch legal bases merely to keep running an activity the user has a right to restrict when legal conditions disallow it.
 
-**Kiểm tra hoạt động thực tế cần nhiều điều kiện:** mục đích hợp lệ, căn cứ xử lý, trạng thái quyền/chọn lựa, phạm vi hạn chế, vai trò truy cập, dữ liệu cần và chính sách lưu giữ.
+**Real operational checks require multiple conditions:** valid purpose, legal basis, right/choice state, restriction scope, access role, needed data, and retention policy.
 
-## 11. Mô hình trạng thái cho yêu cầu hạn chế
+## 11. State Model for Restriction Requests
 
-Một hệ thống xử lý nhiều yêu cầu cần phân biệt **trạng thái vụ việc** với **trạng thái đang được thực thi trên dữ liệu**.
+A system handling multiple requests must separate **case workflow state** from **enforcement state on data**.
 
-### 11.1. Trạng thái vụ việc (request workflow)
+### 11.1. Case Workflow States
 
-| Trạng thái | Ý nghĩa | Lưu ý |
+| Status | Meaning | Note |
 | --- | --- | --- |
-| `received` | Đã tiếp nhận yêu cầu | Chưa khẳng định điều kiện quyền đã thỏa |
-| `identity_verification` | Đang xác minh người yêu cầu | Không nên thu thêm dữ liệu quá mức |
-| `scope_assessment` | Đang đánh giá phạm vi và luật áp dụng | Có thể cần biện pháp tạm thời tùy bối cảnh |
-| `approved` | Yêu cầu được xác định thuộc phạm vi xử lý | Cần hành động thực thi, không chỉ đổi trạng thái vé |
-| `enforcing` | Đang áp dụng ở các hệ thống | Có thể có đích chưa hoàn thành |
-| `active_and_verified` | Trạng thái hạn chế đã được kiểm chứng theo phạm vi | Không có nghĩa tất cả hoạt động dữ liệu đều dừng |
-| `reviewing_release` | Đang xét điều kiện gỡ hạn chế | Phải kiểm tra quyền và thủ tục thông báo |
-| `released` | Đã gỡ theo phạm vi phù hợp | Không tự động bật lại mọi mục đích khác |
-| `closed_with_explanation` | Yêu cầu không thuộc phạm vi hoặc xử lý theo hướng khác | Phản hồi minh bạch, lưu hồ sơ phù hợp |
+| `received` | Request received | Does not confirm right conditions met |
+| `identity_verification` | Verifying requester | Do not over-collect extra data |
+| `scope_assessment` | Assessing scope and applicable law | Interim measures may be needed depending on context |
+| `approved` | Request determined in handleable scope | Requires enforcement action, not just ticket status change |
+| `enforcing` | Applying across systems | Some targets may remain incomplete |
+| `active_and_verified` | Restriction state verified across scope | Does not mean all data activities halted |
+| `reviewing_release` | Checking conditions to lift restriction | Check rights and notice procedures |
+| `released` | Lifted within appropriate scope | Does not auto-enable all other purposes |
+| `closed_with_explanation` | Request out of scope or handled differently | Transparent response, appropriate record retention |
 
-### 11.2. Trạng thái thực thi (enforcement state)
+### 11.2. Enforcement States
 
-Có thể sử dụng các khái niệm độc lập:
+Independent concepts may be used:
 
-- `unrestricted`: không có hạn chế được ghi nhận cho phạm vi đang xét; **không** đồng nghĩa mọi hoạt động được phép.
-- `pending_restriction`: trạng thái cần xử lý và cân nhắc chặn tạm theo chính sách/điều kiện thích hợp.
-- `restricted`: hạn chế có hiệu lực với các thao tác/mục đích cụ thể.
-- `release_pending`: dự kiến gỡ nhưng chưa được phép cho hệ thống tự tiếp tục.
-- `restricted_with_exception`: chỉ những thao tác được phê duyệt theo điều kiện ngoại lệ phù hợp mới được xử lý.
+- `unrestricted`: no restriction recorded for the examined scope; **does not** mean all operations permitted.
+- `pending_restriction`: needs processing and consideration of interim blocking per appropriate policy/conditions.
+- `restricted`: restriction effective on specific operations/purposes.
+- `release_pending`: scheduled to lift, not yet allowed to auto-resume.
+- `restricted_with_exception`: only operations approved under valid exception conditions may run.
 
-Không nên lưu một cờ `active = false` và cho rằng nó giải thích được lý do, phạm vi, người phê duyệt, ngoại lệ và mốc hiệu lực.
+Do not store a single `active = false` flag and assume it explains reasons, scope, approvers, exceptions, and effective timestamps.
 
-### 11.3. Trạng thái có thể chồng lấn
+### 11.3. Overlapping States
 
-Một học viên có hai yêu cầu: tranh chấp điểm của bài A và phản đối một xử lý khác. Nếu yêu cầu thứ nhất được giải quyết, hệ thống không được **gỡ toàn bộ trạng thái chặn** trong khi yêu cầu thứ hai vẫn còn hiệu lực. Cần quản lý theo **ID hạn chế, phạm vi và điều kiện**, rồi tính trạng thái áp dụng từ tất cả các yêu cầu có liên quan.
+A learner has two requests: disputing grade A and objecting to another processing activity. When the first request resolves, the system must not **clear all blocking states** while the second request remains active. Manage by **restriction ID, scope, and conditions**, computing effective state from all active requests.
 
-## 12. Kiến trúc thực thi hạn chế xử lý
+## 12. Architecture for Enforcing Processing Restrictions
 
-### 12.1. Cổng quyết định ở nơi sử dụng dữ liệu
+### 12.1. Decision Gates Where Data Is Used
 
-Một thiết kế có thể có **restriction registry** lưu trạng thái có hiệu lực theo chủ thể, dữ liệu, mục đích và thao tác. Các dịch vụ muốn xử lý dữ liệu thuộc diện kiểm soát phải kiểm tra trạng thái đáng tin cậy ở thời điểm phù hợp.
+A design can include a **restriction registry** storing active states by subject, data, purpose, and operation. Services intending to process controlled data must check trusted state at the right time.
 
 ```mermaid
 flowchart LR
-    A["Tiếp nhận và đánh giá yêu cầu"] --> B["Restriction registry và audit trail"]
+    A["Intake and assess request"] --> B["Restriction registry and audit trail"]
     B --> C["Policy decision service"]
-    D["Ứng dụng nghiệp vụ"] --> C
-    E["Pipeline phân tích / ML"] --> C
-    F["Dịch vụ xuất dữ liệu"] --> C
-    C --> G["Chỉ cho phép xử lý phù hợp"]
-    C --> H["Chặn hoặc chuyển xem xét"]
-    B --> I["Outbox thay đổi trạng thái"]
-    I --> J["Cache, search, queue và bên nhận"]
-    J --> K["Ack, retry và đối soát"]
+    D["Business application"] --> C
+    E["Analytics / ML pipeline"] --> C
+    F["Data export service"] --> C
+    C --> G["Allow appropriate processing only"]
+    C --> H["Block or route to review"]
+    B --> I["State change outbox"]
+    I --> J["Caches, search, queues, and recipients"]
+    J --> K["Ack, retry, and reconciliation"]
     K --> B
 ```
 
-Với hệ thống phân tán, không nhất thiết mọi thao tác đều gọi một dịch vụ mạng trung tâm. Có thể dùng trạng thái đã phân phối, cache ngắn hoặc bộ lọc tại nguồn, **miễn là có thiết kế nhất quán, kiểm soát độ trễ, xử lý lỗi và mức rủi ro tương xứng**.
+In distributed systems, not every operation must call a central network service synchronously. Distributed state, short caches, or source-level filters work, **provided consistency, latency, failure handling, and proportionate risk are designed properly**.
 
-### 12.2. Hai nguyên tắc quan trọng
+### 12.2. Two Vital Principles
 
-**Chặn đúng chỗ:** Nếu API chính đã chặn nhưng job batch lấy dữ liệu từ bản sao lưu hoặc warehouse vẫn chạy, hạn chế chưa được thực thi đúng phạm vi.
+**Block in the right places:** If the primary API blocks access yet a batch job reads from replicas or warehouses and still runs, the restriction is not properly enforced across scope.
 
-**Không dùng trạng thái không chắc chắn như sự cho phép mặc định:** Với xử lý có rủi ro và thuộc phạm vi chặn, khi không lấy được trạng thái đáng tin, hệ thống cần hành vi dự phòng được đánh giá theo yêu cầu và rủi ro (ví dụ chặn tạm, đưa vào hàng chờ xem xét). Không nên tự động cho phép tất cả chỉ vì dịch vụ policy lỗi.
+**Never treat uncertain state as default permission:** For risky operations inside restricted scope, when trusted state cannot be fetched, the system needs a risk-assessed fallback (e.g., temporary block or route to review queue). Never auto-allow everything just because the policy service erred.
 
-### 12.3. Đường xử lý ngoại lệ
+### 12.3. Exception Handling Path
 
-Một số quy định cho phép thao tác nhất định khi dữ liệu bị hạn chế. Không nên triển khai một cờ `admin_override=true` dùng cho mọi trường hợp. Nếu một ngoại lệ thực sự được phép, cần quản lý **loại thao tác, căn cứ, người phê duyệt, hạn hiệu lực, dữ liệu áp dụng và bằng chứng kiểm soát**.
+Some rules allow specific operations on restricted data. Never implement an `admin_override=true` flag for everything. When an exception is genuinely allowed, govern **operation type, basis, approver, validity expiration, applicable data, and control evidence**.
 
-## 13. Ví dụ metadata và sự kiện hạn chế
+## 13. Example Restriction Metadata and Events
 
-### 13.1. Mẫu bản ghi quy tắc hạn chế
+### 13.1. Sample Restriction Rule Record
 
 ```yaml
 restriction_id: RES-20261130-1042
@@ -353,9 +353,9 @@ owner: privacy_request_team
 legal_assessment_ref: approved-case-assessment
 ```
 
-Đây là **mẫu metadata giả lập**, không chứa dữ liệu thật và không chứng minh quyền đã được đánh giá hợp lệ. Trường `legal_assessment_ref` phải tham chiếu đến hồ sơ thực tế; phạm vi thao tác cần được kiểm tra theo luật áp dụng.
+This is a **simulated metadata template**, containing no real data and not proving a right was validly assessed. `legal_assessment_ref` must reference an actual record; operation scope must be checked against applicable law.
 
-### 13.2. Sự kiện thay đổi
+### 13.2. Change Event
 
 ```json
 {
@@ -371,21 +371,21 @@ legal_assessment_ref: approved-case-assessment
 }
 ```
 
-Sự kiện chỉ ghi phần metadata đủ để truy vết. Không cần chép tên học viên, nội dung tranh chấp hoặc toàn bộ điểm thi vào mọi event.
+Events record only enough metadata for traceability. No need to copy learner names, dispute texts, or full exam scores into every event.
 
-### 13.3. Phân biệt thời điểm và bằng chứng
+### 13.3. Distinguishing Timestamps and Evidence
 
-- `effective_at`: mốc trạng thái có hiệu lực theo chính sách và điều kiện đã xác lập.
-- `recorded_at`: mốc hệ thống ghi event.
-- `propagated_at`/ack từ đích: thời điểm trạng thái được phân phối/xác nhận áp dụng, khi có thiết kế như vậy.
-- `reviewed_at`: thời điểm người chịu trách nhiệm rà soát.
-- `released_at`: mốc gỡ hạn chế sau khi thực hiện điều kiện phù hợp.
+- `effective_at`: timestamp when the state takes effect per established policy and conditions.
+- `recorded_at`: timestamp when the system logged the event.
+- `propagated_at` / target ack: timestamp when state was distributed/confirmed applied, where designed.
+- `reviewed_at`: timestamp when the accountable reviewer checked.
+- `released_at`: timestamp when restriction lifted after fulfilling suitable conditions.
 
-Không nên coi “đã phát sự kiện” là “mọi đích đã hoàn thành”, cũng không nên dùng đồng hồ client không đáng tin để quyết định hiệu lực.
+Do not equate "event emitted" with "all targets completed", nor rely on untrusted client clocks to govern effectivity.
 
-## 14. Ví dụ cổng kiểm tra trên máy chủ
+## 14. Server-Side Check Gate Example
 
-Đoạn JavaScript dưới đây mô phỏng một **bộ lọc thao tác**. Nó không tự xác định quyền pháp lý và không phải thiết kế sản xuất đầy đủ.
+The JavaScript snippet below simulates an **operation filter**. It does not determine legal rights and is not a complete production design.
 
 ```javascript
 const activeRestrictions = [
@@ -424,298 +424,298 @@ const decision = canExecute({
   purpose: "scholarship_eligibility",
   operation: "automated_decision"
 });
-// false: quyết định nằm trong phạm vi đã đánh dấu hạn chế.
+// false: decision falls within scope marked restricted.
 ```
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-1. Kết quả `true` chỉ có nghĩa **không bị quy tắc hạn chế minh họa chặn**; nó **không** chứng minh hoạt động có căn cứ xử lý, đủ quyền truy cập, phù hợp mục đích hoặc đáp ứng yêu cầu pháp lý khác.
-2. Chính sách thực tế không nên dựa vào `purpose` hay `dataTags` do client tự khai báo. Chúng phải được xác lập/kiểm tra bởi phía máy chủ, từ danh mục và luồng dữ liệu đáng tin.
-3. Ví dụ không có cơ chế phạm vi nhiều hệ thống, ngoại lệ theo luật, phiên bản, lưu trạng thái hay xử lý khi không truy cập được registry. Trong sản phẩm, cần cách **từ chối hoặc chuyển xem xét an toàn** khi trạng thái chưa xác định, tương xứng rủi ro.
-4. Phải kiểm tra các hạn chế chồng lấn: một yêu cầu được gỡ không nên làm hoạt động tiếp tục nếu yêu cầu khác vẫn chặn.
-5. Chỉ viết điều kiện trên API chưa bảo đảm các pipeline batch, export, ML hoặc bên nhận đã tuân thủ.
+1. Returning `true` only means **not blocked by the illustrative restriction rule**; it does **not** prove the activity has a legal basis, sufficient access permissions, purpose alignment, or compliance with other legal requirements.
+2. Production policies must not trust `purpose` or `dataTags` self-declared by clients. They must be established/verified server-side from trusted catalogs and data flows.
+3. The example lacks multi-system scoping, statutory exceptions, versioning, persistence, or handling registry unavailability. In production, implement a **safe deny or route-to-review** when state is undetermined, proportionate to risk.
+4. Check overlapping restrictions: lifting one request must not let processing resume if another request still blocks it.
+5. Coding checks solely in APIs does not ensure batch pipelines, exports, ML, or recipients comply.
 
-## 15. Hạn chế xử lý ở hệ thống phân tán
+## 15. Restriction of Processing in Distributed Systems
 
-### 15.1. Đồng bộ và độ trễ
+### 15.1. Synchronization and Latency
 
-Một trạng thái hạn chế thường phải đi đến nhiều nơi:
+A restriction state often must reach many places:
 
-- Database nghiệp vụ và read replica.
-- Cache ứng dụng hoặc edge cache.
-- Search index.
-- ETL/ELT, warehouse và bảng báo cáo.
-- Event stream, queue, dead-letter queue.
-- Feature store và hệ thống tạo nhãn/dự đoán.
-- Dịch vụ gửi thông báo hoặc tiếp thị.
-- Đối tác được chia sẻ dữ liệu theo phạm vi liên quan.
+- Operational databases and read replicas.
+- Application caches or edge caches.
+- Search indices.
+- ETL/ELT, warehouses, and reporting tables.
+- Event streams, queues, dead-letter queues.
+- Feature stores and label/prediction systems.
+- Notification or marketing services.
+- Partners receiving shared data within relevant scope.
 
-**Không thể giả định cập nhật một hàng dữ liệu sẽ tự lan đúng đến mọi hệ thống.** Một số bản sao có độ trễ; một số bảng dẫn xuất không chứa cột trạng thái hạn chế; một số đối tác có vòng đời riêng.
+**Never assume updating one data row automatically propagates correctly everywhere.** Some copies experience lag; some derived tables lack restriction status columns; some partners follow separate lifecycles.
 
-### 15.2. Chặn xử lý trước khi trạng thái đến đích
+### 15.2. Blocking Processing Before State Reaches Targets
 
-Ví dụ một queue đã chứa lệnh gửi báo cáo có dữ liệu đang bị hạn chế. Nếu consumer chỉ đọc trạng thái tại lúc tạo message, lệnh vẫn có thể chạy sau khi hạn chế có hiệu lực. Những phương án cần xem xét:
+Suppose a queue already holds a command to send a report containing restricted data. If the consumer only read status at message creation time, the job could still run after restriction took effect. Options to consider:
 
-- **Kiểm tra lại tại điểm thực thi** trước thao tác thuộc phạm vi chặn.
-- Gắn `policy_version` hoặc `restriction_version` để phát hiện trạng thái cũ.
-- Hủy, trì hoãn, đánh dấu hoặc chuyển xem xét các công việc đang chờ theo phạm vi.
-- Đối soát những job đã chạy trong khoảng có độ trễ, theo yêu cầu và rủi ro.
-- Dùng cơ chế retry có idempotency để tránh tạo lệnh trái chiều hoặc gửi lặp.
+- **Re-check at execution point** prior to any operation within blocked scope.
+- Attach `policy_version` or `restriction_version` to detect stale states.
+- Cancel, defer, flag, or route pending jobs to review within scope.
+- Reconcile jobs that ran during propagation lag, per requirements and risk.
+- Use idempotent retries to avoid conflicting commands or duplicate sends.
 
-### 15.3. Đừng mặc định tái xử lý tất cả sau khi gỡ
+### 15.3. Do Not Automatically Reprocess Everything After Lifting
 
-Khi một hạn chế được gỡ hợp lệ, không có nghĩa phải **chạy lại mọi chiến dịch, gửi bù mọi thông báo hoặc tính lại mọi quyết định trong thời gian tạm dừng**. Cần đánh giá mục đích, trạng thái lựa chọn, thời hạn, tính cập nhật và hậu quả của việc chạy bù.
+When a restriction is validly lifted, that does not mean **re-running every campaign, back-sending every notification, or recomputing every decision paused during the interval**. Evaluate purpose, preference status, timing, currency, and the consequences of catch-up execution.
 
-Một job tiếp thị bị chặn vào tuần trước không nên tự phát lại chỉ vì hôm nay một trường dữ liệu được xác minh xong.
+A marketing job blocked last week should not auto-replay today simply because a data field finished verification.
 
-### 15.4. Chia sẻ sang bên nhận ngoài
+### 15.4. Sharing to External Recipients
 
-Cần biết bên nhận có khả năng nhận và thực thi thông tin hạn chế hay không. Ví dụ một đối tác phân tích đã giữ bản sao có thể phải ngừng xử lý một phần dữ liệu trong phạm vi luật/hợp đồng áp dụng. Nên thiết kế trao đổi trạng thái có xác nhận, trách nhiệm xử lý, hạn lưu, đối soát và kênh sự cố.
+Know whether recipients can receive and enforce restriction updates. For example, an analytics partner holding a copy may need to halt processing part of the data within applicable legal/contractual scope. Design acknowledged state exchange, processing duties, retention limits, reconciliation, and incident channels.
 
-Nếu bên nhận không thể thực thi hạn chế phù hợp, đó là vấn đề kiến trúc và quản trị **phải được phát hiện khi lựa chọn đối tác**, không chỉ khi có khiếu nại.
+If a recipient cannot properly enforce restrictions, that is an architectural and governance issue **that must be caught during vendor selection**, not merely when a complaint arrives.
 
-## 16. Backup, snapshot và phục hồi
+## 16. Backups, Snapshots, and Recovery
 
-### 16.1. Sao lưu không giống xử lý nghiệp vụ thông thường
+### 16.1. Backups Differ from Ordinary Operational Processing
 
-Bản sao lưu phục vụ khả năng phục hồi có thể có chính sách và đặc tính kỹ thuật khác database hoạt động. Trong những chế độ pháp lý có giới hạn thao tác khi dữ liệu bị hạn chế, cần đánh giá **việc tiếp tục lưu bản backup, quyền truy cập và cách sử dụng lại** theo điều kiện cụ thể.
+Backups supporting resilience may carry policies and technical traits different from active databases. In legal regimes restricting operations on restricted data, assess **continued backup retention, access permissions, and reuse** under specific conditions.
 
-Một backup không nên trở thành nguồn truy vấn cho mục đích phân tích hoặc marketing chỉ vì chứa bản ghi vẫn còn lưu.
+A backup must never become a query source for analytics or marketing merely because it still contains stored records.
 
-### 16.2. Ngăn dữ liệu bị hạn chế tái hoạt động sau restore
+### 16.2. Preventing Restricted Data from Reactivating Post-Restore
 
-Nếu hệ thống khôi phục từ bản backup cũ, trạng thái hạn chế có thể bị mất hoặc bị ghi đè. Có thể cần:
+If a system restores from an older backup, restriction states may be lost or overwritten. Consider:
 
-1. Giữ registry/trạng thái quyền ở khu vực được kiểm soát và có kế hoạch khôi phục riêng phù hợp.
-2. Ghi nhận mốc hiệu lực và phiên bản để đồng bộ lại sau restore.
-3. Chặn các pipeline có rủi ro cho đến khi trạng thái quyền được xác nhận.
-4. Tái áp dụng quy tắc hạn chế còn hiệu lực trước khi phục vụ dữ liệu vào mục đích bị chặn.
-5. Kiểm thử kịch bản phục hồi trong môi trường an toàn, sử dụng dữ liệu giả khi có thể.
+1. Keeping the rights registry/state in a controlled area with a suitable separate recovery plan.
+2. Recording effective timestamps and versions to resync post-restore.
+3. Blocking risky pipelines until rights state is confirmed.
+4. Reapplying active restriction rules before serving data to blocked purposes.
+5. Testing recovery scenarios in safe environments using synthetic data where possible.
 
-### 16.3. Vòng đời hữu hạn của backup
+### 16.3. Finite Lifecycle of Backups
 
-Một lý do như “dữ liệu đang bị hạn chế nên phải giữ mọi backup vĩnh viễn” là kết luận không có cơ sở chung. Thời hạn backup, nghĩa vụ lưu giữ và cách xóa phải dựa trên mục đích, luật, khả năng phục hồi và biện pháp bảo vệ phù hợp.
+Claiming "because data is restricted, every backup must be kept forever" is an unfounded generalization. Backup retention, storage duties, and deletion must rest on purpose, law, recovery capability, and appropriate safeguards.
 
-## 17. Khi nào cần thông báo cho bên nhận và cá nhân?
+## 17. When Must Recipients and Individuals Be Notified?
 
-### 17.1. Phối hợp với bên nhận
+### 17.1. Coordinating with Recipients
 
-Trong **khuôn khổ GDPR**, Điều 19 quy định việc thông báo cho bên nhận về một số hành động, bao gồm hạn chế xử lý theo Điều 18, với ngoại lệ khi không thể thực hiện hoặc đòi hỏi nỗ lực không tương xứng; có cả quy định về thông tin bên nhận khi chủ thể yêu cầu trong phạm vi điều khoản.
+Within the **GDPR framework**, Article 19 mandates notifying recipients of certain actions, including restriction of processing under Article 18, unless impossible or involving disproportionate effort; it also provides for informing the subject of recipients upon request within scope.
 
-Trong bối cảnh khác, điều kiện và nghĩa vụ có thể khác. Về mặt thiết kế, tổ chức nên biết **dữ liệu đã chuyển cho ai, mục đích gì, trách nhiệm của bên đó và cơ chế thông báo/đối soát** khi luật hoặc cam kết áp dụng yêu cầu.
+In other contexts, conditions and duties may differ. By design, organizations should know **to whom data was transferred, for what purpose, their responsibilities, and notice/reconciliation mechanisms** where law or commitments require.
 
-### 17.2. Thông báo trong quá trình xử lý yêu cầu
+### 17.2. Notifications During Request Handling
 
-Một thông báo rõ ràng có thể giải thích:
+A clear notice can explain:
 
-- Đã nhận yêu cầu, mã theo dõi và kênh liên hệ.
-- Có cần xác minh thêm thông tin nào theo mức cần thiết không.
-- Dữ liệu và mục đích nào đang được xem xét.
-- Trạng thái thực hiện hoặc kết quả, kèm phạm vi được phép công bố.
-- Có những hoạt động nào vẫn được tiếp tục theo căn cứ/ngoại lệ phù hợp.
-- Cách cá nhân bổ sung thông tin hoặc thực hiện quyền khác.
-- Mốc phản hồi theo **quy định và chính sách áp dụng**, không đưa ra hứa hẹn chung không được kiểm chứng.
+- Receipt of request, tracking ID, and contact channel.
+- Whether minimal extra verification info is needed.
+- Which data and purposes are under review.
+- Execution status or results, within permitted disclosure scope.
+- Which activities continue under suitable bases/exceptions.
+- How individuals can supplement info or exercise other rights.
+- Response milestones per **applicable rules and policies**, avoiding unverified generic promises.
 
-Không nên viết “tất cả dữ liệu của bạn đã bị đóng băng” khi hệ thống chỉ hạn chế một trường hoặc mục đích.
+Do not write "all your data has been frozen" when the system restricted only one field or purpose.
 
-### 17.3. Thông tin trước khi gỡ hạn chế
+### 17.3. Informing Before Lifting a Restriction
 
-Trong phạm vi **Điều 18(3) GDPR**, bên kiểm soát phải thông tin cho chủ thể dữ liệu **trước khi việc hạn chế xử lý được gỡ**. Điều này cần được chuyển thành một bước vận hành có khả năng chứng minh, không chỉ là lời nhắc trong tài liệu quy trình.
+Within **GDPR Article 18(3)** scope, the controller must inform the data subject **before the restriction of processing is lifted**. This must become a provable operational step, not just a reminder in a procedure doc.
 
-Ở hệ thống pháp luật khác, phải xác định nghĩa vụ cụ thể. Ngay khi không có yêu cầu pháp lý hoàn toàn giống, việc minh bạch về thay đổi trạng thái vẫn có thể là thực hành quản trị phù hợp.
+In other legal systems, determine exact obligations. Even where no identical legal mandate exists, transparency regarding state changes can still be sound governance practice.
 
-## 18. Gỡ hạn chế xử lý: điều kiện và kiểm soát
+## 18. Lifting Restrictions: Conditions and Controls
 
-### 18.1. Không gỡ chỉ vì đã hết một khoảng thời gian cấu hình tùy ý
+### 18.1. Do Not Lift Merely Because an Arbitrary Timer Expired
 
-Một yêu cầu bị hạn chế do tranh chấp độ chính xác cần được xem xét khi **việc xác minh đã hoàn thành theo điều kiện áp dụng**; việc tự đặt một TTL 24 giờ để bật lại xử lý có thể không phản ánh nội dung quyền.
+A restriction due to an accuracy dispute should be reviewed once **verification completes under applicable conditions**; setting an arbitrary 24-hour TTL to resume processing may fail to honor the right.
 
-Tương tự, khi hạn chế phát sinh trong lúc đánh giá phản đối xử lý, phải có kết quả đánh giá tương ứng. Không nên dùng lịch chạy batch làm “thời điểm hết quyền”.
+Similarly, when restriction stems from assessing an objection, await the corresponding assessment outcome. Never use batch job schedules as "right expiration time".
 
-### 18.2. Kiểm tra trước khi gỡ
+### 18.2. Pre-Lift Checks
 
-- Điều kiện/căn cứ áp dụng đã thay đổi thật chưa?
-- Ai có thẩm quyền quyết định và bằng chứng nào hỗ trợ?
-- Dữ liệu nguồn đã được sửa/đánh dấu tranh chấp hoặc còn phải giữ nguyên?
-- Có yêu cầu hạn chế khác, rút đồng ý, phản đối hoặc nghĩa vụ lưu giữ nào vẫn còn không?
-- Người có dữ liệu đã được thông tin **trước khi gỡ**, nếu quy định yêu cầu?
-- Các hệ thống và đối tác có nhận đúng phiên bản gỡ không?
-- Những dữ liệu dẫn xuất, mô hình, job đang chờ có cần tái tính hay kiểm tra trước khi dùng lại không?
-- Có thể chứng minh mốc gỡ và hệ quả thực tế của thay đổi không?
+- Have the applicable conditions/grounds genuinely changed?
+- Who holds decision authority and what evidence supports it?
+- Was source data fixed/marked disputed or must it remain unchanged?
+- Do any other restrictions, consent withdrawals, objections, or retention duties still apply?
+- Was the data subject informed **prior to lifting**, if required by regulations?
+- Have systems and partners received the correct lift version?
+- Do derived datasets, models, or pending jobs need recalculation or inspection before reuse?
+- Can the lift timestamp and practical effects of the change be proven?
 
-### 18.3. Gỡ đúng phạm vi
+### 18.3. Lift Within Exact Scope
 
-Một người có hai hạn chế đang hoạt động: dữ liệu X bị tranh chấp và dữ liệu Y được giữ cho một yêu cầu pháp lý. Khi X đã được giải quyết, chỉ hạn chế liên quan đến X có thể được gỡ theo điều kiện phù hợp; **không xóa mọi yêu cầu hạn chế theo chủ thể**.
+A person has two active restrictions: dataset X is disputed and dataset Y is held for a legal claim. When X resolves, only the restriction concerning X may be lifted under appropriate conditions; **never clear all restrictions by subject**.
 
-### 18.4. Không chuyển trạng thái “unrestricted” thành quyền dùng vô hạn
+### 18.4. Do Not Turn "Unrestricted" into Unlimited Permission
 
-Sau khi gỡ một hạn chế, vẫn phải kiểm tra căn cứ xử lý, giới hạn mục đích, tính cần thiết, thông báo, lựa chọn hợp lệ, dữ liệu đã hết hạn và các quyền khác. `unrestricted` chỉ có nghĩa **không còn hạn chế cụ thể ấy**, không có nghĩa “được phép mọi xử lý”.
+After lifting a restriction, still verify legal basis, purpose limitation, necessity, notice, valid choices, expired data, and other rights. `unrestricted` only means **that specific restriction no longer applies**, not "every processing activity is permitted".
 
-## 19. Trường hợp dữ liệu cần cho tranh chấp hoặc yêu cầu pháp lý
+## 19. Cases Where Data Is Needed for Disputes or Legal Claims
 
-Trong một số tình huống, cá nhân cần giữ hồ sơ làm bằng chứng nhưng không muốn tổ chức tiếp tục khai thác. Điều này làm nổi bật sự khác nhau giữa **lưu giữ được phép** và **sử dụng tiếp cho mục đích khác**.
+In certain cases, individuals need records preserved as evidence yet do not want the organization to keep exploiting them. This highlights the difference between **permitted retention** and **continued use for other purposes**.
 
-Ví dụ một người lao động yêu cầu kiểm tra dữ liệu đánh giá hiệu suất mà họ cho là sai. Hồ sơ có thể cần được giữ để giải quyết tranh chấp theo điều kiện áp dụng, nhưng việc sử dụng dữ liệu đang tranh chấp để tự động phân loại hoặc quảng bá hồ sơ cho một mục đích mới cần được đánh giá riêng.
+For example, an employee asks to check performance review data they believe is wrong. The record may need to be retained to resolve the dispute under applicable conditions, while using contested data for automated ranking or promoting profiles for a new purpose requires separate evaluation.
 
-**Không tự cho rằng có tranh chấp là được phép giữ tất cả dữ liệu vĩnh viễn.** Cần xác định yêu cầu pháp lý, dữ liệu liên quan, thời hạn, quyền truy cập, việc xử lý ngoại lệ và cách kết thúc.
+**Do not assume a dispute permits keeping all data forever.** Identify legal claims, relevant data, durations, access permissions, exception handling, and closure criteria.
 
-### 19.1. Phân tách kho hoặc quyền khi cần
+### 19.1. Separating Stores or Permissions When Needed
 
-Tùy kiến trúc, có thể sử dụng:
+Depending on architecture, consider:
 
-- Đánh dấu dữ liệu không được dùng cho pipeline thông thường.
-- Tách dữ liệu sang khu vực có quyền truy cập giới hạn.
-- Vô hiệu hóa bản sao dùng cho quảng cáo hoặc phân tích.
-- Chỉ cho nhóm xử lý tranh chấp truy cập trong phạm vi cần thiết.
-- Ghi nhận các ngoại lệ có phê duyệt thay vì mở rộng quyền cho toàn bộ nhân viên.
+- Flagging data to exclude it from normal pipelines.
+- Isolating data into a restricted-access area.
+- Disabling copies used for ads or analytics.
+- Granting access only to the dispute-handling team within necessary scope.
+- Logging approved exceptions rather than opening permissions to all staff.
 
-Không nhất thiết mọi trường hợp đều phải “di chuyển vật lý dữ liệu”. Mục tiêu là **kiểm soát hiệu quả hoạt động xử lý**, tránh tạo thêm bản sao không cần hoặc làm sai lệch nguồn bằng chứng.
+Not every case requires "physically moving data". The goal is **effectively controlling processing activities**, avoiding unnecessary extra copies or altering evidence sources.
 
-## 20. Tác động đến AI, hồ sơ suy luận và quyết định tự động
+## 20. Impact on AI, Inferred Profiles, and Automated Decisions
 
-### 20.1. Vì sao chỉ chặn dữ liệu gốc có thể chưa đủ?
+### 20.1. Why Blocking Only Source Data May Be Insufficient
 
-Một hệ thống lấy điểm bài học để tạo:
+A system takes lesson scores to compute:
 
-1. Số lần hoàn thành bài.
-2. Nhãn “đang gặp khó khăn”.
-3. Điểm dự đoán “nguy cơ bỏ học”.
-4. Danh sách ưu tiên xét hỗ trợ.
+1. Lesson completion counts.
+2. A "struggling" label.
+3. A "dropout risk" predictive score.
+4. A support prioritization list.
 
-Nếu điểm nguồn đang tranh chấp, việc tiếp tục sử dụng **nhãn hoặc điểm dẫn xuất** có thể làm cho hạn chế xử lý bị vô hiệu hóa về mặt thực tiễn. Cần biết dữ liệu dẫn xuất liên hệ nguồn nào, được tính lúc nào và đang dùng cho quyết định gì.
+If the source score is disputed, continuing to use **derived labels or scores** can practically nullify the restriction. Know which sources derived data depends on, when it was computed, and what decisions use it.
 
-### 20.2. Giới hạn mô hình phụ thuộc nguồn
+### 20.2. Constraining Source-Dependent Models
 
-Những biện pháp có thể cân nhắc:
+Measures to consider:
 
-- Không lấy bản ghi đang bị hạn chế làm đầu vào cho suy luận mới trong phạm vi xử lý bị chặn.
-- Tạm loại đầu ra dẫn xuất còn phụ thuộc dữ liệu chưa được kiểm chứng khỏi quy trình quyết định tương ứng.
-- Đánh dấu bản ghi mô hình cần kiểm tra lại hoặc tái tính sau khi nguồn được cập nhật.
-- Theo dõi model feature store, batch scoring, cache dự đoán và hệ thống downstream.
-- Rà soát việc sử dụng dữ liệu cho **huấn luyện** theo mục đích, thời điểm và điều kiện áp dụng; không tự động kết luận mọi mô hình đã huấn luyện phải xóa hoặc giữ nguyên trong mọi trường hợp.
+- Do not take restricted records as inputs for new inferences within blocked processing scope.
+- Temporarily exclude derived outputs still dependent on unverified data from corresponding decision flows.
+- Flag model records needing re-verification or recomputation once sources update.
+- Monitor model feature stores, batch scoring, prediction caches, and downstream systems.
+- Review data usage for **training** by purpose, timing, and applicable conditions; never jump to an automatic rule that all trained models must be deleted or retained unchanged in every case.
 
-### 20.3. Quyền phản hồi và xem xét bởi con người
+### 20.3. Right to Feedback and Human Review
 
-Nếu người dùng bị ảnh hưởng bởi một quyết định tự động dựa trên dữ liệu đang bị tranh chấp, có thể cần quy trình đối soát và người có thẩm quyền xem xét theo điều kiện áp dụng. Một mô hình đưa ra nhãn hay điểm số **không chứng minh thông tin đúng hoặc quyết định công bằng**.
+If users are affected by an automated decision based on disputed data, reconciliation and human review by an authorized person may be required under applicable conditions. A model outputting a label or score **does not prove information accuracy or decision fairness**.
 
-Không được gắn nhãn chắc chắn như “học viên thiếu năng lực” chỉ từ tín hiệu hoạt động chưa được xác minh. Lời giải thích nên nêu dữ liệu nào bị tranh chấp, trạng thái xem xét và hành động tiếp theo ở mức được phép, tránh tiết lộ dữ liệu nhạy cảm không cần thiết.
+Never attach definitive labels like "incapable learner" solely from unverified activity signals. Explanations should identify which data is disputed, review status, and next actions within permitted scope, avoiding exposing unnecessary sensitive info.
 
-### 20.4. Hạn chế không luôn đồng nghĩa xóa mô hình
+### 20.4. Restriction Does Not Always Equal Model Deletion
 
-Khi quyền hạn chế được thực hiện, cần phân biệt **dữ liệu đầu vào**, **đầu ra cá nhân**, **mô hình đã học** và **các thao tác xử lý còn tiếp tục**. Tác động và biện pháp kỹ thuật khác nhau đáng kể; phải đánh giá pháp luật, quan hệ dữ liệu, khả năng nhận diện, mục đích và tính khả thi thay vì đưa ra cam kết xóa mô hình phổ quát.
+When executing the right to restriction, distinguish **input data**, **individual outputs**, **learned models**, and **ongoing processing operations**. Impacts and technical remedies vary significantly; evaluate law, data lineage, identifiability, purpose, and feasibility rather than making universal model-deletion promises.
 
-## 21. Tình huống thực hành 1: Tranh chấp điểm học tập
+## 21. Practice Scenario 1: Disputing an Academic Score
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Học viên A đã nộp bài cuối nhưng hệ thống ghi “chưa nộp”. Điểm tổng bị giảm. Một quy trình tự động dự kiến dùng điểm đó để xét cấp chứng chỉ và phân bổ suất học nâng cao. Học viên yêu cầu kiểm tra dữ liệu và hạn chế việc dùng điểm đang sai trong lúc xem xét.
+Learner A submitted the final assignment, yet the system recorded "not submitted". The overall score dropped. An automated workflow plans to use that score to evaluate certificate eligibility and allocate advanced scholarships. The learner requests checking the data and restricting use of the wrong score during review.
 
-### 21.2. Sơ đồ luồng dữ liệu
+### 21.2. Data Flow Diagram
 
 ```mermaid
 flowchart TD
-    A["Hệ thống nộp bài"] --> B["Kho kết quả học tập"]
-    B --> C["Cache tiến độ"]
-    B --> D["Bảng tổng hợp điểm"]
-    D --> E["Điểm/nhãn xét hỗ trợ"]
-    E --> F["Quyết định cấp quyền lợi"]
-    B --> G["Bản xuất cho giáo viên"]
-    H["Yêu cầu hạn chế phù hợp"] --> I["Restriction registry"]
+    A["Submission system"] --> B["Learning results store"]
+    B --> C["Progress cache"]
+    B --> D["Score summary table"]
+    D --> E["Support score/label"]
+    E --> F["Benefit/award decision"]
+    B --> G["Export for instructors"]
+    H["Valid restriction request"] --> I["Restriction registry"]
     I --> D
     I --> E
     I --> F
     I --> G
 ```
 
-Các mũi tên từ registry biểu thị **kiểm soát hoặc phối hợp**, không phải truyền nguyên dữ liệu cá nhân sang mọi hệ thống.
+Arrows from the registry denote **control or coordination**, not copying raw personal data to every system.
 
-### 21.3. Phân tích và hành động
+### 21.3. Analysis and Actions
 
-| Hạng mục | Rủi ro | Cách xử lý cần cân nhắc |
+| Item | Risk | Handling approach to consider |
 | --- | --- | --- |
-| Bản ghi nộp bài | Sự kiện gửi bị mất hoặc trễ | Kiểm chứng từ nguồn, bản ghi kỹ thuật và các xác nhận |
-| Điểm tổng | Dùng điểm cũ khi chưa giải quyết | Đánh dấu tranh chấp; ngăn dùng trong các quyết định thuộc phạm vi hạn chế |
-| Cache và bảng báo cáo | Trạng thái cũ tiếp tục xuất hiện | Vô hiệu hóa hoặc đánh dấu dữ liệu, kiểm tra downstream |
-| Điểm dự đoán | Nhãn dựa trên dữ liệu không chắc đúng | Hạn chế dùng cho quyết định liên quan; xác định cách tái tính khi phù hợp |
-| Xét chứng chỉ | Có thể gây hậu quả cho học viên | Xem xét quy trình xử lý khi dữ liệu chưa xác minh |
-| Giáo viên/đối tác | Có bản xuất hoặc nhận thông tin trước | Phối hợp cập nhật/hạn chế trong phạm vi nghĩa vụ |
-| Phản hồi học viên | Không biết tiến độ và bước tiếp | Nêu phạm vi đã hạn chế, việc đang kiểm tra, kênh phản hồi |
+| Submission record | Submit event lost or delayed | Verify from source, technical logs, and confirmations |
+| Overall score | Using stale score while unresolved | Mark disputed; prevent use in decisions within restricted scope |
+| Cache & reporting tables | Stale status keeps appearing | Invalidate or flag data, check downstream |
+| Predictive score | Label rests on uncertain data | Restrict use in related decisions; plan recomputation if appropriate |
+| Certificate review | May harm learner | Review workflow for unverified data |
+| Instructors / partners | Hold exports or prior info | Coordinate updates/restrictions within obligation scope |
+| Learner feedback | Unaware of progress and next steps | State restricted scope, what is being verified, feedback channel |
 
-### 21.4. Kết thúc tình huống
+### 21.4. Concluding the Scenario
 
-Khi điểm được kiểm tra và xử lý, tổ chức đánh giá điều kiện gỡ hạn chế, thông báo khi áp dụng và tính lại các quyết định/đầu ra cần điều chỉnh. Không tự động gửi lại mọi thông báo hoặc chạy lại toàn bộ chiến dịch đã tạm ngưng. Nếu học viên tiếp tục tranh chấp hoặc có hạn chế khác, cần xử lý riêng.
+Once the score is checked and handled, the organization assesses lift conditions, notifies where applicable, and recomputes decisions/outputs needing adjustment. Do not automatically resend every notification or rerun paused campaigns. If the learner continues disputing or holds another restriction, handle separately.
 
-**Bài học:** Quyền hạn chế xử lý phải có tác dụng ở **điểm phát sinh hậu quả**, không chỉ ở nơi lưu dữ liệu nguồn.
+**Lesson:** Restriction of processing must take effect at **decision points where consequences occur**, not merely where source data sits.
 
-## 22. Tình huống thực hành 2: Dữ liệu khách hàng đang tranh chấp
+## 22. Practice Scenario 2: Customer Data Under Dispute
 
-### 22.1. Bối cảnh
+### 22.1. Context
 
-Khách hàng B phát hiện hệ thống chấm điểm rủi ro sử dụng thông tin địa chỉ cũ và một khoản giao dịch không thuộc họ. Họ yêu cầu đối soát dữ liệu và tạm không sử dụng các giá trị bị tranh chấp để ra quyết định mới, nếu thuộc điều kiện quyền hạn chế xử lý áp dụng.
+Customer B discovers a risk-scoring system used an old address and a transaction not belonging to them. They request reconciling the data and temporarily halting use of contested values for new decisions, if falling under applicable restriction conditions.
 
-Hệ thống có database giao dịch, cache đánh giá rủi ro, bảng đặc trưng, mô hình điểm và một đối tác xác minh.
+The system involves a transaction DB, risk-assessment cache, feature tables, scoring model, and a verification partner.
 
-### 22.2. Phân tích
+### 22.2. Analysis
 
-Trước hết phải xác minh người yêu cầu, phạm vi dữ liệu và điều kiện luật áp dụng. Nếu biện pháp hạn chế được xác lập, cần kiểm soát cả dữ liệu nguồn và điểm rủi ro có liên quan. Đồng thời, có thể tồn tại hoạt động bảo mật, phát hiện gian lận hoặc nghĩa vụ pháp lý khác cần xem xét **theo điều kiện ngoại lệ cụ thể**, không kết luận tất cả đều bị dừng hoặc được tiếp tục.
+First verify requester, data scope, and applicable legal conditions. If a restriction is established, control both source data and related risk scores. Simultaneously, security, fraud detection, or other legal obligations may exist needing evaluation **under specific exception conditions**, rather than concluding all processing stops or all continues.
 
-### 22.3. Những điểm cần tránh
+### 22.3. Pitfalls to Avoid
 
-- Không dùng lý do “hệ thống tự động” để từ chối kiểm tra dữ liệu nguồn.
-- Không công khai toàn bộ tín hiệu phòng chống gian lận nếu làm tăng nguy cơ lạm dụng hoặc tiết lộ người khác; vẫn cần thông tin và kênh phản hồi theo quy định.
-- Không xóa thông tin đang cần cho một tranh chấp có căn cứ giữ phù hợp chỉ để “giải quyết nhanh”.
-- Không cho mô hình chấm lại từ bản cache cũ khi hạn chế còn hiệu lực.
-- Không đánh đồng xác minh địa chỉ mới với quyền tự động gỡ mọi hạn chế đã được mở.
+- Do not use "automated system" to refuse inspecting source data.
+- Do not expose full anti-fraud signals if that increases abuse risk or leaks others' info; still provide info and feedback channels per regulations.
+- Do not delete information needed for a properly grounded dispute just to "resolve quickly".
+- Do not let models re-score from stale caches while restriction is active.
+- Do not equate verifying a new address with permission to automatically lift every open restriction.
 
-### 22.4. Bài học
+### 22.4. Lesson
 
-Một trạng thái hạn chế xử lý đáng tin cần **chính sách theo mục đích/thao tác và nguồn dữ liệu**, cùng cơ chế con người xử lý tranh chấp khi tác động tới cá nhân đáng kể.
+A reliable processing restriction state requires **purpose/operation- and source-aware policies**, plus human dispute review when individual impact is significant.
 
-## 23. Tình huống thực hành 3: Hồ sơ cần giữ để giải quyết tranh chấp
+## 23. Practice Scenario 3: Records Needed to Resolve a Dispute
 
-### 23.1. Bối cảnh
+### 23.1. Context
 
-Một người từng dùng dịch vụ nhận thấy dữ liệu hội thoại hỗ trợ vẫn được dùng trong dự án phân tích hành vi. Người đó muốn yêu cầu tổ chức **không tiếp tục phân tích** những bản ghi liên quan trong thời gian giải quyết khiếu nại, nhưng cần giữ một số trao đổi làm bằng chứng.
+A former service user notices support conversation records are still used in a behavioral analytics project. They want to request the organization **stop analyzing** relevant records while resolving a complaint, yet need certain exchanges preserved as evidence.
 
-### 23.2. Câu hỏi cần đánh giá
+### 23.2. Questions to Assess
 
-1. Pháp luật áp dụng tạo ra quyền hạn chế trong trường hợp nào và phạm vi tới đâu?
-2. Dữ liệu nào cần giữ phục vụ yêu cầu pháp lý, dữ liệu nào không còn nhu cầu?
-3. Pipeline phân tích, kho dữ liệu dẫn xuất, đối tác và file xuất đang dùng các bản ghi nào?
-4. Có thể cô lập nội dung hội thoại và hạn chế nhóm được quyền truy cập không?
-5. Trước khi gỡ, tổ chức cần thực hiện thông báo và điều kiện gì?
-6. Khi vụ việc kết thúc, chính sách lưu/xóa cho từng tập dữ liệu là gì?
+1. Under what conditions does applicable law grant a restriction right here and how far does scope reach?
+2. Which data is needed for legal claims, and which data is no longer needed?
+3. Which analytics pipelines, derived data stores, partners, and exports currently use these records?
+4. Can conversation contents be isolated and access restricted to a small group?
+5. Before lifting, what notice and conditions must the organization meet?
+6. When the case closes, what is the retention/deletion policy for each dataset?
 
-### 23.3. Phương án kỹ thuật
+### 23.3. Technical Approach
 
-Nếu việc hạn chế và giữ dữ liệu thuộc điều kiện áp dụng, có thể lưu phần trao đổi cần thiết dưới quyền truy cập hạn chế phục vụ giải quyết tranh chấp, đồng thời ngăn các job phân tích hoặc việc chia sẻ không được phép tiếp tục xử lý phần dữ liệu bị hạn chế. Cần ghi phạm vi, người phê duyệt, thời hạn rà soát và tình trạng các bản sao.
+If restriction and retention fall under applicable conditions, store necessary exchanges under restricted access for dispute resolution while blocking analytics jobs or unauthorized sharing from continuing to process restricted portions. Log scope, approvers, review deadlines, and copy statuses.
 
-**Bài học:** “Được giữ” và “được dùng tiếp” là hai quyết định khác nhau. Quyền hạn chế có thể làm rõ sự khác nhau đó, nhưng điều kiện cụ thể phải dựa trên luật và tình huống.
+**Lesson:** "Permitted to keep" and "permitted to keep using" are two separate decisions. Restriction of processing clarifies that difference, though exact conditions rest on law and context.
 
-## 24. Bằng chứng và audit trail của việc hạn chế
+## 24. Evidence and Audit Trail for Restrictions
 
-### 24.1. Vì sao cần dấu vết kiểm toán?
+### 24.1. Why Is an Audit Trail Needed?
 
-Khi cá nhân hỏi “Từ lúc tôi gửi yêu cầu, hệ thống còn dùng dữ liệu của tôi không?”, tổ chức cần đối chiếu:
+When an individual asks "Since my request, did the system still use my data?", the organization needs to verify:
 
-- Thời điểm nhận và xác minh yêu cầu.
-- Căn cứ và phạm vi hạn chế đã được xác lập.
-- Mốc trạng thái có hiệu lực.
-- Những hệ thống/bên nhận đã được cập nhật.
-- Những job bị chặn hoặc xử lý theo ngoại lệ hợp lệ.
-- Các lỗi đồng bộ và biện pháp khắc phục.
-- Những thay đổi/gỡ hạn chế, người quyết định và thông báo khi cần.
-- Kết quả đối soát thực tế, không chỉ cờ hiện hành.
+- Request receipt and verification timestamps.
+- Established restriction grounds and scope.
+- Effective status timestamp.
+- Which systems/recipients were updated.
+- Which jobs were blocked or executed under valid exceptions.
+- Sync failures and remediation steps.
+- Restriction changes/lifts, decision makers, and notices where needed.
+- Actual reconciliation outcomes, not just current flags.
 
-### 24.2. Phân biệt bằng chứng quyền và log nghiệp vụ
+### 24.2. Distinguishing Rights Evidence from Operational Logs
 
-**Audit trail quyền:** Ghi quyết định, trạng thái và mốc thực hiện hạn chế.
+**Rights audit trail:** Logs decisions, states, and restriction enforcement milestones.
 
-**Log nghiệp vụ:** Ghi một xử lý cụ thể có thực sự chạy hay không, có bị chặn hoặc được phép ngoại lệ trong phạm vi phù hợp.
+**Operational logs:** Log whether a specific process actually ran, was blocked, or received a valid exception within appropriate scope.
 
-Hai tập thông tin có thể được đối chiếu nhưng không nên sao chép toàn bộ dữ liệu cá nhân vào hệ thống log quyền.
+The two sets can be correlated without copying full personal data into the rights logging system.
 
-### 24.3. Mẫu sự kiện kiểm toán
+### 24.3. Sample Audit Event
 
 ```json
 {
@@ -731,197 +731,197 @@ Hai tập thông tin có thể được đối chiếu nhưng không nên sao ch
 }
 ```
 
-Ví dụ minh họa **phê duyệt gỡ** nhưng **chưa thực thi gỡ** do còn bước thông báo khi áp dụng. Phải tách kết quả phê duyệt khỏi trạng thái thực tế. Không tự động coi event `release_approved` là quyền bật lại pipeline.
+Example illustrates **approved lift** yet **not yet executed** due to a pending notice step where applicable. Separate approval outcomes from actual enforcement state. Never treat `release_approved` as permission to auto-restart pipelines.
 
-### 24.4. Tránh thu thập quá mức
+### 24.4. Avoiding Over-Collection
 
-Không cần lưu toàn bộ nội dung tranh chấp, ảnh giấy tờ, IP/định vị chính xác và payload cá nhân trong mọi event. Dùng mã tham chiếu có kiểm soát, phân quyền và thời hạn lưu theo nhu cầu chứng minh phù hợp.
+Do not store full dispute contents, ID document photos, exact IPs/locations, and personal payloads in every event. Use controlled references, role permissions, and retention schedules matching legitimate evidentiary needs.
 
-## 25. Bảo mật và Privacy by Design
+## 25. Security and Privacy by Design
 
-### 25.1. Hạn chế xử lý cần bảo mật nhưng không chỉ là bảo mật
+### 25.1. Restriction Needs Security, Yet Is Not Only Security
 
-Một hệ thống có thể mã hóa toàn bộ dữ liệu, dùng MFA và phân quyền nghiêm ngặt nhưng vẫn xử lý dữ liệu đang bị hạn chế cho một quyết định không được phép. **Security** giúp ngăn truy cập trái phép; **privacy** còn yêu cầu giới hạn mục đích, thao tác và quyền sử dụng thực tế.
+A system may encrypt all data, enforce MFA, and apply strict RBAC yet still feed restricted data into an unauthorized decision. **Security** prevents unauthorized access; **privacy** also requires limiting actual purposes, operations, and usage rights.
 
-### 25.2. Các biện pháp cần thiết kế từ đầu
+### 25.2. Measures to Design From the Outset
 
-| Rủi ro | Biện pháp có thể xem xét |
+| Risk | Measures to consider |
 | --- | --- |
-| Một service bỏ qua trạng thái hạn chế | Cổng kiểm tra theo mục đích/thao tác, kiểm thử enforcement |
-| Job batch chạy với trạng thái cũ | Kiểm tra lại trước thực thi, version và đối soát |
-| Bên nhận không được thông báo | Danh mục bên nhận, quy trình đồng bộ và xác nhận |
-| Admin dùng ngoại lệ không căn cứ | Phê duyệt theo loại ngoại lệ, phân quyền và audit |
-| Dữ liệu dẫn xuất tiếp tục ra quyết định | Lineage tới điểm số/nhãn, kiểm soát dữ liệu nguồn và output |
-| Đã gỡ một yêu cầu nhưng còn yêu cầu khác | Quản lý nhiều restriction IDs và tính hợp trạng thái |
-| Restore làm mất trạng thái hạn chế | Kế hoạch phục hồi registry và bước đối soát trước mở dịch vụ |
-| Lộ nội dung tranh chấp | Giảm dữ liệu ở vé hỗ trợ và audit log, quyền riêng biệt |
-| Hạn chế tồn tại không được rà soát | Chủ sở hữu, điều kiện kích hoạt rà soát, giám sát vụ việc |
-| Thông báo sai cho cá nhân | Kiểm chứng thực tế, nêu phạm vi và các tác vụ chưa hoàn tất |
+| A service ignores restriction state | Purpose/operation check gates, enforcement testing |
+| Batch job runs with stale state | Pre-execution re-check, versioning, reconciliation |
+| Recipient not notified | Recipient catalog, sync workflow, confirmation |
+| Admin invokes ungrounded override | Approval by exception type, RBAC, audit |
+| Derived data keeps driving decisions | Lineage to scores/labels, control source data and outputs |
+| Lifted one request while another remains active | Manage multiple restriction IDs and compute combined state |
+| Restore loses restriction state | Registry recovery plan and pre-service reconciliation step |
+| Dispute contents leaked | Minimize data in support tickets and audit logs, isolated permissions |
+| Restriction persists unreviewed | Owners, review triggers, case monitoring |
+| Misleading notice sent to individual | Verify reality, state scope and incomplete tasks |
 
-### 25.3. Thực thi ở điểm cần quyết định
+### 25.3. Enforcing at Decision Points
 
-Đừng chỉ dựa vào việc một trường trong bảng có tên `restricted`. Khi tạo API mới, pipeline AI, data export hoặc tích hợp đối tác, cần kiểm tra rằng **hoạt động xử lý của chính thành phần đó** đã dùng trạng thái hạn chế theo chính sách được duyệt.
+Do not rely merely on a table column named `restricted`. When creating new APIs, AI pipelines, data exports, or partner integrations, verify that **the component's own processing activity** honors restriction states per approved policy.
 
-### 25.4. Thử nghiệm bằng dữ liệu giả
+### 25.4. Testing with Synthetic Data
 
-Có thể dựng tình huống một hồ sơ bị hạn chế trong lúc queue chứa lệnh gửi và data warehouse đang đồng bộ. Bài thử nghiệm cần kiểm tra:
+Simulate a scenario where a profile becomes restricted while queues hold send commands and the warehouse is syncing. Tests should verify:
 
-- Quy tắc chặn hoạt động đúng phạm vi.
-- Không chặn nhầm hoạt động ngoài phạm vi có căn cứ tiếp tục.
-- Hàng đợi xử lý trạng thái mới.
-- Không hồi sinh hoạt động sau restore.
-- Hai yêu cầu hạn chế chồng lấn hoạt động đúng.
-- Quy trình gỡ không kích hoạt lại chiến dịch ngoài ý muốn.
+- Blocking rules operate within exact scope.
+- Out-of-scope activities with valid ongoing bases are not wrongly blocked.
+- Queues honor fresh state.
+- Restores do not revive blocked operations.
+- Overlapping restrictions behave accurately.
+- Lifting workflows do not inadvertently trigger stale campaigns.
 
-Ưu tiên dữ liệu giả hoặc bộ kiểm thử giảm định danh phù hợp; không sao chép hồ sơ nhạy cảm thật vào môi trường thử nghiệm chỉ để kiểm chứng cổng quyền.
+Prefer synthetic data or appropriately de-identified test suites; never copy real sensitive profiles into test environments solely to verify permission gates.
 
-## 26. Đánh giá tác động quyền riêng tư và trường hợp cần thẩm định sâu
+## 26. Privacy Impact Assessment and Cases Requiring Deep Review
 
-Một thay đổi tưởng như chỉ là “thêm cờ hạn chế” có thể ảnh hưởng đến **quyết định, chia sẻ và lưu giữ** trên nhiều hệ thống. Cần cân nhắc PIA/DPIA hoặc quy trình tương ứng theo điều kiện áp dụng khi:
+A seemingly simple change like "adding a restriction flag" can affect **decisions, sharing, and retention** across many systems. Consider a PIA/DPIA or equivalent workflow under applicable conditions when:
 
-- Có quyết định tự động hoặc lập hồ sơ ảnh hưởng đáng kể.
-- Xử lý dữ liệu trẻ em, sức khỏe, sinh trắc hoặc thông tin đặc biệt riêng tư.
-- Nhiều đơn vị/đối tác dùng chung một bộ dữ liệu.
-- Tổ chức không biết đầy đủ dữ liệu đã được chuyển đi đâu.
-- Trạng thái hạn chế không thể được thực thi đủ nhanh hoặc đủ chính xác.
-- Một ngoại lệ cho phép tiếp tục xử lý có thể ảnh hưởng lớn tới cá nhân.
-- Việc hạn chế có thể ngừng những hoạt động ảnh hưởng đến an toàn, chăm sóc hoặc nghĩa vụ pháp lý và cần phân định rõ.
-- Quy trình khôi phục từ backup có thể tái kích hoạt việc dùng dữ liệu bị hạn chế.
+- Automated decisions or profiling carry significant impact.
+- Processing children's, health, biometric, or highly private data.
+- Multiple units/partners share one dataset.
+- The organization lacks full visibility into where data traveled.
+- Restriction states cannot be enforced quickly or accurately enough.
+- An exception permitting ongoing processing could heavily impact individuals.
+- Restricting may halt activities affecting safety, care, or legal duties needing clear demarcation.
+- Backup recovery flows could reactivate use of restricted data.
 
-### 26.1. Những câu hỏi PIA hữu ích
+### 26.1. Helpful PIA Questions
 
-1. Quyền của ai đang được hỗ trợ, và điều kiện pháp lý áp dụng là gì?
-2. Có thể hạn chế đúng bản ghi/thao tác mà không gây tác động không cần thiết tới cá nhân khác không?
-3. Quyết định nào có thể tiếp tục sử dụng dữ liệu đã bị tranh chấp?
-4. Nếu quyền bị thực thi chậm, hậu quả có thể xảy ra là gì?
-5. Có ngoại lệ hợp lệ nào và cách chứng minh phạm vi ra sao?
-6. Những nơi lưu, đối tác và mô hình phụ thuộc đã được lập bản đồ đầy đủ chưa?
-7. Cơ chế phản hồi có minh bạch và thực chất không?
-8. Cần lưu những bằng chứng nào, đến khi nào và ai được xem?
-9. Có thể kiểm thử lỗi đồng bộ, trạng thái chồng lấn và phục hồi không?
-10. Ai có trách nhiệm quyết định và kiểm tra việc gỡ hạn chế?
+1. Whose rights are supported, and what legal conditions apply?
+2. Can specific records/operations be restricted without unnecessarily affecting other individuals?
+3. Which decisions might still consume contested data?
+4. If enforcement lags, what consequences could occur?
+5. What valid exceptions exist and how is scope proven?
+6. Are all stores, partners, and dependent models fully mapped?
+7. Are feedback mechanisms transparent and substantive?
+8. What evidence must be stored, until when, and who can view it?
+9. Can sync failures, overlapping states, and recoveries be tested?
+10. Who holds authority to decide and verify lifting restrictions?
 
-PIA/DPIA **không tự tạo ra căn cứ pháp lý** để hạn chế hoặc tiếp tục xử lý. Đây là công cụ bổ trợ cho đánh giá quyền, mục đích, căn cứ, sự cần thiết, rủi ro và biện pháp bảo vệ.
+A PIA/DPIA **does not by itself create a legal basis** to restrict or continue processing. It is a tool supporting assessments of rights, purposes, bases, necessity, risks, and safeguards.
 
-## 27. Phân công trách nhiệm
+## 27. Role Allocation
 
-| Vai trò | Trách nhiệm minh họa |
+| Role | Illustrative responsibilities |
 | --- | --- |
-| **Privacy/pháp chế/tuân thủ** | Xác định luật áp dụng, điều kiện quyền, ngoại lệ, thông báo và kết luận gỡ hạn chế |
-| **Bộ phận tiếp nhận/hỗ trợ** | Nhận yêu cầu, xác minh phù hợp, giải thích trạng thái, bảo vệ nội dung tranh chấp |
-| **Chủ sở hữu dữ liệu/nghiệp vụ** | Xác định dữ liệu, mục đích, quyết định và tác động cần kiểm soát |
-| **Backend/kiến trúc sư** | Thiết kế registry, policy gate, scope và trạng thái đa yêu cầu |
-| **Data engineering/analytics/ML** | Kiểm soát dữ liệu nguồn, bản sao, dẫn xuất, batch scoring và pipeline phân tích |
-| **Security** | Xác thực, phân quyền, bảo vệ log, kiểm soát ngoại lệ và điều tra truy cập |
-| **SRE/hạ tầng** | Đồng bộ trạng thái, queue, cache, backup, restore và giám sát lỗi |
-| **Nhà cung cấp/đối tác** | Thực thi phạm vi hạn chế theo trách nhiệm/điều kiện áp dụng và phối hợp đối soát |
-| **Người quyết định nghiệp vụ** | Đảm bảo quyết định tự động hoặc thủ công không tiếp tục dùng dữ liệu bị hạn chế ngoài phạm vi cho phép |
+| **Privacy / legal / compliance** | Determine applicable law, right conditions, exceptions, notices, and lift conclusions |
+| **Intake / support** | Receive requests, verify suitably, explain statuses, protect dispute contents |
+| **Data / business owners** | Identify data, purposes, decisions, and impacts needing control |
+| **Backend / architects** | Design registry, policy gates, scope, and multi-request states |
+| **Data engineering / analytics / ML** | Govern source data, copies, derived data, batch scoring, and analytics pipelines |
+| **Security** | Auth, RBAC, log protection, exception control, access investigations |
+| **SRE / infrastructure** | State sync, queues, caches, backups, restores, error monitoring |
+| **Vendors / partners** | Enforce restriction scope per applicable responsibility/conditions and assist reconciliation |
+| **Business decision makers** | Ensure automated or manual decisions stop using restricted data beyond permitted scope |
 
-Cần một **đầu mối chịu trách nhiệm kết quả toàn chuỗi**. Nếu mỗi đội chỉ xác nhận “đã cập nhật hệ thống tôi” mà không ai đối soát downstream, người dùng có thể vẫn bị ảnh hưởng bởi dữ liệu cũ.
+An **end-to-end accountable owner** is essential. If each team only confirms "my system updated" while no one reconciles downstream, users may still be impacted by stale data.
 
-## 28. Checklist thực thi quyền hạn chế xử lý
+## 28. Checklist for Executing the Right to Restriction of Processing
 
-- [ ] Đã xác định **hệ thống pháp luật và phạm vi quyền** áp dụng, không sao chép máy móc điều kiện của quốc gia khác.
-- [ ] Tiếp nhận yêu cầu theo nội dung thực tế, không bắt buộc người dùng nêu đúng thuật ngữ pháp lý.
-- [ ] Đã xác minh người yêu cầu/đại diện bằng phương thức tương xứng, không thu tài liệu quá mức.
-- [ ] Đã đánh giá căn cứ của yêu cầu, dữ liệu liên quan và các ngoại lệ phù hợp.
-- [ ] Đã phân biệt hạn chế xử lý với xóa, chỉnh sửa, phản đối, rút đồng ý và khóa tài khoản.
-- [ ] Có phạm vi theo **chủ thể, dữ liệu, mục đích, thao tác, hệ thống, bên nhận và mốc hiệu lực**.
-- [ ] Đã xác định chủ sở hữu nghiệp vụ và người phê duyệt hạn chế/gỡ hạn chế.
-- [ ] Trạng thái thực thi được lưu ở nguồn đáng tin và được kiểm tra tại điểm xử lý liên quan.
-- [ ] Không cho một cờ consent hoặc vai trò kỹ thuật tự động vượt qua hạn chế.
-- [ ] Đã kiểm tra cache, search index, queue, batch, warehouse, feature store, dữ liệu dẫn xuất và các quyết định tự động.
-- [ ] Có kế hoạch phối hợp bên nhận và kiểm chứng kết quả khi nghĩa vụ áp dụng yêu cầu.
-- [ ] Phân biệt sự kiện đã gửi với trạng thái downstream đã được áp dụng.
-- [ ] Có cơ chế retry/idempotency, xử lý thứ tự sự kiện và ứng phó trạng thái không xác định.
-- [ ] Backup/restore không làm mất hạn chế hoặc khôi phục việc xử lý không được phép.
-- [ ] Ngoại lệ, nếu có, được giới hạn theo điều kiện pháp lý, mục đích và người có thẩm quyền.
-- [ ] Đã thông tin cho cá nhân về phạm vi và kết quả xử lý đúng thực tế.
-- [ ] Có mốc/điều kiện rà soát lại thay vì một TTL tùy ý cho quyền đang có hiệu lực.
-- [ ] Trước khi gỡ, đã kiểm tra các yêu cầu khác, căn cứ còn hiệu lực và nghĩa vụ thông báo nếu áp dụng.
-- [ ] Sau khi gỡ, không tự động bật lại mọi mục đích, chiến dịch hoặc job cũ.
-- [ ] Có audit trail đủ chứng minh hiệu lực, đối soát và thay đổi nhưng không lưu thừa nội dung cá nhân.
-- [ ] Có đánh giá tác động quyền riêng tư khi mức rủi ro, quy mô hoặc khả năng lan truyền dữ liệu lớn.
-- [ ] Đã kiểm thử các kịch bản tranh chấp dữ liệu, hạn chế chồng lấn, lỗi đồng bộ, khôi phục và khiếu nại.
+- [ ] Identified **applicable legal system and scope of right**, without mechanically copying another country's rules.
+- [ ] Intake requests by actual intent without forcing users to cite exact legal terms.
+- [ ] Verified requester/representative proportionately without over-collecting documents.
+- [ ] Assessed request basis, related data, and appropriate exceptions.
+- [ ] Distinguished restriction from erasure, rectification, objection, consent withdrawal, and account locking.
+- [ ] Scoped by **subject, data, purpose, operation, system, recipient, and effective timestamp**.
+- [ ] Assigned business owners and approvers for applying/lifting restrictions.
+- [ ] Stored enforcement state in trusted sources and checked it at relevant processing points.
+- [ ] Prevented consent flags or technical roles from automatically overriding restrictions.
+- [ ] Checked caches, search indices, queues, batches, warehouses, feature stores, derived data, and automated decisions.
+- [ ] Planned recipient coordination and result verification where applicable obligations require.
+- [ ] Distinguished emitted events from downstream applied state.
+- [ ] Implemented retry/idempotency, event ordering, and safe handling for unknown states.
+- [ ] Ensured backup/restore does not lose restrictions or revive impermissible processing.
+- [ ] Limited exceptions, if any, by legal condition, purpose, and authorized approvers.
+- [ ] Informed individuals truthfully regarding scope and handling outcomes.
+- [ ] Set review milestones/conditions instead of arbitrary TTLs for active rights.
+- [ ] Checked remaining active requests, valid bases, and notice duties prior to lifting if applicable.
+- [ ] Prevented automatic reactivation of all prior purposes, campaigns, or jobs post-lift.
+- [ ] Maintained audit trails proving effectivity, reconciliation, and changes without storing excess personal content.
+- [ ] Conducted privacy impact assessments when risk, scale, or data propagation is high.
+- [ ] Tested data disputes, overlapping restrictions, sync errors, recovery, and complaints.
 
-## 29. Những hiểu nhầm thường gặp
+## 29. Common Misconceptions
 
-**“Quyền hạn chế xử lý là yêu cầu xóa dữ liệu.”** Không đúng như một quy tắc chung. Trong nhiều tình huống, mục tiêu là hạn chế một số cách dùng trong khi vẫn giữ có kiểm soát theo điều kiện phù hợp.
+**"The right to restriction of processing is a data erasure request."** False as a general rule. In many situations, the goal is limiting certain uses while retaining data under controlled conditions.
 
-**“Chỉ cần khóa tài khoản là đã hạn chế xử lý.”** Không đúng. Hệ thống phân tích, đối tác hoặc quyết định tự động vẫn có thể dùng dữ liệu dù người dùng không đăng nhập được.
+**"Locking the account suffices to restrict processing."** False. Analytics systems, partners, or automated decisions may keep using data even when the user cannot log in.
 
-**“Đã có một cờ `restricted=true` ở nguồn thì mọi thứ đã hoàn tất.”** Không chắc. Phải kiểm tra pipeline, bản sao, dữ liệu dẫn xuất, queue và bên nhận.
+**"Setting `restricted=true` at the source completes everything."** Not guaranteed. Check pipelines, copies, derived data, queues, and recipients.
 
-**“Cá nhân yêu cầu hạn chế là mọi xử lý đều phải dừng ngay, không có ngoại lệ.”** Không có quy tắc chung như vậy. Phạm vi, điều kiện và ngoại lệ khác nhau theo chế độ pháp lý; không suy ra một sự cho phép hoặc cấm tuyệt đối.
+**"Once an individual requests restriction, all processing stops immediately with no exceptions."** No universal rule like that exists. Scope, conditions, and exceptions vary by legal regime; do not assume absolute permission or prohibition.
 
-**“Vì còn căn cứ lưu giữ nên được tiếp tục dùng để quảng cáo.”** Sai về logic quản trị mục đích. Việc giữ được phép không mặc nhiên cho phép mọi hoạt động sử dụng tiếp.
+**"Because a storage ground exists, we can keep using it for ads."** Wrong purpose-governance logic. Permitted retention does not grant permission for all downstream uses.
 
-**“Hạn chế xử lý chỉ liên quan bảng gốc, không liên quan điểm AI.”** Không đúng. Điểm, nhãn và quyết định còn liên hệ dữ liệu nguồn có thể là các thao tác/đầu ra cần xét theo phạm vi.
+**"Restriction applies only to primary tables, not AI scores."** False. Scores, labels, and decisions tied to source data may constitute operations/outputs in scope.
 
-**“Một lời phản đối luôn tương đương một yêu cầu hạn chế.”** Không thể mặc định. Phải phân loại quyền và điều kiện áp dụng, dù một số chế độ có liên hệ giữa hai cơ chế.
+**"An objection always equals a restriction request."** Cannot assume so. Classify rights and applicable conditions, even though some regimes link the two mechanisms.
 
-**“Rút đồng ý ở giao diện sẽ giải quyết mọi yêu cầu hạn chế.”** Không đúng. Consent và hạn chế có phạm vi, căn cứ và trạng thái khác nhau.
+**"Withdrawing consent in the UI solves all restriction requests."** False. Consent and restriction have distinct scopes, grounds, and states.
 
-**“Có event đồng bộ nghĩa là đối tác đã dừng xử lý.”** Không đúng. Event đã gửi có thể chưa được nhận hoặc áp dụng; cần cơ chế kiểm chứng phù hợp.
+**"A sync event means the partner stopped processing."** False. A sent event may remain unreceived or unapplied; verification mechanisms are required.
 
-**“Khi qua ngày hết hạn tự đặt thì được bật lại mọi xử lý.”** Không đúng. Phải xác định điều kiện gỡ và nghĩa vụ thông báo tương ứng, cùng các ràng buộc còn hiệu lực.
+**"When an arbitrary expiry date passes, all processing can resume."** False. Determine lift conditions, notice duties, and remaining constraints.
 
-**“Gỡ một hạn chế cho người dùng đồng nghĩa xóa tất cả hạn chế.”** Không đúng nếu còn yêu cầu khác hoặc phạm vi khác đang được áp dụng.
+**"Lifting one restriction for a user clears all restrictions."** False if other requests or scopes still apply.
 
-**“Backup không cần quan tâm vì chỉ dùng khi có sự cố.”** Không đúng. Phục hồi sai có thể tái tạo trạng thái cũ và cho pipeline xử lý ngoài phạm vi.
+**"Backups need no attention because they are only for incidents."** False. Improper restores can resurrect stale states and let pipelines process out of scope.
 
-**“Dùng một mã `request_closed` nghĩa là yêu cầu đã được thực thi.”** Không đúng. Đóng hồ sơ hỗ trợ khác với xác minh các hệ thống đã chặn hay gỡ xử lý chính xác.
+**"Setting `request_closed` means the request was enforced."** False. Closing a support ticket differs from verifying systems blocked or resumed processing accurately.
 
-**“Giữ mọi log vô thời hạn để có bằng chứng quyền.”** Không đúng như một quy tắc chung. Audit trail cũng là hoạt động xử lý dữ liệu cá nhân cần mục đích, bảo vệ và thời hạn phù hợp.
+**"Keep all logs forever to prove rights compliance."** False as a general rule. Audit trails are themselves personal data processing needing purpose, protection, and suitable retention.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-1. Vì sao quyền hạn chế xử lý không đồng nghĩa xóa dữ liệu ngay?
-2. Một người tranh chấp điểm thi. Hệ thống cần kiểm tra những khâu nào ngoài bảng điểm gốc?
-3. Theo cấu trúc Điều 18 GDPR, nêu bốn nhóm tình huống minh họa có thể làm phát sinh quyền hạn chế và vì sao không được áp dụng nguyên văn cho mọi quốc gia.
-4. Trạng thái yêu cầu `approved` khác trạng thái thực thi `active_and_verified` như thế nào?
-5. Phân biệt việc lưu dữ liệu bị hạn chế với việc tiếp tục phân tích dữ liệu ấy.
-6. Vì sao một bảng chỉ có `consent=true` không đủ để quyết định việc dùng dữ liệu đang bị hạn chế?
-7. Một hệ thống gửi event hạn chế đến đối tác nhưng không có ACK. Tổ chức có thể khẳng định đối tác đã áp dụng chưa?
-8. Cách nào ngăn một job đã được xếp hàng trước khi hạn chế vẫn chạy sau thời điểm hạn chế có hiệu lực?
-9. Khi backup cũ được phục hồi, cần biện pháp nào để tránh làm mất trạng thái hạn chế?
-10. Nếu hai hạn chế còn hiệu lực trên cùng một người, gỡ hạn chế thứ nhất có làm tự động gỡ hạn chế thứ hai không?
-11. Trong điều kiện Điều 18(3) GDPR áp dụng, việc gì phải được cân nhắc trước khi gỡ hạn chế?
-12. Tại sao việc tạm ngừng dùng dữ liệu nguồn có thể chưa đủ nếu điểm dự đoán đã được tạo từ dữ liệu đó?
-13. Có thể dùng cờ “đã đóng yêu cầu” làm bằng chứng rằng mọi pipeline đã thực thi đúng không?
-14. Một người muốn giữ hội thoại làm bằng chứng tranh chấp nhưng ngừng phân tích cho tiếp thị. Bạn sẽ phân loại những mục đích và thao tác nào?
-15. Vì sao một ngoại lệ xử lý dữ liệu bị hạn chế cần giới hạn phạm vi và thẩm quyền, thay vì một quyền admin mở tất cả?
-16. Khi cá nhân yêu cầu hạn chế, hệ thống có thể cần xác minh danh tính, nhưng vì sao không nên luôn đòi ảnh giấy tờ?
-17. Tại sao thao tác `unrestricted` không phải bằng chứng hoạt động mới có đủ căn cứ xử lý?
-18. Hãy kể các thành phần cần có trong audit trail để có thể trả lời “từ lúc tôi yêu cầu, dữ liệu của tôi còn được dùng không?”.
+1. Why doesn't the right to restriction mean deleting data immediately?
+2. Someone disputes an exam grade. What stages beyond the source grade table must the system inspect?
+3. Using GDPR Article 18's structure, list four illustrative scenario groups that can trigger restriction and why they cannot be applied verbatim to every country.
+4. How does request status `approved` differ from enforcement status `active_and_verified`?
+5. Distinguish storing restricted data from continuing to analyze that data.
+6. Why is a table having only `consent=true` insufficient to govern using restricted data?
+7. A system sends a restriction event to a partner with no ACK. Can the organization claim the partner applied it?
+8. How can a job queued prior to restriction be stopped from running after the restriction takes effect?
+9. When an old backup is restored, what safeguards prevent losing restriction states?
+10. If two restrictions are active on one person, does lifting the first automatically lift the second?
+11. Where GDPR Article 18(3) applies, what must be considered before lifting a restriction?
+12. Why might pausing use of source data be insufficient if predictive scores were already built from it?
+13. Can a "request closed" flag serve as proof that every pipeline enforced accurately?
+14. Someone wants conversations kept as dispute evidence while stopping marketing analytics. Which purposes and operations would you classify?
+15. Why must an exception to process restricted data be scoped by authority and bounds rather than an open admin override?
+16. When an individual requests restriction, the system may need identity verification, yet why shouldn't ID photos always be demanded?
+17. Why is an `unrestricted` transition not proof that a new activity holds sufficient processing grounds?
+18. List components required in an audit trail to answer "since my request, was my data still used?".
 
-**Gợi ý trả lời:**
+**Suggested answers:**
 
-1. Quyền có thể nhằm giới hạn cách dùng trong khi vẫn cần giữ dữ liệu để xác minh hoặc theo điều kiện hợp lệ.
-2. Cache, bảng tổng hợp, queue, feature store, điểm/nhãn dẫn xuất, quyết định, bên nhận và lịch sử đồng bộ.
-3. Tranh chấp độ chính xác; xử lý không hợp pháp nhưng cá nhân phản đối xóa và muốn hạn chế; tổ chức không còn cần dữ liệu nhưng cá nhân cần cho yêu cầu pháp lý; phản đối theo Điều 21(1) trong khi kiểm tra căn cứ vượt trội. Đây là cấu trúc GDPR, không phải luật chung toàn cầu.
-4. `approved` là kết luận quản trị; `active_and_verified` thể hiện các cơ chế thực thi có liên quan đã được xác minh.
-5. Lưu có thể có điều kiện hợp lệ, còn phân tích là thao tác riêng phải được đánh giá trong phạm vi hạn chế.
-6. Đồng ý và hạn chế là các điều kiện khác nhau; có consent không loại bỏ yêu cầu hạn chế còn hiệu lực.
-7. Chưa. Cần phân biệt đã gửi, đã nhận và đã áp dụng.
-8. Kiểm tra trạng thái tại điểm thực thi, dùng phiên bản chính sách, hủy/trì hoãn job và đối soát lỗi.
-9. Khôi phục và đối soát trạng thái quyền trước khi phục vụ các luồng thuộc phạm vi chặn.
-10. Không; mỗi hạn chế có ID, phạm vi và điều kiện riêng.
-11. Nghĩa vụ thông tin cho chủ thể dữ liệu trước khi gỡ, trong phạm vi quy định áp dụng.
-12. Đầu ra dẫn xuất có thể tiếp tục được dùng để quyết định mặc dù dữ liệu gốc đã bị chặn.
-13. Không; cần bằng chứng thực thi và đối soát theo luồng/bên nhận.
-14. Giữ làm bằng chứng và phân tích cho tiếp thị là hai mục đích/thao tác; đánh giá phạm vi quyền, căn cứ giữ và những xử lý cần chặn.
-15. Ngoại lệ cần căn cứ, mục đích, loại thao tác, người phê duyệt, thời hạn và audit.
-16. Vì phải xác minh tương xứng và tránh thu thêm dữ liệu nhạy cảm không cần hoặc tạo rủi ro mới.
-17. Vì vẫn phải kiểm tra mục đích, cơ sở xử lý, lựa chọn/đồng ý, quyền, thời hạn và bảo mật.
-18. Mốc nhận, phạm vi, căn cứ, trạng thái áp dụng, xác nhận đích, log tác vụ chặn/ngoại lệ, lỗi, kết quả rà soát và mốc gỡ.
+1. The right may aim to limit usage while still needing data retained for verification or under valid conditions.
+2. Caches, summary tables, queues, feature stores, derived scores/labels, decisions, recipients, and sync history.
+3. Accuracy dispute; unlawful processing where individual opposes erasure and requests restriction; organization no longer needs data yet individual needs it for legal claims; Article 21(1) objection pending overriding-grounds check. This is GDPR structure, not universal global law.
+4. `approved` is a governance conclusion; `active_and_verified` indicates relevant enforcement mechanisms were verified.
+5. Storage may have valid conditions, whereas analytics is a separate operation requiring evaluation within restriction scope.
+6. Consent and restriction are separate conditions; having consent does not remove an active restriction.
+7. Not yet. Distinguish sent, received, and applied.
+8. Re-check status at execution points, use policy versions, cancel/defer jobs, and reconcile errors.
+9. Restore and reconcile rights states before serving flows within blocked scope.
+10. No; each restriction has its own ID, scope, and conditions.
+11. Obligation to inform the data subject prior to lifting, within applicable regulatory scope.
+12. Derived outputs may keep driving decisions even though source data was blocked.
+13. No; execution evidence and reconciliation across flows/recipients are needed.
+14. Retaining as evidence and marketing analytics are two purposes/operations; assess right scope, retention basis, and processing to block.
+15. Exceptions need grounds, purpose, operation type, approver, duration, and audit.
+16. Must verify proportionately and avoid collecting unneeded sensitive data or creating new risks.
+17. Still must check purpose, legal basis, choices/consent, rights, retention, and security.
+18. Receipt timestamp, scope, basis, enforcement state, target confirmations, block/exception task logs, errors, review outcomes, and lift timestamp.
 
-## 31. Ghi nhớ
+## 31. Key Takeaways
 
-- **Quyền hạn chế xử lý** giúp kiểm soát cách dữ liệu cá nhân được dùng trong những điều kiện cụ thể; **không đồng nghĩa** với xóa dữ liệu hoặc tắt toàn bộ tài khoản.
-- **Điều kiện, phạm vi, ngoại lệ và nghĩa vụ thông báo phụ thuộc luật áp dụng.** Các ví dụ theo Điều 18 GDPR chỉ dùng để minh họa khuôn khổ này.
-- Thực thi phải chạm tới **nguồn, bản sao, pipeline, dữ liệu dẫn xuất, quyết định tự động và bên nhận**, không dừng ở một cờ giao diện.
-- **Trạng thái vụ việc, trạng thái thực thi và bằng chứng đối soát** là những khái niệm khác nhau. Gửi event không chứng minh tất cả các đích đã áp dụng.
-- **Gỡ hạn chế là một quyết định được quản trị**, có điều kiện, kiểm tra các quyền còn hiệu lực và thông báo trước khi gỡ khi quy định yêu cầu.
-- **Privacy by Design** giúp chuẩn bị trước quy trình và cấu trúc dữ liệu, giảm thu thập, giới hạn chia sẻ, bảo vệ audit trail và không để backup/restore làm mất quyền.
-- Câu hỏi tổng kết: **“Nếu cá nhân yêu cầu hạn chế xử lý một dữ liệu đang tranh chấp, chúng ta có thể chỉ ra dữ liệu ở đâu, hoạt động nào đã dừng, hoạt động nào được phép tiếp tục, ai xác minh và khi nào được gỡ hay không?”**
+- **The right to restriction of processing** controls how personal data is used under specific conditions; **it is not synonymous** with deleting data or disabling an entire account.
+- **Conditions, scope, exceptions, and notice duties depend on applicable law.** Examples under GDPR Article 18 illustrate one framework only.
+- Enforcement must reach **sources, copies, pipelines, derived data, automated decisions, and recipients**, never stopping at a UI flag.
+- **Case status, enforcement state, and reconciliation evidence** are distinct concepts. Emitting events does not prove all targets applied them.
+- **Lifting a restriction is a governed decision**, carrying conditions, checks on remaining active rights, and prior notice where regulations require.
+- **Privacy by Design** prepares workflows and data structures ahead of time, minimizing collection, bounding sharing, protecting audit trails, and preventing backup/restore from erasing rights.
+- Summary question: **"If an individual requests restricting processing of contested data, can we show where the data sits, which activities stopped, which may continue, who verified, and when it can be lifted?"**

@@ -1,89 +1,89 @@
-# Đo login thất bại: giám sát vận hành luồng xác thực bằng mật khẩu
+# Measuring Failed Logins: Operational Monitoring for Password Authentication Flows
 
-## 1. Vì sao phải đo login thất bại?
+## 1. Why Measure Failed Logins?
 
-Login thất bại là tín hiệu vận hành và bảo mật quan trọng. Một vài lần nhập sai là hành vi bình thường: người dùng quên mật khẩu, bàn phím bật Caps Lock hoặc ứng dụng cũ gửi credential hết hạn. Nhưng một đợt tăng bất thường có thể báo hiệu brute force, password spraying, credential stuffing, bot hoặc một lỗi sau khi triển khai.
+Failed logins are a vital operational and security signal. Occasional mistyped passwords are normal user behavior: forgotten passwords, Caps Lock left on, or legacy clients sending expired credentials. However, an unusual surge can signal brute force, password spraying, credential stuffing, bots, or a post-deployment regression.
 
-Nếu chỉ nhìn số HTTP 401, đội vận hành khó biết điều gì đang xảy ra. Một request bị từ chối có thể do mật khẩu sai, account bị vô hiệu hóa, rate limit, MFA chưa hoàn tất, verifier bị hỏng hoặc KMS/database không khả dụng. Các trường hợp này có nguyên nhân và cách xử lý khác nhau.
+Looking solely at HTTP 401 counts leaves operations blind to what is happening. A rejected request could stem from a wrong password, disabled account, rate limit, incomplete MFA, corrupted verifier, or unavailable KMS/database. Each scenario has different causes and remediation steps.
 
-Bài **“Đo login thất bại”** thuộc chương **Giám sát vận hành** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Module tập trung vào cách lưu và xác minh mật khẩu an toàn trước nguy cơ **dò đoán ngoại tuyến**, đồng thời phân biệt password hashing với mã hóa thông thường. Vì vậy, hệ thống giám sát phải giúp phát hiện hoạt động đoán mật khẩu và sự cố xác minh mà không làm lộ password, password verifier hoặc secret.
+The lesson **"Measuring Failed Logins"** belongs to the **Operational Monitoring** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. This module focuses on storing and verifying passwords securely against **offline guessing** threats while distinguishing password hashing from general encryption. Accordingly, monitoring must help detect password-guessing activity and verification incidents without exposing passwords, password verifiers, or secrets.
 
-> **Nguyên tắc:** Đếm đúng sự kiện, phân loại đúng nguyên nhân, chọn đúng mẫu số và giữ dữ liệu định danh ở nơi có kiểm soát. Metric cho biết xu hướng; log/event bảo mật giúp điều tra; alert chỉ phát ra khi có tín hiệu đủ đáng tin cậy để hành động.
+> **Principle:** Count events accurately, classify causes accurately, choose proper denominators, and keep identifying data in access-controlled stores. Metrics show trends; security logs/events support investigation; alerts fire only on signals reliable enough to act upon.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt password mismatch với lỗi account policy, rate limit và dependency.
-2. Định nghĩa metric cho login attempts, failed verification, failure ratio và verify latency.
-3. Thiết kế event schema không ghi password, verifier, token hoặc pepper.
-4. Chọn label có cardinality thấp và bảo vệ dữ liệu định danh.
-5. Xây dashboard theo service, region, auth method và KDF.
-6. Phát hiện brute force, password spraying, credential stuffing và phân tán nguồn tấn công.
-7. Thiết lập baseline, threshold và alert có xét lưu lượng bình thường.
-8. Theo dõi KDF latency, CPU/RAM, queue, KMS và database để phân biệt tấn công với sự cố hạ tầng.
-9. Xử lý metric/event phân tán, sampling, duplicate và mất dữ liệu.
-10. Viết runbook và kiểm thử để xác minh telemetry hoạt động đúng.
+1. Distinguish password mismatches from account policy, rate limit, and dependency errors.
+2. Define metrics for login attempts, failed verifications, failure ratios, and verify latency.
+3. Design event schemas that exclude passwords, verifiers, tokens, or peppers.
+4. Select low-cardinality labels and protect identifying data.
+5. Build dashboards segmented by service, region, auth method, and KDF.
+6. Detect brute force, password spraying, credential stuffing, and distributed attack sources.
+7. Establish baselines, thresholds, and alerts accounting for normal traffic.
+8. Monitor KDF latency, CPU/RAM, queues, KMS, and databases to tell attacks apart from infrastructure incidents.
+9. Handle distributed metrics/events, sampling, duplicates, and data loss.
+10. Write runbooks and tests to verify telemetry works properly.
 
-## 2. Phân loại kết quả đăng nhập trước khi đo
+## 2. Classifying Login Outcomes Before Measuring
 
-Một metric “login failed” duy nhất thường không đủ. Trước hết, cần thống nhất outcome giữa auth service, gateway, dashboard và SIEM.
+A single "login failed" metric is rarely sufficient. First, align outcome definitions across the auth service, gateway, dashboards, and SIEM.
 
-| Outcome nội bộ | Ý nghĩa | Có tính là password mismatch? | Hướng xử lý |
+| Internal Outcome | Meaning | Counts as Password Mismatch? | Handling Direction |
 | --- | --- | --- | --- |
-| **success** | Password được xác minh và các bước policy cần thiết hoàn tất | Không | Theo dõi login thành công và risk signals |
-| **invalid_credentials** | Identifier/password không chứng minh được danh tính | Có | Đếm failed verification, áp dụng rate limit/risk policy |
-| **throttled** | Request bị giới hạn trước hoặc trong quá trình xác minh | Không nhất thiết | Theo dõi abuse và capacity; không gọi đây là password sai |
-| **account_policy_denied** | Account disabled, suspended hoặc không đủ điều kiện | Không | Theo dõi policy decision riêng |
-| **mfa_failed** | Password có thể đúng nhưng bước MFA không hoàn tất | Không | Theo dõi MFA failure riêng |
-| **invalid_verifier** | Stored verifier sai format, corrupt hoặc tham số không hợp lệ | Không | Fail closed, cảnh báo lỗi dữ liệu/triển khai |
-| **dependency_unavailable** | KMS, pepper provider, database hoặc KDF service không khả dụng | Không | Theo dõi availability và incident |
-| **validation_rejected** | Request thiếu field, sai type hoặc vượt giới hạn đầu vào | Không | Theo dõi API abuse/input quality |
-| **cancelled/abandoned** | Người dùng rời flow hoặc request bị hủy | Không | Tách khỏi password mismatch |
+| **success** | Password verified and required policy steps completed | No | Monitor successful logins and risk signals |
+| **invalid_credentials** | Identifier/password failed to prove identity | Yes | Count failed verification, apply rate limit/risk policy |
+| **throttled** | Request rate-limited before or during verification | Not necessarily | Track abuse and capacity; do not label as wrong password |
+| **account_policy_denied** | Account disabled, suspended, or ineligible | No | Track policy decisions separately |
+| **mfa_failed** | Password may be right, but MFA step did not complete | No | Track MFA failures separately |
+| **invalid_verifier** | Stored verifier malformed, corrupted, or has invalid parameters | No | Fail closed; alert on data/deployment error |
+| **dependency_unavailable** | KMS, pepper provider, database, or KDF service unavailable | No | Monitor availability and incidents |
+| **validation_rejected** | Request missing fields, wrong types, or exceeding input limits | No | Monitor API abuse/input quality |
+| **cancelled/abandoned** | User abandoned flow or request cancelled | No | Separate from password mismatch |
 
-Tên outcome ở trên là contract minh họa. Hệ thống có thể dùng enum khác, nhưng cần giữ được sự phân biệt giữa **credential không hợp lệ** và **hệ thống không thể xác minh credential**.
+The outcome names above are an illustrative contract. A system may use different enum values, provided it maintains the distinction between **invalid credentials** and **inability to verify credentials**.
 
-### 2.1. HTTP status không đủ để phân loại
+### 2.1. HTTP Status Alone Is Insufficient for Classification
 
-Nhiều ứng dụng trả 401 cho password sai, account không tồn tại và token thiếu. Một số gateway lại trả 429 khi rate limit. Không nên suy ra nguyên nhân chỉ từ HTTP status:
+Many applications return 401 for wrong passwords, non-existent accounts, and missing tokens. Some gateways return 429 on rate limits. Do not infer causes solely from HTTP status codes:
 
-- Một HTTP 401 có thể bao gồm password mismatch hoặc thiếu authentication header;
-- Một HTTP 403 có thể là account policy deny sau khi password đúng;
-- Một HTTP 429 có thể xảy ra trước khi KDF chạy;
-- Một HTTP 500/503 có thể là KMS/database/KDF dependency failure;
-- Một request bị client timeout có thể đã được server xử lý xong.
+- An HTTP 401 may encompass password mismatches or missing authentication headers;
+- An HTTP 403 may represent an account policy denial after a valid password;
+- An HTTP 429 may occur before the KDF runs;
+- An HTTP 500/503 may be a KMS/database/KDF dependency failure;
+- A client-timed-out request may have already finished server-side processing.
 
-Instrument tại tầng auth service nơi kết quả xác minh được biết, sau đó liên kết request với gateway/edge telemetry bằng correlation ID.
+Instrument at the auth service layer where the verification outcome is known, then link requests with gateway/edge telemetry via a correlation ID.
 
-### 2.2. Không gộp mismatch với verifier corrupt
+### 2.2. Do Not Mix Mismatches with Corrupted Verifiers
 
-Nếu password sai nhưng verifier hợp lệ, đó là mismatch bình thường. Nếu PHC string bị cắt, cost vượt giới hạn hoặc adapter không hỗ trợ format, đó là lỗi verifier. Gộp hai trường hợp thành một metric làm mất khả năng phát hiện corruption, lỗi migration hoặc dữ liệu bị can thiệp.
+If the password is wrong against a valid verifier, that is a normal mismatch. If the PHC string is truncated, cost exceeds bounds, or the adapter does not support the format, that is a verifier error. Merging both into one metric destroys visibility into corruption, migration bugs, or tampered data.
 
-Tương tự, KMS timeout khi lấy pepper không phải là password sai. Hệ thống không chứng minh được password đúng nên phải fail closed, đồng thời phát tín hiệu availability.
+Similarly, a KMS timeout fetching a pepper is not a wrong password. The system cannot prove the password is valid so it must fail closed while emitting an availability signal.
 
-### 2.3. Public response và internal outcome có thể khác nhau
+### 2.3. Public Responses and Internal Outcomes Can Differ
 
-Để giảm account enumeration, response công khai có thể dùng cùng một thông báo cho identifier không tồn tại và password sai. Internal telemetry vẫn cần phân biệt nguyên nhân ở nơi có quyền truy cập hạn chế.
+To mitigate account enumeration, public responses may return the same message for non-existent identifiers and wrong passwords. Internal telemetry still needs to distinguish causes in access-restricted stores.
 
-Không đưa account existence, username hoặc trạng thái verifier vào response cho client. Chỉ event/log bảo mật nội bộ mới được giữ thông tin cần thiết để điều tra, theo chính sách riêng.
+Never include account existence, usernames, or verifier status in client responses. Only internal security events/logs may retain details needed for investigation under dedicated policies.
 
-## 3. Định nghĩa những gì cần đo
+## 3. Defining What to Measure
 
-Đừng bắt đầu bằng dashboard. Hãy viết định nghĩa metric trước để mọi service tính giống nhau.
+Do not start with dashboards. Write metric definitions first so every service calculates consistently.
 
-### 3.1. Login attempt
+### 3.1. Login Attempt
 
-Một login attempt là một lần server nhận yêu cầu xác thực theo contract đã chọn. Cần xác định điểm bắt đầu đếm:
+A login attempt is a single authentication request received by the server under the chosen contract. Define where counting starts:
 
-- Đếm tại edge: đo toàn bộ request đến gateway, kể cả request bị chặn trước auth service;
-- Đếm tại auth service: đo request đã tới logic đăng nhập;
-- Đếm tại verifier: đo lần KDF/verify thực sự chạy.
+- Counting at edge: measures all requests hitting the gateway, including those blocked before reaching the auth service;
+- Counting at auth service: measures requests reaching login logic;
+- Counting at verifier: measures actual KDF/verify executions.
 
-Ba con số này không giống nhau. Nên có metric riêng nếu cần đo traffic, auth decision và KDF workload.
+These three numbers are not identical. Maintain separate metrics when measuring traffic, auth decisions, and KDF workload.
 
-### 3.2. Failed verification count
+### 3.2. Failed Verification Count
 
-Đếm số lần password verifier trả mismatch:
+Counts how many times the password verifier returned a mismatch:
 
 ```text
 failed_verification_count =
@@ -91,13 +91,13 @@ failed_verification_count =
           AND credential_verification_was_attempted)
 ```
 
-Nếu một identifier không tồn tại được xử lý bằng dummy verifier, có thể gộp vào public/internal metric invalid_credentials để tránh lộ account existence. Một event điều tra hạn chế quyền có thể ghi thêm lookup result nếu cần.
+If a non-existent identifier goes through a dummy verifier, it may be grouped under `invalid_credentials` in public/internal metrics to avoid leaking account existence. An access-restricted investigative event can additionally record the lookup result if required.
 
-Không cộng request bị throttle trước KDF vào failed verification count. Request đó là attempt bị giới hạn, không phải một lần password verify thất bại.
+Do not add requests throttled before the KDF into the failed verification count. Those requests are rate-limited attempts, not failed password verifications.
 
-### 3.3. Failure ratio
+### 3.3. Failure Ratio
 
-Một định nghĩa hữu ích là tỷ lệ mismatch trong các lần credential verification đã hoàn tất:
+A useful definition is the ratio of mismatches among completed credential verifications:
 
 \[
 \text{verification failure ratio} =
@@ -105,9 +105,9 @@ Một định nghĩa hữu ích là tỷ lệ mismatch trong các lần credenti
 {\text{successful verifications}+\text{invalid credential verifications}}
 \]
 
-Không đưa throttled, malformed request, MFA failure hoặc KMS outage vào mẫu số này. Các nhóm đó có metric riêng.
+Exclude throttled requests, malformed requests, MFA failures, or KMS outages from this denominator. Those groups have separate metrics.
 
-Nếu cần đo tỷ lệ request đăng nhập không thành công nói chung, hãy đặt tên khác, ví dụ request rejection ratio:
+If you need to measure the overall ratio of unsuccessful login requests, name it differently—such as request rejection ratio:
 
 \[
 \text{request rejection ratio} =
@@ -115,44 +115,44 @@ Nếu cần đo tỷ lệ request đăng nhập không thành công nói chung, 
 {\text{all login requests}}
 \]
 
-Hai tỷ lệ trả lời hai câu hỏi khác nhau. Không dùng tên chung “failure rate” mà không ghi rõ numerator/denominator.
+The two ratios answer different questions. Never use a vague "failure rate" label without stating the exact numerator and denominator.
 
-### 3.4. Failure rate theo thời gian
+### 3.4. Failure Rate Over Time
 
-Đo tốc độ sự kiện, ví dụ số mismatch mỗi phút:
+Measures event velocity, such as mismatches per minute:
 
 \[
 \text{failed verifications per minute} =
 \frac{\text{mismatch events in window}}{\text{window minutes}}
 \]
 
-Rate hữu ích để phát hiện spike, nhưng cần đặt cạnh traffic volume. 100 mismatch/phút có ý nghĩa khác nhau với hệ thống nhận 120 hay 100.000 lần verify/phút.
+Rate is useful for spotting spikes, but must be viewed alongside traffic volume. 100 mismatches/minute means something very different for a system receiving 120 versus 100,000 verifications/minute.
 
-### 3.5. Distinct principals và distinct sources
+### 3.5. Distinct Principals and Distinct Sources
 
-Để phát hiện spraying hoặc credential stuffing, cần biết:
+To detect spraying or credential stuffing, you need to know:
 
-- Có bao nhiêu account pseudonym khác nhau bị thử;
-- Một account nhận thử từ bao nhiêu source khác nhau;
-- Một source thử bao nhiêu account;
-- Một device/client fingerprint có tái sử dụng nhiều account không;
-- Có credential success sau một chuỗi failure hay không.
+- How many distinct account pseudonyms are targeted;
+- From how many distinct sources a single account receives attempts;
+- How many accounts a single source attempts;
+- Whether a device/client fingerprint is reused across many accounts;
+- Whether credential success follows a series of failures.
 
-Đây thường là phép phân tích trên security event stream/SIEM hoặc truy vấn log có kiểm soát, không phải Prometheus label cho từng username/IP.
+This is typically analyzed on a security event stream/SIEM or via controlled log queries, rather than Prometheus labels per username/IP.
 
-## 4. Chọn điểm instrument trong login flow
+## 4. Choosing Instrumentation Points in the Login Flow
 
-Để đếm đúng, cần instrument các giai đoạn riêng:
+To count accurately, instrument distinct stages:
 
-1. **Request received:** request tới edge hoặc auth endpoint;
-2. **Input validation:** request có cấu trúc hợp lệ không;
-3. **Rate-limit decision:** cho phép, challenge hay throttle;
-4. **Principal lookup:** tìm record theo identifier;
-5. **Verifier parse:** format, algorithm và cost có hợp lệ không;
-6. **Password verify:** KDF trả MATCH/MISMATCH hoặc lỗi;
-7. **Account policy:** trạng thái account và yêu cầu MFA;
-8. **Session issue:** cấp session/token thành công hay thất bại;
-9. **Audit publish:** event được ghi vào pipeline hay không.
+1. **Request received:** request arrives at edge or auth endpoint;
+2. **Input validation:** whether the request structure is valid;
+3. **Rate-limit decision:** allow, challenge, or throttle;
+4. **Principal lookup:** locate record by identifier;
+5. **Verifier parse:** whether format, algorithm, and cost are valid;
+6. **Password verify:** KDF returns MATCH/MISMATCH or error;
+7. **Account policy:** account status and MFA requirements;
+8. **Session issue:** session/token issuance succeeds or fails;
+9. **Audit publish:** whether the event was written to the pipeline.
 
 ```mermaid
 flowchart TD
@@ -173,48 +173,48 @@ flowchart TD
     O --> P["success event"]
 ```
 
-### 4.1. Đếm một attempt đúng một lần
+### 4.1. Counting One Attempt Exactly Once
 
-Một login request có thể đi qua nhiều service hoặc retry. Nếu mỗi layer tự tăng cùng một counter, số liệu sẽ bị nhân lên. Chọn một owner cho mỗi metric:
+A login request may traverse multiple services or retries. If every layer increments the same counter, numbers get multiplied. Assign one owner per metric:
 
 - Edge owns request ingress/rejection;
-- Auth service owns credential verification outcome;
+- Auth service owns credential verification outcomes;
 - Session service owns session issuance;
 - KDF worker owns execution latency/resource metrics.
 
-Dùng request ID/event ID để liên kết sự kiện, nhưng không đưa ID duy nhất vào metric label.
+Use a request ID/event ID to correlate events, without putting unique IDs into metric labels.
 
-### 4.2. Retry và idempotency
+### 4.2. Retries and Idempotency
 
-Nếu client retry sau timeout, server có thể đã xử lý request trước. Nên phân biệt:
+If a client retries after a timeout, the server may have already processed the prior request. Distinguish:
 
-- Request attempt mới;
-- Retry cùng logical request;
-- Internal retry khi gọi database/KMS;
-- Duplicate event do message broker redelivery.
+- New request attempt;
+- Retry of the same logical request;
+- Internal retry when calling database/KMS;
+- Duplicate event due to message broker redelivery.
 
-Metric ingress có thể đếm mọi HTTP request. Event logical outcome cần idempotency key hoặc deduplication để tránh đếm một quyết định xác thực hai lần.
+Ingress metrics can count every HTTP request. Logical outcome events need an idempotency key or deduplication to avoid double-counting a single authentication decision.
 
-## 5. Thiết kế metric có cardinality thấp
+## 5. Designing Low-Cardinality Metrics
 
-Metric label phải có số giá trị hữu hạn và ổn định. Label cardinality cao làm tăng bộ nhớ, chi phí query và có thể gây mất dữ liệu monitoring.
+Metric labels must have finite, stable value sets. High-cardinality labels inflate memory, increase query costs, and can cause monitoring data loss.
 
-### 5.1. Label phù hợp
+### 5.1. Suitable Labels
 
-Ví dụ:
+Examples:
 
-- service;
-- environment;
-- region;
-- auth_method (password, passkey, client_credential);
-- outcome (success, invalid_credentials, throttled, system_error);
-- algorithm_family (argon2id, bcrypt, scrypt, pbkdf2, unknown);
-- client_type (web, mobile, service);
-- tenant_tier nếu số lượng nhóm được giới hạn rõ.
+- `service`;
+- `environment`;
+- `region`;
+- `auth_method` (`password`, `passkey`, `client_credential`);
+- `outcome` (`success`, `invalid_credentials`, `throttled`, `system_error`);
+- `algorithm_family` (`argon2id`, `bcrypt`, `scrypt`, `pbkdf2`, `unknown`);
+- `client_type` (`web`, `mobile`, `service`);
+- `tenant_tier` if group counts are strictly bounded.
 
-### 5.2. Không dùng label không giới hạn
+### 5.2. Avoid Unbounded Labels
 
-Không đưa các giá trị sau làm metric label:
+Never use the following as metric labels:
 
 - username/email;
 - raw account ID;
@@ -222,40 +222,40 @@ Không đưa các giá trị sau làm metric label:
 - session ID;
 - request/correlation ID;
 - raw user-agent;
-- device ID duy nhất;
-- password, token hoặc verifier.
+- unique device ID;
+- password, token, or verifier.
 
-Các giá trị này tạo cardinality rất lớn, và một số còn là dữ liệu nhạy cảm.
+These values produce massive cardinality, and several are sensitive data.
 
-### 5.3. Tách metrics và security event
+### 5.3. Separating Metrics and Security Events
 
-| Dữ liệu | Dùng cho | Cách lưu |
+| Data | Purpose | Storage |
 | --- | --- | --- |
-| Aggregate counter | Dashboard, alert, trend | Metrics backend, label hữu hạn |
-| Histogram | Latency, KDF duration | Metrics backend, bucket có chủ đích |
-| Security event | Điều tra account/source pattern | Log/SIEM hạn chế quyền, retention rõ |
-| Trace | Phân tích latency giữa service | Trace backend, scrub credential attributes |
-| Audit record | Bằng chứng hành động xác thực | Audit store có integrity/access control |
+| Aggregate counter | Dashboards, alerts, trends | Metrics backend, finite labels |
+| Histogram | Latency, KDF duration | Metrics backend, deliberate buckets |
+| Security event | Investigating account/source patterns | Access-restricted logs/SIEM, explicit retention |
+| Trace | Analyzing cross-service latency | Trace backend, credential attributes scrubbed |
+| Audit record | Evidence of authentication actions | Audit store with integrity/access controls |
 
-Nếu cần phân tích một account bị thử nhiều lần, dùng event store/SIEM với account reference pseudonymized hoặc ID nội bộ được kiểm soát. Không chuyển account ID vào label chỉ để query dễ hơn.
+If you need to investigate an account receiving repeated attempts, use an event store/SIEM with a pseudonymized account reference or controlled internal ID. Never move account IDs into labels just for query convenience.
 
 ### 5.4. Pseudonymization
 
-Trong security event, có thể tạo account reference bằng HMAC của canonical identifier với key chỉ dùng cho mục đích telemetry:
+In security events, an account reference can be created by computing an HMAC over the canonical identifier using a telemetry-only key:
 
 ```text
 principal_ref = HMAC-SHA-256(telemetry_key, canonical_identifier)
 ```
 
-Không dùng SHA-256(identifier) đơn thuần nếu identifier dễ đoán; attacker có thể dò dictionary để suy ra email/username. HMAC key phải được quản lý riêng, có rotation và quyền truy cập hạn chế.
+Do not use plain `SHA-256(identifier)` when identifiers are guessable; attackers can run dictionary attacks to recover emails/usernames. The HMAC key must be managed separately with rotation and restricted access.
 
-Pseudonymization không biến dữ liệu thành vô danh tuyệt đối. Cần giới hạn người đọc, retention, export và mục đích sử dụng. Không ghi canonical identifier hoặc HMAC key vào metric.
+Pseudonymization does not make data completely anonymous. Restrict readers, retention, exports, and usage purposes. Never put canonical identifiers or HMAC keys into metrics.
 
-## 6. Event schema cho login thất bại
+## 6. Event Schema for Failed Logins
 
-Một event nên đủ để phân tích nhưng không chứa credential.
+An event should contain enough context for analysis without carrying credentials.
 
-### 6.1. Ví dụ event an toàn
+### 6.1. Safe Event Example
 
 ```json
 {
@@ -277,38 +277,38 @@ Một event nên đủ để phân tích nhưng không chứa credential.
 }
 ```
 
-Các giá trị trong ví dụ là dữ liệu giả. Trong production, cân nhắc có cần lưu source network hay không, dùng subnet/bucket phù hợp và áp dụng access control/retention. Request ID chỉ thuộc log/event, không thuộc metric label.
+Example values are synthetic. In production, evaluate whether storing source networks is needed, use appropriate subnets/buckets, and enforce access controls/retention. Request IDs belong only in logs/events, not metric labels.
 
-### 6.2. Những trường tuyệt đối không ghi
+### 6.2. Fields That Must Never Be Logged
 
-- Password candidate, dù đúng hay sai;
-- Password verifier/PHC string/modular crypt string;
-- Salt hoặc digest đầy đủ nếu không có nhu cầu được phê duyệt;
-- Pepper, HMAC key, KMS response chứa key material;
-- Authorization header, API key, bearer token;
-- Session cookie, refresh token, reset token;
-- Toàn bộ request body của login endpoint.
+- Candidate passwords, whether correct or wrong;
+- Password verifiers/PHC strings/modular crypt strings;
+- Full salts or digests unless explicitly approved for a justified need;
+- Peppers, HMAC keys, KMS responses containing key material;
+- Authorization headers, API keys, bearer tokens;
+- Session cookies, refresh tokens, reset tokens;
+- Full request bodies of login endpoints.
 
-Không log giá trị password sau khi hash hoặc sau khi encode. Hash password vẫn là credential verifier nhạy cảm, có thể bị dùng để dò đoán ngoại tuyến.
+Never log password values after hashing or encoding. A hashed password remains a sensitive credential verifier usable for offline guessing.
 
-### 6.3. Event outcome và lý do chi tiết
+### 6.3. Event Outcomes and Detailed Reasons
 
-Có thể giữ outcome công khai ở mức nhóm, còn failure reason chi tiết nằm trong field nội bộ có giới hạn:
+Public outcomes can remain grouped while detailed failure reasons stay in a restricted internal field:
 
-| Public/metric outcome | Restricted event reason |
+| Public/Metric Outcome | Restricted Event Reason |
 | --- | --- |
-| invalid_credentials | password_mismatch / principal_not_found_dummy_path |
-| system_error | verifier_parse_error / kdf_library_error / pepper_kms_timeout |
-| throttled | source_bucket_limit / principal_risk_limit / global_kdf_capacity |
-| account_policy_denied | account_disabled / account_suspended |
+| `invalid_credentials` | `password_mismatch` / `principal_not_found_dummy_path` |
+| `system_error` | `verifier_parse_error` / `kdf_library_error` / `pepper_kms_timeout` |
+| `throttled` | `source_bucket_limit` / `principal_risk_limit` / `global_kdf_capacity` |
+| `account_policy_denied` | `account_disabled` / `account_suspended` |
 
-Không để restricted reason đi ra API client. Giới hạn field và enum; tránh ghi exception message có thể chứa input hoặc secret.
+Never allow restricted reasons to reach API clients. Constrain fields and enums; avoid logging raw exception messages that might contain inputs or secrets.
 
-## 7. Instrumentation trong ứng dụng
+## 7. Application Instrumentation
 
-Ví dụ dưới đây minh họa cách đếm kết quả ở tầng auth service bằng Python Prometheus client. Cần điều chỉnh theo framework và chuẩn telemetry của hệ thống.
+The examples below illustrate counting outcomes in the auth service layer using the Python Prometheus client. Adapt to your framework and telemetry standards.
 
-### 7.1. Khai báo counter và histogram
+### 7.1. Declaring Counters and Histograms
 
 ```python
 from contextlib import contextmanager
@@ -356,9 +356,9 @@ def track_kdf_in_flight(service, region):
         current.dec()
 ```
 
-Counter chỉ tăng; không dùng counter để lưu giá trị hiện tại của số request đang chạy. Với in-flight concurrency, dùng Gauge và tăng/giảm bằng context manager hoặc instrumentation có bảo đảm cleanup.
+Counters only increase; never use a counter to hold the current number of running requests. For in-flight concurrency, use a Gauge and increment/decrement via a context manager or instrumentation guaranteeing cleanup.
 
-### 7.2. Ghi outcome sau khi phân loại
+### 7.2. Recording Outcomes After Classification
 
 ```python
 ALLOWED_OUTCOMES = {
@@ -393,11 +393,11 @@ def record_login_outcome(
     ).inc()
 ```
 
-Chỉ nhận enum do ứng dụng kiểm soát, không đưa exception text hoặc client-provided value vào label. Nếu metric outcome không có nhãn riêng cho một lỗi mới, map về system_error và ghi reason trong restricted event.
+Accept only application-controlled enums; never put exception text or client-provided values into labels. If a new error has no dedicated metric outcome label, map it to `system_error` and record the reason in a restricted event.
 
-Trong ví dụ này, outcome success của LOGIN_ATTEMPTS biểu thị toàn bộ login flow đã hoàn tất policy/MFA; outcome match của PASSWORD_VERIFICATIONS chỉ biểu thị password KDF khớp. Hai khái niệm này không thay thế nhau.
+In this example, the `success` outcome of `LOGIN_ATTEMPTS` indicates the entire login flow completed policy/MFA checks; the `match` outcome of `PASSWORD_VERIFICATIONS` indicates only that the password KDF matched. These two concepts are not interchangeable.
 
-### 7.3. Đo duration chỉ khi KDF thực sự chạy
+### 7.3. Measuring Duration Only When KDF Actually Runs
 
 ```python
 import time
@@ -439,56 +439,56 @@ def verify_with_metrics(hasher, parsed_verifier, candidate, algorithm, region):
         ).observe(elapsed)
 ```
 
-Các exception trong ví dụ là tên giả để minh họa adapter. Đoạn này giả định verifier đã được parse/validate và pepper đã được lấy thành công trước khi gọi hàm; vì vậy counter KDF chỉ tăng khi sắp thực thi KDF. Production phải dùng đúng exception của thư viện đã pin và bắt mismatch trước exception tổng quát. Không bắt mọi lỗi rồi trả False; điều đó sẽ làm metric sai và che giấu dependency outage.
+Exception names here are placeholders to illustrate the adapter. This snippet assumes the verifier was already parsed/validated and the pepper retrieved successfully before calling; hence the KDF counter increments right before KDF execution. Production code must catch exact exceptions from the pinned library and catch mismatch before broad exceptions. Never catch all errors and return `False`; doing so corrupts metrics and masks dependency outages.
 
-Nếu verifier parse thất bại trước khi KDF chạy, không ghi duration vào histogram password verify như thể KDF đã được thực thi. Có thể tạo metric parse riêng.
+If verifier parsing fails before the KDF runs, do not record duration into the password verify histogram as if the KDF executed. Maintain a separate parse metric instead.
 
-### 7.4. Dùng monotonic clock cho duration
+### 7.4. Use a Monotonic Clock for Duration
 
-Đo thời gian xử lý bằng monotonic clock như perf_counter, không dùng wall-clock có thể bị NTP chỉnh lùi/tiến. Timestamp của event dùng UTC wall-clock; duration dùng monotonic clock.
+Measure elapsed processing time using a monotonic clock such as `perf_counter`, not a wall clock that NTP can step backward or forward. Event timestamps use UTC wall clock; durations use a monotonic clock.
 
-## 8. Bộ metric tối thiểu
+## 8. Minimal Metric Set
 
-Một bộ giám sát thực dụng nên có các nhóm:
+A practical monitoring suite should cover these groups:
 
-| Metric | Loại | Mục đích |
+| Metric | Type | Purpose |
 | --- | --- | --- |
-| auth_login_requests_total | Counter | Request login tới service |
-| auth_login_attempts_total | Counter | Outcome đã phân loại |
-| auth_password_verifications_total | Counter | Kết quả KDF hoàn tất: match/mismatch |
-| auth_password_verify_duration_seconds | Histogram | Latency của verify KDF |
-| auth_kdf_verify_started_total | Counter | Số lần bắt đầu chạy KDF verify |
-| auth_kdf_in_flight | Gauge | Số KDF đang chạy |
-| auth_kdf_queue_depth | Gauge | Số tác vụ chờ |
-| auth_kdf_rejected_total | Counter | Tác vụ bị từ chối do capacity/rate policy |
-| auth_verifier_parse_errors_total | Counter | Verifier malformed/unsupported |
-| auth_pepper_provider_errors_total | Counter | Lỗi lấy pepper/KMS |
-| auth_session_issue_failures_total | Counter | Password match nhưng session issue lỗi |
-| auth_rate_limit_decisions_total | Counter | Allowed/throttled/challenged |
-| auth_login_event_publish_failures_total | Counter | Event pipeline không nhận được event |
-| auth_login_event_lag_seconds | Gauge | Tuổi của event chưa được xử lý lâu nhất |
+| `auth_login_requests_total` | Counter | Login requests arriving at service |
+| `auth_login_attempts_total` | Counter | Classified outcomes |
+| `auth_password_verifications_total` | Counter | Completed KDF results: `match`/`mismatch` |
+| `auth_password_verify_duration_seconds` | Histogram | Verify KDF latency |
+| `auth_kdf_verify_started_total` | Counter | KDF verification operations started |
+| `auth_kdf_in_flight` | Gauge | Currently running KDFs |
+| `auth_kdf_queue_depth` | Gauge | Queued tasks waiting |
+| `auth_kdf_rejected_total` | Counter | Tasks rejected due to capacity/rate policy |
+| `auth_verifier_parse_errors_total` | Counter | Malformed/unsupported verifiers |
+| `auth_pepper_provider_errors_total` | Counter | Pepper/KMS retrieval errors |
+| `auth_session_issue_failures_total` | Counter | Password matched but session issuance failed |
+| `auth_rate_limit_decisions_total` | Counter | Allowed/throttled/challenged |
+| `auth_login_event_publish_failures_total` | Counter | Event pipeline failed to receive events |
+| `auth_login_event_lag_seconds` | Gauge | Age of the oldest unprocessed event |
 
-Tên metric cần theo convention của hệ thống. Tránh tạo nhiều metric gần giống nhau nhưng có định nghĩa khác nhau.
+Metric names must follow system conventions. Avoid creating multiple similar metrics with conflicting definitions.
 
 ### 8.1. Counter
 
-Counter phù hợp với số lần sự kiện tích lũy: request, mismatch, throttled, parse error. Khi process restart, counter có thể reset; backend metrics xử lý rate trên counter theo semantics của hệ thống.
+Counters fit cumulative event counts: requests, mismatches, throttles, parse errors. On process restarts, counters may reset; metrics backends compute rates over counters per system semantics.
 
 ### 8.2. Gauge
 
-Gauge dùng cho trạng thái hiện tại: KDF đang chạy, queue depth, số worker khỏe, connection pool usage. Không dùng gauge thay cho số lần login thất bại.
+Gauges track current state: running KDFs, queue depth, healthy workers, connection pool usage. Never use a gauge in place of cumulative failed login counts.
 
 ### 8.3. Histogram
 
-Histogram phù hợp cho duration và size phân phối. Với KDF, bucket nên bao phủ vùng latency kỳ vọng và tail latency để phát hiện queueing hoặc regression.
+Histograms fit distributions of durations and sizes. For KDFs, buckets should span expected latency and tail latency to catch queueing or regressions.
 
-Không chỉ xem average. Một số ít request có p99 rất cao có thể làm trải nghiệm login tệ hoặc tạo điều kiện DoS dù trung bình vẫn bình thường.
+Do not inspect only the average. A small number of requests with very high p99 can ruin login experience or create DoS conditions even while the average appears healthy.
 
-## 9. Tính tỷ lệ và truy vấn metric
+## 9. Computing Ratios and Querying Metrics
 
-Ví dụ PromQL dưới đây dùng label hữu hạn như service, region và outcome.
+The PromQL examples below use finite labels such as `service`, `region`, and `outcome`.
 
-### 9.1. Mismatch mỗi phút
+### 9.1. Mismatches per Minute
 
 ```promql
 sum by (service, region) (
@@ -496,9 +496,9 @@ sum by (service, region) (
 ) * 60
 ```
 
-Đây là tốc độ mismatch trung bình trên cửa sổ 5 phút. Nó không phải số account duy nhất hoặc số attacker.
+This is the average mismatch rate over a 5-minute window. It is not the number of unique accounts or distinct attackers.
 
-### 9.2. Verification failure ratio
+### 9.2. Verification Failure Ratio
 
 ```promql
 sum by (service, region) (
@@ -513,22 +513,22 @@ clamp_min(
 )
 ```
 
-Mẫu số chỉ gồm kết quả verify thành công và mismatch. Throttled, MFA, policy deny và dependency errors không nằm trong tỷ lệ này.
+The denominator contains only match and mismatch verification outcomes. Throttled requests, MFA, policy denials, and dependency errors are excluded from this ratio.
 
-### 9.3. Verify latency p95
+### 9.3. Verify Latency p95
 
 ```promql
 histogram_quantile(
   0.95,
   sum by (le, service, algorithm_family) (
-    rate(auth_password_verify_duration_seconds_bucket[5m])
+    rate(password_verify_duration_seconds_bucket[5m])
   )
 )
 ```
 
-Histogram có thể được chia theo algorithm family vì số giá trị bị giới hạn. Không chia theo account ID hoặc IP.
+Histograms can be broken down by algorithm family because the value set is bounded. Never split by account ID or IP.
 
-### 9.4. KDF concurrency và queue
+### 9.4. KDF Concurrency and Queue
 
 ```promql
 max by (service, region) (auth_kdf_in_flight)
@@ -536,174 +536,174 @@ max by (service, region) (auth_kdf_in_flight)
 max by (service, region) (auth_kdf_queue_depth)
 ```
 
-Hai metric này giúp xác định failure spike có đi cùng saturation hay không. Nếu queue tăng, latency tăng và throttled tăng, có thể đang quá tải KDF hoặc có traffic abuse.
+These two metrics show whether a failure spike coincides with saturation. If queues grow, latency climbs, and throttling rises, KDF overload or traffic abuse may be occurring.
 
-### 9.5. Event pipeline lag
+### 9.5. Event Pipeline Lag
 
 ```promql
 max by (service, region) (auth_login_event_lag_seconds)
 ```
 
-Nếu event lag tăng, dashboard bảo mật có thể trễ dù auth service vẫn xử lý request. Alert pipeline telemetry riêng, tránh hiểu “không có alert” là “không có tấn công”.
+If event lag grows, security dashboards may lag even while the auth service processes requests. Alert on the telemetry pipeline separately to avoid mistaking "no alerts" for "no attacks."
 
-## 10. Dashboard đo login thất bại
+## 10. Failed Login Dashboard
 
-Dashboard nên giúp trả lời câu hỏi vận hành trong vài phút, không phải hiển thị mọi field có thể thu thập.
+Dashboards should answer operational questions within minutes, rather than displaying every collectible field.
 
-### 10.1. Hàng tổng quan
+### 10.1. Overview Row
 
-Hiển thị:
+Display:
 
 - Login requests/minute;
 - Successful verifications/minute;
 - Invalid credentials/minute;
 - Verification failure ratio;
 - Throttled/challenged requests;
-- System errors và verifier parse errors;
+- System errors and verifier parse errors;
 - p50/p95/p99 password verify latency;
 - KDF in-flight, queue depth, worker availability.
 
-### 10.2. Hàng phân tích
+### 10.2. Breakdown Row
 
-Chia theo:
+Segment by:
 
 - Service/region/environment;
 - Auth method;
 - Algorithm family;
 - Client type;
 - Outcome;
-- Source/network bucket trong SIEM (không phải metric label raw).
+- Source/network buckets inside SIEM (not raw metric labels).
 
-### 10.3. Hàng dependency
+### 10.3. Dependency Row
 
-Hiển thị:
+Display:
 
-- Pepper/KMS latency và errors;
+- Pepper/KMS latency and errors;
 - Database lookup latency/errors;
 - Session issuer failures;
 - Rate-limit backend availability;
-- Event publish failure/lag;
-- CPU, memory, worker pool và container restarts.
+- Event publish failures/lag;
+- CPU, memory, worker pool, and container restarts.
 
-### 10.4. Dashboard theo thời gian
+### 10.4. Time Comparison Row
 
-Cho phép so sánh:
+Compare:
 
-- 5 phút gần nhất với 1 giờ trước;
-- Cùng khung giờ hôm trước;
-- Cùng ngày trong tuần trước;
-- Baseline theo service/region;
-- Trước và sau deploy;
-- Trước và sau thay đổi KDF cost hoặc thư viện.
+- Last 5 minutes vs. 1 hour ago;
+- Same time window yesterday;
+- Same day last week;
+- Baseline by service/region;
+- Before and after deploy;
+- Before and after changing KDF cost or library.
 
-Một đợt tăng failure ngay sau deploy có thể do bug encoding, password normalization hoặc client compatibility; không mặc định đó là brute force.
+A failure surge right after deployment may stem from encoding bugs, password normalization, or client compatibility; do not assume brute force by default.
 
-## 11. Baseline: thế nào là bất thường?
+## 11. Baselines: What Counts as Abnormal?
 
-Không có một ngưỡng failed login chung cho mọi hệ thống. Login consumer app, admin portal và service-to-service có traffic, user behavior và risk khác nhau.
+There is no single failed-login threshold for all systems. Consumer apps, admin portals, and service-to-service logins have different traffic, user behavior, and risk profiles.
 
-### 11.1. Baseline theo nhóm
+### 11.1. Segmented Baselines
 
-Thiết lập baseline riêng cho:
+Establish separate baselines for:
 
 - Production/staging;
-- Web/mobile/service account;
-- Region;
-- Login endpoint hoặc tenant tier;
-- Auth method;
-- Khung giờ/ngày làm việc;
-- Nhóm account nhạy cảm (qua security event analytics, không phải metric label).
+- Web/mobile/service accounts;
+- Regions;
+- Login endpoints or tenant tiers;
+- Auth methods;
+- Time of day/business days;
+- Sensitive account groups (via security event analytics, not metric labels).
 
-Nếu gộp toàn bộ traffic, một service lớn có thể che giấu spike ở admin portal nhỏ.
+Aggregating all traffic together lets a large service mask spikes on a small admin portal.
 
-### 11.2. Kết hợp absolute count và ratio
+### 11.2. Combining Absolute Counts and Ratios
 
-Một tỷ lệ mismatch 90% trên 10 request có thể chỉ là một người dùng nhập sai nhiều lần. Một tỷ lệ 5% trên hàng triệu request có thể tương đương rất nhiều sự kiện. Alert nên kết hợp:
+A 90% mismatch ratio across 10 requests may just be one user mistyping repeatedly. A 5% ratio across millions of requests represents huge event volume. Alerts should combine:
 
 - Absolute mismatch rate;
 - Failure ratio;
-- Số principal/source khác nhau;
-- Tốc độ tăng so với baseline;
+- Distinct principals/sources;
+- Rate of increase relative to baseline;
 - KDF/CPU/queue signals;
-- Thời lượng duy trì;
-- Tỷ lệ login success sau chuỗi failure.
+- Sustained duration;
+- Login success rate following failure sequences.
 
-### 11.3. Baseline theo mùa vụ
+### 11.3. Seasonal Baselines
 
-Traffic có thể tăng vào giờ bắt đầu ca làm, đầu tuần hoặc sau một đợt thông báo. Dùng seasonal baseline hoặc so sánh cùng thời điểm, không dùng average 24 giờ làm chuẩn duy nhất.
+Traffic can jump at shift starts, Mondays, or after announcements. Use seasonal baselines or time-of-day comparisons rather than relying on a single 24-hour average.
 
-### 11.4. Ví dụ ngưỡng ban đầu
+### 11.4. Illustrative Initial Thresholds
 
-Các ngưỡng dưới đây chỉ minh họa cách bắt đầu hiệu chỉnh, không phải chuẩn áp dụng chung:
+The thresholds below illustrate how to begin tuning, not universal standards:
 
-| Tín hiệu | Ví dụ điều kiện ban đầu | Điều cần kiểm tra |
+| Signal | Illustrative Initial Condition | What to Check |
 | --- | --- | --- |
-| Mismatch spike | Mismatch rate cao hơn baseline 3 lần trong 5 phút và có volume tối thiểu | Có deploy/client outage hay không |
-| Nhiều account từ một source | Hàng chục principal pseudonym khác nhau trong cửa sổ ngắn | Có NAT/shared proxy hoặc scanner hợp lệ không |
-| Một account từ nhiều source | Nhiều source network thử cùng principal trong vài phút | Có credential stuffing phân tán không |
-| Verify latency tăng | p95 tăng rõ cùng KDF queue/memory pressure | Có cost change, noisy neighbor hoặc DoS không |
-| Dependency errors | Pepper/KMS/database error vượt baseline | Có outage hoặc cấu hình key/version sai không |
+| Mismatch spike | Mismatch rate 3x above baseline for 5 minutes with minimum volume | Whether a deploy/client outage occurred |
+| Many accounts from one source | Dozens of distinct principal pseudonyms in a short window | Whether NAT/shared proxy or authorized scanner explains it |
+| One account from many sources | Multiple source networks trying the same principal within minutes | Whether distributed credential stuffing is underway |
+| Rising verify latency | Clear p95 jump alongside KDF queue/memory pressure | Whether cost changed, noisy neighbor, or DoS is present |
+| Dependency errors | Pepper/KMS/database errors exceed baseline | Whether outage or wrong key/version config occurred |
 
-Hiệu chỉnh ngưỡng dựa trên traffic thật, test load và incident history. Không dùng các con số ví dụ như một lockout rule mặc định.
+Tune thresholds from real traffic, load tests, and incident history. Never use illustrative numbers as default lockout rules.
 
-## 12. Nhận diện các kiểu tấn công qua failure pattern
+## 12. Identifying Attack Types via Failure Patterns
 
-Một metric đơn lẻ hiếm khi phân biệt được attack. Cần phân tích pattern giữa principal, source, thời gian và outcome.
+A single metric rarely distinguishes attack types. Analyze patterns across principal, source, time, and outcome.
 
-### 12.1. Brute force nhắm một account
+### 12.1. Single-Account Brute Force
 
-Đặc điểm thường gặp:
+Typical traits:
 
-- Một principal nhận nhiều lần mismatch;
-- Thời gian giữa các lần thử ngắn hoặc đều;
-- Một hoặc nhiều source tập trung vào account;
-- Có thể có nhiều password candidate khác nhau nhưng không được log plaintext.
+- One principal receives many mismatches;
+- Intervals between attempts are short or regular;
+- One or more sources concentrate on the account;
+- Many distinct candidate passwords tried, though plaintext is never logged.
 
-Tín hiệu: mismatch count theo principal pseudonym, source diversity và rate-limit decision.
+Signals: mismatch count per principal pseudonym, source diversity, and rate-limit decisions.
 
-### 12.2. Password spraying
+### 12.2. Password Spraying
 
-Attacker thử một vài password phổ biến trên nhiều account để tránh ngưỡng lockout của từng account.
+Attackers try a few common passwords across many accounts to stay under per-account lockout thresholds.
 
-Đặc điểm:
+Typical traits:
 
-- Một source/device thử nhiều principal;
-- Mỗi principal chỉ có một hoặc vài mismatch;
-- Pattern xuất hiện trong một cửa sổ thời gian;
-- Có thể tập trung vào một tenant hoặc domain.
+- One source/device tries many principals;
+- Each principal sees only one or a few mismatches;
+- Pattern appears within a time window;
+- May focus on a specific tenant or domain.
 
-Tín hiệu: distinct principal count theo source bucket, failure rate và phân phối attempts/account.
+Signals: distinct principal count per source bucket, failure rate, and attempts/account distribution.
 
-### 12.3. Credential stuffing
+### 12.3. Credential Stuffing
 
-Attacker dùng username/password bị lộ từ dịch vụ khác:
+Attackers replay username/password pairs leaked from other services:
 
-- Nhiều principal bị thử;
-- Source có thể phân tán qua proxy/botnet;
-- Một số login có thể thành công;
-- User-agent/device/network có thể thay đổi;
-- Traffic thường tăng theo batch.
+- Many principals targeted;
+- Sources may be distributed via proxies/botnets;
+- Some logins may succeed;
+- User-agent/device/network attributes may shift;
+- Traffic often arrives in batches.
 
-Tín hiệu: distinct principals, source/device reuse, success-after-failure, risk score và anomalous geography. Không lưu password candidate để tìm xem danh sách nào bị dùng.
+Signals: distinct principals, source/device reuse, success-after-failure, risk score, and anomalous geography. Never store candidate passwords to determine which breach list was used.
 
-### 12.4. Distributed brute force
+### 12.4. Distributed Brute Force
 
-Một principal bị thử từ nhiều IP/ASN/device. Chỉ rate limit theo IP sẽ bỏ sót pattern. Cần correlation theo principal pseudonym, source diversity, tenant và thời gian.
+One principal is targeted from many IPs/ASNs/devices. IP-only rate limiting misses the pattern. Correlation by principal pseudonym, source diversity, tenant, and time is needed.
 
 ### 12.5. Enumeration
 
-Attacker thử identifier để tìm account tồn tại. Có thể quan sát:
+Attackers probe identifiers to discover existing accounts. Observable traits may include:
 
-- Khác biệt response status/body/size;
-- Khác biệt timing;
-- Khác biệt challenge hoặc redirect;
-- Khác biệt rate-limit behavior.
+- Differences in response status/body/size;
+- Timing differences;
+- Differences in challenges or redirects;
+- Differences in rate-limit behavior.
 
-Monitoring nên theo dõi tỷ lệ identifier lookup miss và request volume ở restricted telemetry, đồng thời public response vẫn trung tính.
+Monitoring should track identifier lookup miss ratios and request volume in restricted telemetry while keeping public responses neutral.
 
-### 12.6. Password reset abuse
+### 12.6. Password Reset Abuse
 
-Một spike login failure có thể đi cùng reset request bất thường. Correlate các event:
+A spike in login failures may accompany unusual reset requests. Correlate events:
 
 - Login mismatch;
 - Reset request;
@@ -711,11 +711,11 @@ Một spike login failure có thể đi cùng reset request bất thường. Cor
 - Password changed;
 - New device/session.
 
-Không gộp reset failure vào password mismatch; giữ metric riêng và liên kết bằng event ID/pseudonymous principal.
+Do not fold reset failures into password mismatches; keep separate metrics and correlate via event ID/pseudonymous principal.
 
-## 13. Phân tích event theo cửa sổ thời gian
+## 13. Time-Windowed Event Analysis
 
-Để phát hiện pattern, cần aggregate event trong window. Ví dụ SQL giả định event store có principal_ref và source_bucket đã được pseudonymize:
+To spot patterns, aggregate events over windows. Illustrative SQL assuming an event store with pseudonymized `principal_ref` and `source_network`:
 
 ```sql
 SELECT
@@ -732,9 +732,9 @@ HAVING COUNT(*) >= 30
    AND COUNT(DISTINCT principal_ref) >= 10;
 ```
 
-Đây là truy vấn minh họa cho một dạng spraying signal. Cần điều chỉnh theo database, volume, privacy policy, NAT và traffic baseline. Không tạo index hoặc dashboard cho raw account identifiers nếu không cần.
+This query illustrates one form of spraying signal. Tune it for your database, volume, privacy policy, NAT behavior, and traffic baseline. Avoid indexing or building dashboards on raw account identifiers unless strictly needed.
 
-### 13.1. Một account từ nhiều nguồn
+### 13.1. One Account from Many Sources
 
 ```sql
 SELECT
@@ -749,256 +749,256 @@ HAVING COUNT(*) >= 15
    AND COUNT(DISTINCT source_network) >= 5;
 ```
 
-Đây là tín hiệu phân tán, không tự động chứng minh account đã bị compromise. Kết hợp với device, success, MFA và known network behavior.
+This is a distribution signal, not automatic proof of account compromise. Combine with device, success, MFA, and known network behavior.
 
-### 13.2. Success sau nhiều failure
+### 13.2. Success After Multiple Failures
 
-Một login success ngay sau chuỗi mismatch có thể là người dùng nhớ ra password, nhưng cũng có thể là attacker đã đoán đúng. Correlate:
+A successful login right after a series of mismatches could be a user remembering their password, or an attacker guessing correctly. Correlate:
 
 - Principal reference;
-- Khoảng thời gian giữa failure và success;
-- Source/device thay đổi;
+- Time gap between failures and success;
+- Source/device changes;
 - MFA outcome;
 - Session risk;
-- Hành động nhạy cảm sau login.
+- Sensitive post-login actions.
 
-Không kết luận compromise chỉ từ một success. Tạo risk event hoặc step-up policy theo threat model.
+Do not conclude compromise from a single success alone. Emit a risk event or enforce step-up policies per threat model.
 
-## 14. Alerting: từ tín hiệu đến hành động
+## 14. Alerting: From Signal to Action
 
-Alert tốt cần có:
+A good alert should include:
 
-- Condition và window rõ;
+- Clear condition and window;
 - Severity;
-- Service/region/environment bị ảnh hưởng;
-- Link tới dashboard và runbook;
-- Dữ liệu đã aggregate, không chứa credential;
-- Owner/team nhận alert;
-- Hướng dẫn xác minh false positive.
+- Affected service/region/environment;
+- Links to dashboards and runbooks;
+- Aggregated data with no credentials;
+- Owning team/recipient;
+- Guidance on verifying false positives.
 
-### 14.1. Các nhóm alert
+### 14.1. Alert Categories
 
-| Alert | Severity gợi ý | Ý nghĩa |
+| Alert | Suggested Severity | Meaning |
 | --- | --- | --- |
-| Invalid credential spike | Warning | Mismatch tăng khác baseline |
-| Password spraying suspected | High | Một source/bucket thử nhiều principal |
-| Distributed attack suspected | High | Một principal nhận thử từ nhiều source |
-| Successful login after suspicious failures | High | Cần xem xét nguy cơ credential bị đoán |
-| KDF saturation | Warning/Critical | KDF queue, RAM hoặc latency vượt SLO |
-| Verifier parse errors | High | Có thể có corruption, incompatible migration hoặc input manipulation |
-| Pepper/KMS outage | Critical | Không thể verify đầy đủ credential có pepper |
-| Auth event pipeline lag/loss | Warning/High | Security telemetry không đáng tin hoặc bị trễ |
-| Login success collapse after deploy | High | Có thể regression auth/KDF/encoding |
+| Invalid credential spike | Warning | Mismatches elevated above baseline |
+| Password spraying suspected | High | One source/bucket trying many principals |
+| Distributed attack suspected | High | One principal targeted from many sources |
+| Successful login after suspicious failures | High | Review risk of guessed credentials |
+| KDF saturation | Warning/Critical | KDF queue, RAM, or latency exceeds SLO |
+| Verifier parse errors | High | Possible corruption, incompatible migration, or input manipulation |
+| Pepper/KMS outage | Critical | Unable to fully verify peppered credentials |
+| Auth event pipeline lag/loss | Warning/High | Security telemetry unreliable or delayed |
+| Login success collapse after deploy | High | Possible auth/KDF/encoding regression |
 
-### 14.2. Multi-window alert
+### 14.2. Multi-Window Alerts
 
-Để tránh alert do spike ngắn, có thể dùng điều kiện nhiều cửa sổ:
+To avoid alerting on brief spikes, use multi-window conditions:
 
-- Cửa sổ ngắn phát hiện spike đột ngột;
-- Cửa sổ dài xác nhận xu hướng duy trì;
-- Điều kiện volume tối thiểu tránh alert từ vài request;
-- Baseline theo service/region giúp tránh một threshold áp cho tất cả.
+- A short window detects sudden spikes;
+- A longer window confirms sustained trends;
+- A minimum volume floor avoids alerts on just a few requests;
+- Per-service/region baselines avoid applying one threshold universally.
 
-Ví dụ: failure ratio vượt baseline trên cửa sổ 5 phút và mismatch rate vẫn cao trên cửa sổ 30 phút. Đây là mẫu thiết kế; chọn window và threshold theo SLO/traffic thực.
+Example: failure ratio exceeds baseline over a 5-minute window while mismatch rate remains elevated over a 30-minute window. This is a design pattern; choose windows and thresholds based on real SLOs and traffic.
 
-### 14.3. Alert fatigue
+### 14.3. Alert Fatigue
 
-Nếu mỗi lần người dùng nhập sai password đều tạo page alert, đội vận hành sẽ bỏ qua cảnh báo. Dùng:
+If every user mistyping a password paged someone, operations would ignore alerts. Use:
 
-- Metrics aggregate cho dashboard;
-- Warning cho anomaly chưa xác minh;
-- High/Critical cho pattern có rủi ro hoặc availability impact;
-- Grouping/deduplication theo incident;
-- Suppression có thời hạn cho known maintenance;
-- Review false-positive và false-negative sau incident.
+- Aggregated metrics for dashboards;
+- Warning for unverified anomalies;
+- High/Critical for risky patterns or availability impact;
+- Incident grouping/deduplication;
+- Time-bounded suppression for known maintenance;
+- Post-incident reviews of false positives and false negatives.
 
-Không suppress alert vô thời hạn chỉ vì “login sai là bình thường”.
+Never suppress alerts indefinitely merely because "wrong logins are normal."
 
-## 15. Tránh biến monitoring thành công cụ DoS
+## 15. Avoiding Turning Monitoring into a DoS Tool
 
-Một phản ứng sai là khóa account vĩnh viễn sau vài lần mismatch. Attacker có thể cố ý gửi password sai để khóa tài khoản nạn nhân.
+A flawed response is permanently locking accounts after a few mismatches. Attackers can deliberately send wrong passwords to lock out victims' accounts.
 
-### 15.1. Phản ứng theo risk
+### 15.1. Risk-Based Responses
 
-Có thể phối hợp:
+You can combine:
 
-- Rate limit theo source và account bucket;
-- Progressive delay;
-- CAPTCHA/challenge khi có tín hiệu bot phù hợp;
-- MFA/step-up cho hành động rủi ro;
-- Block source có độ tin cậy cao;
-- Tạm hạn chế request theo tenant/service capacity;
-- Alert để analyst điều tra.
+- Rate limits by source and account bucket;
+- Progressive delays;
+- CAPTCHA/challenges when appropriate bot signals appear;
+- MFA/step-up for risky actions;
+- High-confidence source blocking;
+- Temporary request throttling by tenant/service capacity;
+- Alerts for analyst investigation.
 
-Không dựa duy nhất IP vì NAT/proxy/VPN có thể gom nhiều người dùng hợp lệ. Không khóa account chỉ vì attacker tạo nhiều lần mismatch.
+Do not rely solely on IP, as NAT/proxies/VPNs group many legitimate users. Never lock accounts just because an attacker generated many mismatches.
 
-### 15.2. Không cho client biết trạng thái nội bộ
+### 15.2. Do Not Reveal Internal State to Clients
 
-Response public nên giữ thông tin tối thiểu. Không trả:
+Keep public responses minimal. Never return:
 
-- “Account đã bị lock do 17 lần sai”;
-- “Username tồn tại nhưng password sai”;
-- “Verifier đang dùng bcrypt cost 10”;
-- “Pepper key K3 không truy cập được”;
-- “Account có reset token đang active”.
+- "Account locked due to 17 wrong attempts";
+- "Username exists but password is wrong";
+- "Verifier uses bcrypt cost 10";
+- "Pepper key K3 unreachable";
+- "Account has an active reset token."
 
-Các chi tiết này chỉ dành cho telemetry nội bộ có kiểm soát.
+These details belong strictly in controlled internal telemetry.
 
-## 16. Theo dõi KDF và tài nguyên xác minh
+## 16. Monitoring KDF and Verification Resources
 
-Password KDF được thiết kế tốn tài nguyên để làm chậm dò đoán ngoại tuyến. Vì vậy, login thất bại có thể gây tải CPU/RAM lớn ngay cả khi attacker không bao giờ đăng nhập thành công.
+Password KDFs are intentionally expensive to slow offline guessing. Consequently, failed logins can impose heavy CPU/RAM load even when an attacker never succeeds.
 
-### 16.1. Metric cần theo dõi
+### 16.1. Metrics to Track
 
-- Verify duration theo algorithm family;
+- Verify duration by algorithm family;
 - p50/p95/p99;
 - KDF in-flight concurrency;
 - Worker pool utilization;
-- Queue depth và wait time;
+- Queue depth and wait time;
 - CPU utilization/throttling;
-- Process/container RSS và peak memory;
-- OOM/restart;
-- KDF timeout/error;
-- Rehash operations riêng;
-- Pepper/KMS latency và error.
+- Process/container RSS and peak memory;
+- OOMs/restarts;
+- KDF timeouts/errors;
+- Rehash operations separately;
+- Pepper/KMS latency and errors.
 
-### 16.2. Phân biệt attack với regression
+### 16.2. Distinguishing Attacks from Regressions
 
-| Quan sát | Khả năng | Cần xác minh |
+| Observation | Likelihood | What to Verify |
 | --- | --- | --- |
-| Mismatch tăng, latency ổn định, queue thấp | Guessing/traffic bình thường | Pattern principal/source và baseline |
-| Mismatch tăng, queue/RAM/CPU tăng | KDF DoS hoặc quá tải | Source distribution, request rate, cost profile |
-| Success giảm mạnh ngay sau deploy | Auth regression | Version, encoding, KDF adapter, client compatibility |
-| Verifier parse error tăng | Dữ liệu corrupt/migration hoặc input manipulation | Deployment, DB changes, malformed record rate |
-| KMS errors tăng cùng login failures | Dependency outage | KMS health, IAM policy, key version, network |
-| Latency tăng nhưng attempts ổn định | Infrastructure contention hoặc cost change | CPU throttling, noisy neighbor, KDF config |
+| Mismatches rise, latency stable, queue low | Guessing / normal traffic | Principal/source patterns and baseline |
+| Mismatches rise, queue/RAM/CPU rise | KDF DoS or overload | Source distribution, request rate, cost profile |
+| Success drops sharply right after deploy | Auth regression | Version, encoding, KDF adapter, client compatibility |
+| Verifier parse errors rise | Corrupt data/migration or input manipulation | Deployments, DB changes, malformed record rate |
+| KMS errors rise alongside login failures | Dependency outage | KMS health, IAM policies, key version, network |
+| Latency rises while attempts stay flat | Infrastructure contention or cost change | CPU throttling, noisy neighbor, KDF config |
 
-### 16.3. Không tự giảm KDF cost khi có tải
+### 16.3. Do Not Automatically Lower KDF Cost Under Load
 
-Không tự động giảm memory/time cost của Argon2id, scrypt hoặc cost của bcrypt chỉ để giảm latency khi bị tấn công. Việc này làm yếu password storage và tạo downgrade. Thay vào đó:
+Never automatically reduce Argon2id memory/time cost, scrypt cost, or bcrypt cost just to cut latency during an attack. That weakens password storage and creates a downgrade path. Instead:
 
-- Rate limit trước KDF;
-- Giới hạn KDF concurrency;
-- Backpressure/queue có ngân sách;
-- Validate verifier parameters trước allocation;
-- Tách pool KDF khỏi request worker chung;
-- Tăng capacity hoặc giảm traffic theo policy;
-- Giữ security profile đã được phê duyệt.
+- Rate-limit before the KDF;
+- Cap KDF concurrency;
+- Apply budgeted backpressure/queues;
+- Validate verifier parameters before allocation;
+- Isolate KDF worker pools from general request workers;
+- Scale capacity or shed traffic per policy;
+- Preserve approved security profiles.
 
-### 16.4. Theo dõi thuật toán trong dữ liệu
+### 16.4. Tracking Algorithms in Stored Data
 
-Đếm số verifier theo algorithm family/version/cost bucket để theo dõi migration. Không gắn từng user vào metric. Nếu bcrypt/PBKDF2 legacy còn nhiều, dashboard giúp đo tốc độ rehash sau login thành công và lên kế hoạch decommission.
+Count verifiers by algorithm family/version/cost bucket to track migrations. Do not attach individual users to metrics. If legacy bcrypt/PBKDF2 records remain numerous, dashboards help track post-login rehash velocity and plan decommissioning.
 
-## 17. Phân biệt lỗi người dùng với lỗi hệ thống
+## 17. Distinguishing User Errors from System Errors
 
-Dashboard cần đặt failed login cạnh dependency health:
+Dashboards must place failed logins alongside dependency health:
 
-| Tín hiệu | Có phải password mismatch? | Hành động |
+| Signal | Is It a Password Mismatch? | Action |
 | --- | --- | --- |
-| Password sai trên verifier hợp lệ | Có | Đếm mismatch, áp risk policy |
-| Account không tồn tại, dummy verify trả mismatch | Publicly gộp invalid_credentials | Dùng internal event hạn chế quyền để phân tích enumeration |
-| Verifier malformed | Không | Alert data integrity/security |
-| KDF library exception | Không | Theo dõi lỗi runtime, fail closed |
-| Pepper/KMS unavailable | Không | Alert dependency, không bỏ pepper |
-| Database timeout | Không | Alert DB/service availability |
-| Rate limit chặn trước verify | Không | Đếm throttled |
-| Account disabled sau khi password đúng | Không | Policy denied |
-| MFA sai sau khi password đúng | Không | MFA failure |
-| Session store lỗi sau verify thành công | Không | Session issue failure |
+| Wrong password against valid verifier | Yes | Count mismatch, apply risk policy |
+| Non-existent account, dummy verify returns mismatch | Publicly grouped as `invalid_credentials` | Use restricted internal events for enumeration analysis |
+| Malformed verifier | No | Alert on data integrity/security |
+| KDF library exception | No | Track runtime errors, fail closed |
+| Pepper/KMS unavailable | No | Alert on dependency, never drop pepper |
+| Database timeout | No | Alert on DB/service availability |
+| Rate limit blocks before verify | No | Count `throttled` |
+| Account disabled after correct password | No | Policy denied |
+| Wrong MFA after correct password | No | MFA failure |
+| Session store fails after successful verify | No | Session issuance failure |
 
-Nếu tất cả đều được tính thành failed password, dashboard có thể báo “brute force” khi thực tế KMS outage đang khiến mọi login thất bại.
+If all of these were counted as failed passwords, dashboards could scream "brute force" when a KMS outage is actually breaking every login.
 
-## 18. Đo lường phân tán và độ tin cậy telemetry
+## 18. Distributed Measurement and Telemetry Reliability
 
-Auth service thường chạy nhiều instance, region và worker. Metric/event cần có semantics rõ để tránh đếm thiếu hoặc đếm trùng.
+Auth services usually run across multiple instances, regions, and workers. Metrics and events need clear semantics to avoid undercounting or double-counting.
 
-### 18.1. Aggregate counter từ nhiều instance
+### 18.1. Aggregating Counters Across Instances
 
-Mỗi instance có counter riêng; metrics backend cần aggregate rate/sum trên các series cùng label. Không cộng trực tiếp giá trị counter sau restart nếu không xử lý reset theo semantics của backend.
+Each instance maintains its own counters; the metrics backend aggregates rate/sum across series sharing labels. Never sum raw counter values across restarts without handling resets per backend semantics.
 
-### 18.2. Event delivery
+### 18.2. Event Delivery
 
-Nếu event được gửi qua queue:
+If events flow through a queue:
 
-- Event có event_id duy nhất;
-- Consumer deduplicate theo idempotency key;
-- Retry có backoff;
-- Dead-letter queue được giám sát;
-- Event lag có metric;
-- Không để broker failure làm login service fail open;
-- Có policy cho durable audit khi security event không gửi được.
+- Events carry a unique `event_id`;
+- Consumers deduplicate by idempotency key;
+- Retries use backoff;
+- Dead-letter queues are monitored;
+- Event lag has a metric;
+- Broker failures never cause the login service to fail open;
+- A policy covers durable auditing when security events fail to send.
 
 ### 18.3. Sampling
 
-Không sample ngẫu nhiên security failure events nếu mục tiêu là đếm chính xác và phát hiện tấn công hiếm. Nếu volume quá lớn:
+Do not randomly sample security failure events if accurate counting and detecting rare attacks are goals. If volume is overwhelming:
 
-- Dùng aggregate counters tại nguồn;
-- Giữ toàn bộ high-severity/security anomaly events;
-- Sampling chỉ áp dụng cho telemetry phụ, có trọng số/ước lượng rõ;
-- Ghi sampling rate và thời điểm;
-- Không dùng sampled logs làm số liệu tuyệt đối.
+- Use aggregated counters at the source;
+- Retain all high-severity/security anomaly events;
+- Apply sampling only to auxiliary telemetry with explicit weights/estimates;
+- Record sampling rates and timestamps;
+- Never treat sampled logs as exact absolute counts.
 
-### 18.4. Event loss
+### 18.4. Event Loss
 
-Theo dõi:
+Monitor:
 
 - Publish failures;
 - Queue lag;
 - Consumer errors;
 - Dropped events;
 - Backpressure;
-- Dead-letter count;
-- Gap giữa auth counters và security event counts.
+- Dead-letter counts;
+- Gaps between auth counters and security event counts.
 
-Nếu metrics báo 10.000 mismatch nhưng SIEM chỉ nhận 1.000 event, cần biết pipeline đã sampling có chủ đích hay đang mất dữ liệu.
+If metrics show 10,000 mismatches while the SIEM receives only 1,000 events, determine whether the pipeline is intentionally sampling or dropping data.
 
-### 18.5. Timestamp và clock skew
+### 18.5. Timestamps and Clock Skew
 
-Dùng UTC cho timestamp và đồng bộ clock giữa service. Dùng monotonic clock cho duration. Khi phát hiện pattern nhiều region, clock skew có thể làm sai thứ tự event; lưu ingestion timestamp nếu cần so sánh với event timestamp.
+Use UTC for timestamps and synchronize clocks across services. Use monotonic clocks for durations. When correlating multi-region patterns, clock skew can reorder events; store an ingestion timestamp when comparing against event timestamps.
 
-## 19. Privacy và access control cho telemetry
+## 19. Privacy and Access Control for Telemetry
 
-Login events có thể tiết lộ hành vi người dùng, account existence và mạng nguồn. Dữ liệu giám sát phải có chính sách.
+Login events can reveal user behavior, account existence, and source networks. Monitoring data must be governed by policy.
 
-### 19.1. Nguyên tắc dữ liệu tối thiểu
+### 19.1. Data Minimization Principles
 
-- Chỉ thu thập field cần cho detection/operations;
-- Pseudonymize principal reference;
-- Bucket hoặc rút gọn source network nếu đủ cho mục đích;
-- Không log password/verifier/token;
-- Hạn chế raw IP và identifier;
-- Đặt retention theo mục đích;
-- Mã hóa log/event khi lưu và truyền;
-- Audit việc truy cập/export;
-- Tách quyền dashboard tổng hợp khỏi quyền truy vấn security event chi tiết.
+- Collect only fields needed for detection/operations;
+- Pseudonymize principal references;
+- Bucket or truncate source networks when sufficient for the purpose;
+- Never log passwords/verifiers/tokens;
+- Restrict raw IPs and identifiers;
+- Enforce purpose-bound retention;
+- Encrypt logs/events at rest and in transit;
+- Audit access and exports;
+- Separate permissions for aggregate dashboards from detailed security event queries.
 
-### 19.2. Phân quyền
+### 19.2. Access Permissions
 
-| Vai trò | Quyền phù hợp |
+| Role | Appropriate Access |
 | --- | --- |
-| On-call SRE | Dashboard aggregate, service health, alert |
-| Security analyst | Security event pseudonymized, truy vấn theo incident |
-| Identity operations | Account event chi tiết theo nhiệm vụ |
-| Developer | Metrics/log của service trong phạm vi cần debug, đã redaction |
-| Auditor | Evidence/audit theo scope và thời hạn được duyệt |
+| On-call SRE | Aggregate dashboards, service health, alerts |
+| Security analyst | Pseudonymized security events, incident-scoped queries |
+| Identity operations | Detailed account events as required by duty |
+| Developer | Service metrics/logs needed for debugging, redacted |
+| Auditor | Evidence/audits within approved scope and timeframe |
 
-Không cấp quyền đọc toàn bộ authentication event cho mọi người chỉ vì log nằm trong cùng observability platform.
+Do not grant everyone read access to all authentication events merely because logs reside in the same observability platform.
 
-## 20. SLO và chỉ số chất lượng đăng nhập
+## 20. SLOs and Login Quality Indicators
 
-Đừng đặt SLO cho “tỷ lệ password sai phải thấp”. Người dùng nhập sai là hành vi hợp lệ và phụ thuộc vào nhiều yếu tố ngoài hệ thống. Nên đặt SLO cho khả năng hệ thống xử lý đúng và kịp thời:
+Do not set an SLO requiring "low wrong-password rate." Users mistyping passwords is valid behavior driven by factors outside the system. Set SLOs for the system's ability to process requests accurately and promptly:
 
 - Login endpoint availability;
 - Password verification latency;
-- Tỷ lệ lỗi hệ thống (KMS/DB/KDF);
-- Tỷ lệ event pipeline delivery;
-- Thời gian phát hiện bất thường;
-- Thời gian xử lý alert;
-- Tỷ lệ login thành công của synthetic test account.
+- System error rate (KMS/DB/KDF);
+- Event pipeline delivery rate;
+- Anomaly detection time;
+- Alert handling time;
+- Synthetic test account login success rate.
 
-### 20.1. Tách success rate và failure ratio
+### 20.1. Separating Success Rate from Failure Ratio
 
-Login success rate có thể biến động vì traffic bot. Theo dõi đồng thời:
+Login success rate fluctuates with bot traffic. Monitor concurrently:
 
 - User-facing login availability;
 - Credential verification failure ratio;
@@ -1006,54 +1006,54 @@ Login success rate có thể biến động vì traffic bot. Theo dõi đồng t
 - Throttled ratio;
 - MFA completion ratio.
 
-Không dùng success rate đơn độc làm SLO vì attack traffic có thể kéo nó xuống dù hệ thống vẫn phục vụ người dùng hợp lệ.
+Do not use success rate alone as an SLO because attack traffic can pull it down even while legitimate users are served normally.
 
-### 20.2. Synthetic monitoring
+### 20.2. Synthetic Monitoring
 
-Dùng tài khoản synthetic riêng trong môi trường phù hợp:
+Use dedicated synthetic accounts in appropriate environments:
 
-- Một login hợp lệ theo lịch;
-- Một login sai có chủ đích để xác minh event mismatch;
-- Xác nhận không có session khi password sai;
-- Xác nhận event pipeline nhận được outcome;
-- Không dùng tài khoản production đặc quyền hoặc password thật;
-- Không để synthetic failure tạo alert tấn công giả; gắn nguồn synthetic bằng label hữu hạn hoặc event category rõ.
+- One scheduled valid login;
+- One intentional wrong login to verify mismatch events;
+- Confirm no session is issued on wrong password;
+- Confirm the event pipeline receives the outcome;
+- Never use privileged production accounts or real user passwords;
+- Prevent synthetic failures from triggering false attack alerts; tag synthetic traffic using a finite label or explicit event category.
 
-## 21. Runbook xử lý spike login thất bại
+## 21. Runbook for Handling a Failed Login Spike
 
-Khi alert invalid credential spike hoặc suspicious login pattern:
+When an invalid credential spike or suspicious login pattern alerts:
 
-1. Xác nhận alert có dữ liệu mới và telemetry pipeline không lag/drop;
-2. Kiểm tra login request rate, mismatch rate và failure ratio;
-3. So sánh baseline theo service, region, client type và khung giờ;
-4. Kiểm tra deploy/config/KDF cost changes gần thời điểm bắt đầu;
-5. Phân biệt mismatch với verifier parse, KMS, DB và session errors;
-6. Xem pattern principal/source trong security event store có quyền hạn;
-7. Xác định brute force, spraying, stuffing hay hành vi hợp lệ;
-8. Kiểm tra login success sau chuỗi failure và MFA outcome;
-9. Áp dụng rate limit/challenge/network control theo risk; tránh khóa account hàng loạt chỉ dựa trên số lần sai;
-10. Nếu nghi credential compromise, phối hợp incident response để revoke session/reset credential theo impact;
-11. Ghi lại timeline, scope, actions và evidence;
-12. Sau incident, điều chỉnh baseline, detection và runbook.
+1. Confirm the alert has fresh data and the telemetry pipeline is not lagging/dropping;
+2. Inspect login request rate, mismatch rate, and failure ratio;
+3. Compare against baselines by service, region, client type, and time of day;
+4. Check deployments/configs/KDF cost changes near onset time;
+5. Separate mismatches from verifier parse, KMS, DB, and session errors;
+6. Inspect principal/source patterns in the authorized security event store;
+7. Identify brute force, spraying, stuffing, or legitimate behavior;
+8. Check login successes following failure sequences and MFA outcomes;
+9. Apply rate limits/challenges/network controls based on risk; avoid mass account lockouts solely from failure counts;
+10. If credential compromise is suspected, coordinate with incident response to revoke sessions/reset credentials per impact;
+11. Document timeline, scope, actions, and evidence;
+12. Post-incident, refine baselines, detection rules, and runbooks.
 
-### 21.1. Câu hỏi chẩn đoán nhanh
+### 21.1. Quick Diagnostic Questions
 
-| Câu hỏi | Nếu câu trả lời là “có” |
+| Question | If "Yes" |
 | --- | --- |
-| Mismatch tăng nhưng KDF latency/queue bình thường? | Xem source/principal pattern để xác định guessing |
-| Mismatch và KDF saturation tăng cùng lúc? | Kiểm tra KDF DoS/traffic surge và capacity |
-| System errors tăng nhiều hơn mismatch? | Kiểm tra KMS/DB/library/deploy |
-| Success giảm ngay sau release? | Kiểm tra regression client/encoding/verifier compatibility |
-| Một source thử nhiều principal? | Điều tra password spraying |
-| Một principal bị thử từ nhiều source? | Điều tra distributed brute force |
-| Có success sau chuỗi failure từ source/device mới? | Đánh giá credential compromise và step-up |
-| Event pipeline lag/drop? | Xử lý telemetry integrity trước khi kết luận không có attack |
+| Mismatches rising while KDF latency/queues normal? | Inspect source/principal patterns to identify guessing |
+| Mismatches and KDF saturation rising together? | Check KDF DoS/traffic surge and capacity |
+| System errors rising faster than mismatches? | Check KMS/DB/library/deployments |
+| Success drops right after release? | Check client/encoding/verifier compatibility regressions |
+| One source targeting many principals? | Investigate password spraying |
+| One principal targeted from many sources? | Investigate distributed brute force |
+| Success after failure chain from new source/device? | Assess credential compromise and step-up |
+| Event pipeline lagging/dropping? | Fix telemetry integrity before concluding there is no attack |
 
-## 22. Kiểm thử hệ thống monitoring
+## 22. Testing the Monitoring System
 
-Monitoring cũng cần test. Nếu event bị thiếu hoặc metric phân loại sai, alert có thể không hoạt động dù dashboard vẫn hiển thị.
+Monitoring needs testing too. If events are missing or metrics misclassify, alerts can fail silently even while dashboards appear populated.
 
-### 22.1. Unit test cho classifier
+### 22.1. Unit Tests for Classifiers
 
 ```python
 def classify_login_result(result):
@@ -1082,219 +1082,219 @@ def test_throttled_request_is_not_counted_as_verify_failure():
     assert classify_login_result("THROTTLED") == "throttled"
 ```
 
-Ví dụ minh họa mapping; adapter thực cần phân loại exception cụ thể và bảo đảm mismatch không bị bắt nhầm vào nhóm error.
+Illustrative mapping example; real adapters must classify specific exceptions and ensure mismatches are never caught into the error group.
 
-### 22.2. Integration test cho event
+### 22.2. Integration Tests for Events
 
-Tạo account fixture và thực hiện:
+Create a test account fixture and execute:
 
-1. Login sai password;
-2. Xác nhận auth service từ chối;
-3. Xác nhận counter invalid_credentials tăng đúng một lần;
-4. Xác nhận security event có event ID và outcome đúng;
-5. Xác nhận không có session/token;
-6. Xác nhận event không chứa candidate password/verifier;
-7. Xác nhận KDF duration được ghi nếu KDF thực sự chạy;
-8. Xác nhận event publish failure được báo nếu broker giả lập lỗi.
+1. Log in with wrong password;
+2. Verify auth service rejects;
+3. Verify `invalid_credentials` counter increments exactly once;
+4. Verify security event has `event_id` and correct outcome;
+5. Verify no session/token is issued;
+6. Verify event contains no candidate password/verifier;
+7. Verify KDF duration is recorded if KDF actually ran;
+8. Verify event publish failure is reported if broker errors are simulated.
 
-### 22.3. Test không đếm trùng
+### 22.3. Non-Double-Counting Tests
 
-- Gửi một request qua gateway và auth service;
-- Kích hoạt internal retry;
-- Redeliver cùng event qua broker;
-- Kiểm tra request counter, verify counter và logical outcome counter theo đúng semantics;
-- Xác nhận consumer deduplicate event khi cần.
+- Send a request through gateway and auth service;
+- Trigger internal retries;
+- Redeliver the same event via broker;
+- Verify request counters, verify counters, and logical outcome counters follow documented semantics;
+- Confirm consumers deduplicate events where required.
 
-### 22.4. Test cardinality
+### 22.4. Cardinality Tests
 
-Sinh nhiều account ID, IP, request ID và user-agent giả:
+Generate many synthetic account IDs, IPs, request IDs, and user-agents:
 
-- Metric series count không tăng theo số account/request;
-- Label chỉ chứa enum/nhóm có giới hạn;
-- Identifier chi tiết chỉ xuất hiện trong security event đã pseudonymize;
-- Không có secret trong labels, exemplars hoặc trace attributes.
+- Metric series count does not grow with account/request counts;
+- Labels contain only bounded enums/groups;
+- Detailed identifiers appear only in pseudonymized security events;
+- No secrets appear in labels, exemplars, or trace attributes.
 
-### 22.5. Test alert
+### 22.5. Alert Tests
 
-Dùng synthetic event stream để xác nhận:
+Use synthetic event streams to confirm:
 
-- Một mismatch bình thường không page on-call;
-- Spike có volume và duration phù hợp tạo warning;
-- Pattern nhiều principal từ một source tạo spraying alert;
-- Pattern một principal từ nhiều source tạo distributed attack alert;
-- KMS outage tạo dependency alert riêng;
-- Event pipeline lag tạo telemetry alert;
-- Recovery condition đóng alert sau khi tín hiệu trở lại baseline.
+- A normal mismatch does not page on-call;
+- A spike with sufficient volume and duration fires a warning;
+- Many principals from one source trigger a spraying alert;
+- One principal from many sources triggers a distributed attack alert;
+- KMS outage fires a separate dependency alert;
+- Event pipeline lag fires a telemetry alert;
+- Recovery conditions close alerts once signals return to baseline.
 
-## 23. Ma trận tình huống vận hành
+## 23. Operational Scenario Matrix
 
-| Tình huống | Metric/event mong đợi | Phản ứng |
+| Scenario | Expected Metric/Event | Response |
 | --- | --- | --- |
-| Người dùng nhập sai một lần | invalid_credentials tăng nhẹ | Không cần page |
-| Client cũ gửi password sai hàng loạt sau deploy | Mismatch spike theo client/version bucket | Điều tra compatibility/release |
-| Password spraying | Một source bucket, nhiều principal_ref | Security alert, rate limit/challenge |
-| Distributed brute force | Một principal_ref, nhiều source bucket | Risk response theo principal |
-| Credential stuffing | Nhiều principal, source phân tán, một số success | Điều tra success/MFA/session |
-| Account enumeration | Lookup miss/mismatch pattern, response giống nhau | Giảm side channel và rate limit |
-| KDF cost tăng sau config | Verify latency/RAM tăng | Kiểm tra benchmark/capacity |
-| KDF queue saturation | Queue/in-flight/throttle tăng | Backpressure/capacity, không hạ cost |
-| Verifier malformed | invalid_verifier tăng | Kiểm tra DB/migration/restore |
-| Pepper KMS outage | dependency_unavailable tăng | Dependency incident |
-| DB outage | lookup errors tăng | Database incident |
-| Session store outage | Session issue failures tăng | Session infrastructure incident |
-| Event broker lag | event lag/publish failure tăng | Telemetry pipeline incident |
-| Duplicate delivery | Event ID lặp | Consumer deduplicate |
-| Raw identifier xuất hiện trong metric | Cardinality tăng bất thường | Sửa instrumentation và access review |
-| Synthetic test sai password | Event có synthetic classification | Không tạo attack alert giả |
+| User mistypes password once | Slight `invalid_credentials` bump | No paging needed |
+| Old client sends wrong password en masse post-deploy | Mismatch spike by client/version bucket | Investigate compatibility/release |
+| Password spraying | One source bucket, many `principal_ref` | Security alert, rate limit/challenge |
+| Distributed brute force | One `principal_ref`, many source buckets | Per-principal risk response |
+| Credential stuffing | Many principals, distributed sources, some successes | Investigate successes/MFA/sessions |
+| Account enumeration | Lookup miss/mismatch pattern, uniform responses | Reduce side channels and rate-limit |
+| KDF cost raised after config change | Verify latency/RAM rises | Check benchmarks/capacity |
+| KDF queue saturation | Queue/in-flight/throttles rise | Backpressure/capacity, never lower cost |
+| Malformed verifier | `invalid_verifier` rises | Inspect DB/migration/restore |
+| Pepper KMS outage | `dependency_unavailable` rises | Dependency incident |
+| DB outage | Lookup errors rise | Database incident |
+| Session store outage | Session issuance failures rise | Session infrastructure incident |
+| Event broker lag | Event lag/publish failures rise | Telemetry pipeline incident |
+| Duplicate delivery | Repeated event IDs | Consumer deduplicates |
+| Raw identifier appears in metrics | Abnormal cardinality growth | Fix instrumentation and review access |
+| Synthetic test wrong password | Event carries synthetic classification | Do not fire false attack alerts |
 
-## 24. Những lỗi giám sát thường gặp
+## 24. Common Monitoring Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gộp mọi 401 thành password sai | Sai số mismatch, bỏ sót system error | Instrument outcome tại auth service |
-| Tính throttled là failed verify | Failure ratio bị thổi phồng | Metric riêng cho throttled |
-| Dùng tổng request làm mẫu số verify failure | Ratio không có ý nghĩa | Mẫu số chỉ gồm completed verifications |
-| Label theo username/IP/request ID | Cardinality bùng nổ, lộ dữ liệu | Label hữu hạn, event store riêng |
-| Log password hoặc verifier | Tạo kho dò đoán ngoại tuyến | Redaction tại nguồn |
-| Chỉ đo average latency | Bỏ qua tail latency | Histogram p50/p95/p99 |
-| Chỉ rate limit theo IP | Bỏ sót distributed attack | Correlate principal/source/device |
-| Khóa account sau vài lần sai | Attacker có thể DoS nạn nhân | Risk-based throttling/challenge |
-| Alert mọi mismatch | Alert fatigue | Baseline, aggregation, severity |
-| Giảm KDF cost khi tải tăng | Làm yếu password storage | Rate limit, concurrency và capacity |
-| Coi KMS timeout là password sai | Che giấu dependency outage | Outcome dependency_unavailable |
-| Chỉ scan dashboard, không kiểm tra event delivery | Telemetry mất mà không biết | Monitor publish failures/lag |
-| Sampling security events tùy tiện | Bỏ sót attack hiếm | Aggregate counters, giữ anomaly events |
-| Dùng timestamp không đồng bộ | Sai correlation giữa region | UTC, clock sync và ingestion time |
-| Không theo dõi sau deploy | Không phát hiện regression login | Deploy annotations và release correlation |
+| Counting all 401s as wrong passwords | Inaccurate mismatch counts, missed system errors | Instrument outcomes at the auth service |
+| Counting `throttled` as failed verify | Inflated failure ratio | Separate metric for `throttled` |
+| Using total requests as verify failure denominator | Meaningless ratio | Denominator includes only completed verifications |
+| Labeling by username/IP/request ID | Cardinality explosion, data leaks | Finite labels, separate event store |
+| Logging passwords or verifiers | Creates an offline guessing target | Redact at the source |
+| Measuring only average latency | Misses tail latency | Histograms p50/p95/p99 |
+| Rate-limiting solely by IP | Misses distributed attacks | Correlate principal/source/device |
+| Locking accounts after a few wrong tries | Attackers can DoS victims | Risk-based throttling/challenges |
+| Alerting on every mismatch | Alert fatigue | Baselines, aggregation, severities |
+| Lowering KDF cost under load | Weakens password storage | Rate limits, concurrency, capacity |
+| Treating KMS timeout as wrong password | Masks dependency outages | Outcome `dependency_unavailable` |
+| Scanning dashboards without checking event delivery | Telemetry silently lost | Monitor publish failures/lag |
+| Arbitrary sampling of security events | Misses rare attacks | Aggregate counters, keep anomaly events |
+| Unsynchronized timestamps | Broken cross-region correlation | UTC, clock sync, ingestion time |
+| No post-deploy monitoring | Missed login regressions | Deploy annotations and release correlation |
 
-## 25. Bài tập tình huống kèm lời giải
+## 25. Practice Scenarios with Solutions
 
-### Bài 1 — HTTP 401 tăng đột biến
+### Exercise 1 — Sudden HTTP 401 Spike
 
-**Đề:** Dashboard cho thấy 401 tăng gấp 5 lần. Có thể kết luận brute force không?
+**Prompt:** Dashboard shows 401s jumped 5x. Can you conclude brute force?
 
-**Lời giải:** Chưa. Phân loại outcome ở auth service; kiểm tra mismatch, missing token, account policy, throttling và dependency errors. So sánh với deploy/client version và baseline.
+**Solution:** Not yet. Classify outcomes at the auth service; inspect mismatches, missing tokens, account policies, throttling, and dependency errors. Compare with deployments/client versions and baselines.
 
-### Bài 2 — Failure ratio tăng nhưng số request thấp
+### Exercise 2 — Failure Ratio Rises with Low Request Volume
 
-**Đề:** Failure ratio tăng từ 20% lên 90% nhưng chỉ có 10 attempt trong 5 phút. Có nên page Critical?
+**Prompt:** Failure ratio jumped from 20% to 90% with only 10 attempts in 5 minutes. Should this page Critical?
 
-**Lời giải:** Thường chưa đủ. Kết hợp absolute volume, duration, distinct principal/source và risk. Ngưỡng phải được hiệu chỉnh theo service.
+**Solution:** Usually insufficient. Combine absolute volume, duration, distinct principals/sources, and risk. Thresholds must be calibrated per service.
 
-### Bài 3 — Một source thử nhiều account
+### Exercise 3 — One Source Probes Many Accounts
 
-**Đề:** Một source network thử 50 principal khác nhau, mỗi principal một lần. Pattern nào?
+**Prompt:** One source network tries 50 distinct principals once each. Which pattern is this?
 
-**Lời giải:** Có thể là password spraying hoặc enumeration. Correlate source bucket, principal diversity, response/timing và rate limit; không khóa từng account ngay.
+**Solution:** Likely password spraying or enumeration. Correlate source bucket, principal diversity, response/timing, and rate limits; do not immediately lock each account.
 
-### Bài 4 — Một account bị thử từ nhiều IP
+### Exercise 4 — One Account Probed from Many IPs
 
-**Đề:** Account A nhận 30 mismatch từ 12 source network. Rate limit theo IP không phát hiện. Cần metric gì?
+**Prompt:** Account A receives 30 mismatches from 12 source networks. IP rate limits miss it. What metric is needed?
 
-**Lời giải:** Distinct source count theo principal pseudonym và mismatch rate theo cửa sổ. Dùng security event analytics, không tạo account ID metric label.
+**Solution:** Distinct source count per principal pseudonym and mismatch rate over a window. Use security event analytics, not an account ID metric label.
 
-### Bài 5 — KMS outage làm login thất bại
+### Exercise 5 — KMS Outage Breaks Logins
 
-**Đề:** Mọi login có pepper đều thất bại, dashboard ghi invalid_credentials. Sai ở đâu?
+**Prompt:** All peppered logins fail, and dashboards report `invalid_credentials`. What is wrong?
 
-**Lời giải:** Phân loại sai. KMS unavailable phải có outcome dependency_unavailable, không được cộng vào mismatch. Tạo alert availability riêng.
+**Solution:** Misclassification. KMS unavailable must emit `dependency_unavailable`, never be counted as mismatch. Create a separate availability alert.
 
-### Bài 6 — KDF queue tăng
+### Exercise 6 — KDF Queue Grows
 
-**Đề:** Mismatch rate tăng cùng CPU/RAM và queue. Có nên giảm Argon2id memory cost ngay?
+**Prompt:** Mismatch rate rises alongside CPU/RAM and queues. Should Argon2id memory cost be lowered immediately?
 
-**Lời giải:** Không. Rate limit trước KDF, giới hạn concurrency, backpressure và tăng capacity theo policy. Cost chỉ thay đổi sau security review/benchmark.
+**Solution:** No. Rate-limit before the KDF, cap concurrency, apply backpressure, and scale capacity per policy. Cost changes require security review and benchmarking.
 
-### Bài 7 — Log có password candidate
+### Exercise 7 — Logs Contain Candidate Passwords
 
-**Đề:** Developer log request body để debug login failure. Cần làm gì?
+**Prompt:** A developer logged request bodies to debug login failures. What should be done?
 
-**Lời giải:** Ngừng log body, xóa/giới hạn bản sao theo incident/privacy policy, rotate credential nếu secret thật có thể bị lộ, thêm redaction test.
+**Solution:** Stop logging bodies, purge/restrict copies per incident/privacy policy, rotate credentials if real secrets could be exposed, and add redaction tests.
 
-### Bài 8 — Metric cardinality tăng mạnh
+### Exercise 8 — Metric Cardinality Surges
 
-**Đề:** Sau release, series count tăng theo số username. Nguyên nhân?
+**Prompt:** After a release, series count grows with the number of usernames. What is the cause?
 
-**Lời giải:** Username bị dùng làm label. Thay bằng enum/label hữu hạn; chuyển principal correlation sang security event pseudonymized có access control.
+**Solution:** Username was used as a label. Replace with bounded enums/labels; move principal correlation into access-controlled pseudonymized security events.
 
-### Bài 9 — Không thấy attack trong SIEM
+### Exercise 9 — No Attack Visible in SIEM
 
-**Đề:** Metrics báo 20.000 mismatch nhưng SIEM chỉ có 500 event. Kết luận không có attack?
+**Prompt:** Metrics report 20,000 mismatches while the SIEM shows only 500 events. Conclude there is no attack?
 
-**Lời giải:** Không. Kiểm tra sampling, event publish failures, queue lag, consumer drop và deduplication. Telemetry integrity chưa được xác nhận.
+**Solution:** No. Check sampling, event publish failures, queue lag, consumer drops, and deduplication. Telemetry integrity is unverified.
 
-### Bài 10 — Success sau nhiều failure
+### Exercise 10 — Success After Multiple Failures
 
-**Đề:** Một account có 25 mismatch rồi success từ device mới. Có thể tự động kết luận account đã bị chiếm?
+**Prompt:** An account shows 25 mismatches followed by success from a new device. Automatically conclude compromise?
 
-**Lời giải:** Không. Đây là risk signal mạnh cần correlate MFA, source/device, session và hành động sau login. Có thể yêu cầu step-up hoặc analyst review theo policy.
+**Solution:** No. This is a strong risk signal requiring correlation with MFA, source/device, session, and post-login actions. Require step-up or analyst review per policy.
 
-### Bài 11 — Synthetic test tạo alert
+### Exercise 11 — Synthetic Tests Trigger Alerts
 
-**Đề:** Synthetic monitor cố tình login sai mỗi phút, khiến alert spraying liên tục. Cách sửa?
+**Prompt:** A synthetic monitor intentionally logs in wrong every minute, constantly firing spraying alerts. How to fix?
 
-**Lời giải:** Đánh dấu synthetic traffic bằng classification/label hữu hạn, tách khỏi detection production user nhưng vẫn kiểm tra event pipeline. Không dùng username riêng làm metric label.
+**Solution:** Tag synthetic traffic with a finite classification/label, exclude it from production user detection while still verifying the event pipeline. Never use a per-username metric label.
 
-### Bài 12 — Client retry làm đếm trùng
+### Exercise 12 — Client Retries Double-Count
 
-**Đề:** Client retry cùng request sau timeout; counter invalid_credentials tăng hai lần. Cần làm rõ gì?
+**Prompt:** Clients retry the same request after timeouts; `invalid_credentials` increments twice. What needs clarifying?
 
-**Lời giải:** Phân biệt HTTP request count với logical authentication decision. Dùng request/event ID và deduplication cho event outcome; document semantics của từng counter.
+**Solution:** Separate HTTP request counts from logical authentication decisions. Use request/event IDs and deduplication for outcome events; document semantics for every counter.
 
-### Bài 13 — Deploy mới làm success rate giảm
+### Exercise 13 — New Deploy Drops Success Rate
 
-**Đề:** Mismatch tăng ngay sau nâng thư viện KDF. Cần điều tra attack hay regression trước?
+**Prompt:** Mismatches jump right after upgrading the KDF library. Investigate attack or regression first?
 
-**Lời giải:** Kiểm tra release annotation, verifier compatibility, encoding, input length, exception behavior và KDF config. Correlate source/principal pattern trước khi phân loại là attack.
+**Solution:** Check release annotations, verifier compatibility, encoding, input length, exception behavior, and KDF config. Correlate source/principal patterns before classifying as an attack.
 
-### Bài 14 — Account lockout tăng
+### Exercise 14 — Account Lockouts Surge
 
-**Đề:** Nhiều account bị khóa sau một đợt login failure từ cùng source. Rủi ro?
+**Prompt:** Many accounts are locked after a wave of failed logins from the same source. What is the risk?
 
-**Lời giải:** Có thể attacker đang lợi dụng lockout để DoS. Điều chỉnh policy theo risk, tránh lock vĩnh viễn do input từ bên ngoài và điều tra source pattern.
+**Solution:** Attackers may be abusing lockouts for DoS. Adjust policy to risk-based controls, avoid permanent lockouts from external input, and investigate source patterns.
 
-### Bài 15 — Event timestamp lệch
+### Exercise 15 — Skewed Event Timestamps
 
-**Đề:** Event từ hai region xuất hiện sai thứ tự, làm correlation không chính xác. Cần xử lý?
+**Prompt:** Events from two regions arrive out of order, breaking correlation. How to handle?
 
-**Lời giải:** Đồng bộ clock, dùng UTC, giữ ingestion timestamp và monotonic duration. Cho phép cửa sổ correlation có tolerance phù hợp clock skew.
+**Solution:** Sync clocks, use UTC, retain ingestion timestamps alongside monotonic durations. Allow correlation windows with tolerance suited to clock skew.
 
-## 26. Checklist triển khai đo login thất bại
+## 26. Checklist for Measuring Failed Logins
 
-- [ ] Đã định nghĩa login attempt và điểm đếm tại edge/auth/verifier.
-- [ ] Có outcome riêng cho success, invalid_credentials, throttled, policy denied, MFA failure, invalid verifier và dependency error.
-- [ ] Failure ratio có numerator/denominator rõ; không gộp throttled hoặc system error vào mismatch.
-- [ ] Có counter, histogram, gauge cho request, verify duration, KDF concurrency và queue.
-- [ ] Metric labels có cardinality thấp; không có username, IP, request ID, token hoặc verifier.
-- [ ] Security event có event ID, UTC timestamp, outcome, service và principal reference được pseudonymize.
-- [ ] Không log password candidate, password verifier, salt/digest nhạy cảm, pepper, token hoặc request body.
-- [ ] Dashboard hiển thị volume, ratio, p95/p99, throttling, system errors và dependency health.
-- [ ] Baseline được tách theo service, region, auth method và client type.
-- [ ] Alert kết hợp absolute count, ratio, distinct principals/sources và thời gian duy trì.
-- [ ] Có detection cho brute force, spraying, stuffing, distributed attempts và success-after-failure.
-- [ ] Có kiểm tra account enumeration nhưng không lộ account existence qua response.
-- [ ] Rate limit/challenge không biến thành account-lockout DoS.
-- [ ] KDF latency, memory, CPU, queue, worker pool và KMS được giám sát.
-- [ ] Không tự giảm KDF cost khi có tải hoặc attack.
-- [ ] Event pipeline có publish failure, lag, drop, dead-letter và duplicate monitoring.
-- [ ] Sampling có chủ đích; anomaly/security events quan trọng không bị bỏ mất.
-- [ ] Có SLO cho login availability, latency, system errors và event delivery.
-- [ ] Synthetic login đúng/sai được tách khỏi attack detection nhưng vẫn kiểm tra telemetry.
-- [ ] Có runbook, owner, severity và cách xác minh false positive.
-- [ ] Có unit/integration test cho classifier, event, counter, cardinality, dedupe và alert.
-- [ ] Retention, encryption, access control và audit cho telemetry được xác định.
-- [ ] Sau deploy hoặc KDF migration, dashboard có annotation để correlate thay đổi với failure spike.
+- [ ] Defined login attempts and counting points at edge/auth/verifier.
+- [ ] Defined separate outcomes for `success`, `invalid_credentials`, `throttled`, policy denied, MFA failure, invalid verifier, and dependency error.
+- [ ] Failure ratio has clear numerator/denominator; excludes throttled requests and system errors from mismatch.
+- [ ] Included counters, histograms, and gauges for requests, verify duration, KDF concurrency, and queues.
+- [ ] Metric labels are low-cardinality; exclude username, IP, request ID, token, or verifier.
+- [ ] Security events carry event ID, UTC timestamp, outcome, service, and pseudonymized principal reference.
+- [ ] Never log candidate passwords, password verifiers, sensitive salts/digests, peppers, tokens, or request bodies.
+- [ ] Dashboards show volume, ratios, p95/p99, throttling, system errors, and dependency health.
+- [ ] Baselines are segmented by service, region, auth method, and client type.
+- [ ] Alerts combine absolute counts, ratios, distinct principals/sources, and sustained duration.
+- [ ] Detections cover brute force, spraying, stuffing, distributed attempts, and success-after-failure.
+- [ ] Account enumeration is monitored without leaking account existence in responses.
+- [ ] Rate limits/challenges cannot be abused into account-lockout DoS.
+- [ ] KDF latency, memory, CPU, queues, worker pools, and KMS are monitored.
+- [ ] KDF cost is never lowered automatically under load or attack.
+- [ ] Event pipeline monitors publish failures, lag, drops, dead-letters, and duplicates.
+- [ ] Sampling is deliberate; critical anomaly/security events are never dropped.
+- [ ] SLOs cover login availability, latency, system errors, and event delivery.
+- [ ] Synthetic valid/invalid logins are isolated from attack detection while still verifying telemetry.
+- [ ] Runbooks, owners, severities, and false-positive verification steps exist.
+- [ ] Unit/integration tests cover classifiers, events, counters, cardinality, dedupe, and alerts.
+- [ ] Retention, encryption, access controls, and auditing are defined for telemetry.
+- [ ] Dashboards show deploy and KDF migration annotations to correlate changes with failure spikes.
 
-**Tiêu chí hoàn thành:** Bạn có thể đo chính xác login thất bại mà không nhầm password mismatch với rate limit hoặc dependency outage; theo dõi được tỷ lệ, xu hướng, latency và tài nguyên KDF; phát hiện brute force, password spraying và credential stuffing từ các pattern phù hợp; đồng thời bảo vệ dữ liệu định danh và credential trong metrics/logs. Alert phải dẫn tới một hành động vận hành rõ ràng, có runbook và được kiểm thử để không tạo lockout DoS hoặc bỏ sót sự cố telemetry.
+**Completion Criteria:** You can measure failed logins accurately without confusing password mismatches with rate limits or dependency outages; track ratios, trends, latency, and KDF resources; detect brute force, password spraying, and credential stuffing from appropriate patterns; and protect identity and credential data in metrics/logs. Alerts must lead to clear operational actions, backed by runbooks and tested so they neither create lockout DoS nor miss telemetry failures.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): thông báo lỗi, account enumeration và kiểm soát đăng nhập.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu nhạy cảm không nên ghi log và bảo vệ audit.
-- [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html): phát hiện và giảm credential stuffing.
-- [OWASP Automated Threats to Web Applications](https://owasp.org/www-project-automated-threats-to-web-applications/): phân loại hành vi tự động và abuse.
-- [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html): yêu cầu xác thực và quản lý authenticator.
-- [Prometheus Documentation](https://prometheus.io/docs/introduction/overview/): metric, counter, gauge, histogram và PromQL.
-- [OpenTelemetry Documentation](https://opentelemetry.io/docs/): metrics, logs, traces và instrumentation.
-- [Google SRE Workbook](https://sre.google/workbook/alerting-on-slos/): thiết kế alert theo SLO và giảm alert fatigue.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password KDF, salt, pepper và work factor.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): error messages, account enumeration, and login controls.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): sensitive data not to log and audit protection.
+- [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html): detecting and mitigating credential stuffing.
+- [OWASP Automated Threats to Web Applications](https://owasp.org/www-project-automated-threats-to-web-applications/): classifying automated behaviors and abuse.
+- [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html): authentication requirements and authenticator management.
+- [Prometheus Documentation](https://prometheus.io/docs/introduction/overview/): metrics, counters, gauges, histograms, and PromQL.
+- [OpenTelemetry Documentation](https://opentelemetry.io/docs/): metrics, logs, traces, and instrumentation.
+- [Google SRE Workbook](https://sre.google/workbook/alerting-on-slos/): designing SLO-based alerts and reducing alert fatigue.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password KDFs, salts, peppers, and work factors.

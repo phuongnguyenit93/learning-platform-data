@@ -1,31 +1,31 @@
-# Token role
+# Token Role
 
-Token role là thông tin vai trò được truyền trong token hoặc ngữ cảnh token để bên nhận sử dụng khi quyết định quyền truy cập. Ví dụ, một access token có thể cho biết chủ thể được gán vai trò `training.instructor` trong ứng dụng đào tạo. API phải xác minh token, hiểu đúng ý nghĩa của vai trò và áp dụng chính sách trước khi cho phép thao tác.
+A token role is role information conveyed in a token or token context for the recipient to use when making access control decisions. For example, an access token might indicate that the subject is assigned the role `training.instructor` in a training application. The API must validate the token, interpret the role's meaning accurately, and enforce policy before permitting an operation.
 
-Trong bài học này, “role” là vai trò phục vụ phân quyền, không phải các bên tham gia giao thức OAuth như client, authorization server và resource server. Mục tiêu là hiểu một role claim trở thành đầu vào của quyết định quyền như thế nào và vì sao chỉ thấy chữ `admin` trong token chưa đủ để cấp quyền quản trị.
+In this lesson, "role" refers to an authorization role, not OAuth protocol participants such as client, authorization server, and resource server. The goal is to understand how a role claim becomes an input to an authorization decision and why merely seeing `admin` inside a token is not enough to grant administrative privileges.
 
-## 1. Từ vai trò trong IAM đến role claim
+## 1. From IAM Roles to Role Claims
 
-Trong mô hình RBAC, vai trò thường gom một tập quyền phù hợp với trách nhiệm công việc. Chẳng hạn, hệ thống đào tạo có thể định nghĩa:
+In an RBAC model, a role typically groups a set of permissions suited to a job responsibility. For example, a training system might define:
 
-| Vai trò minh họa | Quyền theo chính sách ứng dụng |
+| Illustrative role | Permissions under application policy |
 |---|---|
-| `training.learner` | Xem bài được đăng ký và kết quả học tập của mình |
-| `training.instructor` | Quản lý nội dung của khóa học được phân công |
-| `training.reviewer` | Duyệt nội dung theo quy trình xuất bản |
-| `training.tenant-admin` | Quản trị người dùng trong một tenant được cấp quyền |
+| `training.learner` | View enrolled lessons and own learning progress |
+| `training.instructor` | Manage content of assigned courses |
+| `training.reviewer` | Approve content under the publishing workflow |
+| `training.tenant-admin` | Administer users within an authorized tenant |
 
-Tên vai trò và tập quyền trên do ứng dụng minh họa định nghĩa. Chúng không phải bộ vai trò chuẩn của OAuth hay JWT.
+The role names and permission sets above are defined by the illustrative application. They are not a standard set of OAuth or JWT roles.
 
-Một luồng cấp phát có thể gồm: quản trị viên gán vai trò cho người dùng, authorization server lấy các assignment phù hợp, phát hành access token, rồi API ánh xạ role claim sang chính sách nội bộ. Token mang thông tin về assignment; API vẫn là nơi thực thi quyền đối với yêu cầu cụ thể.
+An issuance flow might work as follows: an administrator assigns roles to a user, the authorization server retrieves eligible assignments, issues an access token, and the API maps role claims to internal policies. The token carries assignment information; the API remains responsible for enforcing permissions on each specific request.
 
-## 2. Claim roles có tồn tại, nhưng không có từ điển quyền chung
+## 2. Role Claims Exist, but There Is No Universal Permission Dictionary
 
-[RFC 9068, mục 2.2.3.1](https://www.rfc-editor.org/rfc/rfc9068.html#section-2.2.3.1) đề cập các claim `roles`, `groups` và `entitlements` để mang thông tin phục vụ phân quyền trong JWT access token. Tài liệu không quy định một bộ giá trị vai trò chung cho mọi ứng dụng.
+[RFC 9068, Section 2.2.3.1](https://www.rfc-editor.org/rfc/rfc9068.html#section-2.2.3.1) mentions `roles`, `groups`, and `entitlements` claims for carrying authorization information in JWT access tokens. The specification does not mandate a universal set of role values across all applications.
 
-Một hệ thống dùng `roles`, hệ thống khác có thể dùng một claim riêng hoặc cấu trúc lồng nhau. Ngay cả khi cùng có chuỗi `admin`, ý nghĩa vẫn phụ thuộc bên phát hành, ứng dụng đích và hợp đồng phân quyền. Không gom mọi role từ mọi issuer thành cùng một quyền quản trị toàn hệ thống.
+One system uses `roles`, while another may use a custom claim or nested structure. Even when the same string `admin` appears, its meaning depends on the issuer, target application, and authorization contract. Never combine all roles from all issuers into a single system-wide administrative privilege.
 
-Ví dụ payload rút gọn dưới đây dùng hợp đồng của ứng dụng minh họa: `roles` là mảng chuỗi và `tenant_id` là claim riêng. Đây không phải token hoàn chỉnh, không có chữ ký và không dùng để đăng nhập:
+The abbreviated payload example below uses the illustrative app's contract: `roles` is an array of strings and `tenant_id` is a custom claim. It is not a complete token, has no signature, and cannot be used to sign in:
 
 ```json
 {
@@ -40,54 +40,54 @@ Ví dụ payload rút gọn dưới đây dùng hợp đồng của ứng dụng
 }
 ```
 
-Các mốc thời gian chỉ là số minh họa. Từ payload này, ứng dụng chưa thể suy ra người dùng được sửa mọi khóa học, có MFA hay có quyền trong tenant khác.
+The timestamps are illustrative numbers. From this payload alone, the application cannot infer that the user may edit all courses, used MFA, or has rights in another tenant.
 
-## 3. Role, scope, group và permission khác nhau thế nào?
+## 3. How Do Role, Scope, Group, and Permission Differ?
 
-Các khái niệm có thể liên hệ qua chính sách, nhưng không nên hoán đổi tên gọi một cách tự động:
+These concepts can relate through policy, but their names should not be swapped automatically:
 
-| Khái niệm | Cách dùng trong thiết kế minh họa | Ví dụ |
+| Concept | Usage in illustrative design | Example |
 |---|---|---|
-| Role | Tập trách nhiệm được gán cho chủ thể trong ứng dụng | `training.instructor` |
-| Scope | Phạm vi truy cập mà access token được cấp | `courses:write` |
-| Group | Nhóm thành viên từ hệ thống danh tính | `department-learning` |
-| Permission | Thao tác cụ thể chính sách cho phép | Sửa nội dung khóa `course-17` |
+| Role | Set of responsibilities assigned to a subject in an app | `training.instructor` |
+| Scope | Range of access granted to the access token | `courses:write` |
+| Group | Membership group from the identity system | `department-learning` |
+| Permission | Specific action permitted by policy | Edit content of course `course-17` |
 
-Ví dụ chính sách của API có thể yêu cầu đồng thời scope `courses:write`, role `training.instructor` và quan hệ được phân công vào khóa học. Một group phòng ban chỉ tạo role nếu có quy tắc ánh xạ đã được phê duyệt; không phải mọi thành viên phòng ban đều mặc nhiên là giảng viên.
+For example, an API policy might simultaneously require scope `courses:write`, role `training.instructor`, and assignment to the specific course. A department group only grants a role if an approved mapping rule exists; not every department member is automatically an instructor.
 
-Cách biểu diễn còn phụ thuộc sản phẩm. Với Microsoft Entra ID, `scp` biểu diễn scopes trong user token, còn `roles` có thể chứa role được gán cho người dùng hoặc application permission trong token của ứng dụng. Vì vậy, có `roles` không chứng minh luôn có người dùng đang tương tác. Xem [Microsoft: Access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference).
+Representations also depend on the product. In Microsoft Entra ID, `scp` represents scopes in user tokens, while `roles` can contain roles assigned to users or application permissions in application tokens. Thus, having `roles` does not prove an interactive user is present. See [Microsoft: Access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference).
 
-Hợp đồng token cần nêu rõ chủ thể là người hay workload, role được gán cho đối tượng nào và API phải áp dụng loại chính sách nào. Không dùng một role dành cho tài khoản dịch vụ để suy ra người dùng đã đồng ý hay đã thực hiện MFA.
+The token contract must clarify whether the subject is a human or a workload, which entity holds the assigned role, and what kind of policy the API must apply. Do not use a service-account role to infer user consent or MFA completion.
 
-## 4. Xác minh token trước khi sử dụng role
+## 4. Validate the Token Before Using Roles
 
-Với JWT access token, việc base64url-decode payload chỉ giúp đọc dữ liệu. Quyết định quyền cần dựa trên token đã được xác minh với thuật toán, khóa, issuer, audience, thời hạn và quy tắc loại token phù hợp. [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html) nhấn mạnh xác minh mật mã, issuer/audience và chống nhầm lẫn giữa các loại JWT.
+With JWT access tokens, Base64url-decoding the payload only reads the data. Authorization decisions must rely on a token validated for algorithm, key, issuer, audience, expiration, and token-type rules. [RFC 8725](https://www.rfc-editor.org/rfc/rfc8725.html) emphasizes cryptographic verification, issuer/audience validation, and preventing confusion across JWT types.
 
-Một trình tự xử lý đề xuất:
+A recommended processing sequence:
 
-1. Xác định cơ chế nhận access token được API hỗ trợ.
-2. Xác minh token theo cấu hình tin cậy; không để token tự mở rộng danh sách issuer hay khóa được tin.
-3. Kiểm tra schema role claim theo hợp đồng của issuer và API đích.
-4. Ánh xạ những role được nhận biết sang authority hoặc permission nội bộ.
-5. Áp dụng chính sách cho thao tác, tài nguyên và tenant đang được truy cập.
+1. Identify the access token acceptance mechanism supported by the API.
+2. Validate the token against trusted configuration; do not let the token expand trusted issuers or keys.
+3. Verify the role claim schema per the contract of the issuer and target API.
+4. Map recognized roles to internal authorities or permissions.
+5. Enforce policy for the operation, resource, and tenant being accessed.
 
-Nếu client sửa payload từ `training.learner` thành `training.tenant-admin`, chữ ký của token ban đầu không còn bảo vệ payload đã sửa. API phải từ chối token bị can thiệp, thay vì tin dữ liệu do frontend giải mã rồi gửi lại trong một header tự tạo.
+If a client alters the payload from `training.learner` to `training.tenant-admin`, the original token's signature no longer protects the altered payload. The API must reject the tampered token, rather than trusting data decoded by a frontend and re-sent in a custom header.
 
-Tương tự, một ID token có role không mặc nhiên là access token hợp lệ cho API. Phải kiểm tra đúng mục đích và hợp đồng của token được nhận; không dùng việc “cũng có roles” để bỏ qua các bước đó.
+Likewise, an ID token containing roles is not automatically a valid API access token. The purpose and contract of the received token must be verified; do not use "it also has `roles`" to bypass those checks.
 
-## 5. Ánh xạ role sang quyền một cách có kiểm soát
+## 5. Controlled Mapping from Roles to Permissions
 
-Phần sau là thiết kế minh họa cho API đào tạo, không phải thuật toán bắt buộc của giao thức.
+The following is an illustrative design for the training API, not a mandatory protocol algorithm.
 
-Một bảng ánh xạ nội bộ có thể là:
+An internal mapping table could be:
 
-| Role từ kết nối đã xác minh | Authority nội bộ | Điều kiện bổ sung |
+| Role from verified connection | Internal authority | Additional condition |
 |---|---|---|
-| `training.instructor` | `COURSE_EDIT_ASSIGNED` | Chủ thể được phân công vào khóa học |
-| `training.reviewer` | `COURSE_REVIEW` | Không duyệt bản nội dung do chính mình tạo |
-| `training.tenant-admin` | `TENANT_USER_MANAGE` | Tenant đích thuộc phạm vi assignment |
+| `training.instructor` | `COURSE_EDIT_ASSIGNED` | Subject is assigned to the course |
+| `training.reviewer` | `COURSE_REVIEW` | Cannot approve content created by oneself |
+| `training.tenant-admin` | `TENANT_USER_MANAGE` | Target tenant is within assignment scope |
 
-Mã giả cho yêu cầu sửa khóa học:
+Pseudocode for a course-edit request:
 
 ```text
 principal = verifyAccessToken(request.token)
@@ -101,25 +101,25 @@ require assignments.isInstructorOf(principal.subjectId, course.id)
 updateCourse(course, requestedChanges)
 ```
 
-Các điều kiện trên được chọn cho tình huống cụ thể. Không có quy tắc chung rằng mọi endpoint luôn phải kiểm tra cả role lẫn scope; mỗi API cần công bố chính sách phù hợp với mô hình token và nghiệp vụ của mình.
+These conditions were chosen for this specific scenario. There is no universal rule that every endpoint must check both roles and scopes; each API must publish policies matching its token model and business logic.
 
-Khi ánh xạ, nên quy định rõ:
+When mapping, specify clearly:
 
-- Role nào được chấp nhận từ từng kết nối và trong phạm vi tài nguyên nào.
-- Kiểu dữ liệu, tên claim, phân biệt hoa thường và cách xử lý dữ liệu sai schema.
-- Role không được nhận biết không sinh thêm quyền.
-- Thiếu role không thỏa mãn chính sách yêu cầu role đó; không tự thay bằng role mặc định có đặc quyền.
-- Role hierarchy và quy tắc xung đột, nếu có, phải được định nghĩa rõ; không suy từ thứ tự phần tử trong mảng.
+- Which roles are accepted from each connection and for which resource scope.
+- Data type, claim name, case sensitivity, and handling for schema violations.
+- Unrecognized roles grant no permissions.
+- Missing roles do not satisfy policies requiring that role; never substitute a privileged default role.
+- Role hierarchy and conflict rules, if any, must be explicitly defined; never infer them from array order.
 
-Nếu một endpoint chỉ yêu cầu xác thực và cho người dùng xem hồ sơ của chính mình, việc không có role claim có thể vẫn phù hợp với hợp đồng. Phải phân biệt token không hợp lệ với token hợp lệ nhưng thiếu quyền cho thao tác đang yêu cầu.
+If an endpoint only requires authentication and lets users view their own profile, having no role claim can still conform to the contract. Distinguish invalid tokens from valid tokens lacking permission for the requested action.
 
-## 6. Phạm vi ứng dụng và tenant
+## 6. Application Scope and Tenant Boundaries
 
-Giả sử một người là quản trị viên của tenant A nhưng chỉ là học viên ở tenant B. Một token chỉ ghi `roles: ["admin"]` mà không có hợp đồng phạm vi rõ ràng dễ dẫn tới việc cấp quyền quá rộng.
+Suppose a user is an administrator of tenant A but only a learner in tenant B. A token stating only `roles: ["admin"]` without a clear scoping contract easily leads to overly broad access.
 
-Thiết kế có thể cấp token cho ngữ cảnh tenant đang hoạt động, hoặc để API tra assignment theo tenant. Dù chọn cách nào, cần ràng buộc role với tài nguyên và miền quản trị phù hợp.
+A design may issue tokens scoped to the active tenant context, or have the API look up assignments per tenant. Either way, bind roles to the appropriate resources and administrative domain.
 
-Ví dụ yêu cầu:
+Example request:
 
 ```http
 DELETE /tenants/tenant-b/users/user-99 HTTP/1.1
@@ -127,90 +127,90 @@ Host: api.training.example.org
 Authorization: Bearer <access-token>
 ```
 
-Trong chính sách minh họa, nếu token xác lập role quản trị cho tenant A, đổi đường dẫn thành tenant B không làm assignment tự chuyển theo. API phải kiểm tra tenant của tài nguyên và phạm vi quyền, thay vì chỉ nhìn `hasRole("admin")`.
+In the illustrative policy, if the token establishes an admin role for tenant A, changing the URL path to tenant B does not transfer the assignment. The API must verify the resource's tenant and permission scope, rather than merely checking `hasRole("admin")`.
 
-Claim `tenant_id` cũng cần có ngữ nghĩa được tin cậy: ai được phát hành nó, nó đại diện tenant nào và quan hệ với role ra sao. Một claim đã ký không làm mọi cách diễn giải tùy ý của ứng dụng trở nên đúng.
+The `tenant_id` claim must also have trusted semantics: who may issue it, which tenant it represents, and how it relates to roles. A signed claim does not make arbitrary application interpretations correct.
 
-Không tự động gộp vai trò cùng tên từ nhà cung cấp bên ngoài với vai trò đặc quyền nội bộ. Ví dụ, role `admin` do đối tác dùng để quản lý hồ sơ của họ không nên được ánh xạ thẳng thành quản trị viên nền tảng đào tạo.
+Do not automatically equate identically named roles from external providers with internal privileged roles. For example, an `admin` role used by a partner to manage their own profiles should not map directly to training platform administrator.
 
-## 7. Liên hệ với Spring Security
+## 7. Connection to Spring Security
 
-Trong Spring Security Resource Server, việc ánh xạ claims thành `GrantedAuthority` là bước có thể cấu hình. Tài liệu hướng dẫn `JwtGrantedAuthoritiesConverter` để chọn claim và tiền tố authority, cũng như kết hợp converter khi cần đọc nhiều nguồn. Xem [Spring Security: JWT, cấu hình authority](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html).
+In Spring Security Resource Server, mapping claims into `GrantedAuthority` is a configurable step. Documentation describes `JwtGrantedAuthoritiesConverter` for choosing the claim and authority prefix, as well as combining converters when reading multiple sources. See [Spring Security: JWT, configuring authorities](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html).
 
-Với một hợp đồng minh họa, có thể giữ hai nhóm tên riêng:
+With an illustrative contract, two distinct name groups can be maintained:
 
 ```text
 scope "courses:write"        -> SCOPE_courses:write
 role  "training.instructor"  -> ROLE_training.instructor
 ```
 
-Ứng dụng cần cấu hình ánh xạ tương ứng. Không giả định chỉ cần token có claim `roles` là framework tự hiểu đúng mọi role của sản phẩm phát hành token.
+The application must configure the corresponding mapping. Do not assume that merely having a `roles` claim in a token causes the framework to understand every issuer's roles automatically.
 
-Sự nhất quán giữa authority thực tế và điều kiện kiểm tra rất quan trọng. Nếu converter tạo `ROLE_training.instructor` nhưng chính sách lại tìm `ROLE_INSTRUCTOR`, người dùng có thể bị từ chối dù token hợp lệ. Chiều ngược lại, converter tự biến mọi chuỗi từ claim tùy ý thành authority quản trị có thể mở quyền quá rộng.
+Consistency between actual authorities and check conditions is critical. If a converter produces `ROLE_training.instructor` while policy checks `ROLE_INSTRUCTOR`, users may be denied despite valid tokens. Conversely, a converter turning every string from an arbitrary claim into admin authorities can over-grant privileges.
 
-Ánh xạ authority không thay thế bước xác minh JWT, và điều kiện role ở endpoint không thay thế kiểm tra quyền trên đối tượng nghiệp vụ.
+Authority mapping does not replace JWT verification, and endpoint role checks do not replace object-level business authorization.
 
-## 8. Role trong token là thông tin tại một thời điểm
+## 8. Roles in a Token Are Point-in-Time Information
 
-Giả sử AS phát hành JWT có role giảng viên lúc 09:00. Đến 09:05, người dùng bị gỡ role. Nếu API chỉ xác minh JWT cục bộ và không có cơ chế kiểm tra thay đổi trạng thái, token đã phát hành vẫn có thể được chấp nhận đến khi hết hạn.
+Suppose the AS issues a JWT with the instructor role at 09:00. At 09:05, the user's role is removed. If the API only validates JWTs locally and lacks state-change checks, the issued token may remain accepted until expiration.
 
-Một timeline minh họa:
+An illustrative timeline:
 
-| Thời điểm | Trạng thái |
+| Time | State |
 |---|---|
-| 09:00 | Token T1 được cấp với role giảng viên |
-| 09:05 | Assignment giảng viên bị gỡ ở nguồn quản lý |
-| 09:06 | API chỉ nhìn T1 có thể vẫn thấy role cũ |
-| Khi T1 hết hiệu lực hoặc cơ chế thu hồi được áp dụng | Quyền theo T1 không còn được chấp nhận |
+| 09:00 | Token T1 issued with instructor role |
+| 09:05 | Instructor assignment removed in management source |
+| 09:06 | API inspecting only T1 may still see the old role |
+| When T1 expires or revocation applies | Permissions under T1 are no longer accepted |
 
-Những lựa chọn thiết kế cần đánh giá gồm token thời hạn ngắn, introspection phản ánh trạng thái hiện tại, kiểm tra assignment trực tuyến cho thao tác nhạy cảm, hoặc cơ chế vô hiệu hóa token/phiên được hệ thống hỗ trợ. Mỗi lựa chọn có đánh đổi về tải, độ trễ và thời gian thu hồi thực tế.
+Design options to evaluate include short-lived tokens, introspection reflecting current state, online assignment checks for sensitive actions, or system-supported token/session invalidation mechanisms. Each option involves trade-offs in load, latency, and effective revocation window.
 
-Không mặc định introspection luôn tính lại role từ nguồn mới nhất; điều đó còn phụ thuộc cách AS triển khai. Nếu kết quả được cache, cần tính cả thời gian cache vào mục tiêu thu hồi quyền.
+Do not assume introspection always recomputes roles from the freshest source; that depends on how the AS implements it. If results are cached, include cache duration in the revocation latency target.
 
-Với offboarding, quy trình cần bao quát assignment, token, khả năng cấp token tiếp theo và phiên ứng dụng. Chỉ ẩn nút trên giao diện hoặc gỡ role ở một bảng mà API không đọc chưa đủ để chứng minh quyền đã bị thu hồi tại mọi điểm thực thi.
+For offboarding, processes must cover assignments, tokens, subsequent token issuance capability, and application sessions. Merely hiding UI buttons or removing a role from a table the API does not read is not enough to prove permissions were revoked at every enforcement point.
 
-## 9. Role đặc quyền cần điều kiện bổ sung
+## 9. Privileged Roles Require Additional Conditions
 
-Role quản trị là một đầu vào của chính sách, không phải bằng chứng về độ mới của xác thực hay mức đảm bảo danh tính. Trong một thiết kế quản trị có kiểm soát, ứng dụng có thể yêu cầu thêm:
+An administrative role is a policy input, not proof of authentication freshness or identity assurance level. In a controlled administrative design, an application may additionally require:
 
-- Assignment có thời hạn và được phê duyệt cho đúng tenant.
-- Xác thực tăng cường theo chính sách của tác vụ nhạy cảm.
-- Tách người yêu cầu với người phê duyệt.
-- Kiểm tra trạng thái trực tuyến trước khi thay đổi quyền người khác.
-- Nhật ký quyết định gồm chủ thể, kết nối tin cậy, tenant, thao tác, tài nguyên, chính sách và kết quả.
+- Time-bounded and approved assignments for the specific tenant.
+- Step-up authentication per policy for sensitive tasks.
+- Separation between requester and approver.
+- Online status checks before altering others' permissions.
+- Decision logs capturing subject, trusted connection, tenant, action, resource, policy, and outcome.
 
-Không suy ra MFA chỉ từ tên role hoặc một claim tùy ý do client gửi. Nếu chính sách cần mức đảm bảo xác thực, phải dùng tín hiệu được xác minh và cách diễn giải đã thống nhất với bên xác thực.
+Never infer MFA merely from a role name or an arbitrary client-sent claim. If policy requires authentication assurance, use verified signals and interpretations agreed upon with the authentication provider.
 
-Hạn chế đưa quá nhiều role nội bộ vào token. Chỉ phát hành thông tin cần cho bên nhận, tránh lộ cấu trúc tổ chức hoặc các assignment không liên quan. Nhật ký vận hành cũng không nên lưu toàn bộ access token chỉ để chứng minh đã thấy role nào.
+Avoid putting excessive internal roles into tokens. Issue only information needed by the recipient, avoiding exposure of organizational structure or unrelated assignments. Operational logs should also avoid storing full access tokens just to prove which roles were observed.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hậu quả có thể xảy ra | Hướng thiết kế phù hợp |
+| Mistake | Potential consequence | Proper design approach |
 |---|---|---|
-| Decode JWT rồi tin roles ngay | Chấp nhận payload giả hoặc token sai ngữ cảnh | Xác minh token trước khi ánh xạ |
-| Coi mọi `admin` là cùng một quyền | Role ở ứng dụng/issuer khác thành quyền nội bộ | Ánh xạ theo kết nối và tài nguyên đích |
-| Kiểm tra role mà bỏ tenant | Truy cập chéo miền quản trị | Ràng buộc assignment với tenant/tài nguyên |
-| Tự động gộp group thành role | Cấp quyền từ quan hệ thành viên không phù hợp | Dùng quy tắc ánh xạ được kiểm soát |
-| Chỉ kiểm tra ở giao diện | Gọi trực tiếp API để vượt hạn chế | Thực thi tại mọi điểm truy cập phía máy chủ |
-| Gỡ role nhưng không xét token cũ | Đặc quyền tồn tại lâu hơn dự kiến | Đo và thiết kế thời gian thu hồi thực tế |
-| Có role thì bỏ qua quyền trên đối tượng | Giảng viên sửa khóa không được phân công | Kết hợp RBAC với điều kiện tài nguyên |
+| Decode JWT and immediately trust roles | Accepts forged payloads or wrong-context tokens | Validate token before mapping |
+| Treat every `admin` as the same privilege | Role from another app/issuer becomes internal privilege | Map per connection and target resource |
+| Check role while ignoring tenant | Cross-tenant administrative access | Bind assignments to tenant/resource |
+| Automatically turn groups into roles | Grants privileges from inappropriate memberships | Use controlled mapping rules |
+| Check only in the UI | Direct API calls bypass restrictions | Enforce at all server-side access points |
+| Remove role without accounting for old tokens | Privileges persist longer than intended | Measure and design effective revocation window |
+| Bypass object-level permissions when role matches | Instructor edits unassigned courses | Combine RBAC with resource conditions |
 
-## 11. Tự kiểm tra bằng tình huống
+## 11. Scenario Self-Check
 
-**Người dùng có role giảng viên, scope ghi khóa học, nhưng không được phân công vào khóa cần sửa. Có cho phép không?**
+**A user has the instructor role and course-write scope, but is not assigned to the course being edited. Should it be allowed?**
 
-Theo chính sách minh họa, không. Role và scope thỏa điều kiện ở cấp ứng dụng nhưng chưa thỏa quan hệ với khóa học cụ thể.
+Under the illustrative policy, no. Role and scope satisfy application-level conditions, but not the relationship to the specific course.
 
-**Một token hợp lệ do issuer được tin cậy cấp cho API khác chứa role `admin`. Có dùng tại API đào tạo không?**
+**A valid token issued by a trusted issuer for a different API contains the `admin` role. Can it be used at the training API?**
 
-Không thể cấp quyền chỉ dựa vào role. Token phải dành cho API này và thỏa đúng hợp đồng xác minh, ánh xạ và chính sách của nó.
+Access cannot be granted based on the role alone. The token must be intended for this API and satisfy its verification, mapping, and policy contracts.
 
-**Token có `roles` nhưng không có người dùng tương tác có bất thường không?**
+**Is a token with `roles` but no interactive user unusual?**
 
-Không nhất thiết. Một workload có thể được cấp application role hoặc permission theo mô hình của nhà cung cấp. API cần phân biệt chính sách dành cho workload với thao tác yêu cầu ngữ cảnh người dùng.
+Not necessarily. A workload can be granted application roles or permissions depending on the vendor's model. The API must distinguish workload policies from operations requiring user context.
 
-**Một role bị gỡ lúc 09:05 nhưng token cũ còn thời hạn. Bằng chứng nào cho thấy quyền đã hết?**
+**A role was removed at 09:05, yet an old token remains unexpired. What evidence shows the permission is gone?**
 
-Cần kiểm tra hành vi tại điểm thực thi: token cũ có bị từ chối cho thao tác đó không, nhờ cơ chế nào và sau bao lâu. Trạng thái assignment mới tại nguồn quản lý không tự chứng minh mọi API đã áp dụng thay đổi.
+Behavior must be verified at the enforcement point: whether the old token is rejected for that operation, via which mechanism, and after how long. New assignment state in the management source does not by itself prove every API has applied the change.
 
-Một role claim hữu ích khi nó có nguồn tin cậy, phạm vi rõ ràng và quy tắc ánh xạ nhất quán. Quyết định cuối cùng vẫn cần gắn chủ thể với đúng thao tác, đúng tài nguyên, đúng tenant và trạng thái quyền hiện tại theo chính sách hệ thống.
+A role claim is useful when it has a trusted source, clear scope, and consistent mapping rules. Final decisions must still tie the subject to the right operation, right resource, right tenant, and current permission state per system policy.

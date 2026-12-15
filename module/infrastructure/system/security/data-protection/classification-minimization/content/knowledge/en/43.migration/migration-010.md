@@ -1,10 +1,10 @@
-# Delete legacy source — Xóa nguồn dữ liệu cũ an toàn sau migration và cutover
+# Delete legacy source — Safely Deleting Legacy Data Sources After Migration and Cutover
 
-## 1. Delete legacy source là gì và vì sao không chỉ là lệnh DELETE?
+## 1. What is deleting a legacy source, and why is it not just a DELETE command?
 
-**Delete legacy source** là giai đoạn quản trị và kỹ thuật nhằm **ngừng sử dụng, cô lập, xử lý theo retention và xác minh việc loại bỏ nguồn dữ liệu cũ** sau khi dữ liệu và các chức năng đã được chuyển sang kiến trúc mới một cách được phê duyệt. Mục tiêu không phải “xóa càng nhanh càng tốt”, mà là **không giữ bản sao không còn cần thiết**, không tạo rủi ro truy cập trái phép, không hồi sinh dữ liệu đã xóa và không phá vỡ nghĩa vụ pháp lý, kiểm toán hoặc khả năng phục hồi.
+**Deleting a legacy source** is the governance and engineering phase for **retiring from use, isolating, handling per retention rules, and verifying the removal of old data sources** after data and capabilities have migrated to an approved target architecture. The goal is not "delete as fast as possible", but rather **avoiding keeping unneeded copies**, eliminating unauthorized access paths, preventing resurrection of deleted data, and avoiding breaking legal, audit, or recovery obligations.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, nhiệm vụ này là phép thử tổng hợp của **data inventory, classification, processing purpose, label propagation, masking, access minimization, retention, deletion, backups, logs, test data và data-copy lifecycle**. Một migration thành công về chức năng vẫn có thể thất bại về bảo vệ dữ liệu nếu database cũ còn mở quyền, dashboard cũ đọc raw PII hoặc bản sao QA từ nguồn cũ được giữ vô hạn.
+Within module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, this task synthesizes **data inventory, classification, processing purpose, label propagation, masking, access minimization, retention, deletion, backups, logs, test data, and data-copy lifecycles**. A functionally successful migration can still fail data protection if an old database stays permissive, old dashboards still read raw PII, or QA clones sourced from legacy live forever.
 
 ~~~text
 Legacy system ── migration ──> New system of record
@@ -22,95 +22,95 @@ Delete legacy source?
   Requires: scoped plan + evidence + approved disposal + verification
 ~~~
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **read-only freeze**, **cutover**, **decommission**, **logical delete**, **physical deletion**, **crypto-erasure**, **archive** và **retention hold**.
-2. Lập inventory nguồn legacy, dependencies, data categories, tenants và copies.
-3. Thiết kế **deletion readiness gates** dựa trên migration verification và business ownership.
-4. Xác định đúng hệ thống nào là source of truth sau cutover, xử lý CDC/dual-write và replay.
-5. Tạo kế hoạch xử lý nguồn cũ tương ứng classification, purpose, legal/records retention và recovery requirements.
-6. Phân biệt xóa một dataset, một tenant, một subject và toàn bộ legacy platform.
-7. Tạo workflow phê duyệt và thực thi theo lô, có safeguards và bằng chứng.
-8. Xác minh xóa qua DB/object storage/cloud/SaaS theo semantics của từng provider.
-9. Quản lý backups, point-in-time restore, immutable archives, downstream vendors và copies chưa xác minh.
-10. Ngăn data resurrection trong restore, rollback và các pipeline import cũ.
-11. Đo decommission progress bằng metrics có scope và coverage.
-12. Thiết kế testing, incident/runbook và case study migration nhiều tenants.
+1. Distinguish **read-only freeze**, **cutover**, **decommission**, **logical delete**, **physical deletion**, **crypto-erasure**, **archive**, and **retention hold**.
+2. Inventory legacy sources, dependencies, data categories, tenants, and copies.
+3. Design **deletion readiness gates** anchored in migration verification and business ownership.
+4. Identify the authoritative source of truth post-cutover and handle CDC/dual-writes and replays.
+5. Build a legacy source disposition plan aligned with classification, purpose, legal/records retention, and recovery needs.
+6. Distinguish deleting one dataset, one tenant, one subject, and an entire legacy platform.
+7. Establish batch approval and execution workflows with safeguards and evidence.
+8. Verify deletion across DB/object storage/cloud/SaaS per each provider's semantics.
+9. Govern backups, point-in-time restores, immutable archives, downstream vendors, and unverified copies.
+10. Prevent data resurrection across restores, rollbacks, and legacy import pipelines.
+11. Measure decommission progress via scoped and coverage-aware metrics.
+12. Design tests, incident/runbooks, and a multi-tenant migration case study.
 
-### 1.2. Bốn câu hỏi quyết định
+### 1.2. Four core decision questions
 
-Trước khi xóa bất cứ thứ gì, trả lời được:
+Before deleting anything, answer:
 
-- **Xóa cái gì?** Source resource/dataset/version/tenant/field/subject nào và ở môi trường nào?
-- **Tại sao được xóa?** Mục đích đã kết thúc? Target đã thay thế? Retention đủ điều kiện? Có hold hoặc ngoại lệ nào?
-- **Có thể xóa lúc này không?** Data completeness/quality, downstream dependencies, cutover và recovery plan đã được kiểm chứng chưa?
-- **Làm sao biết đã xóa?** Provider receipts, application-level checks, versions/replicas, retries và copy registry hỗ trợ kết luận nào?
+- **What is being deleted?** Which source resource/dataset/version/tenant/field/subject, and in which environment?
+- **Why may it be deleted?** Has the purpose ended? Has target replaced it? Is retention eligible? Are any holds or exceptions active?
+- **Can it be deleted now?** Have data completeness/quality, downstream dependencies, cutover, and recovery plans been verified?
+- **How do we know it is deleted?** Which conclusions do provider receipts, application checks, versions/replicas, retries, and copy registries actually support?
 
-### 1.3. Xóa ít dữ liệu không đồng nghĩa với xóa đúng
+### 1.3. Deleting less data does not mean deleting inaccurately
 
-Nếu legacy database còn giữ 1% records theo hold hợp lệ, **không nên ghi tất cả đã xóa**. Nếu xóa toàn bộ dataset làm mất bằng chứng kiểm toán bắt buộc hoặc làm hỏng recovery, đó là sai. Ngược lại, giữ toàn bộ legacy database mở cho mọi support staff “để phòng khi cần” có thể vi phạm minimization và purpose limitation dù chưa có incident.
+If a legacy database retains 1% of records under a valid hold, **do not report everything deleted**. Deleting an entire dataset that destroys mandatory audit evidence or breaks recovery is wrong. Conversely, leaving the entire legacy database open to all support staff "just in case" can breach minimization and purpose limitation even without an incident.
 
-## 2. Phân biệt các trạng thái của legacy source
+## 2. Distinguishing legacy source states
 
-Một source có thể không phục vụ traffic nhưng vẫn đang lưu đầy đủ dữ liệu. Cần tách trạng thái vận hành, quyền truy cập, retention và deletion assurance.
+A source may stop serving traffic while still holding all of its data. Separate operational status, access privileges, retention, and deletion assurance.
 
-| Trạng thái | Ý nghĩa | Dữ liệu còn? | Điều không được suy |
+| State | Meaning | Data still present? | What must not be inferred |
 |---|---|---|---|
-| `ACTIVE_WRITABLE` | Legacy nhận ghi và/hoặc đọc | Có | Không thể tự xóa |
-| `READ_ONLY_FROZEN` | Không nhận ghi mới theo phạm vi | Có | Không đồng nghĩa cutover hoàn tất |
-| `CUTOVER_COMPLETED` | Traffic chính chuyển tới target | Có thể | Không có nghĩa consumers cũ đã tắt |
-| `RESTRICTED_FOR_VALIDATION` | Giới hạn quyền để đối soát | Có | Không phải bản đã xóa |
-| `RETAINED_WITH_REASON` | Cần giữ theo policy/hold/DR | Có | Không được báo đã loại bỏ |
-| `DECOMMISSION_APPROVED` | Đủ điều kiện bắt đầu quy trình | Có | Approval chưa là execution |
-| `DELETION_REQUESTED` | Job/lệnh xử lý đã gửi | Có thể | Không phải completed |
-| `PROVIDER_ACKNOWLEDGED` | Provider nhận/xử lý yêu cầu | Có thể | Không phải mọi bản vật lý đã mất |
-| `LOGICALLY_UNAVAILABLE_VERIFIED` | Không còn phục vụ qua path kiểm | Có thể có versions | Không phải physical purge |
-| `COPIES_RECONCILIATION_PENDING` | Còn backup/vendor/version scope | Có thể | Không claim zero copies |
-| `VERIFIED_DISPOSED_FOR_SCOPE` | Đã có bằng chứng đúng target/scope | Theo contract | Không chứng minh toàn vũ trụ không còn data |
-| `UNKNOWN` | Thiếu evidence/sensor | Không rõ | Không coi là deleted |
+| `ACTIVE_WRITABLE` | Legacy accepts writes and/or reads | Yes | Cannot be deleted directly |
+| `READ_ONLY_FROZEN` | No new writes within scope | Yes | Does not mean cutover is complete |
+| `CUTOVER_COMPLETED` | Primary traffic shifted to target | Possibly | Does not mean old consumers stopped |
+| `RESTRICTED_FOR_VALIDATION` | Access restricted for reconciliation | Yes | Not a deleted state |
+| `RETAINED_WITH_REASON` | Must remain per policy/hold/DR | Yes | Must not report removed |
+| `DECOMMISSION_APPROVED` | Eligible to start procedure | Yes | Approval is not execution |
+| `DELETION_REQUESTED` | Disposal job/command issued | Possibly | Not completed |
+| `PROVIDER_ACKNOWLEDGED` | Provider accepted/is processing request | Possibly | Not every physical copy is gone |
+| `LOGICALLY_UNAVAILABLE_VERIFIED` | No longer served via tested paths | Versions may remain | Not physical purge |
+| `COPIES_RECONCILIATION_PENDING` | Backups/vendors/versions still in scope | Possibly | Do not claim zero copies |
+| `VERIFIED_DISPOSED_FOR_SCOPE` | Evidence verified for target/scope | Per contract | Does not prove universe-wide erasure |
+| `UNKNOWN` | Missing evidence/sensors | Unclear | Never treat as deleted |
 
-### 2.1. Decommission khác destruction
+### 2.1. Decommission differs from destruction
 
-Decommission có thể gồm tắt endpoint, thu hồi IAM, giải phóng compute, ngừng billing hoặc chuyển sang archive restricted. Destruction hoặc disposal là hành động riêng theo medium/provider/retention. Một DB instance bị stopped có thể vẫn có storage volumes và snapshots.
+Decommissioning can include shutting down endpoints, revoking IAM, releasing compute, stopping billing, or transitioning to a restricted archive. Destruction or disposal is a separate operation per medium/provider/retention. A stopped DB instance may still carry storage volumes and snapshots.
 
-### 2.2. Logical deletion khác physical removal
+### 2.2. Logical deletion differs from physical removal
 
-Một row bị soft delete, một object có delete marker hoặc một SaaS record nằm trong recycle bin có thể vẫn tồn tại. Thời hạn provider purge, backup immutability và khả năng restore phụ thuộc công nghệ. Cần định nghĩa chính xác **scope verified**: application visibility, object versions, backups hay cryptographic keys.
+A soft-deleted row, an object with a delete marker, or a SaaS record in a recycle bin can still persist. Provider purge timelines, backup immutability, and restorability vary by technology. Define the exact **verified scope**: application visibility, object versions, backups, or cryptographic keys.
 
-### 2.3. Delete đúng không luôn là xóa toàn bộ
+### 2.3. Proper deletion is not always total deletion
 
-Một shared database chứa tenants A/B có thể phải giữ B theo contract trong khi A đã di chuyển xong. Có thể cần xóa/chuyển một schema, partition hoặc tập rows đã review, không drop cả cluster.
+A shared database holding tenants A and B may require retaining B per contract after A completes migration. You may need to delete or move an approved schema, partition, or row subset rather than dropping the entire cluster.
 
-### 2.4. Retention exception không phải miễn kiểm soát
+### 2.4. Retention exceptions do not waive controls
 
-Nguồn cũ được giữ theo legal hold/records obligation vẫn cần **least privilege, audit, encryption, review date và access isolation**. Nhãn “archive” không cấp phép dùng dữ liệu đó cho analytics/AI hay QA ngoài mục đích.
+A legacy source retained under a legal hold or records obligation still requires **least privilege, auditing, encryption, a review date, and access isolation**. An "archive" label never permits secondary analytics/AI or QA usage outside its purpose.
 
-## 3. Ranh giới giữa migration success và deletion readiness
+## 3. Boundary between migration success and deletion readiness
 
-### 3.1. Migration success có nhiều tầng
+### 3.1. Migration success has multiple layers
 
-Một ứng dụng mới nhận được login và trả HTTP 200 chưa chứng minh mọi records, constraints, business rules, downstream integrations và dữ liệu bị hạn chế theo purpose đã chuyển đúng.
+A new application accepting logins and returning HTTP 200 does not prove all records, constraints, business rules, downstream integrations, and purpose-restricted data transferred accurately.
 
-| Tầng xác minh | Câu hỏi |
+| Verification layer | Question |
 |---|---|
-| Structural | Schema, fields, types, constraints, indexes có đúng? |
-| Completeness | Dữ liệu bắt buộc có đủ theo source population đã xác định? |
-| Accuracy | Giá trị/relationships có tương đương ở phạm vi được chuyển? |
-| Authorization | Roles, tenants, row/field permissions đã áp đúng? |
-| Semantics | Timezone, locale, null, soft-delete, state transitions đúng? |
-| Retention | Age/holds/deletion policies được ánh xạ? |
-| Integrations | Search, BI, events, vendor connectors, exports hoạt động? |
-| Operations | Backup, restore, observability, incident response, SLO đạt? |
-| Security/privacy | Masking, data minimization, logs, recipient rules đúng? |
-| Audit/evidence | Migration decisions, versions, exceptions traceable? |
+| Structural | Are schemas, fields, types, constraints, and indexes accurate? |
+| Completeness | Is required data complete relative to the defined source population? |
+| Accuracy | Are values and relationships equivalent within the migrated scope? |
+| Authorization | Are roles, tenants, and row/field permissions enforced properly? |
+| Semantics | Are timezones, locales, nulls, soft-deletes, and state transitions accurate? |
+| Retention | Are ages, holds, and deletion policies mapped? |
+| Integrations | Are search, BI, events, vendor connectors, and exports working? |
+| Operations | Are backups, restores, observability, incident response, and SLOs met? |
+| Security/privacy | Are masking, minimization, logs, and recipient rules enforced? |
+| Audit/evidence | Are migration decisions, versions, and exceptions traceable? |
 
-### 3.2. Deletion readiness là điều kiện nghiêm ngặt hơn “đã chạy ổn”
+### 3.2. Deletion readiness is stricter than "running smoothly"
 
-Một migration có thể đủ để **cutover** nhưng chưa đủ để **xóa nguồn cũ**. Ví dụ cần thêm thời gian kiểm đúng một kỳ đối soát tài chính, có legacy reports chưa chuyển hoặc giữ snapshot theo nghĩa vụ hợp lệ. Cần gate độc lập cho deletion.
+A migration may be ready for **cutover** while not yet ready to **delete the legacy source**—for instance, awaiting a financial reconciliation period, unmigrated legacy reports, or valid snapshot holds. Enforce an independent gate for deletion.
 
-### 3.3. Một quyết định điển hình
+### 3.3. A typical decision
 
 ~~~text
 Target serves application traffic: YES
@@ -122,39 +122,39 @@ Decision: RESTRICT legacy source; retain scoped records/backup under hold.
 Do not claim full legacy deletion.
 ~~~
 
-### 3.4. Việc không chắc chắn phải có owner
+### 3.4. Uncertainty requires an owner
 
-Nếu một downstream report chưa xác minh hoặc một vendor chưa xác nhận dữ liệu đang đọc từ đâu, trạng thái là `BLOCKED_PENDING_EVIDENCE`. Không tự gán “không ai dùng nữa” chỉ vì service monitoring im lặng trong vài giờ.
+If a downstream report stays unverified or a vendor has not confirmed where it reads data from, mark `BLOCKED_PENDING_EVIDENCE`. Never assume "nobody uses it anymore" because service monitoring looked quiet for a few hours.
 
-## 4. Data inventory trước khi xóa nguồn cũ
+## 4. Data inventory before deleting a legacy source
 
-### 4.1. Không chỉ liệt kê tables
+### 4.1. Do not list only tables
 
-Inventory cần bao gồm datasets, partitions, schemas, file shares, blob/object stores, caches, queues, snapshots, log stores, search indexes, BI extracts, local datasets, integration exports và vendor copies có lineage từ source legacy.
+Inventories must cover datasets, partitions, schemas, file shares, blob/object stores, caches, queues, snapshots, log stores, search indexes, BI extracts, local datasets, integration exports, and vendor copies tracing lineage from the legacy source.
 
-### 4.2. Metadata tối thiểu của một data asset
+### 4.2. Minimum metadata for a data asset
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `legacy_asset_ref` | Định danh ổn định tài sản cũ |
-| `source_system_ref` | Hệ legacy/account/region |
-| `target_asset_ref` | Mapping sang target |
-| `tenant_scope_ref` | Những tenants có mặt |
-| `classification` | Mức nhạy cảm thực tế |
+| `legacy_asset_ref` | Stable identifier of the old asset |
+| `source_system_ref` | Legacy system/account/region |
+| `target_asset_ref` | Mapping to target |
+| `tenant_scope_ref` | Tenants present |
+| `classification` | Effective sensitivity level |
 | `data_categories` | Identity, contact, transactions, credentials |
-| `purpose_ref` | Mục đích ban đầu và hiện tại |
-| `retention_policy_ref` | Quy tắc giữ/xóa |
-| `legal_hold_ref` | Trạng thái hold nếu có |
-| `owner_ref` | Data/system owner chịu trách nhiệm |
-| `downstream_consumers` | Apps/jobs/vendors/BI đang hoặc từng đọc |
-| `copy_locations` | Nơi có versions/backup/derivatives |
-| `migration_manifest_ref` | Cohort và schema mapping |
-| `verification_state` | Evidence chất lượng transfer |
-| `disposition_state` | Trạng thái xử lý cuối |
-| `last_reconciled_at` | Độ mới inventory |
-| `evidence_ref` | Bằng chứng metadata được bảo vệ |
+| `purpose_ref` | Original and current purposes |
+| `retention_policy_ref` | Retention/deletion rules |
+| `legal_hold_ref` | Hold status if applicable |
+| `owner_ref` | Accountable data/system owner |
+| `downstream_consumers` | Apps/jobs/vendors/BI reading currently or historically |
+| `copy_locations` | Where versions/backups/derivatives reside |
+| `migration_manifest_ref` | Cohort and schema mapping |
+| `verification_state` | Transfer quality evidence |
+| `disposition_state` | Final disposition status |
+| `last_reconciled_at` | Inventory freshness |
+| `evidence_ref` | Protected metadata evidence |
 
-### 4.3. Ví dụ bản ghi inventory
+### 4.3. Example inventory record
 
 ~~~yaml
 legacy_asset:
@@ -185,135 +185,135 @@ legacy_asset:
   evidence_ref: protected/evidence/legacy-customer-profile
 ~~~
 
-IDs trong ví dụ đều không chứa PII thật. Việc registry nói `legal_hold_ref: not_present_after_scoped_review` là **kết quả một bước review có thẩm quyền**, không phải mặc định nếu không tìm thấy hold.
+IDs in the example contain no real PII. `legal_hold_ref: not_present_after_scoped_review` reflects an **authorized review step**, never a default assumption when no hold is spotted.
 
-### 4.4. Data lineage không chấm dứt ở target
+### 4.4. Data lineage does not stop at target
 
-Một legacy customer table có thể đã xuất CSV sang vendor năm trước, có search index riêng hoặc static QA copy. Xóa source không tự xóa những nơi này. Lập **copy graph** và xác định từng target nào thuộc scope disposal, target nào vẫn có purpose/retention hợp lệ.
+A legacy customer table might have exported CSVs to a vendor last year, fed a standalone search index, or seeded a static QA copy. Deleting the source does not erase those copies. Build a **copy graph** and determine which targets fall within disposal scope vs retain valid purposes/retention.
 
-## 5. Classification và policy propagation trong migration
+## 5. Classification and policy propagation in migration
 
-### 5.1. Dữ liệu cũ có thể chưa được phân loại đúng
+### 5.1. Old data may be unclassified or misclassified
 
-Legacy thường có free-text, attachment, extra columns hoặc “misc_blob” chứa PII/secret ngoài schema chính. Nếu chỉ dựa vào tên `legacy_users`, dễ bỏ sót credentials và identifiers. Trước decommission, cần rà classification theo content/provenance được phép và giới hạn chia sẻ evidence.
+Legacy datasets often harbor free text, attachments, extra columns, or "misc_blob" fields holding PII/secrets outside the primary schema. Judging solely from a `legacy_users` table name risks missing credentials and identifiers. Before decommissioning, check classification within authorized content/provenance bounds and restrict evidence sharing.
 
-### 5.2. Không downgrade vì target đã được mask
+### 5.2. Never downgrade because target is masked
 
-Nếu dữ liệu được chuyển qua tokenization, pseudonymization hoặc coarse aggregation, đánh giá lại sensitivity và linkability. Target có thể không cần raw PII; source raw vẫn có risk cao hơn, nhưng không vì target nhìn ẩn tên mà coi mọi derivatives anonymous.
+When data undergoes tokenization, pseudonymization, or coarse aggregation, re-evaluate sensitivity and linkability. Target may not require raw PII; raw source still carries higher risk, yet masked target views do not automatically make all derivatives anonymous.
 
-### 5.3. Xác minh label/retention mapping
+### 5.3. Verifying label/retention mappings
 
-| Source | Target | Điều phải xác minh |
+| Source | Target | What must be verified |
 |---|---|---|
-| `Confidential` contact | Masked support view | Raw source không lọt qua alternative API |
-| `Restricted` identity | Token vault | Mapping, token reversal permissions |
-| Old retention date | Target lifecycle metadata | Không reset retention vô lý |
-| Legal hold marker | New records/hold registry | Không bị bỏ qua khi migrate |
-| Deleted subject tombstone | Target deletion ledger | Không hồi sinh row từ snapshots |
-| Tenant label | Target row-level scope | Không cross-tenant |
-| Raw payment history | Approved aggregate | Không giữ raw vì "report cần" |
-| Vendor-provided private field | New integrations | Purpose/recipient contract rõ |
+| `Confidential` contact | Masked support view | Raw source does not leak via an alternate API |
+| `Restricted` identity | Token vault | Mapping and token reversal permissions |
+| Old retention date | Target lifecycle metadata | Do not reset retention arbitrarily |
+| Legal hold marker | New records/hold registry | Not dropped during migration |
+| Deleted subject tombstone | Target deletion ledger | No row resurrection from snapshots |
+| Tenant label | Target row-level scope | No cross-tenant leaks |
+| Raw payment history | Approved aggregate | Do not retain raw "because a report wants it" |
+| Vendor-provided private field | New integrations | Explicit purpose/recipient contract |
 
-### 5.4. Data classification thay đổi trong migration
+### 5.4. Data classification changes mid-migration
 
-Nếu migration kéo dài, labels có thể được nâng mức trong lúc source still active. Giữ policy versions và watermark; re-evaluate dữ liệu đã copy trước đó. Đừng xóa nguồn khi target đang giữ nhãn lỗi rồi chỉ đến lúc production breach mới phát hiện.
+During long migrations, sensitivity labels may escalate while source stays active. Track policy versions and watermarks; re-evaluate previously copied records. Never delete source while target holds an outdated label only to discover it during a production breach.
 
-### 5.5. Dạy cách xử lý unknown labels
+### 5.5. How to handle unknown labels
 
-Asset chưa phân loại không phải Public. Có thể bị giữ ở restricted inventory/quarantine cho tới review. Điều này có thể chặn deletion readiness nếu một retention obligation chưa xác định.
+Unclassified assets are not Public. Quarantine them in a restricted inventory until reviewed. This can block deletion readiness if a retention obligation remains undetermined.
 
-## 6. Processing purpose, lawful retention và data minimization
+## 6. Processing purpose, lawful retention, and data minimization
 
-### 6.1. Vì sao nguồn cũ không được giữ vô hạn "để phòng khi cần"
+### 6.1. Why legacy sources cannot stay indefinitely "just in case"
 
-Sau cutover, legacy system không còn phục vụ purpose cũ; giữ toàn bộ bản raw "để rollback vĩnh viễn" có thể tạo purpose creep và attack surface. Cần thời hạn rollback có phê duyệt, retention/hard-delete/hold decisions theo data category, và review các mục đích mới nếu muốn dùng source cho analytics/AI.
+Post-cutover, the legacy system no longer serves its old purpose; keeping all raw data "for permanent rollback" invites purpose creep and expands the attack surface. Establish an approved rollback horizon, enforce per-category retention/hard-delete/hold decisions, and review any new purpose before using source for analytics/AI.
 
-### 6.2. Không mọi trường dữ liệu phải được migrate
+### 6.2. Not every field must migrate
 
-Nếu hệ target không cần trường CRM cũ chứa full government ID, organization có thể quyết định **không migrate trường đó**, hoặc xử lý tại source theo nghĩa vụ. Phải phân biệt:
-- **Required migration set**: data cần cho approved target purpose.
-- **Legally retained set**: data cần giữ theo record/hold rule dù không dùng sản phẩm.
-- **Disposition-eligible set**: data không cần giữ sau policy review.
-- **Unknown/unclassified set**: chưa đủ bằng chứng, cần review.
+If target no longer needs an old CRM field storing full government IDs, organizations can decide **not to migrate that field**, or handle it at source per obligations. Separate:
+- **Required migration set**: data needed for the approved target purpose.
+- **Legally retained set**: data retained per records/hold rules even if unused by the product.
+- **Disposition-eligible set**: data unneeded after policy review.
+- **Unknown/unclassified set**: lacking evidence; requires review.
 
-### 6.3. Retention không tự gia hạn sau copy
+### 6.3. Copying does not reset retention clocks
 
-Một record thu từ năm 2020 không tự được giữ thêm nhiều năm vì được sao sang target năm 2026. Bài toán retention date dựa chính sách, mục đích và căn cứ, không chỉ `migrated_at`. Cần test trường hợp migration làm reset `created_at` gây overretention.
+A record collected in 2020 does not gain extra retention years merely by copying to target in 2026. Retention calculations rest on policy, purpose, and legal basis, not `migrated_at`. Test for migration resetting `created_at` and causing over-retention.
 
-### 6.4. Purpose khác nhau ở các bản sao
+### 6.4. Purposes differ across copies
 
-| Copy | Purpose | Điều kiện xử lý |
+| Copy | Purpose | Handling rule |
 |---|---|---|
-| Legacy primary DB | Old operational source | Chấm dứt sau cutover khi đủ gate |
-| New primary DB | Approved operations | Retain needed fields theo policy |
-| Legacy backup | Recovery/hold | Có thể giữ ngắn hạn và hạn quyền |
+| Legacy primary DB | Legacy operational source | Retire post-cutover once gates pass |
+| New primary DB | Approved operations | Retain required fields per policy |
+| Legacy backup | Recovery/hold | Short-term restricted retention as approved |
 | QA clone | Regression testing | Synthetic-first, TTL/approval |
-| BI export | Reporting | Chỉ approved aggregates, expiry |
-| Vendor copy | Contract delivery/support | Confirmation theo agreement |
-| Migration evidence | Audit/integrity | Metadata minimization và retention |
-| Incident forensic copy | Investigation/hold | Restricted scope và legal review |
+| BI export | Reporting | Approved aggregates only, with expiry |
+| Vendor copy | Contract delivery/support | Confirmation per agreement |
+| Migration evidence | Audit/integrity | Metadata minimization and retention |
+| Incident forensic copy | Investigation/hold | Restricted scope and legal review |
 
-### 6.5. Không đơn giản áp “xóa hết” khi có legal hold
+### 6.5. Never blindly "delete all" under a legal hold
 
-Legal hold/records obligations có thể yêu cầu giữ subsets, records hoặc immutable backups. Không cần giữ toàn raw production DB với broad admin access nếu có một archival design được phê duyệt, nhưng việc di chuyển/thay thế hình thức giữ phải qua người có thẩm quyền và bảo toàn required integrity.
+Legal holds/records obligations may require preserving subsets, records, or immutable backups. You do not need to leave an entire raw production DB open to broad admin access if an approved archival design exists, yet altering preservation form requires proper authority and preserving required integrity.
 
-## 7. Dependency discovery: ai còn đọc hoặc ghi vào legacy?
+## 7. Dependency discovery: who still reads or writes to legacy?
 
-### 7.1. Phụ thuộc thường bị bỏ quên
+### 7.1. Commonly overlooked dependencies
 
-- Batch jobs chạy cuối tháng/quý.
+- Month-end/quarter-end batch jobs.
 - Read-only finance/BI dashboards.
-- Embedded SQL trong cron/scripts.
+- Embedded SQL in cron/scripts.
 - CDC connectors/queue bridges.
-- ETL/ELT pipelines và data science notebooks.
-- External vendor webhook/FTP exports.
-- Legacy API route hoặc internal service fallback.
+- ETL/ELT pipelines and data science notebooks.
+- External vendor webhooks/FTP exports.
+- Legacy API routes or internal service fallbacks.
 - Backup/restore automation.
 - Authentication/user lookup caches.
-- Report generators, billing and reconciliation flows.
-- Search indexers và offline sync clients.
-- QA pipelines còn lấy fixtures từ source.
-- Incident investigation hoặc legal discovery paths.
+- Report generators, billing, and reconciliation flows.
+- Search indexers and offline sync clients.
+- QA pipelines still pulling fixtures from source.
+- Incident investigation or legal discovery paths.
 
-### 7.2. Có traffic thấp không đồng nghĩa không còn dependency
+### 7.2. Low traffic does not prove zero dependencies
 
-Một job chỉ chạy một lần mỗi quý có thể không xuất hiện trong 7 ngày monitoring. Dùng owner interviews, code/config inventory được phê duyệt, scheduled-job manifests và access logs trên cửa sổ đủ phù hợp; không suy từ một dashboard "0 queries yesterday".
+A quarterly job will not appear in 7 days of monitoring. Combine owner interviews, approved code/config inventories, scheduled-job manifests, and access logs over an adequate window; never rely solely on a dashboard saying "0 queries yesterday".
 
-### 7.3. Phân loại dependency
+### 7.3. Dependency classification
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `MIGRATED_AND_VERIFIED` | Consumer đã đọc target, có tests |
-| `DECOMMISSIONED_APPROVED` | Consumer không còn cần |
-| `RETAINED_WITH_REASON` | Legacy path còn hợp lệ trong scope |
-| `MIGRATION_PENDING` | Cần chuyển trước khi xóa |
-| `UNKNOWN_OWNER` | Không biết ai sở hữu |
-| `UNOBSERVABLE` | Không đủ logs/quyền để đo |
-| `LEGACY_WRITE_ACTIVE` | Vẫn ghi vào nguồn |
-| `INVALID_UNAUTHORIZED_USE` | Consumer phải bị restrict và xử lý |
+| `MIGRATED_AND_VERIFIED` | Consumer reads target, backed by tests |
+| `DECOMMISSIONED_APPROVED` | Consumer no longer needed |
+| `RETAINED_WITH_REASON` | Legacy path remains valid within scope |
+| `MIGRATION_PENDING` | Must move before deletion |
+| `UNKNOWN_OWNER` | Unassigned owner |
+| `UNOBSERVABLE` | Insufficient logs/permissions to verify |
+| `LEGACY_WRITE_ACTIVE` | Still writing to source |
+| `INVALID_UNAUTHORIZED_USE` | Consumer must be restricted and remediated |
 
-### 7.4. Bằng chứng cho việc “không còn consumer”
+### 7.4. Evidence for "zero remaining consumers"
 
-Không có một bằng chứng duy nhất: cần đối soát service topology, IAM grants, DB query activity, job schedules, vendor integrations, network routes và owner signoffs. Sau cutover có thể **thu hẹp quyền** và quan sát errors từ old consumers trong một interval phê duyệt, nhưng không ngắt chức năng trọng yếu mà chưa có plan.
+No single proof exists: reconcile service topology, IAM grants, DB query activity, job schedules, vendor integrations, network routes, and owner signoffs. Post-cutover, you may **narrow permissions** and watch for errors from old consumers over an approved interval, without abruptly breaking critical workflows lacking a plan.
 
-### 7.5. Không dùng full SQL logs chứa PII để rà consumers
+### 7.5. Do not log full PII-laden SQL just to hunt consumers
 
-Điều tra dependencies bằng query fingerprint, connection/service identity, database name, application name và bounded timestamps. Tránh bật logging raw bind parameters/request bodies và gửi chúng vào SIEM chỉ để tìm script còn truy cập legacy.
+Investigate dependencies using query fingerprints, connection/service identities, database names, application names, and bounded timestamps. Avoid turning on raw bind-parameter/request-body logging into a SIEM merely to spot lingering legacy scripts.
 
-## 8. Cutover, dual-write và CDC: chặn đường hồi sinh dữ liệu
+## 8. Cutover, dual-writes, and CDC: blocking data resurrection paths
 
-### 8.1. Cutover là chuyển source of truth
+### 8.1. Cutover shifts the source of truth
 
-Khi target trở thành authoritative, quyết định rõ:
-- Ai được ghi vào target.
-- Legacy có còn readable trong validation period không.
-- Đường dual-write còn tồn tại tới mốc nào.
-- CDC hướng cũ→mới và mới→cũ sẽ kết thúc thế nào.
-- Có write conflicts hoặc events in flight không.
-- Các consumer được cập nhật endpoint/config/credentials chưa.
-- Rollback policy cho phép quay lại cũ trong thời gian bao lâu.
+Once target becomes authoritative, explicitly decide:
+- Who may write to target.
+- Whether legacy stays readable during validation.
+- Until when dual-write paths remain active.
+- How old->new and new->old CDC flows terminate.
+- Whether write conflicts or in-flight events remain.
+- Whether consumers switched endpoints/configs/credentials.
+- How long rollback policy allows returning to legacy.
 
-### 8.2. Kiểm soát write freeze và watermark
+### 8.2. Controlling write freeze and watermarks
 
 ~~~mermaid
 sequenceDiagram
@@ -333,55 +333,55 @@ sequenceDiagram
   V-->>W: Cutover verified under policy
 ~~~
 
-Đây là **mô hình logic**, không phải thao tác có thể chạy ngay: cách freeze/drain/replicate phụ thuộc database, transaction semantics và migration tooling. Không disable CDC trước khi xác minh checkpoints hoặc còn writers.
+This is a **logical model**, not an immediately executable sequence: freezing/draining/replicating depends on database engine, transaction semantics, and migration tooling. Never disable CDC before confirming checkpoints or active writers stopped.
 
-### 8.3. Dual-write có thể bị lỗi bất đối xứng
+### 8.3. Dual-writes can fail asymmetrically
 
-Nếu application ghi vào target thành công nhưng legacy fail, hoặc ngược lại, dữ liệu có thể phân kỳ. Cần xác định source of truth, reconciliation, retry/idempotency và orphan updates. Đừng quyết định xóa legacy chỉ dựa vào đếm rows bằng nhau một lần.
+If an app writes to target successfully while legacy fails—or vice versa—data diverges. Define source of truth, reconciliation, retries/idempotency, and orphan updates. Never authorize legacy deletion based on a single equal-row-count check.
 
-### 8.4. Replay từ nguồn cũ có thể phục hồi record đã xóa
+### 8.4. Replays from legacy sources can resurrect deleted records
 
-CDC logs, Kafka retained events, dead-letter queues và snapshot restores có thể tái đưa subject đã deleted về target. Thiết kế **deletion tombstone/ledger, monotonic versioning, event watermark và restore gate**. Xóa legacy source cần phối hợp dừng/revoke các reimport paths chứ không chỉ drop bảng.
+CDC logs, retained Kafka events, dead-letter queues, and snapshot restores can re-inject deleted subjects into target. Implement **deletion tombstones/ledgers, monotonic versioning, event watermarks, and restore gates**. Deleting a legacy source requires stopping/revoking re-import paths alongside dropping tables.
 
-### 8.5. Backout window có hạn định
+### 8.5. Backout windows are time-bounded
 
-Rollback còn khả thi nếu nguồn cũ giữ đúng/đủ dữ liệu hoặc có approved restore point. Một khi có irreversible deletion, backout cần alternate recovery method đã review. Quyết định "go/no-go for irreversible disposal" tách biệt hoàn toàn với "go/no-go for production cutover".
+Rollback works only while source remains intact/synced or an approved restore point exists. Once irreversible deletion occurs, backout needs an alternate reviewed recovery method. The "go/no-go for irreversible disposal" decision is entirely separate from "go/no-go for production cutover".
 
-## 9. Verification gate: chứng minh target đủ đúng trước khi disposal
+## 9. Verification gates: proving target is right before disposal
 
-### 9.1. Không dùng một phép đếm đơn giản làm bằng chứng duy nhất
+### 9.1. Never use one simple count as sole proof
 
-`COUNT(*)` bằng nhau không chứng minh keys và values giống nhau; một tập thiếu 100 rows và thừa 100 rows khác vẫn có count bằng nhau. Hash toàn dataset có thể lệch do order/encoding/timestamp không thay đổi bản chất dữ liệu; hoặc hashing PII trực tiếp có thể tạo identifiers linkable trong logs. Dùng **typed comparisons, stable row identity, key coverage, invariants và exception logs được bảo vệ**.
+Equal `COUNT(*)` values do not prove keys and values match; missing 100 rows alongside 100 extra rows gives the same count. Full dataset hashes can fail over inconsequential order/encoding/timestamp differences, or hashing PII directly leaks linkable identifiers into logs. Use **typed comparisons, stable row identities, key coverage, invariants, and protected exception logs**.
 
-### 9.2. Ma trận gate kiểm chứng
+### 9.2. Verification gate matrix
 
-| Gate | Bằng chứng | Nếu không đạt |
+| Gate | Evidence | On failure |
 |---|---|---|
-| Scope approved | Source/tenant/category list đúng | Không xóa |
-| Inventory complete | Known assets/copies và unknowns reviewed | Reconcile |
+| Scope approved | Source/tenant/category list accurate | Do not delete |
+| Inventory complete | Known assets/copies and unknowns reviewed | Reconcile |
 | Data transfer complete | Batch/CDC checkpoints, manifests | Drain/retry |
 | Key coverage | Expected source keys mapped to target | Investigate |
-| Value correctness | Approved field comparisons trên sample/full checks | Fix mapping |
-| Constraints | FK, uniqueness, nullability, enums | Fix migration |
+| Value correctness | Approved field comparisons via samples/full checks | Fix mapping |
+| Constraints | FKs, uniqueness, nullability, enums | Fix migration |
 | Business workflows | Support, billing, analytics, auth | Migrate consumer |
 | Security/privacy | Labels, RLS, masking, retention | Fix policy enforcement |
-| Operational readiness | Backup/restore, monitoring, SLO | Delay disposal |
+| Operational readiness | Backups/restore, monitoring, SLOs | Delay disposal |
 | Rollback disposition | Approved end of backout window | Hold until ready |
 | Legal/records review | Holds, deletion eligibility, archived subsets | Retain appropriately |
-| Downstream dependency | All critical consumers moved/retired | Delay |
+| Downstream dependencies | All critical consumers moved/retired | Delay |
 | Owners/signoffs | Business, data, security, operations | Approval required |
 | Evidence quality | Versioned scoped report and protected artifacts | Re-run |
 
-### 9.3. Tính chất của một gate tốt
+### 9.3. Properties of a sound gate
 
-- **Có thể tái thực thi** trên cùng release/manifest.
-- Có **denominator**: bao nhiêu records/assets/tenants cần kiểm.
-- Có **failure threshold** căn cứ loại dữ liệu, không chọn ngẫu nhiên.
-- Có **owner** xử lý exceptions và approval.
-- Gắn **observation cutoff** để biết thời điểm.
-- Không tạo thêm raw data copies để so sánh nếu có thể kiểm ở protected environment.
+- **Re-executable** over the same release/manifest.
+- Has a **denominator**: how many records/assets/tenants need checking.
+- Has **failure thresholds** grounded in data class, never picked arbitrarily.
+- Has an **owner** handling exceptions and approvals.
+- Attaches an **observation cutoff** for timestamp clarity.
+- Avoids spawning extra raw data copies just to compare if checks can run inside a protected boundary.
 
-### 9.4. Một phương án đối soát mẫu
+### 9.4. Example reconciliation plan
 
 ~~~text
 Source population:
@@ -405,49 +405,48 @@ Decision:
   READY_FOR_POLICY_REVIEW only when required gates pass
 ~~~
 
-### 9.5. Không đánh đồng deletion gate và pháp lý "right to erasure"
+### 9.5. Never equate deletion gates with legal "right to erasure"
 
-Hệ legacy có thể đủ điều kiện decommission nhưng một số records cần giữ theo contract/hold; hoặc có data subject deletion request riêng yêu cầu xử lý ở target và backups theo chính sách. Phải xác định hai workflow và recipients chứ không dùng toàn-system disposal để trả lời mọi quyền cá nhân.
+A legacy system may be ready for decommissioning while certain records stay under contract/hold, or an individual DSAR may require erasure across target and backups per policy. Maintain separate workflows and recipients rather than treating system disposal as a substitute for individual data subject rights.
 
+## 10. Defining deletion scope: platform, dataset, tenant, field, or subject?
 
-## 10. Xác định phạm vi xóa: platform, dataset, tenant, field hay subject?
+### 10.1. Deletion decisions always carry a grain
 
-### 10.1. Một quyết định xóa luôn có grain
-
-| Grain | Ví dụ | Kiểm tra bắt buộc |
+| Grain | Example | Mandatory checks |
 |---|---|---|
-| Whole legacy platform | CRM v1 được thay hoàn toàn | Mọi tenants, integrations, holds, DR |
+| Whole legacy platform | CRM v1 fully replaced | All tenants, integrations, holds, DR |
 | One database/schema | Schema `legacy_support` | Shared tables/functions/permissions |
-| One dataset/collection | Archived customer contacts | Downstream joins/search/index |
-| One tenant | Tenant A đã chuyển xong | No impact on tenant B/shared backups |
+| One dataset/collection | Archived customer contacts | Downstream joins/search/indexes |
+| One tenant | Tenant A finished migrating | Zero impact on tenant B/shared backups |
 | One data category | Legacy government ID field | Applications/retention/indices |
-| One subject | Approved user deletion | All identifiable copies under defined scope |
-| One partition/cohort | Records trước cutoff | Date semantics, holds, FK dependencies |
+| One subject | Approved user deletion | All identifiable copies in defined scope |
+| One partition/cohort | Records before cutoff | Date semantics, holds, FK dependencies |
 | One copy/version | Export object V3, snapshot S42 | Other versions, replicas, link recipients |
-| One external recipient | SaaS contact profiles at vendor X | Contract, subprocessors, receipt scope |
+| One external recipient | SaaS contact profiles at vendor X | Contracts, subprocessors, receipt scope |
 
-Không nói "đã xóa legacy source" nếu chỉ xóa một bảng và database instance/volumes còn chứa các dữ liệu khác. Ngược lại, không drop toàn database khi scope được phép chỉ gồm tenant A.
+Never report "legacy source deleted" if you deleted one table while database instances/volumes retain other data. Equally, never drop a shared database when authorized scope covers tenant A only.
 
-### 10.2. Multi-tenant dữ liệu thường không thể xóa bằng DROP
+### 10.2. Multi-tenant data usually cannot be deleted via DROP
 
-Một bảng `orders` chứa nhiều tenants; các khóa có thể trùng giữa tenants trong hệ cũ. Chỉ xóa tập A cần:
-- Tenant identity từ nguồn đáng tin.
-- Join keys có tenant scope.
-- Foreign keys/cascade side effects được review.
-- Batch manifest đã approve theo tenant.
-- Shared records xử lý theo quyền sở hữu/mục đích.
-- Backup/restore có deletion barrier theo tenant.
-- Tests chứng minh B không bị ảnh hưởng.
+An `orders` table may hold multiple tenants whose legacy IDs collide. Deleting only cohort A requires:
+- Verified tenant identities from trusted sources.
+- Tenant-scoped join keys.
+- Reviewed foreign keys/cascade side effects.
+- Tenant-approved batch manifests.
+- Shared records handled per ownership/purpose.
+- Tenant-scoped backup/restore deletion barriers.
+- Tests proving tenant B remains intact.
 
-### 10.3. Deleted subject và retained legal records có thể giao nhau
+### 10.3. Deleted subjects and retained legal records can overlap
 
-Một người yêu cầu xóa dữ liệu cá nhân có thể vẫn liên quan invoices mà law/contract yêu cầu giữ. Bài toán gồm **data category–purpose–obligation**; không đơn giản xóa mọi row có subject ID hoặc giữ mọi dữ liệu liên quan. Cần authorized privacy/records review.
+A person requesting personal data erasure may be tied to invoices legally/contractually required to remain. Resolve via **data category–purpose–obligation**, rather than blindly deleting every row bearing the subject ID or keeping everything indefinitely. Requires authorized privacy/records review.
 
-### 10.4. Một resource chứa cả data được giữ và data được xóa
+### 10.4. One resource holding both retained and deletable data
 
-Nếu một snapshot chứa cả records hết hạn và records phải hold, không thể purge vật lý cả snapshot mà không làm mất dữ liệu cần giữ. Có thể restrict, rebuild approved archival copy hoặc chờ retention period, tùy khả năng provider và nghĩa vụ. **Decommission service account/access** vẫn có thể hoàn tất trước khi mọi physical copy được xóa.
+If one snapshot holds both expired records and held records, you cannot physically purge the entire snapshot without losing preserved records. You may restrict access, rebuild an approved archival copy, or wait out retention, depending on provider capability and obligations. **Service account/access decommissioning** can still finish before every physical copy expires.
 
-### 10.5. Scope manifest là nền tảng thực thi
+### 10.5. Scope manifests anchor execution
 
 ~~~yaml
 legacy_disposition_scope:
@@ -469,11 +468,11 @@ legacy_disposition_scope:
   raw_records_in_manifest: false
 ~~~
 
-Manifest phải **bất biến hoặc versioned** sau approval. Nếu danh sách files/tables/tenants thay đổi, phải re-evaluate và có approval lại; không tự gộp "mọi thứ trong bucket" khi manifest ban đầu chỉ chứa prefix cụ thể.
+Manifests must be **immutable or versioned** post-approval. If tables/files/tenants change, re-evaluate and re-approve; never sweep "everything in the bucket" under an old prefix manifest.
 
-## 11. Quy trình theo giai đoạn: Restrict → Verify → Dispose → Reconcile
+## 11. Phased workflow: Restrict -> Verify -> Dispose -> Reconcile
 
-### 11.1. Không bắt đầu bằng lệnh xóa
+### 11.1. Never start with a delete command
 
 ~~~mermaid
 flowchart TD
@@ -492,59 +491,59 @@ flowchart TD
   L --> J
 ~~~
 
-### 11.2. Phase 0 — Inventory và xác lập authority
+### 11.2. Phase 0 — Inventory and authority establishment
 
-Phân loại assets/copies, xác định owner, business criticality, data protection obligations và dependency maps. Ghi unknowns. Nếu không biết ai có quyền phê duyệt hoặc còn legacy writer, **không đi tiếp tới irreversible deletion**.
+Classify assets/copies, identify owners, business criticality, data protection obligations, and dependency maps. Record unknowns. If approver authority is unclear or legacy writers remain active, **do not proceed to irreversible deletion**.
 
 ### 11.3. Phase 1 — Cutover/correctness gates
 
-Chứng minh target đủ và đúng theo contract; đóng/redirect consumers, xác minh CDC watermarks và retention policy migration. Đưa các exceptions vào backlog với owner; không ghi pass chỉ vì unit tests hay website hoạt động.
+Prove target meets contractual completeness and accuracy; switch/retire consumers and verify CDC watermarks and retention policy migrations. Log exceptions with owners; never pass based solely on unit tests or a live UI.
 
 ### 11.4. Phase 2 — Restrict source
 
-Sau authorized cutover, chuyển legacy sang read-only hoặc giảm IAM/network access theo deployment architecture; ngăn new writes, unapproved exports và new QA clones. Nếu có law/DR hold, giữ source/copy dưới restricted controls. Không ngắt một read path quan trọng khi không có migration evidence.
+After authorized cutover, switch legacy to read-only or tighten IAM/network permissions per architecture, blocking new writes, unapproved exports, and new QA clones. Under legal/DR holds, keep source/copies under restricted controls. Never cut a critical read path without migration proof.
 
 ### 11.5. Phase 3 — Approved disposition
 
-Áp dụng scoped deletion/archive/destruction theo manifest, provider semantics, review of holds và change-management. Cần dry-run, bounded batches, idempotency, stop conditions và fail-closed nếu scope mismatch.
+Execute scoped deletion/archival/destruction per manifest, provider semantics, hold reviews, and change management. Require dry runs, bounded batches, idempotency, stop conditions, and fail-closed on scope mismatch.
 
 ### 11.6. Phase 4 — Verification
 
-Sau mỗi batch, xác minh target resources/rows theo allowed read/query paths và provider operations. Nếu kết quả không thể xác minh vì IAM/timeout, trạng thái là **unknown/pending**, không đánh dấu completed.
+After each batch, verify target resources/rows via authorized read/query paths and provider APIs. If unverifiable due to IAM or timeouts, set status **unknown/pending**, never completed.
 
-### 11.7. Phase 5 — Copies và dependencies closure
+### 11.7. Phase 5 — Closing copies and dependencies
 
-Kiểm replicas, object versions, backups, search indexes, caches, queues, data pipelines, vendors và external recipients theo declared scope. Chặn re-import/replay. Có thể đóng từng workstream và còn `PENDING_VENDOR_BACKUP_EXPIRY` cho phần ngoài kiểm soát, với statement chính xác.
+Check replicas, object versions, backups, search indexes, caches, queues, pipelines, vendors, and external recipients per declared scope. Block re-imports/replays. You may close individual workstreams while marking external gaps `PENDING_VENDOR_BACKUP_EXPIRY` with accurate phrasing.
 
-### 11.8. Rollback sau một hành động không thể đảo ngược
+### 11.8. Rollback after an irreversible action
 
-Nếu destructive deletion đã hoàn tất, rollback "bật lại legacy instance" có thể không còn khả thi. Mọi backout strategy phải được xác định **trước irreversible step**, có testing của approved recovery plan; không tạo "temporary full raw dump" thiếu quyền để phòng hờ.
+Once destructive deletion finishes, rolling back by "re-enabling the legacy instance" may no longer be possible. Define all backout strategies **before irreversible steps**, testing approved recovery plans rather than making unauthorized "temporary raw dumps" just in case.
 
-## 12. Approval workflow, separation of duties và risk acceptance
+## 12. Approval workflow, separation of duties, and risk acceptance
 
-### 12.1. Ai cần có mặt?
+### 12.1. Who must participate?
 
-| Role | Quyết định hoặc trách nhiệm |
+| Role | Decision or responsibility |
 |---|---|
-| Migration technical owner | Verifies target, cutover, dependencies and plan |
+| Migration technical owner | Verifies target, cutover, dependencies, and plan |
 | Data owner/steward | Determines data scope and approved purpose |
 | Privacy/records/legal | Retention, subject requests, holds, notice obligations |
-| Security/IAM | Access, secrets, evidence and risk/incident review |
-| Platform/DBA/SRE | Execution mechanics, backup/restore dependencies |
+| Security/IAM | Access, secrets, evidence, and risk/incident review |
+| Platform/DBA/SRE | Execution mechanics and backup/restore dependencies |
 | Business/operations | Critical workflow validation and signoff |
 | Vendor management | External recipient copies/contract confirmation |
-| Independent reviewer | Confirms manifest/target not self-approved blindly |
-| Incident manager | Response if deletion damages services or exposes data |
+| Independent reviewer | Confirms manifest/target were not self-approved blindly |
+| Incident manager | Response if deletion harms services or exposes data |
 
-### 12.2. Không để một người tự phê duyệt tất cả
+### 12.2. Never let one person approve everything
 
-Người có quyền database admin không tự được quyết định xóa dữ liệu theo pháp lý; người chủ trì business không tự xác nhận SQL/data correctness nếu không có evidence. Với high-risk/irreversible operations, cần approval separation phù hợp tổ chức và IAM least privilege.
+Database admins do not unilaterally decide legal retention erasure; business leads do not certify SQL/data correctness without evidence. High-risk/irreversible actions demand organizational approval separation and IAM least privilege.
 
-### 12.3. Approval có phạm vi và thời hạn
+### 12.3. Approvals have scope and expiry
 
-Một approval cho `legacy-crm-v1/TENANT-A` không cho phép `DROP DATABASE entire_legacy_cluster`. Nếu migration scope thay đổi, backup hold mới phát sinh hoặc cutover bị rollback, approval phải được review; không giữ một "approval vĩnh viễn".
+Approval for `legacy-crm-v1/TENANT-A` never authorizes `DROP DATABASE entire_legacy_cluster`. Whenever migration scope shifts, new backup holds arise, or cutover rolls back, re-review approvals; never issue a "permanent approval".
 
-### 12.4. Policy as code minh họa
+### 12.4. Illustrative policy-as-code
 
 ~~~yaml
 legacy_source_deletion_policy:
@@ -600,19 +599,19 @@ legacy_source_deletion_policy:
     final_statement_is_scoped: true
 ~~~
 
-Đây là **DSL để thiết kế policy**, không phải một công cụ tự động xóa. Phải kết nối với source/target inventory và authorization service được phê duyệt trước khi enforce.
+This is a **policy design DSL**, not an automated deletion engine. Connect it to verified source/target inventories and authorization services before enforcing.
 
-### 12.5. Approval cho archival retention là quyết định tích cực
+### 12.5. Archival retention approval is an affirmative decision
 
-Nếu cần giữ legacy backup theo hold, phải có owner, scope, classification, expiration/review trigger, access list và restore permission. Không coi giữ nguyên quyền root/source production là mặc định khi đang chờ xóa.
+Retaining a legacy backup under hold requires an owner, scope, classification, expiration/review trigger, access list, and restore permissions. Never leave legacy production/root privileges intact by default while waiting to delete.
 
-## 13. Database deletion: ví dụ SQL an toàn trong môi trường giả lập
+## 13. Database deletion: safe SQL examples in an isolated environment
 
-### 13.1. Chỉ dùng dữ liệu tổng hợp
+### 13.1. Use synthetic data only
 
-Các đoạn SQL dưới đây giải thích **scope verification và transaction safety** trong database kiểm thử, không phải câu lệnh chạy trên production. Triển khai thật cần migration execution plan, approved manifest, provider-specific privileges, triggers/FKs, rollback và backup policies đã review.
+The SQL snippets below illustrate **scope verification and transaction safety** in a test database, not commands for production. Live execution requires an approved migration plan, manifest, provider-specific privileges, trigger/FK checks, rollback plans, and reviewed backup policies.
 
-### 13.2. Tạo bảng test có tenant rõ
+### 13.2. Creating a tenant-scoped test table
 
 ~~~sql
 -- PostgreSQL, isolated test schema only.
@@ -636,10 +635,10 @@ VALUES
    'sample.b1@example.invalid', 'verified', false);
 ~~~
 
-### 13.3. Dry-run với điều kiện scope rõ
+### 13.3. Dry-run with explicit scope predicates
 
 ~~~sql
--- Chỉ quan sát số lượng và trạng thái trong TEMP table.
+-- Inspect counts and states only inside the TEMP table.
 SELECT
   tenant_ref, migration_state, legal_hold, COUNT(*) AS row_count
 FROM legacy_customer_test
@@ -647,9 +646,9 @@ GROUP BY tenant_ref, migration_state, legal_hold
 ORDER BY tenant_ref, migration_state, legal_hold;
 ~~~
 
-Ở bảng test, một dòng A1 có thể eligible, A2 có hold, B1 ngoài scope. Không suy trong production rằng cờ `legal_hold=false` có thể là nguồn duy nhất: hold có thể tồn tại ở legal/records system ngoài DB.
+In the test table, A1 is eligible, A2 has a hold, and B1 is out of scope. Never assume in production that a `legal_hold=false` flag is the sole source of truth: holds frequently reside in an external legal/records system.
 
-### 13.4. Demo transaction không phá dataset ngoài scope
+### 13.4. Transaction demo leaving out-of-scope datasets untouched
 
 ~~~sql
 -- TEST ONLY: transaction rolled back intentionally.
@@ -669,35 +668,35 @@ ORDER BY tenant_ref;
 ROLLBACK;
 ~~~
 
-Đoạn này cố ý dùng `ROLLBACK`, không phải hướng dẫn production cleanup. Trong thực tế, dùng approved list of primary keys/manifest, lock/consistency semantics, batch limits, after-delete verification, FKs, triggers, WAL/replica/backup behavior và safeguards về transaction scope. **Không chạy DELETE/DROP trên DB thật chỉ vì query dry-run có count đúng.**
+This deliberately ends with `ROLLBACK`, not a production cleanup guide. In practice, rely on approved primary-key manifests, lock/consistency semantics, batch limits, post-delete verification, FKs, triggers, WAL/replica/backup handling, and transaction-scope safeguards. **Never run DELETE/DROP on live DBs simply because a dry-run query returned expected counts.**
 
-### 13.5. Deleting rows không xóa bản sao trong transaction log
+### 13.5. Deleting rows does not erase transaction log copies
 
-Row-level delete có thể tiếp tục tồn tại trong WAL, backups, replicas hoặc snapshots theo technology. Việc claim "physical erased" phải tuân provider lifecycle hoặc verified crypto-erasure ở scope phù hợp; SQL không cho phép khẳng định mọi physical bytes biến mất ngay.
+Row deletes can linger inside WALs, backups, replicas, or snapshots depending on engine semantics. Claiming "physically erased" requires matching provider lifecycles or verified crypto-erasure in scope; SQL cannot promise every physical byte vanished immediately.
 
-### 13.6. Khi nào cần drop schema/database?
+### 13.6. When should a schema or database be dropped?
 
-Chỉ sau khi toàn schema/database được phê duyệt disposal, không có tenant/hold/shared data cần giữ, dependencies và recovery được review. Một `DROP DATABASE` minh họa sẽ dễ gây hành động nguy hiểm ngoài sandbox, nên tài liệu **không cung cấp lệnh phá hủy nguyên DB production**. Thay bằng change plan và provider operation runbook đã approve.
+Only once the full schema/database has disposal approval, zero retained tenants/holds/shared data remain, and dependencies and recovery are reviewed. An example `DROP DATABASE` is dangerous outside sandboxes, so this lesson **omits destructive cluster-wide commands** in favor of approved change plans and provider runbooks.
 
-## 14. Object storage, file shares và versions trong nguồn cũ
+## 14. Object storage, file shares, and legacy source versions
 
-### 14.1. Một object key có thể có nhiều versions
+### 14.1. One object key can hold multiple versions
 
-Object storage versioning có current version, noncurrent versions, delete markers và replication. Xóa current key có thể chỉ làm nó không visible qua GET mặc định. Muốn kết luận xử lý hết các retained versions thuộc scope, phải kiểm provider-specific version listing/lifecycle/holds.
+Versioned object stores maintain current versions, noncurrent versions, delete markers, and replication. Deleting the current key may only hide it from default GETs. To verify all retained in-scope versions were handled, inspect provider-specific version listings/lifecycles/holds.
 
-### 14.2. Prefix có thể chứa assets ngoài manifest
+### 14.2. Prefixes may hold out-of-manifest assets
 
-Một thư mục `legacy/exports/` có thể chứa exports của nhiều tenants, logs hoặc forensic evidence. **Delete prefix recursively** mà không có allowlist of exact object IDs/versions, owner review và dry-run là nguy hiểm. Tránh dùng wildcard destructive trong tài liệu thực hành cho người học.
+A `legacy/exports/` prefix can mix multiple tenants, logs, and forensic evidence. **Deleting prefixes recursively** without an exact object ID/version allowlist, owner review, and dry run is hazardous. Avoid destructive wildcards in training exercises.
 
-### 14.3. Sharing links khác copies
+### 14.3. Sharing links differ from copies
 
-Revoke public link giảm exposure, không xóa file đã tải về hoặc CDN/recipient copies. File không còn accessible qua link không bảo đảm storage copy bị dispose; cần distinction giữa effective access và data retention.
+Revoking public links lowers exposure without deleting already downloaded files or CDN/recipient copies. A link returning denied no longer guarantees storage disposal; separate effective access from data retention.
 
-### 14.4. Provider lifecycle có eventual consistency và hold
+### 14.4. Provider lifecycles involve eventual consistency and holds
 
-Một API trả 204 hoặc 202 có thể không xác nhận physical version purge, tùy semantics. Object lock, immutable retention và legal hold có thể ngăn xóa; ghi `RETAINED_WITH_REASON` hoặc `PENDING_POLICY_RELEASE`, không lén bypass.
+An API returning 204 or 202 may not confirm physical version purging depending on provider semantics. Object Locks, immutable retention, and legal holds block deletion; record `RETAINED_WITH_REASON` or `PENDING_POLICY_RELEASE` instead of trying to bypass them.
 
-### 14.5. Verification manifest theo object/version
+### 14.5. Per-object/version verification manifest
 
 ~~~yaml
 legacy_object_disposition:
@@ -726,39 +725,39 @@ legacy_object_disposition:
     external_download_copies: unknown
 ~~~
 
-### 14.6. Không dùng bucket inventory làm chứng cứ của vendor copies
+### 14.6. Do not use bucket inventories as proof of vendor copies
 
-Một file đã được gửi tới third party có thể tồn tại ngoài account nguồn. Cần recipient acknowledgments, contract-defined deletion process và follow-up; cloud object listing chỉ chứng minh điều nằm trong phạm vi account đó.
+Files transferred to third parties may persist outside the source account. Collect recipient acknowledgments, contract-defined deletion confirmations, and follow-ups; cloud object listings prove only what exists inside that account.
 
-## 15. Backups, snapshots, PITR và recovery windows
+## 15. Backups, snapshots, PITR, and recovery windows
 
-### 15.1. Vì sao backup thường là trở ngại lớn nhất
+### 15.1. Why backups are often the biggest obstacle
 
-Legacy backups có thể tự động, incremental, immutable, replicated tới region khác hoặc theo retention hold. Một lần xóa source DB không tự xóa restore points; ngược lại xóa backups quá sớm có thể khiến migration không có recovery fallback.
+Legacy backups may be automated, incremental, immutable, replicated cross-region, or governed by retention holds. Deleting the source DB does not purge restore points; conversely, purging backups prematurely removes migration recovery fallbacks.
 
-### 15.2. Tách các loại asset
+### 15.2. Separating asset types
 
-| Asset | Mục đích | Quy tắc quyết định |
+| Asset | Purpose | Decision rule |
 |---|---|---|
-| Primary legacy database | Operational source cũ | Disposal khi đủ gate |
-| Read replica | Scaling/HA | Retire khi không còn consumer/DR need |
-| Manual snapshot | Point-in-time restore | Xem retention/hold/version |
-| PITR WAL/log chain | Recovery timeline | Không coi từng phút là full copy |
-| Archived backup | Records/DR/forensic | Restrict và review expiry |
+| Primary legacy database | Old operational source | Dispose when gates pass |
+| Read replica | Scaling/HA | Retire once consumer/DR needs end |
+| Manual snapshot | Point-in-time restore | Check retention/hold/version |
+| PITR WAL/log chain | Recovery timeline | Do not treat each minute as a separate full copy |
+| Archived backup | Records/DR/forensics | Restrict and review expiry |
 | Restored QA clone | Temporary testing | Synthetic-first/TTL/deletion |
-| Copy in another region | DR or data transfer | Transfer contract/retention scope |
+| Cross-region copy | DR or data transfer | Transfer contract/retention scope |
 | Provider-managed backup | Service lifecycle | Verify declared provider semantics |
-| Encrypted volume | Storage target | Key and replica scope review |
+| Encrypted volume | Storage target | Review key and replica scope |
 
-### 15.3. Rollback và backup retention là hai nhu cầu khác nhau
+### 15.3. Rollback and backup retention are distinct needs
 
-Một rollback window của application có thể kết thúc sớm hơn regulatory/DR backup retention. Không làm trống backup vault chỉ vì không còn kế hoạch quay lại legacy application. Ngược lại, nếu không có nghĩa vụ giữ backup cũ, cần dispose theo policy thay vì giữ mãi "để dự phòng".
+Application rollback windows often end earlier than regulatory/DR backup retention. Do not empty backup vaults simply because you no longer plan to roll back the legacy app. Equally, if no obligation keeps old backups alive, dispose of them per policy instead of retaining forever "just in case".
 
-### 15.4. Crypto-erasure không tự là công thức vạn năng
+### 15.4. Crypto-erasure is not a universal silver bullet
 
-Vô hiệu hóa key, xóa KMS alias hoặc disable CMK không đồng nghĩa cryptographic erasure đã được chứng minh: có thể có key backups, old key versions, plaintext export, shared keys hoặc cached decrypted copies. Nếu dùng crypto-erasure, cần **scope độc lập của key, key destruction assurance, dependencies và evidence**, không tự xóa shared key chứa legal-held data.
+Disabling a key, deleting a KMS alias, or turning off a CMK does not automatically prove cryptographic erasure: key backups, old key versions, plaintext exports, shared keys, or cached decrypted copies may survive. Using crypto-erasure requires **independent key scoping, key destruction assurance, dependency audits, and evidence**, never destroying shared keys protecting held data.
 
-### 15.5. Restore test phải có deletion ledger và current controls
+### 15.5. Restore tests require deletion ledgers and current controls
 
 ~~~text
 Test restore of approved old backup into isolated environment
@@ -770,84 +769,84 @@ Test restore of approved old backup into isolated environment
   -> only then expose any allowed service to test consumers
 ~~~
 
-Việc xóa legacy source có thể làm mọi test restore sau đó chuyển qua target backups, nhưng những historical snapshots còn giữ cần cùng restore gate.
+Deleting a legacy source may shift future test restores onto target backups, yet remaining historical snapshots still require the same restore gate.
 
-### 15.6. Bằng chứng "backup không còn" cần giới hạn
+### 15.6. Claims of "zero backups left" must stay bounded
 
-Nếu provider xác nhận backup job removed nhưng old immutable restore points tồn tại đến expiry, không ghi `ALL_BACKUPS_PURGED`. Có thể ghi `NO_NEW_LEGACY_BACKUPS` và `OLD_RESTORE_POINTS_RETAINED_TO_POLICY_EXPIRY`; đó là hai kết luận khác nhau.
+If a provider confirms backup jobs were removed while old immutable restore points remain until expiry, never report `ALL_BACKUPS_PURGED`. Report `NO_NEW_LEGACY_BACKUPS` alongside `OLD_RESTORE_POINTS_RETAINED_TO_POLICY_EXPIRY`; those are two distinct facts.
 
-## 16. Third-party systems, SaaS và external processors
+## 16. Third-party systems, SaaS, and external processors
 
-### 16.1. Dữ liệu legacy đã thoát khỏi hệ gốc
+### 16.1. Legacy data that already left the original system
 
-Legacy CRM có thể sync contacts sang marketing SaaS, helpdesk, analytics, support vendor hoặc partner FTP. Những recipients có database/caches/backups riêng; việc xóa local source không tự thu hồi tất cả copies.
+Legacy CRMs often synced contacts to marketing SaaS, helpdesks, analytics, support vendors, or partner FTPs. Those recipients run separate databases/caches/backups; deleting local sources does not automatically recall external copies.
 
-### 16.2. Recipient inventory tối thiểu
+### 16.2. Minimum recipient inventory
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| `recipient_ref` | Vendor/workload identified |
-| `data_categories` | Đã nhận những fields nào |
-| `source_lineage_ref` | Legacy dataset nào |
-| `purpose_and_contract_ref` | Căn cứ xử lý và retention |
+| `recipient_ref` | Identified vendor/workload |
+| `data_categories` | Which fields were sent |
+| `source_lineage_ref` | Which legacy dataset |
+| `purpose_and_contract_ref` | Processing basis and retention |
 | `transfer_method` | API, export, connector, file delivery |
-| `last_sync_at` | Lần đồng bộ cuối |
+| `last_sync_at` | Last sync timestamp |
 | `subprocessor_scope` | Known/unknown downstreams |
-| `deletion_request_ref` | Workflow xử lý |
-| `recipient_ack_ref` | Receipt provider |
-| `backup_exception_ref` | Retained historical backup |
+| `deletion_request_ref` | Handling workflow |
+| `recipient_ack_ref` | Provider receipt |
+| `backup_exception_ref` | Retained historical backups |
 | `verification_state` | Partial/complete within declared scope |
-| `owner_and_followup` | Người chịu trách nhiệm |
+| `owner_and_followup` | Accountable owner |
 
-### 16.3. Disable connector trước khi dispose local source
+### 16.3. Disable connectors before disposing local sources
 
-Nếu connector đang đồng bộ hai chiều, xóa source có thể khiến hệ khác tái đổ dữ liệu về nguồn hoặc target, hoặc hiểu missing records thành yêu cầu xóa không chủ định. Cần stop/redirect connector theo documented semantics và verify last sync/reconciliation.
+If a connector performs bidirectional sync, deleting the source can trigger the remote system to re-push data back into source or target, or misinterpret missing rows as unintended deletes. Stop/redirect connectors per documented semantics and verify final sync reconciliation.
 
-### 16.4. Vendor deletion receipt không là physical proof tuyệt đối
+### 16.4. Vendor deletion receipts are not absolute physical proof
 
-Một SaaS có thể xác nhận active records deleted nhưng giữ backups một thời gian theo DPA. Hỏi rõ **scope, account, tenant, data category, downstream subprocessors, retention window và exceptions**. Không tạo false report "all physical copies gone" từ một email chung.
+A SaaS may confirm active records deleted while retaining backups for a window per DPA. Verify **exact scope, account, tenant, data categories, downstream subprocessors, retention windows, and exceptions**. Never generate false reports claiming "all physical copies gone" from a generic email.
 
-### 16.5. Khi downstream copies không thể kiểm trực tiếp
+### 16.5. When downstream copies cannot be inspected directly
 
-Ghi `KNOWN_RECIPIENT_WITH_UNVERIFIED_INTERNAL_REPLICAS`, contract obligations và next review. Không đặt unknown count = 0, không tự tạo số replicas suy đoán rồi trình bày như dữ kiện.
+Record `KNOWN_RECIPIENT_WITH_UNVERIFIED_INTERNAL_REPLICAS`, contractual obligations, and next review dates. Never set unknown counts to 0 or guess replica numbers and present them as facts.
 
-### 16.6. Một số records tại vendor vẫn có purpose hợp lệ
+### 16.6. Some vendor records still carry valid purposes
 
-Nếu new CRM vẫn cần external logistics service, không nên ra lệnh xóa tất cả vendor shipment records chỉ vì legacy source bị decommission. Chuyển integration mapping sang target, giảm fields, áp retention/owner, xử lý duplicate customer copies theo purpose và hợp đồng.
+If the new CRM still uses an external logistics provider, do not issue blanket deletion for all vendor shipments just because the legacy source is retiring. Re-point integrations to target, minimize fields, enforce retention/owners, and deduplicate redundant customer copies per purpose and contract.
 
-## 17. Security controls khi nguồn legacy vào trạng thái chờ xóa
+## 17. Security controls while a legacy source awaits deletion
 
-### 17.1. Legacy data còn lưu là attack surface
+### 17.1. Retained legacy data remains an attack surface
 
-Một ứng dụng cũ có thể không còn nhận updates bảo mật, chứa obsolete credentials, IAM grants rộng và public endpoints không được giám sát. Trong thời gian retention/validation, áp **network segmentation, least privilege, read-only, secrets rotation, service disablement phù hợp và audit**.
+Old applications may stop receiving security patches while retaining obsolete credentials, broad IAM grants, and unmonitored public endpoints. Throughout retention/validation periods, enforce **network segmentation, least privilege, read-only modes, secrets rotation, targeted service shutdowns, and auditing**.
 
-### 17.2. Hạn quyền không phá evidence
+### 17.2. Restrict access without breaking evidence
 
-Không khóa toàn bộ resource trước khi validation/records hold review nếu hệ đó còn cần kiểm chứng. Nhưng có thể chuyển từ broad admin/operational access sang restricted reviewer access có justification và logging tối thiểu.
+Do not lock out resources completely prior to completing validation/hold reviews if inspection is still required. Instead, transition from broad admin/operational access to restricted reviewer roles with justification and minimal logging.
 
-### 17.3. Controls theo lớp
+### 17.3. Layered controls
 
-- IAM: disable legacy write roles/service accounts khi phù hợp.
-- Network: private endpoints, deny unapproved egress/public links.
-- Data: masking/column and row restrictions cho validation.
-- Storage: encryption at rest and approved key management.
-- Monitoring: legacy access attempts, unexpected writes, export activity.
-- CI/CD: remove old connection strings/secrets after migration.
-- Vendor: rotate/invalidate legacy API credentials and stop sync.
-- Runtime: disable old scheduled jobs, APIs, cron and fallback routes.
-- Backups: restricted restore rights and independent hold-aware retention.
+- IAM: disable legacy write roles/service accounts when appropriate.
+- Network: enforce private endpoints; deny unapproved egress/public links.
+- Data: apply masking and column/row restrictions for validation.
+- Storage: enforce encryption at rest and approved key management.
+- Monitoring: watch legacy access attempts, unexpected writes, and export activity.
+- CI/CD: strip old connection strings/secrets post-migration.
+- Vendors: rotate/invalidate legacy API credentials and stop old syncs.
+- Runtime: shut down legacy scheduled jobs, APIs, crons, and fallback routes.
+- Backups: enforce restricted restore rights and independent hold-aware retention.
 
-### 17.4. Không ghi raw payload trong decommission logs
+### 17.4. Never log raw payloads in decommission logs
 
-Một job "xóa 10 triệu customers" không cần log full records hoặc email addresses. Dùng manifest ID, scope/tenant opaque refs, row-count bands, policy version, status và protected evidence pointer. Một SQL debug statement chứa values có thể tạo bản sao PII mới trong SIEM.
+A job deleting 10 million customer rows must not log full records or emails. Log manifest IDs, opaque scope/tenant refs, row-count bands, policy versions, statuses, and protected evidence pointers. Debug SQL statements containing literal values can create a new PII copy inside your SIEM.
 
-### 17.5. Legacy API vô tình vẫn public
+### 17.5. Legacy APIs accidentally remaining public
 
-Sau cutover, DNS/old load balancer có thể còn hoạt động, serving data từ legacy DB dù UI chính đã chuyển. Test actual reachable endpoints/roles; không coi decommission complete nếu có alternative path trích dữ liệu cũ.
+Post-cutover, old DNS entries/load balancers may keep serving legacy DB data even though the primary UI switched. Probe actual reachable endpoints/roles; never mark decommission complete while alternate extraction paths remain open.
 
-## 18. Audit evidence: chứng minh đã xử lý đúng scope
+## 18. Audit evidence: proving exact-scope handling
 
-### 18.1. Một bản ghi deletion hoàn chỉnh gồm gì?
+### 18.1. What belongs in a complete deletion record?
 
 ~~~yaml
 legacy_disposition_evidence:
@@ -873,46 +872,46 @@ legacy_disposition_evidence:
   final_disposition_claim: not_yet_verified_for_all_scopes
 ~~~
 
-### 18.2. Evidence không nên là bản sao raw source
+### 18.2. Evidence should not replicate raw source copies
 
-Lưu 100.000 rows gốc trong ticket đính kèm để chứng minh "đã xóa" tự tạo một bản sao khác. Dùng protected metadata, scoped counts, provider receipts, approved sampling/aggregates và minimal fingerprints khi thích hợp. Nếu forensic evidence bắt buộc, giữ trong evidence vault với permissions và retention/hold riêng.
+Attaching 100,000 raw source rows to a ticket to prove "deletion" spawns another copy. Rely on protected metadata, scoped counts, provider receipts, approved sampling/aggregates, and minimal fingerprints where appropriate. Whenever forensic evidence is mandatory, keep it in an evidence vault under separate permissions and retention/holds.
 
-### 18.3. Cần phân biệt claim cấp provider và claim cấp tổ chức
+### 18.3. Distinguish provider-level claims from organization-level claims
 
-Provider xác nhận "instance resource deleted" chỉ chứng minh một scope. Tổ chức còn phải đối chiếu vendor copies, local exports, logs, test snapshots và backups. Một report tốt có trạng thái per-target, không một checkbox chung "All erased" thiếu evidence.
+A provider confirming "instance resource deleted" proves only one scope. The organization must still reconcile vendor copies, local exports, logs, test snapshots, and backups. Sound reports state status per target instead of an unverified "All erased" checkbox.
 
-### 18.4. Bằng chứng phải tái tạo được quyết định
+### 18.4. Evidence must make the decision reproducible
 
-Ghi **ai approve, theo policy/manifest version nào, source/target cutoffs, conditions, operation IDs và cách verify**. Không nhất thiết giữ SQL raw queries chứa PII; có thể lưu sanitized execution plan và parameterized manifest reference.
+Record **who approved, under which policy/manifest version, source/target cutoffs, conditions, operation IDs, and verification methods**. Raw SQL queries holding PII are unnecessary; store sanitized execution plans and parameterized manifest references instead.
 
-### 18.5. Sửa evidence phải có audit trail
+### 18.5. Amending evidence requires an audit trail
 
-Nếu một provider receipt sai, có thể cập nhật verification state với append-only correction/change reason. Không âm thầm ghi đè lịch sử từ `PENDING` sang `COMPLETE` khi chưa đủ chứng cứ.
+If a provider receipt turns out wrong, update verification state via append-only corrections with a change reason. Never quietly overwrite `PENDING` to `COMPLETE` without sufficient evidence.
 
-## 19. Monitoring và các chỉ số decommission readiness
+## 19. Monitoring and decommission readiness metrics
 
-### 19.1. Đếm theo tài sản và trạng thái, không chỉ tổng bytes
+### 19.1. Count by asset and state, not merely total bytes
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `legacy_assets_in_scope` | Số assets dự kiến xử lý |
-| `legacy_assets_cutover_verified` | Số assets đã đạt target cutover gates |
-| `legacy_assets_disposition_eligible` | Số assets đã có policy/hold approval |
-| `legacy_assets_retained_with_reason` | Số assets phải giữ hợp lệ |
-| `legacy_assets_deletion_requested` | Các targets đã gửi lệnh nhưng chưa verify |
-| `legacy_assets_verified_disposed` | Đã có evidence theo scope |
-| `legacy_access_grants_remaining` | Quyền cũ chưa thu hồi |
-| `legacy_writers_observed` | Writers/CDC còn active |
-| `legacy_unmigrated_consumers` | Phụ thuộc chưa chuyển |
-| `legacy_unknown_dependencies` | Gap kiểm kê |
-| `legacy_backup_restore_points_retained` | Backup/vault targets giữ theo policy |
-| `legacy_vendor_confirmations_pending` | Copies bên ngoài chưa xác minh |
-| `legacy_restore_policy_violations` | Dữ liệu/ACL cũ được hồi sinh |
-| `legacy_reconciliation_lag` | Độ trễ từ operation đến verify |
-| `legacy_inventory_coverage` | Tỷ lệ known targets được kiểm |
-| `legacy_disposition_failures` | Lỗi/cảnh báo xử lý |
+| `legacy_assets_in_scope` | Assets scheduled for handling |
+| `legacy_assets_cutover_verified` | Assets meeting target cutover gates |
+| `legacy_assets_disposition_eligible` | Assets holding policy/hold approval |
+| `legacy_assets_retained_with_reason` | Assets legitimately retained |
+| `legacy_assets_deletion_requested` | Targets issued delete commands awaiting verification |
+| `legacy_assets_verified_disposed` | Targets holding scoped disposal evidence |
+| `legacy_access_grants_remaining` | Unrevoked legacy privileges |
+| `legacy_writers_observed` | Active writers/CDCs remaining |
+| `legacy_unmigrated_consumers` | Unmigrated dependencies |
+| `legacy_unknown_dependencies` | Inventory gaps |
+| `legacy_backup_restore_points_retained` | Backup/vault targets kept per policy |
+| `legacy_vendor_confirmations_pending` | Unreconciled external copies |
+| `legacy_restore_policy_violations` | Resurrected old data/ACLs |
+| `legacy_reconciliation_lag` | Delay from operation to verification |
+| `legacy_inventory_coverage` | Proportion of known targets inspected |
+| `legacy_disposition_failures` | Processing errors/alerts |
 
-### 19.2. Denominator là scope, không phải tất cả resources phát hiện được
+### 19.2. The denominator is the approved scope, not whatever is discovered
 
 \[
 \operatorname{VerifiedDispositionRate}
@@ -921,26 +920,25 @@ Nếu một provider receipt sai, có thể cập nhật verification state vớ
 {\text{in-scope eligible targets with an approved decision}}
 \]
 
-Đừng bỏ targets bị lỗi ra khỏi denominator để report đẹp. Nhưng cũng không coi backups đang hold là "failure"; báo riêng scope retained/excluded theo policy.
+Never strip failing targets out of the denominator to polish reports. Nor treat backups under valid holds as "failures"; report retained/excluded policy scopes separately.
 
-### 19.3. Partial coverage phải hiển thị
+### 19.3. Partial coverage must be visible
 
-Ví dụ `known_targets=120`, `verified_targets=110`, `scan_success_targets=115`, `hold_targets=4`, `unknown_vendor_scope=1`. Không tuyên bố “100% dữ liệu cũ đã biến mất” khi còn vendor hoặc unknowns, dù 110 targets đã xử lý đúng.
+For example: `known_targets=120`, `verified_targets=110`, `scan_success_targets=115`, `hold_targets=4`, `unknown_vendor_scope=1`. Never declare "100% of old data is gone" while vendors or unknowns remain, even if 110 targets completed cleanly.
 
-### 19.4. Trend giảm resources có thể là sensor failure
+### 19.4. Falling resource counts may indicate sensor failure
 
-Legacy cloud account mất read permission và inventory không thấy DB instances có thể khiến copy count giảm giả. Phải có scan health, last successful reconcile, API pagination, missing regions và error counts; không suy deletion success từ data collector offline.
+A legacy cloud account losing read permissions can cause inventory to miss DB instances and artificially drop copy counts. Track scan health, last successful reconcile, API pagination, missing regions, and error counts; never infer deletion success from an offline collector.
 
 ### 19.5. Avoid sensitive metric labels
 
-Prometheus labels không nên chứa `customer_email`, raw object key có PII, signed URL, account number hay high-cardinality `disposition_ref`. Sử dụng bounded labels theo environment, asset_class, classification_band, status, provider_class. Resource details thuộc protected registry.
+Prometheus labels must exclude `customer_email`, raw object keys with PII, signed URLs, account numbers, and high-cardinality `disposition_ref` values. Use bounded labels for environment, asset_class, classification_band, status, and provider_class. Detailed resource identities belong in the protected registry.
 
+## 20. Designing a gated deletion coordinator with immutable manifests
 
-## 20. Thiết kế deletion coordinator có gate và manifest bất biến
+### 20.1. Never auto-delete merely because data looks old
 
-### 20.1. Không tự xóa chỉ vì thấy dữ liệu cũ
-
-Một scheduler quét `created_at` và tự xóa resource không thể tự biết retention, legal hold, shared tenancy, migration lag hay vendor dependencies. **Deletion coordinator** phải kiểm approved scope, policy, target validation và provider state trước khi gọi destructive adapter. Không gộp discovery, phê duyệt và execution vào cùng một script có quyền root không kiểm soát.
+A scheduler scanning `created_at` to delete old resources cannot understand retention rules, legal holds, shared tenancy, migration lag, or vendor dependencies. A **deletion coordinator** must validate approved scope, policy, target verification, and provider state before calling destructive adapters. Never bundle discovery, approval, and execution into a single unchecked root script.
 
 ~~~mermaid
 flowchart TD
@@ -988,9 +986,9 @@ function checkReadiness(request, trustedContext):
     return READY_FOR_SCOPED_DISPOSITION
 ~~~
 
-`SPLIT_SCOPE_OR_RETAIN` bắt buộc đánh giá và phê duyệt manifest mới; không được tự xóa phần "trông có vẻ an toàn" với approval của scope cũ.
+`SPLIT_SCOPE_OR_RETAIN` mandates reviewing and approving a new manifest; never delete what "looks safe" under an outdated scope approval.
 
-### 20.3. Execution và verification là hai hành động độc lập
+### 20.3. Execution and verification are two independent actions
 
 ~~~text
 executeBatch(approvedBatch):
@@ -1017,28 +1015,28 @@ verifyBatch(approvedBatch):
     reconcileBackupsReplicasVendorsAndReplayPaths()
 ~~~
 
-Không có API `inspectTargetAndRelevantVersions()` chung cho mọi hệ; adapter phải xử lý semantics của DB/SaaS/object storage cụ thể. Một HTTP 404 do thiếu permission không chứng minh resource đã xóa.
+No single `inspectTargetAndRelevantVersions()` API fits every system; adapters must handle specific DB/SaaS/object-storage semantics. An HTTP 404 from insufficient permissions never proves a resource was deleted.
 
-### 20.4. Các stop conditions cần bắt buộc
+### 20.4. Mandatory stop conditions
 
-- Thay đổi target identity/version sau khi manifest được ký.
-- Hold/retention exception mới phát sinh.
-- Source-target reconciliation sai ở batch hoặc tenant liên quan.
-- CDC vẫn ghi, replay đang chạy hoặc một consumer quan trọng còn đọc legacy.
-- Số asset cần xóa khác manifest approved.
-- Provider API mất quyền, pagination thiếu hoặc kết quả không nhất quán.
-- Cross-tenant effect trong test verification.
-- Destructive privilege quá rộng so với exact resources.
-- Audit/evidence store không hoạt động khi operation yêu cầu ghi dấu vết.
+- Target identity/version mutated after the manifest was signed.
+- New hold/retention exception arose.
+- Source-target reconciliation failed in an impacted batch or tenant.
+- CDC is still writing, replay is running, or a critical consumer still reads legacy.
+- Assets slated for deletion diverge from the approved manifest.
+- Provider API loses privileges, misses pages, or returns inconsistent outputs.
+- Cross-tenant effects observed during verification tests.
+- Destructive privilege is broader than the exact approved resources.
+- Audit/evidence store goes offline while operations require trail capture.
 
-Bất kỳ stop condition nghiêm trọng phải **dừng những batch chưa chạy**, lập case và xử lý trước khi tiếp tục, không tự skip để đạt KPI.
+Any critical stop condition must **halt pending batches**, open a case, and resolve before continuing—never skip checks to hit KPIs.
 
-## 21. SQL metadata model cho migration disposition
+## 21. SQL metadata model for migration disposition
 
-### 21.1. Lược đồ minh họa
+### 21.1. Illustrative schema
 
 ~~~sql
--- PostgreSQL metadata schema cho môi trường học/isolated test.
+-- PostgreSQL metadata schema for learning / isolated test environment.
 CREATE TABLE migration_disposition_manifests (
   manifest_ref text PRIMARY KEY,
   source_ref text NOT NULL,
@@ -1095,9 +1093,9 @@ CREATE TABLE migration_dependency_checks (
 );
 ~~~
 
-Schema chỉ minh họa cách lưu **metadata và trạng thái**; chưa phải migration script production. Cần RLS/authorization, transactional updates, indexing, audit immutability, protected identifiers, retention và constraint kiểm provider identities.
+This schema illustrates only how to store **metadata and state**; it is not a production migration script. Production requires RLS/authorization, transactional updates, indexing, audit immutability, protected identifiers, retention, and constraints validating provider identities.
 
-### 21.2. Truy vấn trạng thái
+### 21.2. Status query
 
 ~~~sql
 SELECT
@@ -1109,9 +1107,9 @@ GROUP BY execution_state
 ORDER BY execution_state;
 ~~~
 
-Không gộp `DELETE_REQUESTED`, `PROVIDER_ACKNOWLEDGED` và `VERIFIED_FOR_SCOPE` thành một trạng thái "deleted". Nếu asset có object versions hoặc replicas, cần child resource scope để theo dõi riêng.
+Never lump `DELETE_REQUESTED`, `PROVIDER_ACKNOWLEDGED`, and `VERIFIED_FOR_SCOPE` into one "deleted" bucket. Where assets hold object versions or replicas, track child resource scopes separately.
 
-### 21.3. Kiểm blocking metadata
+### 21.3. Checking blocking metadata
 
 ~~~sql
 SELECT
@@ -1129,17 +1127,17 @@ WHERE m.manifest_ref = 'MANIFEST-TEST-42'
 GROUP BY m.manifest_ref, m.approved_state;
 ~~~
 
-Kết quả `review_required_count=0` **không thay toàn bộ readiness engine**: vẫn cần approvals còn hiệu lực, target correctness, actual IAM, provider state, CDC watermark, rollback window và xử lý copies.
+`review_required_count=0` **does not replace the full readiness engine**: you still need active approvals, target correctness, real IAM checks, provider state, CDC watermarks, rollback windows, and copy handling.
 
-### 21.4. Tại sao distributed deletion không có một ROLLBACK chung?
+### 21.4. Why distributed deletion lacks a single shared ROLLBACK
 
-Một DB transaction có thể rollback rows tại DB đó, nhưng không rollback xóa SaaS contact hoặc object version qua một lệnh SQL. Multi-provider workflow nên có **saga/process manager**, idempotency keys, checkpointed state và compensation chỉ khi hợp lệ; irreversible actions phải có preconditions mạnh hơn.
+One DB transaction can roll back rows inside that DB, yet cannot roll back deleting a SaaS contact or object version via one SQL command. Multi-provider workflows need **sagas/process managers**, idempotency keys, checkpointed state, and compensation only where valid; irreversible steps need stricter preconditions.
 
-## 22. Các invariants bắt buộc giữ trong quá trình disposal
+## 22. Invariants that must hold during disposal
 
-### 22.1. Bảo toàn dữ liệu nghiệp vụ theo migration contract
+### 22.1. Preserving business data per the migration contract
 
-Không đòi target giữ **mọi raw field** từ source, vì minimization có thể cố tình bỏ trường. Nhưng dữ liệu cần cho approved purpose và retention phải đủ đúng.
+Do not require target to keep **every raw field** from source, since minimization may intentionally omit fields. However, data required for approved purposes and retention must remain accurate.
 
 ~~~text
 For every in-scope tenant / asset / cutoff:
@@ -1150,76 +1148,76 @@ For every in-scope tenant / asset / cutoff:
   known exceptions are resolved or legitimately retained.
 ~~~
 
-### 22.2. Không ảnh hưởng tenant ngoài scope
+### 22.2. Never affect out-of-scope tenants
 
-Xóa tenant A không được xóa records, shared backup eligibility, indexes, encryption keys hoặc service access của B. Đặc biệt kiểm SQL joins thiếu tenant predicate, cascade triggers, shared object prefixes và shared keys.
+Deleting tenant A must never remove records, shared backup eligibility, indexes, encryption keys, or service access for B. Specifically inspect SQL joins missing tenant predicates, cascade triggers, shared object prefixes, and shared keys.
 
-### 22.3. Không hồi sinh dữ liệu đã được xóa hợp lệ
+### 22.3. Never resurrect lawfully deleted data
 
-Old CDC log, Kafka DLQ, nightly ETL, restore hoặc vendor sync không được ghi lại deleted subject vào target ngoài policy. Cần tombstone/deletion ledger, ordering/version rules và quarantine restore.
+Old CDC logs, Kafka DLQs, nightly ETLs, restores, or vendor syncs must not re-insert deleted subjects into target against policy. Enforce tombstones/deletion ledgers, ordering/version rules, and restore quarantines.
 
-### 22.4. Không tạo bản sao mới ngoài mục đích
+### 22.4. Never spawn out-of-purpose copies
 
-Không chép một full raw DB sang laptop/CI để "phòng trường hợp xóa nhầm". Recovery copies có nhu cầu thật phải có owner, purpose, classification, approval, access, retention và inventory.
+Do not clone a full raw DB onto a laptop or CI "in case we delete something wrong". Genuine recovery needs require owners, purposes, classifications, approvals, access controls, retention, and inventory entries.
 
-### 22.5. Không ghi completed từ kết quả pending
+### 22.5. Never record completed from pending results
 
-HTTP 202, request queued, no response, untrusted 404 hoặc cloud listing trống khi thiếu quyền đều không là verified disposal. Bằng chứng phải phù hợp exact account, resource, version và provider semantics.
+HTTP 202, queued requests, missing responses, untrusted 404s, or empty cloud listings lacking permissions are never verified disposal. Evidence must fit the exact account, resource, version, and provider semantics.
 
-### 22.6. Không làm mất required audit/records
+### 22.6. Never lose required audits/records
 
-Operational data disposal phải tuân legal/records holds. Metadata evidence cũng có classification/retention; không giữ raw payload chỉ để chứng minh deletion.
+Operational data disposal must respect legal/records holds. Metadata evidence also carries classification/retention; never preserve raw payloads merely to prove deletion.
 
-### 22.7. Không bỏ lại đường truy cập legacy
+### 22.7. Never leave legacy access paths open
 
-Sau decommission, còn reachable old API, inactive admin credential, SQL replica, CI dump hoặc scheduled export có thể khiến dữ liệu tiếp tục bị chia sẻ. Target disposition phải gắn với access revocation/monitoring.
+Post-decommission, reachable old APIs, idle admin credentials, SQL replicas, CI dumps, or scheduled exports can keep exposing data. Tie target disposition to access revocation and monitoring.
 
-### 22.8. Không claim mọi copy đã biến mất
+### 22.8. Never claim every copy vanished
 
-`0 active legacy DB instances` không phải bằng chứng `0 copies in all vendors/backups/downloads`. Reports phải ghi unknown/pending targets.
+`0 active legacy DB instances` is not proof of `0 copies across all vendors/backups/downloads`. Reports must explicitly track unknown/pending targets.
 
-## 23. Idempotency, retry và race conditions
+## 23. Idempotency, retries, and race conditions
 
-### 23.1. Resource identity không được dựa filename mutable
+### 23.1. Resource identities must never rely on mutable filenames
 
-Nếu xóa object theo key `customers.csv`, một worker retry sau khi object key được reuse có thể xóa bản file mới hợp lệ. Dùng exact resource generation/version preconditions và protected manifest version. Dedupe job identity theo approved operation, không chỉ pathname.
+Deleting by key `customers.csv` means a worker retry after key reuse could delete a legitimate new file. Enforce exact resource generation/version preconditions and protected manifest versions. Deduplicate job identities by approved operation, not pathname alone.
 
-### 23.2. Ma trận lỗi thường gặp
+### 23.2. Common failure matrix
 
-| Lỗi | Rủi ro | Phản ứng |
+| Failure | Risk | Response |
 |---|---|---|
-| Timeout sau delete | Không biết provider đã nhận chưa | Reconcile operation ID |
-| HTTP 202 | Async pending | Chờ provider-specific verification |
-| 404 từ thiếu quyền | False absence | Kiểm credential/account/version |
-| Object recreated | Retry xóa nhầm version mới | Stop, review manifest |
-| Concurrent workers | Double action/race | Lease/lock/idempotency |
+| Timeout post-delete | Unknown if provider processed request | Reconcile operation ID |
+| HTTP 202 | Async pending | Await provider-specific verification |
+| 404 due lacking privileges | False absence | Verify credentials/account/version |
+| Object recreated | Retry deletes new version wrongly | Halt; review manifest |
+| Concurrent workers | Double execution/races | Leases/locks/idempotency |
 | CDC replay | Old subject reappears | Tombstone/restore gate |
-| Partial batch success | State mismatch | Per-target receipts |
-| Rate limit 429 | Scan không đủ items | Backoff, coverage warning |
-| IAM scope changed | Listing trả trống | Không coi deleted |
-| New legal hold | Old approval invalid | Re-evaluate |
-| Vendor receipt delayed | False closure | Pending follow-up |
-| Old service account writes | State rediverges | Stop writes and reconcile |
+| Partial batch success | State divergence | Per-target receipts |
+| Rate limit 429 | Incomplete inventory scan | Backoff and coverage warning |
+| IAM scope altered | Listing returns empty | Never treat as deleted |
+| New legal hold | Previous approval invalidated | Re-evaluate |
+| Delayed vendor receipt | Premature closure | Pending follow-up |
+| Old service account writes | State diverges again | Halt writes and reconcile |
 
-### 23.3. Cập nhật state có audit
+### 23.3. Update states with an audit trail
 
-Một copy đã `VERIFIED_FOR_SCOPE` có thể bị recreated bởi restore. Registry cần state `RECREATED_NEEDS_REVIEW` và lịch sử đầy đủ, không từ chối ghi nhận vì case đã "closed".
+A copy already marked `VERIFIED_FOR_SCOPE` can be recreated by a restore. The registry needs a `RECREATED_NEEDS_REVIEW` state and full history rather than refusing updates because a case looked "closed".
 
 ### 23.4. Out-of-order callbacks
 
-Nếu `delete_completed` webhook đến trước `delete_started`, correlate theo operation ID, resource identity và authoritative provider state. Không dùng last-message-wins hoặc nhận webhook giả làm bằng chứng xóa.
+If `delete_completed` arrives before `delete_started`, correlate by operation ID, resource identity, and authoritative provider state. Never rely on last-message-wins or trust forged webhooks as deletion proof.
 
-### 23.5. Stop switch
+### 23.5. Stop switches
 
-Có cơ chế dừng batch jobs, khóa quyền destructive trong thời gian điều tra, giữ original manifest và receipts, không tự chạy recovery dump lên target mới.
+Implement batch stop switches, lock destructive privileges during investigations, preserve original manifests and receipts, and never automatically replay recovery dumps onto the new target.
 
-## 24. Rollback và điểm không thể đảo ngược
+## 24. Rollback and the point of no return
 
-### 24.1. Hai loại rollback khác nhau
+### 24.1. Two distinct kinds of rollback
 
-**Application rollback** là chuyển traffic trở lại legacy trong approved backout window nếu source còn đồng bộ và đủ. **Deletion rollback** là khôi phục dữ liệu sau destructive operation; điều này có thể không khả thi hoặc không còn được phép.
+**Application rollback** switches traffic back to legacy within an approved backout window while source stays synced and intact. **Deletion rollback** tries to recover data after a destructive operation, which may be impossible or disallowed.
 
-### 24.2. Cần đánh dấu rõ irreversible boundary
+### 24.2. Explicitly mark the irreversible boundary
 
 ~~~text
 1. Target functional verification        reversible
@@ -1231,70 +1229,70 @@ Có cơ chế dừng batch jobs, khóa quyền destructive trong thời gian đi
 7. Final evidence and reporting           not a recovery mechanism
 ~~~
 
-### 24.3. Recovery không được vô tình reintroduce dữ liệu cấm giữ
+### 24.3. Recovery must never reintroduce prohibited data
 
-Nếu target bị lỗi sau khi source disposed, dùng approved target recovery copies và apply current deletion ledger/labels/ACL. Không phục hồi toàn production-like source vào dev không kiểm soát rồi giữ nó vì một bug.
+If target fails after source disposal, use approved target recovery copies and apply current deletion ledgers/labels/ACLs. Never spin up a full production-like source in uncontrolled dev and leave it running because of one bug.
 
-### 24.4. Backup success cần restore test
+### 24.4. Backup success requires restore testing
 
-Một green backup job không chứng minh restore integrity; cần isolated restore exercises, validation, tenant isolation, deletion gates và approved retention. Tạo backup mới "cho chắc" trước khi xóa cũng là một data copy phải quản trị.
+A green backup job does not prove restore integrity; run isolated restore exercises verifying tenant isolation, deletion gates, and approved retention. Creating a fresh "just-in-case" backup prior to deletion also creates another data copy requiring governance.
 
-### 24.5. Hạn chế key/shared dependency
+### 24.5. Key/shared dependency limits
 
-Crypto-erasure chỉ có ý nghĩa khi key scope/versions/escrow, plaintext exports và holds được đánh giá; disable key alias không tự là bằng chứng physical erasure. Destroy shared key có thể phá retained records của tenant khác.
+Crypto-erasure holds meaning only when key scopes/versions/escrow, plaintext exports, and holds are evaluated; disabling a key alias alone is not physical erasure evidence. Destroying a shared key can corrupt retained records of another tenant.
 
-## 25. Incident response khi xảy ra rò rỉ hoặc xóa nhầm
+## 25. Incident response when exposure or mis-deletion happens
 
-### 25.1. Legacy decommission vẫn có security risk
+### 25.1. Legacy decommission still carries security risk
 
-Old endpoint, obsolete credentials, public snapshots, QA clones và vendor connectors có thể tiếp tục chuyển dữ liệu sau cutover. Đừng tắt monitoring quá sớm vì coi "hệ cũ đã ngừng hoạt động".
+Old endpoints, obsolete credentials, public snapshots, QA clones, and vendor connectors can keep leaking data post-cutover. Do not turn off monitoring prematurely thinking "the old system is off".
 
-### 25.2. Khi nguồn cũ bị public
+### 25.2. When a legacy source becomes public
 
-1. Verify asset, classification, tenant, effective access và timestamps.
-2. Restrict current exposure theo approved authority, rotate secrets nếu cần.
-3. Phân biệt public permission với download/delivery evidence.
+1. Verify assets, classifications, tenants, effective permissions, and timestamps.
+2. Contain current exposure under approved authority and rotate secrets if needed.
+3. Distinguish public configuration from actual download/delivery evidence.
 4. Map copies: caches, exports, object versions, vendors, backups.
-5. Giữ minimal protected evidence theo retention/hold.
-6. Fix root cause: old API, stale role, webhook, CI artifact hoặc public link.
-7. Reassess readiness gate và regression tests.
-8. Báo đúng những scopes đã biết, unknowns và pending.
+5. Preserve minimal protected evidence per retention/holds.
+6. Fix root cause: old APIs, stale roles, webhooks, CI artifacts, or public links.
+7. Reassess readiness gates and regression tests.
+8. Report exact known scopes, unknowns, and pending items accurately.
 
-### 25.3. Khi xóa nhầm ngoài manifest
+### 25.3. When mis-deleted outside the manifest
 
-Dừng batch, xác định exact resource/version/tenant bị ảnh hưởng, gọi incident process, đánh giá permitted recovery. Không tự restore raw old snapshot đè lên target với new writes; phải bảo toàn current state và deletion ledger. Có thể có vấn đề availability, integrity và privacy cùng lúc.
+Halt batches, identify exact affected resources/versions/tenants, invoke incident response, and assess permitted recovery. Never blindly overwrite target holding newer writes with a raw old snapshot; preserve current states and deletion ledgers. Availability, integrity, and privacy failures may coexist.
 
-### 25.4. Khi dữ liệu xuất hiện lại
+### 25.4. When data reappears
 
-Kiểm CDC, ETL, restore, vendor re-sync, object versions, caches và jobs còn chạy. Mark `RECREATED_OR_STILL_PRESENT`, không đóng sự cố vì provider từng gửi deletion receipt.
+Inspect CDC, ETL, restores, vendor re-syncs, object versions, caches, and remaining jobs. Mark `RECREATED_OR_STILL_PRESENT` rather than closing an incident just because a provider once issued a deletion receipt.
 
-### 25.5. Đóng incident không tự đóng disposal lifecycle
+### 25.5. Closing an incident does not close the disposal lifecycle
 
-Có thể đã revoke public access nhưng downloaded copies/vender backups chưa xác minh. Incident outcome và copy disposition là hai trạng thái độc lập.
+You may have revoked public access while downloaded files or vendor backups stay unverified. Incident resolution and copy disposition remain independent tracks.
 
-## 26. Dashboard theo readiness, scope và bằng chứng
+## 26. Dashboards tracking readiness, scope, and evidence
 
-### 26.1. Những panel hữu ích
+### 26.1. Useful panels
 
-| Panel | Mục đích |
+| Panel | Purpose |
 |---|---|
-| In-scope legacy assets | Mẫu số asset cần xử lý |
-| Cutover verified | Những asset đã đạt target gate |
-| Critical consumers remaining | Legacy dependencies còn active |
-| Writers/CDC checkpoints | Dòng ghi/replay còn hoạt động |
-| Eligible / retained / blocked | Phân biệt disposition decisions |
-| Requested / ack / verified | Mức độ xác minh |
+| In-scope legacy assets | Denominator of assets requiring handling |
+| Cutover verified | Assets passing target gates |
+| Critical consumers remaining | Legacy dependencies still active |
+| Writers/CDC checkpoints | Active write/replay streams |
+| Eligible / retained / blocked | Distinguishes disposition decisions |
+| Requested / ack / verified | Assurance tiers |
 | Sensitive copies by kind | Raw/derived/backup/vendor targets |
-| Backup versions held | Nơi còn DR/records data |
-| Vendor confirmations pending | Bên ngoài chưa đối soát |
-| Unused legacy credentials | Rights chưa thu hồi |
-| Inventory coverage and age | Chất lượng số liệu |
-| Restore policy violations | Dữ liệu/ACL cũ tái xuất |
-| Disposition failures and latency | Các jobs lỗi/treo |
-| New target operational health | Không phá chức năng sau cutover |
-| Audit evidence completeness | Manifest/approvals/receipts đủ hay chưa |
+| Backup versions held | Where DR/records data still lives |
+| Vendor confirmations pending | Unreconciled external parties |
+| Unused legacy credentials | Unrevoked rights |
+| Inventory coverage and age | Metric quality/freshness |
+| Restore policy violations | Old data/ACLs reappearing |
+| Disposition failures and latency | Failing/stalled jobs |
+| New target operational health | Confirms no post-cutover breakage |
+| Audit evidence completeness | Whether manifests/approvals/receipts are complete |
 
-### 26.2. Prometheus metrics minh họa
+### 26.2. Illustrative Prometheus metrics
 
 ~~~text
 # Values synthetic; bounded labels only.
@@ -1310,44 +1308,43 @@ migration_legacy_operation_failures_total{provider_class="database"} 1
 migration_legacy_last_scan_timestamp_seconds{provider_class="database"} 1796000000
 ~~~
 
-Không đưa tên khách/email/raw object keys/signed URLs/opaque IDs cardinality cao vào metric labels. Một panel "0 writers" không chứng minh không có quarterly batch job hoặc offline writer ngoài coverage.
+Never put customer names, emails, raw object keys, signed URLs, or high-cardinality opaque IDs into metric labels. A "0 writers" panel does not prove zero quarterly batch jobs or offline writers sit outside scan coverage.
 
-### 26.3. Đừng tối ưu % thành công bằng bỏ targets khó
+### 26.3. Never inflate completion % by dropping hard targets
 
-Nếu 90% resources verified và 10% còn là public source Restricted, migration chưa thể gọi "an toàn 90%" theo risk. Dashboard cần critical blockers và trạng thái exception, không chỉ pie chart completion.
+If 90% of resources are verified while 10% remain public Restricted sources, migration is never "90% safe" by risk. Dashboards must highlight critical blockers and exception statuses rather than showing only completion pie charts.
 
-### 26.4. Độ mới và coverage là một phần KPI
+### 26.4. Freshness and coverage are part of the KPI
 
-Một cloud inventory connector mất quyền sẽ có count giảm giả. Báo last successful scan, unavailable accounts/regions, API pagination, clock skew và unknowns. Không tự coi empty listing là source deleted.
+A cloud inventory connector losing permissions creates fake drops in asset counts. Surface last successful scan times, unavailable accounts/regions, API pagination gaps, clock skew, and unknowns. Never treat an empty listing as source deletion.
 
-### 26.5. Các đơn vị không cộng được
+### 26.5. Units that cannot be summed
 
-Assets, rows, objects, versions, backups, recipients và subjects là những units khác nhau. `1000 rows deleted + 2 vendor copies confirmed` không thành "1002 deletions" có ý nghĩa.
+Assets, rows, objects, versions, backups, recipients, and subjects are different units. `1000 rows deleted + 2 vendor copies confirmed` does not make a meaningful "1002 deletions".
 
+## 27. Testing strategy: from policy gates to post-deletion verification
 
-## 27. Chiến lược kiểm thử: từ policy gate tới xác minh sau xóa
+### 27.1. Never test destructive paths on production with real data
 
-### 27.1. Không test destructive path trên production bằng dữ liệu thật
-
-Dùng **isolated test databases, object storage sandbox, fake vendor endpoints, synthetic tenants và nonfunctional credentials**. Kịch bản xóa production cần review/change controls riêng, không phải phần của bài học. Một sandbox vẫn có data copies phải cleanup sau test.
+Use **isolated test databases, object storage sandboxes, fake vendor endpoints, synthetic tenants, and nonfunctional credentials**. Production deletion runs require dedicated change reviews beyond this lesson. Sandboxes still produce data copies that need post-test cleanup.
 
 ### 27.2. Test pyramid
 
-| Lớp | Mục tiêu | Không thể thay thế |
+| Layer | Goal | Irreplaceable for |
 |---|---|---|
-| Policy unit tests | Gate đúng theo retention/hold/cutover | Provider verification |
-| Inventory/lineage tests | Asset, copy, consumer đầy đủ | Độ đúng dữ liệu target |
-| Migration integration | Data, keys, constraints/meaning đúng | Authorization/hold |
-| DB authorization tests | Tenant, role, source read restrictions | Object versions |
-| CDC/replay tests | No stale writes/resurrection | Vendor backups |
+| Policy unit tests | Accurate gates for retention/holds/cutover | Provider verification |
+| Inventory/lineage tests | Complete assets, copies, consumers | Target data correctness |
+| Migration integration | Accurate data, keys, constraints/meaning | Authorization/holds |
+| DB authorization tests | Tenants, roles, source read restrictions | Object versions |
+| CDC/replay tests | Zero stale writes/resurrection | Vendor backups |
 | Deletion adapter sandbox | Exact resource/version semantics | Business signoffs |
-| Restore test | Old snapshots áp current controls | External copies |
-| Async failure tests | 202/404/timeout/retry/out-of-order | Actual legal approval |
-| Evidence tests | Report đúng scope/cutoff/version | Thao tác xóa thực |
-| Negative safety tests | Guard không thể bypass | Full unknown inventory |
-| Incident tabletop | Owner/containment/escalation rõ | Automated controls |
+| Restore test | Old snapshots enforce current controls | External copies |
+| Async failure tests | 202/404/timeouts/retries/out-of-order | Actual legal approvals |
+| Evidence tests | Accurate scope/cutoffs/versions reported | Live deletion execution |
+| Negative safety tests | Guards cannot be bypassed | Full unknown inventories |
+| Incident tabletop | Clear owners/containment/escalation | Automated controls |
 
-### 27.3. Fixture tổng hợp nhiều tenant
+### 27.3. Multi-tenant synthetic fixture
 
 ~~~yaml
 legacy_deletion_test_fixture:
@@ -1403,46 +1400,46 @@ legacy_deletion_test_fixture:
     no_real_customer_records_used: true
 ~~~
 
-### 27.4. Trước khi thực thi: test readiness
+### 27.4. Pre-execution readiness checks
 
-- Target data cần thiết đạt verification theo dataset/tenant/watermark.
-- Legacy writer hoặc CDC còn active → deletion blocked.
-- Một batch job hàng quý chưa được chuyển → blocked.
-- Source asset thiếu classification/purpose/owner → review.
-- Hold chưa tra cứu/không rõ → blocked.
-- Manifest không có exact resource IDs → blocked.
-- Approval sai tenant/version hoặc hết hạn → blocked.
-- Provider inventory không đủ pagination/permission → unknown.
-- Rollback đang cần legacy → blocked.
-- Target restore chưa được test → gate theo recovery policy.
+- Required target data passes verification per dataset/tenant/watermark.
+- Legacy writers or CDC still active -> deletion blocked.
+- Quarterly batch job unmigrated -> blocked.
+- Source asset lacks classification/purpose/owner -> review.
+- Holds unqueried/unclear -> blocked.
+- Manifest lacks exact resource IDs -> blocked.
+- Approval mismatched by tenant/version or expired -> blocked.
+- Provider inventory misses pagination/permissions -> unknown.
+- Rollback still depends on legacy -> blocked.
+- Target restore untested -> gated per recovery policy.
 
-### 27.5. Trong lúc chạy: test phạm vi và race
+### 27.5. In-flight scope and race checks
 
-- Test SQL scoped tenant A không tác động B.
-- FK cascade không xóa shared records ngoài approved scope.
-- Resource version đổi sau approval → stop.
-- Two workers cùng request → idempotent.
-- HTTP 202 → pending, không verified.
-- Provider timeout → reconcile operation ID trước retry.
-- Mock callback giả → rejected.
-- Legal hold mới xuất hiện → re-evaluate.
-- Batch partial success → chỉ mark exact targets đã xử lý.
-- Secrets/PII không xuất hiện trong job logs, metrics hoặc evidence artifacts.
+- Verify tenant-A SQL scope leaves tenant B intact.
+- FK cascades do not remove shared records outside approved scope.
+- Resource version mutates post-approval -> halt.
+- Concurrent workers make identical requests -> idempotent.
+- HTTP 202 -> pending, not verified.
+- Provider timeouts -> reconcile operation ID prior to retry.
+- Spoofed mock callbacks -> rejected.
+- New legal hold emerges -> re-evaluate.
+- Partial batch success -> mark only processed exact targets.
+- Secrets/PII stay absent from job logs, metrics, and evidence artifacts.
 
-### 27.6. Sau khi xử lý: test verification
+### 27.6. Post-execution verification checks
 
-- Confirm application-visible resource absence under correct identity.
-- Confirm old API route/service grants không còn serving data.
-- Reconcile object versions/replicas trong provider scope.
-- Check scheduled jobs, CDC replay, cache/search index không tái tạo data.
-- Restore approved snapshot vào quarantine và áp deletion ledger.
-- Vendor receipt ghi đúng account/tenant/data category, không overclaim backups.
-- Hold-targets còn restricted và không bị delete.
-- Report phân biệt requested/ack/verified/unknown.
-- Cleanup synthetic test artifacts theo policy.
-- Run regression tests cho target business and security workflows.
+- Confirm application-visible resource absence under verified identity.
+- Confirm old API routes/service grants stop serving data.
+- Reconcile object versions/replicas within provider scope.
+- Verify scheduled jobs, CDC replays, caches, and search indexes do not recreate data.
+- Restore approved snapshots into quarantine and apply deletion ledgers.
+- Ensure vendor receipts match exact accounts/tenants/data categories without overclaiming backups.
+- Confirm held targets stay restricted and undeleted.
+- Report distinguishes requested/ack/verified/unknown.
+- Clean up synthetic test artifacts per policy.
+- Re-run regression tests for target business and security workflows.
 
-### 27.7. Property-based và mutation tests
+### 27.7. Property-based and mutation tests
 
 ~~~text
 Property:
@@ -1465,118 +1462,118 @@ Mutation 5:
   Ignore provider versions -> object-version test fails.
 ~~~
 
-Các tests này dùng policy test harness, không đưa luật giả định chung thay chính sách đã được phê duyệt.
+These tests belong to the policy test harness rather than replacing approved organizational policies with generic rules.
 
-## 28. Ma trận kiểm thử chuyên sâu cho Delete legacy source
+## 28. Comprehensive test matrix for Delete legacy source
 
-### 28.1. Migration completeness, data correctness và scope
+### 28.1. Migration completeness, data correctness, and scope
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| Source/target row counts equal | Keys khác nhau | Reject nếu key coverage sai |
-| Required field absent | Field phục vụ purpose chưa migrate | Block deletion |
-| Intentionally omitted PII field | Target loại trường theo minimization | Accept nếu approved contract |
-| Referential integrity mismatch | Order không gắn customer đúng | Block |
-| Enum/status map error | `SHIPPED` thành `PENDING` | Block |
-| Timestamp mapping error | UTC/local offset sai | Block |
-| Unsupported encoding | Unicode bị cắt | Block or remediate |
-| Missing tenant cohort | Target chỉ có A, source có B | Không xóa shared source |
-| Duplicate target keys | Two source rows mapped one incorrectly | Block |
-| Deleted subject in target | Tombstone chưa áp | Block/reconcile |
-| Source label upgraded | New Restricted data category | Re-evaluate |
+| Equal source/target row counts | Keys differ | Reject if key coverage fails |
+| Missing required field | Purpose-critical field unmigrated | Block deletion |
+| Intentionally omitted PII field | Target strips field per minimization | Accept under approved contract |
+| Referential integrity mismatch | Order linked to wrong customer | Block |
+| Enum/status map error | `SHIPPED` turns into `PENDING` | Block |
+| Timestamp mapping error | UTC/local offset error | Block |
+| Unsupported encoding | Unicode truncated | Block or remediate |
+| Missing tenant cohort | Target has A only while source holds B | Never delete shared source |
+| Duplicate target keys | Two source rows mapped into one wrongly | Block |
+| Deleted subject in target | Tombstone unapplied | Block/reconcile |
+| Source label upgraded | Elevated Restricted category | Re-evaluate |
 | Legacy retention date reset | New record created_at used | Fix policy |
-| BI/finance aggregate mismatch | Totals không khớp contract | Investigate |
+| BI/finance aggregate mismatch | Totals violate contract | Investigate |
 | Source/target mapping changed | Manifest version stale | Re-approve |
 | Cutover watermark missing | CDC transfer uncertain | Block |
-| CDC in-flight backlog | Event chưa apply | Drain/reconcile |
+| CDC in-flight backlog | Events unapplied | Drain/reconcile |
 | Dual-write asymmetry | Source/target diverge | Block |
-| Quarterly billing job | Consumer không xuất hiện tuần kiểm | Inventory job schedule |
-| Raw export route still accessible | Old endpoint remains | Block/restrict |
+| Quarterly billing job | Consumer inactive during audit week | Inventory job schedules |
+| Raw export route still reachable | Old endpoint stays up | Block/restrict |
 | Unmapped vendor sync | SaaS connector still reads source | Block |
-| No source owner | Nobody authorized disposition | Governance blocker |
-| Role-based access differs | Support sees tenant B in target | Block security gate |
-| Masking output mismatch | Legacy raw leaked through target API | Block |
+| Missing source owner | Nobody authorized disposition | Governance blocker |
+| Role access divergence | Support sees tenant B in target | Block security gate |
+| Masking output mismatch | Legacy raw leaks through target API | Block |
 
-### 28.2. Approval, legal hold và tenant isolation
+### 28.2. Approvals, legal holds, and tenant isolation
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| Approved manifest A only | Delete request includes B | Reject |
-| Manifest wildcard expansion | Includes unknown folder | Reject/review |
+| Manifest approved for A only | Delete request adds B | Reject |
+| Manifest wildcard expansion | Pulls in unknown folder | Reject/review |
 | Approval expired | Same resource later | Re-authorize |
 | Wrong approver | Self-approval on critical scope | Reject |
-| Legal hold present | A-2 retained | Exclude/restrict |
-| Legal hold discovered late | Request already queued | Stop before irreversible execution |
-| Hold source differs DB flag | Records system says hold | Treat as hold/review |
-| Shared backup A/B | A deletion request | Do not purge shared B copy |
-| Cross-tenant FK cascade | Deleting A affects B | Fail guard |
-| Customer rights request | One subject in shared dataset | Execute scoped obligations, not whole DB |
-| Secret key shared across tenants | Crypto-erasure proposed | Reject shared-key destruction |
-| DR snapshot under policy | Old but needed recovery | Retain with reason |
-| Unknown retention rule | No approved eligibility | Block |
-| Source needed for rollback | Backout period active | Block irreversible delete |
+| Legal hold active | A-2 retained | Exclude/restrict |
+| Legal hold found late | Job already queued | Halt before irreversible execution |
+| Hold source differs from DB flag | Records system shows hold | Treat as held/review |
+| Shared backup A/B | Deletion request for A | Never purge shared B copy |
+| Cross-tenant FK cascade | Deleting A mutates B | Fail guard |
+| Customer rights request | One subject inside shared dataset | Execute scoped obligations, not whole DB |
+| Encryption key shared across tenants | Crypto-erasure proposed | Reject shared-key destruction |
+| DR snapshot under policy | Old yet needed for recovery | Retain with reason |
+| Unknown retention rule | Lacks approved eligibility | Block |
+| Source needed for rollback | Backout window open | Block irreversible delete |
 | Incident evidence in source | Investigative hold | Restrict and review |
-| Retained archive access | Broad admin users still enabled | Fail least-privilege gate |
-| Legacy user membership removed | Actual role still inherits access | Detect residual |
-| Approval object replaced | Same file name, different version | Reject |
-| Wrong environment | Prod when manifest test | Reject |
-| Disabled audit trail | Operation can't record required evidence | Block |
-| Unauthorized webhook | Fake success receipt | Reject |
+| Retained archive permissions | Broad admins still enabled | Fail least-privilege gate |
+| Legacy membership removed | Role still inherits access | Detect residual |
+| Approval object replaced | Same filename, different version | Reject |
+| Wrong environment | Prod target against test manifest | Reject |
+| Disabled audit trail | Cannot record required evidence | Block |
+| Unauthorized webhook | Spoofed success receipt | Reject |
 
-### 28.3. Provider behavior, distributed systems và retries
+### 28.3. Provider behavior, distributed systems, and retries
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| HTTP 202 Accepted | Async delete started | Pending |
-| Timeout | May already be deleted | Check operation/resource, no blind retry |
-| HTTP 404 with wrong IAM | Listing invisible | Unknown, not verified |
-| Read path forbidden | No permission to inspect | Verification incomplete |
-| Object delete marker | Old versions remain | Separate retained version status |
-| Cross-region replica | Regional copy persists | Reconcile |
-| Version key reused | New resource at same pathname | Stop/version guard |
-| DB table dropped | WAL/backups still retain data | Scope-limited claim |
-| SaaS active contact deleted | Backups retained | Partial verified by vendor |
-| Delete job double delivery | Duplicate scheduler events | Idempotent |
-| Event out of order | Delete complete arrives first | Correlate operation/version |
-| Restore old backup | Deleted subject reappears | Quarantine/apply ledger |
-| Kafka replay | Old event rebuilds profile | Block by version/tombstone |
-| Search index stale | Deleted source still searchable | Fail consumer/cleanup gate |
-| CDN cached response | Public old content persists | Access/retention review |
-| Git repository history | Deleted HEAD file still in history | Copy inventory remains |
+| HTTP 202 Accepted | Async deletion initiated | Pending |
+| Timeout | Possibly already deleted | Query operation/resource; zero blind retries |
+| HTTP 404 under wrong IAM | Listing invisible | Unknown, not verified |
+| Read path forbidden | Cannot inspect state | Verification incomplete |
+| Object delete marker | Old versions survive | Separate retained version status |
+| Cross-region replica | Regional copy lingers | Reconcile |
+| Version key reused | New resource under same path | Halt/version guard |
+| DB table dropped | WAL/backups retain rows | Scope-limited claim |
+| SaaS active contact deleted | Backups kept | Partially verified per vendor |
+| Delete job double delivery | Duplicate scheduler triggers | Idempotent |
+| Out-of-order events | Delete completed arrives first | Correlate operation/version |
+| Old backup restored | Deleted subject reappears | Quarantine/apply ledger |
+| Kafka replay | Old event rebuilds profile | Blocked by version/tombstone |
+| Stale search index | Deleted source stays searchable | Fail consumer/cleanup gate |
+| CDN cached response | Old public content persists | Access/retention review |
+| Git repo history | File deleted from HEAD stays in history | Copy inventory tracks it |
 | CI temporary artifacts | Test export still downloadable | Cleanup review |
-| Provider pagination truncated | Last page missing targets | Coverage failure |
-| Scan rate limit | Partial inventory | Pending with freshness status |
-| Scheduler auto-deletes by age | No manifest/hold | Safety test fails |
-| Multiple batch partial success | 3 of 5 disposed | Per-target state |
+| Truncated provider pagination | Last page missed targets | Coverage failure |
+| Scan rate limits | Partial inventory | Pending with freshness warning |
+| Age-based auto-delete scheduler | Lacks manifest/holds | Safety test fails |
+| Partial multi-batch success | 3 of 5 disposed | Per-target state |
 | Cross-provider rollback | DB committed, SaaS pending | Saga state/reconcile |
-| Deletion ledger absent | Restored copy serving raw | Stop/incident |
-| Scanner changes labels | Classification inconsistent | Review before final |
-| Decommissioned credential still works | Old API token active | Revoke/retest |
+| Missing deletion ledger | Restored copy serves raw data | Stop/incident |
+| Scanner shifts labels | Inconsistent classifications | Review before finalizing |
+| Decommissioned credential works | Old API token still valid | Revoke/retest |
 
-### 28.4. Evidence, privacy và reporting
+### 28.4. Evidence, privacy, and reporting
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| Raw email in execution log | Example marker appears | Fail safe logging test |
+| Raw email in execution log | Canary marker appears | Fail safe logging test |
 | Signed URL in audit payload | Download capability leaked | Fail |
-| Manifest contains full CSV | Raw evidence duplicated | Reject/minimize |
-| Provider receipt mismatched asset | Wrong operation ID | Not verified |
-| Missing data cutoff | Report cannot reproduce | Mark invalid |
-| Missing policy/manifest version | Approval untraceable | Block completion |
-| Verified DB, unverified vendor | Mixed state | Partial completion |
-| Pending legal hold | No decision yet | Not eligible |
-| Scan coverage drops to zero | Collector offline | No all-deleted claim |
-| Metric assets vs bytes | Mixed units summed | Reject |
-| Executive dashboard cross-tenant | Tenant A can inspect B | Deny |
-| Final report with unknown copies | Claim "all erased" | Reject overclaim |
-| No owner for follow-up | Pending vendor copy | Escalate |
-| Evidence retention expired | No hold | Dispose under policy |
-| Evidence legal hold active | Copy needed for investigation | Restricted retention |
-| Manual correction to report | Old version overwritten | Preserve audit |
-| Successful restore test | Current policies applied | Accept for declared scope |
-| Test cleanup done | Synthetic volumes/snapshots | Verified disposal |
+| Manifest embeds full CSV | Raw evidence duplicated | Reject/minimize |
+| Receipt mismatches asset | Wrong operation ID | Unverified |
+| Missing data cutoff | Report irreproducible | Mark invalid |
+| Missing policy/manifest version | Untraceable approval | Block closure |
+| Verified DB, unverified vendor | Mixed states | Partial completion |
+| Pending legal hold | Decision undecided | Not eligible |
+| Scan coverage drops to zero | Collector offline | Never claim all deleted |
+| Summing assets with bytes | Mixed units added | Reject |
+| Cross-tenant executive dashboard | Tenant A views B | Deny |
+| Final report ignoring unknowns | Claims "all erased" | Reject overclaim |
+| No follow-up owner | Pending vendor copy | Escalate |
+| Evidence retention expired | No hold | Dispose per policy |
+| Evidence hold active | Needed for investigation | Restricted retention |
+| Manual report edits | Old version overwritten | Preserve audit trail |
+| Successful restore test | Current policies enforced | Accept for declared scope |
+| Test cleanup complete | Synthetic volumes/snapshots | Verified disposal |
 
-### 28.5. Một chuẩn ghi nhận kết quả
+### 28.5. Standard result format
 
 ~~~yaml
 legacy_disposition_test_report:
@@ -1603,13 +1600,13 @@ legacy_disposition_test_report:
     unknown_scopes_recorded: true
 ~~~
 
-Một test report có 90 positive cases không được tự thành `READY_TO_DELETE` nếu vẫn còn **một critical hold/consumer/manifest mismatch**.
+A test report passing 90 positive cases must never turn `READY_TO_DELETE` if even **one critical hold/consumer/manifest mismatch** remains.
 
-## 29. Case study: decommission CRM legacy trong thương mại đa tenant
+## 29. Case study: decommissioning a legacy CRM in multi-tenant commerce
 
-### 29.1. Bối cảnh
+### 29.1. Context
 
-Một nền tảng bán hàng có CRM v1 on-premises, database chung cho tenants A/B, support tickets, campaign preferences và payment references. Hệ mới CRM v2 đã tiếp nhận phần lớn traffic. CRM v1 còn nightly ETL gửi warehouse, vendor contact sync, snapshots và một QA clone cũ. Team muốn tắt hệ v1 vì chi phí và rủi ro bảo mật.
+An e-commerce platform runs on-premises CRM v1 with a shared database for tenants A/B, support tickets, campaign preferences, and payment references. The new CRM v2 handles most live traffic. CRM v1 still runs nightly warehouse ETLs, vendor contact syncs, snapshots, and an old QA clone. The team wants to shut down v1 for cost savings and security risk reduction.
 
 ~~~mermaid
 flowchart TD
@@ -1627,73 +1624,73 @@ flowchart TD
   K --> N["Restrict, dispose or retain by scope"]
 ~~~
 
-### 29.2. Data assets và conditions minh họa
+### 29.2. Illustrative data assets and conditions
 
-| Asset | Tenant/scope | Tình trạng | Quyết định tạm |
+| Asset | Tenant/scope | Condition | Provisional decision |
 |---|---|---|---|
-| A1 Legacy customer profiles | Tenant A | Target verified, no known hold | Candidate disposition |
-| A2 Legacy finance history | A + B shared | Legal/records hold on subset | Retain/restructure |
-| A3 Legacy support tickets | Tenant B | One attachment not migrated | Block deletion |
+| A1 Legacy customer profiles | Tenant A | Target verified, zero known holds | Disposition candidate |
+| A2 Legacy finance history | Shared A + B | Legal/records hold on subset | Retain/restructure |
+| A3 Legacy support tickets | Tenant B | One attachment unmigrated | Block deletion |
 | A4 Read replica | A + B | Old BI job still reads | Block/redirect |
 | A5 DR snapshot S1 | A + B | Approved retention | Restrict/retain |
-| A6 QA clone | Test scope | Test purpose ended | Cleanup after review |
+| A6 QA clone | Test scope | Test purpose ended | Cleanup post-review |
 | A7 Vendor contacts | A + B | Last sync unknown | Reconcile connector/recipient |
-| A8 Warehouse extract | A + B | Dashboard needed | Migrate provenance/lineage |
-| A9 Old support endpoint | A + B | Token still active | Revoke/disable after cutover |
-| A10 Debug logs | Mixed | May contain raw contacts | Minimize/retention review |
+| A8 Warehouse extract | A + B | Dashboards still need it | Migrate provenance/lineage |
+| A9 Old support endpoint | A + B | Token still active | Revoke/disable post-cutover |
+| A10 Debug logs | Mixed | May hold raw contacts | Minimize/retention review |
 
 ### 29.3. Readiness assessment
 
-- Source-to-target mapping đủ cho **A1**, nhưng chưa cho A3.
-- A2 có records thuộc hold; không được drop shared DB.
-- A4 vẫn có downstream consumer đọc legacy; phải chuyển ETL.
-- A5 backup retention hợp lệ chưa hết; không được xóa chỉ vì tắt CRM.
-- A6 QA clone hết mục đích, nhưng cần xác minh hiện vật/versions.
-- A7 vendor sync chưa có confirmed cutoff; chưa đủ evidence.
-- A9 legacy endpoint còn reachable với old token; cần remediation bảo mật.
-- Data subject deletion ledger phải áp cả CRM v2 và mọi restore test.
+- Source-to-target mapping suffices for **A1**, not yet A3.
+- A2 holds records under hold; cannot drop the shared DB.
+- A4 still feeds a downstream reader; must migrate ETL.
+- A5 valid backup retention has not ended; never delete simply for CRM shutdown.
+- A6 QA clone purpose ended, yet artifacts/versions need verification.
+- A7 vendor sync lacks a confirmed cutoff; insufficient evidence.
+- A9 legacy endpoint stays reachable with old tokens; requires security remediation.
+- Data subject deletion ledger must apply across CRM v2 and all restore tests.
 
-**Quyết định:** Không đủ điều kiện xóa toàn CRM v1. Có thể restrict legacy, chốt kế hoạch migrate remaining consumers, điều tra A3/A7, chuẩn bị scope riêng cho A1/A6 theo authority, giữ A2/A5 phù hợp policy và không claim full deletion.
+**Decision:** Not eligible to delete all of CRM v1. Restrict legacy, schedule migrating remaining consumers, investigate A3/A7, scope A1/A6 under proper authority, retain A2/A5 per policy, and do not claim full deletion.
 
-### 29.4. Bài tập cho người học
+### 29.4. Learner exercises
 
-1. Vẽ data lineage từ CRM v1 tới CRM v2 và các copies A1–A10.
-2. Phân loại personal contact, government ID, finance refs và free-text attachments.
-3. Tạo data necessity matrix cho CRM v2, BI và vendor.
-4. Xác định schema/row-level invariants trước cutover.
-5. Thiết kế watermark và validation cho nightly ETL/CDC.
-6. Nêu vì sao A1 sẵn sàng không có nghĩa drop database chung.
-7. Lập decision table cho A2 hold và A5 DR backup.
-8. Đề xuất kiểm tra A3 attachment chưa migrate.
-9. Thiết kế credential revocation cho A9 không phá app mới.
-10. Xây manifest bất biến chỉ cho eligible A1/A6.
-11. Lập approvals gồm data owner, platform, records/privacy và security.
-12. Viết SQL dry-run trên synthetic tenant A/B với `ROLLBACK`.
-13. Xây negative test khi client spoof tenant scope.
-14. Lập test cho provider 202/404/version key reuse.
-15. Thiết kế restore test với deletion ledger cho record đã xóa.
-16. Tạo checklist vendor A7 active records/backups/subprocessors.
-17. Đề xuất cách giảm logs A10 chứa raw PII.
-18. Thiết kế metrics stock requested/ack/verified/held/unknown.
-19. Soạn incident response nếu A9 còn accessible public.
-20. Viết statement hoàn thành chỉ cho những targets thực sự verified.
+1. Draw data lineage from CRM v1 to CRM v2 and copies A1–A10.
+2. Classify personal contacts, government IDs, finance refs, and free-text attachments.
+3. Build a data necessity matrix across CRM v2, BI, and vendors.
+4. Define pre-cutover schema/row-level invariants.
+5. Design watermarks and validation for nightly ETL/CDC.
+6. Explain why A1 readiness does not allow dropping the shared database.
+7. Build a decision table for A2 holds and A5 DR backups.
+8. Propose verification steps for the unmigrated A3 attachment.
+9. Design credential revocation for A9 without breaking the new app.
+10. Build an immutable manifest strictly for eligible A1/A6.
+11. Define approvals across data owner, platform, records/privacy, and security.
+12. Write SQL dry-runs over synthetic tenants A/B using `ROLLBACK`.
+13. Build negative tests for client-spoofed tenant scopes.
+14. Design tests for provider 202/404/version key reuse.
+15. Design restore testing with deletion ledgers for deleted records.
+16. Create a vendor A7 checklist covering active records/backups/subprocessors.
+17. Propose ways to eliminate raw PII from A10 logs.
+18. Define metrics separating requested/ack/verified/held/unknown.
+19. Draft incident response if A9 remains publicly reachable.
+20. Write a completion statement strictly limited to verified targets.
 
-### 29.5. Hướng giải ưu tiên
+### 29.5. Prioritized solution guidance
 
-| Vấn đề | Action đầu tiên | Điều không nên làm |
+| Issue | First action | What never to do |
 |---|---|---|
-| A1 target verified | Xác minh scopes/approvals, chọn subset | Drop shared CRM |
-| A2 hold | Retain restricted đúng policy | Xóa để đạt KPI |
-| A3 attachment missing | Migrate/test hoặc exception approved | Ignore mismatch |
-| A4 legacy BI reader | Chuyển và verify reader trên v2 | Tắt DB lập tức |
-| A5 DR snapshot | Giữ có owner/review date | Purge before retention |
-| A6 QA clone expired | Cleanup đúng scope và evidence | Assume stopped VM = gone |
-| A7 vendor unknown | Stop sync/reconcile under contract | Mark all external copies deleted |
-| A8 warehouse | Review lineage/purpose/fields | Giữ raw export vô hạn |
-| A9 old API token | Restrict/rotate/revoke theo plan | Đợi delete instance mới xử lý |
-| A10 raw logs | Review minimization/retention | Copy logs raw vào report |
+| A1 target verified | Verify scopes/approvals; select subset | Drop shared CRM |
+| A2 hold | Retain restricted per policy | Delete to chase KPIs |
+| A3 missing attachment | Migrate/test or obtain approved exception | Ignore mismatches |
+| A4 legacy BI reader | Migrate and verify reader on v2 | Shut down DB abruptly |
+| A5 DR snapshot | Retain with owner/review date | Purge before retention ends |
+| A6 QA clone expired | Clean up within scope with evidence | Assume stopped VM equals gone |
+| A7 vendor unknown | Stop syncs/reconcile under contract | Mark all external copies deleted |
+| A8 warehouse | Review lineage/purpose/fields | Keep raw exports indefinitely |
+| A9 old API token | Restrict/rotate/revoke per plan | Wait until instance deletion |
+| A10 raw logs | Review minimization/retention | Paste raw logs into reports |
 
-### 29.6. Báo cáo case minh họa
+### 29.6. Illustrative case report
 
 ~~~yaml
 legacy_crm_disposition_case:
@@ -1723,27 +1720,26 @@ legacy_crm_disposition_case:
   no_raw_customer_values_in_report: true
 ~~~
 
-### 29.7. Kết luận đúng cho tình huống
+### 29.7. Accurate conclusion for the scenario
 
-“CRM v2 đã verified một phần critical data; việc decommission toàn CRM v1 **chưa đủ điều kiện** vì còn dependencies và hold. Các targets đủ điều kiện có thể được xử lý theo manifest riêng sau approval. Backups và vendor copies phải được theo dõi theo phạm vi xác minh.” Không nói "migration hoàn thành 100%" nếu còn A3/A4/A7/A9.
+"CRM v2 has verified part of the critical data; decommissioning all of CRM v1 is **not yet eligible** because active dependencies and holds persist. Eligible targets can proceed under separate approved manifests. Backups and vendor copies must remain tracked within verification scope." Never state "100% migration complete" while A3/A4/A7/A9 remain open.
 
+## 30. Operational runbook when deciding to delete a legacy source
 
-## 30. Runbook vận hành khi quyết định xóa nguồn legacy
+### 30.1. Pre-change: readiness review
 
-### 30.1. Trước khi thay đổi: readiness review
-
-| Bước | Người chịu trách nhiệm | Bằng chứng bắt buộc | Điều kiện dừng |
+| Step | Accountable role | Mandatory evidence | Stop condition |
 |---|---|---|---|
-| Chốt source/target scope | Migration owner | Immutable manifest và watermark | Identity hoặc tenant sai |
-| Xác minh target | Data + app owner | Integrity/business/security tests | Critical mismatch |
-| Kiểm consumer | Platform/integration owner | Scheduled jobs/traffic/grants | Active writer/unknown consumer |
-| Kiểm retention/hold | Data/records/privacy | Policy decision và exceptions | Unreviewed/held target |
-| Xác định recovery/backout | SRE/DBA | Recovery plan/restore tests | Source vẫn cần cho rollback |
-| Kiểm copies/recipient | Data governance/vendor team | Copy graph, known unknowns | Critical unmanaged copy |
-| Review security controls | Security/IAM | Least privilege, safe logging | Too-broad destructive access |
-| Phê duyệt chính thức | Authorized owners | Signed scoped decision/version | Missing/expired approval |
+| Lock source/target scope | Migration owner | Immutable manifest and watermark | Wrong identity or tenant |
+| Verify target | Data + app owners | Integrity/business/security tests | Critical mismatch |
+| Inspect consumers | Platform/integration owners | Scheduled jobs/traffic/grants | Active writer/unknown consumer |
+| Check retention/holds | Data/records/privacy | Policy decisions and exceptions | Unreviewed/held target |
+| Define recovery/backout | SRE/DBA | Recovery plans/restore tests | Source still needed for rollback |
+| Check copies/recipients | Data governance/vendor team | Copy graph and known unknowns | Critical unmanaged copy |
+| Review security controls | Security/IAM | Least privilege, safe logs | Overbroad destructive rights |
+| Formal signoff | Authorized owners | Signed scoped decision/version | Missing/expired approval |
 
-### 30.2. Trong change window: chỉ thực thi đúng manifest
+### 30.2. Inside the change window: execute only the exact manifest
 
 ~~~text
 PREPARE
@@ -1774,237 +1770,237 @@ REPORT
   do not claim all erased without supported evidence
 ~~~
 
-Đây là runbook khung, **không phải lệnh để chạy production**. Mỗi provider có deletion semantics khác nhau; mọi thao tác phá hủy cần runbook vận hành đã phê duyệt.
+This is a skeleton runbook, **not production commands**. Each provider follows distinct deletion semantics; every destructive operation requires an approved operational runbook.
 
-### 30.3. Khi có lỗi sau execution
+### 30.3. When failures occur post-execution
 
-1. Bật stop switch, dừng các batch chưa chạy.
-2. Khoanh vùng exact resource IDs, versions, tenant scope và operation refs.
-3. Giữ minimal protected audit evidence; không dump raw DB ra ticket.
-4. Kiểm sự cố ảnh hưởng target/new service, access và data integrity.
-5. Xác minh backout/recovery có còn được phép và phù hợp retention/deletion ledger.
-6. Thông báo owner/SOC/privacy/DR theo loại rủi ro và kênh nội bộ.
-7. Khôi phục chức năng trong protected scope nếu có authority; tránh ghi đè target hợp lệ.
-8. Rà downstream copies/CDC/vendor nếu xảy ra reimport hoặc leakage.
-9. Cập nhật incident và disposition states; thêm regression tests.
-10. Chỉ resume khi có quyết định/approval phù hợp.
+1. Trip the stop switch and halt pending batches.
+2. Isolate exact resource IDs, versions, tenant scopes, and operation refs.
+3. Preserve minimal protected audit evidence without dumping raw DB rows into tickets.
+4. Check incident impact on target/new services, access, and data integrity.
+5. Verify whether backout/recovery remains permissible under retention/deletion ledgers.
+6. Notify owners/SOC/privacy/DR per risk class and internal channels.
+7. Restore functionality within protected scope under proper authority without overwriting valid target state.
+8. Inspect downstream copies/CDCs/vendors if re-import or exposure occurred.
+9. Update incident and disposition states; add regression tests.
+10. Resume only upon authorized decision/approval.
 
-### 30.4. Khi provider nói complete nhưng evidence chưa đủ
+### 30.4. When providers report complete despite insufficient evidence
 
-Một cloud UI báo instance deleted, nhưng backup versions và vendor downloads vẫn unknown. Kết luận hợp lý là **“primary resource verified unavailable; downstream copies pending reconciliation”**. Không cần phủ nhận thành công partial, nhưng không overclaim.
+A cloud console may show an instance deleted while backup versions and vendor downloads stay unknown. The accurate conclusion is **"primary resource verified unavailable; downstream copies pending reconciliation"**. Partial progress need not be denied, just never overclaimed.
 
-### 30.5. Khi retention kết thúc sau nhiều tháng
+### 30.5. When retention ends months later
 
-Một retained backup có thể đủ điều kiện dispose tại thời điểm sau cutover rất lâu. Cần automation theo retention policy/hold review, resource identity/version check và receipt; một approval cũ có thể đã hết hạn nếu scope hoặc obligations thay đổi. Đừng quên tồn đọng chỉ vì migration project đã đóng.
+A retained backup may become disposal-eligible long after cutover. Rely on retention-policy/hold automation, resource identity/version checks, and receipts; stale approvals may have expired if scope or obligations changed. Do not leave forgotten backlogs simply because the migration project closed.
 
-### 30.6. Report kết thúc cho stakeholders
+### 30.6. Closure report for stakeholders
 
-Một bản ghi hoàn thành nên nêu:
-- Hệ source/target, manifest version, exact scope, cutoff.
-- Các gate về transfer/dependencies/retention đã pass.
-- Assets/copies đã verified disposed và assurance level.
-- Những assets còn retained hợp lệ, lý do và review trigger.
-- Pending provider/vendor/backups hoặc unknown gaps.
-- IAM/CDC/API/CI credentials và access đã được xử lý.
-- Tests/restore/reimport results.
-- Responsible owners, protected evidence refs và next actions.
-- Những kết luận **chưa đủ cơ sở**.
+A complete closure record should state:
+- Source/target systems, manifest version, exact scope, cutoff.
+- Passed transfer/dependency/retention gates.
+- Assets/copies verified disposed and their assurance tier.
+- Validly retained assets, rationales, and review triggers.
+- Pending provider/vendor/backup items or unknown gaps.
+- Handled IAM/CDC/API/CI credentials and access.
+- Testing/restore/re-import outcomes.
+- Accountable owners, protected evidence refs, and next actions.
+- Claims **not yet substantiated**.
 
-## 31. Bài tập tổng hợp và câu hỏi tự kiểm tra
+## 31. Comprehensive exercises and self-check questions
 
-### 31.1. Tình huống A: tắt source sau dual-write
+### 31.1. Scenario A: retiring source after dual-write
 
-Application đã dual-write hai database được ba tuần. Product owner thấy các dashboard đều xanh và yêu cầu drop legacy ngay. CDC backlog vẫn có 10.000 events và một reconciliation report ghi 20 keys không match.
+An application dual-wrote two databases for three weeks. Seeing all green dashboards, the product owner asks to drop legacy immediately. CDC backlog still holds 10,000 events and reconciliation logs 20 mismatched keys.
 
-**Câu hỏi:** Có đủ điều kiện xóa chưa? Những gate nào cần giải quyết? Làm sao phân biệt vấn đề timestamp normalization với missing records? Điểm cắt rollback nên được quyết định bởi ai?
+**Questions:** Is deletion ready? Which gates need resolving? How do you distinguish timestamp normalization issues from missing records? Who decides the rollback cutoff?
 
-**Gợi ý:** Không đủ. Đối soát data/cutoff, xác minh mismatched keys, xử lý CDC backlog và business signoff; không coi green dashboards là deletion evidence.
+**Hint:** Not ready. Reconcile data/cutoffs, inspect mismatched keys, drain the CDC backlog, and collect business signoffs; never treat green dashboards as deletion evidence.
 
-### 31.2. Tình huống B: data subject đã được xóa nhưng backup cũ còn
+### 31.2. Scenario B: subject deleted while old backups persist
 
-Subject A bị xóa hợp lệ ở CRM mới, nhưng snapshot CRM cũ vẫn nằm trong approved DR vault theo retention. SRE muốn restore snapshot vào QA để debug và mở endpoint cho support team.
+Subject A was lawfully deleted in the new CRM, yet old CRM snapshots stay inside an approved DR vault per retention. SRE wants to restore the snapshot to QA for debugging and open an endpoint to support.
 
-**Câu hỏi:** Những bước nào trước khi endpoint được phép phục vụ? Backup có được xóa chỉ vì dữ liệu subject A hiện diện không? Những copies mới nào phát sinh sau restore?
+**Questions:** Which steps are mandatory before serving the endpoint? May backups be wiped merely because subject A appears in them? Which new copies arise after restoring?
 
-**Gợi ý:** Restore trong quarantine, áp current deletion ledger, access controls/labels, test không resurrection, đăng ký QA clone có TTL; xử lý snapshot theo hold/DR obligations, không xóa tùy tiện.
+**Hint:** Restore inside quarantine, apply current deletion ledgers, access controls, and labels, test anti-resurrection, register the QA clone with TTL; govern snapshots per hold/DR obligations rather than ad-hoc deletion.
 
-### 31.3. Tình huống C: xóa theo tenant và shared resources
+### 31.3. Scenario C: tenant-scoped deletion with shared resources
 
-Manifest chỉ cho tenant A; database có bảng `customers` dùng chung A/B, FK cascades, search index và key mã hóa chung. Engineer đề xuất drop schema để nhanh.
+The manifest covers tenant A only; the `customers` table is shared between A/B alongside FK cascades, search indexes, and a shared encryption key. An engineer suggests dropping the schema to go faster.
 
-**Câu hỏi:** Tại sao rủi ro? Cần kiểm điều kiện nào ở SQL, RLS, foreign keys, object storage và KMS?
+**Questions:** Why is that dangerous? What must be verified across SQL, RLS, foreign keys, object storage, and KMS?
 
-**Gợi ý:** Không drop shared source. Lập exact tenant-scoped key set, review shared dependencies/cascades, authorization, backup/keys, target mapping và test B unaffected trong sandbox.
+**Hint:** Never drop a shared source. Build an exact tenant-scoped key set, audit shared dependencies/cascades, permissions, backups/keys, target mappings, and prove B stays untouched in sandbox tests.
 
-### 31.4. Tình huống D: vendor confirmation không khớp
+### 31.4. Scenario D: vendor confirmation mismatches scope
 
-Vendor X nói "đã xóa dữ liệu", nhưng receipt chỉ ghi active contact records; agreement cho phép backups tiếp tục tồn tại và subprocessor chưa trả lời.
+Vendor X states "data deleted", yet the receipt lists only active contact records; the agreement keeps backups alive and a subprocessor never replied.
 
-**Câu hỏi:** Đánh dấu state gì? Có thể đóng migration project hay không? Báo cáo thế nào để không overclaim?
+**Questions:** What state should be recorded? Can the migration project close? How do you report honestly without overclaiming?
 
-**Gợi ý:** Verified active scope nhưng backup/subprocessor pending/unknown theo contract. Có thể close một scoped workstream, vẫn giữ follow-up owner; không xác nhận mọi copies đã biến mất.
+**Hint:** Verified active scope while backups/subprocessors stay pending/unknown per contract. A scoped workstream can close with an assigned follow-up owner without claiming all copies vanished.
 
-### 31.5. Tình huống E: object API trả 404
+### 31.5. Scenario E: object API returns 404
 
-Delete job gửi request tới object key đã phê duyệt. Verification worker gặp 404, nhưng cloud inventory token vừa bị thay khiến worker không còn quyền vào bucket version listing.
+A delete job called the approved object key. Verification hits 404, yet the cloud inventory token recently rotated and lost bucket version-listing rights.
 
-**Câu hỏi:** 404 có đủ không? Những evidence nào cần phục hồi? Khi nào mới được mark verified?
+**Questions:** Is 404 enough? What evidence must be restored? When may verified be marked?
 
-**Gợi ý:** Không đủ. Xác minh account/bucket/key/version, rights, provider operation receipt, version/replica semantics và independent read/list method với trusted identity.
+**Hint:** Insufficient. Verify exact account/bucket/key/version, permissions, provider operation receipts, version/replica semantics, and an independent read/list check under a trusted identity.
 
-### 31.6. Tình huống F: QA logs còn raw PII
+### 31.6. Scenario F: QA logs still hold raw PII
 
-Mọi legacy database đã decommission, nhưng CI log retention và APM traces còn raw customer emails từng dùng làm debug.
+All legacy DBs are decommissioned, yet CI log retention and APM traces retain raw customer emails logged during debugging.
 
-**Câu hỏi:** Có được tuyên bố "0 legacy copies" không? Quy trình cleanup và policy nào liên quan?
+**Questions:** May you declare "0 legacy copies"? Which cleanup workflows and policies apply?
 
-**Gợi ý:** Không. Log/CI/APM là downstream copies; review classification, access, retention/hold, copies và sanitized evidence. Cần prevention để không tạo logs tương tự sau migration.
+**Hint:** No. Logs/CI/APM are downstream copies; review classification, access, retention/holds, copies, and sanitized evidence, plus add guardrails preventing future raw logging post-migration.
 
-### 31.7. Tình huống G: legacy endpoint vẫn có token sống
+### 31.7. Scenario G: legacy endpoint still holds live tokens
 
-CRM mới hoạt động, nhưng admin API của CRM cũ vẫn mở qua old DNS và token của vendor chưa bị revoke.
+The new CRM runs cleanly, while the old CRM admin API stays reachable via legacy DNS with an unrevoked vendor token.
 
-**Câu hỏi:** Có nên đợi xóa DB mới khóa token? Những user/service dependencies nào cần xác minh? Làm sao xử lý nếu đã có access từ bên ngoài?
+**Questions:** Wait until DB deletion to lock the token? Which user/service dependencies need checks? What if external access occurred?
 
-**Gợi ý:** Restrict exposure theo incident/approval authority ngay, tìm dependencies, revoke/rotate credentials, review logs và recipient/copy impact; không đợi deletion date.
+**Hint:** Contain exposure under incident/approval authority immediately, map dependencies, revoke/rotate credentials, audit logs and recipient/copy impact rather than waiting for deletion day.
 
-### 31.8. Tình huống H: chỉ số deletion count giảm đột ngột
+### 31.8. Scenario H: deletion count suddenly drops
 
-Dashboard từ 45 copies xuống 2 trong một đêm. Thực ra connector inventory lỗi IAM.
+Dashboards drop from 45 tracked copies to 2 overnight because the inventory collector hit an IAM error.
 
-**Câu hỏi:** Vì sao đây không phải deletion success? Những telemetry nào cần đặt cạnh KPI?
+**Questions:** Why is this not deletion success? What telemetry belongs alongside the KPI?
 
-**Gợi ý:** Scan health, last-success time, target coverage, collector permissions, unknown accounts và provider errors. Không gắn empty listing với verified disposition.
+**Hint:** Scan health, last-success timestamp, target coverage, collector permissions, unknown accounts, and provider errors. Never equate empty listings with verified disposition.
 
-### 31.9. Bài nộp thực hành
+### 31.9. Practice deliverable
 
-Người học tạo một bộ **synthetic** gồm: asset inventory, lineage diagram, approved migration contract, readiness gate YAML, 10 synthetic tests, protected evidence manifest, hypothetical vendor follow-up và report kết luận có unknowns. Không làm trên production, không tải dữ liệu nhạy cảm thật.
+Learners produce a **synthetic** bundle: asset inventory, lineage diagram, approved migration contract, readiness gate YAML, 10 synthetic tests, protected evidence manifest, hypothetical vendor follow-up, and an honest closure report stating unknowns. Never run against production or pull real sensitive records.
 
-### 31.10. Tiêu chí chấm
+### 31.10. Grading rubric
 
-| Tiêu chí | Mức đạt |
+| Criterion | Passing bar |
 |---|---|
-| Scope và identity | Có source/target/tenant/versions chính xác |
-| Completeness | Target đã được đối soát phù hợp contract |
-| Retention/hold | Không xóa dữ liệu cần giữ |
-| Dependencies | Writers/CDC/consumers được verify |
-| Access | Không còn unauthorized legacy endpoints |
-| Execution safety | Manifest/gate/least privilege/idempotency |
-| Verification | Không nhầm requested/ack với verified |
-| Copies | Backups, vendors, logs và restores được đánh giá |
-| Privacy | Không tạo raw dumps/evidence thừa |
-| Reporting | Đúng scope/cutoff/unknowns và có owner |
+| Scope and identity | Accurate source/target/tenants/versions |
+| Completeness | Target reconciled against contract |
+| Retention/holds | Retained records never mistakenly deleted |
+| Dependencies | Writers/CDCs/consumers verified |
+| Access | Zero unauthorized legacy endpoints open |
+| Execution safety | Manifests/gates/least privilege/idempotency |
+| Verification | Never equates requested/ack with verified |
+| Copies | Backups, vendors, logs, and restores assessed |
+| Privacy | Zero redundant raw dumps/evidence |
+| Reporting | Accurate scope/cutoffs/unknowns with owners |
 
-## 32. Những sai lầm thường gặp khi xóa legacy source
+## 32. Common mistakes when deleting legacy sources
 
-| Sai lầm | Hậu quả | Biện pháp |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Xóa ngay khi application chạy trên target | Mất dữ liệu hoặc consumer cũ | Readiness gates riêng |
-| Chỉ so row count | Bỏ sót keys/values lỗi | Key coverage và business invariants |
-| Quên CDC watermark | Divergence/late events | Drain and verify |
-| Để dual writes mãi | Source of truth mơ hồ | End-state architecture |
-| Xóa source khi rollback còn phụ thuộc | Không còn recovery | Approved backout boundary |
-| Gộp cutover và deletion approval | Quá sớm | Signoff khác nhau |
-| Không phân loại dữ liệu source | Hold/PII bị bỏ qua | Classification/lineage |
-| Dùng `created_at` để auto-delete mọi record | Vi phạm retention | Policy/hold review |
-| Reset retention clock khi migrate | Overretention | Preserve business lifecycle |
-| Chỉ xóa bảng chính | Logs/index/exports còn | Copy graph |
-| Coi stopped VM là deleted | Volumes/snapshots vẫn tồn tại | Provider reconciliation |
-| Coi object 404 là full physical erase | Versions/permissions chưa biết | Scope-specific verification |
-| Bỏ read replica | Vẫn có data ngoài source | Replica inventory |
-| Xóa PITR/DR vì muốn giảm count | Phá recovery | Hold/DR-aware decision |
-| Dùng shared key crypto erase | Làm mất tenant khác | Key-scope review |
-| Một approval cho mọi tenants | Cross-tenant destruction | Exact manifest |
-| Không test FK cascade | Xóa nhầm shared data | Sandbox dry-run |
-| Delete object theo tên mutable | Retry xóa version mới | Exact version preconditions |
-| Retry timeout mù | Double operation/destructive race | Idempotency/status reconcile |
-| HTTP 202 là "đã xóa" | False completion | Async verification |
-| Listing trống do IAM lỗi | False zero | Coverage and health |
-| Không kiểm old API endpoints | Data vẫn được phục vụ | Access revocation tests |
-| Quên cron/quarterly jobs | Consumer cũ bị hỏng | Scheduled dependency inventory |
-| Không tắt vendor sync | Data reimport | Cutover of connector |
-| Xóa current file nhưng giữ Git history | Historical leak vẫn còn | Repo/fork review |
-| Không kiểm CSV/BI copies | Downstream retention risk | Recipient/copy registry |
-| Logs chứa full rows khi deletion | Tạo bản sao PII mới | Metadata-only audit |
-| Upload raw dump vào ticket | Rủi ro data loss | Protected evidence refs |
-| QA restore không áp deletion ledger | Data resurrection | Quarantine restore gate |
-| Coi masked dữ liệu anonymous | Linkability risk | Contextual classification |
-| Không có owner cho unknown vendor copy | Backlog tồn tại vô hạn | Governance follow-up |
-| Xóa khi legal hold chưa review | Compliance/records impact | Block |
-| Giữ toàn raw legacy vì hold một subset | Overretention/excess access | Restricted scoped archive |
-| Không duy trì audit trail | Không giải thích được quyết định | Append-only decisions |
-| Đánh dấu all deleted khi vendor pending | Overclaim | Partial scope report |
-| Quên policy/version/cutoff | Trend không tái tạo được | Versioned evidence |
-| Tối ưu "số copies thấp nhất" | Availability risk | Multi-objective risk review |
-| Quên test target RLS/masking | Chuyển từ legacy leak sang target leak | Security gates |
-| Không chuẩn bị stop switch | Batch xóa nhầm lan rộng | Circuit breaker |
-| Không có cleanup test fixtures | QA tạo copy mới | Synthetic TTL/deletion tests |
+| Deleting as soon as app serves from target | Lost data or broken old consumers | Separate readiness gates |
+| Checking row counts only | Misses faulty keys/values | Key coverage and business invariants |
+| Ignoring CDC watermarks | Divergence/late events | Drain and verify |
+| Keeping dual-writes forever | Ambiguous source of truth | End-state architecture |
+| Deleting source while rollback needs it | Zero recovery option | Approved backout boundary |
+| Combining cutover and deletion approvals | Too premature | Separate signoffs |
+| Unclassified source data | Holds/PII overlooked | Classification/lineage |
+| Auto-deleting all records via `created_at` | Retention violations | Policy/hold reviews |
+| Resetting retention clocks on migration | Over-retention | Preserve business lifecycle |
+| Deleting primary tables only | Logs/indexes/exports remain | Copy graphs |
+| Treating stopped VMs as deleted | Volumes/snapshots persist | Provider reconciliation |
+| Treating object 404 as full physical erase | Unknown versions/permissions | Scope-specific verification |
+| Skipping read replicas | Out-of-source data remains | Replica inventories |
+| Wiping PITR/DR to lower counts | Breaks recovery | Hold/DR-aware decisions |
+| Shared-key crypto-erasure | Breaks other tenants | Key-scope reviews |
+| Single blanket approval across tenants | Cross-tenant destruction | Exact manifests |
+| Skipping FK cascade checks | Accidentally deletes shared rows | Sandbox dry runs |
+| Deleting objects by mutable pathname | Retries wipe new versions | Exact version preconditions |
+| Blind timeout retries | Double operations/destructive races | Idempotency/status reconciliation |
+| Treating HTTP 202 as "deleted" | False completion | Async verification |
+| Empty listings due IAM failure | False zero | Coverage and health checks |
+| Skipping checks on old API endpoints | Data stays downloadable | Access revocation tests |
+| Overlooking crons/quarterly jobs | Breaks periodic consumers | Scheduled dependency inventories |
+| Leaving vendor sync enabled | Data re-imported | Connector cutover |
+| Deleting HEAD file while Git keeps history | Historical leak persists | Repo/fork reviews |
+| Ignoring CSV/BI copies | Downstream retention risks | Recipient/copy registries |
+| Logging full rows during deletion | Spawns fresh PII copies | Metadata-only audits |
+| Uploading raw dumps to tickets | Data leakage risk | Protected evidence refs |
+| QA restores lacking deletion ledgers | Data resurrection | Quarantine restore gates |
+| Treating masked data as anonymous | Linkability risk | Contextual classification |
+| Unowned unknown vendor copies | Infinite backlog | Governance follow-ups |
+| Deleting before legal hold checks | Compliance/records harm | Block |
+| Retaining all raw legacy over a subset hold | Over-retention/over-exposure | Restricted scoped archives |
+| Missing audit trails | Untraceable decisions | Append-only decision logs |
+| Marking all deleted while vendor pending | Overclaiming | Partial scoped reports |
+| Omitting policies/versions/cutoffs | Non-reproducible audits | Versioned evidence |
+| Optimizing for "fewest copies" alone | Availability risks | Multi-objective risk reviews |
+| Skipping target RLS/masking checks | Swaps legacy leaks for target leaks | Security gates |
+| Missing stop switches | Unchecked bulk mis-deletion | Circuit breakers |
+| Uncleaned test fixtures | QA spawns extra copies | Synthetic TTL/deletion tests |
 
-## 33. Checklist triển khai Delete legacy source
+## 33. Implementation checklist for Delete legacy source
 
-### 33.1. Inventory, purpose và scope
+### 33.1. Inventory, purpose, and scope
 
-- [ ] Source/target systems và migration manifest được định danh ổn định.
-- [ ] Có asset catalog và classification cho data categories, free text, secrets.
-- [ ] Có source–target lineage theo field/record/tenant khi cần.
-- [ ] Danh sách legacy copies gồm replicas, snapshots, object versions và extracts.
-- [ ] Đã rà external vendors, subcontractors và recipient copies.
-- [ ] Đã kiểm local dev/QA/CI/cache/logs trong inventory scope.
-- [ ] Purpose và retention/hold obligations được review theo source/category.
-- [ ] Đã xác định exact disposal grain: dataset, tenant, subject hay whole system.
-- [ ] Không dùng wildcard destructive ngoài approved manifest.
-- [ ] Có owner cho unknown dependencies và incomplete provider scope.
+- [ ] Source/target systems and migration manifest stably identified.
+- [ ] Asset catalog and classifications cover data categories, free text, and secrets.
+- [ ] Field/record/tenant source-target lineage documented where needed.
+- [ ] Legacy copy list covers replicas, snapshots, object versions, and extracts.
+- [ ] External vendors, subprocessors, and recipient copies audited.
+- [ ] Local dev/QA/CI/caches/logs included in inventory scope.
+- [ ] Purposes and retention/hold duties reviewed per source/category.
+- [ ] Exact disposal grain fixed: dataset, tenant, subject, or whole system.
+- [ ] Zero destructive wildcards beyond approved manifests.
+- [ ] Owners assigned for unknown dependencies and incomplete provider scopes.
 
-### 33.2. Cutover và target readiness
+### 33.2. Cutover and target readiness
 
-- [ ] Target business data completeness được xác minh đúng cohort/cutoff.
-- [ ] Mapping fields, keys, constraints, enum/status/timezones đạt.
-- [ ] Những fields intentionally omitted có approved minimization contract.
-- [ ] Data classification và retention rules được propagate.
-- [ ] Target RLS/authorization, masking, export và logs đã test.
-- [ ] Batch jobs, reports, vendors, APIs và consumers đã chuyển/retire.
-- [ ] CDC checkpoint/watermarks/drain được đối soát.
-- [ ] Dual-write termination và source of truth rõ.
-- [ ] Có regression tests với tenant A/B và deleted subjects.
-- [ ] No old events reimport outside policy.
-- [ ] Approved backout window kết thúc hoặc có alternate recovery.
-- [ ] Backups/restore test và operational readiness đạt trước irreversible actions.
+- [ ] Target business completeness verified per cohort/cutoff.
+- [ ] Field mappings, keys, constraints, enums/statuses/timezones pass.
+- [ ] Intentionally omitted fields backed by approved minimization contracts.
+- [ ] Data classifications and retention rules propagated.
+- [ ] Target RLS/authorization, masking, exports, and logs tested.
+- [ ] Batch jobs, reports, vendors, APIs, and consumers migrated/retired.
+- [ ] CDC checkpoints/watermarks/drains reconciled.
+- [ ] Dual-write termination and source of truth clear.
+- [ ] Regression tests run with tenants A/B and deleted subjects.
+- [ ] No old events re-imported outside policy.
+- [ ] Approved backout windows closed or alternate recovery proven.
+- [ ] Backups/restore tests and operational readiness passed prior to irreversible steps.
 
-### 33.3. Phê duyệt và thực thi
+### 33.3. Approvals and execution
 
-- [ ] Data owner, migration owner, platform, privacy/security/records theo policy đã duyệt.
-- [ ] Manifest exact identities/versions và policy version bất biến.
-- [ ] Approval gắn scope, expiry và current hold review.
-- [ ] Readiness gate fail-closed với critical unknowns.
-- [ ] Deletion credentials có least privilege cho exact targets.
-- [ ] Dry-run sandbox và bounded batch verification đã đạt.
-- [ ] Có stop switch nếu count/version/hold/tenant thay đổi.
-- [ ] Không chạy destructive actions trên data ngoài approved scope.
-- [ ] Execution idempotent và xử lý retries/timeouts/202/404 hợp lý.
-- [ ] Provider receipts được lưu qua protected refs, không raw data.
-- [ ] Logs/metrics không chứa credentials/PII hoặc signed URLs.
-- [ ] Không tự sinh full raw dumps mới để phòng hờ.
+- [ ] Approved by data owner, migration owner, platform, and privacy/security/records per policy.
+- [ ] Manifest exact identities/versions and policy version locked immutable.
+- [ ] Approvals bound to scope, expiry, and current hold reviews.
+- [ ] Readiness gates fail closed on critical unknowns.
+- [ ] Deletion credentials carry least privilege for exact targets only.
+- [ ] Sandbox dry runs and bounded batch checks passed.
+- [ ] Stop switch configured for count/version/hold/tenant shifts.
+- [ ] Zero destructive actions run beyond approved scope.
+- [ ] Execution stays idempotent and handles retries/timeouts/202/404 properly.
+- [ ] Provider receipts saved via protected refs, never raw data.
+- [ ] Logs/metrics contain zero credentials/PII or signed URLs.
+- [ ] No unauthorized full raw "just-in-case" dumps created.
 
-### 33.4. Verification, copies và báo cáo
+### 33.4. Verification, copies, and reporting
 
-- [ ] Distinguish request, provider ack, logical absence và retained physical versions.
-- [ ] Verification dùng correct provider identity/permissions/version.
-- [ ] Read replica, backups, immutable archives và PITR được reconciliation.
-- [ ] Các target retained with reason có owner/review date/restricted access.
-- [ ] Old APIs, DNS routes, service accounts, credentials và cron jobs được xử lý.
-- [ ] Search/cache/BI/Kafka/DLQ không tái cung cấp dữ liệu bị xóa trái policy.
-- [ ] Vendor deletion scope/backup/subprocessor receipts được theo dõi.
-- [ ] Quarantine restore áp current deletion ledger, RLS và labels.
-- [ ] Có monitoring cho reappearance/CDC replay/unauthorized writes.
-- [ ] Data-copy count và legacy inventory coverage được báo riêng.
-- [ ] Unknowns/partial verification không bị gộp vào success.
-- [ ] Execution report có exact scope, policy version, time cutoff và evidence.
-- [ ] Có owner cho mọi open/pending action và quy trình chuyển tiếp sau project.
-- [ ] Không claim all physical copies erased khi chưa có evidence phù hợp.
+- [ ] Requests, provider ACKs, logical absence, and retained physical versions distinguished.
+- [ ] Verification executes under accurate provider identities/permissions/versions.
+- [ ] Read replicas, backups, immutable archives, and PITR reconciled.
+- [ ] Retained-with-reason targets hold owners/review dates/restricted access.
+- [ ] Legacy APIs, DNS routes, service accounts, credentials, and crons handled.
+- [ ] Search/caches/BI/Kafka/DLQs stopped from serving deleted data against policy.
+- [ ] Vendor deletion scope/backup/subprocessor receipts tracked.
+- [ ] Quarantine restores enforce current deletion ledgers, RLS, and labels.
+- [ ] Monitoring tracks reappearances/CDC replays/unauthorized writes.
+- [ ] Data-copy counts and legacy inventory coverages reported separately.
+- [ ] Unknowns/partial verifications never folded into success counts.
+- [ ] Execution report records exact scopes, policy versions, cutoffs, and evidence.
+- [ ] Owners and post-project handoffs set for all open/pending actions.
+- [ ] Zero claims of all physical copies erased lacking supporting proof.
 
-## 34. Tổng kết: xóa legacy source là quyết định bảo vệ dữ liệu có thể kiểm chứng
+## 34. Summary: deleting legacy sources is a verifiable data-protection decision
 
-**Delete legacy source** là điểm kết thúc quan trọng của migration: đưa một hệ cũ ra khỏi phạm vi lưu trữ, phục vụ và xử lý dữ liệu **một cách có thẩm quyền, có kiểm soát và có bằng chứng**. Một kế hoạch xóa tốt phải kết hợp **độ đúng của target, nguồn sự thật, classification, purpose, retention/legal hold, tenant scope, dependencies, CDC/replay, backups, vendors và evidence**.
+**Delete legacy source** is a critical migration milestone: taking an old system out of storage, serving, and processing scope **under proper authority, strict control, and solid evidence**. Sound deletion plans unite **target correctness, source of truth, classification, purpose, retention/legal holds, tenant scope, dependencies, CDC/replays, backups, vendors, and evidence**.
 
 ~~~text
 Inventory + source–target lineage
@@ -2021,12 +2017,6 @@ Inventory + source–target lineage
   -> honest report of verified, retained, pending and unknown
 ~~~
 
-**Điểm cốt lõi:** *Ngừng sử dụng không đồng nghĩa đã xóa; yêu cầu xóa không đồng nghĩa đã hoàn tất; xóa database chính không đồng nghĩa mọi copies đã biến mất; và migration chạy ổn không đồng nghĩa đủ điều kiện phá bỏ nguồn cũ*. Ngược lại, giữ mãi legacy source "để dự phòng" không có purpose/retention hợp lệ có thể tạo rủi ro dữ liệu và bảo mật lớn.
+**Core takeaway:** *Stopping usage does not equal deletion; requesting deletion does not equal completion; dropping the primary DB does not eliminate all copies; and a smooth migration does not automatically authorize destroying the old source.* Equally, keeping legacy sources forever "as backup" without valid purposes or retention builds massive data and security exposure.
 
-Hành động đúng là **thu hẹp phạm vi trước, xác minh target và obligations, giới hạn quyền, thực thi theo manifest, kiểm tra đúng resource/phiên bản, đối soát các bản sao và ngăn restore/replay hồi sinh dữ liệu**. Khi một phần dữ liệu phải giữ do DR hoặc legal hold, hãy ghi nhận trạng thái và lý do, chứ không ép hoàn tất bằng xóa trái quyền. Kết luận sau cùng phải luôn theo **scope đã thực sự được xác minh** và nêu rõ những bên nhận, versions hoặc copies còn chưa biết.
-
-
-
-
-
-
+The proper path is to **narrow scope first, validate target and obligations, restrict permissions, execute against immutable manifests, verify exact resources/versions, reconcile downstream copies, and block restores/replays from resurrecting data**. Whenever subsets must stay for DR or legal holds, document their state and basis transparently rather than forcing completion via unauthorized erasure. Every final conclusion must match the **truly verified scope** while explicitly calling out remaining recipients, versions, or unverified copies.

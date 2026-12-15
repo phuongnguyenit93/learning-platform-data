@@ -1,133 +1,133 @@
-# Lỗi PKCE, state, nonce và authorization code
+# PKCE, state, nonce, and authorization code errors
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Người dùng đã nhập đúng mật khẩu, thậm chí hoàn tất MFA, nhưng ứng dụng vẫn báo “state mismatch”, “invalid nonce” hoặc “invalid_grant”. Đây không nhất thiết là lỗi xác thực người dùng. Luồng đăng nhập còn phải chứng minh phản hồi thuộc đúng giao dịch, authorization code được đổi bởi đúng bên và ID token phù hợp với yêu cầu ban đầu.
+The user entered the right password and even completed MFA, yet the application still reports "state mismatch," "invalid nonce," or "invalid_grant." This is not necessarily a user authentication failure. The login flow must also prove the response belongs to the right transaction, the authorization code is exchanged by the right party, and the ID token matches the initial request.
 
-Trong hệ thống dùng Keycloak làm nền tảng danh tính tập trung, các kiểm tra này trải qua cả trình duyệt, ứng dụng, kho lưu giao dịch và Keycloak. Bài học tập trung vào Authorization Code với PKCE trong OAuth 2.0/OpenID Connect, áp dụng cho website, SPA, desktop và mobile mà không phụ thuộc ngôn ngữ hoặc framework.
+In systems using Keycloak as the centralized identity platform, these checks span the browser, application, transaction store, and Keycloak. This lesson focuses on Authorization Code with PKCE in OAuth 2.0/OpenID Connect, applicable to websites, SPAs, desktop, and mobile apps independent of language or framework.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt vai trò và vòng đời của `state`, `nonce`, `code_verifier`, `code_challenge` và authorization code.
-- Xác định lỗi xảy ra tại authorization endpoint, callback, token endpoint hay bước xác minh ID token.
-- Chẩn đoán các lỗi mất cookie, ghi đè giao dịch, callback lặp, sai PKCE và code hết hiệu lực.
-- Thiết kế lưu giao dịch phù hợp khi chạy nhiều tab hoặc nhiều replica.
-- Kiểm thử các trường hợp từ chối mà không tắt cơ chế bảo vệ để làm luồng đăng nhập chạy được.
+- Distinguish the roles and lifecycles of `state`, `nonce`, `code_verifier`, `code_challenge`, and the authorization code.
+- Identify whether an error occurs at the authorization endpoint, callback, token endpoint, or ID token verification step.
+- Diagnose lost cookies, overwritten transactions, repeated callbacks, wrong PKCE, and expired codes.
+- Design transaction storage suitable for multiple tabs or multiple replicas.
+- Test rejection cases without disabling protections just to make login work.
 
-Ví dụ dùng realm `workforce`, client `employee-portal` và callback `https://portal.example.com/oidc/callback`. Đây là các định danh minh họa. Khi triển khai, phải đối chiếu tài liệu và chính sách của đúng phiên bản Keycloak, trình duyệt và thư viện OIDC đang sử dụng.
+Examples use realm `workforce`, client `employee-portal`, and callback `https://portal.example.com/oidc/callback`. These are illustrative identifiers. In deployment, always verify against the documentation and policies of the exact Keycloak version, browser, and OIDC library in use.
 
-## 2. Các giá trị bảo vệ điều gì?
+## 2. What do these values protect?
 
-| Giá trị | Nơi tạo trong luồng mẫu | Đi qua đâu? | Bên kiểm tra chính | Điều cần liên kết |
+| Value | Where created in sample flow | Where does it travel? | Primary verifier | What it binds |
 | --- | --- | --- | --- | --- |
-| `state` | Ứng dụng khi bắt đầu đăng nhập | Authorization request và phản hồi callback | Ứng dụng/thư viện OAuth | Phản hồi với giao dịch và ngữ cảnh trình duyệt đã khởi tạo |
-| `nonce` | Ứng dụng cho yêu cầu OIDC | Authorization request rồi claim trong ID token | Ứng dụng/thư viện OIDC | ID token với yêu cầu đăng nhập tương ứng |
-| `code_verifier` | Ứng dụng khi tạo giao dịch PKCE | Được giữ tại client, gửi ở token request | Keycloak | Bên đổi code với giao dịch đã có challenge |
-| `code_challenge` | Tính từ verifier | Authorization request | Keycloak lưu liên kết và kiểm tra khi đổi code | Code được cấp với verifier phải chứng minh sau đó |
-| Authorization code | Keycloak sau khi hoàn tất luồng cấp quyền | Callback rồi token request | Keycloak | Client, redirect và những ràng buộc của lần cấp code |
+| `state` | Application when starting login | Authorization request and callback response | Application/OAuth library | Response to the initiated transaction and browser context |
+| `nonce` | Application for OIDC request | Authorization request then claim in ID token | Application/OIDC library | ID token to the corresponding login request |
+| `code_verifier` | Application when creating PKCE transaction | Held at client, sent in token request | Keycloak | Party exchanging code to the transaction that had the challenge |
+| `code_challenge` | Derived from verifier | Authorization request | Keycloak stores link and checks on exchange | Code issued with challenge must be proven later |
+| Authorization code | Keycloak after completing authorization flow | Callback then token request | Keycloak | Client, redirect, and constraints of the code issuance |
 
-Các giá trị không thể thay thế tùy ý cho nhau. `nonce` không phải mã OTP của MFA; authorization code không phải access token; `state` không phải mã phiên SSO. Một claim hoặc tham số có tên `session_state` hay `sid` cũng không thay cho `state` của giao dịch OAuth.
+These values are not arbitrarily interchangeable. `nonce` is not an MFA OTP; an authorization code is not an access token; `state` is not an SSO session ID. A claim or parameter named `session_state` or `sid` also does not replace OAuth transaction `state`.
 
-Theo thực hành bảo mật OAuth hiện đại, public client dùng Authorization Code cần PKCE; confidential client cũng được khuyến nghị dùng PKCE. PKCE, OIDC nonce và state có những quan hệ trong phòng chống CSRF, nhưng việc dựa vào cơ chế nào đòi hỏi đáp ứng điều kiện cụ thể. Luồng mẫu của bài dùng cả state, nonce và PKCE do thư viện quản lý để giữ việc đối chiếu giao dịch rõ ràng. [OAuth Security BCP, RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html)
+Under modern OAuth security best practices, public clients using Authorization Code require PKCE; confidential clients are also recommended to use PKCE. PKCE, OIDC nonce, and state have roles in CSRF defense, though relying on any mechanism requires satisfying specific conditions. The lesson's sample flow uses library-managed state, nonce, and PKCE to keep transaction binding explicit. [OAuth Security BCP, RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html)
 
-Không suy rằng bỏ `state` luôn an toàn chỉ vì request có `code_challenge`, hoặc bỏ nonce không ảnh hưởng mọi cấu hình OIDC. Trước khi thay đổi, phải biết thư viện đang dùng cơ chế bảo vệ nào và nó có thực thi đầy đủ hay không.
+Do not infer that dropping `state` is always safe merely because a request carries `code_challenge`, or that dropping nonce affects no OIDC configurations. Before changing anything, know which protections the library uses and whether they are fully enforced.
 
-## 3. Theo dấu một giao dịch hoàn chỉnh
+## 3. Tracing a complete transaction
 
-### 3.1. Lưu giao dịch trước khi điều hướng
+### 3.1. Storing the transaction before redirecting
 
-Một ứng dụng có backend có thể lưu bản ghi tạm thời như sau:
+An application with a backend may store a temporary record like this:
 
 ```text
-transaction_id: định danh nội bộ để quan sát
-browser_binding: liên kết với ngữ cảnh trình duyệt đã khởi tạo
-state: giá trị ngẫu nhiên của giao dịch
-nonce: giá trị ngẫu nhiên của giao dịch OIDC
-code_verifier: bí mật PKCE của giao dịch
+transaction_id: internal identifier for observability
+browser_binding: bound to the initiating browser context
+state: random transaction value
+nonce: random OIDC transaction value
+code_verifier: PKCE secret for the transaction
 issuer: https://sso.example.com/realms/workforce
 client_id: employee-portal
 redirect_uri: https://portal.example.com/oidc/callback
-created_at: thời điểm bắt đầu
-expires_at: thời điểm hết hạn của bản ghi giao dịch
+created_at: start timestamp
+expires_at: expiration timestamp of transaction record
 status: pending
-return_path: trang nội bộ đã được kiểm tra
+return_path: validated internal path
 ```
 
-Đây là mô hình dữ liệu minh họa, không phải schema bắt buộc của Keycloak. Thư viện có thể lưu phía server, cookie được bảo vệ hoặc cơ chế khác. Yêu cầu cốt lõi là tìm lại đúng dữ liệu của giao dịch, bảo vệ tính toàn vẹn, gắn với ngữ cảnh khởi tạo và ngăn dùng lại ngoài vòng đời cho phép.
+This is an illustrative data model, not a mandatory Keycloak schema. A library may store state server-side, in protected cookies, or via another mechanism. The core requirement is retrieving the exact transaction data, protecting integrity, binding to the initiating context, and preventing reuse beyond the allowed lifecycle.
 
 ### 3.2. Authorization request
 
-Các tham số minh họa trước khi URL-encode:
+Illustrative parameters before URL-encoding:
 
 ```text
 response_type=code
 client_id=employee-portal
 redirect_uri=https://portal.example.com/oidc/callback
 scope=openid profile
-state=<STATE_CUA_GIAO_DICH_A>
-nonce=<NONCE_CUA_GIAO_DICH_A>
-code_challenge=<CHALLENGE_CUA_GIAO_DICH_A>
+state=<STATE_OF_TRANSACTION_A>
+nonce=<NONCE_OF_TRANSACTION_A>
+code_challenge=<CHALLENGE_OF_TRANSACTION_A>
 code_challenge_method=S256
 ```
 
-Ứng dụng phải lưu dữ liệu cần thiết trước khi trình duyệt rời trang. Nếu lưu bất đồng bộ chưa xong mà đã điều hướng, callback có thể trở về trước khi bản ghi sẵn sàng.
+The application must persist required data before the browser leaves the page. If an asynchronous save has not finished before redirecting, the callback may return before the record is ready.
 
-### 3.3. Callback và đổi code
+### 3.3. Callback and code exchange
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant A as Ứng dụng OIDC
-    participant S as Kho giao dịch
+    participant B as Browser
+    participant A as OIDC Application
+    participant S as Transaction Store
     participant K as Keycloak
-    A->>S: Lưu state, nonce, verifier và browser binding
-    A-->>B: Điều hướng tới authorization endpoint
-    B->>K: Code request + state + nonce + challenge S256
-    K->>K: Đăng nhập và chính sách cấp quyền
-    K-->>B: Callback với code + state
-    B->>A: Gọi callback
-    A->>S: Lấy đúng giao dịch, kiểm tra state và binding
+    A->>S: Save state, nonce, verifier, and browser binding
+    A-->>B: Redirect to authorization endpoint
+    B->>K: Code request + state + nonce + S256 challenge
+    K->>K: Login and authorization policy
+    K-->>B: Callback with code + state
+    B->>A: Invoke callback
+    A->>S: Fetch exact transaction, verify state and binding
     A->>K: Code + verifier + redirect_uri
-    K->>K: Kiểm tra code và PKCE
-    K-->>A: Access token và ID token
-    A->>A: Xác minh ID token, gồm nonce của giao dịch
-    A->>S: Kết thúc và dọn giao dịch
-    A-->>B: Thiết lập phiên ứng dụng theo thiết kế
+    K->>K: Validate code and PKCE
+    K-->>A: Access token and ID token
+    A->>A: Validate ID token, including transaction nonce
+    A->>S: Finalize and clean up transaction
+    A-->>B: Establish application session per design
 ```
 
-Với confidential client, token request còn phải xác thực client bằng cơ chế đã đăng ký. PKCE không thay thế client secret, private key hoặc cơ chế xác thực client đó.
+For a confidential client, the token request must also authenticate the client via the registered mechanism. PKCE does not replace the client secret, private key, or that client authentication mechanism.
 
-Trong luồng Code mẫu, nonce thường được kiểm tra sau khi nhận ID token từ token endpoint. Vì vậy “đã nhận token” không đồng nghĩa “đã hoàn tất đăng nhập”; ứng dụng vẫn có thể từ chối ID token không khớp giao dịch.
+In the sample Code flow, `nonce` is typically checked after receiving the ID token from the token endpoint. Therefore, "received token" does not equal "login complete"; the application can still reject an ID token that does not match the transaction.
 
-## 4. Chẩn đoán lỗi PKCE
+## 4. Diagnosing PKCE errors
 
-### 4.1. Kiểm tra đúng phép biến đổi
+### 4.1. Checking the exact transformation
 
-Với `S256`:
+For `S256`:
 
 ```text
 code_challenge = BASE64URL(SHA256(ASCII(code_verifier)))
 ```
 
-Verifier theo RFC 7636 dài từ 43 đến 128 ký tự, dùng tập ký tự unreserved cho phép và được tạo với entropy đủ mạnh. Một cách tạo thông dụng là 32 byte ngẫu nhiên mật mã rồi Base64url không padding, cho verifier dài 43 ký tự. [PKCE, RFC 7636](https://datatracker.ietf.org/doc/html/rfc7636)
+Per RFC 7636, a verifier is 43 to 128 characters long, uses the allowed unreserved character set, and is generated with sufficient entropy. A common approach is 32 cryptographically random bytes encoded as unpadded Base64url, yielding a 43-character verifier. [PKCE, RFC 7636](https://datatracker.ietf.org/doc/html/rfc7636)
 
-Các lỗi biến đổi thường gặp:
+Common transformation mistakes:
 
-| Sai sót | Hệ quả |
+| Mistake | Consequence |
 | --- | --- |
-| Lấy chuỗi hex của SHA-256 rồi Base64 | Challenge khác phép biến đổi trên byte digest |
-| Dùng Base64 thông thường với `+`, `/`, `=` | Sai định dạng Base64url mong đợi |
-| Băm thêm dấu nháy hoặc newline | Challenge được tính từ dữ liệu khác |
-| Gửi `code_verifier` bằng chính challenge | Keycloak nhận giá trị không tương ứng verifier ban đầu |
-| Sinh verifier mới ở callback | Giao dịch đã được cấp code không liên kết với verifier mới |
-| Lấy verifier của tab khác | Giá trị có định dạng đúng nhưng không khớp code |
-| Gửi `plain` trong khi client yêu cầu `S256` | Không đáp ứng phương thức được yêu cầu |
+| Taking hex string of SHA-256 then Base64 | Challenge differs from transforming raw digest bytes |
+| Using standard Base64 with `+`, `/`, `=` | Wrong format compared to expected Base64url |
+| Hashing extra quotes or newlines | Challenge computed from different input |
+| Sending `code_verifier` equal to the challenge itself | Keycloak receives a value not matching original verifier |
+| Generating a new verifier at callback | Code-issued transaction does not bind to the new verifier |
+| Reading verifier from another tab | Well-formed value that does not match the code |
+| Sending `plain` when client requires `S256` | Fails required method policy |
 
-Không đổi sang `plain` để che một lỗi triển khai `S256`. Việc người dùng đăng nhập lại cũng không sửa được hàm băm hoặc cách lưu verifier bị sai.
+Do not switch to `plain` to hide an `S256` implementation bug. Having the user sign in again also cannot fix a broken hash function or verifier storage bug.
 
-### 4.2. Ví dụ tạo dữ liệu bằng Web Crypto
+### 4.2. Example data generation with Web Crypto
 
-Ví dụ JavaScript sau chỉ minh họa sinh dữ liệu giao dịch trong trình duyệt có Web Crypto. Nó không phải một OAuth client hoàn chỉnh và không quyết định cơ chế lưu trữ:
+The following JavaScript example only illustrates generating transaction material in a browser with Web Crypto. It is not a complete OAuth client and does not dictate storage mechanisms:
 
 ```javascript
 function base64url(bytes) {
@@ -162,9 +162,9 @@ async function createLoginMaterial() {
 }
 ```
 
-Không dùng `Math.random()`, timestamp hoặc ID người dùng để thay nguồn ngẫu nhiên mật mã. Không ghi object trả về vào console, hệ thống analytics hoặc log; nó chứa verifier và dữ liệu liên kết giao dịch.
+Do not use `Math.random()`, timestamps, or user IDs in place of a cryptographic randomness source. Do not log the returned object to the console, analytics, or logs; it contains the verifier and transaction-binding data.
 
-Để kiểm tra riêng hàm tính challenge, RFC 7636 cung cấp vector công khai:
+To test the challenge calculation function in isolation, RFC 7636 provides a public test vector:
 
 ```text
 verifier:
@@ -174,242 +174,242 @@ S256 challenge:
 E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
 ```
 
-Đây là dữ liệu kiểm thử cố định, không được dùng cho giao dịch thật. Kiểm tra vector chỉ chứng minh phép biến đổi; nó không chứng minh verifier được lưu và lấy lại đúng trong ứng dụng.
+This is fixed test data and must never be used for real transactions. Passing the vector only proves the transformation; it does not prove the verifier is stored and retrieved properly in the application.
 
-### 4.3. Kiểm tra cấu hình client tại Keycloak
+### 4.3. Checking client configuration in Keycloak
 
-Chọn đúng realm và đúng OIDC client. Xác nhận Authorization Code được cho phép và chính sách PKCE thực sự yêu cầu `S256` như dự kiến. Vị trí hoặc nhãn cấu hình có thể khác giữa các phiên bản Admin Console.
+Select the right realm and right OIDC client. Confirm Authorization Code is enabled and the PKCE policy actually requires `S256` as intended. Setting locations or labels may differ across Admin Console versions.
 
-Tài liệu Keycloak phân biệt việc cho phép client tự gửi PKCE với việc yêu cầu một phương thức PKCE cụ thể. Khả năng server hỗ trợ PKCE không tự chứng minh mọi client đang bị buộc dùng PKCE. [Cấu hình PKCE của OIDC client](https://www.keycloak.org/docs/latest/server_admin/index.html)
+Keycloak documentation distinguishes between allowing a client to send PKCE and enforcing a specific PKCE method. Server support for PKCE does not automatically prove every client is forced to use PKCE. [OIDC client PKCE configuration](https://www.keycloak.org/docs/latest/server_admin/index.html)
 
-Hãy kiểm tra cả hai request thực tế:
+Inspect both actual requests:
 
 ```text
 Authorization endpoint:
-code_challenge có mặt
+code_challenge present
 code_challenge_method = S256
 
 Token endpoint:
-code_verifier có mặt
-verifier thuộc đúng giao dịch đã tạo challenge
+code_verifier present
+verifier belongs to the exact transaction that created the challenge
 ```
 
-Thông báo thiếu tham số ở authorization endpoint khác lỗi không chứng minh được verifier ở token endpoint. Mã lỗi cụ thể phụ thuộc vị trí kiểm tra và phiên bản; thường cần xem `error`, `error_description` đã được làm sạch và sự kiện phía Keycloak cùng lúc.
+A missing parameter error at the authorization endpoint differs from failing to prove the verifier at the token endpoint. Specific error codes depend on validation location and version; check sanitized `error`, `error_description`, and Keycloak server events together.
 
-## 5. Chẩn đoán lỗi state
+## 5. Diagnosing state errors
 
-### 5.1. Ai phát hiện state mismatch?
+### 5.1. Who detects state mismatch?
 
-Keycloak nhận `state` từ client và trả lại trong phản hồi giao thức tương ứng. Ứng dụng mới là nơi biết giá trị mong đợi và ngữ cảnh trình duyệt đã khởi tạo. Vì vậy lỗi “state mismatch” thường được thư viện OAuth/OIDC hoặc callback handler của ứng dụng phát hiện.
+Keycloak receives `state` from the client and echoes it back in the corresponding protocol response. Only the application knows the expected value and initiating browser context. Thus "state mismatch" is typically detected by the application's OAuth/OIDC library or callback handler.
 
-Nếu Keycloak đã trả code nhưng ứng dụng không gửi token request, cần xem callback và kho giao dịch trước khi điều tra PKCE tại Keycloak. Thiếu log token request có thể là dấu hiệu kiểm tra state đã chặn luồng sớm.
+If Keycloak returned a code yet the application never sent a token request, check the callback and transaction store before investigating PKCE at Keycloak. Missing token request logs can signal that state validation blocked the flow early.
 
-### 5.2. Phân biệt ba kiểu hỏng
+### 5.2. Distinguishing three failure modes
 
-| Kiểu hỏng | Câu hỏi chẩn đoán |
+| Failure mode | Diagnostic question |
 | --- | --- |
-| Callback không có state | Ứng dụng có gửi state ban đầu không? Callback có bị proxy hoặc parser bỏ tham số không? |
-| Có state nhưng không tìm thấy giao dịch | Bản ghi hết hạn, mất cookie, dùng nhầm host, callback tới replica khác hay storage đã bị dọn? |
-| Tìm thấy giao dịch nhưng state/binding không khớp | Có ghi đè giao dịch, nhầm tab, cookie cũ hoặc phản hồi không thuộc lần khởi tạo này không? |
+| Callback missing state | Did the app send state initially? Did a proxy or parser strip the parameter? |
+| State present, transaction not found | Did the record expire, cookie drop, wrong host used, callback hit another replica, or store get cleared? |
+| Transaction found, state/binding mismatch | Transaction overwritten, wrong tab, stale cookie, or response not from this initiation? |
 
-Một state có hình thức hợp lệ chưa đủ. Nếu callback có thể cung cấp một state bất kỳ rồi được chấp nhận mà không gắn với ngữ cảnh trình duyệt khởi tạo, cơ chế liên kết giao dịch đã bị yếu đi.
+A syntactically valid state is not enough. If a callback can supply any arbitrary state and be accepted without binding to the initiating browser context, the transaction-binding protection is weakened.
 
-### 5.3. Nhiều tab và một ô lưu duy nhất
+### 5.3. Multiple tabs and a single storage slot
 
-Một lỗi thiết kế phổ biến:
-
-```text
-Tab A bắt đầu login -> lưu current_state = A
-Tab B bắt đầu login -> lưu current_state = B
-Tab A nhận callback state = A
-Ứng dụng đọc current_state = B -> mismatch
-```
-
-Tình huống tương tự có thể làm lẫn nonce và verifier. Cách xử lý là quản lý các giao dịch song song riêng biệt, gắn với state/binding phù hợp và có thời hạn, thay vì một bộ biến toàn cục cho mọi lần đăng nhập.
-
-Không tự động thay state mong đợi bằng state nhận từ callback. Điều đó làm cho phép so sánh luôn thành công và loại bỏ chính kiểm tra đang bảo vệ luồng.
-
-### 5.4. Cookie, storage và domain
-
-Những trường cần đối chiếu khi bản ghi giao dịch phụ thuộc cookie:
-
-- Cookie được tạo trước khi rời ứng dụng hay chưa?
-- Domain và Path có bao phủ callback thật không?
-- Callback dùng host công khai khác host lúc bắt đầu không?
-- Cookie có Secure và có đang quay về đúng HTTPS không?
-- SameSite có phù hợp phương thức callback và ngữ cảnh trình duyệt không?
-- Cookie có bị chặn hoặc dữ liệu storage bị mất khi ứng dụng chuyển tab, WebView hay trình duyệt không?
-
-Với `response_mode=form_post`, phản hồi được gửi bằng HTTP POST với form body, khác callback GET có tham số query. Callback handler và cơ chế cookie phải được kiểm tra theo đúng response mode. [OAuth Form Post Response Mode](https://openid.net/specs/oauth-v2-form-post-response-mode-1_0.html)
-
-Không đặt `SameSite=None` hoặc Domain quá rộng như một cách sửa mặc định. Trước hết cần xác định request nào không mang cookie và lý do trình duyệt chặn. Cấu hình cookie còn phải đi cùng Secure, phạm vi host/path và biện pháp chống CSRF của ứng dụng.
-
-Với dữ liệu lưu phía trình duyệt, `sessionStorage`, bộ nhớ trong tab và `localStorage` có vòng đời và phạm vi chia sẻ khác nhau. Chọn theo mô hình ứng dụng và thư viện; không chuyển tất cả verifier vào một kho dùng chung chỉ để tránh lỗi refresh trang. XSS vẫn có thể ảnh hưởng dữ liệu mà mã JavaScript đọc được.
-
-### 5.5. Nhiều replica
+A common design bug:
 
 ```text
-Bắt đầu đăng nhập ở replica A
-    -> giao dịch lưu trong bộ nhớ của A
-Callback tới replica B
-    -> B không tìm thấy state hoặc verifier
+Tab A starts login -> saves current_state = A
+Tab B starts login -> overwrites current_state = B
+Tab A receives callback state = A
+App reads current_state = B -> mismatch
 ```
 
-Nếu ứng dụng chạy nhiều replica, thiết kế phải bảo đảm callback đọc được giao dịch tương ứng, chẳng hạn kho chia sẻ có kiểm soát hoặc cơ chế cookie được bảo vệ do thư viện hỗ trợ. Khi dùng cookie mã hóa/ký, mọi replica liên quan cũng cần cấu hình khóa tương thích theo chính sách xoay khóa.
+The same situation can mix up `nonce` and `verifier`. The solution is managing concurrent transactions separately, bound to appropriate state/binding and expiration, rather than a single global set of variables for all login attempts.
 
-Sticky session có thể làm giảm một biểu hiện nhưng không tự giải quyết mất node, khởi động lại hoặc khóa ký cookie lệch. Phân tích cả cách lưu dữ liệu và vòng đời triển khai.
+Do not overwrite the expected state with the state received from the callback. That makes comparison always succeed and removes the very check protecting the flow.
 
-## 6. Chẩn đoán lỗi nonce
+### 5.4. Cookies, storage, and domains
 
-### 6.1. Nonce nằm ở ID token
+Fields to check when transaction records depend on cookies:
 
-Trong luồng OIDC mẫu, ứng dụng gửi nonce tại authorization request và chờ nonce tương ứng trong ID token. Nếu request đã gửi nonce, ID token phải có giá trị đó và client phải kiểm tra. Trong Authorization Code, nonce không bắt buộc cho mọi cấu hình OIDC, nhưng một khi đã dùng thì không được bỏ qua kiểm tra khi gặp lỗi. [Nonce và xác minh ID token trong OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation)
+- Was the cookie set before leaving the application?
+- Do Domain and Path cover the actual callback?
+- Does the callback use a different public host than the initiation?
+- Does the cookie have Secure and is it returning over HTTPS properly?
+- Is SameSite compatible with the callback method and browser context?
+- Are cookies blocked or storage data lost when switching tabs, WebViews, or browsers?
 
-Một payload minh họa sau khi token được xác minh:
+With `response_mode=form_post`, the response is sent via HTTP POST with a form body, differing from a GET callback with query parameters. The callback handler and cookie settings must be verified for the exact response mode. [OAuth Form Post Response Mode](https://openid.net/specs/oauth-v2-form-post-response-mode-1_0.html)
+
+Do not set `SameSite=None` or an overly broad Domain as a default fix. First identify which request lacks the cookie and why the browser blocked it. Cookie settings must also go hand in hand with Secure, host/path scoping, and the application's CSRF protections.
+
+For browser-side storage, `sessionStorage`, in-tab memory, and `localStorage` have different lifecycles and sharing scopes. Choose based on application and library model; do not move all verifiers into a shared store just to survive page refreshes. XSS can still impact data readable by JavaScript.
+
+### 5.5. Multiple replicas
+
+```text
+Login initiated on replica A
+    -> transaction stored in A's memory
+Callback lands on replica B
+    -> B cannot find state or verifier
+```
+
+If the application runs multiple replicas, the design must ensure the callback can read the corresponding transaction—such as a controlled shared store or library-supported protected cookies. When using encrypted/signed cookies, all participating replicas also need compatible key configurations aligned with rotation policy.
+
+Sticky sessions can reduce one symptom but do not inherently solve node loss, restarts, or mismatched cookie signing keys. Analyze both storage mechanics and deployment lifecycle.
+
+## 6. Diagnosing nonce errors
+
+### 6.1. Nonce lives in the ID token
+
+In a standard OIDC flow, the application sends `nonce` in the authorization request and expects the matching nonce in the ID token. If the request sent a nonce, the ID token must contain that value and the client must validate it. In Authorization Code, nonce is not mandatory for every OIDC setup, but once used, validation must never be bypassed on error. [Nonce and ID token validation in OIDC Core](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation)
+
+Illustrative payload after token validation:
 
 ```json
 {
   "iss": "https://sso.example.com/realms/workforce",
   "sub": "user-42",
   "aud": "employee-portal",
-  "nonce": "<NONCE_CUA_GIAO_DICH_A>"
+  "nonce": "<NONCE_OF_TRANSACTION_A>"
 }
 ```
 
-Token thật còn có chữ ký, thời hạn và các claim liên quan. Không dùng việc decode payload để thay cho xác minh bằng thư viện OIDC. So sánh nonce không thay thế kiểm tra issuer, audience, chữ ký và thời hạn.
+Real tokens also have signatures, expirations, and relevant claims. Do not use payload decoding to replace OIDC library validation. Comparing nonce does not replace checking issuer, audience, signature, and expiration.
 
-Không tìm nonce trong access token rồi kết luận Keycloak không trả nonce. Access token và ID token phục vụ những vai trò khác nhau; việc một access token có hoặc không có claim nonce không phải hợp đồng xác minh ID token của ứng dụng.
+Do not look for nonce in the access token and conclude Keycloak failed to return nonce. Access tokens and ID tokens serve different roles; whether an access token has a nonce claim is not the application's ID token verification contract.
 
-### 6.2. Các nguyên nhân thường gặp
+### 6.2. Common causes
 
-| Dấu hiệu | Giả thuyết cần kiểm tra |
+| Symptom | Hypothesis to check |
 | --- | --- |
-| Request có nonce nhưng ID token bị báo thiếu nonce | Có đang đọc đúng ID token và đúng response của giao dịch không? |
-| Nonce trong ID token khác giá trị lưu | Ghi đè giao dịch, đọc token cache hoặc lấy dữ liệu của tab khác |
-| Token endpoint trả thành công nhưng ứng dụng không tạo phiên | Có lỗi xác minh ID token, nonce, issuer hoặc audience sau đó |
-| Lỗi chỉ xảy ra sau refresh/callback lặp | Giao dịch đã được dọn hoặc handler xử lý lại một phản hồi cũ |
-| Chỉ một replica lỗi | Kho giao dịch hoặc khóa bảo vệ cookie không đồng nhất |
+| Request had nonce, ID token reported missing nonce | Reading the right ID token and the right transaction response? |
+| Nonce in ID token differs from stored value | Overwritten transaction, reading cached token, or mixing tab data |
+| Token endpoint succeeds, app fails to create session | Downstream ID token, nonce, issuer, or audience validation failure |
+| Error only after refresh/repeated callback | Transaction already cleaned up or handler re-processing stale response |
+| Only one replica fails | Inconsistent transaction store or cookie protection keys |
 
-Giữ nonce mong đợi theo giao dịch. Không dùng cùng một nonce dài hạn cho mọi lần đăng nhập của một người dùng. Cũng không sinh nonce mới tại callback rồi so với token; nonce cần kiểm tra là giá trị đã gửi khi bắt đầu.
+Keep the expected nonce scoped per transaction. Do not reuse one long-lived nonce across all logins for a user. Nor generate a new nonce at callback and compare it with the token; the nonce to verify is the value sent at initiation.
 
-Nếu ID token thực sự không khớp giao dịch đã biết, dừng tạo phiên ứng dụng và bắt đầu một luồng mới theo thiết kế. Không “chấp nhận một lần” bằng cách tắt kiểm tra nonce trên production.
+If the ID token genuinely does not match a known transaction, halt application session creation and start a fresh flow per design. Do not "accept once" by disabling nonce checks in production.
 
-### 6.3. Nonce không phải công cụ phân quyền
+### 6.3. Nonce is not an authorization tool
 
-Nonce giúp liên kết phản hồi xác thực; nó không chứng minh người dùng đã MFA, có role quản trị hoặc thuộc tenant nào. Những quyết định đó cần claim, nguồn dữ liệu và chính sách tương ứng.
+Nonce binds an authentication response; it does not prove the user completed MFA, holds an admin role, or belongs to a given tenant. Those decisions require corresponding claims, data sources, and policies.
 
-Một nonce đúng cũng không cho phép ứng dụng tin ID token từ realm bất kỳ. Issuer và client audience phải thuộc cấu hình đã biết; với nhiều tenant/realm, liên kết issuer dự kiến vào giao dịch từ trước.
+A valid nonce also does not permit an application to trust an ID token from an arbitrary realm. Issuer and client audience must belong to known configurations; with multiple tenants/realms, bind the expected issuer to the transaction upfront.
 
-## 7. Chẩn đoán authorization code
+## 7. Diagnosing authorization code errors
 
-### 7.1. Đặc điểm cần nhớ
+### 7.1. Key properties to remember
 
-Authorization code là giá trị ngắn hạn để đổi lấy token, không phải credentials dài hạn của người dùng. Nó gắn với client và các ràng buộc của giao dịch, được dùng một lần và phải được bảo vệ trong chặng callback. [Authorization Code trong RFC 6749](https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.2)
+An authorization code is a short-lived value exchanged for tokens, not a long-term user credential. It is bound to the client and transaction constraints, single-use, and must be protected along the callback leg. [Authorization Code in RFC 6749](https://datatracker.ietf.org/doc/html/rfc6749#section-4.1.2)
 
-Ứng dụng nên coi code là opaque. Không tách cấu trúc bên trong, sửa ký tự hoặc phụ thuộc vào cách Keycloak mã hóa code để điều khiển nghiệp vụ.
+Applications should treat the code as opaque. Do not parse internal structures, alter characters, or depend on how Keycloak encodes codes for business logic.
 
-### 7.2. Một `invalid_grant` có nhiều nguyên nhân
+### 7.2. One `invalid_grant` has many causes
 
-| Nguyên nhân | Bằng chứng nên kiểm tra |
+| Cause | Evidence to inspect |
 | --- | --- |
-| Code đã được đổi | Có hai token request cho cùng một giao dịch không? Request đầu đã thành công chưa? |
-| Code hết hạn | Thời điểm callback và đổi code; có queue, breakpoint hoặc chờ xử lý dài không? |
-| Sai client | Client ID của authorization request và token request có trùng không? |
-| Sai realm/endpoint | Code được cấp từ issuer nào, request đổi gửi tới issuer nào? |
-| Redirect không khớp | `redirect_uri` ở hai bước có đúng giá trị của cùng giao dịch không? |
-| Sai PKCE | Token request có verifier gốc và đúng phương thức không? |
-| Code bị cắt hoặc biến đổi | Proxy/parser có giữ đúng giá trị và encode/decode đúng không? |
+| Code already exchanged | Are there two token requests for the same transaction? Did the first succeed? |
+| Code expired | Callback and exchange timestamps; any queue, breakpoint, or long processing delay? |
+| Wrong client | Do authorization request and token request Client IDs match? |
+| Wrong realm/endpoint | Which issuer issued the code, which issuer received the exchange request? |
+| Redirect mismatch | Is `redirect_uri` in both steps the exact value of the same transaction? |
+| Wrong PKCE | Does the token request carry the original verifier and matching method? |
+| Code truncated or altered | Did a proxy/parser preserve the exact value and encode/decode properly? |
 
-Nếu token endpoint trả `invalid_client`, cần điều tra xác thực client như một nhánh khác. Không phải mọi lỗi ở token endpoint đều do authorization code hoặc PKCE.
+If the token endpoint returns `invalid_client`, investigate client authentication as a separate branch. Not every error at the token endpoint is caused by the authorization code or PKCE.
 
-### 7.3. Callback lặp và retry
+### 7.3. Repeated callbacks and retries
 
-Các nguyên nhân tạo request đổi code lặp:
+Causes of duplicate code exchange requests:
 
-- Người dùng refresh URL callback hoặc nhấn Back/Forward.
-- Frontend và backend cùng xử lý một code.
-- Handler được đăng ký hai lần hoặc hai instance tranh xử lý cùng giao dịch.
-- Client HTTP tự retry POST khi mất kết nối.
-- Một proxy hoặc công việc nền phát lại request.
+- User refreshes the callback URL or clicks Back/Forward.
+- Both frontend and backend process the same code.
+- Handler registered twice or two instances race to process the same transaction.
+- HTTP client automatically retries POST on connection loss.
+- A proxy or background job replays the request.
 
-Một lần đổi code có thể đã thành công tại Keycloak nhưng response bị mất trên đường về. Retry không bảo đảm trả lại cùng bộ token; code một lần có thể đã được tiêu thụ. Cần phân biệt lỗi trước khi gửi với lỗi không biết kết quả sau khi gửi, tránh retry mù một giao dịch có dữ liệu một lần.
+A code exchange may have succeeded at Keycloak while the response was lost in transit. Retrying is not guaranteed to return the same tokens; the single-use code may already be consumed. Distinguish pre-send errors from post-send indeterminate outcomes, avoiding blind retries of transactions carrying single-use credentials.
 
-Thiết kế nên bảo đảm một bên sở hữu việc đổi code và có cơ chế phối hợp xử lý giao dịch. Sau khi hoàn tất, điều hướng người dùng tới URL ứng dụng sạch thay vì để code tiếp tục nằm trên URL callback và dễ bị refresh.
+The design should ensure a single owner performs the code exchange with coordinated transaction locking. Once complete, redirect the user to a clean application URL instead of leaving the code in the callback URL prone to refreshes.
 
-### 7.4. Hết hạn code khác thời gian người dùng đăng nhập
+### 7.4. Code expiration vs. user login time
 
-Thời gian người dùng nhập mật khẩu hoặc MFA chủ yếu diễn ra trước khi code được cấp. Khi chẩn đoán code hết hạn, đo khoảng từ lúc code được phát hành/được callback nhận tới lúc đổi token, thay vì chỉ đo tổng thời gian người dùng ở trang đăng nhập.
+Time spent entering passwords or MFA mostly occurs before the code is issued. When diagnosing expired codes, measure the interval from code issuance/callback receipt to token exchange, rather than only measuring total time the user spent on the login page.
 
-Thời hạn giao dịch lưu ở ứng dụng, thời gian phiên đăng nhập Keycloak và thời hạn authorization code là các đồng hồ khác nhau. Đừng tăng tất cả thời hạn để làm mất một lỗi chưa phân loại. Một queue dài hoặc breakpoint ở callback nên được sửa trong luồng xử lý, không biến code thành credentials sống lâu.
+Application transaction lifetime, Keycloak login session time, and authorization code lifespan are separate clocks. Do not increase all timeouts to silence an unclassified error. A long queue or breakpoint at the callback should be fixed in the processing flow, not by turning codes into long-lived credentials.
 
-## 8. Nhầm giao dịch khi có identity brokering
+## 8. Confusing transactions with identity brokering
 
-Nếu Keycloak liên kết một nhà cung cấp danh tính khác, có ít nhất hai quan hệ cần phân biệt:
+If Keycloak brokers an external identity provider, there are at least two distinct relationships to separate:
 
 ```text
-Ứng dụng <-> Keycloak
-Keycloak <-> Nhà cung cấp danh tính bên ngoài
+Application <-> Keycloak
+Keycloak <-> External Identity Provider
 ```
 
-Mỗi quan hệ có client, callback, state và có thể có PKCE/nonce riêng. Authorization code do nhà cung cấp bên ngoài cấp cho Keycloak không phải code mà ứng dụng dùng để đổi token tại realm của Keycloak.
+Each relationship has its own client, callback, state, and potentially PKCE/nonce. An authorization code issued by the external provider to Keycloak is not the code the application uses to exchange for tokens at Keycloak's realm.
 
-Khi thấy state hoặc PKCE lỗi, xác định bên nào báo lỗi và endpoint của quan hệ nào đang thất bại. Sửa client của ứng dụng tại Keycloak không tự sửa cấu hình client mà Keycloak dùng ở nhà cung cấp bên ngoài.
+When seeing state or PKCE errors, identify which party raised the error and which relationship's endpoint failed. Editing the application's client in Keycloak does not fix the client configuration Keycloak uses at the external provider.
 
-MFA và broker có thể làm lộ ra một thời hạn hoặc vấn đề cookie tồn tại sẵn vì người dùng đi qua nhiều bước hơn. Tuy nhiên, điều đó không có nghĩa cách sửa là bỏ nonce hoặc bỏ liên kết giao dịch.
+MFA and brokering can expose pre-existing timeout or cookie problems because the user traverses more steps. However, that does not mean the fix is dropping nonce or dropping transaction binding.
 
-## 9. Quy trình chẩn đoán dựa trên timeline
+## 9. Timeline-based diagnostic workflow
 
-### Bước 1: Xác định nơi phát hiện lỗi
+### Step 1: Identify where the error is detected
 
-| Vị trí | Nhánh cần ưu tiên |
+| Location | Priority branch |
 | --- | --- |
-| Authorization endpoint từ chối request | Tham số, chính sách client, challenge và phương thức PKCE |
-| Callback ứng dụng từ chối trước khi gọi token endpoint | State, cookie, kho giao dịch, response mode hoặc issuer |
-| Token endpoint từ chối | Client authentication, code, redirect, verifier và vòng đời code |
-| Token endpoint thành công nhưng đăng nhập thất bại | Xác minh ID token, nonce, issuer, audience và phiên ứng dụng |
+| Authorization endpoint rejects request | Parameters, client policy, PKCE challenge, and method |
+| App callback rejects before calling token endpoint | State, cookies, transaction store, response mode, or issuer |
+| Token endpoint rejects | Client authentication, code, redirect, verifier, and code lifecycle |
+| Token endpoint succeeds, login still fails | ID token verification, nonce, issuer, audience, and app session |
 
-Đọc lỗi từ đúng thành phần. Một thông báo “invalid nonce” do thư viện OIDC ném ra không đồng nghĩa Keycloak đã trả mã OAuth cùng tên.
+Read the error from the right component. An "invalid nonce" message thrown by an OIDC library does not mean Keycloak returned an OAuth error of the same name.
 
-### Bước 2: Theo dấu một giao dịch mới
+### Step 2: Trace a fresh transaction
 
-Ghi một correlation ID nội bộ không phải state, nonce, verifier hoặc code. Xây dựng các mốc:
-
-```text
-T0: tạo giao dịch
-T1: lưu giao dịch thành công
-T2: điều hướng authorization request
-T3: callback tới ứng dụng
-T4: kiểm tra giao dịch và state
-T5: bắt đầu token request
-T6: nhận kết quả token request
-T7: xác minh ID token và nonce
-T8: kết thúc giao dịch, tạo phiên ứng dụng
-```
-
-Mốc thiếu giúp khoanh vùng. Không có T5 nghĩa là lỗi có thể nằm trước token exchange. Có T6 thành công rồi T7 thất bại nghĩa là không nên tiếp tục đổi secret để xử lý nonce.
-
-### Bước 3: Kiểm tra các quan hệ, không chỉ từng giá trị
+Record an internal correlation ID that is not state, nonce, verifier, or code. Build milestones:
 
 ```text
-state callback <-> giao dịch <-> ngữ cảnh trình duyệt
-verifier token request <-> challenge authorization request
-code token request <-> client + issuer + redirect của giao dịch
-nonce trong ID token <-> nonce đã gửi của đúng giao dịch
+T0: transaction created
+T1: transaction persisted successfully
+T2: redirected to authorization request
+T3: callback arrived at application
+T4: transaction and state validated
+T5: token request started
+T6: token request response received
+T7: ID token and nonce validated
+T8: transaction finalized, application session created
 ```
 
-Khi cần kiểm tra giá trị, thực hiện trong môi trường thử nghiệm có kiểm soát và chỉ giữ dữ liệu tối thiểu. Không đưa verifier, code hoặc token thật vào log production, dịch vụ decode JWT trực tuyến hay ticket hỗ trợ.
+Missing milestones isolate the failure. Absence of T5 means the failure likely occurred before token exchange. Seeing T6 succeed followed by T7 failing means you should not keep rotating secrets to fix a nonce issue.
 
-### Bước 4: Đối chiếu cấu hình hiệu lực
+### Step 3: Check relationships, not just isolated values
 
-Xác nhận issuer, Client ID, redirect URI, response mode, chính sách PKCE và phiên bản thư viện thực sự chạy. Metadata Keycloak theo realm công bố endpoint và khả năng OIDC; dùng nó để đối chiếu thay vì dựng URL theo trí nhớ. [Endpoint OIDC của Keycloak](https://www.keycloak.org/securing-apps/oidc-layers)
+```text
+callback state <-> transaction <-> browser context
+token request verifier <-> authorization request challenge
+token request code <-> transaction client + issuer + redirect
+nonce in ID token <-> sent nonce of exact transaction
+```
 
-Với nhiều replica, ghi instance ID và version triển khai vào sự kiện nội bộ. Quan sát kho giao dịch, khóa cookie và cấu hình issuer theo replica mà không làm lộ dữ liệu giao dịch.
+When values must be inspected, do so in a controlled test environment keeping minimal data. Never put real verifiers, codes, or tokens into production logs, online JWT decoders, or support tickets.
 
-### Bước 5: Lấy bằng chứng Keycloak và ứng dụng
+### Step 4: Verify effective configuration
 
-Phía Keycloak giúp quan sát lỗi authorization/token và sự kiện tương ứng; phía ứng dụng giúp quan sát việc lưu, đọc và tiêu thụ giao dịch. Log có thể cấu hình theo mức và category; chỉ tăng phạm vi cần thiết trong thời gian ngắn. [Cấu hình logging của Keycloak](https://www.keycloak.org/server/logging)
+Confirm the actually running issuer, Client ID, redirect URI, response mode, PKCE policy, and library version. Keycloak's per-realm metadata publishes endpoints and OIDC capabilities; use it for verification rather than constructing URLs from memory. [Keycloak OIDC endpoints](https://www.keycloak.org/securing-apps/oidc-layers)
 
-Một log hữu ích:
+With multiple replicas, log instance ID and deployment version in internal events. Observe transaction stores, cookie keys, and issuer settings per replica without exposing transaction secrets.
+
+### Step 5: Gather Keycloak and application evidence
+
+Keycloak helps observe authorization/token errors and corresponding events; the application helps observe saving, reading, and consuming transactions. Logging can be configured by level and category; widen scope only briefly as needed. [Keycloak logging configuration](https://www.keycloak.org/server/logging)
+
+A useful log:
 
 ```json
 {
@@ -422,104 +422,104 @@ Một log hữu ích:
 }
 ```
 
-Đây là schema log do ứng dụng mẫu thiết kế, không phải log mặc định của Keycloak. Nó cho biết giai đoạn lỗi mà không chứa code, state, nonce, verifier hoặc token.
+This is a log schema designed by the sample application, not Keycloak's default log format. It indicates the failing stage without containing code, state, nonce, verifier, or tokens.
 
-## 10. Cấu trúc callback an toàn để đối chiếu
+## 10. Safe callback structure for reference
 
-Dùng thư viện OAuth/OIDC được duy trì để thực hiện giao thức. Mã giả sau giúp đánh giá cấu trúc xử lý, không phải hướng dẫn tự viết bộ xác minh token:
+Use a maintained OAuth/OIDC library to execute the protocol. The following pseudocode helps evaluate handler structure, not as instructions to hand-roll token verification:
 
 ```text
 handle_callback(request):
-    phân tích response theo response_mode đã chọn
-    từ chối tham số mâu thuẫn hoặc response không hợp lệ
-    tìm giao dịch còn hiệu lực từ dữ liệu liên kết được bảo vệ
-    kiểm tra state và ràng buộc với trình duyệt khởi tạo
-    kiểm tra issuer theo cơ chế của giao thức/thư viện
+    parse response per chosen response_mode
+    reject conflicting parameters or malformed response
+    lookup valid transaction from protected binding data
+    verify state and binding to initiating browser
+    validate issuer per protocol/library mechanism
 
-    nếu response là lỗi OAuth hợp lệ:
-        kết thúc giao dịch theo chính sách
-        trả lỗi ứng dụng đã được làm sạch
+    if response is a valid OAuth error:
+        finalize transaction per policy
+        return sanitized application error
 
-    giành quyền xử lý giao dịch để tránh đổi code đồng thời
-    lấy client, redirect_uri và verifier từ giao dịch đã lưu
-    gửi code tới token endpoint của issuer đã được tin cậy
-    xác thực client nếu mô hình confidential yêu cầu
+    claim exclusive processing of transaction to prevent concurrent code exchange
+    retrieve client, redirect_uri, and verifier from stored transaction
+    send code to trusted issuer's token endpoint
+    authenticate client if required by confidential model
 
-    nếu đổi token thành công:
-        xác minh ID token bằng thư viện OIDC
-        kiểm tra nonce theo giá trị đã gửi của giao dịch
-        chỉ thiết lập phiên ứng dụng sau khi mọi kiểm tra đạt
+    if token exchange succeeds:
+        verify ID token using OIDC library
+        check nonce against value sent for the transaction
+        establish application session only after all checks pass
 
-    kết thúc hoặc vô hiệu hóa giao dịch theo kết quả
-    dọn dữ liệu tạm và đưa người dùng tới URL sạch
+    finalize or invalidate transaction based on outcome
+    clean temporary data and redirect user to a clean URL
 ```
 
-Không lấy token endpoint tùy ý từ callback; không tin một `redirect_uri` do callback tự bổ sung; không cho callback thay verifier mong đợi. Những dữ liệu này đã được xác lập khi bắt đầu giao dịch.
+Do not take an arbitrary token endpoint from the callback; do not trust a `redirect_uri` supplied by the callback; do not let the callback alter the expected verifier. Those values were established when the transaction began.
 
-Việc phối hợp xử lý phải phù hợp với kho giao dịch và thư viện. Một cờ trong bộ nhớ một replica không ngăn hai replica cùng đổi code. Với lỗi mạng không rõ kết quả, phản hồi phục hồi cho người dùng có thể cần bắt đầu đăng nhập mới thay vì phát lại code cũ.
+Concurrency coordination must fit the transaction store and library. An in-memory flag on one replica will not stop two replicas from exchanging the same code. For network errors with unknown outcome, recovery UX may need to start a fresh login rather than replaying an old code.
 
-## 11. Ma trận kiểm thử cần có
+## 11. Required test matrix
 
-Thực hiện trên client và tài khoản thử nghiệm. Các phép thử cố ý sửa tham số không dùng credentials hoặc dữ liệu sản xuất.
+Execute against test clients and test accounts. Tests intentionally tampering with parameters must not use production credentials or data.
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected result |
 | --- | --- |
-| State, nonce và PKCE đúng | Luồng hoàn tất và tạo phiên ứng dụng |
-| Callback thiếu hoặc sai state trong thiết kế đang yêu cầu state | Ứng dụng từ chối trước khi tạo phiên |
-| State đúng nhưng không thuộc ngữ cảnh trình duyệt | Không chấp nhận như giao dịch hợp lệ |
-| Verifier sai nhưng có định dạng hợp lệ | Không đổi code lấy token được |
-| Thiếu challenge trên client bắt buộc PKCE | Authorization request bị từ chối theo chính sách |
-| Thiếu verifier khi code đã gắn PKCE | Token request thất bại |
-| Thay `S256` bằng phương thức không được chấp nhận | Không vượt qua chính sách client |
-| ID token sai nonce của giao dịch | Ứng dụng không tạo phiên |
-| Gửi lại code đã được sử dụng | Không cấp token như một lần cấp quyền mới |
-| Redirect ở token request khác giao dịch ban đầu | Không hoàn tất token exchange |
-| Hai tab đăng nhập song song | Không đọc chéo state, nonce hoặc verifier |
-| Callback đổi replica | Đọc được giao dịch đúng hoặc bị từ chối có kiểm soát theo thiết kế |
-| Khởi động lại node trong lúc đăng nhập | Hành vi phù hợp mô hình lưu trữ, không chấp nhận callback thiếu ràng buộc |
-| Callback GET và form_post theo cấu hình được hỗ trợ | Parser và cookie hoạt động đúng từng mode |
-| Reload sau khi login đã hoàn tất | Không vô tình đổi lại code hoặc tạo vòng lặp đăng nhập |
+| Valid state, nonce, and PKCE | Flow completes and creates application session |
+| Callback missing or wrong state when design requires state | Application rejects before creating session |
+| Valid state but not bound to browser context | Not accepted as a valid transaction |
+| Wrong verifier with valid format | Cannot exchange code for tokens |
+| Missing challenge on client enforcing PKCE | Authorization request rejected per policy |
+| Missing verifier when code is bound to PKCE | Token request fails |
+| Replacing `S256` with unaccepted method | Fails client policy |
+| ID token with wrong transaction nonce | Application does not create session |
+| Resubmitting already used code | Does not issue tokens as a fresh grant |
+| Redirect in token request differs from initial transaction | Does not complete token exchange |
+| Two tabs signing in concurrently | No cross-reading of state, nonce, or verifier |
+| Callback hitting a different replica | Reads transaction properly or rejects gracefully per design |
+| Node restart during login | Behavior matches storage model, never accepts unbound callbacks |
+| GET and form_post callbacks as configured | Parsers and cookies work properly in each mode |
+| Reload after login completed | Does not inadvertently re-exchange code or cause login loop |
 
-Kiểm thử thành công không chỉ là người dùng nhìn thấy trang chủ. Cần chứng minh trường hợp sai bị chặn tại đúng lớp và dữ liệu nhạy cảm không bị ghi vào log khi xử lý lỗi.
+Successful testing is not merely the user seeing the home page. You must prove invalid cases are blocked at the right layer and sensitive data is not logged during error handling.
 
-## 12. Các tình huống thực tế
+## 12. Real-world scenarios
 
-### Tình huống A: Hai tab gây state và PKCE lỗi luân phiên
+### Scenario A: Two tabs cause alternating state and PKCE errors
 
-Ứng dụng lưu một bộ `state`, `nonce`, `verifier` dưới khóa `current_login`. Tab B ghi đè dữ liệu của tab A. Tùy thứ tự callback, ứng dụng báo state mismatch hoặc lấy được state theo cách sai rồi bị PKCE từ chối.
+The application stores one set of `state`, `nonce`, `verifier` under key `current_login`. Tab B overwrites Tab A's data. Depending on callback order, the application reports state mismatch or retrieves the state in a flawed way and gets rejected by PKCE.
 
-Bằng chứng: timeline cho thấy hai lần khởi tạo trước callback, nhưng storage chỉ còn một giao dịch. Cách sửa: quản lý giao dịch riêng theo cơ chế thư viện, kiểm tra browser binding và vòng đời; không bỏ kiểm tra state để đi tiếp.
+Evidence: timeline shows two initiations before callbacks, yet storage holds only one transaction. Fix: manage separate transactions per library mechanism, verify browser binding and lifecycle; do not skip state validation to proceed.
 
-### Tình huống B: Keycloak trả token nhưng ứng dụng báo nonce mismatch
+### Scenario B: Keycloak returns tokens, application reports nonce mismatch
 
-Token exchange đã thành công. Ứng dụng lấy nonce từ một cookie vừa bị lần đăng nhập khác cập nhật thay vì nonce của giao dịch tương ứng.
+Token exchange succeeded. The application reads the nonce from a cookie recently updated by another login attempt instead of the corresponding transaction's nonce.
 
-Bằng chứng: mốc nhận token thành công có trước lỗi xác minh ID token; dữ liệu giao dịch bị dùng chung. Cách sửa: liên kết nonce theo đúng giao dịch và dọn dữ liệu khi kết thúc; không sửa thời hạn authorization code vì lỗi xảy ra sau bước đổi code.
+Evidence: successful token receipt timestamp precedes ID token validation error; transaction data was shared. Fix: bind nonce to the exact transaction and clean up data on completion; do not adjust authorization code lifespan because the error happens after code exchange.
 
-### Tình huống C: Lỗi chỉ xuất hiện khi bật cân bằng tải
+### Scenario C: Error only appears when load balancing is enabled
 
-Login bắt đầu ở A, callback tới B. Dữ liệu giao dịch chỉ lưu trong bộ nhớ A. Keycloak không thể khôi phục state hoặc verifier mà ứng dụng chưa lưu chia sẻ.
+Login starts on A, callback arrives at B. Transaction data is stored only in A's memory. Keycloak cannot recover a state or verifier that the application failed to store in a shared location.
 
-Bằng chứng: request khởi tạo và callback nằm ở hai replica; bản ghi lookup thất bại tại B. Cách sửa: chọn cơ chế lưu giao dịch và khóa cookie phù hợp môi trường nhiều node, rồi kiểm tra failover. Không mặc định đây là lỗi cluster của Keycloak.
+Evidence: initiation and callback requests hit two different replicas; record lookup fails at B. Fix: choose a transaction storage mechanism and cookie keys suited for multi-node environments, then test failover. Do not assume this is a Keycloak cluster bug.
 
-### Tình huống D: Refresh trang callback tạo `invalid_grant`
+### Scenario D: Refreshing callback page triggers `invalid_grant`
 
-Lần đổi code đầu đã thành công nhưng URL callback còn trong lịch sử và handler có thể chạy lại. Request thứ hai dùng code cũ bị từ chối.
+The first code exchange succeeded, yet the callback URL remains in history and the handler can execute again. The second request using the old code is rejected.
 
-Bằng chứng: hai token request thuộc cùng giao dịch, lần đầu thành công. Cách sửa: một nơi sở hữu việc đổi code, giao dịch được tiêu thụ phù hợp và người dùng được điều hướng tới URL sạch. Không tăng TTL code vì lỗi là dùng lại.
+Evidence: two token requests belong to the same transaction, the first succeeded. Fix: ensure single ownership of code exchange, consume transactions properly, and redirect users to a clean URL. Do not raise code TTL because the failure is reuse.
 
-## 13. Bài thực hành và tiêu chí hoàn thành
+## 13. Practice exercise and completion criteria
 
-Thiết kế một bài thử với một realm, một client, hai tab và hai replica của ứng dụng. Ghi mô hình lưu giao dịch trước khi chạy, bao gồm cookie/binding, thời hạn, kho lưu và cách ngăn xử lý đồng thời.
+Design a test setup with one realm, one client, two tabs, and two application replicas. Document the transaction storage model before running, including cookies/binding, expiration, store, and concurrency prevention.
 
-Thực hiện lần lượt:
+Execute sequentially:
 
-1. Luồng Code + PKCE thành công với state và nonce do thư viện quản lý.
-2. Một request đổi code dùng verifier khác.
-3. Hai lần bắt đầu đăng nhập trước khi callback đầu trở về.
-4. Callback tới replica khác replica đã khởi tạo.
-5. Một lần xử lý lại callback sau khi giao dịch đã hoàn tất.
+1. Successful Code + PKCE flow with library-managed state and nonce.
+2. A code exchange request using a different verifier.
+3. Two login initiations before the first callback returns.
+4. Callback landing on a different replica than the one that initiated it.
+5. Re-processing the callback after the transaction has completed.
 
-Với mỗi phép thử, ghi giai đoạn bị chặn, thành phần phát hiện, loại lỗi và correlation ID nội bộ. Chỉ sử dụng dữ liệu tổng hợp hoặc đã được loại bỏ credentials.
+For each test, record the blocked stage, detecting component, error type, and internal correlation ID. Use only synthetic or credential-redacted data.
 
-Bài thực hành đạt yêu cầu khi người học giải thích được sự khác nhau giữa “không tìm thấy giao dịch”, “verifier không chứng minh được challenge”, “code không còn dùng được” và “ID token không khớp nonce”. Từ đó có thể sửa đúng nơi lưu hoặc xử lý giao dịch, thay vì vô hiệu hóa các kiểm tra đang bảo vệ luồng đăng nhập.
+The exercise passes when the learner can explain the difference between "transaction not found," "verifier cannot prove challenge," "code is no longer usable," and "ID token does not match nonce." From there, they can fix the right storage or transaction handling spot instead of disabling the checks protecting the login flow.

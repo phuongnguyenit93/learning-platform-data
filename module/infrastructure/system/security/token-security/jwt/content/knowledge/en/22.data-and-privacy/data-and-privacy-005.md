@@ -1,26 +1,26 @@
-# Claims nhạy cảm và lựa chọn mã hóa hoặc tra cứu phía máy chủ
+# Sensitive Claims and Choosing Encryption or Server-Side Lookup
 
-## 1. Không phải claim nào cũng nên nằm trong token
+## 1. Not Every Claim Belongs Inside a Token
 
-JWT thường được dùng để chuyển thông tin về issuer, subject, audience, thời gian, client, scope hoặc ngữ cảnh xác thực giữa các thành phần. Vì payload của một JWS thông thường chỉ được Base64URL-encode và ký, bất kỳ bên nào có token đều có thể đọc payload mà không cần khóa bí mật.
+JWTs are frequently used to transfer information about the issuer, subject, audience, timestamps, client, scope, or authentication context across components. Because the payload of a standard JWS is merely Base64URL-encoded and signed, any party holding the token can read the payload without needing a secret key.
 
-Điều này tạo ra một câu hỏi thiết kế quan trọng: **claim có thực sự cần được mang theo trong token không, và nếu cần thì ai được phép đọc nó?**
+This raises an essential design question: **does a claim truly need to be carried inside the token, and if so, who is authorized to read it?**
 
-Các dữ liệu như email, số điện thoại, địa chỉ, mã khách hàng, tenant, thông tin tài chính, dữ liệu sức khỏe, nhóm nội bộ, quyền quản trị hoặc thuộc tính xác thực có thể nhạy cảm tùy ngữ cảnh. Nếu nhúng quá nhiều dữ liệu vào JWT, các thông tin đó có thể bị lộ khi token đi qua client, proxy, log, hệ thống quan sát, công cụ hỗ trợ hoặc kho lưu trữ.
+Data such as email addresses, phone numbers, physical addresses, customer IDs, tenants, financial details, health records, internal groups, administrative roles, or authentication attributes can be sensitive depending on context. Embedding excessive data in a JWT risks exposing that information as the token traverses clients, proxies, logs, observability platforms, support tools, and data stores.
 
-Có ba hướng thiết kế thường gặp:
+Three common design approaches exist:
 
-1. **Giảm thiểu claims:** chỉ đưa thông tin thực sự cần thiết vào token.
-2. **Mã hóa token bằng JWE:** giữ payload không đọc được với các bên không có quyền giải mã.
-3. **Dùng opaque/reference token và tra cứu phía máy chủ:** token chỉ là một định danh ngẫu nhiên; dữ liệu và trạng thái được giữ trong hệ thống có thẩm quyền.
+1. **Minimize claims:** put only strictly necessary information into the token.
+2. **Encrypt tokens with JWE:** keep the payload unreadable to parties without decryption rights.
+3. **Use opaque/reference tokens with server-side lookup:** the token is merely a random identifier; data and state stay in an authoritative system.
 
-Các hướng này có thể kết hợp. Mã hóa không thay thế việc giảm thiểu dữ liệu, còn tra cứu phía máy chủ không loại bỏ nhu cầu bảo vệ token như một bearer credential.
+These approaches can be combined. Encryption does not replace data minimization, and server-side lookup does not eliminate the need to protect the token as a bearer credential.
 
-Nội dung thuộc module Security - JSON Web Token (JWT), chương Dữ liệu và riêng tư. Phạm vi áp dụng chung cho JWT, JOSE và OAuth, không phụ thuộc Java, Spring Security hay nền tảng cụ thể.
+This content belongs to the Security - JSON Web Token (JWT) module, Data and Privacy chapter. Its scope applies broadly to JWT, JOSE, and OAuth, independent of Java, Spring Security, or any specific platform.
 
-## 2. JWS không cung cấp tính bí mật cho payload
+## 2. JWS Does Not Provide Payload Confidentiality
 
-JWS Compact Serialization thường có ba phần:
+JWS Compact Serialization typically has three parts:
 
 ~~~text
 BASE64URL(protected-header)
@@ -30,9 +30,9 @@ BASE64URL(payload)
 BASE64URL(signature)
 ~~~
 
-Chữ ký bảo vệ tính toàn vẹn và giúp bên nhận xác minh dữ liệu được ký bằng khóa tương ứng. Base64URL không phải mã hóa bí mật. Người có token có thể decode header và payload.
+The signature protects integrity and enables recipients to verify that the data was signed with the corresponding key. Base64URL is not secret encryption. Anyone with the token can decode the header and payload.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -46,67 +46,67 @@ Ví dụ:
 }
 ~~~
 
-Nếu đây là JWS, các giá trị trên có thể được đọc bởi client, proxy, gateway, người có được bản sao token hoặc hệ thống ghi lại token. Việc chữ ký hợp lệ không làm payload trở nên riêng tư.
+If this is a JWS, these values can be read by the client, proxy, gateway, anyone obtaining a copy of the token, or any system logging it. Having a valid signature does not make the payload private.
 
-### 2.1. TLS không làm payload JWS trở thành bí mật đầu cuối
+### 2.1. TLS Does Not Make JWS Payloads End-to-End Confidential
 
-TLS bảo vệ dữ liệu trên từng kết nối mạng. Tuy nhiên, token vẫn có thể xuất hiện ở các điểm kết thúc TLS hoặc sau khi giải mã tại proxy, gateway, client và ứng dụng. Token cũng có thể bị ghi vào log, lưu trong trình duyệt, crash report hoặc hệ thống tracing.
+TLS protects data on each individual network hop. However, the token still appears at TLS termination points or after decryption at proxies, gateways, clients, and applications. Tokens can also be written to logs, stored in browsers, or captured in crash reports and tracing systems.
 
-Do đó, TLS là yêu cầu nền tảng nhưng không tự giải quyết mọi đường rò rỉ dữ liệu sau khi kết nối kết thúc. Nếu một bên trung gian cần chuyển token nhưng không được phép đọc claims, JWE có thể bổ sung bảo vệ payload đầu cuối tới recipient.
+Thus, TLS is a foundational requirement, yet does not solve every data leakage path after connection termination. When an intermediary must forward a token without being permitted to read its claims, JWE can add end-to-end payload protection to the recipient.
 
-### 2.2. Không nhầm chữ ký với mã hóa
+### 2.2. Do Not Confuse Signatures with Encryption
 
-| Cơ chế | Mục tiêu chính | Ai có thể đọc payload? |
+| Mechanism | Primary Goal | Who Can Read the Payload? |
 | --- | --- | --- |
-| JWS | Integrity và xác minh nguồn ký theo trust model | Bất kỳ ai có token |
-| JWE | Confidentiality và integrity của ciphertext theo thuật toán mã hóa xác thực | Recipient có khóa giải mã phù hợp |
-| JWS lồng trong JWE | Chữ ký issuer bên trong và mã hóa payload bên ngoài | Recipient giải mã mới đọc được JWS |
-| Opaque/reference token | Không mang claims có thể đọc trực tiếp; phải tra cứu | Thành phần có quyền tra cứu trạng thái |
+| JWS | Integrity and signing-origin verification per trust model | Anyone holding the token |
+| JWE | Confidentiality and ciphertext integrity under authenticated encryption | Recipients with the appropriate decryption key |
+| JWS nested inside JWE | Inner issuer signature and outer payload encryption | Recipients who decrypt can then read the JWS |
+| Opaque/reference token | Carries no directly readable claims; requires lookup | Components authorized to look up state |
 
-Một JWE có thể bảo vệ payload khỏi người chỉ có ciphertext. Tuy nhiên, việc ai tạo JWE và liệu người nhận có xác minh được issuer hay không còn phụ thuộc cách dùng khóa và việc có chữ ký bên trong.
+A JWE protects the payload from anyone holding only the ciphertext. However, who created the JWE and whether the recipient can verify the issuer still depend on key usage and whether an inner signature is present.
 
-## 3. Phân loại dữ liệu trước khi chọn cách biểu diễn
+## 3. Classify Data Before Choosing a Representation
 
-Không nên bắt đầu bằng câu hỏi “dùng JWE hay JWS?”. Hãy phân loại dữ liệu và xác định nhu cầu của từng bên nhận trước.
+Do not start with the question "should we use JWE or JWS?" First classify the data and determine the needs of each recipient.
 
-| Nhóm dữ liệu | Ví dụ | Câu hỏi cần đặt ra |
+| Data Category | Examples | Questions to Ask |
 | --- | --- | --- |
-| Định danh tối thiểu | sub dạng pairwise identifier, issuer | API có cần giá trị này để ánh xạ chủ thể không? |
-| Thông tin liên hệ | Email, số điện thoại, địa chỉ | Có cần gửi qua mọi service hay chỉ một service hồ sơ? |
-| Dữ liệu tài chính | Số tài khoản, thông tin thanh toán, hạn mức | Có nên chỉ tra cứu từ hệ thống tài chính có kiểm soát? |
-| Dữ liệu sức khỏe hoặc dữ liệu đặc biệt nhạy cảm | Tình trạng, hồ sơ, thuộc tính sức khỏe | Có thực sự cần nằm trong credential được chuyển qua nhiều hệ thống? |
-| Thuộc tính tổ chức | Tenant, phòng ban, nhóm, vai trò nội bộ | Có thể lấy từ policy hoặc directory phía máy chủ không? |
-| Ngữ cảnh xác thực | ACR, AMR, auth_time | Có cần cho quyết định hiện tại và profile có định nghĩa semantics không? |
-| Quyền truy cập | Scope, permission, entitlement | Có thể giới hạn ở quyền cần cho resource cụ thể không? |
-| Trạng thái vòng đời | Session, grant, token family, trạng thái khóa | Có cần giá trị mới nhất từ kho trạng thái không? |
+| Minimal identifiers | Pairwise `sub` identifier, issuer | Does the API need this value to map the principal? |
+| Contact details | Email, phone number, address | Must it travel through every service or only a profile service? |
+| Financial data | Account numbers, payment info, limits | Should it only be queried from a controlled financial system? |
+| Health or especially sensitive data | Conditions, records, health attributes | Does it truly belong inside a credential crossing multiple systems? |
+| Organizational attributes | Tenant, department, group, internal roles | Can it be fetched from server-side policy or directory? |
+| Authentication context | ACR, AMR, `auth_time` | Is it needed for the current decision and does the profile define its semantics? |
+| Access privileges | Scope, permission, entitlement | Can it be restricted to privileges needed for the specific resource? |
+| Lifecycle state | Session, grant, token family, lock status | Is the latest value needed from a state store? |
 
-Một claim có thể không nhạy cảm trong hệ thống này nhưng trở nên nhạy cảm khi kết hợp với các claim khác. Ví dụ, tenant, department và role có thể tiết lộ cấu trúc tổ chức; một identifier ổn định có thể cho phép liên kết hoạt động giữa nhiều dịch vụ.
+A claim may seem non-sensitive in one system yet become sensitive when combined with other claims. For instance, tenant, department, and role can reveal organizational structure; a stable identifier can enable cross-service activity linking.
 
-### 3.1. Áp dụng data minimization
+### 3.1. Apply Data Minimization
 
-Trước khi đưa claim vào token, hãy trả lời:
+Before placing a claim in a token, answer:
 
-- Thành phần nhận có thực sự cần giá trị này không?
-- Có thể dùng một identifier giả danh (pseudonymous identifier) thay cho dữ liệu trực tiếp không?
-- Có thể tra cứu dữ liệu từ API có thẩm quyền khi cần không?
-- Claim có thể được tính lại từ ngữ cảnh tin cậy không?
-- Giá trị có thay đổi trong thời hạn token không?
-- Token sẽ đi qua những client, proxy, service và hệ thống quan sát nào?
-- Thời hạn lưu token và bản sao của nó là bao lâu?
+- Does the receiving component truly need this value?
+- Can a pseudonymous identifier be used instead of direct data?
+- Can the data be queried from an authoritative API when needed?
+- Can the claim be recomputed from a trusted context?
+- Might the value change during the token's lifetime?
+- Which clients, proxies, services, and observability systems will the token traverse?
+- How long will the token and its copies be retained?
 
-Nếu một API chỉ cần biết subject có quyền đọc hóa đơn, có thể chỉ cần sub, aud và scope phù hợp. API đó thường không cần email, địa chỉ nhà, ngày sinh hoặc toàn bộ hồ sơ người dùng.
+If an API only needs to know whether the subject can read invoices, `sub`, `aud`, and an appropriate `scope` may suffice. That API typically does not need email, home address, birth date, or a full user profile.
 
-### 3.2. Ưu tiên identifier giả danh khi phù hợp
+### 3.2. Prefer Pseudonymous Identifiers When Appropriate
 
-Thay vì đưa email hoặc số điện thoại vào token, có thể dùng subject identifier ổn định trong phạm vi issuer hoặc pairwise subject identifier theo từng client/sector nếu profile hỗ trợ.
+Rather than putting email or phone number into a token, use a stable subject identifier scoped to the issuer or a pairwise subject identifier per client/sector if supported by the profile.
 
-Identifier giả danh vẫn có thể là dữ liệu có khả năng liên kết hoặc nhận diện khi kết hợp với dữ liệu khác. Không coi việc thay email bằng một chuỗi ID là đã ẩn danh hoàn toàn. Cần giới hạn mục đích, phạm vi chia sẻ và thời gian lưu.
+A pseudonymous identifier remains linkable or identifying when combined with other data. Never treat replacing an email with an ID string as full anonymization. Limit purpose, sharing scope, and retention.
 
-## 4. Lựa chọn 1: JWS với claims tối thiểu
+## 4. Option 1: JWS with Minimal Claims
 
-JWS phù hợp khi recipient được phép đọc claims và cần xác minh chúng mà không phải hỏi issuer ở mỗi request. Ví dụ, Resource Server nhận access token có issuer, subject, audience, thời hạn và scope.
+JWS fits when the recipient is authorized to read the claims and needs to verify them without querying the issuer on every request. For example, a Resource Server receives an access token containing issuer, subject, audience, expiration, and scope.
 
-Một payload tối thiểu hơn:
+A more minimal payload:
 
 ~~~json
 {
@@ -119,29 +119,29 @@ Một payload tối thiểu hơn:
 }
 ~~~
 
-API có thể dùng sub để ánh xạ sang hồ sơ nội bộ nếu cần. Email, địa chỉ, dữ liệu tài chính hoặc thông tin cá nhân khác không cần đi theo mọi request.
+The API can use `sub` to map to an internal profile when needed. Email, address, financial details, or other personal data do not need to accompany every request.
 
-### 4.1. Ưu điểm
+### 4.1. Advantages
 
-- Resource Server xác minh chữ ký và claims cục bộ.
-- Không cần giải mã JWE hoặc tra cứu trạng thái cho mỗi claim.
-- Token dễ quan sát và debug hơn trong môi trường được kiểm soát, miễn là không log token hoặc dữ liệu nhạy cảm.
-- Claims có thể được chia sẻ giữa các thành phần cùng được phép đọc.
-- Ít phụ thuộc vào khóa giải mã của recipient.
+- The Resource Server verifies signatures and claims locally.
+- No JWE decryption or per-claim state lookup is required.
+- Easier to inspect and debug in controlled environments, provided tokens and sensitive data are not logged.
+- Claims can be shared among components equally authorized to read them.
+- Less dependency on recipient decryption keys.
 
-### 4.2. Giới hạn
+### 4.2. Limitations
 
-- Payload không bí mật; ai có token đều có thể đọc.
-- Token bị sao chép có thể bị replay trong thời hạn nếu không có cơ chế bổ sung.
-- Claims có thể cũ so với dữ liệu hiện hành.
-- Token có thể bị log hoặc lưu ngoài dự kiến.
-- Không phù hợp để mang dữ liệu bí mật chỉ vì token đã được ký.
+- The payload is not confidential; anyone holding the token can read it.
+- Copied tokens can be replayed within their validity window without additional controls.
+- Claims can become stale relative to current data.
+- Tokens can be inadvertently logged or persisted.
+- Unsuitable for carrying secrets merely because the token is signed.
 
-JWS với claims tối thiểu thường là lựa chọn đơn giản khi dữ liệu không cần giữ bí mật trước recipient hoặc các bên có thể nhìn thấy token, và khi thông tin trong token được giới hạn ở mức cần thiết.
+JWS with minimal claims is usually the simplest option when data does not need confidentiality from recipients or parties observing the token, and token contents are strictly limited to what is necessary.
 
-## 5. Lựa chọn 2: JWE để bảo vệ tính bí mật
+## 5. Option 2: JWE for Confidentiality Protection
 
-JWE (JSON Web Encryption) mã hóa nội dung để chỉ recipient có khóa phù hợp mới có thể đọc plaintext. JWE Compact Serialization thường có năm phần:
+JWE (JSON Web Encryption) encrypts content so only a recipient with the appropriate key can read the plaintext. JWE Compact Serialization typically has five parts:
 
 ~~~text
 BASE64URL(protected-header)
@@ -155,9 +155,9 @@ BASE64URL(ciphertext)
 BASE64URL(authentication-tag)
 ~~~
 
-JWE bảo vệ confidentiality của payload và, với chế độ mã hóa xác thực theo JWA, phát hiện việc ciphertext hoặc dữ liệu được bảo vệ bị sửa đổi.
+JWE protects payload confidentiality and, with authenticated encryption modes per JWA, detects tampering with ciphertext or protected data.
 
-Ví dụ minh họa payload sau khi giải mã:
+Illustrative decrypted payload:
 
 ~~~json
 {
@@ -169,98 +169,98 @@ Ví dụ minh họa payload sau khi giải mã:
 }
 ~~~
 
-Nếu payload này được mã hóa cho API hồ sơ y tế, các proxy hoặc thành phần trung gian chỉ có ciphertext không thể đọc trực tiếp các claims bên trong, miễn là chúng không có khóa giải mã.
+If this payload is encrypted for the medical-records API, proxies or intermediaries holding only the ciphertext cannot directly read the inner claims, provided they lack the decryption key.
 
-### 5.1. Header JWE vẫn có thể nhìn thấy
+### 5.1. JWE Headers Remain Visible
 
-Trong Compact Serialization, protected header được Base64URL-encode và không được mã hóa như ciphertext. Metadata có thể lộ gồm:
+In Compact Serialization, the protected header is Base64URL-encoded and is not encrypted like the ciphertext. Exposed metadata may include:
 
-- alg: thuật toán quản lý hoặc thỏa thuận khóa.
-- enc: thuật toán mã hóa nội dung.
-- kid: định danh khóa.
-- typ và cty nếu có.
-- zip nếu có sử dụng nén.
+- `alg`: key management or key agreement algorithm.
+- `enc`: content encryption algorithm.
+- `kid`: key identifier.
+- `typ` and `cty` if present.
+- `zip` if compression is used.
 
-Do đó, JWE không che giấu toàn bộ metadata của token. Không đặt email, subject, tenant hoặc dữ liệu nhạy cảm vào protected header, unprotected header hoặc phần ngoài ciphertext.
+Thus, JWE does not conceal all token metadata. Never place email, subject, tenant, or sensitive data into protected headers, unprotected headers, or outside the ciphertext.
 
-Kích thước ciphertext, thời điểm phát hành và tần suất xuất hiện token cũng có thể tiết lộ một số thông tin về hoạt động. Mã hóa payload không tự xóa mọi side channel.
+Ciphertext size, issuance timing, and token frequency can also leak operational information. Payload encryption does not automatically eliminate all side channels.
 
-### 5.2. JWE không thay thế xác thực issuer
+### 5.2. JWE Does Not Replace Issuer Authentication
 
-Đây là điểm cần chú ý khi dùng mã hóa khóa công khai:
+Notice this critical aspect of public-key encryption:
 
-- Nếu Authorization Server mã hóa cho public key của Resource Server, bất kỳ ai biết public key đó về nguyên tắc cũng có thể tạo ciphertext gửi tới recipient.
-- Khả năng giải mã thành công không tự chứng minh ciphertext do Authorization Server tạo.
-- AEAD bảo vệ tính toàn vẹn của ciphertext đối với khóa giải mã, nhưng với mô hình khóa chia sẻ, các bên cùng có khóa có thể tạo ciphertext hợp lệ.
+- If the Authorization Server encrypts using the Resource Server's public key, anyone knowing that public key can in principle construct ciphertext addressed to that recipient.
+- Successful decryption alone does not prove the ciphertext was created by the Authorization Server.
+- AEAD protects ciphertext integrity relative to the decryption key, yet under shared-key models any party holding the key can produce valid ciphertext.
 
-Nếu recipient cần xác minh rõ token do issuer phát hành, hãy dùng chữ ký JWS bên trong JWE hoặc một cơ chế xác thực nguồn gửi được profile quy định.
+If the recipient must explicitly verify that the token was issued by the issuer, use an inner JWS signature inside the JWE or a source authentication mechanism defined by the profile.
 
-### 5.3. JWE không ngăn replay
+### 5.3. JWE Does Not Prevent Replay
 
-Kẻ tấn công có được toàn bộ JWE vẫn có thể gửi lại ciphertext tới recipient nếu không có cơ chế chống replay hoặc thu hồi. Mã hóa chỉ làm khó việc đọc nội dung; nó không chứng minh request hiện tại được gửi bởi client ban đầu.
+An attacker who obtains a complete JWE can still replay the ciphertext to the recipient without anti-replay or revocation controls. Encryption only hinders reading the content; it does not prove the current request came from the original client.
 
-Nếu cần chống replay, sử dụng jti/nonce và trạng thái theo profile, rotation, sender-constrained token hoặc cơ chế khác phù hợp. Không nhầm confidentiality với freshness hay proof-of-possession.
+If replay protection is required, use `jti`/nonces and profile-defined state, rotation, sender-constrained tokens, or other suitable mechanisms. Never confuse confidentiality with freshness or proof-of-possession.
 
-## 6. Nested JWT: ký bên trong, mã hóa bên ngoài
+## 6. Nested JWT: Sign Inside, Encrypt Outside
 
-Khi vừa cần xác minh issuer vừa cần giữ payload bí mật trước trung gian, một cấu trúc phổ biến là **ký JWT trước rồi mã hóa JWS bên ngoài bằng JWE**:
+When both issuer verification and payload confidentiality from intermediaries are required, a common structure is **signing the JWT first, then encrypting the outer JWS with JWE**:
 
 ~~~mermaid
 flowchart TD
-    A["Claims tối thiểu và cần thiết"] --> B["Tạo JWS bằng khóa ký issuer"]
-    B --> C["JWS bảo vệ integrity và nguồn ký"]
-    C --> D["Mã hóa JWS bằng JWE cho recipient"]
-    D --> E["Truyền nested JWT"]
-    E --> F["Recipient giải mã JWE"]
-    F --> G["Nhận JWS bên trong"]
-    G --> H["Xác minh chữ ký JWS và issuer"]
-    H --> I["Kiểm tra claims, audience, thời gian và profile"]
+    A["Minimal and necessary claims"] --> B["Create JWS with issuer signing key"]
+    B --> C["JWS protects integrity and signing origin"]
+    C --> D["Encrypt JWS with JWE for recipient"]
+    D --> E["Transmit nested JWT"]
+    E --> F["Recipient decrypts JWE"]
+    F --> G["Extract inner JWS"]
+    G --> H["Verify JWS signature and issuer"]
+    H --> I["Validate claims, audience, timestamps, and profile"]
 ~~~
 
-Quy trình này tạo hai lớp:
+This creates two layers:
 
-1. **JWS bên trong:** recipient xác minh chữ ký và claims được issuer ký.
-2. **JWE bên ngoài:** chỉ recipient có khóa giải mã mới đọc được JWS bên trong.
+1. **Inner JWS:** the recipient verifies the signature and claims signed by the issuer.
+2. **Outer JWE:** only the recipient with the decryption key can read the inner JWS.
 
-JOSE header của JWE có thể dùng **cty: JWT** để chỉ ra payload là một JWT lồng bên trong. Header và cấu trúc cụ thể phải tuân thủ JOSE serialization/profile được sử dụng.
+The JWE's JOSE header can set **cty: JWT** to indicate the payload is a nested JWT. Exact headers and structure must conform to the JOSE serialization/profile in use.
 
-### 6.1. Vì sao ký trước rồi mã hóa?
+### 6.1. Why Sign First and Encrypt Second?
 
-Ký trước rồi mã hóa giúp recipient vừa giải mã được nội dung vừa xác minh chữ ký issuer. Các bên trung gian không có khóa giải mã không đọc được claims hoặc chữ ký bên trong.
+Signing first then encrypting enables the recipient both to decrypt the content and to verify the issuer's signature. Intermediaries lacking the decryption key cannot read the inner claims or signature.
 
-Nếu chỉ dùng JWE với public-key encryption, người gửi bất kỳ có public key recipient có thể tạo ciphertext. JWS bên trong cung cấp bằng chứng issuer đã ký nội dung.
+With public-key JWE alone, any sender holding the recipient's public key could forge ciphertext. The inner JWS provides proof that the issuer signed the content.
 
-### 6.2. Thứ tự xác minh
+### 6.2. Verification Order
 
-Recipient cần:
+The recipient must:
 
-1. Parse JWE theo giới hạn kích thước và định dạng.
-2. Kiểm tra alg, enc, kid và các header theo allowlist/profile.
-3. Giải mã và xác minh authentication tag.
-4. Nhận JWS bên trong sau khi authenticated decryption thành công.
-5. Xác minh JWS bằng khóa ký thuộc issuer được tin cậy.
-6. Kiểm tra issuer, audience, thời gian, token type và claims bắt buộc.
-7. Kiểm tra revocation/binding nếu policy yêu cầu.
+1. Parse the JWE within size and format bounds.
+2. Check `alg`, `enc`, `kid`, and headers against the allowlist/profile.
+3. Decrypt and verify the authentication tag.
+4. Extract the inner JWS only after authenticated decryption succeeds.
+5. Verify the JWS using a trusted issuer's signing key.
+6. Validate issuer, audience, timestamps, token type, and required claims.
+7. Check revocation/binding if required by policy.
 
-Không sử dụng plaintext trước khi JWE authentication tag hợp lệ. Không coi JWE bên ngoài hợp lệ là bằng chứng đủ để bỏ qua chữ ký issuer bên trong nếu profile yêu cầu xác thực nguồn phát hành.
+Never use plaintext before the JWE authentication tag validates. Never treat a valid outer JWE as sufficient reason to skip verifying the inner issuer signature when the profile requires origin authentication.
 
-### 6.3. Chi phí và vận hành
+### 6.3. Cost and Operations
 
-Nested JWT tăng kích thước token, độ trễ xử lý và số lượng khóa cần quản lý. Hệ thống phải vận hành cả khóa ký của issuer và khóa giải mã của recipient, bao gồm rotation, phân phối, thu hồi, backup và giám sát.
+Nested JWTs increase token size, processing latency, and the number of keys to manage. Systems must operate both issuer signing keys and recipient decryption keys, including rotation, distribution, revocation, backup, and monitoring.
 
-Chỉ dùng nested JWT khi có yêu cầu confidentiality thực sự giữa các thành phần. Nếu mọi bên nhận đều được phép đọc claims, JWS với payload tối thiểu có thể đơn giản hơn.
+Use nested JWTs only when genuine confidentiality between components is required. If all recipients are permitted to read claims, a JWS with a minimal payload is simpler.
 
-## 7. Lựa chọn 3: Opaque/reference token và tra cứu phía máy chủ
+## 7. Option 3: Opaque/Reference Tokens and Server-Side Lookup
 
-Một opaque/reference token là chuỗi ngẫu nhiên không chứa claims có ý nghĩa mà client hoặc Resource Server có thể tự diễn giải. Khi nhận token, Resource Server hoặc Authorization Server tra cứu trạng thái trong kho dữ liệu có thẩm quyền.
+An opaque/reference token is a random string containing no meaningful claims that a client or Resource Server can interpret on its own. Upon receiving the token, the Resource Server or Authorization Server looks up its state in an authoritative data store.
 
-Ví dụ:
+Example:
 
 ~~~text
 rt_6pQ7mX2wN9sK4vF8...
 ~~~
 
-Chuỗi trên chỉ là định danh bí mật. Dữ liệu thực tế được lưu phía máy chủ:
+The string above is solely a secret identifier. Actual data resides server-side:
 
 ~~~yaml
 tokenRecord:
@@ -275,32 +275,32 @@ tokenRecord:
   expiresAt: 1893456900
 ~~~
 
-Đây là cấu trúc minh họa, không phải schema chuẩn. Client không cần đọc các trường này; nó chỉ gửi reference token theo giao thức.
+This is an illustrative structure, not a standard schema. The client does not need to read these fields; it simply sends the reference token per the protocol.
 
-### 7.1. Ưu điểm về riêng tư và trạng thái
+### 7.1. Privacy and State Advantages
 
-- Token không mang trực tiếp email, số điện thoại, role hoặc hồ sơ nhạy cảm.
-- Dữ liệu chỉ được trả cho thành phần có quyền tra cứu.
-- Có thể thu hồi token hoặc thay đổi trạng thái mà không cần chờ JWT hết hạn.
-- Có thể cập nhật quyền, tenant hoặc trạng thái tài khoản theo dữ liệu hiện hành.
-- Có thể ghi audit việc tra cứu và giới hạn trường được trả cho từng Resource Server.
-- Giảm lượng claims phải phát tán qua client và hạ tầng trung gian.
+- Tokens do not directly carry email, phone number, roles, or sensitive profiles.
+- Data is returned only to components authorized to look it up.
+- Tokens can be revoked or status updated without waiting for JWT expiration.
+- Permissions, tenants, or account status can reflect current authoritative data.
+- Lookups can be audited and returned fields restricted per Resource Server.
+- Reduces claims distributed through clients and intermediary infrastructure.
 
-### 7.2. Đánh đổi
+### 7.2. Trade-offs
 
-- Resource Server cần truy cập kho trạng thái hoặc introspection service.
-- Tăng độ trễ và phụ thuộc vào tính sẵn sàng của dịch vụ tra cứu.
-- Kho trạng thái trở thành thành phần quan trọng cần bảo vệ, backup và scale.
-- Cache có thể làm trạng thái thu hồi hoặc quyền mới cập nhật chậm.
-- Cần thiết kế phân quyền để mỗi API chỉ nhận các trường cần thiết.
+- Resource Servers require access to a state store or introspection service.
+- Increases latency and dependency on lookup service availability.
+- The state store becomes critical infrastructure requiring protection, backup, and scaling.
+- Caching can delay propagation of revocation status or updated permissions.
+- Access control must be designed so each API receives only the fields it needs.
 
-Opaque token không mặc nhiên an toàn nếu token entropy thấp, bị log hoặc được lưu ở client không an toàn. Vì vẫn là bearer credential, người sở hữu chuỗi token có thể sử dụng nó trong phạm vi được cấp nếu không có sender constraint.
+Opaque tokens are not inherently secure if entropy is low, if logged, or if stored insecurely on clients. Since they remain bearer credentials, anyone holding the token string can use it within granted bounds unless sender-constrained.
 
-## 8. Tra cứu phía máy chủ có thể dùng introspection
+## 8. Server-Side Lookup Using Introspection
 
-OAuth 2.0 Token Introspection (RFC 7662) định nghĩa cách Resource Server hỏi Authorization Server về trạng thái token. Phản hồi thường có **active** và có thể chứa scope, client, subject, audience, issuer, thời hạn hoặc metadata theo policy.
+OAuth 2.0 Token Introspection (RFC 7662) defines how a Resource Server queries an Authorization Server for token status. The response typically includes **active** and may contain scope, client, subject, audience, issuer, expiration, or policy-driven metadata.
 
-Ví dụ phản hồi minh họa:
+Illustrative response example:
 
 ~~~json
 {
@@ -313,216 +313,216 @@ Ví dụ phản hồi minh họa:
 }
 ~~~
 
-Resource Server cần xác thực với introspection endpoint, dùng TLS, kiểm tra nguồn phản hồi và chỉ yêu cầu những metadata cần thiết. Không gửi token tới endpoint không đáng tin cậy.
+The Resource Server must authenticate to the introspection endpoint, use TLS, validate the response source, and request only needed metadata. Never send tokens to untrusted endpoints.
 
-### 8.1. Trả ít dữ liệu nhất
+### 8.1. Return Minimal Data
 
-Introspection response không cần trả toàn bộ hồ sơ người dùng. Ví dụ, API hóa đơn có thể chỉ cần:
+Introspection responses do not need to return full user profiles. For example, an invoices API may only need:
 
-- active.
-- issuer và subject reference.
+- `active`.
+- issuer and subject reference.
 - audience.
 - scope.
-- exp.
-- client identifier nếu policy cần.
+- `exp`.
+- client identifier if required by policy.
 
-Nếu API cần email hoặc địa chỉ, có thể gọi profile service có thẩm quyền theo quyền riêng thay vì mở rộng mọi introspection response.
+If an API needs an email or address, it can call an authoritative profile service under separate authorization rather than expanding every introspection response.
 
-### 8.2. Cache và độ trễ thu hồi
+### 8.2. Caching and Revocation Latency
 
-Cache kết quả active=true giúp giảm số lần gọi introspection nhưng tạo ra cửa sổ mà token đã bị thu hồi vẫn được chấp nhận cho tới khi cache hết hạn.
+Caching `active=true` results reduces introspection calls, yet creates a window during which a revoked token remains accepted until the cache expires.
 
-TTL cache phải phù hợp với yêu cầu revocation latency. Với dữ liệu hoặc thao tác nhạy cảm, có thể dùng TTL rất ngắn hoặc tra cứu trực tiếp. Không tuyên bố thu hồi tức thời nếu cache active có thể tồn tại lâu.
+Cache TTL must align with revocation latency requirements. For sensitive data or operations, use very short TTLs or direct lookups. Never claim instant revocation if positive `active` caches persist for long durations.
 
-## 9. So sánh JWS, JWE và opaque/reference token
+## 9. Comparing JWS, JWE, and Opaque/Reference Tokens
 
-| Tiêu chí | JWS claims tối thiểu | JWE / nested JWT | Opaque/reference + lookup |
+| Criterion | Minimal-Claim JWS | JWE / Nested JWT | Opaque/Reference + Lookup |
 | --- | --- | --- | --- |
-| Confidentiality của payload | Không | Có với recipient có khóa giải mã | Token không mang payload claims |
-| Integrity/issuer authentication | JWS signature theo trust model | JWE integrity; thêm JWS bên trong để xác minh issuer | Dựa trên trạng thái/kênh và cơ chế tra cứu tin cậy |
-| Xác minh cục bộ | Thường có | Recipient phải giải mã; nested còn verify chữ ký | Thường không, cần lookup/introspection |
-| Thu hồi tức thời | Cần trạng thái bổ sung | Cần trạng thái bổ sung | Có thể cập nhật trạng thái tập trung |
-| Độ trễ request | Thấp | Cao hơn do giải mã và có thể verify thêm chữ ký | Có lookup hoặc cache |
-| Quản lý khóa | Khóa ký/xác minh | Khóa mã hóa/giải mã và có thể cả khóa ký | Khóa tạo token/verifier hoặc hạ tầng kho trạng thái |
-| Dữ liệu lộ qua token | Claims trong payload | Header/metadata và một số đặc điểm ciphertext | Chủ yếu là chuỗi reference |
-| Khả năng hoạt động khi kho trạng thái lỗi | Có thể tiếp tục xác minh cục bộ | Có thể giải mã cục bộ | Bị ảnh hưởng trực tiếp nếu không có cache/fallback |
-| Phù hợp | Claims không bí mật, recipient được phép đọc | Cần bảo mật payload tới recipient cụ thể | Cần riêng tư, thu hồi và trạng thái tập trung |
+| Payload confidentiality | No | Yes for recipients with decryption key | Token carries no payload claims |
+| Integrity/issuer authentication | JWS signature per trust model | JWE integrity; add inner JWS to verify issuer | Relies on state/channel and trusted lookup mechanism |
+| Local verification | Typically yes | Recipient must decrypt; nested also verifies signature | Typically no, requires lookup/introspection |
+| Immediate revocation | Requires additional state | Requires additional state | Can update state centrally |
+| Request latency | Low | Higher due to decryption and optional signature verification | Incurs lookup or caching |
+| Key management | Signing/verification keys | Encryption/decryption keys and possibly signing keys | Token-generation keys/verifiers or state-store infrastructure |
+| Data exposed in token | Claims in payload | Headers/metadata and certain ciphertext traits | Primarily the reference string |
+| Resilience when state store fails | Can continue local verification | Can decrypt locally | Directly impacted without cache/fallback |
+| Best fit | Non-secret claims, recipients authorized to read | Payload confidentiality needed to specific recipients | Privacy, revocation, and centralized state needed |
 
-Không có lựa chọn tối ưu cho mọi trường hợp. Nhiều hệ thống dùng Access Token JWS với claims tối thiểu và dùng opaque refresh token hoặc reference token cho credential cần kiểm soát vòng đời chặt.
+No single option fits every scenario. Many systems use JWS Access Tokens with minimal claims alongside opaque refresh tokens or reference tokens for credentials needing tight lifecycle control.
 
-## 10. Cây quyết định lựa chọn
+## 10. Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Có cần dữ liệu này trong token không?"] --> B{"Không"}
-    B --> C["Không đưa claim vào token"]
-    A --> D{"Có"}
-    D --> E{"Recipient có được phép đọc claim không?"}
-    E --> F{"Có"}
-    F --> G["Dùng JWS với claims tối thiểu"]
-    E --> H{"Không"}
-    H --> I{"Recipient cần tự xác minh issuer offline?"}
-    I --> J{"Có"}
-    J --> K["Cân nhắc nested JWS trong JWE"]
-    I --> L{"Không"}
-    L --> M["Cân nhắc opaque/reference token + lookup"]
-    C --> N["Lấy dữ liệu qua API có thẩm quyền khi cần"]
-    G --> O["Đánh giá log, storage, replay và lifetime"]
-    K --> P["Quản lý khóa ký, khóa giải mã và rotation"]
-    M --> Q["Quản lý availability, cache, revocation và access control"]
+    A["Is this data needed in the token?"] --> B{"No"}
+    B --> C["Do not put the claim in the token"]
+    A --> D{"Yes"}
+    D --> E{"Is the recipient allowed to read the claim?"}
+    E --> F{"Yes"}
+    F --> G["Use JWS with minimal claims"]
+    E --> H{"No"}
+    H --> I{"Does the recipient need offline issuer verification?"}
+    I --> J{"Yes"}
+    J --> K["Consider nested JWS inside JWE"]
+    I --> L{"No"}
+    L --> M["Consider opaque/reference token + lookup"]
+    C --> N["Fetch data via authoritative API when needed"]
+    G --> O["Evaluate logging, storage, replay, and lifetime"]
+    K --> P["Manage signing keys, decryption keys, and rotation"]
+    M --> Q["Manage availability, caching, revocation, and access control"]
 ~~~
 
-Các câu hỏi quyết định:
+Decision questions:
 
-1. Dữ liệu có thực sự cần đi cùng mỗi request không?
-2. Những thành phần nào có thể đọc token?
-3. Recipient có cần xác minh issuer mà không gọi mạng không?
-4. Trạng thái có cần thu hồi hoặc cập nhật gần thời gian thực không?
-5. Hệ thống có thể vận hành an toàn khóa giải mã ở mọi recipient không?
-6. Độ trễ và availability của introspection có chấp nhận được không?
-7. Token có đi qua client hoặc môi trường không được tin cậy không?
+1. Does the data genuinely need to accompany every request?
+2. Which components can read the token?
+3. Does the recipient need to verify the issuer without making a network call?
+4. Does state need near-real-time revocation or updates?
+5. Can the system safely operate decryption keys at every recipient?
+6. Are introspection latency and availability acceptable?
+7. Does the token traverse untrusted clients or environments?
 
-Nếu claim chỉ cần ở một service, tra cứu phía máy chủ thường giảm phát tán dữ liệu. Nếu token phải đi qua nhiều bên trung gian nhưng chỉ một recipient được đọc payload và vẫn cần xác minh chữ ký issuer offline, nested JWS-in-JWE có thể phù hợp.
+If a claim is needed by only one service, server-side lookup typically reduces data propagation. If a token must pass through multiple intermediaries while only one recipient may read the payload and offline issuer signature verification is still needed, nested JWS-in-JWE may be appropriate.
 
-## 11. Quản lý khóa khi sử dụng JWE
+## 11. Key Management When Using JWE
 
-JWE bổ sung một vòng đời khóa mã hóa bên cạnh khóa ký nếu hệ thống dùng nested JWT.
+JWE introduces an encryption key lifecycle alongside signing keys when using nested JWTs.
 
-### 11.1. Phân biệt khóa ký và khóa giải mã
+### 11.1. Distinguish Signing Keys and Decryption Keys
 
-| Khóa | Mục đích | Ai thường giữ |
+| Key | Purpose | Typical Holder |
 | --- | --- | --- |
-| Private signing key | Ký JWS để chứng minh issuer phát hành | Issuer |
-| Public verification key | Xác minh chữ ký JWS | Recipient/Resource Server |
-| Public encryption key | Mã hóa JWE dành cho recipient | Issuer hoặc sender |
-| Private decryption key | Giải mã JWE | Recipient |
-| Shared symmetric key | Mã hóa/giải mã theo chế độ thỏa thuận khóa đối xứng | Các bên được cấp quyền |
+| Private signing key | Signs JWS to prove issuer origin | Issuer |
+| Public verification key | Verifies JWS signatures | Recipient/Resource Server |
+| Public encryption key | Encrypts JWE intended for recipient | Issuer or sender |
+| Private decryption key | Decrypts JWE | Recipient |
+| Shared symmetric key | Encrypts/decrypts under symmetric key agreement | Authorized parties |
 
-Không dùng nhầm signing key làm encryption key nếu profile và thuật toán không cho phép. Key usage, key type, algorithm và recipient phải được ràng buộc rõ.
+Never misuse a signing key as an encryption key if profiles and algorithms forbid it. Key usage, key type, algorithm, and recipient must be explicitly bound.
 
-### 11.2. Rotation và nhiều recipient
+### 11.2. Rotation and Multiple Recipients
 
-Khi xoay khóa giải mã:
+When rotating decryption keys:
 
-- Phát hành khóa mới và công bố/đăng ký theo kênh tin cậy.
-- Issuer bắt đầu mã hóa cho khóa mới sau khi recipient sẵn sàng.
-- Có thể giữ khóa cũ trong thời gian chuyển tiếp để giải mã token còn hạn.
-- Ngừng nhận token dùng khóa cũ sau mốc đã định.
-- Thu hồi khẩn cấp khi private key bị lộ.
-- Theo dõi kid và tỷ lệ giải mã thất bại.
+- Generate the new key and publish/register it over a trusted channel.
+- The issuer begins encrypting for the new key once recipients are ready.
+- Retain the old key during a transition window to decrypt unexpired tokens.
+- Stop accepting tokens using the old key after the designated cutoff.
+- Perform emergency revocation if a private key is exposed.
+- Monitor `kid` usage and decryption failure rates.
 
-Không xóa khóa cũ trước khi xử lý token hợp lệ còn hiệu lực nếu kiến trúc cần giải mã chúng. Ngược lại, không giữ khóa cũ vô thời hạn chỉ vì muốn tương thích.
+Do not delete old keys before handling valid unexpired tokens if the architecture requires decrypting them. Conversely, never retain old keys indefinitely solely for compatibility.
 
-### 11.3. Giới hạn tác động khi khóa bị lộ
+### 11.3. Limiting Blast Radius on Key Compromise
 
-Khóa giải mã bị lộ có thể cho phép đọc các JWE được mã hóa bằng khóa đó mà attacker thu thập được. Phạm vi ảnh hưởng phụ thuộc thuật toán, cách phân phối khóa, thời gian lưu token và khả năng thu hồi.
+A compromised decryption key can allow reading any captured JWEs encrypted under that key. Impact depends on algorithms, key distribution, token retention, and revocation capabilities.
 
-Giảm rủi ro bằng cách:
+Mitigate risk by:
 
-- Tách khóa theo môi trường, recipient hoặc trust domain.
-- Giới hạn quyền đọc private key.
-- Dùng KMS/HSM hoặc cơ chế bảo vệ khóa phù hợp.
-- Giới hạn thời hạn token.
-- Có quy trình emergency rotation và đánh giá token đã bị thu thập.
-- Không log plaintext hoặc private key trong quá trình xử lý lỗi.
+- Isolating keys per environment, recipient, or trust domain.
+- Restricting private key read permissions.
+- Using KMS/HSM or equivalent key-protection mechanisms.
+- Limiting token lifetimes.
+- Maintaining emergency rotation procedures and assessing captured tokens.
+- Never logging plaintext or private keys during error handling.
 
-## 12. Bảo vệ dữ liệu trong opaque/reference token store
+## 12. Protecting Data in Opaque/Reference Token Stores
 
-Opaque token chuyển trọng tâm bảo vệ từ payload sang kho trạng thái:
+Opaque tokens shift the protection focus from the payload to the state store:
 
-- Sinh token bằng CSPRNG với entropy cao.
-- Có thể lưu verifier/hash thay vì raw token.
-- Namespace bản ghi theo issuer, client, grant hoặc token family.
-- Mã hóa dữ liệu nhạy cảm trong database theo yêu cầu.
-- Giới hạn quyền truy cập theo service và mục đích.
-- Ghi audit việc đọc/thu hồi mà không ghi raw token.
-- Đặt retention cho bản ghi hết hạn và bản ghi audit.
-- Có backup, phục hồi và kiểm soát truy cập khẩn cấp.
+- Generate tokens with a CSPRNG and high entropy.
+- Store verifiers/hashes rather than raw tokens where feasible.
+- Namespace records by issuer, client, grant, or token family.
+- Encrypt sensitive data in the database as required.
+- Restrict access permissions by service and purpose.
+- Audit reads/revocations without logging raw tokens.
+- Enforce retention for expired records and audit logs.
+- Maintain backups, recovery, and emergency access controls.
 
-Vì token ngẫu nhiên có entropy cao, hệ thống có thể lưu hash mật mã làm lookup key. Nếu dùng HMAC để tạo verifier, secret HMAC phải được quản lý riêng và có kế hoạch rotation. Không lưu raw bearer token trong log hoặc bảng vận hành chỉ để tiện debug.
+Because high-entropy random tokens are unpredictable, systems can store cryptographic hashes as lookup keys. If using HMAC for verifiers, manage the HMAC secret separately with a rotation plan. Never store raw bearer tokens in logs or operational tables merely for debugging convenience.
 
-### 12.1. Phân quyền trường dữ liệu trả về
+### 12.1. Field-Level Authorization for Returned Data
 
-Một kho trạng thái có thể chứa nhiều thuộc tính hơn bất kỳ API nào cần. Không trả toàn bộ record cho mọi Resource Server.
+A state store may hold more attributes than any single API needs. Never return the entire record to every Resource Server.
 
-Ví dụ:
+Example:
 
-| API | Trường cần thiết |
+| API | Required Fields |
 | --- | --- |
-| Invoice API | subject reference, tenant, invoice:read, exp, active |
-| Profile API | subject reference, profile:read, exp, active |
-| Medical Records API | subject reference, records:read, consent/status cần thiết, exp, active |
+| Invoice API | subject reference, tenant, `invoice:read`, `exp`, `active` |
+| Profile API | subject reference, `profile:read`, `exp`, `active` |
+| Medical Records API | subject reference, `records:read`, required consent/status, `exp`, `active` |
 
-Mỗi API chỉ nhận các trường được policy cho phép. Profile service hoặc data service có thể trả dữ liệu chi tiết qua một API riêng với authorization tương ứng.
+Each API receives only fields permitted by policy. Detailed data can be served by a profile or data service via a separate authorized API.
 
-### 12.2. Failure mode khi lookup không khả dụng
+### 12.2. Failure Modes When Lookup Is Unavailable
 
-Nếu API bắt buộc tra cứu trạng thái mà kho dữ liệu không khả dụng, nó không thể kết luận token còn active. Hệ thống phải định nghĩa fail-closed/fail-open theo rủi ro:
+If an API requires state lookup and the store is unavailable, it cannot verify that the token remains active. Systems must define fail-closed or fail-open behavior by risk:
 
-| Chính sách | Hành vi | Đánh đổi |
+| Policy | Behavior | Trade-off |
 | --- | --- | --- |
-| Fail closed | Từ chối khi không thể xác minh trạng thái bắt buộc | Tăng bảo vệ nhưng giảm availability |
-| Fail open | Chấp nhận dựa trên dữ liệu cache hoặc điều kiện tối thiểu đã định | Có thể chấp nhận token đã thu hồi hoặc dữ liệu cũ |
-| Bounded stale cache | Dùng trạng thái cache trong thời gian tối đa đã định | Cân bằng độ trễ và độ mới; có cửa sổ stale rõ ràng |
+| Fail closed | Reject when required state cannot be verified | Stronger protection, reduced availability |
+| Fail open | Accept based on cached data or minimal defined checks | Risks accepting revoked tokens or stale data |
+| Bounded stale cache | Use cached state up to a defined maximum age | Balances latency and freshness; explicit stale window |
 
-Không dùng fail-open ngầm. Nếu dùng stale cache, phải định nghĩa tuổi dữ liệu tối đa, cách invalidation và endpoint nào được phép dùng.
+Never fail open silently. If using stale caches, define maximum data age, invalidation rules, and which endpoints are permitted to use it.
 
-## 13. Token vẫn là dữ liệu nhạy cảm dù dùng JWE
+## 13. Tokens Remain Sensitive Data Even with JWE
 
-Mã hóa payload không làm token trở thành dữ liệu vô hại:
+Encrypting the payload does not render a token harmless:
 
-- Bearer token vẫn có thể bị replay nếu attacker có ciphertext.
-- JWE header và một số metadata vẫn hiển thị.
-- Token có thể bị lộ qua URL, log, browser storage hoặc crash report.
-- Recipient giải mã vẫn nhìn thấy toàn bộ payload.
-- Token có thể bị liên kết qua giá trị lặp, thời điểm hoặc kích thước.
-- Khóa giải mã bị compromise có thể làm lộ payload.
+- Bearer tokens can still be replayed if an attacker captures the ciphertext.
+- JWE headers and certain metadata remain visible.
+- Tokens can leak via URLs, logs, browser storage, or crash reports.
+- Authorized decrypting recipients still see the full payload.
+- Tokens can be correlated via repeated values, timing, or sizes.
+- Compromised decryption keys expose payloads.
 
-Vì vậy:
+Therefore:
 
-- Không ghi Authorization header hoặc raw token vào log.
-- Không đưa token vào query string hoặc URL.
-- Không gửi token tới analytics, error tracking hoặc bên thứ ba không cần thiết.
-- Bảo vệ token tại client và server như credential có thể bị replay.
-- Giới hạn lifetime và audience.
-- Dùng sender constraint nếu threat model yêu cầu.
-- Không trả plaintext claims trong error response.
+- Never log Authorization headers or raw tokens.
+- Never put tokens in query strings or URLs.
+- Never send tokens to analytics, error tracking, or unnecessary third parties.
+- Protect tokens on clients and servers as replayable credentials.
+- Limit lifetime and audience.
+- Use sender constraints if required by the threat model.
+- Never return plaintext claims in error responses.
 
-## 14. Quyền riêng tư khi thiết kế claims
+## 14. Privacy in Claims Design
 
-### 14.1. Tránh đưa dữ liệu trực tiếp nhận diện nếu không cần
+### 14.1. Avoid Direct Identifying Data Unless Needed
 
-Email, số điện thoại, tên, địa chỉ và ngày sinh thường không cần có trong mọi Access Token. Dùng subject identifier phù hợp hoặc tra cứu profile khi cần.
+Email, phone number, name, address, and birth date are usually unnecessary in every Access Token. Use appropriate subject identifiers or look up profiles when needed.
 
-### 14.2. Hạn chế dữ liệu suy luận
+### 14.2. Limit Inferred Data
 
-Ngay cả khi từng claim có vẻ vô hại, kết hợp role, department, tenant, location, authentication method và thời điểm truy cập có thể tiết lộ cấu trúc tổ chức hoặc hành vi người dùng.
+Even when individual claims appear benign, combining role, department, tenant, location, authentication method, and access timing can expose organizational structure or user behavior.
 
-### 14.3. Pairwise subject và phạm vi liên kết
+### 14.3. Pairwise Subjects and Linking Scope
 
-Nếu nhiều client không nên liên kết cùng một subject, pairwise subject identifier có thể giảm khả năng tương quan giữa các client theo OIDC. Tuy nhiên, issuer hoặc hệ thống có quyền truy cập mapping vẫn có thể liên kết các giá trị này; cần bảo vệ mapping.
+When multiple clients should not link the same subject, pairwise subject identifiers can reduce cross-client correlation under OIDC. However, the issuer or systems with mapping access can still link those values; protect mappings carefully.
 
-### 14.4. Giới hạn thời gian và mục đích
+### 14.4. Limit Time and Purpose
 
-Không lưu claims lâu hơn mục đích cần thiết. Token hết hạn không tự động xóa bản sao token hoặc log đã ghi trước đó. Cần có retention policy cho cache, database, backup, audit và hệ thống quan sát.
+Never retain claims longer than necessary for the intended purpose. Token expiration does not automatically delete previously stored token copies or logs. Maintain retention policies for caches, databases, backups, audits, and observability platforms.
 
-Các nghĩa vụ pháp lý về dữ liệu cá nhân phụ thuộc nơi hoạt động, loại dữ liệu và vai trò của tổ chức. Thiết kế kỹ thuật nên hỗ trợ phân loại dữ liệu, giới hạn mục đích, kiểm soát truy cập, retention và khả năng đáp ứng yêu cầu quyền riêng tư theo quy định áp dụng.
+Legal obligations regarding personal data depend on jurisdiction, data category, and organizational role. Technical design should support data classification, purpose limitation, access control, retention, and fulfilling privacy requests under applicable regulations.
 
-## 15. Ví dụ lựa chọn theo tình huống
+## 15. Scenario-Based Selection Examples
 
-| Tình huống | Lựa chọn có thể phù hợp | Lý do |
+| Scenario | Suitable Option | Rationale |
 | --- | --- | --- |
-| API đọc hóa đơn chỉ cần subject, audience và scope | JWS với claims tối thiểu | Recipient được phép đọc và có thể xác minh cục bộ |
-| Token đi qua proxy không được đọc dữ liệu y tế | Nested JWS trong JWE tới API hồ sơ | Giữ payload bí mật trước trung gian và vẫn xác minh issuer |
-| Quyền thay đổi thường xuyên, cần logout/revoke ngay | Opaque/reference token + lookup/introspection | Trạng thái active được quản lý tập trung |
-| Nhiều service chỉ cần biết token active và scope | Introspection trả metadata tối thiểu | Không phát tán hồ sơ đầy đủ |
-| Refresh token có rotation và reuse detection | Opaque refresh token với token-family store | Trạng thái vòng đời được cập nhật nguyên tử |
-| JWT nội bộ chứa dữ liệu không cần chia sẻ cho mọi service | Claims tối thiểu hoặc JWE recipient-specific | Giảm người có thể đọc payload |
-| Dữ liệu không cần thiết cho bước xác thực | Không đưa vào token; gọi data API khi cần | Giảm phát tán và thời gian lưu |
+| Invoice-reading API needing only subject, audience, and scope | Minimal-claim JWS | Recipient is allowed to read and can verify locally |
+| Token traversing proxies barred from reading medical data | Nested JWS inside JWE to profile API | Keeps payload secret from intermediaries while verifying issuer |
+| Permissions change frequently; immediate logout/revoke needed | Opaque/reference token + lookup/introspection | Active status managed centrally |
+| Multiple services only need active status and scope | Introspection returning minimal metadata | Avoids distributing full profiles |
+| Refresh token with rotation and reuse detection | Opaque refresh token with token-family store | Lifecycle state updated atomically |
+| Internal JWT carrying data not meant for all services | Minimal claims or recipient-specific JWE | Reduces components able to read payload |
+| Data unnecessary for the authentication step | Omit from token; call data API when needed | Reduces distribution and retention duration |
 
-Đây là các mẫu thiết kế, không phải quy tắc bắt buộc cho mọi hệ thống. Cần xem xét trust boundary, latency, availability, key management và mức nhạy cảm của dữ liệu.
+These are design patterns, not rigid mandates for every system. Weigh trust boundaries, latency, availability, key management, and data sensitivity.
 
-## 16. Mã giả chọn cách phân phối claims
+## 16. Pseudocode for Selecting Claim Distribution
 
 ~~~text
 function designTokenRepresentation(dataRequirements, recipient, threatModel):
@@ -545,79 +545,79 @@ function designTokenRepresentation(dataRequirements, recipient, threatModel):
     return REASSESS_DATA_REQUIREMENTS_AND_TRUST_BOUNDARIES
 ~~~
 
-Quyết định thực tế có thể kết hợp nhiều mô hình. Ví dụ, Access Token JWS chỉ chứa claims tối thiểu, trong khi refresh token opaque và dữ liệu hồ sơ được tra cứu qua API riêng.
+Real-world decisions often combine models. For instance, JWS Access Tokens carry minimal claims while refresh tokens are opaque and profile data is queried via a separate API.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | Avoidance |
 | --- | --- | --- |
-| Nghĩ Base64URL là mã hóa | Payload JWS bị đọc bởi người có token | Không đưa dữ liệu bí mật vào JWS |
-| Đưa toàn bộ profile vào JWT | Phát tán dữ liệu qua client, proxy và log | Claims tối thiểu, lookup khi cần |
-| Dùng JWE cho mọi token | Tăng độ phức tạp khóa và xử lý không cần thiết | Chọn theo confidentiality requirement |
-| Coi JWE là bằng chứng issuer đã ký | Ciphertext có thể được tạo bởi bên có public key recipient | Nested JWS hoặc cơ chế xác thực nguồn gửi |
-| Nghĩ JWE ngăn replay | Token ciphertext bị đánh cắp vẫn có thể được gửi lại | Replay store, nonce hoặc sender constraint |
-| Đặt PII trong header JWE | Header vẫn hiển thị | Chỉ để metadata cần thiết trong header |
-| Không xoay khóa giải mã | Khóa cũ tồn tại lâu và tăng tác động khi lộ | Rotation, retirement và emergency revoke |
-| Chỉ bảo vệ token mà bỏ qua log | Token/claims bị lộ ở telemetry | Redact Authorization header và raw token |
-| Opaque token entropy thấp | Credential có thể bị đoán | CSPRNG và entropy cao |
-| Tra cứu trả toàn bộ record | API nhận dữ liệu vượt nhu cầu | Field-level authorization và minimization |
-| Cache active quá lâu | Token đã thu hồi vẫn được chấp nhận | TTL theo revocation SLA và invalidation |
-| Coi identifier giả danh là anonymous | Có thể liên kết hoạt động giữa dịch vụ | Quản lý mapping, mục đích và retention |
-| Lưu claims lâu vô hạn | Dữ liệu tồn tại ngoài mục đích ban đầu | Retention cho token, cache, log và backup |
+| Thinking Base64URL is encryption | JWS payload read by any token holder | Keep secret data out of JWS |
+| Putting the full profile in JWTs | Data spreads through clients, proxies, and logs | Minimal claims, lookup when needed |
+| Using JWE for every token | Unnecessary key and processing complexity | Choose based on confidentiality requirements |
+| Treating JWE as proof of issuer signing | Ciphertext can be created by anyone with recipient public key | Nested JWS or origin authentication mechanism |
+| Thinking JWE stops replay | Stolen ciphertext tokens can still be replayed | Replay stores, nonces, or sender constraints |
+| Putting PII in JWE headers | Headers remain visible | Put only necessary metadata in headers |
+| Not rotating decryption keys | Old keys persist long and widen compromise blast radius | Rotation, retirement, and emergency revocation |
+| Protecting tokens while ignoring logs | Tokens/claims leak via telemetry | Redact Authorization headers and raw tokens |
+| Low-entropy opaque tokens | Credentials can be guessed | Use CSPRNG and high entropy |
+| Lookup returning the full record | APIs receive data beyond their need | Field-level authorization and minimization |
+| Caching active status too long | Revoked tokens remain accepted | TTL aligned with revocation SLA and invalidation |
+| Treating pseudonymous IDs as anonymous | Activities can still be linked across services | Manage mappings, purpose, and retention |
+| Storing claims indefinitely | Data persists beyond original purpose | Retention for tokens, caches, logs, and backups |
 
-## 18. Ma trận kiểm thử dữ liệu và riêng tư
+## 18. Data and Privacy Testing Matrix
 
-| Nhóm | Ca kiểm thử | Kết quả mong đợi |
+| Category | Test Case | Expected Result |
 | --- | --- | --- |
-| JWS visibility | Decode payload JWS | Không có claim bí mật ngoài dự kiến |
-| Data minimization | Bỏ email/địa chỉ không cần thiết | API vẫn hoạt động với subject reference |
-| JWE confidentiality | Người không có private key đọc ciphertext | Không lấy được plaintext |
-| JWE integrity | Sửa ciphertext hoặc authentication tag | Decryption thất bại |
-| Issuer authenticity | JWE được tạo bởi bên khác dùng public key recipient | Không được tin là issuer nếu thiếu chữ ký/binding cần thiết |
-| Nested JWT | JWE hợp lệ nhưng JWS bên trong sai chữ ký | Từ chối toàn bộ |
-| Header exposure | Kiểm tra alg, enc, kid, typ, cty | Không có PII hoặc claim nhạy cảm trong header |
-| Key rotation | Token mã hóa bằng khóa cũ trong thời gian chuyển tiếp | Xử lý đúng theo retirement policy |
-| Key compromise | Khóa giải mã bị thu hồi | Không tiếp tục chấp nhận theo policy khẩn cấp |
-| Opaque token | Token ngẫu nhiên sai hoặc không tồn tại | Không tra ra record active |
-| Introspection | Token bị thu hồi nhưng cache active còn hạn | Hành vi khớp revocation SLA đã định |
-| Field minimization | API chỉ được yêu cầu trường cần thiết | Không nhận profile hoặc dữ liệu ngoài quyền |
-| Logging | Request chứa bearer token | Log không ghi raw token/Authorization header |
-| Storage | Kiểm tra database/client storage | Credential và dữ liệu được bảo vệ theo policy |
-| Retention | Token/cache/log hết hạn | Dữ liệu được xóa hoặc xử lý theo retention |
-| Privacy | Kết hợp subject, tenant, role và telemetry | Có đánh giá khả năng liên kết và mục đích sử dụng |
+| JWS visibility | Decode JWS payload | No unexpected secret claims present |
+| Data minimization | Omit unnecessary email/address | API continues working with subject reference |
+| JWE confidentiality | Party without private key reads ciphertext | Plaintext cannot be recovered |
+| JWE integrity | Tamper with ciphertext or authentication tag | Decryption fails |
+| Issuer authenticity | JWE created by another party using recipient public key | Not trusted as issuer without required signature/binding |
+| Nested JWT | Valid outer JWE with invalid inner JWS signature | Entire token rejected |
+| Header exposure | Inspect `alg`, `enc`, `kid`, `typ`, `cty` | No PII or sensitive claims in headers |
+| Key rotation | Token encrypted with old key during transition | Handled per retirement policy |
+| Key compromise | Decryption key revoked | No longer accepted per emergency policy |
+| Opaque token | Malformed or nonexistent random token | No active record resolved |
+| Introspection | Token revoked while active cache still valid | Behavior matches defined revocation SLA |
+| Field minimization | API requests only needed fields | Does not receive profile or unauthorized fields |
+| Logging | Request carrying bearer token | Logs contain no raw token/Authorization header |
+| Storage | Inspect database/client storage | Credentials and data protected per policy |
+| Retention | Token/cache/log expires | Data deleted or handled per retention |
+| Privacy | Combine subject, tenant, role, and telemetry | Linkability and purpose reviewed |
 
-## 19. Checklist triển khai
+## 19. Implementation Checklist
 
-1. [ ] Phân loại claims theo mức nhạy cảm và mục đích xử lý.
-2. [ ] Chỉ đưa claims thực sự cần thiết vào token.
-3. [ ] Không coi Base64URL/JWS là mã hóa bí mật.
-4. [ ] Chọn JWS khi recipient được phép đọc claims và cần xác minh cục bộ.
-5. [ ] Chọn JWE khi cần confidentiality tới recipient; protected header không chứa dữ liệu nhạy cảm.
-6. [ ] Dùng nested JWS trong JWE khi vừa cần xác minh chữ ký issuer vừa cần mã hóa payload.
-7. [ ] Không coi JWE encryption bằng public key là bằng chứng issuer đã tạo token.
-8. [ ] Dùng opaque/reference token và lookup khi cần kiểm soát trạng thái, thu hồi hoặc hạn chế phát tán claims.
-9. [ ] Introspection chỉ trả metadata tối thiểu theo quyền của Resource Server.
-10. [ ] Có policy cache và revocation latency rõ ràng.
-11. [ ] Khóa ký và khóa giải mã có mục đích, quyền truy cập và vòng đời riêng.
-12. [ ] Có key rotation, retirement và emergency revocation.
-13. [ ] Không ghi raw token, Authorization header hoặc plaintext claims nhạy cảm vào log.
-14. [ ] Bảo vệ token tại client, proxy, gateway, database, backup và telemetry.
-15. [ ] Giới hạn audience, lifetime và recipient.
-16. [ ] Đánh giá replay riêng; mã hóa không thay thế nonce, jti, rotation hoặc sender constraint.
-17. [ ] Dùng identifier giả danh khi phù hợp và kiểm soát khả năng liên kết.
-18. [ ] Có retention policy cho token, cache, log, audit và backup.
-19. [ ] Có kiểm thử JWS visibility, JWE integrity/confidentiality, issuer authenticity, lookup, cache và privacy.
+1. [ ] Classify claims by sensitivity and processing purpose.
+2. [ ] Put only strictly necessary claims into tokens.
+3. [ ] Never treat Base64URL/JWS as secret encryption.
+4. [ ] Choose JWS when recipients may read claims and require local verification.
+5. [ ] Choose JWE when confidentiality to recipients is needed; protected headers contain no sensitive data.
+6. [ ] Use nested JWS inside JWE when both issuer signature verification and payload encryption are required.
+7. [ ] Never treat public-key JWE encryption as proof the issuer created the token.
+8. [ ] Use opaque/reference tokens and lookup when centralized state, revocation, or restricted claim spread is needed.
+9. [ ] Introspection returns only minimal metadata permitted for the Resource Server.
+10. [ ] Define clear caching policies and revocation latency targets.
+11. [ ] Separate purpose, access rights, and lifecycles for signing vs. decryption keys.
+12. [ ] Implement key rotation, retirement, and emergency revocation.
+13. [ ] Never log raw tokens, Authorization headers, or sensitive plaintext claims.
+14. [ ] Protect tokens across clients, proxies, gateways, databases, backups, and telemetry.
+15. [ ] Restrict audience, lifetime, and recipients.
+16. [ ] Evaluate replay separately; encryption does not replace nonces, `jti`, rotation, or sender constraints.
+17. [ ] Use pseudonymous identifiers when appropriate and control linkability.
+18. [ ] Enforce retention policies across tokens, caches, logs, audits, and backups.
+19. [ ] Test JWS visibility, JWE integrity/confidentiality, issuer authenticity, lookup, caching, and privacy.
 
-## 20. Tài liệu tiêu chuẩn liên quan
+## 20. Related Standards
 
-- **RFC 7519 — JSON Web Token (JWT):** cấu trúc JWT, claims và nested JWT.
-- **RFC 7515 — JSON Web Signature (JWS):** bảo vệ tính toàn vẹn và xác minh chữ ký.
-- **RFC 7516 — JSON Web Encryption (JWE):** mã hóa và authenticated encryption cho JOSE.
-- **RFC 7518 — JSON Web Algorithms (JWA):** thuật toán quản lý khóa, mã hóa nội dung và chữ ký.
-- **RFC 8725 — JSON Web Token Best Current Practices:** thực hành an toàn khi thiết kế và xác minh JWT.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** tra cứu trạng thái token phía Authorization Server.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** thu hồi token.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** profile Access Token dạng JWT.
-- **OpenID Connect Core 1.0:** subject identifier, pairwise subject và quy tắc ID Token.
+- **RFC 7519 — JSON Web Token (JWT):** JWT structure, claims, and nested JWTs.
+- **RFC 7515 — JSON Web Signature (JWS):** integrity protection and signature verification.
+- **RFC 7516 — JSON Web Encryption (JWE):** encryption and authenticated encryption for JOSE.
+- **RFC 7518 — JSON Web Algorithms (JWA):** key management, content encryption, and signature algorithms.
+- **RFC 8725 — JSON Web Token Best Current Practices:** secure practices for designing and verifying JWTs.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** querying token state at the Authorization Server.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** token revocation.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** JWT profile for Access Tokens.
+- **OpenID Connect Core 1.0:** subject identifiers, pairwise subjects, and ID Token rules.
 
-**Nguyên tắc ghi nhớ:** Đừng đưa dữ liệu vào token chỉ vì có thể ký hoặc mã hóa nó. Hãy giảm thiểu claims trước; dùng JWS khi recipient được phép đọc, JWE khi cần bảo vệ payload tới recipient cụ thể và cần xác minh nguồn ký thì dùng JWS lồng trong JWE. Khi cần trạng thái mới nhất, thu hồi hoặc giới hạn dữ liệu được chia sẻ, opaque/reference token cùng tra cứu phía máy chủ thường phù hợp hơn.
+**Principle to Remember:** Never put data into a token merely because it can be signed or encrypted. Minimize claims first; use JWS when recipients may read them, JWE when payload confidentiality to a specific recipient is required, and JWS nested inside JWE when origin verification is also needed. When up-to-date state, revocation, or strict data-sharing limits are required, opaque/reference tokens with server-side lookup are generally more appropriate.

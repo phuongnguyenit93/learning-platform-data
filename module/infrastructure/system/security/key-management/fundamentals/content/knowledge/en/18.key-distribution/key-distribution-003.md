@@ -1,129 +1,129 @@
-# Secure channel
+# Secure Channel
 
-## 1. Secure channel là gì và vì sao quan trọng khi phân phối khóa?
+## 1. What Is a Secure Channel and Why Does It Matter in Key Distribution?
 
-**Secure channel (kênh truyền an toàn)** là một cơ chế giao tiếp có thiết kế mật mã và xác thực nhằm bảo vệ dữ liệu đi qua một đường truyền giữa những **endpoint xác định**. Trong quản lý khóa, secure channel bảo vệ việc **cấp phát, truyền, trao đổi hoặc sử dụng vật liệu khóa**: một DEK từ KMS tới ứng dụng, một secret được cấp cho workload, một khóa công khai do CA/registry phát hành hoặc một yêu cầu `Sign/Decrypt/Unwrap` gửi tới HSM.
+A **secure channel** is a cryptographically designed and authenticated communication mechanism that protects data traversing a transmission path between **identified endpoints**. In key management, a secure channel protects **provisioning, transmitting, exchanging, or using key material**: a DEK from KMS to an application, a secret provisioned to a workload, a public key published by a CA/registry, or a `Sign/Decrypt/Unwrap` request sent to an HSM.
 
-Mối nguy lớn nhất không chỉ là kẻ đứng giữa *nghe lén* mà còn là **giả mạo điểm cuối, sửa thông điệp, tráo khóa, hạ cấp giao thức, phát lại yêu cầu, chuyển request sang tenant khác hoặc dùng credential bị chiếm để gọi một API hợp lệ**. Do đó, “đã bật HTTPS” mới là một điều kiện, không phải kết luận rằng **phân phối khóa an toàn từ đầu đến cuối**.
+The greatest threat is not just a passive *eavesdropper*, but also **endpoint impersonation, message tampering, key substitution, protocol downgrade, request replay, cross-tenant request routing, or abusing a stolen credential to call a legitimate API**. Therefore, "HTTPS is enabled" is only a prerequisite, not a conclusion that **key distribution is secure end-to-end**.
 
-Bài thuộc chương **Key distribution** của module `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS`. Phạm vi module bao gồm vòng đời **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi và hủy khóa**, liên hệ mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, **envelope encryption**, IAM và kiểm toán. Một secure channel được thiết kế đúng giúp vật liệu khóa tới **đúng người, đúng mục đích, đúng thời điểm và đúng miền tin cậy** mà không biến mạng thành đường rò rỉ secret.
+This lesson belongs to the **Key distribution** chapter of the `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` module. The module scope covers the lifecycle of **key generation, provisioning, storage, usage, rotation, revocation, and destruction**, connecting symmetric/asymmetric cryptography, digital signatures, KMS/HSM, **envelope encryption**, IAM, and auditing. A properly designed secure channel ensures key material reaches the **right party, for the right purpose, at the right time, and within the right trust domain** without turning the network into a secret leakage vector.
 
-### 1.1. Tình huống mở đầu
+### 1.1. Opening Scenario
 
-Dịch vụ `invoice-writer` yêu cầu KMS cấp một **data encryption key (DEK)** để mã hóa hóa đơn:
+The `invoice-writer` service asks KMS for a **data encryption key (DEK)** to encrypt invoices:
 
 ```text
 invoice-writer  --->  KMS: GenerateDataKey / Wrap / Decrypt
-              <---       wrapped DEK + plaintext DEK (nếu API trả)
+              <---       wrapped DEK + plaintext DEK (if returned by API)
 ```
 
-Nếu kết nối không bảo vệ xác thực điểm cuối, attacker có thể đóng giả KMS hoặc nghe được plaintext DEK khi API trả nó. Nếu kết nối có TLS hợp lệ nhưng principal của service được phép `Decrypt` mọi key của mọi tenant, attacker chiếm service vẫn có thể dùng **kênh an toàn để làm điều trái phép**.
+If the connection fails to authenticate endpoints, an attacker can impersonate KMS or sniff the plaintext DEK when the API returns it. If the connection has valid TLS yet the service principal is permitted to `Decrypt` every key of every tenant, an attacker compromising the service can still use the **secure channel to perform unauthorized actions**.
 
-**Secure channel giải quyết vấn đề an toàn trên đường truyền; IAM, data authorization, key custody và chính sách nghiệp vụ giải quyết những vấn đề khác.**
+**A secure channel solves security in transit; IAM, data authorization, key custody, and business policies solve other problems.**
 
-### 1.2. Mục tiêu học tập
+### 1.2. Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích **confidentiality, integrity, peer authentication, freshness và key confirmation** của kênh truyền.
-2. Phân biệt **TLS 1.3, HTTPS, mTLS, service-mesh mTLS, end-to-end encryption, key wrapping và KMS API authorization**.
-3. Hiểu **TLS handshake**, certificate/SAN validation, ECDHE, HKDF/key schedule, session keys và những điều kiện của forward secrecy.
-4. Thiết kế **bootstrap trust**, quản lý CA/truststore, cert rotation, revocation và ngăn MITM/downgrade.
-5. Phân phối **public key/certificate** khác với **private key/DEK/KEK/HMAC secret**.
-6. Sử dụng **KMS/HSM, workload identity, mTLS và envelope encryption** mà không hardcode hoặc xuất master key không cần thiết.
-7. Nhận biết nguy cơ **TLS termination ở proxy/service mesh, 0-RTT replay, confused deputy, credential theft và stale identity**.
-8. Xây dựng client **Java 17 HttpClient + SSLContext + mTLS PKCS12** có truststore rõ ràng, hostname verification và không log secret.
-9. Xây dựng quy trình **rotation, incident response, monitoring, negative tests và disaster recovery**.
-10. Biết secure channel **có thể và không thể** bảo đảm điều gì trong một hệ thống phân phối khóa thực.
+1. Explain **confidentiality, integrity, peer authentication, freshness, and key confirmation** of a transmission channel.
+2. Distinguish **TLS 1.3, HTTPS, mTLS, service-mesh mTLS, end-to-end encryption, key wrapping, and KMS API authorization**.
+3. Understand the **TLS handshake**, certificate/SAN validation, ECDHE, HKDF/key schedule, session keys, and conditions for forward secrecy.
+4. Design **trust bootstrap**, CA/truststore management, certificate rotation, revocation, and MITM/downgrade prevention.
+5. Distribute **public keys/certificates** differently from **private keys/DEKs/KEKs/HMAC secrets**.
+6. Use **KMS/HSM, workload identity, mTLS, and envelope encryption** without hardcoding or unnecessarily exporting master keys.
+7. Recognize risks of **TLS termination at proxies/service meshes, 0-RTT replay, confused deputy, credential theft, and stale identity**.
+8. Build a **Java 17 HttpClient + SSLContext + mTLS PKCS12** client with an explicit truststore, hostname verification, and no secret logging.
+9. Establish workflows for **rotation, incident response, monitoring, negative testing, and disaster recovery**.
+10. Know what a secure channel **can and cannot** guarantee in a real key distribution system.
 
-## 2. Định nghĩa rõ tài sản, kẻ tấn công và ranh giới tin cậy
+## 2. Clearly Defining Assets, Adversaries, and Trust Boundaries
 
-Một mô hình threat model cơ bản gồm:
+A baseline threat model includes:
 
-- **Tài sản:** plaintext DEK, wrapped DEK, KEK handle, private signing key, HMAC secret, KEM private key, service credentials, identity assertions, key ID/version, KMS policies.
-- **Điểm cuối:** application workload, KMS/HSM, crypto broker, secret manager, issuer/CA, client hoặc đối tác.
-- **Đường truyền:** mạng nội bộ, public Internet, proxy, gateway, load balancer, service mesh, message queue, VPN hoặc kết nối giữa hai vùng.
-- **Đối thủ:** người nghe trộm mạng, MITM trên DNS/route/proxy, insider có quyền, attacker chiếm workload, người thay public key registry, kẻ trộm token/certificate.
-- **Hậu quả:** lộ secret, trao nhầm key, mở bọc DEK trái phép, chữ ký giả, gián đoạn phục hồi, sai tenant, replay cấp key, phá audit trail.
+- **Assets:** plaintext DEKs, wrapped DEKs, KEK handles, private signing keys, HMAC secrets, KEM private keys, service credentials, identity assertions, key IDs/versions, KMS policies.
+- **Endpoints:** application workloads, KMS/HSM, crypto brokers, secret managers, issuers/CAs, clients, or partners.
+- **Transport paths:** internal networks, public Internet, proxies, gateways, load balancers, service meshes, message queues, VPNs, or cross-region links.
+- **Adversaries:** network eavesdroppers, MITM on DNS/routes/proxies, privileged insiders, workload compromises, public-key registry attackers, token/certificate thieves.
+- **Impacts:** secret exposure, misdistributed keys, unauthorized DEK unwrapping, forged signatures, recovery outages, cross-tenant breaches, key-provisioning replays, corrupted audit trails.
 
-### 2.1. Security properties cần kiểm tra
+### 2.1. Security Properties to Verify
 
-| Thuộc tính | Câu hỏi kiểm soát | Secure channel hỗ trợ như thế nào? |
+| Property | Control question | How does a secure channel help? |
 | --- | --- | --- |
-| **Confidentiality** | Người ngoài đường truyền có đọc được DEK/secret không? | Mã hóa dữ liệu trong phiên giữa các điểm kết thúc bảo vệ. |
-| **Integrity** | Dữ liệu/key reference có bị sửa trên đường truyền không? | AEAD/MAC bảo vệ record truyền trên kênh. |
-| **Server authentication** | Client có thật sự nói chuyện với KMS/secret manager đúng tên không? | Chain chứng chỉ, SAN/hostname verification, trust anchors. |
-| **Client authentication** | KMS biết workload nào gọi không? | mTLS, workload token hoặc cơ chế identity đáng tin; TLS một chiều chưa đủ. |
-| **Freshness / anti-replay** | Yêu cầu cấp/rotate key có bị lặp ngoài ý muốn? | TLS chống nhiều dạng network record injection; **application** vẫn cần idempotency, state/freshness ở biên phù hợp. |
-| **Authorization** | Caller có quyền nhận DEK hoặc `Sign/Decrypt` key này không? | **Không tự có** từ TLS; cần IAM, object/tenant/purpose policy. |
-| **Peer identity binding** | Danh tính xác thực có đúng service/tenant mong muốn? | Chứng chỉ/token cần mapping và kiểm tra ngữ cảnh. |
-| **Forward secrecy** | Lộ một khóa dài hạn sau này có mở được các phiên quá khứ? | TLS 1.3 dùng ephemeral (EC)DHE ở các mode tương ứng; phụ thuộc handshake và điểm cuối. |
-| **Auditability** | Có thể truy vết ai nhận/dùng key nào? | Cần log ở application, broker, KMS/HSM và identity plane. |
+| **Confidentiality** | Can someone on the wire read the DEK/secret? | Encrypts session data between protected termination endpoints. |
+| **Integrity** | Can data or key references be modified in transit? | AEAD/MAC protects records transmitted over the channel. |
+| **Server authentication** | Is the client really talking to the legitimately named KMS/secret manager? | Certificate chain, SAN/hostname verification, trust anchors. |
+| **Client authentication** | Does KMS know which workload is calling? | mTLS, workload tokens, or trusted identity mechanisms; one-way TLS is not enough. |
+| **Freshness / anti-replay** | Can key-issuance/rotation requests be replayed unintentionally? | TLS prevents many forms of network record injection; **applications** still need idempotency and state/freshness at appropriate boundaries. |
+| **Authorization** | Is the caller allowed to receive this DEK or `Sign/Decrypt` with this key? | **Not provided** by TLS; requires IAM and object/tenant/purpose policies. |
+| **Peer identity binding** | Does the authenticated identity match the intended service/tenant? | Certificates/tokens require mapping and context checks. |
+| **Forward secrecy** | Does later exposure of a long-term key compromise past sessions? | TLS 1.3 uses ephemeral (EC)DHE in corresponding modes; depends on handshake and endpoints. |
+| **Auditability** | Can we trace who received/used which key? | Requires logging at application, broker, KMS/HSM, and identity planes. |
 
-**Peer authentication** khác **key confirmation**. Một giao thức có thể trao đổi được shared secret nhưng vẫn thiếu bằng chứng đã nói với đúng đối tác; hoặc có certificate hợp lệ nhưng chưa binding đúng danh tính nghiệp vụ. Khi tự xây protocol, phải phân tích cả hai.
+**Peer authentication** differs from **key confirmation**. A protocol may exchange a shared secret yet still lack proof of talking to the right partner; or hold a valid certificate without binding the right business identity. When evaluating custom protocols, analyze both.
 
-### 2.2. Kênh an toàn bảo vệ đến điểm kết thúc, không bảo vệ mọi nơi
+### 2.2. A Secure Channel Protects Up to Its Termination Point, Not Everywhere
 
 ```mermaid
 flowchart LR
     A["Application / workload"] -->|"TLS/mTLS encrypted"| P["Gateway / TLS terminator"]
-    P -->|"mTLS riêng hoặc đường nội bộ"| K["KMS / broker"]
-    P -.-> E["Proxy có thể thấy plaintext tại chỗ terminate TLS"]
+    P -->|"Separate mTLS or internal path"| K["KMS / broker"]
+    P -.-> E["Proxy can see plaintext at TLS termination"]
     K --> L["KMS/HSM key policy"]
     L --> O["Cryptographic operation"]
 ```
 
-Nếu TLS kết thúc ở proxy, proxy có thể thấy nội dung API **sau giải mã TLS**. Kết nối từ proxy tới backend là một **hop khác**, cần chính sách mã hóa/xác thực riêng khi threat model yêu cầu.
+If TLS terminates at a proxy, the proxy can see the API payload **after TLS decryption**. The connection from proxy to backend is a **separate hop**, requiring its own encryption/authentication policy if demanded by the threat model.
 
-Không tuyên bố “end-to-end encrypted từ ứng dụng tới HSM” nếu thực tế có gateway giải mã, log request body hoặc transform API ở giữa. Một HTTP reverse proxy được cấu hình mTLS cho cả hai hop có thể rất phù hợp, nhưng phải **đánh giá quyền của proxy** như một điểm cuối có năng lực thấy dữ liệu.
+Do not claim "end-to-end encrypted from application to HSM" if a gateway decrypts, logs request bodies, or transforms APIs in the middle. An HTTP reverse proxy configured with mTLS on both hops may be completely appropriate, but you must **evaluate the proxy's privileges** as an endpoint capable of seeing data.
 
-## 3. Phân phối key material khác trao đổi public key
+## 3. Distributing Secret Key Material Differs from Exchanging Public Keys
 
-Không phải mọi khóa cần cùng một kiểu kênh truyền.
+Not every key requires the same type of transport channel.
 
-| Đối tượng | Có cần bí mật khi truyền? | Điều cần nhất | Phương án điển hình |
+| Object | Needs confidentiality in transit? | Top priority | Typical approach |
 | --- | --- | --- | --- |
-| **Public verification key** | Không | Tính xác thực, integrity, trust anchor, version | TLS đúng peer, signed registry, PKI/JWKS đáng tin |
-| **X.509 certificate** | Không | Chuỗi tin cậy, identity binding, expiry/revocation | PKI/certificate distribution |
-| **Public KEM/encapsulation key** | Không | Đúng người nhận, chống key substitution | Chứng chỉ, signed metadata, authenticated channel |
-| **DEK dạng rõ** | **Có** | Bảo mật + đúng recipient/tenant/context | KMS API qua TLS/mTLS, raw DEK tồn tại ngắn, hoặc key handle |
-| **KEK/master key** | **Có, rủi ro rất cao** | Không export nếu có thể; giới hạn use capability | KMS/HSM, wrapping/escrow được phê duyệt |
-| **Private signing/KEM key** | **Có** | Custody, non-exportability, access control | Sinh/giữ trong HSM/KMS, không phát private key cho verifier |
-| **HMAC shared secret** | **Có** | Bảo mật, đúng producer/consumer, rotation overlap | Secret manager/mTLS với quyền hẹp; HSM MAC API nếu hỗ trợ |
-| **Wrapped DEK** | Không phải plaintext secret | Integrity, authenticated key/context binding, correct version | Envelope metadata + storage/API transport |
-| **Key ID / version / alias** | Thường không | Không bị tráo hoặc dùng sai trust domain | Trusted registry + AAD/policy |
-| **Bearer token để gọi KMS** | **Có khi còn hiệu lực** | Confidentiality, scope/expiry/revocation | Workload identity + TLS, tránh static credential |
+| **Public verification key** | No | Authenticity, integrity, trust anchor, version | TLS to verified peer, signed registry, trusted PKI/JWKS |
+| **X.509 certificate** | No | Trust chain, identity binding, expiry/revocation | PKI/certificate distribution |
+| **Public KEM/encapsulation key** | No | Right recipient, prevent key substitution | Certificates, signed metadata, authenticated channel |
+| **Plaintext DEK** | **Yes** | Confidentiality + right recipient/tenant/context | KMS API over TLS/mTLS, short-lived raw DEK, or key handle |
+| **KEK/master key** | **Yes, very high risk** | Non-exportable if possible; restrict usage capability | KMS/HSM, approved wrapping/escrow |
+| **Private signing/KEM key** | **Yes** | Custody, non-exportability, access control | Generate/keep in HSM/KMS; do not distribute private keys to verifiers |
+| **HMAC shared secret** | **Yes** | Confidentiality, right producer/consumer, rotation overlap | Secret manager/mTLS with narrow scope; HSM MAC API if supported |
+| **Wrapped DEK** | Not a plaintext secret | Integrity, authenticated key/context binding, correct version | Envelope metadata + storage/API transport |
+| **Key ID / version / alias** | Usually no | Prevent tampering or cross-trust-domain misuse | Trusted registry + AAD/policy |
+| **Bearer token to call KMS** | **Yes while valid** | Confidentiality, scope/expiry/revocation | Workload identity + TLS, avoid static credentials |
 
-### 3.1. Chuyển public key không cần giấu, nhưng phải xác thực
+### 3.1. Transferring Public Keys Does Not Require Hiding Them, but Requires Authenticating Them
 
-Một public key giả có thể khiến client **mã hóa cho attacker** hoặc verifier **tin chữ ký attacker**. Vì thế, dù public key không bí mật, kênh nhận public key vẫn phải có **authentication/provenance**.
+A fake public key can cause clients to **encrypt for an attacker** or verifiers to **trust an attacker's signature**. Therefore, even though public keys are not confidential, the channel delivering them must have **authentication/provenance**.
 
-Ví dụ:
+For example:
 
-- Client lấy JWKS từ **issuer URL đã được tin cậy** qua HTTPS, xác thực hostname và issuer.
-- Server không làm theo `jku` hoặc `x5u` tùy ý nằm trong token do attacker kiểm soát.
-- Bên gửi KEM lấy **public encapsulation key** từ chứng chỉ/registry đã xác minh.
-- Certificate pinning hoặc truststore riêng chỉ dùng khi có **rollover/recovery plan**.
+- Clients fetch JWKS from a **pre-trusted issuer URL** over HTTPS, verifying hostname and issuer.
+- Servers never follow arbitrary `jku` or `x5u` URLs embedded in an attacker-controlled token.
+- KEM senders obtain **public encapsulation keys** from verified certificates/registries.
+- Certificate pinning or custom truststores are used only with a **rollover/recovery plan**.
 
-### 3.2. Private key không nên bị “phân phối” rộng chỉ vì nhiều nơi cần sử dụng
+### 3.2. Private Keys Should Not Be "Distributed" Broadly Just Because Multiple Services Need Them
 
-Nếu ba service cần ký JWT, không nhất thiết phải copy cùng **private signing key** vào ba container. Có thể dùng **central signing service/HSM key handle** và cấp đúng quyền `Sign`, có content authorization, rate limit và audit.
+If three services need to sign JWTs, you do not necessarily have to copy the same **private signing key** into three containers. You can use a **central signing service/HSM key handle** and grant only `Sign` permission with content authorization, rate limits, and auditing.
 
-Đối với KEK, ứng dụng thường chỉ cần **Wrap/Unwrap/GenerateDataKey API**, không cần raw bytes. Đối với DEK, một số API trả plaintext tạm thời vì ứng dụng mã hóa dữ liệu cục bộ; đây là lựa chọn có kiểm soát, khác với phân phát KEK tới mọi workload.
+For KEKs, applications usually only need **Wrap/Unwrap/GenerateDataKey APIs**, not raw bytes. For DEKs, some APIs return a temporary plaintext because the application encrypts data locally; this is a controlled design choice, distinct from handing KEKs out to every workload.
 
-## 4. TLS 1.3: nền tảng của secure channel phổ biến
+## 4. TLS 1.3: Foundation of Common Secure Channels
 
-**TLS (Transport Layer Security)** là giao thức bảo vệ kênh giữa các endpoint. Trong giao tiếp web/API, **HTTPS** là HTTP chạy qua TLS.
+**TLS (Transport Layer Security)** is a protocol protecting channels between endpoints. In web/API communication, **HTTPS** is HTTP running over TLS.
 
-Một **TLS 1.3 handshake** thông thường gồm các hoạt động khái niệm:
+A typical **TLS 1.3 handshake** conceptually includes:
 
-1. Client đề xuất phiên bản/cipher suites và key shares tương ứng.
-2. Server chọn tham số được hỗ trợ và phản hồi key share phù hợp.
-3. Các bên thỏa thuận shared secret qua **(EC)DHE** trong chế độ áp dụng và dẫn xuất traffic secrets bằng key schedule.
-4. Server chứng minh quyền sở hữu private key của chứng chỉ hoặc một cơ chế xác thực được giao thức cho phép.
-5. Client **xác thực certificate chain, hostname/SAN, thời hạn và policy tin cậy**.
-6. Nếu bật **mTLS**, server cũng yêu cầu và xác thực certificate/identity của client.
-7. Sau handshake, record layer dùng AEAD để bảo vệ application data.
+1. Client proposes supported versions/cipher suites and key shares.
+2. Server selects supported parameters and responds with its key share.
+3. Parties agree on a shared secret via **(EC)DHE** in applicable modes and derive traffic secrets via the key schedule.
+4. Server proves possession of the certificate's private key or an authentication mechanism allowed by the protocol.
+5. Client **verifies the certificate chain, hostname/SAN, validity period, and trust policy**.
+6. If **mTLS** is enabled, the server also requests and verifies the client's certificate/identity.
+7. After the handshake, the record layer uses AEAD to protect application data.
 
 ```mermaid
 sequenceDiagram
@@ -145,99 +145,99 @@ sequenceDiagram
     S-->>C: Response protected in TLS
 ```
 
-Sơ đồ là **mô tả cấp cao, không biểu diễn chính xác mọi thông điệp handshake và thứ tự của TLS 1.3**. Trong TLS 1.3, phần lớn handshake sau ServerHello đã được bảo vệ bằng handshake traffic keys, và các cấu hình PSK/resumption có luồng khác.
+This diagram is a **high-level depiction, not representing every exact handshake message and ordering in TLS 1.3**. In TLS 1.3, most of the handshake after ServerHello is already encrypted with handshake traffic keys, and PSK/resumption flows differ.
 
-### 4.1. Cipher suite và key exchange không phải cùng một thuộc tính
+### 4.1. Cipher Suite and Key Exchange Are Not the Same Property
 
-Trong TLS 1.3, **cipher suite** mô tả AEAD và hash tương ứng; nhóm key exchange (ví dụ X25519/P-256 theo hỗ trợ và policy) được thương lượng tách biệt.
+In TLS 1.3, the **cipher suite** specifies the AEAD and hash; the key exchange group (e.g., X25519/P-256 per support and policy) is negotiated separately.
 
-Không ghi rằng “TLS_AES_256_GCM_SHA384 đảm bảo dùng ECDHE-P256” chỉ từ tên cipher suite. Phải kiểm tra **phiên TLS thực tế, key share group, credential/identity và chính sách endpoint**.
+Do not claim "TLS_AES_256_GCM_SHA384 guarantees ECDHE-P256" from the cipher suite name alone. You must verify the **actual TLS session, key share group, credentials/identity, and endpoint policy**.
 
-### 4.2. Forward secrecy có điều kiện
+### 4.2. Forward Secrecy Is Conditional
 
-Khi một phiên được thiết lập với **ephemeral Diffie–Hellman**, việc lộ khóa ký chứng chỉ dài hạn *về sau* không đủ để tự tái tạo session traffic keys đã xóa đúng cách từ một bản ghi bắt mạng. Tuy nhiên:
+When a session is established using **ephemeral Diffie–Hellman**, *subsequent* compromise of a long-term certificate signing key is not enough on its own to reconstruct properly erased session traffic keys from recorded network captures. However:
 
-- **Lộ endpoint memory/session secrets** có thể làm lộ phiên tương ứng.
-- **PSK-only resumption** không có cùng bảo đảm PFS như PSK-(EC)DHE; cấu hình TLS có ý nghĩa.
-- **Record lại traffic sau khi private key bị lộ** có thể kết hợp MITM/giả mạo nếu hệ thống chưa thu hồi trust.
-- **Forward secrecy của TLS** không bảo vệ dữ liệu mà application đã lưu dưới một DEK yếu hoặc bị lộ.
+- **Endpoint memory/session secret exposure** can still expose the corresponding session.
+- **PSK-only resumption** does not carry the same PFS guarantee as PSK-(EC)DHE; TLS configuration matters.
+- **Recording traffic after private key compromise** can be combined with MITM/impersonation if trust has not yet been revoked.
+- **TLS forward secrecy** does not protect data stored by the application under a weak or exposed DEK.
 
-Vì vậy PFS là thuộc tính quan trọng của **channel session**, không thay thế rotation/DEK custody hoặc chống exfiltration tại endpoint.
+Thus PFS is an important property of the **channel session**, not a substitute for rotation/DEK custody or endpoint exfiltration defenses.
 
-### 4.3. TLS 1.3 không tự thực hiện mutual authentication
+### 4.3. TLS 1.3 Does Not Automatically Perform Mutual Authentication
 
-TLS có **server authentication** theo mô hình HTTPS thường dùng. **mTLS** là khi **cả client và server** được xác thực bằng chứng chỉ/cơ chế tương ứng.
+TLS provides **server authentication** in standard HTTPS usage. **mTLS** is when **both client and server** authenticate via their respective certificates/mechanisms.
 
-Nếu KMS/API dựa vào OAuth workload token/iam authorization thay vì client certificate, transport vẫn có thể an toàn nhưng **không gọi đó là mTLS**.
+If a KMS/API relies on OAuth workload tokens/IAM authorization instead of client certificates, transport may still be secure, **but do not call it mTLS**.
 
-## 5. Xác thực server: tin đúng KMS, không chỉ “có ổ khóa HTTPS”
+## 5. Server Authentication: Trusting the Right KMS, Not Just "Seeing an HTTPS Padlock"
 
-### 5.1. Certificate chain và SAN/hostname
+### 5.1. Certificate Chain and SAN/Hostname
 
-Một HTTPS client an toàn cần kiểm tra:
+A secure HTTPS client must verify:
 
-- Chứng chỉ server nối tới **trust anchor được chấp nhận** theo chính sách.
-- Tên endpoint đang gọi **khớp SAN (Subject Alternative Name)** phù hợp; không chỉ đọc tên CN tùy ý.
-- Chứng chỉ còn hiệu lực và đáp ứng extended key usage/constraints cần thiết.
-- Handshake version/algorithms nằm trong danh sách được duyệt.
-- Cơ chế revocation/status được áp dụng theo **PKI và runtime policy**, biết giới hạn thực tế của CRL/OCSP.
-- Không có đường bật **trust-all** hoặc bỏ hostname verification cho production.
+- The server certificate chains to a **policy-accepted trust anchor**.
+- The called endpoint name **matches the appropriate SAN (Subject Alternative Name)**; never rely solely on arbitrary CN parsing.
+- The certificate is within its validity window and satisfies required extended key usage/constraints.
+- Handshake version/algorithms are on the approved list.
+- Revocation/status checking is applied per **PKI and runtime policy**, accounting for practical limitations of CRL/OCSP.
+- No **trust-all** or disabled hostname verification branches exist in production.
 
-Một client có thể xác thực TLS thành công tới **attacker.example** với certificate hợp lệ cho attacker.example. Điều đó **không** chứng minh endpoint là KMS dự kiến. **Đúng hostname, đúng trust domain, đúng endpoint allowlist** rất quan trọng.
+A client can complete a valid TLS handshake to **attacker.example** with a valid certificate for `attacker.example`. That **does not** prove the endpoint is the intended KMS. **Exact hostname, exact trust domain, and endpoint allowlists** are critical.
 
-### 5.2. Những anti-pattern đặc biệt nguy hiểm
+### 5.2. Especially Dangerous Anti-Patterns
 
 ```java
-// MINH HỌA ANTI-PATTERN: tuyệt đối không làm như vậy.
-// TrustManager chấp nhận tất cả chứng chỉ hoặc HostnameVerifier
-// luôn trả true sẽ xóa bỏ mục tiêu xác thực điểm cuối TLS.
+// ANTI-PATTERN ILLUSTRATION: never do this.
+// A TrustManager accepting all certificates or a HostnameVerifier
+// always returning true defeats TLS endpoint authentication.
 ```
 
-Tương tự, cấu hình không an toàn như “ignore TLS errors”, không kiểm tra certificate chain, cho phép HTTP fallback hoặc pin certificate cũ không có kế hoạch thay thế có thể dẫn đến MITM hoặc mất availability.
+Similarly, insecure settings such as "ignore TLS errors", skipping certificate chain checks, allowing HTTP fallback, or pinning old certificates without a replacement plan can lead to MITM or loss of availability.
 
-### 5.3. Trust bootstrap: phải tin từ đâu?
+### 5.3. Trust Bootstrap: Where Must Trust Begin?
 
-Hệ thống cần một điểm khởi đầu đáng tin:
+The system needs a trusted starting point:
 
-- **System/enterprise CA truststore** được quản trị và cập nhật.
-- **Private CA** dành cho service/workload identities có root được phân phối bằng quy trình an toàn.
-- **Certificate/public key pinning** trong những hệ thống có threat model/rollover phù hợp.
-- **Signed configuration/trust registry** được xác minh bởi khóa đã biết đúng nguồn.
+- A managed and updated **system/enterprise CA truststore**.
+- A **Private CA** for service/workload identities whose root is distributed via a secure workflow.
+- **Certificate/public key pinning** in systems with a suitable threat model/rollover plan.
+- A **signed configuration/trust registry** verified by a key of known provenance.
 
-Nếu tải root certificate **từ chính endpoint chưa được xác thực** và mặc định tin nó, có một vòng lặp tin cậy: attacker kiểm soát đường truyền có thể cung cấp CA của họ. Cần bootstrap từ kênh/quy trình đáng tin độc lập.
+If you download a root certificate **from the very unauthenticated endpoint** and trust it by default, you create a trust loop: an attacker controlling the network path can supply their own CA. Bootstrap from an independent, authoritative channel/workflow.
 
-**TOFU (trust on first use)** chỉ phù hợp với threat model chấp nhận rủi ro lần đầu và có cơ chế cảnh báo đổi khóa; không phải mặc định an toàn cho phân phối KEK production.
+**TOFU (trust on first use)** only suits threat models accepting first-connection risk with key-change alerts; it is not a safe default for production KEK distribution.
 
-## 6. mTLS: xác thực workload ở cả hai phía
+## 6. mTLS: Authenticating Workloads on Both Ends
 
-Trong **mutual TLS**, client chứng minh sở hữu private key của chứng chỉ client; server xác thực certificate chain và ánh xạ certificate identity tới principal được phép.
+In **mutual TLS**, the client proves possession of its client certificate's private key; the server verifies the certificate chain and maps the certificate identity to an authorized principal.
 
-Một thiết kế mTLS cần:
+An mTLS design requires:
 
-1. CA/trust domain được duyệt để phát hành chứng chỉ workload.
-2. Client và server đều xác minh peer theo mục đích.
-3. SAN/URI identity hoặc định danh workload có cách biểu diễn rõ ràng.
-4. Xác minh **certificate identity → workload principal → allowed key operations**.
-5. Rotation tự động/định kỳ và graceful overlap cho certificates.
-6. Revocation/expiry/revocation-like mechanisms theo khả năng, với chính sách chặn credential bị lộ.
-7. Hạn chế quyền truy cập private key của client; nếu có thể giữ trong hardware/OS keystore.
-8. Audit danh tính được xác thực chứ không chỉ địa chỉ IP.
+1. An approved CA/trust domain to issue workload certificates.
+2. Both client and server verifying the peer per purpose.
+3. Unambiguous representation of SAN/URI identity or workload identifier.
+4. Verification of **certificate identity → workload principal → allowed key operations**.
+5. Automated/periodic rotation and graceful overlap for certificates.
+6. Revocation/expiry/revocation-like mechanisms as supported, with policies to block compromised credentials.
+7. Restricted access to the client's private key; kept in hardware/OS keystores if feasible.
+8. Auditing the authenticated identity, not just the IP address.
 
-### 6.1. mTLS xác thực dịch vụ, không xác thực mọi hành động của dịch vụ
+### 6.1. mTLS Authenticates the Service, Not Every Action of the Service
 
-Nếu `invoice-writer` có client cert đúng, KMS/broker vẫn phải kiểm:
+If `invoice-writer` holds a valid client cert, KMS/broker must still verify:
 
-- Service có quyền `GenerateDataKey/Wrap` trên KEK này?
-- Request thuộc **tenant** nào, caller có quyền trên object đó không?
-- Key thuộc **environment/purpose** được duyệt?
-- Identity có thể yêu cầu **Decrypt** thay vì chỉ Wrap không?
-- Request vượt quota/rate hoặc xuất hiện trong incident window không?
+- Does the service have `GenerateDataKey/Wrap` permission on this KEK?
+- Which **tenant** does the request belong to, and is the caller authorized on that object?
+- Is the key in the approved **environment/purpose**?
+- Could this identity request **Decrypt** instead of Wrap only?
+- Does the request exceed quotas/rates or occur during an incident window?
 
-**Certificate hợp lệ không phải một vé thông hành cho mọi key**.
+**A valid certificate is not an all-access pass for every key.**
 
-### 6.2. Tránh confused deputy ở crypto broker
+### 6.2. Avoiding Confused Deputy at the Crypto Broker
 
-Một broker có quyền KMS rộng nhưng nhận request từ nhiều workloads sẽ trở thành **confused deputy** nếu nó sử dụng quyền của mình theo **key ID tùy ý** hoặc tenant header không được xác thực.
+A broker holding broad KMS permissions while accepting requests from many workloads becomes a **confused deputy** if it exercises its permissions using an **arbitrary key ID** or unauthenticated tenant header.
 
 ```mermaid
 sequenceDiagram
@@ -255,66 +255,66 @@ sequenceDiagram
     B-->>W: Only authorized response
 ```
 
-Trong audit, phải nối được **upstream authenticated caller** với **broker principal** được KMS quan sát. Header `X-Service-Name` do client tự gán không đủ thay mTLS identity hoặc token xác thực.
+Audits must link the **upstream authenticated caller** to the **broker principal** observed by KMS. A client-supplied `X-Service-Name` header cannot replace mTLS identity or an authenticated token.
 
-## 7. Secure channel qua gateway, service mesh và proxy
+## 7. Secure Channels Through Gateways, Service Meshes, and Proxies
 
-**TLS hop-by-hop** là kiến trúc thực tế phổ biến. Kênh có thể bị terminate rồi thiết lập lại tại ingress, API gateway, load balancer, sidecar hoặc service mesh.
+**Hop-by-hop TLS** is common in real architectures. Connections may terminate and re-establish at ingresses, API gateways, load balancers, sidecars, or service meshes.
 
 ```text
 Application --mTLS--> Sidecar/Gateway --mTLS--> KMS broker --TLS--> KMS
                    [Termination]             [Termination]
 ```
 
-Với mỗi hop, phải trả lời:
+For each hop, answer:
 
-- Điểm nào **chạm plaintext DEK hoặc token**?
-- Certificate/identity nào được xác minh trên hop đó?
-- Có cho phép **HTTP downgrade** từ gateway tới backend không?
-- Sidecar/gateway có log headers/body chứa raw secret không?
-- ai có quyền sửa routing, certificates, policies hoặc traffic mirroring?
-- Có khả năng **TLS passthrough/end-to-end** khi cần giới hạn trust boundary không?
-- Làm sao ràng buộc **upstream principal** với KMS operation ở hop cuối?
+- Which points **touch plaintext DEKs or tokens**?
+- Which certificates/identities are verified on that hop?
+- Is **HTTP downgrade** from gateway to backend permitted?
+- Do sidecars/gateways log headers/bodies containing raw secrets?
+- Who has permission to alter routing, certificates, policies, or traffic mirroring?
+- Is **TLS passthrough/end-to-end** feasible when trust boundaries must be narrowed?
+- How is the **upstream principal** bound to the KMS operation at the final hop?
 
-### 7.1. mTLS trong service mesh có tự giải quyết mọi thứ?
+### 7.1. Does Service-Mesh mTLS Automatically Solve Everything?
 
-Không. Mesh mTLS có thể bảo vệ kết nối workload/sidecar trong mesh, nhưng:
+No. Mesh mTLS can protect workload/sidecar traffic inside the mesh, but:
 
-- Bên ngoài mesh hoặc đường egress tới KMS cần TLS riêng.
-- Proxy thường là **thành phần được tin cậy**, có quyền nhìn traffic khi terminate.
-- Policy có thể cho service A gọi B nhưng **B vẫn phải kiểm operation/tenant/object authorization**.
-- Xác thực peer certificate chưa chứng minh request body không bị thay bởi một proxy bị chiếm.
-- Workload identity/sidecar certificates có lifecycle và các lỗ hổng cấu hình riêng.
+- Traffic outside the mesh or egress to KMS requires separate TLS.
+- Proxies are usually **trusted components**, able to inspect traffic upon termination.
+- Policy may allow service A to call B, yet **B must still check operation/tenant/object authorization**.
+- Peer certificate verification does not prove the request body was not altered by a compromised proxy.
+- Workload identities/sidecar certificates have their own lifecycle and misconfiguration risks.
 
-Với key material nhạy cảm, có thể bổ sung **application-level wrapping hoặc end-to-end authenticated envelope** để giảm niềm tin phải đặt vào các proxy trung gian.
+For sensitive key material, you can add **application-level wrapping or an end-to-end authenticated envelope** to reduce trust placed in intermediate proxies.
 
-### 7.2. TLS tới database không bảo vệ secret đã lưu dạng rõ
+### 7.2. TLS to the Database Does Not Protect Secrets Stored in Plaintext
 
-Một DEK có thể được gửi qua TLS an toàn nhưng **lưu lại plaintext trong bảng database**, trở thành rủi ro at rest. Ngược lại, một wrapped DEK lưu an toàn có thể bị lộ trong log API nếu handler in full response.
+A DEK can be transmitted securely over TLS yet **stored in plaintext in a database table**, creating an at-rest risk. Conversely, a securely stored wrapped DEK can leak in API logs if a handler prints the full response.
 
-Cần đồng thời bảo vệ:
+Protect all four states simultaneously:
 
 1. **In transit:** TLS/mTLS.
 2. **At rest:** KMS/HSM/secret manager/encrypted store/wrapped DEK.
 3. **In use:** process identity, memory, logging, privileges, runtime controls.
-4. **In audit:** metadata only, no raw secret.
+4. **In audit:** metadata only, no raw secrets.
 
-## 8. Secure channel trong envelope encryption DEK–KEK
+## 8. Secure Channels in DEK–KEK Envelope Encryption
 
-**Envelope encryption** thường tránh truyền raw KEK:
+**Envelope encryption** typically avoids transmitting raw KEKs:
 
-- **DEK:** mã hóa dữ liệu nghiệp vụ bằng AEAD như AES-GCM.
-- **KEK:** khóa bọc DEK, ưu tiên giữ trong KMS/HSM.
-- **Wrapped DEK:** bản mã của DEK, có thể lưu cùng ciphertext.
-- **Key ID/version:** định tuyến phiên bản thích hợp; không phải secret.
-- **TLS/mTLS:** bảo vệ request/response KMS giữa workload và provider/broker.
-- **IAM/context:** chặn workload không có quyền sử dụng KEK.
+- **DEK:** encrypts business data via AEAD such as AES-GCM.
+- **KEK:** wraps DEKs, preferably kept inside KMS/HSM.
+- **Wrapped DEK:** ciphertext of the DEK, storable alongside data ciphertext.
+- **Key ID/version:** routes to the right version; not a secret.
+- **TLS/mTLS:** protects KMS requests/responses between workload and provider/broker.
+- **IAM/context:** blocks unauthorized workloads from using the KEK.
 
 ```mermaid
 flowchart LR
-    A["Invoice plaintext"] --> E["AEAD encrypt bằng DEK"]
-    D["DEK sinh từ CSPRNG/KMS"] --> E
-    K["KEK trong KMS/HSM"] --> W["Wrap/Encrypt DEK theo IAM"]
+    A["Invoice plaintext"] --> E["AEAD encrypt using DEK"]
+    D["DEK generated via CSPRNG/KMS"] --> E
+    K["KEK in KMS/HSM"] --> W["Wrap/Encrypt DEK per IAM"]
     D --> W
     E --> C["Ciphertext + nonce/tag"]
     W --> WD["Wrapped DEK + KEK reference"]
@@ -323,169 +323,169 @@ flowchart LR
     S["Workload identity"] -->|"TLS/mTLS authenticated channel"| K
 ```
 
-### 8.1. Hai cách phổ biến để có DEK
+### 8.1. Common Ways to Obtain a DEK
 
-| Phương án | Đường đi key material | Secure channel phải bảo vệ |
+| Approach | Path of key material | What the secure channel must protect |
 | --- | --- | --- |
-| **Ứng dụng tự sinh DEK qua CSPRNG** | Raw DEK tồn tại tại app; app gọi KMS Wrap/Encrypt nó theo provider API | Request có thể chứa raw DEK; TLS/mTLS, key context và IAM đúng. |
-| **KMS sinh data key** | Provider có thể trả **plaintext DEK tạm thời** và wrapped DEK hoặc handle tùy API | Response có thể chứa raw DEK; phải có TLS, authorization và memory hygiene. |
-| **KMS/HSM thực hiện crypto nội bộ** | Private/master key không export, app nhận crypto result | Phải bảo vệ identity, request integrity/context và quyền `Sign/Decrypt`. |
+| **App generates DEK via CSPRNG** | Raw DEK exists in app; app calls KMS Wrap/Encrypt per provider API | Request may carry raw DEK; TLS/mTLS, key context, and proper IAM. |
+| **KMS generates data key** | Provider may return a **temporary plaintext DEK** and wrapped DEK or handle per API | Response may carry raw DEK; requires TLS, authorization, and memory hygiene. |
+| **KMS/HSM executes crypto internally** | Private/master key never exported; app gets crypto result | Must protect identity, request integrity/context, and `Sign/Decrypt` permissions. |
 
-**Không tuyên bố “sử dụng KMS đồng nghĩa DEK không bao giờ rời KMS”**; một số data-key APIs cố ý trả plaintext DEK cho local AES-GCM encryption.
+**Do not claim "using KMS means DEKs never leave KMS"**; some data-key APIs intentionally return plaintext DEKs for local AES-GCM encryption.
 
-### 8.2. Bảo vệ raw DEK trong response
+### 8.2. Protecting Raw DEKs in Responses
 
-Nếu API cần trả plaintext DEK:
+If an API must return a plaintext DEK:
 
-1. Chỉ trả sau authentication, IAM, tenant/purpose authorization và request validation.
-2. Sử dụng TLS/mTLS với server identity verification; không có HTTP fallback.
-3. Không đưa raw DEK vào URL/query string, analytics, metrics, access log, tracing hoặc exception.
-4. Giới hạn time-to-live và lưu trữ DEK trong memory của workload, tránh serializing vào cache vô thời hạn.
-5. Chỉ persist **wrapped DEK** và metadata được xác thực.
-6. Phân quyền và kiểm soát endpoint/heap dumps.
-7. Đánh giá có cần thêm **application-level wrapping đến recipient** khi qua gateway/proxy không.
+1. Return it only after authentication, IAM, tenant/purpose authorization, and request validation.
+2. Use TLS/mTLS with server identity verification; no HTTP fallback.
+3. Never place raw DEKs in URLs/query strings, analytics, metrics, access logs, traces, or exceptions.
+4. Restrict DEK TTL and storage in workload memory; avoid indefinite cache serialization.
+5. Persist only the **wrapped DEK** and authenticated metadata.
+6. Restrict endpoint access and heap dumps.
+7. Evaluate whether **application-level wrapping to the recipient** is needed when traversing gateways/proxies.
 
-### 8.3. TLS có thay thế key wrapping không?
+### 8.3. Does TLS Replace Key Wrapping?
 
-**Không.** TLS bảo vệ bytes **trên một hop/phiên**. Khi response kết thúc TLS, dữ liệu có thể xuất hiện dạng rõ ở application hoặc gateway. **Key wrapping** bảo vệ DEK khi lưu hoặc khi chuyển tiếp đến một recipient khác, dựa trên KEK/recipient key được quản lý.
+**No.** TLS protects bytes **over one hop/session**. Once the response exits TLS, data can appear in plaintext at the application or gateway. **Key wrapping** protects the DEK at rest or when forwarded to another recipient, anchored on a managed KEK/recipient key.
 
-Có thể kết hợp cả hai:
+Both can be combined:
 
 ```text
-DEK plaintext --[Wrap bằng KEK]--> wrapped DEK
-wrapped DEK --[TLS/mTLS]---------> recipient/gateway
-recipient authorized --[KMS Unwrap]--> DEK in approved context
+Plaintext DEK --[Wrap with KEK]--> wrapped DEK
+wrapped DEK   --[TLS/mTLS]------> recipient/gateway
+authorized recipient --[KMS Unwrap]--> DEK in approved context
 ```
 
-Dù wrapped DEK không phải plaintext key, cần bảo vệ **integrity, key ID/version và AAD/context** để tránh substitution hoặc cross-tenant misuse.
+Even though a wrapped DEK is not a plaintext key, protect its **integrity, key ID/version, and AAD/context** to prevent substitution or cross-tenant misuse.
 
-## 9. Key wrapping và application-level authenticated encryption
+## 9. Key Wrapping and Application-Level Authenticated Encryption
 
-Với nhu cầu xuất khẩu có kiểm soát một symmetric key tới recipient, một thiết kế có thể dùng:
+When controlled export of a symmetric key to a recipient is needed, a design can use:
 
-- **AES-KW/AES-KWP** theo chuẩn được duyệt cho symmetric keys.
-- **AEAD wrap** (ví dụ AES-GCM với nonce độc nhất và AAD ràng buộc key ID/tenant/purpose) nếu protocol quy định và triển khai đúng.
-- **KMS-native Wrap/Encrypt** với exact key reference và encryption context.
-- **HPKE/KEM-based encapsulation** khi phân phối một key cho bên nhận có public key được xác thực, nếu suite/protocol phù hợp.
+- **AES-KW/AES-KWP** per approved standards for symmetric keys.
+- **AEAD wrap** (e.g., AES-GCM with a unique nonce and AAD binding key ID/tenant/purpose) if specified and implemented properly by the protocol.
+- **KMS-native Wrap/Encrypt** with exact key references and encryption context.
+- **HPKE/KEM-based encapsulation** when distributing a key to a recipient with an authenticated public key, if suite/protocol fit.
 
-### 9.1. Confidentiality không đủ; cần binding recipient và context
+### 9.1. Confidentiality Is Not Enough; Bind Recipient and Context
 
-Một wrapped key cần gắn với:
+A wrapped key must be bound to:
 
-- **Recipient identity / public key/KMS key** đã được xác thực.
-- **Purpose:** DEK cho invoice, HMAC webhook, signing? Không trộn.
-- **Tenant/object/domain** đúng nghiệp vụ.
-- **Algorithm suite và version**.
-- **Expiration/usage policy** nếu có.
-- **Key lifecycle** và bản sao/backup.
+- Authenticated **recipient identity / public key / KMS key**.
+- **Purpose:** invoice DEK, webhook HMAC, signing? Never mix.
+- Exact business **tenant/object/domain**.
+- **Algorithm suite and version**.
+- **Expiration/usage policy** if applicable.
+- **Key lifecycle** and copies/backups.
 
-Không dựa vào trường `recipientId` do người gửi tùy ý thêm vào JSON rồi gọi đó là authenticated recipient binding.
+Do not rely on an arbitrary `recipientId` field added to JSON by the sender and call it authenticated recipient binding.
 
-### 9.2. Key confirmation và unknown-key-share
+### 9.2. Key Confirmation and Unknown-Key-Share
 
-Trong key agreement/transport, hai bên có thể tính được một shared secret nhưng hiểu nhầm **đối tác** là ai (*unknown-key-share*). Một giao thức an toàn cần ràng buộc identities, transcript/context và key confirmation nếu threat model yêu cầu.
+In key agreement/transport, two parties might derive the same shared secret yet disagree on **who the peer is** (*unknown-key-share*). A secure protocol must bind identities, transcript/context, and key confirmation if required by the threat model.
 
-Đừng triển khai một protocol “ECDH → SHA256(sharedSecret) → AES key” tùy tiện. Sử dụng **TLS/HPKE hoặc protocol đã được phân tích**, HKDF/key schedule với domain separation, authentication và state máy rõ ràng.
+Do not implement an ad-hoc `"ECDH → SHA256(sharedSecret) → AES key"` protocol. Use **TLS/HPKE or an analyzed protocol**, HKDF/key schedules with domain separation, authentication, and a well-defined state machine.
 
-### 9.3. HPKE/KEM không tự xác thực người gửi
+### 9.3. HPKE/KEM Does Not Authenticate the Sender by Default
 
-Một scheme mã hóa tới public key recipient có thể bảo vệ confidentiality, nhưng **không tự chứng minh ai đã gửi**, trừ khi chọn mode/giao thức có xác thực sender thích hợp. Public key của recipient phải được xác minh; nếu attacker thay public key, sender có thể mã hóa key cho attacker.
+A scheme encrypting to a recipient's public key protects confidentiality, **but does not prove who sent it** unless an appropriate sender-authenticated mode/protocol is selected. The recipient's public key must be verified; if an attacker substitutes the public key, the sender may encrypt the key for the attacker.
 
-Với KEM, **Encapsulate/Decapsulate** tạo một shared secret, không trực tiếp là quyền đọc dữ liệu; phải dùng KDF/AEAD và binding đúng specification.
+With a KEM, **Encapsulate/Decapsulate** produces a shared secret, not direct data-read authorization; KDF/AEAD and binding must follow the specification.
 
-## 10. Bảo vệ chống replay, downgrade và nhầm phiên
+## 10. Protecting Against Replay, Downgrade, and Session Confusion
 
-### 10.1. Replay: TLS không thay state machine của nghiệp vụ
+### 10.1. Replay: TLS Does Not Replace the Business State Machine
 
-TLS bảo vệ record trong phiên, nhưng một hệ thống còn phải đề phòng **request hợp lệ bị gửi lại** qua các đường ứng dụng được phép, token reuse, retry hoặc các tính năng protocol như 0-RTT.
+TLS protects records within a session, yet a system must still guard against **valid requests being replayed** across authorized application paths, token reuse, retries, or protocol features like 0-RTT.
 
-Các key operations nhạy cảm như:
+Sensitive key operations such as:
 
 - `GenerateKey`, `GenerateDataKey`;
-- `ImportKeyMaterial` hoặc export/wrap;
+- `ImportKeyMaterial` or export/wrap;
 - `Rotate`, `Disable`, `ScheduleDestroy`;
-- tạo secret/token hoặc cấp grant mới;
+- creating secrets/tokens or issuing new grants;
 
-cần kiểm soát **idempotency key, request ID, authorization, deadline/freshness và state transition**, cùng replay cache/window phù hợp. Không dựa vào việc “đã HTTPS” để cho phép mutation lặp mà không kiểm tra.
+require **idempotency keys, request IDs, authorization, deadlines/freshness, and state transitions**, plus appropriate replay caches/windows. Do not rely on "already using HTTPS" to allow unguarded repeated mutations.
 
-### 10.2. TLS 1.3 0-RTT early data
+### 10.2. TLS 1.3 0-RTT Early Data
 
-TLS 1.3 hỗ trợ một số cấu hình **0-RTT early data** cho resumption, nhưng early data có **rủi ro replay** đặc thù. Endpoint/key API nhạy cảm nên **vô hiệu hóa hoặc từ chối 0-RTT** cho các thao tác không idempotent, cấp key hoặc đổi quyền; không tự coi “HTTP GET” là vô hại nếu response chứa secret và endpoint có side effects.
+TLS 1.3 supports **0-RTT early data** in some resumption configurations, but early data carries specific **replay risks**. Sensitive key APIs/endpoints should **disable or reject 0-RTT** for non-idempotent operations, key issuance, or permission changes; do not assume "HTTP GET" is harmless if the response returns secrets or the endpoint has side effects.
 
-Đây là lựa chọn của server/proxy stack, không chỉ một tùy chọn Java client.
+This is a server/proxy stack configuration choice, not solely a Java client option.
 
-### 10.3. Downgrade và HTTP fallback
+### 10.3. Downgrade and HTTP Fallback
 
-Không cho client tự fallback từ HTTPS sang HTTP khi TLS handshake lỗi hoặc server trả lỗi certificate. Cũng tránh redirect tới host/scheme ngoài allowlist có thể mang theo bearer token/secret.
+Never allow clients to fall back from HTTPS to HTTP when TLS handshakes fail or servers return certificate errors. Also avoid redirects to hosts/schemes outside an allowlist that might carry bearer tokens/secrets.
 
-Chính sách nên quy định:
+Policy should enforce:
 
-- TLS phiên bản/algorithms cho phép theo runtime/provider.
-- Không sử dụng SSLv3/TLS lỗi thời hoặc cipher yếu.
-- Cơ chế validation không có nhánh “dev only” lọt vào production.
-- Lỗi truststore/certificate phải **fail closed**.
-- Các proxy/mesh/gateway cũng tuân thủ cùng mức bảo vệ hoặc được đánh giá riêng.
+- Approved TLS versions/algorithms per runtime/provider.
+- No obsolete SSLv3/TLS versions or weak ciphers.
+- Validation code with no "dev only" bypasses leaking into production.
+- Truststore/certificate failures must **fail closed**.
+- Proxies/meshes/gateways enforce the same protections or are evaluated separately.
 
-### 10.4. Replay của wrapped DEK và metadata
+### 10.4. Replay of Wrapped DEKs and Metadata
 
-Một attacker có thể sao chép **một envelope hợp lệ** từ object A sang object B. Nếu AEAD AAD không bind object/tenant, hệ thống có thể giải mã dữ liệu **đúng mật mã nhưng sai ngữ cảnh**.
+An attacker can copy **a valid envelope** from object A to object B. If AEAD AAD does not bind object/tenant, the system might decrypt data **cryptographically valid yet in the wrong context**.
 
-Bind **tenantId, objectId, format/version, key purpose** theo AAD/wrapping context và kiểm tra owner từ domain. Một bản sao record hợp lệ trong cùng object/time frame vẫn có thể là **rollback**; muốn chống rollback cần **monotonic version/transaction/anti-rollback state** đáng tin, không chỉ AEAD.
+Bind **tenantId, objectId, format/version, and key purpose** via AAD/wrapping context and check ownership at the domain layer. Copying a valid record within the same object/timeframe can still be a **rollback**; preventing rollback requires trusted **monotonic versions/transactions/anti-rollback state**, not AEAD alone.
 
-## 11. Chứng chỉ, CA, truststore và vòng đời mTLS
+## 11. Certificates, CAs, Truststores, and mTLS Lifecycle
 
-Một hệ thống secure channel vận hành lâu dài cần kế hoạch **provision, renewal, revoke, recovery và audit** cho chứng chỉ.
+A long-lived secure channel system needs plans for **provisioning, renewal, revocation, recovery, and auditing** of certificates.
 
-### 11.1. Lifecycle của server certificate
+### 11.1. Server Certificate Lifecycle
 
-1. Sinh private key theo policy, ưu tiên storage phù hợp.
-2. CSR/certificate issuance từ CA được duyệt.
-3. Kiểm tra SAN/identity, key usage/EKU và validity.
-4. Triển khai certificate chain và private key có quyền file/HSM phù hợp.
-5. Giám sát expiry và renew trước hạn.
-6. Hỗ trợ overlap giữa old/new certificate nếu chính sách cho phép.
-7. Khi lộ private key, thu hồi/distrust theo PKI và thay identity.
-8. Kiểm tra mọi client truststores/pins/CA bundles sau rotation.
+1. Generate the private key per policy, prioritizing appropriate storage.
+2. CSR/certificate issuance from an approved CA.
+3. Verify SAN/identity, key usage/EKU, and validity.
+4. Deploy certificate chain and private key with proper file/HSM permissions.
+5. Monitor expiry and renew ahead of expiration.
+6. Support overlap between old/new certificates if policy permits.
+7. Upon private key compromise, revoke/distrust per PKI and replace identity.
+8. Verify all client truststores/pins/CA bundles after rotation.
 
-### 11.2. Lifecycle của client certificate
+### 11.2. Client Certificate Lifecycle
 
-Với mTLS, **client private key** trở thành credential nhạy cảm. Không commit vào Git hoặc đưa vào image dùng chung. Nếu dùng PKCS12/PKCS11/OS keystore, phải bảo vệ password, file ACL, device identity và backups.
+With mTLS, the **client private key** becomes a sensitive credential. Do not commit it to Git or bake it into shared images. If using PKCS12/PKCS11/OS keystores, protect passwords, file ACLs, device identities, and backups.
 
-Một certificate có thể còn hợp lệ theo ngày nhưng principal tương ứng đã không còn được phép dùng key; server phải kiểm **policy hiện hành**, không chỉ “certificate verify OK”.
+A certificate may still be valid by date even though the corresponding principal is no longer authorized to use keys; the server must check **current policy**, not only "certificate verified OK".
 
-### 11.3. CRL/OCSP và điểm yếu vận hành
+### 11.3. CRL/OCSP and Operational Weaknesses
 
-Đối với PKI, **certificate revocation status** có thể được cung cấp bởi CRL/OCSP hoặc cơ chế khác. Nhưng việc client/server kiểm tra revocation **phụ thuộc implementation, cấu hình và khả năng truy cập dịch vụ trạng thái**. Không khẳng định rằng mọi TLS client mặc định kiểm OCSP và fail closed.
+In PKI, **certificate revocation status** may be provided by CRL/OCSP or other mechanisms. However, whether clients/servers check revocation **depends on implementation, configuration, and status-service reachability**. Do not claim every TLS client checks OCSP and fails closed by default.
 
-Trong hệ thống workload nội bộ, cert ngắn hạn, cấp phát tự động, thu hồi/quyền IAM và giám sát có thể bổ trợ cho revocation. Đánh giá theo threat model và chính sách CA, không áp một câu “đã dùng mTLS thì revocation tự động”.
+In internal workload systems, short-lived certificates, automated issuance, IAM/permission revocation, and monitoring can complement revocation. Evaluate against the threat model and CA policy rather than assuming "mTLS means automatic revocation".
 
-### 11.4. Certificate pinning cần phương án thay thế
+### 11.4. Certificate Pinning Needs a Rotation Plan
 
-Pinning public key/certificate có thể giảm phụ thuộc CA rộng, nhưng nếu chỉ pin đúng một certificate sắp hết hạn và không có kênh thay đổi đáng tin, key distribution có thể bị **ngừng hoàn toàn** khi renew.
+Pinning a public key/certificate can reduce broad CA reliance, but pinning only a single expiring certificate without a trusted update channel can cause a **complete outage** of key distribution upon renewal.
 
-Nên xác định:
+Define:
 
-- Pin nội dung gì: SPKI key fingerprint hay certificate, theo chính sách.
-- Có backup pin/rotation overlap và rollback được kiểm soát không.
-- Phân phối cập nhật pin qua cơ chế nào?
-- Phải làm gì khi khóa pin bị compromise?
-- Chứng chỉ được cấp đúng tên endpoint/identity hay chỉ khớp hash?
+- What is pinned: SPKI key fingerprint or certificate, per policy.
+- Whether backup pins/rotation overlap and controlled rollback exist.
+- How pin updates are distributed.
+- What to do if a pinned key is compromised.
+- Whether the certificate is issued for the exact endpoint/identity or only matches a hash.
 
-Không tự xem pinning là bắt buộc với mọi service nếu truststore/mTLS và policy đã đáp ứng risk model.
+Do not treat pinning as mandatory for every service if truststores/mTLS and policies already satisfy the risk model.
 
-## 12. Java 17: HTTPS/mTLS client với truststore và keystore có kiểm soát
+## 12. Java 17: HTTPS/mTLS Client with Controlled Truststore and Keystore
 
-Ví dụ Java sau minh họa cách một **key-management client** có thể thiết lập HTTPS/mTLS tới một endpoint **đã biết trước**, dùng **client certificate** và **truststore riêng** thay vì tắt certificate validation.
+The following Java example illustrates how a **key-management client** establishes HTTPS/mTLS to a **pre-known endpoint**, using a **client certificate** and a **dedicated truststore** instead of disabling certificate validation.
 
-**Đây là demo cấu hình secure channel**, không phải SDK của một KMS cụ thể và **không đọc/truyền raw DEK**. Request demo là GET tới một endpoint **metadata** trả response body bị bỏ qua. Khi áp dụng cho API cấp key thật, cần thêm request/response model, workload authorization, data-key handling, audit và kiểm tra provider contract.
+**This is a secure-channel configuration demo**, not a specific KMS SDK, and **does not read/transmit raw DEKs**. The demo request is a GET to a **metadata** endpoint whose response body is discarded. When adapting to real key-issuing APIs, add request/response models, workload authorization, data-key handling, auditing, and provider-contract checks.
 
-### 12.1. Điều kiện chuẩn bị
+### 12.1. Prerequisites
 
-- JDK **17+** có TLS 1.3, `java.net.http.HttpClient` và PKCS12 provider tương thích.
-- Một client keystore `client-identity.p12` chứa **private key + certificate chain** được CA nội bộ cấp đúng policy.
-- Một truststore `trusted-kms-ca.p12` chứa **CA/trust anchors** để xác thực server.
-- Endpoint ví dụ `https://kms.example.internal:8443/v1/key-metadata` có certificate SAN khớp hostname và server yêu cầu/cho phép client auth theo cấu hình.
-- Chứng chỉ và passwords là **dữ liệu thực phải giữ ngoài source/CLI arguments/logs**.
+- **JDK 17+** with TLS 1.3, `java.net.http.HttpClient`, and a compatible PKCS12 provider.
+- A client keystore `client-identity.p12` containing **private key + certificate chain** issued by the internal CA per policy.
+- A truststore `trusted-kms-ca.p12` containing **CAs/trust anchors** to authenticate the server.
+- An example endpoint `https://kms.example.internal:8443/v1/key-metadata` with a certificate SAN matching the hostname, and the server configured to require/allow client auth.
+- Certificates and passwords are **real operational artifacts to keep outside source/CLI arguments/logs**.
 
 ### 12.2. Source: `SecureChannelMtlsClientDemo.java`
 
@@ -619,7 +619,7 @@ public final class SecureChannelMtlsClientDemo {
             HttpRequest request = HttpRequest.newBuilder(endpoint)
                 .timeout(Duration.ofSeconds(10))
                 .header("Accept", "application/json")
-                .GET() // Demo chỉ yêu cầu metadata, không lấy raw DEK.
+                .GET() // Demo requests metadata only, not raw DEK.
                 .build();
 
             HttpResponse<Void> response = client.send(
@@ -627,7 +627,7 @@ public final class SecureChannelMtlsClientDemo {
             );
             System.out.println(
                 "HTTPS status: " + response.statusCode()
-            ); // Không ghi response body/secret.
+            ); // Do not log response body/secrets.
         } finally {
             if (clientPassword != null) {
                 Arrays.fill(clientPassword, '\0');
@@ -640,38 +640,38 @@ public final class SecureChannelMtlsClientDemo {
 }
 ```
 
-**Lưu ý Java 17:** `HttpClient` chưa triển khai `AutoCloseable` trong JDK 17, nên ví dụ tạo client thông thường, không đặt nó trong `try-with-resources`. Truststore/certificate của demo phải do bộ phận có thẩm quyền cung cấp; kênh tới host chưa tồn tại sẽ không thể kết nối thành công.
+**Java 17 note:** `HttpClient` does not implement `AutoCloseable` in JDK 17, so the example constructs the client normally rather than inside `try-with-resources`. Demo truststores/certificates must be supplied by an authorized party; connecting to a non-existent host will fail.
 
-Ví dụ sử dụng placeholder path/host:
+Example invocation with placeholder paths/host:
 
 ```bash
 javac SecureChannelMtlsClientDemo.java
 
-# Chỉ chạy với endpoint/certificates thực sự được phê duyệt.
+# Run only with genuinely approved endpoints/certificates.
 java SecureChannelMtlsClientDemo \
   https://kms.example.internal:8443/v1/key-metadata \
   /secure/client-identity.p12 \
   /secure/trusted-kms-ca.p12
 ```
 
-**Điều demo chưa chứng minh:** server có thể yêu cầu mTLS và map certificate tới principal, hoặc có thể không; client có keystore **không đủ để khẳng định server đã yêu cầu/xác thực client certificate**. Phải kiểm tra server configuration, key manager, TLS handshake/session và server-side auth logs.
+**What the demo does not prove:** the server may or may not require mTLS and map the certificate to a principal; the client holding a keystore **is not sufficient to confirm the server actually required/verified the client certificate**. Check server configuration, key managers, TLS handshake/session, and server-side auth logs.
 
-### 12.3. Các kiểm soát cần thiết khi production hóa
+### 12.3. Controls Required for Production Readiness
 
-1. Không dùng `TrustManager` chấp nhận mọi certificate hoặc bỏ hostname verification.
-2. Chỉ dùng HTTPS tới **endpoint allowlist**; cấu hình host/port theo môi trường và kiểm soát change.
-3. Cân nhắc **TLS version/cipher policy** theo provider; không hardcode TLS 1.3 nếu bên đích chưa hỗ trợ mà không có phương án đã duyệt.
-4. Bảo vệ **client private key** trong keystore/HSM và passwords qua secret delivery.
-5. Không log response chứa raw DEK/HMAC/private key; tránh URL query có bearer tokens.
-6. Thêm **IAM/business authorization** và request schema validation trước mọi key operation.
-7. Thêm certificate renewal/revocation, retries có giới hạn, timeouts, circuit breakers và audit.
-8. Không tự retry các key mutations không idempotent nếu chưa có **idempotency key** được server hỗ trợ.
-9. Xác nhận service proxy/mTLS chain nếu deployment có gateway.
-10. Không coi `200 OK` là bằng chứng nhận **đúng key material đúng tenant**; phải kiểm tra response, key version và context.
+1. Never use a `TrustManager` accepting all certificates or disable hostname verification.
+2. Allow HTTPS only to an **endpoint allowlist**; configure hosts/ports per environment under change control.
+3. Align **TLS version/cipher policy** with the provider; do not hardcode TLS 1.3 if the target does not support it without an approved plan.
+4. Protect **client private keys** in keystores/HSMs and passwords via secret delivery.
+5. Never log responses containing raw DEKs/HMACs/private keys; avoid bearer tokens in URL queries.
+6. Add **IAM/business authorization** and request schema validation before every key operation.
+7. Add certificate renewal/revocation, bounded retries, timeouts, circuit breakers, and auditing.
+8. Never automatically retry non-idempotent key mutations without a server-supported **idempotency key**.
+9. Verify service proxy/mTLS chains if deployments use gateways.
+10. Do not treat `200 OK` as proof of receiving **the right key material for the right tenant**; verify response, key version, and context.
 
-## 13. Java 17: preflight policy kiểm tra key distribution request
+## 13. Java 17: Preflight Policy Check for Key Distribution Requests
 
-Một bài học quan trọng là **transport security không thay authorization**. Đoạn code sau chỉ minh họa **quyết định nghiệp vụ trước khi gọi KMS**, không thay thế xác thực TLS và không gửi secret:
+An important lesson is that **transport security does not replace authorization**. The snippet below illustrates only **business policy decisions prior to calling KMS**; it does not replace TLS authentication and transmits no secrets:
 
 ```java
 import java.util.Objects;
@@ -736,47 +736,47 @@ public final class KeyDistributionPolicyDemo {
 }
 ```
 
-**Giới hạn:** các `AuthenticatedWorkload` fields chỉ có giá trị nếu được tạo bởi **identity/authentication layer đáng tin**, không phải từ JSON do người dùng tự gửi. Code chỉ là decision sketch; production cần IAM/KMS policies, approved key registry, audit, request freshness và object-level authorization.
+**Limitations:** `AuthenticatedWorkload` fields only hold value if constructed by a **trusted identity/authentication layer**, not from user-supplied JSON. The code is only a decision sketch; production requires IAM/KMS policies, an approved key registry, auditing, request freshness, and object-level authorization.
 
-## 14. Secrets delivery trong runtime và supply chain
+## 14. Secrets Delivery at Runtime and Supply Chain
 
-Một secure channel không giúp gì nếu **client private key hoặc cloud credential** đã bị hardcode trong source/JAR/container image.
+A secure channel does nothing if a **client private key or cloud credential** is already hardcoded in source/JAR/container images.
 
-### 14.1. Bootstrap không dùng static credential trong Git
+### 14.1. Bootstrap Without Static Credentials in Git
 
-- Ưu tiên **workload identity** từ orchestrator/cloud identity provider, hoặc short-lived credentials được cấp an toàn.
-- Nếu dùng **mTLS client certificate**, giữ private key trong OS keystore, HSM, protected volume hoặc secret store theo threat model.
-- Không commit private key, `client.p12`, PEM, keystore password, service-account JSON vào source.
-- Không cho CI PR builds từ nguồn không tin cậy truy cập production secret.
-- Thiết kế **renew/revoke** client credentials, tránh dùng một certificate chung cho nhiều workloads.
-- Có inventory và audit quyền đọc secret **ở cả secret manager lẫn nơi sử dụng**.
+- Prefer **workload identities** from orchestrators/cloud identity providers, or securely issued short-lived credentials.
+- If using **mTLS client certificates**, keep private keys in OS keystores, HSMs, protected volumes, or secret stores per threat model.
+- Never commit private keys, `client.p12`, PEMs, keystore passwords, or service-account JSONs into source.
+- Prevent untrusted CI PR builds from accessing production secrets.
+- Design **renewal/revocation** of client credentials; avoid sharing one certificate across multiple workloads.
+- Maintain inventory and audit secret-read permissions **at both the secret manager and consumers**.
 
-### 14.2. Environment variable và mounted secret
+### 14.2. Environment Variables and Mounted Secrets
 
-Có thể dùng secret manager để inject một credential vào process, nhưng:
+A secret manager can inject credentials into a process, yet:
 
-- Environment variables có thể lộ qua diagnostics, child processes, runtime dump.
-- Mounted files có thể lộ qua ACL sai, volume snapshots, backup hoặc process compromise.
-- **Secret manager trả plaintext** cho ứng dụng theo API thì ứng dụng vẫn là một điểm giữ secret.
-- Tách người có quyền đọc source khỏi người có quyền lấy production secret.
-- Nếu private signing/KEK non-exportable trong KMS/HSM, hạn chế để app nhận raw bytes không cần thiết.
+- Environment variables can leak via diagnostics, child processes, and runtime dumps.
+- Mounted files can leak via bad ACLs, volume snapshots, backups, or process compromises.
+- If a **secret manager returns plaintext** to the application via API, the application remains a secret custody point.
+- Separate individuals allowed to read source from those allowed to retrieve production secrets.
+- If signing private keys/KEKs are non-exportable in KMS/HSM, avoid letting the app receive raw bytes unnecessarily.
 
-### 14.3. Public certificate khác client private key
+### 14.3. Public Certificates Differ from Client Private Keys
 
-Một certificate công khai có thể được lưu trong repository khi có mục đích rõ; nhưng **private key tương ứng không nên nằm cùng artifact**. Truststore chứa CA/public certificates là trust configuration nhạy cảm về **integrity**, dù không phải secret về confidentiality.
+A public certificate can be stored in a repository when justified; however, **the corresponding private key must not reside in the same artifact**. A truststore containing CA/public certificates is **integrity-sensitive** trust configuration, even though not confidential.
 
-Thay nhầm truststore bằng trust-all để sửa lỗi staging là một hành động phá vỡ xác thực server, không phải biện pháp triển khai hợp lệ.
+Swapping a truststore for `trust-all` to fix a staging error breaks server authentication and is never a valid deployment practice.
 
-## 15. Phân phối khóa cho nhiều recipients và nhóm
+## 15. Distributing Keys to Multiple Recipients and Groups
 
-Một DEK có thể cần dùng bởi nhiều service/recipient. Không nên gửi raw DEK trong một broadcast channel rồi trông chờ mạng nội bộ là bí mật.
+A DEK may need to be used by multiple services/recipients. Never send a raw DEK over a broadcast channel relying on the internal network for confidentiality.
 
-### 15.1. Một DEK, nhiều wrapped copies
+### 15.1. One DEK, Multiple Wrapped Copies
 
 ```mermaid
 flowchart TD
-    D["DEK cho object A"] --> W1["Wrap cho service/recipient 1"]
-    D --> W2["Wrap cho service/recipient 2"]
+    D["DEK for object A"] --> W1["Wrap for service/recipient 1"]
+    D --> W2["Wrap for service/recipient 2"]
     W1 --> C1["Encrypted DEK for recipient 1"]
     W2 --> C2["Encrypted DEK for recipient 2"]
     C1 --> S1["Recipient 1 authenticate + unwrap"]
@@ -785,77 +785,77 @@ flowchart TD
     K -.-> W2
 ```
 
-Cách này có thể hữu ích, nhưng phải:
+This approach can be useful, provided you:
 
-- Xác minh public key hoặc wrapping KEK của **từng recipient**.
-- Ràng buộc tenant/object/purpose và tránh tráo encrypted DEKs giữa recipients.
-- Xác định **ai được phép phát thêm một wrapped copy**.
-- Quản lý revocation của recipient: đã nhận raw DEK có thể tiếp tục biết nó; chỉ xóa wrapped copy không làm người nhận quên secret.
-- Đánh giá chi phí re-encrypt khi loại bỏ quyền một recipient đã có plaintext DEK.
+- Verify the public key or wrapping KEK of **each recipient**.
+- Bind tenant/object/purpose and prevent swapping encrypted DEKs across recipients.
+- Define **who is authorized to issue an additional wrapped copy**.
+- Manage recipient revocation: anyone who already received the raw DEK can retain it; deleting their wrapped copy does not erase their memory of the secret.
+- Assess re-encryption costs when removing a recipient who already held the plaintext DEK.
 
-### 15.2. Key group rotation
+### 15.2. Key Group Rotation
 
-Trong nhóm nhiều recipients, thành viên rời nhóm là một vấn đề **quản trị bí mật đã biết**. Nếu một thành viên từng có DEK, việc thu hồi quyền KMS sau đó không xóa DEK đã nằm trong memory/backup của họ.
+In multi-recipient groups, member departure is a **known secret-governance problem**. If a member previously held the DEK, revoking KMS permissions later does not erase DEKs sitting in their memory/backups.
 
-Có thể cần **group key rotation, new DEKs và re-encryption** theo giao thức phù hợp. Không tự thiết kế một “group key protocol” bằng cách chia đều cùng AES key qua email/HTTP.
+You may need **group key rotation, new DEKs, and re-encryption** per an appropriate protocol. Never invent a "group key protocol" by emailing/HTTP-posting the same AES key around.
 
-## 16. Vận hành: timeout, retry, rate limit và availability
+## 16. Operations: Timeouts, Retries, Rate Limits, and Availability
 
-Kênh truyền an toàn nhưng không ổn định vẫn có thể làm hệ thống mất khả năng decrypt/issue keys.
+An encrypted yet unreliable channel can still cause the system to lose the ability to decrypt or issue keys.
 
-### 16.1. Fail closed nhưng vẫn có phương án DR
+### 16.1. Fail Closed While Maintaining a DR Plan
 
-Nếu KMS unreachable, certificate hết hạn hoặc truststore sai:
+If KMS is unreachable, a certificate expires, or a truststore is misconfigured:
 
-- Không fallback sang **HTTP plaintext**, bỏ certificate validation hoặc một KEK hardcoded.
-- Ghi **error code, correlation ID, endpoint identity, thời điểm, key reference** mà không log secret.
-- Dùng retry có giới hạn và backoff cho các hoạt động **an toàn để retry** theo contract.
-- Với key mutations, cần **idempotency/correlation** để tránh tạo key/grant hai lần.
-- Có kế hoạch HA/DR, multi-region key availability theo provider và retention.
-- Xác minh key policies và các chứng chỉ/certificate chains được phục hồi đúng.
-- Quy định cách thông báo incident khi access tới KMS bị gián đoạn.
+- Never fall back to **plaintext HTTP**, disabled certificate validation, or a hardcoded KEK.
+- Log **error code, correlation ID, endpoint identity, timestamp, and key reference** without logging secrets.
+- Use bounded retries and backoff for operations **safe to retry** per contract.
+- For key mutations, enforce **idempotency/correlation** to avoid creating duplicate keys/grants.
+- Maintain HA/DR plans and multi-region key availability per provider and retention rules.
+- Verify key policies and certificates/chains are restored properly.
+- Define incident notification procedures when KMS access is disrupted.
 
-### 16.2. Session caching và rotation
+### 16.2. Session Caching and Rotation
 
-TLS session resumption giúp giảm latency; key/ticket/PSK lifecycle có rủi ro riêng. Với workloads quan trọng:
+TLS session resumption reduces latency; session keys/tickets/PSKs introduce their own risks. For critical workloads:
 
-- Kiểm tra server trust và credential rotation vẫn có hiệu lực qua connection pools.
-- Không cho một session được giữ vô hạn khi identity/certificate/authorization đã bị thu hồi.
-- Đảm bảo credential revocation được enforce ở **application authorization**, không chỉ chờ TLS reconnect.
-- Với mTLS cert rotation, điều phối việc tạo connection mới và draining connection cũ.
-- Hạn chế giữ raw DEK trong cache lâu hơn chính sách cho phép.
+- Verify server trust and credential rotation still take effect across connection pools.
+- Do not let a session persist indefinitely once identity/certificate/authorization is revoked.
+- Ensure credential revocation is enforced at **application authorization**, not merely waiting for TLS reconnects.
+- During mTLS cert rotation, coordinate creating new connections and draining old ones.
+- Limit how long raw DEKs stay in cache per policy.
 
-### 16.3. Không dùng handshake success làm SLA duy nhất
+### 16.3. Do Not Use Handshake Success as the Sole SLA
 
-Cần quan sát:
+Monitor:
 
-- Handshake failure và certificate validation failure theo service/region.
-- Cert expiry, renewal failure, truststore drift.
+- Handshake failures and certificate validation failures by service/region.
+- Certificate expiry, renewal failures, and truststore drift.
 - mTLS client principal mapping errors.
-- KMS IAM denied/grant changes và request frequency.
-- End-to-end `GenerateDataKey/Unwrap/Sign` latency/error rate.
-- Anti-replay/idempotency conflicts và unexpected retries.
-- Key version/consumer mismatches sau rotation.
-- Audit correlation giữa ingress, broker và KMS.
+- KMS IAM denials/grant changes and request frequency.
+- End-to-end `GenerateDataKey/Unwrap/Sign` latency/error rates.
+- Anti-replay/idempotency conflicts and unexpected retries.
+- Key version/consumer mismatches after rotation.
+- Audit correlation across ingress, broker, and KMS.
 
-## 17. Kiểm toán secure channel và key distribution
+## 17. Auditing Secure Channels and Key Distribution
 
-Một audit có căn cứ cần kiểm tra **thiết kế kênh** và **vận hành trong kỳ**, không chỉ có một screenshot “HTTPS enabled”.
+A credible audit must examine both **channel design** and **operations during the period**, not just a screenshot saying "HTTPS enabled".
 
-| Mục kiểm tra | Evidence phù hợp | Giới hạn |
+| Audit item | Appropriate evidence | Limitations |
 | --- | --- | --- |
-| **TLS policy** | Config ingress/egress, active protocol/cipher checks, server-side enforcement | Một endpoint test không bao phủ mọi đường nội bộ |
-| **Hostname/CA validation** | Client truststore config, negative tests với cert sai/SAN mismatch | Browser padlock không chứng minh mọi application client đúng |
-| **mTLS** | Server require-client-cert config, issued cert identities, auth logs | Client có cert chưa chứng minh server thực sự yêu cầu mTLS |
-| **Identity mapping** | Cert SAN/SPIFFE or token → principal → IAM grants | Cert hợp lệ chưa đủ kiểm tenant/object policy |
-| **Key API** | Provider key policy, operation logs, exact key/version | KMS success chưa chứng minh data-level authorization |
-| **Secret exposure** | Source/artifact scans, ingress/body log config, runtime redaction | Scanner không bao phủ mọi snapshot/copy |
-| **Rotation** | Cert/key version transitions, deployment/consumer evidence | Đổi alias không tự migrate encrypted data |
-| **Revocation/incident** | Identity disable, trust updates, timelines, audit refs | Hủy key KMS không xóa bytes đã bị copy |
-| **DR/availability** | Failover/restoration tests với đúng key ring và certs | Backup file tồn tại không chứng minh decrypt được |
-| **Logging** | Correlation IDs, integrity/coverage/retention controls | Immutable log có thể vẫn thiếu sự kiện |
+| **TLS policy** | Ingress/egress configs, active protocol/cipher checks, server-side enforcement | Testing one endpoint does not cover every internal path |
+| **Hostname/CA validation** | Client truststore config, negative tests with bad certs/SAN mismatch | A browser padlock does not prove every application client is right |
+| **mTLS** | Server require-client-cert config, issued cert identities, auth logs | Client holding a cert does not prove server actually requires mTLS |
+| **Identity mapping** | Cert SAN/SPIFFE or token → principal → IAM grants | Valid cert is insufficient for tenant/object policy |
+| **Key API** | Provider key policies, operation logs, exact keys/versions | KMS success does not prove data-level authorization |
+| **Secret exposure** | Source/artifact scans, ingress/body logging config, runtime redaction | Scanners do not cover every snapshot/copy |
+| **Rotation** | Cert/key version transitions, deployment/consumer evidence | Changing an alias does not automatically migrate encrypted data |
+| **Revocation/incident** | Disabled identities, trust updates, timelines, audit refs | Destroying a KMS key does not erase copied bytes |
+| **DR/availability** | Failover/restoration tests with exact key rings and certs | Backup file existence does not prove decryptability |
+| **Logging** | Correlation IDs, integrity/coverage/retention controls | Immutable logs may still miss events |
 
-### 17.1. Ví dụ event an toàn
+### 17.1. Safe Event Example
 
 ```yaml
 event: key.distribution.request
@@ -875,30 +875,30 @@ result: "success"
 secretMaterialLogged: false
 ```
 
-Đây là **schema minh họa**, không phải event format tự động của TLS/KMS. Tuyệt đối không log **private key, DEK, KEK, raw HMAC secret, authorization bearer token, plaintext, TLS traffic secrets, keylog file hoặc keystore password**.
+This is an **illustrative schema**, not an automatic event format of TLS/KMS. Never log **private keys, DEKs, KEKs, raw HMAC secrets, authorization bearer tokens, plaintext, TLS traffic secrets, keylog files, or keystore passwords**.
 
-### 17.2. Audit log không chứng minh mọi hop đã an toàn
+### 17.2. Audit Logs Do Not Prove Every Hop Was Safe
 
-KMS audit có thể ghi “Decrypt success”, nhưng không cho biết một proxy trước đó **đã log toàn bộ response chứa DEK**. Ngược lại, mTLS metrics có thể ghi “handshake success” nhưng không chứng minh caller có quyền đọc dữ liệu của tenant.
+KMS audit logs may record "Decrypt success", yet cannot tell if an upstream proxy **logged the entire response containing the DEK**. Conversely, mTLS metrics may record "handshake success" without proving the caller had permission to read the tenant's data.
 
-Cần trace **identity + channel termination + business authorization + key operation + runtime secret handling**, với scope và độ phủ đã kiểm tra.
+Trace **identity + channel termination + business authorization + key operation + runtime secret handling**, with verified scope and coverage.
 
-## 18. Case study: phân phối DEK trong hệ thống hóa đơn đa tenant
+## 18. Case Study: Distributing DEKs in a Multi-Tenant Invoice System
 
-### 18.1. Bối cảnh
+### 18.1. Context
 
-Một hệ thống `invoice-platform` có:
+An `invoice-platform` system has:
 
-- `invoice-writer` tạo hóa đơn, dùng AES-256-GCM DEK.
-- `invoice-reader` giải mã hóa đơn khi user có quyền.
-- `crypto-broker` điều phối thao tác KMS.
-- `KMS` giữ KEK và cấp/unwrap DEKs.
-- `gateway/mesh` chuyển traffic nội bộ.
-- `backup-restore` phục hồi dữ liệu mã hóa.
+- `invoice-writer` creating invoices using AES-256-GCM DEKs.
+- `invoice-reader` decrypting invoices when users are authorized.
+- `crypto-broker` orchestrating KMS operations.
+- `KMS` holding KEKs and issuing/unwrapping DEKs.
+- `gateway/mesh` routing internal traffic.
+- `backup-restore` recovering encrypted data.
 
-Mục tiêu: **không lưu raw KEK trong source**, không cho reader của tenant A mở dữ liệu tenant B, và có khả năng đọc backup cũ sau rotation.
+Goal: **never store raw KEKs in source**, prevent tenant A readers from opening tenant B data, and retain readability of old backups after rotation.
 
-### 18.2. Thiết kế sai
+### 18.2. Flawed Design
 
 ```text
 invoice-writer --HTTP--> crypto-broker
@@ -906,23 +906,23 @@ invoice-writer --HTTP--> crypto-broker
     response = {plaintextDek: "...", wrappedDek: "..."}
 
 crypto-broker:
-    trust incoming tenantId/keyId without authentication
+    trusts incoming tenantId/keyId without authentication
     uses broad KMS Decrypt and GenerateDataKey grants
     logs response body for debugging
     allows redirect to fallback HTTP endpoint
 ```
 
-Rủi ro đồng thời:
+Compounding risks:
 
-1. **Nghe lén** raw DEK trên đường HTTP.
-2. **Giả mạo broker/KMS** do không xác thực endpoint.
-3. **Confused deputy**: caller yêu cầu key của tenant khác.
-4. **Broker logs** trở thành kho secret.
-5. **IAM quá rộng** khiến chiếm một service ảnh hưởng nhiều key.
-6. **Không có key version/purpose binding** cho archive và rotation.
-7. Fallback HTTP làm vô hiệu kiểm soát vận chuyển.
+1. **Eavesdropping** raw DEKs over HTTP.
+2. **Broker/KMS impersonation** due to missing endpoint authentication.
+3. **Confused deputy**: caller requests keys of other tenants.
+4. **Broker logs** become a secret store.
+5. **Overbroad IAM** makes one compromised service affect many keys.
+6. **No key version/purpose binding** for archives and rotation.
+7. HTTP fallback nullifies transport controls.
 
-### 18.3. Thiết kế cải thiện
+### 18.3. Improved Design
 
 ```mermaid
 flowchart TD
@@ -939,152 +939,152 @@ flowchart TD
     DR["Backup + restore tests"] -.-> S
 ```
 
-**Chi tiết kiểm soát:**
+**Control details:**
 
-1. Workload `invoice-writer` có danh tính đã xác thực; broker yêu cầu mTLS hoặc một client-authentication method tương đương được duyệt.
-2. Broker **kiểm identity từ TLS/session**, không chỉ từ header do caller đưa.
-3. Trusted registry giới hạn writer vào đúng KEK/purpose/tenant; IAM ở KMS giới hạn thêm.
-4. Nếu KMS trả plaintext DEK, response đi qua kênh có bảo vệ; proxy không log body và app xóa bản sao khi có thể.
-5. Writer lưu **wrapped DEK** và ciphertext/tag/nonce/AAD schema, không persist plaintext DEK.
-6. Reader được cấp `Unwrap` chỉ trong phạm vi cần thiết và kiểm **user → object/tenant** trước decrypt.
-7. Keys có ID/version, cryptoperiod, origin/custody và audit metadata.
-8. Backup giữ toàn envelope; restore drill dùng đúng KEK versions còn phải giữ.
-9. Chứng chỉ mTLS/KMS endpoints có expiry alerts và rotation policy.
-10. Khi compromise, nhóm vận hành phân biệt **lộ credential, raw DEK, KEK và lạm dụng API** để xử lý đúng.
+1. `invoice-writer` holds an authenticated identity; broker requires mTLS or an equivalent approved client-authentication method.
+2. Broker **extracts identity from TLS/session**, never solely from caller headers.
+3. Trusted registry constrains writer to exact KEK/purpose/tenant; KMS IAM constrains further.
+4. If KMS returns a plaintext DEK, the response travels over a protected channel; proxies do not log bodies and apps clear copies when possible.
+5. Writer stores **wrapped DEK** and ciphertext/tag/nonce/AAD schema, never persisting plaintext DEK.
+6. Reader is granted `Unwrap` only within required scope and checks **user → object/tenant** before decryption.
+7. Keys carry ID/version, cryptoperiod, origin/custody, and audit metadata.
+8. Backups retain full envelopes; restore drills use exact KEK versions that must be retained.
+9. mTLS/KMS endpoint certs have expiry alerts and rotation policies.
+10. Upon compromise, operators distinguish **credential exposure, raw DEK exposure, KEK exposure, and API abuse** to respond properly.
 
-### 18.4. Sự cố: mTLS certificate của broker bị lộ
+### 18.4. Incident: Broker's mTLS Certificate Is Compromised
 
-Nếu attacker lấy được client certificate private key:
+If an attacker steals the client certificate private key:
 
-- Một số API có thể **tin attacker là broker** nếu còn network access và cert hợp lệ.
-- Cần thu hồi/disable identity và grant liên quan, thay credential/cert, điều tra logs và sessions.
-- Giám sát KMS operations theo principal/timestamp; đánh giá tài liệu/kho dữ liệu đã truy cập.
-- Nếu attacker chỉ có cert mà không có quyền backend IAM bổ sung, mức ảnh hưởng có thể khác; **không tự đồng nhất certificate theft với raw KEK exfiltration**.
-- Key rotation có thể cần thiết tùy bằng chứng DEK/KEK/ciphertext đã lộ, không mặc định mọi key đã bị export.
+- Some APIs may **trust the attacker as the broker** if network access exists and the cert remains valid.
+- Revoke/disable the associated identity and grants, replace credentials/certs, and investigate logs and sessions.
+- Monitor KMS operations by principal/timestamp; assess accessed documents/datastores.
+- If the attacker only holds the cert without additional backend IAM rights, impact differs; **do not equate certificate theft with raw KEK exfiltration**.
+- Key rotation may be necessary depending on evidence of exposed DEKs/KEKs/ciphertexts, not assuming every key was exported.
 
-### 18.5. Sự cố: gateway ghi plaintext DEK vào access log
+### 18.5. Incident: Gateway Logs Plaintext DEK in Access Logs
 
-Dù upstream/downstream đều dùng TLS, nếu gateway terminate TLS và log body:
+Even if both upstream and downstream use TLS, if the gateway terminates TLS and logs the body:
 
-- **Secure channel đã không bảo vệ secret tại gateway sau termination**.
-- Phải ngừng logging, hạn chế/quarantine logs theo quy trình điều tra, xác định ai đã truy cập.
-- Đánh giá DEK nào bị lộ và dữ liệu nào liên quan; cân nhắc re-encrypt bằng DEK mới.
-- Không chỉ xóa log hoặc bật TLS 1.3 rồi tuyên bố dữ liệu cũ an toàn.
+- **The secure channel did not protect the secret at the gateway after termination**.
+- Stop logging immediately, restrict/quarantine logs per investigation procedure, and determine who accessed them.
+- Identify which DEKs were exposed and which data is affected; consider re-encrypting with new DEKs.
+- Never just delete the logs or enable TLS 1.3 and declare legacy data safe.
 
-## 19. Khi secure channel gặp lỗi hoặc bị compromise
+## 19. When the Secure Channel Fails or Is Compromised
 
-### 19.1. Các nhóm sự cố khác nhau
+### 19.1. Different Incident Categories
 
-| Sự cố | Điều có thể ảnh hưởng | Hành động |
+| Incident | Potential impact | Action |
 | --- | --- | --- |
-| **Server certificate expired** | Availability/handshake | Renew/trust update đúng quy trình, không trust-all |
-| **Wrong SAN/hostname** | Có nguy cơ MITM hoặc cấu hình sai endpoint | Fail closed, kiểm tra DNS/routing/cert issuance |
-| **Private client cert bị lộ** | Mạo danh workload qua mTLS | Revoke/replace identity, giảm quyền, kiểm logs |
-| **TLS traffic secret/session key lộ** | Phiên dữ liệu tương ứng có thể bị ảnh hưởng | Điều tra session/endpoint, rotate credentials theo phạm vi |
-| **Proxy log raw DEK** | DEK/ciphertext tương ứng có thể lộ | Bảo vệ logs, xác định cohort, re-encrypt khi cần |
-| **KMS IAM grant quá rộng** | Dùng khóa sai mục đích dù TLS hợp lệ | IAM remediation, audit principal/operations |
-| **KEK raw bytes bị export** | Wrapped DEKs dưới KEK có nguy cơ | Rotate, đánh giá rewrap/re-encrypt, copies/retention |
-| **Public-key registry bị tráo** | Recipient/verifier identity bị giả | Phục hồi trust, điều tra sử dụng, revoke/rollover |
-| **Replay key-generation request** | Key sprawl, quota, trạng thái sai | Idempotency/freshness, audit, server controls |
-| **KMS outage** | Không unwrap/khôi phục dữ liệu | HA/DR runbook, không bỏ TLS/IAM |
+| **Server certificate expired** | Availability/handshake failure | Renew/update trust via proper workflow, never trust-all |
+| **Wrong SAN/hostname** | MITM risk or misconfigured endpoint | Fail closed, check DNS/routing/cert issuance |
+| **Client private cert compromised** | Workload impersonation over mTLS | Revoke/replace identity, reduce privileges, check logs |
+| **TLS traffic secret/session key exposed** | Corresponding session data may be affected | Investigate session/endpoint, rotate credentials by scope |
+| **Proxy logged raw DEK** | Corresponding DEK/ciphertext may be exposed | Protect logs, identify cohort, re-encrypt if needed |
+| **Overbroad KMS IAM grant** | Key misuse despite valid TLS | IAM remediation, audit principal/operations |
+| **Raw KEK bytes exported** | Wrapped DEKs under KEK at risk | Rotate, assess rewrap/re-encrypt, copies/retention |
+| **Public-key registry tampered** | Recipient/verifier identity spoofed | Restore trust, investigate usage, revoke/rollover |
+| **Replayed key-generation request** | Key sprawl, quota, wrong state | Idempotency/freshness, audit, server controls |
+| **KMS outage** | Cannot unwrap/recover data | HA/DR runbook, never drop TLS/IAM |
 
-### 19.2. Hủy một key không chữa mọi vấn đề của channel
+### 19.2. Destroying One Key Does Not Fix Every Channel Problem
 
-- **Private signing key lộ**: hủy bản tại KMS không xóa bản attacker đã copy, cũng không tự vô hiệu chữ ký/JWT đã phát hành.
-- **KEK lộ**: rewrap DEK dưới KEK mới không làm DEK đã được attacker biết trở nên bí mật.
-- **DEK lộ**: có thể cần **re-encrypt dữ liệu bằng DEK mới**.
-- **Client identity lộ**: có thể cần revoke/grant changes và điều tra KMS API usage, dù raw material của KEK không xuất.
-- **TLS error do config**: cần sửa đúng trust/endpoint; không được downgrade sang HTTP.
+- **Private signing key exposed**: deleting it in KMS does not erase copies held by attackers, nor does it invalidate already-issued signatures/JWTs.
+- **KEK exposed**: rewrapping DEKs under a new KEK does not make a DEK already known to an attacker secret again.
+- **DEK exposed**: may require **re-encrypting data with a new DEK**.
+- **Client identity exposed**: may require revocation/grant changes and investigating KMS API usage, even if raw KEK material was never exported.
+- **TLS config error**: fix trust/endpoint properly; never downgrade to HTTP.
 
-## 20. Những hiểu nhầm thường gặp
+## 20. Common Misconceptions
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Có HTTPS là đủ để phân phối KEK.” | Cần đúng peer, IAM, endpoint custody, no leakage và wrapping policy. |
-| “Mạng nội bộ/VPN nên không cần TLS.” | Rủi ro insider, compromised host/proxy và lateral movement vẫn tồn tại. |
-| “TLS mã hóa nên proxy không bao giờ thấy DEK.” | Proxy **terminate TLS** có thể đọc response/plaintext. |
-| “Có client certificate là server chắc chắn bật mTLS.” | Server phải yêu cầu/xác thực cert và mapping identity. |
-| “mTLS cho phép service làm mọi key operation.” | Authorization theo key/purpose/tenant tách khỏi authentication. |
-| “Chỉ cần certificate chain hợp lệ, không cần hostname.” | Attacker có thể dùng cert hợp lệ cho domain khác. |
-| “Client có thể accept-all cert để chạy staging.” | Nếu lọt production, MITM có thể đánh cắp key/token. |
-| “TLS 1.3 luôn có PFS trong mọi mode/PSK.” | Security properties phụ thuộc key exchange/resumption mode và endpoint state. |
-| “TLS 1.3 0-RTT không thể replay.” | Early data có replay risk; không dùng tùy tiện cho key mutations. |
-| “TLS key exchange giống phân phối raw KEK.” | Session traffic keys không phải KEK/DEK nghiệp vụ. |
-| “Forward secrecy giúp dữ liệu đã lưu an toàn dù DEK lộ.” | PFS của channel không thay bảo vệ stored data keys. |
-| “Public key không bí mật nên nhận từ URL bất kỳ.” | Tính xác thực và trust binding vẫn bắt buộc. |
-| “KMS key ID là credential.” | ID là identifier; IAM mới quyết định quyền. |
-| “Key non-exportable nghĩa là không thể lạm dụng.” | `Decrypt/Sign` API có thể bị abuse bằng principal bị chiếm. |
-| “Bọc DEK rồi gửi HTTP là luôn ổn.” | Wrapped blob vẫn cần integrity/recipient binding; metadata và credential vẫn phải bảo vệ. |
-| “Dùng TLS là không cần AAD.” | TLS bảo vệ kênh; AAD ràng buộc ciphertext/wrapped DEK với context sau lưu/relay. |
-| “Thay key ID trong envelope là chuyển sang key mới.” | Rewrap/re-encrypt và authenticated metadata update mới là migration. |
-| “Certificate pinning là giải pháp bắt buộc cho mọi API.” | Có trade-off quản trị; phải có rollover/recovery plan. |
-| “CRL/OCSP luôn được mọi client kiểm tra mặc định.” | Revocation behavior phụ thuộc TLS stack/config/PKI policy. |
-| “KMS audit thấy success nghĩa là caller có quyền xem dữ liệu.” | KMS operation auth khác business object authorization. |
-| “Lỗi TLS thì fallback HTTP để không downtime.” | Làm mất confidentiality/authentication của kênh. |
-| “Đưa client private key vào Docker image vẫn an toàn do TLS.” | Secret tại rest/build artifact vẫn có thể bị copy. |
-| “Bật mTLS giữa pod và sidecar là đã E2E tới KMS.” | Có thể có proxy/hop termination khác. |
+| "HTTPS is enough to distribute KEKs." | Requires right peer, IAM, endpoint custody, no leakage, and wrapping policies. |
+| "Internal network/VPN means TLS is unnecessary." | Insider risks, compromised hosts/proxies, and lateral movement still exist. |
+| "TLS encrypts so proxies never see DEKs." | A proxy **terminating TLS** can read responses/plaintext. |
+| "Having a client certificate guarantees the server enables mTLS." | The server must require/verify the cert and map identity. |
+| "mTLS lets the service perform every key operation." | Authorization by key/purpose/tenant is separate from authentication. |
+| "A valid certificate chain is enough; hostname isn't needed." | An attacker can use a valid cert for a different domain. |
+| "Clients can accept-all certs just to run staging." | If it leaks to production, MITM can steal keys/tokens. |
+| "TLS 1.3 always has PFS in every mode/PSK." | Security properties depend on key exchange/resumption mode and endpoint state. |
+| "TLS 1.3 0-RTT cannot be replayed." | Early data carries replay risk; do not use casually for key mutations. |
+| "TLS key exchange is the same as distributing raw KEKs." | Session traffic keys are not business KEKs/DEKs. |
+| "Forward secrecy keeps stored data safe even if DEK leaks." | Channel PFS does not replace protecting stored data keys. |
+| "Public keys aren't secret so fetch from any URL." | Authenticity and trust binding remain mandatory. |
+| "KMS key ID is a credential." | ID is an identifier; IAM governs permissions. |
+| "Non-exportable keys cannot be abused." | `Decrypt/Sign` APIs can be abused by a compromised principal. |
+| "Wrapping a DEK and sending over HTTP is always fine." | Wrapped blobs still need integrity/recipient binding; metadata and credentials still need protection. |
+| "Using TLS removes the need for AAD." | TLS protects the channel; AAD binds ciphertext/wrapped DEK to context after storage/relay. |
+| "Changing key ID in the envelope switches to the new key." | Rewrap/re-encrypt and authenticated metadata updates constitute migration. |
+| "Certificate pinning is mandatory for all APIs." | Involves management trade-offs; requires a rollover/recovery plan. |
+| "CRL/OCSP is always checked by every client by default." | Revocation behavior depends on TLS stack/config/PKI policy. |
+| "KMS audit showing success means the caller is authorized to view data." | KMS operation auth differs from business object authorization. |
+| "On TLS errors, fall back to HTTP to avoid downtime." | Sacrifices channel confidentiality/authentication. |
+| "Baking client private keys into Docker images is safe due to TLS." | Secrets at rest/build artifacts can still be copied. |
+| "Enabling mTLS between pod and sidecar means E2E to KMS." | Other termination proxies/hops may exist. |
 
-## 21. Ma trận kiểm thử secure channel trong key distribution
+## 21. Secure Channel Test Matrix in Key Distribution
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected outcome |
 | --- | --- | --- |
-| **TLS trust** | Server certificate do CA không tin cậy ký | Client từ chối handshake. |
-| **SAN** | Certificate hợp lệ cho hostname khác | Client từ chối. |
-| **Expiry** | Chứng chỉ hết hạn | Fail closed; alert/renewal. |
-| **Downgrade** | Endpoint trả redirect sang HTTP | Không gửi secret/token trên HTTP. |
-| **mTLS** | Client thiếu cert khi server yêu cầu | Server từ chối. |
-| **Workload identity** | Client cert của service A gọi operation của B | Bị IAM/broker policy từ chối. |
-| **Wrong tenant** | Caller tenant A đòi wrapped DEK tenant B | Từ chối sau kiểm authenticated identity/ownership. |
-| **Wrong key purpose** | Sign key được dùng để Unwrap DEK | Từ chối theo key policy/API. |
-| **Unknown key ID** | Header chọn KMS resource không cho phép | Trusted registry từ chối, không thử keys khác. |
-| **Key wrapping** | Sửa một byte wrapped DEK | Authentication/unwrapping thất bại. |
-| **AAD binding** | Sửa tenant/object/version trong envelope | Từ chối integrity/context. |
-| **0-RTT** | Key mutation được gửi bằng early data | Server/gateway không chấp nhận theo policy. |
-| **Replay** | Gửi lại `GenerateKey` với same idempotency key | Không tạo tài nguyên ngoài contract. |
-| **Proxy logging** | Middleware log body chứa plaintext DEK | Chặn/redact; xử lý exposure. |
-| **Multiple hops** | Gateway→backend để HTTP unencrypted | Phát hiện, sửa policy hoặc risk review. |
-| **Certificate renewal** | Rotate CA/server/client cert | Kết nối tiếp tục với chain/identity hợp lệ, không trust-all. |
-| **Revocation** | Client identity bị thu hồi | Truy cập mới bị chặn theo policy, session dài hạn được xử lý. |
-| **KMS outage** | Provider/network unavailable | Fail closed, retries/DR theo thiết kế, không fallback secret hardcoded. |
-| **Key rotation** | KEK v2 mới, legacy data v1 còn giữ | Reader/restore dùng đúng version, writer chuyển new use. |
-| **Imported material** | KMS đã destroy nhưng bản gốc BYOK còn | Không tuyên bố mọi bản copy đã hủy. |
-| **Compromise** | Stolen service account có quyền Decrypt | Audit, revoke/grant change, assess data scope. |
-| **Public-key substitution** | JWKS/KEM public key không thuộc trusted issuer | Từ chối, không tin `kid`/URL tùy ý. |
-| **Secret scanning** | Client private key hardcoded trong JAR | Build/security review chặn. |
-| **Audit coverage** | TLS metrics OK nhưng KMS events bị thiếu | Điều tra log gap, không kết luận toàn bộ an toàn. |
-| **DR restore** | Backup ciphertext còn nhưng KMS region không truy cập | Controlled restore plan phải được kiểm thử. |
+| **TLS trust** | Server certificate signed by untrusted CA | Client rejects handshake. |
+| **SAN** | Valid certificate for a different hostname | Client rejects. |
+| **Expiry** | Expired certificate | Fail closed; alert/renew. |
+| **Downgrade** | Endpoint returns redirect to HTTP | Never send secret/token over HTTP. |
+| **mTLS** | Client lacks cert when server requires it | Server rejects. |
+| **Workload identity** | Service A's client cert calls B's operation | Rejected by IAM/broker policy. |
+| **Wrong tenant** | Tenant A caller demands tenant B wrapped DEK | Rejected after checking authenticated identity/ownership. |
+| **Wrong key purpose** | Signing key used to Unwrap DEK | Rejected per key policy/API. |
+| **Unknown key ID** | Header selects unauthorized KMS resource | Trusted registry rejects without trying other keys. |
+| **Key wrapping** | Flip one byte in wrapped DEK | Authentication/unwrapping fails. |
+| **AAD binding** | Modify tenant/object/version in envelope | Integrity/context rejection. |
+| **0-RTT** | Key mutation sent via early data | Server/gateway rejects per policy. |
+| **Replay** | Resend `GenerateKey` with same idempotency key | Does not create resources outside contract. |
+| **Proxy logging** | Middleware logs body containing plaintext DEK | Blocked/redacted; handle exposure. |
+| **Multiple hops** | Gateway→backend left as unencrypted HTTP | Detected, fix policy or review risk. |
+| **Certificate renewal** | Rotate CA/server/client cert | Connections continue with valid chain/identity, no trust-all. |
+| **Revocation** | Client identity revoked | New access blocked per policy, long-lived sessions handled. |
+| **KMS outage** | Provider/network unavailable | Fail closed, retries/DR per design, no hardcoded secret fallback. |
+| **Key rotation** | New KEK v2, legacy v1 data retained | Reader/restore use right version, writer switches to new use. |
+| **Imported material** | KMS destroyed while BYOK source copy remains | Do not claim all copies were destroyed. |
+| **Compromise** | Stolen service account with Decrypt permission | Audit, revoke/change grants, assess data scope. |
+| **Public-key substitution** | JWKS/KEM public key not from trusted issuer | Rejected, never trust arbitrary `kid`/URL. |
+| **Secret scanning** | Client private key hardcoded in JAR | Build/security review blocks. |
+| **Audit coverage** | TLS metrics OK while KMS events missing | Investigate log gap, do not conclude overall safety. |
+| **DR restore** | Backup ciphertext present while KMS region unreachable | Controlled restore plan must be tested. |
 
-## 22. Checklist production: secure channel cho phân phối và sử dụng khóa
+## 22. Production Checklist: Secure Channels for Key Distribution and Usage
 
-Trước khi đưa một workflow phân phối khóa vào production:
+Before moving a key-distribution workflow to production:
 
-1. **Tài sản:** raw DEK, KEK, private key, HMAC secret hay chỉ public key/key reference đang đi qua kênh?
-2. **Điểm cuối:** đã xác định tất cả clients, servers, gateways, meshes, proxies và những nơi TLS terminate?
-3. **Confidentiality:** mọi hop cần bảo vệ có TLS/mTLS hoặc cơ chế channel security được duyệt?
-4. **Peer authentication:** client xác minh server certificate chain, SAN, expiry và đúng endpoint/trust domain?
-5. **Client identity:** KMS/broker xác thực workload bằng mTLS/token/IAM phù hợp; không chỉ dựa vào IP?
-6. **Authorization:** service/tenant/object/purpose/operation được kiểm từ danh tính đã xác thực, không từ caller header tự khai?
-7. **Non-exportability:** KEK/private signing key có thể ở KMS/HSM mà không phải truyền raw bytes không?
-8. **Raw DEK:** nếu provider trả plaintext DEK, ứng dụng có giảm lifetime, chặn logging/cache/heap dumps và persist chỉ wrapped DEK?
-9. **Public key trust:** JWKS/certificates/KEM public keys được lấy từ nguồn tin cậy, chống substitution?
-10. **TLS policy:** version, cipher, key exchange, resumption modes và certificate algorithms được duyệt, không fallback insecure?
-11. **mTLS lifecycle:** client/server cert có owner, expiry alerts, renewal, revocation và identity mapping?
-12. **Bootstrap:** trust anchors/truststore/pins được cấp từ nguồn đáng tin, có kế hoạch rotation/recovery?
-13. **0-RTT/replay:** key mutations không chấp nhận early-data replay; có idempotency/freshness ở application?
-14. **KDF/key agreement:** nếu tự thiết kế key establishment, đã dùng giao thức được phân tích và identity/transcript binding?
-15. **Wrapping:** DEK được bảo vệ bằng scheme/provider phù hợp khi lưu/chuyển tiếp; có recipient/purpose/context binding?
-16. **Envelope:** key ID/version/wrapped DEK/nonce/tag/AAD được lưu đúng định dạng; không có raw KEK trong source?
-17. **Tenant isolation:** crypto broker không trở thành confused deputy khi nhiều services dùng chung KMS principal?
-18. **Proxy:** ingress/service mesh/sidecars có thể xem plaintext ở đâu; logs/traffic mirroring có được bảo vệ?
-19. **IAM:** key creation, distribution, `Decrypt/Unwrap/Sign/Destroy` có least privilege, role separation và audit?
-20. **Error handling:** certificate/identity/context failure phải fail closed; không trust-all hoặc chuyển sang HTTP?
-21. **Availability:** có timeouts, retries đúng semantics, quotas, HA/DR và incident runbook?
-22. **Backups:** key ID/version và wrapped DEK được giữ cùng ciphertext, legacy KMS keys còn phục vụ restore theo retention?
-23. **Rotation:** kế hoạch rotate certificates, workload credentials, KEKs/DEKs và client truststores có rollout/overlap hợp lý?
-24. **Compromise:** khi lộ client cert/token/DEK/KEK, có thể xác định affected principals, operations, data và key versions?
-25. **Audit:** log chính xác principal, peer identity, key ref, operation, policy, result, operation ID mà không log secret?
-26. **Evidence:** đã kiểm thử hostname mismatch, unknown CA, expired cert, wrong tenant, wrong key, tampering và replay?
-27. **Provider compatibility:** TLS/PKI features, KMS data-key responses và key-version semantics có được kiểm từ contract thật?
-28. **Destruction:** việc hủy key không gây mất khả năng đọc dữ liệu retention/DR và có final state evidence?
+1. **Assets:** Are raw DEKs, KEKs, private keys, HMAC secrets, or only public keys/key references traversing the channel?
+2. **Endpoints:** Have all clients, servers, gateways, meshes, proxies, and TLS termination points been mapped?
+3. **Confidentiality:** Does every hop needing protection have TLS/mTLS or an approved channel security mechanism?
+4. **Peer authentication:** Does the client verify server certificate chain, SAN, expiry, and exact endpoint/trust domain?
+5. **Client identity:** Does KMS/broker authenticate workloads via appropriate mTLS/tokens/IAM, never IP alone?
+6. **Authorization:** Are service/tenant/object/purpose/operation checked from authenticated identity, never caller-asserted headers?
+7. **Non-exportability:** Can KEKs/private signing keys stay inside KMS/HSM without transmitting raw bytes?
+8. **Raw DEKs:** If the provider returns plaintext DEKs, does the app minimize lifetime, block logging/caching/heap dumps, and persist only wrapped DEKs?
+9. **Public key trust:** Are JWKS/certificates/KEM public keys fetched from trusted sources against substitution?
+10. **TLS policy:** Are versions, ciphers, key exchanges, resumption modes, and certificate algorithms approved without insecure fallbacks?
+11. **mTLS lifecycle:** Do client/server certs have owners, expiry alerts, renewal, revocation, and identity mapping?
+12. **Bootstrap:** Are trust anchors/truststores/pins provisioned from trusted sources with rotation/recovery plans?
+13. **0-RTT/replay:** Do key mutations reject early-data replay, with application-level idempotency/freshness?
+14. **KDF/key agreement:** If designing custom key establishment, are analyzed protocols and identity/transcript bindings used?
+15. **Wrapping:** Are DEKs protected by appropriate schemes/providers at rest and in transit, with recipient/purpose/context binding?
+16. **Envelope:** Are key ID/version/wrapped DEK/nonce/tag/AAD stored properly, with no raw KEKs in source?
+17. **Tenant isolation:** Does the crypto broker avoid becoming a confused deputy when multiple services share a KMS principal?
+18. **Proxies:** Where can ingresses/service meshes/sidecars view plaintext; are logs/traffic mirroring protected?
+19. **IAM:** Do key creation, distribution, and `Decrypt/Unwrap/Sign/Destroy` enforce least privilege, role separation, and auditing?
+20. **Error handling:** Do certificate/identity/context failures fail closed, without `trust-all` or HTTP fallback?
+21. **Availability:** Are timeouts, semantically sound retries, quotas, HA/DR, and incident runbooks in place?
+22. **Backups:** Are key ID/version and wrapped DEKs kept alongside ciphertexts, with legacy KMS keys retained for restore per retention?
+23. **Rotation:** Do plans to rotate certificates, workload credentials, KEKs/DEKs, and client truststores have sensible rollout/overlap?
+24. **Compromise:** Upon exposure of client certs/tokens/DEKs/KEKs, can affected principals, operations, data, and key versions be identified?
+25. **Audit:** Are principal, peer identity, key ref, operation, policy, result, and operation ID logged accurately without secrets?
+26. **Evidence:** Have hostname mismatch, unknown CA, expired cert, wrong tenant, wrong key, tampering, and replay been tested?
+27. **Provider compatibility:** Are TLS/PKI features, KMS data-key responses, and key-version semantics verified against real contracts?
+28. **Destruction:** Does key destruction avoid losing access to retention/DR data and produce final-state evidence?
 
-**Ghi nhớ:** **Secure channel** trong phân phối khóa không chỉ có nghĩa là “dùng HTTPS”. Một giải pháp an toàn phải chứng minh **đúng hai endpoint đang giao tiếp, thông điệp không bị nghe lén hoặc sửa trên mỗi ranh giới đã chọn, danh tính workload được kiểm chứng và quyền dùng key được giới hạn chính xác**. TLS/mTLS bảo vệ **in transit**; **KMS/HSM, IAM, key wrapping, envelope encryption, AAD, backup/DR, rotation và audit** bảo vệ secret trong các giai đoạn khác. Không hardcode key, không tắt certificate validation để chữa lỗi kết nối và không giả định forward secrecy hay certificate hợp lệ có thể thay thế authorization. Khi kênh truyền, key custody và chính sách nghiệp vụ được kết nối đúng cách, DEK/KEK có thể được cấp phát hoặc sử dụng an toàn hơn mà không mở rộng không cần thiết phạm vi lộ vật liệu khóa.
+**Remember:** A **secure channel** in key distribution does not merely mean "using HTTPS". A secure solution must prove **the right two endpoints are communicating, messages cannot be sniffed or altered across each chosen boundary, workload identities are verified, and key usage permissions are strictly scoped**. TLS/mTLS protects **in transit**; **KMS/HSM, IAM, key wrapping, envelope encryption, AAD, backup/DR, rotation, and auditing** protect secrets during other stages. Never hardcode keys, never disable certificate validation to fix connection errors, and never assume forward secrecy or a valid certificate can replace authorization. When transport channels, key custody, and business policies are properly integrated, DEKs/KEKs can be provisioned or used more safely without unnecessarily expanding key material exposure.

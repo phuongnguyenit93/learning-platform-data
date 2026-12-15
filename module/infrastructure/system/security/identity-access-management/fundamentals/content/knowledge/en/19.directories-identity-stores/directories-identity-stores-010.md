@@ -1,274 +1,274 @@
 # Read replica
 
-## 1. Read replica có vai trò gì trong identity store?
+## 1. What role does a read replica play in an identity store?
 
-Read replica là một bản sao dữ liệu được duy trì từ một nguồn ghi hoặc luồng cập nhật để phục vụ truy vấn đọc. Trong IAM, replica có thể giúp chia tải tra cứu hồ sơ, nhóm, thuộc tính và các dữ kiện danh tính, đồng thời đưa điểm đọc đến gần ứng dụng hơn.
+A read replica is a data copy maintained from a write source or update stream to serve read queries. In IAM, replicas can help offload lookups for profiles, groups, attributes, and identity facts, while bringing read points closer to applications.
 
-Ví dụ, một doanh nghiệp có identity store trung tâm và nhiều ứng dụng cùng tra cứu thông tin người dùng. Nếu mọi truy vấn đều dồn vào một node, tải đọc có thể ảnh hưởng đến việc ghi thay đổi tài khoản hoặc membership. Một số truy vấn có thể chuyển sang replica, nhưng hệ thống phải biết truy vấn đó được phép dùng dữ liệu chậm tới mức nào.
+For example, an enterprise has a central identity store with multiple applications looking up user information. If all queries hit a single node, read load can impact writing account or membership changes. Some queries can be routed to replicas, yet the system must know how stale data a given query is allowed to use.
 
-Giả sử quản trị viên đã đình chỉ Lan ở nguồn ghi. Replica chưa áp dụng thay đổi nên vẫn trả `accountEnabled=true`. Nếu dịch vụ xác thực dùng kết quả đó như trạng thái hiện tại, Lan có thể tiếp tục vượt qua điều kiện mà quản trị viên vừa muốn chặn. Một tối ưu đọc đã trở thành vấn đề thu hồi truy cập.
+Suppose an administrator suspended Lan on the write source. The replica has not yet applied the change and still returns `accountEnabled=true`. If the authentication service uses that result as current state, Lan can continue passing a check the administrator just intended to block. A read optimization has become an access revocation problem.
 
-Vì vậy, câu hỏi quan trọng là: **lần đọc này cần bảo đảm nhất quán nào và node được chọn có đáp ứng được không?** Chỉ phân loại câu SQL là `SELECT` chưa trả lời được câu hỏi đó.
+Therefore, the critical question is: **which consistency guarantee does this read require, and can the selected node satisfy it?** Classifying a SQL statement merely as `SELECT` does not answer that question.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt replica với cache, backup và các loại điểm dự phòng.
-- Giải thích replication lag và rủi ro của dữ liệu danh tính cũ.
-- Chọn cách đọc cho hồ sơ hiển thị, kiểm tra bảo mật và luồng vừa ghi xong.
-- Hiểu giới hạn của synchronous replication, sticky routing và mốc tiến độ sao chép.
-- Đọc ví dụ Java chọn nguồn đọc theo contract nhất quán.
-- Thiết kế giám sát và kiểm chứng thu hồi quyền qua các điểm đọc.
+- Distinguish replicas from caches, backups, and other fallback points.
+- Explain replication lag and the risks of stale identity data.
+- Choose read strategies for profile display, security checks, and just-written flows.
+- Understand limits of synchronous replication, sticky routing, and replication progress positions.
+- Read a Java example routing read sources by consistency contract.
+- Design monitoring and verification of permission revocation across read points.
 
-Các topology, ngưỡng thời gian và mã nguồn trong bài là ví dụ giả định. Những đặc tính của PostgreSQL hoặc OpenLDAP được nêu với nguồn riêng; không áp đặt chúng lên mọi hệ quản trị.
+The topologies, time thresholds, and source code in this lesson are hypothetical examples. Properties of PostgreSQL or OpenLDAP are cited with separate sources; do not project them onto every database engine.
 
-## 2. Những khái niệm cần phân biệt
+## 2. Concepts to distinguish
 
-| Khái niệm | Mục đích chính | Điều không được mặc định |
+| Concept | Primary purpose | What must not be assumed |
 | --- | --- | --- |
-| Nguồn có thẩm quyền | Quyết định dữ kiện nào là chính thức trong một phạm vi | Luôn là cùng một máy chủ cho mọi thuộc tính |
-| Primary hoặc writer trong mô hình một nguồn ghi | Nhận ghi theo topology đã chọn | Mọi read trên primary luôn mới nếu vẫn dùng cache hoặc snapshot cũ |
-| Read replica | Phục vụ đọc từ dữ liệu được sao chép | Dữ liệu đã phản ánh mọi ghi mới nhất |
-| Standby đủ điều kiện failover | Có thể tiếp nhận vai trò phục vụ sau sự cố theo quy trình | Mọi replica đều được phép hoặc đủ điều kiện promotion |
-| Cache | Tái sử dụng kết quả hoặc đối tượng đã đọc | Có cùng cơ chế nhất quán với replication của database |
-| Backup | Phục hồi về trạng thái được lưu | Là điểm đọc trực tiếp hoặc không cần kiểm tra độ mới |
-| Read model riêng | Tối ưu dữ liệu cho một loại truy vấn | Giữ nguyên mọi trường và transaction boundary của nguồn |
+| Authoritative source | Decides which facts are official within a scope | Always the same server for every attribute |
+| Primary or writer in single-writer model | Accepts writes per chosen topology | Every read on primary is always fresh if using stale caches or snapshots |
+| Read replica | Serves reads from replicated data | Data already reflects every latest write |
+| Standby eligible for failover | Can take over service role after outage per procedure | Every replica is permitted or qualified for promotion |
+| Cache | Reuses previously read results or objects | Shares the same consistency mechanism as database replication |
+| Backup | Restores to a saved state | Is a direct read point or skips freshness checks |
+| Dedicated read model | Optimizes data for a query type | Preserves all fields and transaction boundaries of source |
 
-Một replica có thể đồng thời là standby, nhưng hai vai trò có điều kiện vận hành khác nhau. Một node dành cho báo cáo chậm hoặc có lọc dữ liệu có thể không phù hợp để thay writer của identity store.
+A replica can simultaneously be a standby, yet the two roles have different operational conditions. A node intended for slow reporting or filtered data may be unsuitable to replace the identity store's writer.
 
-Mô hình một primary trong bài là một trường hợp phổ biến để phân tích. Directory cũng có thể dùng nhiều provider nhận ghi. Với topology đó, cần hiểu thêm quy tắc xung đột, phạm vi thẩm quyền và tiến độ đồng bộ giữa các nguồn; không thể gọi tùy ý một node là “bản thật” cho mọi thay đổi.
+The single-primary model in this lesson is a common case for analysis. Directories may also use multiple providers accepting writes. With that topology, one must also understand conflict rules, authority scope, and sync progress across sources; one cannot arbitrarily call one node "the truth" for every change.
 
-## 3. Một topology đọc/ghi điển hình
+## 3. A typical read/write topology
 
 ```mermaid
 flowchart TD
-    M[Quản trị danh tính và provisioning] -->|ghi| P[Writer của identity store]
-    P -->|luồng sao chép| R1[Read replica 1]
-    P -->|luồng sao chép| R2[Read replica 2]
-    A[IdP hoặc ứng dụng] --> Q[Bộ chọn nguồn đọc theo yêu cầu nhất quán]
-    Q -->|đọc cần nguồn có thẩm quyền| P
-    Q -->|đọc đủ điều kiện dùng replica| R1
-    Q -->|đọc đủ điều kiện dùng replica| R2
-    Q --> H[Giám sát node, tiến độ và timeout]
+    M[Identity administration and provisioning] -->|writes| P[Identity store writer]
+    P -->|replication stream| R1[Read replica 1]
+    P -->|replication stream| R2[Read replica 2]
+    A[IdP or application] --> Q[Read-source router per consistency requirement]
+    Q -->|reads needing authoritative source| P
+    Q -->|reads eligible for replica| R1
+    Q -->|reads eligible for replica| R2
+    Q --> H[Node, progress, and timeout monitoring]
 ```
 
-Writer nhận các thay đổi như đình chỉ tài khoản, gỡ membership hoặc cập nhật thuộc tính. Replica nhận và áp dụng những thay đổi đó qua cơ chế của sản phẩm.
+The writer receives changes such as account suspension, membership removal, or attribute updates. Replicas receive and apply those changes through product mechanisms.
 
-Luồng sao chép thường có những mốc khác nhau:
+Replication pipelines typically have distinct milestones:
 
 ```text
-ghi được commit tại nguồn
-    -> dữ liệu thay đổi được gửi
-    -> replica nhận
-    -> replica lưu bền vững theo cấu hình
-    -> replica áp dụng
-    -> snapshot truy vấn mới nhìn thấy thay đổi
+write committed at source
+    -> change data sent
+    -> replica receives
+    -> replica durably stores per config
+    -> replica applies
+    -> new query snapshots see the change
 ```
 
-Không gộp “đã nhận” với “đã nhìn thấy trong query”. Nếu replica đã nhận log nhưng chưa áp dụng, truy vấn vẫn có thể trả trạng thái cũ. Một transaction đang giữ snapshot cũ cũng có thể chưa thấy ghi mới dù node đã áp dụng thêm dữ liệu.
+Do not conflate "received" with "visible in queries." If a replica received logs yet has not applied them, queries may still return old state. A transaction holding an old snapshot may also not see new writes even after the node applied further data.
 
-PostgreSQL mô tả hot standby là khả năng chạy truy vấn read-only trong khi ở chế độ standby hoặc recovery. Dữ liệu từ primary đến và được replay sau một khoảng trễ; thay đổi đã replay xuất hiện với các snapshot mới phù hợp. Vì vậy cùng truy vấn trên primary và standby có thể trả kết quả khác nhau. [Nguồn: PostgreSQL — Hot Standby](https://www.postgresql.org/docs/current/hot-standby.html).
+PostgreSQL describes hot standby as the ability to run read-only queries while in standby or recovery mode. Data arrives from the primary and is replayed after some delay; replayed changes appear to appropriately new snapshots. Hence the same query on primary and standby can return different results. [Source: PostgreSQL — Hot Standby](https://www.postgresql.org/docs/current/hot-standby.html).
 
-## 4. Lợi ích của replica và giới hạn thực tế
+## 4. Benefits of replicas and practical limits
 
-### 4.1. Chia tải đọc
+### 4.1. Offloading reads
 
-Các truy vấn hồ sơ, tìm kiếm người dùng hoặc báo cáo có thể chiếm nhiều CPU, I/O và connection. Chuyển những truy vấn phù hợp sang replica giúp giảm cạnh tranh với luồng ghi.
+Profile queries, user searches, or reports can consume significant CPU, I/O, and connections. Shifting eligible queries to replicas reduces contention with write flows.
 
-Tuy nhiên, thêm replica không làm mọi tài nguyên tăng tuyến tính. Nguồn vẫn phải phục vụ sao chép, replica vẫn phải áp dụng ghi và các thành phần như network, pool kết nối hoặc directory adapter có thể trở thành điểm nghẽn.
+However, adding replicas does not scale every resource linearly. The source still serves replication, replicas still apply writes, and components like networks, connection pools, or directory adapters can become bottlenecks.
 
-Một truy vấn lớn trên replica cũng có thể cạnh tranh tài nguyên với việc áp dụng thay đổi. Trong một số cơ chế standby, truy vấn còn có thể bị hủy khi xung đột với recovery. PostgreSQL mô tả rõ các xung đột có thể dẫn tới hủy query hoặc ngắt session trên hot standby. [Nguồn: PostgreSQL — Handling Query Conflicts](https://www.postgresql.org/docs/current/hot-standby.html#HOT-STANDBY-CONFLICT).
+A heavy query on a replica can also contend for resources with applying changes. In some standby mechanisms, queries can even be canceled when conflicting with recovery. PostgreSQL explicitly documents conflicts that can lead to query cancellation or session termination on hot standby. [Source: PostgreSQL — Handling Query Conflicts](https://www.postgresql.org/docs/current/hot-standby.html#HOT-STANDBY-CONFLICT).
 
-### 4.2. Đưa điểm đọc tới gần ứng dụng
+### 4.2. Bringing read points closer to applications
 
-Replica gần vùng triển khai có thể giảm thời gian mạng cho một lần tra cứu. Đổi lại, đường truyền sao chép giữa các vùng có thể làm tăng độ trễ cập nhật và tạo thêm trạng thái lỗi cần xử lý.
+A replica near a deployment region can cut network latency for a lookup. In exchange, cross-region replication links can raise update lag and add failure states to handle.
 
-Phản hồi nhanh không đồng nghĩa kết luận mới. Một replica trả trong 5 ms nhưng chậm một phút có thể không phù hợp cho quyết định đình chỉ tài khoản, dù tốt hơn về độ trễ HTTP.
+Fast response does not mean fresh conclusion. A replica answering in 5 ms while lagging one minute may be unfit for account suspension decisions, despite better HTTP latency.
 
-### 4.3. Tăng lựa chọn vận hành
+### 4.3. Increasing operational options
 
-Replica có thể hỗ trợ bảo trì hoặc một kế hoạch chuyển vai trò đã được thiết kế. Nhưng backup, failover và phục vụ read không tự thay thế nhau. Cần biết node nào được promotion, dữ liệu nào có nguy cơ chưa được sao chép và ứng dụng cập nhật routing bằng cách nào.
+Replicas can assist maintenance or a designed role-transition plan. Yet backups, failover, and read serving do not replace each other automatically. One must know which node is promoted, which data risks missing replication, and how applications update routing.
 
-Trong PostgreSQL, log shipping bất đồng bộ có cửa sổ mất những transaction chưa được chuyển tới standby khi primary bị mất nghiêm trọng. Điểm này ảnh hưởng trực tiếp tới việc lựa chọn standby sau sự cố. [Nguồn: PostgreSQL — Log-Shipping Standby Servers](https://www.postgresql.org/docs/current/warm-standby.html).
+In PostgreSQL, asynchronous log shipping has a window of losing transactions not yet shipped to standby during catastrophic primary loss. This directly affects standby selection after an incident. [Source: PostgreSQL — Log-Shipping Standby Servers](https://www.postgresql.org/docs/current/warm-standby.html).
 
-## 5. Replication lag có ý nghĩa bảo mật thế nào?
+## 5. What security significance does replication lag have?
 
-### 5.1. Ví dụ thu hồi tài khoản
+### 5.1. Account revocation example
 
 ```text
-09:00:00.000  Writer commit việc đình chỉ Lan.
-09:00:00.100  Replica vẫn trả trạng thái trước thay đổi.
-09:00:00.200  Một request dùng replica để kiểm tra Lan có hoạt động không.
-09:00:02.000  Replica áp dụng thay đổi đình chỉ.
+09:00:00.000  Writer commits Lan's suspension.
+09:00:00.100  Replica still returns pre-change state.
+09:00:00.200  A request uses replica to check if Lan is active.
+09:00:02.000  Replica applies suspension change.
 ```
 
-Nếu policy chấp nhận dữ liệu cũ ở mốc thứ ba, request có thể được cho qua trước khi thay đổi đến replica. Giá trị hai giây chỉ minh họa, không phải mức trễ cố định của một công nghệ.
+If policy accepts stale data at the third timestamp, the request can pass before the change reaches the replica. Two seconds is illustrative, not a fixed lag for any technology.
 
-### 5.2. Cấp quyền và thu hồi quyền có tác động khác nhau
+### 5.2. Granting vs. revoking permissions have different impacts
 
-| Thay đổi tại nguồn | Dữ liệu cũ có thể gây ra | Hệ quả trong IAM |
+| Source change | What stale data can cause | Consequence in IAM |
 | --- | --- | --- |
-| Thêm group cho phép | Replica chưa thấy group mới | Từ chối nhầm người vừa được cấp quyền |
-| Gỡ group cho phép | Replica vẫn thấy membership cũ | Tiếp tục cho phép ngoài thời gian mong muốn |
-| Thêm group hạn chế | Replica chưa thấy điều kiện hạn chế | Bỏ sót một ràng buộc hoặc explicit deny |
-| Đình chỉ tài khoản | Replica vẫn trả hoạt động | Vượt điều kiện chặn principal |
-| Thay credential | Replica còn dữ kiện cũ | Có thể chấp nhận phương tiện cũ hoặc từ chối phương tiện mới tùy thiết kế |
-| Thu hồi phiên hoặc token trong store | Replica chưa thấy thu hồi | Context truy cập cũ tiếp tục được chấp nhận |
+| Adding allowing group | Replica does not yet see new group | Wrongly denying someone just granted access |
+| Removing allowing group | Replica still sees old membership | Continuing to allow beyond intended time |
+| Adding restricting group | Replica does not yet see restriction | Missing a constraint or explicit deny |
+| Suspending account | Replica still returns active | Bypassing principal blocking condition |
+| Changing credential | Replica holds old fact | May accept old factor or reject new factor depending on design |
+| Revoking session or token in store | Replica does not yet see revocation | Old access context continues being accepted |
 
-Không nên nói dữ liệu cũ chỉ gây cấp thiếu nên luôn an toàn. Với thu hồi hoặc thuộc tính hạn chế, kết quả có thể là cấp thừa.
+One should not say stale data only causes under-provisioning and is therefore always safe. With revocations or restricting attributes, the result can be over-provisioning.
 
-### 5.3. Một luồng có tên “read” vẫn có thể cần ghi nguyên tử
+### 5.3. A flow named "read" may still need an atomic write
 
-Kiểm tra một mã dùng một lần, refresh token rotation, phát hiện reuse hoặc cập nhật bộ đếm thường cần thay đổi trạng thái có điều kiện. Đọc một replica rồi ghi writer ở bước sau có thể tạo race condition hoặc sử dụng trạng thái đã cũ.
+Checking a one-time code, refresh token rotation, reuse detection, or updating counters often requires conditional state transitions. Reading a replica and writing to the writer in a later step can create race conditions or use stale state.
 
-Một annotation `readOnly=true` hoặc endpoint HTTP GET không tự chứng minh luồng nghiệp vụ đủ điều kiện đọc replica. Phải nhìn vào bảo đảm cần giữ, kể cả việc kiểm tra và cập nhật có cần nằm trong một transaction hay không.
+A `readOnly=true` annotation or HTTP GET endpoint does not by itself prove a business flow qualifies for replica reads. One must inspect the invariants to maintain, including whether checking and updating must sit inside one transaction.
 
-## 6. Chọn bảo đảm nhất quán theo lần đọc
+## 6. Choosing consistency guarantees per read
 
-### 6.1. Những contract thường gặp
+### 6.1. Common contracts
 
-| Contract | Ý nghĩa mong muốn | Ví dụ dùng trong bài |
+| Contract | Desired meaning | Example use in this lesson |
 | --- | --- | --- |
-| Eventual read | Chấp nhận bản sao có thể chậm và sẽ hội tụ theo điều kiện của hệ thống | Hiển thị một nhãn hồ sơ không dùng để cấp quyền |
-| Bounded staleness | Có bảo đảm dữ kiện không cũ hơn giới hạn đã định nghĩa | Một tra cứu được policy cho phép trễ có giới hạn |
-| Read-your-writes | Lần đọc sau thấy ít nhất thay đổi vừa ghi trong luồng liên quan | Màn hình kiểm tra sau cập nhật membership |
-| Monotonic reads | Luồng không quay lại một trạng thái cũ hơn mốc đã thấy | Chuyển giữa nhiều replica mà vẫn giữ tiến độ tối thiểu |
-| Authoritative read | Dùng đường đọc của nguồn có thẩm quyền với contract thích hợp | Kiểm tra nhạy cảm về principal theo thiết kế |
+| Eventual read | Accepts replica may lag and will converge per system conditions | Displaying a profile label not used for granting permissions |
+| Bounded staleness | Guarantees facts are no older than a defined limit | A lookup whose policy permits bounded delay |
+| Read-your-writes | Subsequent read sees at least changes just written in related flow | Verification screen after updating membership |
+| Monotonic reads | Flow does not regress to a state older than already seen | Switching across replicas while maintaining minimum progress |
+| Authoritative read | Uses authoritative source read path per suitable contract | Sensitive principal checks by design |
 
-Đây là các mục tiêu cần được hiện thực hóa; đặt tên enum không tự cung cấp bảo đảm. Cũng không có một mức chung phù hợp cho mọi dữ kiện IAM.
+These are goals that must be realized; naming an enum does not supply the guarantee. Nor is there one universal level fit for every IAM fact.
 
-### 6.2. Không đánh đồng thời gian đọc với tuổi dữ liệu
+### 6.2. Do not equate read time with data age
 
-Ứng dụng nhận một response lúc 09:05 không có nghĩa bản sao đã theo kịp nguồn tới 09:05. Gắn `observedAt=now` vào hàng lấy từ replica chỉ ghi thời điểm đọc, không chứng minh lần đồng bộ gần nhất.
+An application receiving a response at 09:05 does not mean the replica caught up with the source to 09:05. Attaching `observedAt=now` to a row fetched from a replica records only the read timestamp, not proof of the latest synchronization.
 
-Một giới hạn “dữ liệu chậm không quá 5 giây” cần chứng cứ về tiến độ so với nguồn hoặc một cơ chế mà hệ thống thực sự bảo đảm. Heartbeat ứng dụng còn sống, thời gian query hoặc TTL cache không tự cung cấp chứng cứ đó.
+A limit of "data lagging at most 5 seconds" needs evidence of progress relative to the source or a mechanism the system actually guarantees. Application liveness heartbeats, query duration, or cache TTLs do not supply that evidence.
 
-Khi nguồn không phát sinh ghi, thời gian từ transaction replay cuối cùng có thể tăng dù replica đã theo kịp. Ngược lại, replica đang xử lý đều đặn một backlog lớn vẫn có thể phản hồi heartbeat tốt. Cần đọc đúng ý nghĩa chỉ số.
+When the source generates no writes, time since the last replayed transaction can climb even though the replica is caught up. Conversely, a replica steadily chewing through a huge backlog can still answer heartbeats cleanly. Metrics must be interpreted accurately.
 
-### 6.3. Phân loại workload IAM
+### 6.3. Classifying IAM workloads
 
-| Lần đọc | Cách lựa chọn trong thiết kế giả định | Lý do |
+| Read | Choice in hypothetical design | Reason |
 | --- | --- | --- |
-| Danh sách user cho màn hình thông tin | Có thể dùng replica theo contract hiển thị | Sai khác ngắn không được dùng làm quyết định quyền |
-| Hiển thị tên mới ngay sau cập nhật | Writer hoặc replica đã qua mốc ghi | Cần read-your-writes |
-| Kiểm tra tài khoản bị đình chỉ cho luồng nhạy cảm | Đường có bảo đảm đáp ứng yêu cầu thu hồi | Kết quả cũ có thể cấp thừa |
-| Đọc membership để cấp quyền quản trị | Nguồn đủ mới và dữ liệu đầy đủ theo policy | Không chỉ cần group tồn tại ở một replica |
-| Báo cáo phân tích đã được cho phép trễ | Replica hoặc read model riêng | Cần giới hạn tải và bảo vệ dữ liệu báo cáo |
-| Xác nhận kết quả thu hồi vừa thực hiện | Đọc qua mốc commit đã xác nhận và kiểm tra các điểm thực thi | Thành công ở nguồn chưa chứng minh mọi nơi đã áp dụng |
+| User list for info screen | May use replica per display contract | Brief discrepancies are not used for permission decisions |
+| Show new name immediately after update | Writer or replica past write position | Requires read-your-writes |
+| Check suspended account for sensitive flow | Path with guarantee meeting revocation requirements | Stale result can over-provision |
+| Read membership to grant admin rights | Sufficiently fresh source and complete data per policy | More needed than group existing on one replica |
+| Analytics report permitted to lag | Replica or dedicated read model | Need to bound load and protect report data |
+| Confirm outcome of just-executed revocation | Read past confirmed commit position and check enforcement points | Source success does not prove everywhere applied it |
 
-Ngay cả khi đọc writer, ứng dụng còn có thể dùng role từ token cũ hoặc cache policy cũ. Phải kiểm tra toàn bộ chuỗi tạo quyết định, không chỉ datasource của một truy vấn.
+Even when reading the writer, applications may still use roles from stale tokens or stale policy caches. The entire decision chain must be checked, not just one query's datasource.
 
-## 7. Read-your-writes và mốc tiến độ sao chép
+## 7. Read-your-writes and replication progress positions
 
-### 7.1. Gắn lần đọc với thay đổi đã commit
+### 7.1. Tying reads to committed changes
 
-Một luồng cập nhật có thể trả về mốc tiến độ sau khi ghi thành công:
-
-```text
-Writer commit thay đổi membership ở mốc K.
-Lần đọc sau yêu cầu dữ liệu nhìn thấy ít nhất tới K.
-
-Nếu replica đáp ứng:
-    đọc từ replica theo contract đã chứng minh.
-Nếu chưa đáp ứng trong thời gian chờ cho phép:
-    dùng đường có thẩm quyền hoặc báo chưa thể đáp ứng.
-```
-
-Mốc K phải đến từ nguồn được quản lý và có ngữ nghĩa liên quan tới commit. Một timestamp do browser đặt hoặc một counter không đi cùng transaction không đủ làm bằng chứng.
-
-Mốc tiến độ có thể là vị trí log, revision hoặc token nhất quán do sản phẩm cung cấp. Không so sánh trực tiếp hai con số từ hai nguồn, hai shard hoặc hai lịch sử phục hồi khác nhau nếu contract không cho phép.
-
-### 7.2. Mốc thấp nhất không đồng nghĩa đã thấy mọi thay đổi sau đó
-
-Nếu replica đã qua mốc K của việc cấp quyền lúc 09:00, điều đó chưa chứng minh nó đã thấy việc thu hồi lúc 09:01. Read-your-writes là bảo đảm tương đối với một thay đổi đã biết, không phải khẳng định replica luôn ở trạng thái mới nhất toàn hệ thống.
-
-Khi dùng lower bound để bảo vệ luồng nhạy cảm, cần biết lower bound đó được cập nhật từ đâu và có bao phủ sự kiện cần phản ánh không. Giữ mãi mốc cũ trong session không tạo ra khả năng thu hồi tức thời.
-
-### 7.3. Sticky routing có phạm vi tác dụng hữu hạn
-
-Sau khi ghi, hệ thống có thể giữ một luồng đọc trên writer trong một giai đoạn hoặc cho tới khi replica đủ điều kiện. Điều đó giúp đọc lại thay đổi của chính luồng đó.
-
-Tuy nhiên, quản trị viên có thể thu hồi quyền của Lan trong một luồng khác. Sticky routing của browser Lan không tự biết sự kiện này. Chỉ ngủ một khoảng cố định rồi quay lại replica cũng không bảo đảm dữ liệu đã tới khi mạng hoặc replay chậm bất thường.
-
-### 7.4. Phải kiểm tra đúng node và đúng snapshot
-
-Một lỗi triển khai:
+An update flow can return a progress position after a successful write:
 
 ```text
-Kiểm tra replica R1 đã qua K.
-Trả connection vào pool.
-Thực hiện truy vấn danh tính trên replica R2 chưa qua K.
+Writer commits membership change at position K.
+Subsequent read requires data visible at least through K.
+
+If replica satisfies:
+    read from replica per proven contract.
+If not satisfied within allowed wait budget:
+    use authoritative path or report inability to satisfy.
 ```
 
-Kết quả không còn bảo đảm đã kiểm tra. Adapter cần ràng buộc việc kiểm tra và đọc với cùng điểm phục vụ, cùng lịch sử dữ liệu và quy tắc snapshot phù hợp.
+Position K must come from a managed source and carry commit-related semantics. A browser-set timestamp or a counter detached from transactions is insufficient as evidence.
 
-Tương tự, transaction giữ snapshot trước K có thể không thấy thay đổi dù một chỉ số cấp node đã đi qua K. Việc chờ replay phải gắn với cách tạo snapshot đọc theo đặc tính của hệ quản trị.
+A progress position can be a log position, revision, or consistency token provided by the product. Do not directly compare numbers from two different sources, shards, or recovery histories unless the contract allows it.
 
-## 8. Synchronous replication không tự làm mọi replica nhất quán mạnh
+### 7.2. A minimum position does not mean every later change is visible
 
-Từ synchronous có thể chỉ các mức chờ khác nhau: chờ nhận, chờ ghi hoặc chờ áp dụng. Phải đọc đúng contract của sản phẩm và cấu hình.
+If a replica passed position K of a permission grant at 09:00, that does not prove it has seen the revocation at 09:01. Read-your-writes is a guarantee relative to a known change, not an assertion that the replica is always at the system's latest global state.
 
-Trong PostgreSQL, khi có synchronous standby được cấu hình, `synchronous_commit=on` chờ WAL được flush tại các standby đồng bộ tương ứng; `remote_apply` chờ commit được áp dụng để có thể nhìn thấy trong truy vấn trên các standby đó. Đây là khác biệt giữa độ bền dữ liệu và khả năng nhìn thấy khi đọc. [Nguồn: PostgreSQL — synchronous_commit](https://www.postgresql.org/docs/current/runtime-config-wal.html#GUC-SYNCHRONOUS-COMMIT).
+When using a lower bound to protect sensitive flows, know where that lower bound is updated from and whether it covers the event that must be reflected. Keeping an old position in a session forever does not yield immediate revocation.
 
-Không suy ra từ ví dụ đó rằng:
+### 7.3. Sticky routing has finite scope of effect
 
-- Mọi replica trong pool đều là synchronous standby đã xác nhận transaction.
-- Snapshot cũ đang mở sẽ tự được cập nhật.
-- Tất cả cache, token hoặc directory downstream cũng đã phản ánh thay đổi.
-- Một cấu hình có chữ synchronous luôn đáp ứng mọi yêu cầu thu hồi của ứng dụng.
+After writing, a system can pin a read flow to the writer for a period or until replicas qualify. That helps read back changes made by that same flow.
 
-Chờ replica đồng bộ cũng ảnh hưởng latency ghi và hành vi khi các node liên quan không sẵn sàng. Cần lựa chọn theo bảo đảm cần giữ và khả năng vận hành, không chỉ bật một tham số rồi kết luận kiến trúc đã nhất quán hoàn toàn.
+However, an administrator may revoke Lan's permissions in another flow. Sticky routing for Lan's browser does not automatically know about that event. Simply sleeping a fixed duration and returning to replicas also does not guarantee data arrived during abnormal network or replay delays.
 
-## 9. Read replica trong directory và identity projection
+### 7.4. Must verify the exact node and snapshot
 
-### 9.1. Replica có thể chỉ chứa một phần dữ liệu
-
-Không phải bản sao nào cũng chứa toàn bộ cây hoặc mọi thuộc tính. OpenLDAP syncrepl hỗ trợ consumer giữ bản sao một phần DIT; phạm vi có thể bị giới hạn bởi base, scope, filter, danh sách thuộc tính và quyền của tài khoản replication. Tài liệu cũng phân biệt provider và consumer thay vì giả định topology cố định một writer cho mọi trường hợp. [Nguồn: OpenLDAP 2.6 — Replication](https://www.openldap.org/doc/admin26/replication.html).
-
-Nếu replica chỉ có tên và email, không được dùng việc không thấy group membership để kết luận người dùng không thuộc nhóm nào. Nếu policy có nhóm hạn chế, sự thiếu dữ liệu còn có thể dẫn tới cấp quyền sai.
-
-Hợp đồng replica cần nêu:
-
-- Đối tượng và thuộc tính nào được sao chép?
-- Có bao gồm xóa, đổi tên và thay đổi membership không?
-- Thuộc tính tính toán có được phản ánh theo cách nào?
-- Dữ liệu nào chỉ có trên provider hoặc hệ thống khác?
-- Quyền đọc của service account có làm kết quả bị lược bớt không?
-
-### 9.2. Projection có thể thay đổi ranh giới nhất quán
-
-Một hệ thống xây read model từ sự kiện có thể cập nhật account trước, membership sau. Một lần đọc kết hợp hai bảng ở đích có thể nhận hai mốc nguồn khác nhau nếu pipeline không cung cấp snapshot nhất quán.
-
-Ví dụ:
+An implementation bug:
 
 ```text
-account status đã phản ánh thay đổi mới;
-group memberships vẫn ở bản cũ;
-policy mapping lấy từ một cache khác.
+Check replica R1 is past K.
+Return connection to pool.
+Execute identity query on replica R2 not yet past K.
 ```
 
-Không có một `user.updatedAt` duy nhất tự chứng minh cả ba phần đã đồng bộ. Cần tracking tiến độ đúng phạm vi và contract của phép kết hợp dữ kiện.
+The result no longer holds the checked guarantee. Adapters must bind the check and read to the same serving point, same data history, and appropriate snapshot rules.
 
-### 9.3. Đọc nguồn có thẩm quyền phải hiểu theo từng dữ kiện
+Similarly, a transaction holding a snapshot prior to K may not see changes even if a node-level metric passed K. Waiting for replay must tie into how read snapshots are created per database engine characteristics.
 
-Identity store của ứng dụng có thể là bản sao từ directory; directory lại nhận trạng thái nhân sự từ HR. Đọc primary database của ứng dụng chỉ tránh lag giữa primary đó với replica của nó, không xóa độ trễ từ HR đến ứng dụng.
+## 8. Synchronous replication does not automatically make every replica strongly consistent
 
-Khi đặt yêu cầu thu hồi, phải xác định nguồn bắt đầu sự kiện và các lớp trung gian. Một quyết định quan trọng không nên được mô tả “strong” chỉ vì câu SQL chạy trên writer của một bản sao downstream.
+The word synchronous can refer to different wait levels: waiting for receive, waiting for disk flush, or waiting for apply. One must read the exact product and configuration contract.
 
-## 10. Ví dụ Java: định tuyến lần đọc theo yêu cầu nhất quán
+In PostgreSQL, when synchronous standbys are configured, `synchronous_commit=on` waits for WAL to flush on corresponding synchronous standbys; `remote_apply` waits for commits to be applied so they become visible to queries on those standbys. That is the difference between durability and read visibility. [Source: PostgreSQL — synchronous_commit](https://www.postgresql.org/docs/current/runtime-config-wal.html#GUC-SYNCHRONOUS-COMMIT).
 
-### 10.1. Mô hình minh họa
+Do not infer from that example that:
 
-Ví dụ Java 17 trở lên dùng một identity store giả định có một journal được đánh số thứ tự trong cùng nguồn và cùng thế hệ lịch sử. Số `sequence` trong mã không phải cách biểu diễn PostgreSQL LSN; với sản phẩm thật phải dùng kiểu và phép so sánh do adapter hỗ trợ.
+- Every replica in the pool is a synchronous standby that confirmed the transaction.
+- Already-open old snapshots will update automatically.
+- All caches, tokens, or downstream directories also already reflect the change.
+- Any configuration containing the word synchronous always meets every application revocation requirement.
 
-Ba chế độ:
+Waiting for synchronous replicas also impacts write latency and behavior when involved nodes are unavailable. Choices must align with required guarantees and operational realities rather than flipping one setting and declaring the architecture completely consistent.
 
-- `AUTHORITATIVE`: dùng đường đọc có thẩm quyền theo contract.
-- `EVENTUAL`: cho phép đọc replica có thể chậm, dành cho luồng đã cho phép điều đó.
-- `AT_LEAST_POSITION`: kết quả phải bao phủ ít nhất một mốc được quản lý.
+## 9. Read replicas in directories and identity projections
 
-Chế độ được chọn từ policy phía server. Không cho client tự chuyển một kiểm tra bảo mật sang `EVENTUAL` bằng query parameter.
+### 9.1. A replica may hold only partial data
 
-### 10.2. Kiểu dữ liệu và contract adapter
+Not every copy holds the entire tree or every attribute. OpenLDAP syncrepl supports consumers holding partial DIT replicas; scope can be restricted by base, scope, filter, attribute list, and replication account permissions. The documentation also distinguishes provider and consumer instead of assuming a fixed single-writer topology for all cases. [Source: OpenLDAP 2.6 — Replication](https://www.openldap.org/doc/admin26/replication.html).
+
+If a replica has only names and emails, absence of group membership must not be used to conclude the user belongs to no groups. If policies use restricting groups, missing data can even lead to granting wrong permissions.
+
+A replica contract should state:
+
+- Which objects and attributes are replicated?
+- Are deletions, renames, and membership changes included?
+- How are computed attributes reflected?
+- Which data exists only on the provider or another system?
+- Do service account read permissions trim results?
+
+### 9.2. Projections can alter consistency boundaries
+
+A system building a read model from events might update accounts first and memberships later. A read joining two tables at the target could observe two different source positions if the pipeline does not provide consistent snapshots.
+
+For example:
+
+```text
+account status reflects the new change;
+group memberships remain on the old version;
+policy mappings come from a different cache.
+```
+
+No single `user.updatedAt` automatically proves all three parts are synchronized. Progress tracking of proper scope and contracts for combining facts are required.
+
+### 9.3. Authoritative reads must be understood per fact
+
+An application's identity store may be a copy from a directory; the directory in turn receives HR status from HR. Reading the application's primary database only avoids lag between that primary and its replicas, not the lag from HR to the application.
+
+When setting revocation requirements, identify the event's originating source and intermediate layers. A critical decision should not be labeled "strong" merely because SQL ran on the writer of a downstream copy.
+
+## 10. Java example: routing reads by consistency requirement
+
+### 10.1. Illustrative model
+
+The Java 17+ example uses a hypothetical identity store having a sequentially numbered journal within the same source and same history generation. The `sequence` number in code is not a representation of a PostgreSQL LSN; with real products, use types and comparisons supported by the adapter.
+
+Three modes:
+
+- `AUTHORITATIVE`: uses the authoritative read path per contract.
+- `EVENTUAL`: allows reading potentially lagging replicas, for flows that permit it.
+- `AT_LEAST_POSITION`: result must cover at least a managed position.
+
+The mode is selected by server-side policy. Do not let clients switch a security check to `EVENTUAL` via a query parameter.
+
+### 10.2. Data types and adapter contract
 
 ```java
 import java.time.Duration;
@@ -332,11 +332,11 @@ record IdentityRead(
 }
 
 interface IdentityReadPort {
-    // Phải trả dữ liệu theo contract của nguồn có thẩm quyền hiện tại.
+    // Must return data per current authoritative source contract.
     IdentityRead readAuthoritative(IdentityKey key);
 
-    // Optional.empty khi không có replica đáp ứng trong budget.
-    // Adapter phải gắn visibleThrough với chính dữ liệu/snapshot trả về.
+    // Optional.empty when no replica satisfies within budget.
+    // Adapter must bind visibleThrough to the exact data/snapshot returned.
     Optional<IdentityRead> readReplica(
             IdentityKey key,
             Optional<ReplicationPosition> minimum,
@@ -344,13 +344,13 @@ interface IdentityReadPort {
 }
 ```
 
-`visibleThrough` là cam kết của adapter rằng dữ liệu trả về bao phủ journal tới mốc đó trong phạm vi của snapshot. Nó không phải giá trị tùy ý lấy từ một health endpoint rồi đính kèm vào một query chạy ở nơi khác.
+`visibleThrough` is the adapter's commitment that returned data covers the journal through that position within the snapshot's scope. It is not an arbitrary value pulled from a health endpoint and attached to a query running elsewhere.
 
-`complete` nói snapshot có các dữ kiện thuộc contract của `IdentityView`, không phải toàn bộ dữ liệu danh tính của doanh nghiệp. Adapter phải phân biệt dữ liệu thật sự rỗng với dữ liệu bị lược vì thiếu quyền hoặc lỗi nạp.
+`complete` states the snapshot contains facts under `IdentityView`'s contract, not the entire enterprise's identity data. The adapter must distinguish genuinely empty data from data trimmed due to missing permissions or loading errors.
 
-Ví dụ chỉ minh họa đối tượng đã tồn tại. Kết quả không tìm thấy trong hệ thống thật cũng cần ngữ nghĩa nhất quán: replica chưa nhận một user mới không đủ chứng minh user không tồn tại tại nguồn.
+The example illustrates only existing objects. Not-found outcomes in real systems also need consistency semantics: a replica that has not received a new user does not prove the user does not exist at the source.
 
-### 10.3. Không hạ yêu cầu nhất quán khi replica chưa theo kịp
+### 10.3. Do not downgrade consistency requirements when replicas lag
 
 ```java
 final class ConsistentReadUnavailableException extends RuntimeException {
@@ -406,38 +406,38 @@ final class IdentityReadRouter {
 }
 ```
 
-Giới hạn 50 ms chỉ là lựa chọn minh họa của thời gian chờ replica, không phải thời gian thu hồi được bảo đảm. Adapter có thể trả ngay khi không có replica đủ điều kiện. Timeout tổng của request và kiểm soát tải phải được thiết kế riêng.
+The 50 ms limit is an illustrative replica wait time choice, not a guaranteed revocation time. Adapters may return immediately when no replica qualifies. Overall request timeouts and load control must be designed separately.
 
-Nếu đọc nguồn có thẩm quyền lỗi hoặc không đáp ứng mốc, ví dụ không tự trả dữ liệu cũ để làm luồng thành công. Tầng API cần xử lý trạng thái chưa thể đáp ứng phù hợp, không biến nó thành một kết luận người dùng chắc chắn không tồn tại hoặc có quyền.
+If reading the authoritative source fails or cannot meet the position, the example does not return stale data to make the flow succeed. The API layer must handle the unavailable state appropriately rather than turning it into a conclusion that the user definitely does not exist or has permissions.
 
-Các exception từ adapter trong ví dụ được để lan ra tầng xử lý lỗi; không có nhánh catch-all đổi lỗi thành đọc eventual. Muốn fallback cho một loại lỗi hạ tầng cụ thể phải giữ nguyên yêu cầu nhất quán và phân biệt nó với lỗi sai nguồn, sai context hoặc thiếu dữ kiện.
+Exceptions from the adapter in the example propagate to the error-handling layer; there is no catch-all branch downgrading failures to eventual reads. Falling back for a specific infrastructure error must preserve the consistency requirement and distinguish it from wrong source, wrong context, or missing facts.
 
-### 10.4. Những điều kiểu dữ liệu không tự bảo đảm
+### 10.4. What the data types do not guarantee by themselves
 
-`generation` giúp ví dụ từ chối so sánh hai lịch sử khác nhau. Sau failover, adapter cần biết mốc cũ còn có ý nghĩa không và cách ánh xạ hoặc xác nhận lại theo cơ chế thật. Không sửa chuỗi generation cho khớp chỉ để phép so sánh thành công.
+`generation` helps the example reject comparing two different histories. After failover, adapters must know whether old positions remain meaningful and how to remap or reconfirm under the real mechanism. Do not alter generation strings to match just to make comparisons succeed.
 
-Chế độ `AT_LEAST_POSITION` chỉ chứng minh lower bound đã yêu cầu. Một kết quả ở mốc cao hơn vẫn có thể chưa phản ánh một thu hồi xảy ra sau đó. Với hành động cần trạng thái có thẩm quyền hiện tại theo contract, phải chọn đường phù hợp từ đầu.
+`AT_LEAST_POSITION` only proves the requested lower bound. A result at a higher position might still not reflect a revocation that happened afterward. For actions requiring current authoritative state per contract, pick the right path from the start.
 
-`IdentityView` cũng chưa phải quyết định authorization. Bên dùng vẫn cần kiểm tra principal, loại hành động, tenant, tài nguyên, trạng thái credential hoặc session và policy liên quan. Việc đọc nhất quán một dữ kiện không làm mọi dữ kiện khác trong quyết định trở nên nhất quán.
+`IdentityView` is also not an authorization decision. Consumers still must check principal, action type, tenant, resource, credential or session state, and related policies. Consistently reading one fact does not make every other fact in the decision consistent.
 
-## 11. Giám sát replica: đo đúng ý nghĩa
+## 11. Monitoring replicas: measuring the right meaning
 
-### 11.1. Node còn sống khác với node đủ mới
+### 11.1. Alive node differs from sufficiently fresh node
 
-Replica có thể trả lời TCP, nhận query và vẫn chậm rất xa nguồn. Health check cho routing cần phân biệt ít nhất:
+A replica can answer TCP, accept queries, and still lag far behind the source. Health checks for routing must distinguish at least:
 
-- Kết nối và truy vấn có hoạt động không?
-- Node có đúng vai trò và đúng nguồn dữ liệu không?
-- Có đang bootstrap, recovery hoặc cần resync không?
-- Đã nhận tới đâu, đã áp dụng tới đâu?
-- Có đáp ứng mốc hoặc giới hạn cần cho loại lần đọc này không?
-- Chỉ số quan sát có còn đủ mới không?
+- Do connections and queries work?
+- Does the node have the right role and data source?
+- Is it bootstrapping, recovering, or needing resync?
+- How far has it received, and how far has it applied?
+- Does it meet the position or limit needed for this read type?
+- Are observation metrics themselves still sufficiently fresh?
 
-Không dùng một endpoint `/health=UP` duy nhất làm bằng chứng mọi lần đọc bảo mật được dùng replica.
+Do not use a single `/health=UP` endpoint as proof that all security reads may use replicas.
 
-### 11.2. Ví dụ quan sát PostgreSQL
+### 11.2. PostgreSQL observation example
 
-Một câu truy vấn quan sát read-only có thể là:
+A read-only observation query can be:
 
 ```sql
 SELECT
@@ -447,145 +447,145 @@ SELECT
     pg_last_xact_replay_timestamp() AS last_replayed_transaction_time;
 ```
 
-Các hàm trên phân biệt vị trí WAL đã nhận, đã replay và timestamp transaction replay cuối. Một số kết quả có thể là `NULL` tùy vai trò và trạng thái node; không chuyển `NULL` thành lag bằng không. Timestamp replay cuối không phải thời gian query vừa hoàn thành. [Nguồn: PostgreSQL — Recovery Information Functions](https://www.postgresql.org/docs/current/functions-admin.html#FUNCTIONS-RECOVERY-CONTROL).
+These functions distinguish WAL positions received, replayed, and the timestamp of the last replayed transaction. Some results can be `NULL` depending on node role and state; do not convert `NULL` into zero lag. The last replay timestamp is not when the query just completed. [Source: PostgreSQL — Recovery Information Functions](https://www.postgresql.org/docs/current/functions-admin.html#FUNCTIONS-RECOVERY-CONTROL).
 
-Nếu primary đang rảnh và không phát sinh transaction mới, thời gian từ transaction replay cuối tăng không nhất thiết là replica đang tụt lại. Cần kết hợp tiến độ nguồn và trạng thái đồng bộ; không chỉ lấy `now - lastReplayTime` rồi gọi đó là mọi loại replication lag.
+If the primary is idle and produces no new transactions, increasing time since the last replayed transaction does not necessarily mean the replica is falling behind. Source progress and sync status must be combined; do not simply compute `now - lastReplayTime` and call it all forms of replication lag.
 
-Truy vấn trên cũng không tạo bảo đảm read-your-writes cho một truy vấn danh tính chạy sau đó ở connection khác. Bằng chứng tiến độ phục vụ monitoring và bằng chứng cho snapshot đọc cần được sử dụng đúng phạm vi.
+The query above also creates no read-your-writes guarantee for a subsequent identity query on a different connection. Progress evidence for monitoring and evidence for read snapshots must be used within their proper scopes.
 
-### 11.3. Chỉ số gắn với yêu cầu IAM
+### 11.3. Metrics tied to IAM requirements
 
-| Nhóm chỉ số | Điều cần quan sát |
+| Metric group | What to observe |
 | --- | --- |
-| Replication | Khoảng cách nhận/áp dụng, nguồn và lịch sử đang theo |
-| Read routing | Bao nhiêu lần chọn replica, writer hoặc không đáp ứng được |
-| Freshness | Bao nhiêu lần đọc chưa đạt mốc hoặc vượt giới hạn policy |
-| Thu hồi | Thời gian từ sự kiện nguồn đến các điểm thực thi thuộc phạm vi |
-| Tải | Query latency, replay throughput, connection và tài nguyên |
-| Lỗi | Query bị hủy do recovery, timeout, replica mất kết nối |
-| Failover | Mất hoặc đổi mốc, pool chưa cập nhật, node cũ còn được gọi |
+| Replication | Receive/apply gap, source, and history being followed |
+| Read routing | How often replicas, writer, or unsatisfied reads occur |
+| Freshness | How often reads miss positions or exceed policy limits |
+| Revocation | Time from source event to enforcement points in scope |
+| Load | Query latency, replay throughput, connections, and resources |
+| Errors | Queries canceled by recovery, timeouts, disconnected replicas |
+| Failover | Lost or changed positions, stale pools, old node still called |
 
-Log nên ghi request ID, loại yêu cầu nhất quán, node được chọn và mốc cần so sánh ở mức phù hợp. Không ghi password hash, token hoặc toàn bộ hồ sơ chỉ để tìm hiểu lag.
+Logs should record request ID, consistency requirement type, chosen node, and compared positions at appropriate detail. Do not log password hashes, tokens, or entire profiles just to investigate lag.
 
-## 12. Fallback, failover và áp lực tải
+## 12. Fallback, failover, and load pressure
 
-### 12.1. Fallback sang writer phải có khả năng chịu tải
+### 12.1. Falling back to the writer must tolerate the load
 
-Khi nhiều replica không đáp ứng, mọi request dồn về writer có thể làm writer quá tải, ảnh hưởng cả việc thu hồi tài khoản. Cần tính capacity, giới hạn concurrency, timeout và khả năng từ chối có kiểm soát.
+When multiple replicas fail to qualify, all requests shifting to the writer can overload the writer, impacting account revocations as well. Capacity, concurrency limits, timeouts, and controlled rejection must be planned.
 
-Không khắc phục quá tải bằng việc tự hạ yêu cầu nhất quán của một kiểm tra bảo mật. Nếu không có đường đáp ứng contract, hệ thống cần báo chưa thể thực hiện hoặc áp dụng chế độ được thiết kế trước cho đúng loại hành động.
+Do not fix overload by lowering the consistency requirement of a security check. If no path satisfies the contract, the system must report inability to perform or apply a mode pre-designed for that exact action type.
 
-Replica dành cho báo cáo có thể có policy routing khác replica phục vụ IAM latency thấp. Một truy vấn báo cáo dài không nên tùy ý chiếm toàn bộ tài nguyên mà hệ thống cần để áp dụng thu hồi.
+Replicas dedicated to reporting may have different routing policies from replicas serving low-latency IAM. A long reporting query should not arbitrarily consume all resources needed to apply revocations.
 
-### 12.2. Failover có thể làm một thay đổi bảo mật đã xác nhận không còn trong dữ liệu
+### 12.2. Failover can cause a confirmed security change to vanish from data
 
-Trong một cấu hình bất đồng bộ, writer có thể đã xác nhận thu hồi nhưng standby chưa nhận hoặc áp dụng thay đổi đó trước sự cố. Nếu standby được promotion mà thiếu thay đổi, trạng thái sau failover có thể quay về trước thu hồi.
+In an asynchronous setup, the writer may have confirmed a revocation before a failure, yet the standby had not received or applied it. If the standby is promoted missing that change, post-failover state can regress to before the revocation.
 
-Đối với IAM, tác động không chỉ là mất một cập nhật hồ sơ. Nó có thể làm credential, session hoặc membership bị thu hồi xuất hiện như còn hợp lệ. Kế hoạch HA cần đánh giá loại dữ liệu này khi xác định RPO và điều kiện khôi phục phục vụ.
+For IAM, the impact is not just losing a profile update. It can make revoked credentials, sessions, or memberships appear valid again. HA plans must evaluate this data category when setting RPO and service-restoration conditions.
 
-Nếu có journal bảo mật bền vững hoặc nguồn trạng thái độc lập để đối soát, hệ thống cần quy trình dùng nó trước khi cho phép những hành động liên quan. Không tự giả định một revision lớn hơn ở node mới chứng minh đã giữ mọi thu hồi của lịch sử cũ.
+If a durable security journal or independent state source exists for reconciliation, the system needs a procedure to apply it before permitting related actions. Do not assume a higher revision on the new node proves it kept all revocations from the old history.
 
-### 12.3. Chuyển vai trò không chỉ là đổi một hostname
+### 12.3. Role transition is more than swapping a hostname
 
-Ứng dụng có thể giữ connection tới node cũ, DNS có thể chưa cập nhật và metadata của read pool có thể còn sai. Cần cơ chế nhận diện vai trò, tái thiết lập pool và fencing writer cũ theo kiến trúc của hệ thống.
+Applications may hold connections to the old node, DNS may not have updated, and read-pool metadata may remain stale. Role detection, pool re-establishment, and fencing of the old writer are needed per system architecture.
 
-Không để hai phía cùng nhận ghi ngoài topology dự kiến rồi gọi đó là tăng sẵn sàng. Vấn đề split-brain có thể tạo lịch sử danh tính xung đột mà một phép kiểm tra sequence đơn giản không giải quyết được.
+Do not let both sides accept writes outside intended topology and call it higher availability. Split-brain can create conflicting identity histories that a simple sequence check cannot resolve.
 
-### 12.4. Replica là thêm một bản sao dữ liệu cần bảo vệ
+### 12.4. A replica is another data copy that must be protected
 
-Replica có thể chứa credential verifier, thông tin cá nhân và group đặc quyền giống nguồn. Read-only không có nghĩa người đọc được phép xem mọi bảng hoặc file dữ liệu.
+Replicas may hold credential verifiers, personal data, and privileged groups identical to the source. Read-only does not mean readers are allowed to inspect every table or data file.
 
-Phân quyền tài khoản ứng dụng, quyền replication, mã hóa, bảo vệ backup và quyền quản trị node cần được quản lý theo nhiệm vụ. Không dùng tài khoản replication đặc quyền rộng làm tài khoản tra hồ sơ của ứng dụng.
+Application account permissions, replication permissions, encryption, backup protection, and node admin permissions must be managed by duty. Do not use a broad-privilege replication account as the application's profile lookup account.
 
-Với partial replica, cần biết giới hạn dữ liệu được sao chép và bảo đảm policy không đòi những trường đã bị loại. Với replica đầy đủ, giảm quyền query của service vẫn không làm dữ liệu trên đĩa tự biến mất khỏi phạm vi quản trị hạ tầng.
+For partial replicas, know the scope of replicated data and ensure policies do not demand excluded fields. For full replicas, restricting a service's query privileges still does not remove on-disk data from infrastructure administration scope.
 
-## 13. Các lỗi triển khai thường gặp
+## 13. Common implementation mistakes
 
-| Cách làm | Lỗi có thể xảy ra | Hướng thiết kế phù hợp hơn |
+| Practice | Possible error | Better design approach |
 | --- | --- | --- |
-| Mọi SELECT đi replica | Kiểm tra đình chỉ hoặc thu hồi dùng dữ liệu cũ | Chọn nguồn theo yêu cầu nghiệp vụ |
-| Node UP được xem là đủ mới | Replica còn sống nhưng đã tụt xa | Kiểm tra tiến độ và điều kiện eligibility |
-| Đợi một khoảng cố định sau write | Hết thời gian đợi nhưng replica vẫn chưa theo kịp | Dùng mốc hoặc đọc đường có thẩm quyền |
-| Kiểm tra R1, đọc R2 | Bảo đảm tiến độ không gắn với kết quả | Ràng buộc node và snapshot |
-| Tin rằng synchronous nghĩa là mọi node đã replay | Đọc replica không nằm trong tập xác nhận | Hiểu mức ack và routing cụ thể |
-| Gắn giờ đọc làm giờ đồng bộ | Tuổi dữ liệu bị báo sai | Theo dõi tiến độ nguồn và lineage |
-| Coi không tìm thấy ở replica là không tồn tại | User vừa tạo bị xử lý sai hoặc tạo trùng | Xử lý absence theo contract nhất quán |
-| Primary read nhưng dùng token group cũ | Quyết định vẫn bỏ sót thu hồi | Kiểm tra toàn bộ chuỗi dữ kiện |
-| So revision giữa hai lịch sử sau failover | Kết luận sai rằng đã thấy một thay đổi | Mốc có namespace và lịch sử so sánh hợp lệ |
-| Timeout chuyển sang stale allow | Sự cố hạ tầng tạo quyền truy cập mới | Giữ nguyên điều kiện bảo mật khi fallback |
+| All SELECTs go to replicas | Suspension or revocation checks use stale data | Select source by business requirement |
+| Node UP treated as sufficiently fresh | Replica is alive yet lags far behind | Check progress and eligibility conditions |
+| Waiting a fixed time after write | Wait expires while replica still lags | Use positions or read authoritative path |
+| Check R1, read R2 | Progress guarantee unbound from result | Bind node and snapshot |
+| Assume synchronous means every node replayed | Reading replica outside confirmation set | Understand exact ack levels and routing |
+| Stamp read time as sync time | Data age misreported | Track source progress and lineage |
+| Treat not-found on replica as non-existent | Newly created user mishandled or duplicated | Handle absence per consistency contract |
+| Primary read yet stale group token | Decision still misses revocation | Check entire fact chain |
+| Compare revisions across histories post-failover | Wrongly concludes a change was seen | Namespaced positions and valid comparison history |
+| Timeout falls back to stale allow | Infrastructure outage creates new access | Preserve security conditions on fallback |
 
-Một lớp routing tốt không thể sửa mọi lỗi trong bảng nếu adapter báo sai tính đầy đủ hoặc ứng dụng không nêu yêu cầu nhất quán. Contract cần được giữ xuyên suốt từ luồng nghiệp vụ tới query và kết quả.
+A good routing layer cannot fix every error in the table if the adapter misreports completeness or the application omits consistency requirements. Contracts must be preserved end-to-end from business flow to query and result.
 
-## 14. Kiểm chứng read replica trong IAM
+## 14. Verifying read replicas in IAM
 
-| Ca kiểm chứng | Kết quả cần quan sát |
+| Test case | Observable outcome expected |
 | --- | --- |
-| Hiển thị hồ sơ qua replica hơi trễ | Chỉ ảnh hưởng chức năng đã cho phép trễ |
-| Đình chỉ tài khoản rồi tạo request mới | Luồng bảo mật đáp ứng contract thu hồi đã đặt |
-| Gỡ group cho phép | Không tiếp tục cấp quyền quá cửa sổ đã cam kết |
-| Thêm group hạn chế | Không bỏ sót ràng buộc do chỉ xem group cho phép |
-| Read-your-writes với replica chưa qua mốc | Chờ có giới hạn, chuyển nguồn phù hợp hoặc báo không đáp ứng |
-| Hai replica có tiến độ khác nhau | Không mất lower bound khi load balancing |
-| Transaction giữ snapshot cũ | Không gắn mốc mới cho dữ liệu snapshot cũ |
-| Replica thiếu thuộc tính hoặc membership | Không coi tập thiếu là dữ liệu đầy đủ |
-| Writer không sẵn sàng và replica quá cũ | Không xuất hiện nhánh tự cho phép bằng dữ liệu cũ |
-| Fallback hàng loạt | Writer giữ được mức phục vụ theo thiết kế hoặc từ chối có kiểm soát |
-| Failover khi có ghi thu hồi chưa được sao chép | Phát hiện rủi ro mất thay đổi và áp dụng quy trình phục hồi |
-| Cache vẫn giữ context sau khi replica đã theo kịp | Không nhầm replica mới với toàn quyết định đã mới |
+| Profile display via slightly lagging replica | Affects only functions permitted to lag |
+| Suspend account then send new request | Security flow meets established revocation contract |
+| Remove allowing group | Does not keep granting permissions past committed window |
+| Add restricting group | Does not miss constraint by viewing only allowing groups |
+| Read-your-writes with lagging replica | Bounded wait, switches to suitable source, or reports unavailable |
+| Two replicas have different progress | Does not lose lower bound during load balancing |
+| Transaction holds old snapshot | Does not attach fresh position to old snapshot data |
+| Replica missing attributes or memberships | Does not treat partial set as complete data |
+| Writer unavailable and replica too stale | No branch appears allowing access via stale data |
+| Mass fallback | Writer maintains designed service level or rejects in a controlled way |
+| Failover with unreplicated revocation write | Detects risk of lost change and applies recovery workflow |
+| Cache retains context after replica catches up | Does not confuse fresh replica with fresh entire decision |
 
-Các thử nghiệm tạo lag hoặc sự cố phải được thực hiện trong môi trường kiểm thử có dữ liệu giả và phạm vi kiểm soát. Kết quả cần quan sát cả nguồn đọc lẫn hành vi API, việc tạo phiên hoặc token và tác dụng phụ.
+Tests inducing lag or faults must run in controlled test environments with synthetic data. Results must observe both read sources and API behaviors, session or token issuance, and side effects.
 
-Đối với cam kết thu hồi, đo mốc sự kiện đã xác định tại nguồn tới từng điểm thực thi thuộc phạm vi. Không chỉ đo thời gian cập nhật database hoặc lúc dashboard đổi nhãn.
+For revocation commitments, measure from defined source events to each enforcement point in scope. Do not measure only database update time or when a dashboard flips a label.
 
-Không cần mọi bài kiểm chứng đều chạy một cụm phân tán. Unit test có thể kiểm tra routing và xử lý mốc; integration test cần kiểm tra adapter, transaction và cơ chế replication thật để xác nhận những bảo đảm mà unit test không thể chứng minh.
+Not every verification test requires running a distributed cluster. Unit tests can verify routing and position handling; integration tests must check adapters, transactions, and real replication mechanisms to confirm guarantees unit tests cannot prove.
 
-## 15. Bài tập vận dụng
+## 15. Practice exercises
 
-### Tình huống 1: Trang quản trị đúng, đăng nhập vẫn được
+### Scenario 1: Admin page is right, login still succeeds
 
-Quản trị viên thấy Lan đã bị đình chỉ trên màn hình đọc writer, nhưng request đăng nhập dùng replica còn trả hoạt động. Cần kiểm tra những lớp nào?
+Administrators see Lan suspended on a writer-reading screen, yet login requests using a replica still return active. Which layers need checking?
 
-**Gợi ý:** xem datasource, lag, cache trạng thái, context token và yêu cầu thu hồi của luồng đăng nhập. Màn hình đúng tại một nơi không chứng minh mọi verifier đã cập nhật.
+**Hint:** check datasource, lag, status caches, token contexts, and login flow revocation requirements. An accurate screen in one place does not prove all verifiers updated.
 
-### Tình huống 2: Read-only annotation gây sai quyền
+### Scenario 2: Read-only annotation causes wrong permission
 
-Một phương thức kiểm tra refresh token được đánh dấu read-only nên router tự chuyển sang replica. Sau đó phương thức gọi writer để đánh dấu token đã dùng. Vì sao việc phân loại dựa trên annotation có thể sai?
+A refresh-token check method is marked read-only so the router shifts it to a replica. Afterward, the method calls the writer to mark the token used. Why can classification by annotation be wrong?
 
-**Gợi ý:** luồng cần bảo đảm kiểm tra và thay đổi trạng thái phù hợp, không chỉ thực hiện một truy vấn đọc. Replica cũ có thể bỏ sót trạng thái đã dùng hoặc thu hồi.
+**Hint:** the flow needs guarantees of checking and transitioning state appropriately, not just executing a read query. Stale replicas can miss used or revoked states.
 
-### Tình huống 3: Chỉ số timestamp báo lag lớn khi hệ thống rảnh
+### Scenario 3: Timestamp metric reports huge lag when system is idle
 
-Dashboard lấy thời gian hiện tại trừ thời gian transaction replay cuối, rồi báo replica chậm mười phút. Primary không có ghi trong mười phút đó. Có đủ căn cứ kết luận replica tụt lại không?
+A dashboard subtracts the last replayed transaction time from current time and reports the replica is ten minutes behind. The primary had no writes during those ten minutes. Is there enough evidence to conclude the replica is lagging?
 
-**Gợi ý:** xem tiến độ nguồn, tiến độ đã áp dụng và ý nghĩa timestamp. Khoảng thời gian từ giao dịch cuối không tự bằng khoảng dữ liệu đang thiếu.
+**Hint:** check source progress, applied progress, and timestamp meaning. Time since last transaction does not automatically equal missing data span.
 
-### Tình huống 4: Đã qua mốc cấp quyền, chưa thấy mốc thu hồi
+### Scenario 4: Past grant position, revocation not yet seen
 
-Client giữ mốc K từ lần được cấp role hôm qua. Hôm nay role bị thu hồi, nhưng replica chỉ mới vượt K. Điều kiện `replicaPosition >= K` có bảo đảm quyền hiện tại không?
+A client holds position K from yesterday's role grant. Today the role was revoked, yet the replica is only just past K. Does `replicaPosition >= K` guarantee current permissions?
 
-**Gợi ý:** lower bound cũ chỉ chứng minh đã thấy ít nhất mốc cũ. Cần yêu cầu hoặc cơ chế đáp ứng sự kiện thu hồi mới, không coi read-your-writes là luôn mới nhất.
+**Hint:** an old lower bound only proves seeing at least the old position. Requirements or mechanisms matching the new revocation event are needed; do not treat read-your-writes as always latest.
 
-### Tình huống 5: Failover làm credential bị thu hồi hoạt động lại
+### Scenario 5: Failover reactivates revoked credentials
 
-Một thu hồi đã được writer xác nhận nhưng không tới standby trước sự cố. Sau promotion, credential lại xuất hiện như còn bật. Vấn đề này liên quan những bảo đảm nào?
+A revocation was confirmed by the writer yet did not reach the standby before failure. After promotion, the credential reappears enabled. Which guarantees does this issue involve?
 
-**Gợi ý:** độ bền ghi, replication mode, RPO, điều kiện promotion và quy trình đối soát dữ liệu bảo mật. Chỉ sửa read routing sau failover không khôi phục transaction đã mất.
+**Hint:** write durability, replication mode, RPO, promotion conditions, and security data reconciliation procedures. Fixing only read routing after failover does not recover lost transactions.
 
-### Tình huống 6: Replica có tên và email nhưng không có nhóm
+### Scenario 6: Replica has name and email but lacks groups
 
-Một partial directory replica trả hồ sơ user mà thiếu thuộc tính group. Ứng dụng kết luận người đó không thuộc nhóm hạn chế nào. Sai lầm nằm ở đâu?
+A partial directory replica returns user profiles missing the group attribute. The application concludes the person belongs to no restricting groups. Where is the flaw?
 
-**Gợi ý:** thiếu trường ngoài phạm vi replication khác với nguồn xác nhận tập membership rỗng. Cần contract dữ liệu và tính đầy đủ trước khi dùng cho policy.
+**Hint:** missing fields outside replication scope differ from the source confirming an empty membership set. Data contracts and completeness checks are needed before policy evaluation.
 
-## 16. Các câu hỏi cần trả lời trước khi dùng replica cho một lần đọc
+## 16. Questions to answer before using a replica for a read
 
-1. Dữ kiện này dùng để hiển thị hay để quyết định xác thực, thu hồi hoặc authorization?
-2. Nguồn có thẩm quyền thực sự là đâu và còn những lớp đồng bộ nào trước identity store này?
-3. Lần đọc được phép chậm tới mức nào và bằng chứng nào chứng minh điều đó?
-4. Có cần thấy một ghi cụ thể hoặc giữ tiến độ tối thiểu giữa nhiều lần đọc không?
-5. Kiểm tra tiến độ có gắn với cùng node, lịch sử và snapshot trả kết quả không?
-6. Replica có đủ đối tượng, thuộc tính và membership cho policy không?
-7. Khi không đáp ứng, fallback giữ bảo đảm thế nào và writer có chịu được tải không?
-8. Sau failover, các thay đổi bảo mật đã xác nhận có còn được giữ và kiểm chứng không?
+1. Is this fact for display or for authentication, revocation, or authorization decisions?
+2. What is the true authoritative source and what sync layers sit before this identity store?
+3. How stale may the read be, and what evidence proves it?
+4. Does it need to see a specific write or maintain monotonic progress across multiple reads?
+5. Is the progress check bound to the exact node, history, and snapshot returning the result?
+6. Does the replica have complete objects, attributes, and memberships for the policy?
+7. When unsatisfied, how does fallback preserve guarantees and can the writer handle the load?
+8. After failover, are confirmed security changes preserved and verified?
 
-Read replica hữu ích khi việc chia tải đọc đi cùng một contract nhất quán rõ ràng. Trong IAM, dữ liệu cũ không chỉ làm giao diện cập nhật chậm; nó có thể kéo dài quyền đã bị thu hồi. Lựa chọn nguồn đọc cần xuất phát từ bảo đảm của hành động và được kiểm chứng tại đúng điểm thực thi.
+Read replicas are useful when read offloading pairs with a clear consistency contract. In IAM, stale data does not merely slow UI updates; it can prolong revoked permissions. Read-source selection must stem from the action's required guarantees and be verified at the exact enforcement points.

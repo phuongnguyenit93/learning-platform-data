@@ -1,95 +1,95 @@
-# Migrate database credential
+# Migrate Database Credential
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Migrate database credential là chuyển cơ chế quản lý và sử dụng thông tin xác thực cơ sở dữ liệu sang mô hình được kiểm soát, đồng thời duy trì dịch vụ và khả năng truy vết. Trong một chương trình Privileged Access Management (PAM), việc này thường bắt đầu từ mật khẩu dùng chung trong file cấu hình, biến môi trường hoặc công cụ triển khai, rồi tiến tới vault, danh tính workload, quyền tối thiểu và quy trình luân chuyển có bằng chứng.
+Migrating database credentials means moving how database authentication credentials are managed and used into a controlled model while maintaining service availability and traceability. In a Privileged Access Management (PAM) program, this typically starts from shared passwords in configuration files, environment variables, or deployment tools, and progresses toward vaults, workload identities, least privilege, and evidenced rotation workflows.
 
-Đưa mật khẩu hiện tại vào vault mới hoàn thành một phần công việc. Nếu ứng dụng vẫn giữ bản sao cũ, tài khoản còn quyền quản trị quá mức hoặc thay mật khẩu làm mất kết nối sau mỗi lần restart, hệ thống chưa đạt mục tiêu migration.
+Putting the current password into a vault completes only part of the job. If applications still keep old copies, accounts still retain excessive administrative privileges, or changing passwords breaks connections after every restart, the system has not met migration objectives.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt chuyển nơi lưu secret, chuyển tài khoản và chuyển phương thức xác thực.
-- Lập bản đồ tài khoản, quyền, ứng dụng, batch job và connection pool trước khi thay đổi.
-- Chọn chiến lược chuyển đổi phù hợp với khả năng của database và ứng dụng.
-- Thiết kế cutover, rollback và thu hồi credential cũ.
-- Xây dựng bộ kiểm thử chứng minh ứng dụng hoạt động với đúng quyền.
-- Lưu bằng chứng vận hành mà không đưa mật khẩu hoặc token vào báo cáo.
+- Distinguish moving secret storage, changing accounts, and changing authentication methods.
+- Map accounts, privileges, applications, batch jobs, and connection pools before making changes.
+- Select a transition strategy suited to database and application capabilities.
+- Design cutover, rollback, and revocation of old credentials.
+- Build a test suite proving applications operate with the right privileges.
+- Preserve operational evidence without putting passwords or tokens into reports.
 
-Bài học tập trung vào migration credential của ứng dụng và các tài khoản quản trị có liên quan. Việc chuyển dữ liệu, đổi database engine hoặc thiết kế lại toàn bộ schema là những dự án khác, dù chúng có thể diễn ra trong cùng một chương trình.
+This lesson focuses on application credential migration and related administrative accounts. Data migration, changing database engines, or redesigning full schemas are separate projects, even if they occur within the same program.
 
-## 2. Xác định chính xác thứ gì đang được migrate
+## 2. Identify Precisely What Is Being Migrated
 
-Một credential không tồn tại độc lập. Nó thuộc một chuỗi gồm chủ thể sử dụng, phương thức xác thực, quyền hiệu lực, đường kết nối và cơ chế cấp phát.
+A credential does not exist in isolation. It belongs to a chain consisting of the using principal, authentication method, effective privileges, connection path, and provisioning mechanism.
 
-| Thành phần | Ví dụ trạng thái cũ | Trạng thái đích có thể chọn |
+| Component | Legacy State Example | Selectable Target State |
 |---|---|---|
-| Danh tính | Nhiều ứng dụng dùng chung một database login | Một danh tính riêng cho từng workload và môi trường |
-| Phương thức xác thực | Mật khẩu tĩnh tồn tại lâu | Mật khẩu do PAM quản lý hoặc credential ngắn hạn được hỗ trợ |
-| Nơi lưu | File cấu hình, pipeline variable, script vận hành | Vault hoặc cơ chế cấp credential được phê duyệt |
-| Quyền | Tài khoản runtime được phép sửa schema | Runtime chỉ có quyền nghiệp vụ cần thiết |
-| Cấp phát | Người vận hành sao chép mật khẩu thủ công | Workload xác thực tới secret provider bằng danh tính được kiểm soát |
-| Luân chuyển | Đổi theo yêu cầu cá nhân, không kiểm tra phụ thuộc | Có owner, quy trình đồng bộ, kiểm chứng và cảnh báo |
-| Truy vết | Chỉ biết một username dùng chung | Liên kết được workload, credential version, thay đổi và sự kiện database |
+| Identity | Multiple applications share one database login | Dedicated identity per workload and environment |
+| Authentication method | Long-lived static password | PAM-managed password or supported short-lived credential |
+| Storage | Config files, pipeline variables, operational scripts | Vault or approved credential delivery mechanism |
+| Privileges | Runtime account allowed to alter schema | Runtime has only required business privileges |
+| Provisioning | Operators copy passwords manually | Workload authenticates to secret provider via controlled identity |
+| Rotation | Changed on ad-hoc personal request, no dependency checks | Has owner, synchronization workflow, verification, and alerts |
+| Attribution | Only a shared username known | Links workload, credential version, changes, and database events |
 
-Có ba loại thay đổi cần tách rõ.
+Three distinct types of change must be separated.
 
-**Chuyển nơi lưu:** Giữ nguyên database login và mật khẩu ban đầu, nhưng đổi nguồn ứng dụng đọc từ file sang secret provider. Cách này giảm phạm vi thay đổi ở bước đầu, nhưng mật khẩu đã tồn tại ở nhiều nơi vẫn cần được thay và thu hồi.
+**Moving storage:** Keep the original database login and password, but change the source the application reads from a file to a secret provider. This reduces initial change scope, yet passwords that existed in multiple places still must be changed and revoked.
 
-**Chuyển tài khoản:** Tạo hoặc dùng một login mới cho workload, cấp quyền phù hợp rồi chuyển ứng dụng sang login đó. Cách này hỗ trợ tách danh tính và chuyển đổi từng nhóm consumer, nhưng phải xử lý quyền kế thừa, ownership và những ràng buộc gắn với tên tài khoản.
+**Changing accounts:** Create or use a new login for the workload, grant appropriate privileges, and move applications to that login. This supports identity separation and group-by-group consumer transition, but inherited privileges, ownership, and account-name constraints must be addressed.
 
-**Chuyển phương thức xác thực:** Từ mật khẩu sang certificate, token hoặc cơ chế liên kết danh tính mà database, driver và hạ tầng thực sự hỗ trợ. Đây là thay đổi lớn hơn vì vòng đời credential, thời gian sống và hành vi tái kết nối có thể khác.
+**Changing authentication methods:** From passwords to certificates, tokens, or federated identity mechanisms actually supported by the database, driver, and infrastructure. This is a larger change because credential lifecycle, lifetime, and reconnect behavior may differ.
 
-Có thể chia dự án thành nhiều đợt: chuyển nguồn secret trước, tách tài khoản sau, rồi áp dụng credential ngắn hạn. Mỗi đợt phải có tiêu chí hoàn thành riêng; không gộp mọi trạng thái thành một nhãn “đã vào PAM”.
+The project can be phased into waves: switch secret sources first, separate accounts next, then apply short-lived credentials. Each wave must have its own completion criteria; do not lump all states under a single "in PAM" label.
 
-## 3. Phân biệt credential quản trị và credential runtime
+## 3. Distinguish Administrative Credentials from Runtime Credentials
 
-Tài khoản quản trị database phục vụ thay đổi cấu hình, quản lý tài khoản, xử lý sự cố và những tác vụ đặc quyền. Tài khoản runtime phục vụ ứng dụng thực hiện nghiệp vụ đã xác định. Đưa cả hai vào cùng một vault không làm chúng có cùng chính sách.
+Database administrative accounts serve configuration changes, account management, incident handling, and privileged tasks. Runtime accounts serve applications executing defined business logic. Putting both into the same vault does not give them the same policy.
 
-| Loại danh tính | Cách sử dụng | Kiểm soát cần chú ý |
+| Identity Type | Usage Pattern | Controls to Watch |
 |---|---|---|
-| DBA cá nhân | Con người đăng nhập để quản trị | Danh tính cá nhân, phê duyệt khi cần, JIT/JEA nếu phù hợp, giám sát phiên |
-| Runtime ứng dụng | Dịch vụ kết nối liên tục hoặc theo tải | Cấp phát tự động, quyền tối thiểu, refresh và pool có kiểm soát |
-| Job thay đổi schema | Chạy migration schema trong cửa sổ triển khai | Danh tính riêng, quyền theo tác vụ, giới hạn thời gian và lưu bằng chứng |
-| Backup hoặc replication | Tác vụ nền có quyền chuyên biệt | Kiểm kê độc lập, quyền theo engine, không mặc định dùng tài khoản runtime |
-| Break-glass | Phục hồi khi luồng truy cập thông thường hỏng | Chính sách khẩn cấp riêng, kiểm tra định kỳ, điều tra sau sử dụng |
+| Individual DBA | Human logging in for administration | Individual identity, approval when needed, JIT/JEA if appropriate, session monitoring |
+| Application runtime | Service connecting continuously or under load | Automated delivery, least privilege, controlled refresh and pools |
+| Schema migration job | Runs schema migrations in deployment windows | Dedicated identity, task-scoped privileges, time limits, and evidence retention |
+| Backup or replication | Background task with specialized privileges | Independent inventory, engine-specific privileges, do not default to runtime account |
+| Break-glass | Recovery when normal access flows break | Dedicated emergency policy, periodic testing, post-use investigation |
 
-Không buộc ứng dụng sản xuất chờ một người duyệt mỗi lần mở kết nối chỉ vì áp dụng cơ chế checkout cho tài khoản DBA. Ngược lại, cũng không cấp tài khoản runtime quyền quản trị để làm cho cutover “dễ thành công”.
+Do not force production applications to wait for human approval on every connection just because a checkout mechanism was applied to DBA accounts. Conversely, do not grant runtime accounts administrative privileges just to make cutover "pass easily."
 
-Workload cần một cách xác thực tới vault. Nếu thay mật khẩu database trong file bằng một token vault tồn tại vô thời hạn ở chính file đó, dự án chỉ chuyển vị trí của rủi ro bootstrap. Cần xác định rõ danh tính máy, workload identity hoặc cơ chế bootstrap được bảo vệ, cùng cách thu hồi và phục hồi của nó.
+Workloads need a way to authenticate to the vault. If a database password in a file is replaced by a permanent vault token sitting in that very same file, the project has merely relocated bootstrap risk. Machine identity, workload identity, or protected bootstrap mechanisms—along with their revocation and recovery—must be clearly defined.
 
-## 4. Lập inventory theo consumer và đường kết nối
+## 4. Inventory by Consumer and Connection Path
 
-Đơn vị kiểm kê hữu ích là một quan hệ: **consumer nào sử dụng danh tính nào để truy cập đích nào, với quyền gì và vào thời điểm nào**.
+A useful inventory unit is a relationship: **which consumer uses which identity to access which target, with what privileges, and at what times**.
 
-Một tài khoản có thể được dùng bởi API, báo cáo, worker xử lý hàng đợi, cron, công cụ BI và script do DBA vận hành. Nếu chỉ tìm username trong repository của ứng dụng chính, những consumer còn lại có thể chỉ xuất hiện sau khi mật khẩu cũ đã bị vô hiệu hóa.
+One account may be used by APIs, reports, queue workers, cron jobs, BI tools, and scripts run by DBAs. Searching for the username only in the main application's repository may leave remaining consumers undiscovered until the old password is disabled.
 
-Bản kiểm kê tối thiểu nên có:
+Minimum inventory should include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Consumer ID | Định danh ổn định của dịch vụ, batch job hoặc công cụ |
-| Owner | Nhóm chịu trách nhiệm vận hành và xác nhận nghiệp vụ |
-| Môi trường | Dev, test, staging hoặc production |
-| Database target | Cluster, database, endpoint và vai trò primary/replica nếu có |
-| Principal | Login thực tế dùng để xác thực, kể cả tài khoản dùng chung |
-| Quyền hiệu lực | Quyền trực tiếp, role kế thừa và quyền nhận qua cơ chế khác |
-| Nguồn credential | File, secret store, cấu hình triển khai hoặc phương thức khác |
-| Cách nạp | Khi khởi động, theo TTL, theo sự kiện hoặc mỗi lần tạo kết nối |
-| Chu kỳ sử dụng | Liên tục, hằng ngày, cuối tháng, khi failover hoặc khi phục hồi |
-| Connection pool | Kích thước, thời gian sống kết nối, cơ chế thay pool |
-| Chính sách retry | Phân biệt lỗi xác thực, thiếu quyền và lỗi mạng |
-| Phụ thuộc đặc biệt | Proxy, JDBC driver, scheduler, backup, integration bên ngoài |
-| Kiểm thử xác nhận | Các thao tác nghiệp vụ cần chứng minh sau cutover |
+| Consumer ID | Stable identifier of the service, batch job, or tool |
+| Owner | Team accountable for operations and business confirmation |
+| Environment | Dev, test, staging, or production |
+| Database target | Cluster, database, endpoint, and primary/replica role if applicable |
+| Principal | Actual login used for authentication, including shared accounts |
+| Effective privileges | Direct privileges, inherited roles, and privileges received via other mechanisms |
+| Credential source | File, secret store, deployment config, or other method |
+| Loading behavior | At startup, by TTL, event-driven, or per connection creation |
+| Usage cycle | Continuous, daily, month-end, on failover, or on recovery |
+| Connection pool | Size, connection lifetime, pool replacement mechanism |
+| Retry policy | Distinguishing authentication, authorization, and network errors |
+| Special dependencies | Proxies, JDBC drivers, schedulers, backups, external integrations |
+| Validation tests | Business operations to prove after cutover |
 
-Bảng này dùng đường dẫn hoặc mã tham chiếu secret, không chứa giá trị secret.
+This table uses secret paths or reference IDs, not secret values.
 
-Dùng nhiều nguồn bằng chứng để hoàn thiện inventory: cấu hình được phép kiểm tra, manifest triển khai, audit log database, lịch scheduler và xác nhận của owner. Khi tìm trong cấu hình, cần tránh để công cụ tìm kiếm hoặc bản ghi terminal phát tán mật khẩu ra một hệ thống log mới.
+Use multiple evidence sources to complete the inventory: authorized configuration inspections, deployment manifests, database audit logs, scheduler calendars, and owner confirmations. When searching configurations, prevent search tools or terminal recordings from leaking passwords into a new logging system.
 
-Không xem “không thấy truy cập trong một ngày” là bằng chứng consumer đã chết. Một báo cáo cuối tháng, tác vụ disaster recovery hoặc job chỉ chạy khi có sự kiện vẫn có thể cần credential đó.
+Do not treat "no access seen in one day" as proof a consumer is dead. A month-end report, disaster recovery task, or event-triggered job may still require that credential.
 
-## 5. Vẽ đồ thị phụ thuộc trước khi chọn chiến lược
+## 5. Draw Dependency Graphs Before Selecting a Strategy
 
-Một ví dụ đơn giản:
+A simple example:
 
 ~~~mermaid
 flowchart LR
@@ -100,72 +100,72 @@ flowchart LR
     A --> X[Database endpoint]
     W --> X
     B --> X
-    O[Operator qua PAM] --> D[Danh tính quản trị]
+    O[Operator via PAM] --> D[Admin identity]
     D --> X
 ~~~
 
-Sơ đồ cần làm rõ hai đường khác nhau:
+The diagram must clarify two distinct paths:
 
-1. Consumer lấy được credential từ secret provider.
-2. Consumer dùng credential đó để mở kết nối tới đúng database.
+1. Consumer retrieves credential from the secret provider.
+2. Consumer uses that credential to open connections to the right database.
 
-Hai đường có thể hỏng độc lập. Đọc secret thành công không chứng minh database chấp nhận mật khẩu. Database chấp nhận mật khẩu cũng không chứng minh login có đủ quyền cho nghiệp vụ.
+The two paths can fail independently. Reading a secret successfully does not prove the database accepts the password. The database accepting the password does not prove the login has sufficient business privileges.
 
-Nếu có database proxy, cần xác định principal nhìn thấy ở proxy và ở backend. Một mô hình proxy có thể gom nhiều consumer về một tài khoản backend, làm thay đổi khả năng quy trách nhiệm và cách quan sát quá trình migration. Không mặc định tên workload ở phía ứng dụng sẽ xuất hiện nguyên vẹn trong audit database.
+If a database proxy exists, identify the principal visible at the proxy and at the backend. A proxy model may collapse multiple consumers onto a single backend account, altering accountability and how migration is observed. Do not assume application-side workload names will appear intact in database audits.
 
-Đồng thời kiểm tra secret provider có phụ thuộc vào chính database đang được thay credential hay không. Nếu có vòng phụ thuộc, phải có phương án phục hồi và bootstrap đã kiểm chứng trước cutover.
+Also check whether the secret provider depends on the very database whose credential is being changed. If a circular dependency exists, a verified recovery and bootstrap plan is mandatory before cutover.
 
-## 6. Thiết kế danh tính và quyền đích
+## 6. Design Target Identities and Privileges
 
-Mục tiêu quyền đích dựa trên thao tác cần thiết, không dựa trên việc sao chép toàn bộ quyền của tài khoản cũ.
+Target privilege goals are based on required operations, not copying all privileges of the legacy account.
 
-Ví dụ một hệ thống đơn hàng có thể tách:
+For example, an order system can separate:
 
-- API runtime: đọc và cập nhật dữ liệu nghiệp vụ được phép.
-- Reporting worker: chỉ đọc những tập dữ liệu được phê duyệt.
-- Schema migration job: quyền thay đổi cấu trúc trong cửa sổ triển khai.
-- DBA: quyền quản trị qua luồng đặc quyền.
-- Backup service: quyền chuyên biệt theo kiến trúc backup.
+- API runtime: read and update permitted business data.
+- Reporting worker: read-only on approved datasets.
+- Schema migration job: structural change privileges during deployment windows.
+- DBA: administrative privileges via privileged workflow.
+- Backup service: specialized privileges per backup architecture.
 
-Trong thực tế, quyền hiệu lực còn đến từ role kế thừa, quyền mặc định, ownership, view, stored procedure và cơ chế thực thi dưới quyền của chủ thể khác. Một login mới có cùng tập quyền được liệt kê trực tiếp chưa chắc có cùng hành vi.
+In practice, effective privileges also come from inherited roles, default privileges, ownership, views, stored procedures, and execution under another principal's context. A new login with the same directly listed privilege set may not behave identically.
 
-Những điểm cần đối chiếu gồm:
+Items to reconcile include:
 
-- Quyền kết nối và quyền sử dụng namespace/schema.
-- Quyền đọc, thêm, sửa, xóa và gọi routine cần thiết.
-- Quyền với sequence hoặc đối tượng hỗ trợ sinh khóa.
-- Quyền đối với đối tượng được tạo trong tương lai.
-- Row-level security và điều kiện phụ thuộc current user.
-- Ownership của object và các thao tác chỉ owner thực hiện được.
-- Search path, default schema hoặc context phiên.
-- Chính sách hạn chế nguồn mạng và điều kiện xác thực.
-- Trường hợp dùng replication, backup hoặc tài khoản cho failover.
+- Connect privileges and namespace/schema usage rights.
+- Read, insert, update, delete, and routine execution rights needed.
+- Rights on sequences or key-generation objects.
+- Default privileges on objects created in the future.
+- Row-level security and conditions depending on current user.
+- Object ownership and owner-only operations.
+- Search path, default schema, or session context.
+- Network-source restrictions and authentication conditions.
+- Cases using replication, backup, or failover accounts.
 
-Không cấp quyền cao hơn chỉ để làm mất lỗi trong kiểm thử. Cần xác định thao tác nào thiếu quyền, nó có thuộc vai trò của consumer hay không, rồi cấp đúng quyền hoặc sửa việc phân công tác vụ.
+Do not grant higher privileges just to silence test failures. Identify which operation lacks privileges, whether it belongs to the consumer's role, then grant exact privileges or adjust task assignment.
 
-Nếu tài khoản cũ vừa là owner schema vừa là runtime, có thể cần một đợt tách ownership riêng. Việc đổi username ứng dụng không tự chuyển ownership hoặc cập nhật mọi chính sách gắn với principal cũ.
+If the old account is both schema owner and runtime, a separate ownership-separation wave may be required. Changing the application username does not automatically transfer ownership or update policies tied to the old principal.
 
-## 7. Chọn chiến lược chuyển đổi
+## 7. Choose a Transition Strategy
 
-| Chiến lược | Điều kiện phù hợp | Lợi thế | Rủi ro phải xử lý |
+| Strategy | Suitable Conditions | Advantages | Risks to Manage |
 |---|---|---|---|
-| Giữ login, đổi nguồn secret rồi đổi mật khẩu | Consumer có thể đọc nguồn mới; engine dùng mật khẩu được quản lý | Ít thay đổi về principal | Không chuyển từng consumer dễ dàng nếu mật khẩu đổi ngay cho tất cả |
-| Dùng login mới, chuyển consumer từng nhóm | Có thể cấp đủ quyền mà vẫn tách danh tính và bảo toàn nghiệp vụ | Canary và rollback theo nhóm rõ hơn | Khác ownership, RLS, quota, mapping hoặc hành vi phiên |
-| Hai credential hợp lệ cho cùng principal | Database hoặc lớp xác thực hỗ trợ rõ cơ chế này | Có cửa sổ chồng lấp được kiểm soát | Giới hạn engine, thời hạn overlap và thu hồi credential cũ |
-| Credential ngắn hạn | Database, provider, driver và kiến trúc hỗ trợ | Giảm thời gian tồn tại của credential | TTL, renewal, pool, thu hồi và giới hạn số danh tính |
-| Cutover trong maintenance window | Ứng dụng khó reload hoặc không có overlap phù hợp | Trình tự đơn giản hơn | Downtime, draining và phục hồi phải được kiểm chứng |
+| Keep login, switch secret source then change password | Consumers can read new source; engine uses managed passwords | Minimal principal changes | Cannot easily move consumers piecemeal if password changes immediately for all |
+| Use new login, move consumers by group | Can grant sufficient privileges while separating identities and preserving business functions | Clearer canary and group rollback | Differences in ownership, RLS, quotas, mappings, or session behavior |
+| Two valid credentials for same principal | Database or authentication layer explicitly supports this mechanism | Controlled overlap window | Engine limits, overlap expiration, and old credential revocation |
+| Short-lived credentials | Database, provider, driver, and architecture support it | Reduces credential lifetime | TTL, renewal, pooling, revocation, and identity-count limits |
+| Cutover in maintenance window | Applications hard to reload or no suitable overlap | Simpler sequence | Downtime, draining, and recovery must be verified |
 
-Không giả định database cho phép hai mật khẩu đồng thời cho một login. Cũng không giả định hai secret version ở vault tương đương hai credential đang hợp lệ tại database. Secret version là trạng thái của nơi lưu; việc database chấp nhận credential là trạng thái của hệ thống xác thực.
+Do not assume a database permits two simultaneous passwords for one login. Also do not assume two secret versions in a vault equal two credentials currently valid at the database. Secret version is storage state; database acceptance of a credential is authentication-system state.
 
-Nếu engine chỉ chấp nhận một mật khẩu tại một thời điểm, đổi mật khẩu của login dùng chung sẽ tác động đến mọi consumer khi chúng tạo kết nối mới. Những phiên đã mở có thể tiếp tục hoặc bị ảnh hưởng khác nhau tùy engine và cơ chế thực thi. Cần kiểm chứng hành vi cụ thể trong môi trường thử nghiệm.
+If the engine only accepts one password at a time, changing a shared login's password impacts all consumers when they open new connections. Already-open sessions may continue or be affected differently depending on engine and enforcement mechanisms. Specific behavior must be verified in a test environment.
 
-Với login mới, có thể chuyển từng consumer mà không đổi mật khẩu login cũ ngay lập tức. Tuy nhiên cửa sổ tồn tại song song phải có owner, thời hạn và điều kiện đóng, tránh biến “tạm thời” thành hai đường truy cập vĩnh viễn.
+With a new login, consumers can be migrated one group at a time without immediately changing the old login's password. However, the coexistence window must have an owner, deadline, and closure condition to avoid turning "temporary" into two permanent access paths.
 
-## 8. Thiết kế hợp đồng secret và phiên bản
+## 8. Design the Secret Contract and Versioning
 
-Ứng dụng cần biết cách lấy một bộ credential nhất quán. Những thành phần như username, password, endpoint hoặc database name không được vô tình lấy từ các phiên bản khác nhau.
+Applications need a way to fetch a consistent credential set. Components such as username, password, endpoint, or database name must not inadvertently come from different versions.
 
-Ví dụ dưới đây là hợp đồng khái niệm để thảo luận giữa nhóm ứng dụng và nhóm PAM, không phải schema của một sản phẩm:
+The example below is a conceptual contract for discussion between application and PAM teams, not a specific product's schema:
 
 ~~~yaml
 consumer: order-api
@@ -179,134 +179,134 @@ refreshTrigger: pool-generation-change
 rollbackReference: approved-previous-generation
 ~~~
 
-Mã tham chiếu không phải credential, nhưng vẫn có thể tiết lộ kiến trúc nội bộ; chỉ công bố trong phạm vi phù hợp.
+A reference ID is not a credential, yet it can still reveal internal architecture; publish only within appropriate scope.
 
-Các nguyên tắc quan trọng:
+Important principles:
 
-- Phân biệt version hiện có trong provider với version đã được promote cho ứng dụng.
-- Cập nhật những trường phụ thuộc nhau như một bộ dữ liệu nhất quán.
-- Chỉ promote sau khi kiểm tra credential tương ứng với database target.
-- Không dùng thứ tự ghi vào vault làm bằng chứng database đã thay đổi thành công.
-- Ghi nhận trạng thái trung gian nếu database và provider không hỗ trợ giao dịch chung.
-- Xác định một controller hoặc owner điều phối rotation; tránh nhiều hệ thống cùng tự đổi mật khẩu.
-- Có quyền riêng cho đọc secret, thay đổi secret và thay đổi credential tại database.
-- Không cho workload liệt kê hoặc đọc credential của dịch vụ khác chỉ vì dùng chung provider.
+- Distinguish the latest version in the provider from the version promoted to the application.
+- Update interdependent fields as one consistent dataset.
+- Promote only after verifying the credential corresponds to the database target.
+- Do not use write order into the vault as proof the database changed successfully.
+- Record intermediate states if database and provider do not support a shared transaction.
+- Designate a single controller or owner coordinating rotation; avoid multiple systems changing passwords independently.
+- Maintain separate privileges for reading secrets, changing secrets, and changing credentials on the database.
+- Do not let a workload list or read another service's credentials simply because they share a provider.
 
-Đối với credential động, còn phải quản lý lease hoặc định danh cấp phát, thời điểm hết hạn, renewal và hành vi thu hồi. Không dùng một quy trình mật khẩu tĩnh rồi chỉ thay nhãn thành “dynamic”.
+For dynamic credentials, also manage leases or issuance IDs, expiration times, renewals, and revocation behavior. Do not take a static-password workflow and merely relabel it "dynamic."
 
-## 9. Chuẩn bị ứng dụng và connection pool
+## 9. Prepare Applications and Connection Pools
 
-Connection pool là điểm thường gây hiểu nhầm nhất trong migration. Đổi cấu hình secret chưa chắc thay credential mà pool dùng để tạo kết nối. Tương tự, một pool còn đầy kết nối đang hoạt động có thể che giấu lỗi xác thực cho đến khi scale-out hoặc restart.
+Connection pools are the most commonly misunderstood aspect of migration. Changing secret configuration does not necessarily change the credential a pool uses to create connections. Likewise, a pool full of active connections can mask authentication failures until scale-out or restart.
 
-Cần trả lời rõ:
+Explicitly answer:
 
-- Ứng dụng lấy secret lúc nào?
-- Pool lưu bản sao credential ở đâu?
-- Thay secret có làm thay cấu hình pool không?
-- Kết nối cũ được giữ đến khi nào?
-- Một transaction đang chạy có bị cắt khi thay pool không?
-- Pool mới có thể được tạo và kiểm tra trước khi nhận lưu lượng không?
-- Replica mới khởi động sẽ dùng version nào?
-- Khi provider tạm thời không khả dụng, ứng dụng có chính sách nào đã được phê duyệt?
+- When does the application fetch the secret?
+- Where does the pool store its copy of the credential?
+- Does changing the secret alter pool configuration?
+- Until when are old connections kept?
+- Is an in-flight transaction cut off when swapping pools?
+- Can a new pool be created and verified before taking traffic?
+- Which version will newly started replicas use?
+- When the provider is temporarily unavailable, what approved policy does the application follow?
 
-Một mẫu chuyển đổi là tạo pool thế hệ mới, kiểm tra nó rồi chuyển lưu lượng tạo transaction mới. Pool cũ được drain theo giới hạn đã định. Khả năng thực hiện phụ thuộc framework và thư viện; không mặc định mọi pool hỗ trợ đổi username/password trực tiếp.
+One transition pattern is creating a next-generation pool, verifying it, then routing new transaction creation to it. The old pool drains within a defined time limit. Feasibility depends on frameworks and libraries; do not assume every pool supports swapping username/password live.
 
 ~~~text
 prepare(newCredentialVersion):
-    xác thực workload với secret provider
-    lấy bộ credential nhất quán của version đã chỉ định
-    tạo candidate pool tới đúng database target
-    kiểm tra xác thực và những thao tác được phép
-    nếu không đạt: đóng candidate pool, giữ cấu hình đang phục vụ
+    authenticate workload to secret provider
+    fetch consistent credential set for specified version
+    create candidate pool to exact database target
+    verify authentication and permitted operations
+    if check fails: close candidate pool, keep serving configuration
 
 promote(candidate):
-    chuyển transaction mới sang pool mới
-    ngừng cấp kết nối mới từ pool cũ
-    để transaction đang chạy kết thúc trong thời hạn đã duyệt
-    đóng và xác minh pool cũ sau khi drain
-    phát metric thế hệ pool và kết quả cutover, không phát secret
+    route new transactions to new pool
+    stop issuing new connections from old pool
+    allow in-flight transactions to finish within approved timeout
+    close and verify old pool after drain
+    emit pool generation metric and cutover result, do not emit secrets
 ~~~
 
-Đây là giả mã mô tả thứ tự, không phải API của một JDBC pool cụ thể.
+This is pseudocode describing sequence, not an API of a specific JDBC pool.
 
-Không đổi pool giữa chừng trong cùng một transaction. Với transaction dài, cần lựa chọn rõ: chờ hoàn tất, dừng nhận công việc mới, chuyển cửa sổ bảo trì hoặc xử lý bằng cơ chế được ứng dụng hỗ trợ. Việc cưỡng bức đóng kết nối có thể gây rollback transaction hoặc làm client không biết chắc kết quả của thao tác vừa gửi.
+Do not swap pools mid-flight within a single transaction. For long transactions, choose clearly: wait for completion, stop accepting new work, move to a maintenance window, or handle via application-supported mechanisms. Forcibly closing connections can roll back transactions or leave clients uncertain whether a submitted write succeeded.
 
-Khi retry sau lỗi kết nối, cần xem xét tính idempotent của nghiệp vụ. Một request lỗi ở client không đồng nghĩa thao tác ghi chưa commit. Không biến lỗi credential thành lý do lặp lại vô hạn một thao tác thanh toán hoặc tạo đơn hàng.
+When retrying after connection errors, consider business idempotency. A client-side error does not mean a write operation failed to commit. Do not turn a credential error into an infinite retry loop for payments or order creation.
 
-## 10. Runbook migration theo từng trạng thái
+## 10. State-Driven Migration Runbook
 
-Một runbook tốt mô tả điều kiện vào, hành động, bằng chứng và điều kiện thoát cho từng trạng thái.
+A good runbook describes entry conditions, actions, evidence, and exit conditions for each state.
 
 ~~~mermaid
 flowchart TD
-    I[Inventory và owner đã xác nhận] --> T[Chuẩn bị danh tính và secret đích]
-    T --> V[Kiểm thử trong môi trường đại diện]
-    V --> C[Canary một nhóm consumer]
-    C --> E[Mở rộng cutover]
-    E --> O[Quan sát đủ chu kỳ]
-    O --> R[Thu hồi credential và đường truy cập cũ]
-    R --> F[Kiểm tra rotation và đóng migration]
-    C -->|Không đạt| B[Rollback đã phê duyệt]
-    E -->|Không đạt| B
+    I[Inventory and owner confirmed] --> T[Prepare target identity and secret]
+    T --> V[Test in representative environment]
+    V --> C[Canary one consumer group]
+    C --> E[Expand cutover]
+    E --> O[Observe sufficient cycles]
+    O --> R[Revoke old credentials and access paths]
+    R --> F[Test rotation and close migration]
+    C -->|Failed| B[Approved rollback]
+    E -->|Failed| B
 ~~~
 
-### Giai đoạn A — Chốt baseline
+### Phase A — Lock Baseline
 
-Ghi nhận consumer, phiên bản triển khai, quyền hiệu lực, luồng truy cập và những metric hiện tại. Xác định ai ra quyết định go/no-go và ai có quyền thao tác tại database, provider và nền tảng triển khai.
+Record consumers, deployment versions, effective privileges, access flows, and current metrics. Identify who makes go/no-go decisions and who has authority to operate on the database, provider, and deployment platform.
 
-Đặt tiêu chí lỗi trước khi thực hiện. Ví dụ: xuất hiện lỗi xác thực tại candidate pool, thiếu quyền đối với transaction trọng yếu, hoặc p95 latency vượt ngưỡng của dịch vụ trong cửa sổ đánh giá đã chọn. Ngưỡng phải phù hợp với baseline của hệ thống, không lấy một con số chung cho mọi ứng dụng.
+Set failure criteria before execution. For example: authentication failures at the candidate pool, missing privileges for critical transactions, or p95 latency exceeding the service threshold within the chosen evaluation window. Thresholds must match the system's baseline, rather than picking one generic number for every application.
 
-### Giai đoạn B — Chuẩn bị đích
+### Phase B — Prepare Target
 
-Tạo hoặc cấu hình principal đích, cấp quyền tối thiểu và thiết lập policy đọc secret cho đúng workload. Kiểm tra network, TLS, xác minh danh tính máy chủ và driver authentication.
+Create or configure the target principal, grant least privilege, and set secret read policies for the exact workload. Check networking, TLS, server identity verification, and driver authentication.
 
-Nếu dùng mật khẩu, việc sinh và đặt mật khẩu phải qua kênh quản trị được phê duyệt. Không dán giá trị vào ticket, tham số command line, lịch sử terminal hoặc script được commit.
+If using passwords, generation and placement must pass through approved administrative channels. Do not paste values into tickets, command-line arguments, terminal histories, or committed scripts.
 
-Đảm bảo bên vận hành biết hệ thống nào là nguồn quản lý credential và ai chịu trách nhiệm reconcile khi trạng thái database và provider khác nhau.
+Ensure operations knows which system is the credential management authority and who is responsible for reconciliation when database and provider states diverge.
 
-### Giai đoạn C — Kiểm thử trước production
+### Phase C — Pre-Production Testing
 
-Dùng môi trường đại diện để kiểm chứng đường cấp phát và những điểm phụ thuộc principal. Môi trường thử cần đủ giống về engine, cơ chế xác thực, driver, pool và policy để có giá trị, nhưng không sao chép credential production sang môi trường đó.
+Use a representative environment to verify delivery paths and principal dependencies. The test environment must be sufficiently similar in engine, authentication mechanism, drivers, pools, and policies to be valid, without copying production credentials into it.
 
-Thử cả restart, scale-out, hết vòng đời kết nối và provider unavailable theo kịch bản đã được phép. Một bài kiểm tra chỉ sử dụng các kết nối cũ không xác nhận credential mới.
+Test restarts, scale-out, connection lifetime expiration, and provider unavailability under authorized scenarios. A test using only old connections does not confirm the new credential.
 
-### Giai đoạn D — Canary
+### Phase D — Canary
 
-Chọn consumer hoặc nhóm replica có thể quan sát và phục hồi. Chuyển sang credential đích, buộc mở kết nối mới bằng cách được kiểm soát và chạy kiểm thử nghiệp vụ.
+Select an observable and recoverable consumer or replica group. Switch to the target credential, force new connection creation in a controlled manner, and run business tests.
 
-Theo dõi đồng thời lỗi ứng dụng, sự kiện cấp secret và xác thực database. Khi cùng username được giữ lại và log không ghi version mật khẩu, không suy ra version chỉ từ username; cần thêm bằng chứng triển khai, thế hệ pool và kiểm thử kết nối mới.
+Monitor application errors, secret issuance events, and database authentications simultaneously. When the same username is retained and logs do not record password versions, do not infer version solely from username; include deployment evidence, pool generation, and fresh connection tests.
 
-### Giai đoạn E — Mở rộng
+### Phase E — Expand
 
-Chuyển dần các consumer còn lại, bao gồm batch và công cụ tích hợp. Ghi nhận từng consumer đã chuyển, version hoặc generation đã dùng, thời điểm xác nhận và người chịu trách nhiệm.
+Gradually transition remaining consumers, including batches and integration tools. Record each transitioned consumer, version or generation used, verification timestamp, and accountable person.
 
-Không xoay mật khẩu cũ hoặc đóng login cũ chỉ vì API đã ổn nếu một batch quan trọng chưa được thử. Nếu không thể chờ lịch chạy tự nhiên, owner phải xác định cách chạy thử đại diện và mức rủi ro còn lại.
+Do not rotate the old password or close the old login simply because APIs look stable if an important batch has not been tested. If waiting for the natural schedule is not possible, the owner must define a representative test and residual risk.
 
-### Giai đoạn F — Thu hồi và đóng
+### Phase F — Revoke and Close
 
-Sau khi đạt điều kiện quan sát, vô hiệu hóa credential cũ bằng thao tác tương ứng với chiến lược đã chọn. Xử lý các phiên cũ theo chính sách; ngăn kết nối mới không luôn đồng nghĩa đóng mọi phiên đang tồn tại.
+After meeting observation conditions, disable the old credential using the action suited to the chosen strategy. Handle old sessions per policy; blocking new connections does not always mean closing every existing session.
 
-Kiểm tra consumer đã chuyển vẫn hoạt động sau khi credential cũ không còn dùng để mở kết nối. Thực hiện một lần rotation theo mô hình đích có kiểm soát. Chỉ khi cả cutover và vòng đời mới hoạt động thì migration mới có bằng chứng hoàn thành.
+Verify transitioned consumers still operate after the old credential can no longer open connections. Perform one controlled rotation under the target model. Only when both cutover and the new lifecycle work does the migration have completion evidence.
 
-## 11. Bộ kiểm thử phải bao phủ cả thành công và từ chối
+## 11. Test Suite Must Cover Both Allow and Deny
 
-Chỉ chạy một truy vấn health check không đủ chứng minh quyền nghiệp vụ.
+Running a single health-check query does not prove business privileges.
 
-| Nhóm kiểm thử | Ví dụ kiểm tra | Kết quả cần xác nhận |
+| Test Group | Check Example | Outcome to Confirm |
 |---|---|---|
-| Danh tính | Mở kết nối mới và đọc session identity | Đúng principal, đúng môi trường và đúng database |
-| Nghiệp vụ đọc | Truy vấn dữ liệu đại diện | Có quyền và hành vi dữ liệu đúng mong đợi |
-| Nghiệp vụ ghi | Transaction thử trên dữ liệu được phép | Đọc/ghi/commit hoặc rollback đúng thiết kế |
-| Đối tượng phụ trợ | Sequence, routine, view cần thiết | Không thiếu quyền chỉ xuất hiện ở nhánh ít dùng |
-| Từ chối quyền | Thử một thao tác ngoài vai trò trong môi trường cho phép | Bị từ chối mà không gây thay đổi ngoài ý muốn |
-| Pool | Mở kết nối sau khi thay generation | Không tiếp tục dựa vào credential cũ |
-| Khởi động | Restart hoặc tạo replica mới có kiểm soát | Tự lấy credential đích và đạt readiness |
-| Rotation | Đổi credential theo quy trình mới | Kết nối mới dùng credential mới thành công |
-| Thu hồi | Credential cũ thử mở kết nối qua đường được kiểm soát | Bị từ chối theo mục tiêu thu hồi |
-| Phụ thuộc nền | Job định kỳ, backup hoặc báo cáo trong scope | Hoàn tất đúng lịch và đúng quyền |
-| Hỏng provider | Tình huống mất kết nối provider đã phê duyệt | Hành vi đúng chính sách, không truy cập ngoài kiểm soát |
+| Identity | Open fresh connection and read session identity | Right principal, right environment, and right database |
+| Business reads | Query representative data | Expected data privileges and behavior |
+| Business writes | Test transaction on permitted data | Read/write/commit or rollback per design |
+| Auxiliary objects | Required sequences, routines, views | No missing privileges appearing only on rare branches |
+| Privilege denial | Attempt an out-of-role operation in authorized environment | Denied without unintended changes |
+| Pooling | Open connections after generation swap | Does not continue relying on old credential |
+| Startup | Controlled restart or new replica launch | Fetches target credential automatically and reaches readiness |
+| Rotation | Change credential via new workflow | New connections succeed with new credential |
+| Revocation | Old credential attempts new connection via controlled path | Denied per revocation goal |
+| Background dependencies | In-scope scheduled jobs, backups, or reports | Complete on schedule with right privileges |
+| Provider failure | Approved provider disconnection scenario | Behaves per policy, no uncontrolled access |
 
-Ví dụ với PostgreSQL, truy vấn sau có thể hỗ trợ kiểm tra danh tính phiên trong một môi trường thử đã được cấp phép:
+For example, with PostgreSQL, the following query can assist verifying session identity in an authorized test environment:
 
 ~~~sql
 SELECT
@@ -315,88 +315,88 @@ SELECT
     current_database() AS database_name;
 ~~~
 
-Kết quả là bằng chứng về danh tính và database của phiên đó. Nó không tự chứng minh quyền ghi nghiệp vụ, nguồn mật khẩu, version secret hoặc việc mọi replica đã chuyển.
+The result is evidence of the session's identity and database. It does not by itself prove business write privileges, password origin, secret version, or that all replicas have switched.
 
-Không chạy kiểm thử âm nguy hiểm trên dữ liệu thật để chứng minh “không được quyền xóa”. Có thể dùng đối tượng thử được thiết kế trước hoặc môi trường riêng. Phép thử phải có owner và kết quả mong đợi rõ ràng.
+Do not run dangerous negative tests against real data to prove "no delete privilege." Use pre-designed test objects or a dedicated environment. Tests must have an owner and explicit expected results.
 
-Với hệ thống ghi dữ liệu, ưu tiên transaction và dữ liệu thử có thể nhận diện, cùng cơ chế dọn dẹp phù hợp. Không giả định rollback có thể đảo mọi side effect bên ngoài database.
+For write systems, prefer identifiable test transactions and test data along with appropriate cleanup mechanisms. Do not assume rollback reverses all side effects outside the database.
 
-## 12. Ví dụ: chuyển hệ thống đơn hàng khỏi login dùng chung
+## 12. Example: Moving an Order System Off a Shared Login
 
-Giả sử hệ thống có:
+Suppose a system has:
 
-- 12 replica API, 4 worker xử lý hàng đợi và 2 job báo cáo.
-- Tất cả dùng login cũ là order_shared.
-- Mật khẩu được phân phối qua cấu hình triển khai.
-- API và worker có thể thay pool theo generation; job báo cáo đọc secret khi bắt đầu chạy.
-- Runtime đang thừa quyền thay đổi schema.
+- 12 API replicas, 4 queue workers, and 2 reporting jobs.
+- All use legacy login `order_shared`.
+- Password is distributed via deployment configuration.
+- APIs and workers can swap pools by generation; reporting jobs read secrets at startup.
+- Runtime currently holds excessive schema-modification privileges.
 
-Kiến trúc đích chọn ba danh tính riêng theo workload: order_api_runtime, order_worker_runtime và order_report_reader. Danh tính chạy schema migration được tách khỏi runtime. Đây là các tên minh họa, không phải khuyến nghị tên cố định cho mọi tổ chức.
+The target architecture selects three workload-specific identities: `order_api_runtime`, `order_worker_runtime`, and `order_report_reader`. The schema-migration identity is separated from runtime. These are illustrative names, not fixed naming recommendations for every organization.
 
-Trình tự có thể thực hiện:
+Possible execution sequence:
 
-1. Kiểm kê các thao tác thật sự của từng consumer và xử lý quyền đang gắn với order_shared.
-2. Chuẩn bị ba login đích và policy secret theo workload.
-3. Chạy bộ kiểm thử trên staging, đặc biệt các thao tác ghi dùng sequence hoặc routine.
-4. Chuyển một replica API, kiểm tra kết nối mới và transaction đại diện.
-5. Mở rộng API, rồi chuyển worker theo nhịp xử lý công việc an toàn.
-6. Chạy thử hai job báo cáo với credential đích theo cách owner chấp thuận.
-7. Xác nhận không còn consumer đã biết dùng login cũ; đối chiếu các phiên còn sống và chu kỳ sử dụng ít gặp.
-8. Đóng khả năng xác thực mới bằng login cũ theo runbook; xử lý phiên còn lại có kiểm soát.
-9. Kiểm tra lại toàn bộ consumer và thử rotation cho từng credential đích.
-10. Gỡ quyền, cấu hình và bản sao secret cũ trong phạm vi đã xác định; lưu bằng chứng.
+1. Inventory actual operations of each consumer and resolve privileges bound to `order_shared`.
+2. Prepare three target logins and workload-specific secret policies.
+3. Run the test suite in staging, especially write operations using sequences or routines.
+4. Switch one API replica, verify new connections and representative transactions.
+5. Expand APIs, then transition workers at a safe job-processing pace.
+6. Test the two reporting jobs with target credentials in an owner-approved manner.
+7. Confirm no known consumers still use the old login; check live sessions and infrequent usage cycles.
+8. Close new authentication via the old login per runbook; handle remaining sessions under control.
+9. Re-verify all consumers and test rotation for each target credential.
+10. Remove old privileges, configs, and secret copies within defined scope; store evidence.
 
-Các con số replica trong ví dụ chỉ giúp lập kế hoạch. Không tính “18/18 tiến trình đã deploy” thành “18/18 consumer đã chuyển” nếu một tiến trình có nhiều pool hoặc một job còn đọc một nguồn cấu hình khác.
+Replica counts in the example only aid planning. Do not count "18/18 processes deployed" as "18/18 consumers switched" if one process holds multiple pools or a job still reads another configuration source.
 
-Trong giai đoạn overlap, theo dõi tiến độ bằng những thuộc tính quan sát được:
+During overlap, track progress with observable attributes:
 
-| Consumer | Generation mong đợi | Kết nối mới | Nghiệp vụ | Trạng thái |
+| Consumer | Expected Generation | Fresh Connection | Business Logic | Status |
 |---|---|---|---|---|
-| API canary | api-g2 | Thành công với principal đích | Đạt | Có thể mở rộng |
-| Worker nhóm A | worker-g2 | Thành công | Đạt | Đang drain nhóm cũ |
-| Báo cáo cuối ngày | report-g2 | Thành công | Đạt | Đã xác nhận |
-| Báo cáo cuối tháng | report-g2 | Chưa kiểm tra | Chưa xác nhận | Chưa đủ điều kiện đóng |
+| API canary | api-g2 | Succeeds with target principal | Pass | Ready to expand |
+| Worker group A | worker-g2 | Succeeds | Pass | Draining old group |
+| End-of-day report | report-g2 | Succeeds | Pass | Verified |
+| Month-end report | report-g2 | Not yet tested | Unconfirmed | Not ready to close |
 
-Generation ở đây là nhãn triển khai hoặc pool do hệ thống định nghĩa. Nó chỉ có giá trị khi liên kết được với credential reference và quá trình tạo kết nối thực tế.
+Generation here is a system-defined deployment or pool label. It is only meaningful when linked to the credential reference and actual connection establishment.
 
-## 13. Rollback cần bảo toàn cả khả năng phục hồi và kiểm soát truy cập
+## 13. Rollback Must Preserve Both Availability and Access Control
 
-Rollback là một nhánh đã chuẩn bị của runbook, không phải quyết định quay lại mọi cấu hình cũ khi xuất hiện lỗi.
+Rollback is a prepared branch of the runbook, not a decision to revert all old configurations whenever an error occurs.
 
-Cần phân biệt nguyên nhân:
+Distinguish root causes:
 
-| Tình huống | Hướng xử lý |
+| Situation | Handling Approach |
 |---|---|
-| Candidate pool không xác thực được | Không promote; kiểm tra mapping database/provider và quyền lấy secret |
-| Login mới thiếu quyền nghiệp vụ hợp lệ | Dừng mở rộng, đối chiếu quyền; rollback consumer nếu cần |
-| Provider gián đoạn | Áp dụng chính sách sẵn có cho credential cache và kết nối đang sống |
-| Mật khẩu cũ đã bị thay với cùng login | Muốn quay lại phải có thao tác đồng bộ trạng thái được phê duyệt |
-| Credential cũ nghi bị lộ | Không khôi phục việc sử dụng secret đã bị lộ; chuyển sang đường phục hồi an toàn |
-| Dữ liệu đã bị thay đổi sai | Kích hoạt quy trình xử lý dữ liệu; đổi credential không tự sửa dữ liệu |
+| Candidate pool fails to authenticate | Do not promote; check database/provider mapping and secret read rights |
+| New login lacks valid business privilege | Halt expansion, reconcile privileges; roll back consumer if needed |
+| Provider outage | Apply existing policy for cached credentials and live connections |
+| Old password changed on same login | Returning requires approved state-synchronization operation |
+| Old credential suspected compromised | Do not restore use of compromised secret; use safe recovery path |
+| Data modified incorrectly | Trigger data remediation workflow; changing credentials does not fix data |
 
-Với chiến lược login mới, rollback consumer về login cũ có thể khả thi trong cửa sổ overlap nếu login cũ còn hợp lệ và không bị coi là compromised. Phải đặt thời hạn rõ cho cửa sổ này.
+With a new-login strategy, rolling consumers back to the old login may be feasible within the overlap window if the old login remains valid and is not considered compromised. A strict expiration must be set for this window.
 
-Với chiến lược cùng login và một mật khẩu hợp lệ, việc chọn một secret version cũ trong vault chưa đủ. Database có thể đã đổi sang mật khẩu mới. Runbook phải mô tả thao tác điều phối, kiểm chứng lại và giới hạn ai được thực hiện.
+With a same-login and single-valid-password strategy, selecting an old secret version in the vault is insufficient. The database may already have changed to the new password. The runbook must describe coordination actions, re-verification, and limit who may execute them.
 
-Nếu mật khẩu bị lộ là nguyên nhân migration khẩn cấp, phục hồi bằng credential đó sẽ tái mở đường truy cập cho bên không được phép. Khi đó có thể cần credential mới khác, cô lập consumer lỗi hoặc dùng cơ chế break-glass được kiểm soát.
+If a leaked password triggered an emergency migration, recovering with that credential reopens access to unauthorized parties. A different new credential, isolating faulty consumers, or a controlled break-glass mechanism may be needed.
 
-Không thiết kế ứng dụng tự thử lần lượt mật khẩu mới, mật khẩu cũ rồi tài khoản DBA cho đến khi kết nối được. Cơ chế đó làm khó thu hồi, có thể gây lockout và che giấu lỗi cấu hình.
+Do not design applications to sequentially try the new password, old password, and then a DBA account until connected. That mechanism hinders revocation, can cause lockouts, and masks configuration bugs.
 
-## 14. Quan sát và bằng chứng
+## 14. Observability and Evidence
 
-Các metric hữu ích gồm lỗi xác thực khi tạo kết nối, lỗi thiếu quyền, số kết nối mới, trạng thái pool generation, tỷ lệ lỗi nghiệp vụ và thời gian xử lý. Chọn nhãn sao cho không đưa password, token, connection string chứa secret hoặc dữ liệu nghiệp vụ nhạy cảm vào metric.
+Useful metrics include connection-creation authentication errors, authorization errors, new connection counts, pool generation status, business error rates, and processing latency. Choose labels so passwords, tokens, connection strings containing secrets, or sensitive business data do not enter metrics.
 
-Audit và log nên giúp trả lời:
+Audits and logs should help answer:
 
-- Workload nào yêu cầu credential?
-- Policy nào cho phép hoặc từ chối yêu cầu?
-- Credential reference hoặc version nào được cấp, nếu provider hỗ trợ ghi nhận an toàn?
-- Thay đổi nào tại database làm credential đích có hiệu lực?
-- Consumer nào đã tạo kết nối mới và chạy kiểm thử thành công?
-- Khi nào khả năng sử dụng credential cũ đã bị thu hồi?
-- Ai xác nhận go/no-go và đóng migration?
+- Which workload requested the credential?
+- Which policy allowed or denied the request?
+- Which credential reference or version was issued, if safely logged by the provider?
+- Which change on the database made the target credential effective?
+- Which consumers created fresh connections and passed tests?
+- When was old credential usability revoked?
+- Who confirmed go/no-go and closed the migration?
 
-Một bộ bằng chứng có thể gồm:
+An evidence package may include:
 
 ~~~text
 migration_id: DB-CRED-CHANGE-EXAMPLE
@@ -412,106 +412,106 @@ post_cutover_rotation: verified
 exceptions: explicitly-recorded
 ~~~
 
-Đây là mẫu nội dung báo cáo, không phải file bắt buộc phải tạo. Không ghi giá trị credential, checksum của mật khẩu hoặc bản dump secret vào bằng chứng. Mã version, ID sự kiện và kết quả kiểm chứng thường hữu ích hơn việc cố tạo một “dấu vân tay mật khẩu”.
+This is a report content template, not a mandatory file to generate. Do not put credential values, password checksums, or secret dumps into evidence. Version IDs, event IDs, and verification results are usually more useful than trying to invent a "password fingerprint."
 
-Log không ghi version mật khẩu thì không được dựng kết luận version từ dữ liệu không có. Trường hợp giữ nguyên login, bằng chứng mạnh hơn cần kết hợp sự kiện rotation, thế hệ ứng dụng, tạo kết nối mới và phép thử thu hồi đúng cơ chế.
+If logs do not record password versions, do not fabricate version conclusions from missing data. Where the same login is retained, stronger evidence must combine rotation events, application generations, fresh connection creation, and properly designed revocation tests.
 
-Việc không còn log sử dụng login cũ chỉ có ý nghĩa trong phạm vi nguồn log, độ đầy đủ và cửa sổ quan sát đã biết. Nó không chứng minh mọi bản sao mật khẩu cũ đã biến mất.
+The absence of logs using the old login is meaningful only within known log sources, completeness, and observation windows. It does not prove every copy of the old password has vanished.
 
-## 15. Xử lý các lỗi thường gặp
+## 15. Troubleshooting Common Failures
 
-### Secret provider và database không đồng bộ
+### Secret Provider and Database Out of Sync
 
-Biểu hiện: ứng dụng đọc secret bình thường nhưng tạo kết nối mới bị từ chối.
+Symptom: application reads secret normally, but creating new connections is rejected.
 
-Cần kiểm tra đúng database target, đúng principal, credential version đã promote và kết quả thao tác đổi credential tại database. Đừng mặc định mạng lỗi chỉ vì thông báo lỗi ở ứng dụng không đủ chi tiết.
+Check exact database target, exact principal, promoted credential version, and database credential-change result. Do not assume a network failure simply because application error messages lack detail.
 
-Khi có lỗi giữa chừng, giữ trạng thái thay đổi rõ ràng và dùng cơ chế reconcile được phê duyệt. Không cho hai operator cùng đặt những mật khẩu khác nhau trong hai hệ thống.
+When mid-flight failures occur, keep change state explicit and use approved reconciliation. Do not let two operators set different passwords independently in two systems.
 
-### Chỉ hỏng sau restart hoặc scale-out
+### Fails Only After Restart or Scale-Out
 
-Nguyên nhân có thể là tiến trình cũ vẫn giữ kết nối đã xác thực, còn replica mới dùng secret sai, không có quyền đọc provider hoặc dùng một cấu hình khác.
+Cause: old processes still hold authenticated connections while new replicas use the wrong secret, lack provider read permissions, or load a different configuration.
 
-Kiểm tra luồng cold start và kết nối mới. Cần có phép thử này trước khi kết luận canary thành công.
+Test cold-start and fresh-connection flows. This test is mandatory before declaring a canary successful.
 
-### Login mới kết nối được nhưng một nghiệp vụ thất bại
+### New Login Connects, but One Business Operation Fails
 
-Nguyên nhân thường nằm ở quyền đối tượng phụ trợ, RLS, ownership hoặc context phiên. Thu thập thao tác thất bại trong phạm vi được phép, đối chiếu quyền hiệu lực và yêu cầu nghiệp vụ.
+Usually caused by auxiliary object privileges, RLS, ownership, or session context. Capture the failed operation within authorized bounds and reconcile effective privileges with business requirements.
 
-Không cấp quyền quản trị toàn cục để chữa nhanh một lỗi cần quyền trên một đối tượng cụ thể.
+Do not grant global administrative rights to quick-fix an error needing privileges on one specific object.
 
-### Job chạy định kỳ vẫn dùng mật khẩu cũ
+### Scheduled Job Still Uses Old Password
 
-Kiểm tra scheduler, cấu hình đóng gói trong image, script bên ngoài pipeline chính và những bản triển khai không được quản lý cùng cách.
+Check schedulers, image-baked configs, scripts outside the main pipeline, and deployments not managed uniformly.
 
-Bổ sung consumer vào inventory, giao owner và xác nhận lại thời điểm đóng overlap. Nếu credential cũ đã thu hồi, cấp luồng đích đúng chính sách thay vì phát tán mật khẩu thay thế qua chat.
+Add the consumer to the inventory, assign an owner, and re-confirm overlap closure timing. If the old credential is already revoked, provision the policy-compliant target flow instead of sending replacement passwords over chat.
 
-### Rotation tạo ra bão retry
+### Rotation Causes Retry Storms
 
-Nhiều replica có thể đồng thời mất khả năng tạo kết nối và retry liên tục. Thiết kế backoff có giới hạn, jitter và xử lý riêng lỗi xác thực. Đồng thời cân nhắc nhịp refresh để tránh mọi tiến trình cùng truy vấn provider trong một thời điểm.
+Multiple replicas may simultaneously lose connection capability and retry continuously. Design bounded backoff with jitter and separate handling for authentication errors. Also consider refresh pacing so all processes do not query the provider at the exact same instant.
 
-Chỉ retry không sửa được một credential sai. Phải có cảnh báo và đường xử lý trạng thái sai, tránh làm quá tải database hoặc provider.
+Retrying alone will not fix a wrong credential. Alerts and broken-state handling are required to avoid overloading the database or provider.
 
-### Thu hồi login nhưng phiên cũ vẫn còn
+### Login Revoked, Yet Old Sessions Remain
 
-Tùy engine, ngăn xác thực mới và chấm dứt phiên hiện tại là hai thao tác khác nhau. Kiểm tra rõ loại thu hồi đã làm và những phiên cần xử lý.
+Depending on the engine, blocking new authentication and terminating current sessions are two distinct operations. Verify exact revocation behavior and which sessions require handling.
 
-Không chấm dứt mọi session của một username dùng chung khi chưa biết những workload đang sử dụng. Migration cần xử lý chính rủi ro quy trách nhiệm này trước hoặc trong quá trình tách danh tính.
+Do not terminate all sessions of a shared username without knowing which workloads use it. Migration must address this attribution risk before or during identity separation.
 
-## 16. Thu dọn credential cũ và những bản sao
+## 16. Cleaning Up Old Credentials and Copies
 
-Thu hồi ở database là hàng rào quyết định đối với việc xác thực bằng credential cũ. Sau đó vẫn phải xử lý các bản sao để giảm lộ thông tin và ngăn cấu hình cũ được đưa trở lại.
+Revocation at the database is the decisive barrier against authentication with the old credential. Copies still must be addressed afterward to reduce information disclosure and prevent old configurations from returning.
 
-Các nơi thường cần rà soát trong phạm vi được giao gồm:
+Places typically needing review within assigned scope include:
 
-- Secret store cũ và những version giữ lại theo policy.
-- Pipeline variable, cấu hình scheduler và hệ thống triển khai.
-- File cấu hình trên máy hoặc image.
-- Script vận hành và công cụ tích hợp.
-- Cấu hình dự phòng dùng khi failover hoặc disaster recovery.
-- Tài liệu nội bộ, ticket hoặc kênh trao đổi từng chứa secret.
-- Backup cấu hình, artifact hoặc lịch sử repository nếu từng có credential.
+- Legacy secret stores and versions retained per policy.
+- Pipeline variables, scheduler configs, and deployment systems.
+- Configuration files on hosts or in images.
+- Operational scripts and integration tools.
+- Standby configs used during failover or disaster recovery.
+- Internal documentation, tickets, or chat channels that once held secrets.
+- Configuration backups, artifacts, or repository history if credentials were ever present.
 
-Nếu secret từng được commit, xóa nó khỏi file hiện tại không làm lịch sử mất secret. Trước hết phải vô hiệu hóa credential đó; xử lý lịch sử và các bản sao theo quy trình sự cố, quyền hạn và chính sách lưu trữ của tổ chức.
+If a secret was ever committed, deleting it from the current file does not remove it from history. First invalidate that credential; handle history and copies per incident procedures, permissions, and organizational retention policies.
 
-Không xóa backup hoặc bằng chứng kiểm toán ngoài phạm vi chỉ để đạt một nhãn “không còn secret”. Với bản sao phải giữ vì policy, cần kiểm soát truy cập và bảo đảm credential trong đó không còn dùng được để xác thực.
+Do not delete backups or audit evidence out of scope simply to achieve a "no secrets left" label. For copies that must be retained per policy, control access and ensure credentials inside them can no longer authenticate.
 
-Kiểm tra thêm việc phục hồi từ backup có tái đưa cấu hình cũ vào hoạt động hay không. Một runbook restore phải lấy credential hiện hành theo nguồn đích, không mặc nhiên tiếp tục sử dụng giá trị đã có trong bản backup.
+Also verify whether restoring from backups reintroduces old configurations into service. A restore runbook must fetch current credentials from the target source rather than blindly reusing values from the backup.
 
-## 17. Điều kiện hoàn thành migration
+## 17. Migration Completion Conditions
 
-Một migration có thể được đóng khi có bằng chứng phù hợp cho những điểm sau:
+A migration can be closed when appropriate evidence exists for the following:
 
-1. Consumer trong phạm vi đã có owner và được kiểm kê theo chu kỳ sử dụng.
-2. Danh tính đích có quyền nghiệp vụ cần thiết, đồng thời những quyền ngoài vai trò đã được xử lý.
-3. Workload tự lấy credential qua cơ chế được phê duyệt.
-4. Kết nối mới, restart, scale-out và những batch quan trọng đã được kiểm chứng.
-5. Phiên cũ và pool cũ được xử lý theo runbook.
-6. Credential cũ không còn mở được kết nối theo mục tiêu thu hồi.
-7. Bản sao và cấu hình cũ được gỡ hoặc kiểm soát theo policy.
-8. Ít nhất một vòng rotation hoặc vòng đời credential đích đã được kiểm chứng theo mô hình đã chọn.
-9. Rollback hoặc đường phục hồi sau đóng migration được xác định rõ.
-10. Log, metric và bằng chứng đủ để vận hành tiếp mà không lưu secret.
+1. In-scope consumers have owners and are inventoried across usage cycles.
+2. Target identities hold required business privileges, while out-of-role privileges are addressed.
+3. Workloads automatically fetch credentials via an approved mechanism.
+4. Fresh connections, restarts, scale-out, and critical batches are verified.
+5. Old sessions and old pools are handled per runbook.
+6. Old credentials can no longer open connections per revocation goal.
+7. Old copies and configurations are removed or controlled per policy.
+8. At least one rotation or target credential lifecycle cycle is verified per selected model.
+9. Post-closure rollback or recovery paths are clearly defined.
+10. Logs, metrics, and evidence suffice for ongoing operations without storing secrets.
 
-Mọi ngoại lệ phải có owner, lý do, phạm vi, thời hạn và phương án xử lý. Một consumer chưa thể chuyển không được biến mất khỏi báo cáo chỉ để tổng tỷ lệ đạt 100%.
+Every exception must have an owner, reason, scope, expiration, and remediation plan. An unmigrated consumer must not disappear from reports just so total percentages hit 100%.
 
-## 18. Bài tập tình huống
+## 18. Scenario Exercise
 
-Một ứng dụng có 8 replica dùng login chung với một job cuối tuần. Ứng dụng đọc secret khi khởi động. Database trong tình huống chỉ chấp nhận một mật khẩu tại một thời điểm cho login đó. Nhóm vận hành cập nhật mật khẩu trong database rồi cập nhật vault, nhưng không restart ứng dụng. Hệ thống vẫn phục vụ trong 20 phút, sau đó bắt đầu có lỗi khi mở kết nối mới.
+An application with 8 replicas shares a login with a weekend job. The application reads secrets at startup. The database in this scenario accepts only one password at a time for that login. The operations team updates the password in the database and then in the vault, without restarting the application. The system continues serving for 20 minutes, then begins failing when opening new connections.
 
-Hãy xác định:
+Determine:
 
-- Vì sao 20 phút hoạt động chưa chứng minh migration thành công?
-- Nếu restart toàn bộ replica ngay, hệ thống có những rủi ro nào?
-- Làm thế nào xác nhận bộ username/password và database target đang đồng bộ?
-- Job cuối tuần cần được xử lý trước khi đóng migration như thế nào?
-- Nếu không hỗ trợ hot reload, có thể chọn những chiến lược cutover nào?
-- Trong trường hợp mật khẩu cũ đã bị lộ, giới hạn của rollback là gì?
+- Why does 20 minutes of operation not prove migration success?
+- If all replicas are restarted immediately, what risks does the system face?
+- How can you confirm the username/password set and database target are synchronized?
+- How must the weekend job be handled before closing migration?
+- Without hot-reload support, which cutover strategies can be chosen?
+- If the old password was leaked, what are the limits of rollback?
 
-Gợi ý phân tích:
+Analysis hints:
 
-Các kết nối cũ có thể che giấu lỗi tại thời điểm tạo kết nối mới. Restart đồng loạt có thể làm mọi replica đồng thời phải xác thực lại, từ đó biến một lỗi đang diễn ra từng phần thành gián đoạn rộng. Cần kiểm tra một candidate consumer qua đường cấp phát thật, tạo kết nối mới và xác nhận nghiệp vụ trước khi mở rộng.
+Existing connections can mask failures at new-connection creation time. Restarting all replicas simultaneously forces all of them to re-authenticate at once, turning a partial failure into a widespread outage. Test a candidate consumer through the real delivery path, create fresh connections, and confirm business logic before expanding.
 
-Vì tình huống chỉ có một mật khẩu hợp lệ cho login, hai secret version ở vault không tạo ra một cửa sổ hai mật khẩu tại database. Nhóm phải điều phối trạng thái database và provider, hoặc chuẩn bị chiến lược login mới nếu phù hợp. Job cuối tuần là consumer thật và cần phép thử đại diện cùng owner xác nhận. Khi secret cũ đã bị lộ, hướng phục hồi phải dùng credential an toàn thay vì khôi phục secret đó.
+Because this scenario allows only one valid password per login, two secret versions in the vault do not create a two-password window on the database. The team must coordinate database and provider state, or prepare a new-login strategy if suitable. The weekend job is a real consumer requiring representative testing and owner confirmation. When the old secret is compromised, recovery must use a secure credential instead of restoring that secret.
 
-Migrate database credential thành công là chuyển được toàn bộ vòng đời truy cập: từ nhận diện consumer, cấp quyền và cấp phát secret, đến tạo kết nối, luân chuyển, thu hồi và phục hồi. Vault là một thành phần của vòng đời này; sự ổn định của ứng dụng và bằng chứng kiểm soát mới cho thấy quá trình chuyển đổi đã hoàn tất.
+Successfully migrating database credentials means transitioning the entire access lifecycle: from identifying consumers, granting privileges, and provisioning secrets to establishing connections, rotating, revoking, and recovering. The vault is one part of this lifecycle; application stability and new control evidence demonstrate the transition is complete.

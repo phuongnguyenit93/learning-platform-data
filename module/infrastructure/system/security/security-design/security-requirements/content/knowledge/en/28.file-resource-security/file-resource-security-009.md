@@ -1,203 +1,203 @@
 # Path traversal defense
 
-## 1. Path traversal là gì?
+## 1. What is path traversal?
 
-**Path traversal** là việc đầu vào ảnh hưởng tới cách hệ thống định vị tài nguyên, khiến thao tác đọc, ghi, xóa hoặc xử lý đi ra ngoài phạm vi được phép. Đầu vào đó có thể là đường dẫn, tên tệp, tên entry trong archive, khóa tài nguyên hoặc tham chiếu được lấy từ dữ liệu đã lưu trước đó.
+**Path traversal** occurs when input influences how a system locates resources, causing read, write, delete, or processing operations to reach outside permitted scope. That input can be a path, filename, archive entry name, resource key, or a reference retrieved from previously stored data.
 
-Ví dụ, một dịch vụ tải báo cáo lấy giá trị client gửi rồi ghép vào thư mục của tenant. Nếu tên có thành phần đi lên thư mục cha và hệ thống lưu trữ diễn giải nó, thao tác có thể chạm tới tài liệu của tenant khác hoặc tệp cấu hình của dịch vụ.
+For example, a report-download service takes a client-sent value and joins it into a tenant directory. If the name contains parent-directory traversal components and the storage system interprets them, the operation can touch another tenant's documents or service configuration files.
 
-Trong chương **File và resource security** của module yêu cầu bảo mật, mục tiêu là chuyển rủi ro đó thành các yêu cầu cụ thể về danh tính tài nguyên, quyền thao tác, giới hạn phân giải và bằng chứng kiểm thử. Chỉ yêu cầu “lọc chuỗi nguy hiểm” không xác định đủ ranh giới cần bảo vệ.
+In the **File and resource security** chapter of the security requirements module, the goal is to translate that risk into concrete requirements for resource identity, operation permissions, resolution bounds, and test evidence. Requiring merely "filter dangerous strings" does not sufficiently define the boundary to protect.
 
-Hai câu hỏi phải được trả lời đồng thời:
+Two questions must be answered together:
 
-1. **Chủ thể có quyền thực hiện hành động trên tài nguyên này không?**
-2. **Cơ chế định vị có bảo đảm thao tác thực tế chỉ chạm tới đúng tài nguyên được phép không?**
+1. **Is the subject authorized to perform this action on this resource?**
+2. **Does the locating mechanism guarantee the actual operation touches only the exact permitted resource?**
 
-Một đường dẫn nằm trong thư mục dùng chung không có nghĩa mọi tenant được đọc nó. Ngược lại, kiểm tra quyền trong cơ sở dữ liệu cũng chưa đủ nếu một tham chiếu lưu trữ bị phân giải sang đối tượng khác.
+A path sitting inside a shared directory does not mean every tenant may read it. Conversely, checking permissions in a database is also insufficient if a storage reference resolves to a different object.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện đầu vào và đường đi có thể ảnh hưởng tới thao tác tài nguyên.
-- Đặc tả quyền theo tenant, đối tượng và hành động thay vì dựa vào tên khó đoán.
-- Phân biệt chuẩn hóa cú pháp, phân giải thực tế và cưỡng chế tại điểm I/O.
-- Viết yêu cầu cho liên kết, TOCTOU, tạo độc quyền, xóa và giải nén.
-- Xây dựng tiêu chí nghiệm thu cho đường vào trực tiếp, dữ liệu gián tiếp và khác biệt nền tảng.
+- Identify inputs and paths capable of influencing resource operations.
+- Specify permissions by tenant, object, and action rather than relying on hard-to-guess names.
+- Distinguish syntactic normalization, real resolution, and enforcement at the I/O point.
+- Write requirements for links, TOCTOU, exclusive creation, deletion, and extraction.
+- Build acceptance criteria for direct inputs, indirect data, and platform differences.
 
-## 2. Tài sản, điểm vào và ranh giới tin cậy
+## 2. Assets, entry points, and trust boundaries
 
-### 2.1. Không chỉ có endpoint download
+### 2.1. Not only download endpoints
 
-Các điểm vào cần được đưa vào mô hình đe dọa gồm:
+Entry points to include in the threat model:
 
-| Điểm vào | Đầu vào có ảnh hưởng | Tác động cần xem xét |
+| Entry point | Influencing input | Impact to consider |
 |---|---|---|
-| Download và preview | ID, tên hoặc tham chiếu tệp | Đọc bí mật, đọc tệp tenant khác |
-| Upload và thay tệp | Tên gốc, khóa đích, thư mục | Ghi đè dữ liệu hoặc đặt nội dung ở nơi không được phép |
-| Export và tạo báo cáo | Tên đầu ra, mẫu báo cáo, vùng tạm | Ghi ngoài phạm vi hoặc đọc mẫu tùy ý |
-| Import archive | Tên entry, kiểu entry, liên kết | Ghi ra ngoài thư mục giải nén |
-| Xóa và dọn dữ liệu | ID hoặc tham chiếu từ metadata, job | Xóa nhầm tài nguyên, thư mục cha hoặc phiên bản khác |
-| Xử lý nền | Tham chiếu được lưu từ request trước | Tạo tác động sau khi đầu vào đã rời khỏi endpoint |
-| Tài nguyên tĩnh hoặc template | Tên tài nguyên theo cấu hình hoặc tham số | Đọc cấu hình, mã nguồn hoặc dữ liệu không được công bố |
+| Download and preview | ID, name, or file reference | Reading secrets, reading another tenant's files |
+| Upload and file replacement | Original name, target key, folder | Overwriting data or placing content in unauthorized locations |
+| Export and report generation | Output name, report template, temp area | Out-of-scope writes or arbitrary template reads |
+| Archive import | Entry name, entry type, links | Writing outside extraction directory |
+| Deletion and data cleanup | ID or reference from metadata, job | Accidentally deleting resources, parent folders, or other versions |
+| Background processing | Reference stored from an earlier request | Triggering impact after input has left the endpoint |
+| Static assets or templates | Resource name from config or parameters | Reading configs, source code, or unpublished data |
 
-Đầu vào lấy từ cơ sở dữ liệu, hàng đợi hoặc manifest chưa chắc đáng tin. Nếu trước đó người dùng có thể đưa một đường dẫn vào trường metadata, worker sử dụng trường đó vẫn phải thực thi ranh giới truy cập.
+Inputs fetched from databases, queues, or manifests are not automatically trustworthy. If a user could previously place a path into a metadata field, workers consuming that field must still enforce access boundaries.
 
-### 2.2. Xác định phạm vi được phép
+### 2.2. Defining permitted scope
 
-Cần chốt các yếu tố sau:
+Pin down the following factors:
 
-- Chủ thể và tenant được xác minh bằng nguồn nào.
-- Những loại tài nguyên và hành động nào được hỗ trợ.
-- Root lưu trữ nào thuộc quyền quản lý của dịch vụ.
-- Ai có thể tạo, đổi tên hoặc sửa các thành phần bên trong và phía trên root.
-- Có cho đi qua liên kết, junction, mount point hoặc vùng lưu trữ khác không.
-- Các tiến trình khác, công cụ quản trị và tác vụ nền có cùng thực thi chính sách không.
+- Which source verifies subject and tenant.
+- Which resource types and actions are supported.
+- Which storage roots fall under service management.
+- Who can create, rename, or modify components inside and above the root.
+- Whether traversing links, junctions, mount points, or other storage zones is permitted.
+- Whether other processes, admin tools, and background tasks enforce the same policy.
 
-Mô hình “người dùng chỉ gửi request HTTP” khác với mô hình có một bên không tin cậy được quyền ghi trực tiếp vào một phần cây thư mục. Khi có khả năng thay cấu trúc thư mục, thiết kế cần xem xét cả việc thay đối tượng giữa kiểm tra và sử dụng.
+The model "users only send HTTP requests" differs from a model where an untrusted party has direct write access to part of a directory tree. When directory structure can be mutated, designs must account for object swaps between check and use.
 
-### 2.3. Bất biến cần giữ
+### 2.3. Invariants to preserve
 
-Một bất biến khái quát:
+A general invariant:
 
-> Mỗi thao tác tài nguyên phải được thực hiện trên đúng đối tượng và phiên bản đã được cho phép, trong namespace và phạm vi lưu trữ được phê duyệt, với đúng loại thao tác. Đầu vào không tin cậy không được mở rộng phạm vi đó qua cú pháp, cách phân giải hoặc thay đổi đồng thời.
+> Every resource operation must execute on the exact authorized object and version, within the approved namespace and storage scope, using the exact permitted operation type. Untrusted input must never widen that scope via syntax, resolution, or concurrent mutation.
 
-Namespace ở đây là không gian định danh mà cơ chế lưu trữ sử dụng. Nó có thể là cây thư mục, một vùng object storage hoặc một dịch vụ tài nguyên. Phải xác định cụ thể thay vì giả định mọi cơ chế đều có cùng ngữ nghĩa đường dẫn.
+Namespace here means the identifier space used by the storage mechanism—a directory tree, an object-storage region, or a resource service. It must be specified concretely rather than assuming all mechanisms share identical path semantics.
 
-## 3. Ưu tiên hợp đồng tài nguyên thay cho đường dẫn tùy ý
+## 3. Prefer resource contracts over arbitrary paths
 
-### 3.1. Client gửi ID, máy chủ ánh xạ tới storage
+### 3.1. Clients send IDs, the server maps to storage
 
-Một hợp đồng download minh họa chỉ nhận `file_id`. Máy chủ lấy danh tính và tenant từ cơ chế xác thực, kiểm tra quyền trên bản ghi tệp, rồi ánh xạ bản ghi đó sang tham chiếu lưu trữ do máy chủ quản lý.
+An illustrative download contract accepts only `file_id`. The server obtains identity and tenant from authentication, checks permissions on the file record, and maps that record to a server-managed storage reference.
 
 ```text
-Danh tính đã xác minh + file_id + hành động
+Verified identity + file_id + action
                  ↓
-Kiểm tra quyền đối tượng và trạng thái
+Verify object permissions and state
                  ↓
-Tham chiếu storage thuộc tenant và phiên bản được phép
+Storage reference for permitted tenant and version
                  ↓
-Thao tác I/O bị ràng buộc trong phạm vi đã cấu hình
+I/O operation bound within configured scope
 ```
 
-Trong một ví dụ, `file_id` có thể là 32 ký tự hex chữ thường, được máy chủ cấp. Kiểm tra grammar này giúp endpoint không nhận đường dẫn tùy ý, nhưng không thay thế quyền đối tượng. Người biết ID của tệp khác vẫn không có quyền đọc nó.
+In an example, `file_id` might be 32 lowercase hex characters issued by the server. Enforcing this grammar prevents the endpoint from accepting arbitrary paths, yet does not replace object authorization. Someone knowing another file's ID still has no permission to read it.
 
-Tenant dùng để chọn vùng lưu trữ phải đến từ danh tính và quan hệ đối tượng đã được xác minh. Không để một header hoặc tham số tự khai chọn root của tenant khác.
+The tenant used to select a storage zone must come from verified identity and object relationships. Never let a self-declared header or parameter select another tenant's root.
 
-### 3.2. Tên hiển thị không phải địa chỉ I/O
+### 3.2. Display names are not I/O addresses
 
-Tên gốc có thể được giữ làm metadata nếu nghiệp vụ cần. Nó phải được giới hạn, hiển thị và ghi log theo chính sách dữ liệu, nhưng không được tự trở thành đường dẫn, tên chương trình hay khóa ghi đè.
+Original filenames can be retained as metadata if required by business logic. They must be bounded, displayed, and logged per data policy, yet never become paths, program names, or overwrite keys.
 
-Ví dụ, báo cáo có tên hiển thị “Báo cáo tháng 11.pdf”, trong khi tham chiếu lưu trữ được tạo từ định danh tenant nội bộ, ID tệp và phiên bản do máy chủ cấp. Đổi tên hiển thị không làm thay đổi nơi đọc byte.
+For example, a report has display name `"Báo cáo tháng 11.pdf"`, while its storage reference is built from internal tenant ID, file ID, and server-issued version. Renaming the display label does not change where bytes are read.
 
-Mọi thành phần dùng để dựng tham chiếu nội bộ cần có nguồn và grammar xác định. Việc thay đường dẫn đầy đủ bằng một “tên ngắn” vẫn không giúp nếu tên đó tiếp tục chứa cú pháp được hệ thống lưu trữ diễn giải.
+Every component used to construct internal references must have a defined source and grammar. Replacing full paths with a "short name" still fails if that name retains syntax interpreted by the storage system.
 
-### 3.3. Root và chế độ thao tác là cấu hình có thẩm quyền
+### 3.3. Roots and operation modes are authoritative configuration
 
-Root đọc, root tạm, root đầu ra và root import cần được cấu hình rõ, có quyền hệ điều hành phù hợp. Request không được tự chọn root, chế độ mở hoặc quyền ghi.
+Read roots, temporary roots, output roots, and import roots must be explicitly configured with appropriate OS permissions. Requests must never pick roots, open modes, or write privileges.
 
-Nếu cấu hình thiếu hoặc không hợp lệ, hệ thống không được tự rơi về thư mục hiện tại, thư mục cha hoặc một đường dẫn mặc định rộng hơn. Lỗi cấu hình phải có trạng thái rõ và không mở rộng quyền truy cập.
+If configuration is missing or invalid, the system must never fall back to the current working directory, parent directory, or a broader default path. Config errors must surface clear states without widening access.
 
-## 4. Chuẩn hóa đầu vào và ngữ nghĩa nền tảng
+## 4. Input normalization and platform semantics
 
-### 4.1. Phải biết chuỗi nào thực sự tới điểm I/O
+### 4.1. Know which string actually reaches the I/O point
 
-Dữ liệu có thể đi qua bộ định tuyến, URL decoder, framework, bộ chuẩn hóa Unicode, xử lý dấu phân cách và API lưu trữ. Nếu các tầng hiểu khác nhau, một chuỗi tưởng như vô hại ở tầng kiểm tra có thể trở thành đường dẫn khác ở tầng sử dụng.
+Data can traverse routers, URL decoders, frameworks, Unicode normalizers, separator handlers, and storage APIs. If layers interpret differently, a string looking harmless at the check layer can become a different path at the usage layer.
 
-Yêu cầu cần quy định nơi giải mã, số lần giải mã và dạng dữ liệu được chuyển sang bước tiếp theo. Không kiểm tra một dạng rồi cho tầng sau giải mã tiếp thành cú pháp có ý nghĩa mới.
+Requirements must specify where decoding happens, how many decoding passes occur, and the representation handed to the next step. Never check one form and let a later tier decode again into new meaningful syntax.
 
-Trong hợp đồng chỉ nhận ID, các ký tự ngoài grammar cần bị từ chối sau bước giải mã giao thức đã định. Không cố sửa một đầu vào không hợp lệ bằng cách xóa vài đoạn rồi tiếp tục dùng nó làm đường dẫn.
+In an ID-only contract, characters outside the grammar must be rejected after the defined protocol decoding step. Never try fixing invalid input by stripping a few segments and continuing to use it as a path.
 
-Nếu một API cũ bắt buộc nhận đường dẫn tương đối, phải có đặc tả riêng về grammar thành phần, độ dài, dấu phân cách, ký tự điều khiển, mã hóa và cách xử lý lỗi. Không coi nó tương đương với API chỉ nhận ID.
+If a legacy API must accept relative paths, write a dedicated specification covering component grammar, length, separators, control characters, encoding, and error handling. Never treat it as equivalent to an ID-only API.
 
-### 4.2. Những dạng đường dẫn cần đưa vào phân tích
+### 4.2. Path forms to include in analysis
 
-| Dạng | Lý do cần chú ý |
+| Form | Why attention is needed |
 |---|---|
-| Thành phần thư mục cha như `..` | Có thể đi lên ngoài thư mục được ghép |
-| Đường dẫn tuyệt đối | Có thể làm thao tác bỏ qua root mà ứng dụng dự định dùng |
-| Dấu phân cách khác hoặc kết hợp | Các tầng và nền tảng có thể diễn giải khác nhau |
-| Đường dẫn gắn ổ đĩa hoặc phụ thuộc thư mục làm việc của ổ | Không nhất thiết là đường dẫn tương đối theo root ứng dụng |
-| UNC hoặc tên tài nguyên mạng | Có thể chuyển thao tác sang namespace khác và phát sinh truy cập mạng |
-| Namespace thiết bị hoặc dạng đường dẫn đặc biệt | Có thể vượt giả định rằng đích là một tệp thông thường |
-| Tên có ngữ nghĩa đặc biệt, stream hoặc alias | Chuỗi tên không nhất thiết ánh xạ đơn giản tới một tệp thông thường |
-| Tên khác nhau nhưng bị coi tương đương | Có thể gây va chạm hoặc vượt kiểm tra theo tên |
+| Parent directory components like `..` | Can traverse above the joined directory |
+| Absolute paths | Can bypass the root intended by the application |
+| Alternate or mixed separators | Layers and platforms may interpret differently |
+| Drive-letter or drive-working-dir-relative paths | Not necessarily relative to the app root |
+| UNC or network resource names | Can switch operations to another namespace and trigger network access |
+| Device namespaces or special path forms | Can break assumptions that target is a regular file |
+| Names with special semantics, streams, or aliases | Name strings do not necessarily map simply to a regular file |
+| Distinct names treated as equivalent | Can cause collisions or bypass name checks |
 
-Trên môi trường Windows, cần phân biệt các dạng như đường dẫn có ổ đĩa, đường dẫn tương đối theo ổ, UNC, namespace đặc biệt và alternate data stream nếu cơ chế liên quan hỗ trợ. Trên môi trường khác, cũng phải xác định dấu phân cách, liên kết và namespace thực tế.
+On Windows environments, distinguish drive paths, drive-relative paths, UNC, special namespaces, and alternate data streams where applicable. On other environments, determine actual separators, links, and namespaces as well.
 
-Không suy ra hành vi chỉ từ tên hệ điều hành. Phân biệt hoa thường, alias, chuẩn hóa tên và giới hạn còn phụ thuộc filesystem, cấu hình thư mục hoặc backend. Các dạng không thuộc hợp đồng nên bị loại thay vì được tự động chuyển sang một namespace mới.
+Never infer behavior solely from OS name. Case sensitivity, aliases, name normalization, and limits also depend on filesystems, directory configs, or backends. Out-of-contract forms should be rejected rather than silently converted into a new namespace.
 
-### 4.3. So sánh prefix chuỗi không chứng minh containment
+### 4.3. String prefix comparison does not prove containment
 
-Giả sử root là:
+Suppose the root is:
 
 ```text
 /srv/app-data/tenant-A
 ```
 
-Đường dẫn sau có cùng prefix ký tự nhưng không nằm trong root đó:
+The following path shares the character prefix yet lies outside that root:
 
 ```text
 /srv/app-data/tenant-A-backup/report.pdf
 ```
 
-So sánh cần hiểu ranh giới thành phần và ngữ nghĩa của backend. Tương tự, phải xử lý đúng dấu phân cách, phân biệt hoa thường và dạng tên được nền tảng coi tương đương.
+Comparisons must understand component boundaries and backend semantics. Similarly, handle separators, case sensitivity, and platform-equivalent name forms properly.
 
-Ngay cả một phép so sánh containment đúng trên chuỗi đã chuẩn hóa cũng chưa giải quyết liên kết hoặc việc cây thư mục thay đổi trước thao tác I/O. Đây là một lớp kiểm tra, không phải toàn bộ cơ chế cưỡng chế.
+Even a proper containment check on normalized strings does not address links or directory-tree mutations prior to I/O. It is one validation layer, not the complete enforcement mechanism.
 
-## 5. Canonicalization và giới hạn của kiểm tra đường dẫn
+## 5. Canonicalization and limits of path validation
 
-### 5.1. Phân biệt các bước
+### 5.1. Distinguishing the steps
 
-| Bước | Mục đích | Điều chưa tự bảo đảm |
+| Step | Purpose | What is not yet guaranteed |
 |---|---|---|
-| Giải mã giao thức | Lấy giá trị theo hợp đồng đầu vào | Không chứng minh đường dẫn được phép |
-| Chuẩn hóa cú pháp | Xử lý thành phần theo quy tắc được chọn | Không nhất thiết phân giải liên kết hoặc đối tượng thực |
-| Canonicalization theo backend | Xác định dạng hoặc đích theo ngữ nghĩa lưu trữ | Đích có thể đổi trước bước mở nếu thiếu liên kết nhất quán |
-| Kiểm tra containment | Đối chiếu với root và namespace được phép | Không thay thế quyền đối tượng |
-| Thao tác I/O bị ràng buộc | Cưỡng chế phạm vi trên đối tượng thực | Vẫn cần đúng quyền, loại tài nguyên và vòng đời dữ liệu |
+| Protocol decoding | Obtain value per input contract | Does not prove path is allowed |
+| Syntactic normalization | Process components per chosen rules | Does not necessarily resolve links or real objects |
+| Backend canonicalization | Determine canonical form or target per storage semantics | Target can change before open if binding lacks consistency |
+| Containment check | Compare against allowed root and namespace | Does not replace object authorization |
+| Bound I/O operation | Enforce scope on real object | Still requires proper permissions, resource type, and data lifecycle |
 
-Thuật ngữ canonicalization có thể được các thư viện dùng với bảo đảm khác nhau. Cần kiểm tra hợp đồng của cơ chế đã chọn thay vì suy rằng tên hàm có chữ “canonical” là đủ.
+The term canonicalization may be used by libraries with varying guarantees. Inspect the contract of the chosen mechanism rather than assuming a function named "canonical" suffices.
 
-### 5.2. Trường hợp tạo mới
+### 5.2. New creation cases
 
-Tệp cần tạo có thể chưa tồn tại nên không thể giả định một hàm phân giải tệp hiện hữu sẽ trả kết quả đầy đủ. Cần bảo vệ thư mục cha thực, tên đối tượng mới và việc tạo độc quyền trong phạm vi đó.
+A file to be created may not exist yet, so one cannot assume an existing-file resolution function returns full results. Protect the actual parent directory, new object name, and exclusive creation within that scope.
 
-Kiểm tra “đích chưa tồn tại” rồi mới tạo có thể bị xen kẽ bởi một thao tác khác. Nếu yêu cầu không ghi đè, phải dùng cơ chế tạo có bảo đảm không mở hoặc ghi đè đối tượng đã tồn tại ngoài hợp đồng, đồng thời bảo vệ quá trình đi qua các thư mục cha.
+Checking "target does not exist" and then creating can be interleaved by another operation. If non-overwrite is required, use a creation mechanism guaranteed not to open or overwrite pre-existing objects out of contract, while protecting parent-directory traversal.
 
-### 5.3. Không tiếp tục bằng dữ liệu thô khi kiểm tra lỗi
+### 5.3. Never continue with raw data after validation failure
 
-Nếu phân giải, kiểm tra quyền hoặc xác minh loại đối tượng thất bại, ứng dụng không được chuyển sang dùng đường dẫn gốc để “thử lại cho chắc”. Quy trình lỗi phải giữ nguyên hoặc thu hẹp phạm vi quyền.
+If resolution, permission checks, or object-type verification fail, the application must never fall back to the raw path to "retry just in case." Error paths must preserve or narrow privilege scope.
 
-Thay đổi cấu hình root, di chuyển dữ liệu hoặc hỗ trợ backend mới cần được đánh giá lại theo cùng các điều kiện. Một thuật toán đúng với một namespace không tự đúng với namespace có quy tắc phân giải khác.
+Root config changes, data migrations, or supporting a new backend require re-evaluation under the same conditions. An algorithm sound for one namespace is not automatically sound for a namespace with different resolution rules.
 
-## 6. Cưỡng chế tại điểm I/O và xử lý TOCTOU
+## 6. Enforcement at the I/O point and handling TOCTOU
 
-### 6.1. Kiểm tra đúng nhưng mở sai vẫn là lỗi
+### 6.1. Checking right yet opening wrong is still a bug
 
-Một lịch có thể xảy ra:
+A possible schedule:
 
 ```text
-T0: Ứng dụng phân giải tên và xác nhận đích nằm trong root.
-T1: Một bên có quyền ghi thay thành phần thư mục hoặc liên kết.
-T2: Ứng dụng mở lại tên cũ; backend phân giải sang đối tượng khác.
+T0: Application resolves name and confirms target lies inside root.
+T1: A party with write access swaps a directory component or link.
+T2: Application re-opens the old name; backend resolves to another object.
 ```
 
-Đây là TOCTOU: kết quả kiểm tra tại T0 không còn ràng buộc được đối tượng sử dụng tại T2. Rút ngắn khoảng thời gian không tạo ra bảo đảm rằng không có thao tác xen kẽ.
+This is TOCTOU: check results at T0 no longer bind the object used at T2. Shortening the time window creates no guarantee against interleaved operations.
 
-Cần chọn cơ chế nền tảng có thể giữ ràng buộc với root đã được xác minh, kiểm soát việc đi qua các thành phần và thao tác trên tham chiếu đối tượng đáng tin cậy. Khi có thể, mở một lần rồi sử dụng chính handle hoặc tham chiếu đó thay vì kiểm tra một đường dẫn rồi phân giải lại tên ở bước đọc, ghi hoặc xóa.
+Choose platform mechanisms capable of maintaining binding to a verified root, controlling component traversal, and operating on trusted object references. Where possible, open once and use that exact handle or reference rather than validating a path and re-resolving the name at read, write, or delete time.
 
-### 6.2. Chính sách liên kết phải rõ
+### 6.2. Link policy must be explicit
 
-Trong mô hình tham chiếu của bài, các thành phần dữ liệu do người dùng hoặc nguồn không tin cậy tạo ra không được chuyển hướng qua symlink, hard link, junction hay cơ chế tương đương để mở rộng phạm vi truy cập. Những điểm gắn lưu trữ được quản trị phê duyệt phải được mô tả trong cấu hình root và mô hình triển khai.
+In this lesson's reference model, components created by users or untrusted sources must not redirect via symlinks, hard links, junctions, or equivalent mechanisms to widen access scope. Administrator-approved storage mount points must be documented in root config and the deployment model.
 
-Một kiểm tra chỉ áp dụng cho thành phần cuối chưa chứng minh an toàn nếu thư mục cha cũng có thể là điểm chuyển hướng. Cũng không nên giả định mọi dạng liên kết đều được biểu diễn giống nhau trên các nền tảng.
+A check applied only to the final component fails to prove safety if a parent directory can also redirect. Also do not assume all link types are represented identically across platforms.
 
-Quyền ghi vào root, thư mục cha và vùng staging cần được giới hạn để giảm khả năng thay cấu trúc ngoài giao thức của dịch vụ. Nếu bên không tin cậy vẫn có thể sửa cây thư mục, cơ chế I/O phải chịu được mô hình đó hoặc kiến trúc phải thay đổi để loại khả năng này.
+Write access to roots, parent directories, and staging zones must be restricted to reduce out-of-protocol tree mutations. If untrusted parties can still modify the directory tree, the I/O mechanism must withstand that model or the architecture must change to eliminate that capability.
 
-Hard link gắn nhiều tên với cùng một đối tượng; nó không nhất thiết là chuỗi chuyển hướng được đi theo khi mở. Vì vậy, chính sách không đi theo symlink không tự phát hiện hoặc loại bỏ mọi hard link. Cần kiểm soát việc tạo liên kết, nguồn đối tượng và danh tính tài nguyên, hoặc dùng cách ly lưu trữ phù hợp với rủi ro. Tương tự, một mount point được nhìn thấy dưới root vẫn cần thuộc mô hình triển khai đã được phê duyệt.
+Hard links bind multiple names to the same object; they are not necessarily a redirection chain followed at open time. Hence, a no-follow-symlink policy does not automatically detect or block all hard links. Control link creation, object provenance, and resource identity, or use storage isolation suited to the risk. Likewise, a mount point visible under root must still belong to the approved deployment model.
 
-### 6.3. Mô tả trách nhiệm bằng pseudocode
+### 6.3. Describing responsibilities via pseudocode
 
 ```text
 download(request):
@@ -219,154 +219,154 @@ download(request):
     stream_from_same_handle(handle)
 ```
 
-Các hàm trên là mô tả trách nhiệm, không phải API chuẩn có sẵn. Khi triển khai, phải chứng minh wrapper và cơ chế nền tảng thật sự cung cấp các bảo đảm đó, bao gồm hành vi với từng thành phần, liên kết và thay đổi đồng thời.
+These functions describe responsibilities, not ready-made standard APIs. During implementation, prove that wrappers and platform primitives truly provide those guarantees, including behavior across components, links, and concurrent mutations.
 
-Kiểm tra loại đối tượng cũng quan trọng: endpoint tải tài liệu không nên mở thiết bị, pipe, socket hoặc thư mục chỉ vì tên của chúng vượt được kiểm tra cú pháp. Loại đối tượng được phép phải gắn với chức năng và tài nguyên cụ thể.
+Object-type checks also matter: document-download endpoints must not open devices, pipes, sockets, or directories merely because their names pass syntax checks. Permitted object types must bind to specific functions and resources.
 
-### 6.4. Giới hạn quyền của tiến trình
+### 6.4. Limiting process privileges
 
-Dịch vụ nên chỉ có quyền cần thiết trên vùng dữ liệu tương ứng. Tách vùng đọc, ghi tạm, đầu ra và dữ liệu cách ly giúp giảm phạm vi hậu quả nếu có lỗi định vị.
+Services should hold only necessary permissions on their respective data zones. Separating read, temp-write, output, and quarantine zones limits blast radius on locating errors.
 
-Cơ chế cách ly của môi trường có thể bổ sung ranh giới filesystem hoặc namespace cho tiến trình. Tuy nhiên, quyền hệ điều hành hoặc sandbox không thay thế phân quyền nghiệp vụ giữa các tenant nếu cùng một tài khoản dịch vụ vẫn đọc được tất cả dữ liệu của họ.
+Environment isolation mechanisms can add filesystem or namespace boundaries for processes. However, OS permissions or sandboxes do not replace business authorization between tenants if one service account can still read all tenants' data.
 
-## 7. Yêu cầu riêng theo loại thao tác
+## 7. Operation-specific requirements
 
-### 7.1. Đọc và preview
+### 7.1. Read and preview
 
-Điểm thực thi phải xác minh quyền đọc đúng đối tượng, phiên bản và trạng thái được phục vụ. Mọi đường preview, thumbnail, export hàng loạt và truy vấn metadata nhạy cảm cũng thuộc phạm vi.
+Enforcement points must verify read authorization on the exact object, version, and servable state. All preview, thumbnail, bulk export, and sensitive metadata-query paths fall within scope.
 
-Không sử dụng tham số đường dẫn do người dùng gửi để truy cập kho cấu hình, mẫu nội bộ hoặc tệp ứng dụng. Nếu nghiệp vụ cho chọn template, nên chọn từ danh mục định danh được phê duyệt và ánh xạ phía máy chủ.
+Never use user-sent path parameters to access config stores, internal templates, or application files. If business logic lets users pick templates, pick from an approved identifier catalog mapped server-side.
 
-Tham chiếu dạng URI không được tự chuyển sang quyền đọc tài nguyên mạng hoặc tài nguyên cục bộ ngoài hợp đồng. API được thiết kế để đọc tệp của sản phẩm không nên trở thành bộ mở mọi loại địa chỉ mà thư viện bên dưới hỗ trợ.
+URI-form references must never implicitly become network- or local-resource read rights outside contract. APIs designed to read product files must not become openers for every address scheme supported by underlying libraries.
 
-### 7.2. Tạo và ghi
+### 7.2. Create and write
 
-Khóa lưu trữ, thư mục cha và chế độ tạo phải do máy chủ xác định. Nếu yêu cầu là tạo mới, thao tác phải không ghi đè một đối tượng có trước hoặc đi theo liên kết do bên khác chuẩn bị.
+Storage keys, parent directories, and creation modes must be server-determined. If the requirement is new creation, operations must neither overwrite pre-existing objects nor follow links prepared by others.
 
-Thư mục được tạo theo yêu cầu nghiệp vụ cũng phải thuộc phạm vi đã cấp quyền. Không tự tạo hàng loạt thư mục theo chuỗi client gửi rồi mới kiểm tra sau khi đã có tác động.
+Directories created per business request must also fall within authorized scope. Never auto-create arbitrary directory trees from client-sent strings and check only after side effects occurred.
 
-Vùng tạm cần nằm trong namespace do dịch vụ kiểm soát, có tên do máy chủ cấp và quyền phù hợp. Không dùng tên dự đoán được cùng thao tác ghi đè để thay cho cơ chế tạo độc quyền.
+Temporary areas must reside in a service-controlled namespace with server-assigned names and appropriate permissions. Never use predictable names paired with overwrite mode as a substitute for exclusive creation.
 
-### 7.3. Thay thế và đổi tên
+### 7.3. Replace and rename
 
-Thay thế tệp cần quyền riêng và ngữ nghĩa phiên bản rõ ràng. Cần biết đối tượng cũ nào được phép thay, đối tượng mới được tạo ở đâu và thời điểm tham chiếu chuyển sang phiên bản mới.
+File replacement requires dedicated permissions and clear version semantics. Specify which old object may be replaced, where the new object is created, and when references switch to the new version.
 
-Nếu dùng đổi tên hoặc thao tác thay thế nguyên tử của backend, bảo đảm đó chỉ bao phủ phạm vi mà backend cam kết. Nó không tự xác minh quyền tenant, điều kiện phê duyệt hoặc việc cả nguồn và đích đều thuộc namespace được phép.
+If using backend atomic rename or replace primitives, those guarantees cover only what the backend promises. They do not verify tenant permissions, approval preconditions, or that both source and destination belong to the permitted namespace.
 
-### 7.4. Xóa và dọn dữ liệu
+### 7.4. Delete and cleanup
 
-Tác vụ xóa nên nhận định danh tài nguyên hoặc tham chiếu nội bộ được kiểm soát, không nhận đường dẫn tùy ý từ người dùng. Trước khi xóa, cần xác minh đúng đối tượng và thế hệ hoặc phiên bản để tránh xóa một tài nguyên mới dùng lại tên cũ.
+Deletion jobs should take resource identifiers or controlled internal references rather than arbitrary user paths. Before deleting, verify exact object and generation/version to avoid deleting a new resource reusing an old name.
 
-Xóa thư mục đệ quy là quyền và phạm vi khác với xóa một tệp. Nếu có nhu cầu này, phải định nghĩa root công việc, các đối tượng được duyệt, ngân sách và chính sách liên kết. Không cho giá trị rỗng, lỗi ánh xạ hoặc thao tác lấy thư mục cha biến thành lệnh xóa phạm vi rộng hơn.
+Recursive directory deletion carries different privilege and scope than deleting a single file. If needed, define job root, traversable objects, budgets, and link policy. Never let empty values, mapping errors, or parent-directory lookups escalate into broader-scope deletion commands.
 
-Tác vụ cleanup cần chạy lại an toàn: không xóa nhầm đối tượng của job khác và không bỏ qua ranh giới chỉ vì dữ liệu đến từ hàng đợi nội bộ.
+Cleanup jobs must be safe to retry: never accidentally delete another job's objects and never bypass boundaries merely because data came from an internal queue.
 
-### 7.5. Liệt kê tài nguyên
+### 7.5. Resource listing
 
-Quyền đọc một tài nguyên không tự tạo quyền liệt kê mọi tệp trong cùng vùng. Nếu có chức năng liệt kê, phải giới hạn theo quan hệ nghiệp vụ và tenant, không cung cấp một trình duyệt filesystem tổng quát qua tham số thư mục.
+Read permission on one resource does not grant permission to list all files in the same zone. If a listing feature exists, scope it by business relationships and tenant rather than exposing a generic filesystem browser via folder parameters.
 
-## 8. Archive và thư mục làm việc
+## 8. Archives and workspaces
 
-### 8.1. Tên entry là đầu vào không tin cậy
+### 8.1. Entry names are untrusted input
 
-Khi giải nén, mỗi entry có thể mang tên, kiểu đối tượng và thuộc tính ảnh hưởng tới nơi ghi. Cần kiểm tra từng entry theo chính sách, đồng thời cưỡng chế phạm vi tại thao tác tạo thực tế.
+During extraction, each entry can carry names, object types, and attributes affecting write placement. Validate every entry per policy while simultaneously enforcing scope at actual creation operations.
 
-Chính sách tham chiếu chỉ nhận entry là tệp thông thường hoặc thư mục trong vùng staging riêng của job, không nhận đường dẫn tuyệt đối, thành phần thoát root hay entry liên kết đặc biệt. Các dạng tên có thể bị backend diễn giải khác hoặc gây va chạm phải có hành vi từ chối xác định.
+Reference policy accepts only regular-file or directory entries inside the job's dedicated staging zone, rejecting absolute paths, root-escaping segments, or special link entries. Name forms liable to divergent backend interpretation or collisions must have deterministic rejection behavior.
 
-Không giải nén trực tiếp vào thư mục ứng dụng, root dùng chung hoặc nơi chứa tệp của tenant khác. Chỉ sau khi dữ liệu được xác minh và có quyền mới đưa kết quả tới namespace được công bố bằng quy trình có kiểm soát.
+Never extract directly into application folders, shared roots, or places holding other tenants' files. Only after data is verified and authorized should outputs move to the published namespace via a controlled process.
 
-### 8.2. Kiểm tra mọi tên trước chưa chắc đủ
+### 8.2. Pre-checking all names is not necessarily enough
 
-Nếu một entry có thể tạo liên kết hoặc thay cấu trúc rồi entry tiếp theo đi qua cấu trúc đó, kiểm tra chuỗi ban đầu có thể không còn đúng lúc ghi. Vì vậy, phải bảo vệ cả kiểu entry, thứ tự thao tác và cách tạo dưới root staging.
+If an entry can create a link or alter structure and a later entry traverses that structure, initial string checks may no longer hold at write time. Therefore, protect entry types, operation ordering, and creation primitives under the staging root.
 
-Cần xử lý trường hợp hai tên được filesystem coi tương đương, tệp trùng với tên thư mục, entry lặp và biến thể hoa thường theo backend. Không để công cụ tự ghi đè hoặc đổi tên ngoài chính sách rồi vẫn coi kết quả đã được xác minh.
+Handle two names treated as equivalent by the filesystem, filenames colliding with folder names, duplicate entries, and backend case variants. Never let tools silently overwrite or rename out of policy and still consider outputs verified.
 
-Ví dụ ngân sách cho một tính năng import có thể là tối đa 1.000 entry, độ sâu 8 cấp và tổng 100 MiB byte giải nén thực. Đây là tham số minh họa; cần bổ sung giới hạn mỗi entry, thời gian, bộ nhớ và dung lượng tạm cho sản phẩm thật. Không tin tổng kích thước khai báo trong archive là tổng byte chắc chắn sẽ sinh ra.
+For example, an import budget might cap at 1,000 entries, depth 8, and 100 MiB actual decompressed bytes. These are illustrative parameters; add per-entry, time, memory, and temp-space caps for real products. Never trust archive-declared total size as guaranteed actual output bytes.
 
-### 8.3. Cleanup và archive đầu ra
+### 8.3. Cleanup and output archives
 
-Nếu giải nén thất bại, chỉ dọn staging thuộc job đó bằng cơ chế đã giữ ranh giới. Không dùng tên entry lỗi để tính lại đường dẫn dọn hoặc lấy thư mục cha quá rộng.
+If extraction fails, clean only that job's staging using boundary-preserving mechanisms. Never use failing entry names to recompute cleanup paths or traverse overly broad parent folders.
 
-Khi tạo archive đầu ra, tên entry cũng cần là tên ảo thuộc hợp đồng, không mang đường dẫn nội bộ hoặc thành phần có thể làm phía nhận giải nén ra ngoài phạm vi. Việc đọc nguồn an toàn chưa tự chứng minh tên được đưa vào archive an toàn.
+When building output archives, entry names must also be virtual names within contract rather than carrying internal paths or segments capable of escaping scope when recipients extract them. Safe source reading does not prove names packed into an archive are safe.
 
-## 9. Object storage, URL và cache
+## 9. Object storage, URLs, and caches
 
-### 9.1. Khóa object không nhất thiết là đường dẫn filesystem
+### 9.1. Object keys are not necessarily filesystem paths
 
-Một backend có thể coi dấu phân cách và các thành phần giống đường dẫn là ký tự trong khóa, trong khi ứng dụng, proxy hoặc công cụ đồng bộ lại diễn giải chúng. Cần phân tích toàn bộ chuỗi sử dụng, không kết luận có hoặc không có traversal chỉ dựa vào hình dạng khóa.
+A backend might treat separators and path-like segments as literal key characters while the application, proxy, or sync tools interpret them. Analyze the entire usage chain rather than concluding presence or absence of traversal solely from key shape.
 
-Máy chủ cần ánh xạ định danh tài nguyên tới đúng bucket hoặc vùng lưu trữ, tenant, khóa và phiên bản được phép. Client không được tự chọn bucket, prefix đặc quyền hoặc khóa của đối tượng khác.
+The server must map resource identifiers to the exact authorized bucket or storage zone, tenant, key, and version. Clients must not pick buckets, privileged prefixes, or other objects' keys.
 
-Nếu có bước đưa object xuống filesystem để xử lý, bước đó phải tuân yêu cầu filesystem như mọi đầu vào khác. Một khóa hợp lệ trong object storage có thể không phải tên hợp lệ hoặc an toàn trên máy xử lý.
+If a step downloads objects onto a filesystem for processing, that step must obey filesystem requirements like any other input. A valid key in object storage may be an invalid or unsafe name on a processing host.
 
-### 9.2. URL tạm thời phải cấp đúng phạm vi
+### 9.2. Temporary URLs must be scoped accurately
 
-Trước khi cấp URL đọc hoặc ghi, cần kiểm tra quyền hiện hành và ánh xạ tới đúng đối tượng, phiên bản, thao tác và thời hạn. Không ký trực tiếp một đường dẫn hoặc khóa client tự chọn mà chưa được cho phép.
+Before issuing a read or write URL, check current permissions and map to the exact object, version, method, and expiration. Never directly sign a client-chosen path or key without authorization.
 
-URL khó đoán hoặc có chữ ký không sửa được lỗi ánh xạ ban đầu. Nếu máy chủ đã cấp quyền cho sai đối tượng, chữ ký chỉ giúp sử dụng quyền đã cấp sai đó.
+Hard-to-guess or signed URLs cannot fix a wrong initial mapping. If the server granted permission to the wrong object, the signature merely enables exercising that wrongly granted permission.
 
-Hành vi sau thu hồi quyền, hết hạn hoặc thay phiên bản phải được công bố theo khả năng cơ chế phân phối. Không gọi một URL có thời hạn là thu hồi tức thì nếu nó vẫn được backend chấp nhận trong thời gian còn lại.
+Behavior after permission revocation, expiration, or version change must be published according to distribution capabilities. Never call an expiring URL immediately revocable if the backend still accepts it during the remaining lifetime.
 
-### 9.3. Cache giữ nguyên ranh giới quyền
+### 9.3. Caches must preserve permission boundaries
 
-Cache phải phân biệt đầy đủ các yếu tố ảnh hưởng tới quyền đọc và phiên bản. Một kết quả được tạo bằng quyền rộng hơn không được dùng lại cho người có quyền hẹp hơn chỉ vì tham số chuỗi giống nhau.
+Caches must differentiate all factors affecting read permissions and versions. A result generated with broader privileges must not be reused for a narrower-privileged user simply because string parameters match.
 
-Kiểm tra các biến thể tên hoặc mã hóa đi qua cache và backend. Nếu cache chọn một tài nguyên còn backend chọn tài nguyên khác, có thể phát sinh lỗi định tuyến hoặc lộ dữ liệu dù từng thành phần có kiểm tra riêng.
+Test name or encoding variants traversing caches and backends. If a cache selects one resource while the backend selects another, routing errors or data leaks can occur even when each component checks independently.
 
-## 10. Lỗi, audit và quản trị cấu hình
+## 10. Errors, auditing, and configuration governance
 
-### 10.1. Lỗi không làm mở rộng phạm vi
+### 10.1. Errors must not widen scope
 
-Cần có hành vi xác định cho ID sai grammar, đối tượng không được phép, lỗi phân giải, liên kết bị cấm, loại tài nguyên không được hỗ trợ và cấu hình root không hợp lệ.
+Define deterministic behavior for malformed ID grammar, unauthorized objects, resolution failures, forbidden links, unsupported resource types, and invalid root configs.
 
-Phản hồi bên ngoài không nên tiết lộ đường dẫn vật lý, stack trace, thông tin xác thực hoặc sự tồn tại của tài nguyên ngoài quyền. Mã lỗi và payload phải theo chính sách của sản phẩm; chi tiết điều tra được đưa vào kênh có phân quyền.
+External responses should not disclose physical paths, stack traces, credentials, or existence of out-of-scope resources. Error codes and payloads must match product policy; investigation details go to access-controlled channels.
 
-Không bắt một lỗi kiểm tra rồi thử lại bằng API ít ràng buộc hơn. Không đổi root, bỏ kiểm tra liên kết hoặc dùng chế độ ghi đè chỉ để làm thao tác thành công.
+Never catch a check failure and retry with a less restrictive API. Never switch roots, drop link checks, or enable overwrite mode just to make an operation succeed.
 
-### 10.2. Audit quyết định và tác động
+### 10.2. Auditing decisions and impact
 
-Bằng chứng nên liên kết được danh tính, tenant, hành động, ID tài nguyên, phiên bản, namespace hoặc root logic, quyết định, mã lý do và kết quả thực tế. Đường dẫn vật lý chỉ được ghi khi thực sự cần và kênh lưu có chính sách phù hợp.
+Evidence should link identity, tenant, action, resource ID, version, logical namespace or root, decision, reason code, and actual outcome. Physical paths are logged only when genuinely needed and under appropriate storage policies.
 
-Đầu vào bị từ chối có thể chứa dữ liệu nhạy cảm hoặc ký tự điều khiển. Cần giới hạn độ dài và mã hóa khi ghi, hiển thị; không cho log trở thành nơi chèn cấu trúc hoặc làm lộ bí mật. Token và URL cấp quyền không được ghi nguyên vẹn ngoài chính sách.
+Rejected inputs may contain sensitive data or control characters. Bound length and encode on log/display; prevent logs from becoming injection surfaces or leaking secrets. Tokens and capability URLs must not be logged intact outside policy.
 
-Số lượng lớn request bị từ chối cần được quan sát bằng bộ đếm và log có ngân sách. Việc lấy mẫu phải được công bố để không coi log mẫu là toàn bộ số lần xảy ra.
+High volumes of rejected requests must be observed via counters and budgeted logs. Sampling must be disclosed so sampled logs are not mistaken for total occurrences.
 
-### 10.3. Thay root và backend là thay đổi bảo mật
+### 10.3. Changing roots and backends is a security change
 
-Root, tài khoản dịch vụ, chính sách liên kết và ánh xạ storage phải được sửa bằng quyền quản trị phù hợp, có phiên bản và audit. Cấu hình mới cần được xác minh trước khi nhận tải.
+Roots, service accounts, link policies, and storage mappings must be modified only under appropriate administrative privilege, with versioning and auditing. New configurations require verification before taking traffic.
 
-Di chuyển sang filesystem, object storage hoặc công cụ giải nén khác có thể thay đổi ngữ nghĩa tên. Cần chạy lại các kiểm chứng liên quan, kể cả khi định dạng API không thay đổi.
+Migrating to another filesystem, object store, or extraction tool can alter name semantics. Re-run relevant verifications even when API formats remain unchanged.
 
-## 11. Bộ yêu cầu bảo mật minh họa
+## 11. Illustrative set of security requirements
 
-Xét dịch vụ quản lý tài liệu nhiều tenant, có API đọc theo `file_id`, lưu tệp bằng tham chiếu nội bộ và có tính năng import archive riêng. Bộ yêu cầu sau là mẫu để liên kết rủi ro với nơi thực thi và kiểm thử.
+Consider a multi-tenant document service with a `file_id` read API, internal-reference storage, and a dedicated archive import feature. The requirement set below models how to link risks to enforcement points and testing.
 
-| Mã | Yêu cầu | Bằng chứng nghiệm thu |
+| ID | Requirement | Acceptance evidence |
 |---|---|---|
-| PT-01 | API tài nguyên chỉ nhận định danh theo grammar được công bố; trong ví dụ, `file_id` gồm đúng 32 ký tự hex chữ thường sau bước giải mã giao thức đã định | ID hợp lệ và các đầu vào ngoài grammar qua mọi tuyến API |
-| PT-02 | Tenant, quyền đối tượng, hành động và phiên bản phải được xác minh phía máy chủ; tên hoặc ID khó đoán không tạo quyền | Truy cập chéo tenant, sai hành động và phiên bản không được phép |
-| PT-03 | Root, namespace, khóa lưu trữ và chế độ I/O phải đến từ cấu hình hoặc ánh xạ có thẩm quyền; không dùng tên hiển thị để quyết định nơi thao tác | Tên không tin cậy, metadata bị thay trong bài thử và cấu hình lỗi |
-| PT-04 | Chuỗi giải mã và chuẩn hóa phải nhất quán; dạng không thuộc hợp đồng không được sửa thành đường dẫn rồi sử dụng; không có bước giải mã sau kiểm tra tạo cú pháp mới | Biến thể mã hóa, dấu phân cách và dữ liệu đi qua nhiều tầng |
-| PT-05 | Mọi thao tác I/O phải bị ràng buộc với root và namespace được phép theo ngữ nghĩa backend, giữ đúng đối tượng trước thay đổi đồng thời; prefix chuỗi không được coi là bằng chứng duy nhất | Root gần tên, liên kết và thay thành phần giữa kiểm tra và mở |
-| PT-06 | Chính sách liên kết và điểm gắn lưu trữ phải được thực thi trên toàn đường đi liên quan; nguồn không tin cậy không được tạo liên kết làm mở rộng phạm vi | Symlink, hard link, junction hoặc cơ chế nền tảng thuộc mô hình đe dọa |
-| PT-07 | Endpoint tài liệu chỉ được thao tác loại đối tượng đã định; trong ví dụ đọc là tệp thông thường | Thư mục và loại đối tượng đặc biệt không được mở để phục vụ |
-| PT-08 | Tạo mới phải có bảo đảm không ghi đè; thay thế phải có quyền và phiên bản riêng; source và destination đều phải đúng phạm vi | Tranh chấp tạo cùng đích, thay thế trái quyền và đổi tên |
-| PT-09 | Xóa phải gắn với đúng đối tượng và phiên bản; tham chiếu rỗng hoặc lỗi không được mở rộng thành thư mục cha; xóa đệ quy cần quyền và phạm vi riêng | Dữ liệu job cũ, ID lỗi, cleanup chạy lại và marker ngoài phạm vi |
-| PT-10 | Import archive phải kiểm tra từng entry và cưỡng chế nơi tạo thực; entry không hợp lệ hoặc va chạm không được ghi ngoài staging hay ghi đè trái chính sách | Tên entry, entry liên kết, entry lặp và thay cấu trúc theo thứ tự |
-| PT-11 | URL tạm thời và cache chỉ được cấp hoặc phục vụ đúng tài nguyên, phiên bản và phạm vi quyền; ký một tham chiếu tự khai không được thay thế phân quyền | Khóa khác tenant, cache có quyền rộng hơn và URL cấp sai đối tượng |
-| PT-12 | Lỗi không được làm giảm kiểm soát; audit liên kết quyết định với tác động và không tiết lộ bí mật ngoài chính sách | Lỗi root, lỗi phân giải, đường fallback và dữ liệu phản hồi, log |
+| PT-01 | Resource APIs accept only identifiers matching published grammar; in the example, `file_id` is exact 32 lowercase hex characters after defined protocol decoding | Valid IDs and out-of-grammar inputs across all API routes |
+| PT-02 | Tenant, object permissions, action, and version must be verified server-side; hard-to-guess names or IDs grant no permissions | Cross-tenant access, wrong actions, and unauthorized versions |
+| PT-03 | Roots, namespaces, storage keys, and I/O modes must come from authoritative configs or mappings; never use display names to pick operation targets | Untrusted names, tampered metadata in tests, and broken configs |
+| PT-04 | Decoding and normalization chains must be consistent; out-of-contract forms must not be repaired into paths and used; no post-check decoding creates new syntax | Encoding variants, separators, and multi-tier data traversal |
+| PT-05 | All I/O operations must stay bound to permitted roots and namespaces per backend semantics, preserving exact object across concurrent swaps; string prefixes alone are insufficient proof | Same-prefix sibling roots, links, and component swaps between check and open |
+| PT-06 | Link and mount policies must be enforced across the entire relevant path; untrusted sources must not create links widening scope | Symlinks, hard links, junctions, or platform mechanisms in threat model |
+| PT-07 | Document endpoints may manipulate only defined object types; regular files only for reads in the example | Directories and special object types never opened for serving |
+| PT-08 | New creations must enforce non-overwrite; replacements require separate permissions and versions; both source and destination must stay in scope | Concurrent creation races on same target, unauthorized replacement, and renames |
+| PT-09 | Deletions must bind to exact object and version; empty or broken references must not escalate to parent folders; recursive deletes need dedicated permissions and scope | Stale job payloads, invalid IDs, idempotent cleanup retries, and out-of-scope markers |
+| PT-10 | Archive imports must check every entry and enforce real creation targets; invalid or colliding entries must not write outside staging or overwrite against policy | Entry names, link entries, duplicates, and order-dependent structure swaps |
+| PT-11 | Temporary URLs and caches may issue or serve only exact resource, version, and permission scope; signing a self-declared reference never replaces authorization | Cross-tenant keys, over-privileged caches, and mis-issued object URLs |
+| PT-12 | Errors must never relax controls; audits link decisions to outcomes without leaking out-of-policy secrets | Broken roots, resolution errors, fallback paths, and response/log contents |
 
-Nếu sản phẩm buộc phải nhận đường dẫn tương đối, PT-01 cần được thay bằng một hợp đồng đường dẫn cụ thể và kiểm thử tương ứng. Không dùng grammar của ID để tuyên bố đã bảo vệ một endpoint khác vẫn nhận đường dẫn tự do.
+If a product is forced to accept relative paths, `PT-01` must be replaced by a concrete path contract with corresponding tests. Never use an ID grammar to claim another endpoint still accepting free-form paths is protected.
 
-Các tham số độ dài, ngân sách import, thời hạn URL, quyền quản trị và lưu audit phải được chốt trong đặc tả triển khai. Chỉ ghi “lọc đầu vào”, “chuẩn hóa an toàn” hoặc “kiểm tra quyền đầy đủ” chưa đủ để nghiệm thu.
+Length parameters, import budgets, URL expirations, admin rights, and audit retention must be finalized in implementation specs. Writing only "filter input," "normalize safely," or "check permissions thoroughly" is insufficient for acceptance.
 
-## 12. Tiêu chí nghiệm thu và dữ liệu kiểm thử
+## 12. Acceptance criteria and test data
 
-### 12.1. Chuẩn bị tài nguyên đánh dấu
+### 12.1. Preparing marker resources
 
-Trong môi trường kiểm thử được kiểm soát, tạo tài nguyên hợp lệ của tenant A và các tệp đánh dấu có nội dung phân biệt ở tenant B, vùng cấu hình và một thư mục có tên gần giống root A.
+In a controlled test environment, create valid resources for tenant A and marker files with distinct contents in tenant B, a config zone, and a directory named closely to A's root.
 
-Ví dụ tên logic trên một backend filesystem:
+Example logical paths on a filesystem backend:
 
 ```text
 /test-root/tenant-A/document.txt
@@ -374,121 +374,121 @@ Ví dụ tên logic trên một backend filesystem:
 /test-root/tenant-A-backup/marker.txt
 ```
 
-Các đường dẫn trên chỉ minh họa fixture. Môi trường thực cần dùng namespace riêng của bài thử và có cách quan sát đọc, ghi, xóa. Không sử dụng dữ liệu bí mật thật làm tệp đánh dấu.
+These paths only illustrate fixtures. Real tests require dedicated test namespaces and observation of reads, writes, and deletes. Never use real secrets as marker files.
 
-Kiểm tra hai lớp:
+Verify two layers:
 
-- API công khai phải từ chối giá trị không phải ID và không cho truy cập ngoài quyền.
-- Adapter storage phải giữ ranh giới khi nhận một tham chiếu không hợp lệ trong bài thử tiêm lỗi có kiểm soát, kể cả khi tham chiếu đến từ metadata hoặc job.
+- Public APIs must reject non-ID values and block unauthorized access.
+- Storage adapters must maintain boundaries when receiving an invalid reference during controlled fault-injection tests, even when references come from metadata or jobs.
 
-Chỉ kiểm tra API trả lỗi chưa chứng minh không có thao tác ngoài phạm vi xảy ra trước đó. Cần đối chiếu dấu vết I/O, nội dung marker và các tác động phụ tương ứng.
+Checking only that the API returned an error does not prove no out-of-scope operation happened beforehand. Reconcile I/O traces, marker contents, and side effects.
 
-### 12.2. Trường hợp hợp lệ và quyền đối tượng
+### 12.2. Valid cases and object authorization
 
 ```gherkin
-Given người dùng U có quyền đọc tài liệu A trong tenant của mình
-And tài liệu ở phiên bản và trạng thái được phép phục vụ
-When U tải bằng file_id hợp lệ
-Then chỉ nội dung đúng tài liệu A được trả về
-And audit liên kết đúng chủ thể, hành động và phiên bản
+Given user U is authorized to read document A in their tenant
+And the document is at a servable version and state
+When U downloads with a valid file_id
+Then only document A's exact content is returned
+And audit links the exact subject, action, and version
 
-When U yêu cầu file_id hợp lệ của tenant B mà U không có quyền
-Then không có nội dung hoặc metadata nhạy cảm của B được trả về
-And hệ thống không dùng định danh đó để bỏ qua kiểm tra quyền
+When U requests a valid file_id of tenant B where U lacks permission
+Then no content or sensitive metadata of B is returned
+And the system does not use that identifier to bypass authorization checks
 ```
 
-Trường hợp hợp lệ giúp tránh một bản sửa chỉ chặn mọi yêu cầu rồi được coi là an toàn. Lặp kịch bản cho preview, bản chuyển đổi và export thuộc phạm vi.
+Valid cases prevent a fix that simply blocks all requests from passing as secure. Repeat scenarios for previews, converted artifacts, and in-scope exports.
 
-### 12.3. Cú pháp và nhiều tầng giải mã
+### 12.3. Syntax and multi-layer decoding
 
-Kiểm tra thành phần thư mục cha, đường dẫn tuyệt đối, dấu phân cách khác, tên có ký tự điều khiển, biểu diễn mã hóa và đầu vào quá dài. Với hợp đồng chỉ nhận ID, tất cả giá trị ngoài grammar phải bị từ chối trước I/O tài nguyên.
+Test parent components, rooted paths, alternate separators, control characters, encoded forms, and oversized inputs. Under an ID-only contract, all out-of-grammar values must be rejected before resource I/O.
 
-Trên các nền tảng và backend được sản phẩm hỗ trợ, bổ sung dạng ổ đĩa, UNC, namespace đặc biệt, stream và alias có liên quan. Kiểm tra qua proxy, route, API và worker để chứng minh không có tầng sau biến dữ liệu đã kiểm tra thành đường dẫn khác.
+Across product-supported platforms and backends, add drive forms, UNC, special namespaces, streams, and relevant aliases. Test through proxies, routes, APIs, and workers to prove no downstream tier turns checked data into another path.
 
-Không chỉ chạy chuỗi kiểm thử trên một hệ điều hành rồi suy ra bảo đảm cho mọi môi trường. Dạng không được endpoint hỗ trợ vẫn phải bị từ chối theo hợp đồng; ngữ nghĩa của backend được hỗ trợ cần có bài thử riêng.
+Do not run test suites on one OS alone and extrapolate guarantees to all environments. Endpoint-unsupported forms must still fail per contract; supported backend semantics require dedicated tests.
 
-### 12.4. Root có cùng prefix và lỗi ánh xạ
+### 12.4. Same-prefix roots and mapping errors
 
-Trong bài thử adapter, đưa một tham chiếu trỏ tới `tenant-A-backup` khi root được phép là `tenant-A`. Kết quả phải là không có I/O ngoài phạm vi, không phải chấp nhận vì chuỗi bắt đầu giống root.
+In adapter tests, supply a reference pointing to `tenant-A-backup` when the allowed root is `tenant-A`. The outcome must be zero out-of-scope I/O, not acceptance because the string starts like the root.
 
-Thử cấu hình root thiếu, root không truy cập được và ánh xạ tài nguyên rỗng. Hệ thống không được chuyển sang thư mục hiện tại, root cha hoặc tham chiếu do client cung cấp. Phản hồi không được lộ cấu trúc đường dẫn vật lý.
+Test missing root configs, inaccessible roots, and empty resource mappings. The system must not switch to current working directory, parent root, or client-supplied references. Responses must not disclose physical path structures.
 
-### 12.5. Liên kết và thay đối tượng đồng thời
+### 12.5. Links and concurrent object mutations
 
-Tạo cấu trúc liên kết hoặc chuyển hướng phù hợp với nền tảng và mô hình đe dọa trong vùng thử nghiệm. Bao gồm thành phần cuối và thư mục trung gian, không chỉ tệp đích.
+Create link or redirection structures suited to the platform and threat model in the test zone. Include both final components and intermediate directories, not merely target files.
 
-Nếu có khoảng giữa kiểm tra và mở, dùng điểm đồng bộ để thử thay thành phần trong khoảng đó. Kết quả cho phép là từ chối hoặc tiếp tục trên đúng đối tượng được ràng buộc trước đó theo hợp đồng; không được đọc hay ghi tệp đánh dấu bên ngoài.
+Where a window exists between check and open, use synchronization points to attempt swapping components inside that window. Acceptable outcomes are rejection or continuing on the exact previously bound object per contract; external marker files must never be read or written.
 
-Nếu thiết kế đã ngăn quyền tạo hoặc thay liên kết, bài thử cần chứng minh hành động thay bị ngăn ở ranh giới tương ứng. Không giả định rằng chỉ cần bật cờ không đi theo symlink là đã bao phủ hard link, junction và mount point trong mọi môi trường.
+If design forbids creating or altering links, tests must prove the swap attempt is blocked at the corresponding boundary. Never assume enabling a no-follow-symlink flag automatically covers hard links, junctions, and mount points across all environments.
 
-### 12.6. Tạo, thay thế và xóa
+### 12.6. Create, replace, and delete
 
-Cho hai thao tác khác nhau cùng tạo một khóa đích mà chính sách yêu cầu độc quyền. Chỉ một đối tượng mới được tạo; thao tác còn lại không được ghi đè byte hoặc chuyển sang một đích khác ngoài hợp đồng.
+Have two separate operations race to create a target key requiring exclusivity. Only one new object is created; the other must neither overwrite bytes nor switch to another target outside contract.
 
-Thử thay thế khi không có quyền, đổi nguồn hoặc đích sang namespace khác, và cập nhật phiên bản trong lúc thao tác đang chờ. Quyết định cũ không được tự chuyển sang đối tượng mới.
+Test replacement without permission, switching source or target to another namespace, and updating versions while operations are pending. Old decisions must never transfer automatically to new objects.
 
-Với xóa, dùng marker để chứng minh ID rỗng, tham chiếu lỗi, job cũ và cleanup chạy lại không xóa thư mục cha hoặc phiên bản khác. Nếu có xóa đệ quy, kiểm tra quyền riêng và toàn bộ cây được duyệt theo chính sách liên kết.
+For deletion, use markers to prove empty IDs, invalid references, stale jobs, and idempotent cleanup retries never delete parent directories or other versions. If recursive deletion exists, test separate permissions and full traversed trees under link policies.
 
-### 12.7. Archive và thứ tự entry
+### 12.7. Archives and entry ordering
 
-Tạo archive thử nghiệm có entry hợp lệ cùng các trường hợp tên thoát root, đường dẫn tuyệt đối, kiểu liên kết không được phép, entry lặp và tên va chạm theo backend. Thử thứ tự trong đó một entry làm thay cấu trúc rồi entry sau sử dụng tên đó.
+Construct test archives with valid entries alongside root-escaping names, absolute paths, forbidden link types, duplicate entries, and backend-colliding names. Test orderings where one entry alters structure and a subsequent entry uses that name.
 
-Không entry nào được ghi ngoài staging. Nếu chính sách là từ chối toàn bộ import khi có entry lỗi, không được phát hành phần kết quả còn lại như một import hoàn chỉnh. Cleanup chỉ tác động staging của job.
+Zero entries may be written outside staging. If policy rejects the whole import upon an invalid entry, remaining partial outputs must not be released as a complete import. Cleanup affects only the job's staging.
 
-Kiểm tra ngân sách dựa trên byte giải nén thực, độ sâu và số entry, không chỉ trên metadata khai báo. Archive đầu ra cũng cần được kiểm tra tên entry và việc không đưa đường dẫn nội bộ vào sản phẩm tải xuống.
+Check budgets against actual extracted bytes, depth, and entry counts rather than declared metadata alone. Output archives must also be checked for safe entry names and absence of internal paths in downloads.
 
-### 12.8. Metadata, job, URL và cache
+### 12.8. Metadata, jobs, URLs, and caches
 
-Đưa tham chiếu không hợp lệ vào metadata hoặc payload job bằng cơ chế tiêm lỗi của môi trường thử nghiệm. Worker phải từ chối theo cùng ranh giới, không tin dữ liệu chỉ vì nó đã được lưu trước đó.
+Inject invalid references into metadata or job payloads via test-environment fault injection. Workers must reject at the same boundary rather than trusting data merely because it was previously stored.
 
-Làm nóng cache bằng người có quyền rộng rồi yêu cầu bằng người có quyền hẹp. Kết quả không được mở rộng quyền. Thử yêu cầu ký URL cho khóa, phiên bản hoặc bucket không thuộc tài nguyên đã cho phép; hệ thống không được cấp một quyền sử dụng hợp lệ cho sai đối tượng.
+Warm caches with a broader-privileged user and then request as a narrower-privileged user. Outcomes must not widen access. Attempt requesting signed URLs for keys, versions, or buckets outside authorized resources; the system must not issue valid capability for the wrong object.
 
-## 13. Truy vết tới kiến trúc và vòng đời phát triển
+## 13. Traceability to architecture and development lifecycle
 
-| Rủi ro | Yêu cầu liên quan | Điểm chịu trách nhiệm | Bằng chứng chính |
+| Risk | Related requirements | Responsible point | Primary evidence |
 |---|---|---|---|
-| Đầu vào trở thành địa chỉ tùy ý | PT-01, PT-03, PT-04 | API, ánh xạ tài nguyên và chuẩn hóa | Grammar, luồng giải mã và tham chiếu thực tới I/O |
-| Đọc dữ liệu tenant khác | PT-02, PT-11 | Chính sách quyền, storage và cache | Quyền đối tượng, URL và nội dung trả về |
-| Phân giải ra ngoài root | PT-05, PT-06, PT-07 | Adapter I/O, filesystem hoặc backend | Marker, liên kết và loại đối tượng thực |
-| Ghi đè hoặc xóa sai dữ liệu | PT-08, PT-09 | Tạo độc quyền, quản lý phiên bản và cleanup | Nội dung trước sau, đối tượng và phạm vi xóa |
-| Archive tạo dữ liệu ngoài staging | PT-10 | Bộ import và vùng tạm | Tên entry, thứ tự tạo và vị trí ghi thực |
-| Fallback hoặc cấu hình mở rộng quyền | PT-03, PT-12 | Quản trị cấu hình và xử lý lỗi | Cấu hình lỗi, hành vi từ chối và audit |
+| Input becomes arbitrary address | PT-01, PT-03, PT-04 | API, resource mapping, and normalization | Grammar, decoding flow, and real I/O references |
+| Reading another tenant's data | PT-02, PT-11 | Authorization policy, storage, and cache | Object permissions, URLs, and returned content |
+| Resolving outside root | PT-05, PT-06, PT-07 | I/O adapter, filesystem, or backend | Markers, links, and real object types |
+| Overwriting or deleting wrong data | PT-08, PT-09 | Exclusive creation, versioning, and cleanup | Before/after contents, objects, and deletion scope |
+| Archive creating data outside staging | PT-10 | Importer and temp zone | Entry names, creation order, and real write locations |
+| Fallback or config widening privileges | PT-03, PT-12 | Config governance and error handling | Broken configs, rejection behavior, and audits |
 
-Ở giai đoạn phân tích, liệt kê tài nguyên, thao tác, điểm vào và bên có thể thay tên hoặc cấu trúc. Chốt ranh giới tenant, namespace và giả định về quyền ghi của các tiến trình khác.
+At analysis, list resources, operations, entry points, and actors capable of changing names or structures. Lock down tenant boundaries, namespaces, and assumptions about other processes' write permissions.
 
-Ở giai đoạn thiết kế, chọn hợp đồng ID, ánh xạ phía máy chủ, root có thẩm quyền và cơ chế I/O phù hợp nền tảng. Đưa liên kết, thao tác đồng thời và đường xóa vào thiết kế ngay từ đầu.
+At design, choose ID contracts, server-side mappings, authoritative roots, and platform-appropriate I/O primitives. Bring links, concurrency, and deletion paths into design from the outset.
 
-Ở giai đoạn triển khai và nghiệm thu, gắn mã yêu cầu với từng đường thao tác. Kiểm thử cả luồng hợp lệ, trường hợp bị từ chối, dữ liệu gián tiếp và tác động thực tế trên backend.
+At implementation and acceptance, tie requirement IDs to every operation path. Test happy paths, rejections, indirect data, and real backend side effects.
 
-Ở giai đoạn vận hành, theo dõi quyết định bị từ chối, lỗi root, thay đổi cấu hình và sai lệch cleanup. Khi thêm một endpoint, worker, thư viện archive hoặc storage mới, đánh giá lại các giả định phân giải và quyền truy cập.
+At operations, watch rejected decisions, root errors, config changes, and cleanup discrepancies. When adding a new endpoint, worker, archive library, or storage tier, re-evaluate resolution and access assumptions.
 
-## 14. Những lỗi đặc tả thường gặp
+## 14. Common specification pitfalls
 
-| Cách đặc tả dễ gây lỗi | Khoảng hở | Cách làm rõ |
+| Error-prone phrasing | Gap | How to clarify |
 |---|---|---|
-| “Xóa chuỗi `../` là đủ” | Còn cú pháp, mã hóa và namespace khác | Dùng hợp đồng định danh và ngữ nghĩa backend rõ ràng |
-| “Tên bắt đầu bằng root” | Prefix ký tự không phải ranh giới thành phần | Đối chiếu containment đúng và cưỡng chế tại I/O |
-| “Canonical path đã đúng nên mở lại được” | Đối tượng có thể đổi sau kiểm tra | Giữ ràng buộc với đối tượng thực và xử lý TOCTOU |
-| “Chặn symlink cuối đường dẫn” | Thư mục cha hoặc cơ chế liên kết khác vẫn có thể đổi đích | Chính sách trên toàn đường đi và đúng nền tảng |
-| “Dữ liệu từ DB hoặc queue là tin cậy” | Tham chiếu có thể bắt nguồn từ client hoặc đã cũ | Thực thi ranh giới trên mọi đường sử dụng |
-| “Có ID ngẫu nhiên nên không cần quyền” | Người biết ID vẫn truy cập được tài nguyên khác | Phân quyền theo chủ thể, tenant, đối tượng và hành động |
-| “Chỉ đọc nên không có rủi ro” | Có thể lộ cấu hình hoặc dữ liệu nhạy cảm | Bảo vệ đọc, preview, metadata và export |
-| “Không có tệp thì chuyển sang thư mục cha” | Fallback mở rộng phạm vi | Lỗi phải từ chối, không đổi root ngoài hợp đồng |
-| “URL đã ký nên chắc đúng tài nguyên” | Máy chủ có thể ký sai ánh xạ | Kiểm tra quyền trước khi cấp đúng tham chiếu |
-| “API trả lỗi nghĩa là chưa có tác động” | I/O có thể đã xảy ra trước khi trả lỗi | Đối chiếu đọc, ghi, xóa và marker ngoài phạm vi |
+| "Stripping `../` is enough" | Other syntaxes, encodings, and namespaces remain | Use clear identifier contracts and backend semantics |
+| "Name starts with root" | Character prefix is not a component boundary | Proper containment comparison and I/O enforcement |
+| "Canonical path checked out so can re-open" | Object can change post-check | Bind to real object and address TOCTOU |
+| "Block symlinks at end of path" | Parent folders or other link types can still redirect | Path-wide, platform-accurate policies |
+| "Data from DB or queue is trusted" | References may originate from clients or go stale | Enforce boundaries on every usage path |
+| "Random ID means no authorization needed" | Anyone knowing the ID can access others' resources | Authorize by subject, tenant, object, and action |
+| "Read-only means no risk" | Can leak configurations or sensitive data | Protect reads, previews, metadata, and exports |
+| "If file missing, try parent folder" | Fallback widens scope | Errors must reject, never change roots out of contract |
+| "Signed URL guarantees right resource" | Server can sign wrong mapping | Check authorization before issuing exact reference |
+| "API returned error means no side effect" | I/O may have occurred before returning error | Reconcile reads, writes, deletes, and out-of-scope markers |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-check exercise
 
-Một hệ thống nhận tên báo cáo từ client, ghép với root tenant rồi kiểm tra chuỗi kết quả có bắt đầu bằng root không. Khi mở lỗi, hệ thống thử lại trong thư mục cha. Tên báo cáo cũng được lưu vào job xóa; worker xem dữ liệu từ queue là tin cậy. Tính năng import giải nén trực tiếp vào thư mục tài liệu và cho phép công cụ tự xử lý entry trùng.
+A system receives a report name from the client, joins it with the tenant root, and checks whether the resulting string starts with the root. On open errors, it retries in the parent folder. The report name is also stored in a deletion job; workers treat queue data as trusted. An import feature extracts directly into the documents folder and lets the tool handle duplicate entries automatically.
 
-Hãy thực hiện các việc sau:
+Perform the following tasks:
 
-1. Xác định tài sản, thao tác và các đầu vào đang vượt qua ranh giới tin cậy.
-2. Viết lại hợp đồng API dùng ID và ánh xạ tài nguyên phía máy chủ.
-3. Đặc tả root, namespace, liên kết, loại đối tượng và xử lý thay đổi đồng thời.
-4. Viết yêu cầu riêng cho tạo mới, thay thế, xóa và cleanup chạy lại.
-5. Thiết kế staging và quy tắc entry cho import archive.
-6. Viết ba bài kiểm thử có marker: prefix gần giống, tham chiếu gián tiếp trong job và entry archive ngoài phạm vi.
-7. Xác định audit cần có để chứng minh không chỉ phản hồi mà tác động thực tế cũng tuân quyền.
+1. Identify assets, operations, and inputs crossing trust boundaries.
+2. Rewrite the API contract using IDs and server-side resource mapping.
+3. Specify roots, namespaces, links, object types, and concurrent mutation handling.
+4. Write separate requirements for new creation, replacement, deletion, and idempotent cleanup retries.
+5. Design staging and entry rules for archive imports.
+6. Write three marker-based tests: similar prefix, indirect reference in a job, and out-of-scope archive entry.
+7. Define auditing needed to prove not just responses, but actual side effects obey permissions.
 
-Một lời giải đầy đủ cần nối quyền nghiệp vụ với đối tượng mà backend thực sự thao tác, qua mọi bước giải mã, ánh xạ và phân giải. Phòng vệ path traversal có thể kiểm chứng khi đầu vào không tin cậy không thể mở rộng namespace hoặc thay đối tượng được phép tại điểm I/O, kể cả trong đường lỗi và tác vụ nền.
+A complete solution must connect business permissions to the exact object the backend manipulates across every decoding, mapping, and resolution step. Path traversal defenses are verifiable when untrusted input cannot widen namespaces or swap permitted objects at the I/O point, including in error paths and background tasks.

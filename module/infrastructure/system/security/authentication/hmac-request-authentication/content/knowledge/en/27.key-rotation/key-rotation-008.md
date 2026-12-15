@@ -1,16 +1,16 @@
-# Rollback rotation HMAC: quay lui an toàn khi đổi khóa gặp sự cố
+# HMAC rotation rollback: reverting safely when a key change hits an incident
 
-> **Chương:** Key rotation  
-> **Bài học:** Rollback rotation  
-> **Module:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` — thiết kế xác thực HTTP request bằng HMAC với shared secret và canonical request bảo vệ method, URI, header và/hoặc body theo hợp đồng ký. Bài này tập trung vào **rollback trong quá trình key rotation**: phân biệt quay lui ứng dụng, cấu hình signer và chính sách verifier; điều kiện được phép quay lại khóa trước; xử lý key compromised/revoked; cache, proxy/gateway, timestamp/nonce, replay database, idempotency và authorization.
+> **Chapter:** Key rotation  
+> **Lesson:** Rollback rotation  
+> **Module:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` — designing HTTP request authentication using HMAC with a shared secret and a canonical request protecting method, URI, headers, and/or body per the signing contract. This lesson focuses on **rollback during key rotation**: distinguishing application, signer config, and verifier policy rollbacks; conditions under which reverting to the prior key is permitted; handling compromised/revoked keys; caches, proxies/gateways, timestamps/nonces, replay databases, idempotency, and authorization.
 
-## 1. Bối cảnh: rollback rotation thực sự là gì?
+## 1. Context: what does rotation rollback actually mean?
 
-Một API dùng HMAC-SHA256 cấp hai credential cho cùng merchant:
+An HMAC-SHA256 API issues two credentials for the same merchant:
 
 ```text
-Credential trước: merchant-a-k1 -> K1 -> principal merchant-A
-Credential mới:   merchant-a-k2 -> K2 -> principal merchant-A
+Prior credential: merchant-a-k1 -> K1 -> principal merchant-A
+New credential:   merchant-a-k2 -> K2 -> principal merchant-A
 
 Request:
   POST /v1/payments?orderId=42
@@ -21,154 +21,154 @@ Request:
   X-Signature: v1=<BASE64URL_HMAC_SHA256_TAG>
 ```
 
-Khi đổi signer từ k1 sang k2, một lỗi triển khai có thể khiến lượng `401` tăng mạnh: client đang ký k2 nhưng một số verifier chưa được cấp K2, gateway sửa signed headers, mapping key ID sai, cache chưa refresh hoặc SDK có bug canonicalization.
+When switching the signer from `k1` to `k2`, a deployment defect can trigger a spike in `401`s: clients sign with `k2` while some verifiers have not been provisioned `K2`, a gateway alters signed headers, a key ID mapping is wrong, caches have not refreshed, or an SDK has a canonicalization bug.
 
-**Rollback rotation** là quyết định có kiểm soát để quay về **một trạng thái vận hành trước đó** trong khi giữ nguyên các bất biến bảo mật. Nó **không có nghĩa** tự động khôi phục mọi trạng thái cũ, và **không được dùng để làm sống lại khóa đã REVOKED vì lộ secret**.
+**Rotation rollback** is a controlled decision to revert to **a previous operational state** while preserving all security invariants. It **does not mean** blindly restoring every old state, and **must never be used to revive a key that was `REVOKED` due to secret exposure**.
 
-### Những câu hỏi cần trả lời trước khi rollback
+### Questions to answer before rolling back
 
-- Sự cố là **mismatch phần mềm/cấu hình**, hay đã có dấu hiệu **K1/K2 bị lộ**?
-- Cần rollback **deployment**, **active signing key**, **credential registry** hay **giao thức ký**?
-- K1 có còn **đủ điều kiện được verifier chấp nhận**, và client thực sự còn giữ K1 an toàn không?
-- K1 đang ở `VERIFY_ONLY` trong cửa sổ overlap hay đã `REVOKED`?
-- K2 có thể tiếp tục xác minh các request đã gửi khi client quay lại ký K1 không?
-- Mọi vùng/instance có nhìn thấy cùng **rotation epoch**, revocation state và trust boundary không?
-- Nếu client retry POST sau timeout, hệ thống có giữ **Idempotency-Key** nhưng tạo nonce/timestamp/tag mới không?
-- Trạng thái authorization có đổi không, hay chỉ thay credential được dùng để chứng minh cùng principal?
-- Nếu trả về K1 không an toàn, đã có phương án **roll-forward sang K3** hoặc tạm từ chối thay vì fail-open chưa?
+- Is the incident a **software/configuration mismatch**, or are there signs **K1/K2 was exposed**?
+- Do we need to roll back a **deployment**, **active signing key**, **credential registry**, or **signing protocol**?
+- Is K1 still **eligible to be accepted by verifiers**, and do clients still securely hold K1?
+- Is K1 currently in `VERIFY_ONLY` within its overlap window or already `REVOKED`?
+- Can K2 continue verifying in-flight requests once clients revert to signing with K1?
+- Do all regions/instances observe the same **rotation epoch**, revocation state, and trust boundaries?
+- If a client retries a POST after a timeout, does the system keep the **`Idempotency-Key`** while generating a new nonce/timestamp/tag?
+- Does authorization state change, or only which credential proves the same principal?
+- If reverting to K1 is unsafe, is there a plan to **roll forward to K3** or temporarily reject rather than fail open?
 
-**Mục tiêu của rollback an toàn:** khôi phục khả năng tương thích mà **không nới rộng tập credential đã bị thu hồi**, không làm yếu chữ ký, không mở lại replay, không nhân đôi giao dịch và không cấp quyền nghiệp vụ ngoài policy.
+**Goal of safe rollback:** restore compatibility while **never expanding the set of revoked credentials**, weakening signatures, reopening replay, duplicating transactions, or granting out-of-policy business permissions.
 
-## 2. Phân biệt 5 kiểu “rollback”
+## 2. Distinguishing 5 types of “rollback”
 
-| Kiểu rollback | Thành phần thay đổi | Có thể làm mà không quay lại secret cũ? | Rủi ro |
+| Rollback type | Component changed | Possible without reverting to old secret? | Risks |
 | --- | --- | --- | --- |
-| **Rollback deployment** | Quay lại phiên bản Java service, signer SDK hoặc gateway config. | Có, nếu phiên bản cũ hỗ trợ k2 và signing contract hiện tại. | Binary cũ có thể không hiểu key ID/algorithm mới, bỏ freshness/replay hoặc đọc cache stale. |
-| **Rollback signer selection** | Client ngừng ký mới bằng k2 và tạm ký bằng k1. | Không, nếu thật sự chọn K1. | Chỉ được khi K1 chưa compromised/revoked và đang được cho phép. |
-| **Rollback verifier policy** | Điều chỉnh danh sách credential được phép verify trong overlap. | Có thể, nhưng **không được** nhận lại key đã REVOKED. | Mở rộng vô hạn cửa sổ chấp nhận K1, sai trạng thái giữa các regions. |
-| **Rollback secret material/config** | Khôi phục mapping key ID → bytes/path hoặc bản ghi Vault. | Thường không nên xem như rollback thường. | Bị nhầm KV v2 version với credential key version, overwrite secret, đánh mất audit. |
-| **Rollback protocol version** | Quay lại canonicalization/header/signature contract cũ. | Có thể nếu version cũ **vẫn được allowlist**, không bị deprecate do lỗ hổng. | Downgrade, signature confusion, parser differential và bypass các signed components. |
+| **Deployment rollback** | Revert Java service, signer SDK, or gateway config version. | Yes, if the older version supports `k2` and the current signing contract. | Old binary might lack new key ID/algorithm support, omit freshness/replay, or read stale caches. |
+| **Signer selection rollback** | Client stops signing new requests with `k2` and temporarily signs with `k1`. | No, if truly choosing K1. | Permitted only when K1 is uncompromised/unrevoked and allowed. |
+| **Verifier policy rollback** | Adjust list of accepted verify credentials during overlap. | Possible, yet **must never** re-accept a `REVOKED` key. | Indefinitely widens K1's acceptance window; state divergence across regions. |
+| **Secret material/config rollback** | Restore key ID → bytes/path mapping or Vault record. | Usually should not be treated as standard rollback. | Confusing KV v2 versions with credential key versions, overwriting secrets, losing audit trails. |
+| **Protocol version rollback** | Revert to an older canonicalization/header/signature contract. | Possible if the old version **remains allowlisted** and not deprecated due to a vulnerability. | Downgrade, signature confusion, parser differentials, and bypassing signed components. |
 
-**Nguyên tắc:** Chọn **phạm vi thay đổi nhỏ nhất** đủ sửa sự cố. Nếu root cause là một phiên bản gateway normalize query sai, sửa/rollback gateway sau khi kiểm test signing contract có thể an toàn hơn việc kích hoạt lại K1.
+**Principle:** Pick the **smallest scope of change** that fixes the incident. If root cause is a gateway release normalizing queries incorrectly, fixing/rolling back the gateway after checking signing contract tests can be far safer than re-enabling K1.
 
-### Ví dụ về rollback không cần đổi credential
+### Example of rollback without changing credentials
 
 ```text
-k2 đã ACTIVE; K2 chưa bị lộ.
-Gateway release mới làm mất X-Nonce.
-HMAC mismatch tăng từ 0.1% lên 35%.
+k2 is ACTIVE; K2 is uncompromised.
+New gateway release drops X-Nonce.
+HMAC mismatch jumps from 0.1% to 35%.
 
-Đúng:
-  rollback gateway release / sửa forwarded-header policy;
-  vẫn dùng k2 và không mở lại k1 ngoài overlap.
+Right:
+  roll back gateway release / fix forwarded-header policy;
+  stay on k2 and do not reopen k1 outside overlap.
 
-Sai:
-  tự động đánh dấu k1 ACTIVE, bỏ X-Nonce khỏi chữ ký
-  hoặc tắt replay protection để giảm 401.
+Wrong:
+  automatically mark k1 ACTIVE, drop X-Nonce from signatures,
+  or disable replay protection to reduce 401s.
 ```
 
-## 3. Định nghĩa thuật ngữ và trạng thái
+## 3. Terminology and state definitions
 
-| Thuật ngữ | Ý nghĩa trong bài | Không đồng nghĩa |
+| Term | Meaning in this lesson | Not synonymous with |
 | --- | --- | --- |
-| `keyId` | Định danh credential do client gửi, ví dụ `merchant-a-k2`. | Secret hoặc authorization scope. |
-| `K1`, `K2` | **Shared secret bytes** của hai credentials khác nhau. | “KV version 1/2” trong Vault. |
-| **ACTIVE** | Credential được phép **ký mới** theo signing policy và được verifier chấp nhận. | Mọi client đã chuyển sang dùng key đó. |
-| **VERIFY_ONLY** | Server tạm chấp nhận chữ ký dùng key cũ trong overlap; client **không nên ký mới**. | Credential đã REVOKED. |
-| **PREPARED** | Credential đã provision nhưng chưa cho traffic thông thường. | Có thể dùng fallback tự do. |
-| **REVOKED** | Không được xác thực request mới bằng credential này. | Chỉ là “không ưu tiên ký”. |
-| **Rotation epoch / registry revision** | Phiên bản monotonic của quyết định active/accepted keys. | Unix timestamp do client gửi. |
-| **Rollback deadline** | Thời hạn được phép phục hồi signer cũ theo runbook, ví dụ trong overlap. | Nonce TTL hoặc token TTL Vault. |
-| **Admission fence** | Cơ chế bảo đảm request không được đi vào business sau một revocation/epoch quyết định. | Một thao tác đọc cache rồi hy vọng không có race. |
-| **Idempotency-Key** | ID ổn định của business intent qua nhiều signing attempts. | HMAC nonce hay keyId. |
+| `keyId` | Client-sent credential identifier, e.g., `merchant-a-k2`. | Secret or authorization scope. |
+| `K1`, `K2` | **Shared secret bytes** of two distinct credentials. | Vault “KV version 1/2”. |
+| **ACTIVE** | Credential allowed to **sign new requests** per signing policy and accepted by verifiers. | Every client already switched to that key. |
+| **VERIFY_ONLY** | Server temporarily accepts signatures under old key during overlap; clients **should stop signing new requests**. | `REVOKED` credential. |
+| **PREPARED** | Credential provisioned but not yet open for normal traffic. | Freely usable fallback. |
+| **REVOKED** | Must not authenticate new requests with this credential. | Merely “non-preferred for signing”. |
+| **Rotation epoch / registry revision** | Monotonic version of the active/accepted-keys decision. | Client-sent Unix timestamp. |
+| **Rollback deadline** | Time limit within which reverting to the old signer is permitted per runbook, e.g., within overlap. | Nonce TTL or Vault token TTL. |
+| **Admission fence** | Mechanism ensuring requests cannot enter business execution after a revocation/epoch decision. | Reading a cache and hoping no race occurs. |
+| **Idempotency-Key** | Stable ID of a business intent across multiple signing attempts. | HMAC nonce or `keyId`. |
 
-**Các trạng thái ở trên là mô hình ứng dụng minh họa**, không phải state có sẵn của RFC 2104, JCA hoặc HashiCorp Vault.
+**These states are an illustrative application model**, not built-in states of RFC 2104, JCA, or HashiCorp Vault.
 
-## 4. Threat model: rollback không được phục hồi khả năng tấn công
+## 4. Threat model: rollback must never restore attack capabilities
 
-### 4.1. K1 chưa bị lộ, lỗi chỉ ở SDK
+### 4.1. K1 is unexposed; the bug is solely in the SDK
 
-Client chuyển sang k2 nhưng SDK mới ký sai thứ tự query. K1 hiện `VERIFY_ONLY` và secret vẫn được bảo quản theo policy, overlap chưa hết.
+The client cut over to `k2`, but the new SDK serializes query parameters in the wrong order. K1 is currently `VERIFY_ONLY`, its secret was guarded per policy, and overlap has not ended.
 
-Có thể cân nhắc **tạm cho client ký lại K1**, đồng thời giữ K2 trong nhóm verifier-accepted để xử lý requests đang bay. Trước khi làm:
+You may consider **temporarily letting clients sign with K1 again**, while keeping K2 in the verifier-accepted set to drain in-flight requests. Before proceeding:
 
-1. Kiểm bằng chứng K1 **không compromised/revoked**.
-2. Kiểm deadline và quyết định có thẩm quyền của security/operations.
-3. Kiểm registry epoch, trust boundary và parser/gateway có nhận đúng K1.
-4. Giới hạn thời gian và danh sách clients cần rollback.
-5. Lập plan quay lại K2/K3 và đo acceptance window.
+1. Verify evidence that K1 is **not compromised/revoked**.
+2. Verify deadline and authoritative security/operations approval.
+3. Verify registry epoch, trust boundaries, and whether parsers/gateways handle K1 properly.
+4. Bound the duration and client list for the rollback.
+5. Plan the path back to K2/K3 and monitor the acceptance window.
 
-### 4.2. K1 đã bị lộ hoặc REVOKED
+### 4.2. K1 was exposed or REVOKED
 
-Nếu K1 bị lộ:
+If K1 was exposed:
 
 ```text
-Attacker biết K1:
-  có thể tạo timestamp mới;
-  sinh nonce chưa dùng;
-  ký request POST thay đổi amount/recipient.
+Attacker knows K1:
+  can generate a fresh timestamp;
+  generate an unused nonce;
+  sign a POST request altering amount/recipient.
 
-Rollback k2 -> k1 sẽ cấp lại khả năng giả mạo request.
+Rolling back k2 -> k1 restores the ability to forge requests.
 ```
 
-**Không được rollback signer hoặc verifier về K1** chỉ vì sản phẩm đang lỗi. Hãy:
+**Never roll back signers or verifiers to K1** simply because production is broken. Instead:
 
-- Giữ K1 ở `REVOKED` tại mọi verifier.
-- Chọn rollback **phần mềm/gateway** không phụ thuộc K1, hoặc
-- Provision **K3 mới** bằng CSPRNG và roll-forward sang K3, hoặc
-- Tạm từ chối những operations không thể xác thực an toàn (**fail closed**).
+- Keep K1 `REVOKED` across all verifiers.
+- Choose a **software/gateway rollback** independent of K1, or
+- Provision a **new K3** via CSPRNG and roll forward to K3, or
+- Temporarily deny operations that cannot be safely authenticated (**fail closed**).
 
-**Bất biến:** Một credential đã REVOKED do compromise không được khôi phục thành ACTIVE/VERIFY_ONLY chỉ bằng rollback deployment, backup, KV version hoặc config toggle.
+**Invariant:** A credential `REVOKED` due to compromise must never be restored to `ACTIVE`/`VERIFY_ONLY` via deployment rollback, backups, KV history, or config toggles.
 
-### 4.3. K2 cũng bị nghi lộ
+### 4.3. K2 is also suspected exposed
 
-Nếu cả K1 và K2 không còn đáng tin, không có “khóa tốt cũ” để quay lại. Phương án là ngừng chấp nhận credentials bị ảnh hưởng, xử lý sự cố, tạo secret mới, cấp phát an toàn, xác minh lại control plane và phục hồi từng nhóm khách hàng. Không bật `allowUnknownKeyId`, không thử mọi keys hoặc bỏ HMAC.
+If neither K1 nor K2 is trustworthy, there is no “safe old key” to revert to. Stop accepting affected credentials, handle the incident, generate fresh secrets, provision securely, re-verify the control plane, and recover customer groups incrementally. Never enable `allowUnknownKeyId`, try all keys, or disable HMAC.
 
-### 4.4. Replay và downgrade khi rollback
+### 4.4. Replay and downgrade during rollback
 
-Rollback protocol thiếu `X-Nonce` hoặc không ký body có thể khiến request cũ hoặc request bị sửa được chấp nhận. Bảo đảm:
+Rolling back to a protocol lacking `X-Nonce` or body signing lets old or tampered requests be accepted. Ensure:
 
-- Timestamp/nonce, key ID và các trường ảnh hưởng method/URI/headers/body vẫn được ký đúng contract.
-- Verifier **không thử tất cả signature versions/key IDs** cho đến khi một tag khớp.
-- Mỗi key ID chọn **một credential và signing version được allowlist**.
-- Replay store không xóa nonce cũ khi đổi signing key hay rollback signer.
-- Authorization dùng principal đã xác thực, không dựa trên việc client chọn k1 hay k2.
+- Timestamp/nonce, key ID, and fields governing method/URI/headers/body remain signed per contract.
+- The verifier **never tries all signature versions/key IDs** until a tag matches.
+- Each key ID maps to **one allowlisted credential and signing version**.
+- The replay store never clears old nonces when switching signing keys or rolling back signers.
+- Authorization uses the verified principal, not whether the client chose `k1` or `k2`.
 
-## 5. Timeline rotation và vị trí được phép rollback
+## 5. Rotation timeline and where rollback is permitted
 
-Xét một đợt rotation không liên quan sự cố lộ khóa:
+Consider a rotation unrelated to a key leak incident:
 
 ```text
-T0  | K1 ACTIVE; K2 chưa tạo
-T1  | K2 PREPARED; đã lưu Secret Manager, chưa cho ký
-T2  | Verifier rollout: cả K1 và K2 được policy nhận trong scope định trước
-T3  | Client cutover: K2 ACTIVE; K1 VERIFY_ONLY, đặt deadline D
-T4  | Phát hiện lỗi tương thích trước D; cân nhắc rollback signer về K1
-T5  | Đã sửa lỗi, client lại ký K2 hoặc K3
-T6  | K1 REVOKED; kết thúc overlap
-T7  | K1 QUARANTINED/PURGED theo retention riêng
+T0  | K1 ACTIVE; K2 not yet created
+T1  | K2 PREPARED; stored in Secret Manager, not yet for signing
+T2  | Verifier rollout: both K1 and K2 accepted by policy in scoped domain
+T3  | Client cutover: K2 ACTIVE; K1 VERIFY_ONLY, deadline D set
+T4  | Compatibility defect found before D; consider signer rollback to K1
+T5  | Defect fixed; client signs with K2 or K3 again
+T6  | K1 REVOKED; overlap ends
+T7  | K1 QUARANTINED/PURGED per separate retention
 ```
 
-Rollback có thể hợp lệ tại **T4** khi K1 còn verify-eligible và risk approval đạt. Sau **T6**, việc quay lại K1 phải được xem là **không hợp lệ**; nếu cần phục hồi dịch vụ, phát credential mới.
+Rollback may be valid at **T4** while K1 remains verify-eligible and risk approval passes. After **T6**, reverting to K1 must be treated as **invalid**; to restore service, issue a new credential.
 
-### Thời gian ví dụ
+### Example timing
 
 ```text
-K2 cutover epoch: 2026-01-01 10:00:00 UTC
-Overlap policy:    15 phút
+K2 cutover epoch:  2026-01-01 10:00:00 UTC
+Overlap policy:    15 minutes
 Rollback deadline: 2026-01-01 10:15:00 UTC
 
-10:07:00 UTC:  K2 có sự cố; K1 vẫn VERIFY_ONLY
-               → Có thể cân nhắc rollback nếu không compromised.
+10:07:00 UTC:  K2 hits an issue; K1 still VERIFY_ONLY
+               → Rollback may be considered if uncompromised.
 
-10:16:00 UTC:  K1 đã ngoài policy accept window
-               → Không mặc nhiên kéo dài deadline; cần k3/roll-forward
-                 hoặc thay đổi plan được phê duyệt, không silently fail-open.
+10:16:00 UTC:  K1 is outside the policy acceptance window
+               → Do not implicitly extend deadline; require k3/roll-forward
+                 or an approved plan change, never silently fail-open.
 ```
 
-Đây là fixture thời gian, không phải khuyến nghị bắt buộc dùng overlap 15 phút. Thời gian overlap cần đủ cho **clock skew, in-flight requests, retry policy, rollout lag và vận hành**, nhưng không được kéo dài vô hạn.
+This is a time fixture, not a mandatory 15-minute overlap recommendation. Overlap duration must cover **clock skew, in-flight requests, retry policy, rollout lag, and operations**, without extending indefinitely.
 
-### Đường đi đúng khi rollback signer
+### Right flow for signer rollback
 
 ```mermaid
 sequenceDiagram
@@ -192,9 +192,9 @@ sequenceDiagram
     V->>B: Authenticated principal → authorization/idempotency
 ```
 
-**K1 được chọn để ký request mới** không có nghĩa xóa K2 khỏi verifier ngay. Requests ký K2 có thể vẫn đang trong mạng; thường tiếp tục VERIFY_ONLY K2 trong một overlap khác có hạn để tránh từ chối oan request đã gửi trước rollback.
+**Choosing K1 to sign new requests** does not mean deleting K2 from verifiers immediately. Requests signed with K2 may still be in flight; keep K2 in `VERIFY_ONLY` for another bounded overlap to avoid falsely rejecting pre-rollback requests.
 
-## 6. State machine: tách signer selection và verifier acceptance
+## 6. State machine: separating signer selection and verifier acceptance
 
 ```mermaid
 stateDiagram-v2
@@ -208,68 +208,68 @@ stateDiagram-v2
     K1_REVOKED_K2_ACTIVE --> K1_REVOKED_K3_ACTIVE: Safe roll-forward
 ```
 
-Đây là state machine khái niệm; **tên state thể hiện snapshot của hai credentials**, không phải một enum cho một secret.
+This is a conceptual state machine; **state names represent snapshots of two credentials**, not an enum for a single secret.
 
-### 6.1. Vì sao phải tách hai quyết định?
+### 6.1. Why separate the two decisions?
 
-Một endpoint verifier có thể chấp nhận cả k1/k2, nhưng **client chỉ có một signing key được ưu tiên** trong mỗi thời điểm. Nếu đặt chung một flag `active=true` cho cả hai, khó phân biệt ai được ký mới và ai chỉ được verify in-flight traffic.
+A verifier endpoint may accept both `k1` and `k2`, yet **a client has only one preferred signing key** at any instant. Putting a single `active=true` flag on both blurs who signs new requests vs. who merely verifies in-flight traffic.
 
-| Key | Trước cutover | Sau cutover | Sau rollback có phê duyệt |
+| Key | Before cutover | After cutover | After approved rollback |
 | --- | --- | --- | --- |
-| K1 | ACTIVE (sign+verify) | VERIFY_ONLY (verify đến deadline) | ACTIVE (sign+verify), **chỉ nếu đủ điều kiện**. |
-| K2 | PREPARED | ACTIVE (sign+verify) | VERIFY_ONLY (verify đến deadline mới). |
-| K1 sau compromise/revoke | REVOKED | REVOKED | **Vẫn REVOKED**; rollback bị từ chối. |
+| K1 | ACTIVE (sign+verify) | `VERIFY_ONLY` (verify until deadline) | ACTIVE (sign+verify), **only if eligible**. |
+| K2 | PREPARED | ACTIVE (sign+verify) | `VERIFY_ONLY` (verify until new deadline). |
+| K1 after compromise/revocation | REVOKED | REVOKED | **Remains REVOKED**; rollback denied. |
 
-### 6.2. Bất biến của rotation controller
+### 6.2. Rotation controller invariants
 
-1. **Một** signing key ưu tiên trên mỗi principal/credential group tại một epoch.
-2. Mỗi key ID ánh xạ tới **đúng một tập key bytes và một credential identity**, không tùy ý thử mọi Vault versions.
-3. Một key `REVOKED` không trở lại ACTIVE/VERIFY_ONLY thông qua thao tác rollback tự động.
-4. `VERIFY_ONLY` chỉ được chấp nhận khi `now <= acceptUntil`; không kéo dài vô hạn.
-5. Rollback yêu cầu **expected epoch/CAS**, approval hợp lệ, security review và đúng group/principal.
-6. Chỉ chọn key có material còn sẵn, chính sách thuật toán/version được allowlist và không compromised.
-7. Registry snapshot rollback phải được phát hành **nguyên tử**; không để một nửa nodes coi cả hai key là signer mặc định.
-8. Revoke/deny policy phải được thực thi trên serving path trước khi tuyên bố effective.
-9. Nếu không thể chứng minh các điều kiện, **từ chối rollback và fail closed**.
-10. **Khôi phục deployment không tự khôi phục credential**; state của control plane độc lập với version binary.
+1. **One** preferred signing key per principal/credential group at any epoch.
+2. Each key ID maps to **exactly one byte set and one credential identity**, never arbitrarily trying all Vault versions.
+3. A `REVOKED` key never returns to `ACTIVE`/`VERIFY_ONLY` through automated rollback operations.
+4. `VERIFY_ONLY` is accepted only when `now <= acceptUntil`; never extended indefinitely.
+5. Rollback requires **expected epoch/CAS**, valid approvals, security review, and matching group/principal.
+6. Select only keys with available material, allowlisted algorithm/version policy, and no compromise.
+7. Rollback registry snapshots must be published **atomically**; never leave half the nodes treating different keys as default signer.
+8. Revocation/deny policies must be enforced on the serving path before declaring effective.
+9. If conditions cannot be proven, **deny rollback and fail closed**.
+10. **Deployment rollback does not roll back credentials**; control-plane state is independent of binary version.
 
-## 7. Điều kiện tiên quyết: checklist “được phép rollback” và “bắt buộc roll-forward”
+## 7. Preconditions: checklist for “permitted to roll back” vs. “must roll forward”
 
-| Gate | Điều kiện an toàn | Nếu không đạt |
+| Gate | Safety condition | If unmet |
 | --- | --- | --- |
-| **Compromise review** | K1 không bị lộ/nghi compromise, không bị revoke. | Không bật lại K1; dùng K3 hoặc tạm từ chối. |
-| **State** | K1 còn `VERIFY_ONLY` và within deadline theo signed-off policy. | Từ chối thao tác rollback thường. |
-| **Version** | Signing contract cũ không có lỗ hổng, không downgrade. | Sửa triển khai, không quay lui protocol yếu. |
-| **Vault material** | K1 có đúng secret bytes trong kho tin cậy và registry mapping. | Không tự restore KV history/thử nhiều versions. |
-| **Identity** | K1 và K2 cùng principal/tenant đúng phạm vi nghiệp vụ dự định. | Không đổi principal bằng rollback. |
-| **Approvals** | Operator có quyền và phê duyệt security/incident theo quy trình. | Không thực hiện qua feature flag tự do. |
-| **Concurrency** | Atomic epoch transition, CAS và fencing policy rõ. | Không đảo ngược registry bằng snapshot stale. |
-| **Coverage** | Verifiers biết policy mới hoặc node stale bị cô lập. | Không công bố rollback hoàn tất. |
-| **Replay** | Nonce store còn các record đến hết freshness windows. | Không xóa nonce để làm request cũ “hợp lệ”. |
-| **Business** | Idempotency scope ổn định; không đổi quyền tenant. | Chặn rollout và sửa business safety. |
-| **Recovery** | Có kế hoạch đưa clients trở lại K2/K3 sau sự cố. | Không để rollback kéo dài vô hạn. |
+| **Compromise review** | K1 unexposed / not suspected compromised, unrevoked. | Never re-enable K1; use K3 or temporarily reject. |
+| **State** | K1 still `VERIFY_ONLY` and within deadline per signed-off policy. | Reject normal rollback operation. |
+| **Version** | Old signing contract has no vulnerabilities or downgrades. | Fix implementation; do not revert to weak protocol. |
+| **Vault material** | K1 has exact secret bytes in trusted store and registry mapping. | Never restore KV history / probe multiple versions. |
+| **Identity** | K1 and K2 share the exact intended principal/tenant business scope. | Never change principals via rollback. |
+| **Approvals** | Operator has permission and security/incident approval per process. | Never execute via ad-hoc feature flag. |
+| **Concurrency** | Atomic epoch transition, CAS, and clear fencing policy. | Never revert registry via stale snapshots. |
+| **Coverage** | Verifiers know new policy, or stale nodes are isolated. | Do not declare rollback complete. |
+| **Replay** | Nonce store retains records until freshness windows elapse. | Never wipe nonces to make old requests “valid”. |
+| **Business** | Idempotency scope stable; tenant privileges unchanged. | Block rollout and fix business safety. |
+| **Recovery** | Plan exists to move clients back to K2/K3 after fixing incident. | Never let rollback persist indefinitely. |
 
-### Cây quyết định tại thời điểm sự cố
+### Decision tree at incident time
 
 ```mermaid
 flowchart TD
-    A["K2 cutover gặp lỗi"] --> B{"K1 từng compromised/REVOKED?"}
-    B -->|Có| N1["Không rollback K1; sửa release hoặc roll-forward K3"]
-    B -->|Không| C{"Nguyên nhân chỉ là code/gateway?"}
-    C -->|Có| D["Ưu tiên rollback code/config nhưng giữ credential policy"]
-    C -->|Không/Chưa rõ| E{"K1 còn VERIFY_ONLY trong deadline?"}
-    E -->|Không| N2["Từ chối rollback thường; security review + K3"]
-    E -->|Có| F{"Approval, key binding, epoch và coverage đều đạt?"}
-    F -->|Không| N3["Fail closed, xử lý blocker"]
-    F -->|Có| G["CAS rollback signing preference sang K1"]
-    G --> H["Giữ K2 VERIFY_ONLY có hạn; kiểm giám sát, rollback hậu kiểm"]
+    A["K2 cutover hits errors"] --> B{"Was K1 compromised/REVOKED?"}
+    B -->|Yes| N1["Never roll back to K1; fix release or roll-forward K3"]
+    B -->|No| C{"Is cause purely code/gateway?"}
+    C -->|Yes| D["Prefer code/config rollback while keeping credential policy"]
+    C -->|No/Unclear| E{"Is K1 still VERIFY_ONLY within deadline?"}
+    E -->|No| N2["Deny standard rollback; security review + K3"]
+    E -->|Yes| F{"Approvals, key binding, epoch, and coverage all met?"}
+    F -->|No| N3["Fail closed, resolve blockers"]
+    F -->|Yes| G["CAS rollback signing preference to K1"]
+    G --> H["Keep K2 VERIFY_ONLY bounded; monitor, post-incident re-cutover"]
 ```
 
-**Lưu ý:** Mũi tên “rollback code” không có nghĩa **bỏ kiểm** policy. Version cũ phải đủ an toàn, hiểu đúng HMAC signing contract và không đọc credential state từ snapshot đã bị thay thế.
+**Note:** The “roll back code” arrow never means **skip checking** policy. The older version must still be secure, understand the HMAC signing contract, and not read credential state from a superseded snapshot.
 
-## 8. Control plane: rollback bằng versioned snapshot, không bằng ba file cấu hình rời
+## 8. Control plane: roll back via versioned snapshots, not three separate config files
 
-Nếu mỗi verifier đọc `activeKeyId` và `allowedKeyIds` từ nhiều nơi không atomic:
+If each verifier reads `activeKeyId` and `allowedKeyIds` from separate non-atomic sources:
 
 ```text
 Config A: activeSigningKey=k1
@@ -277,7 +277,7 @@ Config B: allowedVerifierKeys={k2}
 Config C: credentialRegistry k1.state=REVOKED
 ```
 
-Các bộ phận có thể hiểu nhau mâu thuẫn. Một giải pháp là có **authoritative rotation snapshot**:
+components can contradict one another. One solution is an **authoritative rotation snapshot**:
 
 ```json
 {
@@ -301,7 +301,7 @@ Các bộ phận có thể hiểu nhau mâu thuẫn. Một giải pháp là có 
 }
 ```
 
-Rollback an toàn tạo **epoch 43**, không “khôi phục file epoch 41”:
+A safe rollback creates **epoch 43**, rather than “restoring epoch 41's file”:
 
 ```json
 {
@@ -325,9 +325,9 @@ Rollback an toàn tạo **epoch 43**, không “khôi phục file epoch 41”:
 }
 ```
 
-**Không giảm rotationEpoch.** Một epoch tăng dần giúp nodes nhận diện snapshot mới hơn và ngăn bản cấu hình cũ được “đẩy lại” do eventual replication/restore. Các mốc thời gian ở trên là fixtures.
+**Never decrement `rotationEpoch`.** Monotonically increasing epochs let nodes identify newer snapshots and block old configs from being “re-pushed” by eventual replication or restores. The timestamps above are fixtures.
 
-### 8.1. Admin rollback API cần gì?
+### 8.1. What does an admin rollback API need?
 
 ```http
 POST /admin/credential-rotations/merchant-A/rollback HTTP/1.1
@@ -345,20 +345,20 @@ Content-Type: application/json
 }
 ```
 
-Đây là một **endpoint ứng dụng minh họa**, không phải Vault API có sẵn. Quản trị phải kiểm:
+This is an **illustrative application endpoint**, not a built-in Vault API. Administration must enforce:
 
-- **Admin authentication** mạnh (SSO/MFA/workload identity phù hợp).
-- **Authorization** riêng `credential:rollback` đúng tenant/principal, tách `credential:revoke` và `credential:purge`.
-- `If-Match`/expected epoch để tránh mất cập nhật do hai operators đồng thời.
-- Operation `Idempotency-Key` để retry admin command sau timeout mà không tạo hai transitions.
-- Approval/risk assessment, retention/audit và allowed rollback deadline.
-- Thời hạn `VERIFY_ONLY` cho key mới, không nhận infinite `Long.MAX_VALUE` do caller tự yêu cầu.
-- Không cho client HTTP HMAC tự gọi rollback chỉ vì nó chứng minh biết K1.
+- Strong **admin authentication** (SSO/MFA/appropriate workload identity).
+- Dedicated **`credential:rollback` authorization** scoped to tenant/principal, separate from `credential:revoke` and `credential:purge`.
+- `If-Match`/expected epoch to avoid lost updates across two concurrent operators.
+- Operation `Idempotency-Key` so retrying an admin command after timeout does not execute two transitions.
+- Approval/risk assessment, audit retention, and permitted rollback deadlines.
+- Bounded `VERIFY_ONLY` duration for the new key; never accept an arbitrary caller-requested `Long.MAX_VALUE`.
+- Never allow an HMAC HTTP client to self-invoke rollback merely because it proves possession of K1.
 
-### 8.2. Gợi ý SQL CAS
+### 8.2. SQL CAS suggestions
 
 ```sql
--- Pseudocode schema: một record authority cho mỗi principal/group.
+-- Pseudocode schema: one authority record per principal/group.
 CREATE TABLE hmac_rotation_policy (
     principal_id VARCHAR(128) PRIMARY KEY,
     rotation_epoch BIGINT NOT NULL,
@@ -380,7 +380,7 @@ CREATE TABLE hmac_credential_state (
 );
 ```
 
-**Không** thực thi hai `UPDATE` credential state ở các transaction độc lập để rollback. Sử dụng transaction quản lý policy row, trạng thái keys, audit/outbox và kiểm expected epoch:
+**Do not** run two credential-state `UPDATE`s in independent transactions to roll back. Use a single transaction guarding the policy row, key states, audit/outbox, and expected epoch:
 
 ```sql
 BEGIN;
@@ -390,9 +390,9 @@ FROM hmac_rotation_policy
 WHERE principal_id = :principalId
 FOR UPDATE;
 
--- Server validate expected epoch, trust state, compromise flag,
+-- Server validates expected epoch, trust state, compromise flag,
 -- verifyUntil, approvals; no arbitrary values from HTTP caller.
--- Trong CÙNG transaction:
+-- Within the SAME transaction:
 UPDATE hmac_credential_state
 SET state = 'ACTIVE', verify_until = NULL
 WHERE key_id = :previousKeyId
@@ -416,29 +416,29 @@ SET preferred_signing_key_id = :previousKeyId,
 WHERE principal_id = :principalId
   AND rotation_epoch = :expectedEpoch;
 
--- Audit + outbox event thuộc cùng transaction.
+-- Audit + outbox event in the same transaction.
 COMMIT;
 ```
 
-**Cảnh báo:** `:name` trong đoạn trên là **placeholder SQL/pseudocode**, không phải placeholder JDBC `?`. Đây là skeleton minh họa, chưa đủ để chạy: application phải assert **row count của từng UPDATE bằng 1**, kiểm approval/state/credential binding dưới lock và **ROLLBACK toàn transaction** nếu bất kỳ điều kiện nào không đạt. Nếu update policy ra 0 rows, không được commit hai changes trước.
+**Warning:** `:name` above are **SQL/pseudocode placeholders**, not JDBC `?` parameters. This is an illustrative skeleton, not ready to run directly: the application must assert **each `UPDATE` affects exactly 1 row**, verify approvals/state/credential binding under the lock, and **`ROLLBACK` the entire transaction** if any check fails. If the policy update affects 0 rows, never commit the preceding two updates.
 
-### 8.3. Distributed cache và rollback epoch
+### 8.3. Distributed caches and rollback epochs
 
 ```text
 Region A: rotationEpoch 43, signing k1, verifier k1/k2
 Region B: rotationEpoch 42, signing k2, verifier k1/k2
-Region C: rotationEpoch 39, verifier k1 only   <-- không hợp lệ
+Region C: rotationEpoch 39, verifier k1 only   <-- invalid
 ```
 
-B có thể tồn tại trong rollout có kiểm soát vì vẫn chỉ dùng keys được phép; C phải bị cách ly nếu không đáp ứng freshness/deny policy. Không dựa vào “thấy nhiều yêu cầu 401 thì cache tự hết hạn” khi cần rollback khẩn.
+B may coexist during controlled rollout because it only uses permitted keys; C must be isolated if it fails freshness/deny policies. Never rely on “once enough 401s happen, caches will expire” during an urgent rollback.
 
-### 8.4. Admission fencing, đặc biệt sau revoke
+### 8.4. Admission fencing, especially after revocation
 
-Một `registry.get()` rồi `Mac.doFinal()` rồi `registry.get()` lần nữa giúp **giảm** stale-state window nhưng không tạo linearizability trên nhiều regions. Nếu rollback/revoke yêu cầu **không có request được admitted sau một mốc commit**, cần một admission authority/fence chung hoặc quy trình drain/ack phù hợp. Khi không thể xác minh trạng thái đủ mới, fail closed.
+Doing `registry.get()`, then `Mac.doFinal()`, then `registry.get()` again **narrows** the stale-state window, but does not provide linearizability across regions. If rollback/revocation requires **no requests admitted after a commit point**, implement a shared admission authority/fence or a proper drain/ack protocol. When freshness cannot be verified, fail closed.
 
-## 9. Vault KV v2: rollback key ID không phải restore secret version
+## 9. Vault KV v2: key ID rollback is not restoring a secret version
 
-Một secret manager có thể lưu:
+A secret manager may store:
 
 ```text
 kv/data/services/prod/payments/hmac/merchant-a-k1
@@ -450,33 +450,33 @@ kv/data/services/prod/payments/hmac/merchant-a-k2
   metadata.version = 2
 ```
 
-**KV record version 7 không đồng nghĩa `keyId k7`.** Đây là phiên bản dữ liệu lưu tại một path, không phải phiên bản HMAC credential trong client header.
+**KV record version 7 does not mean `keyId k7`.** It is the storage revision at that path, not the HMAC credential version in client headers.
 
-### Vì sao không rollback bằng cách restore một version Vault cũ?
+### Why not roll back by restoring an older Vault version?
 
-- Nếu K1 đã compromised, restore K1 **không làm nó trở lại an toàn**.
-- Nếu registry ghi `k1 REVOKED`, key material có còn cũng **không được chấp nhận**.
-- Thử Vault versions `1..N` đến khi một tag HMAC khớp tạo khả năng downgrade ngoài policy.
-- Ghi đè `merchant-a-k2` bằng K1 khiến key ID k2 đại diện secret khác, phá identity và audit.
-- Vault Agent template/cache hoặc client vẫn có bản sao, nên restore version không bảo đảm đồng bộ.
+- If K1 was compromised, restoring K1 **does not make it safe again**.
+- If the registry marks `k1 REVOKED`, having key material present **still must not allow acceptance**.
+- Probing Vault versions `1..N` until an HMAC tag matches opens an out-of-policy downgrade path.
+- Overwriting `merchant-a-k2` with K1 makes key ID `k2` represent a different secret, breaking identity and audit trails.
+- Vault Agent templates/caches or clients still retain copies, so restoring a version does not guarantee sync.
 
-**Cách an toàn:** tạo **credential/key ID riêng cho mỗi secret version** và giữ mapping keyId → stable credential identity → secretRef đáng tin. Rollback **signer selection** chỉ dùng lại K1 nếu K1 **đã được đánh giá an toàn, chưa revoke và còn nằm trong policy**; không âm thầm chỉnh secretRef của k2 sang K1.
+**Safe approach:** create a **distinct credential/key ID per secret version** and maintain trusted `keyId → stable credential identity → secretRef` mappings. **Signer selection** rollback reuses K1 only if K1 **was evaluated safe, is unrevoked, and stays within policy**; never silently point `k2`'s `secretRef` to K1.
 
-### Vault auth/ACL cho control plane và verifier
+### Vault auth/ACLs for control plane and verifiers
 
-Verifier chỉ cần `read` đúng secrets được phép. Job provisioning/rotation có quyền `create/update` ở path riêng. Job purge có quyền destructive được phê duyệt riêng. Không cấp root token cho application để “dễ rollback”.
+Verifiers need only `read` on permitted secrets. Provisioning/rotation jobs hold `create/update` on dedicated paths. Purge jobs hold separately approved destructive permissions. Never grant applications root tokens “to make rollback easy”.
 
-### Khi Vault unavailable
+### When Vault is unavailable
 
-- Nếu credential key material chưa được load và không có cache hợp lệ theo policy: **fail closed**.
-- Nếu cache còn hợp lệ, secret chưa revoked và snapshot epoch/revision đáng tin: có thể verify theo policy cache, **không kéo dài hard expiry vô hạn**.
-- Nếu không thể xác định K1 còn được phép hay đã compromise: **không rollback**.
-- Không gửi Vault token qua query/log/gateway.
-- Không chuyển sang dùng test key, literal secret trong code hoặc bỏ xác minh để duy trì availability.
+- If key material is not loaded and no policy-valid cache exists: **fail closed**.
+- If cache is valid, secret unrevoked, and snapshot epoch/revision trusted: may verify per cache policy, **never extending hard expiry indefinitely**.
+- If it cannot be confirmed whether K1 is still permitted or compromised: **do not roll back**.
+- Never pass Vault tokens in queries/logs/gateways.
+- Never fall back to test keys, hardcoded literal secrets, or skipping verification for availability.
 
-## 10. HTTP signing contract phải bất biến trong rollback
+## 10. HTTP signing contract must stay invariant during rollback
 
-Ví dụ minh họa `HMAC-ROLLBACK-V1`:
+Illustrative example `HMAC-ROLLBACK-V1`:
 
 ```http
 POST /v1/payments?orderId=42 HTTP/1.1
@@ -491,9 +491,9 @@ X-Signature: v1=<BASE64URL_43_CHARS>
 {"amount":100000,"currency":"VND"}
 ```
 
-Đây là **request fixture**, signature là placeholder, timestamp/nonce không được dùng lại cho production.
+This is a **request fixture**; the signature is a placeholder and timestamp/nonce must never be reused in production.
 
-### Canonical request minh họa
+### Illustrative canonical request
 
 ```text
 POST
@@ -509,7 +509,7 @@ content-type;idempotency-key;x-key-id;x-nonce;x-timestamp
 <SHA256_HEX_OF_EXACT_RAW_BODY_BYTES>
 ```
 
-Các dòng dùng LF `\n`, không có LF cuối toàn chuỗi. Sign:
+Lines use LF `\n`, with no trailing LF. Signing:
 
 ```text
 bytesToSign =
@@ -522,24 +522,24 @@ X-Signature =
     "v1=" + Base64URLNoPadding(rawTag)
 ```
 
-**Không tự đổi algorithm/version khi rollback**. Signature full HMAC-SHA256 32 bytes → 43 Base64URL chars không padding. Verifier so **raw bytes** bằng `MessageDigest.isEqual`.
+**Never silently alter algorithm/version on rollback**. Full 32-byte HMAC-SHA256 signature → 43 unpadded Base64URL chars. Verifier compares **raw bytes** using `MessageDigest.isEqual`.
 
-### Rollback không làm key ID thành “header trang trí”
+### Rollback does not make key ID a “decorative header”
 
-Nếu client chuyển k1→k2 hoặc ngược lại, `X-Key-Id` phải nằm trong signing input. HMAC mới được tạo bằng **secret tương ứng đúng key ID**. Không được giữ tag k2 rồi chỉ sửa `X-Key-Id` về k1. Không thử K1 khi caller khai k2 mà signature với K2 sai.
+When clients switch `k1→k2` or back, `X-Key-Id` must remain in the signing input. A fresh HMAC is computed using the **secret matching that exact key ID**. Never keep the `k2` tag and merely edit `X-Key-Id` to `k1`. Never try K1 when a caller declares `k2` and the K2 signature fails.
 
-### Bảo đảm trong proxy/gateway
+### Proxy/gateway guarantees
 
-- Method, original target/authority, query, covered headers và raw body phải được client/gateway/verifier hiểu cùng contract.
-- Reject duplicated `X-Key-Id`/`X-Nonce`/`X-Timestamp`/`X-Signature`/`Idempotency-Key` trước khi proxy coalesce.
-- Gateway phải strip/overwrite forwarded principal/tenant headers do Internet caller tự khai.
-- Chọn **một authoritative nonce claim point**, không để gateway và backend claim lại cùng nonce.
-- Không dùng rollback K1 để bỏ signed body/query hoặc tắt HTTP adapter validation khi một proxy release sai.
-- Test cả HTTP/1.1↔HTTP/2/redirect/content encoding/JSON reserialization với golden byte vectors.
+- Method, original target/authority, query, covered headers, and raw body must be interpreted under the same contract by client, gateway, and verifier.
+- Reject duplicate `X-Key-Id`/`X-Nonce`/`X-Timestamp`/`X-Signature`/`Idempotency-Key` headers before proxies coalesce them.
+- Gateways must strip/overwrite forwarded principal/tenant headers claimed by Internet callers.
+- Designate **one authoritative nonce claim point** so gateway and backend do not claim the same nonce twice.
+- Never use a K1 rollback to omit signed body/query fields or disable HTTP adapter validation when a proxy release misbehaves.
+- Test HTTP/1.1↔HTTP/2/redirects/content encoding/JSON reserialization with golden byte vectors.
 
-## 11. Replay và idempotency khi signer chuyển qua lại K1/K2
+## 11. Replay and idempotency when the signer switches back and forth between K1 and K2
 
-Giả sử lần POST đầu tiên:
+Suppose the first POST was:
 
 ```text
 Operation: pay-order-42
@@ -547,142 +547,142 @@ Attempt 1: K2, nonce=N2a, timestamp=T2a
 Outcome: payment P42 committed, HTTP response lost.
 ```
 
-Sau rollback signer:
+After signer rollback:
 
 ```text
 Attempt 2:
   keyId = K1
-  nonce = N1b (MỚI)
-  timestamp = T1b (MỚI)
+  nonce = N1b (NEW)
+  timestamp = T1b (NEW)
   signature = HMAC(K1, new canonical request)
-  Idempotency-Key = pay-order-42 (GIỮ NGUYÊN)
-  business body = giống Attempt 1
+  Idempotency-Key = pay-order-42 (UNCHANGED)
+  business body = identical to Attempt 1
 ```
 
-### Hai kho có nhiệm vụ khác nhau
+### Two stores with distinct responsibilities
 
-| Kho | Khóa đề xuất | Mục tiêu | Ảnh hưởng rollback |
+| Store | Suggested key | Goal | Rollback impact |
 | --- | --- | --- | --- |
-| Replay database | `(stableCredentialIdentity, nonce)` theo signing contract | Chặn **cùng attempt** được gửi lại trong timestamp window. | Không xóa record K1/K2 khi đổi signer; giữ TTL `T+P+margin`. |
-| Idempotency store | `(authenticatedPrincipal, tenant, operation, Idempotency-Key)` | Chặn **cùng business intent** tạo side effect nhiều lần. | Không key theo keyId K1/K2 nếu cả hai cùng principal; giữ record xuyên rotation/rollback. |
-| Credential registry | `keyId → secretRef, principal, status, epoch` | Quyết định secret nào được phép xác thực. | Cập nhật có CAS và policy; REVOKED không được khôi phục. |
+| Replay database | `(stableCredentialIdentity, nonce)` per signing contract | Block **the same attempt** from replaying inside the timestamp window. | Do not delete K1/K2 records on signer switch; preserve TTL `T+P+margin`. |
+| Idempotency store | `(authenticatedPrincipal, tenant, operation, Idempotency-Key)` | Prevent **the same business intent** from producing duplicate side effects. | Do not key by `keyId` K1/K2 if both map to the same principal; preserve records across rotation/rollback. |
+| Credential registry | `keyId → secretRef, principal, status, epoch` | Decide which secrets may authenticate. | Update with CAS and policy; `REVOKED` is never restored. |
 
-Nếu retry **nguyên request** k2 với cùng nonce, replay store vẫn từ chối dù K2 đang VERIFY_ONLY. Nếu retry bằng nonce mới nhưng giữ idempotency key cũ, HMAC/replay có thể pass và business idempotency trả kết quả P42 cũ.
+Retrying the **verbatim `k2` request** with the same nonce is still rejected by the replay store even while K2 is `VERIFY_ONLY`. Retrying with a fresh nonce while preserving the old idempotency key passes HMAC/replay and returns the prior P42 result from business idempotency.
 
-### TTL không được reset theo rotation
+### TTL must not reset on rotation
 
-Với signed timestamp `T`, past window `P`, future window `F`:
+For signed timestamp `T`, past window `P`, and future window `F`:
 
 \[
 N-P\le T\le N+F
 \]
 
-Request còn tươi khi:
+The request remains fresh while:
 
 \[
 T-F\le N\le T+P
 \]
 
-Replay record cần tồn tại ít nhất tới `T+P+margin`, **không** đơn giản là 300 giây từ lúc claim sớm nhất. Rollback key không được rút ngắn TTL đang bảo vệ request ký trước đó.
+The replay record must persist at least until `T+P+margin`, **not** merely 300 seconds from the earliest claim. Rolling back keys must never shorten TTLs protecting previously signed requests.
 
-### Authorization vẫn độc lập
+### Authorization remains independent
 
-K1 và K2 có thể cùng map tới `merchant-A`, nhưng **quyền** của principal trên payment/tenant vẫn được kiểm riêng, nhất là sau một thay đổi role/scope. Rollback signer **không được** rollback permission database hoặc tự cấp lại quyền cũ. Một request có tag đúng vẫn có thể bị `403`.
+K1 and K2 may both map to `merchant-A`, yet the principal's **permissions** on payments/tenants are checked separately—especially after a role/scope change. Rolling back a signer **must not** roll back the permissions database or restore old privileges. A request with a valid tag can still receive `403`.
 
-## 12. Runbook rollback rotation trong vận hành
+## 12. Operational runbook for rotation rollback
 
-### Giai đoạn A — Phát hiện và khoanh vùng
+### Phase A — Detection and triage
 
-1. So sánh `hmac_invalid_signature`, `unknown_key_id`, `stale_timestamp`, `nonce_replay`, `forbidden`, `vault_read_failure` theo key ID/region/client version mà không log secret.
-2. Dùng golden fixtures để xác định khác canonical bytes hay thiếu K2/registry cache.
-3. Kiểm khách hàng bị ảnh hưởng: nhóm k2 mới, tất cả, hay chỉ qua gateway release?
-4. Kiểm sự cố có dấu hiệu exfiltration/compromise không; nếu có, **không quay về K1** khi K1 bị nghi.
-5. Freeze automation có thể tiếp tục rotate/revoke đồng thời; **không** freeze emergency revoke/incident handling.
+1. Compare `hmac_invalid_signature`, `unknown_key_id`, `stale_timestamp`, `nonce_replay`, `forbidden`, and `vault_read_failure` by key ID/region/client version without logging secrets.
+2. Use golden fixtures to determine whether canonical bytes diverge or K2/registry caches are missing.
+3. Scope impacted customers: only the new `k2` cohort, everyone, or only via a specific gateway release?
+4. Check for signs of exfiltration/compromise; if present, **do not revert to K1** if K1 is suspect.
+5. Freeze automation that might concurrently continue rotating/revoking; **never** freeze emergency revocation or incident response.
 
-### Giai đoạn B — Chọn phương án và phê duyệt
+### Phase B — Decision and approval
 
-1. Ưu tiên sửa/rollback binary hoặc gateway config nếu **không cần** thay credential.
-2. Chỉ chọn rollback signer K2→K1 nếu K1 còn `VERIFY_ONLY`, không compromised, trong deadline và hợp policy.
-3. Đặt rõ `requestedVerifyOnlySecondsForK2` theo giới hạn đã phê duyệt.
-4. Security/operations phê duyệt, ghi operation ID và expected epoch.
-5. Chốt lộ trình quay lại K2 hoặc roll-forward K3 sau khi nguyên nhân được xử lý.
+1. Prefer fixing/rolling back binaries or gateway config if **no credential change is required**.
+2. Choose K2→K1 signer rollback only if K1 is still `VERIFY_ONLY`, uncompromised, within deadline, and policy-compliant.
+3. Specify `requestedVerifyOnlySecondsForK2` within approved bounds.
+4. Obtain security/operations approvals, recording operation ID and expected epoch.
+5. Lock in the plan to return to K2 or roll forward to K3 once the root cause is resolved.
 
-### Giai đoạn C — Thực thi
+### Phase C — Execution
 
-1. Control plane đọc authority snapshot và CAS transition `epoch E → E+1`.
-2. Cập nhật trạng thái K1 ACTIVE và K2 VERIFY_ONLY **trong một transaction/snapshot**.
-3. Viết audit/outbox cùng commit, phân phối epoch mới và áp fencing/ack theo policy.
-4. Không route traffic tới verifiers chưa đáp ứng trust/secret readiness.
-5. Client SDK đổi **preferred signing key**, sinh timestamp/nonce mới, ký lại full canonical request.
-6. Giữ replay/idempotency records, không bật lại REVOKED key, không nới authz.
+1. Control plane reads the authoritative snapshot and executes CAS transition `epoch E → E+1`.
+2. Update K1 to `ACTIVE` and K2 to `VERIFY_ONLY` **in one transaction/snapshot**.
+3. Write audit/outbox in the same commit, distribute the new epoch, and enforce fencing/acks per policy.
+4. Do not route traffic to verifiers lacking trust/secret readiness.
+5. Client SDK updates **preferred signing key**, generates fresh timestamp/nonce, and re-signs the full canonical request.
+6. Keep replay/idempotency records intact, never re-enable `REVOKED` keys, and never relax authz.
 
-### Giai đoạn D — Kiểm chứng và theo dõi
+### Phase D — Verification and monitoring
 
-1. Chạy canary từ client dùng K1 mới và test K2 in-flight còn hợp lệ tới deadline.
-2. Kiểm HMAC mismatch giảm **đúng nhóm nguyên nhân**, không chỉ giảm 401 do một bypass.
-3. Kiểm duplicate nonce vẫn bị từ chối, stale timestamp vẫn fail.
-4. Kiểm business transaction count/idempotency không tăng bất thường.
-5. Kiểm các pods/regions nhận epoch mong muốn, không có cache trái policy.
-6. Kiểm old revoked/compromised credentials **vẫn bị từ chối** trong test âm.
-7. Đặt deadline rollback và theo dõi việc quay lại K2/K3; không duy trì K1 vĩnh viễn.
+1. Run a canary from clients using the restored K1 and verify in-flight K2 requests remain accepted until deadline.
+2. Confirm HMAC mismatches drop **for the targeted root cause**, not because of a bypass hiding 401s.
+3. Confirm duplicate nonces still reject and stale timestamps still fail.
+4. Confirm business transaction counts/idempotency behave normally without spikes.
+5. Verify pods/regions converge on the expected epoch with no policy-violating caches.
+6. Verify old revoked/compromised credentials **remain rejected** in negative probes.
+7. Set a rollback expiration deadline and track moving back to K2/K3; never leave K1 indefinitely.
 
-### Giai đoạn E — Hậu kiểm
+### Phase E — Post-incident review
 
-- Viết postmortem: root cause, first bad deploy, affected clients/regions, rollback decision, key exposure assessment.
-- Bổ sung golden vectors đa ngôn ngữ, gateway transformations, registry cache/epoch tests.
-- Xóa secrets/tokens bị log nhầm theo incident process, rotate nếu đã lộ.
-- Cập nhật runbooks, alerts và điều kiện tự động hoá; **không** nới policy chỉ để tránh phát cảnh báo.
-- Quyết định retirement/revoke/purge K1 theo credential lifecycle riêng sau khi không còn cần rollback.
+- Write postmortem: root cause, first bad deploy, impacted clients/regions, rollback decision, key exposure assessment.
+- Add multi-language golden vectors, gateway transform tests, and registry cache/epoch tests.
+- Purge any accidentally logged secrets/tokens per incident process, rotating them if exposed.
+- Update runbooks, alerts, and automation guards; **never** relax policies merely to silence alerts.
+- Plan final retirement/revocation/purge of K1 per its credential lifecycle once rollback is no longer needed.
 
-## 13. Lỗi và anti-pattern đặc biệt nguy hiểm
+## 13. Especially dangerous bugs and anti-patterns
 
-| Anti-pattern | Vì sao sai | Hướng xử lý |
+| Anti-pattern | Why it is wrong | Remediation |
 | --- | --- | --- |
-| Re-enable `REVOKED` K1 để hết lỗi k2. | Có thể cho attacker biết K1 giả mạo request. | Roll-forward K3 hoặc rollback phần mềm không dùng K1. |
-| Restore KV version 1 vào path của K2. | Làm keyId trỏ tới material không khớp, mất provenance. | Immutable key ID/secretRef; tạo credential riêng. |
-| Coi “rollback thành công” khi DB config commit nhưng pods chưa sync. | Serving nodes có thể dùng epoch cũ/khác nhau. | Acknowledgments/fencing/coverage SLA. |
-| Trả API success khi admin request timeout sau CAS. | Có thể mơ hồ đã commit hay chưa. | OperationId, status query, idempotent reconcile. |
-| Đặt cả K1/K2 “ACTIVE” cho mọi client không thời hạn. | Không còn khái niệm signing preference và retirement. | ACTIVE một key/group, VERIFY_ONLY có deadline. |
-| Retry bằng signature cũ nhưng đổi keyId. | HMAC mismatch, caller không chứng minh key mới. | Ký lại toàn bộ request với đúng secret. |
-| Khi HMAC sai, thử K1, K2, KV versions cho đến khi trúng. | Tạo downgrade/credential confusion, khó revoke. | keyId → duy nhất key và version theo policy. |
-| Đổi canonicalization để bỏ path/body/nonce. | Signature không còn ràng buộc tài nguyên và replay. | Sửa parser/gateway; giữ security invariants. |
-| Xóa nonce store để “cho client retry được”. | Replay nguyên request cũ có thể được nhận. | Nonce mới/tag mới; idempotency cho business intent. |
-| Dùng keyId làm toàn bộ idempotency namespace. | Rollback signer có thể khiến payment bị tạo lại. | Stable principal/tenant/operation. |
-| Nhầm `401` với `403`. | Đổi key không sửa lỗi thiếu quyền. | Quan sát separate authn/authz decisions. |
-| Lấy principal từ `X-Authenticated-User` do caller gửi. | Bypass authorization khi proxy trust boundary sai. | Gateway strip/overwrite, secure internal identity. |
-| Mở Vault wildcard root policy để khôi phục K1. | Tăng blast radius secrets. | Least privilege, explicit secret references. |
-| Giữ verify-only vô hạn sau rollback. | Key cũ tiếp tục có khả năng bị lạm dụng. | Set verify-until, metrics, retire/revoke. |
-| Giảm epoch khi restore backup. | Cấu hình cũ có thể đè state mới/deny rules. | Monotonic epochs, revocation ledger và recovery validation. |
-| Fail open khi control plane/cache/Vault down. | Attacker có thể dùng key không còn hợp lệ. | Fail closed, bounded cache và recovery. |
+| Re-enabling `REVOKED` K1 to stop `k2` errors. | Lets an attacker holding K1 forge requests. | Roll forward to K3 or roll back software without K1. |
+| Restoring KV version 1 into K2's path. | Causes `keyId` to point to mismatched material; loses provenance. | Immutable key ID/`secretRef`; issue separate credential. |
+| Declaring “rollback succeeded” on DB commit before pods sync. | Serving nodes may hold stale/divergent epochs. | Acknowledgements/fencing/coverage SLAs. |
+| Returning API success when admin request times out post-CAS. | Ambiguous commit state. | OperationId, status queries, idempotent reconciliation. |
+| Setting both K1/K2 `ACTIVE` for all clients indefinitely. | Eliminates signing preference and retirement control. | One ACTIVE per group, bounded `VERIFY_ONLY`. |
+| Retrying with old signature while changing `keyId`. | HMAC mismatch; caller did not prove possession of new key. | Re-sign the full request with the exact secret. |
+| On HMAC failure, trying K1, K2, KV versions until one works. | Creates downgrade/credential confusion, breaks revocation. | `keyId` → single key and version per policy. |
+| Changing canonicalization to omit path/body/nonce. | Signature no longer binds resource and anti-replay. | Fix parser/gateway; preserve security invariants. |
+| Wiping the nonce store “so clients can retry”. | Exact replays of old requests become accepted. | Fresh nonce/tag; idempotency for business intent. |
+| Using `keyId` as the entire idempotency namespace. | Signer rollback can duplicate payments. | Stable principal/tenant/operation scope. |
+| Confusing `401` with `403`. | Swapping keys never fixes missing permissions. | Observe distinct authn/authz decisions. |
+| Reading principal from caller-sent `X-Authenticated-User`. | Bypasses authorization when proxy trust boundaries fail. | Gateway strips/overwrites; secure internal identity. |
+| Granting Vault wildcard root policy to restore K1. | Expands secret blast radius. | Least privilege, explicit secret references. |
+| Keeping `verify-only` indefinitely after rollback. | Old key remains abusable. | Set `verify-until`, metrics, retire/revoke. |
+| Decrementing epoch during backup restore. | Old config overwrites new state/deny rules. | Monotonic epochs, revocation ledger, recovery checks. |
+| Failing open when control plane/cache/Vault is down. | Attackers can use invalid keys. | Fail closed, bounded cache, recovery plan. |
 
 ---
 
-## 14. Java 17+: mô phỏng rollback rotation với registry versioned và HMAC
+## 14. Java 17+: simulating rotation rollback with a versioned registry and HMAC
 
-Ví dụ dưới đây chạy **offline chỉ với JDK 17+**, không cần PostgreSQL, Vault, Redis hay HTTP server. Nó minh họa logic cần test **trước** khi thay bằng distributed control plane:
+The example below runs **offline using only JDK 17+**, requiring no PostgreSQL, Vault, Redis, or HTTP server. It illustrates logic to test **before** replacing with a distributed control plane:
 
-- Có một registry snapshot gồm `rotationEpoch`, `preferredSigningKeyId` và danh sách credentials.
-- `cutover(k1,k2)` chuyển k1 `ACTIVE → VERIFY_ONLY`, k2 `PREPARED → ACTIVE`, đặt hạn cho k1.
-- `rollback(k2,k1)` chỉ thực hiện nếu k1 còn `VERIFY_ONLY`, chưa hết deadline, **không compromised**, cùng principal, approval đầy đủ và expected epoch đúng.
-- `revoke(k1)` biến k1 thành `REVOKED` terminal. Rollback sau revoke **không được phép**.
-- Mọi thay đổi registry dùng `AtomicReference.compareAndSet`; chỉ có **một** thao tác cạnh tranh trên cùng epoch thành công trong JVM demo.
-- Verifier chọn **đúng secretRef** của key ID đã xác thực, kiểm HMAC-SHA256, freshness, replay nonce và authorization riêng.
-- Key ID và Idempotency-Key nằm trong canonical HMAC input; một retry business phải giữ Idempotency-Key nhưng có nonce mới.
-- Fake Vault và fake replay store có thể lỗi để chứng minh fail closed.
+- A registry snapshot holds `rotationEpoch`, `preferredSigningKeyId`, and a credentials map.
+- `cutover(k1,k2)` moves `k1` `ACTIVE → VERIFY_ONLY` and `k2` `PREPARED → ACTIVE`, setting a deadline on `k1`.
+- `rollback(k2,k1)` executes only if `k1` is still `VERIFY_ONLY`, before deadline, **not compromised**, same principal, full approval, and matching expected epoch.
+- `revoke(k1)` moves `k1` to terminal `REVOKED`. Rollback after revocation **is forbidden**.
+- All registry updates use `AtomicReference.compareAndSet`; only **one** racing update on the same epoch succeeds in this JVM demo.
+- The verifier selects the **exact `secretRef`** of the validated key ID, checking HMAC-SHA256, freshness, replay nonce, and separate authorization.
+- Key ID and `Idempotency-Key` are inside the canonical HMAC input; business retries keep `Idempotency-Key` while using a fresh nonce.
+- Fake Vault and fake replay store can fail to demonstrate fail-closed behavior.
 
-### 14.1. Giới hạn và khung bảo đảm
+### 14.1. Scope limits and assurance boundaries
 
-**Đây là mô hình in-memory, không có HTTP ingress thực và không có distributed consistency.** Các điểm chỉ được giả định:
+**This is an in-memory model with no real HTTP ingress and no distributed consistency.** Assumptions:
 
-1. `Snapshot` giống một record authoritative đã được commit, nhưng code không có database, replication, network partitions hoặc multi-region fencing.
-2. `FakeVault` chứa bytes fixture công khai; client thực không tự đi đọc Vault nội bộ của verifier.
-3. `LocalReplayStore` chỉ atomic một JVM; production dùng shared atomic store có TTL/durability.
-4. `clock` trong tests là fixed UTC; production phải đồng bộ đồng hồ và giới hạn skew.
-5. Quyền admin trong `Approval` là dữ liệu **đã được control plane kiểm chứng**, không phải input boolean do client gửi là được tin ngay.
-6. Việc kiểm epoch trước và sau HMAC **giảm** stale acceptance, không cung cấp bảo đảm linearizable revoke/admission nếu chuyển sang distributed deployment.
-7. Method/authority/path/query/Content-Type cố định để tập trung vào rotation; HTTP adapter production phải kiểm raw request thực nhận và reject duplicate security headers.
+1. `Snapshot` resembles a committed authoritative record, without a real DB, replication, network partitions, or multi-region fencing.
+2. `FakeVault` holds public fixture bytes; real clients do not read the verifier's internal Vault.
+3. `LocalReplayStore` is atomic only in one JVM; production requires a shared atomic store with TTL/durability.
+4. `clock` in tests is fixed UTC; production must synchronize clocks and bound skew.
+5. Admin rights in `Approval` are data **already verified at the admin trust boundary**, never a raw client-supplied boolean.
+6. Checking the epoch before and after HMAC **reduces** stale acceptance, without providing linearizable revoke/admission guarantees in a distributed deployment.
+7. Method/authority/path/query/`Content-Type` are fixed to focus on rotation; a production HTTP adapter must check actual received requests and reject duplicate security headers.
 
-### 14.2. Chương trình `HmacRotationRollbackDemo.java`
+### 14.2. Program `HmacRotationRollbackDemo.java`
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -765,8 +765,8 @@ public final class HmacRotationRollbackDemo {
         }
     }
 
-    // Approval này là kết quả đã kiểm tại admin trust boundary.
-    // Không tin trực tiếp boolean từ một HTTP request của client.
+    // Approval is already verified at the admin trust boundary.
+    // Never trust a raw boolean from a client HTTP request.
     record Approval(
             boolean operatorAuthorized,
             boolean securityApproved,
@@ -1061,7 +1061,7 @@ public final class HmacRotationRollbackDemo {
         return bytes;
     }
 
-    // Client secret đã được cấp qua một kênh an toàn từ trước.
+    // Client secret was already provisioned over a secure channel beforehand.
     static Request sign(
             String keyId, String timestamp, String nonce,
             String idempotencyKey, String json,
@@ -1394,38 +1394,38 @@ public final class HmacRotationRollbackDemo {
 }
 ```
 
-Lưu đúng tên `HmacRotationRollbackDemo.java` và chạy với **JDK 17+**:
+Save with the exact filename `HmacRotationRollbackDemo.java` and run with **JDK 17+**:
 
 ```bash
 javac HmacRotationRollbackDemo.java
 java HmacRotationRollbackDemo
 ```
 
-Kết quả mong đợi nếu thực sự biên dịch và chạy thành công:
+Expected output if actually compiled and run successfully:
 
 ```text
 PASS: HMAC rotation rollback, revoke and CAS
 ```
 
-**Không khẳng định** đoạn mã đã chạy trong hệ thống production. Vòng STEP 4 chỉ cần viết và đọc lại bài. Trước triển khai thật, phải thêm database transactions, durable operations, cache invalidation, TLS/HTTP ingress, SIEM/audit, Vault workload auth, distributed admission fencing và integration tests.
+**Do not claim** this code has run in a production system. STEP 4 requires only writing and reviewing the lesson. Before real deployment, add database transactions, durable operations, cache invalidation, TLS/HTTP ingress, SIEM/auditing, Vault workload auth, distributed admission fencing, and integration tests.
 
-### 14.3. Đọc các assertions quan trọng
+### 14.3. Reading the critical assertions
 
-**Khi K2 còn PREPARED:** Dù K2 có secret đúng và client tạo HMAC hợp lệ, verifier vẫn từ chối, bởi credential policy **chưa activate**.
+**While K2 is `PREPARED`:** Even when K2 has the right secret and the client computes a valid HMAC, the verifier still rejects because credential policy **has not activated** it yet.
 
-**Sau cutover:** K1 vẫn `VERIFY_ONLY` trong một cửa sổ ngắn; có thể verify request K1 hợp lệ đang bay. K2 là preferred signer.
+**After cutover:** K1 stays `VERIFY_ONLY` for a brief window; valid in-flight K1 requests verify. K2 is the preferred signer.
 
-**Khi rollback được phê duyệt:** K1 có thể trở thành ACTIVE trở lại **vì chưa từng REVOKED và chưa compromised**; K2 chuyển VERIFY_ONLY có hạn. Một request cũ gửi lại nguyên nonce vẫn bị replay store từ chối.
+**On approved rollback:** K1 can become `ACTIVE` again **because it was never `REVOKED` and not compromised**; K2 transitions to bounded `VERIFY_ONLY`. Replaying an old request with the same nonce is still rejected by the replay store.
 
-**Khi không có approval hoặc hết deadline:** `rollback` ném lỗi, snapshot không đổi. Không tự gia hạn thời hạn theo nhu cầu request của client.
+**When lacking approval or past deadline:** `rollback` throws an error and the snapshot stays unchanged. Never auto-extend the deadline to suit client requests.
 
-**Khi K1 bị revoke vì incident:** Sau rollback request cũ vẫn có HMAC tag toán học đúng, nhưng state REVOKED khiến verifier từ chối. Không có phương thức khôi phục K1 từ REVOKED.
+**When K1 is revoked due to an incident:** After rollback, old requests still carry mathematically valid HMAC tags, yet `REVOKED` state makes the verifier reject them. There is no method to restore K1 from `REVOKED`.
 
-**Khi hai operators cạnh tranh:** Một CAS thành công, thao tác còn lại thất bại do epoch cũ. Trên distributed database, cần isolation/linearizability tương đương tại authoritative store; `AtomicReference` trên một JVM không đủ.
+**When two operators race:** One CAS succeeds, while the other fails due to stale epoch. On a distributed database, equivalent isolation/linearizability at the authoritative store is required; single-JVM `AtomicReference` is insufficient.
 
-## 15. Kiểm thử rollover/rollback qua gateway và multi-instance
+## 15. Testing rollover/rollback across gateways and multiple instances
 
-### 15.1. Những lớp phải tương thích
+### 15.1. Layers that must stay compatible
 
 ```mermaid
 flowchart LR
@@ -1441,310 +1441,310 @@ flowchart LR
     B --> I["Idempotency store"]
 ```
 
-Một rollout tương thích phải xét:
+A compatible rollout must ensure:
 
-- K2 secret đã được provision đúng trước khi clients bắt đầu ký K2.
-- Gateway không sửa `X-Key-Id`, `X-Nonce`, `X-Timestamp`, `Idempotency-Key` hoặc signing input URI/body.
-- Verifier chọn secret bằng key ID **trong registry đáng tin**, không từ path do client chỉ định.
-- Cross-region caches phản ánh epoch/revocation state đủ mới để phục vụ.
-- Thời hạn VERIFY_ONLY của K1/K2 không bị các node hiểu khác do clock skew.
-- Sau rollback, idempotency record cũ không bị mất chỉ vì credential đổi.
-- Không tồn tại đường gọi thẳng business service bỏ authentication/replay.
+- Secret K2 is properly provisioned before clients begin signing with K2.
+- The gateway does not mutate `X-Key-Id`, `X-Nonce`, `X-Timestamp`, `Idempotency-Key`, or signed URI/body inputs.
+- The verifier picks the secret by key ID **in the trusted registry**, not from a client-specified path.
+- Cross-region caches reflect sufficiently fresh epoch/revocation state.
+- `VERIFY_ONLY` deadlines of K1/K2 are not interpreted inconsistently across nodes due to clock skew.
+- After rollback, prior idempotency records are not lost merely because the credential changed.
+- No direct path reaches the business service bypassing authentication/replay.
 
-### 15.2. Mô hình shadow validation
+### 15.2. Shadow validation model
 
-Trước cutover, có thể cho client test/canary K2 với endpoint không tạo side effects, hoặc verifier chạy **shadow verification** trên fixtures có kiểm soát. Không được tạo “shadow business execution” sinh payment hai lần chỉ để đo signer compatibility.
+Before cutover, clients may test/canary K2 against an endpoint producing zero side effects, or verifiers may run **shadow verification** on controlled fixtures. Never trigger “shadow business execution” that creates duplicate payments merely to measure signer compatibility.
 
-Nếu test K2 khi trạng thái PREPARED cần quy trình canary có scope riêng, không lén cho production verifier chấp nhận mọi key PREPARED.
+If testing K2 while `PREPARED`, use a strictly scoped canary flow rather than quietly letting production verifiers accept all `PREPARED` keys.
 
-### 15.3. Các failure injection đáng ưu tiên
+### 15.3. Priority fault injections
 
-1. Gateway release mới làm mất signed header nhưng chỉ ở HTTP/2.
-2. Verifier region B chưa load K2 khi client chuyển active key.
-3. Region A cập nhật epoch 43, region B giữ epoch 42 do partition.
-4. K1 bị REVOKED trong lúc operator rollback với expected epoch cũ.
-5. Vault/secret manager unavailable ở thời điểm cần signer rollback.
-6. Nonce store mất ack sau claim; request retry cùng nonce.
-7. Business đã commit payment nhưng HTTP response mất đúng lúc client đổi K2→K1.
-8. Restore backup cũ khiến registry quay về trạng thái K1 ACTIVE.
-9. Old verify-only deadline hết khi queue còn request k1.
-10. Client SDK tự động redirect đến authority khác mà vẫn mang K1 signature.
+1. A new gateway release drops a signed header, but only over HTTP/2.
+2. Region B verifier has not loaded K2 when the client switches active key.
+3. Region A updates to epoch 43 while region B stays at epoch 42 due to a partition.
+4. K1 is `REVOKED` while an operator executes a rollback with a stale expected epoch.
+5. Vault/secret manager becomes unavailable right when signer rollback is needed.
+6. Nonce store loses its ACK after claim; the request retries with the same nonce.
+7. Business commits a payment, then the HTTP response drops just as the client switches K2→K1.
+8. Restoring an old backup reverts the registry to K1 `ACTIVE`.
+9. Old verify-only deadline expires while queues still hold `k1` requests.
+10. Client SDK auto-redirects to a different authority while still carrying the K1 signature.
 
-**Expected behavior:** không fail-open, không resurrect revoked key, không làm yếu canonical signed fields, không tạo duplicate side effects; nếu điều kiện không kiểm chứng được, từ chối hoặc giới hạn traffic theo runbook.
+**Expected behavior:** never fail open, never resurrect revoked keys, never weaken canonical signed fields, and never create duplicate side effects; when safety conditions cannot be verified, reject or shed traffic per runbook.
 
-## 16. Ma trận kiểm thử 65 tình huống rollback rotation
+## 16. 65-scenario rotation rollback test matrix
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected outcome |
 | --- | --- | --- |
-| 1 | K1 ACTIVE, HMAC đúng, nonce mới. | Xác thực được và tiếp tục authorization. |
-| 2 | K2 PREPARED, tag đúng bằng K2. | Reject vì chưa được activate. |
-| 3 | Provision K2 với secret ngẫu nhiên mới, khác K1. | Không trùng material, registry path riêng. |
-| 4 | Cutover K1→K2 với expected epoch đúng. | K1 VERIFY_ONLY, K2 ACTIVE, epoch tăng. |
-| 5 | Cutover với expected epoch cũ. | CAS conflict, không thay snapshot. |
-| 6 | K1 request in-flight trong overlap, HMAC đúng. | Verify theo deadline, freshness/replay vẫn kiểm. |
-| 7 | K2 request mới ngay sau cutover. | Verify bằng K2, gán cùng principal đúng. |
-| 8 | K1 đã VERIFY_ONLY, client vẫn sign mới kéo dài. | Client policy/canary phát hiện vi phạm signing preference. |
-| 9 | Rollback K2→K1 có approval, trước deadline, K1 an toàn. | Chuyển K1 ACTIVE và K2 VERIFY_ONLY atomically. |
-| 10 | Rollback không có security approval. | Reject; snapshot giữ nguyên. |
-| 11 | Operator không có quyền rollback. | Reject admin authorization. |
-| 12 | Approval hết hiệu lực trước thời điểm rollback. | Reject; không suy approval từ log cũ. |
-| 13 | K1 đã vượt VERIFY_ONLY deadline. | Reject rollback thường; cân nhắc K3. |
-| 14 | K1 bị đánh dấu compromised. | Reject rollback. |
-| 15 | K1 REVOKED do incident. | Không được khôi phục ACTIVE/VERIFY_ONLY. |
-| 16 | K1 REVOKED nhưng Vault vẫn giữ K1 bytes. | Verifier từ chối theo registry state. |
-| 17 | K1 REVOKED nhưng cache chứa K1. | Revocation/fencing chặn admission mới. |
-| 18 | K1 REVOKED, operator restore registry backup ACTIVE. | Revocation ledger/monotonic epoch phát hiện rollback sai. |
-| 19 | K1/K2 không cùng principal/tenant scope. | Reject rollback cross-identity. |
-| 20 | K1 secretRef không tồn tại hoặc không khớp key ID. | Reject/fail closed, không thử key khác. |
-| 21 | Vault KV version khác HMAC keyId suffix. | Không nhầm KV history với credential version. |
-| 22 | Restore K1 KV version cũ để ký thay cho K2. | Reject process; không override K2 material. |
-| 23 | K1 COMPROMISED, K2 cũng không dùng được. | Không fail-open; roll-forward K3 hoặc tạm dừng. |
-| 24 | K2 unavailable do gateway rewrite query. | Ưu tiên rollback gateway/config, không đổi key policy. |
-| 25 | Client đổi `X-Key-Id` K2→K1 nhưng giữ old tag. | HMAC mismatch. |
-| 26 | Client ký bằng K1 nhưng khai keyId=K2. | HMAC mismatch; không thử K1 fallback. |
-| 27 | KeyId được ký đúng và canonical request giữ body digest. | Thay keyId/body làm tag khác. |
-| 28 | Signature Base64URL thiếu/nhầm padding, sai 43 chars. | Reject signature grammar. |
-| 29 | Timestamp milli thay epoch seconds. | Reject malformed/freshness. |
-| 30 | Timestamp stale, chữ ký với K1 vẫn đúng. | Reject freshness. |
-| 31 | Nonce lặp nguyên request dù K2 VERIFY_ONLY. | Replay store reject. |
-| 32 | Nonce mới và HMAC mới sau rollback. | Hợp lệ về replay nếu các điều kiện khác đúng. |
-| 33 | Replay store bị clear do rollback. | Test phát hiện replay risk; không được deploy. |
-| 34 | Replay TTL bị tính `now+P` cho request tới sớm. | Test phát hiện expiry trước `T+P+margin`. |
-| 35 | Gateway và service đều claim cùng nonce. | Test phát hiện double-claim, chọn một authority. |
-| 36 | Hai API pods dùng local nonce map. | Concurrency test phát hiện double-accept across pods. |
-| 37 | Retry POST bằng K1 sau rollback, nonce mới, Idempotency-Key cũ. | Idempotency trả kết quả cũ; không tạo P2. |
-| 38 | Idempotency store key theo keyId K1/K2. | Test phát hiện duplicate business; đổi stable identity scope. |
-| 39 | Retry cùng Idempotency-Key nhưng amount khác. | Fingerprint conflict, không tạo side effect. |
-| 40 | K1 HMAC pass nhưng principal không có quyền tenant B. | Authorization 403, không bypass. |
-| 41 | Gateway cho Internet caller tự set `X-Authenticated-Principal`. | Reject/strip untrusted identity header. |
-| 42 | Duplicate `X-Key-Id` hoặc `X-Nonce`, tên header khác case. | Reject tại ingress trước khi merge. |
-| 43 | Proxy sửa path/query/body sau signing. | Reject HMAC hoặc verify tại boundary đúng. |
-| 44 | HTTP/1.1 chuyển HTTP/2, field name lower-case. | Canonical semantics và signed bytes đồng nhất. |
-| 45 | Client redirect sang host khác cùng signature. | Không forward untrusted target; kiểm authority rồi ký lại nếu hợp lệ. |
-| 46 | K1/K2 secret cache ở hai regions khác revision. | Node stale bị cách ly/fail closed theo policy. |
-| 47 | Registry unavailable khi verifier xác minh. | Fail closed, không tin unknown cached state. |
-| 48 | Vault unavailable khi secret chưa được load. | Fail closed, không dùng hardcoded fallback. |
-| 49 | Cache vẫn hợp lệ nhưng revocation event mới tới. | Revoke/deny epoch ưu tiên hơn cache TTL. |
-| 50 | Hai admin rollback đồng thời cùng expected epoch. | Exactly one CAS winner, không mất update. |
-| 51 | Revoke K1 cạnh tranh với rollback K1. | REVOKED không bị overwrite; transactional/epoch conflict. |
-| 52 | Rotation automation tiếp tục cutover trong lúc rollback. | Controlled freeze/epoch conflict, không ghi đè blind. |
-| 53 | Admin rollback API timeout sau commit. | Query operation ID; không gửi undo mù. |
-| 54 | Outbox publish sau commit bị mất/kẹt. | Alert/retry, serving policy không được fail open. |
-| 55 | Verifiers đã ack epoch khác nhau. | Không báo rollback effective tới khi đạt coverage guarantee. |
-| 56 | Key state VERIFY_ONLY bị set vô hạn do rollback. | Reject policy, set deadline bounded. |
-| 57 | K2 in-flight sau rollback K1. | K2 VERIFY_ONLY trong window được phê duyệt. |
-| 58 | Rollback protocol phiên bản cũ bỏ signed nonce/body. | Không downgrade; rollback software khác hoặc K3. |
-| 59 | Goldens của signer Java và gateway khác bytes. | Fix canonicalizer/transport, không nới allowed fields. |
-| 60 | Client telemetry gửi raw secret trong incident logs. | Security test/incident process phát hiện và revoke. |
-| 61 | K1 bị revoke khẩn, khách hàng chưa migrate. | Deny K1 theo incident SLA, không giữ overlap để “dễ chịu”. |
-| 62 | K1 đã PURGED, yêu cầu rollback sang K1. | Reject; provision credential mới K3. |
-| 63 | Rollback làm phục hồi quyền nghiệp vụ cũ. | Test fail: authorization policy độc lập. |
-| 64 | Backup restore làm mất idempotency records K2. | Recovery/reconciliation, không tạo business effect mới. |
-| 65 | Sau rollback, rollback hậu kiểm và cutover K3. | Key IDs/epochs mới, golden checks, retirement K1/K2 an toàn. |
+| 1 | K1 `ACTIVE`, valid HMAC, fresh nonce. | Authenticates and proceeds to authorization. |
+| 2 | K2 `PREPARED`, valid tag under K2. | Reject because not yet activated. |
+| 3 | Provision K2 with new random secret, distinct from K1. | No material reuse; dedicated registry path. |
+| 4 | Cut over K1→K2 with matching expected epoch. | K1 `VERIFY_ONLY`, K2 `ACTIVE`, epoch increments. |
+| 5 | Cut over with stale expected epoch. | CAS conflict; snapshot unchanged. |
+| 6 | In-flight K1 request during overlap, valid HMAC. | Verified up to deadline; freshness/replay still enforced. |
+| 7 | Fresh K2 request right after cutover. | Verified with K2; assigns the same exact principal. |
+| 8 | K1 in `VERIFY_ONLY`, client continues signing new requests long-term. | Client policy/canary flags signing-preference violation. |
+| 9 | Approved K2→K1 rollback before deadline, K1 safe. | Atomically transitions K1 `ACTIVE` and K2 `VERIFY_ONLY`. |
+| 10 | Rollback without security approval. | Reject; snapshot preserved. |
+| 11 | Operator lacks rollback permission. | Reject admin authorization. |
+| 12 | Approval expired prior to rollback execution. | Reject; never infer approval from old logs. |
+| 13 | K1 past `VERIFY_ONLY` deadline. | Reject normal rollback; consider K3. |
+| 14 | K1 flagged compromised. | Reject rollback. |
+| 15 | K1 `REVOKED` due to incident. | Must never be restored to `ACTIVE`/`VERIFY_ONLY`. |
+| 16 | K1 `REVOKED` while Vault still holds K1 bytes. | Verifier rejects per registry state. |
+| 17 | K1 `REVOKED` while cache still holds K1. | Revocation/fencing blocks new admission. |
+| 18 | K1 `REVOKED`, operator restores `ACTIVE` registry backup. | Revocation ledger/monotonic epoch detects invalid rollback. |
+| 19 | K1 and K2 belong to different principal/tenant scopes. | Reject cross-identity rollback. |
+| 20 | K1 `secretRef` missing or mismatched with key ID. | Reject/fail closed; never probe other keys. |
+| 21 | Vault KV version differs from HMAC `keyId` suffix. | Never confuse KV history with credential version. |
+| 22 | Restore older K1 KV version to sign in place of K2. | Reject process; never overwrite K2 material. |
+| 23 | K1 `COMPROMISED`, K2 also unusable. | Never fail-open; roll forward to K3 or pause. |
+| 24 | K2 fails due to gateway query rewrite. | Prefer gateway/config rollback; do not alter key policy. |
+| 25 | Client changes `X-Key-Id` K2→K1 keeping old tag. | HMAC mismatch. |
+| 26 | Client signs with K1 while declaring `keyId=K2`. | HMAC mismatch; never fall back to K1. |
+| 27 | `keyId` properly signed and canonical holds body digest. | Changing `keyId`/body alters the tag. |
+| 28 | Base64URL signature missing/wrong padding, length != 43 chars. | Reject signature grammar. |
+| 29 | Timestamp in milliseconds instead of epoch seconds. | Reject malformed/freshness. |
+| 30 | Stale timestamp while K1 signature is still valid. | Reject freshness. |
+| 31 | Replay verbatim request even while K2 is `VERIFY_ONLY`. | Replay store rejects. |
+| 32 | Fresh nonce and fresh HMAC after rollback. | Replay check passes if all other checks pass. |
+| 33 | Replay store cleared during rollback. | Test exposes replay vulnerability; block deployment. |
+| 34 | Replay TTL computed as `now+P` for early-arriving request. | Test catches expiry before `T+P+margin`. |
+| 35 | Both gateway and service claim the same nonce. | Test catches double-claim; designate one authority. |
+| 36 | Two API pods use local nonce maps. | Concurrency test catches cross-pod double-accept. |
+| 37 | POST retry with K1 post-rollback, new nonce, old `Idempotency-Key`. | Idempotency returns old result; no P2 created. |
+| 38 | Idempotency store keyed by `keyId` K1/K2. | Test catches duplicate business execution; switch to stable identity scope. |
+| 39 | Retry with same `Idempotency-Key` but different amount. | Fingerprint conflict; no side effect created. |
+| 40 | K1 HMAC passes, principal lacks permission on tenant B. | Authorization 403; no bypass. |
+| 41 | Gateway allows Internet caller to set `X-Authenticated-Principal`. | Reject/strip untrusted identity header. |
+| 42 | Duplicate `X-Key-Id` or `X-Nonce` headers differing in case. | Reject at ingress prior to merging. |
+| 43 | Proxy alters path/query/body after signing. | Reject HMAC or verify at exact boundary. |
+| 44 | HTTP/1.1 translated to HTTP/2, field names lowercased. | Canonical semantics and signed bytes remain identical. |
+| 45 | Client redirects to different host carrying same signature. | Never forward to untrusted target; check authority and re-sign if valid. |
+| 46 | K1/K2 secret caches in two regions hold different revisions. | Stale nodes isolated/fail-closed per policy. |
+| 47 | Registry unavailable at verification time. | Fail closed; never trust unknown cached state. |
+| 48 | Vault unavailable before secret loaded. | Fail closed; never use hardcoded fallback. |
+| 49 | Cache entry still valid, but fresh revocation event arrives. | Revocation/deny epoch overrides cache TTL. |
+| 50 | Two concurrent admin rollbacks with same expected epoch. | Exactly one CAS winner; zero lost updates. |
+| 51 | K1 revocation races with K1 rollback. | `REVOKED` is not overwritten; transactional/epoch conflict. |
+| 52 | Rotation automation keeps cutting over during rollback. | Controlled freeze/epoch conflict; no blind overwrite. |
+| 53 | Admin rollback API times out after commit. | Query operation ID; never issue blind undo. |
+| 54 | Outbox publish after commit lost/stuck. | Alert/retry; serving policy must never fail open. |
+| 55 | Verifiers report differing acknowledged epochs. | Do not report rollback effective until coverage guarantee met. |
+| 56 | Rollback sets key state `VERIFY_ONLY` with no expiry. | Policy rejects; require bounded deadline. |
+| 57 | In-flight K2 requests after K1 rollback. | K2 `VERIFY_ONLY` within approved window. |
+| 58 | Protocol rollback to older version omitting signed nonce/body. | Never downgrade; roll back other software or issue K3. |
+| 59 | Java signer and gateway golden bytes diverge. | Fix canonicalizer/transport; never relax covered fields. |
+| 60 | Client telemetry emits raw secret into incident logs. | Security test/incident process detects and revokes. |
+| 61 | K1 emergency-revoked while customers have not migrated. | Deny K1 per incident SLA; never keep overlap for convenience. |
+| 62 | K1 already `PURGED`, rollback to K1 requested. | Reject; provision new credential K3. |
+| 63 | Rollback restores previously revoked business permissions. | Test fails: authorization policy is independent. |
+| 64 | Backup restore loses K2 idempotency records. | Recovery/reconciliation; do not create new business effects. |
+| 65 | Post-rollback, postmortem and safe cutover to K3. | New key IDs/epochs, golden checks, safe K1/K2 retirement. |
 
-### Những assertion phải đo được
+### Measurable assertions required
 
-- Với cùng **expected epoch**, chỉ có **một** policy mutation hợp lệ được commit.
-- `REVOKED` và compromised credentials không được quay lại ACTIVE qua rollback.
-- Trạng thái mọi verifier trên serving path đạt đúng revision/epoch theo SLA đã cam kết.
-- K1/K2 tag luôn được verify bằng **đúng secret của key ID đã được ký**.
-- Nonce của request cũ vẫn bị chặn ở cả trước và sau rollback.
-- Business idempotency không đổi khi key ID của cùng principal đổi.
-- Không có payment/event phát sinh khi HMAC, replay, authorization hoặc idempotency thất bại.
-- Khi registry/Vault/replay store không thể đưa ra quyết định an toàn, endpoint không thực thi business.
-- Logs/audit có operation ID/epoch/decision, nhưng không chứa secret hoặc full HMAC key material.
+- For any given **expected epoch**, only **one** valid policy mutation commits.
+- `REVOKED` and compromised credentials never return to `ACTIVE` via rollback.
+- Every verifier on the serving path reaches the target revision/epoch within the committed SLA.
+- K1/K2 tags are always verified with the **exact secret of the signed key ID**.
+- Nonces from prior requests remain blocked both before and after rollback.
+- Business idempotency stays intact when the same principal's key ID changes.
+- Zero payments/events emit when HMAC, replay, authorization, or idempotency fails.
+- Whenever registry/Vault/replay store cannot make a safe decision, the endpoint executes zero business actions.
+- Logs/audits record operation ID/epoch/decision without containing secrets or full HMAC key material.
 
-## 17. Giám sát và cảnh báo trong rollback rotation
+## 17. Monitoring and alerting during rotation rollback
 
-| Metric / sự kiện | Câu hỏi giải đáp |
+| Metric / event | Question answered |
 | --- | --- |
-| `hmac_verify_success_total{key_class}` | K1/K2 có được verifier chấp nhận theo đúng rollout không? |
-| `hmac_invalid_signature_total` | Canonical bytes/secret có mismatch không? |
-| `unknown_key_id_total` | Một số verifiers chưa provision K2 hoặc khách hàng dùng ID sai? |
-| `credential_state_rejected_total` | Có client tiếp tục dùng PREPARED/REVOKED keys không? |
-| `rotation_epoch_lag_seconds` | Có regions/pods chưa nhận snapshot mới? |
-| `rotation_policy_cas_conflict_total` | Có automation/operator cạnh tranh thay state? |
-| `verify_only_deadline_seconds` | Cửa sổ rollback/overlap sắp hết chưa? |
-| `credential_revoke_propagation_lag_seconds` | Có stale acceptance sau revoke không? |
-| `vault_key_load_error_total` | Key ref/ACL/cache có sẵn không? |
-| `nonce_replay_rejected_total` | Replay protection có còn hoạt động sau rollback? |
-| `idempotency_replayed_total` | Retry POST có trả lại business outcome cũ? |
-| `payment_duplicate_prevented_total` | Idempotency đã chặn duplicate tác động? |
-| `authorization_forbidden_total` | Lỗi 403 có bị chẩn đoán nhầm thành HMAC mismatch? |
-| `proxy_signature_mismatch_total` | Release gateway có thay signed components không? |
+| `hmac_verify_success_total{key_class}` | Are K1/K2 accepted by verifiers according to rollout state? |
+| `hmac_invalid_signature_total` | Are canonical bytes/secrets mismatching? |
+| `unknown_key_id_total` | Have some verifiers not provisioned K2 or are clients using wrong IDs? |
+| `credential_state_rejected_total` | Are clients still sending `PREPARED`/`REVOKED` keys? |
+| `rotation_epoch_lag_seconds` | Are any regions/pods lagging behind the new snapshot? |
+| `rotation_policy_cas_conflict_total` | Are automation/operators racing on state updates? |
+| `verify_only_deadline_seconds` | Is the rollback/overlap window nearing expiration? |
+| `credential_revoke_propagation_lag_seconds` | Is stale acceptance occurring after revocation? |
+| `vault_key_load_error_total` | Are key refs/ACLs/caches healthy? |
+| `nonce_replay_rejected_total` | Does replay protection still work post-rollback? |
+| `idempotency_replayed_total` | Are POST retries returning prior business outcomes? |
+| `payment_duplicate_prevented_total` | Did idempotency block duplicate side effects? |
+| `authorization_forbidden_total` | Are 403s being misdiagnosed as HMAC mismatches? |
+| `proxy_signature_mismatch_total` | Did a gateway release alter signed components? |
 
-**Không gắn raw key material, signed body hoặc HMAC secret vào metric labels/logs.** Key ID ở mức phân nhóm/masking theo chính sách privacy; tránh high-cardinality labels và khả năng enumeration.
+**Never place raw key material, signed bodies, or HMAC secrets into metric labels/logs.** Mask/group key IDs per privacy policy; avoid high-cardinality labels and enumeration vectors.
 
-### Phân loại HTTP lỗi
+### HTTP error classification
 
-| Nhóm lỗi | Nội bộ | HTTP response gợi ý |
+| Error group | Internal | Suggested HTTP response |
 | --- | --- | --- |
-| Sai auth fields/grammar | `malformed_signature` | 400 hoặc 4xx theo contract. |
-| Unknown/revoked key, HMAC mismatch | `unauthenticated` | 401 theo authentication scheme. |
-| Timestamp hết hạn / nonce replay | `stale/replay` | Lỗi auth/replay theo policy, không side effect. |
+| Malformed auth fields/grammar | `malformed_signature` | 400 or 4xx per contract. |
+| Unknown/revoked key, HMAC mismatch | `unauthenticated` | 401 per authentication scheme. |
+| Expired timestamp / nonce replay | `stale/replay` | Auth/replay error per policy, zero side effects. |
 | Key/control plane unavailable | `verification_unavailable` | 503, **fail closed**. |
-| Signed request hợp lệ nhưng thiếu quyền | `forbidden` | 403. |
-| Same idempotency key, business fingerprint khác | `idempotency_conflict` | 409 theo policy. |
-| Rollback admin CAS conflict | `rotation_epoch_conflict` | 409 hoặc 412. |
-| Rollback không đủ approval, key compromised | `unsafe_rollback_denied` | 403/409 tùy admin API; không đổi policy. |
+| Valid signed request lacking permission | `forbidden` | 403. |
+| Same idempotency key, different business fingerprint | `idempotency_conflict` | 409 per policy. |
+| Admin rollback CAS conflict | `rotation_epoch_conflict` | 409 or 412. |
+| Insufficient rollback approval, compromised key | `unsafe_rollback_denied` | 403/409 depending on admin API; policy unchanged. |
 
-Không chỉ nhìn `401` để kết luận “rotation rollback cần thiết”. Lỗi signature có thể do canonicalization, clock skew, wrong environment/credential, proxy transformations hoặc key registry chưa rollout. Mỗi nhóm cần cách sửa khác nhau.
+Never conclude “rotation rollback is needed” solely from a `401` spike. Signature errors can stem from canonicalization, clock skew, wrong environment/credential, proxy transformations, or unfinished registry rollout. Each category requires its own fix.
 
-## 18. Bài tập thực hành
+## 18. Hands-on exercises
 
-### Bài tập A — Quyết định rollback hay roll-forward
+### Exercise A — Deciding between rollback and roll-forward
 
-Một đợt k1→k2 có 20% request k2 bị lỗi vì SDK mới normalize query sai, k1 còn VERIFY_ONLY 10 phút và không có bằng chứng lộ khóa.
+A `k1→k2` rollout sees 20% of `k2` requests fail because the new SDK normalizes query parameters improperly; `k1` still has 10 minutes left in `VERIFY_ONLY` with no signs of key exposure.
 
-Thiết kế hai phương án: rollback **SDK/gateway** giữ k2 và rollback **signer** về k1. Xác định ưu/nhược, deadline, risk approval, epoch, acceptance của k2 in-flight và cách chọn.
+Design both options: rolling back the **SDK/gateway** while keeping `k2` vs. rolling back the **signer** to `k1`. Specify pros/cons, deadlines, risk approvals, epochs, acceptance of in-flight `k2`, and selection criteria.
 
-**Tiêu chí đạt:** Không thay credential policy nếu rollback phần mềm đã đủ, không nới covered fields và có canary/golden fixtures.
+**Passing criteria:** Do not change credential policy if software rollback suffices; never narrow covered fields; verify with canary/golden fixtures.
 
-### Bài tập B — K1 bị nghi lộ trong lúc k2 gặp lỗi
+### Exercise B — K1 suspected exposed while k2 fails
 
-K1 đã `REVOKED` do secret leak, còn k2 gặp lỗi load Vault ở một region.
+K1 is `REVOKED` due to a secret leak, while `k2` hits Vault load failures in one region.
 
-**Yêu cầu:** Thiết kế recovery dùng registry/Vault policy sửa lỗi hoặc provision k3, không bật lại K1. Nêu rõ trường hợp fail closed khi không có secret đáng tin.
+**Requirement:** Design recovery fixing the registry/Vault policy error or provisioning `k3` without re-enabling K1. Specify fail-closed behavior when no trusted secret is available.
 
-**Tiêu chí đạt:** Không có đường từ REVOKED về ACTIVE, không thử old KV versions hoặc fallback key.
+**Passing criteria:** Zero paths from `REVOKED` to `ACTIVE`; never try old KV versions or fallback keys.
 
-### Bài tập C — PostgreSQL CAS
+### Exercise C — PostgreSQL CAS
 
-Từ schema mục 8, mô phỏng hai admin cùng gửi rollback với `expectedEpoch=42`.
+Using the schema in Section 8, simulate two admins concurrently submitting rollback with `expectedEpoch=42`.
 
-**Yêu cầu:** Transaction lock policy row, verify key states, update hai credential rows, increment epoch, audit/outbox; nếu update count bất kỳ != 1, rollback transaction.
+**Requirement:** Transaction locks the policy row, checks key states, updates both credential rows, increments epoch, writes audit/outbox; if any update count != 1, rolls back the transaction.
 
-**Tiêu chí đạt:** Một commit duy nhất; không có snapshot K1/K2 nửa chuyển đổi.
+**Passing criteria:** Exactly one commit; no half-transitioned K1/K2 snapshot.
 
-### Bài tập D — Multi-region revocation và stale caches
+### Exercise D — Multi-region revocation and stale caches
 
-Một region dùng epoch 43, region khác epoch 42, trong khi K1 vừa bị REVOKED do incident.
+One region is on epoch 43 while another stays on epoch 42, right as K1 is `REVOKED` due to an incident.
 
-**Yêu cầu:** Mô tả admission fencing, routing isolation và cách báo rollback/revoke effective cho operator.
+**Requirement:** Describe admission fencing, routing isolation, and how rollback/revocation effectiveness is reported to operators.
 
-**Tiêu chí đạt:** Không có serving path tự chấp nhận K1 bị revoke theo các SLA đã tuyên bố; nếu không thể đảm bảo, từ chối traffic.
+**Passing criteria:** No serving path accepts revoked K1 beyond committed SLAs; if unable to guarantee, reject traffic.
 
-### Bài tập E — HMAC retry và idempotency sau rollback
+### Exercise E — HMAC retry and idempotency post-rollback
 
-Attempt 1 ký bằng K2 tạo payment nhưng response mất. Attempt 2 sau rollback ký K1, timestamp/nonce mới, Idempotency-Key giữ nguyên.
+Attempt 1 signed with K2 creates a payment, but the response is lost. Attempt 2 post-rollback signs with K1, a fresh timestamp/nonce, and the same `Idempotency-Key`.
 
-**Yêu cầu:** Assert HMAC đúng theo keyId, nonce mới, principal không đổi, business fingerprint trùng và idempotency trả payment cũ.
+**Requirement:** Assert valid HMAC per `keyId`, fresh nonce, unchanged principal, matching business fingerprint, and idempotency returning the original payment.
 
-**Tiêu chí đạt:** Không nhân đôi payment, không nhầm retry hợp lệ với replay cùng nonce.
+**Passing criteria:** No double payment; valid retry never confused with same-nonce replay.
 
-### Bài tập F — Gateway regression test
+### Exercise F — Gateway regression test
 
-Gửi golden signed fixtures qua gateway trong HTTP/1.1 và HTTP/2 trước và sau rollback deployment, thử duplicate security headers, normalized query/body.
+Send golden signed fixtures through the gateway over HTTP/1.1 and HTTP/2 before and after deployment rollback, testing duplicate security headers and normalized queries/bodies.
 
-**Tiêu chí đạt:** Verifier và backend thống nhất method/URI/query/headers/body; không bỏ ký thành phần quan trọng để pass.
+**Passing criteria:** Verifier and backend agree on method/URI/query/headers/body; never drop signing critical components just to pass.
 
-### Bài tập G — Viết runbook sự cố đầy đủ
+### Exercise G — Writing a complete incident runbook
 
-Soạn một runbook với `incidentId`, `expectedEpoch`, rollback approval, K1 compromise checklist, canary metrics, kill switch, timeout handling, planned re-cutover K2/K3 và postmortem.
+Author a runbook specifying `incidentId`, `expectedEpoch`, rollback approval, K1 compromise checklist, canary metrics, kill switch, timeout handling, planned re-cutover to K2/K3, and postmortem.
 
-**Tiêu chí đạt:** Một operator thứ hai có thể thực hiện đúng các bước và **biết chính xác khi nào phải dừng**, không cần đọc hidden source code để đoán.
+**Passing criteria:** A second operator can execute every step accurately and **knows exactly when to stop**, without reading hidden source code to guess.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**Câu 1.** Rollback deployment và rollback signing key khác nhau thế nào?
+**Q1.** How do deployment rollback and signing-key rollback differ?
 
-*Đáp án:* Rollback deployment đổi binary/config để sửa lỗi; không nhất thiết chọn secret cũ. Rollback signer đổi credential dùng để ký attempts mới, chỉ được nếu key cũ còn an toàn và policy cho phép.
+*Answer:* Deployment rollback swaps binaries/configs to fix bugs without necessarily reverting to an old secret. Signer rollback switches the credential used to sign new attempts, permitted only if the old key remains safe and allowed by policy.
 
-**Câu 2.** Khi nào có thể cân nhắc rollback K2→K1?
+**Q2.** When may K2→K1 rollback be considered?
 
-*Đáp án:* Khi K1 chưa compromised/revoked, còn VERIFY_ONLY trong deadline, đúng principal/scope, signing contract an toàn, có approval và epoch consistency/fencing.
+*Answer:* When K1 is uncompromised/unrevoked, still `VERIFY_ONLY` within deadline, matches principal/scope, uses a safe signing contract, has approvals, and maintains epoch consistency/fencing.
 
-**Câu 3.** K1 REVOKED có thể được activate lại vì K2 đang lỗi không?
+**Q3.** Can a `REVOKED` K1 be reactivated because K2 is failing?
 
-*Đáp án:* Không. Revoke do compromise phải được tôn trọng. Sửa phần mềm hoặc cấp K3 mới, không làm sống lại K1.
+*Answer:* No. Revocation for compromise must be respected. Fix the software or issue a new K3; never resurrect K1.
 
-**Câu 4.** Vì sao rollback không được làm rotationEpoch giảm?
+**Q4.** Why must rollback never decrement `rotationEpoch`?
 
-*Đáp án:* Epoch monotonic ngăn snapshot stale/backup cũ ghi đè policy mới và giúp verifiers phát hiện thay đổi. Rollback là **transition mới**, không xóa lịch sử.
+*Answer:* Monotonic epochs stop stale snapshots/backups from overwriting newer policies and help verifiers detect updates. Rollback is a **new transition**, not erasing history.
 
-**Câu 5.** Tại sao cần `If-Match` hoặc expected epoch?
+**Q5.** Why are `If-Match` or expected epochs needed?
 
-*Đáp án:* Để hai operators/automation không ghi đè concurrent rotation, revoke hoặc rollback; atomic compare-and-set khiến một transition được quyết định rõ.
+*Answer:* To prevent two operators/automations from overwriting concurrent rotations, revocations, or rollbacks; atomic compare-and-set decides a clear transition winner.
 
-**Câu 6.** Một key `VERIFY_ONLY` có được chấp nhận mãi không?
+**Q6.** Can a `VERIFY_ONLY` key remain accepted forever?
 
-*Đáp án:* Không. Nó có overlap deadline. Sau khi deadline hết phải reject, kể cả HMAC toán học đúng.
+*Answer:* No. It has an overlap deadline. Once the deadline passes, reject even mathematically valid HMACs.
 
-**Câu 7.** Vì sao vẫn giữ K2 VERIFY_ONLY sau rollback signer về K1?
+**Q7.** Why keep K2 `VERIFY_ONLY` after rolling the signer back to K1?
 
-*Đáp án:* Các attempts đã ký K2 có thể còn đang bay. Giữ một khoảng verify có hạn giúp giảm false rejects mà không cho client tiếp tục dùng K2 để ký mới theo preference.
+*Answer:* Requests already signed with K2 may still be in flight. Keeping a bounded verify window avoids false rejections without letting clients continue preferring K2 for new signatures.
 
-**Câu 8.** Có thể dùng Vault KV version history để tìm key nào verify được request không?
+**Q8.** Can Vault KV version history be probed to see which key verifies a request?
 
-*Đáp án:* Không. KV version không tương đương credential version, và thử nhiều secrets tạo đường downgrade/revocation bypass. Chọn đúng key theo key ID/registry.
+*Answer:* No. KV versions are not credential versions, and probing multiple secrets creates downgrade/revocation-bypass paths. Select the exact key via `keyId`/registry.
 
-**Câu 9.** Rollback key có cho phép bỏ ký nonce/timestamp/body để sửa lỗi mismatch không?
+**Q9.** Does key rollback allow dropping nonce/timestamp/body from signing to fix mismatches?
 
-*Đáp án:* Không. Những trường này gắn với replay, integrity và đối tượng nghiệp vụ. Cần sửa canonicalizer/gateway theo signing contract.
+*Answer:* No. Those fields protect against replay, tampering, and business-target substitution. Fix the canonicalizer/gateway per the signing contract.
 
-**Câu 10.** Retry POST sau rollback có nên dùng lại nguyên signature và nonce không?
+**Q10.** Should a POST retry after rollback reuse the verbatim signature and nonce?
 
-*Đáp án:* Không nếu attempt trước có thể đã được server nhận. Tạo timestamp/nonce/signature mới, giữ Idempotency-Key và business intent ổn định.
+*Answer:* No if the prior attempt may have reached the server. Generate a new timestamp/nonce/signature while keeping `Idempotency-Key` and business intent stable.
 
-**Câu 11.** Vì sao không key idempotency store chỉ theo keyId K1/K2?
+**Q11.** Why not key the idempotency store solely by `keyId` K1/K2?
 
-*Đáp án:* Cùng principal có thể ký bằng hai credentials trong rotation. Scope theo keyId tạo hai records và có thể duplicate payment. Dùng stable principal/tenant/operation.
+*Answer:* The same principal can sign with two credentials during rotation. Scoping by `keyId` creates two records and risks duplicating payments. Use stable principal/tenant/operation.
 
-**Câu 12.** HMAC với K1 đúng sau revoke có nghĩa request được xác thực không?
+**Q12.** Does a valid HMAC with K1 after revocation mean the request is authenticated?
 
-*Đáp án:* Không. HMAC chỉ chứng minh possession of K1; credential state REVOKED khiến authentication bị từ chối.
+*Answer:* No. HMAC proves possession of K1 only; `REVOKED` credential state rejects authentication.
 
-**Câu 13.** Một Java verifier đọc registry hai lần có chặn được mọi race với revoke không?
+**Q13.** Does a Java verifier reading the registry twice stop all races with revocation?
 
-*Đáp án:* Không. Revoke có thể chen vào giữa lần đọc cuối và business admission. Muốn guarantee mạnh cần authoritative fencing/linearization hoặc drain policy được thiết kế.
+*Answer:* No. Revocation can occur between the final read and business admission. Stronger guarantees require authoritative fencing/linearization or a designed drain policy.
 
-**Câu 14.** Gateway và service cùng claim nonce có phải bảo vệ tốt hơn không?
+**Q14.** Do both the gateway and service claiming the nonce provide better protection?
 
-*Đáp án:* Không nếu cả hai claim cùng replay key như hai requests độc lập; nó khiến request hợp lệ bị từ chối lần thứ hai. Chọn một authoritative claim point/delegation rõ.
+*Answer:* No if both claim the same replay key as two independent checks; the second check falsely rejects valid requests. Designate one authoritative claim point/clear delegation.
 
-**Câu 15.** Vì sao authorization không được rollback theo HMAC key?
+**Q15.** Why must authorization not roll back alongside an HMAC key?
 
-*Đáp án:* Credential authentication và business permission là hai lớp riêng. Cùng principal ký bằng K1/K2 không có nghĩa được khôi phục roles/scopes/tenant đã bị thu hồi.
+*Answer:* Credential authentication and business permissions are separate layers. The same principal signing with K1 vs. K2 does not restore revoked roles/scopes/tenants.
 
-**Câu 16.** Khi Vault mất kết nối trong rollback, có thể accept request dùng secret hardcoded dự phòng không?
+**Q16.** When Vault disconnects during rollback, may requests be accepted using a hardcoded backup secret?
 
-*Đáp án:* Không. Nếu không có cache/registry state đáng tin theo policy thì phải fail closed; root cause cần xử lý ở secret manager/control plane.
+*Answer:* No. Without policy-trusted cache/registry state, fail closed; address root causes in the secret manager/control plane.
 
-**Câu 17.** Operator thấy 401 tăng sau cutover, có nên lập tức revert K1 không?
+**Q17.** An operator sees 401s spike post-cutover—should they immediately revert to K1?
 
-*Đáp án:* Chưa. Phải phân biệt malformed, wrong keyId, canonical mismatch, timestamp skew, replay, proxy rewriting và registry rollout. Rollback phần mềm có thể an toàn hơn.
+*Answer:* Not immediately. Separate malformed inputs, wrong `keyId`, canonical mismatch, timestamp skew, replay, proxy rewriting, and registry rollout. Software rollback may be safer.
 
-**Câu 18.** Khi nào rollback được coi là hoàn tất?
+**Q18.** When is rollback considered complete?
 
-*Đáp án:* Khi policy commit thành công, expected verifiers đạt epoch/coverage guarantee, canary signer hoạt động, replay/idempotency/authz còn đúng và không có stale/revoked key acceptance. Chỉ đổi flag trong DB là chưa đủ.
+*Answer:* When the policy commit succeeds, expected verifiers satisfy epoch/coverage guarantees, canary signers succeed, replay/idempotency/authz remain intact, and no stale/revoked keys are accepted. Flipping a DB flag alone is insufficient.
 
-**Câu 19.** Hai admin rollback cùng epoch, điều gì phải xảy ra?
+**Q19.** Two admins roll back on the same epoch—what must happen?
 
-*Đáp án:* Một CAS/transaction được commit; thao tác còn lại nhận conflict hoặc trạng thái đã xử lý theo idempotency contract, không thực hiện thay đổi trên snapshot cũ.
+*Answer:* One CAS/transaction commits; the other receives a conflict or already-handled status per idempotency contract, never mutating a stale snapshot.
 
-**Câu 20.** Nếu cả K1/K2 đều không an toàn và business đang bị gián đoạn, chọn gì?
+**Q20.** If neither K1 nor K2 is safe and business is disrupted, what do you choose?
 
-*Đáp án:* Không bật lại secret bị lộ. Quarantine/revoke credentials liên quan, tạo K3 mới qua provisioning an toàn và phục hồi từng nhóm; nếu chưa thể xác thực thì fail closed.
+*Answer:* Never re-enable an exposed secret. Quarantine/revoke affected credentials, provision a new K3 securely, and recover cohorts incrementally; if unable to authenticate safely, fail closed.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104): cơ chế HMAC có khóa, không tự có rotation hoặc revocation semantics.
-- [RFC 4231 — HMAC-SHA-224/256/384/512 Test Vectors](https://www.rfc-editor.org/rfc/rfc4231): known-answer tests cho HMAC-SHA256, tránh nhầm lỗi crypto và canonicalization.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): method, fields, authentication và authorization.
-- [RFC 3986 — Uniform Resource Identifier Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URI/path/query/percent-encoding trong canonical request.
-- [RFC 4648 — Base16, Base32, Base64 Data Encodings](https://www.rfc-editor.org/rfc/rfc4648): Base64URL no padding, bytes representation.
-- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): chuẩn ký HTTP, khác custom `HMAC-ROLLBACK-V1` minh họa.
-- [NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): crypto key lifecycle, compromise, renewal/rotation và quản trị.
-- [HashiCorp Vault — KV Secrets Engine v2](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2): KV version history, data/metadata, distinct from HMAC credential version.
-- [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): least-privilege access cho signer/verifier/provisioning workflows.
-- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row locking và concurrent control plane transactions.
-- [PostgreSQL — Transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html): atomic state/audit/outbox commit.
-- [Oracle Java SE 17 — `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): tính HmacSHA256 trên secret bytes.
-- [Oracle Java SE 17 — `MessageDigest`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): SHA-256 body digest và compare tag bytes.
-- [Oracle Java SE 17 — `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): atomic map operations trong JVM demo.
-- [Oracle Java SE 17 — `AtomicReference`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): CAS snapshot trong JVM, **không thay database transaction/distributed fencing**.
-- [Oracle Java SE 17 — `Clock`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Clock.html): deterministic time test.
+- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104): keyed HMAC mechanism, providing no built-in rotation or revocation semantics.
+- [RFC 4231 — HMAC-SHA-224/256/384/512 Test Vectors](https://www.rfc-editor.org/rfc/rfc4231): known-answer tests for HMAC-SHA256 to avoid conflating crypto vs. canonicalization bugs.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): methods, fields, authentication, and authorization.
+- [RFC 3986 — Uniform Resource Identifier Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URI/path/query/percent-encoding in canonical requests.
+- [RFC 4648 — Base16, Base32, and Base64 Data Encodings](https://www.rfc-editor.org/rfc/rfc4648): unpadded Base64URL and byte representation.
+- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): HTTP signing standard, distinct from the illustrative custom `HMAC-ROLLBACK-V1`.
+- [NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): cryptographic key lifecycle, compromise, renewal/rotation, and governance.
+- [HashiCorp Vault — KV Secrets Engine v2](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2): KV version history, data/metadata, distinct from HMAC credential versions.
+- [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): least-privilege access for signer/verifier/provisioning workflows.
+- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): row locking and concurrent control-plane transactions.
+- [PostgreSQL — Transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html): atomic state/audit/outbox commits.
+- [Oracle Java SE 17 — `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): computing HmacSHA256 over secret bytes.
+- [Oracle Java SE 17 — `MessageDigest`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): SHA-256 body digests and comparing tag bytes.
+- [Oracle Java SE 17 — `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): atomic map operations in the JVM demo.
+- [Oracle Java SE 17 — `AtomicReference`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): in-JVM CAS snapshots, **not replacing database transactions or distributed fencing**.
+- [Oracle Java SE 17 — `Clock`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Clock.html): deterministic time testing.
 
-**Ghi nhớ:** **Rollback rotation là transition bảo mật mới, không phải khôi phục mù trạng thái cũ.** Hãy ưu tiên rollback code/gateway nếu đủ sửa sự cố; chỉ quay lại signer K1 khi K1 **chưa compromised, chưa REVOKED, còn trong VERIFY_ONLY window, được phê duyệt** và registry epoch/serving nodes nhất quán. Không restore Vault KV history để bật lại secret cũ, không thử mọi keys khi tag sai, không bỏ signed method/URI/headers/body/nonce. Mọi request vẫn cần **HMAC verification, timestamp freshness, shared replay protection, authorization và business idempotency**. Khi không thể chứng minh rollback an toàn, **fail closed hoặc roll-forward credential mới**, tuyệt đối không dùng compromised secret.
+**Takeaway:** **Rotation rollback is a new security transition, not a blind restore of old state.** Prefer rolling back code/gateways if sufficient to resolve the defect; revert signer to K1 only when K1 is **uncompromised, unrevoked, inside the `VERIFY_ONLY` window, approved**, and registry epochs/serving nodes agree. Never restore Vault KV history to re-enable an old secret, never probe all keys on tag failure, and never drop signed method/URI/headers/body/nonce. Every request still requires **HMAC verification, timestamp freshness, shared replay protection, authorization, and business idempotency**. Whenever safe rollback cannot be proven, **fail closed or roll forward to a new credential**—never use a compromised secret.

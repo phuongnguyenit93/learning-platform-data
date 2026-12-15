@@ -1,31 +1,31 @@
-# Seed data minimization: Dữ liệu khởi tạo và kiểm thử vừa đủ, không nhân bản thông tin nhạy cảm
+# Seed data minimization: Just enough initialization and test data without cloning sensitive information
 
-> **Chương:** Development và testing  
-> **Chủ đề:** Seed data minimization  
-> **Phạm vi mô-đun:** SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION — Thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ. Người học áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+> **Chapter:** Development and testing  
+> **Topic:** Seed data minimization  
+> **Module scope:** SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION — Design data classification and minimization policies from inventory and sensitivity labeling to defining processing purpose and sharing scope. Learners apply masking, collection limitation, retention, deletion, and protection of logs, copies, and test data across the entire lifecycle.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học, người học có thể:
+After learning, learners can:
 
-1. Giải thích **seed data minimization** trong development, testing, CI, staging, demo và local environment; phân biệt seed cấu hình tham chiếu, fixtures, synthetic test data, golden samples và production clone.
-2. Xác định **mục đích kiểm thử, assertions, data contract, dependency graph và ranh giới môi trường** trước khi sinh hoặc nạp dữ liệu.
-3. Tạo **số bản ghi, số cột, độ chi tiết, thời gian lưu và số bản sao nhỏ nhất đủ chứng minh behavior**, thay vì dùng production dump cho mọi kiểm thử.
-4. Thiết kế **seed hoàn toàn hư cấu**, với các định danh/địa chỉ liên hệ không thể vô tình dùng để gửi email, SMS, thanh toán hoặc gọi API thật.
-5. Tạo fixtures **deterministic, idempotent, có namespace, tenant-isolated, không va chạm khi test song song** và vẫn phản ánh ràng buộc PK/FK, state machine, thời gian, quyền truy cập.
-6. Chọn đúng **valid, invalid, boundary, negative security, performance, anonymization/masking, deletion/retention và data quality** scenarios.
-7. Kiểm soát quyền nạp seed, database profile, migration/seeding scripts, Spring Boot, SQL, test container, transaction rollback và cleanup.
-8. Nhận diện dữ liệu nhạy cảm trong **free text, file/PDF/OCR, log, event, DLQ, database snapshot, cache, analytics/AI và artifact CI** dù bảng seed trông giống dữ liệu giả.
-9. Đánh giá rủi ro khi dùng **production-derived masked datasets**, hạn chế nguồn thật và dùng approval/lineage/privacy testing khi có ngoại lệ.
-10. Tạo **policy-as-code, seed manifest, kiểm thử tự động, evidence và case study giao vận** để vận hành seed theo vòng đời và kiểm chứng không rò dữ liệu.
+1. Explain **seed data minimization** in development, testing, CI, staging, demo, and local environments; distinguish reference configuration seeds, fixtures, synthetic test data, golden samples, and production clones.
+2. Determine **testing purpose, assertions, data contracts, dependency graphs, and environment boundaries** before generating or loading data.
+3. Create **the smallest number of records, columns, level of granularity, retention duration, and copy count sufficient to prove behavior**, instead of using production dumps for every test.
+4. Design **completely fictitious seeds**, with identifiers/contact addresses that cannot accidentally be used to send real emails, SMS, payments, or API calls.
+5. Create fixtures that are **deterministic, idempotent, namespaced, tenant-isolated, collision-free during parallel tests**, while still reflecting PK/FK constraints, state machines, time, and access permissions.
+6. Choose the right **valid, invalid, boundary, negative security, performance, anonymization/masking, deletion/retention, and data quality** scenarios.
+7. Control seed loading permissions, database profiles, migration/seeding scripts, Spring Boot, SQL, test containers, transaction rollbacks, and cleanup.
+8. Identify sensitive data in **free text, files/PDF/OCR, logs, events, DLQs, database snapshots, caches, analytics/AI, and CI artifacts** even when the seed table looks like fake data.
+9. Assess risks when using **production-derived masked datasets**, restrict real sources, and apply approval/lineage/privacy testing when exceptions exist.
+10. Build **policy-as-code, seed manifests, automated tests, evidence, and a logistics case study** to operate seeds across their lifecycle and verify zero data leakage.
 
-## 1. Seed data minimization là gì?
+## 1. What is seed data minimization?
 
-**Seed data** là dữ liệu được đưa vào một môi trường hệ thống nhằm chuẩn bị trạng thái ban đầu để ứng dụng chạy, demo hoặc kiểm thử. Nó có thể là vài mã danh mục, một user giả, một nhóm role/permission hoặc hàng nghìn bản ghi mô phỏng cho performance test.
+**Seed data** is data loaded into a system environment to establish an initial state so the application can run, be demoed, or be tested. It can be a few reference codes, a fake user, a set of roles/permissions, or thousands of simulated records for performance testing.
 
-**Seed data minimization** yêu cầu chỉ tạo và nạp những **bản ghi, thuộc tính, mối quan hệ, thời kỳ, độ chính xác và bản sao cần thiết** cho mục đích được phê duyệt. Bảo vệ dữ liệu seed theo **môi trường, người nhận, thời hạn và rủi ro liên kết**; không giả định “test data” tự động ít nhạy cảm.
+**Seed data minimization** requires generating and loading only the **records, attributes, relationships, time spans, precision, and copies necessary** for the approved purpose. Protect seed data according to **environment, recipients, duration, and linkage risk**; never assume "test data" is automatically low-sensitivity.
 
-Ví dụ, một test kiểm tra endpoint xem trạng thái đơn hàng thường chỉ cần:
+For example, a test checking an order-status lookup endpoint usually only needs:
 
 ~~~text
 Tenant:        SYN-TENANT-A
@@ -36,50 +36,50 @@ Assignment:    actor has allowed access to this order
 Expected:      GET status returns DELIVERED
 ~~~
 
-Test đó **không cần** số điện thoại, địa chỉ thật, toàn bộ chứng từ giao hàng, ảnh người nhận, lịch sử thanh toán hoặc production snapshot chứa một triệu đơn hàng.
+That test **does not need** phone numbers, real addresses, full delivery documents, recipient photos, payment history, or a production snapshot containing one million orders.
 
-### 1.1. Seed tối thiểu không đơn giản là ít dòng nhất
+### 1.1. Minimal seed is not simply the fewest rows
 
-Một bài test chống đọc chéo tenant có thể cần **hai tenants và hai orders có cùng local reference**, thêm role không được phép. Nếu chỉ tạo một tenant/one happy-path row thì dữ liệu tuy ít nhưng **không đủ kiểm chứng bảo mật**. Minimization nghĩa là **ít nhất mà vẫn đủ kiểm thử**, không phải cắt bỏ scenario quan trọng.
+An anti-cross-tenant read test may require **two tenants and two orders sharing the same local reference**, plus an unauthorized role. Creating only one tenant/one happy-path row yields few rows yet **fails to verify security**. Minimization means **the least data that still suffices for testing**, not omitting critical scenarios.
 
-### 1.2. Vì sao seed thường bị bỏ qua trong privacy review?
+### 1.2. Why is seed data often overlooked in privacy reviews?
 
-- Database test được coi là “không có dữ liệu người dùng”.
-- Developer thường chép một record production để tái hiện bug rồi commit vào fixtures.
-- Mẫu CSV/JSON trở thành dữ liệu mặc định của nhiều môi trường.
-- Một file có tên **sample, dummy, fake hoặc demo** có thể chứa hồ sơ thật đã đổi tên.
-- CI artifacts, logs, screenshots và test reports tạo bản sao mới.
-- Test có thể gọi **email/SMS/payment/webhook/AI provider** thật.
-- Khi kiểm thử xong, dữ liệu tồn tại trong volume, snapshot hoặc cache lâu hơn mục đích.
+- Test databases are assumed to contain "no user data".
+- Developers often copy a production record to reproduce a bug and commit it into fixtures.
+- Sample CSV/JSON files become the default dataset across many environments.
+- A file named **sample, dummy, fake, or demo** may hold real records with renamed labels.
+- CI artifacts, logs, screenshots, and test reports create new copies.
+- Tests may call real **email/SMS/payment/webhook/AI providers**.
+- After testing finishes, data persists in volumes, snapshots, or caches longer than the purpose.
 
-### 1.3. Tuyên bố cần bằng chứng
+### 1.3. Claims require evidence
 
-Câu “toàn bộ seed là synthetic” cần có **provenance và kiểm thử nguồn**, không chỉ tên bảng. Một production row bị thay phone vẫn có thể giữ **address, exact timestamps, free-text notes, document metadata hoặc linkage keys**.
+The claim "all seed data is synthetic" requires **provenance and source testing**, not just table names. A production row with its phone number replaced can still retain **addresses, exact timestamps, free-text notes, document metadata, or linkage keys**.
 
-## 2. Phân biệt reference data, seed, fixture, synthetic và production clone
+## 2. Distinguishing reference data, seed, fixture, synthetic, and production clone
 
-| Khái niệm | Bản chất | Cách quản trị |
+| Concept | Nature | Governance approach |
 | --- | --- | --- |
-| **Reference/configuration data** | Danh mục/mã được ứng dụng cần để chạy | Có thể triển khai production với change control |
-| **Development seed** | Dữ liệu ví dụ giúp lập trình viên chạy local | Synthetic, sandbox, cleanup và scope |
-| **Test fixture** | Dữ liệu có expected outcomes cho một test | Bounded, deterministic, scenario-specific |
-| **Factory-generated data** | Dữ liệu tạo từ rules/constraints/seed | Có guardrails, dễ tái tạo |
-| **Synthetic data** | Dữ liệu hư cấu hoặc do model sinh mô phỏng | Không mặc định anonymous nếu học từ nguồn thật |
-| **Golden dataset** | Dataset tham chiếu cho regression/benchmark | Versioned, review source/labels/retention |
-| **Masked production sample** | Dữ liệu thật đã biến đổi một số fields | Vẫn có thể linkable, phải review source/copies |
-| **Pseudonymized production data** | Đổi trực tiếp identifiers nhưng còn liên kết | Không coi là dữ liệu không nhạy cảm |
-| **Anonymized data** | Đã đánh giá giảm khả năng nhận diện theo chuẩn thích hợp | Cần bằng chứng và giới hạn nhận định |
-| **Production clone/snapshot** | Copy toàn phần hoặc phần lớn dữ liệu thật | High-risk, chỉ theo exception có quyền |
-| **Load-test generator** | Tạo volume/traffic theo mô hình | Không cần raw records cho volume đơn thuần |
-| **Migration validation fixture** | Ràng buộc trạng thái cũ/mới | Không cần production record nếu synthetic đủ |
+| **Reference/configuration data** | Lookups/codes the application needs to run | Can be deployed to production under change control |
+| **Development seed** | Sample data helping developers run locally | Synthetic, sandboxed, cleaned up, and scoped |
+| **Test fixture** | Data with expected outcomes for a test | Bounded, deterministic, scenario-specific |
+| **Factory-generated data** | Data generated from rules/constraints/seeds | Has guardrails, easy to reproduce |
+| **Synthetic data** | Fictitious data or data generated by a simulation model | Not anonymous by default if trained on real sources |
+| **Golden dataset** | Reference dataset for regression/benchmarking | Versioned, reviewed for source/labels/retention |
+| **Masked production sample** | Real data with certain fields transformed | Can still be linkable; must review source/copies |
+| **Pseudonymized production data** | Direct identifiers swapped, still linkable | Not treated as non-sensitive data |
+| **Anonymized data** | Evaluated to reduce identifiability per appropriate standards | Requires evidence and bounded claims |
+| **Production clone/snapshot** | Copy of all or most real data | High-risk, only under authorized exception |
+| **Load-test generator** | Generates volume/traffic from a model | Needs no raw records for pure volume |
+| **Migration validation fixture** | Old/new state constraints | Needs no production records if synthetic suffices |
 
-### 2.1. Reference data có thể hợp lệ ở production
+### 2.1. Reference data can be valid in production
 
-Các mã như **ORDER_STATUS=CREATED/DELIVERED**, feature flags đã được duyệt hoặc country codes có thể là **reference/config data**, không phải test PII. Nhưng một “admin account mặc định” với mật khẩu tĩnh trong reference seed là rủi ro bảo mật nghiêm trọng. **Schema/config seeds và user/demo seeds phải tách biệt**.
+Codes such as **ORDER_STATUS=CREATED/DELIVERED**, approved feature flags, or country codes can be **reference/config data**, not test PII. However, a "default admin account" with a static password in a reference seed is a serious security risk. **Schema/config seeds and user/demo seeds must be separated**.
 
-### 2.2. Fixture khác seed dùng chung
+### 2.2. Fixtures differ from shared seeds
 
-Một fixture nên có mục đích và expected assertion:
+A fixture should have a clear purpose and expected assertion:
 
 ~~~text
 scenarioRef: AUTHZ-CROSS-TENANT-DENY
@@ -88,64 +88,64 @@ expected: actor A cannot read order B
 cleanup: rollback or scoped delete
 ~~~
 
-Seed dùng chung cho local demo có thể có nhiều bản hơn, nhưng không nên tạo mọi tình huống âm tính hoặc bulk data trong cùng database mặc định.
+A shared seed for local demos may contain slightly more rows, but should not dump every negative scenario or bulk dataset into the same default database.
 
-### 2.3. Golden không đồng nghĩa production
+### 2.3. Golden does not mean production
 
-Một bộ dữ liệu regression được giữ lâu nên được **tạo từ synthetic fixtures hoặc nguồn đã đánh giá và được phép**. Gọi production dump là “golden” không thay mục đích, classification và retention.
+A long-lived regression dataset should be **built from synthetic fixtures or evaluated, permitted sources**. Calling a production dump "golden" does not alter its purpose, classification, or retention.
 
-## 3. Threat model: Seed data có thể gây rò rỉ qua đâu?
+## 3. Threat model: Where can seed data leak through?
 
-| Rủi ro | Cơ chế | Biện pháp |
+| Risk | Mechanism | Mitigation |
 | --- | --- | --- |
-| Production record in Git | Copy hồ sơ thật vào .sql/.json | Synthetic factory, provenance review, scanners |
-| Contact thật được sinh ngẫu nhiên | Faker tạo email/phone có thể sử dụng | Safe placeholders, sandbox sinks |
-| Seed chạy nhầm production | Boot profile/script bị bật sai | Deployment guardrails + least privilege |
-| Default credentials | Password/token/API key tĩnh trong seed | Secret provisioning riêng, test-only fake secrets |
-| Cross-tenant fixtures lẫn dữ liệu | ID trùng/câu query thiếu tenant | Namespace, composite keys, auth tests |
-| Snapshot production đưa vào staging | Dễ test nhưng nhiều raw fields | Exception approval hoặc synthetic alternative |
-| Free text nhạy cảm | Ghi chú copy từ ticket thật | Fictional templates, content scan |
-| Files/media | PDF/image có text layer hoặc EXIF thật | Generated files, byte/metadata checks |
-| CI artifacts chứa SQL dump | Attach DB snapshot sau test fail | Restricted artifacts và cleanup |
-| Test logs/stack traces | In toàn bộ DTO, SQL bind, payload | Metadata-only logs, redaction |
-| Outbound side effects | Seed phone dẫn tới gửi SMS thật | Test gateways/mocks/network deny |
-| Test container volume | Volume còn nguyên sau job | Ephemeral storage, scoped cleanup |
-| Local database lâu không xóa | Developer giữ snapshot nhiều tháng | TTL/owner/review và automatic reset |
-| Materialized/search/vector copies | Fixtures được index/cached | Copy inventory và disposal |
-| Seed làm mở quyền | Demo account/role ADMIN wildcard | Minimal synthetic roles, no prod privileges |
-| Too-small dataset | Bỏ sót tenancy/security bugs | Scenario coverage không chỉ row count |
-| Too-large dataset | Tăng copy/exposure/chi phí | Row/size budgets per suite |
-| Biến đổi dữ liệu thật không đủ | Unique timestamps/joins còn định danh | Privacy/near-duplicate/linkage review |
+| Production record in Git | Copying real records into `.sql`/`.json` | Synthetic factories, provenance review, scanners |
+| Randomly generated real contacts | Faker producing deliverable emails/phones | Safe placeholders, sandbox sinks |
+| Seed accidentally run in production | Wrong boot profile/script enabled | Deployment guardrails + least privilege |
+| Default credentials | Static passwords/tokens/API keys in seeds | Separate secret provisioning, test-only fake secrets |
+| Cross-tenant fixture data mixing | Colliding IDs/queries missing tenant scope | Namespacing, composite keys, auth tests |
+| Production snapshot loaded into staging | Convenient for testing but exposes raw fields | Exception approval or synthetic alternative |
+| Sensitive free text | Notes copied from real tickets | Fictional templates, content scanning |
+| Files/media | PDFs/images with real text layers or EXIF | Generated files, byte/metadata checks |
+| CI artifacts containing SQL dumps | Attaching DB snapshots after test failures | Restricted artifacts and cleanup |
+| Test logs/stack traces | Printing entire DTOs, SQL binds, payloads | Metadata-only logs, redaction |
+| Outbound side effects | Seed phone numbers triggering real SMS | Test gateways/mocks/network deny |
+| Test container volumes | Volumes left behind after job completion | Ephemeral storage, scoped cleanup |
+| Long-lived uncleaned local DBs | Developers keeping snapshots for months | TTL/owner/review and automatic reset |
+| Materialized/search/vector copies | Fixtures indexed/cached | Copy inventory and disposal |
+| Seed widening privileges | Demo account/role with ADMIN wildcard | Minimal synthetic roles, no prod privileges |
+| Too-small dataset | Missing tenancy/security bugs | Scenario coverage, not just row count |
+| Too-large dataset | Increased copy/exposure/cost | Row/size budgets per suite |
+| Insufficient transformation of real data | Unique timestamps/joins remain identifying | Privacy/near-duplicate/linkage review |
 
-### 3.1. Mô hình attacker
+### 3.1. Attacker model
 
-Một đối thủ có thể là người truy cập repository, artifact server, log viewer, shared staging DB, vendor demo account hoặc một app test dùng credential sai. Rủi ro phụ thuộc **đường truy cập thật, classification, source lineage, khả năng join dữ liệu phụ và phạm vi chia sẻ**.
+An adversary could be someone accessing the repository, artifact server, log viewer, shared staging DB, vendor demo account, or a test app using wrong credentials. Risk depends on **actual access paths, classification, source lineage, auxiliary join capability, and sharing scope**.
 
-### 3.2. Nguyên tắc ưu tiên nguồn
+### 3.2. Source priority principle
 
-Nếu use case có thể được test bằng **zero-production-source rules**, đó thường là điểm khởi đầu mạnh. Khi cần distribution/correlation thật, tìm cách lấy **đặc tính aggregate được review**, rồi mới cân nhắc nguồn thật có phép và đánh giá privacy riêng.
+If a use case can be tested with **zero-production-source rules**, that is usually a strong starting point. When real distributions/correlations are needed, seek **reviewed aggregate characteristics** first before considering an authorized real source with separate privacy evaluation.
 
-## 4. Từ yêu cầu kiểm thử tới dữ liệu cần thiết
+## 4. From test requirements to needed data
 
-Trước khi tạo dữ liệu, viết **test data requirements** theo assertion.
+Before generating data, write **test data requirements** mapped to assertions.
 
-| Loại kiểm thử | Yêu cầu dữ liệu | Không cần mặc định |
+| Test type | Data requirement | Not needed by default |
 | --- | --- | --- |
-| Unit test | Một object hoặc vài values đúng/sai | Database/production snapshot |
-| Controller/API contract | Request/response shape, auth identity giả | Contact/address thật |
-| Repository integration | PK/FK, NULL, indexes, query predicates | Toàn bảng nguồn production |
-| Security authorization | Nhiều actors/tenants/roles và denied cases | Nhiều nghìn khách thật |
-| Workflow/state machine | Valid/invalid transitions, time ordering | Hồ sơ ngoài workflow |
-| Concurrency/idempotency | Cùng key/sequence, retries, race | Historical production replay toàn bộ |
+| Unit test | One object or a few valid/invalid values | Database/production snapshot |
+| Controller/API contract | Request/response shapes, fake auth identities | Real contacts/addresses |
+| Repository integration | PK/FK, NULLs, indexes, query predicates | Full production source tables |
+| Security authorization | Multiple actors/tenants/roles and denied cases | Thousands of real customers |
+| Workflow/state machine | Valid/invalid transitions, time ordering | Out-of-workflow records |
+| Concurrency/idempotency | Same key/sequence, retries, races | Full historical production replay |
 | Migration tests | Old/new schema states, edge values | Full production dump |
-| Data-quality tests | Null, duplicate, malformed, outlier synthetic | Hồ sơ lỗi thật |
-| Performance/load | Volume, skew, relationship density và traffic | Định danh thật |
-| UI/demo | Vài hàng dễ nhìn và safe text/images | Full event history |
-| Analytics | Join, aggregates, representative scenarios | Raw person-level rows |
-| AI/RAG evaluation | Fictitious prompts/docs/chunks theo task | Real customer chat/ticket mặc định |
-| Deletion/retention | Active, expired, held, corrected states | Real legal case |
+| Data-quality tests | Synthetic nulls, duplicates, malformed, outliers | Real dirty records |
+| Performance/load | Volume, skew, relationship density, and traffic | Real identifiers |
+| UI/demo | A few readable rows and safe text/images | Full event history |
+| Analytics | Joins, aggregates, representative scenarios | Raw person-level rows |
+| AI/RAG evaluation | Task-specific fictitious prompts/docs/chunks | Real customer chats/tickets by default |
+| Deletion/retention | Active, expired, held, corrected states | Real legal cases |
 
-### 4.1. Viết bảng assertion → fixture
+### 4.1. Writing an assertion → fixture table
 
 ~~~text
 Assertion: user A cannot read B's order
@@ -175,52 +175,52 @@ Assertion: retention hold prevents destructive delete
     real evidence document
 ~~~
 
-### 4.2. Đừng lấy số lượng bản ghi làm proxy cho chất lượng
+### 4.2. Do not use record count as a proxy for quality
 
-100.000 rows toàn happy path có thể kém hữu ích hơn 20 rows được xây để bao phủ **null, unauthorized read, composite FK, retry, unique constraints, stale deletion**. Mỗi row nên có lý do hoặc thuộc nhóm volume/load rõ.
+100,000 happy-path rows can be less useful than 20 rows crafted to cover **nulls, unauthorized reads, composite FKs, retries, unique constraints, and stale deletions**. Every row should have a reason or belong to an explicit volume/load group.
 
-## 5. Các chiều minimization của seed
+## 5. Dimensions of seed minimization
 
-| Chiều | Câu hỏi | Biện pháp |
+| Dimension | Question | Measure |
 | --- | --- | --- |
-| **Collection/source** | Có đọc production không? | Dùng factory/no-source khi đủ |
-| **Row count** | Cần bao nhiêu records? | Bounded fixture sizes, suite-specific |
-| **Column set** | Test có dùng field đó không? | Chỉ nạp fields cần, nullable hợp lệ |
-| **Precision** | Cần GPS/timestamp chính xác? | Zone/time bucket khi đủ |
-| **Relationships** | Cần bao nhiêu tenants/links? | Minimal valid FK graph |
-| **History** | Cần sự kiện cả năm? | Short synthetic time window |
-| **Identity** | Có cần external contact thật? | Opaque IDs/test sink references |
-| **Free text/media** | Có cần raw document? | Fictitious short templates, generated files |
-| **Copies** | DB, snapshots, logs, CI artifacts? | Ephemeral, no unnecessary export |
-| **Retention** | Khi nào xong bài test? | Cleanup/TTL theo workflow |
-| **Recipients** | Ai cần dataset? | Restrict dev/CI/vendor scope |
-| **Actions** | Test có được gửi email/SMS? | Mocks/sandbox, deny live egress |
-| **Classification** | Output còn liên kết cá nhân? | Actual data/category review |
-| **Versioning** | Có nhiều fixture versions vô chủ? | Manifest, owner, expiry |
-| **Performance cost** | Có cần tạo rất nhiều byte/file? | Seed budgets và dedicated suite |
+| **Collection/source** | Does it read production? | Use factories/source-free data when sufficient |
+| **Row count** | How many records are needed? | Bounded fixture sizes, suite-specific |
+| **Column set** | Does the test use that field? | Populate only needed fields, valid nullability |
+| **Precision** | Are exact GPS/timestamps needed? | Zone/time buckets when sufficient |
+| **Relationships** | How many tenants/links are needed? | Minimal valid FK graph |
+| **History** | Is a whole year of events needed? | Short synthetic time window |
+| **Identity** | Are real external contacts needed? | Opaque IDs/test sink references |
+| **Free text/media** | Are raw documents needed? | Short fictitious templates, generated files |
+| **Copies** | DBs, snapshots, logs, CI artifacts? | Ephemeral, no unnecessary exports |
+| **Retention** | When does the test end? | Cleanup/TTL per workflow |
+| **Recipients** | Who needs the dataset? | Restrict dev/CI/vendor scope |
+| **Actions** | May the test send email/SMS? | Mocks/sandboxes, deny live egress |
+| **Classification** | Is output still personally linkable? | Actual data/category review |
+| **Versioning** | Are there unowned fixture versions? | Manifest, owner, expiry |
+| **Performance cost** | Must massive bytes/files be created? | Seed budgets and dedicated suites |
 
-### 5.1. Giảm dữ liệu nguồn trước khi masking
+### 5.1. Reduce source data before masking
 
-Nếu chỉ test status, không cần trích **phone/address** từ production rồi masking; tốt hơn **không thu những field đó**. Nguyên tắc data minimization bắt đầu từ lựa chọn nguồn, không chờ hậu xử lý.
+If only testing status, do not extract **phone/address** from production and mask them; it is better **never to collect those fields**. Data minimization begins at source selection, not post-processing.
 
-### 5.2. Tách environment scope
+### 5.2. Separate environment scopes
 
-Một bộ seed cho local unit tests không nên được tự động copy sang **staging, QA cloud, vendor demo và performance lab**. Mỗi môi trường có access, region, key, outbound integration và retention riêng.
+A seed set for local unit tests should not be automatically copied to **staging, QA cloud, vendor demos, and performance labs**. Each environment has distinct access, regions, keys, outbound integrations, and retention.
 
-## 6. Nguyên tắc tạo seed không dùng dữ liệu production
+## 6. Principles for generating seeds without production data
 
-Ưu tiên sinh fixtures từ:
+Prefer generating fixtures from:
 
-1. **Schema và business constraints** đã được phép sử dụng.
-2. **Enums/reference values** được duyệt.
-3. **Synthetic identifiers** có namespace rõ ràng.
-4. **Domain scenarios** do QA/engineering thiết kế.
+1. **Authorized schemas and business constraints**.
+2. **Approved enums/reference values**.
+3. **Clearly namespaced synthetic identifiers**.
+4. **Domain scenarios** designed by QA/engineering.
 5. **Fictitious free text/templates**.
-6. **Clock/timestamps hư cấu** hoặc seedable pseudo-random generator.
-7. **Sandbox resources và mocks** cho bên nhận.
-8. **Aggregated distributions đã review** nếu performance test thật sự cần.
+6. **Fictional clocks/timestamps** or seedable pseudo-random generators.
+7. **Sandbox resources and mocks** for recipients.
+8. **Reviewed aggregated distributions** if performance tests truly require them.
 
-### 6.1. Namespace tránh đụng production
+### 6.1. Namespacing to avoid colliding with production
 
 ~~~text
 tenantRef: SYN-TENANT-A
@@ -232,19 +232,19 @@ eventRef: SYN-A-EVT-0001
 contactRef: SYN-CONTACT-SINK-A
 ~~~
 
-Những IDs là **mẫu minh họa**; ở production có thể có định dạng ID khác. Cần đảm bảo namespace được chặn khỏi các API nghiệp vụ thật và không trùng dữ liệu thực khi kết nối nhầm.
+These IDs are **illustrative patterns**; production may use different ID formats. Ensure the namespace is blocked from real business APIs and cannot collide with real data if misconnected.
 
-### 6.2. Email, số điện thoại và địa chỉ test
+### 6.2. Test emails, phone numbers, and addresses
 
-Không nên generate địa chỉ email/phone ngẫu nhiên trông thật rồi gửi thông báo. Ưu tiên **test mail sink, sandbox provider, fake contactRef không gọi được, domain dành cho tài liệu/kiểm thử và network egress deny**. Ngay cả example@example.test cũng chỉ là dữ liệu demo; gửi email thật tới bất kỳ đích nào vẫn cần guardrails.
+Never generate random realistic-looking email/phone values and send notifications. Prefer **test mail sinks, sandbox providers, non-callable fake contactRefs, documentation/testing domains, and network egress denies**. Even `example@example.test` is only demo data; sending real emails to any destination still requires guardrails.
 
-### 6.3. Không tạo “admin/admin” trong seed mặc định
+### 6.3. Do not create "admin/admin" in default seeds
 
-Một seed chứa tài khoản đặc quyền tên admin và mật khẩu mặc định có thể trở thành lỗ hổng nếu chạy nhầm môi trường. Test authorization nên dùng **mock identities/synthetic users với quyền tối thiểu**, credential test tạm thời từ secret test manager và không thể dùng ở production.
+A seed containing a privileged account named `admin` and a default password can become a vulnerability if run in the wrong environment. Authorization tests should use **mock identities/synthetic users with least privilege**, temporary test credentials from a test secrets manager, unusable in production.
 
-## 7. Seed như một đồ thị phụ thuộc nhỏ nhất
+## 7. Seed as a minimal dependency graph
 
-Trong một domain giao vận, một order có thể cần tenant và actor, một shipment cần order, evidence cần shipment. Tạo dữ liệu theo **thứ tự phụ thuộc**, không copy nguyên database.
+In a logistics domain, an order may require a tenant and actor, a shipment requires an order, and evidence requires a shipment. Generate data in **dependency order**, rather than copying an entire database.
 
 ~~~mermaid
 flowchart TD
@@ -258,28 +258,28 @@ flowchart TD
     H --> I[Cleanup and verify]
 ~~~
 
-### 7.1. Có thể tách graph theo test suite
+### 7.1. Splitting graphs by test suite
 
 - **Authorization suite:** 2 tenants, 2 users, 2 orders, 2 role assignments.
-- **Order workflow suite:** 1 tenant, 1 order, 2 trạng thái và 1 invalid transition.
-- **Invoice relation suite:** 1 order, vài line items đúng tổng.
+- **Order workflow suite:** 1 tenant, 1 order, 2 states, and 1 invalid transition.
+- **Invoice relation suite:** 1 order, a few line items summing correctly.
 - **Retention suite:** 1 active, 1 expired, 1 hold.
-- **Performance suite:** Nhiều orders/events sinh theo công thức trong môi trường riêng.
-- **Search/OCR suite:** Một tài liệu synthetic có text layer giả và một tài liệu âm tính.
+- **Performance suite:** Many formula-generated orders/events in a dedicated environment.
+- **Search/OCR suite:** One synthetic document with a fake text layer and one negative document.
 
-### 7.2. Bắt buộc kiểm tra quan hệ khi generate
+### 7.2. Mandatory relationship validation during generation
 
-Một generator có thể sinh IDs nhìn đẹp nhưng thiếu FK, cross-tenant relationships hoặc business constraints. Đó là data quality bug. Nếu test muốn **cố tình invalid**, phải tạo trong fixture **negative-test** riêng với expected failure rõ ràng.
+A generator might produce nice-looking IDs yet lack FKs, cross-tenant consistency, or business constraints. That is a data quality bug. If a test wants **deliberately invalid data**, generate it in a separate **negative-test** fixture with an explicit expected failure.
 
-### 7.3. Không tạo chuỗi quan hệ để “thật” hơn mà không dùng đến
+### 7.3. Do not build unused relationship chains just to feel "realistic"
 
-Một test kiểm tra column masking không nhất thiết cần 10.000 invoices, delivery logs và tài liệu OCR. Càng nhiều dependency, cleanup và incident surface càng lớn.
+A column-masking test does not necessarily need 10,000 invoices, delivery logs, and OCR documents. More dependencies expand cleanup burden and incident surface.
 
-## 8. Deterministic seeds: Tái lập được nhưng không cố định bí mật
+## 8. Deterministic seeds: Reproducible without static secrets
 
-**Determinism** giúp chạy lại test với cùng input cho cùng output. Thường có ích cho unit/integration/CI regression và điều tra bug.
+**Determinism** ensures re-running a test with the same inputs yields the same outputs. This is valuable for unit/integration/CI regression and bug investigation.
 
-### 8.1. Một seed kiểm thử có cấu trúc
+### 8.1. A structured test seed manifest
 
 ~~~yaml
 fixtureSetRef: SYN-ORDER-STATUS-V3
@@ -304,28 +304,28 @@ expectedScenarios:
 cleanupPolicyRef: ephemeral_test_data_cleanup
 ~~~
 
-Đây là **manifest giả định**, không phải cấu hình một framework có thể chạy trực tiếp.
+This is a **hypothetical manifest**, not a configuration that a framework executes directly.
 
-### 8.2. Seed số ngẫu nhiên không phải secret
+### 8.2. Random number seeds are not secrets
 
-Seed cố định để reproducible tests **không được dùng làm khóa mã hóa, mật khẩu hoặc security token**. Khi sinh tokens có giá trị xác thực thực tế, dùng secure random và controls riêng; tốt nhất **không tạo credential có quyền production** trong fixture.
+A fixed seed for reproducible tests **must not be used as an encryption key, password, or security token**. When generating tokens with real authentication meaning, use secure random and separate controls; ideally **never create credentials with production privileges** in fixtures.
 
-### 8.3. Đồng hồ giả
+### 8.3. Simulated clock
 
-Dùng một **fixed Clock** để test retention, expiry hoặc scheduling, tránh phụ thuộc giờ thực khiến test flake. Nhưng cần test riêng timezone, DST, leap day, clock skew và expiry boundaries bằng kịch bản có chủ đích.
+Use a **fixed Clock** to test retention, expiry, or scheduling, avoiding wall-clock dependencies that cause flaky tests. However, test timezones, DST, leap days, clock skew, and expiry boundaries separately with purposeful scenarios.
 
-### 8.4. Các nguồn không xác định khác
+### 8.4. Other sources of non-determinism
 
-Ngay cả với randomSeed cố định, test có thể không deterministic nếu phụ thuộc vào **database sequence toàn cục, parallel scheduling, unordered SQL results, network service, locale, timezone hoặc file timestamp**. Cần khóa phạm vi, sort và cách điều khiển time đúng.
+Even with a fixed `randomSeed`, tests can be non-deterministic if they depend on **global database sequences, parallel scheduling, unordered SQL results, network services, locales, timezones, or file timestamps**. Scope keys, sort results, and control time properly.
 
-## 9. Idempotency: Chạy seed nhiều lần không nhân đôi dữ liệu
+## 9. Idempotency: Running seeds multiple times without duplicating data
 
-Một seed script có thể được chạy lại do CI retry, container restart, local setup hoặc deployment. **Idempotency** giúp chạy lại không tạo thêm bản ghi vô nghĩa, nhưng semantics khác nhau theo loại seed.
+A seed script may be re-run due to CI retries, container restarts, local setup, or deployments. **Idempotency** prevents repeated runs from creating meaningless duplicate records, though semantics differ by seed type.
 
-### 9.1. Ví dụ SQL dùng PostgreSQL ON CONFLICT
+### 9.1. SQL example using PostgreSQL ON CONFLICT
 
 ~~~sql
--- Reference data được duyệt, không phải user/demo data.
+-- Approved reference data, not user/demo data.
 INSERT INTO order_status_ref (status_code, display_label)
 VALUES
   ('CREATED', 'Created'),
@@ -336,12 +336,12 @@ ON CONFLICT (status_code)
 DO UPDATE SET display_label = EXCLUDED.display_label;
 ~~~
 
-Lệnh là **ví dụ**, giả định bảng order_status_ref có unique/primary key status_code, quyền migration phù hợp và update được phê duyệt. Với reference data trong production, việc tự ghi đè label thủ công có thể không hợp yêu cầu change management; phải phân biệt reference seed có quản trị với test fixture.
+This statement is an **example**, assuming `order_status_ref` has a unique/primary key `status_code`, appropriate migration permissions, and approved updates. For reference data in production, overwriting labels ad-hoc may violate change management; distinguish governed reference seeds from test fixtures.
 
-### 9.2. Dùng khóa riêng cho test
+### 9.2. Dedicated keys for tests
 
 ~~~sql
--- Trong sandbox, dùng ID namespace SYN.
+-- Inside sandbox, use SYN namespace IDs.
 INSERT INTO test_orders (
   tenant_ref, order_ref, status, created_at
 )
@@ -353,63 +353,63 @@ ON CONFLICT (tenant_ref, order_ref)
 DO NOTHING;
 ~~~
 
-**DO NOTHING** có thể che sai lệch nếu record cùng key nhưng data cũ khác expected. Vì vậy seed test nghiêm ngặt nên **assert effective row values, fail on drift hoặc reset môi trường**. Không lấy “không lỗi SQL” làm bằng chứng fixture đúng.
+**DO NOTHING** can mask mismatches if an existing record with the same key has stale data differing from expectations. Strict seed tests should therefore **assert effective row values, fail on drift, or reset the environment**. Do not treat "no SQL error" as proof that the fixture is correct.
 
-### 9.3. Idempotent không nghĩa không có side effects
+### 9.3. Idempotent does not mean side-effect-free
 
-Seed có thể phát event, gửi email, tạo file, gọi webhook hoặc kích hoạt trigger. Chạy lại cùng row không bảo đảm **notification/external side effect** không lặp. Cần outbox suppression/mock integration hoặc lifecycle guard thích hợp.
+Seeding may emit events, send emails, create files, call webhooks, or fire triggers. Re-running the same row does not guarantee **notifications/external side effects** will not repeat. Outbox suppression/mock integrations or appropriate lifecycle guards are needed.
 
-## 10. Test isolation và chạy song song
+## 10. Test isolation and parallel execution
 
-Nhiều test jobs có thể chạy chung database hoặc schema, tạo lỗi va chạm và tăng nguy cơ cross-tenant exposure.
+Multiple test jobs may share a database or schema, causing collisions and increasing cross-tenant exposure risk.
 
-### 10.1. Phương án isolation
+### 10.1. Isolation options
 
-| Cách | Ưu điểm | Giới hạn |
+| Approach | Advantages | Limitations |
 | --- | --- | --- |
-| In-memory DB per test | Nhanh, dễ reset | Khác semantics DB production |
-| Testcontainers DB per suite/job | Cô lập engine/cấu hình gần thật | Cần quản trị resource/runtime |
-| Schema per test worker | Ít chi phí hơn per DB | Cleanup và privilege boundary phức tạp |
-| Transaction rollback | Tốt cho test synchronous/DB-only | Không rollback external events/services |
-| Tenant namespace per suite | Tránh key collision | Chưa thay DB auth isolation |
-| Test DB snapshot sạch | Khởi tạo nhanh | Snapshot phải synthetic/reviewed |
-| Shared staging DB | Dễ dùng nhiều team | Stale data, race, leaked privileges/copies |
-| Dedicated performance DB | Tách khối lượng lớn | Chi phí, lifecycle/backup riêng |
+| In-memory DB per test | Fast, easy to reset | Differs from production DB semantics |
+| Testcontainers DB per suite/job | Isolates near-real engine/config | Requires resource/runtime management |
+| Schema per test worker | Lower overhead than per-DB | Complex cleanup and privilege boundaries |
+| Transaction rollback | Good for synchronous/DB-only tests | Does not roll back external events/services |
+| Tenant namespace per suite | Avoids key collisions | Does not replace DB auth isolation |
+| Clean test DB snapshot | Fast initialization | Snapshot must be synthetic/reviewed |
+| Shared staging DB | Convenient across teams | Stale data, races, leaked privileges/copies |
+| Dedicated performance DB | Isolates high volume | Separate cost, lifecycle/backup |
 
-### 10.2. Fixture identity phải bao gồm scope
+### 10.2. Fixture identity must include scope
 
 ~~~text
 SYN-<suite>-<worker>-<tenant>-<scenario>-<sequence>
 ~~~
 
-Trong code thực, bảo đảm format/length/key constraints và không để IDs quá dài. Nếu test chạy song song nhưng mỗi job dùng đúng một hardcoded orderRef, một job cleanup có thể xóa dữ liệu của job khác.
+In real code, enforce format/length/key constraints and avoid overly long IDs. If tests run in parallel while every job uses the exact same hardcoded `orderRef`, one job's cleanup can delete another job's data.
 
-### 10.3. Cleanup theo ownership, không DELETE toàn bảng
+### 10.3. Cleanup by ownership, not blind full-table DELETE
 
-Một test nên có **testRunRef/namespace** để xóa đúng records do nó tạo, trong môi trường được kiểm soát. Không chạy **DELETE FROM users** hoặc TRUNCATE production-like shared table mù. Kiểm tra foreign keys, hold, service state và quyền trước destructive cleanup.
+A test should carry a **testRunRef/namespace** to delete only records it created, inside a controlled environment. Never run **DELETE FROM users** or blindly `TRUNCATE` a shared production-like table. Check foreign keys, holds, service state, and permissions before destructive cleanup.
 
-### 10.4. Transaction rollback không thu hồi side effects
+### 10.4. Transaction rollback does not undo external side effects
 
-Database rollback không tự xóa **Kafka events, object storage files, cache, provider email/SMS, logs hoặc search indexes**. Test integration cần mock/outbox isolation và per-target cleanup.
+A database rollback does not automatically delete **Kafka events, object storage files, caches, provider emails/SMS, logs, or search indexes**. Integration tests require mock/test-sink isolation and per-target cleanup.
 
-## 11. Negative tests: Tạo đủ dữ liệu để bắt lỗi phân quyền
+## 11. Negative tests: Creating enough data to catch authorization bugs
 
-Tối thiểu hóa seed phải **giữ độ sắc của security tests**. Bộ fixture chỉ có một actor và một tenant không thể chứng minh chống truy cập chéo tenant.
+Seed minimization must **preserve the sharpness of security tests**. A fixture with only one actor and one tenant cannot prove cross-tenant access prevention.
 
-### 11.1. Matrix tối thiểu cho authorization
+### 11.1. Minimal authorization matrix
 
-| Actor | Tenant | Asset | Quyền dự kiến |
+| Actor | Tenant | Asset | Expected permission |
 | --- | --- | --- | --- |
 | SYN-ACTOR-A | SYN-A | SYN-A-ORDER-001 | ALLOW_STATUS |
-| SYN-ACTOR-A | SYN-A | SYN-A-ORDER-002 | DENY_UNASSIGNED nếu use case yêu cầu |
+| SYN-ACTOR-A | SYN-A | SYN-A-ORDER-002 | DENY_UNASSIGNED if required by use case |
 | SYN-ACTOR-A | SYN-B | SYN-B-ORDER-001 | DENY_CROSS_TENANT |
 | SYN-ACTOR-B | SYN-B | SYN-B-ORDER-001 | ALLOW_STATUS |
 | SYN-SUPPORT-REVIEWER | Scoped case | SYN-A-ORDER-001 | ALLOW_CASE_PROJECTION |
-| SYN-ANONYMOUS | None | Bất kỳ asset riêng tư | DENY |
+| SYN-ANONYMOUS | None | Any private asset | DENY |
 | SYN-REVOKED-ROLE | SYN-A | SYN-A-ORDER-001 | DENY_AFTER_REVOKE |
-| SYN-BULK-READER | SYN-A | Toàn bộ bảng raw | DENY_UNAPPROVED_BULK |
+| SYN-BULK-READER | SYN-A | Entire raw table | DENY_UNAPPROVED_BULK |
 
-### 11.2. Dùng cùng local resource ID để bắt thiếu tenant predicate
+### 11.2. Using the same local resource ID to catch missing tenant predicates
 
 ~~~text
 tenant A: order_ref = 001
@@ -421,22 +421,21 @@ Expected:
   direct API with tenant=B while actor=A -> DENY
 ~~~
 
-Nếu test chỉ tạo IDs unique toàn hệ thống, một query thiếu tenant WHERE có thể **vô tình vẫn đúng**. Tạo collision có chủ đích là một ví dụ **ít data nhưng test mạnh**.
+If tests only generate globally unique IDs, a query missing a tenant `WHERE` clause may **still pass by accident**. Deliberately creating collisions is an example of **small data, strong testing**.
 
-### 11.3. Kiểm thử masking, labeling và export
+### 11.3. Testing masking, labeling, and exports
 
-Seed nên bao gồm các **nhãn hư cấu và field categories** để kiểm tra policy, nhưng không cần raw PII. Ví dụ restricted-case synthetic documentRef và free-text giả có marker **SYN-SENSITIVE-MARKER**, nhằm kiểm tra output masking mà không dùng tên/địa chỉ thật.
+Seeds should include **fictitious labels and field categories** to test policies without real PII. For example, a restricted-case synthetic `documentRef` and fake free text containing the marker **SYN-SENSITIVE-MARKER** verify output masking without real names/addresses.
 
-### 11.4. Kiểm thử các đường bypass
+### 11.4. Testing bypass paths
 
-Cần test **UI/API, direct SQL view/table grants, scheduled export, bulk endpoints, Kafka consumer, document gateway, cache và restore** theo use case. Có thể dùng một fixture graph nhỏ đi qua các đường này thay vì copy production.
+Test **UI/API, direct SQL view/table grants, scheduled exports, bulk endpoints, Kafka consumers, document gateways, caches, and restores** per use case. A small fixture graph traversing these paths can be used instead of copying production.
 
+## 12. Minimal SQL schema and seed for a logistics scenario
 
-## 12. SQL schema và seed nhỏ nhất cho một tình huống giao vận
+The example below uses **PostgreSQL** syntax in a sandbox. It illustrates the tenant–order–shipment relationship and an ultra-minimal dataset. **Do not run in production** or databases holding real data; the SQL serves instructional purposes, not a complete migration.
 
-Ví dụ dưới dùng cú pháp **PostgreSQL** trong sandbox. Nó minh họa quan hệ tenant–order–shipment và một tập data cực nhỏ. **Không chạy vào production** hoặc database chứa data thật; SQL phục vụ bài học, không phải migration hoàn chỉnh.
-
-### 12.1. Bảng test có composite keys
+### 12.1. Test tables with composite keys
 
 ~~~sql
 CREATE TABLE test_tenants (
@@ -468,14 +467,14 @@ CREATE TABLE test_shipments (
 );
 ~~~
 
-### 12.2. Một seed nhỏ, có chủ đích
+### 12.2. A small, purposeful seed
 
 ~~~sql
 INSERT INTO test_tenants (tenant_ref, display_name) VALUES
 ('SYN-A', 'Synthetic Tenant A'),
 ('SYN-B', 'Synthetic Tenant B');
 
--- Cùng local orderRef nhằm bắt query thiếu tenant scope.
+-- Same local orderRef to catch queries missing tenant scope.
 INSERT INTO test_orders (
     tenant_ref, order_ref, status, created_at
 ) VALUES
@@ -495,9 +494,9 @@ INSERT INTO test_shipments (
  TIMESTAMPTZ '2026-01-01T00:15:00Z', NULL);
 ~~~
 
-Các bảng đều mang tiền tố **test_** trong ví dụ; một tổ chức thực có thể test chính schema app bằng isolated DB và factory, không cần tạo schema riêng chỉ vì bài hướng dẫn dùng prefix. Mục tiêu là **cô lập dữ liệu và quyền**, không phải đặt tên cho đẹp.
+All tables carry the **test_** prefix in this example; a real organization can test the actual app schema using an isolated DB and factory without creating separate prefixed schemas just to follow the tutorial. The goal is **data and privilege isolation**, not decorative naming.
 
-### 12.3. Query xác minh tenant FK
+### 12.3. Query verifying tenant FK
 
 ~~~sql
 SELECT s.tenant_ref, s.shipment_ref
@@ -508,9 +507,9 @@ LEFT JOIN test_orders AS o
 WHERE o.order_ref IS NULL;
 ~~~
 
-Với bộ valid fixtures và FK đã áp, kỳ vọng **0 hàng**. Trong negative test, thử insert shipment sai tenant và assert database/API từ chối; không bỏ FK để seed dễ chạy.
+With valid fixtures and enforced FKs, **0 rows** are expected. In negative tests, attempt inserting a cross-tenant shipment and assert the database/API rejects it; never drop FKs just to make seeding easier.
 
-### 12.4. Xác minh đúng scenario
+### 12.4. Verifying the intended scenario
 
 ~~~sql
 SELECT tenant_ref, order_ref, status
@@ -519,19 +518,19 @@ WHERE order_ref = 'ORDER-001'
 ORDER BY tenant_ref;
 ~~~
 
-Kỳ vọng có **hai hàng thuộc hai tenant khác nhau**. Query business khi trả cho actor A phải có authorization đáng tin để chỉ hiện hàng của A, không chỉ dựa vào orderRef.
+Expected result: **two rows belonging to two different tenants**. Business queries returning results to actor A must enforce reliable authorization to return only A's row, rather than relying solely on `orderRef`.
 
-## 13. Reference seed khác demo/test seed trong migration
+## 13. Reference seeds vs. demo/test seeds in migrations
 
-Một dự án có thể dùng Flyway hoặc Liquibase cho schema và reference data. Điểm quan trọng là phân biệt:
+A project may use Flyway or Liquibase for schemas and reference data. The key is distinguishing:
 
-- **Schema migration:** định nghĩa bảng, constraints, indexes.
-- **Approved reference data migration:** enum/danh mục cần cho production, có owner/change control.
-- **Test/demo seed:** users hư cấu, orders giả, invalid cases, performance rows; **không tự chạy trong production**.
-- **One-off backfill:** dữ liệu business phải chuyển đổi theo kế hoạch; không gọi là “test seed”.
-- **Repair script:** sửa dữ liệu thật có review, không trộn cùng local fixture.
+- **Schema migration:** defines tables, constraints, indexes.
+- **Approved reference data migration:** enums/lookups needed by production, with owner/change control.
+- **Test/demo seed:** fictitious users, fake orders, invalid cases, performance rows; **must never auto-run in production**.
+- **One-off backfill:** planned transformation of business data; do not call it a "test seed".
+- **Repair script:** reviewed fix for real data, never mixed with local fixtures.
 
-### 13.1. Ví dụ cây tài nguyên mang tính minh họa
+### 13.1. Illustrative resource tree
 
 ~~~text
 src/main/resources/db/migration/
@@ -551,23 +550,23 @@ separate-perf-fixtures/
   workload_specification.yml
 ~~~
 
-Đây chỉ là **mô hình sắp xếp**; không tạo những file này trong workspace. Điều cần tránh là thả **V3__insert_demo_customers.sql** vào production migration location mà runner mặc định sẽ quét.
+This is only an **organizational model**; do not create these files in the workspace. What must be avoided is dropping **V3__insert_demo_customers.sql** into the production migration location scanned by the default runner.
 
-### 13.2. Chỉ đổi naming không phải bảo vệ
+### 13.2. Renaming alone is not protection
 
-Một migration đặt tên “test” nhưng được include trong production changelog vẫn có thể chạy. Bảo vệ thực sự cần **build/deploy configuration, allowed resource locations, database identity, environment checks, secret/connection isolation và pipeline policy**.
+A migration named "test" included in the production changelog can still execute. Real protection requires **build/deploy configuration, allowed resource locations, database identity, environment checks, secret/connection isolation, and pipeline policies**.
 
-### 13.3. Reference data cũng cần idempotency và governance
+### 13.3. Reference data also needs idempotency and governance
 
-Cập nhật danh mục reference có thể tác động data thật; dùng migrations có version và testing, tránh tự chạy script on-start để ghi đè production modifications ngoài change control. Có owner và rollback strategy cho config seeds.
+Updating reference lookups can affect real data; use versioned migrations and testing, avoiding on-start scripts that silently overwrite production modifications outside change control. Maintain owners and rollback strategies for config seeds.
 
-### 13.4. Một fixture đổi theo business rule
+### 13.4. A fixture changing with business rules
 
-Nếu trạng thái giao hàng thêm RETURNED, test fixture có thể đổi schema/scenario version. Đừng sửa production reference table bằng một fixture chỉ để tests pass. **Schema truth và test assumptions phải được cập nhật rõ ràng**, có CI regression.
+If delivery status adds `RETURNED`, test fixtures may update schema/scenario versions. Never alter a production reference table with a fixture just to make tests pass. **Schema truth and test assumptions must be updated explicitly**, backed by CI regression.
 
-## 14. Spring Boot: Factory cho dữ liệu hư cấu có giới hạn
+## 14. Spring Boot: Bounded factory for fictitious data
 
-Một factory typed giúp tách synthetic fixtures khỏi ORM entity và ngăn vô tình đưa PII thật vào test. Ví dụ Java 17 dưới đây **không kết nối database, không gửi mạng và không sinh contact thật**:
+A typed factory separates synthetic fixtures from ORM entities and prevents accidentally introducing real PII into tests. The Java 17 example below **does not connect to a database, makes no network calls, and generates no real contacts**:
 
 ~~~java
 import java.time.Clock;
@@ -622,33 +621,33 @@ public final class MinimalOrderFixtureFactory {
 }
 ~~~
 
-### 14.1. Những điểm có chủ đích
+### 14.1. Deliberate design choices
 
-- **Record chỉ chứa bốn fields**; không có name, phone, address, note, token.
-- **SYN-** namespace giúp nhận diện test-only reference, không là authentication.
-- **count <= 5000** là budget ví dụ, không phải giới hạn áp cho mọi hệ thống.
-- **Clock** injection cho phép deterministic test time.
-- **SplittableRandom** phù hợp simulation, **không** tạo cryptographic secrets.
-- Có thể sinh vài cases chuyên biệt thay vì random status cho tests cần precise expected state.
-- Không tự tạo side effects như email/SMS/webhooks.
+- **The record has only four fields**; no name, phone, address, note, or token.
+- **SYN-** namespace identifies test-only references, not authentication.
+- **count <= 5000** is an example budget, not a universal limit for every system.
+- **Clock** injection enables deterministic test time.
+- **SplittableRandom** suits simulation, **not** cryptographic secrets.
+- Dedicated cases can be generated instead of random statuses for tests needing precise expected states.
+- Generates no side effects like emails/SMS/webhooks.
 
-### 14.2. Factory không thay DB constraints
+### 14.2. Factories do not replace DB constraints
 
-Java generator có thể trả một list hợp lệ về type nhưng database vẫn cần **PK/FK, row policy, tenant ownership và uniqueness**. Integration test phải insert qua repository/DAO với transaction, assert database result và cleanup.
+A Java generator can return a type-valid list, yet the database still needs **PK/FK, row policies, tenant ownership, and uniqueness**. Integration tests must insert via repositories/DAOs in transactions, assert database outcomes, and clean up.
 
-### 14.3. Không dùng dữ liệu hư cấu thiếu thực tế cho mọi bài kiểm thử
+### 14.3. Do not use overly simplistic fake data for every test
 
-Một factory chỉ có 4 status và không có nulls không bắt lỗi timezone, Unicode, empty field hoặc malformed input. Nên có **named scenario builders** cho boundary/negative tests, không tăng ngẫu nhiên toàn dữ liệu đến khi may mắn gặp lỗi.
+A factory with only 4 statuses and no nulls will not catch timezone, Unicode, empty-field, or malformed-input bugs. Provide **named scenario builders** for boundary/negative tests, rather than cranking up random data until a bug is hit by luck.
 
-### 14.4. Java code là minh họa
+### 14.4. Java code is illustrative
 
-Khi compile cần sử dụng đúng Java version/dependencies của dự án; **không chạy test/build ở STEP 4**. Sau này QA kỹ thuật chuyên biệt có thể kiểm tra compile, threading và business semantics.
+When compiling, use the project's exact Java version/dependencies; **do not run tests/builds at STEP 4**. Later, dedicated technical QA can verify compilation, threading, and business semantics.
 
-## 15. Chặn seed chạy nhầm production bằng nhiều lớp
+## 15. Blocking accidental seed execution in production across multiple layers
 
-Một cấu hình Spring profile là tiện, nhưng **không được coi là ranh giới bảo mật duy nhất**. Ai đó có thể khởi động production app với profile demo hoặc copy config vào pipeline nhầm.
+A Spring profile configuration is convenient, yet **must not be treated as the sole security boundary**. Someone could launch the production app with the demo profile or mis-copy config into a pipeline.
 
-### 15.1. Cấu hình có thể dùng làm một lớp
+### 15.1. Configuration usable as one layer
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -665,36 +664,36 @@ public class SyntheticTestFixtureConfiguration {
 }
 ~~~
 
-Ví dụ chỉ tạo **factory bean**, không tự insert database. Quy tắc quan trọng hơn: **production runtime không có dependency/permission cần để nạp demo seed**, và deployment pipeline không cho bật synthetic-test profile trong production.
+This example only creates a **factory bean**, without auto-inserting into a database. More importantly: **the production runtime lacks the dependencies/permissions needed to load demo seeds**, and the deployment pipeline forbids enabling the `synthetic-test` profile in production.
 
-### 15.2. Guardrail cần thiết
+### 15.2. Essential guardrails
 
-1. CI/CD **allowlist environments** được phép seed.
-2. Chỉ dùng **ephemeral/test database credentials**, không có quyền vào production.
-3. Kiểm tra **database target identity** dựa vào config/deployment metadata tin cậy; không tin tên DB chứa chữ dev.
-4. Chặn network egress tới live SMS/email/payment/partner endpoints.
-5. Đặt database IAM/role ít quyền, không dùng admin khi runtime seed.
-6. Ghi **approved fixtureSetRef, version, rowBudget, scopeRef** vào audit.
-7. Yêu cầu explicit opt-in để chạy seed lớn/destructive reset.
-8. Test deployment negative: prod environment từ chối seed activation.
-9. Tách test-only migrations khỏi production migration discovery path.
-10. Ngăn fallback: nếu seed guard fail thì **dừng**, không chuyển sang production database hoặc nâng quyền.
-11. Chặn use of production secrets bằng secret scope và environment-specific credentials.
-12. Định kỳ kiểm tra local/staging DB có còn dữ liệu thực không, không dựa tên môi trường.
+1. CI/CD **allowlists environments** permitted to seed.
+2. Use only **ephemeral/test database credentials** without production permissions.
+3. Verify **database target identity** from trusted config/deployment metadata; never trust a DB name containing "dev".
+4. Block network egress to live SMS/email/payment/partner endpoints.
+5. Configure least-privilege database IAM/roles; never use admin during runtime seeding.
+6. Log **approved fixtureSetRef, version, rowBudget, scopeRef** to audit.
+7. Require explicit opt-in for large seeds/destructive resets.
+8. Run negative deployment tests: prod environments reject seed activation.
+9. Separate test-only migrations from the production migration discovery path.
+10. Prevent fallbacks: if a seed guard fails, **halt**, never fall back to the production database or escalate privileges.
+11. Block production secret usage via secret scoping and environment-specific credentials.
+12. Periodically check local/staging DBs for remaining real data, regardless of environment name.
 
-### 15.3. Không tự cấp quyền admin khi seed fail
+### 15.3. Never grant admin privileges when seeding fails
 
-Nếu INSERT bị từ chối do permission denied, kiểm tra expected DB role/schema và migration contract. **Không dùng superuser/production KMS key để test nhanh hơn**; hành động đó có thể biến test thành truy cập trái phạm vi.
+If an `INSERT` fails with permission denied, check the expected DB role/schema and migration contract. **Never use superuser or production KMS keys just to make tests pass faster**; doing so can turn a test into unauthorized access.
 
-### 15.4. Phân quyền riêng cho nạp data và sử dụng data
+### 15.4. Separate permissions for loading data vs. using data
 
-Một seed-loader service account có thể cần INSERT/DELETE trong isolated test DB, trong khi app reader chỉ cần SELECT qua views. Đừng dùng chung admin credential cho test runner, application, dashboard và partner.
+A seed-loader service account may need `INSERT/DELETE` in an isolated test DB, while the app reader only needs `SELECT` through views. Do not share one admin credential across test runners, applications, dashboards, and partners.
 
-## 16. Testcontainers, ephemeral databases và cleanup
+## 16. Testcontainers, ephemeral databases, and cleanup
 
-**Ephemeral environments** giúp thu hẹp thời gian tồn tại và khả năng chia sẻ ngoài ý muốn. Testcontainers là một cách tạo database/container cô lập trong kiểm thử, nhưng phải xem cả **volumes, logs, images, CI caching và network**.
+**Ephemeral environments** shrink lifetime and unintended sharing. Testcontainers is one way to spin up isolated databases/containers during testing, but **volumes, logs, images, CI caching, and networks** must also be considered.
 
-### 16.1. Kiến trúc kiểm thử đề xuất
+### 16.1. Recommended testing architecture
 
 ~~~mermaid
 flowchart TD
@@ -709,58 +708,58 @@ flowchart TD
     J[No-live-outbound policy] --> E
 ~~~
 
-### 16.2. Một test method vs một test suite
+### 16.2. Per test method vs. per test suite
 
-- Per-method DB rất cô lập nhưng tốn startup.
-- Per-suite container cân bằng performance và isolation, cần reset fixtures.
-- Per-job isolated DB giúp tránh test chạy song song lẫn nhau.
-- Shared integration environment ít tốn tài nguyên nhưng có **persistent data, access drift và cleanup complexity**.
+- Per-method DB provides maximum isolation but high startup cost.
+- Per-suite container balances performance and isolation, requiring fixture resets.
+- Per-job isolated DB prevents parallel test runs from interfering with each other.
+- Shared integration environments consume fewer resources yet suffer from **persistent data, access drift, and cleanup complexity**.
 
-Chọn theo **risk, data categories, concurrency và chi phí**, không đơn giản theo tốc độ.
+Choose based on **risk, data categories, concurrency, and cost**, not speed alone.
 
-### 16.3. Rollback chưa xóa artifact bên ngoài
+### 16.3. Rollbacks do not delete external artifacts
 
-Một @Transactional test rollback có thể sạch database nhưng Kafka record đã phát, object PDF đã tải lên, email test đã được gửi và trace có metadata. **Mock/test-sink + per-target cleanup** là phần của fixture design.
+A `@Transactional` test rollback may clean the database, yet emitted Kafka records, uploaded PDF objects, sent test emails, and trace metadata remain. **Mocks/test-sinks + per-target cleanup** are part of fixture design.
 
-### 16.4. Container logs và CI artifacts
+### 16.4. Container logs and CI artifacts
 
-Khi test fail, framework có thể upload **DB stdout/stderr, SQL logs, screenshots, network traces hoặc full request/response**. Chúng cũng là data copies. Với bộ fixture hoàn toàn giả vẫn nên tránh real secrets; khi dùng ngoại lệ nguồn thật càng phải hạn artifact access/retention.
+When tests fail, frameworks may upload **DB stdout/stderr, SQL logs, screenshots, network traces, or full requests/responses**. These are also data copies. Even with completely fake fixtures, avoid real secrets; when using real-source exceptions, strictly limit artifact access/retention.
 
-### 16.5. Không lấy mọi database container làm production-equivalent
+### 16.5. Do not treat every database container as production-equivalent
 
-Một DB image khác version/extensions/config có thể làm test sai semantics (JSONB, collation, RLS, timezone). Chọn engine/version theo test goal và review; không tăng data size chỉ để bù cho khác biệt DB.
+A DB image with differing versions/extensions/configurations can yield incorrect semantics (JSONB, collation, RLS, timezones). Pick engine/version per test goal and review; never inflate data size just to compensate for DB differences.
 
-## 17. Tests nào cần dữ liệu ít, tests nào cần dữ liệu nhiều?
+## 17. Which tests need small data, and which need large data?
 
-| Test type | Tập seed nên ưu tiên | Khi nào tăng volume? |
+| Test type | Preferred seed set | When to increase volume? |
 | --- | --- | --- |
-| Unit/validation | 0–vài objects trong bộ nhớ | Hiếm khi cần |
-| REST/controller auth | Vài actors, roles, resources | Khi test pagination/bulk |
-| Repository FK | Vài rows và invalid reference | Khi test query plan |
+| Unit/validation | 0–a few in-memory objects | Rarely needed |
+| REST/controller auth | A few actors, roles, resources | When testing pagination/bulk |
+| Repository FK | A few rows and invalid references | When testing query plans |
 | Multi-tenant isolation | 2–3 synthetic tenants | Tenant scaling/partitioning |
-| Workflow/idempotency | 1–3 aggregates và ordered events | Burst/race/load |
-| Retention/deletion | Active/expired/hold/corrected | Purge throughput test |
-| Schema migration | Old/new fields và edge cases | Large-table migration benchmark |
-| Performance/load | Synthetic many rows/events | Khi cần đo throughput/P95 |
-| Analytics | Representative join + distribution scenarios | Khi kiểm tra realistic skew |
-| AI evaluation | Fictitious prompt/docs/features | Khi task đòi datasets lớn và reviewed |
-| Disaster recovery | Approved synthetic snapshots | Khi recovery time/size cần mô phỏng |
+| Workflow/idempotency | 1–3 aggregates and ordered events | Burst/race/load |
+| Retention/deletion | Active/expired/held/corrected | Purge throughput tests |
+| Schema migration | Old/new fields and edge cases | Large-table migration benchmarks |
+| Performance/load | Many synthetic rows/events | When measuring throughput/P95 |
+| Analytics | Representative join + distribution scenarios | When checking realistic skew |
+| AI evaluation | Fictitious prompts/docs/features | When tasks require large reviewed datasets |
+| Disaster recovery | Approved synthetic snapshots | When recovery time/size must be modeled |
 
-Các số lượng chỉ là **ví dụ định hướng**, không phải tiêu chuẩn. Seed size phụ thuộc query, constraints và coverage thực. Mỗi trường hợp tăng dữ liệu phải có **row/byte/time budget và owner**.
+Counts are **illustrative guidelines**, not rigid standards. Seed size depends on actual queries, constraints, and coverage. Every volume increase must have a **row/byte/time budget and owner**.
 
-### 17.1. Performance tests không có nghĩa dùng production dumps
+### 17.1. Performance tests do not mean using production dumps
 
-Có thể tạo 100.000–1.000.000 synthetic records theo patterns mô phỏng mà **không sao chép tên/phone/address**. Cần phân phối tương ứng mục tiêu: skew, peak, retries, payload sizes, query joins. Ghi rõ statistical assumptions là giả định hay lấy từ approved aggregates.
+100,000–1,000,000 synthetic records can be generated from modeled patterns **without copying names/phones/addresses**. Match target distributions: skew, peaks, retries, payload sizes, and query joins. Document whether statistical assumptions are synthetic or drawn from approved aggregates.
 
-### 17.2. Data realism là một quyết định use-case
+### 17.2. Data realism is a use-case decision
 
-Một UI test chỉ cần trạng thái và label giả. Một model forecasting có thể cần correlations/time-series; nếu cần dùng dữ liệu thật để học phân phối, đó là **workflow riêng với privacy review**, không lấy làm lý do cho mọi CI test.
+A UI test only needs fake states and labels. A forecasting model may need correlations/time-series; if real data is needed to learn distributions, that is a **separate workflow with privacy review**, not an excuse for every CI test.
 
-## 18. Seed cho security tests: Quyền và field classification
+## 18. Seeds for security tests: Permissions and field classification
 
-Một dữ liệu seed tốt cho security nên có đủ **actor, resource, purpose, policy, classification, lifecycle và expected decision**.
+A good security test seed covers **actor, resource, purpose, policy, classification, lifecycle, and expected decision**.
 
-### 18.1. Tạo case riêng cho từng failure mode
+### 18.1. Separate cases for each failure mode
 
 ~~~text
 AUTHZ-001:
@@ -789,78 +788,78 @@ LOG-001:
   expect=NO_RAW_MARKER_IN_TELEMETRY
 ~~~
 
-### 18.2. Test classifier không cần PII thật
+### 18.2. Testing classifiers does not need real PII
 
-Khi muốn test scanner phát hiện pattern email, dùng **synthetic reserved examples** và safe markers; không đưa địa chỉ thật vào log/ticket. Khi detector false positive, test phải phân biệt **pattern-based match** với **cá nhân thật**.
+To test a scanner detecting email patterns, use **synthetic reserved examples** and safe markers; do not put real addresses into logs/tickets. On false positives, tests should distinguish **pattern-based matches** from **real individuals**.
 
-### 18.3. Negative cases phải được cô lập
+### 18.3. Negative cases must be isolated
 
-Một fixture cố ý vi phạm FK, duplicate order hoặc malformed schema nên có **fixtureKind=NEGATIVE_TEST** và expected failure. Không đổ nó vào demo analytics rồi vô tình báo cáo dữ liệu “thật” bị lỗi.
+A fixture intentionally violating FKs, duplicating orders, or using malformed schemas should carry `fixtureKind=NEGATIVE_TEST` and an expected failure. Never load it into demo analytics where it might be misreported as broken "real" data.
 
-### 18.4. Security tests không thay kiểm toán production
+### 18.4. Security tests do not replace production audits
 
-Pass với synthetic tenant A/B chứng minh **đường test cụ thể** xử lý đúng; không chứng minh mọi production role, app route, data source và connector đều không thể bypass. Tiếp tục role/grant review và safe monitoring riêng.
+Passing with synthetic tenant A/B proves **that specific test path** behaves properly; it does not prove every production role, app route, data source, and connector is immune to bypass. Continue separate role/grant reviews and safe monitoring.
 
-## 19. Free-text seed, locale, Unicode và dữ liệu nhập liệu khó
+## 19. Free-text seeds, locales, Unicode, and tricky inputs
 
-Nhiều bug đến từ text/format hơn là khối lượng records. Một số fixtures synthetic:
+Many bugs stem from text/formatting rather than record volume. Synthetic fixtures include:
 
-- Chuỗi rỗng, whitespace hoặc NULL.
-- Tên hư cấu có dấu tiếng Việt, dấu nháy, combining characters.
-- Emoji, supplementary Unicode code points.
-- Boundary length: vừa bằng max, dài hơn max.
-- Leading/trailing spaces, nhiều dòng, tab, newline.
-- JSON với escaped quotes hoặc unexpected keys.
-- Text chứa SQL injection probe **không có thông tin thật**.
-- HTML/script injection probes trong sandbox UI.
-- Timestamps với timezone offsets và DST boundary.
-- Định dạng tiền tệ/decimal theo locale.
-- PDF tên file có Unicode và path separators.
-- Ký tự không in được có chủ đích để test validator.
+- Empty strings, whitespace, or NULL.
+- Fictitious names with Vietnamese diacritics, quotes, combining characters.
+- Emojis, supplementary Unicode code points.
+- Boundary lengths: exact max, exceeding max.
+- Leading/trailing spaces, multi-line text, tabs, newlines.
+- JSON with escaped quotes or unexpected keys.
+- Text containing SQL injection probes **without real data**.
+- HTML/script injection probes in sandbox UIs.
+- Timestamps with timezone offsets and DST boundaries.
+- Locale-specific currency/decimal formats.
+- PDF filenames with Unicode and path separators.
+- Deliberate non-printable characters to test validators.
 
-### 19.1. Dùng từ hư cấu, không sao chép lời khách thật
+### 19.1. Use fictitious text, do not copy real customer wording
 
-Một ticket support production có thể chứa health/finance/contact info trong câu văn không theo pattern. Để test search/summarization, dùng **kịch bản hư cấu đủ cấu trúc**, không copy nguyên câu real rồi thay một từ.
+A production support ticket can contain health/financial/contact info in unstructured prose. To test search/summarization, use **structured fictitious scenarios**, rather than copying a real sentence and swapping one word.
 
-### 19.2. Mục đích test encoding khác test privacy
+### 19.2. Testing encoding differs from testing privacy
 
-Một field có chữ tiếng Việt cần test UTF-8 và normalization. Nó không cần dùng **tên người thật** để đạt điều đó. Có thể dùng tên vật thể/synthetic labels, ví dụ “Đơn hàng số giả định”, “Khu vực thử nghiệm”.
+A field with Vietnamese characters needs UTF-8 and normalization testing. It does not need **real people's names** to achieve that. Object names/synthetic labels such as "Đơn hàng số giả định" or "Khu vực thử nghiệm" work well.
 
 ### 19.3. Avoid live-looking contact values
 
-Một số faker generators tạo số điện thoại hợp lệ về mặt cú pháp nhưng tình cờ thuộc người thật. **No-live-outbound** và use of reserved/test allocation quan trọng hơn chỉ regex phát hiện prefix.
+Some faker generators create syntactically valid phone numbers that happen to belong to real people. **No-live-outbound** and reserved/test allocations matter more than prefix-detecting regexes alone.
 
-## 20. Dữ liệu test dạng file: PDF, ảnh, OCR, audio và object storage
+## 20. File-based test data: PDFs, images, OCR, audio, and object storage
 
-Các file có thể chứa dữ liệu ngoài DB columns:
+Files can carry data outside DB columns:
 
-| Loại | Nội dung synthetic đủ dùng | Rủi ro cần rà |
+| Type | Sufficient synthetic content | Risks to check |
 | --- | --- | --- |
-| PDF giao hàng | Form giả, mã SYN, không chứa PII thật | Text layer, metadata, attachments, QR |
-| Image upload | Hình giả, lỗi crop/blur/rotation | EXIF/GPS, thumbnail, face/number plates |
-| OCR test | Văn bản giả và expected extracted fields | Hidden real text từ sample copy |
-| Audio test | TTS hoặc dữ liệu giả có quyền | Giọng/tên người thật, transcription logs |
-| CSV import | Vài rows synthetic với invalid cases | Signed URLs, spreadsheet metadata |
-| ZIP archive | Một bộ files giả | Zip slip/path traversal, embedded secrets |
-| RAG corpus | Tài liệu fictitious và chunk/answer labels | Embeddings/cache, provider retention |
-| Support screenshot | Mock UI với safe names | Real account/customer data bị screenshot |
+| Delivery PDF | Fake form, SYN code, no real PII | Text layer, metadata, attachments, QR |
+| Image upload | Fake image, crop/blur/rotation faults | EXIF/GPS, thumbnails, faces/license plates |
+| OCR test | Fake text and expected extracted fields | Hidden real text from copied samples |
+| Audio test | TTS or authorized fake data | Real voices/names, transcription logs |
+| CSV import | A few synthetic rows with invalid cases | Signed URLs, spreadsheet metadata |
+| ZIP archive | Set of fake files | Zip slip/path traversal, embedded secrets |
+| RAG corpus | Fictitious docs and chunk/answer labels | Embeddings/cache, provider retention |
+| Support screenshot | Mock UI with safe names | Real account/customer data captured in screenshot |
 | Browser fixture | Safe URLs/routes/forms | Session cookies, auth tokens, query secrets |
 
-### 20.1. Một PDF đã thay hình chưa chắc sạch
+### 20.1. A visually redacted PDF is not necessarily clean
 
-PDF có thể giữ **text layer, annotations, form fields, embedded files và metadata**. Một hình ảnh có thể giữ EXIF hoặc thumbnail. Kiểm tra bytes và derivatives, không chỉ preview.
+A PDF can still hold **text layers, annotations, form fields, embedded files, and metadata**. An image can hold EXIF or thumbnails. Inspect bytes and derivatives, not just the visual preview.
 
-### 20.2. ObjectRef là quyền khám phá thông tin
+### 20.2. ObjectRef is an information discovery capability
 
-Một test seed chỉ cần biết PDF tồn tại có thể dùng **SYN-DOC-REF**, không cần đưa pre-signed URL. Nếu test signed URL flow, tạo **ephemeral test object và token sandbox**, không hardcode production bucket/key.
+A test seed that only needs to know a PDF exists can use **SYN-DOC-REF** without embedding a pre-signed URL. If testing a signed URL flow, create an **ephemeral test object and sandbox token**, never hardcoding production buckets/keys.
 
-### 20.3. AI-generated fixtures vẫn cần review
+### 20.3. AI-generated fixtures still need review
 
-Một LLM có thể tạo free text hoặc tài liệu demo, nhưng không tự bảo đảm không tái hiện chi tiết thật hoặc không gửi prompt sang provider. Ưu tiên **local templates và source-free generation** khi đủ, đặc biệt với test có thể thực hiện bằng rules.
+An LLM can generate free text or demo documents, yet does not guarantee it avoids reproducing real details or sending prompts to a provider. Prefer **local templates and source-free generation** when sufficient, especially for rule-expressible tests.
 
-## 21. Migrations: Kiểm thử trạng thái cũ mà không copy production
+## 21. Migrations: Testing legacy states without copying production
 
-Schema migrations có thể cần dữ liệu tương tự bản ghi cũ để kiểm tra **nullability, renamed columns, indexes, backward compatibility và data conversions**.
+Schema migrations may require legacy-like records to test **nullability, renamed columns, indexes, backward compatibility, and data conversions**.
 
 ### 21.1. Synthetic migration fixture
 
@@ -882,25 +881,25 @@ Migration V2:
   separate sensitive notes
 ~~~
 
-### 21.2. Các checks cần
+### 21.2. Required checks
 
-- Old schema can be created from approved migration artifact.
-- Fixtures cover expected old variations và boundary.
-- New schema constraints/foreign keys enforce correctly.
-- Data transformations đúng business rules, không làm mất dữ liệu cần.
-- Unsupported/ambiguous legacy values không bị âm thầm chuyển thành raw default sai.
-- Rollback/forward-only constraints được mô tả phù hợp.
-- Migration execution identity chỉ có quyền cần thiết.
-- Schema/data logs không dump raw record.
-- SQL scripts được review trước khi chạy production.
+- Old schema can be built from an approved migration artifact.
+- Fixtures cover expected old variations and boundaries.
+- New schema constraints/foreign keys enforce properly.
+- Data transformations follow business rules without losing needed data.
+- Unsupported/ambiguous legacy values are not silently coerced into wrong raw defaults.
+- Rollback/forward-only constraints are documented appropriately.
+- Migration execution identity holds only necessary permissions.
+- Schema/data logs do not dump raw records.
+- SQL scripts are reviewed before running in production.
 
-### 21.3. Real-world corner cases không bắt buộc real rows
+### 21.3. Real-world corner cases do not require real rows
 
-Một lỗi production do orderRef chứa dấu gạch nối có thể được tái hiện bằng **SYN-ORDER-WITH-HYPHEN**, không cần copy full production record. Chỉ đưa **bug shape, boundary và expected result** vào testcase.
+A production bug caused by an `orderRef` containing a hyphen can be reproduced with **SYN-ORDER-WITH-HYPHEN**, without copying a full production record. Put only **bug shape, boundary, and expected result** into the test case.
 
-## 22. Seed governance: Manifest, provenance và ownership
+## 22. Seed governance: Manifest, provenance, and ownership
 
-Một **seed manifest** làm rõ tại sao dataset tồn tại và khi nào phải dọn.
+A **seed manifest** clarifies why a dataset exists and when it must be cleaned up.
 
 ~~~json
 {
@@ -928,84 +927,84 @@ Một **seed manifest** làm rõ tại sao dataset tồn tại và khi nào ph�
 }
 ~~~
 
-Manifest là **mẫu giả**, không chứng minh nguồn đã sạch nếu generator thực sự đọc production. Cần kiểm tra lineage thông qua code/DB connections/deployment logs có giới hạn.
+This manifest is a **mock sample**; it does not prove clean provenance if the generator actually reads production. Verify lineage through bounded reviews of code/DB connections/deployment logs.
 
-### 22.1. Provenance của từng asset
+### 22.1. Provenance of each asset
 
 - Seed specification/factory code.
-- Input aggregates/statistical profiles nếu có.
-- Source/owner approval khi dùng dữ liệu thật.
+- Input aggregates/statistical profiles if any.
+- Source/owner approval when real data is used.
 - Generator version, seed, schema/contract version.
-- Môi trường, testRunRef, createdAt, expiresAt.
-- Classification/purpose/recipient và quyền.
+- Environment, `testRunRef`, `createdAt`, `expiresAt`.
+- Classification/purpose/recipient and permissions.
 - Generated files, DB snapshots, message events, search indexes.
-- Disposal/verification evidence cho mỗi bản sao cần theo dõi.
+- Disposal/verification evidence for each tracked copy.
 
-### 22.2. Test dataset không mặc định Public
+### 22.2. Test datasets are not Public by default
 
-Một file synthetic có thể chứa **internal schema, business logic, security test cases hoặc fake credentials có thể bị dùng nhầm**, nên classification phải dựa nội dung/rủi ro và use case. Nếu seeded data được model học từ production, cần risk evaluation riêng trước khi share.
+A synthetic file can contain **internal schemas, business logic, security test cases, or fake credentials that could be misused**, so classification must rest on content/risk and use case. If seeded data comes from a model trained on production, perform a separate risk evaluation before sharing.
 
-### 22.3. Retention theo mục đích
+### 22.3. Purpose-based retention
 
-CI ephemeral data có lifecycle khác golden regression corpus hay performance baseline. Không bịa một số ngày áp chung; ghi **policyRef, owner, review due và copy scope**, bảo đảm test data hết nhu cầu được dọn hợp lệ.
+CI ephemeral data has a different lifecycle from a golden regression corpus or performance baseline. Do not invent one fixed day count for everything; record **policyRef, owner, review due, and copy scope** so expired test data is disposed of properly.
 
-## 23. Production-derived seed: Ngoại lệ cần kiểm soát
+## 23. Production-derived seeds: Exceptions requiring control
 
-Đôi khi một lỗi khó tái hiện bằng synthetic data: phân phối hiếm, encoding không đoán được, giao dịch lịch sử phức tạp. Khi cần production-derived subset, đó là **một hoạt động xử lý và chia sẻ dữ liệu cần xét riêng**, không mặc định “QA được dùng DB”.
+Sometimes a bug is hard to reproduce with synthetic data: rare distributions, unpredictable encodings, complex historical transactions. When a production-derived subset is needed, it is a **data processing and sharing activity requiring separate review**, never an automatic "QA gets to use the DB".
 
-### 23.1. Quy trình ngoại lệ
+### 23.1. Exception process
 
-1. Mô tả bug/test goal và chứng minh synthetic alternatives chưa đủ.
-2. Xác định source owner, data categories, purpose và bản ghi/cột cần thiết.
-3. Kiểm tra điều kiện xử lý, hợp đồng, quyền, retention/hold.
-4. Giảm **fields, rows, time range, precision** trước khi export.
-5. Ưu tiên thực hiện transformation **trong approved restricted environment**.
-6. Dùng pseudonymization/masking/tokenization/synthetic transformation phù hợp, không tự gọi anonymous.
-7. Quét free text, files/metadata và unique/rare combinations.
-8. Kiểm tra khả năng reidentification, membership/attribute inference khi phù hợp.
-9. Chỉ chuyển vào environment/network/recipient đã được duyệt; không commit Git.
-10. Ghi lineage, classification, expiry và per-target disposal.
-11. Ngăn outbound contacts/production credentials trong test.
-12. Khi test hoàn thành, dọn copies và ghi kết quả với phần UNKNOWN rõ ràng.
+1. Describe the bug/test goal and prove synthetic alternatives are insufficient.
+2. Identify the source owner, data categories, purpose, and required records/columns.
+3. Verify processing conditions, contracts, permissions, and retention/holds.
+4. Minimize **fields, rows, time range, and precision** before export.
+5. Prefer executing transformations **inside an approved restricted environment**.
+6. Apply appropriate pseudonymization/masking/tokenization/synthetic transformation; do not arbitrarily call it anonymous.
+7. Scan free text, files/metadata, and unique/rare combinations.
+8. Assess re-identification, membership/attribute inference risks where appropriate.
+9. Transfer only into approved environments/networks/recipients; never commit to Git.
+10. Record lineage, classification, expiry, and per-target disposal.
+11. Block outbound contacts/production credentials during tests.
+12. Once testing finishes, clean up copies and record results with explicit `UNKNOWN` statuses.
 
-### 23.2. Chỉ masking trực tiếp identifiers thường không đủ
+### 23.2. Masking only direct identifiers is rarely enough
 
-Giữ nguyên **exact timestamps, payment amounts, geolocation, detailed notes, order sequences, document OCR** có thể làm lộ cá nhân dù phone/name đã thay. Một pseudonymous identifier cũng có thể nối về source nếu mapping hoặc auxiliary data tồn tại.
+Keeping **exact timestamps, payment amounts, geolocation, detailed notes, order sequences, or document OCR** can expose individuals even when phone/name are replaced. A pseudonymous identifier can also link back to the source if mappings or auxiliary data exist.
 
-### 23.3. Sampling không tự là privacy
+### 23.3. Sampling is not privacy by itself
 
-Chọn 1% production rows vẫn chứa real records; nếu chọn một nhóm hiếm, rủi ro linkage có thể cao. Đồng thời, random seed cố định không ngăn memorization. Dùng threat model và evidence thích hợp.
+Selecting 1% of production rows still yields real records; if a rare subgroup is picked, linkage risk can be high. Likewise, a fixed random seed does not prevent memorization. Use appropriate threat models and evidence.
 
-### 23.4. Không kéo dài ngoại lệ vô hạn
+### 23.4. Do not extend exceptions indefinitely
 
-Một exception cho lỗi có mã BUG-123 không tự cho phép team dùng data cho AI training, vendor demo hoặc mọi future sprint. Khi purpose, recipient hoặc thời hạn đổi, **re-review**.
+An exception for bug `BUG-123` does not automatically authorize the team to use the data for AI training, vendor demos, or every future sprint. Whenever purpose, recipient, or duration changes, **re-review**.
 
-## 24. Synthetic data vs privacy guarantees: Không gọi giả là vô hại
+## 24. Synthetic data vs. privacy guarantees: Do not call fake harmless
 
-Dữ liệu rule-based hoàn toàn từ values hư cấu thường giảm mạnh phụ thuộc production. Dữ liệu synthetic sinh bởi mô hình học từ nguồn thật có thể **memorize hoặc mô phỏng records gần như nguyên bản**.
+Rule-based data built purely from fictitious values greatly reduces production dependency. Synthetic data generated by a model trained on real sources can **memorize or reproduce nearly verbatim records**.
 
-### 24.1. Những điều phải kiểm tra nếu generator học từ real source
+### 24.1. What to verify if a generator learns from a real source
 
-- Exact/near duplicates giữa output và training source.
+- Exact/near duplicates between outputs and the training source.
 - Unique combinations/rare scenarios.
-- Model memorization qua nhiều samples/queries.
-- Membership inference/attribute inference theo threat model.
-- Free text có copy tên, địa chỉ, private documents.
-- Generator weights/checkpoints, training logs, prompts và provider copies.
-- Fairness/utility và subgroup behavior theo mục đích.
-- Retention/deletion of training source và model lifecycle.
+- Model memorization across multiple samples/queries.
+- Membership inference/attribute inference under the threat model.
+- Whether free text copied names, addresses, or private documents.
+- Generator weights/checkpoints, training logs, prompts, and provider copies.
+- Fairness/utility and subgroup behavior per purpose.
+- Retention/deletion of training sources and model lifecycle.
 
-### 24.2. Differential privacy không đồng nghĩa “noise tùy ý”
+### 24.2. Differential privacy does not mean "arbitrary noise"
 
-Nếu một công cụ tuyên bố DP, cần kiểm chứng **privacy unit, adjacency, epsilon/delta, mechanism, clipping/contribution bounds, composition/accounting và toàn pipeline** theo phiên bản. DP có trade-off utility; không nên đưa vào một bài test đơn giản chỉ để tuyên bố test fixture “đã ẩn danh”.
+If a tool claims DP, verify **privacy unit, adjacency, epsilon/delta, mechanism, clipping/contribution bounds, composition/accounting, and the entire pipeline** per version. DP carries a utility trade-off; do not shoehorn it into a simple test just to claim a test fixture is "anonymized".
 
-### 24.3. Đánh giá theo recipient
+### 24.3. Evaluate by recipient
 
-Một dataset có thể đủ rủi ro thấp cho **restricted CI** nhưng không đạt cho **public demo/vendor export**. “Generated synthetic” là mô tả nguồn; **approved release** là quyết định theo purpose/recipient/contract, cần evidence và quyền riêng.
+A dataset may be low-risk enough for **restricted CI** yet fail for **public demo/vendor export**. "Generated synthetic" describes origin; **approved release** is a decision by purpose/recipient/contract requiring separate evidence and authority.
 
-## 25. Seed lifecycle: Tạo, sử dụng, dọn dẹp và kiểm chứng
+## 25. Seed lifecycle: Generation, usage, cleanup, and verification
 
-Một fixture có vòng đời riêng, dù nội dung hoàn toàn hư cấu. Khi dữ liệu được nạp, test có thể tạo **DB rows, index entries, materialized views, logs, traces, event topics, object storage files, CI artifacts và backups**.
+A fixture has its own lifecycle, even when completely fictitious. Once loaded, tests can create **DB rows, index entries, materialized views, logs, traces, event topics, object storage files, CI artifacts, and backups**.
 
 ~~~mermaid
 flowchart TD
@@ -1023,84 +1022,84 @@ flowchart TD
     L --> H
 ~~~
 
-### 25.1. Tách các trạng thái lifecycle
+### 25.1. Separating lifecycle states
 
-| Trạng thái | Nghĩa | Không được suy |
+| State | Meaning | Must not infer |
 | --- | --- | --- |
-| SPECIFIED | Có use case, seed contract | Data đã tạo hoặc đã an toàn |
-| APPROVED | Owner/policy cho phép theo scope | Database đúng đích |
-| PREFLIGHT_VERIFIED | Đã xác minh môi trường và quyền | Seed đã ghi thành công |
-| GENERATED | File/objects đã sinh | Schema/domain đúng |
-| LOADED | Dữ liệu đã được insert | Đã đủ coverage |
-| TESTED | Tests đã chạy | Tất cả side copies đã xóa |
-| CLEANUP_REQUESTED | Đã yêu cầu xóa | Mọi target xóa xong |
-| CLEANUP_APPLIED | Một target báo xử lý | Backup/CI artifact tự sạch |
-| VERIFIED_DISPOSED | Target được kiểm tra trong scope | Không có unknown copy ngoài inventory |
-| PARTIAL/UNKNOWN | Thiếu kết quả hoặc bằng chứng | Có thể tuyên bố toàn bộ đã sạch |
+| SPECIFIED | Has use case and seed contract | Data is created or safe |
+| APPROVED | Owner/policy permits within scope | Target database is correct |
+| PREFLIGHT_VERIFIED | Environment and permissions verified | Seed has written successfully |
+| GENERATED | Files/objects generated | Schema/domain is valid |
+| LOADED | Data inserted | Coverage is sufficient |
+| TESTED | Tests executed | All side copies are deleted |
+| CLEANUP_REQUESTED | Deletion requested | All targets finished deleting |
+| CLEANUP_APPLIED | One target reported handling | Backups/CI artifacts cleaned automatically |
+| VERIFIED_DISPOSED | Target inspected within scope | Zero unknown copies outside inventory |
+| PARTIAL/UNKNOWN | Missing results or evidence | Everything can be declared clean |
 
-### 25.2. Cleanup phải tính tới side effects
+### 25.2. Cleanup must account for side effects
 
-Một test gửi event từ DB trigger vào broker có thể xóa table row nhưng **event vẫn nằm trong topic/DLQ**. Nếu test gửi một file lên object store, cần xóa **file/object version, derivatives/cache và test bucket** theo policy. Nếu hệ thống ghi logs, đừng dùng raw payload mà phải purge/quản trị theo telemetry retention.
+A test emitting an event from a DB trigger to a broker may delete the table row while **the event stays in the topic/DLQ**. If a test uploads a file to an object store, delete **file/object versions, derivatives/caches, and test buckets** per policy. If logs are written, avoid raw payloads and purge/govern per telemetry retention.
 
-### 25.3. Tái sử dụng môi trường có giá của nó
+### 25.3. Reusing environments has a cost
 
-Một staging DB sống nhiều tháng với hàng trăm seed runs có thể biến thành nguồn **orphan data và test credentials**. Nên đặt **timebox/owner, namespace, cleanup trigger, periodic inventory và rights review**; không cần một retention window cố định cho mọi loại test.
+A staging DB living for months across hundreds of seed runs can turn into a source of **orphan data and test credentials**. Set **timeboxes/owners, namespaces, cleanup triggers, periodic inventories, and rights reviews**; no single fixed retention window fits every test type.
 
-### 25.4. Backup và restore
+### 25.4. Backups and restores
 
-Snapshot của môi trường test có thể chứa **production-derived exception sample, token hoặc dữ liệu bị revoke**. Restore phải kiểm tra **current classification, access decisions, deletion/hold ledger và network endpoints** trước khi serving hoặc export. Một snapshot tên synthetic không chứng minh không có dữ liệu thật.
+Snapshots of a test environment can contain **production-derived exception samples, tokens, or revoked data**. Restores must check **current classification, access decisions, deletion/hold ledgers, and network endpoints** before serving or exporting. A snapshot named "synthetic" does not prove it lacks real data.
 
-## 26. Phân biệt xóa seed với xóa business data
+## 26. Distinguishing seed deletion from business data deletion
 
-Trong môi trường dev/testing, các hành động sau có thể bị nhầm:
+In dev/testing environments, the following actions can be confused:
 
-- **Reset test namespace:** xóa fixtures thuộc test run, tái tạo baseline synthetic.
-- **Rollback DB transaction:** đảo các writes thuộc transaction, không động tới provider side effects.
-- **Delete generated object:** xóa một file tại storage target.
-- **Expire CI artifact:** giải phóng log/report/snapshot theo lifecycle.
-- **Revoke recipient access:** ngăn read tiếp, không xóa bản tải trước.
-- **Purge test dataset:** xử lý database và downstream copies đã biết.
-- **Delete production record under policy:** workflow dữ liệu thật có owner, hold và nghĩa vụ riêng.
-- **Crypto-erasure:** hủy khả năng decrypt theo key graph, không mặc nhiên xóa plaintext/copies.
-- **DB reinitialize:** thao tác rộng có thể phá dữ liệu khác nếu target sai.
+- **Reset test namespace:** deletes fixtures belonging to a test run, recreating the synthetic baseline.
+- **Rollback DB transaction:** reverts writes inside the transaction without touching provider side effects.
+- **Delete generated object:** deletes one file at a storage target.
+- **Expire CI artifact:** releases logs/reports/snapshots per lifecycle.
+- **Revoke recipient access:** stops further reads without deleting previously downloaded copies.
+- **Purge test dataset:** handles the database and known downstream copies.
+- **Delete production record under policy:** real-data workflow with separate owners, holds, and obligations.
+- **Crypto-erasure:** destroys decryption capability per key graph without automatically deleting plaintext/copies.
+- **DB reinitialize:** broad action that can destroy other data if targeted wrongly.
 
-### 26.1. Không trộn lệnh destructive vào test setup chung
+### 26.1. Do not mix destructive commands into shared test setups
 
-Một script test bắt đầu bằng **DROP SCHEMA public CASCADE** hoặc xóa mọi users có rủi ro nếu chạy nhầm môi trường. Tốt hơn một **ephemeral database do test tạo** hoặc deletion scoped bằng **testRunRef/namespace**, có preflight xác minh database identity, owner và expected row count.
+A test script starting with **DROP SCHEMA public CASCADE** or deleting all users is risky if run against the wrong environment. Prefer a **test-created ephemeral database** or deletion scoped by **testRunRef/namespace**, with preflight checks verifying database identity, owner, and expected row count.
 
-### 26.2. Preservation hold
+### 26.2. Preservation holds
 
-Nếu ngoại lệ production-derived có lawful preservation hold, không xóa mù dữ liệu đang phải giữ; nhưng hold không tự trao quyền dùng dữ liệu đó trong mọi test mới. Tách **evidence vault** khỏi database seed dùng chung, kiểm soát purpose và expiry.
+If a production-derived exception carries a lawful preservation hold, do not blindly delete held data; however, a hold does not automatically grant permission to use that data in every new test. Separate the **evidence vault** from shared seed databases, controlling purpose and expiry.
 
-### 26.3. Không dùng xóa dữ liệu như cách bỏ qua test failure
+### 26.3. Never use data deletion to bypass test failures
 
-Khi test fail vì constraint FK hoặc role không đủ quyền, sửa **seed contract, fixture graph hoặc application logic**; không xóa hàng lỗi ngẫu nhiên rồi coi scenario pass. Cần giữ kết quả failure có metadata an toàn cho người điều tra.
+When a test fails due to an FK constraint or insufficient role permissions, fix the **seed contract, fixture graph, or application logic**; never randomly delete failing rows and treat the scenario as passed. Preserve failure results with safe metadata for investigators.
 
-## 27. CI/CD, secret management và ngăn side effects thật
+## 27. CI/CD, secret management, and preventing real side effects
 
-CI thường chạy nhiều service, databases, brokers và providers. Seed data minimization phải bao gồm **giảm khả năng fixture tương tác môi trường thật**, không chỉ giảm row count.
+CI typically runs many services, databases, brokers, and providers. Seed data minimization must include **reducing the chance of fixtures interacting with real environments**, not just lowering row counts.
 
-### 27.1. Control plane cho test
+### 27.1. Control plane for testing
 
-| Control | Mục tiêu |
+| Control | Objective |
 | --- | --- |
-| Test-only DB user | Không có đường truy cập production tables |
-| Secret scope theo environment | Không dùng API keys production trong CI fixture |
-| Network egress deny-by-default | Không gọi live payment/email/SMS/vendor |
-| Test mail sink | Chặn gửi mail ra thế giới thật |
-| SMS/payment mock/sandbox | Không gọi người nhận hoặc xử lý giao dịch thật |
-| Synthetic object bucket | Không viết production evidence |
-| Broker namespaces riêng | Không publish vào production topic |
-| Cloud project/account tách | Hạn blast radius khi script lỗi |
-| CI resource quotas | Ngăn seed quá lớn hoặc quá nhiều files |
-| Artifact retention | Không giữ raw test DB dump lâu ngoài purpose |
-| Least-privilege service accounts | Không cần database owner cho reporting test |
-| Env preflight assertions | Từ chối nếu target ngoài allowlist |
-| Deployment policy | Production không bật seed-loader capability |
-| Approval cho destructive/bulk tests | Hạn reset và load rộng |
-| Audit metadata-only | Biết ai/fixture version/testRun, không raw PII |
+| Test-only DB user | No access path to production tables |
+| Environment-scoped secrets | Never use production API keys in CI fixtures |
+| Default-deny network egress | Never call live payment/email/SMS/vendors |
+| Test mail sink | Prevent sending emails to the real world |
+| SMS/payment mocks/sandboxes | Avoid contacting real recipients or processing real payments |
+| Synthetic object buckets | Avoid writing production evidence |
+| Separate broker namespaces | Never publish to production topics |
+| Separate cloud projects/accounts | Limit blast radius when scripts fail |
+| CI resource quotas | Prevent oversized seeds or excessive files |
+| Artifact retention | Avoid retaining raw test DB dumps beyond purpose |
+| Least-privilege service accounts | Reporting tests do not need database owner privileges |
+| Env preflight assertions | Reject if target is outside the allowlist |
+| Deployment policy | Production does not enable seed-loader capability |
+| Approval for destructive/bulk tests | Restrict resets and large loads |
+| Metadata-only audit | Know actor/fixture version/testRun without raw PII |
 
-### 27.2. Một ví dụ rule CI
+### 27.2. An example CI rule
 
 ~~~text
 IF target_environment NOT IN allowed_test_environments:
@@ -1123,21 +1122,21 @@ AFTER test:
   record per-target outcomes
 ~~~
 
-Đây là **logic chính sách giả**, không phải một CI pipeline hoàn chỉnh. Enforcement thực cần **IAM/network policies, signed deployment identity, database permissions và tests**; một env var named TEST=true không đủ.
+This is **pseudo policy logic**, not a complete CI pipeline. Real enforcement requires **IAM/network policies, signed deployment identities, database permissions, and tests**; an environment variable named `TEST=true` is insufficient.
 
-### 27.3. Không lưu secrets trong seed SQL
+### 27.3. Do not store secrets in SQL seeds
 
-Một file SQL có **INSERT INTO users(password='admin123')** có thể bị copy vào Git, docs và log. Nếu cần test password authentication, tạo credentials test đúng sandbox bằng **test secret fixture** có đời ngắn/không thể dùng ngoài environment, không hardcode production-like credentials.
+A SQL file containing **INSERT INTO users(password='admin123')** can be copied into Git, docs, and logs. If password authentication must be tested, generate sandbox-appropriate test credentials via a **test secret fixture** that is short-lived/unusable outside the environment, never hardcoding production-like credentials.
 
-### 27.4. Test pipeline cần giới hạn output
+### 27.4. Test pipelines must restrict outputs
 
-Khi build fail, không tự upload entire database dump hoặc request/response raw vào artifacts mặc định. Dùng **result codes, fixtureRef, safe SQL fingerprint, traceRef, assertion summary** và restricted diagnostics khi cần.
+When builds fail, do not automatically upload entire database dumps or raw requests/responses into default artifacts. Use **result codes, fixtureRef, safe SQL fingerprints, traceRef, assertion summaries**, and restricted diagnostics when needed.
 
-## 28. Event, messaging và seed minimization
+## 28. Events, messaging, and seed minimization
 
-Một seed DB thường kích hoạt ứng dụng phát event qua **outbox, CDC, Kafka, RabbitMQ, SNS/SQS, webhooks** hoặc search indexing. Một record nhỏ có thể tạo nhiều downstream copies.
+A DB seed often triggers applications to emit events via **outbox, CDC, Kafka, RabbitMQ, SNS/SQS, webhooks**, or search indexing. One small record can spawn multiple downstream copies.
 
-### 28.1. Dữ liệu trong event cũng phải tối thiểu
+### 28.1. Data inside events must also be minimal
 
 ~~~json
 {
@@ -1150,46 +1149,46 @@ Một seed DB thường kích hoạt ứng dụng phát event qua **outbox, CDC,
 }
 ~~~
 
-Không nhét full CustomerEntity, address, phone, raw PDF hoặc bearer URL vào event. Với test event payload, kiểm tra **actual bytes của body, key và headers**, không chỉ DTO class. syntheticTestRunRef là metadata nội bộ; không nên tự phát ra external partner.
+Never stuff full `CustomerEntity` objects, addresses, phones, raw PDFs, or bearer URLs into events. For test event payloads, inspect **actual bytes of body, keys, and headers**, not only DTO classes. `syntheticTestRunRef` is internal metadata; it should not be emitted to external partners.
 
 ### 28.2. Broker isolation
 
-- Test topic/namespace riêng, không consumer production.
+- Dedicated test topics/namespaces, no production consumers.
 - Per-workload producer/consumer identities.
-- TTL/retention rõ cho topics, retries, DLQ.
-- Không dùng PII/contact làm partition key hoặc baggage.
-- Không tự cho event giả là không có rủi ro, vì có thể chứa **test tokens** hoặc internal schema.
-- Replay kiểm tra **current source scope, deletion/revocation, idempotency và side effects**.
-- Cleanup cả outbox/inbox/DLQ/caches khi phù hợp.
+- Explicit TTL/retention for topics, retries, and DLQs.
+- Never use PII/contacts as partition keys or baggage.
+- Do not assume fake events carry zero risk, as they can contain **test tokens** or internal schemas.
+- Replays check **current source scope, deletion/revocation, idempotency, and side effects**.
+- Clean up outbox/inbox/DLQ/caches as appropriate.
 
-### 28.3. Test retry và idempotency bằng fixtures nhỏ
+### 28.3. Testing retries and idempotency with small fixtures
 
-Để test at-least-once delivery, thường đủ **một eventId cố định phát hai lần, một stale version và một consumer state**. Không cần hàng triệu production events. Performance benchmark riêng mới tăng volume và cân nhắc statistical skew.
+To test at-least-once delivery, **one fixed eventId emitted twice, one stale version, and one consumer state** usually suffice. Millions of production events are unnecessary. Only separate performance benchmarks scale up volume and consider statistical skew.
 
-### 28.4. Tránh test replay gửi notification thật
+### 28.4. Prevent test replays from sending real notifications
 
-Nếu test đang dựng lại projection, worker không được gửi SMS/email mới. Cần **replay mode có kiểm soát side effects**, fake provider và recipient permissions phù hợp.
+If a test rebuilds a projection, workers must not send new SMS/emails. Use a **replay mode with controlled side effects**, fake providers, and appropriate recipient permissions.
 
-## 29. Logging, telemetry và DLP trong môi trường test
+## 29. Logging, telemetry, and DLP in test environments
 
-Đừng xem logs test là kênh an toàn hơn production. Logs có thể được gửi tới **SaaS observability**, artifact server hoặc chat ticket với quyền rộng.
+Do not treat test logs as safer than production. Logs may be shipped to **SaaS observability**, artifact servers, or chat tickets with broad permissions.
 
-### 29.1. Những gì thường vô tình lộ
+### 29.1. What commonly leaks by accident
 
-- Raw SQL bind parameters và query results.
-- Full request/response bodies khi test API.
-- Exceptions chứa user-supplied text.
-- Complete JSON fixture hoặc ORM entity graph.
-- Authentication tokens/cookies của test account.
-- Signed URLs tới test bucket, có thể là bearer capability.
-- File paths chứa tenant/customer ID thật.
-- Screenshots/video của test UI đang dùng production snapshot.
-- Network traces/cURL commands có credentials.
-- DLP matched excerpts chứa nguyên nội dung.
-- AI prompts/completions từ document test.
-- OpenTelemetry baggage/MDC với contactRef hoặc email.
+- Raw SQL bind parameters and query results.
+- Full request/response bodies during API tests.
+- Exceptions containing user-supplied text.
+- Complete JSON fixtures or ORM entity graphs.
+- Authentication tokens/cookies of test accounts.
+- Signed URLs to test buckets, which can act as bearer capabilities.
+- File paths containing real tenant/customer IDs.
+- UI test screenshots/videos captured against a production snapshot.
+- Network traces/cURL commands carrying credentials.
+- DLP matched excerpts containing verbatim content.
+- AI prompts/completions from document tests.
+- OpenTelemetry baggage/MDC with `contactRef` or email.
 
-### 29.2. Audit metadata-only
+### 29.2. Metadata-only audit
 
 ~~~json
 {
@@ -1204,19 +1203,19 @@ Nếu test đang dựng lại projection, worker không được gửi SMS/email
 }
 ~~~
 
-Đây là JSON minh họa. Không có phone, email, address, secret hay full production asset path. **TestRunRef và fixtureSetRef có thể mang internal metadata** nên audit vẫn cần quyền/retention.
+This is illustrative JSON. There is no phone, email, address, secret, or full production asset path. **`testRunRef` and `fixtureSetRef` can still carry internal metadata**, so audit logs still require access controls and retention.
 
-### 29.3. DLP không thay việc chọn dữ liệu nguồn
+### 29.3. DLP does not replace source data selection
 
-Một scanner có thể bỏ sót free-text PII hoặc đọc không được binary PDF. Tránh copy production ngay từ đầu, dùng schema/fixture contract rồi **scanner như lớp bổ sung**. Khi scanner đọc dữ liệu thật, bản thân scanner/provider là processor có scope/retention cần review.
+A scanner can miss free-text PII or fail to parse binary PDFs. Avoid copying production from the start, use schema/fixture contracts, and apply **scanners as a supplementary layer**. When a scanner reads real data, the scanner/provider itself is a processor with scope/retention requiring review.
 
-### 29.4. Không tự tăng verbosity sau failure
+### 29.4. Do not automatically raise verbosity after failures
 
-Nếu test fail vì JSON parse, in entire raw payload để debug có thể phá data minimization. Ưu tiên **schema version, field path, error code, correlation ID** và safe restricted evidence khi thực sự cần.
+If a test fails on JSON parsing, printing the entire raw payload for debugging can break data minimization. Prefer **schema version, field path, error code, correlation ID**, and safe restricted evidence when genuinely needed.
 
-## 30. Policy-as-code cho Seed data minimization
+## 30. Policy-as-code for Seed data minimization
 
-Pseudo YAML dưới đây thể hiện policy logic. **Không phải cấu hình sẵn có để triển khai nguyên văn**:
+The pseudo YAML below expresses policy logic. **It is not a ready-made configuration for verbatim deployment**:
 
 ~~~yaml
 policy_id: seed_data_minimization
@@ -1287,11 +1286,11 @@ verification:
 
 ### 30.1. Enforcement points
 
-| Chính sách | Điểm thực thi |
+| Policy | Enforcement point |
 | --- | --- |
 | No production read | Database IAM/network policy/deploy |
 | Environment allowlist | CI/CD and runtime seed loader guard |
-| Field/row budget | Fixture factory và schema validators |
+| Field/row budget | Fixture factory and schema validators |
 | Idempotency | DB PK/unique constraints + test assertions |
 | No live contact | Mail/SMS/payment mock and egress policy |
 | Test-only credentials | Secret scope and workload identity |
@@ -1302,13 +1301,13 @@ verification:
 | Owner/recipient purpose | Catalog/PDP and CI approval gates |
 | External AI/provider usage | Egress recipient review and retention |
 
-### 30.2. Một YAML đúng chưa chứng minh environment an toàn
+### 30.2. Valid YAML does not prove an environment is safe
 
-Phải kiểm tra **thực tế target DB, network access, secret identity, emitted messages và cleanup results**. Test code có thể bỏ qua policy nếu dùng admin credentials hoặc một setup script ngoài pipeline.
+Verify **actual target DBs, network access, secret identities, emitted messages, and cleanup results**. Test code can bypass policy if using admin credentials or an out-of-pipeline setup script.
 
-## 31. SQL cleanup scoped cho fixture đã tạo
+## 31. Scoped SQL cleanup for generated fixtures
 
-Với **ba bảng test_*** minh họa ở mục 12, một cleanup có thể xóa **đúng hai tenants synthetic** trong một database chỉ dùng cho test.
+For the **three `test_*` tables** illustrated in section 12, a cleanup can delete **exactly two synthetic tenants** inside a test-only database.
 
 ~~~sql
 -- DEMO ONLY: Must verify sandbox DB target, approved test namespace,
@@ -1327,31 +1326,31 @@ WHERE tenant_ref IN ('SYN-A', 'SYN-B');
 COMMIT;
 ~~~
 
-### 31.1. Đừng dùng câu DELETE như phương án production
+### 31.1. Do not use DELETE statements as a production pattern
 
-Đây chỉ là minh họa thứ tự xóa child trước parent cho FK. Trong một DB shared, cùng tenantRef hoặc test namespace có thể bị tái sử dụng; cần **testRunRef/owner binding, checked target identity, expected row counts, transaction isolation và audit**. Ưu tiên ephemeral DB/tear-down thay vì script xóa thủ công.
+This only illustrates child-before-parent deletion ordering for FKs. In a shared DB, the same `tenantRef` or test namespace might be reused; require **testRunRef/owner binding, verified target identity, expected row counts, transaction isolation, and auditing**. Prefer ephemeral DBs/teardown over manual delete scripts.
 
-### 31.2. Dọn cả artifacts không ở trong database
+### 31.2. Clean up non-database artifacts too
 
-Sau DB cleanup, kiểm tra:
+After DB cleanup, verify:
 
-- Synthetic document files và object versions.
-- Test broker topics/events/retry/DLQ/inbox/outbox khi phù hợp.
-- Search indices và generated embeddings/chunks.
-- Mails gửi vào test sink, SMS mock logs.
+- Synthetic document files and object versions.
+- Test broker topics/events/retry/DLQ/inbox/outbox where appropriate.
+- Search indices and generated embeddings/chunks.
+- Emails sent to test sinks, SMS mock logs.
 - CI screenshots, reports, snapshots, local volumes.
-- Debug JSON/CSV exports và test archives.
-- Config/IAM grants và temporary service tokens.
-- Cached projections hoặc materialized views.
-- Backups/restore points theo lifecycle.
+- Debug JSON/CSV exports and test archives.
+- Config/IAM grants and temporary service tokens.
+- Cached projections or materialized views.
+- Backups/restore points per lifecycle.
 
-### 31.3. Verification theo target, không theo một return code
+### 31.3. Per-target verification, not a single return code
 
-Một câu DELETE trả affectedRowCount = 6 chỉ chứng minh các hàng tương ứng đã bị tác động ở DB transaction scope. **Không tự chứng minh object store, backup, SaaS provider hoặc CI artifact đã xóa**. Ghi per-target state theo evidence.
+A `DELETE` statement returning `affectedRowCount = 6` only proves those rows were affected within the DB transaction scope. **It does not automatically prove object stores, backups, SaaS providers, or CI artifacts were deleted**. Record per-target states based on evidence.
 
-## 32. JUnit 5: Kiểm thử factory seed nhỏ, đúng và tái lập
+## 32. JUnit 5: Testing a small, valid, reproducible seed factory
 
-Ví dụ sau giả định lớp **MinimalOrderFixtureFactory** ở mục 14 tồn tại trong test classpath, dùng Java 17 và JUnit Jupiter. Mục đích là xác minh **không tạo vượt budget, output deterministic và giữ namespace**. Không kết nối DB hoặc external provider.
+The example below assumes the `MinimalOrderFixtureFactory` class from section 14 exists on the test classpath, using Java 17 and JUnit Jupiter. Its purpose is verifying **budget compliance, deterministic output, and namespace preservation**. It connects to neither DB nor external providers.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1409,53 +1408,53 @@ class MinimalOrderFixtureFactoryTest {
 }
 ~~~
 
-### 32.1. Những gì unit test chưa chứng minh
+### 32.1. What unit tests do not yet prove
 
-- Database connection target có thật là sandbox không?
-- Foreign keys và tenant authorization có đúng trong SQL/API không?
-- Events/headers/logs có chứa dữ liệu ngoài DTO không?
-- Runtime có mở outbound network hay production secrets không?
-- Framework và test isolation có dọn persistent volumes không?
-- Mọi CI artifacts, backups và provider caches đã bị xử lý chưa?
+- Is the database connection target actually a sandbox?
+- Are foreign keys and tenant authorization enforced in SQL/API?
+- Do events/headers/logs contain data beyond the DTO?
+- Does the runtime open outbound networks or production secrets?
+- Do the framework and test isolation clean up persistent volumes?
+- Have all CI artifacts, backups, and provider caches been handled?
 
-Các kiểm tra đó cần **integration tests, deployment guards và per-target evidence** riêng, không suy từ một test factory PASS.
+Those checks require separate **integration tests, deployment guards, and per-target evidence**, never inferred from a factory test PASS.
 
-### 32.2. Factory phải giữ expected scenario, không random hóa mọi assertions
+### 32.2. Factories must preserve expected scenarios, not randomize every assertion
 
-Một test mong status DELIVERED không nên phụ thuộc kết quả random chọn enum. Có thể tạo **builder cho scenario cố định** và dùng random generator chỉ cho workload/synthetic variation. Nếu test flaky, đừng tăng sleep hoặc rerun vô hạn để che lỗi.
+A test expecting `DELIVERED` status should not depend on a random enum roll. Build **fixed-scenario builders** and reserve random generators for workload/synthetic variation. If a test flakes, never add longer sleeps or infinite reruns to mask bugs.
 
-### 32.3. Test data contracts trong CI
+### 32.3. Testing data contracts in CI
 
-Khi factory đổi, có thể snapshot **safe schema/expected fixture descriptors** và kiểm tra diff. Không tạo golden snapshot chứa production PII hoặc raw secrets. Nếu data schema thêm cột nhạy cảm, không tự nạp field mới chỉ vì ORM constructor đổi.
+When a factory changes, snapshot **safe schemas/expected fixture descriptors** and inspect diffs. Never create golden snapshots containing production PII or raw secrets. If a data schema adds a sensitive column, never auto-populate the new field merely because an ORM constructor changed.
 
-## 33. Chất lượng seed và bằng chứng minimization
+## 33. Seed quality and minimization evidence
 
-Một seed tối thiểu phải **có ích, đúng constraints, không lộ dữ liệu thật và được dọn sau use case**. Bốn thuộc tính này nên được kiểm tra độc lập.
+A minimal seed must be **useful, constraint-valid, free of real data leaks, and cleaned up after the use case**. These four properties should be tested independently.
 
-### 33.1. Quality gates theo tầng
+### 33.1. Layered quality gates
 
-| Gate | Mục tiêu | Ví dụ kiểm chứng |
+| Gate | Objective | Verification example |
 | --- | --- | --- |
-| Provenance | Không đọc nguồn ngoài scope | No production DB access, approved sourceRefs |
-| Necessity | Mỗi field/row có lý do | Assertion-to-fixture mapping |
-| Volume | Không vượt approved budget | Max rows/bytes/files/time window |
-| Synthetic identities | Không trùng live contacts | Placeholder format + no-live gateway |
-| Schema | Field/type/enum hợp lệ | JSON/SQL validators |
-| FK/constraints | Graph nhất quán | DB constraints và join probes |
-| Security | Có tenant/role negative tests | Cross-tenant deny, bulk deny |
-| Determinism | Reproducible theo input | Fixed Clock/seed assertions |
-| Idempotency | Re-run không nhân đôi sai | PK/unique and state checks |
-| Isolation | Không ảnh hưởng test khác | Per-job DB/namespace |
-| Side effects | Không gửi ra ngoài sandbox | Mock provider/network tests |
-| Privacy | Không raw secret/PII/near-copy | DLP, provenance, review |
-| Logs/telemetry | Không dump raw source | Safe event/log capture |
-| Lifecycle | Cleanup đầy đủ trong scope | Per-target verification |
-| Retention | Không giữ vô thời hạn | Owner, policy, expiry |
-| Governance | Approval/contract current | Versioned manifest and review |
+| Provenance | No out-of-scope source reads | No production DB access, approved `sourceRefs` |
+| Necessity | Every field/row has a reason | Assertion-to-fixture mapping |
+| Volume | Within approved budget | Max rows/bytes/files/time window |
+| Synthetic identities | No live contact collisions | Placeholder format + no-live gateway |
+| Schema | Valid fields/types/enums | JSON/SQL validators |
+| FK/constraints | Consistent graph | DB constraints and join probes |
+| Security | Has tenant/role negative tests | Cross-tenant deny, bulk deny |
+| Determinism | Reproducible per input | Fixed Clock/seed assertions |
+| Idempotency | Re-runs do not mis-duplicate | PK/unique and state checks |
+| Isolation | Does not affect other tests | Per-job DB/namespace |
+| Side effects | Nothing sent outside sandbox | Mock provider/network tests |
+| Privacy | No raw secrets/PII/near-copies | DLP, provenance, review |
+| Logs/telemetry | No raw source dumps | Safe event/log capture |
+| Lifecycle | Complete scoped cleanup | Per-target verification |
+| Retention | Not kept indefinitely | Owner, policy, expiry |
+| Governance | Current approvals/contracts | Versioned manifest and review |
 
-### 33.2. Minimization score không chỉ là số dòng
+### 33.2. Minimization score is not just row count
 
-Một report có thể tổng hợp:
+A report can summarize:
 
 ~~~json
 {
@@ -1474,155 +1473,155 @@ Một report có thể tổng hợp:
 }
 ~~~
 
-Con số và refs hoàn toàn hư cấu. Không đánh dấu **overall VERIFIED** khi cleanup/CI artifact còn pending, cho dù số rows nhỏ hơn budget và tests đều pass.
+Numbers and refs are completely fictitious. Never mark **overall VERIFIED** while cleanup/CI artifacts remain pending, even if row counts are under budget and all tests pass.
 
-### 33.3. Privacy evaluation không được lấy shortcut
+### 33.3. Privacy evaluation must take no shortcuts
 
-Với rule-based source-free fixtures, việc xác minh không đọc production và không dùng live contact thường là trọng tâm. Với production-derived hoặc model-trained data, cần đánh giá **linkability, rare combinations, exact/near duplicates, source authorization và provider copies** sâu hơn. Không đòi cùng một bộ attack tests tốn kém cho mọi fixture không dùng nguồn thật, nhưng cũng không bỏ qua data thật vì file tên synthetic.
+For rule-based source-free fixtures, verifying zero production reads and no live contacts is typically the focus. For production-derived or model-trained data, evaluate **linkability, rare combinations, exact/near duplicates, source authorization, and provider copies** more deeply. Do not demand the same expensive battery of attack tests for every source-free fixture, yet never ignore real data because a file is named "synthetic".
 
-### 33.4. Utility evaluation theo use case
+### 33.4. Utility evaluation by use case
 
-- Security: có thật sự bắt cross-tenant, masking, export bypass?
-- Migration: có old-schema edge values?
-- UI: có Unicode/empty/long texts?
-- Performance: có distribution/latency phù hợp mô hình đã ghi?
-- Analytics: joins và grouping có logic?
-- AI: đánh giá model trên synthetic chỉ là một phần, không khẳng định hiệu quả ngoài thực tế?
-- Retention: có active/expired/held/corrected cases?
+- Security: does it actually catch cross-tenant access, masking, and export bypasses?
+- Migration: does it include old-schema edge values?
+- UI: does it cover Unicode/empty/long texts?
+- Performance: do distributions/latencies match the documented model?
+- Analytics: are joins and groupings logical?
+- AI: is evaluating a model on synthetic data only partial, not proving real-world performance?
+- Retention: does it include active/expired/held/corrected cases?
 
-**Pass privacy không chứng minh utility**, và pass utility không chứng minh privacy.
+**Passing privacy does not prove utility**, and passing utility does not prove privacy.
 
-## 34. Bộ kiểm thử end-to-end Seed data minimization
+## 34. End-to-end test suite for Seed data minimization
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| Unit test một parser | Không cần full DB |
-| Contract test status | Chỉ tạo fields cần cho status |
-| AuthZ test có một tenant | Reviewer yêu cầu thêm cross-tenant case |
-| A/B cùng local orderRef | API/SQL chỉ trả đúng tenant |
-| Actor A đọc order B | DENY |
-| Role đã revoke đọc lại resource | DENY |
-| Bulk export từ view-only role | DENY nếu không được phê duyệt |
-| Production clone được đề xuất cho local | DENY/review synthetic alternative |
-| SourceDataUsed=false nhưng generator query production | Finding và stop job |
-| Fixture không có owner/purpose | REJECT |
-| File YAML ghi Synthetic/Public nhưng chứa raw phone | Quarantine/review |
-| Factory sinh số điện thoại có thể liên hệ | No-live-contact guard và scanner |
-| Email fixture trỏ domain ngoài sandbox | Chặn outbound/test sink |
-| Seed có production API key | Secret scan fail |
-| Default admin credential trong test SQL | Policy fail |
-| Seed profile bị bật trong production deploy | Deployment guard DENY |
-| Test DB URL trỏ production host | Trusted DB identity preflight DENY |
-| Test dùng DBA credential | Least-privilege policy DENY |
-| Fixture row budget vượt giới hạn | Reject hoặc approved performance exception |
-| Random generator lặp seed | Deterministic output trong scope |
-| Clock không cố định gây flaky test | Use injected Clock/scenario time |
-| Parallel jobs dùng cùng namespace | Detect collision/isolate |
-| Seed chạy lại với same PK | Đúng idempotency semantics |
-| ON CONFLICT DO NOTHING che sai giá trị | Post-insert assertion fail |
+| Unit test for a parser | No full DB required |
+| Status contract test | Populate only fields needed for status |
+| AuthZ test has one tenant | Reviewer requires adding a cross-tenant case |
+| A/B share same local orderRef | API/SQL returns only the right tenant |
+| Actor A reads order B | DENY |
+| Revoked role re-reads resource | DENY |
+| Bulk export from view-only role | DENY unless approved |
+| Production clone proposed for local | DENY/review synthetic alternative |
+| `sourceDataUsed=false` yet generator queries production | Finding and stop job |
+| Fixture lacks owner/purpose | REJECT |
+| YAML file states Synthetic/Public yet holds raw phone | Quarantine/review |
+| Factory generates reachable phone number | No-live-contact guard and scanner |
+| Email fixture targets external non-sandbox domain | Block outbound/test sink |
+| Seed contains production API key | Secret scan fails |
+| Default admin credential in test SQL | Policy fails |
+| Seed profile enabled in production deploy | Deployment guard DENY |
+| Test DB URL points to production host | Trusted DB identity preflight DENY |
+| Test uses DBA credential | Least-privilege policy DENY |
+| Fixture row budget exceeded | Reject or approved performance exception |
+| Random generator reuses seed | Deterministic output within scope |
+| Non-fixed clock causes flaky test | Use injected Clock/scenario time |
+| Parallel jobs use same namespace | Detect collision/isolate |
+| Seed re-runs with same PK | Proper idempotency semantics |
+| `ON CONFLICT DO NOTHING` hides wrong values | Post-insert assertion fails |
 | Cross-tenant FK shipment→order | DB constraint/test DENY |
-| Negative fixture có invalid FK | Test mong expected rejection |
-| Status DELIVERED trước ASSIGNED | Workflow validation test fail |
-| JSON payload có field cấm | Serializer/schema test fail |
-| ORM auto-load CustomerEntity | Overfetch/field contract test fail |
-| Event emitted từ test chứa raw contact | Broker payload scan fail |
-| Traces/logs in entire entity | Telemetry guardrail fail |
-| Message key chứa email giả dạng thật | Review key/header minimization fail |
-| Test Kafka retry tạo duplicate SMS | No-live-side-effect + idempotency pass |
-| DLQ lưu raw exception lâu | Lifecycle/security finding |
-| Browser screenshot có tài khoản thật | Block artifact/purge under policy |
-| PDF đã che ảnh nhưng còn text layer | File bytes/metadata test fail |
-| OCR sample chứa raw identity document | Quarantine |
-| ZIP fixture chứa traversal path | Safe extractor validation fail |
-| Free text chứa unicode/long length | Validation test theo expected outcome |
+| Negative fixture has invalid FK | Test expects rejection |
+| Status DELIVERED before ASSIGNED | Workflow validation test fails |
+| JSON payload has forbidden field | Serializer/schema test fails |
+| ORM auto-loads CustomerEntity | Overfetch/field contract test fails |
+| Emitted test event contains raw contact | Broker payload scan fails |
+| Traces/logs print entire entity | Telemetry guardrail fails |
+| Message key holds realistic fake email | Key/header minimization review fails |
+| Test Kafka retry triggers duplicate SMS | No-live-side-effect + idempotency pass |
+| DLQ retains raw exceptions long-term | Lifecycle/security finding |
+| Browser screenshot shows real account | Block artifact/purge under policy |
+| Visually redacted PDF retains text layer | File bytes/metadata test fails |
+| OCR sample contains raw identity document | Quarantine |
+| ZIP fixture contains traversal path | Safe extractor validation fails |
+| Free text contains Unicode/long length | Validation test per expected outcome |
 | Test fixture accidental SQL injection string | Parameter binding prevents execution |
-| Data migration test cần old schema | Synthetic edge cases, no production dump |
+| Data migration test needs old schema | Synthetic edge cases, no production dump |
 | CI uses real customer snapshots | Exception approval/blocked by default |
-| Source-derived sample còn rare timestamp/linkage | Privacy review fail/transform |
-| Model generator có near-duplicate source | Membership/linkage review trước release |
-| Test cleanup rollback only | External copies still tracked |
-| Test object file vẫn trong bucket | Cleanup PARTIAL |
-| CI artifact upload raw DB dump | Artifact policy fail |
-| Local test DB tồn tại vô chủ | Inventory/expiry review |
-| Hold trên một nguồn ngoại lệ | Không xóa mù; giữ restricted |
-| Restore staging snapshot cũ | Reapply current access/deletion policy |
-| Materialized index còn dữ liệu | Per-target disposal |
-| Test account còn quyền cloud sau teardown | IAM cleanup fail |
-| Email/SMS mock bị cấu hình live endpoint | Egress test DENY |
-| Test version thêm sensitive field | Manifest/schema review required |
-| QA fixture được share cho public demo | Recipient-specific approval required |
-| Perf dataset nhiều rows nhưng quá đơn giản | Workload utility test fail |
-| AI test prompt đưa real document sang vendor | Block external egress without approval |
-| Security audit dùng sampled traces | Không coi audit completeness VERIFIED |
-| External provider chỉ ACK deletion | PENDING_EXTERNAL_VERIFICATION |
-| Test report đã pass nhưng cleanup chưa verify | Overall PARTIAL |
-| Reader không có permission raw DB | Direct SELECT deny |
-| Seed cleanup nhằm xóa hàng của test khác | Ownership check DENY |
-| Production-like data trong test credentials | Verify secret scope/environment |
-| New module test khi source classification đổi | Trigger review/fixtures update |
+| Source-derived sample keeps rare timestamp/linkage | Privacy review fails/transform |
+| Model generator yields near-duplicate of source | Membership/linkage review before release |
+| Test cleanup uses rollback only | External copies remain tracked |
+| Test object file remains in bucket | Cleanup PARTIAL |
+| CI artifact uploads raw DB dump | Artifact policy fails |
+| Local test DB exists unowned | Inventory/expiry review |
+| Hold on an exception source | Do not delete blindly; keep restricted |
+| Restore old staging snapshot | Reapply current access/deletion policy |
+| Materialized index retains data | Per-target disposal |
+| Test account keeps cloud permissions post-teardown | IAM cleanup fails |
+| Email/SMS mock configured with live endpoint | Egress test DENY |
+| Test version adds sensitive field | Manifest/schema review required |
+| QA fixture shared for public demo | Recipient-specific approval required |
+| Perf dataset has many rows but is overly simple | Workload utility test fails |
+| AI test prompt sends real doc to vendor | Block external egress without approval |
+| Security audit uses sampled traces | Do not mark audit completeness VERIFIED |
+| External provider only ACKs deletion | PENDING_EXTERNAL_VERIFICATION |
+| Test report passed yet cleanup unverified | Overall PARTIAL |
+| Reader lacks raw DB permission | Direct SELECT deny |
+| Seed cleanup tries deleting another test's rows | Ownership check DENY |
+| Production-like data in test credentials | Verify secret scope/environment |
+| New module test when source classification changes | Trigger review/fixture updates |
 
 ### 34.1. Given–When–Then
 
 ~~~text
 Given:
-  - CI suite cần kiểm thử endpoint trạng thái đơn
-  - có hai synthetic tenants với orderRef=001
+  - CI suite needs to test the order status endpoint
+  - two synthetic tenants exist with orderRef=001
 When:
-  - test phát request dưới actor tenant A
+  - test sends a request as tenant A actor
 Then:
-  - API chỉ trả order của A và fields status cần thiết
-  - truy vấn B bị deny
-  - không cần phone/address/customer notes thật
+  - API returns only A's order and required status fields
+  - querying B is denied
+  - no real phone/address/customer notes needed
 
 Given:
-  - developer chạy seed script hai lần
-  - database chỉ có dữ liệu synthetic thuộc suite
+  - developer runs seed script twice
+  - database only has synthetic data belonging to the suite
 When:
-  - lần thứ hai hoàn tất
+  - second run completes
 Then:
-  - không tạo duplicate không mong đợi
-  - expected values/constraints vẫn đúng
-  - không có email/SMS/payment side effects
+  - no unexpected duplicates created
+  - expected values/constraints remain accurate
+  - zero email/SMS/payment side effects
 
 Given:
-  - một CI worker trỏ nhầm production DB
-  - profile synthetic-test được bật
+  - a CI worker accidentally points to the production DB
+  - synthetic-test profile is enabled
 When:
-  - seed-loader chuẩn bị ghi
+  - seed-loader prepares to write
 Then:
   - DB identity/environment preflight DENY
-  - không truy cập/ghi production
-  - ghi safe metadata finding, không dump DB URL chứa secret
+  - zero production access/writes
+  - log safe metadata finding, do not dump DB URL containing secret
 
 Given:
-  - một lỗi migration cần dữ liệu lịch sử hiếm
-  - production sample không có authorization
+  - a migration bug requires rare historical data
+  - production sample lacks authorization
 When:
-  - fixture designer chọn test data
+  - fixture designer chooses test data
 Then:
-  - tạo synthetic edge case từ bug shape
-  - không copy production record vào repository
-  - nếu synthetic không đủ thì mở exception review riêng
+  - create synthetic edge case from bug shape
+  - do not copy production record into repository
+  - if synthetic is insufficient, open separate exception review
 
 Given:
-  - test đã rollback database transaction
-  - event và file vẫn tồn tại downstream
+  - test rolled back database transaction
+  - event and file still exist downstream
 When:
-  - cleanup workflow chạy
+  - cleanup workflow runs
 Then:
-  - broker/object/index/artifact targets được đối soát
-  - overall không VERIFIED khi còn PENDING
+  - broker/object/index/artifact targets are reconciled
+  - overall is not VERIFIED while PENDING remains
 ~~~
 
-### 34.2. Phân biệt kiểm thử privacy với source scan
+### 34.2. Distinguishing privacy testing from source scanning
 
-Để chứng minh fixture không phát raw PII, cần **no-source/lineage evidence, emitted bytes/logs checks, test outbound guards và đúng data categories**. Một regex zero matches trên tên field không đủ cho free text hoặc PDF có metadata ẩn.
+To prove a fixture emits no raw PII, require **no-source/lineage evidence, emitted bytes/logs checks, outbound guard tests, and accurate data categories**. A zero-match regex on field names is insufficient for free text or PDFs with hidden metadata.
 
-## 35. Case study: Seed tối thiểu cho nền tảng giao vận Spring Boot
+## 35. Case study: Minimal seed for a Spring Boot logistics platform
 
-### 35.1. Bối cảnh
+### 35.1. Context
 
-Một hệ thống có các dịch vụ:
+A system has these services:
 
 ~~~text
 API Gateway
@@ -1643,48 +1642,48 @@ Environments:
   production (NOT for test seed)
 ~~~
 
-Data model chứa **customerRef, recipientName/phone, deliveryAddress, notes, shipment status, evidence PDF, events và access grants**. Nhiều team cần seed:
+The data model contains **customerRef, recipientName/phone, deliveryAddress, notes, shipment status, evidence PDFs, events, and access grants**. Multiple teams need seeds:
 
-- QA: kiểm tra status lookup và tenant isolation.
-- Developer: chạy local web UI với vài đơn.
-- Database engineer: kiểm tra FK, schema migration.
-- Performance engineer: benchmark throughput trên số lượng lớn đơn giả.
-- Security team: test role downgrade, masking, bulk export và deletion.
-- Support: demo case giải quyết tranh chấp với PDF hư cấu.
-- AI team: test OCR/document pipeline bằng tài liệu giả.
+- QA: verify status lookups and tenant isolation.
+- Developer: run local web UI with a few orders.
+- Database engineer: verify FKs and schema migrations.
+- Performance engineer: benchmark throughput on high volumes of fake orders.
+- Security team: test role downgrades, masking, bulk exports, and deletions.
+- Support: demo dispute resolution cases with fictitious PDFs.
+- AI team: test OCR/document pipelines with fake documents.
 
-### 35.2. Tình trạng không tối thiểu ban đầu
+### 35.2. Initial non-minimal state
 
-Một script seed đọc production dump 150.000 orders, thay tên bằng “Test User” nhưng giữ **ngày giờ, zone, delivery notes, payment references, evidence object links**. Nó upload sang staging DB, tạo 150.000 search documents, gửi events qua topic chung và nạp screenshots vào CI artifacts. Một test notification vô tình gọi SMS provider do email/phone trường được giữ có định dạng hợp lệ.
+A seed script reads a production dump of 150,000 orders, replaces names with "Test User" yet keeps **timestamps, zones, delivery notes, payment references, and evidence object links**. It uploads to the staging DB, indexes 150,000 search documents, emits events through a shared topic, and saves screenshots into CI artifacts. A notification test accidentally calls the SMS provider because preserved email/phone fields have valid formats.
 
-Những vấn đề:
+Issues:
 
-1. **Purpose rộng:** đơn giản test status nhưng đưa toàn bộ hồ sơ khách.
-2. **Source không được review:** production data bị copy.
-3. **Linkability:** timestamps/notes/links vẫn nối lại với người thật.
-4. **Excess copy:** DB, search, broker, object store, CI artifacts và backups.
-5. **Overprivileged service:** test dùng credentials có quyền production.
-6. **Live side effects:** notification gửi ra ngoài sandbox.
-7. **No lineage/retention:** không biết khi nào và ở đâu xóa.
-8. **False confidence:** file tên fake-data.sql nên được xem là đã “an toàn”.
+1. **Broad purpose:** simply testing status yet importing entire customer records.
+2. **Unreviewed source:** production data was copied.
+3. **Linkability:** timestamps/notes/links still trace back to real people.
+4. **Excess copies:** DB, search, broker, object store, CI artifacts, and backups.
+5. **Overprivileged service:** tests use credentials with production privileges.
+6. **Live side effects:** notifications leave the sandbox.
+7. **No lineage/retention:** unknown when and where to delete.
+8. **False confidence:** file is named `fake-data.sql` so it is assumed "safe".
 
-### 35.3. Kế hoạch chia seed theo use case
+### 35.3. Plan to split seeds by use case
 
-| Suite | Fixture set | Giới hạn nội dung | Verification |
+| Suite | Fixture set | Content limits | Verification |
 | --- | --- | --- | --- |
-| Local UI | 1 tenant, 5 synthetic orders | Status/zone/labels giả | Không gọi live providers |
-| AuthZ integration | 2 tenants, 2 actors, 2 orders same localRef | Không phone/address | Cross-tenant DENY |
-| Shipment workflow | 1 order, 2 shipments, event versions | Chỉ status/time/ref | Idempotency/state tests |
-| Retention/deletion | 1 active, 1 expired, 1 hold | Synthetic decisionRef | Correct policy transitions |
-| Database migration | V1/V2 schema, vài legacy edge rows | Không production clone | Constraint/transform checks |
-| Document/OCR | 2 fictitious PDF/images | No real EXIF/contact/text layer | Byte/OCR scanner |
+| Local UI | 1 tenant, 5 synthetic orders | Fake status/zone/labels | No live provider calls |
+| AuthZ integration | 2 tenants, 2 actors, 2 orders same `localRef` | No phone/address | Cross-tenant DENY |
+| Shipment workflow | 1 order, 2 shipments, event versions | Only status/time/ref | Idempotency/state tests |
+| Retention/deletion | 1 active, 1 expired, 1 hold | Synthetic `decisionRef` | Correct policy transitions |
+| Database migration | V1/V2 schema, a few legacy edge rows | No production clone | Constraint/transform checks |
+| Document/OCR | 2 fictitious PDFs/images | No real EXIF/contact/text layer | Byte/OCR scanner |
 | Analytics | Aggregate-like synthetic relations | No raw personal data | Query/join correctness |
-| Performance | Generated many rows from modeled distributions | No live identifiers | Throughput and load realism |
+| Performance | Many rows generated from modeled distributions | No live identifiers | Throughput and load realism |
 | AI evaluation | Fictitious docs/prompts/retrieval labels | No real customer chats | Evaluation+provider safety |
 
-Không ép tất cả test dùng một “master seed” lớn. Dùng **factory/schema assets tái sử dụng** nhưng mỗi suite chỉ nạp graph nhỏ tương ứng.
+Do not force every test to use one giant "master seed". Use **reusable factory/schema assets**, yet each suite loads only its matching small graph.
 
-### 35.4. Kiến trúc cải tiến
+### 35.4. Improved architecture
 
 ~~~mermaid
 flowchart TD
@@ -1704,28 +1703,28 @@ flowchart TD
     K --> H
 ~~~
 
-### 35.5. Runbook triển khai
+### 35.5. Implementation runbook
 
-1. Lập **assertion-to-fixture matrix** cho các suites.
-2. Tách approved reference migration khỏi demo/test seed.
-3. Viết minimal factory có namespace, fixed Clock và bounded counts.
-4. Tạo **tenant A/B cùng local IDs** để bắt thiếu row scope.
-5. Tạo FK, state, retries, hold/deletion test cases rõ loại valid/invalid.
-6. Sử dụng test database identity, synthetic broker/object store.
-7. Đặt production-secret/DB connection guardrail tại pipeline và runtime.
-8. Không cho outbound traffic tới live contact/payment/vendor.
-9. Kiểm thử SQL constraints, API authorization, output projection và logging.
-10. Dùng PDF/ảnh được sinh hoàn toàn hư cấu, kiểm tra text layer và metadata.
-11. Tách performance generator, có row/byte/time budget và owner.
-12. Nếu cần production-derived, yêu cầu exception với source minimization.
-13. Ghi manifest, generator/schema version, purpose, label và retention.
-14. Kiểm tra actual events/headers/logs và CI artifacts không chứa raw source.
-15. Sau test, cleanup DB/broker/object/index/CI volumes theo target.
-16. Đối soát expired/held/corrected states và snapshot restore gates.
-17. Không đánh dấu overall VERIFIED nếu external providers hoặc persistent backup còn chưa rõ.
-18. Review fixtures khi schema, classification, purpose hoặc service owner thay đổi.
+1. Build an **assertion-to-fixture matrix** across suites.
+2. Separate approved reference migrations from demo/test seeds.
+3. Write minimal factories with namespaces, fixed Clocks, and bounded counts.
+4. Create **tenant A/B with colliding local IDs** to catch missing row scopes.
+5. Create explicit valid/invalid FK, state, retry, and hold/deletion test cases.
+6. Use test database identities and synthetic brokers/object stores.
+7. Place production-secret/DB connection guardrails in pipelines and runtime.
+8. Block outbound traffic to live contact/payment/vendor endpoints.
+9. Test SQL constraints, API authorization, output projections, and logging.
+10. Use completely fictitious generated PDFs/images, checking text layers and metadata.
+11. Separate performance generators with row/byte/time budgets and owners.
+12. When production-derived data is needed, require exceptions with source minimization.
+13. Record manifests, generator/schema versions, purposes, labels, and retention.
+14. Verify actual events/headers/logs and CI artifacts contain no raw source data.
+15. After tests, clean up DB/broker/object/index/CI volumes per target.
+16. Reconcile expired/held/corrected states and snapshot restore gates.
+17. Do not mark overall `VERIFIED` while external providers or persistent backups remain unclear.
+18. Review fixtures whenever schemas, classifications, purposes, or service owners change.
 
-### 35.6. Kết quả nghiệm thu minh họa
+### 35.6. Illustrative acceptance results
 
 ~~~text
 SOURCE_PROVENANCE:          VERIFIED (source-free generator)
@@ -1742,145 +1741,141 @@ OBJECT_STORE_DERIVATIVES:   PARTIAL
 OVERALL:                    PARTIAL
 ~~~
 
-Đây là **kết quả giả** để minh họa cách kết luận trung thực. Test passed không có nghĩa mọi bản ngoài DB đã xóa.
+This is a **fictitious result** illustrating honest reporting. Tests passing does not mean every copy outside the DB is deleted.
 
-### 35.7. Câu hỏi thực hành
+### 35.7. Practice questions
 
-1. Vì sao một integration test chỉ cần hai tenants chứ không cần 150.000 orders?
-2. Khi nào tăng seed count là hợp lý?
-3. Vì sao đổi tên/phone không đủ để làm sạch production dump?
-4. Tại sao dùng test mail sink và egress deny cần hơn regex phone?
-5. Fixed random seed có mang bảo đảm privacy không?
-6. Mục đích của testRunRef và fixture manifest là gì?
-7. Vì sao ON CONFLICT DO NOTHING cần thêm post-insert assertions?
-8. Transaction rollback có xóa Kafka event và PDF đã upload không?
-9. Cách test cross-tenant khi IDs trùng nhau?
-10. Tại sao tạo invalid fixture ở database chung có thể nguy hiểm?
-11. Khi nào cần synthetic PDF có text layer giả?
-12. Vì sao một script migration production không được tự include demo customers?
-13. Ai có trách nhiệm review production-derived exception?
-14. Khi nào staging sandbox vẫn có rủi ro cao?
-15. Những targets nào thường bị quên khi cleanup test?
-16. Kết quả “cleanup partial” cần được báo cáo ra sao?
+1. Why does an integration test need only two tenants rather than 150,000 orders?
+2. When is increasing seed count justified?
+3. Why is replacing names/phones insufficient to sanitize a production dump?
+4. Why are test mail sinks and egress denies more important than phone regexes?
+5. Does a fixed random seed provide privacy guarantees?
+6. What is the purpose of `testRunRef` and a fixture manifest?
+7. Why does `ON CONFLICT DO NOTHING` require post-insert assertions?
+8. Does transaction rollback delete emitted Kafka events and uploaded PDFs?
+9. How do you test cross-tenant isolation when IDs collide?
+10. Why can creating invalid fixtures in a shared database be dangerous?
+11. When is a synthetic PDF with a fake text layer needed?
+12. Why must a production migration script never automatically include demo customers?
+13. Who is responsible for reviewing a production-derived exception?
+14. When does a staging sandbox still carry high risk?
+15. Which targets are commonly forgotten during test cleanup?
+16. How should a "cleanup partial" result be reported?
 
-## 36. Ứng phó khi phát hiện dữ liệu thật trong seed hoặc môi trường test
+## 36. Responding when real data is found in seeds or test environments
 
-Giả sử phát hiện một fixture .sql/.json chứa production phone/email hoặc một screenshot CI có khách hàng thật. Đây là **vấn đề phạm vi thu thập/chia sẻ và quyền truy cập**, không chỉ là “đổi dữ liệu demo”.
+Suppose a `.sql`/`.json` fixture is found containing production phone/email values, or a CI screenshot shows a real customer. This is a **collection/sharing scope and access control incident**, not merely "swapping demo data".
 
-### 36.1. Quy trình xử lý
+### 36.1. Response process
 
-1. **Xác nhận phát hiện** và phân loại: nguồn, field, file/artifact, environment, sensitivity, thời gian.
-2. **Dừng việc tiếp tục phát tán:** disable seed job, repo access, artifact export hoặc test endpoint có nguy cơ.
-3. **Thu hẹp quyền truy cập** vào các paths có thể chứa raw data; không tự public incident details.
-4. **Bảo toàn bằng chứng theo thẩm quyền**, ưu tiên safe metadata/evidenceRef thay raw attachment.
-5. Inventory các bản sao: repository history, forks, CI logs, runner cache, DB, backup, broker, object store, analytics, SaaS, vendor.
-6. Nếu credential/token thật bị lộ, đánh giá **rotate/revoke** và phạm vi ảnh hưởng theo process.
-7. Phân biệt **có khả năng truy cập** với **đã quan sát truy cập/download**, không tự bịa sự kiện.
-8. Chọn replacement source-free fixture và sửa root cause.
-9. Xử lý xóa/restriction đúng target, retention và hold; không xóa mù forensic evidence.
-10. Với external recipients, ghi **REQUESTED / ACK / APPLIED / VERIFIED** riêng theo bằng chứng.
-11. Chạy negative regression tests ngăn production source hoặc raw log tái xuất.
-12. Đóng incident với **phạm vi đã xác minh, phần chưa rõ và residual risk**, cân nhắc nghĩa vụ thông báo theo policy/law áp dụng.
+1. **Confirm the finding** and classify: source, field, file/artifact, environment, sensitivity, timeframe.
+2. **Halt further spread:** disable risky seed jobs, repo access, artifact exports, or test endpoints.
+3. **Restrict access** to paths potentially containing raw data; do not publicize incident details prematurely.
+4. **Preserve evidence under authority**, preferring safe metadata/`evidenceRef` over raw attachments.
+5. Inventory copies: repository history, forks, CI logs, runner caches, DBs, backups, brokers, object stores, analytics, SaaS, vendors.
+6. If real credentials/tokens were exposed, assess **rotate/revoke** and impact scope per process.
+7. Distinguish **potential access** from **observed access/downloads** without fabricating events.
+8. Select source-free replacement fixtures and fix the root cause.
+9. Handle deletion/restriction per target, retention, and holds; do not blindly erase forensic evidence.
+10. For external recipients, record **REQUESTED / ACK / APPLIED / VERIFIED** separately per evidence.
+11. Run negative regression tests preventing production sources or raw logs from reappearing.
+12. Close the incident with **verified scope, unknowns, and residual risk**, evaluating notification obligations under applicable policy/law.
 
-### 36.2. Git history không sạch chỉ vì sửa HEAD
+### 36.2. Git history is not clean just by fixing HEAD
 
-Xóa dòng chứa dữ liệu thật trong commit mới không tự loại nó khỏi **history, clones, PR snapshots, CI caches và artifacts**. Nếu cần sửa lịch sử hoặc xử lý repository copies, phải có kế hoạch theo ownership và dependency; vẫn xem access/rotation/incident scope, không tuyên bố đã xóa mọi bản vì force-push.
+Deleting lines with real data in a new commit does not remove them from **history, clones, PR snapshots, CI caches, and artifacts**. Rewriting history or handling repository copies requires a plan aligned with ownership and dependencies; still evaluate access/rotation/incident scope, and never claim all copies are deleted merely because of a force-push.
 
-### 36.3. Không tạo thêm bản sao khi điều tra
+### 36.3. Do not create additional copies while investigating
 
-Đưa raw SQL dump vào ticket chung, dán screenshot khách hàng lên chat hoặc gửi file lên online detector sẽ mở rộng recipients. Dùng **safe sample marker, content hash, sourceRef và restricted evidence storage** khi cần; không gửi raw ngoài phạm vi.
+Putting raw SQL dumps in public tickets, pasting customer screenshots into chat, or sending files to online detectors expands recipients. Use **safe sample markers, content hashes, `sourceRef`, and restricted evidence storage** when needed; do not send raw data out of scope.
 
-### 36.4. Kết luận cần giới hạn rõ
+### 36.4. Conclusions must state clear limits
 
-Một DLP scan không tìm thấy số điện thoại sau sửa **không chứng minh mọi snapshot, PDF metadata, free-text identity hay provider logs đều sạch**. Báo cáo xác minh **theo target/method/coverage**, không hứa tuyệt đối.
+A DLP scan finding zero phone numbers after a fix **does not prove all snapshots, PDF metadata, free-text identities, or provider logs are clean**. Report verification **by target/method/coverage**, never making absolute promises.
 
-## 37. Những sai lầm thường gặp
+## 37. Common mistakes
 
-**Sai lầm 1 — “Dev/test không phải xử lý dữ liệu cá nhân.”** Một production clone trong staging vẫn chứa dữ liệu thật và bản sao ngoài purpose.
+**Mistake 1 — "Dev/test is not personal data processing."** A production clone in staging still holds real data and out-of-purpose copies.
 
-**Sai lầm 2 — “Càng nhiều seed càng tốt.”** Dữ liệu thừa tăng chi phí, độ nhiễu, leak surface và cleanup; cần assertion coverage.
+**Mistake 2 — "More seed data is better."** Excess data raises cost, noise, leak surface, and cleanup; aim for assertion coverage.
 
-**Sai lầm 3 — “Chỉ có một tenant vẫn test được authorization.”** Không bắt được cross-tenant predicate thiếu khi dữ liệu quá đơn giản.
+**Mistake 3 — "One tenant is enough to test authorization."** Fails to catch missing cross-tenant predicates when data is overly simple.
 
-**Sai lầm 4 — “Dữ liệu random chắc không trùng thật.”** Email/phone generated có thể thuộc người thật; phải chặn live outbound.
+**Mistake 4 — "Random data surely won't collide with real people."** Generated emails/phones can belong to real individuals; block live outbound.
 
-**Sai lầm 5 — “Seed bằng Faker là tự động ẩn danh.”** Library không chứng minh zero-source, không ngăn live contacts và không review model-trained output.
+**Mistake 5 — "Seeding with Faker is automatically anonymous."** A library does not prove zero-source, block live contacts, or review model-trained outputs.
 
-**Sai lầm 6 — “Đổi phone là đã masking đủ.”** Address, notes, timestamps, OCR và unique combinations còn linkable.
+**Mistake 6 — "Swapping phone numbers is enough masking."** Addresses, notes, timestamps, OCR, and unique combinations remain linkable.
 
-**Sai lầm 7 — “Fixed seed là security control.”** Determinism phục vụ reproducibility, không bảo vệ privacy hay credentials.
+**Mistake 7 — "A fixed seed is a security control."** Determinism serves reproducibility, not privacy or credential protection.
 
-**Sai lầm 8 — “Idempotent nghĩa không có side effects.”** DB upsert có thể kéo theo event, email, webhook hoặc trigger.
+**Mistake 8 — "Idempotent means zero side effects."** A DB upsert can still trigger events, emails, webhooks, or triggers.
 
-**Sai lầm 9 — “Transaction rollback dọn mọi thứ.”** Kafka, object storage, logs, CI artifacts và providers có vòng đời riêng.
+**Mistake 9 — "Transaction rollback cleans up everything."** Kafka, object storage, logs, CI artifacts, and providers have separate lifecycles.
 
-**Sai lầm 10 — “Một profile synthetic-test chặn chạy production.”** Nếu prod được bật profile hoặc credential đủ rộng, guardrail hỏng.
+**Mistake 10 — "A synthetic-test profile blocks running in production."** If prod launches with the profile or broad credentials, the guard fails.
 
-**Sai lầm 11 — “Script mang tên local nên không thể chạy production.”** Runtime paths/config phải enforce.
+**Mistake 11 — "A script named local cannot run in production."** Runtime paths/configs must enforce boundaries.
 
-**Sai lầm 12 — “Permission denied thì dùng DBA credential.”** Hạ least privilege thay vì sửa isolation.
+**Mistake 12 — "Permission denied? Use DBA credentials."** Weakens least privilege instead of fixing isolation.
 
-**Sai lầm 13 — “ON CONFLICT DO NOTHING luôn đúng.”** Có thể che fixture drift, khiến test PASS giả.
+**Mistake 13 — "ON CONFLICT DO NOTHING is always right."** Can hide fixture drift, causing false-positive test passes.
 
-**Sai lầm 14 — “Chỉ cần cleanup DB.”** Test data có thể còn trong DLQ/search/index/PDF/backups.
+**Mistake 14 — "Only the DB needs cleanup."** Test data can linger in DLQs/search/indexes/PDFs/backups.
 
-**Sai lầm 15 — “Synthetic data tự Public.”** Internal metadata, fake credentials và model-learned outputs có rủi ro riêng.
+**Mistake 15 — "Synthetic data is automatically Public."** Internal metadata, fake credentials, and model-learned outputs carry their own risks.
 
-**Sai lầm 16 — “Một ảnh PDF nhìn đã che là sạch.”** Text layer, EXIF và embedded files có thể giữ nội dung cũ.
+**Mistake 16 — "A PDF that looks blacked out is clean."** Text layers, EXIF, and embedded files can retain original content.
 
-**Sai lầm 17 — “Production snapshot là golden fixture tốt nhất.”** Nguồn thật cần permission, minimization và lifecycle.
+**Mistake 17 — "A production snapshot is the best golden fixture."** Real sources require permission, minimization, and lifecycle controls.
 
-**Sai lầm 18 — “Giữ seed mọi sprint phòng khi cần.”** Retention phải có owner/purpose và cleanup.
+**Mistake 18 — "Keep seeds across every sprint just in case."** Retention needs owners/purposes and cleanup.
 
-**Sai lầm 19 — “100% pass security tests = mọi quyền production an toàn.”** Coverage giả không phản ánh đầy đủ privileged/external paths.
+**Mistake 19 — "100% pass on security tests = all production permissions are safe."** Mocked coverage does not reflect every privileged/external path.
 
-**Sai lầm 20 — “Đã xóa file khỏi Git là incident kết thúc.”** History, caches, tokens và external copies còn phải đối soát.
+**Mistake 20 — "Deleting the file from Git ends the incident."** History, caches, tokens, and external copies still need reconciliation.
 
-## 38. Checklist Seed data minimization trước production/CI
+## 38. Pre-production/CI seed data minimization checklist
 
-- **Purpose:** Mỗi fixture có lý do và assertions được mô tả.
-- **Ownership:** Có test owner/data owner khi dùng source ngoài synthetic.
-- **Source necessity:** Ưu tiên zero-production-source generation.
-- **Classification:** Data categories/labels dựa nội dung, không filename.
-- **Rows:** Row count theo suite, tránh full dump.
-- **Columns:** Chỉ fields cần, không auto-copy entity.
-- **Precision:** Thời gian, địa điểm, IDs ở mức đủ dùng.
-- **Relations:** PK/FK, composite tenant scope và state transitions đúng.
+- **Purpose:** Every fixture has documented rationale and assertions.
+- **Ownership:** Has a test owner/data owner when using non-synthetic sources.
+- **Source necessity:** Prefer zero-production-source generation.
+- **Classification:** Data categories/labels based on content, not filename.
+- **Rows:** Row counts scoped per suite, avoiding full dumps.
+- **Columns:** Only needed fields, no auto-copying entities.
+- **Precision:** Time, location, and IDs at minimal sufficient granularity.
+- **Relations:** Valid PK/FK, composite tenant scopes, and state transitions.
 - **Negative tests:** Cross-tenant, revoked, bulk, malformed, invalid cases.
-- **Synthetic identities:** Namespace SYN, safe references, no real contacts.
-- **Credentials:** Không hardcode production password/token/key.
-- **Outbound:** Mail/SMS/payment/webhook dùng mocks/sandbox.
-- **Determinism:** Fixed Clock/seed theo use case, không dùng seed làm secret.
-- **Idempotency:** Re-run không phá expected state.
-- **Parallel isolation:** Per-job DB/schema/namespace theo risk.
-- **Migration separation:** Reference production khác demo/test seed.
-- **Runtime guard:** Chặn activation trong production bằng deployment/DB IAM.
-- **DB privileges:** No unnecessary admin connection.
-- **Testcontainers:** Ephemeral volumes/logs/ports có cleanup.
-- **Structured files:** PDF/image/OCR metadata/text layer được review.
-- **AI:** Test prompts/docs giả; provider egress/purpose được duyệt.
-- **Events:** Không phát full entity vào shared topics, hạn headers/keys.
-- **Logging:** Không dump raw SQL bind/DTO/request/trace baggage.
-- **DLP:** Scanners bổ sung, không thay source selection.
-- **Production exception:** Cần owner approval, minimization và privacy review.
-- **Volume suites:** Performance workloads có budget riêng.
-- **Cleanup:** Scoped DB delete + broker/object/index/CI artifact disposal.
-- **Retention:** Policy, expiry, owner và backup/restore reconciliation.
-- **Hold:** Không xóa mù evidence được phép giữ.
-- **Review on change:** Schema/classification/recipient/consumer thay đổi.
-- **Verification:** Actual behavior/output, không chỉ config/YAML.
+- **Synthetic identities:** `SYN` namespace, safe references, no real contacts.
+- **Credentials:** No hardcoded production passwords/tokens/keys.
+- **Outbound:** Mail/SMS/payment/webhooks use mocks/sandboxes.
+- **Determinism:** Fixed Clock/seed per use case, never using seeds as secrets.
+- **Idempotency:** Re-runs do not corrupt expected state.
+- **Parallel isolation:** Per-job DB/schema/namespace per risk.
+- **Migration separation:** Production reference data separated from demo/test seeds.
+- **Runtime guard:** Block activation in production via deployment/DB IAM.
+- **DB privileges:** No unnecessary admin connections.
+- **Testcontainers:** Ephemeral volumes/logs/ports have cleanup.
+- **Structured files:** PDF/image/OCR metadata/text layers reviewed.
+- **AI:** Fake test prompts/docs; provider egress/purpose approved.
+- **Events:** Do not emit full entities to shared topics, restrict headers/keys.
+- **Logging:** Do not dump raw SQL binds/DTOs/requests/trace baggage.
+- **DLP:** Supplementary scanners, not a substitute for source selection.
+- **Production exception:** Requires owner approval, minimization, and privacy review.
+- **Volume suites:** Performance workloads have dedicated budgets.
+- **Cleanup:** Scoped DB deletes + broker/object/index/CI artifact disposal.
+- **Retention:** Policy, expiry, owner, and backup/restore reconciliation.
+- **Hold:** Do not blindly delete legally held evidence.
+- **Review on change:** When schema/classification/recipient/consumer changes.
+- **Verification:** Actual behavior/output, not only config/YAML.
 - **Evidence:** Metadata-only, per-target PASS/PARTIAL/UNKNOWN.
-- **No unsafe fallback:** Không tự mở network/admin grants khi test fail.
-- **Closure:** Không đánh dấu verified khi copies/provider còn pending.
+- **No unsafe fallback:** Never open network/admin grants when tests fail.
+- **Closure:** Do not mark verified while copies/providers remain pending.
 
-## 39. Tổng kết
+## 39. Summary
 
-**Seed data minimization** giúp phát triển và kiểm thử trên **bộ dữ liệu nhỏ nhất đủ chứng minh hành vi**, thay vì tạo những bản sao production không cần thiết. Nó không chỉ là giảm row count: còn phải giảm **nguồn dữ liệu thật được đọc, số fields, độ chi tiết, số tenants/relationships, bản sao downstream, số người nhận và thời gian lưu**. Một fixture nhỏ nhưng có đầy đủ trường hợp âm tính về phân quyền, FK, retention và lỗi dữ liệu thường có giá trị hơn một production dump lớn.
+**Seed data minimization** enables developing and testing on the **smallest dataset sufficient to prove behavior**, instead of creating unnecessary production copies. It is not merely lowering row counts: it also reduces **real data sources read, fields, precision, tenants/relationships, downstream copies, recipients, and retention periods**. A small fixture with thorough negative cases for authorization, FKs, retention, and malformed data is typically far more valuable than a giant production dump.
 
-Quy trình nên là **viết assertions và data contract → ưu tiên nguồn synthetic/rules → tạo graph fixture giới hạn → chặn live contacts/credentials và production DB access → sinh dữ liệu deterministic, idempotent và cô lập → chạy kiểm thử đúng tenant/role/schema → kiểm soát outbox/event/log/object/CI artifacts → cleanup theo quyền sở hữu và retention → xác minh từng target và ghi lại hạn chế**.
+The workflow should be: **write assertions and data contracts → prefer synthetic/rule-based sources → build a bounded fixture graph → block live contacts/credentials and production DB access → generate deterministic, idempotent, isolated data → execute tests with accurate tenants/roles/schemas → control outbox/event/log/object/CI artifacts → clean up by ownership and retention → verify per target and document limitations**.
 
-Bộ seed được xem là thiết kế tốt khi **đủ bao phủ use case, không mở thêm đường rò dữ liệu thật, không có side effects ngoài sandbox, có thể tái lập và được dọn theo vòng đời có bằng chứng**. Nếu một phần source, provider copy, backup hoặc artifact chưa được kiểm chứng, kết luận phải giữ **PENDING, PARTIAL hoặc UNKNOWN** thay vì hứa dữ liệu đã an toàn hay đã xóa ở mọi nơi.
-
-
-
-
+A seed suite is well-designed when it **covers the use case sufficiently, opens no new real-data leak paths, produces zero side effects outside the sandbox, is reproducible, and is disposed of across its lifecycle with evidence**. If any source, provider copy, backup, or artifact remains unverified, conclusions must remain **PENDING, PARTIAL, or UNKNOWN** instead of promising data is safe or deleted everywhere.

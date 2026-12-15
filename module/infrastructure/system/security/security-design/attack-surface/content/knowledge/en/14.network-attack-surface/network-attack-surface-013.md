@@ -1,168 +1,168 @@
-# Network policy
+# Network Policy
 
-Network policy (chính sách kiểm soát lưu lượng mạng) là tập hợp quy tắc xác định nguồn nào được phép kết nối tới đích nào, theo hướng nào, qua giao thức và cổng nào, trong điều kiện nào. Policy có thể được thực thi tại firewall, cloud security group, network ACL, host, container platform, Kubernetes hoặc service mesh. Mục tiêu là giới hạn đường truyền cần thiết giữa người dùng, workload, dịch vụ và vùng mạng, đồng thời giảm khả năng truy cập ngoài dự kiến khi một thành phần bị xâm nhập.
+A network policy is a set of rules defining which sources are permitted to connect to which destinations, in which direction, over which protocols and ports, and under what conditions. Policies can be enforced at firewalls, cloud security groups, network ACLs, hosts, container platforms, Kubernetes, or service meshes. The goal is to constrain connectivity to necessary paths among users, workloads, services, and network zones while minimizing unintended access if a component is compromised.
 
-Trong network attack surface, network policy giúp chuyển sơ đồ kết nối thành các kiểm soát có thể triển khai, kiểm tra và giám sát. Nếu không có policy rõ ràng, các subnet hoặc workload thường có thể kết nối rộng hơn nhu cầu. Khi đó, một điểm yếu ở ứng dụng public có thể tạo đường tới database, cache, management endpoint hoặc dịch vụ nội bộ khác.
+In the network attack surface, network policies translate connectivity diagrams into controls that can be deployed, verified, and monitored. Without explicit policies, subnets or workloads often connect far more broadly than required. A flaw in a public application can then open a path to databases, caches, management endpoints, or other internal services.
 
-Network policy không thay thế xác thực và phân quyền ở ứng dụng. Policy mạng quyết định kết nối có thể đi qua hay không; service identity xác định workload nào đang gọi; authorization quyết định caller được làm gì. Ba lớp này cần phối hợp để giảm rủi ro di chuyển ngang và truy cập dữ liệu ngoài phạm vi.
+Network policies do not replace application authentication and authorization. Network policy governs whether a connection can traverse the network; service identity determines which workload is calling; authorization determines what the caller may do. All three layers must work together to limit lateral movement and out-of-scope data access.
 
-## 1. Mục tiêu và phạm vi của network policy
+## 1. Objectives and scope of network policies
 
-Một policy tốt trả lời các câu hỏi:
+A sound policy answers:
 
-- Nguồn nào cần kết nối?
-- Đích nào cần nhận kết nối?
-- Kết nối theo hướng ingress hay egress?
-- Giao thức và port nào được yêu cầu?
-- Kết nối phục vụ chức năng nghiệp vụ hoặc vận hành nào?
-- Caller được xác định bằng IP, subnet, workload identity, namespace, service account hay thuộc tính khác?
-- Policy được thực thi ở lớp nào và có thể bị bypass qua đường nào?
-- Ai sở hữu rule, ai phê duyệt và khi nào cần rà soát lại?
+- Which sources need to connect?
+- Which destinations need to accept connections?
+- Is traffic flowing as ingress or egress?
+- Which protocols and ports are required?
+- Which business or operational function does the connection serve?
+- Are callers identified by IP, subnet, workload identity, namespace, service account, or other attributes?
+- At which layer is the policy enforced, and through which paths could it be bypassed?
+- Who owns the rule, who approves it, and when must it be reviewed?
 
-Network policy có thể áp dụng cho nhiều phạm vi:
+Network policies apply across multiple scopes:
 
-| Phạm vi | Ví dụ | Mục đích |
+| Scope | Examples | Purpose |
 |---|---|---|
-| Network zone | User, application, database, management subnet | Phân tách vùng theo mức độ tin cậy |
-| Host | Firewall trên máy chủ hoặc VM | Giới hạn kết nối tới tiến trình trên host |
-| Cloud resource | Security group, network ACL, firewall policy | Kiểm soát lưu lượng giữa resource và subnet |
-| Container | Network policy của nền tảng container | Giới hạn traffic giữa container hoặc pod |
-| Kubernetes workload | NetworkPolicy theo pod và namespace | Kiểm soát east-west và north-south traffic trong cluster |
-| Service mesh | Authorization và traffic policy giữa service | Kiểm soát ở tầng service/application protocol |
+| Network zone | User, application, database, management subnets | Isolate zones by trust level |
+| Host | Firewalls on servers or VMs | Restrict connections to processes on the host |
+| Cloud resource | Security groups, network ACLs, firewall policies | Control traffic across resources and subnets |
+| Container | Container platform network policies | Restrict traffic between containers or pods |
+| Kubernetes workload | NetworkPolicies by pod and namespace | Control east-west and north-south cluster traffic |
+| Service mesh | Inter-service authorization and traffic policies | Enforce controls at service/application protocol layers |
 
-Cần ghi rõ policy nào đang là nguồn thực thi chính. Một rule trong tài liệu hoặc manifest chưa chắc đã có hiệu lực nếu controller, CNI, firewall hoặc route không áp dụng nó.
+Clearly document which policy acts as the primary enforcement source. A rule in documentation or a manifest has no real effect unless the controller, CNI, firewall, or router actually enforces it.
 
-## 2. Mô hình luồng và ranh giới tin cậy
+## 2. Flow modeling and trust boundaries
 
-Trước khi viết rule, hãy lập bản đồ luồng dữ liệu và kết nối. Phân vùng theo vai trò và mức độ nhạy cảm giúp xác định nơi cần đặt ranh giới.
+Before writing rules, map data and connectivity flows. Segmenting by role and sensitivity clarifies where boundaries belong.
 
-Ví dụ các vùng thường gặp:
+Common zones:
 
-- **Internet/edge:** người dùng, đối tác và lưu lượng từ mạng công cộng.
-- **DMZ/ingress:** CDN, WAF, reverse proxy, ingress gateway và load balancer.
-- **Application:** frontend, API và workload xử lý nghiệp vụ.
-- **Data:** database, cache, search và object storage endpoint.
-- **Management:** SSH/RDP, control plane, deployment agent và giao diện quản trị.
-- **Observability:** metrics, logging, tracing và monitoring collector.
-- **Shared services:** DNS, identity provider, time service, message broker và secrets service.
+- **Internet/edge:** users, partners, and public network traffic.
+- **DMZ/ingress:** CDNs, WAFs, reverse proxies, ingress gateways, and load balancers.
+- **Application:** frontends, APIs, and business-logic workloads.
+- **Data:** databases, caches, search, and object storage endpoints.
+- **Management:** SSH/RDP, control planes, deployment agents, and admin interfaces.
+- **Observability:** metrics, logging, tracing, and monitoring collectors.
+- **Shared services:** DNS, identity providers, time services, message brokers, and secrets services.
 
-Một luồng cần mô tả nguồn, đích, hướng, giao thức, port, danh tính, dữ liệu và mục đích. Ví dụ: API workload trong application zone cần kết nối TCP tới database service trên port database; database không cần nhận kết nối trực tiếp từ user subnet hoặc Internet.
+Each flow must specify source, destination, direction, protocol, port, identity, data, and purpose. For instance, an API workload in the application zone connects over TCP to the database service on the database port; the database has no reason to accept direct connections from user subnets or the Internet.
 
-Không nên chỉ chia mạng theo vị trí vật lý hoặc CIDR. Các workload cùng subnet có thể có mức tin cậy khác nhau. Ngược lại, các dịch vụ ở subnet khác nhau có thể cần trao đổi nếu có danh tính và policy rõ ràng. Phân vùng nên dựa trên chức năng, dữ liệu, mức đặc quyền và đường tấn công.
+Avoid segmenting solely by physical location or CIDR. Workloads sharing a subnet can hold different trust levels. Conversely, services in different subnets may legitimately communicate when governed by explicit identities and policies. Segment around function, data, privilege levels, and attack paths.
 
-## 3. Ingress và egress policy
+## 3. Ingress and egress policies
 
-Network policy thường kiểm soát hai hướng:
+Network policies typically govern two directions:
 
-- **Ingress:** lưu lượng đi vào workload, host, subnet hoặc service.
-- **Egress:** lưu lượng đi ra từ workload tới đích khác.
+- **Ingress:** traffic entering a workload, host, subnet, or service.
+- **Egress:** traffic leaving a workload toward another destination.
 
-Kiểm soát ingress giúp giới hạn ai có thể gọi dịch vụ. Kiểm soát egress giúp ngăn workload kết nối tùy ý tới Internet, mạng nội bộ hoặc dịch vụ nhạy cảm.
+Ingress controls limit who can reach a service. Egress controls stop workloads from making arbitrary connections to the Internet, internal networks, or sensitive services.
 
-Ví dụ:
+Examples:
 
-| Workload | Ingress cần thiết | Egress cần thiết |
+| Workload | Required ingress | Required egress |
 |---|---|---|
-| Web frontend | Từ ingress/load balancer | API, DNS, dịch vụ cần thiết |
-| API service | Từ frontend hoặc API gateway | Database, identity provider, message broker |
-| Database | Từ các API workload được duyệt | Backup, monitoring hoặc replication |
-| Monitoring agent | Từ collector hoặc control plane theo thiết kế | Monitoring backend |
-| Management service | Từ admin network hoặc bastion | Identity, logging và control plane cần thiết |
+| Web frontend | From ingress/load balancer | APIs, DNS, required services |
+| API service | From frontend or API gateway | Databases, identity providers, message brokers |
+| Database | From approved API workloads | Backup, monitoring, or replication |
+| Monitoring agent | From collectors or control plane per design | Monitoring backend |
+| Management service | From admin network or bastion | Required identity, logging, and control planes |
 
-Không nên chỉ tập trung ingress. Một workload bị xâm nhập có thể dùng egress để tải công cụ, gửi dữ liệu ra ngoài hoặc dò tìm dịch vụ khác. Egress allowlist giúp hạn chế đường đi và tạo tín hiệu phát hiện bất thường.
+Never focus solely on ingress. A compromised workload can use egress to fetch tools, exfiltrate data, or probe sibling services. Egress allowlists constrain outbound paths and generate clear anomaly signals.
 
-Cần xác định cả traffic khởi tạo từ workload lẫn traffic phản hồi. Với firewall stateful, traffic trả lời của một kết nối đã được thiết lập thường được theo dõi tự động. Với ACL hoặc firewall stateless, cần quy định cả hai chiều và dải port tạm thời theo cơ chế nền tảng.
+Account for both connection initiation and return traffic. Stateful firewalls normally track and permit return traffic for established sessions automatically. Stateless ACLs or firewalls require explicit rules for both directions and ephemeral port ranges per platform mechanics.
 
-## 4. Default deny và allowlist
+## 4. Default deny and allowlists
 
-Default deny nghĩa là từ chối lưu lượng nếu không có rule cho phép rõ ràng. Cách tiếp cận này giúp policy dễ giải thích và giảm nguy cơ một dịch vụ mới tự động được mở cho toàn mạng.
+Default deny drops traffic lacking an explicit permit rule. This approach makes policies easier to reason about and prevents newly deployed services from automatically inheriting broad network access.
 
-Quy trình thiết kế:
+Design workflow:
 
-1. Xác định các luồng hợp lệ từ ứng dụng, dependency và vận hành.
-2. Ghi lại source, destination, protocol, port, direction và owner.
-3. Bắt đầu với policy từ chối mặc định trong phạm vi phù hợp.
-4. Thêm các rule allow tối thiểu cho luồng đã xác nhận.
-5. Kiểm tra DNS, health check, monitoring, backup và các dependency nền tảng.
-6. Thử nghiệm từ nguồn được phép và không được phép.
-7. Theo dõi log deny để phát hiện dependency bị bỏ sót.
-8. Rà soát và loại bỏ rule tạm thời hoặc không còn sử dụng.
+1. Identify legitimate flows from applications, dependencies, and operations.
+2. Record source, destination, protocol, port, direction, and owner.
+3. Start with default-deny policies at the appropriate scope.
+4. Add minimal allow rules for verified flows.
+5. Account for DNS, health checks, monitoring, backups, and foundational dependencies.
+6. Test from both permitted and unauthorized sources.
+7. Monitor deny logs to catch overlooked dependencies.
+8. Review and remove temporary or obsolete rules.
 
-Default deny cần triển khai theo từng vùng hoặc workload với kế hoạch chuyển đổi. Áp dụng đột ngột ở phạm vi lớn có thể làm gián đoạn DNS, identity, monitoring, backup hoặc các luồng vận hành quan trọng. Nên thu thập flow evidence, thử nghiệm ở staging và triển khai theo từng bước có rollback.
+Roll out default deny incrementally by zone or workload with a transition plan. Applying it abruptly at wide scale can break DNS, identity, monitoring, backups, or critical operations. Gather flow evidence, test in staging, and deploy in stages with rollback readiness.
 
-Allowlist cần cụ thể. Rule “mọi nguồn trong private CIDR tới mọi port” thường quá rộng. Nếu không thể dùng identity-based selector, hãy giới hạn subnet, security group, interface, protocol và port theo nhu cầu đã xác minh.
+Allowlists must be granular. Rules allowing "any source in private CIDR to any port" are overly broad. When identity-based selectors are unavailable, scope tightly by subnet, security group, interface, protocol, and port based on verified need.
 
-## 5. Thành phần của một network rule
+## 5. Components of a network rule
 
-Một rule dễ quản trị cần có đủ thông tin để hiểu vì sao nó tồn tại và cách kiểm tra.
+Maintainable rules carry enough metadata to explain why they exist and how to verify them.
 
-| Trường | Mô tả |
+| Field | Description |
 |---|---|
-| Rule ID | Định danh duy nhất |
-| Direction | Ingress hoặc egress |
-| Source | IP, CIDR, subnet, security group, namespace, pod hoặc service identity |
-| Destination | Resource, workload, subnet hoặc service đích |
-| Protocol | TCP, UDP, ICMP hoặc giao thức được hỗ trợ |
-| Port | Port đơn, dải port hoặc tập port cần thiết |
-| Action | Allow, deny hoặc hành vi theo thứ tự ưu tiên của nền tảng |
-| Environment | Production, staging, development hoặc sandbox |
-| Purpose | Luồng nghiệp vụ hoặc vận hành được phục vụ |
-| Owner | Nhóm chịu trách nhiệm |
-| Approver | Người hoặc vai trò phê duyệt |
-| Expiration | Thời điểm hết hạn đối với ngoại lệ tạm thời |
-| Evidence | Ticket, flow log, sơ đồ hoặc tài liệu hỗ trợ |
-| Review date | Ngày rà soát gần nhất |
+| Rule ID | Unique identifier |
+| Direction | Ingress or egress |
+| Source | IP, CIDR, subnet, security group, namespace, pod, or service identity |
+| Destination | Target resource, workload, subnet, or service |
+| Protocol | TCP, UDP, ICMP, or supported protocol |
+| Port | Single port, port range, or required port set |
+| Action | Allow, deny, or behavior per platform evaluation order |
+| Environment | Production, staging, development, or sandbox |
+| Purpose | Business or operational flow served |
+| Owner | Accountable team |
+| Approver | Approving person or role |
+| Expiration | Expiration timestamp for temporary exceptions |
+| Evidence | Ticket, flow log, diagram, or supporting docs |
+| Review date | Most recent review date |
 
-Không phải nền tảng nào cũng dùng cùng mô hình ưu tiên rule. Một số firewall xử lý theo thứ tự, một số dùng tập rule hợp nhất, một số có allow/deny riêng và một số policy được cộng dồn. Cần hiểu chính xác semantics của lớp thực thi trước khi kết luận một rule allow hoặc deny sẽ thắng rule khác.
+Not all platforms evaluate rule precedence identically. Some firewalls evaluate sequentially (first-match or policy objects), cloud security groups often aggregate permissive rules on a resource, network ACLs evaluate ordered stateless rules, and some policies are additive. Confirm the exact semantics of the enforcement engine before concluding whether an allow or deny rule takes effect.
 
-## 6. Stateful và stateless filtering
+## 6. Stateful and stateless filtering
 
-Stateful firewall theo dõi trạng thái kết nối và có thể tự cho phép traffic phản hồi thuộc một kết nối đã được thiết lập. Stateless filtering đánh giá từng packet theo rule mà không duy trì đầy đủ trạng thái phiên.
+Stateful firewalls track connection state and can automatically permit return packets belonging to an established session. Stateless filtering evaluates every packet independently against rules without maintaining full session state.
 
-| Đặc điểm | Stateful | Stateless |
+| Characteristic | Stateful | Stateless |
 |---|---|---|
-| Theo dõi kết nối | Có bảng trạng thái hoặc cơ chế tương đương | Không dựa vào trạng thái kết nối |
-| Traffic phản hồi | Thường được cho phép theo phiên đã mở | Cần rule phù hợp cho chiều phản hồi |
-| Quản lý rule | Có thể đơn giản hơn cho luồng hai chiều | Cần xem cả hai chiều và port tạm thời |
-| Tài nguyên | Có chi phí lưu trạng thái kết nối | Ít phụ thuộc trạng thái phiên |
-| Rủi ro cấu hình | Session timeout và state handling | Thiếu rule phản hồi hoặc mở dải port quá rộng |
+| Connection tracking | Maintains state tables or equivalents | Does not track session state |
+| Return traffic | Normally permitted for open sessions | Requires explicit rules for return direction |
+| Rule management | Simpler for bidirectional flows | Must define both directions and ephemeral ports |
+| Resources | Incurs state-table memory/CPU overhead | Less session-state dependency |
+| Config risks | Session timeouts and state handling | Missing return rules or overly wide port ranges |
 
-Security group ở nhiều nền tảng cloud thường có tính stateful, trong khi network ACL thường hoạt động stateless; tuy nhiên cần xác minh tài liệu và hành vi của nền tảng cụ thể. Không nên áp dụng giả định của một cloud provider cho mọi firewall hoặc thiết bị mạng.
+Security groups on many cloud platforms behave statefully, while network ACLs often operate statelessly; verify exact behavior in platform documentation. Never apply one cloud provider's assumptions blindly to every firewall or appliance.
 
-Với stateless rule, cần hiểu port nguồn tạm thời của client, traffic phản hồi và cách hệ điều hành chọn ephemeral port. Không mở một dải port quá rộng nếu có thể giới hạn theo kiến trúc và tài liệu nền tảng.
+For stateless rules, understand client ephemeral source ports, return traffic, and how operating systems allocate ephemeral ports. Avoid opening wide port ranges whenever architecture and platform docs support narrower bounds.
 
-## 7. Network policy trong cloud
+## 7. Network policies in the cloud
 
-Cloud network policy có thể gồm security group, network ACL, route table, cloud firewall, private endpoint policy và policy gắn với load balancer hoặc network interface.
+Cloud network policies encompass security groups, network ACLs, route tables, cloud firewalls, private endpoint policies, and policies tied to load balancers or network interfaces.
 
-Các lớp này có vai trò khác nhau:
+These layers serve distinct roles:
 
-- **Security group:** thường gắn với network interface hoặc resource, kiểm soát ingress/egress theo nguồn, đích, protocol và port.
-- **Network ACL:** thường áp dụng ở subnet, có thể là stateless và xử lý rule theo thứ tự.
-- **Cloud firewall:** cung cấp policy tập trung cho lưu lượng đi qua một ranh giới hoặc điểm kiểm soát.
-- **Route table:** quyết định đường đi, nhưng route tồn tại không đồng nghĩa policy cho phép traffic.
-- **Private endpoint policy:** giới hạn consumer hoặc resource có thể truy cập dịch vụ private.
-- **Load balancer policy:** xác định listener, backend và đường chuyển tiếp tới service.
+- **Security groups:** typically attached to interfaces or resources, governing ingress/egress by source, destination, protocol, and port.
+- **Network ACLs:** typically applied at subnets, often stateless with ordered rule evaluation.
+- **Cloud firewalls:** enforce centralized policies across boundaries or inspection points.
+- **Route tables:** dictate packet paths; having a route does not imply policies permit traffic.
+- **Private endpoint policies:** restrict which consumers or resources can use private service links.
+- **Load balancer policies:** govern listeners, backends, and forwarding paths to services.
 
-Cần đánh giá kết hợp route và filtering. Một kết nối chỉ thành công khi có đường đi phù hợp và mọi lớp kiểm soát trên đường đó cho phép. Tuy nhiên, một lớp allow rộng có thể không tạo exposure nếu lớp khác chặn; ngược lại, thay đổi route hoặc peering có thể làm một rule cũ trở nên nguy hiểm.
+Evaluate routing and filtering together. Traffic succeeds only when a valid route exists and every control layer along the path permits it. A broad allow rule at one layer might not expose a service if another layer blocks it; conversely, adding a route or peering connection can suddenly make a stale rule dangerous.
 
-Rà soát cloud policy cần xem cả IPv4 và IPv6, cross-account access, peering, transit gateway, VPN, NAT, public endpoint và các rule được tạo tự động bởi service. Không chỉ kiểm tra console; hãy đối chiếu IaC, API export và trạng thái runtime.
+Cloud policy reviews must cover IPv4 and IPv6, cross-account access, peering, transit gateways, VPNs, NAT, public endpoints, and service-managed auto-generated rules. Never inspect only the console; reconcile IaC, API exports, and live runtime state.
 
-## 8. NetworkPolicy trong Kubernetes
+## 8. NetworkPolicy in Kubernetes
 
-Kubernetes NetworkPolicy là tài nguyên API để kiểm soát lưu lượng tới và từ pod được chọn trong một namespace. Policy được thực thi bởi network plugin (CNI) hỗ trợ NetworkPolicy. Chỉ tạo manifest không bảo đảm traffic đã bị lọc nếu cluster dùng CNI không hỗ trợ hoặc cấu hình thực thi chưa đúng.
+Kubernetes `NetworkPolicy` is an API resource controlling traffic to and from selected pods within a namespace. Enforcement requires a network plugin (CNI) that supports `NetworkPolicy`. Creating a manifest provides zero filtering if the cluster runs an unsupported CNI or enforcement is misconfigured.
 
-Một số quy tắc quan trọng:
+Key semantics:
 
-- NetworkPolicy là tài nguyên namespaced và chọn pod bằng podSelector.
-- policyTypes xác định hướng ingress, egress hoặc cả hai được policy áp dụng.
-- Khi một pod bị cô lập cho một hướng, chỉ traffic được cho phép bởi các NetworkPolicy áp dụng cho pod đó mới được đi qua theo hướng đó.
-- Các rule allow từ nhiều NetworkPolicy áp dụng cho cùng pod được cộng dồn; một policy allow không ghi đè policy allow khác.
-- podSelector và namespaceSelector trong cùng một peer kết hợp theo logic AND.
-- NetworkPolicy chuẩn không cung cấp mô hình deny rule có thứ tự ưu tiên giống mọi firewall; các policy allow có tính additive.
-- NetworkPolicy chuẩn chủ yếu kiểm soát theo pod, namespace, IP block, protocol và port; không tự cung cấp policy theo FQDN hoặc đầy đủ ngữ nghĩa L7.
+- `NetworkPolicy` is namespaced and selects pods via `podSelector`.
+- `policyTypes` specifies ingress, egress, or both.
+- Once a pod is isolated for a direction, only traffic explicitly allowed by matching `NetworkPolicy` rules is permitted in that direction.
+- Allow rules across multiple `NetworkPolicy` objects affecting the same pod combine additively; one policy cannot override another with a deny.
+- `podSelector` and `namespaceSelector` inside the same peer entry combine via logical AND.
+- Standard `NetworkPolicy` provides no ordered deny precedence like traditional firewalls; allow rules are additive.
+- Standard `NetworkPolicy` filters primarily by pod, namespace, IP block, protocol, and port; it does not natively provide FQDN or full L7 semantics.
 
-Ví dụ default deny ingress và egress cho mọi pod trong namespace:
+Example default-deny ingress and egress for all pods in a namespace:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -177,9 +177,9 @@ spec:
     - Egress
 ~~~
 
-Policy trên chọn mọi pod trong namespace app và cô lập cả hai hướng. Vì không khai báo rule allow, các kết nối mới tới và từ những pod đó bị chặn, ngoại trừ hành vi đặc biệt của nền tảng hoặc traffic không nằm trong phạm vi thực thi của NetworkPolicy.
+This policy selects every pod in namespace `app` and isolates both directions. Because no allow rules are declared, new inbound and outbound connections for those pods are blocked, subject to platform-specific behaviors or traffic outside `NetworkPolicy` scope.
 
-Ví dụ cho phép API pod nhận traffic từ frontend namespace và kết nối tới database pod:
+Example allowing API pods to accept traffic from the frontend namespace and connect to database pods:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -218,279 +218,279 @@ spec:
           port: 5432
 ~~~
 
-Trong mỗi peer ở ví dụ, namespaceSelector và podSelector cùng nằm trong một phần tử nên cả hai điều kiện phải khớp. Cần điều chỉnh label, namespace và port theo cluster thực tế. Nếu API cần DNS, identity provider, telemetry hoặc dịch vụ khác, phải bổ sung egress rule tương ứng.
+Inside each peer item above, `namespaceSelector` and `podSelector` sit in the same element, so both must match. Adjust labels, namespaces, and ports to match the live cluster. If the API also needs DNS, an identity provider, telemetry, or other dependencies, add matching egress rules.
 
-## 9. DNS và các dependency nền tảng
+## 9. DNS and foundational dependencies
 
-Khi bật default deny egress, workload có thể mất khả năng phân giải DNS. Một ứng dụng không thể gọi service bằng hostname nếu không truy cập được resolver được cấu hình.
+Enabling default-deny egress can strip workloads of DNS resolution. Applications cannot reach services by hostname without access to the configured resolver.
 
-Cần xác định:
+Verify:
 
-- Resolver nào được pod, host hoặc VM sử dụng.
-- DNS chạy qua UDP, TCP hay cả hai.
-- Resolver nằm trong namespace, subnet hoặc network zone nào.
-- Có DNS proxy, node-local cache hoặc service mesh DNS interception không.
-- DNS query có đi tới resolver bên ngoài cluster không.
-- Có yêu cầu giới hạn domain hoặc ghi nhận truy vấn không.
+- Which resolver pods, hosts, or VMs use.
+- Whether DNS runs over UDP, TCP, or both.
+- Which namespace, subnet, or network zone hosts the resolver.
+- Whether DNS proxies, node-local caches, or service mesh DNS interception exist.
+- Whether DNS queries exit the cluster to external resolvers.
+- Whether domain restrictions or query logging are required.
 
-Kubernetes NetworkPolicy chuẩn thường cho phép rule tới pod DNS theo label và port, nhưng label và topology khác nhau theo cluster. Một số CNI cung cấp FQDN policy mở rộng; đây không phải khả năng portable của NetworkPolicy chuẩn. Cần xác minh cách plugin xử lý DNS, IP được resolve, cache và thay đổi địa chỉ.
+Standard Kubernetes `NetworkPolicy` typically opens rules to DNS pods by label and port, though exact labels and topologies vary per cluster. Some CNIs offer extended FQDN policies, which are non-portable across standard `NetworkPolicy`. Verify how the CNI handles DNS, resolved IPs, caching, and IP shifts.
 
-Ngoài DNS, default deny egress có thể ảnh hưởng identity provider, secret manager, time service, logging, metrics, backup, package registry và endpoint metadata của cloud. Mỗi dependency cần được xác định theo luồng thực tế và chỉ mở đúng đích cần thiết.
+Beyond DNS, default-deny egress impacts identity providers, secret managers, time services, logging, metrics, backups, package registries, and cloud metadata endpoints. Map every dependency from actual flows and open only required targets.
 
-## 10. Network policy và service identity
+## 10. Network policies and service identity
 
-IP hoặc subnet chỉ mô tả vị trí mạng tại một thời điểm. Trong môi trường autoscaling, container và cloud, địa chỉ có thể thay đổi nhanh. Policy dựa hoàn toàn vào IP có thể khó duy trì và có thể cấp quyền cho workload khác khi IP được tái sử dụng.
+IPs and subnets represent only a transient network location. In autoscaling, container, and cloud environments, addresses churn rapidly. Purely IP-based policies are hard to maintain and risk granting rights to unrelated workloads when IPs are recycled.
 
-Khi nền tảng hỗ trợ, nên kết hợp policy mạng với danh tính workload:
+Where platforms support it, pair network policies with workload identities:
 
-- Service account hoặc workload identity.
-- mTLS giữa service.
-- Certificate hoặc SPIFFE-like identity theo kiến trúc.
-- Security group reference hoặc selector theo resource.
-- Authorization policy theo service, namespace hoặc thuộc tính workload.
-- Token có audience và scope giới hạn cho dịch vụ đích.
+- Service accounts or workload identities.
+- mTLS between services.
+- Certificates or SPIFFE-like identities per architecture.
+- Security group references or resource selectors.
+- Authorization policies by service, namespace, or workload attributes.
+- Audience- and scope-restricted tokens for target services.
 
-Network policy giảm khả năng kết nối từ nguồn không cần thiết. Service identity xác minh caller. Authorization policy giới hạn hành động và tài nguyên. Không nên dùng một lớp thay thế hoàn toàn các lớp còn lại.
+Network policy restricts connections from unneeded sources. Service identity authenticates callers. Authorization policies restrict operations and resources. Never let one layer completely replace the others.
 
-Với dịch vụ nhạy cảm, có thể yêu cầu cả network path được cho phép lẫn danh tính service hợp lệ. Điều này giúp giảm rủi ro khi một host hoặc pod được phép kết nối bị xâm nhập.
+For sensitive services, enforce both an approved network path and a valid service identity. This limits impact if an authorized host or pod is compromised.
 
-## 11. Egress control và giới hạn kết nối ra ngoài
+## 11. Egress control and limiting outbound connections
 
-Egress policy giới hạn nơi workload được phép kết nối. Đây là biện pháp quan trọng để giảm khả năng command-and-control, exfiltration và lateral movement.
+Egress policies restrict where workloads can initiate outbound connections. This is critical for mitigating command-and-control channels, exfiltration, and lateral movement.
 
-Các nhóm đích cần phân loại:
+Destination categories to classify:
 
-- API nội bộ và database.
-- Identity provider, secrets service và key management.
-- DNS và time service.
-- Package registry, container registry và artifact repository.
-- SaaS hoặc API đối tác.
-- Telemetry, logging và monitoring.
-- Internet destination được nghiệp vụ phê duyệt.
-- Metadata endpoint hoặc control plane của cloud.
+- Internal APIs and databases.
+- Identity providers, secrets services, and key management.
+- DNS and time services.
+- Package registries, container registries, and artifact repositories.
+- SaaS or partner APIs.
+- Telemetry, logging, and monitoring.
+- Business-approved Internet destinations.
+- Cloud metadata endpoints or control planes.
 
-Không nên cho mọi workload egress tới toàn Internet nếu chỉ cần một số dịch vụ cụ thể. Với đích thay đổi IP, có thể dùng egress proxy, service gateway, FQDN-aware firewall hoặc cơ chế tương đương của nền tảng. Phải đánh giá DNS resolution và TLS hostname validation để tránh cho phép nhầm đích.
+Never grant workloads open Internet egress when only specific services are required. For destinations with changing IPs, consider egress proxies, service gateways, FQDN-aware firewalls, or platform equivalents. Evaluate DNS resolution and TLS hostname validation to avoid permitting unintended destinations.
 
-Không nên chặn egress theo danh sách IP tĩnh mà không có quy trình cập nhật nếu nhà cung cấp sử dụng dải IP thay đổi. Ngược lại, allow toàn bộ domain gốc của một nhà cung cấp có thể rộng hơn nhu cầu. Chọn mức kiểm soát theo khả năng của nền tảng và mức độ nhạy cảm của workload.
+Avoid static IP allowlists without automated update pipelines when providers rotate IP ranges. Conversely, allowing an entire provider root domain can be overly permissive. Match control granularity to platform capabilities and workload sensitivity.
 
-## 12. Port, protocol và application-layer policy
+## 12. Ports, protocols, and application-layer policies
 
-Policy lớp mạng thường dựa trên IP, protocol và port. Điều này không nhất thiết xác định được ứng dụng thực tế đang chạy trên port đó. Dịch vụ có thể dùng port không chuẩn, tunnel hoặc multiplex nhiều giao thức trên cùng kết nối.
+Network-layer policies rely on IP, protocol, and port. Those attributes do not prove which application actually runs on the port. Services can run on non-standard ports, tunnel traffic, or multiplex protocols over a single connection.
 
-Khi cần kiểm soát chi tiết hơn, có thể bổ sung:
+When finer control is needed, layer on:
 
-- L7 policy theo HTTP method, host, path hoặc header.
-- Service mesh authorization theo service identity và operation.
-- API gateway policy theo route, scope hoặc consumer.
-- Database proxy hoặc broker ACL theo user, schema, topic hoặc action.
-- TLS inspection chỉ khi có kiến trúc, quyền và yêu cầu phù hợp.
+- L7 policies by HTTP method, host, path, or header.
+- Service mesh authorization by service identity and operation.
+- API gateway policies by route, scope, or consumer.
+- Database proxies or broker ACLs by user, schema, topic, or action.
+- TLS inspection only when supported by appropriate architecture, authorization, and requirements.
 
-Không nên coi port 443 là traffic đáng tin cậy chỉ vì thường dùng HTTPS. Một workload có thể kết nối tới nhiều dịch vụ khác nhau qua port 443. Cần kết hợp destination, identity, TLS certificate và application authorization.
+Never treat port 443 as inherently safe traffic just because it usually carries HTTPS. Workloads can connect to vastly different services over port 443. Pair destination policies with identity, TLS certificates, and application authorization.
 
-ICMP và các giao thức vận hành khác cũng cần được cân nhắc. Chặn toàn bộ ICMP có thể ảnh hưởng path MTU discovery và troubleshooting; cho phép quá rộng có thể làm lộ thông tin hoặc hỗ trợ reconnaissance. Xác định loại ICMP cần thiết thay vì dùng quy tắc chung không có lý do.
+Operational protocols like ICMP also deserve deliberate policy. Blocking all ICMP breaks path MTU discovery and troubleshooting; permitting it broadly leaks info or aids reconnaissance. Specify required ICMP types rather than applying blanket rules blindly.
 
-## 13. Thứ tự ưu tiên, chồng lấn và semantics của policy
+## 13. Precedence, overlap, and policy semantics
 
-Mỗi nền tảng có cách giải quyết rule khác nhau:
+Different platforms resolve rules differently:
 
-- Firewall có thể xử lý theo thứ tự ưu tiên, first-match hoặc policy object.
-- Cloud security group có thể hợp nhất các rule allow gắn với một resource.
-- Network ACL có thể dùng rule có thứ tự và xử lý stateless.
-- Kubernetes NetworkPolicy cộng dồn các rule allow áp dụng cho pod theo từng hướng.
-- Service mesh có thể có policy deny/allow và thứ tự ưu tiên riêng tùy implementation.
+- Firewalls may evaluate by explicit order, first-match, or policy objects.
+- Cloud security groups commonly merge allow rules attached to a resource.
+- Network ACLs use ordered stateless rules.
+- Kubernetes `NetworkPolicy` sums allow rules per direction.
+- Service meshes enforce deny/allow precedence per implementation.
 
-Vì vậy, không thể chuyển policy giữa các nền tảng chỉ bằng cách sao chép danh sách rule. Cần ghi lại semantics của engine, hành vi khi không có rule khớp, cách xử lý rule trùng, stateful return traffic và tương tác giữa policy ở nhiều lớp.
+Consequently, policies cannot simply be copied verbatim across platforms. Document engine semantics, default behavior when no rule matches, duplicate rule handling, stateful return traffic, and multi-layer interactions.
 
-Khi review một policy set, cần đánh giá effective policy: kết quả cuối cùng sau khi tổng hợp tất cả security group, firewall, route, network policy, host firewall và service mesh policy. Đọc riêng một rule không đủ để biết một luồng có được phép hay không.
+When reviewing a policy set, determine the **effective policy**: the net outcome combining security groups, firewalls, routes, network policies, host firewalls, and service mesh policies. Inspecting a single rule in isolation cannot tell whether a flow is permitted.
 
-## 14. Rule sprawl, ngoại lệ và policy lifecycle
+## 14. Rule sprawl, exceptions, and policy lifecycle
 
-Rule sprawl xảy ra khi policy tích lũy nhiều rule trùng lặp, quá rộng, không còn owner hoặc không còn phục vụ nhu cầu hiện tại. Theo thời gian, các ngoại lệ tạm thời có thể trở thành quyền truy cập lâu dài.
+Rule sprawl occurs as policies accumulate duplicate, overly broad, ownerless, or obsolete rules. Over time, temporary exceptions calcify into permanent access.
 
-Mỗi rule cần có:
+Every rule needs:
 
-- Mục đích và luồng nghiệp vụ.
-- Owner chịu trách nhiệm.
-- Nguồn và đích chính xác.
-- Protocol, port và direction.
-- Thời hạn nếu là ngoại lệ.
-- Bằng chứng nhu cầu và phê duyệt.
-- Ngày review và tiêu chí thu hồi.
+- Business or operational purpose and flow.
+- Accountable owner.
+- Exact sources and destinations.
+- Protocol, port, and direction.
+- Expiration if temporary.
+- Evidence of need and approval.
+- Review date and revocation criteria.
 
-Quy trình lifecycle:
+Lifecycle workflow:
 
-1. Yêu cầu kết nối được tạo từ owner của ứng dụng.
-2. Nhóm mạng và bảo mật xác minh luồng, dữ liệu và nguồn/đích.
-3. Rule được kiểm tra theo baseline least privilege.
-4. Thay đổi được review và triển khai qua IaC hoặc change process.
-5. Test xác minh luồng hợp lệ và luồng không hợp lệ.
-6. Telemetry được theo dõi sau triển khai.
-7. Rule được rà soát định kỳ hoặc khi owner, workload và kiến trúc thay đổi.
-8. Rule không còn cần được thu hồi và bằng chứng được lưu lại.
+1. Connection request initiated by the application owner.
+2. Network and security teams verify flow, data, and source/destination.
+3. Rule checked against least-privilege baselines.
+4. Change reviewed and deployed via IaC or change process.
+5. Testing verifies both allowed and denied flows.
+6. Telemetry monitored post-deployment.
+7. Rule reviewed periodically or when owners, workloads, or architectures change.
+8. Obsolete rules revoked with retained evidence.
 
-Rule khẩn cấp cần có owner, thời hạn ngắn và bước review sau sự kiện. Không để emergency change trở thành ngoại lệ vĩnh viễn.
+Emergency rules require an owner, short expiration, and post-incident review. Never let emergency changes turn into permanent exceptions.
 
-## 15. Infrastructure as Code và kiểm soát drift
+## 15. Infrastructure as Code and drift control
 
-Network policy nên được quản lý theo cách có thể review, version control và tái triển khai. Infrastructure as Code (IaC) giúp theo dõi thay đổi và giảm cấu hình thủ công không nhất quán.
+Network policies should be managed so they can be reviewed, version-controlled, and reproducibly deployed. Infrastructure as Code (IaC) tracks changes and reduces inconsistent manual edits.
 
-Cần áp dụng:
+Practices to adopt:
 
-- Lưu policy trong repository có kiểm soát truy cập.
-- Review diff trước khi áp dụng.
-- Dùng module hoặc template chuẩn có default deny và rule tối thiểu.
-- Validate schema và policy semantics trong CI.
-- Phát hiện CIDR hoặc port quá rộng.
-- So sánh trạng thái runtime với cấu hình khai báo.
-- Theo dõi thay đổi ngoài pipeline.
-- Quản lý secret và credential riêng khỏi policy file.
-- Có rollback và quy trình xử lý khi policy mới gây gián đoạn.
+- Store policies in access-controlled repositories.
+- Review diffs prior to applying.
+- Use standardized modules or templates featuring default deny and minimal rules.
+- Validate schemas and policy semantics in CI.
+- Flag overly broad CIDRs or ports automatically.
+- Reconcile runtime state against declarative configurations.
+- Detect out-of-band modifications.
+- Separate secrets and credentials from policy files.
+- Maintain rollbacks and workflows for handling breaking policy deployments.
 
-IaC không tự bảo đảm policy an toàn. Một template có thể nhân bản rule quá rộng tới nhiều môi trường. Cần policy-as-code hoặc kiểm tra tự động để phát hiện wildcard, public exposure, port quản trị và ngoại lệ thiếu owner.
+IaC does not automatically ensure policies are secure. A flawed template can replicate overly broad rules across every environment. Pair with policy-as-code or automated checks catching wildcards, public exposure, management ports, and ownerless exceptions.
 
-Drift cần được điều tra: thay đổi thủ công có thể là ứng phó sự cố hợp lệ, nhưng cũng có thể là dấu hiệu cấu hình bị sửa trái phép. Đối chiếu audit log, change ticket và deployment history trước khi khôi phục baseline.
+Investigate drift thoroughly: manual edits might reflect valid incident response or unauthorized tampering. Check audit logs, change tickets, and deployment history before reverting to baseline.
 
-## 16. Kiểm thử network policy
+## 16. Testing network policies
 
-Kiểm thử cần xác minh policy được thực thi ở data plane, không chỉ xác nhận manifest hoặc API đã nhận cấu hình.
+Testing must prove policies are enforced in the data plane, not merely accepted by manifests or control-plane APIs.
 
-Các nhóm kiểm tra:
+Test categories:
 
-1. **Allowed flow:** nguồn hợp lệ kết nối được tới đúng service và port.
-2. **Denied flow:** nguồn không được phép không thể kết nối.
-3. **Ingress/egress:** kiểm tra riêng hai hướng.
-4. **Return traffic:** xác minh stateful hoặc stateless behavior đúng như thiết kế.
-5. **DNS và dependency:** workload vẫn truy cập được các dịch vụ nền tảng được phê duyệt.
-6. **IPv4/IPv6:** policy áp dụng trên cả address family được sử dụng.
-7. **Segmentation:** workload ở zone hoặc namespace khác không thể truy cập ngoài phạm vi.
-8. **Identity:** kết nối từ nguồn được phép nhưng danh tính sai vẫn bị từ chối ở tầng service.
-9. **Policy overlap:** xác minh effective policy khi nhiều rule hoặc policy cùng áp dụng.
-10. **Failover và scaling:** endpoint mới hoặc pod mới nhận đúng policy.
-11. **Bypass path:** kiểm tra node port, host network, direct backend, VPN và route thay thế.
-12. **Performance:** đánh giá latency, connection tracking và tác động của policy tới tải.
-
-Thực hiện trong môi trường, nguồn, đích và thời gian được phê duyệt. Dùng test workload hoặc endpoint an toàn; không tạo traffic có thể gây gián đoạn production. Lưu lại source, destination, protocol, port, policy version, thời điểm và kết quả.
-
-## 17. Troubleshooting khi policy chặn nhầm
-
-Một kết nối thất bại có thể do route, DNS, firewall, security group, network ACL, Kubernetes NetworkPolicy, service mesh, host firewall hoặc ứng dụng. Cần kiểm tra theo đường đi thay vì mở rộng rule ngay lập tức.
+1. **Allowed flows:** legitimate sources reach intended services and ports.
+2. **Denied flows:** unauthorized sources cannot connect.
+3. **Ingress/egress:** verify both directions independently.
+4. **Return traffic:** confirm stateful or stateless behavior matches design.
+5. **DNS and dependencies:** workloads still reach approved foundational services.
+6. **IPv4/IPv6:** policies enforce across every active address family.
+7. **Segmentation:** workloads in other zones or namespaces cannot reach out-of-scope targets.
+8. **Identity:** connections from allowed network sources with wrong identities are still rejected at the service layer.
+9. **Policy overlap:** verify effective policy when multiple rules or policies combine.
+10. **Failover and scaling:** newly scaled endpoints or pods receive matching policies.
+11. **Bypass paths:** inspect node ports, host networking, direct backends, VPNs, and alternate routes.
+12. **Performance:** assess latency, connection tracking, and rule overhead under load.
+
+Run tests in approved environments, sources, targets, and windows. Use safe test workloads or endpoints; never generate traffic capable of disrupting production. Document source, destination, protocol, port, policy version, timestamp, and outcome.
+
+## 17. Troubleshooting when policies block legitimate traffic
+
+A failed connection may stem from routing, DNS, firewalls, security groups, network ACLs, Kubernetes `NetworkPolicy`, service mesh, host firewalls, or the application itself. Trace along the path instead of immediately widening rules.
 
-Trình tự điều tra:
-
-1. Xác nhận hostname phân giải thành địa chỉ mong muốn.
-2. Xác nhận service đang lắng nghe đúng interface và port.
-3. Kiểm tra route từ nguồn tới đích và đường phản hồi.
-4. Kiểm tra firewall, security group và network ACL ở từng lớp.
-5. Kiểm tra NetworkPolicy selector và policyTypes nếu dùng Kubernetes.
-6. Xác minh CNI hoặc plugin có hỗ trợ và đã áp dụng policy.
-7. Kiểm tra service mesh, mTLS và authorization policy.
-8. Kiểm tra host firewall và process log.
-9. Xác nhận ứng dụng không từ chối request sau khi kết nối mạng thành công.
-10. Dùng flow log hoặc packet metadata để xác định điểm bị drop.
-
-Không nên xử lý lỗi bằng cách mở toàn bộ CIDR hoặc mọi port. Xác định lớp chặn, bổ sung rule tối thiểu có owner và kiểm tra lại cả negative test sau khi sửa.
-
-## 18. Logging, giám sát và phát hiện bất thường
-
-Giám sát network policy cần theo dõi cả thay đổi cấu hình và traffic thực tế.
-
-Các sự kiện nên ghi nhận:
-
-- Rule allow/deny được tạo, sửa hoặc xóa.
-- CIDR, port hoặc protocol được mở rộng.
-- Policy chuyển từ default deny sang allow rộng.
-- Security group, route, peering hoặc NetworkPolicy thay đổi.
-- Workload mới xuất hiện hoặc selector bắt đầu khớp với nhiều pod hơn.
-- Kết nối từ source zone không thường lệ.
-- Egress tới domain, IP hoặc ASN chưa được phê duyệt.
-- Tăng đột biến deny, connection timeout hoặc reset.
-- Listener hoặc endpoint mới xuất hiện ngoài baseline.
-- Rule tạm thời hết hạn nhưng vẫn còn hiệu lực.
-
-Log nên chứa rule ID, policy version, source/destination, protocol, port, action, workload identity nếu có, timestamp và request/flow identifier. Tránh ghi payload hoặc credential. Flow log thường chỉ cung cấp metadata mạng; cần liên kết với application log và identity audit để hiểu caller và hành động nghiệp vụ.
-
-## 19. Chỉ số quản lý network policy
-
-Có thể sử dụng các chỉ số sau để theo dõi mức độ bao phủ và chất lượng policy:
-
-- **Tỷ lệ workload có policy ingress/egress:** số workload được bảo vệ theo baseline.
-- **Tỷ lệ luồng có owner:** các kết nối được phép có mục đích và người chịu trách nhiệm.
-- **Số rule quá rộng:** ví dụ toàn CIDR, mọi port hoặc mọi protocol không có lý do.
-- **Số rule hết hạn hoặc không được sử dụng:** ứng viên cần thu hồi sau khi xác minh.
-- **Tỷ lệ policy được quản lý bằng IaC:** phản ánh khả năng review và tái lập.
-- **Số policy drift:** thay đổi runtime ngoài cấu hình khai báo.
-- **Tỷ lệ test allowed/denied flow:** đo việc xác minh data plane.
-- **Tỷ lệ egress được kiểm soát:** workload chỉ kết nối tới đích cần thiết.
-- **Thời gian xử lý yêu cầu và ngoại lệ:** cân bằng an toàn với vận hành.
-- **Số sự cố do policy quá rộng hoặc chặn nhầm:** đánh giá hiệu quả thiết kế.
-- **Tỷ lệ rule có owner và ngày review:** đo chất lượng quản trị.
-
-Không nên tối ưu chỉ theo số lượng rule bị xóa hoặc tỷ lệ default deny. Một policy quá chặt nhưng không phản ánh dependency có thể gây gián đoạn; một policy rộng nhưng có owner vẫn có thể tạo rủi ro lớn. Cần đo cả độ bao phủ, mức tối thiểu quyền, khả năng vận hành và kết quả kiểm thử.
-
-## 20. Ví dụ: giới hạn kết nối API tới database
-
-Một hệ thống có frontend, API và database trong ba vùng mạng. Trước khi rà soát, firewall cho phép toàn bộ application CIDR và management CIDR kết nối tới port database.
-
-Nhóm xác định luồng hợp lệ:
-
-- Frontend chỉ kết nối tới API qua HTTPS.
-- API kết nối tới database trên port dịch vụ đã xác nhận.
-- Monitoring collector được phép đọc metrics từ endpoint được giới hạn.
-- Admin truy cập qua bastion và cơ chế xác thực quản trị.
-- Database không cần kết nối trực tiếp tới frontend hoặc Internet.
-
-Cách triển khai:
-
-1. Tạo rule ingress cho API chỉ từ ingress gateway.
-2. Tạo rule egress cho API tới database và các dependency cụ thể như DNS/identity.
-3. Giới hạn database ingress tới workload API và monitoring được duyệt.
-4. Chặn egress không cần thiết từ database, chỉ giữ backup, replication và monitoring theo thiết kế.
-5. Bật xác thực service-to-service và TLS cho kết nối nhạy cảm.
-6. Quản lý rule bằng IaC, gắn owner và review date.
-7. Kiểm thử kết nối hợp lệ từ API và negative test từ frontend, user subnet và workload không được phép.
-8. Theo dõi flow log sau khi triển khai và cập nhật inventory.
-
-Kết quả mong muốn là API vẫn thực hiện được nghiệp vụ, trong khi các nguồn không cần thiết không thể mở kết nối trực tiếp tới database.
-
-## 21. Sai lầm thường gặp
-
-- **Cho phép toàn bộ private network:** nhầm mạng riêng với mạng đáng tin cậy.
-- **Chỉ kiểm soát ingress:** bỏ qua egress và khả năng exfiltration.
-- **Không có default deny:** workload mới tự động thừa hưởng khả năng kết nối rộng.
-- **Nhầm route với permission:** có route không có nghĩa traffic được phép, và ngược lại cần kiểm tra mọi lớp.
-- **Không hiểu stateful/stateless:** thiếu traffic phản hồi hoặc mở port tạm thời quá rộng.
-- **Cho rằng Kubernetes NetworkPolicy có deny precedence:** bỏ qua semantics additive của allow rule.
-- **Không xác minh CNI:** manifest tồn tại nhưng data plane không thực thi.
-- **Quên DNS và dependency nền tảng:** default deny làm hỏng workload.
-- **Dựa hoàn toàn vào IP:** bỏ qua danh tính workload và địa chỉ thay đổi.
-- **Coi port 443 là đáng tin:** không xác định service và đích thực tế.
-- **Để rule tạm thời tồn tại lâu dài:** tạo policy sprawl.
-- **Chỉ test manifest:** không xác minh kết nối thực tế ở data plane.
-- **Mở rộng rule khi troubleshooting:** che nguyên nhân và làm tăng exposure.
-- **Không kiểm tra IPv6 hoặc đường bypass:** để lại access path ngoài baseline.
-
-## 22. Checklist thực hành
-
-Khi thiết kế hoặc rà soát network policy, hãy kiểm tra:
-
-- [ ] Đã có sơ đồ source, destination, direction, protocol, port và purpose cho các luồng quan trọng chưa?
-- [ ] Các vùng mạng có được phân loại theo chức năng, dữ liệu và mức đặc quyền không?
-- [ ] Ingress và egress được xem xét riêng không?
-- [ ] Default deny có được áp dụng theo phạm vi và kế hoạch chuyển đổi phù hợp không?
-- [ ] Rule allow có giới hạn nguồn, đích, protocol và port tối thiểu không?
-- [ ] Stateful/stateless behavior và traffic phản hồi đã được hiểu đúng không?
-- [ ] Cloud security group, network ACL, route, firewall và private endpoint policy được đánh giá cùng nhau không?
-- [ ] Kubernetes NetworkPolicy có CNI hỗ trợ, selector đúng và semantics được xác minh không?
-- [ ] DNS, identity, secrets, monitoring, backup và dependency nền tảng có rule cần thiết không?
-- [ ] Egress tới Internet và dịch vụ bên ngoài có được kiểm soát không?
-- [ ] Network policy có kết hợp service identity, mTLS và authorization khi phù hợp không?
-- [ ] IPv4, IPv6, node traffic, hostNetwork và đường bypass đã được rà soát chưa?
-- [ ] Mỗi rule có owner, purpose, approver, evidence và review date không?
-- [ ] Rule tạm thời có expiration và quy trình thu hồi không?
-- [ ] Policy được quản lý bằng IaC, review diff và phát hiện drift không?
-- [ ] Có test cả allowed flow và denied flow ở data plane không?
-- [ ] Log có đủ metadata để điều tra và cảnh báo thay đổi hoặc traffic bất thường không?
-- [ ] Có quy trình troubleshooting tránh mở rộng rule tùy tiện không?
-- [ ] Inventory và sơ đồ luồng được cập nhật khi service hoặc kiến trúc thay đổi không?
-
-Network policy là lớp kiểm soát cốt lõi của network attack surface vì nó quyết định workload và vùng mạng nào có thể trao đổi dữ liệu. Khi policy dựa trên luồng đã xác minh, áp dụng default deny theo từng phạm vi, giới hạn ingress và egress, kết hợp service identity, được quản lý có owner và kiểm thử trên data plane, tổ chức có thể giảm kết nối dư thừa, hạn chế di chuyển ngang và giữ các đường giao tiếp cần thiết cho hoạt động của hệ thống.
+Troubleshooting sequence:
+
+1. Confirm hostname resolves to the expected address.
+2. Confirm the service listens on the right interface and port.
+3. Verify routes from source to destination and return path.
+4. Check firewalls, security groups, and network ACLs at every layer.
+5. Check `NetworkPolicy` selectors and `policyTypes` in Kubernetes.
+6. Confirm the CNI or plugin supports and actively enforces the policy.
+7. Check service mesh, mTLS, and authorization policies.
+8. Check host firewalls and process logs.
+9. Verify the application is not rejecting the request after network connection succeeds.
+10. Use flow logs or packet metadata to pinpoint the exact drop point.
+
+Never troubleshoot by opening full CIDRs or all ports. Pinpoint the blocking layer, add a minimal owned rule, and re-run negative tests afterward.
+
+## 18. Logging, monitoring, and anomaly detection
+
+Network policy monitoring must track both configuration changes and live traffic.
+
+Events to record:
+
+- Allow/deny rules created, edited, or deleted.
+- Broadening of CIDRs, ports, or protocols.
+- Policies switching from default deny to broad allow.
+- Security group, route, peering, or `NetworkPolicy` changes.
+- New workloads appearing or selectors matching broader pod sets.
+- Connections from unusual source zones.
+- Egress to unapproved domains, IPs, or ASNs.
+- Spikes in denies, connection timeouts, or resets.
+- Listeners or endpoints appearing outside baselines.
+- Expired temporary rules remaining active.
+
+Logs should include rule ID, policy version, source/destination, protocol, port, workload identity if available, action, timestamp, and request/flow identifier. Avoid logging payloads or credentials. Flow logs provide network metadata only; correlate with application logs and identity audits to understand callers and business actions.
+
+## 19. Network policy management metrics
+
+Use these metrics to track coverage and policy quality:
+
+- **Ingress/egress policy coverage rate:** percentage of workloads protected per baseline.
+- **Owned flow rate:** percentage of allowed connections with documented purpose and owner.
+- **Overbroad rule count:** rules permitting full CIDRs, all ports, or all protocols without justification.
+- **Expired or unused rule count:** candidates for verified removal.
+- **IaC policy coverage rate:** reflects reviewability and reproducibility.
+- **Policy drift count:** runtime changes diverging from declarative configs.
+- **Data-plane allow/deny test coverage:** measures real enforcement verification.
+- **Controlled egress rate:** workloads connecting strictly to required destinations.
+- **Request and exception turnaround time:** balances security with operational velocity.
+- **Incidents from overbroad or misblocking policies:** measures design effectiveness.
+- **Rule owner and review-date compliance:** tracks governance hygiene.
+
+Do not optimize solely for deleting rules or maximizing default-deny percentages. Overly rigid policies ignoring dependencies cause outages; broad policies with owners can still carry severe risk. Measure coverage, least privilege, operability, and test results together.
+
+## 20. Example: restricting API-to-database connections
+
+A system places a frontend, API, and database in three network zones. Prior to review, the firewall permitted the entire application CIDR and management CIDR to reach the database port.
+
+The team identifies legitimate flows:
+
+- Frontend connects solely to the API over HTTPS.
+- API connects to the database on the verified service port.
+- Monitoring collector reads metrics from a restricted endpoint.
+- Admins connect via bastion and administrative authentication.
+- The database never connects directly to the frontend or the Internet.
+
+Implementation steps:
+
+1. Create an API ingress rule permitting traffic solely from the ingress gateway.
+2. Create API egress rules targeting the database and explicit dependencies like DNS/identity.
+3. Restrict database ingress strictly to authorized API workloads and monitoring.
+4. Block unneeded database egress, retaining only backups, replication, and monitoring per design.
+5. Enforce service-to-service authentication and TLS for sensitive connections.
+6. Manage rules in IaC with assigned owners and review dates.
+7. Test valid API connections alongside negative tests from frontend, user subnets, and unauthorized workloads.
+8. Monitor flow logs post-deployment and update the inventory.
+
+The intended outcome is uninterrupted API functionality while unnecessary sources can no longer open direct connections to the database.
+
+## 21. Common mistakes
+
+- **Permitting entire private networks:** conflating private addressing with trusted networks.
+- **Enforcing ingress only:** ignoring egress and exfiltration paths.
+- **Omitting default deny:** new workloads automatically inherit broad connectivity.
+- **Confusing routes with permissions:** having a route does not permit traffic, and every layer must be checked.
+- **Misunderstanding stateful/stateless behavior:** missing return traffic or opening overly wide ephemeral port ranges.
+- **Assuming Kubernetes `NetworkPolicy` has deny precedence:** overlooking additive allow-rule semantics.
+- **Failing to verify the CNI:** manifests exist while the data plane performs zero filtering.
+- **Forgetting DNS and foundational dependencies:** default deny breaks workloads.
+- **Relying purely on IPs:** ignoring workload identities and address churn.
+- **Treating port 443 as trusted:** failing to verify actual services and destinations.
+- **Letting temporary rules persist long-term:** causes policy sprawl.
+- **Testing manifests only:** failing to verify live connections in the data plane.
+- **Widening rules while troubleshooting:** masks root causes and expands exposure.
+- **Ignoring IPv6 or bypass paths:** leaves out-of-baseline access paths open.
+
+## 22. Practical checklist
+
+When designing or reviewing network policies, verify:
+
+- [ ] Are important flows mapped with source, destination, direction, protocol, port, and purpose?
+- [ ] Are network zones classified by function, data, and privilege level?
+- [ ] Are ingress and egress evaluated independently?
+- [ ] Is default deny applied at appropriate scopes with structured rollout plans?
+- [ ] Do allow rules restrict sources, destinations, protocols, and ports to least privilege?
+- [ ] Are stateful/stateless semantics and return traffic handled accurately?
+- [ ] Are cloud security groups, network ACLs, routes, firewalls, and private endpoint policies evaluated together?
+- [ ] Are Kubernetes `NetworkPolicy` CNI support, selectors, and semantics verified?
+- [ ] Do DNS, identity, secrets, monitoring, backups, and foundational dependencies have required rules?
+- [ ] Is egress to the Internet and external services controlled?
+- [ ] Are network policies paired with service identity, mTLS, and authorization where appropriate?
+- [ ] Have IPv4, IPv6, node traffic, `hostNetwork`, and bypass paths been reviewed?
+- [ ] Does every rule carry an owner, purpose, approver, evidence, and review date?
+- [ ] Do temporary rules have expirations and revocation workflows?
+- [ ] Are policies managed via IaC with diff reviews and drift detection?
+- [ ] Are both allowed and denied flows tested in the data plane?
+- [ ] Do logs capture metadata needed for investigation and alert on changes or anomalies?
+- [ ] Does troubleshooting follow procedures avoiding arbitrary rule widening?
+- [ ] Are inventories and flow diagrams updated when services or architectures change?
+
+Network policy is a foundational control layer of the network attack surface because it dictates which workloads and zones can exchange data. When policies reflect verified flows, enforce scoped default deny, restrict both ingress and egress, pair with service identity, maintain clear ownership, and undergo data-plane verification, organizations eliminate redundant paths, constrain lateral movement, and preserve essential system communications.

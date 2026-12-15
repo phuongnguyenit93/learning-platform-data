@@ -1,39 +1,39 @@
-# Envelope integrity — Bảo đảm tính toàn vẹn trong envelope encryption
+# Envelope Integrity — Guaranteeing Integrity in Envelope Encryption
 
-Trong chương **Envelope encryption** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, **envelope integrity** là tập các bảo đảm giúp hệ thống phát hiện và từ chối việc **dữ liệu mã hóa, khóa dữ liệu đã bọc hoặc thông tin liên kết giữa chúng bị sửa đổi, tráo đổi hoặc sử dụng sai ngữ cảnh**. Khi thiết kế envelope encryption, chỉ hỏi “ciphertext có giấu được plaintext không?” là chưa đủ. Cần hỏi thêm: *ciphertext có còn nguyên vẹn không, DEK mở ra có đúng cho đối tượng này không, metadata có bị tráo tenant không, bản ghi có bị rollback về phiên bản đã thu hồi không, và ai thực sự được phép yêu cầu giải mã?*
+In the **Envelope encryption** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, **envelope integrity** is the set of assurances enabling the system to detect and reject **encrypted data, wrapped data keys, or the bindings between them being altered, swapped, or used in the wrong context**. When designing envelope encryption, merely asking "does the ciphertext hide the plaintext?" is not enough. You must also ask: *is the ciphertext still intact, does the unwrapped DEK belong to this object, was the tenant metadata swapped, was the record rolled back to a revoked version, and who is genuinely authorized to request decryption?*
 
-Một envelope thông thường chứa **ciphertext của dữ liệu**, **wrapped DEK (Data Encryption Key)** và **metadata** để chọn đúng khóa, thuật toán, version, tenant, object và ngữ cảnh. **KEK (Key Encryption Key)** bảo vệ DEK, thường nằm trong **KMS/HSM**. Vì vậy tính toàn vẹn phải được kiểm soát **theo nhiều lớp**: dữ liệu, vật liệu khóa đã bọc, quan hệ giữa các lớp và trạng thái tin cậy bên ngoài envelope.
+A typical envelope contains **data ciphertext**, **wrapped DEK (Data Encryption Key)**, and **metadata** to select the right key, algorithm, version, tenant, object, and context. The **KEK (Key Encryption Key)** protects the DEK and usually resides inside **KMS/HSM**. Integrity must therefore be controlled **across multiple layers**: the data, the wrapped key material, cross-layer relationships, and trusted state external to the envelope.
 
-**Điểm cốt lõi:** **AEAD** (như AES-GCM) có thể phát hiện thay đổi ciphertext, tag và **AAD** đã được ràng buộc; **key wrapping** có thể cung cấp kiểm tra tính toàn vẹn của DEK theo scheme. Tuy nhiên, **một envelope cũ hợp lệ vẫn có thể vượt kiểm tra AEAD nếu bị replay/rollback**, và một caller được phép gọi KMS chưa chắc được phép đọc dữ liệu nghiệp vụ. Không có một “tag thần kỳ” nào thay thế **trusted registry, IAM, authorization, anti-rollback, audit và quản lý vòng đời khóa**.
+**Core point:** **AEAD** (such as AES-GCM) detects tampering with ciphertext, tags, and bound **AAD**; **key wrapping** provides DEK integrity verification according to the scheme. However, **a valid old envelope can still pass AEAD verification if replayed/rolled back**, and a caller permitted to call KMS is not automatically authorized to read business data. No "magic tag" replaces **trusted registries, IAM, authorization, anti-rollback, auditing, and key lifecycle management**.
 
-Bài học kết nối envelope integrity với **mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, kiểm soát truy cập, kiểm toán và vòng đời khóa từ sinh, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy**, đúng phạm vi của module.
+This lesson connects envelope integrity with **symmetric/asymmetric cryptography, digital signatures, KMS/HSM, access control, auditing, and the key lifecycle from generation, provisioning, storage, usage, rotation, to revocation and destruction**, matching the module's scope.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **confidentiality**, **integrity**, **authenticity**, **freshness** và **authorization** trong mô hình envelope.
-- Chỉ ra những thành phần cần bảo vệ: **payload ciphertext/tag**, **wrapped DEK/tag**, **nonce**, **algorithm/schema**, **key ID**, **tenant/object/version** và **key policy**.
-- Giải thích cách **AEAD/AAD**, **AES Key Wrap/KWP** hoặc **KMS encryption context** hỗ trợ tính toàn vẹn, cùng giới hạn của từng cơ chế.
-- Thiết kế **data AAD** và **wrap AAD** tách biệt để cho phép **rewrap KEK mà không nhất thiết mã hóa lại payload**.
-- Phát hiện **key substitution, ciphertext swapping, metadata tampering, cross-tenant confusion, downgrade và rollback**.
-- Hiểu vì sao **KMS key policy** và **object-level authorization** đều cần thiết, dù ciphertext/tag hợp lệ.
-- Xây một ví dụ **Java 17** dùng AES-GCM hai lớp, kiểm thử sửa ciphertext, tráo metadata, kiểm tra version và rewrap.
-- Thiết kế kế hoạch kiểm thử âm tính, giám sát, incident response và bảo vệ các bản sao/backup trước khi hủy khóa.
+- Distinguish **confidentiality**, **integrity**, **authenticity**, **freshness**, and **authorization** in an envelope model.
+- Identify components needing protection: **payload ciphertext/tag**, **wrapped DEK/tag**, **nonce**, **algorithm/schema**, **key ID**, **tenant/object/version**, and **key policy**.
+- Explain how **AEAD/AAD**, **AES Key Wrap/KWP**, or **KMS encryption context** support integrity, along with each mechanism's limits.
+- Design separate **data AAD** and **wrap AAD** to enable **KEK rewrap without necessarily re-encrypting the payload**.
+- Detect **key substitution, ciphertext swapping, metadata tampering, cross-tenant confusion, downgrades, and rollbacks**.
+- Understand why both **KMS key policies** and **object-level authorization** are necessary even when ciphertext/tags are valid.
+- Build a **Java 17** example using two-layer AES-GCM, testing ciphertext modification, metadata swapping, version checks, and rewrap.
+- Design a plan for negative testing, monitoring, incident response, and protecting copies/backups before key destruction.
 
-## 2. Nhắc lại kiến trúc envelope encryption
+## 2. Recap of Envelope Encryption Architecture
 
-Envelope encryption phân tách hai mục đích:
+Envelope encryption separates two purposes:
 
-- **DEK**: khóa dùng để mã hóa/giải mã **nội dung**.
-- **KEK**: khóa dùng để **bảo vệ DEK** bằng key wrap, AEAD hoặc API quản lý khóa tương đương.
+- **DEK**: the key used to encrypt/decrypt **content**.
+- **KEK**: the key used to **protect the DEK** via key wrap, AEAD, or an equivalent key management API.
 
 ```mermaid
 flowchart TD
-    P["Plaintext"] --> A["AEAD Encrypt bằng DEK"]
-    D["DEK sinh an toàn"] --> A
+    P["Plaintext"] --> A["AEAD Encrypt with DEK"]
+    D["Securely generated DEK"] --> A
     D --> B["Wrap/Encrypt DEK"]
-    K["KEK trong KMS/HSM"] --> B
+    K["KEK in KMS/HSM"] --> B
     A --> C["Data ciphertext + data nonce/tag"]
     B --> W["Wrapped DEK + wrap metadata/tag"]
     C --> E["Envelope record"]
@@ -44,7 +44,7 @@ flowchart TD
     U --> V["AEAD decrypt + validate context"]
 ```
 
-Ở mô hình có **AES-GCM cho cả hai lớp**, có thể ký hiệu:
+In a model using **AES-GCM for both layers**, we can write:
 
 \[
 (C_d,T_d) = \operatorname{GCM.Enc}(DEK,N_d,P,A_d)
@@ -54,125 +54,125 @@ flowchart TD
 (C_k,T_k) = \operatorname{GCM.Enc}(KEK,N_k,DEK,A_k)
 \]
 
-Trong đó:
+Where:
 
-- \(P\): plaintext; \(C_d,T_d\): bản mã payload và tag của dữ liệu.
-- \(C_k,T_k\): bản mã DEK và tag của lớp bọc.
-- \(N_d\), \(N_k\): các nonce thuộc **hai thao tác mã hóa khác nhau**.
-- \(A_d\): **data AAD**, thường gắn với danh tính và phiên bản bất biến của payload.
-- \(A_k\): **wrap AAD**, thường gắn với danh tính DEK, owner và KEK thực tế.
+- \(P\): plaintext; \(C_d,T_d\): payload ciphertext and data tag.
+- \(C_k,T_k\): DEK ciphertext and wrapping-layer tag.
+- \(N_d\), \(N_k\): nonces belonging to **two distinct encryption operations**.
+- \(A_d\): **data AAD**, usually bound to immutable payload identity and version.
+- \(A_k\): **wrap AAD**, usually bound to DEK identity, owner, and the actual KEK.
 
-Đây là **một cách triển khai**, không phải định nghĩa duy nhất. Nếu dùng **AES-KW (RFC 3394)** hoặc **AES-KWP (RFC 5649)**, lớp wrap có cách kiểm tra integrity và format khác AES-GCM, không có tham số nonce/tag GCM giống ví dụ trên. Nếu dùng KMS `GenerateDataKey`, provider có thể trả sẵn plaintext DEK cho phiên xử lý và encrypted DEK để lưu.
+This is **one implementation**, not the only definition. If using **AES-KW (RFC 3394)** or **AES-KWP (RFC 5649)**, the wrap layer checks integrity and formats keys differently from AES-GCM, without GCM nonce/tag parameters like the example above. With KMS `GenerateDataKey`, the provider may return a plaintext DEK for immediate processing alongside an encrypted DEK for storage.
 
-**Lưu ý:** việc mã hóa payload phải hoàn tất và xác thực đúng **trước khi ứng dụng tin hoặc phát tán plaintext ở phía đọc**. Với luồng streaming, không trả ra các chunk chưa được xác thực cuối cùng khi dùng scheme chỉ bảo đảm integrity toàn bản tin tại lúc kết thúc.
+**Note:** payload encryption must complete and authenticate properly **before the application trusts or outputs plaintext on the read path**. In streaming workflows, never emit unverified chunks while using a scheme that validates whole-message integrity only at the end.
 
-## 3. Integrity là gì — và không phải là gì?
+## 3. What Integrity Is — and What It Is Not
 
-### 3.1. Năm thuộc tính thường bị nhầm
+### 3.1. Five Frequently Confused Properties
 
-| Thuộc tính | Câu hỏi | Envelope có tự bảo đảm không? |
+| Property | Question | Does the Envelope Guarantee It Automatically? |
 | --- | --- | --- |
-| **Confidentiality** | Kẻ chỉ có file lưu trữ có đọc được plaintext không? | Có thể, khi DEK/KEK an toàn và scheme đúng. |
-| **Cryptographic integrity** | Ciphertext, AAD hoặc wrapped key bị sửa có bị phát hiện không? | Có thể, bằng AEAD/tag hoặc scheme wrapping có integrity. |
-| **Authenticity theo key** | Dữ liệu có do bên **giữ khóa phù hợp** tạo hoặc chấp nhận không? | AEAD chứng minh ở mức các bên chia sẻ secret, không định danh tác giả độc lập. |
-| **Freshness/anti-rollback** | Đây có phải **phiên bản mới nhất được phép** không? | **Không tự động**; cần nguồn version/state tin cậy bên ngoài. |
-| **Authorization** | Caller có quyền đọc đúng object và tenant không? | **Không**; cần IAM và kiểm tra nghiệp vụ. |
+| **Confidentiality** | Can someone holding only the stored file read the plaintext? | Possible, when DEK/KEK are secure and the scheme is sound. |
+| **Cryptographic integrity** | Is modification of ciphertext, AAD, or wrapped key detected? | Possible, via AEAD/tag or an integrity-checked wrapping scheme. |
+| **Key-based authenticity** | Was the data created or accepted by a party **holding the right key**? | AEAD proves possession among secret-sharing parties, not an independent author identity. |
+| **Freshness / anti-rollback** | Is this **the latest permitted version**? | **Not automatically**; requires an external trusted version/state source. |
+| **Authorization** | Is the caller allowed to read that specific object and tenant? | **No**; requires IAM and business checks. |
 
-Thêm một thuộc tính khác là **non-repudiation** (*chống chối bỏ* theo mô hình áp dụng). **AES-GCM tag không phải chữ ký số**: mọi bên sở hữu cùng DEK đều có thể tạo tag hợp lệ; tag không tự chứng minh một người cụ thể đã ký tài liệu.
+Another property is **non-repudiation** (under its applicable model). **An AES-GCM tag is not a digital signature**: anyone holding the same DEK can produce a valid tag; a tag does not independently prove a specific signer created the document.
 
-### 3.2. Integrity phải được định nghĩa trên “đúng đối tượng”
+### 3.2. Integrity Must Be Defined Over the "Right Object"
 
-Giả sử có ciphertext được mã hóa hợp lệ cho hóa đơn A. Nếu attacker không sửa ciphertext mà **chép cả envelope A sang vị trí của hóa đơn B**, kiểm tra tag có thể vẫn thành công nếu hệ thống tin danh tính ghi bên trong envelope.
+Suppose a ciphertext was validly encrypted for invoice A. If an attacker leaves the ciphertext untouched and **copies the entire envelope A into invoice B's slot**, tag verification can still pass if the system trusts identity fields written inside the envelope.
 
-Vì vậy điều cần bảo vệ không chỉ là *“bytes này chưa bị sửa”*, mà còn:
+Therefore, what needs protection is not merely *"these bytes were not modified"*, but rather:
 
-> “Bytes này thuộc **đúng tenant, đúng object, đúng phiên bản, đúng key purpose**, được yêu cầu bởi **caller có quyền**, và còn **hợp lệ theo state hiện tại**.”
+> "These bytes belong to **the right tenant, the right object, the right version, the right key purpose**, requested by **an authorized caller**, and remain **valid under current state**."
 
-Đó là **integrity của mối quan hệ**, không chỉ integrity của từng trường riêng lẻ.
+That is **relationship integrity**, not merely field-by-field integrity.
 
-## 4. Các lớp integrity trong một envelope
+## 4. Integrity Layers in an Envelope
 
-Một envelope tốt thường có các lớp sau:
+A sound envelope typically has these layers:
 
-| Lớp | Đối tượng cần bảo vệ | Cơ chế chính | Giới hạn cần nhớ |
+| Layer | Target to Protect | Primary Mechanism | Limits to Remember |
 | --- | --- | --- | --- |
-| **L1 — Payload integrity** | Plaintext sau giải mã phải tương ứng ciphertext/tag và data AAD. | AEAD như AES-GCM. | Không xác nhận bản ghi là mới nhất hay caller có quyền. |
-| **L2 — Wrapped-DEK integrity** | DEK khôi phục phải là key material được bảo vệ dưới KEK đúng. | AES-KW/KWP, AEAD, KMS wrapper. | Không tự bảo đảm DEK thuộc payload nếu thiếu binding. |
-| **L3 — Context/binding integrity** | Tenant, object, contentVersion, dataKeyId, purpose, KEK ref. | AAD, authenticated metadata, trusted mapping. | Trường có thể sửa hoặc không nằm trong AAD vẫn cần chính sách khác. |
-| **L4 — State/freshness integrity** | Phiên bản hiện hành, trạng thái bị thu hồi, chống rollback. | Trusted registry, monotonic revision, manifest/transaction. | Không thể suy từ tag của một record độc lập. |
-| **L5 — Access/accountability** | Ai được unwrap, xem dữ liệu, đổi policy, rotate hoặc xóa. | IAM/KMS, business authz, audit. | Key không exportable vẫn có thể bị lạm dụng qua API. |
+| **L1 — Payload integrity** | Decrypted plaintext matches ciphertext/tag and data AAD. | AEAD such as AES-GCM. | Does not confirm the record is the latest or the caller is authorized. |
+| **L2 — Wrapped-DEK integrity** | Recovered DEK is the key material protected under the right KEK. | AES-KW/KWP, AEAD, KMS wrapper. | Does not automatically prove the DEK belongs to the payload without binding. |
+| **L3 — Context/binding integrity** | Tenant, object, `contentVersion`, `dataKeyId`, purpose, KEK ref. | AAD, authenticated metadata, trusted mapping. | Mutable fields or fields outside AAD still need other controls. |
+| **L4 — State/freshness integrity** | Active version, revocation status, anti-rollback. | Trusted registry, monotonic revision, manifest/transaction. | Cannot be inferred from an isolated record's tag alone. |
+| **L5 — Access/accountability** | Who can unwrap, view data, change policy, rotate, or delete. | IAM/KMS, business authz, audit. | Non-exportable keys can still be abused via APIs. |
 
-### 4.1. Ba câu hỏi cần kiểm tra khi decrypt
+### 4.1. Three Questions to Check on Decrypt
 
-1. **DEK có được mở đúng không?** Lớp wrap đã xác thực thành công, đúng KEK, context, key version và key purpose?
-2. **Payload có còn đúng không?** Lớp data đã xác thực tag/AAD và khớp DEK, nonce, ciphertext?
-3. **Có được trả dữ liệu không?** Trusted registry xác nhận tenant/object/version, caller có quyền, record không bị thu hồi hoặc rollback?
+1. **Was the DEK opened properly?** Did the wrap layer verify cleanly with the right KEK, context, key version, and key purpose?
+2. **Is the payload still authentic?** Did the data layer verify tag/AAD and match DEK, nonce, and ciphertext?
+3. **Is returning data permitted?** Did the trusted registry confirm tenant/object/version, is the caller authorized, and is the record not revoked or rolled back?
 
-Cả ba phải **PASS**. Nếu câu 1 hoặc 2 thất bại, không được “cố decrypt với key khác” theo kiểu thử-và-sai ngoài policy. Nếu câu 3 thất bại, **không trả plaintext**, ngay cả khi kết quả mật mã là hợp lệ.
+All three must **PASS**. If question 1 or 2 fails, never "try decrypting with other keys" by trial-and-error outside policy. If question 3 fails, **never return plaintext**, even if cryptographic verification succeeded.
 
-## 5. AES-GCM và tính toàn vẹn payload
+## 5. AES-GCM and Payload Integrity
 
-**AES-GCM** là một chế độ **Authenticated Encryption with Associated Data (AEAD)**. Với key, nonce, plaintext và AAD, nó tạo ciphertext cùng authentication tag. Ở phía decrypt, nếu bất kỳ phần được xác thực nào bị sửa, `Cipher.doFinal` của Java sẽ thất bại với lỗi xác thực thích hợp khi tag không hợp lệ.
+**AES-GCM** is an **Authenticated Encryption with Associated Data (AEAD)** mode. Given key, nonce, plaintext, and AAD, it produces ciphertext and an authentication tag. On decryption, if any authenticated part changed, Java's `Cipher.doFinal` fails with the appropriate authentication error when the tag is invalid.
 
-### 5.1. Ciphertext, tag và AAD có vai trò gì?
+### 5.1. What Roles Do Ciphertext, Tag, and AAD Play?
 
 ```text
 AEAD Encrypt:
   key       = DEK
   nonce     = N_data
-  plaintext = bytes của dữ liệu nghiệp vụ
+  plaintext = business data bytes
   AAD       = canonical tenantId/objectId/version/dataKeyId
   result    = ciphertext + authenticationTag
 
 AEAD Decrypt:
-  dùng lại key, nonce, ciphertext/tag và AAD tương ứng
-  -> chỉ chấp nhận plaintext nếu authentication PASS
+  reuse matching key, nonce, ciphertext/tag, and AAD
+  -> accept plaintext only if authentication PASSES
 ```
 
-- **Ciphertext** mang nội dung được mã hóa.
-- **Tag** giúp phát hiện thay đổi ciphertext/AAD trong mô hình mật mã khi secret còn an toàn.
-- **AAD** được **xác thực nhưng không mã hóa**. Tenant/object ID trong AAD có thể vẫn công khai trong metadata.
-- **Nonce** thường không bí mật, nhưng **không được lặp với cùng key trong AES-GCM**. Nonce sai thường khiến tag verification thất bại; lặp nonce ở bước encrypt có thể gây mất bảo đảm nghiêm trọng hơn.
-- **Key** phải đúng DEK và có nguồn entropy/thuật toán phù hợp.
+- **Ciphertext** carries the encrypted content.
+- **Tag** detects alterations to ciphertext/AAD under the cryptographic model while the secret remains secure.
+- **AAD** is **authenticated but not encrypted**. Tenant/object IDs in AAD may remain visible in metadata.
+- **Nonce** is typically not secret, yet **must never repeat under the same key in AES-GCM**. A wrong nonce usually fails tag verification; repeating a nonce during encryption can break guarantees much more severely.
+- **Key** must be the right DEK from a proper entropy source/algorithm.
 
-### 5.2. Đừng xem authentication tag là checksum tùy ý
+### 5.2. Never Treat an Authentication Tag as an Arbitrary Checksum
 
-Một checksum hoặc hash không có khóa có thể phát hiện **lỗi lưu trữ vô tình**, nhưng attacker sửa cả ciphertext và checksum có thể vượt qua. **AEAD tag** gắn với **khóa bí mật**, nên có thuộc tính bảo vệ khác.
+An unkeyed checksum or hash detects **accidental storage corruption**, whereas an attacker modifying both ciphertext and checksum can bypass it. An **AEAD tag** is tied to a **secret key**, providing different protection guarantees.
 
-Mặt khác, **AES-GCM tag không thay thế chữ ký số**. Người giữ DEK hoặc có khả năng yêu cầu encrypt phù hợp có thể tạo bản mã/tag mới; không có bằng chứng độc lập về một tác giả duy nhất.
+On the other hand, **an AES-GCM tag does not replace a digital signature**. Anyone holding the DEK or able to invoke matching encryption can create new ciphertexts/tags; it gives no independent proof of a single author.
 
-### 5.3. Vì sao nonce là điều kiện integrity?
+### 5.3. Why Is the Nonce an Integrity Requirement?
 
-Khi GCM tái sử dụng **cùng nonce với cùng DEK** cho nhiều bản tin, các bảo đảm về confidentiality và authentication có thể bị phá vỡ. **Không thể khắc phục lỗi nonce bằng cách tăng độ dài tag** hoặc chỉ thêm AAD.
+When GCM reuses **the same nonce with the same DEK** across multiple messages, both confidentiality and authentication guarantees can break down. **A nonce violation cannot be cured by increasing tag length** or simply adding more AAD.
 
-Do đó dù bài tập trung integrity, kiến trúc vẫn cần:
+Hence, even in a lesson focused on integrity, the architecture still requires:
 
-- Chính sách cấp phát nonce **duy nhất theo DEK** cho mọi writer/region.
-- Hạn mức số lần mã hóa, lượng dữ liệu, cryptoperiod và trigger đổi key.
-- Không dùng lại state bộ đếm sau crash/restore hoặc clone VM.
-- Khi dùng nonce ngẫu nhiên, đánh giá **xác suất va chạm và tổng số thông điệp**; không khẳng định “96 bit là không thể trùng”.
-- Với file lớn, dùng scheme chunking/streaming được thiết kế để mỗi chunk có nonce/sequence được xác thực, không phát từng chunk plaintext chưa xác thực.
+- A **per-DEK unique** nonce allocation policy across all writers/regions.
+- Invocation caps, data-volume bounds, cryptoperiods, and key-rotation triggers.
+- Never reusing counter state after a crash/restore or VM clone.
+- When using random nonces, evaluating **collision probability and total message count**; never claiming "96 bits can never collide".
+- For large files, using a chunking/streaming scheme designed so every chunk carries an authenticated nonce/sequence rather than emitting unauthenticated plaintext chunks.
 
-## 6. Integrity của wrapped DEK
+## 6. Integrity of the Wrapped DEK
 
-Một DEK đã bọc không chỉ cần giữ kín; hệ thống phải phát hiện việc **wrapped key bị sửa hoặc không đúng ngữ cảnh**.
+A wrapped DEK needs more than secrecy; the system must detect when **a wrapped key was altered or used in the wrong context**.
 
-### 6.1. Các cơ chế bảo vệ DEK
+### 6.1. DEK Protection Mechanisms
 
-| Cơ chế | Cách hoạt động khái quát | Tính toàn vẹn |
+| Mechanism | High-Level Operation | Integrity |
 | --- | --- | --- |
-| **AES Key Wrap (RFC 3394)** | Bọc key material theo thuật toán chuyên dụng. | Có kiểm tra integrity theo cơ chế wrap; không phải AES-GCM tag/AAD tùy ý. |
-| **AES Key Wrap with Padding (RFC 5649)** | Bọc input dài không nhất thiết chia hết cho block phù hợp. | Có kiểm tra cấu trúc/integrity theo scheme. |
-| **AES-GCM wrap** | Mã hóa raw DEK bằng KEK qua AEAD. | Xác thực ciphertext, tag và wrap AAD; cần nonce uniqueness dưới KEK. |
-| **KMS Encrypt/Decrypt** | Provider bảo vệ và khôi phục key material theo API. | Tùy thuật toán/ciphertext format/encryption context của provider. |
-| **KMS GenerateDataKey** | Provider cấp DEK mới và encrypted DEK. | Cần đọc đúng hợp đồng API, key policy và encryption context. |
-| **RSA-OAEP / KEM-based wrapping** | Bảo vệ secret cho recipient public key. | Integrity/decapsulation theo scheme, **không tự xác thực danh tính sender**. |
+| **AES Key Wrap (RFC 3394)** | Wraps key material using a dedicated wrapping algorithm. | Includes wrap-mechanism integrity check; not arbitrary AES-GCM tags/AAD. |
+| **AES Key Wrap with Padding (RFC 5649)** | Wraps inputs whose lengths are not necessarily aligned to wrap blocks. | Includes structural/integrity verification per scheme. |
+| **AES-GCM wrap** | Encrypts raw DEK with KEK via AEAD. | Authenticates ciphertext, tag, and wrap AAD; requires nonce uniqueness under KEK. |
+| **KMS Encrypt/Decrypt** | Provider protects and recovers key material via API. | Depends on provider's algorithm, ciphertext format, and encryption context. |
+| **KMS GenerateDataKey** | Provider returns a fresh DEK and encrypted DEK. | Requires matching API contract, key policy, and encryption context. |
+| **RSA-OAEP / KEM-based wrapping** | Protects a secret for a recipient public key. | Integrity/decapsulation per scheme; **does not authenticate sender identity by itself**. |
 
-**Không lấy AES-ECB để mã hóa một DEK** chỉ vì DEK vừa đúng một số block. Cần scheme key wrap/AEAD có thuộc tính bảo vệ phù hợp và được duyệt.
+**Never use AES-ECB to encrypt a DEK** merely because a DEK happens to fit an exact multiple of AES blocks. Use an approved key-wrap/AEAD scheme with proper protection guarantees.
 
-### 6.2. Một wrapped DEK hợp lệ vẫn có thể thuộc sai payload
+### 6.2. A Valid Wrapped DEK Can Still Belong to the Wrong Payload
 
-Giả sử có hai records:
+Suppose there are two records:
 
 ```text
 Record A:
@@ -182,35 +182,35 @@ Record B:
   dataCiphertext_B, dataAAD_B, wrappedDEK_B
 ```
 
-Attacker thay `wrappedDEK_A` bằng `wrappedDEK_B`:
+An attacker replaces `wrappedDEK_A` with `wrappedDEK_B`:
 
-- Nếu DEK khác nhau, **payload AEAD** thường thất bại khi dùng sai DEK.
-- Nhưng không nên dựa toàn bộ khả năng chống tráo vào sự kiện “khóa tình cờ khác nhau”.
-- Nếu DEK được tái sử dụng giữa object/tenant hoặc một số metadata không được ràng buộc, **binding lỏng** có thể tạo lỗ hổng về ngữ cảnh/ủy quyền.
-- Nếu cả ciphertext và wrapped DEK của B bị copy sang vị trí A, kiểm tra tag nội bộ của B có thể PASS — lúc này **trusted object identity và anti-rollback** là tối quan trọng.
+- If the DEKs differ, **payload AEAD** generally fails under the wrong DEK.
+- However, do not rely entirely on "keys happen to differ" to stop swapping.
+- If a DEK is shared across objects/tenants or some metadata is unbound, **loose binding** opens context/authorization flaws.
+- If both B's ciphertext and B's wrapped DEK are copied into A's slot, B's internal tag checks can PASS — making **trusted object identity and anti-rollback** critical.
 
-Vì vậy nên ràng buộc **data AAD** với danh tính payload ổn định và **wrap AAD** với danh tính DEK/record, rồi kiểm tra chúng với **nguồn tin cậy** khi đọc.
+Therefore, bind **data AAD** to stable payload identity and **wrap AAD** to DEK/record identity, then verify both against **trusted sources** on read.
 
-### 6.3. Nonce của wrap khác nonce của payload
+### 6.3. Wrap Nonces Differ from Payload Nonces
 
-Nếu cả data encryption và DEK wrapping dùng AES-GCM:
+If both data encryption and DEK wrapping use AES-GCM:
 
 ```text
 dataNonce:
-  thuộc thao tác encrypt payload dưới DEK
+  belongs to payload encryption under the DEK
 wrapNonce:
-  thuộc thao tác encrypt DEK dưới KEK
+  belongs to DEK encryption under the KEK
 
-Yêu cầu:
-  uniqueness của dataNonce theo từng DEK
-  uniqueness của wrapNonce theo từng KEK
+Requirements:
+  uniqueness of dataNonce per DEK
+  uniqueness of wrapNonce per KEK
 ```
 
-Một KEK có thể bọc **hàng triệu DEK**, nên chiến lược cấp phát nonce và usage budget của lớp wrap cần thiết kế riêng. Khi provider hỗ trợ **AES-KW/KWP** hoặc KMS-managed wrapping, hãy cân nhắc ưu điểm của scheme dành riêng cho key material; không tự ép mọi trường hợp thành AES-GCM tự quản lý nonce.
+One KEK can wrap **millions of DEKs**, so wrap-layer nonce allocation and usage budgets must be designed separately. When the provider supports **AES-KW/KWP** or KMS-managed wrapping, consider the advantages of key-material-specific schemes instead of forcing self-managed AES-GCM nonces everywhere.
 
-## 7. Bảo vệ metadata: những trường nào cần ràng buộc?
+## 7. Protecting Metadata: Which Fields Must Be Bound?
 
-Một mẫu envelope record dùng trong bài:
+A sample envelope record used in this lesson:
 
 ```json
 {
@@ -230,31 +230,31 @@ Một mẫu envelope record dùng trong bài:
 }
 ```
 
-Đây là **schema minh họa** chứ không phải một chuẩn đã được kiểm định. Giá trị Base64URL là biểu diễn dữ liệu, **không tạo confidentiality** nếu nội dung chưa được mã hóa.
+This is an **illustrative schema**, not a validated standard. Base64URL encoding represents data and **provides zero confidentiality** on unencrypted fields.
 
-### 7.1. Phân loại trường trong envelope
+### 7.1. Classifying Fields in the Envelope
 
-| Trường | Vai trò bảo mật | Cách xử lý |
+| Field | Security Role | How to Handle |
 | --- | --- | --- |
-| `schemaVersion` | Quy tắc parse và tập thuật toán hợp lệ. | Allowlist; nếu ảnh hưởng interpretation, cần xác thực/binding đúng cách. |
-| `tenantId` | Ranh giới dữ liệu và IAM. | Xác thực bằng AAD và so với identity/registry tin cậy. |
-| `objectId` | Ràng buộc payload vào đối tượng. | Data/wrap binding; không tin client tự khai. |
-| `contentVersion` | Phân biệt phiên bản payload. | Data AAD và trusted current version chống rollback. |
-| `dataKeyId` | Nhận dạng DEK/nhóm dữ liệu. | Binding để tránh dùng key sai, đối chiếu registry. |
-| `dataAlgorithm` | Scheme data encryption. | Chọn từ allowlist; ràng buộc với authenticated header. |
-| `dataNonce` | Tham số AEAD data. | Giữ đúng giá trị, độ dài và uniqueness khi encrypt. |
-| `dataCiphertextAndTag` | Payload bí mật và tag. | Xác thực đầy đủ trước khi tin plaintext. |
-| `wrappingAlgorithm` | Scheme đã bọc DEK. | Allowlist và authenticated metadata; không fallback tùy tiện. |
-| `actualKekRef` | Tham chiếu KEK thật, có version. | Wrap AAD/trusted mapping; không chỉ alias động. |
-| `wrappedDek` | Ciphertext/key-wrap output của DEK. | Unwrap kiểm tra integrity, context, đúng key. |
-| `wrapVersion` | Phiên bản bản bọc có thể thay khi rewrap. | Wrap binding/registry; không ép vào data AAD nếu muốn rewrap độc lập. |
-| `policyVersion` | Audit/quyết định quản trị. | Trusted policy state, không coi trường JSON tự khai là quyền. |
+| `schemaVersion` | Parsing rules and valid algorithm set. | Allowlist; if it affects interpretation, authenticate/bind properly. |
+| `tenantId` | Data and IAM boundary. | Authenticate in AAD and check against trusted identity/registry. |
+| `objectId` | Binds payload to its object. | Data/wrap binding; never trust client assertions. |
+| `contentVersion` | Distinguishes payload versions. | Data AAD and trusted current version for anti-rollback. |
+| `dataKeyId` | Identifies DEK/data group. | Binding to prevent wrong-key usage; cross-check registry. |
+| `dataAlgorithm` | Data encryption scheme. | Pick from allowlist; bind via authenticated header. |
+| `dataNonce` | Data AEAD parameter. | Preserve exact value, length, and encrypt-time uniqueness. |
+| `dataCiphertextAndTag` | Secret payload and tag. | Fully verify before trusting plaintext. |
+| `wrappingAlgorithm` | DEK-wrapping scheme. | Allowlist and authenticated metadata; no arbitrary fallback. |
+| `actualKekRef` | Actual versioned KEK reference. | Wrap AAD/trusted mapping; not dynamic aliases alone. |
+| `wrappedDek` | Ciphertext/key-wrap output of DEK. | Unwrap checks integrity, context, and exact key. |
+| `wrapVersion` | Wrapper version mutable on rewrap. | Wrap binding/registry; omit from data AAD if independent rewrap is needed. |
+| `policyVersion` | Audit / governance decisions. | Trusted policy state; never treat self-declared JSON fields as authority. |
 
-**Các trường không được ràng buộc hoặc không được kiểm tra bởi trusted mapping là bề mặt tấn công.** Đừng khẳng định mọi metadata được xác thực chỉ vì payload sử dụng AES-GCM.
+**Fields left unbound or unchecked against trusted mappings become attack surfaces.** Never claim all metadata is authenticated simply because the payload uses AES-GCM.
 
-### 7.2. Data AAD: ràng buộc vào payload bất biến
+### 7.2. Data AAD: Bound to Immutable Payload Attributes
 
-Đối với bản ghi hóa đơn, một data AAD hợp lý là:
+For an invoice record, a sound data AAD is:
 
 ```text
 dataAAD = canonicalEncode(
@@ -268,9 +268,9 @@ dataAAD = canonicalEncode(
 )
 ```
 
-Các trường này xác định **đối tượng và nội dung**; khi payload không đổi, chúng thường không thay. Khi metadata này thay đổi, ciphertext/tag có thể không còn hợp lệ, đúng mục đích phát hiện sửa đổi.
+These fields define **the object and its content**; when payload is unchanged, they normally stay fixed. When these metadata values change, the ciphertext/tag become invalid—precisely serving tamper detection.
 
-### 7.3. Wrap AAD: ràng buộc vào lớp quản lý khóa
+### 7.3. Wrap AAD: Bound to the Key Management Layer
 
 ```text
 wrapAAD = canonicalEncode(
@@ -285,13 +285,13 @@ wrapAAD = canonicalEncode(
 )
 ```
 
-Khi **rewrap DEK dưới KEK mới**, `actualKekRef` hoặc `wrapVersion` thay đổi. Tạo wrapped DEK/tag mới với **wrap AAD mới**; payload và data AAD vẫn có thể giữ nguyên.
+When **rewrapping the DEK under a new KEK**, `actualKekRef` or `wrapVersion` changes. Produce a new wrapped DEK/tag under the **new wrap AAD**; payload and data AAD can remain untouched.
 
-**Thiết kế quan trọng:** tránh đưa **metadata thay đổi do KEK rotation** như `actualKekRef`, `wrapVersion` vào **data AAD** nếu yêu cầu cho phép rewrap mà không re-encrypt payload. Ngược lại, không được để việc tách AAD biến thành lỗ hổng: **cả hai lớp phải dùng các định danh liên kết bất biến** và registry kiểm tra mối quan hệ.
+**Key design rule:** avoid putting **metadata mutated by KEK rotation** such as `actualKekRef` or `wrapVersion` into **data AAD** if rewrap without payload re-encryption is required. Conversely, never turn AAD separation into a gap: **both layers must include immutable linking identifiers**, and the registry must verify their relationship.
 
-### 7.4. Tại sao cần domain separation?
+### 7.4. Why Is Domain Separation Needed?
 
-Nếu một secret/key hierarchy phục vụ nhiều mục đích hoặc metadata có thể được diễn giải theo nhiều cách, cần phân biệt ngữ cảnh bằng **nhãn domain**:
+If one secret/key hierarchy serves multiple purposes or metadata could be interpreted in multiple contexts, separate contexts with **domain labels**:
 
 ```text
 "data-envelope:v3" ≠ "wrapped-dek:v3"
@@ -299,102 +299,102 @@ Nếu một secret/key hierarchy phục vụ nhiều mục đích hoặc metadat
 "tenant-A" ≠ "tenant-B"
 ```
 
-Các nhãn này giúp tránh **cross-protocol/context confusion** khi cùng hình thức serialization có thể đại diện những đối tượng khác nhau. Nhưng domain label **không thay thế khóa/purpose separation**; nếu chính sách yêu cầu, dùng các DEK/KEK khác nhau theo tenant và nghiệp vụ.
+These labels prevent **cross-protocol/context confusion** when identical serialization layouts could represent distinct objects. Yet domain labels **do not replace key/purpose separation**; where policy requires, use distinct DEKs/KEKs per tenant and domain.
 
-## 8. Canonicalization: integrity xác thực byte, không xác thực “ý nghĩa”
+## 8. Canonicalization: Integrity Authenticates Bytes, Not "Meaning"
 
-AEAD nhận **dãy byte AAD cụ thể**. Hai chuỗi nhìn tương tự nhưng encode khác nhau sẽ có tag khác nhau; nếu cách nối không rõ ranh giới, các bộ giá trị khác nhau đôi khi tạo cùng một chuỗi byte.
+AEAD takes **an exact byte sequence for AAD**. Two visually similar strings encoded differently produce different tags; without clear boundaries during concatenation, distinct tuples can occasionally yield identical byte sequences.
 
-Ví dụ cách nối mơ hồ:
+Example of ambiguous concatenation:
 
 ```text
-Nối không có độ dài:
+Concatenation without lengths:
   ["ab", "c"]  -> "abc"
-  ["a", "bc"]  -> "abc"   (xung đột ngữ cảnh)
+  ["a", "bc"]  -> "abc"   (context collision)
 
-Nối có length-prefix:
+Concatenation with length-prefix:
   (2,"ab")(1,"c")
-  (1,"a")(2,"bc")        (khác nhau)
+  (1,"a")(2,"bc")        (distinct)
 ```
 
-Một format tốt cần:
+A solid format should:
 
-1. Xác định **thứ tự trường, kiểu dữ liệu và encoding** (ví dụ UTF-8).
-2. Có **độ dài tường minh** hoặc canonical serialization được đặc tả rõ.
-3. Phân biệt số nguyên với chuỗi, giá trị null với chuỗi rỗng, các phiên bản schema.
-4. Quy tắc Unicode normalization và so sánh identifier được áp dụng nhất quán nếu có.
-5. Không phụ thuộc thứ tự key của JSON object, khoảng trắng hay định dạng thời gian mơ hồ.
-6. Giới hạn kích thước/độ sâu/field count trước khi parse để tránh DoS.
-7. Nếu thêm trường **critical** ở phiên bản mới, định nghĩa cách client cũ xử lý: **fail closed** khi không hiểu thuộc tính ảnh hưởng bảo mật.
+1. Define **field ordering, data types, and encoding** (e.g., UTF-8).
+2. Include **explicit lengths** or a rigorously specified canonical serialization.
+3. Distinguish integers from strings, null values from empty strings, and schema versions.
+4. Apply consistent Unicode normalization and identifier comparison rules where applicable.
+5. Never depend on JSON object key order, whitespace, or ambiguous timestamp formats.
+6. Bound size/depth/field count before parsing to prevent DoS.
+7. If adding **critical fields** in a new version, specify how older clients behave: **fail closed** when encountering unrecognized security-affecting attributes.
 
-**Không hash JSON tùy tiện rồi gọi đó là “canonical integrity”** nếu serializer của writer và reader khác nhau. Cách làm đó có thể khiến dữ liệu hợp lệ không giải mã được hoặc tạo ambiguity khó audit.
+**Never hash arbitrary JSON and call it "canonical integrity"** when writer and reader serializers may differ. That can render valid data undecryptable or create hard-to-audit ambiguities.
 
-## 9. Integrity không tự chống rollback và replay
+## 9. Integrity Does Not Automatically Prevent Rollback and Replay
 
-### 9.1. Vì sao một record cũ vẫn có tag hợp lệ?
+### 9.1. Why Can an Old Record Still Have a Valid Tag?
 
-Giả sử:
+Suppose:
 
 ```text
-Version 8 (hiện hành):
-  invoice-92 đã được cập nhật, envelope E8 có tag hợp lệ
+Version 8 (current):
+  invoice-92 was updated; envelope E8 has a valid tag
 
-Version 6 (đã bị thay thế):
-  envelope E6 cũng có tag hợp lệ từ thời điểm trước
+Version 6 (superseded):
+  envelope E6 also has a valid tag from earlier
 
-Attacker có quyền sửa object store:
-  thay E8 bằng E6
+Attacker with write access to object store:
+  replaces E8 with E6
 ```
 
-**Cả E6 và E8 có thể đều vượt AEAD verification.** Thuật toán không có thông tin ngoại sinh về **phiên bản nào là hiện hành**. Tên object hay trường `contentVersion` ghi ngay trong một envelope cũ cũng bị replay cùng envelope đó.
+**Both E6 and E8 can pass AEAD verification.** The algorithm lacks extrinsic knowledge of **which version is currently active**. The object name or `contentVersion` stored inside an old envelope is replayed right along with that envelope.
 
-### 9.2. Cơ chế chống rollback
+### 9.2. Anti-Rollback Mechanisms
 
-- **Trusted registry/database** giữ current version hoặc minimum accepted version, cập nhật giao dịch có điều kiện (CAS/transaction).
-- **Monotonic counter** hoặc sequence được bảo vệ bởi cơ chế ngoài kho có thể bị attacker sửa.
-- **Signed manifest hoặc checkpoint** khi cần tính toàn vẹn của cả tập object; public key/trust phải được bảo vệ riêng.
-- **Append-only/tamper-evident audit** với bảo vệ toàn vẹn chuỗi sự kiện, theo phạm vi kiến trúc.
-- **Policy state** ghi thời điểm key/record bị revoked, expired, compromised hoặc xóa.
-- **Replay defense** khi dữ liệu là thông điệp/giao dịch: request ID, timestamp/window, nonce/message ID đã xử lý và idempotency.
+- **Trusted registry/database** holding current version or minimum accepted version, updated conditionally (CAS/transaction).
+- **Monotonic counter** or sequence protected outside storage that an attacker can alter.
+- **Signed manifest or checkpoint** when whole-collection integrity is needed; public keys/trust anchors must be protected separately.
+- **Append-only/tamper-evident audit** protecting event-chain integrity within architectural scope.
+- **Policy state** recording when a key/record was revoked, expired, compromised, or deleted.
+- **Replay defense** when data represents messages/transactions: request IDs, timestamp/windows, processed nonce/message IDs, and idempotency.
 
-**Đặc biệt:** nếu attacker chiếm được **cả object store và trusted registry**, hệ thống không còn khả năng chống rollback chỉ dựa trên các thuộc tính lưu trong cùng miền tin cậy. Cần định nghĩa ranh giới tin cậy và vị trí giữ state độc lập.
+**Crucially:** if an attacker compromises **both the object store and the trusted registry**, the system cannot stop rollbacks relying solely on properties stored inside that same compromised trust domain. Define trust boundaries and store independent state accordingly.
 
-### 9.3. Phân biệt replay request với rollback dữ liệu
+### 9.3. Distinguishing Request Replay from Data Rollback
 
-- **Replay request:** gửi lại một request hoặc ciphertext đã hợp lệ tới API để thực hiện hành động lần nữa; cần chống replay theo giao thức.
-- **Rollback data:** thay trạng thái lưu trữ bằng một bản cũ hợp lệ; cần trusted version/state.
-- **Reorder chunks:** sắp lại thứ tự chunk đã mã hóa; cần xác thực **chunk index/order/total length/finalization** trong thiết kế streaming.
+- **Request replay:** resubmitting a previously valid request or ciphertext to an API to repeat an action; defend via protocol-level replay protection.
+- **Data rollback:** replacing stored state with a valid older copy; defend via trusted versions/state.
+- **Reordering chunks:** permuting encrypted chunks; defend by authenticating **chunk index/order/total length/finalization** in streaming designs.
 
-Một AEAD tag riêng cho từng chunk không tự bảo đảm **toàn file không thiếu chunk** nếu manifest, thứ tự và số chunk không được xác thực.
+Individual per-chunk AEAD tags do not by themselves prove **no chunks are missing from the whole file** unless the manifest, ordering, and chunk count are authenticated.
 
-## 10. Threat model: những kiểu sửa đổi envelope phổ biến
+## 10. Threat Model: Common Envelope Tampering Attacks
 
-| Hành vi attacker | Nếu chỉ dùng encryption “bí mật” | Kiểm soát cần có |
+| Attacker Action | With "Confidentiality-Only" Encryption | Required Control |
 | --- | --- | --- |
-| Đổi một byte ciphertext | Có thể tạo dữ liệu sai/không xác định. | AEAD tag verification. |
-| Đổi/loại bỏ authentication tag | Không thể chấp nhận record như hợp lệ. | Fail closed, kiểm tra tag đầy đủ. |
-| Đổi `dataNonce` | Decrypt không nhất quán hoặc nguy cơ nếu nonce management yếu. | Validate nonce, tag và policy uniqueness. |
-| Đổi `wrappedDek` | Dùng sai khóa hoặc gây lỗi. | Key wrap integrity + data AEAD. |
-| Tráo `actualKekRef` | Chọn sai KEK hoặc liên miền. | Wrap AAD, trusted key mapping, IAM. |
-| Tráo `tenantId`/`objectId` | Dữ liệu bị gán sai tenant/object. | Data/wrap AAD + trusted object authorization. |
-| Copy cả envelope B vào vị trí A | Tag nội bộ của B có thể hợp lệ. | External expected identity + trusted registry. |
-| Replay envelope bản cũ hợp lệ | Tag vẫn có thể đúng. | Monotonic version, revocation state/anti-rollback. |
-| Đổi `dataAlgorithm` sang thuật toán yếu | Có thể downgrade nếu parser linh hoạt quá mức. | Algorithm allowlist, authenticated schema/version. |
-| Gắn thêm field parser không hiểu | Có thể làm hai hệ thống hiểu metadata khác nhau. | Strict versioned schema, critical field rules. |
-| Đổi alias `current` sau rotation | Có thể unwrap sai hoặc không tìm được key. | Actual key ID/version, trusted mapping. |
-| Chiếm workload có `Decrypt` rộng | Có thể unwrap DEK hợp lệ hàng loạt. | IAM least privilege, business authorization, anomaly detection. |
-| Chiếm key registry | Có thể thay current version/allowed tenant. | Tách quyền, transaction integrity, audit độc lập và hạn chế admin. |
-| Thay đổi AAD encoding giữa writer/reader | Dữ liệu cũ không thể decrypt hoặc diễn giải sai. | Canonical encoding, versioning, compatibility tests. |
+| Flip one ciphertext byte | May produce corrupted/arbitrary plaintext. | AEAD tag verification. |
+| Alter/strip authentication tag | Cannot accept record as valid. | Fail closed, full tag validation. |
+| Alter `dataNonce` | Inconsistent decryption or severe risk if nonce management is weak. | Validate nonce, tag, and uniqueness policy. |
+| Alter `wrappedDek` | Uses wrong key or fails. | Key wrap integrity + data AEAD. |
+| Swap `actualKekRef` | Selects wrong KEK or crosses domains. | Wrap AAD, trusted key mapping, IAM. |
+| Swap `tenantId`/`objectId` | Data misattributed to wrong tenant/object. | Data/wrap AAD + trusted object authorization. |
+| Copy entire envelope B into A's slot | B's internal tag may still verify. | External expected identity + trusted registry. |
+| Replay valid older envelope version | Tag can still verify. | Monotonic version, revocation state / anti-rollback. |
+| Change `dataAlgorithm` to weak cipher | Possible downgrade if parser is overly permissive. | Algorithm allowlist, authenticated schema/version. |
+| Inject unknown fields | Two systems may interpret metadata differently. | Strict versioned schema, critical-field rules. |
+| Update `current` alias after rotation | Wrong unwrap or key not found. | Actual key ID/version, trusted mapping. |
+| Compromise workload with broad `Decrypt` | Mass unwrapping of valid DEKs. | IAM least privilege, business authz, anomaly detection. |
+| Compromise key registry | Alters current version / allowed tenant. | Separation of duties, transaction integrity, independent audit, admin limits. |
+| Change AAD encoding between writer/reader | Legacy data fails decryption or misparses. | Canonical encoding, versioning, compatibility tests. |
 
-Một số tấn công làm **DoS** chứ không trực tiếp lộ plaintext. Integrity policy vẫn phải xử lý chúng: kiểm tra kích thước, hạn mức retry, alert và không trả chi tiết lỗi mật mã có thể trở thành oracle.
+Some attacks target **DoS** rather than leaking plaintext directly. Integrity policies must cover them too: size checks, retry caps, alerts, and never returning detailed cryptographic failures that form an oracle.
 
-## 11. KMS/HSM và integrity của lớp quản lý khóa
+## 11. KMS/HSM and Key Management Layer Integrity
 
-**KMS/HSM** thường là nơi giữ KEK hoặc thực thi thao tác trên khóa quản lý, nhưng **không có một API bảo vệ integrity giống hệt ở mọi nhà cung cấp**.
+**KMS/HSM** typically holds KEKs or executes managed-key operations, yet **no two providers offer an identical integrity-protection API**.
 
-### 11.1. Encryption context của KMS
+### 11.1. KMS Encryption Context
 
-Một số KMS cho phép truyền **encryption context / associated data** khi encrypt/unwrap. Ví dụ logic:
+Some KMS services let callers pass **encryption context / associated data** on encrypt/unwrap. Logical example:
 
 ```json
 {
@@ -405,116 +405,116 @@ Một số KMS cho phép truyền **encryption context / associated data** khi e
 }
 ```
 
-Nếu provider ràng buộc context này vào ciphertext theo mechanism phù hợp, **unwrap phải nhận đúng context** mới thành công. Tuy nhiên:
+If the provider cryptographically binds this context to the ciphertext under its mechanism, **unwrap must supply the exact matching context** to succeed. However:
 
-- Encryption context thường **không bí mật**; không đặt plaintext nhạy cảm vào đó.
-- **Cú pháp, khả năng hỗ trợ và cách canonicalize** phụ thuộc provider.
-- Một số KMS có thể ghi context vào audit, khiến metadata lộ cho người đọc log.
-- Context đúng không chứng minh caller có **quyền nghiệp vụ** trên object.
-- Không tự tạo context chỉ từ client JSON chưa được xác thực; so với trusted identity/registry.
+- Encryption context is generally **not secret**; never store sensitive plaintext there.
+- **Syntax, support, and canonicalization** vary by provider.
+- Some KMS services record context in audit logs, exposing it to log readers.
+- A matching context does not prove the caller holds **business permission** on the object.
+- Never build context solely from unverified client JSON; match against trusted identity/registry.
 
-### 11.2. Không đánh đồng integrity với key non-exportability
+### 11.2. Do Not Equate Integrity with Key Non-Exportability
 
-Một KEK non-exportable trong KMS/HSM giúp hạn chế đường xuất **raw key material**. Nhưng nếu service có quyền `Decrypt` trên KEK, attacker chiếm service vẫn có thể unwrap một DEK mà họ có ciphertext.
+A non-exportable KEK inside KMS/HSM restricts **extracting raw key material**. Yet if a service holds `Decrypt` permission on that KEK, an attacker compromising that service can still unwrap any DEK whose ciphertext they possess.
 
-Do đó:
+Therefore:
 
-- **Key secrecy:** ngăn xuất/lộ KEK.
-- **Key operation authorization:** giới hạn ai được unwrap, với context nào, bao nhiêu lần và trong khoảng thời gian nào.
-- **Data authorization:** kiểm tra caller có quyền đọc object/tenant thật hay không.
-- **Envelope integrity:** kiểm tra bản mã/metadata có khớp ngữ cảnh đã được phép.
+- **Key secrecy:** blocks extracting/leaking the KEK.
+- **Key operation authorization:** limits who can unwrap, with which context, how often, and when.
+- **Data authorization:** verifies the caller may read the real object/tenant.
+- **Envelope integrity:** checks ciphertext/metadata match the authorized context.
 
-Đây là các kiểm soát **bổ sung cho nhau**, không phải lựa chọn một trong bốn.
+These are **complementary controls**, not pick-one-of-four options.
 
-### 11.3. Actual key reference quan trọng hơn alias động
+### 11.3. Actual Key References Matter More Than Dynamic Aliases
 
-Nếu một envelope chỉ lưu `alias/current-billing-key`, sau rotation alias có thể trỏ sang KEK mới, còn wrapped DEK lịch sử vẫn thuộc KEK cũ. Lưu **actual immutable KEK key ID/version** hoặc một ciphertext format/provider metadata đủ xác định khóa lịch sử.
+If an envelope stores only `alias/current-billing-key`, after rotation that alias points to the new KEK while historical wrapped DEKs remain under the old KEK. Store **actual immutable KEK key IDs/versions** or a ciphertext format/provider metadata sufficient to resolve historical keys.
 
-**Không tin** rằng một trường `actualKekRef` trong JSON là hợp lệ chỉ vì nó trông giống định danh KMS; cần ánh xạ với tenant/purpose và quyền sử dụng **ở nguồn tin cậy**.
+**Never trust** an `actualKekRef` field in JSON merely because it looks like a KMS identifier; validate its mapping to tenant/purpose and allowed usage **at a trusted source**.
 
-## 12. Multi-tenant và integrity của ranh giới dữ liệu
+## 12. Multi-Tenancy and Data Boundary Integrity
 
-Giả sử một service hỗ trợ tenant A và tenant B. Service có quyền unwrap cả KEK-A và KEK-B để phục vụ nhiều khách hàng. Client A cố gửi một envelope chứa key reference hoặc ciphertext của B.
+Suppose a service handles tenant A and tenant B, holding unwrap permissions on both KEK-A and KEK-B to serve multiple customers. Client A attempts to submit an envelope containing B's key reference or ciphertext.
 
-**Cách kiểm tra đúng:**
+**Proper verification flow:**
 
-1. Caller identity phải được xác thực và ánh xạ đến **tenant A** từ session/token phía server.
-2. Object ID và bản ghi phải được lấy qua **access-controlled query**, không chỉ từ metadata client.
-3. Envelope tenant/object/version phải khớp trusted record.
-4. Key reference phải thuộc **allowlisted keys** cho tenant, purpose và cryptoperiod.
-5. Data AAD và wrap AAD phải tạo từ **đúng trusted context**.
-6. KMS IAM/encryption context nên giới hạn thêm nếu provider hỗ trợ.
-7. Nếu bất kỳ điều kiện nào sai, từ chối **trước khi trả plaintext**.
+1. Authenticate caller identity and map it to **tenant A** from server-side session/token claims.
+2. Fetch object ID and record via an **access-controlled query**, not blindly from client metadata.
+3. Verify envelope tenant/object/version match the trusted record.
+4. Verify key reference belongs to **allowlisted keys** for that tenant, purpose, and cryptoperiod.
+5. Construct data AAD and wrap AAD from **the exact trusted context**.
+6. Further constrain via KMS IAM/encryption context if supported by the provider.
+7. If any check fails, deny **before returning plaintext**.
 
 ```mermaid
 flowchart TD
-    R["Caller yêu cầu đọc object"] --> I["Authn: ai đang yêu cầu?"]
-    I --> O{"Authz object/tenant PASS?"}
-    O -->|"Không"| X["DENY + audit"]
-    O -->|"Có"| S["Lấy expected identity/version từ trusted registry"]
-    S --> M{"Envelope metadata khớp expected state?"}
-    M -->|"Không"| X
-    M -->|"Có"| K["Chọn KEK theo allowlist + KMS IAM/context"]
+    R["Caller requests to read object"] --> I["Authn: who is requesting?"]
+    I --> O{"Object/tenant authz PASS?"}
+    O -->|"No"| X["DENY + audit"]
+    O -->|"Yes"| S["Fetch expected identity/version from trusted registry"]
+    S --> M{"Envelope metadata matches expected state?"}
+    M -->|"No"| X
+    M -->|"Yes"| K["Select KEK via allowlist + KMS IAM/context"]
     K --> U{"Unwrap DEK integrity PASS?"}
-    U -->|"Không"| X
-    U -->|"Có"| D{"Data AEAD tag + AAD PASS?"}
-    D -->|"Không"| X
-    D -->|"Có"| P["Trả plaintext đúng quyền + audit"]
+    U -->|"No"| X
+    U -->|"Yes"| D{"Data AEAD tag + AAD PASS?"}
+    D -->|"No"| X
+    D -->|"Yes"| P["Return authorized plaintext + audit"]
 ```
 
-**Không dùng “unwrap thành công” làm điều kiện duy nhất để mở dữ liệu.** Cùng một KMS role có thể được dùng cho nhiều object, nhưng business authorization phải quyết định **object nào thực sự được đọc**.
+**Never use "unwrap succeeded" as the sole condition for releasing data.** One KMS role may access many objects, while business authorization determines **which object may actually be read**.
 
-## 13. Key rotation và integrity: thiết kế rewrap không làm hỏng payload
+## 13. Key Rotation and Integrity: Designing Rewrap Without Breaking Payload
 
-Một lý do chọn envelope encryption là có thể **thay KEK mà không cần mã hóa lại payload**, khi DEK và payload encryption vẫn hợp lệ.
+One reason to adopt envelope encryption is **replacing the KEK without re-encrypting the payload**, while the DEK and payload encryption remain trustworthy.
 
-### 13.1. Hai miền AAD khác nhau
+### 13.1. Two Separate AAD Domains
 
 ```text
-DATA (bất biến khi chỉ đổi KEK):
+DATA (immutable when only changing KEK):
   dataCiphertext, dataNonce, dataTag
   dataAAD = tenant + object + contentVersion + dataKeyId + dataAlgorithm
 
-WRAP (thay đổi khi đổi KEK):
+WRAP (changes when changing KEK):
   wrappedDEK, wrapMetadata
   wrapAAD = tenant + object + contentVersion + dataKeyId
           + actualKekRef + wrapVersion
 ```
 
-Khi rewrap:
+During rewrap:
 
-- Unwrap DEK cũ dưới KEK cũ, với **context đúng**.
-- Wrap cùng DEK dưới KEK mới, với **wrap AAD mới**.
-- Cập nhật wrapped DEK và KEK reference một cách nhất quán.
-- **Giữ nguyên data ciphertext, dataNonce, dataTag và dataAAD** nếu payload không đổi.
-- Kiểm tra record identity/content version từ trusted registry; bảo vệ quá trình publish chống partial update.
-- Có audit/idempotency và backup/DR plan.
+- Unwrap the old DEK under the old KEK with **the exact old context**.
+- Wrap **the same DEK** under the new KEK with **the new wrap AAD**.
+- Atomically update wrapped DEK and KEK reference together.
+- **Keep data ciphertext, dataNonce, dataTag, and dataAAD unchanged** if payload did not change.
+- Validate record identity/content version from trusted registry; guard publication against partial updates.
+- Maintain audits/idempotency and a backup/DR plan.
 
-Nếu data AAD ràng buộc `actualKekRef`, việc đổi KEK **làm data tag thất bại** trừ khi re-encrypt/retag payload theo giao thức. Đó có thể là quyết định kiến trúc chủ ý, nhưng không được tuyên bố “rewrap không đổi data” nếu schema đã buộc hai lớp chặt theo cách này.
+If data AAD binds `actualKekRef`, rotating the KEK **breaks the data tag** unless the payload is re-encrypted/re-tagged per protocol. That can be an intentional design choice, but never claim "rewrap leaves data untouched" if your schema tightly coupled both layers that way.
 
-### 13.2. Rewrap không tự xác thực lại mọi dữ liệu
+### 13.2. Rewrap Does Not Automatically Re-verify All Data
 
-Một thao tác rewrap chỉ xử lý **DEK** có thể thành công dù payload ciphertext đã bị sửa/hỏng từ trước. Hãy phân biệt:
+A rewrap touching only the **DEK** can succeed even if the payload ciphertext was previously corrupted/tampered. Distinguish:
 
-- **Key-level migration success:** KEK mới mở được DEK.
-- **End-to-end data integrity success:** payload được decrypt với **đúng AAD/tag**.
-- **Operational correctness:** trusted registry, current version, quyền và backup đã đồng bộ.
+- **Key-level migration success:** new KEK can open the DEK.
+- **End-to-end data integrity success:** payload decrypts with **valid AAD/tag**.
+- **Operational correctness:** trusted registry, active version, permissions, and backups are synchronized.
 
-Tùy chi phí và yêu cầu, migration có thể xác minh payload bằng sample hoặc toàn bộ; phải ghi rõ **mức độ bảo đảm** của mỗi bước. Đừng ghi “đã validate dữ liệu” chỉ vì API KMS `ReEncrypt` trả success.
+Depending on cost and policy, migration may verify payloads via sampling or full sweeps; state explicitly **the assurance level** of each step. Never mark "data validated" solely because KMS `ReEncrypt` succeeded.
 
-### 13.3. Re-encrypt bằng DEK mới
+### 13.3. Re-encrypting with a New DEK
 
-Nếu **DEK bị lộ** hoặc muốn thay thuật toán/usage scope, có thể phải sinh **DEK mới**, mã hóa lại payload với nonce/tag mới rồi wrap DEK mới. Thao tác này có thể kéo theo cập nhật **dataKeyId, contentVersion, data AAD** và manifest.
+If the **DEK is compromised** or you need to change algorithm/usage scope, you may need to generate a **new DEK**, re-encrypt the payload with a new nonce/tag, and wrap the new DEK. This typically updates **`dataKeyId`, `contentVersion`, `dataAAD`**, and the manifest.
 
-**Rewrap** chỉ đổi cách bảo vệ **cùng một DEK**. Nó không khiến attacker đã biết DEK quên được khóa, nên không khôi phục confidentiality của ciphertext mà attacker có.
+**Rewrap** only swaps protection over **the same DEK**. It does not erase the key from an attacker's memory, so it cannot restore confidentiality of ciphertexts an attacker already obtained.
 
-## 14. Integrity với streaming, file lớn và chunked encryption
+## 14. Integrity with Streaming, Large Files, and Chunked Encryption
 
-Đối với file nhiều GB, một lời gọi AEAD cho toàn bộ file có thể không phù hợp về bộ nhớ/streaming. **Chia file thành nhiều chunk** cần thêm cấu trúc bảo vệ tính toàn vẹn của **thứ tự và tính đầy đủ**.
+For multi-GB files, a single AEAD call over the whole file may fail memory/streaming limits. **Splitting a file into chunks** requires additional structures protecting **ordering and completeness**.
 
-### 14.1. Những gì phải được xác thực ở mỗi chunk
+### 14.1. What Must Be Authenticated per Chunk
 
-Một mô hình đã được thiết kế có thể gắn vào AAD:
+A well-designed scheme can bind into each chunk's AAD:
 
 ```text
 domain = "file-chunk:v2"
@@ -526,31 +526,31 @@ contentVersion
 algorithm/nonce strategy ID
 ```
 
-**Chỉ xác thực từng chunk riêng lẻ không đủ** nếu attacker có thể **bỏ chunk cuối, đảo thứ tự hoặc phát lại một chunk cũ** mà ứng dụng vẫn coi như file hoàn chỉnh. Cần kiểm tra **manifest được xác thực**, tổng độ dài, số chunk, vị trí và dấu kết thúc theo thiết kế.
+**Authenticating chunks individually is insufficient** if an attacker can **drop the final chunk, reorder chunks, or replay an old chunk** while the application treats the result as a complete file. Verify **an authenticated manifest**, total length, chunk count, positions, and final markers per design.
 
-### 14.2. Streaming decrypt phải thận trọng
+### 14.2. Streaming Decryption Requires Caution
 
-Một số API streaming có thể trả **plaintext tạm thời trước khi tag cuối được xác minh**. Không gửi plaintext đó cho client hoặc đưa vào xử lý có side effect nếu scheme chưa xác thực toàn bản tin.
+Some streaming APIs emit **provisional plaintext chunks before the final tag is verified**. Never send that plaintext to clients or trigger side effects if the scheme has not yet authenticated the whole message.
 
-Có thể chọn:
+Options include:
 
-- Authenticated chunking với tag riêng và **manifest/ordering validation**.
-- Ghi plaintext tạm vào vùng cách ly, chỉ publish sau khi xác thực hoàn tất.
-- Dùng thư viện/định dạng streaming AEAD đã được thiết kế và kiểm thử, thay vì tự chế phân mảnh GCM.
+- Authenticated chunking with per-chunk tags plus **manifest/ordering validation**.
+- Writing temporary plaintext into isolation, publishing only after verification completes.
+- Using a vetted streaming AEAD library/format rather than inventing ad-hoc GCM chunk splitting.
 
-Nonce generation phải tuân thủ **uniqueness cho mỗi chunk dưới cùng DEK**; số thứ tự chunk hoặc khóa dẫn xuất per-chunk phải được xử lý theo protocol, không tùy tiện tái dùng nonce.
+Nonce generation must maintain **uniqueness for every chunk under the same DEK**; chunk sequence numbers or per-chunk derived keys must follow the protocol rather than arbitrarily reusing nonces.
 
-## 15. Java 17: minh họa integrity hai lớp và kiểm thử sửa đổi
+## 15. Java 17: Demonstrating Two-Layer Integrity and Tamper Tests
 
-Đoạn Java dưới đây dùng **AES-256-GCM** cho cả data encryption và bảo vệ DEK. Nó có mục đích **giảng giải**: ở môi trường thật, KEK nên nằm trong **KMS/HSM** và thao tác wrap/unwrap phải được ủy quyền, không tạo rồi giữ raw KEK trong JVM như demo.
+The Java snippet below uses **AES-256-GCM** for both data encryption and DEK wrapping. It is for **instructional use**: in production, KEKs belong inside **KMS/HSM** with authorized wrap/unwrap calls rather than keeping raw KEKs inside JVM memory as in the demo.
 
-**Các thuộc tính được minh họa:**
+**Properties demonstrated:**
 
-- Payload tag xác thực **data AAD** dựa trên tenant/object/content version/DEK ID.
-- Wrapped-DEK tag xác thực **wrap AAD** gồm cả KEK reference.
-- Reader nhận **expected identity từ nguồn được tin cậy**, không đơn thuần tin metadata của envelope.
-- Sửa ciphertext hoặc metadata sai ngữ cảnh phải thất bại.
-- Một lần **rewrap** sang KEK mới giữ nguyên data ciphertext nhưng cập nhật lớp wrapped DEK.
+- Payload tag authenticates **data AAD** over tenant/object/content version/DEK ID.
+- Wrapped-DEK tag authenticates **wrap AAD** including KEK reference.
+- Readers receive **expected identity from a trusted source**, not blindly trusting envelope metadata.
+- Altering ciphertext or mis-scoping metadata fails.
+- A **rewrap** to a new KEK keeps data ciphertext unchanged while updating the wrapped DEK layer.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -614,7 +614,7 @@ public final class EnvelopeIntegrityDemo {
         return generator.generateKey();
     }
 
-    // Encoding có length-prefix, không nối chuỗi không phân tách.
+    // Length-prefixed encoding, never un-delimited string concatenation.
     static byte[] encode(String domain, String... fields)
             throws Exception {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -678,7 +678,7 @@ public final class EnvelopeIntegrityDemo {
         SecretKey dek = newAes256();
         Blob data = seal(dek, plaintext, dataAad(id));
 
-        // Demo có DEK plaintext trong JVM. Production ưu tiên KMS.
+        // Demo has plaintext DEK in JVM. Production prefers KMS.
         byte[] rawDek = dek.getEncoded();
         if (rawDek == null || rawDek.length != DEK_BYTES) {
             throw new SecurityException("DEK not exportable");
@@ -695,7 +695,7 @@ public final class EnvelopeIntegrityDemo {
             Envelope envelope, Identity expected,
             String trustedKekRef, SecretKey authorizedKek)
             throws Exception {
-        // expected & trustedKekRef phải lấy từ registry/IAM đã tin.
+        // expected & trustedKekRef must come from trusted registry/IAM.
         if (!envelope.identity().equals(expected)
                 || !envelope.actualKekRef().equals(trustedKekRef)) {
             throw new SecurityException("Envelope identity mismatch");
@@ -729,7 +729,7 @@ public final class EnvelopeIntegrityDemo {
             Blob newWrapped = seal(newKek, rawDek,
                     wrapAad(expected, newKekRef));
 
-            // Dữ liệu/tag của payload không cần đổi khi chỉ rewrap.
+            // Payload data/tag stay unchanged during rewrap only.
             return new Envelope(
                     expected, newKekRef, original.data(), newWrapped);
         } finally {
@@ -750,7 +750,7 @@ public final class EnvelopeIntegrityDemo {
         System.out.println("Valid round-trip: " +
                 Arrays.equals(message, restored)); // true
 
-        // Sửa ciphertext nhưng giữ tag cũ: phải bị từ chối.
+        // Modify ciphertext while keeping old tag: must be rejected.
         byte[] changed = first.data().ciphertextAndTag();
         changed[0] ^= 1;
         Envelope tampered = new Envelope(
@@ -764,7 +764,7 @@ public final class EnvelopeIntegrityDemo {
             System.out.println("Data tampering rejected: true");
         }
 
-        // Trusted registry yêu cầu version 4, record v3 không hợp lệ.
+        // Trusted registry requires version 4; v3 record is invalid.
         Identity expectedNewVersion = new Identity(
                 "tenant-A", "invoice-42", 4, "dek/invoice-42/v1");
         try {
@@ -774,7 +774,7 @@ public final class EnvelopeIntegrityDemo {
             System.out.println("Old version rejected by registry: true");
         }
 
-        // Rewrap KEK mà giữ nguyên payload, data nonce và data tag.
+        // Rewrap KEK while preserving payload, data nonce, and data tag.
         Envelope migrated = rewrap(first, id,
                 "kek-v1", oldKek, "kek-v2", newKek);
         byte[] after = decrypt(migrated, id, "kek-v2", newKek);
@@ -792,7 +792,7 @@ public final class EnvelopeIntegrityDemo {
 }
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 Valid round-trip: true
@@ -802,126 +802,126 @@ Rewrap still decrypts: true
 Payload unchanged: true
 ```
 
-### 15.1. Điều gì đã được chứng minh?
+### 15.1. What Was Demonstrated?
 
-- **Sửa ciphertext payload** khiến AES-GCM authentication thất bại.
-- **Version cũ** bị chặn nhờ một giá trị `expectedNewVersion` mô phỏng **trusted registry**; **không phải do GCM tự phát hiện rollback**.
-- **Rewrap** thay KEK reference và wrapped DEK; payload ciphertext/tag không đổi vì data AAD chỉ chứa các trường bất biến.
-- `Blob` sao chép mảng byte để hạn chế việc caller sửa dữ liệu bên trong sau khi tạo record. Điều này **không phải** một cơ chế bảo mật tổng quát chống process compromise.
-- `encode` dùng length-prefix để tạo AAD nhất quán, phân biệt thứ tự và ranh giới trường.
-- `decrypt` cần caller/registry cung cấp expected identity và KEK ref được ủy quyền; không chỉ dùng trường lấy từ envelope không tin cậy.
+- **Modifying payload ciphertext** causes AES-GCM authentication to fail.
+- **Stale versions** are blocked via an `expectedNewVersion` value simulating **a trusted registry**; **GCM does not detect rollbacks on its own**.
+- **Rewrap** swaps the KEK reference and wrapped DEK; payload ciphertext/tag stay unchanged because data AAD holds only immutable fields.
+- `Blob` clones byte arrays to reduce caller mutation after creation. That is **not** a general defense against process compromise.
+- `encode` uses length-prefixing for consistent AAD, preserving field order and boundaries.
+- `decrypt` requires caller/registry to supply expected identity and an authorized KEK ref rather than reading fields blindly from an untrusted envelope.
 
-### 15.2. Những gì ví dụ **chưa** đáp ứng cho production
+### 15.2. What the Example Does **Not** Satisfy for Production
 
-1. **KEK thật:** KEK demo nằm trong JVM, chưa được bảo vệ non-exportable bằng KMS/HSM. Thực tế thay phần wrap/unwrap bằng API provider có IAM và context.
-2. **Business authorization:** biến `expected` là placeholder cho trusted mapping. Production phải kiểm tra caller, owner, tenant, object state và purpose.
-3. **Anti-rollback thực sự:** demo không có registry/transaction/monotonic version; nó chỉ cho thấy nơi phải so sánh expected version.
-4. **Persistent storage:** không có schema serialize/parse, file ACL, database transaction, atomic publish hoặc giới hạn kích thước file.
-5. **Nonce discipline:** `SecureRandom` 96-bit mỗi lần encrypt là minh họa; cần giới hạn số lần dùng key, đánh giá va chạm/cấp phát duy nhất trong môi trường nhiều node và KMS.
-6. **Algorithm agility:** demo cố định AES-256-GCM và không xử lý migration thuật toán/versioned policy.
-7. **KMS failures:** không có quota, backoff, incident alert, circuit breaker, audit hoặc DR.
-8. **Key erasure:** `Arrays.fill` chỉ giảm thời gian tồn tại một số bản sao key; `SecretKeySpec` và Java provider có thể giữ bản sao nội bộ.
-9. **Key compromise:** tag hợp lệ không chứng minh data được tạo trước lúc key bị lộ; attacker có key có thể tạo tag hợp lệ.
-10. **Audit:** không log operation/key ID và policy; production cần audit không chứa DEK, KEK hoặc plaintext nhạy cảm.
+1. **Real KEK:** the demo KEK lives in JVM memory without non-exportable KMS/HSM protection. Replace wrap/unwrap with provider APIs carrying IAM and context.
+2. **Business authorization:** `expected` is a placeholder for trusted mappings. Production must verify caller, owner, tenant, object state, and purpose.
+3. **True anti-rollback:** the demo has no registry/transaction/monotonic version; it merely shows where expected version comparison occurs.
+4. **Persistent storage:** lacks serialization/parse schemas, file ACLs, database transactions, atomic publish, or file size limits.
+5. **Nonce discipline:** calling 96-bit `SecureRandom` per encrypt is illustrative; real deployments need per-key invocation caps, collision analysis, and multi-node uniqueness guarantees.
+6. **Algorithm agility:** the demo hardcodes AES-256-GCM without handling algorithm migrations or versioned policies.
+7. **KMS failures:** lacks quotas, backoff, incident alerts, circuit breakers, audits, or DR.
+8. **Key erasure:** `Arrays.fill` only reduces lifetime of some array copies; `SecretKeySpec` and Java providers may hold internal copies.
+9. **Key compromise:** a valid tag does not prove data predated key leakage; an attacker holding the key can forge valid tags.
+10. **Audit:** no operation/key ID or policy logging; production needs audits free of DEKs, KEKs, or sensitive plaintext.
 
-**Không copy nguyên demo làm crypto subsystem production.** Nên ưu tiên thư viện/format được kiểm định, các API KMS/HSM phù hợp và negative test tại ranh giới triển khai thật.
+**Never copy the demo verbatim as a production crypto subsystem.** Favor vetted libraries/formats, proper KMS/HSM APIs, and negative tests at real deployment boundaries.
 
-## 16. Kiểm thử âm tính cho envelope integrity
+## 16. Negative Testing for Envelope Integrity
 
-Một bài test tốt không chỉ xác nhận “round-trip decrypt đúng”. Cần chủ động kiểm tra nhiều dạng sửa đổi và phân biệt **failure do mật mã** với **failure do policy**.
+A good test suite verifies more than "round-trip decrypts cleanly". Actively test diverse tampering vectors and distinguish **cryptographic failures** from **policy failures**.
 
-| Test case | Kết quả mong muốn | Tầng phát hiện |
+| Test Case | Expected Outcome | Detection Layer |
 | --- | --- | --- |
-| Payload ciphertext sửa 1 byte | Reject, không trả plaintext. | Data AEAD tag. |
-| Data authentication tag bị cắt hoặc sửa | Reject. | Data AEAD parse/tag. |
-| Data nonce bị đổi | Reject với đúng AAD/key. | Data AEAD. |
-| Wrapped DEK bị sửa | Reject ngay tại unwrap hoặc data AEAD. | Wrap integrity / payload. |
-| Wrap nonce/tag bị sửa | Reject; không fallback. | Wrapping scheme. |
-| Tenant ID bị đổi từ A sang B | Reject khi so expected context. | Registry/authz + AAD. |
-| Object ID bị đổi | Reject. | Registry/authz + AAD. |
-| Data key ID bị sửa | Reject nếu binding đúng. | AAD + registry. |
-| Actual KEK ref bị đổi | Reject hoặc KMS từ chối. | Trusted key mapping + wrap AAD/IAM. |
-| Ciphertext của object B bị copy sang A | Reject dù tag B hợp lệ. | Expected identity + data AAD. |
-| Cả envelope version 6 bị replay khi hiện hành là 8 | Reject. | Trusted version/anti-rollback. |
-| Envelope v3 sử dụng algorithm bị cấm | Reject trước khi decrypt. | Schema/algorithm allowlist. |
-| Có field critical không hiểu | Reject. | Strict parser/version policy. |
-| Rewrap KEK v1 sang v2 | Payload unchanged nhưng wrapped DEK mới hợp lệ. | Migration integration test. |
-| Sau rewrap vẫn chỉ có old KEK | Unwrap không được phép theo policy. | KMS + wrap context. |
-| Caller có KMS `Decrypt` nhưng thiếu quyền đọc object | Reject. | Business authorization. |
-| Replay thông điệp giao dịch đã được xử lý | Reject/deduplicate. | Replay tracking/idempotency. |
-| Streaming file bị mất chunk cuối | Reject toàn file. | Authenticated manifest/final marker. |
-| KMS outage/timeout | Fail closed, retry có giới hạn. | Operational policy. |
-| Key compromised/deactivated | Thao tác theo incident/cryptoperiod policy. | IAM/KMS/registry. |
+| Flip 1 byte in payload ciphertext | Reject, return no plaintext. | Data AEAD tag. |
+| Truncate or alter data authentication tag | Reject. | Data AEAD parse/tag. |
+| Alter data nonce | Reject under right AAD/key. | Data AEAD. |
+| Alter wrapped DEK | Reject immediately at unwrap or data AEAD. | Wrap integrity / payload. |
+| Alter wrap nonce/tag | Reject; no fallback. | Wrapping scheme. |
+| Change tenant ID from A to B | Reject when checking expected context. | Registry/authz + AAD. |
+| Change object ID | Reject. | Registry/authz + AAD. |
+| Modify data key ID | Reject if binding is proper. | AAD + registry. |
+| Swap actual KEK ref | Reject or KMS denies. | Trusted key mapping + wrap AAD/IAM. |
+| Copy object B's ciphertext into A | Reject despite B's tag being valid. | Expected identity + data AAD. |
+| Replay full envelope v6 when active is v8 | Reject. | Trusted version / anti-rollback. |
+| Envelope v3 claims banned algorithm | Reject before decryption. | Schema/algorithm allowlist. |
+| Unrecognized critical field included | Reject. | Strict parser/version policy. |
+| Rewrap KEK v1 to v2 | Payload unchanged while new wrapped DEK is valid. | Migration integration test. |
+| Post-rewrap attempt with only old KEK | Unwrap disallowed per policy. | KMS + wrap context. |
+| Caller has KMS `Decrypt` without object read permission | Reject. | Business authorization. |
+| Replay already-processed transaction message | Reject/deduplicate. | Replay tracking / idempotency. |
+| Streaming file drops final chunk | Reject whole file. | Authenticated manifest / final marker. |
+| KMS outage/timeout | Fail closed, bounded retries. | Operational policy. |
+| Key compromised/deactivated | Act per incident/cryptoperiod policy. | IAM/KMS/registry. |
 
-### 16.1. Cách phân loại lỗi trong hệ thống
+### 16.1. How to Classify System Errors
 
-- **Bad input/format:** kích thước, schema, encoding hoặc algorithm không hợp lệ.
-- **Authentication failure:** tag, wrapped key integrity hoặc AAD không khớp.
-- **Authorization failure:** caller/tenant/object/key scope không được phép.
-- **Freshness failure:** phiên bản lỗi thời hoặc object đã bị thu hồi.
-- **Availability failure:** KMS/storage/provider không sẵn sàng.
+- **Bad input/format:** invalid size, schema, encoding, or algorithm.
+- **Authentication failure:** mismatched tag, wrapped key integrity, or AAD.
+- **Authorization failure:** unauthorized caller/tenant/object/key scope.
+- **Freshness failure:** stale version or revoked object.
+- **Availability failure:** KMS/storage/provider unavailable.
 
-Đối với client không tin cậy, **không nhất thiết trả chi tiết phân biệt các lỗi mật mã** vì có thể tạo oracle. Log nội bộ nên có correlation ID, key reference, security event, nhưng không chứa raw key/plaintext; bảo vệ log khỏi bị sửa.
+To untrusted clients, **avoid returning granular details distinguishing cryptographic failures** that could form an oracle. Internal logs should include correlation IDs, key references, and security events without raw keys/plaintext, with log tamper protection.
 
-### 16.2. Chú ý khả năng chống downgrade
+### 16.2. Watch Out for Downgrade Resistance
 
-Khi giải mã bản ghi cũ:
+When decrypting legacy records:
 
-- Không tự động chọn mode yếu chỉ vì client gửi `dataAlgorithm`.
-- Mỗi `schemaVersion` có **allowlist algorithm/parameter set** và chính sách cho phép historical decrypt.
-- Không chấp nhận tag dài tùy ý hoặc tự cắt tag ngoài policy.
-- Nếu giao thức có field critical, client cũ không hiểu phải **reject**, không bỏ qua.
-- Lưu bằng chứng object được tạo hợp lệ trong giai đoạn algorithm/key còn được cấp phép, nhưng **không tin client tự khai timestamp**.
+- Never auto-select a weak mode just because client payload sends `dataAlgorithm`.
+- Each `schemaVersion` has an **algorithm/parameter allowlist** and a historical-decrypt policy.
+- Never accept arbitrary tag lengths or truncate tags outside policy.
+- If the protocol defines critical fields, older clients that fail to understand them must **reject**, not ignore.
+- Store evidence that an object was validly created while the algorithm/key was permitted, without **trusting client-reported timestamps**.
 
-## 17. Vòng đời khóa, cryptoperiod và integrity
+## 17. Key Lifecycle, Cryptoperiod, and Integrity
 
-Integrity của envelope có thể bị ảnh hưởng trực tiếp khi **key state hoặc quyền sử dụng thay đổi**.
+Envelope integrity is directly affected whenever **key states or usage permissions change**.
 
-| Giai đoạn | Cần bảo đảm |
+| Stage | What Must Be Guaranteed |
 | --- | --- |
-| **Generate** | DEK/KEK sinh từ CSPRNG/HSM phù hợp, đúng algorithm/purpose. |
-| **Activate/Provision** | KEK ref/usage/tenant được đăng ký và cấp quyền đúng. |
-| **Encrypt/Wrap** | AEAD, nonce, AAD, trusted metadata và audit nhất quán. |
-| **Read/Unwrap** | Policy, KMS key state, object authz, tag và current version PASS. |
-| **Rotate KEK** | Rewrap với KEK mới, update wrap metadata nhất quán, giữ data integrity. |
-| **Rotate DEK** | Re-encrypt payload, cập nhật data nonce/tag/AAD/version, kiểm thử end-to-end. |
-| **Deactivate** | Cấm tạo bảo vệ mới bằng key cũ, xử lý lịch sử đúng quyền nếu cần. |
-| **Compromised** | Không tin AEAD tag như bằng chứng “dữ liệu chắc chắn không bị giả mạo”; đánh giá phạm vi. |
-| **Archive/Backup** | Backup giữ đủ wrapped DEK, KEK ref, encryption context và trusted metadata. |
-| **Destroy** | Chỉ hủy sau khi xử lý dependencies, retention, legal hold và có evidence. |
+| **Generate** | DEK/KEK generated via proper CSPRNG/HSM, matching algorithm/purpose. |
+| **Activate/Provision** | KEK ref/usage/tenant registered and granted properly. |
+| **Encrypt/Wrap** | Consistent AEAD, nonce, AAD, trusted metadata, and audit. |
+| **Read/Unwrap** | Policy, KMS key state, object authz, tag, and current version PASS. |
+| **Rotate KEK** | Rewrap with new KEK, atomically update wrap metadata, preserve data integrity. |
+| **Rotate DEK** | Re-encrypt payload, update data nonce/tag/AAD/version, test end-to-end. |
+| **Deactivate** | Forbid new protection with old key; manage authorized historical reads if needed. |
+| **Compromised** | Never trust AEAD tags as proof "data was definitely not forged"; assess scope. |
+| **Archive/Backup** | Backups retain full wrapped DEK, KEK ref, encryption context, and trusted metadata. |
+| **Destroy** | Destroy only after resolving dependencies, retention, legal holds, and gathering evidence. |
 
-### 17.1. Integrity khi metadata/version thay đổi
+### 17.1. Integrity When Metadata/Versions Change
 
-Khi **rewrap** mà không đổi payload, thay đổi wrap metadata **không nhất thiết** cần tăng `contentVersion` của dữ liệu, nhưng cần **wrap revision/manifest revision** riêng để quản trị atomic update và anti-rollback. Trong khi đó, khi **re-encrypt payload** bằng DEK mới, data identity/version và AAD thường thay đổi.
+When **rewrapping** without altering payload, updating wrap metadata **does not necessarily** bump the data's `contentVersion`, yet requires a separate **wrap revision / manifest revision** to govern atomic updates and anti-rollback. Conversely, when **re-encrypting payload** with a new DEK, data identity/version and AAD usually change.
 
-Một kiến trúc có thể có hai counter:
+An architecture may maintain separate counters:
 
 ```text
 contentVersion:
-  thay khi nội dung plaintext hoặc data-encryption identity thay
+  changes when plaintext content or data-encryption identity changes
 
 wrapRevision:
-  thay khi wrapped DEK / KEK ref được migrate
+  changes when wrapped DEK / KEK ref is migrated
 
 trustedRecordRevision:
-  counter ngoài object store để chống rollback của toàn envelope
+  counter outside the object store preventing rollback of the whole envelope
 ```
 
-Đây là **một cách tổ chức**, không phải quy tắc chuẩn duy nhất. Cần chọn mô hình nhất quán giữa DB, object storage, KMS, backup, cache và chính sách pháp lý.
+This is **one way to structure it**, not the only standard rule. Choose a model consistent across DB, object storage, KMS, backups, caches, and legal policies.
 
-### 17.2. Không hủy KEK khi còn wrapped DEK lịch sử
+### 17.2. Never Destroy a KEK While Historical Wrapped DEKs Remain
 
-Nếu hóa đơn cũ đang lưu `wrappedDek` dưới KEK-v3, việc hủy KEK-v3 trước khi rewrap/restore hoàn tất có thể khiến hóa đơn **không giải mã được**, dù ciphertext/tag vẫn còn nguyên vẹn.
+If an old invoice holds a `wrappedDek` under KEK-v3, destroying KEK-v3 before rewrapping/restores complete can render the invoice **undecryptable**, even though ciphertext and tag remain intact.
 
-Vì vậy **integrity PASS không đồng nghĩa availability PASS**. Một hệ thống cần cả **bảo vệ khỏi sửa đổi** lẫn **khả năng lấy đúng khóa** qua vòng đời.
+Hence **integrity PASS does not imply availability PASS**. A system needs both **tamper protection** and **key retrievability** throughout the lifecycle.
 
-## 18. Tích hợp chữ ký số, MAC và manifest integrity
+## 18. Integrating Digital Signatures, MACs, and Manifest Integrity
 
-AEAD tag thường xác thực dữ liệu trong phạm vi những bên **sở hữu hoặc sử dụng cùng secret**. Nếu tổ chức cần xác minh **nguồn gốc bởi bên thứ ba** hoặc phát hiện thao tác giả mạo bởi một bên có quyền mã hóa, có thể cần lớp bổ sung.
+An AEAD tag typically authenticates data among parties **sharing or using the same secret**. If the organization needs **third-party origin verification** or tamper detection against a party authorized to encrypt, an additional layer may be necessary.
 
-### 18.1. Digital signature cho manifest
+### 18.1. Digital Signatures for Manifests
 
-Một mô hình:
+One model:
 
 ```text
 Envelope:
@@ -930,223 +930,223 @@ Envelope:
 Manifest:
   object identity
   content/version
-  digest hoặc commitment đến envelope
+  digest or commitment to the envelope
   policy/trust reference
 
 Signature:
-  ký manifest bằng private signing key riêng
-  verifier sử dụng public key/trust chain đáng tin
+  sign manifest with a separate private signing key
+  verifier uses trusted public key/trust chain
 ```
 
-Cần xác định **manifest bao gồm những trường nào**. Nếu manifest ký cả `wrappedDek` và `actualKekRef`, mỗi lần rewrap có thể yêu cầu **ký lại manifest**. Nếu muốn rewrap không ảnh hưởng chữ ký payload, có thể tách **data manifest cố định** khỏi **key-wrap manifest có version/signature riêng**.
+Define **which fields belong in the manifest**. If the manifest signs `wrappedDek` and `actualKekRef`, every rewrap may require **re-signing the manifest**. To allow rewrap without affecting payload signatures, separate **a fixed data manifest** from **a separately versioned/signed key-wrap manifest**.
 
-**Không dùng một AES DEK làm private signing key.** Chữ ký số có key type, trust, cryptoperiod và quy trình xác minh riêng.
+**Never use an AES DEK as a private signing key.** Digital signatures have distinct key types, trust models, cryptoperiods, and verification workflows.
 
-### 18.2. HMAC có thay chữ ký không?
+### 18.2. Can HMAC Replace a Signature?
 
-HMAC có thể bảo vệ integrity của manifest giữa các bên cùng giữ secret. Nhưng **ai có secret HMAC cũng có thể tạo MAC mới**, nên HMAC không tự tạo bằng chứng nguồn gốc độc lập như một mô hình public-key signature phù hợp.
+HMAC can protect manifest integrity between parties sharing the secret. However, **anyone holding the HMAC secret can forge a new MAC**, so HMAC does not establish independent origin proof the way an appropriate public-key signature scheme does.
 
-MAC/signature cũng không tự chống rollback nếu **bản ghi cũ có MAC/signature hợp lệ**; vẫn cần current state hoặc chính sách freshness.
+Nor do MACs/signatures prevent rollbacks if **an older record carries a valid MAC/signature**; current state or freshness policies remain necessary.
 
-## 19. Backup, DR, replication và integrity
+## 19. Backups, DR, Replication, and Integrity
 
-Một envelope còn nguyên tag chưa chắc có thể khôi phục được nếu **KEK bị xóa, provider key version không còn hoặc encryption context bị mất**.
+An envelope with an intact tag cannot necessarily be restored if **the KEK was deleted, the provider key version is gone, or encryption context was lost**.
 
-### 19.1. Manifest cho backup
+### 19.1. Manifests for Backups
 
-Bản backup nên giữ đủ:
+Backups must preserve enough state:
 
-- Ciphertext, data nonce/tag, wrapped DEK và thông tin wrap.
-- Actual KEK key ID/version, provider/region nếu cần, data algorithm và schema version.
-- Metadata được xác thực để tái tạo data/wrap AAD.
-- Trusted record identity và snapshot/version state.
-- Phụ thuộc vào historical KEKs, crypto policy và retention.
-- Bằng chứng restore thử nghiệm, ownership và approvals.
+- Ciphertext, data nonce/tag, wrapped DEK, and wrapping details.
+- Actual KEK key ID/version, provider/region if applicable, data algorithm, and schema version.
+- Authenticated metadata to reconstruct data/wrap AAD.
+- Trusted record identity and snapshot/version state.
+- Dependencies on historical KEKs, crypto policies, and retention.
+- Evidence of restore tests, ownership, and approvals.
 
-Một bản backup có wrapped DEK nhưng mất **đúng encryption context** có thể không unwrap được, ngay cả khi KEK còn tồn tại.
+A backup carrying wrapped DEKs without **the exact encryption context** may fail to unwrap even when the KEK still exists.
 
-### 19.2. Restore drill cần thử điều gì?
+### 19.2. What Restore Drills Must Test
 
-1. Phục hồi một object và metadata từ backup.
-2. Khôi phục trusted identity/version/manifest bằng nguồn được phê duyệt.
-3. Xác minh KEK lịch sử hoặc replica hợp lệ và quyền KMS.
-4. Unwrap DEK đúng context, decrypt payload và **verify tag**.
-5. Kiểm thử sai KEK, sai tenant, sai object, bị sửa tag và bản backup lỗi thời.
-6. Không cho restore tạo quyền `Encrypt/Wrap` mới bằng key đã deactivated ngoài policy.
-7. Đối chiếu object count, snapshot integrity, restore outcome và audit.
-8. Nếu backup chứa bản cũ hợp lệ, xác định **đó là restore được phê duyệt hay rollback bị cấm**; quy trình DR có thể có quyền đặc biệt nhưng phải được ghi nhận.
+1. Recover an object and its metadata from backup.
+2. Restore trusted identity/version/manifest from an approved source.
+3. Verify the historical KEK or valid replica and KMS permissions.
+4. Unwrap DEK with exact context, decrypt payload, and **verify tag**.
+5. Run negative tests with wrong KEK, wrong tenant, wrong object, tampered tag, and stale backups.
+6. Ensure restore does not grant new `Encrypt/Wrap` rights on deactivated keys outside policy.
+7. Reconcile object counts, snapshot integrity, restore outcomes, and audits.
+8. When a backup holds a valid older version, determine whether **it is an approved restore or a forbidden rollback**; DR workflows may carry special privileges that must be recorded.
 
-### 19.3. Integrity khi replicate đa vùng
+### 19.3. Integrity in Multi-Region Replication
 
-Với multi-region:
+For multi-region setups:
 
-- Các vùng cần thống nhất **key references, replication policy, encryption context và trust mapping**.
-- Không giả định KEK ref ở region A tự dùng được tại region B.
-- Phải giải quyết replication lag, object version conflict và event ordering.
-- Nếu có write từ nhiều region, nonce uniqueness cho DEK dùng chung phải được bảo đảm toàn cục.
-- Audit migration/rotation liên vùng và kiểm thử decrypt trong đúng vùng dự phòng.
+- Regions must agree on **key references, replication policies, encryption contexts, and trust mappings**.
+- Never assume a KEK ref in region A works automatically in region B.
+- Address replication lag, object version conflicts, and event ordering.
+- If multiple regions write, nonces for any shared DEK must be globally unique.
+- Audit cross-region migrations/rotations and test decryption inside the actual failover region.
 
-## 20. Giám sát, audit và incident response
+## 20. Monitoring, Auditing, and Incident Response
 
-### 20.1. Ghi nhận những gì?
+### 20.1. What Should Be Logged?
 
-| Sự kiện | Trường audit gợi ý |
+| Event | Suggested Audit Fields |
 | --- | --- |
 | `ENVELOPE_CREATED` | actor, tenant, objectId, dataKeyId, KEK ref, algorithm, policyVersion, result. |
 | `DEK_WRAPPED` / `UNWRAPPED` | requestId, key version, context hash/reference, outcome. |
 | `DATA_AEAD_FAILURE` | object ref, tenant, policy version, correlation ID, failure class. |
 | `WRAP_INTEGRITY_FAILURE` | actualKekRef, encrypted-DEK ref, context, provider error class. |
-| `ENVELOPE_METADATA_MISMATCH` | expected vs observed identity/version (giới hạn thông tin nhạy cảm). |
-| `ROLLBACK_REJECTED` | trusted current version, attempted version và source. |
+| `ENVELOPE_METADATA_MISMATCH` | expected vs observed identity/version (with sensitive details redacted). |
+| `ROLLBACK_REJECTED` | trusted current version, attempted version, and source. |
 | `REWRAP_STARTED/COMPLETED` | old/new KEK ref, wrapRevision, job ID, item count, outcome. |
 | `KEY_POLICY_CHANGED` | principal, changeId, approvals, scope, old/new policy version. |
-| `KEY_COMPROMISE_DECLARED` | incident ref, key scope, actions và trạng thái recovery. |
+| `KEY_COMPROMISE_DECLARED` | incident ref, key scope, actions, and recovery state. |
 
-Log **không chứa** raw DEK, raw KEK, plaintext, private key, secret-bearing tokens hoặc encrypted key payload không cần thiết. Nếu cần đối chiếu context, dùng **metadata được làm sạch** hoặc tham chiếu/hash theo privacy policy; tránh biến log thành kho dữ liệu nhạy cảm.
+Logs **must not contain** raw DEKs, raw KEKs, plaintext, private keys, secret-bearing tokens, or unnecessary encrypted key payloads. When context correlation is needed, log **sanitized metadata** or privacy-compliant hashes/references rather than turning logs into sensitive data stores.
 
-### 20.2. Metrics hữu ích
+### 20.2. Useful Metrics
 
-- Tỉ lệ AEAD/tag validation failures theo service/tenant/key version.
-- Tỉ lệ KMS unwrap failures phân theo permission, wrong context, key state, outage.
-- Số lần **metadata mismatch** hoặc cross-tenant access attempts.
-- Số record bị rollback rejection hoặc version conflict.
-- Tiến độ rewrap, số record chưa migrate và số backup còn phụ thuộc old KEK.
-- Nonce/usage budget của từng DEK/KEK, nếu hệ thống theo dõi được.
-- Số thay đổi algorithm/profile và key policy ngoài change window.
-- Tỉ lệ restore drill thành công sau rotation.
-- Thời gian cô lập principal/key khi phát hiện compromise.
+- Rate of AEAD/tag validation failures by service/tenant/key version.
+- Rate of KMS unwrap failures broken down by permission, wrong context, key state, and outage.
+- Count of **metadata mismatches** or cross-tenant access attempts.
+- Count of rollback rejections or version conflicts.
+- Rewrap progress, unmigrated record count, and backups still depending on old KEKs.
+- Per-DEK/KEK nonce/usage budgets where tracked.
+- Algorithm/profile changes and key policy edits outside change windows.
+- Restore drill success rate following rotation.
+- Time to isolate compromised principals/keys upon detection.
 
-**Một lỗi tag đơn lẻ không đủ kết luận attacker đang tấn công**: có thể do corruption, sai key reference, sai serialization hoặc deploy lệch phiên bản. Cần điều tra theo tín hiệu, không “tự sửa” bằng cách tắt kiểm tra integrity.
+**A single tag failure does not prove an active attack**: it can stem from corruption, wrong key references, serialization bugs, or skewed deploys. Investigate based on signals rather than "fixing" it by disabling integrity checks.
 
-### 20.3. Khi phát hiện tamper hoặc compromise
+### 20.3. When Tampering or Compromise Is Detected
 
-1. **Dừng trả plaintext** ở nhánh thất bại; không fallback sang chế độ không xác thực.
-2. Ghi correlation ID, nguồn dữ liệu, key ref, version và thời điểm; bảo vệ bằng chứng.
-3. Xác định lỗi thuộc **data integrity, wrap integrity, metadata mismatch, rollback hay provider outage**.
-4. Cách ly object/workload hoặc credential có dấu hiệu nguy cơ, giới hạn blast radius.
-5. Kiểm tra logs KMS, object-store versions, deployment, IAM grants và trusted registry.
-6. Nếu **DEK lộ**, đánh giá lại confidentiality của payload; rewrap không làm secret trở lại an toàn.
-7. Nếu **KEK lộ**, đánh giá tất cả wrapped DEK mà attacker có thể đã lấy; chỉ rotate KEK không đủ.
-8. Nếu **workload có quyền unwrap bị chiếm**, điều tra các lời gọi hợp lệ bị lạm dụng, dù KEK non-exportable.
-9. Sau xử lý, xác minh restore/re-encrypt/re-wrap theo policy, cập nhật inventory và audit; không xóa evidence vội.
+1. **Stop returning plaintext** on failing paths; never fall back to unauthenticated modes.
+2. Record correlation ID, data source, key ref, version, and timestamp; preserve evidence.
+3. Classify whether the fault is **data integrity, wrap integrity, metadata mismatch, rollback, or provider outage**.
+4. Quarantine affected objects/workloads or credentials to contain blast radius.
+5. Inspect KMS logs, object-store versions, deployments, IAM grants, and the trusted registry.
+6. If **DEK leaked**, reassess payload confidentiality; rewrap does not make leaked secrets safe again.
+7. If **KEK leaked**, assess all wrapped DEKs the attacker could have collected; rotating KEK alone is insufficient.
+8. If **a workload with unwrap rights was compromised**, investigate abused valid calls even if the KEK is non-exportable.
+9. After remediation, verify restores/re-encryption/rewrapping per policy, update inventory and audit, and do not delete evidence prematurely.
 
-## 21. Tình huống tổng hợp: hóa đơn số được rewrap an toàn
+## 21. Synthesis Scenario: Safely Rewrapping Digital Invoices
 
-Một hệ thống Java lưu hóa đơn theo tenant, với **AES-GCM DEK riêng theo object** và KEK trong KMS.
+A Java system stores per-tenant invoices using **per-object AES-GCM DEKs** and KEKs in KMS.
 
-### 21.1. Lúc tạo hóa đơn
+### 21.1. On Invoice Creation
 
-- Tài khoản writer xác thực tenant và quyền tạo invoice.
-- Dịch vụ sinh DEK, mã hóa payload với data AAD gồm `tenantId`, `invoiceId`, `contentVersion` và `dataKeyId`.
-- KMS tạo hoặc wrap DEK dưới KEK-v4, sử dụng encryption context đúng policy.
-- Envelope được lưu cùng data nonce/tag và wrapped DEK; registry ghi **expected version** và actual KEK ref.
+- Writer verifies tenant and invoice creation rights.
+- Service generates a DEK and encrypts the payload with data AAD covering `tenantId`, `invoiceId`, `contentVersion`, and `dataKeyId`.
+- KMS generates or wraps the DEK under KEK-v4 using policy-compliant encryption context.
+- Envelope is persisted with data nonce/tag and wrapped DEK; registry records **expected version** and actual KEK ref.
 
-### 21.2. Khi đọc
+### 21.2. On Read
 
-- Reader chỉ được chọn invoice đã được authorize từ trusted query.
-- Registry cung cấp expected tenant/invoice/version/key scope.
-- Envelope fields phải khớp expected; unwrap đúng context.
-- AES-GCM decrypt phải verify tag; không thành công thì **không trả dữ liệu**.
-- Log chỉ chứa metadata và kết quả, không chứa plaintext/DEK.
+- Reader selects only authorized invoices via trusted queries.
+- Registry supplies expected tenant/invoice/version/key scope.
+- Envelope fields must match expected values; unwrap with exact context.
+- AES-GCM decryption must verify the tag; on failure, **return no data**.
+- Logs hold only metadata and outcome, never plaintext/DEK.
 
-### 21.3. Khi rotate KEK-v4 sang KEK-v5
+### 21.3. When Rotating KEK-v4 to KEK-v5
 
-- New writes dùng v5; writer ngừng wrap mới dưới v4.
-- Batch rewrap các DEK cũ bằng v5; **không sửa payload ciphertext/data AAD** nếu không đổi DEK/data.
-- Wrap revision và actual KEK ref được cập nhật nhất quán qua transaction/atomic publish.
-- Reader vẫn kiểm tra data tag và current version trước khi trả plaintext.
-- Backup và DR được kiểm thử trước khi xem xét hủy v4.
+- New writes use v5; writers stop wrapping under v4.
+- Batch rewrap old DEKs to v5; **keep payload ciphertext/data AAD untouched** when DEK/data do not change.
+- Wrap revision and actual KEK ref update consistently via transactions/atomic publication.
+- Readers still verify data tag and current version before returning plaintext.
+- Backups and DR are tested before considering v4 deletion.
 
-### 21.4. Khi attacker sửa object storage
+### 21.4. When an Attacker Tampers with Object Storage
 
-| Attack | Kết quả kỳ vọng |
+| Attack | Expected Result |
 | --- | --- |
-| Sửa ciphertext hóa đơn | **Data AEAD fail**. |
-| Sửa wrapped DEK | **Unwrap hoặc payload AEAD fail**. |
-| Đổi tenant ID | **Trusted identity hoặc AAD fail**. |
-| Copy toàn bộ envelope hóa đơn B sang A | **Expected object identity fail**. |
-| Khôi phục bản hóa đơn cũ có tag hợp lệ | **Trusted version/anti-rollback fail**. |
-| Thay wrap metadata sau migration | **Wrap AAD hoặc trusted key mapping fail**. |
+| Modify invoice ciphertext | **Data AEAD fails**. |
+| Modify wrapped DEK | **Unwrap or payload AEAD fails**. |
+| Change tenant ID | **Trusted identity or AAD fails**. |
+| Copy full envelope B into A's slot | **Expected object identity fails**. |
+| Restore old invoice version with valid tag | **Trusted version / anti-rollback fails**. |
+| Swap wrap metadata post-migration | **Wrap AAD or trusted key mapping fails**. |
 
-**Bài học từ tình huống:** integrity là **chuỗi kiểm tra nhiều tầng**, không phải chỉ gọi `Cipher.doFinal` rồi trả kết quả.
+**Scenario takeaway:** integrity is a **multi-layer verification chain**, not merely calling `Cipher.doFinal` and returning bytes.
 
-## 22. Anti-patterns và hệ quả
+## 22. Anti-Patterns and Consequences
 
-| Anti-pattern | Hệ quả | Phương án đúng |
+| Anti-Pattern | Consequence | Right Approach |
 | --- | --- | --- |
-| Mã hóa bằng AES-CBC không có MAC/integrity phù hợp. | Ciphertext có thể bị sửa mà không được phát hiện an toàn. | AEAD hoặc scheme authenticated encryption đúng chuẩn. |
-| Bỏ qua GCM authentication tag khi decrypt. | Chấp nhận plaintext chưa xác thực. | Chỉ trả plaintext sau tag verification PASS. |
-| Dùng AES-ECB để wrap DEK. | Thiếu bảo đảm key-wrap/integrity phù hợp. | AES-KW/KWP, AEAD hoặc KMS API được duyệt. |
-| Lặp nonce GCM với cùng DEK hoặc KEK. | Có thể phá confidentiality/integrity. | Nonce uniqueness theo key và usage budget. |
-| Chỉ xác thực payload mà không xác thực wrapped DEK. | Không có kiểm soát integrity lớp key, lỗi/tráo khó phân tích. | Wrap scheme có kiểm tra integrity và context. |
-| Dùng `tenantId` client tự khai làm nguồn quyền. | Cross-tenant decrypt/confused deputy. | Trusted identity và object-level authorization. |
-| Đặt mọi metadata trong JSON nhưng không đưa vào AAD/check. | Field bị sửa mà tag vẫn đúng. | Authenticated metadata và trusted registry. |
-| Data AAD gắn KEK ref dù muốn rewrap độc lập. | Rewrap làm payload tag không khớp. | Tách data AAD bất biến và wrap AAD. |
-| Dùng nối chuỗi mơ hồ cho AAD. | Context collision/serialization mismatch. | Length-prefix/canonical encoding. |
-| Coi GCM tag đã bảo vệ chống rollback. | Bản cũ hợp lệ có thể được replay. | Trusted version và monotonic state. |
-| Coi KMS decrypt thành công là được phép đọc object. | IAM KMS có thể rộng hơn quyền nghiệp vụ. | Business authz trước khi trả plaintext. |
-| Tin `alias=current` là key ID lịch sử. | Rotation làm mất khả năng xác định KEK đúng. | Actual key ref/version và reconciliation. |
-| Coi rewrap là đã thay DEK. | Đánh giá sai rủi ro secret cũ bị lộ. | Re-encrypt bằng DEK mới khi cần. |
-| Xóa KEK cũ ngay sau chuyển new writes. | Backup/wrapped DEK lịch sử không thể mở. | Dependency inventory, migration và restore drill. |
-| Chia file thành chunks nhưng không xác thực thứ tự/chunk cuối. | Có thể mất/tráo chunk vẫn bị chấp nhận. | Authenticated manifest/index/final marker. |
-| Log DEK/plaintext hoặc encryption context nhạy cảm. | Lộ dữ liệu qua telemetry. | Chỉ log metadata cần thiết đã làm sạch. |
-| Tắt integrity verification để xử lý lỗi KMS. | Biến sự cố availability thành lỗi bảo mật. | Fail closed, DR và incident workflow. |
-| KMS KEK non-exportable nên bỏ IAM granular. | Attacker có quyền unwrap vẫn lấy DEK. | Key policy, tenant scope, authz và audit. |
-| Không kiểm tra algorithm/schema version. | Downgrade hoặc parser ambiguity. | Strict allowlist và authenticated format. |
-| Dựa vào một registry cùng trust domain với object store cho anti-rollback. | Attacker chiếm cả hai có thể sửa current version. | Thiết kế state/approval/evidence ở trust boundary phù hợp. |
+| Encrypting with AES-CBC without proper MAC/integrity. | Ciphertext can be altered undetected. | Standard AEAD or properly verified authenticated encryption. |
+| Skipping GCM authentication tag on decrypt. | Accepts unauthenticated plaintext. | Return plaintext only after tag verification PASSES. |
+| Wrapping DEKs with AES-ECB. | Lacks proper key-wrap/integrity assurances. | AES-KW/KWP, AEAD, or approved KMS APIs. |
+| Repeating GCM nonces under the same DEK or KEK. | Can break confidentiality/integrity. | Per-key nonce uniqueness and usage budgets. |
+| Authenticating payload without authenticating wrapped DEK. | No key-layer integrity check; swapping/errors hard to analyze. | Integrity-checked wrapping scheme with context. |
+| Trusting client-supplied `tenantId` for authorization. | Cross-tenant decryption / confused deputy. | Trusted identity and object-level authorization. |
+| Placing metadata in JSON without putting it in AAD/checks. | Fields altered while tag still passes. | Authenticated metadata and trusted registry. |
+| Putting KEK ref in data AAD despite wanting independent rewrap. | Rewrap invalidates payload tags. | Separate immutable data AAD from wrap AAD. |
+| Using ambiguous string concatenation for AAD. | Context collisions / serialization mismatches. | Length-prefix / canonical encoding. |
+| Assuming GCM tags stop full-row rollbacks. | Valid older copies can be replayed. | Trusted version and monotonic state. |
+| Treating successful KMS decrypt as permission to read object. | KMS IAM may be broader than business permissions. | Business authz before returning plaintext. |
+| Storing `alias=current` as historical key ID. | Rotation breaks finding the exact KEK. | Actual key ref/version and reconciliation. |
+| Assuming rewrap rotated the DEK. | Misjudges exposure risk of leaked secrets. | Re-encrypt with a new DEK when needed. |
+| Deleting old KEK immediately after cutover of new writes. | Historical backups/wrapped DEKs become unopenable. | Dependency inventory, migration, and restore drills. |
+| Chunking files without authenticating order/final chunk. | Dropped/reordered chunks accepted as valid. | Authenticated manifest/index/final marker. |
+| Logging DEK/plaintext or sensitive encryption context. | Leaks data via telemetry. | Log sanitized necessary metadata only. |
+| Disabling integrity verification during KMS errors. | Turns availability glitches into security holes. | Fail closed, DR, and incident workflows. |
+| Dropping granular IAM because KMS KEK is non-exportable. | Attackers with unwrap access still extract DEKs. | Scoped key policies, tenant scope, authz, and audit. |
+| Skipping algorithm/schema version checks. | Downgrade or parser ambiguity. | Strict allowlists and authenticated formats. |
+| Putting anti-rollback registry in the same trust domain as object store. | Compromise of both lets attackers alter current version. | Place state/approvals/evidence in proper trust boundaries. |
 
-## 23. Checklist thiết kế envelope integrity
+## 23. Envelope Integrity Design Checklist
 
-1. **Threat model:** attacker có thể đọc, sửa, xóa hoặc rollback object store, key registry hay IAM ở mức nào?
-2. **Payload AEAD:** data cipher có integrity và tag verification đầy đủ?
-3. **Nonce:** dataNonce unique theo DEK; wrapNonce unique theo KEK nếu wrap dùng GCM?
-4. **Wrap integrity:** cơ chế bọc DEK có kiểm tra tính toàn vẹn đúng scheme?
-5. **Key separation:** DEK và KEK tách mục đích, nguồn sinh và quyền?
-6. **Schema:** phiên bản, thuật toán, nonce, tag, wrapped DEK, actual key ref đầy đủ và được validate?
-7. **Data AAD:** ràng buộc tenant/object/content version/dataKeyId bất biến theo payload?
-8. **Wrap AAD:** ràng buộc tenant/object/DEK ID/KEK ref và wrap version?
-9. **AAD encoding:** các trường được canonicalize có độ dài/kiểu/thứ tự xác định?
-10. **Cross-layer binding:** reader kiểm tra DEK/wrapped record thuộc đúng payload và trusted object?
-11. **External identity:** expected tenant/object/version đến từ nguồn đáng tin, không từ file/client?
-12. **Authorization:** caller có cả KMS permission **và** quyền nghiệp vụ trên object?
-13. **Anti-rollback:** current version/revocation state được bảo vệ ngoài miền attacker kiểm soát?
-14. **Algorithm policy:** chỉ cho phép profiles hợp lệ, không downgrade khi lỗi?
-15. **Streaming:** chunk order/count/final marker được xác thực; không trả plaintext chưa verify?
-16. **Rewrap:** đổi wrap metadata mà không phá data AAD; atomic publish và audit migration?
-17. **Key rotation:** khác biệt giữa KEK rewrap và DEK/data re-encrypt được thực thi đúng?
-18. **Availability:** backup giữ key ref/context, restore drill kiểm tra decrypt sau rotation?
-19. **KMS/HSM:** actual capabilities, encryption context, IAM/grants và provider-specific semantics được xác minh?
-20. **Caching:** DEK cache có TTL/usage budget, phân tenant và invalidation khi incident?
-21. **Audit:** tag failure, metadata mismatch, rollback, rewrap, policy changes được log không lộ secret?
-22. **Compromise:** có runbook cho DEK/KEK/workload bị lộ và đánh giá dữ liệu quá khứ?
-23. **Destruction:** KEK không bị xóa khi còn wrapped DEK/backup/legal hold phụ thuộc?
-24. **Test:** có đầy đủ negative tests cho tamper, swap, replay, migration, wrong context và KMS outage?
+1. **Threat model:** how far can attackers read, alter, delete, or roll back the object store, key registry, or IAM?
+2. **Payload AEAD:** does the data cipher enforce full integrity and tag verification?
+3. **Nonce:** is `dataNonce` unique per DEK, and `wrapNonce` unique per KEK if wrapping uses GCM?
+4. **Wrap integrity:** does the DEK wrapper verify integrity per its scheme?
+5. **Key separation:** are DEKs and KEKs separated in purpose, origin, and permissions?
+6. **Schema:** are version, algorithm, nonce, tag, wrapped DEK, and actual key ref complete and validated?
+7. **Data AAD:** does it bind immutable payload fields: tenant/object/content version/`dataKeyId`?
+8. **Wrap AAD:** does it bind tenant/object/DEK ID/KEK ref and wrap version?
+9. **AAD encoding:** are fields canonicalized with deterministic length/type/order?
+10. **Cross-layer binding:** do readers confirm the DEK/wrapped record matches the right payload and trusted object?
+11. **External identity:** do expected tenant/object/version come from a trusted source rather than file/client?
+12. **Authorization:** does the caller hold both KMS permission **and** business permission on the object?
+13. **Anti-rollback:** are current version and revocation states protected outside attacker control?
+14. **Algorithm policy:** are only valid profiles permitted with zero downgrade on errors?
+15. **Streaming:** are chunk order/count/final markers authenticated without releasing unverified plaintext?
+16. **Rewrap:** does it update wrap metadata without breaking data AAD, with atomic publish and migration audits?
+17. **Key rotation:** is KEK rewrap cleanly distinguished from DEK/data re-encryption?
+18. **Availability:** do backups preserve key refs/contexts, and do restore drills test decryption after rotation?
+19. **KMS/HSM:** are actual capabilities, encryption contexts, IAM/grants, and provider semantics verified?
+20. **Caching:** do DEK caches enforce TTLs/usage budgets, tenant scoping, and incident invalidation?
+21. **Audit:** are tag failures, metadata mismatches, rollbacks, rewraps, and policy edits logged without secrets?
+22. **Compromise:** are runbooks ready for DEK/KEK/workload compromise and past-data impact?
+23. **Destruction:** are KEKs blocked from deletion while dependent wrapped DEKs/backups/legal holds exist?
+24. **Tests:** are comprehensive negative tests present for tampering, swapping, replay, migration, wrong context, and KMS outages?
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. Trong envelope encryption, integrity của **payload**, **wrapped DEK** và **metadata** khác nhau như thế nào?
-2. AEAD cung cấp những bảo đảm nào và vì sao tag không tự là chữ ký số?
-3. Vì sao một ciphertext/tag hợp lệ có thể vẫn không phải bản ghi hiện hành hợp lệ?
-4. Data AAD nên chứa những trường nào khi thiết kế hỗ trợ rewrap KEK không đổi payload?
-5. Wrap AAD nên chứa những trường nào để hạn chế key substitution và sai key reference?
-6. Điều gì xảy ra nếu `actualKekRef` nằm trong data AAD rồi hệ thống thay KEK?
-7. Vì sao `["ab","c"]` và `["a","bc"]` gây vấn đề nếu AAD chỉ là nối chuỗi không có độ dài?
-8. Lặp nonce GCM ảnh hưởng thế nào tới confidentiality và integrity?
-9. AES-KW/KWP có giống AES-GCM wrap về nonce, tag và AAD không?
-10. Nếu attacker tráo cả envelope B sang vị trí A, vì sao tag của B có thể vẫn đúng?
-11. Để chống rollback, hệ thống cần giữ state nào ngoài envelope và ở ranh giới tin cậy nào?
-12. KMS encryption context giúp gì; nó có thay quyền đọc dữ liệu nghiệp vụ không?
-13. Một KEK non-exportable trong HSM có ngăn được workload có quyền `Decrypt` bị chiếm không?
-14. Rewrap KEK-v1 sang KEK-v2 có thay DEK hoặc data ciphertext không? Điều kiện nào làm câu trả lời khác?
-15. Nếu DEK bị lộ, tại sao rewrap không khiến ciphertext cũ trở lại bí mật?
-16. Vì sao thử restore backup cần kiểm tra cả KEK version, encryption context, tag và trusted registry?
-17. Khi encrypt file lớn theo chunk, cần xác thực gì để tránh mất chunk, đổi thứ tự hoặc cắt chunk cuối?
-18. Java 17 demo chống sửa ciphertext bằng cơ chế nào và chống version cũ bằng cơ chế nào?
-19. Trong một multi-tenant service, tại sao không được lấy tenant ID từ ciphertext JSON làm nguồn quyết định quyền?
-20. Dùng chữ ký số cho manifest có ưu điểm gì so với chỉ dùng AEAD? Rewrap có làm phát sinh yêu cầu ký lại không?
-21. Nếu payload tag lỗi sau deploy, những nguyên nhân hợp lệ nào khác tấn công cần được điều tra?
-22. Làm sao audit rewrap mà không lưu raw DEK hoặc plaintext trong log?
-23. Tại sao integrity PASS không đồng nghĩa availability PASS nếu KEK đã bị hủy?
-24. Những kiểm thử âm tính nào bạn sẽ ưu tiên trước khi triển khai envelope encryption cho dữ liệu thanh toán?
+1. In envelope encryption, how do **payload integrity**, **wrapped DEK integrity**, and **metadata integrity** differ?
+2. What guarantees does AEAD provide, and why is an AEAD tag not a digital signature by itself?
+3. Why can a ciphertext/tag be cryptographically valid yet still not be the valid current record?
+4. Which fields should data AAD contain when designing for KEK rewrap without altering payloads?
+5. Which fields should wrap AAD contain to limit key substitution and wrong key references?
+6. What happens if `actualKekRef` is inside data AAD and the system rotates the KEK?
+7. Why do `["ab","c"]` and `["a","bc"]` cause issues if AAD uses lengthless string concatenation?
+8. How does repeating a GCM nonce impact confidentiality and integrity?
+9. Does AES-KW/KWP resemble AES-GCM wrap regarding nonces, tags, and AAD?
+10. If an attacker swaps full envelope B into A's location, why can B's tag still pass?
+11. To prevent rollbacks, what state must the system keep outside the envelope and in what trust boundary?
+12. How does KMS encryption context help, and does it replace business object read authorization?
+13. Does a non-exportable KEK in an HSM stop a compromised workload that holds `Decrypt` permission?
+14. Does rewrapping KEK-v1 to KEK-v2 change the DEK or data ciphertext? Which design choices change that answer?
+15. If a DEK leaks, why doesn't rewrapping make old ciphertexts confidential again?
+16. Why must backup restore drills verify KEK versions, encryption context, tags, and the trusted registry together?
+17. When encrypting large files in chunks, what must be authenticated to prevent missing chunks, reordering, or truncation?
+18. In the Java 17 demo, what mechanism rejects ciphertext modification and what mechanism rejects stale versions?
+19. In a multi-tenant service, why must you never take the tenant ID from ciphertext JSON as the authorization authority?
+20. What advantages does digitally signing a manifest have over AEAD alone? Can rewrap trigger re-signing?
+21. If payload tag verification fails after a deploy, which legitimate non-attack root causes should be investigated?
+22. How can rewraps be audited without storing raw DEKs or plaintext in logs?
+23. Why does integrity PASS not mean availability PASS if the KEK has already been destroyed?
+24. Which negative tests would you prioritize before deploying envelope encryption for payment data?
 
-**Ghi nhớ:** **Envelope integrity không chỉ là “AES-GCM có tag”**. Một thiết kế an toàn cần **xác thực payload bằng AEAD**, **bảo vệ wrapped DEK bằng cơ chế wrap có integrity**, **ràng buộc metadata/DEK/payload bằng AAD có encoding rõ ràng**, đồng thời **so với trusted identity/version** để chống key substitution, cross-tenant confusion, replay và rollback. **KMS/HSM, IAM và quyền nghiệp vụ** quyết định ai được dùng khóa; **rotation/rewrap, backup, audit và incident response** quyết định khả năng duy trì bảo mật và khôi phục suốt vòng đời khóa.
+**Key takeaway:** **Envelope integrity is more than "AES-GCM with a tag".** A secure design requires **authenticating payloads via AEAD**, **protecting wrapped DEKs via integrity-checked wrapping**, **binding metadata/DEK/payload via unambiguously encoded AAD**, and **verifying against trusted identity/version state** to defeat key substitution, cross-tenant confusion, replay, and rollback. **KMS/HSM, IAM, and business authorization** govern who may use keys; **rotation/rewrap, backups, auditing, and incident response** sustain security and recoverability across the full key lifecycle.

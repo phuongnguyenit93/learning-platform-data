@@ -1,32 +1,32 @@
-# Gateway authorization và resource authorization
+# Gateway Authorization and Resource Authorization
 
-## 1. Bài toán: một token hợp lệ có đủ để truy cập dữ liệu không?
+## 1. The Problem: Is a Valid Token Enough to Access Data?
 
-Trong kiến trúc có **API gateway**, ứng dụng gửi yêu cầu đến gateway rồi gateway định tuyến về dịch vụ phía sau. Một yêu cầu có thể đã được xác thực đúng nhưng vẫn không được phép đọc hoặc sửa tài nguyên cụ thể. Ví dụ, tài khoản A có quyền gọi API đọc đơn hàng, song không vì thế mà được đọc đơn hàng thuộc tài khoản B.
+In an architecture with an **API gateway**, applications send requests to the gateway, which then routes them to backend services. A request may be properly authenticated yet still not permitted to read or modify a specific resource. For example, account A is authorized to call the API to read orders, yet that does not permit reading orders belonging to account B.
 
-Đây là chủ đề **Gateway authorization và resource authorization** thuộc chương **API gateway** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Để hiểu cơ chế này cần nối kết mô hình tin cậy và vòng đời token: OAuth 2.0/OIDC, access token và refresh token, JWT và opaque token, chữ ký, issuer, audience, claims, scope, kiểm tra quyền, thu hồi token và chống đánh cắp hoặc phát lại.
+This is the **Gateway authorization and resource authorization** topic in the **API gateway** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Understanding this mechanism requires connecting trust models and the token lifecycle: OAuth 2.0/OIDC, access tokens and refresh tokens, JWTs and opaque tokens, signatures, issuer, audience, claims, scopes, permission checks, token revocation, and preventing theft or replay.
 
-Ba khái niệm cần phân biệt:
+Three concepts to distinguish:
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 | --- | --- | --- |
-| Authentication (xác thực) | Ai hoặc ứng dụng nào đang gọi? Thông tin nhận dạng có đáng tin không? | Access token hợp lệ đại diện cho chủ thể user-42 |
-| Gateway authorization (phân quyền tại gateway) | Chủ thể này có được phép đi qua tuyến API và thực hiện loại thao tác này không? | Token được phép gọi GET /v1/orders/** với scope orders:read |
-| Resource authorization (phân quyền tài nguyên) | Chủ thể này có được phép thao tác trên **bản ghi/tài nguyên cụ thể**, trong ngữ cảnh hiện tại không? | user-42 chỉ đọc đơn hàng của mình hoặc đơn hàng được phân công trong tenant được phép |
+| Authentication | Who or which application is calling? Are the identity attributes trustworthy? | A valid access token representing subject user-42 |
+| Gateway authorization | Is this subject permitted to pass through this API route and perform this type of operation? | Token is permitted to call GET /v1/orders/** with scope orders:read |
+| Resource authorization | Is this subject permitted to act on a **specific record/resource**, in the current context? | user-42 only reads their own orders or orders assigned within an allowed tenant |
 
-**Nguyên tắc:** gateway thực hiện kiểm soát đầu vào và quyền ở cấp API; dịch vụ sở hữu dữ liệu phải thực thi chính sách đối với đối tượng, hành động và quan hệ nghiệp vụ cụ thể. Hai tầng có thể dùng chung công cụ chính sách, nhưng phải có ranh giới tin cậy rõ ràng. Scope đủ để vượt qua gateway **không tự động** đồng nghĩa có quyền trên mọi tài nguyên.
+**Principle:** the gateway enforces entry control and API-level permissions; the service owning the data must enforce policies over specific objects, actions, and business relationships. Both layers can share a policy engine, but there must be clear trust boundaries. Having sufficient scope to pass the gateway **does not automatically** grant permission on every resource.
 
-## 2. Các vai trò và ranh giới tin cậy
+## 2. Roles and Trust Boundaries
 
-Một hệ thống điển hình gồm:
+A typical system consists of:
 
-- **Client:** ứng dụng web, mobile hoặc hệ thống khác gửi yêu cầu.
-- **Authorization Server / Identity Provider (AS/IdP):** xác thực và cấp token theo OAuth 2.0; OIDC bổ sung danh tính phục vụ đăng nhập.
-- **API gateway:** điểm tiếp nhận API, xác thực token, áp dụng quy tắc tuyến và scope, sau đó chuyển tiếp có kiểm soát.
-- **Resource server:** dịch vụ sở hữu tài nguyên như Orders API, Payments API; thực hiện kiểm soát quyền nghiệp vụ.
-- **Dữ liệu và Policy Decision Point:** cơ sở dữ liệu, quyền thành viên, quan hệ sở hữu, trạng thái tài nguyên hoặc dịch vụ đánh giá chính sách.
+- **Client:** web app, mobile app, or another system sending requests.
+- **Authorization Server / Identity Provider (AS/IdP):** authenticates and issues tokens under OAuth 2.0; OIDC adds identity claims for login.
+- **API gateway:** API entry point that verifies tokens, applies route and scope rules, and then forwards requests in a controlled manner.
+- **Resource server:** service owning resources such as Orders API or Payments API; enforces business authorization.
+- **Data and Policy Decision Point:** database, membership permissions, ownership relationships, resource state, or policy evaluation service.
 
-Ví dụ luồng GET /v1/orders/O-77:
+Example flow for GET /v1/orders/O-77:
 
 ~~~mermaid
 sequenceDiagram
@@ -37,42 +37,42 @@ sequenceDiagram
     participant S as Orders API
     participant DB as DB / Policy
     C->>G: GET /v1/orders/O-77 + access token
-    G->>G: Kiểm tra token, issuer, audience, thời hạn, scope
-    opt Cần JWKS hoặc introspection
-        G->>AS: Lấy khóa tin cậy / tra cứu trạng thái token
-        AS-->>G: JWKS / kết quả introspection
+    G->>G: Verify token, issuer, audience, expiry, scope
+    opt Need JWKS or introspection
+        G->>AS: Fetch trusted keys / look up token status
+        AS-->>G: JWKS / introspection result
     end
-    alt Token sai hoặc thiếu quyền cấp API
-        G-->>C: 401 hoặc 403
-    else Được đi qua gateway
-        G->>S: Yêu cầu + danh tính đáng tin / access token
-        S->>S: Xác minh ranh giới tin cậy từ gateway
-        S->>DB: Tìm O-77 trong tenant hợp lệ; tra cứu quyền hiện hành
-        DB-->>S: Dữ liệu và quan hệ sở hữu/phân công
-        S->>S: Đánh giá quyền đọc đối với O-77
-        S-->>G: 200 hoặc 403/404
-        G-->>C: Phản hồi
+    alt Invalid token or insufficient API-level permission
+        G-->>C: 401 or 403
+    else Permitted past gateway
+        G->>S: Request + trusted identity / access token
+        S->>S: Verify trust boundary from gateway
+        S->>DB: Look up O-77 in valid tenant; query current permissions
+        DB-->>S: Data and ownership/assignment relationships
+        S->>S: Evaluate read permission for O-77
+        S-->>G: 200 or 403/404
+        G-->>C: Response
     end
 ~~~
 
-Phân quyền không chỉ gắn với một token, mà là quyết định trên bộ thông tin: **chủ thể (subject/principal) + hành động (action) + tài nguyên (resource) + ngữ cảnh (context) + chính sách (policy)**. Token cung cấp một phần dữ kiện; trạng thái hiện tại của tài nguyên và tổ chức thường nằm ở dịch vụ hoặc kho chính sách.
+Authorization is not tied solely to a token; it is a decision over a set of facts: **subject/principal + action + resource + context + policy**. The token provides part of the evidence; the current state of the resource and organization typically resides in the service or policy store.
 
-## 3. Gateway authorization kiểm tra điều gì?
+## 3. What Does Gateway Authorization Check?
 
-Gateway thường là nơi thực thi các quy tắc tương đối ổn định theo tuyến API. Với tuyến GET /v1/orders/{id}, quy tắc có thể yêu cầu token dành cho Orders API và quyền orders:read.
+The gateway is typically where relatively stable rules per API route are enforced. For the route GET /v1/orders/{id}, the rule might require a token intended for Orders API and the orders:read permission.
 
-### 3.1. Xác minh access token
+### 3.1. Access Token Verification
 
-Đối với **JWT access token**, một gateway hoạt động như resource server cần kiểm tra tối thiểu:
+For a **JWT access token**, a gateway acting as a resource server must verify at minimum:
 
-1. **Nguồn phát hành tin cậy:** giá trị iss phải khớp chính xác issuer được cấu hình; chỉ chấp nhận khóa công khai từ nguồn JWKS tin cậy.
-2. **Chữ ký và thuật toán:** chữ ký phải hợp lệ với thuật toán được cho phép. Không tin thuật toán, địa chỉ khóa hoặc đường dẫn khóa do token tự chỉ định một cách tùy ý; từ chối token không ký nếu API yêu cầu token có chữ ký.
-3. **Audience:** aud phải chứa định danh tài nguyên/API được phép sử dụng token. Token cấp cho Payments API không được dùng để gọi Orders API chỉ vì cùng issuer hoặc có scope tương tự.
-4. **Thời hạn và hiệu lực:** kiểm tra exp, nbf (nếu có), các ràng buộc thời gian khác; chỉ cho phép sai lệch đồng hồ nhỏ và được cấu hình.
-5. **Loại token và ngữ cảnh:** bảo đảm đây là access token theo hợp đồng của hệ thống, không nhầm với ID token, refresh token hoặc JWT có mục đích khác. Những claim như typ, azp, client_id hoặc token_use chỉ được diễn giải theo profile và issuer thực tế.
-6. **Quyền cấp tuyến:** kiểm tra scope/permission được yêu cầu cho phương thức và tuyến, chẳng hạn orders:read để đọc, orders:write để sửa.
+1. **Trusted issuer:** the iss value must match the configured issuer exactly; accept public keys only from a trusted JWKS source.
+2. **Signature and algorithm:** the signature must be valid under an allowed algorithm. Never trust an algorithm, key URL, or key path arbitrarily specified by the token itself; reject unsigned tokens if the API requires signed tokens.
+3. **Audience:** aud must contain the resource/API identifier authorized to use the token. A token issued for Payments API must not be used to call Orders API merely because it shares an issuer or has similar scopes.
+4. **Expiration and validity window:** check exp, nbf (if present), and other time constraints; allow only a small, configured clock skew.
+5. **Token type and context:** ensure this is an access token per the system contract, not confused with an ID token, refresh token, or JWT for another purpose. Claims such as typ, azp, client_id, or token_use must only be interpreted according to the actual profile and issuer.
+6. **Route-level permissions:** verify the scope/permission required for the method and route, such as orders:read to read and orders:write to modify.
 
-Ví dụ một **payload JWT đã được xác minh** (chỉ để minh họa; payload tự nó không chứng minh chữ ký):
+Example of a **verified JWT payload** (illustrative only; the payload by itself does not prove a signature):
 
 ~~~json
 {
@@ -86,46 +86,46 @@ Ví dụ một **payload JWT đã được xác minh** (chỉ để minh họa; 
 }
 ~~~
 
-Từ token này, gateway có thể kết luận access token được trình diện có hiệu lực, đại diện cho chủ thể user-42 và mang scope orders:read cho Orders API **nếu mọi kiểm tra xác thực đều thành công**. Gateway chưa thể kết luận người đang cầm bearer token chính là user-42 hoặc chủ thể này sở hữu đơn hàng O-77.
+From this token, the gateway can conclude that the presented access token is valid, represents subject user-42, and carries scope orders:read for Orders API **if all verification checks succeed**. The gateway cannot yet conclude that the person holding the bearer token is user-42 or that this subject owns order O-77.
 
-Với **opaque access token**, gateway không tự giải mã để suy ra quyền. Gateway gọi endpoint **token introspection** của AS bằng cơ chế xác thực phù hợp, kiểm tra kết quả active và các thuộc tính được AS trả về (scope, audience, chủ thể, thời hạn...), sau đó áp dụng chính sách tuyến. Không coi chuỗi opaque là JWT chỉ vì có vẻ chứa các dấu chấm.
+With an **opaque access token**, the gateway cannot decode it locally to infer permissions. The gateway calls the AS's **token introspection** endpoint using an appropriate authentication mechanism, checks the active result and attributes returned by the AS (scope, audience, subject, expiration, etc.), and then applies route policy. Never treat an opaque string as a JWT simply because it appears to contain dots.
 
-### 3.2. Quy tắc theo tuyến và phương thức HTTP
+### 3.2. Rules by Route and HTTP Method
 
-Bảng sau là ví dụ về chính sách cổng vào, không phải toàn bộ chính sách nghiệp vụ:
+The following table gives examples of perimeter policies, not complete business policies:
 
-| Yêu cầu | Audience kỳ vọng | Quyền tối thiểu tại gateway | Quyết định cuối tại resource server |
+| Request | Expected Audience | Minimum Permission at Gateway | Final Decision at Resource Server |
 | --- | --- | --- | --- |
-| GET /v1/orders/{id} | orders-api | orders:read | Có quyền xem đúng đơn hàng {id}? |
-| POST /v1/orders | orders-api | orders:create | Có được tạo đơn cho tenant/khách hàng đã chọn? |
-| PATCH /v1/orders/{id} | orders-api | orders:write | Có quyền sửa đơn và trường được sửa ở trạng thái hiện tại? |
-| POST /v1/orders/{id}/refund | orders-api | orders:refund | Có quyền hoàn tiền, đúng hạn mức và trạng thái đơn? |
-| GET /v1/admin/reports | reporting-api | reports:read | Có quyền xem loại báo cáo và phạm vi dữ liệu tương ứng? |
+| GET /v1/orders/{id} | orders-api | orders:read | Permitted to view specific order {id}? |
+| POST /v1/orders | orders-api | orders:create | Permitted to create order for selected tenant/customer? |
+| PATCH /v1/orders/{id} | orders-api | orders:write | Permitted to edit order and modified fields in current state? |
+| POST /v1/orders/{id}/refund | orders-api | orders:refund | Permitted to refund, within limits and order status? |
+| GET /v1/admin/reports | reporting-api | reports:read | Permitted to view that report type and data scope? |
 
-Scope là quyền được ủy quyền ở cấp API; role (vai trò), ownership (sở hữu), relationship (quan hệ), tenant membership (thành viên tổ chức), trạng thái tài nguyên và hạn mức là những dữ kiện bổ sung. Có thể kết hợp RBAC (theo vai trò), ABAC (theo thuộc tính) và ReBAC (theo quan hệ). Một role rộng cũng không nên tự động bỏ qua giới hạn tenant hoặc kiểm tra dữ liệu nhạy cảm.
+Scope represents delegated capability at the API level; role, ownership, relationships, tenant membership, resource status, and limits provide additional facts. You can combine RBAC (role-based), ABAC (attribute-based), and ReBAC (relationship-based). Even a broad role should not automatically bypass tenant boundaries or sensitive data checks.
 
-### 3.3. Gateway không nên tự suy ra quyền từ dữ liệu thiếu ngữ cảnh
+### 3.3. The Gateway Should Not Infer Permissions from Context-Poor Data
 
-Gateway thường không biết O-77 thuộc ai, trạng thái đã khóa hay chưa, người gọi đã rời tổ chức hay chưa. Đưa tất cả quyết định theo từng bản ghi lên gateway buộc gateway liên tục truy vấn cơ sở dữ liệu của dịch vụ và làm mờ quyền sở hữu nghiệp vụ. Nếu một chính sách chung cần kiểm tra sớm tại gateway, gateway có thể gọi một Policy Decision Point; **dịch vụ vẫn phải duy trì cơ chế thực thi quyền tài nguyên tại biên tin cậy của mình**.
+The gateway typically does not know who owns O-77, whether its status is locked, or whether the caller has left the organization. Pushing all per-record decisions up to the gateway forces it to continuously query service databases and blurs business ownership. If a common policy must be checked early at the gateway, the gateway can call a Policy Decision Point; **the service must still maintain resource authorization enforcement at its own trust boundary**.
 
-## 4. Resource authorization: quyết định trên từng đối tượng
+## 4. Resource Authorization: Decisions on Individual Objects
 
-Với cùng access token đã qua gateway, hai yêu cầu có thể cho kết quả khác nhau:
+With the same access token that passed the gateway, two requests can produce different results:
 
-- GET /v1/orders/O-77: O-77 thuộc user-42 trong tenant-A → cho phép.
-- GET /v1/orders/O-88: O-88 thuộc user-99 dù cùng tenant-A → từ chối, trừ khi user-42 đang có quyền nghiệp vụ phù hợp.
-- GET /v1/orders/O-99: O-99 thuộc tenant-B → từ chối ngay từ bước truy vấn trong phạm vi tenant, kể cả nếu ID hợp lệ.
+- GET /v1/orders/O-77: O-77 belongs to user-42 in tenant-A → allow.
+- GET /v1/orders/O-88: O-88 belongs to user-99 even within tenant-A → deny, unless user-42 holds an appropriate business permission.
+- GET /v1/orders/O-99: O-99 belongs to tenant-B → deny right at the tenant-scoped query step, even if the ID is valid.
 
-Chính sách tài nguyên cần trả lời:
+Resource policy must answer:
 
-1. **Chủ thể là ai?** Phân biệt người dùng, service account và ứng dụng gọi theo client_credentials; không giả định mọi sub đều là ID người dùng.
-2. **Tài nguyên nào?** Lấy ID từ tuyến, nhưng luôn truy vấn và xác minh tài nguyên thật. ID do client cung cấp không phải bằng chứng sở hữu.
-3. **Tenant nào?** Xác định tenant từ ngữ cảnh được xác minh, kiểm tra membership còn hiệu lực và giới hạn truy vấn theo tenant. Với người dùng thuộc nhiều tenant, tenant được chọn phải qua kiểm tra membership.
-4. **Hành động nào?** read, update, delete, refund và export có thể có chính sách khác nhau.
-5. **Quyền còn hiệu lực không?** Quyền phân công, vai trò, trạng thái đơn, quy định chia sẻ dữ liệu, giới hạn tiền hoặc thời điểm có thể thay đổi sau lúc token được phát hành.
-6. **Có hạn chế theo trường dữ liệu không?** Được xem đơn hàng chưa chắc được xem dữ liệu thanh toán hoặc chỉnh sửa trường giá; bảo vệ cả read/write ở cấp field khi cần.
+1. **Who is the subject?** Distinguish users, service accounts, and applications calling via client_credentials; do not assume every sub is a user ID.
+2. **Which resource?** Extract the ID from the route, yet always query and verify the real resource. A client-supplied ID is not proof of ownership.
+3. **Which tenant?** Determine the tenant from verified context, verify active membership, and scope queries by tenant. For multi-tenant users, the selected tenant must pass membership verification.
+4. **Which action?** read, update, delete, refund, and export may each have distinct policies.
+5. **Are permissions still active?** Assignments, roles, order states, sharing rules, monetary limits, or time windows may change after the token was issued.
+6. **Are there field-level restrictions?** Being allowed to view an order does not guarantee permission to view payment details or update price fields; protect both reads and writes at the field level when needed.
 
-Mẫu kiểm tra thực dụng là **scope trước, đối tượng sau**:
+A pragmatic verification pattern is **scope first, object second**:
 
 ~~~text
 allow(request, principal, resource):
@@ -137,11 +137,11 @@ allow(request, principal, resource):
   return allow; otherwise deny
 ~~~
 
-Đối với các API nhiều tenant, có thể truy vấn theo điều kiện (resource_id, tenant_id) trước khi lấy bản ghi. Cách này làm giảm khả năng truy xuất nhầm dữ liệu tenant khác, nhưng vẫn cần kiểm tra ownership/quan hệ và quyền theo từng hành động sau truy vấn.
+For multi-tenant APIs, you can query using `(resource_id, tenant_id)` before loading the record. This reduces the risk of accidentally fetching another tenant's data, though ownership/relationship and action-specific permissions must still be checked after retrieval.
 
-## 5. Ví dụ Spring Security tại Orders API
+## 5. Spring Security Example at Orders API
 
-Giả sử gateway đã yêu cầu scope orders:read. Orders API vẫn được cấu hình như một OAuth 2.0 resource server, xác minh access token phù hợp (bao gồm issuer, chữ ký, thời hạn, **audience orders-api**) trước khi tạo danh tính xác thực.
+Suppose the gateway already required scope orders:read. Orders API is still configured as an OAuth 2.0 resource server, verifying the appropriate access token (including issuer, signature, expiration, and **audience orders-api**) before establishing an authenticated identity.
 
 ~~~java
 @RestController
@@ -181,133 +181,133 @@ class OrderController {
 }
 ~~~
 
-Đây là mã minh họa logic, cần bổ sung bean, repository và triển khai OrderPolicy trong dự án thật. Phương thức cần bật method security (chẳng hạn @EnableMethodSecurity). Quy ước SCOPE_ áp dụng khi cấu hình bộ chuyển đổi scope thành GrantedAuthority tương ứng. **Chỉ cấu hình issuer-uri chưa đủ để mặc định áp đặt audience mong muốn trong mọi cấu hình Spring Security**; cần kiểm tra/cấu hình validator audience tường minh và kiểm thử bằng token sai aud.
+This is illustrative logic code; a real project must supply beans, repositories, and the OrderPolicy implementation. Method security (such as @EnableMethodSecurity) must be enabled. The SCOPE_ convention applies when configuring the corresponding scope-to-GrantedAuthority converter. **Configuring issuer-uri alone is not enough to enforce the desired audience by default in every Spring Security setup**; you must explicitly check/configure an audience validator and test with wrong-aud tokens.
 
-Các kiểm tra được tách theo trách nhiệm:
+Checks are separated by responsibility:
 
-- **Spring Security / resource-server filter:** kiểm tra chữ ký token, issuer, thời hạn, audience và cơ chế xác thực; từ chối trước khi chạy controller nếu token sai.
-- **@PreAuthorize:** yêu cầu quyền cấp thao tác orders:read, tạo hàng rào phòng vệ ngay tại service.
-- **findByIdAndTenantId:** hạn chế dữ liệu có thể truy xuất trong tenant hợp lệ.
-- **OrderPolicy:** kiểm tra quyền thành viên đang hoạt động, sở hữu, phân công, vai trò còn hiệu lực và các điều kiện nghiệp vụ.
+- **Spring Security / resource-server filter:** verifies token signature, issuer, expiration, audience, and authentication mechanism; rejects before reaching the controller if the token is invalid.
+- **@PreAuthorize:** requires operation-level permission orders:read, creating an immediate guard at the service layer.
+- **findByIdAndTenantId:** restricts retrievable data within an authorized tenant.
+- **OrderPolicy:** verifies active membership, ownership, assignment, currently valid roles, and business rules.
 
-Nếu vai trò hoặc membership có thể bị thu hồi ngay, OrderPolicy nên dựa vào nguồn quyền đang còn hiệu lực, hoặc cache có TTL và cơ chế invalidation phù hợp. Không được mặc định cho phép chỉ vì claim roles hay tenant_id còn nằm trong JWT chưa hết hạn.
+If roles or memberships can be revoked immediately, OrderPolicy should consult a live permission source, or a cache with a bounded TTL and proper invalidation. Never allow access solely because roles or tenant_id claims appear inside an unexpired JWT.
 
-## 6. Chuyển tiếp danh tính giữa gateway và service
+## 6. Propagating Identity Between Gateway and Service
 
-Hai mô hình triển khai phổ biến:
+Two common implementation patterns:
 
-| Mô hình | Cách thực hiện | Điều kiện an toàn |
+| Pattern | How It Works | Security Requirements |
 | --- | --- | --- |
-| **Forward access token** | Gateway chuyển access token đến backend; backend tự xác minh và phân quyền. | Backend kiểm tra issuer, chữ ký/introspection, exp, aud, scope; mọi API nội bộ đều có chính sách; hạn chế log và phát tán token. |
-| **Trusted identity context** | Gateway xác minh token rồi truyền ngữ cảnh chủ thể/quyền đã xác nhận qua kênh nội bộ. | Backend chỉ nhận ngữ cảnh có bằng chứng nguồn đáng tin (ví dụ mTLS + định danh gateway, token nội bộ đã ký); gateway xóa header danh tính do client tự gửi, mạng chặn đường truy cập trực tiếp. |
+| **Forward access token** | Gateway forwards the access token to the backend; the backend verifies and authorizes independently. | Backend checks issuer, signature/introspection, exp, aud, scope; every internal API enforces policy; limit logging and token spread. |
+| **Trusted identity context** | Gateway verifies the token and sends confirmed subject/permission context over an internal channel. | Backend only accepts context with proof of a trusted source (e.g., mTLS + gateway identity, signed internal token); gateway strips client-sent identity headers, and the network blocks direct access. |
 
-Ở mô hình thứ hai, header như X-User-Id, X-Tenant-Id, X-Roles **không đáng tin chỉ vì có mặt trong request**. Client có thể tự đặt các header đó nếu gateway không xóa và tái tạo chúng. Backend cần xác minh nguồn gốc, phạm vi và tính toàn vẹn của ngữ cảnh; không cho phép truy cập thẳng vòng qua gateway. Mô hình này vẫn phải kiểm tra quyền sở hữu tài nguyên.
+In the second model, headers such as X-User-Id, X-Tenant-Id, and X-Roles are **not trustworthy merely because they appear in the request**. Clients can supply those headers themselves unless the gateway strips and regenerates them. The backend must verify the origin, scope, and integrity of the context; direct access bypassing the gateway must not be allowed. This model still requires checking resource ownership.
 
-Nếu dịch vụ A gọi tiếp dịch vụ B, không tự động chuyển access token có aud dành riêng cho A sang B. Có thể dùng **OAuth 2.0 Token Exchange**, token đại diện phù hợp và giới hạn audience/scope, hoặc danh tính dịch vụ riêng theo thiết kế ủy quyền. Khi hành động nhân danh người dùng, quyền thực tế cần bị giới hạn bởi cả quyền của người dùng, ứng dụng gọi và chính sách của dịch vụ đích.
+If service A calls service B downstream, do not automatically forward an access token whose aud is restricted to A onto B. You can use **OAuth 2.0 Token Exchange**, an appropriate delegation token with restricted audience/scope, or a separate service identity per delegation design. When acting on behalf of a user, effective permissions must be bounded by the permissions of the user, the calling application, and the target service's policy.
 
-## 7. Vòng đời token ảnh hưởng tới phân quyền ra sao?
+## 7. How Does the Token Lifecycle Affect Authorization?
 
-| Token / cơ chế | Công dụng | Điều cần lưu ý tại gateway và service |
+| Token / Mechanism | Purpose | Key Considerations at Gateway and Service |
 | --- | --- | --- |
-| **JWT access token** | Mang claim do AS phát hành, có thể xác minh cục bộ bằng chữ ký. | Kiểm tra issuer, audience, signature, thời hạn và scope. JWT còn hạn không đảm bảo quyền nghiệp vụ chưa bị thu hồi. |
-| **Opaque access token** | Chuỗi tham chiếu có trạng thái/thuộc tính tại AS. | Dùng introspection, xác minh active, audience, scope và các điều kiện liên quan; bảo vệ thông tin xác thực khi introspect. |
-| **Refresh token** | Xin access token mới từ AS khi được cho phép. | Dành cho client/AS theo flow thiết kế; **không dùng refresh token để truy cập resource API**. Hỗ trợ rotation, ràng buộc client và phát hiện reuse khi phù hợp. |
-| **OIDC ID token** | Cung cấp thông tin kết quả đăng nhập cho OIDC client. | Không chấp nhận ID token làm access token tại API. audience của ID token thường là client ứng dụng. |
-| **Token introspection / revocation** | AS thông báo tình trạng token, hoặc nhận yêu cầu thu hồi. | Cache kết quả introspection phải có TTL và chính sách rủi ro; token tự chứa có thể vẫn xác minh hợp lệ đến exp nếu resource server không có tín hiệu thu hồi. |
+| **JWT access token** | Carries AS-issued claims; verifiable locally via signature. | Verify issuer, audience, signature, expiration, and scope. An unexpired JWT does not guarantee business permissions have not been revoked. |
+| **Opaque access token** | Reference string whose state/attributes reside at the AS. | Use introspection; verify active, audience, scope, and related constraints; protect credentials used during introspection. |
+| **Refresh token** | Requests a new access token from the AS when permitted. | Intended for client/AS per the designated flow; **never use refresh tokens to access resource APIs**. Support rotation, client binding, and reuse detection where appropriate. |
+| **OIDC ID token** | Provides login event info to the OIDC client. | Never accept an ID token as an access token at an API. An ID token's audience is typically the client application. |
+| **Token introspection / revocation** | AS reports token status or receives revocation requests. | Introspection result caches must have TTLs and risk policies; self-contained tokens may still verify as valid until exp if the resource server lacks revocation signals. |
 
-Độ trễ thu hồi quyền rất quan trọng: nhân viên bị tước quyền trong cơ sở dữ liệu nhưng JWT chứa role cũ còn hiệu lực thêm 10 phút. Biện pháp có thể phối hợp gồm access token sống ngắn, tra quyền hiện hành khi xử lý tài nguyên nhạy cảm, phiên bản quyền hoặc session, revocation/introspection, sự kiện invalidation cache và cơ chế kiểm soát phiên. Chọn giải pháp theo mức độ nhạy cảm và yêu cầu thu hồi; không hứa rằng xóa refresh token sẽ lập tức vô hiệu hóa mọi JWT access token đã cấp.
+Permission revocation latency matters greatly: an employee is stripped of privileges in the database, yet a JWT containing old roles remains valid for another 10 minutes. Combined mitigations include short-lived access tokens, live permission lookups for sensitive resources, permission or session version checks, revocation/introspection, cache invalidation events, and session controls. Choose solutions based on sensitivity and revocation requirements; do not promise that deleting a refresh token will immediately invalidate all already-issued JWT access tokens.
 
-Nếu dùng cache kiểm tra quyền, khóa cache phải bao gồm đủ subject, tenant, resource, action và phiên bản chính sách có liên quan. Cache theo mỗi subject hoặc scope rất dễ khiến một quyết định cho đơn O-77 bị áp vào đơn O-88. Hạn chế TTL, xóa cache khi quyền đổi và xử lý sự cố policy service theo hướng **fail closed** với hành động cần bảo vệ.
+If caching authorization decisions, the cache key must include subject, tenant, resource, action, and relevant policy version. Caching solely by subject or scope can easily cause a decision for order O-77 to apply to order O-88. Bound TTLs, invalidate caches on permission changes, and handle policy service failures by **failing closed** for protected actions.
 
-## 8. Các lỗ hổng điển hình và cách phòng tránh
+## 8. Typical Vulnerabilities and Mitigations
 
 ### 8.1. Broken Object Level Authorization (BOLA/IDOR)
 
-Client thay /orders/O-77 thành /orders/O-88; gateway thấy token hợp lệ và scope orders:read nên cho qua, nhưng backend chỉ kiểm tra đăng nhập, không kiểm tra chủ sở hữu.
+A client changes /orders/O-77 to /orders/O-88; the gateway sees a valid token with scope orders:read and allows it through, while the backend checks only login state without checking ownership.
 
-**Khắc phục:** với mỗi thao tác nhận ID tài nguyên từ client, kiểm tra quyền trên chính đối tượng đó. Kết hợp truy vấn trong tenant, kiểm tra ownership/assignment và policy. Không coi ID khó đoán hoặc UUID là biện pháp phân quyền.
+**Mitigation:** for every operation accepting a client-supplied resource ID, verify permissions on that exact object. Combine tenant-scoped queries, ownership/assignment checks, and policy evaluation. Never treat hard-to-guess IDs or UUIDs as authorization controls.
 
-### 8.2. Nhầm audience và nhầm loại token
+### 8.2. Audience Confusion and Token Type Confusion
 
-Token cấp cho dịch vụ khác hoặc ID token của OIDC client bị dùng làm access token.
+A token issued for another service or an OIDC client's ID token is used as an access token.
 
-**Khắc phục:** cấu hình audience theo tài nguyên/tuyến, token profile và issuer tin cậy; từ chối token sai aud ngay cả khi chữ ký hợp lệ. Với nhiều resource server, xác định rõ ai là audience và liệu có cần token exchange.
+**Mitigation:** configure audience per resource/route, token profile, and trusted issuer; reject wrong-aud tokens even when the signature is valid. Across multiple resource servers, clearly define who belongs in the audience and whether token exchange is needed.
 
-### 8.3. Tin header danh tính hoặc đường vòng nội bộ
+### 8.3. Trusting Identity Headers or Internal Bypass Paths
 
-Client tự gửi X-User-Id: admin; backend tin header và bỏ qua xác thực, hoặc attacker gọi trực tiếp backend qua đường mạng.
+A client sends X-User-Id: admin; the backend trusts the header and skips authentication, or an attacker calls the backend directly over the network.
 
-**Khắc phục:** gateway loại bỏ các header danh tính đến từ bên ngoài, sinh lại ngữ cảnh có bảo vệ; backend xác minh định danh gateway hoặc tự xác thực token; giới hạn lưu lượng đến backend bằng mạng riêng, mTLS và chính sách service-to-service.
+**Mitigation:** the gateway strips external identity headers and regenerates protected context; the backend verifies gateway identity or validates tokens directly; restrict traffic to backends using private networks, mTLS, and service-to-service policies.
 
-### 8.4. Quyền cũ vẫn còn trong token
+### 8.4. Stale Permissions Remaining in Tokens
 
-JWT có roles=manager được cấp trước khi người dùng bị hạ quyền; service chỉ đọc claim cũ.
+A JWT containing roles=manager was issued before the user was demoted; the service simply reads the stale claim.
 
-**Khắc phục:** kiểm tra trạng thái quyền hiện hành với nghiệp vụ nhạy cảm, có TTL/invalidation hợp lý, access token sống ngắn và quy trình thu hồi theo yêu cầu. Không coi việc JWT còn hạn là bảo đảm vai trò còn đúng.
+**Mitigation:** check live permission status for sensitive workflows, enforce bounded TTLs/invalidation, keep access tokens short-lived, and maintain a revocation flow as required. Never assume an unexpired JWT guarantees roles are still current.
 
-### 8.5. Token bị đánh cắp hoặc phát lại
+### 8.5. Stolen or Replayed Tokens
 
-Access token dạng **bearer** thường có thể được người khác sử dụng nếu bị lộ. Chữ ký JWT ngăn sửa payload, **không** tự ngăn một token nguyên vẹn bị dùng lại.
+A **bearer** access token can normally be used by anyone else if exposed. A JWT signature prevents payload tampering, **not** replay of an intact token.
 
-**Khắc phục:** TLS toàn đường, tránh đưa token vào URL/log/analytics, giới hạn phạm vi và thời hạn, bảo vệ lưu trữ phía client, dùng DPoP hoặc mutual-TLS sender-constrained token khi hệ thống hỗ trợ và xác minh bằng chứng đúng cách. Kiểm tra DPoP có thể cần ràng buộc method/URL, độ mới và chống dùng lại proof; thêm jti vào JWT mà không theo dõi trạng thái **không tự chống replay**. Với trình duyệt, cân nhắc mô hình BFF và cookie HttpOnly/Secure/SameSite kèm CSRF protection khi phù hợp.
+**Mitigation:** TLS end-to-end, avoid placing tokens in URLs/logs/analytics, restrict scopes and lifetimes, protect client-side storage, use DPoP or mutual-TLS sender-constrained tokens where supported, and verify proofs properly. DPoP checks may require method/URL binding, freshness, and proof replay protection; adding jti to a JWT without tracking state **does not prevent replay by itself**. For browsers, consider the BFF pattern and HttpOnly/Secure/SameSite cookies with CSRF protection as appropriate.
 
-### 8.6. Phân quyền chỉ ở giao diện hoặc chỉ ở gateway
+### 8.6. Authorization Only in the UI or Only at the Gateway
 
-Ẩn nút Sửa đơn trên UI không ngăn client gọi API trực tiếp. Gateway có thể kiểm tra quyền theo tuyến nhưng backend vẫn có endpoint khác hoặc lối gọi nội bộ.
+Hiding the Edit Order button in the UI does not stop clients from calling APIs directly. The gateway may check route-level permissions while the backend still exposes another endpoint or internal call path.
 
-**Khắc phục:** mỗi entrypoint của service thực thi policy đúng hành động và tài nguyên; kể cả job nền, GraphQL resolver, API nội bộ và luồng service-to-service. Thử các đường vòng trực tiếp, phiên bản API cũ và thao tác hàng loạt.
+**Mitigation:** every service entry point enforces action and resource policies—including background jobs, GraphQL resolvers, internal APIs, and service-to-service flows. Test direct bypass routes, legacy API versions, and batch operations.
 
-## 9. Trả mã lỗi và giảm rò rỉ thông tin
+## 9. Returning Error Codes and Reducing Information Leakage
 
-| Tình huống | HTTP điển hình | Giải thích |
+| Scenario | Typical HTTP Status | Explanation |
 | --- | --- | --- |
-| Thiếu, hết hạn hoặc sai access token | **401 Unauthorized** | Không có danh tính API được xác thực hợp lệ; có thể trả WWW-Authenticate theo Bearer scheme. |
-| Token hợp lệ nhưng thiếu scope của tuyến | **403 Forbidden** | Đã xác thực nhưng không đủ quyền cho thao tác API; có thể dùng thông tin insufficient_scope theo chuẩn áp dụng. |
-| Scope hợp lệ nhưng không có quyền trên bản ghi | **403 Forbidden** hoặc **404 Not Found** | 404 có thể được dùng nhất quán để không tiết lộ sự tồn tại tài nguyên. |
-| ID không tồn tại hoặc ở tenant mà người gọi không được thấy | **404 Not Found** | Tránh tiết lộ dữ liệu xuyên tenant qua mã lỗi hoặc thời gian phản hồi khi có thể. |
-| Quyền cho phép và tài nguyên hợp lệ | **200/201/204** | Mã thành công tùy phương thức và hành động. |
+| Missing, expired, or invalid access token | **401 Unauthorized** | No valid authenticated API identity; may return WWW-Authenticate per the Bearer scheme. |
+| Valid token lacking the route's scope | **403 Forbidden** | Authenticated, but lacks permission for the API operation; may include insufficient_scope per applicable standards. |
+| Valid scope, but no permission on the record | **403 Forbidden** or **404 Not Found** | 404 may be used consistently to avoid revealing resource existence. |
+| Non-existent ID or belongs to a tenant invisible to caller | **404 Not Found** | Avoid cross-tenant data disclosure via status codes or response timing where possible. |
+| Permission granted and valid resource | **200/201/204** | Success code depending on HTTP method and action. |
 
-Không trả nội dung JWT, secret, khóa, access token hoặc lý do policy chi tiết nhạy cảm trong thông báo lỗi cho client. Hệ thống quan sát có thể ghi decision ID, tuyến, chủ thể đã được giảm định danh, mã lý do tổng quát, latency và correlation ID; cần quản lý quyền truy cập log.
+Never return JWT contents, secrets, keys, access tokens, or sensitive policy details in client error messages. Observability systems may log decision ID, route, pseudonymized subject, generic reason code, latency, and correlation ID; enforce strict access control on logs.
 
-## 10. Tình huống tổng hợp: quyền đọc đơn hàng trong hệ thống nhiều tenant
+## 10. Combined Scenario: Order Read Access in a Multi-Tenant System
 
-Giả sử user-42 đăng nhập qua OIDC, client nhận access token dành cho orders-api với scope orders:read. User này thuộc tenant-A, sở hữu đơn O-77 và không được phân công xử lý O-88. Cả hai đơn đều là dữ liệu có thật.
+Suppose user-42 logs in via OIDC and the client receives an access token intended for orders-api with scope orders:read. This user belongs to tenant-A, owns order O-77, and is not assigned to handle O-88. Both orders are real records.
 
-| Request / trạng thái | Gateway | Orders API | Kết quả |
+| Request / State | Gateway | Orders API | Outcome |
 | --- | --- | --- | --- |
-| user-42 đọc O-77 | Token đúng audience, còn hạn, có orders:read | Cùng tenant, đúng chủ sở hữu | Cho phép |
-| user-42 đọc O-88 | Qua bước scope | Cùng tenant nhưng không sở hữu/không được phân công | Từ chối |
-| user-42 đọc đơn của tenant-B | Qua bước scope | Truy vấn tenant-A không tìm thấy bản ghi hợp lệ | Từ chối, thường 404 |
-| user-42 gọi PATCH với chỉ orders:read | Không có orders:write | Không cần xử lý | 403 |
-| Token có aud=payments-api gọi Orders API | Sai audience | Không cần xử lý | 401 do token không hợp lệ cho resource này |
-| user-42 bị gỡ khỏi tenant-A nhưng JWT chưa hết hạn | Có thể vẫn qua nếu không kiểm tra quyền hiện hành | Membership đã bị thu hồi | Từ chối |
-| Client gửi header X-Roles: admin | Gateway loại header không đáng tin | Chỉ dùng danh tính đã xác thực | Không leo thang quyền |
+| user-42 reads O-77 | Valid audience, unexpired, has orders:read | Same tenant, valid owner | Allow |
+| user-42 reads O-88 | Passes scope check | Same tenant, but not owner/not assigned | Deny |
+| user-42 reads tenant-B order | Passes scope check | Query in tenant-A finds no valid record | Deny, typically 404 |
+| user-42 sends PATCH with only orders:read | Lacks orders:write | Does not need to run | 403 |
+| Token with aud=payments-api calls Orders API | Wrong audience | Does not need to run | 401 because token is invalid for this resource |
+| user-42 removed from tenant-A, JWT still unexpired | May still pass if live membership is not checked | Membership has been revoked | Deny |
+| Client sends header X-Roles: admin | Gateway strips untrusted header | Uses only verified identity | No privilege escalation |
 
-Nếu ứng dụng cho phép quản lý đọc tất cả đơn trong cùng tenant, quy tắc phải phát biểu rõ: user có quyền quản lý **đang hiệu lực**, thuộc cùng tenant và hành động read phù hợp. Không suy luận từ một claim role=admin bất kỳ issuer hoặc từ tên endpoint.
+If the application permits a manager to read all orders within the same tenant, the rule must be stated explicitly: the user has an **active** manager role, belongs to the same tenant, and the read action applies. Never infer privileges from an arbitrary issuer's role=admin claim or from an endpoint name.
 
-## 11. Thiết kế kiểm thử theo ma trận quyền
+## 11. Designing Tests Using an Authorization Matrix
 
-Để bảo đảm hai lớp phối hợp đúng, cần kiểm tra cả trường hợp được phép và bị từ chối:
+To ensure both layers coordinate properly, test both allowed and denied cases:
 
-1. **Token:** không có token; JWT sai chữ ký; issuer lạ; sai audience; hết hạn/chưa tới nbf; token thuộc loại sai; opaque token inactive hoặc introspection thất bại.
-2. **Gateway policy:** đúng/sai scope với từng HTTP method và route; route chưa khai báo; bypass qua đường dẫn có encoding khác; thử gọi trực tiếp backend.
-3. **Resource policy:** chính chủ/người khác, cùng tenant/khác tenant, quyền được cấp/thu hồi, đối tượng đã khóa, hành động nhạy cảm, truy cập và cập nhật từng field.
-4. **Ngữ cảnh:** cố ý giả mạo X-User-Id/X-Roles, dùng token của service khác, gọi theo client_credentials, service-to-service và token exchange.
-5. **Vận hành:** quay vòng khóa ký, lỗi JWKS/introspection/policy service, hết TTL cache, thay đổi membership, replay proof khi dùng DPoP, phát hiện token rò qua log.
+1. **Token:** missing token; bad JWT signature; unknown issuer; wrong audience; expired/before nbf; wrong token type; inactive opaque token or failed introspection.
+2. **Gateway policy:** valid/invalid scope per HTTP method and route; undeclared routes; bypass via differently encoded paths; direct backend calls.
+3. **Resource policy:** owner/other user, same tenant/different tenant, granted/revoked permissions, locked objects, sensitive actions, per-field read and update access.
+4. **Context:** intentional spoofing of X-User-Id/X-Roles, using another service's token, calling with client_credentials, service-to-service, and token exchange.
+5. **Operations:** signing key rotation, JWKS/introspection/policy service failures, cache TTL expiration, membership changes, proof replay with DPoP, and checking for token leaks in logs.
 
-Đặc biệt kiểm thử **ngang quyền** (user A truy cập bản ghi user B) và **xuyên tenant**, vì kiểm thử chỉ với tài khoản admin dễ che khuất lỗi BOLA. Với PATCH/PUT, cần kiểm thử cả mass assignment: người gọi chỉ được cập nhật các field được phép, dù JSON gửi thêm tenantId, ownerId hoặc status.
+Specifically test **horizontal authorization** (user A accessing user B's record) and **cross-tenant access**, because testing solely with admin accounts easily masks BOLA bugs. For PATCH/PUT, also test mass assignment: callers must only be able to update permitted fields, even if the JSON payload adds tenantId, ownerId, or status.
 
-## 12. Quy tắc triển khai và các chuẩn nên tra cứu
+## 12. Implementation Rules and Standards to Reference
 
-Một thiết kế có thể coi là đạt yêu cầu khi:
+A design can be considered satisfactory when:
 
-- API chỉ nhận access token hợp lệ cho đúng issuer, audience, mục đích, thời hạn và cơ chế xác minh.
-- Gateway áp dụng deny-by-default cho tuyến và scope; backend cũng kiểm soát quyền ở ranh giới riêng.
-- Dịch vụ quyết định trên **chủ thể + hành động + tài nguyên + tenant + trạng thái hiện hành**, bao gồm quyền cấp trường dữ liệu khi cần.
-- Không có cách giả mạo ngữ cảnh người dùng bằng header hoặc vượt gateway để đạt quyền cao hơn.
-- Cache, cấp mới và thu hồi token/quyền có chính sách nhất quán với mức độ nhạy cảm; token và bằng chứng sở hữu được bảo vệ khỏi rò rỉ/phát lại.
-- Kiểm thử âm tính cho từng lớp, đặc biệt BOLA/IDOR, sai audience, thiếu scope, quyền hết hiệu lực và thay đổi tenant.
+- APIs accept only valid access tokens matching the right issuer, audience, purpose, lifetime, and verification mechanism.
+- The gateway applies deny-by-default for routes and scopes; backends also enforce permissions at their own boundaries.
+- Services decide based on **subject + action + resource + tenant + current state**, including field-level permissions when necessary.
+- There is no way to spoof user context via headers or bypass the gateway to gain elevated privileges.
+- Token/permission caching, renewal, and revocation follow policies aligned with sensitivity; tokens and proof-of-possession credentials are protected from exposure/replay.
+- Negative tests cover every layer, especially BOLA/IDOR, wrong audience, missing scope, revoked permissions, and tenant changes.
 
-Các tài liệu chuẩn liên quan để tìm hiểu sâu: **RFC 6749** (OAuth 2.0), **RFC 6750** (Bearer Token Usage), **RFC 7519** (JWT), **RFC 7662** (Token Introspection), **RFC 7009** (Token Revocation), **RFC 8725** (JWT Best Current Practices), **RFC 9068** (JWT Profile for OAuth 2.0 Access Tokens), **RFC 8693** (Token Exchange), **RFC 8707** (Resource Indicators), **RFC 9449** (DPoP) và **OpenID Connect Core**. Mỗi triển khai phải đối chiếu profile và tài liệu của Authorization Server đang dùng; cấu trúc claim và cách ánh xạ quyền không đồng nhất giữa các nhà cung cấp.
+Relevant standards for deeper study: **RFC 6749** (OAuth 2.0), **RFC 6750** (Bearer Token Usage), **RFC 7519** (JWT), **RFC 7662** (Token Introspection), **RFC 7009** (Token Revocation), **RFC 8725** (JWT Best Current Practices), **RFC 9068** (JWT Profile for OAuth 2.0 Access Tokens), **RFC 8693** (Token Exchange), **RFC 8707** (Resource Indicators), **RFC 9449** (DPoP), and **OpenID Connect Core**. Every implementation must consult the profile and documentation of the Authorization Server in use; claim structures and permission mappings vary across providers.
 
-**Điểm cốt lõi:** access token cho biết chủ thể được cấp quyền gì đối với API nào, trong khoảng thời gian nào. Gateway dùng thông tin đó để quyết định yêu cầu có được vào API; resource server dùng thêm dữ liệu và chính sách hiện hành để quyết định có được thao tác trên tài nguyên cụ thể hay không.
+**Key takeaway:** an access token tells you what permissions a subject was granted for which API and during which time window. The gateway uses that information to decide whether a request may enter the API; the resource server combines it with live data and policies to decide whether an operation on a specific resource is permitted.

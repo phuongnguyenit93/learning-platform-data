@@ -1,117 +1,117 @@
-# Recovery time measurement — Đo thời gian khôi phục tài khoản
+# Recovery time measurement — Measuring account recovery time
 
-## 1. Đang đo thời gian nào?
+## 1. Which duration is being measured?
 
-Một endpoint khôi phục trả lời trong 150 ms không có nghĩa người dùng đã lấy lại được tài khoản sau 150 ms. Họ có thể còn chờ email, nhập mã, cung cấp chứng cứ, chờ đánh giá hoặc đăng ký lại phương tiện xác thực. Nếu dashboard chỉ hiển thị latency HTTP, một hệ thống rất nhanh về kỹ thuật vẫn có thể khiến người dùng chờ nhiều giờ.
+A recovery endpoint responding in 150 ms does not mean the user regained their account in 150 ms. They may still wait for an email, enter a code, submit evidence, wait for review, or re-enroll an authenticator. If dashboards only display HTTP latency, a technically fast system can still leave users waiting for hours.
 
-Trong `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, **recovery time** là thời gian giữa hai mốc nghiệp vụ được định nghĩa rõ của một quá trình khôi phục tài khoản. Nó liên quan tới việc mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, không phải mặc nhiên là Recovery Time Objective của khôi phục hạ tầng sau thảm họa. Hai loại thời gian có thể liên quan trong một sự cố nhưng cần tên và định nghĩa riêng.
+In `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, **recovery time** is the duration between two clearly defined business milestones of an account recovery process. It relates to losing a password, MFA factor, passkey, or authenticator device, and is not by default the Recovery Time Objective (RTO) of disaster-recovery infrastructure restoration. The two durations may intersect during an incident, but require distinct names and definitions.
 
-Mục tiêu đo là tìm nút thắt, đánh giá trải nghiệm và kiểm tra hệ thống có thực hiện đúng policy. Không tối ưu tốc độ bằng cách bỏ xác minh danh tính, kéo dài token tùy ý hoặc giữ session nguy hiểm hoạt động.
+The goal of measurement is to find bottlenecks, evaluate experience, and verify policy enforcement. Never optimize speed by skipping identity verification, arbitrarily extending tokens, or leaving risky sessions active.
 
-NIST SP 800-63B-4 mô tả account recovery là quá trình có thể kém thuận tiện hơn xác thực thông thường và có thể cần thời gian chờ kéo dài. Đây là lý do cần đo cả các khoảng chờ có chủ đích, không coi mọi phút chờ là lỗi kỹ thuật. Xem [NIST — Authenticator Event Management, mục Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b/events/).
+NIST SP 800-63B-4 notes that account recovery may be less convenient than normal authentication and may require extended waiting periods. That is why intentional wait periods should also be measured rather than treating every waiting minute as a technical fault. See [NIST — Authenticator Event Management, Account Recovery section](https://pages.nist.gov/800-63-4/sp800-63b/events/).
 
-Bài học dùng các tên sự kiện, metric và ngưỡng minh họa do bài học đặt. Chúng không phải tên bắt buộc của NIST, OpenTelemetry hay một thư viện Java, và không phải bằng chứng hệ thống đã được đo thực tế.
+This lesson uses illustrative event names, metrics, and thresholds defined for the lesson. They are not mandatory names from NIST, OpenTelemetry, or a Java library, nor evidence that a live system has been measured.
 
-## 2. Viết hợp đồng đo trước khi tạo dashboard
+## 2. Write the measurement contract before building dashboards
 
-Một metric thời gian cần trả lời ít nhất bảy câu hỏi:
+A duration metric must answer at least seven questions:
 
-1. Đơn vị quan sát là request HTTP, lần thử xác minh, transaction recovery hay hành trình người dùng?
-2. Mốc bắt đầu nào được dùng, và hệ thống nào có thẩm quyền ghi nhận nó?
-3. Mốc kết thúc có nghĩa chính xác là gì?
-4. Đơn vị thời gian là giây, mili giây hay đơn vị khác?
-5. Các trạng thái chưa hoàn tất, từ chối, hủy hoặc hết hạn được xử lý thế nào?
-6. Báo cáo lấy mẫu theo thời điểm bắt đầu, kết thúc hay thời điểm sự kiện được tiếp nhận?
-7. Thay đổi policy hoặc định nghĩa có làm kết quả trước và sau mất khả năng so sánh không?
+1. Is the observation unit an HTTP request, verification attempt, recovery transaction, or user journey?
+2. Which start milestone is used, and which system has authority to record it?
+3. What does the end milestone mean precisely?
+4. Is the time unit seconds, milliseconds, or another unit?
+5. How are incomplete, denied, cancelled, or expired states handled?
+6. Does reporting sample by start time, end time, or event-ingestion time?
+7. Do policy or definition changes break comparability between before and after results?
 
-Ví dụ hợp đồng đo nội bộ:
+Example internal measurement contract:
 
 ```text
 Metric: recovery_access_ready_duration_seconds
 Definition: access-ready-v1
-Unit of observation: một logical recovery transaction
-Start: transaction được tạo bền vững và sự kiện RECOVERY_STARTED được ghi
-End: các điều kiện để dùng phương tiện mới đăng nhập đã hoàn tất theo policy
-Observation: một duration cho mỗi transaction đạt ACCESS_READY lần đầu
-Excluded from this histogram: transaction chưa đạt ACCESS_READY
-Companion reporting: số bắt đầu, outcome, tuổi ca đang mở và cohort đủ theo dõi
-Security boundary: grant reset password không tự cho quyền thay MFA/passkey
+Unit of observation: one logical recovery transaction
+Start: transaction is durably created and RECOVERY_STARTED event is recorded
+End: conditions to sign in with the new factor are complete per policy
+Observation: one duration per transaction reaching ACCESS_READY for the first time
+Excluded from this histogram: transactions that have not reached ACCESS_READY
+Companion reporting: starts, outcomes, age of open cases, and matured cohorts
+Security boundary: a password reset grant does not authorize MFA/passkey changes
 ```
 
-“Đủ điều kiện tạo transaction” không có nghĩa người yêu cầu đã được xác nhận là chủ tài khoản. Transaction có thể kết thúc bằng từ chối vì không đủ proof. Giữ các kết quả đó trong hệ thống đo theo định nghĩa đã chốt; không loại chúng sau khi thấy kết quả xấu chỉ để làm đẹp số liệu.
+“Eligible to create a transaction” does not mean the requester has been confirmed as the account owner. A transaction may end in denial due to insufficient proof. Keep those outcomes in the measurement system per the finalized contract; never drop them after seeing bad numbers just to make metrics look cleaner.
 
-API public vẫn cần phản hồi phù hợp để tránh tiết lộ tài khoản. Sự tồn tại của một sự kiện backend cho account hợp lệ không phải lý do trả thông tin đó ra ngoài. Có thể đo riêng tổng request public, các request bị chặn và các logical transaction thực sự được tạo.
+Public APIs still need appropriate responses to avoid revealing accounts. The existence of a backend event for a valid account is no reason to leak that information externally. You can measure total public requests, blocked requests, and actual created logical transactions separately.
 
-## 3. Đơn vị quan sát và các mốc nghiệp vụ
+## 3. Observation units and business milestones
 
-### 3.1. Request, attempt, transaction và journey
+### 3.1. Request, attempt, transaction, and journey
 
-| Đơn vị | Ví dụ | Dùng để đo điều gì? |
+| Unit | Example | What is it used to measure? |
 | --- | --- | --- |
-| Request | Một lời gọi kiểm tra mã | Latency backend, timeout, lỗi giao tiếp |
-| Attempt | Một lần người dùng nhập proof | Thời gian xác minh, số lần thử và chống lạm dụng |
-| Transaction | Một phiên recovery có ID, purpose và trạng thái | Thời gian hoàn thành một quá trình có ranh giới rõ |
-| Journey | Người dùng thử nhiều transaction, đổi kênh hoặc nhờ helpdesk | Trải nghiệm tổng thể qua nhiều lần thử |
+| Request | A call to check a code | Backend latency, timeouts, transport errors |
+| Attempt | One user proof submission | Verification time, retry count, and anti-abuse |
+| Transaction | A recovery session with ID, purpose, and state | Completion time of a clearly bounded process |
+| Journey | User tries multiple transactions, switches channels, or contacts helpdesk | Overall experience across multiple tries |
 
-Một transaction có thể có nhiều request và attempt. Một journey có thể có nhiều transaction. Không cộng tất cả latency request rồi gọi đó là thời gian người dùng chờ; phần lớn khoảng chờ có thể nằm giữa các request.
+One transaction may involve many requests and attempts. One journey may involve many transactions. Never sum all request latencies and call that user wait time; most waiting may sit between requests.
 
-Nếu cần đo journey, phải định nghĩa cách liên kết và quyền xử lý dữ liệu tương ứng. Không suy hai yêu cầu là cùng người chỉ vì chung IP, và không tự đưa email hoặc account ID vào label metric để liên kết cho tiện.
+If journey measurement is needed, define linking rules and corresponding data-handling permissions. Do not infer two requests belong to the same person just because they share an IP, and do not put emails or account IDs into metric labels for convenient linking.
 
-### 3.2. Chọn mốc kết thúc theo câu hỏi
+### 3.2. Choose the end milestone by the question asked
 
-| Mốc kết thúc | Ý nghĩa minh họa | Giới hạn |
+| End milestone | Illustrative meaning | Limitation |
 | --- | --- | --- |
-| `CREDENTIAL_CHANGED` | Mật khẩu hoặc phương tiện mới được ghi nhận bền vững | Có thể còn bước bắt buộc trước khi đăng nhập |
-| `ACCESS_READY` | Những điều kiện để dùng phương tiện mới đăng nhập đã được đáp ứng | Người dùng có thể chưa thực sự đăng nhập |
-| `FIRST_AUTHENTICATED` | Có lần xác thực thành công sau recovery theo tiêu chí đã chọn | Phụ thuộc thời điểm người dùng quay lại; không chỉ phản ánh tốc độ xử lý |
-| `SECURITY_ACTIONS_EFFECTIVE` | Các hành động bảo vệ được theo dõi đã có hiệu lực trong phạm vi định nghĩa | Cần xác định session, token, service và độ trễ liên quan |
-| `NOTIFICATION_ACCEPTED` | Provider chấp nhận yêu cầu gửi thông báo | Không chứng minh tin đã tới hoặc người dùng đã đọc |
+| `CREDENTIAL_CHANGED` | New password or factor durably recorded | Mandatory steps may remain before sign-in |
+| `ACCESS_READY` | Conditions to sign in with the new factor are met | User may not have actually signed in yet |
+| `FIRST_AUTHENTICATED` | First successful post-recovery authentication per criteria | Depends on when user returns; not purely processing speed |
+| `SECURITY_ACTIONS_EFFECTIVE` | Tracked protective actions took effect within defined scope | Must specify sessions, tokens, services, and propagation lag |
+| `NOTIFICATION_ACCEPTED` | Provider accepted send request | Does not prove message arrived or user read it |
 
-Nếu policy yêu cầu thu hồi session nguy hiểm trước khi cho truy cập trở lại, điều kiện đó phải là một phần gate của `ACCESS_READY`. Nếu một hành động chỉ là công việc theo dõi bổ sung, ghi mốc riêng; không tuyên bố toàn bộ bảo vệ đã hiệu lực chỉ từ sự kiện thay mật khẩu.
+If policy requires revoking risky sessions before restoring access, that condition must be part of the `ACCESS_READY` gate. If an action is merely follow-up monitoring work, record a separate milestone; do not declare all protections effective solely from a password-change event.
 
-Đối với mất MFA hoặc passkey, cần xác định kết thúc là bắt đầu đăng ký phương tiện mới hay đã hoàn tất việc đăng ký hợp lệ. Một trang “thành công” trên frontend không đủ làm nguồn chuẩn nếu backend chưa commit hành động.
+For lost MFA or passkey, define whether the end is starting enrollment of the new factor or completing valid enrollment. A frontend “success” page is insufficient as an authoritative source if the backend has not committed the action.
 
-## 4. Phân rã thời gian mà không cộng trùng khoảng chờ
+## 4. Decompose time without double-counting wait intervals
 
-Một timeline giả định dùng giờ UTC:
+A hypothetical timeline in UTC:
 
-| Mốc | Thời điểm | Diễn giải |
+| Milestone | Timestamp | Interpretation |
 | --- | --- | --- |
-| Transaction được tạo | 09:00:00 | Bắt đầu thời gian nghiệp vụ |
-| Provider chấp nhận gửi mã | 09:00:04 | Kết quả gửi, chưa phải bằng chứng nhận tin |
-| Proof ban đầu được xác minh | 09:02:00 | Bắt đầu khoảng chờ policy trong ví dụ |
-| Review thủ công bắt đầu | 09:03:00 | Có thể chạy trong khi policy vẫn đang chờ |
-| Khoảng chờ policy kết thúc | 09:12:00 | Một điều kiện đã hoàn tất |
-| Review thủ công kết thúc | 09:15:00 | Điều kiện khác đã hoàn tất |
-| Credential mới được commit | 09:15:05 | Ghi nhận thay đổi bền vững |
-| Hành động bảo vệ bắt buộc có hiệu lực | 09:15:08 | Theo phạm vi gate của ví dụ |
-| Account đạt `ACCESS_READY` | 09:15:10 | Kết thúc metric đầu-cuối |
-| Có lần xác thực thành công | 09:17:00 | Mốc trải nghiệm tiếp theo |
+| Transaction created | 09:00:00 | Start of business clock |
+| Provider accepts code send | 09:00:04 | Send result, not proof of delivery |
+| Initial proof verified | 09:02:00 | Example policy waiting period begins |
+| Manual review starts | 09:03:00 | Can run while policy wait is still active |
+| Policy wait ends | 09:12:00 | One condition satisfied |
+| Manual review ends | 09:15:00 | Another condition satisfied |
+| New credential committed | 09:15:05 | Durable change recorded |
+| Mandatory protective actions effective | 09:15:08 | Per gate scope in the example |
+| Account reaches `ACCESS_READY` | 09:15:10 | End of end-to-end metric |
+| Successful authentication occurs | 09:17:00 | Subsequent experience milestone |
 
-Với hợp đồng đo trên:
+Under the measurement contract above:
 
 ```text
-T_access_ready = 09:15:10 - 09:00:00 = 910 giây
-T_credential_changed = 09:15:05 - 09:00:00 = 905 giây
-T_first_authenticated = 09:17:00 - 09:00:00 = 1.020 giây
+T_access_ready = 09:15:10 - 09:00:00 = 910 seconds
+T_credential_changed = 09:15:05 - 09:00:00 = 905 seconds
+T_first_authenticated = 09:17:00 - 09:00:00 = 1,020 seconds
 ```
 
-Khoảng chờ policy dài 600 giây, review thủ công dài 720 giây. Chúng chồng nhau 540 giây, nên tổng 1.320 giây không phải thời gian người dùng chờ cho hai điều kiện này. Hợp của hai khoảng kéo từ 09:02:00 tới 09:15:00, tức 780 giây.
+The policy wait lasts 600 seconds and manual review lasts 720 seconds. They overlap by 540 seconds, so their sum of 1,320 seconds is not how long the user waited for these two conditions. The union of both spans runs from 09:02:00 to 09:15:00, which is 780 seconds.
 
-Phân rã theo phase hữu ích để tìm nguyên nhân, nhưng các phase chạy song song không thể cộng đơn giản thành elapsed time. Có thể chọn một trong hai cách:
+Decomposing by phase helps find root causes, but parallel phases cannot be simply summed into elapsed time. You can choose one of two approaches:
 
-- Giữ từng loại duration độc lập, ghi rõ có chồng lấn và dùng timeline để xem đường găng.
-- Thiết kế trạng thái loại trừ nhau để phân bổ thời gian, đồng thời công bố quy tắc ưu tiên khi nhiều nguyên nhân cùng tồn tại.
+- Keep each phase duration independent, note overlaps explicitly, and use timelines to examine the critical path.
+- Design mutually exclusive states to partition time, while publishing precedence rules when multiple causes coexist.
 
-Đừng phân loại toàn bộ thời gian sau gửi email là “người dùng chậm”. Không có telemetry chứng minh thời điểm nhận email thì chỉ có thể gọi đó là khoảng giữa hai mốc quan sát được.
+Do not classify all time after sending an email as “slow user.” Without telemetry proving when the email arrived, you can only call it the interval between two observable milestones.
 
-## 5. Đồng hồ cho đo kỹ thuật và đồng hồ cho quy trình dài
+## 5. Clocks for technical measurement vs. clocks for long processes
 
-### 5.1. Đo elapsed time trong cùng JVM
+### 5.1. Measuring elapsed time within the same JVM
 
-Java `System.nanoTime()` phục vụ đo khoảng thời gian trong cùng JVM; giá trị không phải wall-clock và không dùng để trừ với giá trị ở một JVM khác. Tài liệu cũng phân biệt độ chính xác biểu diễn với độ phân giải thực tế. Xem [Java SE 21 — System.nanoTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()).
+Java `System.nanoTime()` measures elapsed time within the same JVM; its values are not wall-clock time and must not be subtracted across different JVMs. The documentation also distinguishes representation precision from actual resolution. See [Java SE 21 — System.nanoTime](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.html#nanoTime()).
 
-Mẫu tích hợp minh họa cho một bước đồng bộ:
+Illustrative instrumentation pattern for a synchronous step:
 
 ```java
 long startedNanos = System.nanoTime();
@@ -124,21 +124,21 @@ try {
 }
 ```
 
-`verifyEvidence()` và `observeVerificationSeconds()` là các hook do ứng dụng định nghĩa trong ví dụ. Hook ghi metric phải được thiết kế để không làm thay đổi kết quả xác minh hoặc che lỗi nghiệp vụ. Ghi trong `finally` giúp đo cả lần lỗi, nhưng vẫn phải ghi outcome riêng; không trộn mọi lần thử thành metric “xác minh thành công”.
+`verifyEvidence()` and `observeVerificationSeconds()` are application-defined hooks in the example. Metric-recording hooks must be designed so they never alter verification outcomes or mask business errors. Recording in `finally` measures failed attempts too, yet outcomes must still be tracked separately; do not mix all attempts into a “successful verification” metric.
 
-Đây là thời gian tới lúc hàm đồng bộ kết thúc. Nếu hàm chỉ khởi tạo một tác vụ bất đồng bộ rồi trả về, cần gắn phép đo vào lúc tác vụ thực sự hoàn tất; không dùng latency khởi tạo làm latency hoàn tất.
+This measures time until the synchronous method returns. If the method only kicks off an async task and returns, attach measurement to actual task completion; do not use initiation latency as completion latency.
 
-### 5.2. Đo transaction kéo dài qua nhiều tiến trình
+### 5.2. Measuring transactions spanning multiple processes
 
-Một recovery có thể kéo dài qua restart, hàng đợi, nhiều service và nhiều ngày. Lưu các mốc nghiệp vụ bền vững bằng thời điểm tuyệt đối, có nguồn ghi nhận rõ; không lưu `nanoTime` rồi đem trừ sau khi restart.
+A recovery can span restarts, queues, multiple services, and multiple days. Persist business milestones using absolute timestamps with clear recording sources; never store `nanoTime` and subtract it after a restart.
 
-Nếu hai mốc do hai máy ghi nhận, độ lệch đồng hồ có thể làm duration sai. Cần đồng bộ và giám sát thời gian, ghi nguồn timestamp, và chọn nơi có thẩm quyền cho các mốc quan trọng. Đối với yêu cầu độ chính xác cao, phải có cách đánh giá sai số phù hợp với kiến trúc.
+If two milestones are recorded by two machines, clock skew can corrupt durations. Synchronize and monitor clocks, record timestamp sources, and designate authoritative sources for critical milestones. Where high precision is required, establish error-assessment methods suited to the architecture.
 
-Không âm thầm đổi duration âm thành 0. Hãy ghi nhận lỗi chất lượng dữ liệu, tách khỏi phân phối hợp lệ và điều tra nguyên nhân. Clamp về 0 có thể làm p50 đẹp hơn trong khi che lỗi đồng hồ hoặc sự kiện sai thứ tự.
+Never silently clamp negative durations to 0. Record a data-quality error, isolate it from valid distributions, and investigate the cause. Clamping to 0 can make p50 look better while hiding clock bugs or out-of-order events.
 
-## 6. Sự kiện nghiệp vụ và pipeline đo
+## 6. Business events and the measurement pipeline
 
-Một mô hình sự kiện minh họa:
+An illustrative event model:
 
 ```json
 {
@@ -155,166 +155,166 @@ Một mô hình sự kiện minh họa:
 }
 ```
 
-Các giá trị là dữ liệu giả. `transactionRef` phục vụ đối soát trong hệ thống được phân quyền, không phải label Prometheus. Không ghi OTP, token, recovery code, mật khẩu, ảnh tài liệu hoặc session cookie vào payload đo.
+Values are synthetic placeholder data. `transactionRef` supports reconciliation in authorized systems, not as a Prometheus label. Never log OTPs, tokens, recovery codes, passwords, document images, or session cookies in measurement payloads.
 
-`occurredAt` là mốc nghiệp vụ theo hợp đồng sự kiện. `observedAt` cho biết pipeline nhận thấy sự kiện lúc nào. Chênh lệch trong ví dụ là 4 giây; không cộng 4 giây này vào thời gian recovery nếu metric đã định nghĩa theo event time.
+`occurredAt` is the business milestone per the event contract. `observedAt` shows when the pipeline observed the event. The 4-second difference in the example is pipeline lag; do not add those 4 seconds into recovery duration if the metric is defined by event time.
 
-Nếu pipeline chậm một giờ, báo cáo có thể thiếu các ca mới hoàn tất dù quy trình recovery đã xong. Vì vậy cần đo riêng độ trễ telemetry và thể hiện thời điểm dữ liệu được xem là đủ cập nhật.
+If the pipeline lags by an hour, reports can miss newly completed cases even though recovery finished. Therefore, measure telemetry lag separately and display when data is considered sufficiently up to date.
 
-### 6.1. Chống đếm lặp và mất quan sát
+### 6.1. Preventing double-counting and lost observations
 
-Đường xử lý lý tưởng là tạo thay đổi trạng thái và sự kiện nghiệp vụ theo một cơ chế đảm bảo nhất quán phù hợp, chẳng hạn transactional outbox trong phạm vi một database. Consumer dùng `eventId`, transaction và phiên bản trạng thái để chống xử lý lặp theo thiết kế.
+Ideally, state changes and business events are produced via an appropriate consistency mechanism, such as a transactional outbox within one database. Consumers use `eventId`, transaction, and state version to prevent duplicate processing by design.
 
-Tuy nhiên, deduplicate sự kiện không tự khiến cập nhật histogram ở một hệ thống khác trở nên nguyên tử. Consumer có thể crash giữa ghi checkpoint và cập nhật metric. Cần công bố mức đảm bảo của pipeline; với báo cáo cohort cần độ chính xác cao, đối soát từ dữ liệu nghiệp vụ hoặc bản tổng hợp có khả năng replay và reconciliation.
+However, deduplicating events does not automatically make updating a histogram in another system atomic. A consumer can crash between saving a checkpoint and updating a metric. Publish pipeline guarantees; for cohort reports needing high precision, reconcile from business records or replayable/reconcilable aggregates.
 
-Metrics vận hành gần thời gian thực và báo cáo phân tích đã đối soát có thể phục vụ hai mục đích khác nhau. Không giả định mọi counter giám sát đều là sổ cái chính xác tuyệt đối của recovery.
+Near-real-time operational metrics and reconciled analytical reports can serve different purposes. Do not assume every monitoring counter is an exact recovery ledger.
 
-### 6.2. Sai thứ tự và sự kiện đến muộn
+### 6.2. Out-of-order and late-arriving events
 
-Sự kiện kết thúc có thể đến trước sự kiện bắt đầu ở consumer. Không lập tức tạo duration âm hoặc giả mốc bắt đầu bằng thời điểm nhận. Cần lưu chờ đối soát, lấy trạng thái canonical hoặc xử lý theo quy tắc late event đã định nghĩa.
+A completion event may reach the consumer before the start event. Do not immediately produce a negative duration or fake start time using arrival time. Hold for reconciliation, fetch canonical state, or process per defined late-event rules.
 
-Nếu có sửa mốc do dữ liệu ban đầu sai, lưu dấu thay đổi và cập nhật báo cáo phân tích có kiểm soát. Một histogram đã tăng không hỗ trợ tùy ý xóa riêng một quan sát sai; việc sửa số liệu có thể cần tái tính ở lớp phân tích thay vì phát ra một duration âm để bù.
+If milestones are corrected due to bad initial data, record an audit trail and update analytical reports in a controlled manner. An already-incremented histogram cannot arbitrarily delete one bad observation; correcting numbers may require recomputing at the analytics layer rather than emitting a negative duration to offset it.
 
-## 7. Retry, đổi kênh và thời gian tạm chờ
+## 7. Retries, channel switches, and temporary waits
 
-### 7.1. Không đặt lại đồng hồ chỉ vì người dùng thử lại
+### 7.1. Do not reset the clock just because the user retried
 
-Resend mã, nhập sai proof hoặc retry do mạng không nhất thiết là một recovery mới. Nếu vẫn thuộc cùng logical transaction, giữ nguyên mốc bắt đầu đầu-cuối. Đo thêm từng attempt nếu cần phân tích, nhưng không dùng thời điểm attempt cuối để thay mốc ban đầu.
+Code resends, wrong proof entries, or network retries are not necessarily a new recovery. If they belong to the same logical transaction, preserve the end-to-end start milestone. Measure individual attempts as well if needed for analysis, but do not replace the initial start timestamp with the final attempt’s timestamp.
 
-Nếu policy thực sự yêu cầu tạo transaction mới, lưu quan hệ với transaction trước theo phạm vi dữ liệu được phép và nêu rõ báo cáo đang theo transaction hay journey. Cách tạo lại transaction liên tục có thể làm mỗi duration trông ngắn trong khi người dùng đã vật lộn rất lâu.
+If policy genuinely requires creating a new transaction, link it to the prior transaction within authorized data boundaries and clarify whether reports track transactions or journeys. Repeatedly recreating transactions can make each duration look short while the user struggled for a long time.
 
-Khi đổi từ self-service sang helpdesk, có thể lưu cả route ban đầu và kết quả có escalation. Đừng chỉ gắn nhãn route cuối rồi so sánh self-service với assisted như hai nhóm được phân loại trước; nhóm assisted khi đó đã được chọn bởi sự khó khăn trong quá trình.
+When switching from self-service to helpdesk, retain both the initial route and whether escalation occurred. Do not label solely by final route and compare self-service with assisted as pre-assigned groups; the assisted group was selected by difficulty along the way.
 
-### 7.2. Chờ khách hàng và chờ policy vẫn là thời gian trải nghiệm
+### 7.2. Customer waits and policy waits remain part of experience time
 
-Có thể đo riêng tổng thời gian lịch, thời gian xử lý chủ động và thời gian nằm trong giờ phục vụ. Đây là ba đại lượng khác nhau. Một ca mở tối thứ sáu rồi được xử lý sáng thứ hai có thời gian theo giờ phục vụ thấp nhưng người dùng vẫn chờ qua cuối tuần.
+You can separately measure total calendar time, active processing time, and time within service hours. These are three distinct quantities. A case opened Friday evening and handled Monday morning has low service-hours duration while the user still waited over the weekend.
 
-Nếu có quy tắc dừng đồng hồ khi chờ người dùng bổ sung chứng cứ, công bố tiêu chí bắt đầu, kết thúc và nguồn sự kiện. Không thay `updatedAt` mỗi lần nhắc việc rồi dùng nó làm thời điểm bắt đầu mới.
+If a rule pauses the clock while waiting for the user to provide evidence, publish start/stop criteria and event sources. Never overwrite `updatedAt` on every reminder and treat it as a new start time.
 
-Không tự gán mọi khoảng không có sự kiện thành “người dùng chờ”. Khi không biết nguyên nhân, giữ một nhóm chưa phân loại. Việc phân loại sai thời gian có thể chuyển trách nhiệm vận hành sang người dùng mà không có bằng chứng.
+Do not automatically label every silent interval as “user waiting.” When the cause is unknown, keep an unclassified bucket. Misclassifying time shifts operational responsibility onto users without evidence.
 
-## 8. Các ca chưa hoàn tất và dữ liệu bị kiểm duyệt phải
+## 8. Incomplete cases and right-censored data
 
-Giả sử đến thời điểm chốt dữ liệu, một transaction đã chạy 3 giờ nhưng chưa đạt `ACCESS_READY`. Ta biết nó chưa hoàn tất trong 3 giờ đã quan sát; không biết thời gian hoàn tất cuối cùng. Trong ngôn ngữ thống kê time-to-event, đây có thể là một quan sát **right-censored** tại mốc chốt nếu trạng thái vẫn được theo dõi đáng tin cậy.
+Suppose at data cutoff, a transaction has run for 3 hours without reaching `ACCESS_READY`. We know it did not finish within the 3 observed hours; we do not know its final completion time. In time-to-event statistics, this can be a **right-censored** observation at cutoff if its state continues to be tracked reliably.
 
-Không được gán duration hoàn tất bằng 0, bằng 3 giờ hoặc tự xóa quan sát đó khỏi mọi báo cáo. Histogram thời gian hoàn tất có thể chỉ chứa các ca đã hoàn tất, nhưng dashboard phải nói rõ điều kiện mẫu và có thông tin về các ca còn mở.
+Never set completion duration to 0, to 3 hours, or silently erase that observation from all reports. A completion-time histogram may include only completed cases, but dashboards must state sample conditions and surface open-case information.
 
-Khái niệm dữ liệu kiểm duyệt và nhu cầu xử lý chúng được trình bày trong [NIST/SEMATECH — Censoring](https://itl.nist.gov/div898/handbook/apr/section1/apr131.htm). Việc áp dụng vào recovery ở đây là cách mô hình hóa của bài học, không phải một yêu cầu thống kê do tiêu chuẩn danh tính đặt ra.
+The concept of censored data and how to handle it is described in [NIST/SEMATECH — Censoring](https://itl.nist.gov/div898/handbook/apr/section1/apr131.htm). Applying it to recovery here is this lesson’s modeling choice, not a statistical mandate set by identity standards.
 
-### 8.1. Phân biệt đang mở, kết thúc khác và thiếu dữ liệu
+### 8.1. Distinguish open, other terminal outcomes, and missing data
 
-| Trạng thái quan sát | Có duration hoàn tất recovery chưa? | Cách thể hiện |
+| Observation status | Has recovery completion duration? | How to represent |
 | --- | --- | --- |
-| Đã đạt `ACCESS_READY` | Có | Duration thành công và thời điểm kết thúc |
-| Đang mở tại cutoff, theo dõi còn tin cậy | Chưa | Tuổi hiện tại và thông tin bị chốt quan sát |
-| Bị từ chối theo quyết định cuối | Không phải hoàn tất thành công | Outcome và thời gian tới từ chối |
-| Hết hạn hoặc bị hủy | Không phải hoàn tất thành công | Outcome riêng, không thay bằng một ca thành công chậm |
-| Mất sự kiện hoặc mất khả năng đối soát | Không biết chắc | Nhóm lỗi dữ liệu; không mặc định là người dùng bỏ cuộc |
+| Reached `ACCESS_READY` | Yes | Success duration and completion timestamp |
+| Open at cutoff, tracking reliable | Not yet | Current age and observation-cutoff status |
+| Denied by final decision | Not a successful completion | Outcome and time to denial |
+| Expired or cancelled | Not a successful completion | Own outcome; never substitute a slow success |
+| Lost events or lost reconcilability | Uncertain | Data-error bucket; never default to user abandonment |
 
-Denied, expired hoặc cancelled là các kết quả nghiệp vụ khác trong mô hình này. Không tự coi tất cả là right-censoring có thể bỏ qua, rồi suy ra xác suất thành công như thể chúng chắc chắn còn cơ hội hoàn tất cùng transaction.
+Denied, expired, or cancelled are distinct business outcomes in this model. Do not treat them all as ignorable right-censoring and infer completion probability as if they were guaranteed to still complete within the same transaction.
 
-Nếu dùng phân tích sống sót hoặc mô hình time-to-event nâng cao, cần xác định outcome, giả định censoring và cách xử lý kết quả cạnh tranh phù hợp. Bài học không suy ra một đường xác suất hoàn tất từ histogram success-only.
+If using survival analysis or advanced time-to-event models, define target outcomes, censoring assumptions, and competing-risk handling appropriately. This lesson does not derive a completion probability curve from a success-only histogram.
 
-### 8.2. Ví dụ cohort 100 transaction
+### 8.2. Example of a 100-transaction cohort
 
-Một cohort giả định có 100 transaction cùng định nghĩa và mỗi ca được theo dõi đủ 24 giờ từ lúc bắt đầu:
+A hypothetical cohort of 100 identically defined transactions, each observed for a full 24 hours from start:
 
-| Kết quả trong 24 giờ | Số ca |
+| Outcome within 24 hours | Cases |
 | --- | ---: |
-| `ACCESS_READY` trong 10 phút | 60 |
-| `ACCESS_READY` sau 10 phút nhưng trong 24 giờ | 10 |
-| Vẫn mở ở mốc 24 giờ | 20 |
-| Bị từ chối | 5 |
-| Hết hạn | 5 |
-| Tổng | 100 |
+| `ACCESS_READY` within 10 minutes | 60 |
+| `ACCESS_READY` after 10 minutes but within 24 hours | 10 |
+| Still open at 24 hours | 20 |
+| Denied | 5 |
+| Expired | 5 |
+| Total | 100 |
 
-Tỷ lệ hoàn tất trong 10 phút của cohort là `60 / 100 = 60%`. Tỷ lệ hoàn tất trong 24 giờ là `70 / 100 = 70%`. Trong riêng 70 ca hoàn tất trong 24 giờ, tỷ lệ mất không quá 10 phút là `60 / 70 ≈ 85,7%`.
+The cohort’s 10-minute completion rate is `60 / 100 = 60%`. Its 24-hour completion rate is `70 / 100 = 70%`. Within the 70 cases that completed within 24 hours, the share taking at most 10 minutes is `60 / 70 ≈ 85.7%`.
 
-Hai con số 60% và 85,7% trả lời hai câu hỏi khác nhau. Nếu dashboard chỉ hiển thị con số thứ hai với nhãn “tỷ lệ người dùng recovery trong 10 phút”, nó đã bỏ mất các ca chưa hoàn tất hoặc kết thúc khác.
+60% and 85.7% answer two different questions. If a dashboard displays only the second figure labeled “share of users recovering within 10 minutes,” it omits incomplete and other terminal cases.
 
-20 ca vẫn mở chưa có duration hoàn tất tại cutoff. 10 ca từ chối hoặc hết hạn có outcome riêng. Không cộng các ca đó vào tử số thành công và không loại chúng khỏi mẫu số cohort đã chốt chỉ để tăng tỷ lệ.
+The 20 still-open cases have no completion duration at cutoff. The 10 denied or expired cases have separate outcomes. Do not add them to the success numerator and never drop them from the locked cohort denominator just to raise the rate.
 
-## 9. Cửa sổ sự kiện khác với cohort theo thời điểm bắt đầu
+## 9. Event windows differ from start-time cohorts
 
-### 9.1. Báo cáo theo sự kiện hoàn tất
+### 9.1. Reporting by completion events
 
-Một histogram trong 6 giờ gần nhất thường phản ánh các quan sát được ghi trong 6 giờ đó. Nó có thể bao gồm transaction bắt đầu từ hôm trước. Nó cũng có thể chưa phản ánh một sự kiện đã xảy ra nhưng telemetry chưa tới.
+A histogram over the last 6 hours typically reflects observations recorded during those 6 hours. It can include transactions started yesterday. It can also omit events that already occurred whose telemetry has not yet arrived.
 
-Chỉ số này hữu ích cho vận hành: “Những ca vừa hoàn tất có duration như thế nào?”. Nó không tự trả lời: “Những ca bắt đầu trong 6 giờ này có bao nhiêu ca hoàn tất nhanh?”.
+This metric is useful operationally: “What durations did recently finished cases have?” It does not by itself answer: “Among cases started in these 6 hours, how many finished quickly?”
 
-Ví dụ, 15 phút vừa qua có 100 ca cũ hoàn tất và 40 ca mới bắt đầu. `100 / 40 = 250%` không phải tỷ lệ thành công. Tử số và mẫu số thuộc các quần thể khác nhau.
+For instance, in the last 15 minutes 100 older cases completed and 40 new cases started. `100 / 40 = 250%` is not a success rate. Numerator and denominator come from different populations.
 
-### 9.2. Báo cáo cohort đủ thời gian theo dõi
+### 9.2. Reporting cohorts with sufficient observation time
 
-Với horizon H, một chỉ số dễ diễn giải là:
+For horizon H, an interpretable metric is:
 
 ```text
 CompletionWithin(H, cohort) =
-    số transaction của cohort đạt ACCESS_READY trong H từ lúc bắt đầu
-    / tổng transaction thuộc cohort theo hợp đồng đo
+    cohort transactions reaching ACCESS_READY within H from start
+    / total cohort transactions per measurement contract
 ```
 
-Để báo cáo theo tỷ lệ quan sát trực tiếp mà không trộn ca chưa đủ tuổi, chọn cohort đã có đủ thời gian theo dõi H cho mọi thành viên. Nếu cohort là khoảng bắt đầu `[A, B)`, chốt sau `B + H` là một cách bảo thủ đảm bảo điều kiện tuổi, rồi còn phải kiểm tra độ trễ và độ đầy đủ dữ liệu.
+To report direct observed ratios without mixing immature cases, select cohorts where every member has had the full observation time H. If the cohort is start interval `[A, B)`, cutting off after `B + H` conservatively guarantees age maturity, after which you still verify data lag and completeness.
 
-Với cohort chưa trưởng thành, hiển thị “số liệu tạm thời” hoặc áp dụng phương pháp phân tích thích hợp với các giả định được công bố. Không mặc định các ca mới bắt đầu vài phút trước là đã thất bại một SLI có horizon 24 giờ.
+For immature cohorts, display “provisional figures” or apply suitable analytical methods with published assumptions. Do not assume cases started minutes ago already failed a 24-hour SLI.
 
-### 9.3. Backlog có thể xấu đi khi duration đã hoàn tất đẹp hơn
+### 9.3. Backlogs can worsen while completed durations look better
 
-Nếu hệ thống chỉ xử lý các ca dễ và để ca khó nằm chờ, p95 của những ca hoàn tất có thể giảm. Đồng thời, số ca đang mở và tuổi lớn nhất của backlog lại tăng. Vì thế phải xem ít nhất phân phối duration đã hoàn tất, tỷ lệ hoàn tất theo horizon và tuổi ca đang mở cạnh nhau.
+If a system processes only easy cases and leaves hard ones sitting in queues, the p95 of completed cases can drop. Meanwhile, open-case counts and maximum backlog age rise. Therefore, view completed-duration distributions, horizon completion rates, and open-case ages side by side.
 
-Khi một đợt xử lý backlog lâu ngày diễn ra, p95 của các ca vừa hoàn tất có thể tăng mạnh dù vận hành đang khắc phục vấn đề. Đừng trừng phạt nhóm chỉ vì họ đã xử lý những ca lâu vốn trước đó không xuất hiện trong histogram thành công.
+When a long-standing backlog finally gets cleared, the p95 of newly completed cases can spike even as operations fixes the problem. Do not penalize teams simply for clearing old cases that previously did not appear in the success histogram.
 
-## 10. Trung bình, median, percentile và histogram
+## 10. Means, medians, percentiles, and histograms
 
-Một mẫu giả định gồm 10 duration thành công, tính bằng giây:
+A hypothetical sample of 10 success durations, in seconds:
 
 ```text
-60, 90, 120, 150, 180, 240, 300, 600, 1.800, 7.200
+60, 90, 120, 150, 180, 240, 300, 600, 1,800, 7,200
 ```
 
-Tổng là 10.740 giây; trung bình là 1.074 giây. Median theo cách lấy trung bình hai giá trị giữa là 210 giây. Hai đại lượng cho thấy phần đuôi dài ảnh hưởng rõ lên trung bình.
+The sum is 10,740 seconds; the mean is 1,074 seconds. The median by averaging the two middle values is 210 seconds. The two metrics show how a long tail strongly pulls up the mean.
 
-Nếu chọn quy ước percentile nearest-rank, p95 của mẫu này lấy vị trí `ceil(0,95 × 10) = 10`, nên bằng 7.200 giây. Phương pháp percentile khác có thể cho giá trị khác ở mẫu nhỏ; phải công bố quy ước hoặc cách xấp xỉ đang dùng, cùng số quan sát.
+Using the nearest-rank percentile convention, the p95 of this sample takes position `ceil(0.95 × 10) = 10`, yielding 7,200 seconds. Other percentile methods can yield different values on small samples; publish the convention or approximation used along with observation counts.
 
-Không gọi p95 là thời gian tối đa. Nó cũng không đại diện cho tất cả người bắt đầu recovery nếu mẫu chỉ chứa ca thành công.
+Never call p95 the maximum time. Nor does it represent all users starting recovery if the sample contains only succeeded cases.
 
-### 10.1. Chọn bucket theo câu hỏi vận hành
+### 10.1. Choose buckets by operational questions
 
-Một dãy ranh giới giây minh họa cho classic histogram:
+An illustrative sequence of second boundaries for a classic histogram:
 
 ```text
-1, 5, 15, 30, 60, 120, 300, 600, 1.800, 3.600,
-14.400, 86.400, 172.800, 604.800, +Inf
+1, 5, 15, 30, 60, 120, 300, 600, 1,800, 3,600,
+14,400, 86,400, 172,800, 604,800, +Inf
 ```
 
-Đây là ví dụ thiết kế, không phải ngưỡng chuẩn. Tập bucket cần bao phủ các luồng được đo và có đủ độ phân giải quanh các ngưỡng cần ra quyết định. Metric latency xác minh vài mili giây nên có cấu hình khác metric quy trình helpdesk nhiều giờ.
+This is a design example, not standard thresholds. Bucket sets must cover measured flows and provide enough resolution around decision thresholds. Millisecond verification-latency metrics need a different configuration from multi-hour helpdesk workflows.
 
-Không cấu hình toàn bucket ngắn rồi để mọi ca nhiều giờ rơi vào phần đuôi không phân biệt được. Nếu muốn kiểm tra một ngưỡng cụ thể bằng số đếm bucket, cần có ranh giới tương ứng và giữ tương thích khi tổng hợp giữa các instance.
+Do not configure only short buckets so every multi-hour case falls into an indistinguishable tail. To check a specific threshold via bucket counts, include a matching boundary and preserve bucket compatibility when aggregating across instances.
 
-Prometheus hỗ trợ tổng hợp histogram để ước lượng quantile; không được lấy trung bình các p95 đã tính riêng trên từng instance rồi gọi là p95 toàn dịch vụ. Xem [Prometheus — Histograms and summaries](https://prometheus.io/docs/practices/histograms/).
+Prometheus supports aggregating histograms to estimate quantiles; never average per-instance p95 values and call that the service-wide p95. See [Prometheus — Histograms and summaries](https://prometheus.io/docs/practices/histograms/).
 
-## 11. Từ điển metric vận hành minh họa
+## 11. Illustrative operational metric dictionary
 
-| Tên metric nội bộ | Loại | Nội dung quan sát |
+| Internal metric name | Type | What is observed |
 | --- | --- | --- |
-| `recovery_transaction_started_total` | Counter | Transaction được tạo theo định nghĩa bắt đầu |
-| `recovery_transaction_terminal_total` | Counter | Outcome cuối theo mô hình, ví dụ ready, denied, expired, cancelled |
-| `recovery_access_ready_duration_seconds` | Histogram | Một duration đầu-cuối cho ca đạt `ACCESS_READY` lần đầu |
-| `recovery_phase_duration_seconds` | Histogram | Duration của một phase hoặc lần thực hiện phase, có outcome phù hợp |
-| `recovery_open_transactions` | Gauge | Số transaction hiện đang mở theo snapshot có thẩm quyền |
-| `recovery_oldest_open_age_seconds` | Gauge | Tuổi ca đang mở lâu nhất trong phạm vi snapshot |
-| `recovery_telemetry_delay_seconds` | Histogram | Độ trễ từ mốc sự kiện tới mốc quan sát đã định nghĩa |
-| `recovery_measurement_invalid_total` | Counter | Quan sát không hợp lệ theo nhóm lý do hữu hạn |
+| `recovery_transaction_started_total` | Counter | Transactions created per start definition |
+| `recovery_transaction_terminal_total` | Counter | Terminal outcomes per model, e.g., ready, denied, expired, cancelled |
+| `recovery_access_ready_duration_seconds` | Histogram | One end-to-end duration when reaching `ACCESS_READY` first time |
+| `recovery_phase_duration_seconds` | Histogram | Duration of a phase or phase execution, with outcome |
+| `recovery_open_transactions` | Gauge | Currently open transactions per authoritative snapshot |
+| `recovery_oldest_open_age_seconds` | Gauge | Oldest open-case age within snapshot scope |
+| `recovery_telemetry_delay_seconds` | Histogram | Lag from event milestone to defined observation milestone |
+| `recovery_measurement_invalid_total` | Counter | Invalid observations by bounded reason group |
 
-Các tên là đề xuất riêng của bài học. Cần có owner, đơn vị, definition version, điều kiện ghi, quy tắc chống lặp và phạm vi label cho từng metric.
+Names are this lesson’s own proposals. Each metric needs an owner, unit, definition version, recording criteria, deduplication rules, and label bounds.
 
-Gauge backlog cần tránh đếm cùng transaction ở nhiều vùng xử lý. Một snapshot phân mảnh phải có quy tắc ownership hoặc tổng hợp không trùng. Gauge tuổi lớn nhất cũng không cộng giữa các shard; khi các shard không trùng và snapshot đủ cập nhật, lấy cực đại theo phạm vi phù hợp.
+Backlog gauges must avoid counting the same transaction across multiple processing regions. A sharded snapshot needs ownership rules or non-overlapping aggregation. Oldest-age gauges must likewise not be summed across shards; when shards are disjoint and snapshots fresh, take the maximum over the appropriate scope.
 
-### 11.1. PromQL cho classic histogram
+### 11.1. PromQL for classic histograms
 
-Các truy vấn sau giả định đã xuất classic histogram theo đúng các tên và label nội bộ trên. Chúng minh họa cú pháp truy vấn; không hàm ý metric đang tồn tại hoặc đã được chạy trên hệ thống.
+The following queries assume classic histograms exported with the exact internal names and labels above. They illustrate query syntax; they do not imply metrics exist or are running on a system.
 
-Ước lượng p95 theo flow cho các quan sát được ghi trong cửa sổ 6 giờ:
+Estimating p95 by flow for observations recorded over a 6-hour window:
 
 ```promql
 histogram_quantile(
@@ -327,7 +327,7 @@ histogram_quantile(
 )
 ```
 
-Trung bình có trọng số theo số quan sát, cùng cửa sổ và định nghĩa:
+Observation-weighted mean over the same window and definition:
 
 ```promql
 sum by (flow) (
@@ -343,208 +343,206 @@ sum by (flow) (
 )
 ```
 
-Các truy vấn dùng `rate` trước khi tổng hợp; với classic histogram, giữ `le` khi tính quantile. Cách sử dụng được mô tả tại [Prometheus — Query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/).
+Queries apply `rate` before aggregating; for classic histograms, keep `le` when computing quantiles. Usage is documented in [Prometheus — Query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/).
 
-Nếu không có quan sát, mẫu số có thể bằng 0 và kết quả không xác định hoặc không có series. Dashboard phải phân biệt “không có dữ liệu” với “duration bằng 0”. Không thay mọi giá trị thiếu thành 0 rồi coi đó là hồi phục tức thời.
+If there are no observations, the denominator can be 0 and the result undefined or empty. Dashboards must distinguish “no data” from “0 duration.” Never turn missing values into 0 and interpret them as instant recovery.
 
-Kết quả histogram được ghi vào cửa sổ quan sát, không tự chuyển thành cohort theo mốc bắt đầu. Muốn báo cáo `CompletionWithin(24h)` của một cohort, cần nguồn dữ liệu hoặc bản tổng hợp lưu được quan hệ bắt đầu–kết thúc theo transaction.
+Histogram outputs reflect the observation window and do not automatically convert into start-time cohorts. Reporting `CompletionWithin(24h)` for a cohort requires a data source or rollup storing start–end relationships per transaction.
 
-### 11.2. Không nhầm timestamp metric với thời điểm bắt đầu recovery
+### 11.2. Do not confuse metric timestamps with recovery start times
 
-OpenTelemetry Metrics có timestamp và các thuộc tính temporality để diễn tả quá trình tích lũy hoặc xuất điểm metric. `StartTimeUnixNano` của một chuỗi metric không phải mặc nhiên là `startedAt` của một recovery transaction. Xem [OpenTelemetry — Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/).
+OpenTelemetry Metrics has timestamps and temporality attributes describing accumulation or export intervals. A metric series’ `StartTimeUnixNano` is not automatically the `startedAt` of a recovery transaction. See [OpenTelemetry — Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/).
 
-Một histogram trong một khoảng xuất có thể chứa nhiều transaction bắt đầu vào các ngày khác nhau. Timestamp của điểm metric không đủ để tái tạo timeline từng ca. Các mốc nghiệp vụ phải được ghi ở lớp dữ liệu phù hợp, không suy ngược từ thời điểm scrape.
+A histogram in one export interval can contain transactions started on different days. Metric point timestamps are insufficient to reconstruct per-case timelines. Business milestones must be recorded in the proper data layer, not inferred backward from scrape timestamps.
 
-## 12. Phân nhóm hữu ích và bảo vệ dữ liệu
+## 12. Useful grouping and data protection
 
-Có thể phân nhóm theo các chiều hữu hạn phục vụ câu hỏi vận hành: loại mất phương tiện, route tự phục vụ hoặc có hỗ trợ, nhóm policy được quản lý, vùng xử lý hoặc outcome. Mỗi chiều cần có danh mục và owner; không tự phát sinh một label mới cho mọi thông tin có trong request.
+You can segment by bounded dimensions serving operational questions: loss type, self-service or assisted route, managed policy class, processing region, or outcome. Each dimension needs a catalog and owner; never spontaneously create a new label for arbitrary request data.
 
-| Chiều phân nhóm | Câu hỏi có thể trả lời | Điều cần lưu ý |
+| Grouping dimension | Question it can answer | Things to watch out for |
 | --- | --- | --- |
-| `flow` | Mất MFA chậm hơn quên mật khẩu ở đâu? | Định nghĩa các nhóm không chồng lấn ngoài ý định |
-| `initial_route` | Nhóm bắt đầu bằng self-service có trải nghiệm ra sao? | Giữ nguyên phân nhóm ban đầu khi phân tích cohort |
-| `escalated` | Bao nhiêu ca phải chuyển sang hỗ trợ? | Đây là kết quả của quá trình, không phải thuộc tính biết sẵn lúc bắt đầu |
-| `policy_class` | Nhóm có bước chờ hoặc review có bị nghẽn không? | Không trộn policy có điều kiện khác nhau rồi suy tốc độ thay đổi |
-| `outcome` | Ca hoàn tất, từ chối, hủy và hết hạn khác nhau thế nào? | Không đặt tất cả vào duration thành công |
-| `processing_region` | Có nút thắt theo nơi xử lý không? | Không tự gọi đây là nơi cư trú hoặc phạm vi pháp lý của người dùng |
-| `definition_version` | Các số liệu có cùng hợp đồng đo không? | Quản lý số phiên bản cùng tồn tại để không tạo series vô hạn |
+| `flow` | Where is lost MFA slower than forgotten password? | Define categories without unintended overlap |
+| `initial_route` | How do groups starting in self-service fare? | Preserve initial grouping in cohort analysis |
+| `escalated` | How many cases had to move to support? | This is an in-process outcome, not a start-time attribute |
+| `policy_class` | Are groups with waits or reviews bottlenecked? | Do not mix policies with different rules to infer speed shifts |
+| `outcome` | How do completed, denied, cancelled, and expired differ? | Do not put all of them into success duration |
+| `processing_region` | Are there bottlenecks by processing location? | Do not call this user residency or legal jurisdiction |
+| `definition_version` | Do numbers share the same measurement contract? | Manage concurrent versions to avoid unbounded series |
 
-Các chiều kết hợp có thể tạo số lượng series rất lớn. Ví dụ 4 flow × 3 route × 5 nhóm policy × 4 vùng × 3 phiên bản định nghĩa là tối đa 720 tổ hợp trước khi tính số bucket, instance hoặc outcome. Không phải mọi tổ hợp đều tồn tại, nhưng cần ước lượng và giới hạn trước khi triển khai.
+Combining dimensions can produce huge series counts. For example, 4 flows × 3 routes × 5 policy classes × 4 regions × 3 definition versions equals up to 720 combinations before multiplying by buckets, instances, or outcomes. Not every combination occurs, yet you must estimate and bound them before rollout.
 
-Không dùng email, số điện thoại, account ID, token, transaction ID, tên ticket hoặc nội dung lỗi tùy ý làm label. Hash một ID vẫn có thể tạo số lượng giá trị rất lớn và vẫn cho phép liên kết; nó không tự giải quyết vấn đề metric cardinality hay quyền riêng tư.
+Never use email, phone number, account ID, token, transaction ID, ticket name, or arbitrary error messages as labels. Hashing an ID can still generate huge cardinality and still permits linkage; it does not automatically solve metric cardinality or privacy.
 
-Với tenant có rất nhiều giá trị, có thể dùng nhóm tenant ở metrics và giữ phân tích chi tiết trong nguồn dữ liệu có phân quyền. Quyết định cụ thể phụ thuộc nhu cầu và giới hạn hệ thống; đừng nhân mọi tenant với mọi bucket mà không đánh giá.
+Where tenants have very high cardinality, use tenant tiers in metrics and keep granular analysis in access-controlled data stores. Specific choices depend on needs and system limits; never multiply every tenant by every bucket without evaluation.
 
-Đối soát từng transaction cần kho sự kiện hoặc công cụ điều tra có kiểm soát truy cập. Tách dữ liệu chi tiết khỏi dashboard phổ biến, giới hạn thời gian lưu và chỉ ghi các trường cần cho mục đích đo đã xác định.
+Per-transaction reconciliation belongs in access-controlled event stores or investigative tools. Separate granular data from broad dashboards, limit retention, and log only fields required for the defined measurement purpose.
 
-## 13. Thiết kế SLI và mục tiêu mà không đánh đổi an toàn
+## 13. Designing SLIs and targets without trading off safety
 
-Một bộ SLI có thể gồm ba câu hỏi độc lập:
+An SLI suite can ask three independent questions:
 
-1. Những ca đã hoàn tất có thời gian đầu-cuối như thế nào?
-2. Trong một cohort bắt đầu đã được theo dõi đủ H, bao nhiêu ca hoàn tất trong H?
-3. Hiện có bao nhiêu ca đang mở, và chúng đã chờ bao lâu?
+1. What are the end-to-end durations of completed cases?
+2. Within a start cohort observed for full H, how many cases complete within H?
+3. How many cases are currently open, and how long have they waited?
 
-Không có ngưỡng thời gian chung đúng cho mọi recovery. Một thao tác còn authenticator hợp lệ khác với mất toàn bộ phương tiện và cần review. Mọi con số mục tiêu phải gắn với định nghĩa, quần thể, policy và khả năng vận hành của sản phẩm.
+There is no single time threshold right for every recovery. An operation where a valid authenticator remains available differs from losing all factors and needing review. Every target number must bind to definitions, populations, policies, and operational capacity.
 
-Ví dụ một đặc tả mục tiêu minh họa có thể viết:
+An illustrative target specification could read:
 
 ```text
-SLI: tỷ lệ ACCESS_READY trong H của cohort bắt đầu đủ thời gian theo dõi
-Population: transaction thuộc flow và policy class được chỉ rõ
-Denominator: mọi transaction thuộc cohort theo hợp đồng đo
-Numerator: thành viên đạt ACCESS_READY không muộn hơn startedAt + H
-H: giá trị được tổ chức chọn sau phân tích rủi ro và dữ liệu
-Data completeness: có kiểm tra late events và đối soát trạng thái
-Companions: outcome, backlog age, data-quality signals và security guardrails
+SLI: rate of ACCESS_READY within H for a matured start cohort
+Population: transactions belonging to the specified flow and policy class
+Denominator: all cohort transactions per measurement contract
+Numerator: members reaching ACCESS_READY no later than startedAt + H
+H: value chosen by organization after risk and data analysis
+Data completeness: checks late events and reconciles state
+Companions: outcomes, backlog age, data-quality signals, and security guardrails
 ```
 
-Những ca bị chặn trước khi tạo transaction không thuộc mẫu số này, nhưng vẫn cần metric request và kết quả chặn riêng. Nếu thay gate tạo transaction, mẫu số sẽ thay đổi và phải đánh giá khả năng so sánh. Không để việc chuyển lỗi ra ngoài mẫu số khiến SLI trông tốt mà người dùng khó recovery hơn.
+Cases blocked before transaction creation are outside this denominator, yet still need separate request and block-outcome metrics. If the transaction-creation gate changes, the denominator changes and comparability must be evaluated. Never let shifting failures outside the denominator make an SLI look better while making recovery harder for users.
 
-### 13.1. Tốc độ cần đi cùng tín hiệu bảo vệ tài khoản
+### 13.1. Speed must travel alongside account-protection signals
 
-Một thay đổi có thể làm thời gian giảm bằng cách bỏ review, cho phép reset MFA dễ hơn hoặc không đợi hành động bảo vệ có hiệu lực. Đó không phải tối ưu được chấp nhận chỉ vì dashboard xanh.
+A change can reduce duration by dropping reviews, making MFA resets easier, or not waiting for protective actions to take effect. That is not an acceptable optimization merely because a dashboard turns green.
 
-Các guardrail cần lựa chọn theo threat model, chẳng hạn kết quả kiểm thử ranh giới quyền, tỷ lệ vi phạm policy được xác nhận, cảnh báo dùng lại grant, kết quả xử lý session và sự kiện người dùng phủ nhận recovery. Đây là các nhóm tín hiệu, không phải một phép đo duy nhất chứng minh đúng chủ tài khoản.
+Guardrails should be selected from the threat model—such as privilege-boundary test outcomes, confirmed policy violation rates, grant-reuse alerts, session-handling results, and user-repudiated recovery events. These are signal groups, not a single metric proving the right owner acted.
 
-Nếu theo dõi chiếm đoạt hoặc khiếu nại sau recovery, ghi rõ cửa sổ quan sát và độ trễ phát hiện. “Chưa có khiếu nại” ngay sau triển khai không tương đương “đã xác nhận mọi recovery đều an toàn”.
+When tracking post-recovery takeovers or complaints, state observation windows and detection lag. “Zero complaints” right after rollout does not equal “every recovery confirmed safe.”
 
-### 13.2. Không loại nhóm chậm chỉ vì chúng làm SLI xấu
+### 13.2. Do not exclude slow groups just because they make the SLI look bad
 
-Có thể báo cáo riêng theo policy hoặc route, nhưng phải giữ báo cáo tổng thể với mẫu số có ý nghĩa. Nếu tổ chức công bố chỉ số cho self-service, nêu rõ những trường hợp được đưa sang helpdesk nằm ở đâu trong báo cáo trải nghiệm.
+You may report separately by policy or route, while keeping overall reporting with a meaningful denominator. If an organization publishes a self-service metric, clarify where cases handed off to helpdesk appear in experience reporting.
 
-Nếu có loại trừ synthetic test hoặc dữ liệu kiểm thử nội bộ, định nghĩa trước và nhận diện bằng nguồn đáng tin cậy. Không cho client tự gửi `isTest=true` để né ghi nhận và không tự loại mọi account bị classifier nghi ngờ mà không giữ được khả năng đánh giá sai lệch.
+If excluding synthetic tests or internal QA data, predefine criteria and identify via trusted sources. Never let clients send `isTest=true` to evade recording, and never silently strip classifier-suspected accounts without preserving bias-assessment capability.
 
-## 14. Dashboard và cách đọc khi có sự cố
+## 14. Dashboards and how to read them during incidents
 
-Một dashboard gọn có thể chia thành các vùng thông tin song song:
+A concise dashboard can divide into parallel information sections:
 
-| Nhóm thông tin | Nội dung | Cách sử dụng |
+| Information group | Contents | How to use |
 | --- | --- | --- |
-| Lưu lượng | Request, transaction bắt đầu, attempt và outcome | Kiểm tra thay đổi mẫu số và mức tải |
-| Thời gian hoàn tất | Median/p95, số quan sát và định nghĩa | Xem các ca đã hoàn tất đang nhanh hay chậm |
-| Cohort | CompletionWithin(H) của cohort đủ tuổi | Đánh giá xác suất quan sát được trong horizon đã chọn |
-| Backlog | Số đang mở, tuổi lớn nhất, nhóm tuổi và phase | Phát hiện ca bị bỏ lại hoặc hàng đợi nghẽn |
-| Phase | Chờ gửi tin, xác minh, review, policy và ghi credential | Tìm nút thắt theo mốc có thể đo |
-| Chất lượng dữ liệu | Lag, sự kiện thiếu, trùng, duration không hợp lệ | Biết khi nào không nên tin đồ thị chính |
-| Bảo vệ tài khoản | Những guardrail liên quan đã được định nghĩa | Kiểm tra tốc độ có đi cùng rủi ro mới không |
+| Traffic | Requests, started transactions, attempts, and outcomes | Check denominator shifts and load levels |
+| Completion time | Median/p95, observation count, and definition | See whether completed cases are faster or slower |
+| Cohort | `CompletionWithin(H)` of matured cohorts | Assess probability observed within chosen horizon |
+| Backlog | Open count, max age, age buckets, and phases | Detect stranded cases or queued bottlenecks |
+| Phase | Send wait, verification, review, policy, and credential write | Locate bottlenecks at measurable milestones |
+| Data quality | Lag, missing events, duplicates, invalid durations | Know when not to trust the main charts |
+| Account protection | Defined relevant guardrails | Verify whether speed brings new risk |
 
-Dashboard phải hiển thị khoảng thời gian, đơn vị, số mẫu và cutoff dữ liệu. Một giá trị p95 của vài quan sát không có cùng ý nghĩa thực tiễn với p95 từ một mẫu lớn; không che số mẫu đi vì nó làm giao diện rối.
+Dashboards must show time interval, units, sample size, and data cutoff. A p95 from a few observations does not carry the same practical meaning as a p95 from a large sample; never hide sample counts to declutter UI.
 
-### 14.1. Phân biệt các nguyên nhân có cùng biểu hiện
+### 14.1. Distinguish causes that share the same symptom
 
-| Quan sát | Những khả năng cần kiểm tra |
+| Observation | Possibilities to inspect |
 | --- | --- |
-| p95 giảm, backlog tăng | Ca khó chưa hoàn tất nên chưa vào histogram; hoặc mix case thay đổi |
-| p95 tăng, backlog giảm | Đang xử lý các ca cũ; hoặc các ca mới thật sự chậm hơn |
-| Duration tốt, completion trong H giảm | Chỉ ca dễ hoàn tất; outcome khác tăng; hoặc telemetry thiếu |
-| Không có quan sát mới | Lưu lượng bằng 0, pipeline lỗi, metric đổi tên hoặc không còn ca hoàn tất |
-| Review nhanh hơn, denial tăng mạnh | Quy trình quyết định thay đổi; cần xem chất lượng và tác động người dùng |
-| Gửi mã nhanh, proof tới chậm | Có thể là delivery, giao diện, người dùng hoặc dữ liệu mốc thiếu; chưa đủ để quy trách nhiệm |
+| p95 drops, backlog grows | Hard cases still unfinished so absent from histogram; or case mix shifted |
+| p95 rises, backlog shrinks | Clearing old cases; or new cases genuinely got slower |
+| Good duration, within-H completion drops | Only easy cases finished; other outcomes rose; or missing telemetry |
+| No new observations | Traffic is 0, pipeline broke, metric renamed, or no cases completing |
+| Faster reviews, denials spike | Decision workflow changed; examine quality and user impact |
+| Codes sent fast, proof arrives slow | Could be delivery, UI, user, or missing milestone data; insufficient to assign blame |
 
-Điều tra theo thứ tự có thể kiểm chứng: kiểm tra dữ liệu đủ cập nhật, kiểm tra lưu lượng và định nghĩa có đổi không, xem phân nhóm policy/flow, rồi đối chiếu timeline những ca mẫu trong phạm vi được phép.
+Investigate in testable order: verify data freshness, check whether volume and definitions changed, inspect policy/flow breakdowns, then examine sample case timelines within authorized boundaries.
 
-### 14.2. Cảnh báo phải gắn với hành động
+### 14.2. Alerts must tie to action
 
-Một cảnh báo về backlog cần cho biết scope, phase, độ cũ và runbook xử lý. Một cảnh báo p95 ở lưu lượng rất thấp có thể không ổn định; cần định nghĩa điều kiện số mẫu và cửa sổ thích hợp thay vì áp dụng máy móc cùng một rule cho mọi flow.
+A backlog alert should state scope, phase, age, and remediation runbook. A p95 alert at very low traffic can be noisy; define minimum sample conditions and appropriate windows rather than applying the same rule mechanically to every flow.
 
-Lỗi metric không được trở thành lý do bỏ xác minh để giảm thời gian. Khi cần giảm backlog, các hành động phù hợp có thể là sửa tuyến gửi, tăng năng lực review hoặc xử lý lỗi workflow đã xác nhận. Mọi thay đổi mục tiêu bảo vệ vẫn phải qua quy trình có thẩm quyền.
+Metric errors must never become a reason to skip verification to cut times. When backlogs must be reduced, valid actions include fixing send routes, adding review capacity, or fixing confirmed workflow bugs. Any change to protection objectives still requires authorized approval.
 
-## 15. Ví dụ: trung bình đẹp hơn dù từng nhóm đều chậm hơn
+## 15. Example: the overall mean improves even though every group slows down
 
-Giả sử chỉ đang xét duration của các ca hoàn tất, với hai nhóm cố định theo định nghĩa phân tích:
+Suppose we examine only completed-case durations across two groups fixed by analytical definition:
 
-| Nhóm | Trước: số ca | Trước: trung bình | Sau: số ca | Sau: trung bình |
+| Group | Before: cases | Before: mean | After: cases | After: mean |
 | --- | ---: | ---: | ---: | ---: |
-| Self-service | 100 | 120 giây | 200 | 130 giây |
-| Assisted | 20 | 7.200 giây | 10 | 7.500 giây |
+| Self-service | 100 | 120 seconds | 200 | 130 seconds |
+| Assisted | 20 | 7,200 seconds | 10 | 7,500 seconds |
 
-Trung bình tổng trước thay đổi:
-
-```text
-(100 × 120 + 20 × 7.200) / 120 = 1.300 giây
-```
-
-Trung bình tổng sau thay đổi:
+Overall mean before change:
 
 ```text
-(200 × 130 + 10 × 7.500) / 210 ≈ 481 giây
+(100 × 120 + 20 × 7,200) / 120 = 1,300 seconds
 ```
 
-Từng nhóm đều chậm hơn, nhưng trung bình tổng giảm vì tỷ trọng nhóm assisted thấp hơn. Không thể kết luận hệ thống xử lý nhanh hơn trong từng nhóm từ số tổng này.
+Overall mean after change:
 
-Cũng chưa biết 10 ca assisted còn thiếu so với trước là do ít người cần hỗ trợ hay vì ca khó vẫn đang mở. Cần kiểm tra starts, escalation, outcome, backlog và cohort. Nếu các ca chậm chưa kết thúc, chỉ so sánh nhóm completion lại thêm một lớp sai lệch chọn mẫu.
+```text
+(200 × 130 + 10 × 7,500) / 210 ≈ 481 seconds
+```
 
-Khi so sánh release, giữ điều kiện phân nhóm và định nghĩa nhất quán. Nếu cần so sánh điều chỉnh theo mix, công bố phương pháp và trọng số; không tự chọn trọng số sau khi thấy kết quả thuận lợi.
+Every group got slower, yet the overall mean dropped because the share of assisted cases became smaller. You cannot conclude the system processes faster within each group from that overall figure.
 
-A/B test cũng cần unit phân bổ thích hợp để retry không tùy ý đổi nhánh. Đồng thời theo dõi completion theo horizon và guardrail an toàn, không chỉ duration của ca thành công. Một thay đổi có hiệu quả trải nghiệm phải được đánh giá với phạm vi và độ trễ quan sát phù hợp.
+It is also unknown whether the 10 fewer assisted cases compared to before occurred because fewer users needed help or because hard cases are still open. Inspect starts, escalations, outcomes, backlog, and cohorts. If slow cases have not yet finished, comparing completed cases adds another layer of selection bias.
 
-## 16. Kiểm tra chất lượng phép đo trước khi tin kết quả
+When comparing releases, keep grouping conditions and definitions consistent. If mix-adjusted comparisons are needed, publish the method and weights; never choose weights after seeing favorable results.
 
-Các ca thử sau là kế hoạch cho instrumentation và pipeline, không phải xác nhận chúng đã chạy trong module:
+A/B tests also require an appropriate randomization unit so retries do not arbitrarily switch arms. Watch horizon completion and security guardrails alongside succeeded-case duration. An experience improvement must be evaluated with proper scope and observation lag.
 
-| Tình huống | Tính chất cần xác minh |
+## 16. Verify measurement quality before trusting results
+
+The following test cases are a plan for instrumentation and pipelines, not confirmation that they were run in the module:
+
+| Scenario | Property to verify |
 | --- | --- |
-| Transaction hoàn tất qua các phase bình thường | Mốc đầu/cuối đúng; một quan sát duration đúng đơn vị |
-| Nhập sai nhiều lần rồi thành công | Attempt tăng phù hợp; đồng hồ transaction không bị đặt lại |
-| Resend hoặc đổi route | Không nhân bản transaction ngoài định nghĩa; giữ lịch sử cần thiết |
-| Event được giao lặp | Báo cáo đã đối soát không tăng thêm ca hoặc duration |
-| Consumer crash quanh bước cập nhật metric | Biết phạm vi có thể mất/trùng; reconciliation sửa được báo cáo canonical |
-| Sự kiện đến sai thứ tự | Không tạo duration sai; có cơ chế đối soát |
-| Mốc kết thúc đến muộn sau cutoff | Có quy tắc cập nhật lại báo cáo và trạng thái dữ liệu tạm thời |
-| Đồng hồ lệch khiến duration âm | Quan sát bị đánh dấu lỗi; không đổi thành 0 để che vấn đề |
-| JVM restart giữa quy trình | Mốc nghiệp vụ vẫn dùng được; không trừ `nanoTime` giữa tiến trình |
-| Transaction bị từ chối, hủy hoặc hết hạn | Outcome riêng; không ghi vào histogram duration thành công |
-| Không có lưu lượng | Phân biệt không dữ liệu với duration bằng 0 |
-| Policy hoặc definition đổi | Có phiên bản; không âm thầm trộn các định nghĩa khác nhau |
-| Hai vùng cùng báo backlog | Không đếm trùng; tuổi lớn nhất tổng hợp đúng ý nghĩa |
-| Exception hoặc payload provider có bí mật | Telemetry không xuất token, OTP hoặc chứng cứ nhạy cảm |
+| Transaction completes through normal phases | Accurate start/end milestones; one duration observation in right unit |
+| Multiple wrong inputs then success | Attempts increment appropriately; transaction clock does not reset |
+| Resend or route switch | Does not duplicate transaction beyond definition; retains needed history |
+| Duplicate event delivered | Reconciled reports do not add extra cases or durations |
+| Consumer crashes around metric update | Bounds on possible loss/duplication known; reconciliation fixes canonical reports |
+| Out-of-order events arrive | Does not emit bogus duration; reconciliation mechanism works |
+| End milestone arrives late after cutoff | Report restatement rules and provisional data status exist |
+| Clock skew produces negative duration | Observation flagged invalid; not zeroed out to hide the bug |
+| JVM restarts mid-process | Business milestones remain usable; never subtracts `nanoTime` across processes |
+| Transaction denied, cancelled, or expired | Own outcome; excluded from success duration histogram |
+| Zero traffic | Distinguishes no data from 0 duration |
+| Policy or definition changes | Versioned; never silently mixes distinct definitions |
+| Two regions both report backlog | No double-counting; max age aggregates meaningfully |
+| Provider exception or payload has secrets | Telemetry never emits tokens, OTPs, or sensitive proof |
 
-Có thể dùng một timeline tổng hợp nhỏ với các mốc đã biết để kiểm tra phép trừ, đơn vị và quy tắc đếm. Với dữ liệu thật, lấy mẫu đối soát trong công cụ được phân quyền, không sao chép hồ sơ recovery ra nơi không được phép.
+You can use a small synthetic timeline with known timestamps to verify subtraction, units, and counting rules. For real data, sample and reconcile within authorized tools; never copy recovery records to unauthorized locations.
 
-Một số bất biến hữu ích của lớp phân tích:
+Several useful invariants of the analytics layer:
 
-- `ACCESS_READY` được gán duration cần có mốc bắt đầu hợp lệ theo cùng định nghĩa.
-- Mỗi logical transaction chỉ có một mốc đạt ready lần đầu cho metric tương ứng.
-- Mốc kết thúc không trước bắt đầu trong dữ liệu hợp lệ theo hợp đồng thời gian.
-- Phân nhóm outcome tại một cutoff dùng quy tắc rõ và không đếm trùng cùng một ca.
-- Tổng các nhóm trạng thái được dùng để phân hoạch phải đối soát về cohort, kể cả nhóm thiếu dữ liệu.
-- Mọi kết quả tỷ lệ phải truy được tử số và mẫu số về cùng quần thể được định nghĩa.
+- `ACCESS_READY` assigned a duration must have a valid start milestone under the same definition.
+- Each logical transaction has at most one first-ready milestone for the corresponding metric.
+- End milestones do not precede start milestones in valid data per the time contract.
+- Outcome classification at a cutoff uses explicit rules and never double-counts the same case.
+- The sum of status groups forming a partition reconciles back to the cohort, including missing-data groups.
+- Every ratio result traces its numerator and denominator back to the same defined population.
 
-Không cần ép mọi dashboard vận hành trùng tức thời với warehouse đã chốt dữ liệu. Cần hiểu và công bố khác biệt về độ trễ, cập nhật muộn và mức đảm bảo để người dùng ra quyết định đúng.
+Operational dashboards need not match finalized warehouse tables instantaneously. Understand and disclose differences in latency, late updates, and assurance levels so readers make sound decisions.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**Câu 1:** Endpoint reset trả kết quả trong 100 ms, nhưng người dùng đợi review một giờ. Có thể nói recovery mất 100 ms không?
+**Question 1:** A reset endpoint responds in 100 ms, yet users wait one hour for review. Can we say recovery takes 100 ms?
 
-Không. Đó là latency của request được đo. Thời gian đầu-cuối phải tính giữa các mốc nghiệp vụ đã chốt, bao gồm khoảng chờ trong định nghĩa.
+No. That is the measured request latency. End-to-end duration must be calculated between locked business milestones, including waiting periods in the definition.
 
-**Câu 2:** Trong 100 ca bắt đầu, 70 ca hoàn tất và 60 ca hoàn tất trong 10 phút. Có thể báo tỷ lệ recovery trong 10 phút là 85,7% không?
+**Question 2:** Out of 100 started cases, 70 completed and 60 completed within 10 minutes. Can we report the 10-minute recovery rate as 85.7%?
 
-Chỉ nếu ghi rõ đây là tỷ lệ có điều kiện trong 70 ca hoàn tất thuộc phạm vi quan sát. Tỷ lệ trên toàn cohort 100 ca là 60%, khi mọi ca đã có đủ thời gian theo dõi ngưỡng đó và dữ liệu đã đầy đủ.
+Only if explicitly labeled as a conditional rate among the 70 completed cases within the observed scope. The rate across the full 100-case cohort is 60%, once every case has had full observation time for that threshold and data is complete.
 
-**Câu 3:** Vì sao không lấy trung bình p95 của các instance?
+**Question 3:** Why not average the p95 across instances?
 
-Vì quantile không cộng gộp theo cách đó. Cần tổng hợp phân phối phù hợp, chẳng hạn bucket histogram tương thích, rồi tính quantile trên phân phối tổng; đồng thời giữ đúng quần thể và định nghĩa.
+Because quantiles do not aggregate additively that way. Aggregate compatible distributions, such as compatible histogram buckets, then compute the quantile on the combined distribution while keeping the same population and definition.
 
-**Câu 4:** Một ca đang mở 24 giờ có phải là ca hoàn tất mất 24 giờ không?
+**Question 4:** Is a case open for 24 hours a case that took 24 hours to complete?
 
-Không. Chỉ biết ca đó chưa hoàn tất trong khoảng được theo dõi. Ghi tuổi và trạng thái quan sát, không phát minh mốc hoàn tất.
+No. We only know it had not completed during the observed interval. Record its age and observation status; do not invent a completion milestone.
 
-**Câu 5:** Tại sao p95 có thể tăng sau khi đội vận hành xử lý backlog thành công?
+**Question 5:** Why can p95 rise after operations successfully clears a backlog?
 
-Vì các ca cũ có duration dài vừa đi vào mẫu hoàn tất. Cần xem backlog và cohort cùng với histogram, thay vì kết luận từ một đường p95.
+Because older cases with long durations just entered the completed sample. Read backlog and cohorts alongside the histogram rather than concluding from one p95 curve.
 
-**Câu 6:** Khi metric collector ngừng hoạt động, có nên cho recovery bỏ qua bước xác minh để khỏi vi phạm SLO không?
+**Question 6:** When a metric collector stops working, should recovery bypass verification so SLOs are not violated?
 
-Không. Hệ thống đo hỗ trợ quan sát, không cấp quyền thay đổi mục tiêu bảo vệ. Cần xử lý lỗi telemetry và giữ quy trình recovery theo policy.
+No. Measurement systems support observability; they grant no authority to alter protection goals. Fix the telemetry failure and keep recovery workflows compliant with policy.
 
-## 18. Hồ sơ đo đủ để người khác hiểu và sử dụng
+## 18. Measurement documentation sufficient for others to understand and use
 
-Một phép đo thời gian recovery có thể bàn giao khi người đọc biết đơn vị quan sát, mốc bắt đầu và kết thúc, policy/definition version, đơn vị thời gian, quy tắc retry, cách xử lý outcome và ca chưa hoàn tất, cùng nguồn dữ liệu để đối soát.
+A recovery time measurement is ready for handoff when readers know the observation unit, start and end milestones, policy/definition version, time unit, retry rules, outcome and incomplete-case handling, and reconciliation data sources.
 
-Báo cáo nên thể hiện cả tốc độ của ca đã hoàn tất, tỷ lệ hoàn tất theo horizon của cohort đủ tuổi và trạng thái các ca còn mở. Những thông tin về số mẫu, cutoff, độ trễ telemetry và lỗi đo giúp ngăn người đọc diễn giải quá mức một con số.
+Reports should present completed-case speeds, horizon completion rates of matured cohorts, and open-case statuses together. Context on sample counts, cutoffs, telemetry lag, and measurement errors prevents readers from over-interpreting a single figure.
 
-Thời gian khôi phục chỉ có giá trị khi gắn với việc lấy lại quyền truy cập theo đúng điều kiện bảo vệ tài khoản. Giảm thời gian chờ do lỗi hệ thống là một cải thiện; bỏ ranh giới xác minh để làm số liệu đẹp hơn là thay đổi rủi ro mà metric phải giúp phát hiện.
-
-
+Recovery time is valuable only when tied to regaining access under sound account-protection controls. Cutting wait times caused by system bugs is an improvement; removing verification boundaries just to make metrics prettier introduces risk that metrics are supposed to surface.

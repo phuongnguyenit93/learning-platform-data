@@ -1,78 +1,78 @@
-# Resource policy: phân quyền ngay tại tài nguyên cloud
+# Resource Policy: Authorizing Directly at Cloud Resources
 
-**Resource policy** là chính sách kiểm soát truy cập được gắn với, hoặc được quản lý ở phạm vi, một tài nguyên hạ tầng: bucket lưu trữ, hàng đợi, khóa mã hóa, kho bí mật, role hay một tài nguyên cloud khác. Chính sách xác định **principal nào được thực hiện action nào trên resource nào, trong điều kiện nào**. Dịch vụ cloud thực thi quyết định này khi nhận yêu cầu truy cập.
+A **resource policy** is an access control policy attached to, or managed at the scope of, an infrastructure resource: a storage bucket, queue, encryption key, secrets store, role, or another cloud resource. The policy defines **which principal may perform which action on which resource, under what conditions**. The cloud service enforces this decision when receiving an access request.
 
-Bài học thuộc chương **Cloud và infrastructure** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Mục tiêu là vận dụng mô hình **subject – action – resource – context** và nguyên tắc xác thực tách biệt với quyết định cấp quyền. Resource policy bảo vệ hạ tầng; ứng dụng vẫn cần RBAC, ABAC, quyền cấp đối tượng và kiểm tra tenant tại server trước khi sử dụng tài nguyên hạ tầng thay mặt người dùng.
+This lesson belongs to the **Cloud and Infrastructure** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. The goal is to apply the **subject – action – resource – context** model and the principle of separating authentication from authorization decisions. Resource policies protect infrastructure; the application still needs RBAC, ABAC, object-level permissions, and server-side tenant checks before using infrastructure resources on behalf of a user.
 
-Ví dụ: backend xuất báo cáo bằng role cloud `report-reader`. Bucket policy cho role này đọc file xuất báo cáo. Điều đó chỉ xác nhận **role của backend** được gọi dịch vụ lưu trữ, **không chứng minh** người dùng đang gọi API được phép xem báo cáo của tenant bất kỳ. Nếu ứng dụng thiếu kiểm tra membership/ACL, một role cloud hợp lệ có thể trở thành phương tiện truy cập chéo tenant.
+Example: a report-exporting backend uses the cloud role `report-reader`. A bucket policy allows this role to read exported report files. That only confirms the **backend's role** is allowed to call the storage service; it **does not prove** the user calling the API is permitted to view reports of any given tenant. If the application lacks membership/ACL checks, a legitimate cloud role can become a vehicle for cross-tenant access.
 
-## 1. Tại sao cần resource policy?
+## 1. Why Are Resource Policies Needed?
 
-Một hệ thống SaaS thường phải kiểm soát hai ranh giới khác nhau:
+A SaaS system typically must enforce two distinct boundaries:
 
-| Ranh giới | Câu hỏi phải trả lời | Nơi thực thi điển hình |
+| Boundary | Question to Answer | Typical Enforcement Point |
 | --- | --- | --- |
-| **Nghiệp vụ** | `user-42` có được thực hiện `report:export` với `report-99` thuộc `tenant-a` không? | Backend, authorization middleware/service hoặc PDP ứng dụng |
-| **Hạ tầng** | Role `report-reader` có được đọc object `tenants/tenant-a/exports/report-99.csv` không? | Cloud IAM và resource policy của dịch vụ lưu trữ |
+| **Business** | Is `user-42` permitted to perform `report:export` on `report-99` belonging to `tenant-a`? | Backend, authorization middleware/service, or application PDP |
+| **Infrastructure** | Is role `report-reader` permitted to read object `tenants/tenant-a/exports/report-99.csv`? | Cloud IAM and storage service resource policy |
 
-Policy nghiệp vụ xét danh tính người dùng, role/membership theo tenant, owner/ACL của báo cáo, trạng thái và điều kiện ngữ cảnh. Policy hạ tầng xét danh tính cloud, API action, ARN hoặc tên resource và các condition keys được provider hỗ trợ.
+Business policies evaluate user identity, tenant role/membership, report owner/ACL, status, and contextual conditions. Infrastructure policies evaluate cloud identity, API action, ARN or resource name, and provider-supported condition keys.
 
 ~~~mermaid
 flowchart TD
-    A["Client gọi API xuất báo cáo"] --> B["Backend xác thực session/token"]
-    B --> C["Kiểm policy nghiệp vụ:<br/>user + action + report + tenant"]
-    C -->|Deny| D["Không xuất báo cáo"]
-    C -->|Allow| E["Backend dùng service identity<br/>gọi Cloud API"]
-    E --> F["IAM + resource policy + guardrails<br/>kiểm principal/action/resource/context"]
-    F -->|Deny| G["Cloud từ chối"]
-    F -->|Allow| H["Chỉ truy cập object trong phạm vi được cấp"]
+    A["Client calls report export API"] --> B["Backend authenticates session/token"]
+    B --> C["Check business policy:<br/>user + action + report + tenant"]
+    C -->|Deny| D["Do not export report"]
+    C -->|Allow| E["Backend uses service identity<br/>to call Cloud API"]
+    E --> F["IAM + resource policy + guardrails<br/>check principal/action/resource/context"]
+    F -->|Deny| G["Cloud denies"]
+    F -->|Allow| H["Access only objects within granted scope"]
 ~~~
 
-Cả hai lớp đều phải hoạt động. Cloud có thể cấp đúng quyền cho backend nhưng không nhìn thấy danh tính người dùng cuối nếu backend dùng chung một service role. Ngược lại, ứng dụng có thể kiểm quyền đúng nhưng IAM role lại sở hữu quá nhiều quyền; một lỗi lập trình hoặc credential bị lộ sẽ gây tác động lớn hơn cần thiết.
+Both layers must operate. The cloud may grant the right permissions to the backend yet remain unaware of end-user identities if the backend uses a shared service role. Conversely, the application might authorize properly while the IAM role holds excessive permissions; a coding bug or leaked credential would then cause greater impact than necessary.
 
-**Nguyên tắc:** Phân quyền nghiệp vụ quyết định *ai được sử dụng dữ liệu nào*; resource policy giới hạn *danh tính cloud nào được thực hiện API nào trên tài nguyên nào*. Hai lớp hỗ trợ nhau theo nguyên tắc đặc quyền tối thiểu.
+**Principle:** Business authorization decides *who may use which data*; resource policy restricts *which cloud identity may perform which API on which resource*. The two layers reinforce each other under the principle of least privilege.
 
-## 2. Cấu trúc và ngữ nghĩa của một resource policy
+## 2. Structure and Semantics of a Resource Policy
 
-Một statement trong nhiều mô hình policy có thể được mô tả như sau:
+A statement in many policy models can be represented as:
 
 ~~~text
 statement = {
-  principal: subject áp dụng,
-  action:    hành động được kiểm soát,
-  resource:  tài nguyên hoặc phạm vi tài nguyên,
+  principal: applicable subject,
+  action:    controlled operation,
+  resource:  target resource or resource scope,
   effect:    Allow / Deny,
-  condition: điều kiện bổ sung (không bắt buộc)
+  condition: additional conditions (optional)
 }
 
 request = (authenticated_principal, action, resource, context)
 ~~~
 
-Trong AWS, một resource-based policy như S3 bucket policy có các trường `Principal`, `Action`, `Resource`, `Effect`, `Condition` và tùy chọn `Sid`. Các provider khác có dạng policy hoặc role binding riêng; không giả định mọi nền tảng dùng JSON theo cú pháp AWS.
+In AWS, a resource-based policy such as an S3 bucket policy has fields `Principal`, `Action`, `Resource`, `Effect`, `Condition`, and optionally `Sid`. Other providers have their own policy or role-binding formats; do not assume every platform uses AWS-style JSON syntax.
 
-| Thành phần | Ví dụ | Ý nghĩa kiểm tra |
+| Component | Example | Verification Meaning |
 | --- | --- | --- |
-| Principal | `arn:aws:iam::111122223333:role/report-reader` | Phải là danh tính cloud đã được xác thực, không lấy từ header tự khai của client |
-| Action | `s3:GetObject` | Chỉ đúng API được phép; không nhầm với `PutObject`, `DeleteObject` hoặc `ListBucket` |
-| Resource | `arn:aws:s3:::company-reports/tenants/tenant-a/*` | Chỉ phạm vi object tương ứng; wildcard có thể rộng hơn mong muốn |
-| Effect | `Allow` hoặc `Deny` | Policy cần một thuật toán kết hợp quyết định rõ ràng |
-| Condition | Nguồn gọi, principal tag, TLS hoặc metadata tương ứng | Chỉ dùng khóa điều kiện thực sự được service và action hỗ trợ |
+| Principal | `arn:aws:iam::111122223333:role/report-reader` | Must be an authenticated cloud identity, not taken from self-asserted client headers |
+| Action | `s3:GetObject` | Only the exact permitted API; do not confuse with `PutObject`, `DeleteObject`, or `ListBucket` |
+| Resource | `arn:aws:s3:::company-reports/tenants/tenant-a/*` | Only the corresponding object scope; wildcards may be broader than desired |
+| Effect | `Allow` or `Deny` | Policy requires an explicit decision-combining algorithm |
+| Condition | Caller source, principal tag, TLS, or relevant metadata | Only use condition keys actually supported by the service and action |
 
-### 2.1. Default deny và explicit deny
+### 2.1. Default Deny and Explicit Deny
 
-Trong mô hình AWS IAM:
+In the AWS IAM model:
 
-- Không có Allow áp dụng thì request bị **implicit deny**.
-- Có **explicit Deny** áp dụng thì request bị từ chối, dù nơi khác có Allow.
-- Có Allow phù hợp vẫn chưa bảo đảm kết quả cuối cùng; cần xét các giới hạn có hiệu lực khác như SCP, permission boundary, session policies, điều kiện và đặc thù của từng kiểu principal/resource.
+- Without an applicable Allow, a request results in **implicit deny**.
+- With an applicable **explicit Deny**, a request is denied even if an Allow exists elsewhere.
+- Having a matching Allow does not guarantee the final outcome; you must consider other effective limits such as SCPs, permission boundaries, session policies, conditions, and specifics of each principal/resource type.
 
-Với cùng account, một số resource-based grants có thể tự cấp quyền cho principal theo quy tắc IAM; với cross-account, thường còn cần quyền phù hợp từ phía account gọi. Các ngoại lệ và cách hợp quyền phụ thuộc loại resource policy và principal, nên không dùng một quy tắc “một Allow là đủ” cho mọi trường hợp.
+Within the same account, some resource-based grants can directly authorize principals according to IAM rules; cross-account access usually also requires matching permissions from the caller's account. Exceptions and permission-merging rules depend on the resource policy type and principal, so do not rely on a "one Allow is enough" rule for every case.
 
-Đừng nhầm **“không có Deny”** với **“được phép”**. Một hệ thống mặc định từ chối phải chứng minh có đường cấp quyền hợp lệ cho request cụ thể.
+Do not confuse **"no Deny"** with **"allowed"**. A default-deny system must demonstrate a valid grant path for the specific request.
 
-### 2.2. Đúng action, đúng ARN
+### 2.2. Right Action, Right ARN
 
-Với Amazon S3, các phạm vi phổ biến khác nhau:
+In Amazon S3, common scopes differ:
 
 ~~~text
 Bucket ARN:
@@ -85,18 +85,18 @@ Prefix object ARN:
 arn:aws:s3:::example-company-reports/tenants/tenant-a/*
 ~~~
 
-| Thao tác | Action thường tương ứng | Resource ARN |
+| Operation | Typical Corresponding Action | Resource ARN |
 | --- | --- | --- |
-| Tải object đã biết key | `s3:GetObject` | Object ARN |
-| Liệt kê object | `s3:ListBucket` | Bucket ARN; có thể giới hạn `s3:prefix` |
-| Ghi object | `s3:PutObject` | Object ARN |
-| Xóa object | `s3:DeleteObject` | Object ARN |
+| Download object with known key | `s3:GetObject` | Object ARN |
+| List objects | `s3:ListBucket` | Bucket ARN; can restrict with `s3:prefix` |
+| Write object | `s3:PutObject` | Object ARN |
+| Delete object | `s3:DeleteObject` | Object ARN |
 
-Một role chỉ cần tải object không tự động cần `s3:ListBucket`. Khi giới hạn bằng prefix, phải hiểu phạm vi thao tác thực sự; pattern trên object key không có nghĩa dịch vụ cloud đã biết quan hệ chủ sở hữu của báo cáo trong database ứng dụng.
+A role that only needs to download objects does not automatically need `s3:ListBucket`. When restricting by prefix, you must understand the actual operation scope; a pattern on an object key does not mean the cloud service knows report ownership relationships in the application database.
 
-## 3. Ví dụ bucket policy giới hạn vai trò và đường dẫn
+## 3. Example Bucket Policy Restricting Role and Path
 
-Giả sử `example-company-reports` là bucket chứa dữ liệu nhiều tenant:
+Suppose `example-company-reports` is a bucket containing multi-tenant data:
 
 ~~~text
 example-company-reports/
@@ -105,7 +105,7 @@ example-company-reports/
   tenants/tenant-b/exports/report-25.csv
 ~~~
 
-Chỉ role `tenant-a-report-reader` thuộc account `111122223333` cần đọc object xuất báo cáo tenant A. Bucket policy minh họa:
+Only the role `tenant-a-report-reader` in account `111122223333` needs to read tenant A's exported report objects. Illustrative bucket policy:
 
 ~~~json
 {
@@ -124,32 +124,32 @@ Chỉ role `tenant-a-report-reader` thuộc account `111122223333` cần đọc 
 }
 ~~~
 
-Đây là dữ liệu ví dụ, cần thay account, role, bucket và scope bằng giá trị của môi trường thật. Nó **không** tạo một cấu hình bảo mật hoàn chỉnh; cần xét bucket ownership, Block Public Access, những IAM policies khác, KMS key policy nếu dữ liệu mã hóa bằng SSE-KMS, và các điều kiện hạ tầng áp dụng.
+These are example values; replace account, role, bucket, and scope with values from the real environment. It does **not** form a complete security configuration; you must review bucket ownership, Block Public Access, other IAM policies, KMS key policy if data is encrypted with SSE-KMS, and applicable infrastructure conditions.
 
-Giải thích:
+Explanation:
 
-1. `Principal` được cố định ở role tin cậy. Client không được tự khẳng định “tôi là role này” bằng body/header.
-2. `Action` là `s3:GetObject`, không bao gồm ghi, xóa hoặc liệt kê bucket.
-3. `Resource` chỉ khớp object bên dưới `tenants/tenant-a/exports/`. Role không nhận quyền từ statement này để đọc `tenant-b`.
-4. Không có `Condition` bổ sung; nếu cần chỉ truy cập từ tổ chức, endpoint hoặc nguồn gọi cụ thể, phải chọn condition key đúng với S3 và loại request.
+1. `Principal` is pinned to the trusted role. Clients cannot self-assert "I am this role" via body/header.
+2. `Action` is `s3:GetObject`, excluding write, delete, or bucket listing.
+3. `Resource` only matches objects beneath `tenants/tenant-a/exports/`. The role receives no permission from this statement to read `tenant-b`.
+4. No extra `Condition` is present; if access should be restricted to a specific organization, endpoint, or caller source, you must choose condition keys valid for S3 and that request type.
 
-**Lưu ý:** Bucket policy là một phần của IAM evaluation, không phải một cơ chế “deny mọi nơi khác” chỉ vì statement Allow có phạm vi hẹp. Nếu role có quyền rộng được cấp bằng chính sách khác và không có Deny/guardrail phù hợp, cần xem kết quả hợp quyền thực tế. Vì vậy cần review **toàn bộ effective permissions**, không chỉ statement mới.
+**Note:** A bucket policy is one input to IAM evaluation, not a "deny everywhere else" mechanism just because an Allow statement has a narrow scope. If the role holds broad permissions granted by another policy without an appropriate Deny/guardrail, you must examine the actual combined result. Therefore, review **full effective permissions**, not just the new statement.
 
-### 3.1. Đặt phạm vi tenant tại nhiều lớp
+### 3.1. Scoping Tenants Across Multiple Layers
 
-Prefix `tenants/tenant-a/` giúp giảm phạm vi credential, nhưng ứng dụng vẫn phải kiểm:
+The prefix `tenants/tenant-a/` narrows credential scope, but the application must still check:
 
-- Principal ứng dụng đã được xác thực bằng token/session đáng tin.
-- User có membership còn hiệu lực trong `tenant-a`.
-- Báo cáo `report-99` thực sự thuộc `tenant-a` và action `report:export` được cho phép.
-- Object key lấy từ bản ghi báo cáo đã được kiểm quyền, không ghép trực tiếp từ đường dẫn hoặc query tùy ý của client.
-- Việc đọc/tải bản xuất đáp ứng điều kiện ABAC như trạng thái báo cáo, mức bảo mật, phê duyệt hoặc yêu cầu MFA.
+- The application principal has been authenticated via a trusted token/session.
+- The user has active membership in `tenant-a`.
+- Report `report-99` actually belongs to `tenant-a` and action `report:export` is allowed.
+- The object key is retrieved from the authorized report record, not concatenated directly from arbitrary client paths or query strings.
+- Reading/downloading the export meets ABAC conditions such as report status, classification level, approval, or MFA requirement.
 
-Một ứng dụng dùng **chung role cloud cho nhiều tenant** phải thực thi các điều kiện này ở server, bởi cloud chủ yếu thấy role của backend. Nếu cần cách ly mạnh hơn, cân nhắc account, bucket, role, credential hoặc encryption key riêng theo tenant; đánh đổi với chi phí vận hành và quản trị chính sách.
+An application using a **shared cloud role across multiple tenants** must enforce these checks on the server, since the cloud primarily sees the backend's role. If stronger isolation is required, consider separate accounts, buckets, roles, credentials, or encryption keys per tenant, trading off operational and policy-management overhead.
 
-## 4. Explicit deny và điều kiện ngữ cảnh
+## 4. Explicit Deny and Contextual Conditions
 
-Một resource policy có thể thêm statement Deny để bảo vệ trước một loại yêu cầu. Ví dụ minh họa dưới đây từ chối truy cập S3 bằng kết nối không an toàn đối với principal không phải AWS service:
+A resource policy can add a Deny statement to protect against a class of requests. The illustrative example below denies S3 access over insecure transport for principals that are not AWS services:
 
 ~~~json
 {
@@ -170,35 +170,35 @@ Một resource policy có thể thêm statement Deny để bảo vệ trước m
 }
 ~~~
 
-Trong statement này, cả hai giá trị Bool phải khớp. Ngoại lệ service principal giúp tránh vô tình chặn một số yêu cầu nội bộ có ngữ cảnh mạng khác với client thông thường. Cần đánh giá lại với đúng dịch vụ, principal và luồng tích hợp thực tế trước khi áp dụng.
+In this statement, both Bool values must match. The service principal exception avoids accidentally blocking certain internal requests whose network context differs from ordinary clients. Re-evaluate against the actual services, principals, and integration flows before applying.
 
-Condition chỉ đáng tin khi thuộc tính được **hệ thống xác minh hoặc nhà cung cấp cloud xác định**. Một header `X-Tenant-Id` do client tự nhập không thể thay thế membership, trừ khi có cơ chế chuyển giao và xác minh thuộc tính đáng tin.
+Conditions are trustworthy only when attributes are **verified by the system or determined by the cloud provider**. A self-entered `X-Tenant-Id` client header cannot replace membership unless there is a trusted mechanism to pass and verify attributes.
 
-Ngoài TLS, tùy dịch vụ có thể dùng điều kiện về tổ chức/account, source VPC endpoint, principal tags, resource tags, source ARN hoặc những thuộc tính riêng của API. Không phải condition key nào cũng xuất hiện ở mọi loại request. Các toán tử wildcard, phủ định và `IfExists` có thể tạo ra kết quả bất ngờ khi key vắng mặt: cần kiểm thử cả trường hợp thiếu thuộc tính.
+Beyond TLS, depending on the service, conditions may target organization/account, source VPC endpoint, principal tags, resource tags, source ARN, or API-specific attributes. Not every condition key is present on every request type. Wildcard, negation, and `IfExists` operators can produce unexpected results when a key is absent: test missing-attribute cases as well.
 
-**Explicit Deny phải được review kỹ** vì có thể chặn cả hoạt động bảo trì, sao lưu và khôi phục nếu phạm vi hoặc điều kiện sai.
+**Explicit Denies must be reviewed carefully** because they can block maintenance, backup, and recovery operations if the scope or conditions are wrong.
 
-## 5. Cross-account và role trust policy
+## 5. Cross-Account Access and Role Trust Policies
 
-Truy cập chéo account là trường hợp điển hình của resource policy. Ví dụ đội phân tích ở account B phải truy cập một hàng đợi hoặc object thuộc account A.
+Cross-account access is a classic use case for resource policies. For example, an analytics team in account B must access a queue or object owned by account A.
 
-Các yếu tố cần xác minh:
+Factors to verify:
 
-1. **Principal thật:** Role/user ở account B đã được xác thực; ARN trong statement không thể bị client tự nhận.
-2. **Phía resource tin principal đó:** Resource policy ở account A quy định đúng chủ thể, action, ARN và điều kiện.
-3. **Quyền phía caller:** Với nhiều mô hình cross-account AWS, principal ở account B cũng cần các quyền IAM thích hợp. Các quy tắc phụ thuộc loại principal và resource-based policy.
-4. **Các guardrail:** SCP, permission boundary, session policy, explicit Deny, policy tổ chức và điều kiện khác có thể hạn chế hành động.
-5. **Tài nguyên phụ thuộc:** Ví dụ S3 object dùng SSE-KMS có thể cần cả `kms:Decrypt` theo IAM và KMS key policy. Được phép `GetObject` không mặc nhiên được phép giải mã.
+1. **True principal:** The role/user in account B is authenticated; the ARN in the statement cannot be spoofed by a client.
+2. **Resource side trusts that principal:** The resource policy in account A specifies the exact subject, action, ARN, and conditions.
+3. **Caller-side permissions:** In many AWS cross-account models, the principal in account B also needs appropriate IAM permissions. Rules depend on principal type and resource-based policy.
+4. **Guardrails:** SCPs, permission boundaries, session policies, explicit Denies, organizational policies, and other conditions may restrict the action.
+5. **Dependent resources:** For example, an S3 object using SSE-KMS may require `kms:Decrypt` in both IAM and the KMS key policy. Being allowed `GetObject` does not imply permission to decrypt.
 
-Một **IAM role trust policy** là một dạng resource-based policy gắn với role, quy định principal nào được gọi `sts:AssumeRole` đối với role đó. Trust vào bên gọi để assume role là khác với quyền role được thực hiện sau khi assume. Identity policies và các giới hạn quyền khác vẫn tham gia vào quyết định tương ứng.
+An **IAM role trust policy** is a form of resource-based policy attached to a role that specifies which principals can call `sts:AssumeRole` on that role. Trusting a caller to assume the role is distinct from the permissions the role can exercise once assumed. Identity policies and other permission limits still participate in the corresponding decision.
 
-Nếu bên thứ ba được assume role, cần xét bảo vệ **confused deputy** bằng external ID hoặc cơ chế ràng buộc được mô hình tích hợp yêu cầu. External ID không nên được xem là một password; vai trò của nó là gắn lời gọi assume role với quan hệ ủy quyền mong đợi.
+If a third party is allowed to assume a role, evaluate **confused deputy** protection using an external ID or binding mechanism required by the integration model. An external ID should not be treated as a password; its role is to bind the assume-role call to the expected authorization relationship.
 
-### 5.1. Confused deputy ở dịch vụ cloud
+### 5.1. Confused Deputy in Cloud Services
 
-Confused deputy xảy ra khi một dịch vụ có quyền hợp lệ bị bên khác lợi dụng để hành động trên tài nguyên mà bên kia không trực tiếp được phép.
+A confused deputy occurs when a service with legitimate permissions is abused by another party to act on resources that the other party is not directly authorized to access.
 
-Giả sử queue `report-events` chỉ nên nhận message từ đúng SNS topic `approved-report-events`. Chỉ đặt service principal `sns.amazonaws.com` trong SQS resource policy có thể quá rộng. Có thể ràng buộc cả topic nguồn và account:
+Suppose the `report-events` queue should only receive messages from the specific SNS topic `approved-report-events`. Putting only the service principal `sns.amazonaws.com` in the SQS resource policy may be overly broad. You can bind both the source topic and account:
 
 ~~~json
 {
@@ -223,21 +223,21 @@ Giả sử queue `report-events` chỉ nên nhận message từ đúng SNS topic
 }
 ~~~
 
-`aws:SourceArn` và `aws:SourceAccount` là ví dụ các điều kiện nguồn trong request service-to-service. Khả năng hỗ trợ chính xác tùy cặp dịch vụ và cách request được tạo; khi triển khai cần kiểm tra tài liệu provider và kiểm thử cấu hình subscription. Policy này chỉ mô tả quyền gửi message vào queue; consumer còn phải validate schema và tenant của message ở tầng ứng dụng.
+`aws:SourceArn` and `aws:SourceAccount` are examples of source conditions in service-to-service requests. Exact support depends on the service pair and how the request is generated; during implementation, check provider documentation and test the subscription configuration. This policy only describes permission to send messages into the queue; the consumer must still validate message schema and tenant at the application layer.
 
-## 6. Kết hợp resource policy với RBAC, ABAC và object-level authorization
+## 6. Combining Resource Policies with RBAC, ABAC, and Object-Level Authorization
 
-| Mô hình | Câu hỏi | Ví dụ |
+| Model | Question | Example |
 | --- | --- | --- |
-| **RBAC** | Role có quyền thao tác nào? | Role `report-reader` được `s3:GetObject` ở phạm vi định nghĩa; user có role `analyst` được `report:read` |
-| **ABAC** | Thuộc tính subject/resource/context có đạt điều kiện? | Principal và object có tag tenant khớp; báo cáo được duyệt; người dùng đã MFA |
-| **Object-level authorization** | User có quyền trên bản ghi cụ thể không? | User đọc `report-99` nhưng không được đọc `report-100` dù cùng tenant |
-| **Tenant authorization** | Principal có thuộc tenant chứa tài nguyên không? | Admin tenant A không được xuất báo cáo tenant B |
-| **Resource policy hạ tầng** | Service/cloud principal có quyền tới tài nguyên cloud không? | Role chỉ đọc object thuộc prefix tenant A |
+| **RBAC** | Which operations does the role permit? | Role `report-reader` gets `s3:GetObject` in defined scope; user with role `analyst` gets `report:read` |
+| **ABAC** | Do subject/resource/context attributes satisfy conditions? | Principal and object share matching tenant tag; report is approved; user completed MFA |
+| **Object-level authorization** | Does the user have permission on the specific record? | User reads `report-99` but may not read `report-100` despite same tenant |
+| **Tenant authorization** | Does the principal belong to the tenant owning the resource? | Tenant A admin cannot export tenant B reports |
+| **Infrastructure resource policy** | Does the service/cloud principal have access to the cloud resource? | Role only reads objects under tenant A's prefix |
 
-### 6.1. ABAC bằng tags cần kiểm nguồn và quyền sửa
+### 6.1. Tag-Based ABAC Requires Checking Tag Sources and Edit Permissions
 
-Một thiết kế ABAC có thể diễn đạt ý tưởng:
+An ABAC design might express the idea:
 
 ~~~text
 allow read
@@ -246,13 +246,13 @@ allow read
    and resource.classification == "internal"
 ~~~
 
-Nếu actor có thể tự sửa `principal.tenant` hoặc tag `resource.team`, policy có thể bị vượt qua. Phải kiểm ai được sửa tag và tag đến từ hệ thống nào; các hành động gắn tag, xóa tag, thay đổi phân loại bảo mật cũng cần policy riêng.
+If an actor can modify its own `principal.tenant` or the `resource.team` tag, the policy can be bypassed. You must control who can modify tags and which system supplies them; tagging, untagging, and changing security classifications also require separate policies.
 
-Dịch vụ cloud khác nhau hỗ trợ condition keys khác nhau, ngay cả trong cùng provider. Không giả định tất cả action hỗ trợ điều kiện object tag hoặc chủ thể của request. Nếu tag thiếu hoặc không đồng bộ, phải có chính sách xử lý bảo thủ phù hợp: không tự suy quyền vì điều kiện không đánh giá được.
+Different cloud services support different condition keys, even within the same provider. Do not assume every action supports object tag conditions or request subject conditions. If tags are missing or out of sync, apply a suitably conservative fallback policy: never infer permission when conditions cannot be evaluated.
 
-### 6.2. Policy ở hạ tầng không thay thế server-side checks
+### 6.2. Infrastructure Policies Do Not Replace Server-Side Checks
 
-Một API nhiều tenant có thể dùng một role cloud `report-exporter` chung:
+A multi-tenant API may use a shared cloud role `report-exporter`:
 
 ~~~text
 user-42 (tenant-a) --> Backend --\
@@ -260,138 +260,138 @@ user-42 (tenant-a) --> Backend --\
 user-99 (tenant-b) --> Backend --/
 ~~~
 
-Cloud IAM chỉ nhìn thấy `report-exporter` khi role thực hiện API call, nên nếu role này có quyền đọc cả tenant A và tenant B, backend phải kiểm quyền người dùng trước khi chọn object key. Hành động nghiệp vụ `report:export` cũng không đồng nghĩa với `s3:GetObject`; chúng thuộc hai lớp permission và có phạm vi khác nhau.
+Cloud IAM only sees `report-exporter` when the role makes API calls, so if this role can read both tenant A and tenant B, the backend must verify user permissions before selecting an object key. The business action `report:export` is also not synonymous with `s3:GetObject`; they belong to two different permission layers and scopes.
 
-Khi có điều kiện nghiệp vụ như “chỉ chủ sở hữu được xuất”, “báo cáo chưa bị khóa”, hoặc “admin của tenant A không có quyền ở tenant B”, tầng ứng dụng phải tải thông tin đã được kiểm chứng và đánh giá trước khi gọi cloud. Không sử dụng claim chưa xác minh, ID tenant từ client, role trong header hay giá trị UI ẩn/hiện làm chứng cứ cấp quyền.
+When business conditions apply such as "only the owner can export", "report is not locked", or "tenant A admin has no access in tenant B", the application layer must load verified data and evaluate before calling the cloud. Never use unverified claims, client-provided tenant IDs, header roles, or UI show/hide flags as authorization evidence.
 
-## 7. Resource policy giữa AWS, Google Cloud, Azure và Kubernetes
+## 7. Resource Policies Across AWS, Google Cloud, Azure, and Kubernetes
 
-Khái niệm resource-scoped access có cách triển khai khác nhau:
+The concept of resource-scoped access is implemented differently across platforms:
 
-| Nền tảng | Cơ chế liên quan | Cảnh báo khi thiết kế |
+| Platform | Relevant Mechanisms | Design Cautions |
 | --- | --- | --- |
-| **AWS** | Bucket/queue/topic/key policy, IAM role trust policy; các IAM policy và guardrails khác | Nhiều resource-based policy có `Principal`; cần xét đủ IAM evaluation và điều kiện service |
-| **Google Cloud** | IAM allow policy gắn tại resource và ancestor, role bindings, IAM Conditions; cơ chế deny theo phạm vi hỗ trợ | Quyền có thể kế thừa từ organization, folder, project; không mặc định có semantics giống JSON AWS |
-| **Microsoft Azure** | Azure RBAC role assignment theo management group/subscription/resource group/resource, cộng các access policies hoặc ACL tùy dịch vụ | Scope của role assignment và data-plane permissions cần được xem xét riêng; không mặc định mỗi resource có policy dạng AWS |
-| **Kubernetes** | Role/ClusterRole và RoleBinding/ClusterRoleBinding, admission control | Phạm vi namespace/cluster, service account và verbs có semantics riêng; không tương đương trực tiếp S3 bucket policy |
+| **AWS** | Bucket/queue/topic/key policies, IAM role trust policies; other IAM policies and guardrails | Many resource-based policies have `Principal`; must evaluate full IAM rules and service conditions |
+| **Google Cloud** | IAM allow policies attached at resources and ancestors, role bindings, IAM Conditions; deny mechanisms per supported scope | Permissions can inherit from organization, folder, project; do not assume AWS-style JSON semantics |
+| **Microsoft Azure** | Azure RBAC role assignments across management group/subscription/resource group/resource, plus service-specific access policies or ACLs | Scope of role assignments and data-plane permissions must be examined separately; do not assume every resource has an AWS-style policy |
+| **Kubernetes** | Role/ClusterRole and RoleBinding/ClusterRoleBinding, admission control | Namespace/cluster scope, service accounts, and verbs have distinct semantics; not a direct equivalent of S3 bucket policies |
 
-Vì vậy khi review một thiết kế, phải ghi rõ **provider, loại tài nguyên, scope, principal, action và thuật toán đánh giá quyền**, cùng phạm vi kế thừa policy. Một role assignment ở project hoặc resource group có thể cấp quyền trên nhiều tài nguyên con hơn người viết dự kiến.
+Therefore, when reviewing a design, explicitly document the **provider, resource type, scope, principal, action, and permission evaluation algorithm**, along with policy inheritance scope. A role assignment at a project or resource group can grant permissions across more child resources than the author anticipated.
 
-## 8. Đường truy cập trực tiếp và tài nguyên phụ thuộc
+## 8. Direct Access Paths and Dependent Resources
 
-### 8.1. Pre-signed URL / signed URL
+### 8.1. Pre-Signed URL / Signed URL
 
-Ứng dụng có thể phát URL có chữ ký để client tải object trực tiếp, giảm tải qua backend. URL là một **bearer capability** trong phạm vi method/object/thời hạn cho phép: ai có URL cũng có thể dùng trong phạm vi đó.
+An application may issue a signed URL so clients download objects directly, offloading traffic from the backend. The URL is a **bearer capability** within the permitted method/object/lifetime scope: anyone possessing the URL can use it within that scope.
 
-Rủi ro:
+Risks:
 
-- URL còn hiệu lực sau khi user mất membership, trong khi hệ thống mong thu hồi quyền ngay.
-- URL được ghi vào log, referrer, analytics hoặc chuyển cho bên khác.
-- Backend ký nhầm key của tenant khác vì tin đầu vào client.
-- TTL quá dài hoặc người ký có phạm vi quyền rộng.
+- The URL remains valid after the user loses membership, while the system expects immediate revocation.
+- The URL gets recorded in logs, referrers, analytics, or forwarded to another party.
+- The backend accidentally signs another tenant's key due to trusting client input.
+- The TTL is too long or the signer has overly broad permission scope.
 
-Giải pháp: chỉ cấp signed URL sau khi kiểm quyền nghiệp vụ; dùng method, object và TTL tối thiểu; bảo vệ URL như credential; thiết kế cách vô hiệu hóa/đổi đường truy cập nếu cần chặn khẩn cấp. Với dữ liệu cần kiểm quyền liên tục, dùng proxy hoặc lớp phân phối có kiểm tra lại thay vì cấp URL sử dụng lâu.
+Mitigation: issue signed URLs only after business authorization checks; use minimal method, object, and TTL; protect URLs like credentials; design a way to invalidate/rotate access paths if emergency blocking is required. For data requiring continuous authorization checks, use a proxy or distribution layer that re-evaluates rather than issuing long-lived URLs.
 
-### 8.2. CDN, KMS, queue và job nền
+### 8.2. CDN, KMS, Queues, and Background Jobs
 
-- **CDN:** Bucket private nhưng đường phân phối CDN public vẫn có thể lộ dữ liệu. Cần kiểm quyền viewer bằng phương án phù hợp với CDN, cache key và purge.
-- **KMS:** Quyền đọc object được mã hóa không tự đủ nếu chưa có quyền dùng khóa phù hợp. Policy KMS và mã hóa theo tenant phải được đánh giá độc lập.
-- **Queue/event:** Được phép gửi event không đồng nghĩa payload `tenantId` là thông tin đáng tin. Consumer phải xác minh nguồn/schema và kiểm tra ranh giới tenant trước side effect.
-- **Export/job nền:** Nếu job chạy sau nhiều phút, quyền user có thể đã thay đổi. Cần quy định kiểm quyền lúc tạo job, lúc thực thi và lúc phát kết quả theo yêu cầu thu hồi cụ thể.
+- **CDN:** A private bucket can still leak data through a public CDN distribution path. Viewer authorization must be enforced appropriately with CDN cache keys and purging.
+- **KMS:** Permission to read an encrypted object is insufficient without permission to use the corresponding key. KMS policies and per-tenant encryption must be evaluated independently.
+- **Queue/event:** Permission to publish an event does not mean a `tenantId` payload field is trustworthy. Consumers must verify source/schema and check tenant boundaries before side effects.
+- **Export/background jobs:** If a job executes minutes later, user permissions may have changed. Define whether authorization is checked at job creation, execution, and result delivery based on specific revocation requirements.
 
-## 9. Anti-pattern thường gặp
+## 9. Common Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `Principal: "*"` và Allow rộng | Public hoặc cross-account access ngoài dự kiến | Chỉ principal tin cậy, thêm guardrail/condition thích hợp |
-| `Action: "*"` hay `s3:*` chỉ để đọc object | Credential có thể ghi, xóa hoặc quản lý tài nguyên | Chỉ cấp action tối thiểu |
-| `Resource: "*"` cho service role đa tenant | Một lỗi ứng dụng gây truy cập toàn môi trường | Scope theo bucket/prefix/account/tenant |
-| Chỉ xét statement Allow, bỏ IAM/SCP/KMS | Đánh giá sai effective permissions | Kiểm đầy đủ các policy/guardrail liên quan |
-| Chỉ dùng service principal mà không giới hạn source | Confused deputy | Ràng buộc source ARN/account khi service hỗ trợ |
-| Tin `X-Tenant-Id` hoặc object key từ client | Truy cập chéo tenant / BOLA | Xác thực user, membership và mapping tài nguyên trên server |
-| Để client tự sửa tags dùng trong ABAC | Giả mạo thuộc tính để tự cấp quyền | Quản lý quyền sửa tags, nguồn dữ liệu và version |
-| Dùng wildcard prefix rồi thêm feature mới | Quyền tự mở rộng ngoài ý định | Review action/resource diff mỗi lần thay đổi |
-| IAM policy đúng nhưng signed URL kéo dài | Không thu hồi truy cập như yêu cầu | TTL giới hạn và cơ chế chặn truy cập khẩn cấp |
-| Policy lỗi hoặc không nạp được thì Allow | Fail open, lộ dữ liệu | Từ chối hoặc trả lỗi tạm thời; không tạo side effect |
+| `Principal: "*"` with broad Allow | Unexpected public or cross-account access | Allow only trusted principals, add appropriate guardrails/conditions |
+| `Action: "*"` or `s3:*` just to read objects | Credential can write, delete, or manage resources | Grant only minimal actions |
+| `Resource: "*"` for a multi-tenant service role | One app bug exposes the entire environment | Scope by bucket/prefix/account/tenant |
+| Checking only Allow statement, ignoring IAM/SCP/KMS | Misjudged effective permissions | Inspect all relevant policies/guardrails |
+| Specifying only service principal without source restriction | Confused deputy | Constrain source ARN/account when supported by service |
+| Trusting `X-Tenant-Id` or object key from client | Cross-tenant access / BOLA | Verify user, membership, and resource mapping on server |
+| Letting clients edit tags used in ABAC | Attribute spoofing to self-grant permissions | Control tag edit permissions, data source, and versions |
+| Wildcard prefixes followed by new features | Unintended privilege expansion | Review action/resource diffs on every change |
+| Proper IAM policy but long-lived signed URLs | Cannot revoke access as required | Bounded TTL and emergency access-blocking mechanism |
+| Failing Allow when policy errors or fails to load | Fail open, data leak | Deny or return transient error; produce no side effects |
 
-## 10. Quy trình triển khai và kiểm thử
+## 10. Implementation and Testing Workflow
 
-### 10.1. Thiết kế least privilege
+### 10.1. Designing Least Privilege
 
-1. **Xác định tài nguyên:** bucket, object prefix, queue, key, topic, secret, role và những tài nguyên phụ thuộc.
-2. **Xác định danh tính:** service identity, role, cross-account principal, managed service; kiểm đường xác thực và ai có thể assume role.
-3. **Liệt kê action:** chỉ thao tác cần thiết; tách đọc, ghi, xóa, liệt kê, publish và admin.
-4. **Giới hạn phạm vi:** gắn resource và scope thực tế, môi trường dev/staging/prod, tenant, source account và điều kiện ABAC.
-5. **Đánh giá các chính sách khác:** role identity policy, resource policy, permissions boundary, SCP, session policy, KMS/secret policy, explicit deny.
-6. **Review theo code:** dùng Infrastructure as Code, giới hạn người sửa policy, review wildcard, ARN/account, source condition và cách rollback.
-7. **Thử trong môi trường an toàn:** request hợp lệ và các trường hợp bị từ chối, cross-account/tenant, public access và lỗi tài nguyên phụ thuộc.
-8. **Giám sát sau triển khai:** lưu audit của thay đổi policy, truy cập nhạy cảm và các denial bất thường.
+1. **Identify resources:** buckets, object prefixes, queues, keys, topics, secrets, roles, and dependent resources.
+2. **Identify identities:** service identities, roles, cross-account principals, managed services; verify authentication paths and who can assume roles.
+3. **Enumerate actions:** only needed operations; separate read, write, delete, list, publish, and admin.
+4. **Restrict scope:** bind realistic resources and scopes, dev/staging/prod environments, tenants, source accounts, and ABAC conditions.
+5. **Evaluate other policies:** role identity policies, resource policies, permissions boundaries, SCPs, session policies, KMS/secret policies, explicit denies.
+6. **Code review:** use Infrastructure as Code, restrict who can edit policies, review wildcards, ARNs/accounts, source conditions, and rollback paths.
+7. **Test in a safe environment:** valid requests and denied cases, cross-account/tenant, public access, and dependent resource failures.
+8. **Post-deployment monitoring:** retain audits of policy changes, sensitive accesses, and anomalous denials.
 
-### 10.2. Ma trận kiểm thử
+### 10.2. Testing Matrix
 
-Với bucket policy cấp `s3:GetObject` cho role `tenant-a-report-reader` dưới prefix `tenant-a/exports/`:
+Given a bucket policy granting `s3:GetObject` to role `tenant-a-report-reader` under prefix `tenant-a/exports/`:
 
-| Request | Kết quả mong đợi |
+| Request | Expected Result |
 | --- | --- |
-| Role được cấp gọi `GetObject` tới object tenant A | Statement cấp Allow; kết quả cuối phụ thuộc các policy/guardrail còn lại |
-| Role không có grant tương ứng đọc cùng object | Deny nếu không có quyền từ nguồn khác |
-| Role được cấp gọi `DeleteObject` | Statement không cấp Delete; từ chối nếu không có grant khác |
-| Role được cấp đọc object tenant B | Statement không áp dụng; không tự suy ra quyền |
-| Principal anonymous đọc object | Không có grant anonymous từ policy này |
-| User tenant A yêu cầu báo cáo tenant B qua cùng backend role | **Ứng dụng phải Deny**, dù cloud role vẫn đủ quyền đối với object khác |
-| Resource cần giải mã KMS, role không có quyền | Cloud từ chối thao tác cần giải mã |
-| Có explicit Deny phù hợp | Deny dù có Allow |
-| Source service/account không đúng điều kiện | Không được phép từ statement có ràng buộc nguồn |
-| Token người dùng hết hạn, service role vẫn hợp lệ | Backend phải từ chối trước khi gọi cloud |
-| Signed URL còn hạn nhưng quyền user bị thu hồi | Hành vi phải phù hợp chính sách thu hồi đã thiết kế; thường cần TTL ngắn hoặc cơ chế vô hiệu hóa |
-| Policy store/PDP ứng dụng lỗi | Không mặc định Allow hoặc xuất dữ liệu |
+| Granted role calls `GetObject` on tenant A object | Statement grants Allow; final outcome depends on remaining policies/guardrails |
+| Role without matching grant reads same object | Deny unless granted from another source |
+| Granted role calls `DeleteObject` | Statement does not grant Delete; denied unless granted elsewhere |
+| Granted role reads tenant B object | Statement does not apply; no implicit permission |
+| Anonymous principal reads object | No anonymous grant from this policy |
+| Tenant A user requests tenant B report via same backend role | **Application must Deny**, even if cloud role has access to other objects |
+| Resource requires KMS decrypt, role lacks key permission | Cloud denies the operation requiring decryption |
+| Applicable explicit Deny exists | Deny despite Allow |
+| Source service/account fails condition | Not permitted by the source-constrained statement |
+| User token expired while service role remains valid | Backend must deny before calling cloud |
+| Signed URL still valid but user permission revoked | Behavior must match designed revocation policy; typically requires short TTL or invalidation mechanism |
+| Application policy store/PDP fails | Do not default Allow or export data |
 
-Bài test IAM có thể dùng simulator hoặc trình đánh giá policy của provider khi phù hợp. Tuy nhiên, **mô phỏng IAM không thay thế integration test** từ API ứng dụng qua PEP, xuống service role và tới resource thật trong môi trường thử nghiệm. Phải kiểm cả endpoint list, download, export, background job và các đường truy cập trực tiếp.
+IAM tests can use provider simulators or policy evaluators when appropriate. However, **IAM simulation does not replace integration testing** from the application API through the PEP, down to the service role, and against real resources in a test environment. Test list, download, export, background job endpoints, and direct access paths.
 
-### 10.3. Audit và vận hành
+### 10.3. Auditing and Operations
 
-Lưu dấu vết tối thiểu: ai thay policy, phiên bản, ARN/scope, principal, action, thời điểm, request ID và kết quả. Kết nối được luồng **user request → authorization decision → service identity → cloud API request** để điều tra truy cập trái phép.
+Retain minimum trace records: who changed the policy, version, ARN/scope, principal, action, timestamp, request ID, and outcome. Connect the chain **user request → authorization decision → service identity → cloud API request** to investigate unauthorized access.
 
-Trên AWS, CloudTrail có management events và có thể cấu hình **data events** cho thao tác trên object S3; công cụ phân tích quyền như IAM Access Analyzer giúp tìm một số phạm vi chia sẻ ngoài dự kiến. Google Cloud Audit Logs và Azure Activity/diagnostic logs có cơ chế riêng. Không giả định tất cả data access đã bật log mặc định; cần cấu hình phạm vi, retention, bảo vệ log và chi phí.
+On AWS, CloudTrail records management events and can be configured for **data events** on S3 object operations; permission analysis tools like IAM Access Analyzer help find unintended sharing scopes. Google Cloud Audit Logs and Azure Activity/diagnostic logs have their own mechanisms. Do not assume all data accesses are logged by default; configure scope, retention, log protection, and cost.
 
-Không ghi credential, secret hoặc signed URL vào log. Dùng correlation ID và metadata an toàn để liên kết quyết định mà không làm lộ quyền truy cập.
+Do not log credentials, secrets, or signed URLs. Use correlation IDs and safe metadata to link decisions without exposing access capabilities.
 
-## 11. Bài tập: một bucket cho hai tenant
+## 11. Exercise: One Bucket for Two Tenants
 
-Ứng dụng có:
+An application has:
 
 ~~~text
 s3://company-reports/tenants/tenant-a/exports/r99.csv
 s3://company-reports/tenants/tenant-b/exports/r25.csv
 ~~~
 
-Backend dùng role `report-exporter` có `s3:GetObject` trên `arn:aws:s3:::company-reports/tenants/*`. Người dùng `user-42` chỉ thuộc tenant A. Endpoint `GET /tenants/{tenantId}/reports/{reportId}/download` nhận `tenantId` từ URL, tra trực tiếp object key bằng cách ghép chuỗi và tải dữ liệu bằng role cloud.
+The backend uses role `report-exporter` with `s3:GetObject` on `arn:aws:s3:::company-reports/tenants/*`. User `user-42` belongs only to tenant A. Endpoint `GET /tenants/{tenantId}/reports/{reportId}/download` takes `tenantId` from the URL, constructs the object key directly by string concatenation, and downloads the data using the cloud role.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Bucket policy có đủ để bảo vệ dữ liệu tenant A và B không? Vì sao?
-2. Nếu attacker đổi `tenantId` thành `tenant-b` và đoán report ID, hậu quả có thể là gì?
-3. Hãy đề xuất kiểm tra đúng ở backend và cách giảm phạm vi role hạ tầng.
-4. Nếu backend phát signed URL cho object và user bị thu hồi quyền ngay sau đó, điều kiện bảo mật nào phải được thiết kế trước?
+1. Is the bucket policy sufficient to protect tenant A and tenant B data? Why or why not?
+2. If an attacker changes `tenantId` to `tenant-b` and guesses a report ID, what could happen?
+3. Propose proper backend checks and ways to narrow the infrastructure role scope.
+4. If the backend issues a signed URL for the object and the user's permission is revoked immediately afterward, what security condition must be designed in advance?
 
-### Đáp án tham khảo
+### Reference Answers
 
-1. Không. Bucket policy xác nhận role backend được phép truy cập nhiều object; nó không xác minh user cuối có membership/ACL trên báo cáo nào.
-2. Backend có thể truy xuất object của tenant B bằng role hợp lệ, dẫn đến truy cập chéo tenant (BOLA/IDOR) nếu thiếu kiểm quyền nghiệp vụ.
-3. Xác thực principal; kiểm membership của user trong tenant yêu cầu; truy vấn báo cáo bằng `reportId + tenantId`; kiểm `report:download`, owner/ACL, trạng thái và các điều kiện ABAC; lấy object key đáng tin từ dữ liệu đã xác minh. Với cloud, giới hạn bucket/prefix/role hoặc cấp credential theo tenant nếu cần cách ly cao hơn.
-4. Signed URL là bearer capability có thể còn dùng được sau revoke. Cần giới hạn TTL, ràng buộc method/object, bảo vệ URL và xác định giải pháp chặn hoặc yêu cầu kiểm quyền lại khi chính sách đòi thu hồi tức thì.
+1. No. The bucket policy verifies that the backend role may access many objects; it does not verify which end user holds membership/ACL on which report.
+2. The backend could fetch tenant B's object using its valid role, leading to cross-tenant access (BOLA/IDOR) if business authorization checks are missing.
+3. Authenticate the principal; verify user membership in the requested tenant; query the report by `reportId + tenantId`; check `report:download`, owner/ACL, status, and ABAC conditions; retrieve the trusted object key from the verified record. On the cloud side, restrict buckets/prefixes/roles or issue per-tenant credentials if stronger isolation is needed.
+4. A signed URL is a bearer capability that may remain usable after revocation. You must limit TTL, bind method/object, protect the URL, and design a blocking mechanism or re-authorization requirement if policy demands immediate revocation.
 
-## 12. Checklist review resource policy
+## 12. Resource Policy Review Checklist
 
-- [ ] Principal được xác minh và được giới hạn đủ hẹp?
-- [ ] Action và Resource đúng scope; không wildcard không cần thiết?
-- [ ] Account, tenant, environment, role và policy inheritance đã được kiểm?
-- [ ] Default deny, explicit deny và guardrail được đánh giá đầy đủ?
-- [ ] Cross-account/service principal có trust và source condition phù hợp?
-- [ ] ABAC tags/conditions lấy từ nguồn tin cậy và được bảo vệ quyền sửa?
-- [ ] Cloud IAM và quyền nghiệp vụ tại server đều được thực thi?
-- [ ] KMS, CDN, signed URL, queue và job nền có chính sách tương ứng?
-- [ ] Có test public, sai principal, sai action, sai tenant, sai resource, revoke và lỗi hệ thống?
-- [ ] Audit, phiên bản hóa policy, review và cơ chế rollback được thiết lập?
+- [ ] Principal is verified and sufficiently narrowly scoped?
+- [ ] Action and Resource have proper scope; no unnecessary wildcards?
+- [ ] Account, tenant, environment, role, and policy inheritance have been checked?
+- [ ] Default deny, explicit deny, and guardrails are fully evaluated?
+- [ ] Cross-account/service principals have appropriate trust and source conditions?
+- [ ] ABAC tags/conditions come from trusted sources and have protected edit permissions?
+- [ ] Both Cloud IAM and server-side business authorization are enforced?
+- [ ] KMS, CDN, signed URLs, queues, and background jobs have corresponding policies?
+- [ ] Tests cover public, wrong principal, wrong action, wrong tenant, wrong resource, revocation, and system failures?
+- [ ] Auditing, policy versioning, review, and rollback mechanisms are established?
 
-**Ghi nhớ:** Resource policy kiểm soát quyền truy cập **tài nguyên cloud**, còn ứng dụng quyết định quyền **chủ thể nghiệp vụ trên từng tài nguyên và tenant**. Cần cả hai lớp: chỉ cấp quyền hạ tầng tối thiểu cho đúng principal, đồng thời kiểm đầy đủ subject – action – resource – context trên server trước khi cho phép thao tác.
+**Remember:** Resource policies control access to **cloud resources**, while the application decides **business-subject permissions on each resource and tenant**. Both layers are needed: grant only minimal infrastructure permissions to the right principals, while fully verifying subject – action – resource – context on the server before permitting operations.

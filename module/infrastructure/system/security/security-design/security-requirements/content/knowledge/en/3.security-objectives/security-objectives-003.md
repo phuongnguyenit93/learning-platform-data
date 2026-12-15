@@ -1,351 +1,351 @@
 # Availability
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-**Availability — tính sẵn sàng** là khả năng để chủ thể được phép truy cập thông tin hoặc sử dụng chức năng cần thiết vào thời điểm và trong thời hạn đã xác định. Một máy chủ đang chạy chưa chứng minh người dùng đăng nhập được, tạo giao dịch được hoặc nhận kết quả đúng lúc.
+**Availability** is the capability for authorized principals to access required information or use required functions at the time and within the timeframe specified. A running server does not prove users can log in, create transactions, or receive results on time.
 
-Trong chương Mục tiêu bảo mật, availability được xem từ hậu quả nghiệp vụ: điều gì xảy ra nếu người dùng hợp lệ không thực hiện được công việc? Từ câu trả lời đó, nhóm mới đặt mục tiêu đo được và chuyển thành yêu cầu cho xác thực, phân quyền, xử lý dữ liệu, giới hạn tài nguyên, logging và phục hồi.
+In the Security Objectives chapter, availability is viewed from business impact: what happens if legitimate users cannot complete their work? From that answer, the team sets measurable targets and translates them into requirements for authentication, authorization, data processing, resource limits, logging, and recovery.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt tính sẵn sàng với thời gian tiến trình hoạt động, độ bền dữ liệu và khả năng phục hồi.
-- Mô tả một mục tiêu availability có phạm vi, người dùng, thời hạn và điều kiện tải rõ ràng.
-- Xây dựng chỉ số đo, mục tiêu dịch vụ và ngân sách lỗi mà không trộn lẫn các cách tính.
-- Đặc tả hành vi khi quá tải, phụ thuộc lỗi hoặc hệ thống chuyển sang chế độ suy giảm.
-- Liên kết yêu cầu với rủi ro, điểm thực thi kiến trúc, bằng chứng kiểm thử và trách nhiệm vận hành.
+- Distinguish availability from process uptime, data durability, and recoverability.
+- Describe an availability objective with clear scope, users, time bounds, and load conditions.
+- Construct metrics, service objectives, and error budgets without mixing calculation methods.
+- Specify behavior under overload, dependency failure, or degraded operating modes.
+- Link requirements to risks, architectural enforcement points, test evidence, and operational responsibilities.
 
-Các hệ thống, ngưỡng tải và mốc thời gian trong bài là giả định minh họa. Chúng cần được chủ nghiệp vụ và chủ dịch vụ xác nhận trước khi áp dụng trong dự án thực tế.
+The systems, load thresholds, and timelines in this lesson are illustrative assumptions. They must be confirmed by business owners and service owners before being applied in a real project.
 
-## 1. Sẵn sàng cho ai, để làm gì và trong bao lâu?
+## 1. Available to whom, for what, and for how long?
 
-### 1.1. Bắt đầu từ một năng lực nghiệp vụ
+### 1.1. Starting from a business capability
 
-Câu “hệ thống phải luôn sẵn sàng” chưa cho biết phải bảo vệ năng lực nào. Một mô tả tốt cần nêu:
+The statement "the system must always be available" does not tell you which capability must be protected. A good description must specify:
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 |---|---|---|
-| Chủ thể hợp lệ | Ai cần dùng dịch vụ? | Nhân viên thuộc tenant được cấp quyền |
-| Chức năng thiết yếu | Công việc nào phải thực hiện được? | Tạo và đọc yêu cầu bảo trì |
-| Phạm vi dữ liệu | Tác động lên dữ liệu nào? | Yêu cầu trong tenant và phạm vi phân công |
-| Thời hạn | Kết quả phải có trong bao lâu? | Nhận mã yêu cầu đã lưu bền vững trong 2 giây |
-| Điều kiện hoạt động | Trong giới hạn tải và phụ thuộc nào? | Hồ sơ tải hợp lệ đã thống nhất |
-| Cửa sổ đo | Đánh giá trên khoảng thời gian nào? | Tháng dương lịch theo UTC |
-| Hậu quả không đạt | Công việc nào bị đình trệ? | Không tiếp nhận được yêu cầu cần xử lý đúng hạn |
+| Legitimate principal | Who needs to use the service? | Staff belonging to an authorized tenant |
+| Essential function | What work must be doable? | Creating and reading maintenance requests |
+| Data scope | Which data is acted upon? | Requests within the tenant and assignment scope |
+| Time bound | How quickly must the result arrive? | Receiving a durably stored request ID within 2 seconds |
+| Operating condition | Under what load limits and dependencies? | Agreed valid load profile |
+| Measurement window | Over what period is it evaluated? | Calendar month in UTC |
+| Failure consequence | What work stalls? | Urgent requests cannot be accepted on time |
 
-**Tenant** là phạm vi dữ liệu và quyền của một khách hàng trong hệ thống dùng chung. Availability cần xét cả từng nhóm khách hàng quan trọng: một tỷ lệ chung tốt vẫn có thể che giấu việc một tenant bị chặn hoàn toàn.
+A **tenant** is the data and permission boundary of a customer in a shared system. Availability must consider each critical customer group: a good overall percentage can still hide the complete lockout of a single tenant.
 
-### 1.2. Những điều dễ bị nhầm với availability
+### 1.2. Things easily confused with availability
 
-| Khái niệm | Điều nó phản ánh | Vì sao chưa đủ để kết luận dịch vụ sẵn sàng? |
+| Concept | What it reflects | Why it is insufficient to conclude the service is available |
 |---|---|---|
-| Tiến trình đang chạy | Chương trình chưa dừng | Có thể không kết nối được database hoặc không còn luồng xử lý |
-| Endpoint kiểm tra sức khỏe trả thành công | Một điều kiện kiểm tra đã đạt | Có thể không đại diện cho chức năng người dùng cần |
-| Độ bền dữ liệu | Khả năng giữ dữ liệu không bị mất | Dữ liệu còn tồn tại nhưng dịch vụ có thể không truy cập được |
-| Khả năng phục hồi | Khả năng đưa dịch vụ về trạng thái hoạt động sau sự cố | Cần thời gian; trong lúc phục hồi người dùng vẫn có thể bị gián đoạn |
-| Độ trễ thấp ở một số yêu cầu | Một phần giao dịch phản hồi nhanh | Các giao dịch khác có thể bị lỗi, bị treo hoặc không tới được hệ thống |
+| Running process | The program has not stopped | It might be unable to connect to the database or have no worker threads left |
+| Health check endpoint returning success | One check condition passed | It might not represent the functions users actually need |
+| Data durability | Capability to keep data from being lost | Data exists, yet the service might be inaccessible |
+| Recoverability | Capability to return the service to an operational state after an incident | Takes time; during recovery, users may still face disruption |
+| Low latency on some requests | A subset of transactions respond quickly | Other transactions might fail, hang, or never reach the system |
 
-Một phản hồi HTTP thành công cũng chưa đủ. Nếu API trả mã yêu cầu nhưng dữ liệu chưa được lưu theo hợp đồng, hoặc đọc nhầm dữ liệu tenant khác, kết quả đó không đáp ứng chức năng hợp lệ cần bảo vệ.
+A successful HTTP response is also insufficient. If an API returns a request ID while data has not been persisted per contract, or reads the wrong tenant's data, that outcome does not satisfy the legitimate function being protected.
 
-## 2. Vì sao availability là mục tiêu bảo mật?
+## 2. Why is availability a security objective?
 
-### 2.1. Không chỉ có tấn công từ chối dịch vụ
+### 2.1. Not only denial-of-service attacks
 
-Tấn công từ chối dịch vụ làm người dùng hợp lệ không sử dụng được tài nguyên. Tuy nhiên, những đường gây mất sẵn sàng có thể xuất hiện trong cả thiết kế, triển khai và vận hành.
+Denial-of-service attacks prevent legitimate users from using resources. However, paths causing loss of availability can arise throughout design, implementation, and operations.
 
-| Nguồn sự kiện | Kịch bản | Hậu quả nghiệp vụ |
+| Event source | Scenario | Business consequence |
 |---|---|---|
-| Lạm dụng từ bên ngoài | Gửi nhiều yêu cầu tốn tài nguyên hoặc nhiều lần đăng nhập | Tài nguyên bị chiếm, người dùng thật không được phục vụ |
-| Người dùng có tài khoản | Một tenant tạo tác vụ xuất dữ liệu rất lớn | Các tenant khác chờ vì dùng chung worker, database hoặc hạn mức |
-| Lỗi ứng dụng | Truy vấn không giới hạn, rò rỉ kết nối, vòng lặp retry | Cạn tài nguyên và kéo dài sự cố |
-| Lỗi phụ thuộc | Dịch vụ email hoặc danh tính chậm, database không phản hồi | Luồng nghiệp vụ chờ dây chuyền hoặc không hoàn tất |
-| Lỗi thay đổi | Phát hành cấu hình sai, quyền bị thu hồi nhầm | Người dùng hợp lệ bị chặn hoặc thành phần không khởi động |
-| Lỗi hạ tầng | Mất máy, mất vùng chạy, hết dung lượng | Dịch vụ gián đoạn hoặc không lưu được dữ liệu |
-| Hành vi đặc quyền | Xóa tài nguyên, xóa bản sao lưu hoặc khóa giải mã | Dịch vụ không thể hoạt động hay phục hồi trong thời gian cần thiết |
+| External abuse | Sending many resource-intensive requests or login attempts | Resources are exhausted; real users are not served |
+| Authenticated user | One tenant triggers a massive data export job | Other tenants wait due to shared workers, database, or quotas |
+| Application bug | Unbounded queries, connection leaks, retry loops | Resource exhaustion and prolonged incidents |
+| Dependency failure | Email or identity service is slow; database is unresponsive | Business flows stall sequentially or fail to complete |
+| Change error | Deploying misconfiguration; accidental permission revocation | Legitimate users are blocked or components fail to start |
+| Infrastructure failure | Host loss, availability zone loss, storage exhaustion | Service disruption or inability to persist data |
+| Privileged action | Deleting resources, deleting backups, or deleting decryption keys | Service cannot operate or recover within the required timeframe |
 
-Mô hình đe dọa giúp tìm đường gây cạn tài nguyên, quyền có thể bị lạm dụng và các ranh giới tin cậy liên quan. Phân tích rủi ro giúp ưu tiên theo mức ảnh hưởng đối với nghiệp vụ, thay vì mặc định mọi thành phần đều cần cùng mức bảo vệ.
+Threat modeling helps uncover resource exhaustion paths, abuseable permissions, and relevant trust boundaries. Risk analysis helps prioritize by business impact rather than assuming every component needs the same level of protection.
 
-### 2.2. Viết rủi ro trước khi chọn công nghệ
+### 2.2. Writing the risk before selecting technology
 
-Ví dụ:
+Example:
 
-> Do tác vụ xuất dữ liệu và tạo yêu cầu bảo trì cùng dùng một pool kết nối không có giới hạn riêng, một tenant có thể chiếm phần lớn kết nối, làm các tenant khác không tạo được yêu cầu đúng hạn.
+> Because data export jobs and maintenance request creation share a single connection pool without separate limits, one tenant can consume most connections, preventing other tenants from creating requests on time.
 
-Từ rủi ro này có thể đặt mục tiêu: giữ được năng lực tạo yêu cầu của các tenant còn lại khi một tenant tạo tải bất thường. Chỉ ghi “thêm autoscaling” chưa chứng minh đạt mục tiêu, vì điểm nghẽn có thể nằm ở database dùng chung hoặc quota của phụ thuộc.
+From this risk, an objective can be set: preserve request-creation capability for remaining tenants when one tenant generates abnormal load. Simply writing "add autoscaling" does not prove the objective is met, because the bottleneck may lie in a shared database or dependency quota.
 
-## 3. Đặt mục tiêu trước, chọn biện pháp sau
+## 3. Setting objectives first, selecting controls second
 
-### 3.1. Phân biệt mục tiêu, yêu cầu, giải pháp và bằng chứng
+### 3.1. Distinguishing objectives, requirements, solutions, and evidence
 
-| Lớp | Ví dụ |
+| Layer | Example |
 |---|---|
-| Mục tiêu bảo mật | Người dùng hợp lệ vẫn tạo được yêu cầu khi chức năng gửi email bị lỗi |
-| Yêu cầu cụ thể | Việc gửi email không được nằm trên đường đồng bộ quyết định hoàn tất tạo yêu cầu; sự kiện cần gửi phải được lưu bền vững |
-| Giải pháp kiến trúc | Lưu yêu cầu và thông tin phát sự kiện theo cơ chế bảo đảm nhất quán, rồi worker gửi email |
-| Bằng chứng chấp nhận | Khi chặn phụ thuộc email, yêu cầu vẫn được tạo đúng hợp đồng và thông báo được xử lý lại sau khi phụ thuộc phục hồi |
+| Security objective | Legitimate users can still create requests when the email sending function fails |
+| Specific requirement | Email sending must not sit on the synchronous path deciding request creation completion; pending send events must be stored durably |
+| Architectural solution | Persist the request and event-emission record using a consistency mechanism, then have a worker send emails |
+| Acceptance evidence | When blocking the email dependency, requests are still created per contract and notifications are reprocessed after dependency recovery |
 
-Một mục tiêu availability có thể được hỗ trợ bởi nhiều biện pháp: giới hạn tài nguyên, tách nhóm xử lý, dự phòng, timeout, retry có kiểm soát, suy giảm chức năng và phục hồi. Không có một công nghệ duy nhất tự đáp ứng toàn bộ mục tiêu.
+An availability objective can be supported by multiple measures: resource limits, workload isolation, redundancy, timeouts, controlled retries, functional degradation, and recovery. No single technology fulfills the entire objective on its own.
 
-### 3.2. Ưu tiên chức năng theo tác động
+### 3.2. Prioritizing functions by impact
 
-Giả sử cổng bảo trì có ba nhóm:
+Suppose the maintenance portal has three groups:
 
-1. **Thiết yếu:** đăng nhập theo chính sách, tạo yêu cầu và đọc thông tin cần để xử lý.
-2. **Có thể trì hoãn:** gửi email xác nhận và tạo báo cáo tổng hợp.
-3. **Có thể tạm dừng khi sự cố:** xuất dữ liệu khối lượng lớn hoặc chức năng thống kê phụ.
+1. **Essential:** policy-compliant login, creating requests, and reading information needed for processing.
+2. **Deferrable:** sending confirmation emails and generating summary reports.
+3. **Suspendable during incidents:** bulk data exports or secondary analytics functions.
 
-Nhóm nghiệp vụ phải xác nhận thứ tự ưu tiên và thời gian trì hoãn chấp nhận được. Nhóm kỹ thuật không nên tự quyết định rằng một chức năng ít quan trọng chỉ vì nó khó giữ sẵn sàng.
+The business team must confirm priority order and acceptable deferral durations. The engineering team should not unilaterally decide that a function is unimportant just because it is hard to keep available.
 
-Việc phân nhóm cũng không cho phép bỏ qua kiểm soát bảo mật. Nếu không thể xác minh quyền đọc, hệ thống không được tự mở dữ liệu cho mọi người để giữ tỷ lệ phản hồi thành công.
+Grouping also does not permit bypassing security controls. If read permissions cannot be verified, the system must not open data to everyone just to maintain successful response rates.
 
-## 4. Đo availability bằng SLI, SLO và ngân sách lỗi
+## 4. Measuring availability with SLIs, SLOs, and error budgets
 
-### 4.1. SLI, SLO và SLA khác nhau thế nào?
+### 4.1. How do SLI, SLO, and SLA differ?
 
-- **SLI — Service Level Indicator:** chỉ số quan sát chất lượng dịch vụ, như tỷ lệ thao tác hợp lệ hoàn tất đúng trong thời hạn.
-- **SLO — Service Level Objective:** mục tiêu đặt cho SLI trong một cửa sổ và điều kiện cụ thể.
-- **SLA — Service Level Agreement:** thỏa thuận mức dịch vụ giữa các bên, có thể sử dụng một số chỉ số và điều kiện riêng. Không nên mặc định con số nội bộ và con số trong thỏa thuận luôn có cùng phạm vi đo.
+- **SLI — Service Level Indicator:** an observed metric of service quality, such as the proportion of valid operations completed properly within the time bound.
+- **SLO — Service Level Objective:** the target set for an SLI over a specific window and under specific conditions.
+- **SLA — Service Level Agreement:** a service level agreement between parties, which may use specific indicators and conditions. Do not assume internal numbers and agreement numbers always share the same measurement scope.
 
-Ví dụ, SLI cho biết tháng này tỷ lệ yêu cầu đạt là 99,93%; SLO đặt mức tối thiểu 99,9%. Chưa có định nghĩa về tập yêu cầu, cách đo và cửa sổ thì hai con số này chưa đủ để đánh giá.
+For example, an SLI shows this month's valid request ratio is 99.93%; the SLO sets a minimum of 99.9%. Without definitions of the request set, measurement method, and window, those two numbers are insufficient for evaluation.
 
-### 4.2. Cách tính theo yêu cầu
+### 4.2. Request-based calculation
 
-Một SLI có thể được định nghĩa như sau:
-
-```text
-SLI khả dụng gắn thời hạn
-  = số yêu cầu đủ điều kiện hoàn tất đúng trong 2 giây
-    / tổng số yêu cầu đủ điều kiện được quan sát
-```
-
-Trong ví dụ tạo yêu cầu bảo trì:
-
-- Đối tượng đo là mỗi lần gọi API tạo yêu cầu tới điểm biên công khai; các lần gọi lại được tính theo cùng quy tắc.
-- Đầu vào đủ điều kiện là yêu cầu đúng hợp đồng, do chủ thể có quyền gửi và nằm trong hồ sơ tải đã thống nhất.
-- Một kết quả tốt cần trả mã yêu cầu đúng tenant và đã lưu bền vững trong thời hạn 2 giây.
-- Lỗi máy chủ, timeout, phản hồi chậm hơn thời hạn hoặc trả thành công nhưng không giữ dữ liệu theo hợp đồng đều không phải kết quả tốt.
-- Mọi khoảng bảo trì nằm trong cửa sổ đo vẫn được tính theo chính sách ví dụ.
-
-Phải xác định tính đủ điều kiện độc lập với kết quả thành công. Không được loại một người dùng vốn có quyền ra khỏi phép đo chỉ vì phụ thuộc xác thực đang lỗi và hệ thống đã trả từ chối. Tương tự, trả mã giới hạn lưu lượng cho tải hợp lệ trong mức đã cam kết không tự biến sự từ chối đó thành thành công.
-
-Các yêu cầu sai định dạng, truy cập không có quyền hoặc vượt hạn mức đã công bố có thể được xử lý theo nhóm riêng nếu chính sách đã định nghĩa trước. Không thay đổi cách phân loại sau sự cố để làm đẹp chỉ số.
-
-### 4.3. Đặt cửa sổ và điều kiện tải
-
-Giả sử SLO là:
-
-> Trong mỗi tháng dương lịch theo UTC, ít nhất 99,9% lần gọi API tạo yêu cầu đủ điều kiện tại điểm biên phải hoàn tất đúng trong 2 giây, với hồ sơ tải hợp lệ tối đa 100 yêu cầu/giây cho luồng này và kích thước nội dung tối đa 64 KiB, không gồm tải tệp đính kèm.
-
-Đây là mục tiêu minh họa. Hồ sơ tải thực tế còn cần phân bố tenant, thời gian kéo dài, dữ liệu nền, số kết nối, mẫu truy vấn và các luồng cạnh tranh tài nguyên. Một con số yêu cầu/giây đơn lẻ chưa mô tả đầy đủ chi phí xử lý.
-
-Điều kiện tải dùng để giới hạn phạm vi cam kết và thiết kế kiểm chứng, không phải lý do bỏ qua tấn công. Cần có yêu cầu riêng về hành vi khi vượt tải và mức bảo vệ người dùng hợp lệ trong kịch bản lạm dụng đã chọn.
-
-### 4.4. Ngân sách lỗi và hai cách tính không được trộn lẫn
-
-**Ngân sách lỗi — error budget** là phần không đạt được phép theo SLO trong một cửa sổ. Với SLO 99,9% theo yêu cầu, ngân sách không đạt là 0,1% tổng số yêu cầu đủ điều kiện. Nếu có 1.000.000 yêu cầu như vậy, ngân sách tương ứng là 1.000 yêu cầu không đạt.
-
-Nếu đo theo thời gian, công thức khác:
+An SLI can be defined as follows:
 
 ```text
-Availability theo thời gian
-  = thời gian dịch vụ đáp ứng tiêu chí sẵn sàng
-    / tổng thời gian trong phạm vi đo
+Time-bounded availability SLI
+  = number of eligible requests completed properly within 2 seconds
+    / total number of eligible requests observed
 ```
 
-Với cửa sổ 30 ngày và mục tiêu 99,9% theo thời gian, phần không đạt tương ứng là 43,2 phút. Đây không phải phép đổi mặc định từ ngân sách 1.000 yêu cầu ở trên: lưu lượng thay đổi theo thời gian, và một sự cố có thể chỉ ảnh hưởng một phần người dùng.
+In the maintenance request creation example:
 
-Khi không có yêu cầu đủ điều kiện, SLI theo yêu cầu không có mẫu số để kết luận. Cần bổ sung kiểm tra chủ động hoặc chỉ số khác; không tự ghi 100% chỉ vì không quan sát được lỗi.
+- The measurement unit is each call to the create-request API at the public edge; retries are counted under the same rule.
+- Eligible inputs are contract-valid requests sent by an authorized principal within the agreed load profile.
+- A good outcome must return a tenant-accurate request ID and be durably persisted within 2 seconds.
+- Server errors, timeouts, responses slower than the time bound, or returning success without persisting data per contract are not good outcomes.
+- All maintenance windows falling within the measurement window remain counted under the example's policy.
 
-### 4.5. Quan sát từ góc nhìn người dùng
+Eligibility must be determined independently of success outcomes. An otherwise authorized user must not be excluded from measurement just because the authentication dependency is failing and the system returned a denial. Similarly, returning rate-limit errors to legitimate traffic within committed levels does not turn those denials into successes.
 
-SLI tại điểm biên không nhìn thấy mọi lỗi trước khi yêu cầu tới đó, chẳng hạn lỗi phân giải tên hoặc thiết lập kết nối. Cần ghi rõ giới hạn này và bổ sung kiểm tra hành trình từ bên ngoài: truy cập tên dịch vụ, thiết lập kết nối, đăng nhập theo chính sách, tạo và đọc một yêu cầu thử nghiệm.
+Malformed requests, unauthorized accesses, or traffic exceeding published quotas may be handled in a separate category if policy defines this beforehand. Do not change categorization after an incident to make metrics look better.
 
-Kiểm tra chủ động phải dùng danh tính và dữ liệu thử riêng, không làm lộ dữ liệu thật hoặc tạo tác động nghiệp vụ ngoài ý muốn. Đồng thời theo dõi theo tenant hoặc nhóm khách hàng quan trọng để tránh tỷ lệ tổng hợp che giấu một nhóm bị mất dịch vụ.
+### 4.3. Setting windows and load conditions
 
-## 5. Bảo vệ availability trong kiến trúc
+Suppose the SLO is:
 
-### 5.1. Giới hạn công việc và tách tài nguyên
+> During each calendar month in UTC, at least 99.9% of eligible create-request API calls at the edge must complete properly within 2 seconds, under a valid load profile of up to 100 requests/second for this flow and payload size up to 64 KiB, excluding file attachment uploads.
 
-Những loại giới hạn có thể cần gồm kích thước đầu vào, số bản ghi mỗi trang, số tác vụ đang chờ, số tác vụ chạy đồng thời, thời gian truy vấn và mức sử dụng theo danh tính/tenant.
+This is an illustrative objective. Real load profiles also require tenant distribution, sustained duration, background data volume, connection counts, query patterns, and resource-competing flows. A single requests/second figure does not fully describe processing cost.
 
-Mỗi giới hạn cần nêu đối tượng áp dụng, cách xử lý khi chạm ngưỡng và ảnh hưởng tới người dùng hợp lệ. Chỉ giới hạn theo địa chỉ mạng có thể không phân biệt được nhiều người dùng dùng chung một đường ra; chỉ giới hạn theo tài khoản cũng không xử lý được mọi nguồn tải. Phải chọn kết hợp phù hợp với kịch bản đe dọa.
+Load conditions bound commitment scope and verification design, not as an excuse to ignore attacks. Separate requirements are needed for overload behavior and protection levels for legitimate users under chosen abuse scenarios.
 
-Tách tài nguyên có thể thực hiện bằng nhóm worker, hàng đợi, pool kết nối hoặc miền hạ tầng riêng. Điều cần chứng minh là tải ở một nhóm không tiêu thụ hết năng lực dành cho luồng thiết yếu; tạo hai hàng đợi nhưng vẫn dùng một điểm nghẽn không giới hạn chưa chắc đạt mục tiêu.
+### 4.4. Error budgets and two calculation methods that must not be mixed
 
-### 5.2. Timeout và retry có ngân sách
+An **error budget** is the allowable failure portion under an SLO within a window. With a request-based SLO of 99.9%, the failure budget is 0.1% of total eligible requests. With 1,000,000 such requests, the corresponding budget is 1,000 failed requests.
 
-Timeout ngăn chờ vô hạn, nhưng phải phù hợp với thời hạn của thao tác từ đầu tới cuối. Nếu thao tác phải kết thúc trong 2 giây, tổng thời gian chờ các phụ thuộc, các lần thử lại và xử lý nội bộ phải nằm trong ngân sách ấy.
+If measured by time, the formula differs:
 
-Retry không giới hạn có thể nhân tải lên một phụ thuộc đang yếu. Yêu cầu cần nêu lỗi nào được thử lại, số lần tối đa, khoảng chờ, điều kiện dừng và giới hạn tổng. Khoảng chờ nên tránh làm mọi bên gọi lại đồng thời theo cùng một nhịp.
+```text
+Time-based availability
+  = time during which the service meets availability criteria
+    / total time within the measurement scope
+```
 
-Với thao tác ghi, retry còn cần kiểm soát tác dụng phụ. Nếu lần gọi đầu đã lưu dữ liệu nhưng phản hồi bị mất, lần gọi lại không được tạo thêm một yêu cầu nghiệp vụ ngoài ý muốn. Một khóa chống lặp phải có phạm vi tenant/chủ thể, thời hạn và quy tắc khi cùng khóa nhưng nội dung khác; không chỉ thêm một trường tùy chọn rồi coi như đã giải quyết.
+Over a 30-day window and a 99.9% time-based target, the corresponding unavailability budget is 43.2 minutes. This is not a default conversion from the 1,000-request budget above: traffic varies over time, and an incident may affect only a subset of users.
 
-### 5.3. Hạn chế lỗi dây chuyền và suy giảm có chủ đích
+When there are no eligible requests, a request-based SLI lacks a denominator to draw conclusions. Synthetic probes or other metrics must be added; do not automatically record 100% merely because no errors were observed.
 
-Có thể ngừng gọi tạm thời một phụ thuộc liên tục lỗi để giảm tải và trả kết quả đã đặc tả. Cách này thường được gọi là cơ chế ngắt mạch. Nó cần điều kiện mở, thời gian kiểm tra lại và hành vi khi phục hồi, không phải một cờ “bỏ qua mọi lỗi”.
+### 4.5. Observing from the user's perspective
 
-Ví dụ, mất email có thể trì hoãn thông báo trong khi vẫn tạo yêu cầu. Mất database cần cho lưu bền vững thì không được trả “đã tạo thành công” nếu chưa có cơ chế nhận bền vững khác được hợp đồng cho phép.
+Edge SLIs cannot see failures occurring before requests reach the edge, such as name resolution or connection establishment failures. State this limitation clearly and supplement with external journey checks: resolving the service name, establishing connections, logging in per policy, creating and reading a test request.
 
-Nếu API dùng phản hồi “đã tiếp nhận” cho xử lý bất đồng bộ, cần phân biệt tiếp nhận bền vững với hoàn tất nghiệp vụ. Theo dõi cả tuổi tác vụ, tỷ lệ hoàn tất và khả năng báo lỗi cuối cùng; không dùng phản hồi tiếp nhận nhanh để che hàng đợi không xử lý được.
+Synthetic probes must use dedicated test identities and test data without exposing real data or causing unintended business side effects. Also monitor per tenant or critical customer group to avoid aggregate percentages hiding one group losing service.
 
-### 5.4. Dự phòng và miền lỗi
+## 5. Protecting availability in architecture
 
-Nhiều bản chạy có thể giảm ảnh hưởng của lỗi đơn lẻ, nhưng chỉ khi các phụ thuộc và miền lỗi đã được phân tích. Những bản cùng dùng một database, một cấu hình sai hoặc một tài khoản có quyền xóa toàn bộ tài nguyên vẫn có thể cùng mất dịch vụ.
+### 5.1. Bounding work and isolating resources
 
-Không nên cộng hoặc nhân tỷ lệ sẵn sàng của các thành phần một cách tùy ý. Một mô hình xác suất chỉ có ý nghĩa khi nêu cấu trúc phụ thuộc, giả định độc lập và điều kiện chuyển đổi. Trong thực tế, lỗi chung và đường phục hồi cần được kiểm chứng bằng các kịch bản cụ thể.
+Limits that may be needed include input size, records per page, queued tasks, concurrent running tasks, query duration, and usage per identity/tenant.
 
-### 5.5. Logging, cảnh báo và vận hành
+Each limit must state the target, threshold handling, and impact on legitimate users. Limiting solely by network address may fail to distinguish multiple users sharing an egress path; limiting solely by account also fails to address all load sources. An appropriate combination matching threat scenarios must be chosen.
 
-Log cần giúp nhận biết lỗi theo chức năng, tenant, phụ thuộc và mã liên kết; tránh ghi bí mật hoặc nội dung nhạy cảm không cần thiết. Chính đường ghi log cũng cần giới hạn tài nguyên để không làm cạn đĩa hay khóa luồng phục vụ.
+Resource isolation can be implemented via separate worker pools, queues, connection pools, or infrastructure domains. What must be proved is that load in one group does not exhaust capacity reserved for essential flows; creating two queues that still share an unbounded bottleneck may not achieve the objective.
 
-Phân biệt log chẩn đoán với audit bắt buộc của giao dịch nhạy cảm. Nếu giao dịch phải có dấu vết bền vững, cần thiết kế cơ chế đáp ứng cả hai điều kiện; không âm thầm bỏ audit khi kho log lỗi. Khi không thể giữ được điều kiện bắt buộc, phải từ chối thao tác tương ứng và tính ảnh hưởng vào availability theo chính sách đo.
+### 5.2. Timeouts and budgeted retries
 
-Một cảnh báo chỉ hữu ích khi có nơi nhận, người phản hồi và hướng dẫn xử lý. Mục tiêu phát hiện và thời gian phản hồi không thay thế mục tiêu phục hồi; phát hiện nhanh nhưng không khôi phục được vẫn gây gián đoạn dài.
+Timeouts prevent infinite waiting, yet must align with the end-to-end operation deadline. If an operation must finish in 2 seconds, total dependency wait times, retries, and internal processing must fit within that budget.
 
-## 6. Đặc tả chế độ suy giảm mà vẫn giữ bảo mật
+Unbounded retries can amplify load on a struggling dependency. Requirements must specify which errors are retried, maximum attempts, backoff intervals, stop conditions, and overall bounds. Backoff intervals should avoid causing all callers to retry simultaneously in lockstep.
 
-| Sự cố | Hành vi có thể chấp nhận trong ví dụ | Điều không được tự ý làm |
+For write operations, retries also require controlling side effects. If the first call persisted data but the response was lost, a retry must not create another unintended business request. An idempotency key must have tenant/principal scope, expiration, and rules for same key with different content; do not merely add an optional field and consider it solved.
+
+### 5.3. Containing cascading failures and intentional degradation
+
+Calls to a continuously failing dependency can be temporarily paused to reduce load and return a specified result. This approach is commonly called a circuit breaker. It requires opening conditions, retest intervals, and recovery behavior, not an "ignore all errors" flag.
+
+For example, losing email may defer notifications while still creating requests. Losing the database needed for durable persistence must not return "created successfully" unless another durable acceptance mechanism permitted by contract exists.
+
+If an API uses an "accepted" response for asynchronous processing, distinguish durable acceptance from business completion. Monitor task age, completion rate, and final error reporting; do not use fast accepted responses to hide an unprocessable queue.
+
+### 5.4. Redundancy and fault domains
+
+Multiple running instances can reduce the impact of single failures, but only when dependencies and fault domains have been analyzed. Instances sharing one database, one bad configuration, or one account with permission to delete all resources can still lose service together.
+
+Availability percentages of components should not be arbitrarily added or multiplied. A probabilistic model is meaningful only when dependency structure, independence assumptions, and failover conditions are stated. In practice, common failures and recovery paths must be verified through concrete scenarios.
+
+### 5.5. Logging, alerting, and operations
+
+Logs must help identify failures by function, tenant, dependency, and correlation ID while avoiding unnecessary recording of secrets or sensitive content. The logging path itself needs resource limits so it does not exhaust disk or block serving threads.
+
+Distinguish diagnostic logs from mandatory audit records of sensitive transactions. If a transaction requires a durable trail, design mechanisms satisfying both conditions; do not silently drop auditing when the log store fails. When mandatory conditions cannot be upheld, deny the corresponding operation and count the impact toward availability per measurement policy.
+
+An alert is only useful when it has a destination, a responder, and handling guidance. Detection and response time targets do not replace recovery targets; fast detection without recovery still causes long outages.
+
+## 6. Specifying degraded modes while preserving security
+
+| Incident | Acceptable behavior in the example | What must not be done arbitrarily |
 |---|---|---|
-| Phụ thuộc email lỗi | Lưu tác vụ thông báo bền vững, gửi lại trong giới hạn đã định | Báo email đã gửi khi chưa có bằng chứng |
-| Tải xuất báo cáo tăng cao | Giới hạn/tạm dừng báo cáo theo chính sách để giữ luồng thiết yếu | Cho báo cáo chiếm hết kết nối của luồng tạo yêu cầu |
-| Không lấy được quyết định quyền cần thiết | Từ chối thao tác cần quyết định đó; giữ các luồng độc lập nếu còn an toàn | Mở quyền cho mọi người hoặc dùng tenant do client tự khai báo |
-| Dữ liệu đọc là bản cũ | Chỉ cho phép nếu từng chức năng đã có mức cũ tối đa và cách thông báo | Dùng dữ liệu quyền đã bị thu hồi hoặc trả dữ liệu trái phạm vi |
-| Không ghi được audit bắt buộc | Chỉ hoàn tất nếu đã có dấu vết bền vững theo thiết kế được chấp thuận | Bỏ qua dấu vết để giữ tỷ lệ thành công |
-| Không bảo đảm lưu bền vững | Trả kết quả lỗi hoặc trạng thái tiếp nhận khác nếu hợp đồng thật sự hỗ trợ | Trả thành công như dữ liệu đã được giữ chắc chắn |
+| Email dependency fails | Durably store notification task, retry within defined limits | Report email sent without evidence |
+| Report export load spikes | Throttle/pause reports per policy to protect essential flows | Let reports exhaust connections of the request-creation flow |
+| Required permission decision unavailable | Deny operations needing that decision; keep independent flows if still safe | Open access to everyone or trust client-asserted tenant |
+| Read data is stale | Permitted only if each function defines maximum staleness and notice method | Use revoked permission data or return out-of-scope data |
+| Mandatory audit cannot be recorded | Complete only if a durable trail exists per approved design | Skip the trail to preserve success rates |
+| Durable storage cannot be guaranteed | Return error or alternative acceptance state if genuinely supported by contract | Return success as if data were safely persisted |
 
-Availability phải được cân bằng với bí mật và toàn vẹn. Tăng số phản hồi thành công bằng cách bỏ xác thực, phân quyền hoặc xác nhận lưu dữ liệu không đáp ứng mục tiêu bảo mật của hệ thống.
+Availability must be balanced with confidentiality and integrity. Increasing successful responses by skipping authentication, authorization, or persistence confirmation fails the system's security objectives.
 
-## 7. Bộ yêu cầu minh họa cho cổng bảo trì
+## 7. Illustrative requirements set for the maintenance portal
 
-### AV-REQ-01 — Tạo yêu cầu trong phạm vi dịch vụ đã công bố
+### AV-REQ-01 — Creating requests within published service scope
 
-Trong cửa sổ tháng và hồ sơ tải nêu ở mục 4, API tạo yêu cầu phải đạt tỷ lệ kết quả tốt tối thiểu 99,9% với thời hạn 2 giây. Kết quả tốt phải gồm mã yêu cầu đúng tenant và dữ liệu đã lưu bền vững. Chỉ số phải được phân tách theo nhóm tenant cần giám sát, ngoài kết quả tổng hợp.
+During the monthly window and load profile stated in Section 4, the create-request API must achieve at least 99.9% good outcomes within a 2-second time bound. A good outcome must include a tenant-accurate request ID and durably stored data. Metrics must be segmented by monitored tenant groups in addition to aggregate results.
 
-**Nguồn rủi ro:** người dùng hợp lệ không tiếp nhận được yêu cầu bảo trì đúng hạn.
+**Risk source:** legitimate users cannot submit maintenance requests on time.
 
-**Bằng chứng:** dữ liệu đo có tử số, mẫu số, thời điểm, phạm vi và quy tắc phân loại; kiểm thử tải kiểm tra cả phản hồi và dữ liệu. Một lần kiểm thử ngắn không tự chứng minh đạt SLO của cả tháng.
+**Evidence:** measurement data with numerator, denominator, timestamps, scope, and classification rules; load tests verifying both responses and stored data. A single short test does not prove achievement of a full month's SLO.
 
-### AV-REQ-02 — Quan sát hành trình bên ngoài
+### AV-REQ-02 — External journey observation
 
-Hệ thống giám sát phải kiểm tra hành trình tạo/đọc bằng dữ liệu thử từ ít nhất hai vị trí quan sát độc lập đã xác định, với chu kỳ 30 giây. Trong ví dụ, nếu tại một vị trí có hai lần liên tiếp không đạt, cảnh báo phải tới hàng đợi trực vận hành trong 2 phút tính từ lần không đạt đầu tiên của chuỗi đó.
+The monitoring system must test the create/read journey using test data from at least two defined independent observation locations on a 30-second interval. In the example, if two consecutive failures occur at a location, an alert must reach the on-call operations queue within 2 minutes of the first failure in that streak.
 
-**Nguồn rủi ro:** dịch vụ không truy cập được từ bên ngoài nhưng chỉ số nội bộ vẫn cho thấy bình thường.
+**Risk source:** the service is unreachable externally while internal metrics still appear normal.
 
-**Bằng chứng:** mô phỏng lỗi đường vào và lỗi phụ thuộc trong phạm vi được phép; đối chiếu mốc kiểm tra, cảnh báo và nơi nhận. Phải theo dõi cả sức khỏe hệ thống giám sát để phân biệt mất quan sát với dịch vụ thực sự đạt.
+**Evidence:** simulating ingress and dependency failures within permitted scope; reconciling check timestamps, alerts, and destinations. Monitoring system health must also be tracked to distinguish loss of observation from genuinely healthy service.
 
-### AV-REQ-03 — Cách ly tải lạm dụng khỏi luồng thiết yếu
+### AV-REQ-03 — Isolating abusive load from essential flows
 
-Nhóm phải xác định giới hạn tài nguyên và quy tắc giới hạn tải theo tenant/danh tính cho tạo yêu cầu và xuất báo cáo. Trong kịch bản minh họa, khi một tenant gửi 500 lần gọi/giây thuộc nhóm vượt hạn mức trong 10 phút, hai tenant khác tạo tổng cộng 50 yêu cầu hợp lệ/giây phải đạt ít nhất 99,9% kết quả tốt theo thời hạn 2 giây trong chính lần kiểm chứng đó.
+The team must define resource limits and tenant/identity rate-limiting rules for request creation and report exports. In the illustrative scenario, when one tenant sends 500 calls/second in an over-quota class for 10 minutes, two other tenants generating a combined 50 valid requests/second must achieve at least 99.9% good outcomes within the 2-second time bound during that same test.
 
-**Nguồn rủi ro:** một bên chiếm tài nguyên dùng chung khiến những bên khác mất dịch vụ.
+**Risk source:** one party monopolizes shared resources, denying service to others.
 
-**Bằng chứng:** hồ sơ thử ghi đầy đủ loại yêu cầu lạm dụng, bộ dữ liệu, cấu hình, phân bố tenant, điểm nghẽn và kết quả của từng nhóm. Kết quả chỉ chứng minh kịch bản đã thử, không phải khả năng chống mọi quy mô tấn công.
+**Evidence:** test records documenting abusive request types, datasets, configurations, tenant distribution, bottlenecks, and per-group outcomes. Results prove only the tested scenario, not resilience against every attack scale.
 
-### AV-REQ-04 — Phụ thuộc email và thao tác ghi không gây lỗi dây chuyền
+### AV-REQ-04 — Email dependency and write operations do not cause cascading failures
 
-Mất email không được chặn việc tạo yêu cầu hợp lệ. Thông tin cần gửi phải được giữ bền vững cùng kết quả nghiệp vụ theo cơ chế nhất quán đã chọn. Retry phải có giới hạn số lần, khoảng chờ và tổng thời gian xử lý; hết giới hạn phải có trạng thái và người xử lý.
+Email outages must not block valid request creation. Information to send must be durably persisted together with the business outcome using the chosen consistency mechanism. Retries must have limits on attempt count, wait intervals, and total processing time; exceeding limits must produce a defined state and assigned handler.
 
-Đối với tạo yêu cầu, hệ thống phải hỗ trợ chống lặp trong phạm vi tenant và danh tính người gọi. Trong ví dụ, cùng khóa và cùng nội dung được lưu giữ kết quả để xử lý gọi lại trong 24 giờ; cùng khóa nhưng nội dung khác phải bị từ chối, không tạo yêu cầu thứ hai. Sau thời hạn này, hành vi phải theo hợp đồng đã công bố.
+For request creation, the system must support idempotency within the tenant and caller identity scope. In the example, same key and same content retain results for retry handling for 24 hours; same key with different content must be rejected without creating a second request. After that expiration, behavior must follow the published contract.
 
-**Nguồn rủi ro:** chờ phụ thuộc kéo dài, bùng tải retry hoặc tạo dữ liệu trùng khi phản hồi bị mất.
+**Risk source:** prolonged dependency waits, retry storms, or duplicate data creation when responses are lost.
 
-**Bằng chứng:** chặn email, làm mất phản hồi sau khi dữ liệu đã cam kết và gửi lại yêu cầu; xác minh số bản ghi, kết quả trả về, tác vụ thông báo và khả năng phục hồi. Mốc 24 giờ là giả định minh họa về hợp đồng chống lặp, không phải mặc định của mọi API.
+**Evidence:** blocking email, dropping responses after data commit and resending requests; verifying record counts, returned outcomes, notification tasks, and recovery capability. The 24-hour mark is an illustrative assumption about the idempotency contract, not a default for every API.
 
-### AV-REQ-05 — Phục hồi đạt mục tiêu và giữ đúng quyền
+### AV-REQ-05 — Recovery meets targets and preserves correct permissions
 
-Giả sử chủ dịch vụ chấp thuận RPO không quá 5 phút và RTO không quá 30 phút cho kịch bản mất hệ thống lưu trữ chính, trong khi bản sao lưu, khóa, danh tính cần thiết và môi trường phục hồi vẫn dùng được.
+Suppose the service owner approves an RPO of at most 5 minutes and an RTO of at most 30 minutes for a primary storage loss scenario, while backups, keys, required identities, and the recovery environment remain usable.
 
-- **RPO — Recovery Point Objective:** mức mất dữ liệu tối đa chấp nhận được biểu diễn bằng thời gian. Điểm dữ liệu phục hồi trong ví dụ phải nằm trong 5 phút trước sự cố đối với dữ liệu thuộc phạm vi đã thống nhất.
-- **RTO — Recovery Time Objective:** thời gian mục tiêu khôi phục dịch vụ. Đo từ lúc gián đoạn tới khi người dùng hợp lệ tạo/đọc yêu cầu và truy cập tệp cần thiết đúng quyền, sau các kiểm tra phục hồi bắt buộc.
+- **RPO — Recovery Point Objective:** maximum acceptable data loss expressed in time. The recovery data point in the example must fall within 5 minutes prior to the incident for agreed in-scope data.
+- **RTO — Recovery Time Objective:** target time to restore service. Measured from disruption until legitimate users can create/read requests and access required files with proper permissions, following mandatory recovery checks.
 
-Phục hồi phải bao phủ dữ liệu, tệp, khóa, cấu hình quyền và trạng thái tác vụ liên quan. Trước khi mở lưu lượng cần đối soát giao dịch đã tạo tác động sang bên ngoài và xử lý việc chạy lại, tránh gửi trùng hoặc tái mở quyền đã bị thu hồi.
+Recovery must cover data, files, keys, permission configurations, and related task states. Before opening traffic, reconcile transactions that caused external side effects and handle replay to avoid duplicate sends or reopening revoked permissions.
 
-**Nguồn rủi ro:** dữ liệu hoặc quy trình không thể trở lại mức vận hành chấp nhận được sau sự cố.
+**Risk source:** data or workflows cannot return to an acceptable operational level after an incident.
 
-**Bằng chứng:** diễn tập phục hồi ghi mốc sự cố, điểm dữ liệu phục hồi, thời điểm đạt tiêu chí nghiệp vụ và kiểm tra quyền. Lịch sao lưu mỗi 5 phút không tự chứng minh đạt RPO; khởi động được database không tự chứng minh đạt RTO.
+**Evidence:** recovery drills recording incident timestamp, recovery data point, timestamp of meeting business criteria, and permission checks. A 5-minute backup schedule does not itself prove RPO is met; starting the database does not itself prove RTO is met.
 
-Mất cả miền sao lưu hoặc khóa không thuộc giả định trên. Nếu cần bảo vệ trước kịch bản đó, phải bổ sung phân tích và yêu cầu riêng. Người có thẩm quyền phải hiểu giới hạn, thay vì đọc con số RTO như một cam kết cho mọi loại sự cố.
+Loss of the entire backup domain or keys falls outside the assumptions above. If protection against that scenario is needed, separate analysis and requirements must be added. Authorized stakeholders must understand the limits rather than reading an RTO figure as a guarantee for every incident type.
 
-## 8. Ma trận kiểm chứng availability
+## 8. Availability verification matrix
 
-| Tình huống | Điều cần quan sát | Kết luận cần chứng minh |
+| Scenario | What to observe | Conclusion to prove |
 |---|---|---|
-| Tải hợp lệ đúng hồ sơ | Tỷ lệ đạt, thời hạn, trạng thái dữ liệu, phân bố tenant | Luồng thiết yếu đáp ứng mục tiêu trong điều kiện đã nêu |
-| Một tenant vượt hạn mức | Kết quả từng tenant, hàng đợi, kết nối, CPU và các điểm nghẽn | Giới hạn không chỉ đẩy lỗi sang người dùng khác |
-| Phụ thuộc phản hồi rất chậm | Tổng thời gian, số lần gọi lại, tài nguyên bị giữ | Timeout/retry không tạo chờ vô hạn hoặc bùng tải |
-| Email ngừng hoạt động | Tạo yêu cầu, sự kiện chờ, tuổi tác vụ, xử lý sau phục hồi | Chức năng có thể trì hoãn không làm hỏng chức năng thiết yếu |
-| Phản hồi tạo bị mất sau cam kết | Khóa chống lặp, số bản ghi, tác dụng phụ | Gọi lại không tạo yêu cầu ngoài ý muốn |
-| Một bản ứng dụng bị dừng | Phát hiện, chuyển lưu lượng, kết quả của người dùng | Dự phòng hoạt động theo phạm vi thiết kế |
-| Đường xác minh quyền không dùng được | Kết quả truy cập, dữ liệu trả về, log | Không đánh đổi cách ly dữ liệu để tăng tỷ lệ thành công |
-| Kho log chẩn đoán hoặc audit lỗi | Tài nguyên, trạng thái giao dịch, dấu vết bền vững | Hành vi đúng chính sách của từng loại log |
-| Phục hồi từ bản sao cũ | Mốc thời gian, điểm dữ liệu, quyền, tệp và tác vụ | Đạt RPO/RTO trong kịch bản và giữ đúng điều kiện bảo mật |
+| Valid load matching profile | Success rate, time bounds, data state, tenant distribution | Essential flows meet objectives under stated conditions |
+| One tenant exceeds quota | Per-tenant outcomes, queues, connections, CPU, and bottlenecks | Limits do not merely shift failures onto other users |
+| Dependency responds very slowly | Total duration, retry counts, held resources | Timeouts/retries do not cause unbounded waits or load amplification |
+| Email stops functioning | Request creation, pending events, task age, post-recovery processing | Deferrable functions do not break essential functions |
+| Create response lost after commit | Idempotency keys, record counts, side effects | Retries do not create unintended requests |
+| One application instance stops | Detection, traffic shifting, user outcomes | Redundancy operates within design scope |
+| Authorization verification path unusable | Access outcomes, returned data, logs | Data isolation is not traded away to boost success rates |
+| Diagnostic or audit log store fails | Resources, transaction states, durable trails | Behavior matches policy for each log type |
+| Restoring from an older backup | Timelines, data points, permissions, files, and tasks | Meets RPO/RTO in the scenario while maintaining security conditions |
 
-Kịch bản cần được thực hiện trong môi trường và phạm vi được cho phép, với cấu hình đại diện cho yêu cầu đang kiểm chứng. Ghi rõ điểm khác biệt với sản xuất và giới hạn của bằng chứng. Một bài thử tải không có đầy đủ kiểm soát quyền hoặc phụ thuộc cần thiết không thể đại diện cho toàn bộ hành vi thực tế.
+Scenarios must be executed within permitted environments and scope, with configurations representative of the requirement under verification. Document differences from production and limits of evidence. A load test lacking full permission checks or required dependencies cannot represent full real-world behavior.
 
-Không chỉ đo CPU thấp hoặc số bản sao đang chạy. Kết quả chính phải phản ánh điều người dùng hợp lệ làm được; chỉ số hạ tầng giúp giải thích nguyên nhân và năng lực còn lại.
+Do not measure only low CPU or running instance counts. Primary results must reflect what legitimate users can accomplish; infrastructure metrics help explain root causes and remaining capacity.
 
-## 9. Quản lý mục tiêu trong vòng đời phát triển
+## 9. Managing objectives across the development lifecycle
 
-### Trước triển khai
+### Before implementation
 
-Chủ nghiệp vụ xác nhận chức năng thiết yếu, mức ảnh hưởng gián đoạn và thời gian chấp nhận. Chủ dịch vụ xác nhận khả năng đo, điều kiện tải và nguồn lực. Nhóm thiết kế ghi điểm thực thi và giả định phụ thuộc; nhóm kiểm thử xác định cách thu bằng chứng.
+The business owner confirms essential functions, disruption impact, and acceptable durations. The service owner confirms measurability, load conditions, and resources. The design team documents enforcement points and dependency assumptions; the testing team defines evidence collection methods.
 
-Yêu cầu nên có mã, phiên bản, nguồn rủi ro, phạm vi, chỉ số, cửa sổ, người chịu trách nhiệm và tiêu chí đạt. Các giới hạn hoặc ngoại lệ phải được quyết định trước, không thêm sau khi chỉ số không đạt.
+Requirements should include ID, version, risk source, scope, metrics, window, accountable owner, and pass criteria. Limits or exceptions must be decided upfront, not added after metrics fail.
 
-### Trong phát triển và phát hành
+### During development and release
 
-Những thay đổi như thêm bước gọi đồng bộ, tăng kích thước dữ liệu, thêm tenant lớn hoặc đổi chính sách xác thực có thể làm đổi thời gian và tài nguyên cần thiết. Cần xem xét lại yêu cầu liên quan và kiểm chứng phần bị ảnh hưởng.
+Changes such as adding synchronous calls, increasing data sizes, onboarding large tenants, or altering authentication policies can change required time and resources. Related requirements must be reviewed and affected parts verified.
 
-Khi phát hành, chuẩn bị cách phát hiện bản lỗi và khôi phục phiên bản/cấu hình phù hợp. Quay lui ứng dụng không luôn quay lui được dữ liệu; khả năng tương thích và tác động lên dữ liệu cần có kế hoạch riêng.
+When releasing, prepare ways to detect faulty versions and restore appropriate code/configuration versions. Rolling back an application does not always roll back data; compatibility and data impact require a separate plan.
 
-### Trong vận hành
+### During operations
 
-Theo dõi SLI theo đúng định nghĩa, phân tích tốc độ tiêu thụ ngân sách lỗi và xử lý sự cố theo mức ảnh hưởng. Tổ chức có thể đặt chính sách hạn chế thay đổi rủi ro khi ngân sách lỗi đã cạn; đó là quyết định quản trị cần được thống nhất, không phải một hệ quả tự động của phép tính.
+Track SLIs strictly per definition, analyze error budget burn rate, and handle incidents according to impact level. An organization may establish policies restricting risky changes when the error budget is exhausted; that is a governance decision to agree upon, not an automatic consequence of the calculation.
 
-Sau sự cố, cập nhật mô hình đe dọa, giả định tải, yêu cầu và bằng chứng theo điều đã học được. Tỷ lệ tốt của tháng trước không chứng minh tháng sau sẽ đạt nếu đường triển khai, dữ liệu hoặc phụ thuộc đã thay đổi.
+After incidents, update threat models, load assumptions, requirements, and evidence with lessons learned. Last month's good rate does not prove next month will pass if deployment paths, data, or dependencies have changed.
 
-Rủi ro còn lại cần nêu kịch bản chưa bao phủ, hậu quả, kiểm soát đã có và người có thẩm quyền chấp nhận. Mục tiêu 99,9% không có nghĩa không thể có sự cố; nó tạo một mức đánh giá cụ thể trong phạm vi đã thống nhất.
+Residual risks must state uncovered scenarios, consequences, existing controls, and the authorized person accepting them. A 99.9% target does not mean incidents are impossible; it establishes a concrete evaluation bar within an agreed scope.
 
-## 10. Những cách viết cần sửa
+## 10. Phrasings that need correction
 
-| Cách viết ban đầu | Vấn đề | Cách làm rõ |
+| Original phrasing | Problem | How to clarify |
 |---|---|---|
-| “Luôn sẵn sàng 24/7” | Không có chức năng, chỉ số hoặc điều kiện đo | Chỉ rõ hành trình, tập yêu cầu, thời hạn, cửa sổ và mục tiêu |
-| “Uptime 99,9%” | Chưa biết đo tiến trình, thời gian hay yêu cầu | Định nghĩa tử số, mẫu số, điểm quan sát và ngoại lệ |
-| “Có autoscaling nên chống được quá tải” | Không biết điểm nghẽn và giới hạn phụ thuộc | Đặt kịch bản tải, yêu cầu cách ly và kết quả người dùng cần đạt |
-| “Retry đến khi thành công” | Có thể nhân tải và tạo tác dụng phụ | Giới hạn retry, ngân sách thời gian và chống lặp |
-| “Trả thành công rồi xử lý sau” | Có thể che mất dữ liệu hoặc tác vụ không hoàn tất | Đặc tả tiếp nhận bền vững, trạng thái cuối và chỉ số hoàn tất |
-| “Mất dịch vụ quyền thì cho qua” | Tăng phản hồi bằng cách phá kiểm soát bảo mật | Xác định luồng nào được suy giảm và điều kiện nào vẫn bắt buộc |
-| “Có backup là phục hồi được” | Chưa chứng minh dữ liệu, khóa, quyền và thời gian | Diễn tập theo kịch bản RPO/RTO và tiêu chí nghiệp vụ |
-| “Tỷ lệ tổng hợp đạt nên mọi khách hàng đều ổn” | Có thể che một tenant mất hoàn toàn dịch vụ | Theo dõi phân nhóm quan trọng và kịch bản cách ly tải |
+| "Always available 24/7" | Lacks functions, metrics, or measurement conditions | Specify journeys, request set, time bounds, window, and target |
+| "99.9% uptime" | Unclear whether measuring processes, time, or requests | Define numerator, denominator, observation point, and exceptions |
+| "Autoscaling prevents overload" | Bottlenecks and dependency limits are unknown | Define load scenarios, isolation requirements, and user outcomes to achieve |
+| "Retry until success" | Can amplify load and create side effects | Bound retries, time budgets, and idempotency |
+| "Return success then process later" | Can hide lost data or incomplete tasks | Specify durable acceptance, terminal states, and completion metrics |
+| "Skip if permission service is down" | Increases responses by breaking security controls | Define which flows may degrade and which conditions remain mandatory |
+| "Backups mean we can recover" | Data, keys, permissions, and time are unverified | Conduct drills against RPO/RTO scenarios and business criteria |
+| "Aggregate rate passes so all customers are fine" | Can hide total outage for one tenant | Track critical cohorts and load-isolation scenarios |
 
-## 11. Bài tập vận dụng
+## 11. Practice exercise
 
-Một hệ thống cho phép người dùng tải tệp đính kèm lớn và tạo yêu cầu bảo trì bằng văn bản. Cả hai luồng dùng chung giới hạn kết nối và ổ đĩa tạm. Trong giờ cao điểm, một tenant tải nhiều tệp, khiến tenant khác không tạo được yêu cầu dù chỉ gửi nội dung ngắn.
+A system allows users to upload large attachments and create text-based maintenance requests. Both flows share connection limits and temporary disk storage. During peak hours, one tenant uploads many files, preventing another tenant from creating requests even when sending only short text.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Viết một kịch bản rủi ro có điều kiện, hành vi và hậu quả nghiệp vụ.
-2. Xác định chức năng thiết yếu và hành vi suy giảm được phép cho tải tệp.
-3. Viết một SLI cho tạo yêu cầu: tập đủ điều kiện, kết quả tốt, thời hạn và điểm quan sát.
-4. Đề xuất yêu cầu giới hạn/cách ly tài nguyên có bằng chứng đo cho từng tenant.
-5. Nêu chính sách khi tệp mới được tải một phần nhưng kết nối bị ngắt; bao gồm bản tạm và thao tác gọi lại.
-6. Chỉ ra điều kiện xác thực, phân quyền và lưu dữ liệu không được bỏ qua trong lúc quá tải.
+1. Write a risk scenario containing conditions, actions, and business consequences.
+2. Identify essential functions and permitted degraded behavior for file uploads.
+3. Write an SLI for request creation: eligible set, good outcomes, time bound, and observation point.
+4. Propose resource-limiting/isolation requirements with measurable per-tenant evidence.
+5. State the policy when a file is partially uploaded and the connection drops; include temporary files and retry operations.
+6. Identify authentication, authorization, and data-persistence conditions that must not be bypassed during overload.
 
-**Gợi ý tự đối chiếu:** rủi ro xuất phát từ tài nguyên chung, không chỉ tổng lưu lượng. Cần đo kết quả của tenant không gây tải và chứng minh những giới hạn được thực thi ở nơi tài nguyên thật sự được tiêu thụ. Có thể trì hoãn hoặc từ chối tải tệp vượt chính sách, nhưng không được trả thành công cho một tệp chưa lưu hợp lệ hay cho phép tải tệp trái quyền.
+**Self-check hints:** the risk originates from shared resources, not just total traffic volume. Outcomes of non-offending tenants must be measured, and limits must be proven to be enforced where resources are actually consumed. Uploads exceeding policy may be deferred or rejected, but success must never be returned for an invalidly persisted file nor may unauthorized file downloads be allowed.
 
-## 12. Checklist bàn giao yêu cầu availability
+## 12. Availability requirements handoff checklist
 
-- [ ] Có người dùng hợp lệ, chức năng thiết yếu và hậu quả gián đoạn rõ ràng.
-- [ ] SLI có điểm quan sát, tử số, mẫu số và quy tắc phân loại từ trước.
-- [ ] SLO có cửa sổ đo, điều kiện tải và cách xử lý khoảng bảo trì.
-- [ ] Có kiểm tra hành trình từ bên ngoài và phân nhóm khách hàng quan trọng.
-- [ ] Ngân sách lỗi theo thời gian và theo yêu cầu không bị trộn lẫn.
-- [ ] Giới hạn tài nguyên, timeout và retry có phạm vi, ngưỡng và hành vi khi chạm giới hạn.
-- [ ] Chế độ suy giảm vẫn giữ điều kiện xác thực, phân quyền và toàn vẹn cần thiết.
-- [ ] Các thao tác ghi/gọi lại có chính sách chống lặp và trạng thái kết quả rõ ràng.
-- [ ] Dự phòng đã xét phụ thuộc và nguyên nhân lỗi chung.
-- [ ] Log, audit, cảnh báo và người phản hồi được xác định.
-- [ ] RPO/RTO gắn với kịch bản và được kiểm chứng bằng phục hồi quy trình thực.
-- [ ] Yêu cầu có liên kết rủi ro, kiến trúc, bằng chứng và người chịu trách nhiệm rủi ro còn lại.
+- [ ] Legitimate users, essential functions, and disruption consequences are clear.
+- [ ] SLIs have observation points, numerators, denominators, and pre-defined classification rules.
+- [ ] SLOs have measurement windows, load conditions, and handling for maintenance periods.
+- [ ] External journey checks and segmentation of critical customer groups exist.
+- [ ] Time-based and request-based error budgets are not mixed.
+- [ ] Resource limits, timeouts, and retries have scope, thresholds, and threshold-breach behavior.
+- [ ] Degraded modes preserve required authentication, authorization, and integrity conditions.
+- [ ] Write/retry operations have clear idempotency policies and result states.
+- [ ] Redundancy accounts for dependencies and common-cause failures.
+- [ ] Logs, audits, alerts, and responders are defined.
+- [ ] RPO/RTO are bound to scenarios and verified via realistic recovery procedures.
+- [ ] Requirements link to risks, architecture, evidence, and residual risk owners.
 
-Availability có giá trị khi người dùng được phép thực hiện đúng công việc trong thời hạn cần thiết, kể cả khi có tải bất thường hoặc sự cố trong phạm vi đã thiết kế. Đặc tả rõ cách đo, hành vi suy giảm và điều kiện phục hồi giúp biến mục tiêu đó thành yêu cầu có thể triển khai và kiểm chứng.
+Availability has value when authorized users can perform the right work within required timeframes, even under abnormal load or in-scope incidents. Clearly specifying measurement, degraded behavior, and recovery conditions turns that objective into implementable and verifiable requirements.

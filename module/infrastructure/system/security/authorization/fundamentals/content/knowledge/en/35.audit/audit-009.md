@@ -1,72 +1,72 @@
-# Audit review: Rà soát bằng chứng phân quyền
+# Audit Review: Reviewing Authorization Evidence
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **audit review** trong hệ thống phân quyền khác gì với thu thập audit log, giám sát cảnh báo và kiểm tra quyền của một người dùng.
-2. Xác định bằng chứng cần thu thập để đánh giá quyền đã cấp, thay đổi chính sách và các quyết định cho phép hoặc từ chối truy cập.
-3. Thực hiện quy trình rà soát từ xác định phạm vi, đối soát quyền, điều tra bất thường đến khắc phục và xác nhận lại.
-4. Nhận diện các vấn đề như quyền dư thừa, quyền hết nhu cầu, truy cập xuyên tenant trái phép, thiếu kiểm tra quyền trên server và thiếu dấu vết kiểm toán.
-5. Lập kết luận có người chịu trách nhiệm, có bằng chứng và có thể kiểm tra lại.
+1. Explain how **audit review** in an authorization system differs from collecting audit logs, monitoring alerts, and checking one user's permissions.
+2. Identify the evidence required to evaluate granted permissions, policy changes, and access allow or deny decisions.
+3. Execute a review workflow from scoping and entitlement reconciliation to anomaly investigation, remediation, and re-verification.
+4. Spot issues such as excessive permissions, stale entitlements, unauthorized cross-tenant access, missing server-side enforcement, and missing audit trails.
+5. Produce conclusions with accountable owners, verifiable evidence, and repeatability.
 
-## 1. Audit review là gì?
+## 1. What Is an Audit Review?
 
-Trong module **Security Authorization Fundamentals**, authorization là bước quyết định một **chủ thể** (subject) có được thực hiện một **hành động** (action) trên một **tài nguyên** (resource) trong **ngữ cảnh** (context) cụ thể hay không. Authentication chỉ xác định danh tính; tài khoản đăng nhập thành công vẫn có thể bị từ chối đọc dữ liệu của tenant khác.
+In the **Security Authorization Fundamentals** module, authorization is the step deciding whether a **subject** is permitted to perform an **action** on a **resource** within a specific **context**. Authentication only establishes identity; a validly signed-in account can still be denied reading another tenant's data.
 
-**Audit review** là hoạt động rà soát có chủ đích các **quyền đang tồn tại**, **thay đổi quyền/chính sách** và **bằng chứng truy cập thực tế** để trả lời ba câu hỏi:
+**Audit review** is the deliberate examination of **existing permissions**, **permission/policy changes**, and **actual access evidence** to answer three questions:
 
-- **Quyền có phù hợp không?** Ai đang có quyền gì, do đâu, với phạm vi tài nguyên và tenant nào, còn lý do kinh doanh hợp lệ hay không?
-- **Quyết định truy cập có đúng không?** Khi yêu cầu xảy ra, cơ chế thực thi trên server đã áp dụng đúng chính sách đang có hiệu lực hay chưa?
-- **Có thể giải trình và sửa sai không?** Ai phê duyệt, dữ liệu nào chứng minh, sai lệch được xử lý ra sao và ai xác nhận việc xử lý?
+- **Are permissions appropriate?** Who holds what permissions, from what source, for which resources and tenants, and is there still a valid business need?
+- **Were access decisions correct?** When requests occurred, did server-side enforcement apply the actually effective policy?
+- **Are things accountable and remediable?** Who approved, what data proves it, how are discrepancies fixed, and who verifies the fix?
 
-Thu thập log là điều kiện đầu vào, chưa phải kết quả rà soát. Một dòng log ghi `ALLOW` chỉ cho biết hệ thống đã ra quyết định cho phép; **không tự chứng minh quyết định đó đúng**. Reviewer cần đối chiếu với chính sách, chủ sở hữu dữ liệu, quyền được duyệt và điều kiện tại thời điểm xảy ra truy cập.
+Collecting logs is an input prerequisite, not a review outcome. A log line showing `ALLOW` only tells you the system rendered an allow decision; **it does not prove the decision was right**. Reviewers must reconcile against policies, data owners, approved entitlements, and conditions at the time access occurred.
 
-| Hoạt động | Câu hỏi chính | Kết quả |
+| Activity | Core question | Output |
 |---|---|---|
-Audit logging | Hệ thống đã ghi nhận sự kiện gì? | Bản ghi có thời gian, chủ thể, hành động, đối tượng, quyết định, dấu liên kết |
-Monitoring/alerting | Có dấu hiệu bất thường nào cần xử lý ngay? | Cảnh báo, sự cố, tín hiệu vận hành |
-Access review/recertification | Quyền đã cấp cho người dùng hoặc service còn cần thiết? | Giữ, thu hồi, giới hạn hoặc phê duyệt lại quyền |
-**Authorization audit review** | Quyền, chính sách và việc thực thi có nhất quán, hợp lệ và kiểm chứng được? | Phát hiện, bằng chứng, hành động khắc phục, xác minh và phê duyệt kết quả |
+| Audit logging | What events did the system record? | Timestamped records with subject, action, target, decision, correlation IDs |
+| Monitoring/alerting | Are there anomalies needing immediate action? | Alerts, incidents, operational signals |
+| Access review/recertification | Do permissions granted to users or services remain necessary? | Keep, revoke, narrow, or re-approve access |
+| **Authorization audit review** | Are permissions, policies, and enforcement consistent, valid, and verifiable? | Findings, evidence, remediation actions, verification, and sign-off |
 
-Audit review có thể thực hiện **định kỳ** (ví dụ hằng quý cho các quyền thông thường), **theo mức độ rủi ro** (thường xuyên hơn với quyền quản trị/xuất dữ liệu) hoặc **khi có sự kiện kích hoạt** (thay đổi vai trò, nghỉ việc, thay đổi policy, phát hiện truy cập lạ, sự cố). Chu kỳ cụ thể phải do tổ chức lựa chọn và ghi nhận, không có một chu kỳ chung phù hợp mọi hệ thống.
+Audit reviews can run **periodically** (e.g., quarterly for standard access), **risk-based** (more frequently for administrative or data-export access), or **event-triggered** (role changes, departures, policy updates, unusual access, incidents). Specific cadences must be chosen and documented by each organization; no single cadence suits every system.
 
-## 2. Phạm vi kiểm tra trong một hệ thống phân quyền
+## 2. Review Scope in an Authorization System
 
-Reviewer phải nhìn vào cả **trạng thái quyền** lẫn **quyết định truy cập theo thời gian**.
+Reviewers must examine both **permission state** and **access decisions over time**.
 
-| Đối tượng rà soát | Điều cần đối chiếu | Rủi ro thường gặp |
+| Review target | What to reconcile | Common risks |
 |---|---|---|
-Danh tính người dùng, service account, API client | Trạng thái hoạt động, chủ sở hữu, tenant, vòng đời | Tài khoản nghỉ việc vẫn có quyền; service account không có owner |
-Role và nhóm (RBAC) | Membership, role được gán, quyền suy ra từ role, cấp quyền trực tiếp | Role quá rộng, tích lũy quyền khi đổi nhóm, quyền vượt nhu cầu |
-Thuộc tính và điều kiện (ABAC) | Tenant, bộ phận, trạng thái tài nguyên, thời gian, thiết bị, môi trường | Thuộc tính cũ/sai, điều kiện bị bỏ qua hoặc bị tin theo dữ liệu client |
-Quyền cấp trên đối tượng | Owner, sharing, ACL, thời hạn chia sẻ | Người không liên quan vẫn đọc/sửa được tài nguyên cụ thể |
-Ranh giới tenant | `actorTenant`, `resourceTenant`, ngoại lệ đã duyệt | IDOR/BOLA, truy cập dữ liệu của khách hàng khác |
-Chính sách và điểm thực thi | Policy version, nơi kiểm tra trên server, default deny | Endpoint, job, export hoặc đường truy cập nội bộ bỏ qua authorization |
-Quyền nhạy cảm | Quản trị, impersonation, đổi role, xuất hàng loạt, break-glass | Đặc quyền kéo dài hoặc không có phê duyệt và truy vết |
-Nhật ký và bằng chứng | Độ đầy đủ, tính toàn vẹn, khả năng liên kết theo request | Không tái dựng được ai đã truy cập gì và tại sao |
+| User identities, service accounts, API clients | Active status, owner, tenant, lifecycle | Departed accounts retain access; unowned service accounts |
+| Roles and groups (RBAC) | Memberships, assigned roles, derived permissions, direct grants | Overbroad roles, privilege creep across group moves, excess access |
+| Attributes and conditions (ABAC) | Tenant, department, resource state, time, device, environment | Stale/wrong attributes, bypassed conditions, trusting client data |
+| Object-level permissions | Owners, sharing, ACLs, sharing expirations | Unrelated users still reading/editing specific resources |
+| Tenant boundaries | `actorTenant`, `resourceTenant`, approved exceptions | IDOR/BOLA, accessing other customers' data |
+| Policies and enforcement points | Policy version, server check locations, default deny | Endpoints, jobs, exports, or internal paths skipping authorization |
+| Sensitive privileges | Admin, impersonation, role changes, bulk exports, break-glass | Standing privileges or lacking approvals and traceability |
+| Logs and evidence | Completeness, integrity, request correlation | Unable to reconstruct who accessed what and why |
 
-Với RBAC, không chỉ kiểm tra tên role mà phải **mở rộng role thành tập hành động thực tế**. Với ABAC, phải đánh giá giá trị thuộc tính và quy tắc ở **thời điểm yêu cầu**, vì trạng thái hôm nay có thể khác quá khứ. Với quyền trên đối tượng và multi-tenant, kiểm tra quyền trên một endpoint tổng quát là chưa đủ: cùng hành động `read` nhưng tài nguyên A và B có thể cho kết quả khác nhau.
+For RBAC, do not check only role names—**expand roles into actual permitted actions**. For ABAC, evaluate attribute values and rules at the **request timestamp**, because today's state may differ from the past. For object-level and multi-tenant access, checking permissions on a generic endpoint is insufficient: the same `read` action can yield different results on resource A vs. resource B.
 
-Đặc biệt cần bao phủ các tuyến dễ bị bỏ sót: REST/GraphQL, job nền, message consumer, batch export, truy vấn trực tiếp từ service, API nội bộ và thao tác quản trị. Giao diện ẩn nút không thay thế kiểm tra quyền tại server.
+Ensure coverage of easily overlooked paths: REST/GraphQL, background jobs, message consumers, batch exports, direct service-to-service queries, internal APIs, and admin tools. Hidden UI buttons never replace server-side authorization checks.
 
-## 3. Bằng chứng cần thiết
+## 3. Required Evidence
 
-Trước khi kết luận, xác định **nguồn dữ liệu**, **mốc thời gian**, **phiên bản chính sách** và **người chịu trách nhiệm**. Một cuộc review có thể dùng:
+Before drawing conclusions, identify **data sources**, **time windows**, **policy versions**, and **accountable owners**. A review may draw on:
 
-| Nguồn | Bằng chứng tối thiểu | Dùng để xác minh |
+| Source | Minimum evidence | Used to verify |
 |---|---|---|
-Hệ thống danh tính/HR hoặc quản lý service account | ID ổn định, trạng thái, owner, tenant, ngày ngừng hoạt động | Chủ thể có còn hợp lệ không |
-Kho quyền hiện hành và lịch sử thay đổi | Role, direct grant, ACL, scope, thời hạn, người cấp, thời điểm cấp/thu hồi | Quyền nào có hiệu lực tại thời điểm cần kiểm |
-Policy repository hoặc policy registry | Policy ID, version, thay đổi, review/approval | Quy tắc chính xác nào đã áp dụng |
-Authorization decision log | Chủ thể, hành động, resource, tenant, kết quả ALLOW/DENY, reason, request/correlation ID | Quyết định đã được tính toán thế nào |
-Log thực thi tại server/API gateway | Endpoint/job, kết quả thực thi, trạng thái phản hồi, request ID | Quyết định có được thực thi hay bị bỏ qua |
-Phiếu yêu cầu/phê duyệt ngoại lệ | Người yêu cầu, người duyệt, lý do, giới hạn phạm vi, thời hạn | Quyền nhạy cảm hoặc xuyên tenant có căn cứ hay không |
-Test, cấu hình triển khai, kiểm kê endpoint | Kiểm thử từ chối, kiểm thử xuyên tenant, kết quả kiểm tra điểm thực thi | Phát hiện đường đi chưa được bảo vệ |
+| Identity/HR systems or service account registry | Stable ID, status, owner, tenant, offboarding date | Whether the subject remains valid |
+| Current entitlement store and change history | Roles, direct grants, ACLs, scopes, expirations, granter, grant/revoke times | Which permissions were active at the target time |
+| Policy repository or policy registry | Policy ID, version, edits, reviews/approvals | Which exact rules applied |
+| Authorization decision logs | Subject, action, resource, tenant, ALLOW/DENY, reason, request/correlation ID | How the decision was computed |
+| Server/API gateway execution logs | Endpoint/job, execution outcome, response status, request ID | Whether the decision was enforced or bypassed |
+| Exception request/approval tickets | Requester, approver, rationale, scope limits, expiration | Whether sensitive or cross-tenant access was justified |
+| Tests, deployment config, endpoint inventory | Denial tests, cross-tenant tests, enforcement-point checks | Uncovering unprotected execution paths |
 
-Một event phục vụ audit thường cần: `occurred_at` (UTC), `request_id`, `actor_id`, `actor_tenant_id`, `action`, `resource_type`, `resource_id` hoặc mã định danh được bảo vệ, `resource_tenant_id`, `decision`, `reason_code`, `policy_id`, `policy_version`, `enforcement_result` và nguồn phát sinh. Nếu quyết định phụ thuộc thuộc tính biến động, cần lưu tham chiếu tới snapshot/phiên bản thuộc tính đủ để tái dựng bối cảnh.
+A useful audit event typically needs: `occurred_at` (UTC), `request_id`, `actor_id`, `actor_tenant_id`, `action`, `resource_type`, `resource_id` or protected identifier, `resource_tenant_id`, `decision`, `reason_code`, `policy_id`, `policy_version`, `enforcement_result`, and emitter source. When decisions rely on dynamic attributes, retain a reference to an attribute snapshot/version sufficient to reconstruct context.
 
-Ví dụ một bản ghi **giả lập, đã lược bỏ dữ liệu nhạy cảm**:
+Example of a **synthetic record with sensitive data redacted**:
 
 ```json
 {
@@ -87,57 +87,57 @@ Ví dụ một bản ghi **giả lập, đã lược bỏ dữ liệu nhạy c�
 }
 ```
 
-Đây là **dấu hiệu cần điều tra**, không phải kết luận chắc chắn có lỗ hổng: reviewer phải kiểm tra xem `user-042` có quyền hỗ trợ xuyên tenant được phê duyệt, có thời hạn và đúng phạm vi hay không. Nếu thiếu phê duyệt hoặc policy không cho phép, đó là quyền vượt ranh giới tenant cần xử lý.
+This is a **signal requiring investigation**, not automatic proof of a vulnerability: the reviewer must verify whether `user-042` held an approved, time-bounded, properly scoped cross-tenant support permission. If approvals are missing or policy forbids it, that represents a tenant-boundary breach to remediate.
 
-**Chất lượng bằng chứng:** đồng bộ thời gian, dùng ID ổn định, ghi nhận cả `ALLOW` lẫn `DENY`, liên kết log quyết định với log thực thi và ghi lại thời gian mất log. Bảo vệ log khỏi sửa/xóa trái phép bằng phân quyền, lưu trữ bền vững và cơ chế phát hiện thay đổi theo mức rủi ro. Không ghi access token, mật khẩu, session secret, payload chứa dữ liệu cá nhân hoặc toàn bộ nội dung tài liệu vào audit log. Chỉ người có nhiệm vụ được truy cập bằng chứng; thời gian lưu và xóa phải theo chính sách áp dụng.
+**Evidence quality:** synchronize clocks, use stable IDs, record both `ALLOW` and `DENY`, correlate decision logs with execution logs, and record log outage windows. Protect logs from unauthorized edits/deletes via access controls, durable storage, and risk-appropriate tamper detection. Never write access tokens, passwords, session secrets, personal data payloads, or full document contents into audit logs. Only authorized personnel may access evidence; retention and deletion must follow applicable policy.
 
-Nếu luồng audit bắt buộc phải có bằng chứng cho hành động đặc quyền, thiết kế cần xác định rõ hành vi khi hệ thống lưu log gặp sự cố (ví dụ hàng đợi bền vững hoặc từ chối hành động theo chính sách rủi ro). Không được mặc định im lặng bỏ qua việc mất log rồi xem bằng chứng là đầy đủ.
+If auditing is mandatory for privileged actions, the design must define behavior when log storage fails (e.g., durable queuing or denying the action per risk policy). Never silently ignore lost logs and treat evidence as complete.
 
-## 4. Quy trình audit review có thể lặp lại
+## 4. A Repeatable Audit Review Workflow
 
 ```mermaid
 flowchart TD
-    A["Xác định phạm vi và tiêu chí"] --> B["Thu thập snapshot và log"]
-    B --> C["Đối soát quyền, policy, phê duyệt"]
-    C --> D["Điều tra sai lệch và kiểm tra thực thi"]
-    D --> E["Ghi nhận phát hiện, ưu tiên xử lý"]
-    E --> F["Thu hồi/sửa policy/sửa code"]
-    F --> G["Kiểm thử lại và xác nhận bằng chứng"]
-    G --> H["Ký duyệt, lưu hồ sơ, lên lịch review tiếp"]
-    D -->|Thiếu dữ liệu| B
+    A["Define scope and criteria"] --> B["Collect snapshots and logs"]
+    B --> C["Reconcile permissions, policies, approvals"]
+    C --> D["Investigate discrepancies and verify enforcement"]
+    D --> E["Document findings and prioritize remediation"]
+    E --> F["Revoke access / fix policy / fix code"]
+    F --> G["Retest and verify evidence"]
+    G --> H["Sign off, archive record, schedule next review"]
+    D -->|Missing data| B
 ```
 
-### Bước 1 — Đặt câu hỏi, chọn phạm vi và tiêu chí
+### Step 1 — Frame Questions, Scope, and Criteria
 
-Ghi rõ hệ thống/tenant/endpoint, khoảng thời gian, nhóm quyền, nguồn dữ liệu và người review. Định nghĩa trước **quyền hợp lệ** theo nguyên tắc least privilege: vai trò công việc nào cần hành động nào, tài nguyên nào, điều kiện nào và trong bao lâu. Danh mục quyền nhạy cảm cần ưu tiên gồm cấp quyền, thay đổi chính sách, impersonation, đọc dữ liệu nhạy cảm và xuất dữ liệu hàng loạt.
+Specify systems/tenants/endpoints, time window, permission groups, data sources, and reviewers. Define **valid permissions** up front under least privilege: which job roles require which actions, resources, conditions, and durations. Priority sensitive privileges include permission grants, policy edits, impersonation, sensitive data reads, and bulk exports.
 
-Ví dụ phạm vi: “Review toàn bộ quyền `invoice.export` trong tháng 11, bao gồm cấp quyền trực tiếp, role Finance, service account, exception hỗ trợ khách hàng và mọi lần `ALLOW`.”
+Example scope: “Review all `invoice.export` permissions in November, including direct grants, Finance roles, service accounts, customer support exceptions, and all `ALLOW` events.”
 
-### Bước 2 — Chụp trạng thái và xác minh độ đầy đủ
+### Step 2 — Capture Snapshots and Verify Completeness
 
-Xuất danh sách principal, role/ACL/grant, tenant, policy version, sự kiện cấp/thu hồi quyền, log quyết định và log thực thi trong cùng khoảng thời gian. Kiểm tra độ phủ của nguồn dữ liệu, trùng lặp/mất sự kiện, chênh thời gian và phân quyền đọc log. **Trạng thái quyền hiện tại không đủ để suy ra quyền ở thời điểm quá khứ**; cần lịch sử thay đổi hoặc snapshot có dấu thời gian.
+Export principals, roles/ACLs/grants, tenants, policy versions, permission grant/revoke events, decision logs, and execution logs over the same window. Check source coverage, duplicate/missing events, clock skew, and log read permissions. **Current permission state is insufficient to infer historical permissions**; you need change history or timestamped snapshots.
 
-Nếu thiếu log hoặc không có lịch sử thay đổi, đánh dấu **giới hạn bằng chứng** và chủ động bổ sung nguồn xác minh; không đánh giá “đạt” chỉ vì chưa thấy bất thường.
+If logs or change histories are missing, mark an **evidence limitation** and actively seek supplementary verification; never rate something “passed” merely because no anomalies appeared.
 
-### Bước 3 — Đối soát entitlement với nhu cầu và phê duyệt
+### Step 3 — Reconcile Entitlements Against Need and Approval
 
-Với từng principal, xác định quyền hiệu lực = quyền từ các role/nhóm + quyền trực tiếp + ACL/quan hệ + điều kiện ABAC + các ngoại lệ được phép. Đối chiếu với owner, nhiệm vụ, tenant, phê duyệt và thời hạn; xem quyền có bị kế thừa ngoài dự kiến không. Đặc biệt tìm:
+For each principal, compute effective permissions = role/group permissions + direct grants + ACLs/relationships + ABAC conditions + authorized exceptions. Cross-check against owners, duties, tenants, approvals, and expirations; check for unintended inheritance. Specifically hunt for:
 
-- Principal đã nghỉ việc, bị vô hiệu hóa, không còn owner nhưng quyền vẫn tồn tại.
-- Quyền trực tiếp hoặc role quá rộng, quyền quản trị cố định thay vì quyền tạm thời có giới hạn.
-- Exception hết hạn nhưng vẫn cho phép truy cập.
-- Service account dùng chung, có quyền truy cập nhiều tenant mà không có ranh giới rõ ràng.
-- Người có thể tự cấp, tự phê duyệt và tự sử dụng cùng một quyền nhạy cảm (thiếu phân tách trách nhiệm).
+- Departed, disabled, or unowned principals still holding permissions.
+- Overly broad direct permissions or roles, or standing admin access instead of bounded temporary access.
+- Expired exceptions that still grant access.
+- Shared service accounts accessing multiple tenants without clear boundaries.
+- Users able to self-grant, self-approve, and exercise the same sensitive privilege (lacking separation of duties).
 
-Không mặc định quyền không được sử dụng trong một khoảng thời gian là vô ích; phải xác nhận với chủ sở hữu nghiệp vụ, đặc biệt đối với quyền dùng khi khẩn cấp.
+Never assume permissions unused over a period are unnecessary; confirm with the business owner, especially for emergency-only rights.
 
-### Bước 4 — Kiểm tra các quyết định và điểm thực thi
+### Step 4 — Verify Decisions and Enforcement Points
 
-Lấy mẫu theo rủi ro: mọi thay đổi quyền nhạy cảm, mọi truy cập xuyên tenant, các đợt export lớn, biến động đột ngột; sau đó lấy mẫu đại diện phần lưu lượng thường. Với mỗi sự kiện, tái dựng `subject + action + resource + context + policy_version`, tính kết quả **đáng lẽ phải có** và so với quyết định/việc thực thi thực tế.
+Sample by risk: all sensitive permission changes, all cross-tenant accesses, large exports, sudden spikes; then take representative samples of normal traffic. For each event, reconstruct `subject + action + resource + context + policy_version`, compute what the result **should have been**, and compare against actual decisions and execution.
 
-Thử cả **đường được phép** và **đường bị từ chối**: user của tenant A không được đọc invoice riêng tenant B, user chỉ có `invoice.read` không được `invoice.export`, tài khoản bị thu hồi quyền phải bị chặn ngay theo cơ chế hiệu lực của hệ thống. Kiểm tra trên endpoint, job và luồng export thực tế; không dựa vào ảnh giao diện.
+Test both **allowed paths** and **denied paths**: Tenant A users must not read Tenant B private invoices, users with `invoice.read` only must not `invoice.export`, and revoked accounts must be blocked promptly per the system's revocation semantics. Test real endpoints, jobs, and export flows—not UI screenshots.
 
-Ví dụ truy vấn phát hiện **ứng viên** truy cập xuyên tenant (PostgreSQL; bảng và cột chỉ minh họa):
+Example query to find **candidate** cross-tenant accesses (PostgreSQL; tables and columns illustrative):
 
 ```sql
 SELECT a.occurred_at, a.request_id, a.actor_id,
@@ -159,79 +159,79 @@ WHERE a.decision = 'ALLOW'
   );
 ```
 
-Truy vấn giả định bảng ngoại lệ chứa phê duyệt có hiệu lực và đã được xác minh về scope, owner, trạng thái. Trường hợp service toàn cục, công việc được ủy quyền, tài nguyên chia sẻ hoặc actor chưa được gán tenant cần được mô hình hóa và rà soát riêng. **Một bản ghi nằm trong kết quả là tín hiệu điều tra, chưa tự động là vi phạm**. Ngược lại, sự kiện không xuất hiện trong truy vấn cũng không chứng minh hệ thống an toàn: endpoint có thể không ghi log hoặc không gọi bộ kiểm tra phân quyền.
+This query assumes the exceptions table holds active approvals verified for scope, owner, and status. Global services, delegated tasks, shared resources, or unassigned-tenant actors must be modeled and reviewed separately. **A row returned by the query is an investigative lead, not automatically a violation.** Conversely, events absent from the query do not prove safety: an endpoint might skip logging or skip calling authorization checks altogether.
 
-### Bước 5 — Ghi phát hiện và ưu tiên
+### Step 5 — Document and Prioritize Findings
 
-Mỗi phát hiện cần tối thiểu: mã phát hiện, hành vi/điều kiện gây ra, phạm vi ảnh hưởng, thời gian, bằng chứng với ID truy vết, chính sách kỳ vọng, quyết định thực tế, mức độ nghiêm trọng và lý do, owner khắc phục, hạn xử lý, trạng thái. Mức ưu tiên dựa trên **khả năng khai thác, tính nhạy cảm, phạm vi tài nguyên, số tenant và tác động**, không chỉ số lượng log.
+Each finding needs at least: finding ID, triggering behavior/condition, blast radius, timestamps, evidence with trace IDs, expected policy, actual decision, severity and rationale, remediation owner, due date, and status. Prioritize by **exploitability, sensitivity, resource scope, tenant count, and impact**, not raw log volume.
 
-Ví dụ: truy cập thành công vào dữ liệu tenant khác thường cần ưu tiên cao vì phá vỡ ranh giới dữ liệu. Một quyền cấp dư nhưng chưa phát sinh truy cập vẫn là sai lệch phải xử lý; việc “chưa từng dùng” không xóa rủi ro. Khi có dấu hiệu sự cố đang diễn ra, chuyển ngay sang quy trình ứng phó sự cố thay vì chờ kết thúc đợt review.
+For instance, successful unauthorized access to another tenant's data generally warrants high priority because it breaks data isolation. Over-provisioned permissions with zero observed usage remain a discrepancy to fix; “never used” does not eliminate risk. If signs point to an active incident, escalate immediately to incident response rather than waiting for the review cycle to close.
 
-### Bước 6 — Khắc phục, xác minh và ký duyệt
+### Step 6 — Remediate, Verify, and Sign Off
 
-Tùy nguyên nhân, thu hồi grant, giảm scope role, kết thúc session/token nếu cần, sửa thuộc tính sai, sửa policy hoặc đặt kiểm tra tại endpoint/job còn bỏ sót. Mọi thay đổi cần có người thực hiện và thời điểm áp dụng; tránh sửa dữ liệu lịch sử để làm “đẹp” kết quả.
+Depending on root cause, revoke grants, narrow role scopes, terminate sessions/tokens if needed, fix stale attributes, patch policies, or add missing enforcement on endpoints/jobs. Record who applied every change and when; avoid altering historical data to make results look “clean.”
 
-Reviewer xác minh bằng **trạng thái quyền sau sửa**, **negative test**, **log mới** và **sự phù hợp với policy**. Owner nghiệp vụ phê duyệt quyền còn cần thiết; bộ phận an toàn hoặc người kiểm tra độc lập xác nhận xử lý phát hiện mức cao. Người sở hữu quyền nhạy cảm không tự phê duyệt quyền của chính mình. Cuối cùng ghi ngày review tiếp theo và lưu hồ sơ trong kho có phân quyền.
+Reviewers verify via **post-fix permission state**, **negative tests**, **fresh logs**, and **policy alignment**. Business owners approve still-needed permissions; security teams or independent reviewers confirm closure of high-severity findings. Owners of sensitive privileges must not self-approve their own permissions. Finally, record the next review date and archive the case in an access-controlled store.
 
-## 5. Tình huống thực hành: quyền xuất hóa đơn trong SaaS đa tenant
+## 5. Practical Scenario: Invoice Export Access in a Multi-Tenant SaaS
 
-Một hệ thống hóa đơn có `tenant-a` và `tenant-b`. Role `viewer` chỉ được `invoice.read` trong tenant của mình; `finance` được `invoice.export` trong tenant; nhân viên hỗ trợ chỉ được truy cập tenant khách hàng khi có phê duyệt tạm thời đúng phạm vi.
+An invoicing system has `tenant-a` and `tenant-b`. Role `viewer` permits only `invoice.read` within one's own tenant; `finance` permits `invoice.export` within one's tenant; support staff may access customer tenants only with properly scoped temporary approval.
 
-| Bằng chứng | Quan sát | Kỳ vọng | Hành động review |
+| Evidence | Observation | Expected | Review action |
 |---|---|---|---|
-E1: `user-011`, role `viewer`, tenant A, `invoice.read` invoice A → ALLOW | Đúng tenant, đúng action | ALLOW | Giữ làm mẫu đường hợp lệ |
-| E2: `user-011`, role `viewer`, tenant A, `invoice.export` invoice A → ALLOW | Role chỉ có quyền đọc | DENY | Tìm direct grant, sai mapping role hoặc endpoint bỏ kiểm tra; thu hồi/sửa và test lại |
-| E3: `user-042`, tenant A, `invoice.export` invoice B → ALLOW, không tìm thấy ngoại lệ hợp lệ | Vượt tenant | DENY | Ưu tiên điều tra; hạn chế truy cập, kiểm tra policy và phạm vi dữ liệu bị ảnh hưởng |
-| E4: `svc-report`, quyền `invoice.export`, không có owner, không dùng 120 ngày | Quyền còn tồn tại nhưng thiếu người chịu trách nhiệm | Chỉ giữ khi có nhu cầu được xác nhận | Tìm owner, kiểm tra lịch chạy, giảm scope hoặc thu hồi theo quy trình |
-| E5: `user-057` bị thu hồi role, nhưng request sau thời điểm thu hồi vẫn ALLOW | Có thể do cache/token còn hiệu lực | Theo thời điểm hiệu lực thu hồi đã định nghĩa | So thời gian và cơ chế propagation, sửa nếu vượt giới hạn cho phép |
+| E1: `user-011`, role `viewer`, tenant A, `invoice.read` invoice A → ALLOW | Right tenant, right action | ALLOW | Keep as valid baseline sample |
+| E2: `user-011`, role `viewer`, tenant A, `invoice.export` invoice A → ALLOW | Role grants read only | DENY | Check direct grants, role mapping error, or unguarded endpoint; revoke/fix and retest |
+| E3: `user-042`, tenant A, `invoice.export` invoice B → ALLOW, no valid exception found | Cross-tenant | DENY | Priority investigation; restrict access, check policy and affected data scope |
+| E4: `svc-report`, `invoice.export` right, no owner, unused 120 days | Access persists without accountable owner | Keep only if confirmed needed | Find owner, inspect schedules, narrow scope or revoke per process |
+| E5: `user-057`'s role revoked, yet requests after revocation still ALLOW | Likely stale cache/token | Per defined revocation effective time | Check timing and propagation mechanism; fix if beyond allowed bound |
 
-Đối với E2, reviewer nên lấy `request_id`, tìm log quyết định và log API, tra role/grant tại **đúng thời điểm**. Nếu PDP đã trả `DENY` nhưng API vẫn phản hồi dữ liệu, lỗi nằm ở **điểm thực thi (PEP)**. Nếu PDP trả `ALLOW` trái với role được duyệt, cần kiểm tra quyền hiệu lực, dữ liệu thuộc tính và chính sách. Hai nguyên nhân này dẫn tới hai cách sửa khác nhau.
+For E2, the reviewer should pull `request_id`, inspect decision and API logs, and check roles/grants at **that exact timestamp**. If the PDP returned `DENY` yet the API still served data, the bug lies in the **Policy Enforcement Point (PEP)**. If the PDP returned `ALLOW` contradicting approved roles, inspect effective entitlements, attribute data, and policies. Those two causes require different fixes.
 
-Mẫu hồ sơ phát hiện:
+Sample finding record:
 
 ```text
 Finding: AUTH-REV-017
-Phạm vi: billing-api / tenant-b / invoice.export
-Thời điểm: 2026-11-20T08:12:31Z
+Scope: billing-api / tenant-b / invoice.export
+Timestamp: 2026-11-20T08:12:31Z
 Evidence: req-7b19, grant snapshot 2026-11-20, policy invoice-access v12
-Kỳ vọng: DENY nếu không có ngoại lệ xuyên tenant hợp lệ
-Thực tế: ALLOW + PERMITTED; chưa tìm thấy phê duyệt
-Phân loại: cần điều tra khẩn; đánh giá tác động trước khi chốt mức độ
-Owner: nhóm Billing + nhóm IAM
-Khắc phục: khóa đường truy cập sai; sửa policy/PEP hoặc grant theo nguyên nhân
-Xác minh: request xuyên tenant bị DENY; request hợp lệ cùng tenant vẫn ALLOW
-Kết luận: chỉ đóng sau khi có bằng chứng, reviewer độc lập xác nhận
+Expected: DENY absent a valid cross-tenant exception
+Actual: ALLOW + PERMITTED; no approval found
+Classification: urgent investigation needed; assess impact before finalizing severity
+Owner: Billing team + IAM team
+Remediation: close wrong access path; fix policy/PEP or grant per root cause
+Verification: cross-tenant requests DENY; valid same-tenant requests still ALLOW
+Conclusion: close only after evidence exists and independent reviewer confirms
 ```
 
-## 6. Câu hỏi kiểm tra và chỉ số hiệu quả
+## 6. Verification Questions and Effectiveness Metrics
 
-Để cuộc review có thể được kiểm toán lại, tối thiểu phải trả lời được:
+For a review itself to be auditable, it must answer at minimum:
 
-1. **Ai** review, **review cái gì**, trong **khoảng thời gian nào**, dựa trên phiên bản policy nào?
-2. Quyền có được phê duyệt, đúng scope tenant/object, đúng thời hạn và đúng nhu cầu?
-3. Có đường truy cập nào thiếu enforcement, có `ALLOW` sai hoặc `DENY` đáng nghi cần điều tra?
-4. Bằng chứng có đủ để kiểm tra các kết luận không? Khoảng mất log nào chưa thể đánh giá?
-5. Phát hiện đã giao cho ai, xử lý lúc nào và kiểm thử sau sửa cho kết quả gì?
-6. Ai ký duyệt kết luận, các ngoại lệ còn mở và lần review tiếp theo là khi nào?
+1. **Who** reviewed, **what** was reviewed, over **which time window**, and under **which policy versions**?
+2. Were entitlements approved, properly tenant/object-scoped, time-bounded, and justified?
+3. Were any access paths missing enforcement, producing improper `ALLOW`s, or showing suspicious `DENY`s needing investigation?
+4. Was evidence sufficient to support conclusions? Which log gaps remain unassessed?
+5. To whom were findings assigned, when were they fixed, and what did post-fix tests show?
+6. Who signed off on conclusions, what exceptions remain open, and when is the next review?
 
-Một số chỉ số có ích để theo dõi theo kỳ: tỷ lệ quyền nhạy cảm được review đúng hạn; số grant mồ côi/hết hạn; tỷ lệ phát hiện được khắc phục và xác minh; thời gian đóng phát hiện theo mức rủi ro; tỷ lệ endpoint/job có bằng chứng authorization; tỷ lệ thiếu log/correlation ID. **Chỉ số đẹp không thay thế kiểm tra bằng chứng:** 100% dòng log được xem xét không có ý nghĩa nếu một luồng export không hề phát log.
+Useful periodic metrics include: percentage of sensitive privileges reviewed on time; orphaned/expired grant count; percentage of findings remediated and verified; mean time to close findings by risk; percentage of endpoints/jobs with authorization evidence; missing-log or missing-correlation-ID rates. **Good metrics never replace evidence checks:** reviewing 100% of logged lines means nothing if an export flow emits zero logs.
 
-## 7. Sai lầm thường gặp
+## 7. Common Mistakes
 
-- **Chỉ xem log `DENY`.** `ALLOW` sai là rủi ro trực tiếp; cần so quyết định với quyền đáng lẽ được phép.
-- **Chỉ so role hiện tại.** Thay đổi grant, thuộc tính và policy khiến quyết định lịch sử có thể bị đánh giá sai nếu không có dữ liệu theo thời gian.
-- **Chỉ hỏi người dùng có cần quyền không.** Owner nghiệp vụ và người phê duyệt độc lập cần đối soát với phạm vi công việc; tránh tự phê duyệt.
-- **Gộp tenant và tổ chức thành một quyền tổng quát.** Phải xét tenant và từng object, nhất là với tài nguyên chia sẻ.
-- **Tin rằng có log nghĩa là đã chặn.** Cần chứng minh quyết định được thực thi trên server; log từ PDP không thay thế log kết quả của PEP.
-- **Xem thiếu dữ liệu là “không có vấn đề”.** Ghi rõ lỗ hổng quan sát và lập việc bổ sung telemetry/kiểm thử.
-- **Thu hồi quyền xong là đóng phát hiện.** Phải kiểm tra lại đường bị từ chối, đường hợp lệ và tác động cache/token; lưu bằng chứng trước và sau sửa.
+- **Inspecting only `DENY` logs.** False `ALLOW`s are direct risk; compare decisions against what should have been allowed.
+- **Comparing only against current roles.** Changes to grants, attributes, and policies make historical evaluation inaccurate without time-indexed data.
+- **Asking only the user whether they still need access.** Business owners and independent approvers must check against job scope; avoid self-approval.
+- **Collapsing tenant and organization into one generic permission.** Evaluate tenant and per-object rules, especially for shared resources.
+- **Assuming a log line means access was blocked.** Prove the decision was enforced server-side; PDP logs do not replace PEP outcome logs.
+- **Treating missing data as “no problem.”** Document observation gaps and schedule telemetry/testing improvements.
+- **Closing findings immediately upon revoking a grant.** Re-test denied paths, valid paths, and cache/token lag; retain before-and-after remediation evidence.
 
-## 8. Bài tập tự đánh giá
+## 8. Self-Assessment Exercise
 
-Giả sử một reviewer phát hiện `svc-export` có quyền xuất dữ liệu của mọi tenant vì một policy mới được triển khai; các lần export đều có log `ALLOW`, nhưng không có hồ sơ phê duyệt cho phạm vi toàn hệ thống.
+Suppose a reviewer discovers `svc-export` has permission to export data across all tenants because a newly deployed policy took effect; exports show `ALLOW` logs, yet no approval record exists for system-wide scope.
 
-**Yêu cầu:** Nêu ít nhất ba nguồn bằng chứng cần bổ sung, một cách khoanh vùng rủi ro ngay, hai phép thử xác minh sau khi sửa và người cần phê duyệt kết quả.
+**Prompt:** Name at least three additional evidence sources to gather, one immediate risk-containment step, two post-fix verification tests, and who must sign off on the result.
 
-**Gợi ý đáp án:** Đối chiếu danh tính/owner của service, lịch sử grant, phiên bản policy triển khai, request log và phiếu phê duyệt; tạm giới hạn scope hoặc chặn export xuyên tenant theo quy trình ứng phó; thử `svc-export` xuất tenant được cấp quyền (nên ALLOW) và tenant khác (phải DENY), đồng thời kiểm tra log PEP và PDP; yêu cầu owner nghiệp vụ cùng reviewer độc lập xác nhận. Nếu thiếu thông tin về tác động thực tế, ghi rõ “chưa xác định” rồi tiếp tục điều tra, không tuyên bố an toàn.
+**Solution hint:** Reconcile service identity/owner, grant history, deployed policy version, request logs, and approval tickets; temporarily narrow scope or block cross-tenant exports per incident procedure; test `svc-export` on an authorized tenant (should ALLOW) and another tenant (must DENY), checking both PEP and PDP logs; require business owner and independent reviewer sign-off. If actual impact remains unknown, explicitly mark “undetermined” and continue investigating rather than declaring everything safe.
 
-**Tiêu chí hoàn thành:** Một cuộc authorization audit review đạt yêu cầu khi **phạm vi và tiêu chí rõ**, **bằng chứng đủ và có thể truy vết**, **quyền và quyết định được đối soát với chính sách tại đúng thời điểm**, **sai lệch có owner**, và **khắc phục được kiểm chứng trước khi đóng**.
+**Completion criteria:** An authorization audit review meets standards when **scope and criteria are clear**, **evidence is sufficient and traceable**, **permissions and decisions are reconciled against policy at the exact point in time**, **discrepancies have owners**, and **remediation is verified prior to closure**.

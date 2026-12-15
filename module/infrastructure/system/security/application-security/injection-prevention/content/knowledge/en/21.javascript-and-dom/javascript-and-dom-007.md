@@ -1,144 +1,144 @@
-# Script URL: ngăn dữ liệu không tin cậy trở thành mã JavaScript qua URL
+# Script URL: preventing untrusted data from becoming JavaScript code via URLs
 
-## 1. Script URL là gì và vì sao nguy hiểm?
+## 1. What is a Script URL and why is it dangerous?
 
-Trong ứng dụng web, một **URL** có thể chỉ tới tài liệu hoặc tài nguyên để trình duyệt tải. Tuy nhiên, có những ngữ cảnh mà URL lại quyết định **mã JavaScript nào sẽ được thực thi**. Khi đầu vào không tin cậy được đưa vào những ngữ cảnh đó mà không có ràng buộc phù hợp, ứng dụng có thể tạo ra XSS hoặc một đường thực thi mã ngoài ý định.
+In web applications, a **URL** normally points to a document or resource for the browser to fetch. However, there are contexts where a URL determines **which JavaScript code will execute**. When untrusted input enters those contexts without proper constraints, the application can introduce XSS or an unintended code execution path.
 
-Thuật ngữ **Script URL** trong bài này cần được hiểu theo **hai trường hợp quan trọng nhưng khác nhau**:
+The term **Script URL** in this lesson must be understood in **two important yet distinct scenarios**:
 
-1. **URL dùng scheme `javascript:`**: trong những ngữ cảnh điều hướng được trình duyệt hỗ trợ, phần sau scheme có thể được diễn giải như mã JavaScript, thay vì một địa chỉ web thông thường.
-2. **URL chỉ đến tài nguyên chứa script**: ví dụ thuộc tính `src` của thẻ `<script>`, dynamic `import()` hoặc URL tạo Worker. Nếu ứng dụng cho bên ngoài chọn nguồn mã tùy ý, nó có thể tải và chạy mã không đáng tin với các khả năng của môi trường thực thi tương ứng.
+1. **URLs using the `javascript:` scheme**: in browser-supported navigation contexts, everything after the scheme can be interpreted as JavaScript code rather than a normal web address.
+2. **URLs pointing to script-containing resources**: e.g., the `src` attribute of `<script>`, dynamic `import()`, or a Worker creation URL. If an application lets external parties freely pick the code source, it can load and run untrusted code with the capabilities of the corresponding execution environment.
 
-Ví dụ một liên kết có scheme đặc biệt:
+Example of a link with a special scheme:
 
 ~~~html
-<!-- Ví dụ minh họa cơ chế: không dùng kiểu link này trong ứng dụng. -->
-<a href="javascript:console.log('demo')">Mở</a>
+<!-- Illustrative mechanism example: never use this link pattern in apps. -->
+<a href="javascript:console.log('demo')">Open</a>
 ~~~
 
-Đây **không phải** một liên kết `https://` bình thường. Trong ngữ cảnh điều hướng có hỗ trợ, trình duyệt có thể diễn giải phần phía sau `javascript:` như script, tùy chính sách bảo mật và hành vi của trình duyệt.
+This is **not** a normal `https://` link. In supported navigation contexts, the browser can interpret the part after `javascript:` as script, depending on security policies and browser behavior.
 
-Ví dụ thứ hai:
+Second example:
 
 ~~~html
-<!-- Script source cố định do ứng dụng kiểm soát: mô hình hợp lệ. -->
+<!-- Fixed app-controlled script source: valid model. -->
 <script src="/static/js/profile.js" defer></script>
 
-<!-- KHÔNG NÊN: client quyết định địa chỉ của mã được tải. -->
+<!-- NOT RECOMMENDED: client decides address of loaded code. -->
 <script src="{{ user_supplied_script_url }}"></script>
 ~~~
 
-Với dòng thứ hai, HTML attribute encoding chỉ giữ giá trị nằm trong dấu nháy; nó **không trả lời được câu hỏi nguồn JavaScript ấy có đáng tin để thực thi hay không**.
+In the second line, HTML attribute encoding only keeps the value inside quotes; it **cannot answer whether that JavaScript source is trustworthy to execute**.
 
-Bài **“Script URL”** thuộc chương **“JavaScript và DOM”** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module nghiên cứu injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi, bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection. Ở đây, ranh giới là **dữ liệu URL → bộ phân tích URL → thao tác điều hướng hoặc nạp mã JavaScript**.
+The lesson **"Script URL"** belongs to the **"JavaScript and DOM"** chapter of module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. The module studies injection when untrusted data is interpreted as commands, queries, or executable syntax, including SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection. Here, the boundary is **URL data → URL parser → navigation or JavaScript code loading**.
 
-**Nguyên tắc chính:** không coi một URL là chuỗi văn bản vô hại chỉ vì nó được đưa vào một thuộc tính HTML đã escape hoặc gán qua DOM API. Phải xác định **URL này sẽ được trình duyệt dùng để làm gì**, rồi áp dụng chính sách riêng cho đúng sink.
+**Core principle:** do not treat a URL as a harmless text string merely because it was placed into an escaped HTML attribute or assigned via a DOM API. Identify **what the browser will use this URL for**, then apply a dedicated policy for the exact sink.
 
-### Mục tiêu sau bài học
+### Goals after this lesson
 
-1. Hiểu khác biệt giữa `javascript:` navigation URL và URL tải file JavaScript.
-2. Nhận diện các DOM sinks như `a.href`, `location.assign`, `script.src`, dynamic `import()` và Worker URL.
-3. Phân biệt **HTML attribute encoding**, **URL component encoding**, **URL parsing/validation** và **script-source authorization**.
-4. Dùng URL policy có **allowlist scheme, host/origin, path và mục đích**, thay vì denylist từ khóa.
-5. Áp dụng mẫu an toàn trong JavaScript/TypeScript, React/Vue và template server.
-6. Hiểu vai trò hỗ trợ của Content Security Policy (CSP), Subresource Integrity (SRI) và Trusted Types.
-7. Thiết kế kiểm thử xác nhận URL không thể trở thành mã hoặc nguồn script ngoài ý định.
+1. Understand the difference between `javascript:` navigation URLs and URLs loading JavaScript files.
+2. Identify DOM sinks such as `a.href`, `location.assign`, `script.src`, dynamic `import()`, and Worker URLs.
+3. Distinguish **HTML attribute encoding**, **URL component encoding**, **URL parsing/validation**, and **script-source authorization**.
+4. Apply URL policies with **allowlists of schemes, hosts/origins, paths, and purposes**, rather than keyword denylists.
+5. Apply safe patterns in JavaScript/TypeScript, React/Vue, and server templates.
+6. Understand the supporting roles of Content Security Policy (CSP), Subresource Integrity (SRI), and Trusted Types.
+7. Design tests confirming URLs cannot become unintended code or script sources.
 
-## 2. Hai loại script URL không được nhầm lẫn
+## 2. Two kinds of script URLs that must not be confused
 
-| Trường hợp | Ví dụ | Ai diễn giải? | Điều cần ngăn |
+| Case | Example | Who interprets? | What to prevent |
 | --- | --- | --- | --- |
-| **JavaScript URL** | `javascript:...` trong liên kết/điều hướng | Trình duyệt trong những navigation contexts hỗ trợ | Chuỗi user trở thành mã chạy trong trang |
-| **Script resource URL** | `<script src="https://...">` | Trình duyệt tải tài nguyên rồi thực thi như script nếu được phép | URL user chọn nguồn mã không tin cậy |
-| **Module specifier** | `import(url)` | Module loader / bundler / browser | User chọn module được nạp và chạy |
-| **Worker script URL** | `new Worker(url)` | Worker loader | Code worker không được phê duyệt |
-| **URL thông thường** | `https://docs.example.org/help` trong `href` | Navigation/network stack | Scheme/đích điều hướng trái chính sách, open redirect/phishing |
-| **Text URL** | URL được hiển thị bằng `textContent` | Không thực thi mã chỉ vì nó là text | Không chuyển text thành active sink ở bước sau |
+| **JavaScript URL** | `javascript:...` in link/navigation | Browser in supported navigation contexts | User string becoming code running in the page |
+| **Script resource URL** | `<script src="https://...">` | Browser fetches resource and executes as script if permitted | User URL picking untrusted code source |
+| **Module specifier** | `import(url)` | Module loader / bundler / browser | User picking module to load and run |
+| **Worker script URL** | `new Worker(url)` | Worker loader | Unapproved worker code |
+| **Normal URL** | `https://docs.example.org/help` in `href` | Navigation/network stack | Off-policy scheme/destination, open redirect/phishing |
+| **Text URL** | URL displayed via `textContent` | No code execution since it is text | Avoid turning text into active sink later |
 
-Cùng một chuỗi có thể có tác động khác nhau tùy **vị trí sử dụng**. Ví dụ, đưa `javascript:...` vào `textContent` chỉ hiển thị ký tự. Nhưng đưa chuỗi đó vào một `href` được người dùng kích hoạt là một tình huống hoàn toàn khác.
+The same string can have different impacts depending on **where it is used**. For example, putting `javascript:...` into `textContent` only displays literal characters. Putting that string into a user-activated `href` is a completely different situation.
 
-**Không phải mọi API nhận URL đều thực thi JavaScript URL.** Những sink như `img.src`, `fetch()` hoặc `link.href` có cơ chế, giới hạn và chính sách khác nhau. Không nên suy luận một payload hoạt động trong `a.href` sẽ có cùng hành vi ở mọi thuộc tính hoặc phiên bản browser.
+**Not every API accepting a URL executes JavaScript URLs.** Sinks like `img.src`, `fetch()`, or `link.href` have different mechanisms, limits, and policies. Never infer that a payload active in `a.href` behaves identically across all attributes or browser versions.
 
-## 3. Mô hình ranh giới tin cậy
+## 3. Trust boundary model
 
 ~~~mermaid
 flowchart TD
-    A["Input: URL từ request,<br/>DB, CMS, webhook, AI"] --> B["Parse schema + business intent"]
-    B --> C{"URL được sử dụng ở đâu?"}
-    C --> D["Hiển thị như text"]
+    A["Input: URL from request,<br/>DB, CMS, webhook, AI"] --> B["Parse schema + business intent"]
+    B --> C{"Where is the URL used?"}
+    C --> D["Display as text"]
     C --> E["Navigation: href / location"]
     C --> F["Code loading: script.src,<br/>import(), Worker"]
     D --> G["textContent / safe text binding"]
     E --> H["URL parser + allowlist<br/>scheme/origin/route"]
     F --> I["Server-controlled module/script ID<br/>mapping -> trusted asset"]
     H --> J["HTML attribute / DOM binding"]
-    I --> K["Script loader + CSP/SRI<br/>theo deployment"]
+    I --> K["Script loader + CSP/SRI<br/>per deployment"]
     J --> L["Browser navigation"]
     K --> M["JavaScript execution"]
     N["Authorization, source integrity,<br/>least privilege, tests"] -.-> H
     N -.-> I
 ~~~
 
-Một thiết kế tốt xác định rõ **loại hành động** trước khi nhận dữ liệu:
+Good design explicitly identifies the **action type** before accepting data:
 
-- **Xem tài liệu**: người dùng chọn `document_id`, server tạo một route tài liệu được phép.
-- **Mở liên kết trợ giúp**: người dùng chọn một `help_topic` nằm trong enum; ứng dụng map sang URL đã duyệt.
-- **Tải tính năng báo cáo**: người dùng chọn `feature=reports`; code map sang module có sẵn trong build.
-- **Chèn script bên thứ ba**: chỉ quy trình triển khai hoặc quản trị có quyền đặc biệt mới thay đổi nguồn script, kèm kiểm tra integrity và rủi ro nhà cung cấp.
+- **View document**: user selects `document_id`, server builds an allowed document route.
+- **Open help link**: user selects a `help_topic` in an enum; application maps to an approved URL.
+- **Load report feature**: user selects `feature=reports`; code maps to a pre-built module.
+- **Include third-party script**: only deployment workflows or privileged admins can change script sources, with integrity and vendor risk checks.
 
-Không nên dùng một field chung `url` cho cả điều hướng, tải script, nhúng iframe và mở tài liệu nếu mỗi sink có mức độ tin cậy khác nhau.
+Do not use a single generic `url` field for navigation, script loading, iframe embedding, and opening documents when each sink has different trust requirements.
 
-## 4. Cơ chế của scheme javascript:
+## 4. Mechanism of the javascript: scheme
 
-URL thông thường gồm **scheme** như `https:`, `http:` hoặc `mailto:`. Scheme `javascript:` có ý nghĩa đặc biệt trong các ngữ cảnh điều hướng được hỗ trợ: phần còn lại được diễn giải như mã JavaScript, thay vì thực hiện một yêu cầu HTTPS thông thường.
+Normal URLs include **schemes** like `https:`, `http:`, or `mailto:`. The `javascript:` scheme carries special meaning in supported navigation contexts: the remainder is interpreted as JavaScript code rather than performing a standard HTTPS request.
 
-Ví dụ minh họa vô hại:
+Harmless illustrative example:
 
 ~~~text
 https://docs.example.org/guides/start
 javascript:console.log('demo')
 ~~~
 
-Dòng đầu chỉ tới một tài nguyên HTTPS. Dòng sau mang **một đoạn mã** theo scheme đặc biệt. Nếu ứng dụng cho client tùy chọn URL và đưa nguyên chuỗi vào liên kết có thể kích hoạt, client có thể chọn một loại hành vi ngoài mục đích "mở trang".
+The first line points to an HTTPS resource. The second line carries **a code snippet** under a special scheme. If an app lets clients supply arbitrary URLs and puts the raw string into an activatable link, the client can select a behavior outside the goal of "opening a page".
 
-### 4.1. Ví dụ anti-pattern
+### 4.1. Anti-pattern example
 
 ~~~javascript
 function renderUserLinkUnsafe(container, rawUrl) {
   const link = document.createElement("a");
-  link.textContent = "Mở tài liệu";
+  link.textContent = "Open document";
 
-  // Sai về chính sách URL: DOM API không tự từ chối scheme nguy hiểm.
+  // Wrong per URL policy: DOM API does not automatically reject dangerous schemes.
   link.href = rawUrl;
 
   container.replaceChildren(link);
 }
 ~~~
 
-Hàm trên **đã tránh ghép HTML string**, nên giảm nguy cơ attribute breakout. Nhưng việc gán `link.href = rawUrl` **không bảo đảm `rawUrl` là một URL điều hướng an toàn**. Nếu nguồn ngoài được quyền quyết định scheme, ứng dụng có thể đưa một script URL vào navigation sink.
+This function **avoids HTML string concatenation**, reducing attribute breakout risk. Yet assigning `link.href = rawUrl` **does not ensure `rawUrl` is a safe navigation URL**. If an external source controls the scheme, the application can place a script URL into a navigation sink.
 
-### 4.2. Browser support và CSP có ảnh hưởng
+### 4.2. Browser support and CSP affect behavior
 
-Hành vi cụ thể của `javascript:` phụ thuộc loại navigation sink, tình huống kích hoạt, chính sách CSP và triển khai của browser. Một CSP phù hợp có thể ngăn thực thi một số JavaScript URL, nhưng không nên xem sự tồn tại của CSP như lý do để bỏ qua validation.
+Exact behavior of `javascript:` depends on navigation sink type, trigger situation, CSP policies, and browser implementation. A proper CSP can prevent execution of some JavaScript URLs, yet the presence of CSP is no excuse to skip validation.
 
-**Biện pháp gốc là không cho `javascript:` vào danh sách URL điều hướng được phép**, trừ một hệ thống cực kỳ đặc thù có mô hình tin cậy được thiết kế riêng. Ứng dụng nghiệp vụ thông thường nên dùng event handlers do code kiểm soát thay cho `javascript:` links.
+**The root control is excluding `javascript:` from permitted navigation URLs**, except in extremely specialized systems with a purpose-built trust model. Standard business apps should use code-controlled event handlers instead of `javascript:` links.
 
-### 4.3. Không dùng javascript: làm "nút bấm"
+### 4.3. Do not use javascript: as a "button"
 
-Đôi khi code cũ có:
-
-~~~html
-<!-- Legacy anti-pattern: dùng javascript: để mô tả một action. -->
-<a href="javascript:void(0)">Lưu</a>
-~~~
-
-Cách tốt hơn là dùng một phần tử thể hiện đúng semantics:
+Legacy code sometimes has:
 
 ~~~html
-<button id="save-button" type="button">Lưu</button>
+<!-- Legacy anti-pattern: using javascript: to represent an action. -->
+<a href="javascript:void(0)">Save</a>
 ~~~
 
-Và:
+A better approach uses an element expressing proper semantics:
+
+~~~html
+<button id="save-button" type="button">Save</button>
+~~~
+
+And:
 
 ~~~javascript
 document.getElementById("save-button").addEventListener(
@@ -147,62 +147,62 @@ document.getElementById("save-button").addEventListener(
 );
 ~~~
 
-`saveThroughAuthorizedApi` là hàm ứng dụng minh họa; API backend phải xác thực và kiểm tra quyền hành động. Cách này **tách hành vi JavaScript khỏi URL**, dễ quản lý CSP, accessibility và test.
+`saveThroughAuthorizedApi` is an illustrative app function; the backend API must authenticate and authorize the action. This approach **separates JavaScript behavior from URLs**, simplifying CSP, accessibility, and testing.
 
-## 5. Vì sao HTML attribute encoding không chống được javascript: URL?
+## 5. Why does HTML attribute encoding not stop javascript: URLs?
 
-Giả sử template:
+Suppose a template:
 
 ~~~html
-<a href="{{ link_from_database }}">Mở liên kết</a>
+<a href="{{ link_from_database }}">Open link</a>
 ~~~
 
-Với template engine bật HTML autoescaping, các dấu nháy hoặc ký tự markup trong `link_from_database` có thể được encode để không thoát khỏi attribute `href`. Nhưng nếu giá trị là `javascript:...`, HTML encoder **không tự biết mục tiêu của ứng dụng chỉ cho phép URL `https:`**.
+With a template engine enabling HTML autoescaping, quotes or markup characters inside `link_from_database` may be encoded so they cannot break out of the `href` attribute. Yet if the value is `javascript:...`, the HTML encoder **does not know the app intends to permit only `https:` URLs**.
 
-Phân biệt ba lớp:
+Distinguish three layers:
 
-| Lớp | Câu hỏi | Ví dụ kiểm soát |
+| Layer | Question | Example controls |
 | --- | --- | --- |
-| **HTML attribute encoding** | Giá trị có làm thay đổi cấu trúc tag/attribute? | Quote value + autoescape hoặc attribute encoder |
-| **URL policy/validation** | Scheme, host, route và mục đích có được phép? | URL parser + allowlist |
-| **Authorization/source policy** | Người dùng có quyền mở hoặc chạy tài nguyên này? | Kiểm tra resource ID hoặc script ID |
+| **HTML attribute encoding** | Does the value alter tag/attribute structure? | Quote value + autoescape or attribute encoder |
+| **URL policy/validation** | Are scheme, host, route, and purpose permitted? | URL parser + allowlist |
+| **Authorization/source policy** | Is the user permitted to open or execute this resource? | Resource ID or script ID checks |
 
-Ví dụ nếu `rawUrl` đi vào `href`:
+For example, if `rawUrl` enters `href`:
 
-1. Parse/validate URL theo chính sách.
-2. Lấy giá trị URL đã được chấp nhận.
-3. Đưa vào `href` qua template/DOM binding an toàn.
-4. Khi URL dẫn đến tài nguyên cần bảo vệ, endpoint đích vẫn phải kiểm tra quyền.
+1. Parse/validate URL per policy.
+2. Retrieve the accepted URL value.
+3. Pass into `href` via safe template/DOM binding.
+4. When the URL leads to a protected resource, the target endpoint must still check authorization.
 
-**URL validation không thay HTML encoding, và HTML encoding không thay URL validation.**
+**URL validation does not replace HTML encoding, and HTML encoding does not replace URL validation.**
 
-## 6. URL parser và canonicalization: kiểm tra giá trị sau khi phân tích
+## 6. URL parser and canonicalization: inspect values after parsing
 
-Một lỗi phổ biến là kiểm tra raw string bằng một biểu thức đơn giản:
+A common mistake is checking raw strings with a simplistic expression:
 
 ~~~javascript
-// KHÔNG NÊN: kiểm tra chuỗi raw quá yếu.
+// NOT RECOMMENDED: raw string check is too weak.
 if (!rawUrl.toLowerCase().includes("javascript:")) {
   link.href = rawUrl;
 }
 ~~~
 
-Cách này là **denylist**. Nó không định nghĩa được các scheme thực sự được phép, không chặn mọi biến thể encoding/whitespace, và có thể cho qua những URL không đáp ứng nhu cầu sản phẩm.
+This is a **denylist**. It fails to define genuinely permitted schemes, fails to block all encoding/whitespace variants, and can pass URLs that do not meet product requirements.
 
-Một số nguồn khác biệt cần xem xét:
+Sources of discrepancy to consider:
 
-- Tên scheme không nên được xử lý bằng so sánh nguyên văn case-sensitive.
-- URL/HTML có thể đã trải qua entity decoding hoặc percent encoding ở những lớp khác nhau.
-- URL parser có các quy tắc chuẩn hóa dấu chấm, dấu gạch chéo và ký tự điều khiển.
-- URL tương đối được giải theo **base URL**; chuỗi bắt đầu `//` có thể chỉ đến host khác.
-- Chuỗi giống host tin cậy có thể thực ra đặt host đó ở path hoặc userinfo.
-- Một URL được chấp nhận ban đầu có thể điều hướng qua redirect đến nơi khác.
+- Scheme names must not be handled via literal case-sensitive comparisons.
+- URLs/HTML may undergo entity decoding or percent-encoding across different layers.
+- URL parsers have normalization rules for dots, slashes, and control characters.
+- Relative URLs resolve against a **base URL**; strings starting with `//` can point to another host.
+- Strings resembling a trusted host may actually put that host in the path or userinfo.
+- An initially accepted URL may redirect elsewhere.
 
-### 6.1. Ưu tiên allowlist scheme
+### 6.1. Prefer scheme allowlisting
 
-Đối với liên kết điều hướng ngoài, chỉ cho phép `https:` nếu ứng dụng không cần scheme khác. Đối với route nội bộ, tốt nhất là tạo đường dẫn từ mã tài nguyên **do backend xác minh quyền**. Không cần hỗ trợ `javascript:`, `data:`, `file:` hoặc scheme tùy ý.
+For external navigation links, permit only `https:` if the app requires no other schemes. For internal routes, it is best to build paths from resource IDs **whose permissions are verified by the backend**. There is no need to support `javascript:`, `data:`, `file:`, or arbitrary schemes.
 
-Ví dụ chính sách cho trang tài liệu công khai có host cố định:
+Example policy for a public documentation site with a fixed host:
 
 ~~~javascript
 const DOCS_HOST = "docs.example.org";
@@ -213,14 +213,14 @@ function validateDocsUrl(raw) {
     throw new Error("Invalid URL input");
   }
 
-  // Từ chối ASCII control chars trước khi URL parser chuẩn hóa.
+  // Reject ASCII control chars before URL parser normalization.
   if (/[\u0000-\u001f\u007f]/u.test(raw)) {
     throw new Error("Control characters are not allowed");
   }
 
   let url;
   try {
-    // Không cung cấp base: ví dụ này chỉ cho URL tuyệt đối.
+    // No base provided: this example accepts absolute URLs only.
     url = new URL(raw);
   } catch {
     throw new Error("Invalid URL syntax");
@@ -243,30 +243,30 @@ function validateDocsUrl(raw) {
 }
 ~~~
 
-**Phạm vi của ví dụ:** chỉ là **URL policy cho liên kết tài liệu hiển thị**, không phải bộ kiểm chứng an toàn toàn năng cho SSRF, fetch, iframe hay script loading. Nó không nên được dùng lại cho `script.src` vì **nguồn JavaScript có yêu cầu tin cậy chặt hơn một liên kết HTTPS**.
+**Scope of example:** this is solely a **URL policy for displaying documentation links**, not a universal safety validator for SSRF, `fetch`, iframes, or script loading. It must not be reused for `script.src` because **JavaScript sources have stricter trust requirements than an HTTPS link**.
 
-Đối với dịch vụ có canonicalization khác giữa backend/browser, cần test đúng URL parser của hệ thống. Prefix path như `/guides/` chỉ là bộ lọc nghiệp vụ đơn giản; khi bảo vệ tài nguyên có quyền, tốt hơn là server tạo URL từ **ID và route cố định**, rồi endpoint kiểm tra quyền.
+For services with canonicalization differences between backend and browser, test against the system's actual URL parser. Path prefixes like `/guides/` are simple business filters; when protecting privileged resources, it is better for the server to construct URLs from **IDs and fixed routes**, with endpoints checking permissions.
 
-### 6.2. Không so sánh hostname bằng includes/endsWith tùy tiện
+### 6.2. Do not compare hostnames with arbitrary includes/endsWith
 
 ~~~javascript
-// Sai: host giả có thể chứa tên trusted như một substring.
+// Wrong: a spoofed host can contain the trusted name as a substring.
 if (rawUrl.includes("example.org")) {
   link.href = rawUrl;
 }
 ~~~
 
-Cũng không nên kiểm tra `endsWith("example.org")` nếu không hiểu ranh giới nhãn domain: một tên miền khác có thể có hậu tố ký tự giống nhau. Khi cần cho phép cả subdomain, hãy dùng logic đúng về **exact host hoặc dấu chấm phân tách nhãn**, và chỉ trong trust model đã xác định.
+Also avoid `endsWith("example.org")` without understanding domain label boundaries: a different domain can share the same character suffix. When subdomains must be permitted, use proper logic for **exact host or dot-separated label**, and only within a defined trust model.
 
-Một sản phẩm chỉ cần mở `docs.example.org` nên dùng **exact host equality**, không cần mọi subdomain.
+A product needing only to open `docs.example.org` should use **exact host equality**, not all subdomains.
 
-### 6.3. Không dùng regex để tái hiện toàn bộ URL parser
+### 6.3. Do not use regex to replicate a full URL parser
 
-URL có tương tác phức tạp giữa scheme, authority, userinfo, host, port, path, fragment và encoding. Hãy dùng `new URL(...)` hoặc URL parser chuẩn của runtime, sau đó kiểm tra **các trường đã parse**. Regex có thể có ích để giới hạn field IDs/slug, nhưng không nên tự dùng regex ngắn làm URL parser đa năng.
+URLs have complex interactions among scheme, authority, userinfo, host, port, path, fragment, and encoding. Use `new URL(...)` or your runtime's standard URL parser, then inspect **parsed fields**. Regex can help constrain ID/slug fields, yet short regexes should not serve as general-purpose URL parsers.
 
-## 7. Tạo URL nội bộ từ ID thay vì nhận một URL
+## 7. Building internal URLs from IDs instead of accepting a URL
 
-Nếu chức năng là “mở tài liệu của người dùng”, client nên gửi `document_id`, không phải `href` tự chọn.
+If the feature is "open the user's document", the client should send `document_id`, not a self-selected `href`.
 
 ~~~json
 {
@@ -274,7 +274,7 @@ Nếu chức năng là “mở tài liệu của người dùng”, client nên 
 }
 ~~~
 
-Backend kiểm tra actor/tenant và sinh route nội bộ:
+Backend checks actor/tenant and generates the internal route:
 
 ~~~python
 from urllib.parse import quote
@@ -289,74 +289,74 @@ def document_path(actor, document_id, repository):
     ):
         raise ValueError("Invalid document ID")
 
-    # Interface nghiệp vụ minh họa: bắt buộc xác minh tenant/owner.
+    # Illustrative business interface: must verify tenant/owner.
     repository.require_can_view(actor, document_id)
 
     return "/documents/" + quote(document_id, safe="")
 ~~~
 
-Trên template server:
+In the server template:
 
 ~~~html
-<a href="{{ document_path }}">Xem tài liệu</a>
+<a href="{{ document_path }}">View document</a>
 ~~~
 
-- `document_path` là route do server tạo, không chứa scheme tùy ý.
-- Template engine cần bật HTML autoescape để bảo vệ quoted attribute.
-- Endpoint `/documents/...` vẫn phải kiểm tra quyền khi nhận request.
-- `require_can_view` là helper minh họa; phải triển khai theo nguồn dữ liệu và chính sách thực tế.
+- `document_path` is a server-generated route without arbitrary schemes.
+- The template engine must enable HTML autoescaping to protect quoted attributes.
+- The `/documents/...` endpoint must still verify permissions on incoming requests.
+- `require_can_view` is an illustrative helper; implement according to real data sources and policies.
 
-**Đừng coi một route khó đoán là authorization**. Script URL policy và object-level authorization là hai biện pháp khác nhau.
+**Do not treat an unpredictable route as authorization.** Script URL policy and object-level authorization are two separate controls.
 
-## 8. Dùng DOM API đúng cách khi cần tạo liên kết
+## 8. Using DOM APIs properly when links must be created
 
 ~~~javascript
 function createTrustedDocsLink(rawUrl, textLabel) {
   const approvedUrl = validateDocsUrl(rawUrl);
 
   const a = document.createElement("a");
-  a.href = approvedUrl; // Đã qua URL policy.
+  a.href = approvedUrl; // Passed URL policy.
   a.textContent = String(textLabel);
   a.rel = "noopener noreferrer";
   return a;
 }
 ~~~
 
-Hàm trên sử dụng DOM API thay vì tạo HTML source bằng nối chuỗi. `textContent` giữ label như dữ liệu; `href` nhận URL đã qua policy.
+This function uses DOM APIs instead of building HTML source via string concatenation. `textContent` keeps the label as data; `href` receives a policy-approved URL.
 
-### 8.1. DOM API không thay URL policy
+### 8.1. DOM APIs do not replace URL policy
 
 ~~~javascript
-// Đủ để tránh HTML-string breakout, nhưng KHÔNG đủ cho URL scheme.
+// Sufficient to prevent HTML-string breakout, yet INSUFFICIENT for URL schemes.
 anchor.setAttribute("href", userInput);
 anchor.href = userInput;
 window.location.assign(userInput);
 ~~~
 
-Cả ba đều có thể đưa URL ngoài ý định vào một **navigation sink**. Việc API không gọi `innerHTML` không biến URL thành đáng tin.
+All three can introduce unintended URLs into a **navigation sink**. The API not calling `innerHTML` does not make a URL trustworthy.
 
-### 8.2. Link thật khác action button
+### 8.2. Real links vs action buttons
 
-- **Điều hướng**: dùng `<a href="...">` với URL được phê duyệt.
-- **Hành động trong trang**: dùng `<button>` và handler do code định nghĩa.
-- **Hành động phía server**: gọi API đã xác thực/phân quyền, không nhét command hay token vào URL JavaScript.
+- **Navigation**: use `<a href="...">` with approved URLs.
+- **In-page actions**: use `<button>` and code-defined handlers.
+- **Server-side actions**: call authenticated/authorized APIs; never stuff commands or tokens into JavaScript URLs.
 
-Đừng sử dụng `javascript:void(0)` để thay cho một nút; nó làm lẫn ngữ nghĩa action và navigation.
+Do not use `javascript:void(0)` in place of a button; it mixes action and navigation semantics.
 
-## 9. Script resource URL: src của thẻ script là nguồn mã
+## 9. Script resource URL: script tag src is a code source
 
-Đối với:
+For:
 
 ~~~html
 <script src="/static/js/app.js" defer></script>
 ~~~
 
-URL chỉ đến một **tài nguyên sẽ được trình duyệt nạp và thực thi như JavaScript** nếu phù hợp các kiểm soát của môi trường. Đây là ranh giới tin cậy khác với một liên kết trợ giúp: nội dung script được phép thực thi trong ngữ cảnh trang, không phải chỉ hiển thị.
+The URL points to a **resource the browser will fetch and execute as JavaScript** if environmental controls allow. This is a different trust boundary from a help link: script contents are allowed to run in page context, not merely display.
 
-### 9.1. Anti-pattern: cho client chọn nguồn script
+### 9.1. Anti-pattern: letting the client pick the script source
 
 ~~~javascript
-// KHÔNG NÊN: request/DB/CMS value quyết định mã sẽ chạy.
+// NOT RECOMMENDED: request/DB/CMS value decides which code will execute.
 function loadScriptUnsafe(rawScriptUrl) {
   const script = document.createElement("script");
   script.src = rawScriptUrl;
@@ -364,17 +364,17 @@ function loadScriptUnsafe(rawScriptUrl) {
 }
 ~~~
 
-Dù `script.src` được gán qua DOM property và không làm vỡ HTML attribute, nó có thể tải mã từ một nguồn mà ứng dụng không duyệt. Việc URL bắt đầu `https:` **chưa đủ** để cho phép chạy mã.
+Even though `script.src` is assigned via a DOM property without breaking HTML attributes, it can load code from a source the application did not approve. A URL starting with `https:` is **insufficient** to permit running code.
 
-### 9.2. Tác động của script ngoài ý định
+### 9.2. Impact of unintended scripts
 
-Một script được nạp trong trang có thể có các quyền đáng kể trong **origin và context** đó: đọc/sửa DOM, gọi API cùng origin theo quyền browser, thao tác với trạng thái trang hoặc gửi yêu cầu mạng trong phạm vi chính sách trình duyệt. Mức độ truy cập cookie phụ thuộc `HttpOnly`, SameSite, CSP và những cấu hình khác; nhưng một script không đáng tin trong trang vẫn là một vấn đề nghiêm trọng.
+A script loaded in the page can hold substantial capabilities in that **origin and context**: reading/modifying the DOM, calling same-origin APIs under browser privileges, manipulating page state, or sending network requests within browser policy limits. Cookie access depends on `HttpOnly`, `SameSite`, CSP, and other settings, yet an untrusted script on a page remains a serious issue.
 
-**HTTPS chỉ mã hóa/kiểm tra kênh và định danh host theo TLS**, không chứng minh rằng code do host đó phục vụ được ứng dụng cho phép thực thi.
+**HTTPS only encrypts/verifies the channel and identifies the host via TLS**; it does not prove that code served by that host is authorized by the application to run.
 
-## 10. Cho phép script bằng ID và mapping cố định
+## 10. Allowing scripts via IDs and fixed mappings
 
-Thay vì nhận script URL tùy ý, ứng dụng nên nhận một **feature ID** được map sang asset đã nằm trong build hoặc nguồn deploy được phê duyệt:
+Instead of accepting arbitrary script URLs, the application should accept a **feature ID** mapped to an asset inside the build or an approved deployment source:
 
 ~~~javascript
 const SCRIPT_ASSETS = Object.freeze({
@@ -397,30 +397,30 @@ function loadApprovedFeature(featureKey) {
 }
 ~~~
 
-Điều kiện:
+Conditions:
 
-- `SCRIPT_ASSETS` là mapping literal do build/deployment quản lý.
-- Người dùng chỉ chọn trong tập feature được phép, **không chọn URL**.
-- Nếu feature có quyền riêng, cần kiểm tra authorization trước khi tải/khởi tạo và tiếp tục kiểm soát API backend.
-- Tất cả file JavaScript trong mapping phải đến từ nguồn tin cậy, được bảo vệ khỏi upload/chỉnh sửa ngoài ý định.
-- Cần xử lý duplicate loading, lifecycle, error và resource limits trong ứng dụng thật.
+- `SCRIPT_ASSETS` is a literal mapping managed by build/deployment.
+- Users choose only among allowed features, **never choosing URLs**.
+- If a feature has separate privileges, verify authorization before loading/initializing and keep enforcing on backend APIs.
+- All JavaScript files in the mapping must come from trusted sources, protected from unintended uploads/modifications.
+- Handle duplicate loading, lifecycle, errors, and resource limits in real applications.
 
-**Đừng tự mở rộng mapping bằng cách đọc tên file trong thư mục upload hoặc bảng CMS do khách hàng sửa được.** Một mapping chỉ an toàn nếu **đầu vào của nó thực sự tin cậy**.
+**Never dynamically expand the mapping by reading filenames from an upload folder or customer-editable CMS table.** A mapping is safe only if **its entries are genuinely trusted**.
 
 ### 10.1. Dynamic module imports
 
-Không nên:
+Not recommended:
 
 ~~~javascript
-// ANTI-PATTERN: request quyết định module URL/specifier.
+// ANTI-PATTERN: request determines module URL/specifier.
 async function loadModuleUnsafe(userSelectedModule) {
   return import(userSelectedModule);
 }
 ~~~
 
-Tùy bundler/runtime, dynamic import có thể bị giới hạn bởi build hoặc loader, nhưng không nên xem những giới hạn mặc định là một **chính sách bảo mật cho nguồn mã**.
+Depending on bundler/runtime, dynamic imports may be constrained by build or loader, yet default constraints should not be treated as a **code-source security policy**.
 
-Hướng đúng hơn là mapping sang những import expressions cố định:
+A better approach maps to fixed import expressions:
 
 ~~~javascript
 const FEATURE_LOADERS = Object.freeze({
@@ -439,64 +439,64 @@ async function loadFeature(featureKey) {
 }
 ~~~
 
-Một `featureKey` không đáng tin chỉ có quyền chọn **một khả năng đã cho phép**, không được trở thành code URL/specifier.
+An untrusted `featureKey` may only pick **an already-permitted capability**, never becoming a code URL/specifier.
 
-## 11. Worker và Service Worker URL cũng là code-loading sinks
+## 11. Worker and Service Worker URLs are also code-loading sinks
 
-Các API như:
+APIs such as:
 
 ~~~javascript
 new Worker("/static/workers/report-worker.js");
 navigator.serviceWorker.register("/service-worker.js");
 ~~~
 
-liên quan tới **mã JavaScript** thực thi trong những môi trường và quyền khác nhau. Việc chỉ ra một URL không đồng nghĩa thao tác này là “mở liên kết”.
+involve **JavaScript code** executing in distinct environments and privilege contexts. Specifying a URL does not equate to "opening a link".
 
-### 11.1. Không cho input ngoài chọn worker script
+### 11.1. Never let external input choose worker scripts
 
 ~~~javascript
-// KHÔNG NÊN: user chọn URL script worker.
+// NOT RECOMMENDED: user picks worker script URL.
 const worker = new Worker(userProvidedWorkerUrl);
 ~~~
 
-Một Worker có môi trường khác window/DOM, nhưng vẫn có khả năng xử lý dữ liệu, thực thi logic và gửi network requests theo chính sách áp dụng. Service Worker còn có cơ chế đăng ký/scope và vòng đời đặc thù, cần được quản lý như một phần mã ứng dụng.
+A Worker has a different environment from window/DOM, yet can still process data, run logic, and issue network requests per applicable policy. Service Workers also carry unique registration/scope and lifecycle mechanics and must be managed as part of application code.
 
-**Chính sách tốt:** Worker/Service Worker script URL là asset đã được deployment phê duyệt. User chỉ chọn tác vụ nghiệp vụ, không chọn mã thực thi.
+**Good policy:** Worker/Service Worker script URLs are deployment-approved assets. Users choose business tasks, never executable code.
 
-### 11.2. Không nhầm worker message với worker source
+### 11.2. Do not confuse worker messages with worker source
 
-Dữ liệu gửi qua `worker.postMessage(data)` có thể là **data message** nếu worker xử lý qua schema rõ ràng. Nó không giống việc `new Worker(data)` nhận một URL script do user điều khiển. Tuy nhiên, nếu worker tự dùng `eval` hoặc dynamic `import()` trên dữ liệu nhận được, ranh giới code/data lại bị phá vỡ ở tầng sau.
+Data sent via `worker.postMessage(data)` can be **data messages** if the worker parses them through an explicit schema. It differs from `new Worker(data)` receiving a user-controlled script URL. However, if the worker internally runs `eval` or dynamic `import()` on received data, the code/data boundary breaks at the downstream layer.
 
-## 12. Scheme data:, blob: và các URL đặc biệt
+## 12. data:, blob:, and special URL schemes
 
-Không chỉ có `javascript:` đáng chú ý. Một số scheme khác có thể dùng để biểu diễn hoặc tham chiếu nội dung:
+`javascript:` is not the only scheme worth attention. Other schemes can represent or reference content:
 
-| Scheme | Đặc điểm khái quát | Chính sách |
+| Scheme | High-level characteristics | Policy |
 | --- | --- | --- |
-| `https:` | Tài nguyên truyền qua TLS | Chỉ cho phép origin/path theo mục đích; **không tự trust script** |
-| `http:` | Không có bảo vệ TLS như HTTPS | Thường không cho link/code tải trong môi trường nhạy cảm |
-| `javascript:` | Code trong navigation contexts hỗ trợ | Từ chối trong các URL từ nguồn ngoài |
-| `data:` | Nội dung nhúng trực tiếp trong URL | Không cho URL tùy ý; có thể chứa nội dung active ở một số sinks |
-| `blob:` | URL trỏ tới Blob trong ngữ cảnh browser | Không xem là trusted code chỉ vì app tạo URL |
-| `file:` | Gắn với hệ thống file cục bộ trong một số môi trường | Không cho user điều hướng/tải script kiểu này |
-| `mailto:` / `tel:` | Hành động đặc thù mail/điện thoại | Chỉ cho nếu nghiệp vụ yêu cầu; validate riêng |
-| Scheme lạ | Custom protocol handler hoặc scheme do browser/OS hỗ trợ | Deny by default |
+| `https:` | Resource transmitted over TLS | Allow only origin/path per purpose; **never auto-trust scripts** |
+| `http:` | Lacks TLS protection like HTTPS | Usually disallowed for links/code loading in sensitive environments |
+| `javascript:` | Code in supported navigation contexts | Reject in URLs from external sources |
+| `data:` | Content embedded directly in URL | Disallow arbitrary URLs; can hold active content in some sinks |
+| `blob:` | URL pointing to a Blob in browser context | Do not treat as trusted code merely because app created the URL |
+| `file:` | Tied to local filesystem in some environments | Never let users navigate/load scripts via this |
+| `mailto:` / `tel:` | Mail/phone-specific actions | Allow only if business requires; validate separately |
+| Unknown schemes | Custom protocol handlers or browser/OS schemes | Deny by default |
 
-`data:`, `blob:` không **tự đồng nghĩa** script sẽ chạy trong mọi sink. Tác động phụ thuộc URL consumer, resource type, CSP và trình duyệt. Điều đúng là **không cho người dùng nhập arbitrary URL rồi suy luận mọi scheme đều phù hợp**, nhất là tại nơi tải code.
+`data:` and `blob:` do not **automatically equate** to script execution in every sink. Impact depends on the URL consumer, resource type, CSP, and browser. The right principle is **never accepting arbitrary user URLs and assuming all schemes are fine**, especially at code-loading sites.
 
-### 12.1. Blob URL không phải bảo đảm tin cậy
+### 12.1. Blob URLs are not a trust guarantee
 
-Ví dụ một hệ thống tự tạo Blob URL cho file download có thể hoàn toàn hợp lệ. Nhưng nếu cùng API được dùng để tạo **script source từ text user** rồi tải/thực thi, nội dung vẫn là mã không đáng tin. Kiểm soát phải dựa trên **nguồn nội dung, quyền thực thi và sink**, không chỉ scheme.
+For example, a system creating a Blob URL for a file download can be completely valid. Yet if the same API is used to create **script source from user text** and load/execute it, the content remains untrusted code. Controls must be based on **content provenance, execution privileges, and sink**, not just scheme.
 
-### 12.2. Data URL không phải chỉ là một chuỗi mã hóa
+### 12.2. Data URLs are not just an encoded string
 
-Nội dung `data:` có thể mang MIME type và payload; mức thực thi khác nhau tùy nơi nhúng. Một URL `data:` có thể có ích cho ảnh/asset nội bộ được kiểm soát, nhưng không nên mở rộng thành “cho phép data URLs ở mọi link hoặc script sink”.
+`data:` content can carry MIME types and payloads; execution varies by embedding context. A `data:` URL may help for controlled internal images/assets, yet should not be broadened to "allow data URLs in all links or script sinks".
 
-**Tách policy theo mục đích:** ảnh preview, URL điều hướng, script source và iframe không nên dùng chung một danh sách scheme.
+**Separate policies by purpose:** image previews, navigation URLs, script sources, and iframes must not share a single scheme list.
 
-## 13. Nội dung URL có thể đã bị biến đổi qua nhiều lớp
+## 13. URL content may be transformed across multiple layers
 
-Khi một URL nằm trong HTML source, nhiều lớp có thể cùng tham gia:
+When a URL sits in HTML source, multiple layers may participate:
 
 ~~~text
 Request URL/JSON
@@ -508,65 +508,65 @@ Request URL/JSON
    -> URL parser / navigation or script loader
 ~~~
 
-Nếu backend chỉ kiểm tra **chuỗi raw** nhưng browser nhận **giá trị đã decode hoặc đã được ghép lại** theo cách khác, quyết định bảo mật có thể không khớp với giá trị được dùng thật.
+If the backend checks only the **raw string** while the browser receives a **decoded or reassembled value**, the security decision may not match the value actually used.
 
-### 13.1. Ví dụ encoding giữa HTML và URL
+### 13.1. Encoding interaction between HTML and URLs
 
-Một string trong template có thể biểu diễn dấu ký tự thông qua HTML entity. HTML parser sẽ decode entity trước khi đưa thuộc tính tới URL consumer. Do đó:
+A string in a template can represent characters using HTML entities. The HTML parser decodes entities before handing the attribute to the URL consumer. Therefore:
 
-- Không kiểm soát security URL bằng phép tìm raw substring trong HTML source.
-- Không tự viết một decoder HTML rồi coi mọi URL đều tương đương.
-- Không render một URL qua hai vòng template hoặc một vòng `innerHTML` bổ sung.
-- Kiểm tra scheme và origin trên **đối tượng URL được parse theo contract của môi trường đích**.
+- Do not enforce URL security via raw substring checks in HTML source.
+- Do not write a custom HTML decoder and assume all URLs are equivalent.
+- Do not pass a URL through two template rounds or an extra `innerHTML` pass.
+- Verify scheme and origin on the **URL object parsed per the target environment's contract**.
 
-### 13.2. Tránh validation trước rồi biến đổi sau
+### 13.2. Avoid validating first and transforming later
 
-Nếu ứng dụng validate một URL rồi tiếp tục:
+If an app validates a URL and then:
 
-- `decodeURIComponent` thêm lần nữa,
-- nối prefix/suffix không rõ ràng,
-- trim/normalize khác,
-- lấy URL từ DOM rồi serialize lại như HTML,
-- ghi vào một field khác có URL parsing rules mới,
+- calls `decodeURIComponent` again,
+- concatenates ambiguous prefixes/suffixes,
+- trims/normalizes differently,
+- reads the URL from DOM and re-serializes as HTML,
+- writes into another field with new URL parsing rules,
 
-thì dữ liệu **đã được dùng sau validation có thể không còn là giá trị đã được kiểm tra**. Validation nên áp dụng cho biểu diễn cuối cùng hoặc URL object được dùng trực tiếp, và không tiếp tục biến đổi tùy tiện sau khi đã quyết định cho phép.
+then the data **used after validation may no longer match what was checked**. Validation must apply to the final representation or directly used URL object, without arbitrary transformations after approval.
 
-### 13.3. Không dùng một hàm “escape URL” cho mọi sink
+### 13.3. Never use a single "escape URL" function for every sink
 
-`encodeURIComponent` hữu ích để encode **thành phần** như giá trị query parameter hoặc một path segment do server đưa vào. Nó không phải bộ kiểm tra `javascript:` và không nên được áp nguyên xi lên toàn bộ URL trước khi xác định scheme, origin và semantics.
+`encodeURIComponent` is useful for encoding **components** such as query parameter values or a server-inserted path segment. It is not a `javascript:` checker and should not be applied blindly across an entire URL before determining scheme, origin, and semantics.
 
-**URL parsing/validation** và **HTML output encoding** là hai bước khác nhau; thứ tự và điểm thực thi cần rõ ràng.
+**URL parsing/validation** and **HTML output encoding** are two different steps; their order and enforcement points must be explicit.
 
-## 14. Nguồn script HTTPS: cần chính sách tin cậy mạnh hơn link bình thường
+## 14. HTTPS script sources require stronger trust policies than ordinary links
 
-Một ứng dụng có thể cho phép link tài liệu từ nhiều website, nhưng **script source** phải chịu tiêu chuẩn nghiêm hơn:
+An app may allow documentation links to many websites, yet **script sources** must meet stricter standards:
 
-- Asset thuộc bản build của ứng dụng hoặc một CDN có kiểm soát.
-- Nội dung script được review/versioned, không cho user uploads ghi đè.
-- Origin/path được cho phép cụ thể.
-- Có cơ chế kiểm soát dependency, release và thay đổi nguồn script.
-- Áp Content Security Policy phù hợp, cân nhắc Subresource Integrity khi dùng file ngoài cố định.
-- Hạn chế inline scripts và khả năng tạo scripts động ngoài ý định.
-- Có biện pháp phát hiện supply-chain compromise.
+- Assets belonging to the app's build or a controlled CDN.
+- Script content is reviewed/versioned, never overwritable by user uploads.
+- Specific origins/paths permitted.
+- Controls over dependencies, releases, and script source changes.
+- Appropriate Content Security Policy, considering Subresource Integrity for fixed external files.
+- Restricting inline scripts and unintended dynamic script creation.
+- Controls to detect supply-chain compromise.
 
-### 14.1. Vì sao CDN URL hợp lệ vẫn chưa đủ?
+### 14.1. Why is a valid CDN URL still insufficient?
 
-Nếu code nhận:
+If code receives:
 
 ~~~json
 {"script_url": "https://cdn.example.org/user-chosen.js"}
 ~~~
 
-rồi kiểm tra hostname chỉ là `cdn.example.org`, điều đó vẫn không chứng minh **path đó chỉ tới script đã được tổ chức phê duyệt**. Một CDN có thể chứa nhiều tenant hoặc cho phép upload nội dung. Nếu một host có thể phục vụ JavaScript do người dùng khác kiểm soát, **allowlist host có thể quá rộng**.
+and checks only that hostname equals `cdn.example.org`, that still does not prove **that path points only to an organization-approved script**. A CDN may host multiple tenants or permit content uploads. If a host can serve JavaScript controlled by other users, **a host allowlist can be too broad**.
 
-Giải pháp thường là **asset mapping cố định, version/hash và quyền ghi trên storage**, không cấp quyền chạy mọi script trên cùng một hostname.
+The solution is usually **fixed asset mapping, version/hash pinning, and write permissions on storage**, rather than authorizing any script on the same hostname.
 
-### 14.2. SRI với tài nguyên ngoài cố định
+### 14.2. SRI for fixed external resources
 
-Subresource Integrity (SRI) cho phép browser kiểm tra hash nội dung subresource trước khi sử dụng trong những điều kiện được hỗ trợ:
+Subresource Integrity (SRI) lets browsers verify the content hash of a subresource before using it under supported conditions:
 
 ~~~html
-<!-- Hash chỉ là placeholder: thay bằng hash thực từ pipeline tin cậy. -->
+<!-- Hash is a placeholder only: replace with real hash from trusted pipeline. -->
 <script
   src="https://static.example.org/lib/example.min.js"
   integrity="sha384-BASE64_HASH_FROM_BUILD_PIPELINE"
@@ -575,67 +575,67 @@ Subresource Integrity (SRI) cho phép browser kiểm tra hash nội dung subreso
 ></script>
 ~~~
 
-Đoạn này là **mẫu cấu hình**, không chứa một hash hợp lệ có thể dùng nguyên. Với tài nguyên cross-origin, SRI thường cần CORS phù hợp; phải kiểm tra tài liệu và phản hồi server.
+This snippet is a **configuration template**, not containing a valid usable hash. For cross-origin resources, SRI generally requires proper CORS; check documentation and server responses.
 
-SRI đặc biệt hữu ích cho script **cố định theo phiên bản**, nhưng không tự cho phép client tùy ý chọn URL/hash hoặc giải quyết toàn bộ supply-chain risks. Hash và script URL phải được quản lý bởi build/release pipeline tin cậy.
+SRI is particularly useful for **version-pinned** scripts, yet does not justify letting clients supply arbitrary URLs/hashes or solve all supply-chain risks. Hashes and script URLs must be managed by a trusted build/release pipeline.
 
-## 15. CSP: lớp giảm tác động, không phải thay thế URL policy
+## 15. CSP: an impact-reduction layer, not a replacement for URL policy
 
-**Content Security Policy** có thể giới hạn nguồn script, inline script và nhiều loại tải tài nguyên. Một chính sách phù hợp có thể khiến JavaScript URL hoặc script ngoài danh sách cho phép không thực thi trong nhiều trường hợp.
+**Content Security Policy** can restrict script sources, inline scripts, and many resource loads. A proper policy can prevent JavaScript URLs or unlisted scripts from executing in many situations.
 
-Ví dụ định hướng:
+Illustrative directional example:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'
 ~~~
 
-Đây là **ví dụ khái niệm**, không phải CSP production hoàn chỉnh. Trong ứng dụng thật phải xét nonce/hashes, module scripts, dynamic loads, third-party dependencies, report-only và khả năng tương thích.
+This is a **conceptual example**, not a complete production CSP. Real apps must consider nonces/hashes, module scripts, dynamic loads, third-party dependencies, report-only mode, and compatibility.
 
-### 15.1. Không suy luận `script-src 'self'` luôn đủ
+### 15.1. Do not assume `script-src 'self'` is always sufficient
 
-Nếu cùng origin của ứng dụng cho phép upload file JavaScript/HTML mà có thể được phục vụ như script, chính sách `'self'` có thể không phân biệt được **mã trusted của ứng dụng** và **file user upload**. Cần bảo vệ nguồn asset và cấu hình origin/storage rõ ràng.
+If the application's own origin allows uploading JavaScript/HTML files that can be served as scripts, `'self'` may fail to distinguish **trusted application code** from **user-uploaded files**. Protect asset sources and configure origins/storage explicitly.
 
-CSP cũng không thay cho:
+CSP also does not replace:
 
-- Validation scheme/URL trước khi tạo liên kết.
-- Phân quyền trên tài nguyên.
-- Bảo vệ content integrity của script đã cho phép.
-- Kiểm soát các DOM sinks của code ứng dụng.
-- Correct output encoding trong HTML.
+- Scheme/URL validation before creating links.
+- Resource authorization.
+- Protecting content integrity of permitted scripts.
+- Controlling DOM sinks in application code.
+- Correct output encoding in HTML.
 
-### 15.2. Nonce, hash và strict-dynamic
+### 15.2. Nonce, hash, and strict-dynamic
 
-Các ứng dụng hiện đại có thể dùng **nonce/hash-based CSP** và `strict-dynamic` để kiểm soát nguồn script. Cơ chế này cần cấu hình phù hợp browser và cách ứng dụng nạp script. Không bật tùy tiện hay suy luận rằng mọi script được tạo từ JS sẽ tự bị chặn/cho phép theo cùng quy tắc.
+Modern apps may use **nonce/hash-based CSP** and `strict-dynamic` to govern script sources. This mechanism must be configured to match browsers and how the app loads scripts. Do not enable casually or assume every JS-created script will automatically be blocked/allowed under the same rules.
 
-**CSP là defense in depth, không phải lý do cho phép arbitrary URLs đi vào code-loading sinks.**
+**CSP is defense in depth, not a reason to allow arbitrary URLs into code-loading sinks.**
 
-## 16. Trusted Types: bảo vệ một số DOM code sinks
+## 16. Trusted Types: protecting some DOM code sinks
 
-**Trusted Types** là cơ chế được hỗ trợ trên một số trình duyệt để hạn chế việc đưa string vào những DOM sinks nhạy cảm. Khi cấu hình/enforcement phù hợp, một số vị trí có thể yêu cầu các giá trị thuộc loại được chính sách tạo ra, ví dụ `TrustedHTML`, `TrustedScript` hoặc `TrustedScriptURL`, tùy sink.
+**Trusted Types** is a mechanism supported in certain browsers to restrict passing strings into sensitive DOM sinks. When configured/enforced properly, some locations require values created by a policy, such as `TrustedHTML`, `TrustedScript`, or `TrustedScriptURL`, depending on the sink.
 
-Điểm cần hiểu:
+Key points:
 
-- `TrustedScriptURL` liên quan đến những nơi script URL được sử dụng theo API/browser hỗ trợ.
-- `TrustedHTML` liên quan tới những HTML injection sinks như `innerHTML` ở môi trường hỗ trợ.
-- `TrustedScript` liên quan đến những script-content sinks phù hợp.
-- Trusted Types **không tự biết URL nào là script được phê duyệt**. Custom policy tạo giá trị trusted vẫn phải có **allowlist và review**.
-- Trình duyệt có thể khác nhau về mức hỗ trợ; vẫn cần server-side và code-side safeguards.
+- `TrustedScriptURL` relates to places where script URLs are used per supported APIs/browsers.
+- `TrustedHTML` relates to HTML injection sinks like `innerHTML` in supported environments.
+- `TrustedScript` relates to corresponding script-content sinks.
+- Trusted Types **do not automatically know which URLs are approved scripts**. Custom policies creating trusted values must still enforce **allowlists and review**.
+- Browsers differ in support levels; server-side and code-side safeguards remain necessary.
 
-### 16.1. Không tạo policy luôn trả input nguyên vẹn
+### 16.1. Never create a policy that always returns input unchanged
 
-Một Trusted Types policy có phương thức tạo `TrustedScriptURL` mà không kiểm tra đầu vào sẽ làm yếu mục tiêu bảo vệ.
+A Trusted Types policy whose `TrustedScriptURL` creator performs no input check weakens the protective goal.
 
-Thay vì chuyển `rawUrl` thành trusted chỉ để vượt TypeError, hãy xây **mapping từ feature ID tới asset được kiểm soát**, rồi cho policy chấp nhận đúng những asset đó theo contract.
+Instead of turning `rawUrl` into trusted just to avoid a `TypeError`, build a **mapping from feature ID to controlled assets**, and let the policy accept only those assets per contract.
 
-### 16.2. Policy không thay authorization
+### 16.2. Policy does not replace authorization
 
-Dù một script URL được phê duyệt, user vẫn không nhất thiết được phép bật mọi tính năng. Trước khi kích hoạt script/module, hệ thống phải xác minh quyền nghiệp vụ tương ứng; và API backend luôn kiểm tra quyền khi được gọi.
+Even if a script URL is approved, a user is not necessarily authorized to enable every feature. Before activating a script/module, the system must verify business permissions; and backend APIs always verify permissions when called.
 
-## 17. Framework binding: React và Vue vẫn cần URL policy
+## 17. Framework bindings: React and Vue still need URL policy
 
-React thường tránh việc tạo raw HTML attributes từ text thông thường, nhưng **framework escaping không đồng nghĩa validation mọi URL**. Tùy version, framework có thể cảnh báo hoặc chặn một số scheme, nhưng application security không nên chỉ dựa vào behavior mặc định.
+React typically avoids creating raw HTML attributes from normal text, yet **framework escaping does not equate to validating all URLs**. Depending on version, frameworks may warn or block certain schemes, yet application security must not rely solely on default behaviors.
 
-### 17.1. React: link với URL đã kiểm tra
+### 17.1. React: links with validated URLs
 
 ~~~jsx
 function DocsLink({ rawUrl, label }) {
@@ -644,7 +644,7 @@ function DocsLink({ rawUrl, label }) {
   try {
     approvedUrl = validateDocsUrl(rawUrl);
   } catch {
-    return <span>Liên kết không hợp lệ</span>;
+    return <span>Invalid link</span>;
   }
 
   return (
@@ -655,41 +655,41 @@ function DocsLink({ rawUrl, label }) {
 }
 ~~~
 
-`validateDocsUrl` là hàm ở mục 6. React data binding giúp xử lý nội dung label như text, nhưng **policy scheme/host vẫn phải được áp trước khi tạo link**.
+`validateDocsUrl` is the function from section 6. React data binding handles `label` content as text, yet **scheme/host policy must still be applied before creating the link**.
 
-### 17.2. React: không nhận URL script từ props tùy ý
+### 17.2. React: do not accept script URLs from arbitrary props
 
 ~~~jsx
-// Không nên nếu source đến từ untrusted request/CMS:
+// Not recommended if source comes from untrusted request/CMS:
 // <script src={userSelectedScriptUrl} />
 ~~~
 
-Nếu ứng dụng cần tải một feature theo role, hãy dùng `FEATURE_LOADERS` với module imports cố định. Không expose một component “load any script URL” cho dữ liệu từ bên ngoài.
+If the app needs to load a feature by role, use `FEATURE_LOADERS` with fixed module imports. Never expose a "load any script URL" component to external data.
 
-### 17.3. Vue: bind một giá trị đã qua policy
+### 17.3. Vue: bind a policy-checked value
 
 ~~~html
 <template>
   <a :href="approvedDocsUrl" rel="noopener noreferrer">
-    Xem tài liệu
+    View document
   </a>
 </template>
 ~~~
 
-Giá trị `approvedDocsUrl` phải đến từ URL builder/validator đáng tin. Không chỉ vì `:href` là data binding mà xem mọi scheme là được phép. Tương tự, `v-html` là HTML source sink riêng, không dùng với raw data không tin cậy.
+`approvedDocsUrl` must come from a trusted URL builder/validator. Never assume all schemes are allowed merely because `:href` is a data binding. Likewise, `v-html` is a separate HTML source sink; never use it with raw untrusted data.
 
-## 18. Không xây navigation URL bằng phép nối thiếu cấu trúc
+## 18. Never build navigation URLs via unstructured concatenation
 
-Một số code tự ghép URL:
+Some code manually concatenates URLs:
 
 ~~~javascript
-// ANTI-PATTERN nếu pathOrUrl từ nguồn ngoài được coi như URL đầy đủ.
+// ANTI-PATTERN if pathOrUrl from external source is treated as full URL.
 window.location.href = "/documents/" + userSuppliedPathOrUrl;
 ~~~
 
-Nếu `userSuppliedPathOrUrl` là một **path fragment tùy ý**, ứng dụng vẫn có thể điều hướng sai route, đưa query/fragment ngoài ý định hoặc tạo link tới tài nguyên không có quyền.
+If `userSuppliedPathOrUrl` is an **arbitrary path fragment**, the app can still navigate to the wrong route, inject unintended queries/fragments, or link to unauthorized resources.
 
-Hướng tốt hơn là tạo URL từ những thành phần đã validate:
+A better approach constructs URLs from validated components:
 
 ~~~javascript
 function makeDocumentUrl(documentId) {
@@ -702,9 +702,9 @@ function makeDocumentUrl(documentId) {
 }
 ~~~
 
-Hàm này tạo **relative route cố định**, không nhận scheme/host tùy ý. Khi điều hướng, vẫn cần backend kiểm tra tài liệu thuộc quyền actor. `encodeURIComponent` dùng cho **path segment**, không phải biện pháp xác thực danh tính hoặc URL allowlist tổng quát.
+This function builds a **fixed relative route**, accepting no arbitrary schemes/hosts. Upon navigation, the backend still must verify the document belongs to the actor. `encodeURIComponent` is for **path segments**, not an authentication measure or universal URL allowlist.
 
-### 18.1. Query parameter cũng là dữ liệu
+### 18.1. Query parameters are also data
 
 ~~~javascript
 function makeSearchUrl(term) {
@@ -714,24 +714,24 @@ function makeSearchUrl(term) {
 }
 ~~~
 
-`URLSearchParams` giúp biểu diễn query value đúng ngữ cảnh, tránh tự nối query string. Điều đó không thay validation độ dài/input hoặc kiểm soát query/backend injection.
+`URLSearchParams` encodes query values context-appropriately, avoiding manual query string concatenation. That does not replace input/length validation or backend query/injection controls.
 
-## 19. Open redirect và Script URL: liên quan nhưng không đồng nhất
+## 19. Open redirect and Script URL: related yet distinct
 
-Một ứng dụng có thể nhận `return_url` sau khi đăng nhập. Nếu cho phép điều hướng tới URL do người dùng chọn mà không có policy, có ít nhất hai nhóm rủi ro:
+An app may accept `return_url` after login. Allowing navigation to user-chosen URLs without policy introduces at least two risk classes:
 
-1. **URL scheme nguy hiểm trong navigation sink**, ví dụ `javascript:` khi context/browser hỗ trợ.
-2. **Open redirect** đến website ngoài dùng để lừa người dùng hoặc gây vấn đề luồng xác thực.
+1. **Dangerous URL schemes in navigation sinks**, such as `javascript:` where context/browser supports it.
+2. **Open redirects** to external websites used to deceive users or disrupt authentication flows.
 
-Ngăn `javascript:` không tự sửa open redirect. Ngược lại, chỉ ngăn domain bên ngoài nhưng vẫn chấp nhận mọi relative/special URL chưa chắc đáp ứng policy của ứng dụng.
+Blocking `javascript:` does not automatically fix open redirects. Conversely, blocking external domains while accepting any relative/special URL may still violate application policy.
 
-### 19.1. Mẫu tốt: return-to bằng enum hoặc đường dẫn nội bộ
+### 19.1. Good pattern: return-to via enum or internal paths
 
 ~~~json
 {"return_to": "orders"}
 ~~~
 
-Backend map:
+Backend mapping:
 
 ~~~python
 RETURN_ROUTES = {
@@ -746,32 +746,32 @@ def safe_return_route(key):
     return RETURN_ROUTES[key]
 ~~~
 
-Đây là cách **không cần parse URL tùy ý**, phù hợp nếu sản phẩm chỉ có vài đích điều hướng. Với OAuth/OIDC redirect URIs, còn phải theo chính sách đăng ký redirect URI chính xác của giao thức; không tự áp một kiểm tra URL nới lỏng.
+This avoids **arbitrary URL parsing**, fitting when the product has only a few navigation targets. For OAuth/OIDC redirect URIs, also follow strict registered redirect URI rules per protocol; never apply a loose URL check.
 
-## 20. Dynamic script sources trong CMS, analytics và tag managers
+## 20. Dynamic script sources in CMS, analytics, and tag managers
 
-Một tính năng thường gặp là cho admin cấu hình analytics pixel, tag hoặc script của nhà cung cấp.
+A common feature lets admins configure analytics pixels, tags, or vendor scripts.
 
-### 20.1. Vì sao là thao tác có đặc quyền?
+### 20.1. Why is this a privileged operation?
 
-Khi cho một script ngoài chạy trong trang, bạn trao cho mã đó các năng lực trong bối cảnh website. Vì vậy:
+Allowing an external script to run on a page grants that code capabilities inside the website's context. Therefore:
 
-- Không cho người dùng thông thường hay dữ liệu nhập từ CMS công khai quyết định `script.src`.
-- Phân biệt **ID của nhà cung cấp analytics đã được phê duyệt** và arbitrary URL.
-- Xác định người chịu trách nhiệm duyệt nguồn code, phạm vi trang được chạy và điều kiện consent/privacy.
-- Cấu hình CSP, versioning/SRI nếu phù hợp.
-- Giới hạn nơi script xuất hiện, cân nhắc isolation nếu không cần truy cập DOM chính.
-- Có cơ chế thu hồi nhanh nếu nhà cung cấp bị compromise.
+- Never let ordinary users or public CMS inputs control `script.src`.
+- Distinguish **approved analytics vendor IDs** from arbitrary URLs.
+- Identify who is responsible for approving code sources, which pages scripts may run on, and consent/privacy conditions.
+- Configure CSP and versioning/SRI where appropriate.
+- Restrict where scripts appear; consider isolation if main DOM access is unnecessary.
+- Maintain a rapid revocation mechanism if a vendor is compromised.
 
-### 20.2. Tránh "script URL trong database = trusted"
+### 20.2. Avoid "script URL in database = trusted"
 
-Dữ liệu trong DB có thể đến từ import, support tooling hoặc một tài khoản bị chiếm quyền. Khi một chuỗi URL được đọc từ DB rồi gán vào `script.src`, nó là **input với quyền thực thi**, không chỉ là cấu hình văn bản. Phải đảm bảo provenance, quyền ghi, validation và quy trình phê duyệt của dữ liệu ấy.
+Data in a DB can come from imports, support tooling, or a compromised account. When a URL string is read from the DB and assigned to `script.src`, it is **input with execution capability**, not mere text configuration. Ensure provenance, write permissions, validation, and approval workflows for that data.
 
-## 21. Test đơn vị: javascript: phải bị từ chối
+## 21. Unit tests: javascript: must be rejected
 
-Có thể kiểm tra validator mà không cần chạy bất kỳ JavaScript URL nào.
+Validators can be tested without running any JavaScript URLs.
 
-Ví dụ Node.js test runner:
+Node.js test runner example:
 
 ~~~javascript
 import test from "node:test";
@@ -846,27 +846,27 @@ test("rejects arbitrary paths", () => {
 });
 ~~~
 
-Test trên xác nhận **đúng một URL policy cho link tài liệu**. Nó không chứng minh mã nguồn `script.src` an toàn; đó là **một policy khác** cần test riêng bằng mapping assets tin cậy.
+The test above verifies **a single URL policy for documentation links**. It does not prove `script.src` sources are safe; that is **a different policy** needing separate tests via trusted asset mapping.
 
-### 21.1. Chú ý về kiểm thử normalization
+### 21.1. Notes on normalization testing
 
-Có thể thêm các ca:
+Additional cases to include:
 
-- Chữ hoa/chữ thường của scheme/hostname.
-- URL tương đối và URL bắt đầu bằng `//`.
-- Userinfo/port.
-- Path có `.`, `..` và những biến thể percent encoding.
-- Các ký tự điều khiển bị URL parser bỏ qua/normalize.
-- Đầu vào từ HTML entity đã được browser decode.
-- Redirect của đích hợp lệ nếu chính sách cần chống điều hướng ra ngoài.
+- Uppercase/lowercase scheme and hostname variations.
+- Relative URLs and URLs starting with `//`.
+- Userinfo/ports.
+- Paths with `.`, `..`, and percent-encoding variations.
+- Control characters ignored/normalized by URL parsers.
+- Inputs from browser-decoded HTML entities.
+- Redirects on valid targets if policy requires preventing outbound navigation.
 
-Không cần dùng payload phá hoại; chỉ cần xác nhận **parsed URL cuối** nằm đúng tập đã cho phép.
+No destructive payloads are needed; simply assert the **final parsed URL** belongs strictly to the permitted set.
 
-## 22. Test DOM: link không có scheme nguy hiểm
+## 22. DOM test: links have no dangerous schemes
 
-Một kiểm thử browser integration có thể tạo link bằng dữ liệu giả và đọc thuộc tính/URL property trong DOM.
+A browser integration test can build links using synthetic data and inspect attributes/URL properties in the DOM.
 
-Ví dụ Playwright, giả định ứng dụng test có trang với input fixture:
+Playwright example, assuming the test app has a page with an input fixture:
 
 ~~~javascript
 import { test, expect } from "@playwright/test";
@@ -877,7 +877,7 @@ test("documentation link uses the approved URL", async ({ page }) => {
   const link = page.locator("#docs-link");
   await expect(link).toHaveCount(1);
 
-  // Trang test phải gắn approved URL qua đường code thực tế.
+  // Test page must set approved URL through real code path.
   await expect(link).toHaveAttribute(
     "href",
     "https://docs.example.org/guides/start"
@@ -890,57 +890,57 @@ test("documentation link uses the approved URL", async ({ page }) => {
 });
 ~~~
 
-**Giới hạn:** đây là khung test, cần fixture thực sự truyền dữ liệu qua validator và UI component production. Chỉ xác minh một link đã hardcode trong trang không chứng minh request user được xử lý an toàn.
+**Limitation:** this is a test skeleton requiring a fixture that actually passes data through the production validator and UI component. Verifying a hardcoded link on a page does not prove user requests are safely handled.
 
-### 22.1. Test negative input không cần click vào script URL
+### 22.1. Negative input testing does not require clicking script URLs
 
-Trong test có URL bị từ chối, hãy assert rằng UI **không tạo link active**, hoặc chuyển sang text/placeholder theo contract. Không cần click vào `javascript:...` để chứng minh validator hoạt động.
+In tests with rejected URLs, assert that the UI **creates no active link**, or switches to text/placeholder per contract. You do not need to click `javascript:...` to prove the validator works.
 
-### 22.2. Test nạp script bằng allowlist
+### 22.2. Testing script loading via allowlist
 
-Một regression test khác nên xác nhận:
+Another regression test should confirm:
 
-1. `featureKey` hợp lệ chỉ tạo `script.src` trong danh sách assets đã duyệt.
-2. `featureKey` không có trong map bị từ chối.
-3. Không thể gửi raw URL để ghi đè asset path.
-4. Không có load script từ nguồn upload/user-controlled.
-5. CSP và SRI config áp dụng phù hợp với các script thực tế.
-6. Không có quyền API backend nào được cấp chỉ vì script đã được tải.
+1. Valid `featureKey` creates only `script.src` in the approved asset list.
+2. `featureKey` missing from the map is rejected.
+3. Raw URLs cannot be supplied to override asset paths.
+4. No scripts load from upload/user-controlled sources.
+5. CSP and SRI configs apply properly to actual scripts.
+6. No backend API privileges are granted merely because a script loaded.
 
-## 23. Ma trận kiểm thử theo sink
+## 23. Sink-based testing matrix
 
-| Sink/tình huống | Input hoặc điều kiện | Bất biến cần xác nhận |
+| Sink/scenario | Input or condition | Invariant to confirm |
 | --- | --- | --- |
-| `a.href` | `javascript:...` | Bị từ chối, không tạo active link |
-| `window.location` | URL do request chọn | Có scheme/origin/route policy trước navigation |
-| `a.href` | `https://docs.example.org/guides/x` | Được cho phép theo đúng link policy |
-| `a.href` | Host nhìn giống allowlist | Exact host check, không substring |
-| `a.href` | URL có userinfo | Không lừa được bằng host nằm trong username |
-| `href` trong HTML template | URL chứa dấu nháy/`&` | Attribute encoding và URL validation độc lập |
-| `a.href` từ DOM | `data:`/`file:` | Từ chối nếu ngoài contract |
-| `script.src` | URL từ request | Không được gán trực tiếp |
-| `script.src` | Feature ID đã allowlist | Chỉ load fixed script asset |
-| `import()` | Dynamic specifier từ request | Không được truyền raw; dùng fixed import mapping |
-| `new Worker(url)` | Worker URL từ bên ngoài | Chỉ dùng worker scripts do ứng dụng kiểm soát |
-| Service Worker register | URL có thể sửa bởi user | Không được chấp nhận |
-| `blob:` / `data:` | Script source tùy ý | Không được coi trusted code chỉ vì scheme |
-| CSP | Script ngoài policy | Bị chặn trong những browser hỗ trợ theo cấu hình |
-| SRI | Script file đổi nội dung bất ngờ | Integrity check phát hiện mismatch trong phạm vi hỗ trợ |
-| Trusted Types | String tới restricted script sink | Policy chỉ tạo trusted values từ allowlist |
-| `innerHTML` | URL lấy từ database rồi ghép HTML | Không parse raw; dùng safe DOM APIs |
-| Open redirect | Return URL chỉ sang website lạ | Chỉ cho route/origin được duyệt |
-| Multi-tenant | Document URL thuộc tenant khác | Backend từ chối truy cập |
-| Output reuse | URL đã validate bị transform sau đó | Kiểm tra lại biểu diễn cuối/canonicalization |
-| Third-party CDN | Host hợp lệ nhưng path user upload | Không cho chạy arbitrary script |
-| Framework binding | React/Vue `href` | App policy không dựa hoàn toàn vào framework defaults |
+| `a.href` | `javascript:...` | Rejected, creates no active link |
+| `window.location` | Request-chosen URL | Scheme/origin/route policy applied before navigation |
+| `a.href` | `https://docs.example.org/guides/x` | Permitted per exact link policy |
+| `a.href` | Allowlist-lookalike host | Exact host check, no substrings |
+| `a.href` | URL with userinfo | Not fooled by host placed in username |
+| `href` in HTML template | URL with quotes/`&` | Attribute encoding and URL validation independent |
+| `a.href` from DOM | `data:`/`file:` | Rejected if outside contract |
+| `script.src` | URL from request | Never assigned directly |
+| `script.src` | Allowlisted feature ID | Loads only fixed script asset |
+| `import()` | Dynamic specifier from request | Never passed raw; uses fixed import mapping |
+| `new Worker(url)` | External worker URL | Uses only app-controlled worker scripts |
+| Service Worker register | User-modifiable URL | Rejected |
+| `blob:` / `data:` | Arbitrary script source | Never treated as trusted code by scheme alone |
+| CSP | Out-of-policy script | Blocked in supporting browsers per configuration |
+| SRI | Script file unexpectedly modified | Integrity check catches mismatch within supported scope |
+| Trusted Types | String to restricted script sink | Policy creates trusted values only from allowlist |
+| `innerHTML` | Database URL concatenated into HTML | Never parsed raw; uses safe DOM APIs |
+| Open redirect | Return URL pointing to unknown website | Only approved routes/origins permitted |
+| Multi-tenant | Document URL belonging to another tenant | Backend denies access |
+| Output reuse | Validated URL transformed afterward | Re-check final representation/canonicalization |
+| Third-party CDN | Valid host yet user-upload path | Arbitrary scripts blocked from running |
+| Framework binding | React/Vue `href` | App policy does not rely entirely on framework defaults |
 
-## 24. Case study: trang tài liệu và widget hỗ trợ
+## 24. Case study: documentation page and support widget
 
-Giả sử một cổng học tập hiển thị đường dẫn tới tài liệu và cho người dùng bật widget biểu đồ.
+Suppose a learning portal displays a link to documentation and lets users enable a chart widget.
 
-### 24.1. Thiết kế ban đầu
+### 24.1. Initial design
 
-Client gửi:
+Client sends:
 
 ~~~json
 {
@@ -962,17 +962,17 @@ function applySettingsUnsafe(settings) {
 }
 ~~~
 
-Vấn đề:
+Problems:
 
-- `document_url` có thể chứa scheme hoặc đích ngoài chính sách.
-- `widget_script_url` trao quyền lựa chọn **mã chạy trong trang** cho dữ liệu ngoài.
-- Gán qua DOM API không phá HTML attribute nhưng không thực thi URL policy.
-- Không kiểm tra quyền xem tài liệu hoặc quyền bật widget.
-- Nếu cấu hình được lưu vào DB, lỗi có thể trở thành **stored/second-order injection**.
+- `document_url` can contain off-policy schemes or destinations.
+- `widget_script_url` delegates selection of **code running in the page** to external data.
+- Assigning via DOM APIs avoids breaking HTML attributes, yet enforces no URL policy.
+- No authorization checks for viewing the document or enabling the widget.
+- If settings are saved in the DB, the bug can become **stored/second-order injection**.
 
-### 24.2. Thiết kế an toàn hơn
+### 24.2. Safer design
 
-Client chỉ gửi **ID nghiệp vụ**:
+Client sends only **business IDs**:
 
 ~~~json
 {
@@ -983,11 +983,11 @@ Client chỉ gửi **ID nghiệp vụ**:
 
 Server:
 
-1. Xác thực actor và tenant.
-2. Xác minh `document_id` thuộc quyền actor.
-3. Tạo đường dẫn nội bộ bằng route/ID cố định.
-4. Kiểm tra `widget` thuộc tập feature được quyền dùng.
-5. Trả cấu trúc dữ liệu có schema, **không chứa raw script URL**.
+1. Authenticate actor and tenant.
+2. Verify `document_id` belongs to actor's permissions.
+3. Construct internal path using fixed route/ID.
+4. Check `widget` belongs to features the actor is authorized to use.
+5. Return schema-bound data structure **containing no raw script URL**.
 
 Frontend:
 
@@ -1000,7 +1000,7 @@ const WIDGETS = Object.freeze({
 async function renderApprovedSettings(settings) {
   const link = document.getElementById("document-link");
   link.href = makeDocumentUrl(settings.document_id);
-  link.textContent = "Mở tài liệu";
+  link.textContent = "Open document";
 
   if (!Object.prototype.hasOwnProperty.call(
     WIDGETS, settings.widget
@@ -1012,92 +1012,92 @@ async function renderApprovedSettings(settings) {
 }
 ~~~
 
-`makeDocumentUrl` ở mục 18 chỉ xây route; backend vẫn phải kiểm tra quyền khi tài liệu được mở. Các modules trong `WIDGETS` là nguồn code đã được duyệt, không lấy từ trường URL của request.
+`makeDocumentUrl` in section 18 only constructs the route; the backend still must verify permissions when the document is opened. Modules in `WIDGETS` are approved code sources, never fetched from request URL fields.
 
-### 24.3. Kỳ vọng test
+### 24.3. Test expectations
 
-- Input `javascript:...` không có nơi nào được chấp nhận như document ID hoặc navigation URL.
-- Widget được load đúng asset mapping, không dùng script URL do user chọn.
-- Actor tenant A không mở được tài liệu tenant B.
-- Không có script tag mới chỉ đến host/path ngoài nguồn deployment tin cậy.
-- CSP/asset integrity hoạt động theo contract.
-- Text và URL không bị lấy ra rồi ghép lại thành raw HTML source.
-- Lỗi không lộ secrets/stack trace hoặc dữ liệu tenant khác.
+- `javascript:...` input is nowhere accepted as a document ID or navigation URL.
+- Widget loads exact asset mapping without user-chosen script URLs.
+- Tenant A actor cannot open tenant B documents.
+- No new script tags point to hosts/paths outside trusted deployment sources.
+- CSP/asset integrity operate per contract.
+- Text and URLs are never extracted and concatenated back into raw HTML source.
+- Errors never leak secrets/stack traces or cross-tenant data.
 
-## 25. Những ngộ nhận thường gặp
+## 25. Common misconceptions
 
-**“HTML attribute đã autoescape thì `href` chắc chắn an toàn.”** Không. Autoescape ngăn attribute breakout nhưng không chặn scheme `javascript:` hoặc một đích điều hướng ngoài chính sách.
+**"If the HTML attribute is autoescaped, `href` is definitely safe."** No. Autoescaping prevents attribute breakout, not the `javascript:` scheme or an out-of-policy navigation destination.
 
-**“`link.href = userValue` an toàn vì không dùng `innerHTML`.”** Không. DOM property binding tránh HTML serialization injection nhưng vẫn nhận một URL có semantics riêng.
+**"`link.href = userValue` is safe because `innerHTML` is not used."** No. DOM property binding avoids HTML serialization injection, yet still accepts a URL with distinct semantics.
 
-**“Cứ bắt đầu bằng https là có thể dùng làm script source.”** Không. Script ngoài đáng tin phải được phê duyệt ở cấp asset/content, không chỉ dựa scheme TLS.
+**"Anything starting with https can be used as a script source."** No. External scripts must be trusted/approved at the asset/content level, not solely by TLS scheme.
 
-**“Denylist chuỗi `javascript:` là đủ.”** Không. Nó không định nghĩa các scheme được phép, và có thể sai với normalization/parsing. Dùng URL parser + allowlist.
+**"Denylisting the string `javascript:` is enough."** No. It fails to define permitted schemes and breaks under normalization/parsing. Use a URL parser + allowlist.
 
-**“CSP thay việc kiểm tra URL.”** Không. CSP là defense in depth, phụ thuộc cấu hình và browser. URL policy vẫn là trách nhiệm của ứng dụng.
+**"CSP replaces URL validation."** No. CSP is defense in depth, dependent on configuration and browsers. URL policy remains the application's responsibility.
 
-**“Bật Trusted Types thì mọi script URL đều đáng tin.”** Không. Trusted Types policy có thể quá rộng; chính policy phải giới hạn nguồn mã và hành động.
+**"Enabling Trusted Types makes every script URL trustworthy."** No. Trusted Types policies can be overly broad; the policy itself must restrict code sources and actions.
 
-**“`blob:` luôn an toàn vì do trang tạo.”** Không. Nếu nội dung Blob hoặc việc chọn URL chịu ảnh hưởng từ dữ liệu ngoài, nguồn mã vẫn không đáng tin.
+**"`blob:` is always safe because the page created it."** No. If Blob contents or URL selection are influenced by external data, the code source remains untrusted.
 
-**“`data:` chỉ là một dạng encoding.”** Không. Tùy sink, data URL có thể đại diện cho tài nguyên active; policy phải quyết định theo ngữ cảnh.
+**"`data:` is just an encoding format."** No. Depending on the sink, data URLs can represent active resources; policy must decide by context.
 
-**“Cho người dùng chọn JavaScript module là giống chọn link tài liệu.”** Không. Một module được import là **code được thực thi**, yêu cầu kiểm soát chặt hơn navigation link.
+**"Letting users pick a JavaScript module is the same as picking a document link."** No. An imported module is **executed code**, requiring stricter controls than a navigation link.
 
-**“Chặn `javascript:` sẽ sửa mọi XSS.”** Không. XSS còn có `innerHTML`, event handlers, script insertion, unsafe templates và nhiều sinks khác. Phải review toàn bộ đường data-to-code.
+**"Blocking `javascript:` fixes all XSS."** No. XSS also includes `innerHTML`, event handlers, script insertion, unsafe templates, and many other sinks. Review all data-to-code paths.
 
-**“Script URL đã nằm trong database nên trusted.”** Không. Dữ liệu ở DB có thể được nhập/sửa bởi các tác nhân ít quyền. Trust phải dựa trên provenance và quyền ghi/duyệt.
+**"A script URL already in the database is trusted."** No. DB data may be entered/edited by lower-privileged actors. Trust must rely on provenance and write/approval permissions.
 
-**“URL thuộc cùng origin thì không cần kiểm tra đường dẫn.”** Không. Nếu cùng origin có vùng upload tài nguyên không tin cậy hoặc endpoint không dành để làm script, origin equality có thể quá rộng.
+**"A same-origin URL needs no path checking."** No. If the same origin has untrusted upload areas or endpoints not meant to serve scripts, origin equality can be too broad.
 
-**“Người dùng không nhìn thấy link/script tag nên không khai thác được.”** Không. Dữ liệu DOM/JS API có thể được kích hoạt bởi logic trang, background job hoặc tương tác khác. Cần giữ ranh giới quyền dù UI có ẩn.
+**"Users cannot see the link/script tag, so it is not exploitable."** No. DOM/JS API data can be triggered by page logic, background jobs, or other interactions. Maintain privilege boundaries even when UI is hidden.
 
-## 26. Checklist code review
+## 26. Code review checklist
 
-1. **Nguồn URL:** chuỗi đến từ HTTP, webhook, database, CMS, file import, query parameter hay AI output?
-2. **Sink chính xác:** `a.href`, `location.assign`, `script.src`, `import()`, `Worker`, iframe, image hay text?
-3. **Có phân biệt navigation và code loading?** Không dùng chung một URL allowlist cho cả hai?
-4. **URL policy:** scheme, origin/host, port, path và mục đích được xác định theo operation?
-5. **Parsed URL:** có dùng URL parser chuẩn thay vì `includes`/regex denylist trên raw string?
-6. **Canonicalization:** có decode/normalize/trim sau validation hoặc khác biệt parser giữa backend/browser?
-7. **Scheme đặc biệt:** `javascript:`, `data:`, `blob:`, `file:` hoặc unknown protocols có bị từ chối theo contract?
-8. **Link nội bộ:** có thể nhận resource ID rồi tạo route cố định thay vì URL tùy ý?
-9. **Object authorization:** backend kiểm tra tenant/owner/role khi tạo và khi mở tài nguyên?
-10. **HTML output:** quoted attr + autoescape/DOM binding; không dùng raw HTML source?
-11. **Actions:** có thay `javascript:` anchors bằng `button` + trusted event handler?
-12. **Script loading:** có bất kỳ raw URL từ client/CMS/DB đi vào `script.src` hay dynamic `import()`?
-13. **Asset integrity:** script nguồn tin cậy được pin/version, không nằm trong khu user upload?
-14. **Worker:** Worker/Service Worker scripts chỉ do deployment chọn?
-15. **CSP:** script-src, nonce/hash/strict-dynamic, base-uri/object-src được cấu hình đúng và test?
-16. **SRI:** tài nguyên cross-origin cố định có cơ chế integrity/crossorigin phù hợp?
-17. **Trusted Types:** policy có allowlist chặt, không pass-through raw strings?
-18. **Framework:** React/Vue link binding có URL validation riêng, không dựa hoàn toàn vào defaults?
-19. **Third-party integrations:** analytics/tag manager/script widgets có quy trình duyệt và thu hồi?
-20. **Tests:** có negative URLs, misleading hosts, normalization, userinfo, script feature mapping và tenant cases?
-21. **Observability:** log URL có redaction secrets/token và không tạo XSS trong dashboard?
-22. **Sink kế tiếp:** URL/text được đọc ra rồi dùng lại trong HTML, JS, shell, SQL hoặc agent có được đánh giá lại theo context mới?
+1. **URL source:** Does the string come from HTTP, webhooks, database, CMS, file imports, query parameters, or AI output?
+2. **Exact sink:** `a.href`, `location.assign`, `script.src`, `import()`, `Worker`, iframe, image, or text?
+3. **Are navigation and code loading separated?** Do they avoid sharing one URL allowlist?
+4. **URL policy:** Are scheme, origin/host, port, path, and purpose defined per operation?
+5. **Parsed URL:** Is a standard URL parser used instead of `includes`/regex denylists on raw strings?
+6. **Canonicalization:** Is there post-validation decoding/normalization/trimming, or parser discrepancies between backend and browser?
+7. **Special schemes:** Are `javascript:`, `data:`, `blob:`, `file:`, or unknown protocols rejected per contract?
+8. **Internal links:** Can resource IDs be accepted to build fixed routes instead of arbitrary URLs?
+9. **Object authorization:** Does the backend verify tenant/owner/role on creation and when opening resources?
+10. **HTML output:** Quoted attr + autoescape/DOM binding; no raw HTML source?
+11. **Actions:** Are `javascript:` anchors replaced by `button` + trusted event handlers?
+12. **Script loading:** Does any raw URL from client/CMS/DB reach `script.src` or dynamic `import()`?
+13. **Asset integrity:** Are trusted scripts pinned/versioned and kept out of user upload zones?
+14. **Workers:** Are Worker/Service Worker scripts chosen solely by deployment?
+15. **CSP:** Are `script-src`, nonces/hashes/`strict-dynamic`, `base-uri`/`object-src` properly configured and tested?
+16. **SRI:** Do fixed cross-origin resources have proper `integrity`/`crossorigin` configurations?
+17. **Trusted Types:** Do policies use strict allowlists without passing through raw strings?
+18. **Frameworks:** Do React/Vue link bindings have dedicated URL validation rather than relying solely on defaults?
+19. **Third-party integrations:** Do analytics/tag manager/script widgets have approval and revocation processes?
+20. **Tests:** Are there cases for negative URLs, misleading hosts, normalization, userinfo, script feature mappings, and tenants?
+21. **Observability:** Do URL logs redact secrets/tokens and avoid creating XSS in dashboards?
+22. **Subsequent sinks:** If a URL/text is read back and reused in HTML, JS, shell, SQL, or agents, is it re-evaluated per the new context?
 
-## 27. Bài tập vận dụng
+## 27. Practice exercises
 
-### Bài 1 — Hai URL, hai mức tin cậy
+### Exercise 1 — Two URLs, two trust levels
 
-Một endpoint nhận `redirect_url` và `script_url` do cùng một người dùng nhập.
+An endpoint receives `redirect_url` and `script_url` entered by the same user.
 
-**Yêu cầu:** giải thích vì sao URL điều hướng và URL tải script không thể dùng chung chính sách. Thiết kế lại API bằng `return_to` và `feature_id` có mapping do server quản lý.
+**Task:** explain why navigation URLs and script-loading URLs cannot share the same policy. Redesign the API using `return_to` and `feature_id` with server-managed mappings.
 
-### Bài 2 — URL đã HTML-escape
+### Exercise 2 — HTML-escaped URL
 
-Một Jinja template có:
+A Jinja template has:
 
 ~~~html
-<a href="{{ raw_url }}">Mở</a>
+<a href="{{ raw_url }}">Open</a>
 ~~~
 
-Autoescape đã bật.
+Autoescape is enabled.
 
-**Yêu cầu:** giải thích nó bảo vệ ranh giới nào, ranh giới nào còn thiếu nếu `raw_url` có scheme `javascript:`, và cần kiểm tra ở đâu trước khi render.
+**Task:** explain which boundary it protects, which boundary remains exposed if `raw_url` has a `javascript:` scheme, and where checks must run prior to rendering.
 
-### Bài 3 — DOM API không phải validator
+### Exercise 3 — DOM API is not a validator
 
 Code:
 
@@ -1106,30 +1106,30 @@ const link = document.createElement("a");
 link.href = userProvidedUrl;
 ~~~
 
-**Yêu cầu:** thay bằng hàm kiểm tra scheme/origin hoặc route builder từ ID. Vì sao `createElement` vẫn chưa đủ để quyết định URL đáng tin?
+**Task:** replace with a scheme/origin check or route builder from ID. Why is `createElement` insufficient to decide whether a URL is trustworthy?
 
-### Bài 4 — Dynamic import
+### Exercise 4 — Dynamic import
 
-Một dashboard dùng `import(request.query.module)` để bật các biểu đồ.
+A dashboard uses `import(request.query.module)` to enable charts.
 
-**Yêu cầu:** thiết kế mapping `charts`/`tables` sang import expressions cố định; bổ sung quyền theo vai trò và test các module IDs ngoài enum.
+**Task:** design a mapping from `charts`/`tables` to fixed import expressions; add role-based permissions and test module IDs outside the enum.
 
-### Bài 5 — Script từ CDN
+### Exercise 5 — Scripts from a CDN
 
-Một nhóm muốn cho phép mọi `https://cdn.example.org/...` làm `script.src` vì CDN sử dụng HTTPS.
+A team wants to allow any `https://cdn.example.org/...` as `script.src` because the CDN uses HTTPS.
 
-**Yêu cầu:** phân tích vì sao hostname/HTTPS chưa chứng minh content trust, nhất là khi CDN có thư mục upload. Đề xuất asset version pinning, build allowlist, CSP, SRI nếu phù hợp và quyền thay đổi nguồn.
+**Task:** analyze why hostname/HTTPS does not prove content trust, especially when the CDN hosts upload directories. Propose asset version pinning, build allowlists, CSP, SRI where applicable, and source-modification permissions.
 
-### Bài 6 — Stored configuration
+### Exercise 6 — Stored configuration
 
-Một admin panel ghi URL widget vào database. Người xem không trực tiếp chỉnh URL, nhưng worker đọc cấu hình rồi chèn `script.src`.
+An admin panel writes widget URLs to the database. Viewers do not edit URLs directly, yet a worker reads the config and injects `script.src`.
 
-**Yêu cầu:** phân tích nguồn tin cậy và quyền ghi config, nguy cơ second-order injection và cách chuyển sang widget ID đã phê duyệt.
+**Task:** analyze trust sources and config write permissions, second-order injection risk, and how to switch to approved widget IDs.
 
-## 28. Tổng kết
+## 28. Summary
 
-**Script URL** là một chủ đề quan trọng trong **JavaScript và DOM** vì một chuỗi trông như địa chỉ tài nguyên có thể trở thành **mã được thực thi**. Scheme `javascript:` có thể mang code trong một số navigation contexts; còn `script.src`, `import()`, Worker hoặc Service Worker URL có thể chọn **nguồn JavaScript được nạp và chạy**. Hai nhóm này đều cần ranh giới dữ liệu–mã, nhưng **mức độ quyền và chính sách cho phép phải khác nhau**.
+**Script URL** is a critical topic in **JavaScript and DOM** because a string looking like a resource address can become **executed code**. The `javascript:` scheme can carry code in certain navigation contexts; `script.src`, `import()`, Worker, or Service Worker URLs can select **which JavaScript source gets loaded and executed**. Both groups require a data–code boundary, yet **their privilege levels and permit policies must differ**.
 
-Để phòng vệ, hãy dùng **URL parser với allowlist scheme/origin/route** cho navigation, ưu tiên **resource ID và route cố định** thay cho URL tùy ý, và **mapping feature/module ID sang script asset tin cậy** cho code-loading sinks. HTML attribute encoding và DOM APIs vẫn quan trọng, nhưng không thay URL policy hoặc kiểm soát provenance của script. CSP, SRI và Trusted Types bổ sung khả năng giảm tác động; chúng chỉ hiệu quả khi nguồn mã và chính sách thực sự được quản lý chặt chẽ.
+For defense, use a **URL parser with scheme/origin/route allowlists** for navigation, prefer **resource IDs and fixed routes** over arbitrary URLs, and **map feature/module IDs to trusted script assets** for code-loading sinks. HTML attribute encoding and DOM APIs remain essential, yet do not replace URL policies or script provenance controls. CSP, SRI, and Trusted Types add impact reduction; they are effective only when code sources and policies are strictly managed.
 
-Nguyên tắc xuyên suốt module phòng chống injection vẫn là: **mỗi khi dữ liệu đi tới một interpreter mới, phải xác định sink, giữ cấu trúc do hệ thống tin cậy kiểm soát và kiểm tra quyền theo ngữ cảnh đó**. Một URL đã được lưu an toàn trong SQL hoặc encode đúng thành HTML attribute vẫn không tự đáng tin để đưa vào JavaScript execution, shell, template, XPath hay công cụ AI.
+The overarching principle throughout the Injection Prevention module remains: **every time data reaches a new interpreter, identify the sink, keep structure controlled by the trusted system, and verify privileges in that context**. A URL safely stored in SQL or properly encoded as an HTML attribute does not automatically become safe for JavaScript execution, shell, templates, XPath, or AI tools.

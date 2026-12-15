@@ -1,81 +1,81 @@
-# Alert signature failure tăng
+# Alert: Rising Signature Failures
 
-> **Chương:** Observability  
-> **Phạm vi:** Quan sát và cảnh báo quá trình xác minh chữ ký access token trong hệ thống xác thực, phân quyền và OAuth 2.0/OIDC.
+> **Chapter:** Observability  
+> **Scope:** Observing and alerting on access token signature verification in authentication, authorization, and OAuth 2.0/OIDC systems.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định chính xác sự kiện nào được tính là lỗi xác minh chữ ký JWT và phân biệt nó với các lỗi token khác.
-2. Thiết kế metric, log và dashboard để phát hiện tỷ lệ signature failure tăng bất thường.
-3. Viết cảnh báo Prometheus theo cả tỷ lệ lỗi và số lỗi tuyệt đối, có điều kiện chống nhiễu.
-4. Phân tích nguyên nhân từ tấn công giả mạo token, cấu hình issuer/JWKS, xoay vòng khóa và lỗi tích hợp.
-5. Xây dựng quy trình phản ứng sự cố mà vẫn giữ nguyên các kiểm tra mật mã và không làm lộ token hoặc dữ liệu nhạy cảm.
+1. Identify precisely which events count as JWT signature verification failures and distinguish them from other token errors.
+2. Design metrics, logs, and dashboards to detect abnormal increases in signature failure rates.
+3. Write Prometheus alerts combining both failure ratio and absolute error count, with noise-suppression conditions.
+4. Analyze root causes ranging from token forgery attacks to issuer/JWKS misconfiguration, key rotation, and integration bugs.
+5. Build an incident response workflow that preserves cryptographic checks and never leaks tokens or sensitive data.
 
-## 1. Alert signature failure tăng đang cảnh báo điều gì?
+## 1. What Does an Alert on Rising Signature Failures Indicate?
 
-JWT dạng JWS có phần header, payload và chữ ký. Resource server xác minh chữ ký bằng khóa công khai hoặc khóa xác minh đã được cấu hình tin cậy. Chữ ký hợp lệ giúp phát hiện payload/header bị sửa và xác nhận token được ký bởi bên nắm khóa tương ứng.
+A JWS-formatted JWT has a header, payload, and signature. The resource server verifies the signature using a configured trusted public key or verification key. A valid signature detects tampering with the payload/header and confirms the token was signed by the holder of the corresponding key.
 
-**Signature failure** là trường hợp bước xác minh chữ ký mật mã thất bại: chữ ký không hợp lệ với dữ liệu ký và khóa xác minh đang được dùng. Ví dụ:
+A **signature failure** occurs when the cryptographic signature verification step fails: the signature is invalid for the signed data and the verification key being used. For example:
 
-- Kẻ tấn công sửa `sub`, `scope` hoặc `tenant_id` trong payload rồi gửi lại token cũ.
-- Client gửi JWT tự tạo hoặc ký bằng private key không được tin cậy.
-- Resource server đang dùng sai public key do cấu hình hoặc phân phối JWKS sai.
-- Token được ký bằng khóa mới nhưng cache JWKS vẫn giữ bộ khóa cũ.
-- Các thành phần trung gian làm thay đổi token hoặc hệ thống ký và hệ thống xác minh không thống nhất thuật toán/khóa.
+- An attacker modifies `sub`, `scope`, or `tenant_id` in the payload and replays an old token.
+- A client sends a self-crafted JWT or one signed with an untrusted private key.
+- The resource server uses the wrong public key due to misconfiguration or faulty JWKS distribution.
+- Tokens are signed with a new key while the JWKS cache still holds the old key set.
+- Intermediaries alter the token, or the signing and verification systems disagree on algorithm/key.
 
-Cảnh báo “signature failure tăng” cho biết số lượng hoặc tỷ lệ lần xác minh chữ ký thất bại đã vượt ngưỡng quan sát. Đây là **tín hiệu cần điều tra**, chưa đủ để kết luận đang có tấn công. Một đợt xoay vòng khóa, triển khai cấu hình sai hoặc client lỗi cũng có thể tạo ra cùng biểu hiện.
+An alert on “rising signature failures” indicates that the count or ratio of failed signature verifications has crossed the observation threshold. It is a **signal requiring investigation**, not sufficient proof of an active attack. Key rotation, misconfigured deployments, or buggy clients can produce the exact same symptom.
 
-### Phân biệt với các lỗi xác thực khác
+### Distinguishing Signature Failures from Other Authentication Errors
 
-Không gộp mọi token bị từ chối vào metric signature failure. Mỗi bước có nguyên nhân khác nhau:
+Do not lump every rejected token into signature failure metrics. Each step has distinct causes:
 
-| Nhóm lỗi | Ví dụ | Có tính là signature failure? |
+| Error Group | Example | Count as Signature Failure? |
 | --- | --- | --- |
-| Chữ ký không hợp lệ | Payload/header bị sửa, chữ ký không khớp khóa | Có |
-| Không tìm thấy khóa | `kid` không có trong JWKS đã tin cậy | Không tự động tính; ghi nhận unknown key |
-| Không tải được JWKS | Timeout, DNS/TLS hoặc HTTP lỗi khi lấy khóa | Không; đây là lỗi phụ thuộc khóa |
-| Issuer mismatch | `iss` không khớp issuer được cấu hình | Không; đây là lỗi claim validation |
-| Audience mismatch | `aud` không dành cho API | Không |
-| Token hết hạn/chưa hiệu lực | `exp` hoặc `nbf` không hợp lệ | Không |
-| Token sai định dạng | Thiếu segment, JSON/JOSE không parse được | Không |
-| Thiếu scope/quyền | Token hợp lệ nhưng không đủ quyền | Không; thường là authorization failure |
+| Invalid signature | Modified payload/header, signature does not match key | Yes |
+| Key not found | `kid` missing from trusted JWKS | Do not count automatically; record as unknown key |
+| JWKS fetch failure | Timeout, DNS/TLS, or HTTP error fetching keys | No; this is a key dependency failure |
+| Issuer mismatch | `iss` does not match configured issuer | No; this is a claim validation failure |
+| Audience mismatch | `aud` is not intended for the API | No |
+| Expired/not-yet-valid token | Invalid `exp` or `nbf` | No |
+| Malformed token | Missing segments, unparseable JSON/JOSE | No |
+| Missing scope/permission | Valid token lacking sufficient permissions | No; usually an authorization failure |
 
-Ví dụ, token có `iss` đúng nhưng chữ ký không khớp public key tin cậy là signature failure. Token có chữ ký hợp lệ nhưng `iss` sai là issuer validation failure. Hai trường hợp cần metric và runbook riêng.
+For example, a token with the right `iss` whose signature fails against the trusted public key is a signature failure. A token with a valid signature but wrong `iss` is an issuer validation failure. Both cases need separate metrics and runbooks.
 
-Nếu thư viện JWT ném ngoại lệ tổng quát, không phân loại mọi `JwtException` thành signature failure. Cần phân loại theo bước thất bại hoặc nguyên nhân cụ thể của decoder; nếu chưa xác định được, ghi `verification_error` để tránh làm sai số liệu.
+If a JWT library throws a generic exception, do not classify every `JwtException` as a signature failure. Classify by the failing stage or specific decoder cause; if unclassifiable, record `verification_error` to avoid skewing counts.
 
-### Dòng xử lý cần quan sát
+### Processing Pipeline to Observe
 
 ~~~mermaid
 flowchart TD
-    A["Request có Bearer token"] --> B["Parse JOSE header"]
+    A["Request with Bearer token"] --> B["Parse JOSE header"]
     B -->|Malformed| M["Token format failure"]
-    B --> C["Tìm khóa trong tập JWKS tin cậy"]
-    C -->|Không có kid| K["Unknown signing key"]
-    C -->|JWKS lỗi| J["JWKS dependency failure"]
-    C -->|Có khóa| D["Xác minh chữ ký"]
-    D -->|Không khớp| S["Signature failure"]
-    D -->|Hợp lệ| E["Kiểm tra iss, aud, exp, nbf"]
-    E -->|Claim sai| V["Claim validation failure"]
-    E -->|Hợp lệ| F["Kiểm tra scope và quyền"]
-    F -->|Thiếu quyền| P["Authorization failure"]
-    F -->|Được phép| G["Thực thi nghiệp vụ"]
+    B --> C["Find key in trusted JWKS set"]
+    C -->|Missing kid| K["Unknown signing key"]
+    C -->|JWKS error| J["JWKS dependency failure"]
+    C -->|Key found| D["Verify signature"]
+    D -->|Mismatch| S["Signature failure"]
+    D -->|Valid| E["Check iss, aud, exp, nbf"]
+    E -->|Invalid claim| V["Claim validation failure"]
+    E -->|Valid| F["Check scope and permissions"]
+    F -->|Insufficient| P["Authorization failure"]
+    F -->|Allowed| G["Execute business logic"]
 ~~~
 
-Sơ đồ thể hiện các nhóm quan sát độc lập. Trình tự nội bộ chính xác có thể khác tùy thư viện và cấu hình; điều quan trọng là metric phản ánh đúng bước thực tế thất bại.
+This diagram shows independent observation groups. Exact internal ordering may vary by library and configuration; what matters is that metrics accurately reflect the stage that actually failed.
 
-## 2. Thiết kế metric cho signature verification
+## 2. Designing Metrics for Signature Verification
 
-Metric phải trả lời được bốn câu hỏi:
+Metrics must answer four questions:
 
-- Có bao nhiêu lần xác minh chữ ký?
-- Bao nhiêu lần thành công và thất bại?
-- Tỷ lệ lỗi đang tăng ở service hoặc issuer nào?
-- Sự thay đổi có đi cùng lỗi JWKS, triển khai mới hay ảnh hưởng đến request hợp lệ không?
+- How many signature verification attempts occurred?
+- How many succeeded and how many failed?
+- In which service or for which issuer is the failure rate rising?
+- Does the change coincide with JWKS errors, a new deployment, or impact on legitimate requests?
 
-Một counter có thể được định nghĩa như sau:
+A counter can be defined as:
 
 ~~~text
 token_signature_verifications_total{
@@ -86,54 +86,54 @@ token_signature_verifications_total{
 } 27
 ~~~
 
-Các nhãn gợi ý:
+Suggested labels:
 
-| Nhãn | Mục đích | Quy tắc |
+| Label | Purpose | Rule |
 | --- | --- | --- |
-| `service` | Resource server đang xác minh token | Dùng tên service chuẩn |
-| `environment` | Môi trường chạy | Ví dụ production, staging |
-| `issuer_id` | Mã issuer từ cấu hình đã phê duyệt | Dùng ID ổn định, không lấy URL tùy ý từ token |
-| `outcome` | success hoặc failure | Tập giá trị nhỏ, cố định |
-| `reason` | Nhóm nguyên nhân đã chuẩn hóa | Ví dụ invalid_signature; chỉ thêm nếu metric cần phân tích nguyên nhân |
+| `service` | Resource server verifying the token | Use canonical service name |
+| `environment` | Runtime environment | E.g., `production`, `staging` |
+| `issuer_id` | Issuer ID from approved configuration | Use stable ID; never raw URL from token |
+| `outcome` | `success` or `failure` | Small, fixed value set |
+| `reason` | Normalized cause group | E.g., `invalid_signature`; add only if root-cause breakdown is needed |
 
-Counter tăng một lần cho mỗi lần xác minh chữ ký thực sự. Không tăng counter này khi token lỗi định dạng, không tìm được khóa hoặc thất bại ở bước kiểm tra `iss`/`aud`. Có thể có counter riêng `token_verification_failures_total{stage,reason}` cho toàn bộ pipeline.
+Increment the counter once per actual signature verification attempt. Do not increment this counter when a token is malformed, no key is found, or `iss`/`aud` validation fails. You may maintain a separate `token_verification_failures_total{stage,reason}` counter covering the entire pipeline.
 
-**Tránh cardinality không giới hạn.** Không dùng `sub`, `jti`, token, tenant ID tùy ý, địa chỉ IP, URL request đầy đủ hoặc giá trị `iss` do client gửi làm nhãn metric. Các giá trị đó có thể tạo hàng triệu time series, làm Prometheus tốn bộ nhớ và khiến truy vấn cảnh báo chậm. Nếu cần điều tra, đưa dữ liệu đã được lọc vào log có kiểm soát.
+**Avoid unbounded cardinality.** Never use `sub`, `jti`, tokens, arbitrary tenant IDs, IP addresses, full request URLs, or client-supplied `iss` values as metric labels. Those values can generate millions of time series, exhausting Prometheus memory and slowing alert queries. When investigation is required, record filtered metadata in access-controlled logs.
 
-`kid` cũng nên được ghi trong log/debug event có sampling khi cần, thay vì mặc định làm nhãn metric. Trong một số hệ thống có tập key ID giới hạn và quản trị chặt, có thể cân nhắc metric riêng, nhưng phải theo dõi cardinality trước khi triển khai.
+`kid` should also be recorded in sampled logs/debug events when needed rather than becoming a default metric label. In systems with a tightly managed, small key ID set, a dedicated metric may be considered, but monitor cardinality before deploying.
 
-### Metric bổ trợ
+### Supporting Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `token_signature_verifications_total` | Số lần xác minh chữ ký, phân biệt thành công/thất bại |
-| `token_verification_failures_total` | Lỗi xác thực theo stage và reason đã chuẩn hóa |
-| `jwks_fetch_total` | Số lần tải JWKS thành công/thất bại |
-| `jwks_fetch_duration_seconds` | Độ trễ lấy JWKS |
-| `jwks_cache_entries` | Số khóa hiện có trong cache, nếu thư viện cung cấp |
-| `http_server_requests_total` | Lưu lượng và status của API |
-| `authentication_requests_total` | Tổng request đi qua xác thực, dùng đối chiếu với signature verification |
+| `token_signature_verifications_total` | Signature verification attempts split by success/failure |
+| `token_verification_failures_total` | Verification failures by stage and normalized reason |
+| `jwks_fetch_total` | JWKS fetch successes/failures |
+| `jwks_fetch_duration_seconds` | JWKS retrieval latency |
+| `jwks_cache_entries` | Current cached key count, if exposed by library |
+| `http_server_requests_total` | API traffic volume and status codes |
+| `authentication_requests_total` | Total requests entering authentication, for comparison with signature verifications |
 
-Metric cụ thể phụ thuộc khả năng instrument của thư viện. Đặt tên và semantics rõ ràng trong hợp đồng telemetry nội bộ để dashboard giữa các service so sánh được.
+Exact metrics depend on library instrumentation capabilities. Document names and semantics clearly in an internal telemetry contract so dashboards remain comparable across services.
 
-## 3. Tính tỷ lệ lỗi và đặt ngưỡng cảnh báo
+## 3. Computing Failure Rates and Setting Alert Thresholds
 
-Số lỗi tuyệt đối và tỷ lệ lỗi trả lời hai câu hỏi khác nhau:
+Absolute failure counts and failure ratios answer two different questions:
 
-- **Số lỗi tuyệt đối** phát hiện burst đáng kể, kể cả khi lưu lượng cao khiến tỷ lệ nhỏ.
-- **Tỷ lệ lỗi** phát hiện chất lượng xác minh xấu đi so với tổng số lần xác minh, kể cả khi traffic biến động.
+- **Absolute error count** catches major bursts even when high traffic keeps the percentage small.
+- **Failure ratio** detects degradation in verification quality relative to total verifications, even as traffic fluctuates.
 
-Công thức cơ bản:
+Basic formula:
 
 ~~~text
 failure ratio = signature verification failures / all signature verification attempts
 ~~~
 
-Tỷ lệ phải dùng cùng một tập counter, cùng nhóm service/environment/issuer và cùng khoảng thời gian. Không chia cho tổng HTTP request nếu nhiều endpoint không dùng bearer token; mẫu số đó làm tỷ lệ sai lệch.
+The ratio must use the same counter set, the same `service`/`environment`/`issuer` grouping, and the same time window. Do not divide by total HTTP requests if many endpoints do not use bearer tokens; that denominator skews the ratio.
 
-### Ví dụ PromQL
+### PromQL Examples
 
-Giả sử counter `token_signature_verifications_total` tăng cho cả hai outcome success và failure:
+Assume `token_signature_verifications_total` increments for both `success` and `failure` outcomes:
 
 ~~~promql
 sum by (service, environment, issuer_id) (
@@ -148,9 +148,9 @@ clamp_min(
 )
 ~~~
 
-Truy vấn trên cho tỷ lệ signature failure theo service, môi trường và issuer trong cửa sổ 5 phút. `clamp_min` tránh phép chia cho 0; nó không thay thế điều kiện lưu lượng tối thiểu.
+This query gives the signature failure ratio by service, environment, and issuer over a 5-minute window. `clamp_min` avoids division by zero; it does not replace a minimum-traffic condition.
 
-Để kiểm tra số lượng lỗi trong cùng cửa sổ:
+To check absolute failure count in the same window:
 
 ~~~promql
 sum by (service, environment, issuer_id) (
@@ -158,11 +158,11 @@ sum by (service, environment, issuer_id) (
 )
 ~~~
 
-Có thể dùng hai điều kiện để tránh cảnh báo do một vài token sai lẻ tẻ khi lưu lượng rất thấp.
+Both conditions can be combined to prevent paging over a handful of stray invalid tokens during very low traffic.
 
-### Ví dụ Prometheus alert rules
+### Example Prometheus Alert Rules
 
-Ngưỡng dưới đây chỉ là **giá trị minh họa để bắt đầu hiệu chỉnh**. Mỗi hệ thống cần đo baseline, lưu lượng, mức độ nhạy cảm và tác động người dùng trước khi áp dụng production.
+The thresholds below are **illustrative starting values for tuning**. Each system must measure baselines, traffic, sensitivity, and user impact before applying rules to production.
 
 ~~~yaml
 groups:
@@ -190,8 +190,8 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "JWT signature failure ratio tăng"
-          description: "Tỷ lệ signature verification failure vượt 2% trong ít nhất 5 phút."
+          summary: "JWT signature failure ratio increased"
+          description: "Signature verification failure ratio exceeded 2% for at least 5 minutes."
 
       - alert: JwtSignatureFailureBurst
         expr: |
@@ -202,31 +202,31 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "JWT signature failure xuất hiện thành burst"
-          description: "Có ít nhất 20 lần xác minh chữ ký thất bại trong cửa sổ 5 phút."
+          summary: "JWT signature failures occurring in bursts"
+          description: "At least 20 signature verification failures occurred within a 5-minute window."
 ~~~
 
-Rule đầu cảnh báo khi tỷ lệ vượt 2% và có hơn 100 lần xác minh trong 5 phút. Rule thứ hai bắt burst tối thiểu 20 lỗi trong 5 phút. Đây là hai tín hiệu bổ sung; không nên xem các con số này là chuẩn áp dụng cho mọi hệ thống.
+The first rule fires when the ratio exceeds 2% with more than 100 verifications in 5 minutes. The second catches bursts of at least 20 failures in 5 minutes. These are complementary signals; do not treat these numbers as universal defaults for every system.
 
-Khi hiệu chỉnh:
+When tuning:
 
-1. Thu thập baseline theo giờ cao điểm/thấp điểm, service và issuer trong một khoảng thời gian đủ đại diện.
-2. Chọn ngưỡng dựa trên tỷ lệ lỗi bình thường, mức chịu lỗi và tác động của một lần xác thực thất bại.
-3. Dùng `for` để loại bỏ spike rất ngắn, nhưng không đặt thời gian dài đến mức bỏ lỡ tấn công hoặc sự cố đang lan rộng.
-4. Đặt severity khác nhau cho cảnh báo sớm và cảnh báo ảnh hưởng đăng nhập/API diện rộng.
-5. Kiểm tra rule với dữ liệu mô phỏng: traffic thấp, traffic cao, burst ngắn, lỗi kéo dài và counter reset sau restart.
+1. Collect baselines across peak/off-peak hours, services, and issuers over a representative period.
+2. Choose thresholds based on normal error rates, tolerance, and the impact of a failed authentication.
+3. Use `for` to filter brief spikes, without making the window so long that spreading attacks or outages are missed.
+4. Assign distinct severities for early warnings versus widespread login/API impact.
+5. Test rules with simulated data: low traffic, high traffic, brief bursts, sustained errors, and counter resets after restarts.
 
-Với service ít traffic, điều kiện “hơn 100 lần xác minh” có thể khiến cảnh báo tỷ lệ không bao giờ kích hoạt. Khi đó dùng ngưỡng số lỗi tuyệt đối hoặc đánh giá theo cửa sổ dài hơn. Với service traffic lớn, tỷ lệ nhỏ nhưng số lỗi tuyệt đối rất cao vẫn có thể gây tác động lớn.
+For low-traffic services, the “more than 100 verifications” condition may prevent the ratio alert from ever firing. In that case, rely on an absolute error count threshold or evaluate over a longer window. For high-traffic services, even a small percentage can represent a large absolute error impact.
 
-### Baseline động và cảnh báo theo thay đổi
+### Dynamic Baselines and Change-Based Alerting
 
-Ngưỡng cố định dễ vận hành nhưng có thể không phù hợp với chu kỳ traffic. Hệ thống lớn có thể bổ sung so sánh với baseline cùng khung giờ trong các ngày trước hoặc mô hình phát hiện bất thường. Dù dùng cách nào, cần giữ một ngưỡng tối thiểu để tránh cảnh báo do nhiễu thống kê ở traffic thấp.
+Static thresholds are easy to operate but may poorly fit cyclic traffic. Large systems can supplement them with comparisons against the same hour on previous days or anomaly detection models. Whatever method you choose, maintain a minimum volume floor to avoid alerting on statistical noise at low traffic.
 
-Không tạo alert riêng cho từng `sub`, tenant hoặc client ID tùy ý. Hãy nhóm theo service, environment và issuer ID đã cấu hình. Nếu một issuer duy nhất bị lỗi trên mọi resource server, alert có thể được tương quan ở dashboard hoặc hệ thống incident management.
+Never create separate alerts per `sub`, tenant, or arbitrary client ID. Group by configured service, environment, and issuer ID. If a single issuer breaks across all resource servers, alerts can be correlated in dashboards or incident management tools.
 
-## 4. Log sự kiện xác minh có cấu trúc
+## 4. Structured Verification Failure Logging
 
-Metric cho biết xu hướng; log giúp điều tra một lần thất bại cụ thể. Một sự kiện nên có các trường tối thiểu:
+Metrics reveal trends; logs help investigate individual failures. A log event should include minimum fields such as:
 
 ~~~json
 {
@@ -244,193 +244,193 @@ Metric cho biết xu hướng; log giúp điều tra một lần thất bại c�
 }
 ~~~
 
-Đây là log minh họa; các trường thực tế phải theo schema log của hệ thống. Có thể thêm phiên bản ứng dụng, vùng triển khai, cache state hoặc trạng thái JWKS fetch nếu cần để xác định phạm vi ảnh hưởng.
+This log is illustrative; real fields must follow your system's log schema. You may include application version, deployment zone, cache state, or JWKS fetch status when needed to determine blast radius.
 
-**Không ghi**:
+**Never log**:
 
-- Header `Authorization` hoặc chuỗi Bearer token.
-- JWT đầy đủ, refresh token, cookie phiên hoặc secret.
-- Toàn bộ payload/claims nếu có dữ liệu cá nhân, tenant hoặc thông tin nội bộ.
-- Private key, nội dung JWK bí mật hoặc thông tin xác thực tới JWKS endpoint.
+- `Authorization` headers or Bearer token strings.
+- Full JWTs, refresh tokens, session cookies, or secrets.
+- Full payloads/claims containing personal data, tenants, or internal details.
+- Private keys, secret JWK material, or credentials for the JWKS endpoint.
 
-Nếu cần liên kết log, dùng request ID/trace ID ngẫu nhiên do hệ thống tạo. Không dùng token `jti` hoặc `sub` làm correlation ID mặc định. Địa chỉ IP có thể cần cho điều tra bảo mật, nhưng phải được xử lý theo chính sách dữ liệu, quyền truy cập, thời hạn lưu và quy định áp dụng.
+When correlating logs, use random system-generated request IDs/trace IDs. Never use token `jti` or `sub` as a default correlation ID. IP addresses may be needed for security investigations, but must be handled under data policies, access controls, retention limits, and applicable regulations.
 
-Đối với burst lớn, log mỗi lần thất bại có thể gây quá tải và làm tăng chi phí. Có thể áp dụng sampling có kiểm soát hoặc ghi đầy đủ trong một khoảng thời gian ngắn khi incident được xác nhận; counter vẫn phải đếm đầy đủ để alert không phụ thuộc sampling. Không sampling mất các sự kiện quan trọng như thay đổi khóa hoặc cấu hình issuer.
+During large bursts, logging every single failure can overload pipelines and inflate costs. You can apply controlled sampling or enable full logging briefly once an incident is confirmed; counters must continue counting every failure so alerts do not depend on sampling. Never sample away critical events such as key or issuer configuration changes.
 
-## 5. Dashboard giúp xác định phạm vi
+## 5. Dashboards for Scoping Incidents
 
-Một dashboard hữu ích cần hiển thị xu hướng và đối chiếu với các thành phần phụ thuộc:
+A useful dashboard should display trends alongside dependency signals:
 
-| Panel | Câu hỏi cần trả lời |
+| Panel | Question to Answer |
 | --- | --- |
-| Signature attempts | Lưu lượng xác minh có tăng/giảm bất thường không? |
-| Signature failure count | Số lỗi tuyệt đối đang là bao nhiêu? |
-| Signature failure ratio | Tỷ lệ lỗi thay đổi khi traffic tăng thế nào? |
-| Failure class breakdown | Lỗi thật sự là invalid signature, unknown key hay JWKS unavailable? |
-| Per service / issuer | Chỉ một service/issuer bị ảnh hưởng hay toàn hệ thống? |
-| JWKS fetch errors/latency | Resource server có lấy được khóa mới không? |
-| 401/403 rate | Lỗi xác minh có làm tăng request bị từ chối không? |
-| Login/API success rate | Người dùng hợp lệ có bị ảnh hưởng không? |
-| Deployment / key rotation markers | Lỗi có trùng thời điểm triển khai hoặc xoay vòng khóa không? |
+| Signature attempts | Is verification volume rising or dropping abnormally? |
+| Signature failure count | What is the absolute number of failures? |
+| Signature failure ratio | How does the error rate behave relative to traffic changes? |
+| Failure class breakdown | Are failures truly invalid signature, unknown key, or JWKS unavailable? |
+| Per service / issuer | Is only one service/issuer affected or the whole system? |
+| JWKS fetch errors/latency | Can resource servers retrieve new keys? |
+| 401/403 rate | Are verification errors increasing rejected requests? |
+| Login/API success rate | Are legitimate users being impacted? |
+| Deployment / key rotation markers | Do errors coincide with deployments or key rotations? |
 
-Dùng cùng trục thời gian cho alert, deploy, thay đổi cấu hình và sự kiện key rotation. Điều này giúp phân biệt một đợt traffic độc hại với lỗi phát sinh sau khi đổi JWKS URI hoặc public key.
+Place alerts, deployments, configuration changes, and key rotation events on the same timeline. This helps distinguish malicious traffic spikes from errors triggered by changing a JWKS URI or public key.
 
-Dashboard không nên hiển thị token thô. Các bộ lọc nên giới hạn ở environment, service, issuer ID và failure class đã chuẩn hóa.
+Dashboards must never display raw tokens. Filters should be limited to environment, service, issuer ID, and normalized failure class.
 
-## 6. Phân tích nguyên nhân khi alert kích hoạt
+## 6. Root-Cause Analysis When the Alert Fires
 
-Bắt đầu từ phạm vi, thời điểm và nhóm lỗi. Không giả định mọi signature failure đều là tấn công.
+Start with scope, timing, and error category. Do not assume every signature failure is an attack.
 
-### 6.1. Kiểm tra phạm vi ảnh hưởng
+### 6.1. Check Blast Radius
 
-- Xác định alert thuộc service, environment và issuer ID nào.
-- So sánh số lần xác minh, failure ratio, 401 rate và tỷ lệ request thành công.
-- Kiểm tra lỗi có xuất hiện đồng thời trên nhiều instance, zone hoặc service dùng chung issuer không.
-- Đối chiếu thời điểm bắt đầu với deployment, cấu hình, thay đổi network, cache/JWKS và lịch xoay vòng khóa.
-- Kiểm tra log theo request ID và failure class; không lấy token từ log để thử giải mã thủ công.
+- Identify which service, environment, and issuer ID triggered the alert.
+- Compare verification volume, failure ratio, 401 rate, and successful request rate.
+- Check whether errors appear simultaneously across multiple instances, zones, or services sharing the same issuer.
+- Correlate onset time with deployments, configuration changes, network changes, cache/JWKS updates, and key rotation schedules.
+- Inspect logs by request ID and failure class; never pull tokens out of logs to decode manually.
 
-Nếu chỉ một instance lỗi sau khi rollout, khả năng cấu hình hoặc cache cục bộ cần được kiểm tra. Nếu nhiều service cùng issuer đồng loạt lỗi, xem xét thay đổi khóa, JWKS endpoint hoặc issuer provider.
+If only one instance fails after a rollout, check local configuration or cache state. If multiple services sharing an issuer fail simultaneously, inspect key changes, the JWKS endpoint, or the issuer provider.
 
-### 6.2. Kiểm tra JWKS và xoay vòng khóa
+### 6.2. Inspect JWKS and Key Rotation
 
-Một tình huống phổ biến:
+A common scenario:
 
-1. Authorization server bắt đầu ký bằng khóa mới.
-2. Resource server vẫn giữ JWKS cũ trong cache hoặc không tải được JWKS mới.
-3. Token mới có chữ ký hợp lệ với khóa mới nhưng resource server chưa có public key tương ứng.
-4. Nếu thư viện phân loại thành unknown key thì số unknown-key tăng; nếu đã chọn nhầm khóa và verify thất bại thì invalid-signature có thể tăng.
+1. The authorization server begins signing with a new key.
+2. Resource servers still hold the old JWKS in cache or fail to fetch the updated JWKS.
+3. New tokens carry valid signatures under the new key, yet resource servers lack the corresponding public key.
+4. If the library classifies this as an unknown key, `unknown_key` increases; if the wrong key is selected and verification fails, `invalid_signature` may rise.
 
-Kiểm tra:
+Verify:
 
-- JWKS endpoint có sẵn sàng, TLS hợp lệ và trả về bộ khóa đúng không?
-- Khóa mới đã được công bố trước khi bắt đầu ký chưa?
-- Cache TTL, refresh-on-unknown-kid và cơ chế retry có phù hợp không?
-- Các instance có nhận cùng cấu hình và cùng tập khóa không?
-- Khóa cũ có được giữ trong khoảng overlap đủ dài cho token còn hiệu lực không?
+- Is the JWKS endpoint reachable with valid TLS and returning the correct key set?
+- Was the new key published before signing began?
+- Are cache TTL, `refresh-on-unknown-kid`, and retry mechanisms configured properly?
+- Do all instances receive the same configuration and key set?
+- Is the old key retained during an overlap period long enough for still-valid tokens?
 
-Không xóa toàn bộ cache hoặc ép refresh liên tục trên mỗi token lạ. Điều đó có thể tạo request storm tới issuer. Cần cơ chế refresh có giới hạn, cache hợp lý và backoff.
+Never flush the entire cache or force a refresh on every unknown `kid` without bounds. Doing so can create a request storm against the issuer. Enforce rate-limited refreshes, sensible caching, and backoff.
 
-### 6.3. Kiểm tra thay đổi cấu hình và thư viện
+### 6.3. Check Configuration and Library Changes
 
-Các thay đổi có thể làm signature failure tăng:
+Changes that can elevate signature failures:
 
-- Resource server trỏ nhầm JWKS URI hoặc dùng public key của môi trường khác.
-- Issuer A và issuer B bị gán nhầm bộ khóa.
-- Thuật toán ký/xác minh không thống nhất hoặc cấu hình thuật toán cho phép bị thay đổi.
-- Token bị proxy, gateway hoặc middleware thay đổi trước khi tới decoder.
-- Nâng cấp thư viện làm thay đổi cách chọn key, parse JOSE header hoặc xử lý JWK.
+- Resource server pointing to the wrong JWKS URI or using a public key from another environment.
+- Issuer A and Issuer B assigned swapped key sets.
+- Mismatched signing/verification algorithms or altered allowed-algorithm configuration.
+- Proxies, gateways, or middleware modifying tokens before they reach the decoder.
+- Library upgrades altering key selection, JOSE header parsing, or JWK handling.
 
-Kiểm tra cấu hình đã triển khai và phiên bản artifact; so sánh một instance tốt với instance lỗi. Không nới lỏng kiểm tra chữ ký để khắc phục nhanh.
+Inspect deployed configuration and artifact versions; compare a healthy instance with a failing one. Never relax signature verification as a quick fix.
 
-### 6.4. Dấu hiệu có thể liên quan đến tấn công
+### 6.4. Indicators Potentially Linked to Attacks
 
-Các dấu hiệu cần điều tra sâu hơn:
+Signals warranting deeper investigation:
 
-- Số token có chữ ký sai tăng đột ngột, không trùng lịch deploy/key rotation.
-- Nhiều client hoặc nguồn mạng gửi token có cấu trúc tương tự nhưng chữ ký sai.
-- Có nỗ lực sửa claim như scope, role hoặc tenant trong payload.
-- Tần suất thử token sai tăng theo endpoint nhạy cảm hoặc một API cụ thể.
-- Lỗi xuất hiện cùng các hành vi dò quét, credential stuffing hoặc lạm dụng endpoint khác.
+- Sudden surge in invalid signatures not aligned with deployments or key rotations.
+- Multiple clients or network sources sending structurally similar tokens with invalid signatures.
+- Attempts to tamper with payload claims such as `scope`, `role`, or `tenant`.
+- Elevated invalid-token attempts targeting sensitive endpoints or a specific API.
+- Failures accompanied by probing, credential stuffing, or endpoint abuse.
 
-Signature failure tự nó không xác định danh tính attacker. Tương quan với rate limit, WAF, audit log và telemetry mạng theo quyền truy cập được kiểm soát. Không kết luận một người dùng cụ thể là attacker chỉ dựa trên một token lỗi.
+Signature failures alone do not identify the attacker. Correlate with rate limits, WAFs, audit logs, and network telemetry under controlled access permissions. Never label a specific user an attacker solely because of a failed token.
 
-### 6.5. Không nhầm lỗi đồng hồ với lỗi chữ ký
+### 6.5. Do Not Confuse Clock Skew with Signature Errors
 
-Clock skew thường làm token bị từ chối do `exp`, `nbf` hoặc chính sách thời gian; nó không trực tiếp làm chữ ký mật mã sai nếu bytes và khóa không đổi. Nếu alert signature failure tăng, không chỉnh clock skew như biện pháp đầu tiên. Hãy kiểm tra đúng failure class và timestamp validation metric riêng.
+Clock skew normally causes tokens to be rejected due to `exp`, `nbf`, or time policies; it does not directly invalidate cryptographic signatures if bytes and keys are unchanged. If signature failure alerts fire, do not adjust clock skew as a first response. Check the exact failure class and separate timestamp validation metrics.
 
-## 7. Quy trình phản ứng sự cố
+## 7. Incident Response Workflow
 
-Một runbook ngắn giúp đội vận hành phản ứng nhất quán:
+A concise runbook keeps operational responses consistent:
 
-1. **Xác nhận alert:** kiểm tra metric thô, cửa sổ thời gian, số lỗi, tỷ lệ và điều kiện traffic tối thiểu.
-2. **Đánh giá tác động:** xác định request hợp lệ có bị từ chối không, phạm vi service/issuer, ảnh hưởng login và API quan trọng.
-3. **Phân loại nguyên nhân:** invalid signature, unknown key, JWKS unavailable, cấu hình sai hay hành vi đáng ngờ.
-4. **Đối chiếu thay đổi:** kiểm tra deploy, key rotation, JWKS, issuer config, gateway và phiên bản thư viện.
-5. **Giảm thiểu có kiểm soát:** khôi phục cấu hình/khóa đã xác minh hoặc khắc phục JWKS/cache; áp dụng rate limit cho nguồn lạm dụng khi có căn cứ.
-6. **Xác minh phục hồi:** theo dõi failure ratio, success rate, 401, JWKS fetch và request hợp lệ qua ít nhất một chu kỳ traffic đại diện.
-7. **Ghi nhận hậu kiểm:** nguyên nhân gốc, thời gian ảnh hưởng, cách phát hiện, hành động khắc phục và cải tiến alert/runbook.
+1. **Confirm the alert:** check raw metrics, time window, failure count, ratio, and minimum-traffic conditions.
+2. **Assess impact:** determine whether legitimate requests are being rejected, affected services/issuers, and impact on logins and critical APIs.
+3. **Classify root cause:** invalid signature, unknown key, JWKS unavailable, misconfiguration, or suspicious activity.
+4. **Correlate changes:** inspect deployments, key rotations, JWKS, issuer configs, gateways, and library versions.
+5. **Controlled mitigation:** restore verified configuration/keys or fix JWKS/caching; apply rate limits to abusive sources when justified.
+6. **Verify recovery:** monitor failure ratio, success rate, 401s, JWKS fetches, and legitimate traffic over at least one representative traffic cycle.
+7. **Postmortem documentation:** root cause, impact duration, detection method, remediation actions, and alert/runbook improvements.
 
-### Các hành động không được dùng để “chữa cháy”
+### Actions Never to Use as "Firefighting"
 
-- Bỏ qua xác minh chữ ký hoặc chấp nhận token không chữ ký.
-- Chấp nhận mọi issuer hoặc tải JWKS từ URL do token tùy ý cung cấp.
-- Chuyển sang thuật toán yếu hơn chỉ để token qua được decoder.
-- Tắt xác thực toàn bộ API mà không có phương án kiểm soát được phê duyệt.
-- Ghi token đầy đủ vào log hoặc gửi token qua chat/ticket để debug.
+- Bypassing signature verification or accepting unsigned tokens.
+- Accepting any issuer or fetching JWKS from arbitrary token-supplied URLs.
+- Downgrading to weaker algorithms just to make tokens pass the decoder.
+- Disabling authentication across an entire API without an approved compensating control.
+- Logging full tokens or pasting tokens into chat/tickets for debugging.
 
-Nếu nghi ngờ private signing key bị lộ, xử lý như sự cố khóa: phối hợp với chủ sở hữu authorization server để dừng ký bằng khóa bị ảnh hưởng, công bố khóa thay thế, loại bỏ khóa bị xâm phạm khỏi tập tin cậy theo kế hoạch, đánh giá token/session đã phát hành và áp dụng thu hồi phù hợp. Chỉ xóa khóa sau khi xác định ảnh hưởng tới token hợp lệ và hoàn tất phương án chuyển đổi; thay đổi vội vàng có thể làm toàn bộ người dùng bị đăng xuất.
+If private signing key compromise is suspected, treat it as a key-compromise incident: coordinate with the authorization server owner to stop signing with the affected key, publish replacement keys, remove the compromised key from trusted sets per plan, assess issued tokens/sessions, and execute appropriate revocations. Remove a key only after assessing impact on valid tokens and completing transition steps; hasty removal can log out all users.
 
-## 8. Ví dụ tình huống: lỗi tăng sau key rotation
+## 8. Scenario Example: Failures Rising After Key Rotation
 
-**Bối cảnh:** Orders API bình thường có failure ratio dưới 0,1%. Sau 10:00, metric invalid-signature tăng lên 8%, đồng thời 401 tăng. Lỗi xuất hiện trên mọi instance của production và chỉ với issuer corporate-idp.
+**Context:** Orders API normally has a failure ratio under 0.1%. After 10:00, the `invalid-signature` metric jumps to 8%, accompanied by rising 401s. Failures occur across all production instances and only for issuer `corporate-idp`.
 
-**Điều tra:**
+**Investigation:**
 
-- Dashboard cho thấy unknown-key cũng tăng ngay trước invalid-signature.
-- JWKS endpoint vẫn truy cập được, nhưng cache ở một số instance chưa refresh.
-- Authorization server bắt đầu ký bằng key ID mới sớm hơn thời điểm dự kiến.
-- Một số instance chưa nhận được bản cấu hình JWKS mới hoặc refresh bị giới hạn bởi cache policy.
+- Dashboards show `unknown-key` spiked right before `invalid-signature`.
+- The JWKS endpoint is reachable, but caches on several instances have not refreshed.
+- The authorization server began signing with a new key ID earlier than scheduled.
+- Some instances had not received the updated JWKS config or refreshes were throttled by cache policy.
 
-**Khắc phục:**
+**Remediation:**
 
-1. Xác nhận public key mới qua kênh cấu hình tin cậy.
-2. Công bố/đồng bộ JWKS và kiểm tra mọi instance có thể tải khóa mới.
-3. Áp dụng refresh có giới hạn, tránh xóa cache đồng loạt gây tải đột biến.
-4. Duy trì khóa cũ trong thời gian overlap phù hợp với TTL access token và chính sách issuer.
-5. Xác nhận token mới và token còn hiệu lực ký bằng khóa cũ đều được xử lý theo kế hoạch.
-6. Theo dõi signature failure, unknown-key, JWKS fetch và tỷ lệ request hợp lệ trở về baseline.
+1. Verify the new public key via a trusted configuration channel.
+2. Publish/synchronize JWKS and confirm all instances can fetch the new key.
+3. Trigger rate-limited refreshes, avoiding simultaneous cache flushes that cause load spikes.
+4. Keep the old key active during an overlap window matching access token TTL and issuer policy.
+5. Confirm both newly signed tokens and valid older tokens signed by the previous key are handled per plan.
+6. Monitor signature failures, `unknown-key`, JWKS fetches, and valid request rates returning to baseline.
 
-**Bài học:** lịch key rotation phải phối hợp giữa issuer và resource server; publish key mới trước khi dùng để ký, có overlap, quan sát cache và có kiểm thử rollout.
+**Lesson:** Key rotation schedules must be coordinated between issuers and resource servers; publish new keys before signing with them, maintain overlap, monitor caches, and test rollouts.
 
-## 9. Kiểm thử metric và alert
+## 9. Testing Metrics and Alerts
 
-Không chỉ kiểm tra biểu thức PromQL bằng mắt. Hãy tạo dữ liệu mô phỏng hoặc test instrumentation để xác nhận metric và alert phản ánh đúng semantics.
+Do not validate PromQL expressions merely by reading them. Create simulated fixtures or instrumentation tests to verify metrics and alerts reflect exact semantics.
 
-| Ca kiểm thử | Tác động mô phỏng | Kết quả mong đợi |
+| Test Case | Simulated Condition | Expected Result |
 | --- | --- | --- |
-| OBS-SIG-01 | Token hợp lệ, chữ ký hợp lệ | Counter success tăng |
-| OBS-SIG-02 | Token bị sửa payload sau khi ký | Counter invalid signature tăng |
-| OBS-SIG-03 | Issuer claim sai nhưng chữ ký hợp lệ | Claim validation tăng, signature failure không tăng |
-| OBS-SIG-04 | Không tìm thấy `kid` trong JWKS | Unknown-key tăng riêng |
-| OBS-SIG-05 | JWKS endpoint timeout | JWKS dependency failure tăng |
-| OBS-SIG-06 | Token hết hạn | Timestamp validation failure tăng |
-| OBS-SIG-07 | Burst signature failure vượt ngưỡng | Alert burst firing |
-| OBS-SIG-08 | Failure ratio vượt ngưỡng và đủ traffic | Alert ratio firing |
-| OBS-SIG-09 | Vài lỗi rời rạc khi traffic rất thấp | Alert ratio không firing do thiếu traffic |
-| OBS-SIG-10 | Counter reset sau restart | Rate/increase xử lý reset đúng |
-| OBS-SIG-11 | Log sampling bật | Counter vẫn đếm đầy đủ; log không chứa token |
-| OBS-SIG-12 | Thêm giá trị issuer/subject ngẫu nhiên | Không tạo metric label cardinality không giới hạn |
+| OBS-SIG-01 | Valid token, valid signature | `success` counter increments |
+| OBS-SIG-02 | Payload altered after signing | `invalid_signature` counter increments |
+| OBS-SIG-03 | Wrong issuer claim with valid signature | Claim validation increments; signature failure does not increment |
+| OBS-SIG-04 | `kid` missing in JWKS | `unknown-key` increments separately |
+| OBS-SIG-05 | JWKS endpoint times out | JWKS dependency failure increments |
+| OBS-SIG-06 | Expired token | Timestamp validation failure increments |
+| OBS-SIG-07 | Signature failure burst above threshold | Burst alert fires |
+| OBS-SIG-08 | Failure ratio above threshold with sufficient traffic | Ratio alert fires |
+| OBS-SIG-09 | Stray errors during very low traffic | Ratio alert does not fire due to insufficient traffic |
+| OBS-SIG-10 | Counter reset after restart | `rate`/`increase` handle reset accurately |
+| OBS-SIG-11 | Log sampling enabled | Counters still record every attempt; logs contain no tokens |
+| OBS-SIG-12 | Arbitrary issuer/subject values injected | No unbounded metric label cardinality created |
 
-Kiểm tra cả tình huống alert được resolve sau khi tỷ lệ lỗi trở về bình thường. Xác minh thông báo alert chứa service, environment, issuer ID, failure ratio, số lỗi, link dashboard và runbook; không đính kèm token hoặc claim nhạy cảm.
+Also test alert resolution after failure rates return to normal. Verify alert notifications include service, environment, issuer ID, failure ratio, error count, dashboard link, and runbook link—without attaching tokens or sensitive claims.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercise
 
-**Tình huống:** Trong 5 phút, Orders API ghi nhận 300 lần xác minh chữ ký; 45 lần thất bại. Trong cùng thời điểm, 10 lần token có `iss` sai và 8 lần token hết hạn. JWKS endpoint vẫn hoạt động.
+**Scenario:** Over 5 minutes, Orders API records 300 signature verifications; 45 fail. During the same period, 10 tokens have the wrong `iss` and 8 tokens are expired. The JWKS endpoint remains healthy.
 
-1. Tính signature failure ratio nếu 45 lần là các lần verify chữ ký thất bại.
-2. Vì sao 10 issuer mismatch và 8 expired token không được cộng vào tử số signature failure?
-3. Đề xuất hai metric bổ sung để phân biệt lỗi khóa với lỗi claim validation.
-4. Nếu lỗi bắt đầu ngay sau key rotation, bạn kiểm tra những dữ kiện nào trước?
-5. Nêu ba trường log an toàn để hỗ trợ điều tra và ba dữ liệu không được ghi.
+1. Compute the signature failure ratio if those 45 events are signature verification failures.
+2. Why should the 10 issuer mismatches and 8 expired tokens not be added to the signature failure numerator?
+3. Propose two additional metrics to separate key issues from claim validation errors.
+4. If failures began immediately after key rotation, which facts would you check first?
+5. Name three safe log fields that aid investigation and three pieces of data that must never be logged.
 
-**Gợi ý đáp án:**
+**Suggested Answers:**
 
-1. 45 / 300 = 15%.
-2. Chúng thất bại ở bước kiểm tra claim/thời gian sau khi chữ ký đã được xác minh; gộp chúng sẽ làm sai semantics của alert.
-3. Theo dõi unknown-key/JWKS fetch failure và issuer/timestamp validation failure riêng.
-4. Kiểm tra thời điểm publish JWKS, key ID mới, cache/refresh trên từng instance, overlap giữa khóa cũ và mới, và thời điểm issuer bắt đầu ký bằng khóa mới.
-5. Log có thể ghi service, issuer ID cấu hình, failure class, request ID; không ghi Authorization header, JWT/refresh token hoặc secret/private key.
+1. `45 / 300 = 15%`.
+2. They failed during claim/timestamp checks after the signature had already been verified; folding them in corrupts alert semantics.
+3. Track `unknown-key`/JWKS fetch failures and issuer/timestamp validation failures separately.
+4. Check JWKS publication timing, new key ID, per-instance caching/refreshing, overlap between old and new keys, and when the issuer began signing with the new key.
+5. Logs may include `service`, configured `issuer_id`, `failure_class`, and `request_id`; never log `Authorization` headers, JWTs/refresh tokens, or secrets/private keys.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Signature failure là lỗi xác minh chữ ký mật mã; tách biệt với issuer, audience, thời hạn, định dạng, unknown key và thiếu quyền.
-- Theo dõi cả số lỗi tuyệt đối lẫn tỷ lệ lỗi, luôn dùng mẫu số là số lần xác minh chữ ký trong cùng phạm vi.
-- Dùng nhãn metric có cardinality thấp; không đưa token, subject, tenant tùy ý hoặc claim do client kiểm soát vào label.
-- Kết hợp metric, log có cấu trúc, dashboard, deploy marker và telemetry JWKS để tìm nguyên nhân.
-- Xoay vòng khóa cần có overlap và đồng bộ JWKS/cache; không nới lỏng xác minh chữ ký để xử lý alert.
-- Runbook phải xác nhận tác động, phân loại lỗi, khắc phục có kiểm soát và kiểm chứng phục hồi.
+- Signature failures are cryptographic signature verification errors; keep them separate from issuer, audience, expiration, format, unknown key, and permission errors.
+- Track both absolute error counts and error ratios, always using signature verification attempts in the same scope as the denominator.
+- Use low-cardinality metric labels; never put tokens, subjects, arbitrary tenants, or client-controlled claims into labels.
+- Combine metrics, structured logs, dashboards, deployment markers, and JWKS telemetry to find root causes.
+- Key rotations require overlap and JWKS/cache synchronization; never relax signature verification to silence an alert.
+- Runbooks must confirm impact, classify failures, remediate under control, and verify recovery.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515)
 - [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517)

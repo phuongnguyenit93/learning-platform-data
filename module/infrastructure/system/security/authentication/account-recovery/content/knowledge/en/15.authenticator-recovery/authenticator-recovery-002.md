@@ -1,157 +1,157 @@
-# Authenticator seed replacement: Thay seed của ứng dụng xác thực
+# Authenticator Seed Replacement: Replacing the Authenticator Application Seed
 
-## 1. Thay seed là thay một bí mật xác thực lâu dài
+## 1. Replacing a Seed Means Replacing a Long-Term Authentication Secret
 
-Ứng dụng tạo mã TOTP thường giữ một bí mật dùng chung với máy chủ, gọi là **seed** hoặc **shared secret**. Từ bí mật đó và thời gian hiện tại, hai phía tính ra mã để đối chiếu. Seed không phải mã sáu chữ số đang hiển thị trên màn hình.
+A TOTP-generating app typically holds a secret shared with the server, called a **seed** or **shared secret**. From that secret and the current time, both sides compute codes to compare. The seed is not the six-digit code displayed on the screen.
 
-Khi người dùng mất điện thoại, nghi ngờ lộ mã QR thiết lập hoặc cần chuyển sang thiết bị mới, hệ thống có thể phải **thay seed**: tạo bí mật mới, gắn nó với tài khoản qua một quy trình được cấp quyền, xác nhận thiết bị mới sử dụng được và chấm dứt việc xác minh bằng bí mật cũ.
+When a user loses a phone, suspects a setup QR code was exposed, or needs to move to a new device, the system may need to **replace the seed**: generate a new secret, bind it to the account through an authorized workflow, confirm the new device works, and terminate verification using the old secret.
 
-Phạm vi bài học là authenticator dựa trên bí mật đối xứng, chủ yếu là TOTP. Passkey sử dụng cơ chế khóa công khai khác; thay seed TOTP không phục hồi khóa riêng của passkey đã mất.
+The scope of this lesson is symmetric-secret authenticators, primarily TOTP. Passkeys use a different public-key mechanism; replacing a TOTP seed does not recover a lost passkey private key.
 
-Cần phân biệt các thao tác dễ bị gọi chung là “khôi phục authenticator”:
+It is necessary to distinguish operations that are easily lumped together as "authenticator recovery":
 
-| Thao tác | Seed có thay đổi không? | Hệ quả bảo mật |
+| Operation | Does the Seed Change? | Security Consequence |
 | --- | --- | --- |
-| Chép seed cũ sang điện thoại mới | Không | Thiết bị hoặc bản sao cũ vẫn có thể tạo mã |
-| Khôi phục bản sao lưu ứng dụng chứa seed cũ | Không | Khôi phục khả năng tạo mã, chưa loại bỏ các bản sao trước đó |
-| Thay bằng seed mới | Có | Có thể chấm dứt xác minh bằng seed cũ nếu máy chủ vô hiệu hóa đúng |
-| Đổi khóa mã hóa lưu seed trên máy chủ | Không nhất thiết | Bảo vệ dữ liệu lưu trữ; không tự thay bí mật trong authenticator |
-| Đăng ký một authenticator bổ sung | Tạo liên kết riêng theo thiết kế | Không đồng nghĩa đã thu hồi authenticator đang cần thay |
+| Copying the old seed to a new phone | No | The old device or copy can still generate codes |
+| Restoring an app backup containing the old seed | No | Restores code-generation capability; does not eliminate prior copies |
+| Replacing with a new seed | Yes | Can terminate verification with the old seed if the server disables it properly |
+| Rotating the server-side seed storage encryption key | Not necessarily | Protects stored data; does not automatically change the secret inside the authenticator |
+| Enrolling an additional authenticator | Creates a separate binding per design | Does not mean the authenticator needing replacement has been revoked |
 
-**Đổi tên thiết bị hoặc vẽ lại mã QR từ seed cũ không phải thay seed.**
+**Renaming a device or redrawing a QR code from the old seed is not seed replacement.**
 
-RFC 6238 yêu cầu bí mật riêng cho từng prover và mô tả TOTP dựa trên HOTP với yếu tố thời gian. Tham khảo [RFC 6238, mục 3 và 4](https://www.rfc-editor.org/rfc/rfc6238.html#section-3). Trong thiết kế này, một liên kết authenticator mới được cấp một seed mới độc lập.
+RFC 6238 requires a distinct secret per prover and describes TOTP based on HOTP with a time factor. See [RFC 6238, Sections 3 and 4](https://www.rfc-editor.org/rfc/rfc6238.html#section-3). In this design, a new authenticator binding is issued an independent new seed.
 
-## 2. Xác định tình huống trước khi chọn thứ tự thay thế
+## 2. Identify the Situation Before Choosing Replacement Order
 
-### Chuyển thiết bị khi thiết bị cũ còn tin cậy
+### Switching Devices While the Old Device Remains Trusted
 
-Lan vẫn sử dụng được authenticator cũ và muốn chuyển sang điện thoại mới. Hệ thống có thể yêu cầu xác thực lại phù hợp, tạo seed mới ở trạng thái chờ, rồi chỉ thay liên kết hoạt động khi Lan xác nhận bằng mã từ thiết bị mới.
+Lan can still use her old authenticator and wants to switch to a new phone. The system can require appropriate re-authentication, generate a new seed in a pending state, and only switch the active binding once Lan confirms with a code from the new device.
 
-Cách này giảm nguy cơ tự khóa tài khoản nếu Lan mở trang thiết lập nhưng chưa hoàn tất quét mã.
+This approach reduces the risk of self-lockout if Lan opens the setup page without completing the QR scan.
 
-### Mất thiết bị hoặc nghi ngờ seed đã lộ
+### Device Lost or Seed Suspected Compromised
 
-Nếu điện thoại bị đánh cắp hoặc mã QR thiết lập đã bị chụp lại, giữ seed cũ hoạt động trong lúc chờ người dùng hoàn tất có thể để lại đường truy cập cho đối tượng khác.
+If a phone was stolen or the setup QR code was photographed, keeping the old seed active while waiting for the user to finish setup may leave an access path open to someone else.
 
-Trong tình huống này, sau khi có đủ thẩm quyền xác minh hoặc quyết định ứng phó được phép, hệ thống có thể cần thu hồi authenticator cũ ngay, rồi cho phép đăng ký mới qua một quyền khôi phục giới hạn.
+In this situation, after sufficient verification authority or an authorized incident-response decision is obtained, the system may need to revoke the old authenticator immediately and then allow new enrollment via a scoped recovery grant.
 
-Một yêu cầu công khai chỉ nói “tôi bị mất điện thoại” không đủ để vô hiệu hóa authenticator của bất kỳ tài khoản nào. Nếu làm vậy, người tấn công có thể gây từ chối dịch vụ cho chủ tài khoản.
+A public claim merely saying "I lost my phone" is not enough to disable any account's authenticator. Doing so would allow an attacker to cause denial of service for the account owner.
 
-| Tình huống | Thứ tự minh họa | Nếu thiết lập mới bị bỏ dở |
+| Situation | Illustrative Order | If New Setup Is Abandoned |
 | --- | --- | --- |
-| Thiết bị cũ còn tin cậy | Cấp seed chờ → xác nhận mới → thay và thu hồi cũ | Seed chờ hết hạn; liên kết cũ vẫn hoạt động |
-| Thiết bị cũ mất hoặc nghi bị lộ | Xác minh thẩm quyền → thu hồi cũ theo chính sách → cấp và xác nhận mới | Không tự khôi phục seed cũ; tiếp tục qua phương thức còn tin cậy |
-| Chưa đủ bằng chứng của người yêu cầu | Hoàn thành xác minh trước khi cấp quyền thay | Không phát seed và không đổi trạng thái chỉ từ lời khai |
+| Old device still trusted | Issue pending seed → confirm new → replace and revoke old | Pending seed expires; old binding stays active |
+| Old device lost or suspected exposed | Verify authority → revoke old per policy → issue and confirm new | Do not auto-restore old seed; proceed via remaining trusted methods |
+| Insufficient claimant evidence | Complete verification before granting replacement authority | Do not issue a seed and do not change state from claims alone |
 
-Điểm chung là hành động cấp seed mới phải được cho phép. Thứ tự thu hồi seed cũ phụ thuộc tình huống rủi ro.
+The common rule is that issuing a new seed must be authorized. The timing of old-seed revocation depends on the risk situation.
 
-## 3. Cấp quyền thay authenticator trước khi phát seed
+## 3. Authorize Authenticator Replacement Before Issuing a Seed
 
-Thay authenticator là hành động có thể chuyển quyền kiểm soát tài khoản. Một session còn hiệu lực chưa chắc đủ, vì session đó có thể bị đánh cắp.
+Replacing an authenticator is an action that can transfer account control. An active session may not be sufficient, because that session could be stolen.
 
-OWASP khuyến nghị xác thực lại khi thay yếu tố MFA, xét rủi ro và thông báo thay đổi qua kênh phù hợp; không chỉ dựa vào session đang mở. Xem [OWASP Multifactor Authentication Cheat Sheet, Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
+OWASP recommends re-authenticating when changing MFA factors, evaluating risk, and notifying of changes through appropriate channels; do not rely solely on an open session. See [OWASP Multifactor Authentication Cheat Sheet, Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
 
-Có hai đường cấp quyền thường gặp:
+There are two common authorization paths:
 
-- **Người dùng còn phương thức xác thực đủ mạnh:** xác thực lại bằng phương thức đang được chấp nhận cho hành động thay authenticator.
-- **Người dùng mất phương thức cần dùng:** đi qua quy trình khôi phục đã được thiết kế, chẳng hạn dùng mã dự phòng, authenticator độc lập còn lại hoặc xác minh khác phù hợp.
+- **User still has a sufficiently strong authentication method:** re-authenticate using a method currently accepted for authenticator replacement.
+- **User lost the needed method:** go through the designed recovery workflow, such as using backup codes, a remaining independent authenticator, or other appropriate verification.
 
-Không tạo vòng lặp bắt người mất authenticator phải nhập mã từ chính thiết bị đã mất. Cũng không hạ yêu cầu thành “chỉ cần biết email” hoặc gửi mã tới một số điện thoại mới vừa khai báo.
+Do not create a loop forcing someone who lost their authenticator to enter a code from the very device they lost. Also do not downgrade the requirement to "just knowing the email" or sending a code to a newly declared phone number.
 
-NIST phân biệt việc gắn authenticator sau đăng ký với khôi phục khi mất quyền kiểm soát phương thức cần thiết. Xem [NIST SP 800-63B-4, Post-Enrollment Binding và Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#post-enrollment-binding). Yêu cầu cụ thể phải phù hợp mức bảo đảm mà hệ thống đặt ra.
+NIST distinguishes post-enrollment authenticator binding from recovery when control of required methods is lost. See [NIST SP 800-63B-4, Post-Enrollment Binding and Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#post-enrollment-binding). Specific requirements must match the assurance level targeted by the system.
 
-### Quyền khôi phục chỉ phục vụ một mục đích
+### Single-Purpose Recovery Grants
 
-Một quyền thay seed có thể liên kết với:
+A seed replacement grant may be bound to:
 
-- Tài khoản được khôi phục.
-- Authenticator cũ được phép thay.
-- Phiên hoặc ngữ cảnh khôi phục đã xác minh.
-- Loại bằng chứng và thời điểm kiểm tra.
-- Hành động được phép, thời hạn và trạng thái sử dụng.
-- Phiên bản bảo mật của tài khoản lúc cấp quyền.
+- The account being recovered.
+- The old authenticator permitted to be replaced.
+- The verified recovery session or context.
+- The evidence type and verification timestamp.
+- Allowed actions, expiration, and consumption status.
+- The account's security version at grant issuance.
 
-Quyền này cho phép chuẩn bị và xác nhận một authenticator mới. Nó không mặc nhiên cho phép đọc dữ liệu tài khoản, thay email, xóa các passkey khác hoặc đăng nhập toàn quyền.
+This grant permits preparing and confirming one new authenticator. It does not implicitly allow reading account data, changing email, deleting other passkeys, or full-privilege login.
 
-Nếu mã dự phòng được dùng để cấp quyền khôi phục, mã đó phải được tiêu thụ theo cơ chế dùng một lần. Không chờ tới cuối thiết lập mới xử lý việc đã dùng mã nếu trong thời gian đó mã vẫn có thể mở thêm nhiều luồng độc lập.
+If a backup code is used to issue a recovery grant, that code must be consumed as single-use. Do not wait until the end of setup to mark the code used if during that interval the code could still open multiple independent flows.
 
-## 4. Phân biệt quyền của người yêu cầu với khả năng sử dụng seed mới
+## 4. Distinguish Claimant Authority From Ability to Use the New Seed
 
-Hai câu hỏi sau cần được kiểm tra riêng:
+Two questions must be checked separately:
 
-1. Người đang thao tác có được phép thay authenticator của tài khoản này không?
-2. Thiết bị mới có tạo được mã từ seed đang chờ không?
+1. Is the acting party authorized to replace an authenticator on this account?
+2. Can the new device generate codes from the pending seed?
 
-Một mã TOTP đúng từ thiết bị mới chỉ hỗ trợ trả lời câu thứ hai. Bất kỳ ai đọc được seed mới đều có thể tạo mã của seed đó. Vì vậy, cho quét mã QR rồi nhập đúng OTP không tự chứng minh người quét là chủ tài khoản.
+A valid TOTP code from the new device only helps answer the second question. Anyone who reads the new seed can generate codes for that seed. Therefore, letting someone scan a QR code and enter a valid OTP does not by itself prove the scanner is the account owner.
 
-Ngược lại, một người đã xác minh danh tính nhưng chưa quét seed mới chưa chắc đã có thiết bị xác thực hoạt động. Nếu máy chủ kích hoạt ngay khi tạo QR, người dùng có thể bị mất đường đăng nhập vì ứng dụng chưa lưu được seed.
+Conversely, a user who has verified their identity but has not yet scanned the new seed may not yet have a working authentication device. If the server activates immediately upon generating the QR code, the user could lose their login path if the app failed to save the seed.
 
-Thiết kế cần nối hai bằng chứng trong cùng ngữ cảnh được kiểm soát:
+The design must connect both proofs within the same controlled context:
 
 ~~~text
-Quyền thay authenticator hợp lệ
+Valid authenticator replacement grant
         +
-Mã xác nhận từ đúng seed mới đang chờ
+Confirmation code from the exact pending new seed
         +
-Kiểm tra rủi ro và trạng thái còn hiệu lực
+Risk check and unexpired valid state
         =
-Được phép hoàn tất thay liên kết authenticator
+Permitted to complete authenticator binding replacement
 ~~~
 
-Tên tài khoản hoặc ID authenticator do trình duyệt gửi không thay thế kiểm tra quyền sở hữu trên máy chủ.
+An account name or authenticator ID sent by the browser does not replace server-side ownership checks.
 
-## 5. Mô hình trạng thái cho seed chờ và seed đang hoạt động
+## 5. State Model for Pending and Active Seeds
 
-Một mô hình minh họa dùng các trạng thái:
+An illustrative model uses these states:
 
-| Trạng thái | Ý nghĩa | Có được dùng để đăng nhập thông thường không? |
+| State | Meaning | Usable for Normal Login? |
 | --- | --- | --- |
-| PENDING | Seed đã cấp cho một thao tác thiết lập được phép | Không |
-| ACTIVE | Seed đã xác nhận và được chính sách chấp nhận | Có, trong luồng xác thực tương ứng |
-| REVOKED | Liên kết đã bị thu hồi | Không |
-| EXPIRED | Thiết lập chờ hết hạn | Không |
-| CANCELLED | Thiết lập chờ bị hủy hoặc thay thế | Không |
+| PENDING | Seed issued for an authorized setup operation | No |
+| ACTIVE | Seed confirmed and accepted by policy | Yes, in corresponding authentication flows |
+| REVOKED | Binding has been revoked | No |
+| EXPIRED | Pending setup expired | No |
+| CANCELLED | Pending setup cancelled or superseded | No |
 
-Sơ đồ cho trường hợp chuyển thiết bị khi authenticator cũ còn tin cậy:
+Sequence diagram for switching devices while the old authenticator remains trusted:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant R as Dịch vụ khôi phục
-    participant V as Kho authenticator
-    participant A as Ứng dụng mới
+    participant U as User
+    participant R as Recovery Service
+    participant V as Authenticator Store
+    participant A as New App
 
-    U->>R: Yêu cầu thay authenticator
-    R->>R: Kiểm tra xác thực lại và quyền thay
-    R->>V: Tạo authenticator mới PENDING
-    R-->>U: Trình bày seed qua QR hoặc cách nhập thủ công
-    U->>A: Quét hoặc nhập seed
-    A-->>U: Tạo TOTP từ seed mới
-    U->>R: Gửi mã xác nhận cùng ngữ cảnh thiết lập
-    R->>R: Xác minh seed chờ, quyền và thời hạn
-    R->>V: Atomically: mới ACTIVE, cũ REVOKED, hoàn tất quyền thay
-    R-->>U: Thay authenticator thành công
+    U->>R: Request authenticator replacement
+    R->>R: Verify re-authentication and replacement authority
+    R->>V: Create new PENDING authenticator
+    R-->>U: Present seed via QR or manual entry
+    U->>A: Scan or enter seed
+    A-->>U: Generate TOTP from new seed
+    U->>R: Submit confirmation code with setup context
+    R->>R: Verify pending seed, grant, and deadline
+    R->>V: Atomically: new ACTIVE, old REVOKED, complete grant
+    R-->>U: Authenticator replacement succeeded
 ~~~
 
-Các bất biến của mô hình:
+Invariants of the model:
 
-- Seed PENDING chỉ được kiểm tra ở endpoint xác nhận thiết lập, không đi vào tập seed dùng cho đăng nhập.
-- Một candidate chỉ thuộc một tài khoản, một quyền thay và một mục đích.
-- Xác nhận candidate của tài khoản A không được thay authenticator của tài khoản B.
-- Hoàn tất thay thế không để liên kết cũ tiếp tục hoạt động ngoài chủ ý.
-- Hủy hoặc hết hạn candidate không được tạo quyền truy cập mới.
-- Không tự chuyển tài khoản sang chế độ không cần MFA chỉ vì đang thay seed.
+- A PENDING seed is checked only at the setup confirmation endpoint and never enters the login seed set.
+- A candidate belongs to only one account, one replacement grant, and one purpose.
+- Confirming a candidate for account A must not replace an authenticator of account B.
+- Completing replacement must not unintentionally leave the old binding active.
+- Cancelling or expiring a candidate must not create new access privileges.
+- Never automatically switch an account into MFA-exempt mode merely because a seed is being replaced.
 
-Nếu hỗ trợ nhiều authenticator độc lập, thao tác thay phải xác định đúng liên kết cũ. Không thu hồi mọi authenticator của tài khoản chỉ vì giao diện ghi “thay điện thoại”, trừ khi đó là hành động đã được cho phép rõ ràng.
+If multiple independent authenticators are supported, the replacement operation must identify the exact old binding. Do not revoke all of an account's authenticators merely because the UI says "replace phone," unless that action was explicitly authorized.
 
-## 6. Tạo seed mới độc lập và lưu trữ đúng bản chất
+## 6. Generating Independent New Seeds and Storing Them Properly
 
-### Sinh bí mật bằng nguồn ngẫu nhiên mật mã
+### Generating Secrets With a Cryptographic Random Source
 
-Seed mới không nên được tạo từ email, tên đăng nhập, timestamp, số điện thoại hoặc chuỗi có thể đoán. Cũng không dùng lại seed cũ và chỉ đổi nhãn.
+A new seed should not be derived from an email, username, timestamp, phone number, or predictable string. Nor should the old seed be reused with only a renamed label.
 
-Ví dụ Java dưới đây chỉ minh họa sinh 20 byte ngẫu nhiên:
+The Java example below only illustrates generating 20 random bytes:
 
 ~~~java
 import java.security.SecureRandom;
@@ -161,101 +161,101 @@ byte[] newSeed = new byte[20];
 secureRandom.nextBytes(newSeed);
 ~~~
 
-20 byte tương ứng 160 bit. RFC 4226 khuyến nghị độ dài bí mật 160 bit cho HOTP. Xem [RFC 4226, mục 4, yêu cầu R6](https://www.rfc-editor.org/rfc/rfc4226.html#section-4). Khi lựa chọn tham số cho TOTP, cần bảo đảm phù hợp thuật toán, thư viện và ứng dụng xác thực được hỗ trợ.
+20 bytes equals 160 bits. RFC 4226 recommends a 160-bit secret length for HOTP. See [RFC 4226, Section 4, Requirement R6](https://www.rfc-editor.org/rfc/rfc4226.html#section-4). When selecting TOTP parameters, ensure compatibility with supported algorithms, libraries, and authenticator apps.
 
-Đoạn Java không bao gồm mã hóa lưu trữ, cấp QR, kiểm soát quyền hoặc quản lý vòng đời. Không dùng một seed cố định từ tài liệu mẫu cho nhiều tài khoản.
+The Java snippet does not include storage encryption, QR issuance, access control, or lifecycle management. Do not reuse a fixed seed from documentation examples across multiple accounts.
 
-### Seed không thể lưu giống bản băm mật khẩu
+### Seeds Cannot Be Stored Like Password Hashes
 
-Với TOTP thông thường, máy chủ cần bí mật dùng chung hoặc một dịch vụ mật mã có khả năng thực hiện phép tính bằng bí mật đó. Chỉ giữ bản băm một chiều của seed không cho máy chủ tính các mã tương ứng.
+For standard TOTP, the server needs the shared secret or a cryptographic service capable of performing computations with that secret. Keeping only a one-way hash of the seed does not allow the server to compute the corresponding codes.
 
-Một thiết kế lưu trữ có thể dùng:
+A storage design may use:
 
-- Mã hóa seed bằng cơ chế xác thực tính toàn vẹn phù hợp.
-- Quản lý khóa mã hóa riêng qua KMS hoặc hạ tầng bảo vệ khóa.
-- Giới hạn thành phần có quyền giải mã.
-- Gắn ciphertext với ngữ cảnh liên kết, tránh tráo seed giữa tài khoản.
-- Lưu thuật toán, độ dài mã và tham số thời gian như dữ liệu được quản lý nhất quán.
+- Encrypting the seed with an appropriate integrity-authenticated mechanism.
+- Managing encryption keys separately via KMS or key-protection infrastructure.
+- Restricting which components have decryption permissions.
+- Binding ciphertext to the enrollment context to prevent swapping seeds across accounts.
+- Storing algorithm, code length, and time parameters as consistently managed data.
 
-Base32 chỉ là cách biểu diễn byte để cấp cho ứng dụng; nó không mã hóa bí mật. Một người có chuỗi Base32 đầy đủ có thể có khả năng nhân bản authenticator tương ứng.
+Base32 is merely a byte encoding for provisioning to apps; it does not encrypt the secret. Anyone holding the full Base32 string may be able to clone the corresponding authenticator.
 
-Dữ liệu phục vụ audit thường chỉ cần mã liên kết, phiên bản, trạng thái và thời điểm thay đổi. Không cần lưu thêm bản seed rõ trong lịch sử.
+Audit data typically needs only the binding ID, version, status, and change timestamp. There is no need to store plaintext copies of the seed in history.
 
-## 7. Cấp seed qua QR mà không tạo thêm bản sao ngoài kiểm soát
+## 7. Provisioning Seeds via QR Without Creating Uncontrolled Copies
 
-Mã QR thiết lập thường biểu diễn dữ liệu để ứng dụng nhận seed và các tham số liên quan. Vì chứa bí mật lâu dài, QR này cần được bảo vệ chặt hơn một ảnh giao diện thông thường.
+Setup QR codes typically represent data for the app to receive the seed and associated parameters. Because they contain a long-term secret, these QR codes must be protected far more strictly than ordinary UI images.
 
-Một phương án cấp seed có các ràng buộc:
+A seed provisioning approach has these constraints:
 
-- Chỉ hiển thị sau khi kiểm tra quyền thay authenticator.
-- Mỗi lần thiết lập có candidate ID và thời hạn riêng.
-- Người đang xem chỉ truy cập được candidate thuộc đúng ngữ cảnh của họ.
-- QR được tạo trong thành phần được kiểm soát; không chuyển seed sang dịch vụ tạo ảnh QR công khai.
-- Không ghi seed, dữ liệu QR hoặc toàn bộ URI cấp seed vào log, analytics, session replay hay báo cáo lỗi.
-- Không đưa seed vào URL điều hướng, query string hoặc tài nguyên có thể bị truy cập qua lịch sử và referrer.
-- Phản hồi nhạy cảm dùng chính sách cache phù hợp, chẳng hạn Cache-Control: no-store.
-- Sau hoàn tất, hủy hoặc hết hạn, giao diện không tiếp tục cung cấp seed của candidate đó.
+- Display only after verifying authenticator replacement authority.
+- Each setup has its own candidate ID and expiration.
+- The viewer can access only the candidate belonging to their own context.
+- Generate the QR code inside a controlled component; do not send the seed to a public QR image service.
+- Do not write the seed, QR data, or full provisioning URI into logs, analytics, session replay, or error reports.
+- Do not put the seed in navigation URLs, query strings, or resources accessible via browser history and referrer headers.
+- Sensitive responses use appropriate cache policies, such as `Cache-Control: no-store`.
+- After completion, cancellation, or expiration, the UI must stop serving that candidate's seed.
 
-Đường nhập seed thủ công cần được bảo vệ tương đương QR. Không nên mở một endpoint “xem lại seed hiện tại” chỉ để hỗ trợ người dùng chuyển máy nhanh hơn.
+Manual seed entry paths require protection equivalent to QR codes. Do not expose a "view current seed again" endpoint merely to help users switch devices faster.
 
-### Tải lại trang và tạo mã QR mới
+### Page Reloads and Generating New QR Codes
 
-Tải lại trang không nên vô tình tạo một candidate mới trong khi người dùng vừa quét candidate trước đó. Có thể tiếp tục candidate còn hợp lệ trong cùng phiên được cấp quyền, hoặc yêu cầu thao tác rõ ràng để hủy và tạo lại.
+Reloading the page should not accidentally create a new candidate while the user has just scanned the previous candidate. You may resume a still-valid candidate within the same authorized session, or require an explicit action to cancel and regenerate.
 
-Nếu người dùng chọn “tạo mã QR khác”, seed chờ trước đó cần bị hủy theo chính sách. Nhắc người dùng quét mã mới nhất và không chấp nhận candidate đã bị thay thế.
+If the user chooses "generate another QR code," the previous pending seed must be cancelled per policy. Prompt the user to scan the latest code and reject the superseded candidate.
 
-Thời hạn của candidate và thời hạn của quyền thay là hai giới hạn riêng. Có seed chờ chưa hết hạn không cho phép hoàn tất nếu quyền thay đã bị thu hồi hoặc cần xác minh lại.
+Candidate expiration and replacement grant expiration are two separate limits. Having an unexpired pending seed does not allow completion if the replacement grant has been revoked or requires re-verification.
 
-Nếu cho sao chép seed thủ công, cần giúp người dùng hiểu đây là bí mật dùng để tạo mã. Không gửi seed qua email hoặc yêu cầu đọc seed cho nhân viên hỗ trợ.
+If manual seed copying is allowed, help users understand this is a secret used to generate codes. Do not email seeds or ask users to read seeds aloud to support staff.
 
-## 8. Xác nhận thiết bị mới bằng đúng candidate
+## 8. Confirming the New Device Against the Exact Candidate
 
-Khi người dùng quét QR, ứng dụng mới tính TOTP từ seed được cấp. Máy chủ nhận mã xác nhận cần biết rõ đang kiểm tra candidate nào.
+When the user scans the QR code, the new app computes TOTP from the provisioned seed. The server receiving the confirmation code must know exactly which candidate it is verifying.
 
-Không dùng logic “thử mã với mọi seed của tài khoản; nếu có seed nào đúng thì kích hoạt seed mới”. Mã từ authenticator cũ không xác nhận candidate mới.
+Do not use logic that "tries the code against every seed on the account; if any seed matches, activates the new seed." A code from the old authenticator does not confirm the new candidate.
 
-Các bước kiểm tra gồm:
+Verification steps include:
 
-1. Lấy tài khoản và quyền thay từ ngữ cảnh đã được máy chủ xác thực.
-2. Kiểm tra candidate thuộc quyền đó và đang PENDING.
-3. Kiểm tra thời hạn của candidate, quyền thay và mức độ mới của bằng chứng.
-4. Kiểm tra định dạng mã đúng với tham số đã lưu.
-5. Xác minh mã bằng seed của candidate và cửa sổ thời gian được cấu hình.
-6. Ghi nhận kết quả, bước thời gian đã dùng và ngân sách thử.
-7. Chỉ kích hoạt nếu các điều kiện nghiệp vụ vẫn còn hợp lệ.
+1. Obtain the account and replacement grant from the server-authenticated context.
+2. Verify the candidate belongs to that grant and is in `PENDING` state.
+3. Check the expiration of the candidate, replacement grant, and evidence freshness.
+4. Verify the code format matches the stored parameters.
+5. Verify the code against the candidate's seed and configured time window.
+6. Record the result, used time step, and attempt budget.
+7. Activate only if all business conditions remain valid.
 
-Mã cần được xử lý như chuỗi để giữ chữ số 0 ở đầu. Không tin các tham số như thuật toán hoặc độ dài mã do máy khách tự gửi để mở rộng điều kiện chấp nhận.
+Codes must be handled as strings to preserve leading zeros. Do not trust parameters such as algorithm or code length sent by the client to widen acceptance conditions.
 
-### Cửa sổ thời gian và chống dùng lại
+### Time Window and Replay Prevention
 
-Đồng hồ thiết bị có thể lệch. Máy chủ cần chính sách cửa sổ kiểm tra có giới hạn và hướng dẫn kiểm tra thời gian trên thiết bị khi cần. Không mở rộng cửa sổ tùy ý cho đến khi một mã khớp.
+Device clocks can drift. The server needs a bounded verification window policy and guidance for checking device time when needed. Do not arbitrarily widen the window until a code happens to match.
 
-RFC 6238 yêu cầu không chấp nhận lần sử dụng tiếp theo của OTP đã xác minh thành công. Xem [RFC 6238, mục 5.2](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2). Trong thiết kế này, mã xác nhận kích hoạt cũng được ghi nhận với bước thời gian tương ứng để tránh dùng lại ngay sau đó trong cùng cơ chế kiểm tra.
+RFC 6238 requires rejecting subsequent uses of an already successfully verified OTP. See [RFC 6238, Section 5.2](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2). In this design, the activation confirmation code is also recorded with its corresponding time step to prevent immediate reuse within the same verification mechanism.
 
-Nếu ứng dụng chỉ lưu “OTP cuối cùng” mà không gắn với credential và bước thời gian, việc thay seed dễ làm sai phạm vi chống dùng lại. Trạng thái phải thuộc đúng liên kết authenticator.
+If an app only stores the "last OTP" without tying it to the credential and time step, replacing a seed can easily corrupt replay-prevention scope. State must belong to the specific authenticator binding.
 
-Số lần thử cần bị giới hạn trên cả candidate và phạm vi tài khoản hoặc toàn thao tác. Tạo thêm QR không được trở thành cách lấy lại vô hạn lượt đoán mã.
+Attempt counts must be limited both per candidate and across the account or overall operation. Generating more QR codes must not become a way to obtain unlimited code-guessing attempts.
 
-### Nếu người dùng muốn xác nhận thêm một mã
+### If Additional Confirmation Codes Are Desired
 
-Một sản phẩm có thể yêu cầu thêm mã ở bước thời gian tiếp theo để kiểm tra khả năng vận hành. Đây là lựa chọn thiết kế, không phải điều kiện chung cho mọi luồng thay seed.
+A product may require an additional code in the next time step to verify operational capability. This is a design choice, not a universal requirement for every seed replacement flow.
 
-Nếu áp dụng, cần giải thích việc chờ mã thay đổi, giữ quyền thay còn hợp lệ và tiếp tục giới hạn thử. Không coi hai mã từ cùng seed là hai yếu tố xác thực độc lập.
+If applied, explain waiting for the code to rotate, keep the replacement grant valid, and continue enforcing attempt limits. Do not treat two codes from the same seed as two independent authentication factors.
 
-## 9. Hoàn tất thay thế bằng một chuyển trạng thái nguyên tử
+## 9. Completing Replacement via an Atomic State Transition
 
-Điểm nhạy cảm nhất là lúc seed mới trở thành ACTIVE và seed cũ chấm dứt quyền xác thực.
+The most sensitive point is when the new seed becomes `ACTIVE` and the old seed loses authentication authority.
 
-Trong trường hợp chuyển thiết bị có kế hoạch, các thay đổi cần được thực hiện nhất quán:
+In a planned device transfer, changes must be performed consistently:
 
-- Candidate mới chuyển thành ACTIVE.
-- Authenticator cũ được chỉ định chuyển thành REVOKED.
-- Quyền thay được đánh dấu đã hoàn tất.
-- Trạng thái chống dùng lại của mã xác nhận được ghi nhận.
-- Phiên bản bảo mật và các dữ liệu liên quan được cập nhật.
-- Sự kiện cần thông báo được lưu bền vững.
+- The new candidate transitions to `ACTIVE`.
+- The designated old authenticator transitions to `REVOKED`.
+- The replacement grant is marked completed.
+- Replay-prevention state for the confirmation code is recorded.
+- Security version and related data are updated.
+- Notification events are durably persisted.
 
-Mã giả dưới đây minh họa trách nhiệm, không phải triển khai hoàn chỉnh:
+The pseudocode below illustrates responsibilities, not a complete implementation:
 
 ~~~text
 completeSeedReplacement(flow, operationId, candidateId, submittedCode):
@@ -297,133 +297,133 @@ completeSeedReplacement(flow, operationId, candidateId, submittedCode):
     return REPLACEMENT_COMPLETED
 ~~~
 
-“Atomically” có thể được thực hiện bằng giao dịch và khóa hoặc cập nhật có điều kiện phù hợp. Không nhất thiết giữ khóa trong suốt quá trình người dùng quét QR.
+"Atomically" can be achieved with transactions and locks or appropriate conditional updates. It is not necessary to hold locks while the user scans the QR code.
 
-Các lượt thử thất bại vẫn phải được lưu. Nếu trả lỗi bằng exception làm rollback luôn bộ đếm, giới hạn thử sẽ không hoạt động đúng.
+Failed attempts must still be saved. If returning errors via exceptions causes the transaction to roll back the counter, attempt limits will fail to work properly.
 
-Với trường hợp đã thu hồi thiết bị bị mất từ trước, thao tác hoàn tất phải chấp nhận đúng trạng thái cũ đã được ghi trong operation. Không kích hoạt lại seed cũ chỉ để ép mô hình đi qua nhánh “ACTIVE rồi REVOKED”.
+In cases where a lost device was already revoked beforehand, the completion operation must accept the old state already recorded in the operation. Do not re-activate the old seed merely to force the model through an "ACTIVE then REVOKED" branch.
 
-### Xử lý hai tab cùng thay seed
+### Handling Two Tabs Replacing the Seed Concurrently
 
-Hai tab có thể cùng mở hai thao tác thay. Nếu cả hai dùng dữ liệu cũ rồi lần lượt ghi, thao tác hoàn tất sau có thể ghi đè kết quả mà người dùng vừa xác nhận.
+Two tabs may open two replacement operations at once. If both use stale data and write sequentially, the later completion could overwrite the result the user just confirmed.
 
-Một lựa chọn là chỉ cho một operation thay cùng mục tiêu hoạt động tại một thời điểm. Dù chọn cách nào, cần kiểm tra phiên bản hoặc trạng thái kỳ vọng khi commit. Thao tác đã lỗi thời phải được từ chối hoặc bắt đầu lại có kiểm soát.
+One option is allowing only one active replacement operation per target at a time. Whichever approach is chosen, verify expected version or state on commit. Stale operations must be rejected or restarted under control.
 
-### Xử lý việc mất phản hồi
+### Handling Lost Responses
 
-Giao dịch có thể đã hoàn tất trong khi trình duyệt chưa nhận được phản hồi. Gửi lại cùng yêu cầu không được cấp thêm seed, hoàn thành một operation khác hoặc tiêu thụ thêm quyền.
+The transaction may have committed while the browser never received the response. Resending the same request must not issue another seed, complete a different operation, or consume another grant.
 
-Có thể hỗ trợ truy vấn kết quả bằng chính phiên đã liên kết và mã thao tác. Kết quả trả về chỉ cần cho biết thao tác đã hoàn tất; không hiển thị lại seed hoặc tạo session đầy đủ chỉ vì có operation ID.
+Result lookup can be supported using the bound session and operation ID. The returned result need only indicate that the operation completed; do not re-display the seed or grant a full session merely because an operation ID is present.
 
-## 10. Seed cũ bị thu hồi nghĩa là máy chủ không còn tin liên kết cũ
+## 10. Revoked Old Seed Means the Server No Longer Trusts the Old Binding
 
-Sau thay thế, điện thoại cũ vẫn có thể hiển thị mã. Ứng dụng trên điện thoại không cần liên lạc với máy chủ để tiếp tục tính TOTP từ seed mà nó giữ.
+After replacement, the old phone can still display codes. The phone app does not need to contact the server to keep computing TOTP from the seed it holds.
 
-Máy chủ không thể bảo đảm xóa mọi bản sao seed khỏi thiết bị cũ, ảnh chụp QR hoặc bản sao lưu bên ngoài. Điều hệ thống có thể thực thi là ngừng dùng seed đó để xác minh cho liên kết đã thu hồi.
+The server cannot guarantee deletion of every seed copy from the old device, QR screenshots, or external backups. What the system can enforce is ceasing to use that seed for verifying the revoked binding.
 
-Do đó:
+Therefore:
 
-- Không dùng lại seed cũ trong một candidate mới.
-- Không tự hoàn tác về seed cũ khi người dùng gặp khó với thiết lập mới.
-- Mọi node xác thực phải tuân theo trạng thái thu hồi.
-- Bộ nhớ đệm hoặc replica chậm không được tiếp tục chấp nhận liên kết cũ trái với cam kết của hệ thống.
-- Quy trình phục hồi dữ liệu từ backup phải đối soát trạng thái thu hồi, tránh làm sống lại credential cũ.
+- Never reuse an old seed in a new candidate.
+- Do not automatically revert to the old seed when the user struggles with the new setup.
+- All authentication nodes must honor revocation state.
+- Caches or lagging replicas must not continue accepting old bindings contrary to system guarantees.
+- Backup data restoration procedures must reconcile revocation state to avoid resurrecting old credentials.
 
-Nếu kiến trúc có cache, cần thiết kế việc vô hiệu hóa và kiểm tra phiên bản đủ mạnh cho mức bảo đảm đã cam kết. Chỉ phát một thông báo bất đồng bộ mà không biết node nào vẫn còn tin seed cũ có thể để lại khoảng trống xác thực.
+If the architecture includes caches, design invalidation and version checking strong enough for the committed assurance level. Merely emitting an async message without knowing which nodes still trust the old seed can leave an authentication gap.
 
-### Đừng kiểm tra thu hồi bằng cách so sánh hai chuỗi OTP
+### Do Not Test Revocation by Comparing Two OTP Strings
 
-Không thể kết luận thay seed thất bại chỉ vì tại một thời điểm điện thoại cũ và mới hiện cùng sáu chữ số. Hai bí mật khác nhau có thể tạo ra cùng giá trị mã ngắn.
+You cannot conclude that seed replacement failed merely because at one moment the old and new phones display the same six digits. Two different secrets can produce the same short code value.
 
-Tương tự, một chuỗi được người dùng đọc từ điện thoại cũ có thể tình cờ bằng mã hợp lệ của seed mới. Máy chủ xác minh giá trị đã gửi dưới liên kết mới, chứ không thể nhìn chuỗi số rồi biết nó được tạo trên thiết bị nào.
+Similarly, a string read by the user from the old phone may coincidentally match a valid code for the new seed. The server verifies the submitted value under the new binding; it cannot tell from the digit string alone which device generated it.
 
-Điều cần chứng minh trong thiết kế là **seed cũ và credential cũ không còn được đưa vào đường xác minh được phép**, thay vì hứa rằng mọi chuỗi số từng xuất hiện trên thiết bị cũ đều sẽ bị từ chối.
+What must be demonstrated in design is that **the old seed and old credential are no longer included in permitted verification paths**, rather than promising that every digit sequence ever appearing on the old device will be rejected.
 
-## 11. Session, refresh token và thiết bị đã ghi nhớ cần được xử lý riêng
+## 11. Sessions, Refresh Tokens, and Remembered Devices Need Separate Handling
 
-Thay seed chỉ thay cách tạo bằng chứng xác thực trong các lần kiểm tra tương ứng. Session đã cấp trước đó có thể vẫn còn hiệu lực nếu hệ thống không có cơ chế khác.
+Replacing a seed only changes how authentication evidence is generated in corresponding checks. Previously issued sessions may remain valid unless the system has another mechanism.
 
-Vì vậy, cần xác định:
+Therefore, determine:
 
-| Thành phần | Quyết định cần có |
+| Component | Decision Needed |
 | --- | --- |
-| Session của thiết bị bị mất | Có phải thu hồi ngay khi xác định mất kiểm soát không? |
-| Session khác đang hoạt động | Giữ lại hay yêu cầu xác thực lại theo tình huống rủi ro? |
-| Refresh token | Có còn được cấp token mới sau thời điểm thay không? |
-| Trình duyệt đã ghi nhớ MFA | Có tiếp tục được bỏ bước MFA không? |
-| Quyền khôi phục đang mở | Quyền nào phải tiêu thụ, hủy hoặc yêu cầu kiểm tra lại? |
-| Candidate khác | Có còn hợp lệ sau khi phiên bản bảo mật thay đổi không? |
+| Lost device's session | Must it be revoked immediately when loss of control is established? |
+| Other active sessions | Keep or require re-authentication depending on risk situation? |
+| Refresh tokens | Should new tokens still be issued after the replacement time? |
+| MFA-remembered browsers | Should they continue skipping the MFA step? |
+| Open recovery grants | Which grants must be consumed, cancelled, or re-verified? |
+| Other candidates | Should they remain valid after the security version changes? |
 
-Xóa cookie trên trình duyệt hiện tại không thu hồi session đang nằm trên thiết bị khác. Với token tự chứa, thay seed cũng không tự làm chữ ký token mất hiệu lực.
+Clearing cookies on the current browser does not revoke sessions sitting on another device. For self-contained tokens, replacing a seed also does not automatically invalidate token signatures.
 
-Tùy kiến trúc, hệ thống có thể dùng kho session, phiên bản bảo mật, cơ chế thu hồi hoặc thời hạn token kết hợp kiểm tra phía máy chủ. Cần nêu rõ thời điểm việc thu hồi có hiệu lực; không gọi là thu hồi ngay nếu thực tế phải chờ token hết hạn.
+Depending on the architecture, the system can use a session store, security version, revocation mechanism, or token lifetime combined with server-side checks. Clearly state when revocation takes effect; do not call it immediate revocation if in reality it waits for tokens to expire.
 
-Nếu luồng khôi phục dùng một phiên giới hạn, sau thay seed phiên đó vẫn chỉ có quyền đã được thiết kế. Muốn cấp session đăng nhập thông thường phải hoàn tất chính sách xác thực và tạo hoặc thay định danh phiên phù hợp, tránh nâng quyền ngầm.
+If the recovery flow uses a scoped session, after seed replacement that session retains only its designed privileges. Granting a normal login session requires satisfying authentication policy and creating or rotating the session identifier appropriately, avoiding implicit privilege escalation.
 
-Không cần đặt lại mật khẩu chỉ vì người dùng thay điện thoại có kế hoạch, trừ khi có lý do hoặc chính sách tương ứng. Ngược lại, nếu có dấu hiệu tài khoản đã bị xâm phạm, phạm vi xử lý có thể phải bao gồm nhiều phương thức và session hơn một seed.
+There is no need to force a password reset merely because a user performed a planned phone replacement, unless there is a specific reason or policy. Conversely, if there are signs of account compromise, the scope of remediation may need to cover more methods and sessions than just one seed.
 
-## 12. Mã dự phòng, thông báo và sự cố trong quá trình thay
+## 12. Backup Codes, Notifications, and Failures During Replacement
 
-### Mã dự phòng có vòng đời riêng
+### Backup Codes Have Their Own Lifecycle
 
-Thay seed TOTP không tự thay nội dung các mã dự phòng đã cấp. Hệ thống cần quyết định bộ mã cũ có còn phù hợp với mức rủi ro hiện tại không.
+Replacing a TOTP seed does not automatically change the contents of previously issued backup codes. The system must decide whether the old code set remains appropriate for the current risk level.
 
-Nếu nghi ngờ các bí mật đã bị sao chép, có thể cần thu hồi bộ mã cũ và cấp bộ mới sau khi đủ điều kiện. Nếu chỉ đổi thiết bị trong một luồng đã xác thực tốt, chính sách có thể khác.
+If secrets are suspected of being copied, the old code set may need to be revoked and a new set issued once conditions are met. If simply switching devices in a well-authenticated flow, policy may differ.
 
-Không cấp và lưu trữ mã dự phòng giống seed TOTP. Mã dự phòng thường được kiểm tra bằng bản biểu diễn một chiều và tiêu thụ sau khi dùng; seed TOTP phục vụ tính mã qua nhiều bước thời gian.
+Do not issue and store backup codes the same way as TOTP seeds. Backup codes are typically verified via a one-way representation and consumed upon use; TOTP seeds serve to compute codes across many time steps.
 
-Nếu cấp mã dự phòng mới, người dùng cần được hướng dẫn lưu ở nơi phù hợp, tránh chỉ giữ trong chính thiết bị vừa trở thành điểm phụ thuộc duy nhất.
+If issuing new backup codes, users must be guided to store them appropriately, avoiding keeping them solely on the very device that just became a single point of failure.
 
-### Thông báo thay đổi không chứa bí mật
+### Change Notifications Without Secrets
 
-Một thông báo có thể nêu:
+A notification may state:
 
-- Thời điểm thay authenticator.
-- Tên thiết bị hoặc liên kết theo cách không tiết lộ quá mức.
-- Những phiên hoặc phương thức đã bị thu hồi.
-- Cách báo cáo nếu người dùng không thực hiện thao tác.
+- When the authenticator was replaced.
+- Device name or binding in a way that avoids excessive disclosure.
+- Which sessions or methods were revoked.
+- How to report if the user did not perform the action.
 
-Không gửi seed, ảnh QR hoặc mã dự phòng trong thông báo.
+Do not send seeds, QR images, or backup codes in notifications.
 
-Nếu hệ thống dùng outbox, sự kiện thông báo được ghi cùng thay đổi nghiệp vụ, rồi gửi có retry. Việc gửi email lỗi không nên làm máy chủ tự kích hoạt lại seed cũ. Cần theo dõi lỗi thông báo như một vấn đề vận hành riêng.
+If the system uses an outbox, the notification event is recorded alongside the business change and then delivered with retries. Email delivery failure must not cause the server to re-activate the old seed. Monitor notification failures as a separate operational issue.
 
-### Candidate hết hạn hoặc dịch vụ mật mã lỗi
+### Expired Candidates or Failing Cryptographic Services
 
-Nếu candidate hết hạn trước xác nhận, không kích hoạt nó từ một mã tới muộn. Người dùng cần thực hiện tiếp theo hướng dẫn, có thể phải xác minh lại trước khi tạo candidate khác.
+If a candidate expires before confirmation, do not activate it from a late-arriving code. The user must proceed per guidance, potentially re-verifying before creating another candidate.
 
-Nếu KMS hoặc thành phần xác minh không truy cập được, không chuyển sang chế độ bỏ MFA để “cho người dùng vào trước”. Giữ trạng thái nhất quán và cung cấp đường tiếp tục phù hợp.
+If KMS or verification components are unreachable, do not fall back to an MFA-bypass mode to "let the user in first." Maintain consistent state and provide an appropriate continuation path.
 
-Nếu seed cũ đã bị thu hồi vì nghi lộ, lỗi thiết lập mới không phải căn cứ khôi phục niềm tin vào seed cũ.
+If the old seed was already revoked due to suspected exposure, a failure in new setup is not grounds to restore trust in the old seed.
 
-## 13. Tình huống vận dụng và các lỗi thiết kế thường gặp
+## 13. Practical Scenarios and Common Design Mistakes
 
-### Chuyển máy có kế hoạch
+### Planned Device Transfer
 
-Lan xác thực lại bằng phương thức được chấp nhận, mở thiết lập trên dịch vụ thật và quét seed mới vào điện thoại mới.
+Lan re-authenticates using an accepted method, opens setup on the real service, and scans the new seed onto her new phone.
 
-Nếu Lan đóng trang trước xác nhận, candidate hết hạn và điện thoại cũ vẫn dùng được theo chính sách chuyển máy. Khi Lan hoàn tất xác nhận, dịch vụ thay liên kết và ngừng xác minh bằng seed cũ. Những phương thức độc lập không thuộc mục tiêu thay được giữ theo chính sách của chúng.
+If Lan closes the page before confirmation, the candidate expires and the old phone remains usable under the device-transfer policy. Once Lan completes confirmation, the service swaps the binding and stops verifying with the old seed. Independent methods not targeted for replacement are retained according to their policies.
 
-### Mất điện thoại và còn phương thức độc lập
+### Lost Phone With an Independent Method Remaining
 
-Minh mất điện thoại chứa TOTP nhưng còn một passkey hợp lệ trên thiết bị khác. Nếu passkey đó đáp ứng yêu cầu hành động, hệ thống có thể dùng nó để cấp quyền thay seed.
+Minh loses the phone containing TOTP but still has a valid passkey on another device. If that passkey satisfies the action requirement, the system can use it to authorize seed replacement.
 
-Thiết bị cũ được thu hồi theo đánh giá mất kiểm soát. Minh thiết lập và xác nhận seed mới bằng quyền giới hạn. Việc session trên điện thoại mất có còn hiệu lực hay không phải được xử lý thêm, không giả định thu hồi seed đã giải quyết tất cả.
+The old device is revoked according to the loss-of-control assessment. Minh sets up and confirms the new seed using a scoped grant. Whether sessions on the lost phone remain valid must be handled additionally; do not assume revoking the seed resolved everything.
 
-### Mất mọi phương thức
+### All Methods Lost
 
-Hà không còn authenticator, mã dự phòng hoặc phương thức độc lập. Hệ thống phải đi theo quy trình khôi phục được phép. Nhân viên hỗ trợ không yêu cầu Hà gửi QR cũ, không tự cấp seed qua một địa chỉ mới chưa được tin cậy và không dùng việc trả lời thông tin công khai làm bằng chứng đủ.
+Ha no longer has an authenticator, backup codes, or an independent method. The system must follow an authorized recovery workflow. Support staff do not ask Ha to send the old QR code, do not issue a seed to an untrusted new address, and do not treat answering public information as sufficient proof.
 
-Nếu chưa đủ căn cứ, chưa được cấp quyền thay seed. Khó khăn của tình huống này là lý do phải chuẩn bị phương thức dự phòng trước khi sự cố xảy ra.
+If sufficient basis is lacking, seed replacement authority cannot be granted. The difficulty of this scenario is why backup methods must be prepared before an incident occurs.
 
-| Lỗi thiết kế | Hậu quả | Hướng xử lý |
+| Design Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Hiển thị lại seed cũ để người dùng quét | Duy trì mọi bản sao cũ | Cấp seed mới độc lập khi mục tiêu là thay thế |
-| Kích hoạt ngay khi tạo QR | Có thể thay sang thiết bị chưa thiết lập xong | Giữ PENDING đến khi xác nhận |
-| Nhận mã từ bất kỳ seed nào của tài khoản | Không chứng minh candidate mới dùng được | Kiểm tra đúng seed chờ của operation |
-| Chỉ có session là được thay MFA | Session bị đánh cắp có thể đổi yếu tố | Xác minh lại hoặc hoàn tất quy trình khôi phục phù hợp |
-| Cả seed cũ và mới đều được chấp nhận không có giới hạn | Giữ đường truy cập ngoài ý muốn | Thực thi trạng thái và mục tiêu thay rõ ràng |
-| Lưu seed bằng Base32 rồi gọi là đã mã hóa | Dữ liệu bị đọc có thể nhân bản authenticator | Bảo vệ seed bằng cơ chế mật mã và quản lý khóa |
-| Chỉ sửa dữ liệu ở một node | Node khác có thể còn tin credential cũ | Đồng bộ và kiểm tra trạng thái thu hồi |
-| Đặt cờ bỏ MFA trong thời gian khôi phục | Mở đường bỏ qua kiểm soát | Dùng quyền khôi phục giới hạn theo hành động |
+| Re-displaying the old seed for the user to scan | Preserves all old copies | Issue an independent new seed when replacement is the goal |
+| Activating immediately when creating the QR code | Can switch to a device that has not finished setup | Keep `PENDING` until confirmed |
+| Accepting a code from any seed on the account | Fails to prove the new candidate works | Check the exact pending seed of the operation |
+| Allowing MFA changes with only a session | Stolen sessions can swap factors | Re-authenticate or complete an appropriate recovery workflow |
+| Accepting both old and new seeds without bounds | Leaves unintended access paths | Enforce explicit states and replacement targets |
+| Storing seeds in Base32 and calling it encrypted | Readable data enables cloning the authenticator | Protect seeds with cryptography and key management |
+| Updating data on only one node | Other nodes may still trust the old credential | Synchronize and enforce revocation state |
+| Setting an MFA-bypass flag during recovery | Opens a control-bypass path | Use action-scoped recovery grants |
 
-Thay seed hoàn chỉnh gồm bốn trách nhiệm liên kết với nhau: **cấp quyền đúng người, tạo và bảo vệ bí mật mới, xác nhận trước khi kích hoạt, rồi chấm dứt niềm tin vào liên kết cũ**. Session và các phương thức dự phòng cần được quản lý theo chính sách riêng để việc thay seed đạt đúng mục tiêu khôi phục tài khoản.
+Complete seed replacement comprises four interconnected responsibilities: **authorizing the right person, generating and protecting a new secret, confirming before activation, and terminating trust in the old binding**. Sessions and backup methods must be managed under their own policies so that seed replacement achieves proper account recovery.

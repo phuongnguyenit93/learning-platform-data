@@ -1,157 +1,157 @@
-# Secret injection for recovery — Đưa secret vào dịch vụ khôi phục tài khoản
+# Secret Injection for Recovery — Providing Secrets to Account Recovery Services
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and scope
 
-**Secret injection** là việc cung cấp vật liệu bí mật cho một workload tại thời điểm cần sử dụng, thông qua một đường phân phối được xác thực và phân quyền. Mục tiêu là để dịch vụ hoạt động mà không phải nhúng secret production vào mã nguồn, image hoặc tài liệu triển khai.
+**Secret injection** is the practice of supplying secret material to a workload at the time it is needed through an authenticated, access-controlled delivery path. The goal is to enable the service to operate without embedding production secrets in source code, container images, or deployment manifests.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, secret có thể cho phép gửi thông điệp recovery, kiểm tra webhook, tạo HMAC cho token, giải mã dữ liệu cần bảo vệ hoặc kết nối các kho trạng thái. Lộ một credential gửi email không có cùng tác động với lộ khóa tạo token, nhưng cả hai đều có thể làm suy yếu luồng khôi phục khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, secrets may grant the ability to send recovery messages, verify webhooks, compute HMACs for tokens, decrypt protected data, or connect to state stores. Exposing an email-sending credential does not have the same impact as exposing a token-signing/MAC key, yet both can undermine the recovery flow when users lose their password, MFA, passkey, or authentication device.
 
-Bài học xây dựng một quy trình từ định danh workload, nạp secret, kiểm tra khi khởi động, rotation đến xử lý sự cố. Các resource name, property, key ID và mốc thời gian là ví dụ. Không có giá trị secret production trong các đoạn cấu hình.
+This lesson builds a workflow spanning workload identity, secret loading, startup validation, rotation, and incident response. Resource names, properties, key IDs, and timelines are examples. No production secret values appear in any configuration snippet.
 
-Các ví dụ Spring Boot và Kubernetes nhằm minh họa một cách tích hợp. Chúng không xác nhận framework, cluster hoặc secret store nào đã có trong project; khi triển khai, cần chọn cấu hình đúng phiên bản và cơ chế vận hành của môi trường đó.
+The Spring Boot and Kubernetes examples illustrate one integration approach. They do not assert which framework, cluster, or secret store already exists in a project; when implementing, choose configurations matching that environment's actual versions and operational mechanisms.
 
-## 2. Kiểm kê đúng những gì là secret
+## 2. Inventorying what is truly a secret
 
-Trước khi chọn env var, volume hay SDK, hãy lập danh sách secret theo **khả năng mà nó cấp**.
+Before choosing environment variables, mounted volumes, or an SDK, inventory secrets by the **capabilities they grant**.
 
-| Thành phần | Ví dụ về khả năng | Hậu quả cần đánh giá khi lộ |
+| Component | Example capability | Consequences to assess upon exposure |
 |---|---|---|
-| API credential của email/SMS provider | Gửi thông điệp trong phạm vi được cấp | Spam, giả mạo thông điệp, chi phí và tác động kênh recovery |
-| Webhook verification secret | Kiểm tra tính xác thực thông điệp callback | Có thể giả mạo callback nếu cơ chế xác minh bị vượt qua |
-| Khóa HMAC của token hoặc token digest | Tính MAC phục vụ kiểm tra token | Khả năng giả mạo hoặc hỗ trợ tấn công tùy cấu trúc token và trạng thái server |
-| Private key ký recovery assertion | Ký thông điệp mà bên khác tin cậy | Cấp assertion giả trong phạm vi verifier chấp nhận |
-| Khóa giải mã hoặc quyền dùng KMS | Đọc dữ liệu đã mã hóa | Lộ dữ liệu thuộc phạm vi khóa/quyền |
-| Credential database/session store | Đọc hoặc thay đổi trạng thái được cấp phép | Rò rỉ hoặc sửa recovery case, token, session |
-| Workload identity credential | Chứng minh danh tính workload | Truy cập secret hoặc dịch vụ theo quyền identity đó |
-| Credential của công cụ vận hành | Tạo, cấp hoặc thu hồi quyền trong hệ thống | Lạm dụng quyền quản trị, làm sai quy trình recovery |
+| Email/SMS provider API credential | Send messages within granted scope | Spam, message spoofing, cost, and recovery channel impact |
+| Webhook verification secret | Verify callback authenticity | Potential callback forgery if verification is bypassed or forged |
+| Token HMAC or token-digest key | Compute MACs for token verification | Potential forgery or attack assistance depending on token structure and server state |
+| Recovery assertion signing private key | Sign assertions trusted by another party | Issuing forged assertions accepted within verifier scope |
+| Decryption key or KMS access | Read encrypted data | Exposure of data covered by that key/permission |
+| Database/session store credential | Read or modify authorized state | Leakage or tampering of recovery cases, tokens, sessions |
+| Workload identity credential | Prove workload identity | Access to secrets or services granted to that identity |
+| Operational tooling credential | Create, grant, or revoke system privileges | Abuse of administrative rights, subverting recovery processes |
 
-Không phải mọi dữ liệu liên quan đến secret đều là secret:
+Not every piece of secret-related data is itself a secret:
 
-- Key ID hoặc secret version ID thường là metadata, nhưng vẫn có thể nhạy cảm về vận hành.
-- KMS key reference không phải vật liệu khóa; quyền gọi KMS mới quyết định workload làm được gì.
-- Public key dùng để xác minh chữ ký không cần giữ bí mật như private key.
-- Provider endpoint, tenant mapping và policy flag có thể không bí mật, nhưng cần bảo vệ tính toàn vẹn.
+- Key IDs or secret version IDs are typically metadata, though they may still be operationally sensitive.
+- A KMS key reference is not key material; permission to call KMS determines what the workload can do.
+- Public keys used to verify signatures do not need to be kept secret like private keys.
+- Provider endpoints, tenant mappings, and policy flags may not be secret, yet their integrity must be protected.
 
-Một endpoint cấu hình sai có thể đưa credential tới máy chủ không được tin cậy. Vì vậy, “không bí mật” không đồng nghĩa “ai cũng được sửa”.
+A misconfigured endpoint can send credentials to an untrusted server. Therefore, “not secret” does not mean “anyone may modify it”.
 
-### 2.1. Secret hạ tầng khác với token của người dùng
+### 2.1. Infrastructure secrets differ from user tokens
 
-Reset token, OTP, recovery code và bearer session token của người dùng là dữ liệu nhạy cảm phát sinh trong luồng nghiệp vụ. Chúng không phải một bộ cấu hình dùng chung để nhét vào deployment secret.
+User reset tokens, OTPs, recovery codes, and bearer session tokens are sensitive data generated within business flows. They are not shared configuration items to be placed into deployment secrets.
 
-Không gom tất cả reset token của người dùng vào một Kubernetes Secret hoặc một file cấu hình runtime. Chúng cần cơ chế vòng đời riêng: phát hành, liên kết với account/action, hết hạn, giới hạn thử, tiêu thụ một lần và thu hồi.
+Do not bundle all user reset tokens into a Kubernetes Secret or a runtime configuration file. They require their own lifecycle: issuance, account/action binding, expiration, attempt limits, single-use consumption, and revocation.
 
-Tương tự, private key của passkey thường thuộc authenticator theo mô hình passkey đang sử dụng; dịch vụ không cần thu thập private key của người dùng để “inject lại” khi mất thiết bị.
+Similarly, passkey private keys normally reside within the authenticator under the passkey model in use; the service does not need to collect users' private keys to “re-inject” them upon device loss.
 
-### 2.2. Metadata cần quản lý
+### 2.2. Metadata to manage
 
-Với mỗi secret hạ tầng, nên có:
+For each infrastructure secret, track:
 
 ```text
 logical purpose
-environment và tenant scope
-owner và on-call
+environment and tenant scope
+owner and on-call
 consumer workload identities
 secret/key version
-cách phân phối
-cách ứng dụng nhận thay đổi
-quyền upstream thực tế
-điều kiện hết hạn/rotation/revocation
-các dữ liệu hoặc token cũ còn phụ thuộc
-cách xác minh sau thay đổi
+delivery mechanism
+how the application receives updates
+actual upstream permissions
+expiration/rotation/revocation conditions
+legacy data or tokens still depending on it
+post-change verification method
 ```
 
-Đây là thông tin phục vụ thiết kế và vận hành, không phải yêu cầu in giá trị secret ra một inventory chung.
+This information serves design and operations; it is not a request to print raw secret values into a shared inventory.
 
-## 3. Chuỗi tin cậy từ secret store tới thao tác recovery
+## 3. Trust chain from secret store to recovery operation
 
-Một chuỗi phân phối điển hình:
+A typical distribution chain:
 
 ```mermaid
 flowchart LR
-    A[Danh tính workload] --> B[Chính sách quyền]
-    B --> C[Secret store hoặc KMS]
-    C --> D[Cơ chế phân phối được phép]
-    D --> E[Process recovery]
-    E --> F[Thao tác đúng mục đích]
-    C --> G[Audit theo version và identity]
-    E --> H[Metadata trạng thái không chứa secret]
+    A[Workload identity] --> B[Permission policy]
+    B --> C[Secret store or KMS]
+    C --> D[Authorized delivery mechanism]
+    D --> E[Recovery process]
+    E --> F[Purpose-scoped operation]
+    C --> G[Audit by version and identity]
+    E --> H[Secret-free state metadata]
 ```
 
-Phải kiểm tra từng chặng:
+Every link must be verified:
 
-1. **Workload là ai?** Danh tính phải gắn với môi trường và dịch vụ cụ thể.
-2. **Được đọc hoặc dùng gì?** Chỉ cấp secret và thao tác cần thiết.
-3. **Được phân phối tới đâu?** Đúng pod/container/process, không tới mọi workload trong namespace.
-4. **Ứng dụng dùng phiên bản nào?** Cần quan sát metadata thực tế đã nạp.
-5. **Ai thu hồi khi có sự cố?** Cần tác động tại nơi chấp nhận credential, không chỉ xóa bản sao cục bộ.
+1. **Who is the workload?** Identity must be tied to a specific environment and service.
+2. **What may it read or use?** Grant only the required secrets and operations.
+3. **Where is it delivered?** Only to the right pod/container/process, not to every workload in a namespace.
+4. **Which version is the application using?** Actually loaded version metadata must be observable.
+5. **Who revokes it during an incident?** Action must take effect where credentials are accepted, not just by deleting local copies.
 
-Không giải quyết bài toán bootstrap bằng cách để một mật khẩu secret store lâu dài ngay cạnh các secret mà nó bảo vệ. Khi nền tảng hỗ trợ, có thể dùng workload identity và credential ngắn hạn, có audience và phạm vi phù hợp.
+Do not solve the bootstrap problem by leaving a long-lived secret-store password sitting right next to the secrets it protects. Where the platform supports it, use workload identity and short-lived credentials with appropriate audiences and scopes.
 
-Kubernetes ServiceAccount là danh tính của workload trong Kubernetes. Token tự động mount có thể được tắt bằng `automountServiceAccountToken: false` khi pod không cần nó; cơ chế identity bên ngoài có thể cần token projection riêng theo thiết kế của nền tảng. [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/)
+A Kubernetes ServiceAccount represents workload identity in Kubernetes. Automatic token mounting can be disabled via `automountServiceAccountToken: false` when a pod does not need it; external identity mechanisms may require separate token projection depending on platform design. [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/)
 
-### 3.1. Đọc secret không phải là quyền duy nhất đáng quan tâm
+### 3.1. Reading a secret is not the only permission that matters
 
-Một người không có quyền đọc trực tiếp Secret vẫn có thể lấy giá trị nếu được tạo pod dùng Secret đó và có thể điều khiển nội dung pod. Vì vậy, quyền tạo/sửa workload, chọn service account, exec vào container và truy cập công cụ debug cũng nằm trong ranh giới bảo vệ.
+Someone without direct permission to read a Secret may still obtain its value if allowed to create a pod referencing that Secret and control the pod's contents. Consequently, permissions to create/modify workloads, choose service accounts, exec into containers, and access debugging tools also fall inside the security boundary.
 
-Tài liệu Kubernetes cũng khuyến nghị giới hạn secret tới đúng container cần dùng và xem xét quyền tạo pod có sử dụng Secret. [Kubernetes — Good practices for Secrets](https://kubernetes.io/docs/concepts/security/secrets-good-practices/)
+Kubernetes documentation likewise recommends scoping secrets to only the containers that need them and scrutinizing permissions to create pods that use Secrets. [Kubernetes — Good practices for Secrets](https://kubernetes.io/docs/concepts/security/secrets-good-practices/)
 
-Sidecar không cần API key gửi SMS thì không nên được mount API key đó. Việc hai container ở cùng pod không phải lý do sao chép mọi secret sang cả hai.
+A sidecar that does not need an SMS API key should not have that API key mounted. Two containers sharing a pod is no reason to copy every secret into both.
 
-### 3.2. Phân quyền theo chức năng recovery
+### 3.2. Scoping permissions by recovery function
 
-Ví dụ một worker gửi notification có thể chỉ cần quyền gửi theo sender/domain được duyệt. Nó không nhất thiết cần khóa HMAC token hoặc quyền sửa authenticator.
+For instance, a notification-sending worker may only need permission to send under an approved sender/domain. It does not necessarily need token HMAC keys or permissions to alter authenticators.
 
-Một dịch vụ xác minh token có thể không cần credential của provider nếu notification được thực hiện bởi thành phần khác. Một thành phần vận hành rotation có thể được tạo phiên bản mới nhưng không cần quyền truy cập dữ liệu người dùng.
+A token-verification service may not need provider credentials if notifications are handled by another component. A rotation component may be allowed to create new versions without needing access to user data.
 
-Tách quyền làm giảm phạm vi tác động, nhưng phải bám vào kiến trúc thực tế. Không chia nhỏ hình thức rồi vẫn cấp cùng một quyền quản trị toàn bộ secret store cho mọi workload.
+Separating permissions reduces blast radius, but must mirror the real architecture. Do not create nominal splits while still granting the same full secret-store admin role to every workload.
 
-## 4. Chọn cách injection và hiểu giới hạn
+## 4. Choosing an injection method and understanding its limits
 
-| Cách cung cấp | Điểm phù hợp | Điều phải xử lý |
+| Delivery method | Good fit when | Things that must be handled |
 |---|---|---|
-| Environment variable | Runtime có tích hợp env rõ ràng, quy trình restart được quản lý | Rò qua dump/debug; process đang chạy không tự nhận env mới |
-| File/volume được mount | Phân phối vật liệu dưới dạng file với quyền đọc cụ thể | Quyền filesystem, cập nhật file, việc process thực sự reload |
-| SDK đọc secret store | Cần version, lease hoặc kiểm soát truy cập trực tiếp | Identity, timeout, cache, quyền và bootstrap |
-| CSI/agent phân phối file | Tích hợp secret store với runtime qua thành phần nền tảng | Quyền của agent/driver, đồng bộ, bản sao phát sinh và reload |
-| Gọi KMS/HSM cho thao tác mật mã | Muốn giới hạn việc xuất vật liệu khóa | Quyền thao tác, latency, quota, khả dụng và audit |
+| Environment variable | Runtime has clear env integration, managed restart process | Leakage via dumps/debugging; running processes do not pick up new env values automatically |
+| Mounted file/volume | Distributing material as files with explicit read permissions | Filesystem permissions, file updates, whether the process actually reloads |
+| SDK reading secret store | Need versioning, leases, or direct access control | Identity, timeouts, caching, permissions, and bootstrap |
+| CSI/agent file delivery | Integrating secret store with runtime via platform components | Agent/driver privileges, synchronization, generated copies, and reloads |
+| Calling KMS/HSM for crypto | Wanting to restrict export of key material | Operation permissions, latency, quotas, availability, and audit |
 
-Không có lựa chọn tự động loại bỏ mọi nguy cơ. Khi process đã có quyền đọc một secret để dùng, lỗi thực thi mã trong process có thể sử dụng quyền đó hoặc lấy vật liệu có thể xuất được.
+No option automatically eliminates all risk. Once a process has permission to read a secret for use, code execution vulnerabilities in that process can abuse that permission or extract exportable material.
 
-### 4.1. Environment variable
+### 4.1. Environment variables
 
-Env var là một phương tiện phân phối, không phải kho bảo mật độc lập. Cần kiểm soát công cụ thu thập environment, crash report, shell debug, agent giám sát và quyền quan sát process.
+Environment variables are a delivery vehicle, not an isolated vault. You must control environment-dumping tools, crash reports, debug shells, monitoring agents, and process inspection privileges.
 
-Không truyền secret qua tham số command-line chỉ để né env var. Command-line có thể xuất hiện trong lịch sử lệnh, thông tin process hoặc bản ghi vận hành.
+Do not pass secrets via command-line arguments merely to avoid environment variables. Command lines can appear in shell history, process listings, or operational logs.
 
-Với secret từ Kubernetes đưa vào env, cập nhật Secret không làm giá trị env của container đang chạy tự đổi; cần tạo lại container theo quy trình. [Kubernetes — Distribute Credentials Securely Using Secrets](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/)
+For secrets injected from Kubernetes into env vars, updating the Secret does not automatically update env values in a running container; containers must be recreated per workflow. [Kubernetes — Distribute Credentials Securely Using Secrets](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/)
 
-### 4.2. File mount
+### 4.2. File mounts
 
-File mount cho phép giới hạn vị trí và quyền đọc, đồng thời tách secret khỏi image. Tuy nhiên, file có thể bị process hoặc công cụ debug đọc nếu có quyền tương ứng.
+File mounts allow restricting paths and read permissions while keeping secrets out of images. However, files can still be read by processes or debugging tools with sufficient privileges.
 
-Kubernetes cập nhật nội dung Secret volume theo cơ chế eventually consistent. Mount bằng `subPath` không nhận cập nhật Secret tự động. Điều này chưa nói ứng dụng đã nạp lại giá trị vào bộ nhớ. [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/)
+Kubernetes updates mounted Secret volume contents using eventual consistency. Volume mounts using `subPath` do not receive automatic Secret updates. Furthermore, an updated file does not mean the application has reloaded the value into memory. [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/)
 
-Khi chọn reload, cần xác định file nào tạo thành một bundle nhất quán và cách ứng dụng thay cả snapshot. Không đọc active key ID từ phiên bản mới rồi lấy key bytes còn thuộc phiên bản cũ.
+When choosing reload, define which files form a consistent bundle and how the application swaps the entire snapshot. Never read an active key ID from a new version while reading key bytes still belonging to the old version.
 
-### 4.3. Dùng khóa qua KMS thay vì đưa key bytes vào process
+### 4.3. Using keys via KMS instead of placing key bytes in the process
 
-Một số hệ thống cho phép workload thực hiện MAC hoặc chữ ký thông qua dịch vụ quản lý khóa. Ví dụ AWS KMS cung cấp `GenerateMac` và `VerifyMac` cho HMAC key; key material được sử dụng trong KMS và application gọi API tương ứng. [AWS KMS — HMAC keys](https://docs.aws.amazon.com/kms/latest/developerguide/hmac.html)
+Some platforms allow workloads to compute MACs or signatures via a key management service. For example, AWS KMS provides `GenerateMac` and `VerifyMac` for HMAC keys; key material stays inside KMS while the application calls the API. [AWS KMS — HMAC keys](https://docs.aws.amazon.com/kms/latest/developerguide/hmac.html)
 
-Điều này giảm nhu cầu phân phối raw key, nhưng quyền gọi API vẫn là quyền có giá trị. Một process bị chiếm quyền có thể lạm dụng thao tác được cho phép trong phạm vi còn hiệu lực.
+This reduces the need to distribute raw keys, though API invocation permissions remain high-value privileges. A compromised process can still abuse permitted operations while its access remains valid.
 
-Nếu verifier có raw HMAC key thì về mặt mật mã nó cũng có khả năng tạo MAC. Một nhãn “verify-only” trong code không thay đổi tính chất của khóa đối xứng. Muốn phân tách khả năng, cần cơ chế phân quyền dịch vụ hoặc mô hình chữ ký phù hợp.
+If a verifier holds a raw HMAC key, cryptographically it also has the ability to generate MACs. A “verify-only” label in code does not alter the symmetric nature of the key. Separating capabilities requires service-level access controls or an appropriate asymmetric signature model.
 
-### 4.4. Base64 không phải mã hóa bảo mật
+### 4.4. Base64 is not security encryption
 
-Kubernetes Secret dùng base64 trong trường `data`; encoding này không bảo vệ nội dung trước người đã đọc được dữ liệu. Cần cấu hình bảo vệ dữ liệu lưu trữ, quyền API và đường phân phối theo threat model. [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/)
+Kubernetes Secrets use base64 in the `data` field; this encoding does not protect contents from anyone who can read the Secret. Configure encryption at rest, API access control, and delivery paths according to your threat model. [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/)
 
-Không commit một giá trị base64 của API key vào Git rồi coi là đã che secret. Tương tự, đổi tên field từ `password` sang `opaque-value` không làm nó bớt nhạy cảm.
+Do not commit a base64-encoded API key to Git and treat it as masked. Likewise, renaming a field from `password` to `opaque-value` makes it no less sensitive.
 
-## 5. Ví dụ: Kubernetes mount file và Spring Boot config tree
+## 5. Example: Kubernetes file mount and Spring Boot config tree
 
-Ví dụ này dùng **Kubernetes Secret đã được cấp sẵn** trong đúng namespace, rồi mount các key cần thiết vào một container. Manifest không chứa secret value và không tự tạo credential.
+This example uses a **pre-provisioned Kubernetes Secret** in the proper namespace and mounts the required keys into a container. The manifest contains no secret values and does not create credentials itself.
 
-Giả sử một bundle được quản lý có tên `recovery-runtime-v18`, chứa các key:
+Suppose a managed bundle named `recovery-runtime-v18` contains these keys:
 
 ```text
 provider-api-key
@@ -159,9 +159,9 @@ active-token-key-id
 token-hmac-key-base64
 ```
 
-Trong đó `active-token-key-id` là metadata được quản lý cùng bundle; hai key còn lại chứa vật liệu nhạy cảm. Bundle này là mẫu đơn giản với một HMAC key đang active, chưa phải keyring nhiều phiên bản phục vụ rotation.
+Here `active-token-key-id` is metadata managed alongside the bundle; the remaining two keys hold sensitive material. This bundle is a simple single-active-HMAC-key pattern, not yet a multi-version keyring for rotation.
 
-### 5.1. Trích phần pod spec
+### 5.1. Pod spec excerpt
 
 ```yaml
 spec:
@@ -212,17 +212,17 @@ spec:
           emptyDir: {}
 ```
 
-Đây là phần minh họa để ghép vào Deployment, chưa bao gồm selector, image thật, resources, probe hoặc toàn bộ policy của môi trường. UID, GID và thư mục ghi phải phù hợp image. `0440` là mode trong ví dụ YAML; hãy kiểm tra quyền đọc thực tế bằng đúng user chạy ứng dụng.
+This is an illustrative excerpt to integrate into a Deployment; it omits selectors, real images, resources, probes, and full environment policies. UID, GID, and writable directories must match the container image. `0440` is an example YAML mode; verify actual read permissions using the exact user running the application.
 
-Các đường dẫn trên thuộc filesystem Linux của container, không phải đường dẫn trên máy phát triển.
+The paths above belong to the container's Linux filesystem, not a developer workstation.
 
-Mẫu native Secret volume này không cần process gọi Kubernetes API để đọc Secret, nên tắt auto-mount token mặc định. Nếu dùng SDK, CSI hoặc identity federation cần token riêng, phải cấu hình đường identity đó theo nền tảng; không tắt một credential bắt buộc rồi thay bằng tài khoản quản trị chung.
+This native Secret volume pattern does not require the process to call the Kubernetes API to read Secrets, so default token auto-mounting is disabled. If using an SDK, CSI driver, or identity federation that requires a separate token, configure that identity path per platform requirements; never disable a mandatory credential and replace it with a shared administrative account.
 
-Danh sách `items` giới hạn các key được đưa vào volume này. Secret không được mount sang container khác chỉ vì chúng cùng pod. Việc mount readonly hạn chế ghi qua mount; nó không ngăn một process có quyền đọc sao chép giá trị ra ngoài.
+The `items` list limits which keys enter this volume. Secrets are not mounted into other containers merely because they share a pod. Mounting read-only prevents writes through the mount; it does not prevent a process with read access from copying values out.
 
-### 5.2. Import vào Spring Environment
+### 5.2. Importing into the Spring Environment
 
-Trong cấu hình ứng dụng có thể dùng:
+Application configuration can use:
 
 ```yaml
 spring:
@@ -243,38 +243,38 @@ management:
       show-values: never
 ```
 
-Spring Boot hỗ trợ `configtree:`: tên file tạo thành property name và nội dung file là value. File có dấu chấm trong tên cũng ánh xạ thành property tương ứng. [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
+Spring Boot supports `configtree:`, where filenames form property names and file contents provide values. Filenames containing dots also map to the corresponding properties. [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 
-Trong ví dụ:
+In this example:
 
-| File trong mount | Property |
+| Mounted file | Property |
 |---|---|
 | `recovery.secrets.provider-api-key` | `recovery.secrets.provider-api-key` |
 | `recovery.secrets.active-token-key-id` | `recovery.secrets.active-token-key-id` |
 | `recovery.secrets.token-hmac-key-base64` | `recovery.secrets.token-hmac-key-base64` |
 
-Không dùng `optional:` cho import bắt buộc trong profile production của ví dụ. Tuy nhiên, import directory thành công chưa chứng minh đủ mọi property: vẫn cần validation các field cần thiết.
+Do not use `optional:` for mandatory imports in the example production profile. However, a successful directory import does not prove every property is present: validation of required fields is still necessary.
 
-Cần quản lý mọi nguồn cấu hình có thể override giá trị, bao gồm env, tham số khởi động và file cấu hình khác. Không chấp nhận tình trạng mount version mới nhưng một biến env cũ vẫn thắng theo thứ tự nguồn cấu hình.
+Control every configuration source that could override values, including environment variables, startup arguments, and other configuration files. Never accept a situation where a new version is mounted yet an old env var silently wins via configuration precedence.
 
-### 5.3. Vì sao không khai báo giá trị mặc định?
+### 5.3. Why should default values not be declared?
 
-Tránh cấu hình kiểu:
+Avoid configurations like:
 
 ```yaml
-# Mẫu sai cho khóa mật mã bắt buộc ở production:
+# Anti-pattern for a mandatory production cryptographic key:
 recovery:
   secrets:
     token-hmac-key-base64: "development-default"
 ```
 
-Khi injection lỗi, fallback có thể làm nhiều instance dùng chung một khóa dự đoán được hoặc khóa của môi trường thử nghiệm. Khởi động thành công với sai credential có thể nguy hiểm hơn khởi động thất bại rõ ràng.
+When injection fails, a fallback can cause multiple instances to share a predictable key or a test-environment key. Booting successfully with the wrong credential can be far more dangerous than failing startup cleanly.
 
-Profile local có thể dùng vật liệu thử nghiệm được sinh riêng và provider giả lập. Không cho phép profile production tự chuyển về cấu hình local khi secret store không truy cập được.
+Local profiles may use separately generated test material and mock providers. Never allow the production profile to automatically fall back to local configuration when the secret store is unreachable.
 
-## 6. Binding và validation không làm lộ giá trị
+## 6. Binding and validation without leaking values
 
-Mẫu Java sau minh họa binding bằng `@ConfigurationProperties`, kiểm tra ba field và tránh `toString()` mặc định in toàn bộ record. Nó là code ví dụ, không phải implementation đã có trong module.
+The following Java sample illustrates binding with `@ConfigurationProperties`, validating three fields, and overriding default `toString()` to avoid printing the full record. It is illustrative code, not an existing module implementation.
 
 ```java
 import java.util.Arrays;
@@ -339,7 +339,7 @@ public record RecoverySecretProperties(
 }
 ```
 
-Đăng ký type cấu hình, ví dụ:
+Register the configuration type, for example:
 
 ```java
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -351,130 +351,130 @@ public class RecoverySecretConfiguration {
 }
 ```
 
-Constructor binding và các cách đăng ký `@ConfigurationProperties` được mô tả trong tài liệu cấu hình Spring Boot. [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
+Constructor binding and ways to register `@ConfigurationProperties` are documented in Spring Boot configuration guides. [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 
-### 6.1. Những gì kiểm tra trên chứng minh được
+### 6.1. What the validation above proves
 
-Trong ví dụ, policy cục bộ yêu cầu khóa dùng cho HMAC-SHA-256 có tối thiểu 32 byte sau khi decode. Đây là yêu cầu của mẫu ứng dụng, không phải một giá trị mặc định do Spring Boot áp đặt.
+In this example, local policy requires an HMAC-SHA-256 key to be at least 32 bytes after decoding. This is an application-pattern requirement, not a default imposed by Spring Boot.
 
-Độ dài không chứng minh entropy. Một chuỗi 32 byte lặp lại vẫn là khóa yếu. Vật liệu phải được tạo bằng cơ chế sinh khóa phù hợp hoặc bởi dịch vụ quản lý khóa, không từ tên service, ngày triển khai hay password người vận hành.
+Length does not prove entropy. A repeated 32-byte string is still a weak key. Key material must be generated by an appropriate key generator or key management service, never from service names, deployment dates, or operator passwords.
 
-Key ID hợp lệ về cú pháp cũng chưa chứng minh key đó được phép dùng. Khi nạp keyring thực tế, còn cần kiểm tra ID thuộc phiên bản/bundle được duyệt, đúng môi trường và đúng mục đích.
+A syntactically valid Key ID also does not prove the key is permitted for use. When loading an actual keyring, you still need to check that the ID belongs to an approved version/bundle, matches the environment, and matches the intended purpose.
 
-### 6.2. Những gì mẫu không bảo vệ hoàn toàn
+### 6.2. What the sample does not fully protect against
 
-Override `toString()` chỉ bảo vệ đường gọi đó. Serializer, reflection, debugger hoặc một log statement truy cập trực tiếp accessor vẫn có thể làm lộ secret. Không trả object cấu hình này từ controller và không đưa nó vào trường dữ liệu audit.
+Overriding `toString()` only protects that call path. Serializers, reflection, debuggers, or a log statement calling an accessor directly can still expose secrets. Never return this configuration object from a controller and never place it into audit payload fields.
 
-Mẫu dùng `String` vì phù hợp binding, nên giá trị có thể tồn tại trong heap và các bản sao nội bộ. `Arrays.fill()` chỉ dọn mảng tạm mà code đang giữ; không xóa được mọi bản sao hoặc bảo đảm JVM không còn vật liệu.
+The sample uses `String` for binding compatibility, so values may persist on the heap and in internal copies. `Arrays.fill()` only clears the temporary array held by that code; it does not erase every copy or guarantee the JVM holds no residual material.
 
-Cần bảo vệ heap dump, core dump, công cụ attach/debug và quyền truy cập máy chạy. Tránh log toàn bộ exception hoặc rejected property value trong lỗi binding; thông báo lỗi phải đủ xác định loại lỗi mà không chứa giá trị bị từ chối.
+Protect heap dumps, core dumps, attach/debug tooling, and host access permissions. Avoid logging full exceptions or rejected property values in binding errors; error messages must identify the failure class without including the rejected value.
 
-### 6.3. Định dạng và newline phải có hợp đồng
+### 6.3. Format and newlines must have a contract
 
-Secret dạng text và key bytes không có cùng quy tắc xử lý. Không tự `trim()` mọi secret để làm lỗi biến mất: một số credential có thể có byte mang ý nghĩa.
+Text secrets and raw key bytes do not follow the same handling rules. Do not blindly `trim()` every secret to make errors disappear: some credentials may contain significant whitespace or bytes.
 
-Định nghĩa rõ file chứa UTF-8 text, Base64 chuẩn, PEM hay binary. Provisioner và consumer phải thống nhất. Với mẫu Base64 trên, dữ liệu không hợp lệ, bao gồm whitespace không được decoder chấp nhận, sẽ làm validation thất bại.
+Define explicitly whether files contain UTF-8 text, standard Base64, PEM, or binary. Provisioner and consumer must agree. With the Base64 example above, invalid data, including whitespace rejected by the decoder, will fail validation.
 
-Không in “giá trị đang đọc” để debug encoding. Có thể báo property nào không hợp lệ và version nào đang được yêu cầu trong kênh có quyền truy cập.
+Never print the “currently read value” to debug encoding issues. Report which property was invalid and which version was requested over an access-controlled channel.
 
-## 7. Khởi động, readiness và reload
+## 7. Startup, readiness, and reload
 
-### 7.1. Kiểm tra theo nhiều lớp
+### 7.1. Layered checks
 
-| Lớp kiểm tra | Điều cần biết | Điều không được suy ra |
+| Check layer | What you learn | What must not be inferred |
 |---|---|---|
-| Phân phối | File hoặc reference đúng tồn tại | Không đồng nghĩa secret có giá trị đúng |
-| Cú pháp | Định dạng, độ dài, cấu trúc bundle hợp lệ | Không chứng minh upstream chấp nhận |
-| Quyền | Workload dùng được thao tác cần thiết | Không đồng nghĩa quyền đã tối thiểu |
-| Tương thích | Issuer/verifier đọc cùng version contract | Không chứng minh mọi replica đã hội tụ |
-| Nghiệp vụ | Recovery thử nghiệm đi hết luồng được phép | Không chứng minh mọi tình huống sự cố đều được bao phủ |
+| Delivery | File or expected reference exists | Does not mean the secret holds the right value |
+| Syntax | Format, length, bundle structure are valid | Does not prove upstream accepts it |
+| Authorization | Workload can execute required operations | Does not mean permissions are minimal |
+| Compatibility | Issuer/verifier read the same version contract | Does not prove all replicas have converged |
+| Business | Test recovery completes an allowed flow | Does not prove all incident scenarios are covered |
 
-Kiểm tra upstream phải dùng thao tác an toàn và có giới hạn. Không gửi SMS thật tới người dùng hoặc tạo một recovery case production chỉ để mỗi pod kiểm tra liveness.
+Upstream checks must use safe, bounded operations. Do not send real SMS messages to users or open production recovery cases just so each pod can check liveness.
 
-Nếu provider không có API kiểm tra credential an toàn, cần thiết kế smoke test bằng tài khoản/kênh thử nghiệm được duyệt. Đừng diễn giải “TCP kết nối được” thành “credential có quyền gửi đúng sender”.
+If a provider lacks a safe credential-check API, design smoke tests using approved test accounts and channels. Do not interpret “TCP connects” as “credential is authorized to send from the proper sender”.
 
-### 7.2. Readiness khác với liveness
+### 7.2. Readiness differs from liveness
 
-Secret bắt buộc bị thiếu hoặc keyring không hợp lệ thì instance không được nhận công việc phụ thuộc secret đó. Có thể chặn startup hoặc đánh dấu capability chưa sẵn sàng theo kiến trúc.
+If a mandatory secret is missing or the keyring is invalid, the instance must not accept work depending on that secret. You can fail startup or mark that capability unready according to architecture.
 
-Liveness không nên phụ thuộc vào việc gửi thành công một email tới provider. Một upstream lỗi có thể làm tất cả pod restart liên tục mà không sửa được nguyên nhân.
+Liveness should not depend on successfully sending an email to a provider. An upstream outage could cause all pods to crash-loop without fixing the root cause.
 
-Một ứng dụng có nhiều capability có thể tách readiness hoặc routing cho issuer, verifier và notification worker. Dù chọn cách nào, không fallback sang token không được bảo vệ hoặc phương thức xác minh yếu hơn để giữ trạng thái “healthy”.
+An application with multiple capabilities may separate readiness or routing for issuers, verifiers, and notification workers. Whichever approach is chosen, never fall back to unprotected tokens or weaker verification methods to appear “healthy”.
 
-### 7.3. File đổi chưa chắc object đổi
+### 7.3. File changes do not guarantee object changes
 
-Mẫu `@ConfigurationProperties` trên được bind lúc tạo bean. Việc Kubernetes cập nhật file không tự thiết lập một giao thức reload keyring hoặc tạo lại provider client.
+The `@ConfigurationProperties` sample above is bound at bean creation time. Kubernetes updating a file does not automatically establish a protocol to reload a keyring or recreate a provider client.
 
-Có hai hướng phải chọn rõ:
+Choose explicitly between two approaches:
 
-- **Nạp lúc startup:** tạo phiên bản Secret mới, rollout instance mới và xác minh version từng instance.
-- **Reload có chủ đích:** loader theo dõi/đọc lại, validate toàn bộ snapshot, rồi thay snapshot atomically và xử lý client/connection liên quan.
+- **Startup loading:** create a new Secret version, roll out new instances, and verify each instance's version.
+- **Intentional reload:** a loader watches/re-reads, validates the full snapshot, swaps the snapshot atomically, and handles related clients/connections.
 
-Không giả định một annotation hoặc một file watcher bất kỳ sẽ làm mọi object trong ứng dụng đổi đồng thời.
+Do not assume an arbitrary annotation or file watcher will update every object in the application simultaneously.
 
-### 7.4. Snapshot nhất quán
+### 7.4. Consistent snapshots
 
-Một bundle có thể gồm active key ID, tập key được phép kiểm tra và metadata policy. Loader cần:
+A bundle may contain an active key ID, a set of allowed verification keys, and policy metadata. The loader should:
 
 ```text
-đọc một bundle/version xác định
-    -> kiểm tra cấu trúc và nguồn
-    -> xác nhận active key có trong tập được phép
-    -> kiểm tra thuật toán/mục đích/môi trường
-    -> tạo snapshot bất biến
-    -> thay snapshot đang dùng bằng một thao tác
+read a specific bundle/version
+    -> validate structure and source
+    -> confirm active key is in the allowed set
+    -> check algorithm/purpose/environment
+    -> construct an immutable snapshot
+    -> swap the active snapshot in a single operation
 ```
 
-Request đang xử lý nên dùng một snapshot nhất quán cho thao tác của nó. Không đọc active key ID trước reload rồi đọc map key sau reload.
+An in-flight request should use one consistent snapshot for its operation. Never read an active key ID before a reload and then read the key map after the reload.
 
-Khi reload thất bại, không thay snapshot tốt bằng snapshot rỗng. Tuy nhiên, tiếp tục dùng snapshot cũ chỉ hợp lệ nếu policy vẫn cho phép: key đã bị thu hồi do compromise không được tiếp tục dùng chỉ vì đó là “last known good”.
+When reload fails, do not replace a good snapshot with an empty one. However, continuing with the old snapshot is valid only if policy still permits it: a key revoked due to compromise must not remain in use merely because it is “last known good”.
 
-### 7.5. Quan sát phiên bản mà không quan sát giá trị
+### 7.5. Observing versions without observing values
 
-Có thể ghi nhận bundle version, key ID không bí mật, thời điểm nạp và trạng thái validation trong telemetry có phạm vi phù hợp. Không cần log raw secret hoặc một phần đầu/cuối của secret.
+You can record bundle version, non-secret key ID, load timestamp, and validation status in appropriately scoped telemetry. There is no need to log raw secrets or leading/trailing characters of a secret.
 
-Tránh dùng checksum công khai của password/secret entropy thấp làm “fingerprint” vì có thể hỗ trợ dò offline. Với secret được quản lý, version ID từ nguồn cấp thường là lựa chọn quan sát phù hợp hơn.
+Avoid using a public checksum of a low-entropy password or secret as a “fingerprint” because it can assist offline guessing. For managed secrets, a provider-issued version ID is usually a cleaner observability choice.
 
-Metadata cũng cần phân quyền; không buộc đưa toàn bộ tên khóa và cấu trúc môi trường ra health endpoint công khai.
+Metadata also requires access control; do not expose full key names and environment layout on public health endpoints.
 
-## 8. Rotation phải theo loại secret
+## 8. Rotation must match the secret type
 
-Rotation là thay vật liệu hoặc quyền đang sử dụng bằng phiên bản mới theo một quy trình tương thích. Revocation là làm cho credential/quyền cũ không còn được nơi sử dụng chấp nhận. Hai việc có thể liên quan nhưng không thay thế nhau.
+Rotation is replacing active key material or credentials with a new version through a compatible procedure. Revocation is ensuring the old credential/authority is no longer accepted where it is used. The two are related but not interchangeable.
 
-OWASP mô tả vòng đời secret gồm tạo, rotation, revocation và expiration; cơ chế ngắn hạn hoặc rotation tự động cần gắn với quyền tối thiểu và khả năng thu hồi. [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html)
+OWASP describes a secret lifecycle comprising creation, rotation, revocation, and expiration; short-lived mechanisms or automated rotation should be paired with least privilege and revocability. [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html)
 
-| Loại | Thay đổi thường phải phối hợp | Bằng chứng hoàn tất |
+| Type | Changes typically coordinated | Completion evidence |
 |---|---|---|
-| Provider API credential | Client/connection dùng credential mới, quyền sender đúng | Credential mới hoạt động, credential cũ bị thu hồi tại provider |
-| Webhook shared secret | Sender và receiver cùng giai đoạn chuyển tiếp | Callback hợp lệ được xác minh, credential bị loại bỏ không còn được chấp nhận |
-| HMAC key | Issuer, verifier, token chưa hết hạn và metadata key ID | Mọi nơi đọc được format mới, mốc ngừng dùng key cũ được chứng minh |
-| Private signing key | Signer dùng key mới, verifier có public key phù hợp | Assertion mới hợp lệ, key bị thu hồi không còn được tin theo policy |
-| Encryption key | Dữ liệu cũ còn phải giải mã hoặc rewrap/re-encrypt | Dữ liệu cần giữ vẫn đọc được bằng đường được phép |
-| Database credential | Pool, connection đang mở, quyền và lease | Kết nối mới dùng đúng identity; quyền cũ bị xử lý theo backend |
-| Workload credential | Token audience, lease và quyền của identity | Refresh đúng, token/quyền bị thu hồi không còn dùng được |
+| Provider API credential | Clients/connections use new credential, correct sender permissions | New credential works, old credential revoked at provider |
+| Webhook shared secret | Both sender and receiver support transition window | Valid callbacks verified, retired credential no longer accepted |
+| HMAC key | Issuer, verifier, unexpired tokens, and key ID metadata | All consumers read new format, retirement boundary of old key proven |
+| Private signing key | Signer uses new key, verifier holds matching public key | New assertions valid, revoked key no longer trusted per policy |
+| Encryption key | Legacy data still needing decryption or rewrap/re-encryption | Retained data remains readable through authorized paths |
+| Database credential | Pools, open connections, permissions, and leases | New connections use proper identity; old permissions handled at backend |
+| Workload credential | Token audience, leases, and identity privileges | Refreshes work cleanly, revoked tokens/privileges no longer usable |
 
-Không áp dụng một thao tác “đổi file rồi restart” cho mọi loại. Một connection pool có thể giữ kết nối đã được xác thực; một verifier có thể giữ keyring trong cache; một token đang chờ có thể vẫn cần key cũ.
+Do not apply one “swap file and restart” recipe to every type. A connection pool may retain already-authenticated connections; a verifier may cache a keyring; an in-flight token may still require the old key.
 
-### 8.1. Rotation bình thường và xử lý compromise
+### 8.1. Planned rotation vs. compromise response
 
-Trong rotation bình thường, có thể thiết kế cửa sổ chuyển tiếp để giảm gián đoạn. Khi có bằng chứng key bị lộ, chấp nhận key cũ trong cửa sổ đó có thể tiếp tục cho phép giả mạo.
+During planned rotation, you can design an overlap window to minimize disruption. When there is evidence of key compromise, accepting the old key during that window may continue enabling forgery.
 
-Quyết định emergency cần nêu:
+Emergency decisions must specify:
 
-- Key hoặc credential nào bị nghi ngờ và mức chắc chắn.
-- Khả năng kẻ tấn công có thể sử dụng.
-- Nơi cần thu hồi quyền hoặc dừng chấp nhận.
-- Token/case/người dùng nào có thể bị ảnh hưởng.
-- Đường recovery an toàn còn lại.
-- Điều kiện khôi phục chức năng và cách xác minh.
+- Which key or credential is suspected and the confidence level.
+- Capabilities an attacker could exercise.
+- Where permissions must be revoked or acceptance halted.
+- Which tokens, cases, or users may be affected.
+- Which safe recovery paths remain available.
+- Conditions and verification steps to restore functionality.
 
-Không giữ một khóa đã compromise chỉ để mọi link cũ vẫn mở được. Ngược lại, cũng không xóa mọi khóa không liên quan khi chưa hiểu phạm vi.
+Do not retain a compromised key just so all old links still open. Conversely, do not wipe unrelated keys before understanding the scope.
 
-## 9. Rotation key của recovery token
+## 9. Rotating recovery token keys
 
-### 9.1. Tách key hạ tầng khỏi token dùng một lần
+### 9.1. Separating infrastructure keys from single-use tokens
 
-Giả sử dịch vụ tạo một token ngẫu nhiên đủ entropy và lưu token record kèm digest HMAC. Mỗi record có metadata do server kiểm soát, ví dụ:
+Suppose the service generates a random token with sufficient entropy and stores a token record with an HMAC digest. Each record holds server-controlled metadata, for example:
 
 ```text
 recordId
@@ -490,52 +490,52 @@ consumedAt
 revokedAt
 ```
 
-Schema này là mô hình minh họa. HMAC có thể liên kết token và ngữ cảnh bằng một định dạng mã hóa không nhập nhằng, có phân biệt mục đích/môi trường.
+This schema is an illustrative model. An HMAC can bind the token and context using an unambiguous encoding that distinguishes purpose and environment.
 
-Khóa HMAC không thay thế randomness của token. Nó cũng không tự tạo tính dùng một lần: server vẫn phải kiểm tra trạng thái record và tiêu thụ bằng thao tác atomic phù hợp.
+An HMAC key does not replace token randomness. Nor does it inherently enforce single-use: the server must still check record state and consume it via an appropriate atomic operation.
 
-Nếu dùng token tự chứa có chữ ký/MAC, các yêu cầu giới hạn action, expiration, liên kết case và ngăn replay vẫn cần thiết kế tương ứng.
+If self-contained signed/MAC tokens are used, requirements for action scoping, expiration, case binding, and replay prevention must still be designed accordingly.
 
-### 9.2. Key ID là bộ chọn có giới hạn
+### 9.2. Key ID is a bounded selector
 
-Khi verify token cũ, phải chọn đúng key đã dùng lúc phát hành, thay vì luôn dùng active key mới nhất.
+When verifying an old token, select the exact key used at issuance rather than always using the newest active key.
 
-Key ID có thể lấy từ record server đã xác thực nguồn. Nếu nằm trong token do client gửi, nó là dữ liệu không đáng tin cho tới khi được kiểm tra. Chỉ cho phép ánh xạ qua một allowlist/keyring được quản lý.
+The key ID can come from a server record whose source is authenticated. If it resides inside a client-submitted token, it is untrusted input until validated. Allow mapping only through a managed allowlist/keyring.
 
-Không nối trực tiếp `kid` do client gửi vào:
+Never interpolate client-supplied `kid` directly into:
 
 ```text
-đường dẫn filesystem
-tên environment variable
-secret-store path
-URL truy vấn key
-KMS key reference không bị giới hạn
+filesystem paths
+environment variable names
+secret-store paths
+key-lookup URLs
+unbounded KMS key references
 ```
 
-Nếu không tìm được key ID hợp lệ, từ chối theo contract. Không thử mọi secret trong toàn tổ chức và không fallback về khóa mặc định.
+If no valid key ID is found, reject per contract. Never brute-force every secret across the organization and never fall back to a default key.
 
-### 9.3. Rollout theo thứ tự đọc trước, ghi sau
+### 9.3. Rollout order: read first, write second
 
-Mẫu có hai key logic `rk-a` và `rk-b`:
+Pattern with two logical keys `rk-a` and `rk-b`:
 
-| Giai đoạn | Key phát hành token mới | Key được phép kiểm tra token chưa hết hạn | Điều kiện chuyển tiếp |
+| Phase | Key issuing new tokens | Keys allowed to verify unexpired tokens | Transition condition |
 |---|---|---|---|
-| R0 | A | A | Trạng thái trước thay đổi |
-| R1 | A | A, B | Mọi verifier cần thiết đã hỗ trợ B |
-| R2 | B | A, B | Issuer được chuyển có kiểm soát; theo dõi mọi instance |
-| R3 | B | B | Không còn token A cần được chấp nhận theo policy |
+| R0 | A | A | Pre-change state |
+| R1 | A | A, B | All required verifiers support B |
+| R2 | B | A, B | Issuers switched under control; all instances monitored |
+| R3 | B | B | No A tokens remain eligible under policy |
 
-Bảng mô tả policy của ứng dụng. Với raw HMAC key, tập “được phép kiểm tra” không làm process mất khả năng mật mã tạo MAC bằng key đó; đây là lý do phải cân nhắc phạm vi key material và quyền thao tác.
+The table describes application policy. With raw HMAC keys, the “allowed to verify” set does not cryptographically strip a process's ability to compute MACs with that key; this is why key material scope and operational privileges must be weighed carefully.
 
-Trong R1, đưa B tới các verifier được phép trước khi issuer tạo token B. Nếu issuer chuyển trước, một request có thể được cấp token hợp lệ ở node mới nhưng bị node cũ từ chối.
+In R1, roll out B to authorized verifiers before issuers begin minting B tokens. If issuers switch first, a request could receive a valid token from a new node only to be rejected by an older node.
 
-Trong R2, cần xác nhận tất cả issuer đã ngừng tạo token A, kể cả worker nền, job trì hoãn, vùng dự phòng và phiên bản cũ còn phục vụ. Không lấy thời gian bắt đầu rollout làm thời gian cuối phát hành A nếu các issuer cũ vẫn có thể chạy.
+In R2, confirm all issuers have stopped creating A tokens, including background workers, delayed jobs, standby regions, and older serving versions. Do not treat rollout start time as the last A issuance time if old issuers may still be running.
 
-### 9.4. Khi nào được bỏ A khỏi đường verify?
+### 9.4. When can A be retired from verification?
 
-Nếu không có compromise và policy muốn giữ token cũ tới hết hạn, mốc loại bỏ phải dựa vào lần phát hành A cuối cùng có thể xảy ra, thời hạn token tối đa và quy tắc thời gian đang được verifier chấp nhận.
+If there is no compromise and policy allows existing tokens to live until expiration, the retirement cutoff must account for the latest possible issuance under A, maximum accepted token lifetime, and clock rules enforced by verifiers.
 
-Mô hình suy luận:
+Reasoning model:
 
 ```text
 earliest retirement
@@ -544,159 +544,159 @@ earliest retirement
        + applicable allowed clock skew
 ```
 
-Đây không phải công thức thời gian cố định cho mọi hệ thống. Còn phải kiểm tra token bị gia hạn, issuer ngoại lệ, queue và dữ liệu chứng minh lần phát hành cuối.
+This is not a fixed formula for every system. You must also check extended tokens, outlier issuers, queues, and data proving the final issuance time.
 
-Ví dụ, nếu token sống tối đa 10 phút và hệ thống chấp nhận lệch giờ 30 giây, chỉ được dùng các giá trị đó khi verifier thực sự áp dụng cùng giới hạn. Một worker tạo token A sau rollout làm mốc cuối thay đổi.
+For example, if tokens live at most 10 minutes and the system allows 30 seconds of clock skew, use those values only if verifiers actually enforce the same limits. A worker minting an A token after rollout shifts the final timestamp.
 
-Queue chậm không phải lý do tự kéo dài expiration của token. Nếu notification chứa token đã hết hạn, xử lý theo quy trình phát hành lại được phép thay vì sửa thời gian cũ để làm link hoạt động.
+Slow queues are no reason to automatically extend token expiration. If a notification carries an expired token, handle it through the permitted reissuance workflow rather than altering old timestamps to make the link work.
 
-### 9.5. Trạng thái dùng một lần phải được giữ
+### 9.5. Single-use state must be preserved
 
-Sau khi tìm đúng key và kiểm tra digest/MAC, server vẫn cần kiểm tra:
+After locating the right key and verifying the digest/MAC, the server must still verify:
 
-1. Đúng tenant, account, case và action.
-2. Record chưa hết hạn, chưa revoke, chưa consume.
-3. Case đang ở trạng thái cho phép thực hiện.
-4. Các ràng buộc rủi ro và giới hạn thử phù hợp.
-5. Thao tác consume và thay đổi bảo mật được thực hiện nhất quán.
+1. Matching tenant, account, case, and action.
+2. Record is unexpired, unrevoked, and unconsumed.
+3. Case is in a state permitting execution.
+4. Risk constraints and attempt limits are satisfied.
+5. Consumption and security changes are executed consistently.
 
-Hai request đồng thời không được cùng thành công chỉ vì cả hai đều kiểm tra HMAC đúng trước khi ghi trạng thái.
+Two concurrent requests must not both succeed merely because both verified the valid HMAC before writing state.
 
-Rotation key cũng không được reset `consumedAt`, khôi phục case đã đóng hoặc làm sống lại token bị thu hồi.
+Key rotation must also never reset `consumedAt`, reopen closed cases, or revive revoked tokens.
 
-### 9.6. Mất key cũ không thể luôn sửa bằng rehash
+### 9.6. Losing an old key cannot always be fixed by rehashing
 
-Nếu chỉ lưu digest HMAC của token ngẫu nhiên, ứng dụng thường không có raw token để tính lại digest dưới key mới. Việc không giữ raw token là một phần của thiết kế bảo vệ dữ liệu.
+If only the HMAC digest of a random token is stored, the application typically does not retain the raw token to recompute the digest under a new key. Not retaining raw tokens is part of data-protection design.
 
-Vì vậy, xóa key cũ quá sớm có thể khiến các token đang chờ không còn verify được. Đường xử lý là từ chối an toàn và cho phép người dùng bắt đầu lại theo policy, không tự suy ra hoặc tái tạo token cũ.
+Therefore, deleting an old key too early can render pending tokens unverifiable. The proper path is to reject safely and let users restart under policy, not try to infer or reconstruct old tokens.
 
-Nếu key cũ bị lộ, cố bảo toàn mọi token cũ không phải mục tiêu ưu tiên duy nhất. Cần xem xét revoke các record liên quan và bảo vệ người dùng trước assertion/token giả.
+If an old key is exposed, preserving every old token is not the primary objective. Evaluate revoking affected records and protecting users against forged assertions or tokens.
 
-## 10. Rotation provider credential và webhook secret
+## 10. Rotating provider credentials and webhook secrets
 
-### 10.1. Provider credential
+### 10.1. Provider credentials
 
-Một quy trình mẫu:
+A sample procedure:
 
 ```text
-tạo credential B với quyền/sender phù hợp
-    -> phân phối version B
-    -> instance/client nạp B
-    -> smoke test có kiểm soát
-    -> xác minh toàn bộ consumer cần thiết đã chuyển
-    -> thu hồi A tại provider
-    -> kiểm tra A không còn được chấp nhận
+create credential B with appropriate scope/sender
+    -> distribute version B
+    -> instances/clients load B
+    -> controlled smoke test
+    -> confirm all required consumers have switched
+    -> revoke A at provider
+    -> verify A is no longer accepted
 ```
 
-Nếu provider không hỗ trợ hai credential đồng thời, cần kế hoạch chuyển đổi riêng, có thời gian gián đoạn hoặc cơ chế khác đã được duyệt. Không giả định khả năng overlap.
+If the provider does not support two simultaneous credentials, build a dedicated cutover plan with a planned outage window or another approved mechanism. Never assume overlap capability.
 
-Kiểm tra token B hợp lệ chưa chứng minh nó có quyền gửi từ đúng domain hoặc tenant. Cần xác minh chính thao tác dịch vụ được giao, bằng dữ liệu thử nghiệm an toàn.
+Verifying that token B is valid does not prove it has permission to send from the right domain or tenant. Verify the exact assigned service operation using safe test data.
 
-Sau reload, provider SDK hoặc connection pool có thể giữ credential cũ. Xác nhận client thực sự được thay hoặc được thiết kế để lấy credential mới, không chỉ nhìn file/version ở mount.
+After reload, a provider SDK or connection pool may still hold the old credential. Confirm that clients are actually replaced or designed to fetch new credentials, rather than checking only the mounted file or version.
 
 ### 10.2. Webhook verification
 
-Khi provider ký callback bằng shared secret, đổi secret ở receiver mà sender chưa đổi có thể làm callback hợp lệ bị từ chối.
+When a provider signs callbacks with a shared secret, rotating the secret at the receiver before the sender rotates can cause legitimate callbacks to be rejected.
 
-Giai đoạn chấp nhận hai secret chỉ được dùng nếu protocol/provider và policy cho phép. Giới hạn tập secret, khoảng thời gian và mục đích. Vẫn kiểm tra timestamp, replay, message identity và ngữ cảnh sự kiện theo protocol.
+An acceptance window with two secrets should be used only if the protocol/provider and policy allow it. Bound the secret set, time window, and purpose. Still verify timestamps, replay protection, message identity, and event context per protocol.
 
-Một callback “delivered” đã xác minh không tự chứng minh chủ tài khoản thật đã đọc thông điệp hoặc đã hoàn tất recovery. Không dùng việc injection đúng webhook secret để bỏ qua điều kiện xác minh danh tính.
+A verified “delivered” callback does not by itself prove the real account owner read the message or completed recovery. Never treat injecting a valid webhook secret as grounds to bypass identity verification conditions.
 
-Khi một webhook secret bị compromise, overlap có thể kéo dài khả năng giả mạo. Quyết định emergency phải khác với đổi định kỳ thông thường.
+When a webhook secret is compromised, overlap can prolong forgery exposure. Emergency handling must differ from routine periodic rotation.
 
-## 11. Rollback, revocation và dữ liệu phục hồi
+## 11. Rollback, revocation, and backup/recovery data
 
-### 11.1. Rollback code không được làm sống lại credential bị thu hồi
+### 11.1. Code rollback must not revive revoked credentials
 
-Rollback image có thể đưa code cũ trở lại, nhưng secret generation và trạng thái revocation là quyết định bảo mật riêng.
+Rolling back an image can bring old code back, yet secret generation and revocation state are independent security decisions.
 
-Ví dụ, sau khi chuyển sang key B, image cũ chỉ hiểu A có thể không đọc được token B. Một lựa chọn rollback có kiểm soát là dùng phiên bản code tương thích với format/keyring hiện tại, không tự quay secret về A.
+For instance, after switching to key B, an older image that only understands A may fail to read B tokens. A controlled rollback option is to use a code version compatible with the current format/keyring rather than automatically reverting the secret back to A.
 
-Nếu A đã bị thu hồi vì compromise, rollback không được cho phép nó phát hành hoặc kiểm tra token trở lại. Cần có trạng thái/policy bền vững và quyền phân phối phù hợp để ngăn việc một deployment cũ khôi phục A.
+If A was revoked due to compromise, rollback must not allow it to resume issuing or verifying tokens. Durable state/policy and proper distribution controls are needed to stop an older deployment from restoring A.
 
-Chỉ đổi alias hoặc xóa reference khỏi config không làm key bytes đã có trong process tự biến mất. Khi raw key bị lộ, phải tác động cả nơi chấp nhận token/quyền liên quan.
+Simply changing an alias or removing a reference from config does not remove key bytes already residing in a running process. When raw keys are exposed, act at the point where tokens or privileges are accepted.
 
-### 11.2. Xóa bản sao không đồng nghĩa revoke credential
+### 11.2. Deleting copies does not mean revoking credentials
 
-Các thao tác sau có ý nghĩa khác nhau:
+These actions carry different meanings:
 
-| Thao tác | Điều có thể đạt | Điều chưa tự đạt |
+| Action | What it can achieve | What it does not automatically achieve |
 |---|---|---|
-| Xóa file mount hoặc Secret object | Hạn chế đường phân phối tương ứng | Không xóa raw value đã được sao chép hoặc nạp vào bộ nhớ |
-| Tạo secret-store version mới | Có một giá trị mới để phân phối | Không bắt buộc mọi consumer đã dùng nó |
-| Xóa secret-store version cũ | Hạn chế lần lấy mới từ nguồn đó | Không làm API key cũ mất hiệu lực tại provider |
-| Thu hồi API key ở upstream | Ngăn upstream chấp nhận key theo cơ chế của nó | Không tự xóa bản sao ở log hoặc image |
-| Ngừng chấp nhận key ID trong verifier | Chặn token theo policy key đó | Không hoàn tác những hành động đã được thực hiện |
+| Delete mounted file or Secret object | Restricts that delivery path | Does not erase raw values already copied or loaded into memory |
+| Create new secret-store version | Provides a new value for distribution | Does not force every consumer to adopt it |
+| Delete old secret-store version | Prevents future fetches from that source | Does not invalidate the old API key at the provider |
+| Revoke API key upstream | Stops upstream from accepting the key per its rules | Does not remove copies from logs or container images |
+| Stop accepting key ID in verifier | Blocks tokens under that key policy | Does not undo actions already executed |
 
-Khi secret có lease hoặc expiration, phân biệt metadata hết hạn ở secret store với việc backend thực sự từ chối credential. Xác minh tại nơi quyền được dùng.
+When a secret carries a lease or expiration, distinguish expiration metadata in the secret store from the backend actually rejecting the credential. Verify where the privilege is exercised.
 
-### 11.3. Backup và khôi phục
+### 11.3. Backups and disaster recovery
 
-Khóa giải mã, keyring verify cũ và secret phục vụ disaster recovery có yêu cầu lưu giữ khác nhau. Chỉ xóa vật liệu sau khi đánh giá dữ liệu hoặc token nào còn phụ thuộc và chính sách còn cho phép dùng nó.
+Decryption keys, old verification keyrings, and disaster-recovery secrets have distinct retention requirements. Delete material only after assessing which data or tokens still depend on it and whether policy still permits its use.
 
-Bản backup cần bảo vệ quyền đọc, tính toàn vẹn, khả năng truy xuất và lịch xử lý. Người có quyền restore không mặc nhiên cần xem plaintext của mọi secret.
+Backups must protect read access, integrity, traceability, and disposal schedules. Operators authorized to perform restores do not automatically need to view plaintext for every secret.
 
-Khi restore môi trường, không khôi phục mù trạng thái đã consume/revoke về quá khứ rồi chấp nhận token cũ trở lại. Phải đối chiếu quyết định bảo mật còn hiệu lực và khóa đã bị thu hồi trước sự cố.
+When restoring an environment, never blindly roll back consumed/revoked states into the past and accept old tokens again. Reconcile against active security decisions and keys revoked prior to the incident.
 
-Một kế hoạch khôi phục chỉ có “backup còn file key” chưa đủ nếu không biết key version nào tương ứng dữ liệu nào, ai được dùng và cách xác minh.
+A recovery plan consisting merely of “backup still has the key file” is insufficient if you do not know which key version corresponds to which data, who may use it, and how to verify it.
 
-## 12. Pipeline triển khai không mang secret production đi khắp nơi
+## 12. Deployment pipelines without carrying production secrets everywhere
 
-### 12.1. Tách build và runtime
+### 12.1. Separating build and runtime
 
-Image ứng dụng nên được build mà không chứa credential recovery production. Chỉ đưa reference/version cần thiết qua cấu hình triển khai được quản lý; vật liệu nhạy cảm được cấp cho workload theo đường runtime đã chọn.
+Application images should be built without production recovery credentials. Inject only necessary references/versions via managed deployment configuration; sensitive material is supplied to workloads through the chosen runtime channel.
 
-Nếu quá trình build cần credential để tải artifact riêng, đó là build secret riêng. Docker hỗ trợ secret mount/SSH mount cho build; không nên truyền secret bằng `ARG` hoặc `ENV` để rồi nó xuất hiện trong artifact hoặc metadata. [Docker — Build secrets](https://docs.docker.com/build/building/secrets/)
+If a build requires credentials to pull private artifacts, treat those as dedicated build secrets. Docker supports secret mounts/SSH mounts for builds; avoid passing secrets via `ARG` or `ENV` where they can end up in artifacts or metadata. [Docker — Build secrets](https://docs.docker.com/build/building/secrets/)
 
-Không `COPY` file secret vào image rồi xóa ở lệnh sau và coi là đã loại bỏ mọi dấu vết. Phải kiểm soát build context, layer, cache và các artifact trung gian.
+Do not `COPY` a secret file into an image and delete it in a subsequent command assuming all traces are gone. Control build contexts, layers, caches, and intermediate artifacts.
 
-### 12.2. Quyền của pipeline
+### 12.2. Pipeline permissions
 
-Phân biệt các quyền:
+Separate permissions:
 
 ```text
-quyền build image
-quyền cập nhật deployment
-quyền tạo phiên bản secret
-quyền phân phối secret cho workload
-quyền revoke credential upstream
-quyền đọc plaintext secret
+permission to build images
+permission to update deployments
+permission to create secret versions
+permission to distribute secrets to workloads
+permission to revoke credentials upstream
+permission to read plaintext secrets
 ```
 
-Một pipeline triển khai không nhất thiết cần tất cả các quyền đó. Nếu nó chỉ cần đổi reference tới version đã được phê duyệt, không cần tải secret plaintext vào runner rồi ghi lại.
+A deployment pipeline does not necessarily need all of those permissions. If it only needs to update a reference to an already-approved version, it need not download plaintext secrets onto the runner and write them back out.
 
-Khi dùng identity federation của nền tảng, giới hạn trust vào repository/job/environment được phép và quyền đúng mục đích. Không dùng một credential quản trị lâu dài để phục vụ tất cả pipeline của mọi môi trường.
+When using platform identity federation, restrict trust to authorized repositories/jobs/environments and purpose-scoped roles. Never use a single long-lived administrative credential across all pipelines and environments.
 
-Phải xét cả quyền sửa workflow và khả năng chạy code trong job có secret. Một pull request không đáng tin không nên tự có đường đọc secret production thông qua job kiểm thử.
+Also consider permissions to edit workflows and execute code inside jobs that have access to secrets. Untrusted pull requests must not gain a path to read production secrets through test jobs.
 
-### 12.3. Các bản sao thường bị quên
+### 12.3. Frequently overlooked copies
 
-- Artifact chứa file cấu hình đã render.
-- Helm values hoặc manifest được xuất kèm secret value.
-- File env, thư mục tạm và cache của runner.
-- Bản ghi shell, lịch sử lệnh và transcript.
-- Kết quả diff giữa hai secret version.
-- Ticket, clipboard, ảnh chụp và tài liệu hướng dẫn.
-- Output của công cụ debug trong container.
-- Gói hỗ trợ chứa heap dump hoặc environment.
+- Artifacts containing rendered configuration files.
+- Helm values or manifests exported with secret values included.
+- Env files, temporary directories, and runner caches.
+- Shell recordings, command histories, and transcripts.
+- Diff outputs between two secret versions.
+- Tickets, clipboards, screenshots, and runbooks.
+- Output from debugging tools inside containers.
+- Support bundles containing heap dumps or environments.
 
-Masking trong CI giúp giảm một số dạng rò, nhưng không bảo đảm bắt được giá trị đã encode, bị chia nhỏ hoặc được log dưới dạng khác.
+CI masking reduces certain leaks, but cannot reliably catch encoded, split, or alternatively logged values.
 
-Dùng secret giả/sandbox cho test. Việc file local bị Git ignore không tự làm nó an toàn trước quyền đọc filesystem, backup hoặc đồng bộ thư mục.
+Use fake/sandbox secrets for testing. Having a local file git-ignored does not protect it from filesystem permissions, backups, or folder synchronization.
 
-### 12.4. Tách môi trường và mục đích
+### 12.4. Separating environments and purposes
 
-Key production không dùng lại cho development. Key tạo recovery token không dùng làm webhook secret hoặc khóa mã hóa cho một mục đích khác.
+Production keys must not be reused in development. Keys that generate recovery tokens must not double as webhook secrets or encryption keys for another purpose.
 
-Một bản sao database production ở môi trường thử nghiệm cần được xử lý theo chính sách dữ liệu; không cấp thêm key production chỉ để mọi dữ liệu và token cũ vẫn hoạt động.
+A copy of the production database in a test environment must be handled under data-governance policy; never grant production keys just so old data and tokens continue working there.
 
-Khi có nhiều tenant, quyền truy xuất key phải được ràng buộc với tenant đã được server xác định. Không cho client chọn arbitrary secret-store path hoặc credential của tenant khác.
+In multi-tenant setups, key retrieval must be bound to the server-determined tenant. Never allow clients to select arbitrary secret-store paths or another tenant's credentials.
 
-## 13. Logging, Actuator và công cụ chẩn đoán
+## 13. Logging, Actuator, and diagnostic tools
 
-### 13.1. Log hành động và metadata cần thiết
+### 13.1. Logging actions and necessary metadata
 
-Ví dụ event vận hành chỉ chứa metadata giả định:
+Example operational event containing only hypothetical metadata:
 
 ```json
 {
@@ -710,9 +710,9 @@ Ví dụ event vận hành chỉ chứa metadata giả định:
 }
 ```
 
-Không thêm provider API key, raw HMAC key, reset link, OTP hoặc token của người dùng. Cũng không cần log “bốn ký tự cuối” của secret để chứng minh đọc thành công.
+Do not include provider API keys, raw HMAC keys, reset links, OTPs, or user tokens. Nor is there any need to log the “last four characters” of a secret to prove a successful read.
 
-Cần phân biệt các event như:
+Distinguish events such as:
 
 ```text
 VERSION_PUBLISHED
@@ -723,198 +723,195 @@ OLD_CREDENTIAL_REVOKED
 POST_CHANGE_CHECK_PASSED
 ```
 
-Chúng là tên trạng thái minh họa. Một event `VERSION_PUBLISHED` không thể thay cho bằng chứng client đã chuyển hoặc credential cũ đã bị upstream từ chối.
+These are illustrative state names. A `VERSION_PUBLISHED` event cannot substitute for proof that clients have switched or that upstream has rejected the old credential.
 
-### 13.2. Bảo vệ diagnostic endpoint
+### 13.2. Protecting diagnostic endpoints
 
-Spring Boot có cơ chế sanitization cho dữ liệu từ `env`, `configprops` và một số endpoint khác; cấu hình `show-values` ảnh hưởng khả năng xem giá trị. Cần quản lý cả exposure và authorization thay vì chỉ dựa vào tên property có chữ “secret”. [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
+Spring Boot provides sanitization for data from `env`, `configprops`, and certain other endpoints; `show-values` settings affect value visibility. Manage both exposure and authorization rather than relying solely on properties having “secret” in their names. [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
 
-Cấu hình chỉ expose health trong ví dụ là một phần giới hạn bề mặt. Đường quản trị, JMX, heap dump, công cụ attach và log tập trung cần được đánh giá riêng.
+Exposing only health in the example is part of limiting the attack surface. Admin paths, JMX, heap dumps, attach tools, and centralized logs must be assessed separately.
 
-Một custom health indicator không nên trả chi tiết secret hoặc một exception chứa credential. Public health thường chỉ cần thể hiện trạng thái cần thiết; thông tin version chi tiết có thể nằm ở kênh nội bộ được bảo vệ.
+A custom health indicator should not return secret details or exceptions containing credentials. Public health usually only needs to convey essential status; detailed version info can live on protected internal channels.
 
-### 13.3. Không log request/response tùy tiện
+### 13.3. Do not log requests/responses indiscriminately
 
-Recovery URL có thể chứa bearer token. Credential provider thường ở header hoặc payload. HTTP client debug logging, reverse proxy, tracing và hệ thống hỗ trợ đều có thể nhìn thấy dữ liệu trước khi application logger che đi.
+Recovery URLs may contain bearer tokens. Provider credentials often reside in headers or payloads. HTTP client debug logging, reverse proxies, tracing, and support tools may all see data before an application logger masks it.
 
-Thiết kế redaction phải bao phủ các điểm quan sát thực tế. OWASP khuyến nghị loại trừ hoặc bảo vệ dữ liệu nhạy cảm trong log, bao gồm token và credential. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
+Redaction designs must cover every real observation point. OWASP recommends excluding or protecting sensitive data in logs, including tokens and credentials. [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 
-Nếu cần lưu một artifact nhạy cảm để điều tra, dùng kho bằng chứng có quyền và lịch lưu riêng. Không đưa nó vào log chung rồi hy vọng tất cả người đọc đều có cùng thẩm quyền.
+If sensitive artifacts must be retained for investigation, use an access-controlled evidence vault with a dedicated retention schedule. Never dump them into general logs assuming all readers share the same clearance.
 
-### 13.4. Quan sát mà không làm lộ secret
+### 13.4. Observing without exposing secrets
 
-Có thể đo:
+You can measure:
 
-- Số lần nạp bundle thành công/thất bại theo loại lỗi.
-- Số instance đang dùng từng version được phép.
-- Thời gian từ publish version tới hội tụ consumer.
-- Lỗi xác thực provider và lỗi key ID không được chấp nhận.
-- Độ tuổi credential/lease và thời gian còn lại.
-- Số lần dùng key đã bị thu hồi hoặc policy đã loại bỏ.
-- Tỷ lệ recovery hợp lệ bị gián đoạn trong rollout.
+- Successful/failed bundle loads by failure type.
+- Instance counts running each permitted version.
+- Time from version publication to consumer convergence.
+- Provider authentication errors and rejected key ID errors.
+- Credential/lease age and remaining lifetime.
+- Attempts to use revoked keys or retired policies.
+- Rate of legitimate recoveries disrupted during rollout.
 
-Không dùng raw token, account ID hoặc secret value làm nhãn metric. Metadata version cần có cardinality được quản lý để rotation không làm hệ thống giám sát tăng dữ liệu vô hạn.
+Do not use raw tokens, account IDs, or secret values as metric labels. Version metadata needs managed cardinality so rotations do not cause unbounded monitoring-data growth.
 
-## 14. Khi injection hoặc secret store lỗi
+## 14. When injection or the secret store fails
 
-| Lỗi | Hành vi phù hợp với thiết kế an toàn |
+| Failure | Behavior aligned with secure design |
 |---|---|
-| Thiếu secret bắt buộc lúc startup | Không nhận công việc phụ thuộc secret; báo lỗi không chứa value |
-| Bundle sai định dạng hoặc active key không tồn tại | Không kích hoạt snapshot đó |
-| Secret store tạm thời không truy cập được | Áp dụng cache/lease policy đã định; không kéo dài vô hạn |
-| Credential bị upstream từ chối | Ghi nhận capability lỗi, retry có giới hạn khi phù hợp |
-| Key ID của token không được phép | Từ chối theo contract, không thử secret ngoài phạm vi |
-| Reload bị lỗi | Giữ snapshot cũ chỉ nếu nó vẫn được phép sử dụng |
-| Key bị revoke do compromise | Ngừng chấp nhận/sử dụng theo policy emergency |
-| Một số replica chưa nạp version mới | Giữ rollout ở trạng thái chưa hoàn tất và xử lý replica đó |
-| Provider bị lỗi TLS hoặc endpoint không tin cậy | Không tắt xác minh TLS để làm request chạy được |
+| Mandatory secret missing at startup | Refuse work depending on that secret; log error without values |
+| Malformed bundle or missing active key | Do not activate that snapshot |
+| Secret store temporarily unreachable | Apply defined cache/lease policy; do not extend indefinitely |
+| Credential rejected upstream | Mark capability degraded, bounded retry where appropriate |
+| Token key ID not permitted | Reject per contract, do not try out-of-scope secrets |
+| Reload failed | Keep old snapshot only if still permitted for use |
+| Key revoked due to compromise | Cease acceptance/usage per emergency policy |
+| Some replicas lack new version | Keep rollout incomplete and remediate those replicas |
+| Provider TLS failure or untrusted endpoint | Never disable TLS verification to make requests succeed |
 
-### 14.1. Không tạo bypass khi mất secret
+### 14.1. Never create bypasses when secrets are lost
 
-Không thay token có MAC bằng token không kiểm tra, không bỏ MFA verification và không cho support agent tự gỡ authenticator chỉ vì secret store đang lỗi.
+Do not swap MAC-protected tokens for unverified tokens, skip MFA verification, or let support agents remove authenticators simply because the secret store is down.
 
-Một phương án dự phòng hợp lệ cần được thiết kế từ trước, có bằng chứng xác minh và quyền phù hợp. Nó không xuất hiện tự động chỉ vì primary dependency unavailable.
+A valid fallback must be designed in advance with verified evidence and appropriate authorization. It does not appear spontaneously just because a primary dependency is unavailable.
 
-Nếu việc gửi thông báo bị tạm dừng, queue phải có giới hạn và policy xử lý expiration. Khi phục hồi, không phát hàng loạt link quá hạn hoặc notification của case đã bị thay thế.
+If notification delivery is paused, queues must have capacity limits and expiration policies. Upon recovery, do not flood users with expired links or notifications for superseded cases.
 
-### 14.2. Cache có thời hạn và quyền truy cập
+### 14.2. Time-bounded caching and access control
 
-Cache giúp giảm latency và phụ thuộc trực tiếp vào secret store, nhưng kéo dài thời gian vật liệu tồn tại trong process. Cần xác định thời hạn sử dụng, điều kiện refresh và cách tiếp nhận revocation.
+Caching reduces latency and direct dependency on the secret store, but extends how long secret material lives inside a process. Define usage lifetimes, refresh conditions, and how revocations are received.
 
-Không tái sử dụng credential đã hết lease chỉ vì request refresh lỗi. Một secret vẫn còn trong heap không đồng nghĩa backend hoặc policy vẫn cho phép dùng.
+Do not reuse a credential past its lease simply because a refresh call failed. A secret still sitting on the heap does not mean the backend or policy still allows its use.
 
-Không cần gọi secret store cho từng request nếu điều đó không phù hợp kiến trúc; điều cần thiết là mức bảo đảm về version, expiration và revocation đã được định nghĩa và thực hiện.
+Calling the secret store on every request is unnecessary if it does not fit the architecture; what matters is that guarantees around versioning, expiration, and revocation are defined and enforced.
 
-### 14.3. Phạm vi compromise phụ thuộc thiết kế token
+### 14.3. Compromise blast radius depends on token design
 
-Lộ key ký một token tự chứa có thể cho phép tạo assertion giả mà verifier chấp nhận nếu không còn kiểm soát khác. Với opaque token chỉ có digest lưu trong record server, biết key HMAC chưa chắc đủ tạo một token khớp record đã có.
+Exposing a signing key for self-contained tokens can allow forging assertions accepted by verifiers if no other controls exist. For opaque tokens whose digest is stored in server records, knowing the HMAC key alone may not suffice to forge a token matching an existing record.
 
-Phải đánh giá cả randomness, khả năng sửa database, quyền tạo record, format token và các điều kiện consume. Không suy ra cùng một kết luận cho mọi hệ thống chỉ từ tên “HMAC key”.
+Evaluate randomness, database write access, record-creation privileges, token format, and consumption rules together. Do not draw identical conclusions for every system based solely on the label “HMAC key”.
 
-Dù vậy, một key bị lộ vẫn cần xử lý theo chức năng thực tế của nó. Không bỏ qua sự cố vì chưa quan sát được account takeover.
+Even so, an exposed key must always be handled according to its actual function. Never ignore an incident simply because no account takeover has been observed yet.
 
-## 15. Kiểm chứng trước và sau triển khai
+## 15. Pre- and post-deployment verification
 
-### 15.1. Preflight không đọc secret ra màn hình
+### 15.1. Preflight without printing secrets to the screen
 
-Trước khi nhận traffic, xác minh bằng metadata và kết quả kiểm tra:
+Before taking traffic, verify via metadata and test results:
 
-1. Đúng workload, namespace, environment và tenant scope.
-2. Đúng reference/version và các key bắt buộc.
-3. Đúng quyền đọc hoặc quyền gọi thao tác mật mã.
-4. Đúng container nhận secret và quyền filesystem.
-5. Không có cấu hình override ngoài ý muốn.
-6. Không có default production yếu hoặc profile fallback.
-7. Có kế hoạch reload/rollout và đường rollback tương thích.
-8. Các điểm quan sát không xuất secret.
+1. Correct workload, namespace, environment, and tenant scope.
+2. Correct reference/version and required keys.
+3. Correct read permissions or cryptographic operation permissions.
+4. Correct containers receiving secrets and filesystem permissions.
+5. No unintended configuration overrides.
+6. No weak production defaults or profile fallbacks.
+7. Defined reload/rollout plan and compatible rollback path.
+8. Observability points do not expose secrets.
 
-Không dùng lệnh in toàn bộ Secret, env hoặc mount directory content làm bằng chứng kiểm tra thông thường. Có thể quan sát tồn tại, quyền, version và kết quả validation mà không xuất value.
+Never run commands that dump entire Secrets, env blocks, or mounted directory contents as routine verification evidence. You can inspect existence, permissions, versions, and validation outcomes without printing values.
 
-### 15.2. Ma trận tình huống
+### 15.2. Scenario matrix
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Result to prove |
 |---|---|
-| File bắt buộc thiếu | Startup hoặc capability bị chặn đúng |
-| Một key sai định dạng | Không nạp bundle từng phần |
-| Pod chạy non-root | Đọc được đúng file cần thiết, không phải đổi sang root để chữa nhanh |
-| Container khác trong pod | Không tự được mount secret không cần thiết |
-| Env cũ override file mới | Phát hiện trước hoặc trong rollout, không báo version sai |
-| Rotation A sang B | Token phù hợp từ các giai đoạn được kiểm tra đúng |
-| Issuer cũ còn chạy | Không chốt retirement A khi vẫn có thể phát hành A |
-| Event/token dùng lại | Không được chấp nhận lần thứ hai khi policy yêu cầu một lần |
-| Reload lỗi giữa bundle | Snapshot đang dùng không bị trộn |
-| Key A bị revoke | Rollback hoặc cache không làm nó hợp lệ trở lại |
-| Provider credential A bị thay | Client thật dùng B và A bị upstream từ chối |
-| Secret store outage | Hành vi theo cache/lease policy, không bypass |
-| Diagnostic log và dump | Không lộ giá trị trong những đường được phép thu thập |
-| Cross-tenant/cross-environment | Không dùng được secret ngoài phạm vi |
-| Restore hoặc restart | Không làm sống lại token/quyền đã bị revoke |
+| Mandatory file missing | Startup or capability is properly blocked |
+| One key malformed | Bundle is not partially loaded |
+| Non-root pod | Reads required files cleanly without switching to root as a quick fix |
+| Other container in pod | Does not automatically receive unnecessary secret mounts |
+| Old env overrides new file | Detected before or during rollout, never misreports version |
+| Rotation A to B | Eligible tokens from each phase verify properly |
+| Old issuer still running | Does not finalize retirement of A while A can still be issued |
+| Reused event/token | Rejected on second attempt when policy requires single-use |
+| Mid-bundle reload failure | Active snapshot is never torn/mixed |
+| Key A revoked | Rollbacks or caches do not make it valid again |
+| Provider credential A replaced | Real client uses B and A is rejected upstream |
+| Secret store outage | Follows cache/lease policy, never bypasses |
+| Diagnostic logs and dumps | Values do not leak in permitted collection paths |
+| Cross-tenant/cross-environment | Secrets cannot be used outside their scope |
+| Restore or restart | Revoked tokens/privileges do not come back to life |
 
-Dùng vật liệu thử nghiệm riêng cho các phép kiểm. Với kiểm tra rò log, kết quả nên báo có/không và vị trí được bảo vệ, không in lại chính secret cần phát hiện vào báo cáo.
+Use dedicated test material for checks. For log-leakage checks, report presence/absence and protected locations without printing the detected secret itself into the report.
 
-### 15.3. Smoke test recovery
+### 15.3. Recovery smoke test
 
-Một smoke test có kiểm soát có thể bao phủ:
+A controlled smoke test can cover:
 
 ```text
-tạo recovery case thử nghiệm
-    -> phát hành token đúng version
-    -> gửi qua kênh thử nghiệm được duyệt
-    -> verify token và ngữ cảnh
-    -> consume một lần
-    -> xác nhận replay bị từ chối
-    -> kiểm tra tác động session theo policy
+create test recovery case
+    -> issue token under expected version
+    -> deliver via approved test channel
+    -> verify token and context
+    -> consume once
+    -> confirm replay is rejected
+    -> check session impact per policy
 ```
 
-Không chỉ test “ứng dụng boot được”. Injection hợp lệ về cú pháp vẫn có thể trỏ nhầm môi trường, dùng sai sender hoặc làm mọi token đang chờ thất bại ở verifier khác.
+Do not test only “whether the application boots”. Syntactically valid injection can still point to the wrong environment, use the wrong sender, or break all pending tokens on another verifier.
 
-## 16. Runbook ngắn khi phát hiện secret bị lộ
+## 16. Brief runbook when secret exposure is detected
 
-Runbook cần gắn với công cụ và người có thẩm quyền của tổ chức. Một khung thao tác:
+Runbooks must map to your organization's tools and authorized personnel. An operational framework:
 
-1. Xác định credential/key/version, môi trường và khả năng được cấp.
-2. Ghi nguồn phát hiện, thời gian và phạm vi chắc chắn/đang nghi ngờ.
-3. Bảo vệ bằng chứng trong kho phù hợp; hạn chế tiếp tục lan truyền giá trị.
-4. Ngăn nguồn rò tiếp diễn, ví dụ log hoặc artifact đang phát hành.
-5. Quyết định phạm vi ngừng sử dụng và thu hồi tại nơi chấp nhận quyền.
-6. Cấp/phân phối vật liệu mới bằng đường còn đáng tin.
-7. Xác minh workload thực sự đã chuyển và quyền cũ bị xử lý.
-8. Đánh giá token, case, session và dữ liệu có thể bị tác động.
-9. Kiểm tra luồng recovery hợp lệ và các đường trái phép.
-10. Giao việc sửa nguyên nhân, theo dõi tái diễn và thông báo theo quy trình.
+1. Identify the credential/key/version, environment, and capabilities granted.
+2. Record the detection source, time, and confirmed/suspected scope.
+3. Preserve evidence in an appropriate vault; stop further propagation of the value.
+4. Halt ongoing leakage sources, such as active logs or published artifacts.
+5. Decide cessation scope and revoke at the authority accepting the privilege.
+6. Issue/distribute new material over a still-trusted channel.
+7. Verify workloads have actually switched and old privileges are neutralized.
+8. Assess potentially impacted tokens, cases, sessions, and data.
+9. Test legitimate recovery flows and verify unauthorized paths fail.
+10. Assign root-cause remediation, monitor for recurrence, and notify per procedure.
 
-Nếu danh tính workload hoặc pipeline cấp secret cũng bị compromise, chỉ đổi giá trị secret có thể chưa đủ: kẻ tấn công có thể lấy phiên bản mới qua cùng quyền cũ.
+If workload identity or the secret-provisioning pipeline itself was compromised, rotating the secret value alone may be insufficient: an attacker could fetch the new version using the same old privilege.
 
-Không xóa log hoặc thay đổi lịch sử rộng để che dấu vết trước khi đánh giá bằng chứng và quyền xử lý. Việc loại bỏ bản sao nhạy cảm cần làm theo quy trình, đồng thời giữ thông tin điều tra cần thiết.
+Do not wipe logs or rewrite broad history to erase traces before evaluating evidence and authorization. Sensitive copies must be purged following procedure while preserving necessary investigative records.
 
-Không công bố “đã an toàn” chỉ vì deployment rollout xong. Cần bằng chứng tại nơi credential hoặc token được chấp nhận, cùng trạng thái của các consumer liên quan.
+Never declare “safe” solely because a deployment rollout finished. Evidence is required at the point where credentials or tokens are accepted, along with the state of relevant consumers.
 
-## 17. Bài tập thiết kế
+## 17. Design exercise
 
-Một dịch vụ recovery chạy bốn replica. API key gửi SMS được nạp qua env; HMAC key nạp từ file vào bean lúc startup. Đội vận hành cập nhật cả hai trong secret store và thấy dashboard báo version mới, nhưng:
+A recovery service runs four replicas. The SMS API key is injected via env; the HMAC key is loaded from a file into a bean at startup. Operations updates both in the secret store and sees the dashboard report new versions, yet:
 
-- Hai replica vẫn gửi bằng API key cũ.
-- Một verifier không đọc được token do replica mới phát hành.
-- Có người đề xuất in toàn bộ env để debug.
-- Có token cũ còn sống 10 phút.
-- Một API key cũ xuất hiện trong artifact CI.
+- Two replicas are still sending with the old API key.
+- One verifier cannot read tokens issued by the new replicas.
+- Someone proposes printing the full env to debug.
+- Old tokens still have 10 minutes of lifetime remaining.
+- An old API key appears in a CI artifact.
 
-Hãy trả lời:
+Answer the following:
 
-1. Vì sao cập nhật secret store chưa đủ chứng minh runtime đã đổi?
-2. Cần phân biệt những trạng thái version nào?
-3. Thứ tự rollout keyring nên thay đổi ra sao?
-4. Khi nào được loại key HMAC cũ nếu chưa có compromise?
-5. API key đã lộ cần thao tác nào tại provider?
-6. Debug bằng metadata nào để tránh in secret?
-7. Rollback code phải giữ những quyết định bảo mật nào?
+1. Why is updating the secret store insufficient proof that runtime has changed?
+2. Which version states need to be distinguished?
+3. How should the keyring rollout order change?
+4. When may the old HMAC key be retired if there is no compromise?
+5. What action is required at the provider for the exposed API key?
+6. Which metadata should be used for debugging to avoid printing secrets?
+7. Which security decisions must a code rollback preserve?
 
-Hướng giải:
+Suggested solution:
 
-- Xác minh đường phân phối và cơ chế nạp của từng loại; env của container cũ và bean startup có thể vẫn giữ giá trị trước đó.
-- Tách version đã publish, đã mount, đã validate và đã được client sử dụng.
-- Đưa khả năng verify key mới tới tất cả verifier trước khi chuyển issuer.
-- Dựa vào lần phát hành cũ cuối có thể xảy ra và giới hạn thời gian được chấp nhận, không chỉ nhìn giờ bắt đầu rollout.
-- Thu hồi API key tại provider và xác minh quyền cũ không còn được chấp nhận; xử lý artifact và nguồn rò.
-- Dùng version/reference, trạng thái nạp và mã lỗi đã redaction trong kênh được bảo vệ.
-- Giữ trạng thái revoke và keyring/format tương thích; không làm sống lại credential đã bị loại bỏ.
+- Verify the delivery path and loading mechanism for each secret type; old container env vars and startup beans may still retain earlier values.
+- Separate version published, version mounted, version validated, and version actively used by clients.
+- Distribute verification capability for the new key to all verifiers before switching issuers.
+- Base retirement on the latest possible old issuance and accepted time limits, not just rollout start time.
+- Revoke the API key at the provider and verify old privileges are rejected; remediate the artifact and leak source.
+- Use version/reference, load status, and redacted error codes in protected channels.
+- Preserve revocation state and compatible keyrings/formats; never revive retired credentials.
 
-Một thiết kế tốt phải giải thích được cả **ai nhận được secret**, **ứng dụng đang dùng gì** và **quyền cũ đã hết hiệu lực ở đâu**.
+A sound design must explain **who receives secrets**, **what the application is actually using**, and **where old privileges have ceased to be valid**.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): config tree, binding và nguồn cấu hình.
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposure và sanitization cho endpoint quản trị.
-- [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/): Secret, volume update và các giới hạn liên quan.
-- [Kubernetes — Good practices for Secrets](https://kubernetes.io/docs/concepts/security/secrets-good-practices/): quyền truy cập và phân phối secret.
-- [Kubernetes — Distribute Credentials Securely Using Secrets](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/): đưa secret tới container.
-- [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/): danh tính workload và token projection.
-- [Docker — Build secrets](https://docs.docker.com/build/building/secrets/): credential trong quá trình build.
-- [AWS KMS — HMAC keys](https://docs.aws.amazon.com/kms/latest/developerguide/hmac.html): sử dụng HMAC key qua KMS.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): vòng đời và quản lý secret.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): bảo vệ dữ liệu nhạy cảm trong log.
+- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): config trees, binding, and configuration sources.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposure and sanitization for management endpoints.
+- [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/): Secrets, volume updates, and related limitations.
+- [Kubernetes — Good practices for Secrets](https://kubernetes.io/docs/concepts/security/secrets-good-practices/): secret access control and distribution.
+- [Kubernetes — Distribute Credentials Securely Using Secrets](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/): supplying secrets to containers.
+- [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/): workload identity and token projection.
+- [Docker — Build secrets](https://docs.docker.com/build/building/secrets/): credentials during image builds.
+- [AWS KMS — HMAC keys](https://docs.aws.amazon.com/kms/latest/developerguide/hmac.html): using HMAC keys via KMS.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): secret lifecycle and management.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): protecting sensitive data in logs.
 
-Keyring, schema token, tên event và quy trình chuyển tiếp trong bài là thiết kế minh họa. Khi áp dụng, phải nối chúng với policy recovery, quyền workload, upstream provider và cơ chế chấp nhận session/token thực tế.
-
-
-
+Keyrings, token schemas, event names, and transition flows in this lesson are illustrative designs. When applying them, connect them to your actual recovery policies, workload permissions, upstream providers, and session/token acceptance mechanisms.

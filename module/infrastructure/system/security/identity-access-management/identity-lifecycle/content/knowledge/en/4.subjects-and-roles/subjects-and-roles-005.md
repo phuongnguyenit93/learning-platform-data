@@ -1,34 +1,34 @@
-# Partner: chủ thể đối tác trong quản lý danh tính và truy cập
+# Partner: Partner Subjects in Identity and Access Management
 
-Trong quản lý danh tính và truy cập (**Identity and Access Management – IAM**), **partner** là cá nhân hoặc tổ chức bên ngoài có quan hệ hợp tác chính thức với đơn vị vận hành hệ thống, chẳng hạn đại lý phân phối, nhà cung cấp, đơn vị tích hợp, đối tác vận chuyển hoặc doanh nghiệp cùng thực hiện dự án. Khi đối tác cần sử dụng cổng B2B, API, dữ liệu hoặc ứng dụng nội bộ, IAM phải xác định rõ **ai thuộc đối tác nào, đang được phép làm gì, do ai bảo trợ và quyền đó còn cần thiết đến khi nào**.
+In Identity and Access Management (**IAM**), a **partner** is an external individual or organization with a formal collaborative relationship with the system-operating entity, such as a distributor, supplier, integrator, logistics partner, or co-delivery enterprise. When a partner needs to use a B2B portal, API, data, or internal applications, IAM must clearly determine **who belongs to which partner, what they are permitted to do, who sponsors them, and until when that access remains needed**.
 
-Đối tác là một loại chủ thể trong chương **Chủ thể và vai trò**. Khái niệm này liên quan trực tiếp đến quản lý vòng đời danh tính (**Joiner–Mover–Leaver**): đối tác bắt đầu hợp tác, nhân sự hoặc phạm vi hợp đồng thay đổi, rồi hợp đồng hoặc quyền truy cập chấm dứt. Đăng nhập thành công qua **IdP/SSO** chỉ xác minh danh tính theo cơ chế được thiết lập; việc được phép truy cập dữ liệu của tổ chức vẫn cần **RBAC/ABAC**, kiểm soát phạm vi tài nguyên và rà soát định kỳ.
+Partners are a subject type in the **Subjects and Roles** chapter. This concept connects directly to identity lifecycle management (**Joiner–Mover–Leaver**): a partner begins collaboration, personnel or contract scope changes, and eventually the contract or access ends. Successful sign-in via **IdP/SSO** only verifies identity under the configured mechanism; permitting access to organizational data still requires **RBAC/ABAC**, resource scope controls, and periodic review.
 
-## 1. Phân biệt tổ chức đối tác, người của đối tác và tài khoản kỹ thuật
+## 1. Distinguishing Partner Organization, Partner Personnel, and Technical Accounts
 
-| Đối tượng | Ví dụ | Điều IAM cần quản lý |
+| Entity | Example | What IAM Must Manage |
 | --- | --- | --- |
-| Tổ chức đối tác | Công ty Logistics A | Mã đối tác, trạng thái hợp đồng, chủ sở hữu nội bộ, giới hạn dữ liệu |
-| Người dùng đối tác | Nhân viên giao nhận thuộc Logistics A | Danh tính cá nhân, quan hệ với đối tác, vai trò, MFA, ngày kết thúc |
-| Đầu mối bảo trợ nội bộ | Nhân viên quản lý hợp đồng | Phê duyệt nhu cầu, rà soát quyền và yêu cầu thu hồi |
-| Ứng dụng đối tác | Hệ thống của Logistics A gọi API theo máy | Workload identity/client, credential, scope, quyền truy cập |
-| Tài khoản ứng dụng | User trên portal B2B hoặc tài khoản API | Trạng thái provisioning, entitlement và audit |
+| Partner organization | Logistics Company A | Partner ID, contract status, internal owner, data boundaries |
+| Partner user | Delivery staff at Logistics A | Individual identity, partner relationship, role, MFA, end date |
+| Internal sponsor | Contract management employee | Approve need, review permissions, and request revocation |
+| Partner application | Logistics A's system calling APIs machine-to-machine | Workload identity/client, credentials, scope, access rights |
+| Application account | User on B2B portal or API account | Provisioning state, entitlements, and audit trail |
 
-**Tổ chức đối tác không đồng nghĩa với danh tính cá nhân.** Một doanh nghiệp có thể có nhiều người dùng, mỗi người có quyền riêng. Ngược lại, một người có thể cộng tác với nhiều tổ chức theo những quan hệ khác nhau; hệ thống phải quyết định cách tách bối cảnh truy cập, tránh dùng một quyền của quan hệ A để đọc dữ liệu thuộc quan hệ B.
+**A partner organization is not synonymous with an individual identity.** One enterprise can have many users, each with distinct permissions. Conversely, one person may collaborate with multiple organizations under different relationships; systems must decide how to isolate access contexts to prevent using a permission from relationship A to read data belonging to relationship B.
 
-Tương tự, một **tài khoản dịch vụ của đối tác** không nên được coi như tài khoản của nhân viên đối tác. Workload có chủ sở hữu, vòng đời, phương thức xác thực và giới hạn sử dụng khác với human identity.
+Similarly, a **partner service account** must not be treated like a partner employee's account. Workloads have different owners, lifecycles, authentication methods, and usage limits than human identities.
 
-## 2. Mô hình danh tính và phạm vi đối tác
+## 2. Identity Model and Partner Scope
 
-Một mô hình tối thiểu nên mô tả:
+A minimal model should describe:
 
-- **Partner organization:** mã đối tác duy nhất, trạng thái quan hệ, ngày bắt đầu/kết thúc, đơn vị chịu trách nhiệm nội bộ.
-- **Partner membership:** người dùng thuộc tổ chức nào, được bảo trợ hoặc xác nhận bởi ai, từ ngày nào đến ngày nào.
-- **Partner subject:** mã danh tính ổn định, phương thức xác thực, trạng thái, liên kết tới IdP hoặc tài khoản ứng dụng.
-- **Role và entitlement:** các nghiệp vụ được phép thao tác, phạm vi dự án/đơn hàng/khách hàng, quyền tạm thời.
-- **Audit và review:** quyết định cấp quyền, ngày rà soát, lần truy cập và kết quả thu hồi tại ứng dụng đích.
+- **Partner organization:** unique partner ID, relationship status, start/end dates, accountable internal unit.
+- **Partner membership:** which organization the user belongs to, sponsored or confirmed by whom, from which date to which date.
+- **Partner subject:** stable identity ID, authentication method, status, link to IdP or application account.
+- **Role and entitlement:** permitted business operations, project/order/customer scope, temporary permissions.
+- **Audit and review:** grant decisions, review dates, access events, and revocation outcomes at target applications.
 
-Ví dụ cấu trúc minh họa (không phải schema chuẩn của SCIM hay một IdP):
+Illustrative example structure (not a standard SCIM or IdP schema):
 
 ```json
 {
@@ -45,83 +45,83 @@ Ví dụ cấu trúc minh họa (không phải schema chuẩn của SCIM hay m�
 }
 ```
 
-Ở đây, `subjectId` của ứng dụng là mã nội bộ; `externalSubjectId` chỉ có ý nghĩa trong ngữ cảnh nguồn phát hành `idpIssuer`. Không nên chỉ dùng email để nhận diện duy nhất: email có thể đổi, được tái sử dụng hoặc trùng ở các hệ thống danh tính khác nhau.
+Here, the application's `subjectId` is an internal ID; `externalSubjectId` only has meaning within the context of the issuer `idpIssuer`. Do not rely solely on email for unique identification: email can change, be reused, or collide across different identity systems.
 
-Khi đối tác có nhiều công ty con, dự án hoặc đơn vị pháp lý, phải xác định rõ ranh giới phân quyền theo **tenant**, tổ chức, hợp đồng và tập dữ liệu. Chỉ gắn nhãn “partner” vào tài khoản là chưa đủ.
+When a partner has multiple subsidiaries, projects, or legal entities, clearly define authorization boundaries by **tenant**, organization, contract, and dataset. Merely tagging an account as "partner" is not enough.
 
-## 3. Ba cách quản lý xác thực đối tác
+## 3. Three Ways to Manage Partner Authentication
 
-### 3.1 Tài khoản do tổ chức vận hành hệ thống cấp
+### 3.1 Accounts Issued by the System-Operating Organization
 
-Đối tác được tạo tài khoản trực tiếp trên IdP hoặc portal do tổ chức quản lý. Cách này giúp chủ động thiết lập chính sách xác thực, nhưng tổ chức phải tự vận hành quy trình xác minh, đặt lại xác thực, khóa tài khoản và xử lý khi nhân sự đối tác nghỉ việc.
+Partner accounts are created directly in an IdP or portal managed by the organization. This gives direct control over authentication policies, yet the organization must run its own processes for verification, credential resets, locking accounts, and handling partner employee departures.
 
-### 3.2 Liên kết danh tính (identity federation)
+### 3.2 Identity Federation
 
-Đối tác đăng nhập bằng IdP của họ, thông qua giao thức liên kết phù hợp như **OpenID Connect (OIDC)** hoặc **SAML**. Hệ thống tiếp nhận thông tin xác thực nhưng vẫn tự quyết định tài khoản nội bộ tương ứng, trạng thái hợp đồng và quyền trên tài nguyên của mình.
+Partners sign in using their own IdP via an appropriate federation protocol such as **OpenID Connect (OIDC)** or **SAML**. The receiving system accepts authentication assertions while independently determining the corresponding internal account, contract status, and permissions on its resources.
 
-Ví dụ, IdP đối tác xác nhận nhân viên Bình đã đăng nhập. Portal B2B vẫn cần xác minh Bình được liên kết với Logistics A, quan hệ còn hiệu lực và quyền `shipment-viewer` chỉ bao phủ các lô hàng của Logistics A.
+For example, the partner's IdP confirms that employee Binh logged in. The B2B portal must still verify that Binh is linked to Logistics A, the relationship remains valid, and the `shipment-viewer` role covers only Logistics A's shipments.
 
-### 3.3 Provisioning và đồng bộ vòng đời
+### 3.3 Provisioning and Lifecycle Synchronization
 
-Khi các bên hỗ trợ, **SCIM** hoặc connector có thể tạo, cập nhật, vô hiệu hóa người dùng và nhóm giữa hệ thống. Tuy nhiên, liên kết SSO **không tự động** đồng nghĩa có SCIM; việc ngừng tài khoản ở IdP nguồn không bảo đảm ngay lập tức xóa mọi tài khoản cục bộ hoặc session ở ứng dụng đích.
+When supported by both sides, **SCIM** or connectors can create, update, and disable users and groups across systems. However, federated SSO **does not automatically** imply SCIM; disabling an account in the source IdP does not guarantee immediate removal of all local accounts or sessions in the target application.
 
-| Phương án | Ưu điểm chính | Điểm cần kiểm soát |
+| Option | Main Advantage | Control Points Required |
 | --- | --- | --- |
-| Tài khoản cục bộ | Chủ động xác thực và quản lý user | Gánh nặng hỗ trợ, phát hiện người nghỉ việc bên đối tác |
-| Federation SSO | Đối tác dùng IdP sẵn có, giảm tài khoản/mật khẩu riêng | Tin cậy issuer, mapping định danh, thu hồi phiên và quyền nội bộ |
-| SCIM/connector | Tự động hóa thay đổi tài khoản/nhóm | Dữ liệu nguồn, thời gian đồng bộ, lỗi deprovision và đối soát |
+| Local accounts | Direct control over authentication and user management | Support overhead, detecting departures at the partner |
+| Federation SSO | Partner uses existing IdP, fewer separate accounts/passwords | Trusting issuer, identity mapping, revoking internal sessions and permissions |
+| SCIM/connector | Automates account/group changes | Source data, sync latency, deprovisioning errors, and reconciliation |
 
-Các cách này có thể phối hợp, tùy kiến trúc và hợp đồng tin cậy giữa hai tổ chức.
+These options can be combined depending on architecture and trust agreements between the two organizations.
 
-## 4. Joiner–Mover–Leaver đối với partner
+## 4. Joiner–Mover–Leaver for Partners
 
-Đối tác có **hai vòng đời gắn nhau**: vòng đời quan hệ hợp tác giữa các tổ chức và vòng đời từng người/workload có quyền truy cập. Kết thúc hợp đồng có thể yêu cầu thu hồi **toàn bộ** thành viên và ứng dụng thuộc quan hệ đó; một nhân viên đối tác nghỉ việc chỉ yêu cầu xử lý danh tính của cá nhân ấy và các quyền được liên kết.
+Partners have **two coupled lifecycles**: the lifecycle of the inter-organizational partnership and the lifecycle of each person/workload with access. Ending a contract may require revoking **all** members and applications belonging to that relationship; a single partner employee leaving only requires handling that individual's identity and linked permissions.
 
 ```mermaid
 flowchart TD
-    A[Hợp đồng và sponsor được xác minh] --> B[Joiner: tạo membership / tài khoản]
-    B --> C[Cấp quyền theo vai trò và phạm vi]
-    C --> D[Rà soát và đối soát]
-    D --> E{Có thay đổi?}
-    E -->|Vai trò, dự án, hợp đồng| F[Mover: điều chỉnh và thu hồi quyền cũ]
+    A[Contract and sponsor verified] --> B[Joiner: create membership / account]
+    B --> C[Grant permissions by role and scope]
+    C --> D[Review and reconcile]
+    D --> E{Any changes?}
+    E -->|Role, project, contract| F[Mover: adjust and revoke old permissions]
     F --> D
-    E -->|Kết thúc quan hệ| G[Leaver: khóa, thu hồi, vô hiệu hóa]
-    G --> H[Kiểm chứng từng hệ thống đích]
+    E -->|Relationship ends| G[Leaver: lock, revoke, disable]
+    G --> H[Verify each target system]
 ```
 
-### Joiner: thiết lập đối tác và người được phép vào hệ thống
+### Joiner: Onboarding the Partner and Authorized Personnel
 
-1. Xác minh đối tác có quan hệ hợp lệ, phạm vi hợp đồng và đầu mối bảo trợ nội bộ.
-2. Xác định người dùng hoặc workload thuộc đối tác, phương thức xác minh danh tính và nguồn dữ liệu có thẩm quyền.
-3. Tạo membership có ngày hiệu lực, ngày hết hạn, phạm vi tổ chức/dự án và vai trò cần thiết.
-4. Thiết lập xác thực phù hợp, có thể gồm SSO federation và MFA theo mức rủi ro.
-5. Provision tài khoản/nhóm cho ứng dụng liên quan; kiểm chứng rằng quyền thực tế phù hợp phạm vi được duyệt.
+1. Verify the partner has a valid relationship, contract scope, and internal sponsor.
+2. Identify the partner's users or workloads, identity verification method, and authoritative data source.
+3. Create a membership with an effective date, expiration date, organization/project scope, and required roles.
+4. Configure appropriate authentication, potentially including SSO federation and risk-based MFA.
+5. Provision accounts/groups to relevant applications; verify that actual permissions match the approved scope.
 
-Ví dụ: đối tác Logistics A có hợp đồng vận chuyển tại miền Bắc. Một nhân viên được cấp quyền xem trạng thái **đơn hàng thuộc miền Bắc của Logistics A**, không được xem dữ liệu của nhà vận chuyển khác hoặc sửa thông tin thanh toán.
+Example: partner Logistics A has a shipping contract in the Northern region. An employee is granted permission to view the status of **Northern-region orders belonging to Logistics A**, and cannot view other carriers' data or edit payment details.
 
-### Mover: thay đổi người, nhiệm vụ và phạm vi hợp đồng
+### Mover: Changes in Personnel, Duties, and Contract Scope
 
-Một thành viên có thể chuyển từ vận hành sang quản lý đối soát, đổi dự án hoặc đổi công ty đối tác. IAM phải rà soát entitlement cũ, cập nhật thuộc tính, giới hạn tài nguyên và quyền mới. Quyền được cấp theo dự án cũ không nên tự động tiếp tục tồn tại.
+A member may move from operations to reconciliation, change projects, or switch partner companies. IAM must review old entitlements, update attributes, resource limits, and new permissions. Permissions granted for an old project should not automatically continue existing.
 
-Nếu Logistics A được bổ sung dự án miền Trung, việc mở rộng phạm vi phải xuất phát từ hợp đồng và phê duyệt được ghi nhận; không nên đổi vai trò mọi thành viên thành “toàn quyền” chỉ vì đối tác có thêm dự án.
+If Logistics A adds a Central-region project, expanding scope must come from recorded contract terms and approvals; do not change every member's role to "full access" merely because the partner gained another project.
 
-### Leaver: cá nhân hoặc toàn bộ đối tác kết thúc truy cập
+### Leaver: Individual or Entire Partner Ends Access
 
-Khi một người của đối tác nghỉ việc, khi một workload ngừng hoạt động hoặc hợp đồng hết hạn, cần:
+When a partner employee departs, a workload stops running, or a contract expires:
 
-- Vô hiệu hóa membership và tài khoản thuộc phạm vi bị chấm dứt.
-- Thu hồi vai trò, nhóm, quyền cục bộ, khóa API và credential liên quan.
-- Xử lý session, refresh token và token còn hiệu lực theo khả năng của hệ thống đích.
-- Đối soát tài khoản mồ côi và các ứng dụng không hỗ trợ tự động hóa thu hồi.
-- Thu hồi hoặc chuyển giao quyền sở hữu tài nguyên, lưu bằng chứng theo chính sách.
+- Disable memberships and accounts within the terminated scope.
+- Revoke related roles, groups, local permissions, API keys, and credentials.
+- Handle active sessions, refresh tokens, and unexpired tokens according to target system capabilities.
+- Reconcile orphaned accounts and applications that do not support automated revocation.
+- Revoke or transfer resource ownership; retain evidence per policy.
 
-Không nên coi **“đã gửi lệnh SCIM disable”** là bằng chứng quyền đã mất hiệu lực. Cần kiểm tra ứng dụng đích và thời gian còn hiệu lực của các token không thể thu hồi tức thì.
+Do not treat **"SCIM disable command sent"** as proof that permissions have lost effect. Inspect target applications and the remaining validity of tokens that cannot be revoked immediately.
 
-## 5. RBAC, ABAC và cách ly dữ liệu đối tác
+## 5. RBAC, ABAC, and Partner Data Isolation
 
-**RBAC** hữu ích để chuẩn hóa chức năng: `shipment-viewer` được xem vận đơn, `invoice-submitter` được gửi chứng từ, `partner-admin` có thể quản trị thành viên trong phạm vi được giao. **ABAC** bổ sung ngữ cảnh như `partnerId`, `projectId`, trạng thái hợp đồng, loại dữ liệu hoặc mức đảm bảo phiên.
+**RBAC** is useful for standardizing functions: `shipment-viewer` views waybills, `invoice-submitter` submits billing documents, `partner-admin` can manage members within an assigned scope. **ABAC** adds context such as `partnerId`, `projectId`, contract status, data type, or session assurance level.
 
-Một ví dụ chính sách minh họa:
+An illustrative policy example:
 
 ```text
 ALLOW read_shipment IF
@@ -135,47 +135,47 @@ ALLOW read_shipment IF
 ELSE DENY
 ```
 
-Đây là **giả mã**, không phải cú pháp mặc định của sản phẩm IAM. Việc kiểm tra `partner_id` phải thực thi phía máy chủ/API dựa trên dữ liệu đã được xác minh; không tin giá trị `partnerId` do trình duyệt tự gửi để tự quyết định quyền.
+This is **pseudocode**, not the default syntax of an IAM product. Checking `partner_id` must be enforced server-side/at the API based on verified data; do not trust a `partnerId` value sent by the browser to decide authorization.
 
-Đặc biệt cần ngăn **cross-tenant data exposure**: đối tác A biết ID đơn hàng của đối tác B vẫn không được xem đơn hàng ấy. Kiểm soát truy cập phải thực thi trên **từng tài nguyên**, không chỉ ẩn nút giao diện hay lọc danh sách ở frontend.
+In particular, prevent **cross-tenant data exposure**: partner A knowing partner B's order ID must still not be able to view that order. Access control must be enforced on **each individual resource**, not just by hiding UI buttons or filtering lists in the frontend.
 
-## 6. Quản lý ủy quyền và tài khoản quản trị đối tác
+## 6. Managing Delegation and Partner Admin Accounts
 
-Một số tổ chức cho phép `partner-admin` mời người dùng hoặc điều chỉnh vai trò trong phạm vi đối tác. Quyền quản trị này phải có ranh giới rõ:
+Some organizations allow a `partner-admin` to invite users or adjust roles within the partner's scope. These administrative rights must have clear boundaries:
 
-- Chỉ thao tác với tài khoản thuộc đúng tổ chức hoặc tenant được giao.
-- Không tự cấp vai trò vượt phạm vi được tổ chức vận hành hệ thống cho phép.
-- Có cơ chế phê duyệt bổ sung cho quyền nhạy cảm hoặc phạm vi dữ liệu cao hơn.
-- Thu hồi hoặc chuyển giao quyền quản trị khi người phụ trách đổi vai trò.
-- Ghi kiểm toán ai mời ai, ai phê duyệt, cấp quyền nào và đến bao giờ.
+- Operate only on accounts belonging to the assigned organization or tenant.
+- Do not self-grant roles exceeding what the system-operating organization permits.
+- Require additional approval mechanisms for sensitive permissions or broader data scope.
+- Revoke or transfer admin rights when the responsible person changes roles.
+- Log for audit who invited whom, who approved, which permissions were granted, and until when.
 
-Nếu một ứng dụng đối tác gọi API thay mặt người dùng, có thể phải phân biệt **ứng dụng đang gọi** và **người dùng được đại diện**, rồi kiểm tra cả quyền của ứng dụng và phạm vi ủy quyền của người dùng. Token dành cho workload không nên mặc nhiên mang tất cả quyền của người dùng đối tác.
+If a partner application calls an API on behalf of a user, it may be necessary to distinguish the **calling application** from the **represented user**, then verify both the application's permissions and the user's delegation scope. Workload tokens should not implicitly carry all permissions of partner users.
 
-## 7. Kiểm toán, rà soát và giảm quyền truy cập tồn dư
+## 7. Auditing, Review, and Reducing Residual Access
 
-Partner access thường chịu rủi ro đặc thù: tổ chức không trực tiếp quản lý thay đổi nhân sự của đối tác, dữ liệu phân tán qua nhiều ứng dụng, quyền mở rộng theo hợp đồng và credential tích hợp được dùng lâu dài.
+Partner access carries specific risks: the organization does not directly manage partner staffing changes, data spans multiple applications, permissions expand with contracts, and integration credentials are used long-term.
 
-Một chương trình kiểm soát nên bao gồm:
+A control program should include:
 
-1. **Sponsor ownership:** mỗi quan hệ đối tác, tài khoản và workload có đầu mối chịu trách nhiệm đang hoạt động.
-2. **Expiration by default:** quyền tạm thời và membership có hạn theo hợp đồng hoặc kỳ phê duyệt; gia hạn yêu cầu xác nhận nhu cầu.
-3. **Access certification:** rà soát người dùng, vai trò, quyền đặc quyền và phạm vi dữ liệu theo chu kỳ, đồng thời kiểm tra theo sự kiện Mover/Leaver.
-4. **Reconciliation:** so sánh dữ liệu đối tác/IdP với quyền thực tế trong portal, ứng dụng cũ và hệ thống API.
-5. **Revocation verification:** đo từ lúc nhận sự kiện kết thúc đến lúc truy cập thực sự bị chặn tại ứng dụng đích.
-6. **Auditability:** lưu định danh đối tác, subject, tài nguyên, hành động, kết quả cho phép/từ chối và căn cứ chính sách; không ghi mật khẩu, API key hay token nguyên văn vào log.
+1. **Sponsor ownership:** every partner relationship, account, and workload has an active accountable point of contact.
+2. **Expiration by default:** temporary access and memberships expire with the contract or approval period; renewal requires confirming need.
+3. **Access certification:** review users, roles, privileged permissions, and data scopes periodically as well as upon Mover/Leaver events.
+4. **Reconciliation:** compare partner/IdP data against actual permissions in portals, legacy apps, and API systems.
+5. **Revocation verification:** measure from receiving a termination event until access is actually blocked at the target application.
+6. **Auditability:** record partner ID, subject, resource, action, allow/deny result, and policy basis; do not log passwords, API keys, or raw tokens.
 
-Chỉ số theo dõi có thể gồm số tài khoản đối tác không còn sponsor, membership quá hạn, quyền không gắn với hợp đồng, ứng dụng chưa hoàn thành deprovisioning và số lần vi phạm phạm vi tenant bị từ chối.
+Tracked metrics may include the number of partner accounts lacking a sponsor, overdue memberships, permissions untied to a contract, applications with incomplete deprovisioning, and denied tenant-boundary violation attempts.
 
-## 8. Các tình huống thực hành
+## 8. Practice Scenarios
 
-**Tình huống A – Nhân viên đối tác nghỉ việc:** IdP của đối tác khóa tài khoản, nhưng portal B2B vẫn có session cũ. Có thể kết luận quyền đã thu hồi hết chưa? **Chưa.** Phải kiểm tra token/phiên và các quyền cục bộ tại portal, đồng thời xác nhận cơ chế deprovision.
+**Scenario A – Partner employee leaves:** The partner's IdP locks the account, yet the B2B portal still holds an old session. Can you conclude all permissions are revoked? **No.** Tokens/sessions and local portal permissions must be checked, and the deprovisioning mechanism verified.
 
-**Tình huống B – Mở rộng hợp đồng:** Logistics A nhận thêm dự án nhưng chỉ một nhóm được phê duyệt tham gia. Có nên tự động mở quyền toàn bộ nhân viên Logistics A? **Không.** Cần cập nhật phạm vi dự án và membership hoặc thuộc tính của những người đủ điều kiện.
+**Scenario B – Contract expansion:** Logistics A takes on an additional project, but only one approved team participates. Should access automatically open for all Logistics A employees? **No.** Update project scope and memberships or attributes only for eligible personnel.
 
-**Tình huống C – Đối tác A gửi ID dữ liệu của đối tác B:** Portal có nên trả dữ liệu nếu người dùng có vai trò `shipment-viewer`? **Không.** Vai trò phải kết hợp kiểm tra chủ sở hữu tài nguyên và ngữ cảnh tenant.
+**Scenario C – Partner A sends partner B's data ID:** Should the portal return the data if the user holds the `shipment-viewer` role? **No.** Roles must be combined with resource ownership and tenant context checks.
 
-**Tình huống D – Kết thúc hợp đồng:** Tổ chức đã vô hiệu hóa tài khoản người dùng nhưng quên client credential của ứng dụng tích hợp. Có hoàn tất Leaver chưa? **Chưa.** Phải rà soát và thu hồi cả human identity lẫn service/workload identity liên quan đến hợp đồng.
+**Scenario D – Contract termination:** The organization disables user accounts yet forgets an integrated application's client credentials. Is Leaver complete? **No.** Both human identities and service/workload identities associated with the contract must be reviewed and revoked.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Partner** trong IAM là chủ thể bên ngoài được gắn với quan hệ kinh doanh, sponsor và phạm vi quyền xác định. Quản lý tốt phải liên kết **đối tác – cá nhân/workload – tài khoản – vai trò – tài nguyên – hợp đồng**, dùng **IdP/SSO** để xác thực, **SCIM** hoặc connector để đồng bộ vòng đời, **RBAC/ABAC** để kiểm soát tài nguyên, và **Joiner–Mover–Leaver** để cấp, rà soát, thu hồi quyền. Cốt lõi là ngăn đối tác truy cập ngoài phạm vi được giao và chứng minh được quyền đã mất hiệu lực khi hợp tác kết thúc.
+A **Partner** in IAM is an external subject bound to a business relationship, a sponsor, and a defined permission scope. Good management links **partner – individual/workload – account – role – resource – contract**, uses **IdP/SSO** for authentication, **SCIM** or connectors for lifecycle sync, **RBAC/ABAC** for resource control, and **Joiner–Mover–Leaver** to grant, review, and revoke access. The essence is preventing partners from accessing beyond their assigned scope and proving access becomes invalid when collaboration ends.

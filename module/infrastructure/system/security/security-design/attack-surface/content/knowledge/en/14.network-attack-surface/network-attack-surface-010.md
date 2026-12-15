@@ -1,393 +1,393 @@
-# Management port: kiểm kê và bảo vệ cổng quản trị mạng
+# Management Port: Inventorying and Protecting Network Management Ports
 
-**Management port** là cổng mạng mà qua đó quản trị viên, hệ thống tự động hoặc control plane quản lý thiết bị, máy chủ, ứng dụng và hạ tầng. Cổng này có thể cung cấp giao diện dòng lệnh, giao diện web quản trị, API điều khiển, giao thức giám sát hoặc kênh truy cập ngoài băng (*out-of-band management*). Ví dụ gồm SSH trên máy chủ Linux, RDP trên Windows, HTTPS của thiết bị mạng, SNMP, IPMI/Redfish của máy chủ vật lý và Kubernetes API.
+A **management port** is a network port through which administrators, automation systems, or a control plane manage devices, servers, applications, and infrastructure. This port may expose a command-line interface, a web management console, a control API, a monitoring protocol, or an *out-of-band management* channel. Examples include SSH on Linux servers, RDP on Windows, HTTPS management on network devices, SNMP, IPMI/Redfish on physical servers, and the Kubernetes API.
 
-Trong quản lý bề mặt tấn công, **management port surface** là tập hợp các listener, địa chỉ, giao thức, đường mạng và danh tính có thể dùng để quản trị hoặc thay đổi trạng thái hệ thống. Cần kiểm kê cả cổng đang lắng nghe trong mạng nội bộ, private cloud, mạng quản trị riêng, VPN, overlay và những cổng được công bố qua NAT, load balancer hoặc public IP. Một cổng không truy cập được từ Internet vẫn có thể tạo rủi ro nếu nhiều máy nội bộ không đáng tin có thể kết nối đến nó.
+In attack surface management, the **management port surface** is the collection of listeners, addresses, protocols, network paths, and identities that can be used to administer or alter system state. Inventory both ports listening on internal networks, private clouds, dedicated management networks, VPNs, and overlays, as well as those exposed via NAT, load balancers, or public IPs. A port unreachable from the Internet still poses risk if numerous untrusted internal hosts can connect to it.
 
-Cổng quản trị thường có quyền cao: người truy cập có thể chạy lệnh, cài phần mềm, thay đổi cấu hình, tạo tài khoản, đọc dữ liệu hoặc điều khiển workload. Vì vậy, mục tiêu là xác định chính xác ai có thể kết nối, từ vùng mạng nào, bằng danh tính nào, với quyền gì và hành động được ghi nhận ra sao. Cần giảm số listener không cần thiết, đặt cổng quản trị trong vùng mạng riêng, giới hạn nguồn truy cập và bảo vệ mọi phiên quản trị bằng xác thực mạnh cùng audit.
+Management ports typically grant high privileges: callers can execute commands, install software, alter configurations, create accounts, read data, or control workloads. Therefore, the goal is to determine precisely who can connect, from which network zone, with which identity, under which permissions, and how actions are logged. Eliminate unnecessary listeners, place management ports in isolated network zones, restrict access sources, and protect every management session with strong authentication and auditing.
 
-## 1. Cổng quản trị và bề mặt tấn công mạng
+## 1. Management ports and the network attack surface
 
-Một dịch vụ quản trị thường được truy cập qua địa chỉ IP hoặc hostname kết hợp với protocol và port. Port chỉ là điểm nhận kết nối; dịch vụ, cấu hình, danh tính và đường đi mạng mới quyết định khả năng tác động. Cùng một cổng TCP 443 có thể phục vụ website công khai hoặc giao diện quản trị nhạy cảm. Ngược lại, một giao diện quản trị có thể chạy trên cổng tùy chỉnh thay vì cổng mặc định.
+A management service is typically reached via an IP address or hostname combined with a protocol and port. The port is merely the connection reception point; the service, configuration, identity, and network path determine the potential impact. The same TCP port 443 can serve a public website or a sensitive management interface. Conversely, a management interface may run on a custom port rather than a default port.
 
-Một management port có thể mở ra các khả năng:
+A management port may expose capabilities such as:
 
-- Đăng nhập tương tác và thực thi lệnh trên máy chủ hoặc thiết bị.
-- Thay đổi cấu hình firewall, router, switch, hypervisor hoặc storage.
-- Quản lý tài khoản, role, khóa, chứng thư và chính sách bảo mật.
-- Tạo, sửa, dừng hoặc xóa VM, container, cluster và workload.
-- Đọc log, memory dump, backup hoặc dữ liệu cấu hình nhạy cảm.
-- Truy cập API điều khiển cloud, Kubernetes hoặc nền tảng ảo hóa.
-- Theo dõi trạng thái và điều khiển phần cứng qua BMC hoặc mạng quản trị riêng.
+- Interactive login and command execution on servers or appliances.
+- Modifying firewall, router, switch, hypervisor, or storage configurations.
+- Managing accounts, roles, keys, certificates, and security policies.
+- Creating, modifying, stopping, or deleting VMs, containers, clusters, and workloads.
+- Reading logs, memory dumps, backups, or sensitive configuration data.
+- Accessing cloud, Kubernetes, or virtualization control APIs.
+- Monitoring status and controlling hardware via a BMC or dedicated management network.
 
-Một endpoint quản trị bị lộ có thể trở thành điểm vào ban đầu. Nếu tài khoản dùng chung, mật khẩu yếu, MFA thiếu hoặc dịch vụ có lỗ hổng, kẻ tấn công có thể chiếm quyền rồi di chuyển ngang sang hệ thống khác. Rủi ro còn tăng khi cổng quản trị có quyền truy cập nhiều mạng hoặc dùng chung credential giữa các môi trường.
+An exposed management endpoint can serve as an initial entry point. With shared accounts, weak passwords, missing MFA, or service vulnerabilities, an attacker can seize control and move laterally to other systems. Risk escalates when management ports can reach multiple networks or share credentials across environments.
 
-### 1.1. Phân biệt management plane và data plane
+### 1.1. Distinguishing the management plane from the data plane
 
-**Management plane** dùng để cấu hình, điều khiển, giám sát và quản trị tài nguyên. **Data plane** xử lý lưu lượng hoặc nghiệp vụ thông thường, ví dụ chuyển tiếp gói tin, phục vụ request web hoặc xử lý giao dịch. Hai plane có thể dùng chung thiết bị nhưng nên được phân tách về mạng, danh tính và quyền.
+The **management plane** configures, controls, monitors, and administers resources. The **data plane** processes regular traffic or business operations, such as forwarding packets, serving web requests, or processing transactions. Both planes may reside on the same device yet should be separated across network, identity, and privilege boundaries.
 
-Ví dụ, router chuyển tiếp lưu lượng người dùng trên data plane nhưng giao diện SSH/HTTPS quản trị nằm trên management plane. Nếu giao diện quản trị có thể truy cập từ mạng người dùng hoặc Internet, ranh giới giữa hai plane bị mở rộng. Thiết kế tốt giới hạn đường quản trị vào mạng quản trị hoặc kênh truy cập được kiểm soát.
+For example, a router forwards user traffic on the data plane while its administrative SSH/HTTPS interface sits on the management plane. If the management interface is reachable from user networks or the Internet, the boundary between planes is weakened. Sound design restricts management paths to dedicated management networks or controlled access channels.
 
-### 1.2. In-band và out-of-band management
+### 1.2. In-band and out-of-band management
 
-- **In-band management:** quản trị đi qua mạng sản xuất hoặc một phần hạ tầng mạng đang phục vụ nghiệp vụ.
-- **Out-of-band management (OOB):** quản trị qua mạng riêng, thường dùng cho BMC, console server hoặc thiết bị mạng, tách khỏi data plane.
+- **In-band management:** administration traverses the production network or infrastructure carrying live business traffic.
+- **Out-of-band management (OOB):** administration travels over a dedicated network, commonly used for BMCs, console servers, or network gear, isolated from the data plane.
 
-OOB giúp quản trị khi mạng sản xuất gặp sự cố, nhưng bản thân mạng OOB là vùng đặc quyền rất nhạy cảm. Nếu nó được nối rộng, dùng credential mặc định hoặc thiếu giám sát, kẻ tấn công có thể điều khiển phần cứng ngay cả khi hệ điều hành máy chủ không còn truy cập được. Cần phân vùng, kiểm soát danh tính và audit cho OOB như một hệ thống production quan trọng.
+OOB enables administration during production network outages, yet the OOB network itself is a highly sensitive privileged zone. If it is broadly connected, uses default credentials, or lacks monitoring, attackers can control hardware even when the host OS is unreachable. Segment, authenticate, and audit OOB like critical production infrastructure.
 
-## 2. Các giao thức và cổng quản trị thường gặp
+## 2. Common management protocols and ports
 
-Bảng dưới đây liệt kê một số cổng mặc định thường thấy để hỗ trợ kiểm kê. Port có thể thay đổi theo sản phẩm, phiên bản và cấu hình; không dùng danh sách này làm bằng chứng rằng một dịch vụ chắc chắn đang chạy. Cần xác minh từ cấu hình, socket listener, thiết bị và response thực tế trong phạm vi được phép.
+The table below lists common default ports to aid inventorying. Ports vary by product, version, and configuration; do not treat this list as proof that a service is actually running. Verify from configurations, socket listeners, appliances, and live responses within authorized scope.
 
-| Dịch vụ/giao thức | Cổng thường gặp | Mục đích và lưu ý bảo mật |
+| Service/protocol | Common port | Purpose and security notes |
 |---|---:|---|
-| SSH | TCP 22 | Quản trị shell, truyền tệp và tunnel; giới hạn nguồn, dùng khóa/chứng thư, MFA hoặc access gateway |
-| Telnet | TCP 23 | Quản trị dòng lệnh không mã hóa; nên vô hiệu hóa và thay bằng giao thức an toàn |
-| RDP | TCP/UDP 3389 | Truy cập desktop Windows; không công bố trực tiếp ra Internet, bật NLA và kiểm soát gateway |
-| WinRM HTTP/HTTPS | TCP 5985/5986 | Quản trị từ xa Windows; ưu tiên kênh HTTPS hoặc cơ chế Kerberos/được bảo vệ trong mạng tin cậy |
-| VNC | TCP 5900 trở lên | Remote desktop; bảo vệ bằng tunnel/gateway, xác thực mạnh và giới hạn nguồn |
-| SNMP | UDP 161; trap thường UDP 162 | Giám sát và một số thao tác quản trị; ưu tiên SNMPv3 authPriv, loại bỏ community mặc định |
-| IPMI | UDP 623 | Quản trị phần cứng qua BMC; chỉ đặt trong OOB riêng và giới hạn chặt nguồn truy cập |
-| Redfish | HTTPS, thường TCP 443 | API quản trị phần cứng/BMC; TLS, RBAC, credential riêng và audit |
-| Giao diện quản trị thiết bị | HTTPS, thường 443/8443 hoặc cổng tùy chỉnh | Router, switch, firewall, storage; không suy luận từ port, cần inventory thiết bị và service |
-| Kubernetes API server | TCP 6443 thường gặp | Control plane cluster; giới hạn network, xác thực mạnh và RBAC tối thiểu |
-| etcd client/peer | TCP 2379/2380 thường gặp | Kho trạng thái cluster; không công bố cho mạng không tin cậy, dùng TLS và quyền riêng |
-| Kubelet API | TCP 10250 thường gặp | API quản trị node; yêu cầu xác thực/ủy quyền và giới hạn đường truy cập |
-| Docker remote API | TCP 2375/2376 thường gặp | Điều khiển Docker daemon; không mở plaintext, bảo vệ bằng TLS và network isolation nếu cần remote access |
-| NETCONF over SSH | TCP 830 thường gặp | Quản trị thiết bị mạng; phân quyền theo datastore/operation và audit |
-| HTTPS admin console | TCP 443, 8443, 9443 hoặc tùy chỉnh | Giao diện quản trị ứng dụng, hypervisor, storage và middleware; xác định route và role thực tế |
+| SSH | TCP 22 | Shell administration, file transfer, and tunnels; restrict sources, use keys/certs, MFA, or access gateways |
+| Telnet | TCP 23 | Unencrypted command-line administration; disable and replace with secure protocols |
+| RDP | TCP/UDP 3389 | Windows desktop access; never expose directly to the Internet, enable NLA, and enforce gateway controls |
+| WinRM HTTP/HTTPS | TCP 5985/5986 | Windows remote management; prefer HTTPS or Kerberos/protected channels in trusted networks |
+| VNC | TCP 5900 and above | Remote desktop; protect via tunnels/gateways, strong authentication, and source restrictions |
+| SNMP | UDP 161; traps typically UDP 162 | Monitoring and select management actions; prefer SNMPv3 `authPriv` and remove default communities |
+| IPMI | UDP 623 | Hardware management via BMC; place strictly in isolated OOB and tightly restrict access sources |
+| Redfish | HTTPS, typically TCP 443 | Hardware/BMC management API; enforce TLS, RBAC, dedicated credentials, and auditing |
+| Device management interfaces | HTTPS, often 443/8443 or custom ports | Routers, switches, firewalls, storage; never infer from port alone, inventory devices and services |
+| Kubernetes API server | TCP 6443 common | Cluster control plane; restrict networks, enforce strong auth and least-privilege RBAC |
+| etcd client/peer | TCP 2379/2380 common | Cluster state store; never expose to untrusted networks, enforce TLS and separate permissions |
+| Kubelet API | TCP 10250 common | Node management API; require authentication/authorization and restrict access paths |
+| Docker remote API | TCP 2375/2376 common | Controls Docker daemon; never open plaintext, protect with TLS and network isolation if remote access is required |
+| NETCONF over SSH | TCP 830 common | Network device management; authorize by datastore/operation and audit |
+| HTTPS admin consoles | TCP 443, 8443, 9443, or custom | Application, hypervisor, storage, and middleware admin consoles; verify actual routes and roles |
 
-Một số cổng database như PostgreSQL 5432, MySQL 3306 hoặc Redis 6379 thường phục vụ truy cập dữ liệu, nhưng có thể trở thành đường quản trị hoặc điều khiển tùy cấu hình và quyền. Inventory cần phân loại theo chức năng thực tế, không chỉ dựa trên tên sản phẩm hoặc số port.
+Database ports such as PostgreSQL 5432, MySQL 3306, or Redis 6379 normally serve data access, yet can become administrative or control channels depending on configuration and privileges. Inventories should classify by actual function rather than product name or port number alone.
 
-## 3. Xác định phạm vi management port cần kiểm kê
+## 3. Defining the scope of management ports to inventory
 
-Kiểm kê nên bao phủ tài sản vật lý, ảo hóa, cloud, container, network và ứng dụng. Một tài sản có thể có nhiều giao diện quản trị, mỗi giao diện nằm trong một subnet hoặc control plane khác nhau.
+Inventorying must cover physical, virtualized, cloud, container, network, and application assets. A single asset may expose multiple management interfaces across different subnets or control planes.
 
-| Nhóm tài sản | Điểm quản trị thường gặp | Câu hỏi cần trả lời |
+| Asset category | Common management points | Questions to answer |
 |---|---|---|
-| Linux/Unix server | SSH, console, agent/API quản trị | Ai có shell, sudo hoặc quyền truy cập hệ thống? |
-| Windows server | RDP, WinRM, MMC/management agent | Ai được remote login và quản trị dịch vụ? |
-| Router/switch/firewall | SSH, HTTPS, NETCONF, SNMP | Giao diện quản trị có tách khỏi VLAN người dùng không? |
-| Hypervisor/virtualization | Web console, API, SSH, host shell | Ai có thể tạo VM hoặc truy cập console máy ảo? |
-| BMC/OOB | IPMI, Redfish, console server | Mạng OOB có độc lập và được kiểm soát riêng không? |
-| Kubernetes/container | API server, kubelet, container runtime socket/API | Ai có quyền cluster-admin hoặc điều khiển node? |
-| Cloud control plane | Console web, provider API, CLI endpoint | IAM role, federation và policy nào cho phép thay đổi tài nguyên? |
-| Storage/backup | Web admin, SSH, API, management agent | Ai có thể đọc backup, snapshot hoặc thay retention? |
-| Database/middleware | Admin console, management API, shell | Credential và quyền quản trị có tách khỏi ứng dụng không? |
-| Security appliances | SIEM, EDR, WAF, scanner console/API | Ai có thể tắt kiểm soát hoặc thay đổi detection policy? |
+| Linux/Unix servers | SSH, console, management agents/APIs | Who has shell, sudo, or system access privileges? |
+| Windows servers | RDP, WinRM, MMC/management agents | Who can remote log on and administer services? |
+| Routers/switches/firewalls | SSH, HTTPS, NETCONF, SNMP | Are management interfaces isolated from user VLANs? |
+| Hypervisors/virtualization | Web consoles, APIs, SSH, host shells | Who can create VMs or access VM consoles? |
+| BMC/OOB | IPMI, Redfish, console servers | Is the OOB network independent and separately controlled? |
+| Kubernetes/containers | API server, kubelet, container runtime sockets/APIs | Who holds `cluster-admin` or node control permissions? |
+| Cloud control planes | Web consoles, provider APIs, CLI endpoints | Which IAM roles, federations, and policies allow resource changes? |
+| Storage/backup | Web admin, SSH, APIs, management agents | Who can read backups, snapshots, or alter retention? |
+| Databases/middleware | Admin consoles, management APIs, shells | Are admin credentials and privileges separated from applications? |
+| Security appliances | SIEM, EDR, WAF, scanner consoles/APIs | Who can disable controls or alter detection policies? |
 
-### 3.1. Nguồn dữ liệu inventory
+### 3.1. Inventory data sources
 
-Kết hợp nhiều nguồn để phát hiện listener và đường quản trị:
+Combine multiple sources to uncover listeners and management paths:
 
-- CMDB, asset registry, service catalog và sơ đồ mạng.
-- Cấu hình firewall, router, security group, network ACL và load balancer.
-- Cloud asset inventory, control plane audit và cấu hình private/public endpoint.
-- Endpoint management, EDR, vulnerability management và cấu hình máy chủ.
-- Cấu hình switch, VLAN, VPN, bastion, ZTNA và privileged access management.
-- Danh sách BMC, hypervisor, storage, backup và thiết bị mạng.
-- Socket listener trên máy chủ và cấu hình service.
-- DNS, IPAM, NAT, route table, flow log và telemetry đã được phê duyệt.
+- CMDBs, asset registries, service catalogs, and network diagrams.
+- Firewall, router, security group, network ACL, and load balancer configurations.
+- Cloud asset inventories, control-plane audits, and private/public endpoint configs.
+- Endpoint management, EDR, vulnerability management, and server configurations.
+- Switch, VLAN, VPN, bastion, ZTNA, and privileged access management configurations.
+- Lists of BMCs, hypervisors, storage, backup systems, and network appliances.
+- Listening sockets on hosts and service configurations.
+- DNS, IPAM, NAT, route tables, flow logs, and approved telemetry.
 
-Không dùng một nguồn đơn lẻ làm sự thật tuyệt đối. CMDB có thể thiếu tài sản tạm thời; firewall rule có thể tồn tại nhưng dịch vụ không còn chạy; port scan có thể bỏ sót listener chỉ bind vào loopback, IPv6 hoặc chỉ xuất hiện theo thời điểm. Đối chiếu cấu hình khai báo với trạng thái quan sát được.
+Never treat a single source as absolute truth. CMDBs may miss ephemeral assets; firewall rules may exist for stopped services; port scans miss loopback-bound, IPv6, or intermittent listeners. Reconcile declarative configs against observed runtime state.
 
-### 3.2. Phát hiện listener trên máy chủ
+### 3.2. Discovering listeners on hosts
 
-Trên Linux, lệnh chỉ đọc sau có thể giúp kiểm tra socket đang lắng nghe:
+On Linux, the following read-only command helps inspect listening sockets:
 
 ```bash
 ss -lntup
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-NetTCPConnection -State Listen |
   Select-Object LocalAddress, LocalPort, OwningProcess
 ```
 
-Các lệnh này chỉ cho biết listener tại thời điểm chạy và trong phạm vi quyền quan sát của người thực hiện. Cần ánh xạ PID sang service/process, xác định địa chỉ bind, kiểm tra UDP listener riêng và đối chiếu với firewall. Không kết luận rằng một listener có thể truy cập từ xa chỉ từ việc nó xuất hiện trong danh sách local.
+These commands show only listeners active at execution time within the operator's observation privileges. Map PIDs to services/processes, verify bind addresses, inspect UDP listeners separately, and cross-check against firewalls. Do not conclude a listener is remotely reachable solely because it appears locally.
 
-### 3.3. Kiểm tra IPv4, IPv6 và các đường công bố
+### 3.3. Checking IPv4, IPv6, and exposure paths
 
-Một dịch vụ có thể bind vào `0.0.0.0`, địa chỉ interface cụ thể, loopback hoặc IPv6 wildcard. Cấu hình firewall IPv4 không tự động chứng minh IPv6 đã được giới hạn. Kiểm kê cần xem cả:
+A service may bind to `0.0.0.0`, a specific interface address, loopback, or the IPv6 wildcard. An IPv4 firewall rule does not prove IPv6 is restricted. Inventories must inspect:
 
-- IPv4 và IPv6 listener.
-- Public IP, private IP, NAT và port forwarding.
-- Load balancer, reverse proxy, ingress controller và gateway.
-- VPN, peering, transit gateway, overlay và route giữa các vùng.
-- Kubernetes NodePort, hostNetwork, port-forward và service type LoadBalancer.
-- Reverse tunnel hoặc agent tạo kết nối outbound để mở đường quản trị.
+- IPv4 and IPv6 listeners.
+- Public IPs, private IPs, NAT, and port forwarding.
+- Load balancers, reverse proxies, ingress controllers, and gateways.
+- VPNs, peering, transit gateways, overlays, and inter-zone routing.
+- Kubernetes NodePort, `hostNetwork`, port-forward, and LoadBalancer services.
+- Reverse tunnels or agents opening outbound connections to create management channels.
 
-Một cổng không có public IP vẫn có thể bị truy cập từ mạng peering hoặc subnet dùng chung. Phạm vi đánh giá phải dựa trên đường kết nối thực tế và trust boundary, không chỉ dựa trên nhãn public/private.
+A port without a public IP may still be reachable from peered networks or shared subnets. Assessment scope must reflect real connectivity paths and trust boundaries rather than public/private labels alone.
 
-## 4. Trường cần có trong management port inventory
+## 4. Required fields in a management port inventory
 
-Mỗi bản ghi nên mô tả một listener hoặc một endpoint quản trị cụ thể. Nếu cùng một host có SSH cho admin, HTTPS cho console và BMC trên OOB, hãy tạo bản ghi riêng để quyền và đường truy cập không bị gộp chung.
+Each record should describe a specific management listener or endpoint. If one host exposes SSH for admins, HTTPS for a console, and a BMC on OOB, create separate records so privileges and paths are not conflated.
 
-| Nhóm | Trường nên ghi nhận | Câu hỏi cần trả lời |
+| Category | Fields to record | Question to answer |
 |---|---|---|
-| Tài sản | Asset ID, hostname, IP, environment, criticality | Listener thuộc tài sản nào? |
-| Endpoint | Port, protocol TCP/UDP, service, version | Dịch vụ thực tế là gì? |
-| Binding | Interface, IPv4/IPv6, loopback, wildcard | Dịch vụ lắng nghe trên địa chỉ nào? |
-| Exposure | Public/private, NAT, LB, subnet, security group | Những vùng nào có thể kết nối? |
-| Network path | Source zone, destination zone, route, firewall rule | Đường quản trị đi qua đâu? |
-| Identity | User, service account, certificate, federation | Ai xác thực với endpoint? |
-| Authentication | Password, key, MFA, Kerberos, mTLS | Cơ chế xác thực nào được dùng? |
-| Authorization | Role, privilege, command scope, RBAC | Sau khi đăng nhập, có thể làm gì? |
-| Protection | TLS, protocol version, cipher, source allowlist | Kênh và nguồn truy cập được bảo vệ ra sao? |
-| Operations | Bastion, PAM, JIT, session recording | Phiên quản trị được cấp và giám sát thế nào? |
-| Logging | Auth event, command/audit log, retention | Có thể truy vết hành động không? |
-| Ownership | Owner team, operator, security contact | Ai chịu trách nhiệm? |
-| Lifecycle | Active, disabled, exception, last review | Cổng còn cần thiết không? |
+| Asset | Asset ID, hostname, IP, environment, criticality | Which asset owns the listener? |
+| Endpoint | Port, TCP/UDP protocol, service, version | What is the actual service? |
+| Binding | Interface, IPv4/IPv6, loopback, wildcard | Which addresses does it listen on? |
+| Exposure | Public/private, NAT, LB, subnet, security group | Which zones can connect? |
+| Network path | Source zone, destination zone, route, firewall rule | Where does the management path traverse? |
+| Identity | User, service account, certificate, federation | Who authenticates to the endpoint? |
+| Authentication | Password, key, MFA, Kerberos, mTLS | Which authentication mechanism is used? |
+| Authorization | Role, privilege, command scope, RBAC | What actions are allowed after login? |
+| Protection | TLS, protocol version, ciphers, source allowlist | How are the channel and source protected? |
+| Operations | Bastion, PAM, JIT, session recording | How are admin sessions granted and monitored? |
+| Logging | Auth events, command/audit logs, retention | Can actions be traced? |
+| Ownership | Owner team, operator, security contact | Who is accountable? |
+| Lifecycle | Active, disabled, exception, last review | Is the port still needed? |
 
-Nếu chưa xác định được owner, source range hoặc service version, ghi rõ `unknown`/`pending-validation` và giao người chịu trách nhiệm xác minh. Không tự suy đoán từ số port hoặc tên host.
+If owner, source range, or service version is unknown, explicitly record `unknown`/`pending-validation` and assign an owner to verify. Never guess from port numbers or hostnames.
 
-## 5. Đánh giá mức độ phơi lộ và đường tấn công
+## 5. Assessing exposure and attack paths
 
-Không phải mọi management port đều có mức rủi ro giống nhau. Ưu tiên dựa trên khả năng tiếp cận, quyền sau xác thực, độ nhạy cảm của tài sản và khả năng di chuyển ngang.
+Not all management ports carry equal risk. Prioritize by reachability, post-authentication privileges, asset sensitivity, and lateral movement potential.
 
-Các chiều đánh giá:
+Assessment dimensions:
 
-- **Reachability:** từ Internet, mạng người dùng, mạng đối tác, VPN, subnet ứng dụng hay chỉ từ bastion?
-- **Authentication:** có cho phép anonymous, password-only, credential mặc định hoặc cơ chế yếu không?
-- **Authorization:** tài khoản có quyền admin toàn hệ thống hay chỉ một tác vụ cụ thể?
-- **Protocol security:** có mã hóa, xác minh peer, chống downgrade và quản lý chứng thư không?
-- **Service exposure:** phiên bản, patch level, tính năng không cần thiết và cấu hình mặc định.
-- **Asset impact:** tài sản có dữ liệu nhạy cảm, quyền cloud, backup hoặc khả năng điều khiển nhiều workload không?
-- **Lateral movement:** endpoint có thể truy cập subnet khác, domain controller, hypervisor, storage hoặc control plane không?
-- **Detection:** đăng nhập, thay đổi cấu hình và lệnh quản trị có được ghi nhận và cảnh báo không?
+- **Reachability:** from the Internet, user networks, partner networks, VPNs, application subnets, or bastions only?
+- **Authentication:** does it permit anonymous, password-only, default credentials, or weak mechanisms?
+- **Authorization:** do accounts grant full system admin rights or scoped task privileges?
+- **Protocol security:** are encryption, peer verification, anti-downgrade, and certificate management enforced?
+- **Service exposure:** version, patch level, unnecessary features, and default configurations.
+- **Asset impact:** does the asset hold sensitive data, cloud privileges, backups, or multi-workload control?
+- **Lateral movement:** can the endpoint reach other subnets, domain controllers, hypervisors, storage, or control planes?
+- **Detection:** are logins, configuration changes, and admin commands logged and alerted?
 
-### 5.1. Ví dụ attack path
+### 5.1. Example attack path
 
 ```mermaid
 flowchart LR
-    A[Internet hoặc mạng không tin cậy] --> B[Management port lộ ra]
-    B --> C[Credential yếu / thiếu MFA / lỗ hổng]
-    C --> D[Chiếm quyền quản trị host]
-    D --> E[Credential hoặc secret có sẵn trên host]
-    E --> F[Truy cập mạng nội bộ / control plane]
-    F --> G[Hypervisor, backup, directory hoặc cluster]
-    G --> H[Tác động diện rộng và persistence]
+    A[Internet or untrusted network] --> B[Exposed management port]
+    B --> C[Weak credentials / missing MFA / vulnerability]
+    C --> D[Host admin takeover]
+    D --> E[Credentials or secrets stored on host]
+    E --> F[Internal network / control plane access]
+    F --> G[Hypervisor, backup, directory, or cluster]
+    G --> H[Broad impact and persistence]
 ```
 
-Ví dụ này mô tả đường tấn công có thể xảy ra, không khẳng định mọi endpoint đều có đầy đủ các bước. Khi đánh giá, xác minh từng cạnh: nguồn có route đến port không, xác thực có thể bị vượt qua hay không, host có credential nào, egress và lateral path được phép đến đâu.
+This example illustrates a plausible attack path rather than claiming every endpoint exhibits every step. When assessing, verify each edge: whether the source has a route to the port, whether auth can be bypassed, which credentials reside on the host, and how far egress and lateral paths extend.
 
-### 5.2. Các cấu hình làm tăng rủi ro
+### 5.2. Risk-increasing configurations
 
-- SSH/RDP/WinRM hoặc console quản trị được công bố rộng ra Internet.
-- Telnet hoặc giao thức quản trị không mã hóa còn hoạt động.
-- Dùng tài khoản mặc định, password dùng chung hoặc credential không xoay vòng.
-- Không có MFA cho tài khoản đặc quyền hoặc không kiểm soát đăng nhập từ thiết bị lạ.
-- Cổng quản trị bind trên mọi interface dù chỉ cần mạng quản trị.
-- Firewall rule cho phép toàn bộ subnet hoặc mọi nguồn thay vì danh sách cụ thể.
-- BMC/IPMI có thể truy cập từ mạng người dùng hoặc mạng sản xuất.
-- Kubernetes API, kubelet, etcd hoặc Docker daemon bị công bố ra vùng không tin cậy.
-- Service account quản trị dùng chung nhiều hệ thống và có quyền rộng.
-- Không có audit log hoặc log không thể liên kết với danh tính cá nhân.
-- Cổng vẫn mở sau khi ứng dụng, thiết bị hoặc môi trường đã ngừng sử dụng.
+- SSH/RDP/WinRM or admin consoles broadly exposed to the Internet.
+- Telnet or unencrypted management protocols left enabled.
+- Default accounts, shared passwords, or unrotated credentials.
+- Missing MFA for privileged accounts or no controls on unknown devices.
+- Management ports bound on all interfaces when only the management network is needed.
+- Firewall rules allowing entire subnets or any source instead of explicit lists.
+- BMC/IPMI reachable from user or production networks.
+- Kubernetes API, kubelet, etcd, or Docker daemon exposed to untrusted zones.
+- Shared admin service accounts with broad cross-system permissions.
+- Missing audit logs or logs untraceable to individual identities.
+- Ports left open after applications, devices, or environments are retired.
 
-## 6. Phân vùng mạng và giới hạn nguồn truy cập
+## 6. Network segmentation and source access restrictions
 
-Quản trị nên đi qua một đường được thiết kế và kiểm soát. Mô hình thường dùng là chia vùng người dùng, ứng dụng, dữ liệu, quản trị, OOB và vùng đối tác; chỉ cho phép luồng cần thiết qua firewall hoặc policy network.
+Administration should traverse a designed, controlled path. A common model segments user, application, data, management, OOB, and partner zones, permitting only required flows through firewalls or network policies.
 
-### 6.1. Management network riêng
+### 6.1. Dedicated management networks
 
-Đặt giao diện quản trị trong subnet/VLAN hoặc network segment riêng. Chỉ bastion, PAM gateway, jump host hoặc management workstation được quản lý mới có thể kết nối. Không cho phép mạng người dùng thông thường truy cập trực tiếp đến SSH/RDP/HTTPS admin của máy chủ và thiết bị.
+Place management interfaces in dedicated subnets/VLANs or isolated network segments. Only managed bastions, PAM gateways, jump hosts, or management workstations should be permitted to connect. Never allow standard user networks direct access to SSH/RDP/HTTPS admin ports on servers and appliances.
 
-Với OOB, dùng switch, VLAN hoặc fabric riêng khi khả thi. Không bridge OOB vào mạng người dùng. Nếu phải dùng chung hạ tầng vật lý, cần có phân đoạn logic, policy độc lập và kiểm tra route để tránh đường vòng.
+For OOB, use separate switches, VLANs, or fabrics whenever feasible. Never bridge OOB into user networks. When physical infrastructure must be shared, enforce logical segmentation, independent policies, and route checks to prevent bypass paths.
 
-### 6.2. Allowlist nguồn và firewall policy
+### 6.2. Source allowlists and firewall policies
 
-Chỉ cho phép source range cần thiết, ví dụ subnet quản trị hoặc địa chỉ egress của access gateway. Tránh rule `0.0.0.0/0`, `::/0` hoặc cả dải mạng rộng nếu không có lý do được phê duyệt. Kiểm tra cả inbound rule, outbound rule, security group, network ACL, host firewall và policy của thiết bị.
+Allow only necessary source ranges, such as the management subnet or access gateway egress addresses. Avoid `0.0.0.0/0`, `::/0`, or wide ranges without approved justification. Inspect inbound rules, outbound rules, security groups, network ACLs, host firewalls, and appliance policies.
 
-Firewall rule nên có owner, mục đích, ticket/change reference, ngày tạo và thời hạn rà soát. Rule tạm thời cần expiration tự động hoặc lịch nhắc xóa. Khi thay đổi địa chỉ bastion hoặc VPN, cập nhật allowlist theo quy trình để tránh mở rộng ngoài ý muốn.
+Firewall rules should record owner, purpose, ticket/change reference, creation date, and review deadline. Temporary rules need automatic expiration or scheduled removal reminders. When bastion or VPN addresses change, update allowlists via change control to prevent unintended widening.
 
-### 6.3. Không xem VPN là đủ
+### 6.3. Do not treat VPNs as sufficient
 
-VPN tạo kết nối mạng nhưng không tự chứng minh người dùng được phép quản trị mọi host trong mạng. Sau khi kết nối VPN, cần tiếp tục áp dụng identity-aware access, device posture, MFA, RBAC, network segmentation và audit. Tránh cấp VPN toàn mạng cho mọi administrator nếu chỉ cần truy cập một nhóm tài sản.
+A VPN provides network connectivity but does not prove a user is authorized to administer every host on the network. Beyond VPN connection, enforce identity-aware access, device posture, MFA, RBAC, network segmentation, and auditing. Avoid granting full-network VPN access to administrators needing only a specific asset group.
 
-Zero Trust Network Access (ZTNA) có thể cấp quyền theo user, device, application và context. Dù dùng VPN hay ZTNA, cần xác minh policy thực tế, cách xử lý thiết bị không đạt posture và khả năng truy cập trực tiếp bỏ qua gateway.
+Zero Trust Network Access (ZTNA) can grant access by user, device, application, and context. Whether using VPN or ZTNA, verify actual policies, handling of non-compliant devices, and absence of direct bypass paths around gateways.
 
-## 7. Bastion, PAM và quyền truy cập đặc quyền
+## 7. Bastions, PAM, and privileged access
 
-**Bastion/jump host** là điểm trung gian được kiểm soát để truy cập tài sản quản trị. **Privileged Access Management (PAM)** quản lý cấp phát, sử dụng, giám sát và thu hồi quyền đặc quyền. Hai cơ chế có thể phối hợp nhưng không giống nhau: bastion kiểm soát đường kết nối, PAM quản lý vòng đời credential và phiên đặc quyền.
+A **bastion/jump host** is a controlled intermediary for reaching administrative assets. **Privileged Access Management (PAM)** governs provisioning, usage, monitoring, and revocation of privileged access. These two complement each other without being identical: bastions control connection paths, while PAM manages credential lifecycles and privileged sessions.
 
-Kiểm soát nên có:
+Recommended controls:
 
-- Administrator dùng danh tính cá nhân, không dùng tài khoản chia sẻ khi có thể tránh.
-- MFA, ưu tiên phương thức chống phishing cho quyền cao.
-- Just-in-time access: cấp quyền trong khoảng thời gian và phạm vi cần thiết.
-- Just-enough administration: chỉ cấp lệnh, role hoặc tài nguyên cần cho tác vụ.
-- Credential vaulting, rotation và checkout có phê duyệt khi phù hợp.
-- Session recording hoặc command audit cho hệ thống nhạy cảm.
-- Tự động thu hồi quyền và session khi hết hạn hoặc có sự cố.
-- Tách tài khoản thường dùng với tài khoản quản trị.
-- Quy trình break-glass có kiểm soát, cảnh báo tức thời và rà soát sau sử dụng.
+- Administrators use named individual identities rather than shared accounts whenever avoidable.
+- MFA, prioritizing phishing-resistant methods for high privileges.
+- Just-in-time access: granting permissions for the required window and scope only.
+- Just-enough administration: granting only commands, roles, or resources needed for the task.
+- Credential vaulting, rotation, and approved checkout where appropriate.
+- Session recording or command auditing on sensitive systems.
+- Automatic revocation of permissions and sessions upon expiration or incident.
+- Separating everyday user accounts from administrative accounts.
+- Controlled break-glass procedures with immediate alerts and post-use review.
 
-Bastion không nên trở thành một host đa dụng có thể truy cập mọi mạng. Cần harden, vá lỗi, giới hạn egress, không lưu secret lâu dài và theo dõi mọi phiên. Nếu bastion bị chiếm, đường quản trị tập trung có thể trở thành điểm pivot lớn.
+A bastion must not become a general-purpose host reachable across all networks. Harden it, patch it, restrict egress, avoid long-term secret storage, and monitor every session. If a bastion is compromised, centralized management paths can become a major pivot point.
 
-## 8. Gia cố theo giao thức quản trị
+## 8. Hardening by management protocol
 
 ### 8.1. SSH
 
-- Tắt Telnet và SSH version/protocol cũ; chỉ cho phép cấu hình được hệ điều hành hỗ trợ an toàn.
-- Ưu tiên khóa hoặc chứng thư SSH được quản lý; hạn chế password login theo chính sách.
-- Tắt root login trực tiếp nếu không có nhu cầu ngoại lệ được kiểm soát.
-- Giới hạn user/group, source address và quyền forwarding.
-- Tắt agent forwarding, X11 forwarding hoặc TCP forwarding khi không cần.
-- Dùng MFA hoặc access gateway cho quyền cao; quản lý vòng đời khóa và thu hồi khóa bị lộ.
-- Ghi nhận đăng nhập, thay đổi authorized keys, sudo và command audit theo mức phù hợp.
+- Disable Telnet and deprecated SSH versions/protocols; allow only OS-supported secure configurations.
+- Prefer managed SSH keys or certificates; restrict password authentication per policy.
+- Disable direct root login absent a tightly controlled exception.
+- Restrict allowed users/groups, source addresses, and forwarding privileges.
+- Disable agent forwarding, X11 forwarding, and TCP forwarding when unneeded.
+- Enforce MFA or access gateways for high privileges; manage key lifecycles and revoke compromised keys.
+- Log logins, `authorized_keys` modifications, `sudo`, and command audits as appropriate.
 
-### 8.2. RDP và Windows Remote Management
+### 8.2. RDP and Windows Remote Management
 
-- Không công bố RDP trực tiếp ra Internet; đi qua VPN/ZTNA hoặc RD Gateway được kiểm soát.
-- Bật Network Level Authentication (NLA) và dùng TLS/cấu hình được hỗ trợ.
-- Giới hạn nhóm được phép Remote Desktop logon và nguồn mạng.
-- Tắt clipboard, drive, printer hoặc device redirection khi không cần.
-- Dùng MFA tại gateway hoặc access layer; theo dõi log đăng nhập và session.
-- Với WinRM, ưu tiên Kerberos hoặc HTTPS theo kiến trúc; không dùng Basic authentication qua HTTP không bảo vệ.
-- Giới hạn endpoint, listener và quyền PowerShell remoting theo role.
+- Never expose RDP directly to the Internet; route via VPN/ZTNA or a controlled RD Gateway.
+- Enable Network Level Authentication (NLA) and use supported TLS/security configurations.
+- Restrict groups allowed Remote Desktop logon and permitted source networks.
+- Disable clipboard, drive, printer, and device redirection when unnecessary.
+- Enforce MFA at gateways or access layers; monitor login and session logs.
+- For WinRM, prefer Kerberos or HTTPS per architecture; avoid unencrypted HTTP Basic authentication.
+- Restrict endpoints, listeners, and PowerShell remoting permissions by role.
 
 ### 8.3. SNMP
 
-- Tránh SNMPv1/v2c khi có thể; community string có thể bị lộ và không cung cấp bảo vệ tương đương xác thực/mã hóa hiện đại.
-- Ưu tiên SNMPv3 với `authPriv` khi thiết bị hỗ trợ.
-- Dùng credential riêng, giới hạn source manager và view/OID cần thiết.
-- Tắt write access nếu chỉ cần monitoring; nếu cần SET, giới hạn user và OID.
-- Không dùng community mặc định hoặc chia sẻ một community giữa nhiều vùng.
-- Kiểm soát SNMP trap/inform và bảo vệ log quản trị.
+- Avoid SNMPv1/v2c whenever possible; community strings can leak and lack protection equivalent to modern authentication/encryption.
+- Prefer SNMPv3 with `authPriv` where supported by devices.
+- Use unique credentials, restricting source managers and required views/OIDs.
+- Disable write access when only monitoring is needed; if SET is required, restrict users and OIDs.
+- Never use default communities or share one community across zones.
+- Control SNMP traps/informs and protect management logs.
 
-### 8.4. IPMI và Redfish
+### 8.4. IPMI and Redfish
 
-- Đặt BMC trên OOB management network, không cho truy cập từ mạng người dùng hoặc Internet.
-- Thay credential mặc định, tắt tài khoản không dùng và cập nhật firmware BMC.
-- Giới hạn nguồn, dùng tài khoản riêng, MFA qua gateway nếu hỗ trợ và audit thao tác power/console.
-- Ưu tiên Redfish qua HTTPS với TLS và RBAC khi nền tảng hỗ trợ; vẫn phải bảo vệ endpoint và credential.
-- Vô hiệu hóa IPMI hoặc dịch vụ legacy nếu không cần; không xem việc đổi port là kiểm soát bảo mật.
-- Kiểm kê cả quyền virtual media, remote console, boot override và firmware update vì chúng có thể thay đổi trạng thái máy chủ sâu hơn quyền OS thông thường.
+- Place BMCs on OOB management networks, unreachable from user or production networks or the Internet.
+- Change default credentials, disable unused accounts, and patch BMC firmware.
+- Restrict sources, use individual accounts, enforce gateway MFA where supported, and audit power/console actions.
+- Prefer Redfish over HTTPS with TLS and RBAC where supported; still protect endpoints and credentials.
+- Disable IPMI or legacy services if unneeded; never view port changes as a security control.
+- Inventory virtual media, remote console, boot override, and firmware update rights, as they alter server state deeper than standard OS privileges.
 
-### 8.5. Kubernetes và container control plane
+### 8.5. Kubernetes and container control planes
 
-- Kubernetes API chỉ mở từ control plane, node và admin access path cần thiết.
-- Bật authentication và authorization; áp dụng RBAC tối thiểu, tránh cấp `cluster-admin` mặc định.
-- Bảo vệ kubelet API, etcd và container runtime socket; không công bố chúng ra mạng người dùng.
-- Dùng TLS cho API và peer communication; quản lý certificate, rotation và trust chain.
-- Giới hạn quyền truy cập secret, exec, port-forward, node proxy và admission configuration.
-- Tách quyền quản trị cluster với quyền deploy ứng dụng; audit API request và thay đổi RBAC.
-- Không mount Docker/container runtime socket vào workload nếu không có nhu cầu đặc biệt và kiểm soát chặt.
+- Expose the Kubernetes API only to control planes, nodes, and authorized admin access paths.
+- Enable authentication and authorization; enforce least-privilege RBAC and avoid default `cluster-admin` grants.
+- Protect kubelet API, etcd, and container runtime sockets; never expose them to user networks.
+- Enforce TLS for API and peer communications; manage certificates, rotation, and trust chains.
+- Restrict access to secrets, `exec`, `port-forward`, node proxies, and admission configs.
+- Separate cluster admin permissions from app deployment permissions; audit API requests and RBAC changes.
+- Never mount Docker/container runtime sockets into workloads without an exceptional, tightly controlled need.
 
-### 8.6. Thiết bị mạng, hypervisor và storage
+### 8.6. Network appliances, hypervisors, and storage
 
-- Ưu tiên giao thức quản trị mã hóa như SSH, HTTPS hoặc NETCONF over SSH; vô hiệu hóa giao thức legacy.
-- Tách management interface khỏi interface chuyển tiếp lưu lượng.
-- Giới hạn role theo tác vụ; dùng read-only account cho monitoring.
-- Bật audit cho cấu hình, firmware, routing, ACL, snapshot và quyền storage.
-- Bảo vệ console hypervisor và API tạo/xóa VM bằng MFA, PAM và network segmentation.
-- Tách credential backup/storage khỏi domain hoặc control plane thông thường khi có thể.
+- Prefer encrypted management protocols such as SSH, HTTPS, or NETCONF over SSH; disable legacy protocols.
+- Separate management interfaces from data-forwarding interfaces.
+- Restrict roles by task; use read-only accounts for monitoring.
+- Enable auditing for configs, firmware, routing, ACLs, snapshots, and storage permissions.
+- Protect hypervisor consoles and VM creation/deletion APIs with MFA, PAM, and network segmentation.
+- Isolate backup/storage credentials from regular domains or control planes whenever possible.
 
-## 9. Bảo vệ xác thực, chứng thư và phiên quản trị
+## 9. Protecting authentication, certificates, and management sessions
 
-Cổng quản trị cần xác thực danh tính rõ ràng và kiểm tra quyền ở từng hành động. Mật khẩu mạnh là cần thiết nhưng không đủ nếu credential bị phishing, tái sử dụng hoặc lưu trên máy đã bị xâm phạm.
+Management ports require unambiguous identity authentication and per-action authorization checks. Strong passwords are necessary yet insufficient if credentials are phished, reused, or stored on compromised hosts.
 
-Các nguyên tắc:
+Principles:
 
-- Ưu tiên SSO/federation và MFA cho người dùng quản trị; dùng phishing-resistant MFA cho quyền cao khi khả thi.
-- Dùng SSH certificate, short-lived credential hoặc workload identity thay cho khóa tĩnh dài hạn nếu hệ thống hỗ trợ.
-- Tách credential theo tài sản, môi trường và chức năng; tránh dùng chung giữa production và development.
-- Quản lý chứng thư server/client, private key, CA và quy trình thu hồi.
-- Giới hạn thời gian session, khóa phiên không hoạt động và yêu cầu xác thực lại cho thao tác nhạy cảm.
-- Xác minh host key/certificate để tránh kết nối nhầm endpoint hoặc bị giả mạo.
-- Bảo vệ secret trong vault; không ghi credential vào script, command history, ticket hoặc log.
-- Có quy trình xử lý tài khoản khẩn cấp và kiểm tra sau khi sử dụng.
+- Prefer SSO/federation and MFA for human administrators; use phishing-resistant MFA for high privileges where feasible.
+- Use SSH certificates, short-lived credentials, or workload identities instead of static long-lived keys where supported.
+- Segregate credentials by asset, environment, and function; avoid sharing across production and development.
+- Manage server/client certificates, private keys, CAs, and revocation processes.
+- Limit session durations, lock idle sessions, and require re-authentication for sensitive operations.
+- Verify host keys/certificates to avoid connecting to rogue or impersonated endpoints.
+- Store secrets in vaults; never record credentials in scripts, command history, tickets, or logs.
+- Maintain emergency break-glass procedures with post-use verification.
 
-Với service-to-service management API, dùng danh tính workload riêng, mTLS hoặc cơ chế OAuth/client credential được quản lý. Không dùng API key vô thời hạn và quyền admin toàn cục nếu chỉ cần một thao tác giới hạn.
+For service-to-service management APIs, use dedicated workload identities, mTLS, or managed OAuth/client credentials. Never use non-expiring global admin API keys when only a scoped operation is required.
 
-## 10. Kiểm kê firewall rule và đường mạng
+## 10. Inventorying firewall rules and network paths
 
-Một port listener chỉ là một phần của đường truy cập. Cần xác định các rule cho phép source-to-destination, NAT, routing và policy trung gian.
+A listening port represents only one part of the access path. Document the rules allowing source-to-destination flows, NAT, routing, and intermediary policies.
 
-| Thành phần | Nội dung cần rà soát |
+| Component | What to review |
 |---|---|
-| Host firewall | Inbound/outbound rule, interface và profile |
-| Network firewall | Source/destination zone, protocol, port, rule owner và expiry |
-| Cloud security group | Public/private CIDR, reference group, ingress/egress |
-| Network ACL | Rule stateless, ephemeral return path và thứ tự rule |
-| NAT/port forwarding | Public mapping, destination thực và owner |
-| Load balancer/proxy | Listener, backend pool, health check và auth policy |
-| VPN/ZTNA | User/device policy, route, split tunnel và resource scope |
-| Kubernetes network | Service type, ingress, NodePort, NetworkPolicy và hostNetwork |
-| IPv6 policy | Firewall, route advertisement và listener tương ứng |
-| OOB network | Switch, VLAN, routing, jump host và nguồn truy cập |
+| Host firewall | Inbound/outbound rules, interfaces, and profiles |
+| Network firewall | Source/destination zones, protocols, ports, rule owners, and expirations |
+| Cloud security groups | Public/private CIDRs, referenced groups, ingress/egress |
+| Network ACLs | Stateless rules, ephemeral return paths, and rule order |
+| NAT/port forwarding | Public mappings, real destinations, and owners |
+| Load balancers/proxies | Listeners, backend pools, health checks, and auth policies |
+| VPN/ZTNA | User/device policies, routes, split tunneling, and resource scopes |
+| Kubernetes networking | Service types, ingresses, NodePorts, NetworkPolicies, and `hostNetwork` |
+| IPv6 policies | Corresponding firewalls, route advertisements, and listeners |
+| OOB network | Switches, VLANs, routing, jump hosts, and access sources |
 
-Mỗi rule nên có mục đích, owner, ticket/change reference, ngày hết hạn hoặc ngày rà soát. Rule không còn được sử dụng cần được xác minh trước khi gỡ để tránh gián đoạn, sau đó loại bỏ theo quy trình thay đổi. Không để rule tạm thời trở thành cấu hình vĩnh viễn.
+Every rule needs a purpose, owner, ticket/change reference, and expiration or review date. Unused rules must be verified before removal to avoid outages, then deleted through change management. Never let temporary rules harden into permanent configurations.
 
-## 11. Phát hiện, logging và giám sát
+## 11. Detection, logging, and monitoring
 
-Quản trị viên hợp lệ vẫn có thể mắc lỗi hoặc tài khoản có thể bị chiếm. Vì vậy, cần ghi nhận cả kết nối, xác thực và hành động sau khi đăng nhập.
+Legitimate administrators can make mistakes, or their accounts can be compromised. Therefore, log connections, authentications, and post-login actions.
 
-Sự kiện nên được thu thập:
+Events to collect:
 
-- Kết nối đến management port theo source, destination, protocol và thời gian.
-- Đăng nhập thành công/thất bại, MFA result và account lockout.
-- Tạo/xóa user, thay đổi role, key, certificate và credential.
-- Lệnh quản trị, sudo, PowerShell remoting hoặc session recording theo chính sách.
-- Thay đổi firewall, route, security group, listener và service configuration.
-- Thao tác trên BMC, hypervisor, Kubernetes API, storage và backup.
-- Thay đổi rule allowlist, bastion, PAM và break-glass access.
-- Listener mới xuất hiện hoặc management service được bật lại.
+- Connections to management ports with source, destination, protocol, and timestamp.
+- Successful/failed logins, MFA outcomes, and account lockouts.
+- User creation/deletion and changes to roles, keys, certificates, and credentials.
+- Admin commands, `sudo`, PowerShell remoting, or session recordings per policy.
+- Changes to firewalls, routes, security groups, listeners, and service configs.
+- Actions on BMCs, hypervisors, Kubernetes API, storage, and backups.
+- Changes to allowlists, bastions, PAM, and break-glass access.
+- Newly appearing listeners or re-enabled management services.
 
-Không ghi password, private key, bearer token hoặc nội dung bí mật vào log. Log cần được chuyển đến hệ thống tập trung mà tài khoản quản trị host không thể dễ dàng sửa/xóa; áp dụng đồng bộ thời gian, retention, phân quyền và bảo vệ tính toàn vẹn.
+Never log passwords, private keys, bearer tokens, or secret payloads. Forward logs to centralized storage that host admin accounts cannot easily alter or delete; apply clock synchronization, retention, access controls, and integrity protection.
 
-Các cảnh báo hữu ích:
+Useful alerts:
 
-- Management port mới lắng nghe trên public interface.
-- Kết nối đến cổng quản trị từ subnet hoặc ASN không dự kiến.
-- Đăng nhập đặc quyền ngoài giờ hoặc từ thiết bị không đạt posture.
-- Nhiều lần đăng nhập thất bại, password spraying hoặc account lockout.
-- Sử dụng break-glass hoặc quyền JIT ngoài yêu cầu.
-- Thay đổi SSH key, firewall, BMC, Kubernetes RBAC hoặc cloud role bất thường.
-- Bastion hoặc PAM bị tắt logging, mất heartbeat hoặc có egress bất thường.
-- Cổng quản trị legacy được bật lại sau khi đã vô hiệu hóa.
+- A management port newly listening on a public interface.
+- Connections to management ports from unexpected subnets or ASNs.
+- Privileged logins outside business hours or from non-compliant devices.
+- Multiple failed logins, password spraying, or account lockouts.
+- Break-glass or JIT usage without matching requests.
+- Unusual changes to SSH keys, firewalls, BMCs, Kubernetes RBAC, or cloud roles.
+- Logging disabled, heartbeats lost, or unusual egress on bastions or PAM.
+- Legacy management ports re-enabled after being disabled.
 
-## 12. Discovery và xác minh có phạm vi
+## 12. Scoped discovery and verification
 
-Discovery management port nên bắt đầu từ cấu hình và nguồn dữ liệu thụ động, sau đó mới xác minh kết nối trong phạm vi được phê duyệt. Quét port chủ động có thể tạo tải, kích hoạt cảnh báo hoặc ảnh hưởng thiết bị yếu; cần có owner, thời gian, nguồn quét và giới hạn tốc độ.
+Management port discovery should begin with configurations and passive data sources, followed by connectivity verification within approved scope. Active port scanning can generate load, trigger alerts, or disrupt fragile appliances; it requires an owner, schedule, scan origin, and rate limits.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Xác định subnet, account cloud, tenant, thiết bị và môi trường thuộc phạm vi.
-2. Thu thập cấu hình listener, firewall, security group, NAT, route và inventory hiện có.
-3. Đối chiếu với endpoint thực tế bằng nguồn quan sát được phê duyệt.
-4. Xác minh service/version, interface binding, protocol và yêu cầu xác thực.
-5. Kiểm tra source path từ mạng quản trị, mạng người dùng, đối tác và Internet theo scope.
-6. Ghi nhận ngoại lệ, owner, bằng chứng và mức độ phơi lộ.
-7. Tắt hoặc giới hạn listener không cần thiết qua change process.
-8. Xác minh lại sau thay đổi và cập nhật inventory.
+1. Identify in-scope subnets, cloud accounts, tenants, devices, and environments.
+2. Collect listener, firewall, security group, NAT, route, and existing inventory configurations.
+3. Reconcile against live endpoints using approved observation sources.
+4. Verify service/version, interface binding, protocol, and authentication requirements.
+5. Check source paths from management networks, user networks, partners, and the Internet per scope.
+6. Document exceptions, owners, evidence, and exposure levels.
+7. Disable or restrict unneeded listeners via change processes.
+8. Re-verify post-change and update the inventory.
 
-Nếu được phê duyệt quét chủ động, chỉ quét địa chỉ và port nằm trong scope, dùng tốc độ phù hợp và tránh kiểm tra khai thác. Không quét mạng bên thứ ba hoặc public address không thuộc quyền kiểm soát của tổ chức. Không dùng kết quả port scan để kết luận service an toàn; cần đối chiếu cấu hình, phiên bản, quyền và đường mạng.
+If active scanning is approved, scan only in-scope addresses and ports at suitable rates without exploit checks. Never scan third-party networks or public addresses outside organizational control. Never treat a port scan result as proof a service is secure; cross-check configurations, versions, permissions, and network paths.
 
-## 13. Ưu tiên phát hiện và biện pháp xử lý
+## 13. Prioritizing findings and remediation actions
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential impact | Initial remediation direction |
 |---|---|---|
-| SSH/RDP quản trị mở rộng ra Internet | Credential attack hoặc khai thác dịch vụ từ nguồn bất kỳ | Chuyển qua bastion/VPN/ZTNA, allowlist và MFA |
-| Telnet hoặc giao thức không mã hóa | Credential và nội dung phiên có thể bị nghe lén | Vô hiệu hóa, thay bằng giao thức được bảo vệ |
-| BMC/IPMI nằm trong mạng người dùng | Có thể điều khiển phần cứng hoặc boot host | Tách OOB, giới hạn nguồn và harden BMC |
-| Kubernetes API/kubelet/etcd bị công bố rộng | Chiếm control plane hoặc truy cập dữ liệu cluster | Giới hạn network, TLS, authentication và RBAC |
-| Docker daemon remote không được bảo vệ | Có thể điều khiển container host với quyền cao | Tắt remote listener hoặc bảo vệ TLS, identity và network |
-| Firewall rule cho phép mọi nguồn | Mở rộng đáng kể khả năng tiếp cận | Thu hẹp source CIDR, port và thời hạn rule |
-| Dùng credential chia sẻ hoặc mặc định | Khó quy trách nhiệm và dễ tái sử dụng sau lộ lọt | Danh tính cá nhân, vault, rotation và audit |
-| Không có MFA hoặc JIT cho quyền cao | Credential bị đánh cắp có thể dùng lâu dài | MFA chống phishing, JIT và least privilege |
-| Listener bind trên mọi interface không cần thiết | Tăng số đường có thể kết nối | Bind vào interface quản trị hoặc loopback phù hợp |
-| Không giám sát session và thay đổi cấu hình | Khó phát hiện và điều tra lạm dụng | Central audit, session logging và alert |
-| Cổng tạm thời không được đóng | Attack surface tích lũy theo thời gian | Owner, expiry, periodic review và cleanup |
+| Admin SSH/RDP broadly open to Internet | Credential attacks or service exploitation from any source | Place behind bastion/VPN/ZTNA, allowlists, and MFA |
+| Telnet or unencrypted protocols | Credentials and session data can be sniffed | Disable and replace with protected protocols |
+| BMC/IPMI reachable on user network | Hardware control or host reboot/reprovision risk | Isolate OOB, restrict sources, and harden BMC |
+| Kubernetes API/kubelet/etcd broadly exposed | Control plane takeover or cluster data access | Restrict networks, enforce TLS, auth, and RBAC |
+| Unprotected remote Docker daemon | High-privilege control over container host | Disable remote listener or enforce TLS, identity, and network isolation |
+| Firewall rules allowing any source | Significantly widens reachability | Narrow source CIDRs, ports, and rule lifetimes |
+| Shared or default credentials | Weak accountability and persistent reuse after leaks | Individual identities, vaults, rotation, and auditing |
+| Missing MFA or JIT for high privileges | Stolen credentials remain usable long-term | Phishing-resistant MFA, JIT, and least privilege |
+| Listener unnecessarily bound on all interfaces | Expands reachable connection paths | Bind to management interface or loopback as appropriate |
+| Missing session and config-change monitoring | Hinders detection and abuse investigations | Central auditing, session logging, and alerts |
+| Unclosed temporary ports | Attack surface accumulates over time | Owners, expirations, periodic reviews, and cleanup |
 
-Ưu tiên cao khi management port có thể truy cập từ Internet hoặc mạng người dùng, không có xác thực mạnh, cung cấp quyền điều khiển hạ tầng hoặc kết nối được nhiều vùng. Một cổng nội bộ vẫn cần xử lý nếu có thể tạo đường di chuyển ngang đến control plane hoặc dữ liệu nhạy cảm.
+Assign high priority when a management port is reachable from the Internet or user networks, lacks strong authentication, grants infrastructure control, or bridges multiple zones. An internal-only port still warrants remediation if it provides a lateral movement path to control planes or sensitive data.
 
-## 14. Ví dụ bản ghi management port
+## 14. Example management port record
 
-Ví dụ dưới đây mô tả SSH trên máy chủ production chỉ được truy cập qua bastion. Các giá trị chỉ minh họa cấu trúc inventory.
+The example below illustrates SSH on a production host accessible only via a bastion. Values merely illustrate inventory structure.
 
 ```yaml
 management_port:
@@ -435,50 +435,50 @@ management_port:
     validation_status: owner-confirmed
 ```
 
-Khi xác minh, cần kiểm tra địa chỉ bind đúng interface quản trị, firewall chỉ nhận từ bastion, bastion có MFA và log phiên, chứng thư SSH được quản lý, quyền sudo phù hợp và IPv6 không tạo đường truy cập ngoài dự kiến. Trường `internet_reachable: false` cần được chứng minh bằng route, NAT, security group và firewall thực tế.
+During verification, check that the bind address matches the management interface, firewalls accept connections solely from the bastion, the bastion enforces MFA and session logging, SSH certificates are managed, `sudo` privileges are scoped, and IPv6 introduces no unintended paths. The `internet_reachable: false` field must be backed by actual routes, NAT, security groups, and firewalls.
 
-## 15. Vòng đời và quản lý ngoại lệ
+## 15. Lifecycle and exception management
 
-Cổng quản trị có thể được mở tạm thời để cài đặt, khắc phục sự cố, migration hoặc hỗ trợ nhà cung cấp. Nếu không quản lý vòng đời, các ngoại lệ sẽ tích lũy và trở thành đường truy cập lâu dài.
+Management ports may be opened temporarily for setup, troubleshooting, migrations, or vendor support. Without lifecycle governance, exceptions accumulate into permanent access paths.
 
-Một vòng đời tham khảo:
+Reference lifecycle:
 
-1. **Đăng ký:** xác định tài sản, dịch vụ, port, protocol, owner và nhu cầu quản trị.
-2. **Phân loại:** đánh giá mức nhạy cảm, quyền sau đăng nhập và phạm vi mạng.
-3. **Thiết kế:** chọn management zone, access path, identity, MFA và logging.
-4. **Phê duyệt:** ghi mục đích, source range, thời hạn và người chịu trách nhiệm.
-5. **Triển khai:** cấu hình listener, firewall, bastion/PAM và audit.
-6. **Vận hành:** giám sát kết nối, phiên quản trị, thay đổi và listener mới.
-7. **Rà soát:** kiểm tra owner, quyền, nguồn truy cập, phiên bản và ngoại lệ.
-8. **Thu hồi:** đóng listener, xóa firewall rule, thu hồi credential và cập nhật inventory.
+1. **Registration:** identify asset, service, port, protocol, owner, and administrative need.
+2. **Classification:** assess sensitivity, post-login privileges, and network scope.
+3. **Design:** select management zone, access path, identity, MFA, and logging.
+4. **Approval:** document purpose, source ranges, expiration, and accountable owner.
+5. **Deployment:** configure listeners, firewalls, bastion/PAM, and auditing.
+6. **Operations:** monitor connections, admin sessions, changes, and new listeners.
+7. **Review:** inspect owners, permissions, access sources, versions, and exceptions.
+8. **Revocation:** close listeners, delete firewall rules, revoke credentials, and update the inventory.
 
-Ngoại lệ cần có scope cụ thể, người phê duyệt, lý do, kiểm soát thay thế, ngày hết hạn và audit. Tránh ngoại lệ “mở tạm thời” không có ngày đóng. Nếu cần kéo dài, phải đánh giá lại và phê duyệt mới.
+Exceptions need specific scope, approver, justification, compensating controls, expiration date, and auditing. Avoid "temporary openings" lacking closure dates. Extensions require fresh evaluation and re-approval.
 
-Các thay đổi cần kích hoạt rà soát gồm thêm server hoặc subnet, đổi IP, chuyển workload sang cloud, mở IPv6, thay bastion, bật remote API, thay IAM role, firmware upgrade, migration hoặc thay đổi nhà cung cấp quản trị.
+Changes that should trigger reviews include adding servers or subnets, changing IPs, migrating workloads to cloud, enabling IPv6, changing bastions, enabling remote APIs, altering IAM roles, firmware upgrades, migrations, or changing management vendors.
 
-## 16. Checklist kiểm kê management port
+## 16. Management port inventory checklist
 
-- [ ] Đã liệt kê management port trên server, network device, hypervisor, BMC, cloud, Kubernetes, storage và security appliance.
-- [ ] Mỗi listener có asset, service, protocol, port, version, owner và môi trường.
-- [ ] Đã xác định địa chỉ bind, IPv4/IPv6, public/private và NAT/load balancer.
-- [ ] Đã phân biệt management plane, data plane, in-band và out-of-band.
-- [ ] Đã xác định source zone, destination zone, route và firewall rule.
-- [ ] Không có management port không cần thiết hoặc giao thức legacy đang hoạt động.
-- [ ] Telnet và các kênh không mã hóa đã được vô hiệu hóa hoặc có ngoại lệ kiểm soát.
-- [ ] SSH/RDP/WinRM/HTTPS admin chỉ truy cập qua đường được phê duyệt.
-- [ ] BMC/IPMI/Redfish nằm trong vùng OOB được bảo vệ.
-- [ ] Kubernetes API, kubelet, etcd và Docker API không bị công bố ngoài phạm vi.
-- [ ] Xác thực dùng danh tính riêng, MFA và credential được quản lý.
-- [ ] Quyền sau đăng nhập được giới hạn theo role và tác vụ.
-- [ ] Bastion/PAM có hardening, audit, JIT và quy trình break-glass.
-- [ ] TLS, certificate, host key và phiên bản giao thức được rà soát.
-- [ ] Firewall rule có owner, mục đích, change reference và expiry/review date.
-- [ ] Log xác thực, session và thay đổi cấu hình được chuyển đến hệ thống tập trung.
-- [ ] Có cảnh báo listener mới, truy cập bất thường và thay đổi quyền đặc quyền.
-- [ ] Discovery chủ động chỉ thực hiện trong scope được phê duyệt.
-- [ ] Ngoại lệ có owner, lý do, thời hạn và kiểm soát thay thế.
-- [ ] Khi ngừng dịch vụ, listener, rule và credential được thu hồi đầy đủ.
+- [ ] Management ports are listed across servers, network devices, hypervisors, BMCs, cloud, Kubernetes, storage, and security appliances.
+- [ ] Each listener records asset, service, protocol, port, version, owner, and environment.
+- [ ] Bind addresses, IPv4/IPv6, public/private status, and NAT/load balancers are identified.
+- [ ] Management plane, data plane, in-band, and out-of-band are distinguished.
+- [ ] Source zones, destination zones, routes, and firewall rules are mapped.
+- [ ] No unneeded management ports or legacy protocols remain active.
+- [ ] Telnet and unencrypted channels are disabled or under controlled exceptions.
+- [ ] SSH/RDP/WinRM/HTTPS admin access occurs solely via approved paths.
+- [ ] BMC/IPMI/Redfish reside on protected OOB zones.
+- [ ] Kubernetes API, kubelet, etcd, and Docker API are not exposed outside scope.
+- [ ] Authentication enforces individual identities, MFA, and managed credentials.
+- [ ] Post-login permissions are restricted by role and task.
+- [ ] Bastions/PAM enforce hardening, auditing, JIT, and break-glass procedures.
+- [ ] TLS, certificates, host keys, and protocol versions are reviewed.
+- [ ] Firewall rules have owners, purposes, change references, and expiry/review dates.
+- [ ] Authentication, session, and config-change logs forward to centralized storage.
+- [ ] Alerts exist for new listeners, anomalous access, and privileged permission changes.
+- [ ] Active discovery occurs strictly within approved scope.
+- [ ] Exceptions have owners, justifications, expirations, and compensating controls.
+- [ ] Upon service retirement, listeners, rules, and credentials are fully revoked.
 
-## Kết luận
+## Conclusion
 
-Management port là đường truy cập có quyền cao vào máy chủ, thiết bị mạng, phần cứng, nền tảng ảo hóa, cloud và control plane. Kiểm kê cần ghi nhận listener thực tế, địa chỉ bind, protocol, source path, danh tính, quyền, owner và bằng chứng. Tách management plane khỏi data plane, giới hạn nguồn bằng firewall, dùng bastion/PAM, MFA, JIT, credential riêng và audit giúp giảm khả năng một cổng quản trị bị lạm dụng để chiếm quyền hoặc di chuyển ngang. Cần quản lý cả IPv4/IPv6, NAT, OOB, cloud security group và endpoint container; sau mỗi thay đổi phải xác minh đường truy cập thực tế và thu hồi cổng cùng ngoại lệ không còn cần thiết.
+Management ports are high-privilege entry points into servers, network devices, hardware, virtualization platforms, cloud environments, and control planes. Inventories must document live listeners, bind addresses, protocols, source paths, identities, permissions, owners, and evidence. Separating the management plane from the data plane, restricting sources with firewalls, using bastions/PAM, MFA, JIT, dedicated credentials, and auditing reduce the chance of management ports being abused for takeover or lateral movement. Manage IPv4/IPv6, NAT, OOB, cloud security groups, and container endpoints uniformly; after every change, verify real access paths and revoke ports and exceptions that are no longer needed.

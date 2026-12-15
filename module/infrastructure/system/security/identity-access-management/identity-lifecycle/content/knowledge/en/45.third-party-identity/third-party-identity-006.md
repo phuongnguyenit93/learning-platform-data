@@ -1,403 +1,403 @@
-# Sponsor trong quản lý danh tính bên thứ ba (Third-party identity)
+# Sponsors in Third-Party Identity Management
 
-## 1. Sponsor là ai?
+## 1. Who is a sponsor?
 
-Trong hệ thống **Identity and Access Management (IAM)**, **sponsor** là người hoặc vai trò được tổ chức sở hữu tài nguyên giao trách nhiệm **bảo trợ nhu cầu truy cập của một danh tính bên ngoài**. Sponsor thường là nhân viên hoặc người quản lý nội bộ có hiểu biết về dự án, hợp đồng và mục đích hợp tác với đối tác, nhà cung cấp, nhà thầu hoặc khách mời.
+In an **Identity and Access Management (IAM)** system, a **sponsor** is the person or role assigned responsibility by the resource-owning organization to **vouch for the access need of an external identity**. A sponsor is typically an internal employee or manager knowledgeable about the project, contract, and collaboration purpose with a partner, vendor, contractor, or guest.
 
-Giả sử công ty A thuê công ty B kiểm thử ứng dụng. Hai kỹ sư B cần vào môi trường staging của A trong sáu tuần. Trưởng nhóm dự án phía A làm sponsor: xác nhận hai người có tham gia công việc, yêu cầu quyền đọc log của ứng dụng đúng dự án, chỉ định ngày hết hạn và tái xác nhận khi công việc thay đổi. Người này là **đầu mối chịu trách nhiệm về nhu cầu kinh doanh** của quyền truy cập.
+Suppose Company A hires Company B to test an application. Two engineers from B need access to A's staging environment for six weeks. The project lead on A's side acts as sponsor: confirming the two individuals are involved in the work, requesting log-read access for the exact project's application, specifying an expiration date, and reconfirming when duties change. This person is the **accountable point of contact for the business need** behind the access.
 
-Sponsor không nhất thiết là:
+A sponsor is not necessarily:
 
-- Người dùng bên ngoài được cấp quyền;
-- Người sở hữu hệ thống định danh hoặc triển khai SSO;
-- Quản trị viên trực tiếp tạo tài khoản;
-- Chủ sở hữu mọi tài nguyên mà khách muốn truy cập;
-- Người có quyền tự phê duyệt mọi đặc quyền, bất kể mức rủi ro;
-- Người quản lý nhân sự bên đối tác.
+- The external user being granted access;
+- The owner of the identity system or SSO deployment;
+- The administrator directly creating accounts;
+- The owner of every resource the guest wishes to access;
+- Someone authorized to self-approve every privilege, regardless of risk level;
+- The HR manager on the partner's side.
 
-Một sponsor có thể đồng thời là chủ tài nguyên theo cơ cấu tổ chức, nhưng các quyền **đề nghị, phê duyệt, thực thi và kiểm toán** vẫn cần được phân định theo chính sách. Đặc biệt với quyền sản xuất, dữ liệu nhạy cảm hoặc đặc quyền quản trị, việc sponsor xác nhận nhu cầu không tự động thay thế phê duyệt của resource owner, bảo mật hoặc các cấp liên quan.
+A sponsor may concurrently be a resource owner depending on organizational structure, yet the rights to **request, approve, execute, and audit** still need separation per policy. Especially for production rights, sensitive data, or administrative privileges, a sponsor confirming business need does not automatically replace approval from the resource owner, security, or relevant authorities.
 
-### Sponsor khác sponsor của một dự án nói chung
+### IAM sponsor vs. general project sponsor
 
-Trong tài liệu này, từ **Sponsor** chỉ **người/vai trò bảo trợ quyền truy cập IAM của bên thứ ba**. Thuật ngữ sponsor cũng có thể dùng để chỉ lãnh đạo tài trợ ngân sách dự án hoặc tổ chức tài trợ chương trình. Các vai trò đó không mặc nhiên có trách nhiệm, thẩm quyền hoặc khả năng truy cập giống IAM sponsor.
+In this document, **Sponsor** refers to the **person/role sponsoring third-party IAM access**. The term sponsor can also mean an executive funding a project budget or an organization sponsoring a program. Those roles do not implicitly carry the same responsibilities, authority, or access capabilities as an IAM sponsor.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-1. Giải thích vì sao mỗi external principal hoặc quan hệ truy cập cần một owner/sponsor có trách nhiệm.
-2. Phân biệt sponsor, requester, approver, resource owner, IAM administrator và người quản trị IdP bên ngoài.
-3. Thiết kế yêu cầu cấp quyền và rà soát theo **Joiner–Mover–Leaver (JML)** có sponsor tham gia.
-4. Liên kết sponsor với **IdP, SSO, SCIM, RBAC/ABAC, guest account và service account**.
-5. Xử lý trường hợp sponsor đổi vai trò, nghỉ việc, không phản hồi hoặc hết hợp đồng.
-6. Thu thập bằng chứng kiểm toán để phát hiện và giảm **quyền truy cập tồn dư**.
+1. Explain why each external principal or access relationship needs an accountable owner/sponsor.
+2. Distinguish between sponsor, requester, approver, resource owner, IAM administrator, and external IdP administrator.
+3. Design access request and review workflows across **Joiner–Mover–Leaver (JML)** with sponsor participation.
+4. Connect sponsors with **IdP, SSO, SCIM, RBAC/ABAC, guest accounts, and service accounts**.
+5. Handle scenarios where a sponsor changes roles, resigns, becomes unresponsive, or a contract expires.
+6. Collect audit evidence to detect and reduce **residual access**.
 
-## 2. Vì sao third-party identity cần sponsor?
+## 2. Why does third-party identity need a sponsor?
 
-Nhân viên nội bộ thường có bản ghi từ HR làm nguồn khởi phát Joiner–Mover–Leaver. Đối với danh tính bên ngoài, tổ chức A không phải lúc nào cũng nhận được sự kiện nhân viên B nghỉ việc, chuyển dự án hoặc kết thúc hợp đồng. IdP của B có thể vẫn xác thực người dùng hợp lệ, trong khi nhu cầu truy cập hệ thống A đã kết thúc.
+Internal employees typically have HR records as the source triggering Joiner–Mover–Leaver. For external identities, organization A does not always receive events when B's employee resigns, switches projects, or ends a contract. B's IdP may still validly authenticate the user while the access need on A's system has ended.
 
-**Sponsor lấp khoảng trống về trách nhiệm kinh doanh:** họ biết công việc nào đang diễn ra, chủ thể nào thực sự cần quyền, khi nào yêu cầu trở nên không còn hợp lệ, và ai ở A phải được liên hệ khi cần kiểm chứng.
+**The sponsor bridges the business-accountability gap:** they know what work is underway, which principals genuinely need access, when a requirement ceases to be valid, and who at A must be contacted when verification is needed.
 
-| Vấn đề thường gặp | Nếu không có sponsor rõ ràng | Khi sponsor hoạt động đúng |
+| Common problem | Without a clear sponsor | With an active sponsor |
 |---|---|---|
- Yêu cầu mời người bên ngoài | Không ai xác nhận lý do hoặc phạm vi | Nhu cầu được chứng thực, có dự án/hợp đồng và thời hạn |
- Đối tác thay người | Người cũ có thể giữ quyền | Có đầu mối yêu cầu thu hồi và duyệt người thay thế |
- Guest không đăng nhập lâu ngày | Không rõ còn cần dùng không | Có người xác nhận giữ, giảm hoặc thu hồi |
- Đổi dự án | Quyền cũ cộng dồn với quyền mới | Sponsor kích hoạt xem xét quyền trước–sau |
- Tài khoản có quyền cao | Không rõ ai nhận rủi ro kinh doanh | Sponsor đưa ra lý do; resource owner/IAM phê duyệt theo chính sách |
- Sự cố hoặc kết thúc hợp đồng | Không rõ ai chịu trách nhiệm xác nhận phạm vi ảnh hưởng | Sponsor phối hợp khóa quyền, rà soát và đối soát |
- Sponsor nghỉ việc | Tài khoản bên ngoài trở thành mồ côi | Có quy trình bàn giao và tái chứng nhận |
+| Request to invite an outsider | Nobody confirms justification or scope | Need is attested, tied to project/contract and duration |
+| Partner rotates personnel | Predecessor may keep permissions | Point of contact requests revocation and approves replacement |
+| Guest inactive for a long time | Unclear whether access is still needed | Accountable person confirms keep, reduce, or revoke |
+| Project transfer | Old permissions stack with new permissions | Sponsor triggers before–after permission review |
+| High-privilege accounts | Unclear who accepts business risk | Sponsor states justification; resource owner/IAM approves per policy |
+| Incident or contract end | Unclear who confirms affected scope | Sponsor coordinates locking, review, and reconciliation |
+| Sponsor resigns | External accounts become orphaned | Handover and recertification process exists |
 
-**Có sponsor là điều kiện quản trị, không phải cơ chế xác thực.** Tên sponsor trong hồ sơ không chứng minh user đã đăng nhập đúng, cũng không thể thay token validation, MFA, kiểm tra quyền backend hoặc thu hồi session.
+**Having a sponsor is a governance requirement, not an authentication mechanism.** A sponsor's name in a record does not prove the user logged in properly, nor can it replace token validation, MFA, backend authorization checks, or session revocation.
 
-## 3. Ranh giới vai trò và trách nhiệm
+## 3. Role boundaries and responsibilities
 
-Một triển khai IAM nên phân biệt trách nhiệm giữa các bên tham gia để tránh sponsor vừa yêu cầu vừa tự cấp mọi quyền mà không có kiểm soát.
+An IAM implementation should separate responsibilities across participants so a sponsor cannot both request and self-grant all permissions unchecked.
 
-| Vai trò | Câu hỏi chịu trách nhiệm | Hành động điển hình |
+| Role | Question accountable for | Typical actions |
 |---|---|---|
- **External user / workload owner bên B** | Ai hoặc hệ thống nào cần truy cập? | Cung cấp thông tin danh tính và công việc, thông báo thay đổi |
- **Requester** | Ai khởi tạo yêu cầu? | Gửi phiếu mời hoặc đổi quyền, có thể chính là sponsor |
- **Sponsor phía A** | Vì sao bên ngoài cần quyền và còn cần tới khi nào? | Xác nhận nhu cầu, thời hạn, đối tác/dự án, chủ động review và Leaver |
- **Resource owner phía A** | Ai được phép làm gì trên tài nguyên tôi sở hữu? | Duyệt role, dữ liệu, project/environment scope |
- **IAM administrator / automation** | Cấp và thu hồi quyền bằng cơ chế kỹ thuật nào? | Provision user, grant, group, federation và deprovision |
- **Security / compliance** | Rủi ro và chính sách nào phải đáp ứng? | Đặt điều kiện đặc quyền, SoD, MFA, giám sát, audit |
- **Partner/vendor manager** | Quan hệ hợp đồng và đầu mối tổ chức còn hợp lệ? | Xác minh pháp nhân, hiệu lực hợp đồng, thông báo chấm dứt |
- **App owner** | Quyền thực tế trong ứng dụng có đúng không? | Thực thi authorization tại backend, xuất quyền, đối soát |
- **Reviewer / auditor** | Bằng chứng phê duyệt, rà soát và thu hồi có đầy đủ không? | Kiểm tra dấu vết, ngoại lệ và remediation |
+| **External user / workload owner at B** | Who or which system needs access? | Supplies identity and task info, reports changes |
+| **Requester** | Who initiates the request? | Submits invite or access change ticket; may be the sponsor |
+| **Sponsor at A** | Why does the outsider need access and until when? | Confirms need, duration, partner/project, proactively runs reviews and Leaver |
+| **Resource owner at A** | Who is allowed to do what on resources I own? | Approves roles, data, project/environment scope |
+| **IAM administrator / automation** | By what technical mechanism are rights granted/revoked? | Provisions users, grants, groups, federation, and deprovisions |
+| **Security / compliance** | Which risks and policies must be satisfied? | Sets privilege conditions, SoD, MFA, monitoring, auditing |
+| **Partner/vendor manager** | Are contract relationship and org contacts still valid? | Verifies legal entity, contract validity, termination notices |
+| **App owner** | Are actual permissions in the application accurate? | Enforces backend authorization, exports permissions, reconciles |
+| **Reviewer / auditor** | Is approval, review, and revocation evidence complete? | Inspects trails, exceptions, and remediation |
 
-### 3.1. Ví dụ RACI rút gọn
+### 3.1. Abbreviated RACI example
 
-RACI gồm **Responsible** (thực hiện), **Accountable** (chịu trách nhiệm cuối cùng cho một quyết định), **Consulted** (được tham vấn), **Informed** (được thông báo). Bảng sau chỉ là ví dụ để thiết kế workflow; cơ cấu thực tế phải được tổ chức phê duyệt.
+RACI stands for **Responsible** (executes), **Accountable** (ultimately accountable for a decision), **Consulted**, and **Informed**. The table below is only an example for workflow design; actual structures must be approved by the organization.
 
-| Hoạt động | Sponsor | Resource owner | IAM | Vendor/partner manager |
+| Activity | Sponsor | Resource owner | IAM | Vendor/partner manager |
 |---|---|---|---|---|
- Xác nhận mục đích và thời hạn yêu cầu | A/R | C | I | C |
- Xác nhận trạng thái hợp đồng | C | I | I | A/R |
- Phê duyệt quyền trên tài nguyên | C | A/R | I | I |
- Provision/deprovision kỹ thuật | I | C | A/R | I |
- Rà soát nhu cầu còn hợp lệ | A/R | C | C | C |
- Xác minh quyền thực tế đã bị thu hồi | C | A | R | I |
+| Confirm request purpose and duration | A/R | C | I | C |
+| Confirm contract status | C | I | I | A/R |
+| Approve permissions on resources | C | A/R | I | I |
+| Technical provision/deprovision | I | C | A/R | I |
+| Review whether need remains valid | A/R | C | C | C |
+| Verify actual permissions were revoked | C | A | R | I |
 
-Một hoạt động có thể cần Security hoặc cấp phê duyệt khác dù không thể hiện hết trong bảng. Tránh dùng RACI để hợp pháp hóa việc thiếu phân tách nhiệm vụ: người đề nghị quyền admin production không nên tự hoàn tất mọi bước duyệt và cấp quyền nếu chính sách yêu cầu phê duyệt độc lập.
+An activity may involve Security or other approval tiers even if not fully shown in the table. Avoid using RACI to legitimize missing separation of duties: someone requesting production admin rights should not complete every approval and provisioning step themselves if policy mandates independent approval.
 
-### 3.2. Sponsor có thể làm gì và không nên làm gì?
+### 3.2. What can a sponsor do and what should they not do?
 
-**Được thực hiện theo chính sách:** mở yêu cầu truy cập; xác nhận external user có hợp tác; chọn dự án và mục đích; đề xuất phạm vi, thời hạn và mức quyền; phê duyệt nhu cầu nếu được ủy quyền; yêu cầu rút quyền; tái xác nhận trong access review.
+**Permitted per policy:** open access requests; confirm the external user is collaborating; select project and purpose; propose scope, duration, and permission level; approve business need if delegated; request revocation; re-attest during access reviews.
 
-**Không tự suy ra quyền:** bỏ qua xác minh danh tính, thay đổi issuer IdP theo yêu cầu không xác minh, thêm user vào vai trò admin toàn cục, vô hiệu hóa kiểm tra MFA, cho phép vượt tenant, kéo dài grant vô hạn hoặc xóa bằng chứng kiểm toán. Các tác vụ kỹ thuật và phê duyệt đặc biệt vẫn thuộc chủ thể được phân quyền.
+**Cannot assume authority to:** bypass identity verification, alter an IdP trust issuer on unverified requests, add users to global admin roles, disable MFA checks, allow cross-tenant access, extend grants indefinitely, or delete audit evidence. Technical operations and special approvals remain with authorized principals.
 
-## 4. Dữ liệu cần gắn với sponsor
+## 4. Data to bind to a sponsor
 
-Một hệ thống có thể lưu sponsor trên **guest principal**, **partner relationship**, **membership**, **grant** hoặc một **access request**. Thiết kế tốt cần chỉ rõ sponsor chịu trách nhiệm cho **đúng phạm vi nào**; nếu một người ngoài tham gia nhiều dự án, các quyền của họ có thể thuộc nhiều sponsor khác nhau.
+A system may store the sponsor on a **guest principal**, **partner relationship**, **membership**, **grant**, or **access request**. Good design clarifies **exactly which scope** a sponsor is accountable for; if an outsider participates in multiple projects, their permissions may belong to different sponsors.
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| external_principal_id | Bản ghi danh tính người ngoài | G-1084 |
-| principal_type | Human hay workload | human |
-| home_organization_id | Tổ chức đối tác/vender đã xác minh | partner-B |
-| sponsor_id | Chủ thể nội bộ có trách nhiệm | employee-A-17 |
-| sponsor_status | Sponsor còn đủ điều kiện đảm nhận? | active |
-| business_justification | Lý do sử dụng | Kiểm tra báo cáo dự án P42 |
-| contract_ref / project_id | Căn cứ hợp tác và tài nguyên | CTR-2026-42 / P42 |
-| resource_owner_id | Người quyết định quyền trên tài nguyên | owner-A-9 |
-| approved_role / scope | Role, tenant, dự án, thao tác | reader / tenant-B / P42 |
-| access_expires_at | Thời điểm quyền chấm dứt nếu không gia hạn | 2026-12-31T00:00:00Z |
-| review_due_at | Hạn tái chứng nhận | 2026-12-01T00:00:00Z |
-| approval_reference | Phiếu, phiên bản chính sách, quyết định duyệt | REQ-2042 |
-| actual_provisioning_status | Đã áp dụng trên hệ thống đích chưa | applied / failed / partial |
+| `external_principal_id` | External user identity record | G-1084 |
+| `principal_type` | Human or workload | human |
+| `home_organization_id` | Verified partner/vendor organization | `partner-B` |
+| `sponsor_id` | Accountable internal principal | `employee-A-17` |
+| `sponsor_status` | Is sponsor still eligible to serve? | active |
+| `business_justification` | Usage rationale | Inspect project P42 reports |
+| `contract_ref` / `project_id` | Collaboration and resource basis | CTR-2026-42 / P42 |
+| `resource_owner_id` | Decision-maker for resource permissions | `owner-A-9` |
+| `approved_role` / `scope` | Role, tenant, project, actions | reader / `tenant-B` / P42 |
+| `access_expires_at` | Time permissions end if unrenewed | 2026-12-31T00:00:00Z |
+| `review_due_at` | Recertification deadline | 2026-12-01T00:00:00Z |
+| `approval_reference` | Ticket, policy version, approval decision | REQ-2042 |
+| `actual_provisioning_status` | Applied on target systems yet? | applied / failed / partial |
 
-### 4.1. Sponsor khác với người chủ trì cuộc họp hay người gửi lời mời
+### 4.1. Sponsor differs from meeting host or invitation sender
 
-Một người gửi lời mời qua email chưa chắc có trách nhiệm lâu dài hoặc thẩm quyền duyệt. **Requester, inviter và sponsor** có thể là ba người khác nhau. Thiết kế cần ghi rõ ai là sponsor sau khi hoàn tất Joiner, kể cả khi lời mời được gửi tự động hoặc do trợ lý dự án thực hiện.
+Someone sending an email invite may not have long-term accountability or approval authority. **Requester, inviter, and sponsor** may be three different people. Designs must explicitly record who the sponsor is once Joiner finishes, even when invitations are sent automatically or by a project assistant.
 
-### 4.2. Một guest có nhiều sponsor
+### 4.2. One guest with multiple sponsors
 
-Giả sử chuyên gia B tham gia P42 của bộ phận X và P51 của bộ phận Y. Sponsor X có trách nhiệm với quyền P42; sponsor Y với quyền P51. Nếu X kết thúc hợp tác, thu hồi P42 không nhất thiết phải khóa toàn bộ guest khi P51 còn hợp lệ. Trái lại, nếu user B nghỉ việc ở B và không còn được phép đại diện, cần xử lý toàn bộ membership theo sự kiện Leaver phù hợp.
+Suppose specialist B joins department X's P42 and department Y's P51. Sponsor X is accountable for P42 permissions; sponsor Y for P51 permissions. If X ends collaboration, revoking P42 does not require locking the entire guest while P51 remains valid. Conversely, if user B resigns from B and loses representative authority, all memberships must be processed under the appropriate Leaver event.
 
-Đây là lý do **quyền cấp theo quan hệ/scope** hữu ích hơn mô hình một cờ active cho toàn bộ tài khoản.
+This is why **relationship/scope-based grants** are more useful than a single account-wide active flag.
 
-### 4.3. Không lưu bí mật vào hồ sơ sponsor
+### 4.3. Do not store secrets in sponsor records
 
-Access request và hồ sơ sponsor có thể chứa thông tin doanh nghiệp hoặc cá nhân nhạy cảm. Chỉ lưu tham chiếu cần thiết; bảo vệ quyền xem theo vai trò. Không đặt password, access token, private key hoặc thông tin xác thực còn sử dụng được vào ghi chú công việc hoặc log duyệt.
+Access requests and sponsor records may hold sensitive corporate or personal information. Store only necessary references; restrict view access by role. Never put passwords, access tokens, private keys, or usable credentials into work notes or approval logs.
 
-## 5. Joiner: sponsor bắt đầu một yêu cầu truy cập
+## 5. Joiner: sponsor initiates an access request
 
-Trong **Joiner–Mover–Leaver**, sponsor thường là người nhận diện nhu cầu và phát động quy trình cho external user.
+In **Joiner–Mover–Leaver**, the sponsor typically identifies the need and kicks off the workflow for an external user.
 
-### 5.1. Trước khi gửi lời mời
+### 5.1. Before sending an invitation
 
-Sponsor phải trả lời tối thiểu:
+At minimum, the sponsor must answer:
 
-1. Người hoặc hệ thống bên ngoài thuộc tổ chức nào, đã được xác minh quan hệ chưa?
-2. Công việc nào thật sự cần truy cập, có ticket/hợp đồng/dự án làm căn cứ không?
-3. Tài nguyên, hành động, tenant, môi trường và dữ liệu cần đến mức nào?
-4. Thời gian cần quyền từ lúc nào đến lúc nào; có kỳ review và hạn mời riêng không?
-5. Resource owner nào có thẩm quyền duyệt? Có điều kiện Security hoặc phê duyệt đặc quyền không?
-6. Nguồn IdP/SSO, danh tính khách và cơ chế provisioning nào sẽ được dùng?
-7. Ai thông báo cho A nếu nhân viên B rời tổ chức hoặc mất vai trò?
+1. Which organization does the external person or system belong to, and has the relationship been verified?
+2. What exact work requires access, backed by a ticket/contract/project?
+3. Which resources, actions, tenants, environments, and data levels are needed?
+4. From when until when is access needed; are there separate review cycles and invite expiries?
+5. Which resource owner has approval authority? Are Security conditions or privilege approvals required?
+6. Which IdP/SSO source, guest identity, and provisioning mechanism will be used?
+7. Who notifies A if B's employee leaves the organization or loses the role?
 
-**Least privilege:** Nếu nhà thầu B chỉ cần đọc log của staging trong 14 ngày, sponsor cần đề xuất quyền đọc đúng ứng dụng và 14 ngày; không đề nghị quyền admin toàn môi trường.
+**Least privilege:** If contractor B only needs to read staging logs for 14 days, the sponsor must propose read permission for that exact app and 14 days; never request environment-wide admin rights.
 
-### 5.2. Luồng Joiner có sponsor
+### 5.2. Sponsor-backed Joiner flow
 
 ~~~mermaid
 sequenceDiagram
-    actor B as Người dùng bên ngoài B
+    actor B as External User B
     participant S as Sponsor A
-    participant O as Resource owner A
-    participant IAM as IAM / approval workflow
-    participant IDP as IdP tin cậy
-    participant APP as Ứng dụng đích A
-    S->>IAM: Yêu cầu mời, lý do, scope, expiry
-    IAM->>O: Trình duyệt entitlement trên tài nguyên
-    O-->>IAM: Duyệt/từ chối theo chính sách
-    IAM-->>B: Lời mời có hạn nếu được duyệt
-    B->>IDP: Xác thực danh tính
-    IDP-->>IAM: Chứng cứ xác thực đã kiểm tra
-    IAM->>IAM: Liên kết principal và sponsor, tạo grants
-    IAM->>APP: Provision quyền đã duyệt
-    APP-->>IAM: Kết quả áp dụng
-    IAM-->>S: Thông báo và bằng chứng Joiner
+    participant O as Resource Owner A
+    participant IAM as IAM / Approval Workflow
+    participant IDP as Trusted IdP
+    participant APP as Target App A
+    S->>IAM: Request invite, reason, scope, expiry
+    IAM->>O: Submit resource entitlement for approval
+    O-->>IAM: Approve/deny per policy
+    IAM-->>B: Time-limited invitation if approved
+    B->>IDP: Authenticate identity
+    IDP-->>IAM: Verified authentication evidence
+    IAM->>IAM: Link principal and sponsor, create grants
+    IAM->>APP: Provision approved permissions
+    APP-->>IAM: Applied result
+    IAM-->>S: Notification and Joiner evidence
 ~~~
 
-Hình trên là luồng logic. Trong triển khai thực tế, ứng dụng hoặc relying party/service provider thường nhận và kiểm tra trực tiếp OIDC token hoặc SAML assertion; IAM có thể được tích hợp hoặc đóng vai trò broker. Sponsor **không trực tiếp xác minh token**, nhưng cần biết quyền chỉ có hiệu lực sau khi các điều kiện kỹ thuật và phê duyệt đã hoàn tất.
+The diagram is a logical flow. In real deployments, the relying party/service provider application often receives and validates the OIDC token or SAML assertion directly; IAM may be integrated or act as a broker. The sponsor **does not directly verify tokens**, yet must understand access takes effect only after technical checks and approvals complete.
 
-### 5.3. Các giai đoạn phê duyệt
+### 5.3. Approval stages
 
-| Giai đoạn | Điều kiện hoàn tất | Tác nhân chính |
+| Stage | Completion criteria | Primary actor |
 |---|---|---|
- Business need | Có lý do, dự án, hợp đồng, thời hạn rõ | Sponsor |
- Identity/relationship verification | Đúng tổ chức, chủ thể và trust source | IAM, vendor/partner manager |
- Resource authorization | Role và scope đã được duyệt | Resource owner |
- Security conditions | MFA, thiết bị, PAM/JIT nếu quyền nhạy cảm | IAM/Security |
- Provisioning | Local principal, group/grant được tạo đúng | IAM và app owner |
- Evidence/notification | Ghi trạng thái và thời hạn, xác nhận với sponsor | IAM workflow |
+| Business need | Clear reason, project, contract, duration | Sponsor |
+| Identity/relationship verification | Right organization, principal, and trust source | IAM, vendor/partner manager |
+| Resource authorization | Role and scope approved | Resource owner |
+| Security conditions | MFA, device, PAM/JIT if sensitive access | IAM/Security |
+| Provisioning | Local principal, groups/grants created properly | IAM and app owner |
+| Evidence/notification | Status and expiry recorded, confirmed with sponsor | IAM workflow |
 
-Sponsor có thể phải yêu cầu bổ sung chứng cứ khi người được mời không khớp identity đã dự kiến, khi hợp đồng đã hết hạn hoặc khi quyền được yêu cầu vượt phạm vi dự án. **Đã duyệt nhu cầu không có nghĩa hệ thống đã provision thành công**; cần phân biệt approval state và actual access state.
+A sponsor may need to provide additional evidence when the invitee mismatches the expected identity, when a contract expired, or when requested rights exceed project scope. **Approved need does not mean the system provisioned successfully**; distinguish approval state from actual access state.
 
-## 6. Sponsor trong thiết lập danh tính, SSO và SCIM
+## 6. Sponsor in identity, SSO, and SCIM setup
 
-Sponsor tạo cơ sở nghiệp vụ; **IdP, SSO, SCIM, local IAM và resource server** thực hiện các chức năng kỹ thuật riêng.
+The sponsor establishes the business basis; **IdP, SSO, SCIM, local IAM, and resource server** perform separate technical functions.
 
-| Thành phần | Công việc chính | Điều sponsor cần quan tâm |
+| Component | Primary job | What the sponsor needs to care about |
 |---|---|---|
-| IdP của đối tác | Xác thực nhân viên B theo chính sách nguồn | Đối tác có đầu mối tin cậy, có cơ chế báo Leaver? |
-| OIDC/SAML SSO | Chuyển bằng chứng xác thực đến ứng dụng A | Trust đã được cấu hình an toàn, không dùng email làm bằng chứng cấp quyền? |
-| Guest/local principal | Liên kết external subject với bản ghi tại A | Guest có owner, status và đúng đối tác? |
-| SCIM | Đồng bộ user/group khi có tích hợp | Tín hiệu Mover/Leaver có tới đúng nơi và được đối soát? |
-| JIT provisioning | Tạo bản ghi khi user đăng nhập lần đầu | Có invitation/sponsor/grant hợp lệ trước khi cấp quyền? |
-| RBAC/ABAC | Quyết định role, tenant, dự án và điều kiện | Scope có phản ánh đúng yêu cầu không? |
-| Resource server | Thực thi quyền trên API/dữ liệu | Có thể kiểm chứng guest không vượt phạm vi? |
+| Partner IdP | Authenticates B's staff per source policy | Does the partner have trusted contacts and a Leaver reporting mechanism? |
+| OIDC/SAML SSO | Delivers authentication evidence to app A | Is trust securely configured, without using email as authorization proof? |
+| Guest/local principal | Links external subject to A's record | Does the guest have an owner, status, and right partner? |
+| SCIM | Syncs users/groups when integrated | Do Mover/Leaver signals arrive properly and get reconciled? |
+| JIT provisioning | Creates record when user first logs in | Are valid invitation/sponsor/grants required before granting rights? |
+| RBAC/ABAC | Decides role, tenant, project, and conditions | Does scope match the request accurately? |
+| Resource server | Enforces permissions on APIs/data | Can it verify guests do not exceed scope? |
 
-### 6.1. Sponsor không đồng nghĩa IdP owner
+### 6.1. Sponsor is not the IdP owner
 
-Khi nhân viên B đăng nhập bằng OIDC/SAML, A phải xác minh issuer, audience, chữ ký, thời hạn và điều kiện giao thức; đối với OIDC liên kết chủ thể dựa trên cặp **(iss, sub)** từ ID token hợp lệ, không dựa riêng email. Sponsor không được thay trust issuer hoặc tự gộp danh tính chỉ vì B gửi một email có cùng tên.
+When employee B logs in using OIDC/SAML, A must verify issuer, audience, signature, expiration, and protocol conditions; for OIDC, link the principal via the **(iss, sub)** pair from a valid ID token, never email alone. Sponsors must not alter trust issuers or manually merge identities just because B emailed from a matching name.
 
-Với SAML, SP phải xác minh issuer/entityID, audience, chữ ký, điều kiện thời gian, recipient/destination và các ràng buộc theo luồng. IAM hoặc đội vận hành có trách nhiệm cấu hình trust; sponsor cung cấp xác nhận quan hệ đối tác và phối hợp với bên B qua kênh đã được thẩm định.
+For SAML, the SP must verify issuer/entityID, audience, signature, time conditions, recipient/destination, and flow constraints. IAM or operations teams configure trust; the sponsor confirms the partner relationship and coordinates with B through vetted channels.
 
-### 6.2. Sponsor không thay thế nguồn provisioning
+### 6.2. Sponsor does not replace provisioning sources
 
-SCIM có thể truyền trạng thái active/inactive và group, nhưng chỉ với các hệ thống có hỗ trợ và tích hợp đúng. Nếu B gửi sự kiện nhân viên nghỉ việc chậm, sponsor A có thể biết dự án đã kết thúc sớm hơn và phải kích hoạt thu hồi theo chính sách A. Ngược lại, sponsor chỉ có thể không biết nhân viên B đã nghỉ việc, nên **hạn truy cập, access review và đối soát độc lập** vẫn cần thiết.
+SCIM can propagate `active`/`inactive` status and groups, but only for supported, properly integrated systems. If B delays sending a resignation event, sponsor A might learn a project ended earlier and must trigger revocation under A's policy. Conversely, a sponsor might not know B's employee resigned, making **access expirations, access reviews, and independent reconciliation** indispensable.
 
-### 6.3. JIT provisioning và JIT privileged access là hai việc khác
+### 6.3. JIT provisioning and JIT privileged access are two different things
 
-- **JIT provisioning:** tạo guest/local principal tại lần đăng nhập đầu tiên khi thỏa điều kiện được duyệt.
-- **JIT elevation:** tạm nâng quyền trên tài nguyên nhạy cảm trong một khoảng thời gian/ticket, thường qua PAM.
+- **JIT provisioning:** creating a guest/local principal on first login when approved conditions hold.
+- **JIT elevation:** temporarily elevating privileges on sensitive resources for a bounded window/ticket, usually via PAM.
 
-Sponsor có thể bảo trợ nhu cầu cho cả hai nhưng quyền cấp, approver và thời hạn thường khác nhau. Không nên cấp quyền production admin lâu dài cho guest chỉ vì JIT đã tạo tài khoản thành công.
+A sponsor may vouch for the need in both, yet granted permissions, approvers, and durations usually differ. Never grant long-lived production admin rights to a guest merely because JIT succeeded in creating the account.
 
-## 7. Mover: sponsor cập nhật nhu cầu và ngăn quyền tích lũy
+## 7. Mover: sponsor updates needs and prevents privilege accumulation
 
-**Mover** có thể xảy ra khi một người bên ngoài chuyển dự án, thay vai trò, đổi tổ chức, thay hình thức hợp tác hoặc khi hợp đồng được gia hạn nhưng thu hẹp phạm vi. Sponsor cần bảo đảm quyền **được tính lại theo nhu cầu mới**, thay vì chỉ cấp bổ sung quyền.
+**Mover** can happen when an external person switches projects, changes roles, switches organizations, changes collaboration format, or when a contract renews with reduced scope. The sponsor must ensure permissions are **recalculated to match the new need**, rather than only adding rights.
 
-### 7.1. Các sự kiện cần sponsor xử lý
+### 7.1. Events requiring sponsor action
 
-| Sự kiện | Câu hỏi của sponsor | Hành động IAM liên quan |
+| Event | Sponsor's question | Related IAM action |
 |---|---|---|
- Kỹ sư B chuyển từ P42 sang P51 | Còn công việc nào ở P42 không? | Thu hồi grant P42, duyệt quyền P51 mới |
- Từ quyền xem tài liệu sang chỉnh sửa | Có lý do, thời hạn và chủ dữ liệu duyệt không? | Phê duyệt tăng quyền, thay role và kiểm tra SoD |
- Hợp đồng vẫn còn nhưng phạm vi giảm | Hạng mục nào không còn được phép? | Gỡ các grants ngoài hợp đồng |
- Vendor B thay nhân sự C bằng D | C còn cần truy cập? D đã được xác minh chưa? | Leaver cho C, Joiner cho D |
- Người ngoài chuyển sang đơn vị B khác | Quan hệ danh tính và hợp đồng nào đang áp dụng? | Đánh giá lại partner mapping và membership |
- B thay IdP hoặc domain email | Danh tính được chuyển đổi có đúng người không? | Tổ chức quy trình account linking có xác minh |
- Sponsor A chuyển công tác | Ai sẽ nhận quyền bảo trợ? | Tái chỉ định sponsor và review các grants |
- Ứng dụng được chuyển chủ sở hữu | Owner mới có chấp nhận quyền hiện hữu? | Review theo resource owner mới |
+| Engineer B moves from P42 to P51 | Is any work remaining on P42? | Revoke P42 grant, approve new P51 permissions |
+| From document viewer to editor | Is there justification, duration, and data owner approval? | Approve privilege increase, swap roles, check SoD |
+| Contract continues with reduced scope | Which items are no longer allowed? | Remove out-of-contract grants |
+| Vendor B replaces person C with D | Does C still need access? Is D verified? | Leaver for C, Joiner for D |
+| Outsider transfers to another unit of B | Which identity relationship and contract now apply? | Re-evaluate partner mapping and memberships |
+| B changes IdP or email domain | Does the migrated identity belong to the same human? | Run verified account linking workflow |
+| Sponsor A changes job | Who assumes sponsorship? | Reassign sponsor and review grants |
+| Application changes owner | Does the new owner accept existing rights? | Review under new resource owner |
 
-### 7.2. Quy trình Mover có bằng chứng
+### 7.2. Evidenced Mover workflow
 
-1. **Nhận tín hiệu:** từ sponsor, đối tác, hệ thống hợp đồng, ticket, IdP/SCIM hoặc access review.
-2. **Đối chiếu thực tế:** xác định tất cả membership/grant hiện có, kể cả chia sẻ trực tiếp ở ứng dụng.
-3. **Xác định nhu cầu mới:** sponsor nêu công việc, phạm vi, người chịu trách nhiệm và hạn mới.
-4. **Phê duyệt đúng thẩm quyền:** resource owner quyết định quyền trên tài nguyên của mình; Security xem xét đặc quyền khi cần.
-5. **Thu hồi quyền thừa:** IAM/app owner loại group, role, grant và session đặc biệt không còn hợp lệ.
-6. **Cấp quyền mới có giới hạn:** xác định đúng tenant, project, môi trường, tài nguyên và expiry.
-7. **Xác minh sau thay đổi:** thử cả yêu cầu được phép lẫn bị từ chối; lưu quyền trước/sau và kết quả.
+1. **Receive signal:** from sponsor, partner, contract system, ticket, IdP/SCIM, or access review.
+2. **Reconcile actual state:** identify all existing memberships/grants, including direct in-app shares.
+3. **Define new need:** sponsor states work item, scope, accountable owner, and new expiry.
+4. **Authorized approval:** resource owner decides permissions on their resources; Security reviews privileges when required.
+5. **Revoke excess rights:** IAM/app owner removes invalid groups, roles, grants, and special sessions.
+6. **Grant scoped new permissions:** specify exact tenant, project, environment, resources, and expiry.
+7. **Post-change verification:** test both allowed and denied requests; record before/after rights and outcome.
 
-**Ví dụ:** Một nhà thầu B có quyền đọc dữ liệu dự án P42. Sau ba tháng, sponsor A chuyển nhà thầu sang P51 và yêu cầu thêm role editor. Nếu IAM chỉ thêm role P51, người đó vẫn có thể đọc P42 dù không còn công việc liên quan. Sponsor cần xác nhận P42 được thu hồi và resource owner P51 phê duyệt role mới.
+**Example:** Contractor B has read access to project P42 data. Three months later, sponsor A moves the contractor to P51 and requests adding the editor role. If IAM only adds the P51 role, that person can still read P42 despite no longer working on it. The sponsor must confirm P42 is revoked and P51's resource owner approves the new role.
 
-### 7.3. Gia hạn có điều kiện
+### 7.3. Conditional renewal
 
-Khi hợp đồng kéo dài, sponsor không nên gia hạn vô điều kiện mọi guest hoặc service account. Mỗi đợt gia hạn cần xác nhận **principal nào còn tham gia**, **grant nào còn cần**, **đối tác còn hợp lệ**, **sponsor còn trách nhiệm** và **thời hạn mới có cơ sở nào**.
+When a contract extends, sponsors must not unconditionally renew every guest or service account. Each renewal must confirm **which principals still participate**, **which grants remain needed**, **whether the partner remains eligible**, **whether the sponsor remains accountable**, and **what justifies the new duration**.
 
-Việc kéo dài contract end date không đồng nghĩa tất cả grants cũng phải được kéo dài. Có thể một nhóm tư vấn chỉ tham gia giai đoạn thiết kế; quyền của nhóm đó nên hết hạn khi giai đoạn hoàn tất dù hợp đồng tổng thể còn hiệu lực.
+Extending a contract end date does not mean every grant should be extended too. A consulting group may only join the design phase; their rights should expire once that phase finishes even if the master contract continues.
 
-## 8. Leaver: sponsor kích hoạt và theo dõi thu hồi
+## 8. Leaver: sponsor triggers and tracks revocation
 
-**Leaver** bắt đầu khi người dùng bên ngoài nghỉ việc, rời dự án, mất quyền đại diện, hết hợp đồng, không còn sponsor hợp lệ hoặc bị đình chỉ do rủi ro. Sponsor chịu trách nhiệm xác nhận **mục đích truy cập đã kết thúc** và phối hợp thực hiện thu hồi; IAM và chủ ứng dụng phải xử lý kỹ thuật và xác minh quyền thực tế.
+**Leaver** begins when an external user resigns, leaves a project, loses representative authority, reaches contract expiration, loses a valid sponsor, or is suspended for risk. The sponsor is accountable for confirming **access purpose has ended** and coordinating revocation; IAM and app owners execute technically and verify actual permissions.
 
-### 8.1. Phân biệt phạm vi thu hồi
+### 8.1. Distinguishing revocation scopes
 
-| Phạm vi kết thúc | Xử lý thích hợp | Điều cần tránh |
+| Ending scope | Appropriate handling | What to avoid |
 |---|---|---|
- Một grant dự án P42 | Gỡ đúng role/membership P42, xử lý phiên/ủy quyền phụ thuộc | Xóa toàn bộ quyền hợp lệ ở P51 khi không cần |
- Một người B rời công ty | Chặn mọi local principal/membership không còn hợp lệ theo quan hệ với B | Chỉ gỡ một group mà giữ ứng dụng khác |
- Một ứng dụng do B vận hành ngừng dùng | Disable client, key, API scope và workload permission liên quan | Chỉ khóa tài khoản nhân viên B |
- Một hợp đồng A–B hết hạn | Thu hồi mọi quyền phát sinh từ hợp đồng đó | Bỏ sót grants được cấp thủ công |
- Toàn bộ quan hệ với B chấm dứt | Offboard user, workload, federation/provisioning và quyền downstream theo phạm vi | Xóa log hoặc dữ liệu có nghĩa vụ lưu giữ |
+| One project P42 grant | Remove exact P42 role/membership, handle dependent sessions/delegations | Wiping valid P51 rights unnecessarily |
+| One B person leaves company | Block all local principals/memberships no longer valid under B | Removing one group while keeping other apps |
+| One B-operated app retires | Disable related client, keys, API scopes, and workload permissions | Locking only B's employee accounts |
+| One A–B contract expires | Revoke all permissions derived from that contract | Missing manually granted permissions |
+| Entire relationship with B ends | Offboard users, workloads, federation/provisioning, and downstream rights per scope | Deleting logs or data under retention obligations |
 
-### 8.2. Luồng thu hồi
+### 8.2. Revocation flow
 
 ~~~mermaid
 flowchart TD
-    E["Sponsor hoặc nguồn tin cậy phát Leaver"] --> D["Xác định user, hợp đồng, scope và thời điểm"]
-    D --> BLOCK["IAM chặn quyền và đăng nhập mới theo trạng thái"]
-    BLOCK --> G["Gỡ group, role, membership và direct share"]
-    G --> S["Thu hồi session, refresh token, quyền tạm nếu hỗ trợ"]
-    S --> W["Thu hồi workload/credential phụ thuộc khi có"]
-    W --> R{"Ứng dụng đích đã xác nhận?"}
-    R -->|"Chưa"| F["Tạo lỗi remediation và theo dõi"]
+    E["Sponsor or trusted source triggers Leaver"] --> D["Identify user, contract, scope, and effective time"]
+    D --> BLOCK["IAM blocks permissions and new logins by status"]
+    BLOCK --> G["Remove groups, roles, memberships, and direct shares"]
+    G --> S["Revoke sessions, refresh tokens, temp rights if supported"]
+    S --> W["Revoke dependent workloads/credentials if any"]
+    W --> R{"Target apps confirmed?"}
+    R -->|"No"| F["Log remediation error and track"]
     F --> R
-    R -->|"Đã xác nhận"| A["Sponsor nhận kết quả và audit đóng yêu cầu"]
+    R -->|"Confirmed"| A["Sponsor receives outcome and audit closes request"]
 ~~~
 
-Thứ tự có thể thay đổi trong sự cố an ninh khẩn cấp: khi rủi ro cao, việc **chặn truy cập ngay** được ưu tiên, phần đối soát và thủ tục tiếp tục thực hiện sau.
+Ordering may shift in urgent security incidents: under high risk, **blocking access immediately** takes precedence, with reconciliation and administrative steps continuing afterward.
 
-### 8.3. Thu hồi quyền không chỉ là khóa IdP
+### 8.3. Revoking permissions is more than locking the IdP
 
-IdP của B có thể vô hiệu hóa người dùng nhưng A vẫn giữ:
+B's IdP may deactivate a user while A still retains:
 
-- Guest/local principal, membership hoặc group;
-- Phiên ứng dụng A đang hoạt động;
-- Refresh token hoặc access token còn hạn;
-- Quyền đọc trực tiếp trong SaaS, repository hoặc ACL ngoài IAM;
-- Phiên đặc quyền PAM đã mở;
-- OAuth client, API key hoặc service account được người đó từng sở hữu.
+- Guest/local principals, memberships, or groups;
+- Active application A sessions;
+- Unexpired refresh tokens or access tokens;
+- Direct read rights in SaaS, repositories, or non-IAM ACLs;
+- Already-open PAM privileged sessions;
+- OAuth clients, API keys, or service accounts previously owned by that person.
 
-Một JWT đã phát hành thường tiếp tục hợp lệ đến thời điểm hết hạn **nếu resource server chỉ kiểm tra token mà không đánh giá trạng thái hiện tại**. Thiết kế thu hồi có thể dùng session invalidation, token TTL phù hợp, introspection, revocation nếu được hỗ trợ hoặc kiểm tra policy tại resource server. Không thể suy rằng sự kiện disable từ SCIM lập tức vô hiệu hóa mọi access token.
+An already-issued JWT typically remains valid until expiration **if the resource server only validates the token without evaluating current status**. Revocation designs may use session invalidation, short token TTLs, introspection, revocation where supported, or resource-server policy checks. Never assume a SCIM disable event instantaneously invalidates all access tokens.
 
-### 8.4. Sponsor phải nhận bằng chứng gì?
+### 8.4. What evidence should a sponsor receive?
 
-Sponsor nên nhận kết quả đủ để phân biệt:
+Sponsors should receive outcomes clearly distinguishing:
 
-- **Requested:** yêu cầu thu hồi đã được tạo;
-- **Accepted:** workflow/IAM nhận và đồng ý xử lý;
-- **Applied:** các hệ thống đích báo đã xóa grant;
-- **Verified:** xác minh quyền thực tế đã không còn hiệu lực ở phạm vi cần thu hồi;
-- **Exception:** có hệ thống lỗi, chưa xác minh hoặc có nghĩa vụ lưu giữ đặc biệt.
+- **Requested:** revocation request created;
+- **Accepted:** workflow/IAM received and accepted processing;
+- **Applied:** target systems reported grant deletion;
+- **Verified:** confirmed actual permissions are no longer effective in the revoked scope;
+- **Exception:** system error, unverified, or special retention obligation.
 
-Sponsor không nên bấm “đã xong” chỉ khi ticket ở trạng thái closed nhưng một ứng dụng vẫn còn quyền. IAM/app owner cần giữ trạng thái lỗi và remediation rõ ràng; sponsor phối hợp giải quyết các vấn đề về phạm vi nghiệp vụ.
+A sponsor should not click "done" solely because a ticket closed while an application still retains rights. IAM/app owners must maintain clear error and remediation states; the sponsor coordinates resolving business-scope questions.
 
-### 8.5. Khi nào cần tạm đình chỉ ngay?
+### 8.5. When is immediate suspension needed?
 
-Nếu vendor bị nghi xâm nhập, nhân viên ngoài mất tư cách đại diện, hoặc quyền truy cập nhạy cảm không thể xác minh, sponsor có thể **yêu cầu đình chỉ** theo kênh đã định nghĩa. Đội có thẩm quyền thực hiện khóa truy cập và phối hợp điều tra. Việc đình chỉ không tự động kết luận sự cố đã xảy ra, nhưng giới hạn rủi ro trong lúc xác minh.
+If a vendor is suspected of compromise, an external employee loses representative status, or sensitive access cannot be verified, the sponsor can **request suspension** via defined channels. Authorized teams execute access locks and coordinate investigation. Suspension does not automatically conclude an incident occurred, yet bounds risk during verification.
 
-## 9. Chuyển giao sponsor và xử lý sponsor mồ côi
+## 9. Sponsor handover and handling orphan sponsors
 
-Điểm thất bại thường gặp là sponsor A nghỉ việc, đổi bộ phận hoặc không còn phụ trách hợp đồng nhưng guest vẫn active. Sponsor cũ có thể không còn được phép phê duyệt, còn sponsor mới chưa biết quyền nào đang tồn tại.
+A common failure point is when sponsor A resigns, transfers departments, or stops overseeing a contract while guests remain active. The former sponsor can no longer approve, while the new sponsor does not yet know which permissions exist.
 
-### 9.1. Những sự kiện kích hoạt reassignment
+### 9.1. Events triggering reassignment
 
-- Sponsor thôi việc, chuyển vị trí hoặc mất quyền tham gia dự án;
-- Hợp đồng được giao sang bộ phận khác;
-- Dự án có resource owner mới;
-- Sponsor bị đình chỉ hoặc không phản hồi review quá hạn;
-- Vendor/partner được tái cơ cấu, đổi người quản lý quan hệ;
-- Phát hiện tài khoản ngoài không có sponsor hoặc sponsor không tồn tại.
+- Sponsor resigns, changes roles, or loses project eligibility;
+- Contract transfers to another department;
+- Project gets a new resource owner;
+- Sponsor is suspended or misses overdue reviews;
+- Vendor/partner restructures and changes relationship managers;
+- External accounts discovered without a sponsor or with a nonexistent sponsor.
 
-### 9.2. Quy trình chuyển giao
+### 9.2. Handover workflow
 
-1. **Tổng hợp danh sách quyền được sponsor cũ bảo trợ:** theo principal, partner, dự án, scope và ngày hết hạn.
-2. **Chọn sponsor mới có trách nhiệm hợp lệ:** người đó thuộc tổ chức A, được chỉ định cho hợp đồng/dự án và đồng ý nhận nhiệm vụ theo workflow.
-3. **Tái xác nhận business need:** không tự kế thừa mọi quyền; với grants đặc biệt hoặc quá hạn cần phê duyệt lại.
-4. **Cập nhật ownership:** ghi sponsor_id mới, thời điểm, người phê duyệt và phạm vi kế thừa.
-5. **Thông báo và đặt hạn review:** để sponsor mới không bỏ sót tài khoản.
-6. **Xử lý quyền không có người nhận:** áp dụng grace period hoặc đình chỉ/thu hồi theo mức rủi ro và chính sách.
+1. **Compile list of grants sponsored by the old sponsor:** by principal, partner, project, scope, and expiration date.
+2. **Select a valid new sponsor:** internal to organization A, assigned to the contract/project, and accepts ownership via workflow.
+3. **Reconfirm business need:** do not blindly inherit all permissions; special or overdue grants need re-approval.
+4. **Update ownership:** record new `sponsor_id`, timestamp, approver, and inherited scope.
+5. **Notify and set review deadline:** so the new sponsor does not overlook accounts.
+6. **Handle unclaimed permissions:** apply a grace period or suspend/revoke based on risk and policy.
 
-Ví dụ: Sponsor X bảo trợ năm khách thuộc P42. X nghỉ việc nhưng hợp đồng vẫn còn. Hệ thống cần điều phối chuyển năm grant tới sponsor Y. Y xác nhận chỉ còn ba người làm việc; hai guest còn lại phải bị thu hồi. Việc cập nhật một tên sponsor mà không rà soát quyền không giải quyết được rủi ro truy cập tồn dư.
+Example: Sponsor X sponsored five guests on P42. X resigns while the contract continues. The system coordinates transferring the five grants to sponsor Y. Y confirms only three people still work on it; the remaining two guests must be revoked. Merely swapping a sponsor name without reviewing permissions does not resolve residual access risk.
 
-### 9.3. Fallback owner và chính sách không phản hồi
+### 9.3. Fallback owners and non-response policies
 
-Để tránh hồ sơ vô chủ, tổ chức có thể đăng ký **owner team** hoặc người quản lý cấp trên làm điểm chuyển giao, nhưng cần quy tắc rõ ai được nhận và duyệt quyền. Đối với review quá hạn, có thể cảnh báo, giới hạn hoặc đình chỉ quyền theo mức độ nhạy cảm, rồi xử lý ngoại lệ đã phê duyệt. Không mặc định “im lặng là đồng ý gia hạn”.
+To avoid ownerless records, organizations can register an **owner team** or senior manager as a handover point, with clear rules on who can accept and approve permissions. For overdue reviews, policies can warn, restrict, or suspend permissions by sensitivity, then handle approved exceptions. Never treat "silence as consent to renew."
 
-### 9.4. Một sponsor có quá nhiều guest
+### 9.4. One sponsor with too many guests
 
-Khi sponsor bảo trợ hàng nghìn guest, trách nhiệm rà soát dễ trở thành hình thức. Hệ thống nên tổ chức theo **team owner, hệ thống, hợp đồng, dự án và đợt review**, phân công rõ người thực tế có đủ kiến thức để xác nhận. Có thể tự động hóa dữ liệu đối soát, nhưng **quyết định giữ quyền** vẫn cần người hoặc chính sách được ủy quyền chịu trách nhiệm.
+When a sponsor oversees thousands of guests, review accountability easily becomes rubber-stamping. Systems should organize by **team owner, system, contract, project, and review batch**, assigning people with genuine knowledge to attest. Reconciliation data can be automated, but **decisions to keep access** still require an accountable person or authorized policy.
 
-## 10. Access review và recertification với sponsor
+## 10. Access reviews and recertification with sponsors
 
-**Access review** kiểm tra các quyền hiện tại có còn hợp lệ theo mục đích, vai trò và thời hạn không. **Recertification** là việc người có thẩm quyền xác nhận giữ, giảm hoặc thu hồi quyền sau khi được trình bày đủ thông tin.
+**Access review** checks whether current permissions remain valid by purpose, role, and duration. **Recertification** is an authorized person's accountable confirmation to keep, reduce, or revoke permissions after being shown sufficient information.
 
-### 10.1. Những trường dữ liệu cần hiển thị cho sponsor
+### 10.1. Data fields to display to the sponsor
 
-| Thông tin | Vì sao cần cho quyết định |
+| Information | Why needed for the decision |
 |---|---|
- Principal, tổ chức nguồn và định danh liên kết | Xác định đúng người hoặc workload |
- Dự án, hợp đồng, ứng dụng và resource owner | Biết mục đích và trách nhiệm |
- Quyền và mức nhạy cảm | Đánh giá quyền thừa hoặc đặc quyền |
- Lần truy cập gần đây và cách sử dụng | Tín hiệu tham khảo về nhu cầu |
- Ngày tạo, ngày hết hạn và review trước | Nhận diện grants lâu ngày hoặc quá hạn |
- Các nhóm/ACL/downstream grants có hiệu lực | Tránh đánh giá thiếu quyền thực tế |
- Sponsor cũ/mới và nguồn phê duyệt | Làm rõ trách nhiệm và lịch sử |
- Trạng thái ứng dụng đích và lỗi đồng bộ | Không coi danh sách IAM là toàn bộ thực tế |
+| Principal, origin organization, and linked identifier | Identify the exact human or workload |
+| Project, contract, application, and resource owner | Understand business purpose and accountability |
+| Permissions and sensitivity level | Assess excess rights or privileges |
+| Recent access and usage patterns | Reference signal on active need |
+| Creation date, expiry, and prior review | Spot long-lived or overdue grants |
+| Effective groups/ACLs/downstream grants | Avoid underestimating actual permissions |
+| Previous/current sponsor and approval source | Clarify accountability and history |
+| Target app state and sync errors | Do not treat IAM lists as complete reality |
 
-Không nên dựa duy nhất vào **last login**: một tài khoản hiếm sử dụng có thể rất nhạy cảm; ngược lại một tài khoản dùng thường xuyên có thể vẫn đang truy cập ngoài phạm vi được duyệt.
+Do not rely solely on **last login**: a rarely used account can be highly sensitive; conversely, a frequently used account may still be accessing beyond approved scope.
 
-### 10.2. Các quyết định review
+### 10.2. Review decisions
 
-Sponsor có thể đưa ra kết quả theo phạm vi được ủy quyền:
+Sponsors can issue outcomes within their delegated authority:
 
-1. **Keep:** giữ nguyên quyền khi có nhu cầu xác nhận và còn đáp ứng chính sách.
-2. **Reduce:** chỉ giữ subset quyền hoặc giảm role/phạm vi.
-3. **Reassign:** chuyển sponsor hoặc resource owner theo quy trình.
-4. **Expire/End:** không gia hạn hoặc thu hồi theo ngày kết thúc.
-5. **Escalate:** chuyển cho resource owner, Security hoặc quản lý hợp đồng khi có thông tin mâu thuẫn.
+1. **Keep:** retain unchanged when need is confirmed and policy is still met.
+2. **Reduce:** retain only a subset of permissions or narrow role/scope.
+3. **Reassign:** transfer sponsor or resource owner per workflow.
+4. **Expire/End:** do not renew or revoke at end date.
+5. **Escalate:** route to resource owner, Security, or contract management upon conflicting data.
 
-Quyết định được lưu kèm lý do và thời điểm. **Keep không nên tự động gia hạn vô hạn**; việc gia hạn cần có giới hạn thời gian và các phê duyệt bổ sung khi chính sách yêu cầu.
+Decisions are recorded with reason and timestamp. **Keep must not auto-renew indefinitely**; extensions require time bounds and extra approvals when policy demands.
 
-### 10.3. Khi sponsor không phản hồi
+### 10.3. When the sponsor does not respond
 
-Một workflow có thể gửi nhắc trước hạn, escalations tới người quản lý/owner team, rồi đình chỉ hoặc thu hồi theo rủi ro. Với dữ liệu rất nhạy cảm, chính sách có thể chọn từ chối tiếp tục sau hạn review; với quyền ít nhạy cảm, có thể áp dụng grace period được kiểm soát. Cần ghi nhận ngoại lệ và tránh tạo ra tình trạng quyền quá hạn vĩnh viễn.
+A workflow can send pre-due reminders, escalate to the manager/owner team, and then suspend or revoke based on risk. For very sensitive data, policy may deny continuation past the review deadline; for low-sensitivity rights, a controlled grace period may apply. Record exceptions and avoid permanently overdue permissions.
 
-### 10.4. Tần suất phụ thuộc rủi ro
+### 10.4. Frequency depends on risk
 
-Người ngoài được quyền admin production, giải mã dữ liệu hoặc xem thông tin nhạy cảm thường cần xác nhận chặt hơn khách chỉ đọc tài liệu ít nhạy cảm. Tổ chức có thể kết hợp:
+Outsiders holding production admin, data decryption, or sensitive-info viewing rights generally require stricter verification than guests only reading low-sensitivity docs during a short collaboration. Organizations can combine:
 
-- Review định kỳ theo mức độ rủi ro;
-- Review theo sự kiện khi đổi sponsor, hợp đồng, dự án, IdP hoặc quyền;
-- Review khi phát hiện tài khoản inactive, không owner, quyền đặc biệt hoặc sai lệch provisioning;
-- Review khẩn cấp trong sự cố.
+- Risk-based periodic reviews;
+- Event-driven reviews upon sponsor, contract, project, IdP, or permission changes;
+- Reviews triggered by inactive accounts, missing owners, special privileges, or provisioning drift;
+- Emergency reviews during incidents.
 
-Không có chu kỳ cố định phù hợp mọi tài nguyên. Cần xác định SLA, độ bao phủ và cách đối soát theo chính sách quản trị.
+No fixed cadence fits every resource. Define SLAs, coverage, and reconciliation methods by governance policy.
 
-## 11. Sponsor và chính sách RBAC/ABAC theo tài nguyên
+## 11. Sponsors and resource-level RBAC/ABAC policies
 
-Sponsor mô tả **mục đích kinh doanh** của yêu cầu. **RBAC (Role-Based Access Control)** và **ABAC (Attribute-Based Access Control)** chuyển quyết định đã duyệt thành giới hạn kỹ thuật ở hệ thống đích.
+The sponsor describes the **business purpose** of a request. **RBAC (Role-Based Access Control)** and **ABAC (Attribute-Based Access Control)** translate approved decisions into technical restrictions on target systems.
 
-### 11.1. RBAC không đủ nếu thiếu scope
+### 11.1. RBAC is insufficient without scope
 
-Vai trò report_viewer có thể cho phép đọc báo cáo, nhưng chưa xác định **báo cáo của tenant nào**. Nếu sponsor chỉ yêu cầu “role viewer” và IAM gắn vào toàn ứng dụng, user bên ngoài có nguy cơ đọc chéo khách hàng.
+A `report_viewer` role may allow reading reports, yet does not specify **which tenant's reports**. If a sponsor only requests "viewer role" and IAM assigns it application-wide, external users risk cross-customer reading.
 
-Một grant cần chỉ rõ cả:
+A grant must specify all of:
 
-- Ai: principal và partner/vendor;
-- Làm gì: action hoặc role;
-- Ở đâu: tenant, resource, project và môi trường;
-- Khi nào: thời hạn và điều kiện phiên;
-- Vì sao: hợp đồng, ticket và sponsor;
-- Ai phê duyệt: resource owner và người có thẩm quyền.
+- Who: principal and partner/vendor;
+- What: action or role;
+- Where: tenant, resource, project, and environment;
+- When: duration and session conditions;
+- Why: contract, ticket, and sponsor;
+- Who approved: resource owner and authorized approvers.
 
-### 11.2. Chính sách minh họa
+### 11.2. Illustrative policy
 
 ~~~text
 authorize(principal, request, context):
@@ -423,93 +423,93 @@ authorize(principal, request, context):
     ALLOW
 ~~~
 
-Đây là **mã giả**, không phải chính sách áp dụng nguyên xi cho mọi hệ thống. Việc kiểm tra sponsor tại mỗi request chỉ phù hợp nếu dữ liệu sponsor có độ tin cậy, khả năng sẵn sàng và cách xử lý sự cố rõ ràng. Một số triển khai chọn kiểm tra sponsor tại lúc cấp/đổi quyền và đối soát định kỳ; các kiểm tra trọng yếu như trạng thái principal, grant, tenant và hạn vẫn cần được thực thi tại API/resource server.
+This is **pseudocode**, not a policy copied verbatim into every system. Checking the sponsor on every request only makes sense if sponsor data has high reliability, availability, and clear failure handling. Some deployments check sponsor validity at grant creation/change and periodic reconciliation; critical checks like principal status, grant, tenant, and expiry still must be enforced at the API/resource server.
 
-### 11.3. Sponsor không được tự tăng trần quyền
+### 11.3. Sponsors cannot raise permission ceilings on their own
 
-Giả sử sponsor yêu cầu guest_editor cho P42. Nếu IdP của B gửi claim Global-Admin, A chỉ áp dụng mapping được A phê duyệt, không biến claim đó thành đặc quyền hệ thống. Khi cần quyền privileged, resource owner và Security/PAM có thể phải tham gia workflow độc lập.
+Suppose a sponsor requests `guest_editor` for P42. If B's IdP sends a `Global-Admin` claim, A applies only A-approved mappings rather than turning that claim into system privileges. When privileged access is needed, the resource owner and Security/PAM may need to participate in an independent workflow.
 
-### 11.4. Tách quyền nhiều tenant
+### 11.4. Separating multi-tenant permissions
 
-Nếu guest U tham gia P42 của B và P51 của C, cần gắn từng grant với sponsor và partner context tương ứng. Sponsor P42 không được duyệt quyền P51 nếu họ không có thẩm quyền trên tenant C. Khi một relationship kết thúc, chỉ thu hồi đúng phần liên quan, trừ khi danh tính của U đã bị vô hiệu toàn bộ.
+If guest U joins B's P42 and C's P51, bind each grant to its respective sponsor and partner context. P42's sponsor cannot approve P51 rights if they lack authority over tenant C. When one relationship ends, revoke only the relevant portion unless U's identity has been completely disabled.
 
-## 12. Sponsor trong PAM/JIT và service account
+## 12. Sponsors in PAM/JIT and service accounts
 
-### 12.1. Quyền đặc biệt cấp theo phiên
+### 12.1. Session-scoped special privileges
 
-Vendor B cần chỉnh cấu hình production trong một sự cố được ghi ticket. Sponsor A xác nhận đây là công việc có thật, còn resource owner hoặc người có thẩm quyền duyệt quyền theo phạm vi. **Privileged Access Management (PAM)** có thể cấp **Just-in-Time (JIT) elevation** với hạn ngắn, session tracking, kiểm soát credential và tự thu hồi.
+Vendor B needs to adjust production config during a ticketed incident. Sponsor A confirms this is genuine work, while the resource owner or authorized party approves scoped privileges. **Privileged Access Management (PAM)** can grant short-lived **Just-in-Time (JIT) elevation** with session tracking, credential control, and automatic revocation.
 
 ~~~mermaid
 sequenceDiagram
-    actor V as Kỹ sư vendor B
+    actor V as Vendor Engineer B
     participant S as Sponsor A
-    participant O as Resource owner / Security A
+    participant O as Resource Owner / Security A
     participant PAM as PAM / JIT
-    participant P as Production system
-    V->>S: Yêu cầu quyền cho ticket INC-2048
-    S->>S: Xác nhận hợp đồng và nhu cầu
-    S->>O: Trình action, system, risk, expiry
-    O-->>PAM: Duyệt quyền tạm
-    PAM->>P: Cấp quyền theo session/ticket
-    V->>P: Thực hiện tác vụ đã được duyệt
-    PAM->>P: Hết phiên, thu hồi quyền
-    PAM-->>S: Kết quả và audit evidence
+    participant P as Production System
+    V->>S: Request access for ticket INC-2048
+    S->>S: Confirm contract and business need
+    S->>O: Submit action, system, risk, expiry
+    O-->>PAM: Approve temporary privilege
+    PAM->>P: Grant session/ticket-scoped access
+    V->>P: Perform approved task
+    PAM->>P: Session ends, revoke privilege
+    PAM-->>S: Outcome and audit evidence
 ~~~
 
-Sponsor cần biết thời điểm đặc quyền kết thúc và ứng dụng xác nhận thu hồi. Có thể tổ chức **break-glass** cho sự cố nghiêm trọng với policy, giám sát và hậu kiểm riêng. Sponsor không tự được bỏ qua các giới hạn chỉ vì tình huống khẩn cấp.
+The sponsor needs to know when the privilege ends and that the application confirmed revocation. **Break-glass** access for severe incidents can be established with separate policies, monitoring, and post-event review. Sponsors must never bypass limits solely due to an emergency.
 
-### 12.2. Service account và workload identity có cần sponsor?
+### 12.2. Do service accounts and workload identities need sponsors?
 
-Tài khoản dịch vụ thường phục vụ chương trình, đồng bộ API hoặc tác vụ tự động; chúng không đi theo HR lifecycle của một cá nhân. Vì vậy, ngoài **technical owner** (chịu trách nhiệm vận hành credential và ứng dụng), một số hệ thống cần **business sponsor** xác nhận nhu cầu của workload bên ngoài và hợp đồng liên quan.
+Service accounts typically serve programs, API syncs, or automated jobs; they do not follow an individual's HR lifecycle. Thus, alongside a **technical owner** (responsible for operating credentials and the app), some systems require a **business sponsor** confirming the external workload's business need and related contract.
 
-| Loại chủ thể | Ai xác nhận nhu cầu? | Ai quản lý kỹ thuật? | Sự kiện Leaver chính |
+| Principal type | Who confirms need? | Who manages technically? | Primary Leaver event |
 |---|---|---|---|
-| Guest của kỹ sư B | Sponsor dự án A | IAM, app owner, IdP phù hợp | Nghỉ việc, rời dự án, hết hạn |
-| OAuth client của hệ thống B | Business sponsor / API product owner A | Client owner, API/IAM team | Ngừng tích hợp, hết hợp đồng |
-| Service account vận hành bởi vendor B | Sponsor dịch vụ A | Service owner, IAM/secret manager | Ngừng dịch vụ, đổi owner, compromise |
-| Workload federation identity | Owner hợp đồng/dịch vụ A | Platform/IAM team | Thay workload hoặc mất trust |
+| B engineer's guest | Project sponsor A | IAM, app owner, relevant IdP | Resignation, project departure, expiry |
+| B system's OAuth client | Business sponsor / API product owner A | Client owner, API/IAM team | Integration retirement, contract end |
+| Service account run by vendor B | Service sponsor A | Service owner, IAM/secret manager | Service end, owner change, compromise |
+| Workload federation identity | Contract/service owner A | Platform/IAM team | Workload replacement or lost trust |
 
-Sponsor không nên yêu cầu nhà cung cấp dùng mật khẩu guest của kỹ sư để chạy cron job. Cần **workload identity riêng**, scope/audience tối thiểu, owner rõ, credential lưu trong secret manager hoặc xác thực máy thích hợp, hạn review và khả năng thu hồi khi contract kết thúc.
+Sponsors must not ask vendors to use an engineer's guest password to run cron jobs. Use a **dedicated workload identity**, least-privilege scope/audience, explicit owner, credentials stored in a secret manager or proper machine authentication, review deadlines, and revocation capability when the contract ends.
 
-### 12.3. Khi người sở hữu workload thay đổi
+### 12.3. When the workload owner changes
 
-Nếu kỹ sư B điều hành một integration rời công ty, có thể vẫn cần duy trì workload hoạt động. Trước khi giữ credential, cần xác nhận **technical owner mới**, đảm bảo chỉ chủ thể được ủy quyền có thể sử dụng key/secret, thực hiện rotation khi cần và review scope. Sponsor phải xét nhu cầu kinh doanh của integration độc lập với việc kỹ sư cũ còn có guest account hay không.
+If engineer B operating an integration leaves the company, the workload may still need to stay running. Before keeping credentials, confirm a **new technical owner**, ensure only authorized principals can use keys/secrets, rotate when needed, and review scope. The sponsor must assess the integration's business need independently of whether the former engineer still holds a guest account.
 
-## 13. Tự động hóa vòng đời có sponsor
+## 13. Sponsor-backed lifecycle automation
 
-Tự động hóa hữu ích nhất khi làm rõ **ai cần hành động, hạn nào, kết quả đã áp dụng chưa và ai nhận ngoại lệ**. Ghi sponsor trong một trường dữ liệu nhưng không có reminder, event hoặc escalation sẽ khó ngăn tài khoản mồ côi.
+Automation helps most when clarifying **who must act, by what deadline, whether applied, and who handles exceptions**. Storing a sponsor in a data field without reminders, events, or escalations will fail to prevent orphan accounts.
 
-### 13.1. Các trạng thái workflow tham khảo
+### 13.1. Reference workflow states
 
-| Trạng thái | Ý nghĩa | Hành động tiếp theo |
+| State | Meaning | Next action |
 |---|---|---|
-| requested | Sponsor gửi nhu cầu có scope và expiry | Kiểm tra điều kiện, chọn approver |
-| pending_approval | Resource owner hoặc Security cần duyệt | Duyệt, từ chối, yêu cầu bổ sung |
-| approved | Quyền đã được duyệt nhưng chưa chắc được provision | IAM tạo/liên kết principal và grants |
-| provisioning | Đang cập nhật ứng dụng đích | Theo dõi lỗi và xác nhận |
-| active | Grant đang có hiệu lực | Theo dõi expiry, review, Mover/Leaver |
-| review_due | Đến hạn sponsor xác nhận nhu cầu | Keep, reduce, revoke hoặc escalate |
-| suspension_requested | Có rủi ro hoặc thiếu owner | Khóa theo chính sách và xác minh |
-| revoking | Đang thu hồi trên các hệ thống | Theo dõi session, token, grants |
-| revoked_verified | Hoàn tất kiểm chứng trong phạm vi yêu cầu | Lưu audit, đóng workflow |
-| remediation_required | Sai lệch hoặc lỗi chưa thể xác nhận | Giao app owner/IAM xử lý và kiểm tra lại |
+| `requested` | Sponsor submits need with scope and expiry | Validate conditions, select approver |
+| `pending_approval` | Resource owner or Security needs to approve | Approve, reject, request more info |
+| `approved` | Access approved but not necessarily provisioned | IAM creates/links principal and grants |
+| `provisioning` | Updating target applications | Track errors and confirmation |
+| `active` | Grant currently effective | Track expiry, review, Mover/Leaver |
+| `review_due` | Due for sponsor to confirm business need | Keep, reduce, revoke, or escalate |
+| `suspension_requested` | Risk detected or missing owner | Lock per policy and verify |
+| `revoking` | Revoking across systems | Track sessions, tokens, grants |
+| `revoked_verified` | Verification completed within requested scope | Store audit, close workflow |
+| `remediation_required` | Drift or error cannot yet be confirmed | Assign to app owner/IAM to fix and re-check |
 
-Các trạng thái chỉ minh họa workflow, không phải chuẩn giao thức IAM. Hệ thống có thể đơn giản hơn nhưng vẫn cần phân biệt **đã đề nghị**, **đã duyệt**, **đã áp dụng** và **đã kiểm chứng**.
+These states only illustrate workflow, not an IAM protocol standard. A system may be simpler yet still must separate **requested**, **approved**, **applied**, and **verified**.
 
 ### 13.2. Event-driven lifecycle
 
-Các nguồn sự kiện có thể gồm:
+Event sources may include:
 
-- **HR hoặc directory của A:** sponsor nghỉ việc, mất quyền hoặc đổi bộ phận;
-- **Contract/vendor management:** hợp đồng hết hạn, bị đình chỉ hoặc thay đổi phạm vi;
-- **IdP/SCIM từ B:** user rời tổ chức, đổi nhóm hoặc inactive;
-- **Project/ticket management:** dự án đóng, yêu cầu hỗ trợ hoàn tất;
-- **IAM/PAM:** grant hết hạn, quyền đặc biệt kết thúc, review quá hạn;
-- **Reconciliation:** phát hiện quyền đích còn sống hoặc principal không owner.
+- **A's HR or directory:** sponsor resigns, loses rights, or switches departments;
+- **Contract/vendor management:** contract expires, is suspended, or changes scope;
+- **IdP/SCIM from B:** user leaves organization, changes groups, or goes inactive;
+- **Project/ticket management:** project closes, support ticket finishes;
+- **IAM/PAM:** grant expires, privileged access ends, review overdue;
+- **Reconciliation:** detects live target permissions or ownerless principals.
 
-Mỗi event nên có nguồn, định danh ổn định, thời gian, correlation ID, đối tượng bị ảnh hưởng và quy tắc xử lý khi đến trễ hoặc lặp. Với sự kiện đến sai thứ tự, cần kiểm tra trạng thái hiện tại trước khi provision để tránh tái kích hoạt quyền đã thu hồi.
+Each event should carry source, stable identifier, timestamp, correlation ID, affected objects, and rules for late or duplicate arrival. For out-of-order events, check current state before provisioning to avoid reactivating revoked permissions.
 
-### 13.3. Ví dụ hồ sơ yêu cầu
+### 13.3. Request record example
 
 ~~~json
 {
@@ -533,9 +533,9 @@ Mỗi event nên có nguồn, định danh ổn định, thời gian, correlatio
 }
 ~~~
 
-Đây là mô hình logic, không phải schema bắt buộc. Trạng thái applied cần được đối soát với quyền thực tế. Dữ liệu cá nhân và tham chiếu hợp đồng phải được bảo vệ theo chính sách.
+This is a logical model, not a mandatory schema. The `applied` state must be reconciled against actual permissions. Personal data and contract references must be protected per policy.
 
-### 13.4. Mã giả khi sponsor mất hiệu lực
+### 13.4. Pseudocode when a sponsor loses eligibility
 
 ~~~text
 onSponsorDeactivated(sponsorId):
@@ -553,174 +553,174 @@ onSponsorDeactivated(sponsorId):
     trackUntilReassignedOrRevoked(grants)
 ~~~
 
-Tùy chính sách, một số quyền có thể bị đình chỉ ngay, các quyền khác có thời gian xử lý có kiểm soát. Không mặc định sponsor tạm nghỉ dẫn tới khóa tất cả user; cần phân loại sự kiện và thẩm quyền thật sự.
+Depending on policy, some rights may suspend immediately while others receive a controlled resolution window. Never assume a sponsor taking temporary leave locks all users; classify events and actual authority properly.
 
-### 13.5. Chống xung đột cấp và thu hồi
+### 13.5. Preventing grant-vs-revocation conflicts
 
-Nếu SCIM từ B báo user inactive ngay sau khi sponsor duyệt một grant, tác vụ cấp quyền đến muộn có thể kích hoạt lại tài khoản. Hệ thống cần:
+If SCIM from B reports a user inactive right after a sponsor approves a grant, a delayed provisioning job could reactivate the account. Systems must:
 
-1. Kiểm tra trạng thái principal/partner/relationship trước khi áp dụng grant;
-2. Dùng ID và version/timestamp để nhận diện quyết định cũ;
-3. Làm các thao tác provisioning idempotent khi có thể;
-4. Không cho workflow cũ tự vượt trạng thái revoked/offboarded;
-5. Cảnh báo và đối soát khi nhận event lặp, thiếu hoặc sai thứ tự.
+1. Check principal/partner/relationship state before applying a grant;
+2. Use IDs and version/timestamp to recognize stale decisions;
+3. Make provisioning operations idempotent where possible;
+4. Never allow old workflows to override `revoked`/`offboarded` states;
+5. Alert and reconcile upon duplicate, missing, or out-of-order events.
 
-## 14. Audit và chỉ số chất lượng sponsor
+## 14. Audits and sponsor quality metrics
 
-### 14.1. Audit phải chứng minh chuỗi quyết định
+### 14.1. Audits must prove the decision chain
 
-Một hồ sơ kiểm toán tốt trả lời: **ai yêu cầu, ai bảo trợ, ai phê duyệt, quyền nào, phạm vi nào, trong bao lâu, đã áp dụng chưa và đã được thu hồi ra sao?**
+A good audit record answers: **who requested, who sponsored, who approved, which permissions, which scope, for how long, whether applied, and how revoked?**
 
-| Sự kiện | Nội dung nên ghi |
+| Event | Content to record |
 |---|---|
- Sponsor assigned | Sponsor, principal/grant, scope, người chỉ định, thời điểm |
- Access requested | Principal, đối tác, lý do, resource, hạn |
- Access approved/denied | Approver, điều kiện, phiên bản policy, quyết định |
- Provisioning result | Hệ thống đích, trạng thái và correlation ID |
- Mover | Grant trước–sau, sponsor, approver, thời gian |
- Sponsor reassigned | Sponsor cũ–mới, quyết định review và ngoại lệ |
- Review completed | Reviewer, keep/reduce/revoke, lý do và expiry mới |
- Leaver requested | Nguồn sự kiện, phạm vi, thời điểm hiệu lực |
- Revocation verified | Ứng dụng đích đã xác nhận, lỗi còn mở |
- Emergency exception | Người quyết định, điều kiện, hạn, hậu kiểm |
+| Sponsor assigned | Sponsor, principal/grant, scope, assigner, timestamp |
+| Access requested | Principal, partner, reason, resource, expiry |
+| Access approved/denied | Approver, conditions, policy version, decision |
+| Provisioning result | Target system, status, and correlation ID |
+| Mover | Before–after grants, sponsor, approver, timestamp |
+| Sponsor reassigned | Old–new sponsor, review decision, and exceptions |
+| Review completed | Reviewer, keep/reduce/revoke, reason, and new expiry |
+| Leaver requested | Event source, scope, effective timestamp |
+| Revocation verified | Target app confirmation, open errors |
+| Emergency exception | Decision-maker, conditions, duration, post-review |
 
-Việc sponsor bấm “Approve” chỉ là một bước. Audit cần bao phủ quyết định và hiệu lực kỹ thuật, chống sửa trái phép, phân quyền đọc và lưu theo retention policy. Không ghi password, private key, access token, refresh token hoặc session cookie còn dùng được.
+A sponsor clicking "Approve" is only one step. Audits must cover decisions and technical enforcement, prevent tampering, restrict read access, and retain per policy. Never log passwords, private keys, usable access tokens, refresh tokens, or session cookies.
 
-### 14.2. KPI vận hành
+### 14.2. Operational KPIs
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
- Tỷ lệ grant bên thứ ba không có sponsor hợp lệ | Phát hiện quyền mồ côi |
- Số sponsor inactive còn bảo trợ quyền active | Chậm bàn giao trách nhiệm |
- Tỷ lệ recertification đúng hạn | Đo việc xác minh nhu cầu định kỳ |
- Số grant quá expiry nhưng vẫn active | Lỗ hổng thực thi thời hạn |
- Thời gian xử lý Leaver đến khi verified | Độ trễ thu hồi quyền thực tế |
- Số quyền đặc biệt thiếu phê duyệt độc lập | Nguy cơ vượt thẩm quyền |
- Số yêu cầu revoke chờ remediation | Phát hiện lỗi downstream chưa xử lý |
- Số OAuth client/workload không có owner | Credential và tích hợp thiếu người chịu trách nhiệm |
+| Percentage of third-party grants without a valid sponsor | Detects orphan permissions |
+| Inactive sponsors still sponsoring active permissions | Delayed accountability handover |
+| On-time recertification rate | Measures periodic need verification |
+| Expired grants still active | Expiration enforcement gap |
+| Leaver processing time until verified | Actual permission revocation latency |
+| Special privileges lacking independent approval | Risk of exceeding authority |
+| Revoke requests awaiting remediation | Detects unresolved downstream failures |
+| Ownerless OAuth clients/workloads | Credentials and integrations lacking accountability |
 
-KPI cần phản ánh chất lượng quyết định và độ bao phủ kiểm chứng, tránh ép sponsor xác nhận nhanh mà không có thông tin. SLA và ngưỡng cảnh báo được đặt theo độ nhạy và rủi ro.
+KPIs must reflect decision quality and verification coverage, avoiding pressuring sponsors into approving fast without information. SLAs and alert thresholds are set by sensitivity and risk.
 
-## 15. Case study: hai sponsor trong một hợp đồng với B
+## 15. Case study: two sponsors under one contract with B
 
-Công ty A thuê công ty B tích hợp hệ thống vận chuyển trong bốn tháng. Hai kỹ sư B cần truy cập cổng hỗ trợ, còn một workload đồng bộ trạng thái đơn hàng. Dự án P42 do nhóm vận hành X sở hữu, dự án P51 do nhóm tích hợp Y sở hữu.
+Company A hires Company B to integrate a shipping system for four months. Two B engineers need support portal access, while a workload syncs order statuses. Project P42 is owned by operations team X; project P51 is owned by integration team Y.
 
-### 15.1. Phân công sponsor
+### 15.1. Sponsor assignment
 
-| Danh tính | Nhu cầu ban đầu | Sponsor | Resource owner | Hạn |
+| Identity | Initial need | Sponsor | Resource owner | Duration |
 |---|---|---|---|---|
- Kỹ sư U của B | Đọc log staging P42 | S-X | Owner X | 30 ngày |
- Kỹ sư V của B | Xem ticket P42 | S-X | Owner X | 30 ngày |
- OAuth client của B | Ghi trạng thái qua API P51 | S-Y | API Owner Y | Theo hợp đồng, có review |
+| B engineer U | Read P42 staging logs | S-X | Owner X | 30 days |
+| B engineer V | View P42 tickets | S-X | Owner X | 30 days |
+| B's OAuth client | Write status via P51 API | S-Y | API Owner Y | Per contract, with review |
 
-Guest của U/V và workload cần danh tính riêng; workload không được chạy bằng tài khoản con người hoặc dùng chung credential nhiều đối tác.
+U/V's guests and the workload need separate identities; the workload must not run on human accounts or share credentials across partners.
 
-### 15.2. Diễn tiến
+### 15.2. Timeline
 
-| Thời điểm | Sự kiện | Trách nhiệm sponsor | Hành động IAM |
+| Time | Event | Sponsor responsibility | IAM action |
 |---|---|---|---|
- Ngày 1 | Khởi động hợp đồng | S-X và S-Y xác nhận scope, thời hạn | Xác minh B, mở requests |
- Ngày 2 | U/V cần đăng nhập | S-X xác nhận người, dự án | OIDC/guest linking, MFA, quyền P42 |
- Ngày 3 | Client P51 bắt đầu dùng API | S-Y duyệt mục đích và scope | Client riêng, owner, credential bảo vệ |
- Ngày 14 | U cần hỗ trợ production | S-X cung cấp ticket và business need | Resource owner duyệt PAM/JIT có hạn |
- Ngày 25 | V chuyển sang P51 | S-X kết thúc P42; S-Y xin quyền P51 | Revoke P42, duyệt P51, đối soát |
- Ngày 40 | S-X chuyển công tác | Owner team chỉ định S-Z | Reassignment và review grants |
- Ngày 50 | U nghỉ việc ở B | S-Z xác nhận toàn bộ quyền cần gỡ | Disable U, revoke grants/phiên, kiểm chứng |
- Ngày 90 | P42 hoàn thành | S-Z đóng nhu cầu còn lại | Thu hồi P42; P51 vẫn hợp lệ |
- Ngày 120 | Hợp đồng kết thúc | S-Y xác nhận cả workload không còn cần | Offboard user/client, key và quyền đích |
+| Day 1 | Contract kickoff | S-X and S-Y confirm scope, duration | Verify B, open requests |
+| Day 2 | U/V need login | S-X confirms individuals, project | OIDC/guest linking, MFA, P42 permissions |
+| Day 3 | P51 client starts using API | S-Y approves purpose and scope | Dedicated client, owner, protected credentials |
+| Day 14 | U needs production support | S-X provides ticket and business need | Resource owner approves time-bound PAM/JIT |
+| Day 25 | V moves to P51 | S-X ends P42; S-Y requests P51 access | Revoke P42, approve P51, reconcile |
+| Day 40 | S-X switches roles | Owner team designates S-Z | Reassignment and grant review |
+| Day 50 | U resigns from B | S-Z confirms all permissions to remove | Disable U, revoke grants/sessions, verify |
+| Day 90 | P42 completes | S-Z closes remaining needs | Revoke P42; P51 stays valid |
+| Day 120 | Contract ends | S-Y confirms workload is also no longer needed | Offboard users/client, keys, and target permissions |
 
-### 15.3. Lỗi Mover: quyền cũ không được gỡ
+### 15.3. Mover mistake: old permissions not removed
 
-Ngày 25, nếu IAM chỉ thêm role P51 cho V, quyền P42 vẫn tồn tại. S-X có trách nhiệm đánh dấu nhu cầu P42 kết thúc; S-Y đề nghị P51; resource owner Y phê duyệt; IAM cập nhật cả hai phía. Kiểm tra backend cần cho thấy V bị **DENY tại P42** và chỉ được phép hành động đã duyệt tại P51.
+On Day 25, if IAM only adds the P51 role for V, P42 permissions persist. S-X is responsible for marking the P42 need ended; S-Y requests P51; resource owner Y approves; IAM updates both sides. Backend tests must show V gets **DENY on P42** and is permitted only approved actions on P51.
 
-### 15.4. Lỗi sponsor mồ côi
+### 15.4. Orphan sponsor mistake
 
-Ngày 40, nếu chỉ thay tên S-X bằng S-Z mà không gửi danh sách grants, sponsor mới không thể review. S-Z cần biết U/V, role, hạn, app đích, hợp đồng và các quyền tạm. S-Z chỉ giữ quyền nào còn lý do hợp lệ; quyền production JIT đã hết hạn phải được xác minh không còn tồn tại.
+On Day 40, merely swapping S-X's name for S-Z without sending the grant list leaves the new sponsor unable to review. S-Z needs to see U/V, roles, expiries, target apps, contracts, and temporary rights. S-Z retains only permissions with valid justification; expired JIT production permissions must be verified gone.
 
-### 15.5. Leaver người và Leaver hợp đồng khác nhau
+### 15.5. Human Leaver and contract Leaver differ
 
-Ngày 50, U rời B nhưng OAuth client P51 vẫn cần cho hợp đồng. IAM chỉ thu hồi quyền U theo scope. Ngày 120, khi toàn bộ hợp đồng kết thúc, phải thu hồi thêm client, key/secret, grant và các user còn liên quan. **Khóa guest không chứng minh đã offboard workload.**
+On Day 50, U leaves B yet the P51 OAuth client remains needed for the contract. IAM only revokes U's permissions per scope. On Day 120, when the entire contract ends, IAM must also revoke the client, keys/secrets, grants, and remaining related users. **Locking guests does not prove workloads were offboarded.**
 
-## 16. Sai lầm thường gặp về sponsor
+## 16. Common mistakes regarding sponsors
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
- Không có sponsor cho guest | Quyền không ai chịu trách nhiệm | Bắt buộc sponsor/owner theo scope |
- Sponsor là email nhóm vô chủ | Review không có người xác nhận | Team owner và người được ủy quyền rõ ràng |
- Sponsor tự yêu cầu, duyệt, cấp admin | Bỏ qua phân tách nhiệm vụ | Resource owner/Security duyệt độc lập |
- Chỉ lưu sponsor cấp user | Không biết ai sở hữu grants nhiều dự án | Ownership theo relationship/grant |
- Sponsor nghỉ việc mà grants vẫn active | Tài khoản mồ côi | Reassignment và recertification |
- Im lặng đồng nghĩa đồng ý gia hạn | Quyền cũ sống vô hạn | Escalation và expiry |
- Review chỉ dựa vào last login | Thiếu cơ sở nhu cầu và quyền thực tế | Review hợp đồng, scope, application grants |
- Tin toàn bộ group do IdP B gửi | Đối tác tự nâng quyền | Role mapping do A kiểm soát |
- Mover chỉ cấp quyền mới | Tích lũy quyền không còn dùng | So sánh quyền trước–sau, revoke cũ |
- Chỉ khóa IdP hoặc đóng ticket Leaver | Session/ACL còn sống | Revoke kỹ thuật, reconciliation |
- Workload không gắn hợp đồng/owner | API chạy sau khi hợp tác chấm dứt | Technical owner và business sponsor |
- Trạng thái applied được coi như verified | Báo thu hồi thành công dù app lỗi | Theo dõi kết quả ứng dụng đích |
+| No sponsor for guests | Unaccountable permissions | Mandate scoped sponsor/owner |
+| Sponsor is an unowned group email | Nobody attests in reviews | Explicit team owner and delegated individual |
+| Sponsor requests, approves, grants admin | Bypasses separation of duties | Independent resource owner/Security approval |
+| Storing sponsor only at user level | Unclear who owns multi-project grants | Ownership per relationship/grant |
+| Sponsor resigns while grants stay active | Orphan accounts | Reassignment and recertification |
+| Silence treated as consent to renew | Old permissions live forever | Escalation and expiry |
+| Reviews based solely on last login | Missing business basis and actual rights | Review contract, scope, application grants |
+| Trusting all groups sent by IdP B | Partner self-elevates | A-controlled role mapping |
+| Mover only adds new permissions | Accumulates unused rights | Compare before–after rights, revoke old |
+| Only locking IdP or closing Leaver ticket | Sessions/ACLs remain alive | Technical revocation, reconciliation |
+| Workloads not bound to contract/owner | APIs run after collaboration ends | Technical owner and business sponsor |
+| `applied` status treated as `verified` | False revocation success despite app failure | Track target application outcomes |
 
-## 17. Checklist triển khai sponsor lifecycle
+## 17. Sponsor lifecycle implementation checklist
 
 ### Joiner
 
-- [ ] Sponsor nội bộ được chỉ định và đủ điều kiện theo hợp đồng/dự án.
-- [ ] Có principal, đối tác, lý do, tenant, resource, action và expiry.
-- [ ] Resource owner/approver có thẩm quyền quyết định entitlement.
-- [ ] IdP/SSO được xác minh, guest hoặc workload liên kết danh tính ổn định.
-- [ ] SSO, SCIM/JIT và authorization được kiểm soát như các lớp riêng.
-- [ ] IAM ghi kết quả provisioning và thông báo trạng thái cho sponsor.
+- [ ] Internal sponsor assigned and eligible per contract/project.
+- [ ] Principal, partner, reason, tenant, resource, action, and expiry captured.
+- [ ] Resource owner/approver holds authority to decide entitlements.
+- [ ] IdP/SSO verified; guest or workload linked to stable identifier.
+- [ ] SSO, SCIM/JIT, and authorization controlled as distinct layers.
+- [ ] IAM records provisioning outcome and notifies sponsor of status.
 
-### Mover và review
+### Mover and review
 
-- [ ] Sponsor nhận biết khi thay đổi người, hợp đồng, vai trò hoặc dự án.
-- [ ] Quyền cũ được thu hồi trước/cùng lúc với việc cấp quyền mới.
-- [ ] Sponsor mới được chỉ định khi sponsor cũ mất hiệu lực; có review chuyển giao.
-- [ ] Access review trình bày quyền thực tế, sponsor, hợp đồng và resource owner.
-- [ ] Có escalation và expiry khi sponsor không phản hồi.
-- [ ] PAM/JIT và service account có owner, hạn và chính sách riêng.
+- [ ] Sponsor is notified on changes to people, contracts, roles, or projects.
+- [ ] Old permissions revoked before/simultaneously with granting new ones.
+- [ ] New sponsor assigned when former sponsor loses eligibility; handover review performed.
+- [ ] Access review displays actual permissions, sponsor, contract, and resource owner.
+- [ ] Escalation and expiry exist when sponsor fails to respond.
+- [ ] PAM/JIT and service accounts have dedicated owners, expiries, and policies.
 
 ### Leaver
 
-- [ ] Tín hiệu Leaver có nguồn tin cậy và scope rõ.
-- [ ] IAM chặn cấp quyền mới, gỡ group/grant và xử lý local principal.
-- [ ] Session/token, quyền PAM và quyền chia sẻ tại ứng dụng đích được xử lý.
-- [ ] Workload/client/credential còn liên quan được rà soát và thu hồi đúng lúc.
-- [ ] Reconciliation chứng minh actual access đã được loại bỏ hoặc có ngoại lệ rõ.
-- [ ] Audit được giữ an toàn và tuân thủ chính sách lưu trữ.
+- [ ] Leaver signals have trusted sources and explicit scope.
+- [ ] IAM blocks new grants, removes groups/grants, and handles local principals.
+- [ ] Sessions/tokens, PAM rights, and target application shares are handled.
+- [ ] Related workloads/clients/credentials are reviewed and revoked promptly.
+- [ ] Reconciliation proves actual access was removed or has clear exceptions.
+- [ ] Audit trails are secured and comply with retention policies.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Self-check
 
-**Câu 1.** Sponsor A bảo trợ một kỹ sư B vào P42. Điều này có cho phép B tự nhận quyền admin mọi ứng dụng A?
+**Question 1.** Sponsor A vouches for engineer B to join P42. Does this allow B to automatically receive admin rights across all of A's apps?
 
-**Trả lời:** Không. Sponsor xác nhận nhu cầu, còn quyền trên tài nguyên cần resource owner và policy phù hợp phê duyệt; API giới hạn role, tenant, project và thời hạn.
+**Answer:** No. The sponsor confirms business need, while resource permissions require approval from the resource owner and applicable policies; APIs constrain roles, tenants, projects, and durations.
 
-**Câu 2.** IdP B vẫn cho U đăng nhập dù hợp đồng A–B đã hết hạn. Có được cho U truy cập A không?
+**Question 2.** IdP B still lets U sign in even though contract A–B expired. Should U be allowed to access A?
 
-**Trả lời:** Không chỉ dựa vào SSO. Quyết định phải kiểm tra relationship, principal, grants và thời hạn tại A; Leaver cần xử lý phiên và quyền downstream.
+**Answer:** Do not rely solely on SSO. Decisions must verify relationship, principal, grants, and durations at A; Leaver must handle sessions and downstream permissions.
 
-**Câu 3.** Sponsor nghỉ việc, có thể chỉ thay sponsor_id sang quản lý mới và giữ toàn bộ grants?
+**Question 3.** A sponsor resigns; can we simply swap `sponsor_id` to the new manager and keep all grants?
 
-**Trả lời:** Không nên tự động. Sponsor mới phải nhận trách nhiệm, đánh giá lại nhu cầu/quyền và xử lý grants không còn hợp lệ.
+**Answer:** Never automatically. The new sponsor must accept accountability, re-evaluate business needs/permissions, and address invalid grants.
 
-**Câu 4.** U chuyển từ P42 sang P51. Vì sao sponsor phải yêu cầu gỡ P42?
+**Question 4.** U moves from P42 to P51. Why must the sponsor request removing P42?
 
-**Trả lời:** Để tránh quyền tích lũy và truy cập tồn dư. Mover cần thu hồi quyền cũ không còn cần, rồi cấp quyền mới theo phê duyệt đúng tài nguyên.
+**Answer:** To prevent privilege accumulation and residual access. Mover must revoke unneeded old permissions, then grant new ones per approval on the right resources.
 
-**Câu 5.** SCIM đã đặt user inactive. Có thể khẳng định toàn bộ quyền bị thu hồi ngay không?
+**Question 5.** SCIM already set a user to inactive. Can we assert all permissions are revoked immediately?
 
-**Trả lời:** Không. Session, access token và ACL tại hệ thống đích có thể còn. Cần thu hồi và đối soát theo khả năng thực tế.
+**Answer:** No. Sessions, access tokens, and ACLs at target systems may linger. Revocation and reconciliation aligned with actual system capabilities are required.
 
-**Câu 6.** Vì sao một guest có thể cần hai sponsor?
+**Question 6.** Why might one guest need two sponsors?
 
-**Trả lời:** Hai dự án có owner, mục đích, hạn và phạm vi khác nhau. Gắn sponsor theo grant giúp thu hồi một dự án mà không làm mất quyền hợp lệ ở dự án khác.
+**Answer:** Two projects have different owners, purposes, durations, and scopes. Binding sponsors per grant enables revoking one project without stripping valid permissions on the other.
 
-**Câu 7.** OAuth client do vendor B vận hành có cần sponsor không?
+**Question 7.** Does a vendor-B-operated OAuth client need a sponsor?
 
-**Trả lời:** Cần chủ thể chịu trách nhiệm nhu cầu kinh doanh/hợp đồng theo chính sách và technical owner cho credential. Workload có lifecycle riêng và phải được thu hồi khi tích hợp kết thúc.
+**Answer:** Yes—someone accountable for business/contract need per policy plus a technical owner for credentials. Workloads have their own lifecycle and must be revoked when the integration ends.
 
-**Câu 8.** Sponsor chỉ thấy tên user và lần đăng nhập cuối. Có đủ dữ liệu review không?
+**Question 8.** A sponsor only sees user names and last logins. Is that enough data for a review?
 
-**Trả lời:** Chưa. Cần partner, hợp đồng, project, entitlement, resource owner, expiry, lịch sử phê duyệt và trạng thái quyền thực tế.
+**Answer:** No. Partner, contract, project, entitlement, resource owner, expiry, approval history, and actual permission status are needed.
 
-## Kết luận
+## Conclusion
 
-**Sponsor** gắn quyền truy cập bên thứ ba với **nhu cầu công việc, người chịu trách nhiệm và thời hạn rõ ràng**. Trong **Joiner–Mover–Leaver**, sponsor khởi tạo nhu cầu, phối hợp cấp quyền; cập nhật thay đổi để gỡ quyền thừa; kích hoạt Leaver và theo dõi kết quả thu hồi. Sponsor phải phối hợp với **IdP, SSO, SCIM, RBAC/ABAC, PAM, service account, audit và access review**, đồng thời tôn trọng thẩm quyền phê duyệt và kiểm tra kỹ thuật của IAM và chủ tài nguyên. Khi có bàn giao sponsor, recertification và đối soát quyền thực tế, tổ chức giảm được tài khoản mồ côi và **quyền truy cập tồn dư** sau khi người dùng, dự án hoặc hợp đồng kết thúc.
+**Sponsors** bind third-party access to **business needs, accountable people, and explicit timeframes**. Across **Joiner–Mover–Leaver**, sponsors initiate needs and coordinate provisioning; update changes to strip excess rights; trigger Leaver and track revocation outcomes. Sponsors must work alongside **IdP, SSO, SCIM, RBAC/ABAC, PAM, service accounts, auditing, and access reviews**, while respecting the approval authority and technical checks of IAM and resource owners. With proper sponsor handovers, recertification, and reconciliation of actual permissions, organizations reduce orphan accounts and **residual access** after users, projects, or contracts conclude.

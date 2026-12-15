@@ -1,33 +1,33 @@
-# Rủi ro khi bypass sidecar proxy trong Service Mesh và mTLS
+# Risks of Sidecar Proxy Bypass in a Service Mesh and mTLS
 
-**Sidecar proxy** là thành phần trung gian được triển khai bên cạnh ứng dụng, thường trong cùng Pod Kubernetes, để xử lý một phần hoặc toàn bộ lưu lượng mạng của workload. Trong các service mesh dùng mô hình sidecar, proxy có thể thực hiện **mTLS, xác thực danh tính workload, kiểm soát truy cập, routing, retry, telemetry và quản lý kết nối** theo cấu hình được đẩy từ control plane. Nhưng một ranh giới chỉ bảo vệ được những luồng **thực sự đi qua** nó.
+A **sidecar proxy** is an intermediary component deployed alongside an application—typically inside the same Kubernetes Pod—to handle part or all of the workload's network traffic. In sidecar-based service meshes, the proxy can enforce **mTLS, workload identity verification, access control, routing, retries, telemetry, and connection management** according to configuration pushed from the control plane. Yet a security boundary only protects flows that **actually traverse** it.
 
-**Bypass sidecar proxy** là tình huống một luồng đáng lẽ phải chịu kiểm soát tại proxy lại đi theo một đường khác, hoặc đến ứng dụng mà không được lớp proxy mong đợi xác minh. Điều này có thể xuất phát từ cấu hình injection, traffic interception, network path, vòng đời Pod, host networking, exception port/interface, topology gateway, hoặc một thay đổi hạ tầng không đồng bộ. **Không phải mọi bypass đều là khai thác thành công**: proxy có thể không nhìn thấy một luồng nhưng NetworkPolicy hoặc ứng dụng vẫn chặn; và khi một đường bắt buộc đi qua proxy bị lỗi, kết quả an toàn có thể là **fail closed**, tức request bị từ chối.
+**Sidecar proxy bypass** occurs when traffic that should be governed by proxy controls follows a different path, or reaches the application without undergoing the expected proxy verification. This can stem from injection configuration, traffic interception rules, network paths, Pod lifecycle timing, host networking, port/interface exclusions, gateway topology, or out-of-sync infrastructure changes. **Not every bypass is a successful exploit**: a proxy might miss a flow while `NetworkPolicy` or the application still blocks it; and when a mandatory proxy path fails, the safe result can be **fail-closed**, meaning requests are rejected.
 
-Bài thuộc chương **Service mesh và mTLS** trong module **SECURITY_NETWORK_SECURITY**. Nó kết nối kiến thức về **phân đoạn mạng, firewall/NetworkPolicy, VPN/cloud networking, DNS, IDS/IPS, TLS/mTLS, quan sát east–west traffic và mô hình hóa mối đe dọa** để trả lời câu hỏi: *khi mesh sidecar không ở trên đường truyền, kiểm soát nào biến mất, kiểm soát nào còn hiệu lực và bằng chứng nào xác nhận an toàn?*
+This lesson belongs to the **Service Mesh and mTLS** chapter in the **SECURITY_NETWORK_SECURITY** module. It connects **network segmentation, firewalls/NetworkPolicy, VPN/cloud networking, DNS, IDS/IPS, TLS/mTLS, east–west traffic observability, and threat modeling** to answer: *when a mesh sidecar sits off the path, which controls vanish, which remain active, and what evidence proves safety?*
 
-> **Ràng buộc thực hành:** tất cả hostnames, IPs, labels, policies và log records là ví dụ đào tạo. Chỉ kiểm tra trong sandbox Kubernetes do bạn quản lý hoặc được cấp quyền. Không thử bỏ qua chính sách bảo mật production, sửa injection webhook hay tắt proxy của workload khác. Các manifest minh họa về mục tiêu kiểm soát phải được điều chỉnh theo mesh/CNI/version thật và được review trước khi triển khai.
+> **Practice constraint:** all hostnames, IPs, labels, policies, and log records are educational examples. Only test inside Kubernetes sandboxes you own or are authorized to administer. Never attempt to bypass production security policies, tamper with injection webhooks, or disable proxies on other workloads. Illustrative control-intent manifests must be adapted to your real mesh/CNI/version and reviewed prior to deployment.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, you will be able to:
 
-1. Vẽ đường đi **application → sidecar → network → sidecar → application**, chỉ rõ chỗ mã hóa, xác thực và áp chính sách.
-2. Giải thích các khái niệm **sidecar injection, traffic capture/interception, control plane, data plane, workload identity, mTLS và authorization policy**.
-3. Phân biệt **bypass thực sự**, **mesh không bắt luồng do thiết kế**, **traffic bị chặn fail-closed** và **telemetry bị thiếu nhưng data plane vẫn có kiểm soát**.
-4. Nhận diện rủi ro từ **thiếu sidecar, Pod cũ chưa được reinject, port/interface exclusion, loopback cùng Pod, hostNetwork, secondary CNI, probe/health ports và đường direct-to-service**.
-5. Phân tích trường hợp **mTLS STRICT/PERMISSIVE**, danh tính certificate, giao thức plaintext và authorization khi luồng không qua sidecar.
-6. Đánh giá tác động lên **L7 policy, egress control, rate limiting, retry/timeouts, tracing, audit và khả năng phát hiện sự cố**.
-7. Thiết kế phòng vệ nhiều lớp với **Kubernetes NetworkPolicy, admission/RBAC, Pod Security, identity-aware gateway, application authentication và cloud firewall**.
-8. Thực hiện các **kiểm thử dương/âm** an toàn; biết khi nào cần kiểm tra ở nguồn, đích, proxy, CNI và ứng dụng.
-9. Dùng threat modeling, telemetry và runbook để **giảm blast radius**, xử lý cấu hình drift và điều tra nghi bypass.
-10. Giải thích vì sao **ambient/sidecarless mesh** là kiến trúc data plane khác, không tự động đồng nghĩa có lỗ hổng bypass.
+1. Map the **application → sidecar → network → sidecar → application** path, identifying where encryption, authentication, and policy enforcement occur.
+2. Explain **sidecar injection, traffic capture/interception, control plane, data plane, workload identity, mTLS, and authorization policies**.
+3. Distinguish **actual bypasses**, **traffic excluded from mesh capture by design**, **fail-closed blocked traffic**, and **missing telemetry where data-plane controls still enforce**.
+4. Identify risks from **missing sidecars, un-reinjected legacy Pods, port/interface exclusions, same-Pod loopback, `hostNetwork`, secondary CNIs, probe/health ports, and direct-to-service paths**.
+5. Analyze **STRICT/PERMISSIVE mTLS**, certificate identities, plaintext downgrades, and authorization behavior when traffic skips sidecars.
+6. Assess impacts on **L7 policies, egress control, rate limiting, retries/timeouts, tracing, auditing, and incident detection**.
+7. Design defense-in-depth using **Kubernetes NetworkPolicy, admission/RBAC, Pod Security, identity-aware gateways, application authentication, and cloud firewalls**.
+8. Run safe **positive and negative tests**, knowing when to inspect source, destination, proxy, CNI, and application layers.
+9. Use threat modeling, telemetry, and runbooks to **reduce blast radius**, remediate configuration drift, and investigate suspected bypasses.
+10. Explain why an **ambient/sidecarless mesh** represents a different data-plane architecture rather than an automatic bypass vulnerability.
 
-## 2. Sidecar proxy nằm ở đâu trong Kubernetes?
+## 2. Where Does a Sidecar Proxy Sit in Kubernetes?
 
-### 2.1. Cùng Pod nhưng không phải ứng dụng
+### 2.1. Same Pod, Distinct from the Application
 
-Trong Pod có thể có:
+A Pod typically runs like this:
 
 ~~~text
 Pod orders-api
@@ -38,33 +38,33 @@ Pod orders-api
   Container: orders application
     Listen: TCP/8080
 
-  Container: mesh-proxy (ví dụ Envoy)
+  Container: mesh-proxy (e.g., Envoy)
     Inbound/outbound listeners
     mTLS credentials and policy received from mesh control plane
 
   Traffic capture:
-    iptables/nftables/eBPF/CNI redirect theo implementation
+    iptables/nftables/eBPF/CNI redirect per implementation
 ~~~
 
-Hai containers trong cùng Pod **chia sẻ network namespace**, nên sidecar thường có khả năng đứng giữa network và ứng dụng bằng các rules hoặc dataplane hooks thích hợp. Tuy nhiên, **việc hai container cùng Pod không tự ép mọi socket qua sidecar**. Traffic capture phải được thiết lập và có **phạm vi cụ thể** theo protocol, destination, interface, port và chế độ chạy.
+Two containers inside the same Pod **share a network namespace**, allowing the sidecar to sit between the network and the application via appropriate rules or dataplane hooks. However, **sharing a Pod does not automatically force every socket through the sidecar**. Traffic capture must be explicitly configured with a **defined scope** across protocols, destinations, interfaces, ports, and execution modes.
 
-Sidecar không mặc định đọc được tất cả secrets, filesystems hoặc Linux namespaces của ứng dụng. Nguy cơ ở đây chủ yếu đến từ **đường mạng chung**, quyền/volumes được chia sẻ nếu có, và các ports giao tiếp nội bộ—không nên đồng nhất “chung netns” với “chung mọi quyền”.
+By default, a sidecar cannot arbitrarily read every application secret, filesystem mount, or Linux namespace. Risk here mainly comes from the **shared network stack**, any intentionally shared volumes/permissions, and local communication ports—do not equate "shared netns" with "shared full privileges."
 
-### 2.2. Control plane và data plane
+### 2.2. Control Plane and Data Plane
 
-| Thành phần | Nhiệm vụ thường gặp | Điều kiện bảo mật |
-| --- | --- | --- |
-| **Mesh control plane** | Tạo/phân phối cấu hình routes, policies và workload certificates theo sản phẩm | IAM/RBAC, cấu hình an toàn, CA/identity trust và audit |
-| **Sidecar data plane** | Xử lý các kết nối được redirect qua proxy | Lắng nghe đúng port, route/policy mới nhất, availability |
-| **Traffic capture layer** | Chuyển connections từ app/netns qua proxy | Đúng scope, không có exclusion/bypass ngoài dự kiến |
-| **Kubernetes CNI/dataplane** | Pod IP/routing/NetworkPolicy; có thể hỗ trợ mesh redirect | Không nhầm khả năng routing với khả năng mTLS/L7 |
-| **Application** | Xử lý nghiệp vụ, xác thực và phân quyền tài nguyên | Không phụ thuộc duy nhất vào việc mesh chặn mọi request |
-| **Ingress/Egress gateways** | Điểm proxy tại biên theo topology | Route thực phải đi qua gateway và policy còn hiệu lực |
-| **CA/workload identity provider** | Phát/luân chuyển certificates/identity theo mesh | Chống cấp sai identity và credentials bị lạm dụng |
+| Component | Typical Responsibility | Security Conditions |
+|---|---|---|
+| **Mesh control plane** | Generates and distributes routes, policies, and workload certificates per product | IAM/RBAC, secure config, CA/identity trust, and auditing |
+| **Sidecar data plane** | Processes connections redirected through the proxy | Listening on expected ports, latest routes/policies, availability |
+| **Traffic capture layer** | Redirects sockets from app/netns into the proxy | Proper scope without unintended exclusions/bypasses |
+| **Kubernetes CNI/dataplane** | Pod IPs, routing, `NetworkPolicy`; may implement mesh redirection | Never confuse routing capability with mTLS/L7 inspection |
+| **Application** | Business logic, user auth, resource authorization | Never rely solely on the mesh blocking every bad call |
+| **Ingress/Egress gateways** | Edge proxy boundary per topology | Actual routes must traverse the gateway with active policies |
+| **CA / workload identity provider** | Issues and rotates workload certificates/identities | Prevent misissuance and credential abuse |
 
-**Control plane không tự đứng trên mọi packet data path**. Khi policy được cập nhật, dữ liệu thực tế vẫn đi qua proxy hoặc thành phần data plane khác đang nhận cấu hình. Kiểm tra policy được API chấp nhận **chưa đủ chứng minh** sidecar của từng Pod đang chạy config đó.
+**The control plane never sits on every data-plane packet.** When policy changes, live traffic continues flowing through proxies or data-plane engines holding synced state. Checking that an API accepted a policy **does not prove** every Pod's sidecar is running that configuration.
 
-### 2.3. Đường đi chuẩn khi cả hai Pod có sidecar
+### 2.3. Standard Path When Both Pods Have Sidecars
 
 ~~~mermaid
 sequenceDiagram
@@ -83,177 +83,177 @@ sequenceDiagram
   PA-->>A: Response
 ~~~
 
-Đây là **mô hình minh họa cho một sidecar mesh có capture inbound/outbound và mTLS proxy-to-proxy**. Đường thực tế có thể qua gateway, các hops bổ sung, hoặc TLS pass-through; không có gì bảo đảm mọi mesh triển khai đúng thứ tự trên. Nếu **ứng dụng dùng TLS riêng**, giữa app và sidecar còn có thể có lớp TLS khác hoặc proxy chỉ xử lý TCP; không suy rằng sidecar luôn đọc HTTP plaintext.
+This depicts a **conceptual sidecar mesh with inbound/outbound interception and proxy-to-proxy mTLS**. Real paths may traverse gateways, extra hops, or TLS passthrough; meshes vary in exact sequencing. If the **application uses its own TLS**, an inner TLS session may traverse between app and sidecar or force TCP-only proxy handling; never assume sidecars always inspect plaintext HTTP.
 
-### 2.4. Phân biệt ba loại “mã hóa giữa dịch vụ”
+### 2.4. Distinguishing Three Types of "Service-to-Service Encryption"
 
-| Trường hợp | TLS peer identity do ai xác minh? | Ai có thể thấy plaintext? |
-| --- | --- | --- |
-| **Mesh mTLS giữa sidecars** | Sidecar A và B xác minh danh tính được mesh cấp | Ứng dụng và các proxies tại điểm kết thúc/khởi tạo TLS |
-| **Application TLS end-to-end** | Ứng dụng client/server tự xác minh chứng chỉ | Chủ yếu hai ứng dụng; proxy TCP passthrough thường không đọc HTTP |
-| **Application TLS kết hợp mesh mTLS** | Hai lớp TLS với hai trust/policy domains có thể khác nhau | Tùy thứ tự TLS và proxy mode; không mặc định mesh thấy L7 |
+| Case | Who Verifies TLS Peer Identity? | Who Sees Plaintext? |
+|---|---|---|
+| **Mesh mTLS between sidecars** | Sidecars A and B verify mesh-issued identities | Applications and proxies at TLS termination/origination hops |
+| **End-to-end Application TLS** | Client and server apps verify certificates directly | Primarily the two apps; TCP-passthrough proxies cannot read HTTP |
+| **Application TLS nested inside mesh mTLS** | Two TLS layers with potentially distinct trust/policy domains | Depends on TLS layering and proxy mode; mesh L7 visibility is not automatic |
 
-Điểm quan trọng: **Mesh mTLS không đồng nghĩa ứng dụng có authorization đúng**. Certificate có thể xác minh service identity nhưng không tự quyết định principal đó được quyền đọc khách hàng nào hoặc gọi gRPC method nào.
+Key point: **Mesh mTLS does not guarantee proper application authorization.** A certificate verifies service identity, not which customer records or gRPC methods that principal may invoke.
 
-### 2.5. Sidecar không tự xuất hiện trong mọi Pod
+### 2.5. Sidecars Do Not Appear Automatically in Every Pod
 
-Sidecar injection có thể được thực hiện bởi **mutating admission webhook**, cơ chế quản lý Pod template hoặc deployment tooling tùy mesh. Injection có thể phụ thuộc:
+Sidecar injection may happen via a **mutating admission webhook**, Pod template automation, or deployment tooling depending on the mesh. Injection depends on:
 
-- Labels/annotations của namespace hoặc Pod.
-- Mesh revision/canary version và target workload.
-- Injection webhook availability/matching/failure behavior.
-- Kiểu Pod và platform (Linux/Windows, hostNetwork, privileged/system Pods).
-- Pod được tạo **trước** khi bật injection.
-- Cơ chế native sidecar/sidecar injection khác nhau theo cluster/version.
+- namespace or Pod labels and annotations;
+- mesh revision/canary tags and target selectors;
+- injection webhook availability, selector matches, and failure mode;
+- Pod type and platform constraints (Linux/Windows, `hostNetwork`, privileged/system Pods);
+- whether the Pod was created **before** injection was enabled;
+- native sidecar vs. legacy sidecar injection mechanics by cluster/Kubernetes version.
 
-Do đó **namespace có nhãn injection** không chứng minh tất cả Pods đang chạy bên trong đều có proxy. Kiểm tra **Pod spec thực tế, container readiness, mesh membership và configuration state** mới cho kết luận đáng tin cậy.
+Hence, seeing an **injection label on a namespace** does not prove every running Pod contains an active proxy. Inspect **live Pod specs, container readiness, mesh enrollment, and runtime config sync** for trustworthy verification.
 
-## 3. Bypass là gì, và lúc nào chỉ là thiếu đường?
+## 3. What Counts as a Bypass vs. a Missing Telemetry Path?
 
-### 3.1. Định nghĩa điều kiện
+### 3.1. Defining Conditions
 
-Một **sidecar bypass có ý nghĩa bảo mật** khi đồng thời có:
+A **security-relevant sidecar bypass** exists when all three hold:
 
-1. Có một **policy/đảm bảo dự kiến** phụ thuộc traffic đi qua proxy, như inbound mTLS/authorization hoặc outbound egress routing.
-2. Một luồng **đến được tài sản mục tiêu mà không chịu kiểm soát tương ứng tại proxy**.
-3. Những lớp kiểm soát còn lại **không chặn hoặc không cung cấp bảo đảm tương đương**.
+1. An **intended policy or security guarantee** depends on traffic traversing the proxy (such as inbound mTLS/authz or outbound egress control).
+2. Traffic **reaches the target asset without undergoing the corresponding proxy check**.
+3. Remaining defense layers **fail to block or provide an equivalent guarantee**.
 
-Nếu client thử một đường direct nhưng backend NetworkPolicy deny từ đầu, đó là **nỗ lực hoặc khả năng thử bypass bị chặn**, không phải xác nhận bypass thành công. Nếu proxy không tiếp nhận packet vì cấu hình fail-closed rồi connection timeout, có **availability problem**, nhưng chưa chứng minh confidentiality/authorization bị bỏ qua.
+If a client tries a direct path and backend `NetworkPolicy` drops the packet immediately, that is a **blocked bypass attempt**, not a successful bypass. If a proxy fails closed and connections time out, that is an **availability incident**, not proof that confidentiality or authorization was bypassed.
 
-### 3.2. Các trạng thái khác nhau
+### 3.2. Distinct Operational States
 
-| Trạng thái | Ví dụ | Kết luận đúng |
-| --- | --- | --- |
-| **Proxy-in-path** | Luồng qua sidecar nguồn và đích; mTLS/AuthZ kiểm tra | Mesh policy có khả năng được thực thi; vẫn cần xác minh log/behavior |
-| **Bypass nguồn, có proxy đích** | App nguồn đi trực tiếp nhưng sidecar đích vẫn bắt inbound và yêu cầu mTLS | Có thể bị chặn nếu không có đúng mesh identity; kiểm tra thực tế |
-| **Qua proxy nguồn, bypass đích** | Outbound mTLS thiết lập nhưng đích không có listener/sidecar bắt tương ứng | Handshake fail hoặc thay đổi transport/policy tùy mode |
-| **Bypass cả hai** | Direct TCP tới app listener ngoài phạm vi capture | Nguy cơ mất mesh mTLS, authorization và telemetry |
-| **Proxy thiếu nhưng traffic bị chặn** | NetworkPolicy chặn direct flow | Không có request thành công; defense-in-depth có tác dụng |
-| **Chỉ thiếu telemetry** | Luồng vẫn được CNI/mTLS kiểm soát nhưng exporter không ghi | Chưa chứng minh bypass; đánh dấu coverage gap |
-| **Bypass có chủ đích** | Probe/local IPC được miễn một số mesh controls theo thiết kế | Phải ghi scope/risk và controls thay thế |
-| **Sidecarless mesh** | Traffic qua node-level proxy/tunnel được quản lý | Không gọi là bypass chỉ vì không có container sidecar |
+| State | Example | Accurate Conclusion |
+|---|---|---|
+| **Proxy-in-path** | Traffic crosses source and destination sidecars; mTLS/AuthZ run | Mesh policy likely enforced; confirm via logs and behavior |
+| **Source bypass, destination proxy active** | Caller bypasses outbound capture, yet destination sidecar intercepts inbound and requires mTLS | Often blocked for missing mesh identity; verify empirically |
+| **Source proxy active, destination bypass** | Outbound initiates mTLS, destination lacks matching listener/sidecar | Handshake fails or transport/policy degrades by mode |
+| **Both bypassed** | Direct TCP reaches app listener outside capture scope | Risk of losing mesh mTLS, authorization, and telemetry |
+| **Proxy absent, traffic blocked** | `NetworkPolicy` drops the direct flow | No unauthorized execution; defense in depth worked |
+| **Telemetry gap only** | Flow traverses CNI/mTLS enforcement, but exporter fails to log | Does not prove bypass; classify as observability coverage gap |
+| **Intentional exemption** | Health probes or local IPC excluded from mesh capture by design | Document scope, risk, and compensating controls |
+| **Sidecarless mesh** | Traffic traverses managed node-level proxies/tunnels | Never classify as bypass solely for lacking a sidecar container |
 
-### 3.3. Mục tiêu kiểm thử là các bất biến
+### 3.3. Test Security Invariants, Not Container Presence
 
-Thay câu hỏi “sidecar có chạy không?” bằng những **bất biến bảo mật**:
+Replace "is the sidecar running?" with testable **security invariants**:
 
-- **I1:** Mọi kết nối từ trust tier không được duyệt tới service nhạy cảm bị chặn.
-- **I2:** Mọi lời gọi được phép tới service nhạy cảm có **peer identity đã được xác minh**.
-- **I3:** Yêu cầu L7 nhạy cảm được kiểm tra đúng principal/action, không dựa riêng vào source IP.
-- **I4:** Không có **alternate route** đi vào backend bỏ qua điểm kiểm soát bắt buộc.
-- **I5:** Những luồng hợp lệ và bị chặn có telemetry đầy đủ hoặc được đánh dấu visibility gap.
-- **I6:** Khi proxy/control plane gặp lỗi, hệ thống có **fallback/fail-closed behavior đã định nghĩa**, không ngầm chuyển từ mTLS sang plaintext.
+- **I1:** Every connection from an untrusted tier to a sensitive service is blocked.
+- **I2:** Every allowed call to a sensitive service carries a **verified peer identity**.
+- **I3:** Sensitive L7 requests validate exact principal and operation, never source IP alone.
+- **I4:** No **alternate route** reaches the backend skipping mandatory enforcement points.
+- **I5:** Both allowed and denied flows emit complete telemetry or flag an explicit visibility gap.
+- **I6:** When a proxy or control plane fails, the system executes **defined fail-closed/fallback behavior** rather than silently downgrading mTLS to plaintext.
 
-Nếu chỉ chứng minh sidecar container Running mà chưa thử I1–I6, kết luận “mesh đã bảo vệ mọi traffic” vẫn còn thiếu bằng chứng.
+Checking only that a sidecar container is `Running` without testing I1–I6 leaves "the mesh protects everything" unproven.
 
-### 3.4. Các điểm bypass có thể nằm ở đầu nào?
+### 3.4. Which End Can Bypass Occur On?
 
 ~~~mermaid
 flowchart LR
     S["Source application"] --> O{"Outbound capture?"}
-    O -- "Có" --> P1["Source sidecar"]
-    O -- "Không" --> DIRECT["Alternative network path"]
+    O -- "Yes" --> P1["Source sidecar"]
+    O -- "No" --> DIRECT["Alternative network path"]
     P1 --> NET["Pod / node / cloud network"]
     DIRECT --> NET
     NET --> I{"Inbound capture?"}
-    I -- "Có" --> P2["Destination sidecar\nmTLS/AuthZ"]
-    I -- "Không" --> APP["Destination application"]
+    I -- "Yes" --> P2["Destination sidecar\nmTLS/AuthZ"]
+    I -- "No" --> APP["Destination application"]
     P2 --> APP
-    C["NetworkPolicy / firewall"] -. "Có thể chặn ở data path" .-> NET
+    C["NetworkPolicy / firewall"] -. "Can block on data path" .-> NET
 ~~~
 
-**Source bypass không mặc định kéo theo destination bypass.** Một destination sidecar cấu hình inbound STRICT và network controls đúng có thể từ chối client direct không có mTLS identity. Muốn biết request thực sự bypass được phải **quan sát ở cả nguồn, đích và ứng dụng**.
+**Source bypass does not automatically imply destination bypass.** A destination sidecar enforcing inbound `STRICT` mTLS alongside sound network controls rejects direct unauthenticated clients. Proving whether traffic actually bypassed enforcement requires **evidence across source, destination, and application**.
 
-## 4. Bypass do injection không đồng đều
+## 4. Bypasses Caused by Uneven Sidecar Injection
 
-### 4.1. Nhãn namespace không làm thay đổi Pod đã chạy
+### 4.1. Namespace Labels Do Not Mutate Existing Pods
 
-Ví dụ một nhóm bật injection cho namespace chứa dịch vụ đang hoạt động. Mutating admission thông thường áp khi **Pod mới được tạo**, không tự sửa spec của những Pod đã tồn tại.
+Suppose a team enables injection on a namespace containing live Pods. Mutating admission webhooks typically act during **Pod creation** rather than modifying already-running Pods:
 
 ~~~text
-Trước khi bật injection:
+Before enabling injection:
   Pod orders-v1  → containers: [app]
 
-Sau khi bật injection:
-  Pod orders-v1  → vẫn là [app], nếu chưa tái tạo
-  Pod orders-v2  → containers: [app, mesh-proxy] theo cấu hình
+After enabling injection:
+  Pod orders-v1  → remains [app] until recreated
+  Pod orders-v2  → containers: [app, mesh-proxy] per config
 
-Hậu quả:
-  Cùng một Kubernetes Service có thể trỏ tới
-  cả Pod được mesh quản lý và Pod chưa có proxy.
+Consequence:
+  A single Kubernetes Service may load-balance across
+  both mesh-enrolled Pods and unproxied Pods.
 ~~~
 
-Nếu authorization/mTLS phụ thuộc proxy tại **destination Pod**, rollout hỗn hợp có thể khiến chính sách chỉ áp trên một phần replicas. Nói **“Service đã bật STRICT mTLS”** mà không kiểm tra từng endpoint là không đủ.
+If authorization or mTLS relies on proxies at the **destination Pod**, partial rollouts enforce policy on only a subset of replicas. Saying **"the Service has STRICT mTLS enabled"** without checking every endpoint is insufficient.
 
-### 4.2. Injection opt-in/opt-out và nhầm lẫn revision
+### 4.2. Opt-In/Opt-Out Injection and Revision Confusion
 
-Một số mesh cho phép injection theo **namespace label, Pod annotation hoặc revision selector**. Rủi ro:
+Meshes often control injection via **namespace labels, Pod annotations, or revision selectors**. Risks include:
 
-- Namespace được gắn label không đúng revision đang vận hành.
-- Workload có annotation opt-out được giữ lại từ một deployment cũ.
-- Webhook selector không match Pod mới.
-- Một template Helm/Kustomize/GitOps khác ghi đè Pod annotations.
-- Tạo Pods trực tiếp với service account/labels không qua pipeline chuẩn.
-- Job/CronJob ngắn hạn chạy trước khi lớp kiểm soát quan sát được.
-- Cluster có nhiều mesh control planes; workload gắn nhầm trust domain/revision.
+- namespace tagged with the wrong mesh revision label;
+- legacy Pod templates retaining an opt-out annotation;
+- webhook object/namespace selectors failing to match new Pods;
+- Helm, Kustomize, or GitOps overlays overriding Pod annotations;
+- manually created Pods bypassing standard CI/CD pipelines;
+- short-lived `Job`/`CronJob` Pods completing before audits spot them;
+- multi-control-plane clusters attaching workloads to the wrong trust domain or revision.
 
-**Không coi tên annotation hay thứ tự ưu tiên giữa nhãn Pod/namespace là phổ quát**: đó là chi tiết sản phẩm và version. Kiểm tra **admission result, Pod spec cuối cùng và actual proxy readiness**.
+**Never assume annotation names or Pod-vs.-namespace precedence are universal**; they are product- and version-specific. Inspect **admission outcomes, rendered Pod specs, and live proxy readiness**.
 
-### 4.3. Admission webhook lỗi: fail-open hay fail-closed?
+### 4.3. Admission Webhook Failure: Fail-Open vs. Fail-Closed?
 
-Trong Kubernetes, mutating admission webhooks có một số thiết lập như **failurePolicy** và timeout/matching rules. Nếu đường injection bắt buộc không sẵn sàng, hậu quả có thể khác nhau theo cấu hình:
+Kubernetes mutating admission webhooks configure **`failurePolicy`**, timeouts, and selector rules. If the injection webhook is unavailable:
 
-- **Fail-closed admission:** từ chối tạo Pod không đạt điều kiện injection; bảo vệ tính nhất quán nhưng có thể gây deployment outage.
-- **Fail-open admission:** Pod có thể được tạo mà không có mutation như kỳ vọng; giảm rủi ro chặn deploy nhưng phải chặn việc workload chạy không có kiểm soát bằng lớp khác.
-- **Không match webhook:** Pod được tạo theo spec gốc, có thể không bị coi là lỗi webhook.
-- **Mutation thành công nhưng proxy không Ready:** Pod có sidecar về mặt spec nhưng đường dữ liệu chưa sẵn sàng.
+- **Fail-closed admission:** rejects creation of Pods requiring injection; preserves consistency at the cost of blocking deployments.
+- **Fail-open admission:** allows Pods to start without expected proxy injection; preserves deployment availability, requiring independent controls to block unprotected workloads.
+- **Webhook selector miss:** Pod creates cleanly from its base spec with no webhook error logged.
+- **Mutation succeeds, proxy fails Readiness:** Pod spec includes the sidecar, yet the datapath never becomes ready.
 
-Không suy **failurePolicy=Fail** là toàn bộ service mesh an toàn tuyệt đối: vẫn phải kiểm tra đường bypass host/interface, app binding và network segmentation. Trong môi trường có yêu cầu mTLS bắt buộc, việc kiểm soát admission nên kết hợp **policy validation + runtime checks + NetworkPolicy/authorization**.
+Never treat `failurePolicy=Fail` as total protection: host/interface bypasses, app binding, and segmentation still require validation. Where mTLS is mandatory, pair admission with **policy validation + runtime checks + NetworkPolicy/authorization**.
 
-### 4.4. Workload không tham gia mesh có thể vẫn ở cùng cluster
+### 4.4. Non-Mesh Workloads Sharing the Cluster
 
-Một cluster có thể có:
+Clusters commonly contain:
 
-- Namespaces hệ thống không inject sidecar.
-- Batch/maintenance Jobs tạo Pod không injection.
-- Third-party operators hoặc controllers đặt Pod spec đặc biệt.
-- Multi-tenant namespaces với quyền tạo labels/annotations khác nhau.
-- Các workloads đã migrate sang **ambient** hoặc mesh mode khác.
+- system namespaces excluded from sidecar injection;
+- batch or maintenance Jobs running uninjected;
+- third-party operators spawning special Pod specs;
+- multi-tenant namespaces with differing label/annotation permissions;
+- workloads migrated to **ambient** or an alternate mesh mode.
 
-Chính sách cần nêu **workload nào nằm trong phạm vi mesh** và những mạng/services nào một Pod ngoài mesh được phép kết nối. Nếu một client ngoài mesh có đường tới backend ngoài mesh, **mTLS mesh không tự bảo vệ flow đó**, dù cả hai Pod chạy trong cluster có control plane mesh.
+Policy must specify **which workloads are in mesh scope** and what unmeshed Pods may contact. If an unmeshed client can reach an unmeshed backend, **mesh mTLS protects none of that flow**, even inside a mesh-enabled cluster.
 
-### 4.5. “Pod có container tên proxy” không đủ
+### 4.5. "Pod Has a Proxy Container" Is Not Enough
 
-Một proxy container có thể có mặt nhưng:
+A proxy container may exist while:
 
-1. Chưa có **workload certificate** hợp lệ.
-2. Chưa kết nối được tới control plane để nhận cấu hình.
-3. Sidecar readiness chưa đạt.
-4. Traffic redirect rules chưa được cài hoặc đã bị thay.
-5. Chạy revision khác với expectation.
-6. Không được route đúng traffic vì port/interface exclusions.
-7. App có đường **direct network socket** không được capture.
+1. it still lacks a valid **workload certificate**;
+2. it cannot reach the control plane to sync configuration;
+3. sidecar readiness has not passed;
+4. traffic redirection rules failed to install or were altered;
+5. it runs an unexpected mesh revision;
+6. traffic skips capture via port/interface exclusions;
+7. the application opens a **direct socket** outside interception scope.
 
-Đánh giá phải gắn cả **control-plane intent, Pod actual state, dataplane rules và traffic outcome**. Một phương án tốt là duy trì inventory các Pod có/không có sidecar theo namespace, owner, revision và expectation, thay vì chỉ đếm tổng sidecar containers.
+Validation must correlate **control-plane intent, live Pod state, dataplane capture rules, and observed traffic outcomes**. Maintain a fleet inventory tracking sidecar/non-sidecar status by namespace, owner, revision, and expected posture rather than merely counting proxy containers.
 
-## 5. Bypass do phạm vi traffic interception
+## 5. Bypasses Due to Traffic Interception Scope
 
-### 5.1. Tại sao sidecar cần capture?
+### 5.1. Why Does a Sidecar Need Interception?
 
-Trong mô hình transparent sidecar, ứng dụng có thể mở socket như bình thường. Các rules trong Pod/host/CNI có thể chuyển kết nối tới proxy mà không cần app đổi code. Với một triển khai dựa trên Linux packet filtering, thường có:
+In transparent sidecar mode, applications open sockets normally while Pod, host, or CNI rules intercept and steer packets to the proxy without app code changes. Linux packet-filtering implementations generally configure:
 
-- **Outbound capture** từ app đến service hoặc IP khác, chuyển tới outbound listener của sidecar.
-- **Inbound capture** từ network đến Pod app port, chuyển tới inbound listener.
-- **Exclusions** cho traffic của chính proxy, control plane, loopback hay các destination/ports được phép bỏ capture.
-- Xử lý **kết nối response** bằng conntrack/socket metadata theo dataplane implementation.
+- **Outbound capture** from the app to destinations, redirecting to the sidecar's outbound listener;
+- **Inbound capture** from the network to app ports, redirecting to the inbound listener;
+- **Exclusions** for the proxy's own UID/traffic, control plane, loopback, or approved bypass ports/CIDRs;
+- **Return traffic handling** via conntrack or socket metadata depending on dataplane design.
 
-Với eBPF/CNI hoặc ambient mode, cơ chế khác đi. **Không kết luận bằng cách chỉ xem iptables** nếu CNI đang dùng eBPF hoặc một redirect hook khác.
+With eBPF, CNI plugins, or ambient mode, interception mechanics differ. **Never conclude capture status by reading iptables alone** if the CNI relies on eBPF or another hook.
 
-### 5.2. Port exclusion và listener ngoại lệ
+### 5.2. Port Exclusions and Exempt Listeners
 
-Một số service mesh có cấu hình **include/exclude inbound/outbound ports**, application ports hoặc UID/identity exclusions để tránh vòng lặp và xử lý traffic đặc biệt. Nếu một service nhạy cảm được bind trên port mà rule **không bắt inbound**, traffic tới listener đó có thể không được proxy xử lý, tùy đường mạng.
+Meshes often allow **include/exclude inbound or outbound port lists**, app-port overrides, or UID exclusions to prevent proxy loops and accommodate special protocols. If a sensitive listener binds a port **outside inbound capture**, callers may bypass proxy checks where network paths allow.
 
-Tình huống minh họa:
+Illustrative drift scenario:
 
 ~~~text
 Expected:
@@ -270,48 +270,48 @@ Possible outcome:
   (only if routes, NetworkPolicy, app policy allow)
 ~~~
 
-Không đủ nhìn thấy port bị excluded rồi kết luận có lỗ hổng. Phải đánh giá **đường tới listener, firewall/NetworkPolicy, TLS của chính ứng dụng và API authorization**. Cũng không được tự ý xóa tất cả exceptions: một số port dành cho liveness/readiness, điều khiển proxy hoặc outbound exclusions hợp lệ.
+Seeing an excluded port does not prove exploitability on its own. Evaluate **network reachability, firewall/NetworkPolicy, application TLS, and API authorization**. Conversely, do not blindly strip all exclusions: health probes, proxy control ports, and valid outbound exemptions often depend on them.
 
-### 5.3. Exclusion theo IP range, interface hoặc traffic class
+### 5.3. IP Range, Interface, or Traffic-Class Exclusions
 
-Một mesh có thể cho phép **bỏ capture** với destinations nội bộ, external CIDRs, proxy UIDs, hoặc interfaces. Rủi ro khi policy quá rộng:
+Meshes frequently allow **capture exclusions** for internal ranges, external CIDRs, proxy UIDs, or interfaces. Overly broad exclusions risk:
 
-- Outbound tới một dải private IP không qua mesh egress gateway.
-- Traffic qua secondary interface không chịu mTLS/telemetry ở proxy.
-- Pod gọi trực tiếp một endpoint IP thay vì Service FQDN, đi vào phạm vi capture khác.
-- Một destination chuyển IP sau migration và rơi ngoài include ranges.
-- Traffic IPv6 được điều hướng khác IPv4 trong cấu hình chưa đồng bộ.
+- outbound flows to private IP blocks skipping the mesh egress gateway;
+- traffic over secondary interfaces escaping proxy mTLS and telemetry;
+- Pods calling endpoint IPs directly instead of Service FQDNs, matching different capture scopes;
+- destination migrations shifting IPs outside configured include-CIDRs;
+- unaligned IPv6 vs. IPv4 capture configurations.
 
-Nguyên tắc phòng vệ là **inventory tất cả bypass exceptions cùng owner, mục đích, CIDR/port/protocol, thời hạn và ranh giới tin cậy**, sau đó test hiệu lực theo từng đường. Không mở dải 0.0.0.0/0 hoặc ::/0 cho mục tiêu bypass trừ khi đó là thiết kế đã được security review, và cần controls thay thế.
+Defensive rule: **maintain an inventory of every bypass exception with owner, business justification, CIDR/port/protocol, expiry, and trust boundary**, testing each path explicitly. Never configure `0.0.0.0/0` or `::/0` bypass ranges without formal security review and compensating controls.
 
-### 5.4. Localhost và giao tiếp cùng Pod
+### 5.4. Localhost and Same-Pod Communication
 
-Các containers trong cùng Kubernetes Pod **chia sẻ network namespace**, nên một container có thể gọi cổng khác qua **127.0.0.1** hoặc **::1**. Tùy mesh/capture mode, một phần **loopback traffic có thể không đi qua outbound/inbound proxy**. Đây thường là quyết định kỹ thuật để sidecar giao tiếp với application, nhưng gây ra hậu quả:
+Containers within one Kubernetes Pod **share a network namespace**, allowing one container to reach another via **`127.0.0.1`** or **`::1`**. Depending on mesh capture settings, **loopback traffic often skips outbound/inbound proxies**—commonly by design so sidecar and app can talk locally—with important consequences:
 
-- Admin/metrics/debug ports chỉ bind localhost vẫn có thể được **container khác cùng Pod** truy cập.
-- Một sidecar độc lập không tự bảo vệ **một service khác cùng Pod** bằng NetworkPolicy L3/L4.
-- Local IPC/Unix-domain sockets có thể có security model khác network-based mTLS.
-- Một trust boundary giữa app và helper/sidecar không nên dựa duy nhất vào port “chỉ localhost”.
+- Admin, metrics, or debug ports bound solely to localhost remain reachable by **other containers inside the same Pod**.
+- A sidecar cannot isolate **co-located Pod services** from one another using L3/L4 `NetworkPolicy`.
+- Local IPC / Unix-domain sockets follow OS permission models different from network mTLS.
+- Trust boundaries between an application and helper/sidecar containers must never depend solely on binding to localhost.
 
-**Tuyệt đối không coi localhost là đường có mesh mTLS chắc chắn** nếu không xác minh bằng proxy dataplane/traffic. Nếu endpoint localhost nhạy cảm, dùng **application auth, Unix socket permissions, Pod isolation và RBAC/admission** phù hợp.
+**Never assume localhost traffic carries mesh mTLS** unless verified on the actual datapath. Protect sensitive local endpoints with **application authentication, Unix socket file permissions, Pod isolation, and RBAC/admission controls**.
 
-### 5.5. hostNetwork và privileged workloads
+### 5.5. `hostNetwork` and Privileged Workloads
 
-Pod sử dụng **hostNetwork: true** thường chia sẻ network namespace của node, không có địa chỉ Pod tách biệt theo mô hình bình thường. Traffic có thể không chịu same Pod sidecar redirection, hoặc mesh không hỗ trợ injection cho loại workload này, tùy implementation.
+Pods with **`hostNetwork: true`** share the node's network namespace rather than receiving an isolated Pod IP and netns. Traffic typically skips standard per-Pod sidecar redirection, or meshes reject injection altogether depending on implementation.
 
-Khuyến nghị:
+Recommendations:
 
-- Chỉ dùng hostNetwork cho hệ thống cần thiết và được phê duyệt.
-- Giới hạn **Pod Security Admission**, RBAC, privileged/capabilities và node firewall.
-- Không cho một service thường tự đổi sang hostNetwork để “sửa DNS/sidecar timeout”.
-- Đánh giá node ports, metadata service, kubelet endpoints và cloud IAM riêng.
-- Thiết kế cách enforce identity/authorization nếu host-level agent đi vào services nhạy cảm.
+- Restrict `hostNetwork` strictly to essential, approved infrastructure workloads.
+- Constrain usage via **Pod Security Admission**, RBAC, capability drops, and node firewalls.
+- Never allow regular services to flip on `hostNetwork` to "fix DNS or sidecar timeouts."
+- Audit node ports, cloud metadata endpoints, kubelet APIs, and host-level IAM access separately.
+- Enforce explicit authentication/authorization when host-networked agents call sensitive mesh services.
 
-**Không thể dùng một NetworkPolicy chuẩn cho namespace ứng dụng để khẳng định mọi hostNetwork traffic đã bị cô lập**, vì CNI host-policy support khác nhau.
+**Never cite a standard namespace `NetworkPolicy` as proof that `hostNetwork` traffic is isolated**, as CNI enforcement for host-networked Pods varies significantly.
 
-### 5.6. Nhiều network interfaces / SR-IOV / secondary CNI
+### 5.6. Multiple Interfaces / SR-IOV / Secondary CNIs
 
-Pod có thể có **eth0** do CNI chính và **net1** do secondary network. Nếu sidecar chỉ capture traffic trên default route/interface mà ứng dụng chủ động bind route qua net1, flow có thể không chịu mesh mTLS/policy như dự tính.
+A Pod may carry **`eth0`** on the primary CNI alongside **`net1`** on a secondary network. If the sidecar captures only default-interface/default-route traffic while the app binds `net1`, flows bypass mesh mTLS and policy:
 
 ~~~text
 Pod:
@@ -323,114 +323,114 @@ Question:
   or intentionally outside mesh with its own TLS/auth?
 ~~~
 
-Kiểm soát gồm **per-interface ACL/firewall, CNI attachment admission, route-policy review, app TLS/mTLS và logging**. Không mặc định **secondary CNI** được bảo vệ bởi chính sách trên eth0.
+Controls include **per-interface ACLs/firewalls, CNI attachment admission restrictions, policy-based routing audits, app-layer TLS/mTLS, and flow logging**. Never assume **secondary CNIs** inherit controls configured on `eth0`.
 
-### 5.7. UDP/QUIC và các giao thức không được proxy hỗ trợ
+### 5.7. UDP/QUIC and Unsupported Transport Protocols
 
-Một số sidecar proxies ưu tiên TCP/HTTP/gRPC; khả năng intercept hoặc bảo vệ **UDP/QUIC, ICMP, SCTP, raw sockets và custom transports** khác theo mesh, proxy/dataplane và version. Do đó:
+Sidecar proxies predominantly focus on TCP/HTTP/gRPC; support for intercepting or securing **UDP/QUIC, ICMP, SCTP, raw sockets, or custom transports** varies widely by mesh, dataplane, and version. Therefore:
 
-- Không tuyên bố “mesh mTLS mã hóa tất cả lưu lượng của Pod” nếu còn UDP flows không đi qua sidecar.
-- Với **HTTP/3/QUIC**, xem gateway/sidecar có thực sự làm QUIC/TLS endpoint hoặc passthrough không.
-- Với DNS UDP/53, nhiều mesh có cơ chế DNS capture/proxy riêng, nhưng **không phải mọi triển khai mặc định bắt DNS**.
-- Với custom UDP, cần CNI/host/cloud firewall, protocol-level authentication hoặc tunnel encryption độc lập.
+- Never claim "mesh mTLS encrypts all Pod traffic" if UDP flows bypass the proxy.
+- For **HTTP/3/QUIC**, verify whether gateways/sidecars genuinely act as QUIC/TLS endpoints or pass traffic untouched.
+- For UDP/53 DNS, many meshes offer optional DNS capture/proxying, yet **not every setup intercepts DNS by default**.
+- For custom UDP protocols, enforce CNI/host/cloud firewalls, protocol authentication, or independent tunnel encryption.
 
-**Sự vắng mặt của HTTP telemetry cho một giao thức không phải HTTP** chưa phải bypass; cần xác định mesh policy nào được kỳ vọng áp trên transport đó.
+**Absence of HTTP telemetry on non-HTTP protocols** is not automatically a bypass; verify which security policy was actually intended for that transport.
 
-### 5.8. IP tables/eBPF redirection không thay authorization
+### 5.8. iptables/eBPF Redirection Is Not Authorization
 
-Ngay cả khi một gói đi qua sidecar, proxy có thể chỉ thực hiện **TCP forwarding** mà chưa xác minh HTTP request-level authorization. Một proxy được cấu hình **PERMISSIVE mTLS**, hoặc không có authorization rule cho workload đích, có thể nhận traffic theo policy hiện tại.
+Even when packets enter the sidecar, the proxy might perform pure **TCP forwarding** without checking HTTP authorization. A proxy running **`PERMISSIVE` mTLS** or lacking destination authorization rules will accept traffic as permitted by current config.
 
-Do đó: **in-path ≠ authorized and encrypted**. Cần xác minh **effective transport security, peer identity, destination policy, application response và audit decision** từng lớp.
+Therefore: **in-path ≠ authorized and encrypted**. Verify **effective transport security, verified peer identity, destination policy, app response, and audit verdicts** across every layer.
 
-## 6. Vòng đời Pod và race condition của sidecar
+## 6. Pod Lifecycle and Sidecar Race Conditions
 
-### 6.1. Sidecar chưa Ready khi ứng dụng bắt đầu nhận/gửi traffic
+### 6.1. Sidecar Not Ready When Application Starts Sending/Receiving
 
-Một Pod có thể khởi chạy application container trước khi proxy **sẵn sàng nhận cấu hình, certificate hoặc lắng nghe các cổng cần thiết**, tùy kỹ thuật injection, startup ordering và readiness gates. Nếu capture rules chưa ổn định, hành vi có thể là:
+An application container may start before the proxy is **ready with configuration, workload certificates, and bound listeners**, depending on injection mechanics, startup ordering, and readiness gates. Before capture settles, behavior varies:
 
-- **Fail closed:** lưu lượng không thể đi; requests timeout hoặc bị từ chối.
-- **Traffic đi ra mà chưa được capture:** chỉ khi dataplane/fallback thực sự cho phép đường này.
-- **Proxy nhận traffic nhưng chưa có cấu hình/mTLS certificate:** handshake hoặc route thất bại.
-- **Pod Ready sớm hơn kỳ vọng:** Service bắt đầu chọn endpoint nhưng path thực chưa sẵn sàng.
+- **Fail-closed:** outbound/inbound calls hang or get rejected.
+- **Traffic escapes uncaptured:** only if the dataplane or fallback path permits unintercepted forwarding.
+- **Proxy accepts packets without certs/routes:** TLS handshakes or routing fail.
+- **Pod marked Ready prematurely:** Services send live traffic before the proxy datapath is ready.
 
-Không dùng một biểu hiện TCP timeout để kết luận proxy đã bị bypass. Ngược lại, HTTP 200 từ ứng dụng khi proxy chưa Ready là **tín hiệu cần kiểm tra** liệu luồng đã qua đúng policy hay có một path khác.
+Never treat a TCP timeout alone as proof of bypass. Conversely, an application returning HTTP 200 before its sidecar becomes Ready **demands investigation** to confirm whether traffic hit policy or skipped enforcement.
 
-### 6.2. Biện pháp startup an toàn
+### 6.2. Safe Startup Controls
 
-1. Cấu hình **startup/readiness gates hoặc cơ chế giữ app chờ proxy** được mesh/platform hỗ trợ.
-2. Kiểm soát **injection** ở admission, không chỉ bằng convention của developer.
-3. Xác minh CNI/iptables/eBPF redirect **được cài trước khi endpoint nhận workload traffic**.
-4. Đặt **NetworkPolicy default-deny và allow hẹp** cho traffic chưa có identity/authorization.
-5. Kiểm thử khi **restarting proxy, renewing certificate và rolling out sidecar revisions**.
-6. Đảm bảo application readiness kiểm tra dependency thiết yếu thay vì chỉ process alive.
+1. Configure **startup/readiness gates or app-wait hooks** supported by your mesh/platform.
+2. Enforce **injection** via admission controls rather than developer convention.
+3. Confirm CNI/iptables/eBPF redirection **initializes before endpoints accept live traffic**.
+4. Enforce **default-deny and narrow allow `NetworkPolicy` rules** blocking unauthenticated/unintended startup flows.
+5. Test behavior during **proxy restarts, certificate renewals, and sidecar revision rollouts**.
+6. Tie application readiness probes to vital readiness conditions rather than simple process liveness.
 
-Khi mesh cung cấp **native sidecar container startup semantics** hoặc một cơ chế agent riêng, dùng chức năng được hỗ trợ theo version. Không gán một annotation hoặc thứ tự startup cụ thể cho mọi mesh.
+Where a platform supports **native sidecar container lifecycle semantics** or dedicated node agents, use the supported mechanism for your version rather than assuming universal annotations or startup ordering.
 
-### 6.3. Shutdown và kết nối tồn tại lâu
+### 6.3. Shutdown and Long-Lived Connections
 
-Khi Kubernetes chấm dứt Pod, một proxy có thể dừng trước khi **long-lived gRPC/WebSocket requests** hoàn tất nếu drain/termination ordering không đúng. Hệ quả:
+During Pod termination, a sidecar may exit before **long-lived gRPC or WebSocket streams** complete if drain ordering is wrong, causing:
 
-- HTTP 503/reset hoặc timeout dù auth policy không thay.
-- Client retry có thể tạo hiệu ứng nghiệp vụ nếu operation không idempotent.
-- Telemetry cuối phiên không được flush đầy đủ.
-- App hoặc proxy có thể rơi vào trạng thái dừng **không đồng bộ**.
+- HTTP 503s, resets, or timeouts unrelated to authorization changes;
+- client retries triggering duplicate side effects on non-idempotent operations;
+- truncated end-of-session telemetry;
+- asymmetric shutdown states between app and proxy.
 
-Không tự coi điều này là bypass. Mục tiêu là **drain policy, graceful shutdown, preStop/termination grace, retry idempotency và tracing** đúng. Khi cố gỡ proxy để “cứu kết nối”, nguy cơ thay đổi security guarantees phải được review.
+Do not confuse shutdown resets with security bypasses. Fix **drain policies, graceful shutdowns, `preStop`/termination grace periods, retry idempotency, and tracing**. Never strip out proxies simply to "keep connections alive" without reviewing security impacts.
 
-### 6.4. Sidecar crash và proxy restart
+### 6.4. Sidecar Crashes and Proxy Restarts
 
-Một sidecar bị crash không tự động có nghĩa Pod ứng dụng sẽ **fail open**. Tùy CNI capture rules, app có thể không kết nối được vì traffic vẫn redirected tới listener chết. Nhưng nếu có exception, fallback path hoặc ứng dụng đã có socket không qua proxy, hệ quả khác.
+A crashed sidecar does not automatically make a Pod **fail open**. Depending on CNI capture rules, app connections commonly fail closed because sockets still redirect to the dead listener—unless fallback routes or uncaptured sockets exist.
 
-Kế hoạch kiểm thử hợp lệ trong sandbox nên quan sát:
+Valid sandbox test plan observations:
 
-| Tình huống | Câu hỏi | Evidence |
-| --- | --- | --- |
-| Proxy not ready | App có bị đưa vào Service endpoint sớm không? | Pod readiness/EndpointSlice |
-| Proxy restart | Outbound/inbound traffic có fail closed? | CNI drop/proxy logs, app result |
-| Control plane unavailable | Data plane dùng cached config/cert được bao lâu? | xDS/cert expiry, proxy status |
-| Cert rotation | Có sai trust root/identity gây handshake failures? | TLS verification logs |
-| Pod terminating | Long-lived streams drain đúng không? | Proxy/app connection metrics |
-| Network CNI race | Capture được khởi tạo trước traffic không? | CNI setup logs + traffic tests |
+| Scenario | Question | Evidence |
+|---|---|---|
+| Proxy not ready | Is the Pod added to Service `EndpointSlice` early? | Pod readiness / `EndpointSlice` |
+| Proxy restart | Do inbound/outbound flows fail closed? | CNI drops / proxy logs, app outcome |
+| Control plane unreachable | How long do cached configs/certs sustain the data plane? | xDS/cert expiry, proxy status |
+| Cert rotation | Do trust-root/identity mismatches break handshakes? | TLS verification logs |
+| Pod terminating | Do long-lived streams drain cleanly? | Proxy/app connection metrics |
+| Network CNI race | Does capture initialize prior to application sockets? | CNI setup logs + traffic tests |
 
-**Không làm gián đoạn proxy của production chỉ để test**; dùng mô phỏng, canary hoặc môi trường kiểm thử có phê duyệt.
+**Never disrupt production proxies to run failure tests**; use isolated sandboxes, controlled canaries, or approved test environments.
 
-## 7. Rủi ro về mTLS khi bypass sidecar
+## 7. mTLS Risks During Sidecar Bypass
 
-### 7.1. mTLS của mesh xác thực điều gì?
+### 7.1. What Does Mesh mTLS Authenticate?
 
-Trong mô hình mesh dùng mTLS giữa các data-plane endpoints, proxy thường trình **workload identity certificate** do mesh trust domain/CA phát, ví dụ một **SPIFFE-like identity**:
+In mTLS-enabled meshes, proxies present **workload identity certificates** issued by the mesh CA/trust domain—often a **SPIFFE-style identity**:
 
 ~~~text
 spiffe://corp.example/ns/app/sa/orders-api
 ~~~
 
-Đây là ví dụ cú pháp identity, không phải secret. Tên **service account/namespace/trust domain** cần được xác minh trong cơ chế cấp chứng chỉ thực tế; một string giống SPIFFE URI không tự chứng minh peer đang giữ certificate hợp lệ.
+This is an illustrative identity string, not a secret. Verify how your mesh binds **service account, namespace, and trust domain** during certificate issuance; a SPIFFE-formatted string alone proves nothing without cryptographic verification.
 
-mTLS có hai mục đích:
+mTLS serves two goals:
 
-- **Mã hóa lưu lượng trên đoạn do hai TLS endpoints bảo vệ**.
-- **Xác thực hai endpoints**, theo CA/trust bundle, SAN/identity và policy.
+- **Encrypting traffic between the two TLS endpoints.**
+- **Mutually authenticating both endpoints** against CA trust bundles, SAN identities, and policy.
 
-Authorization có thể sử dụng peer identity đã xác minh, nhưng **certificate hợp lệ không đồng nghĩa được phép thực hiện mọi hành động**.
+Authorization policies build on verified peer identities, yet **holding a valid certificate does not authorize arbitrary actions**.
 
-### 7.2. STRICT, PERMISSIVE và DISABLE: cách hiểu đúng
+### 7.2. `STRICT`, `PERMISSIVE`, and `DISABLE`: Accurate Interpretation
 
-Trong một số mesh như các mô hình cấu hình của Istio, destination có thể chọn hành vi mTLS khái quát:
+In meshes such as Istio, destination policies commonly choose among modes conceptually summarized as:
 
-| Chế độ | Ý nghĩa thường gặp ở điểm enforcement | Rủi ro/chú ý |
-| --- | --- | --- |
-| **STRICT** | Proxy tiếp nhận inbound đã được capture và yêu cầu mesh mTLS | Bảo vệ intercepted path; **không bảo đảm direct path ngoài capture bị chặn** |
-| **PERMISSIVE** | Proxy có thể nhận cả mTLS mesh và plaintext/non-mesh theo hỗ trợ | Thuận migration, nhưng plaintext path có thể tồn tại |
-| **DISABLE** | Không yêu cầu mesh mTLS tại endpoint này theo cấu hình | Cần application TLS/controls khác nếu dữ liệu nhạy cảm |
-| **UNSET/inherit** | Kế thừa policy effective từ namespace/mesh | Phải kiểm tra cấu hình thực tế, không đoán default |
+| Mode | Typical Behavior at Enforcement Point | Risks / Caveats |
+|---|---|---|
+| **`STRICT`** | Intercepted inbound listeners require mesh mTLS | Protects captured paths; **does not block uncaptured direct paths by itself** |
+| **`PERMISSIVE`** | Accepts both mesh mTLS and plaintext/non-mesh where supported | Aids migration, yet leaves plaintext paths open |
+| **`DISABLE`** | Does not require mesh mTLS on that endpoint | Requires independent app TLS/controls for sensitive data |
+| **`UNSET`/inherit** | Inherits effective namespace or mesh-wide default | Verify effective state; never guess defaults |
 
-Tên/mức áp dụng là **ví dụ mang tính sản phẩm**, không phải một Kubernetes NetworkPolicy API. Các phiên bản mesh và cách xét precedence có thể khác; phải đối chiếu **effective configuration và traffic results**.
+Mode names and precedence rules are **product-specific examples**, not universal Kubernetes `NetworkPolicy` primitives. Verify **effective configuration and live traffic outcomes** on your mesh version.
 
-**Một policy STRICT chỉ giúp nếu inbound flow thực sự tới endpoint/proxy áp STRICT.** Nếu một Pod thiếu proxy hoặc app listener có đường ngoài phạm vi capture, policy có thể không tồn tại ở đúng điểm thực thi.
+**A `STRICT` policy helps only when inbound flows actually hit the `STRICT`-enforcing listener.** If a Pod lacks a proxy or listens on an uncaptured port, `STRICT` never executes there.
 
-### 7.3. Bypass có thể gây ba loại kết quả
+### 7.3. Three Outcomes of an Attempted Bypass
 
-Giả sử client không có mesh identity nhưng cố truy cập Orders API:
+Suppose a caller lacking a mesh identity attempts to reach `orders-api`:
 
 ~~~text
 Scenario A:
@@ -448,77 +448,77 @@ Scenario C:
   Possible: missing mesh controls; high risk.
 ~~~
 
-**Chỉ Scenario C mới minh họa tình huống bypass dẫn tới truy cập trái ý định**, nếu kết nối và quyền ứng dụng thật sự có hiệu lực. A/B là những lớp phòng vệ có thể chặn request. Không gom tất cả trường hợp “không có sidecar trace” thành C.
+**Only Scenario C results in unauthorized access** when connectivity and weak backend controls align. Scenarios A and B demonstrate defense layers blocking the flow. Never lump every "missing sidecar trace" case into Scenario C.
 
-### 7.4. Nguy cơ downgrade từ encrypted sang plaintext
+### 7.4. Risk of Downgrade from Encrypted to Plaintext
 
-Nếu mesh mTLS là lớp mã hóa duy nhất giữa hai services, bypass có thể khiến TCP/HTTP đi **plaintext** nếu ứng dụng và đường mạng chấp nhận. Các bối cảnh nhạy cảm:
+If mesh mTLS is the sole encryption layer between services, bypass enables **plaintext TCP/HTTP** whenever the app and network permit it. High-risk contexts include:
 
-- Cross-node/zone traffic không có encryption được xác minh.
-- Cloud peering hoặc transit traffic đi qua nhiều trust domains.
-- Partner/on-prem connections.
-- Node/Pod capture hoặc network monitoring có quyền truy cập payload.
-- Lưu lượng mang tokens, PII hoặc DB credentials.
+- unencrypted cross-node or cross-zone traffic;
+- cloud VPC peering or transit flows spanning trust domains;
+- partner or on-premises links;
+- node/Pod packet captures or monitoring tools with payload visibility;
+- flows carrying tokens, PII, or database credentials.
 
-Phòng vệ:
+Defenses:
 
-- **Require mTLS** tại endpoint có kiểm soát và kiểm tra fail-closed.
-- Cân nhắc **application-layer TLS/mTLS** với backend quan trọng nếu muốn bảo vệ độc lập với mesh.
-- Dùng NetworkPolicy/firewall giới hạn đường direct.
-- Kiểm tra certificate validation/trust roots và **plaintext negative tests** trong sandbox.
-- Quan sát encrypted/unencrypted flow coverage bằng telemetry đúng điểm, không dựa trên một HTTP status đơn lẻ.
+- Enforce **required mTLS** on controlled endpoints and verify fail-closed behavior.
+- Add **application-layer TLS/mTLS** on critical backends for mesh-independent protection.
+- Block direct paths via `NetworkPolicy` and firewalls.
+- Test certificate validation, trust roots, and **plaintext negative cases** in sandboxes.
+- Track encrypted vs. unencrypted flows directly via transport telemetry rather than single HTTP status codes.
 
-Không kết luận **“VPC private network đã mã hóa”** chỉ từ việc IP là private. Quy tắc mã hóa khác nhau theo hạ tầng, và identity/authorization vẫn cần được kiểm chứng riêng.
+Never assume **"private VPC network = encrypted traffic."** Infrastructure encryption guarantees differ, and peer identity/authorization still require explicit verification.
 
-### 7.5. mTLS danh tính ở chặng proxy, không tự là danh tính người dùng
+### 7.5. Proxy-Hop Identity vs. End-User Identity
 
-Trong hệ thống microservices:
+In microservices:
 
 ~~~text
 User Alice -> Frontend -> API Gateway -> Sidecar -> Orders API
 ~~~
 
-Mesh mTLS có thể chứng minh **Gateway/Frontend workload identity**, không tự chứng minh **Alice được phép xem order của Bob**. Nếu một luồng bypass mesh, ứng dụng vẫn phải thực thi:
+Mesh mTLS authenticates the **Gateway/Frontend workload identity**, not whether **Alice may read Bob's order**. If traffic bypasses the mesh—or even when it stays inside—the backend must still enforce:
 
-- JWT/OIDC token validation với issuer/audience/expiry.
-- Resource/tenant authorization (object-level access checks).
-- Input validation, SQL permissions và audit actions.
-- Không tin X-Forwarded-User hoặc X-Authenticated-Principal do client tự gửi.
+- JWT/OIDC token validation (signature, issuer, audience, expiry);
+- resource/tenant authorization (object-level access control);
+- input validation, database least privilege, and audit logging;
+- rejection of untrusted client-supplied `X-Forwarded-User` or `X-Authenticated-Principal` headers.
 
-**Zero Trust** yêu cầu nhiều lớp: network route, transport peer identity, service identity và business authorization.
+**Zero Trust** spans network routing, transport peer identity, workload identity, and business authorization.
 
-### 7.6. Mesh migration và mixed-mode traffic
+### 7.6. Mesh Migration and Mixed-Mode Traffic
 
-Trong quá trình migration từ plaintext sang mTLS, PERMISSIVE có thể giúp ứng dụng ngoài mesh tiếp tục hoạt động. Nhưng nếu giữ PERMISSIVE lâu mà không theo dõi source identity, một luồng trực tiếp có thể **không chịu bảo đảm mTLS**.
+During plaintext-to-mTLS transitions, `PERMISSIVE` lets unmeshed clients keep working. Leaving `PERMISSIVE` active indefinitely without auditing peer identities exposes traffic to **unauthenticated plaintext connections**.
 
-Quy trình migration:
+Migration workflow:
 
-1. Inventory **mọi callers và receivers**, kể cả batch jobs và external gateways.
-2. Kiểm tra tỷ lệ traffic có **mTLS peer identity** tại đích, không chỉ proxy count.
-3. Cập nhật injection và policy cho các workloads cần tham gia.
-4. Test fail behavior với **client không có mesh identity**.
-5. Chuyển điểm nhận sang STRICT khi các dependencies đã sẵn sàng.
-6. Giữ **NetworkPolicy/ingress restrictions** như ranh giới độc lập.
-7. Duy trì detection khi plaintext traffic xuất hiện trở lại.
+1. Inventory **all callers and receivers**, including batch Jobs and external gateways.
+2. Measure the share of destination traffic carrying **verified mTLS peer identities**, not just proxy Pod counts.
+3. Onboard remaining workloads with proper injection and identities.
+4. Run failure tests using **clients without mesh identities**.
+5. Flip destinations to `STRICT` once dependencies are ready.
+6. Retain **`NetworkPolicy` and ingress controls** as independent boundaries.
+7. Alert continuously if unexpected plaintext traffic reappears.
 
-**Không chuyển STRICT trên production mà không kiểm tra cross-cluster/external clients**; điều đó có thể gây outage lớn. Cũng không duy trì PERMISSIVE vô thời hạn chỉ vì ngại sửa một client chưa onboard.
+**Never flip production to `STRICT` without checking cross-cluster and external callers**—that causes severe outages. Equally, never keep `PERMISSIVE` indefinitely merely to avoid onboarding one legacy client.
 
-## 8. Authorization bypass và nhầm lẫn chính sách L4/L7
+## 8. Authorization Bypasses and L4/L7 Policy Confusion
 
-### 8.1. AuthorizationPolicy phụ thuộc điểm áp
+### 8.1. `AuthorizationPolicy` Depends on the Enforcement Point
 
-Một service mesh có thể có **authorization policies** dựa trên source workload identity, namespace/service account, operation path, HTTP method hoặc các attributes khác theo triển khai. Nếu proxy không nằm trong đường truyền, nó **không thể kiểm tra** một request tới ứng dụng. Đây là sự khác biệt giữa:
+Service meshes enforce **authorization policies** against source workload identities, namespaces/service accounts, HTTP paths, methods, or custom attributes. If traffic never reaches the proxy, **it cannot inspect or block the request**. Separate four distinct concepts:
 
-- **Policy intent:** tài liệu/API mong muốn chặn một principal hoặc path.
-- **Policy delivery:** control plane đã gửi cấu hình tới đúng proxy/gateway.
-- **Policy enforcement:** traffic đi qua proxy và được kiểm tra thật.
-- **Application authorization:** ứng dụng tự kiểm tra quyền nghiệp vụ, kể cả khi mesh cho phép.
+- **Policy intent:** documented/API rule intended to block a principal or path.
+- **Policy delivery:** control plane pushed the config to target proxies/gateways.
+- **Policy enforcement:** live traffic traverses the proxy and gets evaluated.
+- **Application authorization:** backend enforces business access rules independently.
 
-Một chính sách ở mesh control plane không tự biến mọi port trong cluster thành một điểm kiểm soát truy cập.
+Defining a policy on the control plane does not magically turn every socket in the cluster into an enforcement choke point.
 
-### 8.2. Mục tiêu policy theo identity thay vì IP
+### 8.2. Identity-Based Policy Goals vs. IP Rules
 
-Giả sử Orders API yêu cầu:
+Suppose `orders-api` requires:
 
 ~~~text
 Allow:
@@ -531,12 +531,12 @@ Deny:
   any unauthenticated caller -> sensitive data operations
 ~~~
 
-Nếu request tới ứng dụng **qua destination sidecar** và L7 policy được triển khai chính xác, proxy có thể chặn một số requests trước khi ứng dụng xử lý. Nếu một đường **direct app port** tránh điểm kiểm soát này, **backend ứng dụng cần tự thực thi authorization**; nếu không, quyền nghiệp vụ có thể bị vượt qua.
+When calls traverse the **destination sidecar** with proper L7 policy, the proxy blocks disallowed requests before reaching app code. If a **direct app port** skips that proxy, **the backend must enforce authorization itself**; otherwise business controls fail.
 
-### 8.3. Ví dụ policy mang tính ý định
+### 8.3. Policy-Intent Example
 
 ~~~yaml
-# PSEUDO-YAML: không phải manifest Istio/Linkerd có thể apply nguyên xi.
+# PSEUDO-YAML: NOT a drop-in Istio/Linkerd manifest.
 security_intent:
   workload: orders-api
   permitted_sources:
@@ -561,80 +561,80 @@ security_intent:
     application: validate_user_and_resource_permissions
 ~~~
 
-**Pseudocode không tự cấu hình gì**. Để chuyển sang mesh thật, cần hiểu policy-specific inheritance, selectors, workload ports, action precedence và inbound capture. Ví dụ trong một số sản phẩm, tạo **ALLOW rule** làm thay đổi default behavior chỉ cho những workloads nó chọn; nếu không policy nào áp lên workload, truy cập có thể mặc định được cho phép. Không suy rằng “namespace đã có một policy tên deny-all” là mọi service bị deny.
+**Pseudocode configures nothing.** Translating intent into real mesh manifests requires understanding product-specific inheritance, label selectors, port targeting, action precedence (`CUSTOM`, `DENY`, `ALLOW`), and inbound capture. For example, in some meshes, creating an `ALLOW` policy alters default-deny behavior only for selected workloads—leaving unselected workloads wide open. Never assume "having a policy named `deny-all` in the namespace" protects every service.
 
-### 8.4. Bypass HTTP policy khi traffic không được nhận diện HTTP
+### 8.4. HTTP Policy Bypass When Traffic Is Not Classified as HTTP
 
-Ngay cả khi proxy được đặt trong đường đi, một HTTP authorization rule chỉ có hiệu lực nếu proxy:
+Even when a proxy sits directly in path, HTTP authorization works only when the proxy:
 
-- Nhận diện và xử lý traffic như **HTTP/gRPC** theo port/protocol config.
-- Có quyền kiểm tra **method, path, headers** theo TLS termination/transport mode.
-- Nhận được đúng cấu hình policy cho inbound listener.
-- Không chuyển request qua đường TCP passthrough ngoài rule L7 dự định.
+- classifies and parses traffic as **HTTP/gRPC** per port/protocol configuration;
+- inspects **method, path, and headers** via appropriate TLS termination/mode;
+- attaches the policy to the active inbound listener;
+- avoids routing traffic via opaque TCP passthrough outside L7 inspection.
 
-Nếu ứng dụng chạy HTTPS end-to-end và proxy chỉ nhìn **opaque TLS ciphertext**, proxy có thể thực thi một số **L4 identity policy** nhưng không đọc HTTP path; không nên kỳ vọng rule L7 nhìn thấy URL. Khi giao thức được khai báo sai hoặc proxy chuyển sang TCP forwarding, việc kiểm tra path/header có thể không tồn tại dù mTLS mesh giữa proxies vẫn hoạt động.
+If applications terminate end-to-end HTTPS so the proxy only sees **opaque TLS ciphertext**, the proxy may apply **L4 peer identity rules** (where mTLS wraps or outer identity exists), yet cannot inspect HTTP paths. Never expect L7 path rules to filter opaque encrypted streams.
 
-### 8.5. Service-to-service allow không thay user authorization
+### 8.5. Service-to-Service Allow Does Not Replace User Authorization
 
-Ví dụ một frontend service được mesh cho phép gọi Orders API. Nếu backend tin rằng *mọi request từ frontend đều hợp lệ*, một lỗi frontend hoặc request giả qua frontend có thể đọc tài nguyên sai chủ sở hữu.
+Even if the mesh allows `frontend` to call `orders-api`, trusting *every request coming from frontend* means any frontend bug or forged call can access another tenant's data.
 
-Phân quyền đúng phải chia:
+Split authorization across four layers:
 
-1. **Mesh:** Frontend được gọi Orders API trên transport/port nào?
-2. **Gateway/API:** JWT/identity/session có hợp lệ không?
-3. **Backend application:** User/tenant có quyền đọc order cụ thể không?
-4. **Database:** Query/row-level permissions và auditing theo thiết kế.
+1. **Mesh:** Is `frontend` allowed to reach `orders-api` over this transport/port?
+2. **Gateway/API:** Are the user's JWT, identity, and session valid?
+3. **Backend application:** May this user/tenant access this specific order object?
+4. **Database:** Do query filters, row-level policies, and audits enforce isolation?
 
-Bypass sidecar làm mất lớp (1) khi đường bị tránh; **không được để cả (2)–(4) vắng mặt chỉ vì tin lớp (1)**.
+Sidecar bypass weakens layer (1) along skipped paths; **never leave layers (2)–(4) missing out of blind trust in layer (1)**.
 
-### 8.6. Kiểm tra policy theo từng hướng
+### 8.6. Checking Enforcement Across Every Hop
 
-Với traffic A→B:
+For traffic A→B:
 
-| Vị trí | Có thể áp gì? | Kiểm tra cần có |
-| --- | --- | --- |
-| **Sidecar nguồn A** | Outbound route/timeout, traffic policy, mTLS origination, some egress restrictions | Source proxy thật sự nhận flow? |
-| **Kubernetes CNI** | Egress/ingress NetworkPolicy peers/ports | Enforced vào đúng Pods/interfaces chưa? |
-| **Gateway/Firewall** | Cross-zone policy, L7 nếu terminate phù hợp | Effective route có qua gateway không? |
-| **Sidecar đích B** | Peer mTLS, inbound workload authorization, L7 checks khi thấy HTTP | Request thật sự vào listener đúng không? |
-| **Ứng dụng B** | User/resource authorization, input checks, audit | Có deny khi mesh bypass không? |
+| Location | Enforceable Controls | Key Verification Question |
+|---|---|---|
+| **Source sidecar A** | Outbound routes, timeouts, mTLS origination, partial egress rules | Did the source proxy actually capture the flow? |
+| **Kubernetes CNI** | `NetworkPolicy` egress/ingress peers and ports | Enforced on target Pods and active interfaces? |
+| **Gateway / Firewall** | Cross-zone policy, L7 checks where terminated | Does routing actually traverse the gateway? |
+| **Destination sidecar B** | Peer mTLS, inbound workload authz, L7 rules if HTTP visible | Did packets arrive at the right inbound listener? |
+| **Application B** | User/resource authorization, input checks, audit logs | Does it reject bad calls even if mesh is bypassed? |
 
-**Không dựa chỉ vào outbound sidecar** để bảo đảm server đã xác thực/cấp quyền nếu client có thể bỏ outbound capture. Trong kiến trúc zero trust, **destination-side enforcement + application authorization + independent network segmentation** giảm hậu quả khi một nguồn không được bảo vệ.
+**Never rely exclusively on outbound source sidecars** for server security when callers can skip outbound capture. Zero Trust pairs **destination-side enforcement + application authorization + independent network segmentation**.
 
-## 9. Rủi ro telemetry, detection và forensic
+## 9. Telemetry, Detection, and Forensic Risks
 
-### 9.1. Sidecar mất visibility như thế nào?
+### 9.1. How Sidecars Lose Visibility
 
-Sidecar thường cung cấp telemetry cho những kết nối mà nó xử lý: byte/requests, response code, TLS peer identity, retries, latency, tracing context và auth decision. Khi một luồng không qua proxy:
+Sidecars emit telemetry—bytes, request counts, status codes, verified TLS peer identities, retries, latency, trace spans, and auth decisions—for traffic they handle. When a flow bypasses the proxy:
 
-- **Request count/latency** tại proxy có thể giảm trong khi ứng dụng vẫn nhận traffic.
-- **mTLS peer identity** có thể không có, không chứng minh client anonymous nếu một lớp TLS khác được ứng dụng kiểm.
-- **Authorization deny logs** không xuất hiện dù có kết nối bị chặn ở NetworkPolicy.
-- **Trace spans** của mesh thiếu hop, còn application spans có thể vẫn đầy đủ.
-- **Retry/circuit-breaker metrics** không thấy traffic direct.
-- Một dashboard service graph có thể **mất cạnh traffic**, dẫn tới nhận định sai về dependency.
+- Proxy **request counts/latency** drop while the app continues serving requests.
+- **mTLS peer identity** disappears (though app TLS might still authenticate the caller elsewhere).
+- **Mesh authorization deny logs** stay silent even if `NetworkPolicy` dropped connections.
+- Mesh **trace spans** vanish for skipped hops while app spans keep firing.
+- **Retry and circuit-breaker metrics** miss direct traffic.
+- Service graph dashboards **drop edges**, distorting dependency maps.
 
-**Không có sidecar logs không đủ để khẳng định bypass**: có thể collector/metrics exporter hỏng, sampling thay đổi, traffic dùng non-HTTP, hoặc data plane đã chuyển sang ambient/waypoint.
+**Absence of sidecar logs alone never proves a bypass**: collectors or exporters may be down, sampling may omit requests, traffic may be non-HTTP, or workloads may have moved to ambient/waypoint mode.
 
-### 9.2. Ma trận nguồn telemetry
+### 9.2. Telemetry Evidence Matrix
 
-| Nguồn | Bằng chứng cung cấp | Hạn chế |
-| --- | --- | --- |
-| Pod spec/injection audit | Có proxy container, revision và annotations nào | Không chứng minh traffic được capture |
-| Proxy config/status (xDS, routes, listeners, certs) | Cấu hình hiện tại trên proxy | Chưa chứng minh request thực đã đi qua |
-| Proxy access/mTLS/AuthZ logs | Những luồng proxy xử lý và decision | Không bao phủ đường ngoài proxy |
-| CNI/NetworkPolicy flow logs | Pod/IP/ports, allow/deny ở enforcement point | Không có user/resource authorization |
-| Node/host firewall logs | Network paths ở host/node | Có thể chỉ thấy outer tunnel/NAT addresses |
-| Ingress/Egress gateway logs | Những requests đi qua gateway | Direct path bypass có thể không xuất hiện |
-| Application logs | Requests thực sự app nhận, identity/action nếu log đúng | Không tự chỉ ra mTLS bên ngoài proxy |
-| DNS/Service/EndpointSlice | Name resolution và backend selection | DNS success không chứng minh request success |
-| Kubernetes audit | Ai đổi Pod, labels, webhook, mesh policy | Không chứng minh data-plane traffic |
-| Cloud VPC flow logs | Source/destination trên VPC node/Pod path tùy CNI | Có thể mất inner Pod IP vì encapsulation/NAT |
-| SIEM/collector health | Exporter sống, ingestion lag, coverage | Không xác nhận request có/không nếu thiếu data sources |
+| Source | Evidence Provided | Limitations |
+|---|---|---|
+| Pod spec / injection audit | Presence of proxy containers, revisions, annotations | Does not prove runtime traffic interception |
+| Proxy config / sync status (`xDS`, listeners, certs) | Active configuration loaded on proxy | Does not prove live requests traversed it |
+| Proxy access / mTLS / AuthZ logs | Proxy-handled requests and verdicts | Misses traffic outside proxy paths |
+| CNI / `NetworkPolicy` flow logs | Pod IPs, ports, network-layer allow/deny | Lacks user/resource authorization detail |
+| Node / host firewall logs | Host-level network paths | May see only outer tunnel or NAT IPs |
+| Ingress / Egress gateway logs | Boundary requests crossing gateways | Misses direct bypasses skipping gateways |
+| Application logs | Requests reaching app code, user/action context | Rarely reports mesh mTLS status directly |
+| DNS / Service / `EndpointSlice` | Name resolution and selected endpoints | DNS lookup success ≠ allowed connection |
+| Kubernetes audit | Who altered Pods, labels, webhooks, or mesh policies | Does not show data-plane packets |
+| Cloud VPC flow logs | L3/L4 flows on VPC/node paths per CNI | Encapsulation or SNAT may hide inner Pod IPs |
+| SIEM / collector health | Exporter uptime, ingestion lag, coverage | Cannot prove presence/absence if sources failed |
 
-### 9.3. Detect bằng chênh lệch app và proxy
+### 9.3. Detecting Anomalies via App vs. Proxy Count Gaps
 
-Giả sử cùng một workload/route:
+Compare the same workload and window:
 
 ~~~text
 10:00–10:05Z
@@ -643,11 +643,11 @@ Giả sử cùng một workload/route:
   known health/local/internal probes:    200
 
 Interpretation:
-  Chênh lệch đã có giải thích sơ bộ.
-  Chưa kết luận bypass.
+  Discrepancy has a plausible baseline explanation.
+  Not conclusive proof of bypass.
 ~~~
 
-Nếu khác:
+Now compare an unexplained gap:
 
 ~~~text
 10:05–10:10Z
@@ -657,161 +657,161 @@ Nếu khác:
   unexplained gap:                       800
 ~~~
 
-Đây là **tín hiệu điều tra**, nhưng chưa phải bằng chứng bypass. Cần xét **metric semantics** (requests vs connections), time window/clock skew, sampling, retries, readiness probes, sidecar caches, telemetry exporter drops và các entrypoints hợp lệ khác.
+This serves as an **investigation trigger**, not standalone proof of bypass. Evaluate **metric semantics** (requests vs. TCP connections), time alignment/clock skew, sampling, retries, readiness probes, sidecar caches, exporter drops, and alternate legitimate entrypoints.
 
-Nếu sau đối chiếu vẫn thấy app nhận requests từ nguồn không được phép, không có proxy/mesh verdict tương ứng, đồng thời **CNI/host flow logs xác nhận đường vào listener ngoài capture**, thì bằng chứng bypass mạnh hơn.
+If reconciliation shows the app serving unauthorized callers with zero proxy/mesh verdict while **CNI/host flow logs show direct packets reaching an uncaptured listener**, evidence of a bypass becomes strong.
 
-### 9.4. Sự thiếu vắng mTLS principal
+### 9.4. Missing mTLS Principal
 
-Một HTTP access log có source IP nhưng không có **mesh peer identity** có thể do:
+An HTTP access log showing a source IP without a **mesh peer identity** can stem from:
 
-- Request không đi qua proxy mTLS.
-- Service đang ở PERMISSIVE và nhận plaintext traffic.
-- TLS terminate ở gateway, chỉ truyền header thay identity.
-- Logger không ghi hoặc telemetry bị lấy mẫu.
-- Traffic đến từ cùng Pod/localhost hoặc probe được exempt.
-- App có TLS riêng và identity được ghi ở log khác.
+- traffic not traversing an mTLS proxy;
+- the service running `PERMISSIVE` mode and receiving plaintext;
+- TLS terminating upstream at a gateway passing headers instead of peer certs;
+- omitted log fields or trace/log sampling;
+- same-Pod/localhost calls or exempted health probes;
+- independent app-level TLS logged elsewhere.
 
-Không mặc định một request thiếu principal là malicious, cũng không tự cấp quyền vì IP “nội bộ”. Đặt **định nghĩa nguồn đáng tin** và cách ghi nhận **unknown/missing evidence** trong audit.
+Never assume every request missing a mesh principal is malicious, nor grant trust just because the source IP looks "internal." Define **authoritative identity sources** and log **unknown/missing evidence** explicitly.
 
-### 9.5. Tương quan theo Pod UID và thời gian
+### 9.5. Correlating by Pod UID and Event Time
 
-Pod IP là địa chỉ có thể tái sử dụng. Để phân tích “flow 10.244.2.21 khi nào không có sidecar”, cần:
+Pod IPs get recycled rapidly. Answering "did `10.244.2.21` lack a sidecar at event time?" requires:
 
-- Pod **UID**, namespace, serviceAccountName, owner reference, labels và create/delete time.
-- Pod IP(s) và Node IP theo thời gian.
-- Sidecar container/revision identity và readiness timeline.
-- CNI/IPAM allocation/release logs.
-- Proxy config/version và certificate serial/expiry theo thời gian nếu sản phẩm hỗ trợ.
-- NetworkPolicy/mesh policy version, change ticket và commit ID.
-- Event time từ app, proxy, CNI, API audit; kiểm tra clock skew và ingestion delay.
+- **Pod UID**, namespace, `serviceAccountName`, owner references, labels, and creation/deletion timestamps;
+- Pod IP(s) and host Node IP timelines;
+- sidecar container/revision identity and readiness timestamps;
+- CNI/IPAM allocation and release logs;
+- proxy config versions and certificate serial/expiry timelines where available;
+- `NetworkPolicy`/mesh policy versions, change tickets, and Git commits;
+- synchronized event timestamps across app, proxy, CNI, and API audit, checking clock skew and ingest lag.
 
-**Không join một flow log cũ với danh sách Pods hiện tại rồi khẳng định Pod đang mang IP đó đã gây flow cũ.** Khi bằng chứng thiếu, nêu rõ giới hạn quy nguồn.
+**Never join historical flow logs against the current Pod table and blame whichever Pod happens to hold that IP now.** When records are incomplete, explicitly state attribution limits.
 
-### 9.6. Log nội dung nhạy cảm an toàn
+### 9.6. Logging Sensitive Context Safely
 
-Không ghi **private keys, mTLS SDS secrets, session tickets, API bearer tokens, cookies, unredacted customer payloads** vào SIEM chung. Ngay cả mesh access logs có thể chứa path/query với PII; cần **field-level redaction, retention và RBAC**, đặc biệt khi có nhiều tenants.
+Never ship **private keys, mTLS SDS secrets, session tickets, bearer tokens, cookies, or unredacted customer payloads** into shared SIEMs. Even proxy access logs expose paths/queries containing PII unless sanitized via **field-level redaction, bounded retention, and tenant RBAC**.
 
-Telemetry phục vụ chứng minh control **không cần lưu plaintext secrets**. Ưu tiên workload identity, verified peer, selected route, policy decision, request ID, timing, bytes và status đã giảm thiểu thông tin cá nhân.
+Proving control enforcement **never requires logging plaintext secrets**. Record workload identity, verified peer, normalized route, policy verdict, request ID, duration, bytes, and status without unnecessary personal data.
 
-## 10. Egress bypass và các đường direct-to-destination
+## 10. Egress Bypass and Direct-to-Destination Paths
 
-### 10.1. Vì sao egress là trường hợp dễ nhầm?
+### 10.1. Why Egress Paths Are Frequently Misunderstood
 
-Một mesh có thể định nghĩa **egress gateway** để kiểm soát outbound traffic tới Internet, SaaS hoặc on-prem. Nhưng gateway chỉ bảo vệ đường mà traffic thật sự được route qua nó. Nếu Pod có alternate direct route đến Internet/cloud private service, request có thể **không chịu gateway policy**.
+Meshes often deploy an **egress gateway** to govern outbound connections to the Internet, SaaS, or on-prem systems. Yet a gateway protects only flows routed through it. If a Pod reaches external or private destinations via a direct network path, traffic **skips gateway controls**:
 
 ~~~mermaid
 flowchart LR
     APP["Application Pod"] --> CAP{"Outbound captured?"}
-    CAP -- "Có" --> SP["Source sidecar"]
+    CAP -- "Yes" --> SP["Source sidecar"]
     SP --> GW["Egress gateway\npolicy, telemetry"]
     GW --> EXT["External API"]
-    CAP -- "Không" --> ALT["Node NAT / VPC route\nalternate path"]
+    CAP -- "No" --> ALT["Node NAT / VPC route\nalternate path"]
     ALT --> EXT
-    NP["NetworkPolicy / Cloud firewall"] -. "Có thể deny alternate path" .-> ALT
+    NP["NetworkPolicy / Cloud firewall"] -. "Can deny alternate path" .-> ALT
 ~~~
 
-### 10.2. Những nguyên nhân cấu hình
+### 10.2. Common Configuration Causes
 
-- Namespace/Pod không được inject sidecar.
-- Outbound IP/port exclusion rộng hơn nhu cầu.
-- App route qua secondary interface hoặc hostNetwork.
-- Egress gateway policy không match host/port/protocol.
-- DNS trả IP mới, ServiceEntry/route policy hoặc destination selector chưa cập nhật.
-- Đường Node NAT/VPC peering/private endpoint khác không đi qua gateway.
-- Sidecar gửi traffic TCP opaque, trong khi policy chỉ được cấu hình cho HTTP.
-- Một service mesh chỉ quan sát traffic nội bộ, không tuyên bố enforce mọi egress.
+- Uninjected namespaces or Pods.
+- Overly broad outbound IP or port exclusions.
+- App routing over secondary interfaces or `hostNetwork`.
+- Egress gateway policies mismatching host, port, or protocol.
+- DNS resolving new IPs not yet updated in `ServiceEntry`/egress policies.
+- Direct Node NAT, VPC peering, or private endpoints bypassing the gateway.
+- Sidecars forwarding opaque TCP while gateway policies match only HTTP.
+- Misinterpreting an internal-only mesh configuration as enforcing global egress control.
 
-### 10.3. “ServiceEntry” hoặc external service registry không phải firewall
+### 10.3. `ServiceEntry` or External Registries Are Not Firewalls
 
-Một số meshes có objects khai báo external services/hosts và routing intentions. Việc thêm resource này có thể giúp proxy định tuyến, nhưng **không tự buộc một Pod không có sidecar phải dùng proxy**, và không tự ngăn direct connect qua Node/VPC route. Nếu mục tiêu **deny all external except approved**, cần:
+Some meshes provide external service registry objects to declare external hosts and routing rules. Adding such resources guides sidecar routing, yet **neither forces unproxied Pods through proxies nor blocks direct Node/VPC egress**. If policy requires **"deny all outbound except approved destinations,"** enforce:
 
-1. Egress **NetworkPolicy** hoặc CNI extensions được thực thi.
-2. Cloud firewall/SG/NAT policies hạn chế destinations theo yêu cầu.
-3. Sidecar/egress gateway routing được kiểm chứng.
-4. DNS egress/gateway policy không có đường bypass khác.
-5. Application/IAM/resource permission controls ở dịch vụ đích.
+1. Egress **`NetworkPolicy`** or CNI security rules;
+2. Cloud firewalls, security groups, and NAT policies restricting destinations;
+3. Verified sidecar-to-egress-gateway routing;
+4. DNS egress/gateway controls closing covert DNS tunnels or alternate resolution paths;
+5. Application, IAM, and resource-policy checks at destination services.
 
-Khi hệ thống chỉ bật mesh registry mà không có lớp chặn direct path, hãy coi đó là **routing/discovery policy**, chưa đủ để chứng minh network egress isolation.
+Without independent network enforcement blocking direct paths, treat mesh external registries strictly as **routing/discovery config**, not egress isolation.
 
-### 10.4. Data exfil qua private network
+### 10.4. Data Exfiltration via Private Networks
 
-Không chỉ Internet egress. Một Pod có thể truy cập **VPC peer, private endpoint, on-premises VPN, object storage API hoặc cluster khác** nếu network routes/IAM cho phép. Nếu SIEM chỉ theo dõi egress gateway public Internet, dữ liệu có thể đi qua **private path không quan sát**.
+Egress risk extends well beyond the public Internet. Pods can access **VPC peers, PrivateLink/private endpoints, on-prem VPNs, object storage APIs, or adjacent clusters** whenever routes and IAM permit. If SIEM monitors only the public Internet egress gateway, exfiltration can traverse **unmonitored private links**.
 
-Kiểm soát:
+Controls:
 
-- Network segmentation/NetworkPolicy cho east–west và egress cloud.
-- VPC/Transit firewall, route isolation, private endpoint resource policies.
-- mTLS/API authorization và DLP theo data classification.
-- Flow logs ở CNI/node/VPC và ứng dụng đích, không chỉ egress proxy.
-- Negative tests với unapproved destinations ở cả IPv4/IPv6.
+- Network segmentation/`NetworkPolicy` covering east–west and cloud private egress.
+- VPC/Transit firewalls, route-table isolation, and private-endpoint resource policies.
+- mTLS, API authorization, and DLP aligned to data classification.
+- Flow logs at CNI, node, VPC, and destination services—not solely egress proxies.
+- Negative egress tests covering unapproved IPv4 and IPv6 targets.
 
-**Private connectivity không phải bằng chứng một luồng chia sẻ dữ liệu đã được phê duyệt**, và mesh sidecar không tự thay IAM/resource-level access control.
+**Private network reachability never implies approved data sharing**, and a sidecar never replaces cloud IAM or data-resource permissions.
 
-### 10.5. Direct Pod IP và Service/Gateway bypass
+### 10.5. Direct Pod IP and Service/Gateway Bypass
 
-Một backend được exposed qua Service/Gateway/WAF có thể còn **Pod IP listener** hoặc NodePort/LoadBalancer khác. Client có route nội bộ tới Pod IP có thể không qua gateway, tùy network topology và policy.
+A backend exposed via Gateway/WAF/Service also listens on its **Pod IP** and potentially `NodePort`/`LoadBalancer` paths. Internal callers able to route directly to the Pod IP can skip the gateway depending on network policies:
 
-- **Bypass Gateway** không mặc định là **bypass destination sidecar**; inbound sidecar vẫn có thể bắt.
-- **Bypass destination sidecar** có thể xảy ra nếu app port không capture, workload không inject, hostNetwork hoặc đường khác ngoài scope.
-- Nếu Gateway thực hiện L7 authentication/WAF nhưng backend chỉ kiểm tra network source, **direct access có thể mất một lớp quan trọng**.
+- **Bypassing the Gateway** does not automatically **bypass the destination sidecar**, which may still intercept inbound traffic.
+- **Bypassing the destination sidecar** occurs if the app port is excluded, the Pod lacks injection, uses `hostNetwork`, or takes an uncaptured path.
+- If the Gateway runs L7 auth/WAF while the backend trusts network location alone, **direct Pod access strips critical defenses**.
 
-Do đó cần vừa **chặn direct origin paths** vừa giữ **backend application authorization**, không chỉ trông vào tên DNS/Ingress của ứng dụng.
+Always combine **direct-origin network restrictions** with **backend application authorization**, never relying on Ingress/Gateway hostnames as your sole defense.
 
-## 11. Ambient/sidecarless mesh: không có sidecar chưa chắc là bypass
+## 11. Ambient / Sidecarless Meshes: No Sidecar ≠ Automatic Bypass
 
-### 11.1. Mô hình sidecar không phải mô hình duy nhất
+### 11.1. Sidecars Are Not the Only Mesh Architecture
 
-Một số triển khai service mesh sử dụng **node-level tunnel/proxy**, **ambient data plane**, **waypoint proxy**, eBPF hoặc kết hợp gateway thay cho việc inject một sidecar container vào mỗi Pod. Ở những hệ thống này, **không có container proxy cạnh ứng dụng là hành vi thiết kế**, không tự đồng nghĩa workload đã bị bỏ bảo vệ.
+Modern meshes also run **node-level tunnels/proxies**, **ambient data planes**, **waypoint proxies**, eBPF engines, or gateway-hybrid topologies instead of injecting a proxy container per Pod. In these designs, **having zero sidecar container is expected architecture**, not a vulnerability.
 
-Hỏi đúng:
+Ask the right architectural questions:
 
-1. Workload được **đăng ký/onboard** vào mesh mode nào?
-2. Data plane nào thực thi **L4 mTLS/identity**?
-3. L7 HTTP authorization có được thiết kế qua **waypoint/gateway** hay không?
-4. Những paths như **hostNetwork, secondary interface, direct Pod IP** có thuộc capture scope của mode đó không?
-5. Có thể xác minh policy **trên chính đường traffic** bằng positive/negative tests không?
+1. Which mesh mode is the workload **enrolled** in?
+2. Which data-plane component enforces **L4 mTLS and workload identity**?
+3. Is L7 HTTP authorization routed through a **waypoint or gateway**?
+4. Does that mode cover **`hostNetwork`, secondary interfaces, and direct Pod IPs**?
+5. Can positive and negative tests prove enforcement **on the live traffic path**?
 
-### 11.2. L4 và L7 không tự tương đương
+### 11.2. L4 and L7 Are Not Equivalent
 
-Trong những kiến trúc ambient nhiều tầng, một thành phần node-level có thể xử lý **secure transport L4**, còn L7 routing/authorization lại phụ thuộc **một waypoint hoặc proxy bổ sung**. Do đó:
+In split ambient designs, a node-level tunnel secures **L4 transport**, while L7 routing and authorization rely on a **separate waypoint or L7 proxy**. Consequently:
 
-- Có L4 mTLS không đồng nghĩa HTTP path/JWT policy đã được áp.
-- Workload được đưa vào ambient network không chứng minh L7 waypoint được đặt đúng.
-- Waypoint chỉ thực thi trên traffic được route/enrolled qua nó theo sản phẩm.
-- DNS/service routing, cross-namespace và direct IP cases phải được kiểm thử riêng.
-- Sidecar và ambient có thể cùng tồn tại trong giai đoạn chuyển đổi, khiến policy coverage không đồng đều.
+- Active L4 mTLS does not guarantee HTTP path or JWT rules are enforced.
+- Ambient L4 enrollment does not guarantee traffic passes through an L7 waypoint.
+- Waypoints enforce policy strictly on flows routed/enrolled through them per mesh rules.
+- DNS, Service routing, cross-namespace traffic, and direct IP calls all require explicit verification.
+- Mixed sidecar + ambient migrations can yield uneven policy coverage if uncoordinated.
 
-**Không dùng checklist “mọi Pod phải có sidecar container” làm kiểm soát duy nhất** cho các cluster đã áp một mesh data plane khác. Inventory cần có **mesh mode, effective enforcement point và test evidence**.
+**Never apply a rigid "every Pod must contain a sidecar container" audit rule** to clusters running sidecarless data planes. Track **mesh mode, active enforcement point, and empirical test proof**.
 
-### 11.3. Phân loại sidecarless hợp lệ và bypass
+### 11.3. Classifying Legitimate Sidecarless Modes vs. Bypasses
 
-| Quan sát | Bản chất có thể | Bằng chứng cần |
-| --- | --- | --- |
-| Pod không có sidecar, đã enroll ambient | Thiết kế bình thường | Node-level tunnel/waypoint status, policy tests |
-| Pod không có sidecar, không thuộc mesh | Chưa được mesh bảo vệ | Admission/inventory, route/network controls |
-| Pod có sidecar nhưng traffic không qua nó | Bypass hoặc exception | Proxy config, CNI path, app/network logs |
-| L4 mTLS có, L7 policy không chạy | Missing waypoint/L7 path | Proxy participation, HTTP deny tests |
-| Mesh proxy bị lỗi, direct traffic vẫn tới app | Cần điều tra fail-open/bypass | Trace timeline, effective path, backend auth |
-| Sidecar telemetry mất, CNI mTLS logs còn | Có thể telemetry gap hoặc mode khác | Collector health và dataplane evidence |
+| Observation | Likely Nature | Required Evidence |
+|---|---|---|
+| No sidecar, Pod enrolled in ambient | Normal architecture | Node tunnel/waypoint status, policy tests |
+| No sidecar, Pod un-enrolled | Unprotected by mesh | Admission/inventory, network/app controls |
+| Sidecar present, traffic skips it | Bypass or exclusion | Proxy config, CNI paths, app/network logs |
+| L4 mTLS active, L7 rules never fire | Missing waypoint/L7 path | Waypoint routing, HTTP deny tests |
+| Proxy failed, direct traffic still hits app | Suspected fail-open / bypass | Trace timeline, live path, backend auth |
+| Sidecar telemetry absent, CNI mTLS active | Telemetry gap or different mode | Collector health and dataplane logs |
 
-### 11.4. Migration không nên tạo hai “vùng xám”
+### 11.4. Migrations Must Not Leave Gray Zones
 
-Khi chuyển giữa sidecar và ambient:
+When migrating between sidecar and ambient modes:
 
-- Xác định **Pod nào thuộc mode nào** bằng selectors/labels và versioned inventory.
-- So sánh **mTLS peer identity semantics**, trust domains và cert rotation giữa modes.
-- Làm rõ nơi áp **L7 authorization, ingress/egress control và logging**.
-- Chặn các direct paths ngoài hai modes bằng network/app controls.
-- Test cả **cross-mode A→B, B→A** và external clients.
-- Theo dõi thay đổi ALPN/protocol classification, gRPC/HTTP2, gateways và performance.
-- Chỉ decommission sidecar policies khi enforcement tương đương đã được chứng minh.
+- Track **exactly which mode governs each Pod** using selectors/labels and versioned inventories.
+- Reconcile **mTLS identity semantics**, trust domains, and certificate rotation across modes.
+- Explicitly verify where **L7 authorization, ingress/egress controls, and logging** execute.
+- Block direct routes bypassing both modes using network and app controls.
+- Test **cross-mode flows (A→B, B→A)** plus external callers.
+- Watch ALPN/protocol detection, gRPC/HTTP2 behavior, gateways, and latency.
+- Decommission old sidecar policies only after confirming equivalent enforcement.
 
-**Một system đã có connectivity không có nghĩa security posture tương đương**. Migration cần so các **security invariants** chứ không chỉ latency/HTTP 200.
+**Connectivity alone never proves equivalent security posture.** Migrations must verify **security invariants**, not just HTTP 200s and latency.
 
-## 12. Defense in depth: chặn bypass khi proxy không ở trên đường
+## 12. Defense in Depth: Stopping Bypasses Even When Proxies Are Off-Path
 
-### 12.1. Phân tầng bảo vệ
+### 12.1. Layered Protection
 
 ~~~mermaid
 flowchart TD
@@ -827,20 +827,20 @@ flowchart TD
   OBS -. "Correlate identity and action" .-> APP
 ~~~
 
-**Đường đi vật lý có thể khác sơ đồ**; một NetworkPolicy không mặc định tạo proxy hop, một gateway có thể đứng trước destination CNI, và các kiểm soát có thể xuất hiện nhiều lần. Mục tiêu là **không có một thành phần đơn lẻ nào quyết định toàn bộ trust**.
+**Physical packet ordering varies**; `NetworkPolicy` does not create a proxy hop, gateways often precede destination CNIs, and checks repeat across zones. The principle is ensuring **no single failed layer collapses total trust**.
 
-### 12.2. Kubernetes NetworkPolicy phải thực sự được CNI thực thi
+### 12.2. Kubernetes `NetworkPolicy` Must Actually Be Enforced by the CNI
 
-Trong Kubernetes NetworkPolicy chuẩn:
+Under standard Kubernetes `NetworkPolicy`:
 
-- Policy chọn Pods trong một namespace bằng **podSelector**.
-- Ingress/Egress isolation độc lập theo policyTypes.
-- Các allow rules từ nhiều policies **cộng gộp**; thêm allow rộng có thể mở đường không mong muốn.
-- Traffic Pod A→Pod B cần **source egress + destination ingress** cho phép nếu các hướng đã được cô lập.
-- Kubernetes object tồn tại **không có nghĩa CNI đã enforce**.
-- HostNetwork/secondary interfaces/NAT/service translation có thể có semantics khác theo CNI.
+- Policies select Pods inside a namespace via `podSelector`.
+- Ingress and Egress isolation act independently per `policyTypes`.
+- Allow rules across matching policies are **additive**; one broad allow policy opens access across selected Pods.
+- Pod A → Pod B requires **both A's egress and B's ingress** to allow the flow when both directions are isolated.
+- Creating a `NetworkPolicy` object **does not guarantee the CNI enforces it**.
+- `hostNetwork`, secondary interfaces, NAT, and Service translation semantics vary by CNI.
 
-Mẫu **default deny ingress** cho namespace lab:
+Sample **default-deny ingress** baseline for a lab namespace:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -854,11 +854,11 @@ spec:
     - Ingress
 ~~~
 
-Mẫu này chỉ là **baseline isolation trong namespace mesh-lab** khi CNI hỗ trợ. Những allowed flows cần một policy bổ sung; **không áp thẳng lên kube-system hoặc production** nếu chưa có dependency map và recovery plan. Không cho phép tạo NetworkPolicy sai rule hoặc mở hết traffic để “chữa lỗi mesh” khi chưa biết root cause.
+This provides **baseline isolation in `mesh-lab`** only when supported by the CNI. Explicit allow policies must accompany it for legitimate flows; **never drop this directly onto `kube-system` or production** without dependency mapping and rollback plans, and never widen rules to "allow all" just to mask a mesh failure before finding the root cause.
 
-### 12.3. Dùng source/destination selectors và port hẹp
+### 12.3. Narrow Source/Destination Selectors and Ports
 
-Giả sử mesh-lab có frontend Pods nhãn app=frontend và orders Pods nhãn app=orders. Một allow rule ingress tại Orders:
+Suppose `mesh-lab` contains `app=frontend` Pods and `app=orders` Pods. A narrow ingress rule for Orders:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -882,149 +882,149 @@ spec:
           port: 8080
 ~~~
 
-Policy giới hạn **network reachability theo Pod labels**, không chứng minh frontend có mTLS identity hoặc token hợp lệ. Cần **admission/RBAC** để người không đáng tin không gắn nhãn app=frontend vào Pod tùy ý; và **mTLS/application auth** để chặn principal giả.
+This constrains **network reachability by Pod labels**, yet never proves `frontend` holds a valid mTLS identity or user token. Pair it with **admission/RBAC** so untrusted actors cannot forge `app=frontend` Pod labels, plus **mTLS and app authorization** to block spoofed principals.
 
-**Lưu ý về interception:** sidecar có thể dùng port đặc biệt để tiếp nhận inbound rồi chuyển tới app port. NetworkPolicy thường chọn **application destination/port** theo CNI semantics, nhưng NAT/order/host and gateway traffic khác nhau; phải test đúng đường khi apply. Không suy mọi mesh cần allow sidecar port từ bất kỳ nguồn nào.
+**Interception note:** sidecars may listen on special inbound ports before forwarding to the app port. `NetworkPolicy` normally matches the **destination Pod/app port** per CNI ordering, though NAT, host, and gateway interactions vary—verify against live traffic rather than opening sidecar internal ports broadly.
 
-### 12.4. Hạn chế direct-to-Pod bypass
+### 12.4. Preventing Direct-to-Pod Bypasses
 
-Nếu gateway/sidecar phải là điểm áp policy:
+When gateways or sidecars act as mandatory enforcement points:
 
-1. Chỉ allow ingress tới backend Pods từ **các workloads/gateway peers** đúng nhu cầu.
-2. Không expose application admin/debug ports trong Service/NodePort/LoadBalancer ngoài dự kiến.
-3. Chặn direct origin access từ VPC peers/Internet qua **cloud SG/NACL/firewall**.
-4. Giới hạn **egress từ untrusted namespaces** tới sensitive Pod subnets/ports.
-5. Dùng application TLS/mTLS và authorization nếu cần bảo đảm độc lập với sidecar.
-6. Kiểm tra các **alternate paths**: Pod IP, Service VIP, Node IP, hostNetwork, IPv6, secondary interface, cross-cluster private routes.
+1. Restrict backend Pod ingress strictly to **approved workloads or gateway peers**.
+2. Avoid exposing app admin or debug ports via `Service`, `NodePort`, or `LoadBalancer`.
+3. Block direct VPC-peer or Internet origin access via **cloud security groups, NACLs, and firewalls**.
+4. Constrain **egress from untrusted namespaces** toward sensitive Pod subnets and ports.
+5. Add independent application TLS/mTLS and authorization where required.
+6. Audit all **alternate paths**: Pod IP, Service VIP, Node IP, `hostNetwork`, IPv6, secondary interfaces, and cross-cluster private links.
 
-Không dùng DNS hiding hoặc Service name conventions làm cách duy nhất ngăn direct access. Một client biết Pod IP vẫn có thể thử kết nối nếu network route tồn tại.
+Never rely on "obscure" DNS names or Service naming conventions to prevent direct access—any caller discovering the Pod IP can connect if the network route stays open.
 
-### 12.5. Ngăn opt-out trái phép bằng admission và RBAC
+### 12.5. Blocking Unauthorized Opt-Outs via Admission and RBAC
 
-Một developer/workload principal không nên tùy ý:
+Developers and workload service accounts should not be permitted to arbitrarily:
 
-- Tạo Pod với nhãn/annotation **opt-out** khỏi mesh nếu policy yêu cầu tham gia.
-- Đổi namespace injection/revision labels cho toàn tenant.
-- Tạo Pod **hostNetwork/privileged/NET_ADMIN** ngoài nhu cầu đã duyệt.
-- Thay CNI/sidecar traffic redirection rules.
-- Sửa mesh mTLS/AuthZ policies hoặc xóa proxy/gateway config.
-- Tự gắn **privileged Pod labels** để qua NetworkPolicy.
-- Tạo Service/NodePort/LoadBalancer mở đường khác vào backend.
+- attach **opt-out** labels/annotations disabling mandatory mesh enrollment;
+- change namespace-wide injection or revision labels;
+- launch **`hostNetwork`, privileged, or `NET_ADMIN` Pods** without explicit approval;
+- tamper with CNI or sidecar redirection rules;
+- alter mesh mTLS/`AuthorizationPolicy` rules or delete proxy/gateway configs;
+- spoof **privileged Pod labels** to satisfy `NetworkPolicy` selectors;
+- spin up `Service`/`NodePort`/`LoadBalancer` objects creating alternate paths to backends.
 
-Kiểm soát:
+Controls:
 
-- Kubernetes **RBAC least privilege** cho Pods/Deployments/namespaces/policies.
-- **Validating admission/Gatekeeper/Kyverno/Kubernetes native policy** khi thích hợp với môi trường, kiểm tra opt-out/revision/hostNetwork/privileges.
-- Namespace/project ownership và approval cho exceptions.
-- **GitOps/policy-as-code** để phát hiện drift.
-- Audit actor và changed fields với thời gian.
+- Least-privilege Kubernetes **RBAC** across Pods, Deployments, namespaces, and mesh CRDs.
+- **Validating admission policies (Gatekeeper, Kyverno, or Kubernetes ValidatingAdmissionPolicy)** blocking unauthorized opt-outs, revision edits, `hostNetwork`, and elevated capabilities.
+- Clear namespace ownership and time-bounded exception approvals.
+- **GitOps / policy-as-code** drift detection.
+- Audit trails recording actor, changed fields, and timestamps.
 
-Admission không loại bỏ nhu cầu runtime testing; nó bảo vệ **đường đưa cấu hình vào cluster**, còn data plane quyết định hiệu lực thực tế.
+Admission guards **what enters the cluster**, not runtime packet paths—so keep both runtime checks and admission enforcement active.
 
-### 12.6. Phòng vệ khi proxy bị compromise
+### 12.6. Defending Against Proxy Compromise
 
-Nếu sidecar hoặc mesh identity infrastructure bị xâm nhập, NetworkPolicy và application authorization giúp giảm phạm vi rủi ro nhưng không xóa toàn bộ. Kiểm soát gồm:
+If a sidecar or mesh identity component is compromised, `NetworkPolicy` and application authorization help contain blast radius even though they cannot remove every risk:
 
-- Tách mesh trust domains và certificate issuance scopes khi cần.
-- Mã hóa/tách quyền truy cập SDS/secret mounts/identity token.
-- Harden sidecar image, resource limits, seccomp/capabilities theo khuyến nghị sản phẩm.
-- Không expose proxy admin ports ra các network interfaces ngoài phạm vi quản trị.
-- TLS cert rotation/revocation strategy và monitoring.
-- Giữ **backend resource-level permissions** để một workload identity có cert hợp lệ cũng không truy cập dữ liệu vượt quyền.
+- Isolate trust domains and certificate issuance scopes across tiers.
+- Restrict access to SDS sockets, secret mounts, and projected identity tokens.
+- Harden sidecar images, resource limits, seccomp profiles, and Linux capabilities per vendor guidance.
+- Never expose proxy admin/stats ports onto external or shared Pod interfaces.
+- Enforce short certificate lifetimes, rotation, and revocation plans.
+- Maintain **backend resource-level authorization** so even a valid workload cert cannot access arbitrary data.
 
-Một mesh identity certificate cho biết peer thuộc workload/trust domain theo CA, **không phải một thẻ truy cập mọi database**.
+A mesh identity certificate attests workload/trust-domain membership to the CA—**not blanket access to every database**.
 
-### 12.7. Biện pháp khi application phải có port exempt
+### 12.7. Safeguards When Ports Must Be Exempted
 
-Một vài cổng như health probes, metrics hoặc bootstrap có thể được cố ý miễn redirect. Khi exception bắt buộc:
+Ports serving health probes, metrics scraping, or bootstrap functions sometimes require capture exemptions. When unavoidable:
 
-1. Ghi lý do nghiệp vụ/vận hành.
-2. Giới hạn **bind address/port và nguồn truy cập**, không dùng default allow-all.
-3. Đặt **NetworkPolicy/host firewall** hẹp và admission guardrails.
-4. Không chứa administrative actions/credentials nhạy cảm trong một **probe endpoint không auth**.
-5. Nếu cần identity, bổ sung TLS/authentication ở app hoặc proxy khác.
-6. Tách metrics endpoint với application API quan trọng khi có thể.
-7. Ghi exceptions vào inventory; test negative access định kỳ.
+1. Document business and operational justification.
+2. Restrict **bind address, port, and allowed source peers**—never default to allow-all.
+3. Enforce tight **`NetworkPolicy`/host firewall rules** and admission guardrails.
+4. Never expose administrative actions or secrets on an **unauthenticated probe endpoint**.
+5. Add app TLS/authentication or an isolated proxy if identity verification is needed.
+6. Separate metrics listeners from core business API ports wherever possible.
+7. Log exemptions in an inventory and schedule recurring negative access tests.
 
-**Một cổng liveness miễn mesh capture không nên trở thành đường vòng truy cập admin API.**
+**An exempt liveness port must never become a backdoor to an admin API.**
 
-## 13. Cách xác minh một luồng có thật sự đi qua sidecar
+## 13. Verifying That Traffic Truly Traverses the Sidecar
 
-### 13.1. Kiểm tra từ đầu đến cuối thay vì chỉ một dashboard
+### 13.1. End-to-End Verification Instead of Single Dashboards
 
-Quy trình phòng vệ nên tìm **ba loại bằng chứng liên kết**:
+Verification should link **three corroborating layers of evidence**:
 
-**(A) Config intent:** Kubernetes/mesh policy muốn bảo vệ workload nào, hướng/port/identity nào?
+**(A) Config intent:** which workloads, directions, ports, and identities are policies intended to protect?
 
-**(B) Runtime state:** Pod thực tế có được enroll đúng mode, sidecar/capture/waypoint Ready, routes/certs/policy đã được nạp không?
+**(B) Runtime state:** is the Pod enrolled in the right mesh mode, is its sidecar/capture/waypoint Ready, and have routes, certs, and policies synced?
 
-**(C) Traffic evidence:** luồng thử nghiệm từ source được phép hoặc bị cấm có kết quả đúng và được ghi tại **đúng enforcement point** không?
+**(C) Traffic evidence:** do positive and negative test requests produce expected outcomes and log at the **intended enforcement point**?
 
-| Cấp kiểm tra | Dương tính cần chứng minh | Âm tính cần chứng minh |
-| --- | --- | --- |
-| Admission | Workload bắt buộc có mesh mode đã chọn | Workload không thể tự opt-out trái quyền |
-| Runtime | Sidecar/ztunnel/waypoint nhận config/cert hợp lệ | Pod không được phép chạy thiếu lớp bảo vệ |
-| Traffic capture | Request hợp lệ tới backend đi qua điểm bảo vệ | Alternative path không làm mất kiểm soát |
-| mTLS | Peer identity được xác minh | Peer chưa xác thực không được vào endpoint nhạy cảm |
-| Authorization | Principal đúng action được allow | Wrong principal/scope/action bị deny |
-| NetworkPolicy | Approved peer/port reachable | Unapproved namespace/port bị chặn |
-| Logging | Proxy/CNI/app events liên kết đúng flow | Missing logs tạo alert, không bị coi là không có traffic |
+| Verification Layer | Positive Proof Required | Negative Proof Required |
+|---|---|---|
+| Admission | Mandatory workloads enroll in target mesh mode | Workloads cannot opt out without authorization |
+| Runtime | Sidecar/ztunnel/waypoint holds synced config and valid certs | Unprotected Pods cannot silently join production traffic |
+| Traffic capture | Valid calls reach backend through enforcement point | Alternate routes cannot skip enforcement |
+| mTLS | Peer identity cryptographically verified | Unauthenticated peers blocked from sensitive endpoints |
+| Authorization | Approved principal/action permitted | Disallowed principal, scope, or action denied |
+| `NetworkPolicy` | Approved peer/port reachable | Unapproved namespaces/ports blocked |
+| Logging | Proxy/CNI/app records correlate for the flow | Missing telemetry triggers alerts instead of passing silently |
 
-### 13.2. Lệnh Kubernetes read-only cho người có quyền
+### 13.2. Read-Only Kubernetes Commands for Authorized Operators
 
-Chỉ thực hiện trên **namespace lab hoặc workload thuộc quyền quản trị**:
+Run only in **authorized lab namespaces or owned workloads**:
 
 ~~~bash
-# Liệt kê Pod và trạng thái các containers thực sự đang chạy.
+# List Pods and actual running container states.
 kubectl get pods -n mesh-lab -o wide
 
-# Kiểm tra spec, annotations, service account, container names/status.
+# Inspect Pod spec, annotations, service account, and container readiness.
 kubectl get pod orders-api -n mesh-lab -o yaml
 
-# Namespace labels, bao gồm labels mesh mode/revision nếu có.
+# Check namespace labels including mesh mode/revision tags.
 kubectl get namespace mesh-lab --show-labels
 
-# NetworkPolicy và Service/EndpointSlice trong namespace.
+# Inspect NetworkPolicy, Service, and EndpointSlice objects in namespace.
 kubectl get networkpolicy -n mesh-lab -o yaml
 kubectl get svc -n mesh-lab
 kubectl get endpointslice -n mesh-lab
 
-# Events để tìm scheduling, sandbox, admission và readiness issues.
+# Inspect events for scheduling, sandbox, admission, or readiness failures.
 kubectl describe pod orders-api -n mesh-lab
 ~~~
 
-**Lưu ý:** việc xem Pod YAML hoặc logs có thể lộ environment variables/metadata nhạy cảm nếu hệ thống cấu hình kém; không đưa nguyên bản vào ticket công khai. Nếu ứng dụng chỉ cấp quyền đọc namespace, không tự tìm cách liệt kê tài nguyên toàn cluster.
+**Note:** Pod YAML and logs can expose sensitive environment variables or metadata in misconfigured clusters; redact before pasting into public tickets. Do not enumerate cluster-wide resources if granted only namespace-level access.
 
-### 13.3. Kiểm tra sidecar và proxy membership
+### 13.3. Checking Sidecar and Proxy Membership
 
-Đối với mesh dùng Istio/Envoy sidecar, có thể tham khảo các nhóm công cụ như:
+In Istio/Envoy sidecar deployments, operators commonly inspect status with commands like:
 
 ~~~bash
-# Chỉ dùng nếu istioctl được cài, version phù hợp và người học có quyền.
-# Xem trạng thái đồng bộ proxy với control plane.
+# Use only if istioctl is installed for your version and authorized by RBAC.
+# Check proxy-to-control-plane sync status.
 istioctl proxy-status
 
-# Xem proxy config ở phạm vi một Pod được quản lý.
-# Lệnh/cú pháp cụ thể cần kiểm tra bằng trợ giúp của bản đã cài.
+# Inspect proxy config for an authorized managed Pod.
+# Verify exact syntax with the installed istioctl help output.
 istioctl proxy-config listeners orders-api.mesh-lab
 istioctl proxy-config clusters orders-api.mesh-lab
 ~~~
 
-Các lệnh trên **mang tính minh họa về điều cần quan sát**, không phải một runbook bắt buộc cho mọi version/revision. Các meshes khác như Linkerd hay ambient mode sử dụng công cụ riêng và có thể **không có sidecar container cần inspect**. Một số lệnh proxy-config có thể trả dữ liệu lớn hoặc nhạy cảm; lọc fields cần thiết và bảo vệ kết quả.
+These commands illustrate **what to inspect**, not a universal syntax across every version. Linkerd, ambient deployments, and other meshes use different tools and may have **no sidecar container to inspect**. Some `proxy-config` dumps expose large or sensitive structures—filter required fields and handle output carefully.
 
-Trong một deployment proxy thông thường, các dấu hiệu cần tìm:
+Verify:
 
-- Sidecar/container hoặc node-level data-plane proxy có mặt theo mode đã duyệt.
-- **Listener inbound/outbound** cho cổng dự kiến.
-- **Route/cluster endpoint** đúng service và port.
-- **mTLS policy/cert identity** và trust bundle đã load đúng.
-- **Authorization filter/rules** nằm trên listener xử lý traffic cần bảo vệ.
-- Proxy readiness và sync status, không có config reject/expired cert.
-- Traffic counters/logs tăng khi gửi request lab tương ứng.
+- Expected sidecar container or node-level proxy is active for the target mode.
+- **Inbound and outbound listeners** bind the expected ports.
+- **Routes and cluster endpoints** match intended services and ports.
+- **mTLS policies, cert identities, and trust bundles** are loaded.
+- **Authorization filters/rules** sit on the listener protecting sensitive traffic.
+- Proxy readiness and sync status show zero rejected configs or expired certs.
+- Counters/logs increment on authorized lab test calls.
 
-**Proxy config đúng mà client vẫn đi đường khác chưa chứng minh bảo vệ.** Cần phối hợp test trực tiếp từ nguồn đến đích cùng CNI/app telemetry.
+**Valid proxy configuration alone never proves traffic did not take another route.** Combine config checks with end-to-end traffic tests and CNI/app telemetry.
 
-### 13.4. Tạo bảng evidence từng flow
+### 13.4. Recording Per-Flow Evidence
 
 ~~~text
 Flow ID: F-ORD-001
@@ -1042,7 +1042,7 @@ Observed: ...
 Deviation: ...
 ~~~
 
-Một negative flow:
+Negative flow record:
 
 ~~~text
 Flow ID: F-ORD-002
@@ -1057,11 +1057,11 @@ Expected blocker location: ...
 Evidence: ...
 ~~~
 
-**Không đặt kỳ vọng mọi denial đều trả HTTP 403**. NetworkPolicy có thể làm timeout/drop; TLS verification thường fail handshake; authorization ở proxy/app có thể trả HTTP response. **Quan trọng là request không được xử lý trái quyền**, không phải code trả về giống nhau.
+**Never expect every denial to return HTTP 403.** `NetworkPolicy` causes drops or timeouts; TLS mismatches fail handshakes; proxy/app authorization returns HTTP rejections. **What matters is blocking unauthorized execution**, not identical error codes.
 
-### 13.5. Phân biệt xác thực mTLS và ứng dụng
+### 13.5. Separating mTLS Verification from Application Checks
 
-Một kết quả kiểm thử nên tách:
+Break test results cleanly across layers:
 
 ~~~text
 Network layer:
@@ -1078,53 +1078,53 @@ Telemetry:
   Source proxy, destination proxy, CNI, app logs?  complete/missing
 ~~~
 
-Một HTTP 200 từ API **không tự chứng minh mesh mTLS được bật**, vì API cũng có thể trả 200 qua đường plaintext được phép. Một TLS handshake thành công **không tự chứng minh người dùng có quyền** trên tài nguyên.
+An HTTP 200 from an API **never proves mesh mTLS is active**, because the API might return 200 over an unblocked plaintext path. Likewise, a successful TLS handshake **never proves end-user authorization**.
 
-### 13.6. Phát hiện Pod chưa có sidecar trong fleet
+### 13.6. Detecting Uninjected Pods Across a Fleet
 
-Không nên chỉ dựa vào đếm containers. Tối thiểu một inventory cần:
+Counting containers is too crude. Build a posture inventory capturing:
 
-| Trường | Ý nghĩa |
-| --- | --- |
-| Cluster/namespace/Pod UID/owner | Ai chịu trách nhiệm workload |
-| Mesh mode expected | sidecar, ambient, out-of-scope đã duyệt |
-| Injection status/revision | Workload thực tế được inject đúng không |
-| Sidecar/ztunnel/waypoint readiness | Data plane có hoạt động không |
-| Capture scope | ports/interfaces/protocols bị loại trừ |
-| Effective mTLS/AuthZ | Chế độ và policy thực tại endpoint |
-| NetworkPolicy coverage | Có independent deny/allow enforcement không |
-| Exemption owner/reason/expiry | Quyết định bypass có chủ đích |
-| Last positive/negative test | Bằng chứng gần nhất |
-| Telemetry/exporter health | Có nhìn thấy traffic thật không |
+| Field | Purpose |
+|---|---|
+| Cluster / namespace / Pod UID / owner | Identifies responsible workload team |
+| Expected mesh mode | `sidecar`, `ambient`, or approved `out-of-scope` |
+| Injection status / revision | Confirms workload enrolled properly |
+| Sidecar / ztunnel / waypoint readiness | Confirms live data-plane health |
+| Capture scope | Lists excluded ports, interfaces, or protocols |
+| Effective mTLS / AuthZ | Records active endpoint enforcement posture |
+| `NetworkPolicy` coverage | Confirms independent network isolation |
+| Exemption owner / reason / expiry | Tracks approved exceptions |
+| Last positive / negative test | Records freshest verification proof |
+| Telemetry / exporter health | Confirms observability is actually intact |
 
-Nếu phát hiện unmeshed Pod ở **namespace ứng dụng nhạy cảm**, phải xác minh nó có **reachable từ peer không**, không lập tức gắn nhãn “compromised”. Có thể là workload system/test, một migration mode mới hoặc cấu hình lỗi; xác minh trước khi xử lý.
+Spotting an unmeshed Pod in a **sensitive namespace** calls for checking **endpoint reachability and service inclusion** before crying "compromised"—it might be a system job, a migration artifact, or injection drift.
 
-## 14. Lab có kiểm soát: chứng minh bảo vệ và phát hiện bypass
+## 14. Controlled Lab: Proving Enforcement and Detecting Bypasses
 
-### 14.1. Mục tiêu và điều kiện
+### 14.1. Goals and Prerequisites
 
-Lab này **không yêu cầu cố ý vô hiệu hóa mTLS hoặc tạo đường vòng vào production**. Mục tiêu là quan sát **proxy-in-path**, thử negative access từ Pod không được cấp quyền, so sánh logs và xác minh Pod readiness/mesh membership.
+This lab **never requires disabling production mTLS or poking holes in live clusters**. Its goal is observing **proxy-in-path**, running negative calls from an untrusted Pod, correlating logs, and confirming Pod/mesh enrollment.
 
-Điều kiện:
+Prerequisites:
 
-- Một Kubernetes **sandbox** có mesh được cài theo quy trình nhóm vận hành.
-- Namespace có thể tạo workloads theo quyền đã cấp.
-- CNI thực thi NetworkPolicy, nếu kiểm thử layer này.
-- Workload image và tools được security/platform team phê duyệt.
-- Người học có thể đọc Pod/proxy logs và proxy status theo RBAC.
-- Không có secrets/production data trong lab.
+- An isolated Kubernetes **sandbox** with a mesh installed per platform procedures.
+- Permissions to create lab workloads inside a dedicated namespace.
+- A CNI enforcing `NetworkPolicy` if testing the network segmentation layer.
+- Security/platform-approved container images and tools.
+- Read RBAC for Pod/proxy logs and proxy status.
+- Zero production secrets or customer data in the lab.
 
-**Nếu sandbox không có mesh**, vẫn có thể làm phần inventory/NetworkPolicy/mTLS threat model nhưng **không được ghi là đã kiểm chứng mesh enforcement thực tế**.
+**If your sandbox lacks a service mesh**, complete the inventory, `NetworkPolicy`, and mTLS threat-modeling sections without claiming runtime mesh verification.
 
-### 14.2. Topology lab
+### 14.2. Lab Topology
 
 ~~~mermaid
 flowchart LR
   subgraph CL["Kubernetes training cluster"]
     F["frontend Pod\nmesh-enrolled"]
     U["untrusted Pod\nuntrusted identity"]
-    SP["source proxy\nnếu sidecar mode"]
-    DP["destination proxy\nnếu sidecar mode"]
+    SP["source proxy\nif sidecar mode"]
+    DP["destination proxy\nif sidecar mode"]
     A["orders-api Pod\nTCP/8080"]
     F --> SP
     SP --> DP
@@ -1136,11 +1136,11 @@ flowchart LR
   C -. "config/certs" .-> DP
 ~~~
 
-Sơ đồ là một **sidecar mode lab**; với ambient thay SP/DP bằng các data-plane enforcement points thực. Đừng thêm untrusted Pod vào đường production hoặc cấp cho nó Kubernetes RBAC/IAM không cần.
+This depicts a **sidecar lab**; for ambient meshes, swap `SP`/`DP` for node-level tunnels and waypoints. Never attach the untrusted Pod to production routes or grant unnecessary Kubernetes RBAC/IAM.
 
-### 14.3. Minimal workload manifest để mô phỏng app
+### 14.3. Minimal Sandbox Workload Manifest
 
-Ví dụ tạo namespace và Pod test **chỉ cho sandbox**:
+Sandbox-only namespace and test backend Pod:
 
 ~~~yaml
 apiVersion: v1
@@ -1198,9 +1198,9 @@ spec:
       protocol: TCP
 ~~~
 
-**Đây không phải production manifest**, vì chưa có probes, resource limits, image digest, TLS/app auth, high availability hoặc real business code. Mesh injection **không được tự suy ra** từ label **owner**; platform team cần enroll namespace/Pod theo mesh mode đã được duyệt **trước khi tạo Pod**. Nếu cần init container/proxy đặc quyền, phải theo cách CNI/mesh được tổ chức hỗ trợ; không tắt Pod Security Admission để chạy lab.
+**This is not a production manifest**: it omits probes, resource limits, pinned image digests, app TLS/auth, HA, and real business logic. The `owner` label **does not trigger mesh injection**—platform admins must enroll `mesh-lab` or Pods per your mesh mode **before creating the Pods**, keeping Pod Security Admission intact.
 
-### 14.4. Hai clients với roles khác nhau
+### 14.4. Two Client Pods with Distinct Roles
 
 ~~~yaml
 apiVersion: v1
@@ -1248,130 +1248,130 @@ spec:
           type: RuntimeDefault
 ~~~
 
-**Tách frontend và untrusted bằng label chỉ minh họa NetworkPolicy selectors**, không thay service identity certificate. Để test **mTLS source principal**, cần cấu hình service accounts và identity issuance do mesh/platform quản lý; không thể giả lập bằng cách chỉ đổi labels.
+**Labeling `frontend` vs. `untrusted` demonstrates `NetworkPolicy` selectors only**, not cryptographic workload identities. Testing **mTLS source principals** requires dedicated `ServiceAccount` bindings managed by your mesh/platform rather than label swaps.
 
-### 14.5. Baseline network deny/allow
+### 14.5. Baseline Network Deny/Allow
 
-Khi CNI hỗ trợ NetworkPolicy, có thể áp **baseline deny ingress** và allow frontend TCP/8080 trong namespace mesh-lab theo mục 12:
+With a policy-enforcing CNI, apply **baseline default-deny ingress** plus narrow allow for `frontend` TCP/8080 inside `mesh-lab` as in Section 12:
 
-- **Allow:** frontend → Orders TCP/8080.
-- **Deny:** untrusted-client → Orders TCP/8080.
-- **Allow dependencies:** DNS và mesh/control-plane communication chỉ theo nhu cầu thật, không nới tất cả egress.
+- **Allow:** `frontend` → Orders TCP/8080.
+- **Deny:** `untrusted-client` → Orders TCP/8080.
+- **Dependencies:** allow strictly required DNS and mesh control-plane communications rather than opening all egress.
 
-Nếu mục tiêu kiểm chứng **mTLS/AuthZ** độc lập với NetworkPolicy, một luồng bị NetworkPolicy chặn từ trước sẽ **không tới destination proxy**, do đó không chứng minh mesh đã deny. Muốn test mesh AuthZ cần một **test path được network layer cho đến proxy** nhưng có principal/action bị mesh từ chối; tiến hành trong sandbox có policy rõ và không mở service production.
+Note: to test **mesh mTLS/AuthZ independently of `NetworkPolicy`**, a flow blocked early by `NetworkPolicy` **never reaches the destination proxy**, so it tests CNI filtering rather than mesh AuthZ. Use a dedicated sandbox path permitted at L3/L4 up to the proxy yet denied by mesh principal/action policy without opening production services.
 
-### 14.6. Positive test: request qua Service
+### 14.6. Positive Test: Request via Service
 
-Khi Pod Ready và policies/enrollment đã đúng:
+Once Pods are Ready and policies/enrollment are active:
 
 ~~~bash
-# Đọc Pod, containers và service endpoints.
+# Inspect Pods, containers, and service endpoints.
 kubectl get pod -n mesh-lab -o wide
 kubectl get pod orders-api -n mesh-lab -o yaml
 kubectl get service -n mesh-lab
 kubectl get endpointslice -n mesh-lab
 
-# Gọi bằng Service DNS từ Pod frontend trong sandbox.
+# Call via Service DNS from the sandbox frontend Pod.
 kubectl exec -n mesh-lab frontend -- \
   wget -T 5 -qO- http://orders-api:80/
 ~~~
 
-Kết quả kỳ vọng:
+Expected outcomes:
 
-1. Request thành công khi gateway/mesh app policies cho phép.
-2. Tương ứng có **request/connection evidence tại sidecar nguồn và đích** nếu đó là paths được capture.
-3. Destination sidecar có **verified peer identity** nếu mTLS đang yêu cầu/thực thi.
-4. Orders app có request log; **NetworkPolicy** cho phép source đúng.
-5. Nếu không có proxy logs, điều tra exporter/config/mesh mode trước khi suy bypass.
+1. Request succeeds when gateway, mesh, and app policies allow it.
+2. **Request/connection telemetry appears at source and destination sidecars** when intercepted.
+3. Destination sidecar records **verified peer identity** when mTLS is enforced.
+4. `orders-api` logs the request; `NetworkPolicy` allows the verified caller.
+5. If proxy logs are absent, investigate exporter/config/mesh mode before assuming bypass.
 
-**Một HTTP 200 từ máy chủ Python chỉ xác nhận HTTP app hoạt động**, không chứng minh mTLS hoặc policy identity—phải xem proxy certificates/transport evidence.
+**An HTTP 200 from Python's server proves only HTTP reachability**, not mTLS or identity enforcement—check proxy certificates and transport logs.
 
-### 14.7. Negative test: nguồn không được cấp quyền
+### 14.7. Negative Test: Unauthorized Caller
 
 ~~~bash
-# Lệnh lab chỉ kiểm tra endpoint do nhóm sở hữu.
+# Lab command targeting only an endpoint owned by your test setup.
 kubectl exec -n mesh-lab untrusted-client -- \
   wget -T 3 -qO- http://orders-api:80/
 ~~~
 
-Kết quả kỳ vọng khi NetworkPolicy deny: untrusted-client **không tới được app**. Có thể là timeout hoặc lỗi kết nối tùy dataplane. Nếu NetworkPolicy không áp nhưng mesh authorization deny: response/error phụ thuộc proxy và protocol. **Không tự cấp quyền untrusted để “có kết quả đẹp”.**
+Expected behavior when `NetworkPolicy` denies: `untrusted-client` **cannot reach the app** (timing out or failing to connect per dataplane). Where `NetworkPolicy` permits L3/L4 reachability while mesh AuthZ denies, the proxy drops or rejects per protocol. **Never grant `untrusted-client` extra privileges just to make tests look tidy.**
 
-Kiểm tra song song:
+Cross-check simultaneously:
 
-- NetworkPolicy selects đúng Orders/frontend/untrusted Pods?
-- Pod source egress có đang bị policy khác chặn không?
-- Request có được **destination sidecar** ghi nhận hay bị drop trước đó?
-- App có nhận request không?
-- Nếu app nhận request trái policy, có **NetworkPolicy/mesh capture gap hay authz issue**?
+- Does `NetworkPolicy` match the intended Orders/`frontend`/`untrusted` Pod labels?
+- Is another egress `NetworkPolicy` blocking the caller?
+- Did the **destination sidecar** log the call, or was it dropped earlier?
+- Did the app container see any request?
+- If an unapproved caller reached the app, is the fault a **`NetworkPolicy`/capture gap or an authorization rule bug**?
 
-### 14.8. So direct Pod IP và Service path trong sandbox
+### 14.8. Comparing Direct Pod IP vs. Service Path in Sandbox
 
-Có thể kiểm chứng thêm **một endpoint do nhóm quản lý** bằng Pod IP lấy từ Kubernetes API. Đây **không phải hướng dẫn bỏ qua bảo vệ production**; mục đích là bảo đảm **direct Pod IP path không bỏ policy**.
+Test a **sandbox-owned endpoint** directly via its Pod IP read from Kubernetes. This is **not an instruction for probing production**; it proves the **direct Pod IP path enforces the same policy**.
 
 ~~~bash
-# Xem Pod IP của orders-api trong lab.
+# Read Pod IP of orders-api inside the lab.
 kubectl get pod orders-api -n mesh-lab \
   -o jsonpath='{.status.podIP}'
 
-# So kết quả tại Service và Pod IP bằng client lab.
-# Thay TEST_POD_IP bằng IP đã đọc, không dùng IP của workload khác.
+# Compare Service vs. direct Pod IP behavior from the lab client.
+# Substitute TEST_POD_IP with the inspected lab IP; never probe other workloads.
 kubectl exec -n mesh-lab untrusted-client -- \
   wget -T 3 -qO- http://TEST_POD_IP:8080/
 ~~~
 
-**Kỳ vọng:** không được có trường hợp untrusted request bị deny qua Service nhưng **được xử lý trái phép khi gọi Pod IP trực tiếp** nếu thiết kế yêu cầu cùng một authorization policy. Nếu khác nhau, xác định nơi chặn: Service/gateway, CNI, sidecar, app. Không vội kết luận lỗi của sidecar; Service-based path có thể qua một Gateway mà direct path không qua.
+**Expected:** an untrusted caller denied at the Service must **never succeed via direct Pod IP** when uniform security controls are required. If results diverge, pinpoint where denial occurred: Service/gateway, CNI, sidecar, or app—never blame the sidecar blindly without checking whether the Service path traversed a Gateway skipped by direct IP calls.
 
-### 14.9. Test missing-sidecar scenario bằng đánh giá cấu hình
+### 14.9. Evaluating Missing-Sidecar Risk via Config Review
 
-Để đánh giá rủi ro **Pod không injection** mà không phá sandbox:
+Assess **uninjected Pod risk** without damaging your sandbox:
 
-1. Lấy inventory các **Pod spec/Pod template** và so với mesh mode expected.
-2. Xác định Pod chưa enroll có đang **serve Service endpoints** không.
-3. Kiểm tra NetworkPolicy/host/cloud firewall có cho untrusted source reach app port không.
-4. Xem app có **TLS/authentication** độc lập không.
-5. Nếu cần negative test trực tiếp, chỉ dùng **sandbox workload test riêng**, có approval và đường khôi phục rõ.
-6. Đối chiếu hiệu quả admission: Pod ngoài mesh có bị chặn bởi guardrail khi thuộc nhóm bắt buộc mTLS không?
+1. Compare **Pod specs and Pod templates** against expected mesh modes.
+2. Check whether any unenrolled Pods sit behind live **Service endpoints**.
+3. Check whether `NetworkPolicy`, host firewalls, or cloud security groups allow untrusted callers to reach app ports.
+4. Check whether the app implements independent **TLS and authentication**.
+5. If live negative testing is required, run it strictly on an **isolated sandbox workload** with documented rollback.
+6. Audit admission enforcement: would validating admission block unmeshed Pods in strict mTLS namespaces?
 
-Không cần xóa sidecar, thay iptables hoặc cấu hình một lỗ hổng mới vào production để học bài.
+Never strip sidecars, hack iptables, or weaken production rules merely to run a training exercise.
 
-### 14.10. Ma trận kiểm thử bảo mật và availability
+### 14.10. Security and Availability Verification Matrix
 
-| ID | Kiểm thử trong sandbox hoặc mô phỏng | Kỳ vọng | Bằng chứng |
-| --- | --- | --- | --- |
-| M01 | Pod app có sidecar theo mode yêu cầu | Injection/enrollment đúng | Pod spec + proxy status |
-| M02 | Namespace bật injection nhưng Pod đã có từ trước | Nhận biết Pod cũ chưa reinject | Pod UID/creation time và containers |
-| M03 | Approved frontend→Orders Service | Allow theo NetworkPolicy/mTLS/AuthZ | CNI + proxy + app logs |
-| M04 | Untrusted→Orders Service | Deny theo policy đã định | Negative test, không có app operation |
-| M05 | Untrusted→Orders Pod IP trực tiếp | Vẫn deny, không bypass gateway/mesh | Endpoint tests, CNI/proxy/app evidence |
-| M06 | Frontend→Orders với wrong method/scope | L7/app deny | AuthZ decision và app audit |
-| M07 | Client không có mTLS identity khi destination STRICT | Từ chối nếu tới enforced listener | TLS verification log |
-| M08 | Request qua destination PERMISSIVE | Xác định plaintext path và chính sách khác | Peer identity/transport labels |
-| M09 | Pod proxy not Ready | Không xử lý traffic trái policy; app readiness an toàn | Pod events/EndpointSlice |
-| M10 | Proxy restarted (mô phỏng) | Fail behavior được ghi rõ | Flow/connection and readiness records |
-| M11 | Probe/liveness port có exemption | Không truy cập admin actions | Port inventory, auth response |
-| M12 | Containers cùng Pod gọi localhost | Ghi nhận đường local theo thiết kế | App logs, local test |
-| M13 | hostNetwork Pod (mô phỏng) | Không giả định same policy coverage | Spec, host firewall/CNI capabilities |
-| M14 | Secondary interface traffic (mô phỏng) | Có kiểm soát riêng hoặc documented exception | CNI attachment route/policy |
-| M15 | UDP/QUIC traffic trong cluster | Chứng minh transport có/không mesh coverage | CNI/protocol logs |
-| M16 | Outbound không qua approved egress gateway | Bị chặn bởi network/cloud controls | Egress policy + flow logs |
-| M17 | DNS trả IP của private endpoint | Identity và route vẫn được xác minh | DNS, TLS, VPC flow |
-| M18 | Sidecar/ambient mixed-mode cross traffic | Bảo đảm policy parity | Enrollment + mTLS/AuthZ tests |
-| M19 | TLS certificate rotation | Full handshake mới xác minh đúng peer | TLS/cert lifecycle metrics |
-| M20 | Wrong mesh principal tới allowed TCP/port | L7/mesh hoặc app deny | Identity in proxy/app logs |
-| M21 | Gateway route bị tránh bằng direct Pod IP | Không bỏ WAF/AuthZ bắt buộc | Network deny hoặc backend auth |
-| M22 | IP address reused sau Pod restart | Attribution dùng Pod UID + event-time | IPAM/Pod/audit timeline |
-| M23 | Collector/exporter down | Có visibility alert, không báo không traffic | Exporter health |
-| M24 | Egress qua VPC peering/VPN | Chỉ approved services, có flow/app audit | CNI + cloud logs |
-| M25 | CNI không hỗ trợ NetworkPolicy (mô phỏng) | Không được tuyên bố deny enforcement | CNI capabilities/tests |
-| M26 | Direct HTTP request có app auth hợp lệ nhưng thiếu mesh peer | Policy đã duyệt mới cho phép; nếu không phải deny | App logs + mesh identity |
-| M27 | mTLS handshake OK nhưng user sai quyền | Application deny | API resource-level audit |
-| M28 | App HTTP 200 nhưng proxy telemetry thiếu | Điều tra coverage, không tự coi bảo vệ đạt | Correlation and exporter health |
-| M29 | Port exclusion được phê duyệt | Không expose sensitive data/management | Exception register + negative tests |
-| M30 | Rollout từ PERMISSIVE sang STRICT | Approved traffic không outage, untrusted deny | Canary SLO + AuthZ/TLS metrics |
+| ID | Sandbox or Simulated Test | Expected Outcome | Evidence |
+|---|---|---|---|
+| M01 | App Pod enrolled per required mode | Injection/enrollment matches policy | Pod spec + proxy status |
+| M02 | Injection enabled after Pod creation | Pre-existing uninjected Pod flagged | Pod UID/creation time & containers |
+| M03 | Approved `frontend` → Orders Service | Allowed across `NetworkPolicy`/mTLS/AuthZ | CNI + proxy + app logs |
+| M04 | `untrusted` → Orders Service | Denied per policy | Negative test, zero app execution |
+| M05 | `untrusted` → Orders Pod IP directly | Denied; zero gateway/mesh bypass | Endpoint tests, CNI/proxy/app logs |
+| M06 | `frontend` → Orders bad method/scope | L7 or app authorization deny | AuthZ decision & app audit |
+| M07 | Caller lacks mTLS identity vs. `STRICT` | Rejected at enforced listener | TLS verification log |
+| M08 | Traffic hitting `PERMISSIVE` destination | Plaintext path flagged for remediation | Peer identity / transport labels |
+| M09 | Pod proxy not Ready | Blocks unsafe traffic; readiness safe | Pod events / `EndpointSlice` |
+| M10 | Proxy restarted (simulated) | Fail-closed/failover behavior verified | Flow, connection, & readiness logs |
+| M11 | Exempt probe/liveness port | Exposes zero admin actions | Port inventory, auth response |
+| M12 | Same-Pod container calls localhost | Local path documented & controlled | App logs, local test |
+| M13 | `hostNetwork` Pod (simulated) | Never assumed equivalent to CNI Pod | Pod spec, host firewall/CNI rules |
+| M14 | Secondary interface flow (simulated) | Dedicated ACL/TLS or documented exception | CNI attachment route/policy |
+| M15 | UDP/QUIC traffic in cluster | Mesh coverage/gap explicitly proved | CNI / protocol logs |
+| M16 | Outbound skipping egress gateway | Blocked by network/cloud controls | Egress policy + flow logs |
+| M17 | DNS resolves private endpoint IP | Identity and routing still verified | DNS, TLS, VPC flow logs |
+| M18 | Mixed sidecar/ambient cross-traffic | Policy parity confirmed | Enrollment + mTLS/AuthZ tests |
+| M19 | TLS certificate rotation | Fresh full handshakes verify peers | TLS / cert lifecycle metrics |
+| M20 | Wrong mesh principal on allowed TCP port | Rejected by L7 mesh or app authz | Identity in proxy/app logs |
+| M21 | Direct Pod IP skips Gateway | Mandatory WAF/AuthZ never skipped | Network deny or backend auth |
+| M22 | Pod IP recycled after restart | Attributed via Pod UID + event time | IPAM/Pod/audit timeline |
+| M23 | Collector/exporter down | Visibility alert fires instead of silent gap | Exporter health metrics |
+| M24 | Egress over VPC peering/VPN | Strictly approved destinations + audit | CNI + cloud logs |
+| M25 | CNI lacks `NetworkPolicy` enforcement (sim) | Never claim network-layer deny coverage | CNI capability tests |
+| M26 | Direct HTTP carries valid app auth, lacks mTLS | Allowed only if explicitly permitted; else denied | App logs + mesh identity |
+| M27 | Valid mTLS handshake, unauthorized user | Denied by application authorization | API resource-level audit |
+| M28 | App returns 200, proxy telemetry blank | Coverage gap investigated, never assumed safe | Correlation & exporter health |
+| M29 | Approved port exclusion | Leaks zero sensitive data/management | Exception register + negative tests |
+| M30 | Rollout `PERMISSIVE` → `STRICT` | Approved traffic stays healthy; untrusted fails | Canary SLO + AuthZ/TLS metrics |
 
-**M09–M10, M13–M15, M18–M19, M23–M25 và M29–M30** chỉ mô phỏng hoặc thực hiện trên sandbox chuyên dụng nếu có đủ quyền. Không được ngắt proxy, đổi mesh trust configuration, tạo route bypass hay làm gián đoạn CNI của cluster phục vụ người dùng.
+Execute **M09–M10, M13–M15, M18–M19, M23–M25, and M29–M30** solely via simulation or dedicated sandboxes under full authorization. Never kill proxies, tamper with trust roots, inject bypass routes, or break CNIs on live user-serving clusters.
 
-### 14.11. Bảng log tổng hợp giả lập
+### 14.11. Synthetic Consolidated Log Exercise
 
 ~~~json
 [
@@ -1422,104 +1422,104 @@ Không cần xóa sidecar, thay iptables hoặc cấu hình một lỗ hổng m�
 ]
 ~~~
 
-**Phân tích đúng:**
+**Accurate interpretation:**
 
-- **LB01** cho biết Pod được tạo với mesh mode sidecar và proxy Ready theo nguồn ghi; vẫn cần data-plane verification.
-- **LB02** cho biết một request có mTLS peer identity ở destination proxy và được allow; còn authorization của business resource cần application audit.
-- **LB03** cho thấy một negative flow bị CNI deny; chưa chắc proxy có nhận request này.
-- **LB04** là app nhận request không có proxy request ID; **LB05** báo collector lỗi. Chưa đủ kết luận bypass; phải đối chiếu time window, exporter coverage, other log sources, flow path và application identity.
+- **LB01** confirms Pod creation in sidecar mode with proxy Ready per audit; runtime traffic capture still requires verification.
+- **LB02** shows a request carrying a verified mTLS peer identity permitted at destination proxy; resource-level authorization still requires app audit review.
+- **LB03** shows CNI denying an untrusted call prior to reaching the proxy.
+- **LB04** shows the app logging a 200 with `proxy_request_id: null`, while **LB05** reports `destination-proxy-logs` collector unhealthy. Bypass is **not yet proven**: correlate event timestamps, exporter loss, CNI flow paths, and caller identity.
 
-Đừng tự lấp giá trị **proxy_request_id=null** thành một identity hoặc gắn nhãn malicious khi nguồn telemetry bị thiếu.
+Never fabricate an identity for `proxy_request_id=null` or assume malicious activity solely because telemetry dropped out.
 
-### 14.12. Yêu cầu bài thu hoạch
+### 14.12. Lab Deliverable Requirements
 
-Người học nộp:
+Learners submit:
 
-1. Sơ đồ mọi **TLS endpoints, sidecar/ambient enforcement points** cho Frontend→Orders.
-2. Bảng kiểm **Pod runtime state**, mesh mode/revision và capture exceptions.
-3. **Ít nhất 10 positive/negative tests** từ M01–M30, có source/dest, expected decision và evidence.
-4. Phân tích LB01–LB05, nêu **bằng chứng còn thiếu** để khẳng định bypass.
-5. NetworkPolicy **default-deny + allow frontend** và lý do không tự giải quyết L7 authorization.
-6. Một policy hành vi về **chặn opt-out injection** qua admission/RBAC.
-7. Xác minh **direct Pod IP vs Service/Gateway** trong phạm vi lab.
-8. Runbook **khi sidecar thiếu hoặc proxy not Ready**, phân biệt security incident với availability issue.
-9. Kế hoạch **migrate PERMISSIVE → STRICT** có canary/rollback và review external dependencies.
-10. Giải thích trường hợp **ambient không sidecar** nhưng vẫn có L4 mTLS và L7 waypoint theo kiến trúc.
+1. A diagram mapping every **TLS endpoint and sidecar/ambient enforcement point** for Frontend → Orders.
+2. An audit table listing **Pod runtime states**, mesh modes/revisions, and capture exemptions.
+3. **At least 10 positive/negative test records** selected from M01–M30 with source/dest, expected decision, and multi-layer evidence.
+4. An analysis of **LB01–LB05**, explicitly listing **missing evidence** needed before confirming a bypass.
+5. A **default-deny + allow-frontend `NetworkPolicy`** alongside why it cannot enforce L7 authorization alone.
+6. An admission/RBAC control design **blocking unauthorized injection opt-outs**.
+7. Sandbox verification comparing **direct Pod IP vs. Service/Gateway**.
+8. An incident runbook for **missing sidecars or unready proxies**, distinguishing security incidents from availability failures.
+9. A **`PERMISSIVE` → `STRICT` migration plan** with canary gates, rollbacks, and external dependency checks.
+10. An architectural explanation of **sidecarless ambient mode** maintaining L4 mTLS and L7 waypoint enforcement.
 
-**Tiêu chí đạt:** không dùng HTTP 200 hoặc proxy count như bằng chứng đủ; nêu rõ nơi thực thi và chính sách bị bỏ qua, có negative tests, có logs từ ít nhất hai lớp và giữ dữ liệu/cluster lab an toàn.
+**Pass criteria:** never treat HTTP 200 or proxy container counts as standalone proof; identify exact enforcement gaps, execute negative tests, supply evidence from at least two independent layers, and preserve lab isolation.
 
-## 15. Threat modeling: rủi ro khi giả định sidecar luôn có mặt
+## 15. Threat Modeling: Risks of Assuming Sidecars Are Always Present
 
-### 15.1. Tài sản và ranh giới tin cậy
+### 15.1. Assets and Trust Boundaries
 
-Trước khi đánh giá bypass, phải biết **thứ gì đang được proxy bảo vệ**:
+Before scoring bypass risks, catalog **what proxies are protecting**:
 
-- **Bí mật dữ liệu:** PII, tokens, payment/medical records, database traffic.
-- **Workload identity:** service accounts, SPIFFE IDs, mTLS certificates và trust bundles.
-- **Authorization policies:** source principals, namespaces, HTTP paths, RBAC scopes.
-- **Ingress/egress boundaries:** WAF/API gateway, egress gateway, firewall, VPC/Transit routes.
-- **Control-plane permissions:** quyền tạo Pod, patch labels, sửa mesh policy, traffic capture options và CNI config.
-- **Observability:** proxy access logs, CNI flows, application audit, collector coverage.
-- **Availability:** sidecar readiness, control plane, IPAM/CNI, certificate lifecycle, graceful drain.
+- **Sensitive data:** PII, tokens, payment/medical records, database payloads.
+- **Workload identity:** service accounts, SPIFFE IDs, mTLS certificates, and trust bundles.
+- **Authorization policies:** allowed principals, namespaces, HTTP paths, and RBAC scopes.
+- **Ingress/egress boundaries:** WAFs, API gateways, egress gateways, firewalls, and VPC/Transit routes.
+- **Control-plane rights:** permissions to spawn Pods, edit labels, alter mesh policies, change capture rules, and touch CNI configs.
+- **Observability:** proxy access logs, CNI flows, application audit trails, and collector availability.
+- **Availability:** sidecar readiness, control plane uptime, IPAM/CNI health, certificate lifecycles, and graceful drains.
 
-**Threat model phải gắn với data flow cụ thể**, không chỉ đếm tổng sidecar pods. Một service đọc dữ liệu nhạy cảm bị direct-to-app bypass có impact cao hơn một synthetic health endpoint được miễn mesh capture có chủ đích.
+**Bind threat models to concrete data flows**, not raw sidecar counts. An uncaptured path into a sensitive customer-data service carries vastly higher impact than an intentionally exempted health-check endpoint.
 
-### 15.2. Ma trận nguy cơ
+### 15.2. Risk Matrix
 
-| ID | Rủi ro | Điều kiện cần | Hậu quả tiềm năng | Phòng vệ/kiểm chứng |
-| --- | --- | --- | --- | --- |
-| SM-01 | Replica thiếu proxy do injection drift | Pod cũ/webhook không match | Một phần backend không chịu mesh policy | Inventory per Pod UID, enforced admission |
-| SM-02 | Sidecar có nhưng listener/capture thiếu | Redirect rules/port scope sai | Direct app listener không chịu AuthZ/mTLS | Proxy config + CNI/app traffic test |
-| SM-03 | mTLS ở PERMISSIVE quá lâu | Plaintext callers vẫn accepted | Transport identity thiếu, nguy cơ downgrade | Migrate STRICT theo canary và negative tests |
-| SM-04 | STRICT được hiểu là kiểm soát toàn Pod | App port ngoài capture | Policy không nằm trên alternate path | Independent NetworkPolicy/app TLS |
-| SM-05 | Opt-out annotation trái quyền | RBAC/admission cho sửa Pod template | Workload mới chạy ngoài mesh | Admission deny, namespace ownership/audit |
-| SM-06 | Mixed proxy revisions | Rollout dở dang, policy semantics lệch | Intermittent deny/bypass, gaps | Revision inventory, compatibility tests |
-| SM-07 | Startup race | App Ready trước proxy/capture | Mất availability hoặc traffic ngoài policy | Readiness gates, network deny |
-| SM-08 | Proxy restart/failover path không rõ | Traffic capture/fallback khác dự kiến | Fail-open hoặc unexpected outage | Controlled failure-mode tests |
-| SM-09 | Localhost admin API | Same-Pod containers share netns | Helper/compromised container truy cập admin | App auth, Pod isolation, loopback review |
-| SM-10 | HostNetwork Pod | Host ns không chịu same capture | Tiếp cận node/other services | Pod Security, node firewall, identity controls |
-| SM-11 | Secondary CNI interface | net1 route không qua sidecar | Missing mTLS/AuthZ/telemetry | Interface-specific policy/tests |
-| SM-12 | UDP/QUIC traffic ngoài proxy scope | Mesh chỉ bảo vệ TCP path | Unobserved/unprotected transport | Protocol inventory, CNI/cloud policy |
-| SM-13 | Source-only enforcement | Caller bỏ outbound capture | Egress/route restrictions bị tránh | Destination authz, egress NetworkPolicy |
-| SM-14 | Destination-only enforcement absent | Unmeshed backend app listener | Wrong caller tới app | Enforce mesh enrollment/app authorization |
-| SM-15 | Gateway/WAF bypass bằng direct Pod path | Direct routing, backend auth yếu | HTTP request không chịu gateway policy | Block origin paths, application auth |
-| SM-16 | Egress bypass qua NAT/VPC peering | Alternate route không qua gateway | Data exfil/egress policy evasion | CNI/VPC firewall, route and NAT logs |
-| SM-17 | L7 policy trên opaque TCP TLS | Proxy không đọc HTTP method/path | HTTP authorization không áp | Protocol/TLS termination design tests |
-| SM-18 | Trusted header spoofing | Backend tin X-Authenticated-* từ client | Giả user/workload identity | Strip/overwrite, authenticate proxy peer |
-| SM-19 | Sidecar admin/debug port exposed | Bind/ACL quá rộng | Info leak hoặc cấu hình/diagnostics misuse | Listen locally, RBAC/host firewall |
-| SM-20 | mTLS credential issuance sai | Trust domain/SA RBAC bị lạm dụng | Peer identity không đáng tin | CA lifecycle, workload identity controls |
-| SM-21 | Certificate rotation lỗi | Cert expired/CA lệch | Outage hoặc temptation disable mTLS | Monitor expiry, staged trust-rollout |
-| SM-22 | NetworkPolicy không enforce | CNI thiếu support/agent down | Bypass path không bị chặn lớp dự phòng | Test actual deny, agent health |
-| SM-23 | Selector label spoofing | Developer tạo Pods với labels privileged | Reachability mở ngoài policy | Label admission/RBAC, service mTLS |
-| SM-24 | Sidecar logs biến mất | Exporter failed/sampling | Không thấy flow trái policy | Coverage heartbeats, app/CNI correlation |
-| SM-25 | Sidecarless mode bị coi là unmeshed | Audit thiếu ambient knowledge | False positive, điều tra sai | Inventory mesh modes/enforcement |
-| SM-26 | Ambient waypoint thiếu | L4 secure nhưng L7 AuthZ không áp | L7 policy bypass theo topology | Waypoint enrollment, method/path tests |
-| SM-27 | Pod IP reused | SIEM nối IP với Pod hiện tại | Sai attribution incident | Pod UID/IPAM event-time joins |
-| SM-28 | Unknown external workload | Interop migration thiếu identity | Unauthorized service access/outage | Strict vs permissive migration plan |
-| SM-29 | Cross-cluster identity trust nhầm | Trust domains/gateways federation yếu | Cross-tenant privilege expansion | Explicit trust mappings and auth |
-| SM-30 | Retry/timeouts không qua sidecar | Direct path bypass resiliency | Duplicate side effects/poor SLO | Idempotency, app timeouts, route governance |
+| ID | Risk | Precondition | Potential Impact | Defense / Verification |
+|---|---|---|---|---|
+| SM-01 | Missing proxy on subset of replicas due to injection drift | Legacy Pods or selector mismatch | Partial backend unguarded by mesh policy | Per-Pod-UID inventory, strict admission |
+| SM-02 | Sidecar present, listener/capture missing | Bad redirect rules or port scopes | Direct app listener skips mTLS/AuthZ | Proxy config + CNI/app traffic tests |
+| SM-03 | `PERMISSIVE` mTLS left enabled indefinitely | Plaintext callers still tolerated | Unverified transport identity; downgrade risk | Canary migration to `STRICT` + negative tests |
+| SM-04 | `STRICT` assumed to guard the whole Pod | App binds an uncaptured port | Policy absent on alternate port | Independent `NetworkPolicy` / app TLS |
+| SM-05 | Unauthorized opt-out annotation | Loose RBAC/admission on Pod templates | New workloads run outside mesh | Validating admission deny, namespace audits |
+| SM-06 | Mixed proxy revisions | Stalled rollout; diverging policy behavior | Intermittent denies or policy gaps | Revision inventory, cross-version tests |
+| SM-07 | Pod startup race | App marks Ready prior to proxy/capture | Availability failures or uncaptured startup traffic | Readiness gates, network deny |
+| SM-08 | Ambiguous proxy crash/restart behavior | Capture fallback behaves unexpectedly | Fail-open path or sudden outage | Controlled failure-mode tests |
+| SM-09 | Unprotected localhost admin API | Shared netns across Pod containers | Helper or compromised side container hits admin | App auth, Pod isolation, loopback audit |
+| SM-10 | `hostNetwork` Pod | Shares node netns outside Pod capture | Exposure to/from node and adjacent workloads | Pod Security, node firewalls, identity auth |
+| SM-11 | Secondary CNI interface | `net1` bypasses default sidecar capture | Zero mesh mTLS, AuthZ, or telemetry | Per-interface firewall/TLS & flow tests |
+| SM-12 | UDP/QUIC outside proxy scope | Mesh covers TCP paths only | Unmonitored or unencrypted transport | Protocol inventory, CNI/cloud policy |
+| SM-13 | Source-only enforcement | Caller skips outbound capture | Egress or routing rules bypassed | Destination authz, egress `NetworkPolicy` |
+| SM-14 | Absent destination enforcement | Unmeshed backend app listener | Untrusted callers reach app directly | Enforce mesh enrollment & app authz |
+| SM-15 | Gateway/WAF bypass via direct Pod IP | Reachable Pod subnet + weak backend auth | HTTP calls evade WAF and gateway rules | Block direct origin paths, app auth |
+| SM-16 | Egress bypass via NAT/VPC peering | Route skips egress gateway | Data exfiltration or policy evasion | CNI/VPC firewalls, route & NAT flow audits |
+| SM-17 | L7 rules applied over opaque TCP/TLS | Proxy cannot read HTTP method/path | Path/method authorization silently ineffective | Protocol/TLS termination tests |
+| SM-18 | Spoofed identity headers | Backend trusts client `X-Authenticated-*` | Forged user/workload impersonation | Strip/overwrite headers, verify proxy peer |
+| SM-19 | Exposed sidecar admin/debug port | Overly broad listen address / ACL | Config/secret leaks or diagnostic abuse | Bind localhost only, RBAC/host firewall |
+| SM-20 | Misissued mTLS credentials | Abused trust-domain or SA RBAC | Untrusted peer identity trusted by peers | CA lifecycle, strict workload attestation |
+| SM-21 | Broken certificate rotation | Expired certs or stale trust bundles | Outages or panic-driven mTLS disabling | Expiry alerts, staged trust rollouts |
+| SM-22 | Unenforced `NetworkPolicy` | CNI lacks support or policy agent died | Backup layer fails silently on bypass | Live deny probes, CNI agent monitoring |
+| SM-23 | Selector label spoofing | Users spin up Pods with trusted labels | Broadens network reachability | Admission label locks, cryptographic mTLS |
+| SM-24 | Vanishing sidecar logs | Failed exporter or over-sampling | Blindness to policy-violating traffic | Coverage heartbeats, app/CNI correlation |
+| SM-25 | Sidecarless ambient flagged wrongly | Audit tool expects sidecar containers | False alarms wasting IR time | Mode-aware inventory and policy checks |
+| SM-26 | Missing ambient L7 waypoint | L4 secure, L7 rules unenforced | L7 authorization bypassed by topology | Waypoint enrollment & method/path tests |
+| SM-27 | Recycled Pod IP misattribution | SIEM joins old flows to current Pods | Wrong remediation or missed attacker | Join via Pod UID + IPAM timestamps |
+| SM-28 | Unknown legacy/external callers | Incomplete migration inventory | Unauthorized access or outages on `STRICT` | Staged strict/permissive onboarding |
+| SM-29 | Overly broad cross-cluster federation | Weak trust-domain/gateway mapping | Cross-tenant privilege escalation | Explicit trust scopes & auth checks |
+| SM-30 | Retries/timeouts bypassed | Direct path skips proxy resilience | Duplicate side effects or degraded SLO | Idempotency, app timeouts, route hygiene |
 
-**Một control-plane hoặc configuration weakness không tự có nghĩa dữ liệu đã bị đọc trái quyền.** Khi phát hiện SM-01/SM-02, cần chứng minh **reachable path + policy gap + application behavior** trước khi phân loại mức ảnh hưởng, đồng thời có thể áp containment chủ động với high-value assets.
+**A control-plane or config flaw alone does not prove unauthorized data access.** Confirm **reachability + policy gap + app behavior** before rating breach severity, while taking proactive containment on high-value assets.
 
-### 15.3. STRIDE theo từng boundary
+### 15.3. STRIDE per Boundary
 
-| STRIDE | Ví dụ | Evidence | Bảo vệ |
-| --- | --- | --- | --- |
-| **Spoofing** | Gắn labels/service headers giả, gọi app không có mTLS identity | Source Pod UID, peer cert, app principal | mTLS, admissions, per-request auth |
-| **Tampering** | Đổi injection annotations, exclusions, Service routes | Kubernetes audit, GitOps drift | RBAC, approvals, immutable/controlled configs |
-| **Repudiation** | Luồng app không có proxy trace, logs mất | App/CNI/collector timeline | Distributed tracing, audit retention |
-| **Information disclosure** | Plaintext direct path hoặc exfil qua egress khác | Network flow, TLS evidence, data audit | TLS/app encryption, segmentation, DLP |
-| **Denial of Service** | Proxy readiness/cert failure, startup race | Pod events, handshake failures, SLO | Graceful startup/drain, HA, safe rollback |
-| **Elevation of privilege** | Untrusted client trực tiếp tới backend admin port | Mesh/NP/App allow/deny mismatch | Origin restrictions, app RBAC, least privilege |
+| STRIDE | Example | Evidence | Safeguard |
+|---|---|---|---|
+| **Spoofing** | Forged Pod labels or headers; calling app without mTLS | Source Pod UID, peer cert, app principal | mTLS, admission locks, per-request auth |
+| **Tampering** | Modifying injection tags, exclusions, or Service routes | Kubernetes audit, GitOps drift | RBAC, approvals, immutable GitOps configs |
+| **Repudiation** | App executes actions with missing proxy traces/logs | App/CNI/collector timelines | Distributed tracing, audit retention |
+| **Information disclosure** | Plaintext direct calls or exfil via unmonitored egress | Flow logs, TLS records, data audits | App/mesh encryption, segmentation, DLP |
+| **Denial of Service** | Proxy readiness/cert failure or startup race | Pod events, handshake errors, SLOs | Graceful startup/drain, HA, safe rollbacks |
+| **Elevation of privilege** | Untrusted caller hits backend admin port directly | Mesh/NP/App allow-deny discrepancies | Origin blocking, app RBAC, least privilege |
 
-### 15.4. Attack tree theo hướng kiểm soát
+### 15.4. Control-Oriented Threat Tree
 
 ~~~mermaid
 flowchart TD
-  ROOT["Rủi ro: request đi tới service\nmà thiếu kiểm soát mesh dự kiến"] --> T{"Điều kiện phát sinh"}
-  T --> INJ["Workload chưa enroll / injection gap"]
-  T --> PATH["Bypass capture: port, IP,\ninterface hoặc loopback"]
-  T --> POL["Policy không ở đúng listener\nhoặc không hiểu HTTP"]
+  ROOT["Risk: request reaches service\nmissing expected mesh controls"] --> T{"Contributing condition"}
+  T --> INJ["Unenrolled workload / injection gap"]
+  T --> PATH["Capture bypass: port, IP,\ninterface, or loopback"]
+  T --> POL["Policy on wrong listener\nor blind to HTTP"]
   T --> ALT["Alternate route/gateway/egress"]
   T --> MON["Telemetry/visibility gap"]
   INJ --> DEF["Admission + Pod inventory\nand runtime verification"]
@@ -1534,359 +1534,359 @@ flowchart TD
   DEF5 --> RESP
 ~~~
 
-Đây là sơ đồ **phòng vệ**, không cung cấp quy trình xâm nhập. Các nhánh không loại trừ nhau; một incident có thể vừa có injection gap, vừa có L7 policy thiếu và log collector lỗi.
+This is a **defensive tree**, not an exploitation playbook. Branches often overlap: an incident can combine an injection gap, a missing L7 policy, and a stalled log exporter simultaneously.
 
-### 15.5. Blast radius theo trust tier
+### 15.5. Blast Radius by Trust Tier
 
-Ví dụ một Pod không inject nằm trong namespace Development:
+Consider an uninjected Pod sitting inside a `Development` namespace:
 
-- Nếu **CNI deny Development→Production** và destination app tự yêu cầu mTLS/authorization, nguy cơ bị giới hạn.
-- Nếu **Development có route tới Production Pods**, SG mở rộng và backend phụ thuộc mesh-only authorization, blast radius cao hơn.
-- Nếu Pod mang **cloud IAM permission** có thể đọc dữ liệu nhạy cảm và egress gateway bypass, rủi ro có thể liên quan cả data exfiltration.
-- Nếu chỉ có **liveness endpoint** exempt không trả secrets và bị giới hạn Node-local source, tác động thấp hơn.
+- If **CNI denies `Development` → `Production`** and target apps enforce independent mTLS/authz, impact remains contained.
+- If **`Development` can route straight to `Production` Pods**, security groups stay wide open, and backends rely purely on mesh authz, blast radius expands sharply.
+- If that Pod holds **cloud IAM roles** reading sensitive buckets alongside bypassed egress controls, risk includes data exfiltration.
+- If only a static **liveness port** lacking secrets and locked to node-local callers is exempt, risk stays low.
 
-Không xếp mọi bypass cùng một mức. Cần hỏi **tài sản nào, peer nào, action nào, data classification nào, đường nào thực sự reachable** và có chứng cứ traffic hay không.
+Never assign one flat severity to every bypass. Ask **which asset, which caller, which action, what data sensitivity, what real reachability**, and what live traffic evidence exist.
 
-### 15.6. Chủ động giảm blast radius
+### 15.6. Proactively Minimizing Blast Radius
 
-Ưu tiên:
+Priorities:
 
-1. **Phân tách môi trường/trust tiers** bằng namespaces/NetworkPolicy, node pools hoặc clusters khi yêu cầu.
-2. Mỗi service chỉ mở ports cần và không dùng direct admin endpoints trong Pod.
-3. **Destination-side mTLS và application authorization** là điểm phòng thủ quan trọng.
-4. Admission/RBAC không cho developer tự opt-out mesh hoặc thay policy/labels privileged.
-5. Egress được hạn chế theo approved destinations, kể cả private VPC paths.
-6. Control plane/CA/sidecar credentials được quản trị và rotate an toàn.
-7. Telemetry có **coverage checks và response runbook** thay vì chỉ một dashboard proxy.
+1. **Segregate trust tiers/environments** via namespaces, `NetworkPolicy`, node pools, or dedicated clusters.
+2. Expose only mandatory ports on services and eliminate unnecessary Pod-local admin ports.
+3. Rely heavily on **destination-side mTLS and independent application authorization**.
+4. Lock down admission and RBAC against developer mesh opt-outs or privileged label spoofing.
+5. Restrict outbound egress to approved targets across both public and private VPC links.
+6. Harden control-plane, CA, and sidecar secret rotation.
+7. Pair telemetry with **coverage monitors and response runbooks** instead of trusting single proxy dashboards.
 
-## 16. Troubleshooting: phân biệt bypass, mất mTLS và lỗi mạng
+## 16. Troubleshooting: Separating Bypass, Lost mTLS, and Network Failures
 
-### 16.1. Bắt đầu từ triệu chứng thật
+### 16.1. Start from Concrete Symptoms
 
-Một số biểu hiện:
+Typical triggers:
 
-- HTTP 200 từ nguồn đáng lẽ bị chặn.
-- HTTP 401/403 nhưng đội phát triển gọi là “mesh chặn sai”.
-- TLS handshake fail sau thay đổi STRICT.
-- Pod không Ready hoặc proxy container restart.
-- Một phần replicas trả response, phần còn lại timeout.
-- Tracing thiếu destination sidecar hop.
-- Gateway không ghi nhận traffic nhưng backend request count tăng.
-- Egress gateway logs giảm sau cloud route change.
+- HTTP 200 returned to an unapproved source.
+- HTTP 401/403 reported by app teams as "the mesh blocking legitimate traffic wrongly."
+- TLS handshake failures after switching to `STRICT`.
+- Unready Pods or crash-looping proxy containers.
+- Partial replicas succeeding while others time out.
+- Distributed traces missing destination sidecar spans.
+- Gateways reporting zero requests while backend counters climb.
+- Egress gateway traffic dropping after a cloud route change.
 
-**Không phải mọi triệu chứng đều là bypass**. Phân loại:
+**Not every anomaly is a bypass.** Classify systematically across six layers:
 
-1. **Control-plane:** policy/injection/certificate config gì đang được mong đợi?
-2. **Runtime:** workload thuộc mesh mode nào, proxies/waypoints đã nhận cấu hình chưa?
-3. **Network path:** routes và capture/NetworkPolicy đi qua đâu?
-4. **Transport:** mTLS peer identity và TLS certificate verification thế nào?
-5. **Application:** authn/authz và business outcome gì?
-6. **Observability:** log sources có đầy đủ và đồng bộ event time không?
+1. **Control plane:** what policy, injection, and cert state is declared?
+2. **Runtime:** what mesh mode governs the Pod, and have proxies/waypoints synced config?
+3. **Network path:** which routes, capture hooks, and `NetworkPolicy` rules govern packets?
+4. **Transport:** what peer identity and certificate status does TLS verify?
+5. **Application:** what authn/authz decisions and domain results did the app record?
+6. **Observability:** are all log sources healthy and aligned in UTC event time?
 
-### 16.2. Quy trình quyết định
+### 16.2. Diagnostic Decision Flow
 
 ~~~mermaid
 flowchart TD
-  A["Nghi sidecar bypass hoặc request lỗi"] --> B{"Request có thật tới application?"}
-  B -- "Không" --> B1["Xem NetworkPolicy, route,\nTLS rejection và proxy errors"]
-  B -- "Có" --> C{"Workload thuộc mesh mode nào?"}
-  C -- "Sidecar" --> D{"Proxy present, ready,\nconfig/capture đúng?"}
-  C -- "Ambient" --> DA["Check node-level/waypoint\nL4 và L7 enrollment"]
+  A["Suspected sidecar bypass or request failure"] --> B{"Did request actually reach app?"}
+  B -- "No" --> B1["Inspect NetworkPolicy, routes,\nTLS rejections, and proxy errors"]
+  B -- "Yes" --> C{"Which mesh mode governs workload?"}
+  C -- "Sidecar" --> D{"Proxy present, ready,\nconfig/capture accurate?"}
+  C -- "Ambient" --> DA["Check node-level/waypoint\nL4 and L7 enrollment"]
   C -- "Out-of-scope" --> DB["Check approved exemption\nand independent controls"]
-  D -- "Không" --> D1["Injection/redirect/race issue\ncheck alternate path"]
-  D -- "Có" --> E{"Proxy đã xử lý cùng request?"}
-  E -- "Có" --> E1["Check effective mTLS, AuthZ,\nprotocol and app permissions"]
-  E -- "Không rõ" --> F["Correlate CNI/app logs,\ncollector health, request IDs"]
+  D -- "No" --> D1["Injection/redirect/race issue;\ncheck alternate paths"]
+  D -- "Yes" --> E{"Did proxy process the same request?"}
+  E -- "Yes" --> E1["Check effective mTLS, AuthZ,\nprotocol, and app permissions"]
+  E -- "Unclear" --> F["Correlate CNI/app logs,\ncollector health, request IDs"]
   DA --> F
   DB --> F
   D1 --> F
-  F --> G{"Có evidence bypass và\npolicy không được áp?"}
-  G -- "Có" --> H["Contain path + fix control,\nvalidate without disabling auth"]
-  G -- "Chưa" --> I["Record uncertainty,\ncollect missing evidence"]
+  F --> G{"Evidence of bypass and\nunenforced policy?"}
+  G -- "Yes" --> H["Contain path + fix control;\nre-test without disabling auth"]
+  G -- "Not yet" --> I["Document uncertainty;\ngather missing evidence"]
 ~~~
 
-Sơ đồ không gán lỗi chắc chắn chỉ từ HTTP code hoặc log thiếu. **Khác biệt giữa request tới app và proxy xử lý request** là tín hiệu quan trọng nhưng phải xác minh metric/trace coverage.
-
-### 16.3. Triệu chứng và lớp kiểm tra ưu tiên
-
-| Triệu chứng | Giả thuyết | Bước xác minh |
-| --- | --- | --- |
-| Pod namespace có injection label nhưng thiếu proxy | Pod cũ, webhook selector/opt-out, ambient mode | Pod UID/spec, revision, mesh mode |
-| Pod có sidecar nhưng app vẫn nhận traffic outside proxy logs | Collector loss, excluded port, direct path | Proxy config + CNI/app logs + exporter health |
-| Sidecar not Ready, app nhận request | Readiness/capture race hoặc path khác | Endpoints, Pod startup, CNI redirect |
-| Sidecar crash làm app timeout | Traffic vẫn redirect tới dead listener | Pod/CNI/proxy events, fail behavior |
-| App nhận plaintext trái yêu cầu | Destination proxy bypass hoặc PERMISSIVE | TLS transport evidence + effective policy |
-| STRICT làm một số clients lỗi | Clients thiếu mesh identity, trust bundle mismatch | Source identity, cert chain, migration inventory |
-| HTTP 403 từ proxy | Mesh/L7 deny đúng hoặc policy lỗi | Proxy AuthZ decision, principal, route |
-| HTTP 403 từ ứng dụng | App user/resource authorization | App/gateway request IDs |
-| Direct Pod IP thành công nhưng Gateway route bị deny | Backend alternate path hoặc destination proxy not enforcing | Network reachability, app auth |
-| HTTP policy không match | Opaque TCP, TLS passthrough, wrong listener | Protocol classification, TLS endpoint |
-| Untrusted Pod có label được allow | Selector labels giả/misowned | Pod/Namespace audit, RBAC/admission |
-| Sidecar probe/metrics port có request lạ | Port exemption quá rộng | Bind source/port, app capabilities, CNI |
-| Egress gateway không thấy data | Direct NAT/peering path hoặc logging gap | CNI/VPC flow, route, collector |
-| Secondary interface flow không có mesh identity | net1 traffic not captured | CNI attachment, interface routes |
-| IPv4 policy đúng nhưng IPv6 khác | Capture/firewall chưa review IPv6 | IPv6 PodIPs/routes/policies |
-| Mesh migration gây double proxy/loop | Mixed modes/incorrect enrollment | Effective path, revisions, listener config |
-| mTLS cert expired | CA/rotation/sync issue | Certificate expiry, sidecar status |
-| Client IP sai sau Gateway | NAT, trusted header processing | Socket peer, XFF trust, logs |
-| gRPC streams reset khi rollout | Drain/timeout/protocol config | Proxy connection metrics, app errors |
-| Một replica trả 200, replica khác deny | Mixed injection/config versions | Per-Pod proxy config/policy and endpoints |
-
-### 16.4. Khi HTTP 200 xuất hiện ngoài policy
+Avoid blaming one layer purely from an HTTP status code or missing log line. **A delta between app requests and proxy requests** is an important lead, once metric semantics and exporter coverage are verified.
+
+### 16.3. Symptom-to-Verification Mapping
+
+| Symptom | Hypothesis | Primary Checks |
+|---|---|---|
+| Namespace has injection label, Pod lacks proxy | Legacy Pod, selector miss/opt-out, or ambient mode | Pod UID/spec, revision, mesh mode |
+| Sidecar exists, app sees unlogged traffic | Collector loss, excluded port, direct path | Proxy config + CNI/app logs + exporter health |
+| Sidecar unready, app serves requests | Readiness/capture race or alternate path | Endpoints, Pod startup timeline, CNI redirect |
+| Sidecar crash makes app time out | Traffic still redirects to dead listener | Pod/CNI/proxy events, fail-closed checks |
+| App receives unexpected plaintext | Destination proxy bypass or `PERMISSIVE` | TLS transport logs + effective mode |
+| `STRICT` breaks subset of callers | Callers lack mesh certs or trust bundles | Source identity, cert chain, caller inventory |
+| Proxy returns HTTP 403 | Intended mesh/L7 deny or policy bug | Proxy AuthZ decision, principal, route |
+| App returns HTTP 403 | App user/resource authorization rejection | App/gateway request IDs |
+| Direct Pod IP succeeds while Gateway denies | Reachable origin bypass or unenforced backend proxy | Network reachability, app auth |
+| HTTP rule fails to match | Opaque TCP, TLS passthrough, wrong listener | Protocol classification, TLS endpoint |
+| Untrusted Pod holds allowed label | Label spoofing / lax RBAC | Pod/Namespace audit, RBAC/admission |
+| Odd requests hit sidecar probe/metrics port | Overly broad port exemption | Listen address/port, app capabilities, CNI |
+| Egress gateway sees zero outbound data | Direct NAT/peering route or exporter gap | CNI/VPC flow logs, routes, collector |
+| Secondary interface lacks mesh identity | `net1` traffic outside capture | CNI attachments, interface routes |
+| IPv4 policy passes, IPv6 drifts | Capture/firewall omitted IPv6 review | IPv6 PodIPs, routes, dual-stack policies |
+| Mesh migration causes loops/double-proxying | Mixed modes or duplicate enrollment | Effective path, revisions, listener configs |
+| mTLS certs expired | CA/rotation/SDS sync outage | Cert expiry, sidecar status |
+| Wrong client IP behind Gateway | SNAT, header trust issues | Socket peer, XFF trust config, logs |
+| gRPC resets during rollout | Drain/timeout/protocol tuning | Proxy connection metrics, app logs |
+| One replica returns 200, sibling denies | Mixed injection or stale xDS config | Per-Pod proxy config and `EndpointSlice` |
+
+### 16.4. Investigating Unexpected HTTP 200 Responses
 
-Đây là tình huống cần xem xét cẩn thận, nhưng **HTTP 200 có thể trả từ proxy/cache/health endpoint** và chưa chắc là một business action đã được thực hiện:
-
-1. Xác định **hostname, IP/port, method/path, source Pod/identity và thời điểm**.
-2. Xác minh response thực sự từ **backend application** hay một gateway.
-3. Kiểm tra Proxy AuthZ/mTLS verdict tương ứng (nếu request được capture).
-4. Kiểm tra NetworkPolicy/route và effective security controls trên direct path.
-5. Xem application audit để xác định **resource/action** đã được xử lý hay chưa.
-6. Thu thập cấu hình injection, sidecar/capture/waypoint của Pod UID tại thời điểm đó.
-7. Nếu có lỗ hổng reachability, containment bằng **deny source/port, route correction hoặc app authorization** theo quy trình.
-
-**Không vội tắt proxy hoặc mở firewall rộng hơn để tái hiện** trên production. Dùng sandbox/canary và bảo toàn evidence.
+Handle carefully, recognizing **HTTP 200 can come from a proxy cache or health probe** without confirming a business mutation succeeded:
+
+1. Capture exact **hostname, IP/port, method/path, source Pod/identity, and UTC timestamp**.
+2. Confirm whether the response came from the **backend app** or an intermediary gateway.
+3. Inspect matching proxy AuthZ/mTLS verdicts if intercepted.
+4. Inspect `NetworkPolicy`, routing, and direct-path security controls.
+5. Check application audit logs to prove whether **sensitive actions/data** actually executed.
+6. Snapshot injection posture, sidecar/capture/waypoint state for that Pod UID at event time.
+7. Upon confirming a reachability flaw, contain via **source/port denies, route fixes, or app authorization** under change rules.
+
+**Never disable proxies or open firewalls on production merely to reproduce an issue**; use sandboxes/canaries and preserve forensic evidence.
 
-### 16.5. Khi mTLS handshake lỗi nhưng ứng dụng có vẻ khỏe
+### 16.5. mTLS Handshake Fails While Application Looks Healthy
 
-Một Pod app có thể mở port và liveness pass, còn proxy fail mTLS vì:
+App containers can listen cleanly and pass liveness checks while proxy mTLS fails due to:
 
-- Destination proxy STRICT yêu cầu peer có certificate/identity nhưng client không có.
-- Workload certificate hết hạn, sai trust domain hoặc CA rollout không đồng bộ.
-- Hostname/service identity binding hoặc authorization principal không khớp.
-- Sidecar source chưa nhận config, mất control plane connectivity.
-- Một path cross-cluster/gateway cần identity federation chưa được thiết kế.
-
-**Cách khắc phục là làm đúng trust/cert/enrollment hoặc giảm traffic tới backend lỗi**, không tự chuyển STRICT sang PERMISSIVE hoặc bỏ TLS verification để làm cho HTTP 200.
+- `STRICT` destination sidecars rejecting callers lacking certificates/identities;
+- expired workload certs, wrong trust domains, or split CA trust bundles;
+- hostname/service-identity or principal policy mismatches;
+- un-synced source sidecars cut off from the control plane;
+- cross-cluster/gateway links lacking configured trust federation.
+
+**Fix trust, certificates, enrollment, or traffic routing**—never downgrade `STRICT` to `PERMISSIVE` or disable verification merely to restore HTTP 200s.
 
-### 16.6. Khi không có proxy trace nhưng CNI ghi flow
+### 16.6. CNI Logs Show Flow, Proxy Trace Missing
 
-Một CNI flow cho source→destination TCP/8080 **được allow** không tự chứng minh bypass:
+A CNI `ALLOW` flow for `source → destination TCP/8080` does not prove bypass:
 
-- Có thể là **captured flow** mà proxy exporter mất.
-- Có thể là **same-Pod local call** được ghi không đầy đủ.
-- Có thể là TCP traffic qua một L4 proxy không tạo HTTP spans.
-- Có thể là connection giữ lâu, không ghi mỗi request.
-- Có thể là service mesh đang dùng ambient mode.
-
-Để phân biệt, kiểm tra **event time, proxy listener/counters, CNI policy verdict, app request ID, mesh mode và collector heartbeat**. Chỉ gắn nhãn confirmed bypass nếu chứng cứ kết nối thực sự tránh điểm enforcement mong đợi.
+- The proxy may have intercepted it while its telemetry exporter dropped logs.
+- It might reflect a partially logged **same-Pod local hop**.
+- L4 proxies may forward TCP without emitting HTTP spans.
+- Long-lived HTTP/2 connections emit handshake/connection logs once rather than per request.
+- Workloads may reside in **ambient mode**.
+
+Reconcile **event timestamps, proxy listener counters, CNI verdicts, app request IDs, mesh mode, and collector heartbeats**. Declare a confirmed bypass only when evidence proves connections reached the target skipping mandatory enforcement.
 
-## 17. Incident response: containment, khôi phục và hậu kiểm
+## 17. Incident Response: Containment, Recovery, and Post-Incident Review
 
-### 17.1. Định nghĩa ba cấp phát hiện
+### 17.1. Three Detection Severities
 
-| Cấp phát hiện | Ví dụ | Hành động ban đầu |
-| --- | --- | --- |
-| **Posture drift** | Pod bắt buộc injection nhưng không có sidecar | Kiểm tra owner/mesh mode, hạn chế rollout, xác minh reachability |
-| **Suspected bypass** | App requests vượt proxy metrics sau khi trừ probes nhưng thiếu CNI logs | Bảo toàn logs, kiểm tra exporter/capture/network path |
-| **Confirmed unauthorized access path** | Untrusted source tới app, mTLS/AuthZ của proxy bị bỏ qua và app thực thi action trái quyền | Containment theo phạm vi, IR escalation, điều tra dữ liệu |
+| Severity Level | Example | Initial Response |
+|---|---|---|
+| **Posture drift** | Mandatory-mesh Pod runs without a sidecar | Verify owner/mesh mode, halt risky rollouts, assess reachability |
+| **Suspected bypass** | App requests exceed proxy metrics (excluding probes) with missing CNI correlation | Preserve logs, audit exporters, capture rules, and routing |
+| **Confirmed unauthorized access path** | Untrusted caller hits app, skips proxy mTLS/AuthZ, and executes unauthorized app actions | Immediate scoped containment, IR escalation, data-exposure audit |
 
-**Posture drift chưa đồng nghĩa compromise**. Nhưng với service giữ secrets/PII, một gap có thể cần containment trước khi có đủ bằng chứng data access—quyết định theo rủi ro, blast radius và yêu cầu tuân thủ.
+**Posture drift does not equal compromise.** Still, on workloads holding secrets or PII, contain high-blast-radius gaps proactively while gathering full forensics.
 
-### 17.2. Thu thập bằng chứng trước khi thay đổi
+### 17.2. Preserving Evidence Before Modifying Config
 
-Thu thập trong phạm vi được phép:
+Within authorized RBAC boundaries, gather:
 
-1. Thời điểm, source/destination **Pod UID, namespace, service account, Pod IP, Node ID**.
-2. Mesh mode/revision, Pod creation time, sidecar readiness và effective proxy config.
-3. Mesh mTLS/authorization policies và certificate trust version.
-4. NetworkPolicy/SG/firewall/route effective state, CNI version/capture exceptions.
-5. Gateway/east–west routes và Service/EndpointSlice selection.
-6. Proxy, CNI, DNS, Node/VPC flow, application/authorization logs.
-7. Cloud/Kubernetes audit của mọi changes liên quan.
-8. Telemetry ingestion delay/coverage, clock synchronization và missing records.
+1. Timestamps, source/destination **Pod UIDs, namespaces, service accounts, Pod IPs, Node IDs**.
+2. Mesh mode/revision, Pod creation timestamps, sidecar readiness, and effective proxy config.
+3. Active mTLS/authorization policies and trust bundle versions.
+4. Effective `NetworkPolicy`, security group, firewall, routing, CNI version, and capture exceptions.
+5. Gateway/east–west routing and Service/`EndpointSlice` states.
+6. Proxy, CNI, DNS, Node/VPC flow, and app/authorization audit logs.
+7. Kubernetes and cloud audit logs covering recent changes.
+8. Telemetry ingestion lag, coverage heartbeats, clock sync, and dropped-log counts.
 
-**Không dán raw tokens, private keys hoặc toàn bộ Envoy config chứa secret vào ticket mở rộng.** Lưu trong evidence store có quyền truy cập/retention phù hợp.
+**Never paste raw tokens, private keys, or full secret-bearing Envoy configs into public tickets.** Store artifacts in restricted evidence repositories.
 
-### 17.3. Containment theo mức ảnh hưởng
+### 17.3. Scoped Containment Options
 
-Các lựa chọn (phải có phê duyệt/IR authority):
+Executed under incident-response authorization:
 
-- **Thu hẹp NetworkPolicy** ingress/egress của source/destination Pods.
-- Sửa **cloud SG/firewall/route** nếu direct path nằm ngoài cluster.
-- Chặn một **sensitive app port** ở đúng boundary khi dịch vụ không cần expose.
-- Thay **authz policy của backend** để deny principal trái quyền, không phụ thuộc mesh sidecar.
-- Tạm cô lập **Pod/Deployment đã xác định**, sau khi đánh giá availability và load balancing.
-- Cấm/kiểm soát tạo Pod không injection qua admission nếu đó là policy bắt buộc.
-- Bảo vệ egress gateway và chặn alternate Internet/private routes.
-- Với compromise identity thật sự, cân nhắc thu hồi/rotate credentials theo quy trình.
+- **Tighten `NetworkPolicy`** ingress/egress on affected source and destination Pods.
+- Restrict **cloud security groups, firewalls, or VPC routes** on non-cluster direct paths.
+- Block unnecessary exposure of **sensitive app ports** at network boundaries.
+- Tighten **backend application authorization** to reject unauthorized callers independently of sidecars.
+- Quarantine affected **Pods/Deployments** after weighing availability and load-balancer pools.
+- Block creating uninjected Pods via **admission rules** where mesh participation is mandatory.
+- Lock down egress gateways and block unauthorized Internet/private egress paths.
+- Upon confirmed credential exposure, rotate and revoke compromised identities per IR process.
 
-**Không mặc định xóa mọi Pod/mesh control plane hoặc cắt toàn bộ mạng cluster** khi một port exemption sai. Chọn containment chính xác, có rollback và kiểm tra dependencies (DNS, metrics, node agents, service discovery).
+**Never wipe out healthy mesh control planes or drop entire cluster networks** over one misconfigured port exclusion. Prefer surgical containment with safe rollbacks that preserve DNS, metrics, node agents, and service discovery.
 
-### 17.4. Sửa root cause
+### 17.4. Fixing Root Causes Sustainably
 
-| Root cause | Cách sửa bền vững |
-| --- | --- |
-| Injection missing | Sửa label/revision/webhook matching, redeploy theo controlled rollout |
-| Port/interface exclusion không hợp lệ | Thu hẹp exception hoặc bảo vệ port/interface bằng controls khác |
-| CNI redirection/config drift | Đưa về config hỗ trợ, kiểm tra per-node/Pod dataplane |
-| mTLS PERMISSIVE không cần thiết | Lập migration và chuyển STRICT với negative tests |
-| Mesh L7 policy không ở đúng listener | Sửa protocol classification, waypoint/gateway/route selection |
-| Direct Pod/Service path bypass Gateway | Ingress restrictions và backend app authorization |
-| HostNetwork/privileged workload | Phân vùng/chính sách Pod Security/host firewall, xem xét loại bỏ hostNetwork |
-| Collector mất logs | Khôi phục exporter, bổ sung heartbeat/coverage alerts |
-| Identity headers không đáng tin | Strip/overwrite, xác thực peer giữa proxies, app không tin header client |
-| Mixed sidecar/ambient migration | Định nghĩa mode, route, L4/L7 enforcement và test matrix |
+| Root Cause | Sustainable Fix |
+|---|---|
+| Missing injection | Fix labels, revisions, and webhook matching; redeploy cleanly |
+| Overbroad port/interface exclusion | Narrow exclusions or enforce independent port/interface protections |
+| CNI redirection / config drift | Restore supported dataplane config; audit per-node/Pod capture |
+| Unnecessary `PERMISSIVE` mTLS | Execute staged migration to `STRICT` with negative tests |
+| L7 policy on wrong listener | Fix protocol declarations, waypoint enrollment, or gateway routing |
+| Direct Pod/Service bypass of Gateway | Block direct origin network paths and add backend app authorization |
+| `hostNetwork`/privileged workloads | Segregate via Pod Security/host firewalls; remove `hostNetwork` where unneeded |
+| Collector dropping logs | Fix exporters and enable heartbeat/drop alerting |
+| Untrusted identity headers | Strip/overwrite untrusted headers; authenticate proxy peers |
+| Mixed sidecar/ambient migration | Standardize mode inventories, routing, L4/L7 enforcement, and test plans |
 
-Đừng “chữa” bằng **DISABLE mTLS, verify none, allow-all NetworkPolicy hoặc bỏ AuthorizationPolicy** chỉ để các requests đang lỗi được chấp nhận. Nếu tổ chức phải cấp ngoại lệ khẩn cấp, cần **risk acceptance có thời hạn, compensating controls và owner**.
+Never "fix" incidents by **disabling mTLS, disabling cert checks, setting allow-all `NetworkPolicy`, or deleting `AuthorizationPolicy`** simply to turn errors into 200s. Any emergency exception requires **time-bounded risk acceptance, compensating controls, and a named owner**.
 
-### 17.5. Verification sau containment và sau fix
+### 17.5. Post-Containment and Post-Fix Verification
 
-Sau khi sửa:
+After remediation:
 
-1. **Positive test:** approved caller có request thành công, mTLS/authorization được xác minh.
-2. **Negative test:** untrusted caller qua Service/Pod IP/gateway bị chặn đúng layer.
-3. **Runtime test:** Pod spec/sidecar/ambient enforcement đang Ready, cấu hình effective.
-4. **Capture test:** proxy/cni/app events tương quan cho đường đã sửa.
-5. **Network test:** hostNetwork, secondary interface, cross-node/IPv6 và private routes theo phạm vi yêu cầu.
-6. **Availability:** p95/p99, 5xx, gRPC streams, rollout/cert rotation không hỏng.
-7. **Audit:** actor/change ticket/commit ID và thời gian rollback được ghi đầy đủ.
+1. **Positive test:** approved caller succeeds with verified mTLS and authorization.
+2. **Negative test:** untrusted caller via Service, Pod IP, and Gateway is denied at the intended layer.
+3. **Runtime test:** Pod specs, sidecars/ambient proxies, readiness, and synced policies match expectations.
+4. **Capture test:** proxy, CNI, and app logs correlate for the fixed path.
+5. **Network test:** `hostNetwork`, secondary interfaces, cross-node, IPv6, and private paths match design.
+6. **Availability:** p95/p99 latency, 5xx rates, gRPC streams, rollouts, and cert rotation stay healthy.
+7. **Audit trail:** actor, ticket, commit ID, and rollback timestamps recorded.
 
-Không kết thúc incident chỉ vì **một curl trả 200**. Điều bắt buộc là những kết nối **phải bị deny vẫn không được xử lý trái quyền**.
+Never close an incident simply because **one `curl` returned 200**. Prove that **disallowed calls remain blocked**.
 
-### 17.6. Khôi phục mà không bỏ lớp bảo mật
+### 17.6. Recovering Without Stripping Security Controls
 
-Khi mesh proxy/config rollout gây outage:
+When proxy/mesh rollouts cause outages:
 
-- Tách **proxy dataplane failure** khỏi **app availability failure** bằng logs/health.
-- Roll back tới **phiên bản proxy/policy đã được phê duyệt** còn giữ mTLS/AuthZ.
-- Giữ CNI/NetworkPolicy deny với untrusted paths.
-- Nếu một backend không còn xác minh được certificate, sửa CA/identity thay vì bỏ verification.
-- Khi service cần failover qua region/cluster, kiểm tra **identity federation và gateway route** ở vùng mới.
-- Không mở direct app port ngoài policy để “tạm bypass sidecar” nếu không có kế hoạch ngoại lệ chặt và compensating controls.
+- Separate **proxy dataplane errors** from **application failures** using logs and health endpoints.
+- Roll back strictly to an **approved proxy/policy version** that preserves mTLS and AuthZ.
+- Keep CNI/`NetworkPolicy` blocks intact for untrusted peers.
+- If certificate verification breaks, repair CAs/trust bundles/identities instead of disabling verification.
+- On cross-region or cross-cluster failovers, verify **identity federation and gateway routing** in the standby target.
+- Never punch open unproxied direct app ports to "temporarily bypass the sidecar" without formal exceptions and compensating controls.
 
-### 17.7. Post-incident review
+### 17.7. Post-Incident Review
 
-Hậu kiểm nên trả lời:
+Post-mortems should answer:
 
-- Tại sao policy intent không được thực thi trên đường cụ thể?
-- Nguyên nhân là injection, capture, routing, mTLS, L7 policy hay telemetry?
-- RBAC/admission/IaC đã cho phép thay đổi nào trái ý định?
-- Có paths khác cùng rủi ro trong các namespaces/regions không?
-- Những dữ liệu/tài nguyên nào **thật sự** được truy cập, dựa trên evidence gì?
-- Negative tests đã thiếu trường hợp nào?
-- Alert nào đã im lặng do collector gap?
-- Ai sở hữu fix, test regression, exception expiry và timeline review?
+- Why did policy intent fail to enforce on that path?
+- Did failure stem from injection, capture, routing, mTLS, L7 rules, or telemetry?
+- Which RBAC, admission, or IaC gaps permitted the undesired change?
+- Do sibling namespaces or regions share the same exposure?
+- Which data/resources were **actually** accessed based on verified logs?
+- Which negative tests were missing?
+- Which alerts stayed silent due to collector gaps?
+- Who owns the fix, regression tests, exception expiration, and review schedule?
 
-**Ghi cả những điều chưa biết**, thay vì tự suy từ thiếu logs hoặc một IP NAT thành identity cụ thể.
+**Document remaining unknowns candidly** rather than guessing identities from absent logs or NAT IPs.
 
-## 18. Những tình huống thực tế cần nhận diện
+## 18. Real-World Scenarios to Recognize
 
-### Tình huống A — Một replica không inject sidecar sau rollout
+### Scenario A — Single Replica Lacks a Sidecar After Rollout
 
-Orders API có 6 replicas. Năm Pods mới được inject proxy, một Pod cũ không có sidecar vì đã tồn tại trước khi bật namespace injection. Service load balance vẫn đưa một phần requests vào Pod cũ.
+`orders-api` runs 6 replicas. Five new Pods received injected proxies; one old Pod created before namespace injection was enabled lacks a sidecar and still serves traffic behind the Service.
 
-**Phân tích:** policy coverage có thể khác theo replica. Cần kiểm tra **Pod UID, creation time, spec, EndpointSlice và traffic** của từng replica. Nếu backend app thiếu auth, Pod cũ có nguy cơ truy cập ngoài mesh policy. Sửa bằng **controlled recreate/redeploy và admission guardrail**, duy trì NetworkPolicy/app authorization trong quá trình rollout.
+**Analysis:** enforcement varies per replica. Audit **Pod UIDs, creation times, specs, `EndpointSlice`, and traffic** per Pod. If backend app auth is weak, the old Pod creates an exposure gap. Remediate via **controlled Pod recreation and admission guardrails**, keeping `NetworkPolicy` and app auth active throughout.
 
-### Tình huống B — mTLS STRICT nhưng một cổng admin vẫn nhận TCP
+### Scenario B — `STRICT` mTLS Active While Admin Port Still Accepts Plaintext TCP
 
-Security team đặt mTLS STRICT cho Orders workload, nhưng metrics/admin listener ở một cổng được miễn inbound capture lại nhận request từ Pod cùng namespace.
+Security enforces `STRICT` mTLS on Orders, yet an exempted metrics/admin port accepts requests from a co-located namespace Pod.
 
-**Phân tích:** STRICT có thể chỉ áp tại **destination sidecar listener**; exempt port không tự chịu policy đó. Cần kiểm tra exception hợp lệ không, ràng buộc **NetworkPolicy/host binding/app authentication**, tách admin actions khỏi health endpoint. Không mở rộng danh sách exceptions chỉ để tiện troubleshooting.
+**Analysis:** `STRICT` applies only to **intercepted destination sidecar listeners**; exempt ports escape it. Audit whether the exemption is valid, enforce **`NetworkPolicy`, loopback/socket binding, and app authentication**, and remove admin functions from health ports rather than casually expanding port exclusions.
 
-### Tình huống C — App có sidecar nhưng TCP traffic đi qua net1
+### Scenario C — Pod Has a Sidecar, Yet TCP Traffic Crosses `net1`
 
-Một workload dùng secondary interface SR-IOV phục vụ traffic tốc độ cao. Sidecar bắt traffic eth0, trong khi app gọi database qua net1 và không có mTLS.
+A workload runs an SR-IOV secondary interface for high-throughput calls. The sidecar captures `eth0`, while the app calls its database unencrypted over `net1`.
 
-**Phân tích:** proxy present ≠ toàn bộ interface coverage. Đánh giá **routes/ip rules, CNI secondary attachment, cloud firewall và application TLS/mTLS**. Nếu net1 là ngoại lệ được duyệt, phải bảo vệ bằng các controls tương đương và telemetry riêng.
+**Analysis:** having a sidecar does not guarantee multi-interface coverage. Audit **routes/IP rules, secondary CNI attachments, cloud firewalls, and app TLS/mTLS**. Approved `net1` exceptions require equivalent independent encryption, ACLs, and dedicated telemetry.
 
-### Tình huống D — PERMISSIVE migration bị bỏ dở
+### Scenario D — Stalled `PERMISSIVE` Migration
 
-Ban đầu cho phép cả plaintext và mesh mTLS để các batch jobs cũ hoạt động. Sáu tháng sau, tất cả workloads mới có sidecar nhưng vẫn còn một legacy client không có identity.
+Initially enabled to tolerate legacy batch jobs, `PERMISSIVE` mTLS lingers six months later because one legacy client still lacks workload identity.
 
-**Phân tích:** quá trình migration chưa đóng. Đo **mTLS/unauthenticated traffic coverage**, onboard client cũ, đặt timeline chuyển STRICT và test fail-closed. Không dùng việc proxy count tăng như bằng chứng mọi traffic đã được mã hóa.
+**Analysis:** migration never finished. Measure **mTLS vs. plaintext share**, onboard the remaining caller, enforce a deadline to flip `STRICT`, and run fail-closed tests rather than relying on growing proxy counts as false reassurance.
 
-### Tình huống E — API gateway deny nhưng direct Pod IP trả dữ liệu
+### Scenario E — API Gateway Denies Request, Direct Pod IP Returns Data
 
-Tại Ingress/Gateway, HTTP path /admin bị deny. Nhưng một Pod trong cùng cluster biết Pod IP backend, kết nối trực tiếp và ứng dụng không kiểm tra scope.
+Ingress/Gateway rejects `/admin`, yet a cluster Pod learns the backend Pod IP, connects directly, and the app skips authorization.
 
-**Phân tích:** gateway policy **không nằm trên direct Pod IP route**; destination sidecar có/không có AuthZ cần được xác minh riêng. Chặn direct path bằng **NetworkPolicy**, bảo đảm app resource authorization, không dựa vào URL/path của Gateway như hàng rào duy nhất.
+**Analysis:** Gateway policy **does not protect direct Pod IP routes**; check destination sidecar AuthZ separately. Block direct Pod paths with **`NetworkPolicy`** and enforce app resource authorization rather than relying solely on Ingress paths.
 
-### Tình huống F — Egress gateway báo không có traffic SaaS mới
+### Scenario F — Egress Gateway Reports Zero Traffic to a New SaaS API
 
-App team tích hợp một SaaS API, egress gateway dashboard vẫn hiển thị 0 request, nhưng SaaS báo đã nhận connections từ public NAT IP của cluster.
+Teams integrate a SaaS provider; egress gateway dashboards read zero requests while the vendor confirms traffic arriving from the cluster's public NAT IP.
 
-**Phân tích:** có khả năng **direct egress ngoài gateway**, hoặc telemetry gateway không đầy đủ. Kiểm tra CNI/VPC NAT flows, Pod IP→NAT mapping, proxy capture, gateway logs và cloud routing. Nếu policy yêu cầu đi qua gateway, chặn alternate path, không chỉ chỉnh dashboard.
+**Analysis:** indicates **direct egress skipping the gateway** or missing gateway telemetry. Correlate CNI/VPC NAT flows, Pod-to-NAT mappings, proxy capture scope, gateway logs, and cloud routes; block alternate routes if policy mandates gateway traversal.
 
-### Tình huống G — Mesh proxy crash làm requests fail, không phải bypass
+### Scenario G — Proxy Crash Fails Requests Closed Rather Than Bypassing
 
-Sidecar của một Pod crash; traffic capture rules vẫn redirect vào local listener. Client requests timeout thay vì vào app trực tiếp.
+A Pod's sidecar crashes while iptables/CNI rules still point to its listener; client calls time out instead of hitting the app uninspected.
 
-**Phân tích:** đây có thể là **fail-closed availability incident**, không chứng minh bypass. Sửa proxy crash/readiness/certificate theo runbook; không bật bypass để ứng dụng “tạm chạy” khi policy yêu cầu mTLS.
+**Analysis:** demonstrates a **fail-closed availability incident**, not a bypass. Resolve proxy crash/readiness/cert errors via runbook—never enable an open bypass path merely to restore traffic where mTLS is mandatory.
 
-### Tình huống H — Sidecar log thiếu nhưng CNI ghi rõ drop
+### Scenario H — Zero Sidecar Logs, Yet CNI Logs a Drop
 
-Untrusted Pod thử gọi Orders API. CNI NetworkPolicy deny flow trước khi nó tới sidecar, nên proxy không có access log.
+An untrusted Pod attempts calling `orders-api`. CNI `NetworkPolicy` drops packets before reaching the destination proxy, leaving proxy logs empty.
 
-**Phân tích:** absence of proxy logs là hành vi **đúng với enforcement ở lớp trước**. Cần đọc CNI verdict và không gắn nhãn logging/bypass issue nếu flow thật sự bị chặn.
+**Analysis:** silence in proxy logs reflects **expected enforcement at an earlier layer**. Verify CNI verdicts instead of filing false logging or bypass bugs.
 
-### Tình huống I — Pod label bị thay làm một source được allow
+### Scenario I — Pod Label Forged to Match Allowed Source
 
-Backend NetworkPolicy chọn Pod nguồn app=frontend. Một user có RBAC rộng trong namespace có thể tạo Pod mới với label này, khiến network layer cho kết nối.
+Backend `NetworkPolicy` allows Pods labeled `app=frontend`. A user with namespace write RBAC launches a rogue Pod carrying `app=frontend`, passing network filtering.
 
-**Phân tích:** labels không phải cryptographic identity. Giới hạn create/patch labels qua **RBAC/admission**, đặt mTLS/source principal và app authorization theo service account. NetworkPolicy hữu ích nhưng không đủ cho workload trust.
+**Analysis:** Pod labels are **not cryptographic identities**. Lock label creation/edits with **admission/RBAC**, and enforce mTLS peer principals plus app authorization tied to genuine service accounts.
 
-### Tình huống J — Sidecarless ambient bị kiểm toán sai
+### Scenario J — Sidecarless Ambient Workload Flagged Falsely by Legacy Audit
 
-Một namespace đã chuyển sang ambient mesh, không còn container Envoy sidecar. Dashboard kiểm toán cũ báo 100% Pods “unprotected”.
+A namespace migrates to ambient mode, removing Envoy sidecar containers; a legacy compliance script flags 100% of Pods as "unprotected."
 
-**Phân tích:** đây có thể là **false positive của inventory không hiểu mesh mode**. Xác minh node-level proxy/ztunnel và waypoint routes, L4 mTLS và L7 auth tests, không bắt mọi Pod phải có sidecar khi architecture chủ ý sidecarless.
+**Analysis:** **tooling false positive**. Validate node-level ztunnel/proxy status, waypoint routing, L4 mTLS, and L7 tests instead of requiring sidecar containers in intentionally sidecarless designs.
 
-### Tình huống K — Ambient có mTLS nhưng thiếu L7 waypoint
+### Scenario K — Ambient Mesh Has L4 mTLS Without L7 Waypoint
 
-Pods đã được enrolled vào L4 secure transport, nhưng một HTTP method phải deny vẫn được app xử lý; team tưởng ambient tự enforce HTTP authorization.
+Workloads enroll in L4 ambient transport, yet disallowed HTTP methods still succeed because teams assumed ambient enforces HTTP authz automatically.
 
-**Phân tích:** L4 identity không tự thay L7 enforcement. Kiểm tra **waypoint selection/route**, L7 policy effective và app authorization. Tùy kiến trúc, phải đưa traffic qua đúng waypoint hoặc đặt authorization tại app/gateway.
+**Analysis:** L4 identity never replaces L7 inspection. Inspect **waypoint placement/routing**, effective L7 policies, and backend authz; route traffic through waypoints or enforce rules at app/gateway boundaries.
 
-### Tình huống L — HTTP traffic opaque nên path policy không chạy
+### Scenario L — Opaque HTTPS Causes L7 Path Policy Misses
 
-Client app tự dùng TLS, sidecar chỉ xử lý opaque TCP vì cấu hình protocol. Security team áp L7 rule deny /admin nhưng proxy không có HTTP visibility.
+Clients speak end-to-end TLS directly to the backend, so sidecars handle opaque TCP; an L7 rule denying `/admin` fails silently.
 
-**Phân tích:** cần đánh giá **TLS termination và protocol classification**. L7 rule chỉ có thể đọc path khi proxy được phép thấy HTTP; nếu yêu cầu application TLS end-to-end, nên đặt authorization tại app hoặc một endpoint/gateway có quyền termination được duyệt.
+**Analysis:** verify **TLS termination points and protocol classification**. L7 path enforcement requires HTTP visibility; if end-to-end app TLS is mandatory, enforce path authorization inside the app or an authorized terminating gateway.
 
-### Tình huống M — Startup race trong Pod
+### Scenario M — Pod Startup Race
 
-App vừa mở listener và readiness trả 200, nhưng sidecar chưa nhận identity certificate. Một số clients thấy reset, một số probes thấy app healthy.
+The application opens port 8080 and returns 200 to readiness probes before the sidecar receives workload certificates, causing intermittent client resets.
 
-**Phân tích:** phân biệt **app process health** với **secure endpoint readiness**. Dùng proxy readiness/Pod service readiness coordination, CNI deny for unauthorized direct flows; test during rollout/cert rotation. Không mặc định mọi proxy-not-ready đều fail-open.
+**Analysis:** distinguish **app process health** from **secure data-plane readiness**. Use coordinated readiness gates, CNI denies for unauthenticated startup calls, and rollout/cert-rotation tests rather than assuming fail-open behavior.
 
-### Tình huống N — Same-Pod helper truy cập local admin API
+### Scenario N — Helper Container Hits Localhost Admin API
 
-App có local admin port chỉ bind 127.0.0.1, team cho rằng sidecar mTLS bảo vệ port đó. Một helper container trong Pod cùng network namespace có thể kết nối.
+A backend binds an admin port strictly on `127.0.0.1`, assuming sidecar mTLS shields it; another container inside the same Pod connects over loopback.
 
-**Phân tích:** same-Pod localhost không phải ranh giới auth giữa containers. Tách workloads khác trust level, đặt app auth/Unix socket permissions hoặc bỏ admin API không cần; không dựa vào NetworkPolicy cho local loopback.
+**Analysis:** same-Pod localhost offers no container-to-container network boundary. Isolate untrusted helpers into separate Pods, add app auth or Unix socket permissions, and do not rely on `NetworkPolicy` for loopback isolation.
 
-### Tình huống O — IPv6 policy chưa được kiểm tra
+### Scenario O — Untested Dual-Stack IPv6 Policy
 
-Một cluster dual-stack có app IPv6 listener, nhưng sidecar exclusions/NetworkPolicy/firewall tests chỉ chạy IPv4. Một client có AAAA record dùng IPv6 path khác kỳ vọng.
+An app listens on IPv6 inside a dual-stack cluster while tests and exclusions target only IPv4; clients resolving AAAA records traverse unreviewed IPv6 rules.
 
-**Phân tích:** cần kiểm tra IPv6 capture, route, mTLS, authorization, network policy và telemetry; không suy policy IPv4 đã áp toàn bộ các address families.
+**Analysis:** verify IPv6 capture, routing, mTLS, authorization, `NetworkPolicy`, and telemetry explicitly—never assume IPv4 enforcement generalizes across address families.
 
-### Tình huống P — Cloud VPC peering tạo alternate path
+### Scenario P — Cloud VPC Peering Creates a New Alternate Path
 
-Cluster có VPC-native Pod IPs, một VPC đối tác mới được peered và firewall mở tới Pod subnet. Dịch vụ backend không có network policy hạn chế nguồn mới.
+Clusters using VPC-native Pod IPs peer with a partner VPC whose firewall opens Pod subnets while backend `NetworkPolicy` omits peer isolation.
 
-**Phân tích:** đây là **thay đổi reachability ở hạ tầng**, có thể tạo direct path ngoài Gateway. Cần review VPC routes/SG, CNI NetworkPolicy, workload identity và backend authorization; không cho rằng “internal Kubernetes Service” chỉ reachable từ cluster.
+**Analysis:** **infrastructure reachability drift** opened direct non-gateway access. Audit VPC routes/security groups, CNI `NetworkPolicy`, workload identities, and app authz; never assume "internal Kubernetes Service" restricts reachability to the cluster alone.
 
-### Tình huống Q — Gán nhầm Pod do IP tái sử dụng
+### Scenario Q — Pod IP Reuse Corrupts Incident Attribution
 
-Một flow lúc 10:00 phát từ Pod IP 10.244.2.21, nhưng Pod đó đã bị xóa và IP được cấp cho Pod khác lúc 10:10. Dashboard hiện tại gắn flow cũ vào workload mới.
+At 10:00 a flow leaves Pod IP `10.244.2.21`, which is deleted and reassigned to a new workload at 10:10; dashboards blame the new workload.
 
-**Phân tích:** cần join flow theo **event time + Pod UID/IPAM mapping**. Sai attribution có thể làm đội ứng cứu chặn nhầm workload hợp lệ và bỏ lỡ nguồn thật.
+**Analysis:** join telemetry using **event timestamps + Pod UID/IPAM leases**. Misattribution causes responders to quarantine innocent workloads while missing the real source.
 
-### Tình huống R — Sidecar rollback vô tình hạ cấp mTLS
+### Scenario R — Rollback Unintentionally Downgrades mTLS
 
-Một rollout proxy mới gây lỗi handshake, team rollback bằng cách vô hiệu authorization filter hoặc chuyển PERMISSIVE. Requests trả 200 nhưng source identity không còn được xác minh như yêu cầu.
+Following broken handshakes after a proxy upgrade, responders disable an authz filter or flip to `PERMISSIVE`, restoring HTTP 200s while stripping peer verification.
 
-**Phân tích:** rollback phải giữ **security invariants**; dùng phiên bản proxy/cert đã được phê duyệt, sửa CA/trust domain và cô lập backend lỗi. Nếu có ngoại lệ khẩn cấp, áp compensating controls và time-bound risk acceptance.
+**Analysis:** rollbacks must preserve **security invariants**. Revert to a known-good signed proxy/policy version, fix CAs/trust domains, or isolate broken backends; emergency downgrades require time limits and compensating controls.
 
-## 19. Chính sách mesh minh họa và giới hạn enforcement
+## 19. Illustrative Mesh Policies and Enforcement Limits
 
-### 19.1. Ví dụ Istio PeerAuthentication ở đích
+### 19.1. Sample Destination Istio `PeerAuthentication`
 
-Trong một sandbox **Istio sidecar mode** có workload Orders được mesh quản lý đúng, một policy mTLS có thể có dạng:
+In an **Istio sidecar-mode sandbox** with properly enrolled `orders` workloads, an mTLS policy looks like:
 
 ~~~yaml
-# ISTIO EXAMPLE — chỉ tham khảo cho sandbox, yêu cầu xác minh version.
+# ISTIO EXAMPLE — sandbox reference only; verify version compatibility.
 apiVersion: security.istio.io/v1
 kind: PeerAuthentication
 metadata:
@@ -1900,20 +1900,20 @@ spec:
     mode: STRICT
 ~~~
 
-Ý định: đối với **những traffic đi vào endpoint mesh được chọn và xử lý theo policy**, yêu cầu mTLS. Nó **không thay**:
+Intent: traffic **entering selected mesh endpoints along intercepted listeners** must use mTLS. It **does not replace**:
 
-- Kubernetes NetworkPolicy từ untrusted Pods.
-- App TLS/authorization nếu cần bảo vệ độc lập với sidecar.
-- Admission bảo đảm Orders Pod thực sự được inject/enroll.
-- Runtime validation rằng inbound traffic không bypass listener.
-- Gateway/host/cloud firewall đối với các alternate paths.
+- Kubernetes `NetworkPolicy` blocking untrusted Pods;
+- application TLS/authorization for mesh-independent protection;
+- admission controls guaranteeing Pod injection/enrollment;
+- runtime checks confirming inbound packets hit the proxy listener;
+- gateway, host, or cloud firewalls blocking alternate paths.
 
-Không copy nguyên policy này vào production khi chưa kiểm tra **effective policy precedence, namespace/workload labels, mesh mode, service accounts, inbound ports và compatibility**. Một bản mesh cũ/mode khác có thể dùng API version hoặc semantics khác.
+Never paste this directly into production without checking **policy precedence, namespace/workload labels, mesh mode, service accounts, ports, and version semantics**.
 
-### 19.2. Ví dụ AuthorizationPolicy giới hạn caller và HTTP action
+### 19.2. Sample `AuthorizationPolicy` Restricting Caller and HTTP Action
 
 ~~~yaml
-# ISTIO EXAMPLE — minh họa intent cho sandbox với HTTP app.
+# ISTIO EXAMPLE — illustrates sandbox intent for an HTTP app.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -1939,31 +1939,31 @@ spec:
               - "8080"
 ~~~
 
-Trong ví dụ, service identity ở principal là **giả định**. Chỉ khi mesh trust domain thực tế là **corp.example**, source dùng đúng service account **frontend** và certificate identity hợp lệ, rule mới match như dự kiến. Container/Pod name **frontend không tự tạo service account mang cùng tên**. Nếu ứng dụng lab vẫn dùng default ServiceAccount, cần thiết kế đúng service accounts/mesh identities hoặc dùng một test policy hẹp khác; không thay principal bằng wildcard để che lỗi.
+Here, the principal URI is **illustrative**. It matches only if your trust domain truly equals `corp.example`, the caller uses `ServiceAccount` `frontend`, and valid certs exist. Naming a Pod `frontend` **never automatically creates a matching `ServiceAccount`**. Never replace specific principals with wildcards to mask config bugs.
 
-**Mấu chốt:**
+**Core takeaways:**
 
-- Policy **ALLOW** chỉ bảo vệ các requests được **đúng mesh authorization enforcement point** xử lý và protocol được nhận diện.
-- Nếu một workload không có proxy, ứng dụng có alternate path, hoặc traffic không đến đúng listener/waypoint, không thể giả định policy được áp.
-- Nếu **HTTP method/path không được proxy nhìn thấy**, L7 rule sẽ không có ý nghĩa như đã thiết kế.
-- Một policy ALLOW ở destination không mặc định thay **Kubernetes NetworkPolicy, user authorization hay DB permissions**.
-- API/mesh version, rule precedence và DENY/CUSTOM/ALLOW semantics cần đối chiếu sản phẩm; không coi ví dụ này là policy-as-code đã nghiệm thu.
+- An `ALLOW` policy protects requests only when handled by the **intended authorization enforcement point** under recognized protocols.
+- Uninjected Pods, uncaptured ports, and misrouted waypoint flows escape enforcement.
+- Without proxy **HTTP visibility**, L7 method/path checks do not work as designed.
+- Destination `ALLOW` policies never replace **`NetworkPolicy`, user authz, or database RBAC**.
+- Verify API versions and `DENY`/`CUSTOM`/`ALLOW` precedence per product; never treat this snippet as production-ready policy-as-code.
 
-### 19.3. Phân biệt mTLS policy và route policy
+### 19.3. Separating mTLS Policies from Route and Network Policies
 
-| Mục tiêu | Công cụ thường cần | Sai lầm thường gặp |
-| --- | --- | --- |
-| Chứng minh caller workload identity | Mesh mTLS + peer validation | Dùng Pod IP hoặc labels như identity |
-| Chặn untrusted Pod network path | CNI NetworkPolicy/cloud firewall | Chỉ đặt AuthorizationPolicy trong Pod không có sidecar |
-| Hạn chế HTTP path/method | L7 proxy/waypoint hoặc application authorization | Proxy chỉ thấy opaque TCP mà kỳ vọng đọc path |
-| Chặn direct origin bypass Gateway | Backend NetworkPolicy/firewall + app auth | Chỉ cấu hình Ingress/Gateway |
-| Hạn chế arbitrary outbound traffic | Egress NetworkPolicy/CNI+cloud egress | Chỉ tạo egress gateway route |
-| Bảo vệ localhost admin API | Application auth/IPC permissions/Pod trust model | Chỉ đặt mesh STRICT |
-| Bảo đảm injection | Admission + mesh enrollment/runtime inventory | Chỉ gắn một label rồi không kiểm tra Pod thực |
+| Objective | Required Tools | Common Mistake |
+|---|---|---|
+| Prove caller workload identity | Mesh mTLS + peer verification | Treating Pod IPs or labels as identity |
+| Block untrusted Pod network paths | CNI `NetworkPolicy` / cloud firewall | Putting `AuthorizationPolicy` on an uninjected Pod |
+| Restrict HTTP paths/methods | L7 proxy/waypoint or app authorization | Expecting path enforcement over opaque TCP |
+| Block direct bypass of Gateway | Backend `NetworkPolicy`/firewall + app auth | Configuring Ingress/Gateway alone |
+| Constrain arbitrary outbound calls | Egress `NetworkPolicy` / CNI + cloud egress | Relying on egress gateway routes alone |
+| Protect localhost admin APIs | App auth / IPC permissions / Pod isolation | Relying solely on mesh `STRICT` mTLS |
+| Guarantee mesh injection | Admission + runtime enrollment inventory | Adding namespace labels without auditing Pods |
 
-### 19.4. Hành vi fail-closed phải được mô tả như testable invariant
+### 19.4. Expressing Fail-Closed Behavior as Testable Invariants
 
-Ví dụ một nhóm đặt mục tiêu:
+Sample invariant specifications:
 
 ~~~text
 When frontend proxy is down:
@@ -1980,115 +1980,115 @@ When collector is down:
   the absence of a proxy log must be marked as a coverage gap.
 ~~~
 
-Đây là **yêu cầu thiết kế**, không phải khẳng định hành vi mặc định của mọi mesh. Mỗi invariant cần được kiểm chứng trên version/mode/data path thật, với quy trình mô phỏng có kiểm soát.
+These are **design requirements**, not guaranteed defaults across every mesh. Validate every invariant against real versions, modes, and paths via controlled fault tests.
 
-### 19.5. Mesh policy không thay cloud security boundary
+### 19.5. Mesh Policies Do Not Replace Cloud Security Boundaries
 
-Trong cloud/hybrid:
+In cloud/hybrid architectures:
 
 ~~~text
 Kubernetes Pod -> Sidecar -> Cloud VPC routing
     -> VPC peering/Transit/VPN -> Database/API
 ~~~
 
-Khi destination là **service ngoài mesh**, chỉ có proxy nguồn có thể xử lý traffic. Không có **destination sidecar** để xác minh peer mesh identity ở phía dịch vụ đó, trừ khi có gateway/proxy hoặc cơ chế federation phù hợp. Nếu mục tiêu yêu cầu TLS server authentication, phải dùng **TLS origination/peer verification đúng SAN/CA hoặc application TLS**, cùng IAM/resource authorization phía dịch vụ.
+When calling an **off-mesh external destination**, only the source sidecar handles traffic—there is no **destination sidecar** authenticating mesh identities unless a proxy, gateway, or federation sits on the far side. Where server TLS authentication is needed, configure **proper TLS origination with CA/SAN verification or app TLS** paired with cloud IAM/database authorization.
 
-**Không suy rằng sidecar phía nguồn một mình tự mang lại mTLS end-to-end tới một database legacy**. Bảo đảm transport phải chỉ rõ **TLS endpoints thật** ở từng chặng.
+**Never assume a source sidecar alone delivers end-to-end mTLS into a legacy database.** Transport guarantees must identify **exact TLS endpoints** per hop.
 
-## 20. Checklist thiết kế, kiểm toán và nghiệm thu
+## 20. Design, Audit, and Acceptance Checklist
 
-### 20.1. Inventory và onboarding
+### 20.1. Inventory and Onboarding
 
-- [ ] Mỗi workload có **cluster/namespace/Pod UID/owner/service account/trust tier**.
-- [ ] Đã phân loại **sidecar, ambient/waypoint hoặc out-of-scope** theo policy rõ ràng.
-- [ ] Namespace và Pod templates có injection/enrollment **đúng mode và revision**.
-- [ ] Không có Pod cũ chưa reinject đang serve traffic nhạy cảm ngoài ý định.
-- [ ] Mutating admission webhook match/failure behavior được kiểm tra.
-- [ ] Có **validating admission** hoặc guardrail tương đương chặn opt-out trái quyền.
-- [ ] RBAC hạn chế chỉnh Pod/namespace labels, sidecar exclusion, hostNetwork và policy resources.
-- [ ] Mọi exception có **owner, purpose, scope, expiry/review**.
-- [ ] Không đánh đồng sidecarless ambient với thiếu bảo vệ khi data plane riêng đang thực thi.
+- [ ] Every workload mapped by **cluster, namespace, Pod UID, owner, service account, and trust tier**.
+- [ ] Every workload classified as **`sidecar`, `ambient/waypoint`, or approved `out-of-scope`**.
+- [ ] Namespaces and Pod templates carry **exact mesh mode and revision tags**.
+- [ ] Zero stale un-reinjected Pods serving sensitive traffic.
+- [ ] Mutating admission webhook selectors and `failurePolicy` verified.
+- [ ] **Validating admission** or equivalent guardrails block unauthorized opt-outs.
+- [ ] RBAC restricts editing Pod/namespace labels, capture exclusions, `hostNetwork`, and mesh policies.
+- [ ] All exceptions track **owner, rationale, scope, and expiry/review dates**.
+- [ ] Audits distinguish intentional sidecarless ambient modes from unprotected Pods.
 
-### 20.2. Capture và path validation
+### 20.2. Capture and Path Validation
 
-- [ ] Biết traffic nào được capture: **inbound/outbound, TCP/UDP, IPv4/IPv6, ports, IP ranges, interfaces**.
-- [ ] Proxy listeners/routes/filters và workload certificate/trust bundle được nạp đúng.
-- [ ] Thử **Service DNS/ClusterIP**, direct Pod IP, Gateway và external/peering paths nếu có.
-- [ ] Đã kiểm tra **localhost cùng Pod**, admin/debug/metrics/probe ports và exemptions.
-- [ ] hostNetwork/hostPort/NodePort/secondary CNI có controls tương đương hoặc documented exception.
-- [ ] Không có direct origin route bypass WAF/authorization bắt buộc.
-- [ ] Egress gateway không bị bypass qua Node NAT, Internet, VPC peering hoặc private endpoint.
-- [ ] CNI NetworkPolicy được thực thi, không chỉ tồn tại trong Kubernetes API.
-- [ ] Kiểm tra **cross-node, cross-AZ, dual-stack và multi-cluster** theo phạm vi.
-- [ ] Khi mesh proxy tạm mất, không có **silent plaintext fallback** ngoài policy.
+- [ ] Full capture scope documented: **inbound/outbound, TCP/UDP, IPv4/IPv6, ports, CIDRs, interfaces**.
+- [ ] Proxy listeners, routes, filters, certificates, and trust bundles verified loaded.
+- [ ] **Service DNS/`ClusterIP`**, direct Pod IP, Gateway, and external/peering paths tested.
+- [ ] **Same-Pod localhost**, admin, debug, metrics, and exempted probe ports audited.
+- [ ] `hostNetwork`, `hostPort`, `NodePort`, and secondary CNIs secured or formally exempted.
+- [ ] Zero direct origin routes bypassing mandatory WAF or Gateway authorization.
+- [ ] Direct egress via Node NAT, Internet, VPC peering, or private endpoints prevented outside gateway rules.
+- [ ] CNI `NetworkPolicy` enforcement verified empirically, not merely checked in YAML.
+- [ ] **Cross-node, cross-AZ, dual-stack, and multi-cluster** paths verified in scope.
+- [ ] Verified no **silent plaintext fallback** occurs when mesh proxies restart or fail.
 
-### 20.3. mTLS và workload identity
+### 20.3. mTLS and Workload Identity
 
-- [ ] Mesh peer identities dựa trên **certificate/trust domain/service account**, không chỉ Pod IP/label.
-- [ ] Destination mTLS mode **STRICT/PERMISSIVE** được biết tại từng workload/port.
-- [ ] Mọi PERMISSIVE exception còn cần thiết đều có kế hoạch loại bỏ hoặc controls thay thế.
-- [ ] Lỗi CA/SAN/trust domain/certificate expiry được monitor và có rotation plan.
-- [ ] Application/legacy external TLS được kiểm tra **independent of mesh** khi cần.
-- [ ] Source proxy và destination proxy roles không bị nhầm; không xem source-only enforcement là đủ.
-- [ ] Gateway/sidecar/ambient mode hỗ trợ đúng transport, HTTP/2/gRPC, UDP/QUIC theo design.
-- [ ] Không dùng disable TLS verification như một giải pháp vận hành mặc định.
+- [ ] Peer identities tied to **certificates, trust domains, and service accounts**, not Pod IPs or labels.
+- [ ] Destination **`STRICT` vs. `PERMISSIVE`** mode documented per workload and port.
+- [ ] Every remaining `PERMISSIVE` exemption has a retirement deadline or compensating control.
+- [ ] CA, SAN, trust-domain, and certificate expiry monitored with rotation runbooks.
+- [ ] Application/external TLS verified **independently of the mesh** where needed.
+- [ ] Source and destination proxy roles separated; source-only enforcement never treated as sufficient.
+- [ ] Gateways, sidecars, and ambient datapaths match HTTP/2, gRPC, UDP, and QUIC protocol requirements.
+- [ ] TLS verification is never disabled as a routine fix.
 
-### 20.4. Authorization, ingress và egress
+### 20.4. Authorization, Ingress, and Egress
 
-- [ ] Mọi sensitive service có **application resource-level authorization** độc lập với mesh.
-- [ ] Mesh L7 policy nằm trên listener/waypoint **thực sự thấy HTTP method/path**.
-- [ ] Policy default/ALLOW/DENY precedence được kiểm tra theo mesh version.
-- [ ] Mọi caller chưa được xác thực có **negative test** và không xử lý sensitive actions.
-- [ ] Backend không tin **client-controlled identity headers** mà không có trusted proxy chain.
-- [ ] Egress allowlist bao gồm DNS/telemetry/control dependencies **đúng phạm vi**, không allow all Internet.
-- [ ] CNI ingress/egress segmentation theo workloads/ports, không chỉ namespace naming.
-- [ ] Cloud SG/firewall/route hạn chế external/private origin access.
-- [ ] User identity và service identity được phân biệt trong logs/policies.
+- [ ] Every sensitive backend enforces **independent application resource authorization**.
+- [ ] Mesh L7 rules execute on listeners/waypoints with genuine **HTTP method/path visibility**.
+- [ ] Default/`ALLOW`/`DENY` policy precedence checked for active mesh version.
+- [ ] Unauthenticated callers **negatively tested** against sensitive operations.
+- [ ] Backends reject **client-supplied identity headers** outside verified trusted proxy chains.
+- [ ] Egress allowlists scope DNS, telemetry, and control dependencies strictly instead of opening the entire Internet.
+- [ ] CNI ingress/egress segmentation enforces per-workload/port rules rather than relying on namespace names.
+- [ ] Cloud security groups, firewalls, and routes block unapproved external/private origin access.
+- [ ] End-user identities and workload service identities kept distinct in logs and policies.
 
-### 20.5. Readiness, failure modes và resilience
+### 20.5. Readiness, Failure Modes, and Resilience
 
-- [ ] Pod không vào Service backend set trước khi **security data plane đủ Ready** theo thiết kế.
-- [ ] Có cách quan sát proxy/cert/config sync failures theo revision.
-- [ ] Có kế hoạch **graceful drain/termination** cho long-lived streams.
-- [ ] Có failover/cert rotation/cross-cluster tests với security policy parity.
-- [ ] Khi proxy chết/control plane unavailable, đã đo **fail-open/fail-closed behavior** trong sandbox.
-- [ ] Rollback không yêu cầu tắt mTLS/AuthZ hoặc mở network unrestricted.
-- [ ] Hệ thống có canary, recovery owner, change ticket và SLO thresholds.
+- [ ] Pods stay out of Service endpoints until **security data planes reach Ready**.
+- [ ] Proxy, certificate, and xDS sync failures tracked per mesh revision.
+- [ ] **Graceful connection draining and termination** configured for long-lived streams.
+- [ ] Failover, certificate rotation, and cross-cluster tests verify security policy parity.
+- [ ] **Fail-open vs. fail-closed** proxy/control-plane failure behavior tested in sandboxes.
+- [ ] Rollback plans never require disabling mTLS/AuthZ or opening wide network access.
+- [ ] Deployments feature canaries, recovery owners, change tickets, and SLO gates.
 
-### 20.6. Observability và điều tra
+### 20.6. Observability and Investigation
 
-- [ ] Inventory Pod UID/IP mapping và mesh mode theo **event time**.
-- [ ] Proxy access/mTLS/AuthZ logs được tương quan với CNI/network/app audit logs.
-- [ ] Có health monitoring cho **metrics/log exporter và ingestion delay**.
-- [ ] Có alert khi app request count và proxy count lệch đáng kể ngoài baseline hợp lệ.
-- [ ] Có alert khi unmeshed Pod phục vụ sensitive Service endpoints.
-- [ ] Có alert về injection/port exclusion/mesh policy/CNI changes ngoài GitOps.
-- [ ] Phân biệt **no traffic, denied traffic, missing telemetry và confirmed bypass**.
-- [ ] Không log secrets, tokens, private keys hoặc khách hàng PII thô không cần thiết.
-- [ ] Incident playbook có containment/rollback và test deny từ đúng source.
+- [ ] Pod UID, IP leases, and mesh mode tracked by **event timestamp**.
+- [ ] Proxy access, mTLS, and AuthZ logs correlated with CNI, VPC flow, and app audit logs.
+- [ ] Health checks track **metrics/log exporters and ingestion lag**.
+- [ ] Alerts detect large deltas between app request counts and proxy request counts outside probe baselines.
+- [ ] Alerts trigger if unmeshed Pods join sensitive Service endpoints.
+- [ ] Alerts flag out-of-band edits to injection tags, port exclusions, mesh policies, or CNIs.
+- [ ] Runbooks separate **no traffic, denied traffic, missing telemetry, and confirmed bypass**.
+- [ ] Secrets, tokens, private keys, and raw customer PII scrubbed from shared telemetry.
+- [ ] Incident playbooks include containment, rollback, and negative source-verification tests.
 
-### 20.7. Bảng nghiệm thu chứng cứ
+### 20.7. Acceptance Evidence Summary
 
-| Hạng mục | Bằng chứng tối thiểu | PASS khi |
-| --- | --- | --- |
-| Mesh participation | Expected mode vs runtime spec/agent status | Enrolled đúng, exceptions có approval |
-| Traffic capture | Proxy listeners/routes + flow tests | Protected paths đi qua đúng enforcement point |
-| mTLS identity | Verified peer cert/identity log | Untrusted/anonymous peers không được vào sensitive backend |
-| L7 authorization | Positive/negative method/path tests | Caller trái quyền bị deny khi đến endpoint L7 |
-| NetworkPolicy | CNI enforcement + allowed/denied tests | Direct Pod IP và Service paths không vượt quyền |
-| External paths | Gateway/NodePort/VPC/cloud firewall inventory | Không có public/private alternate origin path ngoài policy |
-| Startup/rollout | Pod/sidecar readiness, EndpointSlice, cert status | Không nhận traffic trước lớp bảo vệ bắt buộc |
-| Egress | Gateway/CNI/VPC flow correlation | Không có direct unauthorized NAT/peering path |
-| Telemetry | Proxy/CNI/app events + exporter health | Có coverage, event time và request IDs phù hợp |
-| Rollback/IR | Playbook + canary tests + change records | Không phải hạ cấp mTLS/AuthZ để phục hồi |
+| Area | Minimum Evidence | PASS Condition |
+|---|---|---|
+| Mesh participation | Expected mode vs. live spec/agent state | Enrolled accurately; exceptions approved |
+| Traffic capture | Proxy listeners/routes + flow tests | Protected flows hit intended enforcement points |
+| mTLS identity | Verified peer cert/identity logs | Untrusted/anonymous peers rejected from sensitive backends |
+| L7 authorization | Positive/negative method & path tests | Unauthorized principals denied at L7 endpoints |
+| `NetworkPolicy` | CNI enforcement + allow/deny tests | Direct Pod IP and Service paths obey limits |
+| External paths | Gateway/`NodePort`/VPC/cloud firewall audit | Zero unapproved public or private origin bypasses |
+| Startup / rollout | Pod/sidecar readiness, `EndpointSlice`, cert status | Zero traffic served prior to mandatory enforcement |
+| Egress | Gateway/CNI/VPC flow correlation | Zero unapproved direct NAT or peering bypasses |
+| Telemetry | Proxy/CNI/app events + exporter health | Full scoped coverage, accurate UTC times, request IDs |
+| Rollback / IR | Playbooks + canary tests + audit trail | Recovery never downgrades mTLS or AuthZ |
 
-**Một đợt nghiệm thu không thể kết thúc với kết luận “sidecar đã được inject”.** Cần ít nhất một luồng hợp lệ **được xử lý đúng** và một luồng trái quyền **bị chặn tại lớp phù hợp**, cùng chứng cứ cấu hình/data plane/telemetry.
+**Acceptance testing never ends with "sidecar injected."** Produce proof of at least one valid flow **handled correctly** and one unauthorized flow **blocked at the right layer**, corroborated across config, data plane, and telemetry.
 
-## 21. Bài tập thiết kế và câu hỏi ôn tập
+## 21. Design Exercises and Review Questions
 
-### 21.1. Bài tập kiến trúc: không để mesh-only policy thành điểm yếu duy nhất
+### 21.1. Architecture Exercise: Avoiding Mesh-Only Single Points of Failure
 
-Giả sử một doanh nghiệp có:
+Assume an enterprise environment:
 
 ~~~text
 Cluster: enterprise-k8s
@@ -2120,191 +2120,191 @@ Security requirements:
   No silent downgrade to plaintext on proxy failure.
 ~~~
 
-Yêu cầu:
+Tasks:
 
-1. Vẽ **data-flow diagram** với mọi Pod/sidecar/ztunnel/waypoint/gateway và trust boundaries.
-2. Tìm mọi **đường direct-to-app** có thể không đi qua ingress gateway, destination sidecar hoặc waypoint.
-3. Xác định **Pod nào thiếu injection** và liệu nó đang được Service/EndpointSlice chọn làm backend.
-4. Thiết kế **NetworkPolicy allowlist** edge→web→app→data, giữ DNS và telemetry dependencies.
-5. Thiết kế mTLS identity policy và **wrong-principal negative tests**.
-6. Thiết kế application authorization cho Orders API để chặn đọc dữ liệu sai tenant dù request qua Frontend.
-7. Kiểm soát **hostNetwork, admin/debug/probe ports và secondary network exceptions**.
-8. Xác minh **UDP/QUIC, IPv6 và multi-cluster** nằm ở mesh mode nào hoặc cần controls khác.
-9. Thiết kế **egress gateway + cloud firewall/route** ngăn direct SaaS/peering bypass.
-10. Lập **canary rollout** từ PERMISSIVE sang STRICT có failure-mode tests.
-11. Xây **SIEM correlation** nối Pod UID, verified peer identity, CNI flow, proxy request và app audit.
-12. Soạn **incident runbook** khi một unmeshed Pod ở namespace app xử lý request trái quyền.
-13. Phân tích ambient L4 data plane và các trường hợp cần L7 waypoint.
-14. Đưa ra ít nhất **10 negative tests** bảo đảm không mở đường tắt với direct Pod IP hoặc external routes.
-15. Ghi **owner, approved exceptions, expiry và rollback** cho mỗi network/mesh policy.
+1. Draw a **data-flow diagram** identifying every Pod, sidecar, ztunnel, waypoint, gateway, and trust boundary.
+2. Pinpoint all potential **direct-to-app routes** bypassing the ingress gateway, destination sidecar, or waypoint.
+3. Identify **uninjected Pods** and check whether Services/`EndpointSlice` objects route traffic to them.
+4. Design a **`NetworkPolicy` allowlist** across `edge → web → app → data` preserving DNS and telemetry.
+5. Design mTLS identity rules plus **wrong-principal negative tests**.
+6. Design application authorization inside `orders-api` preventing cross-tenant access even via `frontend`.
+7. Add controls around **`hostNetwork`, admin/debug/probe ports, and secondary network exceptions**.
+8. Identify how **UDP/QUIC, IPv6, and multi-cluster** links interact with mesh modes or independent firewalls.
+9. Design an **egress gateway + cloud firewall/route setup** stopping direct SaaS and peering bypasses.
+10. Draft a **canary rollout plan** moving from `PERMISSIVE` to `STRICT` with failure-mode tests.
+11. Design **SIEM correlation** linking Pod UIDs, verified peer identities, CNI flows, proxy logs, and app audits.
+12. Write an **incident runbook** for an unmeshed `app`-namespace Pod handling unauthorized traffic.
+13. Analyze ambient L4 data-plane guarantees vs. where L7 waypoints are mandatory.
+14. Write at least **10 negative tests** verifying zero direct Pod IP or external bypasses.
+15. Document **owners, approved exceptions, expiry dates, and rollbacks** for each policy.
 
-**Tiêu chí đạt:** mỗi security invariant có một enforcement point thật, không chỉ một cấu hình trên control plane; destination và app không chấp nhận principal trái quyền; logs đủ để phân biệt bypass với collector failure; dữ liệu nhạy cảm được bảo vệ khi một proxy không sẵn sàng.
+**Pass criteria:** every invariant maps to a concrete runtime enforcement point beyond control-plane YAML; backends and apps reject unauthorized principals; logs distinguish bypasses from exporter outages; sensitive data remains protected when any single proxy goes down.
 
-### 21.2. Câu hỏi tự kiểm tra
+### 21.2. Self-Check Questions
 
-**Câu 1.** Bypass sidecar proxy là gì?
+**Q1.** What is a sidecar proxy bypass?
 
-*Gợi ý:* Một luồng đáng lẽ được proxy kiểm soát đi đường khác và không chịu đúng kiểm soát đó; cần xác minh flow và các lớp chặn còn lại.
+*Hint:* Traffic intended for proxy enforcement follows another path and misses that control; verify both packet routes and remaining defense layers.
 
-**Câu 2.** Sidecar container đang Running có chứng minh mọi application socket đã được capture?
+**Q2.** Does a `Running` sidecar container prove all application sockets are captured?
 
-*Gợi ý:* Không. Cần listeners, capture scope, routing và actual flow tests.
+*Hint:* No. Verify listeners, capture scopes, routes, and live flow tests.
 
-**Câu 3.** Namespace có injection label có chứng minh Pods đã tạo từ hôm trước đều có sidecar?
+**Q3.** Does adding a namespace injection label ensure Pods created yesterday now have sidecars?
 
-*Gợi ý:* Không. Admission thường chỉ mutate khi tạo Pod; cần kiểm tra/recreate theo quy trình.
+*Hint:* No. Admission typically mutates only at Pod creation; audit and recreate Pods cleanly per rollout procedures.
 
-**Câu 4.** Source proxy bị bypass có đồng nghĩa destination app chắc chắn nhận traffic?
+**Q4.** Does a source proxy bypass automatically mean the destination app accepts the call?
 
-*Gợi ý:* Không. Destination sidecar STRICT, NetworkPolicy hoặc application authentication có thể deny.
+*Hint:* No. Destination `STRICT` sidecars, `NetworkPolicy`, or application authentication may block it.
 
-**Câu 5.** Vì sao HTTP 200 không tự chứng minh mTLS?
+**Q5.** Why does HTTP 200 not prove mTLS?
 
-*Gợi ý:* App có thể trả 200 trên direct/plaintext path; cần verified peer identity và TLS evidence tại đúng endpoints.
+*Hint:* The app might answer HTTP 200 over an allowed or uncaptured plaintext path; inspect verified peer identities and endpoint TLS logs.
 
-**Câu 6.** Khác nhau giữa proxy bypass và proxy fail closed là gì?
+**Q6.** What differentiates a proxy bypass from proxy fail-closed?
 
-*Gợi ý:* Bypass là tránh kiểm soát mà vẫn có đường xử lý; fail closed ngăn connection khi bảo vệ không hoạt động.
+*Hint:* A bypass avoids controls while still reaching the target; fail-closed stops connections whenever protection fails.
 
-**Câu 7.** Một request không có proxy log có phải bypass?
+**Q7.** Is every request missing a proxy log a bypass?
 
-*Gợi ý:* Không nhất thiết; collector, sampling, wrong time window, CNI deny hoặc ambient mode có thể giải thích.
+*Hint:* Not necessarily—exporter outages, sampling, time-window skew, early CNI drops, or ambient mode can explain missing logs.
 
-**Câu 8.** Sidecar mTLS xác thực danh tính user Alice hay workload proxy?
+**Q8.** Does sidecar mTLS authenticate end-user Alice or the workload proxy?
 
-*Gợi ý:* Chủ yếu xác thực TLS workload peer theo certificate/trust domain; user authorization là lớp khác.
+*Hint:* Primarily the peer workload identity via cert/trust domain; user authorization happens in another layer.
 
-**Câu 9.** STRICT mTLS trên sidecar đích có bảo vệ một port không bị traffic interception không?
+**Q9.** Does destination `STRICT` mTLS protect a port excluded from interception?
 
-*Gợi ý:* Không thể mặc định; cần test scope và app/network controls cho exempt port.
+*Hint:* Never assume so; audit capture scope and guard exempt ports at network and app layers.
 
-**Câu 10.** PERMISSIVE nguy hiểm ở đâu trong migration kéo dài?
+**Q10.** Why is prolonged `PERMISSIVE` mode risky during migrations?
 
-*Gợi ý:* Một số plaintext/non-mesh callers có thể tiếp tục được nhận nếu chính sách còn cho phép.
+*Hint:* Unauthenticated plaintext callers continue slipping through while policies stay permissive.
 
-**Câu 11.** Vì sao localhost giữa containers cùng Pod không phải security boundary mạnh?
+**Q11.** Why is Pod-local `localhost` not a strong security boundary between co-located containers?
 
-*Gợi ý:* Các containers chia sẻ network namespace; network policy Pod-level không tách loopback giữa chúng.
+*Hint:* Containers share one network namespace, so Pod-level `NetworkPolicy` cannot isolate loopback ports.
 
-**Câu 12.** hostNetwork có được bảo vệ như Pod CNI thông thường không?
+**Q12.** Are `hostNetwork` Pods isolated like normal CNI Pods?
 
-*Gợi ý:* Không mặc định; Pod dùng host networking và cần controls riêng theo CNI/host security.
+*Hint:* Not by default; they share the host network stack and require dedicated host/CNI controls.
 
-**Câu 13.** Secondary interface có thể ảnh hưởng sidecar thế nào?
+**Q13.** How can a secondary interface affect sidecar protection?
 
-*Gợi ý:* Traffic đi net1 có thể nằm ngoài phạm vi capture trên primary interface/route.
+*Hint:* Traffic routed over `net1` often bypasses capture hooks attached solely to the primary `eth0` interface.
 
-**Câu 14.** Một UDP/QUIC request có luôn được sidecar mesh mTLS bảo vệ không?
+**Q14.** Are UDP/QUIC flows automatically encrypted by sidecar mesh mTLS?
 
-*Gợi ý:* Tùy hỗ trợ protocol/dataplane; phải kiểm tra, không suy từ HTTP/TCP policy.
+*Hint:* Depends on protocol and dataplane support; test explicitly instead of extrapolating from HTTP/TCP.
 
-**Câu 15.** Vì sao Gateway WAF không bảo vệ mọi direct Pod IP flow?
+**Q15.** Why can a Gateway WAF fail to inspect direct Pod IP calls?
 
-*Gợi ý:* Chỉ những requests thật sự đi qua Gateway mới chịu chính sách WAF ở Gateway; backend cần network/app controls.
+*Hint:* WAF filters run only on traffic traversing the Gateway; backends still need `NetworkPolicy` and app auth.
 
-**Câu 16.** Nếu Orders API có AuthorizationPolicy, còn cần API-level authorization không?
+**Q16.** If `orders-api` enforces `AuthorizationPolicy`, do we still need API-level authorization?
 
-*Gợi ý:* Có. Mesh service identity không tự xác định quyền user/tenant/object.
+*Hint:* Yes. Service workload identity never determines end-user, tenant, or record-level entitlements.
 
-**Câu 17.** Proxy đi qua opaque TLS TCP có kiểm tra được HTTP path không?
+**Q17.** Can a proxy inspect HTTP paths inside opaque TLS-over-TCP passthrough?
 
-*Gợi ý:* Không nếu không giải mã/nhận diện được HTTP; phải đặt L7 policy ở endpoint có HTTP visibility.
+*Hint:* Not without decrypting/classifying HTTP; enforce L7 policies at an HTTP-visible hop or inside the app.
 
-**Câu 18.** Khi frontend sidecar không Ready, làm gì để ngăn silent plaintext fallback?
+**Q18.** How do you stop silent plaintext fallbacks when a frontend sidecar is unready?
 
-*Gợi ý:* Readiness/capture coordination, CNI deny, destination mTLS/app auth và fail-closed tests.
+*Hint:* Readiness/capture gates, CNI denies, destination `STRICT` mTLS/app auth, and fail-closed tests.
 
-**Câu 19.** Mesh control plane down có bắt buộc mọi data plane requests đều fail ngay không?
+**Q19.** Does a control-plane outage instantly break every data-plane request?
 
-*Gợi ý:* Không. Proxy có thể dùng cached config/certs theo sản phẩm và thời hạn; cần kiểm chứng.
+*Hint:* No. Proxies generally serve from cached configs and active certificates up to expiry limits; verify exact product behavior.
 
-**Câu 20.** Một Policy ALLOW tại destination có bắt buộc mọi Pod khác trong cluster cũng dùng policy đó?
+**Q20.** Does one destination `ALLOW` policy apply to every Pod in the cluster?
 
-*Gợi ý:* Không. Nó áp với những workloads/enforcement points được chọn và traffic thật đi qua.
+*Hint:* No. Policies apply strictly to matched workload selectors and traffic traversing their enforcement points.
 
-**Câu 21.** Vì sao CNI NetworkPolicy là defense-in-depth cho mesh?
+**Q21.** Why is CNI `NetworkPolicy` valuable defense-in-depth alongside a mesh?
 
-*Gợi ý:* Nó có thể deny untrusted network path trước app/proxy, kể cả khi mesh capture gap—nếu CNI thực thi đúng.
+*Hint:* It drops untrusted network flows before apps or proxies even when mesh capture breaks—provided the CNI enforces policies.
 
-**Câu 22.** Labels trong NetworkPolicy có phải cryptographic workload identity không?
+**Q22.** Are `NetworkPolicy` labels cryptographic workload identities?
 
-*Gợi ý:* Không. Giới hạn quyền sửa labels qua admission/RBAC và dùng mTLS/service identity.
+*Hint:* No. Lock label edits via admission/RBAC and enforce mTLS/service accounts for cryptographic identity.
 
-**Câu 23.** Egress gateway không có log nhưng SaaS nhận traffic: hai giả thuyết nào quan trọng?
+**Q23.** Egress gateway shows zero logs yet SaaS sees requests—name two primary hypotheses.
 
-*Gợi ý:* Direct NAT/alternate route bypass hoặc exporter/telemetry gap.
+*Hint:* Direct NAT/alternate-route bypass or a telemetry exporter gap.
 
-**Câu 24.** Có thể suy IP NAT là danh tính một Pod đơn lẻ không?
+**Q24.** Can a shared NAT IP identify a single Pod cleanly?
 
-*Gợi ý:* Không. Nhiều Pods có thể dùng cùng IP; cần NAT/session mapping, Pod UID và event time.
+*Hint:* No. Many Pods share NAT IPs; correlate NAT session logs, Pod UIDs, and event timestamps.
 
-**Câu 25.** Ambient mode không có sidecar có tự động là một finding nghiêm trọng?
+**Q25.** Is a sidecarless ambient deployment automatically an audit finding?
 
-*Gợi ý:* Không nếu workload được enroll vào node-level secure transport và policy được thực thi theo thiết kế.
+*Hint:* No, provided workloads are enrolled in node-level secure transport and policies enforce as designed.
 
-**Câu 26.** Trong ambient, L4 mTLS có tự áp HTTP method/path policy không?
+**Q26.** In ambient mode, does L4 mTLS enforce HTTP method/path rules automatically?
 
-*Gợi ý:* Không; L7 authorization có thể cần waypoint/gateway hoặc app enforcement.
+*Hint:* No; L7 authorization requires a waypoint, gateway, or application enforcement.
 
-**Câu 27.** Tại sao không dùng một default-deny policy trên production rồi sửa lỗi sau?
+**Q27.** Why avoid dropping a blind default-deny policy into production first and debugging later?
 
-*Gợi ý:* Nó có thể chặn DNS, app dependencies, telemetry/control plane; cần allowlist/canary/rollback.
+*Hint:* It breaks DNS, app dependencies, telemetry, and control-plane channels; roll out allowlists, canaries, and rollbacks cleanly.
 
-**Câu 28.** Khi sidecar crash mà requests timeout, có được kết luận bypass thành công không?
+**Q28.** If a sidecar crashes and client calls time out, was it a successful bypass?
 
-*Gợi ý:* Không. Đó có thể là fail closed; cần xác minh actual path và app requests.
+*Hint:* No. That indicates fail-closed behavior; verify packet paths and app logs.
 
-**Câu 29.** Cách nào chứng minh direct Pod IP path không vượt Gateway authorization?
+**Q29.** How do you prove direct Pod IP access cannot skip Gateway authorization?
 
-*Gợi ý:* Negative test trong sandbox từ nguồn không được phép, so CNI/proxy/app evidence và backend authorization.
+*Hint:* Run sandbox negative tests from unapproved callers comparing CNI, proxy, app evidence, and backend auth checks.
 
-**Câu 30.** Một health port được exempt khỏi mesh capture có nhất thiết là vulnerability không?
+**Q30.** Is every health port exempted from mesh capture a vulnerability?
 
-*Gợi ý:* Không nếu phạm vi/nguồn/response an toàn và có controls thay thế; phải có exception inventory.
+*Hint:* Not if source access, bind scope, and response data are safe, compensating controls exist, and exemptions are inventoried.
 
-**Câu 31.** Pod IP tái sử dụng làm điều tra bypass sai thế nào?
+**Q31.** How does Pod IP recycling skew bypass investigations?
 
-*Gợi ý:* Flow cũ bị gán nhầm Pod mới; cần UID/IPAM allocation windows và timestamp.
+*Hint:* Historical flows get attributed to newly scheduled Pods; correlate Pod UIDs and IPAM allocation timestamps.
 
-**Câu 32.** Khi mTLS handshake lỗi do CA rotation, có nên chuyển sang PERMISSIVE ngay không?
+**Q32.** Should responders immediately switch to `PERMISSIVE` if mTLS breaks during CA rotation?
 
-*Gợi ý:* Không mặc định. Sửa trust/cert/rollout; nếu ngoại lệ khẩn, cần approval, bù kiểm soát và thời hạn.
+*Hint:* Not by default. Repair trust/certs/rollout state; emergency exceptions demand approval, compensating controls, and expiry limits.
 
-**Câu 33.** Khi app trả HTTP 403 nhưng proxy mTLS hợp lệ, lỗi thuộc layer nào?
+**Q33.** If the app returns HTTP 403 while proxy mTLS succeeds, which layer denied the call?
 
-*Gợi ý:* Có thể application authorization đúng design, không phải network/TLS failure.
+*Hint:* Likely intended application authorization, not a network or TLS failure.
 
-**Câu 34.** Vì sao cần quan sát cả source lẫn destination proxy?
+**Q34.** Why monitor both source and destination proxies?
 
-*Gợi ý:* Bypass nguồn không tự kéo theo bypass đích; mỗi endpoint thực thi các kiểm soát khác nhau.
+*Hint:* Source bypass does not imply destination bypass; each side enforces distinct controls.
 
-**Câu 35.** Khi sidecar log metrics giảm, app metrics tăng, cần điều tra gì?
+**Q35.** When sidecar metrics drop while app metrics climb, what should you inspect?
 
-*Gợi ý:* Metric semantics/time windows, health probes, collector, policy mode, alternate routes và CNI flow.
+*Hint:* Metric semantics/windows, exempt health probes, exporter health, mTLS mode, alternate routes, and CNI flows.
 
-**Câu 36.** NetworkPolicy có tự mã hóa Pod-to-Pod traffic không?
+**Q36.** Does `NetworkPolicy` encrypt Pod-to-Pod traffic?
 
-*Gợi ý:* Không. Nó giới hạn reachability; TLS/mTLS hoặc data-plane encryption bảo vệ nội dung.
+*Hint:* No. It restricts network reachability; TLS/mTLS or dataplane encryption secures payload confidentiality.
 
-**Câu 37.** mTLS certificate có cho phép một backend tự bỏ kiểm tra tenant/user không?
+**Q37.** Does a valid mTLS certificate let a backend skip tenant/user checks?
 
-*Gợi ý:* Không. Chứng chỉ workload không thay business authorization.
+*Hint:* Never. Workload identity certificates cannot substitute for business authorization.
 
-**Câu 38.** Vì sao cần audit annotation exclusions?
+**Q38.** Why audit capture-exclusion annotations?
 
-*Gợi ý:* Một exemption có thể thay đổi interception scope và tạo direct path không được mesh kiểm soát.
+*Hint:* Exclusions narrow proxy interception and can open unmonitored direct paths.
 
-**Câu 39.** Khi rollout từ sidecar sang ambient, cần so sánh những gì ngoài HTTP 200/latency?
+**Q39.** Beyond HTTP 200 and latency, what must sidecar-to-ambient migrations verify?
 
-*Gợi ý:* L4 mTLS identity, L7 waypoint, policy coverage, direct paths, gateway/egress và telemetry.
+*Hint:* L4 mTLS identity, L7 waypoints, policy coverage, direct paths, gateways/egress, and telemetry parity.
 
-**Câu 40.** Điều kiện tối thiểu nào giúp đóng một finding confirmed bypass?
+**Q40.** What criteria close a confirmed bypass finding?
 
-*Gợi ý:* Root cause đã sửa, negative test chặn nguồn trái quyền, traffic đi đúng enforcement point, application auth đúng, telemetry và owner/change record đầy đủ.
+*Hint:* Root cause resolved, negative tests block unauthorized callers, flows hit intended enforcement points, app auth holds, and telemetry plus change records pass audit.
 
-### 21.3. Bài tập phân tích log
+### 21.3. Log Analysis Exercise
 
-Tình huống giả lập:
+Simulated timeline:
 
 ~~~text
 09:00Z: Kubernetes audit: orders-v1 Pod created WITHOUT sidecar
@@ -2318,36 +2318,36 @@ Tình huống giả lập:
 09:22Z: Proxy log exporter orders-v2: healthy
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Thông tin nào chứng minh **mixed injection rollout**?
-2. Có thể nói chắc untrusted request vào orders-v1 đã bỏ mesh enforcement mong đợi không? Cần thêm gì?
-3. Vì sao HTTP 200 với authn field empty là dấu hiệu quan trọng nhưng chưa đủ chứng minh data breach?
-4. Negative test orders-v2 bị CNI deny có nói gì về effective mesh mTLS tại orders-v2?
-5. Những controls nào phải thêm để không phụ thuộc chỉ vào sidecar?
-6. Tại sao bật namespace injection lúc 09:05 không tự sửa orders-v1?
-7. Làm sao sửa bằng controlled rollout mà không phá service SLO?
-8. Làm thế nào xác minh sau remediation rằng cả Service và direct Pod IP path đều deny untrusted?
+1. Which evidence confirms a **mixed injection rollout**?
+2. Can we conclude an untrusted call hit `orders-v1` skipping expected mesh enforcement? What else should be confirmed?
+3. Why is HTTP 200 with an empty `authn` field a serious indicator yet insufficient alone to prove a data breach?
+4. What does CNI denying the negative test to `orders-v2` tell us about `orders-v2`'s effective mesh mTLS?
+5. Which additional controls eliminate single-point reliance on sidecars?
+6. Why did enabling namespace injection at 09:05 leave `orders-v1` unchanged?
+7. How do you remediate via controlled rollout without breaking service SLOs?
+8. Post-fix, how do you verify both Service and direct Pod IP paths deny `untrusted`?
 
-**Đáp án định hướng:**
+**Guided answers:**
 
-- Hai Pods có cấu hình injection khác nhau, cùng được Service chọn; orders-v1 có khả năng không được mesh bảo vệ như orders-v2.
-- CNI ALLOW + app HTTP 200 + không có proxy tại orders-v1 là **evidence mạnh về missing destination-side mesh enforcement**, nhưng cần xác minh chính xác source, request correlation, app endpoint và auth policy expected, đặc biệt nếu exporter có gaps.
-- HTTP 200 ở /admin không tự chứng minh dữ liệu nhạy cảm đã bị lộ; cần **application action/audit, response classification và data owner review**.
-- CNI DENY tại orders-v2 chứng minh **network-layer deny**, không chứng minh destination proxy STRICT/AuthZ vì request có thể chưa tới proxy.
-- Remediate bằng **inventory/redeploy correct mesh mode, admission deny unmeshed workloads, NetworkPolicy, app authorization và negative tests**; giữ healthy backend capacity/canary và rollback trong security baseline.
+- Two Pods under the same Service hold mismatched injection states (`orders-v1` unproxied alongside proxied `orders-v2`).
+- CNI `ALLOW` + app HTTP 200 + absence of a proxy on `orders-v1` yields **strong evidence of missing destination mesh enforcement**, though confirm exact source attribution, request correlation, target endpoint, and intended auth policy—especially if any telemetry gaps exist.
+- HTTP 200 on `/admin` does not prove sensitive data exfiltration by itself; inspect **app actions/audits, response classification, and data-owner reviews**.
+- CNI `DENY` on `orders-v2` proves **network-layer blocking**, not `orders-v2` proxy `STRICT`/AuthZ enforcement, since packets dropped before reaching the proxy.
+- Remediate via **inventory and controlled redeploy into proper mesh mode, validating admission denying unmeshed Pods, `NetworkPolicy`, backend app authz, and negative testing** while preserving healthy capacity, canaries, and secure rollbacks.
 
-## 22. Tổng kết
+## 22. Summary
 
-- **Sidecar proxy chỉ bảo vệ lưu lượng thực sự đi qua nó**. Có proxy container, mesh policy trên control plane hoặc một Service DNS không tự chứng minh **mTLS/authorization đã được áp**.
-- **Bypass thực sự khác fail-closed và telemetry gap**. Phải chứng minh đường nào tránh điểm enforcement, request có tới app không và controls còn lại có chặn hay không.
-- **Injection không đồng đều, port/IP/interface exclusions, localhost, hostNetwork, secondary CNI, UDP/QUIC và startup/shutdown races** có thể tạo các phạm vi không được proxy xử lý hoặc gây sự cố availability.
-- **mTLS STRICT** bảo vệ đúng endpoint/capture scope của nó, không phải một network firewall toàn cluster. **PERMISSIVE** hữu ích cho migration nhưng cần kiểm tra plaintext traffic và thu hẹp ngoại lệ.
-- **Mesh workload identity khác user/resource authorization**. Backend phải kiểm tra principal, tenant, action và dữ liệu ngay cả khi mTLS đã xác minh frontend service.
-- **L7 policy yêu cầu HTTP visibility** ở proxy/waypoint/app; opaque TCP/TLS forwarding không mặc nhiên kiểm tra HTTP path hoặc JWT.
-- **NetworkPolicy, cloud firewall, Pod Security, validating admission/RBAC và application TLS/authorization** cung cấp defense-in-depth khi proxy thiếu hoặc traffic đi đường khác.
-- **Egress gateway không tự buộc mọi outbound path qua nó**. Phải kiểm tra direct NAT, VPC peering, private endpoints, IPv6 và cross-cluster traffic, đặc biệt khi dữ liệu nhạy cảm có thể di chuyển qua các đường private.
-- **Ambient/sidecarless là một kiến trúc khác**, không phải finding chỉ vì không có sidecar; cần xác minh L4 mTLS và L7 waypoint/authorization riêng.
-- **Telemetry phải tương quan nhiều lớp**: Pod UID/injection state, proxy/CNI/VPC flow, application audit, DNS và collector health theo event time. Không dùng sự vắng mặt của proxy log làm chứng cứ duy nhất.
-- **Đánh giá an toàn bằng security invariants và negative tests**: authorized flow thành công với peer identity đúng; unauthorized caller không tới được sensitive action qua Service, Pod IP hoặc alternate path.
-- Khi gặp nghi bypass, quy trình đúng là **kiểm kê phạm vi, bảo toàn evidence, containment chính xác, sửa root cause, kiểm thử lại và rollout/rollback không hạ cấp mTLS/AuthZ**.
+- **A sidecar proxy protects only traffic actually traversing it.** Running proxy containers, control-plane policies, or Service DNS entries never prove **mTLS and authorization enforced every path**.
+- **True bypasses differ from fail-closed outages and telemetry gaps.** Prove which route skipped enforcement, whether packets reached the app, and whether backup layers blocked them.
+- **Uneven injection, port/IP/interface exclusions, same-Pod localhost, `hostNetwork`, secondary CNIs, UDP/QUIC, and startup/shutdown races** create unproxied paths or availability issues.
+- **`STRICT` mTLS** protects only its intercepted listener scope rather than acting as a cluster firewall. **`PERMISSIVE`** aids migration only when tracked with plaintext monitoring and strict retirement deadlines.
+- **Mesh workload identity is distinct from user/resource authorization.** Backends must enforce principal, tenant, object, and action rules even when mTLS authenticates the calling service.
+- **L7 policies require HTTP visibility** at the proxy, waypoint, or application; opaque TCP/TLS passthrough cannot enforce HTTP paths or JWTs.
+- **`NetworkPolicy`, cloud firewalls, Pod Security, validating admission/RBAC, and application TLS/authorization** supply essential defense-in-depth when proxies are absent or bypassed.
+- **Egress gateways do not force outbound traffic through themselves automatically.** Inspect direct NAT, VPC peering, private endpoints, IPv6, and cross-cluster routes—especially where sensitive data traverses private links.
+- **Ambient/sidecarless meshes represent a distinct architecture**, not an automatic bypass finding; verify L4 mTLS and L7 waypoint/app enforcement explicitly.
+- **Telemetry requires multi-layer correlation**: link Pod UIDs, injection state, proxy/CNI/VPC flow logs, app audits, DNS, and collector health by synchronized event timestamps rather than treating missing proxy logs as standalone proof.
+- **Verify safety with security invariants and negative tests**: approved callers succeed with verified peer identities, while unauthorized callers fail across Service, Pod IP, and alternate paths.
+- When investigating a suspected bypass, follow disciplined response: **inventory scope, preserve evidence, apply surgical containment, fix the root cause, re-test positively and negatively, and execute rollouts/rollbacks without downgrading mTLS or authorization**.

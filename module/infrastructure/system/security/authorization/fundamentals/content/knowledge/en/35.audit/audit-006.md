@@ -1,84 +1,84 @@
-# Audit failed authorization: kiểm toán các yêu cầu bị từ chối quyền
+# Auditing Failed Authorization: Auditing Denied Access Requests
 
-## 1. Vì sao phải kiểm toán những lần phân quyền thất bại?
+## 1. Why Audit Failed Authorization Attempts?
 
-Giả sử người dùng của **tenant A** gửi `GET /documents/doc-42`, nhưng tài liệu thuộc **tenant B**. Server từ chối truy cập. Phản hồi `403 Forbidden` hoặc `404 Not Found` có thể đủ để ngăn việc đọc dữ liệu trong lần gọi này, nhưng chưa đủ để trả lời các câu hỏi kiểm toán:
+Suppose a user of **tenant A** sends `GET /documents/doc-42`, but the document belongs to **tenant B**. The server denies access. A `403 Forbidden` or `404 Not Found` response may suffice to stop reading the data on that call, yet it is insufficient to answer audit questions:
 
-- Chủ thể nào yêu cầu quyền, được xác thực bằng cách nào và đang hoạt động trong tenant nào?
-- Chủ thể muốn thực hiện **hành động** gì trên **tài nguyên** nào?
-- Quy tắc **RBAC**, **ABAC**, kiểm tra chủ sở hữu đối tượng hay ranh giới tenant nào dẫn đến việc từ chối?
-- Quyết định được đưa ra tại service nào, bằng phiên bản chính sách nào, có thật sự được thực thi hay không?
-- Đây là một lỗi cấu hình quyền, hành vi sử dụng sai thông thường hay chuỗi dò quét tài nguyên?
+- Which subject requested access, how were they authenticated, and in which tenant were they operating?
+- Which **action** did the subject attempt on which **resource**?
+- Which **RBAC**, **ABAC**, object-ownership check, or tenant boundary led to the denial?
+- In which service was the decision made, under which policy version, and was it actually enforced?
+- Is this a permission misconfiguration, normal misuse, or a resource-enumeration sweep?
 
-**Audit failed authorization** là việc ghi nhận, bảo vệ, phân tích và đối chiếu các yêu cầu **không được cấp quyền** với kết quả thực thi thực tế. Đây là một phần của nền tảng phân quyền theo **subject, action, resource, context**: việc kiểm toán cung cấp bằng chứng để điều tra và cải tiến chính sách, còn cơ chế phân quyền tại server mới có trách nhiệm ngăn truy cập trái phép.
+**Auditing failed authorization** is the recording, protecting, analyzing, and reconciling of **unauthorized/denied** requests against actual enforcement outcomes. It is part of authorization foundations built on **subject, action, resource, context**: auditing supplies evidence to investigate and refine policies, while server-side authorization enforcement bears the responsibility of blocking unauthorized access.
 
-Một lần `DENY` **không tự chứng minh có tấn công**; người dùng có thể dùng đường dẫn cũ hoặc vừa mất quyền. Ngược lại, không nhìn thấy `DENY` không chứng minh hệ thống an toàn: endpoint có thể đã quên kiểm tra quyền hoặc pipeline log bị mất sự kiện.
+A single `DENY` **does not by itself prove an attack**; a user may follow an old link or have just lost access. Conversely, seeing zero `DENY`s does not prove the system is safe: an endpoint may have forgotten to check permissions, or the logging pipeline may be dropping events.
 
-## 2. Xác định đúng loại thất bại
+## 2. Identifying the Exact Failure Type
 
-Không nên suy đoán kết quả phân quyền chỉ từ mã HTTP. Một phản hồi `404` có thể che giấu sự tồn tại của tài nguyên, còn `500` có thể xảy ra sau một quyết định `ALLOW` hợp lệ.
+Never infer authorization outcomes solely from HTTP status codes. A `404` response may intentionally mask resource existence, while a `500` can occur after a valid `ALLOW` decision.
 
-| Trường hợp | Kết quả phân quyền | Loại bằng chứng | Phản hồi API thường gặp |
+| Case | Authorization outcome | Evidence type | Typical API response |
 |---|---|---|---|
-| Không có thông tin xác thực hợp lệ | Chưa thể xác định chủ thể để quyết định quyền | **Authentication failure**; ghi sự kiện xác thực riêng | `401` |
-| Chủ thể hợp lệ nhưng thiếu vai trò được yêu cầu | `DENY` | Authorization failure: `ROLE_MISSING` | `403` |
-| Chủ thể có role nhưng không sở hữu object | `DENY` | Authorization failure: `OWNER_MISMATCH` | `403` hoặc `404` |
-| Tenant hiện hành khác tenant của tài nguyên | `DENY` | Authorization failure: `TENANT_MISMATCH` | `403` hoặc `404` |
-| Thuộc tính bắt buộc không thỏa (MFA, trạng thái, phạm vi) | `DENY` | Authorization failure: `CONDITION_NOT_MET` | `403` |
-| Dịch vụ đánh giá policy bị timeout/không sẵn sàng | `ERROR`, xử lý theo **fail closed** | Lỗi hệ thống phân quyền: `POLICY_UNAVAILABLE` | Thường `503` |
-| Quyết định `ALLOW` nhưng nghiệp vụ lỗi | `ALLOW` | Business/application error; **không** gắn nhãn authorization failure | `4xx`/`5xx` tùy nguyên nhân |
-| Phát hiện truy cập vượt quyền vì đường thực thi bỏ qua PEP | Có thể **không có quyết định** | Security incident / enforcement gap | Không thể suy ra từ HTTP |
+| No valid authentication credentials | Cannot identify subject to decide permissions | **Authentication failure**; record separate auth event | `401` |
+| Valid subject missing required role | `DENY` | Authorization failure: `ROLE_MISSING` | `403` |
+| Subject has role but does not own object | `DENY` | Authorization failure: `OWNER_MISMATCH` | `403` or `404` |
+| Active tenant differs from resource tenant | `DENY` | Authorization failure: `TENANT_MISMATCH` | `403` or `404` |
+| Required attribute unsatisfied (MFA, status, scope) | `DENY` | Authorization failure: `CONDITION_NOT_MET` | `403` |
+| Policy evaluation service timed out/unavailable | `ERROR`, handled **fail closed** | Authorization system error: `POLICY_UNAVAILABLE` | Usually `503` |
+| `ALLOW` decision but business logic failed | `ALLOW` | Business/application error; **do not** label as authorization failure | `4xx`/`5xx` per cause |
+| Privilege bypass discovered because execution skipped PEP | May have **no decision** | Security incident / enforcement gap | Cannot be inferred from HTTP |
 
-`DENY` là quyết định của **Policy Decision Point (PDP)**; **Policy Enforcement Point (PEP)** phải chặn thao tác. `ERROR` trong quá trình kiểm tra quyền không nên được chuyển thành `ALLOW`. Để điều tra chính xác, nhật ký có thể ghi riêng **`decision`** và **`enforcement_result`** thay vì trộn chúng với nhau. Việc người dùng không được phép biết tài nguyên tồn tại có thể khiến API trả `404`; mã từ chối nội bộ vẫn phải được lưu an toàn trong audit log.
+`DENY` is a decision from the **Policy Decision Point (PDP)**; the **Policy Enforcement Point (PEP)** must block the operation. An `ERROR` during permission evaluation must never turn into `ALLOW`. For accurate investigations, logs can separately record **`decision`** and **`enforcement_result`** instead of conflating them. When users are not permitted to know a resource exists, the API may return `404`; the internal denial code must still be safely stored in the audit log.
 
-## 3. Ghi ở đâu để quan sát được quyết định thực tế?
+## 3. Where to Log to Observe Actual Decisions?
 
-Kiểm toán phải bám theo các điểm **thực sự quyết định và thực thi quyền tại server**, ví dụ middleware, service method, resolver, job handler, consumer hoặc tầng truy cập dữ liệu. Log ở API gateway hữu ích nhưng không đủ nếu chính sách cần `owner_id`, `document.tenant_id`, trạng thái hóa đơn hoặc thuộc tính người dùng mà gateway không nắm được.
+Auditing must hook into the server points that **actually decide and enforce permissions**, such as middleware, service methods, resolvers, job handlers, consumers, or data-access layers. API gateway logs are useful but insufficient when policies require `owner_id`, `document.tenant_id`, invoice status, or user attributes unavailable to the gateway.
 
 ```mermaid
 flowchart TD
-  A[Request / background job] --> B{Xác thực chủ thể?}
-  B -->|Không| C[Authentication failure event]
-  B -->|Có| D[PEP: chuẩn bị subject, action, resource, context]
-  D --> E[PDP: đánh giá RBAC / ABAC / object / tenant]
+  A[Request / background job] --> B{Subject authenticated?}
+  B -->|No| C[Authentication failure event]
+  B -->|Yes| D[PEP: assemble subject, action, resource, context]
+  D --> E[PDP: evaluate RBAC / ABAC / object / tenant]
   E --> F{Decision}
-  F -->|ALLOW| G[Thực hiện thao tác có ràng buộc dữ liệu]
-  F -->|DENY| H[Chặn thao tác, 403 hoặc 404]
-  F -->|ERROR| I[Fail closed, phản hồi lỗi phù hợp]
+  F -->|ALLOW| G[Execute operation with data constraints]
+  F -->|DENY| H[Block operation, 403 or 404]
+  F -->|ERROR| I[Fail closed, appropriate error response]
   H --> J[Authorization audit event]
   I --> J
   J --> K[Outbox / durable queue]
   K --> L[Central collector]
-  L --> M[(Kho audit được bảo vệ)]
-  M --> N[Điều tra / cảnh báo / đối soát]
+  L --> M[(Protected audit store)]
+  M --> N[Investigation / alerting / reconciliation]
 ```
 
-Nếu một request đi qua nhiều service hoặc kiểm tra nhiều object, có thể phát sinh **nhiều quyết định**, mỗi quyết định có `event_id` riêng nhưng dùng chung `trace_id` hoặc `request_id`. Không nên ghi một `DENY` ở gateway rồi mặc định mọi service phía sau đều đã kiểm tra. Với thao tác hàng loạt, phải kiểm tra quyền trên **từng đối tượng hoặc phạm vi truy vấn**, đồng thời ghi được đối tượng/phạm vi nào bị từ chối mà không làm lộ dữ liệu không được phép.
+If one request traverses multiple services or checks multiple objects, **multiple decisions** may occur, each with its own `event_id` while sharing `trace_id` or `request_id`. Never log one `DENY` at the gateway and assume every downstream service checked permissions. For batch operations, check permissions on **each object or query scope**, and record which object/scope was denied without leaking disallowed data.
 
-Nhật ký cần được phát sinh từ ngữ cảnh **do server xác minh**: principal từ kết quả xác thực, tenant đã kiểm tra, loại tài nguyên và metadata từ nguồn tin cậy. Không dùng `userId`, `roles` hay `tenantId` tùy ý trong request body làm danh tính kiểm toán.
+Logs must originate from **server-verified** context: principal from authentication results, verified tenant, resource type, and metadata from trusted sources. Never use arbitrary `userId`, `roles`, or `tenantId` from the request body as audit identities.
 
-## 4. Thiết kế một authorization failure event có ích
+## 4. Designing a Useful Authorization Failure Event
 
-Một sự kiện tốt trả lời được **ai, làm gì, lên đối tượng nào, ở đâu, khi nào, vì sao thất bại và có bị chặn không**. Nên dùng schema có phiên bản và mã lý do chuẩn hóa để nhiều service có thể được tìm kiếm bằng cùng truy vấn.
+A good event answers **who, did what, to which object, where, when, why it failed, and whether it was blocked**. Use a versioned schema and standardized reason codes so multiple services can be queried uniformly.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `event_id`, `schema_version` | ID duy nhất để chống trùng sự kiện và kiểm soát thay đổi schema. |
-| `occurred_at`, `received_at` | Thời điểm xảy ra quyết định và lúc collector nhận được; dùng UTC. |
-| `trace_id`, `request_id` | Liên kết request, quyết định phân quyền và thao tác nghiệp vụ qua nhiều service. |
-| `service`, `enforcement_point` | Service và điểm đã kiểm tra quyền. |
-| `subject.id`, `subject.type` | Chủ thể đã xác thực; có thể là user hoặc service account. |
-| `actor.id`, `on_behalf_of.id` *(khi cần)* | Phân biệt tác nhân thực hiện với chủ thể được ủy quyền/đại diện. |
-| `subject_tenant_id` | Tenant hiện hành được server xác nhận. |
-| `action` | Quyền được xin, chẳng hạn `document:read`, `invoice:approve`, `report:export`. |
-| `resource.type`, `resource.id` | Loại và định danh tài nguyên; tránh dump nội dung của tài nguyên. |
-| `resource.tenant_id` | Tenant sở hữu tài nguyên **nếu đã biết an toàn từ dữ liệu đáng tin cậy**. |
-| `decision`, `reason_code` | `DENY` hoặc `ERROR`, đi kèm mã ổn định như `ROLE_MISSING`, `TENANT_MISMATCH`. |
-| `policy.id`, `policy.version` | Policy/rule đã được đánh giá và phiên bản tại thời điểm quyết định. |
-| `enforcement_result` | Xác nhận PEP thực sự đã `BLOCKED`, hoặc trạng thái khác khi có lỗi. |
-| `context_summary` | Một số thuộc tính ảnh hưởng tới quyết định, đã được kiểm soát và lọc dữ liệu nhạy cảm. |
+| `event_id`, `schema_version` | Unique ID for event deduplication and schema evolution control. |
+| `occurred_at`, `received_at` | Decision timestamp and collector receipt timestamp; use UTC. |
+| `trace_id`, `request_id` | Correlates request, authorization decision, and business actions across services. |
+| `service`, `enforcement_point` | Service and exact checkpoint that evaluated permissions. |
+| `subject.id`, `subject.type` | Authenticated subject; may be a user or service account. |
+| `actor.id`, `on_behalf_of.id` *(when needed)* | Distinguishes the acting agent from the delegated/represented subject. |
+| `subject_tenant_id` | Active tenant verified by the server. |
+| `action` | Requested permission, e.g., `document:read`, `invoice:approve`, `report:export`. |
+| `resource.type`, `resource.id` | Resource type and identifier; avoid dumping resource contents. |
+| `resource.tenant_id` | Resource-owning tenant **if safely known from trusted data**. |
+| `decision`, `reason_code` | `DENY` or `ERROR`, paired with stable codes like `ROLE_MISSING`, `TENANT_MISMATCH`. |
+| `policy.id`, `policy.version` | Policy/rule evaluated and its version at decision time. |
+| `enforcement_result` | Confirms the PEP actually `BLOCKED`, or another state upon error. |
+| `context_summary` | Controlled, sensitive-data-filtered attributes influencing the decision. |
 
-**Ví dụ:** user có role `viewer` thuộc tenant A yêu cầu đọc tài liệu của tenant B; service xác minh metadata nội bộ và từ chối.
+**Example:** a user with role `viewer` in tenant A requests reading a document belonging to tenant B; the service checks internal metadata and denies it.
 
 ```json
 {
@@ -105,17 +105,17 @@ Một sự kiện tốt trả lời được **ai, làm gì, lên đối tượn
 }
 ```
 
-Không phải lúc nào server cũng được hoặc cần tra cứu tenant của đối tượng không được phép xem. Nếu `resource.tenant_id` chưa được xác minh hoặc việc tra cứu làm lộ thông tin, hãy **bỏ trường hoặc ghi `unknown` theo schema** thay vì đoán từ ID do client gửi. Các ID cũng có thể là dữ liệu nhạy cảm; cần hạn chế quyền xem và có thể dùng pseudonym nếu mục tiêu kiểm toán cho phép.
+The server is not always allowed or required to look up the tenant of an unauthorized object. If `resource.tenant_id` is unverified or looking it up leaks information, **omit the field or record `unknown` per schema** rather than guessing from client-sent IDs. IDs themselves can be sensitive data; restrict read access and use pseudonyms if audit goals permit.
 
-### Quy ước `reason_code`
+### `reason_code` Conventions
 
-Các mã lý do có thể bao gồm `ROLE_MISSING`, `PERMISSION_MISSING`, `OWNER_MISMATCH`, `TENANT_MISMATCH`, `CONDITION_NOT_MET`, `EXPLICIT_DENY`, `POLICY_UNAVAILABLE` và `POLICY_EVALUATION_ERROR`. Mã lý do phải **khớp kết quả policy thực tế**: đừng ghi `ROLE_MISSING` khi quyết định do thiếu MFA hoặc từ chối theo tenant. Nên giữ bảng mã có phiên bản và hạn chế chuỗi lỗi tự do.
+Reason codes may include `ROLE_MISSING`, `PERMISSION_MISSING`, `OWNER_MISMATCH`, `TENANT_MISMATCH`, `CONDITION_NOT_MET`, `EXPLICIT_DENY`, `POLICY_UNAVAILABLE`, and `POLICY_EVALUATION_ERROR`. Reason codes must **match the actual policy outcome**: never record `ROLE_MISSING` when the denial was due to missing MFA or tenant mismatch. Maintain a versioned code table and avoid free-form error strings.
 
-Lý do kiểm toán nội bộ không nhất thiết là thông điệp trả cho client. Ví dụ, trả `404` chung để tránh tiết lộ tài nguyên tồn tại, trong khi audit log chỉ dành cho người có quyền cho biết `TENANT_MISMATCH`.
+Internal audit reasons need not match the message returned to the client. For example, return a generic `404` to avoid revealing resource existence, while the audit log accessible only to authorized personnel records `TENANT_MISMATCH`.
 
-## 5. Ví dụ thực thi audit tại PEP
+## 5. Example PEP Audit Enforcement
 
-Minh họa sau dùng TypeScript ở tầng service. `loadAuthorizationMetadata` là hàm nội bộ có kiểm soát, chỉ trả metadata cần cho quyết định; không trả nội dung tài liệu trước khi có `ALLOW`. Hàm ghi sự kiện **được gọi khi phát hiện `DENY` hoặc lỗi đánh giá policy**, và phải phối hợp với chính sách độ bền của hệ thống log.
+The illustration below uses service-layer TypeScript. `loadAuthorizationMetadata` is a controlled internal helper returning only metadata needed for the decision; it never returns document contents prior to `ALLOW`. The event writer **is invoked when `DENY` or a policy evaluation error occurs**, coordinated with the log system's durability policy.
 
 ```ts
 type PolicyDecision =
@@ -124,8 +124,8 @@ type PolicyDecision =
   | { effect: "ERROR"; reasonCode: string; policyId: string; policyVersion: string };
 
 type RequestContext = {
-  subjectId: string;       // lấy từ kết quả xác thực ở server
-  activeTenantId: string;  // tenant đã được xác minh
+  subjectId: string;       // obtained from server authentication
+  activeTenantId: string;  // verified tenant
   requestId: string;
   traceId: string;
 };
@@ -154,8 +154,8 @@ async function readDocument(ctx: RequestContext, documentId: string) {
   }
 
   if (decision.effect !== "ALLOW") {
-    // auditOutbox.persist() phải bảo đảm ghi bền vững theo chính sách triển khai;
-    // nếu ghi thất bại, lỗi được xử lý theo quy định vận hành và luôn chặn truy cập.
+    // auditOutbox.persist() must ensure durable writes per deployment policy;
+    // if writing fails, handle per operational rules and always block access.
     await auditOutbox.persist({
       event_id: crypto.randomUUID(),
       schema_version: "1.0",
@@ -179,45 +179,45 @@ async function readDocument(ctx: RequestContext, documentId: string) {
     });
 
     if (decision.effect === "ERROR") throw new ServiceUnavailableError();
-    throw new ForbiddenError(); // có thể chọn 404 để che giấu sự tồn tại
+    throw new ForbiddenError(); // may choose 404 to mask existence
   }
 
-  // Repository cũng phải ràng buộc tenant/đối tượng tại thời điểm lấy dữ liệu.
+  // Repository must also bind tenant/object constraints when fetching data.
   return documentRepository.findByIdWithinTenant(documentId, ctx.activeTenantId);
 }
 ```
 
-Đây là mã **minh họa kiến trúc**, không phải một ứng dụng chạy độc lập: `policyEngine`, `auditOutbox`, các lớp exception và repository là adapter cần cài đặt. Nếu một policy hợp lệ cho phép **truy cập xuyên tenant có kiểm soát**, repository phải hỗ trợ đúng phạm vi được cấp thay vì áp dụng cố định `activeTenantId`; ví dụ trên giả định tài liệu chỉ được đọc trong tenant hiện hành. Với trường hợp không tìm thấy metadata, nên ghi **resource lookup event** nếu cần điều tra, không tùy tiện gán một lỗi tìm kiếm thành `DENY`.
+This is **architecture-illustrative** code, not a standalone runnable app: `policyEngine`, `auditOutbox`, exception classes, and repository are adapters to implement. If a valid policy allows **controlled cross-tenant access**, the repository must enforce that granted scope instead of hardcoding `activeTenantId`; the example above assumes documents are readable only within the active tenant. When metadata is not found, record a **resource lookup event** if needed for investigation rather than arbitrarily labeling a lookup miss as `DENY`.
 
-Cần phân biệt **ghi nhận quyết định** với **xác nhận response đã được trả**. `enforcement_result: "BLOCKED"` trong ví dụ phản ánh PEP không gọi thao tác đọc sau quyết định từ chối; nếu cần bằng chứng về mã HTTP và việc kết thúc request, có thể ghi thêm kết quả ở lớp HTTP với cùng `request_id`. Khi policy hoặc dữ liệu bị thay đổi giữa kiểm tra và thao tác (TOCTOU), kết hợp kiểm tra quyền với điều kiện ở truy vấn cập nhật/đọc là cách bảo đảm server thực thi đúng phạm vi.
+Distinguish **recording the decision** from **confirming the response was returned**. `enforcement_result: "BLOCKED"` in the example indicates the PEP did not invoke the read operation after denial; if proof of HTTP status and request termination is needed, record an additional outcome at the HTTP layer sharing `request_id`. When policies or data change between check and execution (TOCTOU), combining permission checks with conditions on update/read queries ensures the server enforces the exact scope.
 
-## 6. Đưa sự kiện vào kho audit trung tâm một cách đáng tin cậy
+## 6. Reliably Delivering Events to the Central Audit Store
 
-Một log từ chối chỉ có giá trị khi được ghi, tìm lại và tin cậy. Chuỗi thu thập nên có **schema validation**, timestamp UTC, delivery qua hàng đợi bền vững hoặc outbox, xử lý retry/idempotency và kiểm soát quyền truy cập kho audit.
+A denial log has value only if it is recorded, retrievable, and trustworthy. The ingestion chain should include **schema validation**, UTC timestamps, delivery via durable queues or outboxes, retry/idempotency handling, and access control over the audit store.
 
-| Rủi ro | Cách xử lý |
+| Risk | Mitigation |
 |---|---|
-| Service hoặc collector bị gián đoạn | Dùng outbox/durable queue phù hợp SLA, retry có backoff, theo dõi backlog và dead-letter queue. |
-| Retry làm tăng sai số lượng `DENY` | Giữ nguyên `event_id` qua các lần gửi lại, deduplicate tại collector. |
-| Sự kiện có thiếu trường hoặc schema mới | Kiểm tra theo `schema_version`, cách ly bản ghi lỗi và cảnh báo; không tự suy đoán kết quả quyền. |
-| Đồng hồ các service lệch nhau | Lưu cả `occurred_at` và `received_at`, đồng bộ thời gian; không tin thứ tự tuyệt đối nếu có clock skew. |
-| Audit log bị sửa hoặc xóa | Tách quyền ứng dụng và quyền quản trị log, giới hạn sửa/xóa, dùng lưu trữ bất biến hoặc chống sửa đổi khi phù hợp. |
-| Tenant này đọc log của tenant khác | Áp dụng authorization tại server cho chính API tìm kiếm/xuất audit log; ghi lại các lần truy cập log. |
-| Dữ liệu nhạy cảm lọt vào log | Dùng allowlist trường, mã lý do chuẩn hóa, che/redact bí mật và đặt retention theo yêu cầu. |
+| Service or collector interrupted | Use an SLA-appropriate outbox/durable queue, backoff retries, backlog monitoring, and dead-letter queues. |
+| Retries inflate `DENY` counts | Preserve the same `event_id` across redeliveries; deduplicate at the collector. |
+| Event misses fields or has a new schema | Validate against `schema_version`, quarantine malformed records, and alert; never guess permission results. |
+| Service clocks drift | Record both `occurred_at` and `received_at`, synchronize clocks; do not trust absolute ordering under clock skew. |
+| Audit logs altered or deleted | Separate application and log-admin privileges, restrict edits/deletes, use immutable or tamper-evident storage where appropriate. |
+| One tenant reads another tenant's logs | Enforce server-side authorization on audit search/export APIs; log audit access itself. |
+| Sensitive data leaks into logs | Use field allowlists, standardized reason codes, secret redaction, and policy-based retention. |
 
-Trong các hệ thống có yêu cầu kiểm toán nghiêm ngặt, có thể phải **dừng thao tác nhạy cảm khi không thể ghi audit event bền vững**. Ở nơi khác, một outbox cục bộ có thể cho phép tiếp tục với cảnh báo và cơ chế gửi bù. Chính sách khi hỏng pipeline cần được xác định trước và kiểm thử. Dù pipeline lỗi, **không được biến `DENY` hoặc `ERROR` thành `ALLOW`**.
+In systems with strict audit requirements, it may be necessary to **halt sensitive operations when audit events cannot be durably written**. Elsewhere, a local outbox may allow proceeding with alerts and catch-up delivery. Failure policies for the logging pipeline must be defined up front and tested. Even if the pipeline fails, **never turn `DENY` or `ERROR` into `ALLOW`**.
 
-Không nên lấy mẫu ngẫu nhiên các sự kiện `DENY`/`ERROR` quan trọng chỉ vì lưu lượng lớn: sampling có thể làm mất chuỗi bằng chứng. Thay vào đó thiết kế khả năng mở rộng, phân tầng lưu trữ và chính sách retention hợp lý, đồng thời cân nhắc mức ghi `ALLOW` theo mục tiêu kiểm toán.
+Do not randomly sample critical `DENY`/`ERROR` events merely due to high volume: sampling can break the evidentiary chain. Instead design scalability, storage tiers, and reasonable retention policies, while tuning `ALLOW` logging volume according to audit goals.
 
-## 7. Đọc log để phân tích sự cố và tìm hành vi bất thường
+## 7. Reading Logs to Investigate Incidents and Detect Anomalies
 
-Một người điều tra nên bắt đầu từ `trace_id`, `request_id`, `subject.id` hoặc `resource.id`; lần theo các quyết định ở từng PEP và đối chiếu **access log**, **authentication log**, **business audit log**. Ba câu hỏi trọng tâm là:
+An investigator should start from `trace_id`, `request_id`, `subject.id`, or `resource.id`; trace decisions at each PEP; and correlate **access logs**, **authentication logs**, and **business audit logs**. Three core questions are:
 
-1. **Tại sao bị từ chối?** Xem `reason_code`, `policy.version`, vai trò/thuộc tính tại thời điểm đánh giá và ranh giới tenant.
-2. **Có được chặn thật không?** Xem `enforcement_result`, phản hồi API và tác động lên dữ liệu. Một log `DENY` không đủ nếu dữ liệu đã bị trả về trước đó.
-3. **Lần từ chối có nằm trong một chuỗi đáng nghi không?** Phân tích tốc độ, nhiều object/tenant đích, tài khoản đặc quyền, lỗi chính sách và thay đổi cấu hình gần thời điểm sự kiện.
+1. **Why was it denied?** Inspect `reason_code`, `policy.version`, roles/attributes at evaluation time, and tenant boundaries.
+2. **Was it actually blocked?** Inspect `enforcement_result`, API response, and data side effects. A `DENY` log is insufficient if data was already returned beforehand.
+3. **Is the denial part of a suspicious pattern?** Analyze rate, multiple target objects/tenants, privileged accounts, policy errors, and configuration changes around the event time.
 
-Ví dụ một truy vấn phát hiện số lần từ chối chéo tenant cao bất thường (bảng/column chỉ mang tính minh họa):
+Example query to detect abnormally high cross-tenant denials (table/columns illustrative):
 
 ```sql
 SELECT
@@ -234,57 +234,57 @@ GROUP BY subject_id, subject_tenant_id
 HAVING COUNT(*) >= :threshold;
 ```
 
-Đây là **tín hiệu cần điều tra**, không phải kết luận chắc chắn rằng tài khoản bị xâm nhập. Các dashboard có thể theo dõi tỷ lệ từ chối theo action/service/policy, lượng `ERROR` do PDP không sẵn sàng, thao tác nhạy cảm bị chặn và sự chênh lệch giữa số quyết định tại service với số sự kiện nhận ở collector. Thay đổi tỷ lệ `DENY` sau khi triển khai policy mới có thể là lỗi quyền hoặc tác dụng dự kiến của chính sách.
+This is an **investigative signal**, not proof of account compromise. Dashboards can track denial rates by action/service/policy, `ERROR` counts from PDP unavailability, blocked sensitive operations, and mismatches between service decision counts and collector ingestion counts. A shift in `DENY` rates after deploying a new policy may indicate a permission bug or the policy's intended effect.
 
-**Một tình huống điển hình:** trong 10 phút, một user thuộc tenant A xin xem 60 ID tài liệu khác nhau, hầu hết bị từ chối với `TENANT_MISMATCH`. Người điều tra dùng `trace_id` để đối chiếu request; kiểm tra có export/download thành công hay không; xác minh chính sách `documents.read` và nguyên nhân có thể là bug của client, cache sai tenant hoặc dò quét ID. Nếu tìm thấy request trả `200` với tài liệu thuộc tenant B mà không có quyết định `ALLOW` hợp lệ, đó là nghi vấn **bỏ qua thực thi quyền**, phải xử lý riêng với mức ưu tiên cao.
+**Typical scenario:** within 10 minutes, a user in tenant A requests 60 different document IDs, mostly denied with `TENANT_MISMATCH`. Investigators use `trace_id` to correlate requests; verify whether any export/download succeeded; check the `documents.read` policy; and find causes such as a client bug, cross-tenant cache pollution, or ID enumeration. If a request returned `200` with a tenant B document lacking a valid `ALLOW` decision, that indicates a suspected **authorization bypass**, which must be escalated separately at high priority.
 
-## 8. Bảo mật và quyền riêng tư của chính audit log
+## 8. Security and Privacy of the Audit Log Itself
 
-Authorization failure log có thể bộc lộ cấu trúc tenant, tên tài nguyên, role đặc quyền, đường dẫn nội bộ hoặc thói quen sử dụng. Không được coi log là dữ liệu công khai chỉ vì nó ghi lại những lần truy cập thất bại.
+Authorization failure logs can reveal tenant structure, resource names, privileged roles, internal paths, or usage habits. Never treat logs as public data simply because they record failed access.
 
-- **Không ghi secret:** token, password, session cookie, API key, header `Authorization`, request body thô hoặc thông tin cá nhân không cần thiết.
-- **Giảm thiểu dữ liệu:** ưu tiên ID, loại tài nguyên, mã lý do và các thuộc tính đã rút gọn; chỉ ghi nguyên trạng thông tin thực sự cần cho điều tra và được phép lưu.
-- **Tách quyền:** người điều tra, vận hành và quản trị có quyền xem khác nhau; áp dụng ranh giới tenant và kiểm toán cả hành động tìm kiếm/xuất log.
-- **Bảo toàn bằng chứng:** hạn chế chỉnh sửa, có retention, archive, xóa theo chính sách và cơ chế kiểm tra toàn vẹn phù hợp.
-- **Chống log injection:** event được serialize theo schema, escape khi hiển thị; không ghép message tùy ý từ tham số đường dẫn của client.
+- **Never log secrets:** tokens, passwords, session cookies, API keys, `Authorization` headers, raw request bodies, or unnecessary personal data.
+- **Minimize data:** prefer IDs, resource types, reason codes, and condensed attributes; log raw details only when genuinely required for investigation and permitted.
+- **Separate privileges:** investigators, operators, and administrators need different viewing rights; enforce tenant boundaries and audit log search/export actions as well.
+- **Preserve evidence:** restrict modifications, implement retention, archiving, policy-driven deletion, and appropriate integrity checks.
+- **Prevent log injection:** serialize events via schema, escape on display; never concatenate arbitrary strings from client path parameters.
 
-Ví dụ không nên ghi `"User alice@example.com bị từ chối đọc bảng lương của bob@example.com"`. Tốt hơn là lưu `subject.id`, `resource.id`, `action`, `reason_code`, `policy.version`; người có thẩm quyền mới dùng quy trình kiểm soát để truy xuất danh tính và nội dung liên quan.
+For instance, avoid logging `"User alice@example.com was denied reading payroll of bob@example.com"`. Better to store `subject.id`, `resource.id`, `action`, `reason_code`, `policy.version`; authorized personnel then use controlled workflows to resolve identities and related context.
 
-## 9. Kiểm thử audit failed authorization từ đầu đến cuối
+## 9. Testing Failed Authorization Auditing End-to-End
 
-Mục tiêu kiểm thử không chỉ là thấy `403`, mà phải chứng minh **không xảy ra truy cập trái phép**, có **bản ghi đúng** và có thể **truy xuất** bản ghi từ kho audit.
+The goal of testing is not just seeing `403`, but proving **no unauthorized access occurred**, an **accurate record exists**, and the record is **queryable** from the audit store.
 
-| Bài kiểm thử | Điều cần xác minh |
+| Test case | What to verify |
 |---|---|
-| RBAC: user thiếu quyền `invoice:approve` | Server không phê duyệt hóa đơn; có `DENY` và mã lý do vai trò/quyền chính xác. |
-| ABAC: user thiếu MFA hoặc điều kiện bắt buộc | Không tiếp tục thao tác; log ghi điều kiện liên quan bằng dữ liệu rút gọn. |
-| Object-level: user biết ID tài liệu người khác | Không đọc được nội dung; `DENY` gắn resource/action và mã lý do phù hợp. |
-| Cross-tenant: request giả mạo tenant hoặc object ID | Dùng tenant đã xác minh, không lộ dữ liệu tenant khác; event phản ánh ranh giới bị vi phạm. |
-| Endpoint phụ: download/export/bulk/background job | Đều kiểm tra quyền và ghi nhận quyết định bị từ chối, kể cả khi bypass UI hoặc gateway. |
-| Chưa xác thực hoặc token hết hạn | `401` và authentication log; không tự tạo một chủ thể giả cho authorization event. |
-| PDP timeout/policy lỗi | Fail closed, ghi hoặc có cơ chế phát hiện lỗi `ERROR`, đồng thời cảnh báo tình trạng PDP. |
-| API trả `404` để che giấu resource | Không tiết lộ resource cho client; audit nội bộ vẫn ghi đúng quyết định nếu được đánh giá. |
-| Gửi lặp event khi queue retry | Chỉ đếm một quyết định logic theo `event_id`. |
-| Audit collector lỗi/mất sự kiện | Có retry, backlog, cảnh báo hoặc hành vi đã quy định; không âm thầm coi kiểm toán thành công. |
-| Truy vấn/xuất audit log khác tenant | API log chặn truy cập và tự ghi dấu vết truy cập nhạy cảm. |
+| RBAC: user lacks `invoice:approve` | Server does not approve invoice; `DENY` recorded with accurate role/permission reason code. |
+| ABAC: user lacks MFA or required condition | Operation halted; log captures relevant condition with minimized data. |
+| Object-level: user knows another user's document ID | Cannot read contents; `DENY` bound to resource/action and matching reason code. |
+| Cross-tenant: request spoofs tenant or object ID | Uses verified tenant, leaks no cross-tenant data; event reflects boundary violation. |
+| Secondary endpoints: download/export/bulk/background jobs | All check permissions and log denied decisions, even when bypassing UI or gateway. |
+| Unauthenticated or expired token | `401` and authentication log; never fabricate a subject for an authorization event. |
+| PDP timeout/policy error | Fail closed, log or detect `ERROR`, and alert on PDP health. |
+| API returns `404` to mask resource | Does not reveal resource to client; internal audit still records accurate decision if evaluated. |
+| Duplicate event delivery during queue retry | Counts only one logical decision per `event_id`. |
+| Audit collector failure/event loss | Retries, backlog, alerts, or defined fallback behavior; never silently treats audit as succeeded. |
+| Querying/exporting another tenant's audit logs | Log API blocks access and audits the sensitive access attempt. |
 
-Khi xây dựng các bài kiểm thử **BOLA/IDOR**, hãy thay đổi `resource.id` nhưng giữ nguyên tài khoản đã xác thực, thử tài nguyên của người dùng khác và của tenant khác, sau đó kiểm tra cả dữ liệu trả về lẫn sự kiện audit. Khi thử **BFLA**, gọi trực tiếp endpoint chức năng đặc quyền thay vì dựa vào nút bị ẩn ở frontend. Đối với logic TOCTOU, thử quyền thay đổi giữa kiểm tra và thao tác dữ liệu để chắc chắn ràng buộc tại repository vẫn có hiệu lực.
+When writing **BOLA/IDOR** tests, vary `resource.id` while keeping the same authenticated account, testing resources owned by other users and other tenants, then check both returned data and audit events. When testing **BFLA**, call privileged functional endpoints directly instead of relying on hidden frontend buttons. For TOCTOU logic, change permissions between the check and data operation to verify repository-level constraints still hold.
 
-## 10. Bài thực hành ngắn
+## 10. Short Hands-on Exercise
 
-Một ứng dụng cho phép `editor` sửa tài liệu của chính mình trong tenant hiện hành. Người dùng `user-21` có role `editor` ở `tenant-A`, gửi `PATCH /documents/doc-99`. Metadata tin cậy cho biết `doc-99` thuộc `tenant-A` nhưng có `owner_id = user-88`.
+An application allows an `editor` to edit their own documents within the current tenant. User `user-21` holds role `editor` in `tenant-A` and sends `PATCH /documents/doc-99`. Trusted metadata shows `doc-99` belongs to `tenant-A` but has `owner_id = user-88`.
 
-**Yêu cầu:** xác định quyết định phân quyền, mã lý do thích hợp, trường audit phải lưu và cách kiểm chứng truy cập bị chặn.
+**Prompt:** identify the authorization decision, appropriate reason code, audit fields to store, and how to verify access was blocked.
 
-**Gợi ý lời giải:** Nếu policy yêu cầu bắt buộc là chủ sở hữu thì quyết định là `DENY`, mã `OWNER_MISMATCH`. Event phải chứa ID của `user-21`, tenant A, action `document:update`, ID của `doc-99`, policy ID/version, điểm thực thi, request/trace ID, timestamp UTC và `enforcement_result = BLOCKED`. Không lưu nội dung tài liệu hay payload PATCH nguyên gốc. Kiểm tra rằng nội dung và phiên bản tài liệu không đổi; truy vấn event từ kho audit theo `request_id`; đối chiếu phản hồi `403` hoặc `404` tùy hợp đồng API. Nếu chính sách cho phép editor sửa tài liệu của người khác, phải đánh giá lại theo **policy thực tế**: không thể kết luận `OWNER_MISMATCH` chỉ từ tên vai trò.
+**Solution hint:** If policy requires ownership, the decision is `DENY` with code `OWNER_MISMATCH`. The event must contain `user-21`'s ID, tenant A, action `document:update`, `doc-99`'s ID, policy ID/version, enforcement point, request/trace IDs, UTC timestamp, and `enforcement_result = BLOCKED`. Do not store document content or the raw PATCH payload. Verify document contents and version remained unchanged; query the event from the audit store by `request_id`; check for `403` or `404` response per API contract. If policy permits editors to edit others' documents, re-evaluate against the **actual policy**: never deduce `OWNER_MISMATCH` solely from a role name.
 
-## 11. Checklist trước khi vận hành
+## 11. Pre-Production Checklist
 
-1. Đặt PEP tại mọi đường thao tác nhạy cảm trên server; đánh giá đúng subject, action, resource, context theo RBAC/ABAC/object/tenant.
-2. Ghi `DENY` và `ERROR` bằng schema chung, `reason_code` chuẩn hóa, correlation ID và policy version.
-3. Đảm bảo PEP chặn thao tác; phân biệt quyết định quyền với mã HTTP, authentication failure và lỗi nghiệp vụ.
-4. Gửi audit event qua kênh có độ bền phù hợp, theo dõi mất event, retry, trùng lặp và độ trễ.
-5. Bảo vệ log trước sửa/xóa/truy cập trái phép; giới hạn dữ liệu nhạy cảm và thời gian lưu.
-6. Chứng minh bằng kiểm thử rằng **request trái quyền bị chặn** và **bằng chứng từ chối có thể được tra cứu**, kể cả khi nhiều service, tenant hoặc object tham gia.
+1. Place PEPs on every sensitive server-side path; accurately evaluate subject, action, resource, and context across RBAC/ABAC/object/tenant rules.
+2. Record `DENY` and `ERROR` using a shared schema, standardized `reason_code`, correlation IDs, and policy version.
+3. Ensure the PEP blocks execution; distinguish permission decisions from HTTP codes, authentication failures, and business errors.
+4. Deliver audit events over appropriately durable channels; monitor event loss, retries, duplicates, and latency.
+5. Protect logs against unauthorized modification/deletion/access; minimize sensitive data and define retention periods.
+6. Prove via testing that **unauthorized requests are blocked** and **denial evidence is queryable**, even across multiple services, tenants, or objects.
 
-**Audit failed authorization** có giá trị khi những sự kiện bị từ chối được ghi trung thực, gắn với chính sách và kết quả thực thi thực tế, lưu giữ an toàn và đủ dữ liệu để phân tích. Nó giúp phát hiện sai sót phân quyền và điều tra hành vi đáng ngờ mà không biến hệ thống log thành nơi làm lộ thêm dữ liệu nhạy cảm.
+**Auditing failed authorization** is valuable when denied events are recorded faithfully, tied to actual policy and enforcement outcomes, stored securely, and rich enough for analysis. It exposes authorization gaps and suspicious behavior without turning the logging system into another sensitive-data leak vector.

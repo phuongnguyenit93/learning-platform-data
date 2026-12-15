@@ -1,124 +1,124 @@
-# Tách khóa, client và bí mật giữa các môi trường
+# Isolating Keys, Clients, and Secrets Across Environments
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Một nền tảng học tập có thể có môi trường phát triển, kiểm thử, staging và production. Nếu những môi trường này dùng chung khóa ký, client secret hoặc tài khoản kết nối, một sự cố ở nơi thử nghiệm có thể ảnh hưởng trực tiếp tới đăng nhập và dữ liệu thật.
+A learning platform may have development, test, staging, and production environments. If these environments share signing keys, client secrets, or integration accounts, an incident in a test environment can directly impact production logins and real data.
 
-Bài học thuộc chương **Khóa và bí mật**, giúp bạn:
+This lesson belongs to the **Keys and Secrets** chapter and helps you:
 
-- Thiết kế ranh giới giữa các môi trường ở cấp triển khai, realm, issuer, client và kho bí mật.
-- Phân biệt cấu hình nên được chuẩn hóa với khóa, credential và trạng thái phải độc lập.
-- Quảng bá thay đổi cấu hình từ môi trường thấp lên production mà không mang theo bí mật hoặc dữ liệu người dùng.
-- Kiểm chứng API từ chối token khác môi trường và pipeline không thể dùng nhầm credential sản xuất.
-- Xử lý trường hợp đã sao chép khóa hoặc bí mật production sang môi trường thử nghiệm.
+- Design boundaries across environments at deployment, realm, issuer, client, and secret-store levels.
+- Separate configuration that should be standardized from keys, credentials, and state that must stay independent.
+- Promote configuration changes from lower environments to production without carrying over secrets or user data.
+- Verify APIs reject cross-environment tokens and pipelines cannot accidentally use production credentials.
+- Handle cases where production keys or secrets were copied into a test environment.
 
-Ví dụ dùng Keycloak làm nền tảng quản lý danh tính tập trung cho portal, API khóa học và tác vụ đồng bộ. Các nguyên tắc áp dụng cho nhiều ngôn ngữ và kiểu triển khai, không phụ thuộc framework ứng dụng cụ thể. Tên domain, client, đường dẫn kho và phiên bản trong bài đều là minh họa.
+Examples use Keycloak as a centralized identity management platform for a portal, course API, and sync job. Principles apply across languages and deployment models, independent of specific application frameworks. Domain names, clients, store paths, and versions in this article are illustrative.
 
-## 1. Tách môi trường là giới hạn phạm vi tin cậy
+## 1. Environment Isolation Bounds the Scope of Trust
 
-### 1.1. Những sự cố cần ngăn chặn
+### 1.1. Incidents to Prevent
 
-Giả sử staging được phép:
+Suppose staging is permitted to:
 
-- Cho lập trình viên thử các cấu hình đăng nhập mới.
-- Tạo người dùng thử có role quản trị.
-- Tăng mức log khi chẩn đoán.
-- Thay đổi provider và restart thường xuyên.
+- Let developers test new login configurations.
+- Create test users with admin roles.
+- Increase logging verbosity for diagnostics.
+- Change providers and restart frequently.
 
-Production lại phải bảo vệ tài khoản thật, quyền truy cập thật và tính sẵn sàng của hệ thống. Hai bên có mức độ tin cậy vận hành khác nhau. Nếu dùng chung credential, người có quyền ở staging có thể vô tình hoặc cố ý sử dụng quyền đó tại production.
+Production, meanwhile, must protect real accounts, real access rights, and system availability. Both sides have different operational trust levels. If credentials are shared, someone privileged in staging could intentionally or accidentally exercise those privileges in production.
 
-Mục tiêu tách môi trường có thể diễn đạt thành bốn yêu cầu:
+Environment isolation goals can be stated as four requirements:
 
 ```text
-Credential ở dev/staging không xác thực được với tài nguyên production.
-Token do issuer dev/staging phát hành không được API production chấp nhận.
-Thao tác xoay hoặc xóa ở non-production không làm đổi trạng thái production.
-Khôi phục hoặc tái tạo non-production không cần đọc bí mật production.
+Credentials in dev/staging cannot authenticate against production resources.
+Tokens issued by dev/staging issuers are rejected by production APIs.
+Rotating or deleting in non-production does not alter production state.
+Restoring or rebuilding non-production requires no access to production secrets.
 ```
 
-Không thể đạt các yêu cầu này chỉ bằng cách đổi màu giao diện hoặc thêm hậu tố `-dev` vào tên client. Tên giúp con người nhận biết; quyền và chuỗi tin cậy mới quyết định khả năng truy cập thực tế.
+These requirements cannot be achieved simply by changing theme colors or appending `-dev` to client names. Names help humans recognize things; permissions and trust chains determine actual access.
 
-### 1.2. Cấu hình giống nhau không đồng nghĩa giá trị bí mật giống nhau
+### 1.2. Identical Structure Does Not Mean Identical Secret Values
 
-Staging nên có cấu hình đủ gần production để thử được flow, role, mapper và quá trình triển khai. Sự tương đồng này không đòi hỏi dùng cùng private key, mật khẩu hay tài khoản bên ngoài.
+Staging should match production configuration closely enough to test flows, roles, mappers, and rollout mechanics. That parity does not require sharing private keys, passwords, or external service accounts.
 
-| Thành phần | Có thể chuẩn hóa giữa môi trường | Phần cần độc lập hoặc ánh xạ theo môi trường |
+| Component | Standardizable across environments | Must stay independent or mapped per environment |
 |---|---|---|
-| Authentication flow | Cấu trúc bước và chính sách đã kiểm soát | Tài khoản thật, phiên, credential và đầu kết nối |
-| Client scope, role, mapper | Mô hình và ý nghĩa nghiệp vụ | Gán quyền cho người dùng/service account thật |
-| Client | Loại ứng dụng, flow cần bật, cấu hình PKCE | Bản đăng ký cụ thể, redirect URI, secret, khóa client |
-| Realm signing | Thuật toán và yêu cầu độ mạnh | Cặp khóa riêng/công khai, vòng đời và lịch xoay |
-| SMTP, LDAP, IdP ngoài | Kiểu tích hợp và chính sách TLS | Tài khoản, credential, endpoint, phạm vi dữ liệu |
-| Kho bí mật | Cách cấp quyền và phân phối | Namespace, quyền đọc, giá trị và phiên bản |
-| Vận hành | Quy trình kiểm tra và quan sát | Quyền quản trị, dữ liệu log, backup và phục hồi |
+| Authentication flow | Step structure and controlled policies | Real accounts, sessions, credentials, and target endpoints |
+| Client scopes, roles, mappers | Business model and semantics | Role assignments to real users/service accounts |
+| Clients | Application type, enabled flows, PKCE requirements | Specific registration, redirect URIs, secrets, client keys |
+| Realm signing | Algorithms and strength requirements | Public/private key pairs, lifecycles, rotation schedules |
+| External SMTP, LDAP, IdPs | Integration type and TLS policy | Accounts, credentials, endpoints, data scope |
+| Secret stores | Authorization and distribution pattern | Namespaces, read permissions, values, versions |
+| Operations | Verification and monitoring procedures | Admin rights, log data, backups, and recovery |
 
-## 2. Chọn ranh giới triển khai và realm
+## 2. Choosing Deployment and Realm Boundaries
 
-### 2.1. Realm tạo ranh giới quản lý logic
+### 2.1. Realms Create a Logical Administrative Boundary
 
-Realm là không gian quản lý người dùng, client, role và group. Mỗi realm có cấu hình và các tài nguyên quản lý riêng. Các khái niệm realm và quyền quản trị được mô tả trong [Keycloak Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/).
+A realm is a management space for users, clients, roles, and groups. Each realm has its own configuration and managed resources. Realm concepts and administrative roles are described in the [Keycloak Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/).
 
-Có thể tạo các realm riêng trên một triển khai, chẳng hạn `learning-dev` và `learning-prod`. Điều đó giúp tách namespace danh tính, nhưng các realm vẫn có thể dùng chung:
+You can create separate realms on one deployment, such as `learning-dev` and `learning-prod`. This separates identity namespaces, yet the realms may still share:
 
-- Tiến trình hoặc cụm Keycloak.
-- Database và đường sao lưu.
-- Hệ thống file, volume hoặc provider cấp khóa.
-- Quản trị viên cấp cao, pipeline và credential quản lý triển khai.
-- Tài nguyên CPU, bộ nhớ và khả năng chịu lỗi.
+- Keycloak processes or cluster.
+- Database and backup paths.
+- Filesystems, volumes, or key providers.
+- Super-admins, pipelines, and deployment credentials.
+- CPU, memory, and fault-tolerance blast radius.
 
-Vì vậy, riêng realm không phải ranh giới cách ly tương đương máy chủ hoặc tài khoản hạ tầng riêng. Một sự cố ở quyền quản trị cao, tiến trình hoặc nguồn dữ liệu dùng chung có thể ảnh hưởng nhiều realm.
+Thus, a realm alone is not an isolation boundary equivalent to separate servers or infrastructure accounts. An incident at elevated admin privileges, shared processes, or shared data stores can impact multiple realms.
 
-### 2.2. Mức tách nên theo rủi ro thực tế
+### 2.2. Isolation Depth Should Follow Real Risk
 
-| Phương án | Lợi ích | Phụ thuộc chung cần hiểu |
+| Option | Benefit | Shared dependencies to understand |
 |---|---|---|
-| Client dev và prod trong cùng realm | Ít thành phần để vận hành | Cùng issuer, danh tính và nhiều chính sách realm; không tạo ranh giới môi trường mạnh |
-| Realm riêng trong cùng triển khai | Tách namespace và nhiều cấu hình quản lý | Chung vận hành, quản trị cấp cao, hạ tầng và nguồn dữ liệu |
-| Triển khai riêng cho production và non-production | Giảm phạm vi lỗi và quyền dùng chung | Vẫn cần kiểm tra IAM, kho bí mật, pipeline, backup và dịch vụ ngoài |
-| Triển khai cùng tài khoản hạ tầng/kho riêng theo môi trường | Ranh giới sâu hơn cho quyền và dữ liệu | Tăng chi phí vận hành và yêu cầu quản lý cấu hình nhất quán |
+| Dev and prod clients in same realm | Fewer components to operate | Same issuer, identities, and many realm policies; provides no strong environment boundary |
+| Separate realms in same deployment | Separates namespaces and many admin configs | Shares ops, super-admins, infrastructure, and data stores |
+| Separate deployments for prod vs non-prod | Shrinks failure blast radius and shared rights | Still verify IAM, secret stores, pipelines, backups, and external services |
+| Separate deployments plus per-env infra accounts/stores | Deeper boundaries for permissions and data | Higher ops overhead and stricter config-consistency requirements |
 
-Với hệ thống có dữ liệu thật và yêu cầu bảo mật đáng kể, nên thiết kế production tách khỏi hạ tầng thử nghiệm theo mức rủi ro tổ chức chấp nhận. Nếu do giới hạn nguồn lực phải dùng chung một số lớp, ghi rõ lớp nào dùng chung, ai có quyền và sự cố nào có thể vượt ranh giới.
+For systems holding real data and significant security requirements, separate production from test infrastructure according to organizational risk tolerance. If resource limits force sharing some layers, document exactly what is shared, who holds access, and which incidents could cross boundaries.
 
-Một triển khai riêng nhưng dùng chung tài khoản quản trị toàn quyền, cùng secret production trong pipeline dev và cùng bản sao database vẫn chưa đạt mục tiêu cách ly.
+Separate deployments that still share full-privilege admin accounts, production secrets inside dev pipelines, and shared database copies fail to achieve isolation.
 
 ```mermaid
 flowchart TB
-    T[Mẫu cấu hình được kiểm soát] --> D[Triển khai dev]
-    T --> S[Triển khai staging]
-    T --> P[Triển khai production]
-    VD[Kho bí mật dev] --> D
-    VS[Kho bí mật staging] --> S
-    VP[Kho bí mật production] --> P
-    D --> AD[Ứng dụng và API dev]
-    S --> AS[Ứng dụng và API staging]
-    P --> AP[Ứng dụng và API production]
+    T[Controlled config template] --> D[Dev deployment]
+    T --> S[Staging deployment]
+    T --> P[Production deployment]
+    VD[Dev secret store] --> D
+    VS[Staging secret store] --> S
+    VP[Production secret store] --> P
+    D --> AD[Dev apps and APIs]
+    S --> AS[Staging apps and APIs]
+    P --> AP[Production apps and APIs]
 ```
 
-Các mũi tên từ kho bí mật chỉ đi tới workload của cùng môi trường. Mẫu cấu hình được chia sẻ không chứa các giá trị bí mật của ba kho.
+Arrows from each secret store point solely to workloads in the matching environment. Shared config templates contain none of the secret values from the three stores.
 
-## 3. Issuer là một phần của danh tính môi trường
+## 3. Issuer Is Part of Environment Identity
 
-### 3.1. Dùng issuer rõ ràng và ổn định
+### 3.1. Use Clear, Stable Issuers
 
-Ví dụ triển khai riêng nhưng giữ cùng tên realm:
+Example of separate deployments keeping the same realm name:
 
-| Môi trường | Issuer minh họa |
+| Environment | Illustrative issuer |
 |---|---|
 | Dev | `https://sso.dev.example.org/realms/learning` |
 | Staging | `https://sso.staging.example.org/realms/learning` |
 | Production | `https://sso.example.org/realms/learning` |
 
-Tên realm giống nhau không làm ba issuer giống nhau. Ngược lại, đổi tên client thành `portal-dev` trong cùng issuer không tạo ra một máy chủ phát hành độc lập.
+Identical realm names do not make three issuers identical. Conversely, renaming a client to `portal-dev` under the same issuer does not create an independent issuing server.
 
-Cấu hình discovery của Keycloak được công bố ở đường dẫn `/realms/{realm-name}/.well-known/openid-configuration`. Client có thể dùng metadata này để lấy endpoint của đúng issuer. Xem [Keycloak: Securing applications and services with OpenID Connect](https://www.keycloak.org/securing-apps/oidc-layers).
+Keycloak discovery metadata is served at `/realms/{realm-name}/.well-known/openid-configuration`. Clients can use this metadata to obtain endpoints for the right issuer. See [Keycloak: Securing applications and services with OpenID Connect](https://www.keycloak.org/securing-apps/oidc-layers).
 
-Ứng dụng production phải lấy metadata từ issuer production được cấu hình tin cậy. Không đọc `iss`, `jku` hoặc URL khác do token tự cung cấp rồi tải khóa tùy ý từ mạng để quyết định tin cậy.
+Production applications must fetch metadata from the configured trusted production issuer. Never read `iss`, `jku`, or other URLs supplied by a token to fetch keys arbitrarily over the network for trust decisions.
 
-### 3.2. Client ID có thể giống, nhưng bản đăng ký phải riêng
+### 3.2. Client IDs Can Match, but Registrations Must Be Separate
 
-Có thể sử dụng client ID `course-api` trong cả ba realm/triển khai để chuẩn hóa cấu hình. Trong mỗi môi trường, đó là một bản đăng ký độc lập. Không cần làm client ID bí mật và cũng không coi việc thêm tên môi trường vào ID là biện pháp thay thế tách issuer.
+You can use client ID `course-api` across all three realms/deployments to standardize configuration. In each environment, it is an independent registration. Client IDs need not be secret, and appending an environment name to an ID is no substitute for separating issuers.
 
-Nếu cùng dùng audience `course-api`, API production càng phải xác minh issuer chính xác. Token staging có thể mang cùng audience và role nhưng vẫn phải bị từ chối tại production.
+If all environments share audience `course-api`, production APIs must enforce issuer verification even more strictly. A staging token may carry the exact same audience and role yet must still be rejected in production.
 
 ```text
 Token A:
@@ -126,20 +126,20 @@ Token A:
   aud = course-api
   role = course-admin
 
-API production chỉ tin:
+Production API trusts only:
   iss = https://sso.example.org/realms/learning
-  aud chứa audience đã cấu hình cho API
+  aud contains configured API audience
 
-Kết quả: Token A bị từ chối trước khi cấp quyền quản trị.
+Outcome: Token A is rejected before granting admin access.
 ```
 
-Không dùng claim tự đặt như `environment=prod` làm bằng chứng duy nhất. Một issuer staging có thể phát hành claim mang chuỗi đó nếu cấu hình bị thay đổi; API vẫn phải dựa vào issuer và khóa đã được tin cậy từ trước.
+Never rely on custom claims like `environment=prod` as sole proof. A staging issuer could emit a claim with that string if misconfigured; APIs must rely on pre-trusted issuers and keys.
 
-### 3.3. Chữ ký hợp lệ chưa đủ
+### 3.3. A Valid Signature Is Not Enough
 
-Bên xác minh cần ràng buộc thuật toán, issuer, audience, thời gian và loại token đúng mục đích. Các yêu cầu này được trình bày trong [RFC 8725, phần 3](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
+Verifiers must enforce algorithm, issuer, audience, time, and purpose-matched token type. These requirements are detailed in [RFC 8725, Section 3](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
 
-Mã giả cho API production:
+Pseudocode for a production API:
 
 ```text
 config = load_trusted_production_configuration()
@@ -157,75 +157,75 @@ validate_time_and_token_purpose(claims)
 apply_production_authorization_policy(claims)
 ```
 
-Không cache khóa chỉ theo `kid` trên toàn bộ hệ thống. `kid` là gợi ý chọn khóa trong ngữ cảnh tập khóa, không phải định danh toàn cầu của môi trường. Cache phải được phân vùng theo issuer tin cậy và cấu hình tương ứng. Hai realm có `kid` giống nhau không được khiến API dùng nhầm khóa hoặc bỏ qua kiểm tra issuer.
+Never cache keys system-wide keyed solely by `kid`. `kid` is a lookup hint within a key set, not a global environment identifier. Caches must be partitioned by trusted issuer and matching configuration. Identical `kid`s across two realms must never make an API use the wrong key or skip issuer checks.
 
-## 4. Khóa ký và khóa mã hóa phải có vòng đời riêng
+## 4. Signing and Encryption Keys Must Have Separate Lifecycles
 
-### 4.1. Không sao chép private key giữa môi trường
+### 4.1. Never Copy Private Keys Between Environments
 
-Production và non-production có thể dùng cùng thuật toán, nhưng phải tạo vật liệu khóa độc lập. Nếu dùng chung private key, nơi có mức bảo vệ thấp hơn có thể tạo chữ ký bằng vật liệu mà nơi còn lại đang tin cậy.
+Production and non-production may use the same algorithms, yet must generate independent key material. Sharing private keys lets a lower-security environment craft signatures trusted by the other.
 
-Ngay cả khi các API đều kiểm tra issuer đúng, việc tái sử dụng khóa vẫn làm tăng rủi ro: người có private key có khả năng tự tạo nội dung token và ký nó. Không coi kiểm tra issuer là lý do để chấp nhận chia sẻ private key.
+Even when APIs validate issuers properly, key reuse increases exposure: anyone holding the private key can forge token contents and sign them. Never treat issuer validation as an excuse to share private keys.
 
-Cần tách:
+Separate:
 
-- Khóa ký token và các hiện vật liên quan của từng realm/môi trường.
-- Khóa mã hóa hoặc giải mã của các tích hợp cần dùng.
-- Khóa riêng của client khi xác thực bằng chữ ký.
-- Quyền truy cập provider khóa hoặc hệ thống quản lý khóa bên ngoài.
-- Bản sao lưu có chứa vật liệu khóa và quyền khôi phục chúng.
+- Token signing keys and related artifacts per realm/environment.
+- Encryption or decryption keys for integrations using them.
+- Client private keys when using signature-based client auth.
+- Access permissions to key providers or external KMS systems.
+- Backups holding key material and permissions to restore them.
 
-Với các khóa hoặc chứng thư chỉ có tính công khai, việc phân phối cho bên xác minh là bình thường. Điều cần kiểm soát là chúng được gắn vào **tập tin cậy nào**. Không đưa khóa công khai staging vào tập tin cậy của API production chỉ để một bài kiểm thử chạy qua.
+For strictly public keys or certificates, distributing them to verifiers is normal. What must be controlled is **which trust store** they enter. Never add staging public keys to a production API's trust store merely to make a test pass.
 
-### 4.2. Không xoay đồng loạt chỉ vì dùng chung mẫu cấu hình
+### 4.2. Do Not Rotate All Environments Together Merely Because They Share a Template
 
-Mẫu cấu hình có thể quy định thuật toán và lịch nhắc xoay, nhưng thời điểm thực hiện cần được điều phối theo môi trường. Thử quy trình ở dev/staging trước rồi áp dụng production giúp phát hiện lỗi mà không kéo mọi môi trường vào cùng sự cố.
+A config template can standardize algorithms and rotation reminders, while execution timing should be coordinated per environment. Testing procedures in dev/staging before production catches issues without pulling every environment into a single outage.
 
-Việc xoay có hai mốc: bắt đầu ký bằng khóa mới và ngừng tin khóa cũ. Giữ khóa cũ để xác minh hiện vật còn hợp lệ theo kế hoạch của chính môi trường đó. Không dùng lịch token staging để tính thời điểm gỡ khóa production.
+Rotation has two milestones: starting signing with the new key and stopping trust in the old key. Keep old keys to verify valid artifacts per that specific environment's plan. Never use staging token schedules to compute production key removal times.
 
-Nếu nguồn khóa từng bị sao chép sang môi trường ít tin cậy, tình huống cần được đánh giá như khả năng lộ private key. Giữ khóa cũ trong thời gian dài để bảo toàn token có thể tiếp tục giữ khả năng giả mạo. Khi đó phải dùng kế hoạch ứng cứu, không chỉ lịch xoay định kỳ.
+If a key source was ever copied into a lower-trust environment, treat the situation as potential private key compromise. Keeping the old key long-term to preserve tokens could leave forgery open. In that case, execute an incident response plan rather than a routine rotation schedule.
 
-## 5. Tách client, redirect URI và quyền service account
+## 5. Isolating Clients, Redirect URIs, and Service Account Permissions
 
-### 5.1. Mỗi môi trường có tập URL cho phép riêng
+### 5.1. Each Environment Has Its Own Allowed URL Set
 
-Ví dụ client web `learning-portal`:
+Example web client `learning-portal`:
 
-| Trường | Staging | Production |
+| Field | Staging | Production |
 |---|---|---|
-| URL ứng dụng | `https://portal.staging.example.org` | `https://portal.example.org` |
+| Application URL | `https://portal.staging.example.org` | `https://portal.example.org` |
 | Redirect URI | `https://portal.staging.example.org/oidc/callback` | `https://portal.example.org/oidc/callback` |
-| Web origin cần cho phép | `https://portal.staging.example.org` | `https://portal.example.org` |
-| Đích sau đăng xuất | URL đã đăng ký của staging | URL đã đăng ký của production |
-| Credential backend | Giá trị riêng của staging | Giá trị riêng của production |
+| Allowed Web Origin | `https://portal.staging.example.org` | `https://portal.example.org` |
+| Post-logout target | Registered staging URL | Registered production URL |
+| Backend credential | Staging-specific value | Production-specific value |
 
-Ngoài redirect URI, kiểm tra Root URL, Home URL, Admin URL, post-logout redirect URI và các URL gọi ngược phù hợp cấu hình thực tế. Một trường còn trỏ staging có thể gửi thông báo hoặc kết quả giao thức tới sai môi trường.
+Beyond redirect URIs, inspect Root URL, Home URL, Admin URL, post-logout redirect URIs, and callback URLs matching real config. One field still pointing to staging can send notifications or protocol responses to the wrong environment.
 
-Đăng ký URI chính xác, chỉ cho phép những đích cần thiết. Không thêm `localhost`, domain dev hoặc wildcard rộng vào client production để tiện thử. Thực hành đối chiếu redirect URI chính xác và tránh open redirect được mô tả trong [RFC 9700, phần 4.1.3](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.1.3).
+Register exact URIs, permitting only needed destinations. Never add `localhost`, dev domains, or broad wildcards to production clients for testing convenience. Exact redirect URI matching and preventing open redirects are covered in [RFC 9700, Section 4.1.3](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.1.3).
 
-CORS và Web Origins không thay thế xác thực hay phân quyền API. Việc một trình duyệt bị chặn đọc response không chứng minh token staging không dùng được khi gửi từ công cụ ngoài trình duyệt. Phải kiểm tra token tại nơi chấp nhận yêu cầu.
+CORS and Web Origins do not replace API authentication or authorization. A browser being blocked from reading a response does not prove a staging token cannot work when sent from non-browser tools. Validate tokens at the point accepting requests.
 
-### 5.2. Public client không cần secret giả
+### 5.2. Public Clients Do Not Need Fake Secrets
 
-Ứng dụng chạy hoàn toàn trong trình duyệt hoặc ứng dụng native không thể bảo vệ một client secret nhúng trong mã phân phối cho người dùng. Thiết kế loại client và flow đúng, chẳng hạn Authorization Code với PKCE phù hợp yêu cầu, thay vì tạo một secret rồi cho rằng mỗi môi trường đã được bảo vệ.
+Apps running entirely in browsers or native apps cannot protect a client secret embedded in user-distributed code. Design proper client types and flows, such as Authorization Code with PKCE as required, instead of generating a secret and assuming each environment is protected.
 
-Backend confidential client cần credential độc lập theo môi trường. Nó có thể là secret hoặc vật liệu khóa của phương thức xác thực được chọn. Không đặt secret backend vào gói JavaScript, cấu hình frontend công khai hoặc biến được công cụ build đưa vào mã trình duyệt.
+Backend confidential clients need independent credentials per environment. These can be secrets or key material for the chosen auth method. Never place backend secrets into JavaScript bundles, public frontend configs, or build variables injected into browser code.
 
-Việc tách môi trường không thay thế thiết kế flow đúng: mỗi môi trường vẫn cần cấu hình kiểu client, redirect URI và yêu cầu xác thực phù hợp.
+Environment isolation does not replace proper flow design: each environment still needs appropriate client types, redirect URIs, and auth requirements.
 
-### 5.3. Service account ở staging không có quyền production
+### 5.3. Staging Service Accounts Hold No Production Privileges
 
-Tác vụ CI, đồng bộ hoặc quản trị nên có client/service account theo môi trường và mục đích. Chỉ cấp role, scope và quyền quản trị tối thiểu để thực hiện nhiệm vụ.
+CI, sync, or admin tasks should have clients/service accounts scoped by environment and purpose. Grant only the minimum roles, scopes, and admin rights required for the task.
 
-Một client staging không nên có credential có thể gọi Admin API production. Pipeline dựng dữ liệu thử không cần được đọc danh sách người dùng thật. Nếu có quy trình quảng bá thay đổi vào production, dùng danh tính triển khai production được kiểm soát riêng, thay vì cấp thêm role cho cùng credential dev.
+A staging client should not hold credentials able to call production Admin APIs. Test-data seeding pipelines need no read access to real user lists. When promoting changes to production, use a separately controlled production deployment identity rather than adding roles to a dev credential.
 
-Không chỉ xét tên role. Một role `realm-admin` trong môi trường không đúng có thể là quyền rất lớn. Cần đối chiếu issuer, realm đích, client quản trị và endpoint thật của thao tác.
+Do not judge solely by role names. A `realm-admin` role in the wrong environment can be massive privilege. Match issuer, target realm, admin client, and actual operation endpoints.
 
-## 6. Tách kho bí mật và các kết nối ra ngoài
+## 6. Isolating Secret Stores and Outbound Connections
 
-### 6.1. Namespace riêng phải đi cùng quyền riêng
+### 6.1. Separate Namespaces Must Pair with Separate Permissions
 
-Ví dụ cấu trúc tham chiếu trong kho quản lý bí mật:
+Example reference structure in a secret manager:
 
 ```text
 learning/dev/oidc/portal-client-secret
@@ -237,63 +237,63 @@ learning/staging/smtp/credential
 learning/prod/smtp/credential
 ```
 
-Đây là quy ước minh họa cho kho ngoài, không phải đường dẫn chuẩn bắt buộc của Keycloak. Một workload staging chỉ nên đọc nhánh staging. Nếu cả ba nhánh đều đọc được bằng cùng danh tính, đổi tên chưa tạo ra cách ly quyền.
+This is an illustrative external-store convention, not a mandatory Keycloak path. A staging workload should read only the staging branch. If all three branches are readable by the same identity, renaming creates no permission isolation.
 
-Một biểu thức `${vault.portalSecret}` trong hai triển khai có thể có cùng tên logic, miễn provider và kho cấp giá trị của đúng môi trường. Phải xác minh namespace, đường mount, resolver và quyền workload; không mặc định biểu thức tự nhận biết dev hay prod.
+A `${vault.portalSecret}` expression across two deployments can share the same logical name as long as the provider and store supply the right environment's value. Verify namespaces, mount paths, resolvers, and workload permissions; never assume expressions auto-detect dev vs prod.
 
-Các trường và quy tắc sử dụng Vault cần theo khả năng phiên bản Keycloak đang chạy. Xem [Keycloak: Using a vault](https://www.keycloak.org/server/vault). Không thêm tham chiếu vào một trường bất kỳ rồi giả định giá trị sẽ được phân giải.
+Vault fields and usage rules must match the running Keycloak version's capabilities. See [Keycloak: Using a vault](https://www.keycloak.org/server/vault). Never insert references into arbitrary fields assuming values will resolve.
 
-### 6.2. Mỗi kết nối ngoài có ranh giới tương ứng
+### 6.2. Every Outbound Connection Has a Corresponding Boundary
 
-| Phụ thuộc | Thiết kế non-production | Điều không nên mang từ production |
+| Dependency | Non-production design | What not to bring from production |
 |---|---|---|
-| SMTP | Máy chủ thử/sandbox, tài khoản riêng, người nhận được kiểm soát | Credential gửi mail thật và tập địa chỉ người dùng thật |
-| LDAP | Thư mục thử hoặc OU/phạm vi được cấp riêng theo chính sách | Bind account production có quyền rộng, toàn bộ dữ liệu thư mục thật |
-| IdP OIDC ngoài | Bản đăng ký client riêng, callback staging rõ ràng | Client secret và tập redirect URI của client production |
-| Tích hợp SAML | Entity ID, endpoint và tập tin cậy được quản lý riêng | Khóa riêng production hoặc metadata trộn nhiều môi trường ngoài ý muốn |
-| Database | Database/credential theo ranh giới triển khai | Tài khoản production cấp quyền cho workload thử nghiệm |
-| Logging và backup | Quyền và thời hạn lưu phù hợp dữ liệu thử | Bản sao chứa credential hoặc dữ liệu production để tiện debug |
+| SMTP | Test/sandbox server, dedicated account, controlled recipients | Production mail credentials and real user email lists |
+| LDAP | Test directory or policy-approved scoped OU | Broadly privileged production bind account, full real directory |
+| External OIDC IdP | Separate client registration, clear staging callbacks | Production client secret and production redirect URIs |
+| SAML integration | Separately managed entity ID, endpoints, trust sets | Production private keys or unintentionally mixed metadata |
+| Database | Database/credentials per deployment boundary | Production accounts granting access to test workloads |
+| Logging and backups | Permissions and retention fit for test data | Copies holding production credentials or data for debugging convenience |
 
-Nếu phải dùng cùng một IdP doanh nghiệp để nhân viên đăng nhập vào nhiều môi trường, vẫn nên có bản đăng ký tích hợp và credential riêng. Cùng nguồn người dùng không bắt buộc dùng cùng client secret. Cần giới hạn ai được vào môi trường thử và tránh ánh xạ nhóm quyền production thành quyền quá rộng một cách tự động.
+If the same corporate IdP must let employees log into multiple environments, still use separate integration registrations and credentials. Sharing a user source does not mandate sharing client secrets. Restrict who can enter test environments and avoid automatically mapping production groups into overly broad permissions.
 
-Nếu yêu cầu kiểm thử cần dữ liệu gần thật, thiết kế bộ dữ liệu đã giảm nhận dạng hoặc dữ liệu tổng hợp. Không sao chép toàn bộ directory chỉ vì tài khoản bind được đặt chế độ đọc. Quyền đọc vẫn có thể làm lộ dữ liệu cá nhân và cấu trúc tổ chức.
+If testing requires near-realistic data, design redacted or synthetic datasets. Never copy an entire directory merely because the bind account is read-only. Read rights can still expose personal data and org structure.
 
-### 6.3. Môi trường thử không được tạo tác động thật ngoài ý muốn
+### 6.3. Test Environments Must Not Cause Unintended Production Effects
 
-Một lỗi import SMTP production vào staging có thể khiến thư đặt lại mật khẩu thử đến người dùng thật. Một lỗi LDAP writable có thể sửa hồ sơ thật. Một lỗi cấu hình endpoint có thể làm tác vụ thử gọi API production.
+Importing production SMTP into staging can send test password-reset emails to real users. A writable LDAP error can alter real profiles. A misconfigured endpoint can make test jobs call production APIs.
 
-Dùng nhiều lớp để giảm rủi ro:
+Use defense in depth:
 
-- Credential riêng và quyền tối thiểu.
-- Endpoint được quản lý theo môi trường.
-- Egress/network policy chặn đường không cần thiết.
-- Tài khoản, địa chỉ email và dữ liệu thử có kiểm soát.
-- Kiểm tra cấu hình trước khi cho workload chạy tác vụ nền.
+- Separate credentials and least privilege.
+- Environment-managed endpoints.
+- Egress/network policies blocking unnecessary paths.
+- Controlled test accounts, emails, and test data.
+- Config checks before letting workloads run background tasks.
 
-Không chỉ dựa vào một cờ `ENV=staging`. Mạng và quyền cần hỗ trợ ranh giới đó ngay cả khi ứng dụng bị cấu hình sai.
+Never rely solely on an `ENV=staging` flag. Networks and permissions must enforce boundaries even when an application is misconfigured.
 
-## 7. Quảng bá cấu hình, không sao chép trạng thái production
+## 7. Promote Configuration, Do Not Clone Production State
 
-### 7.1. Những gì nên đi qua quy trình phát hành
+### 7.1. What Should Travel Through Release Pipelines
 
-Một thay đổi cấu hình có thể gồm:
+A config promotion might include:
 
-- Thêm role hoặc client scope đã duyệt.
-- Thay mapper với ý nghĩa nghiệp vụ rõ ràng.
-- Cập nhật authentication flow và chính sách MFA.
-- Thay cấu trúc client hoặc quy tắc hạn chế redirect URI.
-- Điều chỉnh cấu hình provider theo mẫu đã kiểm soát.
+- Adding approved roles or client scopes.
+- Updating mappers with clear business meaning.
+- Updating authentication flows and MFA policies.
+- Changing client structure or redirect URI restrictions.
+- Adjusting provider configurations per controlled templates.
 
-Những giá trị phụ thuộc môi trường được lấy từ lớp cấu hình riêng. Khóa và secret được tạo hoặc cấp tại môi trường đích. Người dùng thật, phiên, OTP/WebAuthn credential, token và trạng thái broker không phải dữ liệu cần đi theo gói quảng bá thông thường.
+Environment-dependent values come from a separate config layer. Keys and secrets are generated or supplied in the target environment. Real users, sessions, OTP/WebAuthn credentials, tokens, and broker states are not data for routine config promotion.
 
-Không dùng thao tác sao chép toàn bộ database hoặc một bản xuất chứa thông tin nhạy cảm làm phương pháp mặc định để tạo staging. Chúng có thể kéo theo vật liệu khóa, credential, người dùng và cấu hình ra ngoài phạm vi bảo vệ ban đầu. Định dạng và nội dung bản xuất phải được đánh giá theo phiên bản và tùy chọn cụ thể; không coi mọi export là đã làm sạch sẵn.
+Never use full database clones or exports holding sensitive info as the default way to build staging. They drag key material, credentials, users, and configs outside their original protection boundaries. Export formats and contents must be evaluated by version and exact options; never treat every export as pre-sanitized.
 
-### 7.2. Dùng mẫu chung và lớp tham số theo môi trường
+### 7.2. Use Shared Templates and Per-Environment Parameter Layers
 
-Ví dụ cấu hình ý định:
+Example intent config:
 
 ```yaml
-# Tài liệu ý định triển khai, không phải schema import realm của Keycloak.
+# Deployment intent document, not Keycloak's realm import schema.
 application: learning-portal
 clientId: learning-portal
 flows:
@@ -311,29 +311,29 @@ environments:
     clientCredentialRef: learning/prod/oidc/portal-client-secret
 ```
 
-Quy trình triển khai ánh xạ tài liệu này sang cấu hình được Keycloak hỗ trợ. Không tự đưa các trường minh họa vào Admin API hoặc import realm rồi mặc định chúng có tác dụng.
+Deployment tooling maps this document into supported Keycloak configurations. Never feed illustrative fields straight into Admin API or realm imports expecting them to work.
 
-Bộ dựng cấu hình nên dùng danh sách trường cho phép và validate kiểu dữ liệu. Một thao tác tìm-thay domain trên file export có thể bỏ sót URL, secret nhúng, mapper hoặc trạng thái provider. Những trường không được hỗ trợ cần làm quá trình dựng thất bại có giải thích, thay vì bị bỏ qua âm thầm.
+Config builders should enforce field allowlists and type validation. Running find-and-replace on domains in an export file can miss URLs, embedded secrets, mappers, or provider states. Unsupported fields should fail the build cleanly with explanations rather than being silently ignored.
 
-### 7.3. Các bước quảng bá có thể kiểm tra được
+### 7.3. Verifiable Promotion Steps
 
 ```text
-Mẫu cấu hình + thay đổi được duyệt
-    -> dựng bản cấu hình theo môi trường
-    -> kiểm tra issuer/URL/tham chiếu/quyền
-    -> triển khai bằng danh tính của môi trường đích
-    -> cấp secret và khóa riêng tại đích
-    -> thử luồng đăng nhập/API/thu hồi phù hợp
-    -> lưu bằng chứng không chứa giá trị bí mật
+Config template + approved changes
+    -> render environment-specific config
+    -> verify issuer/URLs/references/permissions
+    -> deploy using target environment identity
+    -> issue secrets and private keys at target
+    -> test appropriate login/API/revocation flows
+    -> store evidence containing no secret values
 ```
 
-Các giá trị trả về từ Admin API, export hoặc công cụ triển khai có thể bị che, bỏ hoặc thay bằng placeholder tùy ngữ cảnh. Không dùng chuỗi đã che như `**********` làm credential khôi phục. Quy trình phải biết giá trị nào là tham chiếu, giá trị nào do nguồn ngoài cấp và giá trị nào không có trong artifact.
+Values returned from Admin APIs, exports, or deployment tools may be masked, omitted, or replaced with placeholders depending on context. Never treat masked strings like `**********` as recovery credentials. Tooling must know which fields are references, which are supplied externally, and which are absent from artifacts.
 
-## 8. CI/CD phải biết mình đang thao tác môi trường nào
+## 8. CI/CD Must Know Which Environment It Operates On
 
-### 8.1. Không suy môi trường chỉ từ tên branch
+### 8.1. Do Not Infer Environment Solely from Branch Names
 
-Một pipeline có thể mang tên `deploy-staging` nhưng vẫn gọi nhầm URL production do biến bị ghi đè. Trước thao tác có ghi, cần ràng buộc một tập thông tin đã kiểm soát:
+A pipeline named `deploy-staging` can still call production URLs if variables get overridden. Before any write operation, bind a controlled set of checks:
 
 ```text
 target environment
@@ -345,13 +345,13 @@ secret namespace
 artifact/configuration revision
 ```
 
-Nếu thông tin không khớp, dừng trước khi ghi. Không tự đổi qua endpoint khác sau khi gặp lỗi xác thực, không tìm credential có quyền cao hơn để “thử lại cho được”.
+On mismatch, abort before writing. Never fall back to another endpoint after auth errors, and never search for higher-privilege credentials to "make it succeed".
 
-Danh tính deploy staging không có quyền triển khai production. Quyền đọc secret production không được trao cho mọi job chỉ vì cùng chạy trên một hệ thống CI. Artifact dùng chung nên chứa cấu hình và phần mềm, không chứa secret đã được chèn sẵn từ một môi trường.
+Staging deploy identities must hold no production deploy rights. Production secret read access must not be granted to every job merely for running on the same CI system. Shared artifacts should hold configs and code, never pre-baked secrets from one environment.
 
-### 8.2. Kiểm tra metadata công khai trước khi phát hành
+### 8.2. Verify Public Metadata Before Deployment
 
-Ví dụ Bash chỉ đọc discovery của issuer production đã xác định trước:
+Read-only Bash example checking a predetermined production issuer's discovery:
 
 ```bash
 EXPECTED_ISSUER='https://sso.example.org/realms/learning'
@@ -366,146 +366,146 @@ curl --fail --silent --show-error \
        end'
 ```
 
-Đây là kiểm tra issuer trong metadata. Pipeline cần kiểm tra tiếp các endpoint theo policy và xử lý đúng exit code của công cụ, kể cả lỗi trong pipeline shell. Không coi lệnh minh họa này là một hệ thống deploy hoàn chỉnh.
+This checks issuer inside metadata. Pipelines must further verify endpoints per policy and handle tool exit codes properly, including pipeline shell failures. Never treat this illustrative snippet as a complete deployment system.
 
-Không in access token quản trị, client secret hoặc toàn bộ biến môi trường để chứng minh đang vào đúng production. Dùng định danh workload, tên môi trường, revision và metadata an toàn.
+Never print admin access tokens, client secrets, or full environment variables to prove you targeted production. Use workload identity, environment names, revisions, and safe metadata.
 
-### 8.3. Drift cần được phát hiện theo môi trường
+### 8.3. Drift Must Be Detected Per Environment
 
-Nếu một người thêm redirect dev vào client production bằng tay, lần phát hành tiếp theo phải nhận ra sai lệch. Cần có cách so sánh cấu hình hiện tại với ý định đã duyệt mà không kéo secret thật vào diff công khai.
+If someone manually adds a dev redirect to a production client, the next release must detect the drift. You need a way to diff live config against approved intent without pulling real secrets into public diffs.
 
-Lưu ý rằng khác biệt theo môi trường có thể là hợp lệ: endpoint, credential reference, tài khoản và thời điểm xoay không cần giống nhau. So sánh nên chuẩn hóa những trường được phép khác, đồng thời vẫn phát hiện khóa dùng chung hoặc quyền bị cấp rộng.
+Note that per-environment differences can be valid: endpoints, credential references, accounts, and rotation timestamps need not match. Comparisons should normalize allowed differences while still catching shared keys or over-broad privileges.
 
-## 9. Ma trận xác minh ranh giới
+## 9. Boundary Verification Matrix
 
-### 9.1. Kiểm tra âm tính quan trọng như kiểm tra thành công
+### 9.1. Negative Tests Matter as Much as Positive Tests
 
-Một lần đăng nhập production thành công chưa chứng minh staging bị cách ly. Cần thử cả những đường lẽ ra phải bị chặn, bằng tài khoản và công cụ đã được phép trong môi trường kiểm soát.
+One successful production login does not prove staging is isolated. Test paths that ought to be blocked using authorized accounts and tools in controlled environments.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Token production, đúng audience và quyền gọi API production | Được chấp nhận khi mọi điều kiện khác đều đúng |
-| Token staging mang cùng audience và role gọi API production | Bị từ chối do issuer/tập tin cậy không đúng |
-| Token dev tự khai `environment=production` | Bị từ chối; claim đó không tạo sự tin cậy |
-| Token production sai audience | Bị từ chối dù chữ ký đúng |
-| Credential client staging gửi tới token endpoint production | Không xác thực được theo bản đăng ký production |
-| Danh tính deploy staging gọi Admin API production | Bị chặn ở quyền hoặc ranh giới kết nối đã thiết kế |
-| Workload dev đọc secret namespace production | Bị từ chối |
-| Client production yêu cầu redirect tới callback staging hoặc localhost | Bị từ chối nếu không nằm trong thiết kế được duyệt |
-| Job email staging | Chỉ đi tới dịch vụ/người nhận thử được cho phép |
-| Tái tạo staging từ mẫu cấu hình | Hoạt động với khóa và secret staging, không cần đọc dữ liệu production |
+| Production token with right audience and permissions calling prod API | Accepted when all other conditions pass |
+| Staging token carrying same audience and role calling prod API | Rejected due to wrong issuer/trust set |
+| Dev token self-declaring `environment=production` | Rejected; that claim creates no trust |
+| Production token with wrong audience | Rejected even with valid signature |
+| Staging client credential sent to production token endpoint | Fails authentication against prod registration |
+| Staging deploy identity calling prod Admin API | Blocked by designed permissions or network boundaries |
+| Dev workload reading production secret namespace | Denied |
+| Production client requesting redirect to staging callback or localhost | Rejected if outside approved design |
+| Staging email job | Reaches only permitted test services/recipients |
+| Rebuilding staging from config template | Works using staging keys and secrets without reading prod data |
 
-Không dùng credential thật của production để “thử xem staging có nhận không” khi có thể chứng minh bằng metadata, quyền kho và thử token đã kiểm soát. Mỗi bài kiểm thử phải tránh tự tạo một đường rò rỉ mới.
+Never use real production credentials to "test whether staging accepts them" when metadata, store permissions, and controlled token tests can prove it. Every test must avoid opening a new leak vector.
 
-### 9.2. Chứng minh khóa riêng không bị tái sử dụng
+### 9.2. Proving Private Keys Are Not Reused
 
-Với khóa bất đối xứng, có thể so sánh fingerprint của phần khóa công khai hoặc JWK thumbprint để phát hiện cùng vật liệu khóa ở nhiều môi trường. Không cần xuất private key để làm việc đó.
+For asymmetric keys, compare public-key fingerprints or JWK thumbprints to detect identical key material across environments. You do not need to export private keys to do this.
 
-So sánh `kid` riêng lẻ không đủ:
+Comparing `kid` alone is insufficient:
 
-- Hai `kid` khác nhau vẫn có thể trỏ cùng vật liệu khóa.
-- Hai `kid` giống nhau có thể đại diện các khóa khác nhau trong hai issuer.
+- Two different `kid` values can still point to identical key material.
+- Two identical `kid` values can represent different keys across two issuers.
 
-Kết quả kiểm kê nên gắn fingerprint với môi trường, issuer, thuật toán, mục đích và provider. Đối với secret dùng chung, dựa vào nguồn cấp, phiên bản và quy trình kiểm soát; không xuất toàn bộ plaintext ra một file để so sánh.
+Inventories should tie fingerprints to environment, issuer, algorithm, purpose, and provider. For shared secrets, rely on provenance, versioning, and controlled workflows; never dump all plaintext into one file to compare.
 
-### 9.3. Kiểm tra đường phục hồi và node mới
+### 9.3. Test Recovery Paths and New Nodes
 
-Một node mới hoặc môi trường vừa phục hồi có thể dùng image/config cũ với mount nhầm namespace. Vì vậy, kiểm tra ranh giới cần bao phủ cả:
+A freshly provisioned node or recovered environment might pull stale images/configs mounting the wrong namespace. Boundary checks must therefore cover:
 
-- Node được dựng mới từ artifact hiện tại.
-- Khôi phục database và kết nối tới kho secret đúng môi trường.
-- Mở rộng cụm sang vùng khác.
-- Tác vụ nền như đồng bộ LDAP, gửi email hoặc gọi Admin API.
-- Hành vi của ứng dụng khi discovery/JWKS tạm không truy cập được.
+- Nodes freshly built from current artifacts.
+- Database restores connecting to the right environment's secret store.
+- Scaling the cluster to another region.
+- Background jobs like LDAP sync, email sending, or Admin API calls.
+- App behavior when discovery/JWKS is temporarily unreachable.
 
-Không cho phép lỗi mạng làm ứng dụng chuyển sang issuer dự phòng của môi trường khác. Phương án sẵn sàng cao phải giữ cùng ranh giới tin cậy đã thiết kế, không chọn một nguồn danh tính yếu hơn vì nó còn hoạt động.
+Never let network failures make an application fail over to another environment's issuer. High-availability designs must preserve designed trust boundaries rather than picking a weaker identity source just because it responds.
 
-## 10. Khi phát hiện đã dùng chung khóa hoặc secret
+## 10. When Shared Keys or Secrets Are Discovered
 
-### 10.1. Phân loại trước khi sửa
+### 10.1. Triage Before Fixing
 
-Ví dụ phát hiện staging và production có cùng fingerprint khóa ký. Cần trả lời:
+Suppose staging and production are found to share a signing key fingerprint. Answer:
 
-1. Có cùng vật liệu khóa riêng hay chỉ trùng tên `kid`?
-2. Khóa nằm ở đâu: provider, file, image, database snapshot hay backup?
-3. Ai và workload nào đã đọc được nguồn chứa khóa?
-4. Những API nào đang tin khóa đó và có kiểm tra issuer/audience đúng không?
-5. Có credential khác cũng được sao chép cùng lần dựng staging không?
+1. Is it identical private key material or merely a colliding `kid` name?
+2. Where does the key live: provider, file, image, database snapshot, or backup?
+3. Who and which workloads were able to read sources holding the key?
+4. Which APIs trust that key and do they validate issuer/audience properly?
+5. Were other credentials also copied during the same staging build?
 
-Không chỉ đổi `kid` hoặc đổi tên provider. Những thao tác đó không thay vật liệu khóa đã bị chia sẻ.
+Do not merely rename `kid` or rename the provider. Those actions do not alter shared key material.
 
-### 10.2. Khóa production đã sang nơi ít tin cậy
+### 10.2. Production Key Reached a Lower-Trust Environment
 
-Nếu khả năng lộ private key production là có thật, xử lý như một sự cố có phạm vi phù hợp:
+If exposure of a production private key is realistic, treat it as an incident of matching scope:
 
-- Tạo khóa production mới tại nguồn an toàn, xác nhận mọi nơi phát hành đã chuyển.
-- Quyết định rút tin cậy khóa cũ tại các bên xác minh, gồm cache JWKS và những bên pin khóa cố định.
-- Đánh giá cần kết thúc phiên, thu hồi quyền hoặc yêu cầu đăng nhập lại ở đâu.
-- Xử lý bản sao ở staging, artifact, image, backup và quyền truy cập liên quan.
-- Theo dõi token/lỗi và hành vi bất thường trong giới hạn quan sát có được.
+- Generate a new production key in a secure source; confirm all issuers switched.
+- Decide trust withdrawal for the old key across verifiers, including JWKS caches and pinned static keys.
+- Assess where sessions must terminate, permissions be revoked, or re-authentication required.
+- Clean copies across staging, artifacts, images, backups, and related access grants.
+- Monitor tokens/errors and anomalous activity within available observability.
 
-Chỉ tạo thêm khóa mới nhưng giữ khóa bị lộ được tin vô thời hạn không hoàn tất xử lý. Một token giả có thể có thời hạn do kẻ giữ private key tự đặt, nên không đủ để chờ “access token bình thường hết hạn”.
+Simply adding a new key while leaving the compromised key trusted indefinitely does not finish remediation. Forged tokens can carry lifetimes chosen by whoever holds the private key, so waiting for "normal access tokens to expire" is insufficient.
 
-### 10.3. Secret kết nối đã dùng chung
+### 10.3. Connection Secrets Shared Across Environments
 
-Với client secret, SMTP credential hoặc LDAP bind password, tạo giá trị riêng tại nguồn sở hữu và chuyển đúng workload. Sau khi xác minh, thu hồi giá trị dùng chung theo mức độ khẩn cấp.
+For client secrets, SMTP credentials, or LDAP bind passwords, issue separate values at the owning sources and migrate the right workloads. After verification, revoke the shared value according to urgency.
 
-Đổi secret chỉ ở staging không làm production hết phụ thuộc vào giá trị cũ. Đổi giá trị tại nguồn dùng chung có thể làm cả hai phía lỗi. Cần kiểm kê mọi nơi tiêu thụ và phối hợp, thay vì sửa từng file mà không biết quyền phía hệ thống đích.
+Changing the secret only in staging does not stop production from depending on the old value. Changing the value at a shared source can break both sides. Inventory all consumers and coordinate rather than editing individual files blind to target-system permissions.
 
-Không đưa giá trị production vào một kho staging mới rồi gọi đó là tách môi trường. Namespace mới phải chứa giá trị mới, với quyền truy cập mới phù hợp.
+Never copy a production value into a new staging secret store and call that environment isolation. A new namespace must hold a new value with appropriate new access rights.
 
-## 11. Sao lưu, dữ liệu và phục hồi theo môi trường
+## 11. Backups, Data, and Recovery by Environment
 
-Bản sao lưu production nằm trong ranh giới bảo vệ production, kể cả khi chưa được khôi phục. Người có thể tải snapshot chứa khóa và credential có thể có khả năng vượt các kiểm soát ở Admin Console.
+Production backups sit inside the production protection boundary even while unrestored. Anyone able to download snapshots holding keys and credentials could bypass Admin Console controls.
 
-Khi cần tạo dữ liệu thử:
+When generating test data:
 
-1. Ưu tiên dữ liệu tổng hợp hoặc tập đã được giảm nhận dạng theo quy trình.
-2. Dựng realm/client từ cấu hình được kiểm soát.
-3. Tạo người dùng, role assignment và credential thử riêng.
-4. Cấp khóa và secret từ kho non-production.
-5. Kiểm tra tác vụ nền và egress trước khi mở môi trường cho người dùng thử.
+1. Prefer synthetic datasets or data de-identified through formal procedures.
+2. Provision realms/clients from controlled configurations.
+3. Create separate test users, role assignments, and test credentials.
+4. Supply keys and secrets from non-production stores.
+5. Check background jobs and egress before opening the environment to testers.
 
-Không dựa vào bước “sau khi clone sẽ xóa secret” nếu bản clone đã được tạo ở nơi có quyền rộng hoặc đã khởi động và gọi hệ thống thật. Bản sao nhạy cảm đã tồn tại trong khoảng đó và có thể đã bị đọc.
+Never rely on "we'll delete secrets after cloning" if the clone was created in a broadly accessible place or booted and called real systems. Sensitive copies existed in that window and may have been read.
 
-Nếu tổ chức có nhu cầu phục hồi production vào môi trường cách ly để diễn tập, phải có thiết kế riêng về quyền, mạng, dữ liệu và tiêu hủy. Nó không tương đương staging thông thường cho lập trình viên sử dụng hằng ngày.
+If an organization needs to restore production into an isolated environment for drills, design separate permissions, networking, data handling, and disposal. It is not equivalent to ordinary daily staging for developers.
 
-## 12. Bài tập áp dụng
+## 12. Applied Exercise
 
-Một nhóm dùng ba realm trong cùng cụm Keycloak. Client ID đều là `portal`. Để tiện thử, họ:
+A team runs three realms in the same Keycloak cluster. Client ID is `portal` everywhere. For testing convenience, they:
 
-- Sao chép provider khóa production sang staging.
-- Dùng chung secret của backend portal.
-- Thêm `https://portal.dev.example.org/*` vào redirect URI của client production.
-- Cho pipeline dev đọc toàn bộ kho secret.
-- Chỉ cấu hình API kiểm tra chữ ký và audience `course-api`.
+- Copied the production key provider into staging.
+- Shared the portal backend secret.
+- Added `https://portal.dev.example.org/*` to the production client's redirect URIs.
+- Let dev pipelines read the entire secret store.
+- Configured APIs to verify only signature and audience `course-api`.
 
-**Yêu cầu:** chỉ ra các đường vượt ranh giới và đề xuất thứ tự khắc phục.
+**Task:** point out cross-boundary paths and propose a remediation order.
 
-**Hướng phân tích:**
+**Analysis approach:**
 
-1. API thiếu kiểm tra issuer nên có thể chấp nhận token ngoài môi trường nếu khớp chữ ký và audience. Cần ràng buộc nguồn phát hành và tập khóa đúng, đồng thời thử token chéo môi trường.
-2. Provider khóa bị sao chép làm phát sinh nguy cơ private key production bị sử dụng ở staging. Cần đánh giá sự cố, tạo vật liệu mới và rút sự tin cậy cũ theo kế hoạch phù hợp; đổi tên realm hoặc `kid` không đủ.
-3. Secret backend dùng chung cho phép credential từ môi trường thấp được thử với client production. Cấp credential độc lập tại từng bản đăng ký và thu hồi giá trị dùng chung.
-4. Redirect URI của production cho phép đích dev, tạo đường đưa kết quả giao thức sang nơi ít tin cậy. Thu hẹp về callback production chính xác, kiểm tra cả logout và các URL khác.
-5. Pipeline dev có thể đọc production secret, nên quyền kho phải được thu hẹp cùng với việc cấp lại những giá trị có khả năng đã lộ.
-6. Ba realm chung cụm vẫn chung một số lớp rủi ro. Sau khắc phục khẩn cấp, đánh giá tách production ở cấp triển khai, quản trị, dữ liệu và backup.
+1. APIs lack issuer validation, so they can accept out-of-environment tokens if signature and audience match. Bind issuers and right key sets, then run cross-environment negative token tests.
+2. Copying the key provider introduces the risk of production private keys being used in staging. Treat as an incident, generate fresh material, and withdraw old trust per plan; renaming realm or `kid` is insufficient.
+3. Sharing backend secrets lets lower-environment credentials authenticate against the production client. Issue independent credentials per registration and revoke shared values.
+4. Production redirect URIs permit dev targets, creating a path leaking protocol outputs to lower-trust sites. Narrow to exact production callbacks, checking logout and other URLs too.
+5. Dev pipelines can read production secrets, so store permissions must be narrowed alongside re-issuing potentially exposed values.
+6. Three realms sharing one cluster still share underlying risk layers. After urgent remediation, evaluate separating production at deployment, admin, data, and backup levels.
 
-Thứ tự cụ thể phụ thuộc bằng chứng đang bị khai thác và mức ảnh hưởng. Cần phối hợp sửa nơi phát hành, nơi xác minh và nơi lưu credential; không hoàn thành từng mục riêng lẻ rồi bỏ qua đường còn lại.
+Exact ordering depends on evidence of active exploitation and blast radius. Coordinate fixes across issuers, verifiers, and secret stores; never complete one item in isolation and leave remaining paths open.
 
-Một bản kiểm kê ranh giới hữu ích có thể viết như sau:
+A useful boundary inventory can be written as:
 
 ```text
-Môi trường: production
-Issuer và realm: giá trị đã được xác minh
-Deployment/database/backup: ranh giới và người có quyền
-Client: bản đăng ký, kiểu, flow, callback, audience
-Khóa: fingerprint công khai, provider, chủ sở hữu, vòng đời
-Secret: tham chiếu và phiên bản, không có plaintext
-Danh tính triển khai: quyền và phạm vi
-Tích hợp ngoài: endpoint, tài khoản/client, dữ liệu được truy cập
-Bằng chứng từ chối chéo môi trường: mã kiểm thử và kết quả
-Ngoại lệ còn dùng chung: lý do, rủi ro, người chịu trách nhiệm
+Environment: production
+Issuer and realm: verified values
+Deployment/database/backup: boundaries and authorized principals
+Clients: registrations, types, flows, callbacks, audiences
+Keys: public fingerprint, provider, owner, lifecycle
+Secrets: references and versions, no plaintext
+Deployment identity: permissions and scope
+External integrations: endpoints, accounts/clients, accessed data
+Cross-environment rejection evidence: test IDs and outcomes
+Remaining shared exceptions: reason, risk, owner
 ```
 
-Năng lực cần đạt là giải thích được một người hoặc workload có quyền ở staging **vẫn không có khả năng dùng quyền đó tại production**. Bằng chứng phải đến từ khóa độc lập, issuer được ràng buộc, client và credential riêng, quyền hạ tầng đúng phạm vi và các phép thử từ chối chéo môi trường.
+The target competency is demonstrating that a user or workload privileged in staging **still cannot exercise those privileges in production**. Proof must come from independent keys, bound issuers, separate clients and credentials, properly scoped infrastructure rights, and cross-environment rejection tests.

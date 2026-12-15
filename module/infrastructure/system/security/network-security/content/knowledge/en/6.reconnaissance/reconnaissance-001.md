@@ -1,234 +1,234 @@
 # Passive reconnaissance
 
-Trong bảo mật mạng, **reconnaissance** (trinh sát, thu thập thông tin ban đầu) là quá trình tìm hiểu một hệ thống trước khi đánh giá rủi ro hoặc thiết kế biện pháp phòng vệ. Thông tin thu được có thể giúp nhận diện miền Internet, địa chỉ IP, nhà cung cấp hạ tầng, các dịch vụ đã công bố, mối quan hệ giữa tài sản và những dấu hiệu phơi lộ ngoài ý muốn.
+In network security, **reconnaissance** (initial information gathering and discovery) is the process of understanding a system before assessing risk or designing defensive controls. The gathered information can help identify Internet-facing domains, IP addresses, infrastructure providers, exposed services, relationships between assets, and signs of unintended exposure.
 
-**Passive reconnaissance** (trinh sát thụ động) tập trung thu thập và phân tích thông tin **không cần gửi lưu lượng thăm dò trực tiếp tới hệ thống mục tiêu**. Thay vào đó, người phân tích sử dụng dữ liệu đã được công bố, lưu trữ hoặc quan sát bởi những nguồn khác: cơ sở dữ liệu đăng ký tên miền, Certificate Transparency, hồ sơ định tuyến công khai, chỉ mục tìm kiếm, kho mã nguồn được công khai hợp pháp hoặc dữ liệu DNS lịch sử do bên thứ ba cung cấp.
+**Passive reconnaissance** focuses on collecting and analyzing information **without sending probing traffic directly to the target system**. Instead, the analyst uses data already published, stored, or observed by other sources: domain registration databases, Certificate Transparency, public routing records, search engine indexes, legally public source repositories, or historical DNS data provided by third parties.
 
-Với module **SECURITY_NETWORK_SECURITY**, kỹ thuật này có giá trị thực tế trong **quản lý bề mặt tấn công**, kiểm tra phạm vi trust zone, mô hình hóa mối đe dọa và ưu tiên bảo vệ DNS, firewall, VPN, mạng không dây và hạ tầng đám mây. Nó cung cấp **giả thuyết có bằng chứng** về những gì có thể bị nhìn thấy từ bên ngoài, chứ không tự chứng minh một hệ thống đang tồn tại, mở cổng hay có lỗ hổng ở thời điểm hiện tại.
+For the **SECURITY_NETWORK_SECURITY** module, this technique provides practical value in **attack surface management**, trust zone scope verification, threat modeling, and prioritizing protections for DNS, firewalls, VPNs, wireless networks, and cloud infrastructure. It yields **evidence-backed hypotheses** about what may be visible externally, rather than proving on its own that a system currently exists, has open ports, or is vulnerable.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích passive reconnaissance và phân biệt với active reconnaissance.
-2. Lựa chọn nguồn OSINT phù hợp để tìm hiểu tên miền, IP, ASN, chứng thư TLS, DNS và dấu vết dịch vụ.
-3. Ghi nhận nguồn gốc, thời điểm và mức độ tin cậy của từng thông tin, tránh suy luận quá mức.
-4. Lập danh mục tài sản có khả năng thuộc tổ chức, phân biệt tài sản đã xác nhận với ứng viên cần xác minh.
-5. Chuyển kết quả trinh sát thành câu hỏi phòng vệ cụ thể về phân đoạn mạng, quản trị, VPN, DNS và đám mây.
-6. Thiết kế một quy trình rà soát có giới hạn phạm vi, bảo vệ dữ liệu và báo cáo có thể kiểm chứng.
+1. Explain passive reconnaissance and distinguish it from active reconnaissance.
+2. Select appropriate OSINT sources to investigate domains, IPs, ASNs, TLS certificates, DNS, and service traces.
+3. Record the source, timestamp, and confidence level of each piece of information, avoiding over-inference.
+4. Build an inventory of assets likely belonging to the organization, distinguishing confirmed assets from candidates requiring verification.
+5. Translate reconnaissance findings into concrete defensive questions about network segmentation, governance, VPN, DNS, and cloud.
+6. Design a scoped review workflow with data protection and verifiable reporting.
 
-## 2. “Thụ động” được hiểu như thế nào?
+## 2. How is "passive" understood?
 
-**Đặc điểm phân biệt là quan hệ với mục tiêu:** người phân tích không chủ động gửi gói tin, yêu cầu HTTP, truy vấn dịch vụ hay lưu lượng thử nghiệm đến hạ tầng mục tiêu để khám phá nó.
+**The distinguishing characteristic is the relationship to the target:** the analyst does not actively send packets, HTTP requests, service queries, or test traffic to the target infrastructure to discover it.
 
-| Hành động | Phân loại thường dùng | Giải thích |
+| Action | Common classification | Explanation |
 | --- | --- | --- |
-| Đọc kết quả từ công cụ tìm kiếm đã lập chỉ mục | Thụ động đối với hệ thống đích | Truy cập công cụ tìm kiếm, không trực tiếp gọi máy chủ đích |
-| Xem dữ liệu chứng thư đã có trong Certificate Transparency (CT) log qua dịch vụ tra cứu | Thụ động đối với hệ thống đích | Dữ liệu công khai được ghi nhận trước đó |
-| Tra cứu bản ghi đăng ký tên miền hoặc ASN qua RDAP của đơn vị đăng ký | Thụ động đối với hệ thống đích | Gửi yêu cầu đến nguồn dữ liệu đăng ký, không thăm dò máy chủ của tổ chức |
-| Đọc passive DNS hoặc lịch sử IP–hostname của nhà cung cấp dữ liệu | Thụ động đối với hệ thống đích | Dùng quan sát đã được bên thứ ba thu thập |
-| Xem chỉ mục dịch vụ do một nền tảng Internet scanning đã tạo sẵn | Thụ động đối với hệ thống đích đối với người xem | **Việc nền tảng tạo chỉ mục có thể đã dùng quét chủ động** |
-| Tự gửi truy vấn DNS để phân giải hostname của mục tiêu | Có thể tạo tương tác chủ động hoặc gián tiếp với hạ tầng đích | Resolver có thể liên hệ máy chủ DNS authoritative của đích nếu chưa có cache |
-| Trực tiếp truy cập website, tải robots.txt hoặc gọi API mục tiêu | Chủ động | Máy chủ đích nhận yêu cầu HTTP và có thể ghi log |
-| Tự thực hiện TCP connect, ping, traceroute hay quét cổng | Chủ động | Gửi lưu lượng thăm dò đến hạ tầng hoặc đường mạng tới đích |
+| Reading results already indexed by a search engine | Passive toward the target system | Accesses the search engine without directly calling the target server |
+| Viewing certificate data already in Certificate Transparency (CT) logs via a lookup service | Passive toward the target system | Public data recorded previously |
+| Looking up domain registration or ASN records via a registrar/registry RDAP service | Passive toward the target system | Sends requests to the registration data source without probing the organization's servers |
+| Reading passive DNS or IP–hostname history from a data provider | Passive toward the target system | Uses observations previously collected by a third party |
+| Viewing a service index pre-built by an Internet scanning platform | Passive toward the target system for the viewer | **Building the index by the platform may have used active scanning** |
+| Sending DNS queries yourself to resolve the target's hostname | May create active or indirect interaction with target infrastructure | Resolvers may contact the target's authoritative DNS server if not cached |
+| Directly visiting the website, fetching robots.txt, or calling the target API | Active | Target server receives HTTP requests and may log them |
+| Performing TCP connect, ping, traceroute, or port scanning yourself | Active | Sends probing traffic to the target infrastructure or network path |
 
-Khái niệm “passive” luôn cần ghi rõ **thụ động đối với ai**. Việc truy cập một dịch vụ CT hoặc công cụ tìm kiếm vẫn tạo yêu cầu đến **nhà cung cấp dữ liệu**, có thể bị ghi log, giới hạn tốc độ hoặc yêu cầu tài khoản. “Thụ động” không đồng nghĩa ẩn danh, không để lại dấu vết ở mọi nơi, không có rủi ro pháp lý, hay không cần xem xét quyền sử dụng dữ liệu.
+The concept of "passive" must always specify **passive toward whom**. Accessing a CT service or search engine still generates requests to the **data provider**, which may be logged, rate-limited, or require an account. "Passive" does not mean anonymous, untraceable everywhere, free of legal risk, or exempt from reviewing data usage rights.
 
-### 2.1. Passive reconnaissance và OSINT
+### 2.1. Passive reconnaissance and OSINT
 
-**OSINT** (*Open Source Intelligence*) là hoạt động khai thác thông tin từ các nguồn có thể tiếp cận hợp pháp, gồm dữ liệu công khai và các dịch vụ dữ liệu được cấp phép. OSINT không tự động luôn thụ động: nếu người thực hiện dùng kết quả tìm kiếm để trực tiếp tải nội dung từ máy chủ đích, thao tác tải đó đã tạo tương tác trực tiếp.
+**OSINT** (*Open Source Intelligence*) is the practice of exploiting information from legally accessible sources, including public data and licensed data services. OSINT is not automatically passive in every case: if an analyst uses search results to directly download content from the target server, that download step creates direct interaction.
 
-Trong thực hành, một đợt passive reconnaissance thường sử dụng OSINT. Tuy nhiên, nên đánh giá **từng thao tác thu thập**, không gắn nhãn “thụ động” cho toàn bộ quy trình chỉ vì đã dùng công cụ OSINT.
+In practice, a passive reconnaissance engagement often uses OSINT. However, **each collection action** should be evaluated individually rather than labeling an entire workflow "passive" simply because OSINT tools were used.
 
-## 3. Quy trình thực hiện có cấu trúc
+## 3. Structured execution workflow
 
-Một quy trình hữu ích bắt đầu bằng câu hỏi phòng vệ và kết thúc bằng danh sách cần xác minh hoặc xử lý.
+A useful workflow starts with defensive questions and ends with a list of items to verify or remediate.
 
 ~~~mermaid
 flowchart TD
-    A["Xác định phạm vi và câu hỏi phòng vệ"] --> B["Chọn nguồn thông tin bên thứ ba"]
-    B --> C["Thu thập bằng chứng và thời điểm"]
-    C --> D["Chuẩn hóa tên, IP, ASN, chứng thư"]
-    D --> E["Liên kết tài sản và đánh giá độ tin cậy"]
-    E --> F["Đối chiếu danh mục tài sản nội bộ"]
-    F --> G["Ưu tiên giả thuyết rủi ro và kiến nghị"]
-    G --> H["Cập nhật danh mục, theo dõi biến động"]
+    A["Define scope and defensive questions"] --> B["Select third-party information sources"]
+    B --> C["Collect evidence and timestamps"]
+    C --> D["Normalize names, IPs, ASNs, certificates"]
+    D --> E["Correlate assets and assess confidence"]
+    E --> F["Cross-check against internal asset inventory"]
+    F --> G["Prioritize risk hypotheses and recommendations"]
+    G --> H["Update inventory and monitor changes"]
 ~~~
 
-**Bước 1 – Xác định phạm vi.** Ví dụ, nhóm bảo mật cần rà soát những miền con của một tên miền **do tổ chức sở hữu**, những tài sản từng xuất hiện trong CT log hoặc những dải địa chỉ được đăng ký dưới ASN của tổ chức. Ghi rõ tên miền gốc, tổ chức pháp lý và nguồn dữ liệu được phép dùng.
+**Step 1 – Define scope.** For example, the security team needs to review subdomains of a domain **owned by the organization**, assets that have appeared in CT logs, or IP ranges registered under the organization's ASN. Clearly specify root domains, legal entities, and permitted data sources.
 
-**Bước 2 – Chọn nguồn theo câu hỏi.** CT hỗ trợ phát hiện tên DNS xuất hiện trong chứng thư; RDAP và hồ sơ BGP hỗ trợ nhận diện quyền đăng ký và thông tin định tuyến; passive DNS giúp nghiên cứu liên hệ lịch sử giữa tên và địa chỉ; dữ liệu kho mã nguồn công khai có thể hé lộ tên môi trường hoặc endpoint đã được nhắc tới.
+**Step 2 – Select sources by question.** CT helps discover DNS names appearing in certificates; RDAP and BGP records help identify registration ownership and routing information; passive DNS helps study historical associations between names and addresses; public source repositories may reveal referenced environment names or endpoints.
 
-**Bước 3 – Thu thập có dấu vết.** Mỗi phát hiện cần lưu **giá trị gốc, đường dẫn hoặc mã nguồn dữ liệu, thời điểm quan sát, thời điểm thu thập và ghi chú**. Không trộn dữ liệu lịch sử với dữ liệu hiện tại mà bỏ mốc thời gian.
+**Step 3 – Collect with traceability.** Each finding must record the **raw value, URL or data source identifier, observation timestamp, collection timestamp, and notes**. Do not mix historical data with current data without preserving timestamps.
 
-**Bước 4 – Chuẩn hóa và khử trùng lặp.** Chuẩn hóa chữ hoa/chữ thường của tên DNS, loại bỏ trùng lặp, tách các tên wildcard, giữ nguyên địa chỉ IPv4/IPv6, tránh nhập nhằng tên miền với URL và giữ thông tin về nguồn.
+**Step 4 – Normalize and deduplicate.** Normalize DNS name casing, remove duplicates, separate wildcard names, preserve IPv4/IPv6 addresses, avoid confusing domain names with URLs, and retain source metadata.
 
-**Bước 5 – Kiểm chứng mức độ liên quan.** Một tên chứa thương hiệu của tổ chức chưa chắc thuộc tổ chức. IP có thể thuộc CDN, dịch vụ chia sẻ hoặc đã được chuyển nhượng. Hãy đánh dấu “ứng viên” cho tới khi có bằng chứng quyền sở hữu hoặc sự xác nhận từ đội phụ trách.
+**Step 5 – Verify relevance.** A name containing the organization's brand does not necessarily belong to the organization. An IP may belong to a CDN, shared service, or have been reassigned. Mark items as "candidates" until ownership evidence or confirmation from the responsible team is obtained.
 
-**Bước 6 – Chuyển thành hành động phòng vệ.** Đối chiếu với asset inventory, CMDB, DNS được quản lý, danh sách ứng dụng, cloud account và quy trình cấp chứng thư; chỉ thực hiện kiểm thử chủ động khi có phạm vi, thời gian và quyền phù hợp.
+**Step 6 – Convert into defensive action.** Cross-check with the asset inventory, CMDB, managed DNS, application list, cloud accounts, and certificate issuance processes; perform active testing only when appropriate scope, timing, and authorization are in place.
 
-## 4. Nguồn dữ liệu phổ biến và giới hạn
+## 4. Common data sources and limitations
 
-### 4.1. Thông tin tên miền, đăng ký và RDAP
+### 4.1. Domain, registration, and RDAP data
 
-RDAP (*Registration Data Access Protocol*) cung cấp dữ liệu đăng ký có cấu trúc đối với tên miền và tài nguyên Internet khi các nhà đăng ký hoặc registry hỗ trợ. Kết quả có thể gồm đơn vị đăng ký, trạng thái, máy chủ tên, các mốc thời gian và thông tin liên hệ đã được công khai hoặc che giấu theo chính sách.
+RDAP (*Registration Data Access Protocol*) provides structured registration data for domain names and Internet resources when supported by registrars or registries. Results may include the registrar, status, nameservers, timestamps, and contact details published or redacted per policy.
 
-**Giá trị:** xác định tên miền ứng viên, mối liên hệ đăng ký hoặc đặc điểm cần xác minh.
+**Value:** identifies candidate domains, registration relationships, or attributes requiring verification.
 
-**Giới hạn:** thông tin người đăng ký có thể bị ẩn; dịch vụ proxy bảo vệ quyền riêng tư hoặc bên thứ ba quản lý tên miền có thể làm việc suy ra chủ sở hữu không chắc chắn. Hai tên miền dùng cùng nhà đăng ký hoặc nameserver **không đủ** để kết luận cùng chủ sở hữu.
+**Limitations:** registrant details may be redacted; privacy proxy services or third-party domain managers can make ownership attribution uncertain. Two domains using the same registrar or nameserver are **not sufficient** to conclude shared ownership.
 
 ### 4.2. Certificate Transparency (CT)
 
-CT là cơ chế ghi nhận công khai thông tin về chứng thư TLS được phát hành và những sự kiện liên quan. Khi một tổ chức xin chứng thư cho các hostname, các tên xuất hiện trong chứng thư hoặc phần dữ liệu được ghi nhận có thể trở thành dấu vết hữu ích.
+CT is a mechanism for publicly logging issued TLS certificates and related events. When an organization requests a certificate for hostnames, the names appearing in the certificate or logged entries can become useful traces.
 
-**Giá trị:** có thể phát hiện các hostname từng được ghi trong chứng thư, kể cả tên môi trường thử nghiệm, cổng truy cập hoặc tên đã ngừng sử dụng.
+**Value:** can uncover hostnames previously included in certificates, including testing environment names, access portals, or decommissioned names.
 
-**Giới hạn cần nhớ:**
+**Limitations to remember:**
 
-- Chứng thư được ghi nhận **không chứng minh** hostname còn phân giải DNS hay còn máy chủ hoạt động.
-- Một bản ghi CT có thể đại diện chứng thư đã hết hạn, bị thu hồi hoặc đã được thay thế.
-- Chứng thư wildcard như *.example.com không liệt kê toàn bộ tên miền con nằm dưới nó.
-- Tên xuất hiện trong chứng thư không xác minh rằng toàn bộ hạ tầng tương ứng thuộc cùng một đơn vị vận hành.
+- A logged certificate **does not prove** the hostname still resolves in DNS or has a live server.
+- A CT entry may represent an expired, revoked, or superseded certificate.
+- A wildcard certificate like `*.example.com` does not enumerate all subdomains beneath it.
+- A name appearing in a certificate does not verify that all corresponding infrastructure belongs to the same operating unit.
 
-### 4.3. Passive DNS và lịch sử phân giải
+### 4.3. Passive DNS and resolution history
 
-Nguồn passive DNS lưu những cặp tên–bản ghi mà hệ thống thu thập đã quan sát theo thời gian, ví dụ liên hệ giữa một hostname và địa chỉ A/AAAA, CNAME, MX hoặc NS.
+Passive DNS sources store name–record pairs observed by collection sensors over time, such as associations between a hostname and A/AAAA, CNAME, MX, or NS records.
 
-**Giá trị:** hỗ trợ tìm các đích IP từng được liên kết, nhận diện chuyển đổi nhà cung cấp, thay đổi CDN và dấu vết dịch vụ cũ.
+**Value:** helps find IP targets previously associated with a name, identify provider migrations, CDN changes, and remnants of legacy services.
 
-**Giới hạn:** mỗi nhà cung cấp có phạm vi cảm biến, độ trễ và chính sách dữ liệu khác nhau. Không thấy hostname trong một nguồn **không có nghĩa** hostname không tồn tại. Bản ghi cũ không chứng minh đường đi mạng hiện tại.
+**Limitations:** each provider has different sensor coverage, latency, and data retention policies. Not seeing a hostname in one source **does not mean** the hostname does not exist. Old records do not prove current network paths.
 
-### 4.4. Đăng ký IP, ASN và thông tin định tuyến công khai
+### 4.4. IP registration, ASN, and public routing information
 
-Các registry khu vực và những nguồn tổng hợp BGP cung cấp thông tin về phân bổ địa chỉ, số hiệu hệ thống tự trị (*Autonomous System Number* – ASN) và các prefix từng được quảng bá.
+Regional registries and BGP aggregators provide information on address allocations, Autonomous System Numbers (*ASN*), and previously announced prefixes.
 
-**Giá trị:** hỗ trợ tìm bối cảnh nhà mạng, chủ thể đăng ký tài nguyên, phạm vi mạng cần rà soát và những phụ thuộc kết nối.
+**Value:** helps provide carrier/ISP context, resource registration holders, network ranges to review, and connectivity dependencies.
 
-**Giới hạn:** sở hữu hoặc đăng ký prefix không đồng nghĩa một dịch vụ cụ thể chạy trên địa chỉ đó. Đối với hạ tầng cloud/CDN, địa chỉ IP có thể thuộc nhà cung cấp trong khi ứng dụng do khách hàng khác vận hành; thông tin định tuyến cũng thay đổi theo thời gian.
+**Limitations:** owning or registering a prefix does not mean a specific service runs on a given address. For cloud/CDN infrastructure, IP addresses may belong to the provider while applications are operated by other customers; routing information also changes over time.
 
-### 4.5. Công cụ tìm kiếm và bản lưu nội dung
+### 4.5. Search engines and cached content
 
-Chỉ mục tìm kiếm, tài liệu được công khai và bản lưu của bên thứ ba có thể chứa danh sách hostname, đường dẫn endpoint, tài liệu kiến trúc hoặc thông báo vận hành.
+Search indexes, public documentation, and third-party archives may contain lists of hostnames, endpoint paths, architecture documentation, or operational notices.
 
-**Giá trị:** giúp nhận diện thông tin mà tổ chức đã công khai và có thể bị người khác tiếp cận.
+**Value:** helps identify information the organization has exposed publicly that others can access.
 
-**Giới hạn:** kết quả có thể cũ, bị trích sai, nằm ngoài phạm vi hoặc không còn truy cập được. **Không suy đoán hệ thống đích đang mở chỉ vì công cụ tìm kiếm có URL của nó.** Truy cập trực tiếp URL mục tiêu là bước chủ động riêng.
+**Limitations:** results may be stale, misparsed, out of scope, or no longer accessible. **Do not assume a target system is open simply because a search engine lists its URL.** Directly accessing a target URL is a separate active step.
 
-### 4.6. Kho mã nguồn và tài liệu công khai
+### 4.6. Public source code repositories and documentation
 
-README, tài liệu SDK, cấu hình mẫu, issue tracker hoặc ví dụ triển khai được công khai có thể chứa hostname, môi trường triển khai và kiến trúc kết nối.
+Public READMEs, SDK documentation, sample configurations, issue trackers, or deployment examples may contain hostnames, deployment environments, and connectivity architectures.
 
-**Giá trị:** giúp chủ sở hữu nhận ra thông tin cấu hình hoặc định danh hạ tầng vô tình được công bố.
+**Value:** helps owners spot configuration details or infrastructure identifiers inadvertently made public.
 
-**Giới hạn và xử lý:** không thử dùng khóa truy cập hoặc bí mật nếu phát hiện; không sao chép lại giá trị nhạy cảm vào báo cáo chia sẻ rộng. Chỉ ghi loại thông tin, vị trí nguồn đã kiểm soát quyền truy cập và đề nghị đội sở hữu kiểm tra, thu hồi hoặc thay thế bí mật theo quy trình.
+**Limitations and handling:** do not attempt to use access keys or secrets if discovered; do not copy sensitive values into broadly shared reports. Record only the type of information, the access-controlled source location, and ask the owning team to verify, revoke, or rotate secrets per procedure.
 
-### 4.7. Dữ liệu chỉ mục dịch vụ do bên thứ ba thu thập
+### 4.7. Third-party indexed service data
 
-Một số nhà cung cấp duy trì ảnh chụp về dịch vụ Internet, chứng thư hoặc banner đã quan sát từ trước. Việc **đọc kết quả có sẵn** có thể được xem là thụ động đối với hạ tầng mục tiêu, dù hoạt động thu thập của nhà cung cấp có thể đã là quét chủ động.
+Some providers maintain snapshots of Internet services, certificates, or banners observed previously. **Reading pre-existing results** can be considered passive toward the target infrastructure, even though the provider's collection may have involved active scanning.
 
-**Giá trị:** đặt giả thuyết về cổng, sản phẩm hoặc phiên bản từng được quan sát.
+**Value:** forms hypotheses about ports, products, or versions previously observed.
 
-**Giới hạn:** banner có thể bị làm giả, che giấu qua proxy, bị lưu từ thời điểm cũ hoặc trỏ tới hệ thống đã chuyển chủ. Không lấy “cổng mở trong chỉ mục” làm bằng chứng kết luận hiện trạng, và càng không kết luận có lỗ hổng chỉ dựa trên chuỗi phiên bản.
+**Limitations:** banners can be spoofed, hidden behind proxies, stored from an outdated point in time, or point to systems that changed owners. Do not treat "open port in an index" as conclusive proof of current state, and certainly do not conclude a vulnerability exists based solely on a version string.
 
-## 5. Nhận diện thông tin mạng từ dấu vết thụ động
+## 5. Identifying network information from passive traces
 
-### 5.1. DNS: nhìn thấy tên và vai trò có thể có
+### 5.1. DNS: observing names and possible roles
 
-Các loại bản ghi DNS được bên thứ ba lưu lại có thể gợi ý:
+DNS record types stored by third parties may suggest:
 
-| Loại dữ liệu | Điều có thể suy ra | Điều chưa thể kết luận |
+| Data type | What can be inferred | What cannot yet be concluded |
 | --- | --- | --- |
-| A/AAAA lịch sử | Tên từng liên hệ với một IP | IP đó còn được dùng; cổng nào đang mở |
-| CNAME | Tên từng trỏ qua bí danh hoặc nhà cung cấp dịch vụ | Quyền sở hữu và tình trạng cấu hình hiện tại |
-| MX | Hạ tầng nhận email được công bố hoặc quan sát | Cơ chế chống giả mạo email đã cấu hình đúng |
-| NS | Nameserver phục vụ vùng DNS tại thời điểm quan sát | Mọi hostname con hay dịch vụ bên trong |
-| TXT (SPF, DMARC hoặc dữ liệu xác minh dịch vụ) | Có dấu hiệu sử dụng nhà cung cấp và chính sách được công bố | Chính sách đã được áp dụng đúng trên toàn hệ thống |
-| CT chứa SAN của chứng thư | Hostname từng xuất hiện trong yêu cầu cấp chứng thư | Hostname đang hoạt động hoặc còn thuộc cùng môi trường |
+| Historical A/AAAA | A name was previously associated with an IP | Whether the IP is still in use or which ports are open |
+| CNAME | A name previously pointed to an alias or service provider | Current ownership and configuration status |
+| MX | Published or observed email receiving infrastructure | Whether anti-spoofing mechanisms are properly configured |
+| NS | Nameservers serving the DNS zone at observation time | All child hostnames or internal services |
+| TXT (SPF, DMARC, or service verification data) | Signs of provider usage and published policies | Whether policies are properly enforced across the entire system |
+| CT containing certificate SANs | Hostnames that appeared in certificate issuance requests | Whether hostnames are active or still belong to the same environment |
 
-Khi khảo sát **bảo vệ DNS**, các dấu vết này có thể dẫn tới câu hỏi: Có miền cũ chưa thu hồi? Có bản ghi trỏ tới dịch vụ cloud không còn được quản lý? Tên môi trường quản trị có được đặt công khai ngoài chủ đích? Để trả lời dứt điểm phải đối chiếu với vùng DNS do tổ chức quản lý và có thể cần kiểm tra chủ động được phê duyệt.
+When assessing **DNS security**, these traces can lead to questions: Are there old domains not yet decommissioned? Are there records pointing to unmanaged cloud services? Are administrative environment names exposed publicly unintentionally? Answering definitively requires checking against the DNS zone managed by the organization and may require authorized active verification.
 
-### 5.2. VPN, truy cập từ xa và mặt phẳng quản trị
+### 5.2. VPN, remote access, and management plane
 
-Một tên như vpn.example.com, remote.example.com hoặc admin.example.com trong bộ dữ liệu **giả định** chỉ là dấu hiệu đặt tên. Không nên suy luận có VPN hoạt động, cổng quản trị đang mở hay người ngoài truy cập được.
+A name like `vpn.example.com`, `remote.example.com`, or `admin.example.com` in a **hypothetical** dataset is merely a naming signal. One should not infer an active VPN, an open management port, or external accessibility.
 
-Đối với nhóm bảo mật, dấu hiệu đó là lý do rà soát:
+For the security team, such a signal is a reason to review:
 
-- Đường truy cập từ xa có được gắn với hệ thống xác thực mạnh và MFA?
-- Có phân quyền theo người dùng, thiết bị và tài nguyên đích thay vì cấp quyền toàn mạng?
-- Giao diện quản trị có nằm sau bastion, VPN/ZTNA hoặc kiểm soát phù hợp?
-- Firewall có ngăn đường đi trực tiếp từ Internet tới vùng dữ liệu hoặc thiết bị mạng?
+- Are remote access paths bound to strong authentication and MFA?
+- Is authorization enforced per user, device, and target resource rather than granting network-wide access?
+- Are administrative interfaces placed behind a bastion, VPN/ZTNA, or appropriate controls?
+- Do firewalls block direct paths from the Internet to data zones or network devices?
 
-### 5.3. Hạ tầng cloud, CDN và dịch vụ dùng chung
+### 5.3. Cloud infrastructure, CDN, and shared services
 
-Hostname hoặc dữ liệu đăng ký có thể cho thấy dấu vết sử dụng nhà cung cấp cloud, CDN, dịch vụ email hoặc nền tảng SaaS. Hãy ghi nhận **mối phụ thuộc** thay vì quy toàn bộ IP hay ASN của nhà cung cấp thành tài sản thuộc tổ chức.
+Hostnames or registration data may show signs of using cloud providers, CDNs, email services, or SaaS platforms. Record the **dependency** rather than attributing all provider IPs or ASNs to the organization as owned assets.
 
-Ví dụ, nếu tên DNS cũ trong passive DNS từng trỏ tới endpoint cloud, đội cloud cần kiểm tra tài nguyên tương ứng còn thuộc account được quản lý hay không, có còn bản ghi DNS không và có cơ chế phát hiện tài nguyên bỏ quên. Không cần thử truy cập endpoint hoặc chiếm tên/tài nguyên để xác nhận giả thuyết ở giai đoạn thụ động.
+For example, if an old DNS name in passive DNS previously pointed to a cloud endpoint, the cloud team needs to check whether the corresponding resource still belongs to a managed account, whether DNS records remain, and whether orphaned-resource detection exists. There is no need to probe the endpoint or claim the name/resource to confirm the hypothesis during the passive phase.
 
-### 5.4. Mạng không dây và thiết bị biên
+### 5.4. Wireless networks and edge devices
 
-Thông tin công khai về địa điểm, mô hình thiết bị, sơ đồ triển khai hoặc tên SSID trong tài liệu có thể giúp tạo danh sách câu hỏi kiểm tra Wi-Fi. Chúng không chứng minh một điểm truy cập còn phát sóng, có thể kết nối từ xa hay dùng cấu hình xác thực nào.
+Public information about locations, device models, deployment diagrams, or SSID names in documentation can help build a Wi-Fi audit checklist. They do not prove an access point is still broadcasting, reachable remotely, or using a particular authentication configuration.
 
-Việc thu bắt khung vô tuyến ở hiện trường là kỹ thuật quan sát khác, có thể thụ động về phát sóng nhưng liên quan đến dữ liệu người dùng và phạm vi tiếp cận vật lý; không được đánh đồng với passive reconnaissance chỉ dựa trên nguồn công khai.
+Capturing radio frames on-site is a different observation technique; while it may be transmit-passive, it involves user data and physical proximity and must not be equated with passive reconnaissance based solely on public sources.
 
-## 6. Mức độ tin cậy: điều gì là bằng chứng, điều gì chỉ là giả thuyết?
+## 6. Confidence levels: what is evidence, what is only hypothesis?
 
-Một bài phân tích tốt phải phân biệt:
+A sound analysis must distinguish:
 
-- **Quan sát trực tiếp từ nguồn:** “Một bản ghi CT được công bố có chứa tên host A, theo dữ liệu truy xuất ngày X.”
-- **Diễn giải có điều kiện:** “Tên host A có thể liên quan đến một dịch vụ dành cho quản trị.”
-- **Khẳng định chưa đủ cơ sở:** “Dịch vụ quản trị A đang mở cổng trên Internet và dễ bị khai thác.”
+- **Direct observation from a source:** "A published CT record contains host name A, according to data retrieved on date X."
+- **Qualified interpretation:** "Host name A may be related to an administrative service."
+- **Unsupported assertion:** "Administrative service A has an open port on the Internet and is exploitable."
 
-Hai suy luận sau không tự động xuất phát từ quan sát đầu tiên. Cần xác minh quyền sở hữu, thời điểm, loại dữ liệu và cấu hình hiện tại trước khi báo cáo rủi ro như một sự thật.
+The latter two inferences do not automatically follow from the first observation. Ownership, timestamp, data type, and current configuration must be verified before reporting a risk as fact.
 
-### 6.1. Các tiêu chí đánh giá
+### 6.1. Evaluation criteria
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Question to answer |
 | --- | --- |
-| Độ tin cậy của nguồn | Dữ liệu từ registry, CT, hệ thống công bố chính thức hay bản sao không rõ nguồn? |
-| Thời gian | Bản ghi được tạo khi nào? Quan sát cuối cùng cách đây bao lâu? |
-| Tính liên quan | Tên, IP hoặc tài khoản có thật sự thuộc tổ chức được đánh giá? |
-| Chứng cứ độc lập | Có nguồn thứ hai hoặc xác nhận từ đội sở hữu hỗ trợ không? |
-| Mức biến động | Tài sản ổn định hay IP/container/endpoint thường xuyên thay đổi? |
-| Giới hạn của phương pháp | Nguồn có đo được tính khả dụng thực tế, cổng mở hay quyền truy cập không? |
+| Source reliability | Is the data from a registry, CT, official publication, or an unverified mirror? |
+| Timeliness | When was the record created? How long ago was the last observation? |
+| Relevance | Do the name, IP, or account truly belong to the organization under review? |
+| Independent corroboration | Is there a second source or confirmation from the owning team? |
+| Volatility | Is the asset static, or do IPs/containers/endpoints change frequently? |
+| Method limitations | Can the source measure actual availability, open ports, or access permissions? |
 
-Có thể dùng nhãn đơn giản:
+Simple labels can be used:
 
-| Nhãn | Ý nghĩa | Cách sử dụng |
+| Label | Meaning | Usage |
 | --- | --- | --- |
-| **Đã xác nhận** | Được chủ tài sản, inventory hoặc nguồn nội bộ đáng tin cậy xác nhận | Dùng để cập nhật danh mục hoặc lập kế hoạch bảo vệ |
-| **Có khả năng liên quan** | Có nhiều dấu vết phù hợp nhưng chưa đủ bằng chứng sở hữu/hiện trạng | Chuyển cho người phụ trách xác minh |
-| **Chưa rõ** | Dữ liệu cũ, mâu thuẫn, thiếu liên hệ hoặc có thể thuộc bên thứ ba | Giữ thành giả thuyết; không quy kết lỗ hổng |
-| **Không liên quan/đã loại trừ** | Có bằng chứng tài sản không thuộc phạm vi | Loại khỏi danh sách ưu tiên, lưu lý do |
+| **Confirmed** | Verified by asset owner, inventory, or trusted internal source | Use to update inventory or plan protections |
+| **Likely related** | Multiple matching traces, but insufficient proof of ownership/current state | Assign to responsible owner for verification |
+| **Unknown** | Stale, conflicting, lacking correlation, or potentially third-party | Keep as hypothesis; do not assert vulnerability |
+| **Unrelated / excluded** | Evidence shows the asset is out of scope | Remove from priority list and record rationale |
 
-“Có hai nguồn” không luôn bằng “hai bằng chứng độc lập”: hai trang có thể sao chép từ cùng một bộ dữ liệu. Cần ghi **nguồn gốc thực sự** của bản ghi khi có thể.
+"Having two sources" does not always equal "two independent pieces of evidence": two sites may copy from the same underlying dataset. Record the **true origin** of the record whenever possible.
 
-## 7. Ví dụ thực hành trên dữ liệu giả lập
+## 7. Practical example on simulated data
 
-Giả sử nhóm an ninh của **Công ty Ví Dụ** được giao rà soát bề mặt Internet liên quan đến tên miền dành cho tài liệu, **example.com**. Tất cả tên host và quan hệ dưới đây đều là **dữ liệu giả lập**, không phải kết quả tra cứu thực tế hay khẳng định về tên miền đó.
+Suppose the security team at **Example Company** is tasked with reviewing the Internet surface related to the documentation domain **example.com**. All hostnames and relationships below are **simulated data**, not actual lookup results or assertions about that domain.
 
-### 7.1. Bộ bằng chứng giả lập
+### 7.1. Simulated evidence set
 
-| Mã | Nguồn ghi nhận | Dữ liệu minh họa | Thời điểm được nguồn ghi nhận | Nhận định ban đầu |
+| ID | Recording source | Illustrative data | Timestamp recorded by source | Initial assessment |
 | --- | --- | --- | --- | --- |
-| E-01 | CT log qua dịch vụ tra cứu | cert SAN: api.example.com | 2026-03-10 | Có tên host gợi ý API |
-| E-02 | CT log qua dịch vụ tra cứu | cert SAN: vpn.example.com | 2025-10-04 | Có tên host gợi ý điểm truy cập từ xa |
-| E-03 | Passive DNS | old-dev.example.com → 192.0.2.18 | 2024-11-22 | Có liên hệ DNS lịch sử cần rà soát |
-| E-04 | Tài liệu cấu hình được công khai | Nhắc đến api.example.com | 2026-04-15 | Có dấu vết bổ sung về tên API |
-| E-05 | Dữ liệu đăng ký | example.com được ghi trong hồ sơ tên miền | 2026-04-15 | Cần đối chiếu với thông tin sở hữu nội bộ |
+| E-01 | CT log via lookup service | cert SAN: api.example.com | 2026-03-10 | Hostname suggests an API |
+| E-02 | CT log via lookup service | cert SAN: vpn.example.com | 2025-10-04 | Hostname suggests a remote access point |
+| E-03 | Passive DNS | old-dev.example.com → 192.0.2.18 | 2024-11-22 | Historical DNS association needing review |
+| E-04 | Public configuration doc | Mentions api.example.com | 2026-04-15 | Additional trace of API name |
+| E-05 | Registration data | example.com listed in domain record | 2026-04-15 | Needs cross-check with internal ownership records |
 
-Dải **192.0.2.0/24** được dành cho tài liệu và ví dụ, không đại diện địa chỉ của một hệ thống thực. Các mốc thời gian nêu trên chỉ minh họa cho cách lập hồ sơ bằng chứng.
+The **192.0.2.0/24** range is reserved for documentation and examples and does not represent an address of a real system. The timestamps above only illustrate how to structure an evidence record.
 
-### 7.2. Phân tích từng phát hiện
+### 7.2. Analysis of each finding
 
-**E-01 và E-04:** Hai nguồn cùng nhắc đến api.example.com, tăng lý do để điều tra đây có phải endpoint nghiệp vụ hay không. Tuy nhiên, chứng thư và tài liệu vẫn chưa chứng minh endpoint đang hoạt động, dùng cổng nào, hoặc đã áp dụng xác thực/phân quyền phù hợp.
+**E-01 and E-04:** Two sources both mention `api.example.com`, strengthening the reason to investigate whether this is a business endpoint. However, certificates and documentation still do not prove the endpoint is active, which port it uses, or whether proper authentication/authorization is enforced.
 
-**E-02:** vpn.example.com có thể liên quan truy cập từ xa. Báo cáo nên đề nghị chủ hệ thống kiểm tra inventory VPN/ZTNA, MFA, danh sách quyền vào vùng quản trị và log truy cập. Không được viết “VPN bị công khai và có lỗ hổng” khi chỉ có tên trong CT.
+**E-02:** `vpn.example.com` may relate to remote access. The report should recommend that the system owner verify the VPN/ZTNA inventory, MFA, management zone access lists, and access logs. Do not write "VPN is exposed and vulnerable" based solely on a name in CT.
 
-**E-03:** old-dev.example.com có dấu vết DNS từ năm 2024. Phần việc tiếp theo là hỏi đội quản trị DNS/cloud liệu tên cũ đã được thu hồi và có còn tài nguyên hoặc CNAME chưa được dọn dẹp. Chưa có bằng chứng dịch vụ tồn tại trong năm 2026.
+**E-03:** `old-dev.example.com` has a DNS trace from 2024. Next steps are to ask the DNS/cloud administration team whether the old name was retired and whether any uncleaned resources or CNAMEs remain. There is no evidence the service exists in 2026.
 
-**E-05:** Dữ liệu đăng ký giúp xác định đầu mối để đối chiếu; quyền sở hữu cần được xác minh theo thông tin tổ chức. Không mở rộng tất cả IP cùng nhà cung cấp thành phạm vi kiểm thử.
+**E-05:** Registration data helps identify contacts for cross-checking; ownership must be verified against organizational records. Do not expand every IP under the same provider into testing scope.
 
-### 7.3. Mẫu hồ sơ phát hiện
+### 7.3. Finding record template
 
 ~~~yaml
 findingId: PASSIVE-001
@@ -240,139 +240,139 @@ evidence:
   - sourceType: certificate-transparency
     observedAt: "2025-10-04"
     collectedAt: "2026-11-28"
-    description: "Hostname xuất hiện trong dữ liệu chứng thư giả lập"
-inference: "Tên gợi ý điểm truy cập từ xa"
+    description: "Hostname appeared in simulated certificate data"
+inference: "Name suggests a remote access endpoint"
 limitations:
-  - "Không chứng minh dịch vụ còn hoạt động"
-  - "Không chứng minh cổng hoặc cơ chế xác thực"
+  - "Does not prove the service is still active"
+  - "Does not prove ports or authentication mechanisms"
 suggestedOwnerCheck:
-  - "Đối chiếu inventory dịch vụ truy cập từ xa"
-  - "Kiểm tra MFA và chính sách truy cập tối thiểu"
-  - "Kiểm tra luồng quản trị qua VPN/ZTNA"
+  - "Cross-check remote access service inventory"
+  - "Verify MFA and least-privilege access policies"
+  - "Check administrative flows via VPN/ZTNA"
 ~~~
 
-Mẫu này cố ý tách **bằng chứng** khỏi **suy luận** và **bước xác minh**. Trong hệ thống báo cáo thật, có thể bổ sung mã ticket, chủ sở hữu, đường dẫn tới nguồn và hạn hoàn thành. Tránh đưa dữ liệu cá nhân hoặc bí mật truy cập vào các trường mô tả.
+This template intentionally separates **evidence** from **inference** and **verification steps**. In a real reporting system, ticket IDs, owners, source links, and due dates can be added. Avoid placing personal data or access secrets into description fields.
 
-## 8. Dùng kết quả passive reconnaissance trong thiết kế phòng vệ
+## 8. Using passive reconnaissance findings in defensive design
 
-### 8.1. Quản lý bề mặt tấn công bên ngoài
+### 8.1. External attack surface management
 
-Đối chiếu tập hostname, tên miền, IP và dịch vụ ứng viên với danh mục đã được tổ chức phê duyệt. Chênh lệch có thể là:
+Cross-check candidate hostnames, domains, IPs, and services against the organization's approved inventory. Discrepancies may fall into:
 
-- Tài sản đang hoạt động nhưng chưa được đưa vào inventory.
-- Tài sản đã ngừng hoạt động nhưng dấu vết DNS/chứng thư vẫn còn.
-- Tài sản thuộc nhà cung cấp hoặc đối tác, chưa được gắn đúng chủ sở hữu.
-- Kết quả cũ, sai hoặc không thuộc phạm vi.
+- Active assets not yet added to the inventory.
+- Decommissioned assets whose DNS/certificate traces remain.
+- Vendor or partner assets not yet mapped to the proper owner.
+- Stale, inaccurate, or out-of-scope results.
 
-Mỗi nhóm dẫn tới hành động khác nhau. Không nên gọi mọi tên “lạ” là shadow IT khi chưa kiểm chứng.
+Each category leads to a different action. Avoid labeling every "unfamiliar" name as shadow IT before verification.
 
-### 8.2. Phân đoạn mạng và trust zone
+### 8.2. Network segmentation and trust zones
 
-Nếu dữ liệu công khai gợi ý có trang quản trị, điểm VPN hoặc cơ sở dữ liệu từng được đặt tên trên Internet, đội mạng cần kiểm tra **đường truy cập thực tế**:
+If public data suggests an admin portal, VPN endpoint, or database was ever named on the Internet, the network team should inspect **actual access paths**:
 
-1. Tài nguyên được phép xuất hiện ở trust zone nào?
-2. Có luồng trực tiếp Internet → management/data zone không?
-3. Truy cập quản trị có đi qua kênh kiểm soát, xác thực mạnh và được ghi log không?
-4. Firewall, security group hoặc host firewall có quy tắc quá rộng không?
+1. Which trust zones are resources allowed to reside in?
+2. Is there any direct Internet → management/data zone flow?
+3. Does administrative access pass through controlled channels with strong authentication and logging?
+4. Do firewalls, security groups, or host firewalls have overly broad rules?
 
-Passive reconnaissance chỉ phát hiện **điều đáng hỏi**; việc xác thực rule và tuyến kết nối cần dùng dữ liệu cấu hình nội bộ hoặc kiểm thử được phép.
+Passive reconnaissance only surfaces **what is worth asking**; validating rules and routes requires internal configuration data or authorized testing.
 
-### 8.3. DNS, chứng thư và miền con
+### 8.3. DNS, certificates, and subdomains
 
-Kết quả CT và passive DNS có thể hỗ trợ kiểm kê chứng thư, thu hồi tên không dùng, bảo vệ quản lý vùng DNS, rà soát bản ghi trỏ tới dịch vụ ngừng hoạt động và kiểm tra cấu hình email. Cần chú ý khả năng **subdomain takeover** khi tên DNS vẫn trỏ tới tài nguyên do bên thứ ba quản lý nhưng tổ chức không còn sở hữu tài nguyên đó. Kết quả passive chỉ là tín hiệu để chủ sở hữu kiểm tra cấu hình và khắc phục, không xác nhận đã có takeover.
+CT and passive DNS results can support certificate inventory, retiring unused names, securing DNS zone management, reviewing records pointing to retired services, and auditing email configuration. Watch for potential **subdomain takeover** when a DNS name still points to a third-party-managed resource that the organization no longer owns. Passive results are only a signal for the owner to inspect configuration and remediate, not confirmation of an active takeover.
 
-### 8.4. Hạ tầng đám mây
+### 8.4. Cloud infrastructure
 
-Đối chiếu tài sản ứng viên với cloud inventory, tài khoản/subscription/project, DNS zone, load balancer, gateway và hệ thống quản lý bí mật. Một IP thuộc cloud provider có thể phục vụ nhiều khách hàng; do đó nên ưu tiên ánh xạ theo **tài khoản và định danh tài nguyên được tổ chức xác nhận** thay vì suy từ IP đơn lẻ.
+Cross-check candidate assets against cloud inventory, accounts/subscriptions/projects, DNS zones, load balancers, gateways, and secret management systems. One IP belonging to a cloud provider may serve many customers; therefore prioritize mapping by **organization-confirmed accounts and resource identifiers** rather than inferring from a single IP.
 
-### 8.5. Mô hình hóa mối đe dọa
+### 8.5. Threat modeling
 
-Sử dụng những phát hiện có độ tin cậy cao để bổ sung câu hỏi vào threat model:
+Use high-confidence findings to add targeted questions to the threat model:
 
-| Dấu hiệu thụ động | Giả thuyết rủi ro cần kiểm chứng | Biện pháp có thể được rà soát |
+| Passive indicator | Risk hypothesis to verify | Controls that may be reviewed |
 | --- | --- | --- |
-| Hostname gợi ý VPN | Lộ bề mặt truy cập từ xa | MFA, điều kiện thiết bị, phân quyền theo ứng dụng, log |
-| Hostname gợi ý trang quản trị | Giao diện đặc quyền có thể bị công bố sai | Phân đoạn, bastion/ZTNA, IAM, giới hạn nguồn |
-| Bản ghi DNS cũ trỏ tới cloud | Có tài nguyên bỏ quên hoặc DNS không được quản lý | Vòng đời DNS/tài nguyên, ownership, kiểm tra cấu hình |
-| Danh sách hostname từ CT vượt inventory | Chứng thư hoặc môi trường chưa được kiểm kê | Certificate inventory, quy trình phát hành và dọn dẹp |
-| Tài liệu công khai nói về môi trường nội bộ | Thông tin kiến trúc có thể bị tiết lộ quá mức | Kiểm soát tài liệu, đánh giá dữ liệu được phép công bố |
+| Hostname suggesting VPN | Exposed remote access surface | MFA, device posture conditions, per-app authorization, logging |
+| Hostname suggesting admin portal | Privileged interface may be misexposed | Segmentation, bastion/ZTNA, IAM, source restrictions |
+| Old DNS record pointing to cloud | Orphaned resource or unmanaged DNS | DNS/resource lifecycle, ownership, configuration checks |
+| CT hostname list exceeds inventory | Uninventoried certificates or environments | Certificate inventory, issuance and cleanup workflows |
+| Public docs describing internal environments | Architectural details may be over-disclosed | Documentation controls, review of publishable data |
 
-Phân tích này giúp ưu tiên rà soát, nhưng không thay thế đánh giá khả năng khai thác, mức độ nhạy cảm của dữ liệu hoặc tính khả thi của đường tấn công.
+This analysis helps prioritize reviews, but does not replace assessing exploitability, data sensitivity, or attack-path feasibility.
 
-## 9. Giám sát, IDS/IPS và giới hạn phát hiện
+## 9. Monitoring, IDS/IPS, and detection limits
 
-Vì trinh sát thụ động thường chỉ truy vấn dữ liệu ở **dịch vụ bên thứ ba**, firewall và IDS/IPS đặt ở mạng mục tiêu có thể **không thấy lưu lượng từ người thực hiện**. Không nên đánh giá năng lực phát hiện xâm nhập bằng cách kỳ vọng IDS sẽ cảnh báo mọi lượt xem CT log hoặc kết quả tìm kiếm.
+Because passive reconnaissance typically queries data only at **third-party services**, firewalls and IDS/IPS deployed on the target network may **see no traffic from the analyst**. Do not evaluate intrusion detection capability by expecting an IDS to alert on every CT log lookup or search engine query.
 
-Thay vào đó, đội phòng vệ có thể:
+Instead, defensive teams can:
 
-- Rà soát định kỳ các tên mới trong CT log và danh sách chứng thư được cấp cho các miền do mình sở hữu.
-- Theo dõi sự thay đổi trong inventory, DNS, cấu hình cloud và các tài sản có công bố Internet.
-- Phát hiện hoạt động **active reconnaissance** nhắm trực tiếp vào hệ thống qua firewall, WAF, IDS/IPS, NetFlow và log ứng dụng khi phù hợp.
-- Giám sát hoạt động quản trị DNS, cấp chứng thư, thay đổi tài nguyên cloud và sự kiện xác thực liên quan.
-- Phát hiện tài liệu hoặc bí mật vô tình được công khai qua quy trình quản lý mã nguồn và thông tin.
+- Periodically review new names in CT logs and certificates issued for owned domains.
+- Track changes in inventory, DNS, cloud configuration, and Internet-facing assets.
+- Detect **active reconnaissance** targeting the system directly via firewalls, WAFs, IDS/IPS, NetFlow, and application logs where appropriate.
+- Monitor DNS administration activity, certificate issuance, cloud resource changes, and related authentication events.
+- Detect inadvertently published documents or secrets through source code and information management workflows.
 
-Mọi cảnh báo phải được đối chiếu bối cảnh: một chứng thư mới có thể là triển khai hợp lệ, một bản ghi DNS cũ có thể đã được thu hồi, và kết quả Internet indexing có thể chậm hàng tuần hoặc lâu hơn so với hiện trạng.
+Every alert must be contextualized: a new certificate may be a legitimate deployment, an old DNS record may already be retired, and Internet indexing results may lag weeks or longer behind current state.
 
-## 10. Nguyên tắc quản lý phạm vi và dữ liệu
+## 10. Scope and data governance principles
 
-Passive reconnaissance thường ít gây tác động kỹ thuật trực tiếp lên mục tiêu hơn quét chủ động, nhưng vẫn phải quản trị quá trình thu thập:
+Passive reconnaissance generally imposes less direct technical impact on a target than active scanning, yet collection must still be governed:
 
-1. **Xác định quyền và mục tiêu.** Chỉ phân tích tài sản, đơn vị hoặc phạm vi có lý do công việc phù hợp; tuân thủ điều khoản sử dụng dữ liệu của từng nguồn.
-2. **Giới hạn dữ liệu cá nhân.** Không mở rộng thu thập hồ sơ cá nhân ngoài mục tiêu bảo mật; không công khai thông tin liên hệ hoặc dữ liệu nhạy cảm không cần thiết.
-3. **Không thử sử dụng bí mật phát hiện được.** Nếu nguồn công khai chứa khóa/tài khoản, chuyển cho bộ phận có thẩm quyền theo kênh bảo mật.
-4. **Giữ nguồn và thời gian.** Phân biệt ngày thu thập, ngày quan sát và thời điểm hiệu lực của thông tin.
-5. **Không tự chuyển sang kiểm thử chủ động.** Kết quả từ bên thứ ba là cơ sở lập kế hoạch; truy cập trực tiếp dịch vụ hoặc kiểm chứng cấu hình từ bên ngoài cần phạm vi được duyệt.
-6. **Có vòng đời dữ liệu.** Quy định ai được xem báo cáo, dữ liệu được lưu bao lâu và khi nào xóa thông tin không còn cần thiết.
+1. **Establish authorization and objective.** Only analyze assets, entities, or scope with a valid business purpose; comply with each data source's terms of use.
+2. **Limit personal data.** Do not expand collection of personal profiles beyond the security objective; do not expose contact details or unnecessary sensitive data.
+3. **Do not test discovered secrets.** If public sources contain keys/credentials, route them to the appropriate authority through a secure channel.
+4. **Preserve source and time.** Distinguish collection date, observation date, and validity period of the information.
+5. **Do not pivot unilaterally to active testing.** Third-party results inform planning; directly accessing services or verifying external configurations requires approved scope.
+6. **Enforce a data lifecycle.** Define who may view reports, how long data is retained, and when unneeded information is deleted.
 
-Trong điều tra nội bộ, ưu tiên gửi chủ sở hữu câu hỏi cụ thể như “Tên này còn thuộc inventory không?” hoặc “Chính sách MFA đã áp dụng cho điểm truy cập này chưa?” thay vì chuyển một giả thuyết chưa kiểm chứng thành cáo buộc.
+In internal investigations, prefer asking owners specific questions like "Does this name still belong in inventory?" or "Is MFA policy enforced on this access point?" rather than turning an unverified hypothesis into an accusation.
 
-## 11. Các sai lầm phổ biến
+## 11. Common pitfalls
 
-| Sai lầm | Vì sao không chính xác | Cách làm tốt hơn |
+| Pitfall | Why it is inaccurate | Better practice |
 | --- | --- | --- |
-| Có bản ghi CT nghĩa là server đang chạy | CT chứng minh dữ liệu chứng thư từng được ghi nhận | Đánh dấu ứng viên và đối chiếu inventory/hiện trạng |
-| IP thuộc ASN của nhà cung cấp cloud nghĩa là IP thuộc tổ chức | Nhà cung cấp có thể vận hành tài nguyên của nhiều khách hàng | Xác minh bằng cloud account và định danh tài nguyên |
-| Thấy URL trên kết quả tìm kiếm tức là URL còn công khai | Chỉ mục có thể đã cũ hoặc được lưu ở bộ nhớ đệm | Ghi thời gian và phân biệt kết quả tìm kiếm với trạng thái hiện tại |
-| Không có kết quả passive DNS tức là hostname không tồn tại | Nguồn có phạm vi quan sát hạn chế | Dùng nhiều nguồn và ghi nhận độ bao phủ |
-| Một trang indexing ghi “dịch vụ có cổng mở” nghĩa là hiện tại còn mở | Thông tin là ảnh chụp lịch sử | Kiểm tra thời gian; xác minh trong phạm vi được phép |
-| Passive reconnaissance hoàn toàn không thể bị phát hiện | Bên cung cấp dữ liệu vẫn có thể ghi nhận truy vấn | Chỉ tuyên bố “không chủ động thăm dò hệ thống đích” |
-| Mọi hostname có từ “admin” đều là trang quản trị | Tên chỉ là gợi ý, có thể là nhãn cũ hoặc hệ thống khác | Xác nhận chức năng, sở hữu và chính sách truy cập |
-| Dùng luôn kết quả OSINT để kết luận lỗ hổng | Thiếu kiểm chứng về cấu hình, phiên bản và tác động | Tách rõ phát hiện, giả thuyết và kết quả kiểm thử |
+| A CT record means the server is running | CT proves certificate data was previously logged | Mark as candidate and cross-check inventory/current state |
+| IP belongs to a cloud provider's ASN so it belongs to the organization | Providers operate resources for many customers | Verify via cloud accounts and resource identifiers |
+| Seeing a URL in search results means it is still public | The index may be stale or cached | Record timestamps and distinguish search results from current state |
+| No passive DNS result means the hostname does not exist | Sources have limited observation coverage | Use multiple sources and note coverage limits |
+| An indexing site lists "service has open port" so it is currently open | The data is a historical snapshot | Check timestamps; verify within authorized scope |
+| Passive reconnaissance is completely undetectable | Data providers can still log queries | Claim only "did not actively probe the target system" |
+| Any hostname containing "admin" is an admin panel | Names are only hints and may be legacy labels or other systems | Confirm function, ownership, and access policy |
+| Using OSINT results directly to conclude vulnerabilities | Lacks verification of configuration, version, and impact | Separate findings, hypotheses, and test results |
 
-## 12. Bài tập vận dụng
+## 12. Practice exercises
 
-### Bài tập 1: Phân loại thao tác
+### Exercise 1: Classify actions
 
-Cho các hành động sau, xác định hành động nào là passive reconnaissance **đối với hệ thống đích** và nêu lý do:
+For the following actions, determine which are passive reconnaissance **toward the target system** and explain why:
 
-1. Xem bản ghi CT đã được một dịch vụ bên thứ ba lập chỉ mục.
-2. Gửi HTTP GET trực tiếp tới đường dẫn đăng nhập của mục tiêu.
-3. Đọc dữ liệu passive DNS đã được lưu sẵn.
-4. Tự dùng công cụ quét cổng để xác định cổng SSH đang mở.
-5. Đọc thông tin ASN từ hồ sơ đăng ký công khai.
+1. Viewing CT records already indexed by a third-party service.
+2. Sending an HTTP GET directly to the target's login path.
+3. Reading pre-stored passive DNS data.
+4. Running a port scanner yourself to check if SSH is open.
+5. Reading ASN information from public registration records.
 
-**Gợi ý:** (1), (3), (5) không yêu cầu trực tiếp thăm dò dịch vụ của mục tiêu; (2), (4) tạo lưu lượng chủ động. Việc tra cứu ở nguồn thứ ba vẫn tạo yêu cầu tới nhà cung cấp.
+**Hint:** (1), (3), and (5) do not require probing the target's services directly; (2) and (4) generate active traffic. Querying third-party sources still generates requests to those providers.
 
-### Bài tập 2: Viết kết luận có bằng chứng
+### Exercise 2: Write evidence-based conclusions
 
-Một CT log đã ghi nhận tên **admin.example.com** từ hai năm trước. Một bộ dữ liệu passive DNS có liên hệ tên này với IP thuộc CDN ở cùng thời kỳ. Hãy viết hai câu: câu thứ nhất mô tả bằng chứng; câu thứ hai nêu việc cần xác minh.
+A CT log recorded the name **admin.example.com** two years ago. A passive DNS dataset linked this name to a CDN IP during the same period. Write two sentences: the first describing the evidence; the second stating what needs verification.
 
-**Gợi ý:** “Có dấu vết lịch sử của tên admin.example.com trong CT và passive DNS, chưa xác nhận còn hoạt động.” “Đề nghị chủ sở hữu kiểm tra inventory, DNS hiện tại và chính sách bảo vệ giao diện quản trị nếu tài sản vẫn được sử dụng.”
+**Hint:** "There are historical traces of `admin.example.com` in CT and passive DNS, with current activity unconfirmed." "Recommend the owner verify inventory, current DNS, and administrative interface protection policies if the asset is still in use."
 
-### Bài tập 3: Lập kế hoạch bảo vệ
+### Exercise 3: Plan defensive actions
 
-Bạn là người phụ trách bảo mật mạng, phát hiện ba hostname ứng viên: một tên gợi ý VPN, một tên gợi ý API nghiệp vụ và một tên gợi ý môi trường thử nghiệm đã cũ. Hãy ghi **mỗi tên một câu hỏi xác minh, một loại kiểm soát cần rà soát và một nguồn nội bộ có thể xác nhận**.
+As the network security lead, you identify three candidate hostnames: one suggesting a VPN, one suggesting a business API, and one suggesting an old test environment. For each name, write **one verification question, one control type to review, and one internal source that can confirm**.
 
-**Gợi ý:** VPN → rà soát IAM/MFA và inventory truy cập từ xa; API → rà soát authentication/authorization cùng API inventory; môi trường cũ → rà soát DNS/cloud inventory và lịch sử thu hồi.
+**Hint:** VPN → review IAM/MFA and remote access inventory; API → review authentication/authorization alongside API inventory; old environment → review DNS/cloud inventory and decommissioning history.
 
-### Bài tập 4: Thiết kế báo cáo
+### Exercise 4: Design a report entry
 
-Với một bằng chứng từ nguồn công khai, hãy điền mẫu: **mã phát hiện, phạm vi, loại nguồn, dữ liệu quan sát, thời gian ghi nhận, thời gian thu thập, độ tin cậy, giới hạn, tài sản ứng viên, chủ sở hữu cần xác nhận và hành động đề xuất**. Bài đạt yêu cầu khi người đọc nhận ra rõ nội dung nào đã quan sát được và nội dung nào chưa kiểm chứng.
+Using one piece of evidence from a public source, fill out the template: **finding ID, scope, source type, observed data, recorded timestamp, collection timestamp, confidence, limitations, asset candidate, owner to verify, and recommended action**. A strong answer clearly separates what was observed from what remains unverified.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-- **Passive reconnaissance thu thập dữ liệu mà không chủ động thăm dò hệ thống đích**; việc truy cập nguồn bên thứ ba vẫn có thể được ghi nhận.
-- **OSINT là nguồn dữ liệu và phương pháp khai thác thông tin; tính thụ động phụ thuộc vào thao tác thực tế.**
-- **Một dấu vết lịch sử không phải trạng thái hiện tại.** Đặc biệt thận trọng với chứng thư cũ, DNS cũ, IP cloud/CDN và chỉ mục dịch vụ.
-- **Kết quả tốt nhất là giả thuyết có nguồn, thời gian và độ tin cậy**, kèm người phụ trách và bước xác minh.
-- **Giá trị phòng vệ đến từ hành động tiếp theo:** hoàn thiện inventory, kiểm tra DNS/chứng thư, phân đoạn mạng, bảo vệ điểm VPN/quản trị, rà soát IAM/cloud và phát hiện thay đổi bề mặt tấn công.
+- **Passive reconnaissance collects data without actively probing the target system**; accessing third-party sources may still be logged.
+- **OSINT is a set of data sources and collection methods; passivity depends on the actual operation performed.**
+- **A historical trace is not current state.** Be especially cautious with old certificates, stale DNS, cloud/CDN IPs, and service indexes.
+- **The best output is a hypothesis with source, timestamp, and confidence**, paired with an owner and verification steps.
+- **Defensive value comes from follow-up action:** completing inventory, auditing DNS/certificates, segmenting networks, protecting VPN/admin endpoints, reviewing IAM/cloud, and detecting attack surface changes.

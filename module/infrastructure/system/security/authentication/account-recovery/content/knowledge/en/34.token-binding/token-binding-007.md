@@ -1,45 +1,45 @@
 # Binding token to risk decision
 
-## 1. Vì sao token cần gắn với quyết định rủi ro?
+## 1. Why must a token be bound to a risk decision?
 
-Một token khôi phục có thể được phát hành sau khi máy chủ đánh giá ngữ cảnh và cho phép một bước cụ thể. **Binding token to risk decision** là việc giữ mối liên hệ có thể kiểm chứng giữa token với quyết định đó, bao gồm đối tượng, thao tác, điều kiện và thời gian hiệu lực.
+A recovery token may be issued after the server evaluates context and permits a specific step. **Binding token to risk decision** means maintaining a verifiable link between the token and that decision, including subject, operation, conditions, and validity period.
 
-Ví dụ, dịch vụ cho phép đặt lại mật khẩu của tài khoản A sau khi xác minh bằng chứng cần thiết và đánh giá ngữ cảnh hiện tại. Token được cấp không được dùng để:
+For example, the service allows resetting account A's password after verifying required proof and evaluating current context. The issued token must not be used to:
 
-- Khôi phục tài khoản B.
-- Thay MFA trong khi quyết định chỉ cho phép đặt lại mật khẩu.
-- Bỏ qua một bước xác minh bổ sung.
-- Tiếp tục sử dụng quyết định đã hết hạn hoặc bị thu hồi.
-- Mang kết quả rủi ro thấp của một yêu cầu sang yêu cầu khác.
+- Recover account B.
+- Replace MFA when the decision only permitted resetting a password.
+- Skip an additional verification step.
+- Continue using an expired or revoked decision.
+- Carry a low-risk outcome from one request over to another request.
 
-Mối liên hệ cần thể hiện được:
+The relationship should express:
 
 ```text
 token
-    -> quyết định cấp quyền cụ thể
-    -> tài khoản + yêu cầu + thao tác
-    -> bằng chứng và điều kiện đã được chấp nhận
-    -> giới hạn thời gian và cơ chế vô hiệu hóa
+    -> specific authorization decision
+    -> account + request + operation
+    -> accepted evidence and conditions
+    -> time bounds and invalidation mechanism
 ```
 
-OWASP mô tả xác thực thích ứng là việc điều chỉnh yêu cầu xác thực theo ngữ cảnh; các tín hiệu như IP hoặc đặc điểm thiết bị không thay thế bằng chứng xác thực. Xem [OWASP Authentication Cheat Sheet — Adaptive or Risk Based Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#adaptive-or-risk-based-authentication).
+OWASP describes adaptive authentication as adjusting authentication requirements based on context; signals like IP or device characteristics do not replace authentication evidence. See [OWASP Authentication Cheat Sheet — Adaptive or Risk Based Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#adaptive-or-risk-based-authentication).
 
-Các tên trường, trạng thái và thuật toán trong bài là một mô hình thiết kế minh họa cho khôi phục tài khoản, không phải một schema chuẩn bắt buộc.
+The field names, states, and algorithms in this article represent an illustrative design model for account recovery, not a mandatory standard schema.
 
-## 2. Phân biệt tín hiệu, điểm số, quyết định và bằng chứng
+## 2. Distinguishing signals, scores, decisions, and evidence
 
-Bốn khái niệm này có vai trò khác nhau:
+These four concepts play distinct roles:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Examples | Role |
 | --- | --- | --- |
-| Tín hiệu | Lịch sử thiết bị, thay đổi kênh liên hệ, số lần thử | Đầu vào có chất lượng và độ mới cần được đánh giá |
-| Điểm hoặc mức rủi ro | Một điểm số hoặc nhãn theo mô hình nội bộ | Kết quả phân tích, cần chính sách diễn giải |
-| Quyết định | Cho tiếp tục, yêu cầu bổ sung, tạm giữ, từ chối | Xác định bước nào được phép thực hiện |
-| Bằng chứng đã xác minh | Recovery code hợp lệ, xác nhận qua phương thức được chấp nhận | Cơ sở xác minh theo chính sách khôi phục |
+| Signals | Device history, contact channel change, attempt count | Inputs whose quality and freshness must be evaluated |
+| Risk score or level | A score or label from an internal model | Analytical output requiring policy interpretation |
+| Decision | Allow continuation, require additional proof, hold, deny | Determines which step is permitted to execute |
+| Verified evidence | Valid recovery code, confirmation via an accepted method | Verification basis under recovery policy |
 
-Một điểm rủi ro thấp không tự chứng minh người đang thao tác là chủ tài khoản. Nó cũng không tự cấp quyền thay thế yếu tố xác thực.
+A low risk score does not by itself prove the actor is the account owner. Nor does it grant permission to replace an authentication factor.
 
-Có thể mô hình hóa quyết định:
+A decision can be modeled as:
 
 ```text
 decision = evaluatePolicy(
@@ -52,22 +52,22 @@ decision = evaluatePolicy(
 )
 ```
 
-Kết quả không nên chỉ là `riskScore = 12`, vì ý nghĩa của số 12 còn phụ thuộc phiên bản mô hình, chiều thang điểm, ngưỡng và loại thao tác. Thành phần thực thi cần một kết luận rõ ràng cùng các điều kiện phải đáp ứng.
+The output should not be merely `riskScore = 12`, because the meaning of 12 depends on model version, scale direction, thresholds, and operation type. The enforcement component needs an explicit conclusion along with conditions that must be met.
 
-| Kết quả minh họa | Ý nghĩa |
+| Illustrative outcome | Meaning |
 | --- | --- |
-| ALLOW | Cho phép đúng thao tác đã nêu khi các điều kiện còn hợp lệ |
-| REQUIRE_MORE_EVIDENCE | Chưa cho phép hoàn tất; cần bằng chứng bổ sung được chấp nhận |
-| HOLD | Tạm giữ theo quy trình có điều kiện tiếp tục rõ ràng |
-| DENY | Không cho phép thao tác trong phạm vi quyết định này |
+| ALLOW | Permits the exact stated operation while conditions remain valid |
+| REQUIRE_MORE_EVIDENCE | Does not permit completion yet; requires accepted additional evidence |
+| HOLD | Temporarily paused under a workflow with explicit continuation conditions |
+| DENY | Does not permit the operation within the scope of this decision |
 
-Nếu kết quả yêu cầu thêm bằng chứng, hệ thống có thể phát token chỉ cho phép hoàn tất challenge. Token đó không được có cùng quyền với token cho phép đặt lại credential.
+If the outcome requires more evidence, the system may issue a token permitting only challenge completion. That token must not carry the same permissions as a token allowing credential reset.
 
-Người mất MFA có thể không còn phương thức thông thường để xác minh lại. Chính sách cần một nhánh khôi phục đã được thiết kế cho trường hợp đó; không tự bỏ yêu cầu chứng minh danh tính, cũng không buộc người dùng lặp mãi một bước họ không còn khả năng thực hiện.
+Users who lost MFA may no longer have a standard method to re-verify. Policy needs a recovery branch designed for that scenario; neither silently drop identity verification nor force users into endlessly repeating a step they can no longer perform.
 
-## 3. Một quyết định có thể ràng buộc cần chứa gì?
+## 3. What must a bindable decision contain?
 
-Quyết định phải đủ cụ thể để không bị dùng ngoài phạm vi. Một mô hình khái niệm:
+A decision must be specific enough not to be used out of scope. A conceptual model:
 
 ```json
 {
@@ -79,7 +79,7 @@ Quyết định phải đủ cụ thể để không bị dùng ngoài phạm vi
   "action": "COMPLETE_PASSWORD_RESET",
   "outcome": "ALLOW",
   "evidenceSetRef": "evidence_demo_24",
-  "contextDigest": "DIGEST_CUA_NGU_CANH_DA_CHUAN_HOA",
+  "contextDigest": "DIGEST_OF_CANONICALIZED_CONTEXT",
   "accountSecurityEpoch": 7,
   "policyVersion": "recovery-policy-demo-4",
   "modelVersion": "risk-model-demo-2",
@@ -89,23 +89,23 @@ Quyết định phải đủ cụ thể để không bị dùng ngoài phạm vi
 }
 ```
 
-Tất cả ID và thời điểm trên là dữ liệu giả. Thời hạn năm phút chỉ phục vụ ví dụ, không phải mức khuyến nghị chung.
+All IDs and timestamps above are placeholder data. The five-minute window is purely illustrative, not a general recommendation.
 
-Những trường cần được hiểu đúng:
+Fields that must be understood accurately:
 
-- `decisionId` xác định quyết định cụ thể; biết ID không đồng nghĩa có quyền sử dụng.
-- `decisionRevision` phân biệt các lần thay đổi hoặc thay thế theo hợp đồng của hệ thống.
-- `action` là thao tác đã được xét, không phải mọi hành động liên quan tài khoản.
-- `evidenceSetRef` tham chiếu đến kết quả xác minh có thẩm quyền; một nhãn do client tự khai không đủ.
-- `accountSecurityEpoch` ghi lại phiên bản trạng thái bảo mật quan trọng để kiểm tra lại khi sử dụng.
-- `validUntil` là hạn dùng quyết định, độc lập với thời hạn của token.
-- `policyVersion` và `modelVersion` giúp diễn giải, truy vết và áp dụng quy tắc tương thích.
+- `decisionId` identifies a specific decision; knowing the ID does not equate to permission to use it.
+- `decisionRevision` distinguishes updates or replacements per the system's contract.
+- `action` is the evaluated operation, not every account-related action.
+- `evidenceSetRef` references an authoritative verification result; a client-declared label is insufficient.
+- `accountSecurityEpoch` snapshots the version of critical security state for re-checking upon use.
+- `validUntil` is the decision's expiration deadline, independent of token expiration.
+- `policyVersion` and `modelVersion` assist interpretation, traceability, and applying compatibility rules.
 
-Không cần sao chép toàn bộ dữ liệu thiết bị, địa chỉ IP hoặc tài liệu danh tính vào token. Nên giữ các dữ liệu nhạy cảm trong hệ thống được kiểm soát quyền truy cập và chỉ tham chiếu phần cần thiết.
+There is no need to copy full device details, IP addresses, or identity documents into the token. Keep sensitive data inside access-controlled systems and reference only what is necessary.
 
-### Context digest có tác dụng gì?
+### What is a context digest for?
 
-Máy chủ có thể tính digest trên một tập thuộc tính đã chuẩn hóa:
+The server can compute a digest over a canonicalized attribute set:
 
 ```text
 contextDigest = Hash(canonicalEncode(
@@ -119,15 +119,15 @@ contextDigest = Hash(canonicalEncode(
 ))
 ```
 
-Danh sách này là ví dụ. Cần chọn những thuộc tính quyết định quyền và quy định rõ giá trị rỗng, kiểu dữ liệu, thứ tự và ranh giới trường.
+This list is an example. Choose the authorization-determining attributes and clearly specify null handling, data types, ordering, and field boundaries.
 
-Digest giúp phát hiện hai ngữ cảnh không giống nhau. Nó không chứng minh ai tạo dữ liệu. Nếu client được tự thay cả ngữ cảnh lẫn digest, ràng buộc không có giá trị cấp quyền.
+A digest helps detect two mismatched contexts. It does not prove who generated the data. If the client is allowed to swap both the context and the digest, the binding has no authorization value.
 
-Việc đảm bảo nguồn gốc và tính toàn vẹn phải đến từ kho dữ liệu có thẩm quyền hoặc thông điệp được bảo vệ bằng cơ chế mật mã phù hợp.
+Origin and integrity guarantees must come from an authoritative data store or messages protected by appropriate cryptographic mechanisms.
 
-## 4. Gắn token với quyết định ở phía máy chủ
+## 4. Binding tokens to decisions on the server side
 
-Với token opaque, một bản ghi có thể giữ:
+For opaque tokens, a record might hold:
 
 ```text
 RecoveryToken {
@@ -146,19 +146,19 @@ RecoveryToken {
 }
 ```
 
-Client giữ bí mật token; máy chủ quản lý các thuộc tính cấp quyền. Khi xác minh token, dịch vụ truy xuất đúng quyết định mà bản ghi đã tham chiếu.
+The client holds the token secret; the server manages the authorization attributes. When verifying a token, the service retrieves the exact decision referenced by the record.
 
-Một lỗi cần tránh:
+A bug to avoid:
 
 ```text
 request:
-    token = token_hop_le
-    decisionId = mot_quyet_dinh_ALLOW_bat_ky
+    token = valid_token
+    decisionId = any_ALLOW_decision
 ```
 
-Nếu máy chủ chỉ kiểm tra rằng hai giá trị đều hợp lệ riêng lẻ, người gửi có thể ghép token của một quy trình với quyết định của quy trình khác.
+If the server only checks that both values are valid individually, a caller can pair one workflow's token with another workflow's decision.
 
-Điều kiện đúng phải là:
+The proper condition must be:
 
 ```text
 token.decision_id == decision.id
@@ -167,195 +167,195 @@ token.decision_revision == decision.revision
 token.tenant_id == decision.tenant_id
 token.account_id == decision.account_id
 token.recovery_request_id == decision.recovery_request_id
-token.purpose được decision.action cho phép
+token.purpose is permitted by decision.action
 
 token.context_digest == decision.context_digest
 ```
 
-Máy chủ lấy tham chiếu quyết định từ bản ghi token đã xác minh. Một trường `decisionId` do client gửi, nếu API cần có, chỉ được dùng sau khi đối chiếu với tham chiếu đó.
+The server obtains the decision reference from the verified token record. A client-sent `decisionId` field, if required by the API, may only be used after matching it against that reference.
 
-### Nếu quyết định đi qua dịch vụ khác
+### If the decision comes through another service
 
-Dịch vụ phát hành token cần xác thực nguồn phản hồi, kiểm tra đúng request, chủ thể, hành động và thời hạn. Không chấp nhận một JSON `ALLOW` chỉ vì nó đến đúng endpoint callback.
+The token-issuing service must authenticate the response source and verify the exact request, subject, action, and deadline. Do not accept an `ALLOW` JSON simply because it arrived at the right callback endpoint.
 
-Nếu dùng một assertion có chữ ký, bên nhận phải xác minh chữ ký, bên phát hành, bên nhận dự kiến, thời gian và toàn bộ thuộc tính liên kết. Payload mới được decode chưa phải dữ liệu đã xác minh.
+If using a signed assertion, the receiver must verify the signature, issuer, intended audience, timestamps, and all linking attributes. A freshly decoded payload is not verified data.
 
-Chữ ký bảo vệ assertion không bị sửa mà không bị phát hiện. Nó không tự giải quyết token dùng một lần, thu hồi quyết định hoặc ngữ cảnh đã thay đổi sau lúc ký.
+A signature protects an assertion against undetected tampering. It does not by itself address single-use tokens, decision revocation, or context that changed after signing.
 
-## 5. Tách thời hạn token khỏi thời hạn quyết định
+## 5. Separating token lifetime from decision lifetime
 
-Một token có thể còn hạn trong khi quyết định cho phép nó đã hết hạn.
+A token may still be unexpired while the decision authorizing it has already expired.
 
-Ví dụ:
+Example:
 
 ```text
-09:00  đánh giá và tạo quyết định ALLOW
-09:05  validUntil của quyết định
-09:15  expiresAt của token
-09:07  người dùng gửi token để hoàn tất
+09:00  evaluate and create ALLOW decision
+09:05  decision's validUntil
+09:15  token's expiresAt
+09:07  user submits token to complete
 ```
 
-Chỉ kiểm tra `token.expiresAt` sẽ bỏ qua việc quyết định đã quá thời hạn được phép sử dụng.
+Checking only `token.expiresAt` misses that the decision has passed its permitted validity window.
 
-Một lựa chọn thiết kế đơn giản là giới hạn token theo quyết định:
+A simple design option is bounding the token by the decision:
 
 ```text
 token.expiresAt <= decision.validUntil
 ```
 
-Nếu cần token sống lâu hơn để người dùng có thời gian nhận thông điệp, phải quy định rõ rằng đến lúc hoàn tất sẽ đánh giá lại và cấp quyền mới phù hợp. Không mặc định rằng token kéo dài hiệu lực của quyết định cũ.
+If a longer-lived token is needed so users have time to receive the message, it must be explicitly specified that completion triggers a re-evaluation and issues a suitable fresh grant. Never assume a token extends the validity of an old decision.
 
-Điều kiện thực thi có thể gồm:
+Enforcement conditions may include:
 
 ```text
-token còn hoạt động
-AND token chưa hết hạn
-AND decision còn được chấp nhận
+token is active
+AND token is unexpired
+AND decision is still accepted
 AND decision.outcome == ALLOW
-AND thời gian hiện tại < decision.validUntil
-AND mọi ràng buộc đối tượng, thao tác và ngữ cảnh đều khớp
+AND current time < decision.validUntil
+AND all target, operation, and context bindings match
 ```
 
-Thời gian phải lấy từ nguồn có thẩm quyền của hệ thống. Retry hoặc việc mở lại liên kết không được đặt lại `evaluatedAt` hay kéo dài `validUntil`.
+Time must come from an authoritative system source. Retries or reopening links must not reset `evaluatedAt` or extend `validUntil`.
 
-Lưu phiên bản chính sách không có nghĩa mọi lần triển khai chính sách mới đều phải vô hiệu hóa toàn bộ token cũ. Hệ thống cần quy tắc tương thích cụ thể và cách thu hồi khẩn cấp khi cần. Nếu một phiên bản không còn được chấp nhận, endpoint sử dụng token phải thực thi điều đó.
+Recording policy versions does not mean every new policy deployment must invalidate all old tokens. The system needs explicit compatibility rules and an emergency revocation mechanism when needed. If a version is no longer accepted, the token-consuming endpoint must enforce that.
 
-## 6. Khi nào phải xem xét lại quyết định?
+## 6. When must a decision be re-evaluated?
 
-Quyết định chỉ có ý nghĩa trong ngữ cảnh mà nó đã xét. Một số thay đổi có thể làm mất hiệu lực cơ sở cấp quyền:
+A decision only holds meaning within the context it evaluated. Certain changes can invalidate the authorization basis:
 
-| Thay đổi | Vấn đề cần xem xét |
+| Change | Question to examine |
 | --- | --- |
-| Kênh khôi phục vừa bị sửa | Bằng chứng dựa trên kênh cũ hoặc mới có còn được chấp nhận không? |
-| Một yếu tố xác thực bị báo mất hoặc lộ | Quyết định có đang dựa trên yếu tố đó không? |
-| Tài khoản bị đánh dấu đang bị chiếm đoạt | Có cần dừng quyền khôi phục đã cấp không? |
-| Mục đích chuyển từ đổi mật khẩu sang thay MFA | Quyết định cũ chưa xét thao tác mới |
-| Yêu cầu được mở lại hoặc thay đổi đối tượng phụ | Phạm vi giao dịch có còn khớp không? |
-| Bằng chứng bổ sung hết hạn hoặc bị thu hồi | Điều kiện ALLOW còn được đáp ứng không? |
-| Quyết định bị thay thế bằng kết quả mới | Token cũ có đang tham chiếu phiên bản không còn hiện hành không? |
+| Recovery channel was just modified | Is proof based on the old or new channel still acceptable? |
+| An authentication factor was reported lost or compromised | Does the decision rely on that factor? |
+| Account was flagged as compromised | Must already-issued recovery grants be halted? |
+| Purpose switched from password change to MFA replacement | Old decision did not evaluate the new operation |
+| Request was reopened or sub-target changed | Does transaction scope still match? |
+| Additional proof expired or was revoked | Are ALLOW conditions still satisfied? |
+| Decision was superseded by a new outcome | Is the old token referencing a no-longer-current version? |
 
-Các thay đổi cần vô hiệu hóa phải được quy định bởi chính sách, cùng cách cập nhật phiên bản hoặc trạng thái có thẩm quyền. Không chỉ ghi một cảnh báo rồi để endpoint hoàn tất bỏ qua nó.
+Changes requiring invalidation must be defined by policy, along with how authoritative versions or states are updated. Do not merely log an alert and let the completion endpoint ignore it.
 
-### Tín hiệu thay đổi không đồng nghĩa phải từ chối ngay
+### Changed signals do not automatically mean immediate rejection
 
-Người khôi phục có thể dùng điện thoại mới, chuyển từ Wi-Fi sang mạng di động hoặc đang ở một địa điểm khác. Đây là tình huống bình thường khi họ mất thiết bị xác thực.
+A recovering user may use a new phone, switch from Wi-Fi to cellular data, or be in a different location. That is normal when they lost an authentication device.
 
-Chính sách cần phân biệt:
+Policy must distinguish:
 
-- Thay đổi làm mất ràng buộc quyền, như đổi tài khoản đích hoặc mục đích.
-- Thay đổi bằng chứng quan trọng, như thu hồi phương thức vừa dùng để xác minh.
-- Tín hiệu ngữ cảnh cần đánh giá lại, như IP khác trước.
-- Tín hiệu yếu hoặc không đáng tin, không đủ để tự kết luận.
+- Changes that break permission bindings, such as changing target account or purpose.
+- Changes to critical evidence, such as revoking the method just used for verification.
+- Contextual signals warranting re-evaluation, such as a different IP than before.
+- Weak or unreliable signals, insufficient to reach a conclusion on their own.
 
-Nếu muốn ràng buộc quyền với thiết bị bằng mật mã, cần cơ chế chứng minh quyền giữ khóa hoặc một giao thức phù hợp. So sánh User-Agent hay fingerprint trình duyệt không tạo ra cùng một bảo đảm.
+If cryptographic device binding is desired, use a key-possession proof mechanism or an appropriate protocol. Comparing User-Agent or browser fingerprints does not yield the same assurance.
 
-## 7. Kiểm tra ràng buộc tại điểm thực hiện thay đổi
+## 7. Checking bindings at the point of change execution
 
-Một lỗi thường gặp là chỉ hỏi risk engine lúc phát hành token. Vài phút sau, endpoint hoàn tất chỉ kiểm tra token còn hạn rồi đổi credential.
+A common bug is querying the risk engine only when issuing the token. Minutes later, the completion endpoint only checks token expiration and swaps the credential.
 
-Máy chủ cần một điểm kiểm soát cuối gắn với thao tác ghi. OWASP cũng khuyến nghị kiểm tra việc cấp quyền trước khi thực thi giao dịch để hạn chế bỏ qua bước và lỗi TOCTOU. Xem [OWASP Transaction Authorization Cheat Sheet — Final control gate](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html#28-system-should-check-each-transaction-execution-and-make-sure-it-has-been-properly-authorized).
+The server needs a final control gate tied to the write operation. OWASP also recommends checking authorization before executing transactions to limit step-skipping and TOCTOU bugs. See [OWASP Transaction Authorization Cheat Sheet — Final control gate](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html#28-system-should-check-each-transaction-execution-and-make-sure-it-has-been-properly-authorized).
 
-Mã giả sau giả định token, yêu cầu, trạng thái tài khoản và quyết định có thẩm quyền cùng nằm trong một database hỗ trợ giao dịch:
+The following pseudocode assumes the token, request, account state, and authoritative decision reside in the same transactional database:
 
 ```text
 completeRecovery(rawToken, requestedAction):
-    parse và giới hạn đầu vào
-    chuẩn bị dữ liệu thay đổi theo chính sách của thao tác
+    parse and bound inputs
+    prepare mutation data per the operation's policy
 
     BEGIN TRANSACTION
 
-    đọc và khóa các bản ghi liên quan
-        theo thứ tự khóa thống nhất
-    lấy thời gian có thẩm quyền cho điểm kiểm soát cuối
+    read and lock relevant records
+        in a consistent lock order
+    obtain authoritative time for the final control gate
 
-    xác minh bí mật token
-    kiểm tra token ACTIVE và chưa hết hạn
+    verify token secret
+    verify token is ACTIVE and unexpired
 
-    decision = đọc từ token.decisionId + token.decisionRevision
-    kiểm tra decision còn được chấp nhận và chưa hết hạn
-    kiểm tra decision.outcome == ALLOW
+    decision = read from token.decisionId + token.decisionRevision
+    verify decision is still accepted and unexpired
+    verify decision.outcome == ALLOW
 
-    kiểm tra token, decision và request khớp:
+    verify token, decision, and request match:
         tenant, account, request, purpose, contextDigest
-    kiểm tra requestedAction thuộc đúng phạm vi đã cấp
-    kiểm tra các bằng chứng bắt buộc còn hợp lệ
-    kiểm tra phiên bản bảo mật và quy tắc chính sách hiện hành
-    kiểm tra request chưa hoàn tất hoặc bị hủy
+    verify requestedAction falls within granted scope
+    verify required evidence remains valid
+    verify security epoch and current policy rules
+    verify request is neither completed nor canceled
 
-    thực hiện đúng thay đổi đã được cho phép
-    đánh dấu token CONSUMED
-    đánh dấu request hoàn tất theo hợp đồng của quy trình
-    vô hiệu hóa các quyền liên quan theo chính sách
-    ghi audit và ý định thông báo vào outbox
+    execute the exact permitted change
+    mark token CONSUMED
+    mark request completed per workflow contract
+    invalidate related grants per policy
+    write audit and notification intent to outbox
 
     COMMIT
 ```
 
-Đây là mã giả mô tả ranh giới nhất quán. Nó không thay thế các chi tiết triển khai như kiểm tra số dòng cập nhật, thứ tự khóa, xử lý rollback và giới hạn thời gian giao dịch.
+This pseudocode describes the consistency boundary. It does not replace implementation details such as updated-row-count checks, lock ordering, rollback handling, and transaction timeouts.
 
-Nếu hai token cùng tham chiếu một quyết định và một yêu cầu, kiểm tra từng token là chưa đủ để bảo đảm yêu cầu chỉ hoàn tất một lần. Trạng thái yêu cầu hoặc ràng buộc cấp quyền tương ứng cũng phải được tuần tự hóa.
+If two tokens reference the same decision and request, checking each token alone is insufficient to guarantee the request completes only once. Request state or the corresponding authorization lock must also be serialized.
 
-Nếu một giao dịch khác đang thu hồi quyết định, hai thao tác cần được sắp thứ tự theo trạng thái có thẩm quyền. Một lần hoàn tất được xếp trước thu hồi khác với một lần tiếp tục dùng quyền sau khi thu hồi đã có hiệu lực.
+If another transaction is revoking the decision, the two operations must be ordered against authoritative state. A completion ordered before revocation differs from continuing to use authority after revocation takes effect.
 
-Các việc như gửi email hoặc xử lý phiên ở dịch vụ khác có thể cần cơ chế phối hợp riêng. Việc ghi outbox không tự chứng minh mọi phiên cũ đã bị vô hiệu hóa ngay tại thời điểm commit.
+Tasks like sending email or handling sessions in other services may require separate coordination mechanisms. Writing to an outbox does not prove every old session was invalidated immediately at commit time.
 
-## 8. Quyết định mới, step-up và hệ thống phân tán
+## 8. New decisions, step-up, and distributed systems
 
-### Hoàn tất bằng chứng bổ sung
+### Completing additional evidence
 
-Một quy trình minh họa:
+An illustrative flow:
 
 ```text
 decision-1: REQUIRE_MORE_EVIDENCE
-    -> chỉ cho phép bước cung cấp bằng chứng
+    -> permits only the evidence-submission step
 
-bằng chứng bổ sung được xác minh
+additional evidence is verified
 
-decision-2: ALLOW cho COMPLETE_MFA_REPLACEMENT
-    -> cấp quyền phù hợp với quyết định mới
+decision-2: ALLOW for COMPLETE_MFA_REPLACEMENT
+    -> issues grant matching the new decision
 ```
 
-Không để client đổi `outcome` của decision-1 thành `ALLOW`. Kết quả bổ sung phải được máy chủ liên kết đúng challenge, yêu cầu và tài khoản, rồi đi qua chính sách đánh giá tương ứng.
+Do not let the client change decision-1's `outcome` to `ALLOW`. Additional results must be linked by the server to the exact challenge, request, and account, then pass through the corresponding evaluation policy.
 
-Một lựa chọn dễ kiểm soát là phát một token mới cho decision-2, đánh dấu quyền cũ bị thay thế và giữ dấu vết liên hệ giữa hai quyết định. Việc cấp lại không được tự mở rộng hạn tuyệt đối của cả yêu cầu khôi phục.
+An easily controllable option is issuing a new token for decision-2, marking the old grant superseded, and keeping a linkage trail between both decisions. Reissuance must not extend the absolute deadline of the entire recovery request.
 
-Nếu hệ thống cho phép cập nhật ràng buộc của token hiện có, đó phải là một chuyển trạng thái được kiểm soát với kiểm tra phiên bản và audit đầy đủ. Không đổi `decisionId` âm thầm để một token cũ trở thành quyền rộng hơn.
+If the system allows updating an existing token's binding, that must be a controlled state transition with version checks and full auditing. Do not silently change `decisionId` so an old token acquires broader authority.
 
-### Gọi risk engine ở ngoài database
+### Calling a risk engine outside the database
 
-Trong kiến trúc phân tán, dịch vụ khôi phục có thể hỏi risk engine trước khi mở giao dịch ghi. Kết quả cần mang định danh, phạm vi, phiên bản trạng thái đầu vào và thời hạn rõ ràng.
+In distributed architectures, the recovery service may query a risk engine before opening the write transaction. The result must carry explicit identifiers, scope, input state versions, and expiration.
 
-Tại giao dịch ghi, dịch vụ có thể đối chiếu phiên bản bảo mật với bản ghi tài khoản hiện tại. Nếu phiên bản đã khác, kết quả đánh giá không còn khớp ngữ cảnh và cần xử lý lại theo chính sách.
+Inside the write transaction, the service can check the security epoch against the current account record. If the version differs, the evaluation result no longer matches context and must be reprocessed per policy.
 
-Tuy nhiên, khóa bản ghi tài khoản ở database local không khóa mọi thay đổi ở risk engine từ xa. Một kết quả vừa được kiểm tra vẫn có thể bị thu hồi tại hệ thống khác.
+However, locking the account record in a local database does not lock all changes in a remote risk engine. A just-checked result can still be revoked in another system.
 
-Kiến trúc phải lựa chọn hợp đồng nhất quán phù hợp, chẳng hạn:
+The architecture must select an appropriate consistency contract, such as:
 
-- Một nơi có thẩm quyền cùng quản lý việc chấp nhận quyết định và hoàn tất quyền.
-- Một giao thức xác nhận và tiêu thụ quyền dùng một lần có thể phối hợp với thao tác đích.
-- Một khoảng chấp nhận hữu hạn được quy định rõ, cùng giới hạn độ trễ thu hồi mà hệ thống chấp nhận.
+- One authoritative component jointly managing decision acceptance and grant completion.
+- A confirmation and single-use consumption protocol coordinating with the target operation.
+- An explicitly bounded acceptance window with a revocation-lag bound accepted by the system.
 
-Không gọi một cache quyết định là nguồn chuẩn rồi tuyên bố có hiệu lực thu hồi tức thời. Nếu đường truyền cập nhật bị trễ, khả năng quan sát thay đổi cũng bị giới hạn.
+Do not treat a decision cache as the source of truth and claim instant revocation effectiveness. If update propagation lags, visibility of changes is likewise limited.
 
-### Quyết định đến sai thứ tự
+### Out-of-order decisions
 
-Nếu message ALLOW cũ đến sau message thu hồi hoặc thay thế, nó không được làm sống lại quyền cũ. Consumer phải dùng định danh, phiên bản và quy tắc chuyển trạng thái, thay vì áp dụng kết quả theo thứ tự message tình cờ được nhận.
+If an old ALLOW message arrives after a revocation or replacement message, it must not resurrect old authority. Consumers must use identifiers, versions, and state-transition rules instead of applying outcomes in whatever order messages happen to arrive.
 
-Audit hoặc projection phục vụ giao diện có thể cập nhật bất đồng bộ. Điểm thực thi khôi phục phải đáp ứng hợp đồng cấp quyền mà hệ thống đã chọn.
+Audits or UI projections can update asynchronously. The recovery enforcement point must satisfy the authorization contract chosen by the system.
 
-## 9. Các lỗi triển khai làm mất ràng buộc
+## 9. Implementation flaws that break binding
 
-### Cache quá rộng
+### Overly broad caches
 
-Các khóa cache như `risk:account-A = ALLOW` có thể làm một quyết định của yêu cầu này bị dùng cho một yêu cầu khác hoặc cho thao tác nhạy cảm hơn.
+Cache keys like `risk:account-A = ALLOW` can cause one request's decision to be reused for another request or a more sensitive operation.
 
-Khóa cache và dữ liệu lưu phải phản ánh đầy đủ phạm vi cần thiết: đối tượng, request, action, phiên bản quyết định và những phiên bản ngữ cảnh liên quan. TTL cache không được vượt quá thời hạn còn lại của quyền được cache.
+Cache keys and stored values must reflect the full required scope: subject, request, action, decision version, and relevant context versions. Cache TTL must not exceed the remaining validity of the cached grant.
 
-Ngay cả cache có khóa đúng vẫn cần cơ chế đáp ứng yêu cầu thu hồi. Cache chính xác về phạm vi không đồng nghĩa luôn đủ mới.
+Even a properly scoped cache still needs a mechanism to honor revocation. Correct scope does not guarantee sufficient freshness.
 
-### Cho client tự khai tín hiệu có thẩm quyền
+### Letting clients self-declare authoritative signals
 
-Không tin trực tiếp các trường như:
+Do not directly trust fields such as:
 
 ```json
 {
@@ -365,61 +365,61 @@ Không tin trực tiếp các trường như:
 }
 ```
 
-Máy chủ cần biết nguồn gốc từng tín hiệu. Ví dụ, header địa chỉ IP chuyển tiếp chỉ được diễn giải trong chuỗi proxy tin cậy đã cấu hình; một giá trị tự gửi từ Internet không có cùng độ tin cậy.
+The server must know the provenance of every signal. For example, forwarded IP address headers may only be interpreted within a configured trusted proxy chain; a value sent directly from the Internet does not carry the same trust.
 
-Không đưa giá trị mặc định rủi ro thấp vào các trường bị thiếu hoặc parse lỗi. Dữ liệu không xác định cần được xử lý theo chính sách cho dữ liệu không xác định.
+Do not populate missing or parse-failed fields with low-risk defaults. Unknown data must be handled per the policy for unknown data.
 
-### Tự cho phép khi dịch vụ rủi ro lỗi
+### Fail-open when the risk service errors
 
-Timeout không phải một quyết định ALLOW. Nếu không thể xác nhận điều kiện cần thiết, luồng phải tạm giữ, thử lại có giới hạn hoặc chuyển sang phương án khôi phục đã được phê duyệt.
+A timeout is not an ALLOW decision. When required conditions cannot be confirmed, the flow must pause, retry within limits, or transition to an approved recovery path.
 
-Một cơ chế dự phòng, nếu có, cần được thiết kế trước với phạm vi, bằng chứng và giới hạn rõ ràng. Không hạ yêu cầu chỉ vì một API nội bộ đang lỗi.
+Any fallback mechanism, if present, must be pre-designed with explicit scope, evidence, and limits. Do not lower requirements just because an internal API is failing.
 
-### Bỏ qua quyết định qua công cụ hỗ trợ
+### Bypassing decisions via support tools
 
-Một thao tác hỗ trợ thủ công cần tạo quyết định có chủ thể thực hiện, lý do, phạm vi, thời hạn và các phê duyệt cần thiết theo chính sách. Một cờ `skipRisk=true` không được kiểm soát có thể trở thành đường bỏ qua toàn bộ mô hình.
+A manual support action must generate a decision recording the acting principal, reason, scope, expiration, and required approvals per policy. An unchecked `skipRisk=true` flag can become a bypass around the entire model.
 
-### Ghi quá nhiều dữ liệu nhạy cảm
+### Logging excessive sensitive data
 
-Audit có thể ghi `decisionId`, phiên bản, token record ID, request ID, action, mã kết quả và lý do nội bộ có cấu trúc. Không ghi raw token, OTP, cookie hoặc toàn bộ hồ sơ danh tính vào log.
+Audits may record `decisionId`, version, token record ID, request ID, action, outcome code, and structured internal reasons. Do not log raw tokens, OTPs, cookies, or complete identity profiles.
 
-Không trả chi tiết ngưỡng chống gian lận hoặc dữ liệu tài khoản ra thông báo lỗi công khai. Giao diện chỉ cần đủ thông tin để người dùng thực hiện bước hợp lệ tiếp theo.
+Do not expose anti-fraud threshold details or account data in public error messages. The UI only needs enough information for the user to perform the next valid step.
 
-## 10. Ví dụ: ngữ cảnh thay đổi trước khi thay MFA
+## 10. Example: context changes before MFA replacement
 
-Giả sử một người mất thiết bị chứa yếu tố xác thực và bắt đầu quy trình thay MFA:
+Suppose someone loses a device holding an authentication factor and starts an MFA replacement workflow:
 
 ```text
-10:00  request-18 được tạo cho account-A
-10:02  bằng chứng cần thiết được xác minh
-10:03  decision-81 cho phép thay đúng yếu tố đã được xét
-10:03  token-42 gắn với decision-81, accountSecurityEpoch = 7
-10:04  một sự kiện bảo mật quan trọng làm epoch tăng lên 8
-10:05  token-42 được gửi để hoàn tất
+10:00  request-18 is created for account-A
+10:02  required evidence is verified
+10:03  decision-81 permits replacing the exact evaluated factor
+10:03  token-42 is bound to decision-81, accountSecurityEpoch = 7
+10:04  a critical security event increments epoch to 8
+10:05  token-42 is submitted to complete
 ```
 
-Tại 10:05, secret của token có thể đúng và token vẫn còn hạn. Tuy nhiên, phiên bản bảo mật không còn khớp quyết định.
+At 10:05, the token secret may be valid and the token still unexpired. However, the security epoch no longer matches the decision.
 
-Hệ thống cần dừng việc hoàn tất dựa trên decision-81 và chuyển sang xử lý tương ứng: đánh giá lại, yêu cầu bằng chứng khác, tạm giữ hoặc từ chối theo chính sách. Không được dùng riêng cờ `tokenValid=true` để tiếp tục.
+The system must halt completion based on decision-81 and route to appropriate handling: re-evaluate, request different proof, hold, or reject per policy. Do not rely on a standalone `tokenValid=true` flag to proceed.
 
-Nếu đánh giá mới cho phép tiến hành, quyền được cấp phải liên kết với quyết định mới và ngữ cảnh hiện tại. Nếu kết quả mới yêu cầu thêm bằng chứng, quyền cũ không được dùng để bỏ qua bước đó.
+If a fresh evaluation allows proceeding, the issued grant must link to the new decision and current context. If the new outcome requires extra proof, the old grant must not be used to skip that step.
 
-Cơ chế này cũng có giới hạn: nếu một sự kiện nguy hiểm chưa được hệ thống phát hiện hoặc chưa được truyền đến nguồn có thẩm quyền theo hợp đồng, phép so sánh epoch không tự biết về sự kiện đó. Cần đánh giá bảo đảm của cả chuỗi thu thập tín hiệu, quyết định và thực thi.
+This mechanism also has limits: if a dangerous event has not yet been detected or propagated to the authoritative source per contract, epoch comparison will not know about that event on its own. Assurance must be evaluated across the entire chain of signal collection, decision, and execution.
 
-## 11. Hợp đồng cần thể hiện trong thiết kế
+## 11. Contract to reflect in the design
 
-| Tình huống | Hành vi cần được quy định |
+| Scenario | Required behavior |
 | --- | --- |
-| Token của A ghép với quyết định của B | Từ chối vì sai đối tượng |
-| Token đúng request nhưng sai action | Từ chối mở rộng phạm vi |
-| Token còn hạn, quyết định hết hạn | Không hoàn tất dựa trên quyết định cũ |
-| Kết quả REQUIRE_MORE_EVIDENCE | Chỉ cho phép bước có phạm vi phù hợp |
-| Bằng chứng từng hợp lệ đã bị thu hồi | Không dùng lại điều kiện cũ để cấp quyền |
-| Chính sách có phiên bản mới | Áp dụng quy tắc tương thích hoặc thu hồi đã định |
-| Mạng của người dùng thay đổi | Xét theo độ tin cậy và chính sách, không tự đồng nhất với tấn công |
-| Message ALLOW cũ đến muộn | Không khôi phục quyết định đã bị thay thế |
-| Risk engine timeout | Không tự coi là ALLOW |
-| Hai request cùng hoàn tất | Chỉ cho một lần thực hiện quyền một lần thành công |
-| Người dùng cần nhánh khôi phục khác | Đi qua quy trình được chấp nhận, không bỏ kiểm chứng danh tính |
+| Token of A paired with decision of B | Reject for subject mismatch |
+| Token matches request but wrong action | Reject scope expansion |
+| Token unexpired, decision expired | Do not complete based on stale decision |
+| Outcome REQUIRE_MORE_EVIDENCE | Permit only the appropriately scoped step |
+| Previously valid evidence was revoked | Do not reuse old conditions to grant authority |
+| Policy has a new version | Apply defined compatibility or revocation rules |
+| User's network changes | Evaluate per trust and policy; do not equate with attack |
+| Late-arriving old ALLOW message | Do not restore a superseded decision |
+| Risk engine timeout | Do not treat as ALLOW |
+| Two concurrent completion requests | Allow only one execution of a single-use grant |
+| User needs another recovery branch | Route through an accepted workflow without skipping identity verification |
 
-Một token gắn với quyết định rủi ro cần trả lời được ba câu hỏi: **quyết định nào đã cấp quyền này, quyền đó có đúng với thao tác hiện tại không, và cơ sở cấp quyền còn được chấp nhận tại điểm thực thi không**. Lưu `decisionId` chỉ là bước đầu; giá trị bảo mật đến từ việc thực thi đầy đủ mối liên hệ đó.
+A token bound to a risk decision must answer three questions: **which decision granted this authority, does that authority match the current operation, and is the basis for granting authority still accepted at execution time**. Storing `decisionId` is only the first step; security value comes from enforcing that full relationship.

@@ -1,122 +1,122 @@
-# Reauthentication — Xác thực lại
+# Reauthentication — Reauthentication
 
-Một người dùng đăng nhập vào đầu ngày, để máy mở rồi quay lại vài giờ sau. Ứng dụng vẫn nhận được cookie phiên hợp lệ. Khi có yêu cầu thay phương tiện xác thực hoặc cấp quyền quản trị, cookie đó có đủ để kết luận người đang thao tác vẫn kiểm soát authenticator của chủ tài khoản hay không?
+A user logs in early in the day, leaves their machine unlocked, and returns several hours later. The application still receives a valid session cookie. When a request arrives to replace an authenticator or grant administrative privileges, is that cookie enough to conclude the current actor still controls the account owner's authenticator?
 
-Reauthentication là việc yêu cầu và kiểm chứng bằng chứng xác thực một lần nữa trong một ngữ cảnh đã từng được xác thực. Nó giúp ứng dụng không phụ thuộc vô thời hạn vào một lần đăng nhập cũ, đồng thời tạo cơ sở cho các quyết định đòi hỏi bằng chứng mới hơn. Cơ chế này phải được thực thi tại server và gắn với chính sách phiên, phương thức xác thực cùng thao tác đang được bảo vệ.
+Reauthentication is requiring and verifying authentication evidence again within a previously authenticated context. It prevents applications from relying indefinitely on an old login, while establishing the basis for decisions that demand fresher evidence. This mechanism must be enforced server-side and tied to session policy, authentication methods, and the protected operation.
 
-## 1. Xác thực lại giải quyết vấn đề nào?
+## 1. What problem does reauthentication solve?
 
-Kết quả đăng nhập có một thời điểm. Sau đó, thiết bị có thể bị bỏ quên, cookie có thể bị đánh cắp hoặc ngữ cảnh truy cập có thể thay đổi. Một phiên đang hoạt động chứng minh rằng bên gọi đang trình bày credential của phiên; nó không tự chứng minh người dùng vừa kiểm soát lại authenticator.
+A login outcome belongs to a point in time. Afterward, a device may be left unattended, a cookie may be stolen, or the access context may change. An active session proves the caller is presenting the session credential; it does not by itself prove the user just exercised control over their authenticator again.
 
-Xác thực lại yêu cầu bằng chứng phù hợp để thiết lập lại độ tin cậy theo policy. Tuy nhiên, nó không loại bỏ mọi nguy cơ: malware trên thiết bị, phương thức bị phishing hoặc quy trình khôi phục yếu vẫn có thể làm tài khoản bị chiếm quyền.
+Reauthentication demands appropriate evidence to re-establish trust per policy. However, it does not eliminate all threats: malware on the device, phishable methods, or weak recovery flows can still lead to account takeover.
 
-Trong hướng dẫn quản lý phiên, NIST phân biệt yêu cầu xác thực lại với việc duy trì phiên và quy định theo ngữ cảnh bảo đảm xác thực. Không nên lấy một thời hạn tùy ý rồi khẳng định mọi hệ thống đã đạt cùng mức bảo đảm. Xem [NIST Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html).
+In session management guidance, NIST distinguishes reauthentication requirements from session maintenance and defines them by authentication assurance context. Do not pick an arbitrary timeout and claim every system achieves the same assurance level. See [NIST Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
-### Phân biệt các khái niệm gần nhau
+### Distinguishing closely related concepts
 
-| Cơ chế | Điều gì thay đổi? | Điều không được tự suy ra |
+| Mechanism | What changes? | What must not be inferred |
 | --- | --- | --- |
-| Reauthentication | Có thêm một sự kiện kiểm chứng bằng chứng theo policy | Người dùng có thêm quyền nghiệp vụ |
-| Step-up authentication | Bằng chứng đáp ứng yêu cầu cao hơn hoặc bổ sung | Mọi lần reauthentication đều là step-up |
-| Refresh token | Client nhận token mới theo cơ chế cấp token | Người dùng vừa nhập hoặc sử dụng authenticator |
-| Gia hạn hoạt động phiên | Mốc hoạt động hoặc thời hạn được cập nhật theo chính sách | Thời điểm xác thực chủ động đã mới hơn |
-| Xác nhận giao dịch | Người dùng xác nhận ý định đối với nội dung thao tác | Đã xác thực lại nếu chỉ bấm một nút |
-| Authorization | Quyết định principal được làm gì trên tài nguyên | Có thể bỏ qua yêu cầu xác thực mới |
+| Reauthentication | An additional evidence verification event occurs per policy | That the user gains extra business permissions |
+| Step-up authentication | Evidence satisfies higher or supplemental requirements | That every reauthentication is a step-up |
+| Refresh token | Client obtains a new token via token issuance mechanism | That the user just entered or used an authenticator |
+| Session activity renewal | Activity marker or expiration updates per policy | That active authentication time became fresher |
+| Transaction confirmation | User confirms intent regarding operation details | That reauthentication occurred just from clicking a button |
+| Authorization | Decides what the principal may do on a resource | That fresh authentication requirements can be skipped |
 
-Ví dụ, kiểm tra lại một phương thức tương đương sau khi phiên bị idle timeout có thể là reauthentication. Yêu cầu phương thức mạnh hơn cho một chức năng nhạy cảm có thể đồng thời là reauthentication và step-up. Chỉ gửi lại cookie hiện có không nên bị gọi là một lần chứng minh mới nếu policy đòi sử dụng authenticator.
+For example, re-verifying an equivalent method after a session idle timeout can be reauthentication. Requiring a stronger method for a sensitive function can simultaneously be reauthentication and step-up. Merely re-sending an existing cookie should not be called fresh proof when policy requires using an authenticator.
 
-## 2. Khi nào cần xác thực lại?
+## 2. When is reauthentication needed?
 
-### 2.1. Theo thời hạn phiên
+### 2.1. By session time limits
 
-Hệ thống thường phân biệt các giới hạn thời gian:
+Systems typically distinguish time boundaries:
 
-- Thời hạn không hoạt động: khoảng thời gian không có hoạt động được tính theo policy.
-- Thời hạn tổng thể của phiên hoặc chu kỳ xác thực: giới hạn không bị kéo dài mãi chỉ bằng các request thông thường.
-- Độ mới cho thao tác: khoảng thời gian tối đa kể từ sự kiện xác thực đáp ứng yêu cầu của một chức năng.
+- Inactivity (idle) timeout: period without activity counted per policy.
+- Overall session lifetime or authentication period: a cap not extended indefinitely by routine requests.
+- Operation freshness window: maximum elapsed time since an authentication event satisfying a function's requirements.
 
-Các giới hạn này trả lời những câu hỏi khác nhau. Một phiên vừa có request cách đây vài giây vẫn có thể được tạo từ một lần đăng nhập nhiều giờ trước.
+These limits answer different questions. A session that just made a request seconds ago may still have originated from a login many hours earlier.
 
-Ví dụ thiết kế giả định: phiên có giới hạn tổng thể 8 giờ, giới hạn không hoạt động 20 phút, còn thay authenticator yêu cầu bằng chứng được chấp nhận trong vòng 5 phút. Đây là các con số minh họa; tổ chức cần chọn giá trị theo rủi ro, trải nghiệm, kiến trúc và yêu cầu áp dụng.
+Hypothetical design example: a session has an 8-hour overall limit and a 20-minute inactivity limit, whereas replacing an authenticator requires evidence accepted within the past 5 minutes. These are illustrative numbers; organizations must choose values based on risk, UX, architecture, and compliance requirements.
 
-Nếu xác thực lại thành công, việc reset giới hạn nào phải theo policy. Không mặc định reset mọi bộ đếm và biến phiên thành vô hạn; cũng không giả định mọi loại timeout đều được xử lý bằng cùng một bằng chứng.
+If reauthentication succeeds, which counters reset must follow policy. Do not default to resetting every timer and making sessions infinite; nor assume every timeout type is satisfied by the same evidence.
 
-### 2.2. Trước thao tác nhạy cảm
+### 2.2. Before sensitive operations
 
-Các trường hợp điển hình cần xem xét gồm đổi mật khẩu, thêm hoặc xóa authenticator, thay thông tin khôi phục, cấp quyền đặc biệt hoặc xuất dữ liệu có phạm vi lớn. OWASP khuyến nghị yêu cầu xác thực lại cho chức năng nhạy cảm và sau sự kiện rủi ro phù hợp. Xem [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
+Typical candidates include changing passwords, adding or removing authenticators, updating recovery info, granting special privileges, or exporting large scopes of data. OWASP recommends requiring reauthentication for sensitive functions and after relevant risk events. See [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html).
 
-Yêu cầu phụ thuộc mục đích. Thay một thông tin hiển thị công khai có thể khác với thay địa chỉ nhận thông báo khôi phục. Không gom mọi hành động dưới nhãn “sửa hồ sơ” rồi áp chung một policy chỉ vì chúng nằm trên cùng màn hình.
+Requirements depend on intent. Changing a public display detail differs from changing a recovery notification address. Do not group every action under “edit profile” and apply one uniform policy merely because they share a screen.
 
-### 2.3. Khi xuất hiện rủi ro hoặc thay đổi trạng thái
+### 2.3. When risk or state changes appear
 
-Một lần khôi phục tài khoản, thay thiết bị, phát hiện hành vi bất thường hoặc nghi ngờ lộ credential có thể dẫn tới yêu cầu xác thực mới. Tín hiệu phải được đánh giá theo độ tin cậy; một thay đổi IP đơn lẻ không tự chứng minh tài khoản bị chiếm quyền.
+Account recovery, device changes, detected anomalous behavior, or suspected credential exposure may trigger fresh authentication requirements. Signals must be judged by trustworthiness; a single IP change does not by itself prove account compromise.
 
-Nếu đã biết tài khoản hoặc phiên bị thu hồi, không dùng một lần reauthentication để bỏ qua lệnh thu hồi. Cần xử lý trạng thái tài khoản, credential và sự cố theo quy trình có thẩm quyền trước khi cho phép truy cập trở lại.
+If the account or session is already known to be revoked, do not use reauthentication to bypass the revocation. Handle account state, credentials, and incidents via an authoritative process before restoring access.
 
-## 3. Quản lý thời điểm xác thực đúng nghĩa
+## 3. Managing authentication timestamps properly
 
-### 3.1. Không dùng nhầm mốc thời gian
+### 3.1. Do not use the wrong timestamp
 
-| Mốc dữ liệu | Ý nghĩa | Có thể thay cho thời điểm xác thực mới? |
+| Timestamp field | Meaning | Can it substitute for fresh authentication time? |
 | --- | --- | --- |
-| `lastActivityAt` | Request hoặc hoạt động gần nhất được server ghi nhận | Không |
-| `sessionCreatedAt` | Thời điểm tạo phiên local | Không nhất thiết; phiên có thể tạo từ một kết quả SSO cũ |
-| `tokenIssuedAt` | Thời điểm token được phát | Không nhất thiết; có thể phát mới mà không xác thực chủ động |
-| `verifiedAuthenticationAt` | Thời điểm sự kiện xác thực đã được kiểm chứng | Có thể, nếu phương thức và ngữ cảnh đáp ứng policy |
-| `credentialChangedAt` | Thời điểm một credential được thay | Không tự chứng minh chủ thể hiện tại đã xác thực lại |
+| `lastActivityAt` | Latest request or activity recorded by server | No |
+| `sessionCreatedAt` | Local session creation time | Not necessarily; session may derive from an old SSO result |
+| `tokenIssuedAt` | Token issuance time | Not necessarily; may be newly issued without active auth |
+| `verifiedAuthenticationAt` | Time of verified authentication event | Yes, if method and context satisfy policy |
+| `credentialChangedAt` | Time a credential was changed | Does not prove current actor reauthenticated |
 
-Tên trường trên là minh họa cho mô hình ứng dụng. Phải xác định nguồn và semantics trước khi sử dụng, không chỉ chọn một timestamp trông có vẻ mới.
+The field names above illustrate an application model. Define provenance and semantics before use rather than picking any timestamp that looks recent.
 
-### 3.2. Độ mới luôn đi cùng phương thức và phạm vi
+### 3.2. Freshness always pairs with method and scope
 
-Một điều kiện đơn giản có thể được mô tả:
+A simple condition can be expressed as:
 
 ```text
-Đáp ứng yêu cầu khi đồng thời:
-  principal và phiên còn đủ điều kiện
-  AND có sự kiện xác thực được kiểm chứng cho đúng principal
-  AND phương thức đáp ứng policy của thao tác
-  AND sự kiện nằm trong cửa sổ thời gian được chấp nhận
-  AND kết quả được dùng trong đúng phạm vi cho phép
+Requirements satisfied when all hold:
+  principal and session remain eligible
+  AND a verified authentication event exists for the exact principal
+  AND method satisfies the operation's policy
+  AND event falls within the accepted time window
+  AND result is used within its permitted scope
 ```
 
-Một password vừa được kiểm tra không đáp ứng mọi yêu cầu chỉ vì nó mới. Nếu policy yêu cầu phương thức có đặc tính khác hoặc có thêm yếu tố, phải kiểm tra các điều kiện đó.
+A password verified just now does not satisfy every requirement merely because it is fresh. If policy requires a method with other properties or additional factors, those conditions must be checked.
 
-Thời gian có thẩm quyền đến từ server hoặc một kết quả được xác minh từ bên phát tin cậy. Không dùng giờ do client gửi để quyết định độ mới. Với hệ thống phân tán, cần xử lý sai lệch đồng hồ có giới hạn, timestamp bất hợp lý và dữ liệu quá cũ; không mở cửa sổ vô hạn để tránh lỗi.
+Authoritative time comes from the server or a verified result from a trusted issuer. Do not use client-supplied clocks to decide freshness. In distributed systems, handle bounded clock skew, implausible timestamps, and overly stale data; do not widen windows indefinitely just to avoid errors.
 
-## 4. Luồng xác thực lại cho một thao tác nhạy cảm
+## 4. Reauthentication flow for a sensitive operation
 
-Giả sử người dùng đã có phiên hợp lệ và yêu cầu thay authenticator. Ứng dụng quyết định bằng chứng hiện tại không đủ mới cho thao tác đó.
+Suppose a user already has a valid session and requests to replace an authenticator. The application determines current evidence is not fresh enough for that operation.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng và trình duyệt
-    participant A as Ứng dụng
-    participant V as Bên xác minh hoặc IdP
-    participant D as Dịch vụ quản lý tài khoản
-    U->>A: Yêu cầu thay authenticator
-    A->>A: Kiểm tra phiên, quyền và yêu cầu độ mới
-    A-->>U: Cần xác thực lại, thao tác chưa được thực hiện
-    U->>V: Thực hiện phương thức được yêu cầu
-    V-->>A: Kết quả xác thực theo cơ chế tích hợp
-    A->>A: Kiểm tra bằng chứng, chủ thể, giao dịch và độ mới
-    A->>A: Hoàn tất giao dịch một lần và cập nhật ngữ cảnh phiên
-    A->>D: Kiểm tra lại quyền và trạng thái trước thay đổi
-    D-->>A: Kết quả thay đổi hợp lệ
-    A-->>U: Thông báo kết quả thao tác
+    participant U as User and browser
+    participant A as Application
+    participant V as Verifier or IdP
+    participant D as Account management service
+    U->>A: Request to replace authenticator
+    A->>A: Check session, permissions, and freshness requirement
+    A-->>U: Reauthentication required; operation not executed yet
+    U->>V: Complete required method
+    V-->>A: Authentication result per integration mechanism
+    A->>A: Verify evidence, subject, transaction, and freshness
+    A->>A: Complete one-time transaction and update session context
+    A->>D: Recheck permissions and state before mutation
+    D-->>A: Valid mutation result
+    A-->>U: Report operation outcome
 ```
 
-### Bước 1 — Chặn ở điểm thực thi
+### Step 1 — Gate at the enforcement point
 
-Backend xác định yêu cầu cần bằng chứng mới dựa trên loại hành động và policy. Không chỉ mở một hộp thoại ở giao diện rồi để endpoint thay authenticator nhận request trực tiếp mà không kiểm tra.
+The backend determines the need for fresh evidence based on action type and policy. Do not merely pop up a UI dialog while leaving the authenticator-replacement endpoint open to direct unverified requests.
 
-Ứng dụng có thể giữ ý định thao tác dưới dạng dữ liệu tạm, nhưng chưa được thay đổi tài nguyên nhạy cảm trước khi yêu cầu xác thực lại được đáp ứng. Phân biệt rõ “lưu bản nháp chờ xác minh” và “đã thực hiện thay đổi”.
+The application may hold the operation intent as temporary state, but must not modify the sensitive resource before reauthentication requirements pass. Distinguish clearly between “saved draft awaiting verification” and “executed change”.
 
-### Bước 2 — Tạo giao dịch đang chờ
+### Step 2 — Create a pending transaction
 
-Giao dịch nên có định danh khó đoán, thời hạn, giới hạn thử, principal, liên kết phiên và mục đích. Với thao tác cần ràng buộc nội dung, lưu thêm tham chiếu hoặc biểu diễn đã chuẩn hóa của thay đổi dự kiến.
+The transaction should have an unpredictable identifier, expiration, attempt limits, principal, session binding, and purpose. For operations needing content binding, also store a reference or normalized representation of the intended change.
 
-Ví dụ nội bộ giả lập:
+Simulated internal example:
 
 ```yaml
 transactionRef: reauth-example-71
@@ -130,24 +130,24 @@ transactionLifetimeSeconds: 120
 state: PENDING
 ```
 
-Các thời hạn là lựa chọn minh họa của ví dụ, không phải cấu hình dùng chung. Reference không phải session cookie. Dữ liệu có thẩm quyền được giữ ở server hoặc bảo vệ theo cơ chế phù hợp; client không được tự đổi `subject`, `purpose` hay `state`.
+Durations are illustrative choices for the example, not universal configurations. References are not session cookies. Authoritative data is kept server-side or protected appropriately; clients must not arbitrarily alter `subject`, `purpose`, or `state`.
 
-### Bước 3 — Kiểm chứng bằng chứng và chủ thể
+### Step 3 — Verify evidence and subject
 
-Chọn phương thức đã được gắn hợp lệ với tài khoản và được policy chấp nhận. Nếu xác thực qua IdP, kết quả phải được kiểm tra theo giao thức; nếu kiểm chứng trực tiếp, dùng chức năng của thành phần xác thực được lựa chọn.
+Use a method validly bound to the account and accepted by policy. If authenticating through an IdP, verify the result per protocol; if verifying directly, use the functionality of the chosen authentication component.
 
-Điểm quan trọng là principal được xác thực lại phải khớp tài khoản của giao dịch. Nếu trình duyệt có nhiều tài khoản SSO và người dùng chọn tài khoản khác, không được dùng kết quả đó để phê chuẩn thay đổi cho tài khoản ban đầu.
+Crucially, the reauthenticated principal must match the transaction's account. If the browser has multiple SSO accounts signed in and the user picks a different account, never use that result to approve a change for the original account.
 
-Mỗi challenge cần được ràng buộc theo giao thức, không dùng lại và có giới hạn thử phù hợp. Thông báo “đã xác thực lại” từ JavaScript hoặc một trường `reauthenticated=true` không phải bằng chứng.
+Each challenge must be bound per protocol, non-reusable, and properly attempt-limited. A “reauthenticated” notice from JavaScript or a `reauthenticated=true` field is not evidence.
 
-### Bước 4 — Cập nhật phiên có kiểm soát
+### Step 4 — Update the session in a controlled manner
 
-Ghi nhận sự kiện xác thực đã được kiểm chứng cùng phương thức, thời điểm và phạm vi sử dụng. Khi thay định danh phiên theo cơ chế quản lý phiên, xử lý cả việc vô hiệu hóa định danh cũ và liên kết lại giao dịch đang chờ ở server, tránh để cookie cũ được hưởng kết quả mới ngoài ý muốn.
+Record the verified authentication event alongside method, timestamp, and usage scope. When rotating the session identifier per session management rules, handle invalidating the old identifier and rebinding server-side pending transactions so old cookies do not unintentionally inherit the new result.
 
-Không đơn giản đặt một boolean vĩnh viễn như `hasReauthenticated=true`. Điều kiện đáp ứng có thể hết hạn, bị thu hồi hoặc không phù hợp với thao tác tiếp theo.
+Do not simply set a permanent boolean like `hasReauthenticated=true`. Satisfied conditions can expire, be revoked, or be unsuitable for subsequent operations.
 
-### Bước 5 — Kiểm tra lại trước khi thực hiện
+### Step 5 — Recheck before executing
 
-Trong lúc người dùng thực hiện challenge, tài khoản có thể bị khóa, role bị gỡ hoặc nội dung giao dịch bị thay đổi. Vì vậy, trước khi commit hành động, kiểm tra lại những điều kiện có thể thay đổi và thực thi authorization.
+While the user completes the challenge, the account might be locked, a role removed, or transaction content altered. Therefore, before committing the action, recheck mutable conditions and enforce authorization.
 
-Giao dịch một lần phải có cơ chế chống dùng lại và điều khiển đồng thời phù hợp. Nếu thao tác có yêu cầu nguyên tử hoặc idempotency, cần xử lý ở lớp nghiệp vụ; hoàn tất xác thực không tự giải quyết việc một request bị gửi hai lần.
+One-time transactions need replay protection and proper concurrency control. If the operation requires atomicity or idempotency, handle that at the business layer; completing authentication does not automatically solve duplicate request submissions.

@@ -1,67 +1,67 @@
-# Mô hình đe dọa: Proxy không tin cậy trong HMAC request authentication
+# Threat Model: Untrusted Proxy in HMAC Request Authentication
 
-HMAC request authentication cho phép client và server dùng một **shared secret** để tạo và xác minh chữ ký trên **canonical request**. Khi chữ ký được kiểm tra đúng, server có cơ sở tin rằng những thành phần đã ký không bị sửa và request được tạo bởi bên có khả năng sử dụng secret. Nhưng request thường đi qua forward proxy, reverse proxy, load balancer hoặc API gateway. Một proxy không tin cậy có thể sửa request, thêm header, thay cách biểu diễn đường dẫn, chặn hoặc phát lại request đã có chữ ký hợp lệ.
+HMAC request authentication allows a client and server to use a **shared secret** to generate and verify a signature over a **canonical request**. When the signature verifies properly, the server has grounds to trust that the signed components were not altered and the request was created by a party able to use the secret. Yet requests commonly pass through forward proxies, reverse proxies, load balancers, or API gateways. An untrusted proxy can modify requests, inject headers, alter path representations, block requests, or replay validly signed requests.
 
-Bài này thuộc chương **Mô hình đe dọa** và tập trung vào **Proxy không tin cậy**: xác định khả năng của kẻ tấn công tại điểm trung gian, đặt ranh giới tin cậy, bảo vệ method/URI/header/body theo hợp đồng ký, kiểm thử đường đi qua proxy/gateway, chống replay bằng timestamp/nonce, quản lý key rotation và phân biệt xác thực với phân quyền.
+This lesson belongs to the **Threat Model** chapter and focuses on an **Untrusted Proxy**: defining attacker capabilities at an intermediary hop, placing trust boundaries, protecting method/URI/headers/body per the signing contract, testing paths through proxies/gateways, preventing replay with timestamps/nonces, managing key rotation, and separating authentication from authorization.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt proxy chuyển tiếp kết nối TLS, proxy chấm dứt TLS và ingress/gateway thuộc hạ tầng tin cậy.
-2. Mô tả rõ những gì HMAC bảo vệ, những gì HMAC **không** thể ngăn khi proxy bị kiểm soát.
-3. Phân tích tấn công sửa URI, query, header, body; header spoofing; request replay; parser disagreement và request smuggling.
-4. Xác định vị trí xác minh chữ ký và xử lý rewrite sao cho thông tin **đã xác minh** chính là thông tin được ứng dụng sử dụng.
-5. Thiết kế bộ kiểm thử bảo mật cho cả HTTP/1.1, HTTP/2, TLS termination và nhiều replica.
+1. Distinguish a TLS-tunneling proxy, a TLS-terminating proxy, and trusted infrastructure ingress/gateways.
+2. Clearly describe what HMAC protects and what HMAC **cannot** prevent when a proxy is compromised.
+3. Analyze attacks altering URI, query, headers, and body; header spoofing; request replay; parser disagreements; and request smuggling.
+4. Determine where signature verification belongs and how to handle rewrites so that the **verified** information matches what the application executes.
+5. Design a security test suite covering HTTP/1.1, HTTP/2, TLS termination, and multiple replicas.
 
-## 2. Kiến trúc mẫu và ranh giới tin cậy
+## 2. Reference Architecture and Trust Boundaries
 
 ~~~mermaid
 flowchart LR
-    C["Client giữ shared secret"] -->|Request + HMAC| P["Proxy trung gian không tin cậy"]
-    P -->|Có thể sửa hoặc replay| G["Ingress / gateway thuộc hệ thống"]
-    G --> B["Backend xử lý nghiệp vụ"]
-    S[("Secret store và nonce store")] --- G
+    C["Client holding shared secret"] -->|Request + HMAC| P["Untrusted intermediary proxy"]
+    P -->|Can modify or replay| G["System-owned ingress / gateway"]
+    G --> B["Business-processing backend"]
+    S[("Secret store and nonce store")] --- G
     S --- B
 ~~~
 
-**Ranh giới tin cậy (trust boundary)** là nơi lưu lượng từ thành phần do người khác kiểm soát chuyển vào hệ thống được xác thực và quản trị. Tên gọi proxy, gateway, mạng nội bộ hay địa chỉ IP private **không tự chứng minh** thành phần đó đáng tin; phải biết ai kiểm soát cấu hình, ai có thể gọi trực tiếp backend, TLS kết thúc ở đâu và identity được truyền giữa các hop bằng gì.
+A **trust boundary** is where traffic from an externally controlled component enters a system that is authenticated and governed. Labels like proxy, gateway, internal network, or private IP address **do not by themselves prove** trustworthiness; you must know who controls configuration, who can reach the backend directly, where TLS terminates, and how identity crosses hops.
 
-| Mô hình trung gian | Proxy làm được gì? | Ý nghĩa bảo vệ |
+| Intermediary Model | What Can the Proxy Do? | Security Implication |
 | --- | --- | --- |
-| HTTPS được tunnel qua proxy bằng CONNECT, client xác minh chứng chỉ server thực | Proxy quan sát metadata kết nối, kích thước, thời gian; có thể trì hoãn/ngắt nhưng không đọc/sửa plaintext HTTP | TLS bảo vệ request; HMAC là tầng xác thực thêm ở ứng dụng. |
-| Proxy chấm dứt TLS rồi kết nối lại | Proxy có thể đọc/sửa plaintext HTTP và tạo response; nếu bên trung gian nắm quyền TLS termination, có thể xem dữ liệu nhạy cảm | HMAC phát hiện sửa **những thành phần đã ký** nếu secret không lộ và verifier dùng cùng contract; không khôi phục bí mật hay xác thực response. |
-| Gateway do tổ chức quản trị, được xác thực giữa các hop | Có thể rewrite path, normalize header, thay body theo chính sách | Có thể làm điểm xác minh đáng tin, nhưng phải đặt verify và rewrite theo một thiết kế thống nhất. |
+| HTTPS tunneled via proxy CONNECT, client verifies real server cert | Proxy observes connection metadata, sizes, timing; can delay/drop but cannot read/alter plaintext HTTP | TLS protects the request; HMAC adds an application-layer authentication check. |
+| Proxy terminates TLS and re-initiates connection | Proxy can read/alter plaintext HTTP and forge responses; whoever controls TLS termination can view sensitive data | HMAC detects changes to **signed components** if the secret is safe and the verifier uses the same contract; it does not restore confidentiality or authenticate responses. |
+| Organization-managed gateway, authenticated across hops | Can rewrite paths, normalize headers, transform bodies per policy | Can serve as a trusted verification point, provided verification and rewriting follow a unified design. |
 
-Một proxy không tin cậy có thể làm sai lệch hoặc hủy request, nhưng nếu không biết secret, nó **không thể tự tạo chữ ký HMAC hợp lệ cho dữ liệu canonical đã bị thay đổi**, với giả định thuật toán và quản lý secret an toàn. Tuy vậy, nó vẫn có thể phát lại nguyên văn một request hợp lệ, đổi **phần không được ký**, thay route ở một tầng xử lý có lỗi, khai thác khác biệt parser hoặc từ chối phục vụ.
+An untrusted proxy can corrupt or drop requests, yet without the secret it **cannot forge a valid HMAC signature for altered canonical data**, assuming sound cryptography and secret management. However, it can still replay a valid request verbatim, alter **unsigned parts**, shift routing at a buggy layer, exploit parser differentials, or cause denial of service.
 
-**HTTPS vẫn cần thiết.** HMAC không mã hóa body hoặc header, không xác thực response và không bảo đảm request được chuyển tiếp. Nếu proxy chấm dứt TLS và client tin cậy chứng chỉ của nó, proxy có thể đọc plaintext dù request đã ký. Nếu yêu cầu bí mật dữ liệu xuyên suốt đến backend, phải thiết kế kết nối TLS phù hợp với điểm tin cậy thực tế, không chỉ thêm HMAC.
+**HTTPS remains necessary.** HMAC does not encrypt bodies or headers, does not authenticate responses, and does not guarantee delivery. If a proxy terminates TLS and the client trusts its certificate, the proxy can read plaintext even though the request is signed. If confidentiality is required end-to-end to the backend, design TLS termination around actual trust boundaries rather than merely adding HMAC.
 
-## 3. Tài sản, kẻ tấn công và giả định
+## 3. Assets, Attacker, and Assumptions
 
-### Tài sản cần bảo vệ
+### Assets to Protect
 
-- **Shared secret và key ID:** secret phải không lộ và được ràng buộc với client, dịch vụ/audience, phiên bản khóa và thời gian hiệu lực.
-- **Dữ liệu có ý nghĩa bảo mật:** HTTP method, request target, query, header identity/tenant/audience, content type/encoding và body của thao tác.
-- **Tính đúng đắn của nghiệp vụ:** đúng endpoint, đối tượng, số tiền, tài khoản, phạm vi phân quyền và số lần thực thi.
-- **Danh tính sau xác thực:** backend phải phân biệt identity được gateway đáng tin xác minh với chuỗi do người gọi tự khai báo.
-- **Trạng thái chống replay:** timestamp/nonce cùng kho lưu nonce dùng chung giữa replica; idempotency nếu có tác dụng phụ.
+- **Shared secret and key ID:** secret must remain confidential and bound to client, service/audience, key version, and validity period.
+- **Security-significant data:** HTTP method, request target, query, identity/tenant/audience headers, content type/encoding, and operation body.
+- **Business correctness:** exact endpoint, target object, amount, account, authorization scope, and execution count.
+- **Post-authentication identity:** backend must distinguish an identity verified by a trusted gateway from caller-asserted strings.
+- **Anti-replay state:** timestamp/nonce plus a nonce store shared across replicas; idempotency for side effects.
 
-### Khả năng của kẻ tấn công
+### Attacker Capabilities
 
-Giả sử đối thủ **không biết shared secret**, nhưng kiểm soát một proxy ở giữa client và verifier, có thể quan sát plaintext nếu proxy có khả năng terminate TLS. Đối thủ có thể:
+Assume the adversary **does not know the shared secret**, yet controls a proxy between client and verifier and can inspect plaintext if the proxy terminates TLS. The adversary can:
 
-- Thêm, xóa, sửa và nhân đôi HTTP header; sửa method, raw path, query hoặc body.
-- Rewrite URL, thay dấu percent-encoding, thay thứ tự tham số, đổi HTTP/2 sang HTTP/1.1 hoặc làm khác biểu diễn framing.
-- Chèn các header như X-Forwarded-For, X-Forwarded-Host, X-Forwarded-Proto, X-Original-URI và X-Authenticated-User.
-- Lưu bản sao request đã ký rồi phát lại, gửi đồng thời đến nhiều backend, trì hoãn request tới khi hết hạn.
-- Chặn request, trả về response giả nếu chiếm quyền điểm TLS termination, hoặc gửi lưu lượng gây quá tải.
+- Add, remove, edit, and duplicate HTTP headers; modify method, raw path, query, or body.
+- Rewrite URLs, alter percent-encoding, reorder parameters, downgrade HTTP/2 to HTTP/1.1, or change framing representations.
+- Inject headers such as X-Forwarded-For, X-Forwarded-Host, X-Forwarded-Proto, X-Original-URI, and X-Authenticated-User.
+- Save copies of signed requests and replay them, dispatch them concurrently to multiple backends, or delay requests until expiration.
+- Drop requests, return forged responses if controlling TLS termination, or flood traffic to overload capacity.
 
-Ngoài phạm vi giả định này là trường hợp secret bị lộ hoặc gateway/verifier bị chiếm quyền. Khi ấy kẻ tấn công có thể ký request mới hoặc giả mạo kết quả xác minh; HMAC tự nó không giải quyết sự cố lộ key. Cần thu hồi khóa, rotate, cách ly thành phần bị xâm nhập và điều tra hệ thống.
+Outside this assumption are compromised secrets or compromised gateways/verifiers. In those cases, the attacker can sign new requests or forge verification outcomes; HMAC alone does not solve key compromise. You must revoke keys, rotate, isolate compromised components, and investigate.
 
-## 4. HMAC bảo vệ chính xác những gì?
+## 4. What Exactly Does HMAC Protect?
 
-Giả sử client gửi lệnh chuyển tiền:
+Suppose the client sends a transfer command:
 
 ~~~http
 POST /v1/transfers?dryRun=false HTTP/1.1
@@ -77,25 +77,25 @@ X-Signature: {base64-hmac-signature}
 {"from":"A","to":"B","amount":250000}
 ~~~
 
-Các giá trị trong ngoặc nhọn chỉ là **placeholder**, không phải digest hay chữ ký tính sẵn.
+Bracketed values are **placeholders**, not precomputed digests or signatures.
 
-Nếu client chỉ ký **body**, proxy có thể đổi query từ dryRun=false thành dryRun=true hoặc chuyển route; chữ ký body vẫn đúng. Nếu chỉ ký method và URI, proxy có thể đổi amount. Nếu ký body hash nhưng không đưa body hash vào canonical request được **HMAC** bảo vệ, đối thủ có thể sửa cả body và hash. Nếu không bảo vệ audience/dịch vụ đích, cùng chữ ký có nguy cơ bị sử dụng nhầm ở dịch vụ khác nếu các bên dùng chung secret.
+If the client signs only the **body**, a proxy can switch the query from dryRun=false to dryRun=true or alter routing while the body signature stays valid. If it signs only method and URI, the proxy can change amount. If it computes a body hash without placing that hash inside the **HMAC-protected** canonical request, an adversary can swap both body and hash. Without audience/target service protection, the same signature risks misuse against another service if secrets are shared.
 
-| Nhu cầu | HMAC giải quyết? | Kiểm soát bổ sung |
+| Requirement | Solved by HMAC? | Additional Controls |
 | --- | --- | --- |
-| Phát hiện thay đổi method, URI, header, body **đã ký** | Có, nếu canonical hai phía nhất quán và secret an toàn | Từ chối chữ ký sai; ký đủ mọi trường chi phối nghiệp vụ. |
-| Xác thực bên giữ shared secret | Có, nếu key gắn với client/audience đúng | Quản lý khóa, phân tách secret theo dịch vụ, thu hồi và rotation. |
-| Ngăn phát lại nguyên văn request hợp lệ | Không tự động | Timestamp, nonce duy nhất, lưu nonce nguyên tử và TTL. |
-| Giữ bí mật request trước proxy thấy plaintext | Không | TLS xuyên suốt đến điểm được tin cậy, hạn chế TLS termination. |
-| Xác thực response từ server | Không | TLS có xác minh điểm cuối hoặc cơ chế xác thực response riêng khi cần. |
-| Ngăn drop, trì hoãn hoặc DoS | Không | Timeout, retry có kiểm soát, rate limit, circuit breaker, giám sát. |
-| Quyết định client được thao tác tài nguyên nào | Không | Authorization theo identity, scope, tenant và tài nguyên. |
+| Detect modifications to **signed** method, URI, headers, body | Yes, if canonical form matches on both sides and secret is safe | Reject invalid signatures; sign all fields governing business logic. |
+| Authenticate holder of the shared secret | Yes, if key binds to the right client/audience | Key management, per-service secret isolation, revocation, and rotation. |
+| Prevent verbatim replay of a valid request | Not automatically | Timestamp, unique nonce, atomic nonce storage, and TTL. |
+| Keep request confidential from a proxy seeing plaintext | No | End-to-end TLS to trusted endpoint, restrict TLS termination. |
+| Authenticate server responses | No | Endpoint-verified TLS or dedicated response authentication when needed. |
+| Prevent drops, delays, or DoS | No | Timeouts, bounded retries, rate limits, circuit breakers, monitoring. |
+| Decide which resources a client may access | No | Authorization by identity, scope, tenant, and resource. |
 
-Do đó không được kết luận “request có HMAC nên an toàn qua mọi proxy”. Chỉ những thành phần **có mặt trong canonical request và được verifier kiểm tra trên cùng biểu diễn** mới được HMAC ràng buộc.
+Therefore, never conclude “the request has HMAC so it is safe through any proxy.” Only components **present in the canonical request and verified by the verifier on the exact same representation** are bound by HMAC.
 
-## 5. Thiết kế hợp đồng canonical request
+## 5. Designing the Canonical Request Contract
 
-Một hợp đồng **minh họa** có thể dùng format dưới đây; không có định dạng HMAC request nào tự động thống nhất cho mọi API. Các dòng nối bằng **LF** (byte 0A), không có LF cuối cùng, rồi mã hóa UTF-8:
+An **illustrative** contract may use the format below; no single HMAC request format automatically applies to all APIs. Lines are joined with **LF** (byte 0A), without a trailing LF, then UTF-8 encoded:
 
 ~~~text
 HMAC-V1
@@ -117,21 +117,21 @@ canonical = joinLinesWithLF(contractFields)
 signature = Base64(HMAC_SHA256(secretBytes, UTF8(canonical)))
 ~~~
 
-**Hợp đồng bắt buộc ghi rõ**:
+**The contract must explicitly specify**:
 
-1. **Version/domain marker:** HMAC-V1 là marker minh họa để ngăn nhầm format khi giao thức thay đổi; không phải chuẩn chung.
-2. **Method và URI:** method chữ hoa ASCII; request target lấy từ raw path + raw query; giữ nguyên thứ tự, percent-encoding, tham số trùng và dấu hỏi khi có query rỗng. Không tự decode rồi encode lại.
-3. **Audience:** giá trị api.example.test được ràng buộc theo cấu hình/verifier và dịch vụ được phép xử lý, không tự lấy từ một X-Forwarded-Host chưa xác thực.
-4. **Header:** danh sách, thứ tự, tên chữ thường, cách xử lý whitespace, giá trị lặp và ký tự đặc biệt phải thống nhất. Với ví dụ này, các header đã ký chỉ có một giá trị, không có CR/LF hoặc whitespace thừa; nếu mơ hồ thì từ chối.
-5. **Body:** SHA-256 tính trên **byte đúng theo hợp đồng**, bao gồm body rỗng. Nếu dùng content encoding như gzip, cần định nghĩa hash trên encoded hay decoded representation, ở điểm nào trước/sau proxy; không để hai phía tự đoán.
-6. **Secret:** key ID chỉ giúp chọn secret; secret không xuất hiện trong request và nên được cấp qua secret manager/kênh an toàn. X-Signature mang Base64 của HMAC; header chữ ký **không được ký vào chính nó**.
-7. **Replay metadata:** timestamp biểu diễn epoch seconds, nonce là giá trị ngẫu nhiên đủ mạnh, ví dụ 128 bit từ SecureRandom; cả hai nằm trong canonical để proxy không thể đổi mà vẫn giữ chữ ký hợp lệ.
+1. **Version/domain marker:** HMAC-V1 is an illustrative marker preventing format confusion when protocols evolve; it is not a universal standard.
+2. **Method and URI:** ASCII uppercase method; request target taken from raw path + raw query; preserve ordering, percent-encoding, duplicate parameters, and question mark on empty queries. Do not decode and re-encode.
+3. **Audience:** api.example.test is bound to configuration/verifier and the authorized target service, never read blindly from an unverified X-Forwarded-Host.
+4. **Headers:** list, ordering, lowercase names, whitespace handling, duplicate values, and special characters must be agreed. In this example, signed headers are single-valued with no CR/LF or excess whitespace; reject if ambiguous.
+5. **Body:** SHA-256 computed over the **exact bytes per contract**, including empty bodies. If content encoding like gzip is used, specify whether hashing applies to the encoded or decoded representation and at which point before/after proxies; never leave both sides guessing.
+6. **Secret:** key ID selects the secret only; the secret never appears in the request and should be provisioned via a secret manager/secure channel. X-Signature carries the Base64 HMAC; the signature header **must not sign itself**.
+7. **Replay metadata:** timestamp in epoch seconds, nonce as a sufficiently strong random value such as 128 bits from SecureRandom; both sit in the canonical string so a proxy cannot alter them while keeping the signature valid.
 
-Trường **content-encoding:identity** ở ví dụ là *giá trị logic do contract định nghĩa* cho body không nén; HTTP request thật có thể không gửi Content-Encoding khi identity. Client và verifier phải thống nhất cách đưa giá trị này vào canonical. Nếu Content-Type, tenant, user/role, idempotency key hoặc một header khác ảnh hưởng đến nghiệp vụ thì cũng cần ràng buộc bằng chữ ký; không mặc định mọi header đều đáng tin.
+The field **content-encoding:identity** in the example is a *logical value defined by the contract* for an uncompressed body; real HTTP requests might omit Content-Encoding when identity. Client and verifier must agree on how this value enters the canonical string. If Content-Type, tenant, user/role, idempotency key, or another header impacts business logic, bind it via signature as well; never assume headers are inherently trustworthy.
 
-### 5.1. URI có thể bị diễn giải khác nhau
+### 5.1. URIs Can Be Interpreted Differently
 
-Các request target sau có thể dẫn đến route hoặc tham số khác nhau:
+The following request targets can lead to different routes or parameters:
 
 ~~~text
 /v1/files/a%2Fb?role=user&role=viewer
@@ -140,11 +140,11 @@ Các request target sau có thể dẫn đến route hoặc tham số khác nhau
 /v1/files/a%2Fb?role=viewer
 ~~~
 
-Proxy có thể decode %2F thành slash, gộp hai dấu slash, sắp xếp query hoặc chọn một tham số khi query trùng tên; backend có thể parse theo cách khác. Khi đó verifier có thể kiểm tra chữ ký trên biểu diễn A nhưng handler xử lý biểu diễn B.
+A proxy might decode %2F into a slash, collapse double slashes, sort query parameters, or pick one value on duplicate query keys; the backend might parse differently. The verifier could then check the signature on representation A while the handler processes representation B.
 
-Thiết kế an toàn cần bảo đảm **cùng một nghĩa đã xác minh được dùng để route và authorize**. Có thể yêu cầu raw request target duy nhất; hoặc chuẩn hóa theo quy tắc được xác định trước tại boundary được kiểm soát, bảo đảm client và verifier cùng tạo canonical đó. Nếu dạng input không hỗ trợ hoặc gây mơ hồ, từ chối request thay vì thử nhiều phép canonicalization cho đến khi chữ ký khớp.
+Safe design ensures **the exact verified meaning drives routing and authorization**. You can require a unique raw request target, or normalize under pre-defined rules at a controlled boundary so client and verifier produce identical canonical strings. If an input form is unsupported or ambiguous, reject the request rather than trying multiple canonicalizations until a signature matches.
 
-### 5.2. Header forwarded và header danh tính không thể tự tin cậy
+### 5.2. Forwarded and Identity Headers Cannot Be Trusted Automatically
 
 ~~~http
 X-Forwarded-For: 127.0.0.1
@@ -155,138 +155,138 @@ X-Authenticated-User: superuser
 X-Verified: true
 ~~~
 
-Những chuỗi trên **không phải bằng chứng** về IP, scheme, route gốc, danh tính hay trạng thái đã xác minh. Client hoặc proxy không tin cậy có thể tự tạo. Nếu cần dùng forwarded header, ingress đáng tin phải xóa/ghi đè những giá trị từ bên ngoài, dựng lại từ kết nối và cấu hình đã xác thực, rồi truyền qua kênh đáng tin. Backend phải từ chối đường gọi trực tiếp giả mạo các header này.
+These strings are **not proof** of IP, scheme, original route, identity, or verified state. A client or untrusted proxy can fabricate them. If forwarded headers are needed, a trusted ingress must strip/overwrite external values, reconstruct them from verified connection state and config, and forward over a trusted channel. The backend must reject direct calls spoofing these headers.
 
-Các header vốn biến đổi theo từng hop như Connection, Transfer-Encoding hay Via thường không phù hợp để ràng buộc một chữ ký end-to-end. Nhưng các header ảnh hưởng tới cách diễn giải dữ liệu, ví dụ Content-Type, Content-Encoding, tenant hoặc idempotency key, cần được bảo vệ bằng contract cụ thể.
+Hop-by-hop headers like Connection, Transfer-Encoding, or Via are generally unsuitable for end-to-end signature binding. Yet headers governing data interpretation—such as Content-Type, Content-Encoding, tenant, or idempotency key—must be protected under an explicit contract.
 
-## 6. Các hướng tấn công cụ thể
+## 6. Specific Attack Vectors
 
-| Tấn công | Cách proxy khai thác | Thiết kế phòng vệ |
+| Attack | How the Proxy Exploits It | Defensive Design |
 | --- | --- | --- |
-| Sửa trường chưa ký | Đổi query dryRun, role, accountId; sửa header tenant | Ký mọi trường chi phối quyết định nghiệp vụ; từ chối input không khớp hợp đồng. |
-| Rewrite path | Đổi /public/transfer thành /internal/transfer hoặc decode %2F | Xác minh trước rewrite tại điểm tin cậy, hoặc dùng mapping đáng tin để backend khôi phục request gốc và kiểm tra route. |
-| Header spoofing | Tự thêm X-Authenticated-User, X-Forwarded-Host, X-Original-URI | Ingress strip/overwrite; xác thực hop nội bộ; không trust metadata do người gọi cấp. |
-| Header ambiguity | Gửi hai Content-Type, hai X-Timestamp, khác thứ tự/case | Parser và canonical policy duy nhất; từ chối field trùng/mơ hồ trước xác minh. |
-| Body mutation | Đổi amount, whitespace JSON, Unicode, content encoding | Hash body bytes đúng contract, kiểm tra cùng representation trước khi xử lý. |
-| Replay | Proxy chụp POST hợp lệ, gửi lại trong cửa sổ timestamp | Nonce store dùng chung và claim nguyên tử; idempotency cho side effect. |
-| Cross-service replay | Hai API dùng cùng secret, không ràng buộc audience | Tách secret theo dịch vụ/client; ký và verify audience, key scope. |
-| Request smuggling | Proxy và backend parse khác Content-Length/Transfer-Encoding | Từ chối framing mơ hồ ở ingress, đồng bộ HTTP parser và kiểm thử gateway; HMAC không thay thế lớp bảo vệ này. |
-| Bypass xác minh | Gọi backend thẳng với X-Verified: true | Cô lập backend, xác thực gateway→backend, chỉ chấp nhận identity từ ingress đã xác minh. |
-| Drop, delay hoặc DoS | Proxy chặn, trì hoãn, spam request sai chữ ký | Timeout, rate limit, tài nguyên hữu hạn và quan sát hệ thống; HMAC không bảo đảm availability. |
+| Tamper unsigned fields | Alter query dryRun, role, accountId; alter tenant header | Sign all fields governing business decisions; reject inputs violating contract. |
+| Path rewrite | Rewrite /public/transfer to /internal/transfer or decode %2F | Verify before rewrite at a trusted point, or use trusted mapping so backend recovers original request and validates route. |
+| Header spoofing | Inject X-Authenticated-User, X-Forwarded-Host, X-Original-URI | Ingress strips/overwrites; authenticate internal hops; ignore caller-supplied metadata. |
+| Header ambiguity | Send two Content-Type or two X-Timestamp headers, alter order/casing | Single parser and canonical policy; reject duplicate/ambiguous fields before verification. |
+| Body mutation | Alter amount, JSON whitespace, Unicode, content encoding | Hash body bytes per contract, validate exact representation prior to processing. |
+| Replay | Proxy captures valid POST and resends inside timestamp window | Shared nonce store with atomic claim; idempotency for side effects. |
+| Cross-service replay | Two APIs share a secret without audience binding | Isolate secrets per service/client; sign and verify audience and key scope. |
+| Request smuggling | Proxy and backend parse Content-Length/Transfer-Encoding differently | Reject ambiguous framing at ingress, align HTTP parsers, and test gateway; HMAC does not replace this defense. |
+| Verification bypass | Call backend directly with X-Verified: true | Isolate backend, authenticate gateway→backend, accept identity only from verified ingress. |
+| Drop, delay, or DoS | Proxy drops, delays, or floods invalid-signature requests | Timeouts, rate limits, bounded resources, observability; HMAC does not guarantee availability. |
 
-### Tấn công replay không làm thay đổi chữ ký
+### Replay Attack Without Modifying the Signature
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
-    participant P as Proxy độc hại
+    participant P as Malicious Proxy
     participant V as Verifier
-    participant N as Nonce store
+    participant N as Nonce Store
     C->>P: POST + HMAC + timestamp + nonce=n1
-    P->>V: Chuyển nguyên request đã ký
+    P->>V: Forwards exact signed request
     V->>N: Claim (clientId, keyId, n1)
-    N-->>V: Thành công
-    V-->>P: Request hợp lệ
-    P->>V: Replay lại nguyên request, nonce=n1
+    N-->>V: Success
+    V-->>P: Request valid
+    P->>V: Replays exact request, nonce=n1
     V->>N: Claim (clientId, keyId, n1)
-    N-->>V: Đã tồn tại
-    V-->>P: Từ chối replay
+    N-->>V: Already exists
+    V-->>P: Reject replay
 ~~~
 
-Timestamp giúp giới hạn tuổi thọ request, ví dụ chỉ chấp nhận sai lệch ±300 giây theo chính sách dịch vụ; đây **không phải** hằng số bắt buộc của HMAC. Chỉ kiểm tra timestamp sẽ **không** chặn hai bản sao đến trong khoảng hợp lệ. Nonce phải được server ghi nhận bằng phép **insert-if-absent nguyên tử** giữa toàn bộ replica, với TTL đủ phủ cửa sổ thời gian chấp nhận. Trong ứng dụng có thao tác tạo giao dịch, một retry với nonce mới vẫn có thể thực thi hai lần nếu response đầu mất; do đó cần **idempotency key** được ký và thực thi ở tầng nghiệp vụ.
+Timestamps bound request lifetime, e.g., accepting ±300 seconds skew per service policy; this is **not** a fixed constant mandated by HMAC. Checking only the timestamp will **not** block two copies arriving inside the valid window. Nonces must be recorded by the server using an atomic **insert-if-absent** operation across all replicas, with a TTL covering the full acceptance window. For state-creating operations, a retry with a new nonce can still execute twice if the first response was lost; therefore, require a signed **idempotency key** enforced at the business layer.
 
-## 7. Đặt bộ xác minh khi có gateway rewrite
+## 7. Placing the Verifier When the Gateway Rewrites
 
-### Phương án A: Xác minh tại ingress đáng tin trước khi rewrite
+### Option A: Verify at Trusted Ingress Before Rewriting
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
-    participant P as Proxy không tin cậy
-    participant G as Ingress đáng tin
+    participant P as Untrusted Proxy
+    participant G as Trusted Ingress
     participant B as Backend
     C->>P: Request + HMAC
-    P->>G: Forward / sửa / replay
-    G->>G: Parse + kiểm tra contract
+    P->>G: Forward / modify / replay
+    G->>G: Parse + check contract
     G->>G: HMAC, timestamp, nonce, audience
-    alt Hợp lệ
-        G->>G: Áp dụng route rewrite theo policy
-        G->>B: Identity đã xác minh qua kênh có xác thực
+    alt Valid
+        G->>G: Apply route rewrite per policy
+        G->>B: Verified identity over authenticated channel
         B->>B: Authorization + idempotency
-        B-->>C: Kết quả qua ingress
-    else Không hợp lệ
-        G-->>C: Từ chối
+        B-->>C: Result via ingress
+    else Invalid
+        G-->>C: Reject
     end
 ~~~
 
-Ưu điểm là bộ xác minh nhìn thấy request tại ranh giới đầu vào trước các thay đổi nội bộ. Nếu dữ liệu đã ký bị proxy không tin cậy sửa, chữ ký sai và hệ thống **fail closed**. Sau xác minh, ingress có thể rewrite theo policy và gửi identity đã xác minh đến backend qua kênh **mTLS hoặc một kênh nội bộ đã xác thực, giới hạn quyền truy cập**. Backend cũng cần chặn yêu cầu gọi thẳng từ ngoài và không lấy danh tính từ header tự khai báo.
+The advantage is that the verifier sees the request at the entry boundary prior to internal mutations. If signed data was altered by an untrusted proxy, the signature fails and the system **fails closed**. Post-verification, ingress can rewrite per policy and pass the verified identity to the backend over **mTLS or an authenticated, access-controlled internal channel**. The backend must also block direct external calls and never derive identity from self-asserted headers.
 
-Điểm cần nhớ: **không thể giao nhiệm vụ xác minh cho một proxy do đối thủ kiểm soát**, rồi tin một header “đã verify” do proxy đó gửi. Gateway chỉ là boundary đáng tin nếu hệ thống thực sự kiểm soát và xác thực nó.
+Remember: **you cannot delegate verification to an adversary-controlled proxy** and trust a “verified” header sent by that proxy. A gateway is a trusted boundary only if your system genuinely controls and authenticates it.
 
-### Phương án B: Backend xác minh sau gateway
+### Option B: Backend Verification Behind the Gateway
 
-Backend có thể giữ secret và trực tiếp kiểm tra HMAC nếu nó nhận được **đúng dữ liệu được client ký**. Nhưng gateway có thể đổi raw path, host, một signed header hoặc body trước khi request đến backend. Khi đó backend dựng canonical khác và phải từ chối.
+The backend can hold secrets and verify HMAC directly if it receives the **exact data signed by the client**. However, the gateway might change the raw path, host, a signed header, or body before reaching the backend. The backend then computes a different canonical string and must reject.
 
-Nếu cần backend verify trong kiến trúc có rewrite, ingress **đáng tin** phải bảo toàn metadata request gốc một cách có xác thực và ràng buộc nó với request được gửi nội bộ. Backend phải dựa trên metadata thực sự do ingress cung cấp qua kênh tin cậy và kiểm tra mapping từ URI đã ký đến route nội bộ, không tin trực tiếp X-Original-URI từ internet. Tham chiếu request gốc phải đi cùng request thực thi để tránh nhầm body, target hoặc client.
+If backend verification is required in a rewriting architecture, the **trusted** ingress must preserve original request metadata authentically and bind it to the internal request. The backend must rely on metadata genuinely supplied by ingress over a trusted channel and validate the mapping from signed URI to internal route, never trusting X-Original-URI directly from the internet. Original request references must travel bound to the executed request to prevent swapping body, target, or client.
 
-**Quy tắc lựa chọn:** xác định node đáng tin đầu tiên có thể đọc method, raw request target, signed headers và body theo contract; verify ở đó **trước khi các biến đổi làm thay đổi nghĩa bảo mật**, hoặc thiết kế một cơ chế truyền dữ liệu gốc đáng tin tới verifier. Kết quả verify phải gắn với hành động và tài nguyên backend thực thi. Tránh “chữa” signature mismatch bằng cách bỏ bớt URI/header/body khỏi dữ liệu được ký.
+**Selection rule:** identify the first trusted node capable of reading method, raw request target, signed headers, and body per contract; verify there **before transformations alter security semantics**, or build a trusted mechanism to convey original data to the verifier. Verification results must bind directly to the backend action and resource executed. Avoid “fixing” signature mismatches by dropping URI/headers/body from signed inputs.
 
-## 8. Các kiểm soát bổ sung tại trust boundary
+## 8. Additional Controls at the Trust Boundary
 
-1. **Tiền kiểm request:** giới hạn kích thước body, số lượng header, độ dài URI; từ chối header trùng/không hợp lệ và framing HTTP mơ hồ trước khi đi vào nghiệp vụ. Đồng bộ HTTP parser giữa ingress và backend để giảm request smuggling.
-2. **Xác minh chính xác:** lấy secret theo (client ID, key ID) từ key store được kiểm soát; kiểm tra key đang hiệu lực, đúng audience; dựng canonical duy nhất, băm body bytes và HMAC. So sánh byte chữ ký đã giải mã Base64 bằng hàm so sánh thời gian hằng tương đối, ví dụ MessageDigest.isEqual trong Java.
-3. **Replay:** kiểm tra timestamp và claim nonce nguyên tử sau khi chữ ký hợp lệ, trước tác dụng phụ. Không dùng map nonce riêng của từng process khi có nhiều replica.
-4. **Phân quyền:** kiểm tra client đã xác thực có quyền thực hiện method/route cụ thể, thuộc đúng tenant và được truy cập đối tượng đang nhắm đến. Chữ ký hợp lệ của một client chỉ được đọc không cho phép xóa dữ liệu.
-5. **Bảo vệ hops nội bộ:** ingress xóa các header danh tính không đáng tin, chỉ phát hành identity nội bộ sau xác minh; giới hạn network path và xác thực gateway→backend. Không cho backend chấp nhận X-Verified hoặc X-Authenticated-User từ một yêu cầu bên ngoài.
-6. **Quản lý key rotation:** key ID chọn đúng secret và phạm vi dịch vụ; có giai đoạn cho phép key cũ/mới theo chính sách, sau đó thu hồi key cũ. Không thử tùy tiện mọi secret để tìm chữ ký khớp. Nếu nghi key lộ, thu hồi sớm thay vì chờ hết kỳ rotation.
-7. **TLS, timeout và quan sát:** xác minh TLS đến endpoint được tin cậy, đặt timeout/rate limits và chỉ log mã lỗi, trace ID, key ID công khai khi cần; không log secret, payload nhạy cảm hoặc canonical đầy đủ nếu chứa dữ liệu bí mật.
+1. **Request pre-checks:** limit body size, header count, and URI length; reject duplicate/invalid headers and ambiguous HTTP framing before business logic. Align HTTP parsers between ingress and backend to mitigate request smuggling.
+2. **Accurate verification:** fetch secret by (client ID, key ID) from a controlled key store; verify key status and audience; build a single canonical form, hash body bytes, and compute HMAC. Compare Base64-decoded signature bytes with a near-constant-time function such as MessageDigest.isEqual in Java.
+3. **Replay:** check timestamp and atomically claim nonce after valid signature, before side effects. Never use per-process local nonce maps across multiple replicas.
+4. **Authorization:** verify the authenticated client is permitted to execute the specific method/route, belongs to the right tenant, and may access the target object. A read-only client's valid signature does not grant permission to delete data.
+5. **Protect internal hops:** ingress strips untrusted identity headers and emits internal identity only after verification; restrict network paths and authenticate gateway→backend. Never let the backend accept X-Verified or X-Authenticated-User from external callers.
+6. **Key rotation management:** key ID selects the right secret and service scope; maintain an overlap policy for old/new keys, then revoke the old key. Never try arbitrary secrets until one matches. If key exposure is suspected, revoke early instead of waiting out the rotation period.
+7. **TLS, timeouts, and observability:** verify TLS to trusted endpoints, configure timeouts/rate limits, and log only error codes, trace IDs, and public key IDs as needed; never log secrets, sensitive payloads, or full canonical strings containing confidential data.
 
-Một lưu ý với **Java/Spring/Servlet**: các API request thường trả về URI đã qua một hoặc nhiều bước parse/normalize, và getPath khác với getRawPath. Không mặc nhiên coi URI trong controller là raw request target mà client ký. Phải kiểm chứng tại chính HTTP stack và gateway đang dùng, đặc biệt khi HTTP/2 sử dụng :method, :path, :authority và proxy dịch về HTTP/1.1 với Host. Cũng phải kiểm thử trường hợp proxy nén/giải nén body: HMAC của digest trên body bytes ở hai phía chỉ nhất quán khi hợp đồng chỉ rõ encoded hay decoded body và thứ tự xử lý.
+A note for **Java/Spring/Servlet**: request APIs often return URIs that have undergone one or more parse/normalize passes, and getPath differs from getRawPath. Never assume the controller URI matches the raw request target signed by the client. Verify against the exact HTTP stack and gateway in use, especially when HTTP/2 uses :method, :path, :authority and proxies translate to HTTP/1.1 with Host. Also test proxy body compression/decompression: body byte digests match on both sides only when the contract specifies encoded vs. decoded bytes and processing order.
 
-## 9. Bộ kiểm thử proxy/gateway
+## 9. Proxy/Gateway Test Suite
 
-Tạo môi trường thử với client ký HMAC bằng secret **dùng cho test**, một proxy có thể cố ý sửa request, một verifier và hai replica backend. Không dùng shared secret sản xuất, không dump secret vào log. Theo dõi route ID, HTTP status, lý do lỗi ở mức mã, key ID và trace ID; không ghi body nhạy cảm.
+Build a test environment with an HMAC-signing client using a **test-only** secret, a proxy configured to intentionally mutate requests, a verifier, and two backend replicas. Never use production shared secrets or dump secrets into logs. Record route ID, HTTP status, code-level error reasons, key ID, and trace ID; avoid logging sensitive bodies.
 
-| Kịch bản | Thay đổi tại proxy | Kỳ vọng |
+| Scenario | Proxy Mutation | Expectation |
 | --- | --- | --- |
-| Happy path | Forward request không đổi | HMAC hợp lệ, nonce mới, authorize đúng scope. |
-| Sửa query | dryRun=false → dryRun=true | Chữ ký sai vì query được ký. |
-| Sửa method | POST → DELETE | Chữ ký sai. |
-| Sửa body | Đổi amount hoặc whitespace JSON | Digest/HMAC sai vì body bytes khác. |
-| Chèn header mạo danh | X-Authenticated-User: admin, X-Forwarded-Host: internal | Không thay identity, audience hoặc quyền đã xác minh. |
-| Header mơ hồ | Hai X-Timestamp hoặc Content-Type | Từ chối request theo chính sách parser/contract. |
-| URI mơ hồ | %2F, //, dấu slash cuối, query trùng tên, đổi thứ tự tham số, + và %20 | Đường route/authorize và dữ liệu verify nhất quán; reject dạng không hỗ trợ. |
-| Proxy rewrite | Đổi /api/v1/items thành /internal/items | Chữ ký chỉ được chấp nhận nếu vị trí verify/mapping đáng tin bảo toàn đúng contract. |
-| Dịch protocol | HTTP/2 ở ngoài, HTTP/1.1 ở backend | Method, path, authority, headers có cùng nghĩa theo contract, không lệch chữ ký. |
-| Body transform | Gzip/identity hoặc thay transfer framing | Chỉ được chấp nhận biến đổi đã được hợp đồng ký cho phép; không âm thầm đổi representation. |
-| Replay tuần tự | Gửi lại request nguyên vẹn | Request thứ hai bị từ chối theo nonce. |
-| Replay đồng thời | Gửi cùng request đến hai replica | Tối đa một lần claim nonce thành công. |
-| Trì hoãn | Forward sau thời gian cửa sổ timestamp | Bị từ chối vì hết hạn. |
-| Key rotation | Gửi với key cũ, key mới, key đã thu hồi | Verifier chọn đúng key theo key ID và hiệu lực, từ chối key bị thu hồi. |
-| Bypass verifier | Gọi thẳng backend hoặc thêm X-Verified: true | Không thể giả identity đã xác minh. |
-| Client thiếu quyền | HMAC hợp lệ nhưng gọi tài nguyên tenant khác | Authentication PASS, authorization DENY. |
+| Happy path | Forward request unmodified | Valid HMAC, fresh nonce, authorized in scope. |
+| Tamper query | dryRun=false → dryRun=true | Signature fails because query is signed. |
+| Tamper method | POST → DELETE | Signature fails. |
+| Tamper body | Change amount or JSON whitespace | Digest/HMAC fails because body bytes changed. |
+| Inject spoofed headers | X-Authenticated-User: admin, X-Forwarded-Host: internal | Does not alter verified identity, audience, or permissions. |
+| Ambiguous headers | Two X-Timestamp or Content-Type headers | Request rejected per parser/contract policy. |
+| Ambiguous URI | %2F, //, trailing slash, duplicate query names, reordered params, + vs %20 | Routing/authz and verification data align; unsupported forms rejected. |
+| Proxy rewrite | Rewrite /api/v1/items to /internal/items | Signature accepted only if verification placement/trusted mapping preserves contract. |
+| Protocol translation | HTTP/2 externally, HTTP/1.1 to backend | Method, path, authority, headers share identical contract meaning, no signature drift. |
+| Body transform | Gzip/identity or transfer framing changes | Only transformations permitted by signing contract succeed; no silent representation changes. |
+| Sequential replay | Resend intact request | Second request rejected via nonce. |
+| Concurrent replay | Send same request to two replicas | At most one atomic nonce claim succeeds. |
+| Delay | Forward past timestamp window | Rejected as expired. |
+| Key rotation | Send with old key, new key, revoked key | Verifier selects right key by key ID and status, rejects revoked key. |
+| Bypass verifier | Call backend directly or add X-Verified: true | Cannot spoof verified identity. |
+| Unauthorized client | Valid HMAC yet calls another tenant's resource | Authentication PASS, authorization DENY. |
 
-### Bài tập tình huống
+### Scenario Exercises
 
-**Tình huống A — Đã ký body nên đủ?** Một API chuyển tiền lấy số tài khoản từ path và cờ dryRun từ query; chữ ký chỉ bao gồm JSON body. Proxy đổi query và path, giữ body. Hãy chỉ rõ hai trường bị bỏ sót, cách thay hợp đồng ký và kết quả mong đợi sau khi verifier kiểm tra.
+**Scenario A — Signed body is enough?** A transfer API takes the account number from the path and the dryRun flag from the query; the signature covers only the JSON body. The proxy alters query and path while keeping the body. Identify the two omitted fields, how to update the signing contract, and the expected outcome after verifier checks.
 
-**Tình huống B — Gateway rewrite.** Client ký /api/v1/orders/42, gateway đổi thành /orders/42, backend lại lấy request URI sau rewrite để verify. Đề xuất đặt verifier ở ingress trước rewrite hoặc cách truyền metadata gốc đáng tin; giải thích tại sao X-Original-URI do người gọi tự gửi là nguy hiểm.
+**Scenario B — Gateway rewrite.** The client signs /api/v1/orders/42, the gateway rewrites it to /orders/42, and the backend verifies using the post-rewrite request URI. Propose placing the verifier at ingress before rewriting or a trusted original-metadata mechanism; explain why caller-supplied X-Original-URI is dangerous.
 
-**Tình huống C — Replay đồng thời.** Một POST thanh toán có chữ ký đúng tới hai replica với cùng nonce. Vì sao timestamp chưa đủ? Hãy thiết kế nonce store có insert-if-absent nguyên tử, TTL và idempotency để tránh thực hiện giao dịch hai lần.
+**Scenario C — Concurrent replay.** A validly signed payment POST hits two replicas with the same nonce. Why is a timestamp insufficient? Design a nonce store with atomic insert-if-absent, TTL, and idempotency to avoid executing the transaction twice.
 
-**Tình huống D — Chữ ký đúng nhưng không có quyền.** Client chỉ có quyền đọc hóa đơn nhưng ký thành công DELETE hóa đơn của người khác. Bộ xác minh HMAC và bộ phân quyền phải trả kết quả gì ở từng bước?
+**Scenario D — Valid signature without permission.** A client authorized only to read invoices validly signs a DELETE for someone else's invoice. What must the HMAC verifier and the authorization layer return at each step?
 
-## 10. Checklist trước khi triển khai
+## 10. Pre-Deployment Checklist
 
-- [ ] Vẽ được toàn bộ HTTP/TLS hops, quyền kiểm soát proxy và điểm đáng tin đầu tiên; chỉ rõ nơi terminate TLS, rewrite và verify.
-- [ ] Hợp đồng ký có version, danh sách byte chính xác và bảo vệ method, target, audience, header/body có ý nghĩa bảo mật.
-- [ ] Có quy tắc raw URI, query trùng tên, duplicate header, whitespace, content encoding và HTTP/1.1 ↔ HTTP/2; từ chối input mơ hồ.
-- [ ] Verifier xác minh trên cùng biểu diễn mà route và authorization thực sự sử dụng; không thử lỏng lẻo nhiều phép chuẩn hóa để hợp thức hóa chữ ký.
-- [ ] Các header forwarded và identity từ bên ngoài được xóa/ghi đè tại ingress tin cậy; backend không có đường bypass.
-- [ ] Secret được bảo quản và phân tách theo client/audience; key ID gắn với vòng đời key, rotation và thu hồi.
-- [ ] Timestamp/nonce được ký và kiểm tra tại server; nonce store dùng chung, claim nguyên tử; idempotency bảo vệ side effect.
-- [ ] HTTPS, rate limit, timeout và giám sát được thiết kế riêng vì HMAC không bảo vệ confidentiality, response authenticity hoặc availability.
-- [ ] Có test tamper, replay, path/header parser ambiguity, proxy rewrite, multi-replica và route trực tiếp vào backend.
-- [ ] Dù chữ ký đúng, ứng dụng vẫn kiểm tra scope, tenant và quyền thao tác tài nguyên.
+- [ ] Mapped all HTTP/TLS hops, proxy control boundaries, and the first trusted point; explicitly specified where TLS terminates, rewrites occur, and verification runs.
+- [ ] Versioned signing contract with exact byte ordering protecting method, target, audience, and security-meaningful headers/body.
+- [ ] Rules defined for raw URI, duplicate query params, duplicate headers, whitespace, content encoding, and HTTP/1.1 ↔ HTTP/2; ambiguous inputs rejected.
+- [ ] Verifier checks the exact same representation used by routing and authorization; no permissive multi-normalization fallback to force signatures to pass.
+- [ ] External forwarded and identity headers stripped/overwritten at trusted ingress; backend has no bypass path.
+- [ ] Secrets stored securely and isolated per client/audience; key IDs tied to key lifecycle, rotation, and revocation.
+- [ ] Timestamp/nonce signed and verified server-side; shared nonce store with atomic claim; idempotency protects side effects.
+- [ ] HTTPS, rate limits, timeouts, and monitoring designed separately since HMAC does not protect confidentiality, response authenticity, or availability.
+- [ ] Tests cover tampering, replay, path/header parser ambiguity, proxy rewrites, multi-replica concurrency, and direct backend routes.
+- [ ] Even with a valid signature, the application still checks scope, tenant, and resource permissions.
 
-**Ghi nhớ:** Khi proxy không tin cậy nằm trên đường truyền, HMAC chỉ bảo vệ **những gì thực sự nằm trong canonical request và được xác minh nhất quán**. Từ chối thay đổi ở trường đã ký là hành vi bảo vệ đúng. Replay, key rotation, bảo mật đường truyền và phân quyền đòi hỏi các cơ chế độc lập, được đặt tại trust boundary rõ ràng.
+**Remember:** When an untrusted proxy sits on the path, HMAC protects **only what actually resides in the canonical request and is verified consistently**. Rejecting changes to signed fields is proper defensive behavior. Replay, key rotation, transport security, and authorization require independent controls placed at clear trust boundaries.

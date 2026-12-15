@@ -1,81 +1,81 @@
-# Tài khoản kết nối thư mục và quyền tối thiểu
+# Directory Bind Accounts and Least Privilege
 
-Trong user federation, Keycloak sử dụng thư mục như LDAP hoặc Microsoft Active Directory làm nguồn người dùng. Để tìm tài khoản, đọc thuộc tính và thực hiện một số thao tác được cho phép, Keycloak thường cần một **tài khoản kết nối thư mục**, còn gọi là bind account hoặc service account LDAP.
+In user federation, Keycloak uses a directory such as LDAP or Microsoft Active Directory as a user source. To find accounts, read attributes, and perform certain permitted operations, Keycloak typically needs a **directory bind account**, also called an LDAP bind account or service account.
 
-Tài khoản này là một ranh giới tin cậy quan trọng: nếu cấp quá nhiều quyền, một sự cố tại Keycloak có thể trở thành sự cố quản trị toàn bộ thư mục. Nếu cấp thiếu quyền, đăng nhập hoặc đồng bộ có thể thất bại theo những cách khó nhận biết, chẳng hạn tìm được người dùng nhưng không đọc được nhóm.
+This account is a critical trust boundary: if granted excessive permissions, a compromise at Keycloak can escalate into a compromise across the entire directory. If granted insufficient permissions, logins or synchronizations can fail in subtle ways, such as finding a user but failing to read their groups.
 
-Bài học này trình bày cách xác định danh tính kết nối, thiết kế quyền tối thiểu, bảo vệ thông tin xác thực và vận hành việc thay đổi quyền trong một nền tảng quản lý danh tính tập trung. Các nguyên tắc áp dụng cho hệ thống nói chung, không phụ thuộc ngôn ngữ lập trình hay framework ứng dụng.
+This lesson explains how to define the bind identity, design least-privilege permissions, protect credentials, and operate permission changes in a centralized identity management platform. The principles apply to systems in general, independent of programming language or application framework.
 
-## 1. Phân biệt những loại tài khoản dễ bị nhầm lẫn
+## 1. Distinguishing Easily Confused Account Types
 
-Trong một luồng đăng nhập có Keycloak và LDAP, nhiều danh tính có thể cùng xuất hiện nhưng giữ các vai trò khác nhau.
+In a login flow involving Keycloak and LDAP, multiple identities can appear simultaneously while holding different roles.
 
-| Danh tính | Nơi tồn tại | Vai trò chính | Quyền không nên tự động có |
+| Identity | Where It Exists | Primary Role | Permissions It Should Not Automatically Have |
 |---|---|---|---|
-| Người quản trị Keycloak | Keycloak hoặc nguồn danh tính được liên kết | Cấu hình realm, client, federation provider | Quản trị miền hoặc thư mục |
-| Tài khoản kết nối thư mục | LDAP hoặc Active Directory | Tìm người dùng, đọc thuộc tính, có thể thực hiện thao tác ghi được ủy quyền | Domain Admin, sửa mọi người dùng, đọc mọi dữ liệu nhạy cảm |
-| Người dùng cuối | LDAP hoặc Active Directory | Đăng nhập với danh tính của chính mình | Quyền của tài khoản kết nối |
-| Service account của một client Keycloak | Keycloak | Lấy token theo cấu hình của client và gọi dịch vụ | Quyền bind LDAP chỉ vì cùng có tên “service account” |
-| Tài khoản vận hành máy chủ | Hệ điều hành hoặc nền tảng triển khai | Chạy tiến trình và quản trị hạ tầng | Đăng nhập vào thư mục thay cho bind account |
+| Keycloak administrator | Keycloak or linked identity source | Configure realms, clients, federation providers | Domain or directory administration |
+| Directory bind account | LDAP or Active Directory | Search users, read attributes, potentially perform delegated writes | Domain Admin, edit any user, read all sensitive data |
+| End user | LDAP or Active Directory | Log in with their own identity | Bind account permissions |
+| Keycloak client service account | Keycloak | Obtain tokens per client config and call services | LDAP bind rights merely because it shares the name "service account" |
+| Server operations account | Operating system or deployment platform | Run processes and manage infrastructure | Log in to directory in place of the bind account |
 
-Một tài khoản có thể được tổ chức gán nhiều nhiệm vụ, nhưng cách gán đó làm tăng phạm vi ảnh hưởng khi bị lộ. Thiết kế nên tách danh tính theo trách nhiệm và môi trường.
+An organization may assign multiple duties to a single account, but doing so expands the blast radius upon compromise. Designs should separate identities by responsibility and environment.
 
-Ví dụ, `svc-keycloak-prod` và `svc-keycloak-test` nên là hai danh tính khác nhau. Chúng có thể truy cập những nhánh dữ liệu khác nhau và được thay mật khẩu độc lập.
+For example, `svc-keycloak-prod` and `svc-keycloak-test` should be two distinct identities. They can access different data branches and have their passwords rotated independently.
 
-## 2. Bind account xuất hiện ở đâu trong quá trình đăng nhập?
+## 2. Where Does the Bind Account Appear During Login?
 
-Với cấu hình LDAP dùng simple bind phổ biến, luồng xử lý có thể được hình dung như sau:
+In a common LDAP setup using simple bind, the processing flow can be visualized as follows:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant K as Keycloak
-    participant D as LDAP hoặc Active Directory
-    U->>K: Tên đăng nhập và mật khẩu
-    K->>D: Bind bằng tài khoản kết nối qua TLS
-    K->>D: Tìm người dùng trong phạm vi đã cấu hình
-    D-->>K: DN và các thuộc tính được phép đọc
-    K->>D: Kiểm tra thông tin xác thực của người dùng
-    D-->>K: Kết quả xác thực
-    K->>D: Đọc dữ liệu nhóm hoặc thuộc tính khi cần
-    K-->>U: Hoàn tất luồng xác thực hoặc báo lỗi
+    participant D as LDAP or Active Directory
+    U->>K: Username and password
+    K->>D: Bind with bind account over TLS
+    K->>D: Search user within configured scope
+    D-->>K: DN and readable attributes
+    K->>D: Verify user credentials
+    D-->>K: Authentication result
+    K->>D: Read group data or attributes when needed
+    K-->>U: Complete auth flow or return error
 ```
 
-Sơ đồ mô tả trách nhiệm logic. Thứ tự truy vấn cụ thể, việc tái sử dụng kết nối và thời điểm đọc nhóm có thể thay đổi theo provider, mapper và bộ nhớ đệm.
+The diagram illustrates logical responsibilities. Exact query order, connection reuse, and timing of group reads may vary by provider, mappers, and caching.
 
-Cần rút ra ba điểm:
+Three takeaways stand out:
 
-1. **Quyền tìm và đọc người dùng khác với quyền xác thực người dùng.** Bind account có thể được phép đọc DN và email mà không có quyền đổi mật khẩu của người đó.
-2. **Keycloak không cần đọc mật khẩu dạng rõ từ thư mục để kiểm tra đăng nhập.** Trong luồng LDAP mật khẩu thông thường, thông tin xác thực được kiểm tra với thư mục; không nên cấp quyền đọc thuộc tính mật khẩu hay dữ liệu băm mật khẩu cho bind account.
-3. **Một lần bind thành công chưa chứng minh cấu hình federation hoạt động.** Sau đó vẫn có thể lỗi tìm kiếm, đọc thuộc tính, đọc nhóm hoặc ánh xạ dữ liệu.
+1. **Permission to search and read users differs from permission to authenticate users.** A bind account may be permitted to read DN and email without having permission to change that person's password.
+2. **Keycloak does not need to read plaintext passwords from the directory to check logins.** In typical LDAP password flows, credentials are verified against the directory; you should not grant the bind account read access to password attributes or password hash data.
+3. **One successful bind does not prove the federation configuration works.** Failures can still occur later during search, attribute reads, group reads, or data mapping.
 
-Tài khoản người dùng dùng để xác thực có thể chịu chính sách khóa tài khoản và hết hạn mật khẩu của thư mục. Tài khoản kết nối cũng có vòng đời riêng; việc nó bị khóa có thể ảnh hưởng đồng thời đến nhiều người dùng.
+User accounts used for authentication are subject to the directory's account lockout and password expiration policies. The bind account also has its own lifecycle; locking it out can simultaneously impact many users.
 
-## 3. Xác định nhu cầu trước khi xin quyền
+## 3. Define Requirements Before Requesting Permissions
 
-Quyền tối thiểu phải được suy ra từ các chức năng thật sự cần dùng. Không nên bắt đầu bằng yêu cầu “cấp quyền đủ cho Keycloak” vì mô tả đó không xác định được đối tượng, thao tác và phạm vi.
+Least privilege must be derived from the functions actually needed. Do not start by requesting "grant sufficient permissions for Keycloak," as that description fails to specify objects, operations, and scope.
 
-Hãy lập bảng nhu cầu trước khi cấu hình ACL:
+Create a requirements table before configuring ACLs:
 
-| Chức năng dự kiến | Dữ liệu cần truy cập | Thao tác thư mục cần xem xét |
+| Intended Function | Data Requiring Access | Directory Operations to Review |
 |---|---|---|
-| Tìm người dùng theo tên đăng nhập | Nhánh người dùng, thuộc tính định danh | Duyệt hoặc liệt kê theo mô hình ACL của thư mục; tìm kiếm; đọc thuộc tính cần thiết |
-| Đọc hồ sơ cơ bản | Họ tên, email và định danh ổn định | Đọc các thuộc tính đã chọn |
-| Đồng bộ hoặc ánh xạ nhóm | Nhánh nhóm, thuộc tính thành viên, định danh nhóm | Tìm nhóm và đọc quan hệ thành viên theo cách mapper sử dụng |
-| Kiểm tra đăng nhập | Danh tính người dùng được tìm thấy | Cho phép phương thức xác thực tương ứng theo chính sách thư mục |
-| Cập nhật hồ sơ | Một tập thuộc tính được cho phép | Ghi riêng các thuộc tính đó |
-| Đặt lại hoặc đổi mật khẩu | Tài khoản người dùng thuộc phạm vi cho phép | Quyền và điều kiện riêng của thư mục cho thao tác mật khẩu |
-| Đăng ký người dùng vào LDAP | Nhánh đích và lớp đối tượng cần tạo | Tạo đối tượng với các thuộc tính bắt buộc |
+| Find user by username | User branch, identifier attributes | Browse or list per directory ACL model; search; read needed attributes |
+| Read basic profile | Full name, email, and stable identifier | Read selected attributes |
+| Sync or map groups | Group branch, membership attributes, group identifiers | Search groups and read membership relations per mapper usage |
+| Verify login | Located user identity | Permit corresponding auth mechanism per directory policy |
+| Update profile | Permitted subset of attributes | Write only those specific attributes |
+| Reset or change password | User accounts in permitted scope | Directory-specific permissions and conditions for password ops |
+| Register users into LDAP | Target branch and object classes to create | Create objects with mandatory attributes |
 
-Quyền cần cho thao tác đổi mật khẩu của chính người dùng và quyền đặt lại mật khẩu cho người khác có thể khác nhau. Phải xác định hành vi mà provider thực hiện và chính sách thư mục tương ứng; không nên gộp cả hai thành một quyền “quản lý mật khẩu”.
+Permissions required for a user's self-service password change and permissions to reset another person's password may differ. You must determine the behavior the provider executes and corresponding directory policies; do not bundle both into a single "manage passwords" permission.
 
-Nếu mục tiêu chỉ là đăng nhập và đọc nhóm, tập quyền hợp lý thường xoay quanh tìm kiếm và đọc. Việc quản lý tài khoản vẫn có thể do hệ thống nhân sự hoặc công cụ quản trị thư mục phụ trách.
+If the goal is solely login and reading groups, a reasonable permission set usually centers on search and read. Account management can remain handled by HR systems or directory administration tools.
 
-## 4. Thiết kế phạm vi theo đối tượng, thuộc tính và thao tác
+## 4. Designing Scope by Objects, Attributes, and Operations
 
-### 4.1. Giới hạn đối tượng có thể truy cập
+### 4.1. Limiting Accessible Objects
 
-Ví dụ thư mục chứa:
+Suppose a directory contains:
 
 ```text
 dc=example,dc=org
@@ -87,174 +87,174 @@ dc=example,dc=org
 └── ou=service-accounts
 ```
 
-Realm nhân viên có thể chỉ cần tìm trong `ou=employees,ou=workforce,dc=example,dc=org` và đọc nhóm trong `ou=application-groups,dc=example,dc=org`.
+An employee realm may only need to search inside `ou=employees,ou=workforce,dc=example,dc=org` and read groups in `ou=application-groups,dc=example,dc=org`.
 
-Trong thiết kế này:
+In this design:
 
-- Nhánh tài khoản đặc quyền không thuộc nhu cầu federation.
-- Nhánh service account không phải tập người dùng đăng nhập của ứng dụng.
-- Nhà thầu được đưa vào phạm vi chỉ khi có yêu cầu rõ ràng.
+- The privileged accounts branch is outside federation needs.
+- The service accounts branch is not an application login user population.
+- Contractors are included in scope only when explicitly required.
 
-`Users DN`, base DN, search scope và bộ lọc người dùng giúp giới hạn truy vấn mà Keycloak gửi. **Chúng không thay thế ACL của thư mục.** Nếu một người có quyền thay cấu hình provider hoặc lấy được mật khẩu bind account, người đó có thể thử truy vấn một DN khác. ACL ở phía thư mục mới là giới hạn quyền của danh tính kết nối.
+`Users DN`, base DN, search scope, and user filters limit the queries Keycloak sends. **They do not replace directory ACLs.** If someone can alter provider configuration or obtain the bind account password, they can attempt to query another DN. Directory-side ACLs are the true boundary of the bind identity's permissions.
 
-Phạm vi dữ liệu phải được thiết kế ở cả hai phía: Keycloak truy vấn đúng phần dữ liệu cần dùng, còn thư mục từ chối các thao tác ngoài quyền đã cấp.
+Data scope must be designed on both sides: Keycloak queries only the data it needs, while the directory rejects operations outside granted permissions.
 
-### 4.2. Giới hạn thuộc tính
+### 4.2. Limiting Attributes
 
-Danh sách thuộc tính đọc phải bao phủ dữ liệu mà provider và mapper thực sự dùng. Ngoài tên hiển thị và email, có thể cần:
+The readable attribute list must cover data actually used by the provider and mappers. Beyond display name and email, you may need:
 
-- Thuộc tính dùng làm tên đăng nhập.
-- Thuộc tính định danh ổn định của đối tượng, chẳng hạn `entryUUID` hoặc `objectGUID`, tùy loại thư mục và cấu hình.
-- DN hoặc dữ liệu dùng xác định vị trí đối tượng.
-- Thuộc tính quan hệ nhóm, như `member`, `uniqueMember` hoặc `memberOf`, tùy mô hình nhóm.
-- Thuộc tính trạng thái tài khoản nếu có mapper hoặc chức năng dùng đến.
+- The attribute used as username.
+- The object's stable identifier attribute, such as `entryUUID` or `objectGUID`, depending on directory type and configuration.
+- DN or data identifying object location.
+- Group relationship attributes, such as `member`, `uniqueMember`, or `memberOf`, depending on the group model.
+- Account status attributes if mappers or features rely on them.
 
-Không có một danh sách thuộc tính tối thiểu áp dụng cho mọi thư mục. Quyền đọc tên đăng nhập nhưng chặn thuộc tính định danh ổn định có thể làm việc import hoặc liên kết người dùng không hoạt động đúng.
+There is no single minimum attribute list applicable to every directory. Allowing username reads while blocking the stable identifier attribute can prevent user import or linking from working properly.
 
-Ngược lại, không nên mở quyền đọc toàn bộ hồ sơ nhân sự, thông tin riêng tư hoặc thuộc tính phục vụ quản trị chỉ vì chúng nằm trên cùng đối tượng người dùng.
+Conversely, do not open read access to full HR profiles, private information, or administrative attributes merely because they reside on the same user object.
 
-### 4.3. Giới hạn thao tác
+### 4.3. Limiting Operations
 
-Quyền đọc, tạo, sửa, xóa và thay đổi ACL là những năng lực khác nhau. Với federation chỉ đọc, bind account không cần quyền xóa người dùng, tạo nhóm, thay đổi thành viên nhóm hoặc sửa quyền truy cập của chính nó.
+Permissions to read, create, modify, delete, and alter ACLs are distinct capabilities. For read-only federation, the bind account does not need permissions to delete users, create groups, alter group memberships, or modify its own access permissions.
 
-Đối với Active Directory, tránh cấp các quyền rộng như `GenericAll`, `WriteDACL`, quyền sửa chủ sở hữu hoặc các nhóm quản trị cấp miền cho mục tiêu đăng nhập thông thường. Nếu phải ủy quyền cập nhật một thuộc tính, hãy giới hạn đúng thuộc tính và đúng nhóm đối tượng.
+For Active Directory, avoid granting broad rights like `GenericAll`, `WriteDACL`, owner modification rights, or domain-level admin groups for standard login goals. If updating an attribute must be delegated, scope it strictly to that attribute and the target object group.
 
-Không nên đặt mật khẩu lại được cho tài khoản quản trị đặc quyền chỉ vì bind account cần đặt lại mật khẩu người dùng nhân viên. Quyền đặt lại mật khẩu cũng là một dạng quyền chiếm dụng danh tính cần giới hạn chặt.
+It should not be possible to reset passwords of privileged admin accounts just because the bind account needs to reset employee passwords. Password reset permission is itself a form of identity takeover privilege that requires tight restriction.
 
-### 4.4. Kiểm tra quyền có sẵn và quyền kế thừa
+### 4.4. Checking Built-In and Inherited Permissions
 
-Tạo một tài khoản mới không đồng nghĩa tài khoản đó chỉ đọc được dữ liệu trong OU đã chọn. Nhiều triển khai Active Directory cho phép tài khoản miền đã xác thực đọc nhiều dữ liệu qua quyền mặc định. LDAP khác cũng có thể áp dụng ACL kế thừa hoặc quyền theo nhóm.
+Creating a new account does not mean that account can only read data in a chosen OU. Many Active Directory deployments allow authenticated domain accounts to read substantial data via default permissions. Other LDAP servers may also apply inherited ACLs or group-based rights.
 
-Do đó, cần đánh giá **quyền hiệu lực** của bind account, bao gồm:
+Therefore, evaluate the **effective permissions** of the bind account, including:
 
-- Quyền cấp trực tiếp.
-- Quyền do thành viên nhóm, kể cả nhóm lồng nhau.
-- Quyền kế thừa từ đối tượng cha.
-- Quyền mặc định dành cho mọi người dùng đã xác thực hoặc truy cập ẩn danh.
+- Directly granted permissions.
+- Permissions via group memberships, including nested groups.
+- Permissions inherited from parent objects.
+- Default permissions for all authenticated users or anonymous access.
 
-Nếu môi trường yêu cầu cách ly dữ liệu nghiêm ngặt, việc tạo thêm OU và service account riêng chưa đủ để chứng minh cách ly. Cần rà soát mô hình ACL, quyền mặc định và ranh giới thư mục phù hợp với yêu cầu đó.
+If an environment requires strict data isolation, creating a separate OU and dedicated service account alone is insufficient proof of isolation. You must audit the ACL model, default rights, and directory boundaries appropriate for that requirement.
 
-## 5. Cấu hình Keycloak phải phù hợp với quyền đã cấp
+## 5. Keycloak Configuration Must Align with Granted Permissions
 
-Các tên trường cụ thể có thể thay đổi giữa các phiên bản. Khi triển khai, đối chiếu giao diện và tài liệu của phiên bản đang vận hành.
+Specific field names may vary across versions. During deployment, cross-check the UI and documentation of the running version.
 
-| Thành phần cấu hình | Ý nghĩa đối với quyền tối thiểu |
+| Configuration Component | Significance for Least Privilege |
 |---|---|
-| Địa chỉ kết nối và cơ chế TLS | Chỉ đến endpoint tin cậy, dùng kênh mã hóa và xác minh chứng chỉ |
-| Bind DN hoặc danh tính bind | Chỉ định chính xác tài khoản dịch vụ có quyền được duyệt |
-| Bind credential | Bí mật của tài khoản đó, phải có cơ chế bảo vệ và thay đổi |
-| Users DN và search scope | Giới hạn truy vấn người dùng theo thiết kế |
-| Bộ lọc tìm người dùng | Loại trừ những đối tượng không thuộc mục đích đăng nhập |
-| Thuộc tính tên đăng nhập và định danh | Phải khớp dữ liệu được phép đọc |
-| Edit mode | Xác định hành vi đọc hoặc ghi của provider |
-| Cấu hình đăng ký và mapper | Có thể phát sinh nhu cầu đọc hoặc ghi bổ sung |
-| Group mapper | Quyết định nhánh nhóm, mô hình thành viên và các thuộc tính cần đọc |
+| Connection address and TLS mechanism | Points only to trusted endpoints, uses encrypted channel and certificate verification |
+| Bind DN or bind identity | Specifies the exact approved service account |
+| Bind credential | Secret of that account, requiring protection and rotation mechanisms |
+| Users DN and search scope | Constrains user queries per design |
+| User search filter | Excludes objects outside login purpose |
+| Username and identifier attributes | Must match readable data |
+| Edit mode | Defines provider read or write behavior |
+| Registration and mapper configuration | May introduce additional read or write requirements |
+| Group mapper | Determines group branch, membership model, and attributes to read |
 
-### 5.1. Bắt đầu với chế độ chỉ đọc khi phù hợp
+### 5.1. Start with Read-Only Mode When Appropriate
 
-Nếu thư mục là nguồn danh tính do hệ thống khác quản lý, `READ_ONLY` thường là điểm xuất phát phù hợp. Chỉ mở nhu cầu ghi sau khi có trường hợp sử dụng cụ thể.
+If the directory is an identity source managed by another system, `READ_ONLY` is usually the right starting point. Only open write requirements when a concrete use case exists.
 
-Cần phân biệt hai lớp bảo vệ:
+Distinguish two layers of protection:
 
-- Edit mode và cấu hình provider quy định hành vi Keycloak sẽ thực hiện.
-- ACL thư mục quy định những thao tác bind account được phép thực hiện kể cả khi có cấu hình sai hoặc thông tin xác thực bị lộ.
+- Edit mode and provider configuration dictate the behavior Keycloak will attempt.
+- Directory ACLs dictate which operations the bind account is permitted to execute even if misconfigured or if credentials leak.
 
-`READ_ONLY` không thể thu hồi quyền quản trị đã cấp sẵn cho tài khoản thư mục. Tương tự, chọn chế độ có ghi không làm xuất hiện quyền mà thư mục chưa cấp.
+`READ_ONLY` cannot revoke administrative rights already granted to a directory account. Similarly, choosing a writable mode does not conjure permissions the directory has not granted.
 
-### 5.2. Import người dùng không phải là sao chép mọi quyền
+### 5.2. Importing Users Is Not Copying All Permissions
 
-Khi bật import, Keycloak có thể giữ bản ghi người dùng và dữ liệu được ánh xạ trong cơ sở dữ liệu của mình. Điều này không có nghĩa bind account cần quyền ghi vào LDAP hoặc được đọc mật khẩu.
+When import is enabled, Keycloak can retain user records and mapped data in its own database. This does not mean the bind account needs LDAP write permission or permission to read passwords.
 
-Tuy nhiên, dữ liệu import tạo thêm một nơi lưu thông tin cá nhân. Chỉ ánh xạ các thuộc tính có mục đích sử dụng rõ ràng. Một bind account có quyền đọc rộng vẫn có thể bị cấu hình để đưa quá nhiều dữ liệu vào Keycloak.
+However, imported data creates an additional storage location for personal information. Map only attributes with a clear purpose. A bind account with broad read rights can still be misconfigured to pull excessive data into Keycloak.
 
-### 5.3. Không đồng nhất quyền LDAP với role ứng dụng
+### 5.3. Do Not Equate LDAP Permissions with Application Roles
 
-Bind account được đọc nhóm trong LDAP không có nghĩa người dùng thuộc nhóm đó phải được cấp mọi quyền ứng dụng. Việc ánh xạ group sang role là một quyết định phân quyền riêng trong Keycloak.
+Allowing the bind account to read groups in LDAP does not mean users in those groups should receive every application permission. Mapping groups to roles is a separate authorization decision in Keycloak.
 
-Đặc biệt, không ánh xạ tự động mọi nhóm quản trị thư mục thành role quản trị realm. Mỗi ánh xạ cần có chủ sở hữu, phạm vi và tiêu chí phê duyệt rõ ràng.
+In particular, do not automatically map every directory admin group to realm admin roles. Each mapping needs a clear owner, scope, and approval criteria.
 
-## 6. Bảo vệ kênh kết nối và bí mật
+## 6. Protecting the Connection Channel and Secrets
 
-### 6.1. Simple bind phải đi qua kết nối được bảo vệ
+### 6.1. Simple Bind Must Traverse a Protected Connection
 
-Simple bind gửi thông tin xác thực theo cơ chế cần kênh bảo vệ thích hợp. Dùng LDAPS hoặc LDAP với StartTLS theo thiết kế của môi trường. Không vận hành simple bind trên kết nối mạng không mã hóa.
+Simple bind transmits credentials using a mechanism that requires an appropriate protected channel. Use LDAPS or LDAP with StartTLS according to the environment's design. Do not operate simple bind over unencrypted network connections.
 
-Hai lựa chọn cần phân biệt:
+Two options to distinguish:
 
-- **LDAPS:** kết nối được bảo vệ bằng TLS ngay từ đầu; cổng thông dụng là 636.
-- **LDAP với StartTLS:** bắt đầu bằng LDAP rồi nâng cấp sang TLS; cổng thông dụng là 389. Việc bind phải diễn ra sau khi nâng cấp TLS thành công.
+- **LDAPS:** connection is protected by TLS from the outset; standard port is 636.
+- **LDAP with StartTLS:** starts with LDAP then upgrades to TLS; standard port is 389. The bind must occur only after the TLS upgrade succeeds.
 
-Mã hóa phải đi cùng xác minh máy chủ:
+Encryption must accompany server verification:
 
-- Chuỗi chứng chỉ phải được tin cậy.
-- Tên endpoint phải phù hợp với chứng chỉ theo cơ chế xác minh được sử dụng.
-- Chứng chỉ phải còn hiệu lực.
-- Khi StartTLS thất bại, cấu hình cần làm kết nối thất bại thay vì tiếp tục gửi thông tin xác thực không được bảo vệ.
+- The certificate chain must be trusted.
+- The endpoint name must match the certificate per the verification mechanism used.
+- The certificate must be within its validity period.
+- When StartTLS fails, configuration must cause the connection to fail rather than continuing to send unprotected credentials.
 
-Không tắt xác minh chứng chỉ để “sửa nhanh” lỗi kết nối. Cần sửa endpoint, chứng chỉ hoặc cấu hình tin cậy.
+Do not disable certificate verification as a "quick fix" for connection errors. Fix the endpoint, certificate, or trust configuration.
 
-Active Directory có thể áp dụng chính sách LDAP signing và channel binding. Không nên xem việc chọn một giao thức hoặc một cổng là bằng chứng đã đáp ứng tất cả các chính sách đó. Cần kiểm tra với chính sách thực tế và khả năng tương thích của phiên bản đang dùng.
+Active Directory may enforce LDAP signing and channel binding policies. Do not treat selecting a protocol or port as proof that all such policies are satisfied. Verify against actual policies and the compatibility of the running version.
 
-### 6.2. Tài khoản riêng, bí mật riêng
+### 6.2. Dedicated Account, Dedicated Secret
 
-Không dùng tài khoản cá nhân của quản trị viên làm bind account. Người đổi vị trí hoặc đổi mật khẩu cá nhân không nên làm gián đoạn toàn bộ đăng nhập của hệ thống.
+Do not use an administrator's personal account as the bind account. Someone changing roles or rotating their personal password should not disrupt logins for the entire system.
 
-Tài khoản dịch vụ cần có:
+A service account needs:
 
-- Chủ sở hữu chịu trách nhiệm và đầu mối vận hành.
-- Mục đích sử dụng duy nhất hoặc phạm vi được ghi nhận rõ.
-- Mật khẩu đủ mạnh, không trùng môi trường khác.
-- Cơ chế lưu và phân phối bí mật được nền tảng hỗ trợ.
-- Chính sách hết hạn, khóa tài khoản và luân chuyển phù hợp với vận hành.
+- An accountable owner and operational point of contact.
+- A single purpose or clearly documented scope.
+- A strong password, not shared across environments.
+- Platform-supported secret storage and distribution mechanisms.
+- Expiration, lockout, and rotation policies suited to operations.
 
-Không mặc định gắn cờ mật khẩu không bao giờ hết hạn để tránh sự cố. Nếu tổ chức cho phép một ngoại lệ, ngoại lệ đó phải có lý do và cơ chế luân chuyển bù đắp rõ ràng.
+Do not set passwords to never expire by default just to avoid incidents. If the organization permits an exception, that exception must have clear justification and compensating rotation mechanisms.
 
-Khả năng dùng tài khoản dịch vụ được quản lý hoặc phương thức xác thực khác phụ thuộc vào sản phẩm thư mục và tích hợp LDAP thực tế. Không giả định rằng một loại tài khoản được Active Directory hỗ trợ sẽ tự động hoạt động với provider đang yêu cầu bind credential.
+Whether managed service accounts or alternative authentication methods can be used depends on the directory product and actual LDAP integration. Do not assume an account type supported by Active Directory will automatically work with a provider expecting a bind credential.
 
-### 6.3. Bảo vệ toàn bộ nơi có thể chứa bí mật
+### 6.3. Protect Everywhere Secrets Can Reside
 
-Mật khẩu bị che trên màn hình cấu hình chỉ là hành vi giao diện, không chứng minh rằng mọi bản sao của bí mật đều được mã hóa hoặc không thể lấy lại.
+A masked password on a configuration screen is purely UI behavior; it does not prove every copy of the secret is encrypted or unrecoverable.
 
-Cần kiểm soát truy cập đến:
+Control access to:
 
-- Cấu hình federation và quyền quản trị có thể thay đổi cấu hình đó.
-- Cơ sở dữ liệu, bản sao lưu và các bản xuất có thể chứa cấu hình nhạy cảm.
-- Secret store, cấu hình triển khai và hệ thống CI/CD.
-- Log gỡ lỗi, bản chụp màn hình và gói dữ liệu hỗ trợ.
+- Federation configurations and administrative rights capable of altering them.
+- Databases, backups, and exports that may contain sensitive configurations.
+- Secret stores, deployment configurations, and CI/CD systems.
+- Debug logs, screenshots, and support bundles.
 
-Không đưa mật khẩu thật vào bài hướng dẫn, repository, ticket hoặc tham số dòng lệnh có thể xuất hiện trong lịch sử và danh sách tiến trình.
+Do not place real passwords in guides, repositories, tickets, or command-line arguments that can appear in shell history and process lists.
 
-## 7. Ví dụ thiết kế cho một realm nhân viên
+## 7. Design Example for an Employee Realm
 
-Giả sử tổ chức cần:
+Suppose an organization needs:
 
-- Nhân viên đăng nhập vào các ứng dụng bằng Keycloak.
-- LDAP quản lý tên đăng nhập, email và thông tin nhóm.
-- Hệ thống nhân sự quản lý tạo và vô hiệu hóa tài khoản.
-- Người dùng đổi mật khẩu qua cổng chuyên dụng của tổ chức.
+- Employees to log in to applications using Keycloak.
+- LDAP to manage usernames, emails, and group information.
+- HR system to manage account creation and deactivation.
+- Users to change passwords through the organization's dedicated portal.
 
-Thiết kế quyền có thể là:
+A permission design could be:
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative Value |
 |---|---|
 | Realm | `workforce` |
-| Tài khoản kết nối | `uid=svc-keycloak-prod,ou=service-accounts,dc=example,dc=org` |
-| Nhánh người dùng | `ou=employees,ou=workforce,dc=example,dc=org` |
-| Nhánh nhóm | `ou=application-groups,dc=example,dc=org` |
-| Chế độ chỉnh sửa | `READ_ONLY` |
-| Dữ liệu đọc | Thuộc tính định danh, tên đăng nhập, hồ sơ cơ bản, quan hệ nhóm cần thiết |
-| Quyền ghi | Không cấp cho mục tiêu này |
-| Kênh kết nối | LDAPS hoặc StartTLS có xác minh chứng chỉ |
+| Bind account | `uid=svc-keycloak-prod,ou=service-accounts,dc=example,dc=org` |
+| User branch | `ou=employees,ou=workforce,dc=example,dc=org` |
+| Group branch | `ou=application-groups,dc=example,dc=org` |
+| Edit mode | `READ_ONLY` |
+| Read data | Identifier attributes, username, basic profile, required group relationships |
+| Write permissions | None granted for this objective |
+| Connection channel | LDAPS or StartTLS with certificate verification |
 
-Bảng này là thiết kế minh họa, không phải một ACL có thể dán nguyên vào mọi thư mục. Tên thuộc tính, object class, quyền tìm kiếm và cách biểu diễn nhóm phải được chỉnh theo schema thực tế.
+This table is an illustrative design, not an ACL to paste verbatim into every directory. Attribute names, object classes, search permissions, and group representations must be adjusted to the actual schema.
 
-Nếu sử dụng Active Directory, bind identity có thể có dạng DN hoặc dạng đăng nhập mà máy chủ chấp nhận, chẳng hạn UPN. Dù biểu diễn khác nhau, đó vẫn phải là cùng danh tính dịch vụ đã được cấp quyền rõ ràng.
+If using Active Directory, the bind identity may take a DN form or a login form accepted by the server, such as UPN. Despite different representations, it must remain the exact same explicitly authorized service identity.
 
-Trong môi trường nhiều tenant, cần xác định ranh giới tenant trước khi dùng chung tài khoản kết nối. Realm riêng với bộ lọc riêng giúp tách cấu hình, nhưng không làm một bind account có quyền rộng trở thành danh tính được cách ly ở tầng thư mục. Tài khoản riêng theo phạm vi giúp thu hồi và kiểm toán độc lập, trong giới hạn ACL thực tế của thư mục.
+In multi-tenant environments, define tenant boundaries before sharing a bind account. Separate realms with separate filters isolate configuration, but do not turn a broadly privileged bind account into an isolated identity at the directory layer. Scoped separate accounts support independent revocation and auditing within the limits of actual directory ACLs.
 
-## 8. Kiểm tra bằng công cụ LDAP trước khi kiểm tra luồng ứng dụng
+## 8. Testing with LDAP Tools Before Testing Application Flows
 
-Có thể dùng công cụ LDAP để phân biệt lỗi mạng, TLS, bind và quyền đọc. Ví dụ sau dành cho shell có `ldapsearch` và một thư mục LDAP sử dụng `uid`.
+LDAP tools can help distinguish network, TLS, bind, and read permission errors. The following example is for a shell with `ldapsearch` and an LDAP directory using `uid`.
 
 ```sh
 LDAP_URI='ldaps://directory.example.org:636'
@@ -269,11 +269,11 @@ ldapsearch -LLL -x \
   dn uid cn mail entryUUID
 ```
 
-`-W` yêu cầu nhập mật khẩu tương tác thay vì đặt mật khẩu trong tham số dòng lệnh. Công cụ cần được cấu hình CA tin cậy; không vô hiệu hóa kiểm tra chứng chỉ để làm ví dụ chạy được.
+`-W` prompts for the password interactively instead of placing it in command-line arguments. The tool must be configured with the trusted CA; do not disable certificate verification just to make the example run.
 
-Nếu kiểm tra StartTLS, dùng URI `ldap://...` và tùy chọn yêu cầu nâng cấp thành công của công cụ, chẳng hạn `-ZZ` trong OpenLDAP `ldapsearch`, thay cho kết nối LDAPS ở ví dụ trên.
+When testing StartTLS, use an `ldap://...` URI and the tool's flag requiring a successful upgrade, such as `-ZZ` in OpenLDAP `ldapsearch`, instead of the LDAPS connection above.
 
-Với Active Directory, bộ lọc và thuộc tính thường khác. Ví dụ một truy vấn tìm người dùng:
+With Active Directory, filters and attributes typically differ. Example of a user search query:
 
 ```sh
 ldapsearch -LLL -x \
@@ -284,118 +284,118 @@ ldapsearch -LLL -x \
   distinguishedName sAMAccountName displayName mail objectGUID memberOf
 ```
 
-Thuộc tính nhị phân có thể được công cụ biểu diễn ở dạng mã hóa; không coi cách hiển thị đó là lỗi quyền truy cập. `memberOf` cũng không phải bằng chứng rằng truy vấn đã phản ánh đầy đủ mọi quan hệ nhóm, nhất là nhóm lồng nhau hoặc nhóm chính trong Active Directory. Cần kiểm thử đúng cách group mapper sẽ dùng.
+Binary attributes may be rendered in encoded form by the tool; do not mistake that display for an access error. Nor is `memberOf` proof that the query captures all group relationships, especially nested groups or primary groups in Active Directory. Test the exact mechanism the group mapper will use.
 
-Không đưa tên người dùng do người dùng cuối nhập trực tiếp vào chuỗi LDAP filter mà không escape. Ví dụ trên dùng bộ lọc hằng để kiểm tra vận hành; nếu viết công cụ tự động, phải dùng cách tạo và escape bộ lọc đúng chuẩn LDAP.
+Do not insert raw end-user input directly into LDAP filter strings without escaping. The example above uses a constant filter for operational verification; when writing automated tools, use proper LDAP-compliant filter construction and escaping.
 
-Một truy vấn trả về rỗng không luôn đồng nghĩa không có người dùng. Một số quyền truy cập khiến đối tượng hoặc thuộc tính bị che đi. Hãy dùng dữ liệu thử đã biết trước và nhờ quản trị thư mục xác nhận khi cần.
+An empty query result does not always mean no user exists. Some access controls cause objects or attributes to be hidden. Use known test data and confirm with directory administrators when needed.
 
-## 9. Xác minh quyền bằng cả trường hợp được phép và bị từ chối
+## 9. Verify Permissions with Both Allowed and Denied Cases
 
-Kiểm thử thành công chỉ chứng minh hệ thống làm được việc cần làm. Quyền tối thiểu còn cần chứng minh các thao tác ngoài phạm vi bị chặn.
+Positive tests only prove the system can do what is required. Least privilege also requires proving out-of-scope operations are blocked.
 
-Thực hiện kiểm thử trên dữ liệu thử, với kế hoạch rõ ràng; không thử thay mật khẩu hoặc xóa tài khoản thật để kiểm tra quyền.
+Run tests on test data with a clear plan; do not try changing passwords or deleting real accounts to verify permissions.
 
-| Kiểm thử | Kết quả mong đợi trong thiết kế chỉ đọc |
+| Test | Expected Result in a Read-Only Design |
 |---|---|
-| Bind bằng tài khoản kết nối và mật khẩu đúng | Thành công qua kênh TLS được xác minh |
-| Tìm người dùng thử trong nhánh cho phép | Trả về đối tượng và các thuộc tính cần thiết |
-| Đọc nhóm cần ánh xạ | Trả về đúng dữ liệu mà mapper yêu cầu |
-| Đăng nhập bằng người dùng hợp lệ | Luồng xác thực hoàn tất |
-| Đăng nhập với mật khẩu sai | Thất bại đúng chính sách, không tạo đường vòng xác thực |
-| Ghi một thuộc tính thử được xác định là không cho phép | Thư mục từ chối |
-| Tạo hoặc xóa đối tượng thử ngoài quyền | Thư mục từ chối |
-| Đặt lại mật khẩu tài khoản thử ngoài phạm vi | Thư mục từ chối |
-| Đọc dữ liệu nằm ngoài ranh giới đã cam kết | Bị từ chối hoặc không được tiết lộ theo mô hình ACL được duyệt |
+| Bind with bind account and valid password | Succeeds over verified TLS channel |
+| Search test user in permitted branch | Returns object and required attributes |
+| Read groups to be mapped | Returns exact data required by mappers |
+| Log in with valid user | Authentication flow completes |
+| Log in with wrong password | Fails per policy, creates no auth bypass |
+| Write a test attribute defined as disallowed | Directory rejects |
+| Create or delete out-of-scope test object | Directory rejects |
+| Reset password of out-of-scope test account | Directory rejects |
+| Read data outside agreed boundary | Denied or undisclosed per approved ACL model |
 
-Các thử nghiệm phủ định ở tầng LDAP phải dùng chính bind account và được tiến hành trong phạm vi đã được quản trị thư mục cho phép. Keycloak từ chối thao tác ở giao diện chưa chứng minh thư mục sẽ từ chối cùng thao tác nếu tài khoản bị dùng trực tiếp.
+Negative tests at the LDAP layer must use the bind account itself and be conducted within limits approved by directory administrators. Keycloak denying an operation in the UI does not prove the directory would deny the same operation if the account were used directly.
 
-Sau bước LDAP, kiểm tra trong Keycloak:
+After the LDAP step, verify inside Keycloak:
 
-1. Kiểm tra kết nối và xác thực bind theo công cụ sẵn có của provider.
-2. Tìm hoặc đồng bộ một tập nhỏ người dùng thử.
-3. Xác minh tên đăng nhập, định danh, email và nhóm được ánh xạ đúng.
-4. Đăng nhập qua một client thử với tài khoản hợp lệ và không hợp lệ.
-5. Kiểm tra hành vi khi tài khoản bị vô hiệu hóa, bị khóa hoặc hết hạn theo chính sách dự kiến.
-6. Xác nhận người dùng không được đưa vào những role vượt quá ánh xạ đã duyệt.
+1. Test connection and bind authentication using tools built into the provider.
+2. Look up or sync a small set of test users.
+3. Verify username, identifier, email, and groups are mapped properly.
+4. Log in through a test client with both valid and invalid accounts.
+5. Check behavior when an account is disabled, locked, or expired per expected policy.
+6. Confirm users do not receive roles beyond approved mappings.
 
-Bộ nhớ đệm và phiên đã tồn tại có thể làm kết quả kiểm thử không phản ánh một lần truy cập LDAP mới. Cần dùng luồng đăng nhập mới và cách làm mới dữ liệu phù hợp với phiên bản, đồng thời phân biệt phiên Keycloak, phiên ứng dụng và truy vấn thư mục.
+Caches and existing sessions can prevent test results from reflecting a fresh LDAP access. Use a fresh login flow and version-appropriate data refresh mechanisms, and distinguish Keycloak sessions, application sessions, and directory queries.
 
-## 10. Thay đổi hoặc luân chuyển thông tin xác thực
+## 10. Changing or Rotating Credentials
 
-Luân chuyển bind credential là thay đổi có thể ảnh hưởng toàn bộ đăng nhập LDAP. Với cụm Keycloak có nhiều node, một node còn dùng kết nối cũ thành công không chứng minh mọi node đã sử dụng bí mật mới.
+Rotating a bind credential is a change that can affect all LDAP logins. In a multi-node Keycloak cluster, one node succeeding on an old connection does not prove every node is using the new secret.
 
-Một quy trình thực tế gồm:
+A practical procedure includes:
 
-1. **Xác nhận phạm vi:** liệt kê realm, provider, môi trường và cụm đang sử dụng danh tính đó. Tài khoản dùng chung làm tăng số nơi cần phối hợp.
-2. **Chuẩn bị bí mật mới:** lưu trong hệ thống quản lý bí mật được duyệt và xác định cách cập nhật cấu hình provider thực tế.
-3. **Lên kế hoạch chuyển đổi:** nếu cần thời gian chồng lấn, có thể dùng danh tính dịch vụ thứ hai với cùng tập quyền đã được kiểm tra. Không mặc định thư mục chấp nhận đồng thời hai mật khẩu cho một tài khoản.
-4. **Cập nhật cấu hình:** thay bind identity hoặc credential theo phương án đã chọn, bảo đảm các node nạp cấu hình mới theo cơ chế của phiên bản triển khai.
-5. **Xác minh kết nối mới:** kiểm tra bind mới và luồng đăng nhập trên các node liên quan; xử lý pool kết nối hoặc khởi tạo lại thành phần theo tài liệu vận hành khi cần.
-6. **Thu hồi bí mật cũ:** vô hiệu hóa tài khoản cũ hoặc kết thúc khả năng sử dụng credential cũ sau khi xác nhận chuyển đổi thành công.
-7. **Ghi nhận:** lưu thời điểm, người thực hiện, kết quả và các bất thường mà không lưu giá trị bí mật.
+1. **Confirm scope:** list realms, providers, environments, and clusters using that identity. Shared accounts increase coordination points.
+2. **Prepare the new secret:** store it in an approved secret management system and define how the actual provider configuration will be updated.
+3. **Plan the cutover:** if an overlap window is needed, use a second service identity with the same verified permission set. Do not assume a directory accepts two simultaneous passwords for one account.
+4. **Update configuration:** replace the bind identity or credential per the chosen plan, ensuring all nodes reload the new config via the deployment version's mechanism.
+5. **Verify new connections:** test the new bind and login flows across relevant nodes; handle connection pools or reinitialize components per operational docs when needed.
+6. **Revoke old secret:** disable the old account or terminate usage of the old credential after confirming cutover success.
+7. **Record:** log timestamp, operator, outcome, and anomalies without recording secret values.
 
-Nếu dùng một tài khoản và chỉ đổi mật khẩu một lần, phải dự kiến khoảng thời gian cấu hình giữa thư mục và Keycloak chưa khớp. Cần có cửa sổ vận hành và phương án khôi phục hợp lệ, thay vì dựa vào kết nối cũ còn sống để che khoảng gián đoạn.
+If using a single account and changing the password in place, plan for the interval when directory and Keycloak configs are out of sync. Establish a maintenance window and valid recovery plan rather than relying on lingering live connections to mask the disruption.
 
-Sau khi luân chuyển, đăng nhập bằng một người dùng đã có phiên có thể bỏ qua bước xác thực LDAP. Phép kiểm tra cần buộc phát sinh bind hoặc truy vấn mới phù hợp, không chỉ mở một trang ứng dụng đang đăng nhập.
+After rotation, logging in with a user who already has a session may skip LDAP authentication. Verification must force a fresh bind or relevant query, not just open an already signed-in application page.
 
-## 11. Quan sát và xử lý lỗi theo từng lớp
+## 11. Layered Observability and Troubleshooting
 
-| Biểu hiện | Nhóm nguyên nhân cần kiểm tra | Cách tiếp cận |
+| Symptom | Cause Categories to Check | Approach |
 |---|---|---|
-| Không mở được kết nối | DNS, mạng, firewall, endpoint, máy chủ LDAP | Kiểm tra đường đi từ nơi Keycloak thực sự chạy |
-| Kết nối lỗi TLS | CA tin cậy, tên máy chủ, hạn chứng chỉ, giao thức | Sửa cấu hình tin cậy hoặc chứng chỉ |
-| Bind thất bại | Sai danh tính hoặc mật khẩu, tài khoản khóa hoặc hết hạn, chính sách xác thực | Kiểm tra trạng thái tài khoản và sự kiện phía thư mục |
-| Bind được nhưng không thấy người dùng | Base DN, filter, search scope, quyền hiệu lực | Truy vấn một tài khoản thử đã biết với cùng danh tính bind |
-| Đọc hồ sơ được nhưng thiếu nhóm | DN nhóm, schema, mapper, quyền thuộc tính hoặc nhóm lồng nhau | Kiểm tra đúng truy vấn và mô hình nhóm |
-| Đăng nhập được nhưng ghi hồ sơ lỗi | Chế độ provider, mapper, ACL ghi, ràng buộc schema | Đối chiếu nhu cầu ghi được duyệt |
-| Lỗi tăng sau đổi mật khẩu dịch vụ | Cấu hình chưa đồng bộ, node còn dùng credential cũ, kết nối tái tạo thất bại | Kiểm tra theo node và theo kết nối mới |
+| Cannot open connection | DNS, network, firewall, endpoint, LDAP server | Trace path from where Keycloak actually runs |
+| TLS connection error | Trusted CA, hostname, cert expiry, protocol | Fix trust config or certificate |
+| Bind failure | Wrong identity or password, locked or expired account, auth policy | Check account status and directory-side events |
+| Bind succeeds but users not found | Base DN, filter, search scope, effective permissions | Query a known test account using the same bind identity |
+| Profile reads succeed but groups missing | Group DN, schema, mapper, attribute permissions, or nested groups | Check exact query and group model |
+| Login succeeds but profile write fails | Provider mode, mapper, write ACL, schema constraints | Cross-check approved write requirements |
+| Errors spike after service password change | Unsynced config, nodes using old credential, connection recreation failure | Check per node and on new connections |
 
-Mã lỗi LDAP có ích, nhưng không nên dựa vào một mã chung để kết luận duy nhất nguyên nhân. Máy chủ và chính sách bảo mật có thể giới hạn chi tiết được trả về cho client.
+LDAP error codes are helpful, but do not rely on a single generic code to conclude a sole root cause. Servers and security policies may limit details returned to clients.
 
-Các tín hiệu vận hành nên bao gồm tỷ lệ lỗi bind, lỗi kết nối, độ trễ truy vấn, lỗi đọc nhóm và sự kiện khóa bind account. Cảnh báo cần giúp phân biệt lỗi tài khoản dịch vụ với việc một người dùng đơn lẻ nhập sai mật khẩu.
+Operational signals should include bind error rates, connection errors, query latency, group read failures, and bind account lockout events. Alerts should help distinguish service account failures from an individual end user mistyping a password.
 
-Khi cần tăng mức log, giới hạn thời gian, bảo vệ nơi lưu và kiểm tra dữ liệu nhạy cảm có thể xuất hiện. Mật khẩu, token và dữ liệu cá nhân không nên bị ghi lại để phục vụ chẩn đoán thông thường.
+When increasing log verbosity, limit the duration, protect storage locations, and audit for sensitive data exposure. Passwords, tokens, and personal data should not be logged for routine diagnostics.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-### Dùng tài khoản quản trị miền vì “test là chạy”
+### Using a Domain Admin Account Because "Testing Works"
 
-Cách này làm mất giá trị của kiểm thử quyền: cấu hình sai vẫn có thể chạy nhờ đặc quyền quá rộng. Hãy thử với tài khoản dịch vụ dự kiến dùng ở production ngay từ đầu.
+This defeats permission testing: misconfigurations still work thanks to overly broad privileges. Test with the service account intended for production right from the start.
 
-### Chỉ giới hạn Users DN
+### Limiting Only Users DN
 
-Giới hạn này giúp Keycloak tìm đúng người dùng nhưng không thu hẹp quyền hiệu lực của bind account. Cần cấu hình và kiểm chứng ACL thư mục riêng.
+This helps Keycloak locate the right users, but does not narrow the bind account's effective permissions. Directory ACLs must be configured and verified separately.
 
-### Cấp quyền đọc toàn bộ thuộc tính để tránh lỗi mapper
+### Granting Read Access to All Attributes to Avoid Mapper Errors
 
-Nên xác định thuộc tính thiếu qua truy vấn và nhu cầu mapper, rồi bổ sung có mục đích. Việc mở toàn bộ có thể tiết lộ dữ liệu không liên quan đến đăng nhập.
+Identify missing attributes via queries and mapper requirements, then add them purposefully. Opening everything can expose data unrelated to authentication.
 
-### Cho rằng mọi tài khoản dịch vụ đều cần quyền đổi mật khẩu
+### Assuming Every Service Account Needs Password Change Rights
 
-Đọc dữ liệu để đăng nhập và đặt lại mật khẩu là hai nhu cầu khác nhau. Nếu quy trình đổi mật khẩu nằm ở hệ thống khác, bind account của Keycloak không cần nhận quyền đó.
+Reading data for login and resetting passwords are two separate needs. If password changes occur in another system, Keycloak's bind account does not need that permission.
 
-### Dùng chung tài khoản giữa nhiều môi trường
+### Sharing Accounts Across Environments
 
-Một lỗi cấu hình ở môi trường thử có thể khóa tài khoản dùng cho production. Tách danh tính, bí mật và phạm vi truy cập giúp giảm phụ thuộc này.
+A misconfiguration in a test environment can lock out the account used by production. Separating identities, secrets, and access scopes reduces this dependency.
 
-### Xem phiên còn hoạt động là bằng chứng thư mục không có sự cố
+### Treating Active Sessions as Proof the Directory Has No Outage
 
-Phiên Keycloak hoặc phiên ứng dụng có thể tiếp tục tồn tại trong khi bind mới đã lỗi. Cần kiểm tra đường xác thực và truy vấn LDAP mới để đánh giá tình trạng thực tế.
+Keycloak or application sessions can continue existing while new binds are already failing. Test fresh authentication paths and new LDAP queries to assess actual health.
 
-## 13. Bài tập thiết kế
+## 13. Design Exercise
 
-Một tổ chức có ba nhánh: nhân viên, nhà thầu và tài khoản quản trị. Keycloak chỉ phục vụ nhân viên, cần đọc nhóm ứng dụng và email. Tài khoản được tạo bởi hệ thống nhân sự; việc đổi mật khẩu do cổng nội bộ xử lý.
+An organization has three branches: employees, contractors, and administrative accounts. Keycloak serves only employees and needs to read application groups and email. Accounts are created by the HR system; password changes are handled by an internal portal.
 
-Hãy lập đề xuất gồm:
+Draft a proposal containing:
 
-1. Danh tính bind account và người chịu trách nhiệm.
-2. Base DN người dùng và nhóm cần truy cập.
-3. Danh sách thuộc tính cần đọc cùng lý do của từng thuộc tính.
-4. Những thao tác ghi không được cấp.
-5. Cấu hình chỉ đọc và quy tắc ánh xạ group sang role.
-6. Cách bảo vệ TLS và bind credential.
-7. Hai kiểm thử thành công và hai kiểm thử bị từ chối ở tầng thư mục.
-8. Cách kiểm tra credential mới trên toàn cụm khi luân chuyển.
+1. The bind account identity and accountable owner.
+2. Required user and group Base DNs.
+3. The list of attributes to read along with justification for each.
+4. Write operations explicitly withheld.
+5. Read-only configuration and group-to-role mapping rules.
+6. How TLS and the bind credential are protected.
+7. Two positive tests and two negative (denied) tests at the directory layer.
+8. How a new credential is verified cluster-wide during rotation.
 
-Một đề xuất tốt phải giải thích được vì sao Keycloak có đủ dữ liệu để đăng nhập và phân quyền, đồng thời chỉ ra bằng chứng rằng bind account không có năng lực quản trị vượt nhu cầu. Tiêu chí chấp nhận là quyền hiệu lực và hành vi đã quan sát được, không chỉ là tên nhóm hoặc ảnh chụp cấu hình.
+A strong proposal explains why Keycloak has sufficient data for login and authorization while providing evidence that the bind account lacks administrative capabilities beyond its needs. Acceptance criteria rest on effective permissions and observed behavior, not just group names or configuration screenshots.

@@ -1,104 +1,104 @@
-# Audit IAM là gì? Kiểm toán danh tính, quyền truy cập và vòng đời Joiner–Mover–Leaver
+# What Is an IAM Audit? Auditing Identities, Access Rights, and the Joiner–Mover–Leaver Lifecycle
 
-## 1. Audit IAM là gì?
+## 1. What Is an IAM Audit?
 
-**Audit IAM (Identity and Access Management audit)** là hoạt động **thu thập, kiểm tra, đối chiếu và đánh giá bằng chứng** để xác định tổ chức có **quản lý danh tính, xác thực, cấp quyền, sử dụng quyền và thu hồi quyền** đúng chính sách hay không. Audit IAM giúp trả lời một chuỗi câu hỏi liên kết:
+**An IAM (Identity and Access Management) audit** is the activity of **collecting, inspecting, reconciling, and evaluating evidence** to determine whether an organization **manages identities, authenticates users, grants access, uses access, and revokes access** in compliance with policy. An IAM audit helps answer a linked chain of questions:
 
-- **Ai** là chủ thể được quản lý, và danh tính được xác minh từ đâu?
-- **Ai hoặc hệ thống nào** yêu cầu, phê duyệt hay thực hiện thay đổi?
-- **Quyền gì** được cấp/giữ/điều chỉnh/thu hồi, trên **tài nguyên và phạm vi nào**?
-- **Khi nào** sự kiện xảy ra, có hiệu lực và được hệ thống ghi nhận?
-- **Vì sao** thao tác được chấp nhận theo business need và policy nào?
-- **Kết quả** có thật sự xuất hiện tại ứng dụng/thiết bị/tài nguyên đích không?
-- **Có còn quyền truy cập tồn dư** sau Mover, Leaver, expiry hoặc incident không?
+- **Who** is the managed subject, and from where was the identity verified?
+- **Who or which system** requested, approved, or executed the change?
+- **What access rights** were granted/retained/adjusted/revoked, on **which resources and within what scope**?
+- **When** did the event occur, take effect, and get recorded by the system?
+- **Why** was the action accepted under what business need and policy?
+- **Did the outcome** actually take effect at the target application/device/resource?
+- **Is there any residual access** remaining after a Mover, Leaver, expiration, or incident?
 
-Ví dụ: HRIS ghi nhận Lan chuyển từ Sales sang Finance; IAM lên kế hoạch gỡ nhóm SALES_EXPORT; SCIM connector báo đã xử lý. Audit IAM không chỉ kiểm có ticket **Completed**, mà còn tìm **bằng chứng HRIS event → policy/approval → thao tác connector → quyền đọc lại ở CRM → kiểm thử action export bị từ chối**. Chỉ khi các mắt xích phù hợp mới có cơ sở kết luận việc thu hồi đã được thực thi trong phạm vi kiểm tra.
+For example: HRIS records that Lan moved from Sales to Finance; IAM plans to remove the `SALES_EXPORT` group; the SCIM connector reports processed. An IAM audit does not merely check for a **Completed** ticket, but looks for **evidence of HRIS event → policy/approval → connector operation → CRM readback of permissions → testing that the export action is denied**. Only when the links in the chain match is there a basis to conclude that revocation was enforced within the tested scope.
 
-Bài thuộc chương **Identity audit** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Phạm vi mô-đun: **quản lý vòng đời danh tính trong IAM theo Joiner–Mover–Leaver**, từ xác minh, tạo tài khoản, cấp quyền đến rà soát và thu hồi khi thay đổi vai trò, liên kết **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và giảm **quyền truy cập tồn dư**.
+This lesson belongs to the **Identity audit** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module. Module scope: **managing the identity lifecycle in IAM following Joiner–Mover–Leaver**, from verification, account creation, and access provisioning to review and revocation upon role changes, integrating **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and reducing **residual access**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích mục đích, phạm vi và những câu hỏi cốt lõi của **audit IAM**.
-2. Phân biệt **audit**, **audit log**, **security monitoring**, **access review** và **compliance assessment**.
-3. Nhận diện **actor, subject, target, action, policy decision, execution result và observed state** trong một audit trail.
-4. Thiết kế bằng chứng liên kết **Joiner–Mover–Leaver**, authentication, SSO, SCIM và authorization.
-5. Phân biệt **đã phê duyệt**, **đã gửi lệnh** và **đã xác minh quyền thực tế**.
-6. Xây dựng **event schema, correlation ID, thời gian, provenance, bảo vệ tính toàn vẹn, retention và quyền riêng tư**.
-7. Kiểm toán những quyền khó quan sát như **local account, service identity, token, credential và privileged session**.
-8. Thiết lập **kiểm thử, chỉ số, phát hiện sai lệch và runbook** cho quy trình audit có thể chứng minh.
+1. Explain the purpose, scope, and core questions of an **IAM audit**.
+2. Distinguish between **audit**, **audit log**, **security monitoring**, **access review**, and **compliance assessment**.
+3. Identify **actor, subject, target, action, policy decision, execution result, and observed state** in an audit trail.
+4. Design evidence linking **Joiner–Mover–Leaver**, authentication, SSO, SCIM, and authorization.
+5. Distinguish between **approved**, **command dispatched**, and **verified effective access**.
+6. Build an **event schema, correlation ID, timestamps, provenance, integrity protection, retention, and privacy controls**.
+7. Audit hard-to-observe access such as **local accounts, service identities, tokens, credentials, and privileged sessions**.
+8. Establish **testing, metrics, discrepancy detection, and runbooks** for a provable audit process.
 
-## 2. Vì sao IAM cần audit?
+## 2. Why Does IAM Need Auditing?
 
-IAM không chỉ là hệ thống đăng nhập; nó là **chuỗi quyết định và thực thi** trải qua HRIS, IdP, IGA, ứng dụng SaaS, cloud IAM, PAM, directory, database và hệ thống nội bộ. Mỗi thành phần có thể ghi trạng thái **SUCCESS** cho phần việc của mình nhưng toàn chuỗi vẫn sai.
+IAM is not just a login system; it is a **chain of decisions and execution** spanning HRIS, IdP, IGA, SaaS applications, cloud IAM, PAM, directories, databases, and internal systems. Each component may log **SUCCESS** for its own part while the overall chain is still wrong.
 
-Một số tình huống:
+Some scenarios:
 
-- Account đã được tạo nhưng **không có bằng chứng identity proofing** cần thiết.
-- Manager phê duyệt quyền nhưng **resource owner** chưa chấp thuận theo policy.
-- Quyền được cấp qua nhóm lồng nhau hoặc local role **ngoài danh mục IAM**.
-- HRIS thông báo Leaver nhưng **SaaS local session vẫn hoạt động**.
-- Group đã bị gỡ ở IdP nhưng **JWT/access token cũ còn được API tin**.
-- Service account thiếu owner hoặc vẫn giữ cloud role sau khi workload retire.
-- Người tạo access request đồng thời có quyền **approve own request**, vi phạm SoD.
-- Chiến dịch access review đã đóng nhưng các tác vụ **REVOKE vẫn Pending**.
+- An account was created without the required **identity proofing evidence**.
+- A manager approved access, but the **resource owner** did not approve as required by policy.
+- Access was granted via nested groups or local roles **outside the IAM catalog**.
+- HRIS reported a Leaver, but the **SaaS local session remained active**.
+- A group was removed in the IdP, but **old JWT/access tokens are still trusted by the API**.
+- A service account lacks an owner or still retains a cloud role after the workload was retired.
+- The person creating an access request also has permission to **approve their own request**, violating SoD.
+- An access review campaign was closed while **REVOKE tasks remained Pending**.
 
-**Audit giúp phát hiện sự khác biệt giữa điều tổ chức tin là đã xảy ra và điều thực sự được chứng minh.** Nó phục vụ bảo mật, điều tra, quản trị rủi ro, cải tiến quy trình và các yêu cầu kiểm soát áp dụng.
+**Auditing helps detect the gap between what an organization believes happened and what is actually proven.** It serves security, investigations, risk governance, process improvement, and applicable control requirements.
 
-### Audit không có nghĩa chỉ tìm lỗi
+### Auditing Does Not Only Mean Finding Faults
 
-Một kết quả audit tốt cũng chứng minh **control đang hoạt động**: quyền được cấp đúng approval, step-up MFA được yêu cầu khi cần, account được thu hồi đúng thời điểm, và target thực sự từ chối action trái policy.
+A good audit result also proves that **controls are operating**: access is granted with proper approval, step-up MFA is required when needed, accounts are revoked in a timely manner, and targets actually deny actions that violate policy.
 
-## 3. Phân biệt audit, logging, monitoring và access review
+## 3. Distinguishing Audit, Logging, Monitoring, and Access Review
 
-| Hoạt động | Câu hỏi chính | Đầu ra điển hình |
+| Activity | Primary Question | Typical Output |
 |---|---|---|
-| **Event logging** | Sự kiện nào vừa diễn ra? | Bản ghi login, grant, revoke, API call |
-| **Audit trail** | Có thể nối và giải thích ai làm gì, dựa vào căn cứ nào? | Chuỗi sự kiện có provenance và correlation |
-| **IAM audit** | Các kiểm soát danh tính/quyền có đúng, đầy đủ và hiệu quả? | Kết luận có bằng chứng, finding, remediation |
-| **Security monitoring** | Có hành vi đáng ngờ cần cảnh báo ngay? | Alert, incident, rule detection |
-| **Access review/certification** | Quyền đang tồn tại có nên tiếp tục được giữ? | RETAIN, REVOKE, MODIFY, ESCALATE |
-| **Reconciliation** | Desired access có khớp observed access? | Drift/finding và trạng thái xử lý |
-| **Compliance assessment** | Có đáp ứng tiêu chí kiểm soát/chuẩn/nghĩa vụ cụ thể? | Assessment và phạm vi bằng chứng |
-| **Forensic investigation** | Một sự cố đã diễn ra theo chuỗi nào? | Timeline, actor, ảnh hưởng và evidence chain |
+| **Event logging** | What event just occurred? | Records of login, grant, revoke, API call |
+| **Audit trail** | Can we link and explain who did what, and on what basis? | Event chain with provenance and correlation |
+| **IAM audit** | Are identity/access controls accurate, complete, and effective? | Evidence-backed conclusions, findings, remediation |
+| **Security monitoring** | Is there suspicious behavior requiring immediate alert? | Alerts, incidents, detection rules |
+| **Access review/certification** | Should existing access continue to be retained? | RETAIN, REVOKE, MODIFY, ESCALATE |
+| **Reconciliation** | Does desired access match observed access? | Drift/findings and resolution status |
+| **Compliance assessment** | Are specific control criteria/standards/obligations met? | Assessment and scope of evidence |
+| **Forensic investigation** | In what sequence did an incident unfold? | Timeline, actor, impact, and evidence chain |
 
-**Audit log là một nguồn bằng chứng của audit, không phải bản thân toàn bộ hoạt động audit.** Một dòng log “role removed” không cho biết quyền còn đến từ nhóm khác hay không. Ngược lại, một access review decision “Retain” không tự chứng minh runtime authorization đang đúng.
+**An audit log is one source of audit evidence, not the entire audit activity itself.** A log line saying "role removed" does not indicate whether the permission still comes from another group. Conversely, an access review decision of "Retain" does not itself prove that runtime authorization is correct.
 
-### Internal audit và operational audit
+### Internal Audit and Operational Audit
 
-Audit nội bộ có thể đánh giá chính sách/quy trình, phân công trách nhiệm, mức độ độc lập và hiệu quả kiểm soát. Các đội Security/Platform thường kiểm toán vận hành qua log, scan, reconciliation và dashboard. Hai hình thức có thể sử dụng cùng evidence nhưng **mục tiêu, phạm vi và thẩm quyền kết luận phải được nói rõ**.
+Internal audit may evaluate policies/processes, segregation of duties, independence, and control effectiveness. Security/Platform teams typically perform operational audits via logs, scans, reconciliation, and dashboards. Both forms may use the same evidence, but **objectives, scope, and conclusion authority must be explicitly stated**.
 
-## 4. Phạm vi audit IAM cần bao phủ
+## 4. IAM Audit Scope Coverage
 
-| Nhóm kiểm soát | Cần xem xét |
+| Control Area | What to Examine |
 |---|---|
-| **Identity proofing** | Nguồn xác minh danh tính, mức assurance, ngoại lệ |
-| **Enrollment** | Đăng ký account/credential/MFA, liên kết identity |
-| **Joiner** | Birthright roles, approval bổ sung, effectiveAt |
-| **Mover** | Gỡ role cũ, cấp role mới, tránh privilege accumulation |
-| **Leaver** | Disable account, revoke tokens/sessions/entitlements |
-| **Authentication** | MFA, passkey, failures, step-up, risk policy |
+| **Identity proofing** | Identity verification source, assurance level, exceptions |
+| **Enrollment** | Account/credential/MFA registration, identity linking |
+| **Joiner** | Birthright roles, additional approvals, effectiveAt |
+| **Mover** | Removing old roles, granting new roles, preventing privilege accumulation |
+| **Leaver** | Disabling accounts, revoking tokens/sessions/entitlements |
+| **Authentication** | MFA, passkeys, failures, step-up, risk policy |
 | **SSO/federation** | IdP/OP, RP/SP sessions, claim mapping |
 | **Authorization** | RBAC, ABAC, PBAC, SoD, scope, decisions |
-| **Provisioning** | SCIM/API tạo/sửa/vô hiệu User, Group |
-| **Access request/approval** | Người yêu cầu, người duyệt, reason, thời hạn |
+| **Provisioning** | SCIM/API create/update/disable User, Group |
+| **Access request/approval** | Requester, approver, reason, expiration |
 | **Access review** | Reviewer authority, decisions, fulfillment |
 | **Privileged access** | PIM/PAM, JIT, break-glass, session termination |
 | **Non-human identity** | Service account, workload, machine, credential |
-| **Policy management** | Ai thay chính sách, thay đổi được duyệt không |
-| **Logging/governance** | Bảo vệ log, retention, coverage, evidence integrity |
+| **Policy management** | Who changes policies, whether changes are approved |
+| **Logging/governance** | Log protection, retention, coverage, evidence integrity |
 
-Không phải mọi audit phải kiểm toàn bộ các nhóm cùng lúc. Phạm vi cần được xác định theo **mục tiêu, tài nguyên quan trọng, risk, thời gian và khả năng quan sát**, rồi ghi rõ những điểm **không được kiểm**.
+Not every audit has to inspect all areas at once. Scope must be defined based on **objectives, critical resources, risk, timeframe, and observability**, and **what was not inspected** must be explicitly documented.
 
-## 5. Bốn lớp bằng chứng: intent, decision, execution và effect
+## 5. Four Layers of Evidence: Intent, Decision, Execution, and Effect
 
-Một cách tư duy quan trọng là tách các lớp:
+An important way of thinking is separating the layers:
 
-1. **Intent / Desired state:** Nhu cầu và trạng thái quyền được phép tồn tại theo HRIS/JML/policy.
-2. **Decision:** Hệ thống hoặc reviewer đã Approve/Deny/Retain/Revoke theo thẩm quyền và bằng chứng nào?
-3. **Execution:** Connector, IdP, API hoặc administrator đã thực hiện thao tác gì và nhận kết quả nào?
-4. **Effect / Observed state:** Hệ thống đích thực sự có account/entitlement/session ở trạng thái nào; action còn được Permit không?
+1. **Intent / Desired state:** The business need and access state permitted to exist under HRIS/JML/policy.
+2. **Decision:** How did the system or reviewer Approve/Deny/Retain/Revoke, under what authority, and based on what evidence?
+3. **Execution:** What operation did the connector, IdP, API, or administrator perform, and what result did it receive?
+4. **Effect / Observed state:** What state are the account/entitlement/session actually in at the target system; is the action still Permitted?
 
 ~~~mermaid
 flowchart TD
@@ -114,58 +114,58 @@ flowchart TD
     RECON --> AUDIT[Audit finding / verified closure]
 ~~~
 
-### Ba câu nói dễ bị nhầm
+### Three Commonly Confused Statements
 
-- **“Đã gửi lệnh revoke.”** Chỉ xác nhận intent/dispatch, chưa có target outcome.
-- **“SCIM trả HTTP 204.”** Thường cho thấy operation đã được xử lý theo giao thức, chưa xác nhận mọi nguồn quyền khác đều bị gỡ.
-- **“API không còn cho export.”** Là một bằng chứng trực tiếp hơn về hiệu lực, nhưng vẫn phải biết **subject, resource, action, thời điểm và độ bao phủ** của phép kiểm.
+- **"Revoke command sent."** Only confirms intent/dispatch, without a target outcome.
+- **"SCIM returned HTTP 204."** Usually indicates the operation was processed per the protocol, without confirming all other sources of access were removed.
+- **"The API no longer allows export."** Is more direct evidence of effect, yet we still need to know the **subject, resource, action, timestamp, and coverage** of the check.
 
-**Một audit có giá trị phải chỉ ra bằng chứng thuộc lớp nào.** Không được nâng một status hành chính thành kết luận “không còn khả năng truy cập” khi chưa đủ kiểm chứng.
+**A valuable audit must indicate which layer the evidence belongs to.** An administrative status must not be elevated into a conclusion of "no remaining access capability" without sufficient verification.
 
-## 6. Các chủ thể và định danh cần phân biệt
+## 6. Subjects and Identifiers to Distinguish
 
-Một sự kiện IAM có thể liên quan nhiều danh tính:
+An IAM event may involve multiple identities:
 
-| Vai trò | Câu hỏi | Ví dụ |
+| Role | Question | Example |
 |---|---|---|
-| **Actor / Initiator** | Ai phát động thao tác? | Manager gửi access request |
-| **Requester** | Ai yêu cầu quyền? | Lan xin Finance Reader |
-| **Beneficiary / Subject** | Ai sẽ nhận hoặc mất quyền? | person-2046 |
-| **Approver / Reviewer** | Ai có thẩm quyền kết luận? | Resource owner |
-| **Executor / Connector** | Thành phần nào thực thi? | iam-scim-connector |
-| **Target account** | Account cụ thể ở đích nào thay đổi? | crm-user-7839 |
-| **Target resource** | Tài nguyên bị tác động? | CRM group hoặc finance report |
-| **Policy evaluator** | Ai/engine nào trả Permit/Deny? | Authorization service |
-| **Workload owner** | Ai chịu trách nhiệm cho non-human identity? | Payments Platform |
+| **Actor / Initiator** | Who initiated the operation? | Manager submits access request |
+| **Requester** | Who is requesting the access? | Lan requests Finance Reader |
+| **Beneficiary / Subject** | Who will receive or lose access? | person-2046 |
+| **Approver / Reviewer** | Who has authority to decide? | Resource owner |
+| **Executor / Connector** | Which component executes it? | iam-scim-connector |
+| **Target account** | Which specific account at the target changes? | crm-user-7839 |
+| **Target resource** | Which resource is affected? | CRM group or finance report |
+| **Policy evaluator** | Who/which engine returns Permit/Deny? | Authorization service |
+| **Workload owner** | Who is accountable for a non-human identity? | Payments Platform |
 
-**Actor và beneficiary có thể khác nhau.** Một HRIS event cập nhật tài khoản của Lan có thể được phát bởi HRIS connector, nhưng không được ghi nhầm connector là người sở hữu quyền nghiệp vụ.
+**Actor and beneficiary can be different.** An HRIS event updating Lan's account may be emitted by the HRIS connector, but the connector must not be mistakenly recorded as the business owner of the access.
 
-### Identifier đáng tin
+### Reliable Identifiers
 
-Dùng **immutable subject/person ID, relationship ID, target account ID, resource ID và tenant ID** khi có thể. Email, display name và username có thể đổi/tái sử dụng; chúng hữu ích để hiển thị nhưng không phải khóa nối audit trail đáng tin trong mọi trường hợp.
+Use **immutable subject/person ID, relationship ID, target account ID, resource ID, and tenant ID** whenever possible. Email, display name, and username can change or be reused; they are useful for display but are not reliable audit trail join keys in all cases.
 
-## 7. Một audit event nên chứa gì?
+## 7. What Should an Audit Event Contain?
 
-Bản ghi tối thiểu nên giúp trả lời **who, what, when, where, why, result** và liên hệ chuỗi.
+A minimal record should help answer **who, what, when, where, why, result** and link the chain.
 
-| Nhóm trường | Dữ liệu | Mục đích |
+| Field Group | Data | Purpose |
 |---|---|---|
-| **Event identity** | eventId, eventType, schemaVersion | Phân biệt và giải mã sự kiện |
-| **Time** | occurredAt, observedAt, ingestedAt | Tái dựng timeline |
-| **Actor** | actorId, actorType, authenticationContext | Ai yêu cầu/thao tác |
-| **Subject** | subjectId, relationshipId, targetAccountId | Ai bị tác động |
-| **Resource** | systemId, tenantId, resourceId, entitlementId | Quyền/tài nguyên nào |
-| **Action** | create, grant, revoke, login, review, approve | Chuyện gì được yêu cầu |
-| **Decision** | Permit/Deny, policyVersion, reasonCode | Quyết định dựa vào đâu |
-| **Execution** | operationId, target status, errorCode | Thao tác tại đích |
-| **Observed result** | effectiveGrantState, verifiedAt | Trạng thái thực tế |
-| **Correlation** | correlationId, causationId, sourceEventId | Nối các hệ thống |
-| **Governance** | approverId, approvalId, exceptionId | Căn cứ thẩm quyền |
-| **Evidence** | evidenceRef, integrity metadata, coverage | Kiểm chứng và truy xuất |
+| **Event identity** | eventId, eventType, schemaVersion | Distinguish and decode events |
+| **Time** | occurredAt, observedAt, ingestedAt | Reconstruct timeline |
+| **Actor** | actorId, actorType, authenticationContext | Who requested/performed the action |
+| **Subject** | subjectId, relationshipId, targetAccountId | Who is affected |
+| **Resource** | systemId, tenantId, resourceId, entitlementId | Which permission/resource |
+| **Action** | create, grant, revoke, login, review, approve | What was requested |
+| **Decision** | Permit/Deny, policyVersion, reasonCode | Basis of the decision |
+| **Execution** | operationId, target status, errorCode | Operation at target |
+| **Observed result** | effectiveGrantState, verifiedAt | Actual state |
+| **Correlation** | correlationId, causationId, sourceEventId | Link across systems |
+| **Governance** | approverId, approvalId, exceptionId | Basis of authority |
+| **Evidence** | evidenceRef, integrity metadata, coverage | Verification and traceability |
 
-Không bắt buộc mỗi loại event có tất cả trường; ví dụ **AuthenticationFailed** có thể không biết userId xác thực. Với dữ liệu thiếu, cần diễn đạt **UNKNOWN/NOT_OBSERVED** thay vì tự điền giá trị giả.
+Not every event type is required to have all fields; for example, **AuthenticationFailed** might not know the authenticated userId. For missing data, express **UNKNOWN/NOT_OBSERVED** rather than filling in fake values.
 
-## 8. Ví dụ JSON audit event về thu hồi quyền
+## 8. JSON Audit Event Example for Access Revocation
 
 ~~~json
 {
@@ -203,17 +203,17 @@ Không bắt buộc mỗi loại event có tất cả trường; ví dụ **Auth
 }
 ~~~
 
-Đây là **schema nội bộ minh họa**, không phải một chuẩn event bắt buộc của SCIM, OAuth hay hệ thống audit cụ thể.
+This is an **illustrative internal schema**, not a mandatory event standard for SCIM, OAuth, or any specific audit system.
 
-**Chú ý sự khác biệt:** eventType nói “verified” chỉ nên được phát sau khi kiểm tra evidence phù hợp. Nếu chỉ có response của connector, nên ghi **RevocationOperationAcknowledged**, không được tự gắn nhãn Verified.
+**Note the difference:** an eventType stating "verified" should only be emitted after checking appropriate evidence. If only a connector response is available, record **RevocationOperationAcknowledged**, and do not self-label it as Verified.
 
-### Không ghi secrets trong log
+### Do Not Log Secrets
 
-Không ghi **password, OAuth access/refresh token, session cookie, private key, API key, OTP, recovery code hoặc toàn bộ payload nhạy cảm**. Dùng requestId, token identifier không thể dùng làm credential, fingerprint phù hợp và thông tin tối thiểu để truy vết.
+Do not log **passwords, OAuth access/refresh tokens, session cookies, private keys, API keys, OTPs, recovery codes, or full sensitive payloads**. Use requestIds, non-credential token identifiers, appropriate fingerprints, and minimal information for tracing.
 
-## 9. Audit trail xuyên suốt Joiner–Mover–Leaver
+## 9. Audit Trail Across Joiner–Mover–Leaver
 
-JML làm thay đổi **căn cứ quyền truy cập**; audit cần liên kết các sự kiện thay vì chỉ xem snapshot tài khoản hiện tại.
+JML changes the **basis for access rights**; auditing needs to link events rather than only viewing a current account snapshot.
 
 ~~~mermaid
 flowchart LR
@@ -231,135 +231,135 @@ flowchart LR
     REV --> FIND[Finding / Verified Close]
 ~~~
 
-### Các mốc cần có
+### Required Milestones
 
-- **Event source và effectiveAt** từ HRIS/contract authority.
-- **Identity relationship** nào được thêm/đổi/kết thúc.
-- **Desired access** sau thay đổi là gì.
-- Policy và approval cho quyền bổ sung.
-- Account/group/role nào đã được target thay đổi.
-- Session/token/credential nào cần cắt.
-- **Observed state** và thời điểm kiểm lại.
-- Khoảng thời gian **residual access** nếu có.
-- Ai chịu trách nhiệm sửa sai và deadline.
+- **Event source and effectiveAt** from HRIS/contract authority.
+- Which **identity relationship** was added/changed/terminated.
+- What **desired access** is after the change.
+- Policy and approvals for additional access.
+- Which account/group/role was changed at the target.
+- Which session/token/credential needs to be cut off.
+- **Observed state** and re-check timestamp.
+- Duration of **residual access**, if any.
+- Who is responsible for remediation and the deadline.
 
-**Audit JML quan tâm cả quyền đã được cấp lẫn quyền đã được cắt**, tránh chỉ đo tốc độ onboarding.
+**JML auditing cares about both access granted and access revoked**, avoiding measuring only onboarding speed.
 
-## 10. Audit Joiner: từ xác minh đến cấp quyền
+## 10. Auditing Joiner: From Verification to Granting Access
 
-Một Joiner hợp lệ thường để lại chuỗi:
+A valid Joiner typically leaves the following chain:
 
-1. Nguồn nhân sự/hợp đồng tạo **identity candidate** và relationship.
-2. Quy trình **identity proofing** xác nhận thuộc tính cần thiết.
-3. IdP/IGA tạo identity/account mapping ổn định.
-4. **Authenticator enrollment** thiết lập MFA/passwordless hoặc cơ chế được duyệt.
-5. Role baseline được tính từ job function, department, scope.
-6. Quyền ngoài baseline đi qua **access request/approval**.
-7. SCIM/API provision account và memberships tới target.
-8. Target readback xác nhận đúng role, group và phạm vi.
-9. Runtime access test hoặc audit chứng minh action được Permit theo policy.
-10. Audit ghi evidence, effectiveAt, owner và review trigger.
+1. HR/contract source creates an **identity candidate** and relationship.
+2. **Identity proofing** process verifies required attributes.
+3. IdP/IGA creates stable identity/account mapping.
+4. **Authenticator enrollment** sets up MFA/passwordless or an approved mechanism.
+5. Baseline roles are computed from job function, department, and scope.
+6. Non-baseline access goes through **access request/approval**.
+7. SCIM/API provisions accounts and memberships to targets.
+8. Target readback confirms the right roles, groups, and scope.
+9. Runtime access test or audit proves the action is Permitted per policy.
+10. Audit records evidence, effectiveAt, owner, and review triggers.
 
-### Những câu hỏi audit
+### Audit Questions
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 |---|---|
-| Account được tạo cho người thật/quan hệ hợp lệ? | HRIS identity/relationship và proofing record |
-| Account kích hoạt trước effectiveAt? | createdAt, activeAt, JML effectiveAt |
-| Baseline role có đúng? | Role mapping/policyVersion |
-| Quyền nhạy cảm có approval? | Access request, approver authority |
-| Có tài khoản local duplicate? | Target account inventory và identity linking |
-| MFA enrollment đáp ứng chính sách? | Authenticator enrollment metadata, không log bí mật |
-| Target nhận đúng quyền? | SCIM/API result + observed entitlement |
+| Was the account created for a real person/valid relationship? | HRIS identity/relationship and proofing record |
+| Was the account activated before effectiveAt? | createdAt, activeAt, JML effectiveAt |
+| Are baseline roles accurate? | Role mapping/policyVersion |
+| Does sensitive access have approval? | Access request, approver authority |
+| Are there duplicate local accounts? | Target account inventory and identity linking |
+| Does MFA enrollment meet policy? | Authenticator enrollment metadata, without logging secrets |
+| Did the target receive the right permissions? | SCIM/API result + observed entitlement |
 
-**Account đã tồn tại trước ngày bắt đầu không tự là vi phạm** nếu được chuẩn bị hợp lệ; audit phải kiểm **khi nào nó trở nên truy cập được** và policy quy định thế nào.
+**An account existing prior to the start date is not automatically a violation** if prepared validly; the audit must check **when it becomes accessible** and what the policy stipulates.
 
-## 11. Audit Mover: ngăn quyền tích lũy
+## 11. Auditing Mover: Preventing Privilege Accumulation
 
-**Mover** đổi job role, department, manager, project, tenant hoặc loại quan hệ. Rủi ro đặc trưng là **được cấp quyền mới nhưng vẫn giữ quyền cũ**.
+**Mover** changes job role, department, manager, project, tenant, or relationship type. The characteristic risk is **being granted new access while retaining old access**.
 
-Ví dụ Lan từ Sales sang Finance:
+Example of Lan moving from Sales to Finance:
 
-| Thành phần | Trước Mover | Desired sau Mover |
+| Component | Before Mover | Desired After Mover |
 |---|---|---|
-| CRM SALES_READER | Có | Thu hồi khi không còn nhiệm vụ |
-| CRM SALES_EXPORT | Có | Thu hồi, ưu tiên vì dữ liệu nhạy cảm |
-| Finance REPORT_READER | Không | Cấp theo baseline/approval |
-| Finance PAYMENT_APPROVER | Không | Chỉ sau approval và SoD check |
-| SaaS local admin | Có ngoài IdP | Điều tra và gỡ nếu không còn căn cứ |
+| CRM SALES_READER | Present | Revoke when no longer needed for duties |
+| CRM SALES_EXPORT | Present | Revoke, prioritized due to sensitive data |
+| Finance REPORT_READER | Absent | Grant per baseline/approval |
+| Finance PAYMENT_APPROVER | Absent | Only after approval and SoD check |
+| SaaS local admin | Present outside IdP | Investigate and remove if no longer justified |
 
-### Một audit đầy đủ sẽ kiểm
+### A Complete Audit Will Check
 
-1. **Mover source event version** và effectiveAt.
-2. Danh sách quyền trước thay đổi và **grant source**.
-3. Desired permissions theo role mới.
-4. Thời điểm thực thi **revoke old / grant new**.
-5. Có cửa sổ cùng sở hữu hai quyền xung đột không?
-6. SCIM group hoặc local grants nào còn sau Mover?
-7. JWT/session/PAM còn claim hoặc privilege cũ không?
-8. Các quyền mới có approval đúng thẩm quyền không?
-9. Đã thực hiện **negative action test** cho quyền cũ chưa?
-10. Finding, risk owner và SLA nếu còn tồn dư.
+1. **Mover source event version** and effectiveAt.
+2. List of permissions before change and **grant source**.
+3. Desired permissions per the new role.
+4. Execution timestamps of **revoke old / grant new**.
+5. Whether there was a window holding two conflicting permissions simultaneously.
+6. Which SCIM groups or local grants remain after Mover.
+7. Whether JWT/session/PAM still hold old claims or privileges.
+8. Whether new permissions have approval with proper authority.
+9. Whether a **negative action test** was performed for old permissions.
+10. Findings, risk owner, and SLA if residuals remain.
 
-**Audit không kết luận Mover hoàn tất chỉ vì Finance Reader đã được cấp.** Cần chứng minh Sales Export không còn usable theo policy.
+**An audit does not conclude Mover is complete merely because Finance Reader was granted.** It must be proven that Sales Export is no longer usable per policy.
 
-## 12. Audit Leaver: quan trọng nhất là effective denial
+## 12. Auditing Leaver: Most Critical Is Effective Denial
 
-Khi một người **Leaver**, audit cần đo khả năng truy cập **sau effectiveAt**, không chỉ trạng thái account trong HRIS.
+When someone is a **Leaver**, the audit needs to measure access capability **after effectiveAt**, not just the account status in HRIS.
 
-### Các lớp cần kiểm
+### Layers to Check
 
-| Lớp | Evidence | Giới hạn |
+| Layer | Evidence | Limitations |
 |---|---|---|
-| **HRIS** | Leaver reason/effectiveAt/relationshipId | Event không tự cắt account |
-| **IdP/Directory** | Disable account, SSO session revocation | App local sessions vẫn có thể còn |
-| **SCIM/SaaS** | User active=false, group removal | App role local/direct grants có thể còn |
-| **OAuth AS** | Refresh token revoke, client/session state | Access token tự chứa có thể còn hạn |
-| **Resource server** | Request Deny, policy state | Cần xem coverage nhiều endpoints |
-| **PAM/JIT** | Privileged grant/session termination | Terminal session độc lập có thể còn |
-| **VPN/SSH/DB** | Account/key/cert/session revoke | Một số connection đang mở chưa bị ngắt |
-| **Cloud IAM** | Role binding và service account access | Temporary credentials có thể còn sống |
-| **Reconciliation** | Desired vs observed và test | Inventory thiếu dẫn đến kết luận hạn chế |
+| **HRIS** | Leaver reason/effectiveAt/relationshipId | Event does not automatically cut off accounts |
+| **IdP/Directory** | Disable account, SSO session revocation | App local sessions may still remain |
+| **SCIM/SaaS** | User active=false, group removal | Local/direct app roles may still remain |
+| **OAuth AS** | Refresh token revoke, client/session state | Self-contained access tokens may still be valid |
+| **Resource server** | Request Deny, policy state | Need to review coverage across endpoints |
+| **PAM/JIT** | Privileged grant/session termination | Independent terminal sessions may remain |
+| **VPN/SSH/DB** | Account/key/cert/session revoke | Some open connections may not be disconnected |
+| **Cloud IAM** | Role bindings and service account access | Temporary credentials may still be alive |
+| **Reconciliation** | Desired vs observed and tests | Incomplete inventory leads to limited conclusions |
 
-### Hai cột trạng thái không nên gộp
+### Two Status Columns That Should Not Be Merged
 
 - **Workflow state:** revoke job Queued/Sent/Acknowledged/Failed.
 - **Access state:** Active/Disabled/Entitlement removed/Session terminated/Action denied.
 
-Nếu job thành công ở IdP nhưng một API key vẫn hoạt động, audit phải ghi **ResidualAccessFinding**, không đóng Leaver chỉ dựa vào IdP.
+If a job succeeds at the IdP but an API key still works, the audit must record a **ResidualAccessFinding**, rather than closing the Leaver based solely on the IdP.
 
-## 13. Audit identity proofing và enrollment
+## 13. Auditing Identity Proofing and Enrollment
 
-Audit IAM bắt đầu **trước lúc cấp quyền**. Nếu một account được gắn nhầm người, những quyền và log phát sinh sau đó có thể hợp lệ về kỹ thuật nhưng sai chủ thể.
+IAM auditing begins **before access is granted**. If an account is attached to the wrong person, subsequent permissions and logs may be technically valid but belong to the wrong subject.
 
-### Identity proofing
+### Identity Proofing
 
-Cần thấy:
+Need to see:
 
-- Nguồn dữ liệu nào được coi là **authoritative**.
-- Bằng chứng xác minh cần thiết có được thu và xử lý theo policy.
-- Ai thực hiện hoặc quyết định exception.
-- Proofing result, assurance và thời điểm.
-- Các trường hợp duplicate, merge, split identity và tái sử dụng email.
-- Quyền truy cập PII của người thực hiện proofing.
+- Which data source is considered **authoritative**.
+- Whether required verification evidence was collected and processed per policy.
+- Who performed or decided on exceptions.
+- Proofing result, assurance, and timestamp.
+- Cases of duplicate, merge, split identity, and email reuse.
+- PII access rights of those performing proofing.
 
-Không cần và không nên sao chép toàn bộ giấy tờ danh tính vào audit log đại trà. Nên lưu **evidence reference, result và metadata tối thiểu**; dữ liệu gốc được bảo vệ trong hệ thống chuyên biệt theo retention policy.
+There is no need—and one should not—copy full identity documents into general audit logs. Store **evidence reference, result, and minimal metadata**; raw data is protected in a dedicated system per retention policy.
 
-### Authenticator enrollment
+### Authenticator Enrollment
 
-Audit sự kiện:
+Audit events:
 
-- Passwordless/passkey/security key/MFA factor được đăng ký hoặc xóa.
-- Actor thực hiện, session assurance và step-up.
-- Chính sách recovery/reset có được tuân thủ.
-- Token/secret enrollment không bị log.
-- Khi factor bị thay đổi bất thường, hệ thống có cảnh báo/notification và review thích hợp.
+- Passwordless/passkey/security key/MFA factor registered or removed.
+- Performing actor, session assurance, and step-up.
+- Whether recovery/reset policy was followed.
+- Enrollment tokens/secrets are not logged.
+- When factors change abnormally, whether the system has appropriate alerts/notifications and reviews.
 
-**Authenticator đã enrollment không chứng minh mọi lần đăng nhập đều đạt MFA**. Phải kiểm từng authentication/session event và assurance thực sự được sử dụng.
+**An enrolled authenticator does not prove every login achieved MFA.** Each authentication/session event and the assurance actually used must be checked.
 
-## 14. Audit authentication, MFA và session
+## 14. Auditing Authentication, MFA, and Sessions
 
-Những sự kiện thường cần quan sát:
+Events commonly needing observation:
 
 - **AuthenticationSucceeded/Failed**.
 - **MFAChallengeIssued/Passed/Failed**.
@@ -370,26 +370,26 @@ Những sự kiện thường cần quan sát:
 - **AccountLocked/Unlocked**.
 - **RiskPolicyChanged/Blocked**.
 
-### Metadata nên có
+### Recommended Metadata
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| identityId/tenantId | Nối đúng chủ thể và phạm vi |
-| authEventId/sessionAuditRef | Truy vết mà không lộ cookie |
-| occurredAt/auth_time | Đánh giá thời điểm xác thực |
-| method/assurance | MFA/step-up theo policy |
-| device reference, approximate network context | Phát hiện bất thường có giới hạn privacy |
-| policy decision + reason | Vì sao Permit/Deny |
-| IdP/client/applicationId | Ai phát hành hay tiêu thụ login |
-| risk signal/outcome | Điều tra và monitoring |
+| identityId/tenantId | Link correct subject and scope |
+| authEventId/sessionAuditRef | Trace without exposing cookies |
+| occurredAt/auth_time | Evaluate authentication timestamp |
+| method/assurance | MFA/step-up per policy |
+| device reference, approximate network context | Detect anomalies with privacy limits |
+| policy decision + reason | Why Permit/Deny |
+| IdP/client/applicationId | Who issued or consumed the login |
+| risk signal/outcome | Investigation and monitoring |
 
-### Thận trọng diễn giải
+### Careful Interpretation
 
-**AuthenticationSuccess không đồng nghĩa AuthorizationPermit.** Một user đăng nhập hợp lệ có thể bị từ chối quyền export. Ngược lại, **MFAFailed** có thể là sai thao tác hoặc tấn công, cần đối chiếu thêm nguồn bằng chứng chứ không tự kết luận người dùng ác ý.
+**AuthenticationSuccess does not mean AuthorizationPermit.** A validly logged-in user may be denied export permission. Conversely, **MFAFailed** could be a user mistake or an attack, requiring cross-referencing other evidence sources rather than automatically concluding user malice.
 
-## 15. Audit IdP, SSO và session liên kết
+## 15. Auditing IdP, SSO, and Federated Sessions
 
-Trong SSO, một người có thể có **IdP/OP session và nhiều application-local sessions**.
+In SSO, one person can have an **IdP/OP session and multiple application-local sessions**.
 
 ~~~mermaid
 sequenceDiagram
@@ -409,102 +409,102 @@ sequenceDiagram
     FIN-->>AUD: Local session revoke outcome
 ~~~
 
-### Những sự kiện phải phân biệt
+### Events That Must Be Distinguished
 
-1. User **đăng nhập IdP**.
-2. IdP phát **federation assertion/authorization response**.
-3. RP/SP tạo **local session**.
-4. IdP logout/revoke session.
-5. RP nhận/thực thi **federated logout**, nếu hỗ trợ.
-6. App local session hoặc SaaS API token vẫn có thể còn.
+1. User **logs in to IdP**.
+2. IdP issues **federation assertion/authorization response**.
+3. RP/SP creates **local session**.
+4. IdP logs out/revokes session.
+5. RP receives/executes **federated logout**, if supported.
+6. App local sessions or SaaS API tokens may still remain.
 
-**IdP báo logout thành công không chứng minh tất cả SaaS local sessions đã kết thúc**. Một audit nghiêm túc phải ghi **phạm vi và trạng thái từng tích hợp**.
+**IdP reporting logout success does not prove all SaaS local sessions have ended.** A rigorous audit must record the **scope and status of each integration**.
 
 ### Correlation
 
-Dùng event references, RP clientId, session audit reference, subject và request/correlation ID khi được cung cấp. Không cần đưa raw ID token, SAML assertion hay cookie vào log để liên kết.
+Use event references, RP clientId, session audit reference, subject, and request/correlation IDs when provided. Do not put raw ID tokens, SAML assertions, or cookies into logs for correlation.
 
-## 16. Audit OAuth/OIDC tokens và credential lifecycle
+## 16. Auditing OAuth/OIDC Tokens and Credential Lifecycle
 
-Trong OAuth/OIDC, cần phân biệt:
+In OAuth/OIDC, distinguish:
 
-| Đối tượng | Audit trọng tâm |
+| Object | Audit Focus |
 |---|---|
-| **ID token** | RP đã validate issuer/audience/nonce và authentication context đúng? |
-| **Access token** | AS phát cho client/audience/scope nào; RS kiểm gì? |
-| **Refresh token** | Rotation/reuse/revocation và token family |
-| **Client credentials** | Client/workload có chứng cứ xác thực gì |
-| **OAuth consent/grant** | Ai/đại diện nào chấp thuận phạm vi và khi nào |
-| **JWT signing key** | Key rotation, access, kid/issuer và integrity |
-| **API key/PAT** | Owner, scope, expiry, revoke tại issuer/target |
-| **Session cookie** | Local application session, TTL và invalidation |
+| **ID token** | Did the RP validate issuer/audience/nonce and authentication context correctly? |
+| **Access token** | For which client/audience/scope did AS issue it; what does RS check? |
+| **Refresh token** | Rotation/reuse/revocation and token family |
+| **Client credentials** | What authentication evidence does the client/workload have? |
+| **OAuth consent/grant** | Who/which representative approved the scope and when? |
+| **JWT signing key** | Key rotation, access, kid/issuer, and integrity |
+| **API key/PAT** | Owner, scope, expiry, revocation at issuer/target |
+| **Session cookie** | Local application session, TTL, and invalidation |
 
-### Những điểm quan trọng
+### Key Points
 
-- **TokenIssued** chưa có nghĩa **API action executed**.
-- **TokenRevoked** tại authorization server có thể chưa khiến mọi JWT đã phát bị resource server từ chối tức thì.
-- **RefreshTokenRevoked** chặn lấy token mới theo khả năng AS, nhưng access token cũ có thể còn hạn.
-- **Token validation** phải xem audience, issuer, expiry, scope và authorization ở resource.
-- **ID token không phải API bearer token cho mọi resource**.
-- **Đã xóa credential khỏi vault** không chứng minh credential bị hủy tại SaaS/database.
+- **TokenIssued** does not yet mean **API action executed**.
+- **TokenRevoked** at the authorization server may not cause all already-issued JWTs to be immediately rejected by the resource server.
+- **RefreshTokenRevoked** blocks obtaining new tokens per AS capability, but old access tokens may still be valid until expiration.
+- **Token validation** must inspect audience, issuer, expiry, scope, and authorization at the resource.
+- **An ID token is not an API bearer token for arbitrary resources.**
+- **Deleting a credential from a vault** does not prove the credential was revoked at the SaaS/database.
 
-### Lưu bằng chứng thay vì credential
+### Store Evidence Instead of Credentials
 
-Audit có thể ghi **clientId, token family reference, issuedAt, expiry, scope identifiers, issuer và revoke result** theo nhu cầu. Không ghi token thô hoặc private signing key.
+Audits can record **clientId, token family reference, issuedAt, expiry, scope identifiers, issuer, and revoke result** as needed. Do not log raw tokens or private signing keys.
 
-## 17. Audit SCIM provisioning và deprovisioning
+## 17. Auditing SCIM Provisioning and Deprovisioning
 
-SCIM thường đồng bộ **User và Group** giữa IAM/IdP/IGA với SaaS. Audit cần kiểm:
+SCIM typically syncs **Users and Groups** between IAM/IdP/IGA and SaaS. Auditing needs to check:
 
-1. **Source identity/relationship** và desired target state.
-2. **Target User ID**, Group ID và tenant được map đúng.
-3. Operation type: POST/PUT/PATCH/DELETE, nội dung nghiệp vụ đã thay đổi.
-4. **HTTP response**, SCIM error và khả năng retry/idempotency.
-5. **Group.members** sau thao tác, không chỉ User.groups read-only.
-6. **Account active** hoặc trạng thái ứng dụng đã được readback.
-7. Local/direct grants ngoài SCIM có được inventory không.
-8. Session/token/API key còn sống có được xử lý đúng không.
-9. Event version khi Mover/Leaver đan xen.
-10. Finding khi target không thể kiểm chứng.
+1. **Source identity/relationship** and desired target state.
+2. **Target User ID**, Group ID, and tenant are mapped accurately.
+3. Operation type: POST/PUT/PATCH/DELETE, business content changed.
+4. **HTTP response**, SCIM errors, and retry/idempotency capability.
+5. **Group.members** after the operation, not just read-only User.groups.
+6. **Account active** or application state read back.
+7. Whether local/direct grants outside SCIM are inventoried.
+8. Whether still-live sessions/tokens/API keys are handled properly.
+9. Event version when Mover/Leaver interleave.
+10. Findings when targets cannot be verified.
 
-### Ví dụ tình huống timeout
+### Timeout Scenario Example
 
-Connector gửi PATCH gỡ thành viên nhóm, nhưng hết timeout trước khi nhận HTTP response. Log chỉ ghi **TIMEOUT**, không được suy là chắc chắn thất bại hay chắc chắn thành công. Thực hiện **readback** trước khi retry để tránh thao tác không cần thiết hoặc state drift.
+A connector sends a PATCH to remove a group member, but times out before receiving an HTTP response. The log only records **TIMEOUT**; it must not be assumed to have definitely failed or definitely succeeded. Perform a **readback** before retrying to avoid unnecessary operations or state drift.
 
-### SCIM User.active không phải authorization engine
+### SCIM User.active Is Not an Authorization Engine
 
-Một ứng dụng có thể coi active=false là chặn account, nhưng **mức độ vô hiệu local session/token và quyền qua các đường khác phụ thuộc service provider**. Audit phải xác định hành vi thực tế và các API/connector cần thêm.
+An application may treat active=false as blocking an account, but **the extent of invalidating local sessions/tokens and access via other paths depends on the service provider**. The audit must determine actual behavior and any additional APIs/connectors required.
 
-## 18. Audit RBAC, ABAC, PBAC và hiệu lực permission
+## 18. Auditing RBAC, ABAC, PBAC, and Effective Permissions
 
-**Role-based Access Control (RBAC)** gắn quyền với role; **Attribute-based Access Control (ABAC)** dùng thuộc tính subject/resource/action/context; **Policy-based Access Control (PBAC)** mô tả quyết định theo tập policy.
+**Role-based Access Control (RBAC)** attaches permissions to roles; **Attribute-based Access Control (ABAC)** uses subject/resource/action/context attributes; **Policy-based Access Control (PBAC)** describes decisions via a policy set.
 
-### Những lớp audit
+### Audit Layers
 
-| Lớp | Cần ghi nhận |
+| Layer | What to Record |
 |---|---|
-| **Role definition** | Role cấp những permission nào và ai quản lý? |
-| **Role assignment** | Ai gán/thu hồi, căn cứ từ đâu, expiry nào? |
-| **Group hierarchy** | Có nested memberships và quyền kế thừa không? |
-| **Direct grant** | Có permission ngoài catalog/IGA không? |
-| **ABAC attributes** | Nguồn attribute, độ tươi, integrity và version |
+| **Role definition** | Which permissions does the role grant and who manages it? |
+| **Role assignment** | Who assigned/revoked it, on what basis, with what expiry? |
+| **Group hierarchy** | Are there nested memberships and inherited permissions? |
+| **Direct grant** | Are there permissions outside the catalog/IGA? |
+| **ABAC attributes** | Attribute source, freshness, integrity, and version |
 | **Policy evaluation** | Subject/action/resource/context, policyVersion, decision |
-| **PEP enforcement** | Hành động thật có bị Permit/Deny đúng không? |
-| **Resource scope** | Tenant, project, data classification và object ownership |
+| **PEP enforcement** | Are actual actions Permitted/Denied accurately? |
+| **Resource scope** | Tenant, project, data classification, and object ownership |
 
-### Một ví dụ
+### An Example
 
-Lan có role **FINANCE_READER**, nhưng **report.export** chỉ được phép khi có approval, MFA hiện hành và scope tài nguyên đúng. Nếu API trả Permit dựa duy nhất vào role name, log **role check passed** không chứng minh ABAC guard đã được áp.
+Lan has the role **FINANCE_READER**, but **report.export** is only allowed with approval, current MFA, and the proper resource scope. If the API returns Permit based solely on role name, a log saying **role check passed** does not prove the ABAC guard was applied.
 
-### Effective permissions
+### Effective Permissions
 
-Audit cần tính quyền từ **role inheritance, nested group, direct grants, resource policies, JIT eligibility/activation và local accounts**, không chỉ chụp danh sách role trong IdP.
+Auditing needs to compute permissions from **role inheritance, nested groups, direct grants, resource policies, JIT eligibility/activation, and local accounts**, not merely capture a list of roles in the IdP.
 
-**Một lần RoleRemoved không chứng minh action đã bị thu hồi nếu quyền vẫn được cấp từ đường khác.**
+**A single RoleRemoved event does not prove an action was revoked if the permission is still granted through another path.**
 
-## 19. Audit access request và approval workflow
+## 19. Auditing Access Request and Approval Workflows
 
-Một yêu cầu cấp quyền thường có các giai đoạn:
+An access request typically has these stages:
 
 ~~~mermaid
 flowchart TD
@@ -519,139 +519,139 @@ flowchart TD
     READ --> CLOSE[Verified or remediation finding]
 ~~~
 
-### Câu hỏi audit thiết yếu
+### Essential Audit Questions
 
-- Beneficiary có **quan hệ làm việc/sponsor hợp lệ**?
-- Request có **business reason, resource scope và expiry**?
-- Người duyệt có **quyền theo resource/tenant**?
-- Có **self-approval hoặc SoD conflict** bị cấm không?
-- Approval còn giá trị sau một **Mover/Leaver event mới hơn** không?
-- Provisioning có dùng đúng **approved entitlement**?
-- Có thay đổi phạm vi quyền sau approval mà không duyệt lại?
-- Target readback có xác nhận quyền đã được cấp đúng?
+- Does the beneficiary have a **valid employment/sponsor relationship**?
+- Does the request have a **business reason, resource scope, and expiry**?
+- Does the approver have **authority for the resource/tenant**?
+- Is there any prohibited **self-approval or SoD conflict**?
+- Is the approval still valid after a **newer Mover/Leaver event**?
+- Did provisioning use the exact **approved entitlement**?
+- Was the access scope changed after approval without re-approval?
+- Did target readback confirm the permissions were granted correctly?
 
-**Approval là một quyết định quản trị**, không phải bằng chứng việc cấp quyền đã thực sự xảy ra. Và một approval đã được duyệt từ trước **không vượt được chính sách JML mới hơn**.
+**Approval is a governance decision**, not evidence that provisioning actually occurred. And a previously granted approval **cannot override a newer JML policy**.
 
-## 20. Audit access review và entitlement certification
+## 20. Auditing Access Reviews and Entitlement Certification
 
-**Access review** là quá trình chứng nhận quyền đang tồn tại, nhưng audit phải đánh giá **chất lượng quyết định** chứ không chỉ tỷ lệ click hoàn thành.
+**Access review** is the process of certifying existing access, but the audit must evaluate **decision quality**, not just click completion rates.
 
-### Một review item nên truy vết được
+### A Review Item Should Be Traceable For
 
-- Beneficiary, target account, entitlement và **effective permission**.
-- Grant provenance: role, group, direct grant, request hay exception.
-- Reviewer identity, authority, delegation và SoD.
-- Snapshot as-of, target observedAt và policy/source version.
+- Beneficiary, target account, entitlement, and **effective permission**.
+- Grant provenance: role, group, direct grant, request, or exception.
+- Reviewer identity, authority, delegation, and SoD.
+- Snapshot as-of, target observedAt, and policy/source version.
 - Decision: RETAIN, REVOKE, MODIFY, NEED_MORE_INFO, ESCALATE.
-- Reason/rationale và evidence reviewer đã được cung cấp.
-- Fulfillment: các thay đổi đã gửi đi.
-- Readback: quyền đích sau decision.
-- Finding khi còn partial, overdue hoặc unverified.
+- Reason/rationale and evidence provided to the reviewer.
+- Fulfillment: changes dispatched.
+- Readback: target permissions after the decision.
+- Findings when partial, overdue, or unverified.
 
-### Ba lỗi đánh giá thường gặp
+### Three Common Review Mistakes
 
-1. **Bulk certify mọi entitlement** mà không giải thích permission thật.
-2. Đóng campaign khi review collection đã xong nhưng **REVOKE chưa được thực thi**.
-3. Dùng RETAIN từ snapshot trước Mover để **tái cấp quyền đã bị JML gỡ**.
+1. **Bulk certifying all entitlements** without explaining actual permissions.
+2. Closing a campaign when review collection finishes while **REVOKE actions have not been executed**.
+3. Using RETAIN from a pre-Mover snapshot to **re-grant access already removed by JML**.
 
-Một kết luận audit nên tách **review completion rate** khỏi **verified remediation rate** và chỉ rõ coverage.
+An audit conclusion should separate **review completion rate** from **verified remediation rate** and clearly state coverage.
 
-## 21. Audit Separation of Duties (SoD)
+## 21. Auditing Separation of Duties (SoD)
 
-**Segregation of Duties** yêu cầu các chức năng có rủi ro được thực hiện bởi những chủ thể độc lập hoặc theo kiểm soát bổ sung.
+**Segregation of Duties** requires high-risk functions to be performed by independent subjects or under compensating controls.
 
-Ví dụ:
+Examples:
 
-- **vendor.create** và **vendor.payment.approve**.
-- **invoice.create** và **invoice.approve trên cùng invoice**.
-- **user.assignRole** và **certify own grant**.
-- **release.author** và **approve own release**.
+- **vendor.create** and **vendor.payment.approve**.
+- **invoice.create** and **invoice.approve on the same invoice**.
+- **user.assignRole** and **certify own grant**.
+- **release.author** and **approve own release**.
 
-### Audit static và dynamic SoD
+### Auditing Static and Dynamic SoD
 
-| Loại | Bằng chứng chính |
+| Type | Primary Evidence |
 |---|---|
 | **Static SoD** | Assignment/entitlement sets, scope overlap, rule version |
 | **Dynamic SoD** | Actor history, resource state, createdBy/approvedBy, runtime decision |
 | **Cross-system SoD** | Person-account linking, cloud/SaaS/direct grants |
 | **Exception/compensating control** | Risk owner, scope, expiry, approval, monitoring |
 
-Một role name không đủ để phát hiện toxic combination. Audit cần **effective action set** theo scope và **history trên từng transaction** khi policy yêu cầu.
+A role name alone is insufficient to detect toxic combinations. Auditing requires the **effective action set** by scope and **per-transaction history** when policy requires it.
 
-### Exception không phải cách bỏ qua chính sách
+### Exceptions Are Not a Way to Bypass Policy
 
-Nếu tổ chức cho phép ngoại lệ, phải có **risk owner, reason, thời hạn, phạm vi, compensating controls và bằng chứng kiểm tra**. Trạng thái **EXCEPTION_REQUESTED** chưa có nghĩa được phép thực thi.
+If the organization allows an exception, there must be a **risk owner, reason, expiration, scope, compensating controls, and verification evidence**. Status **EXCEPTION_REQUESTED** does not yet mean execution is permitted.
 
-## 22. Audit PAM, JIT, break-glass và đặc quyền
+## 22. Auditing PAM, JIT, Break-Glass, and Privileges
 
-Quyền đặc quyền tạo tác động cao nên audit cần sâu hơn “user đã đăng nhập”.
+Privileged access has high impact, so auditing needs to go deeper than "user logged in".
 
-| Đối tượng | Bằng chứng |
+| Object | Evidence |
 |---|---|
-| **PIM eligibility** | Ai có thể xin kích hoạt role admin? |
-| **JIT activation** | Ai kích hoạt, approval/step-up, scope, TTL |
+| **PIM eligibility** | Who can request activation of an admin role? |
+| **JIT activation** | Who activated it, approval/step-up, scope, TTL |
 | **Privileged session** | Broker/session ID audit, commands, termination |
-| **Root/admin credential checkout** | Người nhận, approval, rotation sau dùng |
-| **Break-glass account** | Lý do khẩn cấp, người dùng, cảnh báo, post-review |
+| **Root/admin credential checkout** | Recipient, approval, post-use rotation |
+| **Break-glass account** | Emergency reason, user, alerts, post-review |
 | **Cloud admin role** | Role binding, trust, target permissions |
 | **Emergency policy override** | Actor, risk owner, effective duration |
 
-**Eligible không phải Active**. Audit cần phân biệt quyền có thể kích hoạt, quyền đang có hiệu lực, session đã mở và token/credential còn sống.
+**Eligible is not Active.** Auditing must distinguish activatable permissions, currently active permissions, open sessions, and still-live tokens/credentials.
 
-### Ví dụ
+### Example
 
-PAM cho admin role thời hạn 30 phút. Đến phút 31, event **GrantExpired** xuất hiện, nhưng phiên SSH đã mở vẫn thực thi được lệnh. Audit phải ghi **privileged session residual access**, không tự đóng vì grant metadata hết hạn.
+PAM grants an admin role with a 30-minute duration. At minute 31, the **GrantExpired** event appears, yet an already-open SSH session can still execute commands. The audit must record **privileged session residual access**, not auto-close simply because grant metadata expired.
 
-## 23. Audit non-human identity, service account và machine identity
+## 23. Auditing Non-Human Identities, Service Accounts, and Machine Identities
 
-Non-human identities bao gồm **service account, bot, workload identity, CI/CD principal, device identity và machine certificate**. Chúng không có manager trong HRIS theo cùng mô hình nhân viên, nhưng phải có **owner team, purpose và lifecycle**.
+Non-human identities include **service accounts, bots, workload identities, CI/CD principals, device identities, and machine certificates**. They do not have an HRIS manager under the same employee model, but must have an **owner team, purpose, and lifecycle**.
 
-### Kiểm tra tối thiểu
+### Minimum Checks
 
-1. Workload/device có **immutable ID, registry entry và owner**?
-2. Credential nào đang dùng: **managed identity, federation, API key, password, certificate**?
-3. Ai có quyền **rotate, reissue, revoke hoặc change trust policy**?
-4. Quyền được giới hạn đúng **environment, tenant, action và resource**?
-5. Có long-lived/static credential không cần thiết?
-6. Account đã retire nhưng role/secret còn active?
-7. CI jobs từ fork/untrusted workflow có thể lấy production credentials không?
-8. Owner human Mover/Leaver có được thu hồi quyền cá nhân và chuyển giao owner?
-9. Logs có tách **workload principal** khỏi **human actor** đã khởi phát automation?
-10. Target readback và runtime action có phù hợp desired state?
+1. Does the workload/device have an **immutable ID, registry entry, and owner**?
+2. Which credential is in use: **managed identity, federation, API key, password, certificate**?
+3. Who has permission to **rotate, reissue, revoke, or change trust policy**?
+4. Are permissions scoped accurately to **environment, tenant, action, and resource**?
+5. Are there unnecessary long-lived/static credentials?
+6. Is an account retired while its roles/secrets remain active?
+7. Can CI jobs from forks/untrusted workflows obtain production credentials?
+8. When a human owner is Mover/Leaver, are personal permissions revoked and ownership transferred?
+9. Do logs separate the **workload principal** from the **human actor** who triggered automation?
+10. Do target readback and runtime actions match desired state?
 
-### Một lỗi hay gặp
+### A Common Mistake
 
-Một service principal có **OWNER đã nghỉ việc** nhưng workload vẫn hoạt động hợp lệ. Audit không nên khuyến nghị xóa bừa service production. Cần **chuyển ownership, kiểm secrets người cũ biết, kiểm runtime grants và thu hồi human access**, rồi xem workload có thực sự cần quyền đó không.
+A service principal has an **OWNER who left the company**, yet the workload continues running validly. The audit should not recommend blindly deleting the production service. It needs to **transfer ownership, inspect secrets known to the former owner, review runtime grants, and revoke human access**, then assess whether the workload truly needs those permissions.
 
-## 24. Audit credential vault, key và certificate
+## 24. Auditing Credential Vaults, Keys, and Certificates
 
-Credential và token có nhiều vòng đời tách biệt:
+Credentials and tokens have multiple distinct lifecycles:
 
-| Secret/credential | Cần kiểm tra |
+| Secret/Credential | What to Check |
 |---|---|
-| **Vault token/lease** | Ai được lấy, TTL, scope, revoke status |
-| **Static DB password** | Ai có thể đọc, rotation, target disable |
-| **Dynamic DB credential** | Lease và target user/session còn không |
+| **Vault token/lease** | Who can obtain it, TTL, scope, revoke status |
+| **Static DB password** | Who can read it, rotation, target disable |
+| **Dynamic DB credential** | Lease and whether target user/session remains |
 | **SaaS API key/PAT** | Owner, scope, last use, issuer revoke |
-| **OAuth refresh token** | Token family, rotation, reuse và revoke |
+| **OAuth refresh token** | Token family, rotation, reuse, and revoke |
 | **TLS private key** | Key custody, certificate issuance, rotation |
 | **Machine certificate** | Issuer, SAN, EKU, expiry, revocation/trust |
 | **Cloud temporary credential** | Trust assumption, role, target validity |
 | **Break-glass secret** | Custody, usage, dual control, post-review |
 
-### Mất quyền ở vault khác mất quyền tại target
+### Losing Access at the Vault Differs from Losing Access at the Target
 
-Nếu người nghỉ việc đã **đọc API key** rồi chép ra ngoài, thu hồi quyền **read secret** tại vault chỉ ngăn đọc mới. Bản copy vẫn dùng được nếu SaaS chấp nhận key. Audit cần tìm **target revoke/rotate** và bằng chứng API không còn Permit.
+If a departing employee **read an API key** and copied it externally, revoking **read secret** permission at the vault only prevents new reads. The copied key still works if the SaaS accepts it. Auditing needs to look for **target revoke/rotate** and evidence that the API no longer Permits it.
 
-### Certificate revocation có giới hạn
+### Certificate Revocation Has Limits
 
-Một certificate được CA ghi revoked không tự chấm dứt mọi **TLS session, ứng dụng legacy hoặc relying party không kiểm revocation**. Audit phải mô tả cơ chế enforcement, CRL/OCSP khi dùng, TTL và khả năng chặn ở PEP.
+A certificate marked revoked by a CA does not automatically terminate all **TLS sessions, legacy apps, or relying parties that do not check revocation**. Auditing must describe the enforcement mechanism, CRL/OCSP when used, TTL, and blocking capability at the PEP.
 
-## 25. Event schema và nguyên tắc ghi audit có cấu trúc
+## 25. Event Schema and Structured Audit Logging Principles
 
-Để nối dữ liệu nhiều hệ thống, audit events nên có **schema có version, field names nhất quán và meaning rõ**.
+To join data across multiple systems, audit events should have a **versioned schema, consistent field names, and clear semantics**.
 
-Ví dụ phân loại:
+Example taxonomy:
 
 ~~~text
 Identity:
@@ -700,24 +700,24 @@ Control:
   ReconciliationFindingClosed
 ~~~
 
-Tên event trên là **quy ước minh họa**, không phải danh sách chuẩn được mọi sản phẩm hỗ trợ. Điểm quan trọng là tránh tên chung chung như **SUCCESS** mà thiếu **operation, subject, resource và result**.
+The event names above are an **illustrative convention**, not a standard list supported by every product. The key point is avoiding generic names like **SUCCESS** lacking **operation, subject, resource, and result**.
 
-### Schema evolution
+### Schema Evolution
 
-- Có **schemaVersion**.
-- Dùng eventType ổn định; không thay nghĩa trường mà không version.
-- Phân biệt **null / unknown / not applicable**.
-- Không đặt email hoặc display name làm khóa duy nhất.
-- Có bảng mapping từ **vendor log** sang canonical event.
-- Kiểm unit và timezone của timestamp.
-- Không bỏ qua một sự kiện chỉ vì bản ghi có field mới.
+- Include **schemaVersion**.
+- Use stable eventTypes; do not change field meanings without versioning.
+- Distinguish **null / unknown / not applicable**.
+- Do not use email or display name as a unique key.
+- Maintain a mapping table from **vendor logs** to canonical events.
+- Verify timestamp units and timezones.
+- Do not drop an event merely because the record contains a new field.
 
-## 26. Correlation và causation: nối log từ HRIS tới API
+## 26. Correlation and Causation: Linking Logs from HRIS to API
 
-Một sự kiện JML thường tạo nhiều tác vụ bất đồng bộ. Cần hai loại liên kết:
+A JML event often spawns multiple asynchronous tasks. Two types of links are needed:
 
-- **correlationId:** nối các sự kiện thuộc cùng workflow/yêu cầu nghiệp vụ.
-- **causationId / sourceEventId:** chỉ ra event hoặc quyết định nào gây ra thao tác tiếp theo.
+- **correlationId:** links events belonging to the same workflow/business request.
+- **causationId / sourceEventId:** indicates which event or decision caused the next operation.
 
 ~~~mermaid
 sequenceDiagram
@@ -740,67 +740,67 @@ sequenceDiagram
     IAM-->>AUD: Verification V1 causedBy O1
 ~~~
 
-### Không chỉ dựa vào timestamp để ghép
+### Do Not Rely Only on Timestamps to Join
 
-Hai provisioning jobs có thể chạy cùng lúc cho một người hoặc cùng target. Chỉ ghép theo **subjectId + phút gần nhất** có thể liên kết sai request. Cần request/operation IDs và version.
+Two provisioning jobs can run concurrently for one person or the same target. Joining solely by **subjectId + nearest minute** can mislink requests. Request/operation IDs and versions are needed.
 
-### Mapping nhiều hệ thống
+### Cross-System Mapping
 
-HRIS **personId** và SaaS **targetAccountId** cần được liên kết qua identity mapping có thẩm quyền. **Email đổi, username tái sử dụng hoặc tenant khác** phải không làm ghép nhầm hai người.
+HRIS **personId** and SaaS **targetAccountId** need to be linked via authoritative identity mapping. **Email changes, username reuse, or different tenants** must not cause two people to be merged mistakenly.
 
-## 27. Thời gian: occurredAt, effectiveAt, processedAt và observedAt
+## 27. Time: occurredAt, effectiveAt, processedAt, and observedAt
 
-Trong hệ thống phân tán, “khi nào?” có nhiều câu trả lời.
+In distributed systems, "when?" has multiple answers.
 
-| Thời điểm | Ý nghĩa |
+| Timestamp | Meaning |
 |---|---|
-| **occurredAt** | Sự kiện phát sinh ở nguồn |
-| **effectiveAt** | Chính sách hoặc quan hệ có hiệu lực từ khi nào |
-| **ingestedAt** | Hệ thống audit nhận event khi nào |
-| **processedAt** | Workflow/connector xử lý khi nào |
-| **approvedAt** | Reviewer/approver quyết định khi nào |
-| **fulfilledAt** | Thao tác cấp/gỡ được thực thi khi nào |
-| **observedAt** | Target state được đọc khi nào |
-| **verifiedAt** | Bằng chứng đủ để xác nhận điều kiện kiểm toán lúc nào |
-| **expiresAt** | Token/grant/session kết thúc theo thiết kế khi nào |
+| **occurredAt** | When the event originated at the source |
+| **effectiveAt** | When the policy or relationship takes effect |
+| **ingestedAt** | When the audit system received the event |
+| **processedAt** | When the workflow/connector processed it |
+| **approvedAt** | When the reviewer/approver decided |
+| **fulfilledAt** | When the grant/revoke operation was executed |
+| **observedAt** | When the target state was read |
+| **verifiedAt** | When evidence became sufficient to confirm the audit condition |
+| **expiresAt** | When the token/grant/session ends by design |
 
-### Ví dụ Leaver đến muộn
+### Example of a Late Leaver
 
-HRIS ghi Leaver **effectiveAt=16:00**, nhưng webhook IAM nhận **16:03**, connector gỡ group **16:05**, và CRM cắt session **16:07**.
+HRIS records Leaver **effectiveAt=16:00**, but the IAM webhook receives it at **16:03**, the connector removes the group at **16:05**, and CRM terminates the session at **16:07**.
 
-Nếu audit chỉ ghi **processedAt=16:05** sẽ bỏ qua **7 phút nguy cơ truy cập sau effectiveAt**. Cần timeline theo nhiều mốc và đánh giá SLA theo chính sách, không tự kết luận đó là vi phạm nếu chưa biết quy định và khả năng quan sát.
+If the audit only records **processedAt=16:05**, it misses **7 minutes of access exposure after effectiveAt**. A multi-timestamp timeline is needed, evaluating SLA against policy without automatically concluding a violation before knowing the rules and observability.
 
-### Đồng hồ và thứ tự sự kiện
+### Clocks and Event Ordering
 
-- Chuẩn hóa timestamp với timezone/UTC phù hợp.
-- Đồng bộ clock và ghi nhận clock-skew khi phát hiện.
-- Không giả định event ingest order là source order.
-- Dùng **source version/sequence, idempotency và fencing** cho trạng thái JML quan trọng.
-- Nếu timestamp mâu thuẫn, ghi uncertainty thay vì bịa timeline chính xác.
+- Normalize timestamps with appropriate timezone/UTC.
+- Synchronize clocks and record clock-skew when detected.
+- Do not assume event ingest order equals source order.
+- Use **source version/sequence, idempotency, and fencing** for critical JML state.
+- If timestamps conflict, record uncertainty rather than fabricating an exact timeline.
 
-## 28. Data provenance: bằng chứng đến từ đâu và đáng tin đến mức nào?
+## 28. Data Provenance: Where Does Evidence Come From and How Trustworthy Is It?
 
-Một event chỉ có giá trị khi biết **nguồn, tính xác thực và ngữ cảnh**.
+An event is only valuable when its **source, authenticity, and context** are known.
 
-| Nguồn | Chứng minh được | Không tự chứng minh |
+| Source | Can Prove | Does Not Prove on Its Own |
 |---|---|---|
-| **HRIS authoritative record** | Employment/relationship state theo nguồn | SaaS session đã đóng |
-| **IAM desired-state log** | Policy đề xuất quyền nào | Target thật đã áp |
-| **Approval system** | Ai approved/denied | Grant đã tồn tại |
-| **SCIM connector log** | Operation sent/response | Effective permission đã bị cắt toàn bộ |
-| **SaaS entitlement readback** | Grant hiện diện/không hiện diện tại thời điểm đọc | Mọi token/session đều đã vô hiệu |
-| **API authorization log** | Action cụ thể được Permit/Deny | Các endpoints khác cũng kiểm đúng |
-| **PAM session record** | Privileged action trong phiên brokered | Credentials ngoài broker không còn |
-| **Vault audit** | Principal đã lấy/generate secret | Secret chưa bị copy |
-| **SIEM correlation** | Liên kết/alert theo rule | Kết luận pháp lý hoặc sự thật đầy đủ |
+| **HRIS authoritative record** | Employment/relationship state per source | SaaS session closed |
+| **IAM desired-state log** | What permissions policy proposes | Target actually applied it |
+| **Approval system** | Who approved/denied | Grant already exists |
+| **SCIM connector log** | Operation sent/response | All effective permissions cut off |
+| **SaaS entitlement readback** | Grant present/absent at read time | All tokens/sessions invalidated |
+| **API authorization log** | Specific action Permitted/Denied | Other endpoints also check properly |
+| **PAM session record** | Privileged action within brokered session | Credentials outside broker are gone |
+| **Vault audit** | Principal fetched/generated secret | Secret was not copied |
+| **SIEM correlation** | Links/alerts per rules | Legal conclusion or complete truth |
 
-### Reliability của evidence
+### Evidence Reliability
 
-Cân nhắc **source authority, timestamp, coverage, integrity, collection error, identity mapping và policy version**. Một screenshot có thể hỗ trợ audit, nhưng **không có thông tin nguồn/thời điểm** thường yếu hơn dữ liệu API được thu có kiểm soát và đối chiếu.
+Consider **source authority, timestamp, coverage, integrity, collection errors, identity mapping, and policy version**. A screenshot can support an audit, but **lacking source/timestamp metadata** is typically weaker than API data collected under control and reconciled.
 
-**Không nên xem log nội bộ là không thể giả mạo chỉ vì nằm trong SIEM**. Cần bảo vệ pipeline và access tới log.
+**Internal logs should not be treated as unforgeable merely because they reside in SIEM.** The pipeline and access to logs must be protected.
 
-## 29. Kiến trúc thu thập và phân phối audit events
+## 29. Architecture for Collecting and Distributing Audit Events
 
 ~~~mermaid
 flowchart TD
@@ -820,37 +820,37 @@ flowchart TD
     DET --> RESP[Incident / Remediation]
 ~~~
 
-### Những đặc tính cần có
+### Required Properties
 
-1. **TLS/mTLS hoặc kênh xác thực** từ nguồn tới collector.
-2. **Authorization và integrity** cho event producer; chống nguồn giả.
-3. **Schema validation**, nhận diện event thiếu trường quan trọng.
-4. **Secret redaction** trước khi ghi hoặc chuyển tiếp.
-5. **Buffering, backpressure, retry** khi sink unavailable.
-6. Dùng **eventId** và deduplication để chống ghi lặp.
-7. Monitoring **dropped events, lag và collection coverage**.
-8. Phân tách **raw evidence** khỏi dữ liệu đã chuẩn hóa để giữ provenance khi cần.
-9. **Role-based access** cho người tìm kiếm hoặc xuất log.
-10. Retention, archive và deletion theo policy/pháp lý áp dụng.
+1. **TLS/mTLS or authenticated channel** from source to collector.
+2. **Authorization and integrity** for event producers; prevent spoofed sources.
+3. **Schema validation**, identifying events missing critical fields.
+4. **Secret redaction** prior to writing or forwarding.
+5. **Buffering, backpressure, retry** when sink is unavailable.
+6. Use **eventId** and deduplication to prevent duplicate writes.
+7. Monitoring **dropped events, lag, and collection coverage**.
+8. Separate **raw evidence** from normalized data to preserve provenance when needed.
+9. **Role-based access** for those searching or exporting logs.
+10. Retention, archive, and deletion per applicable policy/law.
 
-### Tránh hệ thống ghi log trở thành điểm rò rỉ
+### Avoid Turning the Logging System into a Leak Point
 
-Các audit events chứa danh tính, IP, device, resource IDs và hành động nhạy cảm. Collector hoặc dashboard có quyền rộng có thể trở thành nguồn lộ dữ liệu lớn. Bảo vệ audit pipeline là một phần của IAM audit.
+Audit events contain identities, IPs, devices, resource IDs, and sensitive actions. Collectors or dashboards with overly broad permissions can become major data leak sources. Protecting the audit pipeline is part of IAM auditing.
 
-## 30. Bảo đảm tính toàn vẹn và chống sửa audit log
+## 30. Ensuring Integrity and Preventing Audit Log Tampering
 
-Một bản ghi log có thể bị thay đổi bởi người có quyền vận hành, attacker hoặc cấu hình lỗi. Để nâng giá trị chứng cứ, có thể dùng:
+A log record can be altered by privileged operators, attackers, or misconfiguration. To strengthen evidentiary value, use:
 
-- **Append-only storage** và quyền không cho sửa/xóa tùy tiện.
-- **WORM/retention lock** khi hệ thống và policy hỗ trợ.
-- **Digital signatures/MACs** trên batch hoặc event theo trust model.
-- **Hash chaining** hoặc log transparency mechanism khi cần.
-- **Independent log export** tới vùng bảo vệ tách khỏi hệ thống bị kiểm toán.
-- **Access controls, separation of duties và audit của chính thao tác quản lý log**.
-- **Clock synchronization, schema/provenance và immutable evidence references**.
-- Monitoring mất log, gap event sequence và chỉnh policy audit.
+- **Append-only storage** and permissions disallowing arbitrary modification/deletion.
+- **WORM/retention lock** where supported by system and policy.
+- **Digital signatures/MACs** on batches or events per trust model.
+- **Hash chaining** or log transparency mechanisms when needed.
+- **Independent log export** to a protected zone isolated from the audited system.
+- **Access controls, separation of duties, and auditing of log management operations themselves**.
+- **Clock synchronization, schema/provenance, and immutable evidence references**.
+- Monitoring log loss, event sequence gaps, and audit policy modifications.
 
-### Hash chain minh họa
+### Illustrative Hash Chain
 
 ~~~text
 H0 = Hash(initial_metadata)
@@ -859,116 +859,116 @@ H2 = Hash(H1 || canonical_event_2)
 H3 = Hash(H2 || canonical_event_3)
 ~~~
 
-Mô hình này giúp nhận ra **sửa đổi bản ghi trong chuỗi nếu checkpoint/head hash được bảo vệ độc lập**. Nếu attacker sửa được toàn bộ chain cùng checkpoint mà không có anchor tin cậy, chỉ hash chain nội bộ chưa đủ. Kỹ thuật hashing cũng **không chứng minh event được ghi là đúng sự thật** khi producer đã bị chiếm.
+This model helps detect **modifications to records in the chain if the checkpoint/head hash is independently protected**. If an attacker can alter both the entire chain and the checkpoint without a trusted anchor, an internal hash chain alone is insufficient. Hashing techniques also **do not prove the recorded event is truthful** if the producer is already compromised.
 
-### Audit log của chính audit system
+### Audit Logs of the Audit System Itself
 
-Cần ghi:
+Need to record:
 
-- Ai đã thay đổi retention/audit policy?
-- Ai được phép export/download bằng chứng?
-- Có ai tắt hoặc giảm log level không?
-- Hệ thống đã mất collector, clock, signing key hay storage chưa?
-- Ai thay đổi quyền của SIEM/dashboard?
-- Có truy vấn bất thường nhằm xem log người dùng nhạy cảm không?
+- Who changed retention/audit policies?
+- Who is allowed to export/download evidence?
+- Did anyone disable or lower log levels?
+- Did the system lose collectors, clocks, signing keys, or storage?
+- Who changed SIEM/dashboard permissions?
+- Are there unusual queries targeting sensitive users' logs?
 
-**Đối tượng có thể che giấu dấu vết không nên được toàn quyền tự phê duyệt thay đổi audit controls** khi SoD policy yêu cầu độc lập.
+**Subjects who could hide their tracks should not have full authority to self-approve audit control changes** when SoD policy requires independence.
 
-## 31. Quyền riêng tư, giảm thiểu dữ liệu và retention
+## 31. Privacy, Data Minimization, and Retention
 
-IAM audit xử lý dữ liệu cá nhân, hành vi truy cập và những thông tin có thể tiết lộ cấu trúc hệ thống. **Thu càng nhiều không đồng nghĩa càng an toàn**.
+IAM auditing processes personal data, access behaviors, and information that could reveal system architecture. **Collecting more does not mean safer**.
 
-### Nguyên tắc thực hành
+### Practical Principles
 
-1. **Purpose limitation:** xác định audit/incident/compliance purpose cụ thể.
-2. **Data minimization:** thu đủ để kiểm soát, không lưu raw secrets.
-3. **Need-to-know:** chỉ auditor/Security/owner được phép xem phần phù hợp.
-4. **Pseudonymization** khi phù hợp, nhưng giữ mapping ID có thẩm quyền trong hệ thống bảo vệ.
-5. **Retention schedule** theo loại event, rủi ro và yêu cầu áp dụng; không có một thời hạn chung cho mọi tổ chức.
-6. **Deletion/archival procedure** tuân theo policy và legal hold khi có.
-7. **Cross-border/third-party sharing** phải qua đánh giá và kiểm soát phù hợp.
-8. **Access logs of audit logs:** kiểm ai đang xem/export bằng chứng.
-9. **Avoid secondary uses:** không tự dùng dữ liệu login để đánh giá năng suất cá nhân ngoài mục đích được phép.
-10. **Secure exports:** giảm field, giới hạn người nhận và thời gian truy cập.
+1. **Purpose limitation:** define specific audit/incident/compliance purposes.
+2. **Data minimization:** collect enough to verify controls, without storing raw secrets.
+3. **Need-to-know:** only auditors/Security/owners see relevant portions.
+4. **Pseudonymization** where appropriate, while maintaining authoritative ID mapping in a protected system.
+5. **Retention schedule** by event type, risk, and applicable requirements; there is no universal retention period for all organizations.
+6. **Deletion/archival procedure** following policy and legal hold when applicable.
+7. **Cross-border/third-party sharing** must undergo appropriate review and controls.
+8. **Access logs of audit logs:** audit who views/exports evidence.
+9. **Avoid secondary uses:** do not use login data to evaluate individual productivity outside authorized purposes.
+10. **Secure exports:** minimize fields, restrict recipients, and limit access duration.
 
-### Điều không nên log
+### What Not to Log
 
-- Raw password hoặc password reset secret.
-- Session ID/cookie có thể tái sử dụng.
-- OAuth access/refresh token.
+- Raw passwords or password reset secrets.
+- Reusable session IDs/cookies.
+- OAuth access/refresh tokens.
 - Private keys, API keys, OTP/MFA recovery codes.
-- Toàn bộ giấy tờ proofing nếu không cần.
-- Full payload chứa dữ liệu khách hàng hoặc nội dung nhạy cảm mà audit chỉ cần metadata.
+- Full proofing documents if unnecessary.
+- Full payloads containing customer data or sensitive content where audit only needs metadata.
 
-### Mâu thuẫn giữa immutable audit và quyền xóa dữ liệu
+### Tension Between Immutable Audit and Data Deletion Rights
 
-Nếu có nghĩa vụ xóa hoặc giới hạn dữ liệu, cần **kiến trúc retention và legal hold hợp lệ**; không hứa có thể sửa/xóa một immutable record bất cứ lúc nào. Có thể dùng tokenization, cryptographic erasure hoặc tách mapping PII tùy yêu cầu, nhưng phải đánh giá hậu quả đối với khả năng kiểm chứng và chính sách áp dụng.
+If deletion or data restriction obligations apply, an **appropriate retention and legal hold architecture** is needed; do not promise an immutable record can be altered/deleted at any time. Tokenization, cryptographic erasure, or separating PII mappings can be used depending on requirements, while evaluating the impact on verifiability and applicable policies.
 
-## 32. Coverage và giới hạn của kết luận audit
+## 32. Coverage and Limitations of Audit Conclusions
 
-Một audit IAM có thể bỏ sót:
+An IAM audit may miss:
 
-- Local accounts của ứng dụng legacy.
-- Quyền direct grant ngoài IdP/IGA.
-- Nested groups và role hierarchy không được export.
-- Temporary cloud roles, API keys, PAT hoặc service principals.
-- SaaS sessions chưa có logout API.
-- OAuth JWT vẫn được RS chấp nhận theo cache.
-- Thao tác trên WebSocket/SSH/DB session dài.
-- External contractor/guest nằm ở tenant khác.
-- Logs mất do collector outage.
-- Data plane không ghi object-level authorization decisions.
+- Local accounts in legacy applications.
+- Direct grant permissions outside IdP/IGA.
+- Nested groups and role hierarchies not exported.
+- Temporary cloud roles, API keys, PATs, or service principals.
+- SaaS sessions lacking a logout API.
+- OAuth JWTs still accepted by RS due to caching.
+- Operations on long-lived WebSocket/SSH/DB sessions.
+- External contractors/guests residing in another tenant.
+- Logs lost due to collector outages.
+- Data plane not recording object-level authorization decisions.
 
-### Không tuyên bố quá mức
+### Avoid Overclaiming
 
-Thay vì nói **“Tất cả quyền đã thu hồi”**, một báo cáo chính xác hơn có thể là:
+Instead of saying **"All access revoked"**, a more accurate report might be:
 
-> Target CRM User không còn membership SALES_EXPORT và API report.export từ tài khoản được kiểm đã trả Deny lúc 16:07; chưa xác minh được các PAT do ứng dụng legacy phát vì connector chưa có inventory API.
+> Target CRM User no longer holds SALES_EXPORT membership and the report.export API from the tested account returned Deny at 16:07; PATs issued by the legacy application could not be verified because the connector lacks an inventory API.
 
-Mức kết luận phải khớp **coverage, evidence freshness và độ tin cậy của phép kiểm**.
+Conclusion strength must match **coverage, evidence freshness, and test reliability**.
 
-### Sampling và mức đảm bảo
+### Sampling and Assurance Level
 
-Audit có thể dùng kiểm tra toàn bộ population, sampling theo risk hoặc kiểm tra trọng điểm. Khi dùng sample, cần nêu **population, cách chọn mẫu, thời gian và giới hạn suy rộng**; không biến kết quả vài tài khoản thành bảo đảm cho mọi account.
+Audits may use full-population testing, risk-based sampling, or targeted inspection. When sampling, state the **population, sampling method, timeframe, and extrapolation limits**; do not turn results from a few accounts into a guarantee for all accounts.
 
-## 33. Phát hiện an ninh từ audit events
+## 33. Security Detection from Audit Events
 
-Audit trail cũng là nguồn cho detection engineering, nhưng alert không thay kiểm toán hiệu quả kiểm soát.
+The audit trail is also a source for detection engineering, though alerts do not replace control effectiveness audits.
 
-| Detection use case | Dấu hiệu | Hành động |
+| Detection Use Case | Signal | Action |
 |---|---|---|
-| **Privileged grant outside workflow** | Admin role được gán không có approval reference | Alert, xem grant provenance |
-| **Self-approval** | Requester cũng approve grant của mình khi policy cấm | SoD finding |
-| **Leaver residual access** | Action Permit sau effectiveAt | Incident/containment |
-| **Impossible privilege chain** | Create user → grant admin → disable audit | Điều tra quyền kiểm soát |
-| **MFA reset anomaly** | Factor removed rồi admin action bất thường | Step-up/incident |
-| **Secret exfiltration suspicion** | Workload đọc hàng loạt secrets lạ | Revoke/limit vault role |
-| **SCIM deprovision failure** | Target error/timeout kéo dài | Remediation/negative test |
-| **Unowned service identity** | Privileged workload không owner | Assign owner/restrict |
-| **Audit logging disabled** | Tắt sink/retention, giảm scope | High-priority security alert |
-| **Bulk certification anomaly** | Manager retain nhiều quyền admin rất nhanh | Review quality investigation |
-| **Stale grant reappears** | Regrant sau JML revoke với sourceVersion cũ | Fencing incident |
-| **Cross-tenant denial pattern** | Requests tới resource tenant khác | Điều tra mapping/abuse |
+| **Privileged grant outside workflow** | Admin role assigned without approval reference | Alert, inspect grant provenance |
+| **Self-approval** | Requester also approves own grant when prohibited by policy | SoD finding |
+| **Leaver residual access** | Action Permitted after effectiveAt | Incident/containment |
+| **Impossible privilege chain** | Create user → grant admin → disable audit | Investigate control privileges |
+| **MFA reset anomaly** | Factor removed followed by unusual admin action | Step-up/incident |
+| **Secret exfiltration suspicion** | Workload reads bulk unfamiliar secrets | Revoke/limit vault role |
+| **SCIM deprovision failure** | Prolonged target error/timeout | Remediation/negative test |
+| **Unowned service identity** | Privileged workload without owner | Assign owner/restrict |
+| **Audit logging disabled** | Sink/retention turned off, scope reduced | High-priority security alert |
+| **Bulk certification anomaly** | Manager retains many admin rights very rapidly | Review quality investigation |
+| **Stale grant reappears** | Regrant after JML revoke with old sourceVersion | Fencing incident |
+| **Cross-tenant denial pattern** | Requests to another tenant's resources | Investigate mapping/abuse |
 
-### Detection phải có context
+### Detection Must Have Context
 
-Một login từ địa chỉ mới có thể là VPN/roaming hợp lệ; một service đọc nhiều secrets có thể là rotation job được duyệt. Cần **đánh giá business context, policy, workload purpose và false positives**, không tự suy kết luận ác ý từ một log.
+A login from a new address may be valid VPN/roaming; a service reading many secrets may be an approved rotation job. **Business context, policy, workload purpose, and false positives** must be evaluated rather than inferring malice from a single log.
 
-## 34. Audit queries và truy vấn phân tích minh họa
+## 34. Illustrative Audit Queries and Analysis
 
-Với canonical event store, có thể đặt câu hỏi như:
+With a canonical event store, questions can be asked such as:
 
-- Những **Leaver** nào có action Permit sau effectiveAt?
-- Những role admin nào được gán **không có approval**?
-- Những review item REVOKE nào chưa có **target readback**?
-- Những workload **RETIRED** nào vẫn được STS cấp credential?
-- Những connector nào có tỷ lệ timeout hoặc unknown outcomes cao?
-- Những account ở SaaS không map được tới **person/workload identity** nào?
+- Which **Leavers** have Permitted actions after effectiveAt?
+- Which admin roles were assigned **without approval**?
+- Which REVOKE review items lack a **target readback**?
+- Which **RETIRED** workloads are still being issued credentials by STS?
+- Which connectors have high rates of timeouts or unknown outcomes?
+- Which SaaS accounts cannot be mapped to any **person/workload identity**?
 
-### Ví dụ SQL phân tích Leaver residual access
+### SQL Example Analyzing Leaver Residual Access
 
 ~~~sql
--- Schema và cú pháp là minh họa, không áp dụng trực tiếp mọi kho log.
+-- Schema and syntax are illustrative, not directly applicable to every log store.
 SELECT
     a.subject_id,
     a.target_system,
@@ -984,24 +984,24 @@ WHERE a.decision = 'PERMIT'
   AND a.occurred_at < l.effective_at + INTERVAL '7 days';
 ~~~
 
-Đây là ví dụ **PostgreSQL-like**, không đại diện mọi SQL dialect và mọi nguồn sự kiện.
+This is a **PostgreSQL-like** example, not representative of every SQL dialect or every event source.
 
-### Cần xử lý ngoại lệ khi phân tích
+### Handling Exceptions During Analysis
 
-- Dùng đúng **relationshipId** nếu một person có nhiều quan hệ.
-- Actor/workload thay mặt người khác cần được liên kết đúng.
-- Đồng bộ timezone và clock skew.
-- Không tin claim **decision=PERMIT** nếu đó là kết quả policy simulation, không phải enforcement.
-- Một operation có nhiều log duplicate cần deduplicate.
-- Event đến muộn cần có cửa sổ watermark/reprocessing phù hợp.
-- Các ngoại lệ nghiệp vụ và phạm vi access phải được xét theo policy.
-- Chưa có event không có nghĩa không có action nếu **coverage thiếu**.
+- Use the exact **relationshipId** if a person has multiple relationships.
+- Actors/workloads acting on behalf of someone else must be linked accurately.
+- Align timezones and account for clock skew.
+- Do not trust a **decision=PERMIT** claim if it came from policy simulation rather than enforcement.
+- Multiple duplicate logs for one operation must be deduplicated.
+- Late-arriving events require appropriate watermark/reprocessing windows.
+- Business exceptions and access scopes must be evaluated per policy.
+- Absence of events does not mean absence of actions if **coverage is incomplete**.
 
-## 35. Reconciliation và bằng chứng quyền tồn dư
+## 35. Reconciliation and Residual Access Evidence
 
-**Reconciliation** so sánh **desired state** theo JML/approval/policy với **observed state** ở target.
+**Reconciliation** compares **desired state** per JML/approval/policy against **observed state** at the target.
 
-### Một mô hình tìm sai lệch
+### A Discrepancy-Finding Model
 
 ~~~text
 desired = deriveAllowedGrants(
@@ -1036,40 +1036,40 @@ for each unexpected:
     )
 ~~~
 
-Giả mã chỉ thể hiện ý tưởng. **Set subtraction đơn giản chưa thể mô hình đầy đủ time/conditions/deny precedence/SoD**, nên implementation thật phải tính **effective permissions** theo semantics đích.
+The pseudocode only illustrates the concept. **Simple set subtraction cannot fully model time/conditions/deny precedence/SoD**, so real implementations must compute **effective permissions** according to target semantics.
 
-### Cách đóng finding
+### How to Close a Finding
 
-Một finding nên có:
+A finding should have:
 
-1. Dữ liệu sai lệch được xác minh.
-2. Owner/remediation plan và deadline.
-3. Thao tác revoke/modify hoặc exception có thẩm quyền.
-4. Target state readback sau xử lý.
-5. Negative authorization test nếu rủi ro yêu cầu.
-6. Tình trạng token/session/connection liên quan.
-7. Audit evidence reference và người chấp thuận closure.
+1. Verified discrepancy data.
+2. Owner/remediation plan and deadline.
+3. Authorized revoke/modify operation or exception.
+4. Post-remediation target state readback.
+5. Negative authorization test if warranted by risk.
+6. Status of related tokens/sessions/connections.
+7. Audit evidence references and closure approver.
 
-**Không đóng finding chỉ vì ticket của connector chuyển Done**. Closure phải phản ánh đúng điều kiện đã kiểm.
+**Do not close a finding merely because the connector ticket moved to Done.** Closure must reflect verified conditions.
 
-## 36. Event ordering, retry, duplicate và stale decision
+## 36. Event Ordering, Retry, Duplicates, and Stale Decisions
 
-Dòng sự kiện IAM có thể đến muộn hoặc lặp do webhook, queue và connector retry.
+IAM event streams may arrive late or repeat due to webhooks, queues, and connector retries.
 
-| Tình huống | Rủi ro đối với audit | Kiểm soát |
+| Scenario | Audit Risk | Control |
 |---|---|---|
-| **Duplicate event** | Đếm thừa grant/revoke | Event ID/deduplication |
-| **Out-of-order** | Mover cũ ghi đè Leaver mới | Source version và event fencing |
-| **Timeout unknown outcome** | Báo Failed dù target đã thay đổi | Readback trước retry |
-| **Source clock skew** | Timeline sai | Multiple timestamps, clock monitoring |
-| **Partial failure** | Một target gỡ, target khác còn | Per-target outcome/finding |
-| **Delayed ingestion** | Alert/truy vấn thiếu dữ liệu mới | Ingestion lag/watermark |
-| **Log loss** | Sai kết luận “không có sự kiện” | Gap detection, durable transport |
-| **Rollback** | Phục hồi role/token đã revoke | Desired state version check |
-| **Rejoiner** | Dùng lại account/email nhầm role cũ | Stable IDs và relationshipVersion |
-| **Concurrent decisions** | Approval/revoke chồng nhau | Conflict handling và policy revalidation |
+| **Duplicate event** | Overcounting grants/revokes | Event ID/deduplication |
+| **Out-of-order** | Old Mover overwrites newer Leaver | Source version and event fencing |
+| **Timeout unknown outcome** | Reporting Failed even though target changed | Readback before retry |
+| **Source clock skew** | Wrong timeline | Multiple timestamps, clock monitoring |
+| **Partial failure** | One target removed, another remains | Per-target outcome/finding |
+| **Delayed ingestion** | Alerts/queries miss recent data | Ingestion lag/watermark |
+| **Log loss** | False "no events" conclusion | Gap detection, durable transport |
+| **Rollback** | Restoring revoked roles/tokens | Desired state version check |
+| **Rejoiner** | Reusing account/email with wrong old roles | Stable IDs and relationshipVersion |
+| **Concurrent decisions** | Overlapping approvals/revokes | Conflict handling and policy revalidation |
 
-### Giả mã kiểm audit một quyết định revoke
+### Pseudocode to Audit a Revoke Decision
 
 ~~~text
 function verifyRevocation(item, decision):
@@ -1100,227 +1100,227 @@ function verifyRevocation(item, decision):
     return VERIFIED_WITHIN_TESTED_COVERAGE
 ~~~
 
-**Đây là giả mã**. Một permission bị gỡ khỏi role A nhưng vẫn có từ group B cần được xem **vẫn effective**. Một quyết định audit không tự sửa role; remediation cần workflow riêng và kiểm rủi ro của thao tác.
+**This is pseudocode.** A permission removed from role A but still present via group B must be treated as **still effective**. An audit decision does not itself fix the role; remediation requires a separate workflow and risk evaluation of the operation.
 
-## 37. Audit chất lượng dữ liệu danh tính và account mapping
+## 37. Auditing Identity Data Quality and Account Mapping
 
-Một hệ thống IAM có thể chứa dữ liệu sai dẫn tới log “đúng kỹ thuật, sai chủ thể”.
+An IAM system may contain flawed data leading to logs that are "technically correct, wrong subject".
 
-### Những vấn đề cần phát hiện
+### Issues to Detect
 
-- **Duplicate identity**: một người có hai person IDs không được liên kết.
-- **Merged identity sai**: hai người bị gộp quyền hoặc lịch sử.
-- **Username/email reuse**: account cũ gắn nhầm người mới.
-- **Orphan account**: account ở target không có owner/relationship hợp lệ.
-- **Unmapped workload**: service principal không có registry entry.
-- **Wrong tenant**: assignment ở tenant không đúng.
-- **Stale job/department**: policy tính role theo HRIS field cũ.
-- **Group mapping drift**: nhóm IdP đổi semantics ở SaaS.
-- **Missing grant provenance**: không tìm được request/baseline/exception.
-- **Broken correlation**: event bị nối nhầm do thiếu immutable ID.
+- **Duplicate identity**: one person has two unlinked person IDs.
+- **Wrongly merged identity**: two people have permissions or histories merged.
+- **Username/email reuse**: an old account mistakenly attached to a new person.
+- **Orphan account**: a target account without a valid owner/relationship.
+- **Unmapped workload**: a service principal lacking a registry entry.
+- **Wrong tenant**: assignment in an incorrect tenant.
+- **Stale job/department**: policy computes roles from outdated HRIS fields.
+- **Group mapping drift**: an IdP group changes semantics in SaaS.
+- **Missing grant provenance**: cannot locate request/baseline/exception.
+- **Broken correlation**: events mislinked due to missing immutable IDs.
 
-### Tại sao không thể audit chỉ bằng email?
+### Why Audits Cannot Rely Solely on Email
 
-Một email có thể bị đổi khi nhân viên chuyển tên, đổi domain, hoặc tái sử dụng sau khi người khác nghỉ. Audit nên gắn **identity ID bền vững** và **target account ID cụ thể**, kèm khoảng thời gian hiệu lực của mapping. Tránh suy ra người dùng chỉ từ display name.
+An email can change when an employee changes names, switches domains, or is reused after someone leaves. Audits should bind **persistent identity IDs** and **specific target account IDs**, along with mapping validity intervals. Avoid inferring users solely from display names.
 
-## 38. Các chỉ số đánh giá hiệu quả audit IAM
+## 38. Metrics for Evaluating IAM Audit Effectiveness
 
-| Metric | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitations |
 |---|---|---|
-| **Audit event coverage** | Tỷ lệ hệ thống/loại action có log | Có log chưa chắc đủ field |
-| **Identity mapping coverage** | Tỷ lệ target accounts liên kết được identity | Mapping sai vẫn có thể báo 100% |
-| **JML processing latency** | Thời gian từ source event tới xử lý | Khác runtime revoke latency |
-| **Leaver residual access window** | Khoảng thời gian quyền còn Permit sau effectiveAt | Cần chứng cứ target |
-| **Verified revocation rate** | Revoke có target readback/test đạt | Không được tính HTTP ack là verify |
-| **Access review completion** | Review items có quyết định hợp lệ | Không phản ánh remediation |
-| **Review remediation closure** | REVOKE/MODIFY đã khắc phục | Cần đọc hiệu lực quyền |
-| **Privileged access coverage** | Admin/JIT/PAM events được kiểm | Có thể thiếu direct grants |
-| **SoD conflicts detected** | Toxic combinations được phát hiện | Phụ thuộc độ phủ rule |
-| **Orphan accounts/identities** | Tài khoản không owner/căn cứ | Cần phân biệt service hợp lệ |
-| **Authentication anomaly rate** | Login/MFA unusual events | Có false positives |
-| **Audit ingestion lag** | Độ trễ event tới SIEM/store | Ảnh hưởng timeline và alert |
-| **Dropped/invalid event rate** | Mất hoặc lỗi schema | Tác động reliability |
-| **Policy changes with approval** | Thay đổi nhạy cảm có review | Approval không tự chứng minh policy an toàn |
-| **Evidence freshness** | Tuổi dữ liệu target/source khi audit | Snapshot cũ có thể gây sai |
-| **Open high-risk findings** | Những rủi ro chưa xử lý | Phải có owner và SLA |
+| **Audit event coverage** | Share of systems/action types with logs | Having logs does not mean sufficient fields |
+| **Identity mapping coverage** | Share of target accounts linked to identities | Incorrect mappings can still report 100% |
+| **JML processing latency** | Time from source event to processing | Differs from runtime revoke latency |
+| **Leaver residual access window** | Duration access remains Permitted after effectiveAt | Requires target evidence |
+| **Verified revocation rate** | Revokes with passing target readback/test | HTTP ack must not count as verified |
+| **Access review completion** | Review items with valid decisions | Does not reflect remediation |
+| **Review remediation closure** | REVOKE/MODIFY remediated | Requires reading effective permissions |
+| **Privileged access coverage** | Admin/JIT/PAM events inspected | May miss direct grants |
+| **SoD conflicts detected** | Toxic combinations identified | Depends on rule coverage |
+| **Orphan accounts/identities** | Accounts without owners/basis | Must distinguish valid services |
+| **Authentication anomaly rate** | Unusual login/MFA events | Has false positives |
+| **Audit ingestion lag** | Delay of events reaching SIEM/store | Affects timelines and alerts |
+| **Dropped/invalid event rate** | Lost or schema-failing events | Impacts reliability |
+| **Policy changes with approval** | Sensitive changes with review | Approval alone does not prove policy safety |
+| **Evidence freshness** | Age of target/source data during audit | Stale snapshots can mislead |
+| **Open high-risk findings** | Unresolved risks | Must have owners and SLAs |
 
-### Tránh KPI hình thức
+### Avoid Vanity KPIs
 
-Một campaign **100% review completed** nhưng 20 quyền admin vẫn còn sau REVOKE không phải kết quả kiểm soát thành công. Metrics nên ưu tiên **khả năng chứng minh giảm quyền trái phép**, không chỉ số thao tác hành chính.
+A campaign with **100% review completed** where 20 admin permissions remain after REVOKE is not a successful control outcome. Metrics should prioritize **demonstrable reduction of unauthorized access**, not merely administrative action counts.
 
-## 39. Kiểm thử hệ thống audit IAM
+## 39. Testing the IAM Audit System
 
-| Test case | Kịch bản | Kết quả mong đợi |
+| Test Case | Scenario | Expected Outcome |
 |---|---|---|
-| **Joiner** | Account tạo đúng người và role | Chuỗi source → approval → provision → readback |
-| **Mover** | Sales → Finance | Ghi quyền cũ bị gỡ và quyền mới được cấp |
-| **Leaver** | Disable IdP nhưng SaaS token còn | Finding residual access |
-| **Rejoiner** | Cùng email, relationship mới | Không nối sai quyền lịch sử |
-| **Multiple relationships** | Một quan hệ hết, quan hệ kia còn | Đúng relationship scope |
-| **Self-approval** | User approve own admin request khi cấm | SoD finding và Deny |
-| **Bulk review** | Manager certify role nhạy cảm hàng loạt | Có audit reason, risk flag |
-| **SCIM timeout** | PATCH chưa biết outcome | Không tự báo verified; readback |
-| **Nested groups** | Gỡ direct role, nested role vẫn cấp quyền | Effective permission vẫn bị phát hiện |
-| **JWT stale claim** | Role đã revoke, token còn hạn | Audit/runtime kiểm action Deny theo policy |
-| **PAM expiry** | Admin grant hết nhưng SSH session còn | Phát hiện session residual |
-| **Workload retire** | Service principal vẫn có cloud role | Finding |
-| **Untrusted CI** | Fork job lấy production token | Deny và ghi action |
-| **Secret leakage** | Raw token xuất hiện trong log | Redaction/test ngăn lưu |
-| **Wrong tenant** | Account A truy cập resource B | Deny + auditable target |
-| **Out-of-order JML** | Mover event cũ đến sau Leaver | Version/fencing chống regrant |
-| **Duplicate event** | Queue gửi lại cùng eventId | Không đếm/thao tác nhầm |
-| **Clock skew** | Producer lệch clock | Timeline có error metadata |
-| **Audit sink outage** | Collector không nhận được log | Buffer/gap alert; không silently drop |
-| **Log tampering** | Thử sửa/xóa bản ghi | Detect hoặc chặn theo thiết kế |
-| **Unauthorized audit read** | User khác xem log người dùng | Deny |
-| **Evidence export** | Auditor tải dữ liệu | Đúng permission, redaction và audit |
-| **Retention expiry** | Bản ghi tới hạn lưu | Xử lý theo retention/legal hold policy |
-| **Policy change** | Admin tắt logging | Approval/audit/alert theo risk |
-| **Negative runtime test** | Grant bị revoke nhưng API vẫn Permit | Không đóng finding |
-| **Partial coverage** | SaaS không có entitlement API | Báo unverified, không giả định sạch |
+| **Joiner** | Account created for right person and role | Chain source → approval → provision → readback |
+| **Mover** | Sales → Finance | Records old role removed and new role granted |
+| **Leaver** | IdP disabled but SaaS token remains | Residual access finding |
+| **Rejoiner** | Same email, new relationship | Does not mislink historical access |
+| **Multiple relationships** | One relationship ends, another remains | Correct relationship scope |
+| **Self-approval** | User approves own admin request when banned | SoD finding and Deny |
+| **Bulk review** | Manager certifies sensitive roles in bulk | Audit reason, risk flag |
+| **SCIM timeout** | PATCH has unknown outcome | Do not self-report verified; readback |
+| **Nested groups** | Direct role removed, nested role still grants access | Effective permission still detected |
+| **JWT stale claim** | Role revoked, token still valid | Audit/runtime checks action Deny per policy |
+| **PAM expiry** | Admin grant expired but SSH session remains | Session residual detected |
+| **Workload retire** | Service principal still has cloud role | Finding |
+| **Untrusted CI** | Fork job attempts to fetch production token | Deny and log action |
+| **Secret leakage** | Raw token appears in logs | Redaction/test prevents storage |
+| **Wrong tenant** | Account A accesses resource B | Deny + auditable target |
+| **Out-of-order JML** | Old Mover event arrives after Leaver | Version/fencing prevents regrant |
+| **Duplicate event** | Queue redelivers same eventId | Does not double-count or mis-operate |
+| **Clock skew** | Producer clock drifted | Timeline includes error metadata |
+| **Audit sink outage** | Collector cannot receive logs | Buffer/gap alert; do not silently drop |
+| **Log tampering** | Attempt to alter/delete records | Detected or blocked by design |
+| **Unauthorized audit read** | Another user views user logs | Deny |
+| **Evidence export** | Auditor downloads data | Proper permissions, redaction, and audit |
+| **Retention expiry** | Record reaches retention limit | Handled per retention/legal hold policy |
+| **Policy change** | Admin disables logging | Approval/audit/alert per risk |
+| **Negative runtime test** | Grant revoked yet API still Permits | Do not close finding |
+| **Partial coverage** | SaaS lacks entitlement API | Report unverified, do not assume clean |
 
-### Nhóm kiểm thử
+### Test Categories
 
-1. **Event schema & serialization:** required fields, enum, version.
+1. **Event schema & serialization:** required fields, enums, versions.
 2. **Provenance & identity mapping:** stable IDs, target mapping.
-3. **End-to-end JML:** proofing, entitlement, session/token termination.
-4. **Access governance:** approval, SoD, reviews và remediation.
-5. **Distributed systems:** retry, duplicates, ordering, clock skew.
-6. **Security of logs:** tamper evidence, role separation, export.
+3. **End-to-end JML:** proofing, entitlements, session/token termination.
+4. **Access governance:** approval, SoD, reviews, and remediation.
+5. **Distributed systems:** retries, duplicates, ordering, clock skew.
+6. **Security of logs:** tamper evidence, role separation, exports.
 7. **Privacy:** masking, retention, no raw secrets.
-8. **Reconciliation & negative access:** target Deny sau revoke.
+8. **Reconciliation & negative access:** target Deny after revocation.
 9. **Failure injection:** collector outage, target unavailable, stale cache.
-10. **Compliance/control evidence:** reproducible queries và scope.
+10. **Compliance/control evidence:** reproducible queries and scope.
 
-## 40. Runbook: khi audit không đủ bằng chứng hoặc phát hiện sai lệch
+## 40. Runbook: When Audits Lack Sufficient Evidence or Detect Discrepancies
 
-### A. Không tìm thấy event cần thiết
+### A. Required Event Not Found
 
-1. Xác định **event type, source system, subject/account và time window**.
-2. Kiểm logging configuration, schema mapping và collection coverage.
-3. Kiểm collector lag, dead-letter queue, dropped events và permission.
-4. Kiểm timezone, clock skew và source version.
-5. Truy xuất raw source evidence nếu có và được phép.
-6. Đánh dấu **UNVERIFIED/EVIDENCE_GAP**, không giả định event không xảy ra.
-7. Khắc phục pipeline và tạo test chống mất log.
+1. Identify **event type, source system, subject/account, and time window**.
+2. Check logging configuration, schema mapping, and collection coverage.
+3. Check collector lag, dead-letter queue, dropped events, and permissions.
+4. Check timezone, clock skew, and source version.
+5. Retrieve raw source evidence if available and authorized.
+6. Mark **UNVERIFIED/EVIDENCE_GAP**, do not assume the event did not happen.
+7. Remediate the pipeline and add tests against log loss.
 
-### B. IAM báo REVOKE nhưng target vẫn Permit
+### B. IAM Reports REVOKE but Target Still Permits
 
-1. Lấy **source event, approval/decision, connector operation ID**.
-2. Kiểm đúng target account, tenant, entitlement và scope.
-3. Readback direct grants, nested group, role inheritance và local accounts.
-4. Kiểm OAuth token, refresh token, SaaS session, PAM và credentials độc lập.
-5. Chặn action nhạy cảm ở PEP/resource server nếu khả thi.
-6. Tạo finding/incident có owner, SLA và bằng chứng.
-7. Đóng sau khi target Deny đúng theo phạm vi kiểm thử.
+1. Gather **source event, approval/decision, connector operation ID**.
+2. Verify correct target account, tenant, entitlement, and scope.
+3. Read back direct grants, nested groups, role inheritance, and local accounts.
+4. Check OAuth tokens, refresh tokens, SaaS sessions, PAM, and independent credentials.
+5. Block sensitive actions at PEP/resource server if feasible.
+6. Create finding/incident with owner, SLA, and evidence.
+7. Close after target accurately Denies within tested scope.
 
-### C. Nghi có log bị sửa hoặc xóa
+### C. Suspected Log Modification or Deletion
 
-1. Bảo toàn nguồn evidence và giới hạn thay đổi tiếp theo.
-2. Kiểm IAM quyền quản lý audit sink, storage và retention.
-3. So sánh hash/signature/checkpoints hoặc independent export khi có.
-4. Kiểm source raw logs, sequence gaps và thao tác quản trị.
-5. Xử lý incident và phân biệt **log tampering** với lỗi ingestion/retention hợp lệ.
-6. Không sửa/xóa bản gốc để làm “timeline đẹp hơn”; ghi correction event riêng.
+1. Preserve evidence sources and restrict further changes.
+2. Check IAM permissions managing audit sink, storage, and retention.
+3. Compare hashes/signatures/checkpoints or independent exports when available.
+4. Inspect raw source logs, sequence gaps, and administrative operations.
+5. Handle incident and distinguish **log tampering** from legitimate ingestion/retention errors.
+6. Do not alter/delete original records to make a "cleaner timeline"; record a separate correction event.
 
-### D. Quyền được cấp không có approval
+### D. Access Granted Without Approval
 
-1. Xác định grant source: birthright, policy auto, direct, exception hay manual.
-2. Kiểm account/identity mapping và thời điểm grant.
-3. So policy/SoD và yêu cầu approval cho entitlement đó.
-4. Kiểm actor thực hiện, delegated authority, role policy version.
-5. Nếu grant trái policy, hạn chế hoặc revoke theo quy trình/rủi ro.
-6. Đối soát target, mở finding và ngăn tái phát.
+1. Identify grant source: birthright, policy auto, direct, exception, or manual.
+2. Check account/identity mapping and grant timestamp.
+3. Compare against policy/SoD and approval requirements for that entitlement.
+4. Check executing actor, delegated authority, and role policy version.
+5. If grant violates policy, restrict or revoke per process/risk.
+6. Reconcile target, open finding, and prevent recurrence.
 
-### E. Leaver còn quyền ở một hệ thống legacy
+### E. Leaver Retains Access in a Legacy System
 
-1. Lấy HRIS effectiveAt, relationshipId và target account ID.
-2. Xác định hệ thống không hỗ trợ SCIM/session API hay chỉ connector lỗi.
-3. Ưu tiên disable account/credential bằng kênh được phép.
-4. Kiểm local session, API key, SSH/VPN/DB connection.
-5. Dùng compensating control ở gateway/network/resource policy khi phù hợp.
-6. Readback và thử action Deny.
-7. Ghi rõ **coverage, risk, owner và deadline**, không tuyên bố sạch nếu chưa chứng minh.
+1. Retrieve HRIS effectiveAt, relationshipId, and target account ID.
+2. Determine whether the system lacks SCIM/session APIs or only the connector failed.
+3. Prioritize disabling accounts/credentials via authorized channels.
+4. Check local sessions, API keys, SSH/VPN/DB connections.
+5. Apply compensating controls at gateway/network/resource policy as appropriate.
+6. Read back and test action Deny.
+7. Document **coverage, risk, owner, and deadline**, without declaring clean if unproven.
 
-## 41. Tình huống xuyên suốt: hành trình audit của Lan
+## 41. End-to-End Scenario: Lan's Audit Journey
 
-Giả sử doanh nghiệp sử dụng **HRIS, IAM/IGA, IdP hỗ trợ MFA và SSO, CRM provision bằng SCIM, Finance API dùng RBAC/ABAC, PAM**, đồng thời có CI/CD và service principals.
+Suppose an enterprise uses **HRIS, IAM/IGA, an IdP supporting MFA and SSO, CRM provisioned via SCIM, Finance API using RBAC/ABAC, PAM**, alongside CI/CD and service principals.
 
-### Giai đoạn 1 — Joiner
+### Stage 1 — Joiner
 
-HRIS tạo identityId **person-2046** và relationship với effectiveAt. IAM/IdP tạo account; MFA enrollment thành công. Business role SALES_READER được cấp theo policy. Một quyền export bổ sung có approval resource owner.
+HRIS creates identityId **person-2046** and relationship with effectiveAt. IAM/IdP creates the account; MFA enrollment succeeds. Business role SALES_READER is granted per policy. An additional export permission receives resource owner approval.
 
-Audit trail liên kết **HRIS identity event, proofing reference, MFA enrollment metadata, role mapping policy, approval và target SCIM readback**. Không ghi mã MFA hoặc password vào log.
+The audit trail links **HRIS identity event, proofing reference, MFA enrollment metadata, role mapping policy, approval, and target SCIM readback**. Neither MFA secrets nor passwords are logged.
 
-### Giai đoạn 2 — Access request và authorization
+### Stage 2 — Access Request and Authorization
 
-Lan xin CUSTOMER_EXPORT để hoàn thành dự án. Manager duyệt nhu cầu nhưng resource owner yêu cầu phạm vi chỉ trên tenant A. Quyền được cấp với expiry, API kiểm **subject, action, resource, tenant, authentication assurance và policyVersion**. Audit không chỉ thấy grant SUCCESS, mà còn ghi rõ **phạm vi đã được phê duyệt**.
+Lan requests CUSTOMER_EXPORT to complete a project. The manager approves the business need, while the resource owner restricts scope to tenant A only. Access is granted with an expiry; the API checks **subject, action, resource, tenant, authentication assurance, and policyVersion**. The audit sees not only grant SUCCESS, but also the **approved scope**.
 
-### Giai đoạn 3 — Mover
+### Stage 3 — Mover
 
-Lan chuyển Sales → Finance. IAM tính desired state mới và gỡ Sales Export. Connector SCIM trả acknowledgement, nhưng CRM local group khác vẫn cấp **customer.export**. Reconciliation phát hiện observed effective permission chưa khớp desired. Audit mở **ResidualAccessFinding**, không đóng Mover vì job đã báo Done.
+Lan transfers Sales → Finance. IAM computes the new desired state and removes Sales Export. The SCIM connector returns an acknowledgement, yet another local CRM group still grants **customer.export**. Reconciliation detects that observed effective permissions do not match desired. The audit opens a **ResidualAccessFinding**, rather than closing Mover because the job reported Done.
 
-### Giai đoạn 4 — Khắc phục
+### Stage 4 — Remediation
 
-Owner xác định group local bị cấp trực tiếp trước đây. IAM/app admin gỡ group đó, resource server test **customer.export** trên tài nguyên kiểm soát trả Deny. Audit kết nối finding → remediation → readback → negative test, với verifiedAt và coverage.
+The owner identifies the directly assigned local group from earlier. IAM/app admin removes that group, and the resource server test of **customer.export** on a controlled resource returns Deny. The audit links finding → remediation → readback → negative test, with verifiedAt and coverage.
 
-### Giai đoạn 5 — Access review và SoD
+### Stage 5 — Access Review and SoD
 
-Campaign quý review quyền Finance. Reviewer có đủ thẩm quyền xác nhận **REPORT_READER**, nhưng không thể tự chứng nhận chính quyền **PAYMENT_APPROVER** nếu SoD policy cấm self-review. Audit kiểm reviewer identity, decision, snapshot/sourceVersion, reason và fulfillment, không chỉ count Certified.
+The quarterly campaign reviews Finance permissions. An authorized reviewer confirms **REPORT_READER**, but cannot self-certify **PAYMENT_APPROVER** if SoD policy forbids self-review. The audit inspects reviewer identity, decision, snapshot/sourceVersion, reason, and fulfillment, not just the Certified count.
 
-### Giai đoạn 6 — Leaver
+### Stage 6 — Leaver
 
-Lan nghỉ việc hiệu lực 16:00. IdP chặn login và revoke sessions; SCIM disable account; OAuth AS xử lý refresh token; PAM terminate sessions. Một SaaS legacy chưa hỗ trợ global logout và còn PAT. Audit kiểm đến **target API action** và ghi finding cho PAT chưa được revoke; Security xử lý issuer key và xác minh Deny sau đó.
+Lan leaves effective 16:00. IdP blocks login and revokes sessions; SCIM disables the account; OAuth AS handles refresh tokens; PAM terminates sessions. A legacy SaaS does not support global logout and retains a PAT. The audit checks down to the **target API action** and records a finding for the unrevoked PAT; Security handles the issuer key and verifies Deny afterward.
 
-### Giai đoạn 7 — Owner chuyển giao cho service
+### Stage 7 — Service Ownership Handover
 
-Lan trước đó là người quản lý một bot báo cáo. Khi Lan Leaver, quyền cá nhân trên vault/CI bị gỡ, nhưng bot production hợp lệ được chuyển owner team. Audit xác minh workload principal riêng, secret rotation theo exposure risk và target grants còn phù hợp; không tự xóa workload chỉ vì human owner đã nghỉ.
+Lan previously managed a reporting bot. When Lan becomes a Leaver, personal permissions on vault/CI are removed, while the valid production bot is transferred to an owner team. The audit verifies the dedicated workload principal, secret rotation per exposure risk, and remaining appropriate target grants; it does not blindly delete the workload merely because the human owner departed.
 
-### Điều học được
+### Key Takeaways
 
-**Audit IAM là chuỗi bằng chứng có thể kiểm tra lại**, không phải một báo cáo “mọi job thành công”. Quan hệ JML, approval, quyền hiệu lực, log session/token, trạng thái ở hệ thống đích và kiểm thử hành vi phải được nối bằng định danh, thời gian và policy rõ ràng.
+**IAM auditing is a verifiable chain of evidence**, not a report saying "all jobs succeeded". JML relationships, approvals, effective permissions, session/token logs, target system states, and behavioral tests must be linked by clear identifiers, timestamps, and policies.
 
-## 42. Checklist xây dựng Audit IAM đáng tin cậy
+## 42. Checklist for Building Reliable IAM Audits
 
-1. **Mục đích:** audit đang đánh giá kiểm soát/rủi ro nào?
-2. **Phạm vi:** đã xác định systems, tenants, time window và population?
-3. **Định nghĩa:** phân biệt log, audit trail, access review, monitoring và compliance?
-4. **Source of truth:** HRIS/contract và workload registry đáng tin?
-5. **Identity linking:** personId/relationshipId/targetAccountId ổn định?
-6. **Actor:** tách requester, beneficiary, approver, connector và resource owner?
+1. **Purpose:** Which control/risk is the audit evaluating?
+2. **Scope:** Are systems, tenants, time windows, and population defined?
+3. **Definitions:** Are logs, audit trails, access reviews, monitoring, and compliance distinguished?
+4. **Source of truth:** Are HRIS/contracts and workload registries trustworthy?
+5. **Identity linking:** Are personId/relationshipId/targetAccountId stable?
+6. **Actor:** Are requester, beneficiary, approver, connector, and resource owner separated?
 7. **Event schema:** eventId/type/version, action, outcome, policy version?
-8. **Correlation:** có sourceEventId, causationId, operationId và correlationId?
-9. **Timestamp:** occurredAt, effectiveAt, observedAt và ingestedAt?
-10. **Joiner:** proofing, enrollment, baseline và approval có evidence?
-11. **Mover:** quyền cũ bị gỡ trước/khi quyền mới được cấp theo risk?
-12. **Leaver:** target action thực sự Deny sau effectiveAt?
-13. **Rejoiner:** quyền cũ không tự hồi sinh theo email lịch sử?
-14. **SSO:** IdP session và local RP sessions được tách rõ?
-15. **OAuth:** token issued/revoked khác resource action enforced?
-16. **SCIM:** connector ack khác target readback?
-17. **RBAC:** role/group/direct grants và hierarchy được tính?
-18. **ABAC:** thuộc tính, source và freshness đáng tin?
-19. **SoD:** static/dynamic conflicts có rule, scope và evidence?
-20. **Access request:** approver authority, business need, expiry hợp lệ?
-21. **Access review:** decision có provenance và version; revoke có fulfillment?
-22. **PAM/JIT:** eligible/active/session/credential được audit riêng?
-23. **Non-human:** service/workload/device có owner, purpose, lifecycle?
-24. **Vault/secrets:** raw credential không bị log; rotation/revoke tại target?
-25. **Audit pipeline:** source authenticity, schema, redaction và delivery?
-26. **Availability:** collector lag, dropped events và sink outage có alert?
-27. **Integrity:** append-only/WORM/signing/checkpoint theo risk?
-28. **Audit of audit:** ai đổi log policy, retention hoặc export?
-29. **Privacy:** chỉ thu đủ, access control và retention rõ?
-30. **Versioning:** sự kiện JML tới sai thứ tự không tạo regrant?
-31. **Reconciliation:** desired vs observed và runtime access?
-32. **Evidence quality:** biết nguồn, timestamp, completeness và confidence?
-33. **Coverage:** thiếu local SaaS/API/PAT hay target logs nào được nêu rõ?
-34. **Testing:** có end-to-end positive/negative JML, SoD, revocation?
-35. **Metrics:** theo dõi verified revocation, residual window, review completion riêng?
-36. **Findings:** mỗi vấn đề có risk, owner, SLA, control và evidence?
-37. **Closure:** đã chứng minh control hiệu quả trong phạm vi được kiểm?
-38. **Limits:** báo cáo không khẳng định rộng hơn dữ liệu có thể quan sát?
+8. **Correlation:** Are sourceEventId, causationId, operationId, and correlationId present?
+9. **Timestamps:** occurredAt, effectiveAt, observedAt, and ingestedAt?
+10. **Joiner:** Do proofing, enrollment, baseline, and approvals have evidence?
+11. **Mover:** Is old access removed before/as new access is granted per risk?
+12. **Leaver:** Are target actions actually Denied after effectiveAt?
+13. **Rejoiner:** Is old access prevented from resurrecting by historical email?
+14. **SSO:** Are IdP sessions and local RP sessions cleanly separated?
+15. **OAuth:** Is token issued/revoked distinguished from resource action enforced?
+16. **SCIM:** Is connector ack distinguished from target readback?
+17. **RBAC:** Are role/group/direct grants and hierarchy computed?
+18. **ABAC:** Are attributes, sources, and freshness trustworthy?
+19. **SoD:** Do static/dynamic conflicts have rules, scope, and evidence?
+20. **Access request:** Are approver authority, business need, and expiry valid?
+21. **Access review:** Do decisions have provenance and versions; do revokes have fulfillment?
+22. **PAM/JIT:** Are eligible/active/session/credential audited separately?
+23. **Non-human:** Do services/workloads/devices have owners, purpose, and lifecycles?
+24. **Vault/secrets:** Are raw credentials excluded from logs; are rotation/revocation verified at targets?
+25. **Audit pipeline:** Source authenticity, schema, redaction, and delivery?
+26. **Availability:** Are collector lag, dropped events, and sink outages alerted?
+27. **Integrity:** Append-only/WORM/signing/checkpoints per risk?
+28. **Audit of audit:** Who modifies log policies, retention, or exports?
+29. **Privacy:** Minimal collection, clear access controls, and retention?
+30. **Versioning:** Do out-of-order JML events avoid causing regrants?
+31. **Reconciliation:** Desired vs observed and runtime access?
+32. **Evidence quality:** Are source, timestamp, completeness, and confidence known?
+33. **Coverage:** Are missing local SaaS/API/PAT or target logs explicitly stated?
+34. **Testing:** Are there end-to-end positive/negative JML, SoD, and revocation tests?
+35. **Metrics:** Are verified revocation, residual window, and review completion tracked separately?
+36. **Findings:** Does each issue have risk, owner, SLA, control, and evidence?
+37. **Closure:** Is control effectiveness proven within the audited scope?
+38. **Limits:** Do reports avoid claiming beyond observable data?
 
-### Ghi nhớ
+### Key Takeaways
 
-**Audit IAM là quá trình kiểm toán danh tính và quyền truy cập dựa trên bằng chứng để xác định ai được cấp quyền gì, bởi ai, theo chính sách nào, khi nào và liệu quyền thực tế có đúng hay không.** Điểm cốt lõi là **không nhầm logging với audit, approval với provisioning, connector success với target state, hoặc session bị đóng với mọi credential đã bị thu hồi**. Một hệ thống đáng tin cần **event schema, stable identity mapping, correlation, timestamp/provenance, bảo vệ log, quyền riêng tư, reconciliation và negative authorization tests**. Trong **Joiner–Mover–Leaver**, audit phải bao phủ **IdP/SSO, SCIM, RBAC/ABAC/PBAC, SoD, access review, PAM/JIT, service/workload identities, token và credential**, đồng thời đánh giá **quyền truy cập tồn dư** bằng bằng chứng ở hệ thống đích thay vì chỉ nhìn trạng thái công việc hành chính.
+**IAM auditing is an evidence-based audit process for identities and access rights to determine who was granted what access, by whom, under which policy, when, and whether effective access is accurate.** The core principle is **never confusing logging with auditing, approval with provisioning, connector success with target state, or session closure with all credentials being revoked**. A reliable system requires **event schemas, stable identity mapping, correlation, timestamps/provenance, log protection, privacy, reconciliation, and negative authorization tests**. Within **Joiner–Mover–Leaver**, auditing must cover **IdP/SSO, SCIM, RBAC/ABAC/PBAC, SoD, access reviews, PAM/JIT, service/workload identities, tokens, and credentials**, while evaluating **residual access** using evidence from target systems rather than looking only at administrative task statuses.

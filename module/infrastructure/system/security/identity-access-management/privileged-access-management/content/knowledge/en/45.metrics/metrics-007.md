@@ -1,320 +1,324 @@
-# Access review completion trong PAM
+# Access review completion in PAM
 
-## 1. Chỉ số này trả lời điều gì?
+## 1. What does this metric tell us?
 
-**Access review completion** là mức độ hoàn tất việc rà soát các quyền truy cập nằm trong một phạm vi đã xác định. Trong quản lý truy cập đặc quyền (PAM), phạm vi đó có thể là quyền quản trị máy chủ, quyền sử dụng tài khoản dùng chung qua vault, vai trò quản trị cơ sở dữ liệu, quyền kích hoạt JIT hoặc quyền vận hành một tài khoản dịch vụ.
+**Access review completion** is the degree to which access reviews within a defined scope have been completed. In Privileged Access Management (PAM), that scope may cover server administrative rights, shared account access via a vault, database administrator roles, JIT activation eligibility, or privileges to operate a service account.
 
-Một chiến dịch access review thường yêu cầu người có thẩm quyền trả lời: **chủ thể này có còn cần quyền này trên tài nguyên này, với phạm vi và thời hạn hiện tại hay không?**
+An access review campaign typically requires an authorized reviewer to answer: **does this principal still need this privilege on this resource, with its current scope and duration?**
 
-Tỷ lệ hoàn tất giúp người quản lý nhận biết tiến độ ra quyết định. Nó không tự chứng minh rằng quyết định đúng, quyền thừa đã được gỡ bỏ hay hệ thống đã tuân thủ mọi yêu cầu kiểm toán.
+Completion rate helps managers track decision progress. It does not by itself prove that decisions were accurate, excess privileges were removed, or the system meets all audit requirements.
 
-Ví dụ, một chiến dịch có 200 mục cần rà soát và đã có 150 quyết định hợp lệ:
+For example, a campaign has 200 items to review and 150 valid decisions have been recorded:
 
 ```text
 Decision completion = 150 / 200 × 100% = 75%
 ```
 
-Con số 75% chưa cho biết:
+The figure 75% does not tell us:
 
-- Bao nhiêu quyết định được đưa ra trước hạn.
-- Người duyệt có đủ thẩm quyền và bằng chứng hay chỉ bấm chấp thuận hàng loạt.
-- Các quyền bị yêu cầu thu hồi đã thực sự biến mất ở hệ thống đích hay chưa.
-- Những tài khoản chưa được kiểm kê có bị bỏ ngoài chiến dịch hay không.
+- How many decisions were made before the deadline.
+- Whether reviewers had sufficient authority and evidence or merely rubber-stamped approvals.
+- Whether privileges marked for revocation have actually disappeared on target systems.
+- Whether uninventoried accounts were left outside the campaign.
 
-Do đó, trong bài này, **completion mặc định là hoàn tất quyết định rà soát hợp lệ**. Việc xử lý thay đổi quyền được đo riêng bằng remediation completion và tỷ lệ đóng toàn bộ vòng đời. Tổ chức có thể chọn định nghĩa khác, nhưng phải ghi rõ trong hợp đồng chỉ số và dùng nhất quán.
+Therefore, in this lesson, **completion defaults to completion of valid review decisions**. Executing privilege changes is measured separately via remediation completion and end-to-end lifecycle closure rate. Organizations may choose a different definition, provided it is explicitly stated in the metric contract and applied consistently.
 
-## 2. Xác định đơn vị đếm trước khi đặt mục tiêu
+## 2. Defining the counting unit before setting targets
 
-### 2.1. Không mặc định một tài khoản bằng một mục rà soát
+### 2.1. Do not equate one account with one review item
 
-Một tài khoản có thể có nhiều quyền trên nhiều hệ thống. Nếu chỉ đếm tài khoản, việc duyệt một quyền có thể vô tình làm toàn bộ tài khoản trông như đã hoàn tất.
+One account can hold multiple privileges across multiple systems. If counting only accounts, approving one privilege could inadvertently make the entire account appear finished.
 
-Một mục rà soát đặc quyền nên gắn với một đối tượng đủ cụ thể, chẳng hạn:
+A privileged review item should tie to a sufficiently specific entity, such as:
 
 ```text
-Chiến dịch
-  + chủ thể hoặc bên chịu trách nhiệm
-  + tài khoản / danh tính
-  + quyền hoặc vai trò
-  + tài nguyên đích
-  + phạm vi áp dụng của quyền
+Campaign
+  + principal or accountable party
+  + account / identity
+  + privilege or role
+  + target resource
+  + applicable scope of the privilege
 ```
 
-Đây là mô hình tham khảo, không phải khóa bắt buộc cho mọi nền tảng. Tổ chức cần điều chỉnh theo cách cấp quyền thực tế và tạo một `review_item_id` ổn định cho từng mục.
+This is a reference model, not a mandatory key for every platform. Organizations must adapt it to actual provisioning structures and assign a stable `review_item_id` to each item.
 
-Ví dụ:
+Examples:
 
-| Mục | Danh tính | Quyền được rà soát | Hệ thống đích | Nội dung cần quyết định |
+| Item | Identity | Privilege under review | Target system | Question to decide |
 |---|---|---|---|---|
-| R-101 | Nhân sự vận hành A | Quyền sử dụng tài khoản quản trị qua vault | Cụm máy chủ sản xuất | Có còn cần quyền sử dụng tài khoản không? |
-| R-102 | Nhân sự vận hành A | Quyền kích hoạt vai trò JIT | Cơ sở dữ liệu sản xuất | Phạm vi, điều kiện và thời hạn có còn phù hợp không? |
-| R-103 | Tài khoản dịch vụ B | Vai trò quản trị ứng dụng | Hệ thống tích hợp | Ứng dụng có cần toàn bộ vai trò này không? |
-| R-104 | Nhóm nhà cung cấp C | Quyền mở phiên đặc quyền | Thiết bị mạng | Hợp đồng và cửa sổ hỗ trợ còn hiệu lực không? |
+| R-101 | Operator A | Right to use admin account via vault | Production server cluster | Is account usage access still needed? |
+| R-102 | Operator A | Eligibility to activate JIT role | Production database | Are scope, conditions, and duration still appropriate? |
+| R-103 | Service account B | Application admin role | Integration system | Does the application need this entire role? |
+| R-104 | Vendor group C | Privilege to open privileged sessions | Network devices | Are the contract and support window still active? |
 
-R-101 hoàn tất không làm R-102 hoàn tất. Với tài khoản dịch vụ, việc không có một cá nhân đăng nhập trực tiếp không loại bỏ trách nhiệm rà soát; chủ ứng dụng hoặc chủ dịch vụ cần chịu trách nhiệm phù hợp.
+Completing R-101 does not complete R-102. For service accounts, lacking a direct human login does not remove review responsibility; the application owner or service owner must carry appropriate accountability.
 
-### 2.2. Quyền qua nhóm, quyền JIT và tài khoản dùng chung
+### 2.2. Group-based privileges, JIT privileges, and shared accounts
 
-Cách đếm phải phản ánh con đường thực tế dẫn đến đặc quyền:
+Counting must reflect the actual path leading to special privileges:
 
-- **Quyền qua nhóm:** xác định đang rà soát thành viên nhóm, việc gán vai trò cho nhóm hay cả hai lớp. Không cộng hai lớp thành một mẫu số mơ hồ.
-- **JIT:** rà soát điều kiện đủ để yêu cầu hoặc kích hoạt quyền, phạm vi được phép và chính sách phê duyệt. Không coi mỗi lần kích hoạt là một mục access review định kỳ nếu chiến dịch không được thiết kế như vậy.
-- **Tài khoản dùng chung:** rà soát cả bên có quyền sử dụng tài khoản và trách nhiệm sở hữu tài khoản theo phạm vi chiến dịch. Không lấy số credential trong vault thay cho số người có quyền sử dụng.
-- **Tài khoản dịch vụ:** rà soát nhu cầu nghiệp vụ, owner, quyền thực tế và phụ thuộc ứng dụng. Credential đã được luân chuyển không có nghĩa quyền đã được rà soát.
-- **Quyền thừa kế:** ghi rõ phạm vi và chuỗi thừa kế để người duyệt không chấp thuận một nhãn vai trò mà không hiểu tài nguyên bị ảnh hưởng.
+- **Group-based privileges:** specify whether reviewing group membership, role assignments to groups, or both layers. Do not merge both layers into one ambiguous denominator.
+- **JIT:** review eligibility to request or activate privileges, allowed scope, and approval policies. Do not treat every individual activation as a periodic access review item unless the campaign is explicitly designed that way.
+- **Shared accounts:** review both parties authorized to use the account and account ownership responsibilities within campaign scope. Do not substitute the number of credentials in the vault for the number of people holding access rights.
+- **Service accounts:** review business justification, owner, effective privileges, and application dependencies. A rotated credential does not mean the privilege has been reviewed.
+- **Inherited privileges:** display exact scope and inheritance chains so reviewers do not approve a role label without understanding impacted resources.
 
-Đơn vị đếm phải đủ chi tiết để tạo hành động sửa đổi, nhưng không chia nhỏ tùy tiện nhằm làm đẹp tỷ lệ.
+The counting unit must be granular enough to drive corrective actions, without arbitrary splitting designed to inflate completion percentages.
 
-## 3. Xây dựng mẫu số có thể giải trình
+## 3. Building an accountable denominator
 
-### 3.1. Chốt phạm vi chiến dịch
+### 3.1. Locking campaign scope
 
-Trước khi phát hành yêu cầu rà soát, cần xác định:
+Before launching review requests, specify:
 
-1. Các môi trường, tài nguyên, loại tài khoản và loại quyền nằm trong phạm vi.
-2. Nguồn kiểm kê: IAM, thư mục, vault, hệ thống JIT và trạng thái quyền tại đích.
-3. Mốc chụp dữ liệu, múi giờ, thời hạn và chính sách áp dụng.
-4. Quy tắc khử trùng lặp và nhận diện đối tượng.
-5. Người chịu trách nhiệm quyết định, quy trình chuyển giao và xử lý thiếu owner.
-6. Điều kiện để quyết định được tính là hợp lệ.
-7. Cách xử lý quyền phát sinh, bị thay đổi hoặc biến mất trong khi chiến dịch đang chạy.
+1. Environments, resources, account types, and privilege types in scope.
+2. Inventory sources: IAM, directories, vault, JIT systems, and privilege state at targets.
+3. Data snapshot timestamp, time zone, deadlines, and applicable policy.
+4. Deduplication and entity identification rules.
+5. Decision owners, delegation workflows, and ownerless-item handling.
+6. Conditions for a decision to count as valid.
+7. Handling of privileges created, modified, or disappearing while the campaign runs.
 
-Nếu phạm vi chỉ gồm tài khoản trong vault, dashboard phải ghi rõ điều đó. Không đổi tên thành “toàn bộ đặc quyền doanh nghiệp” khi chưa đối soát với nguồn phát hiện quyền ngoài PAM.
+If scope includes only accounts inside the vault, the dashboard must say so explicitly. Do not rebrand it as "all enterprise privileges" without reconciling against non-PAM privilege discovery sources.
 
-### 3.2. Mẫu số cố định và mẫu số động
+### 3.2. Fixed denominator vs. rolling denominator
 
-Có hai cách triển khai thường gặp:
+Two common implementations exist:
 
-| Cách đo | Đặc điểm | Điểm cần kiểm soát |
+| Measurement approach | Characteristics | Control points |
 |---|---|---|
-| Chiến dịch theo snapshot | Danh sách đủ điều kiện được chốt tại một mốc | Theo dõi quyền mới bằng luồng bổ sung; không âm thầm xóa mục khó xử lý |
-| Rà soát liên tục | Mục được thêm theo sự kiện, tuổi quyền hoặc hạn định kỳ | Cố định quy tắc chọn cohort và công bố số mục vào/ra mỗi kỳ |
+| Snapshot-based campaign | Eligible item list is frozen at a point in time | Track new privileges via supplemental flows; do not silently delete hard-to-handle items |
+| Continuous review | Items are added by events, privilege age, or periodic timers | Fix cohort selection rules and publish item entry/exit counts each period |
 
-Với chiến dịch snapshot, việc chuyển reviewer không làm giảm mẫu số. Một mục bị chặn vì thiếu dữ liệu vẫn cần được giải quyết; nó không tự trở thành ngoài phạm vi.
+In a snapshot campaign, reassigning a reviewer does not shrink the denominator. An item blocked by missing data still needs resolution; it does not automatically become out of scope.
 
-Nếu phát hiện bản ghi trùng, quyền đã bị xóa trước mốc chụp hoặc tài nguyên bị đưa vào nhầm, có thể hiệu chỉnh phạm vi theo quy trình được phê duyệt. Phải giữ dấu vết trước/sau và lý do, không sửa hồi tố số liệu mà không thông báo.
+If duplicate records, pre-snapshot removed privileges, or mis-scoped resources are found, scope adjustments may occur through an approved process. Maintain before/after trails and reasons; do not retroactively alter figures without notice.
 
-Một bản ghi “quyền đã biến mất” cũng cần được xác minh tại đích. Tùy chính sách, nó có thể được đóng với kết quả xác minh đã gỡ hoặc được ghi nhận là hiệu chỉnh phạm vi. Hai cách này không được trộn lẫn tùy tiện trong cùng chuỗi thời gian.
+A record showing "privilege disappeared" also needs target verification. Depending on policy, it may be closed with verified-removal outcome or recorded as a scope adjustment. These two paths must not be mixed arbitrarily within the same time series.
 
-### 3.3. Chỉ đếm các mục đến hạn khi báo cáo quá hạn
+### 3.3. Count only due items when reporting overdue status
 
-Tại thời điểm báo cáo `T`, đặt:
+At reporting timestamp `T`, let:
 
 ```text
-E(T) = tập mục hợp lệ, thuộc phạm vi và đã đến hạn tại T
-C(T) = tập mục trong E(T) có quyết định hợp lệ tại T
+E(T) = set of valid, in-scope items that have reached due date at T
+C(T) = subset of items in E(T) with a valid decision at T
 
 Decision completion(T) = |C(T)| / |E(T)| × 100%
 ```
 
-Mẫu số này phù hợp để báo cáo tình trạng các mục đã đến hạn. Nếu muốn theo dõi tiến độ cả chiến dịch trước hạn, sử dụng toàn bộ tập đủ điều kiện của chiến dịch và đặt tên riêng, ví dụ `campaign_progress`.
+This denominator fits reporting on due items. To track full-campaign progress ahead of deadlines, use the entire eligible campaign set under a distinct name, such as `campaign_progress`.
 
-Không so sánh trực tiếp hai dashboard khi một bên dùng tất cả mục được giao và bên còn lại chỉ dùng các mục đến hạn.
+Do not compare two dashboards directly when one uses all assigned items and the other uses only due items.
 
-Khi mẫu số bằng 0, trả về **N/A — không có mục đủ điều kiện**, không tự trả 100%. Cần phân biệt “không có việc phải làm” với “đã hoàn tất toàn bộ việc phải làm”.
+When the denominator equals 0, return **N/A — no eligible items**, rather than 100%. Distinguish "no work required" from "all required work completed."
 
-## 4. Một quyết định hợp lệ gồm những gì?
+## 4. What constitutes a valid decision?
 
-### 4.1. Không chỉ là một nút bấm
+### 4.1. Not merely clicking a button
 
-Để tính vào tử số, một mục cần đáp ứng điều kiện mà tổ chức đã công bố. Ví dụ:
+To enter the numerator, an item must satisfy published organizational conditions. For example:
 
-- Đối tượng rà soát được nhận diện rõ và không bị nhầm phiên bản quyền.
-- Reviewer được phân công hợp lệ và có thẩm quyền theo chính sách.
-- Có kết luận rõ: giữ quyền, thu hồi hoặc giảm/thay đổi phạm vi.
-- Có căn cứ đáp ứng chính sách, chẳng hạn nhu cầu công việc, chủ ứng dụng xác nhận hoặc ngoại lệ được phê duyệt.
-- Hoàn tất các lớp duyệt bắt buộc, nếu chính sách yêu cầu nhiều người.
-- Có thời điểm hoàn tất và bằng chứng đủ để truy vết.
-- Không còn yêu cầu bổ sung thông tin hay trạng thái quyết định bị vô hiệu hóa.
+- The reviewed object is clearly identified without confusing privilege versions.
+- The reviewer is validly assigned and holds authority under policy.
+- A clear outcome exists: retain, revoke, or reduce/modify scope.
+- Policy-compliant rationale exists, such as business need, application owner confirmation, or approved exception.
+- Mandatory approval layers are complete, if policy requires multi-stage review.
+- Completion timestamp and sufficient audit evidence exist.
+- No pending requests for additional information or invalidated decision states remain.
 
-Đối với một hệ thống có hai lớp duyệt bắt buộc, người quản lý đã duyệt nhưng chủ tài nguyên chưa duyệt thì mục đó chưa hoàn tất. Không tính từng thao tác duyệt như các mục độc lập.
+For a system with two mandatory approval layers, manager approval without resource-owner approval means the item is not yet complete. Do not count individual approval clicks as independent completed items.
 
-### 4.2. Mô hình trạng thái tham khảo
+### 4.2. Reference state model
 
 ```text
-Chưa giao / Thiếu owner
-          ↓
-       Đã giao
-          ↓
-      Đang rà soát
-          ↓
-   Cần bổ sung dữ liệu ───→ Quay lại rà soát
-          ↓
-   Quyết định hợp lệ
-       ├─ Giữ quyền ───────────────→ Đóng theo chính sách
-       ├─ Thu hồi ─→ Thực thi ─→ Xác minh tại đích ─→ Đóng
-       └─ Giảm quyền → Thực thi → Xác minh tại đích → Đóng
+Unassigned / Ownerless
+          |
+          v
+       Assigned
+          |
+          v
+      Under Review
+          |
+          v
+  Needs More Info ---> Return to Review
+          |
+          v
+    Valid Decision
+       |- Retain --------------> Close per policy
+       |- Revoke -> Execute -> Verify at target -> Close
+       \- Reduce -> Execute -> Verify at target -> Close
 ```
 
-“Quyết định hợp lệ” và “đóng” là hai mốc khác nhau. Với quyết định giữ quyền, có thể không có thay đổi kỹ thuật cần triển khai; việc đóng vẫn phải đáp ứng các điều kiện còn lại của chính sách.
+"Valid decision" and "closed" are two distinct milestones. For retain decisions, no technical change may be needed; closure still requires satisfying remaining policy conditions.
 
-Một ngoại lệ được phê duyệt có thể là cơ sở giữ quyền có điều kiện nếu chính sách cho phép và đã hoàn tất quy trình duyệt. Khi đó phải gắn ngày hết hạn, owner và điều kiện kiểm soát. Một yêu cầu xin ngoại lệ đang chờ duyệt không phải quyết định hoàn tất.
+An approved exception may justify conditional retention if policy permits and approval workflow finishes. In that case, attach expiration date, owner, and control conditions. A pending exception request is not a completed decision.
 
-### 4.3. Các trường hợp không được tính hoàn tất
+### 4.3. Cases not counted as complete
 
-| Tình huống | Cách ghi nhận trong mô hình của bài |
+| Scenario | Recording under this lesson's model |
 |---|---|
-| Reviewer mở màn hình hoặc đọc email nhắc việc | Chưa hoàn tất |
-| Reviewer chuyển mục cho người khác | Chưa hoàn tất; vẫn thuộc mẫu số |
-| Đã chọn “giữ” nhưng thiếu lớp duyệt bắt buộc | Chưa có quyết định hợp lệ |
-| Thiếu owner hoặc không xác định được quyền hiệu lực | Bị chặn; không loại khỏi mẫu số chỉ vì khó xử lý |
-| Đã quyết định thu hồi nhưng hệ thống đích vẫn còn quyền | Hoàn tất quyết định; remediation và đóng vòng đời chưa hoàn tất |
-| Đã quyết định giảm quyền nhưng API chỉ báo tiếp nhận yêu cầu | Chưa xác minh remediation |
-| Ngoại lệ đang xin phê duyệt | Chưa hoàn tất |
-| Quyết định cũ bị mở lại do dữ liệu sai | Không tiếp tục tính là quyết định hợp lệ ở trạng thái hiện tại |
+| Reviewer opens the screen or reads reminder email | Incomplete |
+| Reviewer reassigns item to someone else | Incomplete; remains in denominator |
+| "Retain" selected but mandatory approval layer missing | No valid decision yet |
+| Missing owner or effective privilege cannot be determined | Blocked; do not drop from denominator merely because it is hard |
+| Revoke decided but target system still holds the privilege | Decision complete; remediation and lifecycle closure incomplete |
+| Reduce decided but API only acknowledged request | Remediation not yet verified |
+| Exception approval pending | Incomplete |
+| Prior decision reopened due to bad data | No longer counts as a valid decision in current state |
 
-Nếu dashboard dùng một trạng thái duy nhất tên `DONE`, rất dễ làm lẫn các tình huống trên. Nên lưu riêng trạng thái quyết định, trạng thái remediation và trạng thái đóng.
+If a dashboard uses a single status named `DONE`, it easily conflates the scenarios above. Store decision status, remediation status, and closure status separately.
 
-## 5. Bộ chỉ số đi kèm
+## 5. Companion metric set
 
-### 5.1. Tỷ lệ hoàn tất quyết định
+### 5.1. Decision completion rate
 
 ```text
 Decision completion
-  = số mục có quyết định hợp lệ
-    / số mục đủ điều kiện trong cohort
+  = items with valid decisions
+    / eligible items in cohort
     × 100%
 ```
 
-Giữ quyền, thu hồi và giảm quyền đều có thể là quyết định hợp lệ. Tỷ lệ chỉ phản ánh hoàn tất quy trình quyết định, không đánh giá một loại kết luận là “tốt hơn” loại khác.
+Retain, revoke, and reduce can all be valid decisions. This rate reflects only decision-process completion, without judging one outcome type as "better" than another.
 
-### 5.2. Tỷ lệ hoàn tất đúng hạn
+### 5.2. On-time completion rate
 
 ```text
 On-time decision completion
-  = số mục có quyết định hợp lệ hoàn tất không muộn hơn hạn của mục
-    / số mục đủ điều kiện đã đến hạn
+  = items with valid decisions completed no later than item deadline
+    / eligible due items
     × 100%
 ```
 
-Mẫu số là toàn bộ mục đến hạn, không chỉ các mục đã hoàn tất. Nếu chia số quyết định đúng hạn cho số quyết định đã hoàn tất, đó là một tỷ lệ khác và có thể che giấu nhiều mục chưa được xử lý.
+The denominator is all due items, not only completed items. Dividing on-time decisions by completed decisions yields a different ratio that can hide many unprocessed items.
 
-Một quyết định hoàn tất sau hạn làm tăng completion hiện tại nhưng không được đổi thành đúng hạn. Nếu thời hạn được gia hạn, cần lưu hạn ban đầu và hạn mới để báo cáo cả hiệu quả theo cam kết ban đầu lẫn tiến độ theo thời hạn được phê duyệt.
+A decision finished past deadline raises current completion but must not be changed to on-time. If deadlines are extended, retain both original and revised deadlines to report performance against original commitments alongside progress against approved extensions.
 
 ### 5.3. Remediation completion
 
 ```text
 Remediation completion
-  = số mục cần sửa quyền đã thực thi và xác minh đạt yêu cầu
-    / số mục có quyết định hợp lệ yêu cầu sửa quyền
+  = items needing privilege change that were executed and verified satisfactory
+    / items with valid decisions requiring privilege change
     × 100%
 ```
 
-Cohort và thời điểm tính phải được công bố. Trong chiến dịch snapshot, có thể báo cáo toàn bộ quyết định sửa quyền hiện tại; để đánh giá SLA xử lý, dùng riêng các hành động remediation đã đến hạn.
+Cohort and calculation timestamp must be published. In a snapshot campaign, current privilege-change decisions may be reported overall; for SLA tracking, evaluate remediation actions that have reached their due dates separately.
 
-Thu hồi quyền trong PAM không luôn tương đương xóa tài khoản. Hành động có thể là gỡ thành viên nhóm, bỏ quyền checkout, gỡ vai trò tại đích, hạ phạm vi JIT hoặc chấm dứt quyền của nhà cung cấp. Cần xác minh đúng đường truy cập đã bị loại bỏ.
+Privilege revocation in PAM does not always mean deleting an account. Actions may include removing group membership, removing checkout rights, removing target roles, narrowing JIT scope, or ending vendor access. Verify that the exact access path was eliminated.
 
-### 5.4. Tỷ lệ đóng toàn bộ vòng đời
+### 5.4. End-to-end lifecycle closure rate
 
 ```text
 End-to-end closure
-  = số mục có quyết định hợp lệ và đã đáp ứng điều kiện đóng
-    / số mục đủ điều kiện trong cohort
+  = items with valid decision meeting all closure criteria
+    / eligible items in cohort
     × 100%
 ```
 
-Đối với mục giữ quyền, điều kiện đóng có thể gồm hoàn tất bằng chứng và các lớp phê duyệt. Đối với mục thu hồi/giảm quyền, cần thêm bằng chứng thực thi thành công và xác minh tại đích.
+For retain items, closure criteria may include complete evidence and approval layers. For revoke/reduce items, add successful execution and target verification evidence.
 
-Nếu tổ chức đặt tên “access review completion” cho chỉ số đóng toàn bộ vòng đời, phải mô tả rõ điều đó; không ghép số của mô hình này với số chỉ tính quyết định.
+If an organization names end-to-end closure "access review completion," document that clearly; do not mix figures from this model with decision-only figures.
 
-### 5.5. Backlog, tuổi tồn và mức độ quan trọng
+### 5.5. Backlog, aging, and criticality
 
-Bên cạnh tỷ lệ, nên hiển thị số lượng tuyệt đối:
+Alongside percentages, display absolute counts:
 
-- Mục đến hạn nhưng chưa có quyết định hợp lệ.
-- Mục bị chặn vì thiếu owner, dữ liệu hoặc xung đột reviewer.
-- Mục có quyết định sửa quyền nhưng remediation chưa hoàn tất.
-- Mục quá hạn theo các khoảng tuổi phù hợp, ví dụ 1–7 ngày, 8–30 ngày và trên 30 ngày.
-- Mục bị mở lại, quyết định không hợp lệ hoặc bằng chứng không đủ.
+- Due items lacking a valid decision.
+- Items blocked by missing owners, data, or reviewer conflicts.
+- Items with privilege-change decisions whose remediation is incomplete.
+- Overdue items grouped by meaningful age buckets, e.g., 1–7 days, 8–30 days, and over 30 days.
+- Reopened items, invalidated decisions, or insufficient evidence.
 
-Tuổi quá hạn được tính từ hạn của mục đến thời điểm báo cáo, chỉ áp dụng khi chưa đáp ứng mốc cần đo. Tuổi tồn remediation cần dùng hạn remediation riêng, không lấy hạn ra quyết định thay thế.
+Overdue age is calculated from the item's due date to reporting time, applying only while the target milestone remains unmet. Remediation aging must use its own remediation deadline, not the decision deadline.
 
-Có thể tính tỷ lệ theo trọng số rủi ro nếu trọng số được định nghĩa trước:
-
-```text
-Weighted completion = tổng trọng số mục hoàn tất / tổng trọng số mục đủ điều kiện
-```
-
-Không dùng tỷ lệ có trọng số để thay thế hoàn toàn số lượng thực. Một điểm trọng số tự đặt sau khi chiến dịch chạy có thể khiến số liệu mất khả năng so sánh.
-
-## 6. Ví dụ đầy đủ: 75% quyết định nhưng chưa đóng 75%
-
-Một chiến dịch rà soát quyền đặc quyền có dữ liệu nguồn ban đầu:
+Risk-weighted rates can be calculated if weights are predefined:
 
 ```text
-240 bản ghi nguồn
-  - 20 bản ghi trùng được xác nhận
-  = 220 mục duy nhất
-  - 20 mục ngoài phạm vi được phê duyệt trước khi chốt
-  = 200 mục đủ điều kiện
+Weighted completion = sum of weights of completed items / sum of weights of eligible items
 ```
 
-Cohort 200 mục đã được chốt. Tại thời điểm báo cáo, tất cả đều đã đến hạn. Trong chiến dịch có 12 lượt đổi reviewer, nhưng việc đổi reviewer không tạo thêm mục và không làm giảm mẫu số.
+Do not use weighted rates to replace actual counts entirely. Ad-hoc weights invented after a campaign starts can destroy comparability.
 
-Kết quả hiện tại:
+## 6. Complete example: 75% decided is not 75% closed
 
-| Kết quả | Số mục |
+A privileged access review campaign begins with source data:
+
+```text
+240 source records
+  - 20 confirmed duplicate records
+  = 220 unique items
+  - 20 out-of-scope items approved prior to freeze
+  = 200 eligible items
+```
+
+The 200-item cohort is frozen. At reporting time, all items are due. During the campaign there were 12 reviewer reassignments, which neither create extra items nor shrink the denominator.
+
+Current outcomes:
+
+| Outcome | Item count |
 |---|---:|
-| Quyết định giữ quyền hợp lệ | 110 |
-| Quyết định thu hồi hợp lệ | 30 |
-| Quyết định giảm quyền hợp lệ | 10 |
-| Chưa có quyết định hợp lệ | 50 |
-| **Tổng** | **200** |
+| Valid retain decision | 110 |
+| Valid revoke decision | 30 |
+| Valid reduce decision | 10 |
+| No valid decision yet | 50 |
+| **Total** | **200** |
 
-Trong 150 quyết định hợp lệ, 130 hoàn tất trước hoặc đúng hạn và 20 hoàn tất muộn. Trong 50 mục chưa hoàn tất, có 8 mục đang thiếu thông tin owner; 8 mục này vẫn nằm trong mẫu số 200.
+Among the 150 valid decisions, 130 finished on or before deadline and 20 finished late. Among the 50 incomplete items, 8 lack owner information; those 8 remain in the 200 denominator.
 
-Về remediation:
+Regarding remediation:
 
-| Nhóm cần thay đổi | Cần xử lý | Đã thực thi và xác minh | Chưa xác minh hoàn tất |
+| Change group | Action needed | Executed and verified | Verification pending |
 |---|---:|---:|---:|
-| Thu hồi | 30 | 22 | 8 |
-| Giảm quyền | 10 | 7 | 3 |
-| **Tổng** | **40** | **29** | **11** |
+| Revoke | 30 | 22 | 8 |
+| Reduce | 10 | 7 | 3 |
+| **Total** | **40** | **29** | **11** |
 
-Giả sử toàn bộ 110 mục giữ quyền đã đáp ứng điều kiện đóng, còn 29 mục sửa quyền đã được xác minh và đóng, ta có:
+Assuming all 110 retain items meet closure criteria and the 29 verified change items are closed:
 
 ```text
-Decision completion        = 150 / 200 = 75,0%
-On-time decision completion = 130 / 200 = 65,0%
-Remediation completion     = 29 / 40   = 72,5%
-End-to-end closure         = 139 / 200 = 69,5%
+Decision completion         = 150 / 200 = 75.0%
+On-time decision completion = 130 / 200 = 65.0%
+Remediation completion      = 29 / 40   = 72.5%
+End-to-end closure          = 139 / 200 = 69.5%
 
-Backlog quyết định         = 50 mục
-Backlog remediation        = 11 mục
+Decision backlog            = 50 items
+Remediation backlog         = 11 items
 ```
 
-Hai backlog ở đây thuộc hai giai đoạn khác nhau. Các mục chưa có quyết định chưa được tính vào nhóm 40 mục đã có quyết định yêu cầu sửa quyền.
+The two backlogs belong to different stages. Undecided items are not yet included in the 40 items with privilege-change decisions.
 
-Nếu báo cáo “75% đã an toàn”, người đọc có thể hiểu sai rằng các quyền cần thu hồi đã được gỡ tương ứng. Báo cáo phù hợp hơn là:
+Reporting "75% safe" could mislead readers into thinking privileges needing revocation were correspondingly removed. A better statement is:
 
-> Chiến dịch đã hoàn tất quyết định cho 150/200 mục; 130/200 mục được quyết định đúng hạn. Có 11 mục đã được yêu cầu sửa quyền nhưng chưa xác minh hoàn tất. Tổng cộng 139/200 mục đã đóng toàn bộ vòng đời.
+> The campaign has completed decisions for 150/200 items; 130/200 items were decided on time. 11 items have pending privilege-change verifications. In total, 139/200 items have closed the full lifecycle.
 
-Việc giữ số đếm cùng tỷ lệ làm rõ quy mô công việc còn lại và giảm hiểu lầm do làm tròn.
+Keeping counts alongside ratios clarifies remaining work volume and reduces rounding misunderstandings.
 
-## 7. Thiết kế dữ liệu và phép tính có thể tái tạo
+## 7. Data design and reproducible computation
 
-### 7.1. Dữ liệu tối thiểu
+### 7.1. Minimum data
 
-Một bản ghi phục vụ tổng hợp có thể gồm:
+An aggregation record may contain:
 
-| Nhóm | Trường minh họa | Mục đích |
+| Group | Illustrative fields | Purpose |
 |---|---|---|
-| Định danh | campaign_id, review_item_id, assignment_snapshot_key | Tránh đếm trùng, nối đúng snapshot |
-| Phạm vi | target_id, environment, entitlement_id, risk_tier | Phân tích nơi quyền được áp dụng |
-| Trách nhiệm | owner_id, reviewer_id, reviewer_role | Xác định trách nhiệm và thẩm quyền |
-| Thời hạn | snapshot_at, due_at, original_due_at | Tính cohort và đúng hạn |
-| Quyết định | decision, decision_valid, decision_completed_at | Xác định tử số |
-| Sửa quyền | remediation_required, remediation_due_at, target_verified_at | Tách quyết định và thực thi |
-| Đóng | closed_at, closure_valid | Đo toàn bộ vòng đời |
-| Bằng chứng | policy_version, evidence_ref, event_version | Truy vết và tái tạo |
+| Identity | `campaign_id`, `review_item_id`, `assignment_snapshot_key` | Prevent double-counting, link exact snapshot |
+| Scope | `target_id`, `environment`, `entitlement_id`, `risk_tier` | Analyze where privileges apply |
+| Accountability | `owner_id`, `reviewer_id`, `reviewer_role` | Identify accountability and authority |
+| Deadlines | `snapshot_at`, `due_at`, `original_due_at` | Compute cohorts and timeliness |
+| Decision | `decision`, `decision_valid`, `decision_completed_at` | Determine numerator |
+| Remediation | `remediation_required`, `remediation_due_at`, `target_verified_at` | Separate decision from execution |
+| Closure | `closed_at`, `closure_valid` | Measure full lifecycle |
+| Evidence | `policy_version`, `evidence_ref`, `event_version` | Traceability and reproducibility |
 
-`assignment_snapshot_key` cần giữ ổn định theo mục quyền trong snapshot. Không dùng reviewer hiện tại trong khóa định danh, vì đổi người duyệt không được tạo bản sao của cùng một mục.
+`assignment_snapshot_key` must remain stable per entitlement item in the snapshot. Do not include the current reviewer inside the identity key, because changing reviewers must not create duplicates of the same item.
 
-Không đặt mật khẩu, private key, token hoặc credential thô vào bằng chứng. Dùng tham chiếu tới kho bằng chứng có kiểm soát truy cập; dữ liệu danh tính trên dashboard cũng cần được giới hạn theo vai trò.
+Do not place passwords, private keys, tokens, or raw credentials into evidence. Use references to access-controlled evidence stores; identity details on dashboards must also be role-restricted.
 
-### 7.2. Ví dụ SQL tổng hợp
+### 7.2. SQL aggregation example
 
-Ví dụ dưới đây dùng cú pháp gần PostgreSQL và giả định bảng `review_item_as_of` là **trạng thái hợp lệ tại thời điểm báo cáo**, mỗi `review_item_id` chỉ có một dòng cho một chiến dịch. Đây là mô hình minh họa; tên trường và cú pháp tham số phụ thuộc hệ thống thực tế.
+The example below uses PostgreSQL-like syntax and assumes table `review_item_as_of` holds **valid state as of the reporting timestamp**, with one row per `review_item_id` per campaign. This is an illustrative model; field names and parameter syntax depend on the actual system.
 
 ```sql
 WITH due_items AS (
@@ -381,192 +385,192 @@ SELECT due_count,
 FROM counts;
 ```
 
-Trong ví dụ này, remediation cũng bị giới hạn trong cohort các mục rà soát đã đến hạn. Nếu cần báo cáo toàn bộ remediation đang đến hạn theo SLA riêng, tạo cohort remediation riêng và ghi rõ sự khác biệt.
+In this example, remediation is also scoped to the due review items cohort. To report all remediations due under a separate SLA, create a separate remediation cohort and note the difference.
 
-Phép tính chỉ đáng tin nếu lớp dữ liệu đầu vào bảo đảm:
+Computation is reliable only if the input data layer ensures:
 
-- Quyết định đã hoàn tất các lớp duyệt bắt buộc trước khi đặt `decision_valid = TRUE`.
-- `target_verified_at` chỉ được đặt sau khi đối soát trạng thái quyền đạt yêu cầu, không phải ngay khi gửi lệnh.
-- `closure_valid` kiểm tra đầy đủ điều kiện đóng, không phải cờ được bật bằng tay để tăng tỷ lệ.
-- Các timestamp được chuẩn hóa và không lấy trạng thái phát sinh sau `:as_of`.
-- Không có nhiều dòng cho cùng một mục do join lịch sử phê duyệt hoặc remediation.
+- Decisions passed all mandatory approval layers before setting `decision_valid = TRUE`.
+- `target_verified_at` is set only after reconciling target privilege state, not upon sending the command.
+- `closure_valid` verifies all closure requirements, rather than being a manually toggled flag to boost percentages.
+- Timestamps are normalized and exclude states occurring after `:as_of`.
+- No duplicate rows exist per item due to joining approval or remediation history.
 
-Nếu join một mục với ba sự kiện duyệt rồi dùng `COUNT(*)`, mẫu số có thể tăng từ một thành ba. Cách khắc phục là dựng trạng thái chuẩn một dòng/mục trước khi tổng hợp, không chỉ thêm `DISTINCT` ở cuối để che lỗi mô hình.
+Joining one item with three approval events and using `COUNT(*)` inflates the denominator from one to three. The fix is building a canonical one-row-per-item state before aggregating, rather than slapping `DISTINCT` at the end to mask model defects.
 
-### 7.3. Báo cáo tại một thời điểm trong quá khứ
+### 7.3. Point-in-time historical reporting
 
-Bảng trạng thái hiện tại không đủ để trả lời chính xác “ngày cuối tháng trước đã hoàn tất bao nhiêu mục?” nếu sau đó có mục được mở lại, sửa quyết định hoặc đổi hạn.
+A current-state table cannot accurately answer "how many items were completed on the last day of last month?" if items were later reopened, decisions edited, or deadlines changed.
 
-Có thể dùng snapshot định kỳ hoặc lịch sử sự kiện có phiên bản. Khi tái tạo báo cáo, chỉ chọn phiên bản đã có hiệu lực tại thời điểm cần báo cáo, đồng thời giữ được thời điểm hệ thống ghi nhận.
+Use periodic snapshots or versioned event history. When reconstructing a report, select only versions effective at the reporting timestamp while preserving system-recorded timestamps.
 
-Ví dụ một người duyệt quyết định ngày 28 nhưng sự kiện chỉ được nhập ngày 31:
+For example, an approver decides on the 28th, but the event is ingested only on the 31st:
 
-- Báo cáo theo thời điểm nghiệp vụ cần quy tắc chấp nhận thời gian quyết định và bằng chứng.
-- Báo cáo “hệ thống đã biết gì tại ngày 30” cần xét cả thời điểm ghi nhận.
-- Nếu bổ sung dữ liệu làm thay đổi báo cáo đã phát hành, cần công bố bản điều chỉnh thay vì thay số âm thầm.
+- Business-time reporting requires rules accepting decision timestamps and evidence.
+- "What the system knew on the 30th" reporting requires considering ingest timestamps.
+- If late-arriving data changes a published report, publish a revision notice rather than silently editing figures.
 
-Không tin timestamp do client tự gửi để xác nhận đúng hạn nếu thiếu cơ chế xác thực và kiểm soát phù hợp.
+Do not trust client-supplied timestamps to prove timeliness without appropriate authentication and validation controls.
 
-## 8. Dashboard có thể dẫn tới hành động
+## 8. Actionable dashboards
 
-### 8.1. Những nội dung nên hiển thị
+### 8.1. What should be displayed
 
-Một dashboard vận hành nên trả lời được: còn bao nhiêu mục, rủi ro nằm ở đâu và ai cần xử lý.
+An operational dashboard should answer: how many items remain, where risk sits, and who needs to act.
 
-Ví dụ cho chiến dịch ở phần trên:
+Example for the campaign above:
 
 ```text
-Phạm vi: đặc quyền sản xuất trong snapshot chiến dịch C-45
-Mốc báo cáo: thời điểm đã công bố, kèm múi giờ
+Scope: production privileges in campaign snapshot C-45
+Reporting timestamp: published cutoff, with time zone
 
-Quyết định hợp lệ:           150 / 200  (75,0%)
-Quyết định đúng hạn:         130 / 200  (65,0%)
-Đóng toàn bộ vòng đời:       139 / 200  (69,5%)
-Sửa quyền đã xác minh:        29 / 40   (72,5%)
+Valid decisions:              150 / 200  (75.0%)
+On-time decisions:            130 / 200  (65.0%)
+End-to-end closure:           139 / 200  (69.5%)
+Verified privilege changes:    29 / 40   (72.5%)
 
-Chưa có quyết định:           50
-  Trong đó thiếu thông tin owner: 8
-Sửa quyền chưa xác minh xong: 11
+Undecided:                     50
+  Of which missing owner info:  8
+Pending remediation verify:    11
 ```
 
-Các lát cắt hữu ích gồm môi trường, chủ tài nguyên, loại tài khoản, mức rủi ro, reviewer và tuổi quá hạn. Chỉ đưa thông tin chi tiết danh tính cho người có quyền xem.
+Useful slices include environment, resource owner, account type, risk tier, reviewer, and overdue age. Expose detailed identity data only to authorized viewers.
 
-### 8.2. Tránh trung bình cộng tỷ lệ giữa các nhóm
+### 8.2. Avoid averaging percentages across groups
 
-Giả sử:
+Suppose:
 
-| Nhóm | Hoàn tất | Tổng mục | Tỷ lệ |
+| Group | Completed | Total items | Rate |
 |---|---:|---:|---:|
 | A | 9 | 10 | 90% |
 | B | 50 | 100 | 50% |
 
-Tỷ lệ toàn phạm vi là:
+The full-scope rate is:
 
 ```text
-(9 + 50) / (10 + 100) = 59 / 110 ≈ 53,64%
+(9 + 50) / (10 + 100) = 59 / 110 ≈ 53.64%
 ```
 
-Không lấy `(90% + 50%) / 2 = 70%` làm tỷ lệ hoàn tất chung. Trung bình đó cho một nhóm 10 mục trọng lượng ngang với nhóm 100 mục.
+Do not use `(90% + 50%) / 2 = 70%` as the overall completion rate. That average gives a 10-item group the same weight as a 100-item group.
 
-Khi tổng hợp nhiều chiến dịch, cần xác định đang đếm “lần rà soát theo chiến dịch” hay “quyền duy nhất”. Cùng một quyền xuất hiện ở hai kỳ định kỳ có thể là hai nghĩa vụ rà soát hợp lệ, nhưng không phải hai quyền khác nhau.
+When aggregating across multiple campaigns, clarify whether counting "campaign reviews" or "unique privileges." The same privilege appearing in two periodic cycles represents two valid review obligations, not two distinct privileges.
 
-### 8.3. Phân tích rủi ro phía sau một tỷ lệ cao
+### 8.3. Analyzing risk behind a high rate
 
-Một module PAM có thể đạt 98% completion, nhưng 2% còn lại chứa toàn bộ quyền quản trị cấp cao hoặc tài khoản khẩn cấp của môi trường quan trọng.
+A PAM module may achieve 98% completion, yet the remaining 2% contains all high-level administrative rights or emergency accounts for critical environments.
 
-Vì vậy, báo cáo tổng cần đi kèm:
+Therefore, overall reports should include:
 
-- Số mục quá hạn thuộc nhóm rủi ro cao.
-- Backlog quyền của người đã nghỉ việc hoặc nhà cung cấp hết hợp đồng.
-- Backlog tài khoản dịch vụ không có owner.
-- Quyền thu hồi thất bại hoặc còn đường truy cập thay thế.
-- Nhóm tài nguyên chưa có dữ liệu kiểm kê đáng tin.
+- Overdue items in the high-risk group.
+- Backlog of privileges belonging to terminated staff or expired vendor contracts.
+- Backlog of ownerless service accounts.
+- Failed privilege revocations or remaining alternative access paths.
+- Resource groups lacking reliable inventory data.
 
-Mục tiêu theo mức rủi ro, thời hạn và ngưỡng cảnh báo do tổ chức xác định. Các con số minh họa trong bài không phải yêu cầu pháp lý hay ngưỡng phù hợp chung cho mọi hệ thống.
+Targets by risk tier, deadlines, and alert thresholds are set by the organization. Illustrative numbers in this lesson are neither legal mandates nor universal thresholds for every system.
 
-## 9. Vận hành chiến dịch và xử lý ngoại lệ
+## 9. Operating campaigns and handling exceptions
 
-### 9.1. Trước khi mở chiến dịch
+### 9.1. Before launching the campaign
 
-Đối soát nguồn để phát hiện quyền ngoài PAM, tài khoản mồ côi và owner không còn phù hợp. Xác nhận reviewer có đủ thông tin về quyền hiệu lực, lịch sử sử dụng liên quan và nhu cầu nghiệp vụ.
+Reconcile sources to discover out-of-PAM privileges, orphaned accounts, and stale owners. Confirm reviewers have sufficient context on effective privileges, relevant usage history, and business justification.
 
-Việc không có hoạt động gần đây là tín hiệu để xem xét, không phải bằng chứng duy nhất rằng quyền không cần thiết. Quyền khẩn cấp hoặc tác vụ bảo trì theo chu kỳ dài có thể ít được dùng nhưng vẫn cần cơ sở giữ quyền và kiểm soát riêng.
+Absence of recent activity is a review signal, not sole proof that a privilege is unneeded. Emergency rights or long-cycle maintenance tasks may see rare use yet still require retention justification and dedicated controls.
 
-Nên kiểm tra khả năng thực thi quyết định thu hồi/giảm quyền trước khi chiến dịch bắt đầu. Một quy trình duyệt nhanh nhưng không có kênh thực thi sẽ chuyển backlog từ quyết định sang remediation.
+Verify execution capability for revoke/reduce decisions before the campaign begins. A fast approval workflow lacking an execution channel simply shifts backlog from decisions to remediation.
 
-### 9.2. Trong khi chiến dịch chạy
+### 9.2. While the campaign is running
 
-Nhắc việc theo mức độ quan trọng và thời gian còn lại. Đưa mục thiếu owner vào luồng phân công có trách nhiệm, thay vì để reviewer bất kỳ tự chấp thuận cho xong.
+Send reminders scaled by criticality and remaining time. Route ownerless items into an accountable assignment queue, rather than letting an arbitrary reviewer rubber-stamp them.
 
-Khi người duyệt nghỉ phép hoặc chuyển công tác, ghi nhận chuyển giao, giữ định danh mục và lịch sử trách nhiệm. Không tạo mục mới với hạn mới chỉ để loại bỏ quá hạn của mục cũ.
+When an approver goes on leave or changes roles, record delegation while keeping item IDs and accountability history intact. Do not generate new items with fresh deadlines merely to wipe out overdue status on old items.
 
-Với quyền rủi ro cao, có thể cần ưu tiên xử lý hoặc áp dụng biện pháp hạn chế theo chính sách đã được phê duyệt. Không tự động thu hồi mọi quyền quá hạn nếu chưa đánh giá phụ thuộc ứng dụng và cơ chế phục hồi phù hợp.
+For high-risk privileges, priority handling or approved access restrictions may be required. Do not auto-revoke every overdue privilege without assessing application dependencies and appropriate recovery paths.
 
-### 9.3. Sau quyết định
+### 9.3. Post-decision
 
-Đội thực thi cần nhận được hành động cụ thể, không chỉ một nhãn “reject”. Ví dụ:
+Execution teams need concrete instructions, not merely a "reject" label. Example:
 
 ```text
-Mục R-103:
-- Gỡ vai trò quản trị toàn bộ khỏi tài khoản dịch vụ.
-- Thay bằng quyền thực hiện tác vụ cần thiết theo phạm vi đã duyệt.
-- Kiểm tra quyền hiệu lực tại hệ thống đích.
-- Xác nhận ứng dụng vẫn thực hiện được tác vụ được phép.
-- Lưu bằng chứng thay đổi và kết quả xác minh.
+Item R-103:
+- Remove full admin role from the service account.
+- Replace with permissions required for necessary tasks within approved scope.
+- Check effective privileges on the target system.
+- Confirm the application can still perform authorized tasks.
+- Save change evidence and verification results.
 ```
 
-Việc kiểm tra chức năng không thay thế kiểm tra quyền, và ngược lại. Remediation đạt yêu cầu cần bảo đảm trạng thái quyền đúng với quyết định; thay đổi ứng dụng đi kèm cần có quy trình quản lý riêng.
+Functional testing does not replace privilege verification, and vice versa. Satisfactory remediation must ensure privilege state matches the decision; accompanying application changes require their own change management process.
 
-Nếu thực thi thất bại, giữ mục mở ở giai đoạn remediation, ghi lý do, người xử lý và thời hạn. Không đổi kết luận thành “giữ quyền” chỉ để đóng ticket.
+If execution fails, keep the item open in remediation stage, recording reason, assignee, and due date. Do not change the decision to "retain" merely to close the ticket.
 
-### 9.4. Kết thúc chiến dịch
+### 9.4. Closing the campaign
 
-Khi đóng chiến dịch, lưu báo cáo phạm vi, kết quả, số mục còn mở và các ngoại lệ được phê duyệt. Nếu còn mục tồn được chuyển sang luồng theo dõi khác, phải giữ liên kết để tránh mất trách nhiệm.
+When closing a campaign, archive scope reports, outcomes, open item counts, and approved exceptions. If remaining items transfer to another tracking workflow, preserve linkage so accountability is not lost.
 
-Chiến dịch được kết thúc về mặt lịch vận hành không có nghĩa các nghĩa vụ tồn đọng đã biến mất. Báo cáo cần phản ánh điều đó rõ ràng.
+Closing a campaign on the calendar does not mean open obligations vanished. Reports must reflect that clearly.
 
-## 10. Chất lượng rà soát và những cách số liệu bị làm đẹp
+## 10. Review quality and ways metrics get gamed
 
-### 10.1. Completion cao nhưng kiểm soát yếu
+### 10.1. High completion but weak control
 
-Các dấu hiệu cần được xem xét trong hoạt động bảo đảm chất lượng:
+Warning signs warranting quality assurance review:
 
-- Reviewer chấp thuận rất nhiều mục trong thời gian quá ngắn so với thông tin cần đánh giá.
-- Tất cả quyết định có cùng một lý do chung chung, không liên hệ với nhu cầu quyền.
-- Quyền của người đã nghỉ việc vẫn được giữ lại.
-- Một reviewer tự duyệt quyền của mình trái với chính sách.
-- Tỷ lệ giữ quyền cao bất thường nhưng không có giải trình hoặc mẫu kiểm tra hỗ trợ.
-- Nhiều quyết định bị mở lại sau khi đối soát quyền hiệu lực.
-- Quyết định thu hồi đã tồn tại lâu nhưng quyền vẫn còn tại đích.
+- Reviewers approve large batches too quickly relative to the information requiring evaluation.
+- All decisions share one generic rationale unrelated to privilege needs.
+- Privileges of departed personnel remain retained.
+- A reviewer self-approves their own privileges against policy.
+- Unusually high retention rates without supporting explanations or audit samples.
+- Many decisions are reopened after reconciling effective privileges.
+- Long-standing revoke decisions remain where privileges still persist on targets.
 
-Những dấu hiệu này là đầu vào điều tra, không tự chứng minh gian lận hoặc sai phạm. Một tỷ lệ giữ quyền cao có thể hợp lý nếu việc cấp quyền trước đó đã được kiểm soát tốt.
+These signs are investigation inputs, not automatic proof of fraud or misconduct. A high retention rate may be legitimate if prior provisioning was tightly controlled.
 
-Có thể bổ sung tỷ lệ mẫu rà soát đạt yêu cầu, số quyết định bị vô hiệu hóa, số mục mở lại và mức đầy đủ của bằng chứng. Công bố cỡ mẫu và cách chọn mẫu; không suy rộng vô điều kiện kết quả của vài mục sang toàn bộ chiến dịch.
+Additional metrics can track review sample pass rates, invalidated decisions, reopened items, and evidence completeness. Disclose sample sizes and selection methods; do not unconditionally extrapolate a handful of sampled items across the entire campaign.
 
-### 10.2. Các sai lệch thường gặp
+### 10.2. Common distortions
 
-| Sai lệch | Hậu quả | Cách kiểm soát |
+| Distortion | Consequence | Control |
 |---|---|---|
-| Xóa mục chưa có owner khỏi chiến dịch | Tỷ lệ tăng nhưng rủi ro vẫn tồn tại | Giữ trong mẫu số, theo dõi luồng phân công |
-| Dời hạn hàng loạt rồi chỉ báo cáo hạn mới | Quá hạn cũ biến mất | Lưu hạn ban đầu, công bố thay đổi |
-| Tính mở email hoặc bấm xác nhận là hoàn tất | Tiến độ hình thức | Kiểm tra điều kiện quyết định hợp lệ |
-| Đóng ngay sau khi gửi API thu hồi | Quyền tại đích có thể chưa đổi | Đối soát trạng thái thực tế |
-| Tạo lại mục khi đổi reviewer | Đếm trùng hoặc mất tuổi tồn | Giữ ID mục ổn định |
-| Chỉ đo quyền đã vào vault | Bỏ sót quyền ngoài kiểm soát | Đo coverage và chất lượng kiểm kê riêng |
-| Gộp tỷ lệ các nhóm bằng trung bình cộng | Sai tỷ lệ chung | Cộng tử số và mẫu số đúng cohort |
-| Bỏ mọi ngoại lệ khỏi báo cáo | Che khuất quyền giữ có điều kiện | Hiển thị số ngoại lệ, hạn và owner |
-| Chỉ báo phần trăm | Không thấy quy mô tồn | Hiển thị cả số đếm |
+| Removing ownerless items from campaign | Rate rises while risk remains | Keep in denominator, track assignment workflow |
+| Mass-deferring deadlines then reporting only new dates | Old overdue items disappear | Store original deadlines, disclose changes |
+| Counting email opens or confirmation clicks as complete | Superficial progress | Enforce valid decision conditions |
+| Closing immediately upon calling revoke API | Target privilege may remain unchanged | Reconcile actual target state |
+| Recreating items upon reviewer change | Double-counting or losing aging | Keep item IDs stable |
+| Measuring only vault-onboarded privileges | Misses unmanaged privileges | Measure coverage and inventory quality separately |
+| Averaging group rates arithmetically | Distorts overall rate | Sum numerators and denominators in the right cohort |
+| Dropping all exceptions from reports | Conceals conditionally retained privileges | Show exception counts, expirations, and owners |
+| Reporting percentages alone | Hides backlog scale | Display raw counts alongside |
 
-Completion là chỉ số tiến độ. **Coverage** cho biết phạm vi đã được đưa vào rà soát so với quần thể cần kiểm soát; **decision quality** nói về chất lượng quyết định; **remediation** nói về thay đổi quyền. Bốn khía cạnh này hỗ trợ nhau nhưng không thay thế nhau.
+Completion is a progress metric. **Coverage** indicates how much of the population needing control entered review; **decision quality** reflects decision soundness; **remediation** reflects actual privilege changes. These four dimensions support one another without replacing one another.
 
-## 11. Hợp đồng chỉ số mẫu
+## 11. Sample metric contract
 
-Có thể dùng bản mô tả sau khi triển khai dashboard:
+A specification like this can guide dashboard implementation:
 
 ```yaml
 metric: pam_access_review_decision_completion
-purpose: Theo dõi hoàn tất quyết định rà soát các mục đã đến hạn
+purpose: Track review decision completion for items that have reached due date
 unit: review_item
 population:
-  scope: Quyền đặc quyền thuộc snapshot chiến dịch được phê duyệt
-  cohort: Mục đủ điều kiện có due_at không muộn hơn mốc báo cáo
+  scope: Privileged entitlements in the approved campaign snapshot
+  cohort: Eligible items with due_at no later than reporting timestamp
 numerator:
-  rule: Quyết định hiện hành hợp lệ, hoàn tất trước hoặc tại mốc báo cáo
+  rule: Valid current decision completed on or before reporting timestamp
   outcomes:
     - retain
     - revoke
     - reduce
 denominator:
-  rule: Toàn bộ mục trong cohort, gồm mục bị chặn hoặc thiếu owner
+  rule: All items in cohort, including blocked or ownerless items
 zero_denominator: N_A
 timestamps:
   storage: UTC
-  display: Múi giờ được công bố cùng báo cáo
+  display: Time zone published alongside report
 controls:
-  - ID mục ổn định khi đổi reviewer
-  - Lưu phiên bản chính sách và lịch sử hiệu chỉnh phạm vi
-  - Tách completion khỏi remediation và closure
-  - Không chứa credential trong bằng chứng
+  - Item ID stable across reviewer changes
+  - Retain policy versions and scope adjustment history
+  - Separate completion from remediation and closure
+  - Exclude credentials from evidence
 reporting:
   show_counts: true
   show_on_time: true
@@ -574,50 +578,50 @@ reporting:
   show_remediation_backlog: true
 ```
 
-Đây là cấu hình minh họa, không phải schema của một sản phẩm cụ thể. Khi áp dụng, cần bổ sung owner chỉ số, tần suất cập nhật, độ trễ dữ liệu, cách đối soát và quy trình sửa báo cáo.
+This is an illustrative configuration, not a specific product's schema. In practice, add metric owner, update cadence, data lag, reconciliation procedures, and report correction workflows.
 
-Hợp đồng phải ổn định qua các kỳ. Nếu thay đổi định nghĩa, đánh dấu điểm thay đổi hoặc tính lại lịch sử theo cùng quy tắc trước khi so sánh xu hướng.
+Contracts must remain stable across periods. If definitions change, mark the inflection point or recompute history under the same rules before comparing trends.
 
-## 12. Bài tập thực hành
+## 12. Practice exercise
 
-Một chiến dịch có 120 mục đủ điều kiện và tất cả đã đến hạn. Kết quả:
+A campaign has 120 eligible items, all currently due. Results:
 
-- 70 mục giữ quyền hợp lệ, đều đáp ứng điều kiện đóng.
-- 20 mục thu hồi hợp lệ; đã xác minh thu hồi thành công 15 mục.
-- 10 mục giảm quyền hợp lệ; đã xác minh hoàn tất 6 mục.
-- 20 mục chưa có quyết định hợp lệ, trong đó 5 mục thiếu owner.
-- Có 85 quyết định hợp lệ được hoàn tất trước hoặc đúng hạn.
-- Không có quyết định bị mở lại và không có điều kiện đóng bổ sung chưa đáp ứng ở các mục đã xác minh.
+- 70 items validly retained, all meeting closure criteria.
+- 20 items validly revoked; 15 verified successfully revoked.
+- 10 items validly reduced; 6 verified complete.
+- 20 items lack valid decisions, including 5 lacking owners.
+- 85 valid decisions were completed on or before deadline.
+- No decisions were reopened and no unmet extra closure criteria exist on verified items.
 
-Hãy xác định completion, on-time completion, remediation completion và end-to-end closure.
+Determine decision completion, on-time completion, remediation completion, and end-to-end closure.
 
-**Lời giải:**
+**Solution:**
 
 ```text
-Quyết định hợp lệ = 70 + 20 + 10 = 100
-Decision completion = 100 / 120 ≈ 83,33%
+Valid decisions       = 70 + 20 + 10 = 100
+Decision completion   = 100 / 120 ≈ 83.33%
 
-On-time completion = 85 / 120 ≈ 70,83%
+On-time completion    = 85 / 120 ≈ 70.83%
 
-Mục cần remediation = 20 + 10 = 30
-Remediation hoàn tất = 15 + 6 = 21
-Remediation completion = 21 / 30 = 70,00%
+Items needing change  = 20 + 10 = 30
+Remediation complete  = 15 + 6 = 21
+Remediation completion = 21 / 30 = 70.00%
 
-Mục đóng = 70 + 15 + 6 = 91
-End-to-end closure = 91 / 120 ≈ 75,83%
+Closed items          = 70 + 15 + 6 = 91
+End-to-end closure    = 91 / 120 ≈ 75.83%
 
-Backlog quyết định = 20
-Backlog remediation = 30 - 21 = 9
+Decision backlog      = 20
+Remediation backlog   = 30 - 21 = 9
 ```
 
-Năm mục thiếu owner nằm trong 20 mục chưa có quyết định và vẫn thuộc mẫu số 120. Không trừ chúng trước khi tính.
+The five ownerless items belong to the 20 undecided items and remain in the 120 denominator. Do not subtract them before computing.
 
-Nếu 5 mục thu hồi chưa xác minh vẫn có đặc quyền quản trị sản xuất, báo cáo cần nêu nhóm rủi ro này dù completion đã trên 80%. Hành động tiếp theo là giải quyết trách nhiệm rà soát của 20 mục và xử lý, xác minh 9 mục remediation còn lại theo mức độ quan trọng.
+If the 5 unverified revocations still hold production administrative privileges, the report must call out that risk group even though decision completion exceeds 80%. Next actions are resolving review ownership for the 20 items and executing and verifying the 9 remaining remediations by criticality.
 
-## 13. Những điểm cần ghi nhớ
+## 13. Key points to remember
 
-Access review completion chỉ có ý nghĩa khi người đọc biết đang đếm mục nào, trong phạm vi nào, đến thời điểm nào và thế nào là quyết định hợp lệ.
+Access review completion is meaningful only when readers know which items are counted, in what scope, up to what timestamp, and what defines a valid decision.
 
-Trong PAM, một quyết định thu hồi hoàn tất chưa đồng nghĩa quyền đã được gỡ bỏ. Theo dõi riêng quyết định, đúng hạn, remediation và đóng toàn bộ vòng đời giúp đội vận hành nhìn thấy công việc còn lại ở từng giai đoạn.
+In PAM, completing a revoke decision does not yet mean the privilege was removed. Tracking decisions, timeliness, remediation, and end-to-end closure separately lets operations teams see remaining work at each stage.
 
-Luôn giữ số đếm cùng tỷ lệ, bảo toàn mẫu số có giải trình và đối soát quyền thực tế. Khi kết hợp với coverage, chất lượng quyết định và backlog theo rủi ro, chỉ số mới hỗ trợ được mục tiêu least privilege và trách nhiệm giải trình đối với đặc quyền.
+Always pair counts with ratios, preserve an accountable denominator, and reconcile actual privileges. Combined with coverage, decision quality, and risk-segmented backlogs, the metric supports least privilege and accountability for special privileges.

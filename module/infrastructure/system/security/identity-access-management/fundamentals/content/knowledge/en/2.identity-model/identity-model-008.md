@@ -1,89 +1,89 @@
 # Anonymous identity
 
-Một người chưa đăng nhập vẫn có thể đọc tài liệu công khai, thêm sản phẩm vào giỏ hàng hoặc gửi biểu mẫu liên hệ. Hệ thống cần xử lý các yêu cầu đó dù chưa thiết lập được danh tính tài khoản của người truy cập.
+A person who has not signed in can still read public documentation, add products to a shopping cart, or submit a contact form. The system must handle those requests even though it has not yet established an account identity for the visitor.
 
-Trong IAM, **anonymous identity — danh tính ẩn danh** thường chỉ cách biểu diễn chủ thể mà ứng dụng chưa xác thực hoặc chưa gắn với một danh tính tài khoản đã biết. Cách biểu diễn này giúp ứng dụng áp dụng chính sách, quản lý một số trạng thái tạm thời và ghi nhận hoạt động trong phạm vi phù hợp.
+In IAM, **anonymous identity** usually refers to the representation of a subject that the application has not authenticated or bound to a known account identity. This representation helps the application enforce policies, manage certain temporary states, and record activities within an appropriate scope.
 
-Tuy nhiên, “ẩn danh” không có một nghĩa duy nhất. Chưa đăng nhập không bảo đảm không thể bị nhận diện. Một cookie phiên khách có thể liên kết nhiều hoạt động với nhau. Một tài khoản dùng biệt danh có thể đã được xác thực đầy đủ dù ứng dụng không biết tên pháp lý của người sử dụng.
+However, "anonymous" does not have a single meaning. Not being signed in does not guarantee unidentifiability. A guest session cookie can link multiple activities together. A pseudonymous account can be fully authenticated even though the application does not know the user's legal name.
 
-Hiểu các ranh giới này giúp thiết kế quyền công khai, phiên khách, RBAC, ABAC, luồng đăng nhập và kiểm toán mà không nhầm trạng thái ẩn danh với một mức quyền hoặc một cam kết riêng tư không có căn cứ.
+Understanding these boundaries helps design public permissions, guest sessions, RBAC, ABAC, login flows, and auditing without confusing anonymous status with a permission tier or an unfounded privacy guarantee.
 
-## 1. “Ẩn danh với ai” và “chưa xác thực điều gì”?
+## 1. "Anonymous to whom" and "what is unauthenticated"?
 
-### 1.1. Ẩn danh là một tính chất phụ thuộc ngữ cảnh
+### 1.1. Anonymity is a context-dependent property
 
-Khi nói một hoạt động là ẩn danh, cần xác định bên quan sát và thông tin mà bên đó có thể biết.
+When calling an activity anonymous, you must specify the observer and the information that observer can know.
 
-Ví dụ:
+For example:
 
-- Người đọc diễn đàn không thấy tên thật của tác giả.
-- Ứng dụng không yêu cầu tạo account.
-- Máy chủ không ánh xạ yêu cầu vào một account đã xác thực.
-- Một nhà cung cấp danh tính biết người dùng là ai nhưng ứng dụng nhận chỉ thấy identifier thay thế.
-- Một người quản trị có thể liên kết hoạt động qua log dù giao diện công khai không hiển thị thông tin cá nhân.
+- Forum readers do not see the author's real name.
+- The application does not require creating an account.
+- The server does not map the request to an authenticated account.
+- An identity provider knows who the user is, while the receiving application only sees a substitute identifier.
+- An administrator can correlate activity through logs even though the public UI displays no personal information.
 
-Các trường hợp trên không tương đương.
+The cases above are not equivalent.
 
-Trong bài học này, trọng tâm là **chủ thể chưa có danh tính account được xác thực tại ứng dụng đang xét**. Đây là cách dùng phổ biến trong mô hình truy cập của ứng dụng web và API. Nếu thiết kế yêu cầu bảo vệ danh tính trước một bên quan sát cụ thể, cần mô tả riêng bên quan sát, dữ liệu họ thấy và khả năng liên kết hoạt động.
+In this lesson, the focus is on **a subject that does not yet have an authenticated account identity in the application under consideration**. This is the common usage in web application and API access models. If a design requires protecting identity from a specific observer, you must separately describe the observer, the data they see, and activity linkability.
 
-### 1.2. Chưa đăng nhập không đồng nghĩa không để lại dấu vết
+### 1.2. Not being signed in does not mean leaving no trace
 
-Một yêu cầu chưa đăng nhập vẫn có thể chứa hoặc tạo ra:
+An unauthenticated request can still contain or generate:
 
-- Địa chỉ mạng và thông tin thiết bị/trình duyệt.
-- Cookie hoặc identifier do ứng dụng phát hành trước đó.
-- Thông tin do người dùng nhập.
-- Thời điểm, đường dẫn và nội dung tương tác.
-- Liên kết tới một phiên khách hoặc dữ liệu tạm thời.
+- Network address and device/browser information.
+- Cookies or identifiers previously issued by the application.
+- Information entered by the user.
+- Timestamps, paths, and interaction content.
+- Links to a guest session or temporary data.
 
-Một người cũng có thể gửi email thật trong biểu mẫu khi chưa đăng nhập. Khi đó, ứng dụng đang có dữ liệu liên hệ tự khai báo, nhưng chưa thể kết luận người gửi kiểm soát địa chỉ đó nếu chưa có bước xác minh thích hợp.
+Someone can also submit a real email in a form while not signed in. In that case, the application holds self-declared contact data, yet cannot conclude the sender controls that address without an appropriate verification step.
 
-Không nên hiển thị thông điệp “hoàn toàn không thể nhận diện” chỉ vì trang không có nút đăng nhập.
+Do not display a message claiming "completely unidentifiable" merely because a page has no sign-in button.
 
-### 1.3. Có nhận diện hoạt động không có nghĩa đã xác thực con người
+### 1.3. Being able to recognize activity does not mean a human was authenticated
 
-Một cookie có thể cho phép máy chủ nhận ra rằng hai yêu cầu thuộc cùng một phiên khách.
+A cookie can let the server recognize that two requests belong to the same guest session.
 
-Điều đó không tự chứng minh:
+That does not by itself prove:
 
-- Hai yêu cầu do cùng một con người thực hiện.
-- Người đang dùng trình duyệt là chủ tài khoản cụ thể.
-- Người đó thuộc một tổ chức hoặc tenant.
-- Người đó có quyền đọc dữ liệu của account mà họ khai báo.
-- Danh tính pháp lý của người sử dụng đã được xác minh.
+- Two requests were made by the same human.
+- The person using the browser is the owner of a specific account.
+- That person belongs to an organization or tenant.
+- That person has permission to read data of an account they claim.
+- The user's legal identity has been verified.
 
-Máy dùng chung, cookie bị sao chép, trình duyệt được đặt lại hoặc nhiều thiết bị đều làm quan hệ giữa phiên và con người trở nên không đơn giản.
+Shared computers, copied cookies, reset browsers, or multiple devices all make the relationship between a session and a human non-trivial.
 
-## 2. Phân biệt các khái niệm gần nhau
+## 2. Distinguishing closely related concepts
 
-| Khái niệm | Ý nghĩa trong ngữ cảnh này | Ví dụ | Không nên suy ra |
+| Concept | Meaning in this context | Example | What should not be inferred |
 |---|---|---|---|
-| Unauthenticated | Chưa thiết lập được danh tính qua cơ chế xác thực của ứng dụng | Yêu cầu không có credential đăng nhập | Không có dữ liệu có thể liên kết người truy cập |
-| Anonymous principal | Biểu diễn bảo mật cho chủ thể chưa xác thực, theo quy ước framework hoặc ứng dụng | Principal có loại `ANONYMOUS` | Đây là một account cá nhân riêng |
-| Phiên khách | Ngữ cảnh tạm thời để duy trì trạng thái trước đăng nhập | Giỏ hàng gắn với cookie phiên | Người giữ phiên đã chứng minh danh tính tài khoản |
-| Pseudonymous identity | Danh tính dùng identifier hoặc biệt danh thay cho tên thật | Account `member-872` có cơ chế đăng nhập | Account này chưa xác thực hoặc không thể truy vết |
-| Guest account | Account có phạm vi khách theo thiết kế sản phẩm | Đối tác được mời vào một tenant | Chủ thể chưa đăng nhập |
-| Quyền công khai | Quyền thực hiện một hành động mà không cần danh tính account đã xác thực | Đọc bài giới thiệu sản phẩm | Mọi API hoặc mọi dữ liệu đều công khai |
-| Identity proofing | Quy trình kiểm tra bằng chứng về danh tính được khai báo theo mục tiêu cụ thể | Kiểm tra danh tính khi đăng ký một dịch vụ | Mọi account đăng nhập đều đã trải qua mức xác minh này |
+| Unauthenticated | No identity has been established via the application's authentication mechanism | Request without login credentials | That no data exists that can link the visitor |
+| Anonymous principal | Security representation for an unauthenticated subject, per framework or application convention | Principal of type `ANONYMOUS` | That this is a distinct personal account |
+| Guest session | Temporary context to maintain state prior to sign-in | Shopping cart attached to a session cookie | That the session holder has proven an account identity |
+| Pseudonymous identity | Identity using an identifier or alias instead of a real name | Account `member-872` with a sign-in mechanism | That this account is unauthenticated or untraceable |
+| Guest account | Account with guest scope per product design | Partner invited into a tenant | That the subject is not signed in |
+| Public permission | Permission to perform an action without an authenticated account identity | Reading product introduction articles | That all APIs or all data are public |
+| Identity proofing | Process of checking evidence about a declared identity for a specific purpose | Checking identity when registering for a service | That every login account has undergone this verification level |
 
-Một “guest user” trong hệ thống liên kết danh tính doanh nghiệp có thể là người đã đăng nhập qua tổ chức đối tác. Họ có account, membership và quyền được quản lý, dù giao diện gọi họ là khách.
+A "guest user" in an enterprise federated identity system may be someone who has signed in via a partner organization. They have an account, membership, and managed permissions, even though the UI calls them a guest.
 
-Ngược lại, “khách mua hàng” ở một cửa hàng trực tuyến có thể chỉ là người giữ phiên tạm thời. Vì vậy, chính sách phải dựa vào trạng thái và bằng chứng thực tế, không chỉ dựa vào tên gọi.
+Conversely, a "guest shopper" on an online store may merely be a holder of a temporary session. Therefore, policies must rely on actual state and evidence, not merely labels.
 
-## 3. Biểu diễn anonymous identity trong ngữ cảnh bảo mật
+## 3. Representing anonymous identity in a security context
 
-### 3.1. Dùng trạng thái rõ ràng
+### 3.1. Use explicit states
 
-Một mô hình đơn giản có thể phân biệt:
+A simple model can distinguish:
 
 ```text
 ANONYMOUS
 AUTHENTICATED
 ```
 
-Ứng dụng có thể cần thêm trạng thái như yêu cầu xác thực bổ sung, credential không hợp lệ hoặc đang chờ hoàn tất một bước đăng nhập. Không bắt buộc tất cả framework dùng cùng tên hoặc cùng số trạng thái.
+An application may need additional states such as requiring additional authentication, invalid credentials, or awaiting completion of a login step. Not all frameworks are required to use the same names or the same number of states.
 
-Ngữ cảnh cho yêu cầu ẩn danh có thể được biểu diễn như sau:
+The context for an anonymous request can be represented as follows:
 
 ```json
 {
@@ -95,211 +95,211 @@ Ngữ cảnh cho yêu cầu ẩn danh có thể được biểu diễn như sau:
 }
 ```
 
-Đây là cấu trúc minh họa phía server. `anonymous_session_ref` là tham chiếu nội bộ cho ví dụ; không phải token phiên thật và không phải claim chuẩn của một giao thức.
+This is an illustrative server-side structure. `anonymous_session_ref` is an internal reference for the example; it is not a real session token and not a standard protocol claim.
 
-Các điểm quan trọng:
+Key points:
 
-- `account_id` không được lấy từ dữ liệu tự khai báo để biến yêu cầu thành đã xác thực.
-- Không mặc định có membership chỉ vì client gửi `tenant_id`.
-- Tham chiếu phiên khách không nên được đặt vào trường có nghĩa “account đã đăng nhập”.
-- Context được tạo bởi lớp bảo mật từ các đầu vào đã kiểm tra, không được client trực tiếp quyết định.
+- `account_id` must not be populated from self-declared data to turn the request into authenticated.
+- Do not assume membership simply because the client sent `tenant_id`.
+- A guest session reference should not be placed in a field meaning "logged-in account."
+- Context is created by the security layer from validated inputs, never directly decided by the client.
 
-### 3.2. Principal ẩn danh có thể là đối tượng dùng chung
+### 3.2. An anonymous principal can be a shared object
 
-Một framework có thể tạo principal ẩn danh thay vì trả về `null`. Điều này giúp phần cấp quyền xử lý nhất quán và tránh lỗi khi không có user.
+A framework may create an anonymous principal instead of returning `null`. This helps authorization logic handle cases consistently and avoid errors when no user is present.
 
-Tuy nhiên, principal đó có thể chỉ biểu diễn **một nhóm trạng thái**, chẳng hạn “mọi người chưa đăng nhập”. Nó không phân biệt từng khách.
+However, that principal might only represent **a class of state**, such as "everyone not signed in." It does not distinguish individual guests.
 
-Nếu hệ thống dùng cùng tên `anonymous` cho mọi yêu cầu, không được dùng tên đó làm khóa sở hữu giỏ hàng hoặc tài liệu tạm.
+If the system uses the same name `anonymous` for every request, that name must not be used as the ownership key for a shopping cart or temporary document.
 
 ```text
-Sai:
+Wrong:
   cart.owner = principal.name
-  principal.name = "anonymous" cho mọi khách
+  principal.name = "anonymous" for every guest
 
-Hậu quả:
-  nhiều khách có thể bị gộp vào cùng một phạm vi dữ liệu
+Consequence:
+  multiple guests can be merged into the same data scope
 ```
 
-Quyền cho cả nhóm truy cập công khai và quyền đối với dữ liệu của từng phiên khách là hai quyết định khác nhau.
+Permission for the entire public-access group and permission over each guest session's data are two separate decisions.
 
-### 3.3. Kiểm tra trạng thái xác thực theo ngữ nghĩa framework
+### 3.3. Check authentication status per framework semantics
 
-Việc có principal, có đối tượng authentication hoặc có một cờ trong đối tượng không bảo đảm đó là người dùng đã đăng nhập.
+Having a principal, an authentication object, or a flag in an object does not guarantee it is a logged-in user.
 
-Một số framework dùng token hoặc principal đặc biệt để biểu diễn anonymous. Khi tích hợp, cần sử dụng cách kiểm tra trạng thái mà framework định nghĩa, thay vì tự suy luận “đối tượng khác null là đã xác thực”.
+Some frameworks use special tokens or principals to represent anonymous users. When integrating, use the status check defined by the framework, rather than assuming "non-null object means authenticated."
 
-Tương tự, tên như `ROLE_ANONYMOUS` nếu được framework dùng là một nhãn phục vụ chính sách. Nó không chứng minh danh tính cá nhân và không nên được coi là account thường với một mật khẩu mặc định.
+Similarly, a name like `ROLE_ANONYMOUS` when used by a framework is a policy label. It does not prove an individual identity and should not be treated as a regular account with a default password.
 
-## 4. Cấp quyền cho chủ thể ẩn danh
+## 4. Authorizing anonymous subjects
 
-### 4.1. Từ chối theo mặc định, cho phép theo hành động cụ thể
+### 4.1. Deny by default, allow by specific action
 
-Anonymous identity không có nghĩa “bỏ qua authorization”. Nó là một đầu vào của quyết định cấp quyền.
+Anonymous identity does not mean "skip authorization." It is an input to the authorization decision.
 
-Ví dụ chính sách:
+Policy examples:
 
-| Hành động | Tài nguyên | Điều kiện | Quyết định với khách chưa đăng nhập |
+| Action | Resource | Condition | Decision for unauthenticated guest |
 |---|---|---|---|
-| Đọc bài giới thiệu | Nội dung đã xuất bản công khai | Đúng trạng thái công khai | Cho phép |
-| Tìm sản phẩm | Danh mục công khai | Trong giới hạn sử dụng | Cho phép |
-| Xem giỏ hàng tạm | Giỏ hàng thuộc phiên khách | Có phiên hợp lệ và quyền trên giỏ đó | Có thể cho phép |
-| Xem lịch sử hóa đơn | Dữ liệu account | Cần danh tính account và quyền phù hợp | Từ chối |
-| Duyệt hóa đơn | Hóa đơn doanh nghiệp | Cần role, tenant và điều kiện nghiệp vụ | Từ chối |
-| Đổi quyền người dùng | Cấu hình IAM | Cần quyền quản trị phù hợp | Từ chối |
+| Read intro article | Publicly published content | Correct public status | Allow |
+| Search products | Public catalog | Within usage limits | Allow |
+| View temporary cart | Cart belonging to guest session | Valid session and permission on that cart | Can allow |
+| View invoice history | Account data | Requires account identity and appropriate permission | Deny |
+| Approve invoice | Enterprise invoice | Requires role, tenant, and business conditions | Deny |
+| Change user permissions | IAM configuration | Requires appropriate admin permissions | Deny |
 
-“Công khai” thường là thuộc tính của tài nguyên hoặc tuyến chức năng. Nó không nên tự lan sang toàn bộ tài nguyên cùng loại.
+"Public" is typically an attribute of a resource or route. It should not automatically spread to all resources of the same type.
 
-Ví dụ, bài viết đã xuất bản có thể đọc công khai; bản nháp của cùng bài viết vẫn phải bị bảo vệ.
+For example, a published article may be publicly readable; a draft of the same article must still be protected.
 
-### 4.2. Danh tính chưa xác thực không có quyền chọn account khác
+### 4.2. Unauthenticated identity has no right to select another account
 
-Yêu cầu sau không chứng minh người gọi là chủ account:
+The following request does not prove the caller is the account owner:
 
 ```http
 GET /api/accounts/account-2048/invoices
 X-User-Id: account-2048
 ```
 
-Mã account trong URL hoặc header chỉ là dữ liệu đầu vào nếu không có cơ chế tin cậy bổ sung. Server phải yêu cầu xác thực và kiểm tra quyền phù hợp đối với hóa đơn.
+An account ID in a URL or header is merely input data without an additional trust mechanism. The server must require authentication and check appropriate permissions for the invoices.
 
-Tương tự, endpoint cho khách xem giỏ hàng không được chỉ nhận `cart_id` rồi trả dữ liệu nếu thiết kế đòi hỏi giỏ đó thuộc phiên khách đang giữ.
+Similarly, a guest endpoint to view a cart must not simply accept `cart_id` and return data if the design requires that cart to belong to the active guest session.
 
-### 4.3. RBAC và ABAC vẫn áp dụng được
+### 4.3. RBAC and ABAC still apply
 
-Trong RBAC, hệ thống có thể dùng một nhóm quyền tối thiểu cho truy cập chưa đăng nhập. Quyền đó chỉ nên bao gồm các hành động được công khai có chủ đích.
+In RBAC, the system can use a minimal permission set for unauthenticated access. Those permissions should include only intentionally public actions.
 
-Trong ABAC, chính sách có thể kết hợp trạng thái chủ thể và trạng thái tài nguyên:
+In ABAC, policies can combine subject state and resource state:
 
 ```text
-Cho phép article.read khi:
+Allow article.read when:
   resource.publication_status == "published"
-  và resource.visibility == "public"
+  and resource.visibility == "public"
 ```
 
-Quyền đọc công khai trong ví dụ có thể áp dụng cho cả người đã đăng nhập và chưa đăng nhập. Không cần buộc một người đã đăng nhập phải đăng xuất chỉ để đọc nội dung công khai.
+The public read permission in the example can apply to both signed-in and unsigned-in users. There is no need to force a signed-in user to sign out just to read public content.
 
-Với dữ liệu theo phiên, chính sách cần điều kiện riêng:
+For session-scoped data, policy needs its own condition:
 
 ```text
-Cho phép cart.read khi:
-  guest_session còn hợp lệ
-  và cart.guest_session_ref == guest_session.internal_ref
-  và cart còn trong thời hạn sử dụng
+Allow cart.read when:
+  guest_session is valid
+  and cart.guest_session_ref == guest_session.internal_ref
+  and cart is within usage lifetime
 ```
 
-Đây là mô hình kiểm soát quyền dựa trên phiên được hệ thống cấp, không phải bằng chứng rằng người giữ phiên là một người cụ thể.
+This is an access control model based on a system-issued session, not proof that the session holder is a specific person.
 
-## 5. Phiên khách: có trạng thái nhưng chưa có account đã xác thực
+## 5. Guest sessions: stateful without an authenticated account
 
-### 5.1. Khi nào cần phiên khách?
+### 5.1. When is a guest session needed?
 
-Không phải mọi lượt đọc công khai đều cần tạo session. Một trang giới thiệu tĩnh có thể phục vụ mà không thiết lập identifier riêng cho từng khách.
+Not every public read requires creating a session. A static introduction page can be served without establishing a per-visitor identifier.
 
-Phiên khách hữu ích khi cần duy trì trạng thái như:
+A guest session is useful when state must be maintained, such as:
 
-- Giỏ hàng tạm.
-- Các lựa chọn trong một quy trình nhiều bước.
-- Nội dung biểu mẫu chưa gửi.
-- Một tác vụ tạm thời mà người giữ phiên được phép tiếp tục.
+- A temporary shopping cart.
+- Selections across a multi-step flow.
+- Unsubmitted form content.
+- A temporary task that the session holder is allowed to resume.
 
-Tạo session cho mọi yêu cầu làm tăng dữ liệu, chi phí và khả năng liên kết hoạt động. Nên tạo khi chức năng thực sự cần.
+Creating sessions for every request increases data, cost, and activity linkability. Create them only when functionality truly requires it.
 
-### 5.2. Identifier phiên có thể đồng thời là bí mật truy cập
+### 5.2. A session identifier can also be an access secret
 
-Cần phân biệt ba loại giá trị:
+Three kinds of values must be distinguished:
 
-| Loại | Chức năng | Có nên tự cấp quyền dựa vào nó? |
+| Type | Function | Should permissions be granted based on it alone? |
 |---|---|---|
-| Request ID | Liên kết log của một yêu cầu | Không |
-| Identifier công khai của tài nguyên | Chỉ tới giỏ hàng hoặc bản nháp | Không, trừ khi được thiết kế rõ là capability |
-| Token phiên hoặc capability | Cho phép người giữ thực hiện một tập thao tác theo cơ chế hệ thống | Có thể, nhưng phải kiểm tra tính hợp lệ, phạm vi và điều kiện |
+| Request ID | Correlate logs of a single request | No |
+| Public identifier of resource | Point to a cart or draft | No, unless explicitly designed as a capability |
+| Session token or capability | Allows the holder to perform a set of operations per system mechanism | Potentially, but validity, scope, and conditions must be verified |
 
-Nếu ai giữ token phiên là có thể mở giỏ hàng, token đó là dữ liệu bảo mật. Không thể coi nó vô hại chỉ vì phiên chưa đăng nhập.
+If anyone holding the session token can open the shopping cart, that token is security data. It cannot be treated as harmless merely because the session is not logged in.
 
-Trong cách triển khai dùng token opaque, server cấp giá trị khó đoán, lưu ánh xạ tới ngữ cảnh phiên và kiểm tra giá trị đó ở các yêu cầu tiếp theo. Nên dùng cơ chế session được hỗ trợ và nguồn sinh ngẫu nhiên an toàn của nền tảng, thay vì tự ghép timestamp, số tăng dần hoặc thông tin thiết bị.
+In implementations using opaque tokens, the server issues an unpredictable value, stores a mapping to the session context, and verifies that value on subsequent requests. Use supported session mechanisms and a secure randomness source from the platform, rather than concatenating timestamps, incrementing numbers, or device details.
 
-Nếu hệ thống dùng token tự chứa, tính toàn vẹn, thời hạn, mục đích sử dụng và cơ chế thu hồi cũng cần được thiết kế phù hợp. Một token có chữ ký vẫn không tự chứng minh danh tính con người.
+If the system uses self-contained tokens, integrity, expiration, intended purpose, and revocation mechanisms must also be designed appropriately. A signed token still does not by itself prove a human identity.
 
-### 5.3. Quyền truy cập theo sự sở hữu token
+### 5.3. Access rights via token possession
 
-Trong mô hình capability, việc giữ một giá trị bí mật có thể cho phép một số hành động đối với một tài nguyên cụ thể.
+In a capability model, holding a secret value can permit certain actions on a specific resource.
 
-Ví dụ, một liên kết xem bản nháp có thể cho người giữ nó quyền đọc bản nháp trong thời hạn nhất định mà không cần đăng nhập.
+For example, a draft-viewing link can grant its holder read access to a draft for a set period without signing in.
 
-Đây là một cơ chế cấp quyền có chủ đích. Thiết kế cần xác định:
+This is an intentional authorization mechanism. The design must specify:
 
-- Token cấp quyền cho tài nguyên nào.
-- Được phép đọc, sửa hay chia sẻ.
-- Có thể sử dụng bao nhiêu lần hoặc trong bao lâu.
-- Có thể thu hồi hay thay thế bằng cách nào.
-- Nguy cơ lộ qua lịch sử trình duyệt, referrer, log hoặc việc chuyển tiếp liên kết.
-- Trường hợp nào phải yêu cầu xác thực account.
+- Which resource the token grants access to.
+- Whether reading, editing, or sharing is allowed.
+- How many times or for how long it can be used.
+- How it can be revoked or replaced.
+- Risks of exposure via browser history, referrer, logs, or link forwarding.
+- Which cases must require account authentication.
 
-Không dùng identifier dễ đoán làm capability. Cũng không biến mọi URL chứa mã tài nguyên thành đường dẫn truy cập không cần kiểm tra.
+Do not use predictable identifiers as capabilities. Nor turn every URL containing a resource ID into an unchecked access path.
 
-Đối với dữ liệu nhạy cảm hoặc thao tác đặc quyền, một liên kết bí mật có thể không đủ đáp ứng yêu cầu. Cần chọn cơ chế phù hợp thay vì mặc định “có link là được làm mọi việc”.
+For sensitive data or privileged operations, a secret link may not meet requirements. Choose an appropriate mechanism rather than assuming "having the link allows doing everything."
 
-### 5.4. Bảo vệ phiên khách
+### 5.4. Protecting guest sessions
 
-Với ứng dụng web dùng cookie, các biện pháp thường cần xem xét gồm:
+For web applications using cookies, measures that typically must be considered include:
 
-- HTTPS và thuộc tính `Secure` cho cookie bảo mật.
-- `HttpOnly` khi JavaScript phía client không cần truy cập cookie đó.
-- `SameSite` theo luồng sử dụng.
-- Bảo vệ CSRF cho thao tác thay đổi trạng thái dựa trên cookie.
-- Thời hạn không hoạt động và thời hạn tuyệt đối phù hợp.
-- Cơ chế hủy phiên và dọn dữ liệu tạm.
-- Ngăn identifier phiên xuất hiện trong log hoặc dữ liệu phân tích không cần thiết.
+- HTTPS and the `Secure` attribute for security cookies.
+- `HttpOnly` when client-side JavaScript does not need to access that cookie.
+- `SameSite` aligned with the usage flow.
+- CSRF protection for cookie-based state-changing operations.
+- Appropriate inactivity timeout and absolute lifetime.
+- Session invalidation and temporary data cleanup mechanisms.
+- Preventing session identifiers from appearing unnecessarily in logs or analytics data.
 
-Các thuộc tính cookie có mục tiêu riêng; không thuộc tính nào thay thế toàn bộ kiểm soát xác thực và cấp quyền.
+Cookie attributes serve specific purposes; no single attribute replaces full authentication and authorization controls.
 
-Phiên khách vẫn có thể bị lạm dụng để tạo dữ liệu rác, chiếm tài nguyên hoặc truy cập trạng thái tạm của người khác nếu token bị lộ. Vì vậy, nó cần giới hạn và bảo vệ tương ứng với dữ liệu được giữ.
+Guest sessions can still be abused to generate junk data, consume resources, or access someone else's temporary state if the token leaks. Therefore, they need limits and protections commensurate with the data held.
 
-## 6. Chuyển từ phiên khách sang danh tính đã xác thực
+## 6. Transitioning from guest session to authenticated identity
 
-### 6.1. Xác thực thành công không phải lệnh chuyển toàn bộ dữ liệu
+### 6.1. Successful authentication is not a command to transfer all data
 
-Một khách có giỏ hàng rồi đăng nhập. Ứng dụng cần quyết định dữ liệu nào được giữ, gộp hoặc loại bỏ.
+A guest has a cart and then signs in. The application must decide which data is kept, merged, or discarded.
 
-Không nên có quy tắc chung “mọi thứ của phiên khách trở thành của account vừa đăng nhập”.
+There should not be a blanket rule that "everything in the guest session becomes owned by the newly signed-in account."
 
-Có thể xử lý khác nhau theo loại dữ liệu:
+Data can be handled differently by type:
 
-| Dữ liệu trước đăng nhập | Cách xử lý có thể phù hợp |
+| Pre-login data | Potentially appropriate handling |
 |---|---|
-| Sản phẩm trong giỏ hàng | Gộp theo quy tắc rõ ràng, tính lại giá và khả năng mua |
-| Ngôn ngữ giao diện | Giữ như một tùy chọn nếu không xung đột chính sách |
-| Tenant do khách chọn | Chỉ coi là lựa chọn; kiểm tra membership sau đăng nhập |
-| Role do client gửi | Không sử dụng làm quyền của account |
-| Email tự khai báo | Không tự đánh dấu đã xác minh |
-| Bản nháp có dữ liệu nhạy cảm | Yêu cầu điều kiện chuyển giao phù hợp và xử lý xung đột |
-| Đối tượng đã thuộc account khác | Không chuyển chỉ vì cùng trình duyệt hoặc trùng email |
+| Items in shopping cart | Merge under explicit rules, recalculate prices and availability |
+| UI language | Keep as a preference if it does not conflict with policy |
+| Guest-selected tenant | Treat only as a selection; verify membership after sign-in |
+| Client-sent role | Do not use as an account permission |
+| Self-declared email | Do not automatically mark as verified |
+| Draft with sensitive data | Require appropriate transfer conditions and conflict handling |
+| Object already owned by another account | Do not transfer merely for sharing a browser or matching email |
 
-Trên máy dùng chung, trạng thái khách có thể do người khác tạo trước đó. Việc đăng nhập chứng minh quyền kiểm soát account theo phương thức xác thực, không tự chứng minh người đăng nhập là tác giả của mọi trạng thái đã tồn tại trong trình duyệt.
+On a shared computer, guest state may have been created earlier by someone else. Signing in proves control of the account under the authentication method; it does not automatically prove the signer authored all pre-existing browser state.
 
-### 6.2. Tạo ranh giới phiên mới
+### 6.2. Creating a new session boundary
 
-Sau đăng nhập, nên sử dụng cơ chế của framework để thay đổi identifier phiên hoặc phát hành ngữ cảnh xác thực mới, đồng thời xử lý token cũ theo thiết kế.
+After sign-in, use the framework's mechanism to rotate the session identifier or issue a new authentication context, while handling the old token per design.
 
-Mục tiêu là tránh việc một identifier có trước đăng nhập tiếp tục mở được phiên có quyền cao hơn. Đây là điểm liên quan trực tiếp tới phòng chống session fixation.
+The goal is to prevent a pre-login identifier from continuing to unlock a higher-privilege session. This relates directly to preventing session fixation.
 
-Luồng minh họa:
+Illustrative flow:
 
 ```mermaid
 flowchart TD
-    A[Khách có phiên tạm] --> B[Bắt đầu đăng nhập]
-    B --> C[Xác thực và kiểm tra kết quả]
-    C --> D[Ánh xạ đúng account và kiểm tra trạng thái]
-    D --> E[Tạo ngữ cảnh phiên đã xác thực mới]
-    E --> F[Đánh giá dữ liệu tạm được phép chuyển]
-    F --> G[Gắn dữ liệu theo quy tắc ứng dụng]
-    G --> H[Hủy khả năng dùng ngữ cảnh cũ để nhận quyền mới]
+    A[Guest has temporary session] --> B[Start sign-in]
+    B --> C[Authenticate and verify result]
+    C --> D[Map right account and check status]
+    D --> E[Create new authenticated session context]
+    E --> F[Evaluate temporary data eligible for transfer]
+    F --> G[Attach data per application rules]
+    G --> H[Invalidate ability to use old context for new permissions]
 ```
 
-Ở kiến trúc dùng token, nguyên tắc tương tự là không biến một token khách cũ thành bằng chứng có thể sử dụng lại để nhận quyền account. Cách triển khai phụ thuộc cơ chế xác thực và quản lý phiên đang dùng.
+In token-based architectures, the same principle is never turning an old guest token into reusable evidence for account permissions. Implementation depends on the active authentication and session management mechanisms.
 
-### 6.3. Giả mã cho việc chuyển giỏ hàng
+### 6.3. Pseudocode for transferring a cart
 
 ```text
 function finishLogin(loginResponse, request):
@@ -327,147 +327,147 @@ function finishLogin(loginResponse, request):
     return newSession
 ```
 
-Giả mã chỉ minh họa ranh giới trách nhiệm, không phải mã triển khai hoàn chỉnh.
+The pseudocode only illustrates responsibility boundaries, not complete implementation code.
 
-Trong hệ thống thật, bước chuyển dữ liệu cần kiểm soát đồng thời và tính nhất quán. Ví dụ, hai request cùng hoàn tất đăng nhập không nên chuyển cùng một bản nháp sang hai account hoặc tạo hai kết quả ngoài ý muốn.
+In real systems, the data transfer step needs concurrency and consistency controls. For example, two concurrent login completions must not transfer the same draft to two accounts or produce unintended duplicate results.
 
-Quan trọng hơn, dữ liệu được chuyển là dữ liệu mà phiên khách có quyền kiểm soát theo mô hình đã chọn. Không có bước nào được lấy một account ID do client cung cấp rồi chuyển dữ liệu của account đó.
+More importantly, transferred data is data that the guest session is authorized to control under the chosen model. No step may take a client-supplied account ID and transfer that account's data.
 
-### 6.4. Đăng xuất cần chấm dứt ngữ cảnh có quyền
+### 6.4. Sign-out must terminate the privileged context
 
-Khi đăng xuất, phải hủy hoặc làm mất hiệu lực ngữ cảnh xác thực theo thiết kế. Nếu ứng dụng tiếp tục cho duyệt với trạng thái khách, ngữ cảnh khách mới không được giữ lại quyền account.
+Upon sign-out, the authentication context must be destroyed or invalidated per design. If the application allows continuing to browse in guest state, the new guest context must not retain account permissions.
 
-Cần xem xét cả dữ liệu hiển thị:
+Displayed data must also be reviewed:
 
-- Cache trong ứng dụng phía client.
-- Dữ liệu nhạy cảm còn trong bộ nhớ hoặc giao diện.
-- Giỏ hàng và bản nháp đã được gắn với account.
-- Các token hoặc cookie liên quan.
+- Caches in the client-side application.
+- Sensitive data remaining in memory or UI.
+- Carts and drafts already attached to the account.
+- Related tokens or cookies.
 
-Một khách mới dùng cùng thiết bị không nên nhìn thấy dữ liệu cá nhân của người vừa đăng xuất chỉ vì giao diện vẫn giữ kết quả cũ.
+A new guest using the same device should not see the personal data of the person who just signed out merely because the UI retained old results.
 
-## 7. Không nhầm yêu cầu thiếu credential với xác thực thất bại
+## 7. Do not confuse missing credentials with failed authentication
 
-### 7.1. Ba trường hợp cần tách biệt
+### 7.1. Three cases to keep separate
 
 ```text
-Không gửi credential
-    → có thể xử lý như anonymous nếu endpoint cho phép
+No credentials sent
+    → can be handled as anonymous if the endpoint permits
 
-Gửi credential hợp lệ
-    → thiết lập chủ thể đã xác thực, rồi cấp quyền
+Valid credentials sent
+    → establish authenticated subject, then authorize
 
-Gửi credential không hợp lệ
-    → áp dụng quy tắc lỗi xác thực của endpoint
+Invalid credentials sent
+    → apply the endpoint's authentication error rules
 ```
 
-Credential không hợp lệ có thể là token hết hạn, chữ ký không hợp lệ, issuer không được chấp nhận hoặc token không dành cho API.
+Invalid credentials can be an expired token, invalid signature, unaccepted issuer, or a token not intended for the API.
 
-Không nên tự động coi tất cả các trường hợp này là “khách bình thường” ở một luồng cần đăng nhập. Nếu có bước ghi dữ liệu, việc hạ xuống anonymous có thể làm dữ liệu được ghi vào sai phạm vi hoặc khiến người dùng hiểu sai trạng thái phiên.
+Do not automatically treat all of these cases as "normal guest" on a flow requiring sign-in. If there is a write step, downgrading to anonymous can cause data to be written in the wrong scope or mislead the user about session status.
 
-### 7.2. Endpoint có xác thực tùy chọn phải có hợp đồng rõ ràng
+### 7.2. Endpoints with optional authentication must have a clear contract
 
-Một endpoint công khai có thể hỗ trợ cá nhân hóa khi người dùng đã đăng nhập. Ví dụ, trang sản phẩm luôn công khai nhưng có thêm trạng thái yêu thích nếu có account.
+A public endpoint may support personalization when a user is signed in. For example, a product page is always public yet adds favorite status if an account is present.
 
-Thiết kế cần quy định rõ điều gì xảy ra khi client gửi credential hỏng:
+The design must specify what happens when a client sends broken credentials:
 
-- Trả lỗi để client xử lý phiên.
-- Hoặc tiếp tục phục vụ phần công khai trong những điều kiện được xác định trước.
+- Return an error for the client to handle the session.
+- Or continue serving the public portion under predefined conditions.
 
-Nếu chọn hành vi thứ hai, không được sử dụng claim chưa xác minh hoặc giữ một phần quyền từ credential lỗi. Phản hồi và phía client cũng phải tránh thể hiện rằng danh tính đã được xác thực.
+If choosing the second behavior, never use unverified claims or retain partial permissions from a failed credential. Responses and the client side must also avoid indicating that an identity was authenticated.
 
-Không có lý do để một token đã kiểm tra thất bại vẫn cung cấp `account_id`, role hoặc tenant cho quyết định cấp quyền.
+There is no reason for a token that failed validation to still supply `account_id`, role, or tenant to an authorization decision.
 
-### 7.3. Thực thi ở phía server
+### 7.3. Enforce on the server side
 
-Ẩn nút trên giao diện không bảo vệ API. Endpoint nhạy cảm vẫn cần kiểm tra trạng thái xác thực và quyền khi xử lý yêu cầu trực tiếp.
+Hiding buttons in the UI does not protect the API. Sensitive endpoints still need to check authentication status and permissions when handling direct requests.
 
-Ngược lại, gắn cookie bất kỳ vào request không làm nó trở thành có quyền. Server phải kiểm tra cookie thuộc loại nào, có hợp lệ không và cho phép điều gì.
+Conversely, attaching an arbitrary cookie to a request does not grant it permissions. The server must check what kind of cookie it is, whether it is valid, and what it permits.
 
-Các giá trị như `isGuest=false`, `loggedIn=true` hoặc `role=admin` trong dữ liệu client chỉ là dữ liệu tự khai báo nếu không được thiết lập và kiểm chứng qua cơ chế tin cậy.
+Values like `isGuest=false`, `loggedIn=true`, or `role=admin` in client data are merely self-declared claims unless established and verified through a trusted mechanism.
 
-## 8. SSO và danh tính workload không xóa ranh giới ẩn danh
+## 8. SSO and workload identities do not erase the anonymous boundary
 
-### 8.1. Có phiên ở nhà cung cấp danh tính chưa chắc có phiên ở ứng dụng
+### 8.1. Having a session at the identity provider does not guarantee a session at the application
 
-Một người có thể đã đăng nhập tại nhà cung cấp SSO nhưng ứng dụng vẫn chưa hoàn tất quy trình nhận và kiểm tra kết quả đăng nhập.
+Someone may be signed in at an SSO provider while the application has not yet completed receiving and verifying the login result.
 
-Ứng dụng chỉ nên thiết lập danh tính account sau khi hoàn tất luồng giao thức và ánh xạ theo chính sách của nó.
+The application should establish an account identity only after completing the protocol flow and mapping according to its policy.
 
-Biết địa chỉ email của người truy cập, nhìn thấy một tham số redirect hoặc nhận một chuỗi có hình dạng JWT không đủ để chuyển chủ thể từ anonymous sang authenticated.
+Knowing a visitor's email address, seeing a redirect parameter, or receiving a JWT-shaped string is not enough to transition a subject from anonymous to authenticated.
 
-### 8.2. Backend có credential không làm khách trở thành người dùng đã xác thực
+### 8.2. A backend holding credentials does not make a guest an authenticated user
 
-Một website công khai có thể dùng credential dịch vụ để gọi API nội bộ. API nội bộ nhận diện được workload của website, nhưng người tương tác với website vẫn có thể chưa đăng nhập.
+A public website can use service credentials to call internal APIs. The internal API recognizes the website's workload, yet the person interacting with the website may still not be signed in.
 
-Cần giữ rõ:
+Keep distinct:
 
-- **Actor dịch vụ:** backend đang thực hiện lời gọi.
-- **Chủ thể người dùng:** đã xác thực, chưa xác thực hoặc không có trong tác vụ.
-- **Hành động được ủy quyền cho dịch vụ:** phạm vi mà backend được phép thực hiện.
+- **Service actor:** the backend making the call.
+- **User subject:** authenticated, unauthenticated, or absent from the task.
+- **Actions authorized for the service:** the scope the backend is permitted to execute.
 
-Nếu dịch vụ có quyền rộng nhưng cho mọi khách tùy ý chọn account hoặc tài nguyên đích, dịch vụ có thể bị lợi dụng để thực hiện hành động vượt quyền thay khách.
+If a service has broad permissions yet lets any guest arbitrarily choose a target account or resource, the service can be abused to perform unauthorized actions on a guest's behalf.
 
-Do đó, lớp công khai phải giới hạn thao tác, còn API nội bộ cần kiểm tra quyền của workload và các ràng buộc liên quan. Không gắn một danh tính người dùng giả định chỉ để lời gọi “có user”.
+Therefore, the public layer must restrict operations, and internal APIs must verify workload permissions and related constraints. Do not attach a fabricated user identity merely so the call "has a user."
 
-## 9. Chống lạm dụng mà không giả định đã biết con người
+## 9. Anti-abuse without assuming a known human
 
-Truy cập ẩn danh vẫn cần giới hạn tài nguyên và hành vi. Tuy nhiên, các tín hiệu kỹ thuật không nên bị diễn giải thành bằng chứng chắc chắn về danh tính.
+Anonymous access still needs resource and behavioral limits. However, technical signals should not be interpreted as certain proof of identity.
 
-### 9.1. Identifier phiên không phải “mỗi người một lượt”
+### 9.1. Session identifiers are not "one per person"
 
-Một người có thể tạo nhiều phiên khách hoặc sử dụng nhiều thiết bị. Nhiều người cũng có thể dùng chung một địa chỉ mạng hoặc một trình duyệt.
+One person can create multiple guest sessions or use multiple devices. Many people can also share a single network address or browser.
 
-Vì vậy:
+Therefore:
 
-- Giới hạn theo session chỉ giới hạn một ngữ cảnh phiên.
-- Giới hạn theo IP có thể ảnh hưởng nhiều người cùng mạng.
-- Một chuỗi user-agent không xác định duy nhất thiết bị hoặc người.
-- Cookie bị xóa không đồng nghĩa một con người mới xuất hiện.
+- Rate limiting by session only limits one session context.
+- Rate limiting by IP can affect many people on the same network.
+- A user-agent string does not uniquely identify a device or person.
+- A deleted cookie does not mean a new human appeared.
 
-Có thể kết hợp giới hạn theo endpoint, tài nguyên, phiên, địa chỉ mạng và tổng dung lượng hệ thống. Mỗi tín hiệu có giới hạn riêng và cần được vận hành theo mục đích cụ thể.
+Limits can combine endpoint, resource, session, network address, and total system capacity. Each signal has its own limitations and must be operated for its specific purpose.
 
-### 9.2. Giới hạn dữ liệu và chi phí
+### 9.2. Data and cost limits
 
-Các chức năng ẩn danh có thể cần:
+Anonymous features may require:
 
-- Giới hạn kích thước và số lượng dữ liệu tạm.
-- Thời hạn lưu bản nháp hoặc giỏ hàng.
-- Giới hạn số tác vụ đắt tiền được tạo.
-- Kiểm soát tần suất gửi biểu mẫu hoặc yêu cầu gửi email.
-- Kiểm tra đầu vào và nội dung theo loại chức năng.
-- Cơ chế dọn các tài nguyên không còn được sử dụng.
+- Size and count limits on temporary data.
+- Retention lifetimes for drafts or carts.
+- Limits on the number of expensive tasks created.
+- Frequency controls on form submissions or email-sending requests.
+- Input and content checks tailored to feature type.
+- Cleanup mechanisms for resources no longer in use.
 
-Không nhất thiết cấp cùng hạn mức cho khách và account đã xác thực. Tuy nhiên, đăng nhập thành công cũng không phải lý do bỏ mọi hạn mức.
+Quotas do not have to be identical for guests and authenticated accounts. However, successful sign-in is not a reason to remove all quotas either.
 
-### 9.3. Thử thách bổ sung không tự chứng minh danh tính account
+### 9.3. Additional challenges do not prove account identity
 
-Một cơ chế chống bot có thể hỗ trợ giảm tự động hóa. Nó không tự chứng minh người hoàn tất là chủ account hoặc có quyền với dữ liệu cụ thể.
+An anti-bot mechanism can help reduce automation. It does not by itself prove the person completing it is an account owner or has permission over specific data.
 
-Tương tự, xác nhận một email hoặc sử dụng một liên kết một lần chỉ hỗ trợ kết luận trong phạm vi thiết kế của quy trình đó. Không nên biến một bước xác nhận liên hệ thành quyền quản trị hoặc thành bằng chứng cho mọi thuộc tính hồ sơ.
+Similarly, confirming an email or using a one-time link supports a conclusion only within that workflow's design scope. A contact confirmation step should not be turned into administrative privileges or proof for all profile attributes.
 
-Nếu một hành động cần danh tính account, quyền theo tenant hoặc MFA, phải yêu cầu đúng các điều kiện đó. Cơ chế giảm lạm dụng và cơ chế xác thực/cấp quyền có vai trò khác nhau.
+If an action requires an account identity, tenant permissions, or MFA, those exact conditions must be required. Anti-abuse mechanisms and authentication/authorization mechanisms serve different roles.
 
-## 10. Quyền riêng tư và kiểm toán
+## 10. Privacy and auditing
 
-### 10.1. Thu thập theo nhu cầu của chức năng
+### 10.1. Collect according to functional need
 
-Không phải mọi trang công khai đều cần một identifier bền vững. Nếu chức năng chỉ cần trả tài liệu công khai, việc tạo hồ sơ theo dõi dài hạn có thể không cần thiết.
+Not every public page needs a durable identifier. If a feature only needs to serve public documentation, creating a long-term tracking profile may be unnecessary.
 
-Với phiên khách có trạng thái, cần xác định:
+For stateful guest sessions, determine:
 
-- Dữ liệu nào phải giữ để chức năng hoạt động.
-- Identifier có phạm vi và thời hạn ra sao.
-- Có liên kết hoạt động trước và sau đăng nhập không.
-- Bên nào được truy cập liên kết đó.
-- Dữ liệu và log được lưu trong bao lâu.
-- Thông tin hiển thị cho người dùng có phản ánh đúng cách vận hành không.
+- Which data must be kept for the feature to work.
+- What scope and lifetime the identifier has.
+- Whether pre-login and post-login activities are linked.
+- Which parties may access that link.
+- How long data and logs are retained.
+- Whether user-facing disclosures accurately reflect actual operation.
 
-Không gọi dữ liệu là không thể liên kết chỉ vì không lưu tên thật.
+Do not call data unlinkable merely because real names are not stored.
 
-### 10.2. Ghi nhận đúng mức hiểu biết
+### 10.2. Record the exact level of knowledge
 
-Một sự kiện có thể được ghi như sau:
+An event can be logged as follows:
 
 ```json
 {
@@ -485,120 +485,120 @@ Một sự kiện có thể được ghi như sau:
 }
 ```
 
-Các giá trị trên chỉ là ví dụ. `guest_context_ref` là tham chiếu nội bộ được phép dùng để liên kết sự kiện, không phải raw cookie hoặc bearer token.
+The values above are examples only. `guest_context_ref` is an internal reference permitted for correlating events, not a raw cookie or bearer token.
 
-Nếu không có phiên khách, trường tham chiếu có thể không tồn tại. Không cần tạo session chỉ để mọi log đều có một user ID.
+If there is no guest session, the reference field may be absent. Do not create sessions merely so every log entry has a user ID.
 
-Log nên thể hiện giới hạn kết luận: hệ thống biết một yêu cầu được phép dựa trên phiên khách hợp lệ; nó không biết chắc người thật nào đứng sau.
+Logs should reflect the limits of conclusions: the system knows a request was allowed based on a valid guest session; it does not know for certain which real human sits behind it.
 
-### 10.3. Bảo vệ các dữ liệu có thể trở thành credential
+### 10.3. Protect data that can act as credentials
 
-Không ghi toàn bộ:
+Do not log full:
 
-- Token phiên khách.
-- Cookie xác thực.
-- Capability hoặc liên kết bí mật.
-- Token truy cập.
-- Nội dung biểu mẫu nhạy cảm chỉ để thuận tiện gỡ lỗi.
+- Guest session tokens.
+- Authentication cookies.
+- Capabilities or secret links.
+- Access tokens.
+- Sensitive form contents merely for debugging convenience.
 
-Một identifier dùng trong log nên được tách khỏi giá trị cho phép truy cập. Dữ liệu liên kết trong log vẫn có thể nhạy cảm và cần quyền truy cập, mục đích cùng thời hạn lưu phù hợp.
+An identifier used in logs should be separated from values granting access. Correlated data in logs can still be sensitive and requires appropriate access permissions, purpose, and retention limits.
 
-Nếu hệ thống lưu địa chỉ mạng phục vụ vận hành hoặc chống lạm dụng, không được mặc định đó là mã định danh con người. Cũng cần kiểm soát dữ liệu này theo mục đích đã xác định.
+If the system stores network addresses for operations or anti-abuse, do not treat them as human identifiers by default. This data must also be controlled according to its defined purpose.
 
-### 10.4. Liên kết trước và sau đăng nhập là một quyết định dữ liệu
+### 10.4. Linking pre- and post-login is a data decision
 
-Việc chuyển giỏ hàng sang account và việc hợp nhất mọi hoạt động duyệt web trước đó là hai mục đích khác nhau.
+Transferring a cart to an account and merging all prior browsing activity are two distinct purposes.
 
-Một tính năng có thể cần chuyển vài mục trong giỏ hàng nhưng không cần tạo hồ sơ theo dõi vĩnh viễn toàn bộ lịch sử khách.
+A feature may need to transfer a few cart items without creating a permanent tracking profile of the entire guest history.
 
-Vì vậy, cần quy định riêng:
+Therefore, specify separately:
 
-- Dữ liệu vận hành nào được chuyển để hoàn tất chức năng.
-- Quan hệ nào được giữ cho kiểm toán.
-- Dữ liệu phân tích nào được liên kết.
-- Khi nào liên kết bị xóa hoặc không được tạo.
+- Which operational data is transferred to complete functionality.
+- Which relationships are kept for auditing.
+- Which analytics data is linked.
+- When links are deleted or not created.
 
-Không coi việc người dùng đăng nhập là lý do tự động mở rộng mọi mục đích xử lý dữ liệu trước đó.
+Do not treat user sign-in as a reason to automatically expand all prior data-processing purposes.
 
-## 11. Ví dụ thực tế và cách suy luận
+## 11. Practical examples and reasoning
 
-### 11.1. Tài liệu công khai và bản nháp nội bộ
+### 11.1. Public documentation and internal drafts
 
-Một cổng tài liệu cho phép khách đọc bài đã xuất bản. Mỗi bài có identifier và trạng thái xuất bản.
+A documentation portal lets guests read published articles. Each article has an identifier and publication status.
 
-**Quyết định đúng:** endpoint kiểm tra trạng thái công khai của tài nguyên. Biết identifier của bản nháp không làm khách có quyền đọc bản nháp.
+**Right decision:** the endpoint checks the resource's public status. Knowing a draft's identifier does not grant guests permission to read the draft.
 
-Nếu chỉ đánh dấu toàn bộ `/documents/**` là công khai mà bỏ kiểm tra từng đối tượng, tài liệu nội bộ có thể bị lộ. Quyền công khai phải đúng với tài nguyên thực tế.
+Simply marking all of `/documents/**` as public while skipping per-object checks can expose internal documents. Public permissions must match actual resources.
 
-### 11.2. Hai khách cùng có principal tên “anonymous”
+### 11.2. Two guests sharing a principal named "anonymous"
 
-Khách A và khách B cùng thêm dữ liệu vào giỏ hàng.
+Guest A and guest B both add data to shopping carts.
 
-**Quyết định đúng:** mỗi phiên có ngữ cảnh dữ liệu riêng theo cơ chế phiên. Principal ẩn danh dùng chung chỉ giúp áp chính sách chung; không dùng nó làm khóa sở hữu.
+**Right decision:** each session has its own data context per the session mechanism. A shared anonymous principal only helps apply general policies; do not use it as an ownership key.
 
-Khi khách A gửi identifier giỏ của khách B, server vẫn kiểm tra quan hệ với phiên đang giữ hoặc capability phù hợp. Không cho phép chỉ vì cả hai đều là anonymous.
+When guest A sends guest B's cart identifier, the server still checks the relationship to the active session or an appropriate capability. Do not allow it merely because both are anonymous.
 
-### 11.3. Mất cookie của bản nháp
+### 11.3. Losing the cookie for a draft
 
-Một người tạo bản nháp trong phiên khách, xóa cookie rồi quay lại yêu cầu lấy dữ liệu bằng tên đã nhập.
+Someone creates a draft in a guest session, deletes cookies, and returns requesting the data using the name they entered.
 
-**Quyết định đúng:** tên tự khai báo không đủ để khôi phục quyền truy cập. Hệ thống cần cơ chế khôi phục đã thiết kế, chẳng hạn một quy trình xác minh quyền kiểm soát phù hợp hoặc một capability khôi phục đã cấp trước đó.
+**Right decision:** a self-declared name is not enough to recover access. The system needs a designed recovery mechanism, such as an appropriate proof-of-control workflow or a previously issued recovery capability.
 
-Nếu chức năng không có cách chứng minh quyền kiểm soát khác, có thể không khôi phục được dữ liệu. Không nên tạo một cửa hậu cho phép lấy mọi bản nháp chỉ bằng thông tin đoán được.
+If the feature has no other way to prove control, the data may be unrecoverable. Do not create a backdoor allowing anyone to retrieve any draft merely with guessable information.
 
-Điều này cần được cân nhắc khi thiết kế trải nghiệm: dữ liệu quan trọng không nên chỉ phụ thuộc vào một phiên tạm mà người dùng không hiểu giới hạn của nó.
+This should be considered in experience design: critical data should not depend solely on a temporary session whose limits users do not understand.
 
-### 11.4. Người dùng đăng nhập sau khi ai đó đã dùng máy
+### 11.4. A user signs in after someone else used the computer
 
-Một máy dùng chung có giỏ hàng khách do người A tạo. Sau đó người B đăng nhập.
+A shared machine has a guest cart created by person A. Later person B signs in.
 
-**Quyết định đúng:** áp dụng quy tắc chuyển giỏ hàng và xác nhận phù hợp với tính chất dữ liệu. Không kết luận người B là tác giả mọi hành động khách trước đó.
+**Right decision:** apply cart-transfer rules and confirmation suited to the data's sensitivity. Do not conclude person B authored all prior guest actions.
 
-Với dữ liệu nhạy cảm, có thể cần tránh chuyển tự động. Với dữ liệu ít nhạy cảm như danh sách sản phẩm, có thể cho phép lựa chọn gộp hoặc bỏ qua.
+For sensitive data, automatic transfer may need to be avoided. For low-sensitivity data like a product list, an option to merge or discard can be offered.
 
-### 11.5. Backend gọi API bằng danh tính dịch vụ
+### 11.5. Backend calling an API with a service identity
 
-Một biểu mẫu công khai gửi yêu cầu tới backend; backend dùng credential riêng để tạo bản ghi trong hệ thống nội bộ.
+A public form sends requests to a backend; the backend uses its own credentials to create records in an internal system.
 
-**Quyết định đúng:** backend chỉ cho khách sử dụng tập thao tác đã công khai và kiểm tra dữ liệu đầu vào. API nội bộ nhận diện workload nhưng không được suy ra đã có một người dùng doanh nghiệp được xác thực.
+**Right decision:** the backend allows guests to use only the published set of operations and validates input data. The internal API recognizes the workload yet must not infer an enterprise user was authenticated.
 
-Nếu cần tạo yêu cầu thay mặt một nhân viên cụ thể, phải có bằng chứng và quyền phù hợp cho quan hệ đó, thay vì lấy email nhân viên do khách nhập làm subject đã xác thực.
+If requests must be created on behalf of a specific employee, there must be evidence and appropriate permissions for that relationship, rather than taking an employee email entered by a guest as an authenticated subject.
 
-## 12. Những lỗi thiết kế cần tránh
+## 12. Design mistakes to avoid
 
-| Lỗi | Hậu quả | Cách thiết kế phù hợp |
+| Mistake | Consequence | Appropriate design |
 |---|---|---|
-| Coi không đăng nhập là không thể nhận diện | Cam kết riêng tư sai với dữ liệu thực tế | Mô tả rõ phạm vi ẩn danh và dữ liệu có thể liên kết |
-| Dùng một account `anonymous` chung cho mọi dữ liệu | Trộn quyền sở hữu giữa các khách | Tách principal phân loại khỏi ngữ cảnh phiên/tài nguyên |
-| Coi có đối tượng principal là đã đăng nhập | Bỏ qua trạng thái anonymous của framework | Kiểm tra trạng thái theo ngữ nghĩa framework |
-| Tin `userId`, role hoặc tenant do client gửi | Gắn nhầm danh tính và vượt quyền | Thiết lập ngữ cảnh từ nguồn tin cậy và kiểm tra phạm vi |
-| Dùng mã tăng dần làm token truy cập bản nháp | Người khác có thể đoán và mở dữ liệu | Dùng cơ chế session/capability phù hợp và kiểm tra quyền |
-| Giữ nguyên token khách khi nâng quyền | Tăng nguy cơ session fixation | Tạo ngữ cảnh xác thực mới và xử lý token cũ |
-| Chuyển mọi trạng thái khách sang account | Gộp sai dữ liệu hoặc thuộc tính chưa xác minh | Chỉ chuyển dữ liệu được phép theo quy tắc rõ ràng |
-| Hạ credential lỗi thành khách ở mọi endpoint | Che giấu lỗi và có thể ghi sai phạm vi | Quy định rõ hợp đồng xác thực của từng endpoint |
-| Coi IP hoặc cookie là một con người duy nhất | Giới hạn và kết luận sai | Dùng tín hiệu đúng mục đích, ghi rõ giới hạn |
-| Ghi token khách hoặc liên kết bí mật vào log | Log trở thành nguồn truy cập trái phép | Dùng tham chiếu kiểm toán tách khỏi credential |
-| Coi credential của backend là xác thực người dùng | Dịch vụ bị dùng để làm thay ngoài ý muốn | Phân biệt actor workload với chủ thể người dùng |
+| Treating unauthenticated as unidentifiable | Privacy promises conflict with actual data | Clearly state anonymity scope and linkable data |
+| Using one shared `anonymous` account for all data | Mixing ownership across guests | Separate classification principal from session/resource context |
+| Treating presence of a principal object as signed in | Ignoring the framework's anonymous state | Check state per framework semantics |
+| Trusting client-sent `userId`, role, or tenant | Wrong identity attribution and privilege escalation | Establish context from trusted source and verify scope |
+| Using sequential IDs as draft access tokens | Others can guess and open data | Use suitable session/capability mechanisms and check permissions |
+| Keeping the old guest token upon privilege upgrade | Increases session fixation risk | Create new authentication context and handle old token |
+| Transferring all guest state to the account | Wrongly merging data or unverified attributes | Transfer only permitted data per explicit rules |
+| Downgrading failed credentials to guest on all endpoints | Hides errors and can write in wrong scope | Define explicit auth contract per endpoint |
+| Treating an IP or cookie as a unique human | Wrong rate limits and conclusions | Use signals for their intended purpose, note limits |
+| Logging guest tokens or secret links | Logs become a source of unauthorized access | Use audit references separate from credentials |
+| Treating backend credentials as user authentication | Service gets used to act beyond intent | Separate workload actor from human user subject |
 
-## 13. Các câu hỏi cần trả lời trước khi triển khai
+## 13. Questions to answer before implementation
 
-1. **Ẩn danh trong phạm vi nào?** Chưa xác thực account tại ứng dụng hay cần bảo vệ danh tính trước một bên quan sát cụ thể?
-2. **Hành động nào thực sự công khai?** Chính sách có kiểm tra đúng tài nguyên và trạng thái xuất bản không?
-3. **Có cần session không?** Nếu chỉ phục vụ dữ liệu công khai, có thể tránh tạo identifier riêng không?
-4. **Dữ liệu tạm thuộc phạm vi nào?** Principal dùng chung, phiên riêng và quyền trên tài nguyên đã được tách rõ chưa?
-5. **Giá trị nào là credential?** Token phiên, capability và identifier công khai đã được phân biệt chưa?
-6. **Đăng nhập thay đổi điều gì?** Ngữ cảnh mới được tạo ra sao và dữ liệu nào được phép chuyển?
-7. **Credential hỏng được xử lý thế nào?** Endpoint có quy tắc rõ cho thiếu credential, hợp lệ và không hợp lệ không?
-8. **Đăng xuất có làm sạch đúng chỗ không?** Quyền account và dữ liệu nhạy cảm có còn ở phiên khách hoặc giao diện không?
-9. **Chống lạm dụng bằng tín hiệu gì?** Giới hạn có vô tình coi IP, cookie hoặc thiết bị là một con người không?
-10. **Log cho phép kết luận gì?** Có đủ dữ liệu giải thích quyết định mà không lưu credential hoặc khẳng định danh tính quá mức không?
-11. **Trạng thái tạm sống bao lâu?** Có giới hạn dung lượng, thời hạn và cơ chế dọn dữ liệu không?
-12. **Thông tin cho người dùng có đúng không?** Cách gọi “ẩn danh” có phù hợp với việc thu thập và liên kết dữ liệu thực tế không?
+1. **Anonymous in what scope?** Unauthenticated account at the application, or protecting identity from a specific observer?
+2. **Which actions are truly public?** Does policy check the exact resource and publication status?
+3. **Is a session needed?** If only serving public data, can creating a per-visitor identifier be avoided?
+4. **What scope does temporary data belong to?** Are shared principal, individual session, and resource permissions clearly separated?
+5. **Which values are credentials?** Have session tokens, capabilities, and public identifiers been distinguished?
+6. **What does sign-in change?** How is the new context created and which data may be transferred?
+7. **How are broken credentials handled?** Do endpoints have clear rules for missing, valid, and invalid credentials?
+8. **Does sign-out clean up in the right places?** Do account permissions or sensitive data remain in the guest session or UI?
+9. **Which signals prevent abuse?** Do limits accidentally treat an IP, cookie, or device as one human?
+10. **What do logs allow concluding?** Is there enough data to explain decisions without storing credentials or overclaiming identity?
+11. **How long does temporary state live?** Are there size limits, expirations, and cleanup mechanisms?
+12. **Is user-facing information accurate?** Does the term "anonymous" match actual data collection and linking?
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key takeaways
 
-Anonymous identity trong một ứng dụng IAM thường là cách biểu diễn chủ thể chưa có danh tính account được xác thực. Nó không đồng nghĩa không có session, không có dữ liệu cá nhân, không thể liên kết hoạt động hoặc không cần cấp quyền.
+Anonymous identity in an IAM application is usually the representation of a subject without an authenticated account identity. It does not mean no session exists, no personal data exists, activities cannot be linked, or authorization is unnecessary.
 
-Quyền công khai phải được cho phép theo hành động và tài nguyên cụ thể. Quyền đối với trạng thái khách cần một cơ chế phiên hoặc capability phù hợp; principal ẩn danh dùng chung không đủ để phân biệt quyền sở hữu của từng khách.
+Public permissions must be granted by specific action and resource. Permissions over guest state require an appropriate session or capability mechanism; a shared anonymous principal is not enough to distinguish ownership across individual guests.
 
-Khi chuyển sang account đã xác thực, cần tạo ranh giới phiên mới, kiểm tra dữ liệu được chuyển và giữ rõ nguồn tin cậy của thuộc tính. Việc quản lý quyền tối thiểu, vòng đời phiên, workload và kiểm toán vẫn áp dụng đầy đủ, kể cả khi người tương tác chưa đăng nhập.
+When transitioning to an authenticated account, establish a new session boundary, validate transferred data, and keep attribute trust provenance clear. Least-privilege management, session lifecycles, workloads, and auditing still apply in full, even when the interacting user has not signed in.

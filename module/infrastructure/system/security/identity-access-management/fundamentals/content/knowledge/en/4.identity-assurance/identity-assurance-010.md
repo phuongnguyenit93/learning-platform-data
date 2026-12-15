@@ -1,72 +1,72 @@
 # FAL1
 
-## 1. FAL1 là gì?
+## 1. What Is FAL1?
 
-**Federation Assurance Level 1 — FAL1** là mức bảo đảm cơ bản cho giao dịch liên kết danh tính trong bộ hướng dẫn NIST. Mức này tập trung vào việc bên sử dụng danh tính nhận và kiểm tra assertion từ bên cung cấp danh tính để thiết lập phiên cho đúng chủ thể.
+**Federation Assurance Level 1 — FAL1** is the baseline assurance level for identity federation transactions in the NIST guidelines. This level focuses on the identity consumer receiving and verifying an assertion from an identity provider to establish a session for the right subject.
 
-Bài học sử dụng **NIST SP 800-63C-4, bản final tháng 7/2025**, làm mốc yêu cầu. Cần ghi rõ phiên bản khi mô tả hoặc đánh giá một mức FAL, vì cách tổ chức yêu cầu đã thay đổi qua các bản. [Thông tin xuất bản chính thức](https://csrc.nist.gov/pubs/sp/800/63/c/4/final)
+This lesson uses **NIST SP 800-63C-4, final release July 2025**, as the baseline for requirements. Always state the version when describing or evaluating an FAL level, as how requirements are organized has changed across revisions. [Official publication information](https://csrc.nist.gov/pubs/sp/800/63/c/4/final)
 
-Trong kiến trúc thường gặp:
+In common architectures:
 
-- **Identity Provider — IdP** xác thực người dùng và phát hành assertion.
-- **Relying Party — RP** nhận, kiểm tra assertion và thiết lập phiên tại ứng dụng.
-- **Assertion** là phát biểu có thể kiểm chứng về chủ thể hoặc sự kiện xác thực. ID token trong OIDC và SAML assertion là những ví dụ.
-- **Subscriber** là người có tài khoản được sử dụng trong quá trình liên kết danh tính.
+- **Identity Provider — IdP** authenticates the user and issues an assertion.
+- **Relying Party — RP** receives and validates the assertion, and establishes a session at the application.
+- **Assertion** is a verifiable statement about a subject or authentication event. ID tokens in OIDC and SAML assertions are examples.
+- **Subscriber** is the person whose account is used in the federation process.
 
-FAL1 cho phép nhiều lựa chọn triển khai, nhưng vẫn có yêu cầu bắt buộc. Một ứng dụng chỉ giải mã token rồi lấy tên người dùng chưa đủ căn cứ kết luận giao dịch được bảo vệ ở FAL1.
+FAL1 permits several deployment choices, yet still carries mandatory requirements. An application that simply decodes a token and extracts a username lacks sufficient basis to conclude the transaction is protected at FAL1.
 
-Sau bài học, bạn có thể phân biệt các yêu cầu chính của FAL1, giải thích bearer assertion, thiết kế việc kiểm tra tại RP và nhận ra giới hạn của mức bảo đảm này trong một hệ thống IAM.
+After this lesson, you will be able to distinguish the key requirements of FAL1, explain bearer assertions, design verification at the RP, and recognize the limits of this assurance level within an IAM system.
 
-## 2. FAL1 không đồng nghĩa IAL1, AAL1 hoặc quyền thấp
+## 2. FAL1 Does Not Mean IAL1, AAL1, or Low Permissions
 
-| Khía cạnh | Câu hỏi chính |
+| Aspect | Primary Question |
 |---|---|
-| Identity Assurance Level — IAL | Tài khoản đã được liên hệ với danh tính thực bằng quy trình nào? |
-| Authentication Assurance Level — AAL | Lần xác thực bằng authenticator có mức bảo đảm ra sao? |
-| Federation Assurance Level — FAL | Giao dịch chuyển và tiếp nhận bằng chứng danh tính được bảo vệ thế nào? |
-| Phân quyền | Chủ thể được thực hiện hành động nào trên tài nguyên nào? |
+| Identity Assurance Level — IAL | Through which process was the account linked to a real-world identity? |
+| Authentication Assurance Level — AAL | What assurance level does the authenticator-based authentication have? |
+| Federation Assurance Level — FAL | How is the transaction conveying and receiving identity evidence protected? |
+| Authorization | Which actions may the subject perform on which resources? |
 
-Các trục được lựa chọn theo rủi ro và mục đích dịch vụ; không bắt buộc có cùng số mức. [NIST: Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/)
+Axes are selected according to service risk and purpose; they do not have to share the same level number. [NIST: Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/)
 
-Ví dụ, người dùng có thể xác thực bằng cơ chế mạnh tại IdP nhưng RP vẫn tiếp nhận phản hồi sai giao dịch. Bảo vệ tốt ở bước xác thực không tự sửa lỗi ở bước federation.
+For example, a user may authenticate with a strong mechanism at the IdP, yet the RP still accepts a response from the wrong transaction. Strong protection at the authentication step does not fix bugs at the federation step.
 
-Ngược lại, việc RP kiểm tra federation đúng không tạo quyền xem mọi tài nguyên. Sau khi thiết lập phiên, ứng dụng vẫn áp dụng RBAC, ABAC, quan hệ với tài nguyên và các điều kiện ít quyền nhất đã thiết kế.
+Conversely, proper federation validation at the RP does not grant permission to view all resources. After establishing a session, the application still enforces RBAC, ABAC, resource relationships, and designed least-privilege conditions.
 
-Không nên biểu diễn FAL1 như một vai trò nghiệp vụ. Nhãn này không có nghĩa người dùng chỉ được đọc, không được ghi hoặc chắc chắn không có đặc quyền; chính sách cấp quyền phải quyết định những việc đó riêng biệt.
+FAL1 should not be represented as a business role. This label does not mean the user is read-only, cannot write, or certainly holds no privileges; authorization policy must decide those separately.
 
-## 3. Yêu cầu nổi bật của FAL1 theo Revision 4
+## 3. Notable Requirements of FAL1 Under Revision 4
 
-| Nội dung | Vị trí trong FAL1 |
+| Item | Position in FAL1 |
 |---|---|
-| IdP ký assertion bằng cơ chế mật mã được chấp nhận | Bắt buộc |
-| RP kiểm tra chữ ký bằng khóa gắn với IdP dự kiến | Bắt buộc |
-| Assertion giới hạn audience; RP xác nhận mình thuộc tập bên nhận | Bắt buộc |
-| Chống phát lại assertion tại mỗi RP | Bắt buộc |
-| Chống assertion injection | Khuyến nghị trong định nghĩa FAL1 |
-| Giao dịch được khởi tạo tại RP | Khuyến nghị |
-| Audience chỉ gồm một RP | Khuyến nghị; có thể gồm nhiều RP |
-| Thỏa thuận tin cậy | Có thể thiết lập trước hoặc theo subscriber |
-| Thiết lập định danh và khóa | Có thể động hoặc thủ công |
+| IdP signs assertion using an accepted cryptographic mechanism | Required |
+| RP verifies signature using keys bound to the expected IdP | Required |
+| Assertion restricts audience; RP confirms it belongs to the recipient set | Required |
+| Assertion replay protection at each RP | Required |
+| Assertion injection protection | Recommended in the FAL1 definition |
+| RP-initiated transaction | Recommended |
+| Audience restricted to a single RP | Recommended; may include multiple RPs |
+| Trust agreement | May be pre-established or subscriber-driven |
+| Identifier and key establishment | May be dynamic or manual |
 
-FAL1 cũng chịu các yêu cầu chung của federation. Bảng không thay thế việc đánh giá toàn bộ điều khoản áp dụng. Trong tài liệu NIST, **SHALL** biểu thị yêu cầu bắt buộc, **SHOULD** biểu thị khuyến nghị và **MAY** biểu thị lựa chọn được phép. [NIST: Federation Assurance Level, mục 2.2](https://pages.nist.gov/800-63-4/sp800-63c/fal/#federation-assurance-level-1-fal1)
+FAL1 is also subject to common federation requirements. The table does not replace evaluating all applicable clauses. In NIST documents, **SHALL** denotes mandatory requirements, **SHOULD** denotes recommendations, and **MAY** denotes permitted options. [NIST: Federation Assurance Level, Section 2.2](https://pages.nist.gov/800-63-4/sp800-63c/fal/#federation-assurance-level-1-fal1)
 
-Một khuyến nghị ở phần phân mức không cho phép bỏ yêu cầu bắt buộc khác của giao thức hoặc cách trình assertion. Chẳng hạn, các điều khoản cụ thể về front channel và back channel còn quy định bảo vệ tại RP. Hồ sơ tích hợp phải xét những điều khoản đó cùng nhau.
+A recommendation in the tiering section does not permit dropping mandatory requirements of the protocol or assertion presentation method. For instance, specific clauses for front-channel and back-channel flows still mandate RP protections. Integration profiles must consider those clauses together.
 
-## 4. Bearer assertion và phạm vi bên nhận
+## 4. Bearer Assertions and Recipient Scope
 
-### 4.1. Bearer assertion là gì?
+### 4.1. What Is a Bearer Assertion?
 
-Với bearer assertion, RP không yêu cầu người trình cung cấp thêm bằng chứng kiểm soát authenticator theo cơ chế holder-of-key hoặc bound authenticator của FAL3. RP vẫn phải kiểm tra assertion và các điều kiện của giao dịch.
+With a bearer assertion, the RP does not require the presenter to supply additional proof of authenticator control via FAL3's holder-of-key or bound authenticator mechanisms. The RP must still validate the assertion and transaction conditions.
 
-“Bearer” không có nghĩa bất kỳ chuỗi nào cũng được chấp nhận hoặc assertion được phép dùng lại vô hạn. Các kiểm tra nguồn, tính toàn vẹn, audience, thời gian và chống phát lại vẫn có vai trò bảo vệ. [NIST: Bearer Assertions](https://pages.nist.gov/800-63-4/sp800-63c/Federation/#bearer-assertions)
+"Bearer" does not mean any string is accepted or an assertion may be reused indefinitely. Checks on source, integrity, audience, timestamps, and replay protection still play a protective role. [NIST: Bearer Assertions](https://pages.nist.gov/800-63-4/sp800-63c/Federation/#bearer-assertions)
 
-Ví dụ, kẻ tấn công có một assertion thật nhưng dành cho RP khác. Việc assertion có chữ ký hợp lệ không làm nó trở thành bằng chứng phù hợp cho RP hiện tại.
+For example, an attacker obtains a genuine assertion intended for a different RP. Having a valid signature does not make it valid evidence for the current RP.
 
-### 4.2. Một hoặc nhiều audience
+### 4.2. Single or Multiple Audiences
 
-FAL1 cho phép assertion dành cho một RP hoặc một tập RP được xác định. Mỗi RP phải xác nhận mình là bên nhận phù hợp và thực hiện chống phát lại trong phạm vi của mình.
+FAL1 allows assertions intended for one RP or a defined set of RPs. Each RP must confirm it is an intended recipient and enforce replay protection within its own scope.
 
-Một mô hình dữ liệu khái niệm có thể là:
+A conceptual data model might look like:
 
 ```json
 {
@@ -79,93 +79,93 @@ Một mô hình dữ liệu khái niệm có thể là:
 }
 ```
 
-Đây là mô hình minh họa, không phải một token hoàn chỉnh hoặc tập trường bắt buộc của OIDC. Nội dung cần được bảo vệ theo giao thức; chỉ có JSON không tạo ra assertion đáng tin cậy.
+This is an illustrative model, not a complete token or mandatory OIDC field set. Content must be protected per protocol; JSON alone does not create a trustworthy assertion.
 
-Với ví dụ trên, portal C không được chấp nhận assertion chỉ vì cũng dùng company-idp. Portal A và portal B quản lý việc tiếp nhận theo phạm vi riêng; chấp nhận ở A không tự tạo quyền chấp nhận nhiều lần ở A.
+In the example above, portal C must not accept the assertion merely because it also uses `company-idp`. Portal A and portal B manage acceptance within their separate scopes; acceptance at A does not allow multiple acceptances at A.
 
-Trong thiết kế mới, giới hạn một RP giúp giảm nơi assertion có thể được sử dụng. Việc cho phép nhiều audience là khả năng của mức bảo đảm, không phải lý do để phát hành assertion cho mọi ứng dụng.
+In new designs, restricting to a single RP reduces where an assertion can be used. Permitting multiple audiences is a capability of the assurance tier, not a reason to issue assertions to all applications.
 
-### 4.3. Không nhầm assertion với access token và phiên
+### 4.3. Do Not Confuse Assertions with Access Tokens and Sessions
 
-| Đối tượng | Cách sử dụng cần phân biệt |
+| Object | Usage to Keep Distinct |
 |---|---|
-| Assertion đăng nhập | Đại diện cho một sự kiện xác thực, được xử lý để thiết lập phiên tại RP |
-| Access token | Được API kiểm tra theo mô hình truy cập và phạm vi được cấp |
-| Cookie hoặc định danh phiên | Liên kết các yêu cầu tiếp theo với phiên ứng dụng |
+| Login assertion | Represents an authentication event, processed to establish a session at the RP |
+| Access token | Checked by APIs per access model and granted scopes |
+| Session cookie or identifier | Binds subsequent requests to the application session |
 
-Quy tắc chống phát lại assertion không có nghĩa mọi access token hoặc cookie phải trở thành đối tượng dùng một lần. Cần xử lý từng loại theo đúng giao thức và vòng đời của nó.
+Assertion replay rules do not mean every access token or cookie must become single-use. Each object must be handled per its proper protocol and lifecycle.
 
-Ví dụ, sau khi assertion được chấp nhận, trình duyệt sử dụng phiên ứng dụng cho các lần tải trang tiếp theo. Ứng dụng không cần nhận lại cùng assertion để đăng nhập lại ở mỗi lần tải trang.
+For example, after an assertion is accepted, the browser uses the application session for subsequent page loads. The application does not need to re-receive the same assertion to log in again on every page load.
 
-## 5. Những gì RP phải kiểm tra
+## 5. What the RP Must Verify
 
-### 5.1. Khóa phải thuộc về nguồn được chấp nhận
+### 5.1. Keys Must Belong to an Accepted Source
 
-Kiểm tra mật mã cần đi cùng kiểm tra nguồn tin cậy. Một token có thể được ký đúng bằng khóa của kẻ tấn công; điều đó không chứng minh nó đến từ IdP mà RP được phép sử dụng.
+Cryptographic verification must accompany trust-source checking. A token may be validly signed using an attacker's key; that does not prove it came from an IdP the RP is permitted to trust.
 
-RP cần liên hệ định danh IdP với khóa và cấu hình tương ứng theo quan hệ tin cậy. Không lấy một địa chỉ khóa tùy ý từ request hoặc từ token rồi mặc định tin mọi dữ liệu kiểm tra được bằng khóa đó.
+The RP must tie the IdP identifier to corresponding keys and configurations per the trust agreement. Do not take an arbitrary key URL from the request or token and blindly trust any data verified by that key.
 
-Quản lý khóa cũng bao gồm thay đổi, xoay vòng và xử lý khi không tải được khóa phù hợp. Không nên chuyển sang bỏ kiểm tra chữ ký chỉ để giữ chức năng đăng nhập hoạt động.
+Key management also covers rotation, updates, and handling failures to load appropriate keys. One should not fall back to skipping signature verification just to keep sign-in working.
 
-### 5.2. Kiểm tra điều kiện ngoài chữ ký
+### 5.2. Checking Conditions Beyond Signatures
 
-Trong mô hình IdP dùng chung, các kiểm tra bao gồm bên phát hành dự kiến, thời hạn, audience, nonce khi áp dụng, điều kiện mức bảo đảm và việc assertion chưa bị phát lại tại RP. [NIST: Assertion Contents và kiểm tra tại RP](https://pages.nist.gov/800-63-4/sp800-63c.html#assertion-contents)
+In a shared IdP model, checks include expected issuer, validity window, audience, nonce when applicable, assurance level conditions, and ensuring the assertion has not been replayed at the RP. [NIST: Assertion Contents and RP Checks](https://pages.nist.gov/800-63-4/sp800-63c.html#assertion-contents)
 
-Các câu hỏi triển khai tương ứng là:
+Corresponding implementation questions are:
 
-1. Đã nhận đúng loại phản hồi cho bước hiện tại của giao thức chưa?
-2. Bên phát hành có nằm trong phạm vi được chấp nhận không?
-3. Cơ chế mật mã, khóa và dữ liệu được bảo vệ có đúng cấu hình không?
-4. RP có phải bên nhận của assertion không?
-5. Cửa sổ hiệu lực có phù hợp thời điểm xử lý không?
-6. Có liên hệ đúng với yêu cầu hoặc phiên ban đầu theo giao thức không?
-7. Bằng chứng đã được xử lý trước đó tại RP chưa?
-8. Thông tin bảo đảm có đáp ứng chính sách cho chức năng đang truy cập không?
+1. Was the right response type received for the current protocol step?
+2. Is the issuer within the accepted scope?
+3. Are cryptographic mechanisms, keys, and protected data configured properly?
+4. Is the RP the intended recipient of the assertion?
+5. Does the validity window match processing time?
+6. Is it properly linked to the original request or session per protocol?
+7. Has this evidence been processed previously at the RP?
+8. Does the assurance information satisfy policy for the accessed feature?
 
-Danh sách là cách tổ chức trách nhiệm, không phải mã kiểm tra hoàn chỉnh. Nên sử dụng thành phần hỗ trợ giao thức đã được kiểm chứng, đồng thời hiểu cách cấu hình và xử lý lỗi.
+This list organizes responsibilities, not complete validation code. Proven protocol-handling components should be used while understanding their configuration and error handling.
 
-### 5.3. Ánh xạ chủ thể đúng tài khoản
+### 5.3. Mapping Subjects to the Right Account
 
-Sau khi assertion hợp lệ, RP vẫn phải ánh xạ về tài khoản đúng. Với OIDC, cần xét định danh chủ thể trong không gian tên của bên phát hành, không coi một giá trị `sub` đứng riêng là duy nhất trên mọi IdP.
+Once an assertion is valid, the RP must still map to the right account. With OIDC, the subject identifier must be scoped within the issuer's namespace; do not treat a standalone `sub` value as unique across all IdPs.
 
-Ví dụ, hai IdP cùng phát hành `sub=42` có thể đang nói về hai người khác nhau. Nếu RP chỉ lưu `42`, người từ một miền có thể bị gắn với tài khoản của miền còn lại.
+For example, two IdPs both issuing `sub=42` may refer to two different people. If the RP only stores `42`, a user from one domain could be attached to an account from the other domain.
 
-Tương tự, email trùng không đủ để tự chuyển dữ liệu của tài khoản cũ sang người mới. Một assertion được kiểm tra đúng vẫn có thể dẫn đến chiếm tài khoản nếu bước liên kết bên trong ứng dụng sai.
+Similarly, matching emails are insufficient to automatically transfer an old account's data to a new person. A properly verified assertion can still lead to account takeover if internal application linking is flawed.
 
-## 6. Chống phát lại: thời hạn ngắn chưa đủ
+## 6. Replay Protection: Short Lifetimes Are Not Enough
 
-### 6.1. Phát lại trong cửa sổ còn hiệu lực
+### 6.1. Replay Within the Validity Window
 
-Giả sử assertion còn hiệu lực trong hai phút. Sau khi đã được RP chấp nhận, nó được gửi lại trong cùng khoảng thời gian đó. Nếu RP chỉ kiểm tra thời gian, lần gửi lại vẫn vượt qua điều kiện này.
+Suppose an assertion is valid for two minutes. After being accepted by the RP, it is resubmitted within that same window. If the RP only checks timestamps, the resubmission passes that condition.
 
-Vì vậy, cần cơ chế phân biệt và ngăn assertion bị tiếp nhận lại ngoài điều kiện được phép. Các giao thức có thể dùng định danh assertion, nonce hoặc các thông tin liên quan; không nên mặc định mọi định dạng đều có cùng một trường tên `jti`.
+Thus, a mechanism is needed to distinguish and prevent an assertion from being re-accepted outside permitted conditions. Protocols may use assertion identifiers, nonces, or related fields; do not assume every format shares the same field name `jti`.
 
-Thời hạn ngắn giúp giới hạn khoảng phơi nhiễm, nhưng không thay thế việc xử lý chống phát lại. Ngược lại, việc đã có kho theo dõi sử dụng không cho phép bỏ kiểm tra hết hạn.
+Short lifetimes limit exposure windows, yet do not replace replay handling. Conversely, having a usage-tracking store does not permit skipping expiration checks.
 
-### 6.2. Xử lý đồng thời và nhiều instance
+### 6.2. Concurrency and Multiple Instances
 
-Một RP có thể chạy nhiều instance. Nếu mỗi instance chỉ giữ thông tin assertion đã dùng trong bộ nhớ riêng, hai yêu cầu đồng thời đến hai instance có thể cùng được coi là lần đầu.
+An RP may run multiple instances. If each instance keeps used-assertion records only in local memory, two concurrent requests hitting two instances may both be treated as first-time arrivals.
 
-Thiết kế cần bảo đảm tính nhất quán phù hợp cho việc tiếp nhận. Chẳng hạn, một bản ghi sử dụng được tạo theo thao tác có điều kiện hoặc cơ chế giao thức tương đương, để không có hai luồng cùng xác nhận một bằng chứng chưa được dùng.
+Design must guarantee appropriate consistency for acceptance. For instance, a usage record is created via an atomic conditional operation or equivalent protocol mechanism so two threads cannot both confirm unused evidence.
 
-Phạm vi khóa theo dõi cũng cần đúng: có thể phải xét IdP, RP và định danh assertion, tùy hợp đồng dữ liệu. Không giả định cùng một chuỗi định danh từ hai nguồn khác nhau luôn là cùng một bằng chứng.
+Tracking-key scope must also be right: it may need to cover IdP, RP, and assertion ID, depending on the data contract. Do not assume identical identifier strings from two different sources represent the same evidence.
 
-Nếu thành phần cần cho chống phát lại không khả dụng, RP phải xử lý theo hành vi đã thiết kế để vẫn đáp ứng yêu cầu. Tự bỏ kiểm tra rồi tạo phiên sẽ tạo một đường đăng nhập không có các điều kiện đã công bố.
+If the component required for replay protection is unavailable, the RP must follow designed failure behavior to uphold requirements. Dropping checks and creating a session creates a sign-in path lacking declared controls.
 
-### 6.3. Yêu cầu lặp do trình duyệt
+### 6.3. Duplicate Requests from Browsers
 
-Người dùng có thể tải lại callback hoặc trình duyệt có thể gửi lại yêu cầu. Hệ thống cần phân biệt việc hiển thị lại kết quả hoặc dùng phiên đã tồn tại với việc tiếp nhận lại assertion như một lần xác thực mới.
+Users may reload callbacks or browsers may resend requests. The system must distinguish re-displaying results or using an existing session from re-accepting an assertion as a fresh authentication.
 
-Không nên giải quyết trải nghiệm tải lại bằng cách mở lại mọi bằng chứng đã dùng. Cách xử lý cần gắn với đúng giao dịch và phiên, đồng thời tránh tiết lộ thông tin phiên cho bên khác.
+Reload experiences should not be solved by reopening all previously used evidence. Handling must bind to the exact transaction and session, while avoiding leaking session info to third parties.
 
-## 7. Chống assertion injection ở FAL1
+## 7. Assertion Injection Protection at FAL1
 
-Assertion injection xảy ra khi RP bị đưa vào xử lý assertion hoặc tham chiếu assertion sai ngữ cảnh, từ đó gắn phiên với chủ thể không đúng. Bằng chứng có thể bị đánh cắp hoặc được tạo ra cho một luồng khác.
+Assertion injection occurs when an RP is tricked into processing an assertion or assertion reference in the wrong context, thereby binding a session to an incorrect subject. Evidence may have been stolen or generated for another flow.
 
-Ví dụ, RP đang chờ phản hồi cho trình duyệt X, nhưng callback nhận dữ liệu của giao dịch Y. Kiểm tra chữ ký riêng lẻ có thể thành công dù phản hồi không thuộc lần đăng nhập đang xử lý.
+For example, the RP is waiting for a response for browser X, yet the callback receives data from transaction Y. Signature verification alone may succeed even though the response does not belong to the active login attempt.
 
-SP 800-63C-4 nêu khuyến nghị chống injection ở FAL1; các điều khoản về cách trình assertion còn đưa ra những yêu cầu cụ thể. Những cơ chế có thể tham gia bảo vệ gồm ràng buộc giao dịch, nonce, kiểm soát trạng thái và kênh trao đổi phù hợp. [NIST: Protection From Assertion Injection Attacks](https://pages.nist.gov/800-63-4/sp800-63c/Federation/#protection-from-assertion-injection-attacks)
+SP 800-63C-4 recommends injection protection at FAL1; clauses covering how assertions are presented introduce further concrete requirements. Mechanisms participating in protection include transaction binding, nonces, state checks, and suitable exchange channels. [NIST: Protection From Assertion Injection Attacks](https://pages.nist.gov/800-63-4/sp800-63c/Federation/#protection-from-assertion-injection-attacks)
 
-Điểm cần học là đọc đồng thời phần phân mức, yêu cầu chung và giao thức được chọn. Không nên lấy một từ “khuyến nghị” để vô hiệu hóa kiểm tra bắt buộc của thư viện hoặc profile đang triển khai.
+The key takeaway is reading tier definitions, general requirements, and the chosen protocol together. Do not seize on a "recommended" word to disable mandatory checks of the deployed library or profile.
 
-RP khởi tạo giao dịch giúp có trạng thái để chờ đúng phản hồi. Tuy nhiên, chỉ đổi nơi bắt đầu hoặc thêm một giá trị ngẫu nhiên mà không kiểm tra đúng lúc cũng chưa chứng minh cơ chế bảo vệ đã có hiệu lực.
+RP-initiated transactions help establish state to await the right response. However, merely changing where the flow starts or adding a random value without validating it at the right time does not prove the protection is effective.

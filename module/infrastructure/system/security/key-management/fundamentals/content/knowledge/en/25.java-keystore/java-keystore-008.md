@@ -1,24 +1,24 @@
 # SecretKeyEntry
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `KeyStore.SecretKeyEntry` dùng để lưu một khóa bí mật đối xứng trong Java KeyStore.
-- Phân biệt `SecretKeyEntry`, `PrivateKeyEntry` và `TrustedCertificateEntry`.
-- Sử dụng `KeyStore.setEntry`, `getEntry`, `PasswordProtection`, `load` và `store` đúng mục đích.
-- Phân biệt mật khẩu bảo vệ file KeyStore với mật khẩu bảo vệ từng entry.
-- Nhận diện sự khác nhau giữa các KeyStore type và giới hạn tương thích của provider.
-- Thiết kế cách lưu, đọc, xoay vòng, backup và thu hồi secret key an toàn trong ứng dụng Java.
-- Xác định khi nào file KeyStore phù hợp và khi nào nên dùng HSM, KMS hoặc secret management service.
+- Explain how `KeyStore.SecretKeyEntry` is used to store a symmetric secret key in Java KeyStore.
+- Distinguish between `SecretKeyEntry`, `PrivateKeyEntry`, and `TrustedCertificateEntry`.
+- Properly use `KeyStore.setEntry`, `getEntry`, `PasswordProtection`, `load`, and `store` for their intended purposes.
+- Distinguish between the password protecting the KeyStore file and the password protecting an individual entry.
+- Identify differences among KeyStore types and provider compatibility limits.
+- Design secure storage, retrieval, rotation, backup, and revocation of secret keys in Java applications.
+- Determine when a file KeyStore is appropriate and when to use an HSM, KMS, or secret management service.
 
-## 1. SecretKeyEntry là gì?
+## 1. What is SecretKeyEntry?
 
-`KeyStore.SecretKeyEntry` là một kiểu entry trong Java KeyStore dùng để đại diện cho một `SecretKey`. Secret key là khóa bí mật được dùng trong các thuật toán đối xứng, chẳng hạn AES để mã hóa/giải mã hoặc HMAC để tạo và xác minh message authentication code.
+`KeyStore.SecretKeyEntry` is an entry type in Java KeyStore used to represent a `SecretKey`. A secret key is used in symmetric algorithms, such as AES for encryption/decryption or HMAC for generating and verifying message authentication codes.
 
-Java KeyStore (JKS API) cung cấp một lớp trừu tượng để quản lý key và certificate theo alias. Thay vì tự ghi key bytes vào file, ứng dụng tạo một `SecretKeyEntry`, đưa entry vào KeyStore bằng `setEntry`, sau đó lưu KeyStore qua provider đang sử dụng.
+Java KeyStore (JKS API) provides an abstraction layer to manage keys and certificates by alias. Rather than manually writing key bytes to a file, an application creates a `SecretKeyEntry`, inserts the entry into the KeyStore via `setEntry`, and saves the KeyStore through the provider in use.
 
-Ví dụ khái quát:
+Overview example:
 
 ```java
 KeyStore.SecretKeyEntry entry = new KeyStore.SecretKeyEntry(secretKey);
@@ -28,27 +28,27 @@ KeyStore.ProtectionParameter protection =
 keyStore.setEntry("payment-aes-v1", entry, protection);
 ```
 
-`SecretKeyEntry` chỉ là container cho đối tượng `SecretKey`. Việc entry được mã hóa ra sao, có thể lưu được hay không và cần protection parameter nào phụ thuộc vào KeyStore provider và loại KeyStore được chọn.
+`SecretKeyEntry` is only a container for a `SecretKey` object. How the entry is encrypted, whether it can be persisted, and which protection parameters are required depend on the KeyStore provider and selected KeyStore type.
 
-## 2. SecretKeyEntry nằm ở đâu trong Java KeyStore?
+## 2. Where does SecretKeyEntry sit in Java KeyStore?
 
-`java.security.KeyStore` là API quản lý kho khóa. Nó không tự định nghĩa một định dạng file duy nhất. Provider được chọn sẽ cung cấp implementation, định dạng lưu trữ, cơ chế bảo vệ và các khả năng cụ thể.
+`java.security.KeyStore` is the keystore management API. It does not itself define a single file format. The selected provider supplies the implementation, storage format, protection mechanisms, and concrete capabilities.
 
-Một KeyStore có thể chứa nhiều loại entry:
+A KeyStore can contain multiple entry types:
 
-| Entry type | Nội dung | Mục đích thường gặp |
+| Entry type | Contents | Common purpose |
 |---|---|---|
-| `SecretKeyEntry` | Một khóa bí mật đối xứng | AES, HMAC hoặc secret key khác được provider hỗ trợ |
-| `PrivateKeyEntry` | Private key cùng certificate chain | TLS server, ký số, client authentication |
-| `TrustedCertificateEntry` | Một trusted certificate | Trust anchor hoặc certificate tin cậy |
+| `SecretKeyEntry` | A symmetric secret key | AES, HMAC, or other secret keys supported by the provider |
+| `PrivateKeyEntry` | Private key with certificate chain | TLS server, digital signing, client authentication |
+| `TrustedCertificateEntry` | A trusted certificate | Trust anchor or trusted certificate |
 
-`SecretKeyEntry` không phải `PrivateKeyEntry`. Secret key không có certificate chain như private key bất đối xứng. Cũng không phải `TrustedCertificateEntry`, vì certificate công khai không chứa secret key.
+`SecretKeyEntry` is not `PrivateKeyEntry`. A secret key has no certificate chain like an asymmetric private key. Nor is it `TrustedCertificateEntry`, because a public certificate does not contain a secret key.
 
-## 3. SecretKey và SecretKeyEntry khác nhau thế nào?
+## 3. How do SecretKey and SecretKeyEntry differ?
 
-`SecretKey` là abstraction của khóa mật mã trong Java Cryptography Architecture (JCA). Nó có thể được tạo bởi `KeyGenerator`, `SecretKeyFactory`, provider HSM hoặc một implementation khác.
+`SecretKey` is the cryptographic key abstraction in the Java Cryptography Architecture (JCA). It may be generated by `KeyGenerator`, `SecretKeyFactory`, an HSM provider, or another implementation.
 
-`SecretKeyEntry` là đối tượng entry dùng để đưa `SecretKey` vào KeyStore API. Có thể hiểu:
+`SecretKeyEntry` is the entry wrapper used to pass a `SecretKey` into the KeyStore API. It can be visualized as:
 
 ```text
 KeyGenerator / KMS / HSM
@@ -66,11 +66,11 @@ KeyGenerator / KMS / HSM
  Provider-specific storage
 ```
 
-Một `SecretKey` có thể tồn tại và được sử dụng mà không cần đưa vào KeyStore. Ngược lại, KeyStore chỉ lưu được loại key mà provider của nó hỗ trợ. Việc tạo được `SecretKeyEntry` trong bộ nhớ không chứng minh provider có thể persist entry đó.
+A `SecretKey` can exist and be used without being placed into a KeyStore. Conversely, a KeyStore can only persist key types supported by its provider. Being able to instantiate a `SecretKeyEntry` in memory does not prove the provider can persist that entry.
 
-## 4. Các API chính của SecretKeyEntry
+## 4. Key APIs of SecretKeyEntry
 
-`KeyStore.SecretKeyEntry` có constructor nhận một `SecretKey` và method `getSecretKey()` để lấy lại key.
+`KeyStore.SecretKeyEntry` provides a constructor accepting a `SecretKey` and a `getSecretKey()` method to retrieve the key.
 
 ```java
 SecretKey secretKey = ...;
@@ -80,61 +80,61 @@ KeyStore.SecretKeyEntry entry =
 SecretKey restored = entry.getSecretKey();
 ```
 
-Các API liên quan thường dùng:
+Common related APIs:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `KeyStore.getInstance(type)` | Chọn KeyStore type/provider |
-| `KeyStore.load(...)` | Nạp hoặc khởi tạo KeyStore |
-| `KeyStore.setEntry(...)` | Lưu entry cùng protection parameter |
-| `KeyStore.getEntry(...)` | Đọc entry theo alias và protection parameter |
-| `KeyStore.entryInstanceOf(...)` | Kiểm tra kiểu entry theo alias |
-| `KeyStore.containsAlias(...)` | Kiểm tra alias tồn tại |
-| `KeyStore.deleteEntry(...)` | Xóa entry theo alias |
-| `KeyStore.store(...)` | Ghi KeyStore ra output stream |
-| `KeyStore.aliases()` | Liệt kê alias |
+| `KeyStore.getInstance(type)` | Selects KeyStore type/provider |
+| `KeyStore.load(...)` | Loads or initializes a KeyStore |
+| `KeyStore.setEntry(...)` | Stores an entry with a protection parameter |
+| `KeyStore.getEntry(...)` | Reads an entry by alias and protection parameter |
+| `KeyStore.entryInstanceOf(...)` | Checks the entry type by alias |
+| `KeyStore.containsAlias(...)` | Checks whether an alias exists |
+| `KeyStore.deleteEntry(...)` | Deletes an entry by alias |
+| `KeyStore.store(...)` | Writes the KeyStore to an output stream |
+| `KeyStore.aliases()` | Lists aliases |
 
-Với secret key, `setEntry` và `getEntry` là cặp API rõ ràng vì chúng thể hiện cả kiểu entry và cơ chế bảo vệ entry.
+For secret keys, `setEntry` and `getEntry` are an explicit pair because they express both the entry type and the entry protection mechanism.
 
-## 5. Vì sao dùng setEntry thay vì tự ghi key bytes?
+## 5. Why use setEntry instead of manually writing key bytes?
 
-Tự ghi `secretKey.getEncoded()` ra file thường tạo ra một bản sao plaintext của key material. File đó có thể bị đọc qua backup, log, crash dump, artifact CI/CD, quyền filesystem hoặc bản sao tạm.
+Manually writing `secretKey.getEncoded()` to a file usually creates a plaintext copy of the key material. That file can be read via backups, logs, crash dumps, CI/CD artifacts, filesystem permissions, or temporary copies.
 
-KeyStore cung cấp abstraction để provider quản lý cách lưu và bảo vệ entry. Tuy vậy, điều này không có nghĩa mọi KeyStore đều an toàn như HSM. Với software KeyStore, key material có thể được mã hóa trong file bằng cơ chế của provider và được giải mã trong process khi đọc entry.
+KeyStore provides an abstraction so the provider manages how entries are stored and protected. However, this does not mean every KeyStore is as secure as an HSM. With a software KeyStore, key material may be encrypted inside the file using the provider's mechanism and decrypted inside the process when the entry is read.
 
-Ưu điểm của `setEntry` là ứng dụng không cần tự thiết kế định dạng serialization cho key. Ứng dụng vẫn phải chọn provider, bảo vệ password, giới hạn file access và quản lý vòng đời key.
+The advantage of `setEntry` is that the application does not need to design a custom serialization format for keys. The application must still choose the provider, protect passwords, restrict file access, and manage the key lifecycle.
 
-## 6. KeyStore type và khả năng lưu secret key
+## 6. KeyStore types and secret key storage support
 
-Khả năng lưu `SecretKeyEntry` phụ thuộc KeyStore type và provider. Một số loại thường gặp:
+Support for storing `SecretKeyEntry` depends on the KeyStore type and provider. Common types:
 
-| Type | Đặc điểm | Lưu SecretKeyEntry |
+| Type | Characteristics | Storing SecretKeyEntry |
 |---|---|---|
-| `JCEKS` | Software KeyStore của JDK, thường được dùng trong ví dụ về secret key | Được implementation JDK hỗ trợ; cần đánh giá thuật toán bảo vệ và mục tiêu tương thích |
-| `JKS` | Định dạng KeyStore Java truyền thống | Không nên giả định hỗ trợ secret key; thường dùng cho private key và certificate |
-| `PKCS12` | Định dạng trao đổi/lưu trữ chuẩn hóa, phổ biến cho private key và certificate | Hỗ trợ secret key tùy JDK/provider; phải kiểm thử implementation thực tế |
-| `PKCS11` | Giao tiếp với token hoặc HSM qua PKCS#11 provider | Phụ thuộc thiết bị, provider và khả năng lưu object secret key |
-| Provider-specific | Định dạng riêng của nhà cung cấp | Theo tài liệu và capability của provider |
+| `JCEKS` | JDK software KeyStore, often used in secret-key examples | Supported by the JDK implementation; evaluate protection algorithms and compatibility goals |
+| `JKS` | Traditional Java KeyStore format | Do not assume secret key support; typically used for private keys and certificates |
+| `PKCS12` | Standardized exchange/storage format, common for private keys and certificates | Secret key support depends on JDK/provider; test the actual implementation |
+| `PKCS11` | Interfaces with a token or HSM via a PKCS#11 provider | Depends on device, provider, and secret key object storage capabilities |
+| Provider-specific | Vendor-proprietary format | Per provider documentation and capabilities |
 
-Không nên chọn type chỉ vì tên phổ biến. Hãy xác minh provider cụ thể có hỗ trợ `SecretKeyEntry`, thuật toán key, protection parameter, backup/restore và khả năng interoperability mà ứng dụng cần.
+Do not choose a type solely based on name popularity. Verify that the specific provider supports `SecretKeyEntry`, the key algorithm, protection parameters, backup/restore, and the interoperability the application requires.
 
-## 7. JCEKS, PKCS12 và PKCS11 trong thực tế
+## 7. JCEKS, PKCS12, and PKCS11 in practice
 
 ### JCEKS
 
-JCEKS thường được dùng để minh họa lưu symmetric secret key trong Java. Nó là software KeyStore type gắn với implementation của JDK. Đây là ví dụ dễ chạy trong môi trường Java tiêu chuẩn, nhưng không nên mặc định xem JCEKS là lựa chọn tốt nhất cho một hệ thống mới mà chưa đánh giá thuật toán bảo vệ, khả năng tương thích và yêu cầu vận hành.
+JCEKS is often used to illustrate storing symmetric secret keys in Java. It is a software KeyStore type tied to the JDK implementation. It is an easy example to run in a standard Java environment, but should not be assumed to be the best choice for a new system without evaluating protection algorithms, compatibility, and operational requirements.
 
 ### PKCS12
 
-PKCS12 phổ biến để trao đổi private key và certificate. Khả năng lưu secret key có thể khác giữa JDK, provider và công cụ đọc file. Nếu ứng dụng cần lưu `SecretKeyEntry` trong PKCS12, cần kiểm thử cả ghi, đọc, import/export và tương thích với công cụ ngoài Java.
+PKCS12 is popular for exchanging private keys and certificates. Secret key storage capabilities can vary across JDKs, providers, and file-reading tools. If an application needs to store `SecretKeyEntry` in PKCS12, test writing, reading, import/export, and compatibility with non-Java tools.
 
 ### PKCS11
 
-PKCS11 thường đại diện cho token hoặc HSM. Entry có thể tham chiếu tới object được giữ trong thiết bị thay vì serialize key bytes ra file thông thường. Không phải mọi HSM/provider đều hỗ trợ cùng loại secret key, extractability, persistence hoặc protection parameter.
+PKCS11 typically represents a token or HSM. An entry may reference an object kept inside the device instead of serializing key bytes to a regular file. Not every HSM/provider supports the same secret key types, extractability, persistence, or protection parameters.
 
-## 8. Alias là định danh entry
+## 8. Aliases as entry identifiers
 
-KeyStore dùng alias để định danh entry. Ví dụ:
+KeyStore uses aliases to identify entries. For example:
 
 ```text
 payments-aes-v1
@@ -142,13 +142,13 @@ payments-hmac-v2
 tenant-42-data-dek-v3
 ```
 
-Alias không phải key material và cũng không phải cơ chế phân quyền. Nó là tên để ứng dụng tìm entry. Nếu nhiều môi trường hoặc tenant dùng chung một KeyStore, alias cần có quy ước rõ để tránh nhầm mục đích hoặc phạm vi dữ liệu.
+An alias is neither key material nor an authorization mechanism. It is a name for the application to locate an entry. If multiple environments or tenants share a KeyStore, aliases need a clear convention to prevent mixing purposes or data scopes.
 
-Nên gắn alias với purpose và version, tránh tái sử dụng alias cũ cho key khác mà không có migration. Không đưa dữ liệu cá nhân, token hay secret vào alias. Cũng không nên coi alias khó đoán là một lớp bảo mật.
+Bind aliases to purpose and version, and avoid reusing an old alias for a different key without a migration. Never place personal data, tokens, or secrets in an alias. Also, do not treat hard-to-guess aliases as a security layer.
 
-## 9. ProtectionParameter và PasswordProtection
+## 9. ProtectionParameter and PasswordProtection
 
-`KeyStore.ProtectionParameter` là abstraction cho thông tin bảo vệ entry. Với KeyStore software, kiểu thường dùng là `KeyStore.PasswordProtection`.
+`KeyStore.ProtectionParameter` is the abstraction for entry protection information. For software KeyStores, the commonly used type is `KeyStore.PasswordProtection`.
 
 ```java
 char[] entryPassword = obtainEntryPassword();
@@ -161,37 +161,37 @@ keyStore.setEntry(
         protection);
 ```
 
-`PasswordProtection` giữ password dùng khi bảo vệ hoặc khôi phục entry. Password này được truyền vào `setEntry` hoặc `getEntry`; provider quyết định cách sử dụng nó.
+`PasswordProtection` holds the password used when protecting or recovering an entry. This password is passed to `setEntry` or `getEntry`; the provider decides how to use it.
 
-`PasswordProtection` cũng có constructor cho phép chỉ định protection algorithm và parameters. Không nên tự chọn thuật toán cũ hoặc yếu chỉ vì provider chấp nhận. Cần dùng lựa chọn được provider hỗ trợ và policy bảo mật hiện hành.
+`PasswordProtection` also has constructors allowing you to specify a protection algorithm and parameters. Do not manually choose legacy or weak algorithms merely because the provider accepts them. Use options supported by the provider and current security policy.
 
-## 10. Store password và entry password
+## 10. Store password and entry password
 
-Hai lớp password thường bị nhầm:
+Two password layers are frequently confused:
 
-| Password | Được dùng ở đâu | Mục đích |
+| Password | Where it is used | Purpose |
 |---|---|---|
-| KeyStore password | `load(input, storePassword)` và `store(output, storePassword)` | Mở, kiểm tra integrity hoặc bảo vệ toàn bộ KeyStore theo semantics provider |
-| Entry password | `PasswordProtection(entryPassword)` khi `setEntry`/`getEntry` | Bảo vệ hoặc khôi phục một entry cụ thể theo provider |
+| KeyStore password | `load(input, storePassword)` and `store(output, storePassword)` | Opens, verifies integrity, or protects the entire KeyStore per provider semantics |
+| Entry password | `PasswordProtection(entryPassword)` on `setEntry`/`getEntry` | Protects or recovers a specific entry per provider |
 
-Hai password có thể giống nhau trong một số ví dụ đơn giản, nhưng không nên mặc định gộp chúng trong production. Tách password giúp giảm phạm vi khi một lớp bị lộ và cho phép policy khác nhau.
+The two passwords may be identical in simple examples, but should not be combined by default in production. Separating passwords limits blast radius when one layer is exposed and allows different policies.
 
-Không phải provider nào cũng triển khai hai lớp giống nhau. Một số KeyStore type có thể bỏ qua hoặc hạn chế protection parameter ở một số thao tác; provider khác có thể yêu cầu password cụ thể. Cần kiểm thử hành vi thực tế thay vì suy luận từ API chung.
+Not all providers implement the two layers identically. Some KeyStore types may ignore or restrict protection parameters on certain operations; other providers may require specific passwords. Test actual behavior rather than inferring from the general API.
 
-## 11. Khởi tạo KeyStore mới
+## 11. Initializing a new KeyStore
 
-Để tạo KeyStore mới trong bộ nhớ, gọi `load(null, password)` sau khi lấy instance. Với một số provider, đây là cách khởi tạo kho rỗng.
+To create a new KeyStore in memory, call `load(null, password)` after obtaining the instance. For some providers, this initializes an empty store.
 
 ```java
 KeyStore keyStore = KeyStore.getInstance("JCEKS");
 keyStore.load(null, storePassword);
 ```
 
-`load(null, ...)` khác với nạp file đã tồn tại. Nếu file đã có, cần mở input stream và gọi `load(input, storePassword)`. Nếu password sai hoặc file hỏng, provider có thể ném `IOException`, `NoSuchAlgorithmException` hoặc `CertificateException` tùy trường hợp.
+`load(null, ...)` differs from loading an existing file. If the file already exists, open an input stream and call `load(input, storePassword)`. If the password is wrong or the file is corrupted, the provider may throw `IOException`, `NoSuchAlgorithmException`, or `CertificateException` depending on the case.
 
-## 12. Tạo SecretKey bằng KeyGenerator
+## 12. Generating a SecretKey with KeyGenerator
 
-Với khóa AES, `KeyGenerator` là API JCA thường dùng. Để tạo key 256-bit:
+For AES keys, `KeyGenerator` is the standard JCA API. To generate a 256-bit key:
 
 ```java
 KeyGenerator generator = KeyGenerator.getInstance("AES");
@@ -199,28 +199,28 @@ generator.init(256);
 SecretKey key = generator.generateKey();
 ```
 
-Key generation nên dùng provider và `SecureRandom` phù hợp. Với HSM, key có thể được tạo bên trong thiết bị và không export được. Không nên tự tạo key bằng `new byte[]` chứa giá trị cố định trong source code.
+Key generation should use an appropriate provider and `SecureRandom`. With an HSM, keys can be generated inside the device and remain non-exportable. Never construct a key using `new byte[]` containing fixed values in source code.
 
-Với HMAC, chọn algorithm phù hợp như `HmacSHA256` và kích thước key theo policy. Không dùng cùng một key cho AES encryption và HMAC chỉ để tiết kiệm entry; tách key theo purpose giúp giảm rủi ro và dễ quản trị.
+For HMAC, choose an appropriate algorithm such as `HmacSHA256` and key size per policy. Never use the same key for AES encryption and HMAC merely to save an entry; separating keys by purpose reduces risk and simplifies governance.
 
-## 13. Lưu SecretKeyEntry vào KeyStore
+## 13. Saving SecretKeyEntry into a KeyStore
 
-Quy trình lưu cơ bản:
+Basic saving workflow:
 
-1. Lấy KeyStore instance với type/provider đã chọn.
-2. Load kho hiện có hoặc khởi tạo kho mới.
-3. Tạo `SecretKey` bằng nguồn phù hợp.
-4. Tạo `SecretKeyEntry`.
-5. Tạo protection parameter cho entry.
-6. Gọi `setEntry(alias, entry, protection)`.
-7. Gọi `store(output, storePassword)` để ghi thay đổi.
-8. Đóng stream và giải phóng password buffer theo khả năng API.
+1. Obtain a KeyStore instance with the chosen type/provider.
+2. Load an existing store or initialize a new store.
+3. Generate or obtain the `SecretKey` from an appropriate source.
+4. Create a `SecretKeyEntry`.
+5. Create the protection parameter for the entry.
+6. Call `setEntry(alias, entry, protection)`.
+7. Call `store(output, storePassword)` to persist changes.
+8. Close streams and clear password buffers to the extent supported by the API.
 
-Nếu chỉ gọi `setEntry` mà không gọi `store`, thay đổi có thể chỉ tồn tại trong object KeyStore ở bộ nhớ và mất khi process kết thúc.
+Calling only `setEntry` without calling `store` leaves changes only in the in-memory KeyStore object, which will be lost when the process terminates.
 
-## 14. Đọc SecretKeyEntry từ KeyStore
+## 14. Reading SecretKeyEntry from a KeyStore
 
-Để lấy entry, ứng dụng load KeyStore từ file, sau đó gọi `getEntry` với alias và protection parameter tương ứng.
+To retrieve an entry, load the KeyStore from file, then call `getEntry` with the alias and corresponding protection parameter.
 
 ```java
 KeyStore.Entry value = keyStore.getEntry(
@@ -234,24 +234,24 @@ if (!(value instanceof KeyStore.SecretKeyEntry secretEntry)) {
 SecretKey key = secretEntry.getSecretKey();
 ```
 
-Nếu alias không tồn tại, `getEntry` có thể trả `null`. Nếu password sai hoặc entry không thể khôi phục, provider có thể ném `UnrecoverableEntryException`. Cần phân biệt entry không tồn tại, sai loại và không giải mã được để log và xử lý chính xác.
+If the alias does not exist, `getEntry` may return `null`. If the password is wrong or the entry cannot be recovered, the provider may throw `UnrecoverableEntryException`. Distinguish between missing entries, wrong entry types, and decryption failures to log and handle errors accurately.
 
-## 15. getEntry khác getKey thế nào?
+## 15. How getEntry differs from getKey
 
-`KeyStore.getKey(alias, password)` trả về đối tượng `Key` đã khôi phục từ entry key. Nó có thể là `SecretKey` hoặc `PrivateKey` tùy entry.
+`KeyStore.getKey(alias, password)` returns the recovered `Key` object from a key entry. It can be a `SecretKey` or `PrivateKey` depending on the entry.
 
-`getEntry(alias, protectionParameter)` trả về `KeyStore.Entry`, giúp caller kiểm tra rõ loại entry. Với code quản lý nhiều loại entry, `getEntry` thường dễ đọc và an toàn kiểu hơn.
+`getEntry(alias, protectionParameter)` returns a `KeyStore.Entry`, allowing the caller to explicitly check the entry type. In code managing multiple entry types, `getEntry` is generally more readable and type-safe.
 
-| API | Kết quả | Dùng khi |
+| API | Result | When to use |
 |---|---|---|
-| `getKey(alias, password)` | `Key` | Chỉ cần lấy key object và đã biết loại key |
-| `getEntry(alias, protection)` | `Entry` | Cần phân biệt `SecretKeyEntry`, `PrivateKeyEntry`, `TrustedCertificateEntry` |
+| `getKey(alias, password)` | `Key` | Only need the key object and already know the key type |
+| `getEntry(alias, protection)` | `Entry` | Need to distinguish `SecretKeyEntry`, `PrivateKeyEntry`, `TrustedCertificateEntry` |
 
-Không nên dùng `getKey` rồi cast mù sang `SecretKey`. Kiểm tra loại entry hoặc kiểm tra kiểu trả về trước khi sử dụng.
+Never call `getKey` and blindly cast to `SecretKey`. Check the entry type or returned object type before use.
 
-## 16. Ví dụ Java 17 hoàn chỉnh: tạo, lưu và đọc SecretKeyEntry
+## 16. Complete Java 17 example: creating, saving, and reading SecretKeyEntry
 
-Ví dụ sau dùng JCEKS để minh họa API `SecretKeyEntry`. Mật khẩu được nhập qua console; không đặt password cố định trong source code. Chương trình tạo AES key, lưu entry, nạp lại KeyStore và lấy key ra.
+The following example uses JCEKS to illustrate the `SecretKeyEntry` API. Passwords are read from the console; no hardcoded passwords are placed in source code. The program generates an AES key, stores the entry, reloads the KeyStore, and retrieves the key.
 
 ```java
 import java.io.Console;
@@ -356,11 +356,11 @@ public final class SecretKeyEntryDemo {
 }
 ```
 
-Ví dụ phục vụ học API, chưa phải một thiết kế production hoàn chỉnh. Nó ghi file trực tiếp vào working directory và minh họa một alias duy nhất. Hệ thống thật cần quyền filesystem hạn chế, đường dẫn được quản trị, cập nhật file an toàn, backup, concurrency control, audit và kế hoạch rotation. Cần kiểm thử JCEKS implementation của JDK đang chạy và không giả định file có thể được mở bởi mọi công cụ hoặc provider khác.
+This example is for learning the API, not a complete production design. It writes files directly to the working directory and demonstrates a single alias. Production systems require restricted filesystem permissions, managed paths, safe file updates, backups, concurrency control, auditing, and a rotation plan. Test the JCEKS implementation of the running JDK and do not assume the file can be opened by every other tool or provider.
 
-## 17. Sử dụng SecretKey sau khi đọc
+## 17. Using a SecretKey after reading
 
-Sau khi lấy được `SecretKey`, ứng dụng truyền key cho API mật mã phù hợp. Ví dụ AES-GCM:
+After retrieving the `SecretKey`, the application passes the key to the appropriate cryptographic API. AES-GCM example:
 
 ```java
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -372,13 +372,13 @@ cipher.init(Cipher.ENCRYPT_MODE, secretKey, parameters);
 byte[] ciphertext = cipher.doFinal(plaintext);
 ```
 
-Trong hệ thống thực tế, nonce cần được quản lý để không tái sử dụng với cùng key. Dữ liệu lưu phải kèm nonce, tag và metadata cần thiết. Với dữ liệu có context như tenant, object ID hoặc purpose, nên dùng Additional Authenticated Data (AAD) để ràng buộc ciphertext với context đó.
+In production systems, nonces must be managed so they are never reused with the same key. Stored data must include the nonce, tag, and necessary metadata. For data with context such as tenant, object ID, or purpose, use Additional Authenticated Data (AAD) to bind the ciphertext to that context.
 
-Không lưu nonce như bí mật; nonce thường cần được lưu cùng ciphertext. Tuy nhiên, phải bảo đảm tính duy nhất theo yêu cầu của chế độ mã hóa và key.
+Do not store the nonce as a secret; the nonce usually needs to be stored alongside the ciphertext. However, uniqueness must be guaranteed per the encryption mode and key requirements.
 
-## 18. SecretKeyEntry cho HMAC
+## 18. SecretKeyEntry for HMAC
 
-SecretKeyEntry cũng có thể lưu HMAC key nếu provider hỗ trợ. HMAC key dùng chung bí mật giữa bên tạo và bên xác minh MAC.
+`SecretKeyEntry` can also store HMAC keys if supported by the provider. An HMAC key shares a secret between the MAC generator and verifier.
 
 ```java
 KeyGenerator generator = KeyGenerator.getInstance("HmacSHA256");
@@ -389,11 +389,11 @@ KeyStore.SecretKeyEntry entry = new KeyStore.SecretKeyEntry(hmacKey);
 keyStore.setEntry("audit-hmac-v1", entry, protection);
 ```
 
-Không dùng cùng key cho HMAC và AES. Tách key theo thuật toán và purpose giúp giảm tác động khi key bị lộ và làm rõ quyền sử dụng trong inventory. HMAC key cũng cần rotation, backup, access control và quy trình xác minh dữ liệu lịch sử.
+Never use the same key for HMAC and AES. Separating keys by algorithm and purpose reduces the impact when a key is exposed and clarifies usage permissions in inventory. HMAC keys also require rotation, backup, access control, and procedures for verifying historical data.
 
-## 19. Mật khẩu bảo vệ entry không phải key encryption key dùng cho ứng dụng
+## 19. An entry protection password is not the application's key encryption key
 
-Entry password có thể được provider dùng để bảo vệ entry khi lưu trong KeyStore. Nó không phải khóa AES nghiệp vụ mà ứng dụng sử dụng để mã hóa dữ liệu.
+The entry password may be used by the provider to protect the entry when stored in the KeyStore. It is not the business AES key that the application uses to encrypt data.
 
 ```text
 Entry password
@@ -407,128 +407,128 @@ Encrypted representation of SecretKeyEntry
 SecretKeyEntry -> SecretKey -> AES/HMAC operation
 ```
 
-Nếu password yếu, bị hardcode hoặc được lưu cạnh file KeyStore, lớp bảo vệ file có thể bị suy giảm. Nếu entry được giải mã trong process, key bytes hoặc key object có thể tồn tại trong memory. Password protection không biến một software KeyStore thành HSM.
+If the password is weak, hardcoded, or stored next to the KeyStore file, the file protection layer can be undermined. If the entry is decrypted inside the process, key bytes or key objects may reside in memory. Password protection does not turn a software KeyStore into an HSM.
 
-## 20. Bảo vệ file KeyStore trên filesystem
+## 20. Protecting KeyStore files on the filesystem
 
-Một file KeyStore là tài sản nhạy cảm. Cần bảo vệ cả file, password, bản sao và tiến trình đọc file.
+A KeyStore file is a sensitive asset. Protect the file, passwords, copies, and processes reading the file.
 
-- Giới hạn owner và permission chỉ cho service account cần thiết.
-- Không commit KeyStore hoặc password vào Git, Docker image, build artifact hay source repository.
-- Không gửi file qua email, chat hoặc hệ thống lưu trữ không được phê duyệt.
-- Bảo vệ backup bằng encryption, access control và retention.
-- Không ghi nội dung key hoặc password vào log, exception hay telemetry.
-- Dùng thư mục riêng, hạn chế symlink và kiểm tra file path trước khi load.
-- Khi cập nhật, dùng file tạm có quyền hạn chế, flush dữ liệu và thay thế theo cơ chế atomic phù hợp filesystem.
-- Kiểm soát quyền đọc file tạm và xóa bản tạm sau khi hoàn tất.
+- Restrict owner and permissions strictly to the required service account.
+- Never commit KeyStores or passwords to Git, Docker images, build artifacts, or source repositories.
+- Never send the file via email, chat, or unapproved storage systems.
+- Protect backups with encryption, access control, and retention policies.
+- Never write key contents or passwords into logs, exceptions, or telemetry.
+- Use a dedicated directory, restrict symlinks, and validate the file path before loading.
+- When updating, use a temporary file with restricted permissions, flush data, and replace atomically as supported by the filesystem.
+- Control read permissions on temporary files and delete temporary copies after completion.
 
-File KeyStore được mã hóa vẫn có thể bị sao chép. Kẻ tấn công có thể thử password offline nếu format/provider cho phép. Vì vậy, password cần có entropy cao và được lấy từ một secret manager hoặc cơ chế cấp phát đáng tin cậy.
+An encrypted KeyStore file can still be copied. Attackers can attempt offline password guessing if permitted by the format/provider. Therefore, passwords must have high entropy and come from a secret manager or trusted provisioning mechanism.
 
-## 21. Quản lý password và bộ nhớ
+## 21. Password and memory management
 
-Không đặt password trong source code, command line argument, environment variable tồn tại lâu dài hoặc log. Tùy môi trường, có thể lấy password từ secret manager, OS credential store, interactive prompt hoặc cơ chế cấp phát ngắn hạn.
+Never place passwords in source code, command-line arguments, long-lived environment variables, or logs. Depending on the environment, passwords can be retrieved from a secret manager, OS credential store, interactive prompt, or short-lived provisioning mechanism.
 
-Dùng `char[]` giúp ứng dụng có thể ghi đè buffer sau khi dùng; `String` là immutable nên không thể chủ động xóa nội dung. Tuy nhiên, việc ghi đè `char[]` không bảo đảm xóa mọi bản sao do JVM, provider hoặc garbage collector tạo ra.
+Using `char[]` allows the application to overwrite the buffer after use; `String` is immutable so its contents cannot be actively cleared. However, overwriting `char[]` does not guarantee that every copy created by the JVM, provider, or garbage collector is erased.
 
-`KeyStore.PasswordProtection` có method `destroy()` để yêu cầu xóa password nội bộ. Cần gọi sau khi hoàn tất thao tác, đồng thời ghi nhớ rằng provider có thể đã tạo bản sao khác. Không chia sẻ một `PasswordProtection` object cho các luồng đồng thời nếu không hiểu thread-safety của implementation.
+`KeyStore.PasswordProtection` provides the `destroy()` method to request clearing its internal password. Call it after completing the operation, keeping in mind the provider may have created other copies. Never share a single `PasswordProtection` object across concurrent threads without understanding the implementation's thread safety.
 
-## 22. SecretKeyEntry và key không export được
+## 22. SecretKeyEntry and non-exportable keys
 
-Một số HSM/KMS tạo key object không cho export. `SecretKey.getEncoded()` có thể trả `null` khi key không thể được biểu diễn hoặc export dưới dạng bytes.
+Some HSMs/KMSs create non-exportable key objects. `SecretKey.getEncoded()` may return `null` when a key cannot be represented or exported as bytes.
 
-Điều này không nhất thiết có nghĩa key không dùng được. Provider có thể cung cấp một object đại diện cho key trong thiết bị; các phép toán được gửi tới HSM thay vì lấy raw key bytes ra JVM.
+This does not necessarily mean the key is unusable. The provider can supply an object representing the key inside the device; operations are dispatched to the HSM instead of bringing raw key bytes into the JVM.
 
-Tuy nhiên, không phải mọi provider đều biểu diễn opaque key qua `SecretKeyEntry`, và không phải mọi `KeyStore` type đều có thể lưu reference tới object đó. Cần xác minh khả năng `setEntry`, `getEntry`, `getEncoded`, persistence và restart recovery trên HSM thực tế.
+However, not every provider represents opaque keys through `SecretKeyEntry`, and not every `KeyStore` type can store references to those objects. Verify `setEntry`, `getEntry`, `getEncoded`, persistence, and restart recovery capabilities on the actual HSM.
 
-Nếu ứng dụng yêu cầu key non-exportable, không nên gọi `getEncoded()` rồi tự serialize. Hãy sử dụng provider và API được thiết kế cho opaque key handle.
+If an application requires non-exportable keys, do not call `getEncoded()` and serialize manually. Use providers and APIs designed for opaque key handles.
 
-## 23. Dùng PKCS11 KeyStore với HSM
+## 23. Using PKCS11 KeyStore with an HSM
 
-Một HSM có thể được tích hợp vào Java qua PKCS#11 provider. Java có thể truy cập token như một KeyStore type, thường cấu hình qua provider và file cấu hình PKCS#11.
+An HSM can be integrated into Java via a PKCS#11 provider. Java can access a token as a KeyStore type, typically configured via a provider and PKCS#11 config file.
 
-Khái niệm cần phân biệt:
+Concepts to distinguish:
 
-- File KeyStore software lưu dữ liệu được provider serialize vào file.
-- PKCS11 KeyStore có thể liệt kê và truy cập object nằm trong token/HSM.
-- Alias có thể ánh xạ tới object label hoặc object ID trong thiết bị.
-- Password/PIN có thể dùng để đăng nhập token, nhưng semantics không giống entry password của file KeyStore.
-- Việc tạo, đọc, xóa và backup key object phụ thuộc HSM, token policy và provider.
+- A software file KeyStore stores data serialized by the provider into a file.
+- A PKCS11 KeyStore can enumerate and access objects residing inside a token/HSM.
+- An alias may map to an object label or object ID inside the device.
+- A password/PIN may be used to log into the token, with semantics different from a file KeyStore entry password.
+- Creating, reading, deleting, and backing up key objects depend on the HSM, token policy, and provider.
 
-Không thể thay `JCEKS` bằng `PKCS11` trong code rồi giả định mọi hành vi còn lại giống nhau. Cần cấu hình provider, token slot, login, key attributes, object persistence, HA, backup và audit theo tài liệu HSM.
+You cannot simply swap `JCEKS` for `PKCS11` in code and assume all remaining behavior is identical. Configure provider, token slot, login, key attributes, object persistence, HA, backups, and auditing per HSM documentation.
 
-## 24. Tích hợp với KMS
+## 24. Integration with KMS
 
-KMS thường quản lý key material và thực hiện các phép toán mã hóa/giải mã, wrap/unwrap hoặc ký thông qua API. Trong kiến trúc envelope encryption, ứng dụng có thể chỉ lưu wrapped DEK và key identifier trong database, còn KEK được quản lý bởi KMS.
+A KMS typically manages key material and executes encryption/decryption, wrap/unwrap, or signing operations via API. In an envelope encryption architecture, an application can store only the wrapped DEK and key identifier in the database, while the KEK is managed by the KMS.
 
-`SecretKeyEntry` phù hợp khi ứng dụng cần lưu secret key trong một KeyStore provider mà ứng dụng trực tiếp truy cập. Nếu KMS cung cấp opaque key handle hoặc remote cryptographic operations, việc đưa key vào SecretKeyEntry có thể không phù hợp.
+`SecretKeyEntry` is appropriate when an application needs to store secret keys in a KeyStore provider that the application accesses directly. If a KMS provides opaque key handles or remote cryptographic operations, putting keys into `SecretKeyEntry` may be inappropriate.
 
-Một lựa chọn kiến trúc:
+Architectural choices:
 
-| Nhu cầu | Cách tiếp cận |
+| Requirement | Approach |
 |---|---|
-| Ứng dụng nhỏ, key cục bộ và yêu cầu đơn giản | Software KeyStore với file permission và password quản lý tốt |
-| Key phải non-exportable | HSM/PKCS11 provider hoặc API phần cứng tương ứng |
-| Nhiều service, nhiều tenant, audit tập trung | KMS với IAM, key policy và audit tập trung |
-| Envelope encryption quy mô lớn | DEK cho dữ liệu, KEK trong KMS; lưu wrapped DEK và metadata |
-| Secret cấu hình/credential không phải cryptographic key | Secret manager phù hợp thay vì ép mọi secret thành SecretKeyEntry |
+| Small application, local keys, simple requirements | Software KeyStore with proper file permissions and password management |
+| Keys must be non-exportable | HSM/PKCS11 provider or corresponding hardware API |
+| Multiple services, multiple tenants, centralized auditing | KMS with centralized IAM, key policies, and auditing |
+| Large-scale envelope encryption | DEKs for data, KEKs in KMS; store wrapped DEKs and metadata |
+| Configuration secrets/credentials that are not cryptographic keys | Appropriate secret manager instead of forcing every secret into `SecretKeyEntry` |
 
-Không nên tải raw KEK từ KMS về rồi lưu trong JCEKS nếu mục tiêu ban đầu là giữ KEK non-exportable trong KMS.
+Never download a raw KEK from a KMS and store it in JCEKS if the original goal was to keep the KEK non-exportable inside the KMS.
 
-## 25. Metadata và purpose của secret key
+## 25. Metadata and purpose of secret keys
 
-`SecretKeyEntry` chứa key object, nhưng không cung cấp một mô hình policy nghiệp vụ đầy đủ. Ứng dụng cần quản lý metadata riêng:
+`SecretKeyEntry` holds a key object, but does not provide a complete business policy model. Applications must manage separate metadata:
 
-- Key ID, alias và version.
-- Algorithm và key size.
-- Purpose: encryption, decryption, HMAC hoặc wrapping.
-- Owner, service, tenant và environment.
-- Ngày tạo, trạng thái và cryptoperiod.
-- Quyền đọc/sử dụng và approval.
-- Dữ liệu hoặc ciphertext phụ thuộc vào key.
-- Kế hoạch backup, rotation và destruction.
+- Key ID, alias, and version.
+- Algorithm and key size.
+- Purpose: encryption, decryption, HMAC, or wrapping.
+- Owner, service, tenant, and environment.
+- Creation date, status, and cryptoperiod.
+- Read/usage permissions and approvals.
+- Data or ciphertexts dependent on the key.
+- Backup, rotation, and destruction plans.
 
-Không suy ra purpose chỉ từ thuật toán. Một AES key có thể được dùng cho nhiều mục đích khác nhau; policy nên ràng buộc key với đúng operation. Cách tốt hơn là tách key theo purpose và dùng alias/version có quy ước rõ.
+Do not infer purpose solely from the algorithm. An AES key can be used for many different purposes; policy should bind a key to the exact permitted operation. A better practice is separating keys by purpose and using clearly structured aliases/versions.
 
-## 26. Rotation SecretKeyEntry
+## 26. Rotating SecretKeyEntry
 
-Khi rotation, không nên ghi đè key cũ bằng key mới dưới cùng alias nếu dữ liệu lịch sử còn cần key cũ. Một cách làm rõ ràng là dùng alias theo version:
+During rotation, do not overwrite the old key with the new key under the same alias if historical data still requires the old key. A clear approach is using versioned aliases:
 
 ```text
 payments-aes-v1  -> old key, decrypt-only
 payments-aes-v2  -> current key, encrypt/decrypt
 ```
 
-Quy trình tổng quát:
+General procedure:
 
-1. Tạo key mới bằng `KeyGenerator` hoặc KMS/HSM.
-2. Lưu key mới dưới alias/version mới.
-3. Cập nhật writer để chỉ mã hóa dữ liệu mới bằng key mới.
-4. Reader chọn đúng key theo metadata của ciphertext.
-5. Re-encrypt hoặc rewrap dữ liệu cũ theo kế hoạch.
-6. Theo dõi dependency, backup và restore.
-7. Chỉ xóa key cũ khi không còn ciphertext, backup hoặc archive cần nó.
+1. Generate a new key using `KeyGenerator` or KMS/HSM.
+2. Store the new key under a new alias/version.
+3. Update writers to encrypt new data solely with the new key.
+4. Readers select the right key based on ciphertext metadata.
+5. Re-encrypt or rewrap old data according to schedule.
+6. Track dependencies, backups, and restoration.
+7. Delete the old key only when no ciphertexts, backups, or archives still need it.
 
-Trong giai đoạn chuyển đổi, cần dual-read/single-write: đọc được cả key cũ và key mới nhưng chỉ ghi mới bằng key hiện tại. Tránh để nhiều writer cạnh tranh cập nhật alias hoặc key version không đồng bộ.
+During the transition period, enforce dual-read/single-write: capable of reading both old and new keys while writing new data only with the current key. Prevent multiple writers from racing to update aliases or key versions inconsistently.
 
-## 27. Backup và khôi phục
+## 27. Backup and recovery
 
-Backup file KeyStore cùng với password trong cùng một thư mục hoặc cùng một backup bundle có thể làm mất ý nghĩa tách lớp bảo vệ. Password và file nên có control plane, quyền truy cập và kênh recovery phù hợp.
+Backing up a KeyStore file alongside its password in the same directory or backup bundle can defeat the purpose of layered protection. Passwords and files should have appropriate control planes, access permissions, and recovery channels.
 
-Kế hoạch backup cần xác định:
+A backup plan should define:
 
-- File KeyStore nào được backup và ai là owner.
-- File backup được mã hóa và kiểm tra integrity như thế nào.
-- Password được bảo vệ và khôi phục qua kênh nào.
-- Ai có quyền đọc, xóa hoặc restore.
-- Backup được giữ bao lâu và khi nào phải hủy.
-- Cách khôi phục KeyStore và xác minh alias/entry/version.
-- Cách xử lý password bị lộ hoặc file bị sửa.
+- Which KeyStore files are backed up and who the owner is.
+- How backup files are encrypted and integrity-verified.
+- Through which channel passwords are protected and recovered.
+- Who has permission to read, delete, or restore.
+- How long backups are retained and when they must be destroyed.
+- How to restore the KeyStore and verify aliases/entries/versions.
+- How to handle exposed passwords or tampered files.
 
-Phải thử restore trong môi trường cô lập. Một backup chỉ được xem là hữu dụng khi có thể load bằng provider tương thích, đọc entry cần thiết và thực hiện phép toán thử mà không làm lộ key material.
+Test restoration in an isolated environment. A backup is only considered useful if it can be loaded with a compatible provider, required entries can be read, and a test operation can run without exposing key material.
 
-## 28. Xóa entry và hủy key
+## 28. Deleting entries and destroying keys
 
-`KeyStore.deleteEntry(alias)` xóa entry khỏi KeyStore object trong bộ nhớ. Muốn lưu thay đổi vào file, cần gọi `store` sau đó.
+`KeyStore.deleteEntry(alias)` removes the entry from the in-memory `KeyStore` object. To save the change to file, call `store` afterward.
 
 ```java
 keyStore.deleteEntry("payments-aes-v1");
@@ -537,187 +537,187 @@ try (OutputStream output = Files.newOutputStream(storePath)) {
 }
 ```
 
-Xóa alias khỏi file không chứng minh mọi bản sao key material đã biến mất. Bản backup, snapshot, bản sao file, process đang chạy hoặc key bytes đã được export có thể còn tồn tại. Nếu cần crypto-erasure, phải kiểm kê và xử lý mọi bản sao, wrapped key, backup, cache và recovery path theo quy trình hủy khóa.
+Deleting an alias from a file does not prove all copies of the key material have vanished. Backups, snapshots, file copies, running processes, or previously exported key bytes may still exist. If crypto-erasure is required, inventory and handle all copies, wrapped keys, backups, caches, and recovery paths per key destruction procedures.
 
-Với HSM/KMS, xóa entry có thể chỉ xóa tham chiếu hoặc object tùy provider. Phải đọc semantics của thiết bị/dịch vụ và xác minh trạng thái cuối cùng. Không đánh đồng `deleteEntry` với thao tác destroy key material trong HSM.
+With an HSM/KMS, deleting an entry may only delete a reference or object depending on the provider. Read the device/service semantics and verify final state. Never equate `deleteEntry` with destroying key material inside an HSM.
 
-## 29. Đồng thời và cập nhật file an toàn
+## 29. Concurrency and safe file updates
 
-`KeyStore` object không phải một cơ chế database giao dịch đa tiến trình. Nếu nhiều process cùng load một file, mỗi process sửa rồi store, thao tác sau có thể ghi đè thay đổi của thao tác trước.
+A `KeyStore` object is not a multi-process transactional database. If multiple processes load a file, each modifies it, and then stores it, a later store can overwrite earlier changes.
 
-Trong môi trường có nhiều writer:
+In multi-writer environments:
 
-- Dùng một service quản lý KeyStore thay vì cho nhiều process ghi trực tiếp.
-- Áp dụng file lock hoặc cơ chế coordination phù hợp.
-- Ghi file tạm trên cùng filesystem, flush và thay thế atomic nếu nền tảng hỗ trợ.
-- Kiểm tra file version hoặc checksum trước khi thay thế.
-- Không để hai process cùng rotate alias/version.
-- Có backup và audit trước thay đổi lớn.
+- Use a single service to manage the KeyStore rather than letting multiple processes write directly.
+- Apply file locks or suitable coordination mechanisms.
+- Write to a temporary file on the same filesystem, flush, and replace atomically if supported by the platform.
+- Verify file version or checksum before replacing.
+- Prevent two processes from simultaneously rotating aliases/versions.
+- Perform backups and audits prior to major changes.
 
-Với hệ thống nhiều instance hoặc nhiều node, KMS/HSM/secret manager tập trung thường phù hợp hơn việc đồng bộ một file KeyStore bằng shared filesystem.
+In multi-instance or multi-node systems, a centralized KMS/HSM/secret manager is generally more appropriate than synchronizing a KeyStore file over a shared filesystem.
 
-## 30. Lỗi thường gặp khi dùng SecretKeyEntry
+## 30. Common errors when using SecretKeyEntry
 
-| Lỗi | Nguyên nhân có thể | Cách xử lý |
+| Error | Possible cause | Remediation |
 |---|---|---|
-| `KeyStoreException` khi setEntry | Provider không hỗ trợ SecretKeyEntry hoặc key algorithm | Kiểm tra KeyStore type/provider và capability |
-| `UnrecoverableEntryException` | Entry password sai hoặc provider không giải mã được entry | Xác minh password, provider và entry protection |
-| `IOException` khi load | File hỏng, sai store password hoặc định dạng không tương thích | Kiểm tra file, password, type và nguồn tạo file |
-| Alias không tồn tại | Sai alias hoặc entry chưa được store | Kiểm tra alias, `containsAlias` và lần store gần nhất |
-| Entry sai loại | Alias trỏ tới PrivateKeyEntry hoặc TrustedCertificateEntry | Dùng `entryInstanceOf`/`instanceof` trước khi cast |
-| Key trả về `getEncoded() == null` | Opaque/non-exportable key hoặc provider không export | Dùng API mật mã của provider, không yêu cầu raw bytes |
-| File được ghi nhưng không đọc lại được | Store password, entry password hoặc provider khác nhau | Kiểm thử readback bằng đúng provider/type và cấu hình |
-| Thay đổi bị mất | Quên gọi `store` hoặc writer khác ghi đè | Persist sau update và điều phối writer |
+| `KeyStoreException` on setEntry | Provider does not support `SecretKeyEntry` or the key algorithm | Verify KeyStore type/provider and capabilities |
+| `UnrecoverableEntryException` | Wrong entry password or provider cannot decrypt entry | Verify password, provider, and entry protection |
+| `IOException` on load | Corrupted file, wrong store password, or incompatible format | Verify file, password, type, and file creation source |
+| Alias does not exist | Wrong alias or entry was not stored | Verify alias, `containsAlias`, and last `store` call |
+| Wrong entry type | Alias points to `PrivateKeyEntry` or `TrustedCertificateEntry` | Use `entryInstanceOf`/`instanceof` before casting |
+| Key returns `getEncoded() == null` | Opaque/non-exportable key or provider does not export | Use the provider's cryptographic APIs; do not require raw bytes |
+| File written but cannot be read back | Mismatched store password, entry password, or provider | Test readback with the exact provider/type and configuration |
+| Lost changes | Forgot to call `store` or another writer overwrote the file | Persist after updates and coordinate writers |
 
-Không log password hoặc key bytes để chẩn đoán. Log exception có thể chứa đường dẫn hoặc provider detail; cần kiểm tra trước khi đưa ra hệ thống tập trung.
+Never log passwords or key bytes for diagnosis. Exception logs can contain paths or provider details; review them before shipping to centralized logging systems.
 
-## 31. Kiểm thử SecretKeyEntry
+## 31. Testing SecretKeyEntry
 
-Test suite nên xác minh cả API và hành vi provider:
+Test suites should verify both the API and provider behavior:
 
-- Tạo KeyStore rỗng và lưu được `SecretKeyEntry`.
-- Load lại file và đọc được đúng alias.
-- `entryInstanceOf` trả đúng loại entry.
-- Thuật toán và key size sau readback đúng như mong đợi.
-- Sai store password bị từ chối.
-- Sai entry password bị từ chối.
-- Alias không tồn tại được xử lý rõ ràng.
-- Provider không hỗ trợ loại entry được phát hiện trước khi rollout.
-- File bị sửa hoặc cắt cụt được xử lý an toàn.
-- Rotation giữ được khả năng đọc dữ liệu cũ.
-- Backup restore được bằng provider và version được hỗ trợ.
-- Quyền filesystem ngăn user không được phép đọc file.
-- Không có key bytes hoặc password trong log/artifact.
+- Create an empty KeyStore and save a `SecretKeyEntry`.
+- Reload the file and read back the exact alias.
+- `entryInstanceOf` returns the right entry type.
+- Algorithm and key size after readback match expectations.
+- Wrong store password is rejected.
+- Wrong entry password is rejected.
+- Non-existent aliases are handled cleanly.
+- Unsupported entry types on a provider are caught prior to rollout.
+- Tampered or truncated files are handled safely.
+- Rotation preserves the ability to read old data.
+- Backups restore cleanly on supported providers and versions.
+- Filesystem permissions block unauthorized users from reading the file.
+- No key bytes or passwords appear in logs/artifacts.
 
-Với HSM, cần kiểm thử trên sandbox hoặc thiết bị thử nghiệm: login, slot, alias mapping, object persistence, HA/failover, backup/restore và audit. Không dùng thao tác destroy trên key production để kiểm thử.
+With an HSM, test in a sandbox or staging device: login, slot, alias mapping, object persistence, HA/failover, backup/restore, and auditing. Never run destruction tests on production keys.
 
-## 32. Anti-pattern cần tránh
+## 32. Anti-patterns to avoid
 
-1. **Hardcode password trong source code.** Secret có thể bị lộ qua repository hoặc build artifact.
-2. **Đặt file KeyStore cạnh ứng dụng với quyền đọc rộng.** Người dùng cùng máy có thể lấy file và thử password offline.
-3. **Dùng chung store password và entry password mà không có lý do.** Mất một password có thể làm lộ cả kho.
-4. **Dùng một key cho nhiều purpose.** Làm tăng blast radius và khó rotation.
-5. **Ghi đè alias của key cũ.** Có thể khiến dữ liệu lịch sử không còn key để decrypt.
-6. **Coi JCEKS là HSM.** Software KeyStore vẫn phụ thuộc bảo mật host và password.
-7. **Giả định mọi PKCS12 provider hỗ trợ secret key giống nhau.** Có thể gặp lỗi tương thích khi đổi JDK/provider.
-8. **Xuất `getEncoded()` ra log hoặc file tạm.** Tạo thêm bản plaintext của key.
-9. **Quên gọi `store`.** Thay đổi không được persist.
-10. **Xóa entry rồi tuyên bố key đã bị hủy hoàn toàn.** Backup và bản sao có thể còn tồn tại.
-11. **Dùng alias làm authorization.** Alias chỉ là định danh, không phải access control.
-12. **Không thử restore.** Backup có thể không dùng được khi sự cố xảy ra.
+1. **Hardcoding passwords in source code.** Secrets can be exposed via repositories or build artifacts.
+2. **Placing KeyStore files next to the application with broad read permissions.** Co-located users can copy the file and guess passwords offline.
+3. **Sharing store password and entry password without justification.** Losing one password exposes the entire store.
+4. **Using one key for multiple purposes.** Increases blast radius and complicates rotation.
+5. **Overwriting an old key's alias.** Can leave historical data without a key to decrypt it.
+6. **Treating JCEKS as an HSM.** Software KeyStores still depend on host security and passwords.
+7. **Assuming all PKCS12 providers support secret keys identically.** Can hit compatibility errors when changing JDK/providers.
+8. **Dumping `getEncoded()` to logs or temporary files.** Creates extra plaintext copies of keys.
+9. **Forgetting to call `store`.** Changes are not persisted.
+10. **Deleting an entry and claiming the key is completely destroyed.** Backups and copies may still exist.
+11. **Using an alias as authorization.** An alias is only an identifier, not access control.
+12. **Not testing restoration.** Backups may be unusable when an incident occurs.
 
-## 33. Case study: lưu AES key cho dịch vụ thanh toán
+## 33. Case study: storing an AES key for a payment service
 
-Một dịch vụ thanh toán nhỏ cần mã hóa một số trường dữ liệu nhạy cảm trong database. Ứng dụng Java tạo AES key, lưu dưới alias `payments-aes-v1` trong KeyStore software, sau đó đọc key khi khởi động và dùng AES-GCM để mã hóa dữ liệu.
+A small payment service needs to encrypt several sensitive database fields. The Java application generates an AES key, stores it under alias `payments-aes-v1` in a software KeyStore, reads the key on startup, and uses AES-GCM to encrypt data.
 
-Nhóm vận hành tách password bảo vệ file và entry, cấp quyền đọc file chỉ cho service account, không commit file vào repository, và lưu backup được mã hóa ở kho riêng. Metadata trong database ghi key version cùng nonce và tag để reader biết key nào cần dùng.
+The operations team separates the file-protection password and entry password, grants file read permission solely to the service account, excludes the file from the repository, and keeps encrypted backups in an isolated vault. Database metadata records the key version along with nonce and tag so readers know which key to use.
 
-Khi rotation, nhóm tạo `payments-aes-v2`, cập nhật writer dùng v2 và giữ v1 để decrypt dữ liệu lịch sử. Họ re-encrypt dữ liệu theo batch, kiểm tra restore từ backup rồi mới xóa entry v1 sau khi xác nhận không còn dependency.
+During rotation, the team creates `payments-aes-v2`, updates the writer to use v2, and keeps v1 to decrypt historical data. They batch re-encrypt data, test restoring from backup, and only delete entry v1 after confirming no dependencies remain.
 
-Khi quy mô tăng và cần nhiều instance, audit tập trung và non-exportable key, nhóm chuyển sang KMS/HSM. KeyStore không còn là nơi giữ raw KEK; ứng dụng dùng KMS API để tạo/unwrap DEK và lưu wrapped DEK cùng key ID.
+As scale grows and multiple instances, centralized auditing, and non-exportable keys are required, the team migrates to a KMS/HSM. KeyStore no longer holds the raw KEK; the application calls KMS APIs to generate/unwrap DEKs and stores wrapped DEKs along with key IDs.
 
-## 34. Checklist triển khai
+## 34. Deployment checklist
 
-- [ ] Đã xác định KeyStore type và provider hỗ trợ `SecretKeyEntry`.
-- [ ] Đã kiểm thử set, store, load và getEntry trên JDK/provider thực tế.
-- [ ] Alias thể hiện purpose và version; không chứa dữ liệu nhạy cảm.
-- [ ] Key được tạo bằng `KeyGenerator`, HSM hoặc KMS phù hợp.
-- [ ] Password không hardcode và không xuất hiện trong log.
-- [ ] Store password và entry password có policy rõ ràng.
-- [ ] `PasswordProtection.destroy()` được gọi sau khi sử dụng.
-- [ ] File KeyStore có owner/permission hạn chế và backup được bảo vệ.
-- [ ] Không export raw key nếu không có yêu cầu và approval.
-- [ ] Key được tách theo algorithm, purpose, tenant và environment.
-- [ ] Có metadata về owner, key ID, version, trạng thái và cryptoperiod.
-- [ ] Có rotation, dual-read/single-write và retention cho key cũ.
-- [ ] Có restore test và quy trình hủy mọi bản sao khi hết vòng đời.
-- [ ] Có audit, concurrency control và phương án xử lý lỗi provider.
-- [ ] Đã đánh giá KMS/HSM khi yêu cầu non-exportable hoặc quản trị tập trung.
+- [ ] Confirmed KeyStore type and provider support `SecretKeyEntry`.
+- [ ] Tested `set`, `store`, `load`, and `getEntry` on the actual JDK/provider.
+- [ ] Aliases indicate purpose and version; contain no sensitive data.
+- [ ] Keys generated using `KeyGenerator`, HSM, or KMS appropriately.
+- [ ] Passwords are not hardcoded and do not appear in logs.
+- [ ] Clear policies exist for store password and entry password.
+- [ ] `PasswordProtection.destroy()` is called after use.
+- [ ] KeyStore files have restricted owner/permissions and backups are protected.
+- [ ] Raw keys are never exported without requirement and approval.
+- [ ] Keys are separated by algorithm, purpose, tenant, and environment.
+- [ ] Metadata tracks owner, key ID, version, status, and cryptoperiod.
+- [ ] Rotation, dual-read/single-write, and retention for old keys are in place.
+- [ ] Restore tests and procedures to destroy all copies at end of lifecycle are in place.
+- [ ] Auditing, concurrency control, and provider error handling are implemented.
+- [ ] KMS/HSM evaluated when non-exportable keys or centralized governance are required.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-check questions
 
-**1. `SecretKeyEntry` dùng để làm gì?**
+**1. What is `SecretKeyEntry` used for?**
 
-Nó đại diện cho một `SecretKey` trong Java KeyStore, thường là khóa đối xứng dùng cho AES, HMAC hoặc thuật toán được provider hỗ trợ.
+It represents a `SecretKey` in Java KeyStore, typically a symmetric key used for AES, HMAC, or provider-supported algorithms.
 
-**2. `SecretKeyEntry` khác `PrivateKeyEntry` thế nào?**
+**2. How does `SecretKeyEntry` differ from `PrivateKeyEntry`?**
 
-SecretKeyEntry chứa secret key đối xứng; PrivateKeyEntry chứa private key cùng certificate chain.
+`SecretKeyEntry` holds a symmetric secret key; `PrivateKeyEntry` holds a private key together with a certificate chain.
 
-**3. `SecretKeyEntry` khác `TrustedCertificateEntry` thế nào?**
+**3. How does `SecretKeyEntry` differ from `TrustedCertificateEntry`?**
 
-TrustedCertificateEntry chứa certificate được tin cậy, không chứa secret key.
+`TrustedCertificateEntry` holds a trusted certificate, not a secret key.
 
-**4. Vì sao dùng `setEntry`?**
+**4. Why use `setEntry`?**
 
-Nó lưu một KeyStore.Entry cùng ProtectionParameter, thể hiện rõ kiểu entry và cơ chế bảo vệ do provider thực hiện.
+It stores a `KeyStore.Entry` alongside a `ProtectionParameter`, making the entry type and provider-enforced protection mechanism explicit.
 
-**5. `PasswordProtection` có vai trò gì?**
+**5. What role does `PasswordProtection` play?**
 
-Nó cung cấp password hoặc protection settings để provider bảo vệ/khôi phục entry.
+It supplies the password or protection settings so the provider can protect/recover an entry.
 
-**6. Store password và entry password có giống nhau không?**
+**6. Are store password and entry password always the same?**
 
-Không nhất thiết. Store password dùng khi load/store KeyStore; entry password dùng khi set/get một entry theo provider semantics.
+Not necessarily. The store password is used when loading/storing the KeyStore; the entry password is used when setting/getting an entry per provider semantics.
 
-**7. Vì sao cần gọi `store` sau `setEntry`?**
+**7. Why must `store` be called after `setEntry`?**
 
-Vì `setEntry` thay đổi KeyStore object trong bộ nhớ; `store` mới ghi thay đổi ra output stream.
+Because `setEntry` modifies the in-memory `KeyStore` object; `store` writes the changes to the output stream.
 
-**8. `load(null, password)` có nghĩa gì?**
+**8. What does `load(null, password)` mean?**
 
-Nó khởi tạo KeyStore mới trong bộ nhớ với password theo provider, thay vì nạp một file có sẵn.
+It initializes a new in-memory KeyStore with the password per the provider, rather than loading an existing file.
 
-**9. Mọi KeyStore type có hỗ trợ SecretKeyEntry không?**
+**9. Do all KeyStore types support `SecretKeyEntry`?**
 
-Không. Khả năng phụ thuộc type, provider, JDK và thuật toán key; phải kiểm thử thực tế.
+No. Support depends on type, provider, JDK, and key algorithm; always verify through testing.
 
-**10. JCEKS có phải HSM không?**
+**10. Is JCEKS an HSM?**
 
-Không. JCEKS là software KeyStore; nó vẫn phụ thuộc host, password và filesystem.
+No. JCEKS is a software KeyStore; it still depends on host security, passwords, and the filesystem.
 
-**11. `getEntry` khác `getKey` thế nào?**
+**11. How does `getEntry` differ from `getKey`?**
 
-getEntry trả KeyStore.Entry để kiểm tra loại; getKey trả đối tượng Key đã khôi phục.
+`getEntry` returns `KeyStore.Entry` to inspect the type; `getKey` returns the recovered `Key` object.
 
-**12. `entryInstanceOf` có ích gì?**
+**12. Why is `entryInstanceOf` useful?**
 
-Nó kiểm tra alias có entry thuộc một lớp entry cụ thể hay không trước khi đọc/cast.
+It checks whether an alias holds an entry of a specific entry class before reading/casting.
 
-**13. `getEncoded()` trả null có nghĩa key hỏng không?**
+**13. Does `getEncoded()` returning `null` mean the key is broken?**
 
-Không nhất thiết. Key có thể opaque hoặc non-exportable; provider vẫn có thể dùng key qua handle.
+Not necessarily. The key may be opaque or non-exportable; the provider can still use the key via a handle.
 
-**14. Vì sao không dùng cùng key cho AES và HMAC?**
+**14. Why not use the same key for AES and HMAC?**
 
-Tách purpose giảm rủi ro sử dụng sai và giới hạn tác động khi key bị compromise.
+Separating purposes reduces misuse risk and limits impact if a key is compromised.
 
-**15. Vì sao alias theo version hữu ích?**
+**15. Why are versioned aliases useful?**
 
-Nó cho phép giữ key cũ để decrypt trong khi writer chuyển sang key mới.
+They allow retaining the old key for decryption while writers switch to the new key.
 
-**16. Xóa entry có đồng nghĩa crypto-erasure không?**
+**16. Is deleting an entry equivalent to crypto-erasure?**
 
-Không. Backup, file copy, memory, wrapped key hoặc recovery path có thể còn tồn tại.
+No. Backups, file copies, memory, wrapped keys, or recovery paths may still exist.
 
-**17. PKCS11 KeyStore khác file KeyStore thế nào?**
+**17. How does a PKCS11 KeyStore differ from a file KeyStore?**
 
-PKCS11 thường truy cập object trong token/HSM; file KeyStore lưu dữ liệu qua provider vào file.
+PKCS11 typically accesses objects inside a token/HSM; a file KeyStore stores data into a file through a provider.
 
-**18. Khi nào nên dùng KMS thay vì SecretKeyEntry?**
+**18. When should a KMS be used instead of `SecretKeyEntry`?**
 
-Khi cần quản lý tập trung, IAM, audit, non-exportable key, multi-service hoặc envelope encryption ở quy mô lớn.
+When centralized management, IAM, auditing, non-exportable keys, multi-service access, or large-scale envelope encryption are needed.
 
-**19. Tại sao phải test backup restore?**
+**19. Why must backup restoration be tested?**
 
-Để xác nhận provider, password, entry và dữ liệu phụ thuộc có thể phục hồi trong điều kiện sự cố.
+To verify that the provider, passwords, entries, and dependent data can be recovered under incident conditions.
 
-**20. `PasswordProtection.destroy()` có xóa mọi bản sao password khỏi JVM không?**
+**20. Does `PasswordProtection.destroy()` erase all password copies from the JVM?**
 
-Không bảo đảm. Nó yêu cầu xóa password nội bộ của object; JVM/provider có thể đã tạo bản sao khác.
+Not guaranteed. It requests clearing the object's internal password; the JVM/provider may have created other copies.
 
-## 36. Kết luận
+## 36. Conclusion
 
-`KeyStore.SecretKeyEntry` là cách chuẩn hóa trong Java để đưa một `SecretKey` vào KeyStore thông qua provider. Nó giúp ứng dụng quản lý secret key theo alias và protection parameter, nhưng độ an toàn thực tế phụ thuộc KeyStore type, provider, password, filesystem, cách dùng key và quy trình vận hành.
+`KeyStore.SecretKeyEntry` is the standardized way in Java to place a `SecretKey` into a KeyStore via a provider. It lets applications manage secret keys by alias and protection parameters, though actual security depends on the KeyStore type, provider, passwords, filesystem, key usage, and operational procedures.
 
-Một triển khai tốt cần xác minh provider support, tách password hợp lý, bảo vệ file và backup, giới hạn việc export key, quản lý alias/version, giữ khả năng đọc dữ liệu cũ trong rotation và xác minh mọi bản sao trước khi hủy. Khi yêu cầu non-exportable key, audit tập trung hoặc nhiều workload dùng chung, hãy cân nhắc HSM/KMS thay vì mở rộng một file KeyStore software vượt quá phạm vi phù hợp của nó.
+A sound implementation verifies provider support, separates passwords sensibly, protects files and backups, restricts key export, manages aliases/versions, preserves readability of historical data during rotation, and verifies all copies prior to destruction. When non-exportable keys, centralized auditing, or multi-workload sharing are required, consider an HSM/KMS instead of stretching a software KeyStore file beyond its suitable scope.

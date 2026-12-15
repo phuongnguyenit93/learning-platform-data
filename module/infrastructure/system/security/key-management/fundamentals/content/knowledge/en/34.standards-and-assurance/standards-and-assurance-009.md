@@ -1,312 +1,312 @@
-# Risk-based cryptoperiod: Xác định thời hạn sử dụng khóa dựa trên rủi ro
+# Risk-Based Cryptoperiod: Defining Key Lifetimes Based on Risk
 
-**Risk-based cryptoperiod** là cách xác định thời hạn một khóa mật mã được phép thực hiện các thao tác bảo vệ mới dựa trên mức rủi ro của khóa, dữ liệu, thuật toán, khối lượng sử dụng và môi trường vận hành. Thay vì áp dụng cùng một chu kỳ cho mọi khóa, tổ chức đánh giá từng loại khóa và đặt giới hạn phù hợp với tác động nếu khóa bị lộ, bị phân tích, bị sử dụng sai hoặc không còn đáp ứng yêu cầu an toàn.
+A **risk-based cryptoperiod** is an approach to defining how long a cryptographic key is permitted to perform new protection operations based on the risk profile of the key, data, algorithm, usage volume, and operating environment. Rather than applying a single schedule to every key, the organization evaluates each key type and sets limits commensurate with the impact if the key is exposed, cryptanalyzed, misused, or no longer meets security requirements.
 
-Cryptoperiod là một phần của key policy. Nó quy định khoảng thời gian khóa được phép sử dụng cho một hoặc nhiều mục đích mật mã. Khi khoảng này kết thúc, khóa có thể phải ngừng tạo bản mã hoặc chữ ký mới, chuyển sang trạng thái chỉ giải mã/xác minh, được thay bằng phiên bản mới, hoặc bị thu hồi theo chính sách. Việc kết thúc cryptoperiod không đồng nghĩa phải hủy ngay key material: dữ liệu cũ, chữ ký lịch sử, bản backup và bản mã lưu trữ có thể vẫn cần khóa cũ.
+A cryptoperiod is part of key policy. It specifies the time span during which a key may be used for one or more cryptographic purposes. When this period ends, the key may need to stop creating new ciphertexts or signatures, transition to decrypt-only or verify-only, be replaced by a new version, or be revoked per policy. Ending a cryptoperiod does not automatically mean destroying key material immediately: older data, historical signatures, backups, and archived ciphertexts may still require the old key.
 
-Trong quản lý khóa mật mã, xác định cryptoperiod phải cân bằng rủi ro mật mã với khả năng vận hành và yêu cầu lưu giữ dữ liệu. Chu kỳ quá dài làm tăng thời gian và khối lượng dữ liệu có thể bị ảnh hưởng nếu khóa bị lộ. Chu kỳ quá ngắn làm tăng số lần chuyển đổi, nguy cơ lỗi triển khai, chi phí và khả năng mất khả năng giải mã nếu quy trình giữ khóa cũ không được thiết kế đúng.
+In cryptographic key management, determining cryptoperiods must balance cryptographic risk against operability and data retention requirements. Overly long periods increase the time window and data volume exposed if a key is compromised. Overly short periods increase transition frequency, deployment error risk, cost, and the chance of losing decryptability if old-key retention workflows are poorly designed.
 
-## 1. Cryptoperiod là gì?
+## 1. What is a Cryptoperiod?
 
-**Cryptoperiod** là khoảng thời gian mà một khóa được phép sử dụng cho mục đích mật mã đã xác định. Khoảng này thường được tính từ lúc khóa được kích hoạt hoặc bắt đầu sử dụng đến thời điểm ngừng sử dụng theo policy. Một khóa có thể có thời hạn theo lịch, giới hạn theo số lần sử dụng, giới hạn theo lượng dữ liệu đã xử lý hoặc kết hợp nhiều điều kiện.
+A **cryptoperiod** is the time span during which a key is authorized for a defined cryptographic purpose. It is typically measured from activation or start of use until retirement per policy. A key may have a calendar duration, an operation-count limit, a processed-data volume limit, or a combination of conditions.
 
-Ví dụ, một DEK có thể được dùng để mã hóa dữ liệu của một đối tượng trong một khoảng thời gian hoặc cho đến khi đạt giới hạn số bản ghi. Một khóa ký có thể được phép ký artifact mới trong một giai đoạn; sau đó private key ngừng ký nhưng public key vẫn được giữ để xác minh chữ ký đã tạo trước đó. Một KEK có thể ngừng wrap DEK mới nhưng vẫn cần unwrap những DEK cũ cho đến khi dữ liệu được rewrap hoặc hết thời hạn lưu giữ.
+For example, a DEK may encrypt an object's data for a time window or up to a record limit. A signing key may sign new artifacts during one period; afterward, the private key stops signing while the public key is kept to verify previously generated signatures. A KEK may stop wrapping new DEKs while still unwrapping old DEKs until data is rewrapped or retention expires.
 
-Cryptoperiod không phải là một thuộc tính thời gian duy nhất áp dụng cho mọi thao tác của khóa. Cần mô tả rõ thao tác nào được phép trong từng giai đoạn.
+A cryptoperiod is not a single timestamp governing every operation on a key. Clearly specify which operations are allowed during each phase.
 
-## 2. Phân biệt các khoảng sử dụng khóa
+## 2. Distinguishing Key Usage Periods
 
-Trong thực tế, cần phân biệt thời gian khóa được dùng để tạo bảo vệ mới và thời gian khóa còn cần thiết để xử lý dữ liệu đã được bảo vệ:
+In practice, separate the time a key creates new protection from the time the key remains needed to process previously protected data:
 
-| Khoảng | Ý nghĩa | Ví dụ |
+| Period | Meaning | Example |
 |---|---|---|
-| Originator-usage period | Khoảng thời gian chủ thể được phép dùng khóa để tạo bảo vệ mật mã mới. | Encrypt dữ liệu mới, ký thông điệp mới hoặc tạo MAC mới. |
-| Recipient-usage period | Khoảng thời gian khóa còn được phép dùng để xử lý dữ liệu đã được bảo vệ trước đó. | Decrypt ciphertext cũ, verify chữ ký hoặc kiểm tra MAC cũ. |
-| Activation period | Khoảng thời gian khóa đã được tạo và được phép bắt đầu sử dụng theo trạng thái hệ thống. | Key version được KMS bật và cấp grant cho workload. |
-| Retention period | Khoảng thời gian phải giữ khóa hoặc khả năng truy cập khóa để xử lý dữ liệu, chữ ký hay backup còn lưu. | Giữ khóa giải mã archive trong thời gian lưu trữ hồ sơ. |
-| Recovery/backup retention | Khoảng thời gian bản backup và phương tiện phục hồi phải được bảo vệ, sẵn sàng. | Giữ HSM backup và recovery shares theo chính sách DR. |
+| Originator-usage period | Time span a principal may use the key to apply new cryptographic protection. | Encrypting new data, signing new messages, or generating new MACs. |
+| Recipient-usage period | Time span the key remains permitted to process previously protected data. | Decrypting old ciphertexts, verifying signatures, or checking old MACs. |
+| Activation period | Time span after creation when the key is enabled for use under system state. | Key version enabled in KMS and granted to workloads. |
+| Retention period | Time span a key or key access must be kept to process stored data, signatures, or backups. | Retaining decryption keys for archives across record retention periods. |
+| Recovery/backup retention | Time span backups and recovery media must remain protected and available. | Retaining HSM backups and recovery shares per DR policy. |
 
-Originator-usage period và recipient-usage period có thể khác nhau. Khi khóa ký hết thời gian được phép ký, private key có thể bị disable cho thao tác sign, nhưng public key/certificate vẫn cần để xác minh chữ ký cũ. Với khóa mã hóa, việc ngừng encrypt bằng phiên bản cũ không có nghĩa được xóa khóa ngay; ứng dụng có thể còn phải decrypt dữ liệu đã mã hóa bằng phiên bản đó.
+Originator-usage and recipient-usage periods can differ. When a signing key's signing window ends, the private key may be disabled for signing while the public key/certificate remains needed to verify old signatures. For encryption keys, stopping encryption under an old version does not permit immediate deletion; applications may still need to decrypt data encrypted with that version.
 
-Một key policy nên thể hiện các mốc này riêng biệt, tránh một trường expiresAt duy nhất bị hiểu nhầm là mọi thao tác phải dừng hoặc key material phải bị hủy tại cùng thời điểm.
+Key policies should represent these milestones separately, avoiding a single `expiresAt` field being misinterpreted as halting all operations or destroying key material at the exact same instant.
 
-## 3. Vì sao cryptoperiod phải dựa trên rủi ro?
+## 3. Why Must Cryptoperiods Be Risk-Based?
 
-Mỗi khóa có mức phơi nhiễm và hậu quả khác nhau. Một khóa dùng một lần cho dữ liệu tạm thời có bối cảnh khác với khóa gốc CA, khóa ký phát hành phần mềm hoặc KEK bảo vệ hàng triệu DEK.
+Every key carries different exposure and consequences. A single-use key for ephemeral data differs fundamentally from a root CA key, a software release signing key, or a KEK protecting millions of DEKs.
 
-Cryptoperiod dựa trên rủi ro giúp:
+Risk-based cryptoperiods help:
 
-- Giới hạn lượng dữ liệu và số thao tác chịu ảnh hưởng nếu khóa bị lộ.
-- Giảm thời gian kẻ tấn công có thể sử dụng một khóa đã đánh cắp.
-- Thích ứng với thuật toán, key size và tiến bộ phân tích mật mã.
-- Đáp ứng thời hạn lưu giữ, yêu cầu pháp lý, tiêu chuẩn và cam kết với khách hàng.
-- Ưu tiên nguồn lực rotation cho các khóa có tác động lớn.
-- Giữ khả năng giải mã/xác minh dữ liệu cũ trong khi chuyển sang khóa mới.
-- Tạo cơ sở giải trình vì sao một loại khóa có chu kỳ ngắn hoặc dài hơn loại khác.
+- Bound the volume of data and number of operations affected if a key is exposed.
+- Shrink the window during which an attacker can exploit a stolen key.
+- Adapt to algorithms, key sizes, and advances in cryptanalysis.
+- Satisfy retention windows, laws, standards, and customer commitments.
+- Prioritize rotation resources toward high-impact keys.
+- Preserve decryption/verification of old data while transitioning to new keys.
+- Provide defensible rationale for why one key class has a shorter or longer cycle than another.
 
-Không có một số ngày cố định phù hợp cho mọi loại khóa, thuật toán và môi trường. Chu kỳ phải dựa trên tiêu chuẩn áp dụng, khuyến nghị của nhà cung cấp, giới hạn thuật toán, mô hình đe dọa và khả năng triển khai đã được kiểm thử.
+No single fixed day count fits every key type, algorithm, and environment. Cycles must be grounded in applicable standards, vendor guidance, algorithm limits, threat models, and tested deployment capabilities.
 
-## 4. Các yếu tố quyết định cryptoperiod
+## 4. Factors Determining Cryptoperiods
 
-### Giá trị và độ nhạy của dữ liệu
+### Data value and sensitivity
 
-Dữ liệu tài chính, định danh, sức khỏe, bí mật kinh doanh hoặc dữ liệu chịu quy định thường có hậu quả lớn nếu bị giải mã trái phép. Dữ liệu cần giữ bí mật trong nhiều năm cũng tạo yêu cầu khác với dữ liệu phiên có vòng đời ngắn.
+Financial, identity, health, trade-secret, or regulated data generally carries severe consequences upon unauthorized decryption. Data requiring confidentiality for many years also creates different demands than short-lived session data.
 
-Nếu kẻ tấn công có thể lưu ciphertext hôm nay và chờ đến khi thuật toán hoặc khóa yếu đi trong tương lai, thời hạn cần bảo vệ dữ liệu phải được xem xét cùng tuổi thọ bí mật của dữ liệu. Thời gian lưu trữ dài có thể đòi hỏi thuật toán mạnh hơn, key size phù hợp, kế hoạch crypto-agility và bảo vệ key version lâu dài.
+If an adversary can capture ciphertext today and wait until an algorithm or key weakens in the future, data protection duration must account for the secrecy lifetime of the data. Long retention windows may require stronger algorithms, suitable key sizes, crypto-agility plans, and long-term key version protection.
 
-### Thuật toán và độ dài khóa
+### Algorithm and key length
 
-Cryptoperiod chịu ảnh hưởng bởi mức an toàn của thuật toán, key size, cấu hình và tiến bộ mật mã. Thuật toán bị suy yếu, tham số không còn được khuyến nghị hoặc thư viện/provider sắp ngừng hỗ trợ có thể buộc tổ chức rút ngắn thời hạn hoặc thay khóa sớm.
+Cryptoperiods depend on algorithm strength, key size, configuration, and cryptanalytic advances. Weakened algorithms, deprecated parameters, or upcoming library/provider end-of-support can force shorter cycles or early replacement.
 
-Không thể kéo dài cryptoperiod chỉ bằng cách dùng khóa lớn nếu thuật toán, mode, nonce handling hoặc triển khai có lỗi. Ngược lại, một thuật toán còn được xem là an toàn vẫn có thể cần rotation sớm nếu khóa bị truy cập bởi quá nhiều principal hoặc xử lý khối lượng dữ liệu quá lớn.
+You cannot extend a cryptoperiod simply by picking a larger key if the algorithm, mode, nonce handling, or implementation is flawed. Conversely, an algorithm still deemed secure may require earlier rotation if the key is accessed by too many principals or processes excessive data volumes.
 
-### Khối lượng dữ liệu và số lần sử dụng
+### Data volume and usage count
 
-Một khóa càng xử lý nhiều dữ liệu hoặc nhiều phép toán thì mức phơi nhiễm và một số rủi ro thống kê càng tăng. Với AEAD như AES-GCM, giới hạn số lần mã hóa, tổng lượng dữ liệu và tính duy nhất của nonce là điều kiện an toàn quan trọng. Không được dùng một ngưỡng số byte hoặc số lần gọi chung cho mọi cấu hình; phải tuân thủ giới hạn của chuẩn, thư viện và provider cụ thể.
+The more data or operations a key processes, the greater its exposure and certain statistical risks. For AEAD modes like AES-GCM, limiting encryption count, total volume, and enforcing nonce uniqueness are critical security conditions. Never apply a universal byte or invocation threshold across all configurations; follow limits specified by the applicable standard, library, and provider.
 
-Theo dõi số lần encrypt/sign/MAC, tổng byte, số nonce đã dùng, số đối tượng được bảo vệ và số tenant sử dụng khóa. Một khóa có thể đến giới hạn theo lượng dữ liệu trước khi đạt ngày hết hạn theo lịch.
+Track encrypt/sign/MAC counts, total bytes, used nonces, protected object counts, and tenants sharing a key. A key may hit its data-volume limit well before its calendar expiration date.
 
-### Mức độ phơi nhiễm và khả năng truy cập
+### Exposure level and accessibility
 
-Khóa nằm trong HSM không exportable, chỉ có một service identity được gọi sign, có audit và phê duyệt thường có bối cảnh khác khóa phần mềm được phân phối tới nhiều máy chủ. Các yếu tố làm tăng phơi nhiễm gồm:
+A non-exportable key inside an HSM with a single signing service identity, auditing, and approvals differs sharply from a software key distributed across many servers. Factors increasing exposure include:
 
-- Private key hoặc symmetric key có thể export.
-- Key material tồn tại trong heap, file tạm, snapshot hoặc dump.
-- Nhiều người hoặc workload có quyền sử dụng.
-- Quyền decrypt/sign quá rộng hoặc thiếu separation of duties.
-- Khóa được dùng chung giữa nhiều ứng dụng hoặc tenant.
-- Thiếu audit, phát hiện bất thường hoặc kiểm soát phiên truy cập.
-- Nhà cung cấp, thiết bị hoặc môi trường lưu trữ có mức bảo đảm thấp hơn yêu cầu.
+- Exportable private or symmetric keys.
+- Key material residing in heap memory, temporary files, snapshots, or dumps.
+- Numerous humans or workloads holding usage permissions.
+- Overly broad decrypt/sign rights or missing separation of duties.
+- Keys shared across multiple applications or tenants.
+- Missing auditing, anomaly detection, or session access controls.
+- Lower-assurance providers, devices, or storage environments than required.
 
-Khóa có phạm vi sử dụng rộng hoặc dễ bị truy cập trái phép thường cần chu kỳ ngắn hơn, kiểm soát mạnh hơn hoặc tách thành nhiều khóa nhỏ theo tenant/purpose.
+Keys with broad scope or easier unauthorized access generally require shorter cycles, tighter controls, or splitting into narrower per-tenant/per-purpose keys.
 
-### Tác động khi khóa bị compromise
+### Impact of key compromise
 
-Đánh giá hậu quả nếu khóa bị lộ:
+Assess consequences if a key is exposed:
 
-- Có thể giải mã một bản ghi, một tenant hay toàn bộ kho dữ liệu?
-- Có thể giả mạo chữ ký phần mềm, chứng thư hoặc giao dịch không?
-- Có thể tạo MAC hợp lệ hoặc mạo danh dịch vụ?
-- Có thể mở gói nhiều DEK hoặc backup key không?
-- Khóa có quyền ở production, môi trường quản trị hoặc hạ tầng PKI không?
-- Có thể phát hiện việc sử dụng trái phép trong bao lâu?
+- Could an attacker decrypt one record, one tenant, or the entire data store?
+- Could they forge software signatures, certificates, or transactions?
+- Could they compute valid MACs or impersonate services?
+- Could they unwrap numerous DEKs or backup keys?
+- Does the key hold authority in production, administrative planes, or PKI infrastructure?
+- How quickly can unauthorized use be detected?
 
-Khóa có blast radius lớn cần được ưu tiên bảo vệ, theo dõi và rotation. Một cryptoperiod dài chỉ có thể được cân nhắc khi có lý do rõ ràng, ranh giới bảo vệ mạnh và phương án xử lý sự cố phù hợp.
+Keys with large blast radius must be prioritized for protection, monitoring, and rotation. A long cryptoperiod can be considered only with clear justification, strong protection boundaries, and solid incident response plans.
 
-### Khả năng vận hành và phụ thuộc
+### Operational capability and dependencies
 
-Rotation không đơn giản là tạo khóa mới. Hệ thống phải cập nhật ứng dụng, phân phối public key/certificate, rewrap DEK hoặc re-encrypt dữ liệu, giữ khóa cũ để xử lý dữ liệu lịch sử và xác minh mọi replica.
+Rotation is more than creating a new key. Systems must update applications, distribute public keys/certificates, rewrap DEKs or re-encrypt data, retain old keys for historical processing, and verify all replicas.
 
-Nếu hệ thống chưa có khả năng triển khai khóa mới an toàn, việc đặt chu kỳ quá ngắn có thể tạo lỗi thường xuyên. Điều này không phải lý do để bỏ qua rủi ro; nó là tín hiệu cần đầu tư vào automation, inventory, versioning, reconciliation và recovery.
+If a system lacks safe key rollout capabilities, setting overly short cycles may induce frequent outages. That is not an excuse to ignore risk—it is a signal to invest in automation, inventory, versioning, reconciliation, and recovery.
 
-### Tiêu chuẩn, hợp đồng và khuyến nghị nhà cung cấp
+### Standards, contracts, and vendor guidance
 
-Các tiêu chuẩn hoặc quy định có thể quy định thời hạn tối đa, thuật toán, key size, cách quản lý vòng đời hoặc bằng chứng kiểm toán. Dịch vụ KMS/HSM cũng có thể áp dụng giới hạn số lần sử dụng, thời gian hoặc loại thao tác. Tổ chức cần xác định yêu cầu bắt buộc cho từng phạm vi và áp dụng giới hạn chặt nhất có liên quan.
+Standards or regulations may prescribe maximum lifetimes, algorithms, key sizes, lifecycle handling, or audit evidence. KMS/HSM services may also impose invocation, duration, or operation limits. Organizations must identify mandatory requirements per scope and enforce the strictest relevant limit.
 
-Không dùng ví dụ trong tài liệu này thay cho yêu cầu hiện hành của tiêu chuẩn, hợp đồng hoặc hướng dẫn nhà cung cấp. Khi có nhiều yêu cầu, ghi rõ nguồn và phiên bản để có thể rà soát khi chúng thay đổi.
+Never substitute illustrative examples in this document for current requirements in standards, contracts, or vendor guidance. When multiple mandates apply, record exact sources and versions so they can be re-evaluated when updated.
 
-## 5. Ma trận rủi ro để xác định cryptoperiod
+## 5. Risk Matrix for Determining Cryptoperiods
 
-Một phương pháp thực tế là đánh giá likelihood và impact, sau đó chọn mức kiểm soát và giới hạn sử dụng. Có thể dùng thang điểm nội bộ để phân loại, nhưng điểm số chỉ hỗ trợ quyết định; không thay thế phân tích mật mã hoặc giới hạn bắt buộc.
+A practical approach evaluates likelihood and impact, then selects control tiers and usage limits. Internal scoring scales can aid decisions, yet scores only inform judgment—they never replace cryptographic analysis or mandatory limits.
 
-| Yếu tố | Rủi ro thấp hơn | Rủi ro cao hơn |
+| Factor | Lower Risk | Higher Risk |
 |---|---|---|
-| Data sensitivity | Dữ liệu công khai hoặc ít nhạy cảm. | Dữ liệu mật, tài chính, định danh hoặc chịu quy định. |
-| Data retention | Vòng đời ngắn, dễ loại bỏ. | Lưu trữ nhiều năm hoặc cần xác minh lâu dài. |
-| Key exposure | Không exportable trong HSM, principal rất hạn chế. | Key phần mềm, nhiều bản sao, nhiều principal truy cập. |
-| Usage volume | Ít phép toán, dữ liệu ít, giới hạn được theo dõi. | Khối lượng lớn, tần suất cao hoặc gần giới hạn thuật toán. |
-| Blast radius | Một workload hoặc một đối tượng. | Nhiều tenant, hệ thống hoặc dữ liệu quan trọng. |
-| Algorithm status | Thuật toán và tham số còn được phê duyệt. | Thuật toán yếu, tham số lỗi thời hoặc sắp bị loại bỏ. |
-| Monitoring | Có audit, phát hiện và phản ứng nhanh. | Thiếu visibility hoặc thời gian phát hiện dài. |
-| Rotation readiness | Automation và rollback đã được kiểm thử. | Thao tác thủ công, phụ thuộc không rõ hoặc chưa có recovery. |
+| Data sensitivity | Public or low-sensitivity data. | Confidential, financial, identity, or regulated data. |
+| Data retention | Short-lived, easily purged. | Multi-year storage or long-term verification required. |
+| Key exposure | Non-exportable in HSM, tightly scoped principals. | Software keys, multiple copies, broad principal access. |
+| Usage volume | Low operation count, low volume, monitored limits. | High volume, high frequency, or nearing algorithm bounds. |
+| Blast radius | Single workload or single object. | Multiple tenants, systems, or critical data. |
+| Algorithm status | Algorithm and parameters remain approved. | Weak algorithm, deprecated parameters, or nearing sunset. |
+| Monitoring | Auditing, detection, and rapid response present. | Low visibility or long detection latency. |
+| Rotation readiness | Automation and rollback tested. | Manual steps, unclear dependencies, or untested recovery. |
 
-Ví dụ phân loại:
+Example classification tiers:
 
-- **Thấp:** khóa dùng trong môi trường thử nghiệm, dữ liệu không nhạy cảm, không có dependency lâu dài.
-- **Trung bình:** DEK của một dịch vụ nội bộ, quyền hạn chế, volume có thể đo và rotation tự động.
-- **Cao:** KEK production bảo vệ nhiều DEK, khóa ký artifact hoặc khóa mTLS dùng rộng trong hạ tầng.
-- **Rất cao:** CA root/intermediate, khóa ký firmware/phát hành, backup master key hoặc khóa có khả năng mở dữ liệu quy mô lớn.
+- **Low:** test-environment keys, non-sensitive data, no long-term dependencies.
+- **Medium:** single internal service DEKs, restricted access, measurable volume, automated rotation.
+- **High:** production KEKs protecting many DEKs, artifact signing keys, or widely deployed infrastructure mTLS keys.
+- **Very High:** root/intermediate CA keys, firmware/release signing keys, backup master keys, or keys unlocking large-scale data.
 
-Mức phân loại phải được xác nhận với owner và security function. Không suy ra rằng khóa trong HSM luôn có rủi ro thấp: một khóa HSM có quyền sign mọi artifact phát hành vẫn có tác động rất lớn nếu principal gọi khóa bị chiếm quyền.
+Classification tiers must be confirmed with owners and the security function. Never assume HSM-stored keys are automatically low risk: an HSM key permitted to sign all release artifacts still carries catastrophic impact if the calling principal is compromised.
 
-## 6. Phương pháp xây dựng cryptoperiod
+## 6. Methodology for Defining Cryptoperiods
 
-Có thể thực hiện theo quy trình sau:
+Follow this workflow:
 
-1. **Inventory:** xác định key ID/version, loại khóa, owner, purpose, môi trường và dữ liệu phụ thuộc.
-2. **Phân loại:** xác định mức nhạy cảm, retention, blast radius và mức độ quan trọng.
-3. **Kiểm tra mật mã:** xem thuật toán, key size, mode, nonce policy, provider và giới hạn sử dụng.
-4. **Đánh giá phơi nhiễm:** xem exportability, principal, vị trí lưu, logging, HSM/KMS và khả năng phát hiện compromise.
-5. **Thu thập giới hạn:** lấy yêu cầu từ tiêu chuẩn, hợp đồng, key policy, vendor và thuật toán.
-6. **Đặt giới hạn trên:** xác định tuổi tối đa và giới hạn số lần/khối lượng sử dụng nếu có.
-7. **Chọn trigger rotation:** theo thời gian, số thao tác, lượng dữ liệu, sự kiện hoặc kết hợp.
-8. **Xác định giai đoạn sau rotation:** quyền encrypt/sign mới, decrypt/verify cũ, retention và ngày hủy.
-9. **Kiểm thử:** thử rotation, rollback, recovery và xử lý dữ liệu lịch sử.
-10. **Phê duyệt và rà soát:** ghi lý do, người chịu trách nhiệm, nguồn tiêu chuẩn và thời điểm xem xét lại.
+1. **Inventory:** identify key ID/version, key type, owner, purpose, environment, and dependent data.
+2. **Classify:** determine sensitivity, retention, blast radius, and criticality.
+3. **Cryptographic review:** inspect algorithm, key size, mode, nonce policy, provider, and usage limits.
+4. **Exposure assessment:** review exportability, principals, storage locations, logging, HSM/KMS, and compromise detection capability.
+5. **Gather constraints:** collect mandates from standards, contracts, key policy, vendors, and algorithms.
+6. **Set upper bounds:** specify maximum age and operation/data-volume caps where applicable.
+7. **Select rotation triggers:** time-based, operation-count, data-volume, event-based, or combined.
+8. **Define post-rotation phase:** permissions for new encrypt/sign, old decrypt/verify, retention, and destruction criteria.
+9. **Test:** rehearse rotation, rollback, recovery, and historical data processing.
+10. **Approve and review:** document rationale, accountable owners, standard sources, and review dates.
 
-Cryptoperiod nên là giới hạn tối đa, không phải lịch cứng khiến hệ thống bỏ qua tín hiệu compromise. Nếu có dấu hiệu khóa bị lộ, lỗi thuật toán hoặc nonce reuse, phải kích hoạt quy trình khẩn cấp ngay cả khi khóa mới chỉ được tạo gần đây.
+Cryptoperiods should act as upper bounds—not rigid schedules causing teams to ignore compromise signals. Upon suspected exposure, algorithm flaws, or nonce reuse, trigger emergency procedures immediately even if the key was recently created.
 
-## 7. Trigger rotation: thời gian, volume và sự kiện
+## 7. Rotation Triggers: Time, Volume, and Events
 
-Không nên chỉ dùng ngày hết hạn để quyết định rotation. Kết hợp nhiều trigger giúp phản ứng phù hợp với cách khóa thực sự được sử dụng:
+Do not rely solely on expiration dates to trigger rotation. Combining triggers aligns rotation with how keys are actually consumed:
 
-| Trigger | Ví dụ | Hành động |
+| Trigger | Example | Action |
 |---|---|---|
-| Age-based | Đạt tuổi tối đa theo key profile. | Tạo version mới và chuyển sang dùng cho bảo vệ mới. |
-| Usage-based | Đạt giới hạn số lần gọi hoặc tổng byte theo thuật toán/provider. | Ngừng dùng cho thao tác mới và rotate. |
-| Event-based | Nhân sự rời nhóm, principal bị compromise, thay đổi trust boundary. | Rà soát quyền và rotate nếu mức phơi nhiễm thay đổi. |
-| Algorithm-based | Thuật toán hoặc key size bị loại khỏi danh sách phê duyệt. | Chuyển sang thuật toán/khóa mới theo kế hoạch crypto-agility. |
-| Incident-based | Nghi ngờ lộ key material, export bất thường hoặc HSM bị xâm nhập. | Kích hoạt emergency rotation/rekey và incident response. |
-| Dependency-based | CA, HSM, KMS account hoặc wrapping hierarchy sắp thay đổi. | Chuyển khóa và dependency trước khi mất hỗ trợ. |
+| Age-based | Reaches maximum age per key profile. | Generate new version and switch new protection to it. |
+| Usage-based | Reaches invocation count or byte cap per algorithm/provider. | Stop using for new operations and rotate. |
+| Event-based | Staff departure, principal compromise, trust boundary shift. | Review permissions and rotate if exposure changed. |
+| Algorithm-based | Algorithm or key size removed from approved list. | Transition to new algorithm/key per crypto-agility plan. |
+| Incident-based | Suspected key material leak, anomalous export, or HSM breach. | Trigger emergency rotation/rekey and incident response. |
+| Dependency-based | Upcoming CA, HSM, KMS account, or wrapping hierarchy change. | Migrate keys and dependencies before support ends. |
 
-Với khóa mã hóa AEAD, giới hạn usage phải tính theo quy tắc của mode và implementation, bao gồm nonce uniqueness, số invocation và lượng dữ liệu. Với khóa ký, theo dõi số lượng chữ ký, mục đích ký, principal và nguy cơ lạm dụng. Với KEK, theo dõi số DEK được wrap/unwrap và phạm vi dữ liệu được bảo vệ.
+For AEAD encryption keys, usage limits must reflect mode and implementation rules, including nonce uniqueness, invocation counts, and data volumes. For signing keys, track signature counts, signing purposes, principals, and abuse risks. For KEKs, track wrapped/unwrapped DEK counts and protected data scope.
 
-## 8. Cryptoperiod theo từng loại khóa
+## 8. Cryptoperiods by Key Type
 
-### Data Encryption Key (DEK)
+### Data Encryption Keys (DEKs)
 
-DEK thường có phạm vi dữ liệu hẹp hơn KEK. Có thể dùng một DEK cho một đối tượng, một phiên hoặc một nhóm dữ liệu tùy kiến trúc. Phạm vi càng nhỏ thì blast radius khi lộ càng giới hạn.
+DEKs typically have narrower data scope than KEKs. Architectures may assign one DEK per object, session, or data group. Narrower scope limits blast radius if compromised.
 
-Cryptoperiod của DEK cần xem xét:
+DEK cryptoperiods must consider:
 
-- Lượng dữ liệu và số lần encrypt bằng cùng khóa.
-- Mode mã hóa, nonce/IV và giới hạn thuật toán.
-- Độ nhạy và thời hạn lưu giữ dữ liệu.
-- Khả năng lưu wrapped DEK và metadata cùng ciphertext.
-- Chi phí re-encrypt nếu cần thay khóa.
+- Volume of data and encryption counts under the same key.
+- Encryption mode, nonces/IVs, and algorithm bounds.
+- Data sensitivity and retention duration.
+- Ability to store wrapped DEKs and metadata alongside ciphertext.
+- Re-encryption cost if keys must change.
 
-Với envelope encryption, khi DEK mới được dùng cho dữ liệu mới, wrapped DEK cũ có thể vẫn cần để giải mã dữ liệu cũ. Nếu DEK bị compromise, cần đánh giá re-encrypt dữ liệu bị ảnh hưởng; chỉ đổi KEK hoặc tạo DEK mới không làm ciphertext cũ tự an toàn trở lại.
+With envelope encryption, when a new DEK handles new data, older wrapped DEKs may still be required to decrypt old data. If a DEK is compromised, evaluate re-encrypting affected data; swapping the KEK or issuing a new DEK does not retroactively secure old ciphertexts.
 
-### Key Encryption Key (KEK)
+### Key Encryption Keys (KEKs)
 
-KEK bảo vệ nhiều DEK nên có thể có blast radius lớn. Cryptoperiod cần tính đến số DEK, tenant, hệ thống và backup phụ thuộc. Rotation KEK thường có thể thực hiện bằng cách unwrap rồi wrap lại DEK bằng KEK mới, nếu quy trình và policy cho phép.
+KEKs protect multiple DEKs and can have a large blast radius. Cryptoperiods must consider dependent DEKs, tenants, systems, and backups. KEK rotation can often unwrap and re-wrap DEKs with the new KEK if workflows and policies permit.
 
-Không hủy KEK cũ ngay sau khi tạo KEK mới. Chỉ retire hoặc destroy sau khi xác minh toàn bộ DEK, backup, replica và bản lưu trữ cần thiết đã được rewrap hoặc có phương án phục hồi hợp lệ.
+Never destroy an old KEK right after creating a new KEK. Retire or destroy only after confirming all DEKs, backups, replicas, and archives have been rewrapped or have valid recovery paths.
 
-### Khóa ký số
+### Digital signing keys
 
-Private signing key dùng tạo chữ ký mới; public key dùng xác minh chữ ký đã tạo. Khi cryptoperiod của private key kết thúc, có thể ngừng sign bằng key version cũ nhưng vẫn giữ public key/certificate và metadata để xác minh chữ ký lịch sử.
+Private signing keys create new signatures; public keys verify existing signatures. When a private key's cryptoperiod expires, stop signing with that version while retaining the public key/certificate and metadata to verify historical signatures.
 
-Với code signing, firmware, tài liệu hoặc giao dịch có thời hạn xác minh dài, cần lưu certificate chain, timestamp, revocation evidence và policy tại thời điểm ký. Thay khóa ký không làm chữ ký cũ mất giá trị một cách tự động; cách đánh giá phụ thuộc trust policy, timestamp và trạng thái chứng thư.
+For code signing, firmware, documents, or long-lived transactions, retain certificate chains, timestamps, revocation evidence, and policy at signing time. Rotating a signing key does not automatically invalidate old signatures; evaluation depends on trust policy, timestamps, and certificate status.
 
-### HMAC key
+### HMAC keys
 
-HMAC key thường được dùng cả tạo và xác minh MAC. Khi rotation, hệ thống có thể ngừng tạo MAC bằng key cũ nhưng tạm thời vẫn chấp nhận xác minh MAC cũ. Cần xác định thời hạn chấp nhận MAC cũ và tránh cho phép attacker kéo dài thời gian replay.
+HMAC keys typically serve both MAC creation and verification. During rotation, systems can stop generating MACs with the old key while temporarily accepting verification under the old key. Define the acceptance window for old MACs and prevent attackers from extending replay windows.
 
-### TLS và mTLS private key
+### TLS and mTLS private keys
 
-Private key của TLS server/client và thời hạn certificate là hai vấn đề liên quan nhưng khác nhau. Certificate có notAfter; private key có cryptoperiod theo key policy. Gia hạn certificate có thể dùng lại key pair hoặc tạo key pair mới tùy chính sách. Nếu private key bị compromise, phải rekey và xử lý revoke; chỉ renew certificate với cùng key không giải quyết được.
+Server/client TLS private keys and certificate lifetimes are related yet distinct. Certificates have `notAfter`; private keys have policy cryptoperiods. Certificate renewal may reuse the key pair or generate a new one per policy. If a private key is compromised, rekey and revoke; merely renewing the certificate with the same key does not fix compromise.
 
-Session key trong TLS thường có vòng đời ngắn và được tạo theo handshake/key schedule. Không dùng cryptoperiod của certificate để suy ra thời hạn session key.
+TLS session keys are short-lived and derived per handshake/key schedule. Never use certificate cryptoperiods to infer session key lifetimes.
 
-### CA key và khóa hạ tầng
+### CA keys and infrastructure keys
 
-CA root, intermediate, firmware signing hoặc backup master key thường có tác động rất rộng. Thời hạn sử dụng cần kết hợp kiểm soát HSM, quorum, ceremony, audit, backup/recovery và kế hoạch chuyển trust anchor. Rotation CA không chỉ tạo khóa mới: cần phát hành chain mới, phân phối trust bundle và duy trì xác minh chứng thư cũ theo policy.
+CA roots, intermediates, firmware signing keys, and backup master keys carry massive impact. Lifetimes require combining HSM controls, quorums, ceremonies, auditing, backup/recovery, and trust-anchor migration plans. Rotating a CA goes beyond generating a key: it requires issuing new chains, distributing trust bundles, and preserving historical certificate validation per policy.
 
-## 9. Ví dụ chính sách cryptoperiod theo rủi ro
+## 9. Example Risk-Based Cryptoperiod Policy
 
-Bảng dưới đây chỉ minh họa cách một tổ chức có thể cấu trúc policy. Các khoảng thời gian và ngưỡng usage phải được xác định từ tiêu chuẩn, vendor, thuật toán, threat model và phê duyệt nội bộ; không dùng các con số ví dụ như khuyến nghị phổ quát.
+The table below illustrates how an organization may structure policy. Actual intervals and usage thresholds must come from standards, vendors, algorithms, threat models, and internal approvals—never treat example values as universal recommendations.
 
-| Key profile | Mức rủi ro | Trigger chính | Khi ngừng bảo vệ mới | Xử lý khóa cũ |
+| Key Profile | Risk Tier | Primary Triggers | When Stopping New Protection | Handling Old Keys |
 |---|---|---|---|---|
-| DEK cho dữ liệu tạm | Thấp/trung bình | Tuổi hoặc số byte/invocation. | Encrypt bằng DEK mới. | Giữ đủ để đọc dữ liệu còn tồn tại; hủy khi hết retention. |
-| DEK cho dữ liệu nhạy cảm | Cao | Tuổi, volume, tenant hoặc sự kiện. | Chuyển sang DEK mới; đánh giá re-encrypt nếu compromise. | Giữ wrapped DEK theo retention và kiểm soát truy cập. |
-| KEK production | Cao/rất cao | Tuổi, số DEK phụ thuộc, sự kiện KMS/HSM. | Wrap DEK mới bằng KEK mới. | Rewrap DEK và backup trước khi retire/destroy. |
-| Signing key | Cao/rất cao | Tuổi, số chữ ký, algorithm sunset hoặc compromise. | Ngừng ký mới bằng private key cũ. | Giữ public key/certificate và bằng chứng để verify lịch sử. |
-| HMAC key | Trung bình/cao | Tuổi, số MAC, số principal và replay window. | Tạo MAC bằng key mới. | Chỉ verify MAC cũ trong cửa sổ được định nghĩa. |
-| TLS private key | Theo dịch vụ và exposure | Tuổi, certificate lifecycle, compromise hoặc policy. | Triển khai key pair mới nếu rekey. | Giữ mapping cần thiết cho rollback trong thời gian an toàn. |
-| CA key | Rất cao | Policy PKI, algorithm lifecycle, incident và kế hoạch trust migration. | Ngừng ký mới bằng CA key cũ theo kế hoạch. | Giữ public certificate, chain và evidence phục vụ validation lịch sử. |
+| Temporary-data DEK | Low/Medium | Age or bytes/invocations. | Encrypt with new DEK. | Retain long enough to read live data; destroy at retention end. |
+| Sensitive-data DEK | High | Age, volume, tenant, or events. | Switch to new DEK; assess re-encryption on compromise. | Retain wrapped DEK per retention and access controls. |
+| Production KEK | High/Very High | Age, dependent DEK count, KMS/HSM events. | Wrap new DEKs with new KEK. | Rewrap DEKs and backups before retirement/destruction. |
+| Signing key | High/Very High | Age, signature count, algorithm sunset, or compromise. | Stop signing with old private key. | Retain public key/certificate and evidence for historical verification. |
+| HMAC key | Medium/High | Age, MAC count, principal count, and replay window. | Generate MACs with new key. | Verify old MACs strictly within defined window. |
+| TLS private key | Per service and exposure | Age, certificate lifecycle, compromise, or policy. | Deploy new key pair on rekey. | Keep mapping needed for rollback during safe window. |
+| CA key | Very High | PKI policy, algorithm lifecycle, incidents, and trust migration plan. | Stop signing with old CA key per plan. | Retain public certificates, chains, and evidence for historical validation. |
 
-Điểm quan trọng là policy phải nêu rõ trigger, người chịu trách nhiệm, thời hạn xử lý, thao tác bị dừng, thao tác còn được phép và điều kiện hủy. Một bảng chỉ ghi “rotate mỗi N tháng” chưa đủ cho vận hành.
+Crucially, policy must specify triggers, owners, transition windows, halted operations, permitted operations, and destruction prerequisites. A table stating only "rotate every N months" is insufficient for operations.
 
-## 10. Rotation khi cryptoperiod kết thúc
+## 10. Rotation When a Cryptoperiod Ends
 
-Một quy trình rotation có kiểm soát thường gồm:
+A controlled rotation workflow typically comprises:
 
-1. **Đánh giá:** xác nhận key version, trigger, dữ liệu và dịch vụ phụ thuộc.
-2. **Tạo khóa mới:** dùng thuật toán, key size, purpose và provider được phê duyệt.
-3. **Đăng ký:** ghi key ID/version, metadata, owner và trạng thái.
-4. **Cấp quyền:** grant cho đúng workload và operation.
-5. **Kiểm tra:** thử encrypt/sign mới và negative authorization.
-6. **Chuyển đổi:** ứng dụng bắt đầu dùng key version mới cho dữ liệu hoặc chữ ký mới.
-7. **Duy trì xử lý cũ:** cho phép decrypt/verify bằng version cũ trong thời gian cần thiết.
-8. **Di trú:** rewrap DEK, re-encrypt dữ liệu hoặc cập nhật trust chain khi phù hợp.
-9. **Đối soát:** xác nhận không còn dependency ngoài kế hoạch.
-10. **Retire/destroy:** disable, revoke hoặc hủy theo key policy và retention.
+1. **Assess:** confirm key version, trigger, dependent data, and services.
+2. **Generate new key:** use approved algorithm, key size, purpose, and provider.
+3. **Register:** record key ID/version, metadata, owner, and state.
+4. **Authorize:** grant access to appropriate workloads and operations.
+5. **Verify:** test new encrypt/sign paths and negative authorization.
+6. **Cut over:** applications begin using the new key version for new data or signatures.
+7. **Maintain legacy processing:** allow decrypt/verify with old version as needed.
+8. **Migrate:** rewrap DEKs, re-encrypt data, or update trust chains where appropriate.
+9. **Reconcile:** verify no unexpected dependencies remain.
+10. **Retire/destroy:** disable, revoke, or destroy per key policy and retention.
 
-Nên triển khai theo canary hoặc từng nhóm workload khi có thể. Giữ khả năng rollback trong thời gian chuyển đổi, nhưng không rollback về khóa đã compromise hoặc thuật toán đã bị cấm.
+Roll out via canary or workload batches where possible. Preserve rollback during transition, but never roll back to a compromised key or banned algorithm.
 
-## 11. Rewrap và re-encrypt: chọn đúng thao tác
+## 11. Rewrap vs. Re-Encrypt: Choosing the Right Operation
 
-Rotation không phải lúc nào cũng cần giải mã và mã hóa lại toàn bộ dữ liệu. Phân biệt:
+Rotation does not always require decrypting and re-encrypting all data. Distinguish:
 
-| Thao tác | Thay đổi | Dùng khi |
+| Operation | What Changes | When to Use |
 |---|---|---|
-| Rewrap DEK | Giữ nguyên DEK và ciphertext; thay lớp KEK bọc DEK. | KEK cần rotate nhưng DEK và dữ liệu chưa bị compromise. |
-| Re-encrypt data | Tạo DEK mới và mã hóa lại plaintext thành ciphertext mới. | DEK bị compromise, thuật toán/mode thay đổi hoặc policy yêu cầu đổi khóa dữ liệu. |
-| Re-sign | Tạo chữ ký mới bằng signing key mới cho artifact hoặc dữ liệu cần ký lại. | Private signing key bị compromise hoặc chữ ký mới phải dùng key version mới. |
-| Reissue certificate | CA cấp certificate mới cho public key/key pair theo policy. | Certificate sắp hết hạn, thay đổi danh tính hoặc rekey. |
+| Rewrap DEK | DEK and ciphertext stay intact; only the KEK wrapping the DEK changes. | KEK must rotate, while DEK and data remain uncompromised. |
+| Re-encrypt data | Generate a new DEK and re-encrypt plaintext into fresh ciphertext. | DEK compromised, algorithm/mode changed, or policy mandates rotating data keys. |
+| Re-sign | Generate fresh signatures with a new signing key for artifacts needing re-signing. | Private signing key compromised or new signatures must use the new version. |
+| Reissue certificate | CA issues a new certificate for the public key/key pair per policy. | Certificate nearing expiry, identity change, or rekey. |
 
-Rewrap chỉ thay đổi cách bảo vệ DEK. Nếu DEK đã bị lộ, rewrap DEK cũ không làm DEK đó bí mật trở lại. Tương tự, cấp certificate mới với public key cũ không khắc phục private key đã compromise.
+Rewrapping only changes how the DEK is protected. If the DEK was exposed, rewrapping the old DEK does not restore its secrecy. Likewise, reissuing a certificate with the old public key does not remediate a compromised private key.
 
-## 12. Quản lý giai đoạn chuyển tiếp và khóa cũ
+## 12. Managing Transition Windows and Legacy Keys
 
-Trong giai đoạn chuyển tiếp, hệ thống có thể cần hai version cùng tồn tại:
+During transitions, systems may need two versions simultaneously:
 
-- Version mới được dùng để encrypt/sign/MAC dữ liệu mới.
-- Version cũ chỉ được dùng để decrypt/verify dữ liệu đã tạo trước đó.
+- New version handles encrypt/sign/MAC for new data.
+- Old version handles decrypt/verify strictly for previously created data.
 
-Cần gắn version hoặc key ID vào metadata ciphertext, chữ ký, token hoặc record để chọn đúng khóa khi xử lý. Không suy ra version từ thứ tự file hoặc alias có thể thay đổi.
+Attach version or key ID to ciphertext, signature, token, or record metadata so the right key is chosen during processing. Never infer version from file ordering or mutable aliases.
 
-Đặt ngày kết thúc recipient-usage period dựa trên retention, thời hạn xác minh và tiến độ di trú. Trước khi retire/destroy, kiểm tra:
+Set recipient-usage end dates based on retention, verification timelines, and migration progress. Before retiring/destroying, confirm:
 
-- Không còn ciphertext hoặc wrapped DEK cần khóa cũ.
-- Backup và snapshot đã được rewrap hoặc có phương án phục hồi.
-- Chữ ký lịch sử vẫn có public key và evidence cần thiết.
-- Không còn node, consumer, job hoặc đối tác dùng key version cũ.
-- Inventory, policy và audit ghi nhận trạng thái cuối.
+- No ciphertexts or wrapped DEKs still require the old key.
+- Backups and snapshots have been rewrapped or have valid recovery paths.
+- Historical signatures retain needed public keys and evidence.
+- No nodes, consumers, jobs, or partners still use the old version.
+- Inventory, policies, and audits reflect final states.
 
-Nếu dữ liệu phải được lưu lâu dài, khóa giải mã hoặc cơ chế phục hồi có thể cần được giữ tương ứng lâu dài. Việc giữ khóa phải đi cùng bảo vệ mạnh, quyền hạn chế và rà soát định kỳ.
+If data must be kept long-term, decryption keys or recovery mechanisms may require similarly long retention. Retaining keys requires strong protection, tight access, and periodic reviews.
 
-## 13. Emergency rotation khi nghi ngờ compromise
+## 13. Emergency Rotation on Suspected Compromise
 
-Emergency rotation được kích hoạt khi có dấu hiệu key material bị lộ, principal bị chiếm quyền, export bất thường, thiết bị bị xâm nhập, nonce reuse hoặc lỗi mật mã nghiêm trọng.
+Emergency rotation triggers upon signs of exposed key material, compromised principals, anomalous exports, breached devices, nonce reuse, or severe cryptographic bugs.
 
-Các bước phản ứng:
+Response steps:
 
-1. Xác định key ID/version, loại khóa, principal và phạm vi dữ liệu/chữ ký bị ảnh hưởng.
-2. Chặn hoặc thu hồi quyền truy cập đáng ngờ; bảo toàn audit evidence.
-3. Ngừng dùng khóa cũ cho thao tác bảo vệ mới nếu có thể.
-4. Tạo key version mới hoặc key pair mới trong KMS/HSM được phê duyệt.
-5. Cấp quyền mới theo least privilege và kiểm tra khả năng sử dụng.
-6. Re-encrypt, rewrap, re-sign hoặc reissue theo bản chất sự cố.
-7. Revoke certificate/grant/session liên quan nếu cần.
-8. Kiểm tra backup, replica, cache, heap dump và key material đã export.
-9. Theo dõi việc sử dụng khóa cũ và xác minh các consumer đã chuyển đổi.
-10. Hủy khóa cũ khi đã đáp ứng điều kiện pháp lý, retention và recovery.
+1. Identify key ID/version, key type, principals, and scope of affected data/signatures.
+2. Block or revoke suspicious access; preserve audit evidence.
+3. Halt new protection operations with the old key if feasible.
+4. Create a new key version or key pair in an approved KMS/HSM.
+5. Grant new permissions under least privilege and test usability.
+6. Re-encrypt, rewrap, re-sign, or reissue based on incident nature.
+7. Revoke related certificates/grants/sessions where necessary.
+8. Inspect backups, replicas, caches, heap dumps, and exported key material.
+9. Monitor usage of the old key and confirm consumers migrated.
+10. Destroy the old key once legal, retention, and recovery conditions are satisfied.
 
-Không đợi đến cryptoperiod định kỳ nếu có dấu hiệu compromise. Rotation theo lịch không thay thế incident response.
+Never wait for scheduled cryptoperiod expiration upon signs of compromise. Scheduled rotation does not replace incident response.
 
-## 14. Theo dõi tuổi khóa và mức sử dụng
+## 14. Tracking Key Age and Usage Levels
 
-Để áp dụng risk-based cryptoperiod, inventory và monitoring cần theo dõi ít nhất:
+To operate risk-based cryptoperiods, inventory and monitoring must track at minimum:
 
-- Key ID/version, key class, owner, purpose và environment.
-- Thời điểm tạo, kích hoạt và bắt đầu cryptoperiod.
-- Thời điểm hết originator-usage period và recipient-usage period.
-- Thuật toán, key size, mode và provider.
-- Số lần encrypt/decrypt/sign/verify/MAC/wrap/unwrap.
-- Tổng byte hoặc số đối tượng đã xử lý khi có ý nghĩa.
-- Trạng thái nonce allocation/uniqueness đối với mode yêu cầu.
-- Số principal, grant, workload và tenant đang dùng.
-- Export event, policy change, access denied và sự kiện compromise.
-- Key version cũ còn dependency hoặc ciphertext chưa di trú.
+- Key ID/version, key class, owner, purpose, and environment.
+- Creation, activation, and cryptoperiod start timestamps.
+- Originator-usage and recipient-usage end timestamps.
+- Algorithm, key size, mode, and provider.
+- Counts of encrypt/decrypt/sign/verify/MAC/wrap/unwrap operations.
+- Total bytes or objects processed where meaningful.
+- Nonce allocation/uniqueness state for modes requiring it.
+- Counts of active principals, grants, workloads, and tenants.
+- Export events, policy changes, access denials, and compromise events.
+- Old key versions with remaining dependencies or unmigrated ciphertexts.
 
-Không phải KMS nào cũng cung cấp mọi bộ đếm. Nếu provider không có metric volume, ứng dụng hoặc gateway có thể ghi usage counter theo key ID/version, bảo đảm không log key material và chống sửa đổi số liệu. Bộ đếm phải đủ tin cậy để không reset hoặc mất khi ứng dụng restart.
+Not every KMS exposes all counters. If the provider lacks volume metrics, applications or gateways can track usage counters by key ID/version without logging key material and with tamper protection. Counters must persist reliably so restarts do not reset or lose counts.
 
-## 15. Ví dụ policy YAML cho risk-based cryptoperiod
+## 15. Example YAML Policy for Risk-Based Cryptoperiods
 
-Ví dụ dưới đây mô tả một policy logic. Nó không phải cú pháp chuẩn của KMS cụ thể:
+The following describes a logical policy. It is not native syntax for any specific KMS:
 
 ~~~yaml
 key_profile: customer-data-dek
@@ -342,11 +342,11 @@ retirement:
   destroy_after_retention: true
 ~~~
 
-Các ngưỡng trong YAML chỉ là ví dụ minh họa. Trước khi triển khai, phải xác định giới hạn theo thuật toán, mode, nonce strategy, provider, volume dự kiến và yêu cầu nội bộ. Với AES-GCM, không dùng max_encrypted_bytes thay cho kiểm soát nonce uniqueness hoặc các giới hạn khác của cấu hình GCM.
+Thresholds in this YAML are illustrative only. Before deployment, determine exact limits from algorithms, modes, nonce strategies, providers, expected traffic, and internal mandates. For AES-GCM, never use `max_encrypted_bytes` as a substitute for nonce uniqueness controls or other GCM configuration limits.
 
-## 16. Ví dụ Java kiểm tra điều kiện rotation
+## 16. Java Example Evaluating Rotation Conditions
 
-Đoạn mã sau minh họa cách đánh giá trigger theo tuổi, số thao tác và lượng dữ liệu. Đây là logic ứng dụng đơn giản, không phải thuật toán xác định cryptoperiod phổ quát. Policy và ngưỡng phải được nạp từ cấu hình đã phê duyệt; bộ đếm phải được lưu bền vững theo từng key version.
+The snippet below illustrates evaluating triggers by age, operation count, and data volume. This is simple application logic, not a universal cryptoperiod determination algorithm. Policies and thresholds must be loaded from approved config; counters must persist reliably per key version.
 
 ~~~java
 import java.time.Duration;
@@ -375,7 +375,7 @@ public final class RotationDecision {
                 || usage.activatedAt() == null
                 || policy.maxAge() == null) {
             throw new IllegalArgumentException(
-                    "Thiếu dữ liệu đánh giá rotation");
+                    "Missing data for rotation evaluation");
         }
         if (usage.encryptOperations() < 0
                 || usage.encryptedBytes() < 0
@@ -384,11 +384,11 @@ public final class RotationDecision {
                 || policy.maxEncryptOperations() <= 0
                 || policy.maxEncryptedBytes() <= 0) {
             throw new IllegalArgumentException(
-                    "Ngưỡng cryptoperiod không hợp lệ");
+                    "Invalid cryptoperiod thresholds");
         }
         if (now.isBefore(usage.activatedAt())) {
             throw new IllegalArgumentException(
-                    "Thời điểm đánh giá sớm hơn thời điểm kích hoạt");
+                    "Evaluation time precedes activation time");
         }
 
         boolean ageLimitReached =
@@ -407,96 +407,96 @@ public final class RotationDecision {
 }
 ~~~
 
-Ví dụ dùng record nên yêu cầu Java 16 trở lên. Trong production, cần xử lý tràn số khi cộng bộ đếm, sai lệch đồng hồ, cập nhật đồng thời, reset counter theo version và retry an toàn. Nên phát cảnh báo trước khi đạt ngưỡng để có thời gian tạo khóa mới và chuyển workload. Nếu nhận sự kiện compromise, phải kích hoạt emergency process ngay thay vì chờ hàm rotationDue.
+This example uses records and requires Java 16 or higher. Production implementations must handle counter overflow, clock skew, concurrent updates, per-version counter resets, and safe retries. Emit alerts prior to reaching thresholds to leave time for key creation and workload migration. Upon receiving a compromise event, trigger emergency procedures immediately rather than waiting for `rotationDue`.
 
-## 17. Kiểm thử và assurance cho cryptoperiod
+## 17. Testing and Assurance for Cryptoperiods
 
-Một chính sách chỉ có giá trị khi có thể kiểm tra và chứng minh được. Các bài test nên bao gồm:
+Policy is meaningful only when testable and provable. Tests should cover:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Khóa đạt tuổi tối đa | Rotation được kích hoạt hoặc cảnh báo theo SLA. |
-| Khóa đạt usage/byte limit | Không tiếp tục dùng cho thao tác bảo vệ mới vượt ngưỡng. |
-| Khóa chưa đến ngưỡng | Không rotate sớm ngoài policy, trừ khi có event/risk trigger. |
-| Có suspected compromise | Emergency rotation được kích hoạt bất kể tuổi khóa. |
-| Version mới được tạo | Metadata, policy, grant và kiểm thử mật mã đều thành công trước activation. |
-| Dữ liệu cũ còn dùng version cũ | Decrypt/verify vẫn hoạt động trong recipient-usage period. |
-| Rewrap KEK | Wrapped DEK mới mở được; ciphertext dữ liệu không đổi và vẫn giải mã được. |
-| Re-encrypt DEK | Ciphertext mới giải mã đúng; version cũ được giữ theo retention. |
-| Principal ngoài phạm vi gọi key | Bị từ chối và có audit event. |
-| Rotation thất bại giữa chừng | Workflow giữ trạng thái rõ, có retry/rollback và không hủy khóa cũ sớm. |
-| Hết retention | Khóa cũ được retire/destroy theo approval và có bằng chứng. |
+| Key reaches maximum age | Rotation triggers or alerts within SLA. |
+| Key reaches usage/byte cap | Further new protection operations beyond limit are blocked. |
+| Key below thresholds | No premature rotation outside policy unless event/risk triggers. |
+| Suspected compromise | Emergency rotation triggers regardless of key age. |
+| New version created | Metadata, policy, grants, and crypto checks pass prior to activation. |
+| Legacy data using old version | Decrypt/verify continues working during recipient-usage period. |
+| KEK rewrap | Newly wrapped DEKs unwrap cleanly; data ciphertext unchanged and decryptable. |
+| DEK re-encryption | Fresh ciphertext decrypts cleanly; old version kept per retention. |
+| Out-of-scope principal calls key | Denied and audited. |
+| Mid-rotation failure | Workflow retains clear state, supports retry/rollback, and does not destroy old key early. |
+| Retention end | Old key retired/destroyed with approvals and evidence. |
 
-Assurance evidence có thể gồm key inventory, policy version, approval record, usage metric, rotation event, test report, dependency scan và audit log. Bằng chứng cần chỉ ra vì sao chu kỳ được chọn là phù hợp, ai phê duyệt và điều kiện nào sẽ làm thay đổi quyết định.
+Assurance evidence can include key inventory, policy versions, approval records, usage metrics, rotation events, test reports, dependency scans, and audit logs. Evidence must explain why the chosen cycle is appropriate, who approved it, and what conditions trigger reassessment.
 
-## 18. Rà soát và điều chỉnh cryptoperiod
+## 18. Reviewing and Adjusting Cryptoperiods
 
-Cryptoperiod không phải giá trị bất biến. Rà soát khi:
+Cryptoperiods are not static forever. Review when:
 
-- Thuật toán, key size hoặc thư viện/provider thay đổi.
-- Tiêu chuẩn, quy định hoặc hợp đồng cập nhật.
-- Dữ liệu được phân loại lại hoặc retention tăng.
-- Khóa được dùng bởi nhiều workload/tenant hơn dự kiến.
-- Có thay đổi HSM/KMS, exportability hoặc access policy.
-- Monitoring phát hiện usage tăng, principal mới hoặc hành vi bất thường.
-- Một sự cố compromise xảy ra trong hệ thống tương tự.
-- Automation, recovery hoặc khả năng re-encrypt được cải thiện hoặc suy giảm.
+- Algorithms, key sizes, or libraries/providers change.
+- Standards, regulations, or contracts update.
+- Data is reclassified or retention increases.
+- Keys serve more workloads/tenants than originally planned.
+- HSM/KMS, exportability, or access policies change.
+- Monitoring detects rising usage, new principals, or anomalies.
+- A compromise incident occurs in a comparable system.
+- Automation, recovery, or re-encryption capabilities improve or degrade.
 
-Mỗi lần rà soát cần lưu phiên bản policy, lý do thay đổi, tác động lên key version đang hoạt động và kế hoạch chuyển tiếp. Không thay đổi cryptoperiod hàng loạt mà không kiểm tra khả năng xử lý dữ liệu lịch sử.
+Each review must record policy version, change rationale, impact on active key versions, and migration plans. Never alter cryptoperiods in bulk without verifying historical data processing.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-**Dùng một chu kỳ cho mọi khóa.** Khóa DEK ngắn hạn, KEK, khóa ký và CA key có mục đích và blast radius khác nhau. Phân loại theo key profile.
+**Applying one cycle to every key.** Short-lived DEKs, KEKs, signing keys, and CA keys have vastly different purposes and blast radii. Classify by key profile.
 
-**Chỉ dựa vào tuổi khóa.** Một khóa có thể đạt giới hạn volume hoặc gặp compromise trước ngày rotation. Kết hợp age, usage và event trigger.
+**Relying solely on key age.** Keys can hit volume limits or experience compromise before scheduled rotation. Combine age, usage, and event triggers.
 
-**Coi hết originator-usage period là phải hủy ngay.** Dữ liệu cũ hoặc chữ ký lịch sử có thể vẫn cần khóa. Tách thời gian tạo bảo vệ mới khỏi thời gian xử lý dữ liệu cũ.
+**Equating end of originator-usage period with immediate destruction.** Legacy data or historical signatures may still require the key. Separate creating new protection from processing old data.
 
-**Rotate KEK nhưng quên rewrap DEK.** DEK cũ có thể vẫn phụ thuộc KEK cũ. Đối soát toàn bộ wrapped DEK và backup trước khi hủy KEK.
+**Rotating a KEK while forgetting to rewrap DEKs.** Old DEKs may still depend on the old KEK. Reconcile all wrapped DEKs and backups before destroying the KEK.
 
-**Rewrap DEK đã bị lộ.** Rewrap không làm DEK compromise trở nên an toàn. Cần tạo DEK mới và re-encrypt dữ liệu bị ảnh hưởng.
+**Rewrapping a compromised DEK.** Rewrapping does not make a leaked DEK secure again. Generate a new DEK and re-encrypt affected data.
 
-**Renew certificate nhưng giữ private key đã lộ.** Certificate mới không khắc phục compromise của private key. Tạo key pair mới và revoke certificate cũ theo quy trình.
+**Renewing a certificate while keeping a compromised private key.** A new certificate does not cure private key exposure. Generate a new key pair and revoke the old certificate per procedure.
 
-**Đặt usage threshold mà không tính nonce.** Với AEAD, số byte không thay thế yêu cầu nonce uniqueness và giới hạn invocation. Tuân thủ profile cụ thể.
+**Setting usage thresholds without accounting for nonces.** For AEAD, byte counts do not substitute for nonce uniqueness and invocation caps. Follow exact profiles.
 
-**Rotate quá thường xuyên nhưng chưa có automation.** Thao tác thủ công lặp lại có thể gây lỗi và bỏ sót dependency. Cần kiểm thử pipeline và rollback.
+**Rotating too frequently without automation.** Repeated manual procedures invite errors and missed dependencies. Test pipelines and rollbacks first.
 
-**Không giữ key version cũ.** Dữ liệu archive hoặc chữ ký lịch sử có thể không còn xử lý được. Giữ version theo retention và kiểm soát truy cập.
+**Failing to retain legacy key versions.** Archived data or historical signatures may become unreadable or unverifiable. Keep versions per retention and enforce access controls.
 
-**Không có bằng chứng giải trình.** Không lưu threat assessment, nguồn tiêu chuẩn, usage metric và approval khiến tổ chức không thể chứng minh quyết định chu kỳ.
+**Lacking justification evidence.** Failing to preserve threat assessments, standard references, usage metrics, and approvals prevents proving why a cycle was chosen.
 
-## 20. Checklist xây dựng risk-based cryptoperiod
+## 20. Checklist for Building Risk-Based Cryptoperiods
 
-**Đánh giá rủi ro**
+**Risk Assessment**
 
-- [ ] Có inventory và owner cho từng key ID/version.
-- [ ] Xác định purpose, algorithm, key size, provider và exportability.
-- [ ] Phân loại dữ liệu, retention và blast radius.
-- [ ] Đánh giá volume, số thao tác, nonce policy và số principal.
-- [ ] Kiểm tra tiêu chuẩn, hợp đồng và giới hạn provider.
+- [ ] Maintain inventory and owners for every key ID/version.
+- [ ] Identify purpose, algorithm, key size, provider, and exportability.
+- [ ] Classify data, retention, and blast radius.
+- [ ] Evaluate volume, operation counts, nonce policies, and principal counts.
+- [ ] Review standards, contracts, and provider limits.
 
-**Đặt policy**
+**Policy Definition**
 
-- [ ] Xác định originator-usage và recipient-usage period riêng.
-- [ ] Đặt max age và giới hạn usage phù hợp thuật toán.
-- [ ] Có age-based, usage-based và event-based triggers.
-- [ ] Quy định quyền sau rotation: encrypt/sign mới và decrypt/verify cũ.
-- [ ] Quy định điều kiện retire, revoke và destroy.
+- [ ] Separate originator-usage and recipient-usage periods.
+- [ ] Set max age and algorithm-appropriate usage caps.
+- [ ] Define age-based, usage-based, and event-based triggers.
+- [ ] Specify post-rotation permissions: new encrypt/sign vs. legacy decrypt/verify.
+- [ ] Define conditions for retirement, revocation, and destruction.
 
-**Vận hành**
+**Operations**
 
-- [ ] Có automation, canary, rollback và reconciliation.
-- [ ] Theo dõi tuổi, số thao tác, byte và key version đang được dùng.
-- [ ] Rewrap hoặc re-encrypt theo đúng loại sự cố.
-- [ ] Giữ khóa cũ theo retention và dependency.
-- [ ] Có emergency rotation khi nghi ngờ compromise.
+- [ ] Implement automation, canary rollouts, rollbacks, and reconciliation.
+- [ ] Track age, operation counts, bytes, and active key versions.
+- [ ] Execute rewrap or re-encryption suited to each event.
+- [ ] Retain older keys per retention and dependencies.
+- [ ] Maintain emergency rotation for suspected compromise.
 
 **Assurance**
 
-- [ ] Policy có owner, version, approval và lý do.
-- [ ] Đã test rotation, recovery, negative authorization và xử lý dữ liệu cũ.
-- [ ] Có audit event và metric đủ để chứng minh thực thi.
-- [ ] Rà soát lại khi thuật toán, dữ liệu, môi trường hoặc tiêu chuẩn thay đổi.
+- [ ] Policy includes owner, version, approval, and rationale.
+- [ ] Test rotation, recovery, negative authorization, and legacy data processing.
+- [ ] Collect audit events and metrics proving enforcement.
+- [ ] Reassess when algorithms, data, environments, or standards change.
 
-Risk-based cryptoperiod giúp tổ chức giới hạn thời gian và phạm vi sử dụng khóa theo mức rủi ro thực tế. Quyết định tốt phải xét đồng thời thuật toán, lượng dữ liệu, độ nhạy, khả năng truy cập, hậu quả compromise và khả năng rotation. Khi tách rõ thời gian tạo bảo vệ mới với thời gian cần giải mã hoặc xác minh dữ liệu cũ, tổ chức có thể thay khóa đúng lúc mà vẫn duy trì khả năng truy cập dữ liệu và bằng chứng mật mã trong suốt vòng đời.
+Risk-based cryptoperiods help organizations bound key lifetimes and exposure scope according to actual risk. Sound decisions weigh algorithm, data volume, sensitivity, accessibility, compromise impact, and rotation readiness together. By separating new protection windows from historical decryption or verification needs, organizations can rotate keys on time while preserving data accessibility and cryptographic evidence throughout the lifecycle.

@@ -1,284 +1,284 @@
 # Intrusion Prevention System
 
-**Intrusion Prevention System (IPS)** là hệ thống phát hiện những dấu hiệu xâm nhập hoặc vi phạm chính sách bảo mật trong hoạt động mạng hay trên máy chủ, đồng thời **có khả năng chủ động ngăn chặn** những hoạt động phù hợp với tiêu chí đã cấu hình. Với IPS trên mạng (*Network IPS – NIPS*), hệ thống thường được đặt **trực tiếp trên đường đi của lưu lượng** (*inline*) để có thể kiểm tra và quyết định cho phép, loại bỏ hoặc xử lý gói tin trước khi chúng tới đích.
+An **Intrusion Prevention System (IPS)** detects signs of intrusion or security policy violations in network or host activity while **having the capability to actively block** activity matching configured criteria. For a network-based IPS (*Network IPS – NIPS*), the system is typically placed **directly in the traffic path** (*inline*) so it can inspect and decide to allow, drop, or otherwise handle packets before they reach their destination.
 
-Ví dụ, một máy bên ngoài gửi yêu cầu tới API nội bộ. Firewall có thể cho phép TCP 443 vì đây là dịch vụ công khai hợp lệ. IPS quan sát lưu lượng đi qua, nhận diện một mẫu khai thác đã biết hoặc hành vi không phù hợp giao thức, rồi chặn phiên liên quan theo chính sách. Tuy nhiên, **IPS không tự xác nhận người dùng có quyền truy cập dữ liệu nghiệp vụ** và không bảo đảm phát hiện được mọi kiểu tấn công.
+For example, an external machine sends a request to an internal API. The firewall may allow TCP 443 because it is a legitimate public service. The IPS observes the passing traffic, identifies a known exploit pattern or protocol non-compliance, and blocks the associated session according to policy. However, **an IPS does not independently verify whether a user is authorized to access business data** and does not guarantee detection of every attack technique.
 
-Trong chương **IDS và IPS** thuộc module **SECURITY_NETWORK_SECURITY**, IPS là một lớp phòng vệ hỗ trợ phân đoạn mạng, firewall, VPN, xác thực kết nối, bảo vệ DNS, Wi-Fi và cloud. Nó cũng là nguồn sự kiện quan trọng cho giám sát xâm nhập, điều tra lưu lượng và mô hình hóa mối đe dọa.
+In the **IDS and IPS** chapter of the **SECURITY_NETWORK_SECURITY** module, IPS serves as a defense layer supporting network segmentation, firewalls, VPNs, connection authentication, DNS protection, Wi-Fi, and cloud security. It is also an important event source for intrusion monitoring, traffic analysis, and threat modeling.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích IPS hoạt động như thế nào và phân biệt IPS với IDS, firewall và WAF.
-2. Mô tả quy trình thu thập, phân tích, so khớp, ra quyết định và thực thi ngăn chặn đối với lưu lượng mạng.
-3. So sánh các phương pháp phát hiện dựa trên chữ ký, bất thường, phân tích giao thức và chính sách.
-4. Chọn vị trí đặt IPS tại biên, giữa các trust zone và trước tài sản quan trọng, đồng thời đánh giá các đường đi bị bỏ sót.
-5. Phân tích ưu/nhược điểm của triển khai inline, chế độ phát hiện, fail-open và fail-closed.
-6. Giải thích giới hạn khi lưu lượng được mã hóa, bị phân mảnh, đi qua NAT hoặc sử dụng IPv6, HTTP/3/QUIC.
-7. Thiết kế chính sách phòng ngừa có phạm vi, quy trình điều chỉnh false positive và kế hoạch kiểm thử an toàn.
-8. Đọc nhật ký IPS và phối hợp sự kiện với firewall, IDS, SIEM, WAF, ứng dụng và endpoint.
+1. Explain how an IPS works and distinguish IPS from IDS, firewalls, and WAFs.
+2. Describe the pipeline of collection, parsing, matching, decision-making, and prevention enforcement for network traffic.
+3. Compare signature-based, anomaly-based, protocol analysis, and policy-based detection methods.
+4. Select IPS placement at the perimeter, between trust zones, and in front of critical assets, and evaluate bypassed paths.
+5. Analyze trade-offs of inline deployment, detect-only mode, fail-open, and fail-closed.
+6. Explain limitations when traffic is encrypted, fragmented, traverses NAT, or uses IPv6 or HTTP/3/QUIC.
+7. Design scoped prevention policies, false-positive tuning workflows, and safe testing plans.
+8. Read IPS logs and correlate events across firewalls, IDS, SIEM, WAF, applications, and endpoints.
 
-## 2. IPS khác IDS ở điểm nào?
+## 2. How Does IPS Differ from IDS?
 
-**Intrusion Detection System (IDS)** quan sát, phân tích và tạo cảnh báo khi phát hiện dấu hiệu cần điều tra. **Intrusion Prevention System (IPS)** có thêm khả năng **thực thi quyết định ngăn chặn**, chẳng hạn loại bỏ gói hoặc phiên.
+An **Intrusion Detection System (IDS)** observes, analyzes, and generates alerts when detecting signs needing investigation. An **Intrusion Prevention System (IPS)** adds the ability to **enforce blocking decisions**, such as dropping packets or terminating sessions.
 
-| Khía cạnh | IDS | IPS |
+| Aspect | IDS | IPS |
 | --- | --- | --- |
-| Mục tiêu trực tiếp | Phát hiện và cảnh báo | Phát hiện và có thể chặn theo chính sách |
-| Vị trí mạng phổ biến | Ngoài đường truyền trực tiếp, nhận bản sao qua TAP/SPAN; cũng có biến thể khác | Thường inline để chặn lưu lượng ngay trên đường đi |
-| Hành động khi khớp quy tắc | Ghi log, cảnh báo, chuyển sự kiện | Ghi log, cảnh báo, drop, reject hoặc hành động ngăn chặn được hỗ trợ |
-| Ảnh hưởng khi nhận diện sai | Có thể tạo cảnh báo sai và tốn nguồn điều tra | Có thể **ngắt lưu lượng hợp lệ**, ảnh hưởng dịch vụ |
-| Yêu cầu vận hành | Bao phủ lưu lượng và chất lượng phát hiện | Bao phủ lưu lượng, chất lượng phát hiện **và** độ sẵn sàng của đường truyền |
-| Khả năng phòng vệ | Giúp đội phản ứng kịp thời | Có thể giảm tác động trước khi yêu cầu đến đích |
+| Direct goal | Detect and alert | Detect and potentially block per policy |
+| Common network placement | Out-of-band, receiving copies via TAP/SPAN; other variants also exist | Typically inline to block traffic directly in the path |
+| Action on rule match | Log, alert, forward events | Log, alert, drop, reject, or supported prevention action |
+| Impact of misidentification | Can produce false alerts and consume investigation resources | Can **disrupt legitimate traffic**, impacting services |
+| Operational requirements | Traffic coverage and detection quality | Traffic coverage, detection quality, **and** path availability |
+| Defensive capability | Helps response teams act promptly | Can reduce impact before requests reach the destination |
 
-Một số hệ thống IDS ngoài đường truyền có thể gửi lệnh cho firewall, SDN controller hoặc thiết bị khác để chặn về sau. Đó là **ngăn chặn qua cơ chế phối hợp**, không giống bảo đảm mỗi gói được kiểm tra trước khi tới đích. Việc dùng tên IDS hay IPS phải dựa vào **chế độ triển khai và khả năng thực thi thực tế**, không chỉ vào nhãn sản phẩm.
+Some out-of-band IDS platforms can send commands to firewalls, SDN controllers, or other devices to block later. That is **coordinated prevention**, which differs from guaranteeing every packet is inspected before reaching its destination. Calling a system IDS or IPS should be based on its **deployment mode and actual enforcement capability**, not merely its product label.
 
-### 2.1. IPS và firewall không làm cùng một việc
+### 2.1. IPS and Firewalls Do Not Do the Same Job
 
-**Firewall lọc gói truyền thống** thường quyết định dựa trên nguồn, đích, cổng, giao thức và trạng thái phiên. Ví dụ, firewall cho máy ứng dụng kết nối DB qua TCP 5432 nhưng chặn Internet truy cập DB trực tiếp.
+A **traditional packet-filtering firewall** usually decides based on source, destination, port, protocol, and session state. For example, a firewall permits app servers to connect to a DB on TCP 5432 while blocking direct Internet access to the DB.
 
-**IPS** phân tích sâu hơn các dấu hiệu nguy hiểm trong lưu lượng **đã có đường đi**, ví dụ một yêu cầu tới dịch vụ đang được phép nhưng có mẫu khai thác hoặc vi phạm giao thức đã biết. Chức năng phân tích sâu và chặn có thể được tích hợp trong **Next-Generation Firewall (NGFW)**; khi đó nhiều lớp kiểm soát chạy trên cùng một thiết bị.
+An **IPS** inspects deeper for dangerous indicators inside **already-permitted traffic**, such as a request to an allowed service containing an exploit pattern or known protocol violation. Deep inspection and blocking capabilities may be integrated into a **Next-Generation Firewall (NGFW)**, running multiple control layers on a single appliance.
 
-**WAF** tập trung vào HTTP và các rủi ro ứng dụng web như injection hoặc XSS trong dữ liệu mà nó quan sát được. Network IPS có thể phân tích nhiều giao thức, nhưng không đồng nghĩa nó hiểu đầy đủ logic nghiệp vụ hoặc thay thế WAF.
+A **WAF** focuses on HTTP and web application risks such as injection or XSS within observable data. A Network IPS may parse multiple protocols, which does not mean it fully understands business logic or replaces a WAF.
 
-**Endpoint Detection and Response (EDR)** và các cơ chế bảo vệ trên host lại nhìn thấy hành vi tại máy: tiến trình, tệp, lệnh và sự kiện hệ điều hành. IPS mạng không tự thấy mọi hành động diễn ra sau khi lưu lượng tới endpoint.
+**Endpoint Detection and Response (EDR)** and host-based protections see behavior on the machine itself: processes, files, commands, and OS events. A network IPS does not automatically see every action occurring once traffic reaches the endpoint.
 
-## 3. Cơ chế hoạt động của Network IPS
+## 3. How a Network IPS Works
 
-Với NIPS inline, đường xử lý ở mức khái niệm:
+For an inline NIPS, the conceptual processing path is:
 
-1. **Nhận lưu lượng** đi qua interface hoặc chuỗi xử lý mà IPS được gắn vào.
-2. **Phân tích mạng/giao vận:** xác định IP, TCP/UDP, ngữ cảnh phiên và hướng giao tiếp.
-3. **Tái dựng luồng hoặc phân tích giao thức** khi nền tảng hỗ trợ, ví dụ xem yêu cầu HTTP hoặc đặc điểm của DNS.
-4. **Áp dụng chính sách phát hiện:** so khớp chữ ký, điều kiện giao thức, mẫu bất thường hoặc quy tắc do vận hành định nghĩa.
-5. **Ra quyết định:** cho qua, ghi cảnh báo, chặn gói/luồng hoặc chuyển sang cơ chế phản ứng khác.
-6. **Ghi nhận sự kiện và thống kê:** rule ID, nguồn/đích, hành động, thời điểm, thông tin tương quan và lý do quyết định.
+1. **Receive traffic** traversing the interface or processing chain where the IPS is attached.
+2. **Network/transport analysis:** identify IP, TCP/UDP, session context, and communication direction.
+3. **Stream reassembly or protocol parsing** where supported by the platform, e.g., inspecting HTTP requests or DNS attributes.
+4. **Apply detection policy:** match signatures, protocol conditions, anomaly patterns, or operator-defined rules.
+5. **Make a decision:** pass, log an alert, drop the packet/flow, or trigger another response mechanism.
+6. **Record events and statistics:** rule ID, source/destination, action, timestamp, correlation info, and decision rationale.
 
 ~~~mermaid
 flowchart TD
-    A["Gói hoặc luồng đi vào IPS"] --> B["Kiểm tra IP / TCP / UDP / session"]
-    B --> C["Phân tích giao thức / tái dựng khi có hỗ trợ"]
-    C --> D["So khớp signature / policy / anomaly"]
-    D --> E{"Đánh giá chính sách"}
-    E -->|"Không có dấu hiệu chặn"| F["Cho lưu lượng đi tiếp"]
-    E -->|"Cần quan sát"| G["Cho đi tiếp và tạo alert"]
-    E -->|"Khớp điều kiện block"| H["Drop / reset / block theo nền tảng"]
-    F --> I["Ghi số liệu vận hành nếu cấu hình"]
+    A["Packet or flow enters IPS"] --> B["Inspect IP / TCP / UDP / session"]
+    B --> C["Protocol parsing / reassembly when supported"]
+    C --> D["Match signature / policy / anomaly"]
+    D --> E{"Evaluate policy"}
+    E -->|"No blocking indicator"| F["Allow traffic to continue"]
+    E -->|"Needs observation"| G["Allow through and generate alert"]
+    E -->|"Matches block condition"| H["Drop / reset / block per platform"]
+    F --> I["Record operational metrics if configured"]
     G --> I
     H --> I
-    I --> J["SIEM / SOC / báo cáo"]
+    I --> J["SIEM / SOC / reporting"]
 ~~~
 
-Đây là sơ đồ logic. Cách tái dựng phiên, thứ tự xử lý rule, xử lý TLS, bộ đệm, cập nhật trạng thái và chế độ high availability **khác nhau theo sản phẩm**. Một số engine thực thi phát hiện trong thời gian thực trên từng gói, số khác dựa trên dữ liệu được tái dựng hoặc ngữ cảnh luồng.
+This is a logical diagram. Session reassembly, rule evaluation order, TLS handling, buffering, state updates, and high-availability modes **vary by product**. Some engines run real-time detection per packet, while others rely on reassembled data or flow context.
 
-### 3.1. Ngăn chặn nghĩa là gì?
+### 3.1. What Does Prevention Mean?
 
-| Hành động | Hiệu ứng | Điều cần lưu ý |
+| Action | Effect | Key Considerations |
 | --- | --- | --- |
-| Alert / log | Tạo sự kiện, không nhất thiết chặn | Phù hợp quan sát ban đầu và điều chỉnh rule |
-| Drop packet | Loại bỏ gói được chọn | Có thể làm phiên lỗi hoặc thử lại; cần kiểm tra hành vi sản phẩm |
-| Drop flow / block connection | Ngăn tiếp tục phiên hoặc lưu lượng của một luồng | Mức độ duy trì trạng thái và timeout tùy nền tảng |
-| Reject / reset | Gửi phản hồi từ chối hoặc cố gắng kết thúc phiên, nếu hỗ trợ | TCP reset không áp dụng giống nhau cho mọi giao thức |
-| Rate limit / quarantine / dynamic block | Hạn chế hoặc cô lập theo điều kiện, khi tích hợp hỗ trợ | Có nguy cơ ảnh hưởng nhiều người dùng nếu nguồn là IP NAT dùng chung |
+| Alert / log | Generates event, does not necessarily block | Suitable for initial observation and rule tuning |
+| Drop packet | Discards selected packet | Can break sessions or cause retries; verify product behavior |
+| Drop flow / block connection | Prevents continuation of a session or flow | State retention and timeout behavior depend on platform |
+| Reject / reset | Sends a rejection response or attempts to terminate the session, if supported | TCP reset does not apply uniformly across all protocols |
+| Rate limit / quarantine / dynamic block | Throttles or isolates conditionally when integrations support it | Risk of impacting multiple users if the source is a shared NAT IP |
 
-**Một alert không đồng nghĩa lưu lượng đã bị chặn.** Muốn báo cáo IPS ngăn chặn thành công, phải xác minh action, đường truyền thực tế, gói hoặc phiên đã bị xử lý và kết quả quan sát tại endpoint.
+**An alert does not mean traffic was blocked.** To report that an IPS successfully prevented activity, you must verify the action, actual traffic path, dropped packets or terminated sessions, and observed outcome at the endpoint.
 
-## 4. Các phương pháp phát hiện của IPS
+## 4. IPS Detection Methods
 
-### 4.1. Signature-based detection
+### 4.1. Signature-Based Detection
 
-**Phát hiện dựa trên chữ ký** nhận diện những mẫu đã biết, chẳng hạn đặc điểm của một chuỗi yêu cầu, hành vi khai thác cụ thể, dấu hiệu giao thức bất thường hoặc một mẫu lưu lượng có tính đặc trưng.
+**Signature-based detection** identifies known patterns, such as characteristics of a request string, specific exploit behavior, anomalous protocol indicators, or distinctive traffic patterns.
 
-Ưu điểm: thường dễ giải thích vì có rule/signature ID và lý do khớp. Nhược điểm: phụ thuộc độ bao phủ, cập nhật và mức phù hợp của chữ ký với hệ thống đang bảo vệ. Một chữ ký dùng cho sản phẩm không hiện diện trong mạng có thể tạo nhiễu; một kiểu khai thác chưa có chữ ký có thể không bị phát hiện.
+Strengths: typically easy to explain due to rule/signature IDs and clear match reasons. Weaknesses: depends on coverage, updates, and relevance of signatures to the protected systems. A signature targeting a product absent from the network can create noise; an exploit lacking a signature may go undetected.
 
-**Ví dụ phòng vệ:** một hệ thống nhận nhiều yêu cầu có mẫu tương ứng với lỗ hổng đã được công bố ở phiên bản dịch vụ cũ. Nếu engine quan sát được nội dung liên quan và chữ ký áp dụng, IPS có thể cảnh báo hoặc chặn theo chính sách đã hiệu chỉnh.
+**Defensive example:** a system receives multiple requests matching a disclosed vulnerability pattern in an older service version. If the engine observes the relevant content and the signature applies, the IPS can alert or block per tuned policy.
 
-### 4.2. Anomaly-based detection
+### 4.2. Anomaly-Based Detection
 
-**Phát hiện bất thường** so sánh lưu lượng hiện tại với baseline hoặc mô hình hành vi mong đợi, ví dụ thay đổi lớn về số lượng kết nối, tần suất lỗi hoặc phân bố dịch vụ.
+**Anomaly detection** compares current traffic against a baseline or expected behavior model, such as major changes in connection counts, error rates, or service distribution.
 
-Ưu điểm: có thể phát hiện một số hành vi chưa có chữ ký cụ thể. Nhược điểm: “khác thường” không tự đồng nghĩa “độc hại”. Sao lưu, quét kiểm thử được phép, sự kiện khuyến mại hoặc thay đổi triển khai có thể làm lưu lượng tăng hợp lệ.
+Strengths: can flag behaviors lacking a specific signature. Weaknesses: "unusual" does not inherently mean "malicious." Backups, authorized test scans, promotional events, or deployment changes can legitimately spike traffic.
 
-Một IPS có khả năng phát hiện bất thường nên có chính sách xử lý **theo mức độ tin cậy và tác động**, tránh mặc định chặn mọi biến động của baseline.
+An IPS with anomaly detection capabilities should enforce policies **proportional to confidence and impact**, avoiding default blocking on every baseline deviation.
 
-### 4.3. Protocol analysis / stateful protocol inspection
+### 4.3. Protocol Analysis / Stateful Protocol Inspection
 
-**Phân tích giao thức** kiểm tra lưu lượng có phù hợp cấu trúc và trạng thái dự kiến của giao thức hay không. Chẳng hạn, engine hiểu một phần cú pháp HTTP, DNS hoặc SMB có thể nhận diện trường không hợp lệ, luồng trao đổi trái kỳ vọng hoặc mẫu nguy hiểm gắn với giao thức.
+**Protocol analysis** checks whether traffic conforms to the expected structure and state of a protocol. For instance, an engine understanding parts of HTTP, DNS, or SMB syntax can spot invalid fields, unexpected exchange sequences, or protocol-linked dangerous patterns.
 
-Điểm mạnh là có thêm ngữ cảnh so với chỉ nhìn chuỗi byte thô. Tuy vậy, parser của IPS phải tương thích đủ với cách ứng dụng thực sự diễn giải dữ liệu. **Khác biệt cách parse** có thể gây phát hiện sai hoặc bỏ sót; cần cập nhật engine và kiểm thử khi backend thay đổi.
+Its strength is richer context compared to raw byte-string scanning. However, the IPS parser must align closely with how the backend application actually interprets data. **Parsing discrepancies** can cause false positives or evasion; update engines and test when backends change.
 
-### 4.4. Policy-based detection
+### 4.4. Policy-Based Detection
 
-Một tổ chức có thể cần cảnh báo hoặc chặn những giao tiếp **không phù hợp chính sách**, dù chưa thấy dấu hiệu khai thác. Ví dụ máy chủ nghiệp vụ không nên chủ động liên lạc với giao diện quản trị switch, hoặc thiết bị khách không được sử dụng giao thức quản trị trong vùng dữ liệu.
+An organization may need to alert on or block communications that **violate policy**, even without signs of exploitation. For example, a business server should not actively contact a switch management interface, or client devices must not use administrative protocols inside a data zone.
 
-Nhiều trường hợp này cũng có thể thực thi bằng firewall/ACL. IPS nên **bổ sung thông tin phát hiện và ngăn chặn** dựa trên hành vi/phân tích giao thức, không thay thế một ma trận phân đoạn rõ ràng.
+Many such cases can also be enforced via firewalls/ACLs. IPS should **complement behavioral/protocol detection and prevention**, not replace a clear segmentation matrix.
 
-### 4.5. Kết hợp nhiều tín hiệu
+### 4.5. Combining Multiple Signals
 
-Hệ thống hiện đại có thể kết hợp chữ ký, thống kê luồng, danh tính hoặc mức độ uy tín nguồn dữ liệu. Chẳng hạn, một request chỉ khớp tín hiệu yếu có thể cần ghi alert; nhưng nếu còn có dấu hiệu vi phạm giao thức và thuộc nhóm tài sản có rủi ro cao, chính sách có thể yêu cầu hành động mạnh hơn.
+Modern systems can combine signatures, flow statistics, identity, or data source reputation. For example, a request matching only a weak signal may warrant an alert; if it also exhibits a protocol violation and targets high-risk assets, policy may dictate stronger action.
 
-**Giải thích được quyết định** quan trọng hơn một “điểm rủi ro” không rõ cơ sở. SOC cần biết dấu hiệu nào khớp, nó còn phù hợp với phiên bản ứng dụng hay không và rủi ro gián đoạn nếu chặn.
+**Explainability of decisions** matters more than an opaque "risk score." The SOC needs to know which indicator matched, whether it applies to the application version, and the outage risk of blocking.
 
-## 5. Triển khai inline, passive và chế độ vận hành
+## 5. Inline, Passive, and Operating Modes
 
 ### 5.1. Inline IPS
 
-Ở chế độ **inline**, lưu lượng cần bảo vệ đi qua IPS trước khi đến đích. Điều này cho phép IPS chặn kịp thời, nhưng cũng đưa thiết bị hoặc engine vào **đường sẵn sàng của hệ thống**.
+In **inline** mode, protected traffic passes through the IPS before reaching its destination. This enables timely blocking, but also places the appliance or engine directly in the **system's availability path**.
 
 ~~~mermaid
 flowchart LR
-    U["Internet / vùng ít tin cậy"] --> F["Firewall: lọc kết nối"]
-    F --> P["IPS inline: phân tích và có thể chặn"]
-    P --> A["Ứng dụng / API"]
-    P -. "Sự kiện" .-> SIEM["SIEM / SOC"]
+    U["Internet / less trusted zone"] --> F["Firewall: filter connections"]
+    F --> P["Inline IPS: inspect and potentially block"]
+    P --> A["Application / API"]
+    P -. "Events" .-> SIEM["SIEM / SOC"]
 ~~~
 
-Khi thiết bị IPS mất kết nối hoặc xử lý chậm, lưu lượng hợp lệ có thể bị ảnh hưởng. Vì vậy cần kiểm tra thông lượng, số phiên đồng thời, độ trễ, kế hoạch HA và hành vi khi hỏng.
+If the IPS device loses connectivity or slows down, legitimate traffic can be impacted. Therefore, check throughput, concurrent sessions, latency, HA plans, and failure behavior.
 
-### 5.2. Passive / detection-only
+### 5.2. Passive / Detection-Only
 
-Một engine IDS có thể nhận **bản sao** lưu lượng từ TAP hoặc SPAN thay vì là điểm trung chuyển. Cách này giảm nguy cơ trực tiếp làm gián đoạn đường truyền, nhưng **không có quyền quyết định giữ lại từng gói trước khi tới đích**.
+An IDS engine may receive a **copy** of traffic from a TAP or SPAN rather than acting as a transit hop. This lowers the risk of directly disrupting the main path, but **lacks authority to hold individual packets before they reach the destination**.
 
-Một sản phẩm IPS cũng có thể chạy ở chế độ **monitor-only** hoặc policy ở chế độ **alert**: nó có thể nằm inline nhưng không chặn theo một số quy tắc. Phải phân biệt **vị trí triển khai** với **chế độ hành động**.
+An IPS product can also run in **monitor-only** mode or configure rules in **alert** mode: it sits inline without blocking for certain rules. Always distinguish **deployment placement** from **action mode**.
 
-### 5.3. TAP và SPAN
+### 5.3. TAP and SPAN
 
-- **TAP** là cơ chế cung cấp bản sao dữ liệu mạng tới thiết bị giám sát, tùy loại có thể đáp ứng mục tiêu quan sát ổn định hơn khi được thiết kế đúng.
-- **SPAN / port mirroring** tạo bản sao từ switch hoặc thiết bị mạng; khi tải cao, bản sao có thể bị mất hoặc không phản ánh đầy đủ tất cả đường đi.
+- **TAP** is a mechanism delivering a copy of network data to monitoring devices; depending on type, it can provide more stable visibility when properly engineered.
+- **SPAN / port mirroring** duplicates traffic from a switch or network device; under high load, copies may be dropped or fail to reflect all paths.
 
-Những phương thức này thường dành cho **quan sát**, không phải điểm ngăn chặn inline. Cần kiểm tra điểm lấy lưu lượng, chiều truyền, VLAN, tunnel và khả năng xử lý của cảm biến.
+These methods are generally for **observation**, not inline prevention points. Check tap points, traffic direction, VLANs, tunnels, and sensor processing capacity.
 
-## 6. Fail-open, fail-closed và tính sẵn sàng
+## 6. Fail-Open, Fail-Closed, and Availability
 
-Vì NIPS inline nằm trên đường truyền, hệ thống cần định nghĩa điều gì xảy ra nếu engine hoặc phần cứng ngừng hoạt động.
+Because an inline NIPS sits in the traffic path, the system must define what happens if the engine or hardware fails.
 
-| Chế độ | Ý nghĩa thông dụng | Đánh đổi |
+| Mode | Common Meaning | Trade-off |
 | --- | --- | --- |
-| Fail-open / bypass | Lưu lượng có thể tiếp tục đi qua khi chức năng kiểm tra mất hiệu lực | Giữ dịch vụ khả dụng hơn nhưng tạo khoảng thời gian **không được IPS bảo vệ** |
-| Fail-closed | Khi chức năng bảo vệ mất hiệu lực, lưu lượng bị ngắt hoặc không tiếp tục qua điểm đó | Ưu tiên ranh giới ngăn chặn nhưng có thể làm gián đoạn dịch vụ |
-| High availability / failover | Một thiết bị hoặc đường dự phòng tiếp quản khi có sự cố | Cần kiểm tra tính đồng bộ trạng thái, thời gian chuyển đổi và cách xử lý traffic |
+| Fail-open / bypass | Traffic continues passing when inspection fails | Preserves service availability but creates a period **unprotected by IPS** |
+| Fail-closed | When protection fails, traffic is cut or blocked from crossing | Prioritizes enforcement boundaries but can cause service outages |
+| High availability / failover | A backup device or path takes over on failure | Must verify state synchronization, failover time, and traffic handling |
 
-**Fail-open/closed không phải lúc nào cũng là một công tắc đơn giản.** Hành vi khác nhau khi lỗi nguồn điện, hỏng phần cứng, lỗi phần mềm, policy chưa tải xong hoặc quá tải. Một số bypass NIC chỉ xử lý một số kiểu lỗi. Phải thử nghiệm kịch bản thực tế theo tài liệu thiết bị và yêu cầu hệ thống.
+**Fail-open/closed is not always a simple toggle.** Behavior differs across power loss, hardware failure, software crash, unloaded policy, or overload. Some bypass NICs handle only certain failure types. Test real scenarios against vendor documentation and system requirements.
 
-Ví dụ, một cổng API công khai cần SLA cao có thể chọn cấu hình HA và fail-open trong một số điều kiện, đi kèm firewall/WAF vẫn hoạt động và cảnh báo mất IPS. Một mạng đặc biệt nhạy cảm có thể ưu tiên fail-closed. Không có lựa chọn đúng tuyệt đối cho mọi tài sản.
+For example, a public API gateway with a high SLA might choose HA and fail-open under specific conditions, paired with functioning firewalls/WAFs and IPS-down alerts. A particularly sensitive network may prioritize fail-closed. There is no single right answer for every asset.
 
-### 6.1. Những yếu tố công suất cần tính
+### 6.1. Capacity Factors to Calculate
 
-- **Thông lượng kiểm tra thực tế**, không chỉ tốc độ cổng vật lý.
-- **Số lượng kết nối/giây và số phiên đồng thời**, đặc biệt với lưu lượng ngắn hoặc bùng nổ.
-- **Độ trễ bổ sung** khi engine phân tích sâu, giải mã hoặc tái dựng luồng.
-- **Dung lượng lưu trạng thái**, bộ đệm và nguy cơ bỏ gói khi quá tải.
-- **Số lượng rule bật, loại giao thức được phân tích và tính năng inspection**.
-- **Đường dự phòng, HA và khả năng scale** khi lưu lượng tăng.
+- **Actual inspection throughput**, not just physical port speed.
+- **Connections per second and concurrent sessions**, especially with short-lived or bursty traffic.
+- **Added latency** from deep inspection, decryption, or stream reassembly.
+- **State table capacity**, buffers, and packet-drop risk under overload.
+- **Number of enabled rules, parsed protocols, and inspection features**.
+- **Redundant paths, HA, and scaling capacity** as traffic grows.
 
-Một IPS có tốc độ cổng 10 Gbit/s không mặc nhiên phân tích sâu tất cả giao thức ở 10 Gbit/s trong mọi cấu hình. Cần đánh giá theo profile lưu lượng và tính năng thật.
+An IPS with 10 Gbit/s ports does not automatically deep-inspect all protocols at 10 Gbit/s in every configuration. Size against real traffic profiles and enabled features.
 
-## 7. Đặt IPS ở đâu trong kiến trúc mạng?
+## 7. Where to Place IPS in the Network Architecture?
 
-IPS bảo vệ tốt nhất những lưu lượng **đi qua vị trí nó có thể quan sát và thực thi**. Đặt IPS ở biên nhưng bỏ qua kết nối giữa các workload có thể để lộ đường tấn công nội bộ.
+An IPS protects best when traffic **passes through a point where it can observe and enforce**. Placing an IPS at the perimeter while ignoring inter-workload connections can leave internal attack paths exposed.
 
-### 7.1. North–south traffic
+### 7.1. North–South Traffic
 
-Lưu lượng **north–south** đi giữa Internet và các dịch vụ nội bộ. IPS ở đường vào hoặc sau điểm kết thúc TLS có thể phân tích những giao thức đang được công bố. Tuy nhiên, nếu web gateway hoặc CDN đã kết thúc TLS ở nơi khác, nội dung mà IPS nhìn thấy sẽ phụ thuộc topology thực tế.
+**North–south** traffic travels between the Internet and internal services. An IPS at the ingress or behind TLS termination can inspect exposed protocols. However, if a web gateway or CDN terminates TLS elsewhere, what the IPS sees depends on actual topology.
 
-### 7.2. East–west traffic
+### 7.2. East–West Traffic
 
-Lưu lượng **east–west** đi giữa ứng dụng, database, máy chủ hoặc phân đoạn nội bộ. Một máy trong DMZ bị chiếm quyền có thể thử liên lạc tới nhiều dịch vụ bên trong; IPS tại điểm giao giữa zone có thể phát hiện một số mẫu bất thường mà firewall cho phép ở mức cổng.
+**East–west** traffic moves between applications, databases, servers, or internal segments. A compromised machine in the DMZ may attempt to contact multiple internal services; an IPS at zone boundaries can detect anomalous patterns that the firewall allows at the port level.
 
-Nếu hai workload cùng subnet trao đổi trực tiếp và **không đi qua IPS**, engine trung tâm không quan sát được kết nối đó. Có thể cân nhắc microsegmentation, host-based IPS, cảm biến phân tán hoặc chính sách tại workload.
+If two workloads in the same subnet communicate directly **without crossing the IPS**, a central engine cannot see that connection. Consider microsegmentation, host-based IPS, distributed sensors, or workload-level policies.
 
-### 7.3. Đường VPN và mạng đối tác
+### 7.3. VPN Links and Partner Networks
 
-Lưu lượng bên trong VPN được mã hóa trên đường vận chuyển. IPS cần đặt ở vị trí **sau khi traffic được giải mã** hoặc tích hợp với hệ thống có thể cung cấp dữ liệu cần kiểm tra, tùy công nghệ. Đường VPN kết nối thành công không đồng nghĩa nguồn VPN được phép truy cập mọi zone.
+Traffic inside a VPN is encrypted in transit. An IPS must be placed **after traffic is decrypted** or integrated with a system capable of supplying the required inspection data, depending on technology. A successful VPN connection does not mean a VPN source may access every zone.
 
-### 7.4. Mạng Wi-Fi và IoT
+### 7.4. Wi-Fi and IoT Networks
 
-Guest Wi-Fi, thiết bị IoT và thiết bị nhân viên có rủi ro khác nhau. IPS có thể giám sát những luồng đi qua gateway, nhưng không mặc nhiên quan sát được mọi giao tiếp ngang giữa các client trên cùng SSID/VLAN. Cần kết hợp client isolation, VLAN, firewall, NAC/802.1X và bảo vệ controller.
+Guest Wi-Fi, IoT devices, and employee devices carry different risks. An IPS can monitor flows crossing the gateway, but does not by default see peer-to-peer traffic between clients on the same SSID/VLAN. Combine client isolation, VLANs, firewalls, NAC/802.1X, and controller protection.
 
-### 7.5. Hạ tầng cloud
+### 7.5. Cloud Infrastructure
 
-NIPS có thể là appliance ảo, engine gắn với gateway hoặc dịch vụ bảo mật cloud. Tuy nhiên, **VPC/VNet, subnet và security group không tự tạo khả năng phân tích IPS ở lớp ứng dụng**. Cần xác minh đường traffic, khả năng mirror/inline, những điểm mạng được kiểm soát và chính sách IAM quản trị.
+A NIPS can be a virtual appliance, gateway-attached engine, or managed cloud security service. However, **VPC/VNet, subnets, and security groups do not automatically provide application-layer IPS inspection**. Verify traffic routing, mirror/inline capabilities, controlled network choke points, and administrative IAM policies.
 
-## 8. Kiến trúc minh họa nhiều trust zone
+## 8. Illustrative Multi-Trust-Zone Architecture
 
-Một hệ thống đặt hàng có các zone và IP **dành riêng cho ví dụ**:
+An ordering system with **example-only** zones and IPs:
 
-| Zone | Dải địa chỉ nội bộ minh họa | Tài nguyên |
+| Zone | Illustrative Internal Range | Resources |
 | --- | --- | --- |
 | DMZ | 10.40.10.0/24 | Reverse proxy 10.40.10.10 |
 | Application | 10.40.20.0/24 | Order API 10.40.20.15 |
 | Data | 10.40.30.0/24 | PostgreSQL 10.40.30.5 |
 | Management | 10.40.99.0/24 | Bastion 10.40.99.10, SIEM |
-| Guest/IoT | 10.40.50.0/24 | Máy khách và thiết bị ít được quản lý |
+| Guest/IoT | 10.40.50.0/24 | Client machines and lightly managed devices |
 
 ~~~mermaid
 flowchart TD
-    I["Khách Internet"] -->|"HTTPS"| ED["Edge firewall + WAF"]
+    I["Internet users"] -->|"HTTPS"| ED["Edge firewall + WAF"]
     ED --> R["DMZ: Reverse proxy"]
     R -->|"API traffic"| IPS1["IPS A: DMZ → Application"]
     IPS1 --> API["Application: Order API"]
     API -->|"DB traffic"| IPS2["IPS B: Application → Data"]
     IPS2 --> DB[("Data: PostgreSQL")]
-    B["Management: Bastion"] -->|"Quản trị theo quyền"| FW["Management firewall"]
+    B["Management: Bastion"] -->|"Authorized admin"| FW["Management firewall"]
     FW --> API
     IPS1 -. "Alerts" .-> SOC["SIEM / SOC"]
     IPS2 -. "Alerts" .-> SOC
-    G["Guest / IoT"] -. "Không được đến Data / Management" .-> BLOCK["Firewall deny"]
+    G["Guest / IoT"] -. "Blocked from Data / Management" .-> BLOCK["Firewall deny"]
 ~~~
 
-Các IPS trong sơ đồ là **điểm kiểm soát logic**; kiến trúc thực có thể dùng một hoặc nhiều thiết bị, engine phân tán hoặc tính năng IPS trong NGFW. Sơ đồ không cho phép ngầm mở kết nối DMZ → Data: quyền truy cập DB phải đi qua dịch vụ ứng dụng được khai báo.
+The IPS nodes in the diagram represent **logical control points**; a real architecture may use one or more appliances, distributed engines, or IPS features inside an NGFW. The diagram does not implicitly allow DMZ → Data connections: DB access must traverse the declared application service.
 
-### 8.1. Vai trò của từng lớp
+### 8.1. Role of Each Layer
 
-1. **Edge firewall:** chỉ cho công bố các cổng/dịch vụ cần thiết.
-2. **WAF:** kiểm tra rủi ro HTTP ở điểm có thể thấy nội dung ứng dụng.
-3. **IPS A:** quan sát hoặc chặn mẫu tấn công trên luồng DMZ → API đi qua nó.
-4. **IPS B:** quan sát hoặc chặn mẫu bất thường trên luồng API → database đi qua nó nếu có parser/phân tích phù hợp.
-5. **Database và ứng dụng:** xác thực dịch vụ, phân quyền dữ liệu, áp dụng vá lỗi và ghi audit log.
-6. **SIEM/SOC:** liên kết sự kiện giữa các lớp để xác minh mức độ rủi ro và hiệu quả chính sách.
+1. **Edge firewall:** exposes only required ports/services.
+2. **WAF:** inspects HTTP risks where application content is visible.
+3. **IPS A:** observes or blocks attack patterns on DMZ → API flows traversing it.
+4. **IPS B:** observes or blocks anomalous patterns on API → database flows traversing it if suitable parsers/analyzers exist.
+5. **Database and application:** authenticate services, authorize data access, apply patches, and write audit logs.
+6. **SIEM/SOC:** correlates events across layers to verify risk levels and policy effectiveness.
 
-Nếu kết nối API → DB được mã hóa end-to-end, IPS B có thể chỉ nhìn thấy metadata, không đọc được câu truy vấn SQL. **Mã hóa là yêu cầu bảo mật đường truyền; không nên tắt TLS chỉ để IPS xem nội dung**. Có thể kết hợp audit log của DB và bảo vệ tại workload để bù khoảng trống quan sát.
+If the API → DB connection is end-to-end encrypted, IPS B may see only metadata rather than SQL queries. **Encryption is a transport security requirement; do not disable TLS just so the IPS can read payloads**. Combine DB audit logs and workload protection to cover visibility gaps.
 
-## 9. TLS, HTTP/3/QUIC và giới hạn quan sát
+## 9. TLS, HTTP/3/QUIC, and Visibility Limits
 
-### 9.1. Lưu lượng TLS
+### 9.1. TLS Traffic
 
-IPS mạng có thể nhìn thấy địa chỉ, cổng, kích thước, hướng và một số metadata của lưu lượng TLS. Nhưng **nội dung ứng dụng bên trong TLS không thể được đọc trực tiếp** nếu không có cách quan sát plaintext hợp lệ.
+A network IPS can see addresses, ports, sizes, directions, and some metadata of TLS traffic. However, **application content inside TLS cannot be read directly** without legitimate access to plaintext.
 
-Các lựa chọn kiến trúc có thể gồm:
+Architectural options may include:
 
-- Đặt IPS ở đoạn mạng **sau điểm TLS termination** và trước nơi nội dung được mã hóa lại, nếu topology cho phép.
-- Tích hợp kiểm tra trong proxy, gateway hoặc thành phần ứng dụng được phép xử lý plaintext.
-- Sử dụng log ứng dụng, endpoint telemetry và các cơ chế kiểm soát khác khi không thể kiểm tra nội dung mạng.
+- Placing the IPS on a segment **after TLS termination** and before re-encryption, if topology allows.
+- Integrating inspection within proxies, gateways, or application components authorized to handle plaintext.
+- Using application logs, endpoint telemetry, and other controls when network content cannot be inspected.
 
-Giải mã TLS trung gian, nếu triển khai, đòi hỏi quản trị khóa/chứng thư, chính sách quyền riêng tư, phạm vi tài sản, đánh giá tác động và bảo vệ dữ liệu. Không phải mọi mô hình mTLS, certificate pinning hay giao thức đều hỗ trợ cách triển khai đó một cách đơn giản.
+Intermediate TLS decryption, if deployed, requires key/certificate governance, privacy policies, asset scoping, impact assessment, and data protection. Not all mTLS models, certificate pinning setups, or protocols easily support such interception.
 
-### 9.2. HTTP/3 và QUIC
+### 9.2. HTTP/3 and QUIC
 
-HTTP/3 thường sử dụng **QUIC trên UDP**, có cơ chế mã hóa và phiên khác với HTTP/1.1 hoặc HTTP/2 trên TCP. Một IPS chỉ hỗ trợ phân tích HTTP trên TCP có thể không đọc được nội dung HTTP/3 ở cùng mức độ. Cần xác minh **nền tảng hỗ trợ QUIC/HTTP3 đến đâu** và kiểm tra đường đi của UDP 443.
+HTTP/3 typically uses **QUIC over UDP**, with encryption and session mechanics different from HTTP/1.1 or HTTP/2 over TCP. An IPS supporting only HTTP-over-TCP parsing may not inspect HTTP/3 content at the same depth. Verify **how well the platform supports QUIC/HTTP3** and inspect UDP 443 paths.
 
-Không mặc định lưu lượng UDP 443 là độc hại hoặc là cách tránh kiểm tra. Nó có thể hoàn toàn hợp lệ; chính sách phải dựa trên dịch vụ cần bảo vệ, khả năng quan sát và rủi ro đã đánh giá.
+Do not assume UDP 443 traffic is inherently malicious or an inspection evasion trick. It can be entirely legitimate; policies must rely on protected services, visibility, and assessed risk.
 
-### 9.3. IPv6, phân mảnh và đường dẫn khác
+### 9.3. IPv6, Fragmentation, and Alternative Paths
 
-Trong mạng dual stack, cần bật giám sát/quy tắc phù hợp cho **cả IPv4 và IPv6**. Các trường hợp IP fragmentation, extension headers của IPv6, NAT, tunnel và định tuyến bất đối xứng ảnh hưởng khả năng tái dựng luồng và đối chiếu chính sách. Hãy kiểm tra engine hỗ trợ các trường hợp này, thay vì giả định rule IPv4 có hiệu lực tương đương với IPv6.
+In dual-stack networks, enable appropriate monitoring and rules for **both IPv4 and IPv6**. IP fragmentation, IPv6 extension headers, NAT, tunnels, and asymmetric routing affect stream reassembly and policy matching. Verify engine support for these cases instead of assuming IPv4 rules apply identically to IPv6.
 
-## 10. Xây dựng chính sách ngăn chặn có kiểm soát
+## 10. Building a Controlled Prevention Policy
 
-Một quy tắc chỉ nên tự động chặn khi **chất lượng tín hiệu và mức rủi ro phù hợp với tác động có thể xảy ra**. Chính sách không nhất thiết xử lý mọi chữ ký bằng một hành động.
+A rule should only auto-block when **signal quality and risk justify potential impact**. Policy does not have to treat every signature with the same action.
 
-| Loại phát hiện | Hành động khởi đầu có thể phù hợp | Khi cân nhắc chặn |
+| Detection Type | Appropriate Initial Action | When to Consider Blocking |
 | --- | --- | --- |
-| Dấu hiệu yếu, có nhiều nguyên nhân hợp lệ | Alert và ghi log | Sau khi có thêm điều kiện hoặc ngữ cảnh |
-| Chữ ký rõ cho dịch vụ đang chạy, đã kiểm thử trên môi trường tương tự | Monitor hoặc block tùy rủi ro | Khi xác nhận chất lượng phát hiện và tác động |
-| Vi phạm giao thức nghiêm trọng mà ứng dụng không cần | Alert/Block theo chính sách | Khi xác minh không gây mất chức năng hợp lệ |
-| Bất thường về lưu lượng hoặc tỷ lệ lỗi | Cảnh báo, đánh giá mức ảnh hưởng | Khi có nhiều tín hiệu đủ tin cậy và giới hạn tác động |
-| Hoạt động quản trị trái ma trận mạng | Firewall deny + alert/IPS nếu phù hợp | Khi đường đi và quyền được xác minh |
+| Weak signal with many legitimate causes | Alert and log | After adding conditions or context |
+| Clear signature for a running service, tested in similar environments | Monitor or block depending on risk | When detection quality and impact are verified |
+| Severe protocol violation unneeded by the app | Alert/Block per policy | Once confirmed not to break legitimate functionality |
+| Volume or error-rate anomalies | Alert, assess impact | When backed by multiple reliable signals and impact bounds |
+| Admin activity violating network matrix | Firewall deny + alert/IPS if fitting | When paths and permissions are verified |
 
-### 10.1. Mẫu policy minh họa
+### 10.1. Illustrative Policy Example
 
-Đây là **YAML trung lập với nhà cung cấp**, không phải cú pháp có thể triển khai trực tiếp lên một sản phẩm:
+This is **vendor-neutral YAML**, not syntax directly deployable to a specific product:
 
 ~~~yaml
 ipsPolicy:
@@ -319,41 +319,41 @@ ipsPolicy:
     requireRetest: true
 ~~~
 
-Giá trị **defaultTrafficAction** trong ví dụ giả định firewall hoặc chính sách phân đoạn đã quyết định luồng nào được tới IPS; **không phải** chỉ dẫn cho phép mọi kết nối. IPS bổ sung việc nhận diện/chặn mẫu đáng ngờ, trong khi firewall vẫn cần có mặc định từ chối đối với những kết nối không được công bố.
+The **defaultTrafficAction** value in the example assumes the firewall or segmentation policy already decides which flows reach the IPS; it is **not** an instruction to allow all connections. The IPS adds detection/blocking of suspicious patterns, while the firewall still enforces default deny for unexposed connections.
 
-### 10.2. Chính sách thay đổi chữ ký
+### 10.2. Signature Change Management Policy
 
-Khi cập nhật ruleset:
+When updating rulesets:
 
-1. Đọc thay đổi và xác định dịch vụ nào có thể bị ảnh hưởng.
-2. Ưu tiên môi trường thử nghiệm hoặc chạy monitor-only cho rule mới có độ rủi ro false positive cao.
-3. Đối chiếu log với tác vụ hợp lệ và kiểm thử trường hợp bình thường.
-4. Quyết định chặn theo nhóm rule có tín hiệu đủ tin cậy, không bật chặn hàng loạt một cách mù quáng.
-5. Ghi lại version, người duyệt, thời điểm, hiệu ứng quan sát và đường rollback.
+1. Read release notes and identify which services may be impacted.
+2. Prefer staging environments or monitor-only mode for new rules with high false-positive risk.
+3. Cross-check logs against legitimate jobs and test normal cases.
+4. Enable blocking selectively for high-confidence rule groups; do not blindly enable bulk blocking.
+5. Record version, approver, timestamp, observed effect, and rollback path.
 
-**Signature freshness** quan trọng nhưng không thay thế bản vá. IPS có thể giảm rủi ro trong thời gian chờ khắc phục, không phải cam kết ngăn mọi phương thức khai thác của một lỗ hổng.
+**Signature freshness** matters, but does not replace patching. An IPS can reduce risk while awaiting remediation, not guarantee blocking every exploitation vector of a vulnerability.
 
-## 11. False positive, false negative và hậu quả
+## 11. False Positives, False Negatives, and Consequences
 
-**False positive (FP)**: IPS đánh dấu hoặc chặn lưu lượng thực tế hợp lệ. **False negative (FN)**: lưu lượng độc hại không được phát hiện hoặc không bị chặn như chính sách kỳ vọng.
+**False positive (FP)**: the IPS flags or blocks traffic that is actually legitimate. **False negative (FN)**: malicious traffic goes undetected or unblocked contrary to expected policy.
 
-| Tình huống | Rủi ro | Cách xử lý |
+| Scenario | Risk | Mitigation |
 | --- | --- | --- |
-| Request nghiệp vụ hợp lệ bị nhầm với chữ ký tấn công | FP, lỗi người dùng hoặc gián đoạn dịch vụ | Kiểm tra rule, parser, nội dung hợp lệ và phạm vi ngoại lệ |
-| Job sao lưu tạo lưu lượng đột biến bị coi là hành vi bất thường | FP, ảnh hưởng tiến trình sao lưu | Đối chiếu lịch nghiệp vụ; điều chỉnh ngưỡng/rule |
-| Tấn công đi qua đường không có IPS | FN theo phạm vi triển khai | Kiểm kê đường đi, đặt thêm cảm biến/chính sách phù hợp |
-| Nội dung nguy hiểm nằm trong TLS mà IPS không giải mã | Khoảng trống quan sát | Kết hợp WAF, log ứng dụng, EDR, kiểm soát tại đầu cuối |
-| Chữ ký cũ không bao phủ kiểu khai thác mới | FN | Cập nhật, kiểm thử, bổ sung phân tích hành vi và bản vá |
-| Parser của IPS và backend hiểu dữ liệu khác nhau | FP/FN | Kiểm tra định dạng, cập nhật engine và rà soát ứng dụng |
+| Legitimate business request mistaken for attack signature | FP, user errors or service outage | Review rule, parser, legitimate payload, and exception scope |
+| Backup job traffic burst flagged as anomalous | FP, disrupted backup process | Align with business schedule; tune thresholds/rules |
+| Attack traverses path without IPS | Scope-based FN | Inventory paths; deploy additional sensors/policies |
+| Dangerous payload inside TLS un-decrypted by IPS | Visibility gap | Combine WAF, app logs, EDR, endpoint controls |
+| Stale signature misses new exploit technique | FN | Update, test, add behavioral analysis and patches |
+| IPS parser and backend interpret data differently | FP/FN | Check formatting, update engine, and review application |
 
-### 11.1. Precision và recall
+### 11.1. Precision and Recall
 
-Khi có bộ kiểm thử được gán nhãn đáng tin cậy, có thể tính:
+Given a reliably labeled test set, compute:
 
-- **True positive (TP):** hoạt động độc hại được phát hiện đúng.
-- **False positive (FP):** hoạt động hợp lệ bị phát hiện nhầm.
-- **False negative (FN):** hoạt động độc hại bị bỏ sót.
-- **True negative (TN):** hoạt động hợp lệ không bị phát hiện nhầm.
+- **True positive (TP):** malicious activity correctly detected.
+- **False positive (FP):** legitimate activity mistakenly detected.
+- **False negative (FN):** malicious activity missed.
+- **True negative (TN):** legitimate activity correctly not flagged.
 
 \[
 \text{Precision} = \frac{TP}{TP+FP}
@@ -361,31 +361,31 @@ Khi có bộ kiểm thử được gán nhãn đáng tin cậy, có thể tính:
 \text{Recall} = \frac{TP}{TP+FN}
 \]
 
-Đối với IPS, cần đo **thêm hiệu quả thực thi ngăn chặn**: một detection TP có thể chỉ tạo alert mà không block; cũng có thể block nhưng gây tác dụng phụ. Không nên đánh đồng tỷ lệ alert cao với hiệu quả bảo vệ cao.
+For an IPS, also measure **prevention enforcement effectiveness**: a TP detection might only alert without blocking; or it might block with side effects. Never equate a high alert rate with high protection effectiveness.
 
-### 11.2. Điều chỉnh ngoại lệ an toàn
+### 11.2. Safe Exception Tuning
 
-Khi một rule gây false positive, trước tiên phải xác định **điều kiện khiến rule khớp**. Ngoại lệ nên hạn chế theo hostname, dịch vụ, đích, nguồn, thời gian hoặc đặc điểm luồng **trong khả năng của engine**. Tránh tắt cả nhóm chữ ký trên mọi tài sản chỉ vì một ứng dụng cụ thể.
+When a rule causes false positives, first determine **what condition causes the rule to match**. Exceptions should be narrowed by hostname, service, destination, source, schedule, or flow characteristics **within engine capabilities**. Avoid disabling an entire signature family across all assets because of a single application.
 
-Mỗi ngoại lệ cần có chủ sở hữu, lý do, bằng chứng, ngày hết hạn và điều kiện kiểm tra lại. Sau khi ứng dụng được sửa hoặc ruleset thay đổi, cần xem xét bỏ ngoại lệ.
+Every exception needs an owner, rationale, evidence, expiration date, and re-test condition. After the application is fixed or the ruleset changes, review and remove the exception.
 
-## 12. Log và triage sự kiện IPS
+## 12. IPS Logs and Event Triage
 
-Một alert IPS nên đủ chi tiết để SOC biết **lưu lượng nào bị ảnh hưởng, quy tắc nào khớp và IPS đã làm gì**.
+An IPS alert should be detailed enough for the SOC to know **which traffic was affected, which rule matched, and what the IPS did**.
 
-| Trường log | Mục đích |
+| Log Field | Purpose |
 | --- | --- |
-| Timestamp, timezone, sensor ID | Đối chiếu thời gian và vị trí cảm biến |
-| Source/destination IP, port, protocol | Định vị phiên và tài sản |
-| Zone/interface, direction | Xác định ranh giới và đường traffic |
-| Signature/rule ID, category, severity | Biết cơ sở phát hiện và độ ưu tiên |
-| Action | Phân biệt alert, drop, reject, reset và các chế độ khác |
-| Connection/session ID hoặc flow key | Liên kết nhiều gói cùng luồng nếu có |
-| Policy/ruleset version | Giải thích khác biệt sau cập nhật |
-| TLS/HTTP metadata có thể quan sát hợp pháp | Bổ sung bối cảnh khi được hỗ trợ |
-| Request/correlation ID hoặc host asset ID | Liên kết với ứng dụng, endpoint và ticket |
+| Timestamp, timezone, sensor ID | Correlate timing and sensor location |
+| Source/destination IP, port, protocol | Locate session and assets |
+| Zone/interface, direction | Identify boundaries and traffic path |
+| Signature/rule ID, category, severity | Know detection basis and priority |
+| Action | Distinguish alert, drop, reject, reset, and other modes |
+| Connection/session ID or flow key | Link multiple packets in the same flow if available |
+| Policy/ruleset version | Explain behavioral differences after updates |
+| Legitimately observable TLS/HTTP metadata | Add context when supported |
+| Request/correlation ID or host asset ID | Link to applications, endpoints, and tickets |
 
-### 12.1. Log mẫu giả lập
+### 12.1. Simulated Sample Log
 
 ~~~json
 {
@@ -404,44 +404,44 @@ Một alert IPS nên đủ chi tiết để SOC biết **lưu lượng nào bị
   "observed_action": "drop",
   "rule_version": "lab-2026-11",
   "application_effect_verified": false,
-  "note": "Dữ liệu giả lập, không phải sự kiện hệ thống thật"
+  "note": "Simulated data, not a real system event"
 }
 ~~~
 
-**Configured action** và **observed action** có thể cần phân biệt: policy đặt chặn nhưng engine đang ở detection mode, traffic đã bypass, hoặc cảm biến không nằm trên tuyến thì kết quả thực tế có thể khác dự kiến. Không kết luận “đã ngăn xâm nhập thành công” chỉ dựa trên tên trường severity.
+**Configured action** and **observed action** may need separation: policy may specify block while the engine runs in detection mode, traffic bypassed the device, or the sensor is off-path, yielding unexpected actual outcomes. Never conclude "intrusion successfully prevented" based solely on the severity field.
 
-### 12.2. Quy trình xử lý alert
+### 12.2. Alert Handling Workflow
 
-1. **Xác định sự kiện:** nguồn, đích, thời gian, rule, action và zone nào.
-2. **Xác minh asset và bối cảnh:** ứng dụng có chạy giao thức/phiên bản liên quan không, luồng có trong ma trận kết nối không?
-3. **Đối chiếu log:** firewall, WAF, DNS, VPN, application, DB audit và endpoint có dấu hiệu cùng phiên không?
-4. **Kiểm tra tác động:** IPS có chặn làm gián đoạn chức năng hợp lệ không, người dùng có lỗi tăng đột biến không?
-5. **Xác định mức bằng chứng:** dấu hiệu đáng ngờ, false positive, lưu lượng đã bị chặn hoặc sự cố được xác nhận.
-6. **Quyết định xử lý:** tiếp tục điều tra, mở ticket, sửa dịch vụ, điều chỉnh rule hoặc ứng phó sự cố.
-7. **Lưu dấu vết:** ghi các thay đổi và kết quả sau xử lý.
+1. **Identify the event:** source, destination, time, rule, action, and zone.
+2. **Verify asset and context:** does the app run the relevant protocol/version; is the flow in the connectivity matrix?
+3. **Correlate logs:** do firewall, WAF, DNS, VPN, application, DB audit, and endpoint logs show the same session?
+4. **Check impact:** did IPS blocking break legitimate functionality or spike user errors?
+5. **Determine evidence level:** suspicious signal, false positive, blocked traffic, or confirmed incident.
+6. **Decide action:** continue investigation, open ticket, fix service, tune rule, or trigger incident response.
+7. **Maintain audit trail:** record changes and post-handling outcomes.
 
-Một IP nguồn từ NAT, proxy hoặc VPN có thể đại diện nhiều người dùng. **Không quy kết danh tính hay ý định** chỉ từ địa chỉ IP và một chữ ký.
+A source IP behind NAT, proxy, or VPN can represent many users. **Do not attribute identity or intent** solely from an IP address and a single signature.
 
-## 13. Kiểm thử IPS trong môi trường được ủy quyền
+## 13. Testing IPS in an Authorized Environment
 
-IPS ngăn chặn lưu lượng hợp lệ do false positive có thể gây tác động sản xuất. Vì vậy nên kiểm thử trước bằng **lab hoặc môi trường đại diện**, với dữ liệu và dấu hiệu vô hại, không cần dùng payload khai thác thực tế.
+Because false-positive blocking by an IPS can impact production, test first in a **lab or representative environment** using benign data and markers—without needing live exploit payloads.
 
-### 13.1. Mục tiêu kiểm thử
+### 13.1. Test Objectives
 
-| Mã | Trường hợp | Kỳ vọng |
+| ID | Case | Expectation |
 | --- | --- | --- |
-| T-01 | Request HTTPS nghiệp vụ bình thường qua IPS | Được phép, không bị rule thử nghiệm chặn |
-| T-02 | Marker vô hại được rule lab nhận diện trên HTTP đã giải mã | Tạo alert đúng rule ID trong monitor mode |
-| T-03 | Cùng marker trong lab, rule được duyệt chuyển sang drop | IPS ghi action chặn; ứng dụng không nhận yêu cầu tương ứng |
-| T-04 | Dữ liệu hợp lệ nhưng gần giống điều kiện phát hiện | Không chặn nhầm sau khi điều chỉnh |
-| T-05 | Dịch vụ nội bộ đi qua tuyến dự phòng | Vẫn chịu chính sách phù hợp hoặc được nhận diện rõ khoảng trống |
-| T-06 | Lưu lượng TLS end-to-end IPS không có plaintext | Không kỳ vọng signature dựa trên nội dung HTTP sẽ hoạt động |
-| T-07 | IPv6 và UDP/QUIC hợp lệ trong môi trường có hỗ trợ | Có chính sách/đường kiểm tra tương ứng, không gây lỗi do cấu hình |
-| T-08 | Chuyển đổi HA/failover trong lab | Phù hợp yêu cầu availability và hành vi fail mode đã khai báo |
+| T-01 | Normal business HTTPS request through IPS | Permitted, not blocked by test rules |
+| T-02 | Harmless marker recognized by lab rule on decrypted HTTP | Generates alert with expected rule ID in monitor mode |
+| T-03 | Same marker in lab with approved rule switched to drop | IPS logs block action; application does not receive the request |
+| T-04 | Legitimate data resembling detection condition | Not mis-blocked after tuning |
+| T-05 | Internal service over backup path | Remains covered by policy or gap is explicitly documented |
+| T-06 | End-to-end TLS traffic where IPS lacks plaintext | Do not expect HTTP-content signatures to trigger |
+| T-07 | Valid IPv6 and UDP/QUIC where supported | Appropriate policy/inspection path exists, no config errors |
+| T-08 | HA/failover switchover in lab | Meets availability requirements and declared fail mode |
 
-### 13.2. Marker kiểm thử vô hại
+### 13.2. Harmless Test Marker
 
-Ví dụ, tổ chức có thể cấu hình **rule lab** để nhận diện giá trị header HTTP do chính đội kiểm thử tạo:
+For instance, an organization can configure a **lab rule** to detect an HTTP header value generated by the test team itself:
 
 ~~~http
 GET /health HTTP/1.1
@@ -449,109 +449,109 @@ Host: lab.example.test
 X-IPS-Lab-Marker: approved-training-002
 ~~~
 
-Rule lab chỉ cần nhận diện chuỗi **approved-training-002** trong trường header đã biết; nó không đòi hỏi mô phỏng khai thác thật. Nếu dùng HTTPS, IPS phải có khả năng quan sát nội dung HTTP ở vị trí triển khai. **example.test** chỉ là tên miền dành cho minh họa; phép thử phải chạy trên host lab thực sự thuộc phạm vi được cấp quyền.
+The lab rule only needs to match the string **approved-training-002** in a known header field; it does not require simulating a real exploit. If using HTTPS, the IPS must be able to observe HTTP content at its placement point. **example.test** is strictly an illustrative domain; tests must target real lab hosts within authorized scope.
 
-Khi chạy ở chế độ monitor, request nên tới ứng dụng và có log cảnh báo. Khi chạy ở chế độ drop trong lab, cần xác nhận **đích không nhận request** và IPS báo đúng action, không chỉ thấy client timeout. Timeout còn có thể do nhiều lỗi mạng khác.
+In monitor mode, the request should reach the application and produce an alert log. In drop mode in the lab, verify **the destination did not receive the request** and the IPS reported the right action—do not rely solely on client timeouts, which can stem from other network failures.
 
-### 13.3. Kế hoạch kiểm tra hiệu năng và khả dụng
+### 13.3. Performance and Availability Test Plan
 
-Không thực hiện tải cao trên hệ thống chưa được phê duyệt. Trong môi trường thử nghiệm phù hợp, đo baseline trước/sau bật IPS về:
+Do not run high-load tests on unapproved systems. In a suitable test environment, measure before/after baselines when enabling IPS:
 
-- Độ trễ của request và luồng quan trọng.
-- Thông lượng, số kết nối mới và mức dùng CPU/bộ nhớ.
-- Tỷ lệ thất bại của dịch vụ, số phiên bị ngắt.
-- Tỷ lệ rule chặn nhầm trên bộ dữ liệu hợp lệ.
-- Tình trạng hàng đợi, packet drop do quá tải và log bị mất.
-- Hành vi khi đổi ruleset, restart engine hoặc failover có kiểm soát.
+- Latency of requests and critical flows.
+- Throughput, new connection rates, and CPU/memory utilization.
+- Service failure rate and terminated sessions.
+- False-block rate on a legitimate dataset.
+- Queue depth, overload packet drops, and dropped logs.
+- Behavior during ruleset reloads, engine restarts, or controlled failover.
 
-Cần ghi rõ **điều kiện thử, cấu hình rule và profile lưu lượng**. Kết quả trên lab không tự chứng minh hiệu năng ở mọi tải thực tế.
+Document **test conditions, rule configuration, and traffic profile**. Lab results do not automatically prove performance under every production load.
 
-## 14. Bảo vệ DNS, VPN, Wi-Fi và môi trường cloud
+## 14. Protecting DNS, VPN, Wi-Fi, and Cloud Environments
 
 ### 14.1. DNS
 
-IPS có parser DNS có thể phát hiện một số dấu hiệu bất thường về định dạng, tần suất truy vấn hoặc mẫu giao tiếp đáng ngờ. Tuy nhiên, truy vấn DNS hợp lệ cũng có thể nhiều và không ổn định theo thời gian. Nên kết hợp resolver log, DNS policy và kiểm soát nguồn–đích thay vì chặn bừa mọi tên miền lạ.
+An IPS with a DNS parser can detect anomalies in query formatting, frequency, or suspicious communication patterns. However, legitimate DNS queries can also be high-volume and fluctuate over time. Combine resolver logs, DNS policies, and source–destination controls rather than blindly blocking unfamiliar domains.
 
-DNS qua HTTPS/TLS tạo thêm giới hạn quan sát vì nội dung được mã hóa. Firewall hoặc IPS dựa trên cổng không thể suy ra toàn bộ nội dung DNS chỉ từ việc thấy TCP/UDP 443.
+DNS over HTTPS/TLS introduces additional visibility limits because content is encrypted. Port-based firewalls or IPS devices cannot infer full DNS payloads solely from observing TCP/UDP 443.
 
 ### 14.2. VPN
 
-VPN mã hóa traffic giữa các đầu kết nối. Nếu IPS đặt ở đường truyền bên ngoài tunnel, nó thường không thấy payload nội bộ. Cần thiết kế quan sát tại điểm sau giải mã hoặc kết hợp log VPN, truy cập theo danh tính và bảo vệ endpoint.
+A VPN encrypts traffic between tunnel endpoints. If the IPS sits outside the tunnel, it generally cannot see inner payloads. Design observation points post-decryption or combine VPN logs, identity-based access, and endpoint protection.
 
-### 14.3. Mạng không dây
+### 14.3. Wireless Networks
 
-IPS mạng ở gateway có thể phân tích lưu lượng đi qua gateway, nhưng không mặc định thấy tất cả giao tiếp ngang trong cùng Wi-Fi. **Wireless IPS (WIPS)** là nhóm giải pháp riêng có thể theo dõi các sự kiện và mối đe dọa ở môi trường vô tuyến; cần phân biệt với NIPS xem lưu lượng IP tại gateway.
+A network IPS at the gateway can inspect traffic traversing the gateway, but does not by default see peer-to-peer traffic within the same Wi-Fi network. **Wireless IPS (WIPS)** is a distinct class of solutions monitoring radio-layer events and threats; distinguish it from a NIPS inspecting IP traffic at a gateway.
 
-### 14.4. Cloud và container
+### 14.4. Cloud and Containers
 
-Trong cloud, engine IPS có thể chạy trên appliance ảo, gateway bảo mật, host hoặc tích hợp dịch vụ managed. Điều quyết định không phải “đã có IPS trong VPC” mà là **luồng quan trọng có được đưa qua điểm kiểm tra**, chính sách nào có hiệu lực, có log, có HA, có đường bypass nào không.
+In the cloud, IPS engines may run on virtual appliances, security gateways, hosts, or integrated managed services. What matters is not "having an IPS in the VPC," but whether **critical flows are routed through the inspection point**, which policies are active, whether logging and HA work, and whether bypass routes exist.
 
-Trong Kubernetes và môi trường container, thay đổi IP/workload nhanh làm chính sách tĩnh khó duy trì. Có thể cần nhãn, định danh workload, policy mạng và telemetry ở node/service mesh; các công nghệ này **không tự trở thành IPS** nếu không có cơ chế phân tích và ngăn chặn tương ứng.
+In Kubernetes and container environments, rapid IP/workload churn makes static policies hard to maintain. Labels, workload identities, network policies, and node/service-mesh telemetry may be needed; these technologies **do not automatically become an IPS** without corresponding inspection and blocking capabilities.
 
-## 15. Những lỗi triển khai và vận hành phổ biến
+## 15. Common Deployment and Operational Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ lắp IPS ở Internet edge | Không thấy nhiều kết nối east–west | Kiểm kê các luồng quan trọng và điểm giao zone |
-| Tin rằng IPS luôn đọc được HTTPS | Bỏ sót dấu hiệu chỉ có trong payload đã mã hóa | Thiết kế điểm quan sát hợp lệ hoặc bổ sung log ở ứng dụng |
-| Bật toàn bộ signature ở chế độ block ngay trên production | False positive có thể làm gián đoạn dịch vụ | Monitor, kiểm thử, phân nhóm rule và triển khai chặn có kiểm soát |
-| Chỉ đếm số alert như chỉ số an toàn | Nhiều cảnh báo không phản ánh hiệu quả hoặc sự cố | Đánh giá TP/FP/FN, action thực tế và tác động vận hành |
-| Quên fail-open/fail-closed và HA | Sự cố IPS làm ngắt mạng hoặc mất lớp bảo vệ | Định nghĩa và kiểm thử hành vi fail mode |
-| Mặc định IPS thay thế firewall | Đường truy cập không cần thiết vẫn mở | Dùng phân đoạn, default deny và quyền tối thiểu |
-| Không theo dõi ruleset version | Khó lý giải phát hiện thay đổi | Ghi phiên bản, thời gian cập nhật, rollback |
-| Vô hiệu cả nhóm chữ ký vì một false positive | Tạo khoảng trống phát hiện rộng | Ngoại lệ hẹp có chủ sở hữu và hạn rà soát |
-| Không xét IPv6/QUIC/NAT/tunnel | Có đường đi không được kiểm soát như kỳ vọng | Kiểm kê hai họ IP, giao thức và mọi tuyến |
-| Không đối chiếu log với dịch vụ | Nhầm cảnh báo với khai thác thành công | Ghép log IPS, firewall, ứng dụng và endpoint |
+| Placing IPS only at Internet edge | Misses many east–west connections | Inventory critical flows and zone crossings |
+| Believing IPS always reads HTTPS | Misses indicators only visible in encrypted payloads | Design lawful observation points or add application logs |
+| Enabling block mode on all signatures immediately in production | False positives can disrupt services | Monitor, test, categorize rules, and roll out blocking under control |
+| Counting alerts as a safety metric | High alert counts reflect neither effectiveness nor incident status | Measure TP/FP/FN, actual actions, and operational impact |
+| Forgetting fail-open/fail-closed and HA | IPS outage cuts network or drops protection layer | Define and test fail mode behavior |
+| Assuming IPS replaces firewalls | Unnecessary access paths remain open | Use segmentation, default deny, and least privilege |
+| Not tracking ruleset versions | Hard to explain why detections changed | Log version, update time, and rollback path |
+| Disabling an entire signature group for one false positive | Creates wide detection gaps | Narrow exceptions with owner and review expiry |
+| Ignoring IPv6/QUIC/NAT/tunnels | Paths remain uncontrolled contrary to expectations | Inventory both IP families, protocols, and all routes |
+| Not correlating logs with services | Confuses alerts with successful exploitation | Correlate IPS, firewall, application, and endpoint logs |
 
-## 16. Tình huống phân tích: yêu cầu API đáng ngờ
+## 16. Analysis Scenario: Suspicious API Request
 
-Giả sử một tổ chức công bố Order API qua reverse proxy. Firewall cho phép kết nối tới API trên cổng 8443 từ proxy. IPS ở ranh giới DMZ → Application quan sát được một request có mẫu phù hợp một chữ ký nguy hiểm dành cho giao thức hoặc phiên bản dịch vụ cụ thể.
+Suppose an organization exposes an Order API via a reverse proxy. The firewall permits connections to the API on port 8443 from the proxy. An IPS at the DMZ → Application boundary observes a request matching a high-risk signature targeting a specific protocol or service version.
 
-**Nếu policy ở monitor mode:** IPS ghi alert và cho lưu lượng đi tiếp. SOC cần đối chiếu rule, phiên bản API, log WAF và ứng dụng, xác định request có được xử lý hay bị ứng dụng từ chối. Không nên báo cáo rằng IPS đã chặn.
+**If policy is in monitor mode:** the IPS logs an alert and lets traffic pass. The SOC must check the rule, API version, WAF logs, and application logs to determine whether the request was processed or rejected by the application. Do not report that the IPS blocked it.
 
-**Nếu policy ở block mode và lưu lượng đi qua IPS:** IPS có thể loại bỏ gói hoặc phiên. SOC cần xác nhận action thực tế, log tại đích và ảnh hưởng tới người dùng. Một kết nối bị chặn không chứng minh tất cả đường khai thác khác đã được loại bỏ.
+**If policy is in block mode and traffic traverses the IPS:** the IPS can drop packets or sessions. The SOC must confirm the actual action, destination logs, and user impact. One blocked connection does not prove all other exploitation paths are eliminated.
 
-**Nếu API có TLS end-to-end qua IPS:** chữ ký yêu cầu đọc nội dung HTTP có thể không hoạt động tại vị trí đó. Biện pháp hợp lý là dựa trên WAF/gateway ở điểm có plaintext, log của API, kiểm soát quyền truy cập, bản vá và bảo vệ endpoint, thay vì mặc định bỏ mã hóa.
+**If the API uses end-to-end TLS across the IPS:** a signature requiring HTTP content inspection may not trigger at that point. A sensible approach relies on WAF/gateway at a plaintext point, API logs, access controls, patching, and endpoint protection, rather than disabling encryption by default.
 
-**Nếu API đang chạy phiên bản không bị ảnh hưởng:** chữ ký có thể khớp request nhưng không có lỗ hổng tương ứng, tạo cảnh báo cần phân tích. Tùy mức độ tin cậy, tổ chức có thể chuyển rule về alert và kiểm tra chất lượng phát hiện trước khi chặn.
+**If the API runs an unaffected version:** the signature may match the request despite no vulnerability being present, generating an alert requiring analysis. Depending on confidence, the organization may switch the rule to alert-only and review detection quality before blocking.
 
-**Bài học:** IPS tăng khả năng ngăn chặn trong thời gian thực, nhưng **ngữ cảnh tài sản, khả năng quan sát, action và bằng chứng tại ứng dụng** quyết định chất lượng kết luận.
+**Lesson:** IPS enhances real-time prevention, yet **asset context, visibility, actions, and application-side evidence** determine the quality of conclusions.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. IPS khác IDS ở điểm nào? Tại sao vị trí inline lại quan trọng nếu muốn chặn trước khi gói đến đích?
-2. Một thiết bị ghi alert “high severity” nhưng policy ở monitor-only. Có thể kết luận traffic đã bị chặn không?
-3. Vì sao IPS phát hiện chữ ký dựa vào nội dung HTTP có thể bỏ sót yêu cầu HTTPS nếu TLS không được giải mã tại nơi quan sát?
-4. Một request hợp lệ bị IPS drop sau cập nhật ruleset. Bạn cần kiểm tra những dữ kiện nào trước khi tạo ngoại lệ?
-5. So sánh fail-open và fail-closed trong tình huống IPS inline bị hỏng. Điều kiện nào ảnh hưởng quyết định lựa chọn?
-6. Vì sao một IPS đặt ở router biên chưa chắc thấy lưu lượng giữa hai pod hoặc hai máy cùng subnet?
-7. Trong mạng có VPN, đặt IPS trước tunnel và sau tunnel có thể tạo khác biệt gì về dữ liệu quan sát?
-8. Nếu phát hiện một chữ ký khớp nhưng ứng dụng không chạy phiên bản dễ bị ảnh hưởng, SOC nên kết luận thế nào?
-9. Hai chỉ số precision và recall giúp đánh giá điều gì? Vì sao chúng chưa đủ để đo tác động chặn của IPS?
-10. Một tổ chức có cả IPv4 và IPv6, HTTP/2 và HTTP/3. Những vấn đề nào cần kiểm tra khi triển khai IPS?
+1. How does an IPS differ from an IDS? Why does inline placement matter if you want to block packets before they reach the destination?
+2. A device logs a "high severity" alert while its policy is in monitor-only mode. Can you conclude traffic was blocked?
+3. Why might a signature-based IPS inspecting HTTP content miss HTTPS requests if TLS is not decrypted at the observation point?
+4. A legitimate request is dropped by the IPS after a ruleset update. What facts should you verify before creating an exception?
+5. Compare fail-open and fail-closed when an inline IPS fails. What factors influence the choice?
+6. Why might an IPS on an edge router fail to see traffic between two pods or two hosts in the same subnet?
+7. In a network with a VPN, how does placing the IPS before vs. after the tunnel change observed data?
+8. If a signature matches but the application does not run a vulnerable version, what should the SOC conclude?
+9. What do precision and recall measure? Why are they insufficient to measure IPS blocking impact?
+10. An organization runs both IPv4 and IPv6, HTTP/2 and HTTP/3. What issues must be checked when deploying an IPS?
 
-**Gợi ý:** (1) IPS có thể thực thi chặn, thường cần nằm trên tuyến; (2) không; (3) payload mã hóa không thể đọc nếu thiếu điểm quan sát hợp lệ; (4) rule ID, ngữ cảnh và tác động ứng dụng; (5) cân bằng giữa bảo mật và sẵn sàng; (6) traffic có thể không đi qua cảm biến; (7) khả năng thấy payload sau giải mã; (8) ghi nhận phát hiện nhưng chưa xác nhận khai thác; (9) chất lượng phân loại, cần đo action/gián đoạn; (10) đường đi, parser, metadata, mã hóa, IPv6/QUIC và hiệu năng.
+**Hints:** (1) IPS can enforce blocking, typically needing to sit in-path; (2) no; (3) encrypted payloads cannot be read without an authorized observation point; (4) rule ID, context, and application impact; (5) balancing security and availability; (6) traffic may bypass the sensor; (7) ability to see decrypted payloads; (8) log detection without confirming exploitation; (9) classification quality, still need to measure action/outages; (10) paths, parsers, metadata, encryption, IPv6/QUIC, and performance.
 
-### Bài tập thiết kế
+### Design Exercise
 
-Bạn phụ trách một mạng gồm **DMZ**, **Application**, **Data**, **Management**, **Guest/IoT** và **đầu VPN nhân viên**. Hãy:
+You manage a network comprising **DMZ**, **Application**, **Data**, **Management**, **Guest/IoT**, and **employee VPN termination**. Do the following:
 
-1. Chọn hai ranh giới ưu tiên đặt IPS, nêu rủi ro muốn phát hiện và luồng nào sẽ đi qua đó.
-2. Phân biệt việc nào nên xử lý bằng firewall/ACL, việc nào cần WAF, IPS hoặc log ứng dụng.
-3. Thiết kế ba rule IPS ở mức mô tả: một rule block sau kiểm thử, một rule alert để đánh giá và một trường hợp cần điều tra thủ công.
-4. Xây dựng bốn phép kiểm thử gồm hai traffic hợp lệ, một marker lab vô hại và một tình huống failover được phê duyệt.
-5. Nêu các trường log cần thu thập, tiêu chí kết luận block thành công và giới hạn khi traffic mã hóa.
-6. Đề xuất cách kiểm soát ngoại lệ, kế hoạch rollback và người chịu trách nhiệm xác minh sau thay đổi.
+1. Select two priority boundaries for IPS placement, state the risks to detect, and list the flows crossing them.
+2. Distinguish what should be handled by firewalls/ACLs versus WAF, IPS, or application logs.
+3. Design three descriptive IPS rules: one block rule after testing, one alert rule for evaluation, and one case requiring manual investigation.
+4. Construct four test cases: two legitimate flows, one harmless lab marker, and one approved failover scenario.
+5. Specify required log fields, criteria to confirm a successful block, and limitations with encrypted traffic.
+6. Propose exception governance, a rollback plan, and personnel responsible for post-change verification.
 
-Bài đạt yêu cầu khi mỗi quyết định có **đường đi, điểm thực thi, mục đích, điều kiện đo và giới hạn được nêu rõ**.
+A strong solution documents **the path, enforcement point, purpose, measurement criteria, and explicit limitations** for each decision.
 
-## 18. Những điều cần ghi nhớ
+## 18. Key Takeaways
 
-- **IPS phát hiện và có thể ngăn chặn lưu lượng đáng ngờ theo chính sách**; IDS chủ yếu quan sát và cảnh báo.
-- **Network IPS inline nằm trên đường truyền** nên hiệu quả chặn và độ sẵn sàng của dịch vụ phụ thuộc trực tiếp vào cách triển khai.
-- **Signature, anomaly, protocol analysis và policy detection có ưu nhược điểm khác nhau**; không một phương pháp nào phát hiện mọi tấn công.
-- **False positive có thể gây gián đoạn thật**. Hãy dùng monitor mode, kiểm thử và ngoại lệ có phạm vi trước khi mở rộng chặn tự động.
-- **IPS không tự xem được nội dung đã mã hóa**, không bảo đảm thấy mọi luồng east–west và không thay thế firewall, WAF, IAM hay vá lỗi.
-- **Cần tính cả fail-open/fail-closed, HA, công suất, IPv6, QUIC, NAT và VPN** khi đưa IPS vào kiến trúc mạng.
-- **Bằng chứng ngăn chặn phải gồm action thực tế và kết quả tại đích**, không chỉ là độ nghiêm trọng của một alert.
-- **IPS hiệu quả là một phần của phòng vệ nhiều lớp** với phân đoạn mạng, kiểm soát truy cập, log tập trung, SOC và bảo vệ tại ứng dụng/endpoint.
+- **An IPS detects and can prevent suspicious traffic per policy**; an IDS primarily observes and alerts.
+- **An inline Network IPS sits in the traffic path**, so blocking effectiveness and service availability directly depend on deployment design.
+- **Signature, anomaly, protocol analysis, and policy detection each have trade-offs**; no single method catches every attack.
+- **False positives can cause real outages.** Use monitor mode, testing, and scoped exceptions before expanding automated blocking.
+- **An IPS cannot automatically inspect encrypted content**, does not guarantee visibility of all east–west flows, and does not replace firewalls, WAFs, IAM, or patching.
+- **Account for fail-open/fail-closed, HA, capacity, IPv6, QUIC, NAT, and VPN** when integrating an IPS into network architecture.
+- **Proof of prevention must include actual actions and destination outcomes**, not just an alert's severity level.
+- **An effective IPS is part of defense in depth**, alongside network segmentation, access controls, centralized logging, SOC operations, and application/endpoint protection.

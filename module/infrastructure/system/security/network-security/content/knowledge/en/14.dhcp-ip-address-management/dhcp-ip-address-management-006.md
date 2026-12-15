@@ -1,95 +1,95 @@
-# IP conflict
+# IP Conflict
 
-> **Chương:** DHCP và IP management  
-> **Mô-đun:** SECURITY_NETWORK_SECURITY  
-> **Phạm vi:** Nhận diện, phân tích và xử lý xung đột địa chỉ IP trong mạng IPv4/IPv6, kết hợp DHCP, IPAM, ARP/NDP, phân đoạn VLAN/subnet, firewall, VPN, xác thực kết nối, giám sát và hạ tầng cloud.
+> **Chapter:** DHCP and IP management  
+> **Module:** SECURITY_NETWORK_SECURITY  
+> **Scope:** Identifying, analyzing, and resolving IP address conflicts in IPv4/IPv6 networks, integrating DHCP, IPAM, ARP/NDP, VLAN/subnet segmentation, firewalls, VPNs, network access authentication, monitoring, and cloud infrastructure.
 
-## 1. IP conflict là gì?
+## 1. What Is an IP Conflict?
 
-**IP conflict** (xung đột địa chỉ IP) là tình huống **hai hoặc nhiều giao diện/thiết bị cùng sử dụng một địa chỉ IP trong phạm vi mạng mà địa chỉ ấy phải duy nhất**, tạo ra sự mơ hồ khi chuyển gói đến đúng thiết bị. Trong mạng LAN IPv4, trường hợp điển hình là hai host trên cùng broadcast domain hoặc cùng subnet lớp 2 đều nhận địa chỉ **10.24.30.120**.
+An **IP conflict** is a condition in which **two or more interfaces/devices simultaneously use the same IP address within a network scope where that address must be unique**, creating ambiguity when forwarding packets to the right host. In an IPv4 LAN, the classic case is two hosts on the same broadcast domain or Layer-2 subnet both configured with **10.24.30.120**.
 
-Địa chỉ IP không phải định danh toàn cục duy nhất cho mọi máy trong mọi thời điểm. Cùng một địa chỉ **RFC 1918** có thể được sử dụng hợp lệ ở hai mạng hoàn toàn tách biệt, không có khả năng định tuyến hay liên thông với nhau. Xung đột chỉ phát sinh khi **phạm vi sử dụng và yêu cầu định tuyến** khiến các thiết bị hoặc mạng phải phân biệt hai thực thể đang dùng địa chỉ trùng nhau.
+An IP address is not a globally unique identifier for every host at all times. The same **RFC 1918** address can be used validly on two completely separate networks with no routing or interconnection between them. Conflicts arise only when **usage scope and routing requirements** compel devices or networks to distinguish two entities using the same address.
 
-Ở IPv4 LAN, xung đột thường thể hiện bằng **ARP** không nhất quán: máy A cho rằng 10.24.30.120 thuộc MAC thứ nhất, trong khi máy B hoặc một thiết bị khác lại quảng bá địa chỉ đó thuộc MAC thứ hai. Tùy thời điểm, lưu lượng có thể đi tới thiết bị này, thiết bị kia hoặc bị gián đoạn. Ở IPv6, cơ chế **Neighbor Discovery (NDP)** và **Duplicate Address Detection (DAD)** giữ vai trò tương ứng nhưng không dùng ARP.
+In an IPv4 LAN, a conflict commonly manifests as inconsistent **ARP**: host A thinks 10.24.30.120 maps to MAC #1, while host B or another device advertises that same address at MAC #2. Depending on timing, traffic may reach one device, the other, or drop intermittently. In IPv6, **Neighbor Discovery (NDP)** and **Duplicate Address Detection (DAD)** perform analogous roles without ARP.
 
-**Điểm quan trọng:** không phải mọi lần một IP xuất hiện cạnh nhiều MAC đều là cấu hình lỗi. **VRRP/HA virtual IP, proxy ARP, thay đổi MAC khi failover, di chuyển VM và một số kiến trúc đặc thù** có thể tạo tín hiệu tương tự. Trước khi sửa, cần phân biệt **trùng IP ngoài ý muốn** với **địa chỉ ảo được chia sẻ có thiết kế**.
+**Important note:** not every case of one IP appearing alongside multiple MACs indicates a broken configuration. **VRRP/HA virtual IPs, proxy ARP, failover MAC changes, VM live migrations, and specific architectures** can emit similar signals. Before remediating, distinguish **unintended duplicate IPs** from **intentionally shared virtual addresses**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích tại sao IP trùng có thể gây gián đoạn ARP/NDP, DHCP, route và dịch vụ.
-2. Phân biệt **duplicate host IP**, **overlapping subnets**, **stale ARP/neighbor cache**, **VIP/HA** và lỗi DNS.
-3. Xác định nguyên nhân từ DHCP pool, địa chỉ tĩnh, reservation, rogue DHCP, cấu hình VM/container, VPN hoặc cloud.
-4. Sử dụng các công cụ kiểm tra **không làm thay đổi cấu hình** để thu thập bằng chứng trên Linux, Windows và thiết bị mạng.
-5. Lập quy trình khoanh vùng, xử lý xung đột, khôi phục kết nối và ngăn tái diễn bằng DHCP/IPAM/NAC.
-6. Xem IP conflict như vấn đề **tính sẵn sàng và tính toàn vẹn của ánh xạ địa chỉ**, có thể liên quan đến sự cố bảo mật.
+1. Explain why duplicate IPs disrupt ARP/NDP, DHCP, routing, and services.
+2. Distinguish **duplicate host IP**, **overlapping subnets**, **stale ARP/neighbor cache**, **VIP/HA**, and DNS errors.
+3. Identify root causes from DHCP pools, static addresses, reservations, rogue DHCP, VM/container configs, VPNs, or cloud.
+4. Use **non-intrusive, read-only** inspection tools to gather evidence on Linux, Windows, and network devices.
+5. Follow a workflow to isolate, resolve conflicts, restore connectivity, and prevent recurrence via DHCP/IPAM/NAC.
+6. Treat IP conflicts as both an **availability and address-mapping integrity** issue potentially tied to security incidents.
 
-## 2. Nền tảng: địa chỉ IP, subnet và định danh ở lớp 2
+## 2. Foundations: IP Addresses, Subnets, and Layer-2 Identification
 
-Trong một mạng IPv4 thông thường, **IP** định danh một giao diện về mặt lớp 3; **MAC** thường được dùng để chuyển frame trong miền lớp 2. Một host muốn gửi gói IPv4 đến IP nằm cùng subnet có thể dùng **ARP** để tìm địa chỉ MAC liên quan.
+In a typical IPv4 network, an **IP** identifies an interface at Layer 3; a **MAC** is normally used to deliver frames within a Layer-2 domain. A host sending an IPv4 packet to a destination on the same subnet uses **ARP** to resolve the corresponding MAC address.
 
 ~~~mermaid
 flowchart LR
-    C[Client 10.24.30.10] -->|ARP: Ai giữ 10.24.30.120?| L[LAN / VLAN 30]
+    C[Client 10.24.30.10] -->|ARP: Who has 10.24.30.120?| L[LAN / VLAN 30]
     L --> H1[Host A: 10.24.30.120 / MAC A]
     L --> H2[Host B: 10.24.30.120 / MAC B]
     H1 -. ARP reply .-> C
     H2 -. ARP reply .-> C
-    C --> X[Ánh xạ IP -> MAC có thể không ổn định]
+    C --> X[IP -> MAC mapping becomes unstable]
 ~~~
 
-Nếu host A và B cùng dùng IP 10.24.30.120 trên VLAN 30, client có thể nhận những thông tin ánh xạ mâu thuẫn. Lưu lượng không nhất thiết luân phiên theo cách đều đặn: việc **OS xử lý ARP, cache, switch, timing, proxy/HA và bảo vệ lớp 2** sẽ quyết định triệu chứng.
+If hosts A and B both use 10.24.30.120 on VLAN 30, clients can receive conflicting mappings. Traffic does not necessarily alternate evenly: **OS ARP handling, caches, switches, timing, proxy/HA, and Layer-2 defenses** dictate exact symptoms.
 
-### 2.1. Phân biệt các loại định danh
+### 2.1. Distinguishing Identifier Types
 
-| Khái niệm | Ví dụ | Mục đích | Điểm cần lưu ý |
+| Concept | Example | Purpose | Notes |
 |---|---|---|---|
-| **IPv4 address** | 10.24.30.120 | Địa chỉ lớp 3 | Phải nhất quán theo thiết kế mạng và miền liên thông |
-| **IPv6 address** | 2001:db8:30::120 | Địa chỉ lớp 3 IPv6 | Có thể có nhiều địa chỉ trên một interface; DAD xử lý từng địa chỉ |
-| **MAC address** | 02:00:00:30:00:12 | Định danh lớp 2 | Có thể đổi do MAC randomization, VM hoặc HA |
-| **DHCP client identifier** | Client-ID theo kiểu client | DHCP server nhận diện client để quản lý lease | Không mặc định luôn bằng MAC |
-| **DHCPv6 DUID/IAID** | Định danh DHCPv6 | Gắn client/association theo giao thức | Không phải địa chỉ IP và không thay DAD |
-| **Hostname/DNS name** | printer.office.example | Tên được phân giải tới IP | DNS sai/chưa cập nhật không đồng nghĩa IP bị trùng |
-| **Interface/VLAN/VRF** | VLAN 30, VRF USERS | Chỉ rõ phạm vi kết nối và route | Cùng IP ở hai VRF tách biệt có thể được dùng hợp lệ |
-| **Virtual IP (VIP)** | 10.24.30.1 | Địa chỉ dịch vụ/gateway HA | Có cơ chế sở hữu/di chuyển đã thiết kế |
+| **IPv4 address** | 10.24.30.120 | Layer-3 address | Must be consistent within network design and connected domains |
+| **IPv6 address** | 2001:db8:30::120 | Layer-3 IPv6 address | Multiple addresses may coexist on one interface; DAD checks per address |
+| **MAC address** | 02:00:00:30:00:12 | Layer-2 identifier | Can change via MAC randomization, VMs, or HA |
+| **DHCP client identifier** | Client-configured Client-ID | DHCP server identifies client for lease management | Does not default to MAC in all cases |
+| **DHCPv6 DUID/IAID** | DHCPv6 identifiers | Binds client/association per protocol | Not an IP address and does not replace DAD |
+| **Hostname/DNS name** | printer.office.example | Name resolved to an IP | Wrong/stale DNS does not equate to a duplicate IP |
+| **Interface/VLAN/VRF** | VLAN 30, VRF USERS | Clarifies connectivity and routing scope | Same IP in two separate VRFs can be valid |
+| **Virtual IP (VIP)** | 10.24.30.1 | Service/HA gateway address | Has designed ownership/failover mechanics |
 
-**MAC không phải bằng chứng định danh thiết bị tuyệt đối.** Một thiết bị có thể thay MAC, còn thiết bị giả mạo cũng có thể sử dụng MAC không thuộc quyền của nó. Để kết luận chủ sở hữu một IP cần kết hợp **switch port, DHCP lease, inventory, ARP/NDP, NAC và chủ thiết bị**.
+**A MAC address is not absolute proof of device identity.** A device can alter its MAC, and a rogue device can spoof a MAC it does not own. Determining an IP's owner requires correlating **switch port, DHCP lease, inventory, ARP/NDP, NAC, and device owner**.
 
-## 3. Xung đột IP khác subnet overlap và routing ambiguity thế nào?
+## 3. How IP Conflict Differs from Subnet Overlap and Routing Ambiguity
 
-### 3.1. Hai host cùng IP trên cùng VLAN
+### 3.1. Two Hosts with the Same IP on the Same VLAN
 
-Ví dụ hai laptop thuộc VLAN 30 đều cấu hình 10.24.30.120/24. Chúng có thể xung đột trực tiếp vì các host khác phải xác định một MAC tương ứng với IP đó trong cùng miền liên kết.
+For example, two laptops in VLAN 30 are both configured with 10.24.30.120/24. They collide directly because peers on the same link domain must resolve one MAC for that IP.
 
-### 3.2. Hai site dùng cùng CIDR
+### 3.2. Two Sites Using the Same CIDR
 
-Site A và Site B cùng sử dụng **10.24.30.0/24** nhưng nằm ở hai mạng tách biệt, chưa kết nối: điều này **không tự gây IP conflict tại LAN**. Tuy nhiên khi kết nối qua VPN, peering hoặc SD-WAN, router có thể không biết tuyến 10.24.30.0/24 nên đi tới site nào. Đây là vấn đề **overlapping address space/route ambiguity**; giải pháp có thể là renumber, NAT có kiểm soát hoặc thiết kế VRF/route tách biệt.
+Site A and Site B both use **10.24.30.0/24** as isolated, unconnected networks: this **does not cause an IP conflict on the LAN**. However, once connected via VPN, peering, or SD-WAN, routers cannot determine which site owns 10.24.30.0/24. This is **overlapping address space / route ambiguity**; remedies include renumbering, controlled NAT, or separate VRFs/routes.
 
-### 3.3. Lỗi ARP cache không còn đúng
+### 3.3. Stale ARP Cache Errors
 
-Một máy đã chuyển VLAN, thay card mạng hoặc failover HA có thể khiến client còn giữ ánh xạ IP–MAC cũ. Đây là **stale ARP/neighbor cache** và có thể giống triệu chứng IP trùng, nhưng không nhất thiết có hai host đang đồng thời sở hữu IP.
+A machine changing VLANs, swapping NICs, or failing over HA can leave clients holding outdated IP–MAC mappings. This is a **stale ARP/neighbor cache** and mimics IP-conflict symptoms even when two hosts do not simultaneously own the IP.
 
-### 3.4. DNS trả IP cũ
+### 3.4. DNS Returning an Old IP
 
-DNS A/AAAA vẫn trỏ đến IP đã chuyển sang thiết bị khác, khiến người dùng truy cập sai endpoint. Đây trước hết là **DNS/IPAM lifecycle mismatch**, không đủ kết luận hai thiết bị cùng dùng một IP. Cần so dữ liệu DNS, lease, ARP/neighbor và trạng thái host thực.
+DNS A/AAAA still points to an IP reassigned to another device, directing users to the wrong endpoint. This is primarily a **DNS/IPAM lifecycle mismatch**, not proof that two hosts share one IP. Cross-check DNS, leases, ARP/neighbors, and live host states.
 
-| Hiện tượng | Có hai host cùng IP trong miền liên kết? | Nơi xác minh đầu tiên |
+| Symptom | Two Hosts Sharing IP on Same Link? | First Places to Verify |
 |---|---|---|
-| Trùng IP thực trên VLAN | Có hoặc nghi ngờ rất cao | Host config, ARP/NDP, switch port, DHCP |
-| Hai site trùng subnet trước khi kết nối VPN | Không nhất thiết | IPAM liên site, route table, VRF/NAT |
-| MAC mới sau HA failover | Không nhất thiết | Cấu hình VIP, HA state, log failover |
-| ARP entry cũ sau di chuyển VM | Không nhất thiết | ARP/neighbor age, hypervisor, switch |
-| DNS record cũ | Không nhất thiết | DNS authoritative, DNS cache, IPAM |
+| Real duplicate IP on VLAN | Yes, or very likely | Host configs, ARP/NDP, switch ports, DHCP |
+| Two sites share subnet before VPN connection | Not necessarily | Cross-site IPAM, route tables, VRF/NAT |
+| New MAC after HA failover | Not necessarily | VIP config, HA state, failover logs |
+| Stale ARP entry after VM migration | Not necessarily | ARP/neighbor age, hypervisor, switch |
+| Stale DNS record | Not necessarily | Authoritative DNS, DNS caches, IPAM |
 
-## 4. DHCP cấp địa chỉ như thế nào và có thể gây trùng ở đâu?
+## 4. How DHCP Assigns Addresses and Where Duplication Can Occur
 
-Trong IPv4 DHCP, quy trình thường được mô tả là **DORA**:
+In IPv4 DHCP, the process is normally described as **DORA**:
 
-1. **Discover:** client tìm DHCP server.
-2. **Offer:** server đề xuất địa chỉ và thông số lease.
-3. **Request:** client yêu cầu một đề xuất cụ thể.
-4. **ACK:** server xác nhận cấp lease cùng tùy chọn mạng.
+1. **Discover:** client searches for DHCP servers.
+2. **Offer:** server proposes an address and lease parameters.
+3. **Request:** client requests a specific offer.
+4. **ACK:** server confirms lease issuance and network options.
 
 ~~~mermaid
 sequenceDiagram
@@ -98,222 +98,222 @@ sequenceDiagram
     participant R as DHCP relay / LAN
     participant S as DHCP server
     C->>R: DHCPDISCOVER
-    R->>S: Forward nếu có relay
+    R->>S: Forward if relayed
     S-->>R: DHCPOFFER: 10.24.30.120
     R-->>C: Offer
     C->>R: DHCPREQUEST
     R->>S: Forward request
     S-->>R: DHCPACK
     R-->>C: Lease + subnet/gateway/DNS
-    C->>C: Kiểm tra khả năng dùng địa chỉ theo hệ điều hành
+    C->>C: Check address usability per OS
 ~~~
 
-Sơ đồ là **đơn giản hóa**. Không phải mọi quá trình cấp mới/renew đều lặp lại đầy đủ DORA theo cách trên: client có thể gia hạn lease trực tiếp với DHCP server; relay có thể chuyển đổi địa chỉ nguồn, thêm thông tin liên kết tùy cấu hình; hệ điều hành có cách kiểm tra IP khác nhau.
+This diagram is **simplified**. Not every new allocation or renewal repeats DORA identically: clients can renew directly with the DHCP server; relays may rewrite source addresses and insert link metadata depending on config; operating systems vary in IP conflict checks.
 
-### 4.1. DHCP không tự loại trừ mọi xung đột
+### 4.1. DHCP Does Not Automatically Eliminate All Conflicts
 
-DHCP server quản lý những địa chỉ **nó biết đã cấp**, nhưng có thể **không biết** máy dùng địa chỉ tĩnh, IP được cấp bởi server khác hoặc một client cũ không còn tuân thủ lease. Nếu scope chồng với dải gán tĩnh hoặc các DHCP server có phạm vi cấp không được phối hợp, xung đột có thể xảy ra.
+A DHCP server tracks addresses **it knows it allocated**, but may **not know** about statically configured hosts, IPs issued by another server, or stale clients ignoring expired leases. If a scope overlaps static ranges or uncoordinated DHCP servers serve overlapping pools, conflicts occur.
 
-Một số server có tùy chọn **conflict detection** trước khi cấp lease; một số client kiểm tra địa chỉ trước khi đưa vào sử dụng và có thể gửi **DHCPDECLINE** nếu phát hiện địa chỉ đã được dùng. Những cơ chế này hữu ích nhưng **không đảm bảo phát hiện mọi trường hợp**: host có thể không phản hồi probe, firewall/OS có khác biệt, một thiết bị có thể đang offline, hoặc traffic kiểm tra bị chặn.
+Some servers offer **conflict detection** before issuing leases; some clients probe an address before using it and send **DHCPDECLINE** if already taken. While useful, these checks **do not catch every case**: hosts may drop probes, firewall/OS behavior varies, devices may be temporarily offline, or probe traffic may be filtered.
 
-### 4.2. Các yếu tố cần phân biệt
+### 4.2. Terms to Distinguish
 
-| Thuật ngữ | Ý nghĩa | Rủi ro nếu quản lý sai |
+| Term | Meaning | Risk If Mismanaged |
 |---|---|---|
-| **Scope/pool** | Dải IP DHCP được phép cấp | Chồng với IP tĩnh hoặc pool khác |
-| **Lease** | Quyền sử dụng địa chỉ trong thời hạn DHCP | Địa chỉ tái cấp khi thiết bị cũ vẫn tự dùng |
-| **Reservation** | Ràng buộc địa chỉ dự kiến với client identifier theo server | Reservation và static setting không đồng nhất |
-| **Exclusion** | Địa chỉ không được DHCP pool tự cấp | Quên exclude IP gateway, server, thiết bị tĩnh |
-| **DHCP relay** | Chuyển thông điệp DHCP qua L3 theo thiết kế | Sai mapping VLAN/giaddr/link selection |
-| **DHCP failover/HA** | Phối hợp nhiều DHCP server | Sai đồng bộ lease/state/split pool |
-| **DHCP snooping** | Switch phân biệt DHCP message từ cổng tin cậy và không tin cậy | Thiếu bảo vệ rogue DHCP hoặc gây gián đoạn nếu trust sai |
+| **Scope/pool** | IP range DHCP is permitted to allocate | Overlaps static IPs or another pool |
+| **Lease** | Time-limited right to use an address | IP reassigned while old device continues using it |
+| **Reservation** | Expected address bound to a client identifier on server | Reservation and static host config out of sync |
+| **Exclusion** | Addresses blocked from dynamic pool distribution | Forgetting to exclude gateways, servers, static devices |
+| **DHCP relay** | Forwards DHCP messages across L3 per design | Wrong VLAN/`giaddr`/link selection mapping |
+| **DHCP failover/HA** | Coordinates multiple DHCP servers | Lease/state/split-pool desynchronization |
+| **DHCP snooping** | Switch distinguishes DHCP messages from trusted vs. untrusted ports | Lack of rogue DHCP protection or outages from wrong trust |
 
-**Reservation không phải lý do để cho thiết bị cũng tự cấu hình IP tĩnh tùy ý.** Cần một nguồn quản lý IPAM thống nhất và phân biệt rõ các dải static, dynamic và HA/VIP.
+**A reservation is not an excuse to let devices configure arbitrary static IPs manually.** Maintain one unified IPAM source of truth clearly separating static, dynamic, and HA/VIP ranges.
 
-## 5. Nguyên nhân thường gặp của IP conflict
+## 5. Common Causes of IP Conflicts
 
-| Nhóm nguyên nhân | Tình huống minh họa | Dấu hiệu hỗ trợ |
+| Cause Category | Illustrative Scenario | Supporting Indicators |
 |---|---|---|
-| **Static IP trong DHCP pool** | Máy in đặt tĩnh .120, DHCP cũng cấp .120 cho laptop | IPAM/static config trái với DHCP lease |
-| **Hai DHCP server không phối hợp** | Router phụ hoặc thiết bị Wi-Fi bật DHCP server ngoài ý muốn | Nhiều server identifier/offer trên cùng VLAN |
-| **DHCP scope/reservation sai** | Cấu hình lease/range/exclusion chồng nhau | Scope audit, client ID và lease history |
-| **Sao chép VM/thiết bị** | Image có cấu hình IP tĩnh được nhân bản | Nhiều VM cùng IP, cùng thời điểm khởi động |
-| **Di chuyển VLAN/subnet** | Thiết bị giữ IP tĩnh của mạng cũ hoặc subnet mask sai | Interface config, switch port VLAN, route |
-| **Địa chỉ bị dùng lại sau lease** | Client cũ giữ IP ngoài quản lý, server cấp cho client mới | Lease transition và host offline/online timeline |
-| **Thiết bị IoT/printer/OT** | Gán IP thủ công nhưng không đăng ký IPAM | Không có owner/reservation chính thức |
-| **HA/VIP cấu hình lỗi** | Hai node cùng nghĩ mình là active owner của VIP | HA split-brain, gratuitous ARP/NA bất thường |
-| **VPN/overlapping network** | Remote network cùng CIDR với LAN khi nối tunnel | Route ambiguity, khó phân biệt site |
-| **IPv6 DAD thất bại/bị bỏ qua** | Hai interface chọn cùng IPv6 địa chỉ trong một link | DAD/NS/NA logs, duplicate/tentative status |
-| **Thiết bị giả mạo ARP/NDP** | Host không được phép quảng bá nó sở hữu IP của gateway | NAC/DAI/ND inspection, bất thường nguồn và hành vi |
+| **Static IP inside DHCP pool** | Printer statically set to .120; DHCP leases .120 to laptop | IPAM/static config conflicts with DHCP lease |
+| **Two uncoordinated DHCP servers** | Secondary router or Wi-Fi AP unintentionally runs DHCP | Multiple server identifiers/offers on same VLAN |
+| **Broken DHCP scope/reservation** | Overlapping lease ranges or exclusions | Scope audit, client IDs, and lease history |
+| **Cloned VM/device** | VM image with hardcoded static IP cloned repeatedly | Multiple VMs sharing IP, booting concurrently |
+| **VLAN/subnet migration** | Device retains old network's static IP or wrong mask | Interface config, switch port VLAN, routes |
+| **Address reused after lease** | Legacy client keeps IP unmanaged; server reassigns to new client | Lease transition and host offline/online timeline |
+| **IoT/printer/OT device** | Manual IP assigned without IPAM registration | No official owner/reservation |
+| **HA/VIP misconfiguration** | Two nodes simultaneously claim active ownership of VIP | HA split-brain, abnormal gratuitous ARP/NA |
+| **VPN/overlapping network** | Remote network shares LAN CIDR when tunnel connects | Route ambiguity, difficult site disambiguation |
+| **IPv6 DAD failed/bypassed** | Two interfaces pick identical IPv6 on same link | DAD/NS/NA logs, duplicate/tentative status |
+| **Rogue ARP/NDP spoofing** | Unauthorized host claims gateway IP | NAC/DAI/ND inspection, anomalous source and behavior |
 
-Không nên mặc định **mọi IP conflict là tấn công**. Phần lớn tình huống quản trị IPAM/DHCP kém có thể gây lỗi giống nhau; mặt khác một hành vi cố ý giả mạo IP/MAC cũng có thể tạo xung đột hoặc **on-path interception**. Cần dựa vào bằng chứng và threat model.
+Do not assume **every IP conflict is an attack**. Poor IPAM/DHCP hygiene causes most identical symptoms; conversely, deliberate IP/MAC spoofing can trigger conflicts or **on-path interception**. Rely on evidence and your threat model.
 
-## 6. Triệu chứng và mức ảnh hưởng
+## 6. Symptoms and Impact Scope
 
-### 6.1. Ở máy người dùng
+### 6.1. On Endpoints
 
-- Hệ điều hành hiển thị cảnh báo **duplicate IP address** hoặc không đưa IP vào sử dụng.
-- Ping hoặc TCP tới một IP lúc được lúc không; cùng IP có thể phản hồi từ máy khác ở các thời điểm.
-- Remote Desktop/SSH/API bị kết nối nhầm host hoặc báo lỗi chứng chỉ/hostname.
-- Ứng dụng chập chờn sau khi DHCP renew, chuyển Wi-Fi/LAN hoặc VM di chuyển.
-- Có hiện tượng packet retransmission, ARP entry đổi bất thường, phiên TCP bị reset.
-- Hai máy đều báo “mạng ổn” khi kiểm tra gateway nhưng dịch vụ giữa chúng lỗi.
+- OS displays a **duplicate IP address** warning or refuses to bring the IP online.
+- Ping or TCP to an IP succeeds intermittently; the same IP may answer from different hosts over time.
+- Remote Desktop/SSH/API connects to the wrong host or triggers certificate/hostname mismatches.
+- Applications glitch right after DHCP renewals, Wi-Fi/LAN switches, or VM migrations.
+- Packet retransmissions, flipping ARP entries, and reset TCP sessions occur.
+- Both conflicting hosts report "network looks fine" toward the gateway while failing to communicate properly.
 
-### 6.2. Ở mạng và dịch vụ
+### 6.2. On the Network and Services
 
-- Switch ghi nhận MAC move hoặc bảo vệ cổng kích hoạt; tuy nhiên MAC move **không đồng nghĩa** IP conflict.
-- Firewall/NAC thấy cùng IP đi kèm nhiều MAC hoặc user identity khác nhau.
-- DHCP server có nhiều **DHCPDECLINE** hoặc conflict alert; phải phân biệt client/lease và thời điểm.
-- Một IP của gateway, DNS, VPN hoặc database bị trùng có thể gây gián đoạn trên diện rộng.
-- Hệ thống ghi log theo IP gán nhầm sự kiện cho thiết bị khác, ảnh hưởng điều tra và tính toàn vẹn dữ liệu.
+- Switches log MAC moves or trigger port security; note that a MAC move **does not equal** an IP conflict.
+- Firewalls/NAC see the same IP paired with multiple MACs or different user identities.
+- DHCP servers log spikes in **DHCPDECLINE** or conflict alerts; distinguish clients/leases and timestamps.
+- A conflict on a gateway, DNS, VPN, or database IP causes widespread outages.
+- IP-indexed logging systems misattribute events to the wrong asset, corrupting investigations and data integrity.
 
-### 6.3. Vì sao triệu chứng có thể không ổn định?
+### 6.3. Why Symptoms Fluctuate
 
-ARP/neighbor cache và thời điểm host trả lời ảnh hưởng luồng gói. Khi một mapping thay đổi, **kết nối mới** có thể đi tới host khác, còn **kết nối đang mở** có thể mất phiên. DHCP lease và hoạt động sleep/wake cũng khiến xung đột chỉ xuất hiện trong một số khoảng thời gian.
+ARP/neighbor caches and host reply timing govern packet delivery. When a mapping flips, **new connections** may hit a different host while **existing sessions** drop. DHCP lease timing and sleep/wake cycles can also make conflicts appear only during certain windows.
 
-**Không lấy kết quả ping một lần làm bằng chứng kết luận.** Một host có thể tắt phản hồi ICMP hoặc firewall chặn, nhưng vẫn đang dùng địa chỉ đó.
+**Never treat a single ping result as conclusive proof.** A host may drop ICMP or be firewalled while actively occupying that IP.
 
-## 7. ARP và cơ chế phát hiện địa chỉ trùng trong IPv4
+## 7. ARP and IPv4 Duplicate Address Detection
 
-**Address Resolution Protocol (ARP)** ánh xạ IPv4 đích trong cùng link sang MAC. Một client thường giữ ánh xạ trong bảng neighbor/cache để tránh phải hỏi liên tục.
+**Address Resolution Protocol (ARP)** maps a destination IPv4 address on the same link to a MAC address. Clients cache mappings in a neighbor/ARP table to avoid constant lookups.
 
-### 7.1. ARP Probe và Address Conflict Detection
+### 7.1. ARP Probes and Address Conflict Detection
 
-RFC 5227 mô tả cơ chế **IPv4 Address Conflict Detection (ACD)** dùng ARP Probe/Announcement:
+RFC 5227 specifies **IPv4 Address Conflict Detection (ACD)** using ARP Probes and Announcements:
 
-- **ARP Probe:** host kiểm tra xem một IPv4 candidate đã được dùng trên cùng link hay chưa trước khi nhận làm địa chỉ của mình.
-- **ARP Announcement:** host thông báo địa chỉ nó đang sử dụng nhằm giúp các neighbor cập nhật thông tin.
-- **Phát hiện xung đột:** khi thấy bằng chứng một thiết bị khác sử dụng cùng IP, implementation có thể từ chối, đổi địa chỉ hoặc xử lý theo chính sách.
+- **ARP Probe:** host checks whether a candidate IPv4 address is already in use on the link before claiming it.
+- **ARP Announcement:** host announces the address it is using so neighbors update caches.
+- **Conflict detection:** upon detecting evidence another device uses the same IP, the implementation may decline, pick another IP, or act per policy.
 
-Trong quy trình DHCP, **DHCPDECLINE** có thể xuất hiện khi client nhận thấy địa chỉ được server cấp đang bị dùng. Nhưng việc có hay không có DHCPDECLINE phụ thuộc **client có thực sự kiểm tra và báo lại** hay không.
+In DHCP, **DHCPDECLINE** can appear when a client discovers an offered IP is already in use. Whether DHCPDECLINE occurs depends on **whether the client actually probes and reports back**.
 
-### 7.2. Ví dụ dữ liệu quan sát
+### 7.2. Example Observation Data
 
 ~~~text
 VLAN:       30
-IP đang điều tra: 10.24.30.120
-Neighbor tại client A:
+IP under investigation: 10.24.30.120
+Neighbor on client A:
     10.24.30.120  -> 02:00:00:30:00:12
-Neighbor tại client B:
+Neighbor on client B:
     10.24.30.120  -> 02:00:00:30:00:99
 
 DHCP lease:
     10.24.30.120  -> client laptop-12
-Inventory static:
+Static inventory:
     10.24.30.120  -> printer-03
 ~~~
 
-Đây là **dữ liệu giả định** gợi ý hai thực thể có thể sở hữu cùng IP. Cần xác minh thời gian các bản ghi, trạng thái host, switch port và VLAN; bảng neighbor ở những máy khác nhau có thể đã **cũ**, hoặc IP đang thuộc VIP được chuyển quyền hợp lệ.
+This is **hypothetical data** suggesting two entities might hold the same IP. Verify record timestamps, host states, switch ports, and VLANs; neighbor caches on different hosts could be **stale**, or the IP could be a VIP validly failed over.
 
-### 7.3. Vì sao ARP spoofing có thể bị nhầm với IP conflict?
+### 7.3. Why ARP Spoofing Can Be Mistaken for an IP Conflict
 
-ARP spoofing/poisoning có thể phát các thông điệp ARP khiến host tin một **ánh xạ IP–MAC không đúng**. Một thiết bị không nhất thiết phải cấu hình IP đó trên interface mới có thể tạo phản hồi ARP giả.
+ARP spoofing/poisoning emits ARP replies convincing hosts of a **false IP–MAC mapping**. A device does not even need that IP configured on its interface to send forged ARP replies.
 
-Vì thế khi IP gateway xuất hiện ở nhiều MAC, không nên lập tức sửa địa chỉ IP của các host như khi hai máy cùng dùng IP tĩnh. Cần xem **bản chất ARP message, switch source port, NAC, DAI, quyền sở hữu IP và trạng thái gateway/HA**. Nếu nghi vấn cố ý, tuân theo quy trình ứng phó bảo mật và giữ bằng chứng.
+Therefore, when a gateway IP appears with multiple MACs, do not immediately reassign host IPs as if two machines statically duplicated an address. Inspect **ARP message characteristics, switch source ports, NAC, DAI, IP ownership, and gateway/HA state**. If malicious intent is suspected, follow security incident response and preserve evidence.
 
-## 8. IPv6: Neighbor Discovery và Duplicate Address Detection
+## 8. IPv6: Neighbor Discovery and Duplicate Address Detection
 
-IPv6 không dùng ARP. Giao thức **Neighbor Discovery (ND/NDP)** sử dụng các thông điệp **ICMPv6 Neighbor Solicitation (NS)** và **Neighbor Advertisement (NA)** để tìm neighbor và hỗ trợ **Duplicate Address Detection (DAD)**.
+IPv6 does not use ARP. **Neighbor Discovery (ND/NDP)** uses **ICMPv6 Neighbor Solicitation (NS)** and **Neighbor Advertisement (NA)** messages to resolve neighbors and support **Duplicate Address Detection (DAD)**.
 
-Khi một interface chuẩn bị dùng một địa chỉ IPv6 unicast, cơ chế DAD phù hợp sẽ xác minh **địa chỉ đó chưa được một node khác sử dụng trên cùng link**. Địa chỉ có thể đi qua trạng thái **tentative** trước khi được dùng bình thường; nếu phát hiện xung đột, host không nên sử dụng địa chỉ theo cách như thể nó duy nhất.
+Before an interface uses an IPv6 unicast address, DAD verifies **the address is not already used by another node on the link**. The address enters a **tentative** state before becoming usable; if a conflict is detected, the host must not use the address as unique.
 
 ~~~mermaid
 flowchart TD
-    A[Host có IPv6 candidate] --> B[Địa chỉ ở trạng thái tentative]
-    B --> C[DAD qua Neighbor Solicitation phù hợp]
-    C --> D{Có bằng chứng địa chỉ đã được sử dụng?}
-    D -- Có --> E[Duplicate: không đưa candidate vào sử dụng bình thường]
-    D -- Không trong điều kiện DAD quy định --> F[Địa chỉ có thể trở thành usable]
-    E --> G[Log/cảnh báo và chọn địa chỉ khác theo implementation]
+    A[Host has candidate IPv6] --> B[Address enters tentative state]
+    B --> C[DAD via appropriate Neighbor Solicitation]
+    C --> D{Evidence address already in use?}
+    D -- Yes --> E[Duplicate: do not put candidate into normal use]
+    D -- No within DAD window --> F[Address becomes usable]
+    E --> G[Log/alert and select another address per implementation]
 ~~~
 
-### 8.1. Điểm khác IPv4
+### 8.1. Differences from IPv4
 
-| Đặc tính | IPv4 | IPv6 |
+| Characteristic | IPv4 | IPv6 |
 |---|---|---|
-| Tìm MAC neighbor | ARP | NDP (ICMPv6 NS/NA) |
-| Phát hiện trùng địa chỉ | IPv4 ACD theo RFC 5227 và hành vi DHCP/OS | DAD theo RFC 4862 và các cơ chế cập nhật liên quan |
-| Cấp địa chỉ | Static, DHCPv4, IPv4 link-local | Static, SLAAC, DHCPv6, IPv6 link-local |
-| Có nhiều địa chỉ/interface? | Có thể | Rất phổ biến: link-local, global/ULA, temporary |
-| Bảo vệ lớp 2 | DHCP snooping, Dynamic ARP Inspection (theo nền tảng) | RA Guard, IPv6 snooping/ND inspection khi thiết bị hỗ trợ |
+| Resolve neighbor MAC | ARP | NDP (ICMPv6 NS/NA) |
+| Duplicate detection | IPv4 ACD per RFC 5227 and DHCP/OS behavior | DAD per RFC 4862 and updates |
+| Address assignment | Static, DHCPv4, IPv4 link-local | Static, SLAAC, DHCPv6, IPv6 link-local |
+| Multiple addresses per interface? | Possible | Very common: link-local, global/ULA, temporary |
+| Layer-2 protection | DHCP snooping, Dynamic ARP Inspection (platform-dependent) | RA Guard, IPv6 snooping/ND inspection where supported |
 
-**DHCPv6 không làm DAD trở nên không cần thiết.** Client vẫn cần xem xét việc địa chỉ IPv6 mà nó dùng có duy nhất trên link theo quy tắc triển khai.
+**DHCPv6 does not render DAD unnecessary.** Clients still verify uniqueness of the IPv6 address on-link per deployment rules.
 
-### 8.2. IPv6 link-local giống nhau ở hai link khác nhau có sao không?
+### 8.2. Is Having the Same IPv6 Link-Local on Two Different Links a Problem?
 
-Địa chỉ dạng **fe80::/10** có ý nghĩa theo phạm vi link. Cùng giá trị có thể tồn tại ở **hai link tách biệt**, không tự là conflict. Nhưng nếu hai interface trên **cùng link** cùng chọn một địa chỉ không được phép trùng, DAD có thể phát hiện vấn đề.
+Addresses in **fe80::/10** are link-scoped. Identical link-local values can exist on **two separate links** without causing a conflict. However, if two interfaces on the **same link** select the same address where uniqueness is required, DAD detects the collision.
 
-### 8.3. Không chặn tất cả ICMPv6
+### 8.3. Do Not Block All ICMPv6
 
-NDP/DAD phụ thuộc ICMPv6; lọc toàn bộ ICMPv6 có thể làm IPv6 không hoạt động ổn định. Thiết kế an toàn cần **RA Guard/ND inspection theo khả năng thiết bị, xác thực nguồn và chính sách link phù hợp**, chứ không phải chặn vô điều kiện mọi NS/NA.
+NDP/DAD relies on ICMPv6; filtering all ICMPv6 breaks stable IPv6 operation. Secure design requires **RA Guard/ND inspection per device capabilities, source validation, and appropriate link policies**, not unconditional blocking of all NS/NA packets.
 
-## 9. Trường hợp có chủ đích: Virtual IP, HA và MAC move
+## 9. Intentional Cases: Virtual IP, HA, and MAC Moves
 
-**Virtual IP (VIP)** thường được dùng để tạo gateway hoặc dịch vụ có tính sẵn sàng cao. Ví dụ hai router dùng **VRRP** để cung cấp default gateway 10.24.30.1. Khi chuyển vai trò, địa chỉ ảo có thể chuyển chủ sở hữu theo giao thức, đồng thời gửi thông tin giúp neighbor cập nhật.
+**Virtual IPs (VIPs)** provide high-availability gateways or services. For instance, two routers run **VRRP** to offer default gateway 10.24.30.1. During role transitions, the virtual IP shifts ownership per protocol while signaling neighbors to refresh caches.
 
-Các hiện tượng sau **cần xem là tín hiệu để xác minh**, không tự động là lỗi:
+The following events **are signals to verify**, not automatically errors:
 
-- **Gratuitous ARP hoặc Neighbor Advertisement** khi VIP đổi node active.
-- MAC/port thay đổi do **vMotion/live migration**, failover hoặc bonding/LACP thiết kế hợp lệ.
-- Một địa chỉ dịch vụ được quảng bá bởi thiết kế load balancing/Anycast ở những miền routing phù hợp.
-- **Proxy ARP** tạo câu trả lời ARP cho IP không cấu hình trực tiếp tại host trả lời.
+- **Gratuitous ARP or Neighbor Advertisement** when a VIP moves active nodes.
+- MAC/port changes from **vMotion/live migration**, failover, or valid LACP/bonding.
+- Service addresses advertised via designed load balancing/Anycast across appropriate routing domains.
+- **Proxy ARP** answering ARP for an IP not directly configured on the responding host.
 
-### 9.1. Khi nào HA trở thành sự cố thực sự?
+### 9.1. When Does HA Become a Real Incident?
 
-Nếu cơ chế điều phối bị lỗi và **hai node đồng thời cho rằng mình là chủ sở hữu duy nhất của VIP trên cùng mạng**, có thể xảy ra **split-brain**, phản hồi ARP/NDP mâu thuẫn và gián đoạn dịch vụ. Cần xem:
+If coordination fails and **two nodes simultaneously claim sole ownership of the VIP on the same network**, **split-brain** occurs with conflicting ARP/NDP replies and service disruption. Check:
 
-1. Log HA state và heartbeat/quorum.
-2. Quy tắc election/priority và phiên bản cấu hình.
-3. Cùng VIP có được sử dụng ở đúng VLAN/VRF không.
-4. Có một hay hai node đang nhận traffic cho VIP và tại thời điểm nào.
-5. Sự kiện switch port/MAC move có khớp một lần failover dự kiến hay không.
+1. HA state logs and heartbeat/quorum health.
+2. Election/priority rules and configuration versions.
+3. Whether the VIP is configured in the exact right VLAN/VRF.
+4. Whether one or two nodes receive VIP traffic and at what times.
+5. Whether switch port/MAC move events align with a planned failover.
 
-**Không tự tắt một node HA hoặc xóa VIP** chỉ vì thấy hai địa chỉ MAC trong log; hành động đó có thể làm mất gateway hoặc dịch vụ của cả hệ thống.
+**Never shut down an HA node or delete a VIP** merely because two MACs appeared in logs; doing so can drop the gateway or service for the entire network.
 
-## 10. Thiết kế IPAM và DHCP để ngăn trùng IP
+## 10. Designing IPAM and DHCP to Prevent Duplicate IPs
 
-**IP Address Management (IPAM)** là nguồn quản lý tập trung về **subnet, địa chỉ IP, owner, kiểu cấp phát, vòng đời và liên hệ với thiết bị/dịch vụ**. IPAM có thể được tích hợp với DHCP/DNS hoặc đồng bộ qua hệ thống quản lý cấu hình.
+**IP Address Management (IPAM)** serves as the central registry for **subnets, IPs, owners, allocation types, lifecycles, and device/service links**. IPAM can integrate with DHCP/DNS or sync via configuration management.
 
-### 10.1. Ví dụ quy hoạch IPv4
+### 10.1. Example IPv4 Plan
 
-Giả sử mạng LAN minh họa dùng các subnet riêng:
+Suppose an illustrative LAN uses private subnets:
 
-| Zone | CIDR | Dùng cho | Ghi chú |
+| Zone | CIDR | Purpose | Notes |
 |---|---|---|---|
-| Users / VLAN 30 | 10.24.30.0/24 | Laptop, desktop | Gateway 10.24.30.1 |
-| Guest / VLAN 40 | 10.24.40.0/24 | Wi-Fi khách | Không tự có quyền vào LAN nội bộ |
-| Management / VLAN 50 | 10.24.50.0/27 | Quản trị switch, firewall, jump host | Quản lý IP tĩnh/reservation chặt |
-| Application / VLAN 60 | 10.24.60.0/24 | API và backend | Rule firewall giới hạn đường truy cập |
+| Users / VLAN 30 | 10.24.30.0/24 | Laptops, desktops | Gateway 10.24.30.1 |
+| Guest / VLAN 40 | 10.24.40.0/24 | Guest Wi-Fi | No implicit access to internal LAN |
+| Management / VLAN 50 | 10.24.50.0/27 | Switch, firewall, jump host admin | Tightly controlled static/reservation IPs |
+| Application / VLAN 60 | 10.24.60.0/24 | APIs and backends | Firewall rules restrict access paths |
 
-Ở **Users / VLAN 30**, một quy hoạch cụ thể:
+Within **Users / VLAN 30**, a concrete layout:
 
-| Dải/địa chỉ | Mục đích | Chính sách cấp phát |
+| Range / Address | Purpose | Allocation Policy |
 |---|---|---|
-| 10.24.30.0 | Network address | Không cấp cho host thông thường |
-| 10.24.30.1 | Default gateway (VIP nếu có HA) | Có owner, ghi rõ cơ chế HA |
-| 10.24.30.10–10.24.30.49 | Hạ tầng/thiết bị tĩnh được duyệt | Không nằm trong pool cấp động |
-| 10.24.30.50–10.24.30.99 | Reservation và dự phòng theo chính sách | Phải đồng bộ với DHCP server/IPAM |
-| 10.24.30.100–10.24.30.199 | Dynamic DHCP pool | Chỉ một hệ thống cấp phát có thẩm quyền hoặc HA được phối hợp |
-| 10.24.30.200–10.24.30.254 | Dự phòng tăng trưởng/cấp có kiểm soát | Không tự gán IP nếu chưa đăng ký |
-| 10.24.30.255 | Broadcast address IPv4 | Không cấp cho host thông thường |
+| 10.24.30.0 | Network address | Do not assign to normal hosts |
+| 10.24.30.1 | Default gateway (VIP if HA) | Assigned owner; HA mechanism documented |
+| 10.24.30.10–10.24.30.49 | Approved static infrastructure/devices | Excluded from dynamic pool |
+| 10.24.30.50–10.24.30.99 | Policy reservations and headroom | Must stay synced with DHCP server/IPAM |
+| 10.24.30.100–10.24.30.199 | Dynamic DHCP pool | Single authoritative system or coordinated HA |
+| 10.24.30.200–10.24.30.254 | Growth reserve / controlled allocation | Do not assign without registration |
+| 10.24.30.255 | IPv4 broadcast address | Do not assign to normal hosts |
 
-Các dải chỉ là **ví dụ thiết kế**, không có nghĩa mọi tổ chức nên cấp đúng như vậy. Cần xét số host, lease thời gian thực, roaming, thiết bị tĩnh, DNS, VRF, cloud/VPN và chính sách nhà cung cấp.
+These ranges are **design examples only**, not prescriptions for every organization. Account for host counts, real lease times, roaming, static gear, DNS, VRFs, cloud/VPN, and provider policies.
 
-### 10.2. Quy trình vòng đời IP
+### 10.2. IP Lifecycle Workflow
 
-1. **Request:** chủ thiết bị/ứng dụng yêu cầu địa chỉ, zone và thời hạn.
-2. **Allocate:** IPAM xác nhận subnet và IP chưa được cấp; tạo reservation/static record theo chuẩn.
-3. **Deploy:** cấu hình DHCP/reservation/host theo đúng nguồn quản lý.
-4. **Validate:** kiểm tra địa chỉ thực, VLAN, gateway, DNS và log DHCP.
-5. **Monitor:** phát hiện xung đột, thiết bị mất owner, cấu hình lệch IPAM.
-6. **Release/retire:** thu hồi thiết bị, cập nhật DHCP/DNS/IPAM, xem thời gian cache/lease liên quan.
+1. **Request:** device/app owner requests address, zone, and duration.
+2. **Allocate:** IPAM confirms subnet and IP are free; creates reservation/static record per standard.
+3. **Deploy:** configures DHCP/reservation/host from the authoritative management source.
+4. **Validate:** checks live address, VLAN, gateway, DNS, and DHCP logs.
+5. **Monitor:** detects conflicts, orphaned devices, and IPAM drift.
+6. **Release/retire:** decommissions device, updates DHCP/DNS/IPAM, respecting related cache/lease times.
 
-**Không tạo địa chỉ tĩnh “tạm vài ngày” mà bỏ qua IPAM.** Đó là nguyên nhân phổ biến khiến DHCP sau này cấp lại đúng IP đang được một thiết bị cũ âm thầm sử dụng.
+**Never create "temporary for a few days" static IPs outside IPAM.** That is a classic cause of DHCP later reassigning an IP quietly still used by an old host.
 
-### 10.3. Ví dụ bản ghi IPAM minh họa
+### 10.3. Illustrative IPAM Record
 
 ~~~yaml
-# Hồ sơ minh họa, không phải schema của sản phẩm IPAM cụ thể.
+# Illustrative record, not a specific IPAM product schema.
 subnet: "10.24.30.0/24"
 vlan: 30
 vrf: "USERS"
@@ -340,128 +340,128 @@ controls:
   audit_changes: true
 ~~~
 
-Trong môi trường thật, **lease table không phải một inventory đầy đủ**: máy tĩnh không xuất hiện trong lease, địa chỉ được dùng trước khi log bắt đầu có thể không còn trace, còn một MAC có thể đổi theo chính sách privacy.
+In real environments, **a lease table is not a full inventory**: static hosts never appear in leases, addresses allocated before logging began lack traces, and MACs can change under privacy policies.
 
-## 11. DHCP snooping, Dynamic ARP Inspection và IP Source Guard
+## 11. DHCP Snooping, Dynamic ARP Inspection, and IP Source Guard
 
-Các biện pháp lớp 2 trên switch hỗ trợ có thể giảm IP conflict do cấu hình trái phép và một số kiểu giả mạo. Tuy nhiên chúng không thay IPAM hoặc bảo vệ mọi môi trường.
+Layer-2 switch protections can curb IP conflicts caused by rogue configurations and certain spoofing attacks. However, they do not replace IPAM or cover every environment.
 
-| Kiểm soát | Cách hỗ trợ | Giới hạn và rủi ro |
+| Control | How It Helps | Limitations and Risks |
 |---|---|---|
-| **DHCP snooping** | Cho phép DHCP server messages từ các port được tin cậy; tạo binding theo lease trên thiết bị hỗ trợ | Trust uplink/relay sai có thể làm DHCP ngừng hoạt động |
-| **Dynamic ARP Inspection (DAI)** | Kiểm tra ARP theo binding tin cậy/policy | Thiết bị IP tĩnh có thể bị chặn nếu không cấu hình binding/ACL phù hợp |
-| **IP Source Guard** | Hạn chế frame/gói nguồn sai IP/MAC/port theo binding | Cần quản lý port, lease và ngoại lệ cho môi trường đặc thù |
-| **802.1X/NAC** | Xác thực thiết bị/người dùng, gán mạng/VLAN/chính sách | Cần onboarding, fallback có kiểm soát và quản lý thiết bị IoT |
-| **Port security** | Hạn chế MAC hoặc phát hiện MAC bất thường trên switch port | Không tự xác minh IP; phù hợp tùy thiết kế |
-| **IPv6 RA Guard/ND inspection** | Giảm rogue RA hoặc một số thông điệp ND bất thường | Cần hỗ trợ của switch và kiểm chứng đầy đủ, không thay DAD |
-| **Firewall/segmentation** | Hạn chế phạm vi mạng và đường di chuyển ngang | Lưu lượng cùng VLAN thường không đi qua firewall liên subnet |
+| **DHCP snooping** | Permits DHCP server messages only on trusted ports; builds lease bindings where supported | Wrong uplink/relay trust can break DHCP |
+| **Dynamic ARP Inspection (DAI)** | Validates ARP against trusted bindings/policies | Static-IP hosts get dropped unless bindings/ACLs are set |
+| **IP Source Guard** | Filters source frames/packets violating IP/MAC/port bindings | Requires managing ports, leases, and exceptions for special setups |
+| **802.1X/NAC** | Authenticates device/user; assigns network/VLAN/policy | Requires onboarding, controlled fallback, and IoT handling |
+| **Port security** | Limits MACs or alerts on anomalous MACs per switch port | Does not verify IP directly; suitability varies by design |
+| **IPv6 RA Guard/ND inspection** | Curbs rogue RAs or certain anomalous ND messages | Requires switch support and thorough testing; does not replace DAD |
+| **Firewalls/segmentation** | Limits network reach and lateral movement | Same-VLAN traffic normally does not cross inter-subnet firewalls |
 
-**Điểm vận hành:** DAI dùng cơ sở binding từ DHCP snooping trong nhiều thiết kế. Với thiết bị IP tĩnh, có thể phải cung cấp **static binding/ARP ACL** đúng theo hãng; bật DAI mà không chuẩn bị sẽ khiến printer, thiết bị mạng hoặc máy chủ tĩnh mất kết nối.
+**Operational note:** DAI relies on DHCP snooping bindings in many designs. For static-IP devices, vendor-appropriate **static bindings/ARP ACLs** are needed; enabling DAI unprepared will knock static printers, network gear, or servers offline.
 
-### 11.1. Rogue DHCP và phân đoạn VLAN
+### 11.1. Rogue DHCP and VLAN Segmentation
 
-Một router Wi-Fi cắm nhầm vào switch access và bật DHCP có thể cấp IP/gateway/DNS trái thiết kế cho client. Khi đó có thể xuất hiện **IP conflict**, nhưng cũng có thể là **sai subnet/gateway/DNS** dù không có địa chỉ trùng. Vì vậy điều tra rogue DHCP cần nhìn:
+A Wi-Fi router mistakenly plugged into an access switch with DHCP enabled can issue unintended IPs/gateways/DNS to clients. This may cause an **IP conflict**, or cause **wrong subnet/gateway/DNS** without address duplication. Investigating rogue DHCP requires checking:
 
-- DHCP server identifier và source switch port.
-- Những **DHCPOFFER/DHCPACK** mà client đã nhận.
-- DHCP relay và VLAN thực tế của port/SSID.
-- Dải IP, gateway, DNS được cấp có phù hợp policy không.
-- Logs từ switch DHCP snooping và NAC nếu triển khai.
+- DHCP server identifier and source switch port.
+- Which **DHCPOFFER/DHCPACK** messages the client received.
+- DHCP relay and actual port/SSID VLAN.
+- Whether assigned IP range, gateway, and DNS comply with policy.
+- Switch DHCP snooping and NAC logs if deployed.
 
-Không nên kết luận “IP conflict” chỉ vì máy tính nhận sai gateway; cần chứng minh có địa chỉ trùng khi gắn nhãn nguyên nhân.
+Do not label an issue "IP conflict" solely because a host got the wrong gateway; prove duplicate IP usage before attributing that cause.
 
-## 12. Quy trình phát hiện và thu thập bằng chứng
+## 12. Detection and Evidence-Collection Workflow
 
-**Nguyên tắc:** ưu tiên quan sát trước, thay đổi sau. Với hệ thống đang hoạt động, không tự release DHCP lease, flush ARP, đổi IP hoặc shutdown port khi chưa có kế hoạch; các lệnh này có thể cắt phiên quản trị từ xa hoặc làm gián đoạn dịch vụ.
+**Rule of thumb:** observe first, change later. On live systems, do not run DHCP release, flush ARP, change IPs, or shut down ports without a plan; those actions can sever remote admin sessions or break services.
 
-### Bước 1 — Ghi nhận triệu chứng chính xác
+### Step 1 — Record Symptoms Precisely
 
-Thu thập:
+Collect:
 
-- **IP nghi trùng**, subnet mask/prefix, gateway, VLAN, VRF và interface.
-- **Thời điểm** bắt đầu (UTC hoặc timezone rõ ràng), tần suất, tác động tới ứng dụng.
-- Hostname, serial/inventory ID, DHCP client identifier/MAC nếu được phép.
+- **Suspected duplicate IP**, subnet mask/prefix, gateway, VLAN, VRF, and interface.
+- **Start time** (UTC or explicit timezone), frequency, and application impact.
+- Hostname, serial/inventory ID, DHCP client identifier/MAC where authorized.
 - Network path: Wi-Fi SSID, switch port, VLAN, VPN, cloud/VM host.
-- Cảnh báo hệ điều hành, DHCPDECLINE, DAD failure, ARP changes và log switch.
+- OS alerts, DHCPDECLINE, DAD failures, ARP churn, and switch logs.
 
-### Bước 2 — Xác minh các bên liên quan
+### Step 2 — Verify All Involved Parties
 
-So **DHCP lease**, DHCP reservation, IPAM/static allocation, thực tế cấu hình trên host và bảng neighbor/ARP ở những thiết bị có liên quan.
+Compare **DHCP leases**, DHCP reservations, IPAM/static allocations, live host configurations, and ARP/neighbor tables on relevant devices.
 
-### Bước 3 — Kiểm tra phạm vi lớp 2 và định tuyến
+### Step 3 — Check Layer-2 Scope and Routing
 
-Tìm xem hai thực thể có thật sự ở **cùng VLAN/link** không. Nếu ở hai VRF/site thì có thể là **route overlap** thay vì ARP conflict. Nếu cùng VLAN nhưng một IP thuộc VIP/HA, kiểm tra chủ sở hữu active.
+Determine whether both entities actually share the **same VLAN/link**. If they sit in two VRFs/sites, it may be **route overlap** rather than an ARP conflict. If on the same VLAN and one IP is a VIP/HA address, check active ownership.
 
-### Bước 4 — Xác định nguyên nhân và mức ưu tiên
+### Step 4 — Determine Root Cause and Priority
 
-Xung đột địa chỉ **gateway, DNS, VPN concentrator, domain controller, database hoặc management** cần ưu tiên cao hơn một client đơn lẻ vì diện tác động lớn. Nếu nghi IP/MAC giả mạo có chủ đích, phối hợp SOC/IR thay vì chỉ “đổi IP cho hết lỗi”.
+Conflicts involving **gateways, DNS, VPN concentrators, domain controllers, databases, or management IPs** take higher priority than a single endpoint due to blast radius. If intentional IP/MAC spoofing is suspected, engage SOC/IR rather than merely "changing the IP to clear the error."
 
-### Bước 5 — Chỉ sửa khi đã có phương án rollback
+### Step 5 — Edit Only with a Rollback Plan
 
-Ghi lại cấu hình trước khi sửa, owner phê duyệt, thời điểm có thể gián đoạn và phép kiểm hồi phục. Có thể cần **kênh quản trị ngoài băng** khi đổi IP/gateway của thiết bị mạng.
+Record pre-change configs, owner approval, maintenance window, and recovery checks. Keep an **out-of-band management channel** when modifying network-device IPs or gateways.
 
-## 13. Lệnh chẩn đoán trên Linux
+## 13. Diagnostic Commands on Linux
 
-Các lệnh dưới đây chủ yếu **đọc trạng thái** và thích hợp khi được thực hiện trên máy hoặc mạng có quyền quản trị. Không giả định mọi distro có cùng các dịch vụ DHCP/network manager.
+The commands below are primarily **read-only** and intended for hosts/networks you are authorized to administer. Do not assume all distributions run the same DHCP/network manager services.
 
 ~~~bash
-# Xem tất cả IPv4/IPv6 address và interface trạng thái ngắn
+# Brief view of all IPv4/IPv6 addresses and interfaces
 ip -br address
 
-# Xem chi tiết một interface cụ thể (thay eth0 bằng tên thật)
+# Details for a specific interface (replace eth0 with actual name)
 ip address show dev eth0
 
-# Xem route và default gateway
+# Routes and default gateway
 ip route
 ip -6 route
 
-# Xem neighbor cache IPv4/IPv6
+# IPv4/IPv6 neighbor cache
 ip neigh show
 ip neigh show dev eth0
 
-# Xem thông tin do systemd-networkd quản lý, nếu triển khai
+# Info managed by systemd-networkd, if deployed
 networkctl status eth0
 
-# Xem log systemd-networkd trong lần khởi động hiện tại nếu có
+# systemd-networkd logs from current boot if present
 journalctl -b -u systemd-networkd --no-pager
 ~~~
 
-**Gợi ý phân tích:** nếu cùng IP có neighbor MAC thay đổi, cần đối chiếu **thời gian, log thiết bị và trạng thái HA**. Bảng neighbor là cache cục bộ có thể lỗi thời; một lần xuất hiện MAC khác không đủ chứng minh xung đột.
+**Analysis tip:** if the same IP shows changing neighbor MACs, correlate **timestamps, device logs, and HA state**. Neighbor tables are local caches that can go stale; one observation of another MAC is not enough to prove a conflict.
 
-### 13.1. Quan sát ARP có giới hạn
+### 13.1. Scoped ARP Observation
 
-Nếu điều tra viên có quyền packet capture trên interface thuộc phạm vi được phép:
+If the investigator has authorized packet-capture access on the interface:
 
 ~~~bash
-# Chỉ xem tối đa 40 frame ARP, không phát traffic chủ động
+# Capture at most 40 ARP frames passively, no active probing
 sudo tcpdump -ni eth0 -c 40 'arp'
 
-# Nếu cần quan sát NDP/DAD IPv6, lọc ICMPv6 ở phạm vi có phép
+# To observe IPv6 NDP/DAD, filter ICMPv6 within authorized scope
 sudo tcpdump -ni eth0 -c 40 'icmp6'
 ~~~
 
-Packet capture có thể chứa metadata mạng nhạy cảm. Chỉ thu ở thời điểm và phạm vi được duyệt, giới hạn thời gian/dung lượng và lưu chứng cứ an toàn.
+Packet captures can contain sensitive network metadata. Capture only when and where authorized, bound duration/packet counts, and store evidence securely.
 
-**Không nên chạy lệnh probe ARP tràn lan hoặc quét toàn subnet để xác minh một IP trùng**; hành vi có thể ảnh hưởng mạng OT/IoT, tạo cảnh báo hoặc làm thay đổi cache. Phương án kiểm chứng chủ động phải được thiết kế và phê duyệt riêng.
+**Avoid running aggressive ARP sweeps or subnet-wide scans to check one duplicate IP**; probing can disrupt OT/IoT networks, trigger alerts, or alter caches. Any active verification requires separate design and approval.
 
-## 14. Lệnh chẩn đoán trên Windows
+## 14. Diagnostic Commands on Windows
 
-Ở Windows, dùng PowerShell hoặc Command Prompt để xem cấu hình và bảng neighbor; không cần thay đổi IP trong bước quan sát.
+On Windows, use PowerShell or Command Prompt to inspect configuration and neighbor tables without changing IPs during observation.
 
 ~~~powershell
-# Xem IP, interface, gateway và DNS
+# View IP, interface, gateway, and DNS
 Get-NetIPConfiguration
 
-# Xem danh sách IPv4/IPv6 trên máy
+# List IPv4/IPv6 addresses on host
 Get-NetIPAddress
 
-# Xem ARP/NDP neighbor cache
+# View ARP/NDP neighbor cache
 Get-NetNeighbor
 
-# Xem route và interface
+# View routes and interfaces
 Get-NetRoute
 
-# Cấu hình DHCP trên interface theo hệ thống
+# Interface DHCP configuration
 Get-NetIPInterface
 ~~~
 
@@ -472,137 +472,137 @@ arp -a
 route print
 ~~~
 
-**Đọc kết quả:** phân biệt địa chỉ **DHCP**, địa chỉ cấu hình thủ công, IPv4 Automatic Private IP Addressing (**169.254.0.0/16**) khi không nhận được cấu hình phù hợp, và IPv6 link-local. Một địa chỉ **169.254.x.x** chưa chứng minh xung đột: đó còn có thể là dấu hiệu DHCP không khả dụng hoặc lỗi kết nối.
+**Interpreting results:** distinguish **DHCP** addresses, manually configured addresses, IPv4 Automatic Private IP Addressing (**169.254.0.0/16**) when valid config is not obtained, and IPv6 link-local addresses. A **169.254.x.x** address does not prove a conflict: it can also signal an unreachable DHCP server or link issue.
 
-Nếu máy chủ Windows vận hành DHCP Server và có công cụ quản trị tương ứng, người có quyền có thể dùng các lệnh **read-only** của DHCP module để xem lease/scope; cú pháp phải theo phiên bản đang triển khai. Không tự xóa lease hoặc reservation trong lúc chưa xác minh quyền sở hữu IP.
+On Windows DHCP Servers with management tools installed, authorized operators can run **read-only** DHCP PowerShell cmdlets to inspect leases/scopes; syntax varies by deployed version. Never delete leases or reservations before confirming IP ownership.
 
-## 15. Đối chiếu log DHCP, switch, NAC và IPAM
+## 15. Correlating DHCP, Switch, NAC, and IPAM Logs
 
-Một cuộc điều tra đáng tin cần **tương quan nhiều nguồn**, không dựa vào một cảnh báo OS đơn lẻ.
+Reliable investigations require **multi-source correlation**, not relying on a single OS popup.
 
-| Nguồn | Thu thập | Câu hỏi |
+| Source | What to Collect | Questions to Answer |
 |---|---|---|
-| **DHCP server** | Lease, client ID, server identifier, cấp mới/renew/DECLINE, scope | Server có cấp IP này cho ai và khi nào? |
-| **IPAM/CMDB** | IP owner, loại cấp phát, reservation/static, lịch thay đổi | Ai có quyền dùng địa chỉ này? |
-| **Switch** | MAC address table, VLAN/port, DHCP snooping, DAI events | MAC liên quan xuất hiện ở đâu? |
-| **NAC/802.1X** | Auth session, thiết bị/user, gán VLAN | Thiết bị nào truy cập ở port/SSID đó? |
-| **Endpoint/OS** | Interface config, ARP/NDP cache, duplicate alerts | Host thực sự cấu hình và sử dụng IP gì? |
-| **Firewall/NDR/IDS** | IP–MAC/flow association nếu thấy, alert ARP spoof | Có dấu hiệu traffic đi sai nơi hoặc giả mạo không? |
-| **Hypervisor/cloud** | vNIC, VM migration, ENI/interface ownership, IP assignment | VM/workload nào là owner được nền tảng công nhận? |
-| **DNS** | A/AAAA, hostname, record lifecycle | Có record stale hoặc tên bị trỏ sai IP không? |
+| **DHCP server** | Leases, client IDs, server identifier, new/renew/DECLINE, scopes | Did the server lease this IP, to whom, and when? |
+| **IPAM/CMDB** | IP owner, allocation type, reservations/static, change log | Who is authorized to use this address? |
+| **Switch** | MAC address table, VLAN/port, DHCP snooping, DAI events | Where does the associated MAC appear? |
+| **NAC/802.1X** | Auth sessions, device/user, VLAN assignment | Which device authenticated on that port/SSID? |
+| **Endpoint/OS** | Interface config, ARP/NDP cache, duplicate alerts | What IP is the host actually configuring and using? |
+| **Firewall/NDR/IDS** | Observed IP–MAC/flow pairings, ARP spoof alerts | Are there signs of misrouted traffic or spoofing? |
+| **Hypervisor/cloud** | vNICs, VM migrations, ENI/interface ownership, IP assignments | Which VM/workload is the platform-recognized owner? |
+| **DNS** | A/AAAA records, hostnames, record lifecycle | Are records stale or pointing names to wrong IPs? |
 
-### 15.1. Ví dụ timeline minh họa
+### 15.1. Illustrative Timeline Example
 
 ~~~text
-09:01:02  DHCP server cấp 10.24.30.120 cho laptop-12
-09:01:14  Client A ghi ARP 10.24.30.120 -> MAC-LAPTOP
-09:01:20  Switch ghi nhận MAC-PRINTER trên VLAN 30, port 17
-09:01:25  Client A ghi ARP 10.24.30.120 -> MAC-PRINTER
-09:01:30  IPAM cho biết printer-03 được gán tĩnh 10.24.30.120
+09:01:02  DHCP server leases 10.24.30.120 to laptop-12
+09:01:14  Client A records ARP 10.24.30.120 -> MAC-LAPTOP
+09:01:20  Switch observes MAC-PRINTER on VLAN 30, port 17
+09:01:25  Client A records ARP 10.24.30.120 -> MAC-PRINTER
+09:01:30  IPAM shows printer-03 statically assigned 10.24.30.120
 
-Giả thuyết: static IP của printer bị đặt trong dynamic DHCP pool.
-Chưa kết luận: cần xác nhận printer-03 đang thực sự dùng IP đó
-và đây không phải VIP/proxy ARP hoặc bản ghi cache lỗi thời.
+Hypothesis: printer's static IP sits inside the dynamic DHCP pool.
+Not yet conclusive: confirm printer-03 is actively using that IP
+and this is not a VIP/proxy ARP or stale cache entry.
 ~~~
 
-Các mốc thời gian trong ví dụ không phải log thực tế. Trong hệ thống thật, dùng timezone nhất quán, tính đến log đến chậm và phân biệt **event time** với **ingest time**.
+Example timestamps are synthetic. In live systems, standardize timezones, account for delayed log ingestion, and distinguish **event time** from **ingest time**.
 
-## 16. Kế hoạch xử lý xung đột có kiểm soát
+## 16. Controlled Conflict-Resolution Plan
 
-### 16.1. Xác định một chủ sở hữu hợp lệ
+### 16.1. Establish One Legitimate Owner
 
-Đối với mỗi IP, xác định **thiết bị/dịch vụ phải tiếp tục dùng địa chỉ**, dựa trên IPAM, dịch vụ, owner và chính sách. Nếu IP của gateway/HA, không được tự ý đổi địa chỉ. Với một printer gán sai IP trong pool DHCP, thường nên đưa nó về **dải static hợp lệ** hoặc cấp reservation được quản lý.
+For each conflicting IP, identify **which device/service must retain the address** based on IPAM, service role, owner, and policy. Never arbitrarily change a gateway/HA IP. For a printer wrongly statically assigned inside a DHCP pool, move it to an **approved static range** or a managed reservation.
 
-### 16.2. Ưu tiên sửa nguyên nhân cấp phát
+### 16.2. Prioritize Fixing Allocation Root Cause
 
-| Nguyên nhân đã được xác nhận | Hướng sửa | Điều cần tránh |
+| Confirmed Root Cause | Remediation Approach | What to Avoid |
 |---|---|---|
-| Static IP nằm trong dynamic pool | Cấp lại static ngoài pool hoặc exclude IP theo thiết kế, đồng bộ IPAM/DNS | Chỉ renew laptop nhưng giữ pool sai |
-| Hai DHCP servers cùng cấp địa chỉ | Loại rogue server hoặc cấu hình failover/split đúng, kiểm tra relay | Tắt nhầm DHCP server chính gây gián đoạn toàn VLAN |
-| Reservation/client ID sai | Sửa IPAM/reservation, quản lý lease lifecycle | Xóa lease của client đang hoạt động khi chưa có kế hoạch |
-| VM clone giữ IP tĩnh | Cấp IP hợp lệ cho từng VM, rà soát template và provisioning | Dùng cùng một template IP tĩnh cho mọi instance |
-| HA/VIP split-brain | Khôi phục election/quorum và quyền sở hữu VIP | Tắt cả hai node hoặc thay VIP tùy tiện |
-| IPv6 DAD failure | Kiểm tra address generation, link scope, DHCPv6/SLAAC/static config | Vô hiệu hóa DAD để “hết lỗi” |
-| Rogue ARP/NDP | Theo IR: giữ bằng chứng, xác thực thiết bị, áp NAC/inspection phù hợp | Chỉ xóa ARP cache mà không xử lý nguồn giả mạo |
-| CIDR overlap qua VPN/cloud | Renumber hoặc thiết kế NAT/VRF/route có kiểm soát | Đổi một IP ngẫu nhiên và coi là giải quyết hết route ambiguity |
+| Static IP inside dynamic pool | Move static IP outside pool or exclude IP per design; sync IPAM/DNS | Just renewing the laptop while leaving the pool misconfigured |
+| Two DHCP servers serving same range | Remove rogue server or fix failover/split scopes; check relays | Shutting down the primary DHCP server and breaking the whole VLAN |
+| Wrong reservation/client ID | Fix IPAM/reservation; manage lease lifecycle | Deleting active client leases without a plan |
+| Cloned VMs sharing static IP | Assign unique IPs per VM; fix templates and provisioning | Using one static-IP template across instances |
+| HA/VIP split-brain | Restore election/quorum and VIP ownership | Powering off both nodes or changing VIP arbitrarily |
+| IPv6 DAD failure | Check address generation, link scope, DHCPv6/SLAAC/static configs | Disabling DAD to "make the error go away" |
+| Rogue ARP/NDP | Follow IR: preserve evidence, verify device, enforce NAC/inspection | Just clearing ARP cache without stopping spoof source |
+| CIDR overlap across VPN/cloud | Renumber or design controlled NAT/VRF/routing | Picking one random IP and assuming route ambiguity is solved |
 
-### 16.3. Trật tự xử lý thực tế
+### 16.3. Practical Execution Order
 
-1. **Xác minh owner và phạm vi ảnh hưởng**; phân biệt dữ liệu cũ với thiết bị đang hoạt động.
-2. **Giữ bằng chứng:** lease, IPAM record, switch port, log DAD/ARP, change events.
-3. **Chặn tái cấp sai:** sửa DHCP scope/exclusion hoặc rogue DHCP sau khi hiểu đường mạng.
-4. **Sửa thiết bị không có quyền dùng IP:** cấp địa chỉ hợp lệ, subnet/gateway/DNS phù hợp, cập nhật IPAM.
-5. **Điều chỉnh cache/neighbor khi cần và có phê duyệt:** có thể phải đợi cache hết hạn, cập nhật mapping bằng giao thức phù hợp, hoặc thực hiện refresh tại điểm được phép.
-6. **Kiểm tra chiều đi/về:** route, DNS, host firewall, HTTPS/TLS, ứng dụng, switch/NAC và các luồng bị ảnh hưởng.
-7. **Quan sát tái diễn:** lease renew, sleep/wake, roaming, HA failover hoặc restart của thiết bị từng gây lỗi.
+1. **Verify owner and blast radius**; separate stale records from live devices.
+2. **Preserve evidence:** leases, IPAM records, switch ports, DAD/ARP logs, change events.
+3. **Stop erroneous re-allocation:** fix DHCP scopes/exclusions or rogue DHCP once paths are clear.
+4. **Fix the unauthorized host:** assign a valid address, subnet/gateway/DNS, and update IPAM.
+5. **Refresh caches/neighbors as needed and approved:** allow caches to expire, update mappings via standard protocol messages, or clear at authorized points.
+6. **Test bidirectional paths:** routes, DNS, host firewalls, HTTPS/TLS, applications, switch/NAC, and affected flows.
+7. **Monitor for recurrence:** lease renewals, sleep/wake, roaming, HA failovers, or restarts of the offending host.
 
-**Tránh can thiệp trên production trước khi thu bằng chứng.** Lệnh như **ipconfig /release**, **ipconfig /renew**, flush ARP/neighbor, thay gateway hoặc shutdown switch port **làm thay đổi trạng thái mạng**, có thể cắt kết nối của chính người đang quản trị từ xa. Chỉ thực hiện trong kế hoạch xử lý có owner, impact assessment và rollback.
+**Avoid modifying production before collecting evidence.** Commands like **`ipconfig /release`**, **`ipconfig /renew`**, flushing ARP/neighbors, altering gateways, or shutting switch ports **mutate network state** and can cut off your own remote management session. Execute only under a plan with an owner, impact assessment, and rollback.
 
-## 17. IPv4 và IPv6 trong cloud, VPN, Wi-Fi và container
+## 17. IPv4 and IPv6 in Cloud, VPN, Wi-Fi, and Containers
 
 ### 17.1. Cloud VPC/VNet
 
-Nhiều nền tảng cloud quản lý chặt quyền sở hữu private IP của **virtual network interface**, nên xung đột dạng ARP truyền thống có thể ít xuất hiện hoặc mạng ảo không trình bày ARP giống Ethernet LAN. Tuy vậy vẫn có rủi ro:
+Cloud providers strictly govern private IP ownership on **virtual network interfaces**, so classic Ethernet ARP conflicts rarely appear—or virtual fabrics do not expose ARP like physical LANs. Risks still remain:
 
-- IP được đăng ký sai trong **IPAM, DNS, service discovery hoặc application configuration**.
-- Hai site/VPC sử dụng **CIDR chồng lấn** rồi cố kết nối bằng peering/VPN/transit.
-- Thay private IP/ENI, restore VM image hoặc provisioning sai khiến service trỏ đến IP đã chuyển owner.
-- Hai workload tự cho rằng mình sở hữu cùng IP ở tầng overlay, container hoặc tunnel do cấu hình ngoài cơ chế cấp phát của nền tảng.
+- IPs misregistered in **IPAM, DNS, service discovery, or app configs**.
+- Two sites/VPCs with **overlapping CIDRs** connected via peering/VPN/transit.
+- Swapped private IPs/ENIs, restored VM images, or faulty provisioning leaving services pointing to reassigned IPs.
+- Two workloads claiming the same IP inside an overlay, container network, or tunnel outside platform allocation controls.
 
-Khi xử lý, ưu tiên **API/control plane của provider, interface ownership, subnet/route table và audit logs**. Đừng giả định có thể sniff ARP toàn VPC hoặc dùng mọi lệnh lớp 2 từ máy ảo để chứng minh xung đột.
+When troubleshooting, prioritize **provider APIs/control plane, interface ownership, subnet/route tables, and audit logs**. Do not assume you can sniff ARP across a VPC or use L2 VM commands to prove conflicts.
 
-### 17.2. VPN và mạng đối tác
+### 17.2. VPN and Partner Networks
 
-Nếu laptop ở nhà dùng subnet **192.168.1.0/24** và mạng doanh nghiệp cũng dùng subnet đó, client có thể định tuyến traffic về LAN tại nhà thay vì tunnel VPN hoặc ngược lại. Đây thường là **overlapping CIDR/routing issue**, không nhất thiết có hai host cùng lớp 2.
+If a home laptop uses **192.168.1.0/24** and the corporate network uses the same subnet, the client may route traffic onto the home LAN instead of the VPN tunnel or vice versa. This is primarily an **overlapping CIDR/routing issue**, not two hosts colliding at Layer 2.
 
-Giải pháp có thể gồm thay địa chỉ dải nội bộ, split tunnel/split DNS đúng, route cụ thể, NAT có kiểm soát hoặc chính sách truy cập dựa trên dịch vụ thay vì truy cập toàn subnet. Phải đo ảnh hưởng tới ứng dụng và mạng đối tác trước khi thay đổi.
+Solutions include renumbering internal ranges, proper split tunneling/split DNS, more-specific routes, controlled NAT, or service-level proxies rather than full-subnet access. Assess application and partner impact before changing ranges.
 
-### 17.3. Wi-Fi, DHCP và roaming
+### 17.3. Wi-Fi, DHCP, and Roaming
 
-Mạng Wi-Fi corporate/guest/IoT nên có **SSID–VLAN mapping** rõ. Một client chuyển giữa SSID/VLAN nhưng giữ IP cũ, hoặc AP/router khách bật DHCP không phù hợp, có thể gây lỗi kết nối và đôi khi trùng IP.
+Corporate/guest/IoT Wi-Fi needs explicit **SSID–VLAN mappings**. Clients roaming across SSIDs/VLANs while keeping old IPs, or guest APs/routers inadvertently serving DHCP, can break connectivity or trigger conflicts.
 
-**MAC randomization** trên thiết bị di động có thể thay đổi DHCP client identity được server quan sát. Điều này không đồng nghĩa IP conflict; cần đối chiếu lease, thời điểm và cơ chế nhận diện của hệ thống NAC.
+**MAC randomization** on mobile devices alters the DHCP client identity seen by servers. This is not an IP conflict; correlate leases, timestamps, and NAC identification mechanisms.
 
-### 17.4. Container và Kubernetes
+### 17.4. Containers and Kubernetes
 
-Trong Kubernetes, CNI/IPAM thường phân bổ IP cho pod theo mô hình mạng. Pod IP có thể đổi khi workload được thay thế; Service IP và địa chỉ node có vai trò riêng. Các lỗi gán IP, trạng thái CNI stale hoặc overlay sai có thể gây route/endpoint không nhất quán. **Không kết luận đây là LAN IP conflict chỉ vì hai log ứng dụng hiển thị một địa chỉ**: có thể là địa chỉ NAT/proxy, cluster khác hoặc network namespace tách biệt.
+In Kubernetes, CNI/IPAM assigns pod IPs according to the cluster network model. Pod IPs change as workloads replace; Service IPs and node addresses serve distinct roles. Misassigned IPs, stale CNI state, or broken overlays can cause inconsistent routes/endpoints. **Do not declare a LAN IP conflict merely because two application logs share an IP**: it may be a NAT/proxy IP, another cluster, or an isolated network namespace.
 
-Điều tra theo **cluster, namespace, node, CNI allocation, workload UID và thời điểm**; không tự xóa IPAM state trong cluster khi chưa có quy trình của nền tảng.
+Investigate by **cluster, namespace, node, CNI allocation, workload UID, and timestamp**; never manually purge cluster IPAM state outside platform procedures.
 
-## 18. IP conflict là vấn đề bảo mật hay vận hành?
+## 18. Is an IP Conflict a Security Issue or an Operational Issue?
 
-IP conflict thường được phát hiện như sự cố **availability**, nhưng có tác động tới bảo mật:
+IP conflicts are usually discovered as **availability** incidents, yet they carry clear security implications:
 
-| Trụ cột | Rủi ro |
+| Pillar | Risk |
 |---|---|
-| **Availability** | Mất kết nối, lỗi DNS/SSH/API, gián đoạn gateway hoặc máy chủ |
-| **Integrity** | Gói đến nhầm thiết bị, hệ thống xác định sai chủ sở hữu IP |
-| **Confidentiality** | Nếu traffic bị chuyển đến thiết bị không tin cậy và ứng dụng không xác thực đích đúng, có thể rò dữ liệu |
-| **Accountability** | Logs gắn IP với sai user/device khiến điều tra và chính sách sai lệch |
+| **Availability** | Connectivity drops, DNS/SSH/API failures, gateway or server outages |
+| **Integrity** | Packets reach the wrong device; systems misidentify IP ownership |
+| **Confidentiality** | If traffic diverts to an untrusted host and the app fails to authenticate the target, data exposure can occur |
+| **Accountability** | IP-based logs blame the wrong user/device, corrupting investigations and policies |
 
-Một host cố ý giả mạo ARP có thể tạo đường **on-path**; một rogue DHCP server có thể cấp gateway/DNS do bên khác kiểm soát. Vì vậy ngoài sửa IP trùng, đội bảo mật cần xem liệu có dấu hiệu **cố ý chiếm địa chỉ, chuyển hướng traffic hoặc né phân đoạn/NAC**.
+A host intentionally spoofing ARP can create an **on-path** position; a rogue DHCP server can push third-party gateways/DNS. Thus beyond clearing duplicate IPs, security teams should check for indicators of **intentional address hijacking, traffic redirection, or segmentation/NAC bypass**.
 
-### 18.1. Không dùng IP như danh tính người dùng duy nhất
+### 18.1. Do Not Rely on IP as Sole User Identity
 
-IP có thể tái cấp, NAT, cùng tồn tại sau proxy, là VIP hoặc bị cấu hình sai. Rule firewall theo IP vẫn có ích trong phân đoạn, nhưng khi cần phân quyền ứng dụng phải kết hợp **xác thực, chứng chỉ, IAM, VPN/ZTNA và ngữ cảnh thiết bị**. Logs phục vụ điều tra nên giữ cả IP, thời điểm lease, MAC/port hoặc identity đã xác thực khi được phép.
+IPs change via reallocation, NAT, proxying, VIPs, or misconfiguration. IP-based firewall rules remain helpful for segmentation, but application authorization requires **authentication, certificates, IAM, VPN/ZTNA, and device context**. Investigation logs should preserve IP, lease window, MAC/port, and authenticated identity where authorized.
 
-### 18.2. Kết hợp các lớp phòng vệ
+### 18.2. Combining Defense Layers
 
-- **Network segmentation:** giảm phạm vi ảnh hưởng giữa VLAN/subnet; cùng VLAN vẫn có thể gặp IP conflict.
-- **Firewall:** chặn luồng liên zone trái phép, nhưng firewall tại gateway có thể không thấy ARP trong cùng VLAN.
-- **IDS/IPS/NDR:** phát hiện ARP bất thường/thiết bị lạ khi sensor có độ phủ.
-- **802.1X/NAC, DHCP snooping, DAI, IP Source Guard:** hạn chế nguồn cấp phát/gói lớp 2 trái phép theo khả năng switch.
-- **VPN và cloud IPAM:** tránh CIDR overlap và quản lý chủ sở hữu IP ở đường kết nối xa.
-- **DNS security:** ngăn dữ liệu DNS sai/stale làm trầm trọng hơn nhầm lẫn chủ sở hữu IP.
-- **Wi-Fi security:** xác thực SSID/thiết bị, cấu hình gán VLAN và DHCP đúng.
+- **Network segmentation:** shrinks blast radius across VLANs/subnets; same-VLAN conflicts can still occur.
+- **Firewalls:** block unauthorized inter-zone flows, though gateway firewalls may not see intra-VLAN ARP.
+- **IDS/IPS/NDR:** detects abnormal ARP/unknown hosts where sensors have visibility.
+- **802.1X/NAC, DHCP snooping, DAI, IP Source Guard:** restrict unauthorized allocations and L2 frames per switch capability.
+- **VPN and cloud IPAM:** prevent CIDR overlaps and track IP ownership across remote links.
+- **DNS security:** prevents bogus/stale DNS data from compounding IP ownership confusion.
+- **Wi-Fi security:** authenticates SSIDs/devices and enforces accurate VLAN and DHCP assignments.
 
-## 19. Tình huống thực hành: printer tĩnh trùng lease DHCP
+## 19. Practical Scenario: Static Printer Colliding with DHCP Lease
 
-### 19.1. Bối cảnh
+### 19.1. Context
 
-VLAN Users **10.24.30.0/24** có DHCP pool **10.24.30.100–10.24.30.199**. Một máy in được cấu hình thủ công **10.24.30.120** mà không cập nhật IPAM. Một laptop mới nhận DHCP lease cho **10.24.30.120**, sau đó mất kết nối lúc in và xuất hiện cảnh báo IP trùng.
+Users VLAN **10.24.30.0/24** has DHCP pool **10.24.30.100–10.24.30.199**. A printer is manually configured with **10.24.30.120** without updating IPAM. A new laptop receives a DHCP lease for **10.24.30.120**, then loses connectivity while printing and displays a duplicate-IP warning.
 
-### 19.2. Diễn biến
+### 19.2. Sequence of Events
 
 ~~~mermaid
 sequenceDiagram
@@ -610,161 +610,161 @@ sequenceDiagram
     participant P as Printer (static .120)
     participant S as DHCP server
     participant L as Laptop
-    participant N as Client/Neighbor trên LAN
-    P->>N: Printer dùng IP .120
-    L->>S: Xin IP qua DHCP
-    S-->>L: Cấp lease .120 do IPAM chưa đăng ký static
-    L->>N: Laptop bắt đầu dùng hoặc kiểm tra .120
-    P->>N: ARP/traffic với .120
-    L->>N: ARP/traffic với .120
-    N-->>L: Luồng hoặc cảnh báo bất thường
+    participant N as LAN Clients/Neighbors
+    P->>N: Printer uses IP .120
+    L->>S: Requests IP via DHCP
+    S-->>L: Leases .120 because IPAM lacked static entry
+    L->>N: Laptop starts using or probing .120
+    P->>N: ARP/traffic for .120
+    L->>N: ARP/traffic for .120
+    N-->>L: Erratic flows or conflict warning
 ~~~
 
-**Giới hạn của ví dụ:** một client có triển khai conflict detection tốt có thể phát hiện địa chỉ đã dùng và gửi DHCPDECLINE, không nhất thiết bắt đầu dùng IP rồi mới lỗi. Đây là một kịch bản để giải thích nguyên nhân, không phải hành vi bắt buộc của mọi hệ điều hành.
+**Limitation of the example:** a client with proper conflict detection may spot the in-use address and send DHCPDECLINE before activating the IP. This scenario illustrates the root cause, not mandatory behavior on every OS.
 
-### 19.3. Hướng điều tra
+### 19.3. Investigation Steps
 
-1. Xác minh **subnet/VLAN**, cả hai thiết bị có cùng link và hiện vẫn hoạt động.
-2. Xem lease của DHCP server, client ID/MAC, thời điểm cấp và thông số gateway/DNS.
-3. Xem IP tĩnh trên printer, owner và bản ghi IPAM.
-4. Kiểm tra ARP/neighbor mapping và switch port để chắc không phải VRRP/HA/proxy ARP.
-5. Xác nhận phạm vi tác động (chỉ laptop/printer hay nhiều client).
+1. Confirm **subnet/VLAN**, verify both devices share the link and are currently active.
+2. Check DHCP server lease, client ID/MAC, issuance time, and gateway/DNS options.
+3. Check the static IP on the printer, owner, and IPAM record.
+4. Inspect ARP/neighbor mappings and switch ports to rule out VRRP/HA/proxy ARP.
+5. Determine blast radius (only laptop/printer or broader clients).
 
-### 19.4. Khắc phục
+### 19.4. Remediation
 
-Đưa printer sang địa chỉ **được cấp phát chính thức ngoài pool**, hoặc thay mô hình sang reservation được quản lý, cập nhật DNS/IPAM. Sau đó quản lý vòng đời lease của laptop và kiểm tra kết nối. Không tự xóa lease khỏi server khi laptop còn đang dùng IP mà chưa có kế hoạch; phải xử lý **cả hai đầu sử dụng IP**.
+Move the printer to an **officially allocated address outside the pool**, or switch to a managed reservation, updating DNS/IPAM. Then manage the laptop's lease lifecycle and verify connectivity. Never delete the lease from the server while the laptop still uses that IP without a plan; address **both ends using the IP**.
 
-### 19.5. Phòng tái diễn
+### 19.5. Preventing Recurrence
 
-Tạo quy định thiết bị tĩnh phải đăng ký IPAM, audit scope/exclusion định kỳ, kiểm tra provisioning printer/IoT và giám sát DHCP conflict. Khi một subnet được mở rộng hoặc đổi dải DHCP, chạy kiểm tra overlap với toàn bộ static/reservation trước khi triển khai.
+Require static devices to register in IPAM, audit scopes/exclusions regularly, standardize printer/IoT onboarding, and monitor DHCP conflicts. Whenever expanding a subnet or adjusting DHCP ranges, run overlap checks against all static/reserved entries before deployment.
 
-## 20. Tình huống khác cần phân biệt
+## 20. Additional Scenarios to Distinguish
 
-### Tình huống A — Hai DHCP server trả offer trên cùng VLAN
+### Scenario A — Two DHCP Servers Sending Offers on the Same VLAN
 
-Người dùng nhận gateway/DNS khác nhau và đôi khi cùng địa chỉ IP. Điều tra bằng server identifier, DHCP snooping logs, switch port và relay configuration. **Không tắt server thứ hai trước khi biết đó là rogue hay thành phần failover hợp lệ**.
+Users get different gateways/DNS and occasional duplicate IPs. Investigate via server identifiers, DHCP snooping logs, switch ports, and relay configuration. **Never shut down the second server before knowing whether it is rogue or an authorized failover partner.**
 
-### Tình huống B — Xung đột IPv6 sau cấu hình tĩnh
+### Scenario B — IPv6 Conflict After Static Configuration
 
-Hai máy trong cùng link được gán cùng IPv6 unicast. Hệ điều hành báo DAD failure/tentative address không hoạt động. Kiểm tra NS/NA, interface, prefix và nguồn cấu hình static/DHCPv6/SLAAC, sau đó sửa nguồn gán địa chỉ; không vô hiệu hóa DAD.
+Two hosts on the same link are assigned the same IPv6 unicast address. Operating systems log DAD failures / unusable tentative addresses. Inspect NS/NA, interfaces, prefixes, and static/DHCPv6/SLAAC configs, then fix the duplicate assignment; never disable DAD.
 
-### Tình huống C — Mạng VPN trùng 192.168.1.0/24
+### Scenario C — VPN Network Overlaps 192.168.1.0/24
 
-Laptop tại nhà và LAN doanh nghiệp cùng subnet; ứng dụng nội bộ không truy cập được dù DHCP hoạt động bình thường. Xem route trên client và tunnel, kiểm tra split DNS và dải mạng hai đầu. Đây chủ yếu là **routing overlap**, không nhất thiết phải điều tra ARP conflict tại văn phòng.
+Home LAN and corporate LAN share the same subnet; internal apps fail despite healthy DHCP. Inspect client and tunnel routes, split DNS, and both network ranges. This is primarily **routing overlap**, not an office ARP conflict.
 
-### Tình huống D — Gateway VIP thay đổi MAC
+### Scenario D — Gateway VIP Changes MAC
 
-Sau failover VRRP, neighbor entry cho gateway thay MAC và switch ghi MAC move. Nếu HA election đúng, đây có thể là **sự kiện bình thường**. Chỉ điều tra conflict thật khi có dấu hiệu hai node đồng thời giữ VIP, gói đi sai hoặc ứng dụng mất kết nối.
+After VRRP failover, gateway neighbor entries flip MACs and switches log MAC moves. If HA election succeeded cleanly, this may be **normal operation**. Investigate an actual conflict only if two nodes hold the VIP simultaneously, packets misroute, or apps drop.
 
-### Tình huống E — VM clone cùng IP tĩnh
+### Scenario E — Cloned VMs Share Static IP
 
-Một bản VM template chứa IPv4 tĩnh được dùng để triển khai nhiều VM vào cùng subnet. Hai VM khởi động cùng lúc tạo xung đột. Sửa template/provisioning, cấp IP độc lập qua IPAM/DHCP/reservation và kiểm tra cả địa chỉ IPv6 tĩnh nếu có.
+A VM template with a hardcoded static IPv4 is deployed multiple times into the same subnet. Two VMs boot together and collide. Fix the template/provisioning, assign unique IPs via IPAM/DHCP/reservations, and check static IPv6 settings too if present.
 
-### Tình huống F — IP vừa được giải phóng nhưng dịch vụ vẫn sai
+### Scenario F — IP Recently Freed Yet Services Still Misroute
 
-IPAM/DHCP cho thấy chỉ một owner, nhưng user vẫn bị chuyển nhầm. Kiểm tra **ARP stale, DNS A/AAAA stale, load balancer pool, application cache và TTL** trước khi kết luận IP conflict còn tồn tại.
+IPAM/DHCP shows a single owner, yet users still hit the wrong endpoint. Check **stale ARP, stale DNS A/AAAA, load balancer pools, application caches, and TTLs** before assuming the IP conflict persists.
 
-## 21. Ma trận kiểm thử và xác minh sau khắc phục
+## 21. Post-Remediation Verification and Test Matrix
 
-Các phép kiểm nên thực hiện tại **mạng/thiết bị được cấp phép**, ưu tiên đọc trạng thái và chạy probe nhỏ đã được phê duyệt. Chỉ kết luận hoàn thành khi cả kết nối nghiệp vụ và nguồn quản lý địa chỉ đều nhất quán.
+Conduct checks on **authorized networks/devices**, prioritizing read-only inspection and small approved probes. Declare completion only when both business connectivity and address-management sources align.
 
-| Test | Kịch bản | Kết quả mong đợi | Bằng chứng |
+| Test | Scenario | Expected Result | Evidence |
 |---|---|---|---|
-| T-01 | DHCP client trên VLAN Users nhận IP | Trong pool hợp lệ, không overlap static/reservation | Lease, IPAM, interface config |
-| T-02 | Printer/IoT cấu hình tĩnh | IP thuộc dải được cấp, không bị DHCP tái cấp | IPAM, DHCP exclusions, thiết bị |
-| T-03 | Hai DHCP servers HA hợp lệ | Lease và scope phối hợp nhất quán | Failover status, lease logs |
-| T-04 | Rogue DHCP được mô phỏng an toàn trong lab | Port không được tin cậy không thể phát hành lease trái phép | DHCP snooping logs |
-| T-05 | ARP mapping cho IP vừa xử lý | Khớp owner thực, không biến động ngoài dự kiến | Neighbor table, switch port |
-| T-06 | Gateway HA failover theo kế hoạch | VIP vẫn hoạt động, không có split-brain | HA events, route, ARP/NA |
-| T-07 | IPv6 DAD trong lab với cấu hình hợp lệ | Địa chỉ trở thành usable, không có duplicate errors | IPv6 interface/DAD logs |
-| T-08 | Thiết bị có IP tĩnh dưới DAI/IP Source Guard | Hoạt động nhờ binding/policy chính xác | Binding table, permit/deny logs |
-| T-09 | VPN nối mạng đối tác/cloud | CIDR không chồng lấn hoặc có giải pháp route/NAT được duyệt | IPAM toàn hệ thống, route tests |
-| T-10 | Wi-Fi corporate và guest | Đúng VLAN, DHCP scope và quyền truy cập | SSID/VLAN, DHCP options, firewall |
-| T-11 | DNS A/AAAA sau đổi IP | Trỏ đúng owner theo TTL/chính sách | Authoritative DNS, client cache |
-| T-12 | Ứng dụng tới IP vừa khắc phục | Kết nối và xác thực đích đúng, không chỉ ping thành công | TLS/SSH fingerprint theo quy trình, app logs |
-| T-13 | Sau renew/reboot/roaming dự kiến | Xung đột không tái diễn | DHCP/OS logs, monitoring |
-| T-14 | Hệ thống cảnh báo IP conflict | Có owner xử lý, phân biệt HA/VIP với lỗi thật | Alert/ticket và log tương quan |
+| T-01 | DHCP client on Users VLAN gets IP | Inside valid pool; no overlap with static/reservations | Lease, IPAM, interface config |
+| T-02 | Statically configured printer/IoT | IP in designated range, never re-leased by DHCP | IPAM, DHCP exclusions, device |
+| T-03 | Two legitimate HA DHCP servers | Coordinated leases and scopes | Failover status, lease logs |
+| T-04 | Rogue DHCP safely simulated in lab | Untrusted ports cannot issue unauthorized leases | DHCP snooping logs |
+| T-05 | ARP mapping for remediated IP | Matches true owner, no unexpected churn | Neighbor tables, switch port |
+| T-06 | Planned gateway HA failover | VIP stays healthy, no split-brain | HA events, routes, ARP/NA |
+| T-07 | IPv6 DAD in lab with valid config | Address becomes usable, zero duplicate errors | IPv6 interface/DAD logs |
+| T-08 | Static-IP device under DAI/IP Source Guard | Functions via accurate binding/policy | Binding table, permit/deny logs |
+| T-09 | VPN connecting partner/cloud network | Non-overlapping CIDRs or approved route/NAT design | Global IPAM, route tests |
+| T-10 | Corporate vs. guest Wi-Fi | Accurate VLAN, DHCP scope, and access rights | SSID/VLAN, DHCP options, firewall |
+| T-11 | DNS A/AAAA after IP change | Points to right owner per TTL/policy | Authoritative DNS, client cache |
+| T-12 | Application access to remediated IP | Connects and authenticates right target, beyond ping | TLS/SSH fingerprint per procedure, app logs |
+| T-13 | After planned renew/reboot/roaming | Conflict does not recur | DHCP/OS logs, monitoring |
+| T-14 | IP conflict alerting system | Assigned owner, distinguishes HA/VIP from real faults | Alert/ticket and correlated logs |
 
-## 22. Những sai lầm thường gặp
+## 22. Common Mistakes
 
-| Ngộ nhận hoặc lỗi | Hậu quả | Cách làm đúng |
+| Misconception or Mistake | Consequence | Correct Practice |
 |---|---|---|
-| “Hai thiết bị khác VLAN có cùng IP chắc chắn conflict.” | Điều tra sai phạm vi | Kiểm tra link/VRF/route; phân biệt overlap với duplicate host IP |
-| “ARP thay MAC là do có attacker.” | Báo động sai khi HA hoặc VM migration | Kiểm tra VIP, failover, switch và owner |
-| “DHCP đã bật thì không thể trùng IP.” | Bỏ sót static, rogue server và lease lỗi | IPAM, scope exclusions, snooping, audit |
-| “Ping thành công là IP không trùng.” | Một host trong số nhiều host có thể phản hồi | Đối chiếu MAC/port/lease và triệu chứng theo thời gian |
-| “Ping timeout nghĩa là IP conflict.” | Có thể do firewall, routing hoặc host offline | Xác minh config, neighbor và log |
-| “Xóa ARP cache là sửa tận gốc.” | Mapping xấu có thể quay lại | Sửa nguồn cấp IP, host, ARP spoof hoặc HA |
-| “Chỉ cần đổi địa chỉ laptop.” | Printer tĩnh vẫn ở DHCP pool, conflict tái diễn | Sửa allocation policy và IPAM |
-| “Bật DAI cho mọi VLAN là an toàn ngay.” | Thiết bị static có thể mất kết nối | Chuẩn bị binding/ACL và test |
-| “IP là danh tính ổn định của người dùng.” | Audit và phân quyền có thể sai khi lease đổi/NAT | Kết hợp identity, lease time và thiết bị |
-| “IPv6 không thể có duplicate address.” | Lỗi DAD/ND bị bỏ qua | Kiểm tra SLAAC/DHCPv6/static và ND |
-| “Cloud không có ARP nên không có lỗi địa chỉ.” | Bỏ qua overlap, IPAM/control-plane và overlay | Kiểm tra giao diện ảo, route, IPAM và DNS |
-| “Đổi IP gateway từ xa là thao tác nhỏ.” | Nguy cơ mất toàn bộ quản trị hoặc outage | Kế hoạch bảo trì, out-of-band access và rollback |
+| "Two devices in different VLANs with the same IP are definitely conflicting." | Investigates wrong scope | Check link/VRF/routing; separate overlap from duplicate host IP |
+| "ARP MAC change means an attacker is present." | False alarms on HA or VM migrations | Check VIP, failover, switch, and owner |
+| "With DHCP enabled, duplicate IPs are impossible." | Misses static IPs, rogue servers, and broken leases | IPAM, scope exclusions, snooping, audits |
+| "Ping succeeds, so the IP is not duplicated." | One of the competing hosts answered | Correlate MAC/port/lease and symptoms over time |
+| "Ping timeout means IP conflict." | Could be firewall, routing, or host offline | Verify config, neighbors, and logs |
+| "Clearing ARP cache fixes the root cause." | Bad mapping returns | Fix IP source, host, ARP spoofing, or HA |
+| "Just change the laptop's address." | Static printer stays in DHCP pool; conflict recurs | Fix allocation policy and IPAM |
+| "Enabling DAI on all VLANs is instantly safe." | Static devices lose connectivity | Prepare bindings/ACLs and test |
+| "An IP is a stable user identity." | Audits and access controls fail on lease change/NAT | Combine identity, lease window, and device |
+| "IPv6 cannot have duplicate addresses." | DAD/ND faults go unnoticed | Inspect SLAAC/DHCPv6/static and ND |
+| "Cloud has no ARP, so no address faults exist." | Misses overlaps, IPAM/control-plane, and overlay bugs | Check virtual interfaces, routes, IPAM, and DNS |
+| "Changing a gateway IP remotely is minor." | Risks total management lockout or outage | Maintenance window, out-of-band access, and rollback |
 
-## 23. Checklist vận hành DHCP và IP management
+## 23. DHCP and IP Management Operations Checklist
 
-- [ ] Có IPAM làm nguồn quản lý tập trung cho mọi subnet, VRF, site, VPC/VNet, VPN và owner.
-- [ ] Ghi rõ static IP, reservation, dynamic pool, gateway/VIP, exclusion và dải dự phòng.
-- [ ] DHCP scopes không chồng với IP tĩnh/reservation hoặc với DHCP server không được phối hợp.
-- [ ] DHCP failover/HA, relay, server identifier và VLAN mapping được kiểm tra khi thay cấu hình.
-- [ ] Thiết bị IoT/printer/OT và server tĩnh phải đăng ký owner và địa chỉ chính thức.
-- [ ] Theo dõi DHCPDECLINE, client duplicate warnings, IPv6 DAD failure và ARP/ND anomalies.
-- [ ] Áp DHCP snooping, DAI, IP Source Guard, NAC nơi thích hợp và test thiết bị IP tĩnh.
-- [ ] Phân biệt ARP spoofing, stale ARP, VIP/HA, VM migration và IP conflict thực sự.
-- [ ] Kiểm tra cả IPv4 và IPv6; không chặn toàn bộ ICMPv6 làm ảnh hưởng NDP/DAD.
-- [ ] Gắn log IP–MAC–switch port–VLAN–lease time với identity và quyền truy cập khi phù hợp.
-- [ ] Có quản trị MAC randomization trên Wi-Fi và thiết bị di động không làm sai chính sách nhận diện.
-- [ ] Xác minh IPAM giữa on-prem, cloud, VPN/SD-WAN và đối tác để tránh overlapping CIDR.
-- [ ] Cập nhật DNS A/AAAA và service discovery khi địa chỉ/owner thay đổi.
-- [ ] Có runbook lưu bằng chứng, cô lập nguyên nhân, sửa cấu hình, kiểm chứng và rollback.
-- [ ] Không thay lease/IP/ARP hoặc shutdown port production mà thiếu owner và đánh giá tác động.
-- [ ] Có kiểm thử DHCP renew, host reboot, Wi-Fi roaming, HA failover và VM deployment.
-- [ ] Review những cảnh báo duplicate có false positive để không bỏ sót sự cố thật.
+- [ ] Maintain IPAM as the central source for all subnets, VRFs, sites, VPCs/VNets, VPNs, and owners.
+- [ ] Document static IPs, reservations, dynamic pools, gateways/VIPs, exclusions, and reserve ranges.
+- [ ] Ensure DHCP scopes never overlap static/reserved IPs or uncoordinated DHCP servers.
+- [ ] Verify DHCP failover/HA, relays, server identifiers, and VLAN mappings during config changes.
+- [ ] Require formal owner and IP registration for IoT/printers/OT and static servers.
+- [ ] Monitor DHCPDECLINE, OS duplicate warnings, IPv6 DAD failures, and ARP/ND anomalies.
+- [ ] Deploy DHCP snooping, DAI, IP Source Guard, and NAC where suitable, testing static-IP devices.
+- [ ] Distinguish ARP spoofing, stale ARP, VIP/HA, VM migration, and genuine IP conflicts.
+- [ ] Cover both IPv4 and IPv6; never block all ICMPv6 and break NDP/DAD.
+- [ ] Correlate IP–MAC–switch port–VLAN–lease time logs with identity and access rights where appropriate.
+- [ ] Account for Wi-Fi/mobile MAC randomization so identification policies stay accurate.
+- [ ] Audit IPAM across on-prem, cloud, VPN/SD-WAN, and partners to avoid overlapping CIDRs.
+- [ ] Update DNS A/AAAA and service discovery when addresses or owners change.
+- [ ] Maintain runbooks for preserving evidence, isolating root cause, fixing config, verifying, and rolling back.
+- [ ] Never change production leases/IPs/ARP or shut ports without an owner and impact assessment.
+- [ ] Test DHCP renewals, host reboots, Wi-Fi roaming, HA failovers, and VM deployments.
+- [ ] Tune duplicate alerts to curb false positives without missing real incidents.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**1. Thế nào là IP conflict thực sự?**  
-Hai hoặc nhiều thực thể đồng thời sử dụng một địa chỉ trong phạm vi địa chỉ phải là duy nhất, gây mơ hồ khi chuyển traffic đến đúng đích. Cùng IP trong hai mạng hoàn toàn tách biệt không tự là conflict.
+**1. What defines a true IP conflict?**  
+Two or more entities simultaneously using the same address within a scope where that address must be unique, causing forwarding ambiguity. Identical IPs in completely isolated networks are not inherently a conflict.
 
-**2. Vì sao static IP nằm trong DHCP pool là nguy cơ lớn?**  
-Vì DHCP server có thể không biết địa chỉ do một host tự cấu hình, sau đó cấp cùng IP cho client khác.
+**2. Why is a static IP inside a DHCP pool a major risk?**  
+Because the DHCP server may be unaware of the manually configured host and lease that exact IP to another client.
 
-**3. DHCPDECLINE có nghĩa gì?**  
-Client báo địa chỉ được đề xuất/cấp không thể sử dụng, chẳng hạn do phát hiện conflict. Không phải mọi hệ điều hành hay mọi lỗi đều tạo DHCPDECLINE.
+**3. What does DHCPDECLINE mean?**  
+The client reports an offered/assigned address is unusable, such as after detecting a conflict. Not every OS or every collision generates DHCPDECLINE.
 
-**4. Vì sao hai MAC trả lời cho một IP chưa đủ kết luận có hai host cấu hình trùng IP?**  
-Có thể do HA/VIP, proxy ARP, stale neighbor, failover hoặc giả mạo ARP. Cần xem switch port, chủ sở hữu, trạng thái và thời gian.
+**4. Why aren't two MACs answering for one IP enough to prove two hosts have duplicate IP configs?**  
+It could be HA/VIP, proxy ARP, stale neighbor cache, failover, or ARP spoofing. Inspect switch ports, ownership, state, and timestamps.
 
-**5. DAD trong IPv6 làm nhiệm vụ gì?**  
-Kiểm tra địa chỉ IPv6 candidate chưa được node khác sử dụng trong cùng link trước khi đưa vào sử dụng bình thường theo quy tắc triển khai.
+**5. What is DAD's role in IPv6?**  
+To check that a candidate IPv6 address is not already used by another node on the same link before putting it into normal operation per deployment rules.
 
-**6. Vì sao mạng tại nhà và mạng công ty cùng 192.168.1.0/24 gây lỗi VPN nhưng không hẳn là xung đột ARP?**  
-Vì hai LAN tách biệt; vấn đề xuất hiện khi route đến cùng prefix trở nên mơ hồ hoặc chọn sai next hop qua VPN.
+**6. Why does a home network and corporate network sharing 192.168.1.0/24 break VPNs without necessarily being an ARP conflict?**  
+Because the two LANs are separate; the issue arises when routes to the shared prefix become ambiguous or pick the wrong next hop across the VPN.
 
-**7. DHCP snooping và DAI khác nhau như thế nào?**  
-DHCP snooping giúp kiểm soát nguồn thông điệp DHCP và tạo binding; DAI có thể kiểm tra ARP theo binding/policy. DAI phải được thiết kế cho host dùng IP tĩnh.
+**7. How do DHCP snooping and DAI differ?**  
+DHCP snooping controls DHCP message sources and builds bindings; DAI validates ARP against bindings/policies. DAI must be planned for static-IP hosts.
 
-**8. Vì sao không nên chạy ipconfig /release trên máy quản trị từ xa ngay khi nghi conflict?**  
-Nó có thể làm máy mất địa chỉ/đường kết nối, khiến người quản trị không còn truy cập được và chưa chắc sửa nguyên nhân.
+**8. Why shouldn't you run `ipconfig /release` on a remote admin host immediately when suspecting a conflict?**  
+It can drop the host's IP/connectivity, locking out the administrator without fixing the root cause.
 
-**9. Khi đã đổi IP cho printer, vì sao vẫn phải kiểm tra DNS và IPAM?**  
-Vì tên máy có thể còn trỏ tới IP cũ và DHCP vẫn có thể cấp sai nếu pool/reservation chưa được sửa; thay đổi cần đồng bộ toàn vòng đời.
+**9. After changing a printer's IP, why must DNS and IPAM still be checked?**  
+Because hostnames may still point to the old IP and DHCP might keep misallocating if pools/reservations remain uncorrected; changes must synchronize across the lifecycle.
 
-**10. IP conflict có thể là tín hiệu an ninh không?**  
-Có. ARP/NDP spoofing hoặc rogue DHCP có thể làm traffic tới sai thiết bị. Nhưng cần bằng chứng phân biệt với lỗi vận hành thường gặp.
+**10. Can an IP conflict be a security indicator?**  
+Yes. ARP/NDP spoofing or rogue DHCP can misdirect traffic to unauthorized devices. Evidence is still needed to separate this from ordinary operational errors.
 
-## 25. Tài liệu tham khảo
+## 25. References
 
-- [RFC 2131 — Dynamic Host Configuration Protocol](https://www.rfc-editor.org/rfc/rfc2131): cấp lease IPv4 DHCP và các thông điệp như DHCPDECLINE.
-- [RFC 5227 — IPv4 Address Conflict Detection](https://www.rfc-editor.org/rfc/rfc5227): ARP Probe/Announcement và cơ chế phát hiện xung đột IPv4.
-- [RFC 826 — An Ethernet Address Resolution Protocol](https://www.rfc-editor.org/rfc/rfc826): cơ chế ARP ánh xạ IPv4 tới Ethernet MAC.
-- [RFC 4861 — Neighbor Discovery for IP version 6 (IPv6)](https://www.rfc-editor.org/rfc/rfc4861): IPv6 NS/NA và neighbor cache.
-- [RFC 4862 — IPv6 Stateless Address Autoconfiguration](https://www.rfc-editor.org/rfc/rfc4862): SLAAC và Duplicate Address Detection.
-- [RFC 8415 — Dynamic Host Configuration Protocol for IPv6 (DHCPv6)](https://www.rfc-editor.org/rfc/rfc8415): mô hình DHCPv6, DUID/IAID và cấp địa chỉ.
-- [RFC 5798 — Virtual Router Redundancy Protocol (VRRP) Version 3](https://www.rfc-editor.org/rfc/rfc5798): virtual routers/gateway HA, điểm cần phân biệt với xung đột IP trái phép.
-- [RFC 1918 — Address Allocation for Private Internets](https://www.rfc-editor.org/rfc/rfc1918): các dải IPv4 private, dùng lại được khi các mạng tách biệt.
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): chính sách firewall và phân đoạn liên quan đến quản lý địa chỉ.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): giới hạn việc tin cậy danh tính chỉ dựa vào vị trí/IP.
+- [RFC 2131 — Dynamic Host Configuration Protocol](https://www.rfc-editor.org/rfc/rfc2131): IPv4 DHCP lease issuance and messages such as DHCPDECLINE.
+- [RFC 5227 — IPv4 Address Conflict Detection](https://www.rfc-editor.org/rfc/rfc5227): ARP Probe/Announcement and IPv4 conflict detection mechanisms.
+- [RFC 826 — An Ethernet Address Resolution Protocol](https://www.rfc-editor.org/rfc/rfc826): ARP mechanism mapping IPv4 to Ethernet MAC.
+- [RFC 4861 — Neighbor Discovery for IP version 6 (IPv6)](https://www.rfc-editor.org/rfc/rfc4861): IPv6 NS/NA and neighbor caches.
+- [RFC 4862 — IPv6 Stateless Address Autoconfiguration](https://www.rfc-editor.org/rfc/rfc4862): SLAAC and Duplicate Address Detection.
+- [RFC 8415 — Dynamic Host Configuration Protocol for IPv6 (DHCPv6)](https://www.rfc-editor.org/rfc/rfc8415): DHCPv6 model, DUID/IAID, and address allocation.
+- [RFC 5798 — Virtual Router Redundancy Protocol (VRRP) Version 3](https://www.rfc-editor.org/rfc/rfc5798): virtual routers/HA gateways to distinguish from unauthorized IP conflicts.
+- [RFC 1918 — Address Allocation for Private Internets](https://www.rfc-editor.org/rfc/rfc1918): private IPv4 ranges reusable across separate networks.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): firewall policies and segmentation tied to address management.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): limits of trusting identity solely from network location/IP.
 
-**Ghi nhớ:** IP conflict không chỉ là “hai máy có cùng địa chỉ” trên giấy: phải xác định **cùng phạm vi liên kết/định tuyến, cùng thời điểm và đúng chủ sở hữu được phép sử dụng IP**. Phòng ngừa hiệu quả đòi hỏi **DHCP được phối hợp, IPAM có owner, kiểm soát ARP/NDP và lớp 2, quản lý VIP/HA, cùng quy trình thay đổi an toàn**. Khi điều tra, hãy giữ bằng chứng, phân biệt conflict với route overlap hoặc cache cũ, **sửa nguồn cấp phát sai** rồi mới xác minh kết nối và giám sát tái diễn.
+**Takeaway:** An IP conflict is not merely "two machines having the same address" on paper: verify **same link/routing scope, same timeframe, and rightful authorized owner**. Effective prevention requires **coordinated DHCP, IPAM with clear owners, ARP/NDP and L2 controls, VIP/HA governance, and safe change workflows**. When investigating, preserve evidence, separate conflicts from route overlaps or stale caches, **fix the faulty allocation source**, then verify connectivity and monitor against recurrence.

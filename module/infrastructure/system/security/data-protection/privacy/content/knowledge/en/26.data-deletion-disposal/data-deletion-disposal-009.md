@@ -1,56 +1,56 @@
-# Xóa thất bại và cơ chế retry
+# Failed Deletion and Retry Mechanisms
 
-## 1. Khi nút “Xóa” hoạt động nhưng dữ liệu vẫn còn
+## 1. When the "Delete" Button Works, Yet Data Still Remains
 
-Một nền tảng học trực tuyến nhận yêu cầu xóa dữ liệu cá nhân trong phạm vi được pháp luật cho phép. Dịch vụ hồ sơ đã xóa bản ghi ở database chính, nhưng dịch vụ tìm kiếm bị timeout; data warehouse tạm không phản hồi; nhà cung cấp email chỉ xác nhận đã nhận yêu cầu; một job trong hàng đợi vẫn sẵn sàng phát lại thông tin cũ. Ứng dụng hiển thị thông báo “Đã xóa thành công” vì nhận HTTP 200 từ API nội bộ, trong khi dữ liệu vẫn có thể được xử lý ở các hệ thống khác.
+An online learning platform receives a personal data deletion request within the scope permitted by law. The profile service deletes the record in the primary database, yet the search service times out; the data warehouse temporarily fails to respond; the email provider only acknowledges receipt of the request; and a queued job stands ready to replay stale information. The application shows "Deleted successfully" because it received HTTP 200 from an internal API, while data continues to be processed across other systems.
 
-Tình huống đó cho thấy **gửi lệnh xóa**, **thực thi lệnh xóa** và **chứng minh kết quả xóa** là ba bước khác nhau. Khi mạng lỗi, dịch vụ dừng, dữ liệu bị khóa bởi nghĩa vụ lưu giữ hoặc nhà cung cấp không trả kết quả, hệ thống cần biết **lỗi nào có thể thử lại, lỗi nào phải dừng để đánh giá, cách tránh xóa nhầm, cách xử lý những thao tác đã thành công một phần và cách chứng minh nghĩa vụ được thực hiện**.
+That situation demonstrates that **issuing a deletion command**, **executing a deletion command**, and **proving the deletion outcome** are three separate steps. When networks fail, services go down, data is locked by retention duties, or a vendor returns no final result, the system must know **which errors can be retried, which errors must stop for review, how to avoid wrongful deletion, how to handle partially completed operations, and how to prove the obligation was fulfilled**.
 
-**Xóa thất bại và cơ chế retry** là chủ đề thuộc chương **Xóa và hủy dữ liệu** của học phần **SECURITY_DATA_PROTECTION_PRIVACY**. Bài tập trung vào khả năng xử lý lỗi trong toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm số bản sao cần xóa, áp dụng Privacy by Design, phối hợp quyền của chủ thể, hợp đồng nhà cung cấp, thời hạn lưu giữ, đánh giá tác động và chứng cứ thực thi.
+**Failed Deletion and Retry Mechanisms** belongs to the **Data Deletion and Disposal** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. This lesson focuses on error handling across the personal data lifecycle: defining purposes, minimizing copies requiring deletion, applying Privacy by Design, coordinating data subject rights, vendor contracts, retention periods, impact assessments, and execution evidence.
 
-> **Nguyên tắc cốt lõi:** Retry không phải cứ gọi DELETE nhiều lần cho tới khi API trả 200. Một hệ thống đáng tin cậy phải **giữ đúng phạm vi và điều kiện xóa, tránh tác dụng phụ của lệnh lặp, phát hiện trạng thái không chắc chắn, kiểm tra những bản sao liên quan và có quy trình xử lý khi không thể tự động khắc phục**.
+> **Core Principle:** Retrying is not calling `DELETE` repeatedly until the API returns 200. A reliable system must **preserve exact deletion scope and preconditions, prevent side effects from repeated commands, detect uncertain states, check related copies, and maintain a remediation path when automated recovery fails**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt các trạng thái **requested, accepted, executing, partially completed, verified, blocked, failed và unknown**.
-2. Nhận diện **lỗi tạm thời, lỗi vĩnh viễn, lỗi nghiệp vụ/pháp lý, lỗi dữ liệu, lỗi bảo mật và kết quả không xác định**.
-3. Thiết kế **idempotent deletion commands**, retry có giới hạn, exponential backoff, jitter và deduplication.
-4. Hiểu khác biệt **at-least-once delivery**, xử lý đúng một lần ở mức nghiệp vụ và những giới hạn của “exactly once”.
-5. Dùng **outbox, durable queue, DLQ, reconciliation, per-system adapters và bounded workflow**.
-6. Tránh lỗi **xóa nhầm tenant, mất điều kiện legal hold, vượt scope hoặc xóa bản ghi bị thay đổi** khi retry.
-7. Phối hợp xóa qua **primary DB, replicas, cache, search, object versions, warehouse, logs, queues, AI và processors/subprocessors**.
-8. Xử lý **backup, restore, dữ liệu hồi sinh, hạn lưu và ngoại lệ hợp lệ**.
-9. Thiết kế **kiểm chứng kết quả**, monitoring, SLA/SLO theo nghĩa vụ thực tế và escalation.
-10. Thực hiện kiểm thử lỗi có kiểm soát và diễn tập xử lý sự cố.
+1. Distinguish among **requested, accepted, executing, partially completed, verified, blocked, failed, and unknown** states.
+2. Identify **transient failures, permanent failures, business/legal errors, data errors, security errors, and unknown outcomes**.
+3. Design **idempotent deletion commands**, bounded retries, exponential backoff, jitter, and deduplication.
+4. Understand the difference between **at-least-once delivery**, business-level effectively-once processing, and the limits of "exactly once".
+5. Use **outboxes, durable queues, DLQs, reconciliation, per-system adapters, and bounded workflows**.
+6. Prevent **cross-tenant deletion errors, lost legal hold conditions, scope overreach, or deleting modified records** during retries.
+7. Coordinate deletion across **primary DBs, replicas, caches, search, object versions, warehouses, logs, queues, AI, and processors/subprocessors**.
+8. Handle **backups, restores, resurrected data, retention limits, and valid exceptions**.
+9. Design **outcome verification**, monitoring, realistic SLA/SLOs aligned with actual obligations, and escalation.
+10. Perform controlled fault-injection testing and incident response drills.
 
-**Phạm vi pháp lý:** GDPR và các quy tắc quyền riêng tư được dùng làm ví dụ nguyên tắc. Quyền xóa, trường hợp bắt buộc giữ, việc hạn chế xử lý, thời hạn phản hồi và nghĩa vụ thông báo phải xác định theo **luật hiện hành, vai trò controller/processor, mục đích, loại dữ liệu và hợp đồng cụ thể**. Bài không đặt một số lần retry hay deadline pháp lý chung cho mọi hoạt động.
+**Legal Scope:** GDPR and privacy principles serve as illustrative examples. Erasure rights, mandatory retention cases, processing restrictions, response deadlines, and notification duties must be determined under **applicable law, controller/processor roles, purposes, data types, and specific contracts**. This lesson does not establish universal retry counts or statutory deadlines across all activities.
 
-## 2. Xóa dữ liệu là quy trình có điều kiện, không chỉ một thao tác database
+## 2. Data Deletion Is a Conditional Workflow, Not Just a Database Operation
 
-Một quyết định xóa có thể phát sinh từ:
+A deletion decision can originate from:
 
-- **Retention expiry:** dữ liệu hết thời hạn/tiêu chí lưu giữ đã duyệt.
-- **Yêu cầu của chủ thể dữ liệu:** quyền xóa theo những điều kiện và ngoại lệ pháp lý áp dụng.
-- **Account/service closure:** kết thúc quan hệ, nhưng có thể còn những nghĩa vụ giữ nhất định.
-- **Hết mục đích xử lý:** một dữ liệu không còn cần thiết cho tác vụ đã được đánh giá.
-- **Thu hồi lựa chọn** trong trường hợp hoạt động dựa trên một sự đồng ý hợp lệ; hậu quả cụ thể tùy luật.
-- **Vendor offboarding:** trả lại/xóa dữ liệu khi kết thúc cung cấp dịch vụ theo chỉ dẫn/hợp đồng và ngoại lệ.
-- **Khắc phục dữ liệu thu thập/chia sẻ sai:** có thể cần hạn chế, xóa hoặc thực hiện biện pháp phù hợp.
-- **Thay kiến trúc:** bỏ bản sao cũ, snapshot/staging clone hoặc dữ liệu dẫn xuất không cần.
+- **Retention expiry:** data reaches the approved retention period or criteria limit.
+- **Data subject request:** right to erasure subject to applicable legal conditions and exceptions.
+- **Account/service closure:** ending the relationship, while certain retention obligations may remain.
+- **End of processing purpose:** specific data is no longer necessary for the evaluated activity.
+- **Consent withdrawal** where processing relies on valid consent; exact consequences depend on applicable law.
+- **Vendor offboarding:** returning or deleting data upon service termination per instructions/contract and exceptions.
+- **Remediation of improperly collected/shared data:** may require restriction, deletion, or other appropriate action.
+- **Architecture changes:** retiring legacy copies, staging clones, or unneeded derived datasets.
 
-Những lý do này **không đồng nhất**. Chẳng hạn, đóng tài khoản có thể cho phép xóa profile hoạt động nhưng **không tự yêu cầu xóa ngay chứng từ đang phải giữ hợp lệ**. Trước khi phát lệnh xóa, phải xác định **điều kiện, thẩm quyền, tập dữ liệu, mục đích, ngoại lệ và hệ thống liên quan**.
+These triggers are **not uniform**. For example, closing an account may permit deleting an active profile while **not requiring immediate deletion of records lawfully bound by retention duties**. Before issuing a deletion command, determine **conditions, authority, datasets, purposes, exceptions, and involved systems**.
 
-### 2.1. Ba câu hỏi về đúng/sai
+### 2.1. Three Questions About Correctness
 
-1. **Có nên xóa không?** Quyết định pháp lý/nghiệp vụ hợp lệ và đang còn hiệu lực?
-2. **Đã xóa đúng chưa?** Có xóa đúng dữ liệu, đúng tenant, đúng mục đích, không xóa quá phạm vi?
-3. **Đã hoàn tất nghĩa vụ chưa?** Các bản sao và bên nhận liên quan đã được xử lý theo phạm vi cần, có bằng chứng không?
+1. **Should it be deleted?** Does a valid, currently active legal or business decision permit/require it?
+2. **Was it deleted properly?** Was the exact data, tenant, and purpose targeted without exceeding scope?
+3. **Is the obligation complete?** Have relevant copies and recipients been handled within required scope with evidence?
 
-Một DELETE thành công về kỹ thuật chỉ giúp trả lời một phần câu hỏi thứ hai.
+A technically successful `DELETE` answers only part of the second question.
 
-## 3. Vòng đời hoàn chỉnh của một tác vụ xóa
+## 3. Complete Lifecycle of a Deletion Task
 
 ~~~mermaid
 flowchart TD
@@ -70,65 +70,65 @@ flowchart TD
     I -->|Yes| M[Close with minimal evidence]
 ~~~
 
-### 3.1. Vì sao phải có bước “evaluate” trước “retry”?
+### 3.1. Why Must "Evaluate" Precede "Retry"?
 
-Một job xóa có thể nằm trong queue nhiều giờ; trong thời gian đó xuất hiện **legal hold hợp lệ**, điều kiện pháp lý thay đổi, dữ liệu được gắn với một record khác hoặc vendor thay hệ thống. Tự gọi lại một lệnh cũ mà không kiểm tra **phạm vi và điều kiện còn hiệu lực** có thể gây xóa sai.
+A deletion job can sit in a queue for hours; during that window, a **valid legal hold** may arise, legal conditions may shift, data may be linked to another record, or a vendor may migrate systems. Blindly replaying an old command without checking **active scope and preconditions** risks wrongful deletion.
 
-### 3.2. Vì sao phải có bước “verify”?
+### 3.2. Why Must "Verify" Follow Execution?
 
-Một API trả 202 có thể chỉ đưa yêu cầu vào queue; HTTP 204 có thể chỉ xóa **một dòng**; object storage có thể đặt **delete marker** nhưng còn các phiên bản cũ. Cần biết **adapter đã cam kết outcome nào**, có kiểm chứng bằng truy vấn, listing, test và vendor evidence theo khả năng hợp lệ.
+An API returning `202` may have merely queued the request; HTTP `204` may have deleted **one row**; object storage may have placed a **delete marker** while retaining prior versions. You must know **which outcome the adapter actually committed**, backed by queries, listings, tests, and vendor evidence where legitimately obtainable.
 
-## 4. Định nghĩa “thất bại” theo nghĩa vụ chứ không chỉ HTTP status
+## 4. Defining "Failure" by Obligation, Not Just HTTP Status
 
-| Mức | Ví dụ | Ý nghĩa |
+| Level | Example | Meaning |
 | --- | --- | --- |
-| **Decision failure** | Scope không rõ, không có thẩm quyền | Không được tự xóa; cần review |
-| **Dispatch failure** | Không ghi được outbox hoặc gửi command vào bus | Lệnh chưa tới consumer |
-| **Execution failure** | DB không truy cập được, object storage timeout | Chưa biết lệnh được thực thi |
-| **Partial failure** | DB xóa, search và vendor chưa xử lý | Chưa hoàn tất toàn workflow |
-| **Verification failure** | Không đủ quyền quan sát trạng thái hoặc trả kết quả | Không thể xác nhận outcome |
-| **Policy conflict** | Legal hold mới ngăn xóa một phần | Có thể phải giữ/hạn chế hợp lệ |
-| **Authorization failure** | Token sai scope hoặc tenant | Không được vòng qua quyền để retry |
-| **Data mapping failure** | Không tìm đúng external ID của vendor | Nguy cơ xóa nhầm hoặc bỏ sót |
-| **Unknown outcome** | Timeout sau khi remote service nhận request | Có thể đã xóa hoặc chưa |
-| **Resurrection** | Restore/backfill tái tạo dữ liệu cũ | Outcome trước đó bị vô hiệu hóa vận hành |
-| **Evidence failure** | Vendor nói “đã xóa” nhưng thiếu scope/bản sao | Chưa thể chứng minh đủ |
-| **Rights communication failure** | UI thông báo đã xóa hết khi còn pending | Chủ thể nhận thông tin sai |
+| **Decision failure** | Ambiguous scope, missing authority | Must not auto-delete; requires review |
+| **Dispatch failure** | Failed to write outbox or send command to bus | Command never reached consumer |
+| **Execution failure** | DB unreachable, object storage timeout | Unknown whether command executed |
+| **Partial failure** | DB deleted, search and vendor still pending | Whole workflow incomplete |
+| **Verification failure** | Insufficient permissions to observe state or return proof | Cannot confirm outcome |
+| **Policy conflict** | New legal hold blocks partial deletion | May require valid retention/restriction |
+| **Authorization failure** | Token lacks scope or tenant claim | Must not bypass permissions to retry |
+| **Data mapping failure** | Unable to locate exact vendor external ID | Risk of wrong deletion or omission |
+| **Unknown outcome** | Timeout after remote service received request | May or may not have deleted |
+| **Resurrection** | Restore/backfill reintroduces old data | Prior outcome operationally invalidated |
+| **Evidence failure** | Vendor says "deleted" without scope/copy details | Insufficient proof |
+| **Rights communication failure** | UI announces all deleted while tasks remain pending | Data subject receives inaccurate notice |
 
-### 4.1. Không phải mọi trạng thái chờ đều là sự cố
+### 4.1. Not Every Waiting State Is an Incident
 
-Một backup đang nằm trong vòng đời lưu giữ được đánh giá và chịu **kiểm soát không tái sử dụng, không phục hồi sai** có thể có trạng thái hợp lệ riêng. Không nhất thiết cần xóa vật lý mọi byte tức khắc nếu công nghệ, nghĩa vụ và pháp luật quy định khác. Nhưng phải nói đúng trạng thái, giới hạn và điều kiện.
+A backup sitting inside an assessed retention lifecycle under **controls against reuse or improper restoration** can occupy a valid state of its own. Immediate physical byte-level erasure is not necessarily required if technology, obligations, and law provide otherwise—but you must report the true state, limits, and conditions accurately.
 
-### 4.2. Không phải API NOT_FOUND lúc nào cũng là lỗi
+### 4.2. API `NOT_FOUND` Is Not Always an Error—or Always Success
 
-Nếu một record **chưa từng tồn tại ở một adapter**, NOT_FOUND có thể là outcome hợp lệ. Nhưng nếu **ID mapping sai**, NOT_FOUND có thể che việc record thật vẫn còn. Kiểm chứng phải gắn **record/tenant/purpose mapping và dữ liệu nguồn**.
+If a record **never existed in an adapter**, `NOT_FOUND` can be a valid outcome. However, if **ID mapping was wrong**, `NOT_FOUND` may mask the fact that the real record remains intact. Verification must bind **record/tenant/purpose mappings and source records**.
 
-## 5. Các loại lỗi: nên tự retry hay phải dừng?
+## 5. Error Categories: Auto-Retry or Stop?
 
-| Loại lỗi | Ví dụ | Hành động mặc định gợi ý |
+| Error Type | Example | Recommended Default Action |
 | --- | --- | --- |
-| **Transient network** | Connection reset, 502/503, timeout ngắn | Retry có giới hạn + backoff/jitter |
-| **Throttling** | HTTP 429, rate budget tạm hết | Tôn trọng Retry-After hợp lệ; giới hạn tốc độ |
-| **Temporary dependency outage** | Search cluster đang rolling restart | Retry có hạn, circuit breaker |
-| **Concurrency conflict** | Record/version đang cập nhật | Đọc lại state, resolve conflict, không retry mù |
-| **Permanent schema mismatch** | Unsupported field/contract version | Dừng adapter, sửa mapping/contract |
-| **Unauthorized/forbidden** | 401/403, thiếu quyền | Kiểm tra credential/thẩm quyền; không nâng quyền tự động |
-| **Invalid identifier** | External ID không map được | Review identity mapping, không xóa theo tên/email đoán |
-| **Legal hold/required retention** | Hold hợp lệ vừa có hiệu lực | Block đúng scope, không retry phá hold |
-| **Unsupported deletion operation** | Vendor không có per-record erase | Manual/legal/vendor remediation, không spam API |
+| **Transient network** | Connection reset, 502/503, short timeout | Bounded retry + backoff/jitter |
+| **Throttling** | HTTP 429, rate budget temporarily exhausted | Respect valid `Retry-After`; rate limit |
+| **Temporary dependency outage** | Search cluster undergoing rolling restart | Bounded retry, circuit breaker |
+| **Concurrency conflict** | Record/version concurrently updated | Re-read state, resolve conflict; no blind retry |
+| **Permanent schema mismatch** | Unsupported field/contract version | Stop adapter, fix mapping/contract |
+| **Unauthorized/forbidden** | 401/403, missing privileges | Check credentials/authority; never auto-escalate |
+| **Invalid identifier** | Unmappable external ID | Review identity mapping; never guess by name/email |
+| **Legal hold/required retention** | Valid hold just took effect | Block exact scope; never retry to break hold |
+| **Unsupported deletion operation** | Vendor lacks per-record erase API | Manual/legal/vendor remediation; stop API spam |
 | **Unclear state** | Request sent, response lost | Query by idempotency/case ID, reconcile |
-| **Copy discovered later** | Mới thấy staging export | Tạo task có scope sau review, không đóng case giả |
-| **Corrupted proof** | Audit thiếu policy version | Không tự báo VERIFIED; bổ sung chứng cứ |
+| **Copy discovered later** | Staging export discovered post-run | Create scoped task after review; avoid fake closure |
+| **Corrupted proof** | Audit missing policy version | Do not mark `VERIFIED`; repair evidence |
 
-### 5.1. Retry chỉ phù hợp với lỗi có khả năng tự hết
+### 5.1. Retries Suit Only Self-Resolving Errors
 
-Nếu vendor trả **400 schema invalid**, gọi lại 100 lần sẽ không đổi nội dung. Nếu API báo **403**, tăng quyền của service account để “làm cho job chạy” có thể tạo nguy cơ xóa ngoài thẩm quyền. Cần **phân loại lỗi, sửa nguyên nhân và review**.
+If a vendor returns **400 schema invalid**, calling it 100 times changes nothing. If an API returns **403**, escalating a service account's privileges simply to "make the job pass" risks unauthorized deletion. **Classify errors, fix root causes, and review**.
 
-### 5.2. Lỗi tạm thời vẫn có thể cần can thiệp người
+### 5.2. Transient Errors Still Require Human Intervention
 
-Một outage nhiều giờ hoặc quota luôn bị vượt có thể trở thành **SLO incident**, đặc biệt khi nghĩa vụ quyền sắp tới hạn. Retry không được thay cảnh báo và trách nhiệm.
+A multi-hour outage or persistent quota exhaustion can become an **SLO incident**, especially as rights deadlines approach. Retries never replace alerting and accountability.
 
-## 6. Taxonomy của lỗi xóa theo các lớp hệ thống
+## 6. Taxonomy of Deletion Failures Across System Layers
 
 ~~~text
 DELETION_FAILURE
@@ -162,19 +162,19 @@ DELETION_FAILURE
     └── EVIDENCE_GAP
 ~~~
 
-### 6.1. Error codes phải ổn định và tránh chứa dữ liệu cá nhân
+### 6.1. Error Codes Must Be Stable and Free of Personal Data
 
-Có thể ghi **error_code, adapter_id, policy_id, decision_ref, correlation_id, retry count** mà không lưu email, health note hoặc raw document. Nếu lỗi cần forensic payload, bảo vệ riêng và giới hạn mục đích/retention.
+Log **`error_code`, `adapter_id`, `policy_id`, `decision_ref`, `correlation_id`, and retry count** without storing emails, health notes, or raw documents. When forensic payloads are required, protect them separately with bounded purpose and retention.
 
-### 6.2. Unknown là trạng thái riêng
+### 6.2. Unknown Is a Distinct State
 
-Timeout **sau khi request rời hệ thống** khác timeout trước khi mở kết nối. Nếu không biết bên nhận đã xử lý chưa, trạng thái **UNKNOWN** đòi truy vấn/reconciliation trước khi thử lại tác vụ có tác động không idempotent.
+A timeout **after a request leaves the system** differs from a connection timeout before dispatch. When you cannot tell whether the recipient executed the request, **UNKNOWN** requires querying/reconciliation before retrying non-idempotent actions.
 
-## 7. At-least-once delivery và lời hứa “exactly once”
+## 7. At-Least-Once Delivery and the "Exactly Once" Promise
 
-Trong message queues, delivery thường có thể **lặp** do consumer crash sau khi thực thi nhưng trước ACK. Những hệ thống gọi API ngoài cũng có thể gửi lại vì mất response.
+In message queues, delivery can **repeat** if a consumer crashes after execution but before sending ACK. External API callers can also resend requests when responses are lost.
 
-### 7.1. Kịch bản điển hình
+### 7.1. Typical Scenario
 
 ~~~mermaid
 sequenceDiagram
@@ -190,23 +190,23 @@ sequenceDiagram
     W->>V: Delete case C again?
 ~~~
 
-Nếu vendor API chỉ có nghĩa “gửi lệnh đóng tài khoản và tính phí”, request lặp có thể tạo tác dụng phụ. Cần **idempotency key hoặc khả năng query existing operation**.
+If a vendor endpoint triggers billing or closure side effects on each call, duplicate requests create unintended damage. Require an **idempotency key or operation-status lookup API**.
 
-### 7.2. Exactly-once effect là mục tiêu ở mức nghiệp vụ
+### 7.2. Effectively-Once Processing Is a Business-Level Goal
 
-Có thể thiết kế để mỗi **decision/scope/action** được thực hiện không gây hậu quả sai khi nhận nhiều lần. Không nên tuyên bố “exactly once end-to-end” chỉ dựa vào một tùy chọn của queue, vì vẫn có **database, external API, retries và crash windows**.
+You can design each **decision/scope/action** so repeated delivery causes no erroneous effect. Never claim "end-to-end exactly once" purely from a queue setting, because **databases, external APIs, retries, and crash windows** remain.
 
-### 7.3. Một câu trả lời HTTP 200 không bảo đảm ACK bền vững
+### 7.3. HTTP 200 Does Not Guarantee Durable Acknowledgement
 
-Nếu worker trả success rồi không commit trạng thái, sau restart command có thể chạy lại. Cần phối hợp **durable state, ack timing và idempotency**.
+If a worker returns success without committing state, a restart can rerun the command. Coordinate **durable state, ACK timing, and idempotency**.
 
-## 8. Idempotency: retry an toàn khi lệnh được thực thi lặp
+## 8. Idempotency: Safe Retries on Repeated Execution
 
-**Idempotency** trong bài này là thuộc tính giúp gọi lại cùng một thao tác xóa có phạm vi xác định **không gây tác dụng phụ ngoài dự kiến**, ngay cả khi trạng thái đã được xử lý trước đó.
+**Idempotency** here means invoking the same scoped deletion operation repeatedly **causes no unintended side effects**, even when already processed earlier.
 
-### 8.1. Bắt đầu từ định danh bất biến
+### 8.1. Start with Immutable Identifiers
 
-Một khóa idempotency có thể được hình thành từ:
+An idempotency key can be derived from:
 
 ~~~text
 deletion_decision_id
@@ -218,24 +218,24 @@ deletion_decision_id
 + decision_version
 ~~~
 
-Không nhất thiết ghép tất cả thành chuỗi hiển thị; có thể băm metadata được chuẩn hóa. Không dùng email thô làm key công khai hoặc dùng mỗi số học viên không kèm tenant.
+It need not remain plaintext; normalized metadata can be hashed. Never expose raw email addresses as public keys or use a numeric learner ID without a tenant boundary.
 
-### 8.2. Phân biệt cùng lệnh và lệnh mới
+### 8.2. Distinguish the Same Command from a New Command
 
-- **Cùng decision_id, same scope, same action:** retry/dedupe.
-- **Khác scope hoặc changed legal decision:** một tác vụ khác cần đánh giá.
-- **Cùng subject nhưng chính sách/version khác:** không tự ghi đè, cần resolution.
-- **Cùng record ID tái sử dụng cho người khác:** phải có immutable identity/binding, tránh xóa nhầm.
+- **Same `decision_id`, same scope, same action:** retry/dedupe.
+- **Changed scope or updated legal decision:** separate task needing evaluation.
+- **Same subject under different policy/version:** do not blindly overwrite; resolve explicitly.
+- **Reused record ID assigned to someone else:** require immutable identity/generation binding to prevent wrong deletion.
 
-### 8.3. Kết quả NOT_FOUND có điều kiện
+### 8.3. Conditional Interpretation of `NOT_FOUND`
 
-Khi record không tồn tại, có thể xem DELETE đã đạt outcome nếu **đúng identity mapping và không còn bản liên quan trong adapter**, đồng thời không có điều kiện cần kiểm tra khác. Không coi NOT_FOUND là success tuyệt đối nếu vendor chỉ tìm theo ID sai.
+When a record does not exist, `DELETE` can count as satisfied if **identity mapping is verified and no related copies remain in the adapter**, with no other unresolved conditions. Never treat `NOT_FOUND` as unconditional success when a vendor queried the wrong ID.
 
-### 8.4. Idempotency store cũng cần retention
+### 8.4. Idempotency Stores Also Require Retention
 
-Một bảng lưu **deletion decision IDs và subject references** là dữ liệu có thể liên kết cá nhân. Có purpose, quyền, TTL/retention và bảo vệ riêng; không giữ vô hạn mọi trường “đã xóa” để thuận tiện.
+A table tracking **deletion decision IDs and subject references** can link back to individuals. Give it dedicated purpose, access controls, TTL/retention, and security rather than hoarding every "deleted" marker indefinitely out of convenience.
 
-## 9. Mẫu deletion command có scope, version và thời điểm
+## 9. Scoped, Versioned, Time-Bound Deletion Command Pattern
 
 ~~~json
 {
@@ -257,17 +257,17 @@ Một bảng lưu **deletion decision IDs và subject references** là dữ li�
 }
 ~~~
 
-Các định danh chỉ là mẫu đào tạo; dữ liệu thật cần được đánh giá quyền, tính ổn định, độ nhạy và giới hạn lưu.
+These identifiers are training examples only; real implementations must assess permissions, stability, sensitivity, and storage limits.
 
-### 9.1. Điều gì không nên đưa vào command?
+### 9.1. What Should Stay Out of Commands?
 
-Không gửi **full learner profile, điểm số, nội dung chat, số giấy tờ, support_note hoặc access token** chỉ để adapter định vị record. Dùng định danh/ánh xạ tối thiểu và endpoint có xác thực thích hợp.
+Never attach **full learner profiles, grades, chat transcripts, government IDs, `support_note`, or access tokens** merely to help an adapter locate a record. Use minimal scoped references/mappings and properly authenticated endpoints.
 
-### 9.2. Version giúp chống xóa dữ liệu mới
+### 9.2. Versioning Prevents Deleting Newly Created Data
 
-Giả sử một record ID được tái sử dụng sau khi học viên đăng ký lại theo cơ chế hợp lệ; một lệnh cũ được retry nhiều ngày sau có thể nhắm sai dữ liệu. Cần ràng buộc **record generation, decision validity và immutable subject identity**, hoặc dùng thiết kế không tái sử dụng định danh.
+Suppose a record ID is reused after a learner re-enrolls under an allowed flow; an old command retried days later could target new data. Bind **record generation, decision validity, and immutable subject identity**, or avoid identifier reuse altogether.
 
-## 10. State machine của một deletion case
+## 10. Deletion Case State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -294,109 +294,109 @@ stateDiagram-v2
     VERIFIED_COMPLETE --> [*]
 ~~~
 
-### 10.1. Không dùng state DONE trước khi đối soát
+### 10.1. Never Mark `DONE` Before Reconciliation
 
-**DISPATCHED** chỉ chứng minh lệnh đã có đường đi; **EXECUTING** chỉ chứng minh job bắt đầu; **PARTIAL** chưa bảo đảm yêu cầu hoàn tất; **VERIFIED_COMPLETE** đòi tiêu chí theo từng loại bản sao và ngoại lệ đã được đánh giá.
+**DISPATCHED** proves only routing; **EXECUTING** proves only job start; **PARTIAL** leaves obligations unfinished; **VERIFIED_COMPLETE** demands meeting criteria per copy type and evaluated exceptions.
 
-### 10.2. Trạng thái cấp case và cấp adapter
+### 10.2. Case-Level vs. Adapter-Level Status
 
-Case tổng có thể chưa hoàn tất dù một số adapter VERIFIED. Mỗi adapter cần có **status, last_attempt, error_class, next_action, evidence, owner**. Không nên ghi một dòng boolean chung.
+An overall case may remain open even when several adapters read `VERIFIED`. Each adapter needs **`status`, `last_attempt`, `error_class`, `next_action`, `evidence`, and `owner`**—never collapse everything into a single boolean column.
 
-## 11. Chiến lược retry: exponential backoff với giới hạn
+## 11. Retry Strategy: Bounded Exponential Backoff
 
-Một request lỗi do quá tải có thể thành công sau một khoảng tạm nghỉ. Gọi lặp ngay lập tức tạo **retry storm**, làm dịch vụ càng không hồi phục.
+A request failing under overload can succeed after a cooling-off interval. Retrying immediately triggers a **retry storm**, preventing downstream recovery.
 
-### 11.1. Công thức tham khảo
+### 11.1. Reference Formula
 
-Với lần thử lại thứ \(n\), có thể tính:
+For retry attempt \(n\), compute:
 
 \[
 d_n = \min(d_{\max}, d_{\mathrm{base}}\cdot 2^{n-1})
 \]
 
-Trong đó **base** và **max delay** phải được đặt theo hệ thống, yêu cầu và rủi ro, không phải nghĩa vụ pháp lý cố định. Với **full jitter**, lấy ngẫu nhiên trong khoảng từ 0 tới \(d_n\), hoặc dùng biến thể phù hợp để phân tán tải.
+Here **base** and **max delay** must match system characteristics, obligations, and risk rather than fixed legal rules. With **full jitter**, pick uniformly between `0` and \(d_n\), or use an equivalent spreading variant.
 
-### 11.2. Ví dụ mô phỏng, không phải cấu hình mặc định
+### 11.2. Illustrative Example, Not Default Config
 
 ~~~text
-baseDelay = 2 giây
-capDelay  = 60 giây
+baseDelay = 2 seconds
+capDelay  = 60 seconds
 
-Lần retry 1: backoff cap = 2 giây
-Lần retry 2: backoff cap = 4 giây
-Lần retry 3: backoff cap = 8 giây
-Lần retry 4: backoff cap = 16 giây
+Retry 1: backoff cap = 2 seconds
+Retry 2: backoff cap = 4 seconds
+Retry 3: backoff cap = 8 seconds
+Retry 4: backoff cap = 16 seconds
 ...
-Jitter chọn một thời điểm trong khoảng cho phép.
+Jitter picks a point within the allowed interval.
 ~~~
 
-Đây là ví dụ toán học, **không phải khuyến nghị bắt buộc mọi hệ thống phải retry theo các mốc này**. Với vendor API, phải tôn trọng quota, điều khoản và các tín hiệu như **Retry-After**.
+This is purely mathematical, **not a mandate that all systems use these intervals**. Vendor APIs must respect quotas, contract terms, and signals like **`Retry-After`**.
 
-### 11.3. Giới hạn số lần và tổng thời gian
+### 11.3. Attempt Caps and Overall Time Bounds
 
-Một retry policy nên có **attempt cap, overall operation deadline hoặc escalation threshold**, đồng thời xét thời hạn nghĩa vụ theo luật/hợp đồng. Hết retry budget không có nghĩa bỏ case; chuyển sang **manual review, circuit recovery hoặc remediation**.
+A retry policy needs an **attempt cap, overall operation deadline, or escalation threshold**, aligned with statutory/contractual obligation deadlines. Exhausting a retry budget does not close the case; escalate to **manual review, circuit recovery, or remediation**.
 
-### 11.4. Retry budget không phải cớ để bỏ nghĩa vụ
+### 11.4. Retry Budgets Are Not Excuses to Drop Obligations
 
-Nếu hệ thống đã thử ba lần và thất bại, phải có **owner và phương án khắc phục**. Không xóa case khỏi queue và báo “permanently failed, no action” khi nghĩa vụ vẫn còn.
+If three attempts fail, assign an **owner and remediation path**. Never drop the case from the queue as "permanently failed, no action" while the obligation remains active.
 
-## 12. Jitter, rate limit và tránh retry storm
+## 12. Jitter, Rate Limits, and Preventing Retry Storms
 
-Khi một vendor phục hồi sau outage, hàng nghìn job xóa cùng thức dậy. Nếu mọi worker có cùng delay, request dồn vào cùng giây.
+When a vendor recovers from an outage, thousands of paused jobs wake together. If all workers share the same delay, requests slam the endpoint at the exact same second.
 
-### 12.1. Các biện pháp
+### 12.1. Safeguards
 
-- Full/equal/decorrelated jitter theo thiết kế vận hành.
-- Rate limit theo vendor, tenant và operation.
-- Concurrency caps, không chỉ số lần retry.
-- Retry budget toàn service.
-- Circuit breaker khi dependency mất khả dụng.
-- Queue priority theo tác động và deadline đã đánh giá.
-- Backpressure với producer.
-- Phân biệt lỗi cần retry và lỗi cần đánh giá.
-- Observability cho backlog, failure age và deadline risk.
+- Full, equal, or decorrelated jitter suited to operational behavior.
+- Per-vendor, per-tenant, and per-operation rate limits.
+- Concurrency caps in addition to retry counts.
+- Service-wide retry budgets.
+- Circuit breakers during dependency outages.
+- Queue prioritization by assessed impact and deadline.
+- Backpressure on producers.
+- Clear separation between retryable errors and review-required errors.
+- Observability into backlog, failure age, and deadline risk.
 
-### 12.2. Không biến retry thành DDoS nội bộ
+### 12.2. Do Not Turn Retries into an Internal DDoS
 
-Một worker gọi lại liên tục HTTP 429 mà không tôn trọng quota có thể làm chậm mọi DSAR của các tenant. Thiết kế **fairness và isolation** theo queue/key để job của một đối tác không chặn tất cả.
+A worker hammering an endpoint with HTTP 429s regardless of quota can stall DSARs across every tenant. Enforce **fairness and isolation** by queue/key so one partner's backlog never starves others.
 
-### 12.3. Không retry thao tác nguy hiểm trên cùng đối tượng khi scope đã thay
+### 12.3. Never Retry Destructive Actions When Scope Has Changed
 
-Dù retry policy cho phép, phải **revalidate** khi có nguy cơ legal hold, data generation hoặc authorization thay đổi. Delay tự nó không đảm bảo quyết định cũ còn đúng.
+Even when retry budget remains, **revalidate** whenever legal holds, data generations, or authorizations may have changed. Waiting never guarantees an old decision still stands.
 
-## 13. Retry-After, timeout và error classification
+## 13. `Retry-After`, Timeouts, and Error Classification
 
-HTTP status là tín hiệu, không là logic cuối cùng. Ví dụ:
+HTTP status codes are signals, not final business logic:
 
-| Tín hiệu | Diễn giải thường gặp | Điều cần kiểm tra |
+| Signal | Common Interpretation | What to Check |
 | --- | --- | --- |
-| 429 | Rate limit | Retry-After hợp lệ, vendor quota |
-| 502/503/504 | Gateway/service tạm không đáp ứng | Request đã tới backend chưa? |
-| Network timeout | Chưa có response | **Unknown outcome** nếu có thể đã xử lý |
-| 401 | Authentication failure | Token lifecycle, không dùng quyền ngoài scope |
-| 403 | Authorization denied | Rule/tenant/operation, không nâng quyền mù |
-| 404 | Resource missing | Mapping đúng không? Đã xóa hay sai ID? |
-| 409 | Conflict | Legal hold, version, concurrency hay state? |
-| 410 | Gone | Semantics API và scope, có thể đã xóa |
-| 400/422 | Validation/schema error | Chỉnh contract/mapping, không retry nguyên |
-| 202 | Accepted | Poll/callback để xác minh thực thi |
-| 200/204 | Success tại endpoint | Outcome có bao gồm descendants/bản lưu khác không? |
+| 429 | Rate limit | Valid `Retry-After`, vendor quota |
+| 502/503/504 | Gateway/service temporarily unavailable | Did the request reach the backend? |
+| Network timeout | No response received | **Unknown outcome** if possibly executed |
+| 401 | Authentication failure | Token lifecycle; never expand scope |
+| 403 | Authorization denied | Rules/tenant/operation; never escalate blindly |
+| 404 | Resource missing | Is mapping right? Actually deleted or wrong ID? |
+| 409 | Conflict | Legal hold, version, concurrency, or state? |
+| 410 | Gone | API semantics and scope; possibly deleted |
+| 400/422 | Validation/schema error | Fix contract/mapping; do not retry verbatim |
+| 202 | Accepted | Poll/callback to verify execution |
+| 200/204 | Success at endpoint | Does outcome cover descendants/other stores? |
 
-### 13.1. Network timeout là trường hợp cần xử lý kỹ
+### 13.1. Network Timeouts Require Careful Handling
 
-Nếu request DELETE đã đến vendor nhưng response mất, gọi lần hai chỉ an toàn khi **có idempotency** hoặc có cách **query trạng thái theo operation ID**. Nếu không, cần thiết kế reconciliation/bằng chứng để tránh tác động phụ.
+If a `DELETE` request reached the vendor yet the response dropped, a second call is only safe with **idempotency** or **operation-ID lookup**. Otherwise design reconciliation/evidence checks to prevent unintended side effects.
 
-### 13.2. Không copy nguyên error body vào log tập trung
+### 13.2. Do Not Copy Raw Error Bodies into Central Logs
 
-Vendor có thể gửi thông tin cá nhân trong lỗi hoặc request context. Parse có kiểm soát, lưu **code, correlation, sanitized diagnostics** thay raw body.
+Vendor error payloads or request contexts can echo personal data. Parse deliberately and record **`code`, `correlation`, and sanitized diagnostics** rather than raw bodies.
 
-## 14. Durable queue và transactional outbox
+## 14. Durable Queues and Transactional Outboxes
 
-### 14.1. Vấn đề dual write
+### 14.1. The Dual-Write Problem
 
-Một service cập nhật **account_closed=true** trong database, rồi cố publish **delete_downstream**. Nếu process crash giữa hai bước, record đổi trạng thái nhưng downstream không được xóa.
+A service sets `account_closed=true` in the database and then attempts to publish `delete_downstream`. If the process crashes between the two writes, the record changes state while downstream stores stay untouched.
 
-**Transactional outbox** là một giải pháp thường dùng khi database và messaging không có một giao dịch toàn cục: ghi **business event cùng outbox record** trong một transaction, sau đó publisher gửi outbox có retry.
+A **transactional outbox** solves this when DB and message broker lack a distributed transaction: write the **business change and outbox record in one local transaction**, then let a publisher relay outbox events with retries.
 
 ~~~mermaid
 sequenceDiagram
@@ -415,17 +415,17 @@ sequenceDiagram
     Orch->>Orch: Validate, dedupe, authorize
 ~~~
 
-### 14.2. Outbox giảm thất lạc nhưng không xóa duplication
+### 14.2. Outboxes Reduce Loss but Do Not Eliminate Duplicates
 
-Publisher crash sau khi queue nhận nhưng trước cập nhật **delivered** sẽ gửi lại. Consumer phải **idempotent**, không tin outbox bảo đảm exactly-once toàn chuỗi.
+If the publisher crashes after the broker accepts the message yet before marking `delivered`, it publishes again. Consumers must remain **idempotent** rather than assuming end-to-end exactly-once delivery.
 
-### 14.3. Outbox có retention và bảo mật riêng
+### 14.3. Outboxes Need Retention and Security Too
 
-Record nên giữ **event_ref, subject/tenant reference phù hợp, action, policy version, state, timestamps** thay vì full profile. Outbox và retry logs cũng cần lifetime, quyền và monitoring, không thành kho chứa dữ liệu cá nhân vô hạn.
+Store **`event_ref`, scoped subject/tenant refs, action, policy version, state, and timestamps** instead of full user profiles. Outboxes and retry logs also require lifetimes, access controls, and monitoring so they never turn into unbounded PII archives.
 
-## 15. Inbox, deduplication và hành vi worker sau crash
+## 15. Inboxes, Deduplication, and Post-Crash Worker Behavior
 
-Một consumer có thể duy trì bảng **inbox/processed operation** theo idempotency key để biết command đã từng hoàn thành.
+Consumers can maintain an **inbox / processed-operations table** keyed by idempotency key to detect already completed commands.
 
 ~~~text
 receive(command C)
@@ -439,46 +439,46 @@ receive(command C)
   ack only after durable record
 ~~~
 
-### 15.1. Không dùng một bảng processed=true cho cả quyền và thực thi
+### 15.1. Do Not Overload One `processed=true` Flag for Both Permission and Execution
 
-Nếu một worker đã ghi processed=true **trước khi gọi vendor**, rồi crash, lệnh sẽ mất. Nếu ghi sau khi vendor xóa nhưng trước ACK, có thể bị giao lặp. Phải thiết kế **state transitions và idempotent external effects** chứ không chỉ đổi thứ tự boolean.
+If a worker marks `processed=true` **before calling the vendor** and crashes, the task disappears. Writing it after vendor deletion yet before ACK risks repeated delivery. Design explicit **state transitions and idempotent external effects**, not merely boolean reordering.
 
-### 15.2. Idempotency key phải gắn hành động
+### 15.2. Idempotency Keys Must Bind the Action
 
-Một case có thể vừa phải **restrict** vừa phải **delete** những data classes khác nhau. Không nên dùng một key cho mọi action khiến command sau bị dedupe nhầm.
+One case might require **restricting** one data class while **deleting** another. Never share one key across actions such that the second command gets wrongly deduplicated.
 
-## 16. Dead-letter queue không phải thùng rác quên đi
+## 16. Dead-Letter Queues Are Not Forget-Me Bins
 
-**Dead-letter queue (DLQ)** lưu message không thể xử lý theo luồng chính sau lỗi/schema/policy hoặc vượt retry budget. Đối với dữ liệu cá nhân, DLQ vừa là **công cụ sửa lỗi**, vừa là **bản sao cần retention và quyền**.
+A **dead-letter queue (DLQ)** holds messages failing main processing due to outages, schema errors, policy conflicts, or retry exhaustion. For personal data, a DLQ is both an **error-recovery tool** and a **copy requiring retention and access control**.
 
-### 16.1. Một DLQ record nên cho biết
+### 16.1. What a DLQ Record Should Show
 
-- Command/decision/correlation ID.
-- Adapter và data product.
-- Scope reference không chứa full hồ sơ.
-- Policy/version đã dùng.
-- Lỗi loại nào, last attempt và first failure.
-- Phạm vi có thể retry tự động hoặc yêu cầu review.
-- Owner và deadline/priority theo nghĩa vụ.
-- Hành động/quyết định tiếp theo.
-- Trạng thái reprocess/quarantine/closed.
-- Evidence xử lý để tránh replay sai.
+- Command, decision, and correlation IDs.
+- Target adapter and data product.
+- Scoped reference without full user profile.
+- Policy/version applied.
+- Failure class, last attempt, and first failure timestamp.
+- Eligibility for auto-retry vs. required manual review.
+- Owner and obligation-aligned deadline/priority.
+- Next action/decision.
+- Status: reprocess, quarantine, or closed.
+- Handling evidence to avoid unsafe replay.
 
-### 16.2. Không bao giờ dùng DLQ làm “completed”
+### 16.2. Never Treat DLQ Placement as "Completed"
 
-Một message bị đẩy vào DLQ vẫn biểu thị **nghĩa vụ chưa được xác minh**. Dashboard và phản hồi quyền không được coi DLQ như đã kết thúc.
+A message sitting in a DLQ represents an **unverified obligation**. Dashboards and rights responses must never treat DLQ offloading as finished work.
 
-### 16.3. Khi sửa và replay
+### 16.3. Repairing and Replaying Safely
 
-Trước replay, kiểm tra **policy version, legal holds, subject mapping, data generation, target adapter và quy tắc hiện hành**. Không phát lại một DELETE cũ nhiều tháng sau mà không đánh giá.
+Before replay, check **policy version, legal holds, subject mapping, data generation, target adapter, and active rules**. Never blindly replay months-old `DELETE` messages without revalidation.
 
-### 16.4. DLQ bản thân phải có lịch lưu
+### 16.4. DLQs Must Have Their Own Retention Schedules
 
-DLQ có thể chứa dữ liệu cá nhân nếu schema sai. Cần giảm payload tại nguồn, mã hóa/quyền, TTL hợp lý và kế hoạch tránh mất nghĩa vụ khi bản DLQ hết hạn. **Xóa message khỏi DLQ khác với giải quyết việc xóa dữ liệu đích**.
+A DLQ can trap personal data when schemas break. Minimize payloads at the source, enforce encryption/RBAC, apply sane TTLs, and ensure expiring DLQ items do not drop open obligations—**purging a DLQ message is not fulfilling deletion at the target system**.
 
-## 17. Circuit breaker và dependency outage
+## 17. Circuit Breakers and Dependency Outages
 
-Khi một vendor API liên tục timeout, circuit breaker có thể **tạm ngừng gửi request mới** để tránh tải không cần, rồi thử lại có kiểm soát khi phụ thuộc phục hồi.
+When a vendor API continually times out, a circuit breaker can **pause new requests** to avoid compounding load, then probe cleanly when the dependency recovers.
 
 ~~~mermaid
 flowchart TD
@@ -494,46 +494,46 @@ flowchart TD
     B -->|Open| F
 ~~~
 
-### 17.1. Không đóng case vì circuit open
+### 17.1. Never Close Cases Because a Circuit Is Open
 
-Lệnh phải còn trong **durable backlog**, có owner/monitoring và khả năng xử lý trở lại. Circuit breaker là **bảo vệ phụ thuộc**, không phải quyết định privacy.
+Commands must stay in a **durable backlog** with owners, monitoring, and resumption controls. A circuit breaker protects **dependencies**, not privacy closure.
 
-### 17.2. Ưu tiên tránh outage cascade
+### 17.2. Prevent Cascading Outages
 
-Các job xóa có thể chạy ngầm nhưng vẫn là nghĩa vụ quan trọng; cần quota/fairness để hệ thống chính còn phục vụ và xóa được xử lý đúng hạn theo điều kiện pháp lý thực tế.
+Deletion jobs may run asynchronously, yet they fulfill critical obligations; apply quotas and fairness so core traffic stays healthy while deletions still meet applicable deadlines.
 
-### 17.3. Probe không nên gửi dữ liệu thật không cần
+### 17.3. Probes Should Not Send Real User Data Unnecessarily
 
-Một health check có thể xác minh endpoint bằng request không chứa PII hoặc tài khoản giả. Không dùng DELETE hồ sơ thật làm “ping” dịch vụ.
+Health checks should verify endpoints with non-PII or synthetic test requests—never trigger `DELETE` on real user profiles as a service "ping".
 
-## 18. Timeout giữa chừng: xử lý trạng thái không xác định
+## 18. Mid-Flight Timeouts: Handling Unknown Outcomes
 
-Một lệnh xóa tới database thành công, nhưng worker crash trước khi commit audit. Có hai sự thật:
+A database deletion succeeds, yet the worker crashes before committing the audit record. Two facts hold:
 
-- Data có thể đã được xóa.
-- Evidence của orchestrator chưa ghi đủ.
+- Data may already be deleted.
+- The orchestrator lacks committed proof.
 
-Trạng thái đúng là **UNKNOWN_PENDING_RECONCILIATION**, không tự coi cả thất bại lẫn thành công.
+The accurate state is **`UNKNOWN_PENDING_RECONCILIATION`**—assuming neither failure nor success automatically.
 
-### 18.1. Ba cách đối soát
+### 18.1. Three Reconciliation Paths
 
-1. **Idempotency lookup:** API hỗ trợ tra theo operation key.
-2. **Read-after-delete verification:** truy vấn đúng scope và quyền, hiểu semantics replica/soft-delete.
-3. **Durable audit/outcome endpoint:** adapter trả kết quả gắn transaction/version.
+1. **Idempotency lookup:** query the API by operation key.
+2. **Read-after-delete verification:** query within exact scope/permissions, accounting for replica or soft-delete semantics.
+3. **Durable audit/outcome endpoint:** adapter returns committed transaction/version state.
 
-Không phải lúc nào có đủ ba. Ghi **verification limits** và escalations.
+All three are not always available; document **verification limits** and escalations.
 
-### 18.2. Đọc sau xóa cũng có thể stale
+### 18.2. Read-After-Delete Can Still Read Stale State
 
-Search index eventual consistency hoặc DB read replica lag có thể tạm trả record cũ. Cần **consistency boundary, watermark, version/replication status** trước khi kết luận DELETE đã thất bại.
+Search index eventual consistency or DB read-replica lag may return stale records momentarily. Account for **consistency boundaries, replication watermarks, and versions** before concluding `DELETE` failed.
 
-### 18.3. Tránh xác minh bằng cách tạo bản sao thừa
+### 18.3. Verify Without Creating Redundant Copies
 
-Một job kiểm chứng không nên export toàn bộ hồ sơ bị xóa sang hệ thống mới. Có thể dùng **count, scoped identifiers, test markers, object existence checks và sanitized evidence**.
+Verification jobs must not export entire deleted records into a new audit store. Rely on **counts, scoped IDs, synthetic test markers, object-existence checks, and sanitized evidence**.
 
-## 19. Partial failure trong hệ thống phân tán
+## 19. Partial Failures in Distributed Systems
 
-Một yêu cầu có thể liên quan nhiều nơi:
+One request can span many stores:
 
 ~~~text
 Primary DB            VERIFIED_REMOVED
@@ -547,60 +547,60 @@ AI feature store      UNKNOWN_MAPPING
 Overall case          PARTIALLY_COMPLETED
 ~~~
 
-### 19.1. Không rollback bằng cách hồi sinh dữ liệu đã xóa
+### 19.1. Do Not "Roll Back" by Resurrecting Disposed Data
 
-Một mô hình **distributed saga** có thể dùng để điều phối nhiều bước, nhưng **compensating action của xóa không phải “phục hồi dữ liệu đã disposed”** theo mặc định. Việc tạo lại dữ liệu có thể trái luật hoặc quyền của chủ thể. Saga nên tập trung vào **stateful progress, retries, compensation không gây tiết lộ mới và escalation**.
+A **distributed saga** can coordinate multi-step workflows, yet the **compensating action for deletion is not restoring already-disposed data** by default. Recreating data can violate applicable laws or user rights. Sagas should focus on **stateful progress, retries, non-disclosing compensation, and escalation**.
 
-### 19.2. Cần nghĩa vụ cấp hệ thống
+### 19.2. System-Level Obligations Differ
 
-Một adapter có thể thuộc **required verified targets**, adapter khác có **valid backup lifecycle exemption**. Outcome tổng phải dựa trên **quyết định được duyệt**, không đếm mọi adapter đều phải trả DELETED tuyệt đối.
+Some adapters are **mandatory verified targets**, while others hold **validated backup lifecycle exemptions**. Overall status reflects **approved policy decisions**, rather than demanding every adapter report `DELETED` verbatim.
 
-### 19.3. Partial không đồng nghĩa có thể đóng
+### 19.3. Partial Never Allows Blanket Closure
 
-Nếu chưa xử lý vendor records liên quan mà UI báo “đã xóa dữ liệu hoàn toàn”, hệ thống không trung thực. Cần giữ case và phản hồi đúng luật/tình trạng thực.
+Showing "all your data has been deleted" in the UI while vendor copies remain unprocessed is misleading. Keep the case open and communicate truthfully under applicable law.
 
-## 20. Revalidation và chống time-of-check/time-of-use (TOCTOU)
+## 20. Revalidation and Guarding Against TOCTOU
 
-Một lệnh xóa có thể được tạo ngày thứ Hai, thực thi ngày thứ Tư sau outage.
+A deletion command created on Monday might finally execute on Wednesday after an outage.
 
-### 20.1. Những thay đổi cần xét
+### 20.1. Changes Requiring Re-Evaluation
 
-- Legal hold mới được ban hành hợp lệ.
-- Một phần dữ liệu chuyển sang nghĩa vụ giữ riêng.
-- Subject/tenant ownership được sửa.
-- Chính sách/luật hoặc điều kiện xử lý đổi.
-- Data product được migrate.
-- Record generation hoặc external ID thay.
-- Vendor API/contract version đổi.
-- Quyền thực thi của service account bị thu hồi.
-- Chủ thể có case đang tranh chấp tính chính xác.
-- Phát hiện yêu cầu ban đầu có sai phạm vi.
-- Dữ liệu đã được xử lý ở adapter khác.
-- Sự cố đang diễn ra cần bảo toàn bằng chứng.
+- A new legal hold was validly issued.
+- A subset moved under an independent retention duty.
+- Subject or tenant ownership changed.
+- Policy, law, or processing conditions changed.
+- The data product migrated.
+- Record generation or external ID changed.
+- Vendor API or contract version changed.
+- Service account execution permissions were revoked.
+- The subject opened a data-accuracy dispute.
+- Original scope proved inaccurate.
+- Another adapter already processed the data.
+- An active incident requires evidence preservation.
 
-### 20.2. Quy tắc an toàn
+### 20.2. Safety Rule
 
-Trước một hành động **khó hoàn tác**, kiểm tra những điều kiện bắt buộc còn hiệu lực trong ranh giới giao dịch/authorization được thiết kế. Không cho retry worker **tự ra quyết định pháp lý mới** khi có conflict.
+Prior to **hard-to-reverse actions**, re-verify mandatory conditions inside the designed transaction/authorization boundary. Never let a retry worker **make new legal decisions autonomously** on conflict.
 
-### 20.3. Revalidation không phải lý do trì hoãn vô hạn
+### 20.3. Revalidation Must Not Become Indefinite Delay
 
-Nếu dependency của policy evaluator bị lỗi liên tục, cần escalation, backup process hợp lệ và theo dõi thời hạn nghĩa vụ. Không dùng “không thể kiểm tra hold” thành mặc định giữ mãi mà không ai xử lý.
+If the policy evaluator dependency repeatedly fails, escalate, execute approved fallback procedures, and watch obligation deadlines. Never default "cannot check hold" into perpetual unowned retention.
 
-## 21. Scope binding và ngăn xóa nhầm tenant
+## 21. Scope Binding and Preventing Cross-Tenant Deletion
 
-Một nhà cung cấp có thể dùng external ID **12345** cho cả customer A và B trong những namespace khác nhau.
+A vendor may assign external ID **`12345`** to both Customer A and Customer B in separate namespaces.
 
-### 21.1. Mẫu sai
+### 21.1. Anti-Pattern
 
 ~~~javascript
-// Sai: thiếu tenant và data generation.
+// Wrong: missing tenant and data generation.
 await vendor.deleteUser(request.externalUserId);
 ~~~
 
-### 21.2. Mẫu có ràng buộc hơn
+### 21.2. Tightly Scoped Pattern
 
 ~~~javascript
-// Pseudocode: phải kiểm tra contract, mapping và quyền.
+// Pseudocode: verify contract, mapping, and authorization.
 await vendorAdapter.deleteScopedSubject({
   tenantRef: approvedDecision.tenantRef,
   externalSubjectRef: verifiedMapping.externalSubjectRef,
@@ -611,33 +611,33 @@ await vendorAdapter.deleteScopedSubject({
 });
 ~~~
 
-### 21.3. Không dùng email để “tìm gần đúng”
+### 21.3. Never Use Email for "Fuzzy Lookup"
 
-Email có thể đổi hoặc được tái sử dụng. Xóa mọi record trùng email mà không phân biệt **identity, tenant, chủ thể và nghĩa vụ** có thể làm mất dữ liệu người khác.
+Email addresses change and get recycled. Deleting every record matching an email without binding **identity, tenant, subject, and obligation** risks wiping someone else's data.
 
-### 21.4. Kiểm thử với hai tenant giả
+### 21.4. Test with Two Synthetic Tenants
 
-Tạo cùng numeric ID ở tenant A/B; lệnh của A không được xóa, ẩn, hạn chế hoặc tạo event cho B. Không thử bằng hồ sơ người thật ngoài phạm vi được cấp phép.
+Create identical numeric IDs across Tenant A and Tenant B; commands for A must never delete, hide, restrict, or emit events for B. Never test against real user profiles outside authorized bounds.
 
-## 22. Xóa dữ liệu tại primary DB: giao dịch và bằng chứng
+## 22. Primary DB Deletion: Transactions and Proof
 
-Một adapter primary DB có thể thực hiện delete/update trong transaction phù hợp.
+A primary DB adapter executes deletes/updates within appropriate transaction boundaries.
 
-### 22.1. Những biện pháp cơ bản
+### 22.1. Baseline Safeguards
 
-- Xác định **record owner, tenant, data class và generation**.
-- Kiểm tra **policy/hold** và quyền tương ứng.
-- Dùng điều kiện WHERE chính xác; không xóa theo field không ổn định.
-- Với nhiều bảng, xem giao dịch/cascade phù hợp nhưng không xóa vượt scope.
-- Ghi **outcome metadata và version** trong boundary đáng tin.
-- Kiểm tra ảnh hưởng của **triggers, cascades, audit logs, replication**.
-- Test retry khi transaction commit nhưng response mất.
-- Không đánh dấu xóa thành công chỉ vì không gặp exception nếu câu lệnh nhắm sai bản ghi.
+- Verify **record owner, tenant, data class, and generation**.
+- Check **policy/holds** and permissions.
+- Use precise `WHERE` predicates; never delete on mutable fields.
+- Across multiple tables, inspect cascades/transactions carefully so scope is never exceeded.
+- Write **outcome metadata and versions** inside a reliable trust boundary.
+- Inspect side effects from **triggers, cascades, audit logs, and replication**.
+- Test retries when transactions commit yet responses drop.
+- Never mark deletion successful merely because zero exceptions occurred if the predicate missed the right row.
 
-### 22.2. Ví dụ SQL minh họa với scope
+### 22.2. Scoped SQL Example
 
 ~~~sql
--- Ví dụ giáo dục: không chạy trực tiếp lên dữ liệu thật.
+-- Educational example: do not run directly on live data.
 DELETE FROM learner_progress
 WHERE learner_ref = :verified_learner_ref
   AND tenant_ref = :authorized_tenant_ref
@@ -645,95 +645,95 @@ WHERE learner_ref = :verified_learner_ref
   AND retention_state = 'approved_for_disposition';
 ~~~
 
-Phần kiểm tra hold và decision phải được thiết kế nhất quán với transaction, vì chỉ dựa vào cột **retention_state** có thể chưa đủ nếu hold vừa thay.
+Hold and decision checks must remain consistent with the transaction, since relying solely on a `retention_state` column can race with newly activated holds.
 
-### 22.3. DELETE 0 rows: phải diễn giải
+### 22.3. Interpreting `DELETE 0 rows`
 
-Có thể record đã xóa, có thể generation sai, có thể tenant sai, có thể trạng thái bị đổi. Adapter cần phân loại **ALREADY_SATISFIED, SCOPE_MISMATCH, CONCURRENT_CHANGE, UNKNOWN** dựa trên bằng chứng đáng tin, không mặc định 0 là thành công.
+Zero affected rows may indicate prior deletion, wrong generation, wrong tenant, or changed state. The adapter must distinguish **`ALREADY_SATISFIED`, `SCOPE_MISMATCH`, `CONCURRENT_CHANGE`, and `UNKNOWN`** using trusted evidence rather than assuming 0 means success.
 
-## 23. Read replicas và eventual consistency
+## 23. Read Replicas and Eventual Consistency
 
-Một DELETE thành công trên primary có thể chưa xuất hiện ở replica ngay tức khắc.
+A `DELETE` committed on primary may not immediately appear on read replicas.
 
-### 23.1. Kiểm chứng ở đúng lớp
+### 23.1. Check the Right Layer
 
-- Primary transaction committed?
-- Replication log position/watermark đã qua mốc xóa?
-- Query service vẫn truy vấn replica cũ?
-- Connection cache hoặc ORM identity map giữ object?
-- Có failover tới replica chưa cập nhật?
-- Replica đã trở thành primary ở thời điểm nào?
-- Có nguồn downstream khác tái tạo record?
+- Did the primary transaction commit?
+- Has replication log position/watermark passed the deletion point?
+- Are query services still reading a lagging replica?
+- Do connection caches or ORM identity maps retain old entities?
+- Did failover promote an un-caught-up replica?
+- When did a replica become primary?
+- Did a downstream writer recreate the record?
 
-### 23.2. Retry xóa primary không sửa được replica lag
+### 23.2. Retrying Primary Deletes Does Not Fix Replica Lag
 
-Nếu primary đã xóa mà replica chưa nhận event, lặp DELETE vào primary có thể chẳng làm thay đổi gì. Cần xử lý **replication health, consistency gate, routing hoặc tạm hạn chế query**.
+If primary already deleted the row while a replica lags, hammering primary with repeated `DELETE` accomplishes nothing. Fix **replication health, consistency gates, read routing, or temporary query restrictions**.
 
-### 23.3. Tránh khẳng định “không còn dữ liệu” trên một query duy nhất
+### 23.3. Avoid Claiming "No Data Remains" from a Single Query
 
-Đọc một replica có kết quả 0 không chứng minh backup, data warehouse hoặc vendor đã xử lý. Kiểm chứng theo **copy graph**.
+Reading zero rows on one replica never proves backups, warehouses, or vendors are cleared. Verify across the **copy graph**.
 
-## 24. Search index và materialized views
+## 24. Search Indexes and Materialized Views
 
-Một record có thể bị xóa khỏi source nhưng còn nằm trong search index, document cache, snippet hoặc materialized view.
+A record deleted from the source may persist inside search indexes, document caches, snippets, or materialized views.
 
-### 24.1. Các điểm lỗi
+### 24.1. Failure Modes
 
-- Index worker timeout.
-- Delete event bị mất.
-- Index có document ID khác source.
-- Reindex chạy từ snapshot cũ.
-- Search cache giữ snippet.
-- Multi-tenant search filter lỗi.
-- Index replication trễ.
-- Vector index vẫn có chunk/embedding.
-- View refresh thất bại.
+- Index worker timeouts.
+- Dropped delete events.
+- Mismatched document IDs between source and index.
+- Reindexes running from stale snapshots.
+- Search caches holding snippets.
+- Broken multi-tenant search filters.
+- Index replication lag.
+- Vector indexes retaining chunks/embeddings.
+- Failed view refreshes.
 
-### 24.2. Retry đúng hành động
+### 24.2. Retry the Right Action
 
-Nếu source đã xóa, có thể cần **remove indexed document/rebuild derived index**, không lặp xóa nguồn. Adapter phải biết **source ID → index IDs** và xác minh kết quả tìm kiếm với marker giả.
+Once the source is deleted, retry **index document removal / derived index rebuilds** rather than hammering source deletion. Adapters must map **`source ID → index IDs`** and verify search queries using synthetic markers.
 
-### 24.3. Reindex có thể hồi sinh dữ liệu
+### 24.3. Reindexing Can Resurrect Data
 
-Một background rebuild lấy từ raw event archive quá hạn có thể tạo lại index item. Cần **policy-aware indexing, ingestion filter và deletion ledger**, không chỉ retry remove một lần.
+A background rebuild replaying expired raw event archives can repopulate deleted index entries. Enforce **policy-aware indexing, ingestion filters, and a deletion ledger** instead of single-shot index deletes.
 
-## 25. Cache, CDN và những kết quả trả về cũ
+## 25. Caches, CDNs, and Stale Responses
 
-Một yêu cầu xóa đã xử lý ở backend nhưng cache vẫn trả response chứa dữ liệu.
+Backend deletion may finish while caches continue returning old user data.
 
-### 25.1. Nhóm lỗi
+### 25.1. Failure Modes
 
-- Invalidation request bị drop.
-- TTL dài hơn mục đích.
-- Cache key không gắn tenant.
-- CDN edge chưa purge.
-- Service worker giữ bản offline.
-- Browser local storage có snapshot.
-- Một cache refresh từ replica stale.
-- Signed link còn hiệu lực.
-- App mobile sync lại dữ liệu sau khi reconnect.
+- Dropped invalidation requests.
+- TTLs exceeding permitted purpose.
+- Tenant-less cache keys.
+- Unpurged CDN edges.
+- Service workers serving offline copies.
+- Browser local storage snapshots.
+- Cache repopulation from a stale replica.
+- Active signed links.
+- Mobile apps re-syncing cached records on reconnect.
 
-### 25.2. Kiểm soát cần thiết
+### 25.2. Required Controls
 
-- Invalidate theo **subject/tenant/data class** hoặc resource tags.
-- Đảm bảo response nhạy cảm có caching policy phù hợp.
-- Kiểm tra key uniqueness, auth và TTL.
-- Retry purge theo API contract, không spam.
-- Ngăn repopulation từ nguồn stale.
-- Kiểm tra client sync/offline events theo quyền.
-- Nhận biết **không thể thu hồi tuyệt đối file đã tải về thiết bị ngoài quản lý**; có kế hoạch hạn chế phân phối và trách nhiệm bên nhận.
+- Invalidate by **subject/tenant/data class** or resource tags.
+- Enforce proper cache-control policies on sensitive responses.
+- Verify key uniqueness, authorization, and TTL bounds.
+- Retry purges per API contract without spamming.
+- Block repopulation from stale read paths.
+- Handle client sync/offline revocation per authorization rules.
+- Recognize that **files downloaded onto unmanaged endpoints cannot be recalled unconditionally**; plan distribution limits and recipient obligations.
 
-### 25.3. Cache TTL không phải đủ nếu trả nhầm người
+### 25.3. Short Cache TTLs Do Not Excuse Cross-Tenant Leaks
 
-Dù cache chỉ giữ vài phút, cross-tenant misdelivery có thể rất nghiêm trọng. **Authorization + tenant isolation** là điều kiện độc lập với thời hạn.
+Even a brief cache hit serving data across tenants can be severe. **Authorization + tenant isolation** operate independently of cache lifetimes.
 
-## 26. Object storage, file versions và bản sao dẫn xuất
+## 26. Object Storage, File Versions, and Derived Copies
 
-Một đối tượng trong object storage không chỉ có một key. Có thể có **phiên bản cũ, thumbnail, preview, file chuyển mã, OCR output, CDN cache, replicated object, archive tier và backup**.
+An object in object storage is rarely just one key. It can spawn **prior versions, thumbnails, previews, transcoded files, OCR text, CDN caches, replicated copies, archive tiers, and backups**.
 
-### 26.1. Delete marker khác xóa phiên bản
+### 26.1. Delete Markers vs. Version Removal
 
-Một object storage có **versioning** có thể trả 404 sau khi thêm delete marker, trong khi **non-current versions** còn tồn tại theo lifecycle. Adapter phải nêu rõ outcome:
+Versioned object storage returns `404` after placing a delete marker while **non-current versions** survive under lifecycle rules. Adapters should report granular outcomes:
 
 ~~~text
 OBJECT_MARKED_DELETED
@@ -744,9 +744,9 @@ REPLICATION_CLEANUP_PENDING
 VERIFICATION_COMPLETE_FOR_DEFINED_SCOPE
 ~~~
 
-Không gộp tất cả thành DELETE_SUCCESS chỉ vì không tải được URL hiện tại.
+Never collapse all of these into `DELETE_SUCCESS` merely because the current URL stopped resolving.
 
-### 26.2. Đường đi của một tệp bài nộp
+### 26.2. Lineage of an Assignment Upload
 
 ~~~mermaid
 flowchart TD
@@ -769,33 +769,33 @@ flowchart TD
     K --> I
 ~~~
 
-Một thao tác xóa file cần kiểm tra **tập hậu duệ liên quan** theo chính sách, không chỉ original.
+Deleting a file requires inspecting **its descendants** per policy, not just the original key.
 
-### 26.3. Retry khi xóa nhiều phiên bản
+### 26.3. Retrying Multi-Version Cleanup
 
-Có thể phải xử lý hàng trăm version IDs; nếu batch chỉ xóa được một số, lưu **checkpoint theo object/version group** và retry **phần còn thiếu**, không làm lại mù toàn bộ và không gọi xóa bản mới được tạo hợp pháp sau quyết định cũ.
+Cleaning up hundreds of version IDs may partially fail mid-batch; store **checkpoints per object/version batch** and retry **only remaining items**, avoiding blind restarts or deleting newly added legitimate versions created after the prior decision.
 
-### 26.4. Object retention lock và legal hold
+### 26.4. Object Retention Locks and Legal Holds
 
-Nếu object ở chế độ lưu không thể sửa/xóa theo nghĩa vụ hợp lệ, adapter phải báo **BLOCKED_BY_VALID_RETENTION** kèm evidence, không tìm cách bypass root/admin để ép xóa. Nếu retention lock đặt sai, cần review và remediation theo thẩm quyền.
+If an object sits under an immutable retention lock for valid obligations, the adapter must return **`BLOCKED_BY_VALID_RETENTION`** with evidence rather than trying root/admin bypasses to force deletion. Misconfigured locks require authorized review and remediation.
 
-### 26.5. Xóa link không thu hồi file đã tải
+### 26.5. Deleting Links Does Not Recall Downloaded Files
 
-Thu hồi signed URL/capability có thể giảm truy cập tương lai. Nó không bảo đảm một bên nhận đã tải file không còn bản sao; cần **recipient/contract obligations và risk assessment**.
+Revoking signed URLs/capabilities prevents future downloads. It cannot guarantee recipients have not kept local copies; rely on **recipient/contract obligations and risk assessment**.
 
-## 27. Event streaming, Kafka-like logs và dead-letter
+## 27. Event Streaming, Kafka-Like Logs, and Dead Letters
 
-Các hệ thống event streaming có thể là nguồn phục hồi dữ liệu dù primary đã dispose.
+Event streams can reintroduce data even after primary storage disposes of it.
 
-### 27.1. Phân biệt ba lớp
+### 27.1. Distinguish Three Layers
 
-1. **Event retention:** Message còn trong log/partition cho tới khi hết hạn hoặc compact theo policy.
-2. **Processing eligibility:** Consumer có còn được xử lý record cho mục đích hiện hành không?
-3. **Derived copies:** Warehouse/search/analytics đã tạo thêm gì từ event?
+1. **Event retention:** messages remain in logs/partitions until TTL expiry or compaction per policy.
+2. **Processing eligibility:** may consumers still process the record under current purposes?
+3. **Derived copies:** what have warehouses, search, and analytics built from the stream?
 
-Xóa primary không tự động xóa các message trong event bus hoặc dữ liệu đã tạo ở consumer.
+Deleting primary storage neither clears event logs automatically nor removes consumer-built tables.
 
-### 27.2. Retry khi consumer gặp lỗi
+### 27.2. Consumer Retry Pattern
 
 ~~~text
 Receive event E
@@ -806,83 +806,83 @@ Receive event E
 → ACK only after durable decision
 ~~~
 
-Không dùng cơ chế replay để **đưa dữ liệu đã xóa/hạn chế vào analytics** trái điều kiện xử lý.
+Never allow replay pipelines to **feed erased/restricted data back into analytics** against active constraints.
 
-### 27.3. Poison message và schema evolution
+### 27.3. Poison Messages and Schema Evolution
 
-Một message thuộc schema cũ có thể khiến parser lỗi vĩnh viễn. Retry vô hạn sẽ giữ partition bị chặn. Giải pháp có thể là **migrate parser, quarantine có hạn, ghi evidence, manual review và update data contract**, không lặng lẽ drop nghĩa vụ xóa.
+Legacy-schema messages can fail parsers permanently, stalling partitions on infinite retries. Handle via **parser migration, bounded quarantine, evidence logging, manual review, and data contract updates** rather than silently dropping deletion obligations.
 
-### 27.4. Cẩn trọng với tombstones
+### 27.4. Caution with Tombstones
 
-Tombstone có thể ngăn tái tạo record nhưng bản thân chứa **subject reference và trạng thái xử lý**, có thể là dữ liệu cá nhân. Thiết kế quyền, thời hạn và cách xóa ledger khi hợp lệ.
+Tombstones prevent record reconstruction yet still carry **subject references and processing states**, potentially constituting personal data. Govern permissions, retention, and ledger pruning cleanly.
 
-### 27.5. Không tự hứa physical per-message erase
+### 27.5. Never Promise Instant Physical Per-Message Erasure
 
-Một số streaming platforms có đặc điểm segment retention hoặc compaction thay vì xóa ngay mỗi message. Cần **policy, access restriction, retention, replay prevention và hạn kỹ thuật được đánh giá**.
+Append-only streaming systems typically rely on segment retention or compaction rather than immediate in-place message erasure. Enforce **policy gates, access restrictions, retention, replay prevention, and documented technical limits**.
 
-## 28. Data warehouse, ETL và kết quả xóa “chưa materialize”
+## 28. Data Warehouses, ETL, and "Unmaterialized" Deletions
 
-Một job xóa ở warehouse có thể hoạt động bất đồng bộ, cần compaction, update materialized views hoặc refresh exports.
+Warehouse deletion jobs commonly run asynchronously, needing compaction, materialized view refreshes, or export updates.
 
-### 28.1. Các failure modes
+### 28.1. Failure Modes
 
-- Query job submitted nhưng chưa chạy.
-- Job chạy nhưng chỉ ảnh hưởng staging table.
-- Một partition không được quét.
-- Permission không cho xóa row.
-- SQL filter thiếu tenant.
-- External tables trỏ về bản lưu chưa dọn.
-- Materialized view vẫn chứa dữ liệu.
-- Cache của BI/query result còn bản cũ.
-- Snapshot/clone của warehouse tồn tại.
-- ETL backfill tái nạp dữ liệu.
-- Derived features chứa ID liên kết.
-- Export CSV đã rời hệ thống.
+- Query job submitted yet still queued.
+- Job updated staging tables only.
+- One partition skipped in scan.
+- Missing row-delete permissions.
+- SQL filter omitted tenant ID.
+- External tables point at uncleaned storage.
+- Materialized views still cache records.
+- BI/query-result caches hold old outputs.
+- Warehouse snapshots/clones persist.
+- ETL backfills re-ingest old data.
+- Derived features retain linked IDs.
+- CSV exports already left the platform.
 
-### 28.2. Thực hiện theo data product
+### 28.2. Execute per Data Product
 
-Một adapter nên liệt kê **raw, staging, curated, views, BI exports và derived datasets** liên quan. Nếu xóa raw nhưng aggregate có thể suy ra người từ nhóm nhỏ, cần phân tích riêng.
+Adapters should catalog related **raw, staging, curated, views, BI exports, and derived datasets**. If raw data is purged while small-group aggregates allow re-identification, perform dedicated analysis.
 
-### 28.3. Retry đúng job và đúng partition
+### 28.3. Retry the Specific Job and Partition
 
-Khi warehouse trả **job_id**, không submit lại vô hạn một thao tác chưa rõ kết quả; ưu tiên **poll job state**, kiểm tra idempotency và so metadata/record scope. Nếu chỉ một partition lỗi, retry phần đó theo policy.
+When a warehouse returns a **`job_id`**, poll job status rather than resubmitting duplicates blindly; check idempotency and reconcile metadata/record scope. Retry only failed partitions per policy.
 
-### 28.4. Không dùng COUNT(*) không scope làm verification
+### 28.4. Never Use Unscoped `COUNT(*)` as Proof
 
-COUNT(*) = 0 trong một view không chứng minh không còn ở raw tables, backups hoặc exports. Cần **source-to-copy reconciliation và scope theo tenant/subject/purpose**.
+`COUNT(*) = 0` on one view never clears raw tables, backups, or exports. Perform **source-to-copy reconciliation scoped by tenant, subject, and purpose**.
 
-## 29. Logs, traces và hệ thống giám sát
+## 29. Logs, Traces, and Monitoring Systems
 
-Một yêu cầu xóa có thể gặp **observability systems** khó xử lý từng record và có mục đích bảo mật riêng.
+Deletion workflows frequently collide with **observability systems** that resist per-record surgical deletion and serve independent security functions.
 
-### 29.1. Vì sao log là trường hợp khó?
+### 29.1. Why Logs Are Difficult
 
-Một service có thể log **email, IP, user ID, token, request URL, health note** trong các thời điểm khác nhau. Log được nhân sang centralized collector, SIEM, cloud storage và vendor. Nếu retention quá dài, việc xóa từng subject ở log có thể khó hơn ở database.
+Services can log **emails, IPs, user IDs, tokens, request URLs, and health notes** across timestamps, replicating into collectors, SIEMs, cloud buckets, and vendors. Overlong retention makes per-subject log deletion far harder than DB deletion.
 
-### 29.2. Ưu tiên giảm dữ liệu từ nguồn
+### 29.2. Prefer Data Minimization at the Source
 
-- Không log token hoặc secret.
-- Không ghi raw request/response body mặc định.
-- Dùng field allowlist cho structured logging.
-- Tránh email trong metric labels hoặc URLs.
-- Tránh free text nhạy cảm trong spans và traces.
-- Giữ audit metadata tối thiểu thay full data.
-- Có lịch lưu theo loại log và mục đích.
-- Theo dõi các bản sao log ở vendor/subprocessor.
+- Never log tokens or secrets.
+- Disable raw request/response body logging by default.
+- Enforce field allowlists in structured logs.
+- Avoid putting emails in metric labels or URL paths.
+- Keep sensitive free text out of spans and traces.
+- Log minimal audit metadata instead of full payloads.
+- Set retention per log type and purpose.
+- Track log copies replicated to vendors/subprocessors.
 
-### 29.3. Khi cần xử lý log cũ
+### 29.3. Handling Historical Logs
 
-Đánh giá **điều kiện quyền/xóa/ngoại lệ, khả năng tìm đúng subject, mức nhạy cảm, kỹ thuật redaction/rotation, retention lifecycle và access restriction**. Không ra lệnh xóa mọi security log có thể phải giữ hợp lệ hoặc phá chứng cứ sự cố.
+Assess **rights/erasure preconditions and exceptions, subject searchability, sensitivity, redaction/rotation techniques, retention lifecycles, and access restrictions**. Never wipe security logs indiscriminately if valid retention or incident evidence obligations apply.
 
-### 29.4. Retry log deletion có thể không hỗ trợ
+### 29.4. Log Platforms May Not Support Record-Level Retries
 
-Một log platform có thể chỉ hỗ trợ **delete dataset/partition** hoặc retention window, không xóa cá nhân. Adapter phải báo chính xác **UNSUPPORTED_GRANULARITY** và chuyển governance review; không fake success.
+A logging platform may only permit **dataset/partition deletion** or retention windows rather than individual record deletes. Report **`UNSUPPORTED_GRANULARITY`** accurately and escalate to governance review rather than faking success.
 
-## 30. AI, embeddings, feature stores và model providers
+## 30. AI, Embeddings, Feature Stores, and Model Providers
 
-Một tài liệu học tập đã được xóa ở nguồn nhưng còn trong **RAG index**, embedding, feature store, prompt logs hoặc snapshot đánh giá model.
+Learning materials deleted from source storage may linger in **RAG indexes**, embeddings, feature stores, prompt logs, or model evaluation snapshots.
 
-### 30.1. Lineage của dữ liệu AI
+### 30.1. AI Data Lineage
 
 ~~~mermaid
 flowchart TD
@@ -897,75 +897,75 @@ flowchart TD
     G --> J[Downstream feature store]
 ~~~
 
-### 30.2. Khi xóa nguồn
+### 30.2. When Deleting the Source
 
-- Xác định các **chunks/index entries** liên quan.
-- Xem embeddings/metadata còn liên kết cá nhân không.
-- Xác định prompt/cache/output liên quan theo purpose và điều kiện.
-- Gửi yêu cầu tới model provider khi vai trò/hợp đồng cho phép.
-- Xác minh loại bỏ khỏi retrieval, không chỉ xóa UI chat.
-- Ngăn rebuild từ snapshot/source cũ.
-- Phân biệt dữ liệu dùng **inference** và dùng **training/model improvement**.
+- Identify related **chunks and index entries**.
+- Check whether embeddings/metadata remain linkable to individuals.
+- Assess prompts, caches, and outputs per purpose and conditions.
+- Issue deletion instructions to model providers where roles/contracts permit.
+- Verify removal from retrieval results, not merely chat UI history.
+- Block rebuilds from stale snapshots/sources.
+- Distinguish **inference data** from **training/model-improvement data**.
 
-### 30.3. Retry xóa vector index
+### 30.3. Retrying Vector Index Removal
 
-Một API remove vector theo ID có thể thành công nhưng query index replica vẫn trả chunk cũ. Cần version/consistency checks và test với **synthetic markers**, không dùng retrieval của người thật ngoài quyền.
+An ID-based vector delete may succeed while index replicas still serve cached chunks. Enforce version/consistency checks and test with **synthetic markers** rather than unauthorized real-user retrieval checks.
 
-### 30.4. Không giả định có API “untrain user”
+### 30.4. Never Assume an "Untrain User" API Exists
 
-Một mô hình có thể không hỗ trợ xóa ảnh hưởng của một subject trực tiếp. Cần **đánh giá pháp lý/chuyên môn, hồ sơ xử lý, bản dữ liệu training/evaluation, khả năng remediation và rủi ro còn lại**, không hứa technical erasure toàn model khi không có phương pháp được xác minh.
+Models typically lack direct per-subject weight erasure. Perform **legal/technical evaluation, processing records review, training/eval dataset checks, remediation assessment, and residual risk tracking** rather than promising full model unlearning without a verified method.
 
-### 30.5. Đừng dùng “vector không chứa tên” để loại khỏi scope
+### 30.5. Do Not Exclude Vectors Claiming "No Names Inside"
 
-Embeddings và nhãn có thể còn liên kết người hoặc suy diễn thông tin. Cần xét khả năng nhận dạng trong bối cảnh thực tế.
+Embeddings and metadata labels can remain linkable or allow inference in real contexts.
 
-## 31. Vendor/processor: retry ở bên ngoài hệ thống
+## 31. Vendors/Processors: Retrying Outside Your System
 
-Xóa tại vendor là bài toán phối hợp **API, hợp đồng, vai trò xử lý và bằng chứng**, không chỉ HTTP.
+Vendor deletion coordinates **APIs, contracts, processing roles, and evidence**, not merely HTTP calls.
 
-### 31.1. Trước khi gửi
+### 31.1. Before Sending Commands
 
-1. Xác định vendor là **processor, subprocessor hay controller độc lập** trong hoạt động cụ thể.
-2. Kiểm tra chỉ dẫn/điều kiện và thẩm quyền theo hợp đồng/luật.
-3. Ánh xạ đúng subject/tenant/customer account.
-4. Chọn action và dataset đúng: delete, restrict, return hoặc terminate.
-5. Biết endpoint, region, môi trường và credentials đã duyệt.
-6. Xem vendor có operation ID/idempotency key/status API?
-7. Biết khả năng xử lý **logs, backups, sub-subprocessors**.
-8. Có owner, contact escalation và hạn xử lý nghĩa vụ.
-9. Không gửi full profile/ID giấy tờ khi chỉ cần reference phù hợp.
-10. Không gọi API thật bằng dữ liệu người dùng để test lỗi chưa được phép.
+1. Determine whether the vendor acts as **processor, subprocessor, or independent controller** for that activity.
+2. Verify contractual/statutory instructions, conditions, and authority.
+3. Map exact subject, tenant, and customer account identifiers.
+4. Choose the right action and dataset: delete, restrict, return, or terminate.
+5. Confirm approved endpoint, region, environment, and credentials.
+6. Check whether the vendor supports operation IDs, idempotency keys, or status APIs.
+7. Understand handling of **logs, backups, and sub-subprocessors**.
+8. Assign an owner, escalation contact, and obligation deadline.
+9. Omit full profiles/ID documents when scoped references suffice.
+10. Never send real user data to live vendor APIs just to test fault paths unapproved.
 
-### 31.2. Các trạng thái vendor cần phân biệt
+### 31.2. Vendor States to Distinguish
 
-| Vendor status | Hệ thống nên hiểu |
+| Vendor Status | How Your System Should Interpret It |
 | --- | --- |
-| REQUEST_RECEIVED | Đã nhận request |
-| QUEUED | Chưa thực thi |
-| EXECUTING | Đang xử lý |
-| MAIN_STORE_DELETED | Chỉ kho chính đã xử lý |
-| BACKUP_LIFECYCLE_PENDING | Cần quản trị bản sao theo lịch đã đánh giá |
-| PROCESSOR_CHAIN_PENDING | Còn subprocessor hoặc hệ liên quan |
-| VERIFIED_PER_DEFINED_SCOPE | Đã có bằng chứng cho phạm vi được xác định |
-| BLOCKED_LEGAL_BASIS | Cần đánh giá luật/ngoại lệ |
-| UNKNOWN | Không xác minh được |
-| FAILED_REQUIRES_REVIEW | Không tự retry mù |
+| `REQUEST_RECEIVED` | Request arrived |
+| `QUEUED` | Not yet executed |
+| `EXECUTING` | Processing in progress |
+| `MAIN_STORE_DELETED` | Only primary vendor store confirmed cleared |
+| `BACKUP_LIFECYCLE_PENDING` | Copies governed by assessed backup rotation schedule |
+| `PROCESSOR_CHAIN_PENDING` | Subprocessors or linked subsystems still pending |
+| `VERIFIED_PER_DEFINED_SCOPE` | Evidence verified for defined scope |
+| `BLOCKED_LEGAL_BASIS` | Requires legal/exception review |
+| `UNKNOWN` | Unable to verify |
+| `FAILED_REQUIRES_REVIEW` | Do not retry blindly |
 
-Vendor có thể không hỗ trợ toàn bộ trạng thái. Khi đó cần **mapping rõ và limitations**, không tự diễn giải **ticket closed** thành xóa hoàn toàn.
+Vendors rarely expose every state explicitly. Document **clear state mappings and limitations**, never interpreting "ticket closed" as total deletion.
 
-### 31.3. Retry-After theo contract
+### 31.3. Contract-Aligned `Retry-After`
 
-Một vendor hạn chế 10 yêu cầu/phút không nên bị gọi hàng nghìn DELETE sau outage. Dùng **rate limit, batching khi hỗ trợ, idempotency và escalation channel**.
+A vendor capped at 10 requests/minute must not be slammed with thousands of `DELETE` calls post-outage. Apply **rate limits, supported batching, idempotency, and escalation channels**.
 
-### 31.4. Không giả lập quyền với controller độc lập
+### 31.4. Do Not Presume Processor Control Over Independent Controllers
 
-Nếu bên nhận là controller độc lập cho dữ liệu đã được chia sẻ, tổ chức không mặc nhiên có quyền ra lệnh xóa toàn bộ hệ thống của họ như với processor. Cần xem **nghĩa vụ pháp lý, quan hệ và cơ chế phối hợp quyền**.
+If a recipient acts as an independent controller for shared data, your organization cannot automatically command system-wide deletion as with a processor. Address **legal duties, party relationships, and rights coordination channels**.
 
-## 32. Backup, snapshot, PITR và delete thất bại
+## 32. Backups, Snapshots, PITR, and Deletion Failures
 
-Backup có thể phục vụ DR, tính toàn vẹn và nghĩa vụ phù hợp; một số công nghệ **không cho xóa từng bản ghi ngay** khỏi snapshot.
+Backups protect DR, integrity, and retention duties; many backup technologies **cannot delete individual records immediately** inside immutable snapshots.
 
-### 32.1. Mô hình kết quả trung thực
+### 32.1. Truthful Outcome Reporting
 
 ~~~text
 PRIMARY: VERIFIED_REMOVED
@@ -976,11 +976,11 @@ BACKUP_EXPIRY: GOVERNED_BY_SNAPSHOT_LIFECYCLE
 LEGAL_REVIEW: RECORDED_WHEN_APPLICABLE
 ~~~
 
-Không báo backup DELETED nếu chỉ biết primary đã xử lý.
+Never report backups as `DELETED` when only the primary database cleared.
 
-### 32.2. Restore gây “resurrection”
+### 32.2. Restores Causing "Resurrection"
 
-Một snapshot trước thời điểm disposition có thể chứa record cũ. Nếu restore thẳng vào production rồi cho các consumers chạy, record đã xóa/hạn chế có thể xuất hiện lại.
+A snapshot predating disposition still holds old records. Restoring straight into production and letting consumers run resurrects erased or restricted data.
 
 ~~~mermaid
 flowchart TD
@@ -994,109 +994,109 @@ flowchart TD
     G --> H[Reconcile caches, indexes, queues, vendor sync]
 ~~~
 
-### 32.3. Retry deletion không nên phá recovery
+### 32.3. Retrying Deletion Must Not Destroy Recovery
 
-Không nên vì một DSAR mà xóa toàn bộ backup ở production **không xét khả năng phục hồi, luật và nghĩa vụ còn lại**. Thiết kế backup lifecycle và restore reconciliation phải được thẩm quyền đánh giá và kiểm thử.
+Never purge entire production backups over one DSAR **without considering disaster recovery, laws, and remaining duties**. Backup lifecycles and restore reconciliation require authorized approval and testing.
 
-### 32.4. Failure khi xóa backup hết hạn
+### 32.4. Failures When Expiring Backups
 
-Một snapshot có TTL đã tới hạn nhưng storage policy bị lỗi hoặc object lock bất thường: cần **phân loại, tiếp tục hạn chế quyền và theo dõi remediation**. Không coi "backup exceptions" là giấy phép giữ vô hạn.
+If an expired snapshot fails to purge due to storage policy bugs or misapplied locks, **classify the failure, maintain access restrictions, and track remediation**—never treat "backup exceptions" as indefinite hoarding permission.
 
-## 33. Legal hold, retention obligations và retry bị chặn hợp lệ
+## 33. Legal Holds, Retention Duties, and Legitimately Blocked Retries
 
-Một số yêu cầu xóa có thể đụng dữ liệu đang cần giữ theo luật, tranh chấp hoặc nghĩa vụ khác.
+Deletion requests often encounter data bound by statutory retention, litigation, or other valid obligations.
 
-### 33.1. Phân biệt hai trường hợp
+### 33.1. Distinguish Two Cases
 
-- **Valid hold / obligation:** Quyết định không xóa một phạm vi xác định có cơ sở và thẩm quyền.
-- **System failure to evaluate hold:** Hệ thống không trả lời, chưa biết có hold không.
+- **Valid hold / obligation:** authorized decision with grounds not to delete a defined scope.
+- **System failure evaluating hold:** registry unreachable; existence of holds unknown.
 
-Trường hợp thứ nhất **không nên retry để vượt hold**. Trường hợp thứ hai cần **pause/recovery/escalation** và không tự xóa khi chưa xác minh điều kiện bắt buộc.
+The first **must never be retried past the hold**. The second demands **pausing, recovery, and escalation** rather than blind deletion before verifying preconditions.
 
-### 33.2. Hold phải theo scope
+### 33.2. Holds Must Stay Scoped
 
-Một tranh chấp liên quan **hóa đơn cụ thể** không tự biện minh giữ tất cả clickstream hay health notes. Hold record nên có **case, authority, affected data classes/records, effective time, owner, review trigger và release process**.
+A dispute over **one invoice** does not justify preserving all clickstreams or health notes. Hold records require **case, authority, affected data classes/records, effective timestamp, owner, review trigger, and release workflow**.
 
-### 33.3. Không cho retry xóa bypass bằng admin
+### 33.3. Never Escalate Admin Privileges to Bypass Holds on Retry
 
-Khi adapter trả 403 vì retention lock hợp lệ, tăng quyền để “ép thành công” có thể trái nghĩa vụ. Cần **legal/privacy review, alternative handling và evidence**.
+When an adapter returns `403` from a valid retention lock, using admin overrides to "force success" can breach obligations. Route to **legal/privacy review, alternative handling, and evidence tracking**.
 
-### 33.4. Sau khi hold được tháo
+### 33.4. Once a Hold Is Lifted
 
-Re-evaluate **các nghĩa vụ giữ khác, chính sách hiện hành và quyền của chủ thể** trước khi thực thi các tác vụ chờ. Không mặc định mọi record bị hold phải xóa ngay hoặc giữ mãi.
+Re-evaluate **other retention duties, current policies, and subject rights** before executing queued tasks. Do not assume released records must always be deleted immediately or kept forever.
 
-### 33.5. Restriction thay deletion khi có điều kiện
+### 33.5. Restriction in Place of Deletion When Conditionally Required
 
-Nếu phải giữ nhưng cấm một số mục đích, cần propagate **RESTRICTED** tới search, analytics, vendors và quyền truy cập; không coi tình trạng retention lock là có thể tiếp tục dùng tự do.
+If data must be kept yet secondary purposes are barred, propagate **`RESTRICTED`** across search, analytics, vendors, and access controls—never treat retention locks as permission for unrestricted continued use.
 
-## 34. DSAR và thời hạn thực hiện quyền: deadline-aware retries
+## 34. DSARs and Rights Deadlines: Deadline-Aware Retries
 
-Yêu cầu xóa theo quyền của chủ thể cần xử lý **đúng điều kiện, phạm vi và thời hạn luật áp dụng**. Một job thất bại không làm deadline biến mất.
+Subject deletion requests must be resolved under **applicable legal conditions, scope, and deadlines**. A failing job never erases statutory clocks.
 
-### 34.1. Các mốc cần ghi
+### 34.1. Milestones to Track
 
-- Yêu cầu được tiếp nhận.
-- Danh tính/thẩm quyền được xác minh theo cách phù hợp.
-- Phạm vi và ngoại lệ được đánh giá.
-- Quyết định được phê duyệt.
-- Lệnh xóa/hạn chế được dispatch.
-- Từng adapter thực thi.
-- Kết quả được kiểm chứng.
-- Vendor/subprocessor đã phản hồi đầy đủ hay còn pending.
-- Người dùng nhận thông tin theo luật.
-- Case có issue/exception đang mở cần follow-up.
+- Request received.
+- Identity/authority verified appropriately.
+- Scope and exceptions assessed.
+- Decision approved.
+- Deletion/restriction commands dispatched.
+- Per-adapter execution completed.
+- Outcomes verified.
+- Vendors/subprocessors fully confirmed vs. still pending.
+- Subject notified per applicable law.
+- Open exceptions/issues tracked for follow-up.
 
-### 34.2. Không dùng cùng một deadline cho mọi loại yêu cầu
+### 34.2. Avoid One Deadline Across All Request Types
 
-GDPR, pháp luật Việt Nam, các hợp đồng và quy trình khác có thể có **thời hạn, điều kiện gia hạn hoặc ngoại lệ** khác. Retry scheduler cần nhận **deadline/priority từ workflow có thẩm quyền**, không mã hóa một con số thành “luật chung”.
+GDPR, Vietnamese law, contracts, and other regimes impose differing **timelines, extension rules, and exceptions**. Retry schedulers must read **deadlines/priorities from authorized workflows** rather than hardcoding one universal number.
 
-### 34.3. Escalation trước rủi ro trễ
+### 34.3. Escalate Before Missing Deadlines
 
-Nếu vendor chưa verified và thời hạn nghĩa vụ sắp tới theo quy trình, hệ thống phải báo **responsible owner, privacy/legal và kênh khẩn** theo mức rủi ro. Không chờ retry budget hết rồi mới thông báo.
+If a vendor remains unverified as an obligation deadline approaches, alert **responsible owners, privacy/legal teams, and urgent escalation channels** based on risk—never wait until the retry budget runs dry.
 
-### 34.4. Phản hồi chủ thể phải chính xác
+### 34.4. Subject Communications Must Match Reality
 
-Nếu chỉ xóa primary và còn vendor pending, không nên hứa “mọi bản sao đã được xóa hoàn toàn” khi chưa có bằng chứng. Nội dung phản hồi phải do **quy trình pháp lý/quyền** xác định, diễn đạt đúng việc đã làm và những giới hạn hợp lệ.
+If primary cleared while a vendor remains pending, never claim "all copies completely deleted" without evidence. Authorized **legal/rights workflows** define exact wording describing completed actions and valid limitations.
 
-## 35. Retention expiry khác right-to-erasure request
+## 35. Retention Expiry vs. Right-to-Erasure Requests
 
-Một rule retention chạy định kỳ và một DSAR có thể đều dẫn tới disposal nhưng khác nguồn quyết định.
+Automated retention rules and DSARs can both trigger disposal while originating from different authorities.
 
-| Chiều | Retention schedule | DSAR / other rights workflow |
+| Dimension | Retention Schedule | DSAR / Rights Workflow |
 | --- | --- | --- |
-| Trigger | Hết điều kiện lưu theo policy | Yêu cầu và đánh giá pháp lý |
-| Subject scope | Data class/partition/record được xác định | Chủ thể đã được xác minh và phạm vi quyền |
-| Exceptions | Hold/other obligations | Ngoại lệ quyền và nghĩa vụ giữ tương ứng |
-| Evidence | Policy evaluation, expiration, per-system outcome | Case, thẩm quyền, quyết định, kết quả, phản hồi |
-| Priority | Theo mức rủi ro và lịch áp dụng | Theo nghĩa vụ/thời hạn quyền cụ thể |
-| Retry behavior | Batch/reconciliation hoặc event | Case-specific, có trạng thái để người phụ trách theo dõi |
-| UI message | Không phải lúc nào có message riêng | Phản hồi theo quy trình và luật |
+| Trigger | Storage limit reached per policy | Individual request & legal assessment |
+| Subject scope | Defined data class/partition/record | Verified subject & rights scope |
+| Exceptions | Holds/other obligations | Statutory rights exceptions & retention duties |
+| Evidence | Policy evaluation, expiry, per-system outcome | Case, authority, decision, outcome, notice |
+| Priority | By risk and approved schedule | By statutory/contractual obligation deadline |
+| Retry behavior | Batch/reconciliation or event | Case-tracked with owner visibility |
+| UI message | Not always individually notified | Response per workflow and law |
 
-### 35.1. Không reset retention clock khi retry
+### 35.1. Never Reset Retention Clocks on Retry
 
-Lần retry thứ năm không tạo một trigger nghiệp vụ mới; không được dùng **last_retry_at** làm ngày bắt đầu lưu khiến dữ liệu quá hạn tồn tại mãi.
+The fifth retry does not restart storage duration; never base retention start on **`last_retry_at`**, keeping overdue records alive indefinitely.
 
-### 35.2. Một lệnh có thể bị ảnh hưởng bởi cả hai
+### 35.2. Overlapping Triggers
 
-Nếu dữ liệu đã hết hạn theo policy đồng thời có DSAR, workflow nên **hợp nhất evidence và tránh duplicate side effects** nhưng vẫn giữ **lý do pháp lý và trách nhiệm riêng** cho từng nguồn yêu cầu.
+When retention expiry and a DSAR hit the same record, **merge execution evidence and avoid duplicate side effects** while keeping **separate legal justifications and accountability trails**.
 
-## 36. Monitoring xóa thất bại mà không tạo thêm bản sao cá nhân
+## 36. Monitoring Failed Deletions Without Creating Extra Personal Data
 
-Một hệ thống quan sát tốt nên trả lời:
+Effective observability should answer:
 
-- Bao nhiêu deletion cases đang mở?
-- Bao nhiêu adapter **VERIFIED, UNKNOWN, RETRY_SCHEDULED, BLOCKED**?
-- Độ trễ từ trigger/decision tới completion?
-- Có case gần deadline không?
-- Có record/data class nào quá hạn không có ngoại lệ?
-- Loại lỗi nào tăng đột ngột?
-- Có vendor/region/service nào đang outage?
-- Có dữ liệu đã disposed bị hồi sinh?
-- Có hệ thống nào chưa được inventory hoặc thiếu adapter?
-- Retry có gây tải và chặn xử lý các request khác không?
-- Dữ liệu nhạy cảm có bị đưa vào error logs của retry worker không?
+- How many deletion cases are open?
+- How many adapters stand in **`VERIFIED`, `UNKNOWN`, `RETRY_SCHEDULED`, or `BLOCKED`**?
+- What is the latency from trigger/decision to completion?
+- Are any cases approaching deadlines?
+- Are any records/data classes overdue without valid exceptions?
+- Which error types spiked suddenly?
+- Are any vendors, regions, or services experiencing outages?
+- Has any disposed data resurrected?
+- Are any systems uninventoried or missing adapters?
+- Are retries overloading shared traffic and starving other requests?
+- Is sensitive personal data leaking into retry worker error logs?
 
-### 36.1. Audit ở mức metadata
+### 36.1. Metadata-Level Audit Record
 
 ~~~json
 {
@@ -1113,71 +1113,71 @@ Một hệ thống quan sát tốt nên trả lời:
 }
 ~~~
 
-Ngay cả metadata **subject_ref** có thể liên kết cá nhân nên vẫn cần quyền và retention; không đưa toàn bộ private data vào dashboards.
+Even `subject_ref` metadata can link to individuals and demands RBAC and retention; never dump raw private payloads into dashboards.
 
-### 36.2. Theo dõi coverage
+### 36.2. Track Inventory Coverage
 
-Một job retry có thể chạy hoàn hảo với năm adapters nhưng bỏ sót subprocessor mới. Phải có **copy inventory completeness**, đối chiếu observed vs registered, tránh kết luận toàn bộ data đã disposed chỉ vì số lỗi trong tập adapter biết tới bằng 0.
+A retry job might run flawlessly across five adapters while missing a new subprocessor. Maintain **copy inventory completeness**, comparing observed stores against registered targets—zero errors across known adapters never proves zero leftover data overall.
 
-## 37. KPI và SLO vận hành deletion/retry
+## 37. Operational Deletion/Retry KPIs and SLOs
 
-| Chỉ số | Giá trị quản trị | Giới hạn diễn giải |
+| Metric | Governance Value | Interpretation Limits |
 | --- | --- | --- |
-| Tỷ lệ cases VERIFIED_COMPLETE | Kết quả xuyên hệ thống | Cần biết phạm vi mandatory và exceptions |
-| Số cases PARTIALLY_COMPLETED | Nghĩa vụ chưa xong | Không che trong thành công primary |
-| Số UNKNOWN outcomes | Rủi ro trạng thái không rõ | Có thể cần reconciliation, không retry mù |
-| Tuổi backlog retry | Mức tồn đọng | Cần chia theo severity/data class |
-| Time to verify per adapter | Hiệu quả hệ thống | Vendor có phương thức xác minh khác nhau |
-| Deadline risk cases | Nguy cơ không đáp ứng nghĩa vụ | Dựa deadline có thẩm quyền |
-| Retry success after transient errors | Độ bền phục hồi | Tỷ lệ cao không chứng minh policy đúng |
-| Permanent errors by class | Schema/IAM/mapping gaps | Không nên bị retry vô hạn |
-| DLQ age và pending owner | Nợ xử lý lỗi | DLQ không phải closure |
-| Duplicate command side effects | Chất lượng idempotency | Phải xem hậu quả, không chỉ số request |
-| Resurrection incidents | Lỗi restore/replay | Cần containment nhanh |
-| Wrong-tenant/wrong-subject attempts | Nguy cơ xóa nhầm | Chặn và điều tra |
-| Vendor ACK-to-VERIFY lag | Gaps chuỗi processor | Cần contract và evidence |
-| Backup expiry/restore tests | Vòng đời và bảo đảm | Không đại diện mọi bản sao |
-| Unknown copy/adapter coverage | Blind spot | Zero findings không có nghĩa zero data |
-| Số trường PII trong retry logs | Privacy of operations | Tránh lưu nội dung để đo |
-| Legal hold conflicts unresolved | Governance gaps | Phải xem hold hợp lệ và review |
-| Jobs blocked by circuit breaker | Dependency health | Không nên mất durable backlog |
+| `% cases VERIFIED_COMPLETE` | Cross-system completion | Depends on mandatory targets and exceptions |
+| `# cases PARTIALLY_COMPLETED` | Unfinished obligations | Must not hide behind primary success |
+| `# UNKNOWN outcomes` | Uncertain state risk | Needs reconciliation, not blind retries |
+| `Retry backlog age` | Backlog severity | Slice by severity and data class |
+| `Time to verify per adapter` | System efficiency | Vendors offer varying proof mechanisms |
+| `Deadline risk cases` | Risk of missed duties | Relies on authorized deadlines |
+| `Retry success after transient errors` | Recovery resilience | High pass rate does not validate policy accuracy |
+| `Permanent errors by class` | Schema/IAM/mapping gaps | Should not churn retries |
+| `DLQ age & pending owner` | Error-handling debt | DLQ is never closure |
+| `Duplicate command side effects` | Idempotency quality | Check real outcomes, not just request counts |
+| `Resurrection incidents` | Restore/replay defects | Demands rapid containment |
+| `Wrong-tenant / wrong-subject attempts` | Wrongful deletion risk | Block and investigate |
+| `Vendor ACK-to-VERIFY lag` | Processor chain gaps | Needs contract and evidence |
+| `Backup expiry / restore tests` | Lifecycle assurance | Not a substitute for every copy type |
+| `Unknown copy / adapter coverage` | Blind spots | Zero findings does not mean zero copies |
+| `# PII fields in retry logs` | Operational privacy | Avoid logging content just to measure |
+| `Unresolved legal hold conflicts` | Governance gaps | Verify valid holds and reviews |
+| `Jobs blocked by circuit breaker` | Dependency health | Durable backlog must stay intact |
 
-### 37.1. Không chỉ đo tỷ lệ HTTP 2xx
+### 37.1. Never Measure Only HTTP 2xx Rates
 
-Một hệ thống có 99,9% DELETE 204 nhưng vẫn còn search index và warehouse có thể không đáp ứng nghĩa vụ. Outcome cần dựa trên **đúng scope, đúng action, lineage và xác minh**.
+A system scoring `99.9%` on `DELETE 204` while leaving search indexes and warehouses untouched still fails obligations. Outcomes depend on **exact scope, right action, lineage, and verification**.
 
-### 37.2. Đặt ngưỡng phù hợp, không biến thành luật tưởng tượng
+### 37.2. Set Context-Driven Thresholds Without Inventing Laws
 
-Retry delay, số lần thử và SLO phải tùy **độ trễ downstream, vendor contract, loại dữ liệu, nghĩa vụ theo luật và rủi ro**. Không coi “3 retries, 15 phút” là nghĩa vụ chung.
+Retry delays, attempt limits, and SLOs depend on **downstream latency, vendor contracts, data classes, legal obligations, and risk**. Never treat "3 retries, 15 minutes" as a universal rule.
 
-## 38. Retry scheduler cần ưu tiên gì?
+## 38. What Should a Retry Scheduler Prioritize?
 
-Một scheduler không nên chỉ lấy message cũ nhất:
+Schedulers should not just pick FIFO messages:
 
-- **Deadline risk:** nghĩa vụ sắp tới hạn.
-- **Sensitivity/impact:** dữ liệu trẻ em, sức khỏe, bản sao lộ rộng.
-- **Current risk exposure:** còn khả năng truy cập/tiếp tục xử lý không?
-- **Number of affected subjects:** số người liên quan.
-- **Dependency health:** vendor đang outage?
-- **Error class:** transient hay permanent?
-- **Attempt history và next eligible retry time**.
-- **Tenant fairness:** một tenant không chiếm toàn bộ worker.
-- **Legal hold/review state:** không xử lý trái quyết định.
-- **Manual escalation path:** owner chịu trách nhiệm.
-- **Security incident containment:** tình huống cần hạn quyền sớm.
+- **Deadline risk:** approaching obligations.
+- **Sensitivity/impact:** children's data, health records, widely exposed copies.
+- **Active risk exposure:** whether data stays readable or actively processed.
+- **Affected subject volume:** scale of impact.
+- **Dependency health:** whether a vendor is currently down.
+- **Error class:** transient vs. permanent.
+- **Attempt history and next eligible retry time.**
+- **Tenant fairness:** one tenant cannot starve all workers.
+- **Legal hold/review state:** never act against active holds.
+- **Manual escalation paths:** named accountable owners.
+- **Security incident containment:** cases needing rapid access revocation.
 
-### 38.1. Ưu tiên không được làm mất bảo vệ người khác
+### 38.1. Prioritization Must Protect Other Users
 
-Ví dụ nhiều job xóa của một enterprise chiếm toàn bộ quota vendor khiến các DSAR khác bị chậm. Dùng **fairness, per-recipient limits và quota reservations** theo chính sách.
+If thousands of enterprise deletions consume all vendor quota, ordinary DSARs stall. Enforce **fairness, per-recipient limits, and quota reservations** by policy.
 
-### 38.2. Trường hợp khẩn cấp không có nghĩa bỏ preconditions
+### 38.2. Urgency Never Skips Preconditions
 
-Một sự cố lộ dữ liệu nhạy cảm có thể cần **ngừng chia sẻ, revoke access, isolate snapshot** trước khi quyết định xóa. Không nên chỉ đặt priority MAX cho một DELETE chưa được xét quyền, legal hold và bằng chứng.
+A sensitive leak may require **halting sharing, revoking tokens, and isolating snapshots** before deciding on deletion. Never set `priority=MAX` on an unvetted `DELETE` lacking authorization, legal-hold checks, and evidence.
 
-## 39. Pseudocode retry scheduler an toàn
+## 39. Safe Retry Scheduler Pseudocode
 
 ~~~javascript
-// Pseudocode đào tạo; nhiều hàm giả định và cần review trước production.
+// Training pseudocode; many helpers are illustrative and need review for production.
 async function scheduleNextAttempt(task, outcome, context) {
   if (outcome.kind === "VERIFIED_COMPLETE") {
     return { action: "CLOSE_ADAPTER_TASK", evidence: outcome.evidenceRef };
@@ -1243,22 +1243,22 @@ async function scheduleNextAttempt(task, outcome, context) {
 }
 ~~~
 
-### 39.1. Cảnh báo về deadline
+### 39.1. Deadline Warning
 
-Hàm **respectProviderRetryAfterAndDeadlines** không thể tự ép vendor phải phục hồi trước hạn luật; nếu deadline và Retry-After xung đột, cần **escalate/alternative remediation**, không gửi quá quota hoặc xóa vượt scope.
+`respectProviderRetryAfterAndDeadlines` cannot force a vendor to recover before a statutory clock expires; if deadlines and `Retry-After` collide, **escalate or apply alternative remediation** rather than violating quotas or scope.
 
-### 39.2. Quan trọng nhất là phân loại outcome
+### 39.2. Outcome Classification Matters Most
 
-Nếu một timeout sau commit bị phân loại “transient” và adapter không idempotent, retry tự động có thể tạo vấn đề. Với trạng thái không biết, **reconcile first**.
+If a post-commit timeout gets misclassified as transient for a non-idempotent adapter, automatic retry causes harm. For unknown states, **reconcile first**.
 
-### 39.3. Lưu state bền vững
+### 39.3. Durable State Persistence
 
-Retry scheduler cần persist **attempt count, next eligible time, decision scope, remote operation ID, error class và outcome**. Không phụ thuộc RAM của worker; sau crash/restart phải tiếp tục đúng.
+Retry schedulers must persist **`attemptCount`, `nextEligibleTime`, `decisionScope`, `remoteOperationId`, `errorClass`, and `outcome`**. Never rely solely on worker RAM; execution must resume cleanly across crashes/restarts.
 
-## 40. Mẫu triển khai adapter theo contract và idempotency
+## 40. Contract- and Idempotency-Driven Adapter Pattern
 
 ~~~javascript
-// Mẫu logic, KHÔNG phải implementation production hoàn chỉnh.
+// Illustrative logic, NOT a complete production implementation.
 async function deleteInAdapter(task, adapter, context) {
   const scopedDecision = await context.authority.getCurrentDecision(
     task.decisionRef
@@ -1296,80 +1296,80 @@ async function deleteInAdapter(task, adapter, context) {
 }
 ~~~
 
-### 40.1. Không copy y nguyên vì thiếu nhiều chi tiết
+### 40.1. Do Not Copy Verbatim—Much Remains Unimplemented
 
-Production cần thiết kế **authentication/authorization, transaction boundaries, schema validation, input signing, rate limiting, replay protections, backpressure, resilience, privacy-safe audit và test của từng adapter**.
+Production adapters require **authentication/authorization, transaction boundaries, schema validation, input signing, rate limiting, replay defenses, backpressure, resilience, privacy-safe auditing, and per-adapter test suites**.
 
-### 40.2. Không tự dùng raw subject data làm idempotency token
+### 40.2. Never Use Raw Subject Data as an Idempotency Token
 
-Một idempotency token nên là reference/canonical hash có kiểm soát, không public **email, họ tên hoặc thông tin nhạy cảm** trên URLs/logs.
+Idempotency tokens should be controlled references or canonical hashes rather than raw **emails, full names, or sensitive details** leaked into URLs and logs.
 
-## 41. Ma trận kiểm thử xóa thất bại và retry
+## 41. Failed Deletion and Retry Test Matrix
 
-| Test ID | Tình huống | Kết quả mong đợi |
+| Test ID | Scenario | Expected Result |
 | --- | --- | --- |
-| DEL-01 | DELETE thành công, worker crash trước ACK | Redelivery không gây tác dụng phụ |
-| DEL-02 | Timeout sau khi vendor đã xóa | Reconcile bằng operation ID trước retry |
-| DEL-03 | Vendor trả 202 Accepted | Không coi là verified ngay |
-| DEL-04 | Vendor trả 429 Retry-After | Respect rate limit và retry policy |
-| DEL-05 | Vendor trả 403 | Dừng/đánh giá quyền, không leo thang tự động |
-| DEL-06 | Schema version không còn hỗ trợ | Manual remediation, không retry mù |
-| DEL-07 | Primary DELETE 0 rows | Phân biệt already removed vs scope mismatch |
-| DEL-08 | Tenant A/B có cùng numeric ID | Không xóa B khi yêu cầu A |
-| DEL-09 | Record generation thay sau khi command tạo | Revalidate, không xóa record mới |
-| DEL-10 | Hold hợp lệ được tạo khi job chờ | Không thực thi trái hold |
-| DEL-11 | Hold service timeout | Không fail-open xóa; escalation |
-| DEL-12 | Hold được tháo | Re-evaluate policy hiện hành |
-| DEL-13 | Search index stale sau DB delete | Retry/remove/reindex và verify |
-| DEL-14 | Replica lag | Không lặp DELETE primary vô ích |
-| DEL-15 | Cache invalidation fails | Retain pending và retry đúng cache adapter |
-| DEL-16 | CDN edge còn bản cũ | Kiểm chứng purge/TTL và scope |
-| DEL-17 | Object delete marker còn versions | Version-aware lifecycle |
-| DEL-18 | Preview/OCR còn sau xóa original | Trace derived copies |
-| DEL-19 | Warehouse job submitted but pending | Poll job, không submit duplicate |
-| DEL-20 | Materialized view chứa record cũ | Refresh/verify |
-| DEL-21 | DLQ retention hết trong khi case còn pending | Nghĩa vụ không bị mất dấu |
-| DEL-22 | Poison message schema sai | Quarantine/review chứ không loop vô hạn |
-| DEL-23 | Retry storm sau vendor outage | Backoff/jitter/rate isolation |
-| DEL-24 | Circuit breaker open | Durable backlog và alert |
-| DEL-25 | DSAR nearing deadline | Escalation theo deadline thật |
-| DEL-26 | Case có vendor ACK nhưng chưa executed | Không overall verified |
-| DEL-27 | Vendor subprocessor còn dữ liệu | Follow-up theo chain/contract |
-| DEL-28 | Backup snapshot trước khi record bị xóa | Restore reconciliation |
-| DEL-29 | Restore vào staging có quyền rộng | Cô lập/quyền và cleanup |
-| DEL-30 | Queue replay hồ sơ đã disposed | Không reintroduce |
-| DEL-31 | Offline mobile sync hồ sơ cũ | Chặn hoặc xử lý theo policy hiện hành |
-| DEL-32 | AI vector index còn chunk | Không xuất hiện trong retrieval test |
-| DEL-33 | AI vendor không hỗ trợ subject delete trực tiếp | Ghi gap/legal remediation |
-| DEL-34 | Logs chứa raw token trong retry diagnostics | Không copy secret |
-| DEL-35 | Missing data copy inventory | Không overall PASS |
-| DEL-36 | Adapter mất IAM permission | Correct owner/escalation, không admin bypass |
-| DEL-37 | Policy version đổi giữa retries | Decision revalidation |
-| DEL-38 | Command bị giao lặp 100 lần | Một outcome nghiệp vụ, không side effects |
-| DEL-39 | Retry scheduler restart | Persisted state và đúng nextAt |
-| DEL-40 | Backoff max reached | Escalate, case vẫn mở |
-| DEL-41 | Invalid external subject mapping | Không xóa theo email đoán |
-| DEL-42 | Controller/processor roles khác nhau | Đúng nghĩa vụ/chỉ dẫn từng bên |
-| DEL-43 | File export từng được tải ngoài hệ thống | Ghi limitation và recipient workflow |
-| DEL-44 | Legal hold được gắn sai quá rộng | Scope review, không giữ tất cả |
-| DEL-45 | Data subject nhận thông báo "đã xóa" khi còn pending | Phản hồi không được nói sai |
-| DEL-46 | Vendor API trả 404 do ID mapping sai | Không coi là verified tự động |
-| DEL-47 | Exemption về retention có hiệu lực | Outcome phản ánh valid exception |
-| DEL-48 | Một adapter trả SUCCESS nhưng verification lỗi | Giữ VERIFY_PENDING/UNKNOWN |
-| DEL-49 | Warehouse chỉ xóa raw, derived table còn | Partial, không overall complete |
-| DEL-50 | Tester không có quyền quét cloud account | COVERAGE_GAP, không PASS |
+| DEL-01 | `DELETE` succeeds, worker crashes pre-ACK | Redelivery produces zero side effects |
+| DEL-02 | Timeout after vendor actually deleted | Reconcile via operation ID prior to retry |
+| DEL-03 | Vendor returns `202 Accepted` | Not immediately marked `VERIFIED` |
+| DEL-04 | Vendor returns `429 Retry-After` | Honors rate limits and retry policy |
+| DEL-05 | Vendor returns `403` | Halts/reviews permissions; zero auto-escalation |
+| DEL-06 | Unsupported schema version | Manual remediation; no blind retry |
+| DEL-07 | Primary `DELETE` affects 0 rows | Separates `ALREADY_REMOVED` vs. `SCOPE_MISMATCH` |
+| DEL-08 | Tenant A and B share numeric ID | Request for A leaves B untouched |
+| DEL-09 | Record generation shifts post-command | Revalidates; leaves new record intact |
+| DEL-10 | Valid hold activates while job queued | Refuses execution against hold |
+| DEL-11 | Hold service times out | Fails safe (blocks delete); escalates |
+| DEL-12 | Hold lifted | Re-evaluates against current policies |
+| DEL-13 | Search index stays stale after DB delete | Retries/removes/reindexes and verifies |
+| DEL-14 | Replica lag | Does not hammer primary `DELETE` uselessly |
+| DEL-15 | Cache invalidation fails | Keeps pending and retries exact cache adapter |
+| DEL-16 | CDN edge serves stale copy | Verifies purge/TTL and scope |
+| DEL-17 | Object delete marker leaves non-current versions | Version-aware lifecycle handling |
+| DEL-18 | Previews/OCR remain after original deleted | Traces and deletes derived copies |
+| DEL-19 | Warehouse job queued but unfinished | Polls job rather than submitting duplicates |
+| DEL-20 | Materialized view still holds stale row | Refreshes and verifies |
+| DEL-21 | DLQ TTL expires while case stays pending | Obligation remains tracked |
+| DEL-22 | Poison message with broken schema | Quarantines/reviews instead of infinite loops |
+| DEL-23 | Retry storm post-vendor outage | Backoff/jitter/rate isolation holds |
+| DEL-24 | Circuit breaker opens | Durable backlog kept and alerted |
+| DEL-25 | DSAR approaches statutory deadline | Escalates against true deadline |
+| DEL-26 | Vendor ACKed without execution proof | Overall case not marked verified |
+| DEL-27 | Vendor subprocessor still holds copies | Follows chain/contract instructions |
+| DEL-28 | Pre-deletion backup snapshot exists | Restore reconciliation enforces decision |
+| DEL-29 | Restore lands in overly broad staging | Isolated access controls and cleanup |
+| DEL-30 | Queue replays already-disposed record | Blocked from reintroduction |
+| DEL-31 | Offline mobile app syncs old record | Blocked or purged under current policy |
+| DEL-32 | AI vector index still serves chunk | Absent in retrieval verification |
+| DEL-33 | AI vendor lacks per-subject delete API | Gap documented with legal remediation |
+| DEL-34 | Logs capture raw token inside diagnostics | Secrets never copied to logs |
+| DEL-35 | Missing data-copy inventory | Overall status cannot pass |
+| DEL-36 | Adapter loses IAM permissions | Routes to owner/escalation; zero admin bypass |
+| DEL-37 | Policy version shifts mid-retry | Triggers decision revalidation |
+| DEL-38 | Command delivered 100 times | Single business outcome, zero extra side effects |
+| DEL-39 | Retry scheduler restarts | Preserves state and `nextAt` |
+| DEL-40 | Max backoff reached | Escalates; case remains open |
+| DEL-41 | Invalid external subject mapping | Never deletes via guessed email |
+| DEL-42 | Distinct controller/processor roles | Honors party-specific instructions and duties |
+| DEL-43 | File export previously downloaded off-platform | Records limits and recipient workflow |
+| DEL-44 | Overbroad legal hold applied | Triggers scope review instead of freezing all |
+| DEL-45 | User told "deleted" while tasks pending | Communications corrected to match reality |
+| DEL-46 | Vendor returns `404` on wrong ID mapping | Refuses automatic verification |
+| DEL-47 | Active retention exemption applies | Outcome records valid exception |
+| DEL-48 | Adapter returns `SUCCESS` but verification fails | Stays `VERIFY_PENDING` / `UNKNOWN` |
+| DEL-49 | Warehouse cleared raw, left derived table | Marked partial, not overall complete |
+| DEL-50 | Tester lacks permission to scan cloud account | Recorded as `COVERAGE_GAP`, not `PASS` |
 
-### 41.1. Vì sao cần cả test tích cực và tiêu cực?
+### 41.1. Why Are Both Positive and Negative Tests Needed?
 
-Một hệ thống chỉ test “xóa thành công” sẽ không biết phản ứng khi **timeout sau commit, sai tenant, legal hold, vendor ACK, DLQ, restore**. Bài học cốt lõi của retry nằm ở **đường lỗi và ranh giới trạng thái**.
+Testing only "happy-path deletion" leaves blind spots around **post-commit timeouts, cross-tenant collisions, legal holds, vendor ACKs, DLQs, and restores**. The core engineering of retries lives in **failure paths and state boundaries**.
 
-### 41.2. Dùng dữ liệu tổng hợp
+### 41.2. Use Synthetic Data
 
-Tạo **tenant A/B, fake identifiers, synthetic sensitive markers, fake vendors và snapshots thử**. Không xóa hoặc cố tình làm lộ hồ sơ người thật để thử failure injection.
+Provision **synthetic Tenants A/B, fake identifiers, synthetic sensitivity markers, mock vendors, and test snapshots**. Never delete or deliberately expose real user records to exercise fault injection.
 
-## 42. Kiểm thử Given–When–Then cho những tình huống khó
+## 42. Given–When–Then Tests for Hard Scenarios
 
-### 42.1. Retry sau timeout mà vendor đã hoàn tất
+### 42.1. Retrying After Timeout When Vendor Already Succeeded
 
 ~~~gherkin
 Feature: Retried deletion remains safe
@@ -1384,7 +1384,7 @@ Scenario: Vendor executes deletion but response is lost
   And the case records a verified outcome within its scope
 ~~~
 
-### 42.2. Legal hold xuất hiện trước retry
+### 42.2. Legal Hold Activates Prior to Retry
 
 ~~~gherkin
 Scenario: A valid new hold pauses a pending deletion task
@@ -1397,7 +1397,7 @@ Scenario: A valid new hold pauses a pending deletion task
   And unrelated data outside the hold scope is not retained merely because of it
 ~~~
 
-### 42.3. Một adapter chưa xong không làm case đóng
+### 42.3. One Incomplete Adapter Keeps the Case Open
 
 ~~~gherkin
 Scenario: Partial deletion is not reported as full completion
@@ -1410,7 +1410,7 @@ Scenario: Partial deletion is not reported as full completion
   And no response claims every relevant copy was verified deleted
 ~~~
 
-### 42.4. DLQ không mất dấu nghĩa vụ
+### 42.4. DLQs Preserve Open Obligations
 
 ~~~gherkin
 Scenario: Retry exhaustion leads to visible escalation
@@ -1422,7 +1422,7 @@ Scenario: Retry exhaustion leads to visible escalation
   And raw personal data is not duplicated in the exception payload
 ~~~
 
-### 42.5. Restore không làm sống lại record
+### 42.5. Restores Cannot Resurrect Records
 
 ~~~gherkin
 Scenario: Restoring a backup cannot resurrect a disposed subject
@@ -1434,72 +1434,72 @@ Scenario: Restoring a backup cannot resurrect a disposed subject
   And search, cache and event consumers are reconciled
 ~~~
 
-## 43. Fault injection và chaos testing có trách nhiệm
+## 43. Responsible Fault Injection and Chaos Testing
 
-Retry logic thường chỉ được chứng minh khi tạo lỗi có kiểm soát trong **test/staging**.
+Retry logic is usually proven only under controlled failure injection in **test/staging**.
 
-### 43.1. Những lỗi có thể mô phỏng
+### 43.1. Failures Worth Simulating
 
-- Mất response sau khi adapter commit.
-- Queue deliver trùng command.
-- Worker crash ở nhiều checkpoint.
-- Vendor HTTP 429/503 và Retry-After.
-- DB deadlock/concurrency conflict.
+- Dropping responses after adapter commit.
+- Duplicate queue command delivery.
+- Worker crashes at multiple checkpoints.
+- Vendor HTTP `429`/`503` and `Retry-After`.
+- DB deadlocks and concurrency conflicts.
 - Search index lag.
-- Object storage version cleanup thất bại.
+- Object storage version cleanup failures.
 - Partial batch execution.
-- Policy/hold evaluator tạm mất khả dụng.
-- External ID mapping trả ambiguous.
-- Circuit breaker open.
-- Hết retry budget.
-- Feature flag thay giữa lúc chờ.
-- Restore snapshot có dữ liệu đã disposed.
-- Event replay từ schema cũ.
-- Scanner không đủ quyền xác minh outcome.
+- Policy/hold evaluator temporary unavailability.
+- Ambiguous external ID mappings.
+- Open circuit breakers.
+- Retry budget exhaustion.
+- Feature flag changes mid-wait.
+- Restoring snapshots containing disposed data.
+- Replaying events from older schemas.
+- Scanners lacking privileges to verify outcomes.
 
-### 43.2. Điểm đo khi test
+### 43.2. Signals to Measure During Tests
 
-- Đúng bản ghi/tenant nào bị ảnh hưởng?
-- Có dữ liệu nào không đáng xóa bị mất?
-- Có dữ liệu đã disposed bị tái xuất không?
-- Có lệnh nào lặp tạo tác dụng phụ?
-- Case status có trung thực?
-- Evidence đủ trong phạm vi không?
-- Retry có tôn trọng quota và deadline không?
-- Logs có raw PII không?
-- DLQ và owners có nhận task không?
-- Recovery có làm hỏng backup/DR không?
+- Exact records and tenants affected?
+- Was any non-target data accidentally lost?
+- Did any disposed data reappear?
+- Did duplicate commands trigger unintended side effects?
+- Does case status stay truthful?
+- Is evidence complete within scope?
+- Did retries respect quotas and deadlines?
+- Did logs stay free of raw PII?
+- Did DLQs and owners receive tasks properly?
+- Did recovery leave backups/DR uncorrupted?
 
-### 43.3. Không phá hệ thống sản xuất để tạo kịch bản
+### 43.3. Never Break Production to Stage Scenarios
 
-Chỉ inject lỗi trong **môi trường và tài nguyên được phép**, dùng synthetic data, có rollback **của cấu hình thử** và kế hoạch bảo vệ hệ thống. Không mô phỏng bằng xóa thực tế dữ liệu người khác hoặc truy cập ngoài thẩm quyền.
+Inject faults strictly in **authorized environments and resources**, using synthetic data, config rollbacks, and system safeguards. Never test fault paths by deleting real people's records or accessing unauthorized resources.
 
-## 44. Khi xóa thất bại trở thành sự cố quyền riêng tư
+## 44. When Failed Deletion Becomes a Privacy Incident
 
-Không phải mọi lần retry là một **personal data breach**, nhưng một số lỗi có thể gây hậu quả rõ ràng cho cá nhân:
+Not every retry signals a **personal data breach**, yet certain failures create clear risks to individuals:
 
-- Dữ liệu nhạy cảm tiếp tục hiển thị sau khi việc xử lý đáng lẽ phải bị hạn chế.
-- Một bản export không được xóa và bị chia sẻ thêm cho người không có thẩm quyền.
-- Search index trả hồ sơ đã disposed cho tenant khác.
-- Backup restore khiến dữ liệu đã xóa bị phát lại tới vendor.
-- Worker xóa nhầm chứng từ hoặc hồ sơ của người khác.
-- Sai retention khiến logs chứa dữ liệu cá nhân còn lâu hơn được đánh giá.
-- Queue chạy lại marketing event sau khi điều kiện xử lý thay đổi.
-- Quy trình phản hồi quyền thông báo sai rằng yêu cầu đã hoàn tất.
+- Sensitive data stays visible after processing should have been restricted.
+- Unpurged exports get shared further with unauthorized parties.
+- Search indexes leak disposed records across tenants.
+- Backup restores replay deleted data back to vendors.
+- Workers mistakenly wipe preserved evidence or another person's records.
+- Broken retention keeps PII-laden logs far past evaluated periods.
+- Queues replay marketing events after processing conditions changed.
+- Rights workflows falsely confirm complete deletion.
 
-### 44.1. Phân biệt các loại sự kiện
+### 44.1. Distinguishing Event Classes
 
-| Hiện tượng | Đánh giá ban đầu | Không được kết luận chỉ từ |
+| Symptom | Initial Assessment | What Cannot Be Concluded Alone |
 | --- | --- | --- |
-| Timeout khi gọi DELETE | Reliability failure/unknown | HTTP timeout tự chứng minh dữ liệu còn hoặc mất |
-| Vendor chậm xử lý yêu cầu | Rights/contract gap | “Vendor đang chậm” tự chứng minh có breach |
-| Record vượt thời hạn giữ | Retention/privacy non-compliance risk | Chỉ có một timestamp không xét ngoại lệ |
-| Record xóa nhầm | Integrity/availability/security risk | Không có tiết lộ nên “không nghiêm trọng” |
-| Record bị public hoặc truy cập sai | Có thể là personal data breach theo luật áp dụng | Chỉ dựa trên label incident |
-| Restore record đã disposed và tiếp tục chia sẻ | Có thể có xử lý trái phạm vi và sự cố | “Backup hợp lệ” tự loại trừ đánh giá |
-| ACK nhưng không có proof | Evidence/verification gap | Chỉ từ ticket closed |
+| `DELETE` timeout | Reliability failure / unknown | That HTTP timeout proves data stayed or vanished |
+| Slow vendor processing | Rights / contract gap | That vendor delay alone proves a data breach |
+| Record past retention period | Retention/privacy compliance risk | One timestamp without exception analysis |
+| Record deleted by mistake | Integrity/availability/security risk | "No disclosure, therefore harmless" |
+| Record publicly exposed or wrongly accessed | Potentially a personal data breach per law | Relying purely on internal incident labels |
+| Disposed record restored and re-shared | Potential out-of-scope processing incident | "Valid backup" automatically exempts review |
+| ACK without proof | Evidence/verification gap | Ticket closure alone |
 
-### 44.2. Luồng phản ứng
+### 44.2. Incident Response Flow
 
 ~~~mermaid
 flowchart TD
@@ -1514,72 +1514,72 @@ flowchart TD
     I --> J[Close with limitations, evidence and prevention]
 ~~~
 
-### 44.3. Đừng tự động xóa bằng chứng sự cố
+### 44.3. Never Auto-Delete Incident Evidence
 
-Một log có thể cần lưu trong phạm vi điều tra/hold hợp lệ. Giảm số bản sao và bảo vệ quyền truy cập; **không phá chứng cứ** để “làm sạch KPI”.
+Logs may require scoped preservation for investigation or valid holds. Minimize copies and restrict access; **never destroy evidence** merely to "keep KPIs green".
 
-### 44.4. Cần phân biệt containment với deletion
+### 44.4. Separate Containment from Deletion
 
-Thu hồi access token, tắt webhook, chặn index, cách ly bucket hoặc ngừng consumer có thể là hành động giảm rủi ro tức thời. Chúng **không tự chứng minh dữ liệu đã bị xóa**, nhưng có thể bảo vệ cá nhân trong khi remediation được thực hiện.
+Revoking access tokens, disabling webhooks, blocking indexes, isolating buckets, or pausing consumers can cut immediate exposure. They **do not prove data was deleted**, yet they protect individuals during remediation.
 
-## 45. RACI: ai chịu trách nhiệm khi retry không thể tự khắc phục?
+## 45. RACI: Who Owns What When Retries Cannot Self-Heal?
 
-Một workflow deletion có thể liên quan nhiều người và pháp nhân. RACI dưới đây là **mẫu tham khảo**, không thay trách nhiệm pháp lý của controller/processor.
+Deletion workflows span teams and legal entities. The RACI below is a **reference template**, not a replacement for statutory controller/processor accountability.
 
-| Hoạt động | Data/business owner | Privacy/legal | Engineering/platform | Security/SRE | Vendor owner | Independent reviewer |
+| Activity | Data/Business Owner | Privacy/Legal | Engineering/Platform | Security/SRE | Vendor Owner | Independent Reviewer |
 | --- | --- | --- | --- | --- | --- | --- |
-| Xác định mục đích và phạm vi xóa | **A/R** | C/R | C | I | C | I |
-| Xác minh yêu cầu quyền/ngoại lệ | C | **A/R** theo quy trình | C | C | C | I |
-| Thiết kế adapter và retry | A cho năng lực | C | **R** | **R** | C | C |
-| Legal hold evaluation | C | **A/R** theo thẩm quyền | R triển khai rule | C | C | I |
+| Define deletion purpose & scope | **A/R** | C/R | C | I | C | I |
+| Verify rights requests / exceptions | C | **A/R** per workflow | C | C | C | I |
+| Design adapters & retry policies | A for capability | C | **R** | **R** | C | C |
+| Legal hold evaluation | C | **A/R** per authority | R implements rules | C | C | I |
 | Scoped command execution | A | C | **R** | R | C | I |
-| Vendor request/escalation | A | C | C | C | **R** | I |
+| Vendor requests & escalation | A | C | C | C | **R** | I |
 | Backup/restore reconciliation | A | C | **R** | **R** | C | C |
 | Partial/unknown outcome review | A | C | **R** | R | R | C |
-| Incident classification/notification | C | **R/A** theo vai trò | R | R | C | C |
+| Incident classification / notice | C | **R/A** per role | R | R | C | C |
 | Per-system verification | A | C | **R** | R | R | C |
-| Quyết định closure | **A** đúng thẩm quyền | C/R | C | C | C | C |
+| Closure decision | **A** per authority | C/R | C | C | C | C |
 | Independent audit | I | C | C | C | C | **A/R** |
 
-**A = Accountable, R = Responsible, C = Consulted, I = Informed.** Nếu một tình huống cần quyết định của controller, processor không thể tự thay vai trò pháp lý chỉ vì họ vận hành retry scheduler.
+**A = Accountable, R = Responsible, C = Consulted, I = Informed.** Where a matter demands a controller decision, a processor cannot assume legal authority simply because it operates the retry scheduler.
 
-### 45.1. Không tự gán DPO là người bấm nút xóa
+### 45.1. Do Not Cast the DPO as the "Delete Button Operator"
 
-Trong trường hợp có DPO theo luật, cần tôn trọng vai trò tư vấn/giám sát và tính độc lập thích hợp. **Chủ thể có thẩm quyền quyết định và người thực thi kỹ thuật** phải được xác định theo quy trình.
+Where a DPO is appointed by law, respect their independent advisory and oversight role. **Authorized decision-makers and technical operators** must be clearly defined by workflow.
 
-### 45.2. SoD với thao tác rủi ro cao
+### 45.2. Separation of Duties for High-Risk Operations
 
-Một operator không nên có đồng thời khả năng **tự phê duyệt thay scope, xóa dữ liệu production diện rộng và xóa dấu vết của mình** khi quy trình đòi kiểm tra độc lập. Có thể dùng **maker-checker, JIT, bounded approval và hậu kiểm** theo mức rủi ro.
+No single operator should concurrently **self-approve scope changes, run broad production deletions, and wipe their own audit trail** where independent oversight applies. Enforce **maker-checker, JIT access, bounded approvals, and post-action review** proportionate to risk.
 
-### 45.3. Không cần người duyệt tay từng retry thông thường
+### 45.3. Routine Retries Do Not Require Manual Per-Attempt Approval
 
-Các retry của **một lệnh đã được phê duyệt, không đổi scope và có idempotency** có thể tự động nếu policy cho phép. Review thủ công dành cho **changed authorization, permanent errors, unknown effects, luật/hold conflict hoặc remediation không thể hoàn tác**.
+Retries of an **approved command with unchanged scope and idempotency** may run automatically under policy. Reserve manual review for **changed authorizations, permanent errors, unknown side effects, legal/hold conflicts, and irreversible remediation**.
 
-## 46. Governance của retry policy và thay đổi hệ thống
+## 46. Governance of Retry Policies and System Changes
 
-Retry configuration là một phần của **privacy control plane**. Thay đổi từ 3 lần thử sang retry vô hạn có thể tạo rủi ro tải, retention backlog, duplicate side effects và đánh lừa monitoring.
+Retry configuration sits inside the **privacy control plane**. Switching from 3 retries to unlimited retries risks load spikes, retention backlogs, duplicate side effects, and misleading telemetry.
 
-### 46.1. Những thay đổi cần review
+### 46.1. Changes Requiring Review
 
-- Đổi phạm vi DELETE hoặc data product.
-- Thay idempotency key computation.
-- Thay policy evaluation/hold priority.
-- Thêm vendor/adapter hoặc subprocessor.
-- Đổi từ soft delete sang physical deletion.
-- Bổ sung bulk-delete capability.
-- Thay DB shard/tenant routing.
-- Đổi queue retention/retry/DLQ rules.
-- Đổi thời gian/điều kiện backoff và escalation.
-- Đổi cách xác minh vendor/backup.
-- Đổi backup retention hoặc restore workflow.
-- Thêm AI index/feature store.
-- Thêm field định danh hoặc free text vào command/log.
-- Đổi policy effective date hoặc điều kiện legal hold.
-- Đổi quyền operator/service account.
-- Bật auto-replay cho DLQ cũ.
-- Thêm location hoặc vùng xử lý bản sao.
+- Modifying `DELETE` scope or data products.
+- Changing idempotency key derivation.
+- Changing policy evaluation or hold precedence.
+- Adding vendors, adapters, or subprocessors.
+- Switching from soft delete to physical deletion.
+- Adding bulk-delete capabilities.
+- Changing DB sharding or tenant routing.
+- Altering queue retention, retry, or DLQ rules.
+- Changing backoff timing or escalation rules.
+- Changing vendor or backup verification methods.
+- Altering backup retention or restore workflows.
+- Adding AI indexes or feature stores.
+- Adding identifying fields or free text to commands/logs.
+- Changing policy effective dates or legal hold triggers.
+- Modifying operator or service-account permissions.
+- Enabling auto-replay on stale DLQs.
+- Adding storage locations or processing regions.
 
-### 46.2. CI/CD gate mẫu
+### 46.2. Sample CI/CD Gate
 
 ~~~text
 1. detect_deletion_scope_and_contract_changes()
@@ -1595,62 +1595,62 @@ Retry configuration là một phần của **privacy control plane**. Thay đổ
 11. block_release_on_unresolved_mandatory_failures()
 ~~~
 
-### 46.3. Không tự nhận một CI PASS là bảo đảm pháp lý
+### 46.3. Never Treat CI PASS as Legal Assurance
 
-CI kiểm thử các điều kiện đã được mô hình hóa. **Quyết định mục đích, căn cứ, ngoại lệ, quyền chủ thể và retention** vẫn cần người/đơn vị có thẩm quyền theo luật và quy trình.
+CI tests only modeled system rules. **Decisions on purposes, grounds, exceptions, subject rights, and retention** still belong to authorized roles under applicable laws and governance.
 
-## 47. Case study: nền tảng EduRelay xóa tài khoản nhưng còn các bản sao
+## 47. Case Study: EduRelay Deletes an Account While Copies Remain
 
-### 47.1. Bối cảnh
+### 47.1. Context
 
-**EduRelay** là nền tảng học đa tenant. Một khách hàng là trường **River Academy**. Giả định trong hoạt động quản lý học viên, River Academy quyết định một số mục đích và EduRelay xử lý theo chỉ dẫn; các hoạt động khác cần đánh giá role riêng.
+**EduRelay** is a multi-tenant learning platform. One customer is **River Academy**. In learner administration flows, River Academy determines certain purposes while EduRelay acts on instructions; other activities require separate role assessment.
 
-Dữ liệu gồm:
+Data includes:
 
-- Profile, email, số điện thoại.
-- Tiến độ học, điểm và bài nộp.
-- Ticket hỗ trợ tiếp cận chứa nội dung có thể nhạy cảm.
-- Logs và analytics events.
-- Chứng chỉ, chứng từ thanh toán.
-- AI gợi ý và chatbot.
+- Profiles, emails, and phone numbers.
+- Learning progress, grades, and submissions.
+- Accessibility support tickets containing potentially sensitive notes.
+- Logs and analytics events.
+- Certificates and billing receipts.
+- AI recommendations and chatbot logs.
 - DSAR case records.
 
-Hệ thống có primary PostgreSQL-like DB, read replica, Redis-like cache, search engine, event queue/DLQ, warehouse, object storage có versioning, vendor email, AI model provider và backup snapshots.
+Architecture includes a primary PostgreSQL-like DB, read replicas, Redis-like caches, a search engine, event queues/DLQs, a warehouse, versioned object storage, an email vendor, an AI model provider, and backup snapshots.
 
-### 47.2. Yêu cầu thử
+### 47.2. Test Request
 
-Một học viên được xác minh gửi yêu cầu xóa dữ liệu theo điều kiện được đánh giá. Quy trình quyết định **xóa một số nhóm dữ liệu và giữ có hạn chế một số nhóm khác do nghĩa vụ hợp lệ**, gắn với đúng tenant, subject và data products. Bài không giả định toàn bộ hồ sơ được phép/bắt buộc xóa ngay.
+A verified learner requests data deletion under assessed conditions. The workflow decides to **delete specific datasets while retaining others under valid restricted obligations**, bound accurately to tenant, subject, and data products. This case does not assume all records may or must delete immediately.
 
-### 47.3. Kết quả lượt đầu
+### 47.3. First-Attempt Outcomes
 
-| Adapter | Hành vi | Outcome đúng |
+| Adapter | Behavior | Accurate Outcome |
 | --- | --- | --- |
-| Primary DB | Xóa thành công dữ liệu trong scope | VERIFIED_REMOVED nếu đã kiểm chứng |
-| Read replica | Replication lag | PENDING_REPLICATION_VERIFY |
-| Search | HTTP 503 | RETRY_SCHEDULED |
-| Cache | Purge request accepted | ACKNOWLEDGED_PENDING_VERIFY |
-| Object storage | Current object 404 nhưng old versions còn | PARTIAL_VERSION_LIFECYCLE |
-| Warehouse | SQL job ID trả về, chưa hoàn tất | EXECUTING/VERIFY_PENDING |
-| Email vendor | Connection timeout sau khi request gửi | UNKNOWN_REMOTE_STATE |
-| AI index | Không có mapping từ source document | BLOCKED_MAPPING_REVIEW |
-| Backup | Snapshot có dữ liệu cũ | MANAGED_BY_REVIEWED_LIFECYCLE |
-| Finance archive | Nghĩa vụ lưu được xác minh | RETAINED_RESTRICTED_IF_VALID |
-| Event DLQ | Một event cũ đang chờ replay | REPLAY_POLICY_CHECK_REQUIRED |
+| Primary DB | In-scope rows deleted cleanly | `VERIFIED_REMOVED` once checked |
+| Read replica | Replication lag | `PENDING_REPLICATION_VERIFY` |
+| Search | HTTP `503` | `RETRY_SCHEDULED` |
+| Cache | Purge accepted | `ACKNOWLEDGED_PENDING_VERIFY` |
+| Object storage | Current key `404`, old versions stay | `PARTIAL_VERSION_LIFECYCLE` |
+| Warehouse | SQL job ID returned, running | `EXECUTING` / `VERIFY_PENDING` |
+| Email vendor | Connection timeout post-send | `UNKNOWN_REMOTE_STATE` |
+| AI index | Missing source-to-vector mapping | `BLOCKED_MAPPING_REVIEW` |
+| Backup | Older snapshots hold data | `MANAGED_BY_REVIEWED_LIFECYCLE` |
+| Finance archive | Verified statutory retention | `RETAINED_RESTRICTED_IF_VALID` |
+| Event DLQ | Old event waiting replay | `REPLAY_POLICY_CHECK_REQUIRED` |
 
-### 47.4. Sai lầm thiết kế ban đầu
+### 47.4. Flawed Initial Design
 
-API account-service nhận thành công từ primary, lập tức trả UI **“Đã xóa mọi dữ liệu của bạn”**. Retry worker được cài gọi lại mọi task lỗi mỗi 100ms; vendor bị throttle, DLQ tăng nhanh; một kỹ sư đổi service role thành admin để xóa warehouse; backup restore sau đó khiến profile hiện lại.
+After receiving primary DB success, `account-service` immediately told the UI **"All your data has been deleted"**. A retry worker hammered failing tasks every 100ms; the vendor throttled traffic, the DLQ ballooned, an engineer promoted a service role to admin to wipe the warehouse, and a later backup restore resurrected profiles.
 
-Từng sai lầm có bản chất khác:
+Each flaw reflects a distinct failure:
 
-- **Incorrect completion semantics**.
-- **Retry storm/throttling**.
-- **Authorization bypass**.
-- **Missing copy lineage**.
-- **Resurrection after restore**.
-- **Insufficient evidence/rights communication**.
+- **Incorrect completion semantics.**
+- **Retry storm / throttling.**
+- **Authorization bypass.**
+- **Missing copy lineage.**
+- **Resurrection after restore.**
+- **Insufficient evidence / inaccurate rights communication.**
 
-### 47.5. Thiết kế lại: decision rồi mới dispatch
+### 47.5. Redesign: Decide Before Dispatching
 
 ~~~mermaid
 flowchart TD
@@ -1665,101 +1665,101 @@ flowchart TD
     G --> I
 ~~~
 
-### 47.6. Cách xử lý từng failure
+### 47.6. Handling Each Failure
 
-**Search 503:** retry có giới hạn với jitter và test source/index document ID; sau khi phục hồi, kiểm tra index/query và rebuild path.
+**Search 503:** bounded retry with jitter plus source-to-index ID checks; verify queries and rebuild paths post-recovery.
 
-**Cache ACK:** không coi là đã purge; theo dõi propagation/TTL và tránh cache repopulate từ replica stale.
+**Cache ACK:** never treat as purged; monitor propagation/TTL and prevent stale-replica repopulation.
 
-**Object versions:** kiểm tra delete markers, old versions, thumbnails, OCR/index, replication và retention lock; xử lý theo vòng đời/ngoại lệ đã đánh giá.
+**Object versions:** track delete markers, old versions, thumbnails, OCR/indexes, replication, and retention locks under approved lifecycles/exceptions.
 
-**Warehouse:** poll đúng job ID trước khi tạo job mới; xác minh raw/curated/views và khả năng backfill.
+**Warehouse:** poll exact `job_id` before reissuing; inspect raw, curated, views, and backfill pipelines.
 
-**Email vendor timeout:** tìm operation ID/idempotency key hoặc đối soát vendor; nếu không biết đã thực thi, đánh dấu unknown và dùng support escalation thay double-delete không an toàn.
+**Email vendor timeout:** look up operation ID/idempotency key or reconcile with vendor; if state stays unclear, mark unknown and escalate rather than issuing unsafe double-deletes.
 
-**AI index mapping thiếu:** không xóa theo approximate name; xây source-to-vector mapping, hạn retrieval khi cần và remediation chuyên môn.
+**Missing AI index mapping:** never delete by approximate name; build source-to-vector mappings, block retrieval where needed, and escalate technical remediation.
 
-**Backup:** giữ theo lifecycle đã duyệt và kiểm tra restore reconcile; không delete all snapshots để đóng case.
+**Backups:** govern under approved lifecycles and tested restore reconciliation instead of wiping snapshots to force closure.
 
-**Finance:** không xóa nhầm record bắt buộc giữ, đồng thời giới hạn dùng ngoài nghĩa vụ.
+**Finance:** protect mandatorily retained receipts while restricting unrelated uses.
 
-**DLQ:** ngăn replay event trái điều kiện xử lý, có owner và deadline.
+**DLQ:** block non-compliant event replays under assigned owners and deadlines.
 
-### 47.7. Cách báo trạng thái ra ngoài
+### 47.7. External Status Reporting
 
-Workflow quyền nên đưa **kết quả đúng luật và thực tế**, không chỉ phản ánh database chính. Một số bước có thể tiếp tục được theo dõi nội bộ, và nghĩa vụ phản hồi chính xác theo luật do controller/đơn vị có thẩm quyền quyết định.
+Rights workflows should report **lawfully accurate operational outcomes**, not merely primary DB progress. Internal tasks may keep tracking asynchronously while authorized controller/governance roles determine external responses.
 
-### 47.8. Tiêu chí hoàn tất
+### 47.8. Completion Criteria
 
-- Mỗi **data class/subject/tenant/action** đã được quyết định hợp lệ.
-- Các adapter trong scope có **verified outcome hoặc ngoại lệ hợp lệ**.
-- Không có pending vendor operation bị che.
-- Search/cache/warehouse không phục hồi dữ liệu trái policy.
-- Backups được quản lý đúng vòng đời và đã thử restore.
-- Logs/audit không chứa bản sao nhạy cảm thừa.
-- Người dùng được phản hồi đúng điều kiện và thực tế.
-- Unknown/limitations được ghi rõ với owner nếu chưa thể đóng.
-- Có regression tests cho những failure đã xảy ra.
+- Every **data class/subject/tenant/action** holds a valid decision.
+- In-scope adapters report **verified outcomes or valid exceptions**.
+- No pending vendor operations are hidden.
+- Search/cache/warehouse cannot reintroduce disallowed data.
+- Backups follow approved lifecycles and pass restore tests.
+- Logs/audits store no excessive sensitive copies.
+- Users receive truthful responses matching facts and rules.
+- Unknowns/limitations track named owners if full closure is impossible.
+- Regression tests cover every observed failure mode.
 
-## 48. Case phụ: response vendor bị mất sau khi xóa
+## 48. Mini Case: Vendor Response Lost Post-Deletion
 
-### 48.1. Tình huống
+### 48.1. Scenario
 
-Email vendor nhận request xóa một contact; backend xóa thành công nhưng connection timeout trước khi response tới EduRelay. Worker ghi **TIMEOUT** và gửi lại một command không có idempotency key. Vendor lần hai hiểu là xóa contact ở namespace mới được cấp lại, gây sai lệch.
+An email vendor receives a contact deletion request; its backend deletes the contact, yet the network drops before returning the response to EduRelay. The worker logs **`TIMEOUT`** and retries a command lacking an idempotency key. On the second call, the vendor deletes a newly allocated contact using the recycled external ID.
 
-### 48.2. Phân tích
+### 48.2. Analysis
 
-- **Outcome không xác định** sau request đầu, không phải đã xác minh fail.
-- **External ID bị tái sử dụng** có thể làm duplicate request tác động record mới.
-- **Không có operation lookup** khiến việc retry mù nguy hiểm.
-- **Case status** phải phản ánh unknown và mở đường xác minh.
+- **Unknown outcome** after call one—not confirmed failure.
+- **Reused external IDs** turn duplicate commands into wrong-person deletions.
+- **Missing operation lookup** makes blind retries dangerous.
+- **Case status** must stay unknown and trigger reconciliation.
 
-### 48.3. Giải pháp
+### 48.3. Solution
 
-1. Gắn scope immutable (tenant, subject generation, purpose, recipient).
-2. Dùng vendor idempotency token hoặc operation ID khi hỗ trợ.
-3. Khi timeout, query kết quả theo token trước retry.
-4. Nếu API không hỗ trợ, thiết kế phương pháp verification/vendor coordination có quyền.
-5. Không tự đổi lệnh thành xóa theo email hoặc tạo account admin.
-6. Persist outcome và evidence.
-7. Có escalation nếu chưa đủ thông tin trước mốc nghĩa vụ.
+1. Bind immutable scope (tenant, subject generation, purpose, recipient).
+2. Require vendor idempotency tokens or operation IDs where supported.
+3. On timeout, query status by token prior to retrying.
+4. Where APIs lack lookup, use authorized verification/vendor reconciliation paths.
+5. Never fall back to email-matching deletes or elevated admin accounts.
+6. Persist outcome and proof.
+7. Escalate before statutory deadlines if clarity lags.
 
-### 48.4. Bài học
+### 48.4. Lesson
 
-**Timeout không cung cấp sự thật về dữ liệu ở đầu bên kia.** Kiểm tra trạng thái trước khi tạo một tác dụng phụ khác.
+**A timeout tells you nothing about state on the far side.** Verify state before triggering new side effects.
 
-## 49. Case phụ: legal hold xuất hiện trong thời gian retry
+## 49. Mini Case: Legal Hold Appears Mid-Retry
 
-### 49.1. Tình huống
+### 49.1. Scenario
 
-Một dataset đã đủ điều kiện disposal. Worker xóa ở cache, nhưng primary bị timeout. Trong thời gian chờ, bộ phận pháp lý ban hành một **hold hợp lệ với phạm vi hẹp** đối với một bản ghi cần giữ. Retry worker chạy tiếp dưới decision cũ.
+A dataset becomes eligible for disposal. A worker clears the cache, yet the primary DB times out. While waiting to retry, legal issues a **valid, narrowly scoped hold** covering one record needing preservation. The retry worker proceeds under the cached decision.
 
-### 49.2. Hai nguy cơ đối nghịch
+### 49.2. Two Opposite Risks
 
-- **Xóa trái hold** nếu tiếp tục DELETE của record nằm trong phạm vi.
-- **Giữ quá mức** nếu dừng toàn bộ việc xóa của mọi record không liên quan.
+- **Violating the hold** if `DELETE` runs against in-scope records.
+- **Over-retaining** if all deletion halts for unrelated records.
 
-### 49.3. Thiết kế đúng
+### 49.3. Proper Design
 
-- Kiểm tra **decision/policy/hold version** trước retry action quan trọng.
-- Dừng **đúng bản ghi trong hold scope** và ghi lý do.
-- Cho những phần khác tiếp tục theo quyết định hợp lệ.
-- Không cho operator tự override hold vì job quá hạn.
-- Khi hold được giải phóng, re-evaluate và có thể tiếp tục disposal.
-- Audit riêng những trường hợp đã xóa ở các adapter trước hold; legal/privacy đánh giá hậu quả nếu cần.
-- Nếu cần phục hồi thông tin theo nghĩa vụ, không tự restore toàn bộ dataset ngoài scope.
+- Re-check **decision/policy/hold versions** prior to critical retries.
+- Halt **only in-scope held records** and log the basis.
+- Allow unrelated items to proceed under valid decisions.
+- Prevent operators from overriding holds merely because jobs ran late.
+- Once released, re-evaluate and resume disposal where eligible.
+- Audit adapters that deleted prior to the hold; involve legal/privacy review if needed.
+- If recovery is required, never restore whole out-of-scope datasets automatically.
 
-### 49.4. Bài học
+### 49.4. Lesson
 
-**Retry phải đi cùng quyền và thời điểm hợp lệ**, không chỉ giữ nguyên command và cố gắng làm xong.
+**Retries must carry live authority and timing checks**, not merely push stale commands across the finish line.
 
-## 50. Case phụ: xóa thành công rồi bị khôi phục từ snapshot
+## 50. Mini Case: Deleted Cleanly, Then Restored from Snapshot
 
-### 50.1. Tình huống
+### 50.1. Scenario
 
-Một yêu cầu có outcome đã verified ở primary, search và vendor. Sau sự cố database, SRE restore snapshot cũ để khôi phục dịch vụ, nhưng không đưa privacy state ledger qua bước mở lại. Event bus phát **account.updated** vào analytics; người học nhận email từ hồ sơ đã disposed.
+A case reaches verified deletion across primary, search, and vendor. After a DB crash, SRE restores an older snapshot to recover service without feeding it through the privacy decision ledger. Event buses emit `account.updated` into analytics, and an email vendor messages the disposed learner.
 
-### 50.2. Chuỗi thất bại
+### 50.2. Failure Chain
 
 ~~~mermaid
 flowchart TD
@@ -1771,80 +1771,80 @@ flowchart TD
     F --> G[Privacy incident review]
 ~~~
 
-### 50.3. Hướng khắc phục
+### 50.3. Remediation
 
-- Restore vào **isolated environment**.
-- Nạp **privacy decisions/restrictions** còn hiệu lực từ nguồn được bảo vệ.
-- Reconcile record/tenant/data generation trước khi mở truy cập.
-- Kiểm tra **CDC, queue, search, cache, AI và vendor sync**.
-- Áp policy để ngăn dùng lại dữ liệu trái điều kiện.
-- Khi đã tái chia sẻ, đánh giá hậu quả và nghĩa vụ theo quy trình sự cố.
-- Thêm test restore vào kế hoạch DR và retention.
-- Có owner giữa privacy, SRE và data engineering.
+- Restore into an **isolated staging environment**.
+- Load active **privacy decisions/restrictions** from a protected ledger.
+- Reconcile records, tenants, and data generations before opening access.
+- Verify **CDC, queues, search, caches, AI, and vendor syncs**.
+- Enforce gates blocking disallowed reuse.
+- When re-sharing has already occurred, assess impact and duties under incident response.
+- Include restore testing inside DR and retention drills.
+- Share ownership across privacy, SRE, and data engineering.
 
-### 50.4. Bài học
+### 50.4. Lesson
 
-**Kết quả xóa chỉ bền vững nếu những đường tái tạo dữ liệu cũng tôn trọng nó**. Retry của DELETE không thay thế restore reconciliation.
+**Deletion lasts only as long as every recovery path respects it.** Retrying `DELETE` never replaces restore reconciliation.
 
-## 51. Risk register tập trung vào failure/retry
+## 51. Failure/Retry Risk Register
 
-| ID | Kịch bản | Hậu quả có thể với cá nhân | Kiểm soát chính |
+| ID | Scenario | Potential Individual Impact | Key Control |
 | --- | --- | --- | --- |
-| DR-01 | Timeout sau commit, command lặp không idempotent | Xóa nhầm hoặc tạo side effect | Idempotency + reconcile-first |
-| DR-02 | Retry liên tục khi vendor 429 | Chậm nghĩa vụ của nhiều người | Backoff/jitter/fairness |
-| DR-03 | Legal hold bị bypass | Mất chứng cứ hoặc nghĩa vụ | Versioned hold checks |
-| DR-04 | Hold áp quá rộng | Dữ liệu bị giữ quá hạn | Scope/minimization/review |
-| DR-05 | Sai external ID/tenant | Mất dữ liệu người khác | Identity/tenant binding |
-| DR-06 | Primary xóa, search chưa xóa | Tiết lộ dữ liệu cũ | Copy graph/index adapter |
-| DR-07 | DLQ không có owner | Nghĩa vụ bị quên | Durable case tracking/escalation |
-| DR-08 | Vendor ACK bị tính là VERIFIED | Chủ thể bị thông báo sai | Outcome semantics |
-| DR-09 | Backup restore hồi sinh record | Dữ liệu bị dùng/chia sẻ ngoài scope | Restore reconciliation |
-| DR-10 | Snapshot xóa quá mức để xử lý DSAR | Mất dữ liệu cần giữ/DR | Backup policy/authorized review |
-| DR-11 | Warehouse partition deletion sai | Mất hồ sơ tenant khác | Scoped query/generation checks |
-| DR-12 | Queue replay marketing event cũ | Dùng dữ liệu sai điều kiện | Consumer purpose gate |
-| DR-13 | AI vector chunk tồn tại sau xóa nguồn | Suy diễn/tiết lộ qua RAG | Source-linked vector deletion |
-| DR-14 | Log retry chứa raw health_note | Tạo thêm bản sao nhạy cảm | Structured safe audit |
-| DR-15 | Vendor thay API/retention | Delete request bỏ sót | Contract version/drift review |
-| DR-16 | Không đủ coverage khi verify | Báo hoàn tất sai | Inventory and coverage gaps |
-| DR-17 | Policy version thay nhưng task cũ chạy | Xóa/giữ sai điều kiện | Revalidation/version binding |
-| DR-18 | Thao tác soft-delete không hết raw data | Dữ liệu tiếp tục xử lý | Physical/derived lifecycle |
-| DR-19 | Người dùng nhận thông báo quá chắc chắn | Mất quyền kiểm soát, sai minh bạch | Accurate rights communication |
-| DR-20 | Retry logic can thiệp legal hold | Mất bảo đảm pháp lý | SoD and legal exception handling |
+| DR-01 | Post-commit timeout + non-idempotent retry | Wrong deletion or side effects | Idempotency + reconcile-first |
+| DR-02 | Tight retry loop on vendor `429` | Delays rights fulfillment across users | Backoff/jitter/fairness |
+| DR-03 | Legal hold bypassed | Loss of evidence or compliance breach | Versioned hold checks |
+| DR-04 | Overbroad hold applied | Excess data kept past need | Scoping/minimization/review |
+| DR-05 | Wrong external ID / tenant | Another person's data wiped | Identity/tenant binding |
+| DR-06 | Primary wiped, search left dirty | Old data leaked in search | Copy graph / index adapter |
+| DR-07 | Unowned DLQ | Forgotten erasure duty | Durable tracking / escalation |
+| DR-08 | Vendor ACK marked `VERIFIED` | User misinformed | Clear outcome semantics |
+| DR-09 | Backup restore resurrects rows | Unlawful reuse/sharing | Restore reconciliation |
+| DR-10 | Entire snapshots wiped for one DSAR | Loss of DR / retained data | Backup policy / authorized review |
+| DR-11 | Wrong warehouse partition deleted | Loss of other tenants' data | Scoped queries / generation checks |
+| DR-12 | Queue replays old marketing event | Unlawful secondary processing | Consumer purpose gate |
+| DR-13 | AI vector chunks outlive source | Exposure/inference via RAG | Source-linked vector deletion |
+| DR-14 | Retry logs dump raw `health_note` | Extra sensitive PII copy created | Structured safe audits |
+| DR-15 | Vendor shifts API/retention silently | Deletion instructions dropped | Contract version / drift checks |
+| DR-16 | Partial verification scan coverage | False completion claims | Inventory & coverage tracking |
+| DR-17 | Policy shifts while stale jobs run | Wrong delete or wrongful keep | Revalidation / version binding |
+| DR-18 | Soft delete leaves raw storage active | Unauthorized processing persists | Physical/derived lifecycles |
+| DR-19 | Over-confident completion notices | Erosion of control & transparency | Truthful rights communications |
+| DR-20 | Retry automation overrides legal hold | Legal safeguards broken | SoD & legal exception flows |
 
-### 51.1. Đánh giá hậu quả thay vì đếm exception
+### 51.1. Weigh Harm Instead of Counting Exceptions
 
-Một lỗi xóa **một record sức khỏe** trong hệ thống công khai có thể cần ưu tiên hơn một loạt task tổng hợp không có dữ liệu định danh. Xem **số người, mức nhạy cảm, khả năng truy cập, hậu quả, thời gian và khả năng thu hồi**.
+Failing to delete **one health record** on a public endpoint outweighs dozens of anonymized aggregate cleanup retries. Weigh **affected count, sensitivity, reachability, harm, duration, and revocability**.
 
-### 51.2. Risk acceptance không thay luật
+### 51.2. "Risk Accepted" Cannot Override Law
 
-Nếu có nghĩa vụ xóa/hạn chế bắt buộc, một manager không thể chỉ ghi “risk accepted” để bỏ xử lý. Cần **remediation, biện pháp tạm và quyết định trong phạm vi thẩm quyền**, hoặc dừng hoạt động trái điều kiện.
+When deletion/restriction is mandatory, managers cannot waive duties with a "risk accepted" sign-off. Require **remediation, interim controls, and authorized decisions**, or suspend non-compliant processing.
 
-## 52. Evidence package: chứng minh retry và xóa đã được xử lý
+## 52. Evidence Package: Proving Retries and Deletions Were Handled
 
-Một gói chứng cứ kỹ thuật/quản trị có thể gồm:
+A technical/governance evidence package may contain:
 
 1. Case/decision reference.
-2. Data product và nhóm chủ thể, không lưu raw profile.
-3. Tenant và recipient scope.
-4. Căn cứ/điều kiện và exception/hold evaluation ref.
-5. Policy version và approval binding.
-6. Copy graph/version đã dùng.
-7. Các adapters bắt buộc và capability/limitations.
-8. Command ID, idempotency key reference và attempts.
-9. Error class và retry/exhaustion history.
-10. Kết quả từng adapter: ACCEPTED, EXECUTED, VERIFIED, BLOCKED, UNKNOWN.
-11. Bằng chứng read-after-delete/ledger/replication khi phù hợp.
-12. Vendor confirmation và scope của bằng chứng.
-13. Backup lifecycle/restore reconciliation result.
-14. Hệ thống/copies chưa kiểm được, với owner.
-15. Quyết định incident/rights communications khi cần.
-16. Tình trạng remediation và regression tests.
-17. Ngày giờ, môi trường và build/version.
-18. Reviewer/approver theo thẩm quyền.
-19. Hạn retention của chính evidence.
-20. Trạng thái case cuối và giới hạn diễn giải.
+2. Data product and subject group (never raw profiles).
+3. Tenant and recipient scope.
+4. Legal basis/conditions and exception/hold evaluation ref.
+5. Policy version and approval binding.
+6. Copy graph/version referenced.
+7. Mandatory adapters with capabilities and limits.
+8. Command ID, idempotency key ref, and attempt log.
+9. Error classes and retry/exhaustion trail.
+10. Per-adapter results: `ACCEPTED`, `EXECUTED`, `VERIFIED`, `BLOCKED`, `UNKNOWN`.
+11. Read-after-delete, ledger, or replication proof where applicable.
+12. Vendor confirmation and evidence scope.
+13. Backup lifecycle / restore reconciliation outcomes.
+14. Unchecked systems/copies with named owners.
+15. Incident/rights communication decisions if triggered.
+16. Remediation status and regression tests.
+17. Timestamp, environment, and build/version.
+18. Authorized reviewer/approver sign-offs.
+19. Retention limit for the evidence package itself.
+20. Final case state and interpretation caveats.
 
-### 52.1. Ví dụ YAML evidence không chứa raw PII
+### 52.1. Sample PII-Free Evidence YAML
 
 ~~~yaml
 deletion_case: synthetic-case-041
@@ -1879,309 +1879,304 @@ next_action: vendor_and_export_reconciliation
 raw_personal_data_in_evidence: false
 ~~~
 
-### 52.2. Không coi evidence_ref giả lập là chứng cứ thật
+### 52.2. Synthetic `evidence_ref` Strings Are Not Real Proof
 
-Trong hệ thống sản xuất, reference phải trỏ tới **log/report/config có thể kiểm tra và được bảo vệ**, không phải chuỗi placeholder.
+In production, references must point to **protected, inspectable logs, reports, or configs**—never empty placeholder strings.
 
-### 52.3. Bằng chứng cũng có thể là dữ liệu cá nhân
+### 52.3. Evidence Records Can Also Constitute Personal Data
 
-Case ID, subject reference, người thao tác và ngày giờ có thể liên kết cá nhân. Cần **least privilege, data minimization, retention và audit** cho evidence store.
+Case IDs, subject refs, operators, and timestamps can identify individuals. Enforce **least privilege, minimization, retention, and audits** on evidence stores.
 
-## 53. Checklist thiết kế cơ chế retry cho deletion workflow
+## 53. Checklist for Designing Retry Mechanisms in Deletion Workflows
 
-### A. Quyết định và phạm vi
+### A. Decisions and Scope
 
-- [ ] Có nguồn xóa hợp lệ: retention, DSAR, vendor exit hoặc quyết định khác.
-- [ ] Đã xác minh subject/thẩm quyền khi cần.
-- [ ] Dữ liệu và mục đích được phân loại theo data class.
-- [ ] Đã xét các nghĩa vụ giữ, hold và quyền hạn chế.
-- [ ] Có exact scope: tenant, subject, data product, generation.
-- [ ] Có owner và policy/decision version.
-- [ ] Có copy inventory và adapter obligations.
-- [ ] Có kết luận rõ trường hợp không xóa vì ngoại lệ hợp lệ.
+- [ ] Valid deletion trigger exists: retention, DSAR, vendor exit, or other decision.
+- [ ] Subject/authority verified where required.
+- [ ] Data and purposes categorized by data class.
+- [ ] Retention duties, holds, and restrictions checked.
+- [ ] Exact scope defined: tenant, subject, data product, generation.
+- [ ] Owner and policy/decision version bound.
+- [ ] Copy inventory and adapter obligations mapped.
+- [ ] Valid non-deletion exceptions explicitly documented.
 
-### B. Retry safety
+### B. Retry Safety
 
-- [ ] Lỗi được phân loại transient/permanent/legal/unknown.
-- [ ] Không retry mù khi response bị mất sau khả năng commit.
-- [ ] Có idempotency key scoped, ổn định và được bảo vệ.
-- [ ] Có durable state và dedupe/inbox hoặc tương đương.
-- [ ] Có backoff, jitter, attempt cap và rate budget.
-- [ ] Có Retry-After và quota handling phù hợp.
-- [ ] Có circuit breaker và backlog không mất task.
-- [ ] Có revalidation trước hành động rủi ro cao.
-- [ ] Có policy version conflict handling.
-- [ ] Có tenant fairness và escalation trước deadline risk.
-- [ ] Không tự nâng quyền để vượt 403, hold hoặc version conflict.
+- [ ] Errors classified: transient, permanent, legal, unknown.
+- [ ] No blind retries after timeouts that could have committed.
+- [ ] Scoped, stable, protected idempotency keys in place.
+- [ ] Durable state and inbox/dedupe mechanism enabled.
+- [ ] Backoff, jitter, attempt caps, and rate budgets configured.
+- [ ] `Retry-After` and quotas respected cleanly.
+- [ ] Circuit breakers keep tasks in durable backlogs.
+- [ ] High-risk operations revalidate prior to execution.
+- [ ] Policy version conflicts handled cleanly.
+- [ ] Tenant fairness and pre-deadline escalations configured.
+- [ ] Never auto-escalate privileges to force past 403s, holds, or version conflicts.
 
-### C. Xử lý phân tán
+### C. Distributed Execution
 
-- [ ] Outbox/event publishing không mất lệnh sau crash.
-- [ ] DLQ có owner, policy và retention riêng.
-- [ ] Có partial outcome per adapter.
-- [ ] Primary DB transaction và replica lag được xét.
-- [ ] Cache/CDN purge và authorization đúng.
-- [ ] Search/BI/materialized views đã được map.
-- [ ] Object versions, previews và OCR copies được map.
-- [ ] Queue/replay không tái tạo disposed record.
-- [ ] AI vectors/chunks/features có source mapping.
-- [ ] Vendor operation ID/status/limitations được ghi.
-- [ ] Backup/restore reconcile privacy state.
-- [ ] Dữ liệu local export/subprocessor gaps có owner.
+- [ ] Outbox/event publishing prevents command loss on crash.
+- [ ] DLQs carry owners, policies, and separate retention limits.
+- [ ] Per-adapter partial outcomes tracked distinctly.
+- [ ] Primary DB transactions and replica lag accounted for.
+- [ ] Cache/CDN purges and auth boundaries enforced.
+- [ ] Search, BI, and materialized views mapped.
+- [ ] Object versions, previews, and OCR copies mapped.
+- [ ] Queue replays blocked from reviving disposed data.
+- [ ] AI vectors/chunks/features map back to source IDs.
+- [ ] Vendor operation IDs, statuses, and limits tracked.
+- [ ] Backup restores reconcile privacy decision ledgers.
+- [ ] Local export / subprocessor gaps carry assigned owners.
 
-### D. Verification và governance
+### D. Verification and Governance
 
-- [ ] Accepted khác executed và verified.
-- [ ] NOT_FOUND được diễn giải với đúng identity scope.
-- [ ] Case không đóng khi còn mandatory adapter pending.
-- [ ] Evidence tối thiểu không lưu raw hồ sơ/secret.
-- [ ] Có monitoring deadline, DLQ, retry storm, unknown.
-- [ ] Có coverage gaps và bản sao không đăng ký.
-- [ ] Có incident/rights escalation và phản hồi chính xác.
-- [ ] Có regression tests cho fail-after-commit, duplicate, hold, restore.
-- [ ] Có policy review khi vendor/schema/region/retention đổi.
-- [ ] Có owner và điều kiện đóng case được phê duyệt.
+- [ ] `Accepted` stays distinct from `Executed` and `Verified`.
+- [ ] `NOT_FOUND` evaluated strictly within accurate identity scope.
+- [ ] Cases stay open while mandatory adapters remain pending.
+- [ ] Minimal evidence omits raw user records and secrets.
+- [ ] Monitoring tracks deadlines, DLQs, retry storms, and unknowns.
+- [ ] Coverage gaps and unregistered stores tracked visibly.
+- [ ] Incident/rights escalations and truthful notices implemented.
+- [ ] Regression tests cover fail-after-commit, duplicates, holds, and restores.
+- [ ] Policy reviews trigger on vendor, schema, region, or retention changes.
+- [ ] Closure conditions and owners explicitly approved.
 
-## 54. Những hiểu lầm cần tránh
+## 54. Common Misconceptions to Avoid
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “HTTP DELETE trả 200 nghĩa là mọi bản sao đã được xóa.” | Có thể chỉ áp cho một endpoint/kho. |
-| “Retry càng nhiều càng chắc thành công.” | Lỗi vĩnh viễn/hold không tự hết; retry storm làm tệ hơn. |
-| “Timeout nghĩa là lệnh chưa đến bên nhận.” | Có thể đã commit nhưng response mất. |
-| “HTTP 202 nghĩa là verified.” | Thường chỉ là accepted/asynchronous. |
-| “HTTP 404 chắc chắn đã xóa đúng subject.” | Có thể sai ID/tenant/mapping. |
-| “Mọi lỗi 409 đều nên retry.” | Có thể là legal hold/version conflict. |
-| “HTTP 403 thì đổi sang admin token.” | Phải điều tra quyền, không bypass. |
-| “Idempotency chỉ là retry DELETE cùng URL.” | Cần key và exact scope bất biến, ngữ nghĩa side effects. |
-| “Một message queue đảm bảo exactly-once toàn hệ thống.” | DB/vendor và ACK windows vẫn tạo duplication. |
-| “Đưa vào DLQ nghĩa là job đã kết thúc.” | Nghĩa vụ vẫn có thể còn. |
-| “Xóa message DLQ là xử lý xong DSAR.” | DLQ không phải dữ liệu đích. |
-| “Một cron job xóa DB đủ cho mọi data product.” | Cần copies, field/tenant policy và adapter. |
-| “Soft delete bằng erasure.” | Raw data có thể còn và được truy cập. |
-| “Dùng retry để vượt object retention lock.” | Cần đánh giá hold/nghĩa vụ và thẩm quyền. |
-| “Nếu có legal hold thì giữ tất cả hồ sơ.” | Hold phải scope và có review. |
-| “Xóa càng nhanh càng tốt dù mất backup.” | Cần đúng luật, an toàn và recovery. |
-| “Backup không liên quan quyền xóa.” | Có thể hồi sinh dữ liệu nếu restore sai. |
-| “Vừa restore thì cứ mở production rồi xóa sau.” | Cần reconciliation trước khi phục vụ khi cần. |
-| “Vendor ACK đồng nghĩa đã xóa ở logs/backups.” | Yêu cầu evidence và scope rõ. |
-| “GDPR yêu cầu mọi hệ thống xóa trong 24 giờ.” | Không có deadline chung như vậy cho mọi hoạt động. |
-| “Một hash email là dữ liệu vô danh.” | Có thể liên kết/tái nhận dạng. |
-| “Vectors không phải personal data nên bỏ qua.” | Embeddings/features có thể liên quan cá nhân. |
-| “Xóa original thì thumbnail/index tự biến mất.” | Copies có lifecycle riêng. |
-| “Xóa primary rồi rollback DB để sửa lỗi là được.” | Có thể hồi sinh dữ liệu đã disposed trái policy. |
-| “Tăng quyền để sửa adapter nhanh là hợp lý.” | Nguy cơ xóa quá phạm vi và phá audit. |
-| “Test happy path đủ.” | Retry cần fault injection, partial/unknown, restore. |
-| “Test trên tài khoản thật sẽ thực tế hơn.” | Dùng synthetic data, không gây rủi ro người thật. |
-| “Không còn trong UI nghĩa là không còn dữ liệu.” | Cache, warehouse, vendor có thể còn. |
-| “Không thấy trong một query nghĩa là không còn.” | Cần đúng mapping, consistency và lineage. |
-| “Mọi legal hold cần quyết định từ developer.” | Phải có thẩm quyền pháp lý/nghiệp vụ thích hợp. |
-| “Một số adapter verified có thể báo toàn case complete.” | Overall phải dựa trên mọi obligation và ngoại lệ. |
-| “Audit càng nhiều raw payload càng tốt.” | Tăng bản sao PII; ưu tiên metadata tối thiểu. |
-| “Sự cố retry luôn là personal data breach.” | Cần đánh giá sự kiện và luật. |
-| “Không có hacker thì không có rủi ro privacy.” | Sai retention, mục đích hoặc xóa nhầm vẫn gây hại. |
-| “Một approval của tenant A áp được cho B.” | Quyền, contract, dữ liệu có thể khác. |
-| “Policy version thay thì lệnh cũ tự đúng.” | Cần revalidation và version migration. |
-| “Vô hiệu hóa circuit breaker sẽ hoàn thành nhanh hơn.” | Có thể làm vendor quá tải, backlog nặng hơn. |
-| “Retry budget hết tức là xóa nghĩa vụ.” | Phải chuyển remediation/escalation có owner. |
-| “Rút lựa chọn nghĩa là xóa mọi dữ liệu trong mọi trường hợp.” | Cần phân biệt purposes và obligations. |
-| “Một vendor có DPA thì không cần test.” | Contract không chứng minh payload/outcome thực. |
+| "HTTP `DELETE` returning 200 means all copies are gone." | May cover only one endpoint or store. |
+| "More retries guarantee eventual success." | Permanent/legal blocks never clear; storms worsen outages. |
+| "Timeout means the command never reached the target." | It may have committed while the response dropped. |
+| "HTTP 202 means verified." | Typically indicates async acceptance only. |
+| "HTTP 404 definitely confirms the right user was deleted." | May reflect wrong ID, tenant, or mapping. |
+| "Every 409 should just be retried." | May signal a legal hold or version conflict. |
+| "HTTP 403? Swap in an admin token." | Investigate permissions; never bypass checks. |
+| "Idempotency just means calling `DELETE` on the same URL again." | Requires immutable scoped keys and side-effect guarantees. |
+| "A message queue guarantees system-wide exactly-once execution." | DBs, vendors, and ACK gaps still duplicate calls. |
+| "Dead-lettering ends the job." | The underlying obligation can still remain open. |
+| "Deleting a DLQ message resolves the DSAR." | DLQs are not target data stores. |
+| "One cron job clearing the DB handles all data products." | Copies, tenant/field policies, and adapters remain needed. |
+| "Soft delete equals erasure." | Underlying data persists and stays accessible. |
+| "Keep retrying to push past object retention locks." | Check holds, duties, and authority first. |
+| "A legal hold means keeping everything forever." | Holds must remain scoped and periodically reviewed. |
+| "Delete as fast as possible even if backups break." | Balance legality, safety, and recoverability. |
+| "Backups have nothing to do with erasure rights." | Unsafe restores resurrect disposed records. |
+| "Restore straight to production and clean up later." | Reconcile decisions prior to serving where needed. |
+| "Vendor ACK proves deletion in logs and backups." | Require scoped evidence and limits. |
+| "GDPR forces all systems to erase within 24 hours." | No universal 24-hour rule exists for all activities. |
+| "Hashed emails are anonymous." | Often linkable and re-identifiable. |
+| "Vectors aren't personal data, skip them." | Embeddings/features can relate to individuals. |
+| "Deleting the original deletes thumbnails and indexes too." | Derived copies carry separate lifecycles. |
+| "Just roll back DB deletes if something breaks." | Can illegally resurrect disposed data. |
+| "Elevating privileges fixes adapters faster." | Risks over-deletion and broken audits. |
+| "Testing the happy path suffices." | Retries require fault injection, partials, unknowns, and restores. |
+| "Testing on live users is more realistic." | Use synthetic data; never endanger real people. |
+| "Gone from UI means gone everywhere." | Caches, warehouses, and vendors can retain data. |
+| "Not appearing in one query means no copies exist." | Verify mappings, consistency, and copy lineage. |
+| "Developers decide every legal hold." | Authorized legal/business roles govern holds. |
+| "Several verified adapters allow closing the whole case." | Closure must weigh all obligations and exceptions. |
+| "Log full payloads for thorough audits." | Creates extra PII exposure; log minimal metadata. |
+| "Every retry bug is a personal data breach." | Assess actual events and applicable law. |
+| "No hacker means no privacy risk." | Broken retention, misuse, or wrongful deletes cause harm too. |
+| "Tenant A's approval applies to Tenant B." | Rights, contracts, and data differ. |
+| "Old commands stay valid across policy versions." | Enforce revalidation and version checks. |
+| "Disabling circuit breakers speeds completion." | Overloads vendors and worsens backlogs. |
+| "Exhausting retries cancels the duty." | Route to named remediation and escalation. |
+| "Withdrawing consent always deletes everything." | Separate independent purposes and legal duties. |
+| "A signed DPA removes any need to verify vendors." | Contracts alone do not prove live payload outcomes. |
 
-## 55. Câu hỏi tự kiểm tra
+## 55. Self-Check Questions
 
-**Câu 1.** Worker gọi vendor DELETE, vendor có thể đã xử lý nhưng response timeout. Bước tiếp theo?
+**Q1.** A worker calls vendor `DELETE`; the vendor may have executed it, yet the response times out. Next step?
 
-**Gợi ý:** Chuyển UNKNOWN, tra operation/idempotency hoặc reconcile trước khi retry.
+**Hint:** Transition to `UNKNOWN`, query operation/idempotency status, or reconcile prior to retrying.
 
-**Câu 2.** Vì sao exponential backoff cần jitter khi hàng nghìn jobs cùng lỗi?
+**Q2.** Why does exponential backoff need jitter when thousands of jobs fail simultaneously?
 
-**Gợi ý:** Phân tán request, tránh đồng loạt tạo retry storm.
+**Hint:** To spread out attempts and prevent synchronized retry storms.
 
-**Câu 3.** Khi adapter trả 403, vì sao không nên đổi ngay sang admin token?
+**Q3.** Why avoid swapping to an admin token immediately upon HTTP 403?
 
-**Gợi ý:** Có thể vượt quyền/tenant/hold; cần phân loại nguyên nhân và thẩm quyền.
+**Hint:** It could bypass tenant, permission, or hold boundaries; inspect root cause and authority.
 
-**Câu 4.** Một job xóa primary thành công nhưng index bị 503. Trạng thái tổng?
+**Q4.** Primary deletion succeeded, yet search returned 503. Overall status?
 
-**Gợi ý:** Partial/pending cho tới khi index đúng scope được xử lý và verify.
+**Hint:** Partial/pending until in-scope search items are cleaned and verified.
 
-**Câu 5.** DLQ chứa command xóa đã quá số lần retry. Có thể đánh dấu DSAR hoàn tất?
+**Q5.** A DLQ holds a command past max retries. Can the DSAR close as complete?
 
-**Gợi ý:** Không. Đó là nghĩa vụ chưa được xác minh, cần owner/escalation.
+**Hint:** No. It remains an unverified obligation needing an owner and escalation.
 
-**Câu 6.** Tại sao idempotency key chỉ gồm email không đủ?
+**Q6.** Why is an email-only idempotency key inadequate?
 
-**Gợi ý:** Email đổi/tái sử dụng, thiếu tenant/decision/action/generation, có dữ liệu cá nhân trong key.
+**Hint:** Emails change or get recycled, tenant/decision/action/generation bindings are missing, and PII leaks into keys.
 
-**Câu 7.** HTTP 202 trong vendor API chứng minh điều gì?
+**Q7.** What does HTTP 202 from a vendor API prove?
 
-**Gợi ý:** Thường là accepted, chưa chắc executed/verified; xem API contract.
+**Hint:** Usually acceptance only—not execution or verification; inspect contract semantics.
 
-**Câu 8.** Một legal hold được ban hành sau khi command tạo nhưng trước retry. Cần gì?
+**Q8.** A legal hold activates after command creation but before retry. What is required?
 
-**Gợi ý:** Revalidate hold/policy và pause đúng scope.
+**Hint:** Revalidate holds/policies and pause exact in-scope records.
 
-**Câu 9.** Backup snapshot cũ chứa dữ liệu đã xóa. Có phải phải xóa tức thì toàn bộ snapshot?
+**Q9.** An older backup snapshot holds deleted data. Must you destroy the entire snapshot immediately?
 
-**Gợi ý:** Phụ thuộc luật, công nghệ, approved backup lifecycle; cần restore reconciliation và quyền phù hợp.
+**Hint:** Depends on law, technology, and approved backup lifecycles; enforce restore reconciliation and access controls.
 
-**Câu 10.** Vì sao NOT_FOUND không luôn là success?
+**Q10.** Why isn't `NOT_FOUND` always a success?
 
-**Gợi ý:** Có thể sai ID mapping/tenant, record thật vẫn tồn tại.
+**Hint:** ID mapping or tenant filters may be wrong while the real record survives.
 
-**Câu 11.** Tại sao dùng transactional outbox giúp giảm mất deletion event?
+**Q11.** Why does a transactional outbox reduce lost deletion events?
 
-**Gợi ý:** Business state và outbox được ghi cùng transaction khi thích hợp; publisher có retry.
+**Hint:** Business state and outbox events commit in one transaction where supported, paired with retried publishing.
 
-**Câu 12.** Outbox có tự đảm bảo exactly-once end-to-end không?
+**Q12.** Does an outbox alone guarantee end-to-end exactly-once execution?
 
-**Gợi ý:** Không. Publish/redelivery/remote API có cửa sổ lặp; cần idempotent consumer.
+**Hint:** No. Publishing, broker redelivery, and remote API windows still duplicate requests; consumers need idempotency.
 
-**Câu 13.** Search index xóa document nhưng reindex từ raw archive đưa nó trở lại. Cần sửa gì?
+**Q13.** A search document was deleted, yet reindexing from raw archives brings it back. Fix?
 
-**Gợi ý:** Privacy state ledger, source-aware ingestion và lineage; không chỉ retry index delete.
+**Hint:** Privacy state ledger, policy-aware ingestion filters, and lineage—not just retrying index deletes.
 
-**Câu 14.** Một vendor trả ACK nhưng không trả proof, nên lưu outcome gì?
+**Q14.** A vendor returned ACK without proof. What state should be recorded?
 
-**Gợi ý:** Acknowledged/pending verification và rõ giới hạn.
+**Hint:** `Acknowledged / pending verification`, stating clear limits.
 
-**Câu 15.** Có thể đưa full hồ sơ vào DLQ để debug không?
+**Q15.** Should full profiles go into DLQ payloads for debugging?
 
-**Gợi ý:** Không mặc định; làm tăng bản sao PII; dùng metadata/case refs tổng hợp.
+**Hint:** Not by default; that multiplies PII copies—log minimal metadata and synthetic/case refs.
 
-**Câu 16.** Xóa tài khoản có làm chứng từ tài chính đang phải giữ hợp lệ tự được xóa không?
+**Q16.** Does closing an account automatically erase legally retained financial receipts?
 
-**Gợi ý:** Không. Xem các data classes, obligations và restriction.
+**Hint:** No. Evaluate per data class, obligations, and usage restrictions.
 
-**Câu 17.** Khi queue replay event sau thay đổi điều kiện xử lý, cần xem gì?
+**Q17.** What must be checked when queues replay events after processing conditions change?
 
-**Gợi ý:** Purpose/current rights/policy và consumer gate.
+**Hint:** Current purpose, active rights, policies, and consumer gates.
 
-**Câu 18.** AI vector index không lưu email có cần xem xóa không?
+**Q18.** Should an AI vector store lacking email strings still be considered for deletion?
 
-**Gợi ý:** Có thể, nếu embeddings/chunks liên kết hoặc suy diễn cá nhân.
+**Hint:** Potentially yes, if embeddings or chunks remain linkable or allow personal inference.
 
-**Câu 19.** Tại sao test fault injection nên dùng tenant giả A/B?
+**Q19.** Why test fault injection with synthetic Tenants A and B?
 
-**Gợi ý:** Thử cross-tenant và retry safety mà không gây hại dữ liệu người thật.
+**Hint:** Verifies cross-tenant isolation and retry safety without risking real individuals' data.
 
-**Câu 20.** Một case còn một adapter UNKNOWN nhưng UI hiển thị COMPLETED có vấn đề gì?
+**Q20.** What goes wrong when an adapter reads `UNKNOWN` yet the UI prints `COMPLETED`?
 
-**Gợi ý:** Sai semantics và thông tin; cần reconcile/escalation và phản hồi đúng luật.
+**Hint:** Broken completion semantics and inaccurate reporting; reconcile/escalate and communicate accurately.
 
-**Câu 21.** Khi hết retry attempts, quy trình đúng là gì?
+**Q21.** What follows retry budget exhaustion?
 
-**Gợi ý:** Durable escalation/manual remediation, case còn mở và có deadline owner.
+**Hint:** Durable escalation/manual remediation with an open case and deadline owner.
 
-**Câu 22.** Vì sao không dùng cùng một retry policy cho mọi hệ thống?
+**Q22.** Why avoid identical retry policies across every subsystem?
 
-**Gợi ý:** Rate limits, idempotency, consistency, deletion capability, nghĩa vụ và tác động khác nhau.
+**Hint:** Rate limits, idempotency support, consistency, deletion mechanics, obligations, and impact vary widely.
 
-## 56. Bài tập tổng hợp: thiết kế DeleteRescue cho nền tảng CampusCloud
+## 56. Capstone Exercise: Designing DeleteRescue for CampusCloud
 
-**Bối cảnh giả định:** **CampusCloud** phục vụ nhiều trường và doanh nghiệp; trong một nhóm hoạt động, trường được đánh giá là controller và CampusCloud xử lý theo chỉ dẫn. Các luồng khác cần đánh giá vai trò riêng. Dữ liệu gồm email, hồ sơ học viên, tiến độ, điểm, chứng chỉ, tài liệu bài nộp, hỗ trợ tiếp cận có thể nhạy cảm, ticket, analytics, AI gợi ý, security logs và chứng từ thanh toán.
+**Hypothetical Context:** **CampusCloud** serves multiple schools and enterprises; in one operational track, schools act as controllers and CampusCloud processes under instructions, while other flows require separate role assessment. Data covers emails, learner profiles, progress, grades, certificates, assignment files, potentially sensitive accessibility notes, tickets, analytics, AI recommendations, security logs, and billing records.
 
-Hệ thống có:
+Platform components:
 
-1. Profile service và relational DB chính.
-2. Read replicas nhiều vùng.
-3. Redis-like cache và CDN.
+1. Profile service and primary relational DB.
+2. Multi-region read replicas.
+3. Redis-like caches and CDN.
 4. Search engine.
-5. Object storage, versioning, thumbnails và OCR.
-6. Queue/event bus, retry workers và DLQ.
-7. Analytics warehouse và BI exports.
-8. Model API, vector store và feature store.
-9. Email provider và support SaaS.
-10. Backup, PITR và DR environment.
-11. IAM/authorization, policy registry, legal hold service.
-12. DSAR/rights workflow và incident management.
-13. Một vài controller/tenant có điều kiện luật/hợp đồng khác nhau.
+5. Object storage, versioning, thumbnails, and OCR.
+6. Queues/event buses, retry workers, and DLQs.
+7. Analytics warehouse and BI exports.
+8. Model API, vector store, and feature store.
+9. Email provider and support SaaS.
+10. Backups, PITR, and DR environment.
+11. IAM/authorization, policy registry, and legal hold service.
+12. DSAR/rights workflow and incident management.
+13. Tenants/controllers subject to differing statutory and contractual terms.
 
-### Các lỗi cần giải quyết
+### Bugs to Resolve
 
-- Backend trả success ngay khi primary xóa xong.
-- Vendor timeout sau khi nhận lệnh xóa nhưng không có operation lookup.
-- Retry worker gửi lại không có idempotency key.
-- Search xóa bất đồng bộ, UI còn thấy snippet.
-- Replica lag và cache refresh từ replica cũ.
-- Object delete marker còn nhiều versions/preview.
-- DLQ giữ message xóa failed không có owner.
-- Warehouse delete job cần compaction và materialized view refresh.
-- AI vector index không có source-document IDs.
-- Vendor chỉ trả “request accepted” qua email.
-- Một queue replay dữ liệu đã disposed.
-- Legal hold mới xuất hiện trong khi deletion job chờ.
-- Một tenant khác có numeric ID trùng.
-- Backup restore hồi sinh dữ liệu học viên.
-- Incident log chứa raw email, support_note và access token giả.
-- Finance records có nghĩa vụ giữ riêng.
-- Thay policy v4 nhưng job cũ còn dùng version v3.
-- Retry storm làm vendor rate limit.
-- Một subprocessor mới lưu delivery history ngoài danh mục.
-- Scanner không thấy một cloud account.
-- DSAR case nearing statutory response deadline nhưng chưa có escalation.
+- Backend returns success immediately after primary DB delete.
+- Vendor times out after receiving delete without an operation-lookup API.
+- Retry worker resends commands lacking idempotency keys.
+- Search deletes asynchronously, leaving snippets visible in UI.
+- Replica lag causes cache refreshes from stale replicas.
+- Object delete markers leave old versions and previews intact.
+- Unowned failed delete messages accumulate in the DLQ.
+- Warehouse delete jobs require compaction and materialized view refreshes.
+- AI vector index lacks source-document IDs.
+- Vendor only replies "request accepted" by email.
+- Queue replays already-disposed records.
+- New legal hold activates while deletion job sits in retry queue.
+- Another tenant shares matching numeric IDs.
+- Backup restore resurrects learner profiles.
+- Incident logs contain raw emails, `support_note`, and mock access tokens.
+- Finance records carry separate retention duties.
+- Policy upgrades to v4 while queued jobs still run v3.
+- Retry storm hits vendor rate limits.
+- A new subprocessor stores delivery history off-inventory.
+- Scanner misses one cloud account.
+- DSAR approaches statutory deadline with zero escalation.
 
-### Nhiệm vụ
+### Tasks
 
-1. **Scope và role:** Xác định nguồn quyết định xóa, loại dữ liệu, controller/processor roles và thẩm quyền.
-2. **Legal assessment:** Xác định các điều kiện và ngoại lệ cần kiểm tra, không tự đặt một deadline chung.
-3. **Copy graph:** Vẽ các bản sao từ primary đến index, cache, queue, warehouse, AI, file, vendor và backup.
-4. **Command contract:** Đề xuất schema gồm decision, action, tenant, subject, generation, policy version và idempotency.
-5. **Idempotency:** Chứng minh cùng lệnh gọi lặp nhiều lần không gây side effects.
-6. **Unknown remote state:** Thiết kế xử lý timeout sau commit khi vendor thiếu operation lookup.
-7. **Error taxonomy:** Phân lớp transient, permanent, legal, authorization, unknown, partial và evidence gaps.
-8. **Retry strategy:** Chọn backoff/jitter/rate cap/attempt limit theo những điều kiện đã cho, giải thích tradeoffs.
-9. **Circuit breaker:** Xác định khi nào mở và cách giữ durable backlog.
-10. **Outbox/inbox:** Thiết kế event publication và deduplication qua crash windows.
-11. **DLQ:** Tạo owner, escalation, retention và safe replay policy.
-12. **State machine:** Vẽ trạng thái cấp case và per-adapter.
-13. **Primary & replica:** Xử lý concurrent update, DELETE 0 rows, replication lag.
-14. **Search & cache:** Ngăn stale response và reindex từ source cũ.
-15. **Object storage:** Xử lý object versions, thumbnail, OCR, CDN và backup.
-16. **Warehouse:** Poll job, kiểm tra partition, views, backfill và exports.
-17. **AI:** Dùng source-to-vector mapping, xử lý inference logs và vendor obligations.
-18. **Vendor:** Xây quy trình ACK/executed/verified và processor/subprocessor follow-up.
-19. **Backup:** Thiết kế restore isolation và reconciliation với privacy state ledger.
-20. **Legal hold:** Dừng đúng scope khi hold mới xuất hiện, không giữ mọi data.
-21. **DSAR:** Tách decision, execution, proof, rights response và deadline escalation.
-22. **Evidence:** Tạo report không lưu raw PII và nêu unknown/limitations.
-23. **Monitoring:** Chọn ít nhất mười KPI về retry backlog, outcomes, vendor delays, resurrection và coverage.
-24. **Test plan:** Viết tối thiểu 25 test, có timeout-after-commit, duplicate, wrong tenant, version change, restore và DLQ.
-25. **Fault injection:** Mô phỏng worker crash ở ba checkpoint và chứng minh không mất case.
-26. **RACI:** Phân vai data owner, privacy/legal, platform, security, vendor và reviewer.
-27. **Incident drill:** Đánh giá hồ sơ đã disposed bị restore rồi gửi sang email vendor.
-28. **Go/no-go:** Xác định điều kiện chặn phát hành nếu retry không an toàn hoặc thiếu rights/hold controls.
-29. **Recovery plan:** Khi vendor API không hỗ trợ verify, đề xuất phương án evidence/contract/remediation.
-30. **Reflection:** Tại sao không thu/chia sẻ dữ liệu thừa ngay từ đầu làm retry deletion đơn giản hơn?
+1. **Scope and roles:** identify deletion authorities, data categories, controller/processor roles, and permissions.
+2. **Legal assessment:** list checks and exceptions without inventing one universal deadline.
+3. **Copy graph:** diagram copies from primary through index, cache, queue, warehouse, AI, files, vendors, and backups.
+4. **Command contract:** propose schema covering decision, action, tenant, subject, generation, policy version, and idempotency.
+5. **Idempotency:** demonstrate how repeated delivery yields zero extra side effects.
+6. **Unknown remote state:** design post-commit timeout handling where vendors lack operation lookup.
+7. **Error taxonomy:** classify transient, permanent, legal, auth, unknown, partial, and evidence gaps.
+8. **Retry strategy:** select backoff/jitter/rate caps/attempt bounds matching given constraints; explain tradeoffs.
+9. **Circuit breaker:** define trip conditions and durable backlog preservation.
+10. **Outbox/inbox:** design crash-safe event publication and deduplication.
+11. **DLQ:** establish ownership, escalation, retention, and safe replay policies.
+12. **State machine:** draw case-level and per-adapter state transitions.
+13. **Primary & replicas:** handle concurrent edits, `DELETE 0 rows`, and replication lag.
+14. **Search & cache:** prevent stale reads and stale-source reindexing.
+15. **Object storage:** handle versions, thumbnails, OCR, CDN, and backups.
+16. **Warehouse:** poll jobs, inspect partitions, views, backfills, and exports.
+17. **AI:** apply source-to-vector mappings, inference log handling, and vendor obligations.
+18. **Vendors:** track ACK/executed/verified and follow processor/subprocessor chains.
+19. **Backups:** design restore isolation and ledger reconciliation.
+20. **Legal holds:** halt exact scope on new holds without freezing unrelated records.
+21. **DSARs:** separate decision, execution, proof, rights responses, and deadline escalation.
+22. **Evidence:** produce PII-free reports stating unknowns and limits.
+23. **Monitoring:** pick at least ten KPIs covering retry backlog, outcomes, vendor lag, resurrection, and coverage.
+24. **Test plan:** write at least 25 tests covering post-commit timeout, duplicates, cross-tenant, version shifts, restores, and DLQs.
+25. **Fault injection:** simulate worker crashes at three checkpoints proving zero lost cases.
+26. **RACI:** assign data owners, privacy/legal, platform, security, vendor, and reviewers.
+27. **Incident drill:** evaluate a disposed profile resurrected and re-sent to the email vendor.
+28. **Go/no-go:** define release blockers if retry safety or rights/hold controls fail.
+29. **Recovery plan:** propose evidence/contract/remediation paths where vendor APIs lack verification.
+30. **Reflection:** why does avoiding excess data collection and sharing simplify deletion retries upfront?
 
-### Sản phẩm bàn giao gợi ý
+### Suggested Deliverables
 
-- **Một sơ đồ sequence/failure workflow** từ trigger tới verification.
-- **Một YAML/JSON deletion command contract** và định nghĩa idempotency key.
-- **Một error classification và retry decision table**.
-- **Một state machine** cho case và per-adapter.
-- **Một ma trận copy–adapter–outcome–evidence**.
-- **Một incident/runbook** cho timeout vendor và restore resurrection.
-- **Một bộ kiểm thử Given–When–Then** với synthetic tenants.
-- **Một dashboard KPI** chỉ chứa metadata an toàn.
-- **Một RACI và risk register**.
-- **Một kết luận Go/No-go** có owner, lý do và hạn chế.
+- **A sequence/failure workflow diagram** from trigger to verification.
+- **A YAML/JSON deletion command contract** and idempotency key spec.
+- **An error classification and retry decision table.**
+- **State machines** for cases and per-adapter tracking.
+- **A copy–adapter–outcome–evidence matrix.**
+- **An incident/runbook** for vendor timeouts and restore resurrection.
+- **A Given–When–Then suite** using synthetic tenants.
+- **A KPI dashboard** limited to safe metadata.
+- **A RACI and risk register.**
+- **A Go/No-go decision** naming owners, reasons, and limitations.
 
-### Tiêu chí đạt
+### Passing Criteria
 
-Bài làm đạt khi một lệnh xóa **được quyết định hợp lệ, ràng buộc chính xác dữ liệu và tenant, thực thi an toàn khi lặp, có retry giới hạn và biết dừng khi lỗi không tự hồi phục**; các hệ thống liên quan có outcome đúng nghĩa, **ACK và UNKNOWN không bị gọi là VERIFIED**; legal hold/retention được tôn trọng; **replay/restore không làm tái xuất dữ liệu trái quyết định**; mọi nhiệm vụ chưa hoàn thành còn owner và escalation; bằng chứng đủ để giải trình nhưng không tạo thêm bản sao dữ liệu cá nhân thừa.
+A solution passes when deletion commands are **validly decided, tightly bound to data and tenants, safe under repetition, retried within bounds, and halted on non-self-healing errors**; connected systems report meaningful outcomes where **ACK and UNKNOWN never pose as VERIFIED**; legal holds and retention obligations hold firm; **replays/restores cannot reintroduce disallowed records**; open tasks keep named owners and escalations; and evidence proves accountability without duplicating personal data.
 
-## 57. Ghi nhớ
+## 57. Key Takeaways
 
-**Xóa thất bại và cơ chế retry** không chỉ là kỹ thuật gửi lại HTTP request. Đó là một phần của quản trị **quyền riêng tư, vòng đời dữ liệu và độ tin cậy của hệ thống phân tán**. Cần biết **dữ liệu nào được xóa theo quyết định nào, tại những bản sao nào, với điều kiện gì và kết quả có được xác minh đúng phạm vi hay không**.
+**Failed deletion and retry mechanisms** go far beyond resending HTTP requests. They sit at the core of **privacy governance, data lifecycle control, and distributed systems reliability**. You must know **which data deletes under which decision, across which copies, under which preconditions, and whether scoped verification succeeded**.
 
-Cách tiếp cận quan trọng là **phân loại lỗi trước khi retry**: lỗi tạm thời có thể dùng backoff/jitter và giới hạn; lỗi pháp lý/quyền/schema cần review; timeout với kết quả không xác định cần **reconciliation trước thao tác lặp**. Mỗi deletion command cần **scope, policy/decision version, identity binding và idempotency**, được giao qua durable workflow với trạng thái per-adapter, DLQ có owner, monitoring deadline và evidence tối thiểu.
+The core discipline is **error classification prior to retry**: transient faults take bounded backoff and jitter; legal, permission, or schema errors demand review; timeouts with uncertain state require **reconciliation before repetition**. Every deletion command needs **scope, policy/decision version, identity binding, and idempotency**, routed through durable workflows with per-adapter states, owned DLQs, deadline tracking, and minimal evidence.
 
-**Không đồng nhất request accepted với đã xóa; không coi NOT_FOUND là bằng chứng khi ID sai; không dùng retry để vượt legal hold; không tăng quyền để che lỗi; không xóa bừa backup hợp lệ; không để dữ liệu đã disposed hồi sinh từ restore hoặc replay.** Hãy xem primary, replica, cache, search, object versions, event queues, warehouse, AI, vendor/subprocessor và backup như một **đồ thị nghĩa vụ** cần được đối soát.
+**Never equate accepted requests with deleted data; never treat `NOT_FOUND` on wrong IDs as proof; never retry past legal holds; never elevate admin tokens to hide failures; never wipe valid backups recklessly; and never let restores or replays resurrect disposed data.** Treat primary DBs, replicas, caches, search, object versions, event queues, warehouses, AI, vendors/subprocessors, and backups as one **obligation graph** needing continuous reconciliation.
 
-Đích đến không phải một nút “retry until green”, mà là **khả năng thực hiện đúng quyết định xóa, không gây thêm tổn hại khi có lỗi, và có bằng chứng minh bạch rằng tất cả những hệ thống thuộc phạm vi đã được xử lý phù hợp** — kể cả khi mạng, nhà cung cấp hoặc hạ tầng gặp sự cố.
-
-
-
-
-
+The goal is not a "retry until green" button, but the **ability to execute valid deletion decisions cleanly, cause zero extra harm on failure, and furnish transparent proof that every in-scope system was handled appropriately**—even when networks, vendors, or infrastructure fail.

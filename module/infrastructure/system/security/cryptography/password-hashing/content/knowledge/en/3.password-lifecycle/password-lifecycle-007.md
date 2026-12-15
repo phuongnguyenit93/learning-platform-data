@@ -1,132 +1,132 @@
-# Vô hiệu hóa mật khẩu: bảo vệ tài khoản trong suốt vòng đời
+# Password Invalidation: Protecting Accounts Across the Lifecycle
 
-## 1. Vô hiệu hóa mật khẩu nghĩa là gì?
+## 1. What does password invalidation mean?
 
-**Vô hiệu hóa mật khẩu** (*password invalidation* hoặc *password revocation*) là việc làm cho **một mật khẩu trước đây được hệ thống chấp nhận không còn dùng được để xác thực**. Đây là thao tác quan trọng trong vòng đời mật khẩu: người dùng đổi mật khẩu, quên mật khẩu, nghi ngờ tài khoản bị xâm nhập, quản trị viên yêu cầu đặt lại, hoặc người dùng chuyển sang cách đăng nhập khác như passkey hay SSO.
+**Password invalidation** (or *password revocation*) is making **a password previously accepted by the system unusable for authentication**. It is a crucial operation in the password lifecycle: a user changes their password, forgets their password, suspects account compromise, an administrator mandates a reset, or the user transitions to another login method such as passkeys or SSO.
 
-Trong một hệ thống lưu mật khẩu đúng cách, máy chủ không biết mật khẩu gốc mà chỉ giữ **password hash** được tạo bằng thuật toán chuyên dụng (Argon2id, bcrypt, scrypt, PBKDF2), salt ngẫu nhiên và tham số chi phí. Khi vô hiệu hóa, hệ thống phải thay đổi **điều kiện chấp nhận mật khẩu** trong cơ chế xác thực. Không có thao tác “giải mã” password hash để sửa trực tiếp mật khẩu cũ.
+In a properly built password-storage system, the server does not know the original password and holds only a **password hash** created with a dedicated algorithm (Argon2id, bcrypt, scrypt, PBKDF2), random salt, and cost parameters. When invalidating, the system must alter the **password acceptance condition** in the authentication mechanism. There is no "decrypt password hash" operation to edit the old password directly.
 
-Ví dụ: An đăng nhập bằng mật khẩu A. Sau khi An đổi sang mật khẩu B, hệ thống phải từ chối mật khẩu A trong mọi lần đăng nhập tiếp theo, kể cả khi yêu cầu đăng nhập bằng A đã bắt đầu ngay trước lúc đổi mật khẩu. Tùy chính sách bảo mật, các phiên đăng nhập tạo từ trước cũng cần bị thu hồi.
+Example: An logs in with password A. After An changes to password B, the system must reject password A on every subsequent login, even if a login request using A started right before the password change. Depending on security policy, previously created login sessions must also be revoked.
 
-> **Phân biệt:** Vô hiệu hóa mật khẩu là thay đổi tính hợp lệ của **thông tin xác thực bằng mật khẩu**. Nó không mặc nhiên đồng nghĩa với xóa tài khoản, khóa tài khoản, hủy tất cả phiên hay tắt mọi cách đăng nhập. Mỗi hành động có phạm vi và mục tiêu riêng.
+> **Distinction:** Password invalidation alters the validity of a **password credential**. It does not automatically mean deleting the account, locking the account, terminating all sessions, or disabling every login method. Each action has its own scope and purpose.
 
-## 2. Khi nào cần vô hiệu hóa?
+## 2. When is invalidation needed?
 
-| Tình huống | Điều cần đạt được | Biện pháp điển hình |
+| Scenario | Desired outcome | Typical measure |
 | --- | --- | --- |
-| Người dùng chủ động đổi mật khẩu | Mật khẩu cũ không còn đăng nhập được | Xác minh người yêu cầu, tạo hash cho mật khẩu mới rồi thay thế hash cũ |
-| Quên mật khẩu | Người dùng khôi phục truy cập mà không biết mật khẩu cũ | Xác minh qua luồng khôi phục, sử dụng token đặt lại một lần, đặt mật khẩu mới |
-| Nghi ngờ mật khẩu bị lộ | Ngăn người biết mật khẩu cũ tiếp tục dùng nó | Chuyển sang trạng thái **bắt buộc đặt lại**; thu hồi phiên và token phù hợp |
-| Quản trị viên thu hồi quyền đăng nhập bằng mật khẩu | Tài khoản không thể dùng mật khẩu để đăng nhập | Chặn phương thức password login; chỉ mở lại bằng quy trình được cấp phép |
-| Chuyển sang passkey hoặc SSO hoàn toàn | Tắt phương thức mật khẩu nhưng giữ truy cập qua phương thức khác | Xác minh phương thức thay thế hoạt động rồi tắt password login |
-| Phát hiện nhiều lần đăng nhập sai | Giảm thử đoán trực tuyến | Giới hạn tốc độ, trì hoãn hoặc tạm khóa có thời hạn; không nhất thiết vô hiệu hóa vĩnh viễn mật khẩu |
+| User proactively changes password | Old password can no longer log in | Verify requester, hash the new password, and replace the old hash |
+| Forgot password | User regains access without knowing the old password | Verify through recovery flow, redeem single-use reset token, set new password |
+| Suspected password exposure | Prevent anyone knowing the old password from continuing to use it | Transition to **reset required** state; revoke affected sessions and tokens |
+| Administrator revokes password login capability | Account cannot log in using a password | Disable password login method; re-enable only via authorized process |
+| Full migration to passkeys or SSO | Disable password method while preserving access via other methods | Verify the alternative method works, then disable password login |
+| Multiple failed login attempts detected | Slow down online guessing | Rate limits, delays, or temporary lockouts; not necessarily permanent password invalidation |
 
-**Nguyên tắc quan trọng:** Hệ thống phải định nghĩa rõ **cái gì bị thu hồi**: mật khẩu, quyền dùng phương thức mật khẩu, phiên đăng nhập, refresh token, hay toàn bộ tài khoản. Chỉ đổi hash sẽ không tự động xóa phiên đang hoạt động.
+**Key principle:** The system must explicitly define **what is being revoked**: the password, permission to use password login, login sessions, refresh tokens, or the entire account. Changing the hash alone will not automatically terminate active sessions.
 
-## 3. Các trạng thái của thông tin xác thực bằng mật khẩu
+## 3. States of a password credential
 
-Một thiết kế rõ ràng có thể dùng các trạng thái sau:
+A clean design can use the following states:
 
-| Trạng thái | Ý nghĩa | Có cho đăng nhập bằng mật khẩu? |
+| State | Meaning | Password login allowed? |
 | --- | --- | --- |
-| `ACTIVE` | Tồn tại hash hợp lệ và phương thức mật khẩu đang được bật | Có, sau khi xác minh mật khẩu và các điều kiện bổ sung |
-| `RESET_REQUIRED` | Không chấp nhận mật khẩu hiện tại cho đăng nhập; chủ tài khoản phải hoàn tất quy trình khôi phục/đặt lại | **Không** |
-| `DISABLED` | Phương thức đăng nhập bằng mật khẩu bị tắt, thường vì tài khoản chuyển sang yếu tố đăng nhập khác | **Không** |
+| `ACTIVE` | A valid hash exists and the password method is enabled | Yes, after verifying password and additional conditions |
+| `RESET_REQUIRED` | Current password is rejected for login; account owner must complete recovery/reset | **No** |
+| `DISABLED` | Password login method is turned off, often because the account switched to other login factors | **No** |
 
-Trạng thái **tài khoản bị khóa** (`ACCOUNT_LOCKED`), tạm hạn chế bởi rate limit, hoặc vô hiệu hóa **tài khoản** nói chung nên được quản lý riêng. Một tài khoản có thể đang dùng passkey và vẫn hoạt động trong khi phương thức mật khẩu ở trạng thái `DISABLED`.
+Account lockouts (`ACCOUNT_LOCKED`), temporary rate-limit throttling, or general **account** deactivation should be managed separately. An account can be actively using passkeys while its password method is in `DISABLED`.
 
 ```mermaid
 flowchart LR
-    A["ACTIVE<br/>Có thể xác minh mật khẩu"] -->|"Đổi mật khẩu thành công"| A
-    A -->|"Phát hiện rủi ro / yêu cầu bảo mật"| B["RESET_REQUIRED<br/>Từ chối mật khẩu cũ"]
-    B -->|"Đặt lại qua luồng xác minh"| A
-    A -->|"Tắt phương thức mật khẩu"| C["DISABLED<br/>Chỉ dùng phương thức khác"]
-    B -->|"Tắt phương thức mật khẩu hợp lệ"| C
-    C -->|"Thiết lập mật khẩu mới sau xác minh"| A
+    A["ACTIVE<br/>Password can be verified"] -->|"Password change succeeded"| A
+    A -->|"Risk detected / security requirement"| B["RESET_REQUIRED<br/>Reject old password"]
+    B -->|"Reset via verified flow"| A
+    A -->|"Disable password method"| C["DISABLED<br/>Other methods only"]
+    B -->|"Validly disable password method"| C
+    C -->|"Set new password after verification"| A
 ```
 
-Trong hệ thống thực tế, mọi chuyển trạng thái phải có **điều kiện ủy quyền**, nhật ký kiểm toán và hành động đồng bộ với phiên đăng nhập. Không cho phép API tự đưa `RESET_REQUIRED` hay `DISABLED` về `ACTIVE` chỉ bằng cách gửi một giá trị trạng thái.
+In production systems, every state transition must enforce **authorization checks**, audit logging, and synchronization with login sessions. Never allow an API to flip `RESET_REQUIRED` or `DISABLED` back to `ACTIVE` merely by submitting a state string.
 
-## 4. Password hash liên quan thế nào đến việc vô hiệu hóa?
+## 4. How password hashes relate to invalidation
 
-Một bản ghi mật khẩu thường chứa các thông tin như:
+A password record typically stores fields such as:
 
 ```text
 user_id
 password_state       = ACTIVE | RESET_REQUIRED | DISABLED
-password_hash        = $argon2id$...   hoặc NULL
-credential_version   = số phiên bản thông tin xác thực
-credential_updated_at = thời điểm cập nhật thông tin xác thực
-session_version      = phiên bản để kiểm tra tính hợp lệ của phiên
+password_hash        = $argon2id$...   or NULL
+credential_version   = credential version number
+credential_updated_at = credential update timestamp
+session_version      = version used to check session validity
 ```
 
-Trong bản ghi Argon2id, chuỗi hash thường chứa **thuật toán, salt và tham số chi phí**, giúp thư viện xác minh mật khẩu mà không cần lưu plaintext. `credential_version` và `session_version` là các trường ứng dụng quản lý, **không phải tham số của Argon2id**.
+In an Argon2id record, the hash string normally embeds **algorithm, salt, and cost parameters**, enabling the library to verify passwords without storing plaintext. `credential_version` and `session_version` are application-managed fields, **not Argon2id parameters**.
 
-### Khi đổi mật khẩu
+### On password change
 
-1. Kiểm tra yêu cầu xuất phát từ chủ tài khoản đã được xác minh đầy đủ: ví dụ đang có phiên hợp lệ và xác nhận lại mật khẩu hiện tại, passkey hoặc MFA theo chính sách.
-2. Kiểm tra mật khẩu mới theo chính sách: đủ dài, không thuộc danh sách mật khẩu phổ biến/bị lộ; tránh bắt thay mật khẩu theo lịch một cách tùy tiện nếu không có lý do bảo mật.
-3. Gọi thư viện password hashing để tạo **hash mới với salt ngẫu nhiên mới** và mức chi phí phù hợp.
-4. Trong giao dịch cập nhật thông tin xác thực, thay thế `password_hash` cũ, đặt trạng thái `ACTIVE` và tăng phiên bản xác thực.
-5. Thu hồi phiên/token theo chính sách, thông báo thay đổi qua kênh đáng tin cậy, không gửi mật khẩu mới trong email.
+1. Verify the request comes from a fully verified account owner: e.g., valid session plus reauthentication with current password, passkey, or MFA per policy.
+2. Validate the new password against policy: sufficient length, absent from common/breached password lists; avoid arbitrary scheduled rotation without security justification.
+3. Call the password hashing library to produce a **new hash with a fresh random salt** and appropriate cost.
+4. Inside a credential update transaction, replace the old `password_hash`, set state to `ACTIVE`, and increment the credential version.
+5. Revoke sessions/tokens per policy, notify the change over a trusted channel, and never send the new password in email.
 
-Khi bản ghi được cập nhật và hệ thống xác thực chỉ đọc trạng thái hiện hành, mật khẩu cũ không còn tạo được phiên mới. Nếu hệ thống có bản sao dữ liệu chậm đồng bộ hoặc cache xác thực, cần thiết kế **đường đọc nhất quán** để hash cũ không tiếp tục được chấp nhận trong khoảng trễ.
+Once the record is updated and authentication reads only current state, the old password can no longer mint new sessions. If the system uses lagged read replicas or authentication caches, design a **consistent read path** so the old hash is not still accepted during propagation lag.
 
-### Khi bắt buộc đặt lại
+### When reset is mandatory
 
-Trong tình huống nguy cơ cao, không nên cho người đang giữ mật khẩu cũ đăng nhập chỉ để đổi nó. Có thể chuyển sang `RESET_REQUIRED`, thu hồi phiên, rồi yêu cầu **xác minh độc lập qua luồng khôi phục**. Hash cũ có thể bị xóa khỏi bản ghi đăng nhập khi không còn cần thiết; việc giữ nó để phục vụ kiểm toán phải có căn cứ, giới hạn truy cập và chính sách lưu giữ rõ ràng.
+In high-risk scenarios, do not let someone holding the old password log in merely to change it. Transition to `RESET_REQUIRED`, revoke sessions, and require **independent verification through the recovery flow**. The old hash can be cleared from the active login record once no longer needed; retaining it for audit purposes requires justification, tight access controls, and an explicit retention policy.
 
-### Khi tắt phương thức mật khẩu
+### When disabling the password method
 
-Nếu tài khoản đã thiết lập và kiểm tra thành công passkey/SSO hoặc phương thức đăng nhập được phê duyệt khác, hệ thống có thể chuyển `password_state` sang `DISABLED`. Khi không còn nhu cầu giữ password hash, nên loại bỏ nó khỏi dữ liệu xác thực đang hoạt động. Đừng tự bật lại phương thức mật khẩu chỉ vì có ai đó nhập đúng mật khẩu từng dùng.
+Once an account has enrolled and verified a passkey/SSO or other approved login method, the system can move `password_state` to `DISABLED`. When there is no longer a need to keep the password hash, remove it from active authentication data. Never auto-enable the password method simply because someone submitted a previously valid password.
 
-## 5. Không nhầm “rehash” với “thu hồi mật khẩu”
+## 5. Do not confuse "rehashing" with "password revocation"
 
-**Rehash** là tạo bản hash mới, thường khi tăng chi phí tính toán hoặc nâng cấp thuật toán. Nếu người dùng tiếp tục sử dụng **cùng mật khẩu**, rehash sẽ cho một giá trị hash khác (nhờ salt/thuật toán/tham số mới), nhưng **mật khẩu vẫn hợp lệ**.
+**Rehashing** generates a new hash record, typically when raising computational cost or upgrading algorithms. If the user keeps using **the same password**, rehashing produces a different hash string (due to the new salt/algorithm/parameters), yet **the password remains valid**.
 
-| Thao tác | Thay đổi chuỗi hash? | Mật khẩu cũ còn đăng nhập được? |
+| Operation | Changes hash string? | Can old password still log in? |
 | --- | --- | --- |
-| Tạo hash mới với salt khác nhưng **giữ nguyên mật khẩu** | Có | **Có** |
-| Nâng cấp bcrypt sang Argon2id nhưng **giữ nguyên mật khẩu** | Có | **Có** |
-| Đặt mật khẩu mới **khác mật khẩu cũ** | Có | **Không**, nếu đã thay bản ghi và chặn mọi đường xác minh cũ |
-| Chuyển trạng thái `RESET_REQUIRED` | Có thể có hoặc không | **Không**, vì cổng xác thực từ chối trạng thái này |
-| Chuyển trạng thái `DISABLED` | Có thể xóa hash | **Không**, vì phương thức đăng nhập bị tắt |
+| Compute new hash with a different salt while **keeping the same password** | Yes | **Yes** |
+| Upgrade bcrypt to Argon2id while **keeping the same password** | Yes | **Yes** |
+| Set a new password **different from the old password** | Yes | **No**, if the record is replaced and all old verification paths are blocked |
+| Transition to `RESET_REQUIRED` | May or may not | **No**, because the authentication gate rejects this state |
+| Transition to `DISABLED` | May delete hash | **No**, because the login method is turned off |
 
-Sự khác biệt này rất quan trọng khi xử lý sự cố. Nếu mật khẩu hiện tại bị kẻ tấn công biết, việc tăng tham số Argon2id hoặc đổi salt **không làm bí mật đó trở lại an toàn**. Phải đổi sang mật khẩu mới hoặc tắt phương thức mật khẩu.
+This distinction matters during incident response. If an attacker knows the current password, raising Argon2id parameters or changing the salt **does not make that secret safe again**. You must switch to a new password or disable password login.
 
-## 6. Luồng đổi mật khẩu an toàn
+## 6. Secure password change flow
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant A as Ứng dụng
-    participant H as Thư viện password hashing
-    participant D as Cơ sở dữ liệu
-    participant S as Quản lý phiên
-    U->>A: Yêu cầu đổi mật khẩu (có xác minh lại)
-    A->>D: Đọc trạng thái và phiên bản hiện tại
-    A->>A: Kiểm tra quyền, chính sách mật khẩu mới
-    A->>H: Băm mật khẩu mới với salt ngẫu nhiên
-    H-->>A: Hash mới (kèm tham số và salt)
-    A->>D: Giao dịch thay hash, tăng phiên bản
-    D-->>A: Đã cập nhật
-    A->>S: Thu hồi các phiên/token theo chính sách
-    A-->>U: Xác nhận đổi mật khẩu và thông báo bảo mật
+    actor U as User
+    participant A as Application
+    participant H as Password hashing library
+    participant D as Database
+    participant S as Session manager
+    U->>A: Request password change (with reauthentication)
+    A->>D: Read current state and version
+    A->>A: Check authorization and new password policy
+    A->>H: Hash new password with random salt
+    H-->>A: New hash (with parameters and salt)
+    A->>D: Transaction: replace hash, bump version
+    D-->>A: Updated
+    A->>S: Revoke sessions/tokens per policy
+    A-->>U: Confirm password change and send security notice
 ```
 
-Các yêu cầu thay đổi quan trọng cần được xử lý ở **máy chủ**. Không dựa vào việc giao diện ẩn nút đổi mật khẩu, một cờ ở trình duyệt hay một JWT cũ tự tuyên bố tài khoản còn `ACTIVE`.
+Critical change requests must be enforced on the **server**. Never rely on hiding a UI button, a browser flag, or a stale JWT asserting the account is still `ACTIVE`.
 
-Những điểm cần quyết định:
+Key design decisions:
 
-- **Xác minh lại** trước thao tác nhạy cảm, nhất là khi một phiên đã tồn tại lâu. Chỉ kiểm tra mật khẩu cũ có thể không đủ nếu nghi ngờ nó đã lộ; cần kênh xác minh khác phù hợp với mức rủi ro.
-- **Chặn tái sử dụng** mật khẩu cũ nếu chính sách yêu cầu; có thể xác minh mật khẩu mới với hash hiện tại để ngăn trùng. Không cần lưu mật khẩu gốc; nếu có lịch sử hash thì phải có mục đích, giới hạn và biện pháp bảo vệ tương xứng.
-- **Cập nhật nguyên tử**: kiểm tra phiên bản và chỉ chấp nhận một cập nhật thắng khi hai yêu cầu đổi/đặt lại mật khẩu diễn ra đồng thời.
-- **Thu hồi phiên**: có chính sách rõ cho phiên hiện tại, các thiết bị khác, refresh token và các phiên được tạo trong lúc mật khẩu đang thay đổi.
-- **Quan sát và thông báo**: ghi sự kiện thành công/thất bại mà không ghi mật khẩu, reset token, cookie hay thông tin nhạy cảm vào log.
+- **Reauthenticate** before sensitive operations, especially when a session is long-lived. Checking the old password alone may be insufficient if compromise is suspected; require another verification channel commensurate with risk.
+- **Prevent reuse** of the old password if policy requires; verify the candidate new password against the current hash to block duplicates. Never store plaintext; if keeping hash history, enforce clear purpose, bounds, and commensurate protections.
+- **Atomic updates**: check version numbers and let at most one update win if two change/reset requests run concurrently.
+- **Session revocation**: define explicit policy for the current session, other devices, refresh tokens, and sessions minted mid-change.
+- **Observability and notice**: log success/failure events without writing passwords, reset tokens, cookies, or sensitive info to logs.
 
-## 7. Ví dụ triển khai trạng thái và chặn mật khẩu đã vô hiệu hóa
+## 7. Example implementation of state checks and blocking invalidated passwords
 
-Ví dụ dưới đây minh họa hai điểm kiểm soát: **kiểm tra trạng thái trước khi xác minh mật khẩu** và **cập nhật thông tin xác thực trong giao dịch**. Mã được giản lược cho mục đích học tập; các hàm `db.*`, `sessions.*` và `authorize_*` là giao diện giả định của ứng dụng.
+The example below illustrates two control points: **checking credential state before verifying the password** and **updating credentials inside a transaction**. Code is simplified for learning; `db.*`, `sessions.*`, and `authorize_*` represent hypothetical application interfaces.
 
 ```python
 from argon2 import PasswordHasher
@@ -136,8 +136,8 @@ hasher = PasswordHasher()
 
 
 def check_password_credential(user, submitted_password: str) -> bool:
-    # Việc tạo phiên cũng phải kiểm tra phiên bản hiện hành tại thời điểm
-    # cấp phiên để tránh đăng nhập bằng dữ liệu vừa bị vô hiệu hóa.
+    # Session creation must also check the current version at issuance
+    # time to avoid logging in with freshly invalidated credentials.
     if user.password_state != "ACTIVE" or not user.password_hash:
         return False
     try:
@@ -151,7 +151,7 @@ def require_password_reset(actor, user_id: str) -> None:
     with db.transaction() as tx:
         user = tx.get_user_for_update(user_id)
         if user.password_state == "DISABLED":
-            return  # Không tự bật lại phương thức đã tắt.
+            return  # Do not re-enable a disabled method.
         tx.update_password_credential(
             user_id=user_id,
             password_state="RESET_REQUIRED",
@@ -160,14 +160,14 @@ def require_password_reset(actor, user_id: str) -> None:
             session_version=user.session_version + 1,
         )
         tx.revoke_refresh_tokens(user_id)
-    # Nếu cần thu hồi access token ngay, các API phải kiểm tra
-    # session_version/denylist hoặc dùng cơ chế phiên phía máy chủ.
+    # To revoke access tokens immediately, APIs must check
+    # session_version/denylist or use server-side session state.
     sessions.propagate_revocation(user_id)
 ```
 
-Đây là **pseudocode**: nếu dùng thư viện hoặc hệ quản trị dữ liệu khác, tên API và xử lý lỗi sẽ khác. Trong ứng dụng thực tế, cần bảo đảm việc tạo phiên không thể xen vào giữa bước kiểm tra và bước vô hiệu hóa theo cách cấp quyền sử dụng hash cũ; một cách là kiểm tra `session_version` khi cấp và dùng phiên, kết hợp cơ chế đồng bộ phù hợp.
+This is **pseudocode**: exact API names and error handling vary by library and database engine. Production applications must prevent session issuance from interleaving between verification and invalidation in a way that grants access from an old hash; one approach is checking `session_version` at both issuance and session use, combined with proper synchronization.
 
-Ví dụ thao tác thu hồi ở mức dữ liệu, với ý tưởng dùng khóa bản ghi:
+Illustrative data-level revocation using row locking:
 
 ```sql
 BEGIN;
@@ -182,134 +182,134 @@ SET password_state = 'RESET_REQUIRED',
     credential_updated_at = CURRENT_TIMESTAMP
 WHERE id = :user_id AND password_state = 'ACTIVE';
 
--- Thu hồi refresh token và reset token còn hiệu lực trong cùng
--- giao dịch hoặc một cơ chế đồng bộ đáng tin cậy.
+-- Revoke active refresh tokens and reset tokens in the same
+-- transaction or via a reliable synchronization mechanism.
 UPDATE refresh_tokens SET revoked_at = CURRENT_TIMESTAMP
 WHERE user_id = :user_id AND revoked_at IS NULL;
 
 COMMIT;
 ```
 
-**Lưu ý:** Đây là SQL minh họa, chưa phải câu lệnh áp dụng nguyên xi. Phải kiểm tra số hàng được cập nhật và trạng thái trước/sau, xử lý retry, sự kiện kiểm toán, khả năng truy cập cache, và tránh ghi nhận thành công nếu giao dịch không đổi được thông tin xác thực. Không nên tuyên bố đã thu hồi access token không kiểm tra phía máy chủ nếu đó là JWT tự chứa chưa hết hạn.
+**Note:** This SQL is illustrative, not drop-in production code. Verify affected row counts and before/after states, handle retries, audit events, cache coherence, and avoid reporting success if the transaction fails to update credentials. Never claim server-unchecked self-contained JWT access tokens are revoked prior to expiration.
 
-## 8. Đặt lại mật khẩu mà không biết mật khẩu cũ
+## 8. Resetting a password without knowing the old password
 
-Một hệ thống phải hỗ trợ khôi phục mà **không tiết lộ mật khẩu gốc**. Với password hashing đúng cách, máy chủ cũng không thể gửi lại mật khẩu đã quên; thay vào đó, người dùng đặt **mật khẩu mới** sau khi chứng minh quyền kiểm soát tài khoản bằng quy trình phù hợp.
+A system must support recovery **without exposing the original password**. With proper password hashing, the server cannot resend a forgotten password either; instead, the user sets a **new password** after proving account control through an appropriate process.
 
-Quy trình tham khảo:
+Reference flow:
 
-1. Người dùng gửi yêu cầu “Quên mật khẩu”. Hệ thống trả về phản hồi chung như “Nếu tài khoản tồn tại, hướng dẫn sẽ được gửi”, nhằm hạn chế việc dò tài khoản.
-2. Sau kiểm soát chống lạm dụng, hệ thống tạo token khôi phục bằng nguồn ngẫu nhiên mật mã (ví dụ **32 byte ngẫu nhiên**), dùng một lần, hết hạn sau thời gian ngắn và **ràng buộc với tài khoản cùng mục đích reset**.
-3. Chỉ lưu **digest của token** tại máy chủ cùng thời hạn, trạng thái sử dụng và định danh tài khoản; gửi token thô qua kênh khôi phục phù hợp. Không đưa token vào log hoặc công cụ phân tích.
-4. Khi người dùng truy cập liên kết khôi phục, máy chủ xác minh token còn hạn/chưa dùng và các bước xác minh bổ sung theo mức rủi ro.
-5. Trong **một giao dịch nguyên tử**, đánh dấu token đã sử dụng, thay password hash bằng giá trị mới (salt mới), đặt `password_state = ACTIVE`, tăng phiên bản xác thực và thu hồi các token liên quan.
-6. Thông báo sự kiện đặt lại mật khẩu qua kênh đáng tin cậy; cho phép người dùng báo cáo nếu họ không thực hiện.
+1. The user submits a "Forgot password" request. The system returns a generic notice such as "If an account exists, instructions will be sent" to curb account enumeration.
+2. After anti-abuse checks, the system creates a recovery token using a cryptographic random source (e.g., **32 random bytes**), single-use, short-lived, and **bound to the account and reset purpose**.
+3. Store only the **token digest** server-side along with expiration, usage state, and account identifier; send the raw token over an appropriate recovery channel. Never log tokens or send them to analytics.
+4. When the user visits the recovery link, the server validates token expiration/unused state and any risk-based verification steps.
+5. In **one atomic transaction**, mark the token consumed, replace the password hash with the new value (fresh salt), set `password_state = ACTIVE`, increment credential version, and revoke related tokens.
+6. Notify of the password reset over a trusted channel; let the user report if they did not initiate it.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu quên mật khẩu"] --> B["Tạo token ngẫu nhiên dùng một lần"]
-    B --> C["Lưu digest + thời hạn + tài khoản"]
-    C --> D["Gửi liên kết khôi phục"]
-    D --> E["Kiểm tra token và điều kiện xác minh"]
-    E --> F{"Token hợp lệ và chưa dùng?"}
-    F -->|"Không"| G["Từ chối / yêu cầu quy trình khôi phục lại"]
-    F -->|"Có"| H["Hash mật khẩu mới với salt mới"]
-    H --> I["Giao dịch: tiêu thụ token, cập nhật hash và trạng thái, tăng phiên bản"]
-    I --> J["Thu hồi phiên theo chính sách, thông báo"]
+    A["Forgot password request"] --> B["Generate single-use random token"]
+    B --> C["Store digest + expiration + account"]
+    C --> D["Send recovery link"]
+    D --> E["Check token and verification rules"]
+    E --> F{"Token valid and unused?"}
+    F -->|"No"| G["Reject / restart recovery flow"]
+    F -->|"Yes"| H["Hash new password with fresh salt"]
+    H --> I["Transaction: consume token, update hash and state, bump version"]
+    I --> J["Revoke sessions per policy, send notice"]
 ```
 
-### Tại sao có thể lưu SHA-256 của reset token nhưng không lưu SHA-256 của mật khẩu?
+### Why can SHA-256 be stored for reset tokens but not for passwords?
 
-Reset token được sinh **ngẫu nhiên với entropy rất cao**, chẳng hạn 256 bit, nên không có từ điển nhỏ để kẻ tấn công thử. Việc lưu `SHA256(token)` để so sánh với token nhận được có thể phù hợp; có thể dùng HMAC với khóa máy chủ nếu thiết kế yêu cầu. Ngược lại, mật khẩu do con người chọn thường dễ đoán, nên cần **Argon2id, scrypt, bcrypt hoặc PBKDF2** với chi phí phù hợp.
+Reset tokens are generated **randomly with very high entropy**, such as 256 bits, leaving no small dictionary for attackers to search. Storing `SHA256(token)` to match incoming tokens can be suitable; HMAC with a server key can be used if required by design. By contrast, human-chosen passwords are often guessable and require **Argon2id, scrypt, bcrypt, or PBKDF2** with appropriate cost.
 
-Nên bảo vệ liên kết khôi phục bằng HTTPS, tránh rò token qua URL analytics, referrer hoặc log, giới hạn yêu cầu tạo token và số lần thử, và dùng các cơ chế xác minh nâng cao khi tài khoản có rủi ro lớn. Email sở hữu không phải bằng chứng tuyệt đối về danh tính: nếu email cũng bị chiếm, quy trình khôi phục cần xem xét thêm MFA, passkey, mã dự phòng hoặc phương án hỗ trợ được kiểm soát.
+Protect recovery links with HTTPS, prevent token leaks via analytics URLs, referrers, or logs, rate-limit token issuance and attempts, and apply stronger verification for high-risk accounts. Email possession is not absolute proof of identity: if email is also compromised, recovery flows must consider MFA, passkeys, backup codes, or controlled support channels.
 
-## 9. Thu hồi mật khẩu chưa đồng nghĩa với thu hồi phiên
+## 9. Password revocation does not equal session revocation
 
-Sau khi đăng nhập, máy chủ thường cấp **session cookie**, **access token** hoặc **refresh token**. Những giá trị này chứng minh một phiên đã được xác thực; chúng **không cần mật khẩu cũ cho từng request**. Nếu chỉ thay `password_hash`, người đang giữ phiên bị đánh cắp vẫn có thể tiếp tục truy cập.
+After login, servers typically issue **session cookies**, **access tokens**, or **refresh tokens**. These values prove an authenticated session; they **do not require the old password on every request**. Replacing only `password_hash` allows someone holding a stolen session to continue accessing the account.
 
-| Thành phần | Điều cần làm sau sự kiện bảo mật |
+| Component | Action needed after a security event |
 | --- | --- |
-| Password hash | Thay bằng hash mật khẩu mới hoặc làm phương thức không còn hợp lệ |
-| Session phía máy chủ | Xóa hoặc đánh dấu vô hiệu các phiên cần thu hồi |
-| Refresh token | Thu hồi ở kho lưu token, kết hợp chính sách xoay vòng token |
-| Access token tự chứa (JWT) | Chỉ bị thu hồi ngay nếu API có kiểm tra phiên bản/denylist/introspection; nếu không, có thể còn hợp lệ đến khi hết hạn |
-| Phiên trên thiết bị khác | Hiển thị và thu hồi theo chính sách “đăng xuất khỏi các thiết bị” |
-| Token reset mật khẩu cũ | Vô hiệu hóa token đã dùng, đã hết hạn hoặc bị thay thế bằng đợt reset mới |
-| API key hoặc quyền truy cập độc lập | Đánh giá riêng; không tự động bị hủy chỉ vì đổi mật khẩu |
+| Password hash | Replace with new password hash or disable password method |
+| Server-side sessions | Delete or mark sessions slated for revocation as invalid |
+| Refresh tokens | Revoke in token store alongside token rotation policies |
+| Self-contained access tokens (JWT) | Revoked immediately only if APIs check version/denylist/introspection; otherwise valid until expiry |
+| Sessions on other devices | Display and revoke via a "sign out of all devices" policy |
+| Old password reset tokens | Invalidate used, expired, or superseded reset tokens |
+| Independent API keys or grants | Evaluate separately; not automatically revoked by a password change |
 
-Một mẫu thiết kế là lưu `session_version` ở tài khoản và gắn phiên bản đó vào mỗi phiên/token. Khi thay mật khẩu vì sự cố, tăng phiên bản; tại các điểm truy cập cần bảo vệ, hệ thống so sánh phiên bản phiên đang dùng với phiên bản hiện hành. Cách này yêu cầu có **đường kiểm tra phía máy chủ**; chỉ đưa phiên bản vào JWT rồi không kiểm tra sẽ không đạt mục tiêu.
+One design pattern stores `session_version` on the account and embeds it in each session/token. When a password changes due to an incident, increment the version; at protected access points, compare the session's version against the current version. This requires a **server-side validation path**; embedding a version in a JWT without checking it achieves nothing.
 
-Không phải mọi lần đổi mật khẩu đều buộc hủy phiên hiện tại: một số ứng dụng cho phép giữ phiên hiện tại sau bước xác minh lại. Tuy nhiên, với sự cố nghi bị xâm nhập, cần ưu tiên thu hồi **mọi phiên có nguy cơ**, bao gồm phiên hiện tại, và yêu cầu đăng nhập lại bằng thông tin xác thực mới.
+Not every password change must kill the current session: some apps retain the current session after reauthentication. However, for suspected compromise, prioritize revoking **all at-risk sessions**, including the current one, and require re-authentication with new credentials.
 
-## 10. Xử lý đua trạng thái, bản sao và lỗi giữa chừng
+## 10. Handling race conditions, replicas, and partial failures
 
-Ví dụ hai yêu cầu đến gần đồng thời:
+Consider two nearly simultaneous requests:
 
 ```text
-T0: Phiên X đọc hash cũ và tính đúng mật khẩu cũ.
-T1: Chủ tài khoản vô hiệu hóa mật khẩu.
-T2: Phiên X cố tạo session bằng kết quả xác minh tại T0.
+T0: Session X reads the old hash and verifies the old password successfully.
+T1: Account owner invalidates the password.
+T2: Session X attempts to mint a session using the verification result from T0.
 ```
 
-Nếu hệ thống chỉ kiểm tra mật khẩu ở T0 và cấp session ở T2, mật khẩu đã bị thu hồi vẫn có thể tạo một phiên mới. Cần **kiểm tra lại trạng thái/phiên bản khi cấp session** hoặc dùng cơ chế đồng bộ/khóa bảo đảm kết quả xác minh đã cũ không tạo được quyền mới. Tương tự, các API đặt lại/đổi mật khẩu phải xử lý cập nhật đồng thời bằng giao dịch và kiểm tra phiên bản.
+If the system only checks the password at T0 and issues a session at T2, the revoked password can still create a new session. **Re-check state/version at session issuance** or use synchronization/locking ensuring stale verification results cannot grant new access. Similarly, password change/reset APIs must resolve concurrent updates via transactions and version checks.
 
-Cần đặc biệt chú ý:
+Pay special attention to:
 
-- **Cache và replica:** tránh đọc password hash hoặc trạng thái đã lỗi thời từ bản sao chậm; dùng nguồn dữ liệu có tính nhất quán cần thiết cho quyết định xác thực.
-- **Thành công một phần:** nếu thay hash nhưng chưa thu hồi được phiên, hệ thống phải có cơ chế đồng bộ bảo đảm như transactional outbox, tác vụ thử lại hoặc kiểm tra phiên bản tại mỗi request quan trọng.
-- **Khôi phục/replay:** dữ liệu backup cũ không được khiến hash đã bị vô hiệu hóa trở lại hợp lệ khi khôi phục hệ thống; các phiên bản và trạng thái thu hồi cần được xử lý nhất quán.
-- **Idempotency:** yêu cầu thu hồi lặp lại không được vô tình kích hoạt lại trạng thái hoặc hạ phiên bản.
-- **Không tạo đường tắt:** API cũ, cổng đăng nhập khác hoặc cơ chế “fallback” không được tiếp tục xác minh bằng hash cũ sau khi chuyển trạng thái.
+- **Caches and replicas:** avoid reading stale password hashes or states from lagged replicas; read from a source with the consistency required for authentication decisions.
+- **Partial success:** if the hash changes yet session revocation fails, use reliable synchronization such as a transactional outbox, retry jobs, or per-request version validation on sensitive actions.
+- **Restores/replay:** old backups must not reactivate invalidated hashes upon system restoration; versions and revocation states must be reconciled consistently.
+- **Idempotency:** repeated revocation requests must never inadvertently re-enable states or downgrade versions.
+- **No shortcuts:** legacy APIs, alternate login portals, or "fallback" paths must never keep verifying old hashes after a state change.
 
-## 11. Nếu password hash đã bị đánh cắp thì sao?
+## 11. What if password hashes were already stolen?
 
-Vô hiệu hóa một bản ghi trong cơ sở dữ liệu **không xóa được bản sao dữ liệu mà kẻ tấn công đã lấy**. Họ vẫn có thể dò ngoại tuyến trên hash cũ, đặc biệt nếu hash dùng SHA-256/MD5 trực tiếp, không có salt, hoặc dùng thuật toán chuyên dụng với tham số quá thấp.
+Invalidating a database record **does not erase the copy an attacker already extracted**. They can still run offline guessing against the old hash, especially if it used raw SHA-256/MD5, lacked salts, or used dedicated algorithms with overly low cost.
 
-Nếu sự cố liên quan đến mật khẩu:
+If an incident involves passwords:
 
-1. Xác định phạm vi dữ liệu lộ: thuật toán, salt, chi phí, số tài khoản, thời điểm, khả năng có cả khóa bí mật/pepper hoặc dữ liệu phiên.
-2. Chặn mật khẩu bị nghi ngờ bằng chuyển trạng thái `RESET_REQUIRED` hoặc yêu cầu đổi mật khẩu theo quy trình, đồng thời thu hồi phiên/token có nguy cơ.
-3. Bắt người dùng đặt **mật khẩu mới**, không chỉ rehash mật khẩu đã lộ; kiểm tra chống dùng lại mật khẩu yếu/bị lộ.
-4. Thông báo cho người dùng và hướng dẫn đổi mật khẩu trên các dịch vụ khác nếu họ từng dùng lại mật khẩu đó.
-5. Khắc phục nguyên nhân rò rỉ, cải thiện kiểm soát truy cập dữ liệu, giám sát và tham số hashing.
+1. Determine exposure scope: algorithm, salt, cost, affected accounts, timeframe, and whether secret keys/peppers or session data were exposed.
+2. Block suspected passwords via `RESET_REQUIRED` or a mandatory reset flow while revoking at-risk sessions/tokens.
+3. Require users to set **new passwords**, not merely rehash exposed ones; block reuse of weak or breached passwords.
+4. Notify users and advise changing passwords on other services if they reused that password.
+5. Remediate the leak vector, tighten data access controls, monitoring, and hashing parameters.
 
-Salt ngẫu nhiên giúp phá lợi thế dùng lại bảng tra cứu/rainbow table; Argon2id hoặc thuật toán chuyên dụng làm thử đoán ngoại tuyến tốn tài nguyên hơn. Tuy nhiên, **không biện pháp nào khiến mật khẩu cũ đã bị kẻ tấn công biết trở nên bí mật trở lại**.
+Random salts defeat precomputed lookup/rainbow tables; Argon2id or dedicated KDFs make offline guessing resource-intensive. Yet **no technical measure can make an already-compromised old password secret again**.
 
-## 12. Sai lầm thường gặp
+## 12. Common misconceptions
 
-**“Xóa hash khỏi database là đã đăng xuất mọi thiết bị.”** Sai. Cookie, session, JWT hoặc refresh token đã cấp có thể vẫn hoạt động.
+**"Deleting the hash from the database logs out every device."** False. Already-issued cookies, sessions, JWTs, or refresh tokens may remain active.
 
-**“Tăng chi phí Argon2id sẽ vô hiệu hóa mật khẩu cũ.”** Sai. Nếu không đổi bí mật đầu vào, người dùng vẫn có thể đăng nhập bằng mật khẩu trước đó.
+**"Raising Argon2id cost invalidates the old password."** False. Without changing the underlying secret, users can still log in with the same prior password.
 
-**“Đã đặt `RESET_REQUIRED` thì vẫn cho đăng nhập bằng mật khẩu cũ để đổi mật khẩu.”** Nguy hiểm trong kịch bản bị lộ mật khẩu. Quy trình khôi phục phải có xác minh phù hợp và không dựa duy nhất vào mật khẩu đã bị thu hồi.
+**"After setting `RESET_REQUIRED`, still let users log in with the old password to change it."** Dangerous in password-leak scenarios. Recovery flows need proper verification rather than relying solely on the revoked password.
 
-**“Gửi lại mật khẩu hiện tại cho người dùng qua email.”** Không thể thực hiện đúng cách khi chỉ lưu hash, đồng thời làm lộ bí mật. Hệ thống phải cấp luồng **đặt lại**.
+**"Email the current password back to the user."** Impossible when properly storing hashes, and exposes secrets. Systems must provide a **reset** flow.
 
-**“Một lần đăng nhập sai nhiều lần thì xóa mật khẩu vĩnh viễn.”** Có thể tạo cơ hội từ chối dịch vụ cho người dùng hợp pháp. Thường phù hợp hơn với rate limiting, trì hoãn và xác minh bổ sung.
+**"Delete the password permanently after several wrong login attempts."** Can create denial-of-service opportunities against legitimate users. Rate limiting, delays, and step-up verification are usually more suitable.
 
-**“Chỉ cần cập nhật trên database chính, các bản sao tự khắc sẽ đúng ngay.”** Sai nếu hệ thống xác thực vẫn dùng cache hoặc replica cũ; quyết định cấp quyền cần tính nhất quán tương ứng.
+**"Updating the primary database means replicas are instantly right."** False if authentication reads caches or lagged replicas; authorization decisions need commensurate consistency.
 
-## 13. Checklist trước khi đưa vào sản phẩm
+## 13. Pre-production checklist
 
-- [ ] Phân biệt rõ trạng thái credential (`ACTIVE`, `RESET_REQUIRED`, `DISABLED`), trạng thái tài khoản và trạng thái phiên.
-- [ ] Có kiểm tra ủy quyền và xác minh lại thích hợp trước thay đổi nhạy cảm; giữ khả năng khôi phục khi tắt phương thức mật khẩu.
-- [ ] Tạo hash mật khẩu mới bằng thư viện chuyên dụng, salt mới và tham số chi phí đã đo đạc; không lưu plaintext.
-- [ ] Chỉ cho password login khi trạng thái `ACTIVE`, có hash hợp lệ và quyền đăng nhập hiện hành.
-- [ ] Không cho yêu cầu xác minh hash cũ đang xử lý tạo phiên sau khi credential bị vô hiệu hóa.
-- [ ] Cập nhật phiên bản xác thực trong giao dịch, xử lý tranh chấp đồng thời và bản sao dữ liệu chậm.
-- [ ] Thu hồi phiên, refresh token, JWT và token khôi phục theo chính sách; xác định rõ lúc nào việc thu hồi có hiệu lực.
-- [ ] Reset token đủ ngẫu nhiên, dùng một lần, có thời hạn, lưu digest và không đưa vào log.
-- [ ] Ghi audit có dấu thời gian, người/thành phần thực hiện và kết quả nhưng không lộ mật khẩu/token.
-- [ ] Có quy trình xử lý sự cố nếu hash cũ đã bị đánh cắp, bao gồm thông báo và ngăn sử dụng lại bí mật bị lộ.
+- [ ] Clearly separate credential state (`ACTIVE`, `RESET_REQUIRED`, `DISABLED`), account state, and session state.
+- [ ] Enforce authorization and appropriate reauthentication before sensitive changes; preserve recovery paths when disabling password login.
+- [ ] Generate new password hashes with a dedicated library, fresh salts, and benchmarked cost parameters; never store plaintext.
+- [ ] Permit password login only when `ACTIVE`, a valid hash exists, and current login permissions apply.
+- [ ] Prevent in-flight old-hash verification requests from creating sessions after credentials are invalidated.
+- [ ] Update credential versions transactionally, handling concurrent races and lagged read replicas.
+- [ ] Revoke sessions, refresh tokens, JWTs, and recovery tokens per policy; define clearly when revocation takes effect.
+- [ ] Reset tokens are sufficiently random, single-use, expiring, stored as digests, and excluded from logs.
+- [ ] Write audit logs with timestamps, actors/components, and outcomes without leaking passwords/tokens.
+- [ ] Maintain an incident response plan if old hashes are stolen, including notifications and preventing reuse of exposed secrets.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. **Sau khi nâng chi phí Argon2id và rehash bằng cùng mật khẩu, mật khẩu cũ đã bị vô hiệu hóa chưa?** Chưa. Rehash thay giá trị lưu trữ, nhưng vẫn xác minh cùng bí mật.
-2. **Vì sao đặt lại mật khẩu không nên gửi lại mật khẩu cũ?** Vì hệ thống không giữ plaintext và không có thao tác giải mã hash; quy trình đúng là xác minh quyền truy cập rồi đặt mật khẩu mới.
-3. **`RESET_REQUIRED` khác `DISABLED` ở đâu?** Trạng thái đầu yêu cầu khôi phục trước khi dùng lại password login; trạng thái sau tắt hẳn phương thức password login cho đến khi được bật bằng quy trình hợp lệ.
-4. **Vì sao đổi mật khẩu xong vẫn có thể bị truy cập trái phép?** Vì phiên hoặc token đã cấp trước đó có thể còn hiệu lực nếu hệ thống không thu hồi/kiểm tra phiên bản.
-5. **Dùng SHA-256 cho reset token có luôn sai vì SHA-256 quá nhanh?** Không. Token ngẫu nhiên đủ mạnh khác với mật khẩu do người chọn; lưu digest token có thể hợp lý, còn mật khẩu cần thuật toán password hashing chuyên dụng.
-6. **Xóa hash cũ có vô hiệu hóa bản sao hash bị đánh cắp không?** Không. Bản sao đó vẫn có thể bị dò ngoại tuyến; cần đổi mật khẩu, xử lý sự cố và xem xét nguy cơ tái sử dụng.
+1. **After raising Argon2id cost and rehashing the same password, is the old password invalidated?** No. Rehashing changes the stored string, yet still verifies the exact same secret.
+2. **Why should password reset never resend the old password?** Because the system holds no plaintext and cannot decrypt hashes; the proper flow verifies access authority and sets a new password.
+3. **How does `RESET_REQUIRED` differ from `DISABLED`?** The first requires recovery before using password login again; the second disables password login completely until re-enabled through a valid process.
+4. **Why can unauthorized access persist after a password change?** Because previously issued sessions or tokens may remain valid if the system fails to revoke or check versions.
+5. **Is using SHA-256 for reset tokens always wrong because SHA-256 is fast?** No. High-entropy random tokens differ from user-chosen passwords; storing a token digest can be appropriate, while passwords require dedicated password hashing.
+6. **Does deleting an old hash invalidate a stolen hash copy?** No. That copy can still be guessed offline; password rotation, incident response, and reuse risk must be addressed.
 
-**Ghi nhớ:** Vô hiệu hóa mật khẩu là quyết định **không còn chấp nhận một bí mật cũ**, phải được thực thi nhất quán tại mọi đường xác thực. Thiết kế tốt kết hợp password hash chuyên dụng, salt và tham số chi phí phù hợp với trạng thái credential, giao dịch cập nhật, khôi phục an toàn, thu hồi phiên và xử lý sự cố.
+**Takeaway:** Password invalidation is the decision to **stop accepting an old secret**, enforced consistently across every authentication path. Good design pairs dedicated password hashes, salts, and cost parameters with credential states, transactional updates, secure recovery, session revocation, and incident response.

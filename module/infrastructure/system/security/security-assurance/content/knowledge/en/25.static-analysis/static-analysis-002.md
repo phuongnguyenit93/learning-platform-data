@@ -1,161 +1,161 @@
-# Rule static analysis
+# Static Analysis Rules
 
-Một dịch vụ Java cho phép người dùng tìm kiếm tài liệu theo mã định danh. Trong lúc thêm tính năng, developer nối trực tiếp tham số HTTP vào câu SQL. Bộ kiểm thử chức năng với dữ liệu thông thường vẫn đạt và code review không nhận ra lỗi. Một **rule static analysis** được cấu hình trong pipeline phát hiện lời gọi JDBC thực thi câu SQL tạo bằng phép nối chuỗi và báo vị trí cần kiểm tra. Tuy vậy, rule cũng có thể cảnh báo một đoạn SQL chỉ ghép các hằng số vô hại, đồng thời bỏ sót trường hợp giá trị không đáng tin được tạo qua nhiều hàm. Kết quả quét là **tín hiệu để phân tích và kiểm chứng**, không phải phán quyết tự động rằng mọi cảnh báo đều là lỗ hổng hoặc mọi đoạn mã không bị cảnh báo đều an toàn.
+A Java service allows users to search documents by identifier. While adding a feature, a developer concatenates an HTTP parameter directly into a SQL statement. Functional tests with normal data still pass, and code review misses the flaw. A **static analysis rule** configured in the pipeline detects a JDBC call executing a SQL statement built via string concatenation and flags the location for inspection. However, the rule might also warn on a SQL snippet that only concatenates harmless constants, while missing a case where an untrusted value is constructed across multiple functions. Scan output is a **signal for analysis and verification**, not an automatic verdict that every alert is a vulnerability or that every unflagged snippet is safe.
 
-**Rule static analysis** là một **quy tắc dùng để kiểm tra mã nguồn hoặc biểu diễn tĩnh của chương trình mà không cần thực thi ứng dụng theo luồng nghiệp vụ đầy đủ**. Quy tắc mô tả loại cấu trúc, thao tác, đường dữ liệu hoặc điều kiện nào cần được nhận diện; công cụ phân tích trả về findings, vị trí mã nguồn và thông tin giải thích trong phạm vi mà rule có thể quan sát.
+A **static analysis rule** is a **rule used to inspect source code or a static representation of a program without executing the application through full business flows**. The rule specifies what kind of construct, operation, data path, or condition to identify; the analyzer returns findings, source locations, and explanatory details within the scope observable by the rule.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, các rule là một phần của chương trình *security assurance*: đưa mục tiêu bảo mật, yêu cầu và security controls thành những phép kiểm tra có thể tái lập; lưu bằng chứng kiểm tra, phân loại phát hiện, khắc phục và xác minh lại. **Rule tốt phải trả lời được “đang kiểm tra điều gì, bằng phương pháp nào, có giới hạn gì và bằng chứng nào cho phép rút ra kết luận?”**
+In the **SECURITY_SECURITY_ASSURANCE** module, rules are part of a *security assurance* program: turning security objectives, requirements, and security controls into repeatable checks; retaining inspection evidence, classifying findings, remediating, and re-verifying. **A good rule must answer “what is being checked, by what method, with what limitations, and what evidence permits drawing a conclusion?”**
 
-## 1. Rule static analysis là gì?
+## 1. What Is a Static Analysis Rule?
 
-Một công cụ **static analysis** có thể phân tích source code, cú pháp đã parse, biểu diễn trung gian, luồng điều khiển, luồng dữ liệu hoặc quan hệ giữa các hàm để phát hiện những mẫu lập trình đáng quan tâm.
+A **static analysis** tool can analyze source code, parsed syntax, intermediate representations, control flow, data flow, or relationships between functions to detect patterns of interest.
 
-**Rule** là đơn vị chính sách hoặc logic tìm kiếm, ví dụ:
+A **rule** is the unit of policy or detection logic, for example:
 
-- Không ghép đầu vào không đáng tin trực tiếp vào câu SQL.
-- Không dùng thuật toán mật mã hoặc tham số cấu hình bị cấm theo chính sách.
-- Không đặt secret rõ ràng trong mã nguồn.
-- Không vô hiệu hóa kiểm tra chứng chỉ TLS trong HTTP client.
-- Không ghi token truy cập, password hoặc dữ liệu nhạy cảm vào log.
-- Kiểm tra một số điểm gọi HTTP có URL do người dùng kiểm soát để đánh giá rủi ro SSRF.
-- Nhận diện các đường xử lý tài nguyên nhạy cảm cần review phân quyền.
+- Do not concatenate untrusted input directly into SQL statements.
+- Do not use cryptographic algorithms or configuration parameters prohibited by policy.
+- Do not place plaintext secrets in source code.
+- Do not disable TLS certificate validation in HTTP clients.
+- Do not write access tokens, passwords, or sensitive data into logs.
+- Inspect certain HTTP call sites with user-controlled URLs to assess SSRF risk.
+- Identify sensitive resource-handling paths requiring authorization review.
 
-Một rule có thể phục vụ **chất lượng mã**, **an toàn bộ nhớ**, **correctness**, **maintainability**, **compliance** hoặc **security**. Không phải cảnh báo static analysis nào cũng là vulnerability. Nhóm cần phân biệt rule phục vụ mục tiêu gì và hậu quả nào xảy ra nếu điều kiện bị vi phạm.
+A rule may serve **code quality**, **memory safety**, **correctness**, **maintainability**, **compliance**, or **security**. Not every static analysis warning is a vulnerability. Teams must distinguish which objective a rule serves and what consequence follows if its condition is violated.
 
-### 1.1. Rule, scanner, finding và policy không phải một khái niệm
+### 1.1. Rule, Scanner, Finding, and Policy Are Not the Same Concept
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Rule** | Mô tả mẫu hoặc thuộc tính cần kiểm tra | Phát hiện đối số SQL được tạo bằng phép cộng chuỗi |
-| **Rule pack / ruleset** | Tập các rule và cấu hình đi kèm | Bộ quy tắc security cho các dịch vụ Java |
-| **Scanner / analyzer** | Công cụ chạy rule trên mã hoặc biểu diễn tĩnh | Phân tích repository tại một commit |
-| **Finding** | Kết quả phát hiện tại vị trí và ngữ cảnh xác định | `FIND-SAST-021`, vị trí, rule ID và thông điệp |
-| **Risk assessment** | Đánh giá liệu finding thể hiện rủi ro thực tế trong môi trường ứng dụng | SQL nhận input từ HTTP và đi tới DB |
-| **Release policy / gate** | Quy định khi nào kết quả được chấp nhận, chặn hoặc cần review | Không triển khai nếu còn lỗi injection quan trọng chưa xử lý |
-| **Evidence** | Kết quả có thể truy vết của lần quét, review và retest | Commit, rule version, scan run, artifact, quyết định |
+| **Rule** | Describes a pattern or property to inspect | Detect SQL arguments built via string concatenation |
+| **Rule pack / ruleset** | Set of rules and accompanying configuration | Security rule pack for Java services |
+| **Scanner / analyzer** | Tool executing rules on code or static representations | Analyzes a repository at a specific commit |
+| **Finding** | Detection result at a specific location and context | `FIND-SAST-021`, location, rule ID, and message |
+| **Risk assessment** | Evaluates whether a finding represents real risk in the application environment | SQL receives HTTP input and reaches DB |
+| **Release policy / gate** | Defines when results are accepted, blocked, or require review | Do not deploy if unresolved critical injection flaws exist |
+| **Evidence** | Traceable artifacts of scan, review, and retest | Commit, rule version, scan run, artifact, decision |
 
-Một scanner chạy thành công chỉ chứng minh công cụ đã hoàn thành công việc trong **phạm vi được cấu hình**. Nó không tự chứng minh mọi security requirement đều đã đạt.
+A scanner completing successfully only proves the tool finished its work within the **configured scope**. It does not by itself prove all security requirements are met.
 
-### 1.2. Tại sao tổ chức cần rule riêng?
+### 1.2. Why Do Organizations Need Custom Rules?
 
-Bộ rule mặc định có ích để bắt đầu, nhưng ứng dụng thực tế có **framework, pattern, data model và yêu cầu nghiệp vụ riêng**. Ví dụ, một hệ thống SaaS nhiều tenant cần hạn chế truy cập chéo tenant trong API, worker, cache và database. Một rule chung về SQL injection chưa đánh giá đầy đủ logic phân quyền theo tenant.
+Default rule packs are useful to start with, but real applications have **specific frameworks, patterns, data models, and business requirements**. For example, a multi-tenant SaaS system must restrict cross-tenant access across APIs, workers, caches, and databases. A generic SQL injection rule does not adequately evaluate tenant authorization logic.
 
-Tổ chức có thể xây rule bổ sung để:
+Organizations can build supplemental rules to:
 
-1. Phát hiện API nội bộ không được phép gọi trực tiếp;
-2. Cảnh báo việc tạo query thiếu ràng buộc tenant ở những module đã biết;
-3. Tìm chỗ truy cập secret từ cấu hình không được chấp thuận;
-4. Ngăn một kiểu disable security filter đã từng gây incident;
-5. Thực thi quy ước mã hóa, logging hoặc quyền trong một framework cụ thể.
+1. Detect internal APIs that must not be called directly;
+2. Flag query construction lacking tenant constraints in known modules;
+3. Locate secret access from unapproved configuration sources;
+4. Prevent a security-filter disabling pattern that previously caused an incident;
+5. Enforce cryptography, logging, or permission conventions in a specific framework.
 
-Rule tùy chỉnh phải có **threat model, phạm vi áp dụng và bộ test**; nếu quá rộng hoặc không phù hợp cách kiến trúc thực sự hoạt động, nó chỉ tạo nhiễu và làm đội phát triển mất niềm tin vào công cụ.
+Custom rules must have a **threat model, applicability scope, and test suite**; if overly broad or mismatched with how the architecture actually works, they only create noise and erode developer trust in the tool.
 
-## 2. Các cách rule phân tích chương trình
+## 2. How Rules Analyze Programs
 
-Không phải mọi rule đều quan sát mã ở mức độ sâu như nhau.
+Not all rules inspect code at the same depth.
 
-| Phương pháp | Khả năng thường dùng | Giới hạn cần nhận biết |
+| Method | Typical capability | Limitations to recognize |
 | --- | --- | --- |
-| **Text / regex matching** | Tìm chuỗi, từ khóa, mẫu đơn giản | Không hiểu cú pháp, alias hoặc luồng dữ liệu; dễ false positive |
-| **AST pattern matching** | Nhận diện node cú pháp, lời gọi hàm, annotation, toán tử | Có thể bỏ sót dữ liệu đi qua nhiều biến/hàm |
-| **Semantic/type-aware matching** | Kiểm tra kiểu, symbol, binding, framework API | Phụ thuộc khả năng parse và resolve dự án |
-| **Control-flow analysis** | Xem nhánh, vòng lặp, điều kiện và đường thực thi khả dĩ | Độ chính xác phụ thuộc mô hình, đường động và độ phức tạp |
-| **Dataflow / taint analysis** | Theo dõi dữ liệu từ nguồn đến sink, có xét transformation | Có thể quá rộng hoặc bỏ sót nguồn/sink/sanitizer |
-| **Interprocedural analysis** | Theo luồng hoặc quan hệ qua nhiều hàm | Tốn tài nguyên, phụ thuộc mô hình thư viện và dynamic behavior |
-| **Symbolic / abstract interpretation** | Suy luận thuộc tính cho nhiều trạng thái chương trình | Có thể phải xấp xỉ, sinh cảnh báo không thể xảy ra |
-| **Custom organizational rule** | Kiểm tra kiến trúc và quy ước nội bộ | Chỉ mạnh khi tổ chức định nghĩa đúng pattern và kiểm chứng thường xuyên |
+| **Text / regex matching** | Find strings, keywords, simple patterns | Does not understand syntax, aliases, or data flow; prone to false positives |
+| **AST pattern matching** | Recognize syntax nodes, function calls, annotations, operators | May miss data passing across multiple variables/functions |
+| **Semantic/type-aware matching** | Check types, symbols, bindings, framework APIs | Depends on ability to parse and resolve the project |
+| **Control-flow analysis** | Inspect branches, loops, conditions, and feasible execution paths | Accuracy depends on models, dynamic paths, and complexity |
+| **Dataflow / taint analysis** | Track data from source to sink, accounting for transformations | May be overly broad or miss sources/sinks/sanitizers |
+| **Interprocedural analysis** | Track flows or relationships across multiple functions | Resource-intensive, depends on library models and dynamic behavior |
+| **Symbolic / abstract interpretation** | Infer properties across many program states | May require approximations, producing infeasible alerts |
+| **Custom organizational rule** | Check internal architecture and conventions | Effective only when the organization defines patterns accurately and verifies regularly |
 
-Một số engine kết hợp nhiều phương pháp. Khi chọn rule, cần biết **engine có thực sự hỗ trợ loại phân tích mà rule tuyên bố hay không**; việc tìm thấy tên method giống “sink” không đồng nghĩa đã chứng minh dòng dữ liệu nguy hiểm đi tới đó.
+Some engines combine multiple methods. When selecting a rule, verify **whether the engine truly supports the type of analysis the rule claims**; finding a method name resembling a “sink” does not mean a dangerous data flow to it has been proven.
 
-### 2.1. AST giúp tốt hơn regex như thế nào?
+### 2.1. How Is AST Better Than Regex?
 
-Ví dụ đoạn mã Java:
+Consider this Java snippet:
 
 ```java
-logger.info("login rejected");  // Nội dung log tĩnh.
-logger.info(request.getParameter("token")); // Có dữ liệu client cần xem xét.
+logger.info("login rejected");  // Static log content.
+logger.info(request.getParameter("token")); // Client data requiring review.
 ```
 
-Một regex tìm `logger.info` sẽ cảnh báo cả hai lời gọi. Rule hiểu cú pháp có thể nhận diện đối số là lời gọi `request.getParameter` và tập trung hơn. Nhưng nếu token được lưu vào biến, truyền qua helper rồi mới log, rule chỉ dựa trên cấu trúc một dòng vẫn có thể bỏ sót.
+A regex searching for `logger.info` will warn on both calls. A syntax-aware rule can recognize that the argument is a `request.getParameter` call and focus more narrowly. Yet if the token is stored in a variable and passed through a helper before logging, a rule based only on single-line syntax may still miss it.
 
-### 2.2. Taint analysis: source, propagation, sanitizer và sink
+### 2.2. Taint Analysis: Source, Propagation, Sanitizer, and Sink
 
-**Taint analysis** mô hình hóa dữ liệu có xuất xứ không tin cậy hoặc nhạy cảm và xem chúng có tới một hành động nguy hiểm không.
+**Taint analysis** models data of untrusted or sensitive origin and tracks whether it reaches a dangerous action.
 
-- **Source:** điểm dữ liệu đi vào, như HTTP request, header, webhook, queue hoặc file không tin cậy.
-- **Propagation:** giá trị được gán, nối, truyền hàm hoặc biến đổi.
-- **Sink:** thao tác có thể nguy hiểm khi nhận dữ liệu không kiểm soát, như SQL execution, command execution, file path, HTTP request hoặc HTML output.
-- **Sanitizer / validator:** bước được chứng minh đủ để loại bỏ điều kiện nguy hiểm **trong ngữ cảnh cụ thể**.
-- **Barrier / trusted boundary:** điều kiện mà một engine coi dữ liệu đã được chặn/giới hạn; phải được mô hình hóa thận trọng.
+- **Source:** point where data enters, such as an HTTP request, header, webhook, queue, or untrusted file.
+- **Propagation:** values assigned, concatenated, passed to functions, or transformed.
+- **Sink:** operation that can be dangerous when receiving uncontrolled data, such as SQL execution, command execution, file path, HTTP request, or HTML output.
+- **Sanitizer / validator:** step proven sufficient to eliminate the dangerous condition **in the specific context**.
+- **Barrier / trusted boundary:** condition under which an engine considers data blocked/constrained; must be modeled carefully.
 
 ```mermaid
 flowchart LR
-    S["Source: HTTP request"] --> P["Propagation: biến / helper"]
+    S["Source: HTTP request"] --> P["Propagation: variable / helper"]
     P --> X{"Validated, safely transformed?"}
-    X -->|"Không"| K["Sink: SQL / shell / HTTP / output"]
-    X -->|"Có, phù hợp ngữ cảnh"| C["Đường đã được kiểm soát"]
-    K --> F["Finding cần triage"]
+    X -->|"No"| K["Sink: SQL / shell / HTTP / output"]
+    X -->|"Yes, context-appropriate"| C["Controlled path"]
+    K --> F["Finding requiring triage"]
 ```
 
-Một validator “giới hạn chiều dài chuỗi” không tự làm dữ liệu an toàn cho mọi sink. SQL nên được tham số hóa; dữ liệu ghi HTML cần encoding theo ngữ cảnh; thao tác filesystem cần kiểm soát đường dẫn; URL đi ra cần chính sách điểm đến. **Không nên xây một sanitizer dùng chung để tuyên bố mọi dữ liệu đã an toàn.**
+A validator that “limits string length” does not make data safe for every sink. SQL should be parameterized; data written to HTML needs context-aware encoding; filesystem operations need path control; outbound URLs need destination policies. **Do not build a generic sanitizer to declare all data safe.**
 
-### 2.3. Giới hạn của mô hình tĩnh
+### 2.3. Limitations of Static Models
 
-Phân tích có thể sai khi:
+Analysis can err when:
 
-- Reflection, dynamic class loading hoặc dependency injection che giấu lời gọi;
-- interface hoặc polymorphism khiến target của lời gọi khó xác định;
-- code generation, macro hay preprocessor thay đổi mã thực thi;
-- framework xác thực/phân quyền dùng interceptor hoặc annotation đặc biệt;
-- thư viện third-party thiếu source hoặc summary;
-- native code, runtime plugin, remote API không được engine bao phủ;
-- cấu hình production và quyền runtime khác môi trường phân tích;
-- dữ liệu hoặc điều kiện triển khai chỉ xuất hiện khi chạy.
+- Reflection, dynamic class loading, or dependency injection obscures calls;
+- Interfaces or polymorphism make call targets hard to determine;
+- Code generation, macros, or preprocessors alter executable code;
+- Authentication/authorization frameworks use special interceptors or annotations;
+- Third-party libraries lack source or summaries;
+- Native code, runtime plugins, or remote APIs are not covered by the engine;
+- Production config and runtime permissions differ from the analysis environment;
+- Data or deployment conditions appear only at runtime.
 
-**Finding không xuất hiện** có thể nghĩa là không có mẫu vi phạm trong phạm vi rule, chứ không có nghĩa không có rủi ro.
+**Absence of findings** may mean no matching pattern exists within the rule's scope—not that no risk exists.
 
-## 3. Cấu trúc một security rule có thể quản trị
+## 3. Structure of a Governable Security Rule
 
-Một rule có ích cho security assurance cần nhiều hơn pattern.
+A rule useful for security assurance needs more than a pattern.
 
-| Trường | Vai trò | Ví dụ |
+| Field | Role | Example |
 | --- | --- | --- |
-| **rule_id** | Định danh ổn định, không phụ thuộc tên file | `JAVA-SQL-001` |
-| **title / message** | Nêu mẫu rủi ro và hướng kiểm tra | “SQL được nối chuỗi trước executeQuery” |
-| **objective / requirement** | Vì sao rule tồn tại | `SR-INJ-01`: không đưa input không tin cậy vào SQL như mã lệnh |
-| **language / framework** | Điều kiện áp dụng | Java, JDBC |
-| **pattern / dataflow model** | Logic phát hiện | Nối chuỗi tại đối số executeQuery |
-| **scope** | Repo, module, thư mục và phần được loại trừ | Chỉ mã ứng dụng, không áp trên generated code theo policy |
-| **severity** | Mức nghiêm trọng kỹ thuật của mẫu | ERROR/WARNING theo engine |
-| **confidence** | Mức tin cậy rằng kết quả mô tả đúng nguy cơ | MEDIUM |
-| **owner** | Người duy trì và xử lý false positive | AppSec team |
-| **remediation** | Cách sửa an toàn | PreparedStatement và bind parameters |
-| **references** | CWE, tài liệu nội bộ, rule design | CWE-89 hoặc requirement ID |
-| **test cases** | Mã dương/âm chứng minh rule hoạt động như dự kiến | Mẫu unsafe, safe, edge case |
-| **version / changelog** | Truy vết thay đổi logic rule | Rule pack commit hoặc version |
-| **suppression policy** | Cơ chế loại cảnh báo sai có review | Owner, lý do, hạn xem lại |
+| **rule_id** | Stable identifier, independent of filename | `JAVA-SQL-001` |
+| **title / message** | States risk pattern and inspection guidance | “SQL concatenated via string addition before executeQuery” |
+| **objective / requirement** | Why the rule exists | `SR-INJ-01`: do not pass untrusted input into SQL as code |
+| **language / framework** | Applicability conditions | Java, JDBC |
+| **pattern / dataflow model** | Detection logic | String concatenation at executeQuery argument |
+| **scope** | Repo, module, directories, and exclusions | Application code only, excluded from generated code per policy |
+| **severity** | Technical seriousness of the pattern | ERROR/WARNING per engine |
+| **confidence** | Confidence that the result accurately describes a risk | MEDIUM |
+| **owner** | Maintainer and false-positive handler | AppSec team |
+| **remediation** | Safe fix guidance | PreparedStatement and bind parameters |
+| **references** | CWE, internal docs, rule design | CWE-89 or requirement ID |
+| **test cases** | Positive/negative code proving rule behaves as intended | Unsafe, safe, edge-case samples |
+| **version / changelog** | Trace rule logic changes | Rule pack commit or version |
+| **suppression policy** | Reviewed mechanism to dismiss false alerts | Owner, reason, review expiry |
 
-Các trường như `confidence`, `owner` hay `requirements` có thể nằm trong metadata hoặc hệ thống quản trị riêng, không nhất thiết được scanner hỗ trợ tự động. **Điều quan trọng là có nguồn chuẩn và có thể truy vết**, không phải thêm field tùy ý vào mọi định dạng.
+Fields such as `confidence`, `owner`, or `requirements` may reside in metadata or a separate governance system rather than being automatically supported by the scanner. **What matters is having a canonical source and traceability**, not stuffing arbitrary fields into every format.
 
-### 3.1. Severity, confidence và risk không đồng nhất
+### 3.1. Severity, Confidence, and Risk Are Not Identical
 
-- **Severity** của rule mô tả mức tác động tiềm năng của mẫu.
-- **Confidence** mô tả độ tin cậy của kết quả phân tích.
-- **Business risk** phụ thuộc mức phơi nhiễm, dữ liệu, quyền và control thực tế.
+- Rule **severity** describes the potential impact of the pattern.
+- **Confidence** describes the certainty of the analysis result.
+- **Business risk** depends on exposure, data, permissions, and actual controls.
 
-Một rule có `severity=ERROR` và `confidence=LOW` cần được điều tra kỹ, không nhất thiết tự kết luận phát hiện là vulnerability. Ngược lại, một finding confidence cao ở code chạy với quyền nhạy cảm có thể có rủi ro cần ưu tiên dù severity mặc định thấp.
+A rule with `severity=ERROR` and `confidence=LOW` needs thorough investigation rather than automatically concluding the finding is a vulnerability. Conversely, a high-confidence finding in code running with sensitive privileges may carry priority risk even if default severity is low.
 
-### 3.2. ID và phiên bản rule cần ổn định
+### 3.2. Rule IDs and Versions Must Be Stable
 
-Đổi tiêu đề, message hoặc đường dẫn file không nên tự tạo rule ID hoàn toàn mới nếu semantics vẫn giữ nguyên. Khi logic thay đổi đáng kể, cần có version và changelog; nếu thay đổi phạm vi phát hiện hoặc lý do bảo mật, phải đánh giá ảnh hưởng tới findings cũ và baseline.
+Changing a title, message, or file path should not automatically generate a brand-new rule ID if semantics remain the same. When logic changes significantly, versioning and a changelog are needed; if detection scope or security rationale changes, impact on old findings and the baseline must be evaluated.
 
-Một rule “bắt nhiều hơn” sau cập nhật có thể tạo hàng loạt finding trên mã cũ mà không có thay đổi code. Dashboard phải phân biệt **newly introduced code issue** với **newly discovered issue due to rule evolution**.
+A rule that “catches more” after an update can generate numerous findings on old code without any code changes. Dashboards must distinguish **newly introduced code issues** from **newly discovered issues due to rule evolution**.
 
-## 4. Ví dụ Java: rule phát hiện SQL được nối chuỗi
+## 4. Java Example: Rule Detecting Concatenated SQL
 
-Đây là ví dụ phù hợp để hiểu sự khác biệt giữa **pattern-based finding** và **đánh giá rủi ro thực tế**.
+This is a good example for understanding the difference between a **pattern-based finding** and **actual risk assessment**.
 
-### 4.1. Đoạn mã cần kiểm tra
+### 4.1. Code Under Inspection
 
 ```java
 import java.sql.Connection;
@@ -174,11 +174,11 @@ class DocumentLookup {
 }
 ```
 
-Đoạn mã có vấn đề vì dữ liệu không tin cậy được lắp vào cấu trúc câu SQL. Một attacker có thể điều khiển giá trị theo cách thay đổi cú pháp truy vấn tùy ngữ cảnh SQL và quyền database. Ví dụ còn có vấn đề về **quản lý tài nguyên JDBC** vì trả về `ResultSet` mà không giữ vòng đời Statement/Connection đúng cách; đây là chủ đề correctness riêng.
+This snippet is problematic because untrusted data is assembled into the SQL statement structure. An attacker could control the value to alter query syntax depending on SQL context and database privileges. The example also has a **JDBC resource management** issue by returning `ResultSet` without properly managing Statement/Connection lifecycle; that is a separate correctness topic.
 
-Một rule AST chỉ nhìn thấy phép nối chuỗi ngay trong đối số `executeQuery(...)` có thể **không phát hiện ví dụ này** vì query được nối trước vào biến. Rule dataflow phù hợp hơn khi cần lần theo dữ liệu qua các phép gán.
+An AST rule that only inspects string concatenation directly inside the `executeQuery(...)` argument may **miss this example** because the query is concatenated earlier into a variable. A dataflow rule is better suited when tracking data across assignments is required.
 
-### 4.2. Bản sửa sử dụng tham số và phạm vi tenant
+### 4.2. Fix Using Parameters and Tenant Scope
 
 ```java
 import java.sql.Connection;
@@ -215,13 +215,13 @@ class DocumentRepository {
 }
 ```
 
-Đây là ví dụ Java/JDBC với giả định database driver hỗ trợ thao tác UUID như đã dùng và `DocumentView` được định nghĩa riêng trong ứng dụng. **`tenantId` phải lấy từ principal được xác thực hoặc control được tin cậy**, không lấy trực tiếp từ header tùy ý của client. Kiểm tra quyền theo đối tượng và các quy tắc chia sẻ khác vẫn có thể cần thiết.
+This is a Java/JDBC example assuming the database driver supports UUID operations as used and `DocumentView` is defined separately in the application. **`tenantId` must come from an authenticated principal or trusted control**, not directly from an arbitrary client header. Object-level permission checks and other sharing rules may still be needed.
 
-Một query tham số hóa giúp chống việc dữ liệu trở thành cấu trúc SQL, nhưng **không tự chứng minh authorization theo tenant**. Đây là hai yêu cầu và hai nhóm phép kiểm tra khác nhau.
+A parameterized query prevents data from becoming SQL structure, but **does not by itself prove tenant authorization**. These are two different requirements and two different sets of checks.
 
-## 5. Viết rule đơn giản với Semgrep: nhận diện mẫu cú pháp
+## 5. Writing a Simple Rule with Semgrep: Syntax Pattern Detection
 
-Ví dụ sau dùng **cú pháp rule mang tính minh họa** của Semgrep cho Java: phát hiện lời gọi `executeQuery` hoặc `executeUpdate` khi đối số có một phép nối chuỗi trực tiếp.
+The following example uses **illustrative Semgrep rule syntax** for Java: detecting `executeQuery` or `executeUpdate` calls when the argument contains a direct string concatenation.
 
 ```yaml
 rules:
@@ -229,9 +229,9 @@ rules:
     languages: [java]
     severity: WARNING
     message: >-
-      JDBC query được tạo bằng nối chuỗi ngay tại lời gọi.
-      Kiểm tra nguồn dữ liệu và chuyển sang parameterized query
-      nếu có đầu vào không tin cậy.
+      JDBC query is built using inline string concatenation at the call site.
+      Verify the data source and switch to a parameterized query
+      if untrusted input is present.
     pattern-either:
       - pattern: $STMT.executeQuery($LEFT + $RIGHT)
       - pattern: $STMT.executeUpdate($LEFT + $RIGHT)
@@ -243,11 +243,11 @@ rules:
       requirement_id: "SR-INJ-01"
 ```
 
-**Rule này có chủ đích rất hẹp:** chỉ cảnh báo phép nối chuỗi trực tiếp tại lời gọi mà engine nhận diện được. Nó có thể cảnh báo phép nối hai hằng số, không chứng minh dữ liệu đến từ người dùng, không nhận diện query được tạo ở biến như `unsafeLookup` và không kiểm tra mọi API/JDBC wrapper. Mục đích là minh họa **điểm mạnh và giới hạn của pattern rule** chứ không phải quy tắc bảo vệ SQL injection hoàn chỉnh.
+**This rule is intentionally very narrow:** it only warns on inline string concatenation directly at call sites recognized by the engine. It can warn on concatenating two constants, does not prove data comes from a user, does not detect queries built in variables like `unsafeLookup`, and does not check every API/JDBC wrapper. Its purpose is to illustrate the **strengths and limitations of pattern rules**, not to serve as a complete SQL injection protection rule.
 
-Nếu sử dụng một phiên bản/cấu hình công cụ khác, cần kiểm tra schema, phạm vi AST và hành vi thực tế bằng bộ test rule trước khi bật gate. Không nên copy ví dụ vào production và coi nó là bảo đảm toàn diện.
+If using another tool version/configuration, verify schema, AST scope, and actual behavior with a rule test suite before enabling a gate. Do not copy examples into production and treat them as comprehensive assurance.
 
-### 5.1. Mẫu test cho rule cú pháp
+### 5.1. Test Fixture for the Syntax Rule
 
 ```java
 // ruleid: java.jdbc.inline-concat-query
@@ -262,21 +262,21 @@ stmt.executeQuery("SELECT id FROM documents");
 // ok: java.jdbc.inline-concat-query
 preparedStatement.executeQuery();
 
-// Pattern đơn giản có thể bỏ sót trường hợp này.
+// A simple pattern may miss this case.
 String sql = "SELECT * FROM documents WHERE id=" + input;
 stmt.executeQuery(sql);
 ```
 
-Trong hệ sinh thái Semgrep, comment `ruleid:` và `ok:` thường được dùng trong test fixture để đánh dấu vị trí được mong đợi báo hoặc không báo. Đây là **mẫu test fixture**, không phải bằng chứng test đã chạy ở dự án hiện tại. Nếu rule bỏ sót trường hợp có query trong biến, cần đổi mô hình phát hiện hoặc thêm một rule khác thay vì chỉnh test để che khoảng trống.
+In the Semgrep ecosystem, `ruleid:` and `ok:` comments are commonly used in test fixtures to mark lines expected to alert or not alert. This is a **test fixture template**, not proof that tests have run on the current project. If a rule misses queries built in variables, change the detection model or add another rule instead of modifying tests to hide the gap.
 
-### 5.2. Khi nào dùng taint rule?
+### 5.2. When to Use a Taint Rule?
 
-Nếu câu hỏi là “HTTP request parameter có chảy tới SQL execution hay không?”, mô hình nguồn–sink có thể phù hợp hơn:
+If the question is “Does an HTTP request parameter flow to SQL execution?”, a source–sink model may be more appropriate:
 
 ```text
 SOURCE:
   servletRequest.getParameter(...)
-  hoặc dữ liệu không tin cậy từ request body/queue
+  or untrusted data from request body/queue
 
 PROPAGATION:
   assignment, concatenation, helper methods
@@ -286,46 +286,46 @@ SINK:
   Statement.executeUpdate(query)
 
 SAFE MECHANISM:
-  Tham số hóa SQL bằng PreparedStatement / binding phù hợp;
-  không coi mọi thao tác String.replace hoặc giới hạn độ dài là sanitizer.
+  Parameterize SQL using PreparedStatement / appropriate binding;
+  do not treat arbitrary String.replace or length limits as sanitizers.
 
 REPORT:
-  Nêu source, đường dẫn dữ liệu (nếu engine hỗ trợ),
-  sink và giới hạn mô hình.
+  State source, data path (if supported by engine),
+  sink, and model limitations.
 ```
 
-Đây là **mô tả logic**, không phải cấu hình Semgrep có thể chạy trực tiếp. Một taint rule thật cần xác định API nguồn/sink chính xác, cách mô hình hóa frameworks và điều kiện loại trừ; có bộ test cho direct flow, multi-step flow và safe cases. Rule không nên coi một hàm tự đặt tên `sanitize()` là an toàn nếu chưa có căn cứ về ngữ nghĩa.
+This is a **logical description**, not a directly runnable Semgrep config. A real taint rule needs exact source/sink APIs, framework modeling, exclusion conditions, and a test suite covering direct flows, multi-step flows, and safe cases. A rule should not treat a custom-named `sanitize()` function as safe without semantic justification.
 
-## 6. Ví dụ thứ hai: rule về phân quyền trong hệ thống đa tenant
+## 6. Second Example: Authorization Rule in a Multi-Tenant System
 
-Trong nền tảng SaaS, security requirement có thể là:
+In a SaaS platform, a security requirement might be:
 
-> **SR-AUTH-017:** Mọi thao tác đọc, tải và xuất tài liệu phải kiểm tra quyền của principal đã được xác thực đối với tài liệu và tenant trước khi trả dữ liệu nhạy cảm.
+> **SR-AUTH-017:** All document read, download, and export operations must verify the authenticated principal's authorization for both the document and tenant before returning sensitive data.
 
-Một số developer dùng:
+Some developers write:
 
 ```java
-// Chỉ minh họa: truy vấn này không tự ràng buộc tenant.
+// Illustrative only: this query does not constrain tenant by itself.
 return documentRepository.findById(documentId);
 ```
 
-Rule nội bộ có thể cảnh báo những lời gọi `findById` trong các service nhạy cảm để **yêu cầu review**. Nhưng nó không được kết luận chắc chắn rằng đoạn code thiếu phân quyền:
+An internal rule could flag `findById` calls in sensitive services to **require review**. However, it must not conclude with certainty that the code lacks authorization:
 
-- Authorization có thể đã được thực thi ở một service khác hoặc qua policy layer.
-- Có thể đó là thao tác quản trị đã được cho phép với điều kiện riêng.
-- Method có thể chỉ truy vấn dữ liệu công khai.
-- Ngược lại, lời gọi có tên `findByIdAndTenantId` chưa chứng minh `tenantId` đến từ danh tính tin cậy.
+- Authorization might already be enforced in another service or via a policy layer.
+- It could be an administrative operation permitted under separate conditions.
+- The method might query only public data.
+- Conversely, calling `findByIdAndTenantId` does not prove `tenantId` comes from a trusted identity.
 
-### 6.1. Quy tắc kiểm tra kiến trúc theo phạm vi
+### 6.1. Scoped Architecture Review Rule
 
-Một thiết kế rule hợp lý có thể là:
+A reasonable rule design might look like:
 
 ```yaml
 rule_design:
   id: "JAVA-TENANT-REVIEW-01"
   description: >-
-    Nhận diện truy vấn đọc tài liệu chưa thể hiện tenant context
-    trong những module có dữ liệu nhạy cảm để yêu cầu review.
+    Identify document read queries without visible tenant context
+    in modules handling sensitive data to require review.
   applies_to:
     modules: ["document-api", "document-export-worker"]
     components: ["service", "repository-adapter"]
@@ -338,173 +338,173 @@ rule_design:
     - "negative-cross-tenant-integration-test"
   intended_decision: "NEEDS_REVIEW"
   limitation: >-
-    Tên method không đủ để chứng minh đúng/sai về phân quyền.
-    Cần xem identity source, service-account permissions và code path.
+    Method name is insufficient to prove authorization correctness/flaws.
+    Must inspect identity source, service-account permissions, and code paths.
 ```
 
-Đây là **schema thiết kế minh họa**, không phải một rule Semgrep/CodeQL có thể chạy nguyên văn. Rule chỉ đóng vai trò phát hiện chỗ cần xem xét; **negative tests** cho user B yêu cầu tài liệu tenant A, export worker, cache và download URL mới cung cấp bằng chứng hành vi.
+This is an **illustrative design schema**, not a runnable Semgrep/CodeQL rule verbatim. The rule only highlights spots needing review; **negative tests** for user B requesting tenant A's document, export workers, caches, and download URLs provide behavioral evidence.
 
-### 6.2. Khi nào rule tùy chỉnh đáng đầu tư?
+### 6.2. When Is a Custom Rule Worth Investing In?
 
-Thường có giá trị khi:
+Typically worthwhile when:
 
-1. Một pattern nguy hiểm đã gây sự cố hoặc lặp lại trong nhiều module.
-2. Control quan trọng có API/kiến trúc đủ ổn định để viết rule.
-3. Có thể mô tả điều kiện match và ngoại lệ rõ ràng.
-4. Có một tập positive/negative fixtures đại diện.
-5. Finding trả về cho developer hướng sửa cụ thể.
-6. Có người chịu trách nhiệm duy trì khi framework và kiến trúc thay đổi.
+1. A dangerous pattern has caused an incident or recurs across multiple modules.
+2. An important control has stable enough APIs/architecture to write a rule.
+3. Matching conditions and exceptions can be clearly specified.
+4. A representative set of positive/negative fixtures exists.
+5. Findings return concrete fix guidance to developers.
+6. Someone owns maintenance as frameworks and architecture evolve.
 
-Nếu chỉ có một trường hợp đặc biệt hoặc logic phân quyền phụ thuộc nhiều dữ liệu runtime, một checklist review và integration tests có thể hiệu quả hơn rule quá phức tạp.
+If it is a one-off edge case or authorization logic depends heavily on runtime data, a review checklist and integration tests may be more effective than an overly complex rule.
 
-## 7. Rule quality: precision, recall, false positives và false negatives
+## 7. Rule Quality: Precision, Recall, False Positives, and False Negatives
 
-Một rule là một công cụ phát hiện, có cả lỗi bỏ sót và lỗi cảnh báo sai.
+A rule is a detection instrument, subject to both missed detections and false alarms.
 
-| Thuật ngữ | Ý nghĩa | Hệ quả |
+| Term | Meaning | Consequence |
 | --- | --- | --- |
-| **True positive (TP)** | Rule báo đúng mẫu/rủi ro trong phạm vi mục tiêu | Cần triage và xử lý phù hợp |
-| **False positive (FP)** | Rule báo nhưng điều kiện nguy hiểm không áp dụng | Tạo nhiễu, tăng chi phí review |
-| **False negative (FN)** | Có vấn đề trong phạm vi mục tiêu nhưng rule không báo | Rủi ro bị bỏ sót |
-| **True negative (TN)** | Không có vấn đề trong một trường hợp được đánh giá và rule không báo | Khó đo toàn diện với mã nguồn thực tế |
+| **True positive (TP)** | Rule accurately flags pattern/risk within target scope | Needs triage and appropriate handling |
+| **False positive (FP)** | Rule alerts, but dangerous condition does not apply | Creates noise, increases review cost |
+| **False negative (FN)** | Issue exists in target scope, but rule does not alert | Risk goes undetected |
+| **True negative (TN)** | No issue in an evaluated case and rule does not alert | Difficult to measure comprehensively in real code |
 
-**Precision** đo trong các cảnh báo được rule tạo ra, bao nhiêu cảnh báo là đúng:
+**Precision** measures how many alerts generated by the rule are correct:
 
 \[
 \text{Precision}=\frac{TP}{TP+FP}
 \]
 
-**Recall** đo trong các trường hợp thực sự có vấn đề thuộc phạm vi được xét, rule phát hiện được bao nhiêu:
+**Recall** measures how many actual issues within the examined scope the rule detects:
 
 \[
 \text{Recall}=\frac{TP}{TP+FN}
 \]
 
-Trong thực tế, thường khó xác định đầy đủ `FN` vì không biết mọi lỗ hổng thực sự tồn tại. Do đó, đánh giá recall thường dựa trên **bộ test có ground truth, mẫu code được gán nhãn hoặc review chọn mẫu**, không tự suy từ kết quả scanner production.
+In practice, it is usually hard to determine `FN` completely because not all real vulnerabilities are known. Thus, evaluating recall typically relies on **ground-truth test suites, labeled code samples, or sampled reviews**, rather than inferring directly from production scanner results.
 
-### 7.1. Ví dụ trade-off
+### 7.1. Trade-Off Example
 
-Một rule tìm mọi lời gọi `Statement.executeQuery(...)` có thể phát hiện nhiều vị trí nhưng nhiễu rất lớn. Thu hẹp để chỉ tìm `executeQuery("..." + input)` làm giảm số cảnh báo nhưng bỏ qua SQL được dựng từ biến/hàm. Taint analysis có thể tìm nhiều đường hơn nhưng cần mô hình chuẩn về source/sink và có thể tốn tài nguyên.
+A rule matching every `Statement.executeQuery(...)` call finds many sites but creates huge noise. Narrowing to `executeQuery("..." + input)` reduces alerts but misses SQL constructed from variables/functions. Taint analysis can find more paths but requires accurate source/sink models and can be resource-intensive.
 
-**Không có rule luôn tối ưu đồng thời precision, recall và chi phí thực thi.** Chọn cấu hình theo tài sản, mức rủi ro, pipeline latency và năng lực triage.
+**No rule simultaneously optimizes precision, recall, and execution cost.** Choose configurations based on assets, risk level, pipeline latency, and triage capacity.
 
-### 7.2. Coverage không chỉ là “scanner đã chạy”
+### 7.2. Coverage Is More Than “The Scanner Ran”
 
-Nên kiểm tra:
+Verify:
 
-- Ngôn ngữ, framework và phiên bản nào được hỗ trợ?
-- Các module và đường dẫn nào được quét?
-- Generated code, test code, vendored libraries hoặc IaC được xử lý thế nào?
-- Những loại lỗ hổng nào có rule phù hợp?
-- Phân tích có chạy trên đủ dependencies/types để resolve symbol không?
-- Rule pack nào được bật/tắt, và vì sao?
-- Có parse errors, timeout, partial scan hoặc file quá lớn bị bỏ qua không?
-- Rule có được test trên những pattern an toàn và nguy hiểm thực tế của codebase không?
+- Which languages, frameworks, and versions are supported?
+- Which modules and paths are scanned?
+- How are generated code, test code, vendored libraries, or IaC handled?
+- Which vulnerability classes have suitable rules?
+- Did analysis run with sufficient dependencies/types to resolve symbols?
+- Which rule packs are enabled/disabled, and why?
+- Were there parse errors, timeouts, partial scans, or oversized files skipped?
+- Were rules tested against actual safe and unsafe patterns of the codebase?
 
-Một báo cáo “0 critical findings” **không** nói lên điều gì về các loại lỗi không có rule, các module không quét hoặc các job bị skip.
+A report of “0 critical findings” says **nothing** about defect classes without rules, unscanned modules, or skipped jobs.
 
-## 8. Thiết kế bộ kiểm thử cho rule
+## 8. Designing a Test Suite for Rules
 
-**Rule cũng là mã** và cần được kiểm thử như các thành phần kiểm soát quan trọng khác. Bộ test cho rule phải đi kèm version rule và được chạy khi thay đổi logic/engine.
+**Rules are also code** and must be tested like other critical control components. Rule tests must accompany the rule version and run whenever logic or the engine changes.
 
-### 8.1. Các nhóm test nên có
+### 8.1. Recommended Test Categories
 
-| Nhóm test | Ví dụ | Kiểm tra điều gì? |
+| Test category | Example | What does it verify? |
 | --- | --- | --- |
-| **Positive direct** | Nối input trực tiếp vào SQL execution | Rule nhận diện trường hợp rõ |
-| **Positive indirect** | Input qua biến/helper trước sink | Rule dataflow có bắt trường hợp mục tiêu không |
-| **Negative safe** | SQL được tham số hóa | Không cảnh báo nếu rule nhắm tới injection |
-| **Negative irrelevant** | Nối chuỗi để tạo log thông thường | Không áp cảnh báo SQL vào code không liên quan |
-| **Framework-specific** | Spring MVC, repository, reactive code | Rule hiểu API và convention đang dùng |
-| **Edge syntax** | Method chain, lambda, multi-line, generic, overload | Rule ổn định với cách viết mã khác nhau |
-| **Cross-file** | Source và sink nằm ở các file khác nhau | Kiểm tra giới hạn interprocedural |
-| **Rule suppression** | Ngoại lệ hợp lệ / không hợp lệ | Chính sách không bị bypass |
-| **Engine compatibility** | Version analyzer nâng cấp | Kết quả không drift ngoài dự kiến |
-| **Performance** | Monorepo và module lớn | Scan hoàn thành trong ngân sách phù hợp |
+| **Positive direct** | Concatenate input directly into SQL execution | Rule detects clear case |
+| **Positive indirect** | Input through variable/helper before sink | Does dataflow rule catch target case? |
+| **Negative safe** | Parameterized SQL | Does not alert if rule targets injection |
+| **Negative irrelevant** | String concatenation for normal logging | Does not apply SQL alert to unrelated code |
+| **Framework-specific** | Spring MVC, repository, reactive code | Rule understands APIs and conventions in use |
+| **Edge syntax** | Method chain, lambda, multi-line, generic, overload | Rule stays stable across coding styles |
+| **Cross-file** | Source and sink in different files | Tests interprocedural limits |
+| **Rule suppression** | Valid / invalid exceptions | Policy cannot be bypassed |
+| **Engine compatibility** | Analyzer version upgrade | Results do not drift unexpectedly |
+| **Performance** | Monorepo and large modules | Scan finishes within budget |
 
-Cần giữ test fixtures **đủ nhỏ để hiểu** nhưng có thêm những mẫu lấy từ lỗi thật đã được khử dữ liệu nhạy cảm. Khi rule từng bỏ sót một lỗ hổng, bổ sung regression test cho rule trước khi chỉnh logic.
+Keep test fixtures **small enough to understand**, supplemented with sanitized samples from real bugs. When a rule misses a vulnerability, add a regression test for the rule before adjusting its logic.
 
-### 8.2. Một bảng expected-result minh họa
+### 8.2. Illustrative Expected-Result Table
 
-| Trường hợp | Kỳ vọng với rule JDBC inline-concat | Lý do |
+| Case | Expectation for JDBC inline-concat rule | Reason |
 | --- | --- | --- |
-| `stmt.executeQuery("..." + userInput)` | Finding | Có phép nối trực tiếp |
-| `stmt.executeUpdate(prefix + suffix)` | Finding | Mẫu cú pháp giống điều kiện rule, chưa chứng minh injection |
-| `stmt.executeQuery("SELECT 1")` | Không finding | Không có nối chuỗi |
-| `preparedStatement.executeQuery()` | Không finding | Lời gọi không mang chuỗi SQL trong đối số |
-| `String sql = prefix + input; stmt.executeQuery(sql)` | Có thể bỏ sót | Cần dataflow rule hoặc review bổ sung |
-| `dbWrapper.execute(sql)` | Không được bảo đảm | Wrapper không nằm trong sink của rule ví dụ |
+| `stmt.executeQuery("..." + userInput)` | Finding | Direct concatenation present |
+| `stmt.executeUpdate(prefix + suffix)` | Finding | Syntax matches rule condition, does not prove injection |
+| `stmt.executeQuery("SELECT 1")` | No finding | No string concatenation |
+| `preparedStatement.executeQuery()` | No finding | Call carries no SQL string in argument |
+| `String sql = prefix + input; stmt.executeQuery(sql)` | May be missed | Needs dataflow rule or supplemental review |
+| `dbWrapper.execute(sql)` | Not guaranteed | Wrapper is not in the example rule's sink |
 
-Nếu một test case “kỳ vọng không tìm” chỉ vì rule chưa đủ mạnh, phải ghi đây là **known limitation**, không đưa vào nhóm “safe”. Đây là nguyên tắc quan trọng để tránh tự đánh lừa khi tính độ chính xác.
+If a test case is “expected not to find” only because the rule is not strong enough yet, document it as a **known limitation**, not as “safe.” This principle prevents self-deception when calculating accuracy.
 
-## 9. Triage finding: từ cảnh báo tới quyết định có căn cứ
+## 9. Finding Triage: From Alert to Substantiated Decision
 
-Một finding của static analysis cần đi qua bước đánh giá trước khi trở thành vulnerability được xác nhận hoặc quyết định release.
+A static analysis finding must go through evaluation before becoming a confirmed vulnerability or release decision.
 
-### 9.1. Các trạng thái hữu ích
+### 9.1. Useful Statuses
 
-- `NEW`: công cụ mới phát hiện, chưa đánh giá.
-- `CONFIRMED`: có căn cứ rằng pattern/rủi ro áp dụng.
-- `FALSE_POSITIVE`: rule match sai hoặc điều kiện không áp dụng với bằng chứng.
-- `NEEDS_INVESTIGATION`: thiếu thông tin về luồng hoặc runtime.
-- `MITIGATED`: control bù đã được kiểm chứng, có thể chưa sửa tận gốc.
-- `FIX_IN_PROGRESS`: đang sửa.
-- `VERIFIED_FIXED`: bản sửa được kiểm tra và phù hợp phạm vi yêu cầu.
-- `ACCEPTED_RISK`: rủi ro được phê duyệt có điều kiện/thời hạn theo chính sách.
-- `REOPENED`: giả định cũ không còn đúng hoặc lỗi tái xuất hiện.
+- `NEW`: newly detected by tool, not yet evaluated.
+- `CONFIRMED`: substantiated that the pattern/risk applies.
+- `FALSE_POSITIVE`: rule matched erroneously or condition does not apply with evidence.
+- `NEEDS_INVESTIGATION`: lacks information about flow or runtime.
+- `MITIGATED`: compensating control verified, root cause may remain.
+- `FIX_IN_PROGRESS`: remediation underway.
+- `VERIFIED_FIXED`: fix tested and matches requirement scope.
+- `ACCEPTED_RISK`: risk approved with conditions/time limit per policy.
+- `REOPENED`: previous assumption no longer holds or flaw reappeared.
 
-Một công cụ có thể dùng tên trạng thái khác, nhưng cần giữ **ý nghĩa không nhập nhằng**. “Dismissed” chỉ có giá trị assurance khi có lý do, người quyết định và bằng chứng.
+A tool may use different status names, but **unambiguous meaning** must be preserved. “Dismissed” has assurance value only with a reason, decision-maker, and evidence.
 
-### 9.2. Xác minh một finding có ảnh hưởng hay không
+### 9.2. Verifying Whether a Finding Has Impact
 
-Người triage nên xem:
+Triagers should check:
 
-1. Rule có đúng ngôn ngữ/API không?
-2. Dữ liệu có thật sự không tin cậy hoặc nhạy cảm không?
-3. Có đường dữ liệu tới sink trong build/config đang vận hành không?
-4. Có authorization, validator hoặc control khác đã được xác minh không?
-5. Mã có được đóng gói và thực thi trong môi trường đích không?
-6. Lỗ hổng có tác động đến tài sản nào?
-7. Có cách tái hiện an toàn hoặc kiểm chứng bổ sung không?
-8. Nếu sửa, test nào chứng minh behavior đã đổi đúng?
-9. Nếu không sửa, decision/exception nào hợp lệ?
+1. Does the rule match the right language/API?
+2. Is the data truly untrusted or sensitive?
+3. Is there a data path to the sink in the operating build/config?
+4. Is there verified authorization, validator, or other control?
+5. Is the code packaged and executed in the target environment?
+6. Which assets does the vulnerability affect?
+7. Is there a safe reproduction or supplemental verification?
+8. If fixed, what test proves behavior changed properly?
+9. If unfixed, what decision/exception is valid?
 
-Không nên kết luận false positive chỉ vì lập trình viên nói “đoạn này không bao giờ chạy”. Cần có căn cứ về đường gọi, cấu hình, test hoặc phạm vi triển khai.
+Do not conclude false positive solely because a developer says “this code never runs.” Evidence of call paths, config, tests, or deployment scope is required.
 
-### 9.3. False positive vẫn có giá trị cải tiến rule
+### 9.3. False Positives Still Help Improve Rules
 
-Một false positive được xác minh có thể phản ánh scope quá rộng, thiếu type constraint hoặc một helper an toàn chưa được mô hình hóa. Tập hợp các trường hợp này thành test fixtures giúp cải thiện precision mà không bỏ các true positives.
+A verified false positive may reflect overly broad scope, missing type constraints, or an unmodeled safe helper. Collecting these into test fixtures improves precision without dropping true positives.
 
-Không xóa finding gốc khỏi lịch sử nếu cần audit; dùng trạng thái và lý do rõ, đồng thời giữ đường truy vết tới rule version đã báo.
+Do not delete original findings from history when auditability is needed; use explicit statuses and reasons while preserving traceability to the reporting rule version.
 
-## 10. Suppression, exception và baseline
+## 10. Suppression, Exceptions, and Baselines
 
-**Suppression** là việc không báo hoặc không chặn một finding theo quy tắc được phê duyệt. Nó không làm mã tự trở nên an toàn.
+**Suppression** is hiding or not blocking a finding under an approved rule. It does not make the code safe.
 
-### 10.1. Các loại suppression
+### 10.1. Types of Suppression
 
-| Loại | Ví dụ | Rủi ro |
+| Type | Example | Risk |
 | --- | --- | --- |
-| **Inline suppression** | Chỉ dẫn tại một dòng hoặc block code | Dễ bị lạm dụng và bị quên khi mã thay đổi |
-| **File/path exclusion** | Bỏ một thư mục khỏi quét | Có thể che nhiều lỗi thật |
-| **Rule disable** | Tắt rule ở repository | Mất cả coverage của loại lỗ hổng |
-| **Finding waiver** | Chấp thuận một finding cụ thể có thời hạn | Phải theo dõi owner, hạn và điều kiện |
-| **Baseline** | Ghi nhận tồn đọng cũ để tập trung vào findings mới | Dễ biến tồn đọng thành “vô hình” nếu không có backlog và SLA |
+| **Inline suppression** | Directive at a line or code block | Easily abused and forgotten when code changes |
+| **File/path exclusion** | Omit a directory from scanning | May hide many real flaws |
+| **Rule disable** | Turn off rule in repository | Loses entire coverage for that vulnerability class |
+| **Finding waiver** | Approve a specific finding with time bound | Must track owner, expiry, and conditions |
+| **Baseline** | Record old backlog to focus on new findings | Backlog easily becomes “invisible” without tracking and SLA |
 
-### 10.2. Quy tắc suppression tốt
+### 10.2. Good Suppression Rules
 
-Một ngoại lệ nên gắn:
+An exception should bind:
 
-- Finding fingerprint hoặc rule ID và code location;
-- bối cảnh source/commit/release áp dụng;
-- lý do kỹ thuật và risk assessment;
-- người đề xuất và người phê duyệt có thẩm quyền;
-- bằng chứng rằng đó là false positive hoặc control bù có hiệu lực;
-- ngày hết hạn hoặc sự kiện cần xem lại;
-- ticket khắc phục nếu còn rủi ro;
-- phạm vi rõ ràng để không che findings không liên quan.
+- Finding fingerprint or rule ID and code location;
+- Applicable source/commit/release context;
+- Technical rationale and risk assessment;
+- Requester and authorized approver;
+- Evidence that it is a false positive or compensating control is effective;
+- Expiration date or review triggers;
+- Remediation ticket if risk remains;
+- Narrow scope so unrelated findings are not hidden.
 
-Ví dụ bản ghi minh họa:
+Illustrative record example:
 
 ```yaml
 suppression:
@@ -526,52 +526,52 @@ suppression:
     - "environment-exposure-change"
 ```
 
-Đây là schema quản trị **minh họa**, không phải định dạng suppression mặc định của scanner. Khi ngoại lệ hết hạn, công cụ báo cáo/gate phải đưa finding trở lại trạng thái cần xem xét. Với finding rủi ro cao, không nên cho phép chính người tạo code tự phê duyệt suppression nếu chính sách yêu cầu review độc lập.
+This is an **illustrative governance schema**, not a scanner's default suppression format. When an exception expires, reporting/gates must return the finding to review. For high-risk findings, code authors should not self-approve suppressions if policy requires independent review.
 
-### 10.3. Baseline không có nghĩa tồn đọng đã được giải quyết
+### 10.3. Baseline Does Not Mean the Backlog Is Resolved
 
-Có thể áp chính sách “chặn findings mới, quản lý legacy findings trong backlog” để tránh tạo hàng nghìn cảnh báo làm dừng toàn bộ delivery. Tuy nhiên:
+A policy of “block new findings, manage legacy findings in backlog” can prevent thousands of alerts from halting all delivery. However:
 
-- Lỗ hổng đã biết đang bị khai thác không nên được bỏ qua chỉ vì là legacy.
-- Backlog cần owner, priority, SLA và lịch xử lý.
-- Baseline phải gắn commit/rule version và cơ chế fingerprint hợp lý.
-- Khi rule thay đổi, cần xem các findings “mới phát hiện” thuộc mã cũ.
-- Dashboard phải hiển thị cả **new findings** và **open legacy risk**.
+- Known actively exploited vulnerabilities should not be ignored just because they are legacy.
+- The backlog needs owners, priorities, SLAs, and a remediation schedule.
+- The baseline must bind to commit/rule version and a sound fingerprinting mechanism.
+- When rules change, “newly discovered” findings in old code must be reviewed.
+- Dashboards must display both **new findings** and **open legacy risk**.
 
-## 11. Tích hợp rule vào Secure SDLC và CI/CD
+## 11. Integrating Rules into Secure SDLC and CI/CD
 
-Một chương trình quản trị rule tốt chạy sớm, lặp lại và có enforcement phù hợp với rủi ro.
+A well-governed rule program runs early, repeatedly, and enforces proportionally to risk.
 
 ```mermaid
 flowchart TD
-    A["Threat / requirement / incident"] --> B["Thiết kế và test rule"]
-    B --> C["Rulepack versioned + review"]
+    A["Threat / requirement / incident"] --> B["Design and test rule"]
+    B --> C["Versioned + reviewed rulepack"]
     C --> D["PR / commit scan"]
     D --> E["Findings + coverage metadata"]
     E --> F["Triage / fix / exception"]
     F --> G{"Security gate"}
-    G -->|"Đạt"| H["Build/release được phê duyệt"]
-    G -->|"Không đạt hoặc thiếu bằng chứng"| I["Chặn hoặc review có thẩm quyền"]
+    G -->|"Pass"| H["Build/release approved"]
+    G -->|"Fail or missing evidence"| I["Block or authorized review"]
     I --> D
     H --> J["Monitor findings / rule drift / incidents"]
     J --> A
 ```
 
-### 11.1. Nên chạy ở đâu?
+### 11.1. Where to Run?
 
-- **IDE/pre-commit:** phản hồi sớm cho developer, có thể chạy rule nhanh.
-- **Pull request:** phát hiện vấn đề được giới thiệu trong thay đổi và yêu cầu sửa trước merge.
-- **Protected branch:** quét đầy đủ hơn, có snapshot để kiểm toán.
-- **Release build:** lưu evidence đúng commit/artifact, xác nhận policy được áp dụng.
-- **Scheduled rescan:** kiểm tra các rule mới và mã cũ khi policy, threat model hoặc analyzer cập nhật.
-- **Incident follow-up:** bổ sung regression rule hoặc test sau khi xác định pattern lỗi hệ thống.
+- **IDE/pre-commit:** early developer feedback, can run fast rules.
+- **Pull request:** detects issues introduced in changes and requires fixes before merge.
+- **Protected branch:** broader scan with snapshots for audit.
+- **Release build:** saves evidence on the exact commit/artifact, confirms policy enforcement.
+- **Scheduled rescan:** checks new rules and old code when policy, threat model, or analyzer updates.
+- **Incident follow-up:** adds regression rules or tests after identifying systemic flaw patterns.
 
-Việc quét nhiều lần không có ý nghĩa nếu cùng một tập rule, scope và evidence không thể truy vết hoặc nếu kết quả bị bỏ qua. Cần thiết kế nơi phát hiện có giá trị và nơi thực thi quyết định.
+Scanning repeatedly means little if the same ruleset, scope, and evidence are untraceable or results are ignored. Design where detection adds value and where decisions are enforced.
 
-### 11.2. Pipeline minh họa
+### 11.2. Illustrative Pipeline
 
 ```yaml
-# Pseudocode mô tả logic, không phải cấu hình thực thi của CI cụ thể.
+# Pseudocode describing logic, not a specific CI execution config.
 pipeline:
   - step: "checkout-approved-source"
     output: ["source_commit"]
@@ -602,105 +602,105 @@ pipeline:
     output: ["scan_run_id", "gate_decision", "evidence_manifest"]
 ```
 
-**Không được coi job không chạy, lỗi parse hoặc timeout là “0 finding”.** Một số scanner trả non-zero exit khi tìm thấy finding, số khác khi gặp lỗi hoặc cấu hình sai. Pipeline cần phân biệt **rule finding** với **engine failure**, và xử lý riêng theo policy.
+**Never treat a job that did not run, a parse error, or a timeout as “0 findings.”** Some scanners return non-zero exit codes when finding issues, others on errors or misconfiguration. The pipeline must distinguish **rule findings** from **engine failures**, handling each per policy.
 
-### 11.3. Những lớp kiểm soát bảo vệ pipeline
+### 11.3. Controls Protecting the Pipeline
 
-1. Rule pack nằm trong version control, có review và quyền sửa rõ.
-2. Không cho một PR chưa được tin cậy sửa đồng thời code, rule và gate để tự bỏ kiểm tra.
-3. CI runner và token có quyền tối thiểu; không đưa secret production vào scanner job nếu không cần.
-4. Dependency và binary của analyzer có nguồn được phép, version kiểm soát.
-5. Báo cáo scan và audit record không thể bị sửa trái phép hoặc thay bằng kết quả của commit khác.
-6. Rule/version/scope được ghi cùng release; artifact triển khai được đối chiếu với commit đã quét.
-7. Có đường xử lý khẩn cấp khi scanner lỗi, không chỉ một cờ `skip-security=true` dùng tùy ý.
+1. Rule packs reside in version control with reviews and clear edit permissions.
+2. Do not let an untrusted PR simultaneously edit code, rules, and gates to drop checks.
+3. CI runners and tokens have least privilege; avoid putting production secrets in scanner jobs if unneeded.
+4. Analyzer dependencies and binaries come from permitted sources with controlled versions.
+5. Scan reports and audit records cannot be tampered with or swapped with another commit's results.
+6. Rule/version/scope are recorded with the release; deployed artifacts match scanned commits.
+7. An emergency workflow exists when the scanner fails, rather than an arbitrary `skip-security=true` flag.
 
-Rule mạnh nhưng enforcement yếu thì vẫn có thể phát hành qua đường triển khai trực tiếp mà không cần qua gate.
+Strong rules with weak enforcement can still be bypassed via direct deployment paths.
 
-## 12. Từ findings đến quyết định release gate
+## 12. From Findings to Release Gate Decisions
 
-Không nhất thiết mọi finding đều chặn release. Quyết định nên dựa trên **mức rủi ro, tính chắc chắn và chính sách**.
+Not every finding must block a release. Decisions should reflect **risk, certainty, and policy**.
 
-| Điều kiện | Hành động minh họa |
+| Condition | Illustrative action |
 | --- | --- |
-| Phân tích tĩnh bắt buộc không chạy hoặc lỗi | `BLOCK` hoặc `NEEDS_REVIEW`, không đánh dấu `PASS` |
-| Finding injection rõ, có đường tới dữ liệu không tin cậy và ảnh hưởng cao | `BLOCK` cho production theo policy rủi ro |
-| Finding cần điều tra reachability / điều kiện áp dụng | `NEEDS_REVIEW` với owner và thời hạn |
-| Finding được xác định false positive có bằng chứng | Ghi disposition, không coi là vulnerability thực |
-| Finding tồn đọng có risk acceptance hợp lệ và còn hạn | `CONDITIONAL_APPROVAL` nếu policy cho phép |
-| Không có blocking findings và scan coverage hợp lệ | Có thể `PASS` cho **tiêu chí SAST**, không đồng nghĩa toàn bộ sản phẩm an toàn |
-| Artifact, commit hoặc rulepack không khớp evidence | Đánh giá lại, không áp dụng kết quả cũ tự động |
+| Required static analysis did not run or failed | `BLOCK` or `NEEDS_REVIEW`, do not mark `PASS` |
+| Clear injection finding with untrusted data path and high impact | `BLOCK` for production per risk policy |
+| Finding requiring reachability / applicability investigation | `NEEDS_REVIEW` with owner and deadline |
+| Finding verified as false positive with evidence | Record disposition, do not treat as real vulnerability |
+| Existing finding with valid, unexpired risk acceptance | `CONDITIONAL_APPROVAL` if policy permits |
+| No blocking findings and valid scan coverage | May `PASS` for **SAST criteria**, not implying whole product is secure |
+| Artifact, commit, or rulepack mismatches evidence | Re-evaluate, do not apply old results automatically |
 
-### 12.1. Tách đánh giá technical rule khỏi risk decision
+### 12.1. Separate Technical Rule Evaluation from Risk Decisions
 
-Scanner thường biết mã phù hợp với pattern nào. Nó có thể không biết dữ liệu trong môi trường thật có nhạy cảm hay không, mức exposure của endpoint, quyền cloud của workload và khả năng ứng cứu. Security gate có thể kết hợp output của scanner với asset inventory, threat model, risk triage và quyết định ngoại lệ.
+Scanners generally know which pattern code matches. They may not know if real environment data is sensitive, endpoint exposure, cloud workload privileges, or response capability. Security gates can combine scanner output with asset inventory, threat model, risk triage, and exception decisions.
 
-Không nên thay `severity` của rule thành “low” chỉ để pipeline xanh nếu rủi ro vẫn cao. Nếu cần triage thành false positive hoặc accepted risk, ghi lại trường đánh giá riêng và evidence tương ứng.
+Do not change rule `severity` to “low” just to turn a pipeline green if risk remains high. To triage as false positive or accepted risk, record separate evaluation fields and corresponding evidence.
 
-### 12.2. Phát hiện mới và finding tái xuất hiện
+### 12.2. New Findings vs Reappearing Findings
 
-Khi fingerprint thay đổi do refactor, một finding cũ có thể xuất hiện thành “new”. Ngược lại, suppression quá rộng có thể che code mới. Nên đối chiếu rule ID, đường mã, symbol, dữ liệu và review để quyết định có phải vấn đề cũ hay mới. Việc đóng lại rồi mở ticket khác không được dùng để reset remediation SLA.
+When fingerprints change due to refactoring, an old finding may appear as “new.” Conversely, overly broad suppression can hide new code. Correlate rule ID, code path, symbols, data, and reviews to decide if an issue is old or new. Closing and reopening another ticket must not be used to reset remediation SLAs.
 
-## 13. Quản trị và bảo trì bộ rule
+## 13. Governing and Maintaining the Rule Set
 
-Rule static analysis là một **security control phải được bảo trì** cùng với ứng dụng.
+Static analysis rules are a **security control that must be maintained** alongside the application.
 
-### 13.1. Vòng đời của rule
+### 13.1. Rule Lifecycle
 
-1. **Đề xuất:** xuất phát từ threat model, security requirement, incident, audit hoặc chính sách.
-2. **Đặc tả:** xác định hành vi nguy hiểm, source/sink hoặc cấu trúc cần kiểm tra, phạm vi.
-3. **Thiết kế:** lựa chọn engine, kỹ thuật matching, severity/confidence và hướng dẫn sửa.
-4. **Kiểm thử:** positive/negative fixtures, framework variants, hiệu năng và known limitations.
-5. **Review:** security engineer và owner framework xác nhận logic/rủi ro.
-6. **Pilot/advisory mode:** đo noise, khả năng chấp nhận của developer và coverage.
-7. **Enforcement:** bật chính sách gate theo risk tier khi đủ tin cậy.
-8. **Theo dõi:** FP/FN, incident escapes, broken rule và thời gian scan.
-9. **Cập nhật:** versioning, migration baseline, thông báo thay đổi rule.
-10. **Retire:** khi API không còn, rule bị thay hoặc semantics không còn phù hợp, giữ lịch sử.
+1. **Proposal:** driven by threat model, security requirement, incident, audit, or policy.
+2. **Specification:** define dangerous behavior, source/sink or structure to check, scope.
+3. **Design:** select engine, matching technique, severity/confidence, and fix guidance.
+4. **Testing:** positive/negative fixtures, framework variants, performance, and known limitations.
+5. **Review:** security engineer and framework owner confirm logic/risk.
+6. **Pilot/advisory mode:** measure noise, developer acceptance, and coverage.
+7. **Enforcement:** enable gate policy by risk tier when confidence is sufficient.
+8. **Monitoring:** FP/FN, incident escapes, broken rules, and scan duration.
+9. **Update:** versioning, baseline migration, rule change notifications.
+10. **Retire:** when APIs are gone, rules are replaced, or semantics no longer fit, retain history.
 
-### 13.2. Hành vi khi công cụ/engine đổi version
+### 13.2. Behavior When Tool/Engine Versions Change
 
-Một analyzer mới có thể thay AST, khả năng resolve symbol hoặc thuật toán taint, khiến số findings thay đổi ngay cả khi code không đổi. Cần chạy bộ test rule với version mới, so sánh baseline và ghi thay đổi detection coverage; không tự xem tất cả findings mới là code regression.
+A new analyzer may alter ASTs, symbol resolution, or taint algorithms, causing finding counts to shift even without code changes. Run rule test suites on the new version, compare baselines, and document detection coverage shifts; do not automatically treat all new findings as code regressions.
 
-### 13.3. Quyền chỉnh rule và exception
+### 13.3. Permissions to Modify Rules and Exceptions
 
-Nếu một người có thể sửa source, tắt rule, tự phê duyệt ngoại lệ và deploy production, gate thiếu tính độc lập. Cần thiết lập branch protection, review phù hợp, phân quyền và audit theo rủi ro. Không nhất thiết mọi rule cần phê duyệt của tổ chức lớn, nhưng các rule bảo vệ dữ liệu nhạy cảm hoặc quyền production nên được quản trị tương ứng với mức tác động.
+If one person can modify source, disable rules, self-approve exceptions, and deploy to production, the gate lacks independence. Establish branch protection, appropriate reviews, access controls, and risk-based audits. Not every rule requires enterprise-wide approval, but rules protecting sensitive data or production privileges should be governed proportionally to impact.
 
-## 14. Security assurance: chứng minh điều gì bằng rule?
+## 14. Security Assurance: What Can Be Proven Using Rules?
 
-Một báo cáo SAST “scan passed” là **một mảnh bằng chứng**, không phải assurance case hoàn chỉnh.
+A SAST report saying “scan passed” is **one piece of evidence**, not a complete assurance case.
 
 ### 14.1. Claim – Argument – Evidence
 
-**Claim minh họa:**
+**Illustrative claim:**
 
-> **CLM-SAST-01:** Đối với release `document-api` được đánh giá, các pattern mã nguy hiểm thuộc phạm vi rulepack bảo mật bắt buộc đã được phân tích trên mã nguồn và cấu hình build tương ứng; các findings vượt ngưỡng chính sách được xử lý hoặc có quyết định rủi ro hợp lệ.
+> **CLM-SAST-01:** For the evaluated `document-api` release, dangerous code patterns within the scope of the mandatory security rulepack were analyzed across the corresponding source code and build configuration; findings exceeding policy thresholds were remediated or have valid risk decisions.
 
-Claim này **không khẳng định** hệ thống không có lỗ hổng hay các security requirements không có rule đều đạt.
+This claim **does not assert** the system has no vulnerabilities or that security requirements without rules are satisfied.
 
 **Argument:**
 
-- Rulepack được xác định phiên bản, do người có thẩm quyền review và có test.
-- Phạm vi scan phù hợp repository/module/commit dùng tạo release.
-- Scanner chạy đầy đủ, không lỗi parse đáng kể hoặc thiếu rule bắt buộc.
-- Kết quả phân loại theo rule ID, ngữ nghĩa và risk assessment.
-- Findings có owner, trạng thái sửa, retest hoặc ngoại lệ.
-- Release decision gắn với bằng chứng của chính source/artifact.
-- Những loại rủi ro ngoài phạm vi SAST được xử lý bằng kiểm thử, review hoặc control khác.
+- The rulepack is versioned, reviewed by an authorized party, and tested.
+- Scan scope matches the repository/module/commit used to build the release.
+- The scanner ran completely, without significant parse errors or missing mandatory rules.
+- Results are classified by rule ID, semantics, and risk assessment.
+- Findings have owners, remediation status, retests, or exceptions.
+- The release decision binds to evidence from the exact source/artifact.
+- Risk categories outside SAST scope are addressed via other tests, reviews, or controls.
 
 **Evidence:**
 
-| Evidence ID | Hiện vật | Hỗ trợ kết luận | Giới hạn |
+| Evidence ID | Artifact | Supports conclusion | Limitations |
 | --- | --- | --- | --- |
-| `EV-SAST-01` | Rulepack ID, commit/digest, review | Bộ rule được quản trị | Không chứng minh rule không bỏ sót |
-| `EV-SAST-02` | Rule fixtures + test run | Rule hoạt động trên các case đã thiết kế | Test set có thể chưa đại diện production |
-| `EV-SAST-03` | Scanner version, config, source commit, scope | Scan chạy trên đầu vào xác định | Không thấy runtime behavior |
-| `EV-SAST-04` | Findings và parse/coverage report | Những mẫu code được nhận diện | Có FP/FN và vùng ngoài phạm vi |
-| `EV-SAST-05` | Triage, review và finding disposition | Rủi ro đã được đánh giá | Có thể còn giả định chưa kiểm tra |
-| `EV-SAST-06` | PR fix, rescan, security regression tests | Có sửa và tái kiểm chứng | Cần xác minh deployment |
-| `EV-SAST-07` | Release manifest, artifact digest, gate decision | Evidence gắn release | Source scan không tự chứng minh artifact giống source |
-| `EV-SAST-08` | DAST/pentest/authorization tests | Hành vi thực tế ở các đường được thử | Không thay thế mọi trường hợp sử dụng |
+| `EV-SAST-01` | Rulepack ID, commit/digest, review | Ruleset is governed | Does not prove rules miss nothing |
+| `EV-SAST-02` | Rule fixtures + test run | Rules work on designed cases | Test set may not represent production |
+| `EV-SAST-03` | Scanner version, config, source commit, scope | Scan ran on defined inputs | Does not show runtime behavior |
+| `EV-SAST-04` | Findings and parse/coverage report | Code patterns detected | Subject to FP/FN and out-of-scope areas |
+| `EV-SAST-05` | Triage, review, and finding disposition | Risks were evaluated | Unverified assumptions may remain |
+| `EV-SAST-06` | PR fix, rescan, security regression tests | Fix and re-verification performed | Deployment still needs verification |
+| `EV-SAST-07` | Release manifest, artifact digest, gate decision | Evidence bound to release | Source scan does not prove artifact matches source |
+| `EV-SAST-08` | DAST/pentest/authorization tests | Actual behavior on tested paths | Does not replace all usage scenarios |
 
-### 14.2. Mẫu hồ sơ một lần quét
+### 14.2. Single Scan Record Template
 
 ```yaml
 static_analysis_assurance_record:
@@ -746,171 +746,171 @@ static_analysis_assurance_record:
     decided_at: "<timestamp>"
 ```
 
-Các giá trị trong ngoặc nhọn là **placeholders**, không phải dữ liệu đã kiểm chứng. Đặc biệt, trường `execution_status=complete` chỉ có ý nghĩa khi engine và pipeline đã thực sự hoàn tất các kiểm tra bắt buộc; thông báo “job success” không đủ nếu có file không parse được.
+Values in angle brackets are **placeholders**, not verified data. In particular, `execution_status=complete` is meaningful only when the engine and pipeline truly finished all mandatory checks; a “job success” notice is insufficient if files failed to parse.
 
-### 14.3. Ma trận truy vết yêu cầu → rule → evidence
+### 14.3. Requirement → Rule → Evidence Traceability Matrix
 
-| Security requirement | Rule / kiểm tra | Evidence mong đợi | Điều chưa được chứng minh |
+| Security requirement | Rule / check | Expected evidence | What remains unproven |
 | --- | --- | --- | --- |
-| `SR-INJ-01`: input không làm thay đổi cấu trúc SQL | JDBC AST/taint rules; code review | Scan + triage + regression SQL test | Những wrapper và đường động ngoài model |
-| `SR-AUTH-017`: tài liệu không đọc chéo tenant | Rule review điểm truy vấn + security tests | Review logic quyền, negative integration tests | Rule cú pháp tự nó không chứng minh authorization |
-| `SR-LOG-03`: secret không bị đưa vào log | Logging source-to-sink rules + test | Scan + log verification | Hành vi logging của thư viện và runtime config |
-| `SR-CRYPTO-02`: không dùng thuật toán bị cấm | Rule về API/config cấm + review | Scan + config check | Key management và cấu hình vận hành |
-| `SR-CI-01`: không bypass kiểm soát phát hành | Rule workflow/IaC + gate enforcement | Policy review, protected branch, audit | Không chứng minh từng code path ứng dụng an toàn |
+| `SR-INJ-01`: input does not alter SQL structure | JDBC AST/taint rules; code review | Scan + triage + regression SQL test | Unmodeled wrappers and dynamic paths |
+| `SR-AUTH-017`: documents not read cross-tenant | Rule reviewing query points + security tests | Permission logic review, negative integration tests | Syntax rules alone do not prove authorization |
+| `SR-LOG-03`: secrets not written to logs | Logging source-to-sink rules + tests | Scan + log verification | Library logging behavior and runtime config |
+| `SR-CRYPTO-02`: prohibited algorithms not used | Banned API/config rules + review | Scan + config check | Key management and operational config |
+| `SR-CI-01`: release controls not bypassed | Workflow/IaC rules + gate enforcement | Policy review, protected branch, audit | Does not prove each app code path is safe |
 
-Với yêu cầu bảo mật quan trọng, nên có **nhiều phương pháp kiểm chứng bổ trợ**. Static analysis tốt cho những mẫu code định nghĩa được, còn test hành vi và đánh giá thiết kế tốt hơn cho các điều kiện động hoặc nghiệp vụ.
+For critical security requirements, employ **multiple complementary verification methods**. Static analysis excels on definable code patterns, while behavioral testing and design reviews work better for dynamic or business conditions.
 
-## 15. Chỉ số đánh giá chất lượng chương trình rule
+## 15. Metrics for Evaluating Rule Program Quality
 
-Đếm “số warnings giảm” là chưa đủ: số cảnh báo có thể giảm vì sửa lỗi, nhưng cũng có thể do scanner tắt, ruleset thay đổi hoặc code bị loại khỏi phạm vi.
+Simply counting “warnings decreased” is inadequate: alert counts can drop due to fixes, but also because the scanner was disabled, rulesets changed, or code was excluded from scope.
 
-| Chỉ số | Đặt câu hỏi gì? | Giới hạn |
+| Metric | What does it ask? | Limitations |
 | --- | --- | --- |
-| **Rule coverage** | Các nhóm requirement quan trọng có rule hoặc phương pháp khác phù hợp chưa? | Có rule chưa chứng minh rule đúng |
-| **Scan completion / coverage** | Những repo/module/language phải quét có được quét thành công không? | Phải ghi parse errors và exclusions |
-| **Precision on reviewed sample** | Trong cảnh báo đã review, bao nhiêu là true positive? | Mẫu review có thể thiên lệch |
-| **Known-case recall** | Rule bắt được bao nhiêu testcase dương tính đã gán nhãn? | Không đo được mọi lỗ hổng ngoài thực tế |
-| **False positive rate** | Mức nhiễu có làm chậm developer không? | Cần mẫu số và trạng thái triage rõ |
-| **Time to triage** | Finding mất bao lâu để có kết luận ban đầu? | Không đồng nghĩa thời gian sửa |
-| **Time to verified fix** | Bao lâu từ phát hiện tới kiểm chứng bản sửa? | Đừng kết thúc tại PR merge |
-| **Suppression debt** | Bao nhiêu ngoại lệ còn hiệu lực hoặc quá hạn? | Có thể chứa rủi ro quan trọng |
-| **Rule regression incidents** | Rule từng bỏ sót hoặc báo sai sau update bao nhiêu lần? | Phụ thuộc mức phát hiện trong review |
-| **Security escape rate** | Lỗi ngoài production đáng lẽ thuộc phạm vi rule nào? | Phải điều tra nguyên nhân, không chỉ đổ lỗi rule |
-| **Scan latency** | Quy trình có phản hồi đủ nhanh để dev sử dụng không? | Nhanh không có nghĩa đầy đủ |
+| **Rule coverage** | Do critical requirement groups have suitable rules or other methods? | Having a rule does not prove it is accurate |
+| **Scan completion / coverage** | Were repos/modules/languages requiring scans scanned successfully? | Must record parse errors and exclusions |
+| **Precision on reviewed sample** | Among reviewed alerts, how many are true positives? | Reviewed sample may be biased |
+| **Known-case recall** | How many labeled positive test cases did the rule catch? | Cannot measure all real-world flaws |
+| **False positive rate** | Does noise slow developers down? | Needs clear denominator and triage status |
+| **Time to triage** | How long from finding to initial verdict? | Not equivalent to time to fix |
+| **Time to verified fix** | How long from detection to verified fix? | Do not stop at PR merge |
+| **Suppression debt** | How many exceptions are active or expired? | May contain significant risks |
+| **Rule regression incidents** | How often did a rule miss or false-alert after updates? | Depends on review detection rate |
+| **Security escape rate** | Which production bugs should have fallen within rule scope? | Must investigate root cause, not just blame rules |
+| **Scan latency** | Is feedback fast enough for devs to use? | Fast does not mean complete |
 
-Cần phân tầng theo rule ID, severity, confidence, mức rủi ro và service. Một rule precision thấp có thể vẫn có ích nếu nó phát hiện lỗi có tác động nghiêm trọng nhưng khó tìm; khi đó nên đưa vào **review queue** thay vì gate cứng mọi lần match.
+Stratify by rule ID, severity, confidence, risk level, and service. A low-precision rule can still be valuable if it catches high-impact bugs that are hard to find; route it to a **review queue** rather than hard-gating every match.
 
-## 16. Các sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hệ quả | Hướng khắc phục |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Dùng regex đơn giản để kết luận tồn tại vulnerability | Nhiều FP và thiếu ngữ cảnh | AST/dataflow phù hợp, review finding |
-| Coi không có finding là không có lỗ hổng | Bỏ qua loại lỗi không có rule, config và runtime | Công khai coverage và kết hợp các phép kiểm khác |
-| Gộp severity, confidence và business risk | Triage và gate sai | Tách metadata rule khỏi risk assessment |
-| Chỉ dựa vào rule mặc định | Bỏ qua control/kiến trúc đặc thù | Rule tùy chỉnh có threat model và tests |
-| Rule quá rộng không có test âm tính | Nhiễu làm developer tắt scanner | Bổ sung safe cases, scope và review |
-| Chỉ test các mẫu phát hiện được | Không nhận ra FP và known FN | Dùng positive/negative/edge fixtures |
-| Coi method tên `sanitize` là an toàn cho mọi sink | Có thể dẫn đến false negative nguy hiểm | Kiểm tra semantics theo ngữ cảnh |
-| Không ghi phiên bản rulepack | Không tái dựng được kết quả quét | Version/digest và changelog |
-| Thay rule nhưng không đánh giá baseline | “New findings” bị hiểu nhầm là code regression | So sánh code/rule/engine version |
-| Tắt rule để giảm số warning | Mất coverage và che rủi ro | Suppression có phạm vi, owner, hạn |
-| Quét không thành công nhưng pipeline xanh | Thiếu bằng chứng vẫn được phát hành | Phân biệt scan failure và clean result |
-| Dùng SAST để kết luận logic phân quyền đã đúng | Lỗ hổng nghiệp vụ vẫn tồn tại | Threat model + negative integration tests |
-| Đóng finding khi PR merge | Bản deploy có thể chưa có sửa | Rescan, regression test và verify deployment |
-| Cho developer tự phê duyệt bỏ gate | Dễ vô hiệu hóa security control | Protected rules/gates và separation of duties |
-| Quét mã khách hàng/secret mà không bảo vệ report | Thêm rủi ro lộ thông tin | Quyền scanner/report, redaction, retention |
+| Using simple regex to conclude a vulnerability exists | Many FPs and lack of context | Appropriate AST/dataflow, finding review |
+| Treating no findings as no vulnerabilities | Misses ruleless defect classes, config, and runtime | Disclose coverage and combine other checks |
+| Conflating severity, confidence, and business risk | Wrong triage and gating | Separate rule metadata from risk assessment |
+| Relying only on default rules | Misses custom controls/architecture | Custom rules with threat model and tests |
+| Overly broad rules without negative tests | Noise drives developers to turn off scanner | Add safe cases, scope, and review |
+| Testing only detectable samples | Misses FPs and known FNs | Use positive/negative/edge fixtures |
+| Treating any `sanitize` method as safe for all sinks | Can lead to dangerous false negatives | Verify context-specific semantics |
+| Not recording rulepack version | Scan results cannot be reproduced | Version/digest and changelog |
+| Changing rules without evaluating baseline | “New findings” misread as code regressions | Compare code/rule/engine versions |
+| Turning off rules to lower warning counts | Loss of coverage and hidden risks | Scoped suppressions with owner and expiry |
+| Failed scan yet green pipeline | Unverified code gets released | Distinguish scan failure from clean result |
+| Using SAST to conclude authorization logic is sound | Business flaws remain | Threat model + negative integration tests |
+| Closing findings at PR merge | Deployed build may lack the fix | Rescan, regression tests, verify deployment |
+| Letting developers self-approve gate bypasses | Easy to disable security controls | Protected rules/gates and separation of duties |
+| Scanning customer code/secrets without protecting reports | Adds exposure risk | Scanner/report permissions, redaction, retention |
 
-## 17. Quy trình triển khai rule static analysis trong tổ chức
+## 17. Process for Deploying Static Analysis Rules in an Organization
 
-### Bước 1: Chọn mục tiêu bảo mật có giá trị cao
+### Step 1: Select High-Value Security Objectives
 
-Dựa trên risk register, incident history, threat model và security requirements để chọn một số vấn đề cần phát hiện. Ví dụ: injection, sử dụng API mật mã bị cấm, secret exposure, logging nhạy cảm và vi phạm quy ước authorization tại những module cố định.
+Use the risk register, incident history, threat model, and security requirements to pick detection targets—for example: injection, prohibited crypto APIs, secret exposure, sensitive logging, and authorization convention violations in fixed modules.
 
-### Bước 2: Chọn analyzer và phương pháp phù hợp
+### Step 2: Choose the Right Analyzer and Method
 
-Xác định ngôn ngữ/framework, khả năng AST/taint, độ chính xác mong đợi, thời gian quét, khả năng xử lý monorepo và định dạng evidence. Không chọn rule chỉ vì có điểm severity cao nếu công cụ không phân tích được codebase.
+Identify languages/frameworks, AST/taint capabilities, expected accuracy, scan time, monorepo handling, and evidence formats. Do not select a rule merely for a high severity score if the tool cannot analyze the codebase.
 
-### Bước 3: Viết đặc tả và bộ test trước enforcement
+### Step 3: Write Specifications and Test Suites Before Enforcement
 
-Mỗi rule cần mục đích, pattern, scope, false-positive conditions, remediation guidance, positive/negative fixtures và owner. Ghi known limitations.
+Each rule needs a purpose, pattern, scope, false-positive conditions, remediation guidance, positive/negative fixtures, and an owner. Document known limitations.
 
-### Bước 4: Chạy thử và lấy mẫu findings
+### Step 4: Pilot and Sample Findings
 
-Dùng advisory mode trong một giai đoạn có giới hạn để đo chất lượng. Review một mẫu gồm cả cảnh báo và đường rủi ro đáng quan tâm mà rule có thể bỏ sót. Điều chỉnh logic khi có căn cứ.
+Use advisory mode for a bounded period to measure quality. Review a sample including both alerts and risky paths the rule might miss. Tune logic where justified.
 
-### Bước 5: Đưa vào PR và release pipeline
+### Step 5: Integrate into PR and Release Pipelines
 
-Quét trước merge, dùng baseline có quản trị để tập trung vào lỗi mới, đồng thời tiếp tục xử lý backlog rủi ro cao. Với rule đã đủ chất lượng, áp dụng gate theo chính sách và mức rủi ro.
+Scan before merge, use a governed baseline to focus on new flaws while continuing to work down high-risk backlogs. Once rules reach sufficient quality, enforce gates per policy and risk level.
 
-### Bước 6: Xây quy trình triage và ngoại lệ
+### Step 6: Build Triage and Exception Workflows
 
-Mọi finding cần owner, kết luận, evidence, action và deadline khi có rủi ro. Suppression phải có review, phạm vi và thời hạn. Không dùng các quyết định thủ công không ghi dấu.
+Every finding needs an owner, verdict, evidence, action, and deadline when risk exists. Suppressions need review, scope, and expiry. Avoid unlogged manual decisions.
 
-### Bước 7: Liên kết tới assurance và vận hành
+### Step 7: Link to Assurance and Operations
 
-Gắn scan với commit/build/release; kết hợp test hồi quy, DAST/pentest, configuration/IaC checks và incident outcomes. Khi lỗi lọt production, hỏi có cần sửa rule/model hoặc bổ sung phương pháp kiểm chứng khác không.
+Tie scans to commits/builds/releases; combine regression tests, DAST/pentesting, configuration/IaC checks, and incident outcomes. When bugs escape to production, ask whether rules/models need fixes or supplemental verification methods are required.
 
-### Bước 8: Đánh giá lại theo chu kỳ và khi có thay đổi
+### Step 8: Re-evaluate Periodically and Upon Changes
 
-Nâng analyzer, framework, dependency hoặc kiến trúc có thể làm ruleset lỗi thời. Định kỳ chạy rule regression tests, phân tích noise, coverage và cập nhật policy khi threat model hoặc nghĩa vụ thay đổi.
+Upgrading analyzers, frameworks, dependencies, or architectures can make rulesets obsolete. Periodically run rule regression tests, analyze noise and coverage, and update policies as threat models or obligations evolve.
 
-## 18. Checklist đánh giá rule static analysis
+## 18. Static Analysis Rule Assessment Checklist
 
-- [ ] Rule có ID ổn định, owner và phiên bản quản lý được.
-- [ ] Mỗi rule bảo mật có nguồn từ risk/threat/requirement hoặc policy rõ ràng.
-- [ ] Rule mô tả điều kiện match, phạm vi ngôn ngữ/framework và hạn chế.
-- [ ] Phân biệt match cú pháp, taint/dataflow và đánh giá rủi ro thực tế.
-- [ ] Có hướng xử lý cụ thể, không chỉ message chung chung.
-- [ ] Severity và confidence không bị đánh đồng với risk decision.
-- [ ] Có test dương tính, âm tính, edge cases và known limitations.
-- [ ] Có review rule khi nâng scanner/engine hoặc thay framework.
-- [ ] Có đo parse errors, scan exclusions và rule execution failures.
-- [ ] Kết quả quét liên kết với đúng repository, commit, rulepack và analyzer version.
-- [ ] Có quy trình triage, review, remediation và retest cho findings.
-- [ ] Suppression có lý do, owner, reviewer, phạm vi và thời hạn.
-- [ ] Baseline không che findings cũ có rủi ro cao hoặc đang bị khai thác.
-- [ ] CI/CD gate không coi scan timeout/skip là clean result.
-- [ ] Có kiểm soát quyền sửa ruleset, workflow, exception và deploy.
-- [ ] Rule không được dùng thay cho authorization tests hoặc dynamic verification khi cần.
-- [ ] Evidence của release thể hiện rõ cả phần đã kiểm tra và phần chưa bao phủ.
-- [ ] Những rule từng bỏ sót sự cố được cập nhật cùng regression fixtures.
-- [ ] Scanner và kho báo cáo được phân quyền, bảo vệ secret và dữ liệu nhạy cảm.
-- [ ] Kết luận security assurance có phạm vi, thời điểm và rủi ro còn lại rõ.
+- [ ] Rule has a stable ID, owner, and managed versioning.
+- [ ] Every security rule traces clearly to a risk/threat/requirement or policy.
+- [ ] Rule specifies match conditions, language/framework scope, and limitations.
+- [ ] Distinguishes syntactic matching, taint/dataflow, and actual risk assessment.
+- [ ] Provides specific remediation guidance rather than generic messages.
+- [ ] Severity and confidence are not conflated with risk decisions.
+- [ ] Has positive, negative, edge-case tests, and documented known limitations.
+- [ ] Rules are reviewed when upgrading scanners/engines or changing frameworks.
+- [ ] Parse errors, scan exclusions, and rule execution failures are measured.
+- [ ] Scan results link to the exact repository, commit, rulepack, and analyzer version.
+- [ ] Triage, review, remediation, and retest workflows exist for findings.
+- [ ] Suppressions have rationale, owner, reviewer, scope, and expiry.
+- [ ] Baselines do not hide high-risk or actively exploited legacy findings.
+- [ ] CI/CD gates do not treat scan timeouts/skips as clean results.
+- [ ] Permissions control edits to rulesets, workflows, exceptions, and deployments.
+- [ ] Rules are not used as a substitute for authorization tests or dynamic verification where needed.
+- [ ] Release evidence clearly states both what was checked and what remains uncovered.
+- [ ] Rules that missed incidents are updated along with regression fixtures.
+- [ ] Scanners and report stores have access controls protecting secrets and sensitive data.
+- [ ] Security assurance conclusions state scope, point in time, and residual risk clearly.
 
-## 19. Câu hỏi tình huống để vận dụng
+## 19. Applied Scenario Questions
 
-### Tình huống A: Semgrep rule không báo SQL injection
+### Scenario A: Semgrep Rule Does Not Report SQL Injection
 
-Đoạn mã tạo SQL bằng phép nối chuỗi trong một biến, sau đó truyền biến vào `executeQuery(query)`. Rule chỉ match `executeQuery($LEFT + $RIGHT)` không báo gì. Có thể kết luận mã an toàn không?
+Code builds SQL via string concatenation in a variable, then passes the variable into `executeQuery(query)`. A rule matching only `executeQuery($LEFT + $RIGHT)` reports nothing. Can we conclude the code is safe?
 
-**Không.** Đây là giới hạn của rule cú pháp. Cần xem dataflow/taint rule hoặc code review và test bổ sung. Không gọi test này là “safe negative” chỉ vì pattern không match.
+**No.** This is a limitation of syntactic rules. Look to dataflow/taint rules or supplemental code review and testing. Do not classify this test as a “safe negative” merely because the pattern did not match.
 
-### Tình huống B: rule báo mọi lời gọi `findById`
+### Scenario B: Rule Flags Every `findById` Call
 
-Một service đọc dữ liệu công khai và một service đọc tài liệu nhạy cảm cùng gọi `findById`. Rule gắn ERROR cho cả hai. Có cách nào làm rule hữu ích hơn?
+One service reads public data and another reads sensitive documents, both calling `findById`. The rule marks both as ERROR. Is there a way to make the rule more useful?
 
-**Có.** Giới hạn theo module/tài nguyên, phân biệt mục đích, xem type và control thực tế. Nếu không đủ dữ liệu để kết luận, cảnh báo nên hướng tới **NEEDS_REVIEW**, kết hợp negative authorization tests thay vì chặn tự động mọi lời gọi.
+**Yes.** Scope by module/resource, distinguish purposes, and inspect types and actual controls. Where data is insufficient to conclude, alerts should route to **NEEDS_REVIEW**, paired with negative authorization tests rather than auto-blocking every call.
 
-### Tình huống C: PR tắt rule thay vì sửa lỗi
+### Scenario C: PR Disables a Rule Instead of Fixing the Bug
 
-Một developer sửa workflow để bỏ SAST rule đang chặn merge, rồi yêu cầu phê duyệt release vì “scanner quá nhiễu”. Đây có phải cách giải quyết hợp lệ không?
+A developer edits the workflow to drop a blocking SAST rule and requests release approval because “the scanner is too noisy.” Is this a valid resolution?
 
-**Không nếu không có review và chính sách phù hợp.** Cần triage false positive, sửa rule hoặc tạo ngoại lệ có phạm vi và hạn. Việc thay rule/gate phải được bảo vệ bởi review và quyền riêng, không phải đường vòng tự do.
+**No, not without proper review and policy.** Triage false positives, tune the rule, or create a scoped, time-bound exception. Changes to rules/gates must be protected by dedicated reviews and permissions, not arbitrary workarounds.
 
-### Tình huống D: rule pack thay đổi, code không thay đổi
+### Scenario D: Rule Pack Changes, Code Does Not
 
-Sau khi analyzer được nâng cấp, số findings tăng. Có thể báo tất cả là lỗ hổng mới do developer giới thiệu không?
+After upgrading the analyzer, finding counts rise. Can all of them be reported as new vulnerabilities introduced by developers?
 
-**Không.** Phải phân biệt code change và detection change. Cần xem thay đổi engine/ruleset, chạy regression tests, triage và cập nhật baseline có kiểm soát.
+**No.** Separate code changes from detection changes. Inspect engine/ruleset deltas, run regression tests, triage, and update the baseline under control.
 
-### Tình huống E: pipeline xanh do scan bị skip
+### Scenario E: Green Pipeline Due to Skipped Scan
 
-Job SAST bị bỏ qua vì biến cấu hình sai. Hệ thống vẫn cho deploy vì không có finding. Kết quả gate hợp lệ không?
+The SAST job was skipped due to a misconfigured variable. The system still allows deployment because there are zero findings. Is the gate result valid?
 
-**Không.** Không có evidence scan hoàn thành. Phải tách `NOT_RUN` hoặc `ERROR` khỏi `PASS`, xử lý theo chính sách và ghi nhận quyết định nếu có đường dự phòng hợp lệ.
+**No.** There is no evidence of a completed scan. Separate `NOT_RUN` or `ERROR` from `PASS`, handle per policy, and document any valid fallback decision.
 
-### Tình huống F: rule phát hiện logging có thể làm lộ token
+### Scenario F: Rule Detects Logging That Could Leak a Token
 
-Rule báo `logger.info(request.getHeader("Authorization"))`. Developer cho rằng header luôn rỗng vì gateway đã xóa trước khi gửi xuống. Có được dismiss ngay không?
+A rule flags `logger.info(request.getHeader("Authorization"))`. The developer claims the header is always empty because the gateway strips it beforehand. Can it be dismissed immediately?
 
-**Chưa đủ.** Cần xác minh kiến trúc/gateway, các đường đi vòng, staging/production config và khả năng đổi policy. Nếu thực sự không thể có token trong phạm vi, lưu lý do và evidence; cân nhắc sửa code để không log thông tin nhạy cảm ngay cả khi giả định gateway thay đổi.
+**Not sufficient.** Verify gateway architecture, bypass paths, staging/production configs, and potential policy changes. If tokens truly cannot appear in scope, record rationale and evidence; consider changing the code to avoid logging sensitive headers even if gateway assumptions change.
 
-### Tình huống G: SAST không có findings ở release
+### Scenario G: SAST Has Zero Findings at Release
 
-Security team tuyên bố sản phẩm đáp ứng đầy đủ mọi mục tiêu bảo mật vì SAST báo 0. Nhận định này có đúng không?
+The security team claims the product meets all security objectives because SAST reports 0. Is this claim accurate?
 
-**Không.** SAST kiểm tra một tập mẫu trong scope đã cấu hình. Nó không tự chứng minh logic phân quyền, cấu hình runtime, quy trình ứng cứu, dữ liệu bên thứ ba hoặc lỗ hổng chưa được mô hình hóa. Claim cần gắn requirement, coverage, test và evidence bổ sung.
+**No.** SAST checks a set of patterns within configured scope. It does not automatically prove authorization logic, runtime config, incident response, third-party data, or unmodeled flaws. Claims must bind to requirements, coverage, tests, and supplemental evidence.
 
-### Tình huống H: finding đã sửa nhưng production vẫn dùng artifact cũ
+### Scenario H: Finding Fixed, Yet Production Still Runs Old Artifact
 
-Developer khắc phục pattern và rescan commit mới không còn finding. Một cluster production vẫn chạy image build từ commit cũ. Có thể đóng finding trên toàn production?
+A developer fixes the pattern and rescanning the new commit shows zero findings. A production cluster still runs an image built from an old commit. Can the finding be closed across production?
 
-**Không.** Cần xác minh artifact và deployment thuộc phạm vi; bằng chứng source rescan chỉ áp dụng cho phiên bản đã quét, không tự xác nhận image cũ đã được thay.
+**No.** Verify artifacts and deployments in scope; source rescan evidence applies only to the scanned version and does not confirm old images were replaced.
 
-## 20. Kết luận
+## 20. Conclusion
 
-**Rule static analysis** chuyển những mẫu mã nguy hiểm và yêu cầu bảo mật có thể mô hình hóa thành phép kiểm tra có thể tự động chạy, lặp lại và truy vết. Hiệu quả phụ thuộc vào **định nghĩa đúng hành vi cần tìm, lựa chọn kỹ thuật AST/dataflow thích hợp, chất lượng test của chính rule, phạm vi quét, quản trị ngoại lệ và cách xử lý findings**.
+**Static analysis rules** convert dangerous code patterns and modelable security requirements into automated, repeatable, and traceable checks. Effectiveness depends on **accurately defining the target behavior, choosing appropriate AST/dataflow techniques, testing the rules themselves, scan scope, exception governance, and finding handling**.
 
-Trong **security assurance**, rule không phải mục tiêu cuối cùng. Nó là một phần của chuỗi **security objective → risk → requirement/control → rule và phương pháp kiểm chứng → finding → sửa/đánh giá rủi ro → evidence → quyết định release**. Kết quả đáng tin cần ghi đúng commit, phiên bản rule, scan scope, lỗi công cụ, kết quả triage và giới hạn của claim; những điều mà phân tích tĩnh không thể quan sát phải được kiểm tra bằng phương pháp bổ sung.
+In **security assurance**, rules are not the end goal. They are part of the chain: **security objective → risk → requirement/control → rules and verification methods → finding → remediation/risk assessment → evidence → release decision**. Trustworthy results require recording the exact commit, rule version, scan scope, tool errors, triage outcomes, and claim limitations; properties static analysis cannot observe must be verified through complementary methods.
 
-**Một rule có giá trị không phải vì nó tạo thật nhiều cảnh báo hoặc làm dashboard xanh, mà vì nó phát hiện được những vấn đề có ý nghĩa, giải thích được căn cứ và giới hạn của kết quả, giúp nhóm sửa đúng rủi ro và tạo bằng chứng có thể kiểm tra.**
+**A rule is valuable not because it generates massive alerts or keeps a dashboard green, but because it detects meaningful issues, explains the basis and limits of its results, helps teams fix the right risks, and produces auditable evidence.**

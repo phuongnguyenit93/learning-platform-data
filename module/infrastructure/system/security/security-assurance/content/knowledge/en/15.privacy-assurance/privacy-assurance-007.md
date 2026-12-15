@@ -1,152 +1,152 @@
-# Data subject rights: bảo đảm thực thi quyền của chủ thể dữ liệu có bằng chứng
+# Data subject rights: evidence-based assurance of fulfilling data subject rights
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **data subject rights (quyền của chủ thể dữ liệu)** và vai trò của chúng trong **privacy assurance**, thay vì coi việc tiếp nhận yêu cầu là một biểu mẫu hành chính đơn thuần.
-2. Phân biệt các nhóm quyền thường gặp — **được thông tin, truy cập, sửa, xóa, hạn chế xử lý, phản đối, rút lại sự đồng ý, nhận/chuyển dữ liệu, và những bảo vệ liên quan quyết định tự động** — đồng thời xác định điều kiện áp dụng từ nghĩa vụ thực tế.
-3. Thiết kế quy trình xử lý **data subject request (DSR/DSAR)** có bước tiếp nhận, xác minh danh tính/thẩm quyền, xác định phạm vi, tìm dữ liệu, đánh giá ngoại lệ, thực hiện và xác minh kết quả.
-4. Dùng **data inventory, data lineage, purpose, retention và danh sách bên nhận** để xác định tất cả bản sao/đường xử lý cần xem xét, bao gồm ứng dụng, log, backup, analytics, SaaS và nhà xử lý dữ liệu.
-5. Phòng tránh việc **tiết lộ dữ liệu cho người mạo danh**, xóa sai dữ liệu, bỏ sót bản sao, phản hồi không đầy đủ hoặc giữ dữ liệu quá quy định.
-6. Thiết lập **control owners, quy tắc quyết định, deadline có căn cứ, evidence package, kiểm thử và audit trail** để chứng minh quyền được thực hiện đúng trong phạm vi xác định.
-7. Đo chất lượng xử lý yêu cầu, quản trị ngoại lệ/rủi ro còn lại và cải tiến liên tục khi hệ thống, nhà cung cấp hoặc quy định thay đổi.
+1. Explain **data subject rights** and their role in **privacy assurance**, rather than treating request intake as a mere administrative form.
+2. Distinguish common right categories — **to be informed, access, rectification, erasure, restriction of processing, objection, consent withdrawal, data portability, and safeguards around automated decisions** — while determining applicability from actual obligations.
+3. Design a **data subject request (DSR/DSAR)** workflow with intake, identity/authority verification, scoping, data discovery, exception evaluation, execution, and outcome verification.
+4. Use **data inventory, data lineage, purpose, retention, and recipient lists** to identify all copies/processing paths to review, including apps, logs, backups, analytics, SaaS, and data processors.
+5. Prevent **disclosing data to impersonators**, deleting wrong records, missing copies, incomplete responses, or retaining data past requirements.
+6. Establish **control owners, decision rules, substantiated deadlines, evidence packages, testing, and audit trails** to prove rights are fulfilled properly within defined scope.
+7. Measure request-handling quality, govern exceptions/residual risks, and continuously improve when systems, vendors, or regulations change.
 
-Module **SECURITY_SECURITY_ASSURANCE** tập trung vào việc đánh giá có bằng chứng rằng hệ thống đáp ứng mục tiêu bảo mật, từ phân tích rủi ro và yêu cầu đến security controls, kiểm thử, audit và khắc phục. Trong chương **Privacy assurance**, quyền của chủ thể dữ liệu là một bài toán điển hình: **quy định quyền** chưa đủ, **có giao diện nộp yêu cầu** cũng chưa đủ. Tổ chức cần chứng minh đã nhận đúng yêu cầu, xác định đúng dữ liệu/chủ thể, đưa ra quyết định đúng căn cứ và thực hiện kết quả trên các hệ thống liên quan.
+Module **SECURITY_SECURITY_ASSURANCE** focuses on evidence-based assessment that systems meet security objectives, from risk analysis and requirements to security controls, testing, auditing, and finding remediation. In **Privacy assurance**, data subject rights represent a classic problem: **stipulating rights** is not enough, and **having a submission UI** is not enough. An organization must prove it received requests properly, identified the right data/subject, made substantiated decisions, and executed outcomes across relevant systems.
 
-## 1. Data subject rights là gì?
+## 1. What are data subject rights?
 
-**Chủ thể dữ liệu (data subject)** thường được hiểu là **cá nhân mà dữ liệu cá nhân có liên quan tới**, theo khái niệm và phạm vi của quy định áp dụng. Quyền của chủ thể dữ liệu là những khả năng pháp lý hoặc cam kết được tổ chức thừa nhận, cho phép cá nhân **biết, yêu cầu, kiểm soát hoặc phản đối một số hình thức xử lý dữ liệu liên quan tới mình**, tùy điều kiện.
+A **data subject** is generally understood as the **individual to whom personal data relates**, per definitions and scope of applicable regulations. Data subject rights are legal entitlements or organizationally recognized commitments enabling individuals to **know, request, control, or object to certain forms of processing relating to them**, subject to conditions.
 
-Ví dụ: một khách hàng có thể yêu cầu được cung cấp thông tin về dữ liệu đang được xử lý, sửa số điện thoại sai, hoặc xem xét yêu cầu xóa dữ liệu không còn cần thiết. Tuy nhiên, dữ liệu liên quan tới một giao dịch có thể đồng thời chịu **nghĩa vụ lưu giữ, yêu cầu chống gian lận hoặc quyền của cá nhân khác**; không thể tự động xóa mọi thứ chỉ vì một người bấm nút “Delete my data”.
+For example, a customer may request information about data being processed, fix an incorrect phone number, or seek review of erasing data no longer needed. However, transaction-related data may simultaneously carry **retention obligations, anti-fraud requirements, or rights of other individuals**; you cannot blindly delete everything just because someone clicks "Delete my data".
 
-### 1.1. Các thuật ngữ thường gặp
+### 1.1. Common terminology
 
-| Thuật ngữ | Ý nghĩa | Điểm cần phân biệt |
+| Term | Meaning | Distinction to note |
 |---|---|---|
-| **Data subject** | Cá nhân mà dữ liệu cá nhân liên quan đến | Danh tính phải được xác định đúng ngữ cảnh và quy định áp dụng |
-| **Personal data** | Thông tin có thể liên quan hoặc giúp nhận diện một cá nhân theo định nghĩa áp dụng | Không chỉ là tên/số giấy tờ; ID, hành vi và metadata có thể liên quan |
-| **Controller / bên quyết định mục đích và phương tiện xử lý** | Bên có trách nhiệm xác định mục đích và cách xử lý theo mô hình pháp lý tương ứng | Tên gọi, nghĩa vụ và quan hệ cụ thể phụ thuộc luật/hợp đồng |
-| **Processor / bên xử lý thay mặt** | Bên xử lý theo vai trò và chỉ dẫn hợp lệ trong mô hình tương ứng | Không mặc định tự quyết định mọi yêu cầu xóa hoặc cung cấp dữ liệu |
-| **Data subject request (DSR)** | Yêu cầu thực hiện một quyền liên quan dữ liệu | Có thể gồm truy cập, sửa, xóa, phản đối hoặc các quyền khác |
-| **DSAR (Data Subject Access Request)** | Thường chỉ **yêu cầu truy cập dữ liệu** của chủ thể | Không nên gọi mọi yêu cầu quyền riêng tư là DSAR nếu cần phân loại chính xác |
-| **Privacy notice** | Thông tin tổ chức cung cấp về hoạt động xử lý và quyền tương ứng | Đăng notice không chứng minh quy trình thực hiện quyền hoạt động |
-| **Data inventory / lineage** | Bản đồ tập dữ liệu, nơi lưu, bản sao, nguồn và đích | Là đầu vào tìm đúng dữ liệu, không tự chứng minh đã xử lý yêu cầu |
-| **Evidence of fulfillment** | Bằng chứng quyết định và hành động đáp ứng yêu cầu | Phải thể hiện đúng người, đúng scope, kết quả và những giới hạn |
+| **Data subject** | Individual to whom personal data relates | Identity must be established per context and applicable rules |
+| **Personal data** | Info that can relate to or help identify an individual per applicable definition | Not just names/ID numbers; IDs, behaviors, and metadata can qualify |
+| **Controller / party deciding purpose and means** | Party responsible for determining purpose and means under the applicable legal model | Specific titles, duties, and relationships depend on law/contract |
+| **Processor / party processing on behalf** | Party processing per role and valid instructions under the applicable model | Does not by default decide all erasure or disclosure requests unilaterally |
+| **Data subject request (DSR)** | Request to exercise a data-related right | May include access, rectification, erasure, objection, or other rights |
+| **DSAR (Data Subject Access Request)** | Typically specifically a **data access request** by the subject | Avoid calling every privacy request a DSAR when accurate classification is needed |
+| **Privacy notice** | Information provided by an organization on processing and corresponding rights | Publishing a notice does not prove rights workflows operate |
+| **Data inventory / lineage** | Map of datasets, storage locations, copies, sources, and targets | An input to find the right data; does not prove a request was handled |
+| **Evidence of fulfillment** | Proof of decisions and actions fulfilling requests | Must show right person, right scope, outcomes, and limitations |
 
-**Quyền riêng tư không hoàn toàn đồng nghĩa với bảo mật thông tin.** Bảo mật bí mật, toàn vẹn và sẵn sàng của dữ liệu là điều kiện quan trọng, nhưng privacy assurance còn cần xét **mục đích, minh bạch, sự phù hợp của việc sử dụng, quản lý vòng đời và khả năng thực thi quyền**.
+**Privacy is not entirely identical to information security.** Protecting confidentiality, integrity, and availability is a vital prerequisite, yet privacy assurance must also evaluate **purpose, transparency, appropriateness of use, lifecycle management, and rights executability**.
 
-### 1.2. Vì sao đây là vấn đề security assurance?
+### 1.2. Why is this a security assurance issue?
 
-Xử lý một yêu cầu dữ liệu có thể tạo ra rủi ro bảo mật mới:
+Handling a data request can introduce new security risks:
 
-- **Yêu cầu truy cập giả mạo** có thể trở thành cách lấy trọn lịch sử giao dịch của nạn nhân.
-- **Yêu cầu xóa giả mạo** có thể phá dữ liệu và khả năng điều tra.
-- **Yêu cầu sửa dữ liệu** có thể làm thay đổi thông tin thanh toán hoặc kết quả nghiệp vụ.
-- **File xuất để giao cho chủ thể** có thể bị lưu trên bucket công khai hoặc link tải không giới hạn.
-- **Phản hồi từ nhiều hệ thống** có thể vô tình chứa dữ liệu của người khác, secret, access token hoặc thông tin điều tra cần bảo vệ.
-- **Xóa khỏi hệ thống chính nhưng không xử lý bản sao** có thể khiến tổ chức đưa ra cam kết sai.
+- **Spoofed access requests** can become a vector to exfiltrate a victim's entire transaction history.
+- **Spoofed erasure requests** can destroy data and investigative capability.
+- **Rectification requests** can alter payment details or business outcomes.
+- **Export files delivered to subjects** may sit in public buckets or unbounded download links.
+- **Responses assembled from multiple systems** may accidentally include others' data, secrets, access tokens, or protected investigative info.
+- **Deleting from the primary system without handling copies** can lead the organization to make false assurances.
 
-Vì thế, quy trình phải được bảo vệ bằng **authentication/identity verification, authorization, least privilege, kiểm tra chéo khi cần, audit logs và test đúng đối tượng**.
+Thus, workflows must be protected by **authentication/identity verification, authorization, least privilege, cross-checks where needed, audit logs, and targeted testing**.
 
-## 2. Phạm vi các quyền: đừng biến ví dụ thành nghĩa vụ áp dụng chung
+## 2. Scope of rights: do not turn examples into universal obligations
 
-Các hệ thống pháp luật và thỏa thuận có thể quy định **những quyền, điều kiện, ngoại lệ, thời hạn và trách nhiệm khác nhau**. Những mô tả dưới đây là **bản đồ khái niệm phục vụ thiết kế controls**, không phải ý kiến pháp lý hay kết luận rằng mọi quyền đều áp dụng đồng nhất tại mọi quốc gia.
+Legal systems and agreements may specify **different rights, conditions, exceptions, deadlines, and responsibilities**. The descriptions below serve as a **conceptual map for control design**, not legal advice or a conclusion that all rights apply uniformly in every country.
 
-Đối với hệ thống cụ thể, bộ phận privacy/legal/compliance có thẩm quyền cần xác định:
+For a specific system, authorized privacy/legal/compliance functions must determine:
 
-1. Quy định nào áp dụng theo **địa điểm, loại chủ thể, mục đích xử lý, bên chịu trách nhiệm và hoạt động cụ thể**.
-2. Những quyền nào tổ chức có nghĩa vụ đáp ứng hoặc đã cam kết cung cấp.
-3. Điều kiện thực hiện, ngoại lệ hợp lệ, yêu cầu nhận diện/đại diện, quy tắc tính **deadline** và cơ chế thông báo.
-4. Trách nhiệm của controller, processor, nhà cung cấp và các bên nhận dữ liệu.
-5. Phương thức lưu bằng chứng, xử lý tranh chấp và tiêu chí kết thúc yêu cầu.
+1. Which regulations apply by **location, subject type, processing purpose, accountable party, and specific activity**.
+2. Which rights the organization is obligated to fulfill or has committed to provide.
+3. Conditions for exercise, valid exceptions, identification/representation rules, **deadline** calculation rules, and notification mechanisms.
+4. Responsibilities of controllers, processors, vendors, and data recipients.
+5. Methods for preserving evidence, handling disputes, and case closure criteria.
 
-### 2.1. Bản đồ các nhóm quyền thường gặp
+### 2.1. Map of common right categories
 
-| Nhóm quyền | Mục đích thường gặp | Cần kiểm tra trước khi thực hiện |
+| Right category | Typical purpose | What to check before executing |
 |---|---|---|
-| **Được thông tin/minh bạch** | Hiểu cách và mục đích tổ chức xử lý dữ liệu | Notice đúng hoạt động, đúng phiên bản, dễ tiếp cận; các trường hợp thông báo theo quy định |
-| **Truy cập / biết dữ liệu được xử lý** | Nhận thông tin hoặc bản sao dữ liệu liên quan tới mình theo phạm vi quyền | Danh tính, phạm vi dữ liệu, dữ liệu của bên khác, khả năng che thông tin cần thiết |
-| **Sửa/đính chính/bổ sung** | Chỉnh dữ liệu không chính xác hoặc chưa đầy đủ | Nguồn dữ liệu có thẩm quyền, bằng chứng sửa, rủi ro gian lận, các bản sao dẫn xuất |
-| **Xóa/erasure** | Loại bỏ dữ liệu trong điều kiện phù hợp | Nghĩa vụ giữ, legal hold, tranh chấp, dữ liệu chung nhiều chủ thể, backup/restore |
-| **Hạn chế xử lý** | Tạm dừng hoặc giới hạn một số cách dùng dữ liệu | Những xử lý còn được phép, trạng thái và cơ chế enforce tại downstream |
-| **Phản đối một số xử lý** | Yêu cầu ngừng cách sử dụng cụ thể theo căn cứ áp dụng | Mục đích và cơ sở xử lý, quyết định được phê duyệt, ngoại lệ phù hợp |
-| **Rút lại sự đồng ý** | Ngừng xử lý dựa trên sự đồng ý theo điều kiện áp dụng | Hoạt động nào dựa vào consent, hiệu lực tương lai, xử lý có căn cứ khác |
-| **Nhận/chuyển dữ liệu (portability)** | Nhận dữ liệu theo định dạng/đường truyền được quy định khi đủ điều kiện | Phạm vi và nguồn dữ liệu, định dạng, bảo mật chuyển giao, chủ thể/bên nhận |
-| **Quyền liên quan quyết định tự động** | Đề nghị thông tin, xem xét hoặc can thiệp đối với một số quyết định | Loại quyết định, điều kiện quyền, khả năng giải thích và quy trình review |
-| **Khiếu nại/đề nghị giải quyết** | Yêu cầu tổ chức hoặc cơ quan có thẩm quyền xem xét vấn đề | Kênh tiếp nhận, người phụ trách và quy trình đúng thẩm quyền |
+| **Right to be informed / transparency** | Understand how and why the organization processes data | Notice matches active operations, exact version, accessible; statutory notification cases |
+| **Access / know processed data** | Receive info or copies of data relating to oneself within right scope | Identity, data scope, others' data, ability to redact necessary info |
+| **Rectification / supplementation** | Correct inaccurate or incomplete data | Authoritative data source, edit proof, fraud risk, derived copies |
+| **Erasure** | Remove data under appropriate conditions | Retention duties, legal holds, disputes, multi-subject data, backups/restore |
+| **Restriction of processing** | Temporarily pause or limit certain uses of data | Which processing remains allowed, state and enforcement mechanisms downstream |
+| **Objection to certain processing** | Request stopping specific uses under applicable bases | Purpose and processing basis, approved decision, appropriate exceptions |
+| **Withdrawal of consent** | Stop consent-based processing under applicable conditions | Which activities rely on consent, future effect, processing under other bases |
+| **Data portability** | Receive/transfer data in a prescribed format/channel when eligible | Eligible scope and sources, format, transfer security, subject/recipient |
+| **Rights regarding automated decisions** | Request info, review, or human intervention for certain decisions | Decision-making system, right conditions, explainability, and review workflow |
+| **Complaint / recourse** | Ask the organization or competent authority to review an issue | Intake channels, accountable handler, and properly empowered workflow |
 
-**Không đánh đồng:**
+**Do not equate:**
 
-- **Rút consent** không nhất thiết tương đương **xóa toàn bộ dữ liệu**; có thể còn xử lý theo căn cứ phù hợp khác hoặc nghĩa vụ lưu giữ.
-- **Được truy cập** không mặc định được nhận mọi log nội bộ, dữ liệu người khác hoặc secret không liên quan; phải xác định scope và giới hạn theo căn cứ áp dụng.
-- **Portability** không nhất thiết bao phủ mọi dữ liệu suy luận/dẫn xuất và không phải lúc nào cũng được thực hiện theo cùng định dạng.
-- **Xóa** không luôn là xóa vật lý tức thì trên tất cả bản sao, đặc biệt với backup và hồ sơ buộc giữ; cần làm rõ kết quả thực tế và các giới hạn.
+- **Withdrawing consent** does not necessarily equal **erasing all data**; processing under other valid bases or retention duties may remain.
+- **Right of access** does not automatically entitle receiving all internal logs, others' data, or unrelated secrets; determine scope and limits per applicable basis.
+- **Portability** does not necessarily cover all inferred/derived data and is not always executed in the same format.
+- **Erasure** does not always mean instant physical deletion across every copy, particularly backups and mandatory records; clarify actual outcomes and limitations.
 
-### 2.2. Ma trận quyền theo hoạt động xử lý
+### 2.2. Rights matrix by processing activity
 
-Một tổ chức nên lập ma trận riêng, ví dụ:
+An organization should build its own matrix, e.g.:
 
-| Hoạt động | Loại dữ liệu | Mục đích và căn cứ được xác định | Quyền cần đánh giá | Bên ra quyết định |
+| Activity | Data types | Identified purpose and basis | Rights to evaluate | Decision-maker |
 |---|---|---|---|---|
-| Tạo tài khoản | Email, liên hệ, account ID | Cung cấp tài khoản | Truy cập, sửa, xóa theo điều kiện | Account privacy owner |
-| Giao dịch thanh toán | Lệnh, người nhận, chứng cứ | Thực hiện và đối soát giao dịch | Truy cập, đính chính và yêu cầu khác theo nghĩa vụ | Payments data owner + privacy/legal |
-| Thông báo marketing | Kênh và lựa chọn liên hệ | Hoạt động truyền thông được phép | Rút consent/đổi preference/phản đối khi áp dụng | Marketing/privacy owner |
-| Phát hiện gian lận | Event, fingerprint, audit metadata | Bảo vệ tài khoản và chống lạm dụng | Quyền theo điều kiện với ngoại lệ được đánh giá | Fraud/security + privacy/legal |
-| Báo cáo phân tích | Dataset dẫn xuất | Phân tích theo mục đích | Truy cập, phản đối, xóa/giới hạn tùy trường hợp | Analytics data owner |
-| Ticket hỗ trợ | Hội thoại và attachment | Giải quyết yêu cầu dịch vụ | Truy cập, sửa/xóa nếu phù hợp | Support data owner |
+| Account creation | Email, contact, account ID | Provide account | Access, rectification, erasure per conditions | Account privacy owner |
+| Payment transactions | Orders, recipient, evidence | Execute and reconcile transactions | Access, rectification, and other rights per obligations | Payments data owner + privacy/legal |
+| Marketing alerts | Channels and contact preferences | Permitted communications | Consent withdrawal/preference change/objection where applicable | Marketing/privacy owner |
+| Fraud detection | Events, fingerprints, audit metadata | Account protection and anti-abuse | Conditional rights with evaluated exceptions | Fraud/security + privacy/legal |
+| Analytics reports | Derived datasets | Purpose-driven analytics | Access, objection, erasure/restriction case-by-case | Analytics data owner |
+| Support tickets | Conversations and attachments | Resolve service requests | Access, rectification/erasure if appropriate | Support data owner |
 
-**Đây là bài tập quản trị**, không phải bảng quyết định pháp lý đã hoàn chỉnh. Nhóm privacy phải xác nhận cả những trường hợp **không áp dụng**, ngoại lệ, mối liên hệ giữa dữ liệu chung và giới hạn cung cấp.
+**This is a governance exercise**, not a finished legal decision table. The privacy team must also confirm **non-applicability**, exceptions, links between shared data, and disclosure limits.
 
-## 3. Mô hình rủi ro của quy trình quyền chủ thể dữ liệu
+## 3. Risk model for the data subject rights workflow
 
-Phải nhìn quy trình từ hai chiều: **nếu từ chối hoặc đáp ứng sai quyền** thì chủ thể chịu thiệt gì; và **nếu đáp ứng cho người không có quyền** thì có thể gây lộ hoặc mất dữ liệu thế nào.
+Look at the workflow from both sides: **if a right is wrongly denied or mishandled**, what harm does the subject suffer; and **if fulfilled for an unauthorized party**, what data leak or loss can occur.
 
-### 3.1. Những kịch bản cần threat model
+### 3.1. Scenarios requiring threat modeling
 
-| Risk scenario | Điểm yếu có thể có | Control nên xem xét |
+| Risk scenario | Potential weakness | Control to consider |
 |---|---|---|
-| Kẻ mạo danh gửi yêu cầu truy cập | Chỉ kiểm tra email trong biểu mẫu | Xác minh chủ thể/đại diện dựa trên rủi ro, giao qua kênh đã kiểm chứng |
-| Người dùng cùng tên bị ghép sai hồ sơ | Tìm kiếm bằng tên hoặc email cũ không đối chiếu | Identity resolution, unique subject IDs, kiểm tra false matches |
-| Export chứa hồ sơ của tenant khác | Query thiếu tenant/object authorization | Filter ở server, test cross-tenant, independent review khi rủi ro cao |
-| Yêu cầu xóa bị thực thi sai người | Xác minh yếu; job nhận sai ID | Authorization và kiểm soát target, dry-run, confirmation/review |
-| Request bị quên quá hạn | Mailbox thủ công, không có owner/deadline | Case workflow, reminder/escalation, monitoring |
-| Xóa primary DB nhưng còn bản sao | Data inventory/lineage thiếu | Cross-system orchestration, reconciliation, vendor follow-up |
-| Tổ chức xóa hồ sơ bắt buộc giữ | Quy tắc retention/legal hold không được kiểm tra | Decision engine có đánh giá và phê duyệt đúng thẩm quyền |
-| Consent đã rút nhưng marketing tiếp tục gửi | Downstream không nhận preference | Propagation, suppression, end-to-end tests |
-| Nhân viên tải toàn bộ dữ liệu nhạy cảm vào ticket | Quy trình evidence không có data minimization | Least privilege, encrypted workspace, secure delivery |
-| Vendor không xác nhận đã xử lý yêu cầu | Không có contract/process owner | Processor coordination, SLA theo nghĩa vụ, evidence |
-| Quy trình báo “completed” dù job lỗi | Tin HTTP 200 hoặc ticket đóng | Expected/actual, source-state verification và retry/escalation |
-| Người quản trị tự duyệt/xóa evidence | Thiếu separation of duties | Phân quyền, audit integrity, kiểm tra độc lập |
+| Impersonator submits an access request | Checking only email typed in a form | Risk-based subject/representative verification, deliver via verified channel |
+| Users sharing a name get cross-matched | Searching by name or old email without matching | Identity resolution, unique subject IDs, false-match checks |
+| Export contains another tenant's records | Queries lacking tenant/object authorization | Server-side filtering, cross-tenant tests, independent review for high risk |
+| Erasure executed on the wrong person | Weak verification; job receives wrong ID | Authorization and target controls, dry-runs, confirmation/review |
+| Request forgotten past deadline | Manual inbox, no owner/deadline | Case workflow, reminders/escalation, monitoring |
+| Primary DB deleted while copies remain | Missing data inventory/lineage | Cross-system orchestration, reconciliation, vendor follow-up |
+| Organization deletes records required to be kept | Retention/legal hold rules unchecked | Decision engine with authorized review and approval |
+| Consent withdrawn yet marketing keeps sending | Downstream never received preference | Propagation, suppression, end-to-end tests |
+| Staff loads full sensitive data into tickets | Evidence workflow lacks data minimization | Least privilege, encrypted workspace, secure delivery |
+| Vendor never confirms handling the request | No contract/process owner | Processor coordination, SLA per obligations, evidence |
+| Workflow reports "completed" despite job failure | Trusting HTTP 200 or ticket closure | Expected/actual, source-state verification, and retry/escalation |
+| Admin self-approves and deletes evidence | Missing separation of duties | Access restrictions, audit integrity, independent checks |
 
-### 3.2. Bất biến bảo mật và riêng tư
+### 3.2. Security and privacy invariants
 
-Một yêu cầu DSR tốt thường phải duy trì những bất biến như:
+A sound DSR workflow typically maintains invariants such as:
 
 ```text
-Một yêu cầu liên quan chủ thể S:
+For a request concerning subject S:
   request.targetSubject == verifiedSubjectOrAuthorizedRepresentation
-  searchScope không vượt quá đối tượng dữ liệu và mục đích được phép
-  discloseData chỉ thực hiện khi quyền và kênh nhận đã được kiểm chứng
-  action phải dựa trên rule/exception được xác định cho dữ liệu cụ thể
-  every required downstream location có disposition có thể kiểm chứng
-  closedCase phải có quyết định, trạng thái, thời điểm và giới hạn rõ
+  searchScope does not exceed permitted data objects and purpose
+  discloseData occurs only when permissions and receiving channel are verified
+  action relies on rules/exceptions defined for specific data
+  every required downstream location has verifiable disposition
+  closedCase has clear decision, status, timestamp, and limitations
 ```
 
-Không phải mọi yêu cầu đều phải được **chấp thuận toàn phần**. Một kết quả có thể là đáp ứng toàn phần, một phần, từ chối có căn cứ hoặc chờ bổ sung thông tin trong điều kiện được phép. **Sự đúng đắn của quyết định và cách thông báo** quan trọng hơn tỷ lệ tự động chấp thuận.
+Not every request must be **fully granted**. Outcomes may be full fulfillment, partial fulfillment, substantiated refusal, or awaiting additional info where permitted. **Accuracy of decisions and communications** matters more than auto-approval rates.
 
-## 4. Data inventory là nền tảng của thực thi quyền
+## 4. Data inventory is the foundation of fulfilling rights
 
-Nếu không biết dữ liệu liên quan tới cá nhân nằm ở đâu, tổ chức khó chứng minh đã tìm đủ, sửa đủ hoặc xóa đủ.
+Without knowing where data relating to an individual resides, an organization struggles to prove it found enough, fixed enough, or erased enough.
 
-### 4.1. Bản đồ luồng dữ liệu ví dụ
+### 4.1. Example data flow map
 
 ```mermaid
 flowchart LR
-    S["Chủ thể / đại diện"] --> P["Privacy request portal"]
-    P --> C["Case management<br/>và identity verification"]
+    S["Subject / representative"] --> P["Privacy request portal"]
+    P --> C["Case management<br/>and identity verification"]
     C --> I["Identity / account mapping"]
-    C --> D["Data inventory và lineage"]
+    C --> D["Data inventory and lineage"]
     D --> A["Customer API + DB"]
     D --> O["Order/Payment DB"]
     D --> L["Audit logs + support tickets"]
@@ -163,335 +163,335 @@ flowchart LR
     R --> S
 ```
 
-Data inventory cần lưu ít nhất **logical dataset ID, physical locations, người sở hữu, mục đích, retention, bên nhận, phân loại và nguồn phát hiện**; lineage cần chỉ ra **bản sao/dữ liệu dẫn xuất**. Không mặc định toàn bộ dữ liệu nằm trong một Customer DB.
+Data inventory must store at least **logical dataset ID, physical locations, owners, purposes, retention, recipients, classification, and discovery source**; lineage must show **copies/derived data**. Never assume all data lives inside one Customer DB.
 
-### 4.2. Những nguồn thường bị bỏ quên
+### 4.2. Commonly overlooked sources
 
-| Nguồn | Dữ liệu có thể liên quan | Câu hỏi khi thực hiện quyền |
+| Source | Potentially relevant data | Questions when fulfilling rights |
 |---|---|---|
-| **Account/customer DB** | Hồ sơ cơ bản, danh tính liên kết | Có đủ aliases/IDs và thay đổi lịch sử không? |
-| **Order/payment services** | Giao dịch và thông tin bên liên quan | Quyền của một người có ảnh hưởng quyền người khác/nghĩa vụ lưu không? |
-| **Support/helpdesk SaaS** | Ticket, email, bản chụp, nội dung hội thoại | Vendor có cách tìm/sửa/xóa và export đúng phạm vi không? |
-| **Logs/APM/traces** | IP, device ID, user ID, nội dung lỗi, correlation | Có dữ liệu cá nhân nào; có giới hạn disclosure/retention hợp lệ? |
-| **Warehouse/BI/search index** | Dữ liệu dẫn xuất và bản sao tra cứu | Lineage, pseudonymization, propagation sau sửa/xóa như thế nào? |
-| **CSV/export/shared drive** | File tải thủ công, bản báo cáo đã chia sẻ | Ai có quyền, thời hạn link, bên nhận tiếp theo? |
-| **Queue/DLQ/replay storage** | Event và payload chưa xử lý | Làm sao ngăn message cũ tái đưa dữ liệu bị xóa vào DB? |
-| **Cache/read replicas** | Bản sao phục vụ hiệu năng | TTL, invalidation và quyền truy cập có nhất quán? |
-| **Backups/snapshots** | Dữ liệu lịch sử phục hồi | Retention, restore guard, khả năng xóa chọn lọc thực tế? |
-| **Vendor/partner** | Dữ liệu đã chuyển ra khỏi hệ thống | Ai gửi yêu cầu, ai xác nhận, phạm vi/bằng chứng theo hợp đồng? |
-| **Test/staging/incident artifacts** | Dữ liệu sản xuất sao chép để thử/điều tra | Có tài liệu và quyền riêng hay nằm ngoài inventory? |
+| **Account/customer DB** | Core profile, linked identities | Are all aliases/IDs and historical changes tracked? |
+| **Order/payment services** | Transactions and counterparty details | Does one person's right affect another's rights or retention duties? |
+| **Support/helpdesk SaaS** | Tickets, emails, screenshots, chat transcripts | Does the vendor support scoped search/edit/delete and export? |
+| **Logs/APM/traces** | IPs, device IDs, user IDs, error bodies, correlations | What personal data exists; are disclosure/retention limits valid? |
+| **Warehouse/BI/search index** | Derived data and lookup copies | How do lineage, pseudonymization, and post-edit/delete propagation work? |
+| **CSVs/exports/shared drives** | Manual downloads, shared reports | Who has access, link expiry, onward recipients? |
+| **Queues/DLQs/replay storage** | Unprocessed events and payloads | How do old messages avoid re-inserting deleted data into DB? |
+| **Caches/read replicas** | Performance copies | Are TTLs, invalidation, and access permissions consistent? |
+| **Backups/snapshots** | Historical recovery data | Retention, restore guards, practical selective erasure capability? |
+| **Vendors/partners** | Data transferred outside the system | Who sends requests, who confirms, contractual scope/evidence? |
+| **Test/staging/incident artifacts** | Production data copied for testing/investigation | Documented with separate permissions or missing from inventory? |
 
-### 4.3. Khớp chủ thể với dữ liệu
+### 4.3. Matching subjects to data
 
-Một cá nhân có thể có:
+An individual may have:
 
-- Nhiều account IDs, email/điện thoại thay đổi hoặc đăng ký lại.
-- Dữ liệu được tạo trước khi liên kết tài khoản mới.
-- Hồ sơ với vai trò **người mua, người nhận, nhân viên hỗ trợ hoặc đại diện công ty**.
-- Transaction chứa cả **dữ liệu của người khác**.
-- Dữ liệu đã được giả danh, tổng hợp hoặc lưu ở hệ thống không dùng cùng một ID.
+- Multiple account IDs, changed emails/phones, or re-registrations.
+- Data created prior to linking a new account.
+- Records as **buyer, recipient, support agent, or company representative**.
+- Transactions containing **another person's data** as well.
+- Data pseudonymized, aggregated, or stored in systems using different IDs.
 
-**Identity resolution** phải xác định bản ghi nào **thực sự thuộc phạm vi quyền của chủ thể S**, ghi cả kết quả khớp chắc chắn và trường hợp chưa chắc. **Không tìm thấy theo một email không chứng minh cá nhân không có dữ liệu trong hệ thống.**
+**Identity resolution** must determine which records **truly fall within subject S's scope**, recording both exact matches and uncertain cases. **Finding nothing under one email does not prove the person has no data in the system.**
 
-Tìm kiếm toàn bộ theo tên dễ sinh **false positive**; chỉ tìm ID đăng nhập hiện tại dễ sinh **false negative**. Cần kết hợp nguồn authoritative, lịch sử liên kết, quy tắc nghiệp vụ và kiểm tra thủ công có kiểm soát.
+Searching broadly by name easily yields **false positives**; searching only by current login ID easily yields **false negatives**. Combine authoritative sources, linking history, business rules, and controlled manual checks.
 
-## 5. Quy trình xử lý DSR/DSAR từ đầu đến cuối
+## 5. End-to-end DSR/DSAR handling workflow
 
-Một quy trình có khả năng assurance cần nêu **đầu vào, trạng thái, điểm ra quyết định, owner, hạn theo nghĩa vụ và bằng chứng từng bước**.
+An assurable workflow specifies **inputs, states, decision points, owners, obligation-based deadlines, and per-step evidence**.
 
-### 5.1. Tổng quan quy trình
+### 5.1. Workflow overview
 
 ```mermaid
 flowchart TD
-    A["Nhận yêu cầu +<br/>tạo case ID"] --> B["Phân loại quyền,<br/>xác định căn cứ/deadline"]
-    B --> C{"Xác minh chủ thể<br/>hoặc đại diện đủ chưa?"}
-    C -- "Chưa" --> D["Yêu cầu thông tin tối thiểu<br/>qua kênh an toàn / escalation"]
+    A["Receive request +<br/>create case ID"] --> B["Classify right,<br/>determine basis/deadline"]
+    B --> C{"Subject or representative<br/>sufficiently verified?"}
+    C -- "No" --> D["Request minimal info<br/>via secure channel / escalation"]
     D --> C
-    C -- "Đủ" --> E["Xác định scope, identity mapping,<br/>datasets và downstream"]
-    E --> F["Thu thập/kiểm chứng kết quả<br/>theo từng source"]
-    F --> G{"Có nghĩa vụ giữ,<br/>ngoại lệ hoặc xung đột quyền?"}
-    G -- "Có / chưa rõ" --> H["Privacy/legal review,<br/>quyết định có căn cứ"]
-    G -- "Không" --> I["Thực hiện hành động phù hợp"]
+    C -- "Yes" --> E["Determine scope, identity mapping,<br/>datasets, and downstream"]
+    E --> F["Gather/verify outcomes<br/>per source"]
+    F --> G{"Retention duties,<br/>exceptions, or conflicting rights?"}
+    G -- "Yes / unclear" --> H["Privacy/legal review,<br/>substantiated decision"]
+    G -- "No" --> I["Execute appropriate action"]
     H --> I
-    I --> J["Reconcile actual vs expected,<br/>vendor và bản sao"]
-    J --> K{"Đủ bằng chứng<br/>để đóng case?"}
-    K -- "Chưa" --> L["Finding/retry/escalation<br/>và giữ case phù hợp"]
+    I --> J["Reconcile actual vs expected,<br/>vendors, and copies"]
+    J --> K{"Sufficient evidence<br/>to close case?"}
+    K -- "No" --> L["Finding/retry/escalation<br/>and hold case appropriately"]
     L --> J
-    K -- "Đủ" --> M["Phản hồi qua kênh được xác minh,<br/>lưu evidence tối thiểu"]
+    K -- "Yes" --> M["Respond via verified channel,<br/>store minimal evidence"]
 ```
 
-### 5.2. Bước 1 — Tiếp nhận và đăng ký
+### 5.2. Step 1 — Intake and registration
 
-Đầu vào có thể đến từ portal, email, văn bản, kênh hỗ trợ hoặc đại diện được phép. Tổ chức cần định nghĩa **cách nhận diện và chuyển tiếp** yêu cầu để không bỏ sót một yêu cầu hợp lệ chỉ vì nó không dùng đúng biểu mẫu tiện lợi nhất.
+Inputs may arrive via portal, email, paper, support channels, or authorized representatives. Organizations must define **how to recognize and route** requests so valid requests are not dropped merely for not using the most convenient form.
 
-Hồ sơ ban đầu nên ghi:
+Initial case records should capture:
 
-- **Case ID**, kênh nhận, thời điểm, người tiếp nhận.
-- Nội dung yêu cầu và **loại quyền được đề nghị** (có thể nhiều quyền trong một case).
-- Chủ thể và thông tin liên hệ cần thiết ở mức tối thiểu.
-- Bên được yêu cầu thực hiện, hệ thống và ngữ cảnh nếu đã biết.
-- **Quy tắc thời hạn áp dụng**, trigger tính hạn và những ngoại lệ được phép theo quy trình.
-- Trạng thái ban đầu, người chịu trách nhiệm và lịch sử trao đổi.
+- **Case ID**, intake channel, timestamp, intake handler.
+- Request content and **requested right types** (a single case may span multiple rights).
+- Subject and minimal necessary contact details.
+- Party asked to execute, systems, and context if known.
+- **Applicable deadline rules**, clock triggers, and permitted exceptions per process.
+- Initial status, accountable owner, and communication history.
 
-**Không tự áp một deadline cố định cho mọi yêu cầu.** Hạn xử lý, cách tính ngày, điều kiện bổ sung thời gian, tạm dừng hoặc gia hạn phụ thuộc quy định và hoàn cảnh thực tế; phải được privacy/legal owner xác định và cấu hình kiểm chứng được.
+**Never apply one fixed deadline to all requests.** Deadlines, day-counting methods, extension conditions, pauses, or extensions depend on regulations and actual circumstances; they must be determined by privacy/legal owners and configured verifiably.
 
-### 5.3. Bước 2 — Xác minh chủ thể và thẩm quyền
+### 5.3. Step 2 — Verifying subject and authority
 
-Mục tiêu là bảo đảm **dữ liệu được cung cấp hoặc thay đổi cho đúng người có quyền**, đồng thời **không thu thập quá nhiều giấy tờ** so với rủi ro và quy định.
+The goal is ensuring **data is provided to or altered for the right authorized person**, while **not over-collecting ID documents** relative to risk and regulations.
 
-Nên đánh giá:
+Evaluate:
 
-- Chủ thể đã đăng nhập qua **kênh xác thực đáng tin** chưa? Tài khoản có thật sự đại diện đúng hồ sơ không?
-- Yêu cầu có tác động **cao** (xuất dữ liệu nhạy cảm, xóa không dễ đảo ngược, sửa người thụ hưởng) cần xác minh bổ sung gì?
-- Người đại diện có **ủy quyền/quan hệ hợp lệ**, đúng phạm vi và còn hiệu lực không?
-- Đối với người chưa thành niên hoặc tình huống bảo hộ, quy tắc nào thực sự áp dụng?
-- Kênh trao đổi và **kênh trả kết quả** có được xác minh riêng khi cần không?
-- Những thông tin xác minh được giữ bao lâu và ai được truy cập?
+- Is the subject logged in via a **trusted authentication channel**? Does the account genuinely represent the right profile?
+- For **high-impact** requests (exporting sensitive data, hard-to-reverse erasure, changing beneficiaries), what step-up verification is needed?
+- Does a representative hold **valid authorization/relationship**, within right scope and still active?
+- For minors or guardianship situations, which rules actually apply?
+- Must communication channels and **response delivery channels** be verified separately when needed?
+- How long is verification info retained and who may access it?
 
-**Không gửi toàn bộ dữ liệu để “nhờ người yêu cầu xác nhận xem đúng không” trước khi xác minh danh tính.** Điều đó có thể biến cơ chế kiểm tra thành rò rỉ dữ liệu.
+**Never send full data to "let the requester confirm if it's right" before verifying identity.** That turns verification into a data leak.
 
-### 5.4. Bước 3 — Xác định phạm vi và điều kiện quyền
+### 5.4. Step 3 — Scoping and right conditions
 
-Phân biệt:
+Distinguish:
 
-1. **Yêu cầu gì?** Truy cập, sửa, xóa, rút consent, phản đối, portability, thông tin hoặc quyền khác.
-2. **Thuộc ai?** Cá nhân, tài khoản, vai trò người đại diện, dữ liệu của người khác có liên quan.
-3. **Dữ liệu nào?** Logical datasets, time range, mục đích, data flows và bản sao.
-4. **Bên nào chịu trách nhiệm?** Controller/processor, business owner, vendor, hệ thống liên quan.
-5. **Quy định nào áp dụng?** Điều kiện, ngoại lệ, deadline, cách phản hồi.
-6. **Kết quả nào phải tạo?** Thông tin/bản sao, cập nhật, ngừng xử lý, hạn chế, hành động xóa, quyết định có lý do.
+1. **What is requested?** Access, rectification, erasure, consent withdrawal, objection, portability, info, or other rights.
+2. **Whose data?** Individual, accounts, representative role, related others' data.
+3. **Which data?** Logical datasets, time ranges, purposes, data flows, and copies.
+4. **Who is accountable?** Controller/processor, business owner, vendors, relevant systems.
+5. **Which rules apply?** Conditions, exceptions, deadlines, response methods.
+6. **What outcome must be produced?** Info/copies, updates, halting processing, restriction, erasure actions, reasoned decisions.
 
-Không suy đoán rằng một cá nhân yêu cầu “xóa mọi thứ” thì tổ chức được phép xóa **hồ sơ kế toán buộc giữ** hoặc **audit evidence của sự cố đang điều tra**. Đồng thời, không thể dùng lý do “cần lưu vì kinh doanh” chung chung để bác bỏ một quyền đang áp dụng mà chưa đánh giá căn cứ.
+Do not assume an individual asking to "delete everything" allows deleting **mandatory accounting records** or **audit evidence of an active investigation**. Equally, never use a generic "needed for business" excuse to reject an applicable right without evaluating the basis.
 
-### 5.5. Bước 4 — Tìm dữ liệu và thu thập kết quả
+### 5.5. Step 4 — Locating data and gathering results
 
-Từ data inventory và identity mapping:
+From data inventory and identity mapping:
 
-- Sinh **search plan** theo dataset/location/owner.
-- Truy vấn hoặc gửi yêu cầu cho đội hệ thống **qua quyền tối thiểu**.
-- Kiểm tra **completeness và accuracy** của mỗi nguồn; ghi quyền truy cập scanner hoặc API bị lỗi.
-- Kết nối kết quả bằng ID đáng tin; phân loại dữ liệu thuộc **người yêu cầu, người khác hoặc dữ liệu chung**.
-- Với một yêu cầu truy cập, đánh giá **redaction và phạm vi disclosure** được phép.
-- Với sửa/xóa/hạn chế, xác định **tất cả những hệ thống phải nhận quyết định và cách xác minh**.
-- Ghi **source state, thời điểm snapshot, phiên bản và nguồn bằng chứng**.
+- Generate a **search plan** by dataset/location/owner.
+- Query or send requests to system teams **under least privilege**.
+- Check **completeness and accuracy** of each source; record scanner permission errors or failed APIs.
+- Join results using trusted IDs; separate data belonging to **requester, others, or shared data**.
+- For access requests, evaluate **redaction and permitted disclosure scope**.
+- For rectification/erasure/restriction, identify **all systems that must receive the decision and how to verify**.
+- Record **source state, snapshot timestamp, versions, and evidence sources**.
 
-Phải định nghĩa cả **đường dữ liệu không có kết quả**: đã kiểm tra nguồn nào, có tìm đúng key/schema không, có bị mất kết nối hoặc thiếu quyền không. “Không có kết quả” từ một nguồn bị lỗi không thể được coi là “không có dữ liệu”.
+Also define **empty-result paths**: which sources were checked, were right keys/schemas used, were there disconnects or permission errors. "No results" from a failing source cannot be treated as "no data".
 
-### 5.6. Bước 5 — Quyết định phạm vi đáp ứng và ngoại lệ
+### 5.6. Step 5 — Deciding fulfillment scope and exceptions
 
-Nhóm có thẩm quyền đánh giá:
+Authorized teams evaluate:
 
-- Điều kiện của quyền áp dụng **đã được đáp ứng chưa**?
-- Có nghĩa vụ giữ, legal hold, tranh chấp, dữ liệu về người khác hay trường hợp cần giới hạn?
-- Có dữ liệu thuộc **mục đích/căn cứ khác** vẫn được xử lý hợp lệ không?
-- Có cần **ẩn trường hoặc cung cấp một phần** thay vì tiết lộ toàn bộ không?
-- Có nghĩa vụ **thông báo cho bên nhận hoặc phối hợp processor** không?
-- Có thể giải quyết bằng **sửa nguồn authoritative**, dừng xử lý theo mục đích, hoặc bằng hành động kỹ thuật khác?
+- Have conditions for the applicable right **been met**?
+- Are there retention duties, legal holds, disputes, others' data, or cases needing limitation?
+- Is there data under **other purposes/bases** still validly processed?
+- Must **fields be masked or partial responses provided** rather than full disclosure?
+- Are there obligations to **notify recipients or coordinate with processors**?
+- Can it be solved via **authoritative source updates**, halting per-purpose processing, or other technical actions?
 
-**Không để workflow tự động tự “sáng tạo” ngoại lệ pháp lý** từ những từ khóa hoặc nhãn data class. Hãy lưu **decision record**, tham chiếu căn cứ và reviewer đủ thẩm quyền; khi còn nghi ngờ, chuyển cấp thay vì âm thầm từ chối hoặc xóa.
+**Never let automated workflows "invent" legal exceptions** from keywords or data class labels. Store **decision records**, basis references, and authorized reviewers; when in doubt, escalate rather than silently denying or deleting.
 
-### 5.7. Bước 6 — Thực hiện và đối chiếu
+### 5.7. Step 6 — Execution and reconciliation
 
-Một hành động `DELETE` trả HTTP 200, một ticket được đóng hoặc một email gửi cho vendor **không chứng minh đã hoàn tất**:
+A `DELETE` returning HTTP 200, a closed ticket, or an email sent to a vendor **does not prove completion**:
 
-- Với **truy cập**, kiểm tra nội dung đúng chủ thể, đúng phạm vi, đã che dữ liệu không được phép và giao cho đúng kênh.
-- Với **sửa**, đọc lại dữ liệu từ nguồn authoritative, xác minh bản sao/analytics/recipient cần cập nhật.
-- Với **xóa**, đối chiếu nguồn/bản sao đủ điều kiện, xử lý retention và backup/replay theo chính sách.
-- Với **rút consent/phản đối**, xác minh những luồng theo mục đích liên quan đã thay đổi hành vi, không chỉ đổi một cờ ở UI.
-- Với **portability**, kiểm tra format, phạm vi dữ liệu đủ điều kiện, phương thức truyền và bên nhận.
-- Với yêu cầu **cung cấp thông tin**, xác nhận nội dung notice/phản hồi đúng hoạt động và phiên bản.
+- For **access**, verify content matches the right subject, right scope, unauthorized data redacted, and delivered to right channel.
+- For **rectification**, re-read from authoritative source, verify copies/analytics/recipients needing updates.
+- For **erasure**, reconcile eligible sources/copies, handle retention and backup/replay per policy.
+- For **consent withdrawal/objection**, verify purpose-related flows changed behavior, not just a UI flag.
+- For **portability**, verify format, eligible data scope, transmission method, and recipient.
+- For **information requests**, confirm notice/response content matches running operations and versions.
 
-Ghi **expected vs actual, hệ thống nào thành công, nguồn nào chưa xác minh, thời điểm, owner và kế hoạch xử lý**.
+Record **expected vs. actual, which systems succeeded, which sources remain unverified, timestamps, owners, and action plans**.
 
-### 5.8. Bước 7 — Phản hồi và đóng case
+### 5.8. Step 7 — Response and case closure
 
-Đóng khi:
+Close when:
 
-1. Có **quyết định có căn cứ** cho từng phần quyền/yêu cầu.
-2. Có bằng chứng rằng **hành động trong phạm vi phải thực hiện** đã hoàn thành hoặc có trạng thái chưa hoàn thành được xử lý hợp lệ.
-3. Có người kiểm tra/approver theo mức rủi ro, đặc biệt với disclosure nhạy cảm hoặc xóa lớn.
-4. Phản hồi dùng **kênh đã xác minh, mức bảo vệ phù hợp**, nêu kết quả và giới hạn theo yêu cầu.
-5. Đã lưu evidence tối thiểu, không chép dữ liệu cá nhân thô không cần thiết vào ticket.
-6. Những nghĩa vụ theo dõi tiếp (vendor, backup, delayed deletion) vẫn có **owner và trigger**, không biến mất sau khi gửi email.
+1. Each part of the right/request has a **substantiated decision**.
+2. Evidence shows **required in-scope actions** completed or incomplete statuses are validly handled.
+3. Reviewer/approver sign-off matches risk level, especially for sensitive disclosures or large deletions.
+4. Response uses a **verified channel with suitable protection**, stating outcomes and limits per requirements.
+5. Minimal evidence stored, avoiding copying unnecessary raw personal data into tickets.
+6. Ongoing tracking duties (vendors, backups, delayed deletions) retain **owners and triggers**, not vanishing after sending an email.
 
-## 6. Định danh, xác minh đại diện và an toàn của kênh phản hồi
+## 6. Identification, representative verification, and response channel security
 
-### 6.1. Xác minh dựa trên rủi ro, tránh hai cực đoan
+### 6.1. Risk-based verification, avoiding two extremes
 
-**Xác minh quá yếu:** Bất kỳ người nào biết email của nạn nhân đều có thể nhận file lịch sử thanh toán.
+**Too weak:** Anyone knowing a victim's email can obtain their payment history file.
 
-**Xác minh quá mức:** Yêu cầu tất cả người dùng gửi ảnh giấy tờ nhạy cảm cho một yêu cầu chỉnh lỗi nhỏ trong tài khoản đã xác thực, không có căn cứ rõ.
+**Too excessive:** Forcing all users to email sensitive ID document photos for a minor typo fix inside an already authenticated account without clear justification.
 
-Thiết kế tốt cân bằng:
+Good design balances:
 
-| Tình huống | Khả năng xác minh phù hợp để cân nhắc | Những rủi ro cần xử lý |
+| Situation | Verification options to consider | Risks to handle |
 |---|---|---|
-| Người dùng đăng nhập sửa thông tin ít rủi ro | Session đáng tin, reauth nếu policy yêu cầu | Session bị chiếm, sửa dữ liệu người khác |
-| Người dùng yêu cầu bản sao hồ sơ nhạy cảm | Kiểm chứng account identity, kênh giao riêng, step-up theo rủi ro | Disclosure cho attacker |
-| Người yêu cầu qua email không đăng nhập | Quy trình identity verification được phê duyệt | Email giả mạo/chiếm hộp thư |
-| Người đại diện yêu cầu thay | Xác nhận quyền đại diện, scope, hiệu lực và danh tính bên nhận | Phê duyệt vượt thẩm quyền |
-| Yêu cầu xóa tài khoản doanh nghiệp có nhiều nhân viên | Kiểm tra chủ thể và quyền quyết định đối với dữ liệu liên quan | Xóa dữ liệu của người khác hoặc tài sản doanh nghiệp |
-| Đề nghị chuyển dữ liệu sang bên thứ ba | Kiểm tra người yêu cầu, bên nhận và kênh an toàn | Gửi sai đích, tiết lộ dữ liệu không đủ điều kiện |
+| Logged-in user fixing low-risk info | Trusted session, reauth if policy requires | Hijacked session, editing others' data |
+| User requesting sensitive profile copy | Account identity proof, dedicated delivery channel, step-up per risk | Disclosure to attacker |
+| Unauthenticated email requester | Approved identity verification workflow | Spoofed email / compromised inbox |
+| Representative requesting on behalf | Confirm representation authority, scope, validity, and recipient identity | Approval exceeding authority |
+| Deleting corporate account with multiple employees | Verify subject and decision authority over relevant data | Deleting others' data or corporate assets |
+| Requesting transfer to third party | Verify requester, recipient, and secure channel | Wrong destination, disclosing ineligible data |
 
-**MFA của tài khoản** có thể nâng độ tin cậy của request, nhưng không tự chứng minh người đăng nhập có quyền **nhận dữ liệu của cá nhân khác** hoặc đại diện đúng phạm vi; vẫn cần **authorization và logic nghiệp vụ**.
+**Account MFA** raises request confidence, yet does not prove a logged-in person holds rights to **receive another individual's data** or represent within scope; **authorization and business logic** are still needed.
 
-### 6.2. Secure delivery — giao kết quả không làm lộ dữ liệu
+### 6.2. Secure delivery — handing over results without leaking data
 
-Với file xuất dữ liệu:
+For data export files:
 
-- Chỉ tạo **đúng tập dữ liệu đủ điều kiện**, áp dụng redaction và kiểm tra nhạy cảm.
-- Không để file nằm vĩnh viễn trong public bucket, ticket attachment hoặc thư mục chia sẻ rộng.
-- Dùng **kênh giao đã xác minh**, TLS và bảo vệ dữ liệu tại nơi lưu phù hợp.
-- Với link tải, xét **giới hạn thời gian, phạm vi, xác thực người tải, khả năng thu hồi và audit** theo rủi ro.
-- Có cơ chế xử lý file tồn tại sau khi request đóng, backup của kho export và người được phép xem file.
-- Không đưa **access token, mật khẩu, recovery codes hoặc secret** vào hồ sơ phản hồi nếu không có căn cứ và cơ chế an toàn phù hợp.
-- Log bằng chứng **file ID, người nhận/kênh, thời điểm và trạng thái**, không lưu bản sao nguyên dữ liệu trong log giám sát.
+- Generate **only the eligible dataset**, applying redaction and sensitivity checks.
+- Never leave files indefinitely in public buckets, ticket attachments, or widely shared folders.
+- Use **verified delivery channels**, TLS, and suitable storage protection.
+- For download links, apply **time limits, scope, downloader authentication, revocation, and audit** per risk.
+- Handle surviving files after case closure, export store backups, and who may view files.
+- Never include **access tokens, passwords, recovery codes, or secrets** in response packages without valid basis and safe mechanisms.
+- Log evidence of **file ID, recipient/channel, timestamp, and status**, never storing raw data copies in monitoring logs.
 
-### 6.3. Tách phê duyệt khỏi thực hiện ở trường hợp nhạy cảm
+### 6.3. Separating approval from execution in sensitive cases
 
-**Separation of duties** có thể áp dụng cho yêu cầu truy cập dữ liệu nhạy cảm hoặc xóa quy mô lớn:
+**Separation of duties** can apply to sensitive access requests or large-scale erasures:
 
-- Request handler thu thập và chuẩn bị.
-- Privacy reviewer xác định phạm vi/quyết định.
-- Operator hoặc workflow thực thi theo quyền giới hạn.
-- Independent verifier xác nhận expected vs actual khi cần.
+- Request handler gathers and prepares.
+- Privacy reviewer defines scope/decisions.
+- Operator or workflow executes under bounded permissions.
+- Independent verifier confirms expected vs. actual when needed.
 
-Một người có thể kiêm vai trò ở hệ thống nhỏ, nhưng phải đánh giá rủi ro **tự truy xuất dữ liệu + tự phê duyệt + tự xóa evidence**, và áp kiểm soát bù trừ nếu phù hợp.
+One person may wear multiple hats in small systems, yet must assess the risk of **self-retrieving data + self-approving + self-deleting evidence**, applying compensating controls where appropriate.
 
-## 7. Thực thi từng nhóm quyền: điểm khác nhau kỹ thuật
+## 7. Executing each right category: technical differences
 
-### 7.1. Quyền truy cập và cung cấp bản sao
+### 7.1. Access and copy provision
 
-Quy trình nên:
+Workflows should:
 
-1. Xác định **những thông tin/dữ liệu được quyền cung cấp** theo nghĩa vụ áp dụng.
-2. Thu thập dữ liệu từ nguồn phù hợp, theo **identity mapping đã xác minh**.
-3. Phân loại dữ liệu thuộc chính chủ thể, thuộc **người khác**, và dữ liệu chung.
-4. Rà soát trường nhạy cảm cần **che hoặc giới hạn** theo căn cứ.
-5. Tạo bản cung cấp có **định dạng, khả năng đọc và bảo vệ kênh nhận** phù hợp.
-6. Ghi nguồn, thời kỳ, giới hạn và bằng chứng quyết định.
+1. Determine **what info/data is eligible** under applicable obligations.
+2. Collect data from appropriate sources per **verified identity mapping**.
+3. Separate data belonging to the subject, to **other people**, and shared data.
+4. Review sensitive fields requiring **redaction or limitation** per basis.
+5. Generate package in appropriate **format, readability, and receiving-channel protection**.
+6. Record sources, periods, limitations, and decision evidence.
 
-**Một API query trả 200 không chứng minh bản cung cấp đủ, đúng hoặc không lộ dữ liệu bên thứ ba.** Cần test positive/negative, sampling/review và đối chiếu danh sách nguồn.
+**An API returning 200 does not prove the package is complete, accurate, or free of third-party data.** Positive/negative tests, sampling/reviews, and source-list reconciliation are required.
 
-### 7.2. Quyền sửa/đính chính
+### 7.2. Rectification
 
-Ví dụ một cá nhân báo email hoặc địa chỉ sai. Hệ thống cần:
+Suppose an individual reports an incorrect email or address. The system must:
 
-- Xác minh yêu cầu và **nguồn dữ liệu có thẩm quyền**.
-- Xác định trường nào có thể người dùng tự sửa và trường nào cần chứng cứ/đánh giá.
-- Kiểm tra tính toàn vẹn nghiệp vụ: không cho sửa **người nhận thanh toán đã được phê duyệt** mà không kích hoạt quy trình duyệt lại.
-- Cập nhật authoritative source, đồng bộ đến **search index, cache, analytics, vendor** nếu thuộc phạm vi và nghĩa vụ.
-- Giữ dấu vết chỉnh sửa theo chính sách, không làm sai kết quả giao dịch lịch sử.
-- Kiểm tra lại trạng thái thực tế; không dừng ở “ticket fixed”.
+- Verify request and **authoritative data source**.
+- Determine which fields users can self-edit versus which require proof/review.
+- Check business integrity: never allow changing **approved payout recipients** without triggering re-approval.
+- Update the authoritative source, syncing to **search indices, caches, analytics, and vendors** if within scope and obligations.
+- Preserve edit trails per policy without falsifying historical transaction outcomes.
+- Re-check actual state; never stop at "ticket fixed".
 
-**Đính chính** dữ liệu không chính xác và **viết lại lịch sử giao dịch** là hai mục tiêu khác nhau. Một số bản ghi cần lưu rõ **bản gốc, sửa đổi và căn cứ**, thay vì xóa dấu vết quan trọng.
+**Rectifying** inaccurate data and **rewriting transaction history** are distinct goals. Some records must clearly preserve **original values, edits, and rationale**, rather than erasing critical audit trails.
 
-### 7.3. Quyền xóa
+### 7.3. Erasure
 
-Yêu cầu xóa đặt ra nhiều câu hỏi nhất:
+Erasure requests raise the most questions:
 
-| Lớp dữ liệu | Cách xem xét | Bằng chứng phù hợp |
+| Data layer | How to examine | Appropriate evidence |
 |---|---|---|
-| Primary DB | Record nào đủ điều kiện xóa; có retention/hold? | Deletion decision, job result, post-state check |
-| Cache/search index | Có invalidation/reindex, bản cũ còn đọc được? | Cache expiry/invalidation và query test |
-| Queue/DLQ/outbox | Có event cũ tái ghi dữ liệu sau xóa? | Replay scenario test, tombstone/processing guard |
-| CSV/export | Bản nào nằm trên storage, link tải còn hiệu lực? | Storage scan, access/lifecycle test |
-| Analytics/warehouse | Dữ liệu dẫn xuất và bản sao có thể truy tới cá nhân không? | Lineage review, cleanup/rebuild evidence |
-| Support tickets | Attachment chứa dữ liệu, retention khác? | Ticket system response, rule/exception record |
-| Vendor | Bên nhận nào, nghĩa vụ phối hợp ra sao? | Vendor request/acknowledgment và kiểm chứng theo hợp đồng |
-| Backup/DR | Có thể xóa chọn lọc? Khi restore có dữ liệu trở lại? | Backup retention, restore procedure, re-apply deletion logic |
-| Audit/records phải giữ | Có nghĩa vụ giữ, tính toàn vẹn hoặc sự cố? | Decision/legal hold reference, access restrictions |
+| Primary DB | Which records are eligible; any retention/hold? | Deletion decision, job result, post-state check |
+| Cache/search index | Invalidated/reindexed; are old copies readable? | Cache expiry/invalidation and query tests |
+| Queue/DLQ/outbox | Could old events re-write deleted data? | Replay scenario tests, tombstone/processing guards |
+| CSV/export | What sits in storage; are download links alive? | Storage scans, access/lifecycle tests |
+| Analytics/warehouse | Can derived data/copies trace back to individuals? | Lineage review, cleanup/rebuild evidence |
+| Support tickets | Do attachments hold data with different retention? | Ticket system response, rule/exception records |
+| Vendor | Which recipients, what coordination duties? | Vendor requests/acknowledgments and contractual checks |
+| Backup/DR | Selective deletion possible? Does restore bring data back? | Backup retention, restore procedures, re-apply deletion logic |
+| Mandatory audit/records | Retention duty, integrity, or incident holds? | Decision/legal hold refs, access restrictions |
 
-Không nên tuyên bố **“đã xóa hoàn toàn mọi bản sao”** khi việc xóa từ backup không khả thi hoặc chưa xác minh vendor. Trong những hoàn cảnh được phép, có thể quản lý bằng **giới hạn truy cập, giữ tới thời điểm hết retention, không dùng cho hoạt động thông thường và bảo đảm xử lý sau restore**; tuy nhiên tính hợp lệ của cách làm cần được privacy/legal đánh giá.
+Never declare **"all copies completely deleted"** when deleting from backups is infeasible or vendor actions remain unverified. Where permitted, govern via **restricted access, retention until expiry, exclusion from normal operations, and post-restore handling**; however, validity of this approach must be evaluated by privacy/legal.
 
-**Crypto-erasure** (hủy khóa để dữ liệu mã hóa không còn giải mã được) chỉ có ý nghĩa nếu **phạm vi khóa, bản sao plaintext, backup và khả năng phục hồi** được kiểm soát đúng. Hủy một key chung có thể làm mất dữ liệu còn buộc giữ; xóa key ở một vùng không loại bỏ bản sao plaintext ở vùng khác.
+**Crypto-erasure** (destroying keys so encrypted data is unreadable) only works if **key scope, plaintext copies, backups, and recoverability** are properly controlled. Destroying a shared key can wipe data required to be kept; deleting keys in one region does not erase plaintext copies in another.
 
-### 7.4. Hạn chế xử lý
+### 7.4. Restriction of processing
 
-“Restriction” không nhất thiết là xóa. Tùy nghĩa vụ, hệ thống có thể cần **đánh dấu trạng thái hạn chế**, giới hạn những xử lý được phép và ngăn downstream dùng dữ liệu cho mục đích bị hạn chế.
+"Restriction" is not necessarily deletion. Depending on obligations, systems may need to **flag a restricted state**, bound permitted processing, and stop downstream from using data for restricted purposes.
 
-Kiểm tra:
+Check:
 
-- Trạng thái hạn chế áp trên **logical subject và từng mục đích**, không chỉ một màn hình UI.
-- API, job batch, warehouse query và vendor có nhận biết trạng thái?
-- Những xử lý vẫn được phép có bị chặn nhầm hoặc bypass?
-- Có căn cứ và quy trình **bỏ hạn chế** khi điều kiện thay đổi?
-- Có log hành vi/phát hiện xử lý trái restriction không?
+- Restriction state applies to the **logical subject and each purpose**, not just one UI screen.
+- Do APIs, batch jobs, warehouse queries, and vendors recognize the state?
+- Are still-permitted operations accidentally blocked or bypassed?
+- Is there a basis and workflow to **lift restriction** when conditions change?
+- Are actions/violations of restriction logged and detected?
 
-### 7.5. Phản đối và rút lại consent
+### 7.5. Objection and consent withdrawal
 
-Hai tình huống không đồng nhất:
+Two distinct scenarios:
 
-- **Rút consent:** Cần ngừng những hoạt động dựa vào sự đồng ý theo phạm vi áp dụng, sau khi xác minh quyết định và điều kiện.
-- **Phản đối:** Cần đánh giá hoạt động xử lý, cơ sở, quyền và ngoại lệ được phép theo quy định áp dụng.
+- **Withdrawing consent:** Must stop consent-based activities within applicable scope after verifying the decision and conditions.
+- **Objection:** Must assess the processing activity, basis, rights, and permitted exceptions under applicable regulations.
 
-Một suppression flag trong Customer DB chưa chứng minh **marketing SaaS, scheduled email, recommendation engine hoặc bản export** đã cập nhật. Cần test end-to-end như **không còn gửi email thuộc hoạt động phải ngừng** trong tình huống thử, cùng quy trình xử lý thông điệp đã xếp hàng.
+A suppression flag in Customer DB does not prove **marketing SaaS, scheduled emails, recommendation engines, or exports** updated. Run end-to-end tests like **no emails sent for halted activities** in test cases, alongside queued-message handling.
 
-### 7.6. Portability / nhận và chuyển dữ liệu
+### 7.6. Portability / data receipt and transfer
 
-Khi quyền áp dụng:
+When applicable:
 
-1. Xác định tập dữ liệu **đủ điều kiện** và định dạng hoặc cơ chế truyền được quy định.
-2. Xác minh chủ thể và bên nhận nếu gửi trực tiếp.
-3. Tạo file có **schema nhất quán, dễ xử lý bằng máy** khi yêu cầu, kèm mô tả field cần thiết.
-4. Không vô tình đưa dữ liệu của người thứ ba hoặc secrets vào gói xuất.
-5. Bảo vệ đường truyền, hạn link, audit và thời hạn lưu file.
-6. Lưu **actual delivery result** hoặc lý do không thể chuyển trực tiếp trong phạm vi quy định.
+1. Identify **eligible** dataset and prescribed format or transfer mechanism.
+2. Verify subject and recipient if transferring directly.
+3. Generate file with **consistent, machine-readable schema** where required, plus needed field docs.
+4. Avoid accidentally putting third-party data or secrets into the export package.
+5. Protect transit, link limits, audits, and file retention.
+6. Record **actual delivery results** or reasons direct transfer is infeasible within regulatory bounds.
 
-Không tự suy portability là quyền truy cập API quản trị toàn hệ thống hoặc đòi tất cả dữ liệu suy luận nội bộ mà chưa đánh giá điều kiện của quyền.
+Never assume portability means access to system-wide admin APIs or demanding all internal inferred data without assessing right conditions.
 
-### 7.7. Yêu cầu liên quan quyết định tự động
+### 7.7. Requirements regarding automated decisions
 
-Tùy quy định áp dụng, chủ thể có thể được bảo vệ đối với một số quyết định tự động có ảnh hưởng xác định. Assurance cần kiểm tra:
+Depending on applicable rules, subjects may hold protections regarding certain automated decisions with defined impacts. Assurance must inspect:
 
-- Hệ thống nào tạo quyết định, mục đích, loại tác động và **người sở hữu mô hình/quy tắc**.
-- Có cơ chế cung cấp thông tin, giải thích ở mức cần thiết hoặc xem xét lại theo nghĩa vụ không.
-- Nếu phải có **human review**, người review có thẩm quyền, dữ liệu và khả năng thay đổi quyết định thật không.
-- Input dữ liệu sai có thể được sửa và ảnh hưởng downstream ra sao.
-- Kết quả review, quyết định cuối và các hạn chế bảo mật/quyền người khác được ghi có căn cứ.
+- Which system makes decisions, purpose, impact type, and **model/rule owner**.
+- Whether mechanisms exist to provide info, required explanations, or review per obligations.
+- If **human review** is required, whether reviewers have authority, data, and real ability to alter decisions.
+- Whether wrong input data can be corrected and how downstream reflects it.
+- That review outcomes, final decisions, and security/others' rights limits are documented with basis.
 
-Một nút “Request human review” không chứng minh **con người đã đánh giá thực chất** nếu workflow vẫn tự động trả lại cùng một kết quả mà không có quyết định có trách nhiệm.
+A "Request human review" button does not prove **meaningful human evaluation** if the workflow automatically returns the same decision without accountable review.
 
-## 8. Kiến trúc thực thi: case orchestration, policy và data actions
+## 8. Execution architecture: case orchestration, policy, and data actions
 
-Ở quy mô nhiều microservices, nên có một luồng điều phối rõ ràng thay vì cho portal gọi trực tiếp `DELETE` lên mọi bảng.
+At microservice scale, establish clear orchestration instead of letting a portal call `DELETE` directly on every table.
 
-### 8.1. Các thành phần trách nhiệm
+### 8.1. Component responsibilities
 
-| Thành phần | Vai trò | Kiểm soát cần có |
+| Component | Role | Required controls |
 |---|---|---|
-| **Request intake** | Nhận yêu cầu, tạo ID, ngữ cảnh kênh | Chống spam/lạm dụng, không lộ dữ liệu |
-| **Identity/authority verification** | Xác minh chủ thể/đại diện | Risk-based checks, audit, chống bypass |
-| **Rights decision service/workflow** | Xác định phạm vi và điều kiện áp dụng | Policy version, privacy/legal review, exception handling |
-| **Data inventory/identity graph** | Tìm datasets/locations/aliases | Completeness, freshness, source trust |
-| **System connectors** | Truy vấn/sửa/xóa/giới hạn ở nguồn | Least privilege, scope filter, idempotency và error handling |
-| **Vendor coordination** | Gửi/nhận xác nhận có kiểm soát | Contract/scope, timeouts, audit và escalation |
-| **Reconciliation/verification** | So expected vs actual và phát hiện bản sao bỏ sót | Evidence, trạng thái nguồn, test failure paths |
-| **Secure response** | Tạo/giao thông tin hoặc quyết định | Redaction, authz người nhận, link lifecycle, audit |
-| **Case/audit store** | Lưu quyết định, hành động và kết quả | SoD, quyền tối thiểu, integrity, retention |
+| **Request intake** | Receive requests, create IDs, channel context | Anti-spam/abuse, no data leaks |
+| **Identity/authority verification** | Verify subject/representative | Risk-based checks, audits, anti-bypass |
+| **Rights decision service/workflow** | Define applicable scope and conditions | Policy versions, privacy/legal review, exception handling |
+| **Data inventory/identity graph** | Locate datasets/locations/aliases | Completeness, freshness, source trust |
+| **System connectors** | Query/edit/delete/restrict at sources | Least privilege, scope filters, idempotency, and error handling |
+| **Vendor coordination** | Controlled request/confirmation exchange | Contracts/scope, timeouts, audits, and escalation |
+| **Reconciliation/verification** | Compare expected vs. actual and catch missed copies | Evidence, source statuses, failure path tests |
+| **Secure response** | Prepare/deliver info or decisions | Redaction, recipient authz, link lifecycle, audits |
+| **Case/audit store** | Store decisions, actions, and outcomes | SoD, least privilege, integrity, retention |
 
-### 8.2. State machine của một yêu cầu
+### 8.2. Request state machine
 
 ```mermaid
 stateDiagram-v2
     [*] --> RECEIVED
     RECEIVED --> VERIFYING
-    VERIFYING --> SCOPING: đủ quyền/định danh
-    VERIFYING --> WAITING_FOR_INFORMATION: thiếu thông tin theo quy định
-    WAITING_FOR_INFORMATION --> VERIFYING: bổ sung
-    SCOPING --> REVIEWING: đã tìm nguồn và xác định quyền
-    REVIEWING --> FULFILLING: có quyết định thực hiện
-    REVIEWING --> RESPONDING: từ chối/giới hạn có căn cứ
-    FULFILLING --> VERIFYING_OUTCOME: các hành động trả kết quả
-    VERIFYING_OUTCOME --> FULFILLING: còn nguồn cần xử lý/retry
-    VERIFYING_OUTCOME --> RESPONDING: đạt tiêu chí hoặc có disposition hợp lệ
-    RESPONDING --> CLOSED: phản hồi và evidence đủ
+    VERIFYING --> SCOPING: verified authority/identity
+    VERIFYING --> WAITING_FOR_INFORMATION: missing required info
+    WAITING_FOR_INFORMATION --> VERIFYING: info supplemented
+    SCOPING --> REVIEWING: sources located and rights scoped
+    REVIEWING --> FULFILLING: execution decision made
+    REVIEWING --> RESPONDING: substantiated refusal/limitation
+    FULFILLING --> VERIFYING_OUTCOME: actions return results
+    VERIFYING_OUTCOME --> FULFILLING: remaining sources/retries
+    VERIFYING_OUTCOME --> RESPONDING: criteria met or valid disposition
+    RESPONDING --> CLOSED: response and evidence sufficient
     CLOSED --> [*]
 ```
 
-Đây là sơ đồ khái niệm; thực tế cần thêm trạng thái **escalated, deadline-at-risk, blocked, partially-fulfilled, withdrawn** hoặc trạng thái khác theo quy trình. Tránh để trạng thái `CLOSED` chỉ phản ánh “workflow kết thúc” trong khi **vendor chưa xác minh hoặc một system connector đã thất bại**.
+This is a conceptual diagram; real implementations need **escalated, deadline-at-risk, blocked, partially-fulfilled, withdrawn**, or other workflow states. Never let `CLOSED` merely reflect "workflow ended" while **vendors remain unverified or a system connector failed**.
 
-### 8.3. Pseudocode xử lý có kiểm tra thất bại
+### 8.3. Processing pseudocode with failure checks
 
 ```text
 case = registerRequest(channel, requestMetadata)
@@ -538,11 +538,11 @@ else:
     closeWithEvidenceAndExplicitLimitations(case)
 ```
 
-**Lưu ý:** Pseudocode là quy trình logic, không phải mã được phép kết nối production. Những thao tác không thể đảo ngược như xóa/đổi dữ liệu phải có **căn cứ, phê duyệt và kiểm chứng đủ mạnh**; không “thử xóa thật” trên tài khoản khách hàng khi chưa được phép.
+**Note:** Pseudocode shows logical flow, not code cleared to connect to production. Irreversible operations like deleting/altering data require **strong basis, approval, and verification**; never "test real deletion" on customer accounts without authorization.
 
-## 9. Ví dụ cấu hình chính sách xử lý quyền
+## 9. Example rights-handling policy configuration
 
-Mẫu YAML dưới đây minh họa **hồ sơ vận hành có cấu trúc**, không phải cấu hình pháp lý tự động hoặc schema chuẩn của một sản phẩm cụ thể. Các trường định hướng quyết định; mọi quy tắc cần được tổ chức phê duyệt.
+The YAML sample below illustrates a **structured operational profile**, not automated legal config or a product standard schema. Fields guide decisions; all rules require organizational approval.
 
 ```yaml
 privacyRightsProcedure:
@@ -629,116 +629,116 @@ privacyRightsProcedure:
       - Failed request, breach, or audit finding
 ```
 
-Để đưa mẫu này vào vận hành cần có **bộ quy tắc được chuyên môn privacy/legal xác nhận** và hệ thống thực thi đã kiểm tra. Một dòng `sourceResultVerification: true` không chứng minh verification đã xảy ra; nó mới nói **phải có cơ chế và bằng chứng**.
+Putting this template into operation requires **rules confirmed by privacy/legal expertise** and tested execution systems. A line `sourceResultVerification: true` does not prove verification occurred; it states **the mechanism and evidence must exist**.
 
-### 9.1. Một bản ghi của một case
+### 9.1. Record of a case
 
-| Trường | Dùng để chứng minh |
+| Field | Proves |
 |---|---|
-| `caseId` và `requestType` | Định danh và phân loại yêu cầu |
-| `receivedAt`, `deadlineRuleId`, `dueAt` | Quản lý hạn theo điều kiện được xác nhận |
-| `subjectReference` / `representativeAuthorityRef` | Chủ thể và thẩm quyền, không nhất thiết lưu hồ sơ định danh thô |
-| `verificationLevelAndTime` | Đã xác minh bằng phương pháp phù hợp, thời điểm nào |
-| `dataSearchPlanId` / `inventoryVersion` | Nguồn và bản sao nào được tìm, theo inventory nào |
-| `decisionId` / `reasonCode` | Điều kiện quyền/ngoại lệ đã được xét ra sao |
-| `sourceDispositions` | Kết quả từng hệ thống: đã làm, giữ có căn cứ, failed, unknown |
-| `vendorAcknowledgments` | Bên nhận nào đã có xác nhận phù hợp |
-| `responseDeliveryRef` | Kênh giao, phạm vi, thời điểm và kết quả |
-| `findings` / `exceptions` / `retestRefs` | Khoảng trống và cách quản lý |
-| `closedAt` / `closureReviewer` | Căn cứ và trách nhiệm kết thúc |
+| `caseId` and `requestType` | Identification and request classification |
+| `receivedAt`, `deadlineRuleId`, `dueAt` | Deadline management per confirmed conditions |
+| `subjectReference` / `representativeAuthorityRef` | Subject and authority, without necessarily storing raw ID docs |
+| `verificationLevelAndTime` | Verified via suitable method, and when |
+| `dataSearchPlanId` / `inventoryVersion` | Which sources and copies were searched, per which inventory |
+| `decisionId` / `reasonCode` | How right/exception conditions were evaluated |
+| `sourceDispositions` | Per-system outcome: executed, validly retained, failed, unknown |
+| `vendorAcknowledgments` | Which recipients provided appropriate confirmations |
+| `responseDeliveryRef` | Delivery channel, scope, timestamp, and outcome |
+| `findings` / `exceptions` / `retestRefs` | Gaps and how they are governed |
+| `closedAt` / `closureReviewer` | Closure basis and accountability |
 
-Hồ sơ case cần **bảo vệ quyền đọc và thời gian lưu**. Không nên làm DSR case management trở thành **kho tập trung các bản sao PII nhạy cảm** nếu hệ thống chỉ cần tham chiếu kết quả đã kiểm tra.
+Case records need **read-access protection and retention limits**. Do not turn DSR case management into a **central repository of sensitive PII copies** when the system only needs references to verified outcomes.
 
-## 10. Ngoại lệ, retention, legal hold và quyền của người khác
+## 10. Exceptions, retention, legal holds, and others' rights
 
-### 10.1. Giải quyết xung đột mà không tùy tiện từ chối
+### 10.1. Resolving conflicts without arbitrary refusals
 
-Yêu cầu xóa có thể xung đột với:
+An erasure request may conflict with:
 
-- Hồ sơ phải giữ theo **nghĩa vụ hoặc điều kiện thực sự áp dụng**.
-- Dữ liệu đang thuộc **legal hold, tranh chấp hoặc cuộc điều tra** có căn cứ.
-- **Quyền của người khác** trong hợp đồng, giao dịch hoặc hội thoại.
-- **Tính toàn vẹn sổ giao dịch**, khả năng đối soát và chứng cứ bảo mật cần giữ trong giới hạn phù hợp.
-- Khả năng kỹ thuật của backup hoặc data store đa chủ thể, cần xác định biện pháp xử lý hợp lệ.
+- Records required to be kept under **actually applicable obligations or conditions**.
+- Data under substantiated **legal hold, dispute, or investigation**.
+- **Rights of others** in contracts, transactions, or conversations.
+- **Transaction ledger integrity**, reconciliation capability, and security evidence needing bounded retention.
+- Technical realities of backups or multi-subject data stores requiring valid handling measures.
 
-Nhóm privacy/legal có thẩm quyền phải đánh giá **những phần được xóa, phần cần giữ, căn cứ và thời hạn**, không dùng danh sách ngoại lệ vô hạn. Trong một số trường hợp có thể **hạn chế truy cập hoặc ngừng dùng cho mục đích không cần thiết** thay vì xóa hồ sơ bắt buộc giữ.
+Authorized privacy/legal teams must evaluate **what is deleted, what stays, on what basis, and for how long**, avoiding unbounded exception lists. In some cases, **restricting access or halting non-essential uses** applies instead of deleting mandatory records.
 
-### 10.2. Tách quyết định pháp lý và thao tác kỹ thuật
+### 10.2. Separating legal decisions from technical operations
 
-| Thành phần | Ai xác định? | Bằng chứng |
+| Component | Who determines? | Evidence |
 |---|---|---|
-| Có quyền được thực hiện trong tình huống này không? | Privacy/legal owner theo thẩm quyền | Decision rule/version và case review |
-| Dữ liệu nào thuộc phạm vi? | Data/system owner phối hợp privacy | Search plan, inventory/identity mapping |
-| Dữ liệu nào cần giữ và trong bao lâu? | Data owner cùng người có thẩm quyền về retention/hold | Retention/hold decision và scope |
-| Hành động nào có thể triển khai? | Control/engineering owner | Technical design, runbook, giới hạn |
-| Đã thực hiện đúng chưa? | Operator + independent verifier theo rủi ro | Expected/actual state, reconciliation và test |
-| Có đủ căn cứ để phản hồi/đóng? | Case owner/reviewer được ủy quyền | Approval, response record, unresolved limitations |
+| Is the right exercisable in this situation? | Privacy/legal owner per authority | Decision rule/version and case review |
+| Which data is in scope? | Data/system owner with privacy | Search plan, inventory/identity mapping |
+| Which data must be kept and for how long? | Data owner with retention/hold authority | Retention/hold decision and scope |
+| Which action can be implemented? | Control/engineering owner | Technical design, runbooks, limitations |
+| Was it executed properly? | Operator + independent verifier per risk | Expected/actual state, reconciliation, and tests |
+| Sufficient basis to respond/close? | Delegated case owner/reviewer | Approval, response record, unresolved limitations |
 
-Chỉ một bên kỹ thuật tự cài `eraseAll=true` theo tên quyền sẽ bỏ qua điều kiện pháp lý/retention; ngược lại, quyết định “phải xóa” trên giấy mà chưa có **thực thi và đối chiếu** cũng không đáp ứng mục tiêu assurance.
+Technical teams blindly implementing `eraseAll=true` based on right names will violate legal/retention rules; conversely, paper "must erase" decisions without **execution and reconciliation** fail assurance goals too.
 
-### 10.3. Backup và data resurrection
+### 10.3. Backups and data resurrection
 
-Một record đã được xóa khỏi primary DB vẫn có thể **tái xuất hiện** khi phục hồi backup cũ hoặc phát lại sự kiện trong queue.
+A record deleted from the primary DB can **reappear** when restoring an old backup or replaying queue events.
 
-Các thiết kế cần xem xét:
+Designs to consider:
 
-1. **Deletion ledger/tombstone** ghi những yêu cầu xóa đủ điều kiện đã hoàn tất trên dữ liệu hoạt động, theo cơ chế và retention riêng.
-2. Quy trình restore có bước **re-apply deletion/restriction decisions** trước khi mở dữ liệu phục hồi cho mục đích sử dụng bình thường, nếu phù hợp.
-3. Backup được kiểm soát quyền, retention, key access và khả năng không dùng tùy tiện.
-4. Test khôi phục trong môi trường an toàn có **trường hợp record không được tái xuất hiện**.
-5. Khi backup hết hạn hoặc được xóa theo policy, có bằng chứng lifecycle thực thi.
+1. **Deletion ledger/tombstone** recording completed eligible erasure requests on active data, under its own mechanism and retention.
+2. Restore workflows include a step to **re-apply deletion/restriction decisions** before opening restored data for normal use, where appropriate.
+3. Backups have controlled permissions, retention, key access, and protections against arbitrary use.
+4. Recovery tests in safe environments verify **deleted records do not reappear**.
+5. When backups expire or delete per policy, lifecycle execution evidence exists.
 
-Không mặc định mọi quy định cho phép trì hoãn xóa backup; phải được đánh giá theo nghĩa vụ áp dụng. Đồng thời, xóa/ghi đè backup ngay có thể làm mất khả năng phục hồi hoặc vi phạm nghĩa vụ giữ — cần quyết định có thẩm quyền và mô tả trung thực trong phản hồi.
+Do not assume every regulation permits delaying backup erasure; assess against applicable obligations. Simultaneously, immediately erasing/overwriting backups may destroy recovery capability or breach retention duties—requiring authorized decisions and honest descriptions in responses.
 
-## 11. Security controls bảo vệ quy trình thực thi quyền
+## 11. Security controls protecting the rights-fulfillment workflow
 
 ### 11.1. Control matrix
 
-| Control ID minh họa | Mục tiêu | Cách thực hiện | Bằng chứng cần có |
+| Illustrative Control ID | Objective | Implementation | Required evidence |
 |---|---|---|---|
-| **DSR-IDENT-01** | Không đáp ứng cho người mạo danh | Risk-based identity/authority verification | Negative tests, verification record, review |
-| **DSR-SCOPE-02** | Không bỏ sót dữ liệu và không trộn chủ thể | Inventory + identity mapping + reconciliation | Dataset plan, source coverage, cross-tenant tests |
-| **DSR-DECISION-03** | Quyết định quyền/ngoại lệ đúng căn cứ | Approved decision matrix và reviewer | Decision version, lý do, legal hold check |
-| **DSR-ACCESS-04** | Không lộ dữ liệu người khác trong phản hồi | Per-subject authz, redaction và secure delivery | Export preview/review, test disclosure, link audit |
-| **DSR-CHANGE-05** | Sửa/xóa đúng record và không sai nghiệp vụ | Version checks, authorized actions, controlled changes | Transaction results, post-state, negative tests |
-| **DSR-PROPAGATE-06** | Downstream áp dụng quyết định cần thiết | Connector/vendor coordination, retry và confirmation | Source dispositions, vendor acknowledgments, retest |
-| **DSR-RETENTION-07** | Giữ/xóa đúng điều kiện, không để dữ liệu tái xuất hiện | Hold/retention logic, restore/replay safeguards | Decision, lifecycle evidence, restore test |
-| **DSR-DEADLINE-08** | Yêu cầu không bị bỏ quên/quá hạn vô căn cứ | Due-date workflow, reminders, escalation | Case timestamps, escalation events |
-| **DSR-AUDIT-09** | Có chứng cứ và không bị sửa/xóa trái quyền | Restricted case records, audit log, SoD | Access review, log integrity test, case audit |
-| **DSR-HEALTH-10** | Nhận biết connector/vendor/logging bị lỗi | Health monitoring, retry và failure alert | Synthetic failure tests, alerts/tickets |
+| **DSR-IDENT-01** | Do not fulfill for impersonators | Risk-based identity/authority verification | Negative tests, verification records, reviews |
+| **DSR-SCOPE-02** | Do not miss data or mix subjects | Inventory + identity mapping + reconciliation | Dataset plans, source coverage, cross-tenant tests |
+| **DSR-DECISION-03** | Decide rights/exceptions on sound basis | Approved decision matrix and reviewers | Decision versions, rationale, legal hold checks |
+| **DSR-ACCESS-04** | Do not leak others' data in responses | Per-subject authz, redaction, and secure delivery | Export previews/reviews, disclosure tests, link audits |
+| **DSR-CHANGE-05** | Edit/delete exact records without breaking business logic | Version checks, authorized actions, controlled changes | Transaction results, post-state, negative tests |
+| **DSR-PROPAGATE-06** | Downstream applies needed decisions | Connector/vendor coordination, retries, and confirmations | Source dispositions, vendor acknowledgments, retests |
+| **DSR-RETENTION-07** | Retain/delete per conditions, prevent resurrection | Hold/retention logic, restore/replay safeguards | Decisions, lifecycle evidence, restore tests |
+| **DSR-DEADLINE-08** | Requests not forgotten/unjustifiably overdue | Due-date workflow, reminders, escalation | Case timestamps, escalation events |
+| **DSR-AUDIT-09** | Evidenced and protected against unauthorized alteration | Restricted case records, audit logs, SoD | Access reviews, log integrity tests, case audits |
+| **DSR-HEALTH-10** | Detect failing connectors/vendors/logging | Health monitoring, retries, and failure alerts | Synthetic failure tests, alerts/tickets |
 
-**Control ID** chỉ là ký hiệu. Bảo đảm cần chứng minh **design effectiveness**, kiểm soát **đã triển khai đúng môi trường**, và **operating effectiveness** khi case thực hoặc case giả lập có phép chạy qua các bước.
+**Control IDs** are merely labels. Assurance must prove **design effectiveness**, controls **deployed in the right environment**, and **operating effectiveness** when real or authorized simulated cases run end-to-end.
 
-### 11.2. Phân biệt các lớp đánh giá
+### 11.2. Distinguishing assessment layers
 
-| Lớp assurance | Câu hỏi | Bằng chứng tiêu biểu |
+| Assurance layer | Question | Typical evidence |
 |---|---|---|
-| **Design effectiveness** | Quy trình có bảo vệ đúng quyền, rủi ro và điều kiện không? | Policy, risk mapping, DFD, decision tree, process review |
-| **Implementation** | Portal, IAM, connectors, workflow và vendor handoff có thật không? | Deployment/configuration, owners, integration inventory |
-| **Operating effectiveness** | Những case trong kỳ có được xử lý đúng phạm vi, căn cứ, hạn và kết quả không? | Case records, actual source states, delivery, exceptions, retest |
-| **Coverage/completeness** | Tất cả yêu cầu và data sources thuộc scope có được tính không? | Intake channel reconciliation, data inventory/version, vendor population |
-| **Evidence integrity** | Quyết định và hành động có thể truy vết, không bị xóa/sửa không kiểm soát? | Audit access/config, change history, reviewer independence |
+| **Design effectiveness** | Does the workflow protect the right rights, risks, and conditions? | Policies, risk mappings, DFDs, decision trees, process reviews |
+| **Implementation** | Do portal, IAM, connectors, workflows, and vendor handoffs actually exist? | Deployments/configs, owners, integration inventory |
+| **Operating effectiveness** | Were in-period cases handled within scope, basis, deadline, and outcome? | Case records, actual source states, deliveries, exceptions, retests |
+| **Coverage/completeness** | Were all in-scope requests and data sources counted? | Intake channel reconciliation, data inventory/version, vendor population |
+| **Evidence integrity** | Are decisions and actions traceable, safe from uncontrolled edits/deletes? | Audit access/configs, change history, reviewer independence |
 
-Một biểu mẫu web được triển khai hoàn chỉnh **không chứng minh** nhân viên nhận yêu cầu qua email đã chuyển chúng thành case; một workflow `COMPLETED` cũng không chứng minh **bên thứ ba đã thực hiện** hoặc dữ liệu đã được xóa đúng.
+A fully deployed web form **does not prove** staff receiving emailed requests convert them into cases; a `COMPLETED` workflow does not prove **third parties executed** or data was properly deleted.
 
-## 12. Kiểm thử kỹ thuật và nghiệp vụ
+## 12. Technical and business testing
 
-### 12.1. Các test cần phối hợp
+### 12.1. Coordinated tests needed
 
-1. **Intake coverage:** Mọi kênh thuộc quy trình được nhận diện, gán case ID và deadline đúng điều kiện.
-2. **Identity assurance:** Mạo danh, thay email, đại diện không hợp lệ, session hết hiệu lực, sử dụng factor yếu có bị xử lý đúng?
-3. **Authorization:** Request của người A không truy xuất/đổi/xóa dữ liệu người B hoặc tenant khác.
-4. **Search completeness:** Một cá nhân có nhiều ID/alias được tìm đúng; lỗi kết nối không bị ghi như “không có dữ liệu”.
-5. **Access redaction:** File cung cấp không có secret, dữ liệu cá nhân của người khác hoặc trường không được phép.
-6. **Rectification propagation:** Sửa nguồn authoritative và kiểm tra cache/search/warehouse/recipient liên quan.
-7. **Erasure/retention:** Đúng record được xóa khi đủ điều kiện; dữ liệu phải giữ còn nguyên và quyền truy cập bị giới hạn theo quyết định.
-8. **Consent/restriction:** Downstream ngừng hành động bị cấm; queue và batch không tiếp tục xử lý sai mục đích.
-9. **Vendor coordination:** Không đóng case thiếu điều kiện khi bên xử lý chưa phản hồi; ghi ngoại lệ đúng.
-10. **Restore/replay:** Không làm hồi sinh dữ liệu hoặc mục đích bị hạn chế khi mở hệ thống phục hồi.
-11. **Deadlines:** Cảnh báo trước khi đến hạn và chuyển cấp khi có blocker, theo quy định đã xác định.
-12. **Audit/health:** Case và connector events có log; log mất hoặc workflow lỗi được phát hiện.
+1. **Intake coverage:** All in-scope channels recognized, assigned case IDs and conditional deadlines.
+2. **Identity assurance:** Impersonation, email changes, invalid representatives, expired sessions, weak factors handled properly?
+3. **Authorization:** Person A's request cannot read/edit/delete Person B's or another tenant's data.
+4. **Search completeness:** One person with multiple IDs/aliases is found properly; connection failures are not logged as "no data".
+5. **Access redaction:** Delivered files exclude secrets, others' personal data, or unpermitted fields.
+6. **Rectification propagation:** Update authoritative source and check related caches/search/warehouses/recipients.
+7. **Erasure/retention:** Eligible records deleted; mandatory data stays intact with access restricted per decision.
+8. **Consent/restriction:** Downstream stops prohibited actions; queues and batches do not keep processing out of purpose.
+9. **Vendor coordination:** Never close prematurely when processors fail to respond; record exceptions properly.
+10. **Restore/replay:** Do not resurrect restricted data or purposes when restoring systems.
+11. **Deadlines:** Pre-deadline alerts and escalation on blockers, per defined rules.
+12. **Audit/health:** Case and connector events logged; missing logs or failing workflows detected.
 
-### 12.2. Gherkin minh họa
+### 12.2. Illustrative Gherkin
 
 ```gherkin
 Feature: Data subject rights request assurance
@@ -794,336 +794,336 @@ Feature: Data subject rights request assurance
     And the case history must preserve the failure and follow-up
 ```
 
-**Phạm vi test:** Kết quả thử ở staging với dữ liệu giả có ích cho logic, nhưng để kết luận hiệu quả trong production cần xác minh **cấu hình, nguồn dữ liệu, phiên bản, quyền và luồng thực** tương ứng. Không sử dụng trái phép hồ sơ khách hàng thật làm vật thử.
+**Test scope:** Staging results with synthetic data help verify logic, yet concluding production effectiveness requires verifying corresponding **configs, data sources, versions, permissions, and live flows**. Never use real customer records unauthorized as test subjects.
 
-### 12.3. Kiểm thử những tình huống dễ bỏ sót
+### 12.3. Testing easily overlooked edge cases
 
-| Tình huống | Expected behavior |
+| Situation | Expected behavior |
 |---|---|
-| Một người đổi email và có hai account IDs | Search xác định alias hợp lệ, không tiết lộ dữ liệu của người trùng tên |
-| Người đại diện hết quyền trước thời điểm gửi kết quả | Recheck authority phù hợp trước disclosure |
-| Yêu cầu truy cập dữ liệu có thông tin người khác | Review/redaction và ghi căn cứ |
-| Connector trả kết quả rỗng do mất quyền | Mark unknown/degraded, không kết luận “không có dữ liệu” |
-| Người dùng rút consent khi campaign đã lên lịch | Downstream suppression có cách xử lý job chưa chạy |
-| Deletion job retry hoặc nhận event lặp | Idempotency, không xóa sai đối tượng hoặc đổi trạng thái ngoài ý muốn |
-| Dữ liệu bị sửa giữa lúc preview và lúc export | Version/snapshot control, tránh TOCTOU |
-| Có legal hold áp dụng cho một phần record | Chỉ xử lý phần đủ điều kiện, có decision rõ |
-| Export link được gửi sai email | Chặn/thu hồi nhanh, điều tra disclosure và lưu evidence |
-| Vendor báo hoàn tất nhưng bản sao vẫn đọc được | Verification/finding, không đánh dấu full PASS dựa trên lời xác nhận chung |
-| Restore backup cũ | Reconcile deletion/restriction trước khi dùng dữ liệu |
-| Quy trình manual override | Phê duyệt, thời hạn, nhật ký và hậu kiểm |
+| Person changed email and holds two account IDs | Search resolves valid aliases without exposing namesake data |
+| Representative's authority expires before delivery | Re-check authority appropriately before disclosure |
+| Access-requested data includes others' info | Review/redact and record basis |
+| Connector returns empty due to lost permissions | Mark unknown/degraded; never conclude "no data" |
+| User withdraws consent after campaign scheduled | Downstream suppression handles unexecuted jobs |
+| Deletion job retries or receives duplicate events | Idempotent; avoids deleting wrong targets or unwanted state flips |
+| Data modified between preview and export | Version/snapshot control preventing TOCTOU |
+| Legal hold applies to part of records | Process only eligible portion with clear decision |
+| Export link sent to wrong email | Block/revoke fast, investigate disclosure, and save evidence |
+| Vendor reports complete yet copies remain readable | Verify/open finding; never mark full PASS on generic statements |
+| Old backup restored | Reconcile deletions/restrictions before serving data |
+| Manual override workflow | Approvals, durations, logs, and post-audit |
 
-## 13. Bằng chứng audit và kết luận assurance
+## 13. Audit evidence and assurance conclusions
 
-### 13.1. Chuỗi truy vết
+### 13.1. Traceability chain
 
 ```mermaid
 flowchart TD
-    O["Privacy obligation /<br/>data subject right"] --> R["Risk scenario và<br/>control objective"]
+    O["Privacy obligation /<br/>data subject right"] --> R["Risk scenario and<br/>control objective"]
     R --> S["Requirement/decision matrix<br/>+ control owner"]
     S --> P["Case procedure, inventory,<br/>identity verification"]
-    P --> X["Xử lý theo hệ thống,<br/>vendor và retention"]
-    X --> E["Case evidence, source states,<br/>response và timestamps"]
-    E --> A{"Đủ căn cứ<br/>và coverage?"}
-    A -- "Không" --> F["Finding, risk decision,<br/>remediation + retest"]
+    P --> X["Execution across systems,<br/>vendors, and retention"]
+    X --> E["Case evidence, source states,<br/>responses, and timestamps"]
+    E --> A{"Sufficient basis<br/>and coverage?"}
+    A -- "No" --> F["Finding, risk decision,<br/>remediation + retest"]
     F --> P
-    A -- "Có" --> C["Assurance claim có scope<br/>và limitations"]
-    C --> M["Continuous monitoring,<br/>change và review"]
+    A -- "Yes" --> C["Assurance claim with scope<br/>and limitations"]
+    C --> M["Continuous monitoring,<br/>changes, and reviews"]
     M --> O
 ```
 
-### 13.2. Hồ sơ bằng chứng cho từng case
+### 13.2. Evidence record per case
 
-Một **evidence package** nên giữ:
+An **evidence package** should hold:
 
-1. Case ID, loại quyền, ngày nhận, nguồn tiếp nhận, rule tính deadline và trạng thái.
-2. **Subject/representative verification record**, phương pháp và kết quả, không phải ảnh giấy tờ tràn lan.
-3. **Policy/decision matrix version**, quyền áp dụng, ngoại lệ/retention/hold và reviewer.
-4. **Data inventory/version, search plan và identity mapping** với scope đã được xác nhận.
-5. **Nguồn dữ liệu đã tìm**: result, error, phạm vi, thời điểm và nguồn có thể kiểm tra lại.
-6. **Execution IDs**, người/machine identity thực hiện, target record refs, expected/actual và timestamp.
-7. **Vendor dispositions, deadlines, acknowledgments** và các giới hạn bên ngoài.
-8. **Reconciliation/retest**, dữ liệu còn mở, findings và risk/exception decisions.
-9. **Response/delivery evidence**: kênh, người nhận đã xác minh, thời điểm, kết quả; không lưu nội dung nhạy cảm không cần thiết.
-10. Người kiểm tra và **lý do đóng**, cùng follow-up cho bản sao có xử lý trễ hợp lệ.
+1. Case ID, right type, date received, intake source, deadline rule, and status.
+2. **Subject/representative verification record**, method and outcome, not sprawling ID photos.
+3. **Policy/decision matrix version**, applicable rights, exceptions/retention/holds, and reviewer.
+4. **Data inventory/version, search plan, and identity mapping** with confirmed scope.
+5. **Searched data sources**: results, errors, scope, timestamps, and re-verifiable sources.
+6. **Execution IDs**, executing human/machine identity, target record refs, expected/actual, and timestamps.
+7. **Vendor dispositions, deadlines, acknowledgments**, and external limits.
+8. **Reconciliation/retests**, open items, findings, and risk/exception decisions.
+9. **Response/delivery evidence**: channel, verified recipient, timestamp, outcome; avoid storing unneeded sensitive contents.
+10. Verifier and **closure rationale**, plus follow-ups for validly delayed copies.
 
-Hồ sơ phải có phân quyền và retention của chính nó. Nếu toàn bộ export dữ liệu cá nhân được đính vào ticket và ai cũng xem được, quy trình đáp ứng quyền có thể tự tạo **một điểm rò rỉ mới**.
+Records must have their own access permissions and retention. If full personal data exports are attached to tickets readable by everyone, the rights-fulfillment workflow creates **a new leak point**.
 
 ### 13.3. Claim–Argument–Evidence–Limitations
 
-Ví dụ một kết luận có trách nhiệm:
+Example of a responsible conclusion:
 
-> **Claim:** Trong kỳ đánh giá, những yêu cầu truy cập đã xác minh của khách hàng đối với Account Service và Payment Service production được tìm kiếm và phản hồi theo quy trình áp dụng, trong phạm vi đã kiểm chứng.
+> **Claim:** During the assessment period, verified customer access requests against production Account Service and Payment Service were searched and responded to per applicable workflow, within verified scope.
 >
-> **Argument:** Quy trình yêu cầu xác minh chủ thể, inventory chỉ ra hai nguồn trong scope, connector lọc theo subject ID đã kiểm tra, kết quả được review/redact và giao qua kênh an toàn.
+> **Argument:** Workflow requires subject verification, inventory identifies two in-scope sources, connectors filter by verified subject ID, outputs are reviewed/redacted and delivered via secure channels.
 >
-> **Evidence:** Case sampling, identity verification records, inventory version, search logs, negative cross-subject test, secure delivery records và kiểm tra đúng deadline.
+> **Evidence:** Case sampling, identity verification records, inventory version, search logs, negative cross-subject tests, secure delivery records, and deadline checks.
 >
-> **Limitations:** Chưa thể kết luận toàn bộ vòng đời dữ liệu vì support SaaS và analytics vendor chưa có đầy đủ bằng chứng tìm dữ liệu và đáp ứng; những khoảng trống này có finding, owner và kế hoạch đánh giá riêng.
+> **Limitations:** Cannot conclude full data lifecycle because support SaaS and analytics vendor lack full data-search and fulfillment evidence; these gaps have findings, owners, and separate assessment plans.
 
-Một câu “**đã có nút tải/xóa dữ liệu**” không hỗ trợ kết luận hiệu quả trên nhiều hệ thống. Assurance chỉ khẳng định **điều bằng chứng cho thấy**, nêu những nơi chưa kiểm tra và xử lý rủi ro có căn cứ.
+Saying "**we have a download/delete data button**" does not substantiate multi-system effectiveness. Assurance asserts **only what evidence shows**, states unchecked areas, and manages risk on sound footing.
 
-## 14. Quản trị vai trò, thẩm quyền và bên thứ ba
+## 14. Role governance, authority, and third parties
 
-### 14.1. Vai trò điển hình
+### 14.1. Typical roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Privacy governance/legal owner** | Xác định quyền áp dụng, điều kiện, deadline, cách quyết định và xử lý ngoại lệ |
-| **Data/business owner** | Xác định mục đích, dữ liệu, giá trị, retention và phạm vi chính xác |
-| **System owner** | Bảo đảm ứng dụng, data flows, sources và downstream của hệ thống trong scope |
-| **Case manager/DSR coordinator** | Tiếp nhận, quản lý hạn, giao việc, phản hồi và đóng hồ sơ đúng căn cứ |
-| **Identity verification owner** | Thiết kế/kiểm tra kênh xác minh người yêu cầu và đại diện |
-| **Application/data control owner** | Thực hiện search, sửa/xóa/hạn chế, log và đối chiếu trạng thái thực |
-| **Vendor/processor manager** | Quản lý nghĩa vụ hợp đồng, trao đổi yêu cầu, xác nhận và escalation |
-| **Risk owner** | Đánh giá rủi ro do thiếu control hoặc tồn đọng, chuyển cấp quyết định |
-| **Security assurance/QA** | Đánh giá thiết kế, kiểm thử, lấy mẫu và kiểm chứng evidence |
-| **SOC/incident response** | Điều tra mạo danh, tiết lộ trái phép, thao tác bất thường hoặc sự cố |
-| **Internal audit** | Đánh giá độc lập theo phạm vi và nhiệm vụ được giao |
+| **Privacy governance/legal owner** | Define applicable rights, conditions, deadlines, decision rules, and exception handling |
+| **Data/business owner** | Define purpose, data, value, retention, and exact scope |
+| **System owner** | Ensure applications, data flows, sources, and downstream within scope |
+| **Case manager/DSR coordinator** | Intake, deadline management, task routing, response, and substantiated closure |
+| **Identity verification owner** | Design/verify requester and representative verification channels |
+| **Application/data control owner** | Execute search, edit/delete/restrict, logs, and actual state reconciliation |
+| **Vendor/processor manager** | Manage contractual obligations, request exchange, confirmations, and escalation |
+| **Risk owner** | Assess risk from missing controls or backlogs, escalate decisions |
+| **Security assurance/QA** | Evaluate design, testing, sampling, and verify evidence |
+| **SOC/incident response** | Investigate impersonation, unauthorized disclosures, anomalous actions, or incidents |
+| **Internal audit** | Independent evaluation of processes and records within assigned scope |
 
-Không nên giao cho một kỹ sư có quyền sửa DB **tự quyết định tất cả ngoại lệ riêng tư**. Người có chuyên môn privacy xác định **có thể/không thể thực hiện**; kỹ thuật chứng minh **đã thực thi đúng** và rủi ro thực tế; quyết định rủi ro thuộc đúng thẩm quyền.
+Never let an engineer with DB edit rights **unilaterally decide all privacy exceptions**. Privacy specialists decide **what can/cannot be done**; engineering proves **accurate execution** and practical risks; risk decisions belong to proper authority.
 
-### 14.2. RACI minh họa
+### 14.2. Illustrative RACI
 
-RACI: **R** – thực hiện, **A** – chịu trách nhiệm cuối cùng, **C** – tham vấn, **I** – được thông báo.
+RACI: **R** – Responsible, **A** – Accountable, **C** – Consulted, **I** – Informed.
 
-| Hoạt động | Privacy/legal owner | DSR case manager | Data/system owner | Engineering/control owner | Assurance |
+| Activity | Privacy/legal owner | DSR case manager | Data/system owner | Engineering/control owner | Assurance |
 |---|---|---|---|---|---|
-| Xác định quyền và deadline áp dụng | **A/R** | C | C | I | C |
-| Tiếp nhận, xác minh, mở case | C | **A/R** | I | R khi liên quan hệ thống | I |
-| Xác định nguồn và data lineage | C | **A** điều phối | **R** | **R** | C |
-| Quyết định giới hạn/ngoại lệ/hold | **A/R** | R điều phối | C | C | C |
-| Thực thi và đối chiếu kỹ thuật | C | A điều phối | C | **R** | C |
-| Phản hồi và đóng case | C | **A/R** | I | C | I |
-| Đánh giá độc lập control effectiveness | C | C | C | C | **A/R** |
+| Determine applicable rights and deadlines | **A/R** | C | C | I | C |
+| Intake, verify, open case | C | **A/R** | I | R when system involved | I |
+| Identify sources and data lineage | C | **A** coordinates | **R** | **R** | C |
+| Decide limits/exceptions/holds | **A/R** | R coordinates | C | C | C |
+| Technical execution and reconciliation | C | A coordinates | C | **R** | C |
+| Respond and close case | C | **A/R** | I | C | I |
+| Independent control effectiveness assessment | C | C | C | C | **A/R** |
 
-Ma trận là ví dụ. Với nghĩa vụ hoặc rủi ro vượt quyền, cần **cấp có thẩm quyền** phê duyệt thay vì suy quyền từ chức danh trong bảng.
+Matrix is illustrative. For obligations or risks exceeding authority, require **empowered leadership** approval rather than inferring authority from table titles.
 
-### 14.3. Phối hợp controller–processor/vendor
+### 14.3. Controller–processor/vendor coordination
 
-Khi dữ liệu nằm tại nhà cung cấp, cần có **bản đồ trách nhiệm**:
+When data sits at providers, build a **responsibility map**:
 
-- Ai **nhận yêu cầu** và xác định vai trò của mỗi bên?
-- Ai có quyền **chỉ thị tìm, sửa, xóa hoặc hạn chế dữ liệu** theo hợp đồng và quy định?
-- Vendor có cơ chế **search/export/deletion** và cung cấp bằng chứng thực hiện không?
-- Thời gian phản hồi vendor có đáp ứng **deadline tổng thể** được xác định không?
-- Dữ liệu đã chuyển tiếp tới **sub-processor** hay hệ thống phụ nào?
-- Khi vendor thay đổi, decommission hoặc hợp đồng chấm dứt, trách nhiệm dữ liệu còn tồn tại thế nào?
+- Who **receives requests** and determines each party's role?
+- Who holds authority to **instruct search, edit, deletion, or restriction** under contracts and regulations?
+- Does the vendor have **search/export/deletion** mechanisms and provide execution evidence?
+- Do vendor turnaround times meet the defined **overall deadline**?
+- Has data moved onward to **subprocessors** or auxiliary systems?
+- When vendors change, decommission, or contracts terminate, how do data duties persist?
 
-**Không tự suy** rằng vendor đã xóa chỉ vì API trả “accepted” hoặc một email ghi “completed”. Cần hiểu **ý nghĩa phản hồi, giới hạn, thẩm quyền và cơ chế kiểm chứng** đã được thỏa thuận.
+**Never assume** a vendor erased data just because an API returned "accepted" or an email said "completed". Understand **the agreed response semantics, limits, authority, and verification methods**.
 
-## 15. Đo hiệu quả vận hành và continuous assurance
+## 15. Measuring operational effectiveness and continuous assurance
 
-### 15.1. Những metric có ích
+### 15.1. Useful metrics
 
-| Metric | Câu hỏi | Điểm cần cảnh giác |
+| Metric | Question | What to watch out for |
 |---|---|---|
-| **Intake coverage** | Mọi kênh thuộc scope có chuyển yêu cầu thành case? | Chỉ đếm portal bỏ sót email/helpdesk |
-| **Verified requests** | Bao nhiêu case có xác minh đúng mức? | “Đã đăng nhập” không tự chứng minh quyền đại diện |
-| **Timeliness** | Bao nhiêu case được xử lý trong hạn được tính đúng? | Deadline khác theo quy định và điều kiện |
-| **System/source coverage** | Các nguồn cần tìm và xử lý có disposition? | Mẫu số không gồm vendor/log/backup sẽ đẹp giả |
-| **Fulfillment quality** | Kết quả đúng người, dữ liệu, quyền và giới hạn? | Thời gian nhanh không chứng minh kết quả đúng |
-| **Secure delivery failures** | Có link sai người/hết hạn sai/phơi dữ liệu? | Số sự cố thấp có thể do monitoring thiếu |
-| **Erasure/restriction propagation** | Downstream có thực hiện đúng quyết định? | Một cờ primary DB không đủ |
-| **Open/overdue findings** | Bao nhiêu case/control còn gap? | Ticket closed không đồng nghĩa retest pass |
-| **Exceptions/retention decisions** | Quyết định giữ/giới hạn có căn cứ và expiry? | Không gộp ngoại lệ thành PASS |
-| **Evidence freshness** | Test và cấu hình có còn khớp release/scope hiện tại? | Vendor và ứng dụng thay đổi làm bằng chứng cũ |
+| **Intake coverage** | Do all in-scope channels convert requests into cases? | Counting only portal misses email/helpdesk |
+| **Verified requests** | How many cases have appropriate verification? | "Logged in" does not prove representation authority |
+| **Timeliness** | How many cases resolved within properly calculated deadlines? | Deadlines vary by regulation and conditions |
+| **System/source coverage** | Do required search/handling sources have dispositions? | Denominators omitting vendors/logs/backups look falsely good |
+| **Fulfillment quality** | Results match right person, data, permissions, and limits? | Fast speed does not prove right results |
+| **Secure delivery failures** | Wrong-recipient links / wrong expiry / data leaks? | Low incidents may mean missing monitoring |
+| **Erasure/restriction propagation** | Does downstream enforce decisions accurately? | One primary DB flag is insufficient |
+| **Open/overdue findings** | How many cases/controls still have gaps? | Ticket closed does not mean retest passed |
+| **Exceptions/retention decisions** | Are retain/limit decisions substantiated with expiry? | Never lump exceptions into PASS |
+| **Evidence freshness** | Do tests and configs still match current release/scope? | Changing vendors and apps ages evidence |
 
-### 15.2. Ví dụ số liệu không được diễn giải quá mức
+### 15.2. Example metrics not to over-interpret
 
-Giả sử trong một kỳ có **80 yêu cầu được nhận từ tất cả kênh đã kiểm kê**, trong đó:
+Suppose a period receives **80 requests across all inventoried channels**, of which:
 
-- 60 case được đóng với bằng chứng đầy đủ trong phạm vi yêu cầu.
-- 10 case đang chờ **xác minh bổ sung hoặc quyết định có căn cứ**.
-- 6 case còn **connector/vendor gap** chưa hoàn tất.
-- 4 case được giải quyết một phần hoặc từ chối theo quyết định được phê duyệt nhưng chưa có bằng chứng phản hồi phù hợp để đánh giá đóng đúng quy trình.
+- 60 cases closed with complete evidence within request scope.
+- 10 cases awaiting **additional verification or substantiated decisions**.
+- 6 cases still have **incomplete connector/vendor gaps**.
+- 4 cases were partially fulfilled or denied under approved decisions yet lack proper response evidence to evaluate procedural closure.
 
 ```text
-Evidence-backed completed rate (theo giả định nêu) = 60 / 80 = 75%
+Evidence-backed completed rate (per stated assumptions) = 60 / 80 = 75%
 Pending identity/decision review = 10
 Unresolved source/vendor gaps = 6
 Other cases requiring closure evidence = 4
 ```
 
-**75% không tự chứng minh 25% còn lại vi phạm thời hạn**. Cần biết deadline riêng, lý do hợp lệ, thời điểm nhận và trạng thái từng case. Tương tự, một case **từ chối hợp pháp có thông báo đầy đủ** có thể được coi là xử lý đúng, không phải luôn là thất bại; ví dụ trên chỉ nói 4 case **chưa đủ bằng chứng đóng**, không đánh đồng từ chối với FAIL.
+**75% does not prove the remaining 25% breached deadlines.** You need individual deadlines, valid reasons, intake timestamps, and per-case statuses. Similarly, a **lawful refusal with complete notification** can count as properly handled, not always a failure; the example above merely notes 4 cases **lacked sufficient closure evidence**, never equating refusals with FAIL.
 
-**Mẫu số có thể sai** nếu tổng số 80 chỉ lấy portal mà bỏ yêu cầu nhận qua nhân viên hỗ trợ. Một chương trình assurance phải kiểm tra **tính đầy đủ của cả population yêu cầu** và **population nguồn dữ liệu cần xử lý**.
+**Denominators can be wrong** if the 80 total came only from the portal while ignoring requests sent to support agents. An assurance program must check **completeness of both the request population** and **the data source population needing handling**.
 
-### 15.3. Tái đánh giá sau những thay đổi nào?
+### 15.3. Which changes trigger reassessment?
 
-- Thêm app, DB, object storage, queue, data lake, logger hoặc **dữ liệu cá nhân mới**.
-- Thay identity graph, cấu trúc user IDs, liên kết tenant hoặc người đại diện.
-- Thêm vendor, thay hợp đồng, dịch vụ hỗ trợ hoặc sub-processor.
-- Thay retention, legal hold, quy tắc xóa, cách khôi phục backup.
-- Thay authentication, recovery, secure export hoặc session policies.
-- Thay marketing/consent systems hoặc logic xử lý tự động.
-- Phát hiện data breach, nhầm chủ thể, xóa sai dữ liệu hoặc request quá hạn.
-- Thay quy tắc pháp lý thực sự áp dụng hoặc cách cơ quan có thẩm quyền diễn giải mà tổ chức đã xác định.
-- Quy trình audit/assurance phát hiện thiếu population, thiếu evidence hoặc thất bại của workflow.
+- Adding apps, DBs, object storage, queues, data lakes, loggers, or **new personal data**.
+- Changing identity graphs, user ID structures, tenant links, or representatives.
+- Adding vendors, changing contracts, support services, or subprocessors.
+- Changing retention, legal holds, deletion rules, backup restore methods.
+- Changing authentication, recovery, secure exports, or session policies.
+- Changing marketing/consent systems or automated processing logic.
+- Discovering data breaches, subject mix-ups, wrong deletions, or overdue requests.
+- Changes to actually applicable legal rules or authoritative interpretations identified by the organization.
+- Audit/assurance discovering missing populations, missing evidence, or workflow failures.
 
-### 15.4. Chu trình đảm bảo liên tục
+### 15.4. Continuous assurance cycle
 
 ```mermaid
 flowchart TD
-    A["Applicable rights, purposes,<br/>data inventory và risk"] --> B["Requirements + decision matrix<br/>+ owners"]
-    B --> C["Secure DSR workflow,<br/>data connectors và evidence"]
+    A["Applicable rights, purposes,<br/>data inventory, and risks"] --> B["Requirements + decision matrix<br/>+ owners"]
+    B --> C["Secure DSR workflow,<br/>data connectors, and evidence"]
     C --> D["Case execution +<br/>verification"]
-    D --> E["Metrics, audit tests,<br/>coverage và findings"]
-    E --> F{"Có gap, incident,<br/>thay đổi hoặc quá hạn?"}
-    F -- "Có" --> G["Risk assessment,<br/>remediation và retest"]
+    D --> E["Metrics, audit tests,<br/>coverage, and findings"]
+    E --> F{"Any gaps, incidents,<br/>changes, or overdue items?"}
+    F -- "Yes" --> G["Risk assessment,<br/>remediation, and retest"]
     G --> B
-    F -- "Không" --> H["Assurance claim có scope<br/>và giám sát liên tục"]
+    F -- "No" --> H["Scoped assurance claim<br/>and continuous monitoring"]
     H --> A
 ```
 
-## 16. Tình huống tổng hợp: “Đã xóa dữ liệu” nhưng bản sao và vendor vẫn còn
+## 16. Synthesis scenario: "Data deleted" yet copies and vendors remain
 
-Một nền tảng thương mại điện tử có Customer API, Order DB, báo cáo BI và công cụ support SaaS. Người dùng gửi yêu cầu “xóa dữ liệu của tôi”. Portal cho nhân viên chọn account ID, bấm `Delete` và báo “Yêu cầu đã được xử lý thành công”.
+An e-commerce platform has a Customer API, Order DB, BI reports, and a support SaaS tool. A user requests "delete my data". The portal lets staff pick an account ID, click `Delete`, and report "Request processed successfully".
 
-Trong đợt privacy assurance, kiểm tra phát hiện:
+During privacy assurance, inspection finds:
 
-1. Chỉ có **Customer DB** được đánh dấu xóa; Order DB vẫn giữ hồ sơ thanh toán với nghĩa vụ lưu cần được xác định và ghi căn cứ.
-2. Support SaaS chứa **ảnh chụp giấy tờ, email, hội thoại và attachment**, nhưng không có trong data inventory dùng cho DSR.
-3. Marketing export CSV đã được gửi đến một vendor; không có luồng **thu hồi consent/suppression** tương ứng.
-4. Data warehouse có **bản sao pseudonymized** liên kết được về khách hàng qua mapping table, nhưng nhóm phát triển mặc định “ẩn tên là vô danh”.
-5. Backup cũ khi restore lại **hồi sinh account record** mà không áp deletion decision.
-6. Nhân viên đã gửi xác nhận “mọi dữ liệu đã bị xóa” dù **không kiểm tra source statuses**, không có decision record về retention và không có vendor acknowledgment.
+1. Only **Customer DB** was flagged deleted; Order DB still retains payment records with retention duties needing determination and recorded basis.
+2. Support SaaS holds **ID document photos, emails, chats, and attachments**, yet was absent from the DSR data inventory.
+3. Marketing export CSVs were sent to a vendor; no corresponding **consent withdrawal/suppression** flow exists.
+4. Data warehouse has **pseudonymized copies** linkable back to customers via a mapping table, yet developers assumed "nameless means anonymous".
+5. Old backups upon restore **resurrected account records** without applying deletion decisions.
+6. Staff sent confirmation "all data deleted" despite **not checking source statuses**, lacking retention decision records, and having no vendor acknowledgments.
 
-### 16.1. Xác định khoảng trống
+### 16.1. Identifying gaps
 
-| Phát hiện | Loại gap | Hệ quả đối với bảo đảm |
+| Discovery | Gap type | Assurance consequence |
 |---|---|---|
-| Xóa theo account ID mà không có scope toàn bộ | Identity mapping/data lineage | Có thể bỏ sót dữ liệu liên quan và nhầm subject |
-| Order DB còn dữ liệu | Retention/decision | Có thể cần giữ hợp lệ nhưng phải có quyết định và thông báo đúng |
-| Support SaaS không trong inventory | Discovery/vendor coordination | Không thể kết luận phạm vi tìm kiếm đầy đủ |
-| Marketing CSV chưa xử lý | Consent/processing propagation | Hoạt động cần ngừng có thể tiếp tục |
-| Dữ liệu giả danh còn liên kết | Classification and lineage | “Không có tên” không chứng minh dữ liệu không còn liên quan cá nhân |
-| Backup khôi phục record | Recovery/delete reconciliation | Xóa ở primary chưa đủ để duy trì kết quả |
-| Portal đóng case quá sớm | Operating effectiveness/evidence | “Completed” không được bằng chứng hỗ trợ |
+| Deleting by account ID without full scope | Identity mapping/data lineage | Can miss related data and hit wrong subject |
+| Order DB still holds data | Retention/decision | Valid retention may be needed, requiring proper decision and notice |
+| Support SaaS missing from inventory | Discovery/vendor coordination | Cannot conclude search scope is complete |
+| Marketing CSVs unhandled | Consent/processing propagation | Activities that should stop may continue |
+| Pseudonymized data still linkable | Classification and lineage | "No name" does not prove data is unrelated to individuals |
+| Backup restores records | Recovery/delete reconciliation | Primary deletion is insufficient to preserve results |
+| Portal closes case too early | Operating effectiveness/evidence | "Completed" is unsupported by evidence |
 
-### 16.2. Thiết kế lại quy trình
+### 16.2. Redesigning the workflow
 
-**Bước 1 — Xác minh và phạm vi:** Xác định chủ thể, danh tính/aliases, yêu cầu chính xác và quy định/điều kiện quyền. Không tự xóa trước khi rà soát dữ liệu cần giữ.
+**Step 1 — Verify and scope:** Identify subject, identities/aliases, exact request, and right rules/conditions. Never blindly delete before checking data required to be kept.
 
-**Bước 2 — Đối chiếu inventory:** Liệt kê Customer DB, Order DB, support SaaS, BI, CSV vendor, backup, logs và các hệ thống liên quan. Ghi unknown và assign owner.
+**Step 2 — Reconcile inventory:** List Customer DB, Order DB, support SaaS, BI, vendor CSVs, backups, logs, and related systems. Flag unknowns and assign owners.
 
-**Bước 3 — Quyết định theo từng dataset:** Privacy/legal và data owners xác định xóa, giữ, hạn chế hoặc xử lý khác có căn cứ; không dùng một flag toàn tài khoản.
+**Step 3 — Decide per dataset:** Privacy/legal and data owners determine deletion, retention, restriction, or other substantiated handling; avoid a single account-wide flag.
 
-**Bước 4 — Thực thi an toàn:** Dùng các connector có quyền giới hạn, ID đúng chủ thể, idempotency và version checks; tránh làm mất dữ liệu giao dịch buộc giữ.
+**Step 4 — Safe execution:** Use least-privilege connectors, right subject IDs, idempotency, and version checks; avoid destroying mandatory transaction data.
 
-**Bước 5 — Downstream/vendor:** Gửi quyết định cho bên nhận cần xử lý, ghi phản hồi, kiểm chứng mức có thể và escalation nếu thiếu.
+**Step 5 — Downstream/vendors:** Send decisions to recipients needing action, log responses, verify where possible, and escalate if missing.
 
-**Bước 6 — Backup và replay:** Thiết lập restore reconciliation, kiểm thử data resurrection và ghi điều kiện retention/hold.
+**Step 6 — Backups and replay:** Establish restore reconciliation, test data resurrection, and record retention/hold conditions.
 
-**Bước 7 — Secure response:** Chỉ phản hồi những gì thật sự được thực hiện, nội dung phải giữ có căn cứ và giới hạn liên quan theo nghĩa vụ. Không tuyên bố “mọi dữ liệu” khi chưa xác minh.
+**Step 7 — Secure response:** Report only what was genuinely done, substantiated retained items, and related limits per obligations. Never claim "all data" when unverified.
 
-**Bước 8 — Assurance retest:** Test một case giả lập xuyên hệ thống và kiểm tra case thực có bảo vệ dữ liệu; đánh giá source coverage, quyết định, thời gian và bằng chứng.
+**Step 8 — Assurance retest:** Test a simulated cross-system case and inspect real data-protected cases; evaluate source coverage, decisions, timing, and evidence.
 
-### 16.3. Kết luận assurance trước khắc phục
+### 16.3. Pre-remediation assurance conclusion
 
-> **Claim:** Với những case được kiểm tra, workflow đã tạo lệnh xóa hồ sơ từ Customer DB theo account ID trong phạm vi triển khai hiện hành.
+> **Claim:** For the inspected cases, the workflow issued profile deletion commands in Customer DB by account ID within current deployment scope.
 >
-> **Evidence:** Case records, Customer DB command logs và trạng thái bản ghi tại thời điểm kiểm tra.
+> **Evidence:** Case records, Customer DB command logs, and record states at inspection time.
 >
-> **Limitations:** Chưa đủ bằng chứng để kết luận yêu cầu xóa được xử lý đúng trên toàn hệ thống: thiếu identity/retention decision, support SaaS, marketing export, dữ liệu BI và backup reconciliation.
+> **Limitations:** Insufficient evidence to conclude deletion requests were properly handled system-wide: missing identity/retention decisions, support SaaS, marketing exports, BI data, and backup reconciliation.
 >
-> **Follow-up:** Mở findings, đánh giá rủi ro còn lại, gán control owners và hoàn thiện test end-to-end trước khi mở rộng kết luận.
+> **Follow-up:** Open findings, assess residual risk, assign control owners, and complete end-to-end tests before expanding conclusions.
 
-Đây là một kết luận **hẹp nhưng có căn cứ**, thay vì một chữ PASS chung chung che giấu dữ liệu còn tồn tại.
+This is a **narrow yet substantiated conclusion**, rather than a generic PASS hiding persisting data.
 
-## 17. Những sai lầm thường gặp
+## 17. Common mistakes
 
-| Sai lầm | Vì sao không đủ? | Hướng cải thiện |
+| Mistake | Why insufficient? | Improvement direction |
 |---|---|---|
-| Coi DSAR là mọi loại yêu cầu quyền | Không phân biệt access với sửa/xóa/phản đối | Phân loại quyền và điều kiện riêng |
-| Tự cho tất cả các quyền luôn áp dụng như nhau | Luật, bối cảnh và ngoại lệ khác nhau | Ma trận nghĩa vụ được privacy/legal xác nhận |
-| Chỉ kiểm tra email gửi request | Mạo danh và gửi dữ liệu nhạy cảm sai người | Risk-based verification, secure delivery |
-| Yêu cầu giấy tờ nhạy cảm cho mọi trường hợp | Thu thập quá mức và tạo dữ liệu mới cần bảo vệ | Xác minh tương xứng, tối thiểu hóa |
-| Không xác minh người đại diện | Người ngoài nhận dữ liệu vượt ủy quyền | Kiểm tra authority, thời hạn và scope |
-| Tìm dữ liệu theo một email hiện tại | Bỏ alias, tài khoản cũ và vendor copies | Identity mapping + data inventory/lineage |
-| Scanner lỗi được hiểu là “không có dữ liệu” | Tạo false negative và claim sai | UNKNOWN/DEGRADED, retry/escalation |
-| Export mọi dữ liệu trong DB | Lộ dữ liệu của người khác, secrets, ghi chú nội bộ không phù hợp | Quyền, redaction, review và tests |
-| Xóa toàn bộ khi có yêu cầu | Có thể sai nghĩa vụ giữ hoặc xóa dữ liệu của người khác | Retention/legal hold decision có căn cứ |
-| Xóa primary rồi nói “xóa hết” | Cache, queue, log, backup, vendor còn | Downstream disposition và restore safeguards |
-| Chỉ đổi cờ consent trên UI | Campaign và SaaS vẫn xử lý | Propagation và test thực tế |
-| Đóng case khi vendor nhận ticket | Chưa có kết quả hoặc phạm vi xác nhận | Acknowledgment + verification/escalation |
-| Dùng link export không hạn | Tạo điểm rò rỉ khi giao dữ liệu | Authz, expiration, revoke, logging |
-| Không phân biệt denied và failed | Từ chối đúng căn cứ vẫn có thể là xử lý hợp lệ | Trạng thái và decision record rõ |
-| Đồng nhất “đúng hạn” với “đúng” | Có thể gửi sai người hoặc thiếu dữ liệu | Quality/coverage checks bên cạnh thời gian |
-| Chỉ đếm case từ portal | Yêu cầu tới support không trong mẫu số | Reconcile tất cả intake channels |
-| Ghi raw PII trong ticket/audit | Tạo kho dữ liệu nhạy cảm không kiểm soát | Metadata/evidence refs và phân quyền |
-| Không cập nhật workflow khi thêm vendor/app | Nguồn mới không được tìm/xử lý | Change-triggered inventory và retest |
+| Treating DSAR as all right request types | Fails to separate access from edit/delete/object | Classify rights and separate conditions |
+| Assuming all rights always apply identically | Laws, contexts, and exceptions differ | Obligation matrix confirmed by privacy/legal |
+| Checking only sender email | Impersonation and sending sensitive data to wrong person | Risk-based verification, secure delivery |
+| Demanding sensitive ID docs for all cases | Over-collection creating new data to protect | Proportionate verification, minimization |
+| Not verifying representatives | Outsiders receive data beyond authorization | Check authority, expiry, and scope |
+| Searching only by one current email | Misses aliases, old accounts, and vendor copies | Identity mapping + data inventory/lineage |
+| Failing scanner treated as "no data" | Creates false negatives and false claims | UNKNOWN/DEGRADED, retry/escalation |
+| Exporting all DB data | Leaks others' data, secrets, improper internal notes | Permissions, redaction, review, and tests |
+| Deleting everything on request | May breach retention duties or delete others' data | Substantiated retention/legal hold decisions |
+| Deleting primary then saying "all deleted" | Caches, queues, logs, backups, vendors remain | Downstream disposition and restore safeguards |
+| Only flipping UI consent flag | Campaigns and SaaS still process | Propagation and actual testing |
+| Closing case when vendor accepts ticket | No outcome or confirmed scope yet | Acknowledgment + verification/escalation |
+| Unbounded export download links | Creates leak point during delivery | Authz, expiration, revocation, logging |
+| Failing to distinguish denied vs. failed | Substantiated refusals can still be valid handling | Clear statuses and decision records |
+| Equating "on time" with "right" | May send to wrong person or omit data | Quality/coverage checks alongside timing |
+| Counting only portal cases | Support requests missing from denominator | Reconcile all intake channels |
+| Logging raw PII in tickets/audits | Creates uncontrolled sensitive data stores | Metadata/evidence refs and access control |
+| Not updating workflow on new vendor/app | New sources missed by search/handling | Change-triggered inventory and retests |
 
-## 18. Bài tập thực hành
+## 18. Practical exercises
 
-### Bài tập 1 — Phân loại yêu cầu và quyền
+### Exercise 1 — Classifying requests and rights
 
-Một khách hàng gửi email: “Hãy cho tôi biết các dữ liệu các bạn đang lưu, sửa địa chỉ giao hàng sai và ngừng dùng email của tôi cho quảng cáo”. Nhân viên support định gộp tất cả thành “yêu cầu xóa dữ liệu”.
+A customer emails: "Tell me what data you store on me, fix my wrong shipping address, and stop using my email for ads." Support wants to merge it all into a "data deletion request".
 
-**Yêu cầu:** Phân loại các quyền riêng biệt có thể được đề nghị, mô tả **điều kiện cần xác nhận**, những hệ thống chịu trách nhiệm, cách xác minh chủ thể và bằng chứng cho từng kết quả. Giải thích vì sao không được thay thế một quyền bằng quyền khác cho tiện vận hành.
+**Task:** Classify the distinct rights potentially invoked, describe **conditions to verify**, accountable systems, subject verification, and evidence for each outcome. Explain why one right cannot replace another for operational convenience.
 
-### Bài tập 2 — Threat model cho một DSAR giả mạo
+### Exercise 2 — Threat model for a spoofed DSAR
 
-Một người chỉ biết tên, email và vài chi tiết đơn hàng của nạn nhân muốn lấy file lịch sử mua sắm thông qua chức năng “Download my data”.
+Someone knowing only a victim's name, email, and a few order details wants the purchase history file via "Download my data".
 
-**Yêu cầu:** Xác định trust boundaries và những điểm attacker có thể lợi dụng từ **intake, identity verification, search, export và delivery**; viết ít nhất **sáu security controls** và hai negative tests. Đề xuất bằng chứng để auditor xác minh không lộ dữ liệu cross-tenant.
+**Task:** Identify trust boundaries and attacker leverage points across **intake, identity verification, search, export, and delivery**; write at least **six security controls** and two negative tests. Propose evidence for auditors to verify no cross-tenant leaks.
 
-**Gợi ý:** Authentication đúng tài khoản chưa chắc chứng minh được quyền đại diện cho người khác hoặc quyền nhận tất cả dữ liệu trong giao dịch chung.
+**Hint:** Valid login to one account does not prove authority to represent someone else or receive all data in shared transactions.
 
-### Bài tập 3 — Quyết định xóa và retention
+### Exercise 3 — Erasure and retention decisions
 
-Một chủ thể yêu cầu xóa dữ liệu. Hệ thống có Customer DB, sổ giao dịch đã thanh toán, support attachment, analytics cache và backup. Một số hồ sơ giao dịch thuộc nghĩa vụ lưu và một phần đang trong legal hold đã được xác nhận.
+A subject requests data erasure. The system holds Customer DB, settled transaction ledgers, support attachments, analytics caches, and backups. Some transaction records fall under retention obligations and part is under a confirmed legal hold.
 
-**Yêu cầu:** Lập ma trận **dataset – quyết định đề xuất – căn cứ cần privacy/legal xác nhận – technical action – owner – evidence – limitation**. Nêu vì sao không thể xóa mọi thứ ngay hoặc ngược lại từ chối toàn bộ mà không đánh giá riêng.
+**Task:** Build a matrix of **dataset – proposed decision – basis needing privacy/legal confirmation – technical action – owner – evidence – limitation**. Explain why you cannot delete everything immediately or reject everything outright without per-item review.
 
-### Bài tập 4 — Kiểm tra completeness và vendor
+### Exercise 4 — Checking completeness and vendors
 
-Data inventory có năm nguồn thuộc scope; hệ thống DSR hiện chỉ kết nối ba nguồn. Một nguồn là SaaS hỗ trợ, một nguồn là CSV export sang analytics vendor. Dashboard ghi “100% request fulfilled” vì tất cả lệnh chạy trên ba connector đã thành công.
+Data inventory lists five in-scope sources; the DSR system connects only three. One missing source is support SaaS, one is CSV exports to an analytics vendor. Dashboard reports "100% requests fulfilled" because jobs succeeded on all three connected connectors.
 
-**Yêu cầu:** Chỉ ra **mẫu số sai** và cách báo cáo coverage đúng, viết hai findings có owner và retest criteria, thiết kế cơ chế tracking vendor acknowledgments. Giải thích cần test gì trước khi đánh dấu case đã đáp ứng toàn phạm vi.
+**Task:** Point out the **flawed denominator** and how to report coverage accurately, write two findings with owners and retest criteria, and design a vendor acknowledgment tracking mechanism. Explain what must be tested before marking a case full-scope complete.
 
-### Bài tập 5 — Kiểm thử dữ liệu sống lại sau restore
+### Exercise 5 — Testing data resurrection after restore
 
-Record C100 đã bị xóa theo một quyết định hợp lệ. Sau sự cố, hệ thống khôi phục backup từ trước ngày xóa và replay queue với những event cũ.
+Record C100 was erased under a valid decision. After an outage, the system restores a pre-erasure backup and replays old queue events.
 
-**Yêu cầu:** Đề xuất mô hình **deletion ledger/tombstone, restore reconciliation, access restriction trong khi khôi phục, idempotency và audit evidence**. Viết ba kịch bản test, gồm trường hợp dữ liệu bị tái tạo trái ý và trường hợp record cần giữ theo ngoại lệ khác.
+**Task:** Propose a design for **deletion ledger/tombstone, restore reconciliation, access restriction during recovery, idempotency, and audit evidence**. Write three test scenarios, including unintended re-creation and a record kept under another exception.
 
-### Bài tập 6 — Tính và diễn giải metric
+### Exercise 6 — Calculating and interpreting metrics
 
-Trong kỳ có 80 yêu cầu thuộc scope, 60 case hoàn tất có bằng chứng, 10 chờ xác minh/đánh giá, 6 còn vendor/source gap và 4 thiếu hồ sơ phản hồi. Một kênh support khác chưa được đối chiếu nên có thể có thêm yêu cầu.
+In a period, 80 requests are in scope: 60 closed with evidence, 10 awaiting verification/review, 6 with vendor/source gaps, and 4 missing response records. Another support channel was never reconciled so more requests may exist.
 
-**Yêu cầu:** Tính **evidence-backed completion rate** trên tập 80 đã biết, giải thích giới hạn của nó và thiết kế các metric riêng cho **intake completeness, đúng hạn, source coverage, secure delivery và quality**. Nêu vì sao một case từ chối đúng căn cứ không tự là FAIL.
+**Task:** Calculate **evidence-backed completion rate** on the known 80, explain its limits, and design separate metrics for **intake completeness, timeliness, source coverage, secure delivery, and quality**. Explain why a substantiated refusal is not automatically FAIL.
 
-### Bài tập 7 — Thiết kế case workflow và kiểm thử
+### Exercise 7 — Designing case workflow and tests
 
-Hệ thống nhận yêu cầu sửa số điện thoại. Khách hàng có hai account IDs, một alias cũ, marketing SaaS và CRM. Chỉ Customer DB đang nhận lệnh cập nhật.
+The system receives a phone number correction request. The customer has two account IDs, an old alias, marketing SaaS, and CRM. Only Customer DB currently receives the update.
 
-**Yêu cầu:** Thiết kế state machine và search plan, nêu cách xác minh account mapping, authoritative source, đồng bộ downstream, error paths và bằng chứng expected/actual. Viết Gherkin cho hai case: **đúng chủ thể được cập nhật đầy đủ** và **một nguồn lỗi không được tính là hoàn tất**.
+**Task:** Design the state machine and search plan, specifying account mapping verification, authoritative source, downstream sync, error paths, and expected/actual evidence. Write Gherkin for two cases: **right subject updated completely** and **a failing source cannot count as complete**.
 
-### Bài tập 8 — Viết kết luận Claim–Argument–Evidence
+### Exercise 8 — Writing Claim–Argument–Evidence conclusions
 
-Đội kỹ thuật có screenshot biểu mẫu DSR, log API trả 200 và báo cáo “100% đã hoàn tất”. Chưa có identity verification record, vendor responses, source dispositions hoặc test disclosure cho người thứ ba.
+Engineering has DSR form screenshots, API 200 logs, and a "100% completed" report. Missing are identity verification records, vendor responses, source dispositions, or third-party disclosure checks.
 
-**Yêu cầu:** Viết kết luận assurance **chỉ trong phạm vi bằng chứng hiện có**, tối thiểu năm phép kiểm tra bổ sung và danh sách findings phải quản lý. Phân biệt rõ **control defined, implemented và operating effectively**.
+**Task:** Write an assurance conclusion **strictly within existing evidence**, at least five additional checks, and a list of findings to manage. Distinguish **control defined, implemented, and operating effectively**.
 
-## 19. Checklist Data subject rights phục vụ privacy assurance
+## 19. Data subject rights checklist for privacy assurance
 
-- **Nghĩa vụ:** Những quyền, điều kiện, ngoại lệ, thời hạn và vai trò pháp lý thực sự áp dụng đã được xác định chưa?
-- **Intake:** Tất cả kênh tiếp nhận thuộc scope được nhận diện và có case ID, owner, quy tắc deadline chưa?
-- **Identity:** Người yêu cầu/đại diện đã được xác minh đúng mức; có tránh thu thập quá mức thông tin định danh không?
-- **Authorization:** Search/response/action có giới hạn đúng chủ thể, tenant, mục đích và quyền đại diện không?
-- **Data inventory:** Đã bao gồm primary DB, logs, exports, cache, analytics, queue, backups, SaaS, vendor và hệ thống cũ chưa?
-- **Identity mapping:** Có tìm theo aliases/IDs đáng tin, kiểm tra kết quả khớp sai và dữ liệu người khác không?
-- **Decision:** Từng quyền có điều kiện, retention/legal hold, ngoại lệ và reviewer đúng thẩm quyền không?
-- **Fulfillment:** Có expected/actual và nguồn authoritative xác minh sau khi sửa, xóa, hạn chế hoặc chuyển dữ liệu không?
-- **Downstream:** Người nhận, processor/vendor và các bản sao có disposition/acknowledgment/tracking rõ không?
-- **Restore:** Dữ liệu đã xử lý có thể hồi sinh do backup hoặc event replay không; có test ngăn điều đó?
-- **Delivery:** File export có redaction, secure channel, link lifecycle, người nhận đúng và audit không?
-- **Evidence:** Có đủ policy version, inventory version, case timestamps, nguồn, actual results và giới hạn mà không lộ raw PII?
-- **Quality:** Có test mạo danh, cross-tenant, missing source, wrong-record deletion, legal hold, vendor failure và recovery chưa?
-- **Governance:** Privacy/legal, data/system owner, control owner, case manager, risk owner và assurance reviewer có trách nhiệm/thẩm quyền rõ không?
-- **Metrics:** Có báo đúng mẫu số của intake, rights, source coverage, timeliness, quality và findings không?
-- **Exceptions:** Từ chối/hạn chế hợp lệ có căn cứ; những điểm không đạt được ghi finding và không bị đổi thành PASS không?
-- **Continuous assurance:** Thay app, schema, vendor, consent/retention, identity mapping hoặc incident có kích hoạt rà soát và retest không?
+- **Obligations:** Have actually applicable rights, conditions, exceptions, deadlines, and legal roles been identified?
+- **Intake:** Are all in-scope intake channels recognized with case IDs, owners, and deadline rules?
+- **Identity:** Are requesters/representatives verified proportionately without over-collecting ID info?
+- **Authorization:** Are searches/responses/actions restricted to exact subject, tenant, purpose, and delegation authority?
+- **Data inventory:** Are primary DB, logs, exports, caches, analytics, queues, backups, SaaS, vendors, and legacy systems included?
+- **Identity mapping:** Does search use trusted aliases/IDs, checking false matches and others' data?
+- **Decision:** Does each right have conditions, retention/legal holds, exceptions, and empowered reviewers?
+- **Fulfillment:** Are expected/actual and authoritative sources verified after editing, deleting, restricting, or porting?
+- **Downstream:** Do recipients, processors/vendors, and copies have clear dispositions/acknowledgments/tracking?
+- **Restore:** Could handled data resurrect via backups or event replay; are there tests preventing it?
+- **Delivery:** Do export files have redaction, secure channels, link lifecycles, verified recipients, and audits?
+- **Evidence:** Are policy versions, inventory versions, case timestamps, sources, actual results, and limits present without leaking raw PII?
+- **Quality:** Are impersonation, cross-tenant, missing sources, wrong-record deletion, legal holds, vendor failures, and recovery tested?
+- **Governance:** Do privacy/legal, data/system owners, control owners, case managers, risk owners, and assurance reviewers have clear accountability/authority?
+- **Metrics:** Are accurate denominators reported for intake, rights, source coverage, timeliness, quality, and findings?
+- **Exceptions:** Do valid refusals/restrictions have sound bases; are unmet items logged as findings rather than flipped to PASS?
+- **Continuous assurance:** Do changes in apps, schemas, vendors, consent/retention, identity mapping, or incidents trigger reviews and retests?
 
-**Điều cần ghi nhớ:** **Data subject rights** không được thực thi chỉ bằng một form “Download/Delete my data”. Privacy assurance đòi hỏi **đúng quyền theo nghĩa vụ áp dụng, đúng chủ thể, đúng dữ liệu và mục đích, đúng quyết định/ngoại lệ, đúng hành động trên các bản sao/bên nhận và đúng kênh phản hồi**. Kết luận chỉ đáng tin khi có **bằng chứng truy vết và kiểm thử end-to-end**, công bố rõ nơi chưa kiểm chứng và theo dõi khắc phục liên tục trong vòng đời hệ thống.
+**Takeaway:** **Data subject rights** are not fulfilled simply by a "Download/Delete my data" form. Privacy assurance requires **right rights per applicable obligations, right subject, right data and purpose, right decisions/exceptions, right actions across copies/recipients, and right response channels**. Conclusions are credible only with **traceable evidence and end-to-end testing**, transparently disclosing unverified areas and continuously tracking remediation across the system lifecycle.

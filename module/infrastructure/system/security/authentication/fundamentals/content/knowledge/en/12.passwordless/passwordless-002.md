@@ -1,354 +1,354 @@
 # Authenticator-based login
 
-## 1. Đăng nhập dựa trên authenticator là gì?
+## 1. What is authenticator-based login?
 
-**Authenticator-based login** là cách xác thực trong đó một thành phần xác thực (*authenticator*) giữ hoặc sử dụng credential để chứng minh người dùng đang kiểm soát credential đã đăng ký với dịch vụ. Authenticator có thể là phần cứng bảo mật, thành phần bảo mật tích hợp trong điện thoại/máy tính, hoặc ứng dụng xác thực.
+**Authenticator-based login** is an authentication approach in which an authentication component (*authenticator*) holds or uses a credential to prove the user controls a credential registered with the service. An authenticator can be hardware security token, a secure component built into a phone or computer, or an authenticator app.
 
-Trong bối cảnh **passwordless**, cách triển khai tiêu biểu là **passkey/FIDO2/WebAuthn**: khi đăng ký, thiết bị tạo một cặp khóa mật mã. Khóa riêng được giữ trong authenticator; dịch vụ (relying party, RP) lưu khóa công khai. Khi đăng nhập, RP gửi challenge mới và authenticator dùng khóa riêng tạo chữ ký. RP kiểm tra chữ ký bằng khóa công khai đã đăng ký.
+In a **passwordless** context, the typical implementation is **passkey/FIDO2/WebAuthn**: at registration, the device creates a cryptographic key pair. The private key stays inside the authenticator; the service (relying party, RP) stores the public key. At sign-in, the RP sends a fresh challenge and the authenticator uses the private key to generate a signature. The RP verifies the signature using the registered public key.
 
-Điểm khác biệt quan trọng là dịch vụ không cần nhận hoặc lưu mật khẩu dùng chung với người dùng. Với WebAuthn được triển khai đúng, credential còn được ràng buộc với RP ID và origin, giúp chống các trang phishing giả mạo tên miền.
+The critical difference is that the service does not need to receive or store a shared password with the user. With properly implemented WebAuthn, the credential is also bound to the RP ID and origin, helping prevent phishing sites that impersonate the domain.
 
-Tuy nhiên, không phải mọi lần đăng nhập có ứng dụng authenticator đều là passwordless:
+However, not every login involving an authenticator app is passwordless:
 
-| Phương thức | Authenticator làm gì? | Có phải passwordless theo nghĩa passkey? |
+| Method | What does the authenticator do? | Is it passwordless in the passkey sense? |
 | --- | --- | --- |
-| **Passkey/WebAuthn** | Giữ khóa riêng và ký challenge của RP. | Có; có thể thay mật khẩu bằng xác thực khóa công khai. |
-| **Security key FIDO2** | Thiết bị phần cứng giữ khóa riêng và thực hiện thao tác mật mã. | Có; người dùng có thể xác minh bằng chạm, PIN hoặc phương thức hỗ trợ. |
-| **Ứng dụng TOTP** | Tạo mã dựa trên secret chia sẻ và thời gian. | Không tự động; thường là yếu tố bổ sung cho mật khẩu. |
-| **Ứng dụng push approval** | Nhận yêu cầu và gửi quyết định chấp thuận. | Không nhất thiết; có thể là MFA hoặc step-up. |
-| **Sinh trắc học trên thiết bị** | Mở khóa cục bộ để cho phép authenticator sử dụng credential. | Có thể là một phần của passkey; RP thường không nhận dữ liệu sinh trắc học. |
+| **Passkey/WebAuthn** | Holds the private key and signs the RP's challenge. | Yes; can replace passwords with public-key authentication. |
+| **FIDO2 security key** | Hardware device holds the private key and performs cryptographic operations. | Yes; the user can verify via touch, PIN, or a supported method. |
+| **TOTP app** | Generates codes from a shared secret and current time. | Not automatically; usually an additional factor alongside a password. |
+| **Push approval app** | Receives a request and sends an approval decision. | Not necessarily; may serve as MFA or step-up. |
+| **On-device biometrics** | Unlocks locally to allow the authenticator to use a credential. | Can be part of a passkey; the RP usually does not receive biometric data. |
 
-Trong module `SECURITY_AUTHENTICATION_FUNDAMENTALS`, cần nhìn authenticator như một mắt xích của toàn bộ vòng đời xác thực: đăng ký credential, xác minh đăng nhập, cấp phiên, quản lý thiết bị, thu hồi và khôi phục tài khoản.
+Within the `SECURITY_AUTHENTICATION_FUNDAMENTALS` module, an authenticator should be viewed as one link in the entire authentication lifecycle: credential registration, sign-in verification, session issuance, device management, revocation, and account recovery.
 
-## 2. Các thành phần và ranh giới tin cậy
+## 2. Components and trust boundaries
 
-Một luồng passkey điển hình có các thành phần:
+A typical passkey flow involves these components:
 
-- **Người dùng:** chọn tài khoản hoặc phương thức đăng nhập và thực hiện xác minh trên thiết bị.
-- **Authenticator:** thành phần tạo và giữ credential; có thể là authenticator nền tảng (*platform authenticator*) hoặc thiết bị chuyển vùng (*roaming authenticator*).
-- **Client:** trình duyệt hoặc ứng dụng gọi API WebAuthn và chuyển kết quả giữa authenticator với RP.
-- **Relying party (RP):** website/dịch vụ đăng ký credential và xác minh response.
-- **Credential store:** nơi RP lưu credential ID, public key, metadata và liên kết với tài khoản.
-- **Session service:** cấp và quản lý phiên sau khi xác thực thành công.
+- **User:** selects an account or sign-in method and performs on-device verification.
+- **Authenticator:** component that creates and holds credentials; may be a *platform authenticator* or a *roaming authenticator*.
+- **Client:** browser or app that invokes the WebAuthn API and passes results between the authenticator and the RP.
+- **Relying party (RP):** website/service that registers credentials and verifies responses.
+- **Credential store:** where the RP stores the credential ID, public key, metadata, and account association.
+- **Session service:** issues and manages sessions after successful authentication.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> C["Browser / Client"]
+    U["User"] --> C["Browser / Client"]
     C --> A["Authenticator"]
-    A -->|Private key: ký cục bộ| A
+    A -->|Private key: signs locally| A
     C -->|Challenge / assertion| R["Relying Party"]
     R --> S["Credential store: public key"]
-    R --> P["Authorization và session"]
-    P --> X["API / tài nguyên"]
+    R --> P["Authorization and session"]
+    P --> X["API / resources"]
 ~~~
 
-Khóa riêng không nên rời authenticator theo quy trình thông thường. RP chỉ cần public key và response đã ký để xác minh. Trình duyệt/client là một ranh giới quan trọng: nó phải thực thi quy tắc origin và chuyển tiếp dữ liệu đúng theo WebAuthn. Server vẫn phải kiểm tra đầy đủ response; không được tin rằng client đã kiểm tra mọi thứ.
+The private key should not leave the authenticator under normal operation. The RP only needs the public key and signed response to verify. The browser/client is an important boundary: it must enforce origin rules and relay data properly per WebAuthn. The server must still validate the full response; never trust that the client has checked everything.
 
-**Sinh trắc học thường được xử lý cục bộ.** Khi thiết bị yêu cầu vân tay, khuôn mặt hoặc PIN, kết quả thường chỉ cho phép authenticator sử dụng khóa. RP nhận cờ xác minh người dùng và chữ ký, không nhận mẫu vân tay/khuôn mặt. Điều này giảm việc tập trung dữ liệu sinh trắc học ở server, nhưng không có nghĩa thiết bị không lưu hoặc xử lý dữ liệu sinh trắc học.
+**Biometrics are usually processed locally.** When a device asks for a fingerprint, face, or PIN, the result typically only authorizes the authenticator to use the key. The RP receives user verification flags and a signature, not fingerprint/face templates. This reduces centralization of biometric data on servers, though it does not mean the device itself does not store or process biometric data.
 
-## 3. Các loại authenticator
+## 3. Types of authenticators
 
-### 3.1. Platform authenticator
+### 3.1. Platform authenticators
 
-Platform authenticator tích hợp trong thiết bị, hệ điều hành hoặc vùng bảo mật của thiết bị, ví dụ cơ chế xác thực sinh trắc học/PIN và kho khóa được hệ điều hành bảo vệ. Người dùng có thể đăng nhập trên chính điện thoại hoặc máy tính mà không cắm thiết bị riêng.
+A platform authenticator is built into the device, operating system, or hardware security enclave—for example, biometric/PIN verification combined with an OS-protected keystore. Users can sign in directly on their phone or computer without plugging in a separate device.
 
-Ưu điểm:
+Advantages:
 
-- Trải nghiệm thuận tiện, có thể tận dụng màn hình khóa và xác minh cục bộ.
-- Khóa riêng có thể được bảo vệ bởi phần cứng bảo mật hoặc vùng thực thi đáng tin cậy tùy thiết bị.
-- Hỗ trợ luồng đăng nhập liền mạch và có thể đồng bộ passkey qua hệ sinh thái được người dùng chọn.
+- Smooth user experience that leverages the lock screen and local verification.
+- Private keys can be protected by secure hardware or a trusted execution environment, depending on the device.
+- Supports seamless sign-in flows and can sync passkeys through a user-chosen ecosystem.
 
-Giới hạn:
+Limitations:
 
-- Mức bảo vệ khóa phụ thuộc nền tảng, cấu hình và trạng thái thiết bị.
-- Mất thiết bị, khôi phục tài khoản nền tảng hoặc malware chiếm phiên có thể ảnh hưởng đến khả năng truy cập.
-- Không thể giả định mọi platform authenticator đều có cùng mức chống trích xuất khóa hoặc cùng chính sách xác minh người dùng.
+- Key protection strength depends on the platform, configuration, and device state.
+- Device loss, platform account recovery, or session-hijacking malware can impact access.
+- You cannot assume every platform authenticator offers the same resistance to key extraction or the same user verification policy.
 
-### 3.2. Roaming authenticator và security key
+### 3.2. Roaming authenticators and security keys
 
-Roaming authenticator là thiết bị xác thực bên ngoài có thể dùng với nhiều client, ví dụ security key kết nối USB, NFC hoặc Bluetooth. Khóa riêng được quản lý trên thiết bị; người dùng có thể cần chạm vào thiết bị, nhập PIN hoặc thực hiện thao tác xác minh.
+A roaming authenticator is an external authentication device usable across multiple clients, such as a security key connected over USB, NFC, or Bluetooth. Private keys are managed on the device; users may need to touch the device, enter a PIN, or perform a verification gesture.
 
-Ưu điểm là có thể tách credential khỏi máy tính đang sử dụng và mang theo giữa các thiết bị. Đây là lựa chọn hữu ích cho tài khoản đặc quyền hoặc môi trường yêu cầu thiết bị xác thực riêng.
+The advantage is separating the credential from the computer in use and carrying it across devices. This is a useful choice for privileged accounts or environments requiring dedicated authentication hardware.
 
-Giới hạn gồm mất thiết bị, hỏng phần cứng, nguy cơ bị đánh cắp, khả năng tương thích cổng/kết nối và nhu cầu đăng ký ít nhất một phương thức dự phòng. Một security key vẫn không sửa được lỗi authorization, session hijacking hoặc quy trình recovery yếu.
+Limitations include device loss, hardware failure, theft risk, port/connector compatibility, and the need to register at least one backup method. A security key still cannot fix authorization bugs, session hijacking, or weak recovery workflows.
 
-### 3.3. Synced passkey và device-bound credential
+### 3.3. Synced passkeys and device-bound credentials
 
-Passkey có thể được thiết kế theo hướng:
+Passkeys can follow different designs:
 
-- **Device-bound:** credential gắn với một authenticator/thiết bị cụ thể, khóa riêng không được đồng bộ theo cơ chế passkey thông thường. Mất thiết bị có thể cần dùng credential dự phòng hoặc proofing lại.
-- **Synced passkey:** credential có thể được đồng bộ giữa các thiết bị qua hệ sinh thái tài khoản của nhà cung cấp. Việc đồng bộ giúp phục hồi và sử dụng đa thiết bị dễ hơn, nhưng độ tin cậy còn phụ thuộc bảo mật tài khoản nền tảng, quy trình khôi phục và cách bảo vệ bản sao khóa.
+- **Device-bound:** the credential is bound to a specific authenticator/device, and the private key is not synced via standard passkey mechanisms. Losing the device may require using a backup credential or re-proofing.
+- **Synced passkey:** the credential can sync across devices via a provider's account ecosystem. Syncing simplifies recovery and multi-device use, but trustworthiness also depends on platform account security, recovery workflows, and how key copies are protected.
 
-Hai kiểu có trade-off khác nhau. Device-bound có thể phù hợp yêu cầu kiểm soát thiết bị chặt hơn nhưng tăng rủi ro mất quyền truy cập khi thiết bị hỏng. Synced passkey cải thiện khả năng tiếp cận và khôi phục nhưng đưa thêm một ranh giới tin cậy vào hệ sinh thái đồng bộ. Không nên tuyên bố một kiểu luôn an toàn hơn trong mọi bối cảnh.
+Both approaches have trade-offs. Device-bound fits stricter device-control requirements but increases lockout risk if hardware fails. Synced passkeys improve accessibility and recovery but introduce another trust boundary in the sync ecosystem. Neither should be claimed universally more secure in every context.
 
-WebAuthn có các cờ backup eligibility và backup state để biểu thị một số đặc tính liên quan đến khả năng sao lưu/đồng bộ của credential. RP có thể lưu và dùng chúng theo chính sách, nhưng không nên suy diễn quá mức từ một cờ đơn lẻ hoặc coi nó là bằng chứng tuyệt đối về cách khóa được bảo vệ.
+WebAuthn defines backup eligibility and backup state flags to indicate certain properties about a credential's backup/sync capability. RPs may store and evaluate them per policy, but should not over-interpret a single flag or treat it as absolute proof of how a key is protected.
 
-## 4. Đăng ký authenticator: tạo và gắn credential
+## 4. Authenticator registration: creating and binding credentials
 
-Trước khi người dùng đăng nhập bằng passkey, RP cần **đăng ký credential** và gắn public key với đúng tài khoản. Việc này thường diễn ra sau khi người dùng đã xác thực bằng một phương thức hiện có, được mời đăng ký theo quy trình proofing, hoặc được cấp tài khoản bởi tổ chức.
+Before a user signs in with a passkey, the RP needs to **register the credential** and bind its public key to the right account. This typically happens after the user authenticates with an existing method, is invited via a proofing workflow, or is provisioned an account by an organization.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser / Client
     participant A as Authenticator
     participant RP as Relying Party
-    U->>B: Chọn đăng ký passkey cho tài khoản
-    B->>RP: Yêu cầu options đăng ký
-    RP->>RP: Tạo challenge và lưu flow/expiry
+    U->>B: Choose to register passkey for account
+    B->>RP: Request registration options
+    RP->>RP: Generate challenge and store flow/expiry
     RP-->>B: PublicKeyCredentialCreationOptions
     B->>A: navigator.credentials.create()
-    A->>A: Tạo credential key pair và xác minh cục bộ
+    A->>A: Generate credential key pair and verify locally
     A-->>B: Attestation / credential response
-    B->>RP: Gửi response đăng ký
-    RP->>RP: Kiểm tra challenge, origin, RP ID, dữ liệu và policy
-    RP->>RP: Lưu credential ID + public key + metadata
-    RP-->>U: Đăng ký thành công
+    B->>RP: Send registration response
+    RP->>RP: Verify challenge, origin, RP ID, data, and policy
+    RP->>RP: Store credential ID + public key + metadata
+    RP-->>U: Registration succeeded
 ~~~
 
-Các bước chính:
+Key steps:
 
-1. Người dùng đã được xác định tài khoản cần đăng ký; RP kiểm tra họ có quyền thêm authenticator vào tài khoản đó không.
-2. RP tạo challenge ngẫu nhiên, thời hạn và flow ID; lưu trạng thái ở phía server.
-3. RP trả về các options như RP ID, user ID không nhạy cảm, user name/display name, thuật toán được chấp nhận, danh sách credential loại trừ nếu phù hợp, authenticator selection và chính sách user verification.
-4. Client gọi WebAuthn API; authenticator tạo credential và trả về credential ID cùng public key trong cấu trúc response.
-5. RP xác minh challenge, origin, RP ID hash, cấu trúc authenticator data, chữ ký/attestation theo chính sách và các thuộc tính bắt buộc.
-6. RP lưu public key, credential ID, chủ tài khoản, thời điểm đăng ký và metadata cần thiết; không lưu private key.
+1. The user's account to enroll is identified; the RP verifies they are authorized to add an authenticator to that account.
+2. The RP generates a random challenge, expiration, and flow ID, storing state server-side.
+3. The RP returns options such as RP ID, non-sensitive user ID, username/display name, accepted algorithms, exclude-credentials list if appropriate, authenticator selection, and user verification policy.
+4. The client calls the WebAuthn API; the authenticator creates the credential and returns the credential ID and public key in the response structure.
+5. The RP verifies challenge, origin, RP ID hash, authenticator data structure, signature/attestation per policy, and required attributes.
+6. The RP stores the public key, credential ID, account owner, registration timestamp, and required metadata; it never stores the private key.
 
-**Attestation** có thể cung cấp thông tin về nguồn gốc hoặc loại authenticator, tùy định dạng và chính sách. Nhiều dịch vụ tiêu dùng không cần xác minh danh tính model thiết bị và có thể dùng chính sách attestation hạn chế để giảm thu thập dữ liệu thiết bị. Chỉ yêu cầu attestation cụ thể khi có nhu cầu bảo đảm rõ ràng; phải cân nhắc quyền riêng tư, tương thích và tác động đến người dùng.
+**Attestation** can provide information about the authenticator's provenance or model, depending on format and policy. Many consumer services do not need to verify device models and can use a constrained attestation policy to minimize device data collection. Require specific attestation only when there is a clear assurance need; weigh privacy, compatibility, and user impact.
 
-Một RP không nên cho phép bất kỳ ai thêm passkey mới chỉ vì họ biết email hoặc username. Bước thêm credential có thể tạo quyền truy cập lâu dài, do đó phải được bảo vệ như một hành động bảo mật nhạy cảm.
+An RP must not let just anyone add a new passkey simply because they know an email or username. Adding a credential can create long-lived access and must be protected as a sensitive security action.
 
-## 5. Đăng nhập bằng authenticator
+## 5. Signing in with an authenticator
 
-Trong luồng assertion/authentication, RP tạo challenge mới cho mỗi lần đăng nhập. Client gọi WebAuthn API để authenticator ký dữ liệu xác thực bằng private key tương ứng.
+In the assertion/authentication flow, the RP generates a fresh challenge for each login. The client calls the WebAuthn API so the authenticator signs the authentication data with the corresponding private key.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser
     participant A as Authenticator
     participant RP as Relying Party
-    U->>B: Chọn đăng nhập bằng passkey
-    B->>RP: Yêu cầu challenge
-    RP->>RP: Sinh nonce, gắn flow và hạn dùng
+    U->>B: Choose sign in with passkey
+    B->>RP: Request challenge
+    RP->>RP: Generate nonce, bind flow and expiry
     RP-->>B: PublicKeyCredentialRequestOptions
     B->>A: navigator.credentials.get()
-    A->>A: Xác minh cục bộ và ký assertion
+    A->>A: Verify locally and sign assertion
     A-->>B: Credential ID + authenticatorData + signature
-    B->>RP: Gửi assertion
-    RP->>RP: Kiểm tra challenge, origin, RP ID, chữ ký, UP/UV
-    RP->>RP: Tiêu thụ challenge và kiểm tra trạng thái credential
-    RP-->>B: Kết quả xác thực
-    RP-->>U: Cấp session theo chính sách
+    B->>RP: Send assertion
+    RP->>RP: Verify challenge, origin, RP ID, signature, UP/UV
+    RP->>RP: Consume challenge and check credential state
+    RP-->>B: Authentication result
+    RP-->>U: Issue session per policy
 ~~~
 
-RP phải kiểm tra response theo WebAuthn, bao gồm:
+The RP must verify the response per WebAuthn, including:
 
-- `clientDataJSON.type` đúng loại assertion, thường là `webauthn.get`.
-- Challenge đúng với giá trị vừa phát, gắn với flow hiện tại, chưa hết hạn và chưa được dùng.
-- `origin` khớp allowlist origin của RP; không chấp nhận origin do client tự khai không được kiểm tra.
-- RP ID hash trong authenticator data đúng RP ID dự kiến.
-- Credential ID đã đăng ký, public key tương ứng tồn tại và thuộc đúng tài khoản/tenant.
-- Chữ ký hợp lệ trên `authenticatorData || SHA-256(clientDataJSON)` bằng public key đã lưu.
-- Cờ User Presence (UP) và User Verification (UV) đáp ứng chính sách của RP.
-- Trạng thái credential/tài khoản và các chính sách rủi ro hiện hành cho phép đăng nhập.
+- `clientDataJSON.type` is the expected assertion type, typically `webauthn.get`.
+- The challenge matches the recently issued value, belongs to the current flow, is unexpired, and has not been used.
+- `origin` matches the RP's origin allowlist; never accept an unchecked client-supplied origin.
+- The RP ID hash in authenticator data matches the expected RP ID.
+- The credential ID is registered, its public key exists, and it belongs to the right account/tenant.
+- The signature is valid over `authenticatorData || SHA-256(clientDataJSON)` using the stored public key.
+- User Presence (UP) and User Verification (UV) flags meet the RP's policy.
+- Credential/account status and active risk policies allow sign-in.
 
-WebAuthn nên được xử lý bằng thư viện server-side được duy trì và kiểm thử; không tự viết parser hoặc bỏ qua một trường xác minh để “đăng nhập cho chạy”.
+WebAuthn should be handled by a maintained, tested server-side library; never roll your own parser or skip a verification field just to "make login work."
 
-## 6. User Presence và User Verification
+## 6. User Presence and User Verification
 
-Hai khái niệm này khác nhau:
+These two concepts are distinct:
 
-| Cờ | Ý nghĩa khái quát | Điều không thể suy ra |
+| Flag | General meaning | What cannot be inferred |
 | --- | --- | --- |
-| **User Presence (UP)** | Có bằng chứng người dùng hiện diện/tương tác với authenticator, chẳng hạn chạm security key. | Không nhất thiết đã xác minh người dùng cụ thể. |
-| **User Verification (UV)** | Authenticator đã thực hiện phương thức xác minh người dùng cục bộ theo khả năng của nó, ví dụ PIN hoặc sinh trắc học. | Không chứng minh dữ liệu sinh trắc học được gửi cho RP, danh tính pháp lý hay ý định của người dùng đối với mọi giao dịch. |
+| **User Presence (UP)** | Proof that a user is present/interacting with the authenticator, such as touching a security key. | Does not necessarily verify a specific user. |
+| **User Verification (UV)** | The authenticator performed a local user verification method according to its capabilities, e.g., PIN or biometrics. | Does not prove biometric data was sent to the RP, legal identity, or user intent for every transaction. |
 
-RP có thể yêu cầu UV cho tài khoản có rủi ro cao hoặc thao tác nhạy cảm. Nếu chính sách yêu cầu UV mà response không có cờ UV phù hợp, server phải từ chối hoặc chuyển sang phương thức khác được chính sách cho phép.
+The RP can require UV for high-risk accounts or sensitive operations. If policy requires UV and the response lacks the appropriate UV flag, the server must reject it or fall back to another policy-permitted method.
 
-Không nên hiểu UP là MFA, hoặc UV luôn là “sinh trắc học”. UV có thể là PIN thiết bị hoặc cơ chế cục bộ khác. Mức bảo vệ thực tế phụ thuộc authenticator và cách thiết bị triển khai.
+Do not confuse UP with MFA, or assume UV always means "biometrics." UV may be a device PIN or another local mechanism. Actual protection depends on the authenticator and how the device implements it.
 
-## 7. Vì sao passkey có khả năng chống phishing?
+## 7. Why are passkeys phishing-resistant?
 
-Passkey/WebAuthn ràng buộc credential với **RP ID** và response với **origin** mà client sử dụng. Một website giả có origin khác không thể đơn giản yêu cầu authenticator ký credential của website thật như thể đang ở origin hợp lệ.
+Passkey/WebAuthn binds the credential to the **RP ID** and binds the response to the **origin** used by the client. A spoofed website on a different origin cannot simply ask the authenticator to sign the real website's credential as if it were on the legitimate origin.
 
-Ví dụ:
+For example:
 
-- Website thật dùng RP ID `example.com`.
-- Attacker tạo trang `example-login.test` và chuyển tiếp yêu cầu đăng nhập.
-- Trình duyệt/Authenticator nhận biết origin của trang giả khác với RP ID được credential đăng ký.
-- Credential của `example.com` không được sử dụng để tạo assertion hợp lệ cho origin giả.
+- The real website uses RP ID `example.com`.
+- An attacker creates `example-login.test` and proxies sign-in requests.
+- The browser/authenticator sees that the spoofed site's origin differs from the RP ID the credential was registered under.
+- The credential for `example.com` is not used to produce a valid assertion for the spoofed origin.
 
-Đây là khác biệt quan trọng so với OTP. OTP có thể bị nạn nhân nhập vào trang giả rồi chuyển tiếp tới dịch vụ thật trong thời gian mã còn hiệu lực. Passkey được thiết kế để ràng buộc bằng chứng vào origin/RP ID ở cấp giao thức.
+This is a key difference from OTPs. A victim can enter an OTP into a spoofed site, which relays it to the real service while the code is still valid. Passkeys are designed to bind proof to the origin/RP ID at the protocol layer.
 
-Tuy vậy, chống phishing không đồng nghĩa miễn nhiễm mọi tấn công:
+Still, phishing resistance does not mean immunity to all attacks:
 
-- XSS trên origin thật có thể thao tác trong phiên người dùng.
-- Malware điều khiển thiết bị hoặc trình duyệt có thể lạm dụng quyền sau khi xác thực.
-- Kẻ tấn công có thể chiếm phiên sau đăng nhập hoặc lừa người dùng phê duyệt hành động nghiệp vụ.
-- Luồng khôi phục, thêm authenticator và liên kết tài khoản yếu có thể bị lợi dụng để thay đổi credential.
-- Attacker có thể nhắm vào tài khoản nền tảng dùng để đồng bộ passkey hoặc thiết bị đã mở khóa.
+- XSS on the real origin can act inside the user's session.
+- Malware controlling the device or browser can abuse permissions after authentication.
+- Attackers can hijack sessions post-login or trick users into approving business actions.
+- Weak recovery, authenticator-enrollment, or account-linking flows can be exploited to swap credentials.
+- Attackers can target the platform account used to sync passkeys or an already unlocked device.
 
-Passkey giảm mạnh một lớp phishing credential; RP vẫn cần bảo vệ session, authorization, recovery và transaction confirmation.
+Passkeys strongly mitigate one class of credential phishing; the RP still needs to protect sessions, authorization, recovery, and transaction confirmation.
 
-## 8. Passkey discoverable và luồng chọn tài khoản
+## 8. Discoverable passkeys and account selection flows
 
-Credential WebAuthn có thể là discoverable credential (thường được gọi là resident credential trong thuật ngữ cũ), cho phép authenticator cung cấp danh sách credential phù hợp với RP mà không cần RP chỉ định trước credential ID.
+A WebAuthn credential can be a discoverable credential (often called a resident credential in older terminology), allowing the authenticator to list credentials matching an RP without the RP specifying credential IDs up front.
 
-Với discoverable credential, người dùng có thể nhập username-less: mở trang, chọn passkey/tài khoản từ giao diện hệ điều hành hoặc trình duyệt, rồi xác minh cục bộ. RP vẫn nhận credential ID và xác định tài khoản từ bản ghi đã đăng ký.
+With discoverable credentials, users can sign in usernamelessly: open the page, select a passkey/account from the OS or browser picker, and verify locally. The RP still receives the credential ID and resolves the account from registered records.
 
-Với luồng non-discoverable, RP có thể yêu cầu người dùng nhập username trước để biết credential nào được phép dùng. Client nhận danh sách credential ID tương ứng và authenticator thực hiện xác thực.
+In a non-discoverable flow, the RP can ask the user to enter a username first to look up allowed credentials. The client receives the corresponding list of credential IDs and the authenticator performs authentication.
 
-| Luồng | Trải nghiệm | Điểm cần bảo vệ |
+| Flow | Experience | What to protect |
 | --- | --- | --- |
-| Discoverable / username-less | Người dùng chọn tài khoản trong bộ chọn passkey. | Tránh tiết lộ danh sách tài khoản; kiểm tra credential ID và ánh xạ đúng tenant. |
-| Username-first | Người dùng nhập username/email rồi chọn passkey. | Phản hồi không làm lộ tài khoản; challenge vẫn mới và ràng buộc flow. |
-| Conditional UI / autofill | Trình duyệt gợi ý passkey trong trường đăng nhập. | Phải dùng đúng API và cấu hình RP; không coi gợi ý từ client là kết quả xác thực. |
+| Discoverable / usernameless | User selects an account in the passkey picker. | Avoid exposing account lists; verify credential ID and map to the right tenant. |
+| Username-first | User enters username/email, then selects passkey. | Keep responses non-enumerating; challenges stay fresh and flow-bound. |
+| Conditional UI / autofill | Browser suggests passkeys inside the sign-in field. | Must use proper APIs and RP configuration; never treat client autofill hints as authentication results. |
 
-Discoverable không có nghĩa RP phải công khai mọi tài khoản hoặc credential. Server vẫn có thể dùng challenge và chính sách phản hồi thống nhất để giảm enumeration.
+Discoverable does not mean the RP must publicly expose every account or credential. The server can still use consistent challenges and response policies to reduce enumeration.
 
-## 9. Quản lý nhiều authenticator và vòng đời credential
+## 9. Managing multiple authenticators and credential lifecycle
 
-Người dùng có thể có nhiều passkey: một trên điện thoại, một trên laptop và một security key dự phòng. RP cần quản lý chúng như các credential độc lập gắn với cùng tài khoản.
+Users can have multiple passkeys: one on a phone, one on a laptop, and a backup security key. The RP needs to manage them as independent credentials bound to the same account.
 
-Một bản ghi credential thường cần:
+A credential record typically needs:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `credentialId` | Nhận diện credential khi xác thực. |
-| `publicKey` | Kiểm tra chữ ký assertion. |
-| `userId` / `tenantId` | Ánh xạ credential tới đúng tài khoản và tổ chức. |
-| `createdAt` / `lastUsedAt` | Hiển thị và quản lý vòng đời. |
-| `transports` | Gợi ý cách client có thể liên lạc với authenticator. |
-| `backupEligible` / `backupState` | Lưu trạng thái backup theo định nghĩa WebAuthn khi cần. |
-| `signCount` | Theo dõi sign counter theo khả năng và chính sách authenticator. |
-| `nickname` | Tên thân thiện do người dùng đặt, không phải bằng chứng tin cậy. |
-| `revokedAt` | Ngừng chấp nhận credential đã bị thu hồi. |
+| `credentialId` | Identifies the credential during authentication. |
+| `publicKey` | Verifies the assertion signature. |
+| `userId` / `tenantId` | Maps the credential to the right account and organization. |
+| `createdAt` / `lastUsedAt` | Display and lifecycle management. |
+| `transports` | Hints for how the client can communicate with the authenticator. |
+| `backupEligible` / `backupState` | Records backup status as defined by WebAuthn when needed. |
+| `signCount` | Tracks the sign counter per authenticator capabilities and policy. |
+| `nickname` | User-friendly label, not trust evidence. |
+| `revokedAt` | Stops accepting revoked credentials. |
 
-Sign counter có thể giúp phát hiện một số trường hợp clone authenticator, nhưng nhiều passkey đồng bộ hoặc authenticator có thể không cung cấp counter tăng đơn điệu. RP không nên coi counter bằng 0 hoặc không tăng là bằng chứng chắc chắn credential bị sao chép; cần tuân thủ khuyến nghị của giao thức và đánh giá trong ngữ cảnh.
+The sign counter can help detect some cases of cloned authenticators, but many synced passkeys or authenticators may not provide a monotonically increasing counter. The RP should not treat a zero or non-incrementing counter as definitive proof of credential cloning; follow protocol recommendations and evaluate in context.
 
-Các chức năng quản lý nên cho phép:
+Management features should allow:
 
-- Xem danh sách authenticator đã đăng ký với tên, thời điểm thêm và lần sử dụng gần nhất.
-- Thêm credential mới sau khi xác thực lại hoặc step-up phù hợp.
-- Đổi tên để người dùng dễ nhận biết, nhưng không dùng tên do người dùng nhập làm căn cứ quyền.
-- Thu hồi credential bị mất, đánh cắp hoặc không còn thuộc quyền kiểm soát.
-- Gửi thông báo khi thêm/xóa authenticator hoặc có thay đổi bảo mật quan trọng.
-- Yêu cầu xác minh bổ sung khi thay đổi có nguy cơ chiếm tài khoản.
+- Viewing registered authenticators with label, time added, and last used timestamp.
+- Adding new credentials after appropriate re-authentication or step-up.
+- Renaming entries for recognition, without using user-supplied names for access decisions.
+- Revoking lost, stolen, or no-longer-controlled credentials.
+- Sending notifications when authenticators are added/removed or major security changes occur.
+- Requiring extra verification when changes carry account takeover risk.
 
-Không cho phép một phiên chỉ dựa trên bearer cookie bị đánh cắp tự ý thêm passkey mới rồi xóa hết credential cũ mà không có step-up hoặc kiểm soát rủi ro.
+Never allow a session relying solely on a stolen bearer cookie to silently add a new passkey and delete all old credentials without step-up or risk controls.
 
-## 10. Session sau khi authenticator xác thực thành công
+## 10. Sessions after successful authenticator verification
 
-WebAuthn assertion là bằng chứng cho một lần xác thực; nó không phải session lâu dài. Sau khi RP xác minh thành công, ứng dụng thường tạo session cookie hoặc token riêng.
+A WebAuthn assertion is proof of a single authentication event; it is not a long-lived session. After the RP verifies it successfully, the application typically creates a session cookie or issues a separate token.
 
-Các nguyên tắc quản lý phiên:
+Session management principles:
 
-1. Sinh session ID mới sau đăng nhập để chống session fixation.
-2. Cookie web thường cần `Secure`, `HttpOnly` và `SameSite` phù hợp; bổ sung CSRF protection cho thao tác thay đổi trạng thái khi cần.
-3. Có thời hạn idle/absolute phù hợp mức rủi ro, cơ chế logout và thu hồi khi tài khoản bị khóa hoặc credential bị nghi lộ.
-4. Không lưu access token hoặc session secret trong log, URL hay dữ liệu phân tích.
-5. Kiểm tra authorization theo từng request và từng tài nguyên; passkey không tự cấp quyền nghiệp vụ.
-6. Step-up lại với hành động nhạy cảm, đồng thời xác nhận đúng nội dung hành động nếu mục tiêu là bảo vệ ý định giao dịch.
+1. Generate a fresh session ID after login to prevent session fixation.
+2. Web cookies typically need `Secure`, `HttpOnly`, and appropriate `SameSite`; add CSRF protection for state-changing operations where needed.
+3. Enforce idle/absolute lifetimes appropriate to risk, along with logout and revocation when an account is locked or a credential is suspected compromised.
+4. Never store access tokens or session secrets in logs, URLs, or analytics data.
+5. Check authorization on every request and resource; a passkey does not automatically grant business permissions.
+6. Step up again for sensitive actions, and confirm the exact action details if the goal is protecting transaction intent.
 
-Nếu access token là bearer token, nó vẫn có thể bị replay sau khi bị đánh cắp. Phương thức đăng nhập chống phishing không tự làm các phiên/token phía sau trở thành chống replay.
+If an access token is a bearer token, it can still be replayed if stolen. A phishing-resistant sign-in method does not automatically make downstream sessions/tokens replay-proof.
 
-## 11. Recovery và backup authenticator
+## 11. Recovery and backup authenticators
 
-Khôi phục tài khoản là một phần của thiết kế passwordless. Người dùng có thể mất điện thoại, hỏng security key, mất quyền vào tài khoản đồng bộ hoặc không thể dùng sinh trắc học/PIN.
+Account recovery is part of passwordless design. Users can lose their phone, break their security key, lose access to their sync account, or become unable to use biometrics/PIN.
 
-Một thiết kế recovery tốt cần nhiều phương án dự phòng được thiết lập **trước khi xảy ra sự cố**, chẳng hạn:
+A sound recovery design requires multiple backup options configured **before an incident occurs**, such as:
 
-- Đăng ký ít nhất hai authenticator độc lập khi mức rủi ro yêu cầu.
-- Dùng security key dự phòng được cất giữ an toàn.
-- Synced passkey qua hệ sinh thái có quy trình khôi phục đáng tin cậy, sau khi đánh giá rủi ro tài khoản nền tảng.
-- Recovery code ngẫu nhiên, lưu một lần và tiêu thụ nguyên tử, nếu dịch vụ chọn hỗ trợ.
-- Quy trình proofing lại hoặc hỗ trợ có kiểm soát cho trường hợp mất toàn bộ credential.
+- Registering at least two independent authenticators when risk demands it.
+- Using a backup security key stored securely.
+- Synced passkeys through an ecosystem with a trustworthy recovery flow, after evaluating platform account risk.
+- Random recovery codes displayed once and consumed atomically, if the service chooses to support them.
+- Re-proofing or controlled support procedures for cases where all credentials are lost.
 
-Không nên khôi phục tài khoản chỉ bằng thông tin công khai như ngày sinh, tên người thân hoặc vài câu hỏi bảo mật dễ đoán. Đường recovery không được yếu hơn đáng kể so với đăng nhập chính, nếu không attacker sẽ nhắm vào recovery thay vì phá passkey.
+Never recover an account using only public information such as date of birth, relatives' names, or easily guessed security questions. The recovery path must not be significantly weaker than primary login; otherwise attackers will target recovery instead of breaking passkeys.
 
-Khi khôi phục thành công, cần xem xét:
+When recovery succeeds, consider:
 
-1. Thu hồi session và token đáng ngờ.
-2. Thu hồi authenticator bị mất hoặc không còn kiểm soát.
-3. Thêm credential mới qua luồng enrollment an toàn.
-4. Thông báo thay đổi qua kênh độc lập khi phù hợp.
-5. Ghi nhận sự kiện và theo dõi đăng nhập bất thường.
+1. Revoking suspicious sessions and tokens.
+2. Revoking lost or uncontrolled authenticators.
+3. Enrolling a new credential via a secure enrollment flow.
+4. Notifying via an independent channel when appropriate.
+5. Logging the event and monitoring for anomalous logins.
 
-## 12. Threat model và các lỗi triển khai
+## 12. Threat model and implementation pitfalls
 
-| Mối đe dọa/lỗi | Tác động | Kiểm soát |
+| Threat/mistake | Impact | Control |
 | --- | --- | --- |
-| Không kiểm tra challenge hoặc chấp nhận challenge cũ | Replay assertion. | Challenge ngẫu nhiên, gắn flow, expiry và tiêu thụ một lần nguyên tử. |
-| Không kiểm tra origin/RP ID | Có thể chấp nhận response ngoài ngữ cảnh dự kiến. | Allowlist origin, RP ID hash và kiểm tra bằng thư viện chuẩn. |
-| Tin dữ liệu do client tự gửi | Có thể giả principal, user verification hoặc trạng thái credential. | Server-side verification; lấy metadata từ credential store. |
-| Thêm passkey chỉ bằng session yếu | Attacker chiếm phiên có thể cài credential của mình. | Step-up, kiểm tra rủi ro, thông báo và xác nhận thay đổi bảo mật. |
-| Lưu private key ở server | Mở rộng tác động khi database bị lộ. | Passkey dùng public-key model; server chỉ lưu public key và metadata cần thiết. |
-| Yêu cầu attestation quá mức | Giảm tương thích, thu thập thêm dữ liệu thiết bị. | Chỉ yêu cầu khi có mục tiêu bảo đảm cụ thể và chính sách quyền riêng tư rõ. |
-| Coi UV là bằng chứng danh tính pháp lý | Suy diễn quá mức từ xác minh cục bộ. | Phân biệt credential control, local user verification và identity proofing. |
-| Không có authenticator dự phòng | Người dùng bị khóa tài khoản khi mất thiết bị. | Nhiều credential, recovery an toàn và quy trình hỗ trợ. |
-| Coi sign counter luôn tăng | Từ chối nhầm passkey đồng bộ hoặc authenticator hợp lệ. | Xử lý theo đặc tả và đặc tính authenticator. |
-| Không quản lý session sau login | Session hijacking/replay dù đăng nhập bằng passkey mạnh. | Cookie/token an toàn, expiry, revoke, CSRF/XSS protection. |
-| Dựa vào email trùng để nối tài khoản | Chiếm hoặc ghép nhầm tài khoản. | Ánh xạ bằng subject nội bộ ổn định và quy trình liên kết được xác minh. |
+| Not checking challenge or accepting stale challenges | Assertion replay. | Random, flow-bound challenge with expiry and atomic single-use consumption. |
+| Not checking origin/RP ID | May accept responses outside the intended context. | Origin allowlist, RP ID hash, and verification via a standard library. |
+| Trusting client-supplied data | Can spoof principal, user verification, or credential state. | Server-side verification; retrieve metadata from the credential store. |
+| Adding a passkey using only a weak session | Session-hijacking attacker can enroll their own credential. | Step-up, risk checks, notifications, and security change confirmation. |
+| Storing private keys on the server | Expands blast radius if the database is breached. | Passkeys use a public-key model; the server stores only the public key and required metadata. |
+| Requiring excessive attestation | Reduces compatibility and collects extra device data. | Require only when there is a specific assurance goal and clear privacy policy. |
+| Treating UV as proof of legal identity | Over-inferring from local verification. | Distinguish credential control, local user verification, and identity proofing. |
+| Having no backup authenticator | Users get locked out when losing a device. | Multiple credentials, secure recovery, and support processes. |
+| Assuming sign counter always increases | Falsely rejects synced passkeys or valid authenticators. | Handle according to specification and authenticator characteristics. |
+| Not managing sessions post-login | Session hijacking/replay despite strong passkey sign-in. | Secure cookies/tokens, expiry, revocation, and CSRF/XSS protection. |
+| Relying on matching email to link accounts | Account takeover or mis-merging accounts. | Map via stable internal subject and verified linking workflows. |
 
 ~~~mermaid
 flowchart TD
-    A["Credential được đăng ký"] --> B["Authenticator giữ private key"]
-    B --> C["RP phát challenge mới"]
-    C --> D["Authenticator ký theo RP/origin"]
-    D --> E["RP xác minh response và trạng thái"]
-    E --> F{"Hợp lệ và đúng policy?"}
-    F -->|Không| G["Từ chối / ghi nhận rủi ro"]
-    F -->|Có| H["Tạo session"]
-    H --> I["Authorization theo từng request"]
-    I --> J["Step-up / recovery khi cần"]
+    A["Credential is registered"] --> B["Authenticator holds private key"]
+    B --> C["RP issues fresh challenge"]
+    C --> D["Authenticator signs per RP/origin"]
+    D --> E["RP verifies response and state"]
+    E --> F{"Valid and matches policy?"}
+    F -->|No| G["Reject / record risk"]
+    F -->|Yes| H["Create session"]
+    H --> I["Per-request authorization"]
+    I --> J["Step-up / recovery when needed"]
 ~~~
 
-## 13. Ví dụ thiết kế: bật passkey cho tài khoản nhân viên
+## 13. Design example: enabling passkeys for employee accounts
 
-Một tổ chức muốn cho nhân viên đăng nhập vào cổng nội bộ bằng passkey. Tài khoản đã được tạo từ nguồn nhân sự và gắn với mã nhân viên.
+An organization wants employees to sign in to an internal portal with passkeys. Accounts are provisioned from HR records and tied to employee IDs.
 
 **Enrollment:**
 
-1. Nhân viên đăng nhập bằng phương thức hiện có hoặc được cấp onboarding session có giới hạn.
-2. RP kiểm tra tài khoản còn hoạt động, đúng tenant và người dùng có quyền đăng ký authenticator.
-3. RP tạo WebAuthn registration challenge, gắn với session, user ID và thời hạn.
-4. Nhân viên tạo passkey trên laptop; authenticator xác minh cục bộ theo chính sách.
-5. RP xác minh response, lưu credential ID/public key và metadata, rồi thông báo thiết bị mới.
-6. Với vai trò đặc quyền, tổ chức có thể yêu cầu thêm security key dự phòng hoặc kiểm soát thiết bị theo chính sách.
+1. The employee signs in using an existing method or receives a scoped onboarding session.
+2. The RP checks that the account is active, belongs to the right tenant, and the user is permitted to register an authenticator.
+3. The RP generates a WebAuthn registration challenge bound to the session, user ID, and expiration.
+4. The employee creates a passkey on their laptop; the authenticator verifies locally per policy.
+5. The RP verifies the response, stores the credential ID/public key and metadata, and notifies about the new device.
+6. For privileged roles, the organization can require an extra backup security key or policy-driven device checks.
 
 **Login:**
 
-1. RP tạo authentication challenge mới.
-2. Nhân viên chọn passkey trong trình duyệt hoặc hệ điều hành.
-3. Authenticator xác minh người dùng cục bộ và ký assertion.
-4. RP kiểm tra challenge, origin, RP ID, chữ ký, UP/UV, trạng thái credential và tài khoản.
-5. RP cấp session mới; API tiếp tục kiểm tra vai trò và quyền của nhân viên theo từng thao tác.
+1. The RP generates a fresh authentication challenge.
+2. The employee picks the passkey in the browser or OS.
+3. The authenticator verifies the user locally and signs the assertion.
+4. The RP verifies challenge, origin, RP ID, signature, UP/UV, credential state, and account state.
+5. The RP issues a new session; APIs continue checking the employee's roles and permissions on each operation.
 
-**Khi mất laptop:**
+**When a laptop is lost:**
 
-- Nhân viên dùng authenticator dự phòng hoặc quy trình recovery được tổ chức phê duyệt.
-- Bộ phận quản trị thu hồi credential của laptop mất, đánh giá phiên còn hiệu lực và thông báo sự kiện.
-- Nhân viên đăng ký passkey mới qua luồng enrollment có xác minh.
+- The employee uses a backup authenticator or an organization-approved recovery procedure.
+- Administrators revoke the lost laptop's credential ID, evaluate active sessions, and notify about the event.
+- The employee registers a new passkey via a verified enrollment flow.
 
-Trong ví dụ này, passkey xác thực quyền kiểm soát credential gắn với tài khoản nhân viên. Nguồn nhân sự xác lập quan hệ nhân viên; authorization quyết định quyền truy cập ứng dụng. Ba trách nhiệm đó không được gộp làm một.
+In this example, the passkey authenticates control of a credential bound to the employee account. The HR system establishes employment status; authorization decides application access. Those three responsibilities must not be collapsed into one.
 
-## 14. Checklist triển khai authenticator-based login
+## 14. Authenticator-based login implementation checklist
 
-Trước khi đưa passwordless login vào production, hãy kiểm tra:
+Before taking passwordless login to production, verify:
 
-1. **Authenticator:** hỗ trợ platform, roaming hay synced passkey? Mức bảo vệ khóa và trải nghiệm dự phòng được hiểu rõ chưa?
-2. **Enrollment:** ai được thêm credential, làm thế nào để gắn credential với đúng tài khoản, có step-up và thông báo thay đổi không?
-3. **Challenge:** có ngẫu nhiên, mới, gắn đúng flow và được tiêu thụ một lần không?
-4. **WebAuthn verification:** server có kiểm tra challenge, origin, RP ID hash, credential ID, chữ ký, UP/UV và trạng thái theo thư viện chuẩn không?
-5. **Privacy:** có thật sự cần attestation không? Dữ liệu thiết bị và metadata được thu thập ở mức tối thiểu chưa?
-6. **Account selection:** discoverable credential và username-first có xử lý enumeration, tenant và ánh xạ tài khoản an toàn không?
-7. **Credential lifecycle:** có xem, thêm, đổi tên, thu hồi, phát hiện credential mất và quản lý nhiều authenticator không?
-8. **Session:** session ID có được tạo mới, cookie/token có bảo vệ, expiry và revoke rõ ràng không?
-9. **Authorization:** API có kiểm tra quyền theo tài nguyên và tenant sau xác thực không?
-10. **Recovery:** người dùng mất mọi thiết bị sẽ làm gì? Recovery có được bảo vệ tương xứng với login không?
-11. **Accessibility:** người dùng không có thiết bị tương thích hoặc không thể dùng sinh trắc học có phương án thay thế an toàn không?
-12. **Monitoring:** có log sự kiện enrollment/login/revoke không chứa bí mật, phát hiện bất thường và quy trình ứng phó sự cố không?
+1. **Authenticator:** Do you support platform, roaming, or synced passkeys? Are key protection levels and backup experiences clearly understood?
+2. **Enrollment:** Who can add credentials, how are credentials bound to the right account, and are step-up and change notifications enforced?
+3. **Challenge:** Is it random, fresh, flow-bound, and consumed once?
+4. **WebAuthn verification:** Does the server verify challenge, origin, RP ID hash, credential ID, signature, UP/UV, and state using a standard library?
+5. **Privacy:** Do you genuinely need attestation? Are device data and metadata collection minimized?
+6. **Account selection:** Do discoverable credential and username-first flows handle enumeration, tenancy, and account mapping safely?
+7. **Credential lifecycle:** Can users view, add, rename, revoke, flag lost credentials, and manage multiple authenticators?
+8. **Session:** Is the session ID regenerated, are cookies/tokens protected, and are expiry and revocation clear?
+9. **Authorization:** Do APIs enforce per-resource and per-tenant authorization after authentication?
+10. **Recovery:** What happens if a user loses all devices? Is recovery protected commensurately with login?
+11. **Accessibility:** Do users without compatible devices or unable to use biometrics have a safe alternative?
+12. **Monitoring:** Are enrollment/login/revocation events logged without secrets, with anomaly detection and incident response workflows?
 
-**Kết luận:** Authenticator-based login cho phép người dùng chứng minh quyền kiểm soát credential bằng một thành phần xác thực, và passkey/WebAuthn là cách triển khai passwordless tiêu biểu dựa trên khóa công khai. Khả năng chống phishing đến từ việc ràng buộc credential với RP ID/origin và kiểm tra response đúng chuẩn. Một hệ thống hoàn chỉnh còn phải bảo vệ enrollment, nhiều authenticator, session, authorization và recovery; nếu một trong các đường này yếu, tài khoản vẫn có thể bị chiếm dù bước đăng nhập chính rất mạnh.
+**Conclusion:** Authenticator-based login lets users prove control of a credential via an authentication component, and passkey/WebAuthn is the flagship passwordless implementation based on public-key cryptography. Phishing resistance comes from binding the credential to the RP ID/origin and validating responses per specification. A complete system must also protect enrollment, multiple authenticators, sessions, authorization, and recovery; if any of these paths is weak, accounts can still be compromised even when primary login is strong.

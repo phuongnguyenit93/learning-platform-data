@@ -1,92 +1,92 @@
 # Message header
 
-Trong các hệ thống tích hợp, một message thường có payload chứa dữ liệu nghiệp vụ và header chứa metadata mô tả cách message cần được xử lý. Header có thể chỉ ra content type, schema version, message ID, correlation ID, tenant, nguồn phát, thời hạn, routing key, priority, trace context hoặc thông tin xác thực. Các thành phần trung gian như API gateway, reverse proxy, message broker, service mesh và consumer có thể đọc, thêm, xóa hoặc biến đổi những trường này.
+In integration systems, a message typically consists of a payload holding business data and headers holding metadata describing how the message should be handled. Headers can specify content type, schema version, message ID, correlation ID, tenant, origin, expiration, routing key, priority, trace context, or authentication credentials. Intermediaries such as API gateways, reverse proxies, message brokers, service meshes, and consumers can read, add, strip, or transform these fields.
 
-**Message header** là tập hợp metadata đi kèm message hoặc request, được dùng để định dạng, định tuyến, xác thực, theo dõi, phân loại và điều khiển quá trình xử lý. Tùy giao thức, header có thể là HTTP header, webhook header, email header, AMQP properties/headers, Kafka record headers hoặc metadata của một event envelope.
+A **message header** is the collection of metadata accompanying a message or request used to format, route, authenticate, trace, classify, and control processing. Depending on the protocol, headers may be HTTP headers, webhook headers, email headers, AMQP properties/headers, Kafka record headers, or event envelope metadata.
 
-Header nằm trên ranh giới tin cậy vì nhiều thành phần dùng nó để quyết định hành động trước khi xử lý payload. Nếu consumer tin một tenant-id, role, source, routing-key hoặc content-type do sender tự khai báo, attacker có thể giả mạo danh tính, chuyển message sang queue khác, kích hoạt parser không phù hợp hoặc làm sai lệch audit. Nếu proxy và ứng dụng diễn giải header khác nhau, một request có thể được xử lý theo hai cách khác nhau.
+Headers sit on trust boundaries because many components act on them before inspecting the payload. If a consumer trusts a `tenant-id`, `role`, `source`, `routing-key`, or `content-type` self-asserted by the sender, an attacker can spoof identity, steer messages to another queue, invoke an unsafe parser, or corrupt audit trails. If proxies and applications interpret headers differently, one request can be processed in two conflicting ways.
 
-Thiết kế an toàn cần xác định header nào được tin, header nào chỉ là gợi ý, header nào do hệ thống tạo, header nào được phép truyền qua từng hop và header nào phải bị loại bỏ. Header không thay thế xác thực payload, authorization, schema validation hoặc kiểm soát mạng.
+Secure design defines which headers are trusted, which are merely hints, which are system-generated, which may cross each hop, and which must be stripped. Headers do not replace payload authentication, authorization, schema validation, or network controls.
 
-## 1. Vai trò của message header
+## 1. Role of message headers
 
-Header thường mang thông tin điều khiển và ngữ cảnh để các thành phần phối hợp mà không phải phân tích toàn bộ payload.
+Headers carry control information and context so components can coordinate without parsing entire payloads.
 
-Các nhóm header phổ biến:
+Common header groups:
 
-- **Identity và security:** Authorization, token audience, source identity, signature, key ID hoặc security context.
-- **Routing:** destination, topic, queue, routing key, partition key hoặc tenant route.
-- **Content:** Content-Type, Content-Encoding, schema ID, version hoặc serialization format.
-- **Message lifecycle:** message ID, timestamp, expiration, delivery mode, priority, retry count hoặc idempotency key.
-- **Observability:** traceparent, tracestate, correlation ID, request ID và baggage.
-- **Application metadata:** locale, feature version, producer name hoặc event type.
+- **Identity and security:** `Authorization`, token audiences, source identities, signatures, key IDs, or security contexts.
+- **Routing:** destinations, topics, queues, routing keys, partition keys, or tenant routes.
+- **Content:** `Content-Type`, `Content-Encoding`, schema IDs, versions, or serialization formats.
+- **Message lifecycle:** message IDs, timestamps, expiration, delivery modes, priority, retry counts, or idempotency keys.
+- **Observability:** `traceparent`, `tracestate`, correlation IDs, request IDs, and baggage.
+- **Application metadata:** locale, feature versions, producer names, or event types.
 
-Không phải mọi trường đều có cùng mức tin cậy. Một header do client gửi thường là dữ liệu đầu vào không tin cậy. Một header do gateway thêm sau khi xác thực có thể đáng tin hơn, nhưng chỉ khi consumer xác minh được gateway là nguồn tạo và đường truyền không cho client giả mạo trường đó.
+Not every field carries the same trust level. Client-sent headers are generally untrusted input. Headers injected by a gateway post-authentication may be more trustworthy, yet only when consumers verify the gateway as the origin and the path blocks clients from spoofing those fields.
 
-### 1.1. Header khác payload
+### 1.1. Headers vs. payloads
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Examples |
 |---|---|---|
-| Header | Metadata điều khiển hoặc mô tả message | Content-Type, message ID, trace ID |
-| Payload | Dữ liệu nghiệp vụ được truyền | Order, invoice, payment event |
-| Envelope | Cấu trúc bao message, có thể chứa header và payload | Event schema, CloudEvents-style envelope |
-| Transport metadata | Thông tin do giao thức hoặc broker quản lý | Delivery tag, partition, offset |
+| Header | Metadata controlling or describing the message | `Content-Type`, message ID, trace ID |
+| Payload | Transmitted business data | Order, invoice, payment event |
+| Envelope | Wrapper structure around a message, potentially holding headers and payload | Event schema, CloudEvents-style envelope |
+| Transport metadata | Information managed by the protocol or broker | Delivery tag, partition, offset |
 
-Một số hệ thống đặt metadata trong JSON envelope thay vì transport header. Về bảo mật, vẫn cần phân loại trường nào do sender kiểm soát và trường nào được hệ thống xác minh.
+Some systems place metadata inside JSON envelopes rather than transport headers. From a security standpoint, you must still distinguish sender-controlled fields from system-verified fields.
 
-### 1.2. Header không phải bằng chứng danh tính
+### 1.2. Headers are not proof of identity
 
-Trường X-User, X-Role, tenant-id hoặc producer-name không tự chứng minh người gửi là user, role, tenant hay producer đó. Đây chỉ là chuỗi do một bên gửi cung cấp trừ khi được ràng buộc với cơ chế xác thực đáng tin cậy.
+Fields like `X-User`, `X-Role`, `tenant-id`, or `producer-name` do not by themselves prove the sender holds that user, role, tenant, or producer identity. They are merely sender-supplied strings unless bound to a trustworthy authentication mechanism.
 
-Danh tính phải được xác minh bằng credential, chữ ký, mutual TLS, workload identity hoặc cơ chế tương đương. Sau đó, server có thể tạo security context nội bộ và truyền qua các hop được kiểm soát.
+Identity must be verified using credentials, signatures, mutual TLS, workload identity, or equivalent mechanisms. Only then can servers construct internal security contexts and propagate them across controlled hops.
 
-## 2. Header trong các giao thức tích hợp
+## 2. Headers across integration protocols
 
-Header có semantics khác nhau giữa giao thức. Không nên áp dụng cùng một giả định về tên trường, thứ tự, cách lặp hoặc cách mã hóa cho tất cả.
+Header semantics vary across protocols. Never apply identical assumptions regarding field names, ordering, repetition, or encoding across all of them.
 
-### 2.1. HTTP API và webhook
+### 2.1. HTTP APIs and webhooks
 
-HTTP header truyền metadata của request và response. Ví dụ:
+HTTP headers carry request and response metadata. Examples:
 
-- Authorization: credential xác thực.
-- Content-Type: kiểu nội dung request/response.
-- Content-Encoding: cách mã hóa hoặc nén body.
-- Host hoặc authority: đích của request.
-- Origin: nguồn trang web trong một số luồng browser.
-- Forwarded và X-Forwarded-* : thông tin proxy chuyển tiếp.
-- Idempotency-Key: khóa chống xử lý trùng theo quy ước ứng dụng.
-- Signature và timestamp: metadata dùng trong xác minh webhook.
-- Traceparent và tracestate: context theo dõi distributed trace.
+- `Authorization`: authentication credential.
+- `Content-Type`: request/response content type.
+- `Content-Encoding`: body encoding or compression.
+- `Host` or `:authority`: request target.
+- `Origin`: web page origin in certain browser flows.
+- `Forwarded` and `X-Forwarded-*`: proxy forwarding metadata.
+- `Idempotency-Key`: application-level deduplication key.
+- Signature and timestamp: metadata used in webhook verification.
+- `traceparent` and `tracestate`: distributed trace propagation context.
 
-Header HTTP có quy tắc chuẩn hóa và giới hạn theo HTTP version, proxy và server. Một số header có thể được gộp, bỏ hoặc chuẩn hóa qua proxy. Cần xác minh hành vi của toàn bộ chuỗi trước khi dùng header cho quyết định bảo mật.
+HTTP headers follow normalization rules and limits across HTTP versions, proxies, and servers. Some headers may be merged, stripped, or normalized by proxies. Verify end-to-end behavior across the entire chain before relying on headers for security decisions.
 
-### 2.2. Message broker
+### 2.2. Message brokers
 
-Message broker có thể cung cấp message properties, application headers, attributes hoặc record headers. Ví dụ:
+Message brokers provide message properties, application headers, attributes, or record headers. Examples:
 
-- AMQP có properties như message_id, correlation_id, content_type, expiration, reply_to và application headers.
-- Kafka record có key, value, headers, timestamp, topic, partition và offset.
-- Một số cloud queue cung cấp message attributes, system attributes, group ID và deduplication ID.
+- AMQP supports properties like `message_id`, `correlation_id`, `content_type`, `expiration`, `reply_to`, and application headers.
+- Kafka records carry key, value, headers, timestamp, topic, partition, and offset.
+- Cloud queues provide message attributes, system attributes, group IDs, and deduplication IDs.
 
-Các trường do producer tự đặt vẫn là input không tin cậy. Broker có thể xác thực producer ở cấp kết nối, nhưng điều đó không tự bảo đảm nội dung header hoặc tenant claim của producer là đúng.
+Producer-assigned fields remain untrusted input. While brokers authenticate producers at the connection layer, that alone does not ensure header contents or producer tenant claims are accurate.
 
 ### 2.3. Email
 
-Email header có From, To, Cc, Subject, Reply-To, Message-ID, Received, Authentication-Results và các trường MIME. Các trường hiển thị như From có thể bị giả mạo nếu không được xác minh qua cơ chế mail authentication và policy của domain.
+Email headers include `From`, `To`, `Cc`, `Subject`, `Reply-To`, `Message-ID`, `Received`, `Authentication-Results`, and MIME headers. Display fields like `From` can be spoofed unless verified via mail authentication mechanisms and domain policies.
 
-Khi tạo email từ input người dùng, phải chống header injection. Không nối chuỗi người dùng vào To, Cc, Subject hoặc header tùy ý. Dùng thư viện email có API riêng cho address, subject và body.
+When generating emails from user input, prevent header injection. Never concatenate user strings into `To`, `Cc`, `Subject`, or arbitrary headers. Use email libraries offering dedicated APIs for addresses, subjects, and bodies.
 
-### 2.4. Event envelope
+### 2.4. Event envelopes
 
-Event envelope thường có event ID, source, type, subject, time, schema version, tenant và correlation metadata. Những trường này hỗ trợ routing và consumer compatibility, nhưng phải được xác minh theo nguồn phát và schema contract.
+Event envelopes typically contain event ID, source, type, subject, time, schema version, tenant, and correlation metadata. These aid routing and consumer compatibility, yet they must be verified against provenance and schema contracts.
 
-Một event có source là billing-service chưa chắc đến từ billing-service. Cần xác minh identity của producer qua broker ACL, mTLS, signature hoặc workload identity.
+An event asserting `source: billing-service` did not necessarily come from `billing-service`. Verify producer identity via broker ACLs, mTLS, signatures, or workload identity.
 
-## 3. Trust boundary và nguồn gốc header
+## 3. Trust boundaries and header provenance
 
-Để đánh giá header, cần biết ai có thể tạo, sửa, xóa và quan sát nó trong từng hop.
+To evaluate headers, track who can create, modify, strip, and observe them at every hop.
 
-### 3.1. Chuỗi truyền header
+### 3.1. Header propagation chain
 
 ~~~mermaid
 flowchart LR
@@ -99,370 +99,370 @@ flowchart LR
   broker -. "transport metadata" .-> consumer
 ~~~
 
-Ở mỗi hop, cần xác định:
+At each hop, determine:
 
-- Header nào đến từ client?
-- Header nào được gateway hoặc broker tạo?
-- Header nào được xác minh và chuyển thành security context?
-- Header nào bị xóa hoặc ghi đè?
-- Header nào được forward nguyên trạng?
-- Thành phần nào được phép sửa routing hoặc tenant?
-- Consumer có thể xác định nguồn thực của message không?
+- Which headers arrive from the client?
+- Which headers are generated by the gateway or broker?
+- Which headers are verified and translated into security contexts?
+- Which headers are stripped or overwritten?
+- Which headers are forwarded verbatim?
+- Which components can alter routing or tenant fields?
+- Can consumers determine the true origin of the message?
 
-### 3.2. Phân loại độ tin cậy
+### 3.2. Trust classification
 
-Có thể phân loại header thành:
+Headers can be classified into:
 
-- **Untrusted input:** do client hoặc producer tự gửi.
-- **Verified transport metadata:** do broker hoặc giao thức cấp và có thể xác minh.
-- **Trusted internal context:** do một thành phần nội bộ đã xác thực tạo, truyền trên kênh được bảo vệ.
-- **Derived metadata:** do consumer tính từ dữ liệu đã xác minh.
+- **Untrusted input:** sent directly by clients or producers.
+- **Verified transport metadata:** issued by the broker or protocol and verifiable.
+- **Trusted internal context:** created by an authenticated internal component and transmitted over protected channels.
+- **Derived metadata:** computed by consumers from verified data.
 
-Không nên nâng một header từ untrusted thành trusted chỉ bằng cách đổi tên. Cần xác thực nguồn, xóa giá trị giả mạo và tạo trường mới ở ranh giới tin cậy.
+Do not promote a header from untrusted to trusted merely by renaming it. Authenticate the source, strip spoofed values, and mint fresh fields at the trust boundary.
 
-### 3.3. Strip và overwrite header
+### 3.3. Stripping and overwriting headers
 
-Gateway nên loại bỏ header nội bộ nhạy cảm do client gửi trước khi tạo lại chúng. Ví dụ, nếu hệ thống dùng X-Authenticated-User, gateway phải xóa giá trị cùng tên từ request ngoài, xác thực user và tự tạo header mới trên kênh nội bộ được bảo vệ.
+Gateways should strip sensitive internal headers sent by clients before minting them anew. For instance, if the system relies on `X-Authenticated-User`, the gateway must strip incoming values of that name, authenticate the user, and emit a fresh header over a protected internal channel.
 
-Nếu chỉ forward header client gửi, attacker có thể tự khai báo danh tính. Nếu gateway và service không thống nhất tên trường, một lớp có thể tin header mà lớp khác xem là input.
+If incoming client headers are forwarded untouched, attackers can self-assert identities. If gateways and services disagree on field names, one layer may trust a header that another treats as raw input.
 
-### 3.4. Không tin mạng nội bộ một cách mặc định
+### 3.4. Do not trust the internal network by default
 
-Header đến từ private network vẫn có thể do workload bị xâm phạm, proxy sai cấu hình hoặc tenant khác gửi. Trust cần gắn với identity và policy, không chỉ với địa chỉ IP hoặc việc request đến từ trong cluster.
+Headers arriving over private networks may still come from compromised workloads, misconfigured proxies, or other tenants. Bind trust to identity and policy rather than IP addresses or cluster proximity alone.
 
-## 4. Duplicate header và diễn giải không nhất quán
+## 4. Duplicate headers and inconsistent interpretation
 
-Một số giao thức cho phép header lặp; một số thư viện gộp các giá trị; một số proxy chọn giá trị đầu hoặc cuối. Nếu các thành phần xử lý khác nhau, cùng một message có thể mang ý nghĩa khác nhau tại gateway và backend.
+Some protocols allow repeated headers; some libraries fold values together; some proxies pick the first or last value. If components diverge, a single message carries conflicting semantics at the gateway versus the backend.
 
-### 4.1. Duplicate header
+### 4.1. Duplicate headers
 
-Ví dụ, request có hai giá trị Content-Length hoặc hai Authorization header. Một proxy có thể dùng giá trị đầu, backend dùng giá trị cuối hoặc thư viện có thể nối chúng lại. Sự không nhất quán này có thể dẫn đến request smuggling, bypass authentication hoặc sai lệch routing tùy giao thức và triển khai.
+For example, a request contains two `Content-Length` values or two `Authorization` headers. One proxy may read the first, the backend the last, or a library may join them. Depending on protocol and implementation, this inconsistency can cause request smuggling, authentication bypasses, or misrouting.
 
-Biện pháp:
+Mitigations:
 
-- Xác định header nào được phép lặp.
-- Từ chối duplicate đối với header nhạy cảm nếu semantics không rõ.
-- Dùng parser và proxy được duy trì, tuân thủ protocol.
-- Chuẩn hóa ở edge theo một quy tắc thống nhất.
-- Không để proxy và backend tự chọn first/last value khác nhau.
-- Kiểm thử end-to-end trên đúng phiên bản proxy, gateway và application server.
+- Define which headers are permitted to repeat.
+- Reject duplicates on sensitive headers when semantics are ambiguous.
+- Use maintained, protocol-compliant parsers and proxies.
+- Normalize at the edge under one uniform rule.
+- Never allow proxies and backends to differ on first- vs. last-value selection.
+- Test end-to-end across exact proxy, gateway, and application server versions.
 
-### 4.2. Header name case và whitespace
+### 4.2. Header name casing and whitespace
 
-HTTP header name không phân biệt hoa thường theo chuẩn, nhưng code ứng dụng hoặc middleware có thể xử lý sai. Whitespace bất thường, dấu phân cách hoặc ký tự không hợp lệ cũng có thể tạo khác biệt parser.
+HTTP header names are case-insensitive by standard, yet application code or middleware can mishandle casing. Unusual whitespace, delimiters, or invalid characters can also trigger parser differentials.
 
-Không tự viết parser header bằng regex hoặc split chuỗi đơn giản. Dùng thư viện giao thức đã được kiểm chứng và từ chối input không hợp lệ.
+Never hand-roll header parsers using regexes or naive string splitting. Use vetted protocol libraries and reject malformed input.
 
-### 4.3. Header folding và line break
+### 4.3. Header folding and line breaks
 
-Các dạng line folding cũ hoặc CR/LF trong giá trị header có thể bị diễn giải khác nhau giữa parser. Header injection xảy ra khi input chứa ký tự xuống dòng làm tạo thêm header hoặc thay đổi ranh giới message.
+Legacy line folding or CR/LF characters inside header values can be parsed differently across implementations. Header injection occurs when newline characters inject extra headers or alter message framing.
 
-Biện pháp:
+Mitigations:
 
-- Từ chối CR, LF và control character không được phép trong giá trị header.
-- Dùng API thư viện để set header.
-- Không ghép raw input vào HTTP, email hoặc protocol frame.
-- Chuẩn hóa encoding trước khi validate.
-- Kiểm tra lại sau decode hoặc canonicalization nếu nhiều lớp cùng biến đổi.
+- Reject CR, LF, and disallowed control characters in header values.
+- Use library APIs to set headers.
+- Never interpolate raw input into HTTP, email, or protocol frames.
+- Normalize encoding before validation.
+- Re-validate after decoding or canonicalization if multiple layers transform values.
 
 ## 5. Header injection
 
-Header injection xảy ra khi dữ liệu không tin cậy được đưa vào giá trị header mà không được validate và encode đúng. Tác động phụ thuộc giao thức.
+Header injection arises when untrusted data enters header values without proper validation and encoding. Impacts depend on the protocol.
 
 ### 5.1. HTTP response splitting
 
-Nếu ứng dụng chèn input người dùng vào response header và cho phép CR/LF, attacker có thể làm xuất hiện header hoặc response giả trong một số triển khai lỗi.
+If an application injects user input into response headers while allowing CR/LF, attackers can inject forged headers or responses in vulnerable implementations.
 
-Không xây response header bằng nối chuỗi. Dùng framework API; chỉ cho phép ký tự hợp lệ theo header cụ thể; từ chối CR/LF và control character.
+Never construct response headers via string concatenation. Use framework APIs, restrict characters per header rules, and reject CR/LF and control characters.
 
 ### 5.2. Email header injection
 
-Nếu user input được đưa vào Subject, To, Cc hoặc Reply-To mà không kiểm tra, ký tự newline có thể thêm header hoặc recipient mới. Điều này có thể dẫn tới gửi thư ngoài dự kiến, giả mạo metadata hoặc lạm dụng hệ thống mail.
+If user input flows unchecked into `Subject`, `To`, `Cc`, or `Reply-To`, newline characters can add new headers or recipients. This can trigger unauthorized sends, metadata spoofing, or mail system abuse.
 
-Dùng thư viện email; parse và validate mailbox; không cho input tự đặt header name; giới hạn recipient theo policy.
+Use email libraries, parse and validate mailbox addresses, block input from setting header names, and constrain recipients per policy.
 
 ### 5.3. Broker metadata injection
 
-Header broker thường được lưu như key-value bytes hoặc typed attributes. Nếu ứng dụng dùng header để tạo SQL, log format, routing expression hoặc command, giá trị độc hại có thể gây injection ở hệ thống downstream.
+Broker headers are typically stored as key-value byte pairs or typed attributes. If applications feed headers into SQL, log formats, routing expressions, or commands, malicious values can cause downstream injection.
 
-Validate theo schema và mục đích sử dụng; không xem broker header là an toàn chỉ vì broker đã chấp nhận message.
+Validate against schemas and usage context; never assume broker headers are safe merely because the broker accepted the message.
 
-## 6. Header xác thực và chữ ký message
+## 6. Authentication headers and message signatures
 
-Một số tích hợp dùng header để truyền token hoặc chữ ký. Đây là các trường nhạy cảm vì có thể cấp quyền truy cập hoặc xác nhận nguồn gốc message.
+Some integrations pass tokens or signatures in headers. These are sensitive fields because they grant access or attest message origin.
 
-### 6.1. Authorization header
+### 6.1. Authorization headers
 
-Token trong Authorization header là credential. Cần:
+Tokens inside `Authorization` headers are credentials. Requirements:
 
-- Chỉ truyền qua TLS.
-- Không ghi token vào log, tracing, error hoặc analytics.
-- Kiểm tra issuer, audience, signature, expiry và claims cần thiết.
-- Giới hạn scope và thời hạn.
-- Không forward token sang downstream nếu downstream không cần.
-- Tránh dùng cùng một token cho nhiều service không liên quan.
+- Transmit strictly over TLS.
+- Never log tokens in logs, traces, errors, or analytics.
+- Validate issuer, audience, signature, expiry, and required claims.
+- Constrain scopes and lifetimes.
+- Never forward tokens downstream unless required.
+- Avoid reusing one token across unrelated services.
 
-Nếu gateway xác thực token rồi truyền identity nội bộ, cần dùng kênh service-to-service có xác thực và tạo context mới. Không đơn thuần copy token hoặc claim do client gửi.
+When a gateway validates a token and propagates internal identity, use authenticated service-to-service channels and mint a fresh context. Never blindly copy client-supplied tokens or claims.
 
-### 6.2. Webhook signature
+### 6.2. Webhook signatures
 
-Webhook provider có thể ký request bằng HMAC hoặc chữ ký bất đối xứng. Consumer cần xác minh chữ ký trên đúng nội dung được ký và theo canonicalization contract của provider.
+Webhook providers may sign requests using HMAC or asymmetric signatures. Consumers must verify signatures over exact signed content per the provider's canonicalization contract.
 
-Quy trình thường gồm:
+Standard flow:
 
-1. Đọc raw request body trước khi parser hoặc middleware biến đổi.
-2. Lấy timestamp/signature header theo đúng định dạng.
-3. Tạo signing input đúng chuẩn provider.
-4. Tính hoặc xác minh chữ ký bằng secret/key được quản lý an toàn.
-5. So sánh chữ ký theo constant-time comparison khi dùng HMAC.
-6. Kiểm tra timestamp nằm trong cửa sổ cho phép.
-7. Kiểm tra event ID hoặc nonce để chống replay.
-8. Chỉ sau đó mới parse và xử lý payload.
+1. Read the raw request body before parsers or middleware alter it.
+2. Extract timestamp/signature headers in the expected format.
+3. Construct signing input matching the provider standard.
+4. Compute or verify the signature using securely managed secrets/keys.
+5. Compare HMAC signatures in constant time.
+6. Confirm timestamps lie within the permitted window.
+7. Check event IDs or nonces to stop replays.
+8. Only afterward parse and process the payload.
 
-Không tự thiết kế canonicalization nếu provider đã định nghĩa. Nếu ký raw body, không parse rồi serialize lại trước khi xác minh vì whitespace, thứ tự field hoặc encoding có thể thay đổi.
+Never invent custom canonicalization if the provider specifies one. When signing raw bodies, never parse and re-serialize before verifying, as whitespace, field ordering, or encoding may shift.
 
-### 6.3. Chữ ký phải bao phủ trường nào?
+### 6.3. Which fields must signatures cover?
 
-Nếu routing hoặc tenant được truyền trong header nhưng không nằm trong signing input, attacker có thể thay đổi metadata trong khi payload vẫn có chữ ký hợp lệ. Signing contract cần bao phủ mọi trường có ảnh hưởng tới quyết định bảo mật, hoặc consumer phải lấy các trường đó từ nguồn đã xác minh độc lập.
+If routing or tenant fields sit in headers outside the signing input, attackers can swap metadata while preserving a valid payload signature. Signing contracts should cover every field influencing security decisions, or consumers must pull those fields independently from verified sources.
 
-Ghi rõ:
+Document:
 
-- Phiên bản thuật toán.
-- Key ID và cách chọn key.
-- Các header được ký.
-- Thứ tự và cách canonicalize.
-- Timestamp và nonce/event ID.
-- Quy trình key rotation.
-- Hành vi khi thiếu hoặc sai chữ ký.
+- Algorithm version.
+- Key ID and key selection rules.
+- Covered headers.
+- Ordering and canonicalization rules.
+- Timestamps and nonces/event IDs.
+- Key rotation procedures.
+- Behavior when signatures are missing or invalid.
 
 ### 6.4. Replay protection
 
-Chữ ký hợp lệ không ngăn message được gửi lại. Dùng timestamp window, nonce hoặc event ID duy nhất và kho lưu dấu đã xử lý. Cơ chế deduplication phải phù hợp thời hạn retry và delivery semantics của broker.
+Valid signatures do not prevent messages from being replayed. Enforce timestamp windows, nonces, or unique event IDs paired with processed-state storage. Deduplication windows must span retry horizons and broker delivery semantics.
 
-## 7. Routing header và tenant context
+## 7. Routing headers and tenant context
 
-Header có thể điều khiển message đi tới queue, topic, partition, consumer hoặc tenant. Đây là vùng rủi ro cao vì sai routing có thể dẫn tới truy cập chéo hoặc gửi dữ liệu nhầm nơi.
+Headers can direct messages to queues, topics, partitions, consumers, or tenants. This is high-risk because misrouting causes cross-tenant access or misdirected data.
 
-### 7.1. Routing key và destination
+### 7.1. Routing keys and destinations
 
-Không cho client tự chọn queue/topic nội bộ hoặc routing key tùy ý nếu điều đó có thể vượt qua policy. Dùng mapping ở server từ loại sự kiện và identity đã xác minh sang destination được phép.
+Prevent clients from picking internal queues/topics or arbitrary routing keys when doing so bypasses policies. Resolve allowed destinations server-side from event type and verified identity.
 
-Ví dụ, request tạo invoice.created không nên được phép tự đặt routing-key là admin.events. Producer phải được broker ACL giới hạn và service phải xác định routing theo business rule đã kiểm tra.
+For example, a request creating `invoice.created` must not be allowed to set `routing-key: admin.events`. Producers must be restricted by broker ACLs, and services must assign routing per validated business rules.
 
-### 7.2. Tenant ID
+### 7.2. Tenant IDs
 
-Tenant ID trong header có thể hữu ích cho partitioning hoặc filtering, nhưng không tự chứng minh quyền truy cập. Server cần:
+A `tenant-id` header can assist partitioning or filtering, yet it does not prove authorization. Servers must:
 
-- Lấy tenant từ identity đã xác thực hoặc record ownership.
-- Kiểm tra producer được phép phát event cho tenant đó.
-- Ràng buộc tenant vào signed content hoặc trusted internal context.
-- Kiểm tra lại tenant tại consumer trước khi truy cập dữ liệu.
-- Không dùng tenant header làm điều kiện authorization duy nhất.
+- Derive the tenant from verified identity or record ownership.
+- Verify the producer is permitted to emit events for that tenant.
+- Bind tenant context into signed content or trusted internal contexts.
+- Re-verify tenant ownership at the consumer before accessing data.
+- Never use tenant headers as sole authorization proof.
 
-### 7.3. Partition key
+### 7.3. Partition keys
 
-Partition key có thể ảnh hưởng thứ tự, locality và phân phối tải. Nếu client kiểm soát tự do, họ có thể làm lệch tải vào một partition, phá cân bằng hoặc tạo hot partition.
+Partition keys influence ordering, locality, and load balancing. Unbounded client control lets callers skew partitions, disrupt balance, or create hot partitions.
 
-Chọn partition key ở server từ ID đã xác minh; giới hạn kích thước và cardinality; theo dõi phân phối và có quota theo producer.
+Assign partition keys server-side from verified IDs; cap size and cardinality; monitor distribution; and enforce per-producer quotas.
 
-### 7.4. Reply-to và callback destination
+### 7.4. Reply-to and callback destinations
 
-Header Reply-To hoặc callback URL có thể khiến consumer gửi dữ liệu tới đích do sender chọn. Đây có thể là SSRF hoặc data exfiltration path.
+`Reply-To` headers or callback URLs can cause consumers to send data to sender-chosen targets, creating SSRF or data exfiltration paths.
 
-Không gửi dữ liệu nhạy cảm tới destination tùy ý. Dùng registry destination đã đăng ký, allowlist host và scheme, xác minh ownership, giới hạn redirect, kiểm tra IP đích và áp dụng egress policy.
+Never transmit sensitive data to arbitrary destinations. Use registered destination registries, allowlist hosts and schemes, verify ownership, restrict redirects, check resolved IPs, and apply egress policies.
 
-## 8. Content-Type, encoding và schema header
+## 8. Content-Type, encoding, and schema headers
 
-Header nội dung ảnh hưởng tới parser và cách payload được diễn giải.
+Content headers guide parsers and payload interpretation.
 
 ### 8.1. Content-Type
 
-Không tin Content-Type do client khai báo một cách tuyệt đối. Kiểm tra format thực tế, schema và giới hạn payload. Tránh chọn parser nguy hiểm chỉ dựa trên một header có thể giả mạo.
+Never trust client-declared `Content-Type` blindly. Verify actual formats, schemas, and payload bounds. Avoid selecting dangerous parsers solely from spoofable headers.
 
-Nếu endpoint chỉ chấp nhận JSON, allowlist application/json và từ chối kiểu không hỗ trợ. Với file hoặc binary, kiểm tra magic bytes, cấu trúc và giới hạn giải nén phù hợp.
+If an endpoint expects JSON, allowlist `application/json` and reject unsupported types. For files or binaries, verify magic bytes, structure, and appropriate decompression bounds.
 
 ### 8.2. Content-Encoding
 
-Nén có thể làm giảm băng thông nhưng tạo rủi ro decompression bomb hoặc resource exhaustion. Giới hạn kích thước sau giải nén, tỷ lệ nén, thời gian CPU và số lớp encoding. Chỉ chấp nhận encoding đã hỗ trợ.
+Compression cuts bandwidth yet creates decompression-bomb and resource-exhaustion risks. Cap decompressed sizes, compression ratios, CPU duration, and nested encoding layers. Accept only supported encodings.
 
-### 8.3. Schema ID và version
+### 8.3. Schema IDs and versions
 
-Schema ID hoặc version trong header giúp consumer chọn schema để parse. Nếu consumer tin schema ID tùy ý, attacker có thể làm parser dùng schema sai, gọi code path cũ hoặc truy cập registry schema ngoài phạm vi.
+Schema IDs or versions in headers help consumers select parsing schemas. If consumers trust arbitrary schema IDs, attackers can force wrong schemas, trigger legacy code paths, or probe out-of-scope registry schemas.
 
-Biện pháp:
+Controls:
 
-- Allowlist schema registry và subject.
-- Ràng buộc schema ID với topic/event type.
-- Kiểm tra compatibility và version policy.
-- Không tải schema từ URL tùy ý trong header.
-- Xác minh payload theo schema sau khi xác minh nguồn.
-- Có policy khi schema không biết hoặc đã bị thu hồi.
+- Allowlist schema registries and subjects.
+- Bind schema IDs to topics/event types.
+- Enforce compatibility and version policies.
+- Never fetch schemas from arbitrary header URLs.
+- Validate payloads against schemas after authenticating provenance.
+- Define policies for unknown or revoked schemas.
 
 ### 8.4. Content-Type confusion
 
-Nếu gateway tin một Content-Type nhưng backend dùng format sniffing khác, cùng payload có thể được xử lý theo cách không nhất quán. Cần quy định parser rõ, tránh content sniffing ngoài ý muốn và giữ cùng semantics giữa các hop.
+If a gateway trusts one `Content-Type` while the backend performs format sniffing, identical payloads can be handled inconsistently. Define explicit parsers, prevent unintended content sniffing, and preserve consistent semantics across hops.
 
-## 9. Timestamp, expiry, priority và retry metadata
+## 9. Timestamps, expiry, priority, and retry metadata
 
-Header điều khiển thời gian sống và lịch xử lý có thể bị lợi dụng để gây replay, trì hoãn hoặc quá tải.
+Headers controlling lifetimes and scheduling can be abused to replay, delay, or overload processing.
 
-### 9.1. Timestamp và clock skew
+### 9.1. Timestamps and clock skew
 
-Timestamp do producer gửi không tự chứng minh thời điểm thực. Nếu dùng để xác minh chữ ký hoặc chống replay, cần xác định clock source, timezone, format và cửa sổ clock skew.
+Producer-sent timestamps do not prove true wall-clock occurrence. When verifying signatures or stopping replays, specify clock sources, timezones, formats, and skew windows.
 
-Không dùng timestamp do client kiểm soát để quyết định quyền hoặc bỏ qua kiểm tra expiry. Với message broker, phân biệt event time do producer khai báo với broker append time hoặc receive time.
+Never let client-controlled timestamps decide authorization or bypass expiry checks. In message brokers, distinguish producer-declared event time from broker append or receive time.
 
-### 9.2. Expiration và TTL
+### 9.2. Expiration and TTL
 
-TTL/expiration có thể khiến message bị bỏ qua hoặc hết hạn. Không cho sender tùy ý đặt TTL rất dài cho dữ liệu nhạy cảm hoặc TTL cực ngắn gây bỏ qua quy trình. Áp dụng giới hạn theo loại message và business rule.
+TTL/expiration headers can drop or expire messages. Prevent senders from setting excessive TTLs on sensitive data or ultra-short TTLs to skip workflows. Enforce bounds per message type and business rules.
 
 ### 9.3. Priority
 
-Priority có thể ảnh hưởng thứ tự xử lý và tài nguyên. Nếu mọi producer đều có thể gửi priority cao, queue có thể có starvation. Chỉ cấp quyền priority đặc biệt cho producer hoặc event type được phê duyệt.
+Priority fields affect processing order and resources. If all producers can claim high priority, queues can starve. Grant elevated priority privileges only to approved producers or event types.
 
-### 9.4. Retry count và dead-letter
+### 9.4. Retry counts and dead-letter metadata
 
-Không tin retry count do sender tự khai báo nếu broker đã có delivery count đáng tin. Dùng broker metadata hoặc trạng thái server-side. Giới hạn số lần retry, backoff và dead-letter policy; tránh loop message vô hạn.
+Never trust sender-asserted retry counts when brokers provide reliable delivery counts. Rely on broker metadata or server-side state. Cap retries, backoff, and dead-letter policies to prevent infinite message loops.
 
-## 10. Trace context và correlation metadata
+## 10. Trace context and correlation metadata
 
-Trace ID và correlation ID hỗ trợ theo dõi message qua nhiều service. Chúng cũng có thể làm lộ thông tin hoặc bị lợi dụng để gây nhiễu observability.
+Trace IDs and correlation IDs trace messages across services. They can also leak information or pollute observability if misused.
 
-### 10.1. Traceparent và tracestate
+### 10.1. Traceparent and tracestate
 
-Distributed tracing có thể dùng W3C Trace Context như traceparent và tracestate. Các trường này là metadata truyền context, không phải credential hoặc bằng chứng authorization.
+Distributed tracing uses W3C Trace Context fields like `traceparent` and `tracestate`. These propagate observability context, not credentials or authorization proof.
 
-Không dùng trace ID để cấp quyền hoặc xác định tenant. Kiểm tra định dạng, độ dài và số lượng trường; tránh tin dữ liệu baggage từ client để tạo quyết định bảo mật.
+Never grant permissions or infer tenants from trace IDs. Validate format, length, and field counts; avoid trusting client baggage for security decisions.
 
-### 10.2. Baggage và PII
+### 10.2. Baggage and PII
 
-Baggage có thể được forward qua nhiều service và exporter. Không đưa email, access token, customer data, session ID hoặc dữ liệu nhạy cảm vào baggage. Giới hạn kích thước, key được phép và số hop.
+Baggage can propagate across numerous services and exporters. Never store emails, access tokens, customer data, session IDs, or sensitive values inside baggage. Cap sizes, allowed keys, and hop counts.
 
-### 10.3. Correlation ID
+### 10.3. Correlation IDs
 
-Correlation ID giúp liên kết request và event nhưng có thể do client gửi. Nếu dùng để tìm log, không dùng nó làm khóa truy cập. Có thể tạo ID nội bộ mới và giữ external correlation ID như metadata không tin cậy.
+Correlation IDs link requests and events, yet clients can supply them. When indexing logs, never treat them as access keys. Mint fresh internal IDs and retain external correlation IDs strictly as untrusted metadata.
 
-## 11. Header trong message broker
+## 11. Headers in message brokers
 
-Broker có thể cung cấp xác thực kết nối, ACL theo topic/queue và transport metadata. Tuy nhiên, quyền producer gửi message không đồng nghĩa mọi application header bên trong đều đáng tin.
+Brokers enforce connection authentication, per-topic/queue ACLs, and transport metadata. However, a producer's publish permission does not make every embedded application header trustworthy.
 
-### 11.1. Producer identity và broker ACL
+### 11.1. Producer identity and broker ACLs
 
-- Xác thực producer bằng identity riêng.
-- Giới hạn quyền publish theo topic/queue.
-- Tách quyền publish và consume.
-- Không dùng credential chung cho nhiều service.
-- Kiểm tra producer identity trong broker audit log.
-- Không cho client bên ngoài publish trực tiếp vào internal topic nếu không cần.
+- Authenticate producers with dedicated identities.
+- Scope publish permissions by topic/queue.
+- Separate publish and consume rights.
+- Never share credentials across multiple services.
+- Audit producer identities in broker logs.
+- Prevent external clients from publishing directly to internal topics unless needed.
 
-### 11.2. Header size và số lượng
+### 11.2. Header size and count
 
-Giới hạn tổng header bytes, số trường, độ dài key/value và encoding. Header quá lớn có thể tăng memory, network và log cost; header lặp có thể gây parser ambiguity.
+Cap total header bytes, field counts, key/value lengths, and encodings. Oversized headers inflate memory, network, and log costs; repeated headers create parser ambiguity.
 
 ### 11.3. Header filtering
 
-Broker hoặc gateway có thể cho phép một số header và loại bỏ header khác. Dùng allowlist cho metadata được forward giữa trust domain. Không forward toàn bộ header không cần thiết tới consumer hoặc downstream service.
+Brokers or gateways can allowlist permitted headers and drop others. Apply allowlists for metadata crossing trust domains. Never forward extraneous headers to consumers or downstream services.
 
 ### 11.4. Consumer validation
 
-Consumer cần xác minh:
+Consumers must verify:
 
-- Producer hoặc source identity.
-- Event type và schema.
-- Tenant và resource scope.
-- Message ID và replay status.
-- Timestamp và expiry.
-- Content type và encoding.
-- Header size và giá trị hợp lệ.
-- Quyền xử lý action được yêu cầu.
+- Producer or source identity.
+- Event type and schema.
+- Tenant and resource scope.
+- Message ID and replay status.
+- Timestamp and expiration.
+- Content type and encoding.
+- Header sizes and valid values.
+- Permission to execute the requested action.
 
-Broker ACL không thay thế consumer authorization. Một producer hợp lệ vẫn có thể gửi payload hoặc header sai mục đích nếu application không kiểm tra.
+Broker ACLs do not substitute for consumer authorization. Even a legitimate producer can emit off-purpose payloads or headers if applications fail to validate.
 
-## 12. HTTP proxy và header forwarding
+## 12. HTTP proxies and header forwarding
 
-Reverse proxy và load balancer thường thêm hoặc sửa header để chuyển tiếp thông tin client. Nếu backend tin header từ nguồn không được kiểm soát, attacker có thể giả mạo IP, scheme, host hoặc identity.
+Reverse proxies and load balancers routinely inject or edit headers forwarding client details. If backends trust headers from uncontrolled sources, attackers can spoof IPs, schemes, hosts, or identities.
 
-### 12.1. X-Forwarded-For và Forwarded
+### 12.1. X-Forwarded-For and Forwarded
 
-Các header này có thể mang địa chỉ client qua nhiều proxy. Không lấy giá trị đầu tiên hoặc cuối cùng một cách tùy tiện. Cần cấu hình danh sách proxy tin cậy và chỉ xử lý hop được proxy đó ghi nhận.
+These headers carry client addresses across proxies. Never blindly trust the first or last entry. Configure trusted proxy lists and extract only hops recorded by trusted proxies.
 
-Không dùng X-Forwarded-For do client tự gửi làm bằng chứng danh tính hoặc làm cơ sở duy nhất cho authorization. Dùng network policy, identity và proxy chain đã cấu hình.
+Never rely on client-supplied `X-Forwarded-For` as identity proof or sole authorization basis. Rely on network policies, authentication, and configured proxy chains.
 
-### 12.2. X-Forwarded-Host và X-Forwarded-Proto
+### 12.2. X-Forwarded-Host and X-Forwarded-Proto
 
-Các trường này có thể ảnh hưởng URL được tạo, redirect, callback và cookie security. Nếu không kiểm tra host/proto, attacker có thể gây password reset link poisoning, redirect sai hoặc tạo callback tới domain không mong muốn.
+These fields alter generated URLs, redirects, callbacks, and cookie security. Without host/proto validation, attackers can poison password-reset links, trigger wrong redirects, or forge callbacks to unintended domains.
 
-Dùng canonical public host từ cấu hình hoặc allowlist; chỉ tin proxy được xác định; không tạo link bảo mật từ host header tùy ý.
+Use configured canonical public hosts or allowlists; trust only identified proxies; never build security links from arbitrary `Host` headers.
 
-### 12.3. Header nội bộ
+### 12.3. Internal headers
 
-Các header như X-Authenticated-User, X-Internal-Role hoặc X-Original-Tenant cần được xóa từ request ngoài và tạo lại bởi gateway sau khi xác thực. Backend chỉ được tin chúng khi kết nối tới gateway đã được xác thực và không có đường bypass.
+Strip headers like `X-Authenticated-User`, `X-Internal-Role`, or `X-Original-Tenant` from external requests and mint them fresh at the gateway post-authentication. Backends must trust them only on authenticated gateway links with zero bypass paths.
 
-### 12.4. Hop-by-hop header
+### 12.4. Hop-by-hop headers
 
-HTTP có các header hop-by-hop chỉ áp dụng cho một kết nối và không nên forward nguyên trạng qua proxy. Proxy cần xử lý Connection và các trường liên quan theo protocol. Cấu hình sai có thể gây rò rỉ, sai semantics hoặc lỗi parser.
+HTTP defines hop-by-hop headers scoped to single connections that should not be forwarded verbatim through proxies. Proxies must process `Connection` and related fields per protocol specs. Misconfiguration causes leaks, broken semantics, or parser errors.
 
-## 13. Header leakage và privacy
+## 13. Header leakage and privacy
 
-Header thường được ghi trong access log, broker log, tracing, error report và analytics. Một số header chứa credential hoặc metadata nhạy cảm.
+Headers frequently end up in access logs, broker logs, traces, error reports, and analytics. Some headers contain credentials or sensitive metadata.
 
-Không ghi nguyên văn:
+Never log verbatim:
 
-- Authorization, Cookie và Set-Cookie.
-- Webhook signature hoặc secret-derived token.
-- Signed URL và query token.
-- API key và session credential.
-- PII trong baggage hoặc custom metadata.
-- Internal hostname, tenant ID hoặc routing metadata nếu không cần.
+- `Authorization`, `Cookie`, and `Set-Cookie`.
+- Webhook signatures or secret-derived tokens.
+- Signed URLs and query tokens.
+- API keys and session credentials.
+- PII inside baggage or custom metadata.
+- Internal hostnames, tenant IDs, or routing metadata unless required.
 
-Dùng redaction theo allowlist log field. Đặt retention và access control cho broker metadata và trace. Header bị loại khỏi log vẫn cần có audit metadata đủ để điều tra, chẳng hạn key ID, verification result và message ID.
+Apply allowlist-based log redaction. Set retention and access controls on broker metadata and traces. Stripped headers still need sufficient audit metadata for investigations—such as key ID, verification outcome, and message ID.
 
-## 14. Header limits và resource exhaustion
+## 14. Header limits and resource exhaustion
 
-Header là input có kích thước và số lượng do sender tác động. Nếu không có giới hạn, message có thể gây memory exhaustion, parser slowdown hoặc log flooding.
+Headers represent sender-influenced size and count inputs. Without bounds, messages can exhaust memory, slow parsers, or flood logs.
 
-### 14.1. Giới hạn cần đặt
+### 14.1. Limits to enforce
 
-- Tổng header bytes trên mỗi message/request.
-- Số lượng header fields.
-- Độ dài tên và giá trị.
-- Số lượng giá trị lặp.
-- Kích thước trace baggage.
-- Kích thước custom attributes.
-- Số lần retry và độ sâu dead-letter chain.
-- Thời gian parse và xử lý.
+- Total header bytes per message/request.
+- Header field counts.
+- Key and value lengths.
+- Repeated value counts.
+- Trace baggage sizes.
+- Custom attribute sizes.
+- Retry counts and dead-letter chain depths.
+- Parsing and processing timeouts.
 
-Giới hạn phải nhất quán giữa gateway, broker và consumer. Nếu gateway cho phép header lớn hơn backend, có thể xuất hiện lỗi hoặc khác biệt xử lý.
+Limits must align across gateways, brokers, and consumers. If gateways accept larger headers than backends, errors or processing discrepancies emerge.
 
-### 14.2. Backpressure và rate limit
+### 14.2. Backpressure and rate limits
 
-Giới hạn message theo producer identity, tenant và event type. Áp dụng quota, queue depth alert, consumer concurrency và backpressure. Không để header priority hoặc routing key do sender tự đặt vượt qua quota.
+Rate-limit messages by producer identity, tenant, and event type. Enforce quotas, queue depth alerts, consumer concurrency caps, and backpressure. Never let sender-set priority or routing keys bypass quotas.
 
 ## 15. Header inventory
 
-Inventory giúp biết hệ thống dùng header nào, ai tạo, ai tin và chúng ảnh hưởng tới quyết định gì.
+Inventories document which headers the system uses, who creates them, who trusts them, and which decisions they drive.
 
-### 15.1. Trường thông tin nên có
+### 15.1. Fields to include
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Header name | Tên trường |
-| Protocol | HTTP, webhook, AMQP, Kafka, email hoặc event envelope |
-| Producer | Thành phần có thể tạo |
-| Consumer | Thành phần đọc hoặc sử dụng |
-| Trust level | Untrusted, verified transport, trusted internal hoặc derived |
+| Header name | Field name |
+| Protocol | HTTP, webhook, AMQP, Kafka, email, or event envelope |
+| Producer | Component capable of emitting it |
+| Consumer | Component reading or acting on it |
+| Trust level | Untrusted, verified transport, trusted internal, or derived |
 | Purpose | Authentication, routing, content, lifecycle, tracing |
-| Validation | Schema, allowlist, signature hoặc canonicalization |
-| Mutability | Có được proxy/broker thay đổi không |
-| Propagation | Các hop được phép forward |
-| Sensitive data | Credential, PII hoặc internal metadata |
-| Logging policy | Redaction và retention |
-| Size limit | Độ dài và số lượng tối đa |
-| Failure behavior | Reject, ignore, default hoặc quarantine |
-| Owner | Nhóm chịu trách nhiệm |
-| Last reviewed | Ngày rà soát |
+| Validation | Schema, allowlist, signature, or canonicalization |
+| Mutability | Whether proxies/brokers may alter it |
+| Propagation | Hops permitted to forward it |
+| Sensitive data | Credentials, PII, or internal metadata |
+| Logging policy | Redaction and retention |
+| Size limit | Maximum length and count |
+| Failure behavior | Reject, ignore, default, or quarantine |
+| Owner | Responsible team |
+| Last reviewed | Review date |
 
-### 15.2. Ví dụ header contract
+### 15.2. Example header contract
 
 ~~~yaml
 message_type: invoice.created
@@ -494,212 +494,212 @@ headers:
     required: true
 ~~~
 
-Đây là ví dụ contract khái niệm. Tên trường và cú pháp thực tế cần phù hợp giao thức, provider và thư viện đang sử dụng.
+This is a conceptual contract example. Actual field names and syntax must match the specific protocol, provider, and libraries used.
 
-### 15.3. Header allowlist
+### 15.3. Header allowlists
 
-Định nghĩa header được chấp nhận theo từng endpoint hoặc message type. Trường không được hỗ trợ nên bị từ chối hoặc bỏ qua theo policy rõ ràng; không cho custom header tự động trở thành cấu hình hoặc quyền điều khiển.
+Define accepted headers per endpoint or message type. Unsupported fields should be rejected or dropped per explicit policy; never allow custom headers to silently turn into configuration or control directives.
 
-## 16. Quy trình thiết kế header an toàn
+## 16. Secure header design workflow
 
-### Bước 1: Xác định giao thức và contract
+### Step 1: Define protocol and contract
 
-Ghi rõ HTTP, webhook, broker hay email; header bắt buộc, tùy chọn, kiểu dữ liệu, độ dài và semantics.
+Specify HTTP, webhook, broker, or email; list required/optional headers, types, lengths, and semantics.
 
-### Bước 2: Xác định nguồn tạo và trust boundary
+### Step 2: Identify origins and trust boundaries
 
-Với mỗi header, xác định producer, proxy, broker, consumer và thành phần có thể thay đổi giá trị.
+For every header, identify the producer, proxy, broker, consumer, and components capable of modifying values.
 
-### Bước 3: Phân loại theo mục đích
+### Step 3: Classify by purpose
 
-Phân biệt identity, routing, content, lifecycle, tracing và application metadata. Không dùng một trường cho nhiều mục đích bảo mật không liên quan.
+Distinguish identity, routing, content, lifecycle, tracing, and application metadata. Never overload one field across unrelated security roles.
 
-### Bước 4: Xác thực và canonicalize
+### Step 4: Validate and canonicalize
 
-Dùng parser chuẩn, từ chối duplicate/invalid value theo contract, kiểm tra signature trên đúng byte sequence và chuẩn hóa một lần ở trust boundary.
+Use standard parsers, reject duplicate/invalid values per contract, verify signatures over exact byte sequences, and normalize once at the trust boundary.
 
-### Bước 5: Áp dụng authorization
+### Step 5: Enforce authorization
 
-Lấy principal và tenant từ danh tính đã xác minh. Kiểm tra consumer có quyền xử lý message và destination có được phép không.
+Derive principals and tenants from verified identities. Confirm consumers hold rights to handle messages and destinations are permitted.
 
-### Bước 6: Giới hạn và redaction
+### Step 6: Bound and redact
 
-Đặt size/count limits, loại header không cần forward và redaction các credential hoặc PII khỏi log.
+Apply size/count caps, strip headers not meant to propagate, and redact credentials or PII from logs.
 
-### Bước 7: Kiểm thử end-to-end
+### Step 7: End-to-end testing
 
-Kiểm thử qua đúng proxy, gateway, broker, middleware và consumer. Không chỉ test parser ở một service đơn lẻ.
+Test across live proxies, gateways, brokers, middleware, and consumers rather than testing parsers only in isolated unit tests.
 
-### Bước 8: Audit và thay đổi contract
+### Step 8: Audit and contract changes
 
-Version hóa schema/header contract; theo dõi producer và consumer; có migration plan và rollback khi thay đổi.
+Version schemas/header contracts, track producers and consumers, and maintain migration and rollback plans on updates.
 
-## 17. Kiểm thử bảo mật message header
+## 17. Message header security testing
 
-Chỉ kiểm thử endpoint, broker, producer và consumer thuộc phạm vi được phê duyệt. Dùng message fixture và tenant thử nghiệm; tránh gửi payload độc hại vào hệ thống production không có kế hoạch.
+Test only approved endpoints, brokers, producers, and consumers. Use message fixtures and test tenants; avoid sending malicious payloads into production systems without an approved plan.
 
-### 17.1. Ma trận kiểm thử
+### 17.1. Test matrix
 
-| Hạng mục | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected result |
 |---|---|---|
-| Identity spoofing | Client tự đặt X-Authenticated-User hoặc role | Gateway xóa/ghi đè; backend không tin giá trị client |
-| Tenant spoofing | Producer đặt tenant ID khác | Consumer xác minh và từ chối |
-| Duplicate headers | Authorization hoặc Content-Length lặp | Bị từ chối hoặc xử lý nhất quán theo contract |
-| Case variation | Header name đổi hoa/thường | Semantics không thay đổi |
-| CR/LF injection | Giá trị chứa newline/control chars | Request/message bị từ chối |
-| Header size | Header vượt giới hạn | Bị từ chối trước khi tiêu thụ tài nguyên lớn |
-| Content-Type | Header khai báo khác payload | Validation thất bại |
-| Content-Encoding | Compression bomb hoặc encoding không hỗ trợ | Bị giới hạn/từ chối |
-| Schema ID | Schema ngoài allowlist | Consumer từ chối hoặc quarantine |
-| Signature | HMAC/chữ ký sai | Không xử lý payload |
-| Replay | Gửi lại event đã xử lý | Deduplication ngăn side effect trùng |
-| Timestamp | Timestamp ngoài cửa sổ | Bị từ chối theo policy |
-| Routing | Producer cố gửi tới topic/queue không được cấp | Broker ACL hoặc application policy chặn |
-| Reply-To | Destination không được phép | Không gửi callback tới đích đó |
-| Proxy forwarding | Client giả mạo X-Forwarded-For/Host | Chỉ proxy tin cậy được dùng |
-| Trace baggage | Baggage chứa PII hoặc token | Bị lọc/redact |
-| Logging | Authorization/signature xuất hiện trong log | Credential được che |
-| Retry metadata | Sender giả retry count hoặc priority | Consumer dùng broker metadata/policy |
-| Propagation | Header không được phép đi qua trust boundary | Bị strip |
-| Compatibility | Producer và consumer khác version | Contract validation rõ, không fallback nguy hiểm |
+| Identity spoofing | Client sets `X-Authenticated-User` or role | Gateway strips/overwrites; backend rejects client value |
+| Tenant spoofing | Producer sets another tenant ID | Consumer verifies and rejects |
+| Duplicate headers | Repeated `Authorization` or `Content-Length` | Rejected or handled consistently per contract |
+| Case variation | Mixed-case header names | Semantics remain consistent |
+| CR/LF injection | Value contains newlines/control chars | Request/message rejected |
+| Header size | Oversized headers | Rejected before heavy resource consumption |
+| Content-Type | Declared header mismatches payload | Validation fails |
+| Content-Encoding | Compression bomb or unsupported encoding | Bounded/rejected |
+| Schema ID | Out-of-allowlist schema | Consumer rejects or quarantines |
+| Signature | Invalid HMAC/signature | Payload not processed |
+| Replay | Resending processed event | Deduplication prevents duplicate side effects |
+| Timestamp | Out-of-window timestamp | Rejected per policy |
+| Routing | Producer tries ungranted topic/queue | Blocked by broker ACL or app policy |
+| Reply-To | Unauthorized destination | No callback sent there |
+| Proxy forwarding | Client spoofs `X-Forwarded-For`/`Host` | Only trusted proxy hops honored |
+| Trace baggage | Baggage carries PII or tokens | Filtered/redacted |
+| Logging | `Authorization`/signature in logs | Credentials masked |
+| Retry metadata | Sender spoofs retry count or priority | Consumer uses broker metadata/policy |
+| Propagation | Unauthorized header crosses trust boundary | Stripped |
+| Compatibility | Mismatched producer/consumer versions | Explicit contract rejection; no unsafe fallback |
 
-### 17.2. Kiểm thử proxy và backend
+### 17.2. Testing proxies and backends
 
-Gửi fixture qua đúng chuỗi proxy/gateway/backend. So sánh cách mỗi hop diễn giải duplicate header, whitespace, case, Content-Length/Transfer-Encoding và forwarded fields. Kiểm tra request bị từ chối thống nhất thay vì mỗi hop xử lý một kiểu.
+Send fixtures through the exact proxy/gateway/backend chain. Compare how each hop interprets duplicate headers, whitespace, casing, `Content-Length`/`Transfer-Encoding`, and forwarded fields. Confirm requests are rejected uniformly rather than parsed differently at each layer.
 
-### 17.3. Kiểm thử webhook signature
+### 17.3. Testing webhook signatures
 
-Tạo request thử nghiệm hợp lệ, sau đó thay đổi body, timestamp, signature, key ID và event ID. Chỉ request hợp lệ, trong cửa sổ thời gian và chưa được xử lý mới được chấp nhận.
+Construct a valid test request, then mutate body, timestamp, signature, key ID, and event ID. Only valid, in-window, unprocessed requests may succeed.
 
-### 17.4. Kiểm thử broker
+### 17.4. Testing brokers
 
-Dùng producer identity khác nhau để xác minh ACL publish, header allowlist, tenant context, message size và consumer authorization. Kiểm tra broker retry, dead-letter và duplicate delivery không làm bỏ qua idempotency.
+Use distinct producer identities to test publish ACLs, header allowlists, tenant contexts, message sizes, and consumer authorization. Confirm broker retries, dead-lettering, and duplicate deliveries never bypass idempotency.
 
-## 18. Giám sát và ứng phó sự cố
+## 18. Monitoring and incident response
 
-### 18.1. Tín hiệu bất thường
+### 18.1. Anomalous signals
 
-- Tỷ lệ header invalid hoặc duplicate tăng.
-- Producer gửi header mới ngoài contract.
-- Message chứa tenant hoặc routing key không phù hợp identity.
-- Signature verification thất bại hoặc replay tăng.
-- Header size hoặc baggage tăng bất thường.
-- Producer cố gửi tới topic/queue không được cấp.
-- Proxy và backend ghi nhận khác nhau về host, source IP hoặc content length.
-- Credential xuất hiện trong log hoặc trace.
-- Consumer nhận schema ID hoặc content type ngoài allowlist.
-- Priority, retry hoặc TTL có giá trị bất thường.
+- Rising rates of invalid or duplicate headers.
+- Producers emitting new out-of-contract headers.
+- Messages carrying tenant or routing keys mismatched with identity.
+- Spikes in signature failures or replays.
+- Unusual spikes in header sizes or baggage.
+- Producers attempting to send to ungranted topics/queues.
+- Discrepancies between proxies and backends on host, source IP, or content length.
+- Credentials appearing in logs or traces.
+- Consumers receiving out-of-allowlist schema IDs or content types.
+- Anomalous priority, retry, or TTL values.
 
-### 18.2. Khi nghi header bị giả mạo
+### 18.2. When header tampering is suspected
 
-1. Xác định message ID, producer identity, topic/queue và consumer.
-2. Lưu raw message hoặc request theo quy trình bảo toàn evidence, tránh log thêm secret.
-3. Xác định hop nào tạo, sửa hoặc forward header.
-4. So sánh giá trị header ở gateway, broker và consumer.
-5. Kiểm tra chữ ký, timestamp, issuer, audience và replay state.
-6. Xác định routing, tenant hoặc action bị ảnh hưởng.
-7. Chặn producer hoặc credential nếu có dấu hiệu bị xâm phạm.
-8. Cách ly message trong quarantine/dead-letter khi phù hợp.
-9. Thu hồi hoặc rotate key nếu signing secret bị lộ.
-10. Sửa header contract, proxy normalization hoặc consumer validation.
-11. Kiểm thử lại trên toàn chuỗi và rà soát log.
-12. Cập nhật inventory và owner.
+1. Identify message ID, producer identity, topic/queue, and consumer.
+2. Preserve raw messages or requests per evidence handling without logging extra secrets.
+3. Determine which hop created, modified, or forwarded the header.
+4. Compare header values across gateway, broker, and consumer.
+5. Verify signatures, timestamps, issuers, audiences, and replay state.
+6. Identify affected routing, tenants, or actions.
+7. Block compromised producers or credentials.
+8. Isolate affected messages in quarantine/dead-letter queues where appropriate.
+9. Revoke or rotate keys if signing secrets were exposed.
+10. Patch header contracts, proxy normalization, or consumer validation.
+11. Retest across the entire chain and review logs.
+12. Update inventories and owners.
 
-## 19. Những sai lầm thường gặp
+## 19. Common mistakes
 
-- **Tin header danh tính do client gửi:** có thể giả mạo user hoặc role.
-- **Dùng tenant header làm authorization:** mở đường truy cập chéo tenant.
-- **Chỉ xác thực broker connection:** producer hợp lệ vẫn có thể gửi metadata sai.
-- **Không xử lý duplicate header:** proxy và backend có thể diễn giải khác nhau.
-- **Tự parse header:** dễ sai chuẩn và tạo injection.
-- **Ký payload nhưng bỏ qua routing header:** attacker có thể đổi destination hoặc tenant.
-- **Không chống replay:** message có chữ ký vẫn có thể được phát lại.
-- **Tin Content-Type:** parser có thể xử lý payload khác dự kiến.
-- **Cho Reply-To tùy ý:** consumer có thể gửi dữ liệu tới host attacker.
-- **Forward mọi header:** làm lộ credential hoặc metadata nội bộ qua nhiều service.
-- **Dùng trace ID để cấp quyền:** biến metadata observability thành security control không hợp lệ.
-- **Không giới hạn header size:** tạo resource exhaustion.
-- **Ghi Authorization hoặc signed URL vào log:** làm lộ credential.
-- **Tin X-Forwarded-For do client gửi:** có thể giả mạo nguồn.
-- **Không version hóa contract:** thay đổi producer có thể làm consumer xử lý sai.
+- **Trusting client-sent identity headers:** lets callers spoof users or roles.
+- **Using tenant headers as authorization:** opens cross-tenant access paths.
+- **Authenticating only the broker connection:** legitimate producers can still send bad metadata.
+- **Ignoring duplicate headers:** proxies and backends can interpret values differently.
+- **Hand-rolling header parsers:** invites spec bugs and injection.
+- **Signing payloads while omitting routing headers:** attackers swap destinations or tenants.
+- **Skipping replay protection:** validly signed messages can be replayed.
+- **Trusting `Content-Type` blindly:** parsers can handle unexpected formats.
+- **Allowing arbitrary `Reply-To`:** consumers can exfiltrate data to attacker hosts.
+- **Forwarding all headers:** leaks credentials or internal metadata across services.
+- **Granting permissions via trace IDs:** turns observability metadata into flawed security controls.
+- **Leaving header sizes unbounded:** invites resource exhaustion.
+- **Logging `Authorization` or signed URLs:** leaks credentials.
+- **Trusting client-sent `X-Forwarded-For`:** enables source spoofing.
+- **Failing to version contracts:** producer updates break consumer parsing.
 
-## 20. Checklist thiết kế và vận hành
+## 20. Design and operations checklist
 
-Trước khi đưa message integration vào production, hãy kiểm tra:
+Before promoting a message integration to production, verify:
 
-- [ ] Mỗi header có mục đích, kiểu dữ liệu, owner và nguồn tạo rõ ràng.
-- [ ] Trust level được xác định cho từng hop.
-- [ ] Header identity/tenant do client gửi được xác minh hoặc ghi đè ở trust boundary.
-- [ ] Backend không thể bị gọi bypass gateway nếu nó tin internal header.
-- [ ] Header allowlist được định nghĩa theo endpoint hoặc message type.
-- [ ] Duplicate và invalid header được xử lý nhất quán.
-- [ ] CR/LF và control character không hợp lệ bị từ chối.
-- [ ] Parser chuẩn được dùng ở mọi giao thức.
-- [ ] Signature bao phủ metadata ảnh hưởng tới routing và authorization.
-- [ ] Timestamp, nonce hoặc event ID chống replay.
-- [ ] Content-Type, Content-Encoding và schema ID được validate.
-- [ ] Routing key, tenant và Reply-To không do sender tùy ý quyết định.
-- [ ] Broker ACL giới hạn producer và consumer theo topic/queue.
-- [ ] Header size, count và value length có giới hạn.
-- [ ] Trace baggage không chứa PII hoặc credential.
-- [ ] Authorization, Cookie, signature và signed URL được redacted khỏi log.
-- [ ] Proxy forwarding chỉ tin hop đã cấu hình.
-- [ ] Contract được version hóa và có migration plan.
-- [ ] Có kiểm thử end-to-end qua proxy, broker và consumer.
-- [ ] Có audit và quy trình ứng phó khi header bị giả mạo.
+- [ ] Every header has an explicit purpose, data type, owner, and origin.
+- [ ] Trust levels are defined for every hop.
+- [ ] Client-supplied identity/tenant headers are verified or overwritten at trust boundaries.
+- [ ] Backends cannot be reached bypassing the gateway if they trust internal headers.
+- [ ] Header allowlists are defined per endpoint or message type.
+- [ ] Duplicate and invalid headers are handled consistently.
+- [ ] CR/LF and invalid control characters are rejected.
+- [ ] Standard parsers are used across every protocol.
+- [ ] Signatures cover metadata influencing routing and authorization.
+- [ ] Timestamps, nonces, or event IDs block replays.
+- [ ] `Content-Type`, `Content-Encoding`, and schema IDs are validated.
+- [ ] Routing keys, tenants, and `Reply-To` are not arbitrarily sender-chosen.
+- [ ] Broker ACLs constrain producers and consumers per topic/queue.
+- [ ] Header sizes, counts, and value lengths are capped.
+- [ ] Trace baggage excludes PII and credentials.
+- [ ] `Authorization`, `Cookie`, signatures, and signed URLs are redacted from logs.
+- [ ] Proxy forwarding trusts only explicitly configured hops.
+- [ ] Contracts are versioned with migration plans.
+- [ ] End-to-end tests cover proxies, brokers, and consumers.
+- [ ] Audits and response procedures exist for header tampering.
 
-## 21. Ví dụ thực hành: webhook invoice.created
+## 21. Practical example: `invoice.created` webhook
 
-Giả sử hệ thống nhận webhook invoice.created từ một nhà cung cấp thanh toán. Provider gửi HTTP request gồm JSON payload và các header message ID, timestamp, signature và content type.
+Suppose a system receives `invoice.created` webhooks from a payment provider. The provider sends HTTP requests with JSON payloads and headers for message ID, timestamp, signature, and content type.
 
 ### 21.1. Header contract
 
-| Header | Mục đích | Cách xử lý |
+| Header | Purpose | Handling |
 |---|---|---|
-| Content-Type | Định dạng payload | Chỉ chấp nhận application/json |
-| X-Provider-Event-Id | Chống xử lý trùng | Kiểm tra định dạng và lưu deduplication state |
-| X-Provider-Timestamp | Chống replay | Kiểm tra format và time window |
-| X-Provider-Signature | Xác minh nguồn gốc | Verify theo raw body và timestamp |
-| Traceparent | Correlation | Chỉ dùng cho observability |
+| `Content-Type` | Payload format | Accept `application/json` only |
+| `X-Provider-Event-Id` | Deduplication | Validate format and persist dedupe state |
+| `X-Provider-Timestamp` | Anti-replay | Validate format and time window |
+| `X-Provider-Signature` | Origin verification | Verify over raw body and timestamp |
+| `traceparent` | Correlation | Observability only |
 
-Tenant ID và account mapping được xác định từ cấu hình tích hợp đã xác minh hoặc từ dữ liệu provider đã ký; không lấy tenant từ một header tùy ý.
+Tenant ID and account mappings resolve from verified integration configs or signed provider data; never derive tenants from arbitrary headers.
 
-### 21.2. Xử lý request
+### 21.2. Request processing
 
-1. Edge chỉ nhận HTTPS và giới hạn request size.
-2. Gateway xóa các internal identity header do client gửi.
-3. Webhook service đọc raw body và kiểm tra Content-Type.
-4. Service xác minh signature, timestamp và key ID.
-5. Service kiểm tra event ID đã xử lý hay chưa.
-6. Service ánh xạ provider account tới tenant nội bộ.
-7. Payload được parse theo schema đã phê duyệt.
-8. Event được publish tới topic nội bộ bằng producer identity riêng.
-9. Consumer xác minh producer context, event type, tenant và schema trước khi cập nhật dữ liệu.
-10. Audit ghi verification result và event ID, không ghi secret hoặc signature nguyên văn.
+1. Edge accepts HTTPS only and caps request size.
+2. Gateway strips any client-supplied internal identity headers.
+3. Webhook service reads raw body and validates `Content-Type`.
+4. Service verifies signature, timestamp, and key ID.
+5. Service checks whether the event ID was already processed.
+6. Service maps the provider account to the internal tenant.
+7. Payload is parsed against the approved schema.
+8. Event publishes to an internal topic via a dedicated producer identity.
+9. Consumer verifies producer context, event type, tenant, and schema before updating data.
+10. Audits log verification outcome and event ID without raw secrets or signatures.
 
-### 21.3. Kiểm thử
+### 21.3. Testing
 
-- Sửa body nhưng giữ signature cũ phải bị từ chối.
-- Timestamp quá cũ hoặc quá xa trong tương lai phải bị từ chối.
-- Event ID đã xử lý không tạo side effect lần hai.
-- Header tenant giả mạo không thay đổi tenant mapping.
-- Content-Type không hỗ trợ bị từ chối.
-- Client không thể gửi X-Authenticated-User để giả mạo identity.
-- Producer không được publish sang topic ngoài ACL.
-- Traceparent không được dùng để quyết định quyền.
+- Modifying the body while retaining the old signature must be rejected.
+- Overly old or far-future timestamps must be rejected.
+- Previously processed event IDs must trigger zero repeated side effects.
+- Spoofed tenant headers must not alter tenant mapping.
+- Unsupported `Content-Type` values must be rejected.
+- Clients cannot send `X-Authenticated-User` to spoof identity.
+- Producers cannot publish to out-of-ACL topics.
+- `traceparent` must never drive authorization decisions.
 
-Ví dụ này cho thấy header cần được xác minh theo mục đích. Signature bảo vệ tính xác thực của nội dung đã ký; event ID hỗ trợ chống replay; tenant mapping phải đến từ identity và cấu hình đã tin cậy; trace context chỉ phục vụ quan sát.
+This example demonstrates that headers must be verified according to their role. Signatures attest authenticity of signed content; event IDs block replays; tenant mappings come from trusted identities and configurations; and trace contexts serve observability exclusively.
 
-## 22. Tự kiểm tra
+## 22. Self-check
 
-1. Vì sao message header được xem là input không tin cậy?
-2. Header do gateway thêm trở nên đáng tin trong điều kiện nào?
-3. Duplicate header có thể gây khác biệt xử lý giữa proxy và backend ra sao?
-4. Vì sao chữ ký payload không đủ nếu routing header không được bảo vệ?
-5. Cần làm gì để webhook signature chống replay?
-6. Vì sao tenant ID và Reply-To không nên được tin trực tiếp?
-7. Content-Type và schema ID có thể ảnh hưởng parser như thế nào?
-8. Traceparent và baggage có vai trò gì, và không nên dùng cho việc gì?
-9. Những header nào cần redaction khỏi log?
+1. Why are message headers treated as untrusted input?
+2. Under what conditions do gateway-added headers become trustworthy?
+3. How can duplicate headers cause processing discrepancies between proxies and backends?
+4. Why is signing the payload alone insufficient if routing headers remain unprotected?
+5. What is needed alongside webhook signatures to prevent replays?
+6. Why should tenant IDs and `Reply-To` never be trusted directly?
+7. How can `Content-Type` and schema IDs affect parsers?
+8. What are the roles of `traceparent` and baggage, and what must they never be used for?
+9. Which headers must be redacted from logs?
 
-Message header có thể điều khiển xác thực, định tuyến, parser, retry và observability, vì vậy chúng là một phần trực tiếp của integration attack surface. Thiết kế an toàn xác định nguồn tạo và trust level của từng trường; chuẩn hóa và validate nhất quán; ký đúng metadata quan trọng; chống replay; giới hạn routing và kích thước; đồng thời lọc header khi qua trust boundary và redaction dữ liệu nhạy cảm. Header contract, inventory và kiểm thử end-to-end giúp phát hiện sớm sự khác biệt giữa cách proxy, broker và consumer diễn giải cùng một message.
+Message headers can steer authentication, routing, parsers, retries, and observability, making them a direct part of the integration attack surface. Secure design identifies origin and trust levels per field; normalizes and validates consistently; signs critical metadata; blocks replays; restricts routing and sizes; filters headers across trust boundaries; and redacts sensitive data. Header contracts, inventories, and end-to-end testing catch discrepancies early in how proxies, brokers, and consumers interpret identical messages.

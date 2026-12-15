@@ -1,70 +1,70 @@
-# Kiểm thử access review trong vòng đời danh tính IAM
+# Access Review Testing in IAM Identity Lifecycle
 
-## 1. Access review là gì?
+## 1. What is Access Review?
 
-**Access review** (rà soát quyền truy cập) là quá trình người có trách nhiệm xác nhận rằng tài khoản, nhóm, vai trò và quyền truy cập vẫn cần thiết, phù hợp công việc và được phê duyệt. Trong **Identity and Access Management (IAM)**, access review còn được gọi là access certification hoặc entitlement review. Đây là một kiểm soát quan trọng để phát hiện **quyền truy cập tồn dư**, đặc biệt khi việc cấp và thu hồi tự động chưa hoàn toàn bao phủ mọi ứng dụng.
+An **access review** is the process by which accountable reviewers certify that accounts, groups, roles, and access permissions remain necessary, job-appropriate, and properly approved. In **Identity and Access Management (IAM)**, access review is also known as access certification or entitlement review. It is a crucial control for uncovering **residual access**, particularly where automated provisioning and revocation do not yet span every application.
 
-Trong module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`, access review gắn với mô hình **Joiner–Mover–Leaver (JML)**: Joiner phải nhận quyền đúng phạm vi; Mover cần được rà soát để gỡ quyền của vai trò cũ; Leaver không được tiếp tục có quyền truy cập hoạt động. Quy trình có thể lấy dữ liệu từ HRIS, IAM, IdP, SSO, SCIM, RBAC/ABAC, hệ thống cấp phát ứng dụng và kho kiểm toán.
+In module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`, access reviews connect to the **Joiner–Mover–Leaver (JML)** model: Joiners must receive properly scoped permissions; Movers must be reviewed to strip old-role permissions; Leavers must retain no active access. The process may pull data from HRIS, IAM, IdP, SSO, SCIM, RBAC/ABAC, application provisioning systems, and audit stores.
 
-**Kiểm thử access review** không chỉ xác minh giao diện hiện danh sách quyền và người duyệt nhấn nút. Mục tiêu là chứng minh danh sách đem đi duyệt **đầy đủ, đúng thời điểm và đúng chủ thể**, quyết định duyệt hợp lệ, yêu cầu thu hồi được thực thi đến ứng dụng đích và những sai lệch có bằng chứng xử lý.
+**Access review testing** verifies more than just the UI displaying a permission list and a reviewer clicking a button. Its goal is proving the review list is **complete, timely, and bound to the right subjects**, review decisions are valid, revocation requests execute down to target applications, and discrepancies carry documented remediation evidence.
 
-## 2. Các loại access review thường gặp
+## 2. Common Types of Access Reviews
 
-| Loại rà soát | Người xác nhận phù hợp | Đối tượng điển hình | Rủi ro cần kiểm thử |
+| Review Type | Appropriate Certifier | Typical Scope | Risks to Test |
 |---|---|---|---|
-| Manager review | Quản lý trực tiếp có thẩm quyền | Quyền nhân viên, contractor | Quản lý cũ duyệt khi nhân sự đã chuyển bộ phận |
-| Application owner review | Chủ sở hữu ứng dụng | Role và quyền nội bộ SaaS | Thiếu quyền cấp trực tiếp ngoài IAM |
-| Privileged access review | Chủ sở hữu hệ thống/bảo mật | Admin role, quyền đặc biệt, break-glass | Duyệt tự động hoặc bỏ qua ngoại lệ hết hạn |
-| Role/entitlement owner review | Người chịu trách nhiệm định nghĩa role | Role RBAC, group, tập quyền | Role kế thừa chứa quyền thừa |
-| Service identity review | Owner ứng dụng/máy | Service account, API key, certificate | Tài khoản máy không có owner hoặc credential đã quá hạn |
-| Event-driven review | Quản lý/owner sau biến cố | Mover, hợp đồng sắp hết hạn | Quyền cũ không được kiểm tra kịp thời |
-| Periodic certification | Người duyệt theo chu kỳ đã duyệt | Tài khoản và entitlement trọng yếu | Bỏ sót danh tính hoặc hoàn thành hình thức |
+| Manager review | Authorized direct manager | Employee and contractor permissions | Former manager certifying after employee transferred departments |
+| Application owner review | Application owner | SaaS internal roles and permissions | Missing direct grants assigned outside IAM |
+| Privileged access review | System/security owner | Admin roles, elevated rights, break-glass | Rubber-stamping or ignoring expired exceptions |
+| Role/entitlement owner review | Role definition owner | RBAC roles, groups, entitlement sets | Inherited roles bundling excess permissions |
+| Service identity review | Application/machine owner | Service accounts, API keys, certificates | Ownerless machine accounts or overdue credentials |
+| Event-driven review | Manager/owner post-event | Movers, expiring contracts | Legacy permissions not reviewed promptly |
+| Periodic certification | Approved periodic reviewers | Critical accounts and entitlements | Omitted identities or superficial completion |
 
-Chu kỳ (hàng tháng, hàng quý hoặc theo rủi ro), ngưỡng SLA và ai được duyệt là **chính sách riêng của tổ chức**; bài kiểm thử lấy chúng từ baseline hiện hành, không tự mặc định một tần suất chung.
+Cycles (monthly, quarterly, or risk-based), SLA thresholds, and certifier eligibility are **organization-specific policies**; tests pull them from the current baseline rather than assuming a universal cadence.
 
-## 3. Kiến trúc dữ liệu và luồng rà soát
+## 3. Data Architecture and Review Flow
 
 ~~~mermaid
 flowchart TD
-    H[HRIS / nguồn trạng thái danh tính] --> I[IAM identity inventory]
-    D[IdP / Directory groups] --> C[Entitlement collector]
-    S[SCIM / Ứng dụng / ACL] --> C
-    I --> R[Đối soát và tạo review snapshot]
+    H[HRIS / Identity Status Source] --> I[IAM Identity Inventory]
+    D[IdP / Directory Groups] --> C[Entitlement Collector]
+    S[SCIM / Applications / ACLs] --> C
+    I --> R[Reconcile and Build Review Snapshot]
     C --> R
-    R --> O[Chọn đúng reviewer / approver]
-    O --> V[Quyết định KEEP / REVOKE / ESCALATE]
-    V --> A{Quyết định hợp lệ?}
-    A -->|Không| E[Chặn hoặc yêu cầu duyệt lại]
-    A -->|Có| P[Provision / Deprovision]
-    P --> B[Readback effective access]
-    B --> Q{Khớp quyết định?}
-    Q -->|Có| L[Audit và đóng review]
-    Q -->|Không| F[Alert / Retry / Remediation]
+    R --> O[Select Right Reviewer / Approver]
+    O --> V[Decide KEEP / REVOKE / ESCALATE]
+    V --> A{Valid Decision?}
+    A -->|No| E[Block or Require Re-review]
+    A -->|Yes| P[Provision / Deprovision]
+    P --> B[Readback Effective Access]
+    B --> Q{Matches Decision?}
+    Q -->|Yes| L[Audit and Close Review]
+    Q -->|No| F[Alert / Retry / Remediation]
 ~~~
 
-Quy trình thường có hai mốc cần phân biệt: **snapshot dùng để người duyệt ra quyết định** và **trạng thái quyền thực tế tại thời điểm thực thi**. Nếu trong lúc review có Mover hoặc Leaver, quyết định giữ quyền từ snapshot cũ không được phép phục hồi quyền đã bị thu hồi. Test cần kiểm tra cơ chế tái xác minh chính sách trước khi áp dụng quyết định.
+The workflow typically distinguishes two milestones: **the snapshot used by reviewers to decide** and **the actual permission state at execution time**. If a Mover or Leaver occurs mid-review, a `KEEP` decision from a stale snapshot must never restore revoked permissions. Tests must verify policy re-validation before applying decisions.
 
-Các nguồn cần đối chiếu:
+Sources to reconcile:
 
-1. **HRIS hoặc nguồn nhân sự:** trạng thái đang làm, bộ phận, manager, ngày hợp đồng hết hạn.
-2. **IAM policy:** vai trò RBAC, thuộc tính ABAC, ngoại lệ, phân tách nhiệm vụ (SoD).
-3. **IdP/Directory:** tài khoản, nhóm trực tiếp, nhóm lồng nhau, trạng thái xác thực.
-4. **Ứng dụng:** role cục bộ, quyền chia sẻ trực tiếp, account không đi qua SSO/SCIM.
-5. **Workload inventory:** service principal, owner, secret, token và ngày rà soát.
-6. **Audit:** ai yêu cầu, ai duyệt, thời gian, căn cứ quyết định và lịch sử sửa đổi.
+1. **HRIS or HR source:** active status, department, manager, contract end date.
+2. **IAM policy:** RBAC roles, ABAC attributes, exceptions, Separation of Duties (SoD).
+3. **IdP/Directory:** accounts, direct groups, nested groups, authentication status.
+4. **Applications:** local roles, direct resource shares, non-SSO/non-SCIM accounts.
+5. **Workload inventory:** service principals, owners, secrets, tokens, and review dates.
+6. **Audit:** requester, approver, timestamps, decision rationale, and modification history.
 
-## 4. Test oracle: thế nào là một access review đạt?
+## 4. Test Oracle: What Makes an Access Review Pass?
 
-Định nghĩa trước bộ quy tắc độc lập với giao diện cần kiểm thử. Ví dụ một yêu cầu review được đánh giá PASS khi:
+Define an oracle independent of the UI under test. For example, a review requirement passes when:
 
-- Tập đối tượng thuộc phạm vi chiến dịch được đưa vào snapshot đầy đủ, không lặp và không nhầm người.
-- Reviewer có thẩm quyền, không vi phạm chính sách tự phê duyệt hoặc SoD.
-- Mỗi quyết định được ghi nhận với chủ thể, entitlement, trạng thái, thời điểm và căn cứ cần thiết.
-- Quyết định `REVOKE` dẫn tới gỡ quyền thực tế trong SLA hoặc có trạng thái lỗi rõ ràng; `KEEP` chỉ duy trì quyền còn hợp lệ theo chính sách hiện hành.
-- Review quá hạn, chưa có người duyệt, ứng dụng không thu hồi được hoặc quyền không rõ owner phải được cảnh báo/escalate.
-- Kết quả có thể đối soát bằng readback tại điểm thực thi, không chỉ bằng trạng thái tác vụ trên portal.
+- All in-scope objects appear completely in the snapshot without duplicates or misattribution.
+- Reviewers hold authority and do not violate self-approval or SoD policies.
+- Every decision is recorded with subject, entitlement, state, timestamp, and required justification.
+- `REVOKE` decisions trigger actual permission removal within SLA or report clear error states; `KEEP` maintains only permissions still valid under current policy.
+- Overdue reviews, unassigned reviewers, unrevokable apps, or ownerless permissions trigger alerts/escalations.
+- Outcomes can be reconciled via readback at enforcement points, not solely via portal task statuses.
 
-Ví dụ các tập dữ liệu logic:
+Illustrative logical sets:
 
 ~~~text
 scope = inventory.identitiesAndGrants(campaignPolicy)
@@ -75,71 +75,71 @@ unexpectedInReview = snapshot - scope
 revoked = review.approvedRevocations()
 stillEffective = app.effectiveGrants() ∩ revoked
 
-PASS nếu missingFromReview = {}
-     và unexpectedInReview = {}
-     và stillEffective = {} sau SLA thu hồi
-     và mọi quyết định đều có reviewer hợp lệ.
+PASS if missingFromReview = {}
+     and unexpectedInReview = {}
+     and stillEffective = {} after revocation SLA
+     and every decision has a valid reviewer.
 ~~~
 
-Quyền hợp lệ có thể xuất hiện qua nhiều đường cấp khác nhau, do đó so sánh nên dùng cặp `(identity, entitlement, target)` cùng nguồn cấp quyền và thời điểm để tránh gộp nhầm. Đối với quyền chồng lấn, gỡ một role không đủ nếu effective permission vẫn có qua role khác.
+Valid permissions can arise via multiple grant paths, so comparisons should use `(identity, entitlement, target)` tuples alongside grant source and timestamp to avoid erroneous merging. For overlapping permissions, removing one role is insufficient if effective access persists through another role.
 
-## 5. Dữ liệu kiểm thử và trường hợp biên
+## 5. Test Data and Edge Cases
 
-Sử dụng danh tính và tài nguyên giả trong môi trường tách biệt. Bộ fixture tối thiểu nên gồm:
+Use synthetic identities and resources in an isolated environment. A minimal fixture set should include:
 
-| Identity | Trạng thái | Quyền ban đầu | Điều cần phát hiện |
+| Identity | Status | Initial Permissions | What Must Be Detected |
 |---|---|---|---|
-| `test-new-01` | Joiner ACTIVE | Role Sales hợp lệ | Reviewer thấy quyền và căn cứ cấp |
-| `test-move-02` | Mover Sales → Finance | Sales và Finance | Quyền Sales không còn hợp lệ |
-| `test-leave-03` | TERMINATED | Group CRM còn tồn tại | Quyền truy cập tồn dư |
-| `test-contractor-04` | Hợp đồng sắp hết hạn | Role dự án | Quyền hết hạn và reviewer phù hợp |
-| `test-admin-05` | ACTIVE | Admin tạm thời | Expiry, phê duyệt và owner |
-| `test-service-06` | Machine identity | API integration | Owner/secret rotation và quyền tối thiểu |
-| `test-orphan-07` | Không có owner hợp lệ | Direct app grant | Escalation và remediation |
+| `test-new-01` | Joiner ACTIVE | Valid Sales role | Reviewer sees permissions and grant basis |
+| `test-move-02` | Mover Sales → Finance | Sales and Finance | Sales permissions no longer valid |
+| `test-leave-03` | TERMINATED | CRM group still exists | Residual access |
+| `test-contractor-04` | Expiring contract | Project role | Expiring permissions and right reviewer |
+| `test-admin-05` | ACTIVE | Temporary admin | Expiry, approvals, and owner |
+| `test-service-06` | Machine identity | API integration | Owner/secret rotation and least privilege |
+| `test-orphan-07` | No valid owner | Direct app grant | Escalation and remediation |
 
-Đối với mỗi entitlement, nên có `grantId`, `sourceSystem`, `target`, `role`, `effectiveAt`, `expiresAt`, `lastUsedAt` (nếu có nguồn đáng tin cậy), `approvedBy` và `policyVersion`. Dấu `lastUsedAt` không chứng minh một quyền chắc chắn không cần thiết: ứng dụng có thể không ghi đủ mọi hoạt động, nên quyết định thu hồi vẫn phải dựa trên chính sách và xác nhận có thẩm quyền.
+Each entitlement should carry `grantId`, `sourceSystem`, `target`, `role`, `effectiveAt`, `expiresAt`, `lastUsedAt` (when a reliable source exists), `approvedBy`, and `policyVersion`. A `lastUsedAt` timestamp never proves a permission is unneeded: applications might not log every activity, so revocation decisions must still rest on policy and authorized review.
 
-## 6. Kiểm thử completeness và accuracy của review scope
+## 6. Testing Completeness and Accuracy of Review Scope
 
-Một rủi ro lớn là chiến dịch báo “100% reviewed” nhưng đã bỏ sót entitlement vì connector không thu thập đủ dữ liệu. Tạo test đối chiếu inventory gốc với snapshot:
+A major risk is campaigns reporting "100% reviewed" while silently omitting entitlements because a connector failed to collect full data. Create tests reconciling raw inventory against snapshots:
 
-1. Liệt kê user và service principal thuộc phạm vi với ID bất biến.
-2. Đọc role, group trực tiếp, nested group, direct grant và quyền cục bộ từ từng ứng dụng.
-3. Đối chiếu số lượng và định danh, kiểm tra pagination/filter, tenant, inactive account, dữ liệu lỗi và account không có HRIS mapping.
-4. Giả lập một connector không phản hồi hoặc trả dữ liệu không đầy đủ; chiến dịch phải báo thiếu dữ liệu, không coi snapshot thiếu là đầy đủ.
-5. Kiểm tra sự kiện thay đổi giữa lúc tạo snapshot: hệ thống phải có mốc dữ liệu, version hoặc cơ chế incremental reconciliation.
+1. Enumerate in-scope users and service principals by immutable ID.
+2. Read roles, direct groups, nested groups, direct grants, and local permissions from each application.
+3. Reconcile counts and identifiers, testing pagination/filtering, tenants, inactive accounts, malformed records, and accounts lacking HRIS mapping.
+4. Simulate an unresponsive connector or truncated payload; the campaign must report missing data rather than treating an incomplete snapshot as complete.
+5. Test events changing mid-snapshot: the system needs data watermarks, versioning, or incremental reconciliation.
 
-Ví dụ: một nhân viên có quyền CRM thông qua IdP group và thêm `crm.export.all` cấp trực tiếp trong CRM. Nếu review chỉ chứa group từ IdP, testcase **phải FAIL về độ đầy đủ**. Một quyền nhạy cảm không được đưa ra rà soát vẫn là lỗ hổng dù mọi hàng đang hiển thị đều được duyệt.
+Example: an employee holds CRM access via an IdP group plus `crm.export.all` granted directly inside CRM. If the review lists only IdP groups, the test **must FAIL on completeness**. An unreviewed sensitive permission remains a gap even if every displayed row was certified.
 
-## 7. Kiểm thử phân công reviewer, SoD và ủy quyền
+## 7. Testing Reviewer Assignment, SoD, and Delegation
 
-Reviewer cần đủ thông tin để quyết định nhưng không được tùy ý tự duyệt quyền nhạy cảm của bản thân nếu policy cấm. Những tình huống cần thử:
+Reviewers need sufficient context to decide, yet cannot arbitrarily self-approve sensitive permissions if policy forbids it. Scenarios to test:
 
-- Mapping manager từ HRIS đúng tại thời điểm chiến dịch; người vừa chuyển bộ phận không bị gửi nhầm về manager cũ.
-- Reviewer nghỉ việc, bị khóa, không còn trong nhóm có thẩm quyền hoặc thay đổi vai trò; task được chuyển giao/escalate đúng.
-- Reviewer ủy quyền cho người khác: thời hạn, phạm vi và quyền ủy quyền được kiểm chứng.
-- Không thể tự chứng nhận quyền của chính mình khi chính sách yêu cầu người độc lập.
-- Người dùng không có quyền reviewer không xem hoặc sửa được quyết định của người khác (kiểm thử authorization API).
-- Bulk approval, API batch hoặc workflow tự động không được bỏ qua cảnh báo SoD, quyền đặc quyền hay lý do bắt buộc.
-- Quyền cao cần approver bổ sung hoặc review hai cấp nếu chính sách quy định.
+- Manager mapping from HRIS is accurate at campaign launch; recently transferred employees are not routed to old managers.
+- Reviewer departs, is locked, loses authority, or changes roles; tasks reassign/escalate accurately.
+- Reviewer delegates to another person: duration, scope, and delegation authority are validated.
+- Self-certification of one's own permissions is blocked when policy requires independent review.
+- Non-reviewers cannot view or modify others' decisions (test API authorization).
+- Bulk approvals, batch APIs, or automated workflows never bypass SoD warnings, privileged checks, or mandatory justifications.
+- Elevated privileges require additional approvers or two-level reviews if mandated by policy.
 
-Khi reviewer quyết định `KEEP`, lý do như “cần cho công việc” có thể chưa đủ nếu thiếu căn cứ vai trò hoặc ngoại lệ. Kiểm thử tính bắt buộc của trường dữ liệu theo policy và kiểm tra khả năng truy vết sau đó.
+When a reviewer chooses `KEEP`, generic reasons like "needed for work" may be insufficient without role or exception justification. Test field enforcement per policy and verify subsequent audit traceability.
 
-## 8. Kiểm thử quyết định KEEP, REVOKE, ESCALATE
+## 8. Testing KEEP, REVOKE, and ESCALATE Decisions
 
-| Quyết định | Kết quả cần thử | Bẫy thường gặp |
+| Decision | Outcomes to Test | Common Pitfalls |
 |---|---|---|
-| `KEEP` | Quyền chỉ được duy trì nếu vẫn hợp chính sách | Giữ quyền đã hết hạn vì reviewer dùng snapshot cũ |
-| `REVOKE` | Tạo hành động thu hồi và xác minh tại ứng dụng | Ticket đóng nhưng quyền vẫn có hiệu lực |
-| `ESCALATE` | Chuyển cho owner hoặc cấp phê duyệt đúng | Task bị bỏ quên hoặc quay vòng không có owner |
-| Chưa quyết định | Nhắc/escalate theo deadline và xử lý mặc định theo policy | Hệ thống tự đánh dấu approved khi hết hạn |
-| Quyết định bị thay đổi | Theo dõi version, actor và lịch sử | Sửa sau khi kết thúc mà không lưu dấu vết |
+| `KEEP` | Permissions retained only if still policy-compliant | Retaining expired permissions because reviewer saw an old snapshot |
+| `REVOKE` | Generates revocation action and verifies at application | Ticket closed while permission remains effective |
+| `ESCALATE` | Routes to proper owner or approval tier | Task forgotten or loops without an owner |
+| Undecided | Reminds/escalates per deadline and applies default policy | System auto-marks approved upon expiration |
+| Modified decision | Tracks version, actor, and history | Post-completion edits leaving no trail |
 
-Đối với `REVOKE`, kiểm tra cả trường hợp ứng dụng trả `200/204` nhưng session cũ hoặc API token vẫn dùng được. Đối với `KEEP`, kiểm tra người đã Leaver không được cấp lại quyền nếu quyết định đến muộn. Trạng thái chiến dịch chỉ nên “completed” theo định nghĩa đã công bố, phân biệt **hoàn tất chứng nhận** với **hoàn tất remediation**.
+For `REVOKE`, test scenarios where the app returns `200/204` yet old sessions or API tokens still work. For `KEEP`, verify departed Leavers are not re-granted permissions if a late decision arrives. Campaign status should reach "completed" per published definitions, distinguishing **certification completion** from **remediation completion**.
 
-## 9. Kiểm thử thực thi deprovisioning sau quyết định
+## 9. Testing Post-Decision Deprovisioning Execution
 
-Quyết định thu hồi có thể đi qua IAM orchestration, IdP, SCIM và ứng dụng. Kiểm tra:
+Revocation decisions may pass through IAM orchestration, IdP, SCIM, and applications. Verify:
 
 ~~~mermaid
 sequenceDiagram
@@ -161,38 +161,38 @@ sequenceDiagram
     I-->>R: Remediation verified
 ~~~
 
-Với role trực tiếp hoặc nhóm lồng nhau, chỉ xóa membership một nơi có thể chưa làm hết quyền. Thử quyền có hiệu lực tại PEP, session SSO và token trong deadline được phê duyệt. Một số JWT vẫn hợp lệ tới hết hạn nếu ứng dụng chỉ kiểm chữ ký offline; testcase phải dựa trên chính sách revoke thực tế.
+With direct roles or nested groups, deleting membership in one place may not eliminate access. Test effective access at the PEP, SSO sessions, and tokens within the approved deadline. Some JWTs stay valid until expiry if apps validate signatures offline; test cases must align with actual revocation policy.
 
-Giả lập lỗi connector, rate limit, timeout sau khi ứng dụng đã thực thi và retry lặp. Kết quả cần idempotent, có trạng thái `PENDING/FAILED` rõ ràng, cảnh báo khi quá SLA và xác minh sau retry. Không cho quyết định `KEEP` cũ ghi đè lại Leaver hoặc thay đổi quyền mới hơn.
+Simulate connector failures, rate limits, timeouts after execution, and repeated retries. Outcomes must be idempotent, surface clear `PENDING/FAILED` states, alert on SLA breaches, and verify post-retry. Prevent stale `KEEP` decisions from overriding a Leaver or newer entitlement changes.
 
-## 10. Ma trận test case access review
+## 10. Access Review Test Case Matrix
 
-| ID | Tình huống | Kỳ vọng | Ưu tiên |
+| ID | Scenario | Expected | Priority |
 |---|---|---|---|
-| AR01 | Tạo chiến dịch từ inventory đầy đủ | Tất cả entitlement trong scope xuất hiện | Rất cao |
-| AR02 | Ứng dụng chỉ trả trang đầu | Phát hiện thiếu dữ liệu pagination | Rất cao |
-| AR03 | Direct grant không có tại IdP | Vẫn được đưa vào review | Rất cao |
-| AR04 | Manager đổi do Mover | Task tới reviewer hợp lệ | Cao |
-| AR05 | Reviewer cố tự duyệt quyền nhạy cảm | Bị chặn theo SoD | Rất cao |
-| AR06 | Reviewer bị vô hiệu trước khi duyệt | Reassign/escalate | Cao |
-| AR07 | Giữ quyền hợp lệ | Quyền tiếp tục theo policy | Cao |
-| AR08 | Giữ quyền đã hết hạn | Không phục hồi hoặc kéo dài quyền trái phép | Rất cao |
-| AR09 | Thu hồi role thông thường | Không còn quyền thực tế sau SLA | Rất cao |
-| AR10 | Thu hồi admin role qua nhóm lồng nhau | Không còn đường effective grant | Rất cao |
-| AR11 | SCIM hoặc connector lỗi | Báo partial failure và retry | Cao |
-| AR12 | Leaver trong khi review đang mở | Không cấp lại quyền qua quyết định muộn | Rất cao |
-| AR13 | Reviewer không quyết định trước deadline | Nhắc/escalate/đóng theo policy | Cao |
-| AR14 | Contractor hết hạn | Quyền và account đúng expiration policy | Cao |
-| AR15 | Service account không có owner | Phát hiện, chuyển xử lý có kiểm soát | Cao |
-| AR16 | Bulk approve | Không vượt validation/phê duyệt bắt buộc | Rất cao |
-| AR17 | Chỉnh sửa quyết định đã hoàn tất | Có version/audit hoặc bị chặn | Cao |
-| AR18 | Quyền bị gỡ nhưng session vẫn truy cập | Báo quyền tồn dư | Rất cao |
+| AR01 | Create campaign from full inventory | All in-scope entitlements appear | Very High |
+| AR02 | Application returns only first page | Pagination data loss detected | Very High |
+| AR03 | Direct grant absent from IdP | Still included in review | Very High |
+| AR04 | Manager changed due to Mover | Task routes to valid reviewer | High |
+| AR05 | Reviewer tries self-approving privileged grant | Blocked per SoD | Very High |
+| AR06 | Reviewer disabled before deciding | Reassigned/escalated | High |
+| AR07 | Keep valid permission | Permission continues per policy | High |
+| AR08 | Keep expired permission | Unauthorized permissions not restored or extended | Very High |
+| AR09 | Revoke standard role | No effective access remaining after SLA | Very High |
+| AR10 | Revoke admin role via nested group | No effective grant path remaining | Very High |
+| AR11 | SCIM or connector failure | Reports partial failure and retries | High |
+| AR12 | Leaver occurs while review is open | Permissions not re-granted via late decision | Very High |
+| AR13 | Reviewer fails to decide before deadline | Reminded/escalated/closed per policy | High |
+| AR14 | Contractor expiration | Permissions and account follow expiry policy | High |
+| AR15 | Ownerless service account | Detected, routed for controlled handling | High |
+| AR16 | Bulk approve | Does not bypass mandatory validation/approvals | Very High |
+| AR17 | Modify completed decision | Versioned/audited or blocked | High |
+| AR18 | Permission removed but session still accesses | Residual access reported | Very High |
 
-Với mỗi ca, lưu `caseId`, `campaignId`, `identityId`, `entitlementId`, `reviewerId`, `expected`, `actual`, `observedAt`, `deadline`, `evidence` và `outcome`.
+For each case, record `caseId`, `campaignId`, `identityId`, `entitlementId`, `reviewerId`, `expected`, `actual`, `observedAt`, `deadline`, `evidence`, and `outcome`.
 
-## 11. Ví dụ tự động hóa kiểm thử
+## 11. Test Automation Example
 
-Mã giả Python dưới đây minh họa kiểm thử quyết định thu hồi. `eventually`, client IAM và client ứng dụng là abstraction của test harness:
+Python pseudocode below illustrates testing a revocation decision. `eventually`, IAM client, and application client are test harness abstractions:
 
 ~~~python
 def test_access_review_revokes_stale_grant(review, iam, crm, policy):
@@ -200,7 +200,7 @@ def test_access_review_revokes_stale_grant(review, iam, crm, policy):
     user_id = "test-move-02"
     grant = "crm.customer.export"
 
-    # Quyền ứng dụng phải xuất hiện trong snapshot.
+    # Application permission must appear in snapshot.
     snapshot = review.get_snapshot(campaign_id)
     assert snapshot.contains(user_id, grant, target="crm")
 
@@ -224,36 +224,36 @@ def test_access_review_revokes_stale_grant(review, iam, crm, policy):
     )
 ~~~
 
-Đoạn mã giả định test fixture có quyền ban đầu và các trạng thái giả lập. Trong bài test thực, `request_as` phải dùng xác thực và authorization tại ứng dụng đích, không chỉ mock một phương thức kiểm tra. Cần thêm ca kiểm tra reviewer không hợp lệ, snapshot thiếu quyền và event Leaver đến khi chiến dịch còn mở.
+The snippet assumes test fixtures carry initial permissions and simulated states. In real tests, `request_as` must use authentication and authorization at the target application rather than mocking a check method. Add test cases for unauthorized reviewers, incomplete snapshots, and Leaver events arriving while campaigns remain open.
 
-## 12. Metrics, audit và tiêu chí hoàn thành
+## 12. Metrics, Auditing, and Completion Criteria
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Cách đo | Lưu ý |
+| Metric | Measurement | Notes |
 |---|---|---|
-| Coverage | Số cặp identity–grant được review / số cặp thuộc phạm vi | Mẫu số phải lấy từ inventory đáng tin cậy |
-| Decision completion | Số quyết định hợp lệ / tổng số cần duyệt | Không thay thế remediation completion |
-| Revocation completion | Quyền REVOKE đã hết hiệu lực / tổng quyền REVOKE | Xác minh readback |
-| Overdue reviews | Số task quá deadline | Phân tách theo mức độ rủi ro |
-| Remediation latency | Thời gian từ quyết định tới lúc quyền bị chặn | So với SLA theo entitlement |
-| Orphan identities | Account/service principal không có owner hợp lệ | Điều tra trước khi xóa |
-| Residual access findings | Quyền chưa được phê duyệt nhưng vẫn hiệu lực | Cần severity và owner xử lý |
+| Coverage | Reviewed identity–grant pairs / in-scope pairs | Denominator must come from reliable inventory |
+| Decision completion | Valid decisions / total requiring review | Does not substitute for remediation completion |
+| Revocation completion | REVOKE grants deactivated / total REVOKE grants | Verify via readback |
+| Overdue reviews | Tasks past deadline | Segment by risk severity |
+| Remediation latency | Time from decision to access blocked | Compare against entitlement SLA |
+| Orphan identities | Accounts/service principals lacking valid owners | Investigate before deletion |
+| Residual access findings | Unapproved permissions still effective | Require severity and remediation owner |
 
-Audit trail cần ghi review ID, snapshot version, actor/reviewer, thẩm quyền, quyết định, lý do, thời điểm, request remediation, phản hồi từng target và readback. Tránh lưu mật khẩu, token hoặc secret trong báo cáo.
+Audit trails must log review ID, snapshot version, actor/reviewer, authority, decision, rationale, timestamp, remediation request, per-target responses, and readbacks. Avoid storing passwords, tokens, or secrets in reports.
 
-Một chiến dịch kiểm thử đạt khi chứng minh được **scope đầy đủ, phân công đúng reviewer, quyết định hợp lệ, quyền bị thu hồi thật sự trong SLA và lỗi có hướng xử lý**. Nếu còn quyền tồn dư chưa được xử lý, cần ghi nhận rõ trạng thái thay vì tuyên bố hoàn tất toàn bộ.
+A test campaign passes when it demonstrates **complete scope, right reviewer assignment, valid decisions, effective permission revocation within SLA, and error handling paths**. If unresolved residual access remains, report status accurately rather than declaring complete success.
 
-## 13. Bài thực hành
+## 13. Hands-on Exercise
 
-Giả sử tổ chức có HRIS, IdP, CRM qua SCIM, hệ thống báo cáo tài chính và một bot triển khai. Hãy tạo một chiến dịch access review giả với nhân viên Sales vừa chuyển sang Finance, một Leaver còn quyền CRM cục bộ, một admin role hết hạn và service account thiếu owner.
+Assume an organization has an HRIS, IdP, CRM via SCIM, financial reporting system, and a deployment bot. Build a synthetic access review campaign featuring a Sales employee who transferred to Finance, a Leaver holding local CRM permissions, an expired admin role, and an ownerless service account.
 
-1. Thu thập inventory ở cả IdP và ứng dụng, đối chiếu mọi quyền trong scope có xuất hiện trên snapshot.
-2. Gán reviewer theo manager và application owner; thử một hành vi tự phê duyệt quyền đặc biệt.
-3. Quyết định KEEP với quyền Finance hợp lệ, REVOKE với quyền Sales cũ và ESCALATE với service account thiếu owner.
-4. Giả lập SCIM timeout, rồi xác minh trạng thái remediation chưa hoàn tất và retry an toàn.
-5. Gửi Leaver trong lúc một quyết định KEEP cũ còn chờ xử lý; xác minh quyền không được khôi phục.
-6. Gọi API với session đã tạo trước khi thu hồi để phát hiện quyền tồn dư.
-7. Lập bảng kết quả `caseId, campaignId, expected, actual, reviewer, evidence, deadline, observedAt, remediation, status`.
+1. Collect inventory from both IdP and applications, verifying every in-scope permission appears in the snapshot.
+2. Assign reviewers by manager and application owner; test an attempt to self-approve a privileged entitlement.
+3. Decide KEEP for valid Finance permissions, REVOKE for legacy Sales permissions, and ESCALATE for the ownerless service account.
+4. Simulate a SCIM timeout, then verify incomplete remediation state and safe retries.
+5. Dispatch a Leaver while an old KEEP decision is pending; verify permissions are not restored.
+6. Call APIs using a session created prior to revocation to detect residual access.
+7. Build a results table with `caseId, campaignId, expected, actual, reviewer, evidence, deadline, observedAt, remediation, status`.
 
-Kết quả phải giúp phân biệt sai lệch ở **inventory, reviewer assignment, policy decision, provisioning hay enforcement**. Access review chỉ có giá trị kiểm soát khi một quyết định thu hồi được theo đến **quyền truy cập thực tế**, qua đó giảm tích lũy quyền trong toàn bộ vòng đời JML.
+Results must isolate discrepancies across **inventory, reviewer assignment, policy decision, provisioning, or enforcement**. Access reviews provide control value only when revocation decisions are tracked all the way to **effective access**, thereby reducing privilege accumulation across the entire JML lifecycle.

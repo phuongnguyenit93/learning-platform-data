@@ -1,212 +1,212 @@
-# Privacy impact assessment: đánh giá tác động quyền riêng tư có bằng chứng
+# Privacy impact assessment: evidence-based privacy impact evaluation
 
-Một nền tảng học tập dự kiến thêm tính năng **cá nhân hóa nội dung**. Đội phát triển muốn thu sự kiện người học xem bài, thời gian học, thiết bị, vị trí chính xác và nội dung tìm kiếm, sau đó gửi bản sao dữ liệu tới một nhà cung cấp phân tích. Kiểm thử bảo mật cho thấy API dùng HTTPS, database có mã hóa và các endpoint đã kiểm tra quyền. Tuy vậy, những câu hỏi vẫn chưa được trả lời:
+A learning platform plans to add a **content personalization** feature. The development team wants to collect events for lessons viewed, study duration, device, exact location, and search queries, then send a copy of the data to an analytics provider. Security testing shows the API uses HTTPS, the database is encrypted, and endpoints check permissions. Still, key questions remain unanswered:
 
-- Có thực sự cần **vị trí chính xác** để gợi ý bài học không, hay chỉ cần ngôn ngữ hoặc múi giờ?
-- Người học đã được thông tin rõ về **mục đích mới** và những bên nhận dữ liệu chưa?
-- Nếu một người không muốn bị phân tích hành vi, sản phẩm sẽ xử lý lựa chọn ấy theo nghĩa vụ và chính sách áp dụng thế nào?
-- Dữ liệu học tập có thể bị dùng để tạo **suy luận nhạy cảm**, phân nhóm thiếu công bằng hoặc gây bất lợi cho người học không?
-- Khi xóa tài khoản hoặc đổi lựa chọn, dữ liệu trong queue, warehouse, model và bên xử lý có được xử lý đúng không?
-- Ai chịu trách nhiệm xem xét **tác động đối với con người**, quyết định rủi ro còn lại và chứng minh các biện pháp giảm thiểu đang hoạt động?
+- Is **exact location** genuinely necessary to recommend lessons, or do language or time zone suffice?
+- Have learners been clearly informed about the **new purpose** and the data recipients?
+- If someone does not want behavioral analysis, how does the product handle that choice under applicable obligations and policies?
+- Could learning data be used to generate **sensitive inferences**, unfair grouping, or adverse consequences for learners?
+- Upon account deletion or choice change, is data in queues, warehouses, models, and processors handled properly?
+- Who is accountable for reviewing **impact on people**, deciding residual risk, and proving mitigation measures are working?
 
-**Privacy impact assessment (PIA)** được sử dụng để trả lời các câu hỏi đó **trước khi triển khai hoặc thay đổi đáng kể hoạt động xử lý dữ liệu**. PIA không phải chỉ là bảng kiểm “đã mã hóa dữ liệu” và cũng không phải văn bản pháp lý được ký để hợp thức hóa một thiết kế đã quyết định từ trước.
+A **Privacy impact assessment (PIA)** is used to answer those questions **before deploying or materially changing data processing activities**. A PIA is neither merely an "encrypted data" checklist nor a legal document signed to rubber-stamp a pre-decided design.
 
-Trong chương **Privacy assurance** của module `SECURITY_SECURITY_ASSURANCE`, PIA là ví dụ điển hình của phương pháp **đánh giá có bằng chứng**: xuất phát từ bối cảnh xử lý và rủi ro đối với cá nhân, xác định yêu cầu riêng tư, lựa chọn controls, kiểm tra hiệu lực, ghi kết luận có giới hạn, theo dõi finding và tái đánh giá liên tục khi hệ thống thay đổi.
+Within the **Privacy assurance** chapter of module `SECURITY_SECURITY_ASSURANCE`, PIA is a prime example of the **evidence-based assessment** approach: starting from processing context and risks to individuals, defining privacy requirements, selecting controls, verifying effectiveness, recording scoped conclusions, tracking findings, and continuously reassessing as the system changes.
 
-> **Nguyên tắc cốt lõi:** Một PIA tốt không chứng minh “sản phẩm hoàn toàn bảo vệ quyền riêng tư”. Nó chứng minh **những hoạt động xử lý nào đã được xác định, tác động nào đã được xem xét, cơ sở và sự cần thiết được đánh giá ra sao, controls nào giảm rủi ro, bằng chứng nào còn thiếu, ai ra quyết định và những điều kiện nào cần đánh giá lại**.
+> **Core principle:** A good PIA does not prove "the product completely protects privacy". It proves **which processing activities were identified, which impacts were reviewed, how legal basis and necessity were assessed, which controls reduce risk, what evidence is still missing, who makes decisions, and which conditions require reassessment**.
 
-## 1. Privacy impact assessment là gì?
+## 1. What is a privacy impact assessment?
 
-**PIA** là một quy trình có cấu trúc để **mô tả hoạt động xử lý dữ liệu, xác định tác động tiềm tàng lên quyền và lợi ích của các cá nhân bị ảnh hưởng, đánh giá rủi ro và lựa chọn biện pháp phòng ngừa/giảm thiểu**, sau đó ghi lại kết luận, trách nhiệm và bằng chứng theo dõi.
+A **PIA** is a structured process to **describe a data processing activity, identify potential impacts on the rights and interests of affected individuals, assess risks, and select preventive/mitigating measures**, then document conclusions, responsibilities, and tracking evidence.
 
-Một PIA thông thường phải giúp tổ chức:
+A typical PIA must help an organization:
 
-1. Biết **đang xử lý dữ liệu gì**, về ai, từ đâu, cho mục đích nào và trong bao lâu.
-2. Hiểu **các bên tham gia**, dòng dữ liệu, hệ thống, bộ xử lý thứ ba và ranh giới tin cậy.
-3. Đánh giá **cơ sở xử lý, tính cần thiết, tính tương xứng**, sự minh bạch và những quyền/lựa chọn liên quan theo nghĩa vụ thực sự áp dụng.
-4. Phân tích **tác động đối với cá nhân**, kể cả những rủi ro không bắt nguồn từ tấn công mạng.
-5. Xem xét **phương án ít xâm lấn hơn** trước khi chốt thiết kế.
-6. Lựa chọn **privacy controls**, đặt owner, deadline và acceptance criteria.
-7. Kiểm chứng **design, implementation và operating effectiveness** của controls có liên quan.
-8. Đưa ra **quyết định có thẩm quyền**, công khai giới hạn nội bộ và đánh giá lại khi thay đổi.
+1. Know **what data is being processed**, about whom, from where, for what purpose, and for how long.
+2. Understand **involved parties**, data flows, systems, third-party processors, and trust boundaries.
+3. Evaluate **processing basis, necessity, proportionality**, transparency, and related rights/choices under truly applicable obligations.
+4. Analyze **impacts on individuals**, including risks that do not originate from cyberattacks.
+5. Consider **less intrusive options** before locking in a design.
+6. Select **privacy controls**, assign owners, deadlines, and acceptance criteria.
+7. Verify **design, implementation, and operating effectiveness** of relevant controls.
+8. Make an **authorized decision**, disclose limitations internally, and reassess upon change.
 
-**PIA là quy trình ra quyết định**, còn **PIA report/record** là sản phẩm ghi nhận. Chỉ có report mẫu với nhiều ô được đánh dấu không đủ nếu các giả định, biện pháp và bằng chứng không khớp với xử lý dữ liệu thực tế.
+**PIA is a decision-making process**, whereas a **PIA report/record** is its documentation artifact. Having a template report with many checked boxes is insufficient if assumptions, measures, and evidence do not match actual data processing.
 
-### 1.1. PIA và DPIA
+### 1.1. PIA and DPIA
 
-Trong thực hành, người ta có thể gặp cả `PIA` và `DPIA` (*Data Protection Impact Assessment*).
+In practice, you may encounter both `PIA` and `DPIA` (*Data Protection Impact Assessment*).
 
-| Thuật ngữ | Cách hiểu hữu ích | Không nên suy luận |
+| Term | Helpful understanding | Do not infer |
 |---|---|---|
-| **PIA** | Đánh giá tác động riêng tư theo chương trình quản trị, có thể áp dụng cho nhiều hoạt động xử lý | Không phải mọi PIA đều là thủ tục pháp lý bắt buộc |
-| **DPIA** | Thuật ngữ thường được dùng trong những chế độ bảo vệ dữ liệu có yêu cầu đánh giá theo điều kiện và thủ tục cụ thể | Không mặc nhiên đồng nghĩa với bất kỳ biểu mẫu PIA nội bộ nào |
-| **Privacy risk assessment** | Phân tích kịch bản rủi ro với con người và mức độ ảnh hưởng | Không tự thay đánh giá đầy đủ về purpose, necessity, bên nhận và quyền |
-| **Security assessment** | Đánh giá đe dọa, lỗ hổng và hiệu lực bảo mật | Không tự bao phủ việc xử lý đúng mục đích, profiling hoặc lựa chọn của cá nhân |
-| **Compliance review** | Đối chiếu hoạt động với các nghĩa vụ áp dụng | Không tự khẳng định tác động tới cá nhân đã được hiểu/giảm thiểu |
+| **PIA** | Privacy impact assessment under a governance program, applicable to many processing activities | Not every PIA is a mandatory statutory procedure |
+| **DPIA** | Term often used in data protection regimes requiring assessments under specific conditions and procedures | Does not automatically equal any internal PIA form |
+| **Privacy risk assessment** | Analysis of risk scenarios to people and impact levels | Does not replace full assessment of purpose, necessity, recipients, and rights |
+| **Security assessment** | Assessment of threats, vulnerabilities, and security effectiveness | Does not automatically cover purpose appropriateness, profiling, or individual choices |
+| **Compliance review** | Cross-checking activities against applicable obligations | Does not automatically confirm human impacts are understood/mitigated |
 
-**Căn cứ pháp lý, ngưỡng bắt buộc, hồ sơ và thủ tục tham vấn khác nhau theo hệ quy định, loại hoạt động, đối tượng dữ liệu và địa bàn áp dụng.** Một chương trình PIA có thể hỗ trợ DPIA nếu được thiết kế đúng, nhưng không được mặc định “đã làm PIA nội bộ” đồng nghĩa hoàn thành mọi nghĩa vụ DPIA của từng khu vực pháp lý.
+**Legal bases, mandatory thresholds, documentation, and consultation procedures vary by regulatory regime, activity type, data subject, and jurisdiction.** A PIA program can support DPIA when properly designed, yet you must not assume "we did an internal PIA" fulfills all DPIA obligations across jurisdictions.
 
-Khi xây quy trình thật, cần để bộ phận **Privacy/Legal** xác định nghĩa vụ áp dụng và kiểm tra phiên bản nguồn pháp lý hiện hành, thay vì suy ra trực tiếp từ ví dụ học thuật.
+When building real processes, have **Privacy/Legal** determine applicable obligations and verify current versions of legal sources, rather than inferring directly from academic examples.
 
-## 2. Privacy assurance khác security assurance ở điểm nào?
+## 2. How does privacy assurance differ from security assurance?
 
-Privacy và security liên quan chặt chẽ nhưng không trùng nhau. Một hệ thống có thể bảo mật tốt trước truy cập trái phép mà vẫn gây tác động xấu vì **thu thập quá nhiều dữ liệu, dùng sai mục đích hoặc tạo quyết định thiếu công bằng**.
+Privacy and security are closely related yet distinct. A system can be well secured against unauthorized access while still causing adverse impact by **collecting too much data, misusing purpose, or making unfair decisions**.
 
-| Câu hỏi | Security assurance thường nhấn mạnh | Privacy assurance cần đánh giá thêm |
+| Question | Security assurance typically emphasizes | Privacy assurance must additionally assess |
 |---|---|---|
-| **Bảo vệ điều gì?** | Confidentiality, integrity, availability, authenticity, accountability | Quyền, kỳ vọng và lợi ích của cá nhân trong toàn bộ vòng đời xử lý |
-| **Rủi ro nguồn gốc ở đâu?** | Attacker, vulnerability, misconfiguration, insider misuse | Cả xử lý **được cấp phép về mặt kỹ thuật** nhưng thiếu cần thiết, thiếu minh bạch hoặc quá xâm lấn |
-| **Control tiêu biểu** | Authorization, encryption, logging, segmentation | Minimization, purpose limitation, choice handling, transparency, retention, rights workflow; cùng security controls |
-| **Tiêu chí đạt** | Chặn đúng hành vi trái quyền, phát hiện/khắc phục sự cố | Chứng minh xử lý phù hợp mục đích, cần thiết, minh bạch, quản lý tác động và quyền theo yêu cầu |
-| **Bằng chứng** | Threat model, negative tests, IAM/config, logs | PIA, data map, purpose decision, notice/choice, risk rationale, rights tests, vendor review và security evidence |
+| **What is protected?** | Confidentiality, integrity, availability, authenticity, accountability | Rights, expectations, and interests of individuals across the entire processing lifecycle |
+| **Where do risks originate?** | Attackers, vulnerabilities, misconfigurations, insider misuse | Also **technically authorized** processing lacking necessity, transparency, or being overly intrusive |
+| **Typical controls** | Authorization, encryption, logging, segmentation | Minimization, purpose limitation, choice handling, transparency, retention, rights workflows; plus security controls |
+| **Passing criteria** | Properly blocks unauthorized actions, detects/remediates incidents | Proves processing fits purpose, is necessary, transparent, and manages impact and rights as required |
+| **Evidence** | Threat models, negative tests, IAM/configs, logs | PIA, data maps, purpose decisions, notices/choices, risk rationale, rights tests, vendor reviews, and security evidence |
 
-Ví dụ: **mã hóa vị trí chính xác** làm giảm nguy cơ dữ liệu bị đọc trái quyền, nhưng **không chứng minh cần thu vị trí chính xác** để gợi ý bài học. Ngược lại, bỏ vị trí chính xác khỏi thiết kế giảm cả rủi ro quyền riêng tư lẫn giá trị của dữ liệu có thể bị lộ.
+For example: **encrypting exact location** reduces unauthorized reading risk, yet **does not prove collecting exact location is necessary** to recommend lessons. Conversely, removing exact location from the design reduces both privacy risk and the value of potentially exposed data.
 
-**Privacy-by-design không có nghĩa bỏ security.** Một thiết kế thu ít dữ liệu nhưng để ai cũng đọc được vẫn không đạt. PIA nên liên kết với security threat modeling nhưng hỏi thêm **“Tại sao phải xử lý dữ liệu này, xử lý có tương xứng không và cá nhân có thể bị ảnh hưởng thế nào?”**.
+**Privacy-by-design does not mean skipping security.** A design collecting minimal data yet readable by anyone still fails. PIA should connect to security threat modeling while additionally asking **"Why must we process this data, is processing proportionate, and how could individuals be affected?"**.
 
-## 3. Khi nào cần làm hoặc cập nhật PIA?
+## 3. When should a PIA be conducted or updated?
 
-Tổ chức nên có **screening process** để biết hoạt động nào cần PIA chuyên sâu, hoạt động nào chỉ cần quyết định sàng lọc được ghi lại. Ngưỡng bắt buộc về mặt pháp lý phải được xác minh theo hệ quy định có liên quan; không dùng danh sách dưới đây như tuyên bố pháp lý phổ quát.
+Organizations should have a **screening process** to know which activities need an in-depth PIA and which only need a documented screening decision. Statutory mandatory thresholds must be verified against relevant regulatory regimes; do not treat the list below as a universal legal declaration.
 
-### 3.1. Những tín hiệu nên kích hoạt screening
+### 3.1. Signals that should trigger screening
 
-- Thu thập **loại dữ liệu mới**: vị trí, sinh trắc học, dữ liệu sức khỏe, nội dung trao đổi hoặc dữ liệu về trẻ em.
-- Xử lý **quy mô lớn**, liên tục, hoặc theo dõi hành vi qua nhiều dịch vụ/ngữ cảnh.
-- **Profiling, scoring, recommendation, automated decision** có thể tạo ảnh hưởng đáng kể.
-- Kết hợp nhiều datasets làm tăng nguy cơ **tái nhận diện hoặc suy luận nhạy cảm**.
-- Dùng dữ liệu cũ cho **mục đích mới** hoặc chuyển sang đối tượng nhận mới.
-- Mở đường **third-party sharing, cross-border transfer** hoặc tích hợp provider phân tích.
-- Thay đổi retention, khả năng xóa, quyền người dùng, cách thông báo hoặc chính sách lựa chọn.
-- Áp dụng nhận dạng thiết bị, fingerprinting, behavioral telemetry, geolocation hoặc giám sát nhân viên.
-- Xử lý dữ liệu liên quan nhóm dễ bị tổn thương, quyền tiếp cận dịch vụ, giáo dục hoặc tài chính.
-- Xảy ra incident, audit finding hoặc thay đổi luật/hợp đồng làm cơ sở đánh giá trước đây không còn chính xác.
+- Collecting **new data types**: location, biometrics, health data, communications content, or children's data.
+- **Large-scale**, continuous processing, or behavioral tracking across services/contexts.
+- **Profiling, scoring, recommendations, automated decisions** that may create significant impact.
+- Combining multiple datasets increasing **re-identification or sensitive inference** risk.
+- Using old data for a **new purpose** or transferring to new recipients.
+- Opening **third-party sharing, cross-border transfers**, or integrating analytics providers.
+- Changing retention, deletion capability, user rights, notice methods, or choice policies.
+- Applying device recognition, fingerprinting, behavioral telemetry, geolocation, or employee monitoring.
+- Processing data concerning vulnerable groups, access to services, education, or finance.
+- Incidents, audit findings, or legal/contract changes invalidating prior assessment assumptions.
 
-Một thay đổi nhỏ về giao diện chưa chắc cần PIA đầy đủ, nhưng **một trường dữ liệu mới trong log** cũng có thể cần review nếu nó làm xuất hiện thông tin nhạy cảm hoặc bên nhận mới.
+A minor UI tweak may not require a full PIA, yet **a single new field in logs** may need review if it introduces sensitive info or a new recipient.
 
-### 3.2. PIA nên bắt đầu lúc nào?
+### 3.2. When should a PIA begin?
 
-**Trước khi lựa chọn thiết kế khó đảo ngược và trước khi bắt đầu xử lý có liên quan.** Nếu chờ đến ngày release, đội ngũ có thể đã tạo data warehouse, gửi dữ liệu tới vendor hoặc đào tạo model mà chưa đánh giá khả năng xóa/sửa.
+**Before hard-to-reverse design choices and before relevant processing begins.** Waiting until release day means teams may have already built data warehouses, sent data to vendors, or trained models without assessing deletion/correction capability.
 
-Nên gắn PIA với:
+Tie PIA to:
 
-| Thời điểm | Câu hỏi và quyết định |
+| Stage | Questions and decisions |
 |---|---|
-| **Discovery / product proposal** | Mục đích, tác động và có phương án không cần dữ liệu cá nhân không? |
-| **Architecture / design** | Data flow, trust boundaries, minimization, transparency, rights và retention? |
-| **Vendor procurement** | Bên thứ ba cần dữ liệu nào, vai trò/trách nhiệm và điều kiện xử lý nào? |
-| **Development / PR** | Data schema và controls có giữ đúng phạm vi PIA đã duyệt không? |
-| **Pre-release** | Các finding và bằng chứng trọng yếu đã được xử lý/đánh giá trước triển khai chưa? |
-| **Production** | Dữ liệu xử lý thực tế, quyền/lựa chọn, retention, logs và incidents có phù hợp giả định? |
-| **Major change** | Có phải làm mới PIA hoặc mở phần bổ sung theo delta không? |
+| **Discovery / product proposal** | Purpose, impact, and is there an option needing no personal data? |
+| **Architecture / design** | Data flows, trust boundaries, minimization, transparency, rights, and retention? |
+| **Vendor procurement** | What data does the third party need, what roles/responsibilities, and what processing conditions? |
+| **Development / PR** | Do data schemas and controls stay within the approved PIA scope? |
+| **Pre-release** | Have critical findings and evidence been addressed/assessed before deployment? |
+| **Production** | Do actual processed data, permissions/choices, retention, logs, and incidents match assumptions? |
+| **Major change** | Must the PIA be renewed or a delta addendum opened? |
 
-**PIA không phải một giấy phép vĩnh viễn.** Nếu sau sáu tháng đội ngũ thêm vị trí chính xác hoặc đổi mục đích dùng dữ liệu, kết luận cũ cần được xem xét lại.
+**A PIA is not a permanent license.** If six months later a team adds exact location or changes how data is used, the old conclusion must be reviewed.
 
-## 4. Một PIA hoàn chỉnh gồm những phần nào?
+## 4. What sections make up a complete PIA?
 
-| Thành phần | Câu hỏi bắt buộc trong review | Đầu ra/bằng chứng |
+| Component | Mandatory review questions | Output/evidence |
 |---|---|---|
-| **Processing ID, owner, scope** | Ai chịu trách nhiệm, hệ thống/tenant/môi trường nào? | Registry và scope statement |
-| **Purpose / benefit** | Mục đích cụ thể, có lợi ích gì, ai được hưởng? | Product rationale và approved purpose |
-| **Subjects / data classes** | Dữ liệu của ai, loại nào, nhạy cảm ra sao? | Inventory/schema và classification |
-| **Processing operations** | Thu, lưu, kết hợp, suy luận, chia sẻ, xóa thế nào? | Data-flow diagram và lifecycle |
-| **Necessity/proportionality** | Mỗi field và hoạt động có cần, có giải pháp ít xâm lấn hơn? | Alternative analysis và minimization decision |
-| **Applicable obligations** | Điều kiện pháp lý/chính sách/thông báo và quyền nào áp dụng? | Privacy/Legal review và source references |
-| **Third parties / transfer** | Ai nhận, ở đâu, vai trò gì, có subprocessor không? | Vendor/processor assessment, contracts, transfer map |
-| **Risk scenarios** | Cá nhân có thể chịu hậu quả nào, do cơ chế nào? | Risk register với impact pathways |
-| **Risk treatment** | Những controls nào giảm khả năng/hậu quả? | Mitigation plan, owner, acceptance criteria |
-| **Assessment/evidence** | Control được kiểm tra trên scope, bản phát hành và kỳ nào? | Tests, configs, runbooks, audit samples |
-| **Consultation** | Những người nào cần được tham vấn, ý kiến ra sao? | Stakeholder feedback, quyết định xử lý ý kiến |
-| **Residual risk / decision** | Rủi ro còn lại được chấp thuận hoặc phải thay thiết kế? | Decision log, approver, conditions |
-| **Monitoring/review** | Trigger nào làm PIA không còn hiệu lực? | Review date, change signals, findings |
+| **Processing ID, owner, scope** | Who is accountable; which systems/tenants/environments? | Registry and scope statement |
+| **Purpose / benefit** | Specific purpose, what benefits, who benefits? | Product rationale and approved purpose |
+| **Subjects / data classes** | Whose data, what types, how sensitive? | Inventory/schema and classification |
+| **Processing operations** | How collected, stored, combined, inferred, shared, deleted? | Data-flow diagram and lifecycle |
+| **Necessity/proportionality** | Is each field and operation needed; any less intrusive solution? | Alternative analysis and minimization decision |
+| **Applicable obligations** | Which legal/policy/notice conditions and rights apply? | Privacy/Legal review and source references |
+| **Third parties / transfers** | Who receives, where, what role, any subprocessors? | Vendor/processor assessment, contracts, transfer map |
+| **Risk scenarios** | What consequences could individuals face, via what mechanism? | Risk register with impact pathways |
+| **Risk treatment** | Which controls reduce likelihood/consequences? | Mitigation plan, owner, acceptance criteria |
+| **Assessment/evidence** | On which scope, release, and period were controls verified? | Tests, configs, runbooks, audit samples |
+| **Consultation** | Who must be consulted and what was their input? | Stakeholder feedback, feedback handling decisions |
+| **Residual risk / decision** | Is remaining risk accepted or must design change? | Decision log, approver, conditions |
+| **Monitoring/review** | Which triggers invalidate the PIA? | Review dates, change signals, findings |
 
-Không yêu cầu một biểu mẫu phức tạp nhất có thể. Điều quan trọng là **mỗi câu trả lời đủ rõ để xác minh và ra quyết định**, tránh những câu như “Privacy: compliant” nhưng không biết tiêu chí, người đánh giá hay phạm vi.
+The goal is not the most complex form possible. What matters is that **every answer is clear enough to verify and make decisions**, avoiding entries like "Privacy: compliant" without knowing criteria, reviewer, or scope.
 
-## 5. Xác định mục đích và căn cứ xử lý
+## 5. Defining purpose and processing basis
 
-### 5.1. Purpose phải đủ cụ thể
+### 5.1. Purpose must be sufficiently specific
 
-Ví dụ cùng dùng sự kiện `lesson_viewed`:
+For example, using the same `lesson_viewed` event:
 
-| Purpose | Xử lý có thể cần | Câu hỏi PIA riêng |
+| Purpose | Processing potentially needed | Specific PIA question |
 |---|---|---|
-| **Khôi phục tiến độ học** | ID bài học, tiến độ và mốc cập nhật | Có cần lưu toàn bộ clickstream không? |
-| **Phân tích hiệu quả tính năng** | Số liệu tổng hợp theo bài/nhóm | Có thể tổng hợp sớm, bỏ ID người học không? |
-| **Gợi ý bài học cá nhân** | Những chủ đề đã học và tương tác phù hợp | Có lựa chọn, thời hạn, giải thích và cách tắt đúng yêu cầu không? |
-| **Chống lạm dụng/dò mật khẩu** | Dấu hiệu an ninh, giới hạn cần thiết | Có tách scope và retention khỏi mục đích marketing không? |
-| **Marketing/advertising** | Tập sự kiện và liên kết theo mục đích tiếp thị | Có căn cứ/choice/notice/third-party controls tương ứng không? |
+| **Resume learning progress** | Lesson ID, progress, and update timestamp | Is storing the full clickstream necessary? |
+| **Feature effectiveness analytics** | Aggregate metrics by lesson/cohort | Can data be aggregated early, dropping learner IDs? |
+| **Personalized lesson recommendations** | Topics studied and relevant interactions | Are choices, duration, explanation, and opt-out properly provided? |
+| **Abuse/brute-force prevention** | Security signals, necessary limits | Are scope and retention isolated from marketing purposes? |
+| **Marketing/advertising** | Event set and links for marketing purposes | Are corresponding basis/choice/notice/third-party controls present? |
 
-Không dùng nhãn chung “cải thiện trải nghiệm” để hợp thức hóa mọi trường dữ liệu và mọi cách tái sử dụng. **Mỗi mục đích cần có phạm vi, dữ liệu cần thiết, quyền người dùng và thời hạn xử lý riêng**.
+Never use a generic label like "improve experience" to justify every data field and every reuse. **Each purpose needs its own scope, necessary data, user rights, and processing duration.**
 
-### 5.2. Cơ sở xử lý và nghĩa vụ không thể giả định
+### 5.2. Processing basis and obligations cannot be assumed
 
-PIA cần xác định **căn cứ xử lý hợp lệ theo hệ quy định/chính sách áp dụng**, nhưng không phải hoạt động nào cũng có cùng điều kiện. Những câu hỏi thường gồm:
+A PIA must identify a **valid processing basis under applicable regulations/policies**, yet not every activity shares the same conditions. Common questions include:
 
-- Hoạt động được tổ chức cho phép dựa trên **căn cứ cụ thể nào**?
-- Có cần **đồng ý (consent)** theo nghĩa vụ áp dụng không; nếu có, cách thu, chứng minh, thay đổi và rút lại?
-- Nếu dựa trên căn cứ khác, điều kiện, quyền phản đối hoặc hạn chế liên quan là gì?
-- Thông báo về dữ liệu/mục đích/bên nhận đã được cung cấp ở thời điểm và hình thức phù hợp?
-- Có sử dụng dữ liệu để ra quyết định, profiling hoặc tiết lộ với một bên khác vượt mục đích ban đầu?
-- Có nhóm cá nhân hoặc dữ liệu đòi hỏi bảo vệ bổ sung?
-- Hệ thống có đáp ứng quy trình yêu cầu truy cập/sửa/xóa/hạn chế theo phạm vi nghĩa vụ không?
+- Under **which specific basis** does the organization authorize the activity?
+- Is **consent** required under applicable obligations; if so, how is it collected, proven, changed, and withdrawn?
+- If relying on another basis, what are the related conditions, objection rights, or restrictions?
+- Were notices of data/purposes/recipients provided at the right time and in appropriate form?
+- Is data used for decision-making, profiling, or disclosure to another party beyond the initial purpose?
+- Are there individual groups or data types requiring additional safeguards?
+- Does the system meet access/correction/deletion/restriction request workflows within obligation scope?
 
-**Không mặc định “có consent là được làm bất cứ điều gì”.** Việc đồng ý, khi là cơ sở phù hợp, không loại bỏ yêu cầu minh bạch, hạn chế mục đích, an toàn và các nghĩa vụ khác có thể áp dụng. Đồng thời, không áp đặt consent là căn cứ duy nhất cho tất cả hoạt động như bảo mật tài khoản hay nghĩa vụ lưu giữ.
+**Do not assume "having consent lets you do anything".** Consent, when appropriate, does not remove transparency, purpose limitation, security, and other applicable obligations. Likewise, do not force consent as the sole basis for all activities such as account security or statutory retention.
 
-### 5.3. Purpose change là một trigger quan trọng
+### 5.3. Purpose change is a critical trigger
 
-Nếu dữ liệu tiến độ học từng được thu để **khôi phục bài đang học**, sau đó được dùng để **chấm điểm mức độ tập trung của nhân viên** cho nhà tuyển dụng, thay đổi mục đích có thể làm tăng rủi ro đáng kể, dù bảng dữ liệu và các khóa mã hóa không đổi.
+If learning progress data was originally collected to **resume in-progress lessons**, and later used to **score employee focus levels** for employers, the purpose change can significantly increase risk, even though database tables and encryption keys did not change.
 
-PIA cần review lại **bên nhận, quyền lực giữa các bên, khả năng gây bất lợi, mục đích và căn cứ xử lý**, thay vì chỉ xem có thêm field hay server hay không.
+The PIA must re-review **recipients, power dynamics between parties, adverse impact potential, purpose, and processing basis**, rather than merely checking whether fields or servers were added.
 
-## 6. Kiểm tra tính cần thiết và tương xứng
+## 6. Checking necessity and proportionality
 
-Đây là phần quan trọng khiến PIA khác bảng checklist an ninh.
+This is a key part distinguishing a PIA from a security checklist.
 
-### 6.1. Necessity: có thật sự cần dữ liệu này?
+### 6.1. Necessity: is this data truly needed?
 
-Đối với mỗi field/operation, hỏi:
+For each field/operation, ask:
 
-1. Nó phục vụ **mục đích cụ thể nào**?
-2. Nếu bỏ field này, mục tiêu có đạt được ở mức chấp nhận được không?
-3. Có thể dùng **thống kê tổng hợp, dữ liệu ít chi tiết hoặc dữ liệu tổng hợp tại thiết bị** không?
-4. Có thể rút ngắn **thời gian giữ** hoặc chỉ xử lý khi người dùng kích hoạt tính năng?
-5. Có cần chia sẻ **raw events** cho bên ngoài hay có thể chỉ gửi kết quả đã giảm chi tiết?
-6. Nếu công cụ thu thêm dữ liệu mặc định, có thể tắt tracking hoặc filter ở điểm đầu vào không?
+1. **Which specific purpose** does it serve?
+2. If this field is removed, can the goal still be achieved at an acceptable level?
+3. Can **aggregate statistics, less granular data, or on-device aggregation** be used?
+4. Can **retention time** be shortened or processing done only when users activate the feature?
+5. Must **raw events** be shared externally, or can reduced-granularity outputs suffice?
+6. If a tool collects extra fields by default, can tracking be disabled or filtered at ingress?
 
-**Không coi “dữ liệu có thể hữu ích trong tương lai” là một mục đích đủ cụ thể.**
+**Never treat "data might be useful in the future" as a sufficiently specific purpose.**
 
-### 6.2. Proportionality: mức xâm lấn có tương xứng?
+### 6.2. Proportionality: is intrusion proportionate?
 
-Ví dụ hệ thống muốn gợi ý bài học:
+Suppose the system wants to recommend lessons:
 
-| Phương án | Lợi ích dự kiến | Rủi ro riêng tư | Hướng quyết định minh họa |
+| Option | Expected benefit | Privacy risk | Illustrative decision direction |
 |---|---|---|---|
-| Thu GPS chính xác và mọi từ khóa tìm kiếm | Có thể suy luận ngữ cảnh chi tiết | Tái nhận diện, suy luận lịch trình và thông tin nhạy cảm | Yêu cầu chứng minh thật rõ; nếu không cần thì loại bỏ |
-| Thu chủ đề bài học và lịch sử tương tác giới hạn | Hỗ trợ gợi ý theo nhu cầu học | Profiling, purpose creep, over-retention | Giới hạn field, retention và choice theo yêu cầu |
-| Tính gợi ý ngay trên thiết bị | Có thể giảm dữ liệu tập trung | Rủi ro ở thiết bị và logic vẫn cần xem | Đánh giá feasibility, không mặc định luôn tốt nhất |
-| Chỉ dùng số liệu tổng hợp theo lớp | Hỗ trợ phân tích xu hướng | Có thể tái nhận diện với nhóm nhỏ | Threshold, aggregation, no drill-down theo rủi ro |
-| Gợi ý không dựa trên hành vi cá nhân | Không cần hồ sơ hoạt động cá nhân | Ít cá nhân hóa hơn | Là lựa chọn thay thế để so sánh |
+| Collect exact GPS and all search keywords | Can infer detailed context | Re-identification, schedule and sensitive info inference | Require strict justification; if unnecessary, eliminate |
+| Collect lesson topics and limited interaction history | Supports learning-need recommendations | Profiling, purpose creep, over-retention | Restrict fields, retention, and choice per requirements |
+| Compute recommendations directly on device | Can reduce centralized data | Device-side and logic risks still need review | Assess feasibility; do not assume always best |
+| Use class-level aggregate metrics only | Supports trend analysis | Re-identification possible with small cohorts | Thresholds, aggregation, no drill-down per risk |
+| Recommendations not based on individual behavior | Needs no individual activity profile | Less personalized | Alternative option for comparison |
 
-Một PIA nên **ghi quyết định giữa các lựa chọn**, không chỉ mô tả phương án đã chọn. Có thể chấp nhận một phần rủi ro vì lợi ích hợp lệ trong phạm vi được phép, nhưng phải giải thích **vì sao mức xâm lấn là cần thiết và các controls giảm rủi ro đủ phù hợp**.
+A PIA should **record decisions between options**, not only describe the chosen one. Some risk may be accepted for valid benefits within permitted scope, yet you must explain **why the intrusion level is necessary and controls reduce risk adequately**.
 
 ### 6.3. Privacy by design / by default
 
-- **Minimize:** chỉ lấy dữ liệu tối thiểu cho purpose được phê duyệt.
-- **Separate:** tách danh tính trực tiếp khỏi events khi phù hợp, quản lý join keys chặt chẽ.
-- **Aggregate:** giảm chi tiết trước khi chia sẻ nếu mục đích cho phép.
-- **Limit:** giới hạn quyền xem, thời hạn, tái sử dụng và forwarding.
-- **Inform:** thông báo dễ hiểu và đặt chức năng quyền/lựa chọn có thể sử dụng.
-- **Control:** workflow thay đổi choice và thực thi đối với những lần xử lý tiếp theo khi yêu cầu.
-- **Demonstrate:** chứng minh config và hành vi thật, không chỉ có tài liệu.
+- **Minimize:** collect only minimum data for approved purposes.
+- **Separate:** separate direct identities from events where appropriate, strictly govern join keys.
+- **Aggregate:** reduce granularity before sharing if purpose permits.
+- **Limit:** restrict viewing permissions, duration, reuse, and forwarding.
+- **Inform:** provide understandable notices and usable rights/choice functions.
+- **Control:** workflows to change choices and enforce on subsequent processing when required.
+- **Demonstrate:** prove actual configs and behaviors, not just documentation.
 
-**Pseudonymization** có thể giảm một số rủi ro nhưng **không tự biến dữ liệu thành vô danh** khi còn khả năng nối với chủ thể. Một ID ổn định trên nhiều nền tảng đôi khi **tăng** khả năng theo dõi, dù không chứa tên thật.
+**Pseudonymization** can reduce certain risks, yet **does not automatically turn data anonymous** while linkability to subjects persists. A stable ID across platforms sometimes **increases** tracking capability, even without containing real names.
 
-## 7. Vẽ data flow và xác định trách nhiệm
+## 7. Mapping data flows and identifying responsibilities
 
-Đối với tính năng cá nhân hóa của nền tảng nhiều tenant, giả định có những thành phần sau:
+For the multi-tenant personalization feature, assume the following components exist:
 
 ```mermaid
 flowchart LR
-    U["Người học / Ứng dụng"] --> API["Learning API"]
+    U["Learner / App"] --> API["Learning API"]
     API --> DB[("Progress DB")]
     API --> C["Event Collection Gate"]
     C --> Q[("Event Queue")]
@@ -222,231 +222,231 @@ flowchart LR
     P -. "Vendor requests" .-> VEN
 ```
 
-Mỗi mũi tên cần được giải thích: **ai gửi**, **thuộc tính nào**, **vì mục đích nào**, **ai điều khiển bước xử lý**, **lưu ở đâu**, **ai nhận** và **khi nào dữ liệu được xóa hoặc tổng hợp**.
+Every arrow must explain: **who sends**, **which attributes**, **for what purpose**, **who controls the processing step**, **where stored**, **who receives**, and **when data is deleted or aggregated**.
 
-### 7.1. Bảng data inventory mẫu
+### 7.1. Sample data inventory table
 
-| Data item | Nguồn | Mục đích dự kiến | Rủi ro / quyết định |
+| Data item | Source | Intended purpose | Risk / decision |
 |---|---|---|---|
-| `tenantId` | Authentication context đáng tin | Cách ly dữ liệu, định tuyến và policy | Không lấy từ client để nới quyền |
-| `learnerRef` | ID được hệ thống quản lý | Gắn tiến độ/đối chiếu quyền trong phạm vi cần thiết | Tránh chia sẻ khóa nối trực tiếp cho vendor nếu không cần |
-| `lessonId` | Server-side event | Ghi tiến độ, gợi ý nội dung | Có thể phù hợp nếu giới hạn scope và retention |
-| `eventTime` | Thời gian event được xác thực/đối chiếu | Thứ tự sự kiện hoặc báo cáo tổng hợp | Độ chi tiết có cần chính xác đến mili-giây không? |
-| `searchQuery` | Người học nhập | Có thể liên quan tìm kiếm tức thời | Không mặc định lưu nguyên văn; có thể chứa nội dung nhạy cảm |
-| `preciseLocation` | Device permissions | Không cần cho gợi ý bài học theo giả định | Loại bỏ khỏi event schema |
-| `deviceFingerprint` | SDK bên thứ ba | Tracking xuyên phiên | Review riêng mức cần thiết, căn cứ và tính minh bạch |
-| `performanceScore` | Dữ liệu dẫn xuất từ tương tác | Gợi ý tiến độ học | Nguy cơ suy luận sai, sử dụng gây bất lợi |
-| `consentOrChoiceState` | Privacy settings đã xác minh | Áp dụng lựa chọn theo cơ chế thích hợp | Có source, thời điểm, version của lựa chọn |
-| `vendorEventId` | SDK/API vendor | Đối soát dữ liệu chuyển đi | Nguy cơ liên kết chéo giữa hệ thống |
+| `tenantId` | Trusted authentication context | Data isolation, routing, and policy | Do not take from client to widen permissions |
+| `learnerRef` | System-managed ID | Attach progress/reconcile rights within necessary scope | Avoid sharing direct link keys with vendors unless needed |
+| `lessonId` | Server-side event | Record progress, recommend content | May be appropriate if scope and retention bounded |
+| `eventTime` | Verified/reconciled event timestamp | Event ordering or aggregate reporting | Does precision need to be down to milliseconds? |
+| `searchQuery` | Learner input | Potentially relevant to instant search | Do not store verbatim by default; may contain sensitive content |
+| `preciseLocation` | Device permissions | Unnecessary for lesson recommendations per assumption | Remove from event schema |
+| `deviceFingerprint` | Third-party SDK | Cross-session tracking | Dedicated review of necessity, basis, and transparency |
+| `performanceScore` | Derived data from interactions | Learning progress recommendations | Risk of misinference, adverse use |
+| `consentOrChoiceState` | Verified privacy settings | Apply choice via appropriate mechanism | Include source, timestamp, version of choice |
+| `vendorEventId` | Vendor SDK/API | Reconcile outbound data | Risk of cross-system linkage |
 
-**Inventory phải bao gồm dữ liệu dẫn xuất, mapping tables, logs, cache và backup**, không chỉ các bảng `users`/ `events`. Nếu mô hình gợi ý được huấn luyện bằng dữ liệu nhiều tenant, cần đánh giá thêm **khả năng tiết lộ thông tin giữa tenant**, lifecycle và yêu cầu xóa/sửa.
+**Inventory must include derived data, mapping tables, logs, caches, and backups**, not just `users` / `events` tables. If the recommendation model trains on multi-tenant data, also assess **cross-tenant information disclosure potential**, lifecycle, and deletion/correction requests.
 
-### 7.2. Ranh giới tin cậy trong PIA
+### 7.2. Trust boundaries in a PIA
 
-| Boundary | Câu hỏi privacy | Control và chứng cứ gợi ý |
+| Boundary | Privacy question | Suggested controls and evidence |
 |---|---|---|
-| Client → API | App/SDK có thu thêm field ngoài mục đích không? | SDK/config review, packet/schema tests, app notice |
-| API → collection gate | Purpose/choice được quyết định từ nguồn đáng tin không? | Server-side policy, negative tests, config |
-| Gate → queue | Queue có payload nhạy cảm, retry và DLQ lưu bao lâu? | Message schema, IAM, retention và logging review |
-| Queue → warehouse | Có tenant isolation, minimization và kiểm soát truy vấn? | SQL policy, access tests, data inventory |
-| Warehouse → recommendation engine | Model có tạo suy luận/nhóm gây bất lợi? | Design assessment, evaluation, human oversight theo impact |
-| Worker → vendor | Bên nhận xử lý dữ liệu gì, vào mục đích nào, có chuyển tiếp? | Vendor review, contract, API field tests, retention |
-| Warehouse → backups | Khi thay choice/xóa account, dữ liệu cũ còn ở đâu? | Backup retention/restore reconciliation |
-| Logs → Operations | Log có chứa query, token hoặc learner ID quá chi tiết? | Log minimization, retention, access audit |
+| Client → API | Does app/SDK collect extra out-of-purpose fields? | SDK/config review, packet/schema tests, app notice |
+| API → collection gate | Are purpose/choice decided from trusted sources? | Server-side policy, negative tests, configs |
+| Gate → queue | Does queue carry sensitive payloads; how long do retries/DLQs store them? | Message schemas, IAM, retention, and logging review |
+| Queue → warehouse | Are tenant isolation, minimization, and query controls present? | SQL policies, access tests, data inventory |
+| Warehouse → recommendation engine | Does model create adverse inferences/groups? | Design assessment, evaluation, human oversight per impact |
+| Worker → vendor | What data does recipient process, for what purpose, any onward transfer? | Vendor review, contracts, API field tests, retention |
+| Warehouse → backups | Upon choice change/account deletion, where does old data persist? | Backup retention/restore reconciliation |
+| Logs → Operations | Do logs hold overly detailed queries, tokens, or learner IDs? | Log minimization, retention, access audits |
 
-Sự thật rằng vendor dùng HTTPS chỉ giúp bảo vệ đường truyền; **không trả lời liệu dữ liệu có nên được chia sẻ, ai được dùng và để làm gì**.
+The fact that a vendor uses HTTPS only protects data in transit; **it does not answer whether data should be shared, who may use it, and for what purpose**.
 
-## 8. Xác định tác động đối với cá nhân
+## 8. Identifying impacts on individuals
 
-Trong privacy impact assessment, rủi ro cần được mô tả bằng **kịch bản nguyên nhân → xử lý dữ liệu → hậu quả với cá nhân**. Không chỉ gắn nhãn `HIGH` vì hệ thống có PII.
+In a privacy impact assessment, risks should be described as **cause → data processing → consequence to individual**. Do not simply mark `HIGH` because the system holds PII.
 
-### 8.1. Các nhóm tác động thường gặp
+### 8.1. Common impact categories
 
-| Tác động | Kịch bản minh họa |
+| Impact | Illustrative scenario |
 |---|---|
-| **Mất quyền kiểm soát thông tin** | Cá nhân không biết việc profile hành vi tiếp tục sau khi họ tắt tính năng |
-| **Theo dõi ngoài mong đợi** | Dữ liệu sự kiện được liên kết trên nhiều ứng dụng và mục đích |
-| **Tái nhận diện** | Bản ghi pseudonymous được nối với thông tin công khai/nhóm nhỏ |
-| **Thiệt hại tài chính hoặc gian lận** | Bên trái quyền nhận được hồ sơ cá nhân và dùng để lừa đảo |
-| **Tổn hại danh tiếng/đời sống** | Suy luận nhạy cảm từ lịch sử học được tiết lộ hoặc hiểu sai |
-| **Phân biệt đối xử/loại trừ** | Điểm dự đoán làm người học bị hạn chế tiếp cận cơ hội không có cơ chế xem xét |
-| **Mất tính tự chủ** | Hệ thống nhắm mục tiêu ảnh hưởng hành vi mà người dùng không hiểu được |
-| **Thiếu chính xác hoặc không thể sửa** | Hồ sơ học tập sai không được chỉnh sửa, ảnh hưởng kết quả phục vụ |
-| **Gánh nặng thực thi quyền** | Người dùng khó truy cập/sửa/xóa dữ liệu vì các bản sao phân tán |
-| **Nguy cơ an toàn hoặc phơi lộ vị trí** | Vị trí chính xác tiết lộ lịch trình, nơi ở hoặc môi trường nhạy cảm |
+| **Loss of control over info** | Individuals are unaware behavioral profiling continues after they disable a feature |
+| **Unexpected tracking** | Event data is linked across multiple apps and purposes |
+| **Re-identification** | Pseudonymous records joined with public info/small groups |
+| **Financial harm or fraud** | Unauthorized party receives personal profiles and uses them for scams |
+| **Reputational/personal harm** | Sensitive inferences from learning history are disclosed or misunderstood |
+| **Discrimination/exclusion** | Prediction scores restrict learners from opportunities with no review mechanism |
+| **Loss of autonomy** | System targets behavioral influence in ways users cannot comprehend |
+| **Inaccuracy or inability to correct** | Wrong learning profile goes uncorrected, harming service outcomes |
+| **Burden exercising rights** | Users struggle to access/correct/delete data due to scattered copies |
+| **Safety risk or location exposure** | Exact location reveals schedules, residences, or sensitive settings |
 
-Rủi ro đối với **tổ chức** như bị phạt, mất doanh thu, uy tín kém có thể quan trọng cho governance, nhưng **không được dùng để thay thế đánh giá tác động đối với cá nhân**. Một vụ lộ dữ liệu ít ảnh hưởng doanh thu vẫn có thể rất nghiêm trọng với một nhóm người nhỏ.
+**Organizational risks** like fines, lost revenue, and reputational damage matter for governance, yet **must not replace assessing impacts on individuals**. A leak with minor revenue impact can still be severe for a small group of people.
 
-### 8.2. Đường tác động (impact pathway)
+### 8.2. Impact pathway
 
-Ví dụ:
+Example:
 
 ```text
-Dữ liệu được thu          : lịch sử xem bài + thời gian cụ thể
-Thao tác xử lý            : kết hợp với ID ổn định và báo cáo theo người học
-Bên có khả năng truy cập  : người quản lý chương trình/vendor analytics
-Sự kiện rủi ro            : hồ sơ được dùng ngoài mục đích gợi ý bài học
-Hậu quả cá nhân           : suy luận sai về năng lực, mất cơ hội hoặc bị giám sát
-Điều kiện làm nặng rủi ro : thiếu notice, không có đường sửa, scope quá rộng
-Biện pháp giảm thiểu      : tổng hợp, cấm dùng secondary purpose, RBAC, kiểm soát báo cáo
-Evidence cần có           : schema, reports permissions, data-use policy, negative tests
+Collected data         : lesson view history + exact timestamps
+Processing operation   : combined with stable ID and per-learner reporting
+Potential accessors    : program managers / analytics vendor
+Risk event             : profile used outside lesson recommendation purpose
+Individual consequence : misinference of capability, lost opportunity, or surveillance
+Aggravating conditions : missing notice, no correction path, overly broad scope
+Mitigations            : aggregation, ban secondary purpose, RBAC, report controls
+Required evidence      : schemas, report permissions, data-use policy, negative tests
 ```
 
-Rủi ro privacy có thể xuất hiện **ngay cả khi mọi người truy cập đều là nhân viên có quyền kỹ thuật**, vì sử dụng dữ liệu sai mục đích vẫn gây hậu quả.
+Privacy risks can arise **even when all accessors are staff with technical authorization**, because using data for the wrong purpose still causes consequences.
 
-## 9. Phương pháp đánh giá privacy risk
+## 9. Privacy risk assessment methodology
 
-Một PIA nên định nghĩa **thang đo, giả định, dữ liệu đầu vào và cách ra quyết định** trước khi chấm điểm. Không cần cố gắn giá trị tiền tệ vào mọi hậu quả với cá nhân.
+A PIA should define **scales, assumptions, inputs, and decision rules** before scoring. There is no need to force a monetary figure onto every individual consequence.
 
-### 9.1. Các yếu tố xác định severity
+### 9.1. Factors determining severity
 
-- **Loại và mức nhạy cảm:** dữ liệu cá nhân, hành vi, sức khỏe, sinh trắc, vị trí, nội dung riêng tư.
-- **Phạm vi và khả năng liên kết:** một trường dữ liệu hay dữ liệu kết hợp nhiều nguồn; có thể tái nhận diện không?
-- **Thời gian và khả năng đảo ngược:** hậu quả diễn ra một lần hay kéo dài; có cách sửa/khôi phục không?
-- **Quyền lực bất cân xứng:** người lao động, trẻ em, người phụ thuộc vào dịch vụ, nhóm dễ bị ảnh hưởng.
-- **Mức tự chủ:** cá nhân có biết, hiểu và thực sự kiểm soát việc xử lý không?
-- **Độ rộng tác động:** số người chịu ảnh hưởng và mức nghiêm trọng với từng nhóm.
-- **Mức bất lợi:** thiệt hại vật chất, danh tiếng, quyền tiếp cận dịch vụ hoặc an toàn.
+- **Data type and sensitivity:** personal data, behavior, health, biometrics, location, private content.
+- **Scope and linkability:** single field or multi-source data combination; is re-identification possible?
+- **Duration and reversibility:** one-off consequence or ongoing; is correction/recovery possible?
+- **Power asymmetry:** employees, children, service-dependent users, vulnerable groups.
+- **Autonomy:** do individuals know, understand, and genuinely control the processing?
+- **Breadth of impact:** number of affected people and severity for each group.
+- **Degree of detriment:** material harm, reputation, service access, or safety.
 
-Không giảm nhẹ tác động rất nghiêm trọng với một nhóm nhỏ chỉ vì số người bị ảnh hưởng ít.
+Do not downplay a severe impact on a small group merely because few people are affected.
 
-### 9.2. Các yếu tố xác định likelihood
+### 9.2. Factors determining likelihood
 
-- Dữ liệu có thực sự được thu/di chuyển theo luồng mô tả?
-- Ai có khả năng truy cập hoặc tái sử dụng, quyền đó có bị hạn chế không?
-- Đường xử lý có hoạt động liên tục hay chỉ theo sự kiện hiếm?
-- Hệ thống có kiểm tra purpose/choice ở server-side và giám sát việc thực thi không?
-- Có vendor, cross-system identifiers hoặc mô hình phân tích làm tăng khả năng liên kết?
-- Kinh nghiệm incident/finding hoặc những test bypass cho thấy điều gì?
-- Các controls phụ thuộc vào cùng một nguồn dữ liệu/quy trình có thể đồng thời thất bại không?
+- Does data actually collect/move along the described flow?
+- Who can access or reuse it, and is that access restricted?
+- Does the processing path run continuously or only on rare events?
+- Does the system check purpose/choice server-side and monitor enforcement?
+- Are there vendors, cross-system identifiers, or analytics models increasing linkability?
+- What do incident/finding history or bypass tests show?
+- Can controls relying on the same data source/workflow fail simultaneously?
 
-Không coi xác suất có số phần trăm chính xác nếu không có cơ sở đo. Một thang **Low / Medium / High / Unknown** với rationale có thể hữu ích hơn `risk=7.42` không giải thích được.
+Do not assume exact percentage probabilities without measurement basis. A **Low / Medium / High / Unknown** scale with rationale can be more useful than an unexplained `risk=7.42`.
 
-### 9.3. Inherent và residual privacy risk
+### 9.3. Inherent and residual privacy risk
 
-- **Inherent risk:** đánh giá kịch bản trước khi xem xét hiệu quả của các biện pháp giảm thiểu thuộc phạm vi đánh giá.
-- **Residual risk:** rủi ro còn lại khi các controls đã được chọn **thực sự có hiệu lực** theo giả định và bằng chứng.
+- **Inherent risk:** scenario evaluation before considering effectiveness of in-scope mitigations.
+- **Residual risk:** remaining risk when selected controls are **genuinely effective** per assumptions and evidence.
 
-Ví dụ loại bỏ GPS chính xác có thể giảm mạnh tác động của tình huống lộ vị trí, trong khi mã hóa GPS chỉ hạn chế một số đường lộ. Nhưng không nên tự ghi “risk giảm 80%” nếu phương pháp đánh giá không có căn cứ.
+For example, removing exact GPS sharply reduces location-exposure impact, whereas encrypting GPS only restricts certain leak vectors. However, never write "risk reduced 80%" without an evidence-based methodology.
 
-### 9.4. Risk register mẫu
+### 9.4. Sample risk register
 
-Các mức độ trong bảng **giả định để học**, không phải đánh giá pháp lý hay kết quả của một hệ thống có thật.
+Levels in the table are **assumed for learning**, not legal evaluations or results of a real system.
 
-| Risk ID | Kịch bản tác động với cá nhân | Mức trước giảm thiểu | Treatment | Residual assessment cần làm |
+| Risk ID | Individual impact scenario | Pre-mitigation level | Treatment | Residual assessment needed |
 |---|---|---|---|---|
-| `PRIV-01` | Thu GPS chính xác không cần thiết, có thể suy ra lịch trình | High | Bỏ GPS khỏi schema/SDK | Test xác nhận không còn gửi GPS, kể cả logs |
-| `PRIV-02` | Tái nhận diện từ ID ổn định và clickstream | High | Hạn linking, aggregate và tách mapping table | Đánh giá khả năng nối dữ liệu và access review |
-| `PRIV-03` | Event tiếp tục gửi sau khi chọn dừng tính năng theo policy | High | Server-side processing gate và đồng bộ choice | Negative tests, event pipeline evidence |
-| `PRIV-04` | Vendor dùng event cho mục đích ngoài phạm vi | High | Giảm fields, vendor review và giới hạn xử lý | Contract/evidence, API schema audit, monitoring |
-| `PRIV-05` | Profile sai làm gợi ý bất lợi khó chỉnh sửa | Medium/High | Transparency, sửa dữ liệu, giới hạn quyết định tự động | UX tests, correction workflow, outcome monitoring |
-| `PRIV-06` | Tenant A nhìn được thống kê tenant B | High | Tenant isolation, aggregation thresholds | Cross-tenant negative tests và query review |
-| `PRIV-07` | Dữ liệu cũ tồn tại trong backup/warehouse sau yêu cầu xử lý hợp lệ | High/Unknown | Retention/disposal plan và restore reconciliation | Data lineage, expiry evidence, restore tests |
-| `PRIV-08` | Log/debug chứa raw search queries | Medium/High | Redaction, minimization và retention | Log inspection, sampling và config review |
+| `PRIV-01` | Collects unnecessary exact GPS, enabling schedule inference | High | Remove GPS from schema/SDK | Tests confirming GPS no longer sent, including logs |
+| `PRIV-02` | Re-identification from stable ID and clickstream | High | Limit linking, aggregate, and isolate mapping table | Linkability evaluation and access review |
+| `PRIV-03` | Events continue sending after opting out per policy | High | Server-side processing gate and choice sync | Negative tests, event pipeline evidence |
+| `PRIV-04` | Vendor uses events for out-of-scope purposes | High | Reduce fields, vendor review, and processing limits | Contracts/evidence, API schema audit, monitoring |
+| `PRIV-05` | Inaccurate profile makes adverse recommendations hard to fix | Medium/High | Transparency, data correction, limit automated decisions | UX tests, correction workflow, outcome monitoring |
+| `PRIV-06` | Tenant A sees Tenant B statistics | High | Tenant isolation, aggregation thresholds | Cross-tenant negative tests and query review |
+| `PRIV-07` | Old data persists in backups/warehouse after valid request | High/Unknown | Retention/disposal plan and restore reconciliation | Data lineage, expiry evidence, restore tests |
+| `PRIV-08` | Logs/debug contain raw search queries | Medium/High | Redaction, minimization, and retention | Log inspection, sampling, and config review |
 
-**Không tự hạ rủi ro còn lại xuống Low chỉ vì control được thiết kế.** Sau thiết kế cần bằng chứng triển khai và vận hành. Nếu thiếu, có thể ghi `RESIDUAL_UNKNOWN`, `TREATMENT_PENDING` hoặc kết luận tương đương theo phương pháp đã chọn.
+**Never lower residual risk to Low merely because a control was designed.** Design must be followed by implementation and operating evidence. If missing, record `RESIDUAL_UNKNOWN`, `TREATMENT_PENDING`, or an equivalent status under the chosen method.
 
-## 10. Từ PIA risks sang requirements và privacy controls
+## 10. From PIA risks to requirements and privacy controls
 
-Một PIA hữu ích tạo ra **yêu cầu kiểm chứng được**, không chỉ lời khuyên chung “tăng cường quyền riêng tư”.
+A useful PIA yields **verifiable requirements**, not generic advice to "strengthen privacy".
 
-| Requirement (ví dụ) | Control cụ thể | Cách kiểm chứng |
+| Requirement (example) | Specific control | How to verify |
 |---|---|---|
-| `REQ-PRIV-01`: không thu vị trí chính xác cho recommendation | Schema allowlist, SDK config và ingress filtering | Field/schema tests, payload capture được ủy quyền |
-| `REQ-PRIV-02`: không dùng events ngoài approved purpose | Purpose tagging và policy gate tại collector/consumer | Wrong-purpose test, review downstream use |
-| `REQ-PRIV-03`: xử lý choice đúng theo nghĩa vụ/chính sách đã xác định | Trusted choice store, suppression và propagation | Opt-out/withdrawal/changed-choice integration tests |
-| `REQ-PRIV-04`: giảm khả năng liên kết trực tiếp | Controlled pseudonymous IDs và join key isolation | Key mapping access test, linkability review |
-| `REQ-PRIV-05`: tenant isolation trong warehouse/model | Tenant-aware IAM/query/pipeline validation | Cross-tenant model/query negative tests |
-| `REQ-PRIV-06`: retention/disposal theo data class | TTL, backup schedule, deletion ledger và replay guards | Expiration/deletion/restore tests |
-| `REQ-PRIV-07`: provider chỉ nhận dữ liệu trong phạm vi | Minimized export schema, vendor governance | Contract review, outbound API inspection |
-| `REQ-PRIV-08`: cá nhân có đường yêu cầu/sửa dữ liệu theo phạm vi nghĩa vụ | Rights workflow và service ownership | E2E request/correction tests, response audit |
-| `REQ-PRIV-09`: profiling quan trọng có đường kiểm soát rủi ro | Explainability, review/appeal khi cần theo tiêu chí | UX/decision audit, escalation test |
-| `REQ-PRIV-10`: dữ liệu và processing paths mới kích hoạt review | Data schema/change review gate và PIA version link | PR/CI evidence, release checklist |
+| `REQ-PRIV-01`: do not collect exact location for recommendations | Schema allowlist, SDK config, and ingress filtering | Field/schema tests, authorized payload capture |
+| `REQ-PRIV-02`: do not use events outside approved purpose | Purpose tagging and policy gate at collector/consumer | Wrong-purpose tests, downstream use review |
+| `REQ-PRIV-03`: handle choices per defined obligations/policy | Trusted choice store, suppression, and propagation | Opt-out/withdrawal/changed-choice integration tests |
+| `REQ-PRIV-04`: reduce direct linkability | Controlled pseudonymous IDs and join key isolation | Key mapping access tests, linkability review |
+| `REQ-PRIV-05`: tenant isolation in warehouse/model | Tenant-aware IAM/query/pipeline validation | Cross-tenant model/query negative tests |
+| `REQ-PRIV-06`: retention/disposal per data class | TTLs, backup schedules, deletion ledger, and replay guards | Expiration/deletion/restore tests |
+| `REQ-PRIV-07`: provider receives only in-scope data | Minimized export schema, vendor governance | Contract review, outbound API inspection |
+| `REQ-PRIV-08`: individuals have request/correction path per scope | Rights workflow and service ownership | E2E request/correction tests, response audit |
+| `REQ-PRIV-09`: significant profiling has risk-control paths | Explainability, review/appeal when needed per criteria | UX/decision audit, escalation tests |
+| `REQ-PRIV-10`: new data and processing paths trigger review | Data schema/change review gate and PIA version link | PR/CI evidence, release checklist |
 
-**Controls phải bám theo impact pathway.** Nếu rủi ro là **xử lý sai mục đích**, một control encryption chỉ bảo vệ dữ liệu khỏi một số bên trái quyền; nó **không giải quyết trực tiếp** việc đội sản phẩm được quyền truy cập nhưng dùng dữ liệu cho mục đích ngoài phạm vi. Control phù hợp hơn là **purpose limitation, policy enforcement, access segmentation, monitoring và governance**.
+**Controls must follow the impact pathway.** If the risk is **out-of-purpose processing**, an encryption control only protects data from certain unauthorized outsiders; it **does not directly address** product teams holding valid access using data outside scope. Better suited controls are **purpose limitation, policy enforcement, access segmentation, monitoring, and governance**.
 
-### 10.1. Phân loại tác dụng
+### 10.1. Categorizing effect
 
-- **Preventive:** không thu field không cần; chặn processing sai purpose; giới hạn sharing; đặt privacy defaults phù hợp.
-- **Detective:** đối chiếu schema thực tế, monitoring nguồn dữ liệu mới, audit đường vendor, phát hiện chính sách lựa chọn không được thực thi.
-- **Corrective:** xóa/bổ sung hạn chế cho dữ liệu thu sai, sửa model/profile, phản hồi yêu cầu cá nhân, xử lý vendor và finding.
-- **Governance:** PIA review, approval, vendor due diligence, retention schedule, consultation và reassessment.
+- **Preventive:** do not collect unneeded fields; block out-of-purpose processing; limit sharing; set proper privacy defaults.
+- **Detective:** reconcile actual schemas, monitor new data sources, audit vendor paths, detect unenforced choice policies.
+- **Corrective:** delete/restrict wrongly collected data, fix models/profiles, respond to individual requests, address vendors and findings.
+- **Governance:** PIA review, approvals, vendor due diligence, retention schedules, consultation, and reassessment.
 
-Một PIA tốt thường cần cả bốn nhóm vì chỉ một technical control khó bao phủ mọi tác động tới cá nhân.
+A good PIA usually needs all four groups because a single technical control rarely covers every impact on individuals.
 
-## 11. Vòng đời thực hiện PIA end-to-end
+## 11. End-to-end PIA execution lifecycle
 
 ```mermaid
 flowchart TD
-    A["Product/process change hoặc review định kỳ"] --> B["PIA screening + nghĩa vụ áp dụng"]
-    B --> C{"Có cần PIA chuyên sâu?"}
-    C -- "Không theo tiêu chí" --> D["Ghi rationale, scope và trigger review"]
-    C -- "Có / chưa rõ" --> E["Định nghĩa purpose, data classes, subjects, flows"]
-    E --> F["Necessity, proportionality và alternatives"]
-    F --> G["Risks đối với cá nhân + affected groups"]
-    G --> H["Thiết kế controls + test/evidence criteria"]
-    H --> I["Stakeholder consultation + review độc lập phù hợp"]
-    I --> J{"Residual risk và obligations đủ căn cứ?"}
-    J -- "Chưa" --> K["Rework scope/design, finding, escalation"]
+    A["Product/process change or periodic review"] --> B["PIA screening + applicable obligations"]
+    B --> C{"In-depth PIA needed?"}
+    C -- "No per criteria" --> D["Record rationale, scope, and review trigger"]
+    C -- "Yes / unclear" --> E["Define purpose, data classes, subjects, flows"]
+    E --> F["Necessity, proportionality, and alternatives"]
+    F --> G["Risks to individuals + affected groups"]
+    G --> H["Design controls + test/evidence criteria"]
+    H --> I["Stakeholder consultation + appropriate independent review"]
+    I --> J{"Residual risk and obligations substantiated?"}
+    J -- "Not yet" --> K["Rework scope/design, finding, escalation"]
     K --> F
-    J -- "Trong phạm vi" --> L["Decision + conditions + accountable approver"]
+    J -- "Within scope" --> L["Decision + conditions + accountable approver"]
     L --> M["Implement + test + release-linked evidence"]
     M --> N["Monitor drift, rights, deletion, incidents"]
-    N --> O["Update PIA khi trigger/assumptions đổi"]
+    N --> O["Update PIA when triggers/assumptions change"]
     O --> E
 ```
 
-### Bước 1 — Screening: xác định có cần PIA sâu không
+### Step 1 — Screening: determine whether an in-depth PIA is needed
 
-Đọc mô tả product, loại dữ liệu, nhóm người, quy mô, provider, scoring/profiling, địa bàn và thay đổi từ trạng thái cũ. Ghi **quyết định screening, rationale, reviewer và thời điểm**.
+Read the product description, data types, affected groups, scale, providers, scoring/profiling, jurisdictions, and changes from prior state. Record **screening decision, rationale, reviewer, and timestamp**.
 
-Nếu chưa rõ có thuộc ngưỡng bắt buộc theo một chế độ dữ liệu hay không, không tự ghi `NOT_REQUIRED`; cần **escalate tới Privacy/Legal**. Một kết luận “không cần PIA chuyên sâu” vẫn cần trigger đánh giá lại khi scope thay đổi.
+If it is unclear whether a threshold applies under a data regime, do not write `NOT_REQUIRED`; **escalate to Privacy/Legal**. Even a conclusion of "no in-depth PIA needed" still needs a reassessment trigger when scope changes.
 
-### Bước 2 — Mô tả hoạt động xử lý và dữ liệu
+### Step 2 — Describe the processing activity and data
 
-Xác định **input, transformations, storage, output, disclosures, retention, deletion**, người chịu trách nhiệm cho mỗi bước và các môi trường dùng dữ liệu thật/giả.
+Identify **inputs, transformations, storage, outputs, disclosures, retention, deletion**, accountable people for each step, and environments using real vs. synthetic data.
 
-Đừng chỉ dựa vào mô tả của product: kiểm tra schema, SDK, logging, analytics, vendor API, queue/DLQ, backups, feature flag và data catalog để phát hiện **processing thực tế**.
+Do not rely solely on product descriptions: inspect schemas, SDKs, logging, analytics, vendor APIs, queues/DLQs, backups, feature flags, and data catalogs to uncover **actual processing**.
 
-### Bước 3 — Đánh giá cơ sở, necessity và alternatives
+### Step 3 — Assess basis, necessity, and alternatives
 
-Với từng purpose/field, ghi phương án ít xâm lấn, điều kiện hợp lệ và vì sao có/không lựa chọn. Những dữ liệu không cần hoặc gây rủi ro không tương xứng có thể được **loại khỏi scope ngay từ thiết kế**, thay vì tạo thêm control để giữ chúng.
+For each purpose/field, document less intrusive options, valid conditions, and why options were chosen or rejected. Unneeded data or data causing disproportionate risk can be **removed from scope at design time**, rather than adding extra controls to keep it.
 
-### Bước 4 — Tham vấn stakeholders
+### Step 4 — Consult stakeholders
 
-Tùy trường hợp, tham vấn **Product, Data owner, Engineering, Security, Privacy/Legal, Compliance, Operations, Procurement và đại diện nhóm bị ảnh hưởng** theo cơ chế phù hợp. Mục tiêu là phát hiện các tác động người thiết kế chưa nhìn thấy.
+As appropriate, consult **Product, Data Owner, Engineering, Security, Privacy/Legal, Compliance, Operations, Procurement, and representatives of affected groups** through suitable mechanisms. The goal is spotting impacts designers missed.
 
-Không nhất thiết phải công khai raw dữ liệu nhạy cảm cho mọi bên tham vấn. Cần phương án bảo vệ bí mật, tổng hợp phản hồi và ghi **ý kiến chưa được xử lý**.
+Sensitive raw data need not be exposed to all consulted parties. Protect confidentiality, aggregate feedback, and document **unresolved concerns**.
 
-### Bước 5 — Risk assessment và mitigation
+### Step 5 — Risk assessment and mitigation
 
-Mỗi risk có **cause, affected group, impact, likelihood/severity rationale, control, owner, deadline và validation method**. Nếu một nhóm cá nhân chịu rủi ro riêng, không chỉ lấy điểm trung bình toàn bộ người dùng.
+Each risk has **cause, affected group, impact, likelihood/severity rationale, control, owner, deadline, and validation method**. If a specific group of individuals faces distinct risk, do not just take an average score across all users.
 
-### Bước 6 — Review và quyết định
+### Step 6 — Review and decision
 
-Người có thẩm quyền xem **rủi ro còn lại, bằng chứng, nghĩa vụ chưa đạt và điều kiện phát hành**. Kết luận có thể là:
+Authorized decision-makers review **residual risk, evidence, unmet obligations, and release conditions**. Conclusions may be:
 
-- **APPROVED_FOR_SCOPE** với điều kiện đã ghi rõ và theo quy trình nội bộ.
-- **APPROVED_WITH_CONDITIONS** khi chính sách/nghĩa vụ cho phép, có owner, deadline và giới hạn trước mỗi bước xử lý.
-- **REWORK_REQUIRED** khi thiếu minimization, purpose hoặc controls cốt lõi.
-- **BLOCKED / NOT_AUTHORIZED** nếu xử lý dự kiến không được phép hoặc mức rủi ro không thể chấp nhận theo quy định áp dụng.
-- **INCONCLUSIVE** khi thiếu thông tin/đánh giá bắt buộc.
+- **APPROVED_FOR_SCOPE** with explicitly recorded conditions under internal process.
+- **APPROVED_WITH_CONDITIONS** when policy/obligations allow, with owner, deadline, and limits prior to each processing step.
+- **REWORK_REQUIRED** when minimization, purpose, or core controls are missing.
+- **BLOCKED / NOT_AUTHORIZED** if intended processing is impermissible or risk is unacceptable under applicable regulations.
+- **INCONCLUSIVE** when mandatory info/assessment is missing.
 
-Không sử dụng risk acceptance nội bộ để **vượt nghĩa vụ pháp lý bắt buộc**, cũng không tự coi chữ ký của một manager là bằng chứng control đã triển khai. Những tình huống yêu cầu tham vấn cơ quan hay thủ tục đặc biệt phải được Privacy/Legal xác định theo chế độ áp dụng.
+Do not use internal risk acceptance to **override mandatory legal obligations**, nor treat a manager's signature as evidence a control is deployed. Situations requiring regulatory consultation or special procedures must be identified by Privacy/Legal under the applicable regime.
 
-### Bước 7 — Triển khai, kiểm tra và theo dõi
+### Step 7 — Implementation, testing, and monitoring
 
-PIA phải liên kết đến **issue/PR/config/test**, không dừng ở quyết định.
+A PIA must link to **issues/PRs/configs/tests**, not stop at a decision.
 
-Ví dụ quyết định “không thu GPS” cần được hỗ trợ bởi **schema allowlist, test outbound SDK payload, test ingestion rejection và log inspection**, sau đó kiểm tra lại khi SDK hoặc tracking config thay đổi.
+For example, a decision "do not collect GPS" must be backed by **schema allowlists, outbound SDK payload tests, ingestion rejection tests, and log inspections**, then re-verified when SDKs or tracking configs change.
 
-## 12. Case study: PIA cho cá nhân hóa lộ trình học
+## 12. Case study: PIA for learning path personalization
 
-### 12.1. Bối cảnh
+### 12.1. Context
 
-Giả định nền tảng `learning-platform` muốn gợi ý bài học bằng lịch sử tương tác. Người dùng đến từ nhiều tenant, trong đó có nhóm người học nhỏ tuổi ở một số chương trình. Kiến trúc có `learning-api`, `event-collector`, `analytics-worker`, `data-warehouse`, `recommendation-engine`, vendor phân tích và backup.
+Suppose platform `learning-platform` wants to recommend lessons using interaction history. Users span multiple tenants, including younger learners in some programs. Architecture includes `learning-api`, `event-collector`, `analytics-worker`, `data-warehouse`, `recommendation-engine`, an analytics vendor, and backups.
 
-Đề xuất ban đầu muốn thu:
+The initial proposal wants to collect:
 
 ```text
 learnerId, tenantId, lessonId, searchQueryRaw,
@@ -454,45 +454,45 @@ preciseLatitude, preciseLongitude, deviceFingerprint,
 eventTimeMillis, progressScore, productExperimentId
 ```
 
-Cần review **từng field**. Một schema chưa được phát hành không phải bằng chứng các field đều đã được thu; ngược lại, những SDK bật mặc định có thể thu field ngoài tài liệu đề xuất.
+Review **every field**. An unreleased schema is not proof all fields are already collected; conversely, default-enabled SDKs can collect fields absent from the proposal document.
 
-### 12.2. Quyết định thiết kế sau PIA
+### 12.2. Design decisions after PIA
 
-| Thành phần | Đề xuất ban đầu | Phương án điều chỉnh giả định | Rationale |
+| Component | Initial proposal | Illustrative adjusted option | Rationale |
 |---|---|---|---|
-| Vị trí | GPS chính xác | **Không thu** | Không cần cho mục đích gợi ý trong giả định |
-| Search text | Raw query vào data warehouse | Chỉ xử lý tức thời; không xuất raw query nếu không cần | Có thể chứa nội dung nhạy cảm |
-| Identity | Dùng learner ID trực tiếp qua mọi hệ | Pseudonymous event ID + mapping table hạn chế | Giảm liên kết trực tiếp, vẫn phải đánh giá re-identification |
-| Event time | Timestamp mili-giây | Độ chi tiết cần thiết theo use case | Giảm khả năng suy luận lịch trình |
-| Vendor | Toàn bộ raw events | Số liệu tổng hợp/minimized fields theo quyết định hợp lệ | Giới hạn third-party exposure |
-| Retention | Lưu vô thời hạn cho phân tích | Lịch theo data class và mục đích được duyệt | Hạn dữ liệu dư và nghĩa vụ disposal |
-| Choice | UI toggle không gắn backend | Trusted choice state + suppression ở collector và consumer | Tránh thu trái policy khi client cũ |
-| Profiling | Điểm gợi ý có thể được dùng cho đánh giá người học | Giới hạn mục đích, xem xét tác động và quyền sửa/phản hồi | Tránh use beyond intended purpose |
-| Tenant | Một shared dataset không có kiểm soát tenant rõ | Tenant-aware access/query/test | Giảm cross-tenant disclosure |
-| Backup/restore | Chỉ nói “xóa từ DB” | Restore reconciliation và expiry theo policy | Tránh dữ liệu hồi sinh |
+| Location | Exact GPS | **Do not collect** | Unnecessary for recommendation purpose per assumption |
+| Search text | Raw queries to data warehouse | Process transiently only; avoid exporting raw queries unless needed | May contain sensitive content |
+| Identity | Use direct learner ID across all systems | Pseudonymous event ID + restricted mapping table | Reduces direct linkage; must still assess re-identification |
+| Event time | Millisecond timestamp | Granularity needed per use case | Reduces schedule inference ability |
+| Vendor | All raw events | Aggregate metrics/minimized fields per valid decision | Limits third-party exposure |
+| Retention | Store indefinitely for analytics | Schedule per data class and approved purpose | Limits excess data and disposal obligations |
+| Choice | UI toggle unlinked to backend | Trusted choice state + suppression at collector and consumer | Prevents out-of-policy collection from old clients |
+| Profiling | Recommendation score could be used to evaluate learners | Restrict purpose, review impact, and enable correction/feedback | Prevents use beyond intended purpose |
+| Tenant | Single shared dataset without clear tenant controls | Tenant-aware access/queries/tests | Reduces cross-tenant disclosure |
+| Backup/restore | Only say "delete from DB" | Restore reconciliation and expiry per policy | Prevents data resurrection |
 
-**Các phương án này là quyết định minh họa**, không phải kết luận pháp lý rằng mô hình cá nhân hóa cụ thể luôn hợp lệ. PIA thật phải đánh giá thêm nhóm bị ảnh hưởng, hoàn cảnh sử dụng, nghĩa vụ và chứng cứ thực tế.
+**These options are illustrative decisions**, not legal conclusions that a specific personalization model is always valid. A real PIA must further evaluate affected groups, usage context, obligations, and actual evidence.
 
 ### 12.3. Risk-to-control-to-evidence mapping
 
-| Risk | Control | Kiểm thử/đánh giá | Bằng chứng | Trạng thái minh họa |
+| Risk | Control | Test/evaluation | Evidence | Illustrative status |
 |---|---|---|---|---|
-| `PRIV-01`: GPS không cần | Drop GPS từ SDK, allowlist server-side | Inspect emitted/ingested fields | SDK config, payload test | `VERIFY_PENDING` |
-| `PRIV-02`: tái nhận diện | Pseudonymization + access limitation | Linkability review, join key access | Key mapping policy, query tests | `PARTIAL` |
-| `PRIV-03`: choice bị bỏ qua | Privacy gate trên server và consumer | Disabled/changed-choice negative tests | CI result, event trace | `NOT_TESTED` |
-| `PRIV-04`: vendor secondary use | Minimize outbound schema + review | Data contract test và vendor assessment | Contract, outbound audit | `INCONCLUSIVE` |
-| `PRIV-05`: profiling bất lợi | Purpose restriction, transparency, feedback workflow | UX/decision impact review | Design rationale, sampled findings | `REVIEW_REQUIRED` |
+| `PRIV-01`: unneeded GPS | Drop GPS from SDK, server-side allowlist | Inspect emitted/ingested fields | SDK config, payload test | `VERIFY_PENDING` |
+| `PRIV-02`: re-identification | Pseudonymization + access limits | Linkability review, join key access | Key mapping policy, query tests | `PARTIAL` |
+| `PRIV-03`: choice ignored | Privacy gate on server and consumer | Disabled/changed-choice negative tests | CI results, event traces | `NOT_TESTED` |
+| `PRIV-04`: vendor secondary use | Minimize outbound schema + review | Data contract tests and vendor assessment | Contracts, outbound audit | `INCONCLUSIVE` |
+| `PRIV-05`: adverse profiling | Purpose restriction, transparency, feedback workflow | UX/decision impact review | Design rationale, sampled findings | `REVIEW_REQUIRED` |
 | `PRIV-06`: cross-tenant | Tenant-aware authorization | Cross-tenant data/aggregation tests | SQL/policy review, integration report | `NOT_TESTED` |
-| `PRIV-07`: xóa không đủ | Retention, delete propagation, restore guards | Request/deletion/restore tests | Ledger, expiry/restore evidence | `PARTIAL` |
-| `PRIV-08`: log chứa query raw | Field redaction, log schema control | Inspect logs, trace/redaction test | Logging config, safe sample | `VERIFY_PENDING` |
+| `PRIV-07`: insufficient deletion | Retention, delete propagation, restore guards | Request/deletion/restore tests | Ledger, expiry/restore evidence | `PARTIAL` |
+| `PRIV-08`: logs contain raw queries | Field redaction, log schema control | Inspect logs, trace/redaction tests | Logging config, safe sample | `VERIFY_PENDING` |
 
-Không có căn cứ để ghi PIA `APPROVED` cho toàn bộ scope chỉ từ bảng này: nhiều controls mới là dự kiến và có nguy cơ quyền riêng tư cao chưa có evidence. **Đây chính là giá trị của PIA:** phơi bày những quyết định chưa đủ căn cứ trước release.
+There is no basis to mark the PIA `APPROVED` for the whole scope from this table: many controls are still planned and high privacy risks lack evidence. **This is the exact value of a PIA:** surfacing unsubstantiated decisions before release.
 
-## 13. Privacy choice và purpose enforcement trong hệ thống
+## 13. Privacy choice and purpose enforcement in systems
 
-Chính sách về choice/consent/objection tùy hoạt động và nghĩa vụ. Tuy nhiên, khi tổ chức đã xác định **một lựa chọn phải tác động tới hoạt động xử lý**, việc thực thi phải nằm ở **điểm xử lý đáng tin**, không chỉ ở frontend.
+Policies on choice/consent/objection depend on the activity and obligations. However, once an organization determines **a choice must govern a processing activity**, enforcement must reside at **trusted processing points**, not only on the frontend.
 
-### 13.1. Vòng xử lý một lựa chọn
+### 13.1. Processing cycle of a choice
 
 ```mermaid
 sequenceDiagram
@@ -502,39 +502,39 @@ sequenceDiagram
     participant C as Event Collector
     participant Q as Queue / Worker
     participant V as Vendor
-    U->>UI: Đổi lựa chọn theo chức năng được cung cấp
-    UI->>P: Yêu cầu cập nhật sau xác thực
-    P->>P: Kiểm tra quyền, purpose, timestamp/version
-    P-->>UI: Trạng thái quyết định
-    C->>P: Đọc policy/choice khi xử lý sự kiện
-    alt Không được xử lý cho purpose
-        C-->>UI: Không gửi sự kiện tới pipeline liên quan
-    else Đủ điều kiện theo policy
-        C->>Q: Event tối thiểu
-        Q->>P: Re-check khi có yêu cầu/chênh lệch thời gian
-        Q->>V: Chỉ gửi trường dữ liệu được phê duyệt
+    U->>UI: Change choice via provided function
+    UI->>P: Update request after authentication
+    P->>P: Check permissions, purpose, timestamp/version
+    P-->>UI: Decision status
+    C->>P: Read policy/choice when processing event
+    alt Not permitted for purpose
+        C-->>UI: Do not send event to relevant pipeline
+    else Eligible per policy
+        C->>Q: Minimal event
+        Q->>P: Re-check when required/time-skewed
+        Q->>V: Send only approved data fields
     end
 ```
 
-Đây là **sơ đồ nguyên lý**, không quy định mọi trường hợp đều cần consent. Khi áp dụng thật, cần tính đến **cache TTL, event ordering, lựa chọn có hiệu lực từ lúc nào, dữ liệu đã được chuyển trước đó và nghĩa vụ xử lý dữ liệu lịch sử**.
+This is a **conceptual diagram**, not prescribing that all cases require consent. In real implementation, account for **cache TTLs, event ordering, when choice takes effect, previously transferred data, and historical data obligations**.
 
-### 13.2. Các lỗi thường gặp
+### 13.2. Common failures
 
-- Frontend tắt checkbox nhưng SDK vẫn gửi sự kiện.
-- Client cũ không có UI mới vẫn gửi đầy đủ raw payload.
-- Backend tin `choice=true` từ request, thay vì lấy từ nguồn authoritative.
-- Worker xử lý message cũ sau khi người dùng cập nhật lựa chọn.
-- Event phục vụ mục đích A được tái sử dụng cho mục đích B mà không có quyết định mới.
-- Vendor nhận raw dữ liệu dù hợp đồng/chính sách nội bộ chỉ cho phép aggregate.
-- Hệ thống không lưu version của notice/choice, khó chứng minh trạng thái tại thời điểm xử lý.
+- Frontend unchecks box yet SDK still emits events.
+- Legacy client without new UI still sends full raw payloads.
+- Backend trusts `choice=true` from request instead of an authoritative source.
+- Worker processes old messages after the user updates their choice.
+- Events serving purpose A are reused for purpose B without a new decision.
+- Vendor receives raw data even though contract/internal policy only permits aggregates.
+- System fails to version notices/choices, making state at processing time hard to prove.
 
-**Không nên dùng một boolean `consented` để biểu diễn mọi mục đích và mọi loại xử lý.** Tùy nghĩa vụ, có thể cần choice hoặc permission theo purpose, data category, thời gian, khu vực/đối tượng và lịch sử thay đổi.
+**Do not use a single `consented` boolean to represent all purposes and processing types.** Depending on obligations, choices or permissions may be needed per purpose, data category, timeframe, region/subject, and change history.
 
-## 14. Ví dụ Java 17: gate cho event analytics theo PIA
+## 14. Java 17 example: PIA-driven analytics event gate
 
-Đây là **minh họa một privacy control kỹ thuật** được suy ra từ PIA, không phải thư viện đánh giá tính hợp pháp. Ví dụ giả định **analytics cá nhân hóa cần có một choice cho phép theo chính sách của sản phẩm**; việc chọn cơ sở xử lý có hợp lệ không phải do hàm Java quyết định.
+This **illustrates a technical privacy control** derived from a PIA, not a legality evaluation library. The example assumes **personalized analytics requires an allowing choice under product policy**; determining whether that processing basis is valid is not decided by a Java function.
 
-Đầu vào `TrustedContext` phải được xây từ các nguồn đã xác minh **trên server**, không nhận nguyên vẹn từ payload client. Gate chỉ cho phép event **được thiết kế để cần thiết**, đúng tenant/purpose, không chứa loại dữ liệu đã bị PIA loại bỏ.
+Input `TrustedContext` must be built from **server-verified sources**, never taken verbatim from client payloads. The gate permits only events **designed to be necessary**, matching tenant/purpose, containing no data types excluded by the PIA.
 
 ```java
 import java.util.Objects;
@@ -588,7 +588,7 @@ final class PrivacyEventGate {
             return CollectionDecision.REVIEW_REQUIRED;
         }
 
-        // Đầu vào phải qua xử lý server-side, không lấy tenant từ client.
+        // Inputs must be server-processed; never take tenant from client.
         if (!Objects.equals(
                     context.authenticatedTenant(),
                     event.serverValidatedTenant())
@@ -606,7 +606,7 @@ final class PrivacyEventGate {
             return CollectionDecision.DENY;
         }
 
-        // Những field bị loại khỏi scope PIA không được đi tiếp.
+        // Fields excluded from PIA scope must not proceed.
         if (event.category() == EventCategory.PRECISE_LOCATION
                 || event.category() == EventCategory.RAW_SEARCH_TEXT) {
             return CollectionDecision.DENY;
@@ -627,17 +627,17 @@ final class PrivacyEventGate {
 }
 ```
 
-**Ranh giới quan trọng của ví dụ:**
+**Important boundaries of this example:**
 
-- `REVIEW_REQUIRED` phải được xử lý theo **fail-safe behavior**; nó **không** là quyết định tiếp tục gửi event.
-- `purposeReviewed` và `noticeAligned` chỉ là cờ từ workflow đã xác minh, **không tự chứng minh xử lý hợp lệ**.
-- `choice` phải có nguồn đáng tin, version và timestamp; không dùng `choice=ALLOWED` do client tự gửi.
-- `PSEUDONYMOUS_LESSON_USAGE` vẫn có thể là dữ liệu cá nhân nếu có khả năng liên kết với một người.
-- Gate này **không thực hiện** cryptographic protection, data subject rights, vendor governance, deletion, linkability assessment hoặc kiểm tra fairness.
-- Việc `context.authenticatedTenant` và `event.serverValidatedTenant` khớp **không chứng minh** identity/job/tenant đã được xác minh nếu nguồn cấp chúng không đáng tin.
-- Dù code chạy đúng, vẫn cần kiểm tra SDK/client, queue, direct ingestion, backfill, batch import và outbound vendor path để tránh bypass.
+- `REVIEW_REQUIRED` must be handled with **fail-safe behavior**; it is **not** a decision to keep emitting events.
+- `purposeReviewed` and `noticeAligned` are merely flags from a verified workflow, **not self-proving valid processing**.
+- `choice` must come from a trusted source with version and timestamp; never use client-supplied `choice=ALLOWED`.
+- `PSEUDONYMOUS_LESSON_USAGE` can still be personal data if linkable to a person.
+- This gate **does not perform** cryptographic protection, data subject rights, vendor governance, deletion, linkability assessment, or fairness checks.
+- Matching `context.authenticatedTenant` and `event.serverValidatedTenant` **does not prove** identity/job/tenant was verified if their upstream source is untrusted.
+- Even when code runs properly, inspect SDK/clients, queues, direct ingestion, backfills, batch imports, and outbound vendor paths to prevent bypasses.
 
-### JUnit 5: kiểm thử các trường hợp không phù hợp
+### JUnit 5: testing non-compliant cases
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -732,154 +732,154 @@ class PrivacyEventGateTest {
 }
 ```
 
-Các unit tests chỉ chứng minh **logic đã viết trong demo**. Để bảo đảm hoạt động xử lý thật phù hợp PIA, cần **integration/end-to-end tests** về nguồn choice, SDK payload, queue/backfill, vendor data contract, retention, notice, database và các đường bypass. Không ghi `PIA PASSED` chỉ vì bảy unit tests màu xanh.
+Unit tests only prove **the logic written in the demo**. Ensuring real processing matches the PIA requires **integration/end-to-end tests** covering choice sources, SDK payloads, queues/backfills, vendor data contracts, retention, notices, databases, and bypass paths. Never mark `PIA PASSED` simply because seven unit tests are green.
 
-## 15. Test plan cho privacy controls
+## 15. Test plan for privacy controls
 
-Một PIA có giá trị khi mỗi mitigation quan trọng có **tiêu chí thực nghiệm hoặc assessment method**.
+A PIA delivers value when each key mitigation has **empirical criteria or an assessment method**.
 
-| Test ID | Risk/requirement | Tình huống | Kết quả kỳ vọng |
+| Test ID | Risk/requirement | Scenario | Expected outcome |
 |---|---|---|---|
-| `TEST-PIA-01` | Minimization | Client có GPS nhưng SDK/collector được cấu hình cho gợi ý bài học | Không gửi/ingest vị trí chính xác |
-| `TEST-PIA-02` | Data overcollection | Client cũ gửi field ngoài allowlist | Server chặn/loại field không được phép, không lưu trong log |
-| `TEST-PIA-03` | Purpose limitation | Event được gửi với purpose mới chưa phê duyệt | Không tái sử dụng/forward trái policy |
-| `TEST-PIA-04` | Choice handling | Người dùng chuyển trạng thái được xác nhận theo policy | Các bước xử lý có liên quan tôn trọng trạng thái mới |
-| `TEST-PIA-05` | Choice provenance | Payload tự báo `allowed=true` nhưng nguồn trusted không cho phép | Không tăng quyền xử lý |
-| `TEST-PIA-06` | Event replay | Event cũ được consumer xử lý sau khi scope/choice đổi | Xử lý đúng rule về hiệu lực, không mặc định dùng rule cũ |
-| `TEST-PIA-07` | Tenant isolation | User/worker của tenant A truy vấn biểu đồ tenant B | Từ chối, không lộ dữ liệu hay aggregate đặc thù |
-| `TEST-PIA-08` | Third-party sharing | SDK/vendor outbound request được tạo | Chỉ field và purpose đã phê duyệt; không raw query |
-| `TEST-PIA-09` | Retention | Event hết thời hạn, không có hold hợp lệ | Xử lý theo policy và xác minh active copies |
-| `TEST-PIA-10` | Deletion propagation | Yêu cầu xóa hợp lệ áp dụng tới warehouse/index | Xóa hoặc xử lý phần thuộc phạm vi; có trạng thái theo target |
-| `TEST-PIA-11` | Restore/backups | Restore bản backup có record đã disposal | Không phục vụ lại dữ liệu đã xóa ngoài policy |
-| `TEST-PIA-12` | Access/correction | Người dùng gửi yêu cầu về dữ liệu của mình | Workflow xác thực, tìm và xử lý đúng theo nghĩa vụ |
-| `TEST-PIA-13` | Profiling harm | Dữ liệu thiếu/sai dẫn tới recommendation bất lợi | Cơ chế giới hạn, review/feedback hoặc chỉnh sửa hoạt động như thiết kế |
-| `TEST-PIA-14` | Transparency | UI/notice không khớp với mục đích SDK hiện hành | Release guard phát hiện mismatch, không ngầm bỏ qua |
-| `TEST-PIA-15` | Data leakage | Logs, metrics, traces có search query hoặc stable IDs không cần thiết | Redaction/minimization và retention được áp dụng |
-| `TEST-PIA-16` | Vendor change | Vendor bật trường tracking hoặc subprocessor mới | Change review và PIA trigger trước khi mở scope |
-| `TEST-PIA-17` | Group inference | Thống kê cho cohort cực nhỏ | Biện pháp aggregation/query limits theo risk assessment |
-| `TEST-PIA-18` | Authorization of deletion | Caller yêu cầu xóa dữ liệu người/tenant khác | Từ chối trước khi tạo tác dụng phụ |
-| `TEST-PIA-19` | Purpose policy failure | Preference store/policy service lỗi | Hành vi an toàn theo thiết kế, không fail-open cho xử lý nhạy cảm |
-| `TEST-PIA-20` | Evidence provenance | Chạy test ở version cũ rồi deploy schema mới | Evidence được đánh dấu cần đánh giá lại, không tự ghi VERIFIED |
+| `TEST-PIA-01` | Minimization | Client has GPS, yet SDK/collector configured for lesson recommendations | Exact location not sent/ingested |
+| `TEST-PIA-02` | Data overcollection | Old client sends field outside allowlist | Server rejects/strips unauthorized field, not stored in logs |
+| `TEST-PIA-03` | Purpose limitation | Event sent with unapproved new purpose | Not reused/forwarded against policy |
+| `TEST-PIA-04` | Choice handling | User changes state confirmed per policy | Relevant processing steps respect new state |
+| `TEST-PIA-05` | Choice provenance | Payload self-reports `allowed=true` while trusted source denies | No processing privilege escalation |
+| `TEST-PIA-06` | Event replay | Old event processed by consumer after scope/choice changes | Handled per effective-time rule, not blindly using old rule |
+| `TEST-PIA-07` | Tenant isolation | Tenant A user/worker queries Tenant B charts | Denied; no data or distinguishing aggregate leaked |
+| `TEST-PIA-08` | Third-party sharing | SDK/vendor outbound request generated | Only approved fields and purpose; no raw queries |
+| `TEST-PIA-09` | Retention | Event expires with no valid hold | Handled per policy and active copies verified |
+| `TEST-PIA-10` | Deletion propagation | Valid deletion request applied to warehouse/index | In-scope portion deleted/handled; per-target status tracked |
+| `TEST-PIA-11` | Restore/backups | Restore backup containing disposed records | Does not re-serve deleted data out of policy |
+| `TEST-PIA-12` | Access/correction | User submits request about their data | Authenticated, located, and handled per obligations |
+| `TEST-PIA-13` | Profiling harm | Incomplete/wrong data leads to adverse recommendation | Restriction, review/feedback, or correction mechanism works as designed |
+| `TEST-PIA-14` | Transparency | UI/notice does not match active SDK purposes | Release guard catches mismatch, not silently ignored |
+| `TEST-PIA-15` | Data leakage | Logs, metrics, traces hold unnecessary search queries or stable IDs | Redaction/minimization and retention applied |
+| `TEST-PIA-16` | Vendor change | Vendor enables new tracking field or subprocessor | Change review and PIA trigger before expanding scope |
+| `TEST-PIA-17` | Group inference | Statistics for a tiny cohort | Aggregation/query limits applied per risk assessment |
+| `TEST-PIA-18` | Authorization of deletion | Caller requests deleting another person/tenant's data | Denied before causing side effects |
+| `TEST-PIA-19` | Purpose policy failure | Preference store/policy service fails | Safe behavior per design, no fail-open for sensitive processing |
+| `TEST-PIA-20` | Evidence provenance | Test ran on old version before deploying new schema | Evidence flagged for reassessment, not auto-marked VERIFIED |
 
-**Test plan không thay phần phân tích tác động với con người.** Một số rủi ro như phân biệt đối xử, chilling effect hoặc suy luận sai có thể cần **nghiên cứu ngữ cảnh, kiểm tra kết quả mô hình, tham vấn, đánh giá quy trình và monitoring**, không thể chỉ giải quyết bằng một unit test.
+**A test plan does not replace analyzing impact on people.** Risks like discrimination, chilling effects, or misinference may require **contextual research, model output checks, consultation, process reviews, and monitoring**, which cannot be solved solely by a unit test.
 
-## 16. Bảo vệ quyền của người liên quan trong thực tế
+## 16. Protecting data subject rights in practice
 
-Tùy nghĩa vụ và bối cảnh, cá nhân có thể có những **quyền hoặc cơ chế yêu cầu** liên quan đến thông tin, truy cập, sửa, xóa, hạn chế xử lý, phản đối, portability hoặc xử lý quyết định tự động. Không phải mọi quyền đều áp dụng giống nhau cho mọi dữ liệu, mọi nước và mọi cơ sở xử lý.
+Depending on obligations and context, individuals may have **rights or request mechanisms** regarding information, access, correction, deletion, processing restriction, objection, portability, or automated decisions. Not every right applies identically to every data type, country, and processing basis.
 
-PIA phải xác định **quyền nào áp dụng** và **hệ thống phải thực thi như thế nào**.
+A PIA must identify **which rights apply** and **how the system must enforce them**.
 
-### 16.1. Ví dụ workflow yêu cầu về dữ liệu
+### 16.1. Example data request workflow
 
 ```mermaid
 flowchart TD
-    A["Người dùng gửi privacy request"] --> B["Xác thực/đánh giá thẩm quyền & loại yêu cầu"]
-    B --> C["Xác định phạm vi, systems, data classes"]
-    C --> D["Kiểm căn cứ, ngoại lệ, legal hold và deadline áp dụng"]
-    D --> E{"Xử lý được theo tiêu chí?"}
-    E -- "Cần bổ sung" --> F["Yêu cầu thông tin / escalation có kiểm soát"]
-    E -- "Có" --> G["Phân tuyến data/application owners"]
-    G --> H["Thực hiện access/correction/deletion/restriction"]
-    H --> I["Verify từng target, logs, backup/partner status"]
-    I --> J["Phản hồi có giới hạn và chứng cứ"]
+    A["User submits privacy request"] --> B["Verify auth / authority & request type"]
+    B --> C["Identify scope, systems, data classes"]
+    C --> D["Check basis, exceptions, legal holds, and applicable deadlines"]
+    D --> E{"Processable per criteria?"}
+    E -- "Needs info" --> F["Controlled info request / escalation"]
+    E -- "Yes" --> G["Route to data/application owners"]
+    G --> H["Execute access/correction/deletion/restriction"]
+    H --> I["Verify each target, logs, backup/partner status"]
+    I --> J["Scoped response and evidence"]
     F --> D
 ```
 
-Các điểm cần kiểm tra:
+Points to verify:
 
-- **Không lộ dữ liệu** cho người giả mạo đang gửi yêu cầu truy cập.
-- Có thể **định vị dữ liệu** dù user dùng nhiều device, tenant hoặc ID thay đổi.
-- Xác định **phạm vi của yêu cầu**, không tự xóa dữ liệu của người khác hoặc dữ liệu cần giữ hợp lệ.
-- Theo dõi **đối tác/processor** và phân chia trách nhiệm.
-- Không để dữ liệu được khôi phục từ backup rồi quay lại phục vụ ngoài phạm vi.
-- Cơ chế giao tiếp và giải thích cho người dùng phải **đúng trạng thái xử lý**, không hứa “xóa mọi bản sao ngay” khi có exceptions.
+- **Do not leak data** to impersonators submitting access requests.
+- Can **locate data** even across devices, tenants, or changed IDs.
+- Define **request scope**, avoiding accidental deletion of others' data or data required to be retained validly.
+- Track **partners/processors** and responsibility splits.
+- Prevent data restored from backups from returning to service out of scope.
+- User communication and explanations must reflect **accurate processing status**, never promising "all copies deleted immediately" when exceptions exist.
 
-### 16.2. Tính khả dụng của lựa chọn
+### 16.2. Usability of choices
 
-Nếu policy hoặc nghĩa vụ yêu cầu một lựa chọn, PIA cần xem liệu người dùng có thể **hiểu và thực hiện** lựa chọn ấy không. Một trang cài đặt khó tìm, ngôn ngữ gây hiểu lầm hoặc hành động rút lại chỉ tồn tại trên một nền tảng có thể làm suy giảm hiệu lực của control.
+If policy or obligations require a choice, the PIA must examine whether users can **understand and exercise** that choice. A hard-to-find settings page, misleading wording, or withdrawal available on only one platform can undermine control effectiveness.
 
-Kiểm thử UX/flow là evidence hỗ trợ privacy assurance bên cạnh test backend.
+UX/flow testing provides supporting evidence for privacy assurance alongside backend tests.
 
-## 17. Third parties, processors và chuyển dữ liệu
+## 17. Third parties, processors, and data transfers
 
-Dòng dữ liệu tới SaaS, analytics provider, cloud processor hoặc đối tác nghiên cứu có thể làm thay đổi tác động privacy ngay cả khi dữ liệu được mã hóa khi truyền.
+Data flows to SaaS, analytics providers, cloud processors, or research partners can change privacy impact even when data is encrypted in transit.
 
-### 17.1. Câu hỏi cần review
+### 17.1. Questions to review
 
-- Bên nhận là ai, có vai trò và trách nhiệm gì **theo quan hệ thực tế và quy định áp dụng**?
-- Họ nhận những field và data classes nào, **cho mục đích nào**?
-- Có dùng dữ liệu để quảng cáo, cải thiện mô hình riêng hoặc chia sẻ tiếp với subprocessor không?
-- Có luồng lưu trữ hoặc truy cập từ **khu vực pháp lý khác** cần điều kiện bổ sung?
-- Thời gian giữ, cơ chế xóa và xử lý yêu cầu của cá nhân thế nào?
-- Có audit rights, security controls, incident notification và mô hình phân chia trách nhiệm?
-- Khi chấm dứt hợp đồng, có bằng chứng data return/disposal theo thỏa thuận?
-- Nếu vendor cập nhật SDK/subprocessor/API schema, PIA có trigger review lại không?
+- Who is the recipient, and what are their roles and responsibilities **under actual relationship and applicable regulations**?
+- Which fields and data classes do they receive, and **for what purpose**?
+- Do they use data for advertising, improving their own models, or sharing onward with subprocessors?
+- Are there storage or access flows from **another jurisdiction** requiring extra conditions?
+- What are retention periods, deletion mechanisms, and individual request handling?
+- Are there audit rights, security controls, incident notifications, and a shared responsibility model?
+- Upon contract termination, is there evidence of data return/disposal per agreement?
+- If the vendor updates SDKs/subprocessors/API schemas, does the PIA trigger a reassessment?
 
-### 17.2. Mẫu bảng vendor flow
+### 17.2. Sample vendor flow table
 
-| Vendor/flow | Dữ liệu gửi | Mục đích đã phê duyệt | Control | Evidence |
+| Vendor/flow | Data sent | Approved purpose | Control | Evidence |
 |---|---|---|---|---|
-| `analytics-provider-A` | Chỉ số tổng hợp, không raw query | Thống kê hiệu quả bài học | Schema allowlist, agreement, access restrictions | Contract/version, outbound capture, provider review |
-| `cloud-storage-B` | File export/backup theo tenant | Lưu trữ/DR | IAM, encryption, retention, deletion | Config, access tests, lifecycle/restore tests |
-| `notification-provider-C` | Địa chỉ nhận và nội dung thông báo tối thiểu | Gửi thông báo theo chức năng | Field minimization và policy giao nhận | API contract, send logs, deletion policy |
+| `analytics-provider-A` | Aggregate metrics, no raw queries | Lesson effectiveness stats | Schema allowlist, agreement, access restrictions | Contract/version, outbound capture, provider review |
+| `cloud-storage-B` | Export/backup files by tenant | Storage/DR | IAM, encryption, retention, deletion | Config, access tests, lifecycle/restore tests |
+| `notification-provider-C` | Recipient address and minimal message content | Send notifications per feature | Field minimization and delivery policy | API contract, send logs, deletion policy |
 
-Đây chỉ là ví dụ cấu trúc, không xác định nhà cung cấp cụ thể có hoạt động đúng. **Bản hợp đồng đã ký là evidence về cam kết**, không phải bằng chứng mọi log, subprocessor hay deletion request thực tế đều đã xử lý phù hợp.
+This is only a structural example, not verifying any specific provider operates properly. **A signed contract is evidence of commitment**, not proof every log, subprocessor, or deletion request was actually handled appropriately.
 
-## 18. PIA cho AI, profiling và automated decision
+## 18. PIA for AI, profiling, and automated decisions
 
-Các ứng dụng học máy có thể tạo **privacy impacts** không nhìn thấy trực tiếp từ data schema.
+Machine learning applications can create **privacy impacts** not directly visible from a data schema.
 
-Ví dụ một mô hình gợi ý đánh giá “người học thiếu động lực” dựa trên tần suất đăng nhập. Nếu kết quả bị chuyển cho người quản lý và dùng để quyết định cơ hội tham gia chương trình, **mục đích và hậu quả đã đổi**.
+For example, a recommendation model scores "learner lacks motivation" based on login frequency. If the output is forwarded to managers and used to decide program eligibility, **purpose and consequences have changed**.
 
-### Các câu hỏi PIA bổ sung
+### Additional PIA questions
 
-1. **Model input:** có dữ liệu riêng tư hoặc dữ liệu được suy ra không được chủ thể biết?
-2. **Training data lineage:** dữ liệu từ đâu, sử dụng lại theo cơ sở/purpose nào?
-3. **Inference:** mô hình có suy luận thuộc tính nhạy cảm từ dữ liệu tưởng là không nhạy cảm?
-4. **Output use:** kết quả có dẫn tới quyết định ảnh hưởng cá nhân không, ai có thẩm quyền sử dụng?
-5. **Bias/error:** nhóm nào có nguy cơ bị ảnh hưởng không cân xứng khi dữ liệu thiếu hoặc sai?
-6. **Explainability/contestation:** có cơ chế giải thích, chỉnh sửa, xem xét hoặc phản hồi theo tiêu chí áp dụng?
-7. **Model memorization/re-identification:** có khả năng mô hình tiết lộ thông tin học từ dataset?
-8. **Deletion/update:** yêu cầu thay dữ liệu nguồn ảnh hưởng thế nào tới derived data, features và model artefacts?
-9. **Vendor/model provider:** input/output có bị dùng cho mục đích thứ cấp hoặc retention ngoài phạm vi không?
-10. **Monitoring:** khi model/version/purpose đổi, ai đánh giá lại impact pathways?
+1. **Model inputs:** is there private or inferred data unknown to the subject?
+2. **Training data lineage:** where did data come from, reused under which basis/purpose?
+3. **Inference:** does the model infer sensitive attributes from seemingly non-sensitive data?
+4. **Output use:** do outputs lead to decisions affecting individuals; who is authorized to use them?
+5. **Bias/error:** which groups face disproportionate risk when data is missing or wrong?
+6. **Explainability/contestation:** are mechanisms for explanation, correction, review, or feedback available per applicable criteria?
+7. **Model memorization/re-identification:** can the model leak training dataset information?
+8. **Deletion/update:** how do source-data change requests affect derived data, features, and model artifacts?
+9. **Vendor/model provider:** are inputs/outputs used for secondary purposes or retained out of scope?
+10. **Monitoring:** when model/version/purpose changes, who reassesses impact pathways?
 
-**Không thể khẳng định chỉ cần ẩn danh `userId` thì model không có privacy risk.** Rủi ro liên quan nội dung/suy luận, khả năng liên kết dữ liệu, người nhận kết quả và bối cảnh quyết định.
+**Never assert that anonymizing `userId` eliminates privacy risk in a model.** Risks involve content/inference, linkability, output recipients, and decision context.
 
-Tùy use case, PIA có thể cần kết hợp **fairness/algorithmic impact assessment**, threat modeling, data governance và human oversight; không nên ép một biểu mẫu privacy thay mọi phương pháp đánh giá liên quan.
+Depending on use case, a PIA may need to integrate **fairness/algorithmic impact assessments**, threat modeling, data governance, and human oversight; do not force one privacy form to replace all relevant assessment methods.
 
-## 19. Claim – Argument – Evidence cho một PIA
+## 19. Claim – Argument – Evidence for a PIA
 
-Một PIA tốt tạo cơ sở cho **assurance case**, trong đó các khẳng định được hỗ trợ bởi lập luận và bằng chứng.
+A good PIA lays the foundation for an **assurance case**, in which assertions are backed by arguments and evidence.
 
-| Thành phần | Minh họa cho tính năng cá nhân hóa |
+| Component | Illustration for personalization feature |
 |---|---|
-| **Claim** | Trong scope/release đã đánh giá, luồng thu event phục vụ gợi ý bài học chỉ xử lý các trường đã được review, áp dụng choice phù hợp và hạn chế truy cập theo tenant |
-| **Argument** | Purpose/necessity được xem xét; schema allowlist kiểm soát đầu vào; server gate dùng trusted choice; các worker/vendor paths có controls; retention và rights workflows được triển khai |
-| **Evidence về governance** | PIA version, risk register, Privacy/Legal review, quyết định alternative, reviewer/approval record |
-| **Evidence về implementation** | SDK/schema diff, collector policy, warehouse IAM, vendor contract, retention config |
-| **Evidence kiểm thử** | Negative payload/choice/cross-tenant tests, deletion/restore tests, release-linked CI |
-| **Evidence vận hành** | Actual event schema, IAM/access records, change alerts, requests, retention jobs, incidents |
-| **Assumptions** | Inventory đầy đủ, choice store/IdP đúng, vendor tuân thủ phần trách nhiệm đã cam kết |
-| **Limitations** | Một SDK mobile cũ chưa test, một vendor subprocessor chưa xác minh, model artefact cần review thêm |
-| **Conclusion** | Đạt/chưa đạt/chưa đủ bằng chứng trong phạm vi, không suy rộng sang mọi mục đích hoặc mọi sản phẩm |
+| **Claim** | Within the evaluated scope/release, the event collection flow for lesson recommendations processes only reviewed fields, applies appropriate choices, and restricts access by tenant |
+| **Argument** | Purpose/necessity were reviewed; schema allowlists control ingress; server gates use trusted choices; worker/vendor paths have controls; retention and rights workflows are deployed |
+| **Governance evidence** | PIA version, risk register, Privacy/Legal review, alternatives decision, reviewer/approval record |
+| **Implementation evidence** | SDK/schema diffs, collector policies, warehouse IAM, vendor contracts, retention configs |
+| **Testing evidence** | Negative payload/choice/cross-tenant tests, deletion/restore tests, release-linked CI |
+| **Operational evidence** | Actual event schemas, IAM/access records, change alerts, requests, retention jobs, incidents |
+| **Assumptions** | Complete inventory, accurate choice store/IdP, vendor fulfills committed responsibilities |
+| **Limitations** | One legacy mobile SDK untested, one vendor subprocessor unverified, model artifacts need further review |
+| **Conclusion** | Pass/fail/insufficient evidence within scope; do not generalize to all purposes or products |
 
-**Claim – Argument – Evidence (CAE)** giúp người đánh giá trả lời “Bằng chứng này chứng minh chính xác điều gì?”. Ví dụ unit test `PrivacyEventGate` hỗ trợ logic chặn field, nhưng **không chứng minh** SDK production đã ngừng thu GPS, vendor không nhận raw query hay hoạt động profiling là hợp lệ.
+**Claim – Argument – Evidence (CAE)** helps assessors answer "What exactly does this evidence prove?". For example, the `PrivacyEventGate` unit test supports field-blocking logic, yet **does not prove** production SDKs stopped collecting GPS, vendors do not receive raw queries, or profiling is legitimate.
 
-### 19.1. Design, implementation và operating effectiveness
+### 19.1. Design, implementation, and operating effectiveness
 
-| Mức | Câu hỏi | Ví dụ chứng cứ |
+| Level | Question | Evidence examples |
 |---|---|---|
-| **Design effectiveness** | Nếu thực thi đúng, controls có giảm được impact pathways được xác định không? | PIA rationale, data flow, necessity/alternative analysis, architecture |
-| **Implementation effectiveness** | Controls đã có trên đúng đường thu, lưu, chia sẻ, xóa và giao diện chưa? | Code/config, API/schema tests, UX review, deployment |
-| **Operating effectiveness** | Trong kỳ, purpose/choice/retention/vendor flows có hoạt động đúng và nhất quán? | Event samples, access logs, rights cases, lifecycle jobs, audit records |
-| **Remediation effectiveness** | Sau finding, nguyên nhân và đường bypass cũ đã được sửa chưa? | Root-cause review, regression tests, production verification |
+| **Design effectiveness** | If executed properly, do controls mitigate identified impact pathways? | PIA rationale, data flows, necessity/alternative analysis, architecture |
+| **Implementation effectiveness** | Are controls present on the exact collection, storage, sharing, deletion, and UI paths? | Code/configs, API/schema tests, UX review, deployments |
+| **Operating effectiveness** | During the period, did purpose/choice/retention/vendor flows operate properly and consistently? | Event samples, access logs, rights cases, lifecycle jobs, audit records |
+| **Remediation effectiveness** | After a finding, were root cause and legacy bypass paths fixed? | Root-cause review, regression tests, production verification |
 
-**Có PIA đã ký ≠ đã có privacy assurance vận hành.** Ngược lại, security tests xanh không tự chứng minh mục đích xử lý và quyền người dùng đã được đánh giá.
+**Signed PIA ≠ operating privacy assurance.** Conversely, green security tests do not prove processing purpose and user rights were evaluated.
 
-## 20. Hồ sơ PIA minh họa bằng YAML
+## 20. Illustrative PIA record in YAML
 
-Ví dụ sau là **mẫu dữ liệu học tập**, không phải report pháp lý hay bằng chứng thực tế. Những trường `PENDING` và placeholder cần được giữ nguyên cho tới khi có nguồn xác minh.
+The following example is a **learning data sample**, not a legal report or real evidence. `PENDING` fields and placeholders must remain until verified from authoritative sources.
 
 ```yaml
 pia_id: "PIA-LEARNING-004"
@@ -973,252 +973,252 @@ reassessment_triggers:
   - "Incident, complaint, audit finding or material risk change"
 ```
 
-**Giá trị của hồ sơ nằm ở traceability:** các ID risk liên kết requirement, control, test, implementation và evidence. Trạng thái `NOT_TESTED` không được thay bằng `PASS` chỉ vì chủ sở hữu đã viết giải pháp trong kiến trúc.
+**The value of the record lies in traceability:** risk IDs link requirements, controls, tests, implementations, and evidence. A `NOT_TESTED` status must not be replaced by `PASS` merely because the owner wrote a solution in the architecture.
 
-Không lưu raw personal data, token, secret hoặc bản sao sự kiện nhạy cảm không cần thiết trong PIA report. Nên dùng **tham chiếu có kiểm soát** tới bằng chứng gốc cùng chính sách retention và quyền truy cập thích hợp.
+Never store unnecessary raw personal data, tokens, secrets, or sensitive event copies inside a PIA report. Use **controlled references** to primary evidence with appropriate retention policies and access permissions.
 
-## 21. Finding, remediation và quyết định residual privacy risk
+## 21. Findings, remediation, and residual privacy risk decisions
 
-PIA có thể phát hiện thiếu sót trước release hoặc trong vận hành. Các tình trạng phải được ghi rõ để tránh đánh đồng **đã sửa trên giấy** với **đã chứng minh hiệu lực**.
+A PIA can uncover gaps before release or during operations. Statuses must be clearly documented to avoid equating **fixed on paper** with **proven effective**.
 
-### 21.1. Finding mẫu: purpose gate không được thực thi ở queue consumer
+### 21.1. Sample finding: purpose gate not enforced on queue consumer
 
-| Thành phần | Tình huống giả định |
+| Component | Hypothetical situation |
 |---|---|
 | **Finding ID** | `FND-PIA-004` |
-| **Criteria** | `REQ-PRIV-03`: mọi đường personalization trong phạm vi phải xử lý lựa chọn theo chính sách đã phê duyệt |
-| **Condition** | Collector có kiểm tra choice nhưng `analytics-worker` tiếp tục xử lý event cũ sau khi choice thay đổi, không có rule về thời điểm hiệu lực |
-| **Evidence** | Code review, replay test và record của preference store trong môi trường được phép |
-| **Impact** | Người dùng có thể tiếp tục bị phân tích vượt phạm vi lựa chọn áp dụng |
-| **Root cause cần xác minh** | Policy chỉ đặt ở ingress, thiếu behavior cho backfill/replay |
-| **Owner** | Analytics team cùng Privacy/Platform |
-| **Immediate treatment** | Tạm giới hạn đường xử lý liên quan nếu cần theo đánh giá rủi ro |
-| **Remediation** | Thiết kế choice version/effective-time, consumer policy, ledger và test replay |
-| **Verification** | Integration test trước/sau đổi trạng thái, deployment evidence, bảo đảm không sinh output ngoài scope |
-| **Residual risk** | Event đã chia sẻ trước đó, vendor/backup có thể cần review riêng |
+| **Criteria** | `REQ-PRIV-03`: all in-scope personalization paths must handle choices per approved policy |
+| **Condition** | Collector checks choice, yet `analytics-worker` continues processing old events after choice changes, lacking effective-time rules |
+| **Evidence** | Code review, replay tests, and preference store records in an authorized environment |
+| **Impact** | Users may continue being analyzed beyond applicable choice scope |
+| **Root cause to verify** | Policy placed only at ingress, missing backfill/replay behavior |
+| **Owner** | Analytics team with Privacy/Platform |
+| **Immediate treatment** | Temporarily restrict relevant processing path if warranted by risk assessment |
+| **Remediation** | Design choice version/effective-time, consumer policy, ledger, and replay tests |
+| **Verification** | Integration tests before/after state change, deployment evidence, ensuring no out-of-scope output |
+| **Residual risk** | Previously shared events, vendors/backups may need separate review |
 
-**Không tự kết luận “đã sửa” khi ticket chuyển `DONE`.** Cần xác nhận source code, config và pipeline đã thay trên môi trường/release liên quan và test chứng minh không còn hành vi trái phạm vi.
+**Never conclude "fixed" when a ticket moves to `DONE`.** Confirm source code, configs, and pipelines changed in the relevant environment/release and tests prove out-of-scope behavior is gone.
 
-### 21.2. Khi không thể giảm thiểu ngay
+### 21.2. When immediate mitigation is not possible
 
-Một số giải pháp có thể phải **hoãn triển khai, giảm scope, dùng workaround hoặc bỏ tính năng** nếu residual impact không chấp nhận được. Nếu một tổ chức có quy trình risk acceptance, quyết định phải phân biệt:
+Some solutions may require **deferring deployment, reducing scope, using workarounds, or dropping features** if residual impact is unacceptable. Where an organization has a risk acceptance process, decisions must distinguish:
 
-- Rủi ro nào được người có thẩm quyền chấp nhận và theo điều kiện nào?
-- Những nghĩa vụ nào **không thể được miễn** bằng phê duyệt nội bộ?
-- Có cần tham vấn bổ sung hoặc bước phê duyệt đặc biệt theo chế độ áp dụng?
-- Thời hạn, biện pháp bù đắp và trigger review lại?
-- Sản phẩm có được phép triển khai **toàn bộ hay chỉ một scope hạn chế**?
+- Which risks are accepted by an authorized person and under what conditions?
+- Which obligations **cannot be waived** by internal approval?
+- Are additional consultations or special approval steps needed under the applicable regime?
+- Timeframes, compensating measures, and reassessment triggers?
+- Is the product permitted to deploy **in full or only within a restricted scope**?
 
-Một quyết định chấp nhận rủi ro **không làm hoạt động xử lý không hợp lệ trở thành hợp lệ**, cũng không biến evidence thiếu thành `PASS`.
+A risk acceptance decision **does not make an unlawful processing activity lawful**, nor turn missing evidence into `PASS`.
 
-## 22. Chất lượng evidence và cách audit PIA
+## 22. Evidence quality and auditing a PIA
 
-Auditor cần xem xét cả **PIA process** và **controls được PIA yêu cầu**.
+Auditors need to examine both the **PIA process** and the **controls required by the PIA**.
 
-### 22.1. Kiểm tra completeness của population
+### 22.1. Checking population completeness
 
-Nếu chương trình có 24 hoạt động xử lý mới trong kỳ, không nên chỉ đọc 8 PIA reports đã được tạo. Trước hết phải đối chiếu **product change records, data catalog, new vendors, SDK schema changes, new analytics pipelines và incidents** để tìm những hoạt động lẽ ra phải được screening nhưng không xuất hiện.
+If a program had 24 new processing activities during the period, do not just read the 8 created PIA reports. First reconcile **product change records, data catalogs, new vendors, SDK schema changes, new analytics pipelines, and incidents** to find activities that should have been screened yet are missing.
 
-Một tập reports hiện có **không đại diện tự động cho toàn bộ các hoạt động xử lý thuộc phạm vi**.
+Existing reports **do not automatically represent all in-scope processing activities**.
 
-### 22.2. Đánh giá quality of evidence
+### 22.2. Evaluating quality of evidence
 
-| Thuộc tính | Câu hỏi audit | Evidence có thể dùng |
+| Attribute | Audit question | Usable evidence |
 |---|---|---|
-| **Relevance** | Test có kiểm tra đúng purpose/impact path? | Requirement-to-test map, negative test |
-| **Completeness** | Có bao phủ SDK, API, queue, warehouse, vendor và backups? | Inventory, DFD, integration coverage |
-| **Provenance** | Bằng chứng do ai/công cụ nào tạo, tại release nào? | PR/release ID, CI report, reviewer record |
-| **Integrity** | Evidence có thể bị sửa hoặc thiếu mẫu mà không phát hiện? | Access controls, immutable audit, source reconciliation |
-| **Freshness** | Có còn áp dụng sau SDK/vendor/schema/policy change? | Change log, evidence validity policy |
-| **Independence** | Chỗ cần review độc lập có được tổ chức đúng? | Assessor role, approval separation |
-| **Privacy of evidence** | Việc thu thập evidence có gây thêm phơi lộ PII? | Redaction, synthetic test data, retention |
-| **Limitations** | Report có nêu rõ điều chưa kiểm tra và residual risk? | Open gaps, assumptions, signed conclusion |
+| **Relevance** | Do tests check the exact purpose/impact path? | Requirement-to-test map, negative tests |
+| **Completeness** | Are SDKs, APIs, queues, warehouses, vendors, and backups covered? | Inventory, DFD, integration coverage |
+| **Provenance** | Who/which tool generated evidence, on which release? | PR/release ID, CI report, reviewer record |
+| **Integrity** | Could evidence be altered or samples omitted undetected? | Access controls, immutable audit, source reconciliation |
+| **Freshness** | Does it still apply after SDK/vendor/schema/policy changes? | Change logs, evidence validity policy |
+| **Independence** | Was independent review properly organized where needed? | Assessor role, approval separation |
+| **Privacy of evidence** | Did evidence collection cause extra PII exposure? | Redaction, synthetic test data, retention |
+| **Limitations** | Does the report clearly state untested areas and residual risk? | Open gaps, assumptions, signed conclusion |
 
-### 22.3. Sampling và kết luận
+### 22.3. Sampling and conclusions
 
-Giả sử auditor chọn 10 PIA trong 18 PIA đã hoàn tất và thấy 2 trường hợp thiếu bằng chứng về vendor data flow. Điều chắc chắn từ tập đã chọn là **2/10 PIA được kiểm tra thiếu loại bằng chứng đó**. Không suy ra tỷ lệ sai trong toàn bộ 18 nếu không có phương pháp lấy mẫu thống kê phù hợp.
+Suppose an auditor selects 10 PIAs out of 18 completed PIAs and finds 2 lacking vendor data-flow evidence. What is certain from the selected set is **2/10 inspected PIAs lacked that evidence**. Do not extrapolate an error rate across all 18 without an appropriate statistical sampling methodology.
 
-Quan trọng hơn, nếu có những thay đổi **chưa được screening**, mẫu chỉ lấy từ PIA reports sẵn có sẽ bỏ sót chúng. Cần **population completeness test** trước khi khẳng định chương trình hoạt động tốt.
+More importantly, if there are changes **never screened**, sampling solely from existing PIA reports will miss them. Run a **population completeness test** before claiming the program works well.
 
-### 22.4. Phân biệt bằng chứng tài liệu và hành vi
+### 22.4. Distinguishing documentary evidence from behavioral evidence
 
-- **Privacy notice** cho thấy nội dung thông báo được soạn, không tự chứng minh SDK thực tế chỉ thu đúng nội dung đó.
-- **Vendor agreement** cho thấy cam kết/điều khoản, không tự chứng minh mọi request xuất dữ liệu đúng schema.
-- **Unit test** cho thấy một hàm logic hoạt động, không tự chứng minh worker production gọi hàm ở tất cả đường xử lý.
-- **Deletion ticket** cho thấy công việc được yêu cầu, không tự chứng minh dữ liệu trong index, backup hay provider đã được xử lý.
-- **PIA approval** cho thấy một quyết định quản trị theo hồ sơ, không tự chứng minh mọi control đã vận hành hiệu quả trong kỳ.
+- A **privacy notice** shows notification text was drafted; it does not prove the SDK only collects that content.
+- A **vendor agreement** shows commitments/terms; it does not prove every data export request matches the schema.
+- A **unit test** shows a logic function works; it does not prove production workers invoke it on all processing paths.
+- A **deletion ticket** shows work was requested; it does not prove data in indices, backups, or providers was handled.
+- A **PIA approval** shows a documented governance decision; it does not prove all controls operated effectively during the period.
 
-## 23. Metrics cho chương trình PIA
+## 23. Metrics for a PIA program
 
-Metrics cần giúp cải tiến **việc phát hiện processing activities, chất lượng đánh giá, mức hoàn tất mitigation và hiệu quả vận hành**, không được biến thành điểm “% quyền riêng tư an toàn”.
+Metrics should improve **discovery of processing activities, assessment quality, mitigation completion, and operational effectiveness**, never turned into a "% privacy safe" score.
 
-| Chỉ số | Cách tính/ý nghĩa | Lưu ý |
+| Metric | Calculation/meaning | Caveat |
 |---|---|---|
-| **Screening coverage** | Processing changes đã screening / processing changes thuộc scope | Cần inventory nguồn chính xác |
-| **Required PIA completion** | PIA bắt buộc/được quy định nội bộ đã hoàn tất theo tiêu chí / PIA cần làm | Hoàn tất tài liệu khác verified controls |
-| **Critical mitigation verification** | Biện pháp quan trọng đã được test có bằng chứng / biện pháp quan trọng cần kiểm chứng | Test relevance và freshness phải được review |
-| **Open high-impact risks** | Risk scenarios ảnh hưởng lớn còn chưa có treatment/decision | Không đánh đồng một risk high với nhiều low |
-| **Evidence freshness** | Bằng chứng đúng version/period theo policy / evidence cần có | Không nói thay hiệu lực của controls |
-| **Change-to-reassessment latency** | Thời gian từ thay đổi processing tới đánh giá PIA phù hợp | Chỉ đo tốc độ điều phối |
-| **Rights workflow verification** | Yêu cầu trong scope có kết quả/verification đúng theo tiêu chí | Phải xét ngoại lệ, nghĩa vụ và scope |
-| **Vendor flow coverage** | Outbound flows có owner/purpose/evidence / toàn bộ outbound flows thuộc scope | Third-party inventory có thể thiếu |
-| **Data minimization findings** | Số fields/paths xử lý ngoài purpose hoặc không có rationale | Cần phân loại mức tác động |
-| **Repeat privacy incidents/findings** | Các lỗi tái xuất hiện sau remediation | Dùng để phân tích root cause, không chỉ đếm sự cố |
+| **Screening coverage** | Screened processing changes / in-scope processing changes | Requires accurate source inventory |
+| **Required PIA completion** | Mandatory/internally required PIAs completed per criteria / required PIAs | Completing documents differs from verified controls |
+| **Critical mitigation verification** | Key measures tested with evidence / key measures needing verification | Test relevance and freshness must be reviewed |
+| **Open high-impact risks** | High-impact risk scenarios still lacking treatment/decision | Do not equate one high risk with many low ones |
+| **Evidence freshness** | Evidence matching version/period per policy / required evidence | Does not speak for control effectiveness |
+| **Change-to-reassessment latency** | Time from processing change to appropriate PIA evaluation | Only measures coordination speed |
+| **Rights workflow verification** | In-scope requests with outcomes/verification per criteria | Must examine exceptions, obligations, and scope |
+| **Vendor flow coverage** | Outbound flows with owner/purpose/evidence / all in-scope outbound flows | Third-party inventory may be incomplete |
+| **Data minimization findings** | Number of fields/paths processed beyond purpose or lacking rationale | Must categorize impact level |
+| **Repeat privacy incidents/findings** | Errors recurring after remediation | Used for root-cause analysis, not just counting incidents |
 
-Ví dụ **giả định**, một quý ghi nhận **24 thay đổi xử lý** cần screening, đã screening **18** nên coverage = **18/24 = 75%**. Trong số đó, có **8 hoạt động cần PIA chuyên sâu**, và **6 PIA đã hoàn tất theo tiêu chí kiểm chứng** nên completion = **6/8 = 75%**. Hai tỷ lệ cùng là 75% nhưng **khác mẫu số, ý nghĩa và mức bảo đảm**.
+As a **hypothetical** example, a quarter logs **24 processing changes** needing screening, screens **18**, so coverage = **18/24 = 75%**. Among those, **8 activities required in-depth PIAs**, and **6 PIAs completed per verification criteria**, so completion = **6/8 = 75%**. Both ratios are 75% yet have **different denominators, meanings, and assurance levels**.
 
-Không được báo “privacy is 75% safe”. Mặt khác, nếu 6 thay đổi chưa screening liên quan sinh trắc học hoặc nhóm dễ bị tổn thương, chương trình có thể đang thiếu hụt trọng yếu dù chỉ số tổng nhìn có vẻ chấp nhận được.
+Never report "privacy is 75% safe". Moreover, if the 6 unscreened changes involve biometrics or vulnerable groups, the program may have material gaps even if aggregate metrics look acceptable.
 
-## 24. Governance và trách nhiệm PIA
+## 24. Governance and PIA responsibilities
 
-| Vai trò | Trách nhiệm thực tế |
+| Role | Practical responsibilities |
 |---|---|
-| **Product/process owner** | Nêu purpose/benefit, xác định processing scope và quyết định business alternatives |
-| **Data owner** | Xác định data classes, nguồn, người nhận, retention và mục đích sử dụng |
-| **Engineering/architect** | Vẽ data flows, thiết kế controls, version schema, thực thi và thu evidence |
-| **Privacy/DPO hoặc vai trò tương đương khi áp dụng** | Tư vấn nghĩa vụ, PIA methodology, privacy risks, conditions và escalation |
-| **Legal/Compliance** | Xem cơ sở xử lý, nghĩa vụ khu vực/hợp đồng, yêu cầu tham vấn hoặc hạn chế |
-| **AppSec/Security** | Threat modeling, security controls, negative tests, incident và technical assurance |
-| **Vendor/Procurement owner** | Due diligence, data contracts, subprocessor/transfer changes và verification |
+| **Product/process owner** | State purpose/benefit, define processing scope, and decide business alternatives |
+| **Data owner** | Define data classes, sources, recipients, retention, and intended uses |
+| **Engineering/architect** | Map data flows, design controls, version schemas, implement, and collect evidence |
+| **Privacy/DPO or equivalent role where applicable** | Advise on obligations, PIA methodology, privacy risks, conditions, and escalation |
+| **Legal/Compliance** | Review processing basis, regional/contractual obligations, consultation duties, or restrictions |
+| **AppSec/Security** | Threat modeling, security controls, negative tests, incidents, and technical assurance |
+| **Vendor/Procurement owner** | Due diligence, data contracts, subprocessor/transfer changes, and verification |
 | **Operations/Data platform** | Warehouse/backup/log/retention/rights workflows, monitoring, lifecycle evidence |
-| **Risk owner / accountable decision-maker** | Quyết định theo thẩm quyền, duyệt treatment/residual risk, điều kiện triển khai |
-| **Auditor/independent assessor** | Đánh giá chất lượng scope, method, evidence và effectiveness, theo đúng nhiệm vụ |
+| **Risk owner / accountable decision-maker** | Decide within authority, approve treatment/residual risk, deployment conditions |
+| **Auditor/independent assessor** | Evaluate quality of scope, methods, evidence, and effectiveness per mandate |
 
-**Người đưa ra đề xuất xử lý dữ liệu không nên tự mình định nghĩa toàn bộ tiêu chí, tự phê duyệt mọi residual risk và tự kết luận audit đã đạt** nếu chính sách yêu cầu review độc lập.
+**The party proposing data processing must not unilaterally define all criteria, approve all residual risks, and declare the audit passed** when policy requires independent review.
 
-### 24.1. PIA là hoạt động liên chức năng
+### 24.1. PIA is a cross-functional activity
 
-Privacy không thể hoàn toàn giao cho “đội pháp lý viết văn bản”, cũng không thể chỉ để một backend developer kiểm tra mã hóa. Nó cần dữ liệu từ **những người hiểu mục đích, tác động với cá nhân, flow kỹ thuật, quyền truy cập, nhà cung cấp và khả năng kiểm chứng**.
+Privacy cannot be handed entirely to "legal writing documents", nor left to a single backend developer checking encryption. It requires input from **those who understand purpose, individual impacts, technical flows, access permissions, vendors, and verification**.
 
-### 24.2. Quản lý phiên bản và quyết định
+### 24.2. Versioning and decision management
 
-Một PIA record nên có `pia_id`, `revision`, `scope`, `release`, `processing purpose`, `data classes`, `risk_ids`, `control_ids`, `finding_ids`, `decision`, `approver`, `reviewed_at` và **trigger cập nhật**.
+A PIA record should include `pia_id`, `revision`, `scope`, `release`, `processing purpose`, `data classes`, `risk_ids`, `control_ids`, `finding_ids`, `decision`, `approver`, `reviewed_at`, and **update triggers**.
 
-Không ghi đè lịch sử: cần biết **tại thời điểm release-X**, PIA được quyết định theo scope/version nào và sự khác biệt với release-Y là gì.
+Do not overwrite history: you must know **at release-X**, under which scope/version the PIA was decided and how it differs from release-Y.
 
-## 25. Continuous privacy assurance trong SDLC và vận hành
+## 25. Continuous privacy assurance in SDLC and operations
 
-Một PIA chỉ có giá trị lâu dài khi những giả định và controls được đưa vào **thay đổi phần mềm, data governance và operations**.
+A PIA holds lasting value only when assumptions and controls are embedded into **software changes, data governance, and operations**.
 
-### 25.1. Gắn PIA với DevSecOps
+### 25.1. Integrating PIA with DevSecOps
 
-| Giai đoạn | Hoạt động liên quan PIA | Evidence |
+| Stage | PIA-related activity | Evidence |
 |---|---|---|
 | **Product discovery** | Purpose, affected groups, screening, alternative evaluation | Proposal, screening decision, assumptions |
-| **Design/threat modeling** | Data-flow inventory, privacy impact scenarios, controls | DFD, PIA draft, data minimization decisions |
-| **PR/code review** | Thay schema, SDK, telemetry, purpose tag, choice gate | PR, linked PIA/risk IDs, diff review |
-| **CI/test** | Schema allowlist, authorization, privacy gate, retention/rights tests | Unit/integration test reports theo commit |
-| **Vendor changes** | Rà processor, fields, transfer và contract | Vendor assessment, schema/endpoint inspection |
-| **Release** | Xác minh mitigation, open findings, scoped decision | Release gate, PIA approval/conditions |
-| **Production** | Monitor schema drift, rights requests, vendor flows, retention, errors | Logs đã tối thiểu hóa, IAM records, job evidence |
-| **Incident / complaint** | Reassess impact, notify/escalate khi cần, fix root cause | Finding/IR report và verified retest |
-| **Major change** | Re-screen/re-open PIA khi purpose/data/model/scope đổi | New PIA revision, delta and decision |
+| **Design/threat modeling** | Data-flow inventory, privacy impact scenarios, controls | DFD, draft PIA, data minimization decisions |
+| **PR/code review** | Changes to schemas, SDKs, telemetry, purpose tags, choice gates | PRs, linked PIA/risk IDs, diff reviews |
+| **CI/test** | Schema allowlists, authorization, privacy gates, retention/rights tests | Unit/integration test reports per commit |
+| **Vendor changes** | Audit processors, fields, transfers, and contracts | Vendor assessments, schema/endpoint inspections |
+| **Release** | Verify mitigations, open findings, scoped decision | Release gate, PIA approval/conditions |
+| **Production** | Monitor schema drift, rights requests, vendor flows, retention, errors | Minimized logs, IAM records, job evidence |
+| **Incident / complaint** | Reassess impact, notify/escalate when needed, fix root cause | Finding/IR reports and verified retests |
+| **Major change** | Re-screen/re-open PIA when purpose/data/model/scope changes | New PIA revision, delta, and decision |
 
-### 25.2. Trigger reassessment
+### 25.2. Reassessment triggers
 
-- SDK hoặc backend bắt đầu thu **field mới**.
-- Bổ sung **mục đích** xử lý hoặc bên nhận dữ liệu.
-- Đổi thiết kế **profiling, AI model, scoring hoặc automated action**.
-- Thay notice, choice, quyền người dùng hoặc retention/deletion workflow.
-- Thêm tenant, nhóm dễ bị tổn thương, môi trường hoặc quốc gia xử lý.
-- Vendor sử dụng subprocessor mới hoặc đổi điều kiện xử lý.
-- Incident, complaint, audit finding, lỗ hổng hoặc evidence cho thấy controls không hoạt động.
-- Chính sách/nguồn nghĩa vụ thay đổi hoặc risk assumptions không còn đúng.
+- SDK or backend begins collecting a **new field**.
+- Adding a processing **purpose** or data recipient.
+- Changing design of **profiling, AI models, scoring, or automated actions**.
+- Changing notices, choices, user rights, or retention/deletion workflows.
+- Adding tenants, vulnerable groups, environments, or processing countries.
+- Vendor introduces new subprocessors or changes processing terms.
+- Incidents, complaints, audit findings, vulnerabilities, or evidence showing controls failed.
+- Policies/obligation sources change or risk assumptions no longer hold.
 
-Một thay đổi có thể chỉ cần **delta review**, nhưng phải giữ được liên kết tới PIA gốc và cập nhật những risk/controls/evidence bị ảnh hưởng.
+A change may only need a **delta review**, yet must preserve linkage to the original PIA and update affected risks/controls/evidence.
 
-### 25.3. Vòng phản hồi
+### 25.3. Feedback loop
 
 ```mermaid
 flowchart LR
-    A["Change / new purpose / incident"] --> B["PIA screening hoặc delta review"]
+    A["Change / new purpose / incident"] --> B["PIA screening or delta review"]
     B --> C["Data flows + risks to people"]
     C --> D["Mitigation + owners + decision"]
     D --> E["Implementation + tests"]
     E --> F["Evidence & privacy monitoring"]
-    F --> G{"Giả định và controls còn đúng?"}
-    G -- "Có theo scope" --> H["Maintain conclusion"]
-    G -- "Không / chưa đủ" --> I["Finding, restrict, remediate, retest"]
+    F --> G{"Assumptions and controls still valid?"}
+    G -- "Yes within scope" --> H["Maintain conclusion"]
+    G -- "No / insufficient" --> I["Finding, restrict, remediate, retest"]
     I --> B
     H --> A
 ```
 
-## 26. Các ngộ nhận phổ biến
+## 26. Common misconceptions
 
-| Ngộ nhận | Vì sao sai | Cách nghĩ đúng |
+| Misconception | Why it is wrong | Correct mindset |
 |---|---|---|
-| “Có HTTPS và encryption là privacy compliant.” | Bảo mật truyền/lưu không chứng minh mục đích, necessity hay quyền | Kết hợp security và privacy assessments |
-| “Không có tên/email thì không phải personal data.” | ID, hành vi hoặc dữ liệu kết hợp vẫn có thể nhận diện | Đánh giá linkability và re-identification |
-| “PIA chỉ cần sau khi dự án xong.” | Chỉnh thiết kế khi dữ liệu đã thu/chia sẻ rất khó | Làm từ discovery và review theo delta |
-| “Một mẫu PIA ký xong là bảo đảm mọi release.” | Scope và data flows có thể thay đổi | Version và continuous reassessment |
-| “Có consent là xử lý gì cũng được.” | Nghĩa vụ và phạm vi mục đích vẫn tồn tại | Xem cơ sở xử lý và điều kiện cụ thể |
-| “Mọi hoạt động đều bắt buộc có consent.” | Cơ sở/điều kiện khác nhau theo hệ quy định và use case | Legal/Privacy review cho từng purpose |
-| “Có pseudonymous ID là đã ẩn danh hoàn toàn.” | Khả năng nối data/khóa liên kết vẫn có thể tồn tại | Đánh giá tính tái nhận diện và access |
-| “Không có hacker thì không có privacy risk.” | Xử lý hợp lệ về kỹ thuật vẫn có thể quá mức hoặc sai purpose | Đánh giá impact với cá nhân |
-| “Một checkbox opt-out là đủ.” | Backend/worker/vendor có thể không thực thi | Test propagation, provenance và failure modes |
-| “Xóa khỏi DB nghĩa là đã xóa hết.” | Index, queue, log, backup, vendor còn copies | Data lineage và disposal verification |
-| “Vendor có contract thì mọi xử lý đã đúng.” | Contract không tự chứng minh data flows thực tế | Evidence outbound schema và provider review |
-| “PIA PASS vì tất cả unit tests xanh.” | Tests chỉ bao phủ logic đã viết và môi trường chọn | CAE gắn purpose, controls, runtime evidence |
-| “Risk acceptance làm một xử lý không hợp lệ thành hợp lệ.” | Quyết định nội bộ không loại nghĩa vụ bắt buộc | Escalation/decision đúng thẩm quyền |
-| “Báo 100% screening là 100% an toàn.” | Screening chỉ phân loại quy trình, không chứng minh controls | Tách metric và residual risk |
-| “Dữ liệu được huấn luyện vào model thì không còn thông tin cá nhân.” | Có thể có inference, memorization, derived data risks | AI/privacy impact review cụ thể |
-| “PIA là nhiệm vụ riêng của pháp lý.” | Cần nguồn từ product, engineering, security và data | Cross-functional assessment có evidence |
+| "Having HTTPS and encryption means privacy compliant." | Transport/storage security proves neither purpose, necessity, nor rights | Combine security and privacy assessments |
+| "Without name/email, it is not personal data." | IDs, behaviors, or combined data can still identify | Assess linkability and re-identification |
+| "PIA is only needed after the project finishes." | Fixing design after data is collected/shared is very hard | Start at discovery and review by delta |
+| "One signed PIA form covers every release." | Scope and data flows can change | Versioning and continuous reassessment |
+| "Having consent allows any processing." | Obligations and purpose scope still exist | Check processing basis and specific conditions |
+| "Every activity requires consent." | Bases/conditions vary by regulatory regime and use case | Legal/Privacy review for each purpose |
+| "Having a pseudonymous ID means completely anonymous." | Data joinability/link keys may still exist | Assess re-identifiability and access |
+| "No hacker means no privacy risk." | Technically authorized processing can still be excessive or mispurposed | Assess impact on individuals |
+| "An opt-out checkbox is enough." | Backend/workers/vendors may not enforce it | Test propagation, provenance, and failure modes |
+| "Deleting from DB means deleted everywhere." | Indices, queues, logs, backups, vendors retain copies | Data lineage and disposal verification |
+| "Vendor has a contract so all processing is right." | Contracts do not prove actual data flows | Outbound schema evidence and provider review |
+| "PIA PASS because all unit tests are green." | Tests cover only written logic and chosen environments | CAE tied to purpose, controls, runtime evidence |
+| "Risk acceptance makes unlawful processing lawful." | Internal decisions do not waive mandatory obligations | Escalation/decision under proper authority |
+| "Reporting 100% screening means 100% safe." | Screening only triages workflows, proving no controls | Separate metrics and residual risk |
+| "Data trained into a model no longer holds personal info." | Inference, memorization, and derived data risks may exist | Dedicated AI/privacy impact review |
+| "PIA is solely Legal's job." | Needs inputs from product, engineering, security, and data | Evidence-backed cross-functional assessment |
 
-## 27. Bài tập tình huống tự đánh giá
+## 27. Self-assessment case study exercise
 
-Một doanh nghiệp có ứng dụng giáo dục cho nhiều tenant. Nhóm sản phẩm muốn dự đoán những người học có nguy cơ bỏ khóa học bằng lịch sử đăng nhập, điểm kiểm tra, nội dung search và **GPS chính xác**. Dữ liệu sẽ được chuyển tới một vendor để huấn luyện mô hình. Tính năng sau này dự kiến cung cấp danh sách “người học nguy cơ cao” cho giảng viên.
+A company runs a multi-tenant education app. Product wants to predict learners at risk of dropping out using login history, quiz scores, search contents, and **exact GPS**. Data will be sent to a vendor to train the model. Later, the feature plans to give a list of "high-risk learners" to instructors.
 
-Tình trạng hiện tại:
+Current status:
 
-- Đội kỹ thuật có schema và TLS, nhưng chưa chứng minh GPS là cần thiết.
-- Notice chỉ nói “phân tích để cải thiện trải nghiệm”; không mô tả use case và bên nhận chi tiết.
-- Choice ở frontend không được kiểm tra ở `analytics-worker`.
-- Model inference có thể được dùng để phân công hỗ trợ hoặc loại người học khỏi một số ưu đãi.
-- Dữ liệu trong warehouse tồn tại lâu hơn retention đã mô tả.
-- Vendor sẽ dùng một số trường để “cải thiện dịch vụ” của họ nhưng chưa phân định scope.
-- CI chỉ có unit tests cho API authentication; không có test choice, purpose hoặc deletion.
-- Người duyệt đề xuất ghi `PIA: APPROVED` vì “dữ liệu đã được mã hóa”.
+- Engineering has a schema and TLS, yet has not proven GPS is necessary.
+- Notice only says "analytics to improve experience"; omits detailed use cases and recipients.
+- Frontend choice is not checked in `analytics-worker`.
+- Model inference could be used to assign support or exclude learners from certain perks.
+- Data in the warehouse persists longer than documented retention.
+- Vendor will use some fields to "improve their service" without a bounded scope.
+- CI only has unit tests for API authentication; no choice, purpose, or deletion tests.
+- Reviewer proposes marking `PIA: APPROVED` because "data is encrypted".
 
-**Hãy thực hiện:**
+**Carry out the following:**
 
-1. Xác định **processing purpose(s)**, nhóm người bị ảnh hưởng và loại dữ liệu cần review.
-2. Vẽ data flow từ client đến API, queue, warehouse, vendor, model output và giảng viên.
-3. Làm **necessity/proportionality review** cho GPS, raw search query, điểm học và vendor sharing.
-4. Nêu ít nhất **sáu impact pathways** cho người học: tái nhận diện, suy luận sai, phân biệt đối xử, mất quyền kiểm soát, chia sẻ ngoài mục đích, over-retention...
-5. Viết **risk register** gồm inherent impact, mitigations, owner và residual risk cần kiểm chứng.
-6. Đề xuất controls cho **purpose/choice enforcement, minimization, tenant isolation, vendor governance, retention, rights và profiling oversight**.
-7. Thiết kế **negative tests** cho payload GPS, choice `DENIED`, wrong tenant, event replay và late deletion.
-8. Tạo một **assurance case Claim – Argument – Evidence** có giới hạn; chỉ rõ bằng chứng còn thiếu.
-9. Đưa ra kết luận PIA phù hợp ở thời điểm hiện tại: `APPROVED_FOR_SCOPE`, `REWORK_REQUIRED`, `BLOCKED` hay `INCONCLUSIVE`? Giải thích cách xác định người có thẩm quyền và các nghĩa vụ cần kiểm tra.
-10. Xác định trigger để **mở lại PIA** nếu vendor đổi mục đích hoặc mô hình bắt đầu ảnh hưởng quyết định về quyền lợi người học.
+1. Identify **processing purpose(s)**, affected groups, and data types needing review.
+2. Draw the data flow from client to API, queue, warehouse, vendor, model output, and instructors.
+3. Perform a **necessity/proportionality review** for GPS, raw search queries, grades, and vendor sharing.
+4. List at least **six impact pathways** for learners: re-identification, misinference, discrimination, loss of control, out-of-purpose sharing, over-retention...
+5. Write a **risk register** with inherent impact, mitigations, owners, and residual risks needing verification.
+6. Propose controls for **purpose/choice enforcement, minimization, tenant isolation, vendor governance, retention, rights, and profiling oversight**.
+7. Design **negative tests** for GPS payloads, `DENIED` choice, wrong tenant, event replay, and late deletion.
+8. Create a scoped **Claim – Argument – Evidence assurance case**; specify missing evidence.
+9. Issue an appropriate PIA conclusion right now: `APPROVED_FOR_SCOPE`, `REWORK_REQUIRED`, `BLOCKED`, or `INCONCLUSIVE`? Explain how to identify authorized approvers and obligations to check.
+10. Define triggers to **reopen the PIA** if the vendor changes purpose or the model starts affecting decisions on learner benefits.
 
-**Gợi ý đối chiếu:** TLS và authentication không xử lý việc GPS có cần thiết hay không. Thay vì thu tất cả field rồi cố bảo vệ, cần so sánh phương án bỏ GPS, giảm chi tiết dữ liệu, hạn vendor processing và thiết lập controls cho profiling. Khi chưa xác định cơ sở/điều kiện xử lý và còn nhiều controls chưa chứng minh, không nên ghi `APPROVED` không điều kiện. Cần ghi rõ **người bị ảnh hưởng, khả năng gây bất lợi và phạm vi bằng chứng**.
+**Comparison hints:** TLS and authentication do not address whether GPS is necessary. Rather than collecting all fields and trying to protect them, compare options removing GPS, reducing data granularity, restricting vendor processing, and setting profiling controls. When processing bases/conditions remain undefined and many controls are unproven, do not grant unconditional `APPROVED`. Clearly document **affected people, potential detriment, and evidence scope**.
 
-## 28. Checklist thực hiện Privacy impact assessment
+## 28. Privacy impact assessment execution checklist
 
-- [ ] Xác định **PIA ID, processing owner, scope, môi trường, release và review trigger**.
-- [ ] Thực hiện **screening**; căn cứ có/không cần PIA sâu được ghi và kiểm tra theo nghĩa vụ áp dụng.
-- [ ] Mục đích xử lý cụ thể, có lợi ích và giới hạn rõ; không dùng nhãn bao trùm “cải thiện trải nghiệm”.
-- [ ] Xác định **data subjects**, nhóm dễ bị ảnh hưởng và mục đích liên quan tới từng nhóm.
-- [ ] Có inventory **data fields, derived data, identifiers, sources, recipients, environments** và retention.
-- [ ] Data-flow diagram bao gồm SDK, API, queue, batch, analytics, vendor, log, backup và storage phụ thuộc.
-- [ ] Cơ sở/điều kiện xử lý, notice, lựa chọn và rights phù hợp đã được Privacy/Legal review.
-- [ ] Necessity/proportionality và **alternatives ít xâm lấn hơn** được so sánh có lý do.
-- [ ] Không mặc định pseudonymization, encryption hoặc consent giải quyết mọi rủi ro.
-- [ ] Đánh giá **impact đối với cá nhân**, không chỉ chi phí/phạt/rủi ro danh tiếng của tổ chức.
-- [ ] Risk register mô tả causes, affected groups, impact pathways, severity/likelihood rationale và residual risk.
-- [ ] Controls giảm thiểu gắn `risk_id → requirement_id → control_id → test_id → evidence_ref`.
-- [ ] Có owner/acceptance criteria cho **minimization, purpose enforcement, choice, retention, deletion, tenant access và vendor flow**.
-- [ ] Khi profiling/AI gây tác động đáng kể, đánh giá thêm inference, fairness, error, outcome use và review/feedback.
-- [ ] Third-party, subprocessor, transfer và hợp đồng được review theo scope/phiên bản thực tế.
-- [ ] Có positive/negative tests cho choice, purpose, GPS/raw data, tenant, replay, rights, deletion/restore và fail-safe.
-- [ ] Evidence gắn code/config, pipeline, môi trường, thời gian và release; bảo vệ khỏi PII leakage.
-- [ ] Phân biệt **design, implementation, operating và remediation effectiveness**.
-- [ ] Stakeholders phù hợp được tham vấn, ý kiến quan trọng được xử lý hoặc ghi lý do.
-- [ ] Findings/limitations không bị ẩn; có owner, ưu tiên, deadline, remediation và retest.
-- [ ] Decision có **người có thẩm quyền, trạng thái, điều kiện và căn cứ**; risk acceptance không vượt nghĩa vụ bắt buộc.
-- [ ] Có trigger reassessment khi purpose, field, vendor, AI model, nhóm người, khu vực, quyền hoặc retention thay đổi.
-- [ ] Báo cáo tách **screening coverage, PIA completion, verified controls**; không quy đổi thành “% an toàn”.
-- [ ] Assurance claim chỉ kết luận **điều đã được chứng minh trong đúng phạm vi và kỳ đánh giá**.
+- [ ] Identify **PIA ID, processing owner, scope, environment, release, and review trigger**.
+- [ ] Perform **screening**; basis for needing/not needing in-depth PIA recorded and checked against applicable obligations.
+- [ ] Processing purposes specific, with clear benefits and boundaries; avoid blanket labels like "improve experience".
+- [ ] Identify **data subjects**, vulnerable groups, and purposes relating to each group.
+- [ ] Inventory **data fields, derived data, identifiers, sources, recipients, environments**, and retention.
+- [ ] Data-flow diagram includes SDKs, APIs, queues, batches, analytics, vendors, logs, backups, and dependent stores.
+- [ ] Processing basis/conditions, notices, choices, and appropriate rights reviewed by Privacy/Legal.
+- [ ] Necessity/proportionality and **less intrusive alternatives** compared with rationale.
+- [ ] Do not assume pseudonymization, encryption, or consent solves all risks.
+- [ ] Assess **impacts on individuals**, not just organizational costs/fines/reputational risk.
+- [ ] Risk register describes causes, affected groups, impact pathways, severity/likelihood rationale, and residual risk.
+- [ ] Mitigation controls link `risk_id → requirement_id → control_id → test_id → evidence_ref`.
+- [ ] Owners/acceptance criteria exist for **minimization, purpose enforcement, choice, retention, deletion, tenant access, and vendor flows**.
+- [ ] Where profiling/AI causes significant impact, also evaluate inference, fairness, error, outcome use, and review/feedback.
+- [ ] Third parties, subprocessors, transfers, and contracts reviewed against actual scope/versions.
+- [ ] Positive/negative tests exist for choice, purpose, GPS/raw data, tenants, replay, rights, deletion/restore, and fail-safes.
+- [ ] Evidence tied to code/configs, pipelines, environments, timestamps, and releases; protected against PII leakage.
+- [ ] Distinguish **design, implementation, operating, and remediation effectiveness**.
+- [ ] Appropriate stakeholders consulted; significant feedback addressed or rationale documented.
+- [ ] Findings/limitations never hidden; have owners, priorities, deadlines, remediation, and retests.
+- [ ] Decision includes **authorized approver, status, conditions, and rationale**; risk acceptance does not override mandatory obligations.
+- [ ] Reassessment triggers exist when purpose, fields, vendors, AI models, affected groups, regions, permissions, or retention change.
+- [ ] Reporting separates **screening coverage, PIA completion, verified controls**; never converts into "% safe".
+- [ ] Assurance claims conclude **only what has been proven within the exact scope and assessment period**.
 
-**Ghi nhớ:** **Privacy impact assessment** là phương pháp **hiểu và giảm tác động của hoạt động xử lý dữ liệu lên con người trước và trong suốt vòng đời hệ thống**. Trong `SECURITY_SECURITY_ASSURANCE`, PIA nối **mục đích xử lý → data flow → necessity/proportionality → rủi ro với cá nhân → privacy controls → assessment/evidence → decision → remediation → reassessment**. Một tài liệu PIA chỉ có giá trị bảo đảm khi những quyết định của nó được thực hiện, kiểm thử và giám sát đúng phạm vi; vì vậy **“đã viết PIA” không đồng nghĩa “đã chứng minh privacy assurance”**.
+**Takeaway:** **Privacy impact assessment** is a methodology to **understand and reduce the impact of data processing activities on people before and throughout the system lifecycle**. In `SECURITY_SECURITY_ASSURANCE`, PIA connects **processing purpose → data flows → necessity/proportionality → risks to individuals → privacy controls → assessment/evidence → decision → remediation → reassessment**. A PIA document only provides assurance value when its decisions are implemented, tested, and monitored within scope; therefore **"wrote a PIA" does not equal "proven privacy assurance"**.

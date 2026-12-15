@@ -1,164 +1,164 @@
-# External directory — Tích hợp directory bên ngoài với hệ thống IAM
+# External directory — Integrating an external directory with an IAM system
 
-## 1. External directory là gì?
+## 1. What is an external directory?
 
-Một doanh nghiệp đã quản lý nhân viên trong directory tập trung. Khi triển khai ứng dụng quản lý dự án, doanh nghiệp muốn nhân viên sử dụng danh tính hiện có thay vì tạo một tài khoản và mật khẩu độc lập cho từng ứng dụng.
+An enterprise already manages employees in a centralized directory. When deploying a project management application, the enterprise wants employees to use existing identities instead of creating an independent account and password for every application.
 
-Đối với ứng dụng quản lý dự án, directory tập trung đó là một **external directory**: nguồn danh tính nằm ngoài kho tài khoản do ứng dụng trực tiếp quản lý. Directory có thể thuộc cùng doanh nghiệp, một đơn vị khác hoặc một nhà cung cấp dịch vụ.
+For the project management application, that centralized directory is an **external directory**: an identity source located outside the account store directly managed by the application. The directory may belong to the same enterprise, another business unit, or a service provider.
 
-“External” mô tả ranh giới quản lý và tích hợp, không bắt buộc có nghĩa directory nằm trên Internet. Một dịch vụ LDAP trong mạng nội bộ vẫn là directory bên ngoài đối với ứng dụng chỉ kết nối để tra cứu hoặc xác thực.
+"External" describes an administrative and integration boundary, not necessarily that the directory sits on the Internet. An LDAP service on an internal network is still an external directory to an application that connects only to look up or authenticate.
 
-External directory có thể cung cấp:
+An external directory can provide:
 
-- Định danh của người dùng hoặc các loại đối tượng được hỗ trợ.
-- Thuộc tính hồ sơ, trạng thái tài khoản và quan hệ tổ chức.
-- Nhóm và quan hệ thành viên.
-- Cơ chế kiểm tra thông tin xác thực, nếu dịch vụ hỗ trợ và tích hợp lựa chọn sử dụng.
-- Dữ liệu hoặc sự kiện để tạo, cập nhật và vô hiệu hóa tài khoản ở hệ thống khác.
+- Identifiers of users or supported object types.
+- Profile attributes, account status, and organizational relationships.
+- Groups and membership relationships.
+- Mechanisms for verifying credentials, if the service supports it and the integration chooses to use it.
+- Data or events to create, update, and disable accounts in other systems.
 
-Tích hợp directory không tự giải quyết toàn bộ IAM. Ứng dụng vẫn cần biết ai được tham gia, dữ liệu nguồn nào được tin cậy, quyền được ánh xạ ra sao và khi quan hệ kết thúc thì các đường truy cập nào phải bị thu hồi.
+Integrating a directory does not by itself solve all of IAM. The application still needs to know who is permitted to participate, which source data is trusted, how permissions are mapped, and which access paths must be revoked when relationships end.
 
-Ví dụ, ứng dụng có thể tìm thấy Minh trong directory của đối tác nhưng chưa được phép cho Minh vào mọi dự án của doanh nghiệp. Việc tồn tại tại nguồn khác với quyền truy cập một tài nguyên cụ thể.
+For example, the application might find Minh in a partner's directory without yet allowing Minh into every enterprise project. Existing at the source differs from permission to access a specific resource.
 
-## 2. Phân biệt directory, identity store và identity provider
+## 2. Distinguishing directory, identity store, and identity provider
 
-| Khái niệm | Vai trò chính | Điều không nên suy ra |
+| Concept | Primary role | What should not be inferred |
 | --- | --- | --- |
-| Directory | Tổ chức các đối tượng và thuộc tính để tra cứu, quản lý theo mô hình của dịch vụ | Mọi directory đều phát hành token OIDC |
-| Identity store | Lưu dữ liệu danh tính hoặc tài khoản phục vụ hệ thống | Mọi dữ liệu lưu tại đó đều là nguồn chuẩn |
-| Identity provider, IdP | Cung cấp kết quả xác thực và thông tin danh tính cho bên nhận qua tích hợp phù hợp | IdP tự quyết định mọi quyền nghiệp vụ ở ứng dụng |
-| Connector | Kết nối, đọc, ghi hoặc chuyển đổi dữ liệu giữa các hệ thống | Connector tự có quyền tin cậy mọi thuộc tính |
-| Provisioning service | Tạo, thay đổi và ngừng cấp tài khoản hoặc quyền ở đích | Provisioning thành công đồng nghĩa đăng nhập thành công |
-| Authorization service | Đánh giá quyền trên hành động và tài nguyên | Tìm được user trong directory là đủ để cho phép |
+| Directory | Organizes objects and attributes for lookup and management per service model | Every directory issues OIDC tokens |
+| Identity store | Stores identity or account data serving a system | All data stored there is the authoritative source |
+| Identity provider, IdP | Provides authentication results and identity info to relying parties via suitable integration | The IdP decides all business permissions in the application |
+| Connector | Connects, reads, writes, or transforms data across systems | The connector inherently trusts every attribute |
+| Provisioning service | Creates, updates, and deprovisions accounts or permissions at targets | Successful provisioning equals successful login |
+| Authorization service | Evaluates permissions on actions and resources | Finding a user in the directory suffices to allow access |
 
-Một sản phẩm có thể thực hiện nhiều vai trò. Tuy nhiên, khi thiết kế nên tách trách nhiệm để biết thành phần nào quản lý mật khẩu, thành phần nào quản lý nhóm và thành phần nào quyết định quyền.
+One product may perform multiple roles. However, when designing, separate responsibilities so you know which component manages passwords, which manages groups, and which decides permissions.
 
-LDAP là giao thức truy cập directory, có các thao tác như bind, search và thay đổi dữ liệu. Nó không tự quy định toàn bộ policy quyền của ứng dụng dùng directory. [IETF — RFC 4511](https://www.rfc-editor.org/rfc/rfc4511.html)
+LDAP is a directory access protocol with operations like bind, search, and data modification. It does not dictate the entire permission policy of an application using the directory. [IETF — RFC 4511](https://www.rfc-editor.org/rfc/rfc4511.html)
 
-Một ứng dụng có thể không gọi LDAP trực tiếp. IdP có thể sử dụng directory ở phía sau, rồi ứng dụng nhận kết quả đăng nhập qua giao thức liên kết. Khi đó, ứng dụng tích hợp với IdP trên đường đăng nhập, còn dữ liệu vẫn có thể bắt nguồn từ directory.
+An application might not call LDAP directly. An IdP may use the directory behind the scenes, and the application receives login results via a federation protocol. In that case, the application integrates with the IdP on the login path, while data may still originate from the directory.
 
-## 3. Các mô hình tích hợp thường gặp
+## 3. Common integration patterns
 
-### 3.1. Tra cứu directory trực tiếp
+### 3.1. Direct directory lookup
 
-Ứng dụng hoặc dịch vụ IAM truy vấn directory khi cần tìm người dùng, lấy thuộc tính hoặc phân giải membership.
+The application or IAM service queries the directory when needing to find users, fetch attributes, or resolve membership.
 
 ```text
-Ứng dụng
-  -> connector có quyền đọc giới hạn
+Application
+  -> connector with limited read permissions
   -> external directory
-  -> kết quả tra cứu
-  -> policy của ứng dụng
+  -> lookup result
+  -> application policy
 ```
 
-Mô hình này có thể giữ dữ liệu gần nguồn tại thời điểm truy vấn, nhưng đưa directory vào đường phụ thuộc của yêu cầu. Cần quản lý timeout, giới hạn truy vấn và kết quả không đầy đủ.
+This pattern keeps data close to the source at query time, but places the directory on the request's dependency path. Timeouts, query limits, and incomplete results must be managed.
 
-Tra cứu được hồ sơ không có nghĩa người dùng đã chứng minh quyền kiểm soát tài khoản. Search và authentication là hai việc khác nhau.
+Looking up a profile does not mean the user has proved control over the account. Search and authentication are two different things.
 
-### 3.2. Dùng directory để kiểm tra thông tin xác thực
+### 3.2. Using the directory to verify credentials
 
-Một tích hợp có thể nhận thông tin đăng nhập của người dùng rồi kiểm tra với directory bằng cơ chế được hỗ trợ. Với LDAP, cần phân biệt bind của tài khoản kỹ thuật để tra cứu và việc xác thực danh tính người dùng.
+An integration may receive a user's login credentials and verify them with the directory using a supported mechanism. With LDAP, one must distinguish binding a technical account for lookup from authenticating the user's identity.
 
-Điều quan trọng là ứng dụng đang tham gia xử lý thông tin xác thực. Nó phải bảo vệ đường truyền, tránh ghi bí mật vào log và hiểu chính xác kết quả mà giao thức trả về.
+Crucially, the application is participating in credential handling. It must protect transport, avoid logging secrets, and accurately understand the protocol's returned outcomes.
 
-Nếu doanh nghiệp yêu cầu MFA hoặc điều kiện phiên tập trung, một lần kiểm tra tên và mật khẩu với directory không tự chứng minh các điều kiện bổ sung đã hoàn tất.
+If the enterprise requires MFA or centralized session conditions, a single name-and-password check against the directory does not prove additional conditions were completed.
 
-### 3.3. Xác thực liên kết qua IdP
+### 3.3. Federated authentication via IdP
 
-Ứng dụng chuyển việc đăng nhập tới IdP được tin cậy. IdP có thể dùng directory để xác thực và lấy dữ liệu, rồi phát hành kết quả cho ứng dụng.
+The application delegates login to a trusted IdP. The IdP may use a directory to authenticate and fetch data, then issue results to the application.
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> A["Ứng dụng"]
-    A --> I["IdP được liên kết"]
+    U["User"] --> A["Application"]
+    A --> I["Federated IdP"]
     I --> D["External directory"]
-    I -->|"Kết quả xác thực và claim theo hợp đồng"| A
-    A --> P["Policy quyền của ứng dụng"]
+    I -->|"Authentication result and claims per contract"| A
+    A --> P["Application permission policy"]
 ```
 
-Trong federation, bên nhận sử dụng assertion từ IdP theo quan hệ tin cậy đã thiết lập. NIST SP 800-63C mô tả vai trò của IdP và relying party trong mô hình này. [NIST — Federation and Assertions](https://pages.nist.gov/800-63-4/sp800-63c.html)
+In federation, the relying party consumes assertions from the IdP under an established trust relationship. NIST SP 800-63C describes the roles of IdP and relying party in this model. [NIST — Federation and Assertions](https://pages.nist.gov/800-63-4/sp800-63c.html)
 
-Directory và IdP không nhất thiết là cùng một dịch vụ. Bên nhận cũng không được mặc định mọi thuộc tính trong thông điệp đều có quyền cấp mọi vai trò nội bộ.
+The directory and IdP do not have to be the same service. The relying party also must not assume every attribute in the message is authoritative to grant every internal role.
 
-### 3.4. Đồng bộ hoặc cấp phát vào kho cục bộ
+### 3.4. Synchronization or provisioning into a local store
 
-Một connector lấy dữ liệu nguồn rồi tạo hoặc cập nhật tài khoản tại ứng dụng. Ứng dụng có thể dùng bản sao cục bộ cho tra cứu và một phần xét quyền.
+A connector reads source data and creates or updates accounts in the application. The application can use the local copy for lookups and part of permission evaluation.
 
 ```text
 External directory
-  -> đồng bộ hoặc provisioning
-  -> tài khoản và thuộc tính tại ứng dụng
-  -> quyết định truy cập
+  -> synchronization or provisioning
+  -> accounts and attributes at application
+  -> access decisions
 ```
 
-Mô hình này giảm việc phải tra cứu nguồn cho mọi yêu cầu nhưng tạo ra độ trễ và trách nhiệm quản lý bản sao. Phải xác định điều gì xảy ra khi nguồn đổi nhóm, khóa tài khoản hoặc xóa đối tượng.
+This model avoids querying the source on every request, yet introduces lag and copy management responsibilities. One must define what happens when the source changes groups, locks accounts, or deletes objects.
 
-SCIM là giao thức HTTP phục vụ quản lý danh tính giữa các miền; nó có thể được sử dụng trong đường provisioning khi các bên hỗ trợ. SCIM không thay thế giao thức đăng nhập chỉ vì cùng xử lý tài nguyên User. [IETF — RFC 7644](https://www.rfc-editor.org/rfc/rfc7644.html)
+SCIM is an HTTP protocol for cross-domain identity management; it can be used in the provisioning path when supported by the parties. SCIM does not replace a login protocol merely because it handles User resources. [IETF — RFC 7644](https://www.rfc-editor.org/rfc/rfc7644.html)
 
-### 3.5. Cấp phát khi đăng nhập lần đầu
+### 3.5. Provisioning on first login
 
-Ứng dụng có thể tạo tài khoản cục bộ sau lần đăng nhập liên kết đầu tiên. Mô hình này thường gọi là just-in-time provisioning.
+The application may create a local account after the first federated login. This pattern is often called just-in-time provisioning.
 
-Nó giúp tạo tài khoản đúng lúc, nhưng cần điều kiện rõ về nguồn, tenant, chủ thể đủ tư cách và quyền ban đầu. Đăng nhập hợp lệ từ đối tác không tự cho phép tạo tài khoản quản trị.
+It creates accounts just in time, but needs clear conditions on source, tenant, eligible principals, and initial permissions. A valid login from a partner does not automatically authorize creating an administrative account.
 
-Cấp phát lần đầu cũng chưa tạo ra một quy trình thu hồi hoàn chỉnh. Người không đăng nhập nữa vẫn có thể còn tài khoản, phiên hoặc quyền tại ứng dụng; cần đường xử lý vòng đời riêng.
+First-login provisioning also does not create a complete revocation process. Someone who stops logging in may still have an account, sessions, or permissions in the application; a separate lifecycle path is required.
 
-## 4. Xác định nhu cầu trước khi chọn cách tích hợp
+## 4. Determining needs before choosing an integration approach
 
-Một câu hỏi như “ứng dụng có hỗ trợ external directory không?” chưa đủ cụ thể. Cần xác định muốn lấy dữ liệu hay chuyển trách nhiệm xác thực, có cần ghi ngược hay không và yêu cầu thu hồi là gì.
+A question like "does the application support external directories?" is not specific enough. One must clarify whether the goal is fetching data or delegating authentication, whether write-back is needed, and what the revocation requirements are.
 
-| Nhu cầu | Thành phần cần làm rõ |
+| Need | Component to clarify |
 | --- | --- |
-| Dùng danh tính hiện có để đăng nhập | Cơ chế authentication hoặc federation |
-| Có hồ sơ trước lần đăng nhập đầu | Provisioning theo nguồn hoặc theo yêu cầu |
-| Dùng nhóm nguồn để cấp quyền | Schema nhóm, semantics membership và ánh xạ quyền |
-| Thu hồi sau khi nguồn vô hiệu hóa user | Sự kiện, đồng bộ, phiên, token và thời hạn xử lý |
-| Sửa thông tin ở ứng dụng | Ownership từng field và quy tắc ghi ngược |
-| Hỗ trợ nhiều tổ chức | Khóa nguồn, scope tenant và trust riêng |
-| Tiếp tục phục vụ khi nguồn lỗi | Policy cache, thiếu bằng chứng và đường vận hành khẩn cấp |
-| Ghi nhận được nguồn quyền | Lịch sử thay đổi, mapping và bằng chứng xét quyền |
+| Use existing identity to sign in | Authentication or federation mechanism |
+| Have profile prior to first login | Source-driven or on-demand provisioning |
+| Use source groups to grant permissions | Group schema, membership semantics, and permission mapping |
+| Revoke after source disables user | Events, sync, sessions, tokens, and processing time bounds |
+| Edit information in application | Per-field ownership and write-back rules |
+| Support multiple organizations | Source keys, tenant scope, and separate trust |
+| Continue serving when source fails | Cache policy, missing evidence handling, and emergency operation paths |
+| Record permission provenance | Change history, mappings, and authorization evidence |
 
-Các mô hình có thể kết hợp. Chẳng hạn, ứng dụng dùng federation cho đăng nhập, provisioning cho vòng đời tài khoản và một dịch vụ nhóm để xác minh thao tác nhạy cảm.
+Patterns can be combined. For instance, an application uses federation for login, provisioning for account lifecycle, and a group service to verify sensitive operations.
 
-Sự kết hợp chỉ có ích khi các đường không mâu thuẫn. Nếu tài khoản đã bị vô hiệu hóa bởi provisioning mà luồng đăng nhập lần đầu tự kích hoạt lại vô điều kiện, mục tiêu thu hồi bị phá vỡ.
+Combining patterns is only helpful when paths do not contradict each other. If an account disabled by provisioning gets unconditionally reactivated by a first-login flow, the revocation goal is broken.
 
-## 5. Quyền sở hữu dữ liệu giữa nguồn và ứng dụng
+## 5. Data ownership between source and application
 
-External directory không nhất thiết là nguồn chuẩn của mọi dữ liệu. Cần chia trách nhiệm theo thuộc tính và phạm vi.
+An external directory is not necessarily the authoritative source for all data. Responsibilities must be divided by attribute and scope.
 
-Một ví dụ:
+An example:
 
-| Dữ liệu | Bên quản lý trong ví dụ | Hành vi ứng dụng |
+| Data | Managing party in example | Application behavior |
 | --- | --- | --- |
-| Định danh đối tượng tại directory | Directory | Lưu khóa liên kết, không tự đổi |
-| Trạng thái quan hệ nhân sự | Nguồn tổ chức được chấp thuận | Tiếp nhận theo hợp đồng và độ mới |
-| Membership nhóm nguồn | Directory hoặc hệ thống quản trị nhóm | Chỉ sử dụng tập và ngữ nghĩa được duyệt |
-| Sở thích giao diện | Người dùng tại ứng dụng | Cho sửa theo policy cục bộ |
-| Vai trò nghiệp vụ ứng dụng | Kho policy hoặc cơ chế ánh xạ được quản lý | Không nhận tùy ý từ client |
-| Cờ khóa khẩn cấp tại ứng dụng | Thành phần quản trị có thẩm quyền của ứng dụng | Có thể hạn chế truy cập theo policy |
-| Mật khẩu nguồn | Hệ thống chịu trách nhiệm xác thực | Không mặc định sao chép về ứng dụng |
+| Object identifier at directory | Directory | Stores link key, does not alter it itself |
+| HR relationship status | Approved organizational source | Accepts per contract and freshness |
+| Source group membership | Directory or group governance system | Uses only approved sets and semantics |
+| UI preferences | User at application | Allows editing per local policy |
+| Application business roles | Policy store or managed mapping mechanism | Does not accept arbitrarily from client |
+| Local emergency lock flag | Authorized application admin component | Can restrict access per policy |
+| Source password | System responsible for authentication | Not copied to application by default |
 
-Một khóa cục bộ có thể là kiểm soát hạn chế độc lập. Việc directory báo tài khoản hoạt động không bắt buộc ứng dụng bỏ qua quyết định đình chỉ do chính ứng dụng đặt vì sự cố.
+A local lock can act as an independent restriction control. The directory reporting an active account does not force the application to ignore a suspension placed by the application itself due to an incident.
 
-Ngược lại, không cho phép biểu mẫu hồ sơ ghi đè trạng thái nguồn bằng một giá trị tự khai. Cần tránh hai nơi cùng ghi một field nhưng không có quy tắc giải quyết xung đột.
+Conversely, profile forms must not overwrite source state with self-declared values. Avoid two places writing the same field without conflict-resolution rules.
 
-### 5.1. Ghi ngược là một quyền riêng
+### 5.1. Write-back is a separate permission
 
-Một connector chỉ cần đọc tên và nhóm không nên được cấp khả năng sửa toàn bộ directory. Nếu ứng dụng có yêu cầu thay đổi một thuộc tính tại nguồn, cần xác định field, đối tượng và quy trình được phép.
+A connector needing only to read names and groups should not be given capability to modify the entire directory. If the application must modify an attribute at the source, allowed fields, objects, and workflows must be defined.
 
-Ghi ngược mật khẩu, trạng thái tài khoản hoặc membership là những tác động khác với đọc hồ sơ. Chúng cần cơ chế và thẩm quyền phù hợp, không nên xuất hiện như hệ quả mặc định của việc bật tích hợp.
+Writing back passwords, account state, or membership has different impact from reading profiles. These require suitable mechanisms and authority, and should not appear as a default consequence of enabling integration.
 
-### 5.2. Đồng bộ dữ liệu không đồng nghĩa đồng bộ mật khẩu
+### 5.2. Syncing data does not mean syncing passwords
 
-Ứng dụng có hồ sơ cục bộ không có nghĩa phải có một bản sao mật khẩu hoặc hash mật khẩu. Có thể giữ trách nhiệm xác thực tại nguồn hoặc IdP.
+An application having local profiles does not mean it must have a copy of passwords or password hashes. Authentication responsibility can remain at the source or IdP.
 
-Nếu một giải pháp có chức năng riêng liên quan mật khẩu, cần đánh giá theo thiết kế cụ thể. Không tự bật đồng bộ bí mật để xử lý lỗi tích hợp dữ liệu.
+If a solution has specific password-related functions, it must be evaluated under its concrete design. Do not turn on secret syncing just to work around data integration errors.
 
-## 6. Khóa liên kết danh tính phải bền vững và có phạm vi
+## 6. Identity link keys must be durable and scoped
 
-Một ứng dụng cần phân biệt tài khoản Lan ở directory A với tài khoản có cùng username ở directory B.
+An application needs to distinguish Lan's account in directory A from an account with the same username in directory B.
 
-Một khóa nội bộ có thể gồm:
+An internal key may comprise:
 
 ```json
 {
@@ -169,97 +169,97 @@ Một khóa nội bộ có thể gồm:
 }
 ```
 
-Đây là mô hình minh họa của ứng dụng, không phải schema bắt buộc của LDAP, OIDC hoặc SCIM. `sourceId` phải trỏ tới tích hợp do server quản lý; client không được tự thay nguồn rồi dùng cùng externalObjectId để chiếm một liên kết khác.
+This is an illustrative application model, not a mandatory schema of LDAP, OIDC, or SCIM. `sourceId` must point to a server-managed integration; clients must not swap the source and reuse the same externalObjectId to hijack another link.
 
-### 6.1. Username, email và tên hiển thị
+### 6.1. Username, email, and display name
 
-Các giá trị này có thể đổi hoặc được tái sử dụng. Chúng hữu ích để tìm kiếm và hiển thị, nhưng không nên là căn cứ duy nhất để tự ghép hai hồ sơ có quyền.
+These values can change or be reused. They are useful for search and display, but should not be the sole basis for automatically merging two profiles that carry permissions.
 
-Ví dụ, Minh rời đối tác và địa chỉ email của Minh được cấp cho người khác. Ứng dụng không nên tự chuyển tài khoản cùng dữ liệu của Minh cho người mới chỉ vì email trùng.
+For example, Minh leaves the partner and Minh's email address is assigned to someone else. The application should not automatically hand Minh's account and data to the new person just because the email matches.
 
-### 6.2. DN không luôn là khóa ổn định
+### 6.2. DN is not always a stable key
 
-Trong LDAP, distinguished name biểu diễn tên của entry trong cấu trúc directory. Khi entry đổi tên hoặc được chuyển, DN có thể thay đổi.
+In LDAP, a distinguished name represents an entry's name in the directory structure. When an entry is renamed or moved, its DN can change.
 
-RFC 4530 định nghĩa thuộc tính vận hành entryUUID để phân biệt đối tượng và hỗ trợ định vị lại sau khi đổi tên; tài liệu cũng nêu DN không phải định danh ổn định. Việc một directory cụ thể hỗ trợ thuộc tính nào cần được kiểm tra. [IETF — RFC 4530](https://www.rfc-editor.org/rfc/rfc4530.html)
+RFC 4530 defines the `entryUUID` operational attribute to distinguish objects and assist relocating them after renaming; the document also notes DN is not a stable identifier. Which attributes a specific directory supports must be verified. [IETF — RFC 4530](https://www.rfc-editor.org/rfc/rfc4530.html)
 
-Không áp dụng entryUUID như field có sẵn trong mọi loại directory. Nguồn khác có thể dùng khóa khác; connector cần hợp đồng định danh của đúng nguồn.
+Do not assume `entryUUID` is built into every type of directory. Other sources may use different keys; the connector needs the exact source's identifier contract.
 
-### 6.3. Liên kết tài khoản không chỉ là tìm thấy một giá trị trùng
+### 6.3. Linking accounts is more than finding a matching value
 
-Một lần liên kết có thể gắn danh tính ngoài với tài khoản đã có quyền. Vì vậy, cần kiểm chứng người thực hiện có quyền với tài khoản hiện có và danh tính ngoài được liên kết, theo quy trình được thiết kế.
+A linking operation can attach an external identity to an account that already has permissions. Therefore, one must verify the actor has permission over the existing account and the external identity being linked, following a designed workflow.
 
-Không gộp tài khoản chỉ dựa vào tên hoặc email, đặc biệt khi một tài khoản đang có quyền cao hơn. Một tài khoản nguồn bị xóa rồi tạo mới cùng tên cũng không mặc nhiên kế thừa liên kết cũ.
+Do not merge accounts solely on name or email, especially when one account holds higher privileges. A deleted source account recreated with the same name also does not automatically inherit the old link.
 
-## 7. Ranh giới tin cậy của connector
+## 7. Connector trust boundaries
 
-Một connector thường có đường mạng và thông tin xác thực để tiếp cận nhiều hồ sơ. Nó cần được quản lý như một thành phần có quyền, không chỉ là thư viện đọc dữ liệu.
+A connector typically holds network paths and credentials to reach many profiles. It must be managed as a privileged component, not merely a data-reading library.
 
-Những giới hạn cần xác định:
+Limits to define:
 
-| Giới hạn | Mục đích |
+| Limit | Purpose |
 | --- | --- |
-| Endpoint được phê duyệt | Không để request chọn một máy chủ tùy ý |
-| Phạm vi tìm kiếm | Chỉ đọc những đối tượng cần cho tích hợp |
-| Thuộc tính được trả về | Hạn chế dữ liệu và bí mật không cần thiết |
-| Quyền tài khoản kỹ thuật | Chỉ có thao tác phù hợp với nhiệm vụ |
-| Tenant hoặc miền nguồn | Ngăn dữ liệu nguồn này tác động sang phạm vi khác |
-| Thời gian và số lượng truy vấn | Tránh yêu cầu treo hoặc gây quá tải nguồn |
-| Cách theo referral và chuyển hướng | Không mở rộng trust ngoài các đích được duyệt |
-| Quyền sửa cấu hình connector | Kiểm soát người có thể thay nguồn và mapping |
+| Approved endpoints | Prevent requests from choosing an arbitrary server |
+| Search scope | Read only objects needed for integration |
+| Returned attributes | Restrict unnecessary data and secrets |
+| Technical account permissions | Only operations fitting the task |
+| Tenant or source domain | Prevent one source's data from affecting another scope |
+| Query duration and counts | Avoid hanging requests or overloading the source |
+| Handling referrals and redirects | Do not extend trust beyond approved targets |
+| Permission to edit connector config | Control who can change sources and mappings |
 
-Nếu client gửi một URL directory trong request và server tự kết nối bằng bí mật của mình, request có thể điều khiển đường mạng hoặc làm bí mật đi tới một đích ngoài ý định. Nguồn tích hợp phải là cấu hình được quản lý tại server.
+If a client sends a directory URL in a request and the server connects using its own secrets, the request could steer network paths or send secrets to an unintended destination. Integration sources must be server-managed configuration.
 
-### 7.1. Bảo vệ đường truyền
+### 7.1. Transport protection
 
-Khi dùng cơ chế mật khẩu, cần bảo vệ bí mật trên đường truyền và xác minh đúng máy chủ đích. Với cấu hình StartTLS, nếu bước nâng cấp bảo vệ kênh thất bại thì không tự tiếp tục gửi thông tin xác thực theo một đường yếu hơn.
+When using password mechanisms, protect secrets in transit and verify the exact target server. With StartTLS configs, if upgrading channel protection fails, do not fall back to sending credentials over a weaker channel.
 
-Không tắt xác minh chứng thư chỉ để làm mất lỗi kết nối. Cần xử lý trust store, danh tính endpoint và cấu hình kênh theo hạ tầng thực tế.
+Do not disable certificate validation just to silence connection errors. Trust stores, endpoint identity, and channel configuration must match real infrastructure.
 
-RFC 4513 mô tả các cơ chế bảo vệ và xác thực LDAP, đồng thời phân biệt các trạng thái xác thực của phiên. Khi triển khai cần áp dụng cấu hình bảo mật hiện hành được môi trường chấp thuận, không sao chép máy móc mọi tham số lịch sử trong tài liệu giao thức. [IETF — RFC 4513](https://www.rfc-editor.org/rfc/rfc4513.html)
+RFC 4513 describes LDAP security and authentication mechanisms, distinguishing session authentication states. Deployments must apply current security configurations approved for the environment rather than mechanically copying every historical parameter in protocol documents. [IETF — RFC 4513](https://www.rfc-editor.org/rfc/rfc4513.html)
 
-### 7.2. Tài khoản kỹ thuật không đại diện cho người dùng cuối
+### 7.2. Technical accounts do not represent end users
 
-Connector có thể dùng tài khoản kỹ thuật để tìm DN hoặc đọc thuộc tính của người dùng. Việc tài khoản kỹ thuật đăng nhập thành công không chứng minh người dùng đang nhập tên đã được xác thực.
+A connector may use a technical account to find a DN or read user attributes. The technical account's successful login does not prove the user entering a name has been authenticated.
 
-Hai kết quả cần phân biệt:
-
-```text
-Connector đọc được hồ sơ Minh
-  = dịch vụ tra cứu được phép và tìm được dữ liệu.
-
-Minh được xác thực
-  = cơ chế đăng nhập đã xác minh bằng chứng phù hợp của Minh.
-```
-
-Không dùng khả năng đọc một entry để cấp phiên đăng nhập cho người có thể đoán username của entry đó.
-
-## 8. Tra cứu LDAP: đúng phạm vi và đúng kết quả
-
-Một truy vấn cần chỉ rõ base, phạm vi tìm kiếm, filter và thuộc tính cần trả về.
-
-Ví dụ ý định:
+Two outcomes to distinguish:
 
 ```text
-Nguồn: directory đã được cấu hình
-Base: cây người dùng của tổ chức A
-Loại đối tượng: loại user mà schema tích hợp quy định
-Điều kiện: uid bằng giá trị người dùng nhập
-Thuộc tính cần đọc: định danh nguồn và thông tin hiển thị tối thiểu
-Kỳ vọng: đúng một đối tượng phù hợp
+Connector can read Minh's profile
+  = lookup service is permitted and found data.
+
+Minh is authenticated
+  = login mechanism verified Minh's appropriate evidence.
 ```
 
-Không mặc định username duy nhất trên toàn directory nếu chỉ có bảo đảm trong một nhánh. Cũng không mở rộng sang mọi nhánh khi không tìm thấy kết quả mà chưa xác định quyền và nguy cơ trùng định danh.
+Do not use the ability to read an entry to issue a login session to anyone who can guess that entry's username.
 
-### 8.1. Tránh ghép input trực tiếp vào filter
+## 8. LDAP lookup: right scope and right outcome
 
-LDAP filter có cú pháp riêng; những ký tự đặc biệt phải được xử lý theo đúng ngữ cảnh. RFC 4515 mô tả biểu diễn chuỗi của filter. [IETF — RFC 4515](https://www.rfc-editor.org/rfc/rfc4515.html)
+A query needs to specify base, search scope, filter, and attributes to return.
 
-Trong Java JNDI, dạng search nhận biểu thức cùng mảng đối số cho phép truyền giá trị chuỗi như literal; LDAP provider thực hiện việc escape cần thiết cho các đối số đó. Cấu trúc filter và tên thuộc tính vẫn phải do ứng dụng kiểm soát. [Oracle — Context Search Methods](https://docs.oracle.com/javase/jndi/tutorial/ldap/search/search.html)
+Example intent:
 
-### 8.2. Ví dụ Java chỉ phục vụ tra cứu
+```text
+Source: configured directory
+Base: user tree of organization A
+Object type: user type specified by integration schema
+Condition: uid equals user-supplied value
+Attributes to read: source identifier and minimal display info
+Expectation: exactly one matching object
+```
 
-Đoạn code sau minh họa một truy vấn theo schema mẫu có `inetOrgPerson`, `uid` và `entryUUID`. Nó không phải cấu hình dùng chung cho mọi directory.
+Do not assume usernames are unique across the whole directory if uniqueness is only guaranteed within one branch. Also do not widen search across all branches when no result is found without assessing permissions and identifier collision risks.
+
+### 8.1. Avoid concatenating input directly into filters
+
+LDAP filters have their own syntax; special characters must be handled in context. RFC 4515 describes filter string representation. [IETF — RFC 4515](https://www.rfc-editor.org/rfc/rfc4515.html)
+
+In Java JNDI, the search overload taking an expression and an argument array allows passing string values as literals; the LDAP provider performs necessary escaping for those arguments. Filter structure and attribute names must still be controlled by the application. [Oracle — Context Search Methods](https://docs.oracle.com/javase/jndi/tutorial/ldap/search/search.html)
+
+### 8.2. Java example for lookup only
+
+The code snippet below illustrates a query under a sample schema with `inetOrgPerson`, `uid`, and `entryUUID`. It is not a universal configuration for all directories.
 
 ```java
 import javax.naming.NamingEnumeration;
@@ -311,73 +311,73 @@ public final class ExternalDirectoryLookup {
 }
 ```
 
-Các giả định của ví dụ:
+Assumptions of the example:
 
-- `directory` đã được tạo qua cấu hình endpoint, kênh bảo vệ và quyền tra cứu được phê duyệt.
-- `trustedBase` đến từ cấu hình server, không lấy tùy ý từ client.
-- Tài khoản tra cứu được phép đọc các thuộc tính được yêu cầu.
-- Các tùy chọn timeout kết nối, timeout đọc và referral được quản lý ở tầng connector.
-- Bên gọi sẽ kiểm tra định danh nguồn bắt buộc trước khi tạo liên kết nội bộ.
+- `directory` was created via approved endpoint configuration, protected channel, and lookup permissions.
+- `trustedBase` comes from server configuration, not arbitrarily from the client.
+- The lookup account is permitted to read requested attributes.
+- Connect timeout, read timeout, and referral options are managed at the connector layer.
+- The caller will verify the required source identifier before creating an internal link.
 
-`SearchControls` cho phép giới hạn scope, thuộc tính, số entry và thời gian tìm kiếm. Thời gian 2.000 ms trong mẫu chỉ là giá trị minh họa, không phải cam kết tổng thời gian của mọi hoạt động mạng. [Oracle — SearchControls](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/SearchControls.html)
+`SearchControls` lets you bound scope, attributes, entry count, and search time. The 2,000 ms duration in the sample is illustrative, not an overall time guarantee for all network activity. [Oracle — SearchControls](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/SearchControls.html)
 
-Nếu enumeration phát sinh lỗi vì giới hạn, timeout hoặc kết quả chưa hoàn chỉnh, ngoại lệ được chuyển lên. Bên gọi không được đổi mọi ngoại lệ thành “không có user” hoặc lấy entry đầu tiên làm kết quả duy nhất đã xác minh.
+If the enumeration throws an error due to limits, timeout, or incomplete results, the exception propagates up. The caller must not turn every exception into "no user" or pick the first entry as a verified unique result.
 
-Giá trị null trong mẫu chỉ biểu diễn truy vấn hoàn tất mà không có kết quả phù hợp trong phạm vi đã cấu hình. Nó chưa chứng minh danh tính không tồn tại ở mọi nguồn.
+A null return in the sample represents only a completed query finding no matching result within the configured scope. It does not prove the identity does not exist in all sources.
 
-### 8.3. Tra cứu không phải kiểm tra mật khẩu
+### 8.3. Lookup is not password verification
 
-Mẫu chỉ search dữ liệu, không xác thực mật khẩu và không cấp phiên. Không thực hiện xác thực bằng cách tìm một thuộc tính mật khẩu theo input hoặc cố đọc bí mật về ứng dụng.
+The sample only searches data; it does not verify passwords or issue sessions. Do not perform authentication by searching a password attribute against input or trying to read secrets into the application.
 
-Nếu tích hợp dùng name/password bind, cần chặn mật khẩu có độ dài bằng không ở luồng đó. LDAP có cơ chế bind không xác thực với DN không rỗng và mật khẩu rỗng; phản hồi thành công trong cơ chế này không đồng nghĩa DN đã được xác thực. [IETF — RFC 4513, mục 5.1.2](https://www.rfc-editor.org/rfc/rfc4513.html#section-5.1.2)
+If the integration uses name/password bind, zero-length passwords must be blocked in that flow. LDAP has an unauthenticated bind mechanism with a non-empty DN and empty password; a success response in that mechanism does not mean the DN was authenticated. [IETF — RFC 4513, Section 5.1.2](https://www.rfc-editor.org/rfc/rfc4513.html#section-5.1.2)
 
-Không tự trim hoặc biến đổi mật khẩu để xử lý trường hợp này; điều cần phân biệt là dữ liệu rỗng và thông tin xác thực nguyên vẹn theo cơ chế được hỗ trợ.
+Do not trim or transform passwords to work around this; what must be distinguished is empty input versus intact credentials under the supported mechanism.
 
-Khi quản lý connection pool, tránh thay danh tính bind của một context dùng chung rồi để yêu cầu khác vô tình sử dụng trạng thái đó. Việc tra cứu bằng tài khoản kỹ thuật và kiểm tra thông tin xác thực người dùng cần được tách hoặc quản lý trạng thái đúng theo connector.
+When managing connection pools, avoid changing the bind identity of a shared context and letting another request accidentally use that state. Technical-account lookups and user credential checks must be separated or have their state properly managed per connector.
 
-## 9. Nhóm nguồn và quyền ứng dụng
+## 9. Source groups and application permissions
 
-Directory thường có nhóm, nhưng nhóm nguồn chưa tự quyết định quyền ở ứng dụng.
+Directories often have groups, yet source groups do not automatically decide permissions in the application.
 
-Một ánh xạ có thể là:
+A mapping may be:
 
-| Khóa nhóm nguồn | Tenant đích | Vai trò cục bộ | Phạm vi |
+| Source group key | Target tenant | Local role | Scope |
 | --- | --- | --- | --- |
-| source-a / group-readers | tenant-a | project-reader | Dự án của tenant-a theo policy |
-| source-a / group-maintainers | tenant-a | project-maintainer | Các thao tác được quy định |
-| source-b / group-readers | tenant-b | project-reader | Dự án của tenant-b theo policy |
+| source-a / group-readers | tenant-a | project-reader | Projects of tenant-a per policy |
+| source-a / group-maintainers | tenant-a | project-maintainer | Defined operations |
+| source-b / group-readers | tenant-b | project-reader | Projects of tenant-b per policy |
 
-Không nhận mọi nhóm tên Administrators từ mọi nguồn rồi cấp quản trị toàn nền tảng. Người quản lý nhóm ở đối tác có thể được quyền quyết định membership của họ nhưng chưa được trao quyền quản trị hệ thống của bên nhận.
+Do not accept every group named Administrators from every source and grant platform-wide administration. A partner's group manager may be authorized to decide their memberships without being granted administrative rights over the relying party's system.
 
-### 9.1. Ngữ nghĩa membership phải được thống nhất
+### 9.1. Membership semantics must be agreed upon
 
-Cần biết dữ liệu nhận được là:
+It is necessary to know whether received data is:
 
-- Membership trực tiếp hay đã tính nhóm lồng nhau.
-- Tất cả nhóm hay chỉ nhóm được chọn cho ứng dụng.
-- Kết quả đầy đủ hay một phần.
-- Dữ liệu hiện tại hay một bản sao theo chu kỳ.
-- Khóa nhóm ổn định hay tên hiển thị.
+- Direct membership or already expanded for nested groups.
+- All groups or only groups selected for the application.
+- Complete or partial results.
+- Live data or a periodic copy.
+- Stable group key or display name.
 
-Một thuộc tính có cùng tên ở hai directory không bảo đảm cùng cách tính. Không giả định mọi schema LDAP đều có một field nhóm và semantics giống nhau.
+An attribute with the same name in two directories does not guarantee the same computation. Do not assume every LDAP schema has one group field with identical semantics.
 
-Nếu cần kiểm tra nhóm cụ thể, có thể sử dụng một cơ chế phân giải được nguồn hỗ trợ. Nếu phải duyệt hoặc liệt kê nhiều kết quả, cần nhận biết kết quả đã hoàn tất phạm vi cần thiết hay chưa.
+If checking a specific group, a resolution mechanism supported by the source can be used. If traversing or listing multiple results, one must know whether the result completed the required scope.
 
-### 9.2. Quản trị membership có thể gián tiếp cấp quyền
+### 9.2. Membership governance can indirectly grant permissions
 
-Nếu nhóm được ánh xạ sang quyền triển khai sản xuất, người có thể thêm mình vào nhóm đó có thể tác động đến đặc quyền. Vì vậy, quyền sửa membership hoặc thuộc tính dùng cho nhóm động cần được quản lý cùng với mapping tại ứng dụng.
+If a group is mapped to production deployment permissions, anyone able to add themselves to that group can affect privileges. Hence, permissions to edit membership or attributes used for dynamic groups must be managed alongside application mappings.
 
-Một policy tài nguyên vẫn có thể yêu cầu thêm điều kiện như đúng tenant, đúng dự án, phiên đủ mạnh hoặc không tự phê duyệt hành động của chính mình. Có nhóm không nên trở thành đường bỏ qua các ràng buộc này.
+A resource policy may still require additional conditions like exact tenant, exact project, sufficiently strong session, or not approving one's own actions. Having a group must not become a bypass around these constraints.
 
-## 10. Đồng bộ dữ liệu là một quy trình có trạng thái
+## 10. Data synchronization is a stateful process
 
-Đồng bộ cần theo dõi ít nhất ba thông tin:
+Synchronization needs to track at least three pieces of information:
 
-1. Trạng thái quan sát được ở nguồn.
-2. Trạng thái mong muốn theo policy của ứng dụng.
-3. Trạng thái thực tế đã được xác nhận tại hệ thống đích.
+1. State observed at the source.
+2. Desired state per application policy.
+3. Actual state confirmed at the target system.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -390,356 +390,356 @@ Ví dụ:
 }
 ```
 
-Đây là dữ liệu minh họa. Nó cho thấy việc đọc được trạng thái nguồn chưa đồng nghĩa tác động tại đích đã thành công.
+This is illustrative data. It shows that reading source state does not equate to the target change having succeeded.
 
-### 10.1. Lặp lại yêu cầu và phản hồi bị mất
+### 10.1. Retried requests and lost responses
 
-Một connector có thể tạo tài khoản thành công nhưng hết thời gian chờ trước khi nhận phản hồi. Nếu lần thử lại luôn tạo tài khoản mới, sẽ sinh tài khoản trùng.
+A connector may create an account successfully yet time out before receiving the response. If retries always create a new account, duplicate accounts will be spawned.
 
-Cần có khóa tương quan ổn định, xử lý lặp và đối soát theo khả năng hệ thống. Không khẳng định một thao tác thất bại tại đích chỉ vì phản hồi mạng không tới.
+Stable correlation keys, idempotent retry handling, and reconciliation matching system capabilities are needed. Do not assert an operation failed at the target just because the network response did not arrive.
 
-### 10.2. Sự kiện đến sai thứ tự
+### 10.2. Out-of-order events
 
-Giả sử sự kiện kích hoạt cũ đến sau sự kiện vô hiệu hóa mới. Nếu áp dụng theo thứ tự nhận, connector có thể làm sống lại tài khoản đã bị ngừng.
+Suppose an old activation event arrives after a new disable event. If applied by arrival order, the connector could resurrect a stopped account.
 
-Cần dùng cơ chế phiên bản, mốc thay đổi hoặc kiểm tra lại trạng thái hiện hành mà nguồn hỗ trợ. Không so sánh bộ đếm của hai nguồn khác nhau như thể chúng có cùng ý nghĩa.
+Versioning, change markers, or re-checking current state supported by the source must be used. Do not compare counters from two different sources as if they share the same meaning.
 
-### 10.3. Phân trang không phải một snapshot bất biến
+### 10.3. Pagination is not an immutable snapshot
 
-Khi API trả nhiều trang, đọc một trang chưa đủ để kết luận đã nhìn thấy mọi đối tượng. Với SCIM, RFC 7644 mô tả phân trang không có trạng thái và cảnh báo kết quả có thể thay đổi giữa các yêu cầu. [IETF — RFC 7644, mục 3.4.2.4](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.4.2.4)
+When an API returns multiple pages, reading one page is insufficient to conclude all objects were seen. For SCIM, RFC 7644 describes stateless pagination and warns that results may change between requests. [IETF — RFC 7644, Section 3.4.2.4](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.4.2.4)
 
-Một lượt liệt kê không đầy đủ, quyền đọc bị thay hoặc filter cấu hình sai có thể làm nhiều user biến mất khỏi kết quả. Không mặc định những người đó đã bị xóa tại nguồn.
+An incomplete listing, changed read permissions, or misconfigured filter can make many users vanish from results. Do not assume those people were deleted at the source.
 
-Nếu thiết kế sử dụng phép so sánh toàn bộ danh sách để phát hiện người bị xóa, cần có điều kiện xác nhận tính đầy đủ, phạm vi và mức tin cậy của lần đọc trước khi áp dụng tác động diện rộng.
+If the design uses full-list comparison to detect deleted users, conditions confirming completeness, scope, and trustworthiness of the read are required before applying broad effects.
 
-### 10.4. Xóa, vô hiệu hóa và ra khỏi phạm vi đồng bộ
+### 10.4. Deletion, disabling, and falling out of sync scope
 
-Ba sự kiện này có thể mang ý nghĩa khác nhau:
+These three events can carry different meanings:
 
-- Đối tượng bị xóa tại nguồn.
-- Đối tượng còn tồn tại nhưng bị vô hiệu hóa.
-- Đối tượng không còn khớp filter hoặc nhánh được đồng bộ.
+- The object was deleted at the source.
+- The object still exists but was disabled.
+- The object no longer matches the synced filter or branch.
 
-Ứng dụng phải quy định hành vi cho từng trường hợp. Không tự xóa dữ liệu nghiệp vụ chỉ vì một tài khoản không xuất hiện trong một lần truy vấn.
+The application must prescribe behavior for each case. Do not automatically delete business data just because an account failed to appear in one query.
 
-## 11. Vòng đời quyền và thu hồi
+## 11. Permission lifecycle and revocation
 
-Một tích hợp hoàn chỉnh cần xử lý tham gia, thay đổi nhiệm vụ và kết thúc quan hệ.
+A complete integration needs to handle joining, changing duties, and ending relationships.
 
-### 11.1. Khi tham gia
+### 11.1. Upon joining
 
-Kiểm tra nguồn, chủ thể, điều kiện tham gia tenant và quyền ban đầu. Tạo tài khoản có thể là bước chuẩn bị; điều kiện kích hoạt và cấp quyền có thể là bước riêng.
+Check source, principal, tenant participation conditions, and initial permissions. Creating the account may be a preparatory step; activation conditions and permission grants may be separate steps.
 
-Không để một domain email được chấp nhận trở thành bằng chứng đủ cho mọi quyền nếu nguồn và quan hệ tổ chức chưa được xác minh.
+Do not let an accepted email domain become sufficient evidence for all permissions when the source and organizational relationship have not been verified.
 
-### 11.2. Khi chuyển nhiệm vụ
+### 11.2. Upon changing duties
 
-Thêm nhóm mới chưa đủ. Cần đánh giá các nhóm, vai trò và quyền cũ còn cần không, đồng thời xét những quyền cục bộ không do directory quản lý.
+Adding new groups is not enough. Old groups, roles, and permissions must be evaluated to see if they are still needed, while considering local permissions not managed by the directory.
 
-Một người chuyển từ nhóm phát triển sang hỗ trợ có thể vẫn giữ quyền triển khai nếu hệ thống chỉ bổ sung membership mà không thu hồi đường quyền cũ.
+Someone moving from development to support might retain deployment permissions if the system only adds memberships without revoking old permission paths.
 
-### 11.3. Khi kết thúc quan hệ
+### 11.3. Upon ending the relationship
 
-Vô hiệu hóa tại external directory cần được chuyển thành tác động cụ thể tại ứng dụng:
+Disabling at the external directory must translate into concrete effects at the application:
 
 ```text
-Nguồn xác nhận hết tư cách
-  -> nhận và kiểm tra thay đổi
-  -> cập nhật trạng thái tài khoản hoặc policy
-  -> thu hồi quyền và xử lý phiên theo thiết kế
-  -> đối soát các hệ thống đích
-  -> ghi nhận kết quả thực tế
+Source confirms eligibility ended
+  -> receive and verify change
+  -> update account state or policy
+  -> revoke permissions and handle sessions per design
+  -> reconcile target systems
+  -> record actual outcome
 ```
 
-Gỡ tài khoản ở nguồn không tự chứng minh mọi access token hoặc phiên ứng dụng đã hết hiệu lực. Một ứng dụng chỉ kiểm tra directory lúc đăng nhập có thể tiếp tục nhận yêu cầu trên phiên được tạo trước đó.
+Removing an account at the source does not automatically prove all access tokens or application sessions have expired. An application checking the directory only at login may keep accepting requests on previously created sessions.
 
-Cần đặt mục tiêu thu hồi theo đường truy cập và thời gian: kết nối mới, phiên đang có, token, quyền tạm và các thông tin xác thực độc lập phải được xử lý ra sao.
+Revocation targets must be set by access path and time: how new connections, active sessions, tokens, temporary grants, and independent credentials are to be handled.
 
-### 11.4. Tài khoản và danh tính có thể có nhiều quan hệ
+### 11.4. Accounts and identities may have multiple relationships
 
-Một người có thể rời tenant A nhưng vẫn có quan hệ hợp lệ với tenant B. Thu hồi cần đúng phạm vi, không xóa hoặc vô hiệu hóa toàn bộ danh tính một cách máy móc nếu thiết kế quản lý nhiều quan hệ.
+One person may leave tenant A while still holding a valid relationship with tenant B. Revocation must be properly scoped, rather than mechanically deleting or disabling the entire identity if the design manages multiple relationships.
 
-Ngược lại, không giữ quyền tenant A chỉ vì người đó còn là user hợp lệ ở một directory khác.
+Conversely, do not keep tenant A permissions just because that person remains a valid user in another directory.
 
-## 12. Khi external directory không khả dụng
+## 12. When the external directory is unavailable
 
-Lỗi nguồn không phải là một kết quả xác thực hay một kết luận về membership.
+A source error is neither an authentication result nor a membership conclusion.
 
-| Kết quả | Ý nghĩa trong phạm vi tích hợp |
+| Result | Meaning within integration scope |
 | --- | --- |
-| Tìm thấy đúng một đối tượng hợp lệ | Có dữ liệu phù hợp để tiếp tục kiểm tra |
-| Không tìm thấy sau truy vấn hoàn chỉnh | Không có đối tượng phù hợp trong phạm vi truy vấn |
-| Nhiều đối tượng phù hợp | Chưa xác định được danh tính duy nhất |
-| Timeout hoặc lỗi kết nối | Không có đủ kết quả từ nguồn |
-| Thiếu quyền đọc | Connector chưa được phép hoặc không đọc được dữ liệu cần thiết |
-| Schema hoặc dữ liệu không hợp lệ | Kết quả không đáp ứng hợp đồng |
-| Kết quả bị giới hạn | Chưa biết đầy đủ tập cần xét |
-| Xác thực bị từ chối | Cơ chế xác thực không chấp nhận bằng chứng được cung cấp |
+| Exactly one valid object found | Sufficient data to continue checks |
+| Not found after complete query | No matching object within query scope |
+| Multiple matching objects | Unique identity not yet determined |
+| Timeout or connection error | Insufficient results from source |
+| Lacking read permission | Connector lacks permission or cannot read required data |
+| Invalid schema or data | Result fails contract |
+| Limited/truncated result | Full set to evaluate is unknown |
+| Authentication rejected | Authentication mechanism rejects provided evidence |
 
-Thông báo cho người dùng có thể được thiết kế để tránh tiết lộ tài khoản tồn tại hay không. Nhưng bên trong hệ thống cần giữ lý do đúng để không biến lỗi hạ tầng thành kết luận nghiệp vụ sai.
+User-facing messages may be designed to avoid disclosing whether an account exists. Internally, however, the system must preserve the true reason so infrastructure errors are not turned into wrong business conclusions.
 
-### 12.1. Cache phải có mục đích và thời hạn
+### 12.1. Caches must have purpose and expiration
 
-Một bản hồ sơ cũ có thể đủ để hiển thị tên trên giao diện, nhưng không đủ để xác nhận một quyền đặc biệt còn hiệu lực.
+A stale profile record may suffice to render a name in the UI, yet is insufficient to confirm a special permission remains valid.
 
-Khi dùng cache, cần ghi được nguồn, khóa đối tượng, thời điểm quan sát và ngữ nghĩa kết quả. Đọc cache không tự làm bằng chứng trở nên mới.
+When caching, record source, object key, observation timestamp, and result semantics. Reading from cache does not make evidence fresh.
 
-Cần quản lý cả kết quả dương và âm:
+Both positive and negative results must be managed:
 
-- Cache membership cũ có thể giữ quyền đã bị gỡ.
-- Cache “không tồn tại” quá lâu có thể ngăn người mới được cấp tham gia.
-- Cache dữ liệu theo username mà thiếu sourceId có thể gắn nhầm hai nguồn.
-- Cache lỗi như một tập nhóm rỗng có thể làm policy phủ định đánh giá sai.
+- Stale membership cache can retain removed permissions.
+- Overly long "not exists" cache can block newly provisioned users from joining.
+- Caching data by username without `sourceId` can mix two sources.
+- Caching an error as an empty group set can cause negative policies to mis-evaluate.
 
-Yêu cầu độ mới nên gắn với loại quyết định. Không nhất thiết truy vấn directory cho mọi hình ảnh đại diện, nhưng thao tác nhạy cảm cần một đường kiểm chứng đáp ứng policy.
+Freshness requirements should match decision type. Querying the directory for every avatar is unnecessary, whereas sensitive operations need a verification path meeting policy.
 
-### 12.2. Không tự đổi sang mật khẩu cục bộ khi nguồn lỗi
+### 12.2. Do not fall back to local passwords when the source fails
 
-Nếu tài khoản được thiết kế chỉ xác thực tại directory, ứng dụng không nên tự cho phép dùng một mật khẩu cục bộ bị bỏ quên khi directory mất kết nối.
+If an account is designed to authenticate only at the directory, the application should not allow using a forgotten local password when the directory loses connectivity.
 
-Một đường dự phòng có thể được thiết kế có chủ đích, nhưng đó là chính sách xác thực riêng cần được quản lý, kiểm tra và ghi nhận. Nó không được xuất hiện âm thầm như cách bỏ qua xác thực nguồn.
+A fallback path may be designed intentionally, yet that is a separate authentication policy requiring management, testing, and logging. It must not appear silently as a way to bypass source authentication.
 
-Tài khoản vận hành khẩn cấp, nếu tổ chức có yêu cầu, cần danh tính riêng, quyền giới hạn, bảo vệ phù hợp và khả năng theo dõi. Không gán chế độ khẩn cấp cho mọi người dùng có hồ sơ cache.
+Emergency operational accounts, if required by the organization, need separate identities, limited permissions, proper protections, and traceability. Do not grant emergency mode to every user with a cached profile.
 
-### 12.3. Giới hạn ảnh hưởng của sự cố nguồn
+### 12.3. Limiting blast radius of source outages
 
-Connector cần timeout và cách thử lại hợp lý để một nguồn chậm không giữ hết tài nguyên ứng dụng. Một cơ chế tạm ngừng gọi nguồn đang lỗi có thể giúp ổn định hệ thống, nhưng trạng thái đó vẫn phải được policy xử lý như thiếu dữ liệu.
+Connectors need sensible timeouts and retries so a slow source does not exhaust application resources. Circuit breaking calls to a failing source can help stabilize the system, yet that state must still be handled by policy as missing data.
 
-Không tạo vòng lặp thử lại không giới hạn cho mỗi lần đăng nhập. Cần quan sát tỷ lệ lỗi, giới hạn đồng thời và trạng thái phục hồi để tránh làm directory quá tải hơn.
+Do not create unbounded retry loops for every login. Monitor error rates, concurrency limits, and recovery status to avoid overloading the directory further.
 
-Nếu các ứng dụng cùng phụ thuộc một nguồn, cần biết phạm vi ảnh hưởng thực tế. Việc một replica còn phản hồi không chứng minh nó đã có dữ liệu thu hồi mới nhất.
+If multiple applications share one source dependency, know the actual impact scope. A replica still responding does not prove it holds the latest revocation data.
 
-## 13. Nhiều nguồn và nhiều tenant
+## 13. Multiple sources and multiple tenants
 
-Một nền tảng có thể hỗ trợ directory nội bộ, directory của đối tác A và directory của đối tác B. Mỗi tích hợp cần ranh giới rõ về chủ thể, thuộc tính và quyền được tạo.
+A platform may support an internal directory, partner A's directory, and partner B's directory. Each integration needs clear boundaries for principals, attributes, and created permissions.
 
-Một cấu hình ý định có thể là:
+An intent configuration may be:
 
 ```text
 source-a
-  -> đối tượng đủ điều kiện của tổ chức A
-  -> tài khoản thuộc tenant-a
-  -> ánh xạ nhóm đã được duyệt cho tenant-a
+  -> eligible objects of organization A
+  -> accounts belonging to tenant-a
+  -> approved group mappings for tenant-a
 
 source-b
-  -> đối tượng đủ điều kiện của tổ chức B
-  -> tài khoản thuộc tenant-b
-  -> ánh xạ nhóm đã được duyệt cho tenant-b
+  -> eligible objects of organization B
+  -> accounts belonging to tenant-b
+  -> approved group mappings for tenant-b
 ```
 
-Đây không phải cú pháp cấu hình của sản phẩm. Nó diễn đạt quan hệ cần giữ trong policy.
+This is not product configuration syntax. It expresses the relationships that policy must preserve.
 
-### 13.1. Lựa chọn nguồn đăng nhập không phải quyền vào tenant
+### 13.1. Login source choice is not permission to enter a tenant
 
-Giao diện có thể cho người dùng chọn doanh nghiệp hoặc nhập email để định tuyến tới nguồn đăng nhập. Thông tin định tuyến chưa là bằng chứng người đó được tham gia tenant tương ứng.
+The UI may let users select an enterprise or enter an email to route to a login source. Routing information is not evidence that the person is permitted to join the corresponding tenant.
 
-Sau xác thực, server vẫn cần kiểm tra nguồn đã được chấp thuận và chủ thể đủ điều kiện theo policy của tenant.
+After authentication, the server still must verify the source is approved and the principal is eligible under tenant policy.
 
-### 13.2. Directory của đối tác có phạm vi thẩm quyền riêng
+### 13.2. Partner directories have their own scope of authority
 
-Một đối tác có thể được quản lý danh sách nhân viên của họ. Điều đó không có nghĩa họ được tự khẳng định quyền quản trị nền tảng của bên nhận.
+A partner may manage their own employee list. That does not mean they are allowed to assert platform administrative rights at the relying party.
 
-Nếu bên nhận ánh xạ một nhóm đối tác sang vai trò cục bộ, cần hiểu người có quyền sửa nhóm đối tác đang có khả năng gián tiếp cấp vai trò đó. Phạm vi mapping phải phù hợp với mức ủy quyền thực sự chấp nhận.
+If the relying party maps a partner group to a local role, understand that whoever has permission to edit the partner group can indirectly grant that role. Mapping scope must match the actual level of delegation accepted.
 
-### 13.3. Thay đổi nguồn cần quy trình di chuyển liên kết
+### 13.3. Changing sources requires a link migration process
 
-Nếu doanh nghiệp chuyển directory hoặc tổ chức lại miền quản lý, định danh ngoài có thể thay đổi. Không tự ghép tất cả tài khoản theo email để “giữ nguyên quyền”.
+If an enterprise switches directories or reorganizes management domains, external identifiers may change. Do not auto-merge all accounts by email to "keep permissions intact."
 
-Cần một kế hoạch ánh xạ có căn cứ, kiểm tra tài khoản đặc quyền, xử lý trùng lặp và giữ dấu vết. Trong thời gian chuyển đổi, hai nguồn cùng hoạt động không nên khiến một người tự nhận hợp mọi quyền từ cả hai mà không có policy.
+An evidence-backed mapping plan is needed, checking privileged accounts, resolving duplicates, and keeping trails. During transition, two active sources should not let one person automatically receive the union of all permissions from both without policy.
 
-## 14. Tình huống xuyên suốt: cổng dự án của doanh nghiệp
+## 14. End-to-end scenario: enterprise project portal
 
-Doanh nghiệp triển khai cổng dự án cho nhân viên nội bộ và hai đối tác. Mỗi tổ chức có nguồn danh tính riêng.
+An enterprise deploys a project portal for internal staff and two partners. Each organization has its own identity source.
 
-Thiết kế của ví dụ:
+Design of the example:
 
-- Đăng nhập qua các IdP đã được liên kết.
-- Mỗi nguồn có khóa và phạm vi tenant được quản lý.
-- Provisioning chuẩn bị tài khoản và cập nhật trạng thái tại cổng.
-- Nhóm nguồn chỉ ánh xạ sang một số vai trò cơ bản.
-- Quyền tới từng dự án do policy của cổng kiểm tra.
-- Quyền quản trị nền tảng được cấp qua quy trình riêng.
+- Login via linked IdPs.
+- Each source has managed keys and tenant scope.
+- Provisioning prepares accounts and updates status at the portal.
+- Source groups map only to certain basic roles.
+- Permissions to individual projects are checked by portal policy.
+- Platform administration permissions are granted through a separate process.
 
-### 14.1. Minh tham gia dự án
+### 14.1. Minh joins a project
 
-Đối tác A đưa Minh vào tập đối tượng được phép tham gia cổng. Connector tạo tài khoản cục bộ gắn với định danh ổn định của Minh tại source-a.
+Partner A adds Minh to the set of objects eligible for the portal. The connector creates a local account tied to Minh's stable identifier at `source-a`.
 
-Khi Minh đăng nhập, cổng xác minh thông điệp theo tích hợp và tìm liên kết đó. Minh có thể vào tenant-a, nhưng chỉ thấy dự án mà vai trò và quan hệ tài nguyên cho phép.
+When Minh logs in, the portal verifies the message per integration and locates that link. Minh can enter `tenant-a`, yet sees only projects allowed by role and resource relationships.
 
-Nếu IdP trả nhóm Project-Administrators, cổng chỉ áp dụng mapping đã được duyệt cho tenant-a. Tên nhóm không tự tạo quyền quản trị toàn nền tảng.
+If the IdP returns group `Project-Administrators`, the portal applies only the mapping approved for `tenant-a`. The group name does not automatically create platform-wide administration rights.
 
-### 14.2. Minh đổi username
+### 14.2. Minh changes username
 
-Username của Minh tại nguồn thay đổi. Connector vẫn nhận diện đúng đối tượng qua khóa ổn định theo hợp đồng và cập nhật thuộc tính hiển thị.
+Minh's username at the source changes. The connector still identifies the exact object via the stable key per contract and updates display attributes.
 
-Không tạo một principal mới chỉ vì username khác. Nếu đây thật sự là đối tượng mới được tạo lại, ứng dụng cũng không tự coi nó là Minh cũ chỉ vì tên hiển thị giống nhau.
+Do not create a new principal just because the username differs. If this really is a newly recreated object, the application must also not treat it as the old Minh merely because display names match.
 
-### 14.3. Minh chuyển dự án
+### 14.3. Minh switches projects
 
-Minh ra khỏi nhóm dự án X và vào nhóm dự án Y. Hệ thống cập nhật phần quyền do nhóm nguồn quản lý; đồng thời kiểm tra các quyền cấp trực tiếp tại cổng.
+Minh leaves project X's group and joins project Y's group. The system updates permissions managed by source groups while checking permissions granted directly at the portal.
 
-Nếu quyền X được cấp độc lập và chưa có lý do thu hồi, cần quyết định theo policy thay vì giả định mọi quyền đều đến từ directory. Nếu quyền đó chỉ phục vụ nhiệm vụ cũ, quá trình chuyển nhiệm vụ phải xử lý nó.
+If permission X was granted independently and has no revocation reason yet, decide per policy rather than assuming all permissions come from the directory. If that permission served only the old assignment, the duty-transfer process must handle it.
 
-### 14.4. Nguồn của đối tác A tạm lỗi
+### 14.4. Partner A's source temporarily fails
 
-Một lần đồng bộ chỉ đọc được phần đầu danh sách. Hệ thống ghi lần chạy chưa đầy đủ và không áp dụng phép xóa hàng loạt dựa trên các đối tượng chưa nhìn thấy.
+A sync run only reads the beginning of the list. The system records an incomplete run and does not apply bulk deletions based on unseen objects.
 
-Với một thao tác quản trị yêu cầu kiểm tra quyền mới từ nguồn, cổng xử lý việc thiếu bằng chứng theo policy. Những trang đã được phép hiển thị bằng dữ liệu cache có thể tiếp tục theo quy tắc riêng.
+For an administrative operation requiring a fresh permission check from the source, the portal handles missing evidence per policy. Pages already permitted to display via cached data may continue under separate rules.
 
-### 14.5. Minh kết thúc hợp tác
+### 14.5. Minh ends collaboration
 
-Directory của đối tác A vô hiệu hóa Minh. Cổng tiếp nhận thay đổi, cập nhật trạng thái, thu hồi quyền theo phạm vi và xử lý phiên theo mục tiêu đặt ra.
+Partner A's directory disables Minh. The portal receives the change, updates status, revokes scoped permissions, and handles sessions per set targets.
 
-Ví dụ về chuỗi thời gian cần đo, không phải cam kết mặc định của sản phẩm:
+Example of a timeline to measure, not a default product guarantee:
 
 ```text
-Nguồn xác nhận vô hiệu hóa
-  -> connector quan sát thay đổi
-  -> đích xác nhận đình chỉ
-  -> các đường truy cập bị từ chối theo policy
+Source confirms disable
+  -> connector observes change
+  -> target confirms suspension
+  -> access paths denied per policy
 ```
 
-Thời điểm connector báo đã nhận sự kiện khác với thời điểm mọi hệ thống đích xác nhận hoàn tất. Nhật ký và báo cáo cần thể hiện đúng các mốc này.
+When the connector reports receiving an event differs from when all target systems confirm completion. Logs and reports must reflect these milestones accurately.
 
-## 15. Quan sát, đối soát và điều tra
+## 15. Observability, reconciliation, and investigation
 
-Một tích hợp cần ghi đủ để theo dấu danh tính và quyết định mà không làm lộ bí mật.
+An integration needs to log enough to trace identities and decisions without leaking secrets.
 
-Thông tin hữu ích có thể gồm:
+Useful information may include:
 
-- Mã nguồn và khóa đối tượng trong phạm vi được phép.
-- Mã tài khoản cục bộ được liên kết.
-- Loại thao tác: lookup, xác thực, tạo, cập nhật, đình chỉ hoặc gỡ quyền.
-- Thời điểm quan sát nguồn và xác nhận đích.
-- Phiên bản mapping hoặc policy liên quan.
-- Mã tương quan, kết quả và lý do lỗi.
-- Trạng thái đầy đủ của lần đồng bộ.
+- Source ID and object key within permitted scope.
+- Linked local account ID.
+- Operation type: lookup, authentication, create, update, suspend, or remove permissions.
+- Source observation time and target confirmation time.
+- Related mapping or policy version.
+- Correlation ID, outcome, and error reason.
+- Completeness status of the sync run.
 
-Không ghi mật khẩu, bind credential, access token hoặc refresh token nguyên vẹn vào log. Cũng không chép toàn bộ hồ sơ directory vào mỗi sự kiện khi chỉ cần một tham chiếu để điều tra.
+Do not log raw passwords, bind credentials, access tokens, or refresh tokens. Also do not copy entire directory profiles into every event when only a reference is needed for investigation.
 
-### 15.1. Các chỉ số vận hành có ý nghĩa
+### 15.1. Meaningful operational metrics
 
-| Chỉ số hoặc tín hiệu | Điều nó giúp phát hiện |
+| Metric or signal | What it helps detect |
 | --- | --- |
-| Độ trễ từ nguồn tới trạng thái xác nhận tại đích | Thay đổi quyền bị lan truyền chậm |
-| Số tài khoản đích chưa đạt trạng thái mong muốn | Provisioning còn lỗi hoặc cần đối soát |
-| Số kết quả tra cứu mơ hồ | Scope hoặc tính duy nhất không đúng |
-| Lỗi xác thực của tài khoản connector | Bí mật hoặc quyền connector có vấn đề |
-| Tăng đột biến số đối tượng biến mất | Lỗi filter, quyền đọc, phân trang hoặc thay đổi lớn tại nguồn |
-| Số thay đổi mapping và phạm vi nguồn | Khả năng mở rộng quyền ngoài dự kiến |
-| Tỷ lệ timeout và giới hạn nguồn | Quá tải hoặc phụ thuộc không ổn định |
+| Latency from source to confirmed target state | Permission changes propagating slowly |
+| Count of target accounts not yet at desired state | Provisioning errors or reconciliation needed |
+| Count of ambiguous lookup results | Incorrect scope or uniqueness |
+| Connector account authentication errors | Issues with connector secrets or permissions |
+| Sudden spike in disappearing objects | Filter errors, read permissions, pagination, or major source changes |
+| Count of mapping and source scope changes | Unexpected permission expansion |
+| Source timeout and rate-limit rates | Overload or unstable dependency |
 
-Không dùng “connector đang chạy” như bằng chứng rằng mọi tài khoản đã đồng bộ. Một tiến trình khỏe có thể vẫn có hàng đợi lỗi hoặc đọc sai phạm vi.
+Do not use "connector is running" as proof that all accounts are synced. A healthy process can still have a backlog of errors or be reading the wrong scope.
 
-### 15.2. Chẩn đoán theo lớp
+### 15.2. Layer-by-layer diagnosis
 
-| Triệu chứng | Điểm cần kiểm tra |
+| Symptom | Points to check |
 | --- | --- |
-| Không kết nối được directory | Đường mạng, endpoint, DNS, kênh bảo vệ và trạng thái dịch vụ |
-| Kết nối được nhưng không search được | Quyền bind, base, filter, schema và thuộc tính |
-| Tìm được user nhưng đăng nhập thất bại | Cơ chế xác thực người dùng và trạng thái theo tích hợp |
-| Đăng nhập được nhưng thiếu quyền | Membership, mapping, tenant và policy tài nguyên |
-| User đã khóa ở nguồn nhưng còn truy cập | Độ trễ đồng bộ, token, phiên và quyền cục bộ |
-| User mới không xuất hiện | Điều kiện tham gia, filter, phân trang và trạng thái provisioning |
-| Xuất hiện tài khoản trùng | Khóa liên kết, thao tác thử lại và logic cấp phát lần đầu |
-| Lỗi sau khi đổi tên hoặc chuyển nhánh | Dùng DN hoặc username như khóa cố định |
+| Cannot connect to directory | Network path, endpoint, DNS, protected channel, and service status |
+| Connects but cannot search | Bind permissions, base, filter, schema, and attributes |
+| Finds user yet login fails | User authentication mechanism and integration status |
+| Can sign in yet lacks permissions | Memberships, mappings, tenant, and resource policies |
+| User locked at source yet still has access | Sync lag, tokens, sessions, and local permissions |
+| New user does not appear | Participation conditions, filter, pagination, and provisioning status |
+| Duplicate accounts appear | Link keys, retry handling, and first-login provisioning logic |
+| Breaks after rename or branch move | Using DN or username as a fixed key |
 
-Không xử lý mọi lỗi bằng cách tăng quyền cho connector hoặc cấp vai trò quản trị cho người dùng. Cần xác định lớp nào đang thiếu điều kiện và sửa đúng phạm vi.
+Do not fix every error by escalating connector permissions or giving users admin roles. Identify which layer lacks conditions and fix the right scope.
 
-## 16. Quản trị connector và vòng đời tích hợp
+## 16. Connector governance and integration lifecycle
 
-Quyền sửa cấu hình external directory có thể ảnh hưởng tới nhiều tài khoản. Cần quản lý người được phép:
+Permission to edit external directory configurations can affect many accounts. Manage who is allowed to:
 
-- Thêm hoặc thay endpoint nguồn.
-- Đổi nguồn được chấp nhận cho một tenant.
-- Thay base, filter hoặc tập đối tượng được cấp phát.
-- Sửa ánh xạ thuộc tính, nhóm và vai trò.
-- Thay cách xử lý khi user biến mất hoặc nguồn lỗi.
-- Cấp hoặc luân chuyển thông tin xác thực connector.
-- Bật ghi ngược hoặc mở rộng quyền tại directory.
+- Add or swap source endpoints.
+- Change accepted sources for a tenant.
+- Modify base, filter, or provisioned object sets.
+- Edit attribute, group, and role mappings.
+- Change handling when users disappear or sources fail.
+- Issue or rotate connector credentials.
+- Enable write-back or expand directory permissions.
 
-Một tài khoản đọc directory phục vụ một ứng dụng không nên dùng chung không kiểm soát cho nhiều tích hợp. Khi một tích hợp ngừng hoạt động, cần thu hồi bí mật và quyền mà nó không còn cần.
+A directory-reading account serving one application should not be shared uncontrolled across multiple integrations. When an integration is decommissioned, secrets and permissions it no longer needs must be revoked.
 
-### 16.1. Thử thay đổi phạm vi trước khi áp dụng diện rộng
+### 16.1. Preview scope changes before broad application
 
-Một sửa filter nhỏ có thể làm hàng nghìn đối tượng ra khỏi tập đồng bộ. Cần xem trước tác động và kiểm tra những thay đổi lớn trước khi áp dụng chính sách thu hồi tương ứng.
+A small filter edit can drop thousands of objects from the sync set. Preview impact and verify large changes before applying corresponding revocation policies.
 
-Cách xác nhận nên dựa trên quy trình của tổ chức và mức ảnh hưởng, không phải chỉ nhìn cú pháp filter có hợp lệ hay không.
+Verification should be based on organizational workflow and impact level, not just checking whether filter syntax is valid.
 
-### 16.2. Giới hạn sao chép dữ liệu
+### 16.2. Limiting data copying
 
-Chỉ nhập các thuộc tính cần cho mục đích được chấp thuận. Directory có thể chứa thông tin cá nhân, cấu trúc tổ chức và nhóm nhạy cảm không cần thiết cho ứng dụng.
+Import only attributes needed for approved purposes. Directories may contain personal information, organizational structures, and sensitive groups unnecessary for the application.
 
-Quyền đọc, quyền lưu bản sao và quyền phát hành tiếp cho hệ thống khác là những trách nhiệm cần xác định. Một connector đọc được field không có nghĩa mọi client của ứng dụng đều được xem field đó.
+Read permissions, copy-storage permissions, and onward-issuance permissions to other systems are responsibilities to define. A connector being able to read a field does not mean every client of the application is allowed to see that field.
 
-### 16.3. Ngừng liên kết nguồn
+### 16.3. Decommissioning a source link
 
-Khi kết thúc tích hợp, cần xử lý các liên kết, tài khoản, quyền và phiên thuộc nguồn đó theo policy. Không chỉ xóa cấu hình endpoint rồi để tài khoản cục bộ tiếp tục hoạt động ngoài sự quản lý.
+When ending an integration, handle links, accounts, permissions, and sessions belonging to that source per policy. Do not just delete the endpoint configuration and leave local accounts operating unmanaged.
 
-Nếu còn lý do hợp lệ để giữ một tài khoản, cần chuyển quyền sở hữu hoặc cơ chế xác thực qua quy trình rõ ràng. Không tự biến mọi tài khoản liên kết thành tài khoản mật khẩu cục bộ.
+If valid reasons exist to keep an account, transfer ownership or authentication mechanisms via a clear workflow. Do not automatically turn all federated accounts into local-password accounts.
 
-## 17. Ma trận kiểm tra tích hợp
+## 17. Integration verification matrix
 
-Bảng sau là thiết kế kiểm tra cho một triển khai, không phải kết quả đã chạy trên directory thực tế:
+The table below is a test design for a deployment, not results executed on a live directory:
 
-| Trường hợp | Kết quả cần kiểm chứng |
+| Case | Outcome to verify |
 | --- | --- |
-| User hợp lệ từ đúng nguồn và tenant | Được xử lý theo policy tham gia và quyền tài nguyên |
-| Cùng username ở hai nguồn | Không gắn nhầm tài khoản |
-| Email đổi hoặc được cấp lại | Không tự chuyển quyền của người cũ |
-| Entry đổi DN nhưng giữ cùng định danh nguồn | Liên kết không bị mất hoặc tạo trùng sai |
-| Đối tượng mới cùng tên đối tượng đã xóa | Không tự kế thừa quyền cũ |
-| Tra cứu trả nhiều kết quả | Không chọn tùy ý entry đầu |
-| Filter nhận giá trị có ký tự đặc biệt | Input được xử lý như dữ liệu theo API và hợp đồng |
-| Mật khẩu rỗng ở luồng name/password bind | Không tạo phiên đã xác thực |
-| Kênh bảo vệ không thiết lập được | Không tự gửi bí mật theo đường yếu hơn |
-| Nguồn timeout hoặc thiếu quyền đọc | Không coi là kết quả xác thực thành công |
-| Lần đồng bộ chưa đầy đủ | Không suy ra mọi đối tượng chưa thấy đã bị xóa |
-| Sự kiện kích hoạt cũ đến sau vô hiệu hóa mới | Không làm sống lại tài khoản sai |
-| Thử lại sau phản hồi bị mất | Không tạo tài khoản trùng hoặc quyền lặp ngoài ý định |
-| Gỡ nhóm tại nguồn | Quyền do mapping đó sinh ra thay đổi theo mục tiêu thu hồi |
-| Nguồn vô hiệu hóa user | Các đường đăng nhập, phiên và token được xử lý theo thiết kế |
-| Nhóm đối tác tên Administrators | Chỉ nhận quyền trong mapping được duyệt |
-| Nguồn bị ngừng liên kết | Không để lại đường truy cập vô chủ |
+| Valid user from right source and tenant | Processed per participation policy and resource permissions |
+| Same username in two sources | Accounts are not mismatched |
+| Email changed or reassigned | Does not automatically transfer old person's permissions |
+| Entry changes DN while keeping source identifier | Link is not lost or falsely duplicated |
+| New object has deleted object's name | Does not automatically inherit old permissions |
+| Lookup returns multiple results | Does not arbitrarily pick the first entry |
+| Filter receives value with special characters | Input treated as data per API and contract |
+| Empty password in name/password bind flow | Does not create an authenticated session |
+| Protected channel fails to establish | Does not automatically send secrets over weaker path |
+| Source times out or lacks read permission | Not treated as a successful authentication result |
+| Incomplete sync run | Does not infer all unseen objects were deleted |
+| Old activation event arrives after new disable | Does not improperly resurrect account |
+| Retry after lost response | Does not create duplicate accounts or unintended repeated permissions |
+| Group removed at source | Permissions derived from that mapping change within revocation targets |
+| Source disables user | Login paths, sessions, and tokens handled per design |
+| Partner group named Administrators | Receives only permissions in approved mappings |
+| Source unlinked | Leaves no ownerless access paths behind |
 
-Cần kiểm tra cả bằng chứng và lý do. Ví dụ, một yêu cầu bị từ chối do API đang tắt chưa chứng minh mapping nhóm đúng; một lần đăng nhập thành công bằng tài khoản cục bộ chưa chứng minh đường xác thực external directory đang hoạt động.
+Verify both evidence and reasons. For instance, a rejected request due to a disabled API does not prove group mapping is correct; a successful login via a local account does not prove the external directory authentication path is working.
 
-## 18. Bài tập phân tích
+## 18. Analysis exercises
 
-### Tình huống 1: Tìm thấy user nên cấp phiên
+### Scenario 1: Found user, so issued a session
 
-Ứng dụng dùng tài khoản kỹ thuật để search username. Nếu có entry, nó cấp phiên cho người nhập username đó mà không kiểm tra thêm.
+An application uses a technical account to search usernames. If an entry exists, it issues a session to whoever entered that username without further checks.
 
-**Phân tích:** Search chỉ chứng minh connector đọc được dữ liệu. Người dùng chưa chứng minh quyền kiểm soát danh tính. Cần cơ chế xác thực phù hợp và tiếp tục kiểm tra điều kiện tham gia, không dùng kết quả lookup thay kết quả đăng nhập.
+**Analysis:** Search only proves the connector can read data. The user has not proved control of the identity. An appropriate authentication mechanism and continued participation checks are needed; do not substitute lookup results for login results.
 
-### Tình huống 2: Một lần đọc thiếu làm đình chỉ hàng loạt
+### Scenario 2: Incomplete read causes mass suspension
 
-Directory có nhiều trang user. Connector gặp lỗi sau trang đầu nhưng vẫn so sánh với danh sách cục bộ và đình chỉ mọi user chưa thấy.
+The directory has multiple pages of users. The connector errors after the first page yet still compares against the local list and suspends every unseen user.
 
-**Phân tích:** Lần đọc chưa đầy đủ bị coi là trạng thái nguồn hoàn chỉnh. Cần ghi nhận lỗi, giữ phạm vi và điều kiện áp dụng chính sách đối soát; không suy ra việc xóa hoặc hết tư cách từ kết quả thiếu.
+**Analysis:** An incomplete read was treated as complete source state. Errors must be recorded, keeping scope and reconciliation policy conditions intact; do not infer deletion or loss of eligibility from incomplete results.
 
-### Tình huống 3: Đổi email tạo tài khoản mới
+### Scenario 3: Changing email creates a new account
 
-Ứng dụng dùng email làm khóa duy nhất để đối chiếu external directory. Nhân viên đổi email và nhận một tài khoản cục bộ khác.
+The application uses email as the unique key to match the external directory. An employee changes email and gets a different local account.
 
-**Phân tích:** Thuộc tính có thể thay đổi đã được dùng như định danh ổn định. Cần khóa nguồn phù hợp và quá trình sửa liên kết có kiểm chứng, đồng thời kiểm tra các quyền và dữ liệu ở tài khoản trùng.
+**Analysis:** A mutable attribute was used as a stable identifier. Proper source keys and a verified link-updating process are required, along with auditing permissions and data on duplicate accounts.
 
-### Tình huống 4: Đã gỡ user tại nguồn nhưng API còn nhận token
+### Scenario 4: Removed user at source, yet API still accepts token
 
-Ứng dụng chỉ kiểm tra external directory khi đăng nhập. Một access token được phát hành trước đó vẫn được API chấp nhận trong thời hạn của nó.
+The application checks the external directory only at login. A previously issued access token continues to be accepted by APIs within its lifetime.
 
-**Phân tích:** Thay đổi nguồn chưa tự tác động tới mọi đường truy cập. Cần xem lại mục tiêu thu hồi, quản lý token và phiên, cùng cơ chế kiểm tra trạng thái tại API hoặc policy theo thiết kế.
+**Analysis:** Source changes do not automatically affect every access path. Revocation targets, token and session management, and status-checking mechanisms at APIs or policies must be reviewed per design.
 
-### Tình huống 5: Đối tác cấp nhóm quản trị cùng tên
+### Scenario 5: Partner grants admin group with matching name
 
-Đối tác thêm một user vào nhóm Administrators. Ứng dụng nhận tên nhóm và cấp quyền quản trị toàn nền tảng.
+A partner adds a user to group Administrators. The application sees the group name and grants platform-wide administration rights.
 
-**Phân tích:** Ứng dụng đã trao quá nhiều thẩm quyền cho nhóm ngoài và bỏ mất scope. Cần mapping theo nguồn, định danh nhóm và tenant; quyền quản trị nền tảng phải có căn cứ cấp riêng.
+**Analysis:** The application granted too much authority to an external group and omitted scoping. Mappings by source, group identifier, and tenant are needed; platform administration rights must have a separate granting basis.
 
-## 19. Những điều người học cần làm được
+## 19. What learners should be able to do
 
-Người học cần phân biệt external directory với IdP và kho cục bộ, xác định đường tra cứu, xác thực, provisioning và phân quyền trong một kiến trúc cụ thể.
+Learners should distinguish external directories from IdPs and local stores, and identify lookup, authentication, provisioning, and authorization paths in a concrete architecture.
 
-Với mỗi tích hợp, cần chỉ rõ khóa liên kết, ownership từng loại dữ liệu, phạm vi connector, semantics nhóm và hành vi khi nguồn lỗi. Khi có thay đổi vòng đời, cần theo dõi tác động thực tế tại đích, bao gồm các phiên và thông tin xác thực còn tồn tại.
+For each integration, specify link keys, ownership of each data type, connector scope, group semantics, and behavior when the source fails. When lifecycle changes occur, track real impact at targets, including remaining sessions and credentials.
 
-Một external directory giúp tái sử dụng danh tính và quản lý tập trung, nhưng sự nhất quán về quyền chỉ có được khi ranh giới tin cậy, đồng bộ và thu hồi được thiết kế rõ ràng và kiểm chứng trên các đường truy cập thực tế.
+An external directory helps reuse identities and centralize management, yet permission consistency is achieved only when trust boundaries, synchronization, and revocation are clearly designed and verified across real access paths.

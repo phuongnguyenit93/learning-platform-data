@@ -1,168 +1,168 @@
-# Service enumeration và fingerprinting trong kiểm thử bảo mật mạng
+# Service Enumeration and Fingerprinting in Network Security Testing
 
-## 1. Service enumeration và fingerprinting là gì?
+## 1. What Are Service Enumeration and Fingerprinting?
 
-Khi kiểm tra an toàn một mạng, việc biết một địa chỉ IP đang hoạt động mới chỉ là bước đầu. Người kiểm thử cần biết tại các điểm truy cập được phép có những **dịch vụ nào đang lắng nghe**, chúng giao tiếp bằng giao thức gì, đang dùng cấu hình hay phần mềm nào, và liệu tình trạng đó có khớp với danh mục tài sản/chính sách bảo mật hay không.
+When assessing a network's security, knowing an IP address is active is only the first step. Testers need to know **which services are listening** at authorized access points, what protocols they speak, what software or configurations they run, and whether that state aligns with the asset inventory and security policy.
 
-**Service enumeration** (liệt kê dịch vụ) là quá trình nhận diện và mô tả các dịch vụ quan sát được qua mạng: endpoint, cổng, giao thức, trạng thái truy cập, kiểu phản hồi, tên máy/virtual host, chức năng dự đoán và những đặc điểm cấu hình liên quan.
+**Service enumeration** is the process of identifying and describing observable network services: endpoints, ports, protocols, access states, response behaviors, hostnames/virtual hosts, inferred functions, and relevant configuration traits.
 
-**Fingerprinting** (nhận diện dấu vân tay) là quá trình suy luận đặc tính của thiết bị, hệ điều hành, ứng dụng hoặc phiên bản dựa trên mẫu phản hồi, banner, thông số bắt tay, chứng chỉ, HTTP headers, giao thức ứng dụng hoặc nhiều dấu hiệu ghép lại.
+**Fingerprinting** is the process of inferring characteristics of a device, operating system, application, or version from response patterns, banners, handshake parameters, certificates, HTTP headers, application protocols, or combinations of signals.
 
-Trong chương **Kiểm thử và xác minh bảo mật mạng** của module **SECURITY_NETWORK_SECURITY**, kỹ năng này giúp kiểm chứng hiệu quả của phân đoạn mạng, firewall, VPN, IDS/IPS, DNS security, Wi-Fi và kiểm soát truy cập cloud. Một hệ thống cấu hình phòng vệ tốt cần **biết và quản lý** những dịch vụ nào đang lộ ra theo từng vùng truy cập; đồng thời phải tránh việc người ngoài dễ dàng thu được thông tin nhạy cảm từ giao diện quản trị hoặc phiên bản phần mềm.
+In the **Network Security Testing and Verification** chapter of the **SECURITY_NETWORK_SECURITY** module, this skill validates the effectiveness of network segmentation, firewalls, VPNs, IDS/IPS, DNS security, Wi-Fi, and cloud access controls. A well-defended system must **know and govern** which services are exposed per access zone, while preventing outsiders from easily harvesting sensitive details from admin interfaces or software versions.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt host discovery, port scanning, service enumeration, version detection, OS/device fingerprinting và vulnerability assessment.
-- Chọn cách quan sát thụ động hoặc kiểm thử chủ động phù hợp với mục đích và phạm vi được phép.
-- Diễn giải trạng thái TCP/UDP, banner, TLS certificate, SSH host key, HTTP response và DNS metadata mà không kết luận quá mức.
-- Dùng các ví dụ lệnh Nmap, curl, OpenSSL, dig và các nguồn log để quan sát dịch vụ trong lab hoặc hệ thống được phép.
-- Tương quan kết quả với asset inventory, cấu hình firewall, CMDB, Kubernetes/cloud control plane và telemetry.
-- Thiết kế quy trình đo lường trước/sau khi hardening, phát hiện cấu hình ngoài baseline, lưu bằng chứng và báo cáo mức tin cậy.
-- Hiểu rủi ro của việc truy vấn dịch vụ thật: tải, log, IDS/IPS alert, lockout, thiết bị cũ dễ lỗi và rò rỉ dữ liệu nhạy cảm.
+- Distinguish host discovery, port scanning, service enumeration, version detection, OS/device fingerprinting, and vulnerability assessment.
+- Choose passive observation or active testing appropriate to the goal and authorized scope.
+- Interpret TCP/UDP states, banners, TLS certificates, SSH host keys, HTTP responses, and DNS metadata without over-concluding.
+- Use sample Nmap, curl, OpenSSL, dig commands, and log sources to observe services in a lab or authorized system.
+- Correlate results with asset inventories, firewall configurations, CMDBs, Kubernetes/cloud control planes, and telemetry.
+- Design before/after hardening measurement workflows, detect out-of-baseline configs, preserve evidence, and report confidence levels.
+- Understand risks of querying live services: load, logs, IDS/IPS alerts, lockouts, fragile legacy devices, and sensitive-data leakage.
 
-> **Nguyên tắc:** Phát hiện một cổng đang mở không đồng nghĩa đã biết chắc dịch vụ, phiên bản hay lỗ hổng. Mọi kết luận cần có **điểm quan sát, bằng chứng, mức độ chắc chắn và phạm vi áp dụng**.
+> **Principle:** Discovering an open port does not mean the service, version, or vulnerability is known for certain. Every conclusion requires an **observation vantage point, evidence, confidence level, and applicability scope**.
 
-## 2. Phân biệt các công đoạn kiểm thử
+## 2. Distinguishing Testing Stages
 
-| Công đoạn | Câu hỏi chính | Đầu ra thường thấy | Điều chưa chứng minh |
+| Stage | Primary Question | Typical Output | What Remains Unproven |
 |---|---|---|---|
-| Asset discovery | Có những IP, FQDN hoặc thiết bị nào thuộc phạm vi? | Inventory sơ bộ, địa chỉ và hostname | Mọi host đều trả lời ping hay đang bật dịch vụ |
-| Host discovery | Host có dấu hiệu reachable không? | ICMP/ARP/TCP response, telemetry | Không phản hồi nghĩa là host không tồn tại |
-| Port scanning | Từ một vị trí, cổng/giao thức có phản hồi thế nào? | TCP open/closed/filtered, UDP open/filtered | Phần mềm chạy trên cổng và mức độ an toàn |
-| **Service enumeration** | Endpoint đó nói giao thức/ứng dụng gì? | HTTP, SSH, DNS, SMTP, SNMP, TLS, thông tin endpoint | Độ chính xác tuyệt đối của tên/phiên bản |
-| **Fingerprinting** | Các phản hồi gợi ý loại phần mềm, phiên bản, OS hay thiết bị nào? | Banner, TLS stack characteristics, OS hints, product signatures | Hệ điều hành hoặc bản phát hành chắc chắn, nhất là qua proxy |
-| Configuration assessment | Dịch vụ có được hardening theo baseline không? | TLS versions, anonymous access, authentication, ACL, headers | Có thể khai thác được hay không |
-| Vulnerability assessment | Có dấu hiệu CVE hoặc điểm yếu phù hợp không? | Phát hiện cần xác minh, mức ưu tiên | CVE áp dụng và khai thác được chỉ vì banner trùng |
-| Penetration test | Kiểm chứng tác động của điểm yếu trong phạm vi được phép | Bằng chứng tác động theo rules of engagement | Không được tự mở rộng phạm vi hoặc thử phá hoại |
+| Asset discovery | Which IPs, FQDNs, or devices belong in scope? | Preliminary inventory, addresses, hostnames | Whether hosts reply to ping or run active services |
+| Host discovery | Does a host appear reachable? | ICMP/ARP/TCP responses, telemetry | No response does not mean the host does not exist |
+| Port scanning | From one vantage, how do ports/protocols respond? | TCP open/closed/filtered, UDP open/filtered | Which software runs on the port and how secure it is |
+| **Service enumeration** | What protocol/application does the endpoint speak? | HTTP, SSH, DNS, SMTP, SNMP, TLS, endpoint metadata | Exact certainty of product name/version |
+| **Fingerprinting** | What software, version, OS, or device do responses suggest? | Banners, TLS stack traits, OS hints, product signatures | Definitive OS or release, especially behind proxies |
+| Configuration assessment | Is the service hardened to baseline? | TLS versions, anonymous access, auth, ACLs, headers | Whether a weakness is exploitable |
+| Vulnerability assessment | Are there signs of relevant CVEs or weaknesses? | Findings requiring verification, priority ratings | That a CVE applies and is exploitable from a banner match alone |
+| Penetration test | Verify weakness impact within authorized bounds | Evidence of impact per Rules of Engagement | Never auto-expand scope or perform destructive tests |
 
-Quy trình thông thường: **inventory → xác định phạm vi → kiểm tra reachability/cổng → enumeration → fingerprinting → xác minh cấu hình và phiên bản → đánh giá rủi ro → kiểm tra lại sau khắc phục**. Không phải lúc nào cũng cần chủ động quét: môi trường production nhạy cảm có thể ưu tiên telemetry, config API và log sẵn có.
+Typical workflow: **inventory → scoping → reachability/port checks → enumeration → fingerprinting → config and version verification → risk evaluation → post-remediation retest**. Active scanning is not always required: sensitive production environments may prioritize existing telemetry, config APIs, and logs.
 
-### 2.1. Một endpoint không phải một dịch vụ độc lập
+### 2.1. An Endpoint Is Not a Standalone Service
 
-Cần phân biệt:
+Distinguish carefully:
 
-- **Socket/port:** `192.0.2.10:443/tcp` là điểm truy cập ở tầng vận chuyển, chưa chắc ứng dụng phía sau là web server thuần túy.
-- **Giao thức:** cổng 443 thường là HTTPS, nhưng có thể là một dịch vụ dùng TLS khác hoặc proxy. Một giao thức có thể chạy trên cổng phi chuẩn.
-- **Service instance:** một Nginx hoặc load balancer có thể phục vụ nhiều virtual host bằng Host header/SNI, mỗi tên miền dẫn đến ứng dụng khác.
-- **Backend:** response có thể do CDN/WAF/proxy tạo, không nhất thiết phản ánh phiên bản ứng dụng hoặc OS backend.
-- **Đường truy cập:** cùng endpoint có thể xuất hiện khác nhau tùy nguồn trong VPN, management VLAN, Internet hoặc cloud VPC.
+- **Socket/port:** `192.0.2.10:443/tcp` is a transport access point; the process behind it is not guaranteed to be a plain web server.
+- **Protocol:** port 443 is commonly HTTPS, yet may serve another TLS-wrapped protocol or proxy. Protocols can run on non-standard ports.
+- **Service instance:** one Nginx or load balancer can serve multiple virtual hosts via Host header/SNI, routing each domain to a different app.
+- **Backend:** responses may come from a CDN/WAF/proxy and do not necessarily reflect backend app or OS versions.
+- **Access path:** the same endpoint may appear differently from VPN, management VLAN, Internet, or cloud VPC sources.
 
-Do đó, record enumeration nên chứa **nguồn kiểm thử + destination IP/port/protocol + FQDN/SNI (nếu có) + thời gian UTC + kết quả**.
+Therefore, enumeration records should capture **test source + destination IP/port/protocol + FQDN/SNI (if applicable) + UTC time + result**.
 
-## 3. Nhìn từ góc độ phòng thủ: tại sao cần enumeration?
+## 3. Defensive Perspective: Why Enumeration Matters
 
-Một inventory cấu hình cho biết **dịch vụ đáng ra phải bật**; enumeration từ từng vùng truy cập cho biết **dịch vụ thực sự có thể quan sát** ở thời điểm kiểm thử. Hai nguồn không phải lúc nào trùng nhau.
+A configuration inventory shows **what services ought to be enabled**; enumeration from each access zone shows **what services are actually observable** at test time. The two do not always align.
 
-Ví dụ một firewall có thể chỉ cho phép HTTPS từ mạng quản trị, nhưng policy ở interface IPv6 lại chưa được áp dụng. Nếu chỉ thử từ subnet IPv4 nội bộ, nhóm vận hành sẽ bỏ sót đường truy cập qua IPv6. Tương tự, một load balancer có thể lộ trang quản trị qua địa chỉ private trong VPN mà mạng người dùng thông thường vẫn truy cập được.
+For instance, a firewall might restrict HTTPS to the management network on IPv4 while leaving IPv6 interface policies unapplied. Testing only from an internal IPv4 subnet would miss the IPv6 exposure. Likewise, a load balancer could expose an admin page on a private VPN IP reachable from regular user networks.
 
-Các mục tiêu phòng vệ thường gặp:
+Common defensive goals:
 
-1. **Giảm attack surface:** phát hiện Telnet, HTTP quản trị plaintext, FTP, cổng debug, API không cần thiết, dịch vụ thừa.
-2. **Xác minh segmentation:** user network không đến được management plane; app segment chỉ được truy cập database theo quy tắc.
-3. **Kiểm chứng firewall/ACL:** trạng thái nhìn thấy từ các nguồn có khớp rule dự kiến không?
-4. **Kiểm chứng hardening:** chỉ giao thức và phiên bản TLS phù hợp, không có cổng legacy sau migration.
-5. **Nhận diện drift:** sau reboot, firmware upgrade, triển khai container/cloud hoặc thay rule, dịch vụ có đổi khác không?
-6. **Chuẩn bị incident response:** khi phát hiện lưu lượng bất thường, biết endpoint thực sự phục vụ gì để điều phối đúng owner.
+1. **Attack surface reduction:** uncover Telnet, plaintext HTTP admin UIs, FTP, debug ports, unneeded APIs, and leftover services.
+2. **Segmentation verification:** confirm user networks cannot reach the management plane and app segments reach databases only per policy.
+3. **Firewall/ACL validation:** check whether observed states from each source match intended rules.
+4. **Hardening verification:** ensure only approved TLS protocols/versions are active, with no legacy ports left post-migration.
+5. **Drift detection:** confirm services did not change unexpectedly after reboots, firmware upgrades, container/cloud deploys, or rule edits.
+6. **Incident response readiness:** know what an endpoint actually serves when anomalous traffic appears so owners can be engaged quickly.
 
-**Phát hiện cổng mở ≠ lỗ hổng.** Lỗ hổng phụ thuộc phiên bản phần mềm thực, cấu hình, đường truy cập, quyền, độ phơi bày, biện pháp giảm thiểu và điều kiện khai thác. Một dịch vụ không hiển thị ở điểm kiểm thử cũng chưa chắc đã tắt trên toàn mạng.
+**Open port ≠ vulnerability.** Vulnerability depends on actual software build, configuration, access path, privileges, exposure, mitigations, and exploitability conditions. Nor does a service hidden from one test point prove it is disabled across the network.
 
-## 4. Phương pháp thụ động và chủ động
+## 4. Passive vs. Active Methods
 
-### 4.1. Passive enumeration
+### 4.1. Passive Enumeration
 
-Quan sát từ dữ liệu đã được tổ chức cho phép thu thập mà không tạo traffic truy vấn bổ sung tới dịch vụ đang kiểm tra:
+Observe from data the organization already authorizes collecting without generating extra query traffic toward tested services:
 
-- NetFlow/IPFIX, firewall session logs, VPC flow logs để thấy các 5-tuple và lưu lượng hai chiều.
-- PCAP/TAP/SPAN từ cảm biến đã triển khai, phân tích TCP handshake, TLS metadata, DNS, HTTP plaintext khi có.
-- DHCP/IPAM/CMDB, container orchestration, cloud inventory API và load balancer target groups.
-- Reverse proxy/API gateway logs, TLS termination logs, service mesh telemetry.
-- IDS/IPS/NDR detections để đánh dấu phiên có hành vi khác thường.
+- NetFlow/IPFIX, firewall session logs, and VPC flow logs to see 5-tuples and bidirectional flows.
+- PCAP/TAP/SPAN from deployed sensors to inspect TCP handshakes, TLS metadata, DNS, and plaintext HTTP where present.
+- DHCP/IPAM/CMDB, container orchestration, cloud inventory APIs, and load balancer target groups.
+- Reverse proxy/API gateway logs, TLS termination logs, and service mesh telemetry.
+- IDS/IPS/NDR detections flagging unusual session behavior.
 
-Ưu điểm là ít làm tăng tải cho dịch vụ. Giới hạn: **không có traffic không đồng nghĩa không có dịch vụ**; inventory có thể cũ; telemetry có sampling/drop; traffic TLS được mã hóa; một sensor chỉ quan sát được một phần mạng.
+The advantage is minimal added service load. Limitations: **no traffic does not mean no service**; inventories can be stale; telemetry may sample/drop packets; TLS encrypts payloads; a single sensor sees only part of the network.
 
-### 4.2. Active enumeration
+### 4.2. Active Enumeration
 
-Tạo những yêu cầu giới hạn và được phê duyệt để kiểm tra phản hồi trực tiếp: kết nối TCP, giao tiếp giao thức, kiểm tra TLS handshake, HTTP HEAD/GET một endpoint công khai nội bộ, DNS query hay đọc banner được server tự gửi.
+Generate bounded, approved requests to inspect direct responses: TCP connections, protocol handshakes, TLS inspection, HTTP HEAD/GET on internal public endpoints, DNS queries, or reading server-emitted banners.
 
-Ưu điểm: kiểm tra được reachability theo vị trí, thu thông tin giao thức mà inventory không có. Rủi ro: có thể kích hoạt IDS/IPS, làm tải tăng, bị rate limiting, ghi log nhạy cảm hoặc ảnh hưởng appliance cũ. Các bài kiểm thử chủ động cần **rules of engagement** (RoE) mô tả cụ thể mục đích, nguồn, đích, thời gian, cường độ và cách dừng khi có sự cố.
+Advantages: tests reachability by location and gathers protocol details missing from inventories. Risks: may trigger IDS/IPS, add load, hit rate limits, log sensitive data, or crash legacy appliances. Active tests require **Rules of Engagement** (RoE) detailing purpose, sources, targets, timing, intensity, and incident stop procedures.
 
-| Tiêu chí | Passive | Active |
+| Criterion | Passive | Active |
 |---|---|---|
-| Traffic bổ sung tới target | Không hoặc tối thiểu với hoạt động quan sát | Có |
-| Khả năng thấy dịch vụ chưa có lưu lượng | Thấp | Có thể kiểm tra |
-| Mức ảnh hưởng production | Thường thấp hơn, nhưng capture/log có chi phí | Phụ thuộc tốc độ và nội dung probe |
-| Kết quả phụ thuộc điểm quan sát | Có | Có, gồm cả ACL/routing/firewall từ nguồn thử |
-| Dễ nhầm với traffic tấn công | Thấp nếu chỉ đọc dữ liệu sẵn có | Có thể bị IPS/WAF nhận diện như reconnaissance |
-| Khả năng thấy cấu hình backend | Giới hạn | Giới hạn; proxy/WAF có thể trả thay |
+| Extra traffic to target | None or minimal during observation | Yes |
+| Ability to see idle services | Low | Can probe directly |
+| Production impact risk | Usually lower, though capture/logging has cost | Depends on probe rate and payload |
+| Vantage-point dependence | Yes | Yes, including ACLs/routing/firewalls from source |
+| Risk of confusion with attack traffic | Low when reading existing data | May trigger IPS/WAF reconnaissance alerts |
+| Visibility into backend config | Limited | Limited; proxy/WAF may reply instead |
 
-Không dùng kỹ thuật lẩn tránh giám sát hoặc cố che nguồn kiểm thử trong một bài kiểm tra hardening thông thường. Thay vào đó, phối hợp SOC, ghi change/test ID và đối chiếu alert để kiểm tra chính quy trình giám sát.
+Do not use evasion techniques or hide scan sources during routine hardening checks. Instead, coordinate with the SOC, log change/test IDs, and correlate alerts to validate monitoring workflows as well.
 
-## 5. Xác định phạm vi trước khi kiểm thử
+## 5. Scoping Before Testing
 
-Một tác vụ enumeration có thể rất nhỏ hoặc vô tình trở thành quét toàn bộ hệ thống. Trước khi bắt đầu cần thống nhất:
+An enumeration task can stay tiny or accidentally turn into a network-wide sweep. Before starting, align on:
 
-- **Ai phê duyệt:** người sở hữu tài sản, security owner, vận hành network/SOC và đầu mối dừng kiểm thử.
-- **Phạm vi:** IP/CIDR, hostname, cổng, giao thức, interface, cloud account/region và môi trường (lab, staging, production).
-- **Nguồn phép thử:** máy kiểm thử, management subnet, vị trí qua VPN và những vùng truy cập cần so sánh.
-- **Thời gian:** cửa sổ kiểm thử, thời điểm có tải thấp, deadline và giới hạn tốc độ/đồng thời.
-- **Mức hoạt động:** chỉ đọc banner, TLS handshake, HTTP headers, DNS queries; không thực hiện đăng nhập thử hàng loạt, brute force, khai thác hoặc chạy script có tác động.
-- **Dịch vụ ngoại lệ:** PLC/OT, thiết bị y tế, mạng không dây nhạy cảm, thiết bị end-of-life hoặc rate-limited appliances cần phương pháp riêng.
-- **Điều kiện dừng:** latency/loss tăng, sự cố ứng dụng, rate limit, IDS/IPS phản ứng không mong muốn hoặc owner yêu cầu.
-- **Bằng chứng:** thời gian UTC, công cụ/phiên bản, command/parameters, nguồn scan, output, logs, giới hạn và nơi lưu bảo vệ.
+- **Approvers:** asset owners, security owners, network/SOC operations, and stop-authority contacts.
+- **Scope:** IPs/CIDRs, hostnames, ports, protocols, interfaces, cloud accounts/regions, and environment (lab, staging, production).
+- **Test sources:** test host, management subnet, VPN vantage, and zones to compare.
+- **Timing:** test window, off-peak hours, deadlines, and rate/concurrency caps.
+- **Activity depth:** banner reads, TLS handshakes, HTTP headers, DNS queries only; no bulk login attempts, brute force, exploitation, or impactful scripts.
+- **Excluded services:** PLCs/OT, medical devices, sensitive wireless networks, end-of-life gear, or rate-limited appliances needing custom methods.
+- **Stop conditions:** rising latency/loss, application errors, rate limiting, unintended IDS/IPS reactions, or owner request.
+- **Evidence:** UTC timestamps, tools/versions, commands/parameters, scan source, outputs, logs, limitations, and secure storage location.
 
-### 5.1. Mô hình phạm vi
+### 5.1. Scope Model
 
 ~~~mermaid
 flowchart LR
-    I["CMDB, IPAM, scope đã phê duyệt"] --> P["Kế hoạch kiểm thử giới hạn"]
-    P --> S1["Nguồn: management zone"]
-    P --> S2["Nguồn: user zone"]
-    P --> S3["Nguồn: VPN hoặc cloud segment"]
-    S1 --> T["Endpoint được phép kiểm tra"]
+    I["CMDB, IPAM, approved scope"] --> P["Bounded test plan"]
+    P --> S1["Source: management zone"]
+    P --> S2["Source: user zone"]
+    P --> S3["Source: VPN or cloud segment"]
+    S1 --> T["Authorized endpoint under test"]
     S2 --> T
     S3 --> T
-    T --> R["Record có source, UTC, endpoint, bằng chứng"]
-    R --> V["Đối chiếu firewall, service owner, baseline"]
-    V --> F["Finding và kiểm tra lại sau sửa"]
+    T --> R["Record with source, UTC, endpoint, evidence"]
+    R --> V["Reconcile firewall, service owner, baseline"]
+    V --> F["Findings and post-fix retest"]
 ~~~
 
-Với mục tiêu kiểm chứng segmentation, **cùng đích nhưng nhiều nguồn thử** thường hữu ích hơn quét vô số cổng từ một nguồn.
+For verifying segmentation, **one target tested from multiple sources** is typically more valuable than scanning thousands of ports from one source.
 
-## 6. TCP port scanning và ý nghĩa trạng thái
+## 6. TCP Port Scanning and State Meanings
 
-TCP thiết lập kết nối thông thường qua SYN → SYN-ACK → ACK. Nhưng trạng thái mà công cụ ghi nhận phụ thuộc kiểu scan, network path, firewall, timeout, rate limiting và phiên bản công cụ.
+TCP normally establishes connections via SYN → SYN-ACK → ACK. Yet the state a tool reports depends on scan type, network path, firewalls, timeouts, rate limiting, and tool version.
 
-| Trạng thái Nmap | Ý nghĩa thực dụng | Giới hạn |
+| Nmap State | Practical Meaning | Limitations |
 |---|---|---|
-| `open` | Có phản hồi phù hợp với cổng TCP đang chấp nhận kết nối hoặc UDP trả lời theo probe | Chưa chứng minh dịch vụ/phiên bản chính xác |
-| `closed` | Công cụ nhận phản hồi phù hợp với không có listener hoặc từ chối ở cổng | Có thể do thiết bị trung gian sinh phản hồi |
-| `filtered` | Không thể xác định open/closed vì lọc hoặc không nhận đủ phản hồi | Host có thể vẫn hoạt động, đường đi có vấn đề |
-| `unfiltered` | Trạng thái lọc có thể xác định nhưng chưa biết open/closed ở một số kiểu scan | Không phải bảo đảm cổng mở |
-| `open|filtered` | Không phân biệt được mở và bị lọc theo kiểu probe | Phổ biến ở UDP hoặc một số scan type |
-| `closed|filtered` | Không phân biệt rõ đóng và lọc | Phụ thuộc kiểu scan, không thường thấy với connect scan |
+| `open` | Response indicates the TCP port accepts connections or UDP replied to the probe | Does not confirm exact service or version |
+| `closed` | Tool received a response consistent with no listener or port rejection | An intermediate device may have generated the reply |
+| `filtered` | Cannot determine open/closed due to filtering or insufficient responses | Host may still be up; path may have issues |
+| `unfiltered` | Filter status determinable by specific probes, but open/closed unknown | Not a guarantee the port is open |
+| `open\|filtered` | Cannot distinguish open from filtered with the probe used | Common for UDP and certain scan types |
+| `closed\|filtered` | Cannot distinguish closed from filtered | Depends on scan type; uncommon with connect scans |
 
-Các trạng thái trên là **nhãn suy luận của Nmap từ phản hồi**, không phải thuộc tính tuyệt đối của thiết bị ở mọi vị trí. Ví dụ `22/tcp open` từ bastion không có nghĩa SSH reachable từ Internet.
+These states are **Nmap inferences from responses**, not immutable properties of the device from every vantage. For example, `22/tcp open` from a bastion does not mean SSH is reachable from the Internet.
 
-**Một số bẫy suy luận:**
+**Common inference traps:**
 
-- Cổng 443 thường dùng TLS/HTTPS, nhưng có thể phục vụ giao thức khác hoặc reverse proxy.
-- Port forwarding/NAT có thể chuyển kết nối tới máy khác, khiến banner thuộc backend khác với IP quan sát.
-- Firewall reject có thể gửi TCP RST làm một cổng trông như `closed`, dù service còn tồn tại phía sau.
-- Một cổng `filtered` không cho biết packet bị chặn ở firewall nào; cần log/PCAP tại nhiều điểm.
-- Rate limiting, SYN cookies, overload và middlebox có thể làm kết quả thay đổi giữa các lần.
-- TCP SYN scan thường cần quyền raw packet; TCP connect scan thường dùng API kết nối của hệ điều hành. Cách chọn ảnh hưởng điều kiện thực hiện và cách ghi log.
+- Port 443 usually carries TLS/HTTPS, but may carry another protocol or reverse proxy.
+- Port forwarding/NAT can redirect connections to another host, returning a banner from a different backend than the observed IP.
+- A firewall reject can send TCP RST, making a port look `closed` even when a service runs behind it.
+- `filtered` does not tell you which firewall dropped packets; multi-point logs/PCAPs are needed.
+- Rate limiting, SYN cookies, overload, and middleboxes can alter outcomes across runs.
+- TCP SYN scans generally need raw packet privileges; TCP connect scans use OS socket APIs. Choice affects execution requirements and logging.
 
-### 6.1. Ví dụ kiểm tra TCP có kiểm soát
+### 6.1. Controlled TCP Check Example
 
-Các lệnh trong bài dùng **địa chỉ dành cho tài liệu** `192.0.2.10`, hostname `app.example.test`, chỉ để minh họa trên lab thuộc quyền quản lý. Không dùng trên hệ thống ngoài phạm vi đã được phê duyệt.
+Commands below use **documentation address** `192.0.2.10` and hostname `app.example.test` strictly for illustration in an authorized lab. Never run against systems outside approved scope.
 
 ~~~bash
-# Quét một host và đúng ba cổng đã được phê duyệt.
-# -sT: TCP connect; -sV: nhận diện service/version bằng probe.
-# --version-light: tập probe gọn hơn, có thể giảm độ chắc chắn.
-# --max-rate và --max-retries: giới hạn một phần tác động.
+# Scan one host and exactly three approved ports.
+# -sT: TCP connect; -sV: service/version probing.
+# --version-light: lighter probe set, which may reduce certainty.
+# --max-rate and --max-retries: partially bound impact.
 nmap -sT -sV --version-light \
   -p 22,80,443 \
   --max-rate 10 --max-retries 1 \
@@ -171,52 +171,52 @@ nmap -sT -sV --version-light \
   192.0.2.10
 ~~~
 
-Lệnh giả định đã có Nmap trên máy kiểm thử và Nmap có thể kết nối đích. `--max-rate` giới hạn tốc độ phát packet ở phần engine phù hợp, **không bảo đảm** tất cả yêu cầu mức ứng dụng tạo bởi `-sV% đều có chung giới hạn chính xác; giới hạn tổng thể còn phụ thuộc script, timeout và độ đồng thời. Với thiết bị nhạy cảm nên giảm phạm vi, thử từng dịch vụ, dùng cấu hình timing thận trọng và theo dõi tài nguyên.
+This assumes Nmap is installed on the test machine and can reach the target. `--max-rate` limits packet emission rate in the relevant engine, **without guaranteeing** that all application-level requests generated by `-sV` share identical pacing; overall load also depends on scripts, timeouts, and concurrency. On sensitive gear, narrow scope, test one service at a time, use cautious timing, and monitor resources.
 
-**Lưu ý về `-sV`:** công cụ có thể gửi nhiều probe có nội dung giao thức để phân biệt sản phẩm/phiên bản. Đây không phải hoạt động hoàn toàn thụ động; một số dịch vụ cũ hoặc ứng dụng tự viết có thể log lỗi hoặc phản ứng khác thường. Trong production cần phê duyệt cường độ và dừng khi hệ thống bị ảnh hưởng.
+**Note on `-sV`:** the tool may send multiple protocol-specific probes to distinguish products/versions. This is not purely passive; legacy services or custom apps may log errors or behave unexpectedly. In production, obtain intensity approval and stop if impact occurs.
 
-### 6.2. Một kết quả giả định
+### 6.2. Hypothetical Output
 
 ~~~text
 Nmap scan report for 192.0.2.10
 PORT    STATE    SERVICE  VERSION
-22/tcp  open     ssh      OpenSSH (version chưa xác minh)
+22/tcp  open     ssh      OpenSSH (version unverified)
 80/tcp  closed   http
-443/tcp open     ssl/http reverse-proxy (chưa rõ phiên bản)
+443/tcp open     ssl/http reverse-proxy (version unknown)
 ~~~
 
-Kết quả chỉ để minh họa cách đọc. Không thể suy luận rằng backend là Linux cụ thể từ một dòng `OpenSSH` hoặc rằng HTTP/443 hoàn toàn an toàn vì port 80 đóng. Cần kiểm tra bản build thực, thông số TLS, chính sách xác thực, CVE applicability và khả năng truy cập từ từng vùng.
+This output is illustrative for reading results. Do not infer a specific Linux distribution from `OpenSSH` or conclude HTTP/443 is completely safe because port 80 is closed. Verify actual package builds, TLS parameters, authentication policies, CVE applicability, and reachability per zone.
 
-### 6.3. Vì sao không nên bắt đầu bằng quét mọi cổng?
+### 6.3. Why Not Start by Scanning All Ports?
 
-Một dải cổng lớn và nhiều host có thể tạo rất nhiều kết nối, log và alert; ở môi trường production, việc đó gây rủi ro và khiến kết quả khó xử lý. Nên bắt đầu từ inventory và danh sách cổng thực sự cần kiểm chứng, rồi mở rộng **chỉ trong phạm vi được duyệt** khi có căn cứ.
+Large port ranges across many hosts generate heavy connection counts, logs, and alerts; in production, that creates risk and noisy data. Start from inventory and the ports that actually need verification, expanding **only within approved scope** when justified.
 
-Không chạy những chức năng tự động thử khai thác, mật khẩu hoặc kiểm tra tính gây gián đoạn chỉ để lấy tên dịch vụ. Enumeration và version detection nên giữ ở mức quan sát/handshake phù hợp mục tiêu.
+Never enable automated exploit, password-guessing, or disruptive checks merely to identify service names. Keep enumeration and version detection at observation/handshake levels aligned with the objective.
 
-## 7. UDP enumeration: tại sao khó kết luận hơn TCP?
+## 7. UDP Enumeration: Why Conclusions Are Harder Than TCP
 
-UDP không có bắt tay ba bước và nhiều dịch vụ **không phản hồi** khi nhận một datagram không hợp lệ. Do đó việc không thấy response có thể là:
+UDP lacks a three-way handshake, and many services **do not reply** to invalid datagrams. Thus receiving no response can mean:
 
-- Dịch vụ đang hoạt động nhưng bỏ qua payload không hợp lệ.
-- Cổng bị firewall chặn hoặc ICMP trả lời bị giới hạn tốc độ.
-- Đường đi bất đối xứng, packet loss hoặc VPN/NAT can thiệp.
-- Server chỉ phản hồi khi nhận đúng cấu trúc protocol.
-- Mạng có rate limit hoặc IDS/IPS chặn probe.
+- The service is running and silently discarded the invalid payload.
+- A firewall dropped the packet or rate-limited ICMP replies.
+- Asymmetric routing, packet loss, or VPN/NAT interfered.
+- The server responds only to validly structured protocol messages.
+- Network rate limits or IDS/IPS blocked probes.
 
-Với UDP, kết quả `open|filtered` khá thường gặp; **không được trình bày như đã xác nhận dịch vụ mở**. Một ICMP Port Unreachable phù hợp có thể cho biết cổng đóng, nhưng phải xét nguồn phát, NAT, firewall và cách công cụ xử lý.
+With UDP, `open|filtered` is common; **never present it as confirmed open**. A matching ICMP Port Unreachable can indicate a closed port, yet source, NAT, firewalls, and tool handling must still be considered.
 
-| Dịch vụ ví dụ | UDP thường dùng | Bằng chứng đáng tin hơn việc “không có ICMP” |
+| Example Service | Common UDP Port | Stronger Evidence Than “No ICMP” |
 |---|---|---|
-| DNS | 53/udp | DNS response hợp lệ với ID, question, flags/rcode |
-| NTP | 123/udp | Bản tin NTP đúng cấu trúc từ server được phép |
-| SNMP | 161/udp | SNMP response phù hợp policy và quyền |
-| DHCP | 67/68/udp | Bản tin giao thức trong segment/VLAN phù hợp |
+| DNS | 53/udp | Valid DNS response with matching ID, question, flags/rcode |
+| NTP | 123/udp | Well-formed NTP packet from authorized server |
+| SNMP | 161/udp | Policy- and permission-compliant SNMP response |
+| DHCP | 67/68/udp | Protocol messages within the appropriate segment/VLAN |
 | QUIC/HTTP/3 | 443/udp | QUIC handshake/transport telemetry, server/client logs |
 
-### 7.1. Ví dụ UDP giới hạn
+### 7.1. Bounded UDP Example
 
 ~~~bash
-# Chỉ trên host DNS/NTP được phép, ba cổng được thống nhất với owner.
+# Only on an authorized DNS/NTP host, three ports agreed with owner.
 nmap -sU -sV --version-light \
   -p 53,123,161 \
   --max-rate 5 --max-retries 1 \
@@ -225,59 +225,59 @@ nmap -sU -sV --version-light \
   192.0.2.10
 ~~~
 
-UDP service probing có thể tạo request không được ứng dụng mong đợi. Trước khi chạy phải xác minh đích có thực sự phục vụ các giao thức trên; không gửi SNMP community mặc định, thử hàng loạt credential hoặc gửi payload có khả năng gây khuếch đại. Các thiết bị nhạy cảm cần phương án kiểm tra qua API/log và thử trong lab trước.
+UDP service probing can send unexpected requests to applications. Before running, verify the target actually serves those protocols; never send default SNMP community strings, test bulk credentials, or send amplification-capable payloads. Sensitive devices require API/log-based checks and lab validation first.
 
-Với DNS, một truy vấn hợp lệ có giới hạn giúp xác định dịch vụ tốt hơn một UDP probe chung:
+For DNS, a bounded compliant query identifies the service better than a generic UDP probe:
 
 ~~~bash
-# Chỉ truy vấn DNS resolver nằm trong phạm vi được duyệt.
+# Query only a DNS resolver inside authorized scope.
 dig @192.0.2.10 app.example.test A +time=2 +tries=1
 ~~~
 
-DNS response `REFUSED`, `SERVFAIL` hoặc `NXDOMAIN` có thể vẫn cho thấy server đã xử lý query theo một chính sách; cần phân biệt **dịch vụ tồn tại** với **trả nội dung mong đợi**.
+DNS responses like `REFUSED`, `SERVFAIL`, or `NXDOMAIN` still show a server processed the query per policy; distinguish **service existence** from **returning expected content**.
 
-## 8. Service enumeration ở lớp ứng dụng
+## 8. Application-Layer Service Enumeration
 
-Sau khi quan sát một cổng reachable, cần **kiểm tra đúng giao thức** để xác định service. Các tín hiệu phổ biến:
+Once a port is observed reachable, **inspect the actual protocol** to identify the service. Common signals:
 
-| Giao thức | Dấu hiệu có thể dùng | Điều kiện và giới hạn |
+| Protocol | Usable Signals | Conditions and Limits |
 |---|---|---|
-| SSH | Chuỗi nhận diện `SSH-2.0-...`, host key algorithms | Banner có thể đổi/ẩn; host key không tự chứng minh OS |
-| HTTP/HTTPS | Status, `Server` header, redirects, title, allowed methods | Reverse proxy/WAF và app có thể ghi hoặc giả banner |
-| TLS | Chứng chỉ, SAN, issuer, ALPN, negotiated protocol/cipher | Cert có thể từ LB/CDN; SNI quyết định endpoint |
-| DNS | Authoritative/recursive behavior, rcode, EDNS flags | Cache, split DNS, policy và client source ảnh hưởng |
-| SMTP | `220` greeting, STARTTLS support | Greeting có thể che/giả bản phát hành; policy theo nguồn |
-| FTP | Greeting và lệnh được hỗ trợ | Giao thức plaintext có rủi ro, chỉ quan sát trong lab/phạm vi |
-| SNMPv3 | Cấu hình user/security level, trả lời polling được phép | Không suy ra secret; `authPriv` quan trọng hơn banner |
-| RDP | Handshake và certificate metadata | NLA, gateway, ACL, phiên bản client/server ảnh hưởng |
-| SMB | Negotiated dialect, signing/encryption requirements | Không được thử chia sẻ/đăng nhập vượt phạm vi |
-| Database | Handshake/version protocol, TLS support | Proxy và driver có thể giấu version; tránh gửi truy vấn thay đổi |
+| SSH | Identification string `SSH-2.0-...`, host key algorithms | Banner may be changed/hidden; host key does not prove OS |
+| HTTP/HTTPS | Status, `Server` header, redirects, title, allowed methods | Reverse proxies/WAFs and apps may rewrite or spoof banners |
+| TLS | Certificate, SAN, issuer, ALPN, negotiated protocol/cipher | Cert may come from LB/CDN; SNI determines endpoint |
+| DNS | Authoritative/recursive behavior, rcode, EDNS flags | Caches, split DNS, policy, and client source affect output |
+| SMTP | `220` greeting, STARTTLS support | Greeting may hide/spoof release; policy varies by source |
+| FTP | Greeting and supported commands | Plaintext risk; observe only in lab/authorized scope |
+| SNMPv3 | User/security-level config, authorized polling responses | Do not guess secrets; `authPriv` matters more than banners |
+| RDP | Handshake and certificate metadata | NLA, gateway, ACLs, client/server versions affect behavior |
+| SMB | Negotiated dialect, signing/encryption requirements | Never enumerate shares or test logins outside scope |
+| Database | Protocol handshake/version, TLS support | Proxies and drivers can mask versions; avoid state-changing queries |
 
-Một số dịch vụ chỉ gửi banner khi client gửi thông điệp đúng cấu trúc. **Không thử ngẫu nhiên payload**, đặc biệt trên thiết bị công nghiệp, controller hoặc service tự viết; probe cần được owner chấp thuận và biết tính tương thích.
+Some services emit banners only after receiving a properly formatted client message. **Do not send random payloads**, especially to industrial gear, controllers, or custom services; probes must be owner-approved and verified compatible.
 
-### 8.1. HTTP và HTTPS
+### 8.1. HTTP and HTTPS
 
 ~~~bash
-# Kiểm tra response headers; -I dùng HTTP HEAD.
-# Server có thể không hỗ trợ HEAD, khi đó cần kiểm tra cách khác.
+# Inspect response headers; -I sends HTTP HEAD.
+# Servers may disallow HEAD, requiring another approved check.
 curl --head --silent --show-error --max-time 5 \
   https://app.example.test/
 
-# Trong lab, ánh xạ hostname tới IP được phép nhưng vẫn dùng
-# hostname để kiểm tra TLS SNI và certificate verification.
+# In lab, map hostname to an authorized IP while preserving
+# hostname for TLS SNI and certificate verification.
 curl --head --silent --show-error --max-time 5 \
   --resolve app.example.test:443:192.0.2.10 \
   https://app.example.test/
 ~~~
 
-Các trường đáng chú ý: status, `Server`, `Via`, `Location`, `Strict-Transport-Security` (khi có), cookie flags, `WWW-Authenticate` và dấu hiệu proxy/WAF. Tuy vậy, **một header không đáng tin như nguồn duy nhất của version**: banner có thể bị thay đổi, proxy trả thay, hoặc cấu hình ẩn thông tin.
+Notable fields: status, `Server`, `Via`, `Location`, `Strict-Transport-Security` (when present), cookie flags, `WWW-Authenticate`, and proxy/WAF indicators. However, **a single header is unreliable as sole proof of version**: banners can be customized, proxy-generated, or suppressed.
 
-Một HTTP `403` hoặc `401` không có nghĩa host không có dịch vụ; nó cho thấy endpoint xử lý request và áp dụng một cơ chế chặn/xác thực nào đó. Không tiếp tục bằng credential guessing để “lấy cho được 200” nếu mục tiêu chỉ là enumeration.
+HTTP `403` or `401` does not mean no service exists; it shows the endpoint processed the request and enforced an access or authentication control. Do not pivot to credential guessing to “get a 200” when the objective is enumeration.
 
-### 8.2. TLS fingerprinting và chứng chỉ
+### 8.2. TLS Fingerprinting and Certificates
 
 ~~~bash
-# Quan sát TLS handshake và certificate ở FQDN đã được duyệt.
+# Observe TLS handshake and certificate on an authorized FQDN.
 openssl s_client \
   -connect app.example.test:443 \
   -servername app.example.test \
@@ -286,143 +286,143 @@ openssl s_client \
   </dev/null
 ~~~
 
-Các tín hiệu gồm TLS protocol/cipher được đàm phán, server certificate, chain, SAN, thời hạn, issuer, public-key algorithm và ALPN. **SNI rất quan trọng** trên host có nhiều ứng dụng; kiểm tra IP trực tiếp mà không truyền SNI có thể nhận chứng chỉ mặc định không đại diện cho FQDN cần đánh giá.
+Signals include negotiated TLS protocol/cipher, server certificate, chain, SAN, validity dates, issuer, public-key algorithm, and ALPN. **SNI is critical** on multi-hosted servers; connecting directly to an IP without SNI may return a default certificate unrepresentative of the target FQDN.
 
-TLS fingerprint (ví dụ đặc tính ClientHello/ServerHello) có thể hỗ trợ nhận diện công nghệ nhưng thay đổi theo phiên bản thư viện, proxy, LB, policy TLS và thiết bị trung gian. JA3 chủ yếu mô tả **ClientHello của phía client**, nên không được lấy JA3 của trình duyệt làm bằng chứng trực tiếp cho phiên bản server. Các fingerprint server-side cũng là suy luận; nhiều triển khai có thể trùng mẫu và cấu hình có thể thay đổi.
+TLS fingerprints (such as ClientHello/ServerHello traits) can assist technology identification yet vary across library versions, proxies, load balancers, TLS policies, and middleboxes. JA3 primarily characterizes **client-side ClientHello**, so never cite a browser's JA3 as direct evidence of a server version. Server-side fingerprints are also inferential; different implementations can collide and configs change.
 
-Không dùng `curl -k` hoặc tùy chọn tắt xác minh certificate để “qua được lỗi” rồi kết luận kết nối an toàn. Nếu cert validation fail, đó chính là một phát hiện cần xác minh: hostname, trust chain, expiry, đồng hồ client hoặc TLS interception.
+Never use `curl -k` or disable certificate verification to “get past errors” and claim a connection is secure. If cert validation fails, that failure itself is a finding to investigate: hostname, trust chain, expiry, client clock, or TLS interception.
 
-### 8.3. SSH banner và host key
+### 8.3. SSH Banners and Host Keys
 
-SSH server thường gửi một dòng nhận diện phiên bản giao thức và có thể có thông tin triển khai. Ngoài ra, host key fingerprint hỗ trợ xác định endpoint đã thay đổi hay chưa.
+SSH servers normally send a protocol identification line and may expose implementation hints. Host key fingerprints also help track whether an endpoint has changed.
 
 ~~~bash
-# Thu public host key từ endpoint đã được cho phép.
-# Đầu ra chỉ phục vụ kiểm kê, chưa được coi là key đã xác thực.
+# Fetch public host key from an authorized endpoint.
+# Output is for inventory only, not an authenticated key.
 ssh-keyscan -T 5 -p 22 192.0.2.10
 
-# So với bản ghi host key đã được tổ chức xác minh độc lập;
-# không tự động chấp nhận key mới khi khác fingerprint.
+# Compare against host keys independently verified by the organization;
+# do not auto-accept new keys when fingerprints differ.
 ~~~
 
-`ssh-keyscan` **không xác minh danh tính máy chủ**; một attacker MITM có thể trình host key khác. Cần đối chiếu fingerprint với inventory/CA hoặc kênh tin cậy. Một banner `OpenSSH_...` có thể là bản tự biên dịch, backport patch hoặc đã bị cấu hình thay đổi, nên không suy CVE chỉ từ số phiên bản.
+`ssh-keyscan` **does not authenticate the server's identity**; an active MITM can present a different host key. Compare fingerprints against inventory/CA records or trusted channels. A banner like `OpenSSH_...` may reflect custom builds, backported patches, or overrides, so never map CVEs from version strings alone.
 
-### 8.4. DNS, proxy và virtual host
+### 8.4. DNS, Proxies, and Virtual Hosts
 
-DNS enumeration an toàn trong phạm vi có thể xem thông tin A/AAAA/CNAME/SRV/TXT được công bố hoặc cho phép truy vấn; không mặc định truy vấn zone transfer, liệt kê account/service nội bộ hay thu lượng lớn record khi chưa được duyệt.
+Safe in-scope DNS enumeration inspects published or queryable A/AAAA/CNAME/SRV/TXT records; do not attempt zone transfers, enumerate internal accounts/services, or issue high-volume queries without approval.
 
-Một reverse proxy có thể trả các ứng dụng khác nhau theo **Host header** và **TLS SNI**. Khi báo cáo một dịch vụ web phải ghi đủ FQDN, đích IP/port, scheme HTTP/HTTPS và nguồn thử; `443/tcp open` không tương đương “đã liệt kê mọi ứng dụng trên IP”.
+A reverse proxy can serve different applications based on **Host header** and **TLS SNI**. When reporting a web service, record the FQDN, target IP/port, HTTP/HTTPS scheme, and test source; `443/tcp open` does not equate to “all apps on this IP are enumerated.”
 
-## 9. Fingerprinting hệ điều hành, thiết bị và phần mềm
+## 9. OS, Device, and Software Fingerprinting
 
-**Service fingerprinting** thường kết hợp:
+**Service fingerprinting** typically combines:
 
-- Banner/greeting/response code.
-- Trường protocol và feature negotiation.
-- TLS phiên bản, bộ thuật toán và ALPN.
-- Kiểu HTTP response, headers, redirect, cookie/challenge.
-- SSH identification, host-key algorithms và extensions.
-- Format lỗi, thứ tự header, response trước input không hợp lệ **trong phạm vi kiểm thử an toàn**.
-- Metadata từ inventory, cloud tags, cấu hình controller hoặc phiên bản package được xác minh trên host.
+- Banners/greetings/response codes.
+- Protocol fields and feature negotiation.
+- TLS version, cipher suites, and ALPN.
+- HTTP response patterns, headers, redirects, cookies/challenges.
+- SSH identification, host-key algorithms, and extensions.
+- Error formats, header ordering, and responses to invalid inputs **within safe test bounds**.
+- Metadata from inventories, cloud tags, controller configs, or host-verified package versions.
 
-**OS/device fingerprinting** đôi khi suy luận từ TCP/IP stack: TTL ban đầu ước lượng, TCP window, MSS/options, thứ tự options, phản ứng với gói đặc thù, ICMP behavior. Nhưng các dấu hiệu đó bị ảnh hưởng bởi NAT, load balancer, proxy, firewall, hệ điều hành đã tuning và cả hệ thống gửi/nhận khác nhau.
+**OS/device fingerprinting** sometimes infers from the TCP/IP stack: estimated initial TTL, TCP window, MSS/options, option ordering, replies to crafted packets, and ICMP behavior. Yet NAT, load balancers, proxies, firewalls, tuned OS kernels, and heterogeneous stacks distort these traits.
 
-| Bằng chứng | Có thể hỗ trợ | Không đủ để khẳng định |
+| Evidence | Can Support | Insufficient to Prove |
 |---|---|---|
-| HTTP `Server: nginx` | Có proxy/server tự giới thiệu là Nginx | Backend OS, patch level, có lỗ hổng |
-| SSH banner `OpenSSH_X.Y` | Dấu hiệu một triển khai SSH | Package build, backported fixes, CVE thực sự áp dụng |
-| TLS certificate SAN | Danh sách tên mà chứng chỉ được cấp cho | Tất cả tên đó đều có dịch vụ đang hoạt động |
-| TCP TTL/options | Đặc điểm stack tại điểm quan sát | OS chính xác khi có trung gian |
-| SNMP sysDescr (khi được phép) | Model/OS do thiết bị khai báo | Tính xác thực nếu cấu hình/agent đã bị sửa |
-| Cloud API inventory | Loại instance, image, phiên bản phần mềm theo metadata | Chính xác tuyệt đối về trạng thái runtime/sidecar |
-| Package inventory và vendor advisory | Build thật, patch/backport liên quan | Rủi ro khai thác trong bối cảnh cụ thể nếu chưa kiểm chứng |
+| HTTP `Server: nginx` | A proxy/server claims to be Nginx | Backend OS, patch level, vulnerability status |
+| SSH banner `OpenSSH_X.Y` | Indication of an SSH implementation | Package build, backported fixes, applicable CVEs |
+| TLS certificate SAN | List of names the certificate was issued for | That every listed name hosts an active service |
+| TCP TTL/options | Stack traits at observation point | Exact OS behind intermediaries |
+| SNMP sysDescr (when authorized) | Model/OS self-reported by device | Authenticity if config/agent was modified |
+| Cloud API inventory | Instance type, image, software metadata | Absolute accuracy of runtime/sidecar state |
+| Package inventory and vendor advisories | Real build and relevant patches/backports | Exploit risk in context without verification |
 
-### 9.1. Sử dụng mức độ tin cậy
+### 9.1. Using Confidence Levels
 
-Một hệ thống báo cáo nên phân loại:
+Reporting systems should classify certainty:
 
-- **Confirmed:** xác nhận qua nhiều nguồn độc lập hoặc nguồn quản trị đáng tin, ví dụ `rpm/dpkg`, image digest và change record trên host được phép, kết hợp handshake.
-- **High confidence:** phản hồi protocol khớp nhiều đặc điểm và inventory phù hợp, chưa có bằng chứng xác thực bản build.
-- **Tentative:** banner hoặc fingerprint đơn lẻ gợi ý sản phẩm/phiên bản.
-- **Unknown:** không đủ dữ kiện, kết quả bị proxy/filter/timeout hoặc nguồn có thể bị giả mạo.
+- **Confirmed:** verified via multiple independent or authoritative admin sources, e.g., `rpm/dpkg`, image digest, and change records on an authorized host combined with handshakes.
+- **High confidence:** protocol responses match multiple traits and align with inventory, lacking direct build verification.
+- **Tentative:** single banner or fingerprint suggests a product/version.
+- **Unknown:** insufficient data, results obscured by proxies/filters/timeouts, or potentially spoofed source.
 
-Trong báo cáo, viết “Server header gợi ý Nginx” thay vì “máy chạy Nginx phiên bản X có CVE Y” nếu chưa xác minh bản build thực tế. Có thể yêu cầu asset owner đối chiếu package/firmware, vì nhiều nhà cung cấp backport bản vá bảo mật mà giữ version string cũ.
+In reports, write “Server header suggests Nginx” rather than “Host runs Nginx version X with CVE Y” until the actual build is verified. Ask asset owners to confirm package/firmware versions, since vendors frequently backport security fixes while keeping original version strings.
 
-### 9.2. Vì sao scan nhận diện OS hay sai?
+### 9.2. Why OS Scans Frequently Misidentify
 
-OS detection chủ động thường cần nhiều kiểu phản hồi, lý tưởng có ít nhất cổng mở và đóng để so sánh dấu vân tay; proxy/WAF/LB có thể can thiệp. Một số kiểu probe dùng raw sockets và cần đặc quyền; trên mạng production nhạy cảm không nên bật chỉ vì muốn một tên OS đẹp trong report.
+Active OS detection generally needs diverse responses—ideally at least one open and one closed port—to compare stack signatures; proxies/WAFs/LBs disrupt this. Some probes need raw sockets and elevated privileges; in sensitive production networks, avoid running them merely to populate a neat OS label in a report.
 
-Cần ghi “OS suspected” hoặc “indeterminate”, đặc biệt với thiết bị mạng, appliance chuyên dụng, container, host sau NAT, service mesh và đích được bảo vệ bằng firewall.
+Label results “OS suspected” or “indeterminate” when uncertain, especially for network gear, specialized appliances, containers, NATted hosts, service meshes, and firewalled targets.
 
-## 10. Kiểm thử theo lớp phòng vệ và vị trí
+## 10. Testing by Defensive Layer and Vantage Point
 
-Một phép enumeration tạo kết quả của **đường đi từ nguồn thử tới đích**. Kiểm thử network security cần đặt nguồn phù hợp với mục tiêu phân đoạn.
+Enumeration reflects the **path from test source to destination**. Network security tests must position sources to match segmentation objectives.
 
-### 10.1. Ma trận reachability mong đợi
+### 10.1. Expected Reachability Matrix
 
-Ví dụ chính sách giả định:
+Hypothetical policy example:
 
-| Nguồn | Đích | Cổng được phép | Kỳ vọng |
+| Source | Target | Permitted Port | Expectation |
 |---|---|---|---|
-| Bastion trong management zone | Switch management | 22/tcp | SSH mở với danh tính đúng |
-| User VLAN | Switch management | Không | Không truy cập trực tiếp cổng quản trị |
-| App subnet | Database | 5432/tcp | Chỉ ứng dụng được phép kết nối |
-| Guest Wi-Fi | Corporate DNS internal | Không | Không thể đọc dịch vụ DNS nội bộ |
-| VPN admin group | Firewall management UI | 443/tcp theo policy | Có HTTPS và kiểm tra danh tính/RBAC |
-| Internet ngoài tổ chức | Internal admin API | Không | Không công khai endpoint |
-| Monitoring segment | Network device | 161/udp theo policy | SNMPv3 authPriv, quyền đọc giới hạn |
+| Bastion in management zone | Switch management | 22/tcp | SSH open to authorized identity |
+| User VLAN | Switch management | None | No direct access to management port |
+| App subnet | Database | 5432/tcp | Only authorized apps connect |
+| Guest Wi-Fi | Corporate internal DNS | None | Cannot query internal DNS service |
+| VPN admin group | Firewall management UI | 443/tcp per policy | HTTPS with identity/RBAC verification |
+| External Internet | Internal admin API | None | Endpoint not publicly exposed |
+| Monitoring segment | Network device | 161/udp per policy | SNMPv3 authPriv, restricted read access |
 
-Tất cả dòng trên là **ví dụ kiểm thử**, không phải chính sách mặc định cho mọi mạng. Thử từ mỗi vùng bằng tài khoản/máy đại diện đã phê duyệt; kiểm tra cả IPv4/IPv6 và các route OOB/backup nếu có.
+All rows above are **illustrative test cases**, not universal defaults. Test from each zone using approved accounts/hosts; check IPv4/IPv6 and OOB/backup paths where present.
 
-### 10.2. Các kết luận cần đối chiếu
+### 10.2. Findings Requiring Corroboration
 
-- **Thấy open từ user VLAN khi policy nói deny:** xác minh IP/route và firewall hit logs, NAT, alternate interface, ACL precedence và cơ chế quản trị chạy trên interface khác.
-- **Thấy filtered từ bastion khi policy nói allow:** có thể firewall chặn, route sai, host down hoặc sensor/probe bị giới hạn; không vội tắt ACL.
-- **TLS certificate khác mong đợi:** có thể sai SNI, chuyển backend, thay certificate, interception hoặc nhầm đích.
-- **Nhiều nguồn thử đều thấy giống nhau:** tăng độ tin cậy nhưng vẫn phải kiểm tra kết nối qua cùng middlebox hay không.
-- **Sau migrate thiết bị, port cũ còn mở:** có thể là proxy/vhost, service chưa tắt, IPv6 quên cấu hình hoặc đường quản trị phụ.
+- **Seen `open` from user VLAN when policy says deny:** verify IPs/routes, firewall hit logs, NAT, alternate interfaces, ACL precedence, and admin services bound to other interfaces.
+- **Seen `filtered` from bastion when policy says allow:** could be firewall block, wrong route, host down, or sensor/probe limit; do not disable ACLs hastily.
+- **TLS certificate differs from expectation:** check SNI, backend switch, cert rotation, interception, or wrong target.
+- **Multiple test sources see identical behavior:** raises confidence, yet still verify whether all paths cross the same middlebox.
+- **Old port remains open after device migration:** could be proxy/vhost, unstopped service, unconfigured IPv6, or secondary management path.
 
-Mạng cloud thường có nhiều lớp policy: security group, network ACL, route table, private endpoint, load balancer, Kubernetes NetworkPolicy hoặc service mesh authorization. Enumeration từ một VM không tự kiểm chứng mọi lớp; cần đối chiếu control plane và telemetry.
+Cloud networks stack multiple policy layers: security groups, network ACLs, route tables, private endpoints, load balancers, Kubernetes NetworkPolicies, or service mesh authorization. Enumerating from one VM does not verify every layer; inspect control planes and telemetry too.
 
-## 11. Không làm gián đoạn dịch vụ trong lúc kiểm thử
+## 11. Avoiding Service Disruption During Testing
 
-Một số thiết bị mạng, hệ thống nhúng hoặc dịch vụ cũ có thể không chịu được nhiều kết nối/hội thoại bất thường. Ngay cả probe nhẹ cũng có thể tạo log lớn hoặc kích hoạt rate limit. Do đó:
+Some network devices, embedded systems, or legacy services cannot handle bursts of unusual connections/handshakes. Even light probes can fill logs or trigger rate limits. Therefore:
 
-1. **Thử lab/staging trước** khi chưa biết ảnh hưởng.
-2. Giảm số host, số cổng, tần suất, retry và đồng thời; đặt stop condition cụ thể.
-3. Tránh probe trạng thái đăng nhập, brute force, thử mật khẩu mặc định, thay cấu hình hoặc kiểm tra khả năng khai thác nếu chỉ được giao enumeration.
-4. Hạn chế active probes tới OT/IoT, VPN concentrator, firewall/IPS, controller nhạy cảm; phối hợp vendor và owner.
-5. Theo dõi CPU, RAM, session tables, response latency, IDS/IPS alerts và packet drops.
-6. Ghi nguồn scanner và change ID để SOC phân biệt test hợp lệ với hoạt động đáng ngờ.
-7. Nếu bất kỳ triệu chứng gián đoạn nào xuất hiện, dừng kiểm thử, thông báo owner và giữ log/capture cần thiết.
+1. **Test lab/staging first** when impact is unknown.
+2. Bound host count, port count, frequency, retries, and concurrency; set explicit stop conditions.
+3. Avoid login probing, brute force, default-password checks, config edits, or exploit checks when tasked only with enumeration.
+4. Restrict active probes against OT/IoT, VPN concentrators, firewalls/IPS, and sensitive controllers; coordinate with vendors and owners.
+5. Monitor CPU, RAM, session tables, response latency, IDS/IPS alerts, and packet drops.
+6. Log scanner source and change ID so SOC distinguishes authorized tests from suspicious activity.
+7. If any disruption symptom appears, stop testing, notify the owner, and preserve logs/captures.
 
-**Ranh giới quy trình:** phát hiện được service mới không tự động cho phép đăng nhập, dò account, tải dữ liệu hay thử khai thác. Những bước đánh giá sâu phải có phạm vi/phê duyệt riêng.
+**Process boundary:** discovering a new service does not authorize attempting logins, account enumeration, downloading data, or testing exploits. Deeper assessments require separate scope and approval.
 
-### 11.1. Bảo vệ bằng chứng thu được
+### 11.1. Protecting Collected Evidence
 
-Banner đôi khi chứa username, đường dẫn hệ thống, tenant ID, tên nội bộ, phiên bản và thông tin cấu hình. Kết quả enumeration cần được phân loại phù hợp; không đẩy các output nhạy cảm lên issue tracker công khai hay kênh chat rộng quyền.
+Banners sometimes expose usernames, file paths, tenant IDs, internal names, versions, and configuration details. Classify enumeration outputs appropriately; never post sensitive outputs in public issue trackers or broad-access chat rooms.
 
-Nên ghi hash cho output cuối sau khi file ổn định, lưu với incident/test ID; người có quyền có thể tái lập lệnh theo phương pháp đã ghi. Nếu chuyển output giữa nhóm, giữ đường dẫn tới kho bảo vệ, danh tính người nhận, thời điểm và phiên bản.
+Hash final output files once complete and store them under the incident/test ID so authorized reviewers can reproduce commands per the documented method. When transferring outputs across teams, track repository paths, recipients, timestamps, and versions.
 
-## 12. Workflow kiểm thử có thể tái lập
+## 12. Repeatable Testing Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Scope + authorization + baseline"] --> B["Thu asset inventory và telemetry"]
-    B --> C["Chọn nguồn kiểm thử và cửa sổ phù hợp"]
-    C --> D["Khảo sát TCP/UDP giới hạn"]
-    D --> E["Service enumeration theo giao thức"]
-    E --> F["Fingerprinting có mức độ tin cậy"]
-    F --> G["Đối chiếu config, vendor, asset owner"]
+    A["Scope + authorization + baseline"] --> B["Collect asset inventory and telemetry"]
+    B --> C["Select test sources and approved window"]
+    C --> D["Bounded TCP/UDP survey"]
+    D --> E["Protocol-specific service enumeration"]
+    E --> F["Confidence-rated fingerprinting"]
+    F --> G["Correlate config, vendor, asset owner"]
     G --> H["Finding: exposure, owner, evidence, risk"]
-    H --> I["Hardening hoặc exception được duyệt"]
-    I --> J["Re-test từ cùng các vùng nguồn"]
-    J --> K["Lưu kết quả, so baseline và theo dõi drift"]
+    H --> I["Hardening or approved exception"]
+    I --> J["Re-test from identical source zones"]
+    J --> K["Archive results, compare baseline, track drift"]
 ~~~
 
-### 12.1. Thu thập bằng chứng nhất quán
+### 12.1. Consistent Evidence Collection
 
-Cho mỗi phép thử, tối thiểu lưu:
+For each test, record at minimum:
 
 ~~~yaml
 test_id: NST-2026-004
@@ -432,13 +432,13 @@ authorized_scope:
   allowed_tcp_ports: [22, 80, 443]
   allowed_udp_ports: [53]
   time_window_utc: "2026-11-28T04:00:00Z/2026-11-28T04:15:00Z"
-  purpose: "Xác minh bề mặt dịch vụ của thiết bị thử nghiệm"
+  purpose: "Verify service surface of test device"
 evidence:
   scanner: "nmap"
   command_ref: "lab-runbook/nst-004-command"
   output_ref: "secure-evidence/NST-2026-004/service-check.txt"
-  sha256: "<tính khi file đã ổn định>"
-  notes: "Ví dụ giả định; kiểm tra packet drop và rate limit"
+  sha256: "<compute once file is finalized>"
+  notes: "Hypothetical example; check packet drops and rate limits"
 finding:
   endpoint: "192.0.2.10:443/tcp"
   observed_state: "open"
@@ -448,193 +448,193 @@ finding:
 owner_role: "network-security"
 ~~~
 
-Thông tin này là **mẫu record**, không phải kết quả quét có thật. Trường `observed_state` phải đi kèm nguồn thử và thời gian; tránh ghi trạng thái cổng như thuộc tính không đổi của asset.
+This is a **sample record**, not real scan output. `observed_state` must accompany test source and timestamp; avoid treating port state as a permanent asset attribute.
 
-### 12.2. Từ dữ liệu thô tới finding
+### 12.2. From Raw Data to a Finding
 
-Một finding hữu ích nên gồm:
+A useful finding includes:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | Asset | `switch-branch-01`, owner Network Operations |
-| Quan sát | `23/tcp open` từ `user-vlan` trong giờ kiểm thử |
-| Phương pháp | TCP connect + banner đối chiếu log, time range UTC |
-| Kỳ vọng baseline | Management plane chỉ qua bastion SSH |
-| Chứng cứ | Output đã hash, firewall log ref, config snapshot ref |
-| Độ tin cậy | Cao cho reachability, chưa xác định đầy đủ ACL đường khác |
-| Rủi ro | Telnet plaintext có thể tiết lộ credential/lệnh; user VLAN tiếp cận trực tiếp |
-| Khuyến nghị | Migrate sang SSH, giới hạn management ACL, tắt Telnet sau khi kiểm tra |
-| Validation | Kiểm tra lại từ user VLAN và bastion; test cả IPv4/IPv6 |
-| Trạng thái | Open/mitigated/verified, người chịu trách nhiệm và hạn |
+| Observation | `23/tcp open` from `user-vlan` during test window |
+| Method | TCP connect + banner correlated with logs, UTC range |
+| Baseline expectation | Management plane accessible only via bastion SSH |
+| Evidence | Hashed output, firewall log ref, config snapshot ref |
+| Confidence | High for reachability; ACLs on alternate paths not yet fully verified |
+| Risk | Plaintext Telnet can expose credentials/commands; user VLAN has direct reachability |
+| Recommendation | Migrate to SSH, restrict management ACL, disable Telnet after verification |
+| Validation | Retest from user VLAN and bastion; test both IPv4/IPv6 |
+| Status | Open/mitigated/verified, accountable owner, and due date |
 
-Dựa trên kết quả này, vulnerability management có thể yêu cầu xem bản build/firmware, cấu hình xác thực và chính sách cập nhật. **Không tự gán CVE chỉ vì một banner**.
+From this result, vulnerability management may inspect package/firmware builds, auth configs, and patch policies. **Never assign a CVE from a banner alone.**
 
-## 13. Case study: phát hiện dịch vụ quản trị lộ ngoài vùng cho phép
+## 13. Case Study: Discovering a Management Service Exposed Outside Authorized Zones
 
-### 13.1. Bối cảnh giả định
+### 13.1. Hypothetical Context
 
-Một chi nhánh có router và switch, firewall phân đoạn user VLAN, guest Wi-Fi, VPN admin và management VLAN. Chính sách hiện tại yêu cầu quản trị qua SSH hoặc HTTPS từ bastion. Sau thay đổi thiết bị, đội kiểm thử được giao xác nhận bề mặt quản trị của một switch trong lab tích hợp.
+A branch office runs routers, switches, and a firewall segmenting user VLAN, guest Wi-Fi, admin VPN, and management VLAN. Policy mandates management via SSH or HTTPS from a bastion. After hardware changes, the test team verifies the management surface of a switch in an integration lab.
 
-### 13.2. Các quan sát
+### 13.2. Observations
 
-| Điểm thử | Endpoint | Quan sát | Diễn giải ban đầu |
+| Vantage | Endpoint | Observation | Initial Interpretation |
 |---|---|---|---|
-| Bastion | `192.0.2.10:22/tcp` | Open, trả SSH banner | SSH reachable theo thiết kế |
-| User VLAN | `192.0.2.10:22/tcp` | Filtered | Có dấu hiệu ACL hoạt động, cần firewall log xác nhận |
-| User VLAN | `192.0.2.10:23/tcp` | Open, banner Telnet | Vi phạm mục tiêu loại bỏ plaintext management |
-| Guest Wi-Fi | `192.0.2.10:443/tcp` | Không nhận phản hồi | Chưa xác định do lọc hay route |
-| Bastion | `app.example.test:443/tcp` | HTTPS, cert hợp lệ | Cần xác định endpoint thuộc proxy hay switch UI |
+| Bastion | `192.0.2.10:22/tcp` | Open, returns SSH banner | SSH reachable as designed |
+| User VLAN | `192.0.2.10:22/tcp` | Filtered | Suggests ACL enforcement; confirm via firewall logs |
+| User VLAN | `192.0.2.10:23/tcp` | Open, Telnet banner | Violates plaintext management elimination goal |
+| Guest Wi-Fi | `192.0.2.10:443/tcp` | No response | Indeterminate between filtering and routing |
+| Bastion | `app.example.test:443/tcp` | HTTPS, valid cert | Determine whether endpoint is proxy or switch UI |
 
-Dữ liệu là minh họa. Phép thử cần được ghi rõ địa chỉ **sau NAT**, DNS/IPv6 và source interface thực tế.
+Data is illustrative. Tests must record **post-NAT** addresses, DNS/IPv6 state, and actual source interfaces.
 
-### 13.3. Phân tích cùng owner
+### 13.3. Joint Analysis with the Owner
 
-- Cấu hình switch cho thấy Telnet còn bật trên interface management; management ACL áp dụng thiếu một zone.
-- Firewall policy hit logs xác nhận session từ user VLAN đi vào cổng 23.
-- Thiết bị có hỗ trợ SSH host key/AAA; nhóm Network kiểm tra đường console/OOB trước migration.
-- Nguồn `app.example.test` có reverse proxy; HTTPS certificate của proxy không đủ để khẳng định firmware trên switch.
-- Một collector còn dùng SNMPv2c; cần xử lý phụ thuộc trước khi tắt cộng đồng cũ.
+- Switch config shows Telnet still enabled on the management interface; management ACL omits one zone.
+- Firewall policy hit logs confirm sessions from user VLAN reaching port 23.
+- Device supports SSH host keys/AAA; Network team verifies console/OOB paths prior to migration.
+- `app.example.test` sits behind a reverse proxy; the proxy's HTTPS certificate does not verify switch firmware.
+- One collector still uses SNMPv2c; dependencies must transition before disabling the legacy community.
 
-### 13.4. Khắc phục và re-test
+### 13.4. Remediation and Retest
 
-1. Bật/quản lý SSH và AAA với quyền và audit phù hợp; xác minh host key từ inventory tin cậy.
-2. Cập nhật ACL management zone cho IPv4/IPv6; rollout theo đợt và chuẩn bị rollback/OOB.
-3. Chuyển collector sang SNMPv3 authPriv, xác minh telemetry.
-4. Tắt Telnet và SNMPv2c khi phụ thuộc đã chuyển xong.
-5. Kiểm tra lại từ bastion, user VLAN, guest Wi-Fi và nguồn VPN admin; so sánh output cùng phương pháp trước/sau.
-6. Ghi service owner, config change, bằng chứng firewall logs và trạng thái verified.
+1. Enable/govern SSH and AAA with proper roles and auditing; verify host key from trusted inventory.
+2. Update management zone ACLs for IPv4/IPv6; roll out in phases with rollback/OOB ready.
+3. Migrate the collector to SNMPv3 authPriv and verify telemetry.
+4. Disable Telnet and SNMPv2c once dependencies finish migrating.
+5. Retest from bastion, user VLAN, guest Wi-Fi, and admin VPN; compare before/after outputs using the same method.
+6. Record service owner, config change, firewall log evidence, and `verified` status.
 
-**Bài học:** enumeration đã xác minh **sự lộ diện của một đường quản trị**; fingerprinting chỉ hỗ trợ mô tả công nghệ. Quyết định ưu tiên dựa vào quyền truy cập thực, cấu hình plaintext, khả năng chiếm quản trị và tài sản bị ảnh hưởng.
+**Lesson:** enumeration verified **exposure of an administrative path**; fingerprinting only helped describe technology. Prioritization rests on actual access paths, plaintext configs, administrative takeover potential, and affected assets.
 
-## 14. Đánh giá độ tin cậy và xử lý kết quả mâu thuẫn
+## 14. Evaluating Confidence and Resolving Conflicting Results
 
-Khi các nguồn dữ liệu không trùng nhau, không chọn một câu trả lời tùy tiện. Một số tình huống:
+When data sources disagree, never pick one arbitrarily. Common scenarios:
 
-### 14.1. Nmap báo cổng mở nhưng inventory ghi đã tắt
+### 14.1. Nmap Reports Open, Inventory Says Disabled
 
-Khả năng gồm config drift, service tự bật lại, port forwarding, proxy, virtual host, lỗi inventory hoặc IP bị tái sử dụng. Xác minh owner/asset identity, network path, config effective, banner/host key và change logs. Không lập tức gọi là “dịch vụ trái phép” nếu chưa phân định endpoint.
+Possibilities include config drift, auto-restarted services, port forwarding, proxies, virtual hosts, stale inventories, or recycled IPs. Verify owner/asset identity, network path, effective config, banner/host key, and change logs. Do not immediately label it an “unauthorized service” before disambiguating the endpoint.
 
-### 14.2. Banner ghi phiên bản lỗi thời nhưng owner nói đã vá
+### 14.2. Banner Shows Outdated Version, Owner Says Patched
 
-Có thể vendor backport bản vá, banner bị cố định/giả, proxy trả header khác hoặc owner chưa cập nhật kiểm kê. Yêu cầu package/firmware build, patch history và vendor advisory. Báo cáo tách **version observed** khỏi **version verified** và CVE applicability.
+The vendor may have backported fixes, the banner may be pinned/spoofed, a proxy may inject different headers, or inventory is outdated. Request package/firmware build details, patch history, and vendor advisories. Separate **version observed** from **version verified** and CVE applicability in reports.
 
-### 14.3. TCP báo filtered từ một vùng nhưng open từ vùng khác
+### 14.3. TCP Shows Filtered from One Zone, Open from Another
 
-Kết quả có thể phản ánh segmentation đúng kỳ vọng, nhưng cũng có route, DNS, ACL, NAT hoặc health-check thay đổi. Kiểm tra nguồn/đích chính xác, thời gian, firewall logs và quy tắc ở mọi interface liên quan.
+This may reflect intended segmentation, or changes in routes, DNS, ACLs, NAT, or health checks. Check exact sources/destinations, timestamps, firewall logs, and rules on all relevant interfaces.
 
-### 14.4. UDP báo open|filtered, không có log ở server
+### 14.4. UDP Shows `open|filtered`, No Server Logs
 
-Không đủ bằng chứng nói UDP service tồn tại hay bị chặn ở đúng firewall. Có thể probe không hợp lệ, log bị lấy mẫu, route bất đối xứng, ICMP rate limit, hoặc sensor không quan sát đường đi. Cần kiểm tra protocol query hợp lệ có kiểm soát, config server và telemetry.
+Evidence is insufficient to claim the UDP service exists or was blocked by the intended firewall. Probes may be malformed, logs sampled, routes asymmetric, ICMP rate-limited, or sensors off-path. Run an approved protocol-compliant query and check server configs and telemetry.
 
-### 14.5. TLS trả chứng chỉ không khớp hostname
+### 14.5. TLS Returns a Certificate Mismatching the Hostname
 
-Kiểm tra SNI, FQDN, DNS mapping, load balancer, CA/trust, cert rotation và thời gian máy. Lỗi này là phát hiện cấu hình cần phân định nguyên nhân, không nên bỏ xác minh để làm phép thử “thành công”.
+Check SNI, FQDN, DNS mapping, load balancers, CA/trust, cert rotation, and host clocks. This is a configuration finding requiring root-cause isolation—never disable verification to force a test to “succeed.”
 
-## 15. Kiểm tra trước/sau hardening
+## 15. Before/After Hardening Verification
 
-Mục tiêu không chỉ là tìm dịch vụ. Cần chứng minh thay đổi đã thu hẹp bề mặt bị lộ mà vẫn bảo toàn dịch vụ hợp lệ.
+The goal is not just finding services. You must prove changes narrowed the exposed surface while preserving legitimate services.
 
-| Kịch bản | Trước hardening | Kỳ vọng sau hardening |
+| Scenario | Before Hardening | Expected After Hardening |
 |---|---|---|
-| SSH từ bastion | Open | Open, host key xác minh, AAA và audit hoạt động |
-| Telnet từ user VLAN | Có thể open | Không còn khả năng truy cập |
-| HTTPS management từ guest | Có thể mở do ACL sai | Không reachable theo policy |
-| TLS tới admin UI từ nguồn hợp lệ | Version/cert không đạt baseline | Certificate/hostname và TLS policy đúng |
-| SNMPv2c | Collector còn dùng | Collector chuyển sang SNMPv3 authPriv; v1/v2c tắt |
-| Cổng debug/database từ subnet không cần thiết | Open/filtered tùy config | Không truy cập ngoài đường được phép |
-| IDS/IPS giám sát scan hợp lệ | Có thể tạo alert | SOC nhận diện đúng test ID, logging hoạt động |
-| IPv6 management | Chưa đánh giá | Policy tương đương IPv4 khi cần |
+| SSH from bastion | Open | Open; host key verified; AAA and audit working |
+| Telnet from user VLAN | Potentially open | Unreachable |
+| HTTPS management from guest | Potentially open via bad ACL | Unreachable per policy |
+| TLS to admin UI from allowed source | Version/cert below baseline | Certificate/hostname and TLS policy compliant |
+| SNMPv2c | Collector still using it | Collector moved to SNMPv3 authPriv; v1/v2c disabled |
+| Debug/database ports from unneeded subnets | Open/filtered per config | No access outside permitted paths |
+| IDS/IPS monitoring authorized scan | May alert | SOC correlates test ID accurately; logging works |
+| IPv6 management | Unassessed | Policy parity with IPv4 where applicable |
 
-Giữ điều kiện re-test nhất quán: cùng nguồn, host/endpoint, cổng, giao thức, công cụ hoặc phương pháp tương đương, time window có ghi và kết quả log. Khi một phần dịch vụ dùng dynamic cloud IP hoặc load balancer, cần quy kết theo asset identity và FQDN, không chỉ so IP.
+Keep retest conditions consistent: same sources, hosts/endpoints, ports, protocols, equivalent tools/methods, recorded time windows, and log correlation. Where dynamic cloud IPs or load balancers are used, tie results to asset identity and FQDN rather than IP alone.
 
-Sau khi hardening, nếu đường SSH từ bastion bị đóng cùng với Telnet, đó là **regression về vận hành**, không phải thành công của việc giảm số cổng mở. Phải xác minh các đường quản trị thiết yếu, dịch vụ nghiệp vụ và phục hồi OOB/rollback.
+If hardening closes SSH from the bastion alongside Telnet, that is an **operational regression**, not a win for reducing open ports. Verify essential admin paths, business services, and OOB/rollback availability.
 
-## 16. Những ngộ nhận thường gặp
+## 16. Common Misconceptions
 
-1. **“Ping không trả lời nên host không tồn tại.”** ICMP có thể bị chặn; vẫn có TCP/UDP service hoặc host trong network.
-2. **“Port 443 mở nghĩa là HTTPS an toàn.”** Có thể là TLS sai cấu hình, proxy hoặc protocol khác; cần xác minh certificate và access control.
-3. **“Cổng 22 mở là lỗ hổng.”** SSH có thể là đường quản trị hợp lệ, được hạn chế đúng nguồn, identity và cấu hình.
-4. **“Server banner là bản build chính xác.”** Banner có thể bị che, sửa, proxy hoặc giữ version cũ sau backport.
-5. **“UDP không phản hồi nghĩa là closed.”** UDP có thể bỏ qua probe và công cụ thường trả open|filtered.
-6. **“Nmap kết luận hệ điều hành X nên chắc chắn đúng.”** Stack signature bị ảnh hưởng bởi thiết bị trung gian và nhiều OS dùng đặc điểm giống nhau.
-7. **“Một scan từ Internet kiểm chứng xong phân đoạn nội bộ.”** Mỗi vùng nguồn có route/ACL khác.
-8. **“Dịch vụ không xuất hiện trên TCP port chuẩn tức không chạy.”** Có thể chạy ở cổng khác, qua tunnel, UDP/QUIC hoặc proxy.
-9. **“Có CVE theo banner nên được phép thử khai thác.”** Kiểm chứng CVE và exploit thuộc bước/phạm vi khác, cần phê duyệt.
-10. **“Không có packet ở PCAP tức không có traffic.”** Sensor/filter/drop/offload hoặc đường bất đối xứng có thể làm thiếu dữ liệu.
-11. **“Quét càng nhanh càng tốt.”** Tăng cường độ có thể làm sai dữ liệu, gây load, false alert và gián đoạn.
-12. **“Xóa banner sẽ giải quyết toàn bộ rủi ro.”** Giảm disclosure là biện pháp phụ; cần vá, hardening, IAM và segmentation.
-13. **“Lỗi TLS certificate có thể bỏ qua vì đang test.”** Tắt verify che mất một rủi ro quan trọng.
-14. **“Không cần lưu nguồn scan hay timestamp.”** Không thể giải thích vì sao hai lần kiểm thử khác nhau khi chính sách và đường đi thay đổi.
+1. **“No ping reply means the host does not exist.”** ICMP may be blocked while TCP/UDP services or hosts remain active.
+2. **“Port 443 open means HTTPS is secure.”** It could be misconfigured TLS, a proxy, or another protocol; verify certificates and access controls.
+3. **“Port 22 open is a vulnerability.”** SSH may be a legitimate admin path properly bounded by source, identity, and config.
+4. **“Server banners state exact builds.”** Banners can be hidden, altered, proxied, or retain legacy version strings after backports.
+5. **“No UDP response means closed.”** UDP services may drop probes silently, yielding `open|filtered`.
+6. **“Nmap detected OS X, so it must be right.”** Stack signatures are distorted by middleboxes and shared across OSes.
+7. **“One Internet scan validates internal segmentation.”** Each source zone has distinct routes and ACLs.
+8. **“No service on standard TCP ports means it is not running.”** It may run on custom ports, tunnels, UDP/QUIC, or proxies.
+9. **“Banner matches a CVE, so exploit testing is allowed.”** CVE verification and exploitation belong to a separate approved scope/stage.
+10. **“No packets in PCAP means no traffic.”** Sensors, filters, drops, offloads, or asymmetric paths can omit packets.
+11. **“Faster scans are better.”** High intensity distorts data, adds load, triggers false alarms, and risks outages.
+12. **“Hiding banners removes all risk.”** Reducing disclosure is secondary; patching, hardening, IAM, and segmentation are primary.
+13. **“TLS certificate errors can be ignored during testing.”** Disabling verification hides real risk.
+14. **“No need to record scan source or timestamp.”** Without them, discrepancies across runs when policies/paths change cannot be explained.
 
-## 17. Checklist vận hành
+## 17. Operational Checklist
 
-### Trước khi kiểm thử
+### Before Testing
 
-- [ ] Có scope, tài sản/owner, nguồn thử, cửa sổ và người phê duyệt.
-- [ ] Xác định mục tiêu: service exposure, fingerprint, phân đoạn, TLS/SSH/SNMP hay drift.
-- [ ] Có baseline/inventory và danh sách cổng/giao thức cần thử.
-- [ ] Đã xem nguồn passive phù hợp trước; có lý do cho probe chủ động.
-- [ ] Đã đánh giá thiết bị nhạy cảm, giới hạn rate/retry/parallelism, stop condition.
-- [ ] Thông báo SOC/on-call theo quy trình, chuẩn bị nơi lưu output được bảo vệ.
+- [ ] Scope, assets/owners, test sources, time window, and approvers are documented.
+- [ ] Objective is defined: service exposure, fingerprinting, segmentation, TLS/SSH/SNMP, or drift.
+- [ ] Baseline/inventory and target port/protocol list are ready.
+- [ ] Relevant passive sources were reviewed first; active probes are justified.
+- [ ] Sensitive devices evaluated; rate/retry/parallelism limits and stop conditions set.
+- [ ] SOC/on-call notified per process; secure output storage prepared.
 
-### Trong khi kiểm thử
+### During Testing
 
-- [ ] Ghi UTC, nguồn scan, IP/FQDN/SNI, port/protocol, tool/version và command.
-- [ ] Phân biệt `open`, `closed`, `filtered`, `open|filtered`.
-- [ ] Diễn giải banner/headers/cert/host key là dấu hiệu, không tuyệt đối.
-- [ ] Kiểm tra SNMP/DNS/TLS/HTTP theo giao thức hợp lệ và quyền đã duyệt.
-- [ ] Theo dõi service health, packet loss, SOC alerts và phản ứng của mục tiêu.
-- [ ] Không thử mật khẩu, phá dịch vụ hay thay cấu hình ngoài RoE.
-- [ ] Xác nhận đường VPN, firewall/NAT, LB/proxy, IPv4/IPv6 ảnh hưởng kết quả.
+- [ ] Record UTC, scan source, IP/FQDN/SNI, port/protocol, tool/version, and command.
+- [ ] Distinguish `open`, `closed`, `filtered`, and `open|filtered`.
+- [ ] Treat banners/headers/certs/host keys as indicators, not absolutes.
+- [ ] Test SNMP/DNS/TLS/HTTP with compliant protocols and approved authority.
+- [ ] Monitor service health, packet loss, SOC alerts, and target behavior.
+- [ ] Never brute-force passwords, disrupt services, or alter configs outside the RoE.
+- [ ] Account for VPN, firewall/NAT, LB/proxy, and IPv4/IPv6 effects on results.
 
-### Khi tổng hợp và re-test
+### During Synthesis and Retesting
 
-- [ ] Gắn mỗi kết luận với điểm quan sát, nguồn bằng chứng và mức tin cậy.
-- [ ] So kết quả với config/CMDB/vendor build trước khi gán vulnerability.
-- [ ] Có owner, impact, remediation, acceptance criteria và hạn xử lý.
-- [ ] Re-test trước/sau cùng điều kiện hoặc ghi rõ khác biệt.
-- [ ] Đã chứng minh dịch vụ hợp lệ vẫn hoạt động và OOB/rollback có thể dùng.
-- [ ] Output và log có phân loại, checksum, quyền truy cập, retention phù hợp.
-- [ ] Ghi phần chưa xác minh, ngoại lệ, rủi ro tồn đọng và kỳ review tiếp.
+- [ ] Tie every conclusion to observation point, evidence source, and confidence level.
+- [ ] Reconcile against config/CMDB/vendor builds before assigning vulnerabilities.
+- [ ] Assign owner, impact, remediation, acceptance criteria, and due date.
+- [ ] Retest before/after under matching conditions or document differences.
+- [ ] Verify legitimate services still work and OOB/rollback remain usable.
+- [ ] Apply classification, checksums, access control, and retention to outputs and logs.
+- [ ] Document unverified scope, exceptions, residual risk, and next review date.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1. Service enumeration khác port scanning ở điểm nào?**
+**1. How does service enumeration differ from port scanning?**
 
-Port scanning quan sát trạng thái cổng ở một đường truy cập; enumeration đi sâu vào giao thức và chức năng service, ví dụ handshake, HTTP headers hoặc DNS response để mô tả endpoint.
+Port scanning observes port reachability along an access path; enumeration examines protocol and service behavior—such as handshakes, HTTP headers, or DNS responses—to characterize the endpoint.
 
-**2. Nmap thấy `161/udp open|filtered`. Có thể khẳng định SNMP đang chạy không?**
+**2. Nmap reports `161/udp open|filtered`. Can we state conclusively that SNMP is running?**
 
-Chưa. Đó là trạng thái không phân biệt được cổng mở hay bị lọc; cần protocol response hợp lệ, cấu hình và log/counters khi được phép.
+No. That state means open and filtered are indistinguishable; confirm via authorized protocol responses, configs, and logs/counters.
 
-**3. Banner cho biết OpenSSH phiên bản X. Có thể lập tức gán một CVE cho host không?**
+**3. A banner shows OpenSSH version X. Can a CVE immediately be assigned to the host?**
 
-Không. Cần xác minh package/firmware build, backport patch, điều kiện cấu hình, quyền truy cập và advisory áp dụng; banner có thể giả hoặc do trung gian.
+No. Verify package/firmware builds, backported patches, configuration prerequisites, access controls, and applicable advisories; banners can be spoofed or proxied.
 
-**4. Quét HTTPS theo IP và thấy chứng chỉ khác với domain dự kiến. Nguyên nhân có thể là gì?**
+**4. Scanning HTTPS by IP returns a different certificate than the expected domain. What are possible causes?**
 
-Thiếu SNI, default certificate của LB/proxy, DNS/CDN mapping, cert chưa đúng SAN/chain hoặc nhầm endpoint. Thử lại theo FQDN và xác minh chain/hostname trong phạm vi đã duyệt.
+Missing SNI, LB/proxy default certificate, DNS/CDN mapping, incorrect SAN/chain, or wrong endpoint. Retry with FQDN and verify chain/hostname within approved scope.
 
-**5. Vì sao phải kiểm thử từ cả bastion và user VLAN?**
+**5. Why test from both the bastion and user VLAN?**
 
-Vì reachability phụ thuộc nguồn. SSH mở từ bastion có thể đúng chính sách, còn mở từ user VLAN là vi phạm phân đoạn management plane.
+Reachability depends on source. SSH open from the bastion may comply with policy, whereas open from the user VLAN violates management-plane segmentation.
 
-**6. Nếu sau hardening mọi cổng quản trị đều filtered, đã thành công chưa?**
+**6. If all management ports appear `filtered` after hardening, is the job done?**
 
-Chưa chắc. Cần kiểm tra đường quản trị hợp lệ qua bastion/OOB vẫn hoạt động, monitoring/automation còn chạy và audit đầy đủ; có thể đã tự khóa quản trị.
+Not necessarily. Confirm authorized admin access via bastion/OOB still works, monitoring/automation remain functional, and auditing is intact; you might have locked out management.
 
-**7. Tại sao HTTP `Server` header không phải bằng chứng về OS của máy backend?**
+**7. Why is an HTTP `Server` header not proof of the backend host's OS?**
 
-Header có thể được reverse proxy, CDN/WAF hoặc ứng dụng đặt tùy ý; một IP có thể có nhiều backend và virtual host.
+Headers can be set arbitrarily by reverse proxies, CDNs/WAFs, or apps; one IP can sit in front of many backends and virtual hosts.
 
-**8. Tại sao không nên dùng mặc định các bài scan có nhiều probe trên thiết bị OT/IoT hoặc firewall cũ?**
+**8. Why avoid heavy multi-probe scans by default on OT/IoT gear or legacy firewalls?**
 
-Một số thiết bị có tài nguyên hạn chế và bộ xử lý giao thức không chịu được lưu lượng bất thường; kiểm thử có thể gây tải hoặc gián đoạn. Cần thử lab, giảm scope/cường độ và phối hợp owner.
+Resource-constrained devices and protocol stacks may mishandle abnormal traffic, causing load or outages. Test in labs first, minimize scope/intensity, and coordinate with owners.
 
-**9. Fingerprinting có làm thay công việc xác minh vulnerability không?**
+**9. Does fingerprinting replace vulnerability verification?**
 
-Không. Fingerprinting cung cấp dấu hiệu công nghệ hoặc phiên bản; đánh giá lỗ hổng cần xác minh bản build, cấu hình, đường truy cập, biện pháp giảm thiểu và điều kiện bị ảnh hưởng.
+No. Fingerprinting offers clues about technology or versions; vulnerability assessment requires verifying actual builds, configurations, reachability, mitigations, and affected conditions.
 
 ---
 
-**Ghi nhớ:** Kiểm thử **service enumeration và fingerprinting** giúp thấy sự khác biệt giữa **dịch vụ dự kiến** và **bề mặt mạng thực sự quan sát được**. Chỉ coi kết quả có giá trị khi gắn với nguồn kiểm thử, phương pháp, thời gian, mức tin cậy và bằng chứng bổ trợ; rồi dùng chúng để kiểm tra segmentation, hardening, giảm exposure và xác nhận hiệu quả sau khắc phục.
+**Remember:** **service enumeration and fingerprinting** reveal gaps between **intended services** and **actually observable network surfaces**. Results are valid only when tied to test source, method, timestamp, confidence level, and corroborating evidence—and then used to verify segmentation, hardening, surface reduction, and remediation effectiveness.

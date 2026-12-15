@@ -1,140 +1,140 @@
 # Cloud account boundary
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cloud account boundary và vai trò của nó trong việc phân chia quyền quản trị, tài nguyên, dữ liệu, trách nhiệm và phạm vi rủi ro.
-- Phân biệt ranh giới tài khoản với ranh giới tổ chức, tenant, subscription, project, mạng, danh tính và ranh giới dữ liệu.
-- Thiết kế cách phân vùng tài khoản cloud theo môi trường, workload, mức độ nhạy cảm và trách nhiệm vận hành.
-- Nhận diện các đường kết nối liên tài khoản qua IAM, mạng, dịch vụ chia sẻ, pipeline và luồng dữ liệu.
-- Áp dụng guardrails, quyền tối thiểu, ghi log tập trung và quy trình quản lý vòng đời tài khoản.
-- Xác định phạm vi kiểm kê, threat modeling và kiểm thử để phát hiện cấu hình làm suy yếu ranh giới.
+- Explain cloud account boundaries and their role in separating administrative privileges, resources, data, responsibilities, and risk scope.
+- Distinguish account boundaries from organization, tenant, subscription, project, network, identity, and data boundaries.
+- Design cloud account partitioning by environment, workload, sensitivity level, and operational responsibility.
+- Identify cross-account connection paths across IAM, networking, shared services, pipelines, and data flows.
+- Apply guardrails, least privilege, centralized logging, and account lifecycle management processes.
+- Define inventory, threat modeling, and testing scopes to detect configurations that weaken boundaries.
 
-## 1. Cloud account boundary là gì?
+## 1. What is a cloud account boundary?
 
-**Cloud account boundary (ranh giới tài khoản cloud)** là ranh giới quản trị và bảo mật được tạo bởi một đơn vị tài khoản hoặc đơn vị triển khai tương đương trong nền tảng cloud. Ranh giới này giúp xác định tài nguyên nào thuộc phạm vi quản lý, ai có quyền quản trị, chính sách nào áp dụng, dữ liệu và hoạt động được ghi nhận ở đâu, cũng như trách nhiệm của nhóm nào.
+A **cloud account boundary** is the governance and security boundary formed by an account unit or equivalent deployment unit within a cloud platform. This boundary helps define which resources fall under management scope, who holds administrative rights, which policies apply, where data and activity are logged, and which team holds responsibility.
 
-Tên gọi thay đổi theo nhà cung cấp. AWS sử dụng account; Azure tổ chức tài nguyên theo tenant, management group, subscription và resource group; Google Cloud sử dụng organization, folder và project. Các khái niệm này không hoàn toàn tương đương. Trong bài học, “tài khoản cloud” được dùng theo nghĩa chung cho đơn vị quản lý tài nguyên và chính sách mà tổ chức lựa chọn làm ranh giới phân vùng.
+Terminology varies across providers. AWS uses accounts; Azure organizes resources by tenant, management group, subscription, and resource group; Google Cloud uses organizations, folders, and projects. These concepts are not strictly equivalent. In this lesson, "cloud account" is used generally for the resource and policy management unit an organization selects as its partitioning boundary.
 
-Ranh giới tài khoản thường hỗ trợ nhiều mục tiêu cùng lúc:
+Account boundaries typically support multiple objectives at once:
 
-- **Quản trị:** xác định chủ sở hữu, người phê duyệt, ngân sách, quota và trách nhiệm vận hành.
-- **Danh tính và quyền:** giới hạn principal, role, service account và quyền quản lý tài nguyên trong một phạm vi.
-- **Cô lập:** giảm khả năng một sự cố hoặc cấu hình sai ảnh hưởng tới các workload khác.
-- **Kiểm soát:** áp dụng baseline, policy, logging, network control và yêu cầu tuân thủ theo từng miền.
-- **Quan sát:** theo dõi tài nguyên, thay đổi cấu hình, hoạt động quản trị và chi phí theo phạm vi rõ ràng.
-- **Phản ứng sự cố:** hỗ trợ khoanh vùng, thu thập bằng chứng, thu hồi quyền và khôi phục tài nguyên.
+- **Governance:** defining owners, approvers, budgets, quotas, and operational responsibilities.
+- **Identity and permissions:** constraining principals, roles, service accounts, and resource management privileges within a scope.
+- **Isolation:** reducing the likelihood that an incident or misconfiguration affects other workloads.
+- **Control:** applying baselines, policies, logging, network controls, and compliance requirements per domain.
+- **Observability:** tracking resources, configuration changes, administrative activity, and costs within a clear scope.
+- **Incident response:** supporting containment, evidence collection, access revocation, and resource recovery.
 
-Một ranh giới tài khoản có giá trị khi nó làm rõ quyền và đường kết nối thực tế. Việc tạo nhiều account, subscription hoặc project tự nó không bảo đảm cô lập. Quyền liên tài khoản, mạng dùng chung, danh tính trung tâm, dịch vụ chia sẻ và pipeline có quyền rộng có thể nối các miền lại với nhau.
+An account boundary is valuable when it clarifies real permissions and connectivity paths. Creating many accounts, subscriptions, or projects does not guarantee isolation on its own. Cross-account permissions, shared networks, centralized identities, shared services, and overly broad pipelines can bridge those domains back together.
 
-## 2. Ranh giới tài khoản nằm ở đâu trong cấu trúc cloud?
+## 2. Where do account boundaries sit in cloud hierarchy?
 
-Các nền tảng cloud thường có cấu trúc phân cấp. Tổ chức có thể áp dụng chính sách ở cấp cao, phân chia đơn vị quản lý ở cấp trung gian, rồi đặt tài nguyên vào các đơn vị account hoặc project.
+Cloud platforms typically follow a hierarchical structure. Organizations can apply policies at top levels, divide management units in middle tiers, and place resources inside accounts or projects.
 
-| Nền tảng | Cấu trúc thường gặp | Thành phần kiểm soát liên quan |
+| Platform | Common hierarchy | Relevant control components |
 |---|---|---|
-| AWS | Organization → Organizational Unit (OU) → Account → tài nguyên | Service Control Policies (SCP), IAM, resource policy, AWS Organizations, CloudTrail, VPC và các cơ chế chia sẻ tài nguyên |
-| Microsoft Azure | Microsoft Entra tenant → Management Group → Subscription → Resource Group → tài nguyên | Azure Policy, Azure RBAC, Privileged Identity Management (PIM), Activity Logs, Virtual Network và Private Link |
-| Google Cloud | Organization → Folder → Project → tài nguyên | Organization Policy, IAM, Cloud Audit Logs, Shared VPC, VPC Service Controls và service account |
+| AWS | Organization → Organizational Unit (OU) → Account → resources | Service Control Policies (SCP), IAM, resource policies, AWS Organizations, CloudTrail, VPC, and resource sharing mechanisms |
+| Microsoft Azure | Microsoft Entra tenant → Management Group → Subscription → Resource Group → resources | Azure Policy, Azure RBAC, Privileged Identity Management (PIM), Activity Logs, Virtual Network, and Private Link |
+| Google Cloud | Organization → Folder → Project → resources | Organization Policy, IAM, Cloud Audit Logs, Shared VPC, VPC Service Controls, and service accounts |
 
-Cấu trúc cụ thể, tên dịch vụ và khả năng áp dụng policy phụ thuộc nền tảng cũng như cấu hình tổ chức. Cần đọc tài liệu và xác minh cấu hình của nhà cung cấp đang sử dụng trước khi thiết kế guardrail.
+Exact structures, service names, and policy enforcement capabilities depend on the platform and organizational setup. Consult vendor documentation and verify configurations for the specific provider before designing guardrails.
 
-### 2.1. Tổ chức và tenant
+### 2.1. Organization and tenant
 
-Tổ chức hoặc tenant thường là miền quản trị cấp cao, nơi quản lý danh tính, quan hệ với nhà cung cấp, cấu trúc phân cấp và một số chính sách áp dụng rộng. Một tenant có thể chứa nhiều subscription; một cloud organization có thể chứa nhiều folder, project hoặc account.
+The organization or tenant is typically the top-level governance domain where identities, vendor relationships, hierarchy structure, and broad policies are managed. A tenant can contain multiple subscriptions; a cloud organization can contain multiple folders, projects, or accounts.
 
-Tenant identity là một ranh giới quan trọng vì nó ảnh hưởng tới cách người dùng được xác thực, ứng dụng được đăng ký và quyền được cấp. Tuy nhiên, việc hai subscription nằm trong cùng tenant không có nghĩa mọi tài nguyên đều có cùng chủ sở hữu hoặc cùng mức tin cậy.
+Tenant identity is an important boundary because it governs how users are authenticated, how applications are registered, and how permissions are granted. However, two subscriptions residing in the same tenant do not automatically share the same owner or trust level.
 
-### 2.2. Management group, folder và organizational unit
+### 2.2. Management groups, folders, and organizational units
 
-Đây là các đơn vị phân nhóm nằm giữa tổ chức và account/project. Chúng giúp áp dụng chính sách theo mục đích chung, chẳng hạn production, non-production, sandbox, regulated workloads hoặc shared services.
+These are grouping units sitting between the organization and individual accounts/projects. They allow applying policies by shared purpose—such as production, non-production, sandbox, regulated workloads, or shared services.
 
-Không nên dùng cấu trúc phân cấp chỉ để phản ánh sơ đồ phòng ban. Hãy chọn cách phân nhóm hỗ trợ chính sách bảo mật, quyền quản trị và trách nhiệm vận hành. Một nhóm có nhiều workload với mức độ nhạy cảm khác nhau có thể cần phân vùng sâu hơn.
+Do not structure the hierarchy solely to mirror an org chart. Choose groupings that support security policies, administrative privileges, and operational accountability. A single team operating workloads with differing sensitivity levels may require deeper partitioning.
 
-### 2.3. Account, subscription và project
+### 2.3. Accounts, subscriptions, and projects
 
-Đây thường là đơn vị đặt tài nguyên, gắn quyền, theo dõi chi phí và áp dụng một phần cấu hình quản trị. Chúng có thể cung cấp mức cô lập hữu ích về danh tính, policy, quota và quản lý tài nguyên.
+These are typically the units where resources reside, permissions attach, costs are tracked, and governance configurations apply. They can provide useful isolation for identities, policies, quotas, and resource management.
 
-Tuy nhiên, ranh giới này không tự động ngăn mọi tương tác. Một role được tin cậy từ account khác, một mạng được peering, một storage resource có policy chia sẻ hoặc một pipeline dùng chung đều có thể tạo đường đi xuyên ranh giới.
+However, this boundary does not automatically block all interactions. A role trusted from another account, a peered network, a storage resource with a sharing policy, or a shared pipeline can all create cross-boundary paths.
 
-### 2.4. Resource group và đơn vị con
+### 2.4. Resource groups and sub-units
 
-Resource group, namespace hoặc nhóm tài nguyên giúp tổ chức tài nguyên trong một account hoặc project. Chúng hữu ích cho phân quyền, vòng đời và quản lý, nhưng thường không thay thế được ranh giới account khi cần tách biệt quyền quản trị, blast radius hoặc trách nhiệm độc lập.
+Resource groups, namespaces, or resource collections help organize resources within an account or project. They are useful for permissions, lifecycle, and management, but usually cannot replace account boundaries when separation of administrative rights, blast radius containment, or independent accountability is required.
 
-**Nguyên tắc:** chọn ranh giới ở cấp đủ mạnh để thực thi chính sách và giới hạn sự cố; dùng các nhóm tài nguyên bên trong để tổ chức chi tiết hơn.
+**Rule of thumb:** choose boundaries at a tier strong enough to enforce policies and contain incidents; use internal resource groupings for finer-grained organization.
 
-## 3. Ranh giới tài khoản không đồng nghĩa với ranh giới mạng
+## 3. Account boundaries are not synonymous with network boundaries
 
-Một sai lầm phổ biến là coi account boundary và network boundary là một. Chúng kiểm soát các khía cạnh khác nhau:
+A common mistake is treating account boundaries and network boundaries as the same thing. They govern different aspects:
 
-| Ranh giới | Câu hỏi chính | Ví dụ |
+| Boundary | Core question | Example |
 |---|---|---|
-| Account / project | Ai sở hữu và quản trị tài nguyên? Chính sách nào áp dụng? | Production account tách khỏi development account |
-| Identity | Principal nào có thể đăng nhập hoặc gọi API? | Nhân viên quản trị qua identity provider; workload dùng service identity |
-| Network | Thành phần nào có thể kết nối tới thành phần nào? | VPC/VNet, subnet, route, firewall, private endpoint |
-| Data | Ai có thể đọc, sửa, chia sẻ hoặc khôi phục dữ liệu? | Storage policy, database role, encryption key và backup |
-| Control plane | Ai có thể thay đổi cấu hình và quyền quản trị? | Cloud console, management API, organization policy |
-| Operational | Ai triển khai, giám sát, ứng cứu và thay đổi hệ thống? | CI/CD, log platform, security operations và runbook |
+| Account / project | Who owns and administers the resources? Which policies apply? | Production account separated from development account |
+| Identity | Which principals can log in or call APIs? | Admin staff via identity provider; workloads via service identity |
+| Network | Which components can connect to which components? | VPC/VNet, subnets, routes, firewalls, private endpoints |
+| Data | Who can read, modify, share, or restore data? | Storage policies, database roles, encryption keys, and backups |
+| Control plane | Who can change configurations and administrative privileges? | Cloud console, management APIs, organization policies |
+| Operational | Who deploys, monitors, responds to incidents, and changes the system? | CI/CD, log platform, security operations, and runbooks |
 
-Một dịch vụ có thể nằm trong account production nhưng chỉ chấp nhận kết nối từ workload ở account khác. Một người dùng có thể được xác thực bởi tenant trung tâm nhưng chỉ được cấp quyền vào một subscription cụ thể. Một database có thể nằm trong project riêng nhưng được chia sẻ qua private network hoặc resource policy.
+A service can live inside a production account yet accept connections only from workloads in another account. A user can authenticate against a central tenant yet receive permissions only in one specific subscription. A database can reside in its own project yet be shared over a private network or resource policy.
 
-Do đó, khi đánh giá ranh giới, cần xem cả mặt phẳng quản trị (control plane) lẫn mặt phẳng dữ liệu (data plane). Control plane cho phép tạo, sửa, xóa tài nguyên và thay đổi quyền. Data plane là nơi workload và người dùng thực hiện các thao tác nghiệp vụ như đọc object, truy vấn database hoặc gửi message. Một biện pháp bảo vệ tốt phải xác định ai được quyền trên cả hai mặt phẳng.
+Accordingly, when evaluating boundaries, inspect both the control plane and the data plane. The control plane allows creating, modifying, deleting resources, and altering permissions. The data plane is where workloads and users perform business operations such as reading objects, querying databases, or sending messages. Robust protection must define who holds rights across both planes.
 
-## 4. Khi nào nên tách tài khoản cloud?
+## 4. When should cloud accounts be separated?
 
-Không có một số lượng account phù hợp cho mọi tổ chức. Quyết định phân tách nên dựa trên khác biệt về mức độ tin cậy, tác động sự cố, quyền quản trị, yêu cầu dữ liệu, vòng đời và trách nhiệm.
+There is no single account count suited to every organization. Partitioning decisions should be based on differences in trust level, incident impact, administrative rights, data requirements, lifecycle, and accountability.
 
-### 4.1. Tách theo môi trường
+### 4.1. Separating by environment
 
-Production nên có phạm vi quản trị và quyền riêng với development, test và sandbox. Mục tiêu là hạn chế việc credential, thử nghiệm hoặc cấu hình không ổn định ở môi trường thấp hơn tạo đường đi tới dữ liệu hoặc dịch vụ production.
+Production should have separate governance scope and permissions from development, test, and sandbox. The goal is to prevent credentials, experiments, or unstable configurations in lower environments from creating paths to production data or services.
 
-Ví dụ:
+For example:
 
-- Development account dùng dữ liệu giả lập, quyền phát triển có giới hạn và tài nguyên có thể tạo/xóa thường xuyên.
-- Staging account mô phỏng cấu hình production nhưng dùng dữ liệu đã được kiểm soát.
-- Production account giới hạn quyền triển khai, truy cập dữ liệu thật và thay đổi hạ tầng.
-- Security/logging account lưu trữ bằng chứng và dữ liệu giám sát với quyền xóa bị giới hạn.
+- Development accounts use synthetic data, constrained developer permissions, and frequently created/deleted resources.
+- Staging accounts mirror production configuration while using controlled data.
+- Production accounts restrict deployment permissions, access to real data, and infrastructure changes.
+- Security/logging accounts store evidence and monitoring data with restricted deletion rights.
 
-Nếu tất cả môi trường dùng chung một account, cần có các kiểm soát bổ sung rất rõ ràng về IAM, network, dữ liệu và quy trình triển khai. Việc chỉ đặt tên resource theo “dev” hoặc “prod” không tạo ra một ranh giới bảo mật.
+If all environments share one account, very explicit compensating controls are needed across IAM, networking, data, and deployment processes. Naming resources with "dev" or "prod" alone does not create a security boundary.
 
-### 4.2. Tách theo workload hoặc miền nghiệp vụ
+### 4.2. Separating by workload or business domain
 
-Có thể tách workload khi chúng có:
+Workloads can be separated when they differ in:
 
-- Mức độ nhạy cảm hoặc yêu cầu tuân thủ khác nhau.
-- Nhóm chủ sở hữu và lịch phát hành độc lập.
-- Quyền truy cập dữ liệu hoặc tích hợp khác nhau.
-- Mức độ quan trọng, khả năng chịu rủi ro hoặc yêu cầu khôi phục khác nhau.
-- Nhu cầu giới hạn blast radius khi một workload bị xâm nhập.
+- Sensitivity levels or compliance requirements.
+- Owning teams and independent release cadences.
+- Data access privileges or integrations.
+- Criticality, risk tolerance, or recovery requirements.
+- Need to limit blast radius if one workload is compromised.
 
-Ví dụ, hệ thống thanh toán có thể được đặt trong miền quản trị riêng với quyền triển khai và truy cập dữ liệu chặt hơn hệ thống phân tích nội bộ.
+For example, a payment system can be placed in a separate governance domain with tighter deployment and data access controls than an internal analytics system.
 
-### 4.3. Tách shared services và security services
+### 4.3. Separating shared services and security services
 
-Các dịch vụ dùng chung như identity integration, DNS, network hub, artifact registry, monitoring, log archive và security tooling thường có ảnh hưởng tới nhiều account. Đặt chúng trong phạm vi riêng giúp quản lý chủ sở hữu, quyền và thay đổi tập trung.
+Shared services—such as identity integration, DNS, network hubs, artifact registries, monitoring, log archives, and security tooling—often impact multiple accounts. Placing them in dedicated scopes helps centralize ownership, permissions, and change management.
 
-Tuy nhiên, shared services cũng là mục tiêu có giá trị cao. Nếu một dịch vụ chia sẻ bị chiếm quyền, tác động có thể lan rộng tới nhiều account. Vì vậy cần giới hạn quyền quản trị, kiểm soát kết nối, xác minh danh tính của consumer và ghi nhận mọi hoạt động chia sẻ.
+However, shared services are also high-value targets. If a shared service is compromised, impact can propagate to many accounts. Therefore, restrict administrative privileges, control connectivity, verify consumer identities, and log all sharing activities.
 
-### 4.4. Tách theo yêu cầu dữ liệu hoặc pháp lý
+### 4.4. Separating by data or regulatory requirements
 
-Dữ liệu có yêu cầu riêng về vị trí lưu trữ, thời hạn lưu, quyền truy cập, mã hóa hoặc kiểm toán có thể cần miền quản lý riêng. Việc tách account hỗ trợ thực thi chính sách, nhưng không tự chứng minh tuân thủ. Cần xem cả dịch vụ được sử dụng, vị trí vùng, bản sao lưu, log, khóa mã hóa và bên thứ ba nhận dữ liệu.
+Data with specific requirements for storage location, retention, access rights, encryption, or auditing may require a dedicated governance domain. Account separation supports policy enforcement, though it does not prove compliance on its own. Inspect the services used, regional placement, backups, logs, encryption keys, and third parties receiving data.
 
-### 4.5. Tránh phân tách quá mức
+### 4.5. Avoiding excessive fragmentation
 
-Quá nhiều account có thể làm tăng độ phức tạp của IAM, mạng, logging, chi phí, quota và quy trình ứng cứu. Tài khoản bị bỏ quên, thiếu chủ sở hữu hoặc không nhận baseline bảo mật có thể trở thành điểm yếu mới.
+Too many accounts can increase complexity across IAM, networking, logging, cost, quotas, and incident response. Forgotten accounts lacking owners or missing security baselines can become new weaknesses.
 
-Trước khi tạo ranh giới mới, trả lời các câu hỏi:
+Before creating a new boundary, answer:
 
-1. Khác biệt về mức tin cậy, dữ liệu, quyền hoặc trách nhiệm là gì?
-2. Ranh giới mới sẽ thực thi chính sách nào mà cấu trúc hiện tại chưa đáp ứng tốt?
-3. Ai quản lý account, ai phê duyệt quyền và ai ứng cứu sự cố?
-4. Các kết nối cần thiết qua ranh giới là gì?
-5. Có thể duy trì baseline, logging, inventory và kiểm tra định kỳ trên account mới không?
+1. What is the difference in trust, data, permissions, or accountability?
+2. Which policy will the new boundary enforce that the current structure does not adequately address?
+3. Who administers the account, who approves permissions, and who handles incident response?
+4. Which cross-boundary connections are required?
+5. Can baselines, logging, inventory, and periodic reviews be sustained on the new account?
 
-## 5. Mô hình phân vùng tham khảo
+## 5. Reference partitioning model
 
-Một mô hình phổ biến là phân tách các miền production, non-production, shared services và security. Đây là điểm khởi đầu để thảo luận, không phải cấu trúc bắt buộc.
+A common pattern separates production, non-production, shared services, and security domains. This is a starting point for discussion, not a mandatory structure.
 
 ~~~text
 Cloud Organization / Tenant
@@ -161,371 +161,370 @@ Cloud Organization / Tenant
 +-- Organization-level policies and identity controls
 ~~~
 
-Mỗi account cần có chủ sở hữu, mục đích, môi trường, mức phân loại dữ liệu, policy baseline và danh sách kết nối được phê duyệt. Các miền production và security nên có quy trình quản trị đặc biệt vì chúng có quyền hoặc dữ liệu ảnh hưởng tới nhiều hệ thống.
+Every account needs an owner, purpose, environment, data classification level, baseline policies, and list of approved connections. Production and security domains should follow special governance processes because they hold permissions or data affecting multiple systems.
 
 ### 5.1. Production
 
-Production chứa workload phục vụ hoạt động thật và dữ liệu thật. Quyền quản trị nên giới hạn cho nhóm có trách nhiệm; quyền triển khai cần tách khỏi quyền đọc dữ liệu khi có thể. Thay đổi nhạy cảm cần được ghi nhận và có quy trình phê duyệt phù hợp.
+Production hosts workloads serving real operations and real data. Administrative privileges should be limited to accountable teams; deployment rights should be separated from data read access where possible. Sensitive changes must be logged and follow proper approval workflows.
 
 ### 5.2. Non-production
 
-Non-production phục vụ phát triển và kiểm thử. Dữ liệu thật cần được thay bằng dữ liệu giả lập hoặc được làm giảm khả năng nhận dạng theo yêu cầu. Credential, kết nối và role của môi trường này không nên có đường truy cập rộng vào production.
+Non-production serves development and testing. Real data should be replaced with synthetic data or de-identified as required. Credentials, connections, and roles in this environment should not have broad access paths into production.
 
 ### 5.3. Shared services
 
-Shared services cung cấp khả năng dùng chung. Cần xác định consumer nào được sử dụng, giao diện chia sẻ nào được mở, quyền nào được cấp và cách thu hồi khi một workload không còn cần dịch vụ.
+Shared services provide common capabilities. Define which consumers may use them, which shared interfaces are exposed, which permissions are granted, and how to revoke access when a workload no longer needs the service.
 
-### 5.4. Security và log archive
+### 5.4. Security and log archive
 
-Security account có thể chứa công cụ giám sát, cấu hình phát hiện, điều phối ứng cứu và log tập trung. Log archive cần bảo vệ tính toàn vẹn, thời gian lưu giữ và quyền xóa. Tài khoản quản trị thường ngày không nên có quyền sửa hoặc xóa bằng chứng bảo mật ngoài quy trình được kiểm soát.
+Security accounts can host monitoring tools, detection configurations, response orchestration, and centralized logs. Log archives must protect integrity, retention periods, and deletion rights. Day-to-day administrative accounts should not have rights to alter or delete security evidence outside controlled processes.
 
-### 5.5. Management và break-glass
+### 5.5. Management and break-glass
 
-Tổ chức cần có cách quản lý quyền cấp cao và xử lý tình huống khẩn cấp. Tài khoản break-glass phải được bảo vệ, giám sát, kiểm tra định kỳ và chỉ dùng theo quy trình. Không dùng tài khoản khẩn cấp như tài khoản quản trị hằng ngày.
+Organizations need mechanisms to manage top-tier privileges and handle emergencies. Break-glass accounts must be protected, monitored, tested periodically, and used strictly according to procedure. Never use emergency accounts as daily administrative accounts.
 
-## 6. Danh tính và quyền liên tài khoản
+## 6. Cross-account identities and permissions
 
-Danh tính là một trong những đường xuyên ranh giới quan trọng nhất. Một account có thể được tách riêng về tài nguyên nhưng vẫn bị ảnh hưởng nếu principal từ account khác có quyền assume role, impersonate service account, quản lý subscription hoặc gọi API nhạy cảm.
+Identity is one of the most important cross-boundary paths. An account can be isolated at the resource level yet still be impacted if principals from another account have rights to assume roles, impersonate service accounts, manage subscriptions, or call sensitive APIs.
 
-### 6.1. Phân biệt quyền trong account và quyền liên account
+### 6.1. Distinguishing intra-account and cross-account permissions
 
-Quyền trong account xác định principal được làm gì với tài nguyên thuộc phạm vi đó. Quyền liên account tạo quan hệ tin cậy giữa principal ở miền này và tài nguyên hoặc role ở miền khác.
+Intra-account permissions define what principals can do with resources within that scope. Cross-account permissions establish trust relationships between principals in one domain and resources or roles in another domain.
 
-Ví dụ về quan hệ liên account:
+Examples of cross-account relationships:
 
-- Một pipeline ở account công cụ được phép triển khai vào account production.
-- Một security service account được phép đọc metadata từ các project.
-- Một workload ở account ứng dụng được phép đọc object từ storage account dùng chung.
-- Nhóm vận hành trung tâm được cấp quyền hỗ trợ nhiều subscription.
+- A pipeline in a tooling account is permitted to deploy into a production account.
+- A security service account is permitted to read metadata across projects.
+- A workload in an application account is permitted to read objects from a shared storage account.
+- A central operations team is granted support permissions across multiple subscriptions.
 
-Mỗi quan hệ cần có mục đích, chủ sở hữu, phạm vi quyền, điều kiện xác thực, thời hạn và cách thu hồi.
+Each relationship must have a purpose, owner, permission scope, authentication conditions, expiration, and revocation method.
 
-### 6.2. Quyền tối thiểu và trust policy
+### 6.2. Least privilege and trust policies
 
-Chỉ cấp quyền cần cho một nhiệm vụ cụ thể. Tránh wildcard principal, quyền quản trị toàn account hoặc quyền truy cập mọi resource nếu use case chỉ cần một dịch vụ hoặc một tập tài nguyên.
+Grant only permissions needed for a specific task. Avoid wildcard principals, account-wide admin roles, or access to all resources when a use case needs only one service or set of resources.
 
-Khi thiết lập trust giữa các miền, kiểm tra:
+When establishing cross-domain trust, check:
 
-- Principal chính xác nào được tin cậy.
-- Có điều kiện ràng buộc organization, account, project, workload hoặc môi trường hay không.
-- Vai trò được assume có thời hạn và phạm vi quyền ra sao.
-- Có xác minh external ID, audience, subject hoặc điều kiện tương đương phù hợp với cơ chế liên kết không.
-- Có thể thu hồi quyền mà không làm gián đoạn các workload khác không.
-- Hoạt động assume role hoặc impersonation có được ghi log và cảnh báo không.
+- Exactly which principal is trusted.
+- Whether conditions bind organization, account, project, workload, or environment.
+- What lifetime and permission scope the assumed role carries.
+- Whether external ID, audience, subject, or equivalent conditions appropriate to the federation mechanism are verified.
+- Whether access can be revoked without disrupting other workloads.
+- Whether role assumption or impersonation activities are logged and alerted.
 
-Không coi việc principal nằm trong cùng organization là đủ để cấp quyền. Danh tính vẫn cần được xác minh và phân quyền theo mục đích.
+Do not treat residing in the same organization as sufficient justification to grant access. Identities still require verification and purpose-scoped authorization.
 
-### 6.3. Người dùng, workload identity và credential
+### 6.3. Users, workload identities, and credentials
 
-Ưu tiên cơ chế danh tính liên kết hoặc credential ngắn hạn cho workload khi nền tảng hỗ trợ. Hạn chế khóa dài hạn, secret dùng chung và credential lưu trong mã nguồn hoặc pipeline.
+Prefer federated identity mechanisms or short-lived credentials for workloads when supported by the platform. Restrict long-lived keys, shared secrets, and credentials stored in source code or pipelines.
 
-Tách vai trò quản trị danh tính, quản trị hạ tầng, triển khai ứng dụng và truy cập dữ liệu khi mức độ rủi ro yêu cầu. Với tài khoản đặc quyền, dùng MFA, quyền tạm thời và quy trình phê duyệt phù hợp. Quyền của nhân viên nghỉ việc, nhà thầu kết thúc hợp đồng hoặc ứng dụng ngừng sử dụng cần được thu hồi kịp thời.
+Separate identity administration, infrastructure administration, application deployment, and data access roles when risk warrants it. For privileged accounts, use MFA, temporary access, and proper approval workflows. Permissions of departing staff, ending contractor engagements, or decommissioned applications must be revoked promptly.
 
-### 6.4. Guardrails ở cấp tổ chức
+### 6.4. Organization-level guardrails
 
-Các policy cấp organization, management group hoặc folder có thể ngăn một số cấu hình bị cấm, giới hạn vùng triển khai, hạn chế dịch vụ hoặc ngăn vô hiệu hóa logging. Ví dụ là SCP trong AWS, Azure Policy hoặc Organization Policy trong Google Cloud.
+Policies at the organization, management group, or folder level can block prohibited configurations, restrict deployment regions, limit services, or prevent disabling logging. Examples include SCPs in AWS, Azure Policy, or Organization Policy in Google Cloud.
 
-Guardrail thường đặt giới hạn cho những gì account con có thể thực hiện; nó không tự cấp quyền cho principal. Quyền thực tế còn phụ thuộc IAM, resource policy, trust relationship và các cơ chế khác. Cần kiểm tra cách các policy tương tác, thứ tự đánh giá và ngoại lệ của nền tảng cụ thể.
+Guardrails typically set upper bounds on what child accounts can do; they do not grant permissions to principals themselves. Effective permissions still depend on IAM, resource policies, trust relationships, and other mechanisms. Verify how policies interact, evaluation order, and platform-specific exceptions.
 
-## 7. Kết nối mạng và dịch vụ dùng chung qua ranh giới
+## 7. Cross-boundary networking and shared services
 
-Kết nối giữa account có thể cần thiết cho vận hành, nhưng mỗi kết nối mở thêm một đường tương tác cần quản lý.
+Cross-account connectivity may be needed for operations, yet every connection opens an additional interaction path to manage.
 
-### 7.1. Mô hình hub-and-spoke
+### 7.1. Hub-and-spoke model
 
-Trong mô hình hub-and-spoke, một miền mạng trung tâm cung cấp kết nối hoặc kiểm soát cho nhiều miền workload. Mô hình này hỗ trợ quản trị định tuyến, firewall, DNS và kết nối hybrid tập trung.
+In a hub-and-spoke model, a central network domain provides connectivity or inspection for multiple workload domains. This pattern supports centralized routing, firewalls, DNS, and hybrid connectivity management.
 
-Cần tránh biến hub thành vùng tin cậy tuyệt đối. Kiểm soát vẫn phải giới hạn luồng theo nguồn, đích, giao thức và mục đích. Một spoke không nên tự động truy cập mọi spoke khác chỉ vì chúng cùng kết nối tới hub.
+Avoid turning the hub into an unconditionally trusted zone. Controls must still constrain flows by source, destination, protocol, and purpose. One spoke should not automatically access every other spoke merely because both connect to the hub.
 
-### 7.2. Peering, shared VPC và private connectivity
+### 7.2. Peering, shared VPC, and private connectivity
 
-VPC/VNet peering, Shared VPC, Private Link hoặc cơ chế kết nối tương tự cho phép workload giao tiếp qua các ranh giới quản trị. Mỗi kết nối cần ghi rõ:
+VPC/VNet peering, Shared VPC, Private Link, or similar connectivity mechanisms let workloads communicate across administrative boundaries. For each connection, document:
 
-- Bên cung cấp và bên tiêu thụ.
-- Dải địa chỉ, route và DNS được chia sẻ.
-- Dịch vụ và cổng được phép.
-- Có cho phép kết nối hai chiều hay chỉ một chiều.
-- Ai có quyền thay đổi cấu hình.
-- Cách giám sát, thu hồi và kiểm tra kết nối.
+- Provider side and consumer side.
+- Shared address ranges, routes, and DNS.
+- Permitted services and ports.
+- Whether bidirectional or strictly unidirectional connectivity is allowed.
+- Who has permission to alter configurations.
+- How to monitor, revoke, and inspect the connection.
 
-Không mặc định rằng private connectivity đồng nghĩa với an toàn. Kết nối riêng vẫn có thể bị lạm dụng nếu quyền ứng dụng yếu hoặc dịch vụ đích tin cậy request không đúng cách.
+Do not assume private connectivity equates to security. Private connections can still be abused if application permissions are weak or target services trust requests improperly.
 
-### 7.3. Egress và kết nối tới dịch vụ bên ngoài
+### 7.3. Egress and connections to external services
 
-Workload có thể tạo đường ra ngoài tới API nhà cung cấp, package registry, SaaS hoặc Internet. Kiểm soát egress giúp giảm khả năng dữ liệu bị đưa ra ngoài và hạn chế liên lạc tới hạ tầng không được phép.
+Workloads may create outbound paths to vendor APIs, package registries, SaaS, or the Internet. Egress control reduces data exfiltration possibilities and restricts communications to unauthorized infrastructure.
 
-Ghi nhận destination, giao thức, danh tính workload và loại dữ liệu có thể rời khỏi account. Các ngoại lệ cần chủ sở hữu, lý do và ngày xem xét lại. Log egress có ích cho điều tra, nhưng cần cân nhắc độ bao phủ, chi phí và bảo vệ dữ liệu log.
+Record destinations, protocols, workload identities, and data types permitted to leave the account. Exceptions require an owner, rationale, and review date. Egress logs aid investigations, though coverage, cost, and log data protection must be weighed.
 
-## 8. Ranh giới dữ liệu, mã hóa và lưu trữ
+## 8. Data boundaries, encryption, and storage
 
-Ranh giới tài khoản cần được phản ánh trong quyền dữ liệu. Nếu account production chứa dữ liệu nhạy cảm nhưng account non-production có thể đọc bản sao đầy đủ, ranh giới đã không đạt mục tiêu cô lập.
+Account boundaries must be reflected in data permissions. If the production account holds sensitive data yet a non-production account can read full copies, the boundary fails its isolation goal.
 
-### 8.1. Phân loại và định vị dữ liệu
+### 8.1. Data classification and localization
 
-Với từng luồng dữ liệu, ghi nhận:
+For each data flow, record:
 
-- Chủ sở hữu dữ liệu và mục đích xử lý.
-- Phân loại và mức nhạy cảm.
-- Account/project nguồn và đích.
-- Vùng địa lý, dịch vụ lưu trữ và bản sao.
-- Principal có quyền đọc, sửa, xuất hoặc xóa.
-- Thời hạn lưu giữ, backup và quy trình xóa.
-- Bên thứ ba hoặc dịch vụ chia sẻ có nhận dữ liệu hay không.
+- Data owner and processing purpose.
+- Classification and sensitivity level.
+- Source and destination accounts/projects.
+- Geographic region, storage service, and copies.
+- Principals permitted to read, modify, export, or delete.
+- Retention period, backups, and deletion procedures.
+- Whether third parties or shared services receive the data.
 
-### 8.2. Resource policy và quyền chia sẻ
+### 8.2. Resource policies and sharing permissions
 
-Storage, database, message queue và các dịch vụ khác có thể có policy riêng cho phép principal hoặc account khác truy cập. Hãy rà soát cả IAM policy và resource policy. Một quyền bị giới hạn ở IAM có thể vẫn được mở bởi policy trên tài nguyên, tùy cơ chế đánh giá của nền tảng.
+Storage, databases, message queues, and other services can have dedicated policies permitting access by external principals or accounts. Review both IAM policies and resource policies. A permission restricted in IAM can still be opened by a resource-level policy, depending on the platform's evaluation logic.
 
-Chỉ chia sẻ tài nguyên với principal cụ thể và mục đích rõ ràng. Tránh policy công khai hoặc wildcard khi không cần. Với dữ liệu nhạy cảm, cần ghi log truy cập và xem xét việc xuất dữ liệu ra ngoài miền quản trị.
+Share resources only with specific principals for a clear purpose. Avoid public or wildcard policies when unnecessary. For sensitive data, log access and review data exports leaving the governance domain.
 
-### 8.3. Khóa mã hóa
+### 8.3. Encryption keys
 
-Khóa mã hóa có thể được quản lý tập trung hoặc trong từng account. Mỗi mô hình có trade-off về quản trị, khả năng khôi phục, phân quyền và phạm vi ảnh hưởng.
+Encryption keys can be managed centrally or within each account. Each model carries trade-offs regarding governance, recoverability, authorization, and blast radius.
 
-Nếu dùng khóa tập trung, giới hạn principal được phép sử dụng khóa, tách quyền quản lý khóa khỏi quyền đọc dữ liệu và theo dõi thao tác policy. Nếu dùng khóa theo account, cần có baseline về rotation, backup, quyền sử dụng và quy trình xử lý khi account bị đóng hoặc chuyển chủ sở hữu.
+If using centralized keys, restrict which principals may use keys, separate key administration from data read permissions, and monitor policy operations. If using per-account keys, establish baselines for rotation, backups, usage rights, and handling when an account is closed or transferred.
 
-### 8.4. Backup và khôi phục
+### 8.4. Backups and recovery
 
-Backup cần có ranh giới quyền riêng đủ mạnh để một tài khoản quản trị bị xâm nhập không thể dễ dàng xóa cả dữ liệu gốc lẫn bản sao lưu. Cân nhắc tài khoản backup riêng, quyền xóa được giới hạn, immutable retention hoặc cơ chế bảo vệ tương đương của nhà cung cấp.
+Backups need their own strong permission boundary so that a compromised admin account cannot easily delete both primary data and backup copies. Consider separate backup accounts, restricted deletion permissions, immutable retention, or equivalent provider protections.
 
-Kiểm thử khôi phục định kỳ để xác minh dữ liệu, khóa, cấu hình mạng và danh tính cần thiết vẫn có thể sử dụng khi account chính gặp sự cố.
+Test restoration periodically to verify that required data, keys, network configurations, and identities remain usable if the primary account suffers an incident.
 
-## 9. Shared services và rủi ro tập trung
+## 9. Shared services and concentration risk
 
-Shared services giúp giảm trùng lặp, chuẩn hóa và hỗ trợ vận hành. Đồng thời, chúng có thể tạo ra điểm tập trung quyền lực và phụ thuộc.
+Shared services reduce duplication, standardize tooling, and support operations. At the same time, they can create concentrated points of power and dependency.
 
-Các dịch vụ dùng chung thường gặp:
+Common shared services:
 
-- Identity provider, federation và directory integration.
-- DNS, certificate management và network hub.
-- Logging, monitoring, SIEM và security tooling.
-- Artifact registry, package mirror và CI/CD platform.
-- Secret management, key management và cấu hình nền tảng.
-- Backup, recovery và dịch vụ dữ liệu dùng chung.
+- Identity providers, federation, and directory integration.
+- DNS, certificate management, and network hubs.
+- Logging, monitoring, SIEM, and security tooling.
+- Artifact registries, package mirrors, and CI/CD platforms.
+- Secret management, key management, and platform configuration.
+- Backup, recovery, and shared data services.
 
-Với mỗi dịch vụ, xác định provider, consumer, giao diện, quyền, dữ liệu, SLA, chủ sở hữu và cách xử lý khi dịch vụ bị xâm nhập hoặc gián đoạn.
+For each service, identify providers, consumers, interfaces, permissions, data, SLAs, owners, and handling if the service is compromised or disrupted.
 
-Ví dụ, nếu một CI/CD account có quyền triển khai tới tất cả production accounts, đây là đường kiểm soát quan trọng. Cần bảo vệ repository, runner, identity federation, approval, artifact và secret. Nên giới hạn quyền triển khai theo workload, môi trường và thời gian; theo dõi mọi lần cấp hoặc sử dụng quyền.
+For example, if a CI/CD account has permission to deploy into all production accounts, it is a critical control path. Protect repositories, runners, identity federation, approvals, artifacts, and secrets. Scope deployment rights by workload, environment, and duration; track every grant or use of privileges.
 
-Tương tự, log archive tập trung giúp điều tra nhưng cần bảo đảm workload hoặc account bị giám sát không thể sửa hoặc xóa bằng chứng. Phân tách quyền ghi log, quản trị nền tảng log và quyền truy xuất dữ liệu điều tra.
+Similarly, centralized log archives aid investigation yet must ensure monitored workloads or accounts cannot alter or delete evidence. Separate log writing rights, log platform administration, and investigative read access.
 
-## 10. Quản lý vòng đời account và baseline bảo mật
+## 10. Account lifecycle management and security baselines
 
-Ranh giới chỉ hiệu quả khi được áp dụng nhất quán từ lúc tạo tới khi đóng account.
+Boundaries are only effective when enforced consistently from account creation through closure.
 
-### 10.1. Tạo account
+### 10.1. Account creation
 
-Nên cấp phát account qua quy trình có kiểm soát hoặc landing zone. Trước khi đưa vào sử dụng, xác định:
+Provision accounts through a controlled process or landing zone. Before placing into service, define:
 
-- Mục đích, owner, môi trường và phân loại dữ liệu.
-- Vị trí trong hierarchy và policy áp dụng.
-- Nhóm quản trị và phương thức đăng nhập.
-- Baseline IAM, network, logging, encryption và tagging.
-- Kết nối được phép tới shared services và account khác.
-- Ngân sách, quota, region và yêu cầu tuân thủ.
-- Cơ chế phát hiện thay đổi và liên hệ ứng cứu.
+- Purpose, owner, environment, and data classification.
+- Position in hierarchy and applicable policies.
+- Admin group and login methods.
+- IAM, network, logging, encryption, and tagging baselines.
+- Permitted connections to shared services and other accounts.
+- Budget, quotas, regions, and compliance requirements.
+- Change detection mechanisms and incident response contacts.
 
 ### 10.2. Baseline
 
-Baseline thường bao gồm:
+Baselines typically include:
 
-- Không dùng tài khoản root/owner cho công việc thường ngày; bảo vệ và giám sát quyền cấp cao.
-- Bật MFA và quản lý quyền đặc quyền theo nguyên tắc tối thiểu.
-- Ghi nhận hoạt động control plane và các log cần thiết của data plane.
-- Gửi log tới miền lưu trữ tập trung có kiểm soát quyền xóa.
-- Áp dụng network baseline, hạn chế ingress/egress và quản lý DNS.
-- Quản lý secret, khóa mã hóa và credential theo chính sách.
-- Bật policy guardrail, cấu hình phát hiện và cảnh báo.
-- Gắn tag hoặc metadata về owner, môi trường, dữ liệu, chi phí và thời hạn.
-- Theo dõi tài nguyên công khai, policy chia sẻ và quyền liên account.
+- No root/owner account use for daily tasks; protect and monitor top-level privileges.
+- Enable MFA and manage privileged access under least privilege.
+- Log control plane activity and necessary data plane logs.
+- Ship logs to a centralized storage domain with controlled deletion rights.
+- Apply network baselines, restrict ingress/egress, and govern DNS.
+- Manage secrets, encryption keys, and credentials per policy.
+- Enable policy guardrails, detection rules, and alerts.
+- Attach tags or metadata for owner, environment, data, cost, and lifecycle expiration.
+- Monitor public resources, sharing policies, and cross-account permissions.
 
-### 10.3. Thay đổi và drift
+### 10.3. Changes and drift
 
-Cấu hình có thể lệch khỏi baseline do thay đổi thủ công, pipeline, dịch vụ mới hoặc ngoại lệ tạm thời. So sánh cấu hình thực tế với trạng thái mong muốn; ghi nhận ai thay đổi, lý do, phê duyệt và thời hạn ngoại lệ.
+Configurations can drift from baselines due to manual edits, pipelines, new services, or temporary exceptions. Compare actual state against desired state; record who changed it, why, approval, and exception expiration.
 
-Thay đổi cần được đánh giá tác động tới account boundary. Ví dụ: mở trust policy, thêm route, chia sẻ storage, tạo service account mới hoặc thay đổi log destination có thể tạo đường tấn công mới dù không thêm workload mới.
+Changes must be assessed for impact on account boundaries. For instance, opening a trust policy, adding a route, sharing storage, creating a new service account, or altering a log destination can introduce new attack paths even without deploying new workloads.
 
-### 10.4. Đóng hoặc chuyển account
+### 10.4. Closing or transferring accounts
 
-Trước khi đóng account, xác định dữ liệu cần giữ, log và bằng chứng, khóa mã hóa, DNS, certificate, tài nguyên được chia sẻ, trust relationship, backup, chi phí và các consumer phụ thuộc. Thu hồi quyền và credential, xóa hoặc chuyển dữ liệu theo chính sách, gỡ kết nối và cập nhật inventory.
+Before closing an account, identify data requiring retention, logs and evidence, encryption keys, DNS, certificates, shared resources, trust relationships, backups, costs, and dependent consumers. Revoke permissions and credentials, delete or migrate data per policy, remove connections, and update inventory.
 
-Không đóng account chỉ dựa vào việc workload đã ngừng chạy. Tài khoản vẫn có thể chứa khóa, dữ liệu, role hoặc trust relationship đang được hệ thống khác sử dụng.
+Do not close an account merely because workloads stopped running. The account may still hold keys, data, roles, or trust relationships actively relied upon by other systems.
 
-## 11. Lập bản đồ và đánh giá attack path xuyên account
+## 11. Mapping and assessing cross-account attack paths
 
-Để đánh giá attack surface, cần nối account với các điểm vào, danh tính, dịch vụ và tài nguyên mà nó có thể truy cập. Một sơ đồ chỉ có tên account sẽ không thể hiện được các đường đi.
+To assess the attack surface, connect accounts to entry points, identities, services, and reachable resources. A diagram listing only account names fails to reveal traversal paths.
 
-### 11.1. Thu thập dữ liệu
+### 11.1. Collecting data
 
-Sử dụng các nguồn được tổ chức cho phép:
+Use organization-authorized sources:
 
-- Inventory từ cloud organization, tenant, management group, subscription, folder, project và account.
-- IAM role, service account, federation, trust policy và resource policy.
-- Network topology, route, firewall, peering, shared network và private endpoint.
-- Storage, database, encryption key, backup và data-sharing policy.
-- CI/CD, artifact registry, secret store và deployment role.
-- Audit log, configuration history, security finding và owner registry.
+- Inventories from cloud organization, tenant, management groups, subscriptions, folders, projects, and accounts.
+- IAM roles, service accounts, federation, trust policies, and resource policies.
+- Network topology, routes, firewalls, peering, shared networks, and private endpoints.
+- Storage, databases, encryption keys, backups, and data-sharing policies.
+- CI/CD, artifact registries, secret stores, and deployment roles.
+- Audit logs, configuration history, security findings, and owner registries.
 
-Ghi lại thời điểm, nguồn và độ tin cậy của dữ liệu. Tài nguyên không xuất hiện trong một nguồn có thể vẫn tồn tại ở nguồn khác hoặc do nhóm khác quản lý.
+Record timestamp, source, and reliability of data. Resources missing from one source may still exist in another or be managed by a different team.
 
-### 11.2. Vẽ đường kết nối
+### 11.2. Mapping connection paths
 
-Với mỗi account, xác định:
+For each account, determine:
 
-1. Principal nào có thể quản trị account hoặc assume role vào account?
-2. Workload nào có thể gọi API hoặc dịch vụ ở account khác?
-3. Network path nào cho phép kết nối giữa các miền?
-4. Resource policy nào cho phép đọc, ghi hoặc quản lý tài nguyên từ xa?
-5. Shared service nào có thể thay đổi workload hoặc dữ liệu?
-6. Có đường nào từ non-production, developer tooling hoặc bên thứ ba tới production không?
-7. Nếu một account bị chiếm quyền, account nào và dữ liệu nào có thể bị ảnh hưởng tiếp?
+1. Which principals can administer the account or assume roles into it?
+2. Which workloads can call APIs or services in another account?
+3. Which network paths allow cross-domain connectivity?
+4. Which resource policies permit remote reading, writing, or resource management?
+5. Which shared services can modify workloads or data?
+6. Are there paths from non-production, developer tooling, or third parties into production?
+7. If an account is compromised, which other accounts and data could be impacted next?
 
-### 11.3. Ví dụ attack path
+### 11.3. Sample attack path
 
 ~~~text
-Tài khoản phát triển bị lộ credential
+Developer account credential exposed
              |
              v
-Quyền truy cập CI/CD dùng chung
+Access to shared CI/CD
              |
              v
-Pipeline có role triển khai production
+Pipeline with production deployment role
              |
              v
-Account production
+Production account
              |
              v
-Thay đổi workload hoặc cấu hình
+Workload or configuration modification
              |
              v
-Dữ liệu khách hàng
+Customer data
 ~~~
 
-Đây là kịch bản kiến trúc giả định. Điểm cần xem xét là credential ở account phát triển có thể kích hoạt pipeline hay không, pipeline có quyền triển khai rộng tới đâu, phê duyệt có độc lập không và log có đủ để truy vết.
+This is a hypothetical architectural scenario. Check whether credentials in the development account can trigger the pipeline, how broad the pipeline's deployment role is, whether approvals are independent, and whether logs suffice for traceability.
 
-Các biện pháp giảm thiểu có thể gồm tách runner theo môi trường, dùng workload identity ngắn hạn, giới hạn role triển khai theo account và service, yêu cầu phê duyệt độc lập cho production, xác minh artifact và bảo vệ log.
+Mitigations can include isolating runners by environment, using short-lived workload identities, scoping deployment roles by account and service, requiring independent approvals for production, verifying artifacts, and protecting logs.
 
-### 11.4. Đánh giá blast radius
+### 11.4. Assessing blast radius
 
-Blast radius là phạm vi tài nguyên, dữ liệu, dịch vụ hoặc người dùng có thể bị ảnh hưởng khi một thành phần bị xâm nhập hoặc cấu hình sai. Để đánh giá, giả định một principal hoặc workload bị chiếm quyền rồi xác định:
+Blast radius is the scope of resources, data, services, or users that can be affected if a component is compromised or misconfigured. To evaluate it, assume a principal or workload is compromised and determine:
 
-- Quyền trực tiếp và quyền có thể đạt được tiếp theo.
-- Account, project, subscription hoặc service có thể truy cập.
-- Dữ liệu có thể đọc, sửa, xóa hoặc xuất.
-- Khả năng thay đổi identity, network, logging và policy.
-- Phụ thuộc chung khiến sự cố lan rộng.
-- Khả năng cô lập, thu hồi credential và khôi phục.
+- Direct privileges and subsequently reachable privileges.
+- Reachable accounts, projects, subscriptions, or services.
+- Data that can be read, modified, deleted, or exported.
+- Ability to alter identity, networking, logging, and policies.
+- Shared dependencies enabling incident propagation.
+- Ability to contain, revoke credentials, and recover.
 
-Một account tách biệt nhưng có trust relationship quá rộng có thể có blast radius lớn. Một shared service có quyền cao cũng có thể trở thành điểm tập trung rủi ro.
+An isolated account with overly broad trust relationships can still carry a large blast radius. A highly privileged shared service can similarly become a concentrated risk point.
 
-## 12. Kiểm thử ranh giới tài khoản có phạm vi
+## 12. Scoped cloud account boundary testing
 
-Kiểm thử phải dựa trên phạm vi được phê duyệt. Trước khi thực hiện, xác định rõ organization/tenant, account/subscription/project, môi trường, principal thử nghiệm, loại thao tác, giới hạn và đầu mối liên hệ. Không tự ý thử quyền trên account hoặc dữ liệu không thuộc phạm vi.
+Testing must stay within approved scope. Before starting, explicitly define organization/tenant, account/subscription/project, environment, test principals, operation types, limits, and contacts. Do not probe permissions on accounts or data outside scope.
 
-Các hạng mục kiểm tra thường gồm:
+Typical verification checks include:
 
-| Hạng mục | Nội dung cần xác minh | Bằng chứng phù hợp |
+| Item | What to verify | Appropriate evidence |
 |---|---|---|
-| Account inventory | Có account/project nào thiếu owner, sai hierarchy hoặc không có baseline? | Inventory, owner registry, policy assignment |
-| IAM và trust | Principal nào có quyền liên account, quyền có đúng mục đích và phạm vi? | Role binding, trust policy, access review, audit log |
-| Guardrails | Policy cấp tổ chức có áp dụng đúng và có ngoại lệ không kiểm soát? | Policy evaluation, configuration record, exception register |
-| Network | Các kết nối xuyên account có đúng nguồn, đích và giao thức? | Network topology, route, firewall và flow log |
-| Resource sharing | Storage, database, key và service có bị chia sẻ quá rộng? | Resource policy, key policy, sharing configuration |
-| Logging | Log có được gửi tới nơi lưu trữ độc lập và được bảo vệ khỏi sửa/xóa? | Audit configuration, destination policy, retention |
-| CI/CD | Pipeline có quyền triển khai vượt quá workload hoặc môi trường cần thiết? | Pipeline identity, deployment role, approval history |
-| Recovery | Có thể cô lập account và khôi phục dữ liệu khi có sự cố? | Kết quả diễn tập, backup và recovery test |
+| Account inventory | Are any accounts/projects missing owners, misplaced in hierarchy, or lacking baselines? | Inventory, owner registry, policy assignments |
+| IAM and trust | Which principals hold cross-account permissions, and are rights purpose- and scope-appropriate? | Role bindings, trust policies, access reviews, audit logs |
+| Guardrails | Are org-level policies properly enforced and free of uncontrolled exceptions? | Policy evaluations, configuration records, exception register |
+| Networking | Do cross-account connections match approved sources, destinations, and protocols? | Network topology, routes, firewalls, and flow logs |
+| Resource sharing | Are storage, databases, keys, and services shared too broadly? | Resource policies, key policies, sharing configurations |
+| Logging | Are logs shipped to an independent store and protected from tampering/deletion? | Audit config, destination policies, retention settings |
+| CI/CD | Does the pipeline hold deployment rights beyond required workloads or environments? | Pipeline identity, deployment roles, approval history |
+| Recovery | Can accounts be isolated and data restored during an incident? | Drill results, backup and recovery test logs |
 
-Khi kiểm thử quyền, dùng principal thử nghiệm và tài nguyên kiểm thử được chỉ định. Xác minh cả trường hợp được phép và bị từ chối. Với thay đổi có thể ảnh hưởng production, ưu tiên đánh giá cấu hình, policy simulation hoặc môi trường kiểm thử; mọi thao tác thực tế cần nằm trong kế hoạch được phê duyệt.
+When testing permissions, use designated test principals and test resources. Verify both allowed and denied cases. For changes potentially affecting production, prioritize configuration review, policy simulation, or test environments; live actions must remain within an approved plan.
 
-Mỗi phát hiện nên ghi account ID hoặc định danh nội bộ, owner, principal, tài nguyên, đường kết nối, policy liên quan, bằng chứng, tác động, biện pháp khắc phục và kết quả xác minh lại.
+Each finding should record account ID or internal identifier, owner, principal, resource, connection path, relevant policies, evidence, impact, remediation, and re-verification outcome.
 
-## 13. Ưu tiên rủi ro ở ranh giới cloud account
+## 13. Prioritizing risks at cloud account boundaries
 
-Một cấu hình sai ở account boundary có thể tạo tác động lớn nếu nó mở đường tới nhiều workload hoặc dữ liệu. Hãy đánh giá theo:
+A misconfiguration at an account boundary can have major impact if it opens paths to multiple workloads or datasets. Evaluate according to:
 
-- **Khả năng tiếp cận:** principal hoặc dịch vụ nào có thể chạm tới ranh giới?
-- **Phạm vi quyền:** quyền chỉ đọc, sửa, triển khai hay quản trị toàn account?
-- **Độ nhạy cảm:** dữ liệu, workload hoặc chức năng đích quan trọng tới mức nào?
-- **Khả năng lan rộng:** có trust relationship, shared service hoặc network path nào nối sang miền khác?
-- **Khả năng phát hiện:** hoạt động có được log, cảnh báo và liên kết với owner không?
-- **Khả năng phục hồi:** có thể thu hồi quyền, cô lập account và khôi phục dữ liệu không?
+- **Reachability:** which principals or services can touch the boundary?
+- **Privilege scope:** is access read-only, modify, deploy, or full account admin?
+- **Sensitivity:** how critical are the target data, workloads, or functions?
+- **Propagation potential:** are there trust relationships, shared services, or network paths bridging to other domains?
+- **Detectability:** is activity logged, alerted, and linked to an owner?
+- **Recoverability:** can permissions be revoked, the account isolated, and data restored?
 
-Ví dụ, một role liên account chỉ đọc metadata không có cùng tác động với role có thể sửa policy IAM, thay đổi network và triển khai workload. Một kết nối private tới database nhạy cảm cũng cần được đánh giá cùng quyền ứng dụng và phân quyền database, không chỉ dựa vào trạng thái private.
+For example, a cross-account role that only reads metadata does not carry the same impact as a role able to edit IAM policies, modify networks, and deploy workloads. A private connection to a sensitive database must also be assessed alongside application privileges and database authorization, not solely on its private status.
 
-Có thể ưu tiên xử lý theo ba nhóm:
+Remediation can be prioritized across three tiers:
 
-- **Khẩn cấp:** trust relationship không rõ chủ, credential đặc quyền bị lộ, account production có đường quản trị từ miền không tin cậy hoặc log có thể bị xóa bởi principal đang bị giám sát.
-- **Có thời hạn:** quyền liên account rộng hơn nhu cầu, shared service chưa có owner rõ ràng, guardrail có ngoại lệ chưa được rà soát hoặc network path chưa có chủ sở hữu.
-- **Theo dõi:** account cũ, policy chưa đồng nhất hoặc metadata thiếu nhưng chưa có đường tiếp cận đáng kể; cần gắn owner và thời hạn xử lý.
+- **Urgent:** unowned trust relationships, exposed privileged credentials, production accounts with admin paths from untrusted domains, or logs deletable by monitored principals.
+- **Time-bound:** cross-account privileges broader than needed, shared services lacking clear owners, guardrails with unreviewed exceptions, or unowned network paths.
+- **Tracked:** legacy accounts, inconsistent policies, or missing metadata lacking significant reachability paths; assign owners and remediation deadlines.
 
-Không dùng số lượng account hay số policy làm thước đo duy nhất. Mục tiêu là biết ranh giới có thực thi đúng ý định và giới hạn được tác động của sự cố hay không.
+Do not use account count or policy count as the sole metric. The goal is knowing whether boundaries enforce intent and contain incident impact.
 
-## 14. Ví dụ thực tế: phân vùng một nền tảng SaaS
+## 14. Practical example: partitioning a SaaS platform
 
-Giả sử một công ty vận hành nền tảng SaaS có dữ liệu hồ sơ khách hàng, thanh toán và dịch vụ phân tích. Công ty có các miền:
+Suppose a company operates a SaaS platform handling customer profiles, payments, and analytics. The company maintains the following domains:
 
-- Production workload account chứa API, worker và database phục vụ khách hàng.
-- Payments account quản lý tích hợp thanh toán và dữ liệu giao dịch nhạy cảm.
-- Development account dành cho nhóm phát triển.
-- Shared services account cung cấp DNS, network hub và artifact registry.
-- Security account nhận audit log, cảnh báo và công cụ ứng cứu.
+- Production workload account hosting customer-facing APIs, workers, and databases.
+- Payments account managing payment integrations and sensitive transaction data.
+- Development account for engineering teams.
+- Shared services account providing DNS, network hub, and artifact registry.
+- Security account receiving audit logs, alerts, and response tooling.
 
-### 14.1. Xác định ranh giới
+### 14.1. Defining boundaries
 
-Production và payments được tách vì dữ liệu, quyền và tác động sự cố khác nhau. Development không chứa dữ liệu khách hàng thật và không có quyền trực tiếp quản trị production. Shared services chỉ cung cấp giao diện cần thiết; consumer được đăng ký và giới hạn. Security account nhận log từ các miền nhưng quyền xóa log bị giới hạn.
+Production and payments are separated due to differing data, permissions, and incident impacts. Development contains no real customer data and holds no direct production administrative privileges. Shared services expose only required interfaces; consumers are registered and constrained. The security account receives logs from domains, while log deletion permissions are restricted.
 
-### 14.2. Xác định kết nối được phép
+### 14.2. Defining permitted connections
 
-| Nguồn | Đích | Mục đích | Kiểm soát cần có |
+| Source | Destination | Purpose | Required controls |
 |---|---|---|---|
-| Development | Artifact registry | Đẩy artifact thử nghiệm | Danh tính riêng, repository được phép, scan và tag |
-| CI/CD production runner | Production workload | Triển khai bản phát hành | Identity ngắn hạn, role giới hạn, phê duyệt và audit |
-| Production workload | Payments service | Xử lý giao dịch | Private connectivity, service identity, quyền API tối thiểu |
-| Các account | Security log archive | Gửi audit log | Kênh ghi được kiểm soát, retention và quyền xóa riêng |
-| Workload account | Shared DNS/network | Sử dụng dịch vụ nền tảng | Consumer allowlist, route và policy rõ ràng |
+| Development | Artifact registry | Push test artifacts | Dedicated identity, permitted repositories, scanning, and tagging |
+| CI/CD production runner | Production workload | Deploy releases | Short-lived identity, scoped role, approvals, and audit |
+| Production workload | Payments service | Process transactions | Private connectivity, service identity, least-privilege API rights |
+| All accounts | Security log archive | Ship audit logs | Controlled write channel, retention, and separate deletion rights |
+| Workload accounts | Shared DNS/network | Use platform services | Explicit consumer allowlist, routes, and policies |
 
-### 14.3. Phân tích kịch bản
+### 14.3. Scenario analysis
 
-Giả sử credential của một developer bị lộ. Nếu developer có thể truy cập account production hoặc sửa pipeline có quyền triển khai production, ranh giới môi trường không đạt mục tiêu. Cần thu hồi credential, kiểm tra hoạt động, đánh giá quyền kế thừa và xác minh artifact đã phát hành.
+Suppose a developer's credentials are exposed. If the developer can access the production account or edit pipelines carrying production deployment rights, environment boundaries failed their goal. Revoke credentials, inspect activity, review inherited privileges, and verify released artifacts.
 
-Nếu developer chỉ có quyền trong development, pipeline production dùng identity riêng, yêu cầu phê duyệt độc lập và log được lưu ở security account, sự cố có thể được khoanh vùng tốt hơn. Những kiểm soát này giảm khả năng lan rộng nhưng vẫn cần xác minh thực tế.
+If the developer only has permissions in development, production pipelines use dedicated identities requiring independent approvals, and logs reside in the security account, the incident can be contained much more effectively. These controls reduce propagation yet still require practical verification.
 
-Giả sử tiếp theo một workload production bị xâm nhập. Nếu workload có quyền đọc toàn bộ storage trong payments account, tác động có thể vượt khỏi chức năng của nó. Thu hẹp resource policy, giới hạn API và phân quyền theo dịch vụ giúp giảm blast radius.
+Next, suppose a production workload is compromised. If the workload has permission to read all storage inside the payments account, impact can exceed its intended function. Tightening resource policies, limiting APIs, and enforcing per-service authorization reduces blast radius.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-- **Coi account là ranh giới cô lập tuyệt đối:** bỏ qua IAM trust, resource policy, network peering và shared services.
-- **Dùng chung quyền quản trị cho mọi account:** làm giảm hiệu quả phân vùng và tăng khả năng lan rộng khi credential bị lộ.
-- **Đặt production và development chung phạm vi quyền:** cho phép thử nghiệm hoặc công cụ phát triển ảnh hưởng tới dữ liệu và dịch vụ thật.
-- **Chỉ dựa vào network isolation:** quên kiểm tra control plane, API quản trị, service identity và quyền dữ liệu.
-- **Tạo account nhưng không có owner:** khiến baseline, logging, patching và incident response không được duy trì.
-- **Chia sẻ dịch vụ quá rộng:** một shared service có thể trở thành điểm kiểm soát tập trung hoặc đường lan truyền sự cố.
-- **Không kiểm tra resource policy:** IAM có vẻ hạn chế nhưng tài nguyên vẫn có thể được chia sẻ ngoài dự kiến.
-- **Cho phép pipeline triển khai quá rộng:** một lỗi ở repository hoặc runner có thể tác động nhiều account.
-- **Đóng account thiếu quy trình:** để sót credential, DNS, khóa, dữ liệu hoặc trust relationship.
-- **Không kiểm tra ngoại lệ guardrail:** ngoại lệ tạm thời có thể tồn tại lâu và làm suy yếu chính sách cấp tổ chức.
+- **Treating an account as an absolute isolation boundary:** ignores IAM trusts, resource policies, network peering, and shared services.
+- **Sharing admin privileges across all accounts:** weakens partitioning and widens propagation when credentials leak.
+- **Placing production and development in the same privilege scope:** lets experiments or dev tools affect real data and services.
+- **Relying solely on network isolation:** forgets to inspect the control plane, admin APIs, service identities, and data permissions.
+- **Creating accounts without owners:** causes baselines, logging, patching, and incident response to go unmaintained.
+- **Sharing services too broadly:** a shared service can become a central control point or incident propagation path.
+- **Failing to check resource policies:** IAM may appear restrictive while resources remain exposed via unintended sharing.
+- **Granting pipelines overly broad deployment rights:** a flaw in one repository or runner can impact multiple accounts.
+- **Closing accounts without a process:** leaves behind credentials, DNS, keys, data, or trust relationships.
+- **Failing to review guardrail exceptions:** temporary exceptions persist and undermine organization-wide policies.
 
-## 16. Checklist thiết kế và rà soát cloud account boundary
+## 16. Cloud account boundary design and review checklist
 
-- [ ] Mỗi account, subscription hoặc project có mục đích, owner và môi trường rõ ràng.
-- [ ] Cấu trúc organization, tenant, management group, folder và account phản ánh yêu cầu quản trị và bảo mật.
-- [ ] Production, non-production, shared services và security được phân vùng theo mức độ tin cậy phù hợp.
-- [ ] Account mới nhận baseline IAM, network, logging, encryption, tagging và guardrail trước khi triển khai workload.
-- [ ] Principal, role, service account và trust relationship liên account có owner và mục đích.
-- [ ] Quyền liên account tuân theo nguyên tắc tối thiểu và có thể thu hồi.
-- [ ] Kết nối mạng xuyên account có nguồn, đích, giao thức và chủ sở hữu được ghi nhận.
-- [ ] Resource policy, storage sharing, database access và key policy được rà soát.
-- [ ] Dữ liệu nhạy cảm có phân loại, nơi lưu trữ, luồng chia sẻ và thời hạn lưu giữ rõ ràng.
-- [ ] Shared services có danh sách consumer, quyền quản trị và quy trình xử lý sự cố.
-- [ ] CI/CD chỉ có quyền triển khai tới workload và môi trường cần thiết.
-- [ ] Audit log được gửi tới miền lưu trữ có quyền xóa được kiểm soát.
-- [ ] Có phát hiện drift, ngoại lệ policy và thay đổi trust/network/resource sharing.
-- [ ] Có quy trình tạo, chuyển chủ sở hữu và đóng account.
-- [ ] Attack path xuyên account và blast radius được đánh giá định kỳ.
-- [ ] Kiểm thử ranh giới có phạm vi, principal thử nghiệm, bằng chứng và xác minh sau khắc phục.
-- [ ] Có diễn tập thu hồi quyền, cô lập account và khôi phục dữ liệu.
+- [ ] Every account, subscription, or project has a clear purpose, owner, and environment.
+- [ ] Organization, tenant, management group, folder, and account structures reflect governance and security requirements.
+- [ ] Production, non-production, shared services, and security are partitioned according to appropriate trust levels.
+- [ ] New accounts receive IAM, network, logging, encryption, tagging, and guardrail baselines prior to workload deployment.
+- [ ] Principals, roles, service accounts, and cross-account trust relationships have owners and purposes.
+- [ ] Cross-account permissions follow least privilege and are revocable.
+- [ ] Cross-account network connections have documented sources, destinations, protocols, and owners.
+- [ ] Resource policies, storage sharing, database access, and key policies are reviewed.
+- [ ] Sensitive data has clear classification, storage locations, sharing flows, and retention periods.
+- [ ] Shared services maintain consumer lists, admin permissions, and incident handling processes.
+- [ ] CI/CD holds deployment rights only to required workloads and environments.
+- [ ] Audit logs ship to a storage domain with controlled deletion rights.
+- [ ] Drift, policy exceptions, and trust/network/resource-sharing changes are detected.
+- [ ] Processes exist for account creation, ownership transfer, and closure.
+- [ ] Cross-account attack paths and blast radius are evaluated periodically.
+- [ ] Boundary testing has scope, test principals, evidence, and post-remediation verification.
+- [ ] Drills cover access revocation, account isolation, and data restoration.
 
-## Kết luận
+## Conclusion
 
-Cloud account boundary giúp tổ chức phân chia quyền quản trị, trách nhiệm, tài nguyên và phạm vi rủi ro. Giá trị bảo mật của ranh giới phụ thuộc vào cách nó kết hợp với identity, network, data, control plane, shared services và quy trình vận hành. Thiết kế tốt cần xác định rõ account nào thuộc phạm vi nào, kết nối nào được phép, principal nào có quyền vượt ranh giới và cách phát hiện thay đổi. Khi các ranh giới được kiểm kê, áp dụng guardrail, kiểm thử và duy trì theo vòng đời, tổ chức có thể giảm blast radius và kiểm soát attack surface trên toàn bộ môi trường cloud.
-
+Cloud account boundaries help organizations separate administrative rights, responsibilities, resources, and risk scope. A boundary's security value depends on how it integrates with identity, networking, data, the control plane, shared services, and operational workflows. Good design clearly specifies which account belongs to which scope, which connections are allowed, which principals may cross boundaries, and how changes are detected. When boundaries are inventoried, protected by guardrails, tested, and maintained across their lifecycle, organizations can reduce blast radius and control the attack surface across the entire cloud environment.

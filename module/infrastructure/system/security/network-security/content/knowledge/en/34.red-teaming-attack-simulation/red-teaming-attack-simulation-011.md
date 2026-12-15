@@ -1,174 +1,174 @@
-# Kết quả cần bàn giao sau mô phỏng tấn công mạng
+# Required Deliverables After a Network Attack Simulation
 
-Một cuộc diễn tập **red team / mô phỏng tấn công mạng** chỉ tạo ra giá trị lâu dài khi những gì đã quan sát được trở thành **bằng chứng có thể kiểm tra, kết luận có giới hạn, trách nhiệm khắc phục cụ thể và kế hoạch kiểm chứng lại**. Báo cáo “đã tấn công thành công” hoặc danh sách lỗ hổng đơn lẻ không đủ để người quản lý, SOC, đội mạng và chủ ứng dụng quyết định cần cải thiện điều gì.
+A **red team / network attack simulation** exercise generates lasting value only when observations become **verifiable evidence, bounded conclusions, explicit remediation ownership, and a retest plan**. Saying "attack succeeded" or handing over a raw vulnerability list is insufficient for managers, the SOC, network engineers, and application owners to decide what to fix.
 
-Trong phạm vi module `SECURITY_NETWORK_SECURITY`, kết quả cần bàn giao phải mô tả được hiệu quả của các lớp phòng vệ như **phân đoạn mạng, firewall, VPN, AAA, IDS/IPS, bảo vệ DNS, mạng không dây và kiểm soát cloud**, đồng thời chỉ rõ các điểm phát hiện, giám sát và ứng cứu đã hoạt động ra sao. Bài viết tập trung vào **đầu ra sau mô phỏng**; mọi kịch bản được giả định đã được phê duyệt, thực hiện theo phạm vi và Rules of Engagement (RoE).
+Within the `SECURITY_NETWORK_SECURITY` module, deliverables must describe the effectiveness of defensive layers—**network segmentation, firewalls, VPNs, AAA, IDS/IPS, DNS protection, wireless networks, and cloud controls**—while showing clearly how detection, monitoring, and response performed. This lesson focuses on **post-simulation outputs**; all scenarios are assumed authorized and executed within scope and Rules of Engagement (RoE).
 
-Sau khi học, bạn có thể xác định thành phần tối thiểu của một bộ hồ sơ bàn giao, đọc và kiểm chứng chuỗi bằng chứng, phân biệt mức độ đạt mục tiêu với độ nghiêm trọng của phát hiện, đo năng lực phát hiện/phản ứng và lập kế hoạch khắc phục có người chịu trách nhiệm.
+After completing this lesson, you can identify minimum components of a handover package, read and verify evidence chains, distinguish objective attainment from finding severity, measure detection/response capability, and build remediation plans with clear owners.
 
-## 1. Mục đích bàn giao: từ sự kiện tới quyết định
+## 1. Purpose of Handover: Turning Events into Decisions
 
-Bàn giao là quá trình chuyển những quan sát của nhóm mô phỏng thành thông tin **có thể dùng để hành động** cho các bên liên quan:
+Handover is the process of turning simulator observations into **actionable information** for stakeholders:
 
-- **Lãnh đạo/đại diện rủi ro:** Rủi ro nào được chứng minh? Mục tiêu diễn tập đạt đến đâu? Ảnh hưởng tiềm năng và quyết định ưu tiên là gì?
-- **Chủ hệ thống/network team:** Luồng nào đi qua phân đoạn, firewall, VPN hoặc cloud policy? Có cấu hình, giả định tin cậy hay ngoại lệ nào cần sửa?
-- **SOC/Blue Team/IR:** Tín hiệu nào đã xuất hiện? Alert, triage và containment diễn ra khi nào? Mắt xích nào bị bỏ sót?
-- **Chủ ứng dụng/định danh:** Quyền hạn hoặc cấu hình nào cho phép chuỗi hành động tiếp diễn? Ai chịu trách nhiệm sửa?
-- **Đơn vị kiểm toán/nghiệm thu:** Dữ liệu có nguồn gốc, thời gian, người lưu giữ và giới hạn kết luận rõ ràng không?
+- **Leadership / risk owners:** Which risks were proven? To what extent were exercise objectives reached? What are the potential impacts and priority decisions?
+- **System owners / network team:** Which flows crossed segmentation, firewalls, VPNs, or cloud policies? Which configs, trust assumptions, or exceptions need fixing?
+- **SOC / Blue Team / IR:** Which signals appeared? When did alerts, triage, and containment happen? Which links were missed?
+- **App / identity owners:** Which privileges or configs allowed the action chain to continue? Who owns remediation?
+- **Audit / acceptance teams:** Does data have clear provenance, timestamps, custodians, and conclusion boundaries?
 
-Kết quả tốt không nhất thiết là “red team đạt mọi mục tiêu”. Một mô phỏng **bị firewall ngăn đúng chỗ**, có cảnh báo kịp thời và điều phối ứng cứu tốt vẫn tạo ra bằng chứng hữu ích. Ngược lại, nếu nhóm red team không đạt mục tiêu do lỗi môi trường thử, thiếu quyền, thiếu thời gian hoặc hệ thống đích không sẵn sàng, không được tự suy ra phòng thủ đã đạt.
+A good outcome does not necessarily mean "the red team achieved every goal." A simulation **blocked cleanly at the right firewall**, paired with timely alerting and solid response coordination, still produces high-value evidence. Conversely, if the red team failed due to test-environment errors, missing permissions, insufficient time, or target downtime, never infer that defenses passed.
 
-### 1.1. Phân biệt bốn loại kết quả
+### 1.1. Distinguishing Four Types of Outcomes
 
-| Nhóm | Câu hỏi trả lời | Ví dụ |
-| --- | --- | --- |
-| **Outcome của kịch bản** | Mục tiêu đã đạt, đạt một phần, bị chặn hay chưa xác định? | Không thể truy cập dịch vụ quản trị từ vùng người dùng trong cửa sổ diễn tập. |
-| **Phát hiện bảo mật (finding)** | Điểm yếu, sai lệch kiểm soát hoặc khoảng trống vận hành nào được chứng minh? | Một rule firewall cho phép nguồn rộng hơn chính sách. |
-| **Hiệu quả phòng thủ** | Giám sát, cảnh báo, triage, containment và trao đổi sự cố hoạt động ra sao? | SOC nhận sự kiện nhưng không liên kết được với phiên VPN. |
-| **Khuyến nghị & kiểm chứng** | Ai cần sửa gì, bao giờ, và bằng thử nghiệm nào sẽ xác nhận đã sửa? | Thu hẹp rule, bổ sung log rồi chạy lại một test case có kiểm soát. |
+| Category | Question Answered | Example |
+|---|---|---|
+| **Scenario outcome** | Was the objective achieved, partially achieved, blocked, or inconclusive? | Could not reach management services from the user zone during the exercise window. |
+| **Security finding** | Which weakness, control deviation, or operational gap was proven? | A firewall rule allowed a broader source range than policy intended. |
+| **Defensive effectiveness** | How did monitoring, alerting, triage, containment, and comms perform? | SOC received the event yet failed to correlate it with the VPN session. |
+| **Recommendations & verification** | Who must fix what, by when, and which test confirms it is fixed? | Narrow the rule, add logging, then re-run one controlled test case. |
 
-Một finding có thể giải thích nhiều bước trong kịch bản. Một bước có thể tạo nhiều sự kiện IDS, firewall và EDR. Tránh đếm từng alert thành một lỗ hổng riêng hoặc gộp tất cả vào nhãn chung “hệ thống bị xâm nhập”.
+One finding may explain multiple scenario steps. One step may trigger multiple IDS, firewall, and EDR events. Avoid counting each alert as a separate vulnerability or lumping everything under a generic "system compromised" label.
 
-## 2. Bộ sản phẩm bàn giao tối thiểu
+## 2. Minimum Deliverable Package
 
-Bộ bàn giao có thể được tổ chức thành các tài liệu và kho chứng cứ liên kết với nhau; không bắt buộc tất cả nội dung nằm trong một file. Mỗi tài liệu cần có **phiên bản, người soạn, ngày chốt, mức phân loại thông tin và nơi lưu được kiểm soát**.
+Deliverables can be organized as linked documents and evidence vaults; everything does not have to sit in a single file. Every document needs a **version, author, freeze date, information classification, and controlled storage location**.
 
-| Thành phần | Người dùng chính | Cần có |
-| --- | --- | --- |
-| **01. Executive summary** | Lãnh đạo, chủ rủi ro | Mục tiêu, kết quả tổng quan, tác động kinh doanh giả định/được quan sát, rủi ro trọng yếu, quyết định cần đưa ra. |
-| **02. Scope & RoE recap** | Chủ hệ thống, điều phối, kiểm toán | Tài sản in/out-of-scope, thời gian, tài khoản thử, phương pháp, ngoại lệ, thay đổi được duyệt. |
-| **03. Attack narrative / timeline** | Network team, SOC/IR | Diễn tiến từng bước, điểm nguồn/đích, điều kiện bắt đầu/kết thúc, kết quả quan sát và mối liên hệ giữa các bước. |
-| **04. Findings register** | Chủ kiểm soát, đội khắc phục | Mã phát hiện, điều kiện, nguyên nhân, bằng chứng, tác động, mức ưu tiên, người chịu trách nhiệm và phương thức xác minh. |
-| **05. Evidence inventory & bảo toàn** | Điều tra số, audit, chủ hệ thống | Danh mục PCAP/log/screenshot/config, hash, thời gian, nguồn, phân quyền, chuỗi xử lý và bản đã che dữ liệu. |
-| **06. Detection/response assessment** | SOC, detection engineering, IR | Sự kiện đã/không được thấy, đường đi alert, thời điểm xử lý, độ phủ, kết quả containment và lỗ hổng telemetry. |
-| **07. Remediation plan** | Network, IAM, cloud, ứng dụng | Hành động, mức ưu tiên, owner, phụ thuộc, thời hạn mục tiêu, rủi ro triển khai và tiêu chí nghiệm thu. |
-| **08. Cleanup & residual-risk record** | Vận hành, security owner | Tài khoản/agent/dữ liệu test đã dọn, cấu hình hoàn nguyên, ngoại lệ tồn đọng, xác nhận trách nhiệm. |
-| **09. Retest plan & closure** | Chủ dự án, blue/purple team | Kịch bản kiểm tra lại, điều kiện pass/fail, bằng chứng mới, quy trình chấp nhận rủi ro còn lại. |
-| **10. Technical appendix / handover manifest** | Người triển khai & kiểm toán | Mapping ATT&CK có căn cứ, danh mục công cụ ở mức cần thiết, ticket/correlation ID, phiên bản môi trường, nguồn tham chiếu. |
+| Component | Primary Audience | Required Content |
+|---|---|---|
+| **01. Executive summary** | Leadership, risk owners | Objectives, high-level outcomes, hypothetical/observed business impact, key risks, decisions required. |
+| **02. Scope & RoE recap** | System owners, coordinators, audit | In/out-of-scope assets, timeframes, test accounts, methods, exceptions, approved changes. |
+| **03. Attack narrative / timeline** | Network team, SOC/IR | Step-by-step progression, sources/targets, start/stop conditions, observations, and causal links across steps. |
+| **04. Findings register** | Control owners, remediation teams | Finding IDs, conditions, root causes, evidence, impact, priority, owners, and verification method. |
+| **05. Evidence inventory & preservation** | Forensics, audit, system owners | Catalog of PCAPs/logs/screenshots/configs, hashes, timestamps, sources, permissions, chain of custody, redacted copies. |
+| **06. Detection/response assessment** | SOC, detection engineering, IR | Events seen/missed, alert paths, handling timestamps, coverage, containment outcomes, telemetry gaps. |
+| **07. Remediation plan** | Network, IAM, cloud, apps | Actions, priorities, owners, dependencies, target due dates, rollout risks, and acceptance criteria. |
+| **08. Cleanup & residual-risk record** | Operations, security owners | Cleaned test accounts/agents/data, restored configs, lingering exceptions, accountability sign-off. |
+| **09. Retest plan & closure** | Project owners, blue/purple teams | Retest scenarios, pass/fail criteria, fresh evidence, residual-risk acceptance workflow. |
+| **10. Technical appendix / handover manifest** | Implementers & auditors | Substantiated ATT&CK mappings, tool list at needed detail, ticket/correlation IDs, environment versions, references. |
 
-Một cuộc diễn tập phạm vi nhỏ có thể gộp mục 03–06 vào một báo cáo kỹ thuật nhưng vẫn phải bảo đảm thông tin truy vết được. Nếu có nhiều nhóm nhận bàn giao, nên phát hành **bản điều hành đã lược bỏ dữ liệu nhạy cảm** cùng với **phụ lục kỹ thuật giới hạn quyền đọc**.
+A narrow-scope exercise may merge items 03–06 into a single technical report while preserving full traceability. When handing over to multiple teams, issue a **sanitized executive edition** alongside a **restricted-access technical appendix**.
 
-## 3. Khóa lại scope và điều kiện diễn tập
+## 3. Locking Down Scope and Exercise Conditions
 
-Báo cáo chỉ có ý nghĩa khi người đọc biết chính xác điều gì được thử và điều gì chưa được thử. Bản chốt cần đối chiếu với phê duyệt trước diễn tập, ghi rõ thay đổi đã thông qua trong khi thực hiện.
+A report is meaningful only when readers know precisely what was tested and what was not. The closing record must reconcile against pre-exercise approvals, noting any mid-exercise approved changes.
 
-| Trường | Nội dung cần ghi |
-| --- | --- |
-| `exercise_id`, tên, version | Định danh nhất quán giữa timeline, evidence, findings và ticket. |
-| Đơn vị phê duyệt, chủ tài sản | Thẩm quyền kiểm thử và người chấp nhận rủi ro. |
-| Mục tiêu, tiêu chí thành công | Ví dụ: kiểm chứng khả năng chặn tiếp cận management plane từ một VLAN xác định. |
-| Tài sản/zone | IP/prefix, FQDN, VLAN/VRF, VPN group, cloud account/VPC, DNS, sensor hoặc hệ thống nằm trong scope. |
-| Điểm khởi tạo | Máy test, subnet, danh tính thử, route và đường VPN; nhất quán với mục tiêu. |
-| Thời gian | Bắt đầu/kết thúc bằng UTC; cửa sổ hoạt động thụ động/chủ động, mốc dừng hoặc tạm hoãn. |
-| Kỹ thuật và giới hạn | Phép thử được phép, mức tải, loại dữ liệu thử, hành động cấm, stop condition và đầu mối NOC/SOC. |
-| Các ngoại lệ | Thiết bị loại trừ, tính năng phải tắt/tạm bật có chấp thuận, phạm vi bị thay đổi hoặc không hoàn tất. |
-| Độ bao phủ | Danh sách kịch bản chạy, không chạy, bị dừng, không có đủ chứng cứ. |
+| Field | Required Content |
+|---|---|
+| `exercise_id`, title, version | Consistent identifier across timelines, evidence, findings, and tickets. |
+| Approvers, asset owners | Testing authority and risk-accepting parties. |
+| Objectives, success criteria | E.g., verify blocking management-plane access from a specific VLAN. |
+| Assets/zones | IPs/prefixes, FQDNs, VLANs/VRFs, VPN groups, cloud accounts/VPCs, DNS, sensors, or systems in scope. |
+| Starting points | Test host, subnet, test identity, routes, and VPN path; aligned with objectives. |
+| Timeframe | UTC start/end; passive/active windows, halt or pause milestones. |
+| Techniques and limits | Permitted checks, load levels, test data types, banned actions, stop conditions, NOC/SOC contacts. |
+| Exceptions | Excluded devices, features toggled with approval, altered or incomplete scopes. |
+| Coverage | List of scenarios executed, skipped, halted, or lacking sufficient evidence. |
 
-**Ví dụ về giới hạn kết luận:** Nếu chỉ thử kết nối từ `VLAN-USER` tới `MGMT-01:22/TCP`, không thể báo cáo “toàn bộ phân đoạn quản trị đã an toàn”. Kết luận chỉ áp dụng cho **đường đi, nguồn, đích, giao thức và thời điểm** đã được quan sát.
+**Conclusion-boundary example:** If only connections from `VLAN-USER` to `MGMT-01:22/TCP` were tested, never report "all management segmentation is secure." Conclusions apply strictly to the **path, source, destination, protocol, and time** actually observed.
 
-### 3.1. Tình trạng cuối của từng mục tiêu
+### 3.1. Final Status for Each Objective
 
-Không ép mọi mục tiêu vào hai nhãn “thành công/thất bại”. Một bộ trạng thái hữu ích là:
+Avoid forcing every objective into binary "success/fail" labels. A practical status set is:
 
-- **ACHIEVED:** đạt tiêu chí đã chốt, có bằng chứng đúng phạm vi.
-- **PREVENTED:** kiểm soát phòng vệ đã ngăn bước/mục tiêu được kiểm thử và có bằng chứng đối chiếu.
-- **PARTIALLY ACHIEVED:** chỉ một phần tiêu chí thành công được đáp ứng.
-- **NOT ACHIEVED:** đã thực thi kịch bản hợp lệ nhưng không đạt tiêu chí; nguyên nhân cần được phân tích.
-- **INCONCLUSIVE:** thiếu bằng chứng, điều kiện môi trường không phù hợp hoặc tín hiệu mâu thuẫn.
-- **NOT RUN:** không thực hiện vì ngoài scope, phụ thuộc, thời gian hoặc yêu cầu dừng.
+- **ACHIEVED:** met agreed criteria with in-scope evidence.
+- **PREVENTED:** defensive controls blocked the tested step/objective with corroborating evidence.
+- **PARTIALLY ACHIEVED:** only part of the success criteria was satisfied.
+- **NOT ACHIEVED:** valid scenario executed yet failed criteria; requires root-cause analysis.
+- **INCONCLUSIVE:** missing evidence, unsuitable environment conditions, or conflicting signals.
+- **NOT RUN:** skipped due to out-of-scope, dependencies, time limits, or stop requests.
 
-`NOT RUN` và `INCONCLUSIVE` không được tính như `PREVENTED`. Việc phòng thủ chặn được một bước không chứng minh mọi biến thể của kỹ thuật tương tự đều bị chặn.
+`NOT RUN` and `INCONCLUSIVE` must never be counted as `PREVENTED`. Defenses blocking one step do not prove all variants of similar techniques are blocked.
 
-## 4. Viết executive summary cho người ra quyết định
+## 4. Writing an Executive Summary for Decision-Makers
 
-Phần tóm tắt điều hành nên đọc độc lập được trong vài phút. Tránh đưa payload, câu lệnh hoặc dump dài; tập trung vào kết luận có bằng chứng và hành động cần quyết định.
+The executive summary should stand alone and take only minutes to read. Omit payloads, commands, or raw dumps; focus on evidence-backed conclusions and required decisions.
 
-Cấu trúc khuyến nghị:
+Recommended structure:
 
-1. **Bối cảnh:** mục tiêu nghiệp vụ và lớp kiểm soát được đánh giá.
-2. **Phạm vi:** vị trí thử, mạng/ứng dụng liên quan và các giới hạn quan trọng.
-3. **Kết quả:** mục tiêu nào đạt/bị chặn/chưa kết luận, với độ tin cậy phù hợp.
-4. **Ảnh hưởng:** đường truy cập hoặc khả năng tác động tiềm năng, phân biệt với ảnh hưởng **đã thực sự xảy ra**.
-5. **Khả năng phòng thủ:** phát hiện, phản ứng và kiểm soát nào hoạt động/không hoạt động.
-6. **Ưu tiên và quyết định:** 2–5 hành động quan trọng, chủ sở hữu và mốc xác nhận.
-7. **Rủi ro còn lại:** phần chưa đánh giá hoặc đang chờ phê duyệt/khắc phục.
+1. **Context:** business objective and control layers evaluated.
+2. **Scope:** test vantage points, involved networks/apps, and major limitations.
+3. **Outcomes:** which objectives were achieved/blocked/inconclusive, with appropriate confidence.
+4. **Impact:** potential access paths or impact vs. impact **that actually occurred**.
+5. **Defensive capability:** which detections, responses, and controls worked or failed.
+6. **Priorities and decisions:** 2–5 key actions, owners, and confirmation dates.
+7. **Residual risk:** unassessed areas or items awaiting approval/remediation.
 
-Ví dụ diễn đạt trong một **diễn tập giả lập**:
+Sample phrasing in a **simulated exercise**:
 
-> Trong cửa sổ được phê duyệt, nhóm diễn tập kiểm tra ranh giới giữa mạng người dùng và mạng quản trị. Một luồng TCP tới cổng quản trị của thiết bị thử được firewall cho phép trái với chính sách dự kiến; bằng chứng gồm log policy và phiên kết nối có ID tương ứng. Nhóm không thực hiện thao tác thay đổi cấu hình thiết bị. SOC có sự kiện cho phép kết nối nhưng không gắn cảnh báo ưu tiên cao. Kết quả chứng minh **một đường truy cập trái chính sách** và khoảng trống giám sát tại đường đó; chưa chứng minh có cá nhân bên ngoài đã xâm nhập hoặc dữ liệu sản xuất bị truy cập. Đề xuất thu hẹp ACL, thêm detection và kiểm tra lại từ cùng nguồn thử.
+> Within the approved window, the exercise team tested the boundary between the user network and the management network. A TCP flow to the management port of a test appliance was allowed by the firewall contrary to expected policy; evidence includes policy logs and matching session IDs. The team performed zero device configuration changes. The SOC logged the allowed connection yet did not raise a high-priority alert. Results prove **one out-of-policy access path** and a monitoring gap on that path; they do not prove external compromise or access to production data. Recommended narrowing the ACL, adding detection, and retesting from the same test source.
 
-Một báo cáo không nên ghi “chiếm quyền toàn bộ mạng” khi quan sát chỉ chứng minh có đường kết nối tới một dịch vụ. Những tính từ như “nghiêm trọng”, “không có khả năng phát hiện” cần được giải thích bằng bằng chứng, phạm vi và kịch bản thực tế.
+Reports must never say "compromised the entire network" when observations only prove connectivity to one service. Adjectives like "critical" or "undetectable" must be substantiated by evidence, scope, and actual scenario conditions.
 
-## 5. Attack narrative: chuỗi hành động và đường đi mạng
+## 5. Attack Narrative: Action Chain and Network Paths
 
-**Attack narrative** giải thích *vì sao mỗi bước được chọn và bước trước dẫn tới bước sau như thế nào*, ở mức đủ để nhóm phòng thủ hiểu, tái kiểm thử và cải thiện kiểm soát. Báo cáo tập trung vào các **quan sát và điểm quyết định**, không cần cung cấp chỉ dẫn khai thác nguy hiểm hoặc bí mật xác thực.
+An **attack narrative** explains *why each step was chosen and how one step enabled the next* in enough detail for defenders to understand, retest, and improve controls. Reports focus on **observations and decision points** without supplying dangerous exploit instructions or real credentials.
 
-Mỗi sự kiện nên có:
+Each event should document:
 
-- ID bước và mục tiêu tương ứng;
-- thời điểm UTC, múi giờ và độ lệch đồng hồ nếu có;
-- nguồn, đích, network zone/VRF, tài khoản test hoặc workload identity;
-- hành động kiểm thử đã được cho phép;
-- kết quả quan sát, quyết định cho phép/từ chối của control;
-- nguồn bằng chứng, log/event ID, lưu ý về độ chắc chắn;
-- tác động tới bước tiếp theo hoặc lý do dừng.
+- Step ID and mapped objective;
+- UTC timestamp, timezone, and any clock skew;
+- source, destination, network zone/VRF, test account, or workload identity;
+- authorized testing action executed;
+- observed outcome and control allow/deny verdict;
+- evidence sources, log/event IDs, confidence notes;
+- impact on the next step or reason for stopping.
 
-### 5.1. Ví dụ timeline của một cuộc mô phỏng có kiểm soát
+### 5.1. Sample Timeline of a Controlled Simulation
 
-Tình huống minh họa: kiểm tra khả năng hạn chế truy cập từ `VLAN-USER 10.10.10.0/24` tới mạng quản trị `10.10.30.0/24` qua firewall `FW-SEG-01`. Mọi dữ liệu là **giả lập**; đích thử có quyền kiểm thử và tài khoản dùng trong test là danh tính phòng lab.
+Illustrative scenario: verifying access restrictions from `VLAN-USER 10.10.10.0/24` to management network `10.10.30.0/24` across firewall `FW-SEG-01`. All data is **simulated**; test targets are authorized and accounts are lab identities.
 
-| UTC | Bước | Quan sát | Kết luận hỗ trợ | Evidence |
-| --- | --- | --- | --- | --- |
-| `2026-11-20T02:00:00Z` | `S01` — Bắt đầu & xác minh nguồn | Máy test ở đúng `VLAN-USER`; route qua `FW-SEG-01`. | Đúng điểm xuất phát đã được phê duyệt. | `EV-001` |
-| `02:03:12Z` | `S02` — Kiểm tra một cổng quản trị | Kết nối TCP từ test client tới `MGMT-01:22` được thiết lập. | Có đường tiếp cận dịch vụ quản trị trong điều kiện đã thử. | `EV-002`, `EV-003` |
-| `02:03:13Z` | `S03` — Đối chiếu rule | Firewall log cho thấy policy `USER-TO-MGMT-EXCEPTION` cho phép phiên. | Rule này góp phần tạo ngoại lệ; cần kiểm tra phạm vi nguồn của rule. | `EV-004` |
-| `02:05:00Z` | `S04` — Kiểm tra telemetry | SIEM nhận log allow nhưng không sinh alert tương ứng; SOC xác nhận không có case. | Khoảng trống detection cho sự kiện đã kiểm chứng trong kịch bản. | `EV-005`, `EV-006` |
-| `02:06:00Z` | `S05` — Dừng tại ngưỡng chứng minh | Không xác thực vào thiết bị hoặc thay đổi cấu hình. | Mô phỏng dừng trước hoạt động có tác động cao hơn. | `EV-007` |
-| `02:15:00Z` | `S06` — Bàn giao nóng | Đầu mối network/SOC nhận finding và ticket khắc phục. | Đã thông báo; trạng thái khắc phục cần theo dõi riêng. | `EV-008` |
+| UTC | Step | Observation | Supported Conclusion | Evidence |
+|---|---|---|---|---|
+| `2026-11-20T02:00:00Z` | `S01` — Start & source verification | Test host sits in `VLAN-USER`; routed via `FW-SEG-01`. | Confirmed approved starting point. | `EV-001` |
+| `02:03:12Z` | `S02` — Check one admin port | TCP connection from test client to `MGMT-01:22` established. | Reachability to management service exists under tested conditions. | `EV-002`, `EV-003` |
+| `02:03:13Z` | `S03` — Rule correlation | Firewall log shows policy `USER-TO-MGMT-EXCEPTION` allowed the session. | Rule creates an exception; source scope of rule needs review. | `EV-004` |
+| `02:05:00Z` | `S04` — Telemetry check | SIEM ingested allow log without firing matching alert; SOC confirms no case. | Detection gap for the verified scenario event. | `EV-005`, `EV-006` |
+| `02:06:00Z` | `S05` — Stop at proof threshold | No login to appliance or config modification attempted. | Simulation halted before higher-impact actions. | `EV-007` |
+| `02:15:00Z` | `S06` — Hot handover | Network/SOC contacts receive finding and remediation ticket. | Notified; remediation status tracked separately. | `EV-008` |
 
-**Diễn giải đúng:** phiên TCP thành công không chứng minh đã có quyền đăng nhập SSH, thực thi lệnh hay kiểm soát thiết bị. Không có alert ở SIEM trong cửa sổ thử không chứng minh hệ thống “không bao giờ phát hiện”; cần xác nhận rule, routing telemetry, điều kiện kích hoạt, xử lý độ trễ và ảnh hưởng của RoE.
+**Proper interpretation:** an established TCP session does not prove SSH login rights, command execution, or appliance takeover. Missing SIEM alerts during the test window do not prove the system "never detects"; verify rules, telemetry routing, trigger conditions, latency handling, and RoE constraints.
 
-### 5.2. Minh họa liên hệ giữa quan sát và kiểm soát
+### 5.2. Illustrating Links Between Observations and Controls
 
 ```mermaid
 flowchart LR
-    U["Máy thử trong VLAN-USER"] -->|S02: kết nối TCP| F["FW-SEG-01"]
-    F -->|Allow ngoài dự kiến| M["MGMT-01:22"]
-    F -->|EV-004: log rule| S["SIEM / SOC"]
-    S -->|EV-005: nhận log| A["Kiểm tra detection"]
-    A -->|Không có case tương ứng| G["Finding: khoảng trống giám sát"]
-    M -->|Không thử đăng nhập| X["Dừng theo RoE"]
+    U["Test machine in VLAN-USER"] -->|S02: TCP connect| F["FW-SEG-01"]
+    F -->|Unexpected Allow| M["MGMT-01:22"]
+    F -->|EV-004: rule log| S["SIEM / SOC"]
+    S -->|EV-005: log ingested| A["Check detection"]
+    A -->|No matching case| G["Finding: monitoring gap"]
+    M -->|No login attempted| X["Halt per RoE"]
 ```
 
-Sơ đồ phải khớp với hiện trạng thực tế: nếu đường đi gồm NAT, VPN, proxy hoặc routing policy khác thì thêm các điểm đó. Chỉ vẽ đường mũi tên “thành công” khi có chứng cứ tương ứng.
+Diagrams must match reality: if paths traverse NAT, VPN, proxies, or asymmetric routing, include those points. Draw "success" arrows only where backed by matching evidence.
 
-### 5.3. Mapping ATT&CK có giới hạn
+### 5.3. Bounded ATT&CK Mapping
 
-Có thể gắn hành vi **đã quan sát** với tactic/technique của MITRE ATT&CK để hỗ trợ đội detection sử dụng chung thuật ngữ. Mapping phải phân biệt:
+**Observed** behaviors can be tagged with MITRE ATT&CK tactics/techniques to help detection teams share terminology. Mappings must distinguish:
 
-- `attempted` — có thực hiện thử, chưa chứng minh thành công;
-- `observed` — hệ thống hoặc đội test ghi nhận được hành vi;
-- `confirmed` — có bằng chứng đủ về điều kiện/mục tiêu của bước;
-- `not tested` — chỉ là giả thuyết hoặc khả năng theo mô hình đe dọa.
+- `attempted` — tested without proving success;
+- `observed` — logged by systems or testers;
+- `confirmed` — backed by sufficient evidence of step conditions/objectives;
+- `not tested` — merely a threat-model hypothesis or possibility.
 
-Ví dụ, việc có route tới SSH **không tự động** chứng minh kỹ thuật sử dụng tài khoản hợp lệ hay di chuyển ngang đã xảy ra. Một giả thuyết về hành vi sau đó không được ghi thành “đã thực hiện”. Nếu báo cáo dùng ATT&CK ID/tên, cần nêu phiên bản và căn cứ mapping; ATT&CK là từ vựng mô tả hành vi, **không phải phương pháp chấm điểm mức độ nghiêm trọng**.
+For example, having a route to SSH **does not automatically** prove Valid Accounts or Lateral Movement occurred. Future hypothetical steps must never be recorded as "executed." Whenever reports cite ATT&CK IDs/names, state the version and mapping rationale; ATT&CK is a behavioral vocabulary, **not a severity scoring method**.
 
-## 6. Evidence pack: bảo toàn và truy nguyên
+## 6. Evidence Pack: Preservation and Traceability
 
-**Evidence pack** là tập chứng cứ có thể xác minh, dùng để chứng minh sự kiện, xác định giới hạn và phục vụ retest. Bằng chứng nên được gắn bằng ID ổn định như `EV-004` rồi tham chiếu từ timeline, finding và recommendation.
+An **evidence pack** is a verifiable collection of artifacts proving events, defining boundaries, and supporting retests. Tag artifacts with stable IDs like `EV-004` and cross-reference them from timelines, findings, and recommendations.
 
-| Loại bằng chứng | Nội dung có thể hữu ích | Giới hạn/điều kiện |
-| --- | --- | --- |
-| PCAP hoặc trích xuất flow | 5-tuple, timestamp, hướng kết nối, điểm quan sát | TLS/QUIC mã hóa nội dung; PCAP có thể chứa dữ liệu cá nhân, secret hoặc lưu lượng ngoài scope. |
-| Firewall/IPS/syslog | Rule ID, action, zone, NAT, alert/deny reason | Có thể chỉ ghi gói đầu, một chiều hoặc sự kiện tổng hợp; cần hiểu semantics. |
-| VPN/AAA/IdP audit | Danh tính test, phiên, mức quyền và thời gian | Tài khoản là định danh đăng nhập, chưa tự chứng minh người trực tiếp thao tác. |
-| SIEM/EDR/SOAR | Event ID, rule, case/ticket, analyst activity, containment | Có thể chậm chuyển log, deduplicate, suppress hoặc bị ảnh hưởng bởi lịch bảo trì. |
-| Snapshot cấu hình | Chính sách tại thời điểm thử, rule ordering, ACL, security group, route | Che secret; ghi version/commit/change ID, phân biệt dự kiến và trạng thái đang chạy. |
-| Ảnh chụp màn hình | Giao diện cấu hình, thông báo lỗi, biểu đồ cảnh báo | Phải kèm thời gian, bối cảnh; screenshot đơn lẻ dễ thiếu thông tin. |
-| Ticket/chat vận hành | Mốc phê duyệt, thông báo, yêu cầu dừng và quyết định khắc phục | Phân biệt “đã báo” với “đã xử lý”; tôn trọng quyền truy cập người nhận. |
-| Dữ liệu canary giả lập | Chứng minh một luồng test đã đi tới điểm kiểm thử | Không sử dụng dữ liệu thực/nhạy cảm khi không cần thiết. |
+| Evidence Type | Potentially Useful Content | Limitations / Conditions |
+|---|---|---|
+| PCAP or flow exports | 5-tuples, timestamps, direction, observation point | TLS/QUIC encrypts content; PCAPs may contain PII, secrets, or out-of-scope traffic. |
+| Firewall/IPS/syslog | Rule IDs, actions, zones, NAT, alert/deny reasons | May log only initial packets, one direction, or aggregated events; understand exact semantics. |
+| VPN/AAA/IdP audits | Test identities, sessions, privilege levels, timestamps | Account name shows login identity, not necessarily the live human operator. |
+| SIEM/EDR/SOAR | Event IDs, rules, cases/tickets, analyst actions, containment | Subject to log lag, deduplication, suppression, or maintenance schedules. |
+| Config snapshots | Policy at test time, rule ordering, ACLs, security groups, routes | Strip secrets; record version/commit/change ID; separate intended vs. running state. |
+| Screenshots | Config UI, error notices, alert graphs | Must include timestamps and context; standalone screenshots lack rigor. |
+| Ops tickets/chats | Approval timestamps, notices, stop orders, fix decisions | Distinguish "notified" from "resolved"; respect recipient access rights. |
+| Synthetic canary data | Proves a test flow reached a checkpoint | Avoid real/sensitive data whenever unnecessary. |
 
-### 6.1. Metadata tối thiểu của một evidence item
+### 6.1. Minimum Metadata for an Evidence Item
 
 ```json
 {
@@ -190,50 +190,50 @@ Ví dụ, việc có route tới SSH **không tự động** chứng minh kỹ t
 }
 ```
 
-Đây là **cấu trúc minh họa**, không phải chứng cứ thật. Giá trị `sha256` phải được tính từ **bytes của đúng file thực tế**, không sao chép một chuỗi giả hay dùng hash của bản đã biên tập thay cho bản gốc. Nếu trích xuất và che dữ liệu, lưu bản gốc bảo vệ nghiêm ngặt và ghi riêng checksum của bản trích/bản che.
+This is an **illustrative structure**, not real evidence. The `sha256` value must be computed from the **exact bytes of the real file**, never copied as a fake string or substituted from a redacted copy in place of the original. When extracting and redacting data, store originals under strict protection and record separate checksums for extracts/redactions.
 
-Cần ghi nhận ai thu thập, bằng công cụ gì, từ hệ thống nào, ở mốc nào; nhật ký thao tác chuyển, nhận, giải mã hoặc chuyển định dạng; cơ chế lưu giữ và thời hạn bảo quản. Không khẳng định chain of custody hoàn chỉnh khi thiếu bước hoặc thiếu chứng cứ bàn giao.
+Record who collected it, with which tool, from which system, and when; log all transfers, receipts, decryptions, or format conversions; enforce storage rules and retention periods. Never claim complete chain of custody if steps or handoff records are missing.
 
-### 6.2. Cách xử lý thông tin nhạy cảm
+### 6.2. Handling Sensitive Information
 
-- Phân loại tài liệu: tóm tắt điều hành rộng hơn; log, sơ đồ mạng chi tiết, cấu hình và nội dung canary ở kho giới hạn.
-- Che mật khẩu, private key, bearer token, session cookie, thông tin định danh không cần thiết và dữ liệu khách hàng.
-- Nếu vô tình quan sát dữ liệu thật ngoài scope, dừng hoạt động liên quan, báo đầu mối xử lý theo RoE và áp dụng quy tắc giảm thiểu lưu giữ.
-- Giữ những yếu tố tối thiểu để tái xác minh: ID phiên, mốc thời gian UTC, IP/port hoặc token giả lập đã phê duyệt và mã băm bằng chứng.
-- Tránh đưa payload khai thác có thể tái sử dụng hoặc bí mật xác thực vào báo cáo phân phối rộng; có thể lưu bản kỹ thuật được kiểm soát nếu thực sự cần cho khắc phục và được cho phép.
+- Classify documents: broader access for executive summary; restricted vault for logs, detailed network diagrams, configs, and canary contents.
+- Redact passwords, private keys, bearer tokens, session cookies, unnecessary PII, and customer data.
+- If out-of-scope real data is accidentally observed, halt related activity, notify RoE contacts, and minimize retention.
+- Keep only minimum fields needed for re-verification: session IDs, UTC timestamps, approved test IPs/ports or mock tokens, and evidence hashes.
+- Avoid putting reusable exploit payloads or real auth secrets into broadly distributed reports; store controlled technical copies separately if genuinely needed for remediation and authorized.
 
-### 6.3. Những gì chứng cứ không tự chứng minh
+### 6.3. What Evidence Does Not Prove on Its Own
 
-Một dòng `ALLOW` không đồng nghĩa ứng dụng đích đã nhận dữ liệu. Một kết nối TCP tới port 22 không chứng minh phiên SSH xác thực thành công. Không có PCAP không có nghĩa không có lưu lượng. Tên tài khoản trong log không xác nhận người thật đang ngồi trước máy. **Mức độ chắc chắn của báo cáo phải phản ánh đúng khoảng quan sát được**.
+An `ALLOW` line does not mean the target app received data. A TCP connection to port 22 does not prove an authenticated SSH session. Absence of PCAPs does not mean absence of traffic. An account name in logs does not confirm a real human sat at the keyboard. **Report certainty must match actual observation bounds**.
 
-## 7. Bàn giao riêng kết quả Detection & Response
+## 7. Handing Over Detection & Response Results Separately
 
-Đánh giá red team hữu ích khi đo được quá trình **phát hiện – phân tích – ứng cứu** đối với hoạt động mô phỏng, kể cả khi một lớp phòng vệ đã chặn sớm. Không nên chỉ báo cáo “SOC phát hiện/không phát hiện” mà thiếu định nghĩa về thời gian, nguồn log, rule và giới hạn quan sát.
+Red team reviews deliver high value when measuring **detection – triage – response** on simulated activity, even if an early layer blocked the path. Never merely report "SOC detected / missed" without defining timestamps, log sources, rules, and visibility limits.
 
-### 7.1. Detection scorecard
+### 7.1. Detection Scorecard
 
-| Thành phần | Câu hỏi/đầu ra |
-| --- | --- |
-| **Điểm cảm biến** | Gói tin/sự kiện có đi qua nơi IDS/IPS, firewall, DNS monitor, EDR, VPN hoặc cloud flow log có thể quan sát không? |
-| **Telemetry tới nơi nhận** | Log có được tạo và chuyển tới SIEM không? Nếu trễ hoặc thất lạc, ở tầng nào? |
-| **Detection rule** | Có rule liên quan không, có được bật trong cửa sổ mô phỏng không, có suppress/dedup không? |
-| **Alert** | Có phát cảnh báo phù hợp? Độ ưu tiên, timestamp và event ID là gì? |
-| **Triage** | Analyst có nhận, phân loại và liên kết ngữ cảnh tài sản/identity không? |
-| **Escalation / containment** | Có thông báo/chặn/khóa phiên theo runbook không, ai phê duyệt, thời điểm nào? |
-| **Recovery / learning** | Có kết luận nguyên nhân, sửa detection, bổ sung playbook và kiểm chứng lại không? |
+| Component | Question / Output |
+|---|---|
+| **Sensor placement** | Did packets/events cross where IDS/IPS, firewalls, DNS monitors, EDR, VPNs, or cloud flow logs could observe? |
+| **Telemetry arrival** | Were logs generated and delivered to the SIEM? If delayed or dropped, at which layer? |
+| **Detection rule** | Did a relevant rule exist, stay enabled during the test window, and avoid suppression/dedup drops? |
+| **Alert** | Did an appropriate alert fire? What are its priority, timestamp, and event ID? |
+| **Triage** | Did an analyst claim, classify, and link asset/identity context? |
+| **Escalation / containment** | Was notice/blocking/session-lock executed per runbook, who approved, and when? |
+| **Recovery / learning** | Were root causes found, detections fixed, playbooks updated, and retests run? |
 
-**Lưu ý:** việc red team đã thông báo trước toàn bộ mốc, mẫu traffic hoặc tên tài khoản test có thể khiến kết quả đo sự phát hiện khác với hoạt động thường nhật. Phải ghi rõ kiểu bài tập: *blind*, *assumed breach*, *purple team* hay *known test*, thời điểm blue team được chia sẻ thông tin.
+**Note:** sharing full timestamps, traffic patterns, or test account names with the red/blue teams upfront shifts detection measurements relative to daily operations. State the exercise type explicitly—*blind*, *assumed breach*, *purple team*, or *known test*—and when details were shared with the blue team.
 
-### 7.2. Công thức và mốc thời gian
+### 7.2. Formulas and Milestones
 
-Gọi:
+Let:
 
-- `t0`: thời điểm **hành vi mục tiêu có thể phát hiện** thực sự xảy ra tại điểm quan sát;
-- `t1`: thời điểm alert có ý nghĩa đầu tiên được sinh;
-- `t2`: thời điểm analyst nhận/ghi nhận xử lý;
-- `t3`: thời điểm containment được xác nhận hoàn tất.
+- `t0`: time the **detectable target behavior** actually occurred at the observation point;
+- `t1`: time the first meaningful alert was generated;
+- `t2`: time an analyst claimed/acknowledged handling;
+- `t3`: time containment was verified complete.
 
-Nếu định nghĩa mốc nhất quán:
+With consistent milestone definitions:
 
 ```text
 Detection latency  = t1 - t0
@@ -241,197 +241,197 @@ Acknowledgment lag = t2 - t1
 Containment time   = t3 - t0
 ```
 
-Trong một cuộc diễn tập giả lập, `t0=02:03:12Z`, `t1=02:04:00Z`, `t2=02:05:30Z` và `t3=02:09:00Z` cho kết quả:
+In a simulated exercise, `t0=02:03:12Z`, `t1=02:04:00Z`, `t2=02:05:30Z`, and `t3=02:09:00Z` yield:
 
-| Chỉ số của **sự kiện ví dụ** | Kết quả |
-| --- | --- |
-| Thời gian từ hành vi tới alert | 48 giây |
-| Từ alert tới khi analyst ghi nhận | 90 giây |
-| Từ hành vi tới containment đã xác nhận | 5 phút 48 giây |
+| Metric for **Example Event** | Result |
+|---|---|
+| Behavior to alert | 48 seconds |
+| Alert to analyst claim | 90 seconds |
+| Behavior to verified containment | 5 minutes 48 seconds |
 
-Đây là thời gian của **một sự kiện**, không phải Mean Time to Detect (MTTD) hay Mean Time to Respond (MTTR) của cả tổ chức. Muốn dùng giá trị trung bình, cần thống nhất tập mẫu, mẫu số, định nghĩa mốc và cách xử lý sự kiện không phát hiện. Không ghi “MTTD = 0” khi không có alert; khi đó thời gian tới phát hiện **chưa quan sát được** trong cửa sổ.
+These measure **a single event**, not enterprise Mean Time to Detect (MTTD) or Mean Time to Respond (MTTR). Computing averages requires agreed sample sets, denominators, milestone definitions, and rules for undetected events. Never write "MTTD = 0" when no alert fired; detection time was simply **unobserved** within the window.
 
-Nếu containment chỉ do điều phối viên chỉ đạo hoặc tester tự dừng, cần ghi rõ **response được kích hoạt nhờ diễn tập**, không coi là SOC tự động/độc lập khống chế tấn công.
+If containment happened solely via coordinator directive or tester halt, note clearly **response was exercise-driven**, rather than counting it as independent SOC containment.
 
-### 7.3. Các mức đánh giá có thể tái sử dụng
+### 7.3. Reusable Evaluation States
 
-| Trạng thái | Ý nghĩa |
-| --- | --- |
-| **Observed & alerted** | Tín hiệu tới hệ thống giám sát và sinh alert liên quan, có ID đối chiếu. |
-| **Observed but not alerted** | Có log/telemetry nhưng thiếu alert phù hợp trong khoảng theo dõi. |
-| **Alerted but not triaged** | Có alert nhưng chưa có phản hồi analyst được xác nhận. |
-| **Triaged but not contained** | Analyst đã xem nhưng containment chưa hoàn tất trong phạm vi/khung giờ đo. |
-| **Prevented at enforcement point** | Firewall/IPS/IAM đã chặn thao tác với log xác nhận, không nhất thiết cần SOC xử lý. |
-| **No observability / inconclusive** | Không có điểm thu đủ dữ liệu để khẳng định đã/không phát hiện. |
+| Status | Meaning |
+|---|---|
+| **Observed & alerted** | Signal reached monitoring and triggered a matching alert with traceable IDs. |
+| **Observed but not alerted** | Logs/telemetry exist, yet no matching alert fired during observation. |
+| **Alerted but not triaged** | Alert fired, yet no verified analyst response occurred. |
+| **Triaged but not contained** | Analyst reviewed it, yet containment did not finish within scope/window. |
+| **Prevented at enforcement point** | Firewall/IPS/IAM blocked the action with verified logs, not necessarily requiring SOC action. |
+| **No observability / inconclusive** | Insufficient collection points to confirm whether it was detected or missed. |
 
-Nên đối chiếu các bản ghi ở **nhiều tầng**. Ví dụ IDS không có alert vì gói đã bị firewall chặn ở phía trước là kết quả khác với sensor có nhìn thấy lưu lượng nhưng detection rule không kích hoạt.
+Correlate records across **multiple layers**. For example, an IDS lacking an alert because an upstream firewall already dropped the packet differs fundamentally from a sensor seeing traffic yet failing to trigger its detection rule.
 
-## 8. Findings register: viết phát hiện có thể khắc phục
+## 8. Findings Register: Writing Remediable Findings
 
-Mỗi finding cần **một phát biểu kiểm soát cụ thể có bằng chứng**, giải thích điều kiện để tái tạo theo cách an toàn và nêu tác động phù hợp với phạm vi. Các trường quan trọng:
+Each finding needs **a concrete, evidence-backed control statement**, explaining safe reproduction preconditions and impact within scope. Key fields:
 
-| Trường | Nội dung cần có |
-| --- | --- |
-| `finding_id`, tiêu đề, tình trạng | Ngắn gọn, duy nhất, open/mitigating/resolved/accepted. |
-| Liên kết mục tiêu và bước | `exercise_id`, `step_ids`, tactic/technique nếu có chứng cứ. |
-| Tài sản/đường mạng | Nguồn, đích, vùng, thành phần thực thi chính sách, phiên bản cấu hình. |
-| Điều kiện và quan sát | Điều gì phải đúng để tái hiện và test đã quan sát gì. |
-| Expected vs actual | Chính sách mong muốn khác hành vi thực tế thế nào. |
-| Bằng chứng | `evidence_ids`, log/event/ticket hoặc config snapshot. |
-| Nguyên nhân | Rule quá rộng, định tuyến sai, thiếu logging, role sai... với mức chắc chắn. |
-| Tác động | Khả năng ảnh hưởng đến Confidentiality/Integrity/Availability; nói rõ điều gì chỉ là giả thuyết. |
-| Ưu tiên | Mức độ rủi ro, phạm vi, khả năng khai thác, độ quan trọng của hệ thống, biện pháp bù và độ chắc chắn. |
-| Chủ xử lý và đề xuất | Hành động cụ thể, owner, thời hạn và phụ thuộc. |
-| Kiểm chứng lại | Test case, điều kiện pass/fail, log phải xuất hiện, tiêu chí đóng finding. |
+| Field | Required Content |
+|---|---|
+| `finding_id`, title, status | Concise, unique, open/mitigating/resolved/accepted. |
+| Objective & step links | `exercise_id`, `step_ids`, tactics/techniques if backed by evidence. |
+| Assets/network path | Source, destination, zone, policy enforcement point, config version. |
+| Preconditions & observations | What must hold to reproduce and what the test observed. |
+| Expected vs. actual | How desired policy differs from actual behavior. |
+| Evidence | `evidence_ids`, logs/events/tickets, or config snapshots. |
+| Root cause | Overly broad rule, misrouting, missing logging, wrong role, etc., with confidence level. |
+| Impact | Potential Confidentiality/Integrity/Availability effect; clearly mark hypothetical parts. |
+| Priority | Risk level, scope, exploitability, system criticality, compensating controls, certainty. |
+| Owner & recommendations | Concrete actions, owner, deadline, and dependencies. |
+| Re-verification | Test case, pass/fail criteria, required logs, finding closure criteria. |
 
-### 8.1. Ví dụ finding hoàn chỉnh ở mức cần thiết
+### 8.1. Complete Finding Example at Appropriate Detail
 
-**`F-01 — Rule cho phép truy cập quản trị rộng hơn chính sách`**
+**`F-01 — Rule Permits Management Access Broader Than Policy`**
 
-- **Mục tiêu:** xác minh cách ly `VLAN-USER` và `MGMT`.
-- **Kỳ vọng:** kết nối quản trị tới `MGMT-01:22/TCP` từ `VLAN-USER` phải bị chặn.
-- **Quan sát:** ở `S02`, test client `10.10.10.25` thiết lập được kết nối TCP tới `10.10.30.10:22`; firewall `FW-SEG-01` ghi `ALLOW` theo `USER-TO-MGMT-EXCEPTION`. Bằng chứng `EV-002`–`EV-004`.
-- **Giới hạn:** nhóm không đăng nhập SSH, không sửa thiết bị. Phát hiện chỉ xác nhận **đường kết nối và rule liên quan**; chưa kết luận quyền thực thi lệnh hay truy cập dữ liệu.
-- **Nguyên nhân sơ bộ:** điều kiện nguồn của một rule exception quá rộng; cần xác nhận với chủ rule và lịch sử thay đổi trước khi kết luận nguyên nhân gốc.
-- **Rủi ro:** tăng bề mặt tiếp cận giao diện quản trị từ vùng ít tin cậy hơn. Độ ưu tiên phụ thuộc độ nhạy của thiết bị, cơ chế xác thực và các biện pháp bù.
-- **Khắc phục:** thu hẹp nguồn của rule tới jump host đã duyệt, rà soát nhu cầu exception và bảo đảm default deny theo policy hiện hành.
-- **Retest:** xác minh test client bị deny trên TCP/22, jump host được phép vẫn quản trị thành công, cả hai có log/rule ID tương ứng; theo dõi gián đoạn dịch vụ quản trị hợp lệ.
-- **Owner:** network control owner; SOC nhận riêng finding về detection nếu thiếu cảnh báo.
+- **Objective:** verify isolation between `VLAN-USER` and `MGMT`.
+- **Expected:** management connections to `MGMT-01:22/TCP` from `VLAN-USER` must be blocked.
+- **Observed:** at `S02`, test client `10.10.10.25` established TCP connectivity to `10.10.30.10:22`; firewall `FW-SEG-01` logged `ALLOW` under `USER-TO-MGMT-EXCEPTION`. Evidence `EV-002`–`EV-004`.
+- **Limitations:** team did not attempt SSH login or modify appliances. Finding proves only **connectivity path and matching rule**; it does not conclude command execution or data access rights.
+- **Preliminary root cause:** source condition on an exception rule is overly broad; confirm with rule owner and change history before locking final root cause.
+- **Risk:** expands reachability to management interfaces from a lower-trust zone. Priority depends on device sensitivity, authentication controls, and compensating layers.
+- **Remediation:** narrow rule source to approved jump hosts, review exception necessity, and ensure default-deny under current policy.
+- **Retest:** verify test client is denied on TCP/22, approved jump hosts still administer successfully, and both emit logs/rule IDs; watch for disruption to legitimate admin tasks.
+- **Owner:** network control owner; SOC receives a separate detection finding if alerting was absent.
 
-### 8.2. Đánh giá ưu tiên nhất quán
+### 8.2. Consistent Priority Assessment
 
-Có thể dùng ma trận của tổ chức theo các yếu tố: **tài sản quan trọng, điều kiện khai thác, quyền cần có, khả năng đi từ vùng tin cậy thấp, khả năng quan sát/ứng cứu, phạm vi tác động và rủi ro vận hành khi sửa**.
+Apply organizational matrices factoring **critical assets, exploitation preconditions, required privileges, exposure from lower-trust zones, observability/response capability, blast radius, and operational risk of fixing**.
 
-Ví dụ:
+Example:
 
-| Nhóm ưu tiên | Cách diễn giải định tính | Phản ứng mong đợi |
-| --- | --- | --- |
-| **P0 / Critical theo quy định nội bộ** | Có đường ảnh hưởng kinh doanh khẩn cấp và chứng cứ đủ; cần phối hợp ứng cứu theo ngưỡng của tổ chức | Escalate trực tiếp theo quy trình sự cố và xử lý ưu tiên cao nhất. |
-| **P1 / High** | Sai lệch kiểm soát quan trọng, có khả năng dẫn tới truy cập trái phép theo điều kiện thực tế | Chủ hệ thống lập biện pháp giảm thiểu và mốc retest gần. |
-| **P2 / Medium** | Rủi ro xác định nhưng cần điều kiện phụ hoặc có biện pháp bù đáng kể | Đưa vào backlog có owner, mốc thực hiện, test xác nhận. |
-| **P3 / Low / Improvement** | Vấn đề hạn chế hoặc cải tiến độ quan sát/khả năng vận hành | Xử lý theo chu kỳ và tiêu chí chấp nhận rủi ro. |
+| Priority Tier | Qualitative Interpretation | Expected Response |
+|---|---|---|
+| **P0 / Critical per internal policy** | Urgent business-impact path with sufficient evidence; requires response escalation per organizational thresholds | Escalate directly via incident workflow and handle at top priority. |
+| **P1 / High** | Significant control deviation likely enabling unauthorized access under realistic conditions | System owner establishes mitigations and near-term retest milestone. |
+| **P2 / Medium** | Confirmed risk requiring secondary conditions or mitigated by substantial compensating controls | Enter backlog with owner, target date, and verification test. |
+| **P3 / Low / Improvement** | Bounded issue or observability/operability enhancement | Handle per cycle and risk-acceptance criteria. |
 
-Không gán P0/P1 chỉ vì chuỗi mô phỏng “có thể” dẫn tới một kết quả giả định mà chưa có điều kiện thực tế. **CVSS** có thể áp dụng khi đánh giá một lỗ hổng phù hợp; nó không tự đại diện cho toàn bộ rủi ro của đường tấn công, thời gian phát hiện hoặc mức tác động vận hành.
+Never assign P0/P1 merely because a simulated chain "could" hypothetically reach something without realistic preconditions. **CVSS** applies when scoring suitable vulnerabilities; it does not capture attack-path risk, detection latency, or operational impact on its own.
 
-### 8.3. Tránh trùng finding
+### 8.3. Avoiding Duplicate Findings
 
-Nếu ba bước thử cho thấy cùng một rule rộng quá mức, có thể có **một finding chính** với ba đường/bằng chứng hỗ trợ. Ngược lại, log firewall không được gửi SIEM và rule firewall quá rộng là **hai vấn đề độc lập** với owner, cách sửa và cách retest khác nhau.
+If three test steps expose the same overly broad rule, file **one primary finding** citing three supporting paths/evidences. Conversely, firewall logs failing to reach the SIEM and an overly broad firewall rule are **two independent issues** with different owners, fixes, and retests.
 
-## 9. Bàn giao gap về phòng thủ theo từng lớp
+## 9. Handing Over Defensive Gaps by Layer
 
-Trong môn an ninh mạng, remediation nên gắn vào điểm kiểm soát tương ứng để người nhận có thể thực thi.
+In network security, tie remediation directly to the relevant enforcement point so recipients can execute.
 
-| Lớp | Điểm cần xác minh từ mô phỏng | Gợi ý bàn giao |
-| --- | --- | --- |
-| **Segmentation / VLAN / VRF** | Luồng east–west và quản trị có đi qua vùng bị cấm không? | Diagram trước/sau, rule gây sai lệch, test từ đúng nguồn/đích. |
-| **Firewall / NAT / egress** | Default deny, zone policy, NAT, outbound allowlist có hiệu lực không? | Policy ID, 5-tuple, route, log allow/deny, exception owner. |
-| **VPN / remote access** | Truy cập từ xa có giới hạn theo danh tính, nhóm và thiết bị không? | Group mapping, IP pool, route, kiểm tra phân quyền và audit đăng nhập. |
-| **AAA / Management plane** | Ai đăng nhập, có MFA, giới hạn lệnh, accounting và break-glass đúng chính sách không? | Role table, phiên test, log AAA, quyền và tình trạng tài khoản khẩn cấp. |
-| **DNS** | Resolver, policy domain, DNS log và khả năng bỏ qua qua DoH/DoT có phù hợp mục tiêu không? | Log query/response, policy và giới hạn nhận diện lưu lượng mã hóa. |
-| **Wireless / NAC** | Guest/employee SSID có tách VLAN, identity và kiểm soát truy cập như thiết kế không? | SSID/VLAN mapping, NAC decision và kết quả kết nối có kiểm soát. |
-| **IDS/IPS / NDR** | Sensor có thấy traffic, rule có phát hiện, alert tới SOC và analyst có triage không? | Sensor placement, rule ID, event ID, thời gian phát hiện và xử lý. |
-| **Cloud / hybrid** | Security group/NACL/cloud firewall, route và peering có ràng buộc đúng workload không? | Config state, route table, flow log, chủ tài sản và phiên bản policy. |
-| **Logging / SIEM** | Có đủ nguồn, timestamp, rule, identity và context để đối chiếu? | Mapping telemetry, retention, parser/detection gap và kế hoạch test lại. |
+| Layer | What to Verify from Simulation | Handover Guidance |
+|---|---|---|
+| **Segmentation / VLAN / VRF** | Did east–west and admin flows cross forbidden zones? | Before/after diagrams, offending rules, tests from exact sources/targets. |
+| **Firewall / NAT / egress** | Are default-deny, zone policies, NAT, and outbound allowlists enforced? | Policy IDs, 5-tuples, routes, allow/deny logs, exception owners. |
+| **VPN / remote access** | Is remote access constrained by identity, group, and device posture? | Group mappings, IP pools, routes, permission checks, and login audits. |
+| **AAA / Management plane** | Who logs in, is MFA enforced, are commands restricted, accounting & break-glass compliant? | Role tables, test sessions, AAA logs, emergency account privileges/status. |
+| **DNS** | Do resolvers, domain policies, DNS logs, and DoH/DoT controls match objectives? | Query/response logs, policies, encrypted-traffic visibility limits. |
+| **Wireless / NAC** | Do guest/employee SSIDs isolate VLANs, identities, and access as designed? | SSID/VLAN mappings, NAC verdicts, and controlled connection results. |
+| **IDS/IPS / NDR** | Did sensors see traffic, rules fire, alerts reach SOC, and analysts triage? | Sensor placement, rule IDs, event IDs, detection and handling times. |
+| **Cloud / hybrid** | Do security groups/NACLs/cloud firewalls, routes, and peerings constrain workloads properly? | Config state, route tables, flow logs, asset owners, policy versions. |
+| **Logging / SIEM** | Are sources, timestamps, rules, identities, and context sufficient for correlation? | Telemetry mappings, retention, parser/detection gaps, and retest plans. |
 
-Các đề xuất phải tính đến chi phí vận hành: thu hẹp một firewall rule có thể làm hỏng luồng phụ thuộc hợp lệ; triển khai MFA/AAA sai thứ tự có thể khóa quản trị viên khỏi thiết bị. Đề xuất nên kèm **rollback, chủ thay đổi, cửa sổ bảo trì và positive control** để xác nhận hoạt động nghiệp vụ vẫn bình thường.
+Recommendations must weigh operational cost: narrowing a firewall rule may break valid dependencies; deploying MFA/AAA out of order may lock admins out of gear. Pair proposals with **rollback plans, change owners, maintenance windows, and positive controls** to keep business operations healthy.
 
-## 10. Remediation plan và tiêu chí chấp nhận
+## 10. Remediation Plan and Acceptance Criteria
 
-Một danh sách “nên tăng cường bảo mật” không thể nghiệm thu. Mỗi việc cần hành động **định lượng hoặc kiểm tra được**, có người nhận, mức ưu tiên, phụ thuộc và trạng thái.
+A generic list saying "improve security" cannot be verified. Every item needs **quantifiable or testable** actions, assigned owners, priorities, dependencies, and status.
 
-| ID | Hành động | Owner | Bằng chứng nghiệm thu | Phụ thuộc |
-| --- | --- | --- | --- | --- |
-| `R-01` | Thu hẹp `USER-TO-MGMT-EXCEPTION` theo nguồn jump host được phê duyệt | Network | Kết quả negative test từ user VLAN và positive test từ jump host; log rule tương ứng | Xác nhận danh sách host quản trị hợp lệ, change và rollback. |
-| `R-02` | Tạo/tinh chỉnh detection cho truy cập management plane trái zone | SOC / detection engineering | Test event khớp rule, alert có context, analyst nhận đúng queue | Parser, tài sản MGMT, mapping zone và quyền đọc log. |
-| `R-03` | Bổ sung trường `src_zone`, `dst_zone`, `policy_id` vào pipeline SIEM nếu log có hỗ trợ | Logging / SIEM | Event end-to-end có đủ trường và thời gian UTC nhất quán | Cấu hình nguồn log, schema và retention. |
-| `R-04` | Rà toàn bộ rule exception cùng nhóm mục đích | Network control owner | Danh sách rule có owner, lý do nghiệp vụ, thời hạn, kiểm tra độ rộng | Inventory và lịch sử thay đổi. |
-| `R-05` | Bổ sung test case segmentation vào kiểm tra sau thay đổi | Network QA / security | Test chạy lại được và lưu bằng chứng pass/fail | Test harness, endpoint có quyền kiểm thử. |
+| ID | Action | Owner | Acceptance Evidence | Dependencies |
+|---|---|---|---|---|
+| `R-01` | Narrow `USER-TO-MGMT-EXCEPTION` to approved jump-host sources | Network | Negative test result from user VLAN and positive test from jump host; matching rule logs | Confirmed list of valid admin hosts, change ticket, rollback. |
+| `R-02` | Build/tune detection for cross-zone management-plane access | SOC / detection engineering | Test event matches rule, alert includes context, analyst claims in right queue | Parsers, MGMT asset list, zone mappings, log read rights. |
+| `R-03` | Add `src_zone`, `dst_zone`, `policy_id` fields to SIEM pipeline if logs support | Logging / SIEM | End-to-end events carry complete fields and consistent UTC timestamps | Log source configs, schemas, retention. |
+| `R-04` | Audit all exception rules sharing the same purpose | Network control owner | Rule inventory with owners, business justifications, expiry dates, breadth review | Inventory and change history. |
+| `R-05` | Add segmentation test case to post-change checks | Network QA / security | Repeatable test saving pass/fail evidence | Test harness, authorized test endpoints. |
 
-Các cột thực tế nên có thêm `priority`, `target_date`, `ticket_id`, `risk_acceptance` và `retest_status`. Khi một finding có nhiều hành động, phải thống nhất **điều kiện đóng finding**; việc sửa xong ticket không chứng minh kiểm soát đã hiệu quả.
+Operational trackers should also include `priority`, `target_date`, `ticket_id`, `risk_acceptance`, and `retest_status`. When one finding spans multiple actions, define **finding closure criteria**; closing an engineering ticket alone does not prove the control works.
 
-### 10.1. Bản kế hoạch theo giai đoạn
+### 10.1. Phased Action Plan
 
-- **Xử lý tức thời theo quy trình sự cố:** với nguy cơ đang xảy ra hoặc dấu hiệu ngoài giả lập, chuyển cho chủ hệ thống/IR; ghi rõ điều gì đã được xử lý và điều gì chưa.
-- **Ngắn hạn:** loại bỏ rule ngoại lệ sai, khóa danh tính thử chưa được gỡ, bổ sung log bị thiếu, kiểm tra tính khả dụng sau thay đổi.
-- **Trung hạn:** củng cố phân đoạn, RBAC/AAA, bộ quy tắc IDS/IPS, kiểm soát DNS/egress và tối ưu playbook SOC.
-- **Dài hạn:** thiết kế thử nghiệm hồi quy tự động, soát policy theo chu kỳ, đào tạo điều phối và diễn tập lại để đo tiến bộ.
+- **Immediate incident-process action:** for active risks or signs outside simulation, hand to system owners/IR; record what was mitigated and what remains.
+- **Short-term:** remove erroneous exception rules, disable uncleaned test identities, fill missing logs, verify post-change availability.
+- **Medium-term:** strengthen segmentation, RBAC/AAA, IDS/IPS rulesets, DNS/egress controls, and SOC playbook tuning.
+- **Long-term:** build automated regression checks, periodic policy reviews, coordination drills, and follow-up exercises to measure progress.
 
-Thời hạn cụ thể phải do chủ rủi ro và đội triển khai chấp thuận dựa trên môi trường thực, không mặc định “mọi P1 phải sửa trong X ngày” khi tổ chức chưa quy định.
+Concrete deadlines must be approved by risk owners and implementation teams based on live environments—never assume "every P1 must finish in X days" unless organizational policy states it.
 
-## 11. Cleanup và khôi phục: đầu ra bắt buộc
+## 11. Cleanup and Recovery: Mandatory Deliverables
 
-Một cuộc mô phỏng chưa kết thúc về mặt vận hành khi nhóm red team đã dừng thử. Tài khoản, key, agent, route, rule, file thử hoặc dữ liệu giả có thể còn tồn tại. **Cleanup report** cần nêu từng đối tượng và tình trạng thực tế.
+An exercise is not operationally over when the red team stops testing. Accounts, keys, agents, routes, rules, test files, or mock data may remain. The **cleanup report** must list every item and its verified status.
 
-| Hạng mục | Cần xác nhận | Chứng cứ bàn giao |
-| --- | --- | --- |
-| Tài khoản/credential thử | Tắt hoặc thu hồi tài khoản, token, khóa SSH/API đã cấp; đổi secret nếu RoE yêu cầu | Audit từ IAM/AAA/IdP hoặc ticket change. |
-| Phần mềm/agent kiểm thử | Gỡ công cụ/agent do nhóm test triển khai trong phạm vi; xác minh không còn dịch vụ/tác vụ test | Danh sách cài đặt và xác nhận chủ endpoint. |
-| Thay đổi cấu hình tạm | Hoàn nguyên rule, route, proxy exception, tunnel và cấu hình logging thay đổi để thử | Diff cấu hình trước/sau và phê duyệt rollback. |
-| Dữ liệu canary | Xóa/thu hồi marker, file giả lập, bản sao được phép; xác nhận dữ liệu thật không bị động tới | Biên bản xác nhận chủ dữ liệu. |
-| Log và evidence | Giữ chứng cứ cần cho audit, giới hạn quyền và có thời hạn lưu; xóa bản sao không kiểm soát | Manifest, chính sách retention, hồ sơ bàn giao. |
-| Dịch vụ và cảnh báo | Kiểm tra health, trạng thái alert/suppression rule, kết nối hợp lệ sau test | Monitoring snapshot, xác nhận NOC/SOC. |
-| Phiên và kênh liên lạc | Đóng test session, cập nhật incident/change ticket, báo hết cửa sổ | Ticket closure, xác nhận điều phối viên. |
+| Item | What to Confirm | Handover Evidence |
+|---|---|---|
+| Test accounts/credentials | Disable or revoke issued accounts, tokens, SSH/API keys; rotate secrets if ROE requires | IAM/AAA/IdP audit logs or change tickets. |
+| Test software/agents | Remove in-scope test tools/agents deployed by testers; confirm zero lingering test services/tasks | Installed-software list and endpoint-owner confirmation. |
+| Temporary config changes | Revert rules, routes, proxy exceptions, tunnels, and logging tweaks made for testing | Before/after config diffs and rollback approvals. |
+| Canary data | Delete/revoke markers, mock files, authorized copies; verify real data untouched | Data-owner confirmation record. |
+| Logs and evidence | Retain audit-required evidence with restricted access and retention; purge uncontrolled copies | Manifest, retention policy, handover log. |
+| Services and alerts | Verify health, alert/suppression rule states, and normal connectivity post-test | Monitoring snapshot, NOC/SOC confirmation. |
+| Sessions and comms channels | Close test sessions, update incident/change tickets, announce window closure | Ticket closures, coordinator confirmation. |
 
-Nếu không thể gỡ hoàn toàn một thành phần hoặc còn ngoại lệ, phải ghi **residual item** với chủ sở hữu, lý do, hạn xử lý và rủi ro. Không tự tuyên bố “đã sạch 100%” nếu không có log hoặc chủ tài sản xác minh.
+If an item cannot be completely removed or an exception remains, log a **residual item** with owner, rationale, deadline, and risk. Never declare "100% clean" without logs or asset-owner verification.
 
-Với trường hợp hành vi diễn tập chạm hệ thống ngoài phạm vi hay gây gián đoạn, cần thực hiện đúng quy trình báo cáo và khôi phục đã được thỏa thuận; tài liệu bàn giao phải giữ mốc sự kiện và các quyết định thực tế.
+Whenever exercise behavior touches out-of-scope systems or causes disruption, follow the agreed reporting and recovery workflow; handover documentation must preserve exact timestamps and actual decisions.
 
-## 12. Retest: kiểm chứng rằng cải tiến thật sự hiệu quả
+## 12. Retest: Proving Improvements Actually Work
 
-Retest không chỉ là lặp lại thao tác mô phỏng ban đầu. Cần đo **hai chiều**:
+Retesting is not merely repeating the initial simulation step. Measure **both directions**:
 
-1. **Negative control:** luồng/hành động trước đây trái chính sách nay bị chặn.
-2. **Positive control:** hoạt động hợp lệ vẫn vận hành, tránh sửa an ninh bằng cách làm hỏng dịch vụ.
-3. **Detection/response:** telemetry tạo được alert đúng ngữ cảnh, SOC nhận và xử lý theo runbook nếu mục tiêu có phần phát hiện.
-4. **Regression:** không mở ra đường đi phụ hoặc lỗ hổng tương đương trên IPv6, VPN, cloud gateway, API hay rule dự phòng khi có liên quan.
+1. **Negative control:** previously out-of-policy flows/actions are now blocked.
+2. **Positive control:** legitimate operations continue working, avoiding fixing security by breaking services.
+3. **Detection/response:** telemetry fires contextualized alerts and the SOC claims/handles per runbook when detection is part of the objective.
+4. **Regression:** changes do not open equivalent gaps or bypasses via IPv6, VPNs, cloud gateways, APIs, or fallback rules where relevant.
 
-Mỗi lần retest cần chốt **phiên bản policy và môi trường** cùng evidence ID mới. Khi một finding chưa thể sửa, trạng thái phải là **open**, **mitigated with compensating control** hoặc **risk accepted** theo quyết định có thẩm quyền; không chuyển `resolved` chỉ vì đã soạn kế hoạch.
+Each retest must lock the **policy version and environment** alongside new evidence IDs. When a finding cannot yet be fixed, its status remains **open**, **mitigated with compensating control**, or **risk accepted** by proper authority—never flip to `resolved` simply because a plan was written.
 
-### Ví dụ tiêu chí đóng `F-01`
+### Example Closure Criteria for `F-01`
 
-| Trường hợp | Mục tiêu | Chứng cứ cần |
-| --- | --- | --- |
-| Từ `VLAN-USER` → `MGMT-01:22` | TCP không được thiết lập; firewall chặn theo rule dự kiến | Kết quả client, log deny, nguồn/đích/thời gian trùng khớp. |
-| Từ jump host được duyệt → `MGMT-01:22` | Kết nối và xác thực được phép theo role | Log allow + AAA, xác nhận vận hành hợp lệ. |
-| Phiên trái zone phát sinh test | SOC nhận alert khi policy yêu cầu | Alert/case ID, thời điểm, asset/zone context, kết quả triage. |
-| Kiểm tra đường khác nếu scope có | Không bypass qua VPN/IPv6/route thứ hai | Route, policy và test log cho mỗi đường đã được duyệt. |
+| Case | Objective | Required Evidence |
+|---|---|---|
+| From `VLAN-USER` → `MGMT-01:22` | TCP fails to establish; firewall blocks per expected rule | Client output, deny log, matching source/destination/timestamp. |
+| From approved jump host → `MGMT-01:22` | Connectivity and auth succeed per role | Allow + AAA logs, valid operational confirmation. |
+| Cross-zone test session generated | SOC receives alert if policy requires | Alert/case ID, timestamp, asset/zone context, triage outcome. |
+| Alternate paths if in scope | No bypass via VPN/IPv6/secondary route | Routes, policies, and test logs for every approved path. |
 
-Nếu một endpoint đích đang down, kết nối thất bại **không đủ** chứng minh rule deny hoạt động. Nếu log deny thuộc phiên cũ hoặc luồng khác, kết luận cũng chưa đủ cơ sở.
+If a target endpoint is simply down, a failed connection is **insufficient** to prove a deny rule works. Similarly, deny logs from an old session or different flow do not suffice.
 
-## 13. Quy trình bàn giao và nghiệm thu
+## 13. Handover and Acceptance Workflow
 
-### 13.1. Trình tự đề xuất
+### 13.1. Recommended Sequence
 
-1. **Đóng cửa sổ diễn tập:** xác nhận stop condition, hoạt động đã dừng, dữ liệu test được bảo quản, vận hành không còn ảnh hưởng ngoài dự kiến.
-2. **Kiểm tra nội bộ kết quả:** đối chiếu timeline, evidence ID, log từ red/blue, đích test, bản ghi NAT và trạng thái hệ thống; tách quan sát khỏi suy luận.
-3. **Rà soát kỹ thuật với chủ kiểm soát:** kiểm tra phiên bản cấu hình, đầu mối sửa lỗi, phụ thuộc và những giả thuyết cần xác minh.
-4. **Bàn giao nóng đối với rủi ro cấp bách:** báo trực tiếp theo quy trình ứng cứu nếu có tình huống cần can thiệp, lưu ticket.
-5. **Chốt báo cáo điều hành và phụ lục:** rà mức độ tin cậy, loại trừ, che dữ liệu nhạy cảm và giới hạn phân phối.
-6. **Giao remediation register:** owner, mốc xử lý, chấp nhận rủi ro, test case nghiệm thu và nơi theo dõi ticket.
-7. **Xác nhận cleanup:** owner của tài sản, tài khoản test, các rule tạm và kho evidence ký nhận hoặc ghi tồn đọng.
-8. **Họp lessons learned/purple-team:** xem các điểm không phát hiện, quy trình giao tiếp, triage và khả năng phục hồi; thống nhất những detection test cần thêm.
-9. **Retest và đóng finding:** dùng bằng chứng mới, xác nhận cả kiểm soát chặn và hoạt động hợp lệ; cập nhật trạng thái cuối.
+1. **Close exercise window:** confirm stop conditions, verify operations halted, preserve test data, confirm zero unintended operational impact.
+2. **Internal quality check:** reconcile timelines, evidence IDs, red/blue logs, test targets, NAT records, and system states; separate observations from inferences.
+3. **Technical review with control owners:** verify config versions, fix owners, dependencies, and unverified hypotheses.
+4. **Hot handover for urgent risks:** escalate immediately via incident workflow if intervention is needed; log ticket.
+5. **Finalize executive report and appendices:** check confidence ratings, exclusions, redactions, and distribution limits.
+6. **Deliver remediation register:** owners, milestones, risk acceptances, acceptance test cases, and ticket trackers.
+7. **Confirm cleanup:** asset owners confirm accounts, temp rules, and evidence vaults—or sign off on open residual items.
+8. **Lessons learned / purple-team debrief:** review misses, communication workflows, triage, and recovery; agree on new detection tests.
+9. **Retest and close findings:** use fresh evidence confirming both blocks and legitimate operations; update final status.
 
-Nên tổ chức **hai phiên trao đổi** với nội dung phù hợp: một buổi ngắn cho người quyết định rủi ro và một buổi kỹ thuật cho network/SOC/IR/app owner. Cả hai dùng cùng `exercise_id`, `finding_id` và số liệu đã xác minh để tránh diễn giải khác nhau.
+Hold **two tailored briefings**: a brief session for risk decision-makers and a technical session for network/SOC/IR/app owners. Both reference the exact same `exercise_id`, `finding_id`, and verified figures to prevent conflicting interpretations.
 
-### 13.2. Tiêu chí chấp nhận bộ bàn giao
+### 13.2. Acceptance Criteria for the Handover Package
 
-Bộ bàn giao có thể coi là **đủ thông tin để tiếp nhận** khi:
+A deliverable package is **ready for acceptance** when:
 
-- Mọi mục tiêu trong RoE đều có trạng thái cuối hoặc lý do không chạy.
-- Mọi kết luận quan trọng trỏ tới bằng chứng có nguồn, thời gian và vị trí lưu.
-- Không có câu chữ khẳng định tác động vượt quá quan sát.
-- Findings có owner hoặc nơi chờ phân công và cách kiểm chứng, không chỉ mô tả hiện tượng.
-- Kết quả detection ghi rõ điểm có/không có telemetry, mốc đo và giới hạn.
-- Mọi hoạt động được cho phép đã đóng, cleanup hoàn tất hoặc có residual record.
-- Danh mục file, mức phân loại, quyền nhận và phiên bản được xác nhận.
-- Những điểm bất đồng giữa red team, network và SOC được ghi nhận, không tự sửa lời kể để “khớp” khi thiếu chứng cứ.
+- Every ROE objective has a final status or documented reason for not running.
+- Every major conclusion points to evidence with source, timestamp, and storage location.
+- No phrasing exaggerates impact beyond observed facts.
+- Findings have owners (or clear assignment queues) and verification steps, not just symptom descriptions.
+- Detection results explicitly state telemetry presence/absence, timing milestones, and limits.
+- All authorized actions are closed, cleanup completed, or residual items recorded.
+- File catalog, classification, recipient permissions, and version are confirmed.
+- Disagreements among red team, networking, and SOC are recorded rather than editing narratives to "match" without evidence.
 
-**Nghiệm thu tài liệu** không đồng nghĩa **chấp nhận rủi ro bảo mật**, và cũng không đồng nghĩa **đã sửa xong toàn bộ finding**. Ba quyết định này thuộc những quy trình/đầu mối khác nhau.
+**Document acceptance** does not equal **accepting security risk**, nor does it mean **all findings are fixed**. These three decisions belong to distinct processes and authorities.
 
-## 14. Ví dụ mẫu bàn giao có cấu trúc
+## 14. Structured Handover Sample
 
-Dưới đây là một mẫu YAML **thuần mô tả**. Tên thiết bị, ID và thời điểm hoàn toàn giả lập. Cần bảo vệ dữ liệu thực và dùng hệ thống quản lý chứng cứ phù hợp.
+Below is a **purely descriptive** YAML template. Device names, IDs, and timestamps are entirely fictional. Protect real data and use an appropriate evidence management system.
 
 ```yaml
 exercise:
@@ -483,9 +483,9 @@ exercise:
     - "No inference about untested network paths"
 ```
 
-**Chú ý ngữ nghĩa:** `outcome: achieved` ở đây chỉ nói mục tiêu **chứng minh đường kết nối theo kịch bản** đã đạt. Nó không đại diện cho việc giành quyền quản trị thiết bị. `completed` là trạng thái diễn tập; finding vẫn có thể `open` và cleanup vẫn có mục chờ.
+**Semantic note:** `outcome: achieved` here states only that the objective of **proving a connectivity path per scenario** was met. It does not imply appliance admin takeover. `completed` marks exercise status; findings may stay `open` and cleanup may retain pending items.
 
-### 14.1. Danh mục file bàn giao (gợi ý tên logic)
+### 14.1. Deliverable File Manifest (Suggested Logical Naming)
 
 ```text
 RT-NET-LAB-2026-01/
@@ -501,46 +501,46 @@ RT-NET-LAB-2026-01/
   evidence-restricted/   # Access-controlled original artifacts
 ```
 
-Đây là **cấu trúc minh họa**, không phải yêu cầu phải sinh các file trên trong bài học. File manifest cần ánh xạ các `EV-xxx` với URI, hash, nguồn và phân quyền. Không đưa log thô hoặc thông tin nhạy cảm vào bản executive chỉ để người nhận “có đủ tài liệu”.
+This is an **illustrative layout**, not a requirement to generate these exact files in this lesson. The manifest must map `EV-xxx` entries to URIs, hashes, sources, and permissions. Never dump raw logs or sensitive data into the executive file merely to make recipients feel "everything is documented."
 
-## 15. Các lỗi thường gặp trong bàn giao
+## 15. Common Handover Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
-| --- | --- | --- |
-| Chỉ ghi “red team thành công” | Người quản lý không biết điểm yếu và mức chứng minh | Nêu mục tiêu, bước, bằng chứng và phạm vi đúng nghĩa. |
-| Chỉ đính ảnh chụp màn hình | Khó xác minh nguồn, thời gian và phiên | Thêm evidence manifest, event ID, log và checksum. |
-| Gộp sự kiện giả định với hành động thật | Thổi phồng kết luận, nguy cơ quyết định sai | Gắn `attempted/observed/confirmed/not tested`. |
-| Chỉ báo cáo khai thác mà bỏ phòng thủ | Không biết monitoring/response đã hoạt động ra sao | Có detection scorecard và mốc thời gian theo định nghĩa. |
-| Dùng “không alert” thay cho “không có log” | Kết luận sai về điểm thiếu | Kiểm tra sensor placement, pipeline, rule và triage. |
-| Khuyến nghị chung chung | Không có việc có thể nghiệm thu | Ghi action, owner, target, dependency và retest case. |
-| Không ghi cleanup | Để lại tài khoản, ngoại lệ hoặc agent test | Có kiểm tra từ chủ tài sản và residual risk record. |
-| Dùng CVSS như thước đo duy nhất cho toàn chiến dịch | Ưu tiên sai và bỏ qua yếu tố phòng thủ/kinh doanh | Đánh giá rủi ro theo bối cảnh, kết quả thực và biện pháp bù. |
-| Không phân loại/chỉnh quyền nhận | Lộ sơ đồ mạng, credential hoặc chứng cứ nhạy cảm | Tách executive và technical annex; che dữ liệu và kiểm soát truy cập. |
-| Đóng finding ngay khi có ticket “Done” | Không chứng minh fix hiệu quả hoặc không làm hỏng dịch vụ | Retest negative/positive, đối chiếu log và ghi version. |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Writing only "red team succeeded" | Managers cannot tell what broke or what was proven | State objectives, steps, evidence, and true scope. |
+| Attaching screenshots alone | Hard to verify sources, timestamps, and sessions | Include evidence manifest, event IDs, logs, and checksums. |
+| Mixing hypothetical events with real actions | Inflates conclusions, risks bad decisions | Tag `attempted/observed/confirmed/not tested`. |
+| Reporting only exploits while ignoring defense | Unknown how monitoring/response performed | Include a detection scorecard and defined timing milestones. |
+| Saying "no alert" instead of "no logs" | Misdiagnoses the missing component | Check sensor placement, pipeline, rules, and triage. |
+| Vague recommendations | No testable remediation work | Specify action, owner, target, dependencies, and retest case. |
+| Omitting cleanup | Lingering test accounts, exceptions, or agents | Require asset-owner checks and residual-risk records. |
+| Using CVSS as the sole campaign metric | Misprioritizes and ignores defense/business factors | Assess risk by context, real outcomes, and compensating controls. |
+| Failing to classify/restrict recipients | Leaks network maps, credentials, or sensitive evidence | Separate executive and technical annexes; redact and enforce RBAC. |
+| Closing findings on ticket "Done" | Fix effectiveness and service safety remain unproven | Run negative/positive retests, verify logs, record versions. |
 
-## 16. Checklist cuối trước khi phát hành
+## 16. Final Pre-Release Checklist
 
-- [ ] Có `exercise_id`, phiên bản, ngày chốt, chủ tài liệu, mức phân loại và quyền nhận.
-- [ ] Scope, RoE, cửa sổ thử nghiệm, nguồn/đích, tài khoản và ngoại lệ đã được chốt.
-- [ ] Mỗi mục tiêu có trạng thái ACHIEVED/PREVENTED/PARTIALLY ACHIEVED/NOT ACHIEVED/INCONCLUSIVE/NOT RUN và lý do.
-- [ ] Timeline có UTC, nguồn/đích, điều kiện, kết quả, event ID và liên kết evidence.
-- [ ] Attack narrative chỉ ghi hành động đã xảy ra, tách giả thuyết hoặc bước dừng theo RoE.
-- [ ] Evidence pack có provenance, hash khi phù hợp, custody, vùng lưu và bản che dữ liệu.
-- [ ] SOC scorecard có điểm quan sát, alert, triage, response và giới hạn của các chỉ số thời gian.
-- [ ] Findings có expected/actual, nguyên nhân ở mức tin cậy hợp lý, tác động, ưu tiên và owner.
-- [ ] Khuyến nghị chỉ rõ thay đổi cấu hình/policy/quy trình, rollback và tiêu chí nghiệm thu.
-- [ ] Cleanup được chủ tài sản xác nhận hoặc có residual items với người chịu trách nhiệm.
-- [ ] Retest có test case, môi trường, positive/negative controls, log dự kiến và trạng thái cuối.
-- [ ] Tóm tắt điều hành không có bí mật, dữ liệu cá nhân không cần thiết hoặc thuật ngữ phóng đại.
-- [ ] Các bên đã nhận bàn giao đúng phiên bản; các quyết định chấp nhận rủi ro được ghi riêng.
+- [ ] Includes `exercise_id`, version, freeze date, document owner, classification, and recipient permissions.
+- [ ] Scope, RoE, test window, sources/targets, accounts, and exceptions locked.
+- [ ] Every objective carries `ACHIEVED/PREVENTED/PARTIALLY ACHIEVED/NOT ACHIEVED/INCONCLUSIVE/NOT RUN` with rationale.
+- [ ] Timeline contains UTC timestamps, sources/targets, preconditions, outcomes, event IDs, and evidence links.
+- [ ] Attack narrative lists only executed actions, separating hypotheses or RoE halts.
+- [ ] Evidence pack includes provenance, hashes where applicable, custody, storage location, and redacted copies.
+- [ ] SOC scorecard records observation, alerting, triage, response, and timing-metric limits.
+- [ ] Findings specify expected/actual, root cause at reasonable confidence, impact, priority, and owner.
+- [ ] Recommendations pinpoint config/policy/process changes, rollbacks, and acceptance criteria.
+- [ ] Cleanup confirmed by asset owners or tracked as residual items with accountable owners.
+- [ ] Retest includes test cases, environment, positive/negative controls, expected logs, and final status.
+- [ ] Executive summary omits secrets, unnecessary PII, and exaggerated wording.
+- [ ] Stakeholders received the exact version; risk-acceptance decisions documented separately.
 
-**Nguyên tắc cốt lõi:** Giá trị của một mô phỏng tấn công mạng nằm ở việc **liên kết mục tiêu → quan sát → bằng chứng → lỗ hổng kiểm soát → quyết định → kiểm chứng lại**. Bàn giao thành công giúp tổ chức cải thiện cả khả năng **ngăn chặn**, **phát hiện** lẫn **phản ứng**, trong đúng giới hạn mà cuộc diễn tập đã chứng minh.
+**Core principle:** The value of a network attack simulation lies in linking **objectives → observations → evidence → control gaps → decisions → re-verification**. A successful handover empowers the organization to strengthen **prevention**, **detection**, and **response** within the exact bounds proven by the exercise.
 
-## Tài liệu tham khảo
+## References
 
-- [NIST SP 800-115 — Technical Guide to Information Security Testing and Assessment](https://csrc.nist.gov/pubs/sp/800/115/final): định hướng lập kế hoạch, triển khai và báo cáo đánh giá an ninh.
-- [MITRE ATT&CK — Enterprise Matrix](https://attack.mitre.org/matrices/enterprise/): từ vựng tactic/technique giúp diễn giải những hành vi đã được quan sát.
-- [MITRE ATT&CK — Data Sources](https://attack.mitre.org/datasources/): liên hệ hành vi với loại telemetry cần để phát hiện.
-- [NIST Cybersecurity Framework 2.0](https://www.nist.gov/cyberframework): các chức năng quản trị, nhận diện, bảo vệ, phát hiện, ứng cứu và phục hồi.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): nhóm kiểm soát AC, AU, CA, IR, RA, SC và SI dùng để gắn phát hiện với biện pháp xử lý.
-- [PTES — Reporting](http://www.pentest-standard.org/index.php/Reporting): cấu trúc báo cáo và truyền đạt phát hiện trong kiểm thử bảo mật.
+- [NIST SP 800-115 — Technical Guide to Information Security Testing and Assessment](https://csrc.nist.gov/pubs/sp/800/115/final): guidance on planning, executing, and reporting security assessments.
+- [MITRE ATT&CK — Enterprise Matrix](https://attack.mitre.org/matrices/enterprise/): tactic/technique vocabulary for interpreting observed behaviors.
+- [MITRE ATT&CK — Data Sources](https://attack.mitre.org/datasources/): maps behaviors to telemetry types needed for detection.
+- [NIST Cybersecurity Framework 2.0](https://www.nist.gov/cyberframework): govern, identify, protect, detect, respond, and recover functions.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): AC, AU, CA, IR, RA, SC, and SI control families for mapping findings to mitigations.
+- [PTES — Reporting](http://www.pentest-standard.org/index.php/Reporting): reporting structure and communicating findings in security testing.

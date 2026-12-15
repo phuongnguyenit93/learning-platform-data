@@ -1,191 +1,191 @@
-# Suspend key – Tạm đình chỉ khóa mật mã khi nghi ngờ rủi ro hoặc cần cô lập sử dụng
+# Suspend Key – Temporarily Suspending Cryptographic Keys When Risk Is Suspected or Usage Needs Isolation
 
-**Suspend key** (tạm đình chỉ khóa mật mã) là hành động **tạm ngừng một số hoặc toàn bộ khả năng sử dụng khóa trong một phạm vi kiểm soát**, nhằm ngăn các thao tác mật mã mới, cô lập nghi vấn compromise, hoặc tạo thời gian điều tra mà **chưa thực hiện ngay thao tác hủy vật liệu khóa không thể đảo ngược**. Mục tiêu của việc suspend là **giảm rủi ro trong hiện tại và bảo toàn khả năng ra quyết định tiếp theo**; nó **không tự chứng minh khóa vẫn bí mật**, không tự vô hiệu mọi bản sao bên ngoài và không thay thế quy trình **revoke, rotate, re-encrypt, cập nhật trust hoặc destroy** khi sự cố yêu cầu.
+**Suspend key** is the action of **temporarily halting some or all key-usage capabilities within a controlled scope**, in order to prevent new cryptographic operations, isolate a suspected compromise, or buy investigation time **without immediately executing an irreversible key-material destruction operation**. The goal of suspension is to **reduce present risk and preserve subsequent decision-making options**; it **does not by itself prove the key remains secret**, does not invalidate external copies, and does not replace **revoke, rotate, re-encrypt, trust update, or destroy** procedures when an incident requires them.
 
-Trong chương **Revocation và compromise** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, việc đình chỉ khóa nằm giữa **sử dụng khóa** và **thu hồi/xử lý khóa có nguy cơ bị lộ**. Nó liên hệ trực tiếp với toàn bộ vòng đời **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**, mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, IAM, key inventory, cryptoperiod, audit và backup/DR.
+Within the **Revocation and compromise** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, key suspension sits between **key usage** and **revocation/handling of potentially exposed keys**. It connects directly to the full lifecycle—**generation → provisioning → storage → usage → rotation → revocation → destruction**—as well as symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, IAM, key inventory, cryptoperiods, auditing, and backup/DR.
 
-> **Nguyên tắc quan trọng nhất:** **Tạm dừng khả năng gọi KMS không thể buộc kẻ tấn công quên raw key đã biết.** Ngược lại, **disable một KEK** khi dữ liệu vẫn phụ thuộc vào nó có thể làm ứng dụng hợp lệ **không unwrap được DEK** và gây gián đoạn lớn. Suspend phải có **phạm vi, mục tiêu, quyền phê duyệt, đường khôi phục và tiêu chí kết thúc**, không phải nút “an toàn tuyệt đối”.
+> **Most important principle:** **Pausing KMS calls cannot force an attacker to forget a raw key they already know.** Conversely, **disabling a KEK** while data still depends on it can prevent legitimate applications from **unwrapping DEKs** and cause major disruption. Suspension must have **scope, objectives, approval authority, a recovery path, and exit criteria**—never treat it as an “absolute safety” button.
 
-## 1. Suspend key là gì?
+## 1. What is Suspend Key?
 
-Có ba cách phổ biến để một tổ chức triển khai ý tưởng “suspend”:
+There are three common ways an organization implements the concept of “suspend”:
 
-1. **Tạm dừng ở mức ứng dụng/chính sách sử dụng:** không tạo thêm ciphertext hoặc chữ ký mới bằng một key; tiếp tục một số thao tác đọc/Verify cũ nếu policy cho phép. Ví dụ: Sign bằng S1 bị tắt nhưng Verify chữ ký lịch sử vẫn được xét theo quy tắc riêng.
-2. **Tạm dừng quyền truy cập:** thu hồi hoặc tạm khóa grants, service accounts, role sessions hoặc key policy cho một nhóm principal/operation. Key material vẫn nằm trong KMS/HSM; những principal khác có thể tiếp tục sử dụng nếu chính sách chủ động cho phép.
-3. **Tạm vô hiệu hóa key object tại KMS/HSM:** provider chặn một tập thao tác mật mã trên key được disable. Cơ chế và phạm vi **phụ thuộc dịch vụ và loại key**, đôi khi chặn cả Decrypt/Unwrap lẫn Encrypt/Wrap, không chỉ chặn new writes.
+1. **Application/usage-policy suspension:** stop creating new ciphertexts or signatures with a key while permitting certain legacy read/Verify operations if policy allows. Example: Sign with S1 is disabled while verifying historical signatures continues under separate rules.
+2. **Access-permission suspension:** revoke or temporarily lock grants, service accounts, role sessions, or key policies for a group of principals/operations. Key material stays inside KMS/HSM; other principals may continue using it if policy explicitly allows.
+3. **Key-object disabling at KMS/HSM:** the provider blocks a set of cryptographic operations on a disabled key. Exact mechanics and scope **depend on the service and key type**, sometimes blocking both Decrypt/Unwrap and Encrypt/Wrap rather than only new writes.
 
-Trong cả ba trường hợp, tổ chức cần biết **mình đã đình chỉ *key material*, *key object*, *key usage*, *principal* hay *trust acceptance***. Chúng là các lớp khác nhau.
+In all three cases, the organization must know whether **it suspended *key material*, *key object*, *key usage*, *principal*, or *trust acceptance***. These are distinct layers.
 
-### 1.1. Mục tiêu của suspend
+### 1.1. Goals of suspension
 
-- **Containment:** giảm hoặc dừng đường sử dụng khóa có dấu hiệu bị lạm dụng.
-- **Time to investigate:** giữ key material và bằng chứng trong khi xác minh rủi ro.
-- **Limit further signing/encryption:** chặn các thao tác tạo mới không còn được phê duyệt.
-- **Reversible response khi thích hợp:** có đường khôi phục dịch vụ sau khi nguyên nhân được xử lý và khóa được chứng minh vẫn có thể tin cậy.
-- **Controlled migration:** tạo điều kiện chuyển sang key successor hoặc bảo đảm luồng sử dụng cũ không tiếp tục phát sinh dữ liệu mới.
-- **Auditability:** lưu dấu ai ra quyết định, phạm vi, vì sao, thời hạn, bên nào bị ảnh hưởng và kết quả kiểm tra.
+- **Containment:** reduce or halt usage paths showing signs of abuse.
+- **Time to investigate:** retain key material and evidence while verifying risk.
+- **Limit further signing/encryption:** block unapproved new protections.
+- **Reversible response when appropriate:** provide a path to restore service once root cause is fixed and the key is proven trustworthy.
+- **Controlled migration:** facilitate moving to a successor key or ensuring legacy usage no longer generates new data.
+- **Auditability:** record who decided, scope, rationale, duration, affected parties, and test outcomes.
 
-**Đừng coi tính đảo ngược là một lời hứa luôn được phép resume.** Nếu điều tra xác nhận private key đã lộ, thường cần **rotate/revoke** thay vì bật lại nó. Việc suspend có thể là bước tạm trên đường tới **revocation cuối cùng**.
+**Do not treat reversibility as a promise that resuming is always allowed.** If investigation confirms a private key leaked, you typically must **rotate/revoke** rather than re-enabling it. Suspension may be an interim step toward **final revocation**.
 
-### 1.2. Ví dụ ngắn
+### 1.2. Short example
 
-Payment Service ký payment events bằng private signing key S1 trong HSM. SOC phát hiện một workload lạ vừa gọi Sign S1. Đội bảo mật có thể:
+Payment Service signs payment events with private signing key S1 in an HSM. SOC detects an unknown workload calling Sign S1. The security team can:
 
-1. Chặn workload lạ hoặc revoke credential ngay.
-2. Tạm dừng Sign mới bằng S1 trong phạm vi phù hợp.
-3. Điều tra những chữ ký đã tạo và các consumer còn tin S1.
-4. Sinh key S2 theo phê duyệt, phân phối public key S2 và chuyển signer.
-5. Quyết định **resume S1 hay revoke vĩnh viễn** dựa vào bằng chứng compromise.
+1. Block the unknown workload or revoke its credentials immediately.
+2. Temporarily suspend new Sign operations under S1 within the appropriate scope.
+3. Investigate issued signatures and consumers still trusting S1.
+4. Generate key S2 under approval, distribute public key S2, and switch the signer.
+5. Decide whether to **resume S1 or permanently revoke it** based on compromise evidence.
 
-Nếu S1 là khóa ký chính của giao dịch đang chạy, việc disable toàn bộ có thể gây outage. Một phương án containment có thể **chặn principal bất thường trước**, triển khai signer dự phòng và chỉ sau đó disable S1, tùy mức nghiêm trọng. Tuy nhiên nếu tiếp tục cho S1 Sign có thể gây thiệt hại không chấp nhận được, an toàn có thể cần ưu tiên hơn tính sẵn sàng.
+If S1 is the primary signing key for live transactions, disabling it completely could cause an outage. A containment option might be **blocking the anomalous principal first**, deploying a standby signer, and only then disabling S1, depending on severity. However, if letting S1 keep signing poses unacceptable harm, safety may outweigh availability.
 
-## 2. Suspend, revoke, disable, retire, expire và destroy khác nhau thế nào?
+## 2. How do suspend, revoke, disable, retire, expire, and destroy differ?
 
-Trong các hệ thống, tên trạng thái thường không thống nhất. Điều cần hiểu là **hiệu ứng bảo mật thực**.
+Across systems, state names are often inconsistent. What matters is the **actual security effect**.
 
-| Khái niệm | Mục đích | Có thể đảo ngược? | Hậu quả cần kiểm |
+| Concept | Purpose | Reversible? | Consequences to check |
 | --- | --- | --- | --- |
-| **Suspend** | Đình chỉ sử dụng trong khi điều tra, bảo trì hoặc chuyển đổi. | **Có thể**, tùy policy và loại sự cố. | Phải xác minh operation nào thật sự bị chặn. |
-| **Disable key** | Vô hiệu hóa key object theo API provider. | Có thể có `EnableKey`, nhưng không phải mọi key state/provider đều hỗ trợ. | Có thể chặn cả Decrypt/Unwrap và gây mất availability. |
-| **Revoke access/grant** | Cắt quyền của một actor/identity. | Có thể cấp lại quyền hợp lệ sau phê duyệt. | Session còn sống, propagation và quyền khác vẫn có thể tồn tại. |
-| **Revoke trust/certificate** | Ngừng chấp nhận một identity hoặc public key theo trust policy. | Tùy cơ chế; không giả định có thể hoàn tác. | Consumer caches, offline Verify, CRL/OCSP và chính sách thời gian. |
-| **Retire key** | Kết thúc dùng cho tác vụ mới, có thể giữ quyền đọc lịch sử. | Phụ thuộc lifecycle policy. | Không nhầm read-only legacy với disabled toàn bộ key object. |
-| **Expire/cryptoperiod end** | Hết cửa sổ sử dụng hoặc hợp lệ theo policy. | Thường cần successor/exception riêng; không tự kéo dài. | Khóa hết hạn vẫn có thể cần để giải mã dữ liệu cũ. |
-| **Rotate key** | Tạo/chuyển sang vật liệu hoặc key version mới. | Không nên tự quay lại key đã compromise. | Consumer compatibility, dữ liệu/chữ ký cũ và backup. |
-| **Destroy/delete key** | Loại bỏ key material theo cơ chế được phê duyệt. | Có thể **không thể đảo ngược**. | Có thể mất khả năng decrypt dữ liệu/restore lâu dài. |
+| **Suspend** | Halts usage during investigation, maintenance, or transition. | **Potentially**, depending on policy and incident type. | Must verify which operations are actually blocked. |
+| **Disable key** | Disables the key object via provider API. | May have `EnableKey`, though not every state/provider supports it. | Can block Decrypt/Unwrap as well and cause availability loss. |
+| **Revoke access/grant** | Cuts permissions for an actor/identity. | Can re-grant legitimate access after approval. | Active sessions, propagation, and other roles may remain. |
+| **Revoke trust/certificate** | Stops accepting an identity or public key per trust policy. | Mechanism-dependent; do not assume undoable. | Consumer caches, offline Verify, CRL/OCSP, and time policy. |
+| **Retire key** | Ends new-task usage while possibly keeping historical reads. | Depends on lifecycle policy. | Do not confuse read-only legacy with fully disabled key object. |
+| **Expire/cryptoperiod end** | Usage or validity window ended per policy. | Usually needs successor/separate exception; do not silently extend. | Expired keys may still be needed to decrypt historical data. |
+| **Rotate key** | Creates/transitions to new material or key version. | Should not revert to a compromised key. | Consumer compatibility, historical data/signatures, and backups. |
+| **Destroy/delete key** | Removes key material via approved mechanism. | May be **irreversible**. | Can permanently lose ability to decrypt data/restore long-term backups. |
 
-### 2.1. Suspend là trạng thái nghiệp vụ, disable là thao tác kỹ thuật
+### 2.1. Suspend is a business state; disable is a technical operation
 
-Một tổ chức có thể định nghĩa:
+An organization may define:
 
 ~~~text
 Policy state = SUSPENDED
 Provider key state = ENABLED
-Allowed operations = { VERIFY_PUBLIC_HISTORICAL } (nếu phù hợp)
+Allowed operations = { VERIFY_PUBLIC_HISTORICAL } (if appropriate)
 
-Hoặc:
+Or:
 Policy state = SUSPENDED
 Provider key state = DISABLED
-Allowed provider crypto operations = tùy hợp đồng KMS/HSM
+Allowed provider crypto operations = per KMS/HSM contract
 ~~~
 
-Hai cấu hình này không tương đương. Nếu cần **giữ Decrypt legacy nhưng cấm Encrypt mới**, một lệnh **disable toàn bộ KMS key** có thể không đáp ứng mục tiêu. Có thể phải dùng **application policy, IAM permissions theo operation, key version routing hoặc key successor** để thực thi phân tách đó.
+These two configurations are not equivalent. If you need to **keep legacy Decrypt while forbidding new Encrypt**, a command to **disable the entire KMS key** may not meet the goal. You may need **application policies, operation-scoped IAM permissions, key-version routing, or a successor key** to enforce that separation.
 
-**Không được tuyên bố `SUSPENDED` đã chặn sử dụng nếu chỉ đổi một cờ trong database mà các service khác bỏ qua cờ ấy.** Tính hiệu lực phải được chứng minh bằng **negative tests tại điểm thực thi**.
+**Never claim `SUSPENDED` blocked usage merely by flipping a database flag that other services ignore.** Effectiveness must be proven with **negative tests at enforcement points**.
 
-### 2.2. “Certificate hold” không phải suspend phổ quát
+### 2.2. “Certificate hold” is not a universal suspend
 
-Trong một số hệ PKI, có thể gặp trạng thái/chỉ báo **certificate hold** hoặc cơ chế tạm dừng chứng chỉ. **Không được suy rằng mọi CA, OCSP responder, client hoặc hệ thống PKI đều hỗ trợ hủy hold/resume giống nhau**. Certificate revocation, KMS key disable và ứng dụng tạm dừng Sign là những cơ chế khác nhau, cần theo **contract và profile thực tế**.
+In some PKI systems, you may encounter **certificate hold** statuses/indicators or temporary suspension mechanisms. **Do not assume every CA, OCSP responder, client, or PKI system supports un-holding/resuming uniformly.** Certificate revocation, KMS key disable, and application-level Sign suspension are different mechanisms that must follow **actual contracts and profiles**.
 
-## 3. Suspend ở lớp nào của hệ thống?
+## 3. At which system layer should suspension occur?
 
 ~~~mermaid
 flowchart TD
-    CALLER["Principal / workload / người dùng"] --> IAM["Identity, session, IAM grants"]
+    CALLER["Principal / workload / user"] --> IAM["Identity, session, IAM grants"]
     IAM --> APP["Application authorization + key-use policy"]
     APP --> KMS["KMS/HSM key object"]
     KMS --> OPS["Sign / Encrypt / Unwrap / Decrypt"]
-    OPS --> OUT["Ciphertext, wrapped DEK, signature, plaintext tạm"]
+    OPS --> OUT["Ciphertext, wrapped DEK, signature, temporary plaintext"]
     APP --> TRUST["Registry / JWKS / PKI trust"]
-    TRUST --> VER["Verify public signature tại consumer"]
+    TRUST --> VER["Verify public signature at consumer"]
     OUT --> STORAGE["Object storage / cache / backup"]
 ~~~
 
-Có thể đặt điều khiển **suspend** ở một hoặc nhiều lớp:
+**Suspend** controls can be placed at one or multiple layers:
 
-- **Identity layer:** revoke credential/session, khóa role.
-- **Authorization layer:** chặn service hoặc tenant cụ thể.
-- **Key use policy layer:** cấm operation mới trên key, dù key object còn enabled.
-- **Provider key layer:** disable key object hoặc sửa quyền crypto theo API.
-- **Trust layer:** không còn chấp nhận chữ ký hay public-key binding theo policy.
-- **Data layer:** chặn đọc plaintext hoặc chuyển sang DEK/KEK mới.
-- **Replication/backup layer:** bảo đảm nguồn phục hồi không hồi sinh policy/key state cũ.
+- **Identity layer:** revoke credentials/sessions, lock roles.
+- **Authorization layer:** block specific services or tenants.
+- **Key-use policy layer:** forbid new operations on a key even while the key object remains enabled.
+- **Provider key layer:** disable the key object or adjust crypto permissions via API.
+- **Trust layer:** stop accepting signatures or public-key bindings per policy.
+- **Data layer:** block plaintext reads or transition to a new DEK/KEK.
+- **Replication/backup layer:** ensure recovery sources do not resurrect old policy/key state.
 
-Một sự cố nghiêm trọng có thể cần áp dụng **nhiều lớp đồng thời**. Ví dụ revoke IAM principal không xử lý các DEK đã được trả về dưới dạng plaintext trước đó; disable private signing key không tự làm Ledger ngừng tin chữ ký cũ nếu Ledger Verify hoàn toàn offline.
+A severe incident may require applying **multiple layers simultaneously**. For example, revoking an IAM principal does not address DEKs already returned in plaintext; disabling a private signing key does not automatically stop a Ledger from trusting old signatures if the Ledger verifies completely offline.
 
-## 4. Khi nào nên suspend thay vì lập tức destroy?
+## 4. When should you suspend instead of immediately destroying?
 
-Một số tình huống phù hợp để cân nhắc suspension:
+Situations suitable for considering suspension:
 
-| Tình huống | Tại sao suspend hữu ích? | Điều phải xác minh |
+| Situation | Why suspension helps | What must be verified |
 | --- | --- | --- |
-| **Nghi ngờ principal lạm dụng Sign** | Dừng ký mới để điều tra, chưa kết luận private key đã bị lấy ra. | Source identity, KMS Sign logs, session/grants, signer availability. |
-| **Nghi một key được dùng sai purpose** | Ngừng phát sinh dữ liệu mới, giữ đường đọc phục vụ migration. | Key usage, ciphertext dependencies, policy scope. |
-| **IAM policy cấp nhầm quyền Decrypt** | Khóa principal/grant nhanh trong khi rà soát truy cập. | Có Decrypt/Unwrap thành công hay DEK/plaintext bị trả ra không? |
-| **Kiểm toán phát hiện legacy algorithm** | Cấm new-write yếu; cần thời gian chuyển các bản ghi lịch sử. | Cryptoperiod, reader compatibility, migration kế hoạch. |
-| **Khóa có thể bị lỗi cấu hình HSM/KMS** | Tạm dừng operation nhạy cảm trong lúc xác minh key provenance. | Key generation/import, backup, audit và provider status. |
-| **Vận hành bảo trì khóa có rủi ro** | Cô lập usage trong thời gian thay infrastructure theo runbook. | RPO/RTO, cutover, rollback có kiểm soát. |
-| **Private key nghi lộ qua CI artifact** | Chặn Sign/Decrypt, bảo toàn evidence và đánh giá rotate. | Raw key đã có thể bị copy, ai tải artifact và timeline. |
-| **Có lệnh pháp lý/chính sách đóng băng usage** | Ngăn sử dụng mới nhưng giữ evidence/retention theo yêu cầu. | Nghĩa vụ lưu trữ, phạm vi quyền, approval. |
+| **Suspected Sign abuse by a principal** | Halts new signing to investigate before concluding the private key leaked. | Source identity, KMS Sign logs, sessions/grants, signer availability. |
+| **Key suspected used for wrong purpose** | Stops new data generation while preserving read paths for migration. | Key usage, ciphertext dependencies, policy scope. |
+| **IAM policy mistakenly granted Decrypt** | Locks principal/grant quickly while reviewing access. | Did any Decrypt/Unwrap succeed or return DEK/plaintext? |
+| **Audit finds legacy algorithm** | Forbids weak new writes; allows time to migrate historical records. | Cryptoperiod, reader compatibility, migration plan. |
+| **Key suspected misconfigured in HSM/KMS** | Pauses sensitive operations while verifying key provenance. | Key generation/import, backups, audits, and provider status. |
+| **Risky key maintenance operation** | Isolates usage while swapping infrastructure per runbook. | RPO/RTO, cutover, controlled rollback. |
+| **Private key suspected leaked via CI artifact** | Blocks Sign/Decrypt, preserves evidence, and evaluates rotation. | Raw key could have been copied, who downloaded artifact, timeline. |
+| **Legal/policy freeze on usage** | Stops new usage while preserving evidence/retention as required. | Retention duties, permission scope, approvals. |
 
-**Không nên chỉ suspend rồi chờ vô thời hạn** khi có bằng chứng raw DEK, KEK hoặc private key đã lộ. Khi đó phải coi đây là sự cố **material compromise**, đánh giá **rotate/re-encrypt/revoke trust**, và chỉ giữ state suspend như một bước containment ngắn.
+**Do not merely suspend and wait indefinitely** when there is evidence a raw DEK, KEK, or private key leaked. Treat that as a **material compromise** incident, assess **rotate/re-encrypt/revoke trust**, and use the suspended state only as a short containment step.
 
-### 4.1. Những trường hợp suspend không đủ
+### 4.1. Cases where suspension alone is insufficient
 
-- **DEK rõ bị lộ:** kẻ tấn công vẫn có thể giải mã ciphertext đã lấy; cần xem DEK rotation và re-encryption.
-- **KEK rõ bị lộ:** attacker có thể unwrap các wrapped DEK đã giữ ngoài KMS; disable key object không làm họ quên KEK.
-- **Private signer rõ bị lộ:** attacker có thể ký bằng bản copy ngoài HSM; chỉ disable HSM object không bảo vệ verifier.
-- **HMAC/PSK lộ:** bên không được phép có thể tạo MAC hoặc giả mạo phiên theo protocol; cần secret rotation và consumer transition.
-- **Sai trust mapping:** chỉ suspend một KMS key không gỡ public key giả khỏi mọi verifier cache/trust store.
-- **Ciphertext bị dùng mode/nonce yếu:** key disable không cải thiện dữ liệu đã tạo; cần phân tích và migration đúng lớp.
-- **Credential IAM bị lộ:** phải thu hồi credential/session/grants, không chỉ sửa bảng trạng thái key.
+- **Plaintext DEK exposed:** an attacker can still decrypt captured ciphertexts; assess DEK rotation and re-encryption.
+- **Plaintext KEK exposed:** an attacker can unwrap wrapped DEKs held outside KMS; disabling the key object does not make them forget the KEK.
+- **Plaintext private signer exposed:** an attacker can sign using a copy outside the HSM; disabling the HSM object alone does not protect verifiers.
+- **HMAC/PSK exposed:** unauthorized parties can forge MACs or spoof sessions per protocol; secret rotation and consumer transition are needed.
+- **Wrong trust mapping:** suspending a KMS key does not remove a spoofed public key from verifier caches/trust stores.
+- **Ciphertext used weak mode/nonce:** disabling the key does not fix already-created data; analyze and migrate at the right layer.
+- **IAM credential exposed:** revoke credentials/sessions/grants, not merely update a status table.
 
-## 5. Quyết định phạm vi suspend theo loại khóa
+## 5. Determining suspension scope by key type
 
-| Loại khóa | Operation cần kiểm soát | Tác động tới hệ thống |
+| Key type | Operations to control | System impact |
 | --- | --- | --- |
-| **AES-GCM DEK** | Dừng Encrypt/Decrypt theo key ID/DEK lineage tại ứng dụng/KMS theo thiết kế. | Nếu plaintext DEK cache ở app, disable KEK không chắc chặn hết việc dùng DEK. |
-| **KMS KEK / wrapping key** | Chặn GenerateDataKey/Wrap, có thể Unwrap/Decrypt khi provider disable. | Wrapped DEK cũ có thể không mở được, ảnh hưởng Billing/DR. |
-| **Signing private key** | Chặn Sign trên key/principal; xem trust/revocation ở verifier. | Người nhận có thể vẫn Verify chữ ký S1 offline. |
-| **Public key/certificate** | Chặn trust acceptance cho purpose/issuer phù hợp. | Không cần “hủy” public key bytes; phải cập nhật consumer policy. |
-| **HMAC/PSK** | Chặn dùng secret để Sign/Verify MAC, Auth hoặc phiên. | Tất cả bên cùng dùng secret phải phối hợp secret successor. |
-| **TLS identity key / session secret** | Chặn xác thực mới, thu hồi credential/session theo giao thức. | Kết nối đang tồn tại có thể tiếp tục, chính sách timeout rất quan trọng. |
-| **Root/CA key** | Chặn issuance/signing và trust theo phạm vi, quorum và PKI policy. | Blast radius lớn; không thể dùng runbook như DEK của một file. |
-| **HSM recovery/backup shares** | Khóa quyền dùng recovery path/duyệt quorum. | Có thể ảnh hưởng khôi phục sau thảm họa và key destruction. |
+| **AES-GCM DEK** | Stop Encrypt/Decrypt by key ID/DEK lineage in app/KMS per design. | If plaintext DEK is cached in app, disabling KEK may not block all DEK usage. |
+| **KMS KEK / wrapping key** | Block GenerateDataKey/Wrap, possibly Unwrap/Decrypt when provider disables. | Old wrapped DEKs may become un-openable, affecting Billing/DR. |
+| **Signing private key** | Block Sign on key/principal; review trust/revocation at verifiers. | Recipients may still Verify S1 signatures offline. |
+| **Public key/certificate** | Block trust acceptance for the relevant purpose/issuer. | No need to “destroy” public key bytes; update consumer policy. |
+| **HMAC/PSK** | Block secret use for Sign/Verify MAC, auth, or sessions. | All parties sharing the secret must coordinate a successor secret. |
+| **TLS identity key / session secret** | Block new auth, revoke credentials/sessions per protocol. | Existing connections may persist; timeout policy is critical. |
+| **Root/CA key** | Block issuance/signing and trust per scope, quorum, and PKI policy. | Huge blast radius; cannot use the same runbook as a single-file DEK. |
+| **HSM recovery/backup shares** | Lock recovery path usage / quorum approvals. | May impact disaster recovery and key destruction. |
 
-### 5.1. Riêng với KEK và envelope encryption
+### 5.1. Specifically for KEKs and envelope encryption
 
-Trong envelope encryption:
+In envelope encryption:
 
 ~~~text
 Invoice plaintext
    |
    v
-AES-GCM encrypt bằng DEK-A
+AES-GCM encrypt with DEK-A
    |
    +--> Ciphertext + nonce + tag + AAD
    |
-   +--> DEK-A được wrap dưới KEK-3
+   +--> DEK-A wrapped under KEK-3
              |
              v
           WrappedDEK-A
 ~~~
 
-Khi **disable KEK-3**, một service chưa có DEK rõ trong RAM thường không thể gọi KMS để **unwrap WrappedDEK-A** nếu provider chặn Unwrap. Dữ liệu **vẫn nằm trong DB**, nhưng khả năng giải mã trực tuyến có thể mất.
+When **KEK-3 is disabled**, a service lacking plaintext DEK-A in RAM generally cannot call KMS to **unwrap WrappedDEK-A** if the provider blocks Unwrap. The data **remains in the DB**, yet online decryption capability may be lost.
 
-Ngược lại, một service đã cache DEK-A dạng rõ có thể **vẫn decrypt được dữ liệu** cho tới khi cache bị xóa hoặc process dừng. Điều này có nghĩa:
+Conversely, a service already caching plaintext DEK-A can **keep decrypting data** until the cache clears or the process stops. This means:
 
-- **Disable KEK không đồng nghĩa vô hiệu mọi bản sao DEK.**
-- **Dữ liệu mã hóa không tự bị xóa** khi disable.
-- **RPO/RTO và khôi phục** cần key versions/đường unwrap còn hợp lệ.
-- Nếu mục tiêu là chỉ **dừng new writes** dưới KEK-3, chuyển writer sang KEK-4 và khóa `GenerateDataKey/Wrap` theo policy có thể phù hợp hơn disable toàn bộ.
-- Nếu KEK-3 có khả năng compromised, việc cho phép legacy Unwrap cần được **security owner phê duyệt** với hạn và audit; không tự coi availability là lý do bật lại.
+- **Disabling a KEK does not invalidate all DEK copies.**
+- **Encrypted data is not deleted** on disable.
+- **RPO/RTO and recovery** require valid key versions/unwrap paths.
+- If the goal is solely to **stop new writes** under KEK-3, moving writers to KEK-4 and restricting `GenerateDataKey/Wrap` by policy may fit better than full disable.
+- If KEK-3 may be compromised, allowing legacy Unwrap must be **approved by the security owner** with a deadline and auditing; never treat availability as an automatic reason to re-enable.
 
-### 5.2. Riêng với chữ ký số
+### 5.2. Specifically for digital signatures
 
-Private key S1 ký payment events. Nếu KMS bị disable:
+Private key S1 signs payment events. If disabled in KMS:
 
-- **KMS Sign(S1)** có thể bị từ chối khi key object thực sự disabled.
-- **Verify(signature, public S1)** ở Ledger **không cần gọi KMS Sign**, vì phép xác minh có thể thực hiện offline.
-- **Các chữ ký đã tồn tại không đổi bytes** khi S1 bị suspend.
-- Nếu muốn Ledger ngừng chấp nhận chữ ký mới bằng S1, phải cập nhật **trust/acceptance/revocation policy** và xử lý caches.
-- Với chữ ký lịch sử, cần phân biệt **tính đúng về toán học** với **giá trị tin cậy/nghiệp vụ theo timeline**.
+- **KMS Sign(S1)** may be rejected when the key object is actually disabled.
+- **Verify(signature, public S1)** at the Ledger **does not need to call KMS Sign**, because verification can run offline.
+- **Existing signatures do not change bytes** when S1 is suspended.
+- To make the Ledger stop accepting new S1 signatures, update **trust/acceptance/revocation policies** and address caches.
+- For historical signatures, separate **mathematical correctness** from **trust/business validity along the timeline**.
 
-Đừng báo “S1 đã được thu hồi khỏi toàn hệ thống” chỉ vì `DisableKey` ở KMS thành công.
+Never report “S1 has been revoked across the whole system” just because `DisableKey` succeeded in KMS.
 
-## 6. Trạng thái khóa và chuyển trạng thái an toàn
+## 6. Key states and safe state transitions
 
-Một tổ chức có thể xây state model nội bộ:
+An organization can build an internal state model:
 
 ~~~mermaid
 stateDiagram-v2
@@ -200,79 +200,79 @@ stateDiagram-v2
     DESTROY_PENDING --> DESTROYED: Authorized destruction
 ~~~
 
-**Đây là state model nghiệp vụ minh họa.** Provider có thể có trạng thái `Enabled`, `Disabled`, `PendingDeletion` hoặc trạng thái khác; **không giả định** mapping một-một giữa model này và API thực tế.
+**This is an illustrative business state model.** Providers may expose `Enabled`, `Disabled`, `PendingDeletion`, or other states; **never assume** a one-to-one mapping between this model and actual APIs.
 
-### 6.1. Vì sao cần hai giai đoạn khi suspend?
+### 6.1. Why are two phases needed for suspension?
 
-Có hai hệ thống không dễ transaction chung:
+Two systems cannot easily share a single transaction:
 
-1. **Key registry/policy store** giữ trạng thái và intent.
-2. **KMS/HSM provider** thực thi key operation/key state.
+1. **Key registry/policy store** holding state and intent.
+2. **KMS/HSM provider** enforcing key operations/key state.
 
-Nếu gọi provider disable trước rồi registry update thất bại, registry vẫn báo Active nhưng KMS đã khóa. Nếu update registry trước rồi provider disable thất bại, các consumer phụ thuộc vào KMS vẫn có thể sử dụng khóa nếu **không đọc policy registry**.
+If you call provider disable first and the registry update fails, the registry still says Active while KMS is locked. If you update the registry first and provider disable fails, consumers relying directly on KMS can keep using the key if they **bypass the policy registry**.
 
-Một phương án bền vững:
+A resilient approach:
 
-- Ghi **SUSPEND_REQUESTED** theo CAS/transaction và tạo audit/outbox event.
-- Bảo đảm mọi **policy-aware callers** từ chối thao tác nguy hiểm ngay khi thấy intent.
-- Gọi KMS/HSM với **canonical key reference** đã được phê duyệt.
-- Đọc lại provider state và **kiểm thử negative operation** theo kế hoạch.
-- Chỉ chuyển **SUSPENDED** khi kiểm chứng đúng cơ chế cần thiết.
-- Khi provider call timeout, **retry/reconcile** từ trạng thái intent thay vì khẳng định đã hoàn tất.
+- Record **SUSPEND_REQUESTED** via CAS/transaction and emit an audit/outbox event.
+- Ensure all **policy-aware callers** reject dangerous operations as soon as they see the intent.
+- Call KMS/HSM using the approved **canonical key reference**.
+- Read back provider state and run planned **negative operation tests**.
+- Transition to **SUSPENDED** only once the required enforcement is verified.
+- If the provider call times out, **retry/reconcile** from the intent state rather than claiming completion.
 
-**Không có “atomic distributed transaction” miễn phí** giữa KMS và database. Phải có **reconciliation**, idempotency và audit.
+**There is no free “atomic distributed transaction”** between KMS and a database. You need **reconciliation**, idempotency, and auditing.
 
-### 6.2. Các trạng thái phải fail closed
+### 6.2. States must fail closed
 
-| Policy state | Thao tác Sign/Encrypt mới | Legacy Decrypt/Verify | Tác vụ vận hành |
+| Policy state | New Sign/Encrypt operations | Legacy Decrypt/Verify | Operational tasks |
 | --- | --- | --- | --- |
-| **ACTIVE** | Theo IAM/key-use policy hiện hành. | Theo policy. | Bình thường. |
-| **SUSPEND_REQUESTED** | **Deny** trong mọi policy-aware caller. | Theo quy trình sự cố đã phê duyệt; không mặc định. | Disable/revoke, reconcile, audit. |
-| **SUSPENDED** | **Deny** theo phạm vi được định nghĩa và xác minh. | Chỉ khi cơ chế/incident policy cho phép. | Điều tra, migrate, recovery readiness. |
-| **RESUME_REQUESTED** | **Deny** cho tới khi hoàn tất toàn bộ kiểm tra. | Theo policy. | Approval, verify security state. |
-| **REVOKED** | **Deny**; không tự resume. | Xem riêng trường hợp dữ liệu/chữ ký lịch sử. | Successor, migration, retirement. |
-| **DESTROY_PENDING** | **Deny**; bảo toàn hồ sơ hủy. | Có thể không hoạt động tùy provider. | Retention/dependency review. |
-| **DESTROYED** | Không thể dùng vật liệu theo miền provider đã hủy. | Không thể decrypt nếu không còn đường bản sao hợp lệ. | Audit evidence, residual risk. |
+| **ACTIVE** | Per current IAM/key-use policy. | Per policy. | Normal. |
+| **SUSPEND_REQUESTED** | **Deny** in all policy-aware callers. | Per approved incident process; not by default. | Disable/revoke, reconcile, audit. |
+| **SUSPENDED** | **Deny** per defined and verified scope. | Only when mechanism/incident policy permits. | Investigate, migrate, recovery readiness. |
+| **RESUME_REQUESTED** | **Deny** until all checks complete. | Per policy. | Approval, security state verification. |
+| **REVOKED** | **Deny**; never auto-resume. | Evaluate historical data/signatures separately. | Successor, migration, retirement. |
+| **DESTROY_PENDING** | **Deny**; preserve destruction records. | May not function depending on provider. | Retention/dependency review. |
+| **DESTROYED** | Material unusable within destroyed provider domain. | Cannot decrypt if no valid copy path remains. | Audit evidence, residual risk. |
 
-**Một cờ trạng thái trong database không đủ để bảo vệ đường Sign/Decrypt nếu có caller đi thẳng tới KMS**, không qua policy gate. Do đó phải cấu hình **IAM/provider enforcement, identity restrictions và các đường bypass được loại bỏ**.
+**A status flag in a database cannot protect Sign/Decrypt paths if callers go directly to KMS**, bypassing the policy gate. You must configure **IAM/provider enforcement, identity restrictions, and eliminate bypass paths**.
 
-## 7. Quy trình W1–W8 khi tạm đình chỉ khóa
+## 7. W1–W8 workflow for suspending a key
 
 ~~~mermaid
 flowchart TD
-    DETECT["W1 Phát hiện bất thường"] --> TRIAGE["W2 Triage key type/actor/usage"]
-    TRIAGE --> SCOPE["W3 Inventory và blast radius"]
-    SCOPE --> APPROVE["W4 Chọn scope, approver và containment"]
-    APPROVE --> INTENT["W5 Ghi intent, deny paths và gọi provider"]
-    INTENT --> VERIFY["W6 Đọc provider state, negative tests"]
+    DETECT["W1 Detect anomaly"] --> TRIAGE["W2 Triage key type/actor/usage"]
+    TRIAGE --> SCOPE["W3 Inventory and blast radius"]
+    SCOPE --> APPROVE["W4 Select scope, approver, and containment"]
+    APPROVE --> INTENT["W5 Record intent, deny paths, and call provider"]
+    INTENT --> VERIFY["W6 Read provider state, negative tests"]
     VERIFY --> MONITOR["W7 Audit, monitor, recover/migrate"]
-    MONITOR --> END{"W8 Kết luận"}
-    END -->|Không compromise và có approval| RESUME["Controlled resume"]
-    END -->|Compromise/policy cấm| REVOKE["Revoke/rotate/re-encrypt"]
-    END -->|Chưa đủ bằng chứng| HOLD["Giữ suspend + rà soát định kỳ"]
+    MONITOR --> END{"W8 Conclusion"}
+    END -->|No compromise and approved| RESUME["Controlled resume"]
+    END -->|Compromise/policy forbids| REVOKE["Revoke/rotate/re-encrypt"]
+    END -->|Insufficient evidence| HOLD["Keep suspended + periodic review"]
     HOLD --> MONITOR
 ~~~
 
-### W1 – Phát hiện và khởi tạo incident
+### W1 – Detect and initiate incident
 
-Nguồn có thể gồm KMS Sign/Decrypt spikes, role/grant change, secret leakage scan, certificate mismatch, bất thường trong AEAD errors hoặc yêu cầu vận hành.
+Sources may include KMS Sign/Decrypt spikes, role/grant changes, secret leak scans, certificate mismatches, anomalous AEAD errors, or operational requests.
 
-Tạo **incident ID**, ghi loại tài sản, key reference, principal, thời điểm và người chịu trách nhiệm. Không copy raw key vào ticket.
+Create an **incident ID**; record asset type, key reference, principal, timestamp, and accountable owner. Never copy raw keys into tickets.
 
-### W2 – Triage: khóa nào, nghi vấn gì?
+### W2 – Triage: which key, what suspicion?
 
-Trả lời:
+Answer:
 
-- Đó là **raw DEK, KEK, private signing key, HMAC/PSK, public trust binding hay chỉ KMS credential**?
-- **Material đã thực sự rời KMS/HSM chưa?** Có KMS `Decrypt/Unwrap` thành công tới principal sai không?
-- Mục đích key: Encrypt/Decrypt, Wrap/Unwrap, Sign/Verify, TLS auth hay recovery?
-- Thuộc tenant, application, environment và cryptographic domain nào?
-- Key usage còn theo policy hiện hành không? Có phiên/consumer offline?
-- Dữ liệu/chữ ký nào đang phụ thuộc và có phải bảo vệ tính sẵn sàng đặc biệt?
+- Is it a **raw DEK, KEK, private signing key, HMAC/PSK, public trust binding, or only a KMS credential**?
+- **Did material actually leave KMS/HSM?** Were there successful KMS `Decrypt/Unwrap` calls to an unauthorized principal?
+- Key purpose: Encrypt/Decrypt, Wrap/Unwrap, Sign/Verify, TLS auth, or recovery?
+- Which tenant, application, environment, and cryptographic domain?
+- Does usage conform to current policy? Are there offline sessions/consumers?
+- Which data/signatures depend on it, and are there special availability needs?
 
-**Đừng dựa vào tên alias một mình.** Alias có thể trỏ tới key object khác, đặc biệt khi rotate; inventory cần **canonical provider resource ID, material version hoặc thông tin mà provider bảo đảm**.
+**Never rely on an alias name alone.** An alias can point to a different key object, especially across rotations; inventory requires **canonical provider resource IDs, material versions, or provider-guaranteed identifiers**.
 
-### W3 – Kiểm kê phụ thuộc và rủi ro
+### W3 – Inventory dependencies and risk
 
 ~~~text
 Key S1 / KEK-3
@@ -286,117 +286,117 @@ Key S1 / KEK-3
   +-- PREDECESSOR/SUCCESSOR --> key versions
 ~~~
 
-Phải biết **blast radius** trước khi disable một key có nhiều consumer. Tuy nhiên sự cố có nguy cơ khẩn cấp có thể yêu cầu **containment trước khi inventory hoàn chỉnh**; runbook cần quy định ai có quyền quyết định ưu tiên đó.
+Know the **blast radius** before disabling a multi-consumer key. However, urgent incidents may require **containment before inventory is complete**; the runbook must define who is authorized to make that trade-off.
 
-### W4 – Chọn biện pháp ít rộng nhất nhưng đủ hiệu quả
+### W4 – Choose the narrowest effective measure
 
-Một số lựa chọn:
+Options include:
 
-1. **Block một principal/grant** nếu nguyên nhân là credential bị cấp sai, chưa có bằng chứng key material lộ.
-2. **Stop new writes/new Sign** bằng policy để chuẩn bị rotation, giữ read cũ trong giới hạn nếu phù hợp.
-3. **Disable key object** nếu chính key không còn được tin hoặc cần chặn rộng toàn bộ thao tác theo provider.
-4. **Isolate service/network/session** nếu các đường gọi KMS không thể được chặn tức thì bằng policy đang có.
-5. **Revoke verifier trust hoặc token acceptance** nếu nguy cơ nằm ở chữ ký, certificate hoặc public-key mapping.
-6. **Rotate/re-encrypt** khi raw key hoặc dữ liệu đã có thể bị lộ.
+1. **Block a principal/grant** if the root cause is a mis-issued credential with no evidence of key material exposure.
+2. **Stop new writes/new Sign** by policy to prepare rotation, keeping legacy reads bounded if appropriate.
+3. **Disable the key object** if the key itself is untrusted or broad provider-level blocking is needed.
+4. **Isolate service/network/sessions** if KMS call paths cannot be blocked instantly via existing policies.
+5. **Revoke verifier trust or token acceptance** if risk lies in signatures, certificates, or public-key mappings.
+6. **Rotate/re-encrypt** when raw keys or data could have been exposed.
 
-**Chọn biện pháp hẹp hơn không có nghĩa chọn biện pháp yếu hơn**. Cần căn cứ **nguy cơ còn tiếp diễn**, khả năng thực thi và tác động tới dịch vụ.
+**Choosing a narrower measure does not mean choosing a weaker measure.** Base it on **ongoing risk**, enforceability, and service impact.
 
-### W5 – Ghi quyết định và thi hành
+### W5 – Record decision and execute
 
-Ghi ít nhất:
+Record at minimum:
 
-- Key ref/canonical resource ID, domain, key family và owner.
-- Incident/approval reference; danh tính actor đã xác thực.
-- Reason code, scope: những operations/principals bị chặn.
-- Mốc hiệu lực và **thời hạn xem lại**; runbook liên lạc.
-- Trạng thái trước/sau tại registry và provider.
-- Dự kiến hậu quả về decrypt/sign/restore.
-- Recovery owner, yêu cầu negative tests và audit.
+- Key ref/canonical resource ID, domain, key family, and owner.
+- Incident/approval reference; authenticated actor identity.
+- Reason code, scope: blocked operations/principals.
+- Effective time and **review deadline**; communication runbook.
+- Before/after state in registry and provider.
+- Expected consequences for decrypt/sign/restore.
+- Recovery owner, required negative tests, and auditing.
 
-**Không cấp `kms:*` cho migration/operator chỉ để thao tác nhanh.** Áp dụng **least privilege, JIT và separation of duties** nếu nền tảng hỗ trợ.
+**Never grant `kms:*` to migration jobs or operators merely for speed.** Enforce **least privilege, JIT, and separation of duties** where the platform supports them.
 
-### W6 – Xác minh suspend có hiệu lực
+### W6 – Verify suspension effectiveness
 
-Không chỉ nhìn UI báo **Disabled**. Cần kiểm tra phù hợp với threat model:
+Do not just look at a UI reporting **Disabled**. Test according to your threat model:
 
-- **Principal sai** không thể Sign/Decrypt/Unwrap sau propagation.
-- **Ứng dụng khác** không bỏ qua registry/policy gate.
-- **New writes** không còn dùng key bị suspend.
-- **Cached DEKs/session secrets** được xử lý theo chiến lược cụ thể.
-- **Ledger/verifiers** không chấp nhận chữ ký mới từ key không còn được tin, nếu đây là mục tiêu.
-- **Read/restore path** có đúng kết quả mong đợi: được chặn nếu incident yêu cầu, hoặc giữ được bằng đường riêng đã duyệt.
-- **Audit events** cho thấy thao tác và outcome, không chứa secret.
+- **Unauthorized principals** cannot Sign/Decrypt/Unwrap after propagation.
+- **Other applications** cannot bypass the registry/policy gate.
+- **New writes** no longer use the suspended key.
+- **Cached DEKs/session secrets** are handled via an explicit strategy.
+- **Ledger/verifiers** stop accepting new signatures from untrusted keys if that is the goal.
+- **Read/restore paths** behave as intended: blocked if the incident demands it, or preserved via a separate approved path.
+- **Audit events** record operations and outcomes without exposing secrets.
 
-Khi hệ thống dùng cache hoặc IAM eventual consistency, **“API đổi policy thành công” không có nghĩa chặn tức thì trên mọi node**. Cần đo độ trễ và thực hiện containment bổ sung nếu window rủi ro không chấp nhận được.
+When systems use caches or IAM eventual consistency, **“policy update API succeeded” does not mean instant blocking on every node**. Measure lag and apply supplementary containment if the risk window is unacceptable.
 
-### W7 – Giám sát và điều tra
+### W7 – Monitor and investigate
 
-- Theo dõi **attempts bị từ chối**, KMS Sign/Decrypt/Unwrap mới và grant changes.
-- Lập timeline với provider audit, application authorization và data access.
-- Giám sát tỉ lệ lỗi của ứng dụng hợp lệ và RTO/RPO.
-- Kiểm snapshots/archives/key versions và DR readiness.
-- Xác định raw material/credential đã ra ngoài trust boundary chưa.
-- Có thể phải **tạo successor**, rewrap DEK, re-encrypt dữ liệu, rotate signing key hoặc reset tokens.
-- Cập nhật **thời hạn suspend**; không để trạng thái treo quên nhiều tháng.
+- Watch **denied attempts**, new KMS Sign/Decrypt/Unwrap calls, and grant changes.
+- Build a timeline from provider audits, app authorization, and data access.
+- Monitor legitimate application error rates and RTO/RPO.
+- Check snapshots/archives/key versions and DR readiness.
+- Determine whether raw material/credentials left the trust boundary.
+- You may need to **create a successor**, rewrap DEKs, re-encrypt data, rotate signing keys, or reset tokens.
+- Update the **suspension deadline**; do not leave keys in limbo for months.
 
-### W8 – Resume, revoke hoặc tiếp tục đình chỉ
+### W8 – Resume, revoke, or keep suspended
 
-Đây là **quyết định riêng**, không tự động từ “đã qua 24 giờ”:
+This is an **explicit decision**, never automatic after “24 hours elapsed”:
 
-- **Resume:** chỉ khi có bằng chứng phù hợp rằng key vẫn được phép dùng, nguyên nhân đã sửa, policy/trust/backup được kiểm và người có thẩm quyền duyệt.
-- **Revoke/rotate:** khi key material đã/được đánh giá có thể compromise hoặc risk policy không còn chấp nhận key cũ.
-- **Tiếp tục suspend:** khi điều tra chưa hoàn tất, có owner, mốc xem lại và phương án đảm bảo availability.
+- **Resume:** only with solid evidence the key remains safe to use, root cause is fixed, policy/trust/backups are verified, and an authorized approver signs off.
+- **Revoke/rotate:** when key material was/may have been compromised or risk policy no longer accepts the old key.
+- **Keep suspended:** while investigation is ongoing, with an owner, review milestone, and availability plan.
 
-**Không được dùng application rollback để âm thầm EnableKey rồi tái mở một key đang trong incident**.
+**Never use an application rollback to silently call EnableKey and reopen a key involved in an incident.**
 
-## 8. Thiết kế quyền, thời gian và sự phê duyệt
+## 8. Designing permissions, timing, and approvals
 
 ### 8.1. Separation of duties
 
-| Vai trò | Trách nhiệm | Không nên có mặc định |
+| Role | Responsibility | Should not hold by default |
 | --- | --- | --- |
-| **Security/key owner** | Quyết định lý do suspend/resume, material compromise và chuyển successor. | Chạy mọi phép Sign/Decrypt bằng khóa. |
-| **Incident commander** | Ưu tiên containment so với availability và điều phối các nhóm. | Bypass audit hoặc tự xóa evidence. |
-| **KMS/HSM operator** | Thực hiện disable/grant adjustments/restore theo approval. | Decrypt toàn bộ dữ liệu khách hàng không liên quan. |
-| **Application owner** | Cập nhật key-use policy, cutover writers, verify impact và recovery. | Thay đổi trust root/KMS policy ngoài scope. |
-| **IAM/platform team** | Revoke principal/session/grants, chống privilege escalation. | Export KEK/private signing key để điều tra. |
-| **Data owner** | Xác định dữ liệu chịu ảnh hưởng, retention, nghĩa vụ và DR. | Tự quyết định thuật toán/key profile ngoài security policy. |
-| **SRE/DR team** | Thực hiện canary, restore drills, monitor và phục hồi. | Tự resume khóa compromise để sửa outage. |
-| **Auditor/SOC** | Bảo vệ logs, đối chiếu event/timeline, hậu kiểm. | Raw key materials hoặc HSM recovery shares. |
+| **Security/key owner** | Decides suspend/resume rationale, material compromise, and successor transition. | Running routine Sign/Decrypt calls with the key. |
+| **Incident commander** | Prioritizes containment vs availability and coordinates teams. | Bypassing audits or deleting evidence. |
+| **KMS/HSM operator** | Executes disable/grant adjustments/restores per approval. | Decrypting unrelated customer data. |
+| **Application owner** | Updates key-use policies, cuts over writers, verifies impact and recovery. | Altering trust roots/KMS policies out of scope. |
+| **IAM/platform team** | Revokes principals/sessions/grants, blocks privilege escalation. | Exporting KEKs/private signing keys to investigate. |
+| **Data owner** | Identifies affected data, retention, obligations, and DR. | Choosing algorithms/key profiles outside security policy. |
+| **SRE/DR team** | Runs canaries, restore drills, monitoring, and recovery. | Resuming a compromised key unilaterally to fix an outage. |
+| **Auditor/SOC** | Protects logs, correlates events/timelines, post-incident review. | Raw key materials or HSM recovery shares. |
 
-### 8.2. Phải tách quyền Suspend và Resume
+### 8.2. Separate Suspend and Resume permissions
 
-Đặc biệt với một key nghi compromise, người được phép **suspend khẩn cấp** không nhất thiết được phép **resume**.
+Especially for a key suspected of compromise, whoever is authorized to **emergency suspend** must not automatically be authorized to **resume**.
 
-- **Suspend** có thể được ủy quyền nhanh trong tình huống khẩn cấp với audit ngay.
-- **Resume** nên cần **điều tra, evidence và approval độc lập**, nhất là với root KEK, signer hoặc trust root.
-- **Destroy** phải có approval/retention/dependency riêng; không nằm trong nút suspend.
-- **Hạn cho suspension** là thời điểm cần rà soát, **không phải auto-enable**.
-- **Break-glass** cần scope, actor, TTL, audit và thu hồi quyền đặc biệt sau xử lý.
+- **Suspend** can be delegated rapidly in emergencies with immediate auditing.
+- **Resume** should require **investigation, evidence, and independent approval**, especially for root KEKs, signers, or trust roots.
+- **Destroy** must have separate approval/retention/dependency gates; never bundle it into a suspend button.
+- **A suspension expiry** is a review checkpoint, **not an auto-enable**.
+- **Break-glass** requires scope, actor, TTL, audit, and revocation of special privileges afterward.
 
-### 8.3. Thời gian và cryptoperiod
+### 8.3. Timing and cryptoperiods
 
-Giả sử signing key S1 có originator-usage period tới T2 nhưng người vận hành suspend tại T1 vì nghi lạm dụng. Việc suspend **có thể kết thúc quyền Sign sớm hơn T2**. Sau đó:
+Suppose signing key S1 has an originator-usage period until T2, and operators suspend it at T1 due to suspected abuse. Suspension **can end signing permission earlier than T2**. Afterward:
 
-- Nếu S1 được chứng minh còn an toàn, **resume chỉ hợp lệ trong cryptoperiod còn cho phép**, không kéo dài period cũ một cách ngầm.
-- Nếu key đã expired/retired, **không bật lại new Sign chỉ vì incident được đóng**.
-- Verify chữ ký cũ có thể theo policy lịch sử/timestamp, không đồng nghĩa S1 được phép Sign mới.
+- If S1 is proven safe, **resuming is valid only within the remaining permitted cryptoperiod**, never silently extending the old period.
+- If the key has expired/retired, **do not re-enable new Sign simply because the incident closed**.
+- Verifying old signatures can follow historical/timestamp policy; that does not mean S1 may issue new signatures.
 
-Tương tự với KEK, cần phân biệt **new Wrap/GenerateDataKey** và **legacy Unwrap/Decrypt**. Một số provider key disable không cho phép điều khiển riêng hai loại operation; phải chọn đúng cơ chế.
+Similarly for KEKs, separate **new Wrap/GenerateDataKey** from **legacy Unwrap/Decrypt**. Some providers' key disable does not control those two operation types independently; choose the appropriate mechanism.
 
-## 9. Java 17: điều phối Suspend key với state, KMS và CAS
+## 9. Java 17: coordinating key suspension with state, KMS, and CAS
 
-Ví dụ dưới đây tập trung vào **điều phối trạng thái và xác minh**, không tự xây thuật toán mã hóa. Nó dùng Java 17 để mô hình hóa:
+The example below focuses on **state coordination and verification**, not implementing cryptographic algorithms. It uses Java 17 to model:
 
-- **Approval** đến từ workflow có kiểm tra danh tính, không phải input tự khai.
-- **Key registry** giữ canonical key reference, domain, purpose, revision và incident.
-- **KMS adapter** chỉ thao tác trên key object được phê duyệt.
-- **Compare-and-swap (CAS)** ghi intent trước, sau đó gọi provider và xác nhận state.
-- **Audit outbox** ghi bền vững cùng transaction trạng thái, không log secret.
-- **Idempotency:** nếu retry khi intent đang tồn tại, tiếp tục reconcile thay vì tạo transition mâu thuẫn.
-- **Fail closed:** policy-aware consumers phải từ chối new sensitive operations ngay tại `SUSPEND_REQUESTED`.
+- **Approval** coming from an identity-checked workflow, not self-asserted input.
+- **Key registry** storing canonical key reference, domain, purpose, revision, and incident.
+- **KMS adapter** acting only on the approved key object.
+- **Compare-and-swap (CAS)** recording intent first, then calling the provider and confirming state.
+- **Audit outbox** persisted atomically with the state transaction, never logging secrets.
+- **Idempotency:** if retried while intent exists, continue reconciling instead of causing conflicting transitions.
+- **Fail closed:** policy-aware consumers must reject new sensitive operations immediately at `SUSPEND_REQUESTED`.
 
-**Giới hạn quan trọng:** `KeyProvider` là **interface giả định của kiến trúc**, không phải một API KMS có sẵn hoặc cùng tên trên mọi nhà cung cấp. Production phải map trạng thái và hành vi theo provider, xử lý eventual consistency, permissions, async disable, timeout, retries và audit thật.
+**Important limitation:** `KeyProvider` is a **conceptual architectural interface**, not a ready-made KMS API with identical names across providers. Production must map states and behavior per provider, and handle eventual consistency, permissions, async disabling, timeouts, retries, and real auditing.
 
 ~~~java
 import java.util.Objects;
@@ -416,7 +416,7 @@ public final class KeySuspensionCoordinator {
         CONFLICT, PROVIDER_NOT_CONFIRMED
     }
 
-    // Metadata ở registry đáng tin, không chứa raw key bytes.
+    // Metadata in trusted registry; contains no raw key bytes.
     record KeyRecord(
             String canonicalKeyRef,
             String domain,
@@ -425,7 +425,7 @@ public final class KeySuspensionCoordinator {
             long revision,
             String incidentRef) {}
 
-    // Approval phải được xác thực chữ ký/quyền/hạn ở ApprovalGate.
+    // Approval must have signature/permission/expiry verified at ApprovalGate.
     record SuspensionApproval(
             String incidentRef,
             String canonicalKeyRef,
@@ -446,8 +446,8 @@ public final class KeySuspensionCoordinator {
     interface KeyRegistry {
         KeyRecord load(String canonicalKeyRef);
 
-        // Update trạng thái + revision + incidentRef + audit outbox
-        // trong CÙNG transaction nếu revision/state khớp.
+        // Update state + revision + incidentRef + audit outbox
+        // within the SAME transaction if revision/state match.
         boolean transitionWithAuditOutbox(
                 KeyRecord observed,
                 RegistryState next,
@@ -456,12 +456,12 @@ public final class KeySuspensionCoordinator {
     }
 
     interface KeyProvider {
-        // Phải truy vấn resource canonical, không dùng alias tùy ý.
+        // Must query canonical resource, never an arbitrary alias.
         ProviderMetadata describe(String canonicalKeyRef)
                 throws Exception;
 
-        // Yêu cầu disable phải idempotent/reconcile được.
-        // KHÔNG xóa hoặc export material.
+        // Disable request must be idempotent/reconcilable.
+        // NEVER delete or export material.
         void disable(String canonicalKeyRef) throws Exception;
     }
 
@@ -522,8 +522,8 @@ public final class KeySuspensionCoordinator {
             throw new SecurityException("Unknown or invalid key");
         }
 
-        // Duyệt đúng key/domain/purpose/incident/actor;
-        // chỉ trusted approval service mới cấp authorization.
+        // Approve exact key/domain/purpose/incident/actor;
+        // only trusted approval service grants authorization.
         approvals.requireApprovedSuspension(request, original);
 
         if (original.state() == RegistryState.REVOKED
@@ -534,7 +534,7 @@ public final class KeySuspensionCoordinator {
         }
 
         if (original.state() == RegistryState.SUSPENDED) {
-            // Không tin mỗi registry: xác minh provider nữa.
+            // Do not trust registry alone: verify provider too.
             if (inspectMatching(original.canonicalKeyRef()).state()
                     != ProviderState.DISABLED) {
                 throw new SecurityException("Key state drift");
@@ -543,8 +543,8 @@ public final class KeySuspensionCoordinator {
         }
 
         if (original.state() == RegistryState.ACTIVE) {
-            // Ghi intent trước khi gọi external KMS.
-            // Policy-aware callers PHẢI từ chối khi thấy intent.
+            // Record intent before calling external KMS.
+            // Policy-aware callers MUST deny upon seeing intent.
             if (!registry.transitionWithAuditOutbox(
                     original,
                     RegistryState.SUSPEND_REQUESTED,
@@ -560,7 +560,7 @@ public final class KeySuspensionCoordinator {
             throw new SecurityException("Unsupported state");
         }
 
-        // Đọc lại để tránh ghi đè một incident/transition khác.
+        // Re-read to avoid overwriting another incident/transition.
         KeyRecord intent = registry.load(request.canonicalKeyRef());
         if (intent == null
                 || intent.state() != RegistryState.SUSPEND_REQUESTED
@@ -579,11 +579,11 @@ public final class KeySuspensionCoordinator {
         ProviderMetadata after = inspectMatching(
                 intent.canonicalKeyRef());
         if (after.state() != ProviderState.DISABLED) {
-            // Giữ SUSPEND_REQUESTED để retry/reconcile.
+            // Keep SUSPEND_REQUESTED for retry/reconciliation.
             return Result.PROVIDER_NOT_CONFIRMED;
         }
 
-        // CAS: chỉ chốt khi intent vẫn thuộc cùng revision/incident.
+        // CAS: finalize only if intent still belongs to same revision/incident.
         boolean committed = registry.transitionWithAuditOutbox(
                 intent, RegistryState.SUSPENDED,
                 request.incidentRef(), "PROVIDER_DISABLED_CONFIRMED");
@@ -591,236 +591,236 @@ public final class KeySuspensionCoordinator {
         return committed ? Result.SUSPENDED : Result.CONFLICT;
     }
 
-    // RESUME là workflow RIÊNG: phải kiểm evidence, approvals,
-    // cryptoperiod, material compromise, IAM và provider state.
-    // Không có auto-enable hoặc auto-resume ở đây.
+    // RESUME is a SEPARATE workflow: must verify evidence, approvals,
+    // cryptoperiod, material compromise, IAM, and provider state.
+    // No auto-enable or auto-resume here.
 }
 ~~~
 
-### 9.1. Vì sao mã không gọi DisableKey ngay từ đầu?
+### 9.1. Why does the code not call DisableKey at the very start?
 
-Nếu gọi KMS trước khi ghi **intent**, một process crash có thể làm KMS khóa trong khi key registry vẫn báo **ACTIVE**. Ghi intent và audit trước giúp các consumer hiểu key đang trong quá trình đình chỉ và giúp retry biết cần tiếp tục thao tác nào.
+If you call KMS before recording **intent**, a process crash could leave KMS locked while the key registry still reports **ACTIVE**. Recording intent and audit first signals to consumers that the key is being suspended and tells retries which action to resume.
 
-**Nhưng đây không phải bảo đảm đồng bộ tuyệt đối**: một application đi thẳng tới KMS và bỏ qua registry vẫn có thể dùng khóa cho tới khi provider disable có hiệu lực. Trong tình huống khẩn cấp, phải bổ sung **IAM/network/session containment** và negative verification.
+**Yet this is not an absolute synchronous guarantee:** an application calling KMS directly while bypassing the registry can still use the key until provider disable takes effect. In emergencies, supplement with **IAM/network/session containment** and negative verification.
 
-### 9.2. Điều mã *cố ý* không làm
+### 9.2. What the code *intentionally* does not do
 
-- Không xuất raw DEK, KEK, private signing key hay HSM material.
-- Không chọn key reference từ request body chưa được xác thực; **ApprovalGate** phải kiểm authoritatively.
-- Không gọi `DeleteKey`/`ScheduleDeletion`; suspend không phải destruction.
-- Không hỗ trợ tùy tiện chuyển từ `REVOKED` hoặc `DESTROYED` về `ACTIVE`.
-- Không tự **Enable** key sau thời hạn; resume là một workflow có approval độc lập.
-- Không tuyên bố provider đã disabled nếu `describe()` không xác nhận.
-- Không ghi audit raw secrets; outbox phải chứa **metadata và reason codes đã phân loại**.
-- Không nhầm `SUSPEND_REQUESTED` với **đã chặn mọi đường dùng khóa**.
+- Does not export raw DEKs, KEKs, private signing keys, or HSM material.
+- Does not pick key references from unauthenticated request bodies; **ApprovalGate** checks authoritatively.
+- Does not call `DeleteKey`/`ScheduleDeletion`; suspension is not destruction.
+- Does not allow arbitrary transitions from `REVOKED` or `DESTROYED` back to `ACTIVE`.
+- Does not auto-**Enable** keys after a timeout; resuming is a separate workflow with independent approval.
+- Does not claim the provider disabled the key if `describe()` does not confirm it.
+- Does not log raw secrets to audit; the outbox carries **classified metadata and reason codes**.
+- Does not confuse `SUSPEND_REQUESTED` with **every key usage path being blocked**.
 
-### 9.3. Các điều cần bổ sung trước production
+### 9.3. Additions needed before production
 
-1. **Provider state mapping:** nhiều HSM/KMS có key states và API khác nhau; một số không hỗ trợ toggle disable/enable.
-2. **Provider confirmation:** ngay cả `describe=DISABLED` cũng có thể chưa bao quát tất cả consumer/cache; cần negative tests thực tế.
-3. **IAM scopes:** key reference/actor/operation phải có kiểm soát từ cả registry và provider; audit role và escalation paths.
-4. **Approval authenticity:** `SuspensionApproval` là dữ liệu có cấu trúc, **không tự mang tính tin cậy**. Gate phải kiểm quyền, chữ ký/approval record, TTL và request context.
-5. **Transactional outbox:** event phải được ghi bền vững cùng revision change; event delivery/retry cần idempotency và không lộ secret.
-6. **Reconciliation loop:** xử lý provider disable đã thành công nhưng CAS finalize fail, job bị restart, timeout hoặc state drift.
-7. **Competing requests:** hai incident/operator có thể tranh cùng key; phải có CAS, ownership và escalation thay vì ghi đè.
-8. **Read path:** cần xác minh hệ thống hiểu `SUSPEND_REQUESTED`, không có fallback sang alias/key khác.
-9. **Resume protocol:** workflow riêng với evidence, inventory, cryptoperiod, provider enablement, propagation và test.
-10. **Risk/availability:** KEK đang giữ DEK cho hàng triệu records có thể gây outage khi disable; cần runbook/DR.
-11. **Metrics:** theo dõi suspend duration, providers status, denied operations, sessions, caches, reconciliations.
-12. **Tests:** integration negative tests với principal/key resource được phê duyệt; không thử thao tác production ngoài scope.
+1. **Provider state mapping:** different HSMs/KMSs have different key states and APIs; some do not support toggling disable/enable.
+2. **Provider confirmation:** even `describe=DISABLED` may not cover all consumers/caches; real negative tests are needed.
+3. **IAM scopes:** key references/actors/operations need controls in both registry and provider; audit roles and escalation paths.
+4. **Approval authenticity:** `SuspensionApproval` is structured data, **not inherently trustworthy**. The gate must verify permissions, signatures/approval records, TTLs, and request context.
+5. **Transactional outbox:** events must persist atomically with revision changes; delivery/retries need idempotency and no secret exposure.
+6. **Reconciliation loop:** handle cases where provider disable succeeded yet CAS finalization failed, jobs restarted, timeouts occurred, or state drifted.
+7. **Competing requests:** two incidents/operators may target the same key; enforce CAS, ownership, and escalation rather than overwriting.
+8. **Read path:** verify systems understand `SUSPEND_REQUESTED` with no fallback to aliases/other keys.
+9. **Resume protocol:** separate workflow with evidence, inventory, cryptoperiod checks, provider enablement, propagation, and testing.
+10. **Risk/availability:** a KEK holding DEKs for millions of records can cause an outage when disabled; needs runbook/DR.
+11. **Metrics:** track suspend duration, provider status, denied operations, sessions, caches, and reconciliations.
+12. **Tests:** integration negative tests with approved principals/key resources; never test out-of-scope actions on production keys.
 
-**Không coi mã minh họa là cơ chế quản trị HSM production.** Nó chỉ thể hiện chỗ cần có trạng thái, kiểm chứng và ranh giới trách nhiệm.
+**Do not treat illustrative code as a production HSM governance mechanism.** It only shows where state, verification, and responsibility boundaries belong.
 
-## 10. Resume key: chỉ thực hiện khi còn đủ điều kiện tin cậy
+## 10. Resuming a key: only when trust conditions remain satisfied
 
-Một bài học về suspend phải giải thích cả **điều kiện cho phép tiếp tục**.
+A lesson on suspension must also explain **conditions for safely resuming**.
 
-### 10.1. Trường hợp có thể cân nhắc resume
+### 10.1. Cases where resuming may be considered
 
-- Sự cố hóa ra là **false positive** sau điều tra, không có bằng chứng raw material rò rỉ.
-- KMS key bị disable phục vụ **bảo trì có phê duyệt**, không vì compromise.
-- Sai policy/permission đã sửa, credential bị lộ đã revoke và operator chứng minh **key material chưa bị truy xuất trái phép** trong phạm vi điều tra.
-- Dependency/DR được kiểm tra, key vẫn nằm trong **cryptoperiod/usage policy** cho phép.
-- Application, verifier và clients đã hiểu key/trust version hiện tại.
-- Security/key owner và approver độc lập xác nhận resume phù hợp với threat model.
+- Investigation confirms a **false positive** with no evidence of raw material leakage.
+- KMS key was disabled for **approved maintenance**, not compromise.
+- Misconfigured policy/permission was fixed, exposed credentials were revoked, and operators verified **key material was not accessed without authorization** within investigative scope.
+- Dependencies/DR were checked and the key remains within its permitted **cryptoperiod/usage policy**.
+- Applications, verifiers, and clients understand the current key/trust version.
+- Security/key owners and independent approvers confirm resuming aligns with the threat model.
 
-**Không có đủ log không tương đương chứng minh không có sự cố**. Nếu key đã có thể bị export raw qua đường không được ghi audit, quyết định resume phải thận trọng và nêu rõ residual risk.
+**Insufficient logs do not equal proof of no incident.** If the key could have been exported raw via an unaudited path, any resume decision must be cautious and explicitly state residual risk.
 
-### 10.2. Điều kiện tối thiểu trước resume
+### 10.2. Minimum prerequisites before resuming
 
-| Nhóm kiểm | Câu hỏi bắt buộc |
+| Check group | Mandatory questions |
 | --- | --- |
-| **Incident decision** | Vì sao suspend? Kết luận điều tra và residual risk là gì? |
-| **Material custody** | Raw key có thể đã bị copy? KMS/HSM attestation/provenance còn tin cậy? |
-| **Cryptoperiod** | Key có còn được phép new Encrypt/Sign hay chỉ read/Verify legacy? |
-| **IAM/session** | Role/grant/credential sai đã revoke và không còn đường leo thang? |
-| **Algorithm/profile** | Primitive/mode/nonce/key strength vẫn phù hợp policy? |
-| **Dependencies** | Các consumer, data objects, backups và DR có trạng thái nhất quán? |
-| **Trust acceptance** | Verifier/JWKS/PKI có biết current revoke/version state? |
-| **Provider state** | Key thực sự được phép Enable lại theo provider và approval? |
-| **Rollout** | Đã có canary, negative tests, audit/monitoring, rollback an toàn? |
-| **Independent approval** | Ai chịu trách nhiệm quyết định bật lại, theo thời hạn nào? |
+| **Incident decision** | Why was it suspended? What are the investigative findings and residual risk? |
+| **Material custody** | Could the raw key have been copied? Are KMS/HSM attestation/provenance still trusted? |
+| **Cryptoperiod** | Is the key still permitted for new Encrypt/Sign, or only legacy read/Verify? |
+| **IAM/sessions** | Were wrong roles/grants/credentials revoked with no remaining escalation paths? |
+| **Algorithm/profile** | Do primitive/mode/nonce/key strength still comply with policy? |
+| **Dependencies** | Are consumers, data objects, backups, and DR in a consistent state? |
+| **Trust acceptance** | Do verifiers/JWKS/PKI know the current revocation/version state? |
+| **Provider state** | Is the key genuinely permitted to re-enable per provider and approvals? |
+| **Rollout** | Are canaries, negative tests, audit/monitoring, and safe rollback ready? |
+| **Independent approval** | Who is accountable for authorizing re-enablement, and for what duration? |
 
-### 10.3. Quy trình resume có kiểm soát
+### 10.3. Controlled resume procedure
 
-1. Lập **resume proposal** gắn với incident, root cause và bằng chứng.
-2. Kiểm key **không thuộc trạng thái REVOKED/DESTROY_PENDING/DESTROYED** và key usage còn hiệu lực.
-3. Kiểm owner, approval độc lập và phạm vi consumer.
-4. Ghi `RESUME_REQUESTED`, giữ **deny new operations**.
-5. Nếu có provider disable, thực hiện **enable** theo API/phê duyệt.
-6. Xác nhận provider key state; triển khai policy/consumer readiness.
-7. Chạy positive + negative tests được phép: đúng principal hoạt động, sai principal vẫn bị chặn.
-8. CAS chuyển `ACTIVE` khi hoàn tất; ghi audit/outbox và monitor sát trong giai đoạn đầu.
+1. Create a **resume proposal** linked to the incident, root cause, and evidence.
+2. Verify the key is **not in REVOKED/DESTROY_PENDING/DESTROYED** and key usage remains valid.
+3. Verify owner, independent approval, and consumer scope.
+4. Record `RESUME_REQUESTED` while maintaining **deny on new operations**.
+5. If provider-disabled, execute **enable** per API/approval.
+6. Confirm provider key state; roll out policy/consumer readiness.
+7. Run approved positive + negative tests: authorized principals succeed, unauthorized principals remain denied.
+8. CAS transition to `ACTIVE` upon completion; write audit/outbox and monitor closely initially.
 
-Nếu bất kỳ bước nào cho thấy **material compromise có thể xảy ra**, ưu tiên **rotate/revoke** thay vì cưỡng ép resume.
+If any step reveals **material compromise could have occurred**, prioritize **rotate/revoke** rather than forcing a resume.
 
-## 11. Suspension không tự giải quyết compromise
+## 11. Suspension does not solve compromise by itself
 
-### 11.1. DEK bị lộ
+### 11.1. Exposed DEK
 
-Nếu raw DEK-A đã ra khỏi ranh giới tin cậy:
+If raw DEK-A left the trust boundary:
 
 ~~~text
 Ciphertext-A = AES-GCM-Encrypt(DEK-A, invoice, nonce, AAD)
-DEK-A đã lộ --> attacker có ciphertext có thể giải mã.
+DEK-A leaked --> attacker holding ciphertext can decrypt.
 
-Disable KEK hoặc suspend app --> không xóa DEK-A khỏi attacker.
-Re-wrap DEK-A dưới KEK-B --> vẫn là DEK-A.
+Disable KEK or suspend app --> does not erase DEK-A from attacker.
+Re-wrap DEK-A under KEK-B --> still DEK-A.
 
-Khôi phục bảo vệ cho dữ liệu cần giữ bí mật:
+Restore protection for data that must remain confidential:
   DEK-B = GenerateFreshKey()
-  Ciphertext-B = AES-GCM-Encrypt(DEK-B, invoice, nonce mới, AAD phù hợp)
-  WrappedDEK-B = Wrap(KEK được duyệt, DEK-B)
+  Ciphertext-B = AES-GCM-Encrypt(DEK-B, invoice, fresh nonce, proper AAD)
+  WrappedDEK-B = Wrap(approved KEK, DEK-B)
 ~~~
 
-Cần đánh giá **DEK scope, ciphertext đã bị truy cập, backups và lịch sử plaintext**. Re-encrypt dữ liệu hiện hành có thể bảo vệ về sau nhưng **không lấy lại thông tin attacker đã đọc**.
+Assess **DEK scope, accessed ciphertexts, backups, and plaintext history**. Re-encrypting active data protects going forward, yet **cannot take back information the attacker already read**.
 
-### 11.2. KEK bị lộ
+### 11.2. Exposed KEK
 
-Raw KEK có thể mở nhiều wrapped DEKs. Suspend key object tại KMS không xóa raw KEK bên ngoài. Phản ứng có thể cần:
+A raw KEK can open many wrapped DEKs. Suspending the key object in KMS does not delete an external raw KEK. Responses may require:
 
-- Tạo **KEK successor** và chuyển new wraps.
-- Re-wrap **DEKs được đánh giá còn an toàn**, qua KMS/HSM được duyệt.
-- Với DEK có khả năng đã bị lộ qua raw KEK và wrapped blobs bị tiếp cận, đánh giá **DEK rotation/re-encryption**, không chỉ re-wrap.
-- Đối soát old KEK dependencies, archive, snapshots và DR.
-- Chặn/thu hồi quyền bất thường, giữ bằng chứng.
-- Không hủy KEK cũ khi vẫn cần recovery mà chưa có phương án thay thế.
+- Creating a **KEK successor** and moving new wraps to it.
+- Re-wrapping **DEKs assessed as still safe** through an approved KMS/HSM.
+- For DEKs potentially exposed via raw KEK + accessed wrapped blobs, evaluating **DEK rotation/re-encryption**, not just re-wrapping.
+- Reconciling old KEK dependencies, archives, snapshots, and DR.
+- Blocking/revoking anomalous permissions and preserving evidence.
+- Not destroying the old KEK while recovery still needs it without a replacement.
 
-### 11.3. Private signing key bị lộ
+### 11.3. Exposed private signing key
 
-Nếu private key S1 đã bị sao chép, kẻ tấn công có thể tiếp tục **Sign ngoài KMS**. Dù KMS disable S1, những chữ ký bằng bản copy có thể vẫn Verify hợp lệ toán học.
+If private key S1 was copied, an attacker can continue **signing outside KMS**. Even if KMS disables S1, signatures made with the copy can still verify mathematically.
 
-Phải:
+You must:
 
-1. Ngăn Sign mới qua hệ hợp lệ và cô lập đường rò.
-2. Tạo S2 trong KMS/HSM và chuyển signer.
-3. Phân phối **public key S2** tới verifiers qua trust path được xác thực.
-4. Cập nhật **current key acceptance, issuer, audience, key usage, revocation**.
-5. Xác minh event/artifact trong giai đoạn nghi ngờ compromise; chống replay/idempotency.
-6. Không tự resume S1 chỉ vì attacker không còn hiện diện trong KMS logs.
+1. Prevent new signing through legitimate systems and isolate the leak path.
+2. Create S2 in KMS/HSM and cut over the signer.
+3. Distribute **public key S2** to verifiers via an authenticated trust path.
+4. Update **current key acceptance, issuer, audience, key usage, and revocation**.
+5. Verify events/artifacts from the suspected compromise window; enforce anti-replay/idempotency.
+6. Never auto-resume S1 simply because the attacker is no longer visible in KMS logs.
 
-### 11.4. KMS credential bị lộ nhưng key non-exportable
+### 11.4. KMS credential exposed while key is non-exportable
 
-Cần thu hồi **credential/role/grants/session** và điều tra **Sign/Decrypt/Unwrap đã xảy ra**, nhưng không mặc định raw KEK hay private signing key đã bị export. Mức ảnh hưởng phụ thuộc **quyền API**:
+Revoke **credentials/roles/grants/sessions** and investigate **Sign/Decrypt/Unwrap calls that occurred**, without assuming the raw KEK or private signing key was exported. Impact depends on **API permissions**:
 
-- `Sign` có thể đủ tạo chữ ký giả dù raw key không rời HSM.
-- `DecryptDataKey` có thể trả plaintext DEK cho workload sai.
-- `CreateGrant/ChangeKeyPolicy` có thể duy trì quyền lạm dụng.
-- `ScheduleKeyDeletion` có thể gây availability incident.
+- `Sign` can suffice to create forged signatures even if the raw key stays inside the HSM.
+- `DecryptDataKey` can return plaintext DEKs to the wrong workload.
+- `CreateGrant/ChangeKeyPolicy` can perpetuate abusive access.
+- `ScheduleKeyDeletion` can trigger an availability incident.
 
-Ngược lại, nếu raw key đã bị copy từ trước, **revoke IAM là chưa đủ**. Cần báo cáo đúng loại exposure.
+Conversely, if the raw key was copied earlier, **revoking IAM is not enough**. Report the exact exposure class accurately.
 
-## 12. Caching, session, key replication và điểm mù
+## 12. Caching, sessions, key replication, and blind spots
 
-### 12.1. DEK cache ở ứng dụng
+### 12.1. Application DEK caches
 
-KMS chỉ kiểm quyền **khi API được gọi**. Sau khi app nhận plaintext DEK, nó có thể cache key theo TTL hoặc count. Suspend KEK có thể **không ảnh hưởng tới DEK-A trong cache**.
+KMS checks permissions **only when the API is called**. Once an app receives a plaintext DEK, it may cache it by TTL or usage count. Suspending a KEK may **have no effect on DEK-A already in cache**.
 
-Biện pháp tùy threat model:
+Controls depending on threat model:
 
-- **Invalidate DEK cache** khi key family bị suspend hoặc compromise, thông qua cơ chế được triển khai/test.
-- Hạn chế **TTL, usage limits, memory retention** và quyền debug/dump.
-- Theo dõi service instances chưa nhận sự kiện suspend.
-- Không log DEK hoặc wrapped DEK nguyên khối vào APM/trace.
-- Nếu chính DEK đã lộ, phải đánh giá **DEK rotation**, không tin cache clear là đủ.
+- **Invalidate DEK caches** when a key family is suspended or compromised, via an implemented and tested mechanism.
+- Limit **TTLs, usage limits, memory retention**, and debug/dump permissions.
+- Monitor service instances that have not received the suspension event.
+- Never log raw or full wrapped DEK blobs into APM/traces.
+- If the DEK itself leaked, evaluate **DEK rotation** rather than trusting a cache clear.
 
-### 12.2. Offline Verify và verifier cache
+### 12.2. Offline Verify and verifier caches
 
-Một public key/certificate có thể đã được cache ở nhiều nơi. Khi private signer bị suspend:
+A public key/certificate can be cached in many places. When a private signer is suspended:
 
-- Một verifier có thể vẫn chấp nhận chữ ký S1 vì chưa tải policy mới.
-- JWT/key lookup có thể dùng JWKS cache nhiều giờ.
-- Một số artifacts được Verify offline không thấy KMS state.
-- Trust revocation phải có **distribution, TTL, monotonic version và failure handling**.
+- A verifier may still accept S1 signatures until it fetches the new policy.
+- JWT/key lookups may use JWKS caches lasting hours.
+- Artifacts verified offline do not see KMS state.
+- Trust revocation requires **distribution, TTLs, monotonic versions, and failure handling**.
 
-**Không đồng nhất “KMS Sign bị chặn” với “chữ ký mới bằng bản copy S1 bị từ chối”.**
+**Never equate “KMS Sign blocked” with “new signatures made with an S1 copy are rejected.”**
 
-### 12.3. Key replica và HSM clustering
+### 12.3. Key replicas and HSM clustering
 
-- Một key object có thể được replicated tới nhiều vùng/HSM nodes theo contract nhà cung cấp.
-- Disable ở primary có thể có **propagation semantics** riêng cho replicas.
-- Key inventory cần biết **replication group, account, region, material origin và backup**.
-- Không giả định gọi Disable một key ID bất kỳ là đã thay trạng thái toàn bộ key family.
-- DR keys có thể được bảo vệ trong miền production recovery được phê duyệt, nhưng không được trở thành kênh bypass suspend.
+- A key object may replicate across regions/HSM nodes per provider contract.
+- Disabling at primary can have specific **propagation semantics** to replicas.
+- Key inventory must track **replication groups, accounts, regions, material origin, and backups**.
+- Never assume calling Disable on one key ID changes state across the entire key family.
+- DR keys may be protected inside an approved production recovery domain, yet must never become a suspension bypass channel.
 
-### 12.4. Kết nối/sessions đang chạy
+### 12.4. Active connections and sessions
 
-Revoke TLS identity key hoặc IAM credential không tự chấm dứt mọi phiên đang tồn tại nếu protocol/session management cho phép. Có thể cần:
+Revoking a TLS identity key or IAM credential does not automatically end every existing session if protocol/session management permits persistence. You may need to:
 
-- Chấm dứt connection/session hoặc điều chỉnh session TTL.
-- Vô hiệu hóa resumption tickets/token nơi triển khai hỗ trợ.
-- Xác minh role/policy propagation.
-- Từ chối refresh sessions từ credential bị revoke.
-- Kiểm tra các node sau sự kiện key state change.
+- Terminate connections/sessions or tighten session TTLs.
+- Invalidate resumption tickets/tokens where supported.
+- Verify role/policy propagation.
+- Reject session refreshes from revoked credentials.
+- Inspect nodes after key-state changes.
 
-**Một chính sách suspend phải định nghĩa hiệu lực theo thời gian**, không chỉ boolean trong database.
+**A suspension policy must define effectiveness over time**, not just a database boolean.
 
-## 13. Backup/DR: cân bằng containment và khả năng khôi phục
+## 13. Backup/DR: balancing containment and recoverability
 
-Một key nằm ở ranh giới giữa security và availability. Nếu KEK cũ bị disable, hệ thống có thể không đọc được snapshots cũ; nếu bật lại quá sớm, sự cố có thể tiếp diễn.
+Keys sit on the boundary between security and availability. Disabling an old KEK can prevent reading old snapshots; re-enabling too early can let an incident resume.
 
-### 13.1. Những thứ phải đối soát
+### 13.1. What must be reconciled
 
-| Nguồn | Câu hỏi |
+| Source | Question |
 | --- | --- |
-| **Primary DB** | Ciphertexts nào đang dùng wrapped DEK dưới key bị suspend? |
-| **Backups/snapshots** | Bản sao lịch sử cần key version nào để restore? |
-| **Cold archive/object storage** | Có dữ liệu ngoài đường migration online không? |
-| **Key inventory** | WRAPS/ENCRYPTS/SIGNS dependencies, predecessor/successor có đầy đủ? |
-| **KMS/HSM backup** | Provider có phục hồi key material khi disable/restore không? |
-| **DR region/account** | Có đường decrypt/verify hợp lệ, theo approval và current incident state? |
-| **Caches/queues** | Có DEK/plaintext key hoặc công việc new Sign/Encrypt đang chờ? |
-| **PKI/JWKS registry** | Snapshot cũ có key trust đã bị revoke không? |
+| **Primary DB** | Which ciphertexts use wrapped DEKs under the suspended key? |
+| **Backups/snapshots** | Which key versions do historical copies need to restore? |
+| **Cold archive/object storage** | Is there data outside online migration paths? |
+| **Key inventory** | Are WRAPS/ENCRYPTS/SIGNS dependencies and predecessors/successors complete? |
+| **KMS/HSM backup** | Does the provider restore key material when disabled/restored? |
+| **DR region/account** | Is there a valid decrypt/verify path respecting approvals and current incident state? |
+| **Caches/queues** | Are there plaintext DEKs/keys or pending new Sign/Encrypt jobs? |
+| **PKI/JWKS registry** | Do old snapshots contain revoked key trust? |
 
-### 13.2. RPO/RTO có thể thay đổi khi suspend
+### 13.2. RPO/RTO may shift during suspension
 
-- **RPO:** lượng trạng thái dữ liệu được phép mất sau sự cố.
-- **RTO:** thời gian mục tiêu phục hồi dịch vụ.
+- **RPO:** amount of data state allowed to be lost after an incident.
+- **RTO:** target time to restore service.
 
-Khi suspend KEK, có thể **không đáp ứng RTO** nếu chưa có successor hoặc đường legacy read được phép. Đội Incident/SRE/Security phải quyết định **chấp nhận gián đoạn, giới hạn Decrypt, chuyển traffic hoặc làm migration** theo rủi ro.
+When suspending a KEK, **RTO may be missed** if no successor or approved legacy-read path exists. Incident/SRE/Security teams must decide whether to **accept disruption, restrict Decrypt, shift traffic, or run migration** based on risk.
 
-**Không dùng “DR emergency” để tự bật lại key compromised**. Break-glass phải có review, scope, audit và kế hoạch khóa lại.
+**Never use “DR emergency” to unilaterally re-enable a compromised key.** Break-glass requires review, scope, auditing, and a re-locking plan.
 
-### 13.3. Restore snapshot có thể hồi sinh rủi ro
+### 13.3. Restoring snapshots can resurrect risks
 
-Một snapshot cũ có thể chứa:
+An old snapshot may contain:
 
-- Key registry state `ACTIVE` trước khi suspend.
-- IAM grants hoặc trust metadata đã bị revoke.
-- Application config trỏ tới key cũ.
-- Wrapped DEK đang phụ thuộc vào KEK bị đình chỉ.
+- Key registry state `ACTIVE` from before suspension.
+- Revoked IAM grants or trust metadata.
+- Application configs pointing to old keys.
+- Wrapped DEKs depending on a suspended KEK.
 
-Sau restore, cần **reconcile với incident state và current revocation policy**, không phục hồi nguyên xi quyền và key acceptance của snapshot.
+After restore, **reconcile against incident state and current revocation policy** rather than restoring snapshot permissions and key acceptance verbatim.
 
-### 13.4. Suspend khác crypto-shredding
+### 13.4. Suspend differs from crypto-shredding
 
-Suspend **giữ key material** để có khả năng xử lý tiếp. Crypto-shredding là một mục tiêu khác: làm dữ liệu **không còn đường giải mã** trong phạm vi được xác định thông qua loại bỏ key material tương ứng.
+Suspend **retains key material** to allow further handling. Crypto-shredding has a different objective: rendering data **un-decryptable** within a defined scope by eliminating the corresponding key material.
 
-**Không được tuyên bố dữ liệu đã crypto-shred chỉ vì key object Disabled**. Ngược lại, nếu key thực sự bị destroy khi không còn backup, dữ liệu có thể mất khả năng phục hồi vĩnh viễn.
+**Never claim data is crypto-shredded simply because a key object is Disabled.** Conversely, if a key is actually destroyed with no remaining backups, data can become permanently unrecoverable.
 
-## 14. Audit, alert và bằng chứng
+## 14. Auditing, alerts, and evidence
 
-### 14.1. Mẫu audit sự kiện suspend
+### 14.1. Sample suspension audit event
 
 ~~~json
 {
@@ -840,23 +840,23 @@ Suspend **giữ key material** để có khả năng xử lý tiếp. Crypto-shr
 }
 ~~~
 
-**Đây chỉ là event minh họa.** Không log **raw DEK/KEK/private key, seed, credential, recovery shares, wrapped key blob lớn, plaintext dữ liệu hoặc toàn bộ KMS SDK response**. Key IDs/tenantRefs có thể là metadata nhạy cảm; áp phân quyền với audit.
+**This is only an illustrative event.** Never log **raw DEKs/KEKs/private keys, seeds, credentials, recovery shares, large wrapped key blobs, data plaintexts, or full KMS SDK responses**. Key IDs/tenantRefs can be sensitive metadata; restrict audit access accordingly.
 
-### 14.2. Những sự kiện cần ghi khác
+### 14.2. Other events to record
 
-- `SUSPEND_REQUESTED`, `SUSPEND_PROVIDER_CALL`, `SUSPEND_CONFIRMED` hoặc `SUSPEND_RECONCILIATION_REQUIRED`.
-- IAM grant/session/token đã revoke, và negative check có hiệu lực.
-- New Sign/Encrypt attempts bị deny, retries và source principal.
-- Provider key state drift, replica inconsistency.
-- Legacy Decrypt/Verify exceptions được cấp có hạn.
-- Policy/registry version và authorizer/approver.
-- Successor creation, cutover, rewrap/re-encrypt và trust publication.
-- Resume proposal, evidence review, approval, provider enable và post-enable tests.
-- Backup restore test, key dependency backlog, retention và destruction quyết định sau đó.
+- `SUSPEND_REQUESTED`, `SUSPEND_PROVIDER_CALL`, `SUSPEND_CONFIRMED`, or `SUSPEND_RECONCILIATION_REQUIRED`.
+- Revoked IAM grants/sessions/tokens and negative-check effectiveness.
+- Denied new Sign/Encrypt attempts, retries, and source principals.
+- Provider key state drift and replica inconsistencies.
+- Time-bounded legacy Decrypt/Verify exceptions granted.
+- Policy/registry versions and authorizers/approvers.
+- Successor creation, cutover, rewrap/re-encrypt, and trust publication.
+- Resume proposals, evidence reviews, approvals, provider enablement, and post-enable tests.
+- Backup restore tests, key dependency backlogs, retention, and subsequent destruction decisions.
 
-### 14.3. Đối chiếu KMS và application audit
+### 14.3. Correlating KMS and application audits
 
-KMS có thể biết **workload gọi Decrypt trên KEK nào**, nhưng không biết **người dùng cuối có quyền xem invoice hay không**. Để điều tra:
+KMS may know **which workload called Decrypt on which KEK**, without knowing **whether an end user was authorized to view an invoice**. To investigate:
 
 ~~~text
 API request / authenticated user / tenant
@@ -871,205 +871,205 @@ KMS request ID + workload principal + key ref + operation
 Encrypted object ID / key version / incident timeline
 ~~~
 
-**Cần correlation ID và audit metadata đã phân loại** ở hai phía. Không dùng raw key bytes để nối log.
+**You need correlation IDs and classified audit metadata** on both sides. Never use raw key bytes to link logs.
 
-### 14.4. Metrics hữu ích
+### 14.4. Useful metrics
 
-- Thời gian từ `DETECTED` tới `SUSPEND_REQUESTED` rồi `CONFIRMED`.
-- Số provider operations bị chặn sau thời điểm suspend.
-- Số node/cache/sessions chưa cập nhật key-use policy.
-- KMS `AccessDenied`, Sign/Decrypt/Unwrap bất thường.
-- Số wrapped DEKs hoặc ciphertexts phụ thuộc KEK suspended.
-- Tỷ lệ new writes đã chuyển sang key successor.
-- Số verifier còn tin signer cũ ngoài policy.
-- Số incident quá thời hạn review, không có owner.
-- DR restore failures do key disable.
-- Số trường hợp **state drift** giữa registry và provider.
+- Time from `DETECTED` to `SUSPEND_REQUESTED` to `CONFIRMED`.
+- Provider operations blocked after suspension time.
+- Nodes/caches/sessions not yet updated to the new key-use policy.
+- KMS `AccessDenied` and anomalous Sign/Decrypt/Unwrap counts.
+- Wrapped DEKs or ciphertexts dependent on a suspended KEK.
+- Percentage of new writes moved to the successor key.
+- Verifiers still trusting an old signer outside policy.
+- Incidents past review deadline or lacking an owner.
+- DR restore failures caused by key disabling.
+- Cases of **state drift** between registry and provider.
 
-**Không chỉ đo số nút “Suspend” đã được bấm.** Kết quả cần đo **hiệu lực bảo mật và ảnh hưởng hệ thống**.
+**Do not measure only how many times “Suspend” was clicked.** Measure **security effectiveness and system impact**.
 
-## 15. Kiểm thử: chứng minh suspend có hiệu lực
+## 15. Testing: proving suspension works
 
-| Kịch bản | Kết quả kỳ vọng |
+| Scenario | Expected result |
 | --- | --- |
-| Key đang Active, approval hợp lệ | Ghi intent và audit, provider disable, xác nhận state mới. |
-| Approval thiếu hoặc sai actor | **Deny**, không gọi provider. |
-| Request key ref khác canonical registry/provider | **Deny**, không đổi state. |
-| Hai operators suspend cùng key | CAS ngăn ghi đè; retry idempotent. |
-| Gọi provider disable thành công, DB finalize fail | Giữ intent/reconcile, không báo thành công giả. |
-| KMS timeout sau disable | Retry kiểm provider state, không delete key. |
-| Provider đang PendingDeletion hoặc không hỗ trợ disable | Báo không phù hợp, không giả vờ Suspended. |
-| Principal sai gọi Sign sau suspend | **Bị từ chối** theo cơ chế được triển khai. |
-| Principal sai gọi Decrypt/Unwrap sau suspend | Bị từ chối nếu scope yêu cầu; audit đúng. |
-| App còn DEK cache | Kiểm invalidate/cache TTL; không giả định KMS disable chặn hết. |
-| Ledger Verify chữ ký S1 offline | Vẫn có thể Verify toán học; trust policy quyết định acceptance. |
-| JWT/JWKS cache còn public key cũ | Có cập nhật revocation/TTL/monotonic version theo policy. |
-| KEK disabled trong khi DB còn wrapped DEKs | Có cảnh báo availability/DR và read policy rõ. |
-| KMS provider disable chưa propagate | Chưa tuyên bố chặn toàn hệ thống; containment bổ sung. |
-| Incident chứng minh raw signing key bị lộ | **Không resume**, chuyển rotate/revoke + trust update. |
-| False positive với bằng chứng đáng tin | Resume theo workflow approval riêng và kiểm cryptoperiod. |
-| Key đã retired/expired | Không bật new Sign/Encrypt chỉ vì đóng incident. |
-| DR restore snapshot trước suspend | Không hồi sinh policy/trust/key state cũ. |
-| Log/trace/audit được quét | Không chứa raw key, credentials hoặc plaintext. |
-| Legacy read exception hết hạn | Từ chối, không giữ bypass vĩnh viễn. |
+| Key Active, valid approval | Records intent and audit, provider disables, confirms new state. |
+| Missing approval or wrong actor | **Deny**, no provider call made. |
+| Requested key ref differs from canonical registry/provider | **Deny**, state unchanged. |
+| Two operators suspend the same key | CAS prevents overwrite; retry is idempotent. |
+| Provider disable succeeds, DB finalize fails | Retains intent/reconciles, does not report false success. |
+| KMS timeout after disable | Retries checking provider state; does not delete key. |
+| Provider in PendingDeletion or disable unsupported | Reports unsuitable, does not pretend Suspended. |
+| Unauthorized principal calls Sign after suspend | **Rejected** by enforced mechanism. |
+| Unauthorized principal calls Decrypt/Unwrap after suspend | Rejected if scope requires; properly audited. |
+| App holds DEK cache | Verify invalidation/cache TTL; never assume KMS disable blocks all. |
+| Ledger verifies S1 signature offline | Can still verify mathematically; trust policy governs acceptance. |
+| JWT/JWKS cache still holds old public key | Revocation/TTL/monotonic version updated per policy. |
+| KEK disabled while DB holds wrapped DEKs | Availability/DR warning and clear read policy. |
+| KMS provider disable not yet propagated | Do not claim system-wide block; add containment. |
+| Incident confirms raw signing key leaked | **Do not resume**; rotate/revoke + update trust. |
+| False positive with reliable evidence | Resume via separate approval workflow and check cryptoperiod. |
+| Key retired/expired | Do not re-enable new Sign/Encrypt merely on incident closure. |
+| DR restores pre-suspend snapshot | Does not resurrect old policy/trust/key state. |
+| Logs/traces/audits scanned | Contain no raw keys, credentials, or plaintext. |
+| Legacy read exception expires | Denied; no permanent bypass remains. |
 
-### 15.1. Unit test chưa đủ
+### 15.1. Unit tests are not enough
 
-Một unit test có thể chứng minh coordinator gọi `provider.disable()` và chuyển `SUSPENDED` trong mock. Nhưng không chứng minh **IAM principal thực tế bị chặn**, session/caches đã invalidated hoặc PKI verifiers ngừng tin khóa đó.
+A unit test can verify the coordinator calls `provider.disable()` and transitions to `SUSPENDED` in a mock. It does not prove **real IAM principals are blocked**, sessions/caches were invalidated, or PKI verifiers stopped trusting that key.
 
-Với production, cần **integration/negative tests được phê duyệt** trên key tài nguyên an toàn, đúng môi trường và scope. **Không thử disable hoặc Sign/Decrypt production ngoài quyền và kế hoạch đã phê duyệt**.
+For production, run **approved integration/negative tests** on safe key resources in the right environment and scope. **Never test disabling or Sign/Decrypt in production outside approved authority and plans.**
 
-### 15.2. Read-only legacy không tự động an toàn
+### 15.2. Read-only legacy is not automatically safe
 
-Nếu suspending KEK vì **một actor bị lạm dụng**, để các actor khác decrypt theo policy có thể được chấp thuận. Nếu chính **KEK đã compromise**, giữ legacy Unwrap không mặc định an toàn. Tất cả exception phải gắn **incident, actor, purpose, TTL và audit**.
+If suspending a KEK due to **one abused actor**, letting other actors decrypt under policy may be acceptable. If the **KEK itself was compromised**, keeping legacy Unwrap open is not safe by default. Every exception must carry **incident, actor, purpose, TTL, and audit**.
 
-## 16. Tình huống thực tế: Billing, Payment và Ledger
+## 16. Real-world scenarios: Billing, Payment, and Ledger
 
-Giả sử một nền tảng có:
+Assume a platform has:
 
-- **Billing Service:** mã hóa hóa đơn bằng AES-256-GCM; DEK do KMS sinh và bọc bằng KEK-Billing.
-- **Payment Service:** ký payment events bằng private Ed25519 key S1 nằm trong KMS/HSM.
-- **Ledger Service:** Verify các payment events bằng public key S1/S2 đã được xác thực trong trust registry; kiểm quyền và chống replay.
+- **Billing Service:** encrypts invoices with AES-256-GCM; DEKs generated by KMS and wrapped under KEK-Billing.
+- **Payment Service:** signs payment events using private Ed25519 key S1 in KMS/HSM.
+- **Ledger Service:** verifies payment events using public keys S1/S2 authenticated in a trust registry; checks authorization and prevents replay.
 
-### 16.1. Tình huống A – Nghi sai IAM trên Billing KEK
+### 16.1. Scenario A – Suspected IAM misconfiguration on Billing KEK
 
-SOC phát hiện principal thử nghiệm có `DecryptDataKey` trên Billing production KEK. Chưa có bằng chứng raw KEK bị lộ.
+SOC detects a test principal holding `DecryptDataKey` on the Billing production KEK. No evidence of raw KEK leakage yet.
 
-**Containment phù hợp:**
+**Appropriate containment:**
 
-1. Chặn grants/session của principal thử nghiệm; sửa policy/assume-role path.
-2. Tạm đình chỉ quyền Unwrap ngoài workload được phép hoặc disable KEK nếu rủi ro yêu cầu.
-3. Đối chiếu provider audit để xác định đã có lượt `DecryptDataKey` thành công nào.
-4. Kiểm plaintext DEK có được trả về non-prod/log/cache không.
-5. Đánh giá tỷ lệ Billing operations cần KEK; triển khai key successor/DR nếu cần.
-6. Test principal test không thể gọi KMS production và data authorization vẫn chặn tenant sai.
-7. Quyết định resume hay rotate theo bằng chứng; không coi revoke IAM là đã “xóa” mọi DEK từng trả ra.
+1. Block grants/sessions of the test principal; fix policy/assume-role paths.
+2. Temporarily suspend Unwrap permissions outside authorized workloads, or disable the KEK if risk demands.
+3. Inspect provider audits to find any successful `DecryptDataKey` calls.
+4. Check whether plaintext DEKs were returned to non-prod/logs/caches.
+5. Assess the share of Billing operations requiring that KEK; prepare key successor/DR if needed.
+6. Test that the test principal cannot call production KMS and data authorization still blocks wrong tenants.
+7. Decide whether to resume or rotate based on evidence; never treat IAM revocation as “deleting” any DEKs already returned.
 
-**Điểm cần nhớ:** Nếu chỉ disable KEK, Billing có thể không đọc được hóa đơn cũ, trong khi DEK đã cache vẫn có thể được dùng. Biện pháp cần kết hợp **provider policy, app cache, audit và availability**.
+**Key point:** Merely disabling the KEK may stop Billing from reading old invoices while cached DEKs remain usable. Controls must combine **provider policy, app caches, auditing, and availability**.
 
-### 16.2. Tình huống B – Payment Sign bất thường
+### 16.2. Scenario B – Anomalous Payment Sign activity
 
-Một workload cũ bất ngờ gọi `Sign(S1)`. Không rõ private key S1 có bị lộ ngoài HSM hay không.
+A legacy workload unexpectedly invokes `Sign(S1)`. Unknown whether private key S1 leaked outside the HSM.
 
 **Runbook:**
 
-1. Suspend Sign S1 hoặc chặn principal lạ theo severity.
-2. Giữ audit KMS request IDs và signed event IDs đã được phân loại.
-3. Kiểm tra S1 **non-exportable** và những đường import/backup có liên quan.
-4. Chuẩn bị S2 signer; Ledger nhận public key S2 qua trusted registry.
-5. Điều tra các chữ ký S1 đã được chấp nhận, kiểm issuer/tenant/authorization và replay.
-6. Nếu chứng minh chỉ là job cũ không phép nhưng key material không bị compromise, cân nhắc resume có approval; nếu có nguy cơ lộ, **revoke/rotate và chặn acceptance**.
+1. Suspend Sign S1 or block the unknown principal based on severity.
+2. Preserve KMS audit request IDs and classified signed event IDs.
+3. Verify S1 is **non-exportable** and inspect related import/backup paths.
+4. Prepare signer S2; have Ledger ingest public key S2 via trusted registry.
+5. Investigate accepted S1 signatures; verify issuer/tenant/authorization and replays.
+6. If proven to be merely an unauthorized legacy job with uncompromised key material, consider an approved resume; if leakage risk exists, **revoke/rotate and block acceptance**.
 
-**Điểm cần nhớ:** Disable private key chỉ chặn Sign ở một ranh giới KMS; **Verifier vẫn có thể chấp nhận chữ ký S1** nếu trust policy chưa đổi.
+**Key point:** Disabling a private key blocks Sign at one KMS boundary; **verifiers can still accept S1 signatures** until trust policy changes.
 
-### 16.3. Tình huống C – KEK sai usage khi rotate
+### 16.3. Scenario C – Misused KEK during rotation
 
-Billing chuẩn bị chuyển KEK v3 → v4. Một pipeline tiếp tục tạo wrapped DEK mới dưới v3 dù v3 đã hết originator-usage period.
+Billing is migrating KEK v3 → v4. A pipeline continues generating new wrapped DEKs under v3 even though v3's originator-usage period ended.
 
-**Cách xử lý:**
+**Remediation:**
 
-1. Chặn `GenerateDataKey/Wrap` mới dưới v3 bằng **policy enforce được**, chuyển writer sang v4.
-2. Duy trì legacy `Unwrap` dưới v3 theo policy nếu vẫn cần đọc dữ liệu cũ và key không compromise.
-3. Re-wrap DEKs sang v4 theo provider API hỗ trợ, dùng CAS khi cập nhật blob/key version.
-4. Đối soát archives/snapshots/DR trước khi disable toàn bộ v3.
-5. Không hủy v3 khi còn wrapped DEKs cần phục hồi.
-6. Kiểm metrics không còn new wraps dưới v3.
+1. Block new `GenerateDataKey/Wrap` under v3 via **enforceable policy** and move writers to v4.
+2. Maintain legacy `Unwrap` under v3 per policy if old data must still be read and the key is uncompromised.
+3. Re-wrap DEKs to v4 per supported provider API, using CAS when updating blobs/key versions.
+4. Reconcile archives/snapshots/DR before disabling v3 entirely.
+5. Do not destroy v3 while wrapped DEKs still need recovery.
+6. Monitor metrics until zero new wraps occur under v3.
 
-**Điểm cần nhớ:** Trường hợp này có thể phù hợp **retire originator usage**, không nhất thiết **DisableKey toàn bộ**.
+**Key point:** This situation fits **retiring originator usage**, not necessarily **disabling the entire key**.
 
-### 16.4. Tình huống D – Raw DEK bị lộ qua log
+### 16.4. Scenario D – Raw DEK leaked in logs
 
-Một bản log debug chứa plaintext DEK-A. Suspend KEK liên quan có thể giúp containment ở một số đường dùng, nhưng **không giải quyết sự cố material exposure**.
+A debug log contains plaintext DEK-A. Suspending the associated KEK may help contain certain paths, yet **does not resolve the material exposure incident**.
 
-Cần truy vết records được mã hóa bằng DEK-A, hạn chế truy cập ciphertext/log, sinh DEK mới, đánh giá **re-encrypt dữ liệu**, scan logs/archives theo retention và ghi nhận residual risk của dữ liệu lịch sử.
+Trace records encrypted with DEK-A, restrict ciphertext/log access, generate a new DEK, evaluate **re-encrypting data**, scan logs/archives per retention, and document residual risk for historical data.
 
-**Điểm cần nhớ:** **Đừng dùng state Suspended để đóng incident** khi bí mật đã được phân phối sai.
+**Key point:** **Never use the Suspended state to close an incident** when a secret was improperly distributed.
 
-## 17. Những sai lầm thường gặp
+## 17. Common mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Coi Suspend = Destroy | Dễ đưa ra quyết định mất dữ liệu không cần thiết hoặc báo sai bảo mật. | Phân biệt key usage state và material destruction. |
-| Coi Suspend = Revoke vĩnh viễn | Không có workflow review/resume hoặc không biết lúc nào cần rotate. | Có lifecycle transition, incident policy và owner. |
-| Chỉ đổi `status=SUSPENDED` trong DB | Caller đi thẳng tới KMS vẫn dùng key. | Provider/IAM policy enforcement, negative tests. |
-| Disable KEK để chỉ ngừng new writes | Decrypt old data có thể ngừng toàn bộ. | Per-operation policy/cutover nếu supported. |
-| Disable KEK rồi coi DEK cache vô hiệu | App vẫn giữ raw DEK trong RAM. | Cache invalidation/TTL, app controls. |
-| Disable signing key rồi coi Ledger không Verify | Offline public-key verification vẫn thực hiện. | Trust/acceptance/revocation rollout. |
-| Auto-enable theo timeout mà không review | Khóa compromised được dùng lại. | TTL chỉ để review; resume approval độc lập. |
-| Resume sau khi raw key đã lộ | Attacker vẫn có key material cũ. | Rotate/revoke và đánh giá dữ liệu/chữ ký lịch sử. |
-| Hủy KEK khi archive vẫn cần Unwrap | Backup không thể phục hồi. | Dependency scan và DR drill. |
-| Chỉ revoke một IAM grant | Principal có thể có role khác hoặc session còn hiệu lực. | Rà toàn bộ access paths và propagation. |
-| Coi KMS disable tức thì ở mọi replica | Một số vùng/nodes/cache còn dùng key. | Provider semantics và reconciliation/negative tests. |
-| Dùng alias thay canonical key ID | Suspend nhầm key hoặc bỏ sót material version. | Authoritative registry và provider identity matching. |
-| Để caller chọn key ID cần suspend | Dẫn đến denial of service/privilege abuse. | ApprovalGate, authorization, scope whitelist. |
-| Một người vừa đề xuất vừa tự resume root key | Mất separation of duties. | Dual control/quorum cho key nhạy cảm. |
-| Tin KMS `DescribeKey=Disabled` là toàn hệ an toàn | Không xét app caches, offline Verify, raw copies. | End-to-end validation và exposure analysis. |
-| Không có intent/CAS giữa registry và provider | State drift, retry gây hành vi sai. | State machine, transactional outbox, reconciliation. |
-| Không ghi incident ID/approval | Không truy ra lý do hoặc ai chịu trách nhiệm. | Typed audit metadata, immutable retention. |
-| Log raw DEK/KEK để debug Suspend | Tạo thêm một đường lộ key. | No-secret logging, metadata allowlist. |
-| Bật lại key sau DB restore | Hồi sinh quyền/trust đã revoked. | Reconcile với current incident/security state. |
-| Coi certificateHold là API chung | Client/CA có thể không hỗ trợ resume/revocation như tưởng. | Kiểm provider/PKI profile và acceptance semantics. |
-| Coi legacy-read luôn an toàn | Có thể tiếp tục cho attacker dùng key compromised. | Scope/TTL/approval theo loại incident. |
-| Dùng `kms:*` cho break-glass | Mở đường Decrypt/Export/Delete quá rộng. | JIT least privilege, quorum và audit. |
-| Đóng incident khi API disable trả success | Chưa biết mọi consumer và phiên đã bị chặn. | Negative tests, caches, audit, dependency metrics. |
-| Nhầm key expired với key có thể resume | Vi phạm cryptoperiod và key usage policy. | Kiểm state/cryptoperiod trước mọi resume. |
+| Treating Suspend = Destroy | Leads to unnecessary data loss or misreporting security. | Separate key usage state from material destruction. |
+| Treating Suspend = Permanent revoke | Lacks review/resume workflow or rotation triggers. | Establish lifecycle transitions, incident policy, and owners. |
+| Only setting `status=SUSPENDED` in DB | Callers hitting KMS directly keep using the key. | Provider/IAM policy enforcement, negative tests. |
+| Disabling KEK merely to halt new writes | Decrypting old data may fail completely. | Per-operation policy/cutover if supported. |
+| Disabling KEK and assuming DEK caches are dead | Apps still hold raw DEKs in RAM. | Cache invalidation/TTLs, app controls. |
+| Disabling signing key and assuming Ledger stops verifying | Offline public-key verification still succeeds. | Trust/acceptance/revocation rollout. |
+| Auto-enabling on timeout without review | Compromised keys get reused. | TTL triggers review only; resume requires independent approval. |
+| Resuming after raw key leaked | Attacker still holds old key material. | Rotate/revoke and evaluate historical data/signatures. |
+| Destroying KEK while archives still need Unwrap | Backups become unrecoverable. | Dependency scans and DR drills. |
+| Revoking only one IAM grant | Principal may hold other roles or active sessions. | Audit all access paths and propagation. |
+| Assuming KMS disable is instant across all replicas | Some regions/nodes/caches still use the key. | Provider semantics and reconciliation/negative tests. |
+| Using alias instead of canonical key ID | Wrong key suspended or material versions missed. | Authoritative registry and provider identity matching. |
+| Letting callers choose which key ID to suspend | Leads to denial of service/privilege abuse. | ApprovalGate, authorization, scope allowlist. |
+| Same person proposes and resumes a root key | Violates separation of duties. | Dual control/quorum for sensitive keys. |
+| Trusting KMS `DescribeKey=Disabled` means system-wide safety | Ignores app caches, offline Verify, raw copies. | End-to-end validation and exposure analysis. |
+| No intent/CAS between registry and provider | State drift; retries behave wrongly. | State machines, transactional outbox, reconciliation. |
+| Omitting incident ID/approvals | Cannot trace rationale or accountability. | Typed audit metadata, immutable retention. |
+| Logging raw DEK/KEK while debugging Suspend | Creates a new key leak path. | No-secret logging, metadata allowlists. |
+| Re-enabling keys after DB restore | Resurrects revoked permissions/trust. | Reconcile against current incident/security state. |
+| Treating certificateHold as a universal API | Clients/CAs may not support resume/revocation as assumed. | Check provider/PKI profiles and acceptance semantics. |
+| Assuming legacy-read is always safe | May let attackers keep exploiting a compromised key. | Scope/TTL/approvals tailored to incident type. |
+| Granting `kms:*` for break-glass | Opens overly broad Decrypt/Export/Delete paths. | JIT least privilege, quorum, and audit. |
+| Closing incident when disable API returns success | Unknown whether all consumers and sessions are blocked. | Negative tests, caches, audits, dependency metrics. |
+| Confusing expired keys with resumable keys | Violates cryptoperiod and key usage policies. | Check state/cryptoperiod before any resume. |
 
-## 18. Checklist khi Suspend key
+## 18. Checklist when suspending a key
 
-1. **Định danh:** key ID/version/canonical resource, owner, domain, purpose được xác minh chưa?
-2. **Lý do:** incident, policy exception hoặc bảo trì nào yêu cầu suspend?
-3. **Exposure:** raw secret đã/được đánh giá có thể lộ, hay chỉ sai credential/grant?
-4. **Operation:** cần chặn Sign, Encrypt, Wrap, Decrypt, Unwrap, Verify hay tất cả?
-5. **Principal:** ai đang có quyền và những role/grant/session nào phải revoke?
-6. **Mode thực thi:** suspend ở app/policy, IAM hay key object? Có đường bypass không?
-7. **Provider semantics:** API disable có chặn operation nào, có thể enable lại không?
-8. **Dependencies:** DEKs, ciphertext, signers, consumers, backups, replica, DR đã được inventory chưa?
-9. **Availability:** tác động tới online decrypt, Sign, latency, RPO/RTO được đánh giá chưa?
-10. **Approval:** actor/approver độc lập và scope/incident được xác thực chưa?
-11. **Intent:** có CAS/status `SUSPEND_REQUESTED` và audit trước provider call chưa?
-12. **Fail closed:** các caller có deny new operations khi intent xuất hiện không?
-13. **Provider verification:** đã xác minh canonical identity và state thực tế chưa?
-14. **Negative tests:** principal/key/tenant sai còn gọi được crypto operation không?
-15. **Cache/session:** cached DEKs, JWT/JWKS, sessions và HSM replicas được xử lý chưa?
-16. **Audit:** event, actor, reason, policy version và correlation ID được ghi mà không lộ secret chưa?
-17. **Monitoring:** có alert key use tiếp diễn và state drift sau suspend không?
-18. **Investigation:** đã đối chiếu KMS Sign/Decrypt/Unwrap với application authorization chưa?
-19. **Successor:** có cần key mới, re-wrap/re-encrypt/re-sign hoặc trust update không?
-20. **Cryptoperiod:** key có còn nằm trong period cho new-use nếu dự kiến resume không?
-21. **Resume criteria:** có đủ evidence, owner, độc lập approval và kiểm thử sau enable không?
-22. **Revocation:** nếu compromise xác nhận, đã chuyển từ suspend sang rotate/revoke chưa?
-23. **Backups/DR:** snapshot sau restore có hồi sinh policy/key state cũ không?
-24. **No destructive shortcut:** có tránh hủy key khi chưa kiểm retention/dependencies không?
-25. **Review date:** ai xem lại incident nếu vẫn suspended và vào lúc nào?
-26. **Residual risk:** những plaintext/chữ ký đã có thể bị attacker lấy trước containment được ghi nhận chưa?
+1. **Identification:** Are key ID/version/canonical resource, owner, domain, and purpose verified?
+2. **Reason:** Which incident, policy exception, or maintenance requires suspension?
+3. **Exposure:** Has raw secret leakage been confirmed/assessed, or is it only credential/grant misuse?
+4. **Operations:** Must Sign, Encrypt, Wrap, Decrypt, Unwrap, Verify, or all operations be blocked?
+5. **Principals:** Who holds permissions and which roles/grants/sessions must be revoked?
+6. **Enforcement mode:** Suspend at app/policy, IAM, or key object? Are bypass paths closed?
+7. **Provider semantics:** Which operations does the disable API block, and can it be re-enabled?
+8. **Dependencies:** Are DEKs, ciphertexts, signers, consumers, backups, replicas, and DR inventoried?
+9. **Availability:** Is impact on online decrypt, Sign, latency, and RPO/RTO assessed?
+10. **Approval:** Are actor/independent approver and scope/incident authenticated?
+11. **Intent:** Are CAS/`SUSPEND_REQUESTED` status and audit recorded prior to the provider call?
+12. **Fail closed:** Do callers deny new operations as soon as intent appears?
+13. **Provider verification:** Are canonical identity and actual provider state confirmed?
+14. **Negative tests:** Can wrong principals/keys/tenants still invoke crypto operations?
+15. **Caches/sessions:** Are cached DEKs, JWT/JWKS, sessions, and HSM replicas handled?
+16. **Audit:** Are event, actor, reason, policy version, and correlation ID logged without leaking secrets?
+17. **Monitoring:** Are alerts active for ongoing key use and state drift after suspend?
+18. **Investigation:** Are KMS Sign/Decrypt/Unwrap events correlated with application authorization?
+19. **Successor:** Is a new key, re-wrap/re-encrypt/re-sign, or trust update needed?
+20. **Cryptoperiod:** Is the key still within its new-use period if resume is anticipated?
+21. **Resume criteria:** Are evidence, owner, independent approval, and post-enable tests defined?
+22. **Revocation:** If compromise is confirmed, has suspension transitioned to rotate/revoke?
+23. **Backups/DR:** Could restored snapshots resurrect old policies/key states?
+24. **No destructive shortcuts:** Was key destruction avoided before checking retention/dependencies?
+25. **Review date:** Who reviews the incident if it remains suspended, and when?
+26. **Residual risk:** Are plaintexts/signatures potentially taken prior to containment documented?
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-1. **Suspend key** là trạng thái nghiệp vụ hay một API duy nhất tồn tại trên mọi KMS?
-2. Vì sao suspend có thể là bước containment tốt nhưng không bảo đảm một secret đã lộ trở lại bí mật?
-3. **Disable key object** khác **revoke IAM grant** ở điểm nào?
-4. Nếu chỉ muốn cấm Encrypt mới nhưng cần Decrypt cũ, vì sao disable toàn bộ KEK có thể không phù hợp?
-5. Nếu app đã cache DEK rõ, lệnh disable KEK có chắc chặn mọi Decrypt không?
-6. Vì sao offline Verify bằng public S1 vẫn có thể chạy khi private S1 bị disable trong HSM?
-7. Khi nào nên chọn suspend, và khi nào cần rotate/revoke ngay?
-8. Điều gì xảy ra nếu hủy KEK trước khi biết backup nào vẫn cần nó?
-9. Tại sao cần **canonical resource ID** thay vì alias khi đình chỉ key?
-10. Vì sao phải có `SUSPEND_REQUESTED` thay vì chỉ ACTIVE và SUSPENDED?
-11. Khi provider disable thành công nhưng registry CAS thất bại, runbook cần làm gì?
-12. Một lời gọi provider báo `Disabled` đủ để tuyên bố tất cả sessions/replicas đã bị chặn chưa?
-13. Người có quyền suspend khẩn cấp có nên được tự resume một key nghi compromise không?
-14. Những bằng chứng nào cần có trước khi resume?
-15. Suspend có làm thay đổi cryptoperiod hoặc kéo dài validity của key không?
-16. Nếu raw DEK bị lộ, re-wrap DEK dưới KEK mới có chữa được không?
-17. Nếu raw KEK bị lộ, vì sao phải đánh giá cả các wrapped DEKs cũ?
-18. Nếu private signer bị lộ, cần sửa cả signer và verifier như thế nào?
-19. Nếu chỉ KMS credential bị lộ, tại sao phải điều tra Sign/Decrypt/Unwrap history?
-20. KMS/HSM non-exportable key có thể bị lạm dụng mà không cần export như thế nào?
-21. Vì sao cần đối chiếu application audit và provider audit?
-22. Những dữ liệu nào audit được phép chứa, và những secrets nào tuyệt đối không nên ghi?
-23. Một DR snapshot có thể hồi sinh rủi ro đã bị suspend như thế nào?
-24. Vì sao mỗi sự kiện suspend phải có owner, review deadline và residual-risk assessment?
-25. Negative test nào cho thấy suspension thật sự hiệu lực ở **điểm dùng khóa**?
-26. Điểm khác biệt giữa **suspend key**, **retire key** và **crypto-shredding** là gì?
+1. Is **Suspend key** a business/policy state or a single identical API across all KMSs?
+2. Why can suspension be a good containment step without guaranteeing an exposed secret becomes secret again?
+3. How does **disabling a key object** differ from **revoking an IAM grant**?
+4. If you only want to forbid new Encrypt while needing legacy Decrypt, why might disabling the whole KEK be unsuitable?
+5. If an app already cached a plaintext DEK, does disabling the KEK definitely block all Decrypt calls?
+6. Why can offline Verify with public S1 still run when private S1 is disabled in the HSM?
+7. When should you choose suspension, and when must you rotate/revoke immediately?
+8. What happens if a KEK is destroyed before knowing which backups still depend on it?
+9. Why is a **canonical resource ID** needed rather than an alias when suspending a key?
+10. Why have `SUSPEND_REQUESTED` instead of only ACTIVE and SUSPENDED?
+11. When provider disable succeeds yet the registry CAS fails, what must the runbook do?
+12. Is a provider response reporting `Disabled` enough to declare all sessions/replicas blocked?
+13. Should someone authorized for emergency suspension be allowed to unilaterally resume a key suspected of compromise?
+14. What evidence is required before resuming?
+15. Does suspension change a key's cryptoperiod or extend its validity?
+16. If a raw DEK leaked, does re-wrapping the DEK under a new KEK fix it?
+17. If a raw KEK leaked, why must old wrapped DEKs also be evaluated?
+18. If a private signer leaked, how must both the signer and verifiers be updated?
+19. If only a KMS credential leaked, why must Sign/Decrypt/Unwrap history be investigated?
+20. How can a non-exportable KMS/HSM key be abused without exporting it?
+21. Why must application audits and provider audits be correlated?
+22. Which data is allowed in audits, and which secrets must never be logged?
+23. How can a DR snapshot resurrect risks that were suspended?
+24. Why must every suspension event have an owner, review deadline, and residual-risk assessment?
+25. Which negative tests show suspension is truly enforced at **key-usage points**?
+26. What are the differences among **suspend key**, **retire key**, and **crypto-shredding**?
 
-**Ghi nhớ:** **Suspend key** là **biện pháp tạm đình chỉ quyền sử dụng hoặc trạng thái key object nhằm cô lập rủi ro**, không phải phương pháp khôi phục bí mật đã lộ. Muốn triển khai an toàn cần biết **key type, operation, canonical key identity, IAM/provider semantics, cryptoperiod, cache, public verifier trust, data/backup dependencies**, cùng **approval, state machine, CAS, reconciliation, audit và negative tests**. **Resume** chỉ phù hợp khi key **vẫn còn đáng tin và được phê duyệt sử dụng**; nếu material compromise hoặc policy không còn chấp nhận, phải chuyển sang **revoke/rotate/re-encrypt/trust update** theo đúng loại khóa. Chỉ khi đánh giá được cả **hiệu lực containment, khả năng phục hồi và rủi ro lịch sử**, trạng thái suspend mới có giá trị bảo mật thực tế.
+**Key takeaway:** **Suspend key** is a **measure to temporarily halt usage permissions or key-object state to isolate risk**, not a method to restore confidentiality to an exposed secret. Safe implementation requires knowing **key types, operations, canonical key identities, IAM/provider semantics, cryptoperiods, caches, public verifier trust, and data/backup dependencies**, alongside **approvals, state machines, CAS, reconciliation, auditing, and negative tests**. **Resuming** is appropriate only when a key **remains trustworthy and approved for use**; if material compromise occurs or policy no longer accepts it, transition to **revoke/rotate/re-encrypt/trust update** tailored to the key type. Only when **containment effectiveness, recoverability, and historical risk** are all evaluated does suspension deliver real security value.

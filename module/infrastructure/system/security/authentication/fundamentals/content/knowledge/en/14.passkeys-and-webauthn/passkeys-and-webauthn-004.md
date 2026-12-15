@@ -1,131 +1,131 @@
-# Public key credential
+# Public Key Credentials
 
-## 1. Public key credential là gì?
+## 1. What Is a Public Key Credential?
 
-**Public key credential (credential khóa công khai)** là credential dựa trên mật mã bất đối xứng. Credential gắn một danh tính hoặc tài khoản với một cặp khóa: **khóa riêng (private key)** được giữ bởi chủ thể hoặc authenticator, còn **khóa công khai (public key)** được bên xác minh lưu để kiểm tra bằng chứng được tạo bằng khóa riêng.
+A **public key credential** is a credential based on asymmetric cryptography. The credential binds an identity or account to a key pair: the **private key** is held by the subject or authenticator, while the **public key** is stored by the verifier to check proofs created with the private key.
 
-Trong đăng nhập bằng passkey/WebAuthn, trình duyệt và authenticator dùng credential khóa công khai để chứng minh quyền kiểm soát khóa riêng đã đăng ký với một relying party (RP). Khi đăng ký, authenticator tạo credential và RP nhận credential ID cùng public key. Khi xác thực, RP phát challenge mới; authenticator ký dữ liệu xác thực bằng private key; RP kiểm tra chữ ký bằng public key đã lưu.
+In passkey/WebAuthn sign-in, the browser and authenticator use public key credentials to prove control over a private key registered with a relying party (RP). During registration, the authenticator generates the credential and the RP receives the credential ID and public key. During authentication, the RP issues a fresh challenge; the authenticator signs the authentication data with the private key; the RP checks the signature against the stored public key.
 
-Điểm quan trọng: **private key không được gửi đến RP trong luồng WebAuthn thông thường**. RP không cần biết hoặc lưu bí mật có thể dùng để giả chữ ký của authenticator. Nếu cơ sở dữ liệu chỉ chứa public key bị lộ, attacker không thể từ public key tính ngược private key trong điều kiện thuật toán và độ dài khóa được chọn an toàn.
+Crucially: **the private key is never sent to the RP in a normal WebAuthn flow**. The RP does not need to know or store a secret that could forge the authenticator's signature. If a database containing only public keys is leaked, an attacker cannot compute the private key from the public key under properly chosen algorithms and key sizes.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **Private key** | Tạo chữ ký hoặc bằng chứng mật mã; cần được bảo vệ trong authenticator/secure storage. |
-| **Public key** | Xác minh chữ ký; có thể lưu phía RP. |
-| **Credential ID** | Định danh credential để RP tìm đúng public key và metadata. |
-| **Authenticator** | Tạo, lưu và sử dụng private key theo chính sách của thiết bị. |
-| **Relying party (RP)** | Đăng ký credential, phát challenge và xác minh response. |
-| **User/account binding** | Liên kết credential với đúng tài khoản và tenant. |
+| **Private key** | Generates signatures or cryptographic proofs; must be protected in the authenticator/secure storage. |
+| **Public key** | Verifies signatures; can be stored on the RP side. |
+| **Credential ID** | Identifies the credential so the RP can find the matching public key and metadata. |
+| **Authenticator** | Creates, stores, and uses the private key according to device policy. |
+| **Relying party (RP)** | Registers credentials, issues challenges, and verifies responses. |
+| **User/account binding** | Links the credential to the right account and tenant. |
 
-Public key credential không đồng nghĩa với một chứng chỉ số X.509. WebAuthn thường đăng ký public key trực tiếp cho một RP bằng credential ID và metadata. Trong PKI truyền thống, public key có thể nằm trong certificate được CA ký và xác nhận các thuộc tính danh tính theo chính sách cấp chứng chỉ. Hai mô hình cùng dùng mật mã khóa công khai nhưng có cách xác lập danh tính, phân phối khóa và quản lý tin cậy khác nhau.
+A public key credential is not synonymous with an X.509 digital certificate. WebAuthn typically registers a public key directly with an RP using a credential ID and metadata. In traditional PKI, a public key may reside inside a certificate signed by a CA asserting identity attributes per certificate issuance policy. Both models use asymmetric cryptography, yet they differ in how identity is established, how keys are distributed, and how trust is managed.
 
-Trong module `SECURITY_AUTHENTICATION_FUNDAMENTALS`, public key credential là nền tảng mật mã của passkey: nó giúp xác thực chống phishing khi RP kiểm tra đúng challenge, origin và RP ID; đồng thời vẫn cần quản lý enrollment, session, authorization và recovery.
+In the `SECURITY_AUTHENTICATION_FUNDAMENTALS` module, public key credentials form the cryptographic foundation of passkeys: they enable phishing-resistant authentication when the RP properly checks challenge, origin, and RP ID, while still requiring sound management of enrollment, sessions, authorization, and recovery.
 
-## 2. Mô hình khóa công khai và chữ ký số
+## 2. Public-Key Model and Digital Signatures
 
-Mật mã bất đối xứng sử dụng một cặp khóa có quan hệ toán học. Bên giữ private key tạo chữ ký trên dữ liệu; bên có public key kiểm tra chữ ký. Với chữ ký số đúng chuẩn:
+Asymmetric cryptography uses a mathematically linked key pair. The holder of the private key generates a signature over data; anyone with the public key can verify that signature. For standards-compliant digital signatures:
 
-- Chỉ chủ thể có khả năng sử dụng private key tương ứng mới có thể tạo chữ ký hợp lệ, trong giả định khóa chưa bị lộ và thuật toán an toàn.
-- Bất kỳ bên nào có public key phù hợp đều có thể kiểm tra chữ ký.
-- Chữ ký ràng buộc với nội dung được ký; thay đổi dữ liệu sẽ làm kiểm tra thất bại.
-- Chữ ký **không mã hóa dữ liệu**. Nội dung được ký có thể vẫn công khai.
+- Only a party able to use the corresponding private key can produce a valid signature, assuming the key has not been compromised and the algorithm is secure.
+- Any party holding the matching public key can verify the signature.
+- The signature is bound to the signed content; altering the data causes verification to fail.
+- A signature **does not encrypt the data**. The signed content may remain public.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Authenticator
     participant R as Relying Party
-    Note over A: Giữ private key
-    Note over R: Lưu public key
-    R->>A: Challenge + ngữ cảnh xác thực
-    A->>A: Ký dữ liệu bằng private key
+    Note over A: Holds private key
+    Note over R: Stores public key
+    R->>A: Challenge + authentication context
+    A->>A: Sign data with private key
     A-->>R: Credential ID + assertion + signature
-    R->>R: Xác minh chữ ký bằng public key
-    R-->>A: Chấp nhận hoặc từ chối
+    R->>R: Verify signature with public key
+    R-->>A: Accept or reject
 ~~~
 
-Đây là sơ đồ khái niệm; WebAuthn định nghĩa chính xác dữ liệu và thứ tự xử lý. Không nên tự ký một chuỗi challenge tùy ý rồi coi đó là WebAuthn assertion.
+This is a conceptual diagram; WebAuthn specifies the exact data structures and processing order. Do not sign an arbitrary challenge string and treat it as a WebAuthn assertion.
 
-### 2.1. Vì sao public key có thể lưu ở server?
+### 2.1. Why Can Public Keys Be Stored on the Server?
 
-Public key được thiết kế để chia sẻ. RP có thể lưu public key cùng credential ID, user ID, tenant, thuật toán, trạng thái và metadata. Nếu attacker chỉ đọc được bản ghi public key, họ có thể biết một số thông tin định danh/metadata nhưng không thể tạo chữ ký hợp lệ nếu không có private key.
+Public keys are designed to be shared. An RP can store the public key along with credential ID, user ID, tenant, algorithm, status, and metadata. If an attacker only reads a public-key record, they may learn some identifier/metadata fields, but they cannot generate valid signatures without the private key.
 
-Điều này giảm tác động của một số vụ lộ cơ sở dữ liệu so với mô hình lưu mật khẩu dạng có thể kiểm tra bằng cách thử đoán. Tuy vậy, database vẫn cần bảo vệ vì có thể chứa thông tin cá nhân, liên kết tài khoản, credential ID và trạng thái thu hồi. Kẻ tấn công có quyền sửa dữ liệu có thể thay public key hoặc ánh xạ credential sang tài khoản khác nếu ứng dụng không bảo vệ tính toàn vẹn và quyền ghi.
+This reduces the blast radius of certain database leaks compared to storing passwords in a form testable by guessing. However, the database still requires protection because it may hold personal data, account links, credential IDs, and revocation state. An attacker with write access could swap a public key or remap a credential to another account if the application fails to protect integrity and write permissions.
 
-### 2.2. Chữ ký không chứng minh danh tính pháp lý
+### 2.2. Signatures Do Not Prove Legal Identity
 
-Một chữ ký đúng chứng minh rằng private key tương ứng đã được sử dụng để tạo chữ ký trên nội dung đó. Nó không tự chứng minh người cầm thiết bị là ai ngoài đời, private key được cấp cho đúng cá nhân hay tài khoản có quyền làm mọi thao tác.
+A valid signature proves that the corresponding private key was used to sign that content. By itself, it does not prove who is physically holding the device in the real world, whether the private key was issued to the right individual, or whether the account has permission to perform every action.
 
-Để gắn public key với một tài khoản, hệ thống cần quy trình **enrollment** đáng tin cậy. Nếu yêu cầu danh tính pháp lý hoặc tư cách nhân viên, còn cần identity proofing hoặc nguồn dữ liệu có thẩm quyền. Authentication bằng public key và identity proofing là hai việc riêng.
+To bind a public key to an account, the system needs a trustworthy **enrollment** process. If legal identity or employee status is required, identity proofing or an authoritative data source is also necessary. Public-key authentication and identity proofing are two separate concerns.
 
-## 3. Public key credential trong WebAuthn
+## 3. Public Key Credentials in WebAuthn
 
-WebAuthn là API chuẩn của trình duyệt cho phép RP đăng ký và xác thực credential khóa công khai. Credential được tạo theo phạm vi RP ID; browser kiểm soát origin và authenticator giữ private key. FIDO2 thường được dùng để chỉ hệ sinh thái gồm WebAuthn và CTAP, trong đó CTAP hỗ trợ giao tiếp với authenticator bên ngoài.
+WebAuthn is the standard browser API enabling RPs to register and authenticate public key credentials. Credentials are created scoped to an RP ID; the browser enforces origin, and the authenticator holds the private key. FIDO2 commonly refers to the ecosystem encompassing WebAuthn and CTAP, where CTAP handles communication with external authenticators.
 
-Một public key credential WebAuthn thường có:
+A WebAuthn public key credential typically includes:
 
-- **Credential ID:** byte string do authenticator tạo, được trả về khi đăng ký và dùng để chọn credential khi xác thực.
-- **Credential public key:** public key ở định dạng COSE_Key, gồm thuật toán và các tham số khóa cần thiết.
-- **Relying Party ID:** định danh phạm vi dịch vụ mà credential được tạo cho.
-- **User handle:** định danh opaque do RP cung cấp để gắn credential với tài khoản, đặc biệt hữu ích cho discoverable credential.
-- **Authenticator metadata:** ví dụ AAGUID, transports, sign counter, backup eligibility/state và các thông tin khác tùy response.
+- **Credential ID:** byte string generated by the authenticator, returned at registration and used to select the credential during authentication.
+- **Credential public key:** public key in `COSE_Key` format, containing key type, algorithm, and required key parameters.
+- **Relying Party ID:** identifier of the service scope for which the credential was created.
+- **User handle:** opaque identifier supplied by the RP to bind the credential to an account, especially useful for discoverable credentials.
+- **Authenticator metadata:** e.g., AAGUID, transports, sign counter, backup eligibility/state, and other fields depending on the response.
 
-Credential ID không phải public key và không phải secret xác thực. Biết credential ID không cho phép ký bằng private key. Tuy nhiên, credential ID có thể làm lộ dấu hiệu về tài khoản hoặc thiết bị, vì vậy cần hạn chế đưa vào log và giao diện không cần thiết.
+The credential ID is neither the public key nor an authentication secret. Knowing the credential ID does not allow signing with the private key. However, credential IDs can leak signals about accounts or devices, so keep them out of unnecessary logs and UI exposures.
 
-### 3.1. Discoverable và non-discoverable credential
+### 3.1. Discoverable and Non-Discoverable Credentials
 
-WebAuthn có credential có thể được authenticator tìm theo RP mà không cần RP chỉ định trước credential ID, gọi là **discoverable credential** (trước đây thường gọi resident credential). Điều này hỗ trợ đăng nhập không cần nhập username: authenticator cung cấp credential phù hợp, RP dùng credential ID/user handle để xác định tài khoản.
+WebAuthn supports credentials that an authenticator can locate by RP without the RP specifying credential IDs upfront, known as **discoverable credentials** (previously often called resident credentials). This enables sign-in without entering a username first: the authenticator offers matching credentials, and the RP uses the credential ID/user handle to identify the account.
 
-Với **non-discoverable credential**, RP thường cần xác định tài khoản trước và gửi danh sách credential ID được phép dùng trong request options.
+With **non-discoverable credentials**, the RP typically needs to identify the account first and provide a list of permitted credential IDs in the request options.
 
-| Loại | Luồng chọn credential | Điểm cần chú ý |
+| Type | Credential Selection Flow | Key Considerations |
 | --- | --- | --- |
-| Discoverable | Authenticator tìm credential theo RP ID; người dùng có thể chọn tài khoản. | Cần xử lý user handle và chống lộ thông tin tài khoản. |
-| Non-discoverable | RP xác định tài khoản rồi cung cấp credential ID phù hợp. | Cần tránh account enumeration ở bước nhập username. |
+| Discoverable | Authenticator locates credentials by RP ID; user can pick an account. | Must handle user handle properly and prevent account information leaks. |
+| Non-discoverable | RP identifies account first and provides matching credential IDs. | Must avoid account enumeration at the username entry step. |
 
-Discoverable không có nghĩa credential được công khai hoặc bất kỳ RP nào cũng có thể tìm thấy nó. RP ID và cơ chế của authenticator giới hạn phạm vi sử dụng.
+Discoverable does not mean the credential is public or that any arbitrary RP can find it. The RP ID and authenticator mechanisms restrict usage scope.
 
-## 4. Đăng ký public key credential
+## 4. Registering a Public Key Credential
 
-Đăng ký là bước tạo khóa và gắn public key với đúng tài khoản. Đây là điểm đặc biệt nhạy cảm: nếu attacker thêm public key của họ vào tài khoản nạn nhân, họ có thể đăng nhập hợp lệ về sau.
+Registration is the step of generating keys and binding the public key to the correct account. This is an especially sensitive point: if an attacker adds their public key to a victim's account, they can validly sign in later.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser
     participant A as Authenticator
     participant RP as Relying Party
-    U->>B: Yêu cầu thêm passkey
-    B->>RP: Bắt đầu đăng ký
-    RP->>RP: Xác định account, tạo challenge và flow
+    U->>B: Request to add passkey
+    B->>RP: Begin registration
+    RP->>RP: Identify account, generate challenge and flow
     RP-->>B: Creation options + challenge
     B->>A: navigator.credentials.create()
-    A->>A: Tạo cặp khóa, lưu private key
+    A->>A: Generate key pair, store private key
     A-->>B: Credential ID + public key + attestation data
     B->>RP: Registration response
-    RP->>RP: Kiểm tra challenge, origin, RP ID và cấu trúc
-    RP->>RP: Lưu public key và liên kết credential
-    RP-->>U: Hoàn tất đăng ký
+    RP->>RP: Verify challenge, origin, RP ID, and structure
+    RP->>RP: Store public key and link credential
+    RP-->>U: Registration complete
 ~~~
 
-Quy trình khái quát:
+General workflow:
 
-1. Xác định tài khoản đích bằng một phiên đã xác thực hoặc quy trình onboarding/proofing đáng tin cậy.
-2. Kiểm tra người dùng có quyền thêm authenticator hay không; với tài khoản nhạy cảm có thể yêu cầu step-up.
-3. Tạo challenge ngẫu nhiên, gắn với account, flow và thời hạn; lưu trạng thái ở phía server.
-4. Tạo options đăng ký, bao gồm RP ID, user ID không nhạy cảm, user name/display name, thuật toán chấp nhận, authenticator selection, chính sách user verification và các tùy chọn phù hợp.
-5. Browser gọi WebAuthn API; authenticator tạo credential và lưu private key theo chính sách thiết bị.
-6. RP xác minh response: loại client data, challenge, origin, RP ID hash, cấu trúc attested credential data, thuật toán và chính sách attestation nếu được yêu cầu.
-7. RP lưu credential ID, public key, user handle và metadata tối thiểu, liên kết với đúng account/tenant; tiêu thụ challenge.
+1. Identify the target account from an authenticated session or a trusted onboarding/proofing flow.
+2. Verify the user is authorized to add an authenticator; for sensitive accounts, require step-up authentication.
+3. Generate a random challenge bound to the account, flow, and expiry; store state server-side.
+4. Build registration options, including RP ID, non-sensitive user ID, username/display name, accepted algorithms, authenticator selection, user verification policy, and appropriate parameters.
+5. Browser calls the WebAuthn API; the authenticator creates the credential and stores the private key per device policy.
+6. RP verifies the response: client data type, challenge, origin, RP ID hash, attested credential data structure, algorithm, and attestation policy if required.
+7. RP stores the credential ID, public key, user handle, and minimal metadata bound to the right account/tenant; consumes the challenge.
 
-### 4.1. Attestation là gì?
+### 4.1. What Is Attestation?
 
-**Attestation** có thể cung cấp bằng chứng về nguồn gốc hoặc loại authenticator và cách credential được tạo, tùy định dạng attestation và chính sách RP. Nó khác assertion dùng khi đăng nhập: attestation xuất hiện trong một số luồng đăng ký, còn assertion chứng minh khả năng sử dụng credential trong một lần xác thực.
+**Attestation** can provide evidence about the provenance or type of authenticator and how the credential was created, depending on the attestation format and RP policy. It differs from an assertion used at sign-in: attestation appears in certain registration flows, whereas an assertion proves ability to use the credential during an authentication event.
 
-Không phải dịch vụ nào cũng cần attestation. Yêu cầu attestation quá cụ thể có thể giảm khả năng tương thích, tạo dấu vân tay thiết bị và thu thập dữ liệu không cần thiết. RP chỉ nên yêu cầu hoặc xác minh attestation khi có yêu cầu bảo đảm rõ ràng, đồng thời tuân thủ chính sách quyền riêng tư.
+Not every service needs attestation. Requiring overly specific attestation can reduce compatibility, create device fingerprints, and collect unnecessary data. The RP should request or verify attestation only when there is a clear assurance requirement, while adhering to privacy policies.
 
-### 4.2. Lưu trữ public key
+### 4.2. Storing the Public Key
 
-Một bản ghi minh họa:
+An illustrative record:
 
 ~~~json
 {
@@ -141,219 +141,219 @@ Một bản ghi minh họa:
 }
 ~~~
 
-Đây là cấu trúc ứng dụng minh họa, không phải schema bắt buộc của WebAuthn. Dữ liệu thực tế cần lưu đúng kiểu binary/COSE, phiên bản schema và metadata theo thư viện. Public key không cần mã hóa để giữ bí mật, nhưng kho dữ liệu cần kiểm soát quyền ghi, backup, audit và tenant isolation. Không được cho phép người dùng sửa public key của credential đã đăng ký chỉ bằng một API profile thông thường.
+This is an illustrative application structure, not a mandatory WebAuthn schema. Real implementations must store proper binary/COSE types, schema versions, and metadata required by the library. Public keys do not need to be encrypted for confidentiality, though the data store must enforce write access controls, backups, auditing, and tenant isolation. Users must never be allowed to overwrite a registered credential's public key via a regular profile API.
 
-## 5. Xác thực bằng public key credential
+## 5. Authenticating with a Public Key Credential
 
-Khi đăng nhập, RP phát challenge mới và client yêu cầu authenticator dùng credential đã đăng ký tạo assertion. Authenticator không gửi private key; nó trả credential ID, authenticator data, client data và chữ ký.
+At sign-in, the RP issues a fresh challenge and the client asks the authenticator to produce an assertion using a registered credential. The authenticator never sends the private key; it returns the credential ID, authenticator data, client data, and signature.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser
     participant A as Authenticator
     participant RP as Relying Party
-    U->>B: Chọn đăng nhập bằng passkey
-    B->>RP: Yêu cầu authentication options
-    RP->>RP: Tạo challenge mới và lưu flow
+    U->>B: Choose sign in with passkey
+    B->>RP: Request authentication options
+    RP->>RP: Generate fresh challenge and store flow
     RP-->>B: Request options
     B->>A: navigator.credentials.get()
-    A->>A: Xác minh người dùng theo policy
-    A->>A: Ký authenticator data và client data hash
+    A->>A: Verify user per policy
+    A->>A: Sign authenticator data and client data hash
     A-->>B: Assertion
     B->>RP: Credential ID + authenticatorData + clientDataJSON + signature
-    RP->>RP: Tra public key và xác minh response
-    RP->>RP: Kiểm tra trạng thái credential/account và consume challenge
-    RP-->>B: Kết quả xác thực
-    RP-->>U: Cấp session theo policy
+    RP->>RP: Look up public key and verify response
+    RP->>RP: Check credential/account status and consume challenge
+    RP-->>B: Authentication result
+    RP-->>U: Issue session per policy
 ~~~
 
-RP phải kiểm tra đầy đủ, không chỉ kiểm tra chữ ký:
+The RP must perform comprehensive verification, not just check the signature:
 
-1. client data type đúng với thao tác, thường là loại assertion WebAuthn.
-2. Challenge khớp giá trị RP đã phát, đúng flow, còn hạn và chưa được dùng.
-3. Origin thuộc danh sách origin được RP cho phép; xử lý chính sách cross-origin/top-origin nếu có.
-4. RP ID hash trong authenticator data đúng RP ID dự kiến.
-5. Credential ID đã đăng ký, public key thuộc đúng tài khoản và tenant.
-6. Chữ ký hợp lệ trên dữ liệu theo WebAuthn, thường là authenticatorData nối với SHA-256 của clientDataJSON, với thuật toán tương ứng public key/COSE.
-7. Các cờ UP (User Presence) và UV (User Verification) đáp ứng chính sách.
-8. Trạng thái tài khoản, credential, thời hạn và rủi ro hiện tại cho phép đăng nhập.
+1. Client data type matches the operation, typically the WebAuthn assertion type.
+2. Challenge matches the value issued by the RP, belongs to the right flow, is unexpired, and has not been used.
+3. Origin belongs to the RP's allowed origin list; enforce cross-origin/top-origin policies if applicable.
+4. RP ID hash in authenticator data matches the expected RP ID.
+5. Credential ID is registered, and the public key belongs to the right account and tenant.
+6. Signature is valid over the WebAuthn-specified data, typically `authenticatorData` concatenated with the SHA-256 hash of `clientDataJSON`, using the algorithm associated with the public key/COSE key.
+7. The UP (User Presence) and UV (User Verification) flags satisfy policy.
+8. Account status, credential status, expiry, and current risk permit sign-in.
 
-Thư viện WebAuthn server-side cần xử lý parsing, kiểm tra chữ ký và các quy tắc đặc tả. Không tự viết parser hoặc bỏ qua origin/challenge vì một test đơn giản đã thành công.
+A server-side WebAuthn library should handle parsing, signature verification, and specification rules. Never write custom parsers or skip origin/challenge checks just because a simple test passed.
 
-## 6. Các định dạng khóa và thuật toán
+## 6. Key Formats and Algorithms
 
-WebAuthn biểu diễn public key bằng **COSE_Key**, một cấu trúc được mã hóa theo CBOR, trong đó có thông tin về loại khóa, thuật toán và tham số. Các thuật toán thường gặp bao gồm:
+WebAuthn represents public keys using **COSE_Key**, a CBOR-encoded structure specifying key type, algorithm, and parameters. Common algorithms include:
 
-| Nhóm | Ví dụ | Lưu ý |
+| Family | Example | Notes |
 | --- | --- | --- |
-| Elliptic Curve | ES256 (ECDSA với P-256 và SHA-256) | Phải kiểm tra đúng curve và thuật toán được credential khai báo. |
-| RSA | RS256 (RSASSA-PKCS1-v1_5 với SHA-256) | Cần độ dài khóa và chính sách phù hợp; không tự suy thuật toán từ định dạng byte. |
-| Edwards curve | EdDSA, ví dụ Ed25519 trong môi trường hỗ trợ | Chỉ dùng khi client, authenticator và thư viện xác minh hỗ trợ theo đặc tả/chính sách. |
+| Elliptic Curve | ES256 (ECDSA with P-256 and SHA-256) | Must verify the exact curve and algorithm declared by the credential. |
+| RSA | RS256 (RSASSA-PKCS1-v1_5 with SHA-256) | Requires appropriate key length and policy; never guess algorithms from raw byte formats. |
+| Edwards curve | EdDSA, e.g. Ed25519 in supported environments | Use only when client, authenticator, and verification library support it per spec/policy. |
 
-RP nên chỉ chấp nhận thuật toán đã được đánh giá và hỗ trợ bởi hệ sinh thái mục tiêu. Không cho client tự chọn một thuật toán yếu hoặc thay đổi thuật toán khi xác minh. Public key phải được parse từ định dạng chuẩn và kiểm tra tham số, không nhận một chuỗi key tùy ý.
+The RP should accept only algorithms vetted and supported by its target ecosystem. Never allow the client to pick a weak algorithm or alter algorithms during verification. Public keys must be parsed from the standard format and validated for parameters rather than accepting arbitrary key strings.
 
-Chữ ký ECDSA có thể có cách biểu diễn cụ thể theo giao thức/định dạng, và thư viện phải chuyển đổi đúng khi dùng thư viện mật mã nền tảng. Không tự xử lý chuỗi chữ ký bằng cách giả định mọi thuật toán đều có cùng format.
+ECDSA signatures may follow protocol/format-specific encodings, and libraries must convert properly when calling underlying crypto libraries. Never process raw signature bytes assuming every algorithm shares the same encoding.
 
-## 7. User Presence, User Verification và mức bảo đảm
+## 7. User Presence, User Verification, and Assurance Levels
 
-Hai cờ thường gặp trong authenticator data:
+Two flags commonly found in authenticator data:
 
-| Cờ | Ý nghĩa | Giới hạn |
+| Flag | Meaning | Limitations |
 | --- | --- | --- |
-| **UP** | Có bằng chứng user presence/tương tác với authenticator. | Không nhất thiết chứng minh người dùng cụ thể đã được xác minh. |
-| **UV** | Authenticator thực hiện user verification cục bộ theo khả năng của nó, ví dụ PIN hoặc sinh trắc học. | Không chứng minh danh tính pháp lý, ý định cho mọi giao dịch hay dữ liệu sinh trắc học đã gửi cho RP. |
+| **UP** | Evidence of user presence/interaction with the authenticator. | Does not necessarily prove a specific user was verified. |
+| **UV** | Authenticator performed local user verification via its capability, e.g., PIN or biometrics. | Does not prove legal identity, intent for every transaction, or that biometric data was sent to the RP. |
 
-RP có thể yêu cầu UV cho tài khoản có rủi ro cao hoặc thao tác nhạy cảm. Nếu policy yêu cầu UV mà assertion không đáp ứng, RP cần từ chối hoặc dùng phương án thay thế đã được policy cho phép.
+The RP can require UV for high-risk accounts or sensitive operations. If policy requires UV and the assertion fails to meet it, the RP must reject or invoke a policy-approved alternative.
 
-Không nên gọi một thao tác chạm security key là MFA nếu không có phân tích yếu tố. Một passkey với user verification cục bộ có thể đáp ứng yêu cầu xác thực mạnh theo chính sách, nhưng khái niệm MFA và mức bảo đảm còn phụ thuộc cách credential, thiết bị và quy trình được triển khai.
+Do not label a simple security key tap as MFA without analyzing the factors. A passkey with local user verification can satisfy strong authentication requirements per policy, yet MFA classification and assurance level still depend on how credentials, devices, and workflows are deployed.
 
-## 8. Phạm vi RP ID và chống phishing
+## 8. RP ID Scope and Phishing Resistance
 
-Một lợi thế quan trọng của public key credential WebAuthn là credential được tạo cho **RP ID**, còn client data chứa **origin** của trang thực hiện thao tác. Browser và authenticator phối hợp ràng buộc credential vào phạm vi hợp lệ.
+A key advantage of WebAuthn public key credentials is that credentials are created for an **RP ID**, while client data includes the **origin** of the page performing the operation. The browser and authenticator coordinate to constrain credentials to valid scopes.
 
-Ví dụ:
+Example:
 
-- Website thật có origin `https://login.example.com` và RP ID `example.com`.
-- Attacker tạo trang `https://example-login.test` rồi yêu cầu người dùng đăng nhập.
-- Origin của trang giả không nằm trong phạm vi origin hợp lệ của RP thật.
-- Browser không cho dùng credential của `example.com` theo cách một trang giả có thể chuyển tiếp như OTP.
+- The real site has origin `https://login.example.com` and RP ID `example.com`.
+- An attacker creates `https://example-login.test` and prompts the user to sign in.
+- The fake site's origin is outside the valid origin scope of the real RP.
+- The browser prevents using `example.com`'s credential in a way a fake site could relay like an OTP.
 
-Điều này giúp chống phishing chuyển tiếp credential, nhưng không giải quyết:
+This protects against credential-relaying phishing, though it does not solve:
 
-- XSS hoặc malware thao tác trên origin thật.
-- Session cookie/access token bị lấy sau khi đăng nhập.
-- Kẻ tấn công chiếm tài khoản nền tảng dùng để đồng bộ passkey.
-- Quy trình recovery hoặc thêm credential mới yếu.
-- Người dùng bị lừa phê duyệt giao dịch không đúng ý định.
+- XSS or malware acting directly on the legitimate origin.
+- Session cookie/access token theft after sign-in.
+- Attackers compromising the platform account used to sync passkeys.
+- Weak recovery or new-credential enrollment workflows.
+- Users being tricked into approving unintended transactions.
 
-Origin và RP ID phải được cấu hình chính xác. RP ID không phải URL đầy đủ; origin bao gồm scheme, host và port theo quy tắc của trình duyệt. Không dùng wildcard hoặc danh sách origin quá rộng nếu không có nhu cầu được đánh giá.
+Origin and RP ID must be configured accurately. RP ID is not a full URL; origin consists of scheme, host, and port per browser rules. Do not use wildcards or overly broad origin lists without an evaluated need.
 
-## 9. Device-bound, synced passkey và backup flags
+## 9. Device-Bound, Synced Passkeys, and Backup Flags
 
-Public key credential có thể được quản lý theo nhiều mô hình:
+Public key credentials can be managed under several models:
 
-- **Device-bound credential:** private key gắn với một authenticator cụ thể, thường không đồng bộ như passkey thông thường. Mất thiết bị có thể khiến credential không còn dùng được.
-- **Synced passkey:** credential được đồng bộ qua hệ sinh thái của nhà cung cấp giữa các thiết bị. Người dùng có thể phục hồi trên thiết bị mới theo chính sách nền tảng.
+- **Device-bound credential:** the private key is tied to a specific authenticator and generally does not sync like standard passkeys. Losing the device may render the credential unusable.
+- **Synced passkey:** the credential is synced across devices via a provider ecosystem. The user can recover it on a new device per platform policy.
 
-WebAuthn định nghĩa các cờ liên quan backup eligibility (BE) và backup state (BS). RP có thể lưu các cờ này để hiểu một số đặc tính của credential. Tuy nhiên:
+WebAuthn defines flags for backup eligibility (BE) and backup state (BS). The RP can store these flags to understand certain credential properties. However:
 
-- BE cho biết credential đủ điều kiện backup theo định nghĩa giao thức, không phải bằng chứng độc lập rằng khóa đã được đồng bộ an toàn.
-- BS phản ánh trạng thái backup được authenticator báo cáo tại thời điểm xác thực; không nên coi là một cam kết bất biến về mọi bản sao khóa.
-- Việc đồng bộ làm thay đổi ranh giới tin cậy: bảo mật tài khoản nền tảng, thiết bị đã đăng nhập, cơ chế khôi phục và mã hóa đồng bộ đều có ý nghĩa.
+- BE indicates the credential is eligible for backup under protocol definitions, not independent proof that the key has been securely synced.
+- BS reflects the backup state reported by the authenticator at authentication time; do not treat it as an immutable guarantee regarding all copies of the key.
+- Syncing shifts the trust boundary: security of the platform account, signed-in devices, recovery mechanisms, and sync encryption all matter.
 
-Với tài khoản có yêu cầu thiết bị chuyên dụng hoặc kiểm soát vật lý, device-bound security key có thể phù hợp hơn. Với dịch vụ tiêu dùng cần khả năng tiếp cận và phục hồi, synced passkey có thể mang lại trải nghiệm tốt hơn. Lựa chọn cần dựa trên mô hình rủi ro và chính sách, không dựa vào nhãn marketing.
+For accounts requiring dedicated devices or physical control, device-bound security keys may fit better. For consumer services prioritizing accessibility and recovery, synced passkeys can offer a better experience. Choices should be grounded in threat models and policy rather than marketing labels.
 
-## 10. Sign counter và phát hiện credential bị sao chép
+## 10. Sign Counter and Detecting Cloned Credentials
 
-Authenticator data có thể chứa **sign counter**. Theo mô hình truyền thống, counter tăng qua mỗi lần sử dụng và RP so sánh với giá trị đã lưu để nhận biết dấu hiệu bất thường, chẳng hạn hai bản sao authenticator cùng tạo chữ ký từ một credential.
+Authenticator data can include a **sign counter**. Under the traditional model, the counter increments with each use, and the RP compares it against the stored value to spot anomalies such as two copies of an authenticator both signing with one credential.
 
-Tuy nhiên, không phải authenticator nào cũng cung cấp counter tăng đơn điệu. Một số passkey đồng bộ có thể trả về counter bằng 0 hoặc không đảm bảo quan hệ tăng như mô hình cũ. Vì vậy:
+However, not every authenticator provides a monotonically incrementing counter. Some synced passkeys may return a counter of 0 or not guarantee increments like the legacy model. Therefore:
 
-- RP nên lưu counter theo đặc tả và chính sách.
-- Counter không tăng có thể là tín hiệu đánh giá rủi ro, không phải bằng chứng chắc chắn private key bị clone.
-- Không từ chối tất cả passkey đồng bộ chỉ vì counter không tăng.
-- Có thể kết hợp tín hiệu khác như credential backup state, hành vi đăng nhập, trạng thái thiết bị và step-up theo rủi ro.
+- The RP should store the counter per specification and policy.
+- A non-incrementing counter can serve as a risk signal, not definitive proof of a cloned private key.
+- Do not reject all synced passkeys merely because their counters do not increment.
+- Combine with other signals such as credential backup state, login behavior, device state, and risk-based step-up.
 
-## 11. Quản lý vòng đời public key credential
+## 11. Managing the Public Key Credential Lifecycle
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Created: Authenticator tạo key pair
-    Created --> Registered: RP xác minh và lưu public key
-    Registered --> Active: Credential sẵn sàng đăng nhập
-    Active --> Used: Assertion được xác minh
-    Used --> Active: Tiếp tục sử dụng
-    Active --> Suspended: Nghi ngờ hoặc cần rà soát
-    Suspended --> Active: Xác minh lại thành công
-    Active --> Revoked: Người dùng/quản trị thu hồi
-    Suspended --> Revoked: Xác nhận rủi ro
+    [*] --> Created: Authenticator generates key pair
+    Created --> Registered: RP verifies and stores public key
+    Registered --> Active: Credential ready for sign-in
+    Active --> Used: Assertion verified
+    Used --> Active: Continued use
+    Active --> Suspended: Suspicious or needs review
+    Suspended --> Active: Re-verification succeeded
+    Active --> Revoked: User/admin revokes
+    Suspended --> Revoked: Risk confirmed
     Revoked --> [*]
 ~~~
 
-RP nên hỗ trợ:
+The RP should support:
 
-1. **Đăng ký:** tạo credential sau khi xác định đúng tài khoản và quyền enrollment.
-2. **Liệt kê:** hiển thị các authenticator đang gắn với tài khoản, thời điểm tạo và lần dùng gần nhất.
-3. **Đặt tên:** cho người dùng đặt nickname để nhận biết thiết bị; nickname không phải dữ liệu tin cậy.
-4. **Xác thực:** kiểm tra assertion, trạng thái credential và policy hiện tại.
-5. **Thu hồi:** ngừng chấp nhận credential khi mất thiết bị, nghi lộ hoặc người dùng xóa.
-6. **Thay thế:** thêm credential mới sau khi xác minh lại phù hợp, rồi thu hồi credential cũ.
-7. **Thông báo:** thông báo khi thêm/xóa credential và khi có thay đổi bảo mật quan trọng.
+1. **Registration:** create credentials after verifying the target account and enrollment permissions.
+2. **Listing:** display authenticators bound to the account, creation dates, and last-used timestamps.
+3. **Naming:** let users assign nicknames to recognize devices; nicknames are not trusted security data.
+4. **Authentication:** verify assertions, credential status, and current policy.
+5. **Revocation:** stop accepting credentials upon device loss, suspected compromise, or user deletion.
+6. **Replacement:** add a new credential after appropriate re-verification, then revoke the old one.
+7. **Notification:** alert on credential addition/removal and major security changes.
 
-Thao tác thêm hoặc xóa public key có thể thay đổi quyền truy cập lâu dài. Không nên cho một session yếu tự thêm key do attacker kiểm soát rồi xóa hết key của chủ tài khoản. Hãy yêu cầu step-up, đánh giá rủi ro hoặc quy trình phê duyệt bổ sung.
+Adding or removing public keys can alter long-term access. Never let a weak session add an attacker-controlled key and delete all of the owner's keys. Require step-up authentication, risk checks, or additional approval workflows.
 
-## 12. Session và authorization sau public key authentication
+## 12. Sessions and Authorization After Public Key Authentication
 
-Một assertion WebAuthn chứng minh credential đã được sử dụng trong một lần xác thực. Nó không phải session lâu dài. Sau khi xác minh thành công, RP thường tạo session ID mới hoặc cấp token theo chính sách.
+A WebAuthn assertion proves a credential was used for a single authentication event. It is not a long-lived session. After successful verification, the RP typically creates a fresh session ID or issues tokens per policy.
 
-Các lớp bảo vệ tiếp theo:
+Subsequent layers of defense:
 
-- Cookie web cần cấu hình `Secure`, `HttpOnly`, `SameSite` phù hợp và bảo vệ CSRF cho thao tác thay đổi trạng thái.
-- Session/token cần expiry, logout, thu hồi khi tài khoản bị khóa hoặc credential bị nghi lộ.
-- API phải kiểm tra authorization trên từng hành động, tài nguyên và tenant.
-- Hành động rủi ro cao có thể yêu cầu step-up hoặc xác nhận giao dịch gắn với nội dung thực tế.
-- Token dạng bearer vẫn có thể bị replay nếu bị đánh cắp; passkey không tự bảo vệ phiên đã cấp.
+- Web cookies need appropriate `Secure`, `HttpOnly`, `SameSite` attributes and CSRF protection for state-changing operations.
+- Sessions/tokens need expirations, logout, and revocation when accounts are locked or credentials suspected compromised.
+- APIs must enforce authorization on every action, resource, and tenant.
+- High-risk actions may require step-up or transaction confirmation bound to the actual payload.
+- Bearer tokens can still be replayed if stolen; passkeys do not automatically protect issued sessions.
 
-Do đó, không được dùng việc “đã đăng nhập bằng passkey” làm điều kiện duy nhất để đọc mọi dữ liệu hoặc thực hiện mọi nghiệp vụ.
+Therefore, never use "signed in with a passkey" as the sole condition for reading all data or performing all operations.
 
-## 13. Recovery và liên kết danh tính
+## 13. Recovery and Identity Linking
 
-Người dùng có thể mất thiết bị, mất security key, không truy cập được tài khoản đồng bộ hoặc bị khóa khỏi mọi authenticator. Recovery phải duy trì mức tin cậy tương xứng với luồng đăng nhập:
+Users can lose devices, lose security keys, lose access to sync accounts, or get locked out of all authenticators. Recovery must maintain assurance commensurate with the login flow:
 
-- Khuyến khích đăng ký credential dự phòng khi phù hợp.
-- Cung cấp recovery code ngẫu nhiên, chỉ dùng một lần, được lưu và tiêu thụ an toàn nếu dịch vụ hỗ trợ.
-- Với tài khoản tổ chức, có thể dùng quy trình hỗ trợ/identity proofing và phê duyệt độc lập.
-- Không dùng câu hỏi bảo mật dễ đoán hoặc thông tin công khai làm bằng chứng duy nhất.
-- Sau recovery, đánh giá thu hồi session/token và credential cũ, thông báo thay đổi và ghi audit event.
+- Encourage registering backup credentials where appropriate.
+- Provide random, single-use recovery codes stored and consumed securely if supported by the service.
+- For organizational accounts, use support/identity proofing workflows with independent approvals.
+- Never rely on easily guessed security questions or public information as sole proof.
+- After recovery, evaluate revoking old sessions/tokens and old credentials, notify of changes, and record audit events.
 
-Nếu passkey được đồng bộ qua một tài khoản nền tảng, hệ thống RP cần hiểu rằng khả năng khôi phục của tài khoản nền tảng là một phần của ranh giới tin cậy. Không nên tự động coi email trùng nhau là bằng chứng đủ để liên kết hai tài khoản; cần subject/issuer hoặc định danh nội bộ ổn định cùng quy trình liên kết được xác minh.
+If passkeys sync through a platform account, the RP must recognize that the platform account's recovery mechanism is part of the trust boundary. Never automatically treat matching email addresses as sufficient proof to link two accounts; use stable subject/issuer identifiers or internal IDs along with a verified linking process.
 
-## 14. Public key credential so với password và certificate
+## 14. Public Key Credentials vs. Passwords and Certificates
 
-| Tiêu chí | Mật khẩu | WebAuthn public key credential | Certificate-based credential |
+| Criterion | Password | WebAuthn Public Key Credential | Certificate-Based Credential |
 | --- | --- | --- | --- |
-| Bí mật phía client | Người dùng nhớ và nhập mật khẩu. | Authenticator giữ private key. | Client giữ private key tương ứng certificate. |
-| Dữ liệu phía server | Password verifier dạng hash có salt. | Credential ID, public key và metadata. | Certificate/chain hoặc public key và trust metadata. |
-| Bằng chứng khi xác thực | Knowledge secret qua giao thức đăng nhập. | Assertion/chữ ký trên challenge và context. | Chữ ký hoặc proof-of-possession theo giao thức, thường kết hợp TLS. |
-| Chống phishing | Phụ thuộc domain awareness, MFA và giao thức. | Có ràng buộc origin/RP ID theo WebAuthn. | Phụ thuộc cách client chọn certificate, xác minh server và chính sách. |
-| Quản lý tin cậy | Reset, hash, MFA, rate limit. | Enrollment, public key, credential lifecycle, RP scope. | CA, chain, expiry, revocation, key usage và identity mapping. |
-| Khôi phục | Reset password và kênh phục hồi. | Thêm authenticator/recovery an toàn. | Cấp lại certificate và bảo vệ private key. |
+| Client-side secret | User remembers and enters password. | Authenticator holds private key. | Client holds private key matching certificate. |
+| Server-side data | Salted password verifier hash. | Credential ID, public key, and metadata. | Certificate/chain or public key and trust metadata. |
+| Proof at authentication | Knowledge secret over login protocol. | Assertion/signature over challenge and context. | Protocol signature or proof-of-possession, often combined with TLS. |
+| Phishing resistance | Depends on domain awareness, MFA, and protocol. | Origin/RP ID binding per WebAuthn. | Depends on client cert selection, server verification, and policy. |
+| Trust management | Resets, hashing, MFA, rate limits. | Enrollment, public key, credential lifecycle, RP scope. | CA, chains, expiry, revocation, key usage, and identity mapping. |
+| Recovery | Password reset and recovery channels. | Add authenticators/secure recovery. | Re-issue certificate and protect private key. |
 
-WebAuthn không phải một PKI certificate truyền thống. RP thường tin public key vì nó đã được đăng ký trong một ceremony hợp lệ cho chính RP, không phải vì một CA công khai ký certificate của người dùng. Attestation có thể cung cấp thêm thông tin về authenticator nhưng không biến mọi WebAuthn credential thành chứng chỉ danh tính pháp lý.
+WebAuthn is not a traditional PKI certificate. An RP typically trusts a public key because it was registered in a valid ceremony for that specific RP, not because a public CA signed a user's certificate. Attestation can supply additional authenticator info, but it does not turn every WebAuthn credential into a legal identity certificate.
 
-## 15. Các lỗi triển khai thường gặp
+## 15. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Lưu private key ở server thay vì chỉ public key | Tăng tác động khi database bị xâm nhập. | Dùng mô hình WebAuthn; private key được authenticator giữ. |
-| Chỉ kiểm tra chữ ký, bỏ qua challenge/origin/RP ID | Assertion hợp lệ bị dùng sai flow hoặc origin. | Xác minh đầy đủ theo đặc tả bằng thư viện server. |
-| Cho client tự chỉ định user ID hoặc public key | Gắn nhầm credential sang tài khoản khác. | Lấy account từ session/policy tin cậy và kiểm soát enrollment. |
-| Thêm passkey chỉ bằng session yếu | Attacker có thể đăng ký khóa của họ. | Step-up, risk check và thông báo thay đổi credential. |
-| Coi credential ID là secret hoặc public key là credential ID | Thiết kế sai việc bảo vệ và ánh xạ. | Phân biệt định danh credential, public key và private key. |
-| Tin mọi attestation hoặc yêu cầu attestation quá mức | Sai mô hình tin cậy hoặc giảm quyền riêng tư/tương thích. | Chọn chính sách attestation theo nhu cầu rõ ràng. |
-| Coi UV là proofing danh tính | Suy diễn quá mức từ xác minh cục bộ. | Tách identity proofing, authentication và authorization. |
-| Từ chối passkey vì sign counter không tăng | Từ chối nhầm authenticator đồng bộ hợp lệ. | Diễn giải counter theo đặc tính credential và chính sách. |
-| Không thu hồi key bị mất | Credential cũ tiếp tục đăng nhập. | Credential registry, revoke và kiểm tra trạng thái trên mọi node. |
-| Recovery yếu hơn enrollment | Attacker thay credential bằng đường khôi phục. | Recovery có proofing/step-up, phê duyệt và audit phù hợp. |
-| Coi passkey bảo vệ cả session sau login | Session token bị đánh cắp vẫn có thể bị replay. | Quản lý session, token, XSS/CSRF và authorization độc lập. |
+| Storing private key on server instead of only public key | Increases impact of database compromise. | Follow the WebAuthn model; authenticator holds private key. |
+| Checking only signature, skipping challenge/origin/RP ID | Valid assertions misused in wrong flow or origin. | Full specification verification via server library. |
+| Letting client specify user ID or public key freely | Misbinding credentials to other accounts. | Derive account from trusted session/policy and control enrollment. |
+| Adding passkeys from a weak session | Attackers can register their own keys. | Step-up, risk checks, and credential change notifications. |
+| Treating credential ID as secret or public key as credential ID | Flawed protection and mapping design. | Distinguish credential identifier, public key, and private key. |
+| Trusting all attestation or over-requiring attestation | Broken trust model or degraded privacy/compatibility. | Choose attestation policy based on clear requirements. |
+| Treating UV as identity proofing | Over-inferring from local verification. | Separate identity proofing, authentication, and authorization. |
+| Rejecting passkeys when sign counter fails to increment | Falsely rejecting valid synced authenticators. | Interpret counter per credential properties and policy. |
+| Failing to revoke lost keys | Old credentials continue signing in. | Credential registry, revocation, and status checks across all nodes. |
+| Recovery weaker than enrollment | Attackers swap credentials via recovery path. | Recovery with appropriate proofing/step-up, approvals, and audit. |
+| Assuming passkeys protect post-login sessions | Stolen session tokens can still be replayed. | Manage sessions, tokens, XSS/CSRF, and authorization independently. |
 
-## 16. Checklist thiết kế public key credential
+## 16. Public Key Credential Design Checklist
 
-Trước khi triển khai, hãy trả lời:
+Before deploying, answer:
 
-1. Credential gắn với đúng account, tenant và RP ID như thế nào?
-2. Private key được tạo và giữ ở đâu? Có bị xuất ra khỏi authenticator không?
-3. Public key, credential ID và metadata được lưu với quyền đọc/ghi ra sao?
-4. Registration challenge có mới, có expiry và được gắn với flow/account không?
-5. Server xác minh đầy đủ challenge, origin, RP ID hash, credential ID, thuật toán, public key và attestation policy chưa?
-6. Assertion có kiểm tra chữ ký trên đúng dữ liệu WebAuthn, UP/UV và trạng thái credential không?
-7. Có xử lý discoverable credential, user handle và account enumeration an toàn không?
-8. Device-bound và synced passkey có được đánh giá theo rủi ro, quyền riêng tư và recovery không?
-9. Sign counter và backup flags được diễn giải đúng, tránh kết luận quá mức không?
-10. Có cơ chế thêm, liệt kê, thu hồi, thay thế credential và thông báo thay đổi bảo mật không?
-11. Session/token sau đăng nhập có expiry, revoke và chống lạm dụng phù hợp không?
-12. API vẫn kiểm tra authorization theo tài nguyên/tenant và xác nhận giao dịch nhạy cảm không?
-13. Recovery có đủ mạnh, có audit và không dựa vào thông tin dễ đoán không?
+1. How are credentials bound to the right account, tenant, and RP ID?
+2. Where are private keys generated and held? Can they be exported from the authenticator?
+3. How are public keys, credential IDs, and metadata stored with read/write controls?
+4. Are registration challenges fresh, time-limited, and bound to the flow/account?
+5. Does the server verify challenge, origin, RP ID hash, credential ID, algorithm, public key, and attestation policy thoroughly?
+6. Do assertions verify signatures over the exact WebAuthn data, UP/UV flags, and credential status?
+7. Are discoverable credentials, user handles, and account enumeration handled safely?
+8. Are device-bound and synced passkeys evaluated for risk, privacy, and recovery?
+9. Are sign counters and backup flags interpreted accurately without over-extrapolation?
+10. Are there mechanisms to add, list, revoke, and replace credentials and notify on security changes?
+11. Do post-login sessions/tokens have appropriate expiry, revocation, and abuse protections?
+12. Do APIs still verify resource/tenant authorization and confirm sensitive transactions?
+13. Is recovery sufficiently strong, audited, and free from easily guessed information?
 
-**Kết luận:** Public key credential gắn một tài khoản với public key đã đăng ký và cho phép authenticator chứng minh quyền sử dụng private key mà không phải gửi private key đến RP. Trong WebAuthn, challenge, origin và RP ID ràng buộc assertion với đúng lần xác thực và dịch vụ, tạo nền tảng cho passkey chống phishing. Để bảo vệ tài khoản hoàn chỉnh, hệ thống vẫn cần enrollment đáng tin, quản lý credential và thu hồi, session an toàn, authorization riêng và recovery đủ mạnh.
+**Conclusion:** A public key credential binds an account to a registered public key and enables the authenticator to prove private-key usage without sending the private key to the RP. In WebAuthn, challenge, origin, and RP ID bind assertions to the exact authentication event and service, forming the basis of phishing-resistant passkeys. For complete account protection, systems still require trustworthy enrollment, credential management and revocation, secure sessions, independent authorization, and strong recovery.

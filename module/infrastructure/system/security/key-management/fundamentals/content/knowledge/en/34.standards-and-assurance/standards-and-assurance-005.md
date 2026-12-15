@@ -1,177 +1,177 @@
 # OWASP Cryptographic Storage Cheat Sheet
 
-OWASP Cryptographic Storage Cheat Sheet là hướng dẫn thực hành về cách bảo vệ dữ liệu nhạy cảm khi lưu trữ bằng mật mã. Tài liệu nhấn mạnh việc xác định dữ liệu thực sự cần bảo vệ, chọn thuật toán và thư viện đã được kiểm chứng, sử dụng chế độ mã hóa có xác thực, quản lý khóa an toàn và tránh tự xây dựng thuật toán mật mã.
+The OWASP Cryptographic Storage Cheat Sheet is a practical guide on protecting sensitive data at rest using cryptography. It emphasizes identifying data that genuinely requires protection, selecting proven algorithms and libraries, using authenticated encryption modes, managing keys securely, and avoiding building custom cryptographic algorithms.
 
-Trong quản lý khóa mật mã, mã hóa dữ liệu chỉ là một phần của bài toán. Một hệ thống có thể dùng AES mạnh nhưng vẫn thất bại nếu khóa được hard-code trong source code, nonce bị tái sử dụng, quyền giải mã quá rộng hoặc backup không còn truy cập được khóa. Vì vậy, hướng dẫn về cryptographic storage phải được kết nối với vòng đời khóa, KMS/HSM, envelope encryption, kiểm soát truy cập, backup, rotation và audit.
+In cryptographic key management, data encryption is only part of the problem. A system can use strong AES yet still fail if keys are hardcoded in source code, nonces are reused, decryption permissions are overly broad, or backups lose access to keys. Therefore, cryptographic storage guidance must be connected to the key lifecycle, KMS/HSM, envelope encryption, access control, backups, rotation, and auditing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích mục tiêu và phạm vi của OWASP Cryptographic Storage Cheat Sheet.
-- Xác định dữ liệu nào cần mã hóa và chọn đúng biện pháp bảo vệ.
-- Phân biệt mã hóa, hashing, MAC và chữ ký số.
-- Chọn thuật toán, chế độ mã hóa và thư viện phù hợp.
-- Sử dụng AEAD, nonce/IV và associated data đúng cách.
-- Thiết kế lưu trữ khóa, phân quyền, rotation và backup.
-- Nhận diện các lỗi thường gặp như ECB, hard-coded key, nonce reuse và tự viết crypto.
-- Xây dựng quy trình kiểm thử và rà soát cryptographic storage.
+- Explain the purpose and scope of the OWASP Cryptographic Storage Cheat Sheet.
+- Identify which data needs encryption and choose appropriate protective controls.
+- Distinguish encryption, hashing, MACs, and digital signatures.
+- Select appropriate algorithms, encryption modes, and libraries.
+- Properly use AEAD, nonces/IVs, and associated data.
+- Design key storage, authorization, rotation, and backups.
+- Identify common mistakes such as ECB, hardcoded keys, nonce reuse, and rolling custom crypto.
+- Build testing and review workflows for cryptographic storage.
 
-## 2. Vai trò của OWASP Cryptographic Storage Cheat Sheet
+## 2. Role of the OWASP Cryptographic Storage Cheat Sheet
 
-OWASP Cheat Sheet Series cung cấp hướng dẫn kỹ thuật ngắn gọn để giúp đội phát triển và bảo mật tránh các lỗi triển khai phổ biến. Cryptographic Storage Cheat Sheet tập trung vào việc bảo vệ dữ liệu nhạy cảm được lưu trong ứng dụng, cơ sở dữ liệu, file, object storage hoặc các hệ thống lưu trữ khác.
+The OWASP Cheat Sheet Series provides concise technical guidance to help development and security teams avoid common implementation pitfalls. The Cryptographic Storage Cheat Sheet focuses on protecting sensitive data stored in applications, databases, files, object storage, or other storage systems.
 
-Đây là hướng dẫn thực hành, không phải một thuật toán mật mã, giao thức chứng nhận hay tiêu chuẩn tuân thủ độc lập. Khi áp dụng, cần kết hợp hướng dẫn của OWASP với threat model, yêu cầu pháp lý, tiêu chuẩn của tổ chức, tài liệu của thư viện và cấu hình KMS/HSM đang sử dụng.
+This is practical guidance—not a cryptographic algorithm, certification protocol, or standalone compliance standard. When applying it, combine OWASP guidance with your threat model, legal requirements, organizational standards, library documentation, and current KMS/HSM configurations.
 
-Các nguyên tắc cốt lõi:
+Core principles:
 
-1. Không lưu dữ liệu nhạy cảm nếu không có nhu cầu nghiệp vụ.
-2. Dùng thuật toán và thư viện mật mã đã được kiểm chứng.
-3. Chọn đúng primitive cho mục tiêu: mã hóa để giữ bí mật, MAC/chữ ký để xác thực toàn vẹn, hashing để tạo dấu vết một chiều.
-4. Ưu tiên authenticated encryption để phát hiện dữ liệu bị sửa.
-5. Tách khóa khỏi dữ liệu và bảo vệ khóa bằng cơ chế quản lý phù hợp.
-6. Giới hạn quyền sử dụng khóa, theo dõi hoạt động và có kế hoạch rotation/recovery.
+1. Do not store sensitive data without a business need.
+2. Use proven cryptographic algorithms and libraries.
+3. Choose the right primitive for the goal: encryption for confidentiality, MAC/signatures for integrity authenticity, hashing for one-way digests.
+4. Prefer authenticated encryption to detect tampered data.
+5. Separate keys from data and protect keys with appropriate management mechanisms.
+6. Restrict key usage permissions, monitor activity, and maintain rotation/recovery plans.
 
-## 3. Bắt đầu bằng phân loại dữ liệu
+## 3. Start with Data Classification
 
-Không phải mọi dữ liệu đều cần mã hóa ở tầng ứng dụng. Trước khi chọn thuật toán, hãy xác định dữ liệu nào nhạy cảm, ai có thể truy cập, hậu quả khi bị lộ và dữ liệu tồn tại ở đâu.
+Not all data requires application-layer encryption. Before choosing an algorithm, determine which data is sensitive, who can access it, the impact of exposure, and where the data resides.
 
-Ví dụ về dữ liệu có thể cần bảo vệ:
+Examples of data that may require protection:
 
-- Thông tin định danh cá nhân và dữ liệu tài chính.
-- Token, API credential, client secret và thông tin xác thực.
-- Dữ liệu sức khỏe hoặc dữ liệu thuộc hợp đồng.
-- Private key, seed, secret và vật liệu mật mã.
-- Dữ liệu nghiệp vụ có giá trị cao hoặc có yêu cầu bảo mật theo quy định.
+- Personally identifiable information and financial data.
+- Tokens, API credentials, client secrets, and authentication data.
+- Health data or contractually regulated data.
+- Private keys, seeds, secrets, and cryptographic material.
+- High-value business data or data subject to regulatory security requirements.
 
-Phân loại dữ liệu cần bao gồm bản chính và các bản sao: cache, log, file tạm, export, backup, snapshot, replica, message queue và môi trường phân tích. Mã hóa một bảng trong database không bảo vệ bản CSV đã xuất ra thư mục dùng chung.
+Data classification must cover primary stores and all copies: caches, logs, temporary files, exports, backups, snapshots, replicas, message queues, and analytics environments. Encrypting a database table does not protect a CSV exported to a shared folder.
 
-Một bảng phân loại đơn giản:
+A simple classification table:
 
-| Nhóm dữ liệu | Ví dụ | Kiểm soát tham khảo |
+| Data Class | Examples | Reference Controls |
 |---|---|---|
-| Công khai | Nội dung được phép công bố | Kiểm soát toàn vẹn và thay đổi phù hợp |
-| Nội bộ | Cấu hình không chứa secret | Access control, bảo vệ lưu trữ theo rủi ro |
-| Nhạy cảm | Thông tin khách hàng, giao dịch | Mã hóa khi lưu/truyền, phân quyền và audit |
-| Bí mật có quyền truy cập | Password, token, private key | Secret manager/KMS/HSM, hạn dùng, rotation và audit |
+| Public | Content permitted for public release | Appropriate integrity and change controls |
+| Internal | Configuration without secrets | Access control, risk-based storage protection |
+| Sensitive | Customer information, transactions | Encryption at rest/in transit, authorization, and auditing |
+| Privileged Secrets | Passwords, tokens, private keys | Secret manager/KMS/HSM, expiration, rotation, and auditing |
 
-Mức phân loại cần phản ánh tác động khi dữ liệu bị lộ hoặc bị sửa. Không dùng một nhãn chung "encrypted" để thay thế việc xác định owner, retention và quyền truy cập.
+Classification levels must reflect the impact if data is exposed or altered. Do not use a generic "encrypted" label to replace defining owners, retention, and access permissions.
 
-## 4. Chọn biện pháp phù hợp với mục tiêu
+## 4. Choosing the Right Mechanism for the Goal
 
-Mật mã có nhiều primitive và mỗi loại giải quyết một vấn đề khác nhau.
+Cryptography provides multiple primitives, each solving a different problem.
 
-| Cơ chế | Mục tiêu | Ví dụ sử dụng |
+| Mechanism | Purpose | Example Usage |
 |---|---|---|
-| Encryption | Giữ bí mật, có thể khôi phục plaintext bằng khóa | Mã hóa hồ sơ, file, backup |
-| Hash | Tạo giá trị một chiều để so sánh hoặc kiểm tra | Hash nội dung, fingerprint |
-| Password hashing | Lưu password theo cách chống dò đoán ngoại tuyến | Argon2id, scrypt, bcrypt, PBKDF2 |
-| MAC/HMAC | Xác thực nguồn và toàn vẹn bằng secret dùng chung | Xác thực message nội bộ |
-| Digital signature | Xác thực và kiểm tra toàn vẹn bằng cặp khóa bất đối xứng | Ký artifact, token, tài liệu |
+| Encryption | Preserve confidentiality; plaintext recoverable using a key | Encrypting records, files, backups |
+| Hash | Generate a one-way value for comparison or verification | Content hashes, fingerprints |
+| Password hashing | Store passwords in a manner resistant to offline guessing | Argon2id, scrypt, bcrypt, PBKDF2 |
+| MAC/HMAC | Authenticate origin and integrity with a shared secret | Authenticating internal messages |
+| Digital signature | Authenticate and verify integrity with an asymmetric key pair | Signing artifacts, tokens, documents |
 
-Không mã hóa password để có thể giải mã lại khi đăng nhập. Password người dùng cần được lưu bằng password hashing chuyên dụng với salt riêng và cost phù hợp. Không dùng một hàm hash nhanh như SHA-256 đơn thuần để lưu password.
+Never encrypt passwords so they can be decrypted back at login. User passwords must be stored using dedicated password hashing with a unique salt and appropriate cost factors. Never use a fast hash function such as plain SHA-256 to store passwords.
 
-Ngược lại, dữ liệu nghiệp vụ cần đọc lại như số tài khoản hoặc hồ sơ khách hàng có thể cần encryption. Hashing một chiều không đáp ứng yêu cầu khôi phục dữ liệu.
+Conversely, business data that must be read back—such as account numbers or customer records—may require encryption. One-way hashing does not satisfy data recovery requirements.
 
-## 5. Không tự xây dựng thuật toán mật mã
+## 5. Never Roll Your Own Cryptographic Algorithms
 
-Không tự thiết kế cipher, mode, padding, key exchange, MAC construction hoặc protocol riêng. Những thiết kế này rất dễ sai ở các chi tiết khó nhận biết như nonce, padding oracle, xác thực thông điệp, quản lý khóa và xử lý lỗi.
+Never design custom ciphers, modes, padding, key exchanges, MAC constructions, or protocols. Custom designs easily fail in subtle details such as nonces, padding oracles, message authentication, key management, and error handling.
 
-Ưu tiên:
+Prefer:
 
-- Thư viện mật mã được sử dụng rộng rãi và được duy trì.
-- API cấp cao có cấu hình an toàn mặc định.
-- Primitive chuẩn và chế độ hoạt động đã được phân tích công khai.
-- Tích hợp KMS/HSM hoặc secret manager cho việc bảo vệ và sử dụng khóa.
-- Phiên bản thư viện được vá và có quy trình theo dõi lỗ hổng.
+- Widely used and actively maintained cryptographic libraries.
+- High-level APIs with secure defaults.
+- Standard primitives and modes that have undergone public analysis.
+- KMS/HSM or secret manager integration for key protection and usage.
+- Patched library versions with a vulnerability monitoring process.
 
-Không tự viết thuật toán vì muốn giảm dependency hoặc tối ưu vài dòng code. Nếu cần một primitive mà thư viện hiện tại không hỗ trợ, hãy đánh giá thư viện khác đã được kiểm chứng thay vì tự cài đặt.
+Never write your own algorithm to reduce dependencies or save a few lines of code. If you need a primitive unsupported by your current library, evaluate another proven library instead of implementing it yourself.
 
-## 6. Thuật toán mã hóa đối xứng
+## 6. Symmetric Encryption Algorithms
 
-Mã hóa đối xứng sử dụng cùng một khóa bí mật để mã hóa và giải mã. Đây là lựa chọn phổ biến để bảo vệ dữ liệu có kích thước lớn vì hiệu năng tốt.
+Symmetric encryption uses the same secret key to encrypt and decrypt. It is the standard choice for protecting large data due to high performance.
 
-Các lựa chọn hiện đại thường gồm:
+Modern options typically include:
 
-- AES với khóa 128 hoặc 256 bit, dùng chế độ phù hợp.
-- ChaCha20-Poly1305 trong môi trường hoặc nền tảng phù hợp.
+- AES with 128- or 256-bit keys using an appropriate mode.
+- ChaCha20-Poly1305 in suitable environments or platforms.
 
-Độ dài khóa chỉ là một yếu tố. Chọn AES-256 nhưng dùng ECB, tái sử dụng nonce của GCM hoặc lưu khóa cạnh ciphertext vẫn tạo ra thiết kế không an toàn.
+Key length is only one factor. Choosing AES-256 while using ECB, reusing GCM nonces, or storing keys alongside ciphertext still produces an insecure design.
 
-Không dùng DES hoặc RC4 cho hệ thống mới. 3DES đã lỗi thời và không nên là lựa chọn cho thiết kế mới. Nếu phải duy trì dữ liệu legacy, cần có kế hoạch chuyển đổi sang thuật toán và chế độ hiện đại.
+Never use DES or RC4 for new systems. 3DES is deprecated and should not be chosen for new designs. If legacy data must be maintained, establish a migration plan toward modern algorithms and modes.
 
-## 7. Chọn chế độ mã hóa
+## 7. Selecting an Encryption Mode
 
-Chế độ mã hóa quyết định cách block cipher xử lý dữ liệu dài hơn một block và các thuộc tính bảo mật đi kèm.
+The encryption mode determines how a block cipher processes data larger than one block and its accompanying security properties.
 
-| Chế độ | Đặc điểm | Khuyến nghị |
+| Mode | Characteristics | Recommendation |
 |---|---|---|
-| AES-GCM | Authenticated encryption, bảo vệ bí mật và toàn vẹn | Lựa chọn phổ biến cho thiết kế mới khi quản lý nonce đúng |
-| ChaCha20-Poly1305 | Authenticated encryption dạng stream cipher kết hợp MAC | Lựa chọn hiện đại khi thư viện/nền tảng hỗ trợ |
-| AES-CCM | AEAD, thường gặp trong một số giao thức và thiết bị | Dùng theo profile và thư viện đã được kiểm chứng |
-| AES-CBC | Chỉ cung cấp confidentiality, không tự xác thực ciphertext | Chỉ dùng khi có yêu cầu tương thích và bổ sung Encrypt-then-MAC đúng cách |
-| AES-CTR | Biến block cipher thành stream-like mode, không tự xác thực | Chỉ dùng với MAC độc lập và quản lý counter đúng |
-| AES-ECB | Mã hóa từng block độc lập, để lộ mẫu dữ liệu lặp | Không dùng để bảo vệ dữ liệu ứng dụng |
+| AES-GCM | Authenticated encryption; protects confidentiality and integrity | Popular choice for new designs when nonces are managed properly |
+| ChaCha20-Poly1305 | Stream-cipher-based authenticated encryption combined with MAC | Modern choice when supported by library/platform |
+| AES-CCM | AEAD, common in certain protocols and devices | Use per verified profiles and libraries |
+| AES-CBC | Provides confidentiality only; does not authenticate ciphertext | Use only for compatibility, paired properly with Encrypt-then-MAC |
+| AES-CTR | Turns block cipher into stream-like mode; not self-authenticating | Use only with independent MAC and proper counter management |
+| AES-ECB | Encrypts each block independently; leaks repeating data patterns | Never use to protect application data |
 
-Ưu tiên AEAD (Authenticated Encryption with Associated Data). AEAD vừa mã hóa vừa xác thực ciphertext và associated data, giúp ứng dụng phát hiện dữ liệu bị sửa hoặc bị gắn nhầm metadata.
+Prefer AEAD (Authenticated Encryption with Associated Data). AEAD simultaneously encrypts and authenticates both ciphertext and associated data, enabling applications to detect altered data or swapped metadata.
 
-Nếu buộc dùng CBC hoặc CTR trong hệ thống legacy, phải xây dựng MAC riêng với khóa tách biệt và xác minh MAC trước khi giải mã theo mô hình Encrypt-then-MAC. Tránh tự ghép encryption và MAC theo thứ tự tùy ý. Lỗi padding hoặc phản hồi khác nhau trước khi xác minh MAC có thể tạo padding oracle.
+If legacy systems force using CBC or CTR, construct an independent MAC with a separate key and verify the MAC before decrypting using Encrypt-then-MAC. Avoid combining encryption and MAC in arbitrary order. Padding errors or differing responses prior to MAC verification can create padding oracles.
 
-## 8. Nonce, IV và yêu cầu không tái sử dụng
+## 8. Nonces, IVs, and Non-Reuse Requirements
 
-Nonce hoặc IV là tham số đi kèm thao tác mã hóa. Chúng thường không cần giữ bí mật nhưng phải đáp ứng yêu cầu của mode.
+A nonce or IV is a parameter accompanying an encryption operation. They usually do not need secrecy, yet must satisfy mode requirements.
 
-Với AES-GCM:
+For AES-GCM:
 
-- Nonce 96 bit là kích thước phổ biến.
-- Không được tái sử dụng cùng nonce với cùng một khóa.
-- Nonce cần được tạo hoặc cấp phát bằng cơ chế bảo đảm tính duy nhất theo thiết kế.
-- Ciphertext phải đi kèm nonce để giải mã.
-- Tag xác thực phải được giữ nguyên và kiểm tra trước khi sử dụng plaintext.
+- A 96-bit nonce is the standard size.
+- Never reuse the same nonce with the same key.
+- Nonces must be generated or allocated by a mechanism guaranteeing uniqueness by design.
+- Ciphertext must store the nonce for decryption.
+- The authentication tag must be preserved intact and verified before using plaintext.
 
-Nonce reuse trong GCM có thể phá vỡ tính bảo mật và toàn vẹn, cho phép suy ra thông tin hoặc giả mạo tag. Trong hệ thống phân tán, không giả định mỗi process tự sinh nonce là đủ nếu cùng dùng một key và có khối lượng request lớn. Cần thiết kế bộ đếm duy nhất, vùng nonce theo node hoặc cơ chế phân bổ được đồng bộ; đặt giới hạn sử dụng cho mỗi key và rotation trước khi vượt giới hạn an toàn.
+Nonce reuse in GCM can break both confidentiality and integrity, allowing attackers to deduce information or forge tags. In distributed systems, do not assume every process generating random nonces suffices if they share a single key at high request volume. Design unique counters, per-node nonce partitions, or synchronized allocation; enforce per-key usage limits and rotate before exceeding safe limits.
 
-Với CBC, IV cần ngẫu nhiên và không đoán trước theo yêu cầu của mode. Không dùng một IV cố định cho mọi bản ghi. Không tái sử dụng IV theo cách làm lộ quan hệ giữa plaintext.
+For CBC, IVs must be random and unpredictable as required by the mode. Never use a fixed IV across records. Never reuse IVs in a way that leaks relationships between plaintexts.
 
-IV/nonce không phải password và không phải key. Có thể lưu cùng ciphertext, nhưng phải giữ nguyên định dạng và không được tự ý thay đổi.
+An IV/nonce is neither a password nor a key. It may be stored alongside ciphertext, provided formatting stays intact and it is not arbitrarily altered.
 
-## 9. Authenticated encryption và associated data
+## 9. Authenticated Encryption and Associated Data
 
-AEAD cung cấp confidentiality và integrity/authenticity trong một thao tác. Ví dụ AES-GCM tạo ciphertext và authentication tag. Khi giải mã, tag phải được xác minh thành công trước khi ứng dụng sử dụng plaintext.
+AEAD provides confidentiality and integrity/authenticity in a single operation. For instance, AES-GCM produces ciphertext and an authentication tag. During decryption, the tag must be verified successfully before the application uses plaintext.
 
-Associated data (AAD) là metadata được xác thực nhưng không được mã hóa. Có thể dùng AAD để ràng buộc ciphertext với:
+Associated data (AAD) is metadata that is authenticated without being encrypted. AAD can bind ciphertext to:
 
 - Tenant ID.
 - Record ID.
-- Loại dữ liệu.
-- Phiên bản schema.
-- Mục đích sử dụng hoặc context của bản ghi.
+- Data type.
+- Schema version.
+- Usage purpose or record context.
 
-Ví dụ, ciphertext của hóa đơn được tạo với AAD gồm tenant và invoice ID. Khi một attacker sao chép ciphertext sang tenant khác, thao tác giải mã với AAD khác sẽ thất bại.
+For example, invoice ciphertext generated with AAD containing tenant and invoice ID will fail decryption under different AAD if an attacker copies the ciphertext to another tenant.
 
-AAD không bí mật và không thay thế authorization. Không đưa dữ liệu cá nhân hoặc secret vào AAD chỉ vì nó được xác thực. Cần chuẩn hóa encoding, thứ tự trường và phiên bản schema để producer và consumer tạo đúng cùng một byte sequence.
+AAD is not secret and does not replace authorization. Do not place personal data or secrets inside AAD merely because it is authenticated. Standardize encoding, field ordering, and schema versions so producers and consumers build the exact same byte sequence.
 
-Khi authentication tag không hợp lệ, ứng dụng phải từ chối dữ liệu và không trả plaintext một phần. Không bỏ qua lỗi tag hoặc tự thử chế độ không xác thực như fallback.
+When the authentication tag is invalid, the application must reject the data and never return partial plaintext. Never ignore tag errors or fall back to an unauthenticated mode.
 
-## 10. Ví dụ cấu trúc dữ liệu đã mã hóa
+## 10. Example Encrypted Data Structure
 
-Một record có thể lưu các trường sau:
+A record may store the following fields:
 
-| Trường | Mục đích | Có cần bí mật? |
+| Field | Purpose | Must Be Secret? |
 |---|---|---|
-| ciphertext | Dữ liệu đã mã hóa và tag nếu API gộp tag | Có thể công khai nhưng cần kiểm soát truy cập |
-| nonce | Tham số để giải mã | Không, nhưng phải giữ nguyên |
-| algorithm | Nhận diện thuật toán/chế độ | Không |
-| key_id | Định danh khóa dùng để mã hóa | Thường không |
-| key_version | Phiên bản khóa | Không |
-| aad_schema | Phiên bản cấu trúc AAD | Không |
-| context | Metadata cần tái tạo AAD | Tùy trường, tránh dữ liệu nhạy cảm |
+| `ciphertext` | Encrypted data and tag if API combines tag | Can be exposed with access controls |
+| `nonce` | Parameter for decryption | No, but must remain intact |
+| `algorithm` | Identifies algorithm/mode | No |
+| `key_id` | Identifier of key used to encrypt | Usually no |
+| `key_version` | Key version | No |
+| `aad_schema` | AAD structure version | No |
+| `context` | Metadata needed to reconstruct AAD | Depends on fields; avoid sensitive data |
 
-Không lưu key material cùng record. key_id và key_version giúp chọn đúng khóa mà không phải thử mọi khóa trong hệ thống. Metadata cần được xác thực hoặc lấy từ nguồn đáng tin cậy để attacker không thể tùy ý điều khiển key reference.
+Never store key material alongside the record. `key_id` and `key_version` select the correct key without trying every key in the system. Metadata should be authenticated or sourced reliably so an attacker cannot arbitrarily manipulate key references.
 
-## 11. Ví dụ AES-GCM trong Java
+## 11. AES-GCM Example in Java
 
-Ví dụ sau minh họa cách mã hóa bằng JCA. Khóa được truyền vào từ một nguồn quản lý khóa an toàn; ví dụ không tạo hoặc lưu key material trong source code.
+The following example illustrates encryption using JCA. The key is passed in from a secure key management source; the example does not generate or store key material in source code.
 
 ~~~java
 import javax.crypto.Cipher;
@@ -231,228 +231,228 @@ final class AesGcmStorage {
 }
 ~~~
 
-Đây là ví dụ minh họa API JCA. Ứng dụng thực tế cần lấy SecretKey qua KMS/HSM hoặc cơ chế key provider được phê duyệt, lưu key_id/version cùng payload và xử lý lỗi xác thực an toàn. Ví dụ dùng nonce ngẫu nhiên 96 bit; với hệ thống có lưu lượng lớn hoặc nhiều node cùng dùng một key, phải có thiết kế bảo đảm nonce không lặp và giới hạn số lần sử dụng theo hướng dẫn của thư viện/thuật toán. Không dùng đoạn mã này thay cho đánh giá nonce strategy ở quy mô production.
+This illustrates JCA APIs. Production applications must obtain `SecretKey` via a KMS/HSM or approved key provider, store `key_id`/version with the payload, and handle authentication errors securely. The example uses a random 96-bit nonce; high-volume systems or multi-node deployments sharing one key must design guaranteed non-repeating nonces and enforce usage limits per library/algorithm guidance. Do not substitute this snippet for a production-scale nonce strategy evaluation.
 
-## 12. Mã hóa bất đối xứng và hybrid encryption
+## 12. Asymmetric Encryption and Hybrid Encryption
 
-Mã hóa bất đối xứng sử dụng public key để mã hóa hoặc thiết lập bí mật và private key để giải mã hoặc hoàn tất quy trình tương ứng. Nó phù hợp cho trao đổi khóa và một số trường hợp xác thực, nhưng thường không phải lựa chọn hiệu quả để mã hóa trực tiếp dữ liệu lớn.
+Asymmetric encryption uses a public key to encrypt or establish secrets and a private key to decrypt or complete the corresponding process. It suits key exchange and certain authentication scenarios, yet is generally inefficient for directly encrypting large data.
 
-Thiết kế phổ biến là hybrid encryption:
+The standard design is hybrid encryption:
 
-1. Sinh một DEK ngẫu nhiên bằng CSPRNG.
-2. Mã hóa dữ liệu bằng AEAD với DEK.
-3. Bọc DEK bằng public key hoặc KEK được quản lý.
-4. Lưu ciphertext, nonce, tag, encrypted DEK và key reference.
-5. Khi đọc, xác thực principal, mở DEK bằng private key/KEK và giải mã ciphertext.
+1. Generate a random DEK using a CSPRNG.
+2. Encrypt data using AEAD with the DEK.
+3. Wrap the DEK using a public key or managed KEK.
+4. Store ciphertext, nonce, tag, encrypted DEK, and key reference.
+5. On read, authorize the principal, unwrap the DEK with the private key/KEK, and decrypt ciphertext.
 
-Với RSA, dùng padding scheme hiện đại như OAEP khi phù hợp; không dùng raw RSA hoặc padding cũ cho thiết kế mới. Với hệ thống dùng key agreement, cần protocol và thư viện đã được kiểm chứng, có xác thực danh tính và bảo vệ chống tấn công hạ cấp.
+For RSA, use modern padding schemes such as OAEP where appropriate; never use raw RSA or legacy padding in new designs. For systems using key agreement, use proven protocols and libraries with identity authentication and downgrade protection.
 
-Không dùng public key encryption để thay thế mọi yêu cầu về chữ ký số. Mã hóa và ký số có mục tiêu khác nhau.
+Do not use public-key encryption as a substitute for all digital signature requirements. Encryption and signing serve different goals.
 
-## 13. Hashing và lưu password
+## 13. Hashing and Password Storage
 
-Hash là hàm một chiều, không được thiết kế để khôi phục dữ liệu gốc. Khi lưu password, dùng password hashing chuyên dụng có salt riêng cho mỗi password và cost đủ cao để làm chậm dò đoán.
+A hash is a one-way function not designed to recover original data. When storing passwords, use dedicated password hashing with a unique salt per password and sufficient cost to slow guessing.
 
-Các lựa chọn thường dùng gồm:
+Common choices include:
 
-- Argon2id khi thư viện và môi trường hỗ trợ.
+- Argon2id when supported by libraries and environment.
 - scrypt.
 - bcrypt.
-- PBKDF2 với cấu hình phù hợp yêu cầu và môi trường.
+- PBKDF2 with parameters suited to requirements and environment.
 
-Salt không cần bí mật và phải khác nhau giữa các password. Có thể lưu salt cùng password hash. Pepper là secret bổ sung tùy kiến trúc; nếu dùng, phải lưu tách khỏi database, ví dụ trong secret manager hoặc KMS.
+Salts do not require secrecy and must differ across passwords. Salts may be stored alongside the password hash. A pepper is an optional architecture-dependent secret; if used, store it separately from the database, such as in a secret manager or KMS.
 
-Không dùng AES để mã hóa password rồi lưu khóa giải mã trong cùng hệ thống. Nếu ứng dụng cần xác thực password, so sánh kết quả password hashing theo API an toàn của thư viện.
+Never use AES to encrypt passwords and store the decryption key in the same system. When verifying passwords, compare password-hashing results using the library's safe comparison API.
 
-Đối với dữ liệu cần khôi phục, password hashing không phù hợp; dùng encryption với key management đúng cách.
+For recoverable data, password hashing is unsuitable; use encryption with proper key management.
 
-## 14. Sinh khóa và vật liệu ngẫu nhiên
+## 14. Key Generation and Random Material
 
-Khóa phải được sinh bằng cryptographically secure pseudorandom number generator (CSPRNG) hoặc được tạo bên trong KMS/HSM theo cơ chế được phê duyệt.
+Keys must be generated using a cryptographically secure pseudorandom number generator (CSPRNG) or created inside a KMS/HSM using an approved mechanism.
 
-Không dùng:
+Never use:
 
-- Math.random() hoặc PRNG phục vụ mô phỏng.
-- Timestamp, counter đơn giản hoặc tên ứng dụng làm key.
-- Hash của password hoặc chuỗi cố định làm khóa trực tiếp.
-- Giá trị mặc định được hard-code trong source code.
-- Một key pair được chia sẻ rộng giữa các ứng dụng không liên quan.
+- `Math.random()` or PRNGs intended for simulations.
+- Timestamps, simple counters, or application names as keys.
+- Password hashes or fixed strings directly as keys.
+- Default values hardcoded in source code.
+- A single key pair shared broadly across unrelated applications.
 
-Kích thước khóa và thuật toán phải theo policy hiện hành, mục đích sử dụng, thư viện và yêu cầu tương thích. Không tự cắt hoặc nối chuỗi để tạo key bytes. Với password-based encryption, dùng KDF phù hợp thay vì dùng password trực tiếp làm AES key.
+Key sizes and algorithms must comply with current policy, intended usage, library support, and compatibility requirements. Never truncate or concatenate strings to assemble key bytes. For password-based encryption, use an appropriate KDF rather than using the password directly as an AES key.
 
-## 15. Quản lý khóa: tách khóa khỏi dữ liệu
+## 15. Key Management: Separating Keys from Data
 
-Khóa mã hóa không nên được lưu cùng ciphertext trong cùng một miền truy cập. Nếu attacker lấy được cả hai, encryption có thể không còn bảo vệ dữ liệu.
+Encryption keys should not be stored alongside ciphertexts inside the same access domain. If an attacker obtains both, encryption may no longer protect the data.
 
-Các lựa chọn lưu trữ và bảo vệ:
+Storage and protection options:
 
-| Cơ chế | Vai trò | Lưu ý |
+| Mechanism | Role | Considerations |
 |---|---|---|
-| KMS | Quản lý key resource, policy, version và thao tác mật mã | Giới hạn principal, scope và operation |
-| HSM | Bảo vệ key material trong ranh giới phần cứng và thực hiện thao tác mật mã | Quản lý partition, quorum, backup và quyền quản trị |
-| Secret manager | Lưu secret/credential và phân phối cho workload | Phân quyền đọc, rotation và audit |
-| OS keystore / protected file | Lưu khóa trong môi trường máy chủ có kiểm soát | Bảo vệ file permission, backup và quyền quản trị host |
-| Envelope encryption | Dùng DEK mã hóa dữ liệu, KEK bảo vệ DEK | Tách quyền sử dụng DEK khỏi quyền quản trị KEK |
+| KMS | Manage key resources, policies, versions, and cryptographic operations | Restrict principals, scope, and operations |
+| HSM | Protect key material in a hardware boundary and execute operations | Manage partitions, quorum, backups, and admin permissions |
+| Secret manager | Store secrets/credentials and distribute to workloads | Read access control, rotation, and auditing |
+| OS keystore / protected file | Store keys on controlled server environments | Protect file permissions, backups, and host admin access |
+| Envelope encryption | Use DEKs to encrypt data, KEKs to protect DEKs | Separate DEK usage rights from KEK administration rights |
 
-Không coi biến môi trường hoặc file cấu hình là vault. Chúng có thể là phương thức chuyển secret vào process, nhưng cần kiểm soát quyền đọc process, dump, log, image và orchestration platform.
+Do not treat environment variables or config files as vaults. They may serve as delivery mechanisms for passing secrets into a process, yet require strict control over process read permissions, dumps, logs, images, and orchestration platforms.
 
-## 16. Envelope encryption
+## 16. Envelope Encryption
 
-Envelope encryption là mô hình dùng DEK mã hóa dữ liệu và KEK bảo vệ DEK. Ứng dụng có thể mã hóa dữ liệu cục bộ bằng DEK trong khi KMS quản lý KEK và thực hiện thao tác wrap/unwrap.
+Envelope encryption uses DEKs to encrypt data and KEKs to protect DEKs. Applications can encrypt data locally with DEKs while KMS manages KEKs and performs wrap/unwrap operations.
 
-Lợi ích:
+Benefits:
 
-- Giảm số lần phải gọi KMS cho mỗi block dữ liệu.
-- Tách khóa dữ liệu khỏi khóa bảo vệ khóa.
-- Hỗ trợ rotation KEK bằng rewrap encrypted DEK.
-- Giới hạn quyền: workload chỉ cần thao tác phù hợp với chức năng.
-- Tạo metadata để truy vết key ID và version.
+- Reduces KMS calls per data block.
+- Separates data keys from key-protecting keys.
+- Supports KEK rotation by rewrapping encrypted DEKs.
+- Restricts permissions: workloads receive only operations matching their function.
+- Generates metadata to trace key IDs and versions.
 
-Envelope encryption không tự giải quyết mọi rủi ro. Plaintext DEK cần được bảo vệ trong bộ nhớ, giới hạn thời gian tồn tại và không được ghi log. Cache DEK cần policy về TTL, số lượng dữ liệu xử lý và xử lý khi key bị compromise.
+Envelope encryption does not solve every risk on its own. Plaintext DEKs must be protected in memory, time-bounded, and never logged. DEK caching requires policies on TTL, processed data volume, and key compromise handling.
 
-Khi KEK rotation, có thể rewrap DEK nếu DEK vẫn an toàn. Khi DEK bị lộ, chỉ rewrap không đủ; cần tạo DEK mới và re-encrypt dữ liệu.
+During KEK rotation, DEKs can be rewrapped if DEKs remain uncompromised. When a DEK is exposed, rewrapping alone is insufficient; generate a new DEK and re-encrypt the data.
 
-## 17. Phân quyền sử dụng khóa
+## 17. Key Usage Authorization
 
-Quyền đọc metadata, encrypt, decrypt, sign, export, rotate, disable và destroy cần được phân biệt. Không cấp quyền quản trị toàn bộ chỉ vì ứng dụng cần một thao tác mật mã.
+Permissions for reading metadata, encrypting, decrypting, signing, exporting, rotating, disabling, and destroying must be separated. Never grant full administrative permissions merely because an application needs a single cryptographic operation.
 
-Áp dụng:
+Apply:
 
-- Mỗi workload có danh tính riêng.
-- Cấp quyền ở resource scope nhỏ nhất.
-- Chỉ cho phép thao tác cần thiết.
-- Tách quyền quản trị policy khỏi quyền sử dụng khóa.
-- Dùng quyền tạm thời cho tác vụ migration hoặc recovery.
-- Có phê duyệt độc lập cho export, policy change hoặc destroy nếu mức rủi ro yêu cầu.
-- Thu hồi role binding khi workload hoặc nhân viên không còn nhu cầu.
+- Distinct identity per workload.
+- Least-privilege resource scope.
+- Only necessary operations allowed.
+- Separation of policy administration permissions from key usage permissions.
+- Temporary permissions for migration or recovery tasks.
+- Independent approval for export, policy changes, or destruction where risk demands.
+- Revocation of role bindings when workloads or personnel no longer need access.
 
-Ví dụ, dịch vụ ghi dữ liệu có thể chỉ cần encrypt hoặc wrap; dịch vụ đọc dữ liệu mới cần decrypt hoặc unwrap. Không mặc định mọi consumer cần cả hai quyền.
+For example, a data-writing service may need only encrypt or wrap; only reading services need decrypt or unwrap. Never assume every consumer needs both permissions.
 
-## 18. Rotation, revocation và hủy khóa
+## 18. Rotation, Revocation, and Key Destruction
 
-Khóa cần có vòng đời được quản lý:
+Keys require a managed lifecycle:
 
-1. Tạo khóa theo thuật toán và purpose được phê duyệt.
-2. Gán owner, metadata, scope và policy.
-3. Cấp quyền sử dụng cho consumer.
-4. Theo dõi hoạt động và trạng thái.
-5. Rotation theo lịch hoặc sự kiện.
-6. Disable hoặc revoke khi có sự cố hoặc không còn nhu cầu.
-7. Retire và destroy khi đã đáp ứng điều kiện dữ liệu, backup, retention và phê duyệt.
+1. Generate the key using an approved algorithm and purpose.
+2. Assign owner, metadata, scope, and policy.
+3. Grant usage permissions to consumers.
+4. Monitor activity and state.
+5. Rotate on schedule or upon events.
+6. Disable or revoke upon incident or end of need.
+7. Retire and destroy once data, backup, retention, and approval criteria are met.
 
-Rotation phải tính đến dữ liệu đã mã hóa bằng version cũ. Không destroy version cũ trước khi xác minh ciphertext, backup và archive không còn phụ thuộc vào nó hoặc đã có phương án khôi phục.
+Rotation must account for data encrypted under older versions. Never destroy an older version before verifying that ciphertexts, backups, and archives no longer depend on it or have a recovery path.
 
-Nếu key material bị lộ, cần xử lý như sự cố bảo mật: giới hạn quyền, tạo khóa mới, đánh giá dữ liệu bị ảnh hưởng và rewrap/re-encrypt theo loại khóa. Chỉ đổi version hiện hành mà không thu hồi credential hoặc quyền bị lộ là chưa đủ.
+If key material is exposed, treat it as a security incident: restrict permissions, generate a new key, assess affected data, and rewrap/re-encrypt according to key type. Merely changing the active version without revoking exposed credentials or permissions is insufficient.
 
-## 19. Backup và recovery
+## 19. Backup and Recovery
 
-Backup của dữ liệu mã hóa cần giữ đủ metadata và khả năng truy cập key version liên quan. Backup ciphertext mà không có khóa cần thiết có thể trở thành dữ liệu không thể khôi phục.
+Backups of encrypted data must preserve sufficient metadata and access to associated key versions. Backing up ciphertext without the needed keys can render data unrecoverable.
 
-Kiểm soát cần có:
+Required controls:
 
-- Backup key metadata và cấu hình policy theo quy trình an toàn.
-- Bảo vệ backup của key material theo cơ chế KMS/HSM và dual control khi cần.
-- Tách quyền quản trị backup khỏi quyền đọc dữ liệu nghiệp vụ.
-- Kiểm thử restore trong môi trường cô lập.
-- Xác minh dữ liệu khôi phục bằng checksum hoặc kiểm tra nghiệp vụ.
-- Giữ version cũ theo retention của backup và archive.
-- Ghi audit cho thao tác khôi phục và sử dụng khóa.
+- Back up key metadata and policy configurations securely.
+- Protect key material backups using KMS/HSM mechanisms and dual control where needed.
+- Separate backup administration permissions from business data read permissions.
+- Test restores in an isolated environment.
+- Verify restored data with checksums or business checks.
+- Retain older key versions aligned with backup and archive retention.
+- Audit recovery operations and key usage.
 
-Không xuất key material ra file thông thường chỉ để đơn giản hóa backup. Dùng tính năng backup/restore được thiết kế cho KMS/HSM hoặc quy trình bảo vệ khóa tương ứng.
+Never export key material to ordinary files just to simplify backups. Use backup/restore features designed for KMS/HSM or corresponding key protection procedures.
 
-## 20. Lưu trữ dữ liệu và các lớp mã hóa
+## 20. Data Storage and Encryption Layers
 
-Mã hóa ở tầng database, disk hoặc cloud storage có thể bảo vệ khi thiết bị hoặc snapshot bị truy cập ngoài môi trường được phép. Tuy nhiên, khi ứng dụng và database đang hoạt động, dữ liệu có thể được giải mã cho principal có quyền.
+Encryption at the database, disk, or cloud storage layer can protect against unauthorized access to physical devices or snapshots outside authorized environments. However, while the application and database are running, data may be decrypted for authorized principals.
 
-Mã hóa ở tầng ứng dụng có thể bảo vệ một trường hoặc object trước khi ghi vào database, nhưng làm tăng trách nhiệm quản lý key, nonce, metadata và migration.
+Application-layer encryption protects specific fields or objects prior to database writes, yet increases responsibility for managing keys, nonces, metadata, and migrations.
 
-Chọn lớp mã hóa dựa trên threat model:
+Select encryption layers based on your threat model:
 
-| Lớp | Bảo vệ tốt trước | Giới hạn |
+| Layer | Protects Well Against | Limitations |
 |---|---|---|
-| Disk/storage encryption | Mất thiết bị, truy cập raw volume hoặc snapshot ngoài quyền | Không ngăn principal hợp lệ đọc dữ liệu qua ứng dụng |
-| Database/TDE | Một số tình huống truy cập file database hoặc backup thô | Database engine vẫn giải mã cho query được phép |
-| Application-level encryption | Database operator hoặc dump chỉ thấy ciphertext ở trường được mã hóa | Ứng dụng phải quản lý key, metadata và quyền decrypt |
-| Field-level encryption | Bảo vệ trường dữ liệu cụ thể | Tìm kiếm, index và xử lý nghiệp vụ phức tạp hơn |
+| Disk/storage encryption | Device theft, unauthorized raw volume or snapshot access | Does not stop legitimate principals from reading via application |
+| Database/TDE | Certain database file or raw backup access scenarios | Database engine still decrypts for authorized queries |
+| Application-level encryption | Database operators or dumps see only ciphertext for encrypted fields | Application must manage keys, metadata, and decrypt permissions |
+| Field-level encryption | Protecting specific fields | Search, indexing, and business processing become more complex |
 
-Các lớp có thể bổ sung cho nhau. Không xem disk encryption là lý do để bỏ qua access control, audit hoặc bảo vệ backup.
+Layers can complement each other. Never treat disk encryption as an excuse to skip access controls, auditing, or backup protection.
 
-## 21. Xử lý lỗi và phản hồi an toàn
+## 21. Error Handling and Secure Responses
 
-Lỗi mật mã cần được xử lý nhất quán:
+Cryptographic errors must be handled consistently:
 
-- Không trả plaintext nếu authentication tag hoặc MAC không hợp lệ.
-- Không tiết lộ chi tiết giúp attacker phân biệt padding, key ID hợp lệ hoặc trạng thái secret qua thông báo lỗi.
-- Không tự động fallback từ AEAD sang CBC/ECB hoặc chế độ yếu hơn.
-- Không thử nhiều key tùy ý nếu metadata key reference bị thiếu hoặc sai.
-- Ghi log đủ thông tin điều tra như request ID, key ID không bí mật, operation và error category; không ghi key material hoặc plaintext.
-- Tách lỗi authorization, lỗi dữ liệu, lỗi provider và lỗi cấu hình để vận hành xử lý đúng.
+- Never return plaintext if the authentication tag or MAC is invalid.
+- Never reveal details in error messages that help attackers distinguish padding, valid key IDs, or secret state.
+- Never automatically fall back from AEAD to CBC/ECB or weaker modes.
+- Never try multiple keys arbitrarily if key reference metadata is missing or invalid.
+- Log diagnostic details such as request ID, non-secret key ID, operation, and error category; never log key material or plaintext.
+- Separate authorization errors, data errors, provider errors, and configuration errors so operations respond accurately.
 
-Nếu decryption thất bại, ứng dụng nên trả lỗi phù hợp với giao thức và giữ chi tiết kỹ thuật trong log bảo vệ. Không bỏ qua lỗi tag để “cố đọc” dữ liệu.
+If decryption fails, the application should return a protocol-appropriate error while keeping technical details in protected logs. Never ignore tag errors to "attempt reading" data.
 
-## 22. Cryptographic agility và tương thích
+## 22. Cryptographic Agility and Compatibility
 
-Cryptographic agility là khả năng thay thuật toán, key size, provider hoặc key version khi yêu cầu bảo mật thay đổi mà không phải viết lại toàn bộ hệ thống.
+Cryptographic agility is the ability to swap algorithms, key sizes, providers, or key versions when security requirements change without rewriting the entire system.
 
-Thiết kế hỗ trợ agility:
+Designs supporting agility:
 
-- Lưu algorithm identifier và format version cùng ciphertext.
-- Lưu key ID và key version, không suy luận từ tên file hoặc vị trí lưu.
-- Dùng abstraction hoặc adapter cho KMS/HSM.
-- Có migration path từ thuật toán legacy sang thuật toán hiện đại.
-- Kiểm tra allowlist thuật toán khi đọc; từ chối thuật toán không còn được phép.
-- Theo dõi dependency và khả năng tương thích giữa phiên bản ứng dụng.
+- Store algorithm identifiers and format versions alongside ciphertext.
+- Store key ID and key version rather than inferring them from filenames or storage paths.
+- Use abstractions or adapters for KMS/HSM.
+- Maintain a migration path from legacy to modern algorithms.
+- Enforce an algorithm allowlist on reads; reject disallowed algorithms.
+- Track dependencies and compatibility across application versions.
 
-Không cho phép dữ liệu tự chọn thuật toán tùy ý mà không qua policy. Metadata thuật toán là dữ liệu đầu vào cần được xác thực và kiểm tra theo allowlist.
+Never let incoming data dictate arbitrary algorithm selection without policy enforcement. Algorithm metadata is untrusted input that must be validated against an allowlist.
 
-## 23. Các anti-pattern cần tránh
+## 23. Anti-Patterns to Avoid
 
-- Dùng AES-ECB để mã hóa dữ liệu ứng dụng.
-- Tái sử dụng nonce GCM hoặc IV CBC theo cách không an toàn.
-- Dùng CBC/CTR mà không có MAC xác thực ciphertext.
-- Dùng MD5 hoặc SHA-1 cho thiết kế bảo mật mới.
-- Dùng SHA-256 nhanh đơn thuần để lưu password.
-- Hard-code key, password, token hoặc private key trong source code.
-- Lưu khóa cạnh ciphertext hoặc đưa khóa vào cùng backup không được bảo vệ.
-- Dùng một key cho nhiều mục đích không liên quan.
-- Tự thiết kế thuật toán, padding hoặc protocol.
-- Ghi plaintext, secret hoặc key material vào log, trace và exception.
-- Chỉ mã hóa database nhưng bỏ quên export, cache, log và backup.
-- Không lưu key version hoặc nonce cần thiết để giải mã.
-- Destroy key cũ trước khi hoàn tất migration và kiểm tra restore.
-- Cấp quyền decrypt hoặc export rộng cho mọi workload.
+- Using AES-ECB to encrypt application data.
+- Unsafely reusing GCM nonces or CBC IVs.
+- Using CBC/CTR without a MAC authenticating ciphertext.
+- Using MD5 or SHA-1 for new security designs.
+- Using fast plain SHA-256 to store passwords.
+- Hardcoding keys, passwords, tokens, or private keys in source code.
+- Storing keys next to ciphertext or in the same unprotected backup.
+- Using a single key for multiple unrelated purposes.
+- Rolling custom algorithms, padding, or protocols.
+- Logging plaintext, secrets, or key material in logs, traces, and exceptions.
+- Encrypting only the database while overlooking exports, caches, logs, and backups.
+- Failing to store the key version or nonce needed for decryption.
+- Destroying old keys before completing migration and restore verification.
+- Granting broad decrypt or export permissions to every workload.
 
-## 24. Kiểm thử cryptographic storage
+## 24. Testing Cryptographic Storage
 
-Kiểm thử cần xác minh cả hành vi đúng và khả năng từ chối dữ liệu không hợp lệ:
+Tests must verify both correct behavior and rejection of invalid inputs:
 
-1. Dữ liệu hợp lệ mã hóa và giải mã cho kết quả giống plaintext ban đầu.
-2. Ciphertext bị sửa, tag sai hoặc AAD sai phải bị từ chối.
-3. Nonce được tạo theo cơ chế đã thiết kế và không bị tái sử dụng.
-4. Key ID/version được lưu và chọn đúng khi đọc.
-5. Principal không có quyền decrypt hoặc export bị từ chối.
-6. Rotation không làm mất khả năng đọc dữ liệu lịch sử.
-7. Backup/restore hoạt động với version khóa cần thiết.
-8. Log không chứa plaintext, key material hoặc credential.
-9. Lỗi provider và timeout không làm ứng dụng fallback sang thuật toán yếu.
-10. KMS/HSM audit event ghi nhận principal, operation, key ID/version và kết quả.
+1. Valid data encrypts and decrypts back to the original plaintext.
+2. Modified ciphertext, invalid tags, or mismatched AAD must be rejected.
+3. Nonces are generated per the designed mechanism and never reused.
+4. Key ID/version is stored and selected accurately on read.
+5. Principals lacking decrypt or export permissions are denied.
+6. Rotation does not break reading historical data.
+7. Backup/restore works with the required key versions.
+8. Logs contain no plaintext, key material, or credentials.
+9. Provider errors and timeouts do not cause fallback to weak algorithms.
+10. KMS/HSM audit events record principal, operation, key ID/version, and outcome.
 
-Kiểm thử tích hợp nên chạy với KMS/HSM test resource và policy gần production. Unit test có thể dùng fake provider cho logic ứng dụng nhưng không thay thế việc kiểm tra semantics thực tế của provider.
+Integration tests should run against test KMS/HSM resources and production-like policies. Unit tests may use fake providers for application logic, but never replace verifying real provider semantics.
 
-## 25. Ví dụ kiến trúc lưu trữ an toàn
+## 25. Example Secure Storage Architecture
 
-Giả sử dịch vụ Customer Profile lưu số định danh cần bảo vệ:
+Suppose a Customer Profile service stores sensitive identification numbers:
 
-1. Workload xác thực bằng workload identity.
-2. Ứng dụng yêu cầu KMS tạo DEK hoặc lấy DEK theo cơ chế envelope encryption.
-3. Plaintext DEK được dùng trong bộ nhớ để mã hóa trường dữ liệu bằng AES-GCM.
-4. Ứng dụng tạo AAD từ tenant ID, record ID và schema version.
-5. Database lưu ciphertext, nonce, key ID/version và metadata AAD cần thiết.
-6. Encrypted DEK được lưu cùng record hoặc metadata nhưng không lưu plaintext DEK.
-7. Khi đọc, ứng dụng kiểm tra quyền người dùng và quyền workload trước khi yêu cầu unwrap/decrypt.
-8. Ứng dụng xác minh GCM tag với đúng AAD rồi mới trả dữ liệu cho tầng nghiệp vụ.
-9. KMS ghi audit event; ứng dụng ghi request ID và kết quả nghiệp vụ mà không ghi plaintext.
-10. Rotation KEK thực hiện rewrap DEK; rotation DEK thực hiện re-encrypt theo policy.
+1. The workload authenticates using workload identity.
+2. The application asks KMS to generate a DEK or obtain one via envelope encryption.
+3. The plaintext DEK is used in memory to encrypt the data field with AES-GCM.
+4. The application constructs AAD from tenant ID, record ID, and schema version.
+5. The database stores ciphertext, nonce, key ID/version, and AAD metadata.
+6. The encrypted DEK is stored with the record or metadata, never the plaintext DEK.
+7. On read, the application checks user and workload permissions before requesting unwrap/decrypt.
+8. The application verifies the GCM tag against the exact AAD before returning data to the business layer.
+9. KMS logs audit events; the application logs request ID and business outcome without plaintext.
+10. KEK rotation rewraps DEKs; DEK rotation re-encrypts per policy.
 
 ~~~mermaid
 flowchart TD
@@ -467,28 +467,28 @@ flowchart TD
     F --> H
 ~~~
 
-Kiến trúc này minh họa cách phối hợp cryptographic storage với key management. Triển khai thực tế cần giới hạn thời gian DEK tồn tại trong bộ nhớ, quản lý cache, phân quyền KMS và bảo vệ metadata.
+This architecture illustrates how cryptographic storage coordinates with key management. Real-world implementations must bound DEK lifetime in memory, manage caches, restrict KMS permissions, and protect metadata.
 
-## 26. Checklist áp dụng OWASP Cryptographic Storage
+## 26. OWASP Cryptographic Storage Checklist
 
-- [ ] Đã phân loại dữ liệu và xác định nơi lưu mọi bản sao.
-- [ ] Chỉ lưu dữ liệu nhạy cảm khi có nhu cầu nghiệp vụ.
-- [ ] Chọn primitive đúng mục tiêu: encryption, password hashing, MAC hoặc signature.
-- [ ] Dùng thư viện mật mã đã được kiểm chứng và cập nhật.
-- [ ] Ưu tiên AEAD như AES-GCM hoặc ChaCha20-Poly1305 khi phù hợp.
-- [ ] Không dùng ECB, DES, RC4 hoặc thuật toán lỗi thời cho thiết kế mới.
-- [ ] CBC/CTR legacy có Encrypt-then-MAC và xử lý lỗi an toàn.
-- [ ] Nonce/IV đáp ứng yêu cầu của mode và không bị tái sử dụng.
-- [ ] AAD được chuẩn hóa, không chứa dữ liệu nhạy cảm không cần thiết.
-- [ ] Khóa được sinh bằng CSPRNG hoặc KMS/HSM.
-- [ ] Key material tách khỏi ciphertext và được bảo vệ bằng KMS/HSM/secret manager phù hợp.
-- [ ] Có key ID, version, owner, purpose và policy rõ ràng.
-- [ ] Quyền encrypt/decrypt/sign/export/rotate được giới hạn theo least privilege.
-- [ ] Có rotation, revocation, backup và recovery đã được kiểm thử.
-- [ ] Log không chứa plaintext, secret hoặc key material.
-- [ ] Có kiểm thử integrity, authorization, rotation và restore.
-- [ ] Có kế hoạch chuyển đổi khỏi thuật toán hoặc định dạng legacy.
+- [ ] Data is classified and all copy locations are identified.
+- [ ] Sensitive data is stored only when business-justified.
+- [ ] Right primitive chosen for goal: encryption, password hashing, MAC, or signature.
+- [ ] Proven and updated cryptographic libraries are used.
+- [ ] AEAD such as AES-GCM or ChaCha20-Poly1305 is preferred where appropriate.
+- [ ] ECB, DES, RC4, or deprecated algorithms are avoided in new designs.
+- [ ] Legacy CBC/CTR uses Encrypt-then-MAC and secure error handling.
+- [ ] Nonces/IVs satisfy mode requirements and are never reused.
+- [ ] AAD is standardized and excludes unnecessary sensitive data.
+- [ ] Keys are generated using a CSPRNG or KMS/HSM.
+- [ ] Key material is separated from ciphertext and protected by appropriate KMS/HSM/secret manager.
+- [ ] Key ID, version, owner, purpose, and policy are clearly defined.
+- [ ] Encrypt/decrypt/sign/export/rotate permissions follow least privilege.
+- [ ] Rotation, revocation, backup, and recovery are implemented and tested.
+- [ ] Logs exclude plaintext, secrets, and key material.
+- [ ] Integrity, authorization, rotation, and restore tests are in place.
+- [ ] A migration plan exists away from legacy algorithms or formats.
 
-## Kết luận
+## Conclusion
 
-OWASP Cryptographic Storage Cheat Sheet nhấn mạnh rằng bảo vệ dữ liệu bằng mật mã cần bắt đầu từ phân loại dữ liệu và lựa chọn đúng primitive, sau đó mới đến thuật toán, chế độ và cách triển khai. Với dữ liệu cần khôi phục, ưu tiên authenticated encryption và quản lý nonce/IV đúng cách; với password, dùng password hashing chuyên dụng; với tính toàn vẹn và xác thực, chọn MAC hoặc chữ ký phù hợp. Khóa phải được sinh an toàn, tách khỏi dữ liệu, giới hạn quyền và quản lý qua vòng đời gồm rotation, backup, recovery và hủy. KMS/HSM, envelope encryption, audit và kiểm thử giúp biến lựa chọn thuật toán thành một hệ thống lưu trữ an toàn có thể vận hành và kiểm chứng.
+The OWASP Cryptographic Storage Cheat Sheet emphasizes that cryptographic data protection must begin with data classification and selecting the right primitive, followed by algorithm, mode, and implementation details. For recoverable data, prefer authenticated encryption and proper nonce/IV management; for passwords, use dedicated password hashing; for integrity and authenticity, choose suitable MACs or signatures. Keys must be securely generated, separated from data, permission-restricted, and managed across a lifecycle covering rotation, backup, recovery, and destruction. KMS/HSM, envelope encryption, auditing, and testing transform algorithm choices into an operational, verifiable secure storage system.

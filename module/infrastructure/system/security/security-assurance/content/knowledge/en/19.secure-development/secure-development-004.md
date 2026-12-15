@@ -1,98 +1,98 @@
 # Secure coding
 
-**Secure coding** là thực hành viết, xem xét, kiểm thử và duy trì mã nguồn sao cho phần mềm thực thi đúng các mục tiêu bảo mật trong những điều kiện sử dụng bình thường, bất thường và có chủ đích lạm dụng. Một chương trình viết đúng chức năng chưa chắc đã an toàn: API trả dữ liệu đúng cho giáo viên hợp lệ có thể vẫn cho phép một giáo viên khác thay mã lớp để xem thông tin học viên; job xử lý file hợp lệ có thể bị lợi dụng để đọc file ngoài thư mục cho phép; ứng dụng xác thực tốt vẫn có thể ghi token vào log.
+**Secure coding** is the practice of writing, reviewing, testing, and maintaining source code so that software fulfills security objectives under normal, abnormal, and intentionally abusive conditions. A functionally correct program is not necessarily secure: an API returning accurate data to a valid teacher may still allow another teacher to swap a class ID to view student records; a valid file-processing job could be abused to read files outside permitted directories; a well-authenticated application might still write tokens to logs.
 
-Trong chương **Secure development**, secure coding nằm giữa thiết kế kiến trúc, threat modeling, security requirements, code review, testing, release và vận hành. Bài học đặt trong module **SECURITY_SECURITY_ASSURANCE**, với mục tiêu xây dựng cách **đánh giá có bằng chứng** rằng hệ thống đáp ứng các mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu, controls đến kiểm thử, audit, khắc phục phát hiện và assurance liên tục trong phát triển/vận hành. Vì vậy, không chỉ dừng ở “viết code không có lỗi”, bài học hướng dẫn liên kết **rủi ro → yêu cầu bảo mật → coding control → test/evidence → kết luận có phạm vi → remediation/retest**.
+Within the **Secure development** chapter, secure coding sits among architectural design, threat modeling, security requirements, code review, testing, release, and operations. Placed inside the **SECURITY_SECURITY_ASSURANCE** module, this lesson builds an **evidence-based assessment** approach demonstrating that the system meets security objectives—from risk analysis, requirements, and controls to testing, auditing, finding remediation, and continuous assurance in development and operations. Rather than stopping at “write bug-free code,” this lesson traces **risk → security requirement → coding control → test/evidence → scoped conclusion → remediation/retest**.
 
-Ngữ cảnh xuyên suốt là nền tảng học trực tuyến xây dựng bằng Java/Spring, có người học, giảng viên, nhiều tổ chức/tenant, chức năng nộp bài, xem điểm, gửi thông báo, tạo báo cáo và tích hợp dịch vụ ngoài. Các đoạn code là **ví dụ minh họa**: có thể cần bổ sung class, annotation, framework configuration và error handling để chạy trong một dự án thật. Không được coi việc sao chép một đoạn code đơn lẻ là chứng cứ toàn bộ dịch vụ đã an toàn.
+The recurring context is an online learning platform built with Java/Spring featuring learners, instructors, multiple organizations/tenants, assignment submissions, grade viewing, notifications, reporting, and external service integrations. Code snippets are **illustrative examples**: they may require additional classes, annotations, framework configurations, and error handling to run in a real project. Copying an isolated snippet must never be treated as proof that an entire service is secure.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích secure coding, attack surface, trust boundary, input validation, authentication, authorization, output encoding và defense in depth.
-2. Phân biệt lỗi chức năng, bug bảo mật, lỗ hổng có thể bị khai thác và security assurance evidence.
-3. Nhận diện các lớp rủi ro như injection, broken access control/BOLA, XSS, CSRF, SSRF, path traversal, insecure deserialization, secret exposure và unsafe error handling.
-4. Thiết kế các controls phòng ngừa trong Java và service APIs, ưu tiên thư viện/khả năng an toàn của framework thay vì tự viết cơ chế mật mã hoặc authentication.
-5. Áp dụng tenant/resource-level authorization, least privilege, data minimization và bảo vệ thông tin nhạy cảm ở mọi tầng.
-6. Hiểu các rủi ro khi xử lý file upload, URL ngoài, JSON, logs, exceptions, concurrency và công việc bất đồng bộ.
-7. Xây secure coding checklist cho pull request và đường CI/CD thích hợp với rủi ro.
-8. Thiết kế positive, negative, integration, property-based và fuzz tests khi cần, bao gồm kiểm tra side effects.
-9. Phân biệt vai trò SAST, DAST, SCA, secret scanning, IaC scanning, manual review và penetration testing.
-10. Viết security claim có tiêu chí rõ, xác định evidence và giới hạn của kết luận.
-11. Quản lý security findings, false positives, exceptions, remediation, retest và regression.
-12. Tổ chức continuous secure coding assurance qua các vòng thay đổi code, thư viện, cấu hình và runtime.
+1. Explain secure coding, attack surface, trust boundaries, input validation, authentication, authorization, output encoding, and defense in depth.
+2. Distinguish functional bugs, security bugs, exploitable vulnerabilities, and security assurance evidence.
+3. Identify risk classes including injection, broken access control/BOLA, XSS, CSRF, SSRF, path traversal, insecure deserialization, secret exposure, and unsafe error handling.
+4. Design preventive controls in Java and service APIs, favoring battle-tested libraries and framework capabilities over rolling custom cryptography or authentication.
+5. Apply tenant/resource-level authorization, least privilege, data minimization, and sensitive data protection across every layer.
+6. Understand risks in handling file uploads, external URLs, JSON, logs, exceptions, concurrency, and asynchronous jobs.
+7. Build risk-appropriate secure coding checklists for pull requests and CI/CD pipelines.
+8. Design positive, negative, integration, property-based, and fuzz tests as needed, including side-effect verification.
+9. Distinguish the roles of SAST, DAST, SCA, secret scanning, IaC scanning, manual review, and penetration testing.
+10. Write scoped security claims with clear criteria, identify supporting evidence, and state conclusion limitations.
+11. Manage security findings, false positives, exceptions, remediation, retesting, and regression.
+12. Organize continuous secure coding assurance across changes to code, libraries, configuration, and runtime.
 
-## 2. Secure coding giải quyết vấn đề gì?
+## 2. What problem does secure coding solve?
 
-### 2.1. Chức năng đúng không đồng nghĩa an toàn
+### 2.1. Functional correctness does not imply security
 
-Một API cho phép người học xem bài đã nộp:
+An API lets learners view their submitted work:
 
 ~~~http
 GET /api/v1/submissions/6142
 Authorization: Bearer <access-token>
 ~~~
 
-Đây chỉ là cú pháp minh họa. HTTP 200 khi chủ bài truy cập chứng minh luồng hợp lệ hoạt động, nhưng chưa trả lời các câu hỏi:
+This is illustrative syntax only. An HTTP 200 when the owner accesses their submission proves the happy path works, but leaves critical questions unanswered:
 
-- Người học A thay submission ID của người học B thì sao?
-- Access token hết hạn, bị sửa chữ ký hoặc cấp cho ứng dụng khác có được chấp nhận không?
-- API có trả cả ghi chú nội bộ của giảng viên không?
-- Log có ghi Authorization header hoặc nội dung bài làm không?
-- Có endpoint batch/export, cache, GraphQL hoặc worker nào bỏ qua kiểm tra quyền không?
-- Tài khoản vừa bị thu hồi quyền thì session và cached authorization có thay đổi theo chính sách không?
-- Khi database hoặc authorization service lỗi, API có fail-open không?
+- What if learner A substitutes learner B's submission ID?
+- Are expired, forged-signature, or wrong-audience access tokens accepted?
+- Does the API also return private instructor notes?
+- Do logs record the `Authorization` header or submission contents?
+- Do batch/export endpoints, caches, GraphQL resolvers, or workers bypass permission checks?
+- If an account's permissions are revoked, do sessions and cached authorizations update per policy?
+- When the database or authorization service fails, does the API fail open?
 
-**Secure coding** đưa các câu hỏi này vào thiết kế và code, còn **security assurance** thu bằng chứng để kiểm chứng chúng.
+**Secure coding** embeds these questions into design and code, while **security assurance** gathers evidence to verify them.
 
-### 2.2. Ba lớp thường phải đánh giá
+### 2.2. Three layers typically assessed
 
-| Lớp | Nội dung | Ví dụ evidence |
+| Layer | Content | Example evidence |
 |---|---|---|
-| **Secure design** | Yêu cầu, trust boundaries, security assumptions, threats và controls | Threat model, design review, policy |
-| **Secure implementation** | Code/config thực hiện controls và xử lý dữ liệu đúng | Source diff, PR review, build artifact, tests |
-| **Secure operation** | Controls tiếp tục hoạt động trong release, môi trường và kỳ đánh giá | Deployment mapping, log/monitoring, runtime tests, incidents |
+| **Secure design** | Requirements, trust boundaries, security assumptions, threats, and controls | Threat model, design review, policy |
+| **Secure implementation** | Code/configs enforcing controls and handling data properly | Source diffs, PR reviews, build artifacts, tests |
+| **Secure operation** | Controls continue operating across releases, environments, and assessment windows | Deployment mappings, logs/monitoring, runtime tests, incidents |
 
-Một unit test pass ở nhánh phát triển **không tự chứng minh** production đang chạy build có cùng code/config. Một chứng nhận hoặc chính sách nội bộ **không tự chứng minh** authorization đã được thực thi trên mọi endpoint.
+A passing unit test on a development branch **does not by itself prove** production runs a build with the same code and configuration. A certification or internal policy **does not by itself prove** authorization is enforced on every endpoint.
 
-### 2.3. Mục tiêu bảo mật và tác động
+### 2.3. Security objectives and impacts
 
-Secure coding có thể bảo vệ:
+Secure coding helps protect:
 
-- **Confidentiality:** dữ liệu điểm, bài nộp, token, secret và hồ sơ cá nhân không bị tiết lộ ngoài quyền.
-- **Integrity:** không thể sửa điểm, bài nộp, vai trò, trạng thái thanh toán hoặc nội dung báo cáo trái quyền.
-- **Availability:** một input bất thường không làm ứng dụng cạn CPU, memory, connection hay queue capacity.
-- **Authenticity:** danh tính user/service và nguồn request/message không bị giả mạo.
-- **Accountability:** hành động quan trọng có thể truy vết với audit events đáng tin, không lộ dữ liệu thừa.
-- **Privacy:** dữ liệu được thu, dùng, chia sẻ và giữ theo mục đích/quyền được duyệt, không chỉ được mã hóa.
+- **Confidentiality:** grades, submissions, tokens, secrets, and personal records are not disclosed outside authorized bounds.
+- **Integrity:** grades, submissions, roles, payment states, or report contents cannot be modified without authorization.
+- **Availability:** anomalous inputs cannot exhaust CPU, memory, connections, or queue capacity.
+- **Authenticity:** user/service identities and request/message origins cannot be spoofed.
+- **Accountability:** critical actions are traceable via reliable audit events without leaking excessive data.
+- **Privacy:** data is collected, used, shared, and retained strictly within approved purposes and permissions, not merely encrypted.
 
-## 3. Tư duy threat-first, không checklist-first
+## 3. Threat-first thinking, not checklist-first
 
-### 3.1. Từ tài sản đến kịch bản lạm dụng
+### 3.1. From asset to abuse scenario
 
-Ví dụ mục tiêu: **chỉ giảng viên được phân công mới có thể xuất điểm lớp của mình**.
+Example objective: **only an assigned instructor can export grades for their class**.
 
-Thay vì chỉ đánh dấu “đã dùng Spring Security”, cần liệt kê:
+Instead of merely checking off “using Spring Security,” enumerate:
 
-1. **Asset:** điểm và dữ liệu nhận diện học viên.
-2. **Actor:** giáo viên, học viên, quản trị viên, report worker.
-3. **Entry points:** API export, UI, queue, scheduled job, signed download URL.
+1. **Asset:** grades and learner identifying data.
+2. **Actors:** teachers, learners, administrators, report worker.
+3. **Entry points:** export API, UI, queue, scheduled job, signed download URL.
 4. **Trust boundaries:** browser → API → queue → worker → database/storage.
-5. **Threat:** giáo viên hợp lệ sửa classId; queue job bị giả mạo hoặc replay; worker có quyền quá rộng.
-6. **Security requirements:** xác thực người yêu cầu, kiểm tra quyền lớp, giới hạn dữ liệu/tenant, bảo vệ queue, idempotency và quyền tải file.
-7. **Controls:** server-side authorization, worker scoping, private object storage, TTL, audit, quotas.
-8. **Tests:** user thuộc lớp khác, forged job, stale session, duplicate message, link hết hạn.
-9. **Evidence:** test run theo commit/build, effective IAM policy, log, code review và runtime checks.
-10. **Residual risk:** đường legacy chưa có test hoặc vendor ngoài phạm vi.
+5. **Threats:** valid teacher modifies `classId`; queue job is forged or replayed; worker holds overly broad permissions.
+6. **Security requirements:** authenticate requester, verify class authorization, scope data/tenant, protect queues, enforce idempotency, and authorize file downloads.
+7. **Controls:** server-side authorization, worker scoping, private object storage, TTLs, auditing, quotas.
+8. **Tests:** user from another class, forged job, stale session, duplicate message, expired link.
+9. **Evidence:** commit/build-bound test runs, effective IAM policies, logs, code reviews, and runtime checks.
+10. **Residual risk:** untested legacy paths or out-of-scope vendors.
 
-### 3.2. Threat model không thay code review
+### 3.2. Threat models do not replace code reviews
 
-Threat modeling giúp dự đoán **đường tấn công và điểm cần bảo vệ**. Code review giúp xác định implementation có đúng mục tiêu không. Runtime tests xác minh những giả định không thể suy ra chỉ từ code.
+Threat modeling anticipates **attack paths and protection points**. Code review verifies whether the implementation matches the intent. Runtime tests validate assumptions that cannot be deduced from source code alone.
 
-Một threat model không ghi đến SSRF không chứng minh SSRF không tồn tại; một linter không tìm thấy injection cũng không chứng minh mọi câu truy vấn đều dùng parameter binding.
+A threat model omitting SSRF does not prove SSRF is absent; a linter finding no injections does not prove every query uses parameter binding.
 
-### 3.3. Secure coding theo trust boundaries
+### 3.3. Secure coding across trust boundaries
 
 ~~~mermaid
 flowchart LR
@@ -105,92 +105,92 @@ flowchart LR
     A -->|"Approved payload"| V["External Vendor"]
 ~~~
 
-Ở mỗi đường đi, cần phân biệt **source identity**, **input validity**, **permission**, **data sensitivity** và **response behavior**. Không nên coi dữ liệu trở thành đáng tin hoàn toàn chỉ vì đã đi qua gateway hoặc bắt nguồn từ service nội bộ.
+Along every leg, distinguish **source identity**, **input validity**, **permissions**, **data sensitivity**, and **response behavior**. Never assume data becomes wholly trustworthy simply because it passed through a gateway or originated from an internal service.
 
 ## 4. Secure coding principles
 
 ### 4.1. Least privilege
 
-Mỗi người dùng, service, database role, job và API credential chỉ có quyền cần để làm nhiệm vụ, trong scope và thời gian phù hợp.
+Every user, service, database role, job, and API credential should hold only the permissions needed for its task, constrained by scope and duration.
 
-Ví dụ report worker cần quyền đọc dữ liệu được duyệt và ghi object theo tenant; không cần quyền quản trị toàn database hoặc liệt kê toàn bộ bucket.
+For instance, a report worker needs read access to approved data and tenant-scoped object write access; it does not need database-wide administrative rights or full-bucket listing permissions.
 
 ### 4.2. Complete mediation
 
-Mỗi truy cập đến tài sản quan trọng đều cần authorization theo policy. Không chỉ kiểm tra lúc UI hiện nút “Export” mà bỏ qua API, queue, worker, cache hoặc download URL.
+Every access to a critical asset requires policy-driven authorization. Do not merely enforce checks when the UI renders an “Export” button while leaving APIs, queues, workers, caches, or download URLs unprotected.
 
 ### 4.3. Fail securely
 
-Nếu không thể xác minh quyền cho thao tác nhạy cảm, không tự chuyển thành allow. Với một số chức năng cần degraded mode, phải thiết kế **chức năng nào còn được dùng, giới hạn dữ liệu nào, thời hạn và audit**.
+If authorization cannot be verified for a sensitive operation, never default to allow. Where degraded modes are necessary, explicitly design **which actions remain allowed, data limits, expiration, and auditing**.
 
 ### 4.4. Defense in depth
 
-Kết hợp validation, identity, authorization, parameterized queries, network policy, least privilege, output encoding, logging và alerting. Mỗi lớp hạn chế một số failure modes; không dùng sự tồn tại của lớp này để bỏ lớp khác.
+Combine validation, identity, authorization, parameterized queries, network policies, least privilege, output encoding, logging, and alerting. Each layer mitigates specific failure modes; never rely on one layer as an excuse to omit another.
 
 ### 4.5. Secure defaults
 
-Mặc định đóng đường không cần thiết, không bật debug/actuator/public bucket, không cho phép unauthenticated admin operations. Tính năng mới nên yêu cầu approval và configuration rõ khi mở rộng quyền.
+Close unnecessary paths by default, disable debug/actuator/public buckets, and disallow unauthenticated administrative operations. New features should require explicit approval and configuration to broaden privileges.
 
 ### 4.6. Minimize attack surface
 
-Giảm endpoint, parser, plugin, shared credential, dependency và quyền không cần thiết. Đường legacy/debug không còn dùng cần được xác minh và loại bỏ an toàn.
+Reduce unnecessary endpoints, parsers, plugins, shared credentials, dependencies, and permissions. Verify and safely retire unused legacy/debug paths.
 
 ### 4.7. Don't roll your own security
 
-Ưu tiên thư viện/framework đã được đánh giá cho password hashing, token validation, encryption, input parsing và TLS. Tự viết thuật toán hoặc bỏ certificate verification để ứng dụng “chạy được” có thể làm hỏng điều kiện bảo mật.
+Prefer vetted libraries and frameworks for password hashing, token validation, encryption, input parsing, and TLS. Inventing custom algorithms or disabling certificate verification just to “make it work” breaks security guarantees.
 
 ### 4.8. Explicit ownership and evidence
 
-Security control phải có **owner**, yêu cầu cụ thể, test, phương pháp phát hiện drift và trigger đánh giá lại. Một đoạn code đúng nhưng không nằm trong runtime path vẫn không bảo vệ người dùng.
+Security controls need an **owner**, concrete requirements, tests, drift-detection methods, and reassessment triggers. Sound code that sits outside the active runtime path still fails to protect users.
 
-## 5. Phân loại dữ liệu và nguồn không đáng tin
+## 5. Data classification and untrusted sources
 
-### 5.1. Input không chỉ đến từ browser
+### 5.1. Inputs do not come solely from browsers
 
-Nguồn cần xác minh gồm:
+Sources requiring verification include:
 
-- URL path/query/body, headers, cookies, multipart uploads.
-- Webhooks/callbacks từ vendor.
+- URL paths/queries/bodies, headers, cookies, multipart uploads.
+- Vendor webhooks/callbacks.
 - Queue messages, scheduled jobs, event streams.
-- Database records được ghi bởi user hoặc nguồn khác.
-- Config, environment variables, file content và secrets.
-- Dependency output, LLM/model response hoặc kết quả dịch vụ ngoài.
-- Dữ liệu lấy lại từ cache, search index và object storage.
-- Thông tin claim/identity do gateway hoặc proxy chuyển tiếp.
+- Database records written by users or external sources.
+- Configs, environment variables, file contents, and secrets.
+- Dependency outputs, LLM/model responses, or external service results.
+- Data retrieved from caches, search indexes, and object storage.
+- Claims/identity metadata forwarded by gateways or proxies.
 
-Không tự coi dữ liệu “internal” là đáng tin nếu ranh giới nguồn và cơ chế kiểm chứng chưa rõ.
+Never treat “internal” data as automatically trustworthy if source boundaries and validation mechanisms are unclear.
 
-### 5.2. Data classification tác động tới code
+### 5.2. How data classification shapes code
 
-| Loại dữ liệu | Ví dụ | Coding controls thường cần |
+| Data class | Examples | Coding controls typically needed |
 |---|---|---|
-| Public | Mô tả khóa học công khai | Integrity, output encoding, abuse controls |
-| Internal | Event kỹ thuật, metadata cấu hình | Authentication, scoped access, safe logging |
-| Confidential | Điểm số, thông tin lớp, email | Object/tenant authz, minimization, encryption theo risk |
-| Restricted/Secret | Private keys, access tokens, credentials | Secret manager, no logging, tight access/rotation |
-| Derived personal data | Nhãn dự đoán, risk score | Purpose/recipient restrictions, privacy review |
+| Public | Public course descriptions | Integrity, output encoding, abuse controls |
+| Internal | Technical events, config metadata | Authentication, scoped access, safe logging |
+| Confidential | Grades, class rosters, emails | Object/tenant authz, minimization, risk-based encryption |
+| Restricted/Secret | Private keys, access tokens, credentials | Secret manager, no logging, strict access/rotation |
+| Derived personal data | Predictive labels, risk scores | Purpose/recipient restrictions, privacy review |
 
-Các nhãn chỉ minh họa; classification và nghĩa vụ thực tế do tổ chức xác định. Một dữ liệu có thể nhạy cảm hơn khi **kết hợp với nguồn khác hoặc chuyển mục đích**.
+Labels are illustrative; actual classifications and obligations are set by the organization. Data can become more sensitive when **combined with other sources or repurposed**.
 
-### 5.3. Validate tại boundary, encode khi xuất
+### 5.3. Validate at boundaries, encode on output
 
-**Input validation** kiểm tra xem dữ liệu có thuộc tập giá trị hợp lệ của business contract. **Output encoding** đảm bảo dữ liệu được biểu diễn an toàn trong ngữ cảnh sử dụng (HTML text, HTML attribute, JavaScript, URL, SQL…). Hai khái niệm **không thay thế nhau**.
+**Input validation** checks whether incoming data belongs to the valid set defined by the business contract. **Output encoding** ensures data is safely represented in its destination context (HTML text, HTML attribute, JavaScript, URL, SQL, etc.). The two **do not replace each other**.
 
-SQL injection không được giải quyết bằng HTML escaping. XSS không được xử lý bằng SQL parameter binding. Mỗi interpreter/sink cần biện pháp phù hợp.
+SQL injection is not solved by HTML escaping. XSS is not solved by SQL parameter binding. Each interpreter/sink requires its own appropriate defense.
 
-## 6. Input validation theo allowlist và contract
+## 6. Allowlist and contract-based input validation
 
-### 6.1. Validation nhiều tầng
+### 6.1. Multi-layer validation
 
-- **Syntax:** loại, encoding, cấu trúc, độ dài, giới hạn kích thước.
-- **Semantic:** ngày bắt đầu không sau ngày kết thúc; điểm trong thang đo.
-- **Business:** người gửi có quyền yêu cầu thao tác; trạng thái cho phép.
-- **Cross-field:** tổ hợp thuộc tính hợp lệ, không mâu thuẫn.
-- **Resource limits:** không xử lý danh sách/số lần lặp vô hạn.
-- **Canonicalization:** hiểu format và chuẩn hóa khi thích hợp trước khi so sánh.
-- **Provenance:** ai gửi, có thể tin phần nào, dữ liệu có dấu hiệu bị thay đổi?
+- **Syntax:** type, encoding, structure, length, size limits.
+- **Semantic:** start date is not after end date; scores fall within scale bounds.
+- **Business:** sender has permission to request the operation; current state permits it.
+- **Cross-field:** attribute combinations are valid and non-contradictory.
+- **Resource limits:** prevent unbounded list sizes or iteration counts.
+- **Canonicalization:** understand formats and normalize appropriately before comparison.
+- **Provenance:** who sent it, which parts can be trusted, and are there signs of tampering?
 
-### 6.2. Ví dụ DTO validation trong Java
+### 6.2. DTO validation example in Java
 
 ~~~java
 public record CreateCourseRequest(
@@ -208,46 +208,46 @@ public record CreateCourseRequest(
 ) {}
 ~~~
 
-Ví dụ dùng Jakarta Bean Validation annotations và cần cấu hình framework thực tế để validation chạy. Chỉ vì DTO có annotation **không chứng minh** mọi route đã kích hoạt validation hoặc business authorization.
+This uses Jakarta Bean Validation annotations and requires actual framework configuration to execute. Merely placing annotations on a DTO **does not prove** every route enforces validation or business authorization.
 
-### 6.3. Điều validation không được làm
+### 6.3. What validation must not do
 
-- Không tin classId hoặc tenantId chỉ vì là số dương.
-- Không chỉ kiểm tra “chuỗi không chứa dấu nháy” để chặn SQL injection.
-- Không định nghĩa regex khổng lồ có nguy cơ ReDoS.
-- Không tự cắt chuỗi quá dài rồi mặc định business action an toàn.
-- Không dùng client-side validation làm lớp thực thi cuối cùng.
-- Không trả toàn bộ field-level internal error cho user khi thông điệp có dữ liệu nhạy cảm.
+- Do not trust a `classId` or `tenantId` merely because it is a positive integer.
+- Do not rely solely on checking “no single quotes” to block SQL injection.
+- Do not write complex regular expressions prone to ReDoS.
+- Do not silently truncate oversized strings and assume business actions remain safe.
+- Do not treat client-side validation as the final enforcement boundary.
+- Do not return verbose field-level internal errors to users when messages contain sensitive details.
 
-### 6.4. Kiểm thử validation
+### 6.4. Testing validation
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Giá trị hợp lệ ở ranh giới min/max | Được chấp nhận đúng contract |
-| Null, chuỗi rỗng, Unicode bất thường | Xử lý có kiểm soát, không exception chưa quản lý |
-| Số âm, overflow, NaN/Infinity khi không hợp lệ | Bị từ chối hoặc chuẩn hóa có căn cứ |
-| Body cực lớn, deeply nested JSON | Giới hạn trước khi cạn tài nguyên |
-| Duplicate JSON keys hoặc kiểu không khớp | Parser/contract xử lý nhất quán theo policy |
-| Ký tự điều khiển, CR/LF trong header/log field | Không gây response/log injection |
-| Trường không cho phép cập nhật | Không mass assignment hay bypass business policy |
+| Valid values at min/max bounds | Accepted per contract |
+| Null, empty string, unusual Unicode | Handled controllably without unhandled exceptions |
+| Negative numbers, overflows, NaN/Infinity where invalid | Rejected or normalized with clear rationale |
+| Oversized bodies, deeply nested JSON | Bounded before exhausting resources |
+| Duplicate JSON keys or mismatched types | Parser/contract behaves consistently per policy |
+| Control characters, CR/LF in headers/log fields | Cannot trigger response/log injection |
+| Non-updatable fields | No mass assignment or business policy bypass |
 
-## 7. Injection: tách dữ liệu khỏi lệnh
+## 7. Injection: separating data from commands
 
-### 7.1. Cơ chế lỗi
+### 7.1. Failure mechanism
 
-**Injection** xảy ra khi dữ liệu do actor ít tin cậy kiểm soát được diễn giải như cú pháp lệnh/query trong một interpreter: SQL, NoSQL, OS shell, LDAP, template, expression language hoặc một hệ thống truy vấn khác.
+**Injection** happens when data controlled by a less-trusted actor is interpreted as command/query syntax by an interpreter: SQL, NoSQL, OS shell, LDAP, templates, expression languages, or another query engine.
 
-Một lỗi thường gặp là ghép input trực tiếp vào query:
+A classic mistake is concatenating input directly into a query:
 
 ~~~java
-// Anti-pattern: data bị ghép vào câu SQL.
+// Anti-pattern: data concatenated into SQL statement.
 String sql = "SELECT id, title FROM courses WHERE title = '"
         + request.title() + "'";
 Statement stmt = connection.createStatement();
 ResultSet rs = stmt.executeQuery(sql);
 ~~~
 
-Vấn đề không nằm ở việc chỉ có ký tự nháy đơn, mà là **ngữ cảnh câu lệnh và dữ liệu không được phân tách**.
+The root flaw is not merely single quotes, but that **command syntax and data are not separated**.
 
 ### 7.2. Parameterized queries
 
@@ -270,11 +270,11 @@ try (PreparedStatement stmt = connection.prepareStatement(sql)) {
 }
 ~~~
 
-Đây là ví dụ JDBC. Đối với JPA/Hibernate, cũng cần dùng bind parameters/criteria đúng, tránh tạo dynamic query fragment từ user input. Parameter binding **không thay object/tenant authorization**; authenticatedTenantId phải có nguồn đáng tin và quyền tương ứng.
+This is a JDBC example. With JPA/Hibernate, likewise use proper parameter binding or criteria APIs, avoiding dynamic query fragments built from user input. Parameter binding **does not replace object/tenant authorization**; `authenticatedTenantId` must come from a trusted source with verified permissions.
 
-### 7.3. Khi không thể parameterize identifier
+### 7.3. When identifiers cannot be parameterized
 
-Tên column/table, hướng sắp xếp hoặc SQL fragment không luôn có thể bind như value. Thay vì nối raw input, dùng **allowlist mapping**:
+Column/table names, sort directions, or SQL structural fragments generally cannot be bound as values. Instead of concatenating raw input, use an **allowlist mapping**:
 
 ~~~java
 enum CourseSort {
@@ -290,31 +290,31 @@ String sql = "SELECT id, title FROM courses WHERE tenant_id = ? "
         + "ORDER BY " + orderBy;
 ~~~
 
-Cần giới hạn sort direction, pagination và max result size theo contract. Không đưa một SQL fragment từ query string vào ORDER BY chỉ vì phía frontend “chỉ có hai lựa chọn”.
+Also bound sort direction, pagination, and maximum result sizes per contract. Never pass a SQL fragment directly from a query string into `ORDER BY` just because the frontend “only offers two choices.”
 
-### 7.4. Các loại injection khác
+### 7.4. Other injection classes
 
-| Loại | Nguyên nhân | Cách phòng ngừa |
+| Type | Cause | Prevention |
 |---|---|---|
-| **SQL injection** | Ghép chuỗi vào SQL | Parameter binding, allowlist identifiers, least-privileged DB role |
-| **NoSQL injection** | Truyền JSON/operator trực tiếp từ user | Strict schema, typed builders, operator allowlist |
-| **OS command injection** | Dùng shell để chạy chuỗi do user kiểm soát | Tránh shell; argument list, allowlist, sandbox |
-| **LDAP injection** | Ghép filter từ raw input | Safe LDAP filter escaping/builder |
-| **Template injection** | User content thành template source/expression | Không compile raw user templates, sandbox/allowlist |
-| **Expression injection** | Untrusted input đi vào eval/expression parser | Không eval raw expressions; constrained grammar |
-| **Header/log injection** | CRLF/control characters điều khiển parser | Structured APIs, canonical validation, safe logging |
+| **SQL injection** | String concatenation into SQL | Parameter binding, identifier allowlists, least-privileged DB roles |
+| **NoSQL injection** | Passing raw JSON/operators from users | Strict schemas, typed builders, operator allowlists |
+| **OS command injection** | Invoking a shell over user-controlled strings | Avoid shells; fixed argument arrays, allowlists, sandboxing |
+| **LDAP injection** | Concatenating filters from raw input | Safe LDAP filter escaping/builders |
+| **Template injection** | User content evaluated as template source/expression | Never compile raw user templates; sandbox/allowlists |
+| **Expression injection** | Untrusted input reaching eval/expression parsers | Avoid raw expression evaluation; constrained grammars |
+| **Header/log injection** | CRLF/control characters manipulating parsers | Structured APIs, canonical validation, safe logging |
 
-### 7.5. Shell command trong Java
+### 7.5. Shell commands in Java
 
-Tránh:
+Avoid:
 
 ~~~java
-// Anti-pattern: shell diễn giải raw user input.
+// Anti-pattern: shell interprets raw user input.
 new ProcessBuilder("sh", "-c",
         "convert " + uploadedPath + " output.pdf").start();
 ~~~
 
-Nếu phải gọi external process, ưu tiên không đi qua shell, truyền **argument array** cố định, canonicalize/allowlist các path, timeout và hạn chế quyền/process sandbox. Ví dụ dưới chỉ minh họa cách tránh shell; chưa đủ xử lý path và resource limits:
+If an external process must be called, avoid shells, pass a fixed **argument array**, canonicalize/allowlist paths, enforce timeouts, and restrict process privileges/sandboxing. The example below only illustrates avoiding a shell; it does not yet handle path validation or resource limits:
 
 ~~~java
 new ProcessBuilder(
@@ -324,58 +324,58 @@ new ProcessBuilder(
 ).start();
 ~~~
 
-## 8. Authentication: bảo vệ danh tính và phiên
+## 8. Authentication: protecting identities and sessions
 
-### 8.1. Những gì authentication cần bảo đảm
+### 8.1. What authentication must guarantee
 
-- Xác minh đúng danh tính user hoặc workload theo chính sách.
-- Passwords/credentials không bị lưu và truyền theo cách không an toàn.
-- Tài khoản/credential có lifecycle: enrollment, reset, revocation, disable.
-- Session/token có issuance, expiry, audience, scope và replay considerations.
-- Các hành động nhạy cảm có step-up/MFA khi phù hợp.
-- Lỗi xác thực được báo an toàn và có rate limiting/abuse controls.
+- Accurately verify user or workload identity per policy.
+- Passwords/credentials are never stored or transmitted insecurely.
+- Accounts/credentials follow a lifecycle: enrollment, reset, revocation, disablement.
+- Sessions/tokens enforce issuance, expiry, audience, scope, and replay controls.
+- Sensitive operations enforce step-up/MFA where appropriate.
+- Authentication failures are reported safely with rate limiting/abuse controls.
 
 ### 8.2. Password storage
 
-Không lưu password dạng plaintext, không dùng hash nhanh tổng quát kiểu SHA-256 đơn lẻ làm password storage. Ưu tiên **password hashing function chuyên dụng** được hỗ trợ tốt với tham số cấu hình và migration phù hợp, ví dụ Argon2id, scrypt, bcrypt hoặc PBKDF2 tùy yêu cầu và khả năng nền tảng.
+Never store plaintext passwords, and never use a standalone fast general-purpose hash like raw SHA-256 for password storage. Prefer **dedicated password hashing functions** that are well-supported with tunable parameters and migration paths, such as Argon2id, scrypt, bcrypt, or PBKDF2 depending on requirements and platform capabilities.
 
-Trong Spring, PasswordEncoder/Authentication framework có thể giúp thực hiện điều này. Chọn thuật toán/tham số theo baseline, hạ tầng và lifecycle; tránh tự thiết kế một thuật toán kết hợp hash/salt không được thẩm định.
+In Spring, `PasswordEncoder` and the authentication framework help implement this. Choose algorithms and parameters based on baselines, infrastructure, and lifecycle; avoid inventing unvetted hash/salt combinations.
 
 ### 8.3. Token validation
 
-Khi dùng access token, cần xác định:
+When accepting access tokens, verify:
 
-- Issuer, signature/algorithm/key được phê duyệt.
-- Audience tương ứng API đang được gọi.
-- Expiry, not-before khi áp dụng và clock skew hợp lý.
-- Token type, scopes/permissions và subject binding.
-- Key rotation, revocation/session invalidation theo chính sách.
-- Chống token confusion giữa ID token và access token.
-- Bảo vệ token ở browser/mobile, logs, URLs và storage.
+- Approved issuer, signature/algorithm/key.
+- Audience matching the API being called.
+- Expiry, not-before where applicable, and reasonable clock skew.
+- Token type, scopes/permissions, and subject binding.
+- Key rotation, revocation/session invalidation per policy.
+- Protection against token confusion between ID tokens and access tokens.
+- Token protection across browsers/mobile, logs, URLs, and storage.
 
-**Decode JWT payload không đồng nghĩa validate chữ ký và claims.** Không dùng dữ liệu từ token chưa xác thực làm nguồn phân quyền.
+**Decoding a JWT payload does not mean validating its signature and claims.** Never use claims from an unverified token for authorization decisions.
 
-### 8.4. User identity và service identity là hai miền khác nhau
+### 8.4. User identity and service identity are distinct domains
 
-Một token của report-worker xác thực workload, không tự cho phép đọc mọi tenant. Một user token có quyền xem bài của chính mình không cấp cho worker quyền xem mọi bài. Khi chuyển giao user context qua queue, phải thiết kế **delegation scope và kiểm tra lại authority** rõ.
+A `report-worker` token authenticates the workload—it does not grant read access across all tenants. A user token authorized to view their own submission does not empower a worker to read everyone's submissions. When passing user context across queues, explicitly design **delegation scopes and re-verification of authority**.
 
-## 9. Authorization: tránh BOLA/IDOR và vượt tenant
+## 9. Authorization: preventing BOLA/IDOR and cross-tenant bypass
 
 ### 9.1. Broken Object Level Authorization
 
-BOLA/IDOR xảy ra khi actor được xác thực nhưng endpoint không xác minh actor có quyền với **đối tượng cụ thể**. Ví dụ user A thay learnerId để đọc dữ liệu user B.
+BOLA/IDOR occurs when an authenticated actor calls an endpoint that fails to verify the actor's permission on the **specific target object**. For instance, user A swaps `learnerId` to read user B's records.
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~java
-// Anti-pattern: user đã đăng nhập nhưng thiếu object authorization.
+// Anti-pattern: user is logged in but object authorization is missing.
 @GetMapping("/learners/{id}")
 public LearnerEntity getLearner(@PathVariable long id) {
     return learnerRepository.findById(id).orElseThrow();
 }
 ~~~
 
-### 9.2. Kiểm tra quyền từ nguồn server-side
+### 9.2. Server-side permission verification
 
 ~~~java
 @GetMapping("/learners/{id}")
@@ -383,7 +383,7 @@ public LearnerView getLearner(
         @PathVariable long id,
         @AuthenticationPrincipal AppPrincipal principal) {
 
-    // Tốt hơn có thể query theo principal/tenant ngay từ repository.
+    // Better yet, query scoped by principal/tenant directly in the repository.
     LearnerEntity learner = learnerRepository.findById(id)
             .orElseThrow(NotFoundException::new);
 
@@ -395,34 +395,34 @@ public LearnerView getLearner(
 }
 ~~~
 
-Đoạn code là phác thảo. Tùy kiến trúc, truy vấn ngay theo **tenant và quyền** có thể giảm nguy cơ data access trước enforcement, nhưng không thay kiểm tra những đường side effects khác.
+This snippet is a sketch. Depending on architecture, querying directly by **tenant and permission** reduces data-access exposure before enforcement, though it does not replace checking other side-effect paths.
 
-### 9.3. RBAC, ABAC và ReBAC
+### 9.3. RBAC, ABAC, and ReBAC
 
-| Mô hình | Quyết định dựa trên | Ví dụ |
+| Model | Decision basis | Example |
 |---|---|---|
-| **RBAC** | Vai trò | TEACHER có thể dùng chức năng chấm điểm |
-| **ABAC** | Thuộc tính user/resource/context | Teacher thuộc tenant, trạng thái khóa học, điều kiện thời gian |
-| **ReBAC** | Quan hệ giữa chủ thể và tài nguyên | Giáo viên được phân công lớp X |
-| **Policy kết hợp** | Role + quan hệ + tenant + trạng thái | Teacher được chấm điểm lớp X khi đang được phân công |
+| **RBAC** | Roles | `TEACHER` can invoke grading actions |
+| **ABAC** | User/resource/context attributes | Teacher belongs to tenant, course state, time window |
+| **ReBAC** | Subject–resource relationships | Teacher is assigned to class X |
+| **Combined policy** | Role + relationship + tenant + state | Teacher may grade class X while actively assigned |
 
-Chỉ có role TEACHER không đủ để biết lớp nào thuộc quyền. Policy nên ràng buộc **principal, tenant, resource, action, purpose và state** khi cần.
+Holding the `TEACHER` role alone does not specify which classes are authorized. Policies should bind **principal, tenant, resource, action, purpose, and state** as needed.
 
-### 9.4. Mọi entry point phải có enforcement
+### 9.4. Every entry point must enforce controls
 
-- Endpoint GET, POST, PATCH, DELETE.
-- Bulk API, export và report.
-- Background worker và scheduled job.
-- GraphQL resolver hoặc gRPC method.
-- Cache, search và object download URL.
-- Admin tool, support impersonation và break-glass.
-- Webhook hoặc callbacks dùng dữ liệu.
+- GET, POST, PATCH, DELETE endpoints.
+- Bulk APIs, exports, and reports.
+- Background workers and scheduled jobs.
+- GraphQL resolvers or gRPC methods.
+- Caches, search indexes, and object download URLs.
+- Admin tools, support impersonation, and break-glass paths.
+- Webhooks or callbacks touching protected data.
 
-**Kiểm tra 403 trên API** chưa chứng minh không có file/report/job đã tạo trước khi deny. Cần test **side effects**.
+**Observing HTTP 403 on an API** does not prove no file/report/job was created prior to denial. Always assert **side effects**.
 
-### 9.5. Mass assignment và field-level authorization
+### 9.5. Mass assignment and field-level authorization
 
-Không tự binding mọi field từ JSON sang entity ORM rồi save. Ví dụ user cập nhật profile không được phép tự thay adminRole, tenantId hoặc accountStatus.
+Never automatically bind all incoming JSON fields directly onto an ORM entity and save. For example, a user updating their profile must not be able to overwrite `adminRole`, `tenantId`, or `accountStatus`.
 
 ~~~java
 public record UpdateLearnerProfile(
@@ -439,167 +439,167 @@ public void updateProfile(AppPrincipal principal,
 
     entity.setDisplayName(request.displayName());
     entity.setBio(request.bio());
-    // Không copy trực tiếp toàn bộ user request vào entity.
+    // Never copy the entire raw user request directly onto the entity.
 }
 ~~~
 
-Dùng DTO/command objects với **allowlist writable fields**; kiểm tra quyền riêng cho từng thuộc tính nhạy cảm và transition khi cần.
+Use DTOs/command objects with an **allowlist of writable fields**; enforce per-field authorization and valid state transitions where needed.
 
-## 10. Cross-Site Scripting (XSS) và output encoding
+## 10. Cross-Site Scripting (XSS) and output encoding
 
-### 10.1. XSS là lỗi về ngữ cảnh hiển thị
+### 10.1. XSS is an output-context flaw
 
-XSS xảy ra khi nội dung không đáng tin được đưa vào HTML, JavaScript hoặc DOM theo cách browser diễn giải như mã chủ động, dẫn tới chạy script hoặc thay hành vi dưới nguồn gốc trang.
+XSS occurs when untrusted content is inserted into HTML, JavaScript, or the DOM such that the browser interprets it as active code, executing scripts or altering behavior under the page's origin.
 
-Ví dụ hệ thống hiển thị bài nộp hoặc bình luận trong HTML; input học viên có thể chứa markup hoặc payload bất thường. Chỉ “lọc dấu ngoặc” là không đủ.
+For instance, if the platform renders student submissions or comments in HTML, learner input may contain unexpected markup or payloads. Simply “stripping angle brackets” is insufficient.
 
-### 10.2. Controls phù hợp theo sink
+### 10.2. Sink-appropriate controls
 
-- Với template có **auto-escaping** phù hợp, đưa dữ liệu vào HTML text/attribute đúng cách.
-- Tránh nối raw user input vào JavaScript string, HTML attribute, CSS hoặc URL mà không dùng encoder phù hợp ngữ cảnh.
-- Tránh **innerHTML** khi chỉ cần textContent trong DOM.
-- Nếu sản phẩm thật sự cần rich HTML, dùng **HTML sanitizer** uy tín, policy allowlist chặt và test bypass.
-- Dùng Content Security Policy (CSP) làm defense in depth, không coi CSP thay output encoding.
-- Cookie flags và phân tách quyền giúp hạn chế một số hậu quả, nhưng không loại bỏ XSS.
+- Use template engines with proper **auto-escaping**, inserting data safely into HTML text/attributes.
+- Never concatenate raw user input into JavaScript strings, HTML attributes, CSS, or URLs without context-appropriate encoders.
+- Avoid **`innerHTML`** when only `textContent` is needed in the DOM.
+- If rich HTML is genuinely required by the product, use a reputable **HTML sanitizer** with a strict allowlist policy and test for bypasses.
+- Use Content Security Policy (CSP) for defense in depth; never treat CSP as a substitute for output encoding.
+- Cookie flags and privilege separation limit certain consequences, but do not eliminate XSS.
 
-### 10.3. Text và HTML là hai loại đầu ra khác nhau
+### 10.3. Text and HTML are different output types
 
-Ví dụ trong browser JavaScript:
+Example in browser JavaScript:
 
 ~~~javascript
-// Nếu cần hiển thị text, không đưa input vào HTML interpreter.
+// When displaying text, do not pass input to an HTML interpreter.
 titleNode.textContent = untrustedCourseTitle;
 
-// Anti-pattern khi input không được kiểm soát phù hợp:
+// Anti-pattern when input is not appropriately controlled:
 // titleNode.innerHTML = untrustedCourseTitle;
 ~~~
 
-Với ứng dụng Java server-rendered, dùng template engine và đúng tính năng escaping; **không đánh dấu chuỗi user là safe HTML** chỉ để giữ markup.
+In server-rendered Java applications, rely on the template engine's escaping features; **never mark user strings as safe HTML** just to preserve formatting.
 
-### 10.4. Kiểm thử XSS
+### 10.4. Testing XSS
 
-Test nên bao phủ:
-- HTML text, attributes, URLs, inline JavaScript và CSS contexts được dùng.
-- Stored content ở database và nội dung trả từ API.
-- Admin dashboard và notification/email templates.
-- Rich text sanitizer trước/sau transformations.
-- Export PDF/HTML renderers nếu nội dung được diễn giải.
-- Unicode/encoding và các biến thể payload đã biết.
-- CSP report/violation events và giới hạn của monitoring.
+Tests should cover:
+- HTML text, attributes, URLs, inline JavaScript, and CSS contexts in use.
+- Stored content in the database and content returned by APIs.
+- Admin dashboards and notification/email templates.
+- Rich text sanitizers before and after transformations.
+- PDF/HTML export renderers if content is interpreted.
+- Unicode/encoding variants and known payload variations.
+- CSP report/violation events and monitoring limitations.
 
-Một scanner không thấy reflected XSS chưa chứng minh stored XSS trong dashboard quản trị cũng không tồn tại.
+A scanner finding no reflected XSS does not prove stored XSS is absent in an administrative dashboard.
 
-## 11. CSRF và bảo vệ hành động thay đổi trạng thái
+## 11. CSRF and protecting state-changing actions
 
-### 11.1. CSRF khác XSS
+### 11.1. CSRF differs from XSS
 
-**Cross-Site Request Forgery (CSRF)** xảy ra khi trình duyệt tự gửi thông tin xác thực gắn với phiên (thường là cookie) tới một site trong một request do trang bên ngoài kích hoạt, khiến ứng dụng thực hiện hành động ngoài ý muốn của người dùng.
+**Cross-Site Request Forgery (CSRF)** occurs when a browser automatically sends session-bound credentials (typically cookies) to a site in a request triggered by an external page, causing the application to perform an unintended action on the user's behalf.
 
-Ví dụ người học đang đăng nhập bằng session cookie. Nếu endpoint đổi email chỉ cần cookie và không có CSRF protection, attacker có thể tìm cách khiến trình duyệt gửi request thay đổi email theo những điều kiện nhất định.
+For example, a learner is logged in via a session cookie. If the email-change endpoint relies solely on that cookie without CSRF protection, an attacker can trick the browser into sending an email-change request under certain conditions.
 
-### 11.2. Khi nào cần CSRF protection?
+### 11.2. When is CSRF protection needed?
 
-Cần đánh giá **cơ chế authentication được tự động gửi** và loại request có side effects:
+Evaluate **automatically transmitted authentication mechanisms** and state-changing requests:
 
-- Session cookie và những credential browser tự gắn có thể tạo CSRF risk.
-- Với API yêu cầu bearer token chỉ được JavaScript tự thêm vào Authorization header và không tự động gửi cross-origin, CSRF threat model có thể khác; vẫn phải xem token storage, CORS, XSS, cookie fallback và các đường hỗn hợp.
-- SameSite cookie có thể hỗ trợ giảm một số CSRF paths, nhưng không tự chứng minh toàn bộ các trường hợp đã được bảo vệ.
-- API dùng POST chưa chắc đã an toàn nếu không có CSRF/token/origin protections phù hợp.
-- GET/HEAD và những phương thức được coi safe **không nên có side effects làm thay đổi nghiệp vụ**.
+- Session cookies and browser-attached credentials create CSRF risk.
+- For APIs requiring bearer tokens explicitly attached by JavaScript in the `Authorization` header and never sent automatically cross-origin, the CSRF threat model differs; still evaluate token storage, CORS, XSS, cookie fallbacks, and hybrid paths.
+- `SameSite` cookies help mitigate certain CSRF paths, but do not by themselves prove full protection across all cases.
+- Using `POST` alone does not make an API safe without appropriate CSRF/token/origin protections.
+- `GET`/`HEAD` and safe HTTP methods **must not trigger business state mutations**.
 
 ### 11.3. Controls
 
-- CSRF tokens do framework quản lý và xác minh khi áp dụng.
-- Cookies có Secure, HttpOnly, SameSite theo use case; xem compatibility.
-- Origin/Referer checks khi phù hợp, không coi một kiểm tra đơn lẻ là giải pháp vạn năng.
-- CORS được cấu hình tối thiểu, không coi CORS là cơ chế thay thế authorization hoặc CSRF protection.
-- Re-authentication/step-up cho những thay đổi rất nhạy cảm khi cần.
-- State-changing endpoints có HTTP semantics đúng và không dùng GET gây mutation.
-- Kiểm thử session state thực, same-site/cross-site requests và fail mode.
+- Framework-managed and validated CSRF tokens where applicable.
+- Cookies configured with `Secure`, `HttpOnly`, and `SameSite` per use case; verify compatibility.
+- Origin/Referer checks where appropriate, without treating a single check as a silver bullet.
+- Minimally scoped CORS; never treat CORS as a substitute for authorization or CSRF protection.
+- Re-authentication/step-up for highly sensitive changes when needed.
+- Proper HTTP semantics on state-changing endpoints; no GET-based mutations.
+- Test real session state, same-site/cross-site requests, and failure modes.
 
-### 11.4. Test minh họa
+### 11.4. Illustrative tests
 
 | Test | Expected |
 |---|---|
-| Session cookie hợp lệ nhưng thiếu CSRF token trên endpoint cần bảo vệ | Từ chối |
-| Token sai/bị hoán đổi với session khác | Từ chối |
-| Request hợp lệ cùng session và token | Chấp nhận theo authorization |
-| Người không có quyền nhưng có CSRF token | Vẫn từ chối vì authorization |
-| Cross-origin request qua đường API legacy | Không vượt security policy |
-| GET dùng để kích hoạt mutation | Không tồn tại hoặc bị hạn chế theo requirement |
+| Valid session cookie but missing CSRF token on protected endpoint | Denied |
+| Invalid token or token swapped from another session | Denied |
+| Valid request with matching session and token | Accepted per authorization |
+| Unauthorized user holding a valid CSRF token | Still denied by authorization |
+| Cross-origin request through a legacy API path | Cannot bypass security policy |
+| GET triggering a state mutation | Does not exist or restricted per requirement |
 
-**CSRF token không thay object-level authorization.** Người dùng tự gửi request hợp lệ cũng phải được kiểm tra quyền.
+**A CSRF token does not replace object-level authorization.** Even legitimate users submitting valid requests must pass resource permission checks.
 
-## 12. SSRF: server-side requests không được biến thành proxy tùy ý
+## 12. SSRF: server-side requests must not become arbitrary proxies
 
-### 12.1. Cơ chế
+### 12.1. Mechanism
 
-**Server-Side Request Forgery (SSRF)** xảy ra khi attacker khiến server gửi request đến địa chỉ hoặc tài nguyên không được phép thông qua một chức năng có thể chọn URL/host. Ví dụ “import bài giảng từ URL” hoặc “preview ảnh theo link”.
+**Server-Side Request Forgery (SSRF)** happens when an attacker induces the server to send requests to unauthorized addresses or resources via a feature accepting a URL/host, such as “import lecture from URL” or “preview link image.”
 
-Nếu backend nhận URL tự do rồi fetch mà không kiểm soát, nó có thể truy cập:
-- Internal admin services hoặc cổng chỉ mở trong VPC.
+If the backend fetches an unrestricted URL, it may reach:
+- Internal administrative services or VPC-only ports.
 - Cloud metadata endpoints.
-- Loopback, link-local, private IP và IPv6 addresses.
+- Loopback, link-local, private IP, and IPv6 addresses.
 - Internal DNS service names.
-- Services có quyền cao hơn browser.
-- Địa chỉ qua redirect hoặc DNS rebinding.
+- Services trusting the server more than a browser.
+- Restricted destinations via redirects or DNS rebinding.
 
-### 12.2. Các lớp phòng vệ
+### 12.2. Defensive layers
 
-1. **Business allowlist:** chức năng có thật cần fetch những domains/services nào?
-2. **Typed URL parsing:** từ chối scheme ngoài HTTP/HTTPS nếu use case chỉ hỗ trợ hai scheme đó.
-3. **Host validation:** kiểm tra hostname và allowlist trên đúng cấu trúc URL đã parse.
-4. **DNS/IP checking:** kiểm tra địa chỉ đã resolve và phân loại; ngăn destination ngoài policy, kể cả IPv4/IPv6, loopback/link-local/private ranges khi không được phép.
-5. **Redirect policy:** không theo redirect tùy ý; nếu theo, cần kiểm tra lại từng target.
-6. **Network egress controls:** service chỉ kết nối được tới network/destination được phép.
-7. **Timeouts/limits:** giới hạn response size, kết nối, redirects và thời gian.
-8. **Credential isolation:** HTTP client không tự gửi secret/token/cookie ngoài scope.
-9. **Logging:** ghi target đã chuẩn hóa và decision, tránh log credential trong URL.
-10. **Tests:** hostname disguised, alternate encodings, IPv6, DNS changes, redirect, large responses.
+1. **Business allowlist:** which exact domains/services does the feature genuinely need to fetch?
+2. **Typed URL parsing:** reject schemes other than HTTP/HTTPS if only those two are needed.
+3. **Host validation:** check hostname and allowlists on the parsed URL structure.
+4. **DNS/IP checking:** inspect resolved addresses and classify them; block out-of-policy destinations, including IPv4/IPv6, loopback/link-local/private ranges where disallowed.
+5. **Redirect policy:** do not follow arbitrary redirects; if followed, revalidate every target.
+6. **Network egress controls:** restrict the service to reach only permitted networks/destinations.
+7. **Timeouts/limits:** bound response size, connections, redirects, and duration.
+8. **Credential isolation:** HTTP clients must never forward out-of-scope secrets/tokens/cookies.
+9. **Logging:** record normalized targets and decisions while avoiding credentials in logged URLs.
+10. **Tests:** disguised hostnames, alternate encodings, IPv6, DNS changes, redirects, oversized responses.
 
-Không có một regex đơn giản kiểm tra URL nào giải quyết tất cả biến thể SSRF. **DNS lookup ban đầu không bảo đảm kết nối cuối dùng đúng IP** nếu client tự resolve lại; kiểm soát network-level egress hoặc API hỗ trợ pin/validate địa chỉ kết nối là lớp bổ sung quan trọng.
+No simple URL regex solves every SSRF variant. **Initial DNS resolution does not guarantee the final connection uses the same IP** if the HTTP client re-resolves; network-level egress controls or APIs pinning/validating the connected IP are crucial additional layers.
 
-### 12.3. Lựa chọn thiết kế an toàn hơn
+### 12.3. Safer design alternatives
 
-Nếu chức năng chỉ import bài học từ ba đối tác, cho user chọn **partner ID** từ danh mục đã duyệt thay vì nhập URL bất kỳ. Backend dùng endpoint config của đối tác, kiểm soát credentials và payload. Cách này giảm đáng kể attack surface.
+If a feature only imports lessons from three partners, let the user select a **partner ID** from an approved catalog instead of supplying an arbitrary URL. The backend uses pre-configured partner endpoints, controlling credentials and payloads—dramatically shrinking the attack surface.
 
 ### 12.4. Assurance
 
-Một unit test “localhost bị chặn” chưa đủ. Test với:
-- Private/loopback/link-local và IPv6.
-- DNS trả public trước rồi internal sau trong mô hình thử.
-- Redirect từ domain được phép sang domain bị cấm.
-- URL chứa userinfo, fragment, port bất thường.
-- Service/proxy chạy trong network có metadata API.
-- Egress policy và monitoring của container/VM thực.
+A unit test asserting “localhost is blocked” is insufficient. Test with:
+- Private/loopback/link-local and IPv6 addresses.
+- DNS resolving to a public IP first and an internal IP second in a test harness.
+- Redirects from an allowed domain to a prohibited domain.
+- URLs containing userinfo, fragments, or unusual ports.
+- Services/proxies running in environments exposing metadata APIs.
+- Effective egress policies and monitoring on the actual container/VM.
 
-## 13. Path traversal, file access và canonicalization
+## 13. Path traversal, file access, and canonicalization
 
-### 13.1. Nguyên nhân
+### 13.1. Cause
 
-**Path traversal** xảy ra khi tên đường dẫn do người dùng kiểm soát có thể khiến ứng dụng đọc/ghi file ngoài vùng được cấp quyền. Ví dụ:
+**Path traversal** occurs when user-controlled path strings cause the application to read or write files outside its authorized directory. Example:
 
 ~~~java
-// Anti-pattern: lấy trực tiếp file path từ request.
+// Anti-pattern: taking file path directly from request.
 Path path = Paths.get("/srv/learning/uploads", request.fileName());
 return Files.readAllBytes(path);
 ~~~
 
-Nếu filename chứa parent traversal, path tuyệt đối hoặc các biểu diễn khác, code có thể truy cập ngoài thư mục dự kiến. Việc chỉ loại chuỗi ".." có thể bị bypass qua encoding, separators, symlinks hoặc platform differences.
+If `fileName` contains parent traversal segments, absolute paths, or alternative representations, code can escape the intended directory. Merely stripping `".."` can be bypassed via encodings, separators, symlinks, or platform differences.
 
-### 13.2. Giảm rủi ro từ thiết kế
+### 13.2. Reducing risk by design
 
-- Không để người dùng chỉ định filesystem path nếu không cần; dùng **opaque file IDs** và server-side mapping.
-- Tạo tên lưu ngẫu nhiên, tách metadata filename do user cung cấp.
-- Dùng base directory cố định, kiểm soát permissions.
-- Validate loại và metadata file theo mục đích.
-- Khi phải kiểm tra path, dùng Path APIs, canonicalization/real-path checks phù hợp và xử lý symlink.
-- Cân nhắc **TOCTOU (time-of-check/time-of-use)**: đường dẫn có thể thay giữa lúc kiểm tra và mở; cần file APIs/permission model tránh race.
-- Không chạy processing file bằng quyền hệ thống cao.
-- Khi trả file download, validate object authorization trước khi đọc.
-- Kiểm soát output destination để tránh ghi đè file/secret.
+- Avoid letting users specify filesystem paths when unnecessary; use **opaque file IDs** and server-side mappings.
+- Generate random storage names, keeping user-supplied filenames purely as metadata.
+- Use a fixed base directory with strict permissions.
+- Validate file types and metadata per purpose.
+- When path checks are unavoidable, use proper `Path` APIs, canonicalization/real-path checks, and symlink handling.
+- Account for **TOCTOU (time-of-check/time-of-use)**: paths can change between validation and opening; use file APIs/permission models that prevent races.
+- Never run file processing under elevated system privileges.
+- Validate object authorization before reading files for download.
+- Control output destinations to prevent overwriting system files or secrets.
 
-### 13.3. Dùng ID thay filename làm nguồn quyền
+### 13.3. Using IDs instead of filenames as the authority key
 
 ~~~java
 public DownloadResource download(
@@ -614,29 +614,29 @@ public DownloadResource download(
         throw new AccessDeniedException("Not permitted");
     }
 
-    // Storage key được hệ thống tạo và lưu, không lấy từ query.
+    // Storage key is generated and persisted by the server, never taken from query parameters.
     return objectStorage.readPrivateObject(meta.storageKey());
 }
 ~~~
 
-Đây là mẫu khái niệm, chưa bao gồm stream limits, content disposition, conditional requests, signed URLs hoặc permission changes. Kiểm tra policy ở đúng resource vẫn bắt buộc.
+This conceptual pattern omits stream limits, `Content-Disposition`, conditional requests, signed URLs, and permission changes. Enforcing policy on the target resource remains mandatory.
 
-## 14. File uploads: kiểm tra cả content và lifecycle
+## 14. File uploads: checking both content and lifecycle
 
-### 14.1. Rủi ro
+### 14.1. Risks
 
-Một người học tải lên bài nộp dạng PDF hoặc hình ảnh. Những vấn đề có thể xảy ra:
-- Upload file executable hoặc nội dung chủ động bị công khai với content type sai.
-- File giả đuôi .pdf nhưng payload không phải PDF.
-- File rất lớn hoặc file nén có tỷ lệ giải nén cực cao gây DoS.
-- Parser/converter độc hại hoặc lỗi thư viện xử lý document.
-- File trùng tên ghi đè file người khác.
-- Malware trong document.
-- Path traversal hoặc public storage exposure.
-- File upload có PII bị giữ quá hạn hoặc hiển thị sai quyền.
-- Metadata như filename/header gây log injection hoặc XSS ở UI.
+A learner uploads a submission as a PDF or image. Potential issues include:
+- Uploading executables or active content served publicly with an unsafe content type.
+- Files masquerading with a `.pdf` extension while holding non-PDF payloads.
+- Oversized files or archives with extreme decompression ratios causing DoS.
+- Malicious documents exploiting parser/converter library flaws.
+- Filename collisions overwriting another user's file.
+- Malware embedded in documents.
+- Path traversal or public storage exposure.
+- Uploaded files containing PII retained past policy or visible without permission.
+- Metadata such as filenames/headers causing log injection or UI XSS.
 
-### 14.2. Pipeline minh họa
+### 14.2. Illustrative pipeline
 
 ~~~mermaid
 flowchart LR
@@ -649,396 +649,396 @@ flowchart LR
     P --> D["Authorized download endpoint"]
 ~~~
 
-Mỗi bước phải tương ứng với **data classification, scale và threat model**. Antivirus không phải biện pháp đủ cho mọi parser exploit; sandbox/patches, least privilege và content rewriting khi thích hợp có thể cần.
+Each step must align with **data classification, scale, and threat model**. Antivirus alone does not stop all parser exploits; sandboxing/patching, least privilege, and content rewriting may be needed.
 
-### 14.3. Controls nên kết hợp
+### 14.3. Controls to combine
 
-| Control | Mục tiêu | Giới hạn |
+| Control | Objective | Limitations |
 |---|---|---|
-| Allowlist loại file | Chỉ xử lý formats được phép | Extension/MIME có thể giả mạo |
-| Kiểm tra file signature và parser | Xác định format theo content | File phức tạp có thể polyglot/malformed |
-| Giới hạn kích thước và quota | Chống DoS và storage abuse | Cần kiểm soát decompressed size |
-| Private quarantine | Không cho dùng ngay trước kiểm tra | Scanner có thể gặp false negatives |
-| Random object key | Tránh overwrite và path injection | Không thay authorization |
-| Access control trên download | Ngăn file rò cho tenant khác | Cần test URL/signed access |
-| Safe content disposition | Giảm active content in browser | Phụ thuộc response headers và renderer |
-| Malware scanning/sandbox | Phát hiện một số file độc hại | Không bảo đảm bắt mọi exploit |
-| Lifecycle/retention | Giảm dữ liệu tồn đọng | Cần xử lý backup/vendor copies |
+| File type allowlist | Process only permitted formats | Extensions/MIME types can be spoofed |
+| File signature and parser checks | Verify format by content | Complex files can be polyglots or malformed |
+| Size limits and quotas | Prevent DoS and storage abuse | Must also bound decompressed size |
+| Private quarantine | Prevent use before inspection finishes | Scanners can yield false negatives |
+| Random object keys | Prevent overwrites and path injection | Does not replace authorization |
+| Download access control | Prevent cross-tenant file leaks | Must test URLs and signed access |
+| Safe content disposition | Reduce active content execution in browsers | Depends on response headers and renderers |
+| Malware scanning/sandboxing | Detect certain malicious files | Cannot guarantee catching every exploit |
+| Lifecycle/retention | Reduce lingering data exposure | Must account for backups/vendor copies |
 
-### 14.4. Test cần có
+### 14.4. Required tests
 
-- File hợp lệ ở kích thước min/max.
-- Extension và MIME không khớp content.
-- File chứa metadata lạ hoặc tên có Unicode/control characters.
-- Upload nhiều file đồng thời, tên trùng, retry hoặc cancel.
-- File nén vượt quota sau giải nén.
-- Unauthorized actor upload vào bài của người khác.
-- Unauthorized actor tải object ngoài quyền hoặc dùng link hết hạn.
-- Parser timeout/crash không làm worker tiếp tục xử lý file khác sai trạng thái.
-- Quarantine fail-safe khi scan service không sẵn sàng theo policy.
-- Storage permissions và retention evidence.
+- Valid files at minimum and maximum sizes.
+- Mismatched extension, MIME type, and actual content.
+- Files with unusual metadata or filenames containing Unicode/control characters.
+- Concurrent uploads, duplicate names, retries, or cancellations.
+- Compressed files exceeding quota upon decompression.
+- Unauthorized actor uploading into someone else's submission.
+- Unauthorized actor downloading out-of-scope objects or using expired links.
+- Parser timeouts/crashes leaving worker state clean for subsequent files.
+- Quarantine fail-safe behavior when scanning services are unavailable per policy.
+- Storage permissions and retention evidence.
 
-## 15. Deserialization, parsing và object binding
+## 15. Deserialization, parsing, and object binding
 
-### 15.1. Dữ liệu serialized không tự đáng tin
+### 15.1. Serialized data is not inherently trustworthy
 
-Khi một application nhận JSON, XML, protobuf, Java serialized object hoặc YAML từ nguồn ngoài, parser/deserializer có thể tạo:
-- Object graph không mong đợi.
-- Các trường/quyền mà client không nên cập nhật.
-- Tài nguyên tiêu thụ quá mức do deep nesting hay alias expansion.
-- Gọi những cơ chế polymorphic typing sai policy.
-- XML external entity hoặc resource loading khi parser không cấu hình an toàn.
-- Behavior nguy hiểm ở định dạng serialization có khả năng thực thi object lifecycle.
+When an application accepts JSON, XML, protobuf, Java serialized objects, or YAML from external sources, parsers/deserializers can produce:
+- Unexpected object graphs.
+- Fields/privileges clients must never update.
+- Excessive resource consumption from deep nesting or alias expansion.
+- Unsafe polymorphic typing invocations outside policy.
+- XML external entity or resource loading on insecurely configured parsers.
+- Dangerous behaviors in serialization formats capable of executing object lifecycle hooks.
 
 ### 15.2. Java native serialization
 
-Không deserialize byte stream từ nguồn không đáng tin bằng ObjectInputStream một cách tùy tiện. Nếu hệ thống legacy bắt buộc cần Java native serialization, phải giới hạn type bằng cơ chế filtering phù hợp, dùng trusted sources, có migration plan và test. Với API mới, thường nên dùng định dạng dữ liệu có schema/DTO rõ và safe parser configuration.
+Never arbitrarily deserialize byte streams from untrusted sources using `ObjectInputStream`. If a legacy system strictly requires Java native serialization, restrict types with proper filtering, accept only trusted sources, and maintain a migration plan and tests. For new APIs, prefer explicit DTO schemas and safe parser configurations.
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ~~~java
-// Anti-pattern khi bytes do nguồn không đáng tin kiểm soát.
+// Anti-pattern when bytes are controlled by an untrusted source.
 ObjectInputStream input =
         new ObjectInputStream(untrustedRequest.getInputStream());
 Object obj = input.readObject();
 ~~~
 
-Việc Java có compiler và static type **không làm dữ liệu serialized tự an toàn**.
+Having a Java compiler and static types **does not make serialized byte streams inherently safe**.
 
-### 15.3. JSON binding và mass assignment
+### 15.3. JSON binding and mass assignment
 
-Dùng DTO chỉ có field được phép, tắt/giới hạn polymorphic binding không cần thiết, kiểm soát unknown properties và parse depth/size. Không bind request trực tiếp vào entity chứa tenantId, role, passwordHash, internalFlags hoặc audit metadata.
+Use DTOs containing only permitted fields, disable or strictly constrain unnecessary polymorphic binding, and control unknown properties and parse depth/size. Never bind requests directly to entities holding `tenantId`, `role`, `passwordHash`, `internalFlags`, or audit metadata.
 
-### 15.4. XML, YAML và file parsers
+### 15.4. XML, YAML, and file parsers
 
-Nếu thật sự cần XML, cấu hình parser ngăn external resource/entity access không được phép và giới hạn tài nguyên. YAML loader nên tránh dựng tùy ý object types từ untrusted input, giới hạn alias nesting và size. File parsers phải được cập nhật và chạy trong quyền tối thiểu khi risk yêu cầu.
+If XML is truly required, configure parsers to block unauthorized external resources/entities and bound resource consumption. YAML loaders must avoid instantiating arbitrary object types from untrusted input and limit alias nesting and size. File parsers must stay patched and execute under least privilege when risk demands.
 
 ### 15.5. Tests
 
-- Unknown/disallowed properties và polymorphic type hints.
-- Malformed deeply nested JSON/XML/YAML.
-- Bản ghi với duplicate keys, oversized arrays, invalid UTF-8.
-- Serialization type ngoài allowlist.
-- External entity/resource reference bị từ chối theo policy.
-- Parser error không ghi raw input và không làm application crash lan rộng.
-- Retry/poison messages được quarantine có audit.
+- Unknown/disallowed properties and polymorphic type hints.
+- Malformed, deeply nested JSON/XML/YAML.
+- Records with duplicate keys, oversized arrays, invalid UTF-8.
+- Serialization types outside the allowlist.
+- External entity/resource references rejected per policy.
+- Parser errors neither log raw input nor crash the wider application.
+- Poison/retry messages quarantined with audit records.
 
-## 16. Cryptography trong secure coding
+## 16. Cryptography in secure coding
 
-### 16.1. Bảo vệ bằng cơ chế được phê duyệt
+### 16.1. Protect with approved mechanisms
 
-Đối với encryption, digital signatures, password hashing, token signing, TLS và key derivation, ưu tiên **mature cryptographic libraries, approved algorithms, secure configurations và key management**. Không tự thiết kế thuật toán hoặc dùng “mã hóa” bằng Base64/đảo chuỗi.
+For encryption, digital signatures, password hashing, token signing, TLS, and key derivation, rely on **mature cryptographic libraries, approved algorithms, secure configurations, and key management**. Never invent algorithms or “encrypt” using Base64 or string reversal.
 
-### 16.2. Nhầm lẫn thường gặp
+### 16.2. Common confusions
 
-| Khái niệm | Dùng để | Không phải |
+| Concept | Used for | What it is not |
 |---|---|---|
-| **Encryption** | Bảo mật nội dung, đôi khi kết hợp integrity/authentication tùy mode | Không tự xác minh user được quyền xem dữ liệu |
-| **Hash** | Tạo digest, kiểm tra integrity trong threat model phù hợp | Không tự mã hóa bí mật hoặc là password hashing phù hợp |
-| **MAC/HMAC** | Kiểm tra authenticity/integrity với shared secret | Không bảo mật nội dung |
-| **Digital signature** | Xác minh chữ ký bằng public key theo trust | Không bảo đảm signer được cấp quyền nghiệp vụ |
-| **KDF/password hashing** | Chuyển secret/password theo mục đích riêng | Không thể thay nhau tùy ý |
-| **Base64** | Biểu diễn dữ liệu dạng text | Không phải encryption |
-| **TLS** | Bảo vệ kênh theo cấu hình và xác thực peer | Không thay authorization, purpose limitation |
+| **Encryption** | Content confidentiality, sometimes paired with integrity/auth depending on mode | Does not by itself verify a user's right to view data |
+| **Hash** | Computing digests, checking integrity in an appropriate threat model | Does not encrypt secrets or substitute for password hashing |
+| **MAC/HMAC** | Verifying authenticity/integrity with a shared secret | Does not keep content confidential |
+| **Digital signature** | Verifying signatures via public key under trust rules | Does not guarantee the signer holds business authorization |
+| **KDF/password hashing** | Deriving keys or hashing passwords for dedicated purposes | Not arbitrarily interchangeable |
+| **Base64** | Textual data encoding | Not encryption |
+| **TLS** | Channel protection per configuration and peer authentication | Does not replace authorization or purpose limitation |
 
 ### 16.3. Authenticated encryption
 
-Nếu cần mã hóa dữ liệu application-level, chọn cấu hình **authenticated encryption (AEAD)** được hỗ trợ tốt như AES-GCM theo policy. Những điều quan trọng:
+When application-level encryption is required, choose a well-supported **authenticated encryption (AEAD)** configuration such as AES-GCM per policy. Essentials include:
 
-- Sinh và bảo vệ key ở nguồn/cơ chế đáng tin.
-- **Nonce/IV uniqueness** theo yêu cầu thuật toán/key; không tự tái sử dụng tùy tiện.
-- Không hardcode key/nonce trong source.
-- Xác minh authentication tag trước khi dùng plaintext.
-- Quản lý key version, rotation, backup/recovery và data re-encryption strategy.
-- Xác định associated data khi cần ràng buộc metadata.
-- Không tự cắt/ghép ciphertext để “sửa một phần” nếu không có protocol được thiết kế.
-- Chọn library APIs ngăn misuse khi khả thi.
+- Generate and protect keys via trusted sources/mechanisms.
+- Enforce **nonce/IV uniqueness** per algorithm/key requirements; never reuse arbitrarily.
+- Never hardcode keys/nonces in source.
+- Verify the authentication tag before consuming plaintext.
+- Manage key versions, rotation, backup/recovery, and data re-encryption strategies.
+- Include associated data (AAD) when binding metadata context is needed.
+- Never slice or splice ciphertext to “patch a field” without a formally designed protocol.
+- Pick library APIs designed to prevent misuse whenever possible.
 
-Không nên chèn một mẫu vài dòng AES-GCM rồi coi đó là cryptographic design hoàn chỉnh; key lifecycle và data format là một phần của security requirement.
+Do not paste a few lines of AES-GCM and call it a complete cryptographic design; key lifecycle and data formats are integral parts of the security requirement.
 
 ### 16.4. Randomness
 
-Tokens, session IDs, nonces và reset links đòi hỏi randomness thích hợp. Trong Java, ưu tiên SecureRandom cho material cần tính không đoán được. Không dùng Math.random, timestamp hoặc UUID được thiết kế không phù hợp ngữ cảnh để tạo secret với yêu cầu entropy cao.
+Tokens, session IDs, nonces, and reset links require appropriate randomness. In Java, prefer `SecureRandom` for unpredictable material. Never use `Math.random`, timestamps, or improperly scoped UUIDs to generate high-entropy secrets.
 
-### 16.5. TLS và certificate verification
+### 16.5. TLS and certificate verification
 
-Không vô hiệu chain/hostname verification để “sửa lỗi gọi API”. Khi certificate lỗi, kiểm tra hostname, SAN, trust chain, issuer, validity, trust store, TLS config và clock. Trust-all behavior là anti-pattern nghiêm trọng trong production.
+Never disable certificate chain or hostname verification to “fix an API call error.” When certificate errors occur, inspect hostname, SAN, trust chain, issuer, validity, trust store, TLS configuration, and system clocks. Trust-all implementations are severe anti-patterns in production.
 
-## 17. Secrets và key management trong code
+## 17. Secrets and key management in code
 
-### 17.1. Những nơi secret có thể rò rỉ
+### 17.1. Where secrets leak
 
-- Source code, test fixtures và commit history.
-- CI variables được in bởi job.
-- Container images và build layers.
-- Process arguments, shell history và env dumps.
-- Stack traces và debug logs.
+- Source code, test fixtures, and commit history.
+- CI variables printed by build jobs.
+- Container images and build layers.
+- Process arguments, shell history, and environment dumps.
+- Stack traces and debug logs.
 - HTTP URLs, headers, request/response bodies.
-- Error tracking, metrics labels hoặc distributed traces.
-- Config snapshots, backups và support tickets.
+- Error tracking, metric labels, or distributed traces.
+- Config snapshots, backups, and support tickets.
 
 ### 17.2. Controls
 
-- Dùng secret manager/KMS/HSM khi phù hợp.
-- Tách secrets giữa environments, tenants và workloads.
-- IAM least privilege cho service identity dùng secret.
-- Không hardcode password/token/API keys.
-- Có rotation, expiry và revocation/quy trình thay khi lộ.
-- Hạn chế in environment variables và process metadata.
-- Mask/redact trong logs/CI output; vẫn kiểm tra chính secret scanner.
-- Quản trị quyền đọc secret store và audit.
-- Không dùng secret production trong unit tests.
-- Có owner, inventory/reference và incident playbook.
+- Use a secret manager/KMS/HSM where appropriate.
+- Separate secrets across environments, tenants, and workloads.
+- Least-privilege IAM for service identities consuming secrets.
+- Never hardcode passwords/tokens/API keys.
+- Maintain rotation, expiry, and revocation/replacement procedures on leaks.
+- Restrict printing environment variables and process metadata.
+- Mask/redact in logs and CI output; still verify with secret scanners.
+- Govern and audit read access to secret stores.
+- Never use production secrets in unit tests.
+- Maintain owners, inventories/references, and incident playbooks.
 
-### 17.3. Chia sẻ secret qua code review không phải cách kiểm tra
+### 17.3. Sharing secrets in code review is not verification
 
-Assessor không nên yêu cầu paste private key, database password hoặc keystore secret vào PR/ticket để chứng minh có secret. Có thể kiểm tra **secret reference, permission, rotation evidence, runtime connectivity với quyền phù hợp và log access** mà không thu bản sao bí mật.
+Assessors must never ask someone to paste a private key, database password, or keystore secret into a PR or ticket to prove it exists. Verify **secret references, permissions, rotation evidence, runtime connectivity under scoped privileges, and access logs** without copying the secret itself.
 
 ### 17.4. Secret scanning
 
-Secret scanning có thể tìm pattern, entropy hoặc credential formats trong repository/artifacts. Nhưng:
-- Một kết quả “0 findings” chưa chứng minh mọi secret không tồn tại.
-- Có false positives như test tokens.
-- Một secret đã bị commit rồi xóa khỏi HEAD vẫn có thể tồn tại trong history.
-- Khi credential thật bị phát hiện, **rotate/revoke**, không chỉ xóa dòng code.
-- Scan có thể cần bao phủ CI logs/images/artifacts theo risk, không chỉ source.
+Secret scanning detects patterns, entropy, or credential formats across repositories/artifacts. However:
+- “0 findings” does not prove no secrets exist.
+- False positives such as test tokens occur.
+- A secret committed and later deleted from HEAD may still persist in Git history.
+- When a real credential is found, **rotate/revoke** it—do not just delete the line of code.
+- Scans may need to cover CI logs/images/artifacts based on risk, not source alone.
 
-## 18. Logging, auditing và error handling
+## 18. Logging, auditing, and error handling
 
-### 18.1. Log cần hữu ích nhưng không tiết lộ
+### 18.1. Logs must be useful without disclosing sensitive data
 
-Một security audit event thường cần:
-- Who: actor/service identity đã được xác thực hoặc nguồn không xác thực.
+A security audit event typically needs:
+- Who: authenticated actor/service identity or unauthenticated source.
 - What: action/resource identifier.
-- When: timestamp và correlation/request ID.
-- Where: service/env/tenant theo policy.
+- When: timestamp and correlation/request ID.
+- Where: service/env/tenant per policy.
 - Outcome: allow/deny/error.
-- Why: rule/policy ID hoặc reason code phù hợp.
-- Integrity and retention: bảo vệ log, phân quyền và lưu đúng chính sách.
+- Why: rule/policy ID or appropriate reason code.
+- Integrity and retention: protect logs, restrict access, and retain per policy.
 
-Không mặc định log toàn bộ request/response. Tránh ghi access tokens, passwords, session cookies, private keys, raw bài làm hoặc dữ liệu cá nhân quá mức.
+Never log full requests/responses by default. Avoid recording access tokens, passwords, session cookies, private keys, raw submissions, or excessive personal data.
 
 ### 18.2. Log injection
 
-Input có newline hoặc control characters có thể làm log bị chia dòng, giả event hoặc làm hỏng parser. Dùng **structured logging**, encode/normalize dữ liệu không đáng tin, đặt field boundaries và giới hạn size. Khi có log forwarding, kiểm tra biến đổi ở downstream.
+Inputs containing newlines or control characters can split log lines, forge events, or break log parsers. Use **structured logging**, encode/normalize untrusted fields, enforce field boundaries, and bound sizes. When forwarding logs, check for downstream transformations.
 
 ### 18.3. Error messages
 
-Một lỗi truy vấn database không nên trả raw SQL, connection string, stack trace hoặc internal object IDs cho client. Phản hồi có thể dùng generic error code/trace ID; server logs giữ thông tin chẩn đoán phù hợp nhưng không đưa secret.
+A database query error must never return raw SQL, connection strings, stack traces, or internal object IDs to the client. Responses can carry a generic error code and trace ID; server logs retain appropriate diagnostic detail without secrets.
 
-Ví dụ cấu trúc response:
+Example response structure:
 
 ~~~json
 {
   "error": "REQUEST_NOT_ALLOWED",
-  "message": "Không thể thực hiện thao tác này.",
+  "message": "Unable to perform this operation.",
   "requestId": "example-correlation-id"
 }
 ~~~
 
-Không nên cố làm mọi lỗi thành HTTP 200 “success=false”, vì sẽ làm khó client, monitoring và xác định security decisions. Chọn status/error contract nhất quán, không làm rò chi tiết nhạy cảm.
+Avoid forcing every error into HTTP 200 with `success=false`, which confuses clients, monitoring, and security-decision tracking. Choose a consistent status/error contract that leaks no sensitive details.
 
-### 18.4. Không để lỗi hỏng log thành fail-open authorization
+### 18.4. Do not let logging failures become fail-open authorization
 
-Nếu audit logging không sẵn sàng, hệ thống cần định nghĩa hành vi dựa trên risk. Với một số hành động đặc biệt nhạy cảm, có thể cần từ chối hoặc queue durable audit event trước khi xử lý; với những hành động khác, có thể tiếp tục trong degraded mode có giới hạn và cảnh báo. **Không tự cho phép truy cập khi PDP hoặc identity verification lỗi**.
+If audit logging becomes unavailable, define behavior based on risk. For especially sensitive actions, deny or durably queue the audit event before proceeding; for others, continue in a bounded, alerted degraded mode. **Never allow access when the PDP or identity verification fails.**
 
-### 18.5. Test
+### 18.5. Tests
 
-- Token/secret được đưa vào input tổng hợp không xuất hiện trong logs/traces.
-- CRLF và control characters không tạo event giả.
-- Denied authz có actor/resource/action/correlation phù hợp.
-- Exception từ DB/vendor không trả stack traces ra client.
-- Log collector ngừng hoạt động được phát hiện, không báo 0 violations giả.
-- Audit logs có access controls, retention và tamper detection phù hợp.
+- Synthetic tokens/secrets supplied in inputs never appear in logs/traces.
+- CRLF and control characters do not forge log events.
+- Denied authz emits actor/resource/action/correlation appropriately.
+- DB/vendor exceptions never return stack traces to clients.
+- Stopped log collectors are detected rather than falsely reporting zero violations.
+- Audit logs maintain appropriate access controls, retention, and tamper detection.
 
-## 19. Resource exhaustion, concurrency và race conditions
+## 19. Resource exhaustion, concurrency, and race conditions
 
-### 19.1. Availability là mục tiêu secure coding
+### 19.1. Availability is a secure coding objective
 
-Một request hợp lệ cú pháp vẫn có thể làm cạn CPU, memory, threads, DB connections hoặc storage nếu xử lý không giới hạn. Ví dụ:
-- Page size cực lớn hoặc query không có index.
-- Một endpoint nén/giải nén file không giới hạn.
-- JSON nested sâu hoặc regex gây backtracking lâu.
-- Tạo hàng nghìn job export và retry vô hạn.
-- Chuyển toàn bộ blob vào memory thay vì streaming.
-- Thiếu timeouts khi gọi vendor.
-- Tính toán đắt đỏ lặp đi lặp lại trên dữ liệu attacker kiểm soát.
+A syntactically valid request can still exhaust CPU, memory, threads, DB connections, or storage if processed without bounds. Examples:
+- Huge page sizes or unindexed queries.
+- Unbounded file compression/decompression endpoints.
+- Deeply nested JSON or catastrophic backtracking regexes.
+- Spawning thousands of export jobs with infinite retries.
+- Buffering entire blobs into memory instead of streaming.
+- Missing timeouts on vendor calls.
+- Repeated expensive computation on attacker-controlled inputs.
 
 ### 19.2. Controls
 
-- Request body, array length, nesting depth và file size limits.
-- Rate limits/quotas theo actor, tenant và service.
-- Pagination có max page size; query timeouts, DB connection pools.
+- Limits on request bodies, array lengths, nesting depths, and file sizes.
+- Rate limits/quotas per actor, tenant, and service.
+- Pagination with max page size; query timeouts, bounded DB connection pools.
 - Streaming, bounded queues, backpressure.
-- External call timeouts, retry budget, circuit breaker khi phù hợp.
-- Algorithm complexity review; tránh regex kém an toàn.
-- Memory/CPU limits, worker concurrency controls, task cancellation.
-- Bulkhead isolation để một tenant không làm cạn tài nguyên của tenant khác.
-- Monitoring latency, queue depth, saturation, errors.
+- Timeouts on external calls, retry budgets, circuit breakers where appropriate.
+- Algorithmic complexity reviews; avoid unsafe regexes.
+- Memory/CPU limits, worker concurrency bounds, task cancellation.
+- Bulkhead isolation so one tenant cannot exhaust resources for others.
+- Monitoring latency, queue depth, saturation, and errors.
 
-### 19.3. Race condition và TOCTOU
+### 19.3. Race conditions and TOCTOU
 
-Một luồng “check quyền rồi ghi dữ liệu” có thể mất an toàn nếu trạng thái thay đổi giữa check và use. Ví dụ hai request đồng thời dùng cùng voucher, hoặc một actor bị thu hồi quyền trong lúc job export đang chạy.
+A “check permissions then write data” flow breaks if state changes between check and use. For instance, two concurrent requests redeeming the same voucher, or an actor having permissions revoked while an export job is mid-flight.
 
-Cần đánh giá:
-- Transaction boundaries và isolation.
-- Uniqueness constraints/invariants ở database.
-- Optimistic/pessimistic locking khi phù hợp.
-- Compare-and-set hoặc idempotency key.
-- Authorization tại thời điểm phù hợp; không giữ authorization snapshot vô thời hạn.
-- Retry semantics và side effects.
-- File path check/use có symlink thay đổi.
+Evaluate:
+- Transaction boundaries and isolation levels.
+- Database uniqueness constraints/invariants.
+- Optimistic/pessimistic locking where appropriate.
+- Compare-and-set or idempotency keys.
+- Authorizing at the right moment; never holding authorization snapshots indefinitely.
+- Retry semantics and side effects.
+- File path check/use exposure to symlink swaps.
 
-### 19.4. Test concurrency
+### 19.4. Testing concurrency
 
-- Hai request cùng cập nhật resource/version.
-- Nhiều job với cùng idempotency key.
-- Revoke quyền giữa request và worker execution.
-- External vendor timeout, response chậm hoặc retry storm.
-- High-volume input làm queue đầy mà không mất integrity/tenant isolation.
-- Transaction rollback không để lại file/message side effects trái policy.
+- Two concurrent requests updating the same resource/version.
+- Multiple jobs sharing an idempotency key.
+- Revoking permissions between request submission and worker execution.
+- External vendor timeouts, slow responses, or retry storms.
+- High-volume inputs saturating queues without breaking integrity or tenant isolation.
+- Transaction rollbacks leaving no out-of-policy files or queued messages.
 
-## 20. Security của asynchronous workflows và APIs phụ trợ
+## 20. Security of asynchronous workflows and auxiliary APIs
 
-### 20.1. Queue/message không đương nhiên đáng tin
+### 20.1. Queues/messages are not automatically trustworthy
 
-Một worker nhận message có thể gặp:
-- Producer giả mạo hoặc credential bị lộ.
-- Payload sửa tenantId, actorId, report scope.
-- Message duplicate/replay.
-- Message quá cũ sau khi quyền actor đã thay đổi.
-- Poison message làm worker crash/retry liên tục.
-- Dead-letter queue lưu PII quá hạn.
+A worker consuming messages may encounter:
+- Spoofed producers or leaked credentials.
+- Tampered payloads altering `tenantId`, `actorId`, or report scope.
+- Duplicate/replayed messages.
+- Stale messages arriving after an actor's permissions changed.
+- Poison messages causing continuous worker crashes/retries.
+- Dead-letter queues retaining PII past policy limits.
 
-### 20.2. Không truyền raw authority từ browser sang worker
+### 20.2. Never pass raw authority from browser to worker
 
-Nếu client yêu cầu export lớp 45, server cần quyết định **actor có quyền lớp 45** và ghi một job record được kiểm soát. Worker không nên tin role=ADMIN hoặc tenantId từ raw message nếu không có nguồn authoritative và ràng buộc job scope.
+If a client requests an export for class 45, the server must verify **whether the actor holds permission on class 45** and persist a controlled job record. The worker must never trust `role=ADMIN` or `tenantId` from a raw message without an authoritative source and bound job scope.
 
-Có hai mô hình cần cân nhắc theo yêu cầu:
-- **Revalidate at execution:** worker kiểm tra quyền actor/resource khi chạy.
-- **Scoped delegated authorization:** server cấp quyền cụ thể cho job có TTL, action/resource binding và audit; worker xác minh artifact trước xử lý.
+Consider two models depending on requirements:
+- **Revalidate at execution:** the worker checks actor/resource permissions when running.
+- **Scoped delegated authorization:** the server issues a job-specific grant with TTL, action/resource binding, and audit; the worker verifies the grant before processing.
 
-Mỗi mô hình có đánh đổi về consistency và latency. Chính sách phải nêu hành vi khi quyền bị thu hồi, job retry, link download đã phát hành và expiry.
+Each model trades off consistency and latency. Policy must define behavior when permissions are revoked, jobs retry, download links were already issued, and expirations occur.
 
-### 20.3. Idempotency và xử lý lỗi
+### 20.3. Idempotency and error handling
 
-Với thao tác có side effects, idempotency keys và durable job state giúp tránh tạo nhiều báo cáo hoặc thanh toán lặp. Nhưng idempotency key phải ràng buộc **actor, tenant, operation và payload identity** phù hợp; không thể để một actor đoán key của actor khác rồi nhận kết quả của họ.
+For actions with side effects, idempotency keys and durable job states prevent duplicate reports or double payments. However, idempotency keys must be scoped to **actor, tenant, operation, and payload identity**; one actor must never guess another actor's key and receive their result.
 
 ### 20.4. Webhooks
 
-Khi nhận callback từ vendor:
-- Xác minh nguồn/credential/signature theo contract.
-- Kiểm tra timestamp/nonce hoặc replay controls khi có.
-- Giới hạn body size, schema, event type và tenant mapping.
-- Không tin URL callback làm command tùy ý.
-- Không cho event “course.completed” tự nâng quyền user.
-- Ghi audit, xử lý duplicates và out-of-order events.
-- Thử forged signature, wrong tenant, old event, retry và unknown event type.
+When receiving vendor callbacks:
+- Verify origin/credentials/signatures per contract.
+- Validate timestamps/nonces or replay controls where supported.
+- Constrain body size, schema, event types, and tenant mapping.
+- Never treat callback URLs as arbitrary execution targets.
+- Never allow a `"course.completed"` event to elevate user privileges on its own.
+- Emit audit logs, handle duplicates, and cope with out-of-order events.
+- Test forged signatures, wrong tenants, stale events, retries, and unknown event types.
 
-Một webhook được ký hợp lệ chưa có nghĩa mọi field trong event được phép quyết định business authorization.
+A validly signed webhook does not mean every field in the event payload can dictate business authorization.
 
-## 21. Dependencies, third-party libraries và supply-chain security
+## 21. Dependencies, third-party libraries, and supply-chain security
 
-### 21.1. Secure coding không chỉ là code tự viết
+### 21.1. Secure coding extends beyond self-written code
 
-Ứng dụng Java phụ thuộc framework, logging library, parser, database driver, HTTP client, cryptography provider, build plugins và container base image. Những thành phần này có thể gây rủi ro qua:
-- Vulnerability đã biết và chưa được vá.
-- Dependency transitive có phiên bản bị ảnh hưởng.
-- Artifact package bị thay thế hoặc xuất bản bởi chủ thể không mong muốn.
-- Build script/plugin chạy mã ngoài dự kiến trong CI.
-- Registry credential hoặc signing key bị lộ.
-- Thư viện đã không được duy trì, không có hướng cập nhật.
-- Thay đổi default behavior khiến validation, TLS hoặc serialization yếu đi.
-- Mâu thuẫn giữa phiên bản được scan và bản thật chạy production.
+Java applications depend on frameworks, logging libraries, parsers, database drivers, HTTP clients, cryptography providers, build plugins, and container base images. These introduce risks via:
+- Known unpatched vulnerabilities.
+- Transitive dependencies resolving affected versions.
+- Package artifacts replaced or published by unintended actors.
+- Build scripts/plugins executing unexpected code in CI.
+- Compromised registry credentials or signing keys.
+- Unmaintained libraries lacking update paths.
+- Default behavior shifts weakening validation, TLS, or serialization.
+- Mismatches between scanned versions and versions actually running in production.
 
-### 21.2. Các controls ở supply-chain boundary
+### 21.2. Controls at supply-chain boundaries
 
-| Control | Mục tiêu | Bằng chứng |
+| Control | Objective | Evidence |
 |---|---|---|
-| Approved dependency policy | Tránh tùy tiện đưa thư viện không phù hợp vào hệ thống | Manifest, review record |
-| Lockfile/version control | Xây dựng có thể truy vết dependency resolution | Locked versions, build records |
-| Software Composition Analysis (SCA) | Phát hiện dependency vulnerabilities/risks | Scan với version, advisory, scope |
-| SBOM | Biết thành phần nào nằm trong artifact | SBOM gắn build digest |
-| Artifact provenance | Truy vết nguồn, build và artifact | Source commit, builder identity, digest |
-| Signing/verification | Kiểm tra artifact theo signer/policy | Signature, verification records |
-| Protected build environment | Hạn chế code/secret manipulation | CI permissions, runner isolation, audit |
-| Update/patch governance | Xử lý thư viện dễ tổn thương theo risk | Findings, owner, due date, retest |
-| Runtime reconciliation | Bảo đảm scan artifact thật được deploy | Deployment digest, image inventory |
+| Approved dependency policy | Avoid pulling unsuitable libraries arbitrarily | Manifests, review records |
+| Lockfile/version control | Reproducible, traceable dependency resolution | Locked versions, build records |
+| Software Composition Analysis (SCA) | Detect dependency vulnerabilities/risks | Scans with version, advisory, scope |
+| SBOM | Know which components reside in artifacts | SBOM bound to build digest |
+| Artifact provenance | Trace source, build, and artifact | Source commit, builder identity, digest |
+| Signing/verification | Verify artifacts against signers/policies | Signatures, verification records |
+| Protected build environment | Limit code/secret tampering | CI permissions, runner isolation, audit |
+| Update/patch governance | Remediate vulnerable libraries by risk | Findings, owners, due dates, retests |
+| Runtime reconciliation | Ensure scanned artifacts match deployed artifacts | Deployment digests, image inventories |
 
-**SBOM không tự chứng minh ứng dụng an toàn**, và một dependency scan không tìm thấy CVE không chứng minh không có đường lạm dụng hoặc vulnerability chưa được công bố.
+**An SBOM does not prove an application is secure**, and a dependency scan finding zero CVEs does not prove the absence of abuse paths or undisclosed vulnerabilities.
 
-### 21.3. Đánh giá finding dependency
+### 21.3. Evaluating dependency findings
 
-Một cảnh báo SCA cần xét:
-- Component/version có thực trong deployed artifact không?
-- Chức năng có bị gọi hoặc có đường exposure theo risk không?
-- Impact nếu bị khai thác, data/privilege liên quan?
-- Fix version và compatibility?
-- Có mitigation tạm, scope limitation và monitoring không?
-- Ai owner và khi nào retest?
-- Có dependency transitive, shaded JAR hoặc runtime plugin bị bỏ sót không?
+An SCA alert requires checking:
+- Is the component/version actually present in the deployed artifact?
+- Is the vulnerable function called or exposed per risk?
+- What is the impact if exploited, and what data/privileges are involved?
+- What is the fixed version and compatibility impact?
+- Are temporary mitigations, scope limits, and monitoring available?
+- Who is the owner and when is the retest?
+- Were transitive dependencies, shaded JARs, or runtime plugins missed?
 
-Không dùng một điểm số severity duy nhất thay risk assessment. Ngược lại, claim “code path không reachable” phải có **cơ sở kỹ thuật và evidence**, không chỉ lời khẳng định.
+Never substitute a single severity score for a full risk assessment. Conversely, claiming “code path not reachable” requires **technical grounds and evidence**, not mere assertion.
 
-## 22. Secure configuration, IaC và deployment
+## 22. Secure configuration, IaC, and deployment
 
-### 22.1. Mã nguồn và runtime config cùng quyết định security
+### 22.1. Source code and runtime config jointly determine security
 
-Một class Spring Security có cấu hình tốt vẫn có thể bị vô hiệu bởi route exclusions, profile debug, cloud IAM quá rộng hoặc proxy tin header không được bảo vệ.
+A well-written Spring Security configuration class can still be defeated by route exclusions, active debug profiles, overly broad cloud IAM, or proxies trusting unprotected headers.
 
-Những cấu hình quan trọng:
-- Authentication/authorization filters và method security.
-- CORS, CSRF, security headers, cookie/session config.
-- TLS client/server validation, trust store và certificate settings.
-- Database credentials, grants và encryption.
-- API gateway routes, ingress/egress và network policies.
-- Debug logging, stack traces và actuator/admin endpoints.
-- Secret references, workload identities và IAM.
-- Storage bucket ACL/policy, signed URLs và retention.
-- Container non-root permissions và sandbox settings.
-- Queue producer/consumer scopes, retries và DLQ access.
-- Feature flags có thể bỏ qua một control.
+Critical configurations:
+- Authentication/authorization filters and method security.
+- CORS, CSRF, security headers, cookie/session settings.
+- TLS client/server validation, trust stores, and certificate settings.
+- Database credentials, grants, and encryption.
+- API gateway routes, ingress/egress, and network policies.
+- Debug logging, stack traces, and actuator/admin endpoints.
+- Secret references, workload identities, and IAM.
+- Storage bucket ACLs/policies, signed URLs, and retention.
+- Container non-root permissions and sandbox settings.
+- Queue producer/consumer scopes, retries, and DLQ access.
+- Feature flags capable of bypassing controls.
 
-### 22.2. Cấu hình không phải evidence runtime
+### 22.2. Configuration files are not runtime evidence
 
-Một IaC file khai báo private bucket không chứng minh bucket thực tế chưa bị sửa ngoài pipeline. Một Kubernetes NetworkPolicy có thể không áp dụng như kỳ vọng khi CNI/namespace/selector không khớp. Cần:
+An IaC file declaring a private bucket does not prove the live bucket was not altered outside the pipeline. A Kubernetes `NetworkPolicy` may fail to enforce if CNI/namespace/selector settings mismatch. You must:
 
-1. Review cấu hình và policy design.
-2. Test/scan IaC khi thích hợp.
-3. Xác minh effective state trên môi trường đích.
-4. Negative tests với identity không có quyền.
-5. Phát hiện drift sau release.
-6. Change records, rollback và control owner.
+1. Review configuration and policy design.
+2. Test/scan IaC where appropriate.
+3. Verify effective state in the target environment.
+4. Run negative tests with unprivileged identities.
+5. Detect drift after release.
+6. Maintain change records, rollbacks, and control owners.
 
-### 22.3. Environment parity và configuration drift
+### 22.3. Environment parity and configuration drift
 
-Staging và production có thể khác IdP, trust stores, egress network, data, feature flags, token audience, secrets, JVM version và dependency endpoints. Một test pass ở staging hỗ trợ design/implementation trong staging; production cần verification theo risk.
+Staging and production may differ in IdPs, trust stores, network egress, data, feature flags, token audiences, secrets, JVM versions, and dependency endpoints. Passing staging tests supports design/implementation within staging; production requires risk-appropriate verification.
 
-Không sao chép secrets production về test để “giống production”. Dùng synthetic fixtures và môi trường kiểm soát có configuration đại diện.
+Never copy production secrets into test environments to “mimic production.” Use synthetic fixtures and controlled environments with representative configuration.
 
-## 23. Frontend/mobile secure coding và API contracts
+## 23. Frontend/mobile secure coding and API contracts
 
-### 23.1. Frontend là một trust boundary
+### 23.1. The frontend is a trust boundary
 
-Browser/mobile client có thể bị người dùng sửa, debug, replay hoặc gọi API trực tiếp. Không đặt business authorization cuối cùng tại frontend.
+Browser/mobile clients can be modified, debugged, replayed, or bypassed via direct API calls. Never rely on the frontend for final business authorization.
 
-Các vấn đề nên xem:
-- DOM XSS và unsafe HTML rendering.
-- CSRF trong cookie-based sessions.
-- Token storage/handling, refresh/session lifecycle.
-- Open redirects và client-side URL handling.
-- Các dữ liệu nhạy cảm bị lộ trong source maps, local storage hoặc logs.
-- Deep links, intent handlers và untrusted external callbacks trên mobile.
-- Certificate/network validation qua SDK.
-- Truy cập camera/file/notification theo quyền và mục đích.
+Areas to examine:
+- DOM XSS and unsafe HTML rendering.
+- CSRF in cookie-based sessions.
+- Token storage/handling, refresh/session lifecycles.
+- Open redirects and client-side URL handling.
+- Sensitive data exposed in source maps, local storage, or logs.
+- Deep links, intent handlers, and untrusted external callbacks on mobile.
+- Certificate/network validation through SDKs.
+- Camera/file/notification access aligned with permissions and purpose.
 
-### 23.2. UI visibility không phải quyền
+### 23.2. UI visibility is not authorization
 
-Một nút “Chấm điểm” chỉ hiện cho TEACHER không có nghĩa endpoint chấm điểm đã bảo vệ. Actor có thể gọi API trực tiếp. Backend phải xác minh quan hệ actor–class–assignment, trạng thái bài, tenant và quyền trên field.
+Showing a “Grade” button only to `TEACHER` users does not mean the grading endpoint is protected. Actors can invoke APIs directly. The backend must validate actor–class–assignment relationships, submission state, tenant, and field permissions.
 
 ### 23.3. API response minimization
 
-Không trả entity ORM nguyên vẹn nếu nó chứa passwordHash, internal flags, refresh tokens, ghi chú riêng tư hoặc thuộc tính không phục vụ UI. Dùng response DTO rõ và contract tests.
+Never return raw ORM entities containing `passwordHash`, internal flags, refresh tokens, private notes, or attributes unnecessary for the UI. Use explicit response DTOs and contract tests.
 
 ~~~java
 public record LearnerSummaryResponse(
@@ -1048,96 +1048,96 @@ public record LearnerSummaryResponse(
 ) {}
 ~~~
 
-Một DTO gọn là control về **field exposure**, nhưng vẫn phải kiểm tra **đối tượng nào** được phép nhận response. Không dùng DTO để thay authorization.
+A concise DTO controls **field exposure**, but you must still verify **which objects** the caller is authorized to receive. Never use DTOs as a substitute for authorization.
 
-### 23.4. Security headers và CORS
+### 23.4. Security headers and CORS
 
-CSP, HSTS, X-Content-Type-Options, cookie attributes và các response headers có thể hỗ trợ giảm một số threats tùy ứng dụng. CORS xác định trình duyệt cho phép origin nào đọc responses trong một số mô hình; nó **không bảo vệ API khỏi non-browser clients** và không thay authentication/authorization.
+CSP, HSTS, `X-Content-Type-Options`, cookie attributes, and response headers help mitigate specific threats depending on the application. CORS dictates which origins browsers permit to read responses in certain flows; it **does not protect APIs from non-browser clients** and never replaces authentication/authorization.
 
-Không đặt Access-Control-Allow-Origin là wildcard cùng các tình huống credentials không phù hợp chỉ để mọi frontend đều gọi được API. Cấu hình phải bám data flows và user session model.
+Never configure wildcard `Access-Control-Allow-Origin` alongside incompatible credential settings just to let every frontend hit the API. Configuration must reflect real data flows and session models.
 
-## 24. Code review: xem luồng dữ liệu và quyền, không chỉ style
+## 24. Code review: inspect data flows and permissions, not just style
 
-### 24.1. Review nên bắt đầu từ thay đổi risk
+### 24.1. Reviews should start from risk changes
 
-Reviewer cần biết:
-- Feature và data flow mới là gì?
-- Actor và tenant nào bị ảnh hưởng?
-- Entry points, sensitive sinks và trust boundaries?
-- Security assumptions trước đây còn đúng?
-- Thêm dependency, network access, secret, parser hoặc quyền mới không?
-- Có endpoint batch/webhook/queue hoặc background worker liên quan?
-- Có thay đổi authentication, authorization, validation, logging và error handling?
-- Tác động đến privacy, availability, monitoring và rollback?
+Reviewers need to know:
+- What new feature and data flows are introduced?
+- Which actors and tenants are impacted?
+- What are the entry points, sensitive sinks, and trust boundaries?
+- Do prior security assumptions still hold?
+- Are new dependencies, network accesses, secrets, parsers, or permissions added?
+- Are batch/webhook/queue endpoints or background workers involved?
+- Are authentication, authorization, validation, logging, or error handling altered?
+- What is the impact on privacy, availability, monitoring, and rollback?
 
 ### 24.2. Pull request security checklist
 
-- [ ] Input được parse/validate ở server-side boundary.
-- [ ] Parameterized queries và typed builders được sử dụng đúng.
-- [ ] User/tenant/object/action authorization có enforcement trên mọi entry point.
-- [ ] Không mass assign hoặc trả entity với field nhạy cảm.
-- [ ] HTML/script/URL outputs có encoding/sanitization đúng ngữ cảnh.
-- [ ] CSRF, CORS và session handling phù hợp threat model.
-- [ ] SSRF/file/network operations có allowlist, egress và limits.
-- [ ] Upload/deserialization có size/type/depth/permission checks.
-- [ ] Secrets không nằm trong source, test artifacts hoặc logs.
-- [ ] Crypto/TLS dùng APIs được phê duyệt; không trust-all.
-- [ ] External calls/DB/queue có timeouts, quotas, retries/idempotency.
-- [ ] Audit logging hữu ích, không lộ PII/credentials.
-- [ ] Dependency/config/IaC thay đổi đã được xem theo risk.
-- [ ] Positive/negative tests bao phủ abuse cases và side effects.
-- [ ] Build/release evidence gắn với code đang review.
+- [ ] Inputs are parsed/validated at server-side boundaries.
+- [ ] Parameterized queries and typed builders are used properly.
+- [ ] User/tenant/object/action authorization is enforced on every entry point.
+- [ ] No mass assignment or returning entities with sensitive fields.
+- [ ] HTML/script/URL outputs use context-appropriate encoding/sanitization.
+- [ ] CSRF, CORS, and session handling match the threat model.
+- [ ] SSRF/file/network operations enforce allowlists, egress rules, and limits.
+- [ ] Uploads/deserialization enforce size/type/depth/permission checks.
+- [ ] Secrets are absent from source, test artifacts, and logs.
+- [ ] Crypto/TLS use approved APIs; no trust-all logic.
+- [ ] External calls/DB/queues have timeouts, quotas, and retries/idempotency.
+- [ ] Audit logging is useful and leaks no PII/credentials.
+- [ ] Dependency/config/IaC changes are reviewed according to risk.
+- [ ] Positive/negative tests cover abuse cases and side effects.
+- [ ] Build/release evidence binds to the code under review.
 
-Checklist là **hỗ trợ review**, không thay hiểu biết về business logic và risk.
+Checklists **support reviews**; they do not replace understanding business logic and risk.
 
-### 24.3. Reviewer independence và authorization
+### 24.3. Reviewer independence and authority
 
-Với thay đổi tác động cao như permission logic, private key handling, payment/grade integrity hoặc identity provider, có thể cần reviewer có chuyên môn hoặc mức độc lập phù hợp theo policy. Tổ chức nên định nghĩa approval rules, không coi một dấu “Approved” từ tác giả PR là bằng chứng review độc lập.
+For high-impact changes—such as permission logic, private key handling, payment/grade integrity, or identity providers—policy may require reviewers with specialized expertise or independence. Organizations should enforce approval rules and never accept an “Approved” mark from the PR author as independent review evidence.
 
-### 24.4. Review comment tốt
+### 24.4. Good review comments
 
-Comment chưa hữu ích: “Đoạn này có vẻ không an toàn.”
+Unhelpful comment: “This looks insecure.”
 
-Comment có thể kiểm chứng: “Endpoint GET /submissions/{id} tìm entity theo ID nhưng không kiểm tra relationship với authenticated principal. Đề nghị dùng scoped repository/policy và thêm negative test user A đọc submission user B; xác nhận response và log không lộ dữ liệu.”
+Verifiable comment: “Endpoint `GET /submissions/{id}` fetches the entity by ID without checking its relationship to the authenticated principal. Recommend using a scoped repository/policy and adding a negative test where user A reads user B's submission; confirm neither response nor logs leak data.”
 
-Review tốt đưa ra **risk, vị trí/sink, expected behavior, remediation và test**.
+Good reviews identify the **risk, location/sink, expected behavior, remediation, and tests**.
 
-## 25. Chiến lược security testing trong development
+## 25. Security testing strategy in development
 
-### 25.1. Các cấp test
+### 25.1. Testing tiers
 
-| Cấp | Phù hợp cho | Giới hạn |
+| Tier | Suited for | Limitations |
 |---|---|---|
-| **Unit test** | Validation, policy, parser, error handling | Có thể mock mất data flow/runtime thật |
-| **Integration test** | Controller–service–database, queue, storage policy | Scope của test env chưa chắc production |
-| **Contract/API test** | Schema, field limits, auth/HTTP behavior | Không tự bao phủ business workflows |
-| **Negative security test** | Sai identity, tenant, permission, input | Cần kiểm tra side effects và data coverage |
-| **Property-based test** | Invariants qua nhiều input/edge cases | Generator cần tốt, oracle rõ |
-| **Fuzz testing** | Parser/protocol, malformed/unexpected input | Coverage/triage và harness quyết định chất lượng |
-| **SAST** | Code patterns và data flow nguy hiểm | False positives, blind spots, business logic khó biết |
-| **DAST** | Hành vi ứng dụng chạy, một số vulnerabilities | Auth context, state/data coverage có giới hạn |
-| **SCA** | Vulnerability trong dependencies | Không thay review own code hoặc reachability evidence |
-| **Secret scanning** | Credential patterns trong code/artifacts | Có thể bỏ sót secrets và có false positives |
-| **IaC/config scan** | Policy misconfig trong IaC | Effective runtime state có thể drift |
-| **Manual secure review** | Business logic, chained flows, privilege | Chất lượng phụ thuộc reviewer và scope |
-| **Penetration test** | Attacker-centric validation cho scope/time | Không đảm bảo mọi route/vulnerability đã được kiểm tra |
-| **Runtime monitoring** | Detect attempted abuse/control drift | Không thay prevention và tests |
+| **Unit test** | Validation, policy, parsers, error handling | Can mock away real data flows/runtime |
+| **Integration test** | Controller–service–database, queues, storage policies | Test env scope may differ from production |
+| **Contract/API test** | Schemas, field limits, auth/HTTP behavior | Does not automatically cover business workflows |
+| **Negative security test** | Wrong identity, tenant, permissions, invalid inputs | Must check side effects and data coverage |
+| **Property-based test** | Invariants across many generated inputs/edge cases | Needs quality generators and clear oracles |
+| **Fuzz testing** | Parsers/protocols, malformed/unexpected inputs | Coverage/triage and harness determine effectiveness |
+| **SAST** | Dangerous code patterns and data flows | False positives, blind spots, weak on business logic |
+| **DAST** | Runtime app behavior, certain vulnerabilities | Limited by auth context, state/data coverage |
+| **SCA** | Dependency vulnerabilities | Does not replace own-code review or reachability evidence |
+| **Secret scanning** | Credential patterns in code/artifacts | May miss secrets and produce false positives |
+| **IaC/config scan** | Policy misconfigurations in IaC | Effective runtime state may drift |
+| **Manual secure review** | Business logic, chained flows, privilege flaws | Quality depends on reviewer and scope |
+| **Penetration test** | Attacker-centric validation within scope/time | Does not guarantee all routes/flaws were checked |
+| **Runtime monitoring** | Detect abuse attempts and control drift | Does not replace prevention and testing |
 
-### 25.2. Security test phải có oracle rõ
+### 25.2. Security tests must have clear oracles
 
-Một test “request bị từ chối” cần định nghĩa:
-- Identity và permissions thực.
+A “request denied” test must define:
+- Real identities and permissions.
 - Resource/tenant/action.
 - Environment/build.
-- Payload và expected status.
+- Payload and expected status.
 - Expected absence of sensitive fields.
 - Database/queue/file/vendor side effects.
-- Audit event, correlation ID và monitoring khi cần.
-- Thời điểm policy/state được áp dụng.
+- Audit events, correlation IDs, and monitoring where needed.
+- Timing of policy/state evaluation.
 
-Một HTTP 403 có thể đi kèm file export đã tạo từ trước do flow xử lý sai thứ tự; test chỉ xem status sẽ bỏ sót failure.
+An HTTP 403 can still accompany an already-created export file due to misordered logic; tests checking only status codes miss that failure.
 
-### 25.3. Negative tests phải thực tế
+### 25.3. Negative tests must be realistic
 
 ~~~java
 @Test
@@ -1162,21 +1162,21 @@ void untrustedRoleHeaderDoesNotChangePrincipal() {
 }
 ~~~
 
-Tên service/fixture là minh họa. Test thực tế nên kiểm tra qua HTTP/runtime boundary nếu logic có thể bị bỏ qua trong controller filter hoặc serialization.
+Service and fixture names are illustrative. Real tests should exercise HTTP/runtime boundaries if logic could be bypassed in controller filters or serialization.
 
-### 25.4. Test theo rủi ro và coverage
+### 25.4. Risk- and coverage-driven testing
 
-Không bắt mọi PR chạy mọi fuzz/penetration test. Có thể chia:
+Do not force every PR to run full fuzzing or penetration tests. Split by cadence:
 - PR: unit/integration authz, code scans, dependency/secret checks.
 - Release: end-to-end flows, risk-based DAST, IaC/config verification.
-- Periodic/event-driven: focused pen tests, fuzzing, resilience drills, vendor review.
-- Sau finding: exploit/regression test đúng root cause và những đường tương tự.
+- Periodic/event-driven: focused pentests, fuzzing, resilience drills, vendor reviews.
+- Post-finding: exploit/regression tests targeting the exact root cause and sibling paths.
 
-Tần suất và độ sâu dựa vào asset criticality, tốc độ thay đổi, threats và nghĩa vụ; không có một tỷ lệ tự động phù hợp mọi service.
+Frequency and depth depend on asset criticality, rate of change, threats, and obligations; no single fixed ratio fits every service.
 
-## 26. CI/CD quality gates và security assurance
+## 26. CI/CD quality gates and security assurance
 
-### 26.1. Pipeline không chỉ là nhiều scanner
+### 26.1. Pipelines are more than a stack of scanners
 
 ~~~mermaid
 flowchart LR
@@ -1192,29 +1192,29 @@ flowchart LR
     R --> B
 ~~~
 
-Một gate cần:
-- Định nghĩa **criteria**, severity/risk, exceptions và thẩm quyền.
-- Scope các nguồn/paths đang scan.
-- Liên kết kết quả với commit/build/dependency manifest.
-- Xử lý scanner failure: scanner không chạy **không được tính là 0 finding**.
-- Triage false positives và những findings được chấp nhận có thời hạn.
-- Cơ chế chặn khi critical failure theo policy, không có bypass không kiểm soát.
-- Artifact provenance và deployment mapping.
-- Retest sau fix, không chỉ đánh dấu ticket Closed.
+A gate requires:
+- Defined **criteria**, severity/risk thresholds, exceptions, and authority.
+- Recorded source/path scan scopes.
+- Results bound to commits/builds/dependency manifests.
+- Scanner failure handling: a scanner that fails to run **must never count as 0 findings**.
+- Triage of false positives and time-bound accepted findings.
+- Blocking mechanisms for policy-critical failures without uncontrolled bypasses.
+- Artifact provenance and deployment mapping.
+- Retests after fixes, not merely marking tickets Closed.
 
-### 26.2. Không nhầm pass gate với bảo đảm toàn hệ thống
+### 26.2. Do not confuse passing a gate with whole-system assurance
 
-Gate pass chỉ hỗ trợ kết luận rằng **các kiểm tra đã chạy với công cụ/cấu hình/tập luật và source scope được ghi nhận** không phát hiện failure theo criteria. Nó không chứng minh:
-- Runtime đang chạy đúng artifact đó.
-- Threat model đã bao phủ mọi abuse case.
-- Dependencies không còn lỗ hổng chưa biết.
-- Business authorization không có bypass.
-- Production secrets/IAM/logging đúng config.
-- Vendor processing đáp ứng mọi nghĩa vụ.
+Passing a gate only supports concluding that **the checks executed under the recorded tools/configurations/rulesets and source scope** detected no criteria violations. It does not prove:
+- Runtime executes that exact artifact.
+- The threat model covers every abuse case.
+- Dependencies harbor no unknown vulnerabilities.
+- Business authorization has no bypasses.
+- Production secrets/IAM/logging are properly configured.
+- Vendor processing fulfills all obligations.
 
-### 26.3. Ví dụ policy gate dạng YAML
+### 26.3. Example YAML gate policy
 
-Đây là cấu hình **minh họa quy tắc nội bộ**, không phải cú pháp sẵn dùng của một CI provider.
+This configuration **illustrates internal rules**, not ready-to-run syntax for any specific CI provider.
 
 ~~~yaml
 security_gate:
@@ -1248,26 +1248,26 @@ security_gate:
     require_runtime_verification_for_critical_controls: true
 ~~~
 
-Không dùng placeholder để khẳng định hệ thống thật đang có gate này. Để kiểm chứng phải thu **pipeline config, results, exceptions và deployed artifact mapping**.
+Never use placeholder files to claim a live system enforces this gate. Verification requires collecting **actual pipeline configs, results, exceptions, and deployed artifact mappings**.
 
-## 27. Traceability: từ yêu cầu đến code, test và evidence
+## 27. Traceability: from requirements to code, tests, and evidence
 
-### 27.1. Security requirement cần có ID và acceptance criteria
+### 27.1. Security requirements need IDs and acceptance criteria
 
-Một yêu cầu như “bảo vệ dữ liệu học viên” quá rộng. Chia nhỏ thành claims kiểm chứng được:
+A requirement like “protect learner data” is too broad. Break it into verifiable claims:
 
 | ID | Requirement | Code/control | Expected test |
 |---|---|---|---|
-| SC-REQ-01 | API chỉ đọc submission đúng người được phép | Scoped query, object policy | Cross-user 403/404 và không rò body |
-| SC-REQ-02 | Teacher chỉ đổi grade lớp được phân công | Relation-aware authorization | Wrong-class/tenant denied, no DB change |
-| SC-REQ-03 | Course search không dùng SQL concatenation | Parameter binding | Injection payload không thay query semantics |
-| SC-REQ-04 | Rich text không chạy script ngoài policy | Output encoding/sanitizer | Stored XSS test |
-| SC-REQ-05 | User-supplied URL không gọi internal destinations | URL policy + egress | Redirect/DNS/IP SSRF tests |
-| SC-REQ-06 | Upload không đọc/ghi ngoài scope | Opaque IDs, storage policy | Path/content/authorization tests |
-| SC-REQ-07 | API/worker không log token | Structured logging, redaction | Synthetic token log/trace scan |
-| SC-REQ-08 | Export job không vượt tenant và không replay side effects | Scoped job, idempotency | Forged/duplicate/stale tests |
-| SC-REQ-09 | Error handling không để lộ secret/stack trace | Safe response mapping | Exception/failure tests |
-| SC-REQ-10 | Release chỉ từ approved build/dependencies | CI gate, provenance/verification | Build-to-deploy mapping |
+| SC-REQ-01 | API reads submissions only for authorized users | Scoped queries, object policies | Cross-user 403/404 with no body leaked |
+| SC-REQ-02 | Teachers only edit grades for assigned classes | Relation-aware authorization | Wrong-class/tenant denied, no DB mutation |
+| SC-REQ-03 | Course search uses no SQL concatenation | Parameter binding | Injection payloads do not alter query semantics |
+| SC-REQ-04 | Rich text executes no out-of-policy scripts | Output encoding/sanitizer | Stored XSS tests |
+| SC-REQ-05 | User-supplied URLs cannot reach internal destinations | URL policy + egress | Redirect/DNS/IP SSRF tests |
+| SC-REQ-06 | Uploads cannot read/write out of scope | Opaque IDs, storage policies | Path/content/authorization tests |
+| SC-REQ-07 | APIs/workers do not log tokens | Structured logging, redaction | Synthetic token log/trace scans |
+| SC-REQ-08 | Export jobs stay within tenant and do not replay side effects | Scoped jobs, idempotency | Forged/duplicate/stale tests |
+| SC-REQ-09 | Error handling leaks no secrets/stack traces | Safe response mapping | Exception/failure tests |
+| SC-REQ-10 | Releases come only from approved builds/dependencies | CI gates, provenance/verification | Build-to-deploy mapping |
 
 ### 27.2. Assurance traceability
 
@@ -1282,147 +1282,147 @@ flowchart LR
     F --> C
 ~~~
 
-Một traceability matrix có giá trị khi nó gắn **phiên bản thực, owner và kết quả**, không chỉ điền một dấu tick trong bảng.
+A traceability matrix only has value when bound to **actual versions, owners, and results**, rather than checkboxes filled in a spreadsheet.
 
-### 27.3. Bằng chứng có thể được tái sử dụng, nhưng phải kiểm tra phạm vi
+### 27.3. Evidence can be reused, but scope must be verified
 
-Một negative test cho role TEACHER ở endpoint GET không mặc nhiên chứng minh endpoint EXPORT, GraphQL resolver hoặc worker có cùng authorization. Có thể tái sử dụng policy design và helper tests, nhưng **mỗi entry point và boundary phải được đánh giá theo đường thực thi**.
+A negative test for the `TEACHER` role on a `GET` endpoint does not implicitly prove an `EXPORT` endpoint, GraphQL resolver, or worker shares the same authorization. Policy designs and test helpers can be reused, but **each entry point and boundary must be assessed along its real execution path**.
 
-## 28. Claim–Argument–Evidence cho secure coding
+## 28. Claim–Argument–Evidence for secure coding
 
-### 28.1. Claim mẫu có phạm vi
+### 28.1. Example scoped claim
 
-> Trong các API production quản lý bài nộp và điểm số được liệt kê của bản phát hành được kiểm tra, server-side validation, object/tenant authorization, safe query construction và error handling được triển khai; các positive/negative tests đã xác nhận không phát sinh truy cập hoặc side effects ngoài quyền trong những luồng được kiểm thử.
+> Across the listed production APIs managing submissions and grades in the assessed release, server-side validation, object/tenant authorization, safe query construction, and error handling are implemented; positive/negative tests confirm no unauthorized access or side effects occurred within tested flows.
 
-Claim này **không** nói “toàn bộ nền tảng không còn vulnerability”. Nó có đối tượng, control và điều kiện kiểm tra cụ thể.
+This claim **does not** say “the entire platform has zero vulnerabilities.” It specifies targets, controls, and verification conditions.
 
 ### 28.2. Argument
 
-1. Threat model và data-flow inventory đã xác định các entry points và tài sản nhạy cảm trong scope.
-2. Security requirements có acceptance criteria cho input, authentication, authorization và output.
-3. Code review xác minh controls được đặt trên đúng runtime paths.
-4. Tests bao phủ cả actor hợp lệ và actor không có quyền, dữ liệu sai, input bất thường, dependency errors.
-5. Query/DB access, queue/storage và logs được kiểm tra side effects.
-6. Build, config và deployment mapping chứng minh runtime dùng phiên bản đã kiểm thử.
-7. Runtime checks và monitoring phát hiện drift hoặc abuse.
-8. Findings/gaps được báo với owner, remediation và limitations.
+1. Threat models and data-flow inventories identified in-scope entry points and sensitive assets.
+2. Security requirements carry acceptance criteria for input, authentication, authorization, and output.
+3. Code review verified controls sit on actual runtime paths.
+4. Tests cover authorized actors, unauthorized actors, malformed data, anomalous inputs, and dependency errors.
+5. Query/DB access, queues/storage, and logs were inspected for side effects.
+6. Build, configuration, and deployment mappings prove runtime executes the tested version.
+7. Runtime checks and monitoring detect drift or abuse.
+8. Findings/gaps are reported with owners, remediation, and limitations.
 
-### 28.3. Evidence cần thu
+### 28.3. Evidence to collect
 
-- Threat model, attack scenarios và data classification.
+- Threat models, attack scenarios, and data classifications.
 - Security requirements/control mappings.
-- Source commit, PR diff, reviewers, approvals.
-- Unit/integration/negative tests, tool version, configuration, fixtures.
-- SAST/SCA/secret results với scan scope và triage.
-- Build artifacts, SBOM, digest, signing/provenance khi áp dụng.
-- CI gate decision và exception records.
-- Deployment/config/version mapping.
+- Source commits, PR diffs, reviewers, approvals.
+- Unit/integration/negative tests, tool versions, configurations, fixtures.
+- SAST/SCA/secret results with scan scope and triage.
+- Build artifacts, SBOMs, digests, signing/provenance where applicable.
+- CI gate decisions and exception records.
+- Deployment/config/version mappings.
 - Runtime API/authorization/telemetry evidence.
 - Incident/finding/remediation/retest records.
-- Assessor conclusion với scope, period, exclusions, uncertainty.
+- Assessor conclusions with scope, period, exclusions, and uncertainty.
 
-### 28.4. Ba mức effectiveness
+### 28.4. Three layers of effectiveness
 
-| Lớp | Câu hỏi | Bằng chứng | Không tự suy ra |
+| Layer | Question | Evidence | Do not assume |
 |---|---|---|---|
-| **Design** | Control có giải quyết đúng threat và yêu cầu không? | Threat model, architecture decision, requirement | Chưa chắc code thực hiện đúng |
-| **Implementation** | Code/config thật có control đúng trên entry points? | Review, tests, effective policy | Chưa chắc control hoạt động ổn định cả kỳ |
-| **Operating** | Control và process phát hiện/khắc phục có duy trì trong release? | Release evidence, runtime tests, monitoring, findings | Không suy rộng ra hệ thống ngoài scope |
+| **Design** | Do controls address the actual threats and requirements? | Threat models, architecture decisions, requirements | Code might not implement it accurately |
+| **Implementation** | Do real code/configs enforce controls at entry points? | Reviews, tests, effective policies | Controls might not hold consistently over time |
+| **Operating** | Are controls and detection/remediation sustained across releases? | Release evidence, runtime tests, monitoring, findings | Cannot generalize to out-of-scope systems |
 
-Một linter không thấy issue không đủ để kết luận **implementation effectiveness** của business authorization; cần test và review đúng semantics của hệ thống.
+A linter reporting zero issues is insufficient to conclude **implementation effectiveness** for business authorization; testing and review of actual system semantics are required.
 
-## 29. Evidence quality và test matrix cho secure coding
+## 29. Evidence quality and test matrix for secure coding
 
-### 29.1. Tiêu chí chất lượng evidence
+### 29.1. Evidence quality criteria
 
-| Thuộc tính | Câu hỏi đánh giá | Ví dụ không đạt |
+| Attribute | Assessment question | Failing example |
 |---|---|---|
-| **Relevance** | Artifact chứng minh security claim nào? | TLS scan dùng để chứng minh object authorization |
-| **Scope** | Code paths, endpoints, tenants, environments, clients nào được test? | Chỉ test REST, bỏ worker và batch |
-| **Completeness** | Có inventoried tất cả entry points và side effects? | Bỏ GraphQL, cache, storage và vendor |
-| **Freshness** | Evidence đúng build, dependency, configuration và kỳ? | PR test cũ trước hotfix |
-| **Provenance** | Ai/công cụ nào tạo, source commit, ruleset, fixture, time? | Screenshot không có build/test method |
-| **Integrity** | Có đối chiếu được artifact và phát hiện thay đổi trái phép? | Scan report chỉnh tay không audit trail |
-| **Reliability** | Test oracle, scanner, env và assertions đáng tin? | Scanner thất bại nhưng dashboard báo zero findings |
-| **Representativeness** | Test cases/mẫu bao phủ nhóm có risk khác nhau? | Chỉ admin/tenant duy nhất, bỏ role khác |
-| **Repeatability** | Reviewer khác có thể lặp cùng phép kiểm tra? | “Đã thử bằng tay” không ghi steps |
-| **Independence** | Người đánh giá có mức độc lập phù hợp mục đích audit? | Tác giả tự phê duyệt finding của chính mình khi policy yêu cầu peer review |
-| **Confidentiality** | Evidence được xử lý tránh lộ secret/PII? | Copy raw production user records vào ticket mở |
+| **Relevance** | Which security claim does the artifact support? | Using a TLS scan to prove object authorization |
+| **Scope** | Which code paths, endpoints, tenants, environments, and clients were tested? | Testing REST only, omitting workers and batches |
+| **Completeness** | Are all entry points and side effects inventoried? | Omitting GraphQL, caches, storage, and vendors |
+| **Freshness** | Does evidence match current build, dependencies, config, and period? | Stale PR test from before a hotfix |
+| **Provenance** | Who/what tool generated it, commit, ruleset, fixtures, timestamp? | Screenshot lacking build/test methodology |
+| **Integrity** | Can artifacts be reconciled and unauthorized edits detected? | Hand-edited scan report without audit trail |
+| **Reliability** | Are test oracles, scanners, environments, and assertions trustworthy? | Scanner failed while dashboard reports zero findings |
+| **Representativeness** | Do test cases/samples cover distinct risk groups? | Testing only admin/single tenant while skipping other roles |
+| **Repeatability** | Can another reviewer repeat the same verification? | “Tested manually” with no recorded steps |
+| **Independence** | Does the assessor hold independence appropriate for audit goals? | Author self-approving own finding when policy requires peer review |
+| **Confidentiality** | Is evidence handled to prevent exposing secrets/PII? | Copying raw production user records into an open ticket |
 
-### 29.2. Evidence metadata tối thiểu
+### 29.2. Minimum evidence metadata
 
-Một security test record nên có:
+A security test record should include:
 1. **Evidence ID, risk/requirement/control/claim IDs**.
-2. **Module/service, route, entry point, data flows** được kiểm tra.
+2. **Module/service, route, entry point, data flows** tested.
 3. **Commit, build digest, dependency manifest, config, environment**.
-4. **Principal/role/tenant/resource/action** của test.
-5. **Fixture và payload class**, ưu tiên synthetic data.
-6. **Expected/actual**, HTTP response, DB/queue/storage side effects.
-7. **Tool/harness/version/ruleset** và người chạy.
-8. **Run time/assessment period**, timezone khi cần.
-9. **Scope exclusions**, assumptions và known limitations.
-10. **Review/approval**, finding, remediation, retest, link đến artifact.
-11. **Evidence classification/retention** và quyền truy cập.
+4. **Principal/role/tenant/resource/action** under test.
+5. **Fixtures and payload classes**, preferring synthetic data.
+6. **Expected/actual**, HTTP responses, DB/queue/storage side effects.
+7. **Tool/harness/version/ruleset** and executor.
+8. **Run time/assessment period**, with timezone where needed.
+9. **Scope exclusions**, assumptions, and known limitations.
+10. **Review/approval**, findings, remediation, retests, links to artifacts.
+11. **Evidence classification/retention** and access controls.
 
-### 29.3. Ma trận kiểm thử tổng hợp
+### 29.3. Comprehensive test matrix
 
-| Test ID | Security requirement | Test tình huống | Kết quả kỳ vọng |
+| Test ID | Security requirement | Test scenario | Expected result |
 |---|---|---|---|
-| SC-T01 | Input schema hợp lệ | Missing/unknown/oversized fields | Từ chối/giới hạn theo contract |
-| SC-T02 | SQL không bị injection | Tên khóa học chứa SQL meta-characters | Query semantics không đổi, không lộ data |
-| SC-T03 | Không command injection | Filename chứa shell metacharacters | Không thực thi lệnh ngoài thiết kế |
-| SC-T04 | BOLA protection | Học viên A đọc submission của B | Deny, không trả field nhạy cảm |
-| SC-T05 | Tenant isolation | Giáo viên tenant A export lớp B | Deny, không tạo file/job |
-| SC-T06 | Field-level authorization | User sửa adminRole/tenantId qua JSON | Không đổi privileged fields |
-| SC-T07 | Token validation | Token sai issuer/audience/signature | Reject |
-| SC-T08 | Password reset | Token hết hạn hoặc bị dùng lại | Không reset trái policy |
-| SC-T09 | Stored XSS | Comment chứa markup chủ động | Không chạy script theo security policy |
-| SC-T10 | CSRF | Cookie session, thiếu/sai CSRF token | Reject với endpoint thuộc scope |
-| SC-T11 | SSRF | URL redirect về private destination | Không kết nối destination bị cấm |
-| SC-T12 | Path traversal | Filename chứa parent traversal/symlink case | Không đọc/ghi ngoài storage scope |
-| SC-T13 | Upload validation | File giả type, archive bomb, oversized | Quarantine/reject/limit đúng policy |
-| SC-T14 | Safe deserialization | Unapproved polymorphic type/deep nesting | Reject/bounded parse, không side effects |
-| SC-T15 | TLS validation | Remote certificate sai hostname/issuer | Không trust-all |
-| SC-T16 | Secret handling | Synthetic credential trong request/error | Không lộ trong response/log/trace |
-| SC-T17 | Safe error handling | DB/vendor exception chứa internal info | Client không nhận stack/secret |
-| SC-T18 | Logging integrity | Input có CRLF/control characters | Không tạo log event giả |
-| SC-T19 | Resource limits | Large page/request, repeated jobs | Bounded CPU/memory/queue behavior |
-| SC-T20 | Idempotency/replay | Duplicate job message | Không tạo tác động ngoài quy tắc |
-| SC-T21 | Stale authorization | Revoke quyền trước worker execution | Xử lý theo scope/expiry policy |
-| SC-T22 | Queue producer identity | Forged/untrusted producer | Message bị từ chối |
-| SC-T23 | Storage authorization | Actor dùng link/file ID ngoài quyền | Deny theo policy |
-| SC-T24 | Runtime configuration | Enable debug/trust-all trong test | Gate hoặc runtime checks phát hiện |
-| SC-T25 | Supply-chain provenance | Artifact không đúng signer/digest | Deployment reject |
-| SC-T26 | Monitoring health | Collector/scanner tắt trong test | Report error/gap, không báo Pass giả |
+| SC-T01 | Valid input schema | Missing/unknown/oversized fields | Rejected/bounded per contract |
+| SC-T02 | SQL injection resistance | Course title containing SQL meta-characters | Query semantics unchanged, no data leaked |
+| SC-T03 | No command injection | Filename containing shell metacharacters | No unintended commands executed |
+| SC-T04 | BOLA protection | Learner A reads B's submission | Denied, no sensitive fields returned |
+| SC-T05 | Tenant isolation | Tenant A teacher exports class B | Denied, no file/job created |
+| SC-T06 | Field-level authorization | User alters `adminRole`/`tenantId` via JSON | Privileged fields unchanged |
+| SC-T07 | Token validation | Token with wrong issuer/audience/signature | Rejected |
+| SC-T08 | Password reset | Expired or reused token | No unauthorized reset |
+| SC-T09 | Stored XSS | Comment containing active markup | Scripts do not execute per security policy |
+| SC-T10 | CSRF | Cookie session with missing/wrong CSRF token | Rejected on in-scope endpoints |
+| SC-T11 | SSRF | URL redirecting to private destination | No connection to prohibited destination |
+| SC-T12 | Path traversal | Filename with parent traversal/symlink cases | No read/write outside storage scope |
+| SC-T13 | Upload validation | Spoofed file type, archive bomb, oversized | Quarantined/rejected/bounded per policy |
+| SC-T14 | Safe deserialization | Unapproved polymorphic types/deep nesting | Rejected/bounded parse, no side effects |
+| SC-T15 | TLS validation | Remote certificate with wrong hostname/issuer | No trust-all behavior |
+| SC-T16 | Secret handling | Synthetic credential in requests/errors | Not exposed in responses/logs/traces |
+| SC-T17 | Safe error handling | DB/vendor exceptions with internal info | Client receives no stack/secrets |
+| SC-T18 | Logging integrity | Inputs containing CRLF/control characters | No forged log events |
+| SC-T19 | Resource limits | Large pages/requests, repeated jobs | Bounded CPU/memory/queue behavior |
+| SC-T20 | Idempotency/replay | Duplicate job messages | No unauthorized duplicate side effects |
+| SC-T21 | Stale authorization | Permissions revoked prior to worker execution | Handled per scope/expiry policy |
+| SC-T22 | Queue producer identity | Forged/untrusted producer | Message rejected |
+| SC-T23 | Storage authorization | Actor uses out-of-scope link/file ID | Denied per policy |
+| SC-T24 | Runtime configuration | Debug/trust-all enabled in test | Detected by gates or runtime checks |
+| SC-T25 | Supply-chain provenance | Artifact with mismatched signer/digest | Deployment rejected |
+| SC-T26 | Monitoring health | Collector/scanner disabled in test | Reports error/gap, never false Pass |
 
-**Lưu ý:** Kết quả từ một test chỉ chứng minh behavior trong môi trường và phiên bản được kiểm tra. Những phép thử mô phỏng SSRF/file parsing/resource exhaustion phải chạy trong môi trường được phép và có giới hạn, tránh ảnh hưởng production.
+**Note:** Test results only prove behavior in the tested environment and version. Tests simulating SSRF, file parsing, or resource exhaustion must run in authorized, bounded environments to avoid impacting production.
 
-### 29.4. Kiểm tra assertions và side effects
+### 29.4. Verifying assertions and side effects
 
-Khi test unauthorized export:
-- Không chỉ assert status code 403/404.
-- Kiểm tra **không có row read ngoài policy**, hoặc không có data leak ra response/cache/log.
-- Không tạo queue message, object/file hay vendor request ngoài quyền.
-- Nếu transaction rollback, kiểm tra asynchronous job/outbox có còn phát event không.
-- Xác minh audit event của denied action phù hợp và không ghi token/PII thừa.
+When testing unauthorized exports:
+- Do not assert only HTTP status 403/404.
+- Verify **no out-of-policy rows were read**, and no data leaked to responses/caches/logs.
+- Ensure no unauthorized queue messages, objects/files, or vendor requests were created.
+- On transaction rollback, verify whether async jobs/outbox events were still emitted.
+- Verify the denied action's audit event is emitted cleanly without excessive tokens/PII.
 
-Những side effects có thể xảy ra sau khi request trả response. Với async workflow, test cần **poll/await có bounded timeout** hoặc dùng reliable test hooks thay vì kiểm tra tức thời rồi kết luận không có job.
+Side effects may happen asynchronously after the HTTP response returns. For async workflows, tests should **poll/await with bounded timeouts** or use reliable test hooks rather than asserting immediately and assuming no job ran.
 
-### 29.5. Confidence, coverage và uncertainty
+### 29.5. Confidence, coverage, and uncertainty
 
-Một báo cáo assurance nên thể hiện:
-- Những entry points/roles/tenants được kiểm tra.
-- Những paths chỉ review code, chưa runtime test.
-- Negative tests nào chưa bao phủ.
-- Tool blind spots/scan failures.
-- Mức độc lập của reviewer.
-- Điều kiện thay đổi làm evidence mất giá trị.
+An assurance report should state:
+- Which entry points/roles/tenants were tested.
+- Which paths received only code review without runtime tests.
+- Which negative tests are not yet covered.
+- Tool blind spots and scan failures.
+- Reviewer independence level.
+- Changes that would invalidate existing evidence.
 
-Không gán nhãn High confidence chỉ vì số lượng test lớn; một nghìn unit tests trên happy path vẫn có thể bỏ sót một đường cross-tenant authorization.
+Never assign High confidence solely due to large test counts; a thousand happy-path unit tests can still miss a single cross-tenant authorization bypass.
 
-## 30. Evidence catalog YAML minh họa
+## 30. Illustrative YAML evidence catalog
 
-Đây là **mẫu dữ liệu nội bộ**, không phải kết quả kiểm toán thực tế hay định dạng bắt buộc của một standard.
+This is an **internal data template**, not real audit output or a mandatory standard schema.
 
 ~~~yaml
 evidence_id: EVD-SC-EXPORT-2026-EXAMPLE
@@ -1477,22 +1477,22 @@ review_triggers:
   - "Security finding or runtime drift"
 ~~~
 
-**Không ghi thông tin xác thực thật vào YAML.** Khi triển khai, các giá trị placeholder phải được thay bằng evidence references và expected/actual results có thể kiểm chứng.
+**Never place real credentials in YAML.** In actual use, placeholders must be replaced with verifiable evidence references and expected/actual outcomes.
 
-## 31. Case study xuyên suốt: bảo vệ luồng xuất bảng điểm
+## 31. End-to-end case study: securing a grade export flow
 
-### 31.1. Business context và trust boundary
+### 31.1. Business context and trust boundaries
 
-Nền tảng có:
-- Browser học viên/giảng viên.
-- API gateway và Java Learning API.
-- Cơ sở dữ liệu nhiều tenant.
-- Queue nhận yêu cầu tạo báo cáo.
+The platform includes:
+- Learner/instructor browser.
+- API gateway and Java Learning API.
+- Multi-tenant database.
+- Queue receiving report generation requests.
 - Report worker.
-- Private object storage và signed download URL.
-- Dịch vụ thông báo email.
+- Private object storage and signed download URLs.
+- Email notification service.
 
-Yêu cầu: giảng viên chỉ xuất điểm của các lớp mình đang được phân công, theo đúng tenant. Học viên không được xuất bảng điểm của lớp khác. Bản báo cáo phải chỉ chứa trường được duyệt và được tải xuống đúng actor/quyền trong kỳ cho phép.
+Requirement: instructors may only export grades for classes they are currently assigned to, within their rightful tenant. Learners must not export grades of other classes. Reports must contain only approved fields and be downloaded solely by the authorized actor within the permitted window.
 
 ~~~mermaid
 flowchart LR
@@ -1505,55 +1505,55 @@ flowchart LR
     API --> N["Email notification"]
 ~~~
 
-### 31.2. Anti-pattern thiết kế đầu tiên
+### 31.2. First-design anti-patterns
 
-Giả sử API:
-1. Nhận classId và tenantId từ request.
-2. Chỉ kiểm tra token có role TEACHER.
-3. Đưa nguyên request lên queue.
-4. Worker dùng tenantId trong message để query.
-5. Worker lưu file với tên dựa trên classId.
-6. API gửi signed URL có thời hạn rất dài.
+Suppose the API:
+1. Accepts `classId` and `tenantId` from the request.
+2. Checks only that the token holds the `TEACHER` role.
+3. Enqueues the raw request directly.
+4. Worker queries using the `tenantId` from the message.
+5. Worker saves the file under a name derived from `classId`.
+6. API sends a very long-lived signed URL.
 
-Những sai lệch:
-- Role TEACHER không chứng minh được phân công lớp.
-- tenantId do client khai không đáng tin.
-- Queue message có thể giả/replay/stale.
-- Worker có thể có DB permission quá rộng.
-- File name/path có nguy cơ collision/enumeration.
-- URL không được ràng buộc đủ với actor/resource lifecycle.
-- Event/log có thể chứa bảng điểm hoặc token.
+Flaws:
+- `TEACHER` role does not prove class assignment.
+- Client-supplied `tenantId` is untrusted.
+- Queue messages can be forged/replayed/stale.
+- Worker may hold overly broad DB permissions.
+- Filenames/paths risk collision/enumeration.
+- URLs lack sufficient binding to actor/resource lifecycles.
+- Events/logs may capture grades or tokens.
 
 ### 31.3. Threat analysis
 
 | Threat | Boundary | Harm/impact |
 |---|---|---|
-| Thay classId | Browser → API | Disclosure điểm lớp khác |
-| Giả tenantId | API → DB/worker | Cross-tenant data leak |
-| Role-only authorization | API policy | Teacher vượt quyền phân công |
-| Forged/replayed job | API/queue → worker | Export trái quyền, duplicate file |
-| Job chạy sau revoke | Identity state → worker | Quyền cũ tiếp tục có hiệu lực ngoài ý muốn |
-| Storage key đoán được | Worker → storage | Truy cập dữ liệu không được cấp quyền |
-| Signed URL quá rộng | API → browser/storage | Link tái sử dụng hoặc chia sẻ sai |
-| Vendor notification log lộ | App → email service | PII/file URL bị chia sẻ ngoài mục đích |
-| Resource flooding | API → queue | Availability của worker và database suy giảm |
+| Changing `classId` | Browser → API | Disclosure of another class's grades |
+| Spoofing `tenantId` | API → DB/worker | Cross-tenant data leak |
+| Role-only authorization | API policy | Teacher exceeds assigned scope |
+| Forged/replayed job | API/queue → worker | Unauthorized export, duplicate files |
+| Job runs after revocation | Identity state → worker | Old permissions persist unintendedly |
+| Guessable storage keys | Worker → storage | Unauthorized data access |
+| Overly broad signed URLs | API → browser/storage | Link reuse or unintended sharing |
+| Vendor notification log leak | App → email service | PII/file URLs exposed out of purpose |
+| Resource flooding | API → queue | Worker and database availability degraded |
 
-### 31.4. Secure design đề xuất
+### 31.4. Proposed secure design
 
-1. Server xác minh principal và quan hệ actor–tenant–class qua nguồn authoritative.
-2. Lệnh export chỉ chứa **job ID và scope được server phê duyệt**, không tin role tự khai từ client.
-3. Queue giới hạn producer identity; consumer validate schema, sender và job reference.
-4. Worker kiểm tra permission theo policy khi thực thi hoặc xác minh delegated authorization với scope/TTL rõ.
-5. Query database dùng tenant/object scoping và parameterized statements; DB role giới hạn.
-6. File được lưu tại private storage với server-generated opaque key, không xây path từ filename do client gửi.
-7. Download yêu cầu authorization hoặc signed link ràng buộc scope/expiry theo thiết kế.
-8. Reports dùng data minimization, không đưa private notes/credentials.
-9. Idempotency và retry controls tránh tạo nhiều bản sao/side effects.
-10. Audit log actor, class, job, resource, decision, outcome và request correlation, không ghi nội dung điểm/raw token.
-11. Có quota, timeout, file size bounds, retention và deletion.
-12. Có tests bao phủ cross-tenant, forged/replay/stale jobs, URL reuse, gateway bypass và monitoring health.
+1. Server verifies principal and actor–tenant–class relationship from an authoritative source.
+2. Export command holds only **job ID and server-approved scope**, never trusting client-declared roles.
+3. Queue restricts producer identities; consumers validate schema, sender, and job reference.
+4. Worker checks permissions per policy at execution time or verifies scoped delegated authorization with clear TTL.
+5. Database queries enforce tenant/object scoping and parameterized statements; DB role is least-privileged.
+6. Files are saved to private storage with server-generated opaque keys, never built from client filenames.
+7. Downloads require authorization or scoped/time-bound signed links per design.
+8. Reports enforce data minimization, omitting private notes or credentials.
+9. Idempotency and retry controls prevent duplicate copies or unintended side effects.
+10. Audit logs capture actor, class, job, resource, decision, outcome, and request correlation without grades or raw tokens.
+11. Enforce quotas, timeouts, file size bounds, retention, and deletion.
+12. Tests cover cross-tenant, forged/replayed/stale jobs, URL reuse, gateway bypasses, and monitoring health.
 
-### 31.5. Java pseudo-code: tạo job có quyền
+### 31.5. Java pseudo-code: creating an authorized job
 
 ~~~java
 public UUID requestGradeExport(AppPrincipal actor, long classId) {
@@ -1564,7 +1564,7 @@ public UUID requestGradeExport(AppPrincipal actor, long classId) {
         throw new AccessDeniedException("Export not permitted");
     }
 
-    // Service tạo job record có tenant/scope lấy từ nguồn đáng tin.
+    // Service creates job record with tenant/scope derived from trusted source.
     ExportJob job = exportJobRepository.create(
             actor.subjectId(),
             courseClass.tenantId(),
@@ -1572,15 +1572,15 @@ public UUID requestGradeExport(AppPrincipal actor, long classId) {
             ExportPurpose.TEACHER_GRADE_REPORT
     );
 
-    // Outbox event chỉ chứa opaque job ID, không truyền raw grades.
+    // Outbox event carries only an opaque job ID, never raw grades.
     exportOutbox.enqueue(new ExportJobRequested(job.id()));
     return job.id();
 }
 ~~~
 
-Với hệ thống thực cần transaction/outbox consistency, retry/idempotency, actor state changes, logging, rate limits và storage permissions. **Không thể bảo đảm atomicity** giữa DB và queue chỉ bằng hai lệnh liên tiếp mà không có thiết kế transaction/outbox thích hợp.
+A real system requires transaction/outbox consistency, retries/idempotency, actor state changes, logging, rate limits, and storage permissions. **Atomicity cannot be guaranteed** between DB and queue via two consecutive calls without a proper transaction/outbox design.
 
-### 31.6. Worker xử lý job
+### 31.6. Worker processing the job
 
 ~~~java
 public void handle(ExportJobRequested message) {
@@ -1592,11 +1592,11 @@ public void handle(ExportJobRequested message) {
         return;
     }
 
-    // Query dựa trên scope trong job record đã được xác minh.
+    // Query relies on scope persisted in the verified job record.
     GradeReport report = gradeRepository
             .loadAuthorizedReport(job.tenantId(), job.classId());
 
-    // Key lưu trữ do server tạo; quyền worker bị giới hạn.
+    // Server generates the storage key; worker permissions are constrained.
     String objectKey = reportKeyFactory.newKey(job.tenantId());
     privateObjectStorage.put(objectKey, report.bytes());
 
@@ -1604,394 +1604,390 @@ public void handle(ExportJobRequested message) {
 }
 ~~~
 
-Đây là mô hình minh họa, chưa xử lý concurrency/atomicity, cleanup khi storage write thành công nhưng DB update thất bại, workflow cancellation hoặc crash recovery. Kiến trúc thật cần state machine và idempotency.
+This model is illustrative and does not yet handle concurrency/atomicity, cleanup when storage write succeeds but DB update fails, workflow cancellation, or crash recovery. Real architectures require state machines and idempotency.
 
-### 31.7. Kế hoạch test/evidence
+### 31.7. Test and evidence plan
 
-| Kịch bản | Test | Evidence |
+| Scenario | Test | Evidence |
 |---|---|---|
-| Teacher đúng lớp | Allow export và download | API + job + object outputs |
-| Teacher khác lớp | Deny, không queue/file | HTTP, DB/outbox, storage assertions |
-| Learner tự gửi role=TEACHER | Deny, bỏ header giả | AuthN/AuthZ test |
-| Cross-tenant job message | Worker reject | Queue/worker trace, no side effects |
-| Duplicate job | Chỉ có số report theo policy | Idempotency test |
-| Revoke trước khi worker chạy | Xử lý theo delegated/recheck policy | Temporal authorization test |
-| Storage prefix ngoài tenant | Deny | Effective IAM policy + negative test |
-| Signed URL hết hạn/chia sẻ | Hành vi đúng scope/TTL/revocation design | Download tests |
-| Report lớn | Bounded processing | Resource/queue metrics |
-| Logging | Không có raw grades/tokens | Synthetic data log scan |
-| Legacy export | Khảo sát riêng | Inventory/evidence gap record |
-| Release mapping | Đúng commit/build/config | CI artifact và deployment digest |
+| Teacher on assigned class | Allow export and download | API + job + object outputs |
+| Teacher on different class | Deny, no queue/file | HTTP, DB/outbox, storage assertions |
+| Learner sends `role=TEACHER` | Deny, ignore spoofed header | AuthN/AuthZ tests |
+| Cross-tenant job message | Worker rejects | Queue/worker trace, no side effects |
+| Duplicate job | Only expected reports per policy | Idempotency test |
+| Revoked before worker runs | Handled per delegation/recheck policy | Temporal authorization test |
+| Out-of-tenant storage prefix | Deny | Effective IAM policy + negative test |
+| Expired/shared signed URL | Matches scope/TTL/revocation design | Download tests |
+| Large report | Bounded processing | Resource/queue metrics |
+| Logging | No raw grades/tokens | Synthetic data log scan |
+| Legacy export | Separate investigation | Inventory/evidence gap record |
+| Release mapping | Matches commit/build/config | CI artifacts and deployment digest |
 
-### 31.8. Kết luận có phạm vi
+### 31.8. Scoped conclusion
 
-> **Claim:** Trong scope Java API, export queue, report worker và private storage đã được định danh, các đường xuất bảng điểm được kiểm tra có server-side authorization và giới hạn dữ liệu/tenant; negative tests không cho phép export trái quyền hoặc side effects ngoài policy trên build và môi trường được ghi.
+> **Claim:** Within the identified scope of the Java API, export queue, report worker, and private storage, tested grade-export paths enforce server-side authorization and data/tenant scoping; negative tests prevent unauthorized exports or out-of-policy side effects on the recorded build and environment.
 >
-> **Limitations:** Luồng legacy batch và một vendor callback chưa được kiểm tra; không suy rộng kết luận sang hai đường này.
+> **Limitations:** Legacy batch flows and one vendor callback were not tested; do not generalize conclusions to those paths.
 >
-> **Next steps:** Hoàn thiện discovery, test trên production-equivalent configuration, đối chiếu runtime deployment và retest khi quyền/queue policy thay đổi.
+> **Next steps:** Complete discovery, test on production-equivalent configuration, reconcile runtime deployment, and retest when permission/queue policies change.
 
-Đây là ví dụ cách **trình bày kết luận**, không phải kết quả kiểm tra một hệ thống thật.
+This illustrates **how to present a conclusion**, not real test results from a live system.
 
-## 32. Findings, remediation, retest và residual risk
+## 32. Findings, remediation, retest, and residual risk
 
-### 32.1. Phân loại kết quả trung thực
+### 32.1. Honest outcome classification
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| Status | Meaning | Example |
 |---|---|---|
-| **Pass/Supported** | Control được chứng minh đạt tiêu chí trong scope/kỳ | Cross-tenant denial test đúng trên API/worker được kiểm tra |
-| **Fail/Unsupported** | Có sai lệch quan sát được | API trả điểm tenant B cho teacher A |
-| **Insufficient evidence** | Chưa đủ coverage/nguồn để kết luận | Chưa kiểm tra legacy job worker |
-| **Not applicable** | Requirement không áp dụng có căn cứ | Endpoint không có hoạt động upload trong scope |
-| **Exception/accepted risk** | Sai lệch nội bộ được quản trị theo thẩm quyền, không biến thành Pass | Legacy endpoint giới hạn có thời hạn và kế hoạch đóng |
+| **Pass/Supported** | Control is proven to meet criteria within scope/period | Cross-tenant denial test passes on inspected API/worker |
+| **Fail/Unsupported** | Observable deviation exists | API returns tenant B grades to teacher A |
+| **Insufficient evidence** | Lacks coverage/sources to conclude | Legacy job worker not yet inspected |
+| **Not applicable** | Requirement demonstrably does not apply | In-scope endpoint has no upload functionality |
+| **Exception/accepted risk** | Internal deviation governed under authority, never converted to Pass | Legacy endpoint bounded with expiry and retirement plan |
 
-Lỗi chưa được tái hiện trong test nhưng chưa có coverage phù hợp **không được tự kết luận không tồn tại**. Cần đánh giá evidence gap và monitoring tùy risk.
+Unreproduced defects lacking adequate coverage **must not be assumed non-existent**. Assess evidence gaps and monitoring based on risk.
 
-### 32.2. Finding ví dụ: BOLA trong API
+### 32.2. Example finding: API BOLA
 
 **Finding ID:** SC-FIND-EXAMPLE-01.
 
-**Observation:** Teacher A gọi API GET /classes/{id}/grades với ID lớp B và nhận dữ liệu B dù không có quan hệ phân công.
+**Observation:** Teacher A calls `GET /classes/{id}/grades` with class B's ID and receives B's data despite having no assignment relationship.
 
-**Evidence:** test principal/class mapping, request/response đã dùng synthetic data, relevant code path, query trace, build/deployment identifiers.
+**Evidence:** test principal/class mapping, synthetic request/response, relevant code path, query trace, build/deployment identifiers.
 
-**Root cause:** chỉ kiểm tra role TEACHER, thiếu resource relationship/tenant authorization.
+**Root cause:** checks only `TEACHER` role, missing resource-relationship/tenant authorization.
 
-**Impact:** truy cập thông tin điểm ngoài quyền, ảnh hưởng confidentiality và privacy; có thể mở rộng qua export/worker nếu dùng cùng policy.
+**Impact:** unauthorized grade disclosure impacting confidentiality and privacy; potentially extends to exports/workers if sharing the same policy.
 
-**Containment:** giới hạn endpoint hoặc chặn đường truy cập trái quyền tùy thẩm quyền và mức impact.
+**Containment:** restrict endpoint or block unauthorized path per authority and impact.
 
-**Remediation:** scoped repository/policy check, method-level enforcement khi thích hợp, kiểm tra các sibling endpoints và background jobs.
+**Remediation:** scoped repository/policy checks, method-level enforcement where appropriate, inspect sibling endpoints and background jobs.
 
-**Retest:** teacher hợp lệ vẫn xem lớp của mình; teacher khác bị từ chối; không có DB query/response/queue/export side effects trái quyền; runtime build mapping đúng.
+**Retest:** assigned teacher still reads own class; other teachers are denied; no unauthorized DB queries/responses/queues/export side effects; runtime build mapping matches.
 
-**Closure evidence:** source diff, PR approval, test results, deployment and runtime probe, reviewer conclusion và residual risk nếu chưa kiểm tra sibling paths.
+**Closure evidence:** source diff, PR approval, test results, deployment and runtime probes, reviewer conclusion, and residual risk if sibling paths remain unverified.
 
-### 32.3. False positives và false negatives
+### 32.3. False positives and false negatives
 
-Một scanner báo injection trên một query đã bind parameters có thể là false positive. Cần reviewer có năng lực xác minh data flow và lưu rationale. Không đánh dấu false positive chỉ vì “test chưa thấy exploit”.
+A scanner flagging injection on a properly parameterized query may be a false positive. A competent reviewer must verify the data flow and document the rationale. Never mark a finding as false positive simply because “testing didn't exploit it.”
 
-Ngược lại, scanner trả zero findings có thể do tool không chạy, thiếu path, ruleset yếu hoặc scanner không hiểu business logic. Chương trình phải xem **scan health, coverage và negative/security regression tests**.
+Conversely, zero scanner findings may mean the tool failed to run, missed paths, used weak rulesets, or lacked business logic context. The program must track **scan health, coverage, and negative/security regression tests**.
 
-### 32.4. Risk acceptance phải có giới hạn
+### 32.4. Risk acceptance must be bounded
 
-Một quyết định chấp nhận residual risk nên ghi:
-- Finding, asset, data, entry points, affected actor.
-- Kịch bản lạm dụng và impact/likelihood/uncertainty.
-- Control nào đạt, control nào fail, evidence liên quan.
-- Compensating controls, giới hạn thời gian và phạm vi.
-- Remediation options, cost/feasibility và plan.
-- Người có thẩm quyền, nghĩa vụ bắt buộc và lần review tiếp.
-- Điều kiện đánh giá lại khi incident hoặc system change.
+A decision to accept residual risk should record:
+- Finding, asset, data, entry points, affected actors.
+- Abuse scenario and impact/likelihood/uncertainty.
+- Which controls pass, which fail, and related evidence.
+- Compensating controls, time limits, and scope.
+- Remediation options, cost/feasibility, and plan.
+- Authorized decision-maker, mandatory obligations, and next review date.
+- Reassessment triggers on incidents or system changes.
 
-Acceptance nội bộ không làm lỗ hổng tự biến mất hoặc tự miễn những yêu cầu pháp lý/hợp đồng bắt buộc.
+Internal acceptance neither makes a vulnerability disappear nor waives mandatory legal or contractual obligations.
 
-### 32.5. Phân biệt sửa lỗi và khắc phục gốc rễ
+### 32.5. Distinguishing symptom fixes from root-cause remediation
 
-Ví dụ sau một BOLA:
-- **Fix cục bộ:** thêm check trong một controller.
-- **Root-cause remediation:** cập nhật authorization policy pattern, repository scoping, code review checklist, tests các entry points tương tự, queue worker permissions, monitoring và kiến trúc trust boundaries.
-- **Assurance:** xác minh bản sửa được deploy và các đường sibling đã được xem, báo scope còn thiếu.
+Example after a BOLA finding:
+- **Local fix:** add a check in one controller.
+- **Root-cause remediation:** update authorization policy patterns, repository scoping, code review checklists, tests across similar entry points, queue worker permissions, monitoring, and trust-boundary architecture.
+- **Assurance:** verify the fix is deployed, inspect sibling paths, and report any remaining unverified scope.
 
-Chỉ đóng ticket khi status chuyển Done chưa phải security assurance.
+Merely closing a ticket when its status moves to Done is not security assurance.
 
-## 33. Continuous secure coding assurance trong SDLC
+## 33. Continuous secure coding assurance in the SDLC
 
-### 33.1. Khi nào cần reassess?
+### 33.1. When is reassessment needed?
 
-- Thêm API, route, GraphQL resolver, gRPC method hoặc admin endpoint.
-- Đổi user role, tenant model, permission, workflow hoặc token lifecycle.
-- Thêm parser/file type, URL fetch, rendering engine hoặc external command.
-- Mở rộng dữ liệu cá nhân, new vendor, new analytics purpose.
-- Đổi queue/event schema, worker, retry, storage hoặc signed URL behavior.
-- Đổi framework/JDK/dependency/container runtime.
-- Thay cryptographic algorithm, TLS trust store, key/certificate/secret lifecycle.
-- Cloud IAM/network/DB policy, CORS/CSRF hoặc feature flags thay đổi.
-- Có vulnerability advisory, incident, pen test finding hoặc complaint.
-- Test/tool bị tắt, scan scope thu hẹp hoặc evidence freshness không còn.
+- Adding APIs, routes, GraphQL resolvers, gRPC methods, or admin endpoints.
+- Changing user roles, tenant models, permissions, workflows, or token lifecycles.
+- Adding parsers/file types, URL fetches, rendering engines, or external commands.
+- Expanding personal data, adding new vendors, or adopting new analytics purposes.
+- Changing queue/event schemas, workers, retries, storage, or signed URL behavior.
+- Upgrading frameworks/JDKs/dependencies/container runtimes.
+- Changing cryptographic algorithms, TLS trust stores, or key/certificate/secret lifecycles.
+- Changing cloud IAM/network/DB policies, CORS/CSRF, or feature flags.
+- Receiving vulnerability advisories, incidents, pentest findings, or complaints.
+- Disabling tests/tools, narrowing scan scopes, or losing evidence freshness.
 
-### 33.2. Tích hợp vào vòng đời
+### 33.2. Integration into the lifecycle
 
-| Giai đoạn | Hoạt động secure coding/assurance | Evidence |
+| Phase | Secure coding/assurance activity | Evidence |
 |---|---|---|
 | **Discovery** | Assets, data, abuse cases, security/privacy objectives | Context and risk records |
-| **Architecture** | Trust boundaries, threat model, policy design | DFD, decisions, requirements |
-| **Implementation** | Safe APIs, authorization, validation, secrets | Code, review, unit tests |
-| **PR** | Risk-aware reviewer, policy/scan gates | Diff, approvals, findings |
-| **CI/CD** | SAST/SCA/secrets/config tests, artifacts, provenance | Tool results and build mapping |
-| **Release** | Approvals, config, deployment mapping, security regression | Release record, deployment evidence |
-| **Operations** | Monitoring, rate limits, runtime checks, issues | Logs, alerts, control health |
-| **Incident** | Containment, analysis, remediation and retest | Incident record, evidence |
-| **Periodic assurance** | Review coverage, exceptions, gaps and change triggers | Assessment, control status |
+| **Architecture** | Trust boundaries, threat models, policy design | DFDs, decisions, requirements |
+| **Implementation** | Safe APIs, authorization, validation, secrets | Code, reviews, unit tests |
+| **PR** | Risk-aware reviewers, policy/scan gates | Diffs, approvals, findings |
+| **CI/CD** | SAST/SCA/secrets/config tests, artifacts, provenance | Tool results and build mappings |
+| **Release** | Approvals, configs, deployment mappings, security regressions | Release records, deployment evidence |
+| **Operations** | Monitoring, rate limits, runtime checks, issue tracking | Logs, alerts, control health |
+| **Incident** | Containment, analysis, remediation, and retesting | Incident records, evidence |
+| **Periodic assurance** | Review coverage, exceptions, gaps, and change triggers | Assessments, control statuses |
 | **Decommission** | Revoke credentials, stop endpoints, handle stored data | Cleanup/retirement evidence |
 
-### 33.3. Bảo vệ chính evidence pipeline
+### 33.3. Protecting the evidence pipeline itself
 
-- Scanner failure phải báo **tool error hoặc incomplete result**, không biến thành Pass.
-- Test reports gắn đúng commit/build và không bị replace bởi job khác.
-- Tool và ruleset versions được theo dõi.
-- Có synthetic control tests chứng minh scanner/policy gate vẫn phát hiện một lỗi mẫu trong môi trường kiểm soát khi thích hợp.
-- Logs/metrics có health checks, timestamp và source coverage.
-- Evidence có access/retention phù hợp, không đưa production secrets vào dashboard.
-- Khi một test bị skip hoặc quarantine, report phải thể hiện rõ, không đếm như đã pass.
-- Khi bypass gate qua emergency change, cần approval, hạn, log và post-release retest.
+- Scanner failures must report **tool error or incomplete result**, never turning into Pass.
+- Test reports bind to the exact commit/build and cannot be overwritten by other jobs.
+- Tool and ruleset versions are tracked.
+- Synthetic control tests prove scanners/policy gates still catch sample flaws in controlled environments where appropriate.
+- Logs/metrics enforce health checks, timestamps, and source coverage.
+- Evidence applies appropriate access/retention without leaking production secrets into dashboards.
+- When tests are skipped or quarantined, reports show them clearly rather than counting them as passes.
+- When gates are bypassed via emergency changes, require approvals, expirations, logs, and post-release retests.
 
-### 33.4. Human review và automation bổ trợ nhau
+### 33.4. Human review and automation complement each other
 
-SAST/SCA có thể kiểm tra diện rộng nhanh; unit/integration tests chứng minh behavior đã định; pen test khám phá một số đường attacker; manual review hiểu domain logic; runtime monitoring phát hiện drift/abuse. Một chương trình trưởng thành **kết hợp các nguồn**, không chọn một công cụ làm chứng nhận “ứng dụng an toàn”.
+SAST/SCA scan broad surfaces quickly; unit/integration tests verify defined behavior; pentests explore attacker paths; manual reviews understand domain logic; runtime monitoring detects drift and abuse. A mature program **combines multiple sources** rather than treating any single tool as a certificate of “application security.”
 
-## 34. Roles, RACI và trách nhiệm
+## 34. Roles, RACI, and responsibilities
 
-R = Responsible (thực hiện), A = Accountable (chịu trách nhiệm cuối theo phân quyền), C = Consulted, I = Informed.
+R = Responsible (executes), A = Accountable (final authority per delegation), C = Consulted, I = Informed.
 
-| Hoạt động | Product/Data owner | Developer/Tech Lead | AppSec/Assurance | Platform/DevOps | Risk owner |
+| Activity | Product/Data owner | Developer/Tech Lead | AppSec/Assurance | Platform/DevOps | Risk owner |
 |---|---|---|---|---|---|
-| Xác định abuse cases và impact | A/R | R hỗ trợ | C | C | I |
-| Security requirements/acceptance criteria | C | A/R kỹ thuật | R/C | C | I |
-| Thiết kế authz/data flow | C | A/R | C | C | I |
-| Viết code và unit/integration tests | I | A/R | C | C | I |
-| PR secure review | C | A/R, reviewer độc lập theo policy | C/R khi high-risk | C | I |
-| SAST/SCA/secrets/config scanning | I | R triage | A về assurance policy | R vận hành gates | I |
-| CI/CD và artifact/deployment mapping | I | C | C | A/R | I |
-| Security testing/assessment | C | R hỗ trợ | A/R | R hỗ trợ | I |
-| Remediation và retest | C | A/R phần code | R kiểm chứng | R phần infra | I |
+| Define abuse cases and impact | A/R | R supporting | C | C | I |
+| Security requirements/acceptance criteria | C | A/R technical | R/C | C | I |
+| Design authz/data flows | C | A/R | C | C | I |
+| Write code and unit/integration tests | I | A/R | C | C | I |
+| PR secure review | C | A/R, independent reviewer per policy | C/R when high-risk | C | I |
+| SAST/SCA/secrets/config scanning | I | R triage | A on assurance policy | R operating gates | I |
+| CI/CD and artifact/deployment mapping | I | C | C | A/R | I |
+| Security testing/assessment | C | R supporting | A/R | R supporting | I |
+| Remediation and retest | C | A/R code | R verification | R infra | I |
 | Residual risk acceptance | C | C | C | C | A/R |
-| Incident triage và emergency controls | C | R kỹ thuật | R/C | R | A hoặc I theo quy trình |
-| Continuous monitoring và review | C | R phần code | A/R assurance | R vận hành | I |
+| Incident triage and emergency controls | C | R technical | R/C | R | A or I per process |
+| Continuous monitoring and review | C | R code | A/R assurance | R operations | I |
 
-Bảng **minh họa**, không thay RACI tổ chức. Cần xác định một owner chịu trách nhiệm rõ cho control và tách vai trò self-attestation khỏi independent review theo yêu cầu kiểm toán.
+This table is **illustrative** and does not replace organizational RACIs. Assign clear owners for controls and separate self-attestation from independent review per audit needs.
 
-## 35. Metrics và báo cáo quản trị
+## 35. Metrics and governance reporting
 
-| Metric | Mục đích | Sai lầm cần tránh |
+| Metric | Purpose | Pitfalls to avoid |
 |---|---|---|
-| % high-risk APIs có object/tenant negative tests | Coverage authz | Test một route không đại diện mọi route |
-| % security requirements trace tới code/test/evidence | Traceability | Một dấu tick không chứng minh effective control |
-| Số critical/high findings đang mở và quá hạn | Risk debt | Severity không đủ để hiểu impact |
-| Median remediation time theo loại lỗ hổng | Năng lực fix | Fix nhanh nhưng không retest vẫn chưa chắc đúng |
-| % remediations có runtime retest | Chất lượng closure | Ticket Done không phải evidence |
-| % PR high-risk có reviewer đúng policy | Review governance | Reviewer không có context vẫn có thể bỏ lỗi |
-| % CI security checks chạy thành công | Tool health | Không chạy scanner khác 0 finding |
-| SCA findings theo deployed artifact | Dependency exposure | Manifest scan không đại diện tất cả runtime |
-| Số secrets exposure incidents và time-to-revoke | Secret hygiene/response | Không thấy secret không chứng minh không có |
-| % endpoints có abuse-case tests | Threat-to-test coverage | Mẫu số thiếu shadow routes |
-| Số bypass/direct paths hoặc authz regressions | Trust boundary visibility | Ít finding có thể do discovery yếu |
-| % critical control evidence còn hiệu lực theo kỳ | Evidence freshness | Evidence stale không thể báo Pass hiện tại |
-| % exceptions quá hạn | Tính kỷ luật risk governance | Exception hết hạn không tự được gia hạn |
-| % releases mapping tới scanned/tested artifacts | Build-to-runtime integrity | CI pass không chứng minh deploy đúng artifact |
-| Số privacy/security complaints/incident patterns | Phản hồi thực tế | Không có complaint chưa chứng minh không harm |
+| % high-risk APIs with object/tenant negative tests | Authz coverage | Testing one route does not represent all routes |
+| % security requirements traced to code/tests/evidence | Traceability | A checkbox does not prove an effective control |
+| Number of open and overdue critical/high findings | Risk debt | Severity alone fails to convey impact |
+| Median remediation time by flaw class | Fix capability | Fast fixes without retests remain unproven |
+| % remediations with runtime retest | Closure quality | Ticket Done is not evidence |
+| % high-risk PRs with policy-compliant reviewers | Review governance | Reviewers lacking context can still miss bugs |
+| % CI security checks completing successfully | Tool health | Unexecuted scanners differ from 0 findings |
+| SCA findings by deployed artifact | Dependency exposure | Manifest scans do not reflect all runtime assets |
+| Number of secret exposure incidents and time-to-revoke | Secret hygiene/response | Seeing no secrets does not prove none exist |
+| % endpoints with abuse-case tests | Threat-to-test coverage | Denominator missing shadow routes |
+| Number of bypass/direct paths or authz regressions | Trust-boundary visibility | Few findings may reflect weak discovery |
+| % critical control evidence fresh within period | Evidence freshness | Stale evidence cannot support current Pass |
+| % overdue exceptions | Risk governance discipline | Expired exceptions do not auto-renew |
+| % releases mapped to scanned/tested artifacts | Build-to-runtime integrity | CI pass does not prove the right artifact deployed |
+| Number of privacy/security complaints/incident patterns | Real-world feedback | Zero complaints does not prove zero harm |
 
-Báo cáo nên nêu **top risks, controls thực sự đã chứng minh, scope/period, bất định, findings, owners và quyết định cần lãnh đạo hỗ trợ**, không chỉ một “secure coding score” tổng hợp.
+Governance reports should present **top risks, actually proven controls, scope/period, uncertainty, findings, owners, and decisions needing leadership support**—not a single composite “secure coding score.”
 
-## 36. Những sai lầm thường gặp
+## 36. Common mistakes
 
-**“Code compile và unit tests pass nghĩa đã secure.”** Chưa đủ. Unit tests có thể chỉ kiểm tra happy path, không bao phủ BOLA, SSRF, race hoặc runtime drift.
+**“Code compiles and unit tests pass means it is secure.”** Insufficient. Unit tests may cover only happy paths and miss BOLA, SSRF, race conditions, or runtime drift.
 
-**“Dùng framework bảo mật nghĩa mọi endpoint được bảo vệ.”** Có thể sai do route exclusions, cấu hình, direct paths hoặc thiếu object authorization.
+**“Using a security framework means every endpoint is protected.”** False when route exclusions, misconfigurations, direct paths, or missing object authorization exist.
 
-**“Client đã validate nên backend có thể tin input.”** Client có thể bị sửa hoặc API được gọi trực tiếp.
+**“The client already validated, so the backend can trust the input.”** Clients can be modified or APIs called directly.
 
-**“Đăng nhập thành công nghĩa có quyền đọc record ID bất kỳ.”** Authentication không thay resource/tenant authorization.
+**“Successful login grants permission to read any record ID.”** Authentication does not replace resource/tenant authorization.
 
-**“Một role TEACHER đủ để sửa điểm mọi lớp.”** Cần relationship, tenant, resource state và action policy.
+**“One `TEACHER` role suffices to edit grades for any class.”** Requires relationships, tenant, resource state, and action policies.
 
-**“Escape một lần giải quyết mọi injection/XSS.”** Từng interpreter/sink cần cách tách code/data hoặc encoding phù hợp.
+**“One escaping function solves all injection/XSS.”** Each interpreter/sink requires its own context-appropriate code/data separation or encoding.
 
-**“Dùng PreparedStatement là đủ bảo mật database.”** Còn cần DB grants, tenant scope, data minimization, query/resource limits.
+**“Using `PreparedStatement` is enough for database security.”** Still needs DB grants, tenant scoping, data minimization, and query/resource limits.
 
-**“CORS bảo vệ API khỏi người ngoài.”** CORS là policy trình duyệt; không thay AuthN/AuthZ và non-browser clients vẫn gọi API.
+**“CORS protects APIs from outsiders.”** CORS is a browser policy; it does not replace AuthN/AuthZ and non-browser clients bypass it.
 
-**“Mọi JWT đều đáng tin sau khi decode.”** Phải validate signature, issuer, audience, expiry/type và quyền.
+**“Any JWT is trustworthy once decoded.”** Must validate signature, issuer, audience, expiry/type, and permissions.
 
-**“Thêm HttpOnly cookie giải quyết CSRF/XSS.”** Cookie flags hỗ trợ một số threats nhưng không tự giải quyết mọi điều kiện.
+**“Adding `HttpOnly` cookies solves CSRF/XSS.”** Cookie flags help against certain threats but do not eliminate all conditions.
 
-**“Chặn localhost là đã chống SSRF.”** Có redirects, DNS rebinding, IPv6, link-local, private networks và egress paths.
+**“Blocking `localhost` prevents SSRF.”** Redirects, DNS rebinding, IPv6, link-local, private networks, and egress paths remain.
 
-**“Filename không có hai dấu chấm là an toàn.”** Path traversal còn có encoding, symlinks và TOCTOU; dùng opaque IDs và permissions.
+**“Filenames without double dots are safe.”** Path traversal also involves encodings, symlinks, and TOCTOU; use opaque IDs and permissions.
 
-**“File có đuôi PDF thì an toàn để parse.”** Cần kiểm tra content/limits, parser behavior, isolation và storage access.
+**“A `.pdf` extension means the file is safe to parse.”** Must validate contents/limits, parser behavior, isolation, and storage access.
 
-**“Base64 là mã hóa.”** Đây là encoding, không bảo vệ confidentiality.
+**“Base64 is encryption.”** It is encoding and provides no confidentiality.
 
-**“SHA-256(password) đủ để lưu mật khẩu.”** Cần password hashing chuyên dụng và tham số phù hợp.
+**“`SHA-256(password)` suffices for password storage.”** Requires dedicated password hashing with appropriate parameters.
 
-**“Một scanner 0 findings chứng minh không còn vulnerability.”** Scanner có blind spots, có thể không chạy và khó nhận diện business logic flaws.
+**“A scanner reporting 0 findings proves no vulnerabilities exist.”** Scanners have blind spots, may fail to execute, and miss business logic flaws.
 
-**“Một SCA report chứng minh dependency đã được vá ở production.”** Phải nối dependency version với deployed artifact, kiểm tra scope và runtime.
+**“An SCA report proves dependencies are patched in production.”** Must link dependency versions to deployed artifacts and inspect scope and runtime.
 
-**“Không thấy secrets ở HEAD nghĩa chưa từng lộ.”** Commit history, images/artifacts/CI logs có thể còn credential.
+**“No secrets at HEAD means none were ever leaked.”** Commit history, images/artifacts, and CI logs may still hold credentials.
 
-**“HTTP 403 chứng minh không có side effect.”** API có thể đã tạo file/queue event trước khi deny.
+**“HTTP 403 proves no side effects occurred.”** The API may have created files or queued events prior to denying.
 
-**“Hệ thống không có exception stacktrace trên UI là không lộ dữ liệu.”** Logs/traces/metrics có thể vẫn chứa raw token và dữ liệu cá nhân.
+**“No exception stack traces on the UI means no data leaks.”** Logs/traces/metrics may still contain raw tokens and personal data.
 
-**“Deploy code fix là finding đóng.”** Cần retest đúng artifact/config, kiểm tra sibling paths và evidence.
+**“Deploying a code fix closes the finding.”** Requires retesting the right artifact/config, checking sibling paths, and gathering evidence.
 
-**“Risk accepted nghĩa technical failure trở thành Pass.”** Acceptance không đổi sự thật kỹ thuật hoặc nghĩa vụ bắt buộc.
+**“Risk accepted means a technical failure becomes a Pass.”** Acceptance alters neither technical reality nor mandatory obligations.
 
-**“Secure coding là trách nhiệm duy nhất của AppSec.”** Product, Developers, Platform, Data, QA, Security và Risk owners đều góp phần.
+**“Secure coding is solely AppSec's responsibility.”** Product, Developers, Platform, Data, QA, Security, and Risk owners all share duties.
 
-## 37. Bài tập thực hành
+## 37. Hands-on exercises
 
-### Bài tập A — BOLA trong API học viên
+### Exercise A — BOLA in a learner API
 
-Một API GET /api/submissions/{id} chỉ kiểm tra bearer token hợp lệ rồi trả submission. Hãy:
-1. Chỉ rõ trust boundary, asset, actor và threat.
-2. Viết security requirement có acceptance criteria.
-3. Đề xuất policy theo principal, tenant, ownership/resource relationship.
-4. Thiết kế negative tests cho actor khác user, tenant và role.
-5. Xác định side effects và dữ liệu cần kiểm tra.
-6. Viết một Claim–Argument–Evidence với scope.
+An API `GET /api/submissions/{id}` checks only for a valid bearer token before returning a submission. Tasks:
+1. Identify the trust boundary, asset, actor, and threat.
+2. Write a security requirement with acceptance criteria.
+3. Propose a policy using principal, tenant, and ownership/resource relationships.
+4. Design negative tests across different users, tenants, and roles.
+5. Identify side effects and data fields to verify.
+6. Write a scoped Claim–Argument–Evidence.
 
-**Gợi ý:** Một token hợp lệ chưa chứng minh quyền trên submission.
+**Hint:** A valid token does not prove permission on a specific submission.
 
-### Bài tập B — SQL injection và quyền dữ liệu
+### Exercise B — SQL injection and data permissions
 
-Hệ thống tìm khóa học theo keyword, sort field và tenant. Team sửa keyword thành bind parameter nhưng sort field vẫn nối chuỗi từ query string, còn tenantId lấy từ header do browser gửi.
+A system searches courses by keyword, sort field, and tenant. The team changed the keyword to a bind parameter, yet the sort field is still concatenated from the query string, and `tenantId` comes from a browser-supplied header.
 
-Hãy phân loại lỗ hổng còn lại, thiết kế allowlist sort và tenant authorization, đề xuất DB permission scope và tests. Nêu vì sao parameterized keyword không đủ để bảo vệ mọi trust boundary.
+Classify remaining vulnerabilities, design an allowlist for sorting and tenant authorization, and propose DB permission scopes and tests. Explain why a parameterized keyword alone cannot protect every trust boundary.
 
-### Bài tập C — Stored XSS trong diễn đàn
+### Exercise C — Stored XSS in forums
 
-Người học gửi nội dung thảo luận có rich text, được hiển thị trong browser và email notification.
+Learners submit rich-text discussions rendered in browsers and email notifications.
 
-Hãy xác định các sinks khác nhau, policy rich HTML cho phép, output encoding/sanitization, CSP defense in depth và negative tests. Nêu giới hạn khi chỉ kiểm tra HTML text context mà không kiểm tra template/URL/attribute contexts.
+Identify distinct sinks, an allowed rich-HTML policy, output encoding/sanitization, CSP defense in depth, and negative tests. Explain the limits of checking only HTML text context while ignoring template/URL/attribute contexts.
 
-### Bài tập D — SSRF và import URL
+### Exercise D — SSRF and URL import
 
-Một backend Java cho giáo viên nhập URL để lấy tài liệu. Đội kỹ thuật chỉ kiểm tra chuỗi bắt đầu bằng https và chặn “localhost”.
+A Java backend lets instructors enter a URL to fetch documents. Engineering checked only that the string starts with `https` and blocked `"localhost"`.
 
-Hãy thiết kế allowlist, redirect/DNS/IP validation, egress policy, request limits, credential isolation và test matrix. Nêu các trường hợp IPv6, link-local, DNS rebind và hostname encoding.
+Design an allowlist, redirect/DNS/IP validation, egress policies, request limits, credential isolation, and a test matrix. Include IPv6, link-local, DNS rebinding, and hostname encoding cases.
 
-### Bài tập E — Upload và file parsing
+### Exercise E — Uploads and file parsing
 
-Nền tảng nhận PDF/ZIP nộp bài, xử lý OCR và lưu object. Một người dùng gửi archive lớn chứa file có tên bất thường.
-
-Hãy thiết kế quarantine, content verification, resource bounds, scanner/worker isolation, random object keys, per-user/tenant authorization, retention và tests. Nêu cách báo error khi scanner unavailable theo policy.
-
-### Bài tập F — Token và CSRF
-
-Ứng dụng dùng session cookie cho web và bearer token trong Authorization header cho mobile. Team muốn tắt CSRF protection toàn hệ thống “vì API đã dùng JWT”.
-
-Hãy phân tích từng authentication mechanism và endpoint, những nơi browser tự gửi credential, SameSite/CORS/CSRF tokens, XSS/token storage và tests. Không đưa ra kết luận chung cho mọi đường khi chưa có data-flow evidence.
-
-### Bài tập G — Queue và stale authorization
-
-Teacher tạo export job khi có quyền lớp A. Sau đó quyền bị thu hồi nhưng worker nhận message trễ. Đồng thời có duplicate message.
-
-Thiết kế rule cho recheck/delegation TTL, queue identity, job status, idempotency, storage keys, URL expiry và audit. Viết test kiểm tra không có unauthorized side effects.
-
-### Bài tập H — Đọc log và secret incident
-
-Một developer vô tình thêm API token vào log trong một release. Secret scanner HEAD không phát hiện nữa sau khi code được sửa.
-
-Hãy đề xuất:
-- Điều tra thời kỳ và nơi logs/artifacts đã lưu.
-- Rotation/revoke và containment.
-- Giới hạn quyền truy cập logs.
-- Redaction và regression tests.
-- Bằng chứng retest, deployment mapping và incident closure.
-- Phân biệt “không còn trong code” với “không còn giá trị sử dụng”.
-
-### Bài tập I — Security gate
-
-CI báo 0 critical findings nhưng SAST job đã bị skip vì timeout. SCA scan chạy trên manifest khác với artifact deploy; reviewer xác nhận bằng biểu tượng Approved.
-
-Hãy đánh giá evidence quality, coverage, scanner health, provenance, build/deploy mapping và policy gate. Viết kết luận nào có thể/không thể đưa ra và remediation cần ưu tiên.
-
-### Bài tập J — Security assurance report
-
-Cho kỳ đánh giá giả định:
-- 60 endpoints được inventoried, 8 endpoint legacy chưa có owner.
-- 40/60 có negative authz tests đúng scope.
-- Một endpoint thực sự để lộ điểm tenant khác khi sửa classId.
-- 3 services có lỗi debug logging chứa token ở staging, chưa biết production impact.
-- Dependency scanner lỗi ở hai lần chạy gần nhất.
-- 100% API production dùng HTTPS.
-- Report worker export chưa được kiểm tra stale authorization.
-
-Hãy:
-1. Phân biệt control failure, design/ownership gap và evidence gap.
-2. Viết claim có scope, period và limitations.
-3. Ưu tiên risk theo data/impact thay vì chỉ đếm findings.
-4. Đề xuất containment, root-cause remediation, retest và owner.
-5. Nêu tại sao HTTPS coverage không chứng minh BOLA đã được giải quyết.
-6. Xác định câu hỏi cần điều tra trước khi kết luận production token exposure.
-7. Thiết kế dashboard không biến scanner failure thành “zero vulnerabilities”.
-
-### Bài tập K — Code review theo threat
-
-Một PR thêm tính năng “Preview ảnh từ URL” và “Tải kết quả OCR”. PR đã có validation độ dài URL, nhưng service HTTP client cho phép redirect; downloaded file path được lấy từ query parameter; logs ghi full URL.
-
-Hãy đóng vai security reviewer: viết comment cụ thể chỉ ra risk, sink, controls, test và evidence yêu cầu trước merge. Nêu data classification và cách không ghi credentials trong URL/log.
-
-### Bài tập L — Thiết kế secure coding program
-
-Lập kế hoạch 90 ngày cho một nhóm Java nhỏ:
-- Thống kê entry points và high-risk workflows.
-- Định nghĩa secure coding baseline và training theo threat.
-- Thêm PR review checklist, SAST/SCA/secrets gates phù hợp.
-- Xây negative integration tests cho tenant/object authorization.
-- Giảm privileged dependencies/secrets và review configurations.
-- Gắn findings với owner, due date, retest và exceptions.
-- Tạo evidence catalog và metrics cho CISO.
-- Xác định trigger reassessment sau feature/dependency/runtime changes.
-
-**Tiêu chí bài làm tốt:** có risk prioritization, owner, measurable acceptance criteria, evidence/limitations và cách điều chỉnh khi kiểm thử phát hiện failure.
-
-## 38. Checklist secure coding có bằng chứng
-
-Checklist hỗ trợ review và assurance; **đánh dấu đủ ô không đồng nghĩa mọi vulnerability đã được loại bỏ**.
-
-- [ ] Có asset/data classification, entry point inventory và threat/abuse scenarios.
-- [ ] Security requirements có ID, acceptance criteria và owner.
-- [ ] Client, vendor, queue, files, database, model outputs và headers được đánh giá theo trust boundary.
-- [ ] Input được validate server-side về type, length, range, depth, business rule và resource limits.
-- [ ] SQL/NoSQL/LDAP/OS/template sinks sử dụng safe APIs, parameter binding/allowlists phù hợp.
-- [ ] Authentication có credential/session/token lifecycle và validation đầy đủ.
-- [ ] Authorization kiểm tra principal–tenant–resource–action–state trên mọi entry point.
-- [ ] Không mass assignment hoặc trả sensitive fields qua raw entity.
-- [ ] XSS controls đúng context; rich HTML được sanitize theo policy khi cần.
-- [ ] CSRF/CORS/cookie/security headers được thiết kế theo thực tế browser/session.
-- [ ] SSRF có destination policy, redirect/DNS/IP/egress và resource bounds.
-- [ ] File upload/download có ownership, content validation, private storage và limits.
-- [ ] Deserialization/parser có schema, type restrictions, depth/size và safe configuration.
-- [ ] Crypto dùng approved libraries/algorithms, key management và secure randomness.
-- [ ] TLS/client validation không bị trust-all hoặc bypass hostname.
-- [ ] Secrets không nằm trong code, logs, URLs, artifacts và có rotation/incident response.
-- [ ] Error handling không lộ internal details và không fail-open trên action nhạy cảm.
-- [ ] Logging structured, có audit cần thiết và bảo vệ dữ liệu nhạy cảm.
-- [ ] API/queue/worker có rate limits, timeouts, concurrency/quotas và idempotency khi cần.
-- [ ] Queue/webhook xác minh identity, schema, replay và stale-authorization rules.
-- [ ] Dependencies, build plugins, images và artifacts được quản trị/scan theo risk.
-- [ ] CI/CD gates có tool health, ruleset version, exception approval và build mapping.
-- [ ] Secure code reviews chú ý business authorization và data flows, không chỉ style.
-- [ ] Positive/negative/integration tests bao phủ input, identity, authz, side effects, bypass.
-- [ ] Test kết quả có commit/build/config/env/actor/resource và expected/actual.
-- [ ] Scanner false positives được triage bằng evidence, không bỏ qua tùy tiện.
-- [ ] Không tính scanner skipped/failed là “0 finding”.
-- [ ] Có traceability risk → requirement → control/code → test/evidence → assessment.
-- [ ] Phân biệt design, implementation và operating effectiveness.
-- [ ] Assurance conclusion nêu scope, period, population, confidence và exclusions.
-- [ ] Findings có impact, root cause, owner, remediation, retest và residual risk decision.
-- [ ] Risk acceptance không biến Failed control thành Pass hoặc bỏ nghĩa vụ bắt buộc.
-- [ ] Có monitoring/review triggers khi code, framework, data, identity, policy hoặc vendor thay đổi.
-
-## 39. Ghi nhớ
-
-- **Secure coding là thực hành xây dựng và duy trì code đáp ứng mục tiêu bảo mật**, không chỉ viết chương trình chạy đúng hoặc đạt điểm scanner.
-- **Threats và trust boundaries phải định hướng requirements**: user, service, queue, file, vendor và runtime không có cùng mức tin cậy.
-- **Input validation không thay output encoding**, SQL parameter binding không thay authorization, TLS không thay purpose limitation.
-- **Authentication không đồng nghĩa authorization**; phải kiểm tra actor có quyền trên đúng object, tenant, action và trạng thái.
-- **Server phải bảo vệ dữ liệu và side effects trên mọi entry point**, kể cả worker, cache, export, storage và đường legacy.
-- Injection, XSS, CSRF, SSRF, path traversal, deserialization và resource exhaustion cần controls **đúng ngữ cảnh**; không có một regex hoặc scanner thay được toàn bộ.
-- Secrets, keys, tokens và logs là một phần quan trọng của secure coding; khi credential lộ cần **revoke/rotate và điều tra**, không chỉ xóa dòng source.
-- Safe libraries/frameworks là nền tảng hữu ích, nhưng cấu hình, privileges, data flow và production behavior vẫn cần kiểm chứng.
-- **SAST, SCA, DAST, code review, fuzzing, negative tests và runtime monitoring bổ trợ nhau**; một kết quả Pass chỉ đúng trong scope, tool và kỳ được kiểm tra.
-- Assurance cần **Claim–Argument–Evidence**, kết nối threat/risk, requirements, code controls, tests, deployed artifact và đánh giá có giới hạn.
-- **Control failure khác evidence gap**; cả hai phải được quản lý trung thực bằng remediation, retest, ownership và risk decision.
-- Chương trình mature duy trì vòng lặp **threat modeling → secure implementation → security tests → evidence assessment → findings/remediation → continuous monitoring/reassessment** xuyên suốt phát triển và vận hành.
-
-
-
-
+The platform accepts PDF/ZIP submissions, runs OCR, and saves objects. A user uploads a large archive containing oddly named files.
+
+Design quarantine, content verification, resource bounds, scanner/worker isolation, random object keys, per-user/tenant authorization, retention, and tests. Define how errors are handled per policy when the scanner is unavailable.
+
+### Exercise F — Tokens and CSRF
+
+An app uses session cookies on web and bearer tokens in the `Authorization` header on mobile. The team wants to disable CSRF protection system-wide “because the API uses JWT.”
+
+Analyze each authentication mechanism and endpoint, where browsers auto-attach credentials, `SameSite`/CORS/CSRF tokens, XSS/token storage, and tests. Avoid blanket conclusions without data-flow evidence.
+
+### Exercise G — Queues and stale authorization
+
+A teacher creates an export job while assigned to class A. Permission is later revoked, yet the worker receives the delayed message alongside a duplicate message.
+
+Design rules for rechecks/delegation TTL, queue identity, job states, idempotency, storage keys, URL expiry, and auditing. Write tests ensuring no unauthorized side effects occur.
+
+### Exercise H — Log reading and secret incidents
+
+A developer accidentally logged an API token in one release. Secret scanning on HEAD no longer flags it after the fix.
+
+Propose:
+- Investigating the exposure window and where logs/artifacts were stored.
+- Rotation/revocation and containment.
+- Restricting log access.
+- Redaction and regression tests.
+- Retest evidence, deployment mapping, and incident closure.
+- Distinguishing “no longer in code” from “no longer usable.”
+
+### Exercise I — Security gate
+
+CI reports 0 critical findings, yet the SAST job was skipped due to timeout. The SCA scan ran on a different manifest than the deployed artifact; the reviewer clicked Approved.
+
+Evaluate evidence quality, coverage, scanner health, provenance, build/deploy mapping, and policy gates. State which conclusions can and cannot be drawn and prioritize remediation.
+
+### Exercise J — Security assurance report
+
+For a hypothetical assessment period:
+- 60 endpoints inventoried; 8 legacy endpoints lack owners.
+- 40/60 have properly scoped negative authz tests.
+- One endpoint leaks another tenant's grades when `classId` is modified.
+- 3 services have debug-logging bugs leaking tokens in staging; production impact unknown.
+- Dependency scanner failed on the last two runs.
+- 100% of production APIs use HTTPS.
+- The export report worker has not been tested for stale authorization.
+
+Tasks:
+1. Distinguish control failures, design/ownership gaps, and evidence gaps.
+2. Write a claim stating scope, period, and limitations.
+3. Prioritize risks by data/impact rather than finding counts.
+4. Propose containment, root-cause remediation, retesting, and owners.
+5. Explain why HTTPS coverage does not prove BOLA is resolved.
+6. Identify questions to investigate before concluding on production token exposure.
+7. Design a dashboard that never turns scanner failures into “zero vulnerabilities.”
+
+### Exercise K — Threat-driven code review
+
+A PR adds “Preview image from URL” and “Download OCR result.” The PR validates URL length, but the HTTP client follows redirects; the downloaded file path comes from a query parameter; logs print full URLs.
+
+Act as security reviewer: write concrete comments pointing out risks, sinks, controls, tests, and evidence required before merge. Address data classification and keeping credentials out of URLs/logs.
+
+### Exercise L — Designing a secure coding program
+
+Create a 90-day plan for a small Java team:
+- Inventory entry points and high-risk workflows.
+- Define a secure coding baseline and threat-driven training.
+- Add PR review checklists and appropriate SAST/SCA/secret gates.
+- Build negative integration tests for tenant/object authorization.
+- Reduce privileged dependencies/secrets and review configurations.
+- Bind findings to owners, due dates, retests, and exceptions.
+- Create an evidence catalog and metrics for the CISO.
+- Define reassessment triggers after feature/dependency/runtime changes.
+
+**Criteria for a strong solution:** risk prioritization, clear owners, measurable acceptance criteria, stated evidence/limitations, and adjustment mechanisms when tests uncover failures.
+
+## 38. Evidence-backed secure coding checklist
+
+Checklists aid reviews and assurance; **checking every box does not imply all vulnerabilities are eliminated**.
+
+- [ ] Asset/data classifications, entry point inventories, and threat/abuse scenarios exist.
+- [ ] Security requirements carry IDs, acceptance criteria, and owners.
+- [ ] Clients, vendors, queues, files, databases, model outputs, and headers are evaluated per trust boundary.
+- [ ] Inputs are validated server-side for type, length, range, depth, business rules, and resource limits.
+- [ ] SQL/NoSQL/LDAP/OS/template sinks use safe APIs, parameter binding, or allowlists.
+- [ ] Authentication enforces complete credential/session/token lifecycles and validation.
+- [ ] Authorization checks principal–tenant–resource–action–state across every entry point.
+- [ ] No mass assignment or returning sensitive fields via raw entities.
+- [ ] Context-appropriate XSS controls; rich HTML sanitized per policy where needed.
+- [ ] CSRF/CORS/cookie/security headers match real browser/session behavior.
+- [ ] SSRF enforces destination policies, redirect/DNS/IP/egress checks, and resource bounds.
+- [ ] File uploads/downloads enforce ownership, content validation, private storage, and limits.
+- [ ] Deserialization/parsers enforce schemas, type restrictions, depth/size limits, and safe configuration.
+- [ ] Cryptography uses approved libraries/algorithms, key management, and secure randomness.
+- [ ] TLS/client validation avoids trust-all or hostname bypasses.
+- [ ] Secrets are absent from code, logs, URLs, and artifacts, with rotation/incident response.
+- [ ] Error handling leaks no internal details and does not fail open on sensitive actions.
+- [ ] Logging is structured, records necessary audits, and protects sensitive data.
+- [ ] APIs/queues/workers enforce rate limits, timeouts, concurrency/quotas, and idempotency as needed.
+- [ ] Queues/webhooks validate identity, schemas, replay, and stale-authorization rules.
+- [ ] Dependencies, build plugins, images, and artifacts are governed/scanned by risk.
+- [ ] CI/CD gates verify tool health, ruleset versions, exception approvals, and build mappings.
+- [ ] Secure code reviews examine business authorization and data flows, not merely style.
+- [ ] Positive/negative/integration tests cover input, identity, authz, side effects, and bypasses.
+- [ ] Test results record commit/build/config/env/actor/resource and expected/actual outcomes.
+- [ ] Scanner false positives are triaged with evidence, never dismissed arbitrarily.
+- [ ] Skipped/failed scanners are never counted as “0 findings.”
+- [ ] Traceability links risk → requirement → control/code → test/evidence → assessment.
+- [ ] Design, implementation, and operating effectiveness are distinguished.
+- [ ] Assurance conclusions state scope, period, population, confidence, and exclusions.
+- [ ] Findings specify impact, root cause, owner, remediation, retest, and residual risk decisions.
+- [ ] Risk acceptance never converts a Failed control into Pass or waives mandatory obligations.
+- [ ] Monitoring/review triggers exist for code, framework, data, identity, policy, or vendor changes.
+
+## 39. Key takeaways
+
+- **Secure coding is the practice of building and maintaining code to meet security objectives**, not merely writing code that runs or satisfies scanner scores.
+- **Threats and trust boundaries must drive requirements**: users, services, queues, files, vendors, and runtimes do not share equal trust levels.
+- **Input validation does not replace output encoding**, SQL parameter binding does not replace authorization, and TLS does not replace purpose limitation.
+- **Authentication does not equate to authorization**; verify the actor's permission on the exact object, tenant, action, and state.
+- **The server must protect data and side effects across every entry point**, including workers, caches, exports, storage, and legacy paths.
+- Injection, XSS, CSRF, SSRF, path traversal, deserialization, and resource exhaustion require **context-specific** controls; no single regex or scanner handles them all.
+- Secrets, keys, tokens, and logs are integral to secure coding; when credentials leak, **revoke/rotate and investigate**—do not simply delete the source line.
+- Safe libraries/frameworks provide a solid base, yet configurations, privileges, data flows, and production behavior still require verification.
+- **SAST, SCA, DAST, code reviews, fuzzing, negative tests, and runtime monitoring complement each other**; a Pass holds only for the assessed scope, tools, and period.
+- Assurance requires **Claim–Argument–Evidence**, linking threats/risks, requirements, code controls, tests, deployed artifacts, and bounded evaluations.
+- **Control failures differ from evidence gaps**; both must be managed honestly via remediation, retesting, ownership, and risk decisions.
+- Mature programs sustain the loop **threat modeling → secure implementation → security tests → evidence assessment → findings/remediation → continuous monitoring/reassessment** across development and operations.

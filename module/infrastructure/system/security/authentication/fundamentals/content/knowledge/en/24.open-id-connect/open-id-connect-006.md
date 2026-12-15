@@ -1,59 +1,59 @@
-# Claims trong OpenID Connect
+# Claims in OpenID Connect
 
-> **Chương:** OpenID Connect  
-> **Phạm vi:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này tập trung vào claims trong OpenID Connect (OIDC): dữ liệu nào được IdP khẳng định về người dùng và sự kiện xác thực, claim xuất hiện ở ID token hay UserInfo, cách yêu cầu và xác minh claim, cùng cách sử dụng chúng an toàn trong ứng dụng.
+> **Chapter:** OpenID Connect  
+> **Scope:** The **SECURITY_AUTHENTICATION_FUNDAMENTALS** module explores identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. This lesson focuses on claims in OpenID Connect (OIDC): what data an IdP asserts about a user and an authentication event, whether claims appear in the ID token or UserInfo, how to request and validate claims, and how to use them safely in an application.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích claim là gì và phân biệt claim với scope, role, permission và dữ liệu do client tự khai.
-2. Phân biệt ID token, access token và UserInfo response; biết mỗi loại phục vụ mục đích nào.
-3. Nhận diện các claim chuẩn như iss, sub, aud, exp, iat, nonce, auth_time, acr, amr, name, email và email_verified.
-4. Yêu cầu claim qua scope hoặc claims request parameter và hiểu giới hạn của consent/policy.
-5. Xác minh chữ ký, issuer, audience, thời hạn, nonce và subject binding trước khi tin claim.
-6. Thiết kế identity mapping ổn định bằng issuer và subject, tránh liên kết tài khoản chỉ bằng email.
-7. Giảm thiểu dữ liệu cá nhân, quản lý custom claims và tránh biến claim cũ thành quyền truy cập không còn hợp lệ.
-8. Đọc và ánh xạ claims trong Java/Spring, đồng thời xây dựng ma trận kiểm thử OIDC.
+1. Explain what a claim is and distinguish claims from scopes, roles, permissions, and client-supplied data.
+2. Distinguish the ID token, access token, and UserInfo response, knowing what each serves.
+3. Identify standard claims such as `iss`, `sub`, `aud`, `exp`, `iat`, `nonce`, `auth_time`, `acr`, `amr`, `name`, `email`, and `email_verified`.
+4. Request claims via scopes or the `claims` request parameter and understand consent/policy limits.
+5. Verify signature, issuer, audience, expiration, `nonce`, and subject binding before trusting claims.
+6. Design stable identity mapping using issuer and subject, avoiding account linking by email alone.
+7. Minimize personal data, govern custom claims, and prevent stale claims from granting invalid access.
+8. Read and map claims in Java/Spring and build an OIDC testing matrix.
 
-## 2. Claim là gì?
+## 2. What Is a Claim?
 
-Trong OpenID Connect, **claim** là một thông tin được một issuer đưa ra về một subject hoặc về ngữ cảnh xác thực. Claim có tên và giá trị; giá trị có thể là chuỗi, số, boolean, thời gian hoặc cấu trúc JSON tùy loại claim.
+In OpenID Connect, a **claim** is a piece of information asserted by an issuer about a subject or an authentication context. A claim has a name and a value; the value may be a string, number, boolean, timestamp, or JSON structure depending on the claim type.
 
-Ví dụ một Identity Provider có thể khẳng định:
+For example, an Identity Provider may assert:
 
-- Subject có định danh ổn định là một giá trị cụ thể trong phạm vi issuer.
-- Tên hiển thị của subject là An Nguyen.
-- Email đã được issuer xác minh tại thời điểm phát hành.
-- Người dùng đã xác thực vào một thời điểm nhất định.
-- Phiên đăng nhập sử dụng một phương thức xác thực hoặc đạt một authentication context cụ thể.
+- The subject has a specific stable identifier within the issuer's scope.
+- The subject's display name is An Nguyen.
+- The email was verified by the issuer at the time of issuance.
+- The user authenticated at a particular timestamp.
+- The login session used a specific authentication method or achieved a particular authentication context.
 
-Một claim là **lời khẳng định của issuer**. RP cần xác minh issuer và token/response trước khi sử dụng. Một trường JSON có tên email trong request body do browser gửi lên không trở thành OIDC claim chỉ vì nó có cùng tên.
+A claim is **an assertion by the issuer**. The RP must verify the issuer and token/response before using it. A JSON field named `email` in a request body sent by the browser does not become an OIDC claim merely because it shares the same name.
 
-Claims giúp RP hiểu danh tính và ngữ cảnh xác thực, nhưng không tự động quyết định mọi quyền truy cập. Ứng dụng vẫn phải áp dụng authorization, tenant membership, ownership và chính sách nghiệp vụ.
+Claims help the RP understand identity and authentication context, but do not automatically decide all access rights. The application must still enforce authorization, tenant membership, ownership, and business policies.
 
-## 3. Claim, scope, role và permission khác nhau
+## 3. Claims, Scopes, Roles, and Permissions Differ
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Claim** | Một thông tin được issuer khẳng định về subject hoặc authentication context | email_verified = true |
-| **Scope** | Phạm vi dữ liệu hoặc quyền mà client yêu cầu theo giao thức | openid profile email |
-| **Role** | Vai trò của principal trong tổ chức hoặc ứng dụng | HR_ADMIN |
-| **Permission** | Quyền thực hiện action trên resource cụ thể | invoice:read trên INV-42 |
-| **Client input** | Dữ liệu do client/browser tự gửi | displayName trong request body |
-| **Authentication evidence** | Bằng chứng đã được verifier kiểm tra | passkey assertion hợp lệ |
+| **Claim** | Information asserted by an issuer about a subject or authentication context | `email_verified = true` |
+| **Scope** | Range of data or permissions requested by the client under the protocol | `openid profile email` |
+| **Role** | Principal's role within an organization or application | `HR_ADMIN` |
+| **Permission** | Right to perform an action on a specific resource | `invoice:read` on `INV-42` |
+| **Client input** | Data supplied directly by the client/browser | `displayName` in request body |
+| **Authentication evidence** | Proof verified by a verifier | Valid passkey assertion |
 
-Scope thường giúp yêu cầu một nhóm claims chuẩn. Ví dụ, scope profile yêu cầu nhóm thông tin hồ sơ cơ bản theo OIDC. Scope không có nghĩa mọi claim trong nhóm chắc chắn sẽ xuất hiện; việc phát hành còn phụ thuộc dữ liệu có sẵn, consent, policy và cấu hình IdP.
+Scopes typically help request a group of standard claims. For example, the `profile` scope requests basic OIDC profile information. A scope does not mean every claim in the group will definitely be present; issuance also depends on available data, consent, policy, and IdP configuration.
 
-Role hoặc permission có thể được biểu diễn bằng custom claim trong một hệ thống, nhưng RP phải hiểu rõ issuer, semantics, freshness và nguồn dữ liệu của claim đó. Không nên coi một chuỗi role bất kỳ trong ID token là quyền quản trị nếu chưa có hợp đồng tin cậy rõ ràng.
+A role or permission may be represented by a custom claim in a system, yet the RP must clearly understand the issuer, semantics, freshness, and data source of that claim. Never treat an arbitrary role string in an ID token as administrative privilege without an explicit trust contract.
 
-## 4. Claims nằm ở đâu trong OIDC?
+## 4. Where Do Claims Live in OIDC?
 
-OIDC có ba thành phần cần phân biệt:
+OIDC has three components to distinguish:
 
-- **ID token:** JWT do OpenID Provider phát hành cho client để truyền đạt kết quả xác thực và các claims về subject/authentication event.
-- **UserInfo endpoint:** endpoint được bảo vệ bằng access token, trả về claims về người dùng theo quyền và policy.
-- **Access token:** credential dành cho resource server/API. Nó có thể là JWT hoặc opaque token; không mặc định là nơi RP lấy profile user và không được dùng thay ID token.
+- **ID token:** a JWT issued by the OpenID Provider to the client to convey the authentication outcome and claims about the subject/authentication event.
+- **UserInfo endpoint:** an access-token-protected endpoint returning user claims according to permissions and policy.
+- **Access token:** a credential intended for resource servers/APIs. It can be a JWT or an opaque token; do not assume it is where the RP reads user profiles, and never use it in place of an ID token.
 
 ~~~mermaid
 flowchart TD
@@ -67,88 +67,88 @@ flowchart TD
     V --> A["Application session and authorization"]
 ~~~
 
-ID token và UserInfo có thể mang một phần claims giống nhau, nhưng RP phải xác minh mỗi nguồn theo đúng quy tắc. UserInfo response phải được lấy qua TLS từ endpoint của issuer đáng tin cậy và claim sub trong response phải khớp subject của ID token.
+The ID token and UserInfo may carry partially overlapping claims, but the RP must verify each source according to its respective rules. The UserInfo response must be retrieved over TLS from a trusted issuer's endpoint, and its `sub` claim must match the ID token's subject.
 
-## 5. Các claim chuẩn trong ID token
+## 5. Standard Claims in the ID Token
 
-Một ID token thường có các claim nền tảng:
+An ID token typically contains foundational claims:
 
-| Claim | Ý nghĩa | Cách RP sử dụng |
+| Claim | Meaning | How the RP Uses It |
 |---|---|---|
-| **iss** | Issuer phát hành token | So khớp chính xác issuer đã cấu hình |
-| **sub** | Định danh subject trong phạm vi issuer | Dùng cùng iss làm khóa định danh federation |
-| **aud** | Audience, thường chứa client ID của RP | Xác nhận token dành cho đúng client |
-| **exp** | Thời điểm token hết hạn | Từ chối token sau thời điểm này, có clock skew nhỏ theo policy |
-| **iat** | Thời điểm token được phát hành | Kiểm tra tính hợp lý và độ mới theo policy |
-| **auth_time** | Thời điểm user thực sự xác thực gần nhất | Đánh giá freshness khi cần re-authentication |
-| **nonce** | Giá trị ràng buộc token với authorization request | So khớp với nonce RP đã gửi |
-| **acr** | Authentication Context Class Reference | Diễn giải mức/ngữ cảnh xác thực theo hợp đồng với IdP |
-| **amr** | Authentication Methods References | Thông tin về phương thức xác thực được dùng |
-| **azp** | Authorized party, thường là client được ủy quyền khi aud có nhiều giá trị | Kiểm tra theo quy tắc OIDC khi cần |
-| **at_hash** | Hash của access token trong một số response flow | Xác minh quan hệ giữa ID token và access token khi áp dụng |
-| **c_hash** | Hash của authorization code trong một số response flow | Xác minh quan hệ code/token khi áp dụng |
+| **iss** | Issuer that issued the token | Exact match against configured issuer |
+| **sub** | Subject identifier scoped to the issuer | Used with `iss` as the federated identity key |
+| **aud** | Audience, usually containing the RP's client ID | Confirms the token is intended for the right client |
+| **exp** | Token expiration time | Reject tokens after this time, with small bounded clock skew per policy |
+| **iat** | Token issued-at time | Validate reasonableness and freshness per policy |
+| **auth_time** | Time when the user last actually authenticated | Assess freshness when re-authentication is required |
+| **nonce** | Value binding the token to the authorization request | Match against the nonce the RP sent |
+| **acr** | Authentication Context Class Reference | Interpret authentication level/context per agreement with IdP |
+| **amr** | Authentication Methods References | Info on authentication methods used |
+| **azp** | Authorized party, typically the authorized client when `aud` is multi-valued | Validate per OIDC rules when required |
+| **at_hash** | Hash of the access token in certain response flows | Verify relationship between ID token and access token when applicable |
+| **c_hash** | Hash of the authorization code in certain response flows | Verify code/token relationship when applicable |
 
-Các claim tùy chọn không nhất thiết xuất hiện trong mọi ID token. RP không nên yêu cầu một claim tùy chọn nếu use case không cần, và không nên suy diễn giá trị thiếu thành một kết quả xác thực cụ thể.
+Optional claims do not necessarily appear in every ID token. The RP should not require an optional claim if the use case does not need it, and should not infer a missing value as a specific authentication result.
 
-### Issuer và subject phải được dùng cùng nhau
+### Issuer and Subject Must Be Used Together
 
-Giá trị sub chỉ có ý nghĩa trong phạm vi issuer. Hai IdP khác nhau có thể phát hành cùng chuỗi sub cho hai người khác nhau. Khóa định danh federation nên là:
+A `sub` value is meaningful only within the scope of an issuer. Two different IdPs can issue the same `sub` string for two different people. The federated identity key should be:
 
 ~~~text
 federated_identity_key = (iss, sub)
 ~~~
 
-Không dùng sub đơn lẻ trên nhiều issuer. Không mặc định email hoặc username là định danh bất biến.
+Never use `sub` alone across multiple issuers. Never assume email or username is an immutable identifier.
 
-## 6. Claims hồ sơ người dùng
+## 6. User Profile Claims
 
-OIDC định nghĩa các standard profile claims để client có thể yêu cầu thông tin người dùng. Một số ví dụ:
+OIDC defines standard profile claims so clients can request user information. Examples:
 
-| Claim | Kiểu dữ liệu thường gặp | Ý nghĩa |
+| Claim | Common Data Type | Meaning |
 |---|---|---|
-| name | string | Tên đầy đủ hoặc tên hiển thị |
-| given_name | string | Tên |
-| family_name | string | Họ |
-| middle_name | string | Tên đệm |
-| nickname | string | Biệt danh |
-| preferred_username | string | Tên đăng nhập ưu tiên do issuer cung cấp |
-| profile | string | URL hồ sơ |
-| picture | string | URL ảnh đại diện |
-| website | string | Website |
-| gender | string | Thông tin giới tính nếu được cung cấp |
-| birthdate | string | Ngày sinh theo quy ước OIDC |
-| zoneinfo | string | Múi giờ |
-| locale | string | Ngôn ngữ/khu vực ưu tiên |
-| updated_at | number | Thời điểm thông tin hồ sơ được cập nhật |
-| email | string | Địa chỉ email |
-| email_verified | boolean | Issuer khẳng định email đã được xác minh |
-| phone_number | string | Số điện thoại |
-| phone_number_verified | boolean | Issuer khẳng định số điện thoại đã được xác minh |
-| address | JSON object | Địa chỉ có cấu trúc |
+| `name` | string | Full name or display name |
+| `given_name` | string | Given name |
+| `family_name` | string | Family name |
+| `middle_name` | string | Middle name |
+| `nickname` | string | Nickname |
+| `preferred_username` | string | Preferred username provided by the issuer |
+| `profile` | string | Profile URL |
+| `picture` | string | Avatar picture URL |
+| `website` | string | Website |
+| `gender` | string | Gender information if provided |
+| `birthdate` | string | Date of birth per OIDC convention |
+| `zoneinfo` | string | Time zone |
+| `locale` | string | Preferred language/region |
+| `updated_at` | number | Time profile info was last updated |
+| `email` | string | Email address |
+| `email_verified` | boolean | Issuer asserts email has been verified |
+| `phone_number` | string | Phone number |
+| `phone_number_verified` | boolean | Issuer asserts phone number has been verified |
+| `address` | JSON object | Structured address |
 
-Một số lưu ý:
+Key notes:
 
-- name, email và preferred_username có thể thay đổi; không dùng làm primary key.
-- email_verified = true có nghĩa issuer đã xác minh email theo chính sách của họ tại thời điểm khẳng định. Nó không chứng minh email sẽ luôn thuộc quyền kiểm soát của cùng người đó trong tương lai.
-- phone_number_verified cũng cần được hiểu trong ngữ cảnh thời điểm và chính sách xác minh của issuer.
-- picture/profile là URL hoặc dữ liệu tham chiếu bên ngoài; không tự động tải và tin nội dung từ URL đó.
-- birthdate, address, phone_number và các dữ liệu hồ sơ khác có thể nhạy cảm; chỉ yêu cầu nếu ứng dụng thực sự cần.
+- `name`, `email`, and `preferred_username` can change; never use them as primary keys.
+- `email_verified = true` means the issuer verified the email per its policy at the time of assertion. It does not prove the email will always remain under the same person's control in the future.
+- `phone_number_verified` must likewise be interpreted within the context of the issuer's verification timing and policy.
+- `picture`/`profile` are external URLs or references; do not automatically fetch and trust content from those URLs.
+- `birthdate`, `address`, `phone_number`, and other profile attributes may be sensitive; request them only if the application genuinely needs them.
 
-## 7. Scope chuẩn và claims được yêu cầu
+## 7. Standard Scopes and Requested Claims
 
-OIDC Core định nghĩa các scope chuẩn để yêu cầu nhóm claims:
+OIDC Core defines standard scopes for requesting claim groups:
 
-| Scope | Nhóm claims thường liên quan |
+| Scope | Commonly Associated Claims |
 |---|---|
-| openid | Bắt buộc để biến OAuth authorization request thành OIDC authentication request |
-| profile | Các claims hồ sơ như name, family_name, given_name, picture, locale, updated_at |
-| email | email và email_verified |
-| address | address |
-| phone | phone_number và phone_number_verified |
+| `openid` | Required to turn an OAuth authorization request into an OIDC authentication request |
+| `profile` | Profile claims such as `name`, `family_name`, `given_name`, `picture`, `locale`, `updated_at` |
+| `email` | `email` and `email_verified` |
+| `address` | `address` |
+| `phone` | `phone_number` and `phone_number_verified` |
 
-Scope yêu cầu một nhóm thông tin, không bảo đảm mọi claim sẽ có mặt. IdP có thể không có dữ liệu, user có thể không consent hoặc policy có thể hạn chế phát hành.
+A scope requests a group of information without guaranteeing every claim will be present. The IdP may lack the data, the user may decline consent, or policy may restrict issuance.
 
-Ví dụ authorization request:
+Example authorization request:
 
 ~~~http
 GET /authorize?
@@ -160,13 +160,13 @@ GET /authorize?
   nonce=random-nonce
 ~~~
 
-Trong Authorization Code Flow, RP nên dùng PKCE, state, nonce và redirect URI đăng ký chính xác. Ví dụ chỉ minh họa các tham số chính, không phải URL production hoàn chỉnh.
+In the Authorization Code Flow, the RP should use PKCE, `state`, `nonce`, and an exact registered redirect URI. The example illustrates only the main parameters, not a complete production URL.
 
-## 8. Claims Request Parameter
+## 8. The Claims Request Parameter
 
-Ngoài scope, OIDC hỗ trợ **claims request parameter** để client yêu cầu các claim cụ thể và có thể chỉ rõ claim cần xuất hiện trong ID token hoặc UserInfo. Cơ chế này giúp yêu cầu dữ liệu chi tiết hơn so với nhóm scope.
+Beyond scopes, OIDC supports the **claims request parameter** allowing clients to request specific claims and optionally specify whether claims should appear in the ID token or UserInfo. This mechanism supports finer-grained requests than scope bundles.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~json
 {
@@ -187,79 +187,79 @@ Ví dụ minh họa:
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Client yêu cầu email và đánh dấu essential để biểu đạt claim cần thiết cho use case.
-- Client yêu cầu name trong UserInfo.
-- Client yêu cầu auth_time trong ID token.
-- Client yêu cầu một giá trị acr cụ thể theo profile đã thỏa thuận với IdP.
+- The client requests `email` and marks it `essential` to express that the claim is required for the use case.
+- The client requests `name` in UserInfo.
+- The client requests `auth_time` in the ID token.
+- The client requests a specific `acr` value according to a profile agreed upon with the IdP.
 
-Đánh dấu essential không buộc IdP phải phát hành claim nếu không thể hoặc policy không cho phép. Authorization server có thể từ chối request hoặc xử lý theo chính sách; RP phải xử lý trường hợp claim không được trả về.
+Marking `essential` does not force the IdP to issue the claim if it cannot or policy forbids it. The authorization server may reject the request or act according to policy; the RP must handle cases where the claim is not returned.
 
-Claims request không phải cách bỏ qua consent. Client chỉ nên yêu cầu thông tin cần thiết và giải thích rõ mục đích sử dụng.
+A claims request is not a way to bypass consent. The client should request only needed information and clearly state the purpose of use.
 
-## 9. ID token và UserInfo: cùng subject, khác thời điểm và nguồn
+## 9. ID Token and UserInfo: Same Subject, Different Timestamps and Sources
 
-ID token là một snapshot về subject và authentication event tại thời điểm phát hành. UserInfo endpoint có thể trả về profile claims hiện tại hoặc theo policy của IdP khi endpoint được gọi.
+An ID token is a snapshot of the subject and authentication event at issuance time. The UserInfo endpoint can return current profile claims or values governed by IdP policy at the time the endpoint is called.
 
-Ví dụ:
+Example:
 
-1. Người dùng đăng nhập lúc 09:00; ID token có email và auth_time.
-2. Người dùng đổi email ở IdP lúc 10:00.
-3. RP gọi UserInfo lúc 10:05 và nhận email mới.
-4. ID token cũ vẫn chứa claim email tại thời điểm token được phát hành.
+1. The user logs in at 09:00; the ID token contains `email` and `auth_time`.
+2. The user changes their email at the IdP at 10:00.
+3. The RP calls UserInfo at 10:05 and receives the new email.
+4. The old ID token still holds the email claim from when the token was issued.
 
-RP không nên giả định mọi claim trong ID token luôn đồng bộ với UserInfo hoặc directory tại mọi thời điểm.
+The RP should not assume every claim in an ID token always remains synchronized with UserInfo or the directory at all times.
 
-### Kiểm tra UserInfo subject
+### Verifying the UserInfo Subject
 
-Sau khi gọi UserInfo bằng access token:
+After calling UserInfo with an access token:
 
-- Xác minh kết nối TLS và endpoint thuộc issuer đã cấu hình.
-- Gửi access token theo cách thức quy định, thông thường là Authorization Bearer header.
-- Parse response theo schema/profile.
-- So khớp claim sub trong UserInfo với sub trong ID token đã xác minh.
-- Nếu subject không khớp, không hợp nhất hai response thành một identity context.
+- Verify the TLS connection and that the endpoint belongs to the configured issuer.
+- Send the access token via the specified mechanism, typically the `Authorization: Bearer` header.
+- Parse the response according to schema/profile.
+- Match the `sub` claim in UserInfo with `sub` in the verified ID token.
+- If the subjects do not match, never merge the two responses into one identity context.
 
-Không dùng access token của một issuer hoặc resource khác để gọi endpoint UserInfo tùy ý.
+Never use an access token from another issuer or resource to call an arbitrary UserInfo endpoint.
 
-## 10. Authentication context: auth_time, acr và amr
+## 10. Authentication Context: `auth_time`, `acr`, and `amr`
 
-Claims về authentication context giúp RP quyết định liệu phiên hiện tại có đáp ứng yêu cầu xác thực của một thao tác hay không.
+Authentication context claims help the RP decide whether the current session meets the authentication requirements of an operation.
 
-### auth_time
+### `auth_time`
 
-auth_time biểu thị thời điểm người dùng thực sự xác thực. Nó hữu ích khi RP cần biết lần xác thực gần nhất đã quá cũ hay chưa.
+`auth_time` indicates when the user actually authenticated. It is useful when the RP needs to know whether the most recent authentication is too old.
 
-Ví dụ, một ứng dụng có thể yêu cầu user xác thực trong vòng 5 phút trước khi đổi phương thức MFA. RP phải so sánh thời gian theo clock đáng tin và policy của mình; không chỉ dựa vào thời điểm token được phát hành iat.
+For example, an application might require the user to have authenticated within the last 5 minutes before changing an MFA method. The RP must compare timestamps using a trusted clock and its own policy, rather than relying solely on when the token was issued (`iat`).
 
-### acr
+### `acr`
 
-acr mô tả Authentication Context Class. Giá trị cụ thể phụ thuộc profile và hợp đồng giữa RP với IdP. Một chuỗi như urn:example:loa:2 không tự động tương đương một AAL chuẩn hoặc một mức assurance chung trên mọi nhà cung cấp.
+`acr` describes the Authentication Context Class. Specific values depend on the profile and contract between the RP and IdP. A string such as `urn:example:loa:2` does not automatically correspond to a standard AAL or a universal assurance level across all providers.
 
-RP cần:
+The RP must:
 
-- Định nghĩa trước giá trị acr được chấp nhận.
-- Xác nhận IdP thực sự bảo đảm semantics đó.
-- Xử lý giá trị không biết hoặc thiếu theo policy.
-- Dùng max_age hoặc yêu cầu xác thực phù hợp khi cần freshness.
+- Predefine accepted `acr` values.
+- Confirm the IdP genuinely enforces those semantics.
+- Handle unknown or missing values per policy.
+- Use `max_age` or appropriate authentication requirements when freshness is needed.
 
-### amr
+### `amr`
 
-amr là danh sách phương thức xác thực được dùng, theo semantics của issuer/profile. Ví dụ có thể có pwd, otp, sms, hwk hoặc phương thức khác theo quy ước tương ứng.
+`amr` is a list of authentication methods used, per issuer/profile semantics. Examples may include `pwd`, `otp`, `sms`, `hwk`, or other methods per corresponding conventions.
 
-Không suy ra rằng hai phần tử trong amr chắc chắn là hai yếu tố độc lập, hoặc rằng một giá trị amr cụ thể chống phishing. RP phải có hợp đồng về ý nghĩa, cách IdP xác minh và assurance thực tế.
+Do not infer that two elements in `amr` necessarily represent two independent factors, or that a given `amr` value is phishing-resistant. The RP must have an agreement on meanings, how the IdP verifies them, and actual assurance.
 
-## 11. Yêu cầu xác thực mới bằng max_age và prompt
+## 11. Requesting Fresh Authentication with `max_age` and `prompt`
 
-OIDC có các tham số giúp client yêu cầu tương tác hoặc xác thực gần đây:
+OIDC provides parameters allowing clients to request interaction or recent authentication:
 
-- **max_age:** giới hạn thời gian tối đa kể từ lần user xác thực; nếu vượt quá, OP phải thực hiện xác thực lại theo quy tắc OIDC.
-- **prompt=login:** yêu cầu OP hiển thị luồng xác thực thay vì âm thầm dùng phiên hiện tại, theo semantics của OP.
-- **prompt=none:** yêu cầu xử lý không tương tác; nếu không thể hoàn thành, OP trả lỗi phù hợp thay vì hiển thị UI.
-- **acr_values:** gợi ý hoặc yêu cầu authentication context theo profile/contract được hỗ trợ; cần hiểu semantics cụ thể của OP.
+- **max_age:** maximum elapsed time since the user authenticated; if exceeded, the OP must re-authenticate the user per OIDC rules.
+- **prompt=login:** requests that the OP display an authentication flow instead of silently reusing an existing session, per OP semantics.
+- **prompt=none:** requests non-interactive processing; if it cannot complete, the OP returns an appropriate error rather than showing UI.
+- **acr_values:** hints at or requests an authentication context per supported profile/contract; the OP's specific semantics must be understood.
 
-Ví dụ:
+Example:
 
 ~~~text
 scope=openid profile
@@ -267,33 +267,33 @@ max_age=300
 prompt=login
 ~~~
 
-max_age và auth_time có quan hệ trực tiếp: RP có thể kiểm tra thời điểm xác thực được IdP khẳng định. Không nhầm iat (thời điểm token phát hành) với auth_time (thời điểm user xác thực).
+`max_age` and `auth_time` are directly related: the RP can inspect the authentication timestamp asserted by the IdP. Never confuse `iat` (token issuance time) with `auth_time` (user authentication time).
 
-## 12. Xác minh claims trước khi tin
+## 12. Verify Claims Before Trusting Them
 
-Claim trong ID token chỉ đáng tin sau khi RP xác minh token theo OIDC:
+Claims in an ID token are trustworthy only after the RP verifies the token according to OIDC:
 
-1. Lấy issuer từ cấu hình tin cậy hoặc discovery đã xác minh; không lấy issuer tùy tiện từ input không tin cậy.
-2. Lấy signing keys từ JWKS endpoint thuộc issuer đã cấu hình, xử lý key rotation an toàn.
-3. Xác minh chữ ký bằng thuật toán được cho phép và key phù hợp.
-4. So khớp iss chính xác.
-5. Kiểm tra aud chứa client ID của RP; kiểm tra azp khi quy tắc OIDC yêu cầu.
-6. Kiểm tra exp, iat và các giới hạn thời gian.
-7. So khớp nonce nếu request đã gửi nonce.
-8. Kiểm tra token type/profile và các claim bắt buộc của ứng dụng.
-9. Chỉ sau đó mới tạo authenticated principal và sử dụng profile claims.
+1. Obtain the issuer from trusted configuration or verified discovery; never take an arbitrary issuer from untrusted input.
+2. Fetch signing keys from the JWKS endpoint belonging to the configured issuer, handling key rotation safely.
+3. Verify the signature using an allowed algorithm and suitable key.
+4. Match `iss` exactly.
+5. Check `aud` contains the RP's client ID; check `azp` when OIDC rules require it.
+6. Validate `exp`, `iat`, and time boundaries.
+7. Match `nonce` if the request sent a nonce.
+8. Validate token type/profile and application-required claims.
+9. Only then create the authenticated principal and consume profile claims.
 
-Không chỉ Base64-decode payload rồi tin các giá trị. Không chấp nhận token vì nó có claim sub/email trông hợp lý.
+Never just Base64-decode the payload and trust the values. Never accept a token merely because it contains plausible `sub`/`email` claims.
 
-### JWT claim không đồng nghĩa dữ liệu bí mật
+### JWT Claims Are Not Secret Data
 
-JWT thường chỉ được ký, không mã hóa. Header và payload có thể được đọc bởi bên nhận token. Không đưa mật khẩu, private key, client secret, recovery code hoặc dữ liệu nhạy cảm không cần thiết vào ID token.
+JWTs are usually signed only, not encrypted. Headers and payloads can be read by any party receiving the token. Never place passwords, private keys, client secrets, recovery codes, or unnecessary sensitive data inside an ID token.
 
-Nếu cần bảo vệ tính bí mật của claim, phải dùng cơ chế encryption/profile phù hợp và xác định rõ RP nào được phép giải mã. Chữ ký bảo vệ tính toàn vẹn và nguồn phát hành; nó không che nội dung.
+If claim confidentiality is needed, use an appropriate encryption mechanism/profile and clearly define which RP is authorized to decrypt. Signatures protect integrity and issuing origin; they do not conceal contents.
 
-## 13. Identity mapping và account linking
+## 13. Identity Mapping and Account Linking
 
-RP cần một khóa ổn định để nhận diện cùng một subject qua các lần đăng nhập:
+The RP needs a stable key to recognize the same subject across logins:
 
 ~~~text
 identity_key = issuer + subject
@@ -303,28 +303,28 @@ issuer  = https://identity.example.test
 subject = 00u123example
 ~~~
 
-Không dùng các trường sau làm khóa federation duy nhất:
+Never use the following fields as the sole federation key:
 
-- email: có thể đổi, tái sử dụng hoặc trùng giữa issuer.
-- preferred_username: có thể đổi và không nhất thiết duy nhất.
-- name: có thể trùng và không ổn định.
-- phone_number: có thể thay đổi hoặc được cấp lại cho người khác.
+- `email`: can change, be recycled, or collide across issuers.
+- `preferred_username`: can change and is not necessarily unique.
+- `name`: can collide and is unstable.
+- `phone_number`: can change or be reassigned to someone else.
 
-Nếu hỗ trợ liên kết tài khoản local với IdP mới, yêu cầu user chứng minh kiểm soát tài khoản hiện tại và tài khoản liên kết theo quy trình có assurance phù hợp. Không tự động hợp nhất chỉ vì email giống nhau.
+If supporting linking a local account to a new IdP, require the user to prove control over both the existing account and the linked account through a workflow with appropriate assurance. Never auto-merge merely because email addresses match.
 
-### Pairwise subject identifiers
+### Pairwise Subject Identifiers
 
-OIDC cho phép subject identifier có tính chất public hoặc pairwise tùy cấu hình. Pairwise subject có thể khác nhau giữa các sector/client để giảm khả năng các RP liên kết hoạt động người dùng với nhau.
+OIDC allows subject identifiers to be `public` or `pairwise` depending on configuration. Pairwise subjects can differ across sectors/clients to reduce the ability of RPs to correlate user activity with one another.
 
-Hệ quả:
+Consequences:
 
-- Cùng một người có thể có sub khác nhau ở hai client/sector.
-- RP không nên so sánh sub giữa hai client khác nhau để kết luận là cùng người.
-- Nếu cần liên kết giữa các ứng dụng, dùng cơ chế account linking hoặc định danh tổ chức được phê duyệt, không tự suy đoán từ claim công khai.
+- The same person may have different `sub` values across two clients/sectors.
+- An RP should not compare `sub` between two different clients to conclude they are the same person.
+- If cross-application linking is needed, use an account-linking mechanism or organization-approved identifier, never guessing from public claims.
 
-## 14. Custom claims và namespace
+## 14. Custom Claims and Namespacing
 
-IdP hoặc authorization server có thể phát hành custom claims để truyền thuộc tính tổ chức hoặc ngữ cảnh riêng, ví dụ:
+An IdP or authorization server may issue custom claims to convey organizational attributes or custom context, for example:
 
 ~~~json
 {
@@ -334,69 +334,69 @@ IdP hoặc authorization server có thể phát hành custom claims để truy�
 }
 ~~~
 
-Nên dùng namespace ổn định để tránh xung đột tên với standard claims hoặc custom claims từ bên khác.
+Use stable namespaces to avoid name collisions with standard claims or custom claims from third parties.
 
-Trước khi dùng custom claim, cần xác định:
+Before using a custom claim, determine:
 
-- Ai là nguồn dữ liệu có thẩm quyền?
-- Claim được cập nhật và đồng bộ bao lâu một lần?
-- Claim có thể thiếu, null hoặc có kiểu dữ liệu khác không?
-- Claim có nhạy cảm hoặc chứa PII không?
-- RP dùng claim để hiển thị, định tuyến hay ra quyết định authorization?
-- Khi thuộc tính thay đổi, token cũ còn hiệu lực bao lâu?
+- Who is the authoritative source of truth?
+- How frequently is the claim updated and synchronized?
+- Can the claim be missing, null, or have a different data type?
+- Is the claim sensitive or does it contain PII?
+- Is the RP using the claim for display, routing, or authorization decisions?
+- When an attribute changes, how long do old tokens remain valid?
 
-Không đưa quyền admin rộng vào claim chỉ để đơn giản hóa code nếu role có thể thay đổi nhanh hoặc phụ thuộc resource. Với quyền nhạy cảm, cân nhắc tra cứu policy server-side hoặc token lifetime ngắn.
+Never embed broad admin privileges in a claim simply to simplify code if roles can change rapidly or depend on resources. For sensitive permissions, consider server-side policy lookups or short token lifetimes.
 
-## 15. Aggregated và distributed claims
+## 15. Aggregated and Distributed Claims
 
-OIDC hỗ trợ mô hình claims nâng cao:
+OIDC supports advanced claim models:
 
-- **Aggregated claims:** claim được lấy từ một nguồn khác và được issuer đưa vào response dưới dạng dữ liệu đã được ký bởi nguồn đó, theo cấu trúc OIDC.
-- **Distributed claims:** response chỉ ra endpoint và thông tin tham chiếu để client lấy claim từ nguồn bên ngoài.
+- **Aggregated claims:** claims obtained from another source and included by the issuer in the response as data signed by that source, per the OIDC structure.
+- **Distributed claims:** the response indicates an endpoint and reference info for the client to fetch claims from an external source.
 
-Những mô hình này hữu ích khi profile tổng hợp thuộc tính từ nhiều nguồn, nhưng tạo thêm trust boundary:
+These models are useful when a profile combines attributes from multiple sources, yet introduce additional trust boundaries:
 
-- RP phải xác minh nguồn claim theo cấu trúc giao thức.
-- Endpoint phân phối phải được tin cậy và bảo vệ.
-- Access token dùng để lấy claim cần đúng audience/endpoint.
-- Phải kiểm soát SSRF và không tùy tiện gọi URL claim do input không tin cậy cung cấp.
-- Chỉ lấy claim cần thiết, giới hạn thời gian và xử lý lỗi nguồn dữ liệu.
+- The RP must verify the claim source per the protocol structure.
+- Distributed endpoints must be trusted and protected.
+- Access tokens used to fetch claims must match the right audience/endpoint.
+- SSRF must be mitigated and arbitrary claim URLs supplied by untrusted input must never be called.
+- Fetch only needed claims, enforce timeouts, and handle data-source errors.
 
-Không biến URL trong response thành lệnh gọi HTTP tùy ý. Chỉ truy cập endpoint được xác thực và được policy cho phép.
+Never turn URLs in responses into arbitrary HTTP calls. Access only endpoints that are authenticated and permitted by policy.
 
-## 16. Privacy và data minimization
+## 16. Privacy and Data Minimization
 
-Claims thường chứa dữ liệu cá nhân. Client nên yêu cầu và lưu tối thiểu:
+Claims often contain personal data. Clients should request and store the minimum:
 
-1. Chỉ yêu cầu scope/claim cần cho chức năng cụ thể.
-2. Không yêu cầu birthdate, address, phone hoặc profile đầy đủ chỉ để lấy email.
-3. Giải thích mục đích và hiển thị consent rõ ràng.
-4. Tránh lưu profile claims lâu hơn nhu cầu; đồng bộ lại khi cần.
-5. Không ghi ID token/UserInfo đầy đủ vào log hoặc analytics.
-6. Giới hạn quyền truy cập database chứa profile và audit dữ liệu nhạy cảm.
-7. Xử lý xóa, sửa và retention theo chính sách quyền riêng tư áp dụng.
-8. Không chia sẻ claims giữa tenant hoặc client nếu không có cơ sở và mục đích rõ ràng.
+1. Request only scopes/claims needed for a specific feature.
+2. Do not request `birthdate`, `address`, `phone`, or full `profile` just to get an email address.
+3. Explain purpose and display clear consent.
+4. Avoid storing profile claims longer than necessary; resynchronize when needed.
+5. Never log full ID tokens/UserInfo responses in logs or analytics.
+6. Restrict access to databases storing profiles and audit sensitive data access.
+7. Handle deletion, correction, and retention per applicable privacy policies.
+8. Never share claims across tenants or clients without a clear legal basis and purpose.
 
-Một claim được IdP phát hành không có nghĩa RP được phép sử dụng cho mọi mục đích. Việc nhận dữ liệu và việc xử lý dữ liệu là hai trách nhiệm riêng.
+An IdP issuing a claim does not authorize the RP to use it for every purpose. Receiving data and processing data are two distinct responsibilities.
 
-## 17. Claim freshness và dữ liệu cũ
+## 17. Claim Freshness and Stale Data
 
-Claims trong ID token là snapshot tại thời điểm phát hành. Một số thuộc tính thay đổi chậm như tên; một số thuộc tính như role, employment status, tenant membership hoặc account disabled có thể thay đổi ngay sau đó.
+Claims in an ID token are a snapshot at issuance time. Some attributes change slowly, like names; others, like roles, employment status, tenant membership, or disabled account status, can change immediately afterward.
 
-Các chiến lược:
+Strategies:
 
-- Dùng ID token để thiết lập danh tính ban đầu, không dùng nó làm nguồn sự thật vô thời hạn.
-- Với thuộc tính ít nhạy cảm, có thể cache theo thời hạn rõ ràng.
-- Với quyền nhạy cảm, kiểm tra trạng thái/policy server-side.
-- Dùng event/provisioning để cập nhật role, nhưng có đường revoke khẩn cấp khi đồng bộ trễ.
-- Giới hạn local session lifetime hoặc yêu cầu re-authentication khi claim/authentication context đã cũ.
-- Ghi nhận thời điểm đồng bộ và nguồn dữ liệu của custom claims.
+- Use the ID token to establish initial identity, not as a perpetual source of truth.
+- For low-sensitivity attributes, cache with explicit TTLs.
+- For sensitive permissions, check server-side state/policies.
+- Use events/provisioning to update roles, with an emergency revocation path when synchronization lags.
+- Bound local session lifetimes or require re-authentication when claims/authentication context become stale.
+- Record synchronization timestamps and data sources for custom claims.
 
-Không coi claim email_verified hoặc group membership là trạng thái bất biến. Chính sách cần xác định mức stale tối đa chấp nhận được cho từng thuộc tính.
+Never treat `email_verified` or group membership claims as immutable state. Policy must define the maximum acceptable staleness for each attribute.
 
-## 18. Java/Spring: đọc claims từ OIDC principal
+## 18. Java/Spring: Reading Claims from an OIDC Principal
 
-Spring Security hỗ trợ OIDC Login và cung cấp OidcUser sau khi token được xác minh bởi framework. Ví dụ:
+Spring Security supports OIDC Login and provides `OidcUser` after the token has been verified by the framework. Example:
 
 ~~~java
 @Service
@@ -423,9 +423,9 @@ class OidcProfileMapper {
 }
 ~~~
 
-Đây là ví dụ khung; UserProfile do ứng dụng định nghĩa. Giá trị emailVerified có thể null/không được cung cấp; không được diễn giải thiếu claim thành true.
+This is a skeletal example; `UserProfile` is application-defined. `emailVerified` may be null/omitted; a missing claim must never be interpreted as `true`.
 
-### Lưu định danh federation ổn định
+### Storing a Stable Federated Identity
 
 ~~~java
 @Service
@@ -448,9 +448,9 @@ class FederatedAccountService {
 }
 ~~~
 
-Không tự động fallback sang tìm account theo email nếu cặp issuer/subject chưa tồn tại. Việc enrollment hoặc linking cần một flow riêng, xác minh quyền kiểm soát tài khoản hiện có và ghi audit.
+Never automatically fall back to looking up an account by email if the `issuer`/`subject` pair does not exist. Enrollment or linking requires a separate flow that verifies control over the existing account and writes an audit log.
 
-### Đọc authentication context
+### Reading Authentication Context
 
 ~~~java
 Instant authTime = oidcUser.getIdToken().getClaimAsInstant("auth_time");
@@ -458,7 +458,7 @@ String acr = oidcUser.getIdToken().getClaimAsString("acr");
 List<String> amr = oidcUser.getIdToken().getClaimAsStringList("amr");
 ~~~
 
-Các claim có thể không hiện diện hoặc có kiểu dữ liệu khác theo profile. Cần kiểm tra null, kiểm tra semantics theo hợp đồng IdP và không dùng tên acr/amr tùy ý để tuyên bố đạt một mức assurance chuẩn.
+Claims may be absent or have different data types per profile. Perform null checks, verify semantics against the IdP contract, and never use arbitrary `acr`/`amr` names to claim compliance with a standard assurance level.
 
 ### UserInfo
 
@@ -472,115 +472,115 @@ if (userInfo != null) {
 }
 ~~~
 
-Framework hỗ trợ gọi UserInfo theo cấu hình client. Ứng dụng vẫn cần xử lý trường hợp endpoint lỗi, response thiếu claim và subject mismatch; không hợp nhất dữ liệu nếu subject không khớp.
+Frameworks support calling UserInfo per client configuration. Applications must still handle endpoint errors, responses missing claims, and subject mismatches; never merge data if subjects do not match.
 
-## 19. Các sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tin claim trước khi verify ID token | Attacker có thể giả issuer, subject hoặc role | Xác minh chữ ký, iss, aud, exp, nonce và profile |
-| Dùng email làm primary key | Account linking sai khi email đổi/trùng/tái sử dụng | Dùng cặp issuer + subject |
-| Dùng ID token để gọi API | Nhầm authentication token với access token | Dùng access token đúng audience |
-| Coi scope profile bảo đảm mọi profile claim có mặt | Code lỗi khi claim thiếu | Xử lý optional claims và policy |
-| Coi email_verified là vĩnh viễn | Tin email cũ hoặc email đã được tái cấp | Xem thời điểm, issuer policy và xác minh lại khi cần |
-| Tin acr/amr mà không có hợp đồng | Đánh giá sai assurance/phishing resistance | Thống nhất semantics với IdP và kiểm thử |
-| Dùng claim role cũ để cấp quyền mãi mãi | Quyền không bị thu hồi khi tổ chức thay đổi | Re-evaluate policy và giới hạn freshness |
-| Không so khớp UserInfo sub | Trộn profile của subject khác | Bắt buộc subject match |
-| Ghi toàn bộ token/UserInfo vào log | Rò rỉ PII và credential | Log metadata tối thiểu, redact token |
-| Yêu cầu mọi claim dù không cần | Thu thập quá mức và tăng trách nhiệm privacy | Data minimization và consent |
-| Gọi URL distributed claim tùy ý | Nguy cơ SSRF hoặc rò token | Chỉ gọi endpoint tin cậy, kiểm tra host/audience |
-| Dùng pairwise sub như định danh toàn cục | Liên kết sai hoặc không nhận ra cùng subject | Tôn trọng sector boundary và flow linking riêng |
+| Trusting claims before verifying ID token | Attacker can spoof issuer, subject, or role | Verify signature, `iss`, `aud`, `exp`, `nonce`, and profile |
+| Using email as primary key | Incorrect account linking on email change/collision/reuse | Use `issuer + subject` pair |
+| Using ID token to call APIs | Confuses authentication token with access token | Use access token with the right audience |
+| Assuming `profile` scope guarantees all profile claims | Code breaks when claims are absent | Handle optional claims and policies |
+| Treating `email_verified` as permanent | Trusts stale or reassigned email | Check timestamp, issuer policy, and re-verify when needed |
+| Trusting `acr`/`amr` without a contract | Misjudges assurance / phishing resistance | Agree on semantics with IdP and test |
+| Using stale role claims to grant perpetual access | Permissions remain unrevoked after org changes | Re-evaluate policy and limit freshness |
+| Failing to match UserInfo `sub` | Mixes in another subject's profile | Enforce exact subject match |
+| Logging full tokens/UserInfo | Leaks PII and credentials | Log minimal metadata, redact tokens |
+| Requesting all claims needlessly | Over-collection and increased privacy liability | Data minimization and consent |
+| Calling arbitrary distributed claim URLs | Risk of SSRF or token leakage | Call only trusted endpoints, verify host/audience |
+| Treating pairwise `sub` as a global identifier | Wrong linking or failure to recognize same subject | Respect sector boundaries and dedicated linking flows |
 
-## 20. Ma trận kiểm thử OIDC claims
+## 20. OIDC Claims Testing Matrix
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Result |
 |---|---|
-| ID token có chữ ký không hợp lệ | RP từ chối |
-| Issuer không nằm trong cấu hình tin cậy | RP từ chối |
-| Audience không chứa client ID | RP từ chối |
-| Nonce không khớp request | RP từ chối |
-| ID token hết hạn | RP từ chối |
-| Token thiếu claim tùy chọn name | Ứng dụng xử lý theo policy, không crash |
-| email_verified thiếu hoặc null | Không tự coi email đã xác minh |
-| email thay đổi giữa ID token và UserInfo | RP áp dụng quy tắc freshness; không đổi khóa định danh |
-| UserInfo sub khác ID token sub | RP từ chối hợp nhất response |
-| Cùng email từ hai issuer | Không tự động liên kết tài khoản |
-| Cùng sub từ hai issuer | Tạo hai federation identity khác nhau |
-| Pairwise sub khác giữa hai client | Không tự suy luận đó là hai người khác nhau hoặc cùng người |
-| auth_time quá cũ cho thao tác nhạy cảm | Yêu cầu re-authentication/step-up |
-| acr không nằm trong allowlist | Không coi là assurance đáp ứng |
-| amr chứa giá trị không biết | Không tự suy ra mức MFA/phishing resistance |
-| Custom claim role bị thay đổi | Quyền được kiểm tra theo nguồn/policy tin cậy |
-| JWT payload bị sửa nhưng chữ ký không hợp lệ | RP từ chối |
-| UserInfo endpoint lỗi | Không tạo claim giả hoặc bỏ qua xác minh |
-| Distributed claim trỏ tới host không tin cậy | RP không gọi endpoint đó |
-| ID token được gửi tới resource API | API từ chối token sai mục đích/audience |
-| Claims request đánh dấu essential nhưng IdP không trả claim | Client xử lý lỗi/thiếu dữ liệu theo use case |
-| Log trong quá trình callback | Không chứa ID token, access token hoặc PII không cần thiết |
+| ID token has invalid signature | RP rejects |
+| Issuer not in trusted configuration | RP rejects |
+| Audience lacks client ID | RP rejects |
+| Nonce does not match request | RP rejects |
+| ID token expired | RP rejects |
+| Token missing optional `name` claim | Application handles per policy without crashing |
+| `email_verified` missing or null | Do not assume email is verified |
+| Email changes between ID token and UserInfo | RP applies freshness rules; does not change identity key |
+| UserInfo `sub` differs from ID token `sub` | RP refuses to merge responses |
+| Same email from two issuers | Do not auto-link accounts |
+| Same `sub` from two issuers | Create two separate federated identities |
+| Pairwise `sub` differs across two clients | Do not infer they are two different people or the same person |
+| `auth_time` too old for sensitive action | Require re-authentication/step-up |
+| `acr` not on allowlist | Do not treat as sufficient assurance |
+| `amr` contains unknown value | Do not infer MFA/phishing-resistance level |
+| Custom role claim altered | Permissions checked against trusted source/policy |
+| JWT payload tampered with invalid signature | RP rejects |
+| UserInfo endpoint error | Do not fabricate claims or skip verification |
+| Distributed claim points to untrusted host | RP does not call that endpoint |
+| ID token sent to resource API | API rejects token with wrong purpose/audience |
+| Claims request marked `essential` but IdP omits claim | Client handles missing data/error per use case |
+| Logs during callback | Contain no ID token, access token, or unnecessary PII |
 
-Kiểm thử bằng issuer, client và user giả lập trong môi trường test. Không dùng ID token, email, số điện thoại hoặc profile claims thật của người dùng trong fixture công khai.
+Test using simulated issuers, clients, and users in a test environment. Never use real users' ID tokens, emails, phone numbers, or profile claims in public fixtures.
 
-## 21. Tình huống phân tích
+## 21. Analysis Scenarios
 
-### Tình huống A: hai issuer có cùng email
+### Scenario A: Two Issuers Sharing the Same Email
 
-Ứng dụng đã có local account cho an@example.test. Một IdP đối tác phát hành ID token có cùng email và email_verified=true. RP tự động liên kết hai tài khoản.
+An application already has a local account for `an@example.test`. A partner IdP issues an ID token with the same email and `email_verified=true`. The RP automatically links the two accounts.
 
-**Phân tích:** email không đủ để xác định cùng một subject qua hai issuer. RP phải dùng issuer + subject và yêu cầu một quy trình linking có xác minh quyền kiểm soát local account.
+**Analysis:** Email is insufficient to identify the same subject across two issuers. The RP must use `issuer + subject` and require a linking workflow that verifies control over the local account.
 
-### Tình huống B: claim role cũ vẫn còn trong token
+### Scenario B: Stale Role Claim Still Inside Token
 
-Một nhân viên bị gỡ khỏi nhóm Finance nhưng ID token cũ vẫn chứa custom claim department=finance và role=FINANCE_ADMIN.
+An employee is removed from the Finance group, yet an old ID token still contains custom claims `department=finance` and `role=FINANCE_ADMIN`.
 
-**Phân tích:** claim là snapshot tại thời điểm phát hành. Với thao tác tài chính nhạy cảm, RP cần kiểm tra quyền hiện tại ở policy store hoặc dùng token/session lifetime ngắn và cơ chế revoke đồng bộ.
+**Analysis:** Claims are snapshots at issuance time. For sensitive financial actions, the RP needs to check current permissions in a policy store or enforce short token/session lifetimes and synchronized revocation.
 
-### Tình huống C: UserInfo subject không khớp
+### Scenario C: UserInfo Subject Mismatch
 
-RP lấy access token của An nhưng UserInfo response trả về sub của Bình do cấu hình endpoint hoặc token mapping sai.
+The RP obtains An's access token, but the UserInfo response returns Bình's `sub` due to misconfigured endpoints or token mapping.
 
-**Phân tích:** không hợp nhất claims. Từ chối response, ghi incident/configuration error và kiểm tra issuer, audience, token và endpoint.
+**Analysis:** Do not merge claims. Reject the response, log an incident/configuration error, and inspect issuer, audience, token, and endpoint configuration.
 
-### Tình huống D: RP hiểu sai acr
+### Scenario D: RP Misinterprets `acr`
 
-IdP phát hành acr với giá trị nội bộ có chữ high. RP tự coi đó là MFA chống phishing mà không có tài liệu semantics.
+The IdP issues `acr` with an internal value containing the word `high`. The RP assumes it represents phishing-resistant MFA without documentation of semantics.
 
-**Phân tích:** tên chuỗi không chứng minh assurance. RP và IdP phải thống nhất profile, phương thức, yêu cầu freshness và cách xác minh; nếu không, RP phải yêu cầu một context đã được định nghĩa hoặc từ chối thao tác.
+**Analysis:** String names do not prove assurance. The RP and IdP must agree on profile, methods, freshness requirements, and verification criteria; otherwise, the RP must request a defined context or deny the operation.
 
-### Tình huống E: ứng dụng yêu cầu quá nhiều profile data
+### Scenario E: Application Requests Excessive Profile Data
 
-Ứng dụng chỉ cần biết user có email liên hệ nhưng yêu cầu profile, address, phone và birthdate.
+An application only needs a user's contact email, yet requests `profile`, `address`, `phone`, and `birthdate`.
 
-**Phân tích:** yêu cầu vượt mục đích. Giảm scope/claims về mức cần thiết, giải thích consent và tránh lưu dữ liệu không phục vụ chức năng.
+**Analysis:** Requests exceed purpose. Reduce scopes/claims to what is necessary, explain consent, and avoid storing data that serves no functional need.
 
-## 22. Quy trình thiết kế và vận hành
+## 22. Design and Operations Process
 
-Trước khi sử dụng claims trong ứng dụng, hãy xác định:
+Before using claims in an application, determine:
 
-1. Claim nào cần cho đăng nhập, hồ sơ, định tuyến hoặc authorization?
-2. Claim đến từ ID token, UserInfo hay nguồn custom nào?
-3. Issuer và semantics của claim có được tài liệu hóa không?
-4. RP xác minh chữ ký, issuer, audience, expiration, nonce và token profile ra sao?
-5. UserInfo sub có được so khớp với ID token sub không?
-6. Identity key có dùng cặp issuer + subject không?
-7. Claim nào có thể thay đổi, và độ stale tối đa chấp nhận được là bao lâu?
-8. Custom role/group claim có nguồn authoritative, version và revoke path không?
-9. auth_time, acr, amr được diễn giải theo hợp đồng nào?
-10. Scope và claims request có tối thiểu, consent có rõ ràng không?
-11. PII có được hạn chế trong log, cache, database và analytics không?
-12. Pairwise subject, account linking và distributed claims có được xử lý đúng trust boundary không?
-13. Khi IdP hoặc UserInfo lỗi, ứng dụng có fallback an toàn không?
-14. Có kiểm thử claim thiếu, sai kiểu, stale, sai issuer và subject mismatch không?
+1. Which claims are needed for login, profile, routing, or authorization?
+2. Does each claim come from the ID token, UserInfo, or a custom source?
+3. Are the issuer and claim semantics documented?
+4. How does the RP verify signature, issuer, audience, expiration, `nonce`, and token profile?
+5. Is UserInfo `sub` matched against ID token `sub`?
+6. Does the identity key use the `issuer + subject` pair?
+7. Which claims can change, and what is the maximum acceptable staleness?
+8. Do custom role/group claims have an authoritative source, versioning, and a revocation path?
+9. Under what contract are `auth_time`, `acr`, and `amr` interpreted?
+10. Are scopes and claims requests minimized, and is consent clear?
+11. Is PII restricted in logs, caches, databases, and analytics?
+12. Are pairwise subjects, account linking, and distributed claims handled within proper trust boundaries?
+13. When the IdP or UserInfo fails, does the application have a safe fallback?
+14. Are missing, mistyped, stale, wrong-issuer, and subject-mismatched claims tested?
 
-## 23. Ghi nhớ trọng tâm
+## 23. Key Takeaways
 
-- **Claim là lời khẳng định của issuer** về subject hoặc authentication context; chỉ tin sau khi xác minh nguồn và giao thức.
-- **ID token, access token và UserInfo có mục đích khác nhau.** Không dùng ID token thay access token để gọi API.
-- **Issuer + subject là định danh federation ổn định.** Email, tên và username có thể thay đổi hoặc trùng.
-- **Scope yêu cầu nhóm claims, không bảo đảm mọi claim sẽ có mặt.** Consent, dữ liệu và policy của IdP vẫn quyết định.
-- **auth_time, acr và amr cần semantics được thống nhất.** Không tự suy ra MFA hoặc phishing resistance từ một chuỗi claim.
-- **UserInfo sub phải khớp ID token sub.** Không trộn dữ liệu của hai subject.
-- **Claims có thể stale.** Role, group và trạng thái nhân sự nhạy cảm cần kiểm tra freshness hoặc policy server-side.
-- **Custom claims phải có namespace, owner và vòng đời.** Không biến claim cũ thành quyền vĩnh viễn.
-- **Data minimization là yêu cầu thiết kế.** Chỉ yêu cầu, lưu và chia sẻ dữ liệu cần cho mục đích đã xác định.
+- **A claim is an issuer's assertion** about a subject or authentication context; trust it only after verifying the source and protocol.
+- **ID tokens, access tokens, and UserInfo serve different purposes.** Never use an ID token in place of an access token to call APIs.
+- **Issuer + subject is the stable federated identifier.** Emails, names, and usernames can change or collide.
+- **Scopes request groups of claims without guaranteeing every claim appears.** IdP consent, data availability, and policy still govern issuance.
+- **`auth_time`, `acr`, and `amr` require agreed semantics.** Never infer MFA or phishing resistance from a claim string alone.
+- **UserInfo `sub` must match ID token `sub`.** Never mix data from two subjects.
+- **Claims can go stale.** Sensitive roles, groups, and employment states require freshness checks or server-side policies.
+- **Custom claims need namespaces, owners, and lifecycles.** Never turn stale claims into permanent permissions.
+- **Data minimization is a design requirement.** Request, store, and share only the data needed for defined purposes.
 
-Claims là hợp đồng dữ liệu giữa OpenID Provider và Relying Party. Khi RP hiểu đúng nguồn, semantics, thời điểm và phạm vi của từng claim, ứng dụng có thể xây dựng identity context đáng tin cậy mà không nhầm dữ liệu hồ sơ với bằng chứng xác thực hoặc quyền truy cập.
+Claims form a data contract between the OpenID Provider and the Relying Party. When the RP understands the exact source, semantics, timestamp, and scope of each claim, the application can build a trustworthy identity context without confusing profile data with authentication proof or access rights.

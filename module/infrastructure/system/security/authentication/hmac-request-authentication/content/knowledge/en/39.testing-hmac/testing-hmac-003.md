@@ -1,61 +1,61 @@
-# Wrong key ID test trong xác thực HTTP request bằng HMAC
+# Wrong key ID test in HMAC HTTP request authentication
 
-## 1. Vì sao phải kiểm thử key ID sai?
+## 1. Why test a wrong key ID?
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client tạo chữ ký **HMAC** từ shared secret và **canonical request**. Hợp đồng ký có thể bao gồm method, URI/query, một số header và body hoặc body digest. Server tra key bằng mã định danh (key ID), tính lại HMAC, kiểm tra timestamp/nonce chống replay, xác định client/tenant và mới áp dụng chính sách phân quyền.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, the client generates an **HMAC** signature from a shared secret and a **canonical request**. The signing contract may include the method, URI/query, selected headers, and the body or body digest. The server looks up the key by identifier (key ID), recomputes the HMAC, checks timestamp/nonce for replay protection, identifies the client/tenant, and then enforces authorization policies.
 
-Key ID thường được gửi dưới dạng một header như `X-Key-Id`. Nó **không phải secret**, nhưng là dữ liệu do phía gọi khai báo. Một request mang `X-Key-Id: partner-a-v2` chưa chứng minh người gửi nắm secret của key đó. Nếu hệ thống gán danh tính theo key ID trước khi xác minh chữ ký, hoặc tự thử các key khác khi ID được khai sai, attacker có thể tạo ra các tình huống sai danh tính, sai quyền hoặc làm mờ quá trình thu hồi khóa.
+The key ID is commonly sent in a header such as `X-Key-Id`. It is **not a secret**, yet it is caller-supplied data. A request carrying `X-Key-Id: partner-a-v2` does not prove the sender possesses that key's secret. If the system assigns identity from the key ID before verifying the signature, or tries other keys when the declared ID is wrong, an attacker can trigger wrong-identity attribution, improper access, or undermine key revocation.
 
-Chương **Testing HMAC** yêu cầu bài **Wrong key ID test**: kiểm tra việc server phản ứng thế nào khi trường định vị khóa sai, không tồn tại, bị sửa sau ký hoặc không còn được phép sử dụng.
+The **Testing HMAC** chapter requires a **Wrong key ID test**: verifying how the server responds when the key-lookup field is wrong, non-existent, modified after signing, or no longer permitted for use.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **key ID không tồn tại** với **key ID tồn tại nhưng signature ký bằng secret của key khác**.
-- Tạo ca kiểm thử âm tính có kiểm soát: các yếu tố method, URI, body, timestamp và nonce đều đúng; chỉ key ID bị sai.
-- Kiểm tra tính ràng buộc giữa key ID, secret, client ID và tenant ID sau xác thực.
-- Khẳng định fail-closed: trả lỗi xác thực, không cấp `Authentication`, không gọi nghiệp vụ, không thử khóa ngoài hợp đồng.
-- Viết unit test với JUnit, integration test Spring MVC (`MockMvc`), WebFlux (`WebTestClient`) và E2E qua gateway/proxy.
-- Kiểm thử key rotation, revocation, duplicate key ID, retry và các rủi ro key enumeration.
+- Distinguish a **non-existent key ID** from an **existing key ID whose signature was signed with another key's secret**.
+- Create controlled negative test cases: method, URI, body, timestamp, and nonce are all valid; only the key ID is wrong.
+- Verify the binding between key ID, secret, client ID, and tenant ID after authentication.
+- Assert fail-closed behavior: return an authentication error, issue no `Authentication`, execute no business logic, and try no keys outside the contract.
+- Write unit tests with JUnit, integration tests with Spring MVC (`MockMvc`), WebFlux (`WebTestClient`), and E2E tests through a gateway/proxy.
+- Test key rotation, revocation, duplicate key IDs, retries, and key enumeration risks.
 
-## 2. Key ID có vai trò gì trong giao thức ký?
+## 2. What role does Key ID play in the signing protocol?
 
-Ví dụ đăng ký ba khóa:
+Example registration of three keys:
 
-| Key ID | Client đã đăng ký | Tenant | Trạng thái | Secret (khái niệm) |
+| Key ID | Registered client | Tenant | Status | Secret (symbolic) |
 | --- | --- | --- | --- | --- |
-| `reporting-v1` | `partner-reporting` | `tenant-a` | retiring, có thể còn hiệu lực trong overlap | `K_A1` |
+| `reporting-v1` | `partner-reporting` | `tenant-a` | retiring, possibly still valid during overlap | `K_A1` |
 | `reporting-v2` | `partner-reporting` | `tenant-a` | active | `K_A2` |
 | `fulfillment-v1` | `partner-fulfillment` | `tenant-b` | active | `K_B1` |
 
-Các giá trị `K_A1`, `K_A2`, `K_B1` ở bảng chỉ là ký hiệu, **không phải secret thật**.
+The values `K_A1`, `K_A2`, and `K_B1` in the table are symbolic notation only, **not real secrets**.
 
-Đường đi bình thường:
+Normal flow:
 
 ```mermaid
 flowchart TD
-    A["Request + X-Key-Id + X-Signature"] --> B["Validate header và key ID syntax"]
-    B --> C["Registry tra đúng key ID\nvà trạng thái key"]
-    C --> D["Canonicalize method, URI,\nheaders/body theo contract"]
-    D --> E["HMAC bằng secret của key được tra"]
-    E --> F{"Chữ ký khớp?"}
-    F -- "Không" --> X["Authentication failure\nthường 401"]
-    F -- "Có" --> G["Timestamp và nonce\nanti-replay"]
-    G --> H{"Còn hợp lệ?"}
-    H -- "Không" --> X
-    H -- "Có" --> I["Tạo principal từ registry\nclientId, tenantId"]
+    A["Request + X-Key-Id + X-Signature"] --> B["Validate header and key ID syntax"]
+    B --> C["Registry looks up exact key ID\nand key status"]
+    C --> D["Canonicalize method, URI,\nheaders/body per contract"]
+    D --> E["HMAC using looked-up key's secret"]
+    E --> F{"Signature matches?"}
+    F -- "No" --> X["Authentication failure\ntypically 401"]
+    F -- "Yes" --> G["Timestamp and nonce\nanti-replay"]
+    G --> H{"Still valid?"}
+    H -- "No" --> X
+    H -- "Yes" --> I["Build principal from registry\nclientId, tenantId"]
     I --> J["Authorization: authority,\ntenant/ownership"]
-    J --> K["Controller nếu được phép"]
+    J --> K["Controller if permitted"]
 ```
 
-**Không có bước “nếu sai thì thử key ID khác cho đến khi khớp”.** Với hợp đồng yêu cầu key ID tường minh, mỗi request chỉ được xác minh bằng key version phù hợp với ID đã cung cấp và trạng thái được registry cho phép. Nếu server tự thử tất cả secret còn lưu, key ID mất ý nghĩa trong audit, key cũ có nguy cơ được chấp nhận ngoài policy và kết quả mapping client có thể mơ hồ.
+**There is no "if it fails, try other key IDs until one matches" step.** Under a contract requiring an explicit key ID, each request must be verified strictly using the key version matching the supplied ID and allowed by registry policy. If the server tries every stored secret, key ID loses audit meaning, old keys risk remaining accepted outside policy, and client mapping becomes ambiguous.
 
-Key ID cũng **khác client ID**. Trong giai đoạn rotation, `reporting-v1` và `reporting-v2` có thể cùng thuộc `partner-reporting`. Sau khi HMAC hợp lệ, danh tính phải lấy từ **registry tin cậy**, không lấy từ header `X-Client-Id` hoặc từ key ID tự suy diễn bằng cách cắt chuỗi.
+Key ID is also **distinct from client ID**. During rotation, `reporting-v1` and `reporting-v2` may both belong to `partner-reporting`. Once HMAC passes, identity must come from the **trusted registry**, never from the `X-Client-Id` header or by parsing substrings of the key ID.
 
-## 3. Hợp đồng canonical request phải ràng buộc key ID
+## 3. The canonical request contract must bind the key ID
 
-Để test có ý nghĩa, client và server cần cùng một hợp đồng ký ở mức **bytes**, không chỉ “cả hai cùng dùng HMAC-SHA-256”.
+For tests to be meaningful, client and server must share a **byte-level** signing contract, not merely "both use HMAC-SHA-256."
 
-Giả sử API chọn canonical request gồm đúng sáu dòng UTF-8, phân cách bằng LF (byte `0A`), không có LF cuối:
+Suppose the API defines a canonical request consisting of exactly six UTF-8 lines, separated by LF (byte `0A`), with no trailing LF:
 
 ```text
 UPPERCASE_METHOD
@@ -66,7 +66,7 @@ NONCE
 LOWERCASE_HEX_SHA256_RAW_BODY
 ```
 
-Ví dụ một request được ký:
+Example signed request:
 
 ```http
 POST /integrations/orders?source=partner HTTP/1.1
@@ -80,62 +80,62 @@ Content-Type: application/json
 {"orderId":"O-17"}
 ```
 
-Trong contract minh họa, key ID được chép vào **dòng thứ ba** của canonical bytes. `X-Signature` chứa MAC đầu ra, **không** tự đưa vào chuỗi ký. Nếu ứng dụng còn cần bảo vệ `Content-Type`, `Host`/authority hoặc một header nghiệp vụ khác, phải bổ sung theo **hợp đồng ký được version hóa**; không để client tự bỏ signed headers bắt buộc.
+In this illustrative contract, key ID is placed on the **third line** of the canonical bytes. `X-Signature` carries the output MAC and is **not** included in the signed string itself. If the application also needs to protect `Content-Type`, `Host`/authority, or business headers, they must be added via a **versioned signing contract**; never allow clients to arbitrarily omit mandatory signed headers.
 
-Khi client ký bằng key `reporting-v2`, phép tính đúng là:
+When the client signs with key `reporting-v2`, the valid computation is:
 
 ```text
 sigA = Base64(HMAC-SHA256(K_A2, UTF8(canonical(keyId="reporting-v2"))))
 ```
 
-Sau đó attacker hoặc test đổi **chỉ header** thành `X-Key-Id: fulfillment-v1` mà giữ nguyên `sigA`. Backend phải tra `K_B1`, canonicalize với `fulfillment-v1` rồi tính:
+Next, an attacker or test modifies **only the header** to `X-Key-Id: fulfillment-v1` while keeping `sigA`. The backend must look up `K_B1`, canonicalize with `fulfillment-v1`, and compute:
 
 ```text
 expectedB = HMAC-SHA256(K_B1, UTF8(canonical(keyId="fulfillment-v1")))
 ```
 
-Hai MAC phải không khớp trong tình huống bình thường, nên request **không được xác thực**. Cũng vì key ID thuộc canonical bytes, việc sửa key ID mà không ký lại bị phát hiện ngay cả trong tình huống hai key version bị cấu hình trùng secret — dù việc dùng chung secret giữa client/tenant là cấu hình không nên có.
+The two MACs must mismatch under normal conditions, so the request **must not authenticate**. Also, because key ID is in the canonical bytes, modifying key ID without re-signing is detected even if two key versions were misconfigured with identical secrets — though sharing secrets across clients/tenants should never occur.
 
-**Ghi chú:** một số giao thức HMAC khác ràng buộc key ID trong credential scope hoặc cấu trúc ký riêng, không nhất thiết là dòng thứ ba. Test phải bám **contract thật**, nhưng luôn phải xác định rõ request được ràng buộc với key nào.
+**Note:** some other HMAC protocols bind key ID inside a credential scope or separate signing structure rather than line three. Tests must adhere to the **real contract**, while always verifying which key the request is bound to.
 
-## 4. Phân loại các ca “wrong key ID”
+## 4. Classifying "wrong key ID" cases
 
-Không nên gộp mọi negative test thành một chuỗi header tùy ý. Các trường hợp có đường lỗi và mục tiêu khác nhau:
+Do not lump every negative test into an arbitrary header string. Different cases exercise different failure paths and goals:
 
-| Test case | Tình huống | Kỳ vọng chính |
+| Test case | Scenario | Primary expectation |
 | --- | --- | --- |
-| ID không tồn tại | `X-Key-Id: unknown-123` | Không chọn secret; trả lỗi xác thực chung |
-| ID hợp lệ, sai secret | Header trỏ B, chữ ký tạo bằng secret A | Signature mismatch; không cấp principal A hoặc B |
-| ID bị sửa sau ký | Ký theo A rồi thay key ID thành B, giữ MAC | Bị từ chối; key ID được ràng buộc bởi contract |
-| Thiếu ID | Không có `X-Key-Id` | Không fallback key mặc định |
-| ID rỗng/sai cú pháp | Blank, quá dài, ký tự cấm | Reject theo policy trước lookup sâu |
-| Header lặp | Hai `X-Key-Id` với giá trị khác nhau | Reject request mơ hồ |
-| Key đã thu hồi | ID có trong registry nhưng `revoked` | Không dùng secret bị thu hồi để xác thực |
-| Key chưa hiệu lực hoặc đã hết hạn | ID đúng nhưng ngoài validity window | Reject theo lifecycle policy |
-| Key đúng thuộc client khác | Có chữ ký hợp lệ bằng B nhưng yêu cầu tài nguyên tenant A | Xác thực thành B rồi kiểm tra authorization A; không mạo nhận A |
-| Key registry unavailable | Không thể xác nhận key đang hoạt động | **Fail closed** bằng lỗi hạ tầng, không fallback |
-| Gateway làm mất/sửa ID | Proxy stripping/rewrite signed header | Từ chối hoặc xác minh theo trust boundary đã định nghĩa |
+| Non-existent ID | `X-Key-Id: unknown-123` | Select no secret; return generic authentication error |
+| Valid ID, wrong secret | Header points to B, signature created with secret A | Signature mismatch; grant neither A nor B principal |
+| ID altered after signing | Signed under A, then key ID changed to B keeping MAC | Rejected; key ID is bound by contract |
+| Missing ID | `X-Key-Id` absent | No fallback to a default key |
+| Blank/malformed ID | Blank, oversized, forbidden characters | Reject per policy before deep lookup |
+| Duplicate header | Two `X-Key-Id` headers with different values | Reject ambiguous request |
+| Revoked key | ID exists in registry but `revoked` | Never use revoked secret to authenticate |
+| Not-yet-valid or expired key | Correct ID but outside validity window | Reject per lifecycle policy |
+| Valid key belonging to another client | Valid signature under B requesting tenant A resource | Authenticate as B then run authorization for A; never impersonate A |
+| Key registry unavailable | Cannot confirm key is active | **Fail closed** with infrastructure error, no fallback |
+| Gateway drops/alters ID | Proxy stripping/rewriting signed header | Reject or verify per defined trust boundary |
 
-Một test có giá trị cần biết **vì sao** nó thất bại. Nếu request đồng thời dùng timestamp quá cũ, nonce đã sử dụng và chữ ký sai, status `401` không đủ chứng minh hệ thống kiểm tra key ID đúng.
+A valuable test must know **why** it failed. If a request simultaneously uses an expired timestamp, a reused nonce, and a bad signature, a `401` status does not prove the system checks key IDs properly.
 
-## 5. Phân biệt HTTP 401, 403, 400 và 503
+## 5. Distinguishing HTTP 401, 403, 400, and 503
 
-| Kết quả xử lý | HTTP thường dùng | Phạm vi lỗi |
+| Processing outcome | Common HTTP status | Error scope |
 | --- | --- | --- |
-| Key ID không tồn tại, sai version, MAC sai, key revoked | `401 Unauthorized` | Không thể xác thực bằng credentials hợp lệ |
-| Thiếu key ID hoặc signature trên endpoint bắt buộc HMAC | `401 Unauthorized` | Thiếu bằng chứng xác thực |
-| Định dạng credential/header HMAC không hợp lệ | Thường `401` theo HMAC auth contract | Lỗi credentials, không tự suy ra lỗi business |
-| HTTP message syntax không hợp lệ | `400 Bad Request` do parser/container | Lỗi cú pháp HTTP ở tầng thấp hơn |
-| HMAC hợp lệ với key B nhưng client B thiếu authority | `403 Forbidden` | Đã xác thực, thiếu quyền |
-| HMAC hợp lệ nhưng truy cập tài nguyên của tenant khác | `403` hoặc `404` theo policy | Authorization hoặc che giấu tài nguyên |
-| Key registry hoặc nonce store mất kết nối | Lỗi server phù hợp, thường `503 Service Unavailable` | Không thể hoàn tất xác thực; fail closed |
-| Vượt giới hạn request body | `413 Content Too Large` | Tài nguyên/size limit, không đồng nghĩa key ID sai |
+| Unknown key ID, wrong version, bad MAC, revoked key | `401 Unauthorized` | Cannot authenticate with valid credentials |
+| Missing key ID or signature on an HMAC-protected endpoint | `401 Unauthorized` | Missing authentication proof |
+| Invalid HMAC credential/header format | Typically `401` per HMAC auth contract | Credential error, never infer business error |
+| Malformed HTTP message syntax | `400 Bad Request` by parser/container | Lower-layer HTTP syntax error |
+| Valid HMAC with key B, but client B lacks authority | `403 Forbidden` | Authenticated, lacking permission |
+| Valid HMAC accessing another tenant's resource | `403` or `404` per policy | Authorization or resource hiding |
+| Key registry or nonce store unreachable | Appropriate server error, typically `503 Service Unavailable` | Unable to complete authentication; fail closed |
+| Exceeds request body size limit | `413 Content Too Large` | Resource/size limit, not synonymous with wrong key ID |
 
-Đối với HTTP `401`, server phải tuân thủ ngữ nghĩa authentication challenge: trường `WWW-Authenticate` cần tương thích với scheme đã công bố. Nếu API có scheme HMAC tự định nghĩa, phải mô tả cú pháp challenge của nó; không gửi challenge `Bearer` cho endpoint HMAC-only.
+For HTTP `401`, the server must respect authentication challenge semantics: `WWW-Authenticate` should match the published scheme. If the API uses a custom HMAC scheme, its challenge syntax must be documented; do not send a `Bearer` challenge on an HMAC-only endpoint.
 
-Không trả `200` rồi ghi `"wrong key"` trong body, không chuyển sang anonymous với quyền nghiệp vụ, cũng không biến lỗi kho key thành lỗi key ID không tồn tại nếu điều đó khiến team vận hành không phát hiện outage.
+Never return `200` with `"wrong key"` in the body, never fall back to anonymous with business permissions, and never turn a key-store outage into an unknown-key error if that hides outages from operations.
 
-Phản hồi công khai nên nhất quán, ví dụ:
+Public responses should remain consistent, for example:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -152,11 +152,11 @@ WWW-Authenticate: HMAC realm="integrations"
 }
 ```
 
-`HMAC` là tên scheme giả định của ứng dụng, cần tài liệu hóa. Không trả về các thông báo công khai riêng như “`key ID exists`” hay “`valid key, bad MAC`”. Reason code chi tiết nên ở **audit log nội bộ** sau khi đã hạn chế truy cập.
+`HMAC` is an illustrative application scheme name that must be documented. Do not return distinct public messages like "`key ID exists`" or "`valid key, bad MAC`". Detailed reason codes belong in **internal audit logs** with restricted access.
 
-## 6. Test fixtures: tách đúng một biến để tránh false positive
+## 6. Test fixtures: isolate one variable to avoid false positives
 
-Đặt hai client và các key **dùng riêng cho test**:
+Define two **test-only** clients and keys:
 
 ```text
 Clock.fixed = 2026-11-28T03:15:00Z
@@ -178,20 +178,20 @@ Client B:
   roles    = [ORDER_READ, ORDER_CREATE]
 ```
 
-Điều kiện của test `wrong key ID`:
+Conditions for a `wrong key ID` test:
 
-1. **Positive control:** request ký bằng A, header A, timestamp đúng, nonce mới và body chính xác phải xác thực thành **client A**.
-2. **Negative case:** tạo request tương tự nhưng header key ID B, **giữ nguyên signature do A đã ký**. Chỉ khác một biến so với positive control.
-3. **Đồng hồ cố định:** injection `Clock` giúp test không vô tình thất bại vì thời gian thực trôi qua.
-4. **Nonce độc lập giữa các test:** reset store hoặc dùng nonce mới cho mỗi ca. Nếu gửi positive trước rồi negative với cùng nonce vào cùng store, negative có thể bị chặn vì replay thay vì wrong key.
-5. **Registry chứa cả A và B:** xác nhận test đang kiểm tra sai lựa chọn key, không phải đường lỗi do registry không chứa B.
-6. **Đối chiếu đủ bằng chứng:** khẳng định `401`, principal không được thiết lập, controller không chạy và không có thay đổi nghiệp vụ.
+1. **Positive control:** a request signed with A, header A, valid timestamp, fresh nonce, and exact body must authenticate as **client A**.
+2. **Negative case:** construct an identical request with key ID header B, **keeping the signature signed by A**. Only one variable differs from the positive control.
+3. **Fixed clock:** injecting `Clock` prevents tests from failing accidentally as real wall-clock time advances.
+4. **Independent nonces between tests:** reset the store or use a fresh nonce per case. If you send positive first and negative second with the same nonce to the same store, the negative case may be blocked by replay instead of wrong key.
+5. **Registry contains both A and B:** confirms the test checks wrong key selection rather than failing simply because B is missing from the registry.
+6. **Verify full evidence:** assert `401`, no principal set, controller not invoked, and zero business mutations.
 
-Đối với test dùng cùng một request object để “tamper header”, phải lưu chữ ký lúc đầu và **không gọi signer lại** sau khi thay key ID. Nếu signer được gọi lại với key B, request có thể trở nên hợp lệ và test không còn là bài kiểm tra tampering.
+For tests mutating the same request object to "tamper the header," capture the initial signature first and **do not invoke the signer again** after swapping key ID. If the signer is re-invoked with key B, the request may become valid and cease to test tampering.
 
-## 7. Helper ký request độc lập với Spring Security
+## 7. Request-signing helper independent of Spring Security
 
-Một test signer nhỏ dùng JDK giúp tạo positive control và các ca tamper có chủ đích. Đoạn mã dưới đây mô phỏng chính xác hợp đồng sáu dòng ở phần 3, dùng bytes của body để tính SHA-256 rồi Base64 HMAC-SHA-256:
+A small JDK-based test signer generates both the positive control and intentional tampering cases. The code below implements the exact six-line contract from section 3, computing SHA-256 over body bytes and Base64 HMAC-SHA-256:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -235,22 +235,22 @@ public final class HmacTestSigner {
 }
 ```
 
-Các `secret` trong ví dụ là test-only bytes, không phải shared secret production. `String.join` không thêm LF cuối. Với test không có body, dùng `new byte[0]` thay cho `null`, vì SHA-256 của body rỗng cũng là một digest có giá trị xác định.
+The `secret` values in the example are test-only bytes, not production shared secrets. `String.join` appends no trailing LF. For bodyless tests, pass `new byte[0]` instead of `null`, since SHA-256 of an empty body has a well-defined digest.
 
-**Hạn chế quan trọng:** signer và verifier không nên chỉ dùng chung một canonicalizer chưa kiểm chứng. Nếu cùng mắc một lỗi normalize URI, test integration có thể vẫn xanh. Hãy bổ sung **test vector độc lập** có canonical bytes/expected HMAC đã xác nhận để phát hiện lỗi đó.
+**Important limitation:** signer and verifier should not rely solely on sharing a single unverified canonicalizer. If both share a URI normalization bug, integration tests can still pass. Add **independent test vectors** with confirmed canonical bytes/expected HMAC to expose such defects.
 
-Khi API có signed headers khác, hãy mở rộng cả signer, test vector và verifier theo contract thật, không copy signer sáu dòng này rồi xem như đã bảo vệ mọi field.
+When an API includes additional signed headers, extend the signer, test vectors, and verifier per the real contract rather than copying this six-line signer and assuming every field is protected.
 
-## 8. Verifier mẫu: tra đúng key, không fallback
+## 8. Sample verifier: look up exact key, no fallback
 
-Để minh họa test ở tầng unit, giả định registry có API trả key **đang được phép dùng**:
+To illustrate unit-level testing, assume the registry exposes an API returning keys **currently permitted for use**:
 
 ```java
 import java.util.Optional;
 
 public interface HmacKeyRegistry {
-    // Phải kiểm tra trạng thái active/retiring allowed/revoked,
-    // client/tenant mapping và version theo policy.
+    // Must check active/retiring allowed/revoked status,
+    // client/tenant mapping, and version per policy.
     Optional<UsableHmacKey> findUsable(String keyId);
 }
 
@@ -268,7 +268,7 @@ public record UsableHmacKey(
 public record VerifiedHmacClient(String clientId, String tenantId) {}
 ```
 
-Một verifier đơn giản tập trung **chỉ vào key lookup và MAC**, phần timestamp/nonce nằm ở tầng authentication provider phía sau:
+A simple verifier focused **strictly on key lookup and MAC**, leaving timestamp/nonce to a downstream authentication provider layer:
 
 ```java
 import java.security.GeneralSecurityException;
@@ -296,7 +296,7 @@ public final class HmacKeyIdVerifier {
             throw new BadCredentialsException("Invalid HMAC credentials");
         }
 
-        // Chính xác một lần lookup theo key ID từ request.
+        // Exactly one lookup using the request's key ID.
         UsableHmacKey key = registry.findUsable(keyId)
                 .orElseThrow(() -> new BadCredentialsException(
                         "Invalid HMAC credentials"));
@@ -313,8 +313,8 @@ public final class HmacKeyIdVerifier {
         }
 
         try {
-            // HmacTestSigner chỉ đại diện cách dựng canonical bytes;
-            // trong production phải dùng canonicalizer/verifier riêng.
+            // HmacTestSigner merely represents how canonical bytes are built;
+            // production must use an independent canonicalizer/verifier.
             String expectedBase64 = HmacTestSigner.sign(
                     key.secret(), method, rawPathAndQuery,
                     keyId, timestamp, nonce, body);
@@ -325,7 +325,7 @@ public final class HmacKeyIdVerifier {
                         "Invalid HMAC credentials");
             }
         } catch (GeneralSecurityException ex) {
-            // Lỗi crypto provider khác với credential sai.
+            // Crypto provider errors differ from invalid credentials.
             throw new IllegalStateException(
                     "Unable to compute HMAC", ex);
         }
@@ -335,15 +335,15 @@ public final class HmacKeyIdVerifier {
 }
 ```
 
-**Đây là verifier phục vụ minh họa test, không phải implementation production hoàn chỉnh.** Nó chưa parse HTTP header đa giá trị, chưa chặn replay, chưa kiểm tra timeout hoặc handle exception hạ tầng theo chính sách, và gọi `HmacTestSigner` để tránh lặp mã. Implementation thực tế phải dùng một canonicalizer được đặc tả độc lập và không để việc test dùng chung hàm che giấu bug.
+**This verifier is for test illustration, not a complete production implementation.** It does not parse multi-value HTTP headers, block replay, check timeouts, or handle infrastructure exceptions per policy, and it calls `HmacTestSigner` to avoid duplicating code. A real implementation must use an independently specified canonicalizer so test code sharing does not mask bugs.
 
-Điều cần quan sát: verifier chỉ tra `registry.findUsable(keyId)`, tính MAC bằng secret của record trả về, rồi lấy `clientId/tenantId` từ record **sau khi chữ ký đã khớp**. Nếu không tìm thấy record hoặc MAC sai, không có đường code nào “thử tất cả keys”.
+Observe that the verifier only queries `registry.findUsable(keyId)`, computes the MAC with the returned record's secret, and extracts `clientId/tenantId` from that record **after the signature matches**. If no record is found or the MAC fails, no code path "tries all keys."
 
-`MessageDigest.isEqual` là lựa chọn phù hợp hơn so chuỗi MAC thủ công vì hạn chế rò rỉ thời gian theo nội dung. Tuy nhiên, sự khác biệt thời gian giữa lookup tồn tại và lookup không tồn tại vẫn có thể tạo oracle ở cấp request; phần 12 bàn về biện pháp giảm thiểu.
+`MessageDigest.isEqual` is preferred over manual MAC string comparison because it limits content-dependent timing leaks. However, timing differences between an existing-key lookup and a missing-key lookup can still create a request-level oracle; section 12 covers mitigations.
 
-## 9. Unit test: đúng ID thành công, sai ID bị từ chối
+## 9. Unit test: right ID succeeds, wrong ID is rejected
 
-Một `Map` in-memory là đủ cho test thuần verifier. Test fixture này giả định Java 17+, JUnit 5 và AssertJ:
+An in-memory `Map` suffices for pure verifier tests. This test fixture assumes Java 17+, JUnit 5, and AssertJ:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -399,7 +399,7 @@ class WrongKeyIdUnitTest {
         String signatureSignedByA = HmacTestSigner.sign(
                 A_SECRET, METHOD, TARGET, A_ID, TIMESTAMP, nonce, BODY);
 
-        // Chỉ sửa X-Key-Id: A -> B; KHÔNG tính lại chữ ký.
+        // Alter only X-Key-Id: A -> B; DO NOT recompute signature.
         assertThrows(BadCredentialsException.class, () -> verifier.verify(
                 B_ID, signatureSignedByA,
                 METHOD, TARGET, TIMESTAMP, nonce, BODY));
@@ -419,24 +419,24 @@ class WrongKeyIdUnitTest {
 }
 ```
 
-Test này chỉ kiểm tra MAC và mapping key → client theo verifier mẫu; timestamp và nonce được coi là input canonical, **chưa được xác nhận freshness**. Chúng phải được kiểm tra thêm trong test provider/integration. Bộ ba test giúp phân biệt positive control, wrong ID có trong registry và unknown ID không tồn tại.
+This test only checks MAC and key → client mapping in the sample verifier; timestamp and nonce are treated as canonical inputs and **not yet checked for freshness**. They must be tested further in provider/integration tests. The trio of tests separates the positive control, wrong ID present in the registry, and unknown ID not in the registry.
 
-### 9.1. Một test khẳng định không fallback key
+### 9.1. A test asserting no key fallback
 
-Với mock/spy `HmacKeyRegistry`, test được giao nên assert **lookup đúng một key**:
+With a mock/spy `HmacKeyRegistry`, the test should assert **a lookup for exactly one key**:
 
 ```java
-// Pseudocode Mockito: registry có cả key A và B.
+// Mockito pseudocode: registry holds both key A and B.
 verify(registrySpy, times(1)).findUsable("fulfillment-v1");
 verify(registrySpy, never()).findUsable("reporting-v2");
 verifyNoMoreInteractions(registrySpy);
 ```
 
-Đây là phần bổ sung cho `wrongButExistingKeyId...` khi thay registry in-memory bằng Mockito spy. Không dùng assertion này với chính instance `registry` thường nếu chưa biến nó thành spy. Tùy thiết kế cache, đếm lookup ở tầng key resolver đúng semantics; test cần bảo đảm không có đường fallback dù MAC không khớp.
+This extends `wrongButExistingKeyId...` when replacing the in-memory registry with a Mockito spy. Do not run this assertion on a plain `registry` instance unless it has been wrapped as a spy. Depending on cache design, count lookups at the key-resolver layer with accurate semantics; tests must ensure no fallback path exists even on MAC mismatch.
 
-## 10. Integration test Spring MVC bằng MockMvc
+## 10. Spring MVC integration test with MockMvc
 
-Unit test không chứng minh `X-Key-Id` được HTTP filter parse đúng, Spring Security chain chạy thật, controller không được gọi, hoặc lỗi được trả đúng HTTP status. Với Spring MVC, dùng:
+Unit tests do not prove that `X-Key-Id` is parsed properly by the HTTP filter, that the real Spring Security chain executes, that the controller is not called, or that errors return the expected HTTP status. In Spring MVC, use:
 
 ```java
 @SpringBootTest
@@ -444,10 +444,10 @@ Unit test không chứng minh `X-Key-Id` được HTTP filter parse đúng, Spri
 class WrongKeyIdMvcTest {
     @Autowired MockMvc mockMvc;
 
-    // Fixture: inject Clock.fixed(...) vào HMAC verifier;
-    // registry chứa hai test keys A/B ACTIVE;
-    // nonce store được reset hoặc namespace riêng từng test;
-    // orderCommandService là spy để kiểm tra side effect.
+    // Fixture: inject Clock.fixed(...) into HMAC verifier;
+    // registry contains two ACTIVE test keys A/B;
+    // nonce store is reset or namespaced per test;
+    // orderCommandService is a spy to verify zero side effects.
 
     @Test
     void changingKeyIdAfterSigningReturns401AndDoesNotCreateOrder()
@@ -462,7 +462,7 @@ class WrongKeyIdMvcTest {
                 A_SECRET, "POST", target, A_ID, timestamp, nonce, body);
 
         mockMvc.perform(post(target)
-                .header("X-Key-Id", B_ID) // key ID bị sửa sau ký
+                .header("X-Key-Id", B_ID) // key ID altered after signing
                 .header("X-Timestamp", timestamp)
                 .header("X-Nonce", nonce)
                 .header("X-Signature", signature)
@@ -475,21 +475,21 @@ class WrongKeyIdMvcTest {
 }
 ```
 
-Đây là ví dụ **test fixture minh họa**: `A_ID`, `B_ID`, `A_SECRET`, `orderCommandService` là các field/helper phải khai báo trong test class thực tế; `createOrder(...)` đại diện API của service ứng dụng, không phải Spring API. Có thể thay spy bằng kiểm tra database/test-event queue không có side effect. Để test thực sự đi qua HMAC verifier, không dùng `addFilters = false` và không dùng `@WithMockUser` để gắn sẵn authentication.
+This is an **illustrative test fixture** example: `A_ID`, `B_ID`, `A_SECRET`, and `orderCommandService` must be declared in the actual test class; `createOrder(...)` represents an application service API, not a Spring API. The spy can be replaced with database/test-event-queue checks confirming no side effects. To ensure the test actually traverses the HMAC verifier, do not set `addFilters = false` and do not pre-populate authentication with `@WithMockUser`.
 
-**Điều kiện không được bỏ qua:** nếu timestamp thật của server khác `2026-11-28T03:15:00Z`, test có thể `401` chỉ vì hết hạn. Phải inject `Clock.fixed(Instant.parse("2026-11-28T03:15:00Z"), ZoneOffset.UTC)` hoặc dùng một timestamp được tạo theo injected clock. Nonce phải mới và store phải ở trạng thái được kiểm soát.
+**Mandatory condition:** if the server's real clock differs from `2026-11-28T03:15:00Z`, the test may return `401` solely from expiry. Inject `Clock.fixed(Instant.parse("2026-11-28T03:15:00Z"), ZoneOffset.UTC)` or generate a timestamp matching the injected clock. The nonce must be fresh and the store in a controlled state.
 
-### 10.1. Thêm positive control trong cùng lớp integration
+### 10.1. Add a positive control in the same integration class
 
-Để chứng minh `401` của negative case không phải do security chain bị cấu hình sai, thêm một test **header A + signature A** với nonce khác, đòi kết quả authorization phù hợp. Ví dụ, nếu `partner-reporting` chỉ có `ORDER_READ`, hãy dùng `GET` endpoint yêu cầu `ORDER_READ` cho positive control, **không** dùng `POST` cần `ORDER_CREATE` rồi mong `201`.
+To prove the negative case's `401` is not due to a misconfigured security chain, add a **header A + signature A** test with a different nonce, expecting the appropriate authorization outcome. For instance, if `partner-reporting` only holds `ORDER_READ`, use a `GET` endpoint requiring `ORDER_READ` for the positive control, **not** a `POST` requiring `ORDER_CREATE` while expecting `201`.
 
-Một negative test key ID B trên `POST` có thể trả `401` đúng dù client A thiếu quyền POST; nhưng positive control chỉ có ý nghĩa nếu endpoint và authority cho phép request hợp lệ đi qua.
+A negative wrong-key-ID-B test on `POST` might return `401` properly even if client A lacks POST permission; however, a positive control is only meaningful if the endpoint and authorities permit a valid request to succeed.
 
-## 11. WebFlux: kiểm thử với WebTestClient
+## 11. WebFlux: testing with WebTestClient
 
-Spring WebFlux dùng `WebFilter`/`AuthenticationWebFilter`, `ReactiveAuthenticationManager` và Reactor `Context` thay cho Servlet `OncePerRequestFilter`. Test nên dùng `WebTestClient` và bảo đảm security chain thật được chạy.
+Spring WebFlux uses `WebFilter`/`AuthenticationWebFilter`, `ReactiveAuthenticationManager`, and Reactor `Context` instead of a Servlet `OncePerRequestFilter`. Tests should use `WebTestClient` and ensure the real security chain executes.
 
-Ví dụ:
+Example:
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -521,15 +521,15 @@ class WrongKeyIdWebFluxTest {
 }
 ```
 
-Tương tự MVC, snippet dùng các hằng/fixtures test cần được khai báo trong lớp và `Clock` phải được cố định theo timestamp. Nếu stack HTTP/ngữ nghĩa body của test client chuyển đổi bytes so với cách signer tạo digest, test có thể fail do body mismatch; hãy xác nhận body gửi thật là **cùng mảng bytes** đã ký và không bị transform.
+As with MVC, the snippet relies on test constants/fixtures declared in the class, and `Clock` must be fixed to match the timestamp. If the HTTP stack or test client body semantics transform bytes differently from how the signer computed the digest, the test may fail from body mismatch; confirm the actual transmitted body is the **exact same byte array** that was signed, untransformed.
 
-Trong reactive verifier, key registry và nonce store nên có API non-blocking hoặc được cô lập khỏi event-loop nếu bắt buộc dùng thư viện blocking. Không gọi `Mono.block()` hoặc `subscribe()` thủ công trong `WebFilter`. Sai key ID vẫn phải kết thúc publisher bằng authentication failure; không cho downstream chạy trong lúc verifier chưa hoàn tất.
+In a reactive verifier, the key registry and nonce store should expose non-blocking APIs or be isolated off the event loop if a blocking library is unavoidable. Never call `Mono.block()` or manual `subscribe()` inside a `WebFilter`. A wrong key ID must still terminate the publisher with an authentication failure; never allow downstream execution while verification is incomplete.
 
-Với `@WebFluxTest` dạng slice, cần import/cấu hình `SecurityWebFilterChain`, converter/manager và test registry phù hợp; một test không gắn chain HMAC không kiểm thử được logic yêu cầu.
+With sliced `@WebFluxTest`, import/configure `SecurityWebFilterChain`, the converter/manager, and a suitable test registry; a test without the HMAC chain attached does not test the required logic.
 
-## 12. Key enumeration và khác biệt thời gian lỗi
+## 12. Key enumeration and error timing differences
 
-Nếu response cho key ID không tồn tại khác response cho signature sai, attacker có thể dò danh sách key ID đang hoạt động. Vì vậy nên sử dụng **cùng thông điệp lỗi công khai** cho các tình huống credentials không hợp lệ:
+If the response for a non-existent key ID differs from that for a bad signature, an attacker can enumerate active key IDs. Therefore, return the **same public error message** across invalid-credential scenarios:
 
 ```json
 {
@@ -538,200 +538,200 @@ Nếu response cho key ID không tồn tại khác response cho signature sai, a
 }
 ```
 
-Nhưng response body giống nhau **chưa đủ** để loại bỏ mọi side channel:
+However, identical response bodies **are not enough** to eliminate all side channels:
 
-- Lookup ID không tồn tại có thể trả về ngay, còn ID tồn tại dẫn tới bước HMAC; thời gian phản hồi có thể khác.
-- Một nhánh có thể phát sinh thêm header hoặc cookie, hoặc dùng status khác, tạo sự khác biệt có thể quan sát.
-- Lỗi tra key có thể bị log verbatim vào response và vô tình tiết lộ trạng thái key.
-- Rate limit có thể áp dụng khác nhau cho key ID có/không có thật.
+- Looking up a non-existent ID may return immediately, whereas an existing ID proceeds to HMAC computation; response latencies may differ.
+- One branch might emit extra headers or cookies, or use another status code, creating observable differences.
+- Key-lookup errors logged verbatim into responses can inadvertently leak key state.
+- Rate limits might apply differently to real vs. non-existent key IDs.
 
-Hướng giảm thiểu tùy threat model: giới hạn lưu lượng tại edge, kiểm soát số lần thử, thống nhất phản hồi `401` và headers, sanitize lỗi, quan sát chênh lệch độ trễ. Hệ thống có yêu cầu chống enumeration cao có thể cân nhắc làm công việc mật mã giả với một dummy key không gắn client khi ID không tồn tại để giảm chênh lệch rõ rệt, nhưng **không được** dùng dummy key để xác thực và không thể hứa timing hoàn toàn đồng nhất qua mạng.
+Mitigations depend on the threat model: edge rate limiting, attempt throttling, uniform `401` responses and headers, error sanitization, and latency discrepancy monitoring. High-assurance systems against enumeration may consider performing dummy cryptographic work with an unbound dummy key when an ID does not exist to reduce obvious differences, though **never** authenticate with a dummy key and note that perfectly uniform network timing cannot be guaranteed.
 
-Test nên so sánh response **status, cấu trúc JSON, mã công khai, header nhạy cảm** giữa `unknown key ID` và `known key ID + bad MAC`. Kiểm thử timing cần thực hiện với nhiều mẫu và phân tích thống kê, không viết assertion cứng kiểu “chênh dưới 1 ms” trên CI thường vì máy chạy có jitter.
+Tests should compare response **status, JSON structure, public code, and sensitive headers** between `unknown key ID` and `known key ID + bad MAC`. Timing tests require multiple samples and statistical analysis; avoid brittle assertions like "difference under 1 ms" on shared CI runners subject to jitter.
 
-## 13. Key rotation, revocation và wrong key ID test
+## 13. Key rotation, revocation, and wrong key ID tests
 
-Hai key version của cùng client có thể cùng hợp lệ trong giai đoạn overlap:
+Two key versions belonging to the same client can both be valid during an overlap window:
 
 ```text
 reporting-v1 -> partner-reporting / tenant-a / RETIRING (allowed)
 reporting-v2 -> partner-reporting / tenant-a / ACTIVE
 ```
 
-Ma trận rotation nên bao gồm:
+The rotation matrix should cover:
 
-| Request | Khi overlap cho phép v1 | Sau khi revoke v1 |
+| Request | While overlap allows v1 | After v1 is revoked |
 | --- | --- | --- |
-| ID v1, signature tính bằng secret v1 | Có thể xác thực nếu policy cho phép | `401` |
-| ID v2, signature tính bằng secret v2 | Xác thực bình thường | Xác thực bình thường |
-| ID v1, signature bằng secret v2 | `401` | `401` |
-| ID v2, signature bằng secret v1 | `401` | `401` |
-| ID không tồn tại, signature bằng bất kỳ secret | `401` | `401` |
+| ID v1, signature computed with secret v1 | May authenticate if policy permits | `401` |
+| ID v2, signature computed with secret v2 | Authenticates normally | Authenticates normally |
+| ID v1, signature with secret v2 | `401` | `401` |
+| ID v2, signature with secret v1 | `401` | `401` |
+| Non-existent ID, signature with any secret | `401` | `401` |
 
-Khi key bị revoke, verifier phải kiểm tra trạng thái hiện tại theo policy và cache invalidation. Một `Mac` object hay bản secret cache được khởi tạo trước đó **không được bypass** việc kiểm tra revocation. Với bài test, cố định thời gian và thay state của registry để xác nhận thời điểm chuyển hiệu lực.
+When a key is revoked, the verifier must check current state per policy and cache invalidation rules. A previously initialized `Mac` object or cached secret **must not bypass** revocation checks. In tests, freeze time and mutate registry state to confirm the exact effective transition point.
 
-Nếu v1 và v2 cùng ánh xạ tới một client, các request hợp lệ phải tạo cùng `clientId` và authorities hiện hành; không tạo một client mới chỉ vì key ID đổi. Đừng trả key version nào đã tồn tại trong error response ngoài vì làm lộ cấu trúc rotation.
+If v1 and v2 map to the same client, valid requests must produce the same `clientId` and current authorities; do not synthesize a separate client just because the key ID changed. Never return which key versions exist in external error responses, as that leaks rotation structure.
 
-### 13.1. Race giữa lookup và thu hồi
+### 13.1. Race between lookup and revocation
 
-Trong hệ thống phân tán, request có thể bắt đầu trước lúc revoke nhưng kết thúc sau. Cần quy định **thời điểm hiệu lực** và giới hạn cache consistency: request nào được phép hoàn tất, revocation phải được phản ánh trong khoảng bao lâu và điều gì xảy ra khi registry tạm lỗi.
+In distributed systems, a request may begin before revocation and finish afterward. Specify the **effective cutoff time** and cache consistency bounds: which in-flight requests may complete, how quickly revocation must propagate, and what happens if the registry temporarily fails.
 
-Test concurrency không nên giả định có linearizability toàn hệ thống nếu contract/registry chưa cam kết. Nhưng phải chứng minh: sau điểm revocation có hiệu lực theo thiết kế, request mới không thể xác thực bằng key cũ; khi registry unavailable phải fail closed thay vì sử dụng một key vô thời hạn.
+Concurrency tests should not assume global linearizability unless the contract/registry guarantees it. They must prove, however, that once revocation takes effect per design, new requests cannot authenticate with the old key; and when the registry is unavailable, fail closed rather than using a key indefinitely.
 
-## 14. Parser và duplicate `X-Key-Id`
+## 14. Parser and duplicate `X-Key-Id`
 
-HTTP header name so khớp không phân biệt chữ hoa/thường, nhưng **giá trị key ID** nên là định danh opaque với canonicalization được quy định rõ; thông thường so **đúng giá trị**, không tự lowercase, trim hoặc decode lại tùy tiện.
+HTTP header names are matched case-insensitively, whereas the **key ID value** should be an opaque identifier with explicitly specified canonicalization; typically match **the exact value**, without arbitrary lowercasing, trimming, or re-decoding.
 
-Các ca cần test:
+Cases to test:
 
-| Header client gửi | Kỳ vọng theo policy chặt |
+| Client-sent header | Expectation under strict policy |
 | --- | --- |
-| Không có `X-Key-Id` | `401` |
-| `X-Key-Id:` rỗng | `401` |
-| `X-Key-Id: reporting-v2` | Tra đúng `reporting-v2` |
-| `x-key-id: reporting-v2` | Cùng tên header HTTP, tra đúng giá trị |
-| `X-Key-Id: REPORTING-V2` | Khác `reporting-v2` nếu ID case-sensitive |
-| Hai header `X-Key-Id` khác giá trị | Reject, không chọn cái đầu/cuối tùy ý |
-| Header gộp thành `reporting-v2, fulfillment-v1` | Reject nếu contract chỉ cho một ID |
-| ID quá dài/không thuộc charset cho phép | Reject trước registry |
-| ID có Unicode không được hợp đồng cho phép | Reject, không normalize ngầm |
-| ID có CR/LF hoặc ký tự điều khiển | HTTP parser/validator phải reject; không ghi nguyên vào log |
+| Missing `X-Key-Id` | `401` |
+| Empty `X-Key-Id:` | `401` |
+| `X-Key-Id: reporting-v2` | Look up exact `reporting-v2` |
+| `x-key-id: reporting-v2` | Same HTTP header name, look up exact value |
+| `X-Key-Id: REPORTING-V2` | Differs from `reporting-v2` if ID is case-sensitive |
+| Two `X-Key-Id` headers with different values | Reject, never pick first or last arbitrarily |
+| Merged header `reporting-v2, fulfillment-v1` | Reject if contract allows only a single ID |
+| Oversized ID / disallowed charset | Reject before registry lookup |
+| ID containing Unicode disallowed by contract | Reject, do not normalize silently |
+| ID containing CR/LF or control characters | HTTP parser/validator must reject; never log verbatim |
 
-Trong Servlet, `request.getHeader("X-Key-Id")` có thể chỉ trả một giá trị; khi contract yêu cầu chính xác **một** giá trị, dùng `getHeaders(...)` và kiểm tra số lượng/định dạng phù hợp. WebFlux có thể dùng `exchange.getRequest().getHeaders().get("X-Key-Id")` để kiểm tra danh sách. Cả hai đều phải xem xét cách gateway gộp/split headers trước khi tới backend.
+In Servlets, `request.getHeader("X-Key-Id")` may return only a single value; when the contract demands **exactly one** value, use `getHeaders(...)` and validate count and format. WebFlux can inspect the list via `exchange.getRequest().getHeaders().get("X-Key-Id")`. Both must account for how gateways merge or split headers before reaching the backend.
 
-Không thể trông cậy mã ứng dụng nhìn thấy mọi malformed HTTP header, vì gateway hoặc container có thể đã loại bỏ request trước khi filter chạy. Cần kiểm thử parser/edge theo đường mạng thật.
+Do not assume application code will see every malformed HTTP header, because a gateway or servlet container may reject the request before the filter executes. Test parser/edge behavior over a real network path.
 
-## 15. Kiểm thử gateway/proxy và signed key ID
+## 15. Testing gateways/proxies and signed key IDs
 
-Giả sử client ký:
+Suppose the client signs:
 
 ```text
 POST /public-api/orders?source=partner
 X-Key-Id: reporting-v2
 ```
 
-Gateway rewrite thành:
+The gateway rewrites to:
 
 ```text
 POST /integrations/orders?source=partner
 X-Key-Id: reporting-v2
 ```
 
-Ngay cả khi key ID đúng, signature có thể thất bại nếu client ký **external request-target** còn backend canonicalize **internal request-target**. Vì thế test wrong key ID phải có **positive control qua cùng gateway** để chứng minh canonical contract end-to-end đã đúng.
+Even with the right key ID, the signature can fail if the client signs the **external request-target** while the backend canonicalizes the **internal request-target**. Thus, a wrong key ID test needs a **positive control through the same gateway** to prove the end-to-end canonical contract is aligned.
 
-Các biến thể cần thử:
+Variants to test:
 
-- Gateway giữ nguyên `X-Key-Id` nhưng rewrite path/Host: HMAC phải xác minh theo hợp đồng ký đã xác định, không thử nhiều canonical variants ngầm.
-- Gateway loại `X-Key-Id` khi HTTP/1.1 `Connection: X-Key-Id`: backend từ chối request thiếu evidence, không fallback.
-- Gateway gộp duplicate headers hoặc thay casing tên header: parser phải xử lý tên đúng semantics và từ chối giá trị mơ hồ.
-- HTTP/1.1 ↔ HTTP/2/HTTP/3: hop-by-hop headers thay đổi, nhưng key ID thuộc bằng chứng ứng dụng bắt buộc phải nhất quán hoặc request bị từ chối.
-- Nếu gateway **tự xác minh HMAC** rồi chuyển danh tính nội bộ: backend chỉ được tin một assertion đã được gateway bảo vệ, không tin `X-Verified-Client` client tự điền.
+- Gateway preserves `X-Key-Id` while rewriting path/Host: HMAC must verify against the defined signing contract, without silently trying multiple canonical variants.
+- Gateway strips `X-Key-Id` due to HTTP/1.1 `Connection: X-Key-Id`: backend rejects the request missing evidence, no fallback.
+- Gateway merges duplicate headers or changes header-name casing: parser handles name semantics properly and rejects ambiguous values.
+- HTTP/1.1 ↔ HTTP/2/HTTP/3: hop-by-hop headers change, yet application-evidence key ID must remain consistent or the request is rejected.
+- If the gateway **verifies HMAC itself** and forwards internal identity: the backend must trust only a gateway-protected assertion, never a client-populated `X-Verified-Client`.
 
-**Không log** shared secret, raw signature, body nhạy cảm hay canonical request đầy đủ để debug. Dùng request ID/trace ID, route key, contract version và reason code nội bộ có kiểm soát.
+**Never log** shared secrets, raw signatures, sensitive bodies, or full canonical requests for debugging. Use request ID/trace ID, route key, contract version, and controlled internal reason codes.
 
-## 16. Kiểm thử không bypass authentication/authorization
+## 16. Testing against authentication/authorization bypass
 
-Một wrong-key-ID test chỉ assert `401` là cần thiết nhưng **chưa đủ**. Phải xác nhận:
+A wrong-key-ID test that only asserts `401` is necessary but **insufficient**. Confirm that:
 
-1. HMAC verifier đã thực sự chạy, không phải request bị chặn bởi route mismatch hoặc một authentication scheme khác.
-2. `Authentication` đã xác thực không được tạo và không đặt principal của A/B vào `SecurityContext`.
-3. Business service, repository và message publisher không phát sinh side effect.
-4. Nonce không bị claim khi MAC chưa khớp, nếu pipeline xác minh MAC trước khi claim nonce theo thiết kế.
-5. Registry không tìm hoặc thử các key khác ngoài key ID được khai báo.
-6. Audit event ghi `auth.failure` với `client_ref=unknown`, không dùng key ID chưa xác minh như danh tính.
-7. Không rò secret, expected MAC, danh sách key hợp lệ hoặc lý do chi tiết ở response.
-8. Một request **ký đúng** theo key B vẫn được xác thực thành B; nếu B thiếu quyền trên tenant A thì `403` hoặc `404` theo authorization policy, không “nâng” B thành A.
+1. The HMAC verifier actually ran, rather than the request failing on a route mismatch or a different authentication scheme.
+2. No authenticated `Authentication` was constructed and neither A nor B's principal was placed into `SecurityContext`.
+3. Business services, repositories, and message publishers produced zero side effects.
+4. The nonce was not claimed when the MAC mismatched, if the pipeline verifies MAC before reserving the nonce by design.
+5. The registry did not search or try keys other than the declared key ID.
+6. Audit events record `auth.failure` with `client_ref=unknown`, never treating an unverified key ID as identity.
+7. Responses leak no secrets, expected MACs, valid key lists, or granular failure details.
+8. A request **validly signed** under key B still authenticates as B; if B lacks permission on tenant A, return `403` or `404` per authorization policy without "promoting" B to A.
 
-### 16.1. Tránh để wrong-key test bị che bởi nonce replay
+### 16.1. Avoid letting nonce replay mask a wrong-key test
 
-Nếu test gửi request hợp lệ rồi thay key ID và dùng **cùng nonce**, tùy thiết kế scope nonce, lần sau có thể bị từ chối vì replay trước khi bạn chứng minh bug lựa chọn key. Sử dụng **nonce mới** cho negative test, hoặc assert riêng thứ tự các bước: MAC mismatch không được ghi nonce.
+If a test sends a valid request and then alters the key ID while reusing the **same nonce**, depending on nonce scoping, the second request may be rejected for replay before proving key-selection behavior. Use a **fresh nonce** for the negative test, or separately assert step ordering: a MAC mismatch must not record the nonce.
 
-Nonce store phải hỗ trợ thao tác **insert-if-absent nguyên tử** với TTL bao phủ cửa sổ timestamp, đặc biệt khi server có nhiều instance. Test concurrency gửi cùng nonce với chữ ký đúng cần xác nhận nhiều nhất một request được chấp nhận; đây là bài test chống replay, **khác** test key ID sai.
+The nonce store must support an **atomic insert-if-absent** operation with a TTL covering the timestamp window, especially with multiple server instances. A concurrency test sending the same nonce with a valid signature must confirm at most one request succeeds; that is an anti-replay test, **distinct** from a wrong key ID test.
 
-### 16.2. Tách authentication với authorization
+### 16.2. Separating authentication from authorization
 
-Hai trường hợp:
+Two scenarios:
 
 ```text
 Case A:
   Header key ID = fulfillment-v1
-  Signature     = tính bằng reporting-v2
-  Outcome       = 401 (không xác thực được)
+  Signature     = computed with reporting-v2
+  Outcome       = 401 (unauthenticated)
 
 Case B:
   Header key ID = fulfillment-v1
-  Signature     = tính đúng bằng fulfillment-v1
+  Signature     = validly computed with fulfillment-v1
   Principal     = partner-fulfillment / tenant-b
-  Request       = đọc đơn hàng tenant-a
-  Outcome       = 403 hoặc 404 (xác thực đúng, không có quyền)
+  Request       = read tenant-a order
+  Outcome       = 403 or 404 (authenticated, unauthorized)
 ```
 
-Nếu test Case B lại mong `401`, bài test đang trộn xác thực với phân quyền và có thể che lấp bug: một client đúng chữ ký nhưng truy cập chéo tenant không phải do key ID sai.
+If a test for Case B expects `401`, it conflates authentication with authorization and may hide a bug: a validly signed client performing cross-tenant access is not a wrong key ID failure.
 
-## 17. Ma trận test tổng hợp và tiêu chí hoàn thành
+## 17. Comprehensive test matrix and completion criteria
 
-| # | Case | Kỳ vọng | Điều cần assert thêm |
+| # | Case | Expectation | Additional assertions |
 | --- | --- | --- | --- |
-| 1 | Đúng key ID, đúng MAC | Auth success | Principal chính xác; nonce được claim |
-| 2 | ID B có thật, MAC được ký bằng A | `401` | Không principal A/B, không side effect |
-| 3 | ID không tồn tại, MAC ký bằng A | `401` | Không fallback, không lộ key list |
-| 4 | Thiếu/blank key ID | `401` | Không chọn default key |
-| 5 | ID quá dài/sai cú pháp | `401` theo contract | Không chạy tra registry tốn kém |
-| 6 | Header `X-Key-Id` trùng/mâu thuẫn | Reject | Không tùy ý chọn một ID |
-| 7 | Key A bị revoke | `401` | Không dùng secret cache cũ |
-| 8 | Key đang trong overlap | Thành công nếu policy cho phép | Đúng clientId/tenantId hiện tại |
-| 9 | ID v1, MAC ký bằng v2 | `401` | Không fallback sang version khác |
-| 10 | Registry unavailable | Lỗi server/fail closed | Không chấp nhận request, có alert hạ tầng |
-| 11 | Signature sai nhưng header tự khai client A | `401` | Audit không gắn A như verified client |
-| 12 | B ký đúng nhưng gọi tài nguyên tenant A | `403/404` | Không lộ dữ liệu tenant A |
-| 13 | MAC sai, timestamp và nonce hợp lệ | `401` | Đúng nhánh MAC/key, không bị lỗi freshness che |
-| 14 | Nonce lặp với MAC đúng | `401` | Atomic anti-replay, không side effect lần hai |
-| 15 | Key ID qua gateway/proxy | Đúng contract hoặc reject | Không tin header nội bộ client tự gửi |
-| 16 | Response unknown ID vs known ID/bad MAC | Cùng lỗi công khai | Không key enumeration dễ dàng |
+| 1 | Correct key ID, valid MAC | Auth success | Accurate principal; nonce claimed |
+| 2 | Existing ID B, MAC signed by A | `401` | Neither A/B principal, no side effects |
+| 3 | Non-existent ID, MAC signed by A | `401` | No fallback, no key list leak |
+| 4 | Missing/blank key ID | `401` | No default key selected |
+| 5 | Oversized/malformed ID | `401` per contract | No expensive registry query |
+| 6 | Duplicate/conflicting `X-Key-Id` headers | Reject | Never pick one arbitrarily |
+| 7 | Key A revoked | `401` | Never use stale cached secret |
+| 8 | Key in overlap window | Succeeds if policy permits | Correct current clientId/tenantId |
+| 9 | ID v1, MAC signed with v2 | `401` | No fallback to another version |
+| 10 | Registry unavailable | Server error / fail closed | Request never accepted, infra alert emitted |
+| 11 | Invalid signature, header claims client A | `401` | Audit does not attribute A as verified client |
+| 12 | B validly signed, calling tenant A resource | `403/404` | No tenant A data leaked |
+| 13 | Bad MAC, valid timestamp and nonce | `401` | Hits MAC/key branch, not masked by freshness error |
+| 14 | Repeated nonce with valid MAC | `401` | Atomic anti-replay, no second side effect |
+| 15 | Key ID across gateway/proxy | Follows contract or rejects | Never trusts client-sent internal headers |
+| 16 | Response for unknown ID vs. known ID/bad MAC | Identical public error | No easy key enumeration |
 
-**Definition of done** cho bài Wrong key ID test: có positive control; có negative cho ID tồn tại và ID không tồn tại; timestamp/nonce/body được kiểm soát; xác minh security chain thật; bảo đảm không có principal/side effect; không fallback key; có test rotation và key revocation; có E2E proxy nếu hệ thống triển khai qua gateway.
+**Definition of done** for Wrong key ID testing: includes a positive control; covers both existing and non-existent wrong IDs; controls timestamp/nonce/body; verifies the real security chain; guarantees no principal and no side effects; enforces zero key fallback; tests rotation and revocation; and includes E2E proxy tests if deployed behind a gateway.
 
-## 18. Bài thực hành
+## 18. Practice exercise
 
-Giả sử API gồm:
+Suppose the API includes:
 
-- `GET /integrations/orders/{id}` yêu cầu `ORDER_READ`.
-- `POST /integrations/orders` yêu cầu `ORDER_CREATE`.
-- `partner-reporting` thuộc `tenant-a`, có `ORDER_READ`, key `reporting-v2`.
-- `partner-fulfillment` thuộc `tenant-b`, có `ORDER_READ` và `ORDER_CREATE`, key `fulfillment-v1`.
+- `GET /integrations/orders/{id}` requiring `ORDER_READ`.
+- `POST /integrations/orders` requiring `ORDER_CREATE`.
+- `partner-reporting` in `tenant-a`, with `ORDER_READ`, key `reporting-v2`.
+- `partner-fulfillment` in `tenant-b`, with `ORDER_READ` and `ORDER_CREATE`, key `fulfillment-v1`.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Xác định canonical contract và test vector có key ID, timestamp, nonce và digest body.
-2. Viết signer test độc lập theo contract, tạo positive control với `reporting-v2` và endpoint GET có quyền phù hợp.
-3. Ký bằng A nhưng gửi `X-Key-Id: fulfillment-v1`, giữ nguyên mọi signed fields khác và dùng nonce mới. Khẳng định `401`.
-4. Thử `X-Key-Id: unknown` cùng chữ ký A. Assert không có default/fallback key.
-5. Viết các ca thiếu, duplicate, format sai, uppercase value, đã hết hạn/revoked và rotation overlap.
-6. Với `MockMvc`/`WebTestClient`, bảo đảm filter chain thật được gắn; assert request không tạo side effect và audit không gắn verified client cho MAC sai.
-7. Tạo case `fulfillment-v1` ký đúng nhưng truy cập order `tenant-a`, khẳng định từ chối authorization độc lập với HMAC.
-8. Gửi positive/negative qua gateway thực để phân biệt lỗi key ID với canonical mismatch do rewrite URI/header.
-9. Kiểm tra public error không phân biệt ID tồn tại/không tồn tại, nội bộ có request ID và reason code phù hợp để điều tra.
+1. Define the canonical contract and test vectors with key ID, timestamp, nonce, and body digest.
+2. Implement an independent test signer following the contract, creating a positive control with `reporting-v2` and a GET endpoint with matching permissions.
+3. Sign with A yet send `X-Key-Id: fulfillment-v1`, keeping all other signed fields identical and using a fresh nonce. Assert `401`.
+4. Test `X-Key-Id: unknown` with A's signature. Assert no default/fallback key.
+5. Write cases for missing, duplicate, malformed, uppercase value, expired/revoked, and rotation overlap.
+6. With `MockMvc`/`WebTestClient`, ensure the real filter chain is attached; assert zero side effects and that audits never attach a verified client on an invalid MAC.
+7. Add a case where `fulfillment-v1` signs validly yet accesses a `tenant-a` order, asserting authorization denial independent of HMAC.
+8. Send positive/negative cases through a real gateway to distinguish key ID errors from canonical mismatches caused by URI/header rewrites.
+9. Verify public errors do not distinguish existing vs. non-existent IDs, while internal logs carry request ID and an appropriate reason code for investigation.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. Vì sao không thể coi `X-Key-Id` là danh tính client đã xác thực?** Vì nó do client khai báo và có thể giả mạo. Chỉ sau khi MAC cùng policy key/freshness hợp lệ mới dùng registry xác lập principal.
+**1. Why can `X-Key-Id` not be treated as an authenticated client identity?** Because it is client-supplied and can be spoofed. Only after the MAC, key policy, and freshness checks pass should the registry establish the principal.
 
-**2. Nếu ký bằng key A rồi đổi header thành key B nhưng tính lại signature bằng key B thì còn là wrong-key-ID test không?** Không. Đó có thể là một request hoàn toàn hợp lệ của B; để test tamper phải **giữ MAC đã ký bằng A**.
+**2. If you sign with key A, change the header to key B, and recompute the signature with key B, is that still a wrong-key-ID test?** No. That can be a completely valid request from B; to test tampering, you must **keep the MAC signed by A**.
 
-**3. Vì sao cần positive control trước negative test?** Để xác nhận contract, test clock, nonce fixture, security chain và endpoint đã cấu hình đúng. Nếu tất cả request đều bị `401`, test sai key sẽ xanh giả.
+**3. Why is a positive control needed before a negative test?** To confirm the contract, test clock, nonce fixture, security chain, and endpoint are configured properly. If all requests return `401`, wrong-key tests produce false greens.
 
-**4. Có nên thử mọi key khi request gửi key ID sai?** Không nếu contract yêu cầu key ID tường minh. Phải dùng đúng key được tra và còn hiệu lực; không fallback hoặc dùng key đã revoke.
+**4. Should the server try every key when a request sends the wrong key ID?** No, if the contract requires an explicit key ID. It must use only the looked-up, valid key; never fall back or accept revoked keys.
 
-**5. Vì sao response unknown ID và known ID/bad signature nên giống nhau?** Để hạn chế kẻ tấn công dùng API dò key ID đang tồn tại. Nội bộ vẫn có reason code có kiểm soát.
+**5. Why should responses for unknown ID and known ID/bad signature be identical?** To limit attackers from probing the API to enumerate existing key IDs. Internal telemetry still records controlled reason codes.
 
-**6. Vì sao key registry unavailable khác key ID không tồn tại?** Không thể xác minh trạng thái secret là lỗi hạ tầng; hệ thống phải fail closed và trả lỗi server phù hợp, không đoán một default key.
+**6. Why does key registry unavailable differ from key ID not found?** Inability to verify secret status is an infrastructure failure; the system must fail closed and return an appropriate server error rather than guessing a default key.
 
-**7. HMAC theo key B hợp lệ nhưng truy cập tenant A trả `401` hay `403`?** Thông thường đã xác thực thành B, sau đó bị `403` hoặc `404` theo policy tài nguyên; không phải lỗi wrong key ID.
+**7. Does a valid HMAC under key B accessing tenant A return `401` or `403`?** Normally it authenticates as B and then receives `403` or `404` per resource policy; it is not a wrong key ID error.
 
-**8. Timestamp hết hạn có làm wrong-key-ID test đáng tin không?** Không. `401` có thể đến từ timestamp dù key lookup/MAC có bug; cần đồng hồ cố định và timestamp hợp lệ.
+**8. Does an expired timestamp make a wrong-key-ID test reliable?** No. A `401` could come from the timestamp even if key lookup/MAC has a bug; a fixed clock and valid timestamp are required.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-**Wrong key ID test** phải chứng minh rằng key ID và secret **không thể bị tráo đổi** để tạo ra một client đã xác thực. Hãy kiểm tra cả ID không tồn tại, ID có thật nhưng chữ ký dùng secret khác, ID bị sửa sau ký và key không còn được phép dùng. Với hợp đồng có key ID bắt buộc, server phải tra **đúng key version** và không fallback sang những secret khác.
+A **Wrong key ID test** must prove that key IDs and secrets **cannot be swapped** to fabricate an authenticated client. Test non-existent IDs, existing IDs signed with another secret, IDs altered after signing, and keys no longer allowed for use. Under a contract requiring key ID, the server must look up the **exact key version** and never fall back to other secrets.
 
-Một test tốt không chỉ kiểm tra `401`: nó kiểm soát timestamp/nonce, có positive control, chứng minh không cấp principal và không có side effect, kiểm tra key lifecycle, phân biệt `401` với `403`, không lộ danh sách key và có ca qua gateway/proxy. Xác thực HMAC đúng là điều kiện để tạo danh tính đáng tin; **authorization** và ràng buộc tenant vẫn là bước kiểm tra riêng sau đó.
+A strong test goes beyond checking `401`: it controls timestamp/nonce, includes a positive control, proves no principal is issued and zero side effects occur, tests key lifecycle, separates `401` from `403`, avoids leaking key inventories, and tests across gateways/proxies. Correct HMAC authentication establishes a trusted identity; **authorization** and tenant binding remain separate checks downstream.

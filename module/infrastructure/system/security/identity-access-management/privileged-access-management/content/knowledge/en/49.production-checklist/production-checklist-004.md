@@ -1,328 +1,328 @@
-# Checklist production: Đã bật least privilege
+# Production Checklist: Least Privilege Enabled
 
-## 1. Mục đích của hạng mục nghiệm thu
+## 1. Purpose of the Acceptance Item
 
-**Least privilege** là nguyên tắc chỉ cấp cho một danh tính những quyền cần thiết để thực hiện nhiệm vụ đã được cho phép, trên đúng tài nguyên, trong đúng điều kiện và thời gian cần dùng. Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), nguyên tắc này phải áp dụng cả cho người quản trị, tài khoản dịch vụ, tác vụ tự động và các thành phần vận hành chính PAM.
+**Least privilege** is the principle of granting an identity only the permissions necessary to perform an authorized task, on the right resources, under the right conditions, and for the required duration. In Privileged Access Management (PAM), this principle must apply to administrators, service accounts, automated tasks, and PAM's own operational components.
 
-Câu “đã bật least privilege” không có nghĩa chỉ cần bật một lựa chọn trong sản phẩm. Đây là kết luận cần có bằng chứng: công việc hợp lệ vẫn thực hiện được, các thao tác ngoài nhiệm vụ bị chặn và những đường cấp quyền có thể làm mất giới hạn đó đã được xem xét.
+"Least privilege enabled" does not mean toggling a single option in a product. It is an evidence-backed conclusion: legitimate work still succeeds, out-of-duty actions are blocked, and permission-granting paths that could undermine those boundaries have been examined.
 
-Một cấu hình có thể trông rất chặt nhưng vẫn không đạt yêu cầu. Ví dụ, tài khoản trực ca chỉ được phép khởi động lại một dịch vụ, nhưng lại có quyền sửa tệp cấu hình chạy bằng tài khoản quản trị. Người đó có thể biến quyền sửa cấu hình thành một đường thực thi với đặc quyền cao hơn. Vì vậy, nghiệm thu phải nhìn vào **khả năng thực tế mà danh tính có thể đạt được**, không chỉ tên vai trò hoặc số lượng quyền trong một màn hình.
+A configuration can look very tight yet still fail requirements. For example, an on-call account is only permitted to restart a single service, yet holds write access to a configuration file executed under an admin account. That user can turn config modification into an execution path with higher privilege. Acceptance must therefore evaluate **actual achievable capability**, not just role names or permission counts on one screen.
 
-Hạng mục này trả lời bốn câu hỏi:
+This item answers four questions:
 
-1. Danh tính nào được làm công việc gì?
-2. Quyền đó tác động đến tài nguyên và môi trường nào?
-3. Quyền tồn tại bao lâu, được cấp và thu hồi bằng cách nào?
-4. Bằng chứng nào cho thấy giới hạn thực sự được thực thi trên đường truy cập production?
+1. Which identity is allowed to perform which job?
+2. Which resources and environments do those permissions affect?
+3. How long do permissions exist, and how are they granted and revoked?
+4. What evidence shows boundaries are actually enforced on production access paths?
 
-Bài học tập trung vào kiểm tra và bàn giao trạng thái sẵn sàng của least privilege. Việc kiểm kê tài khoản, quản lý credential, JIT/JEA, giám sát phiên và ứng phó sự cố là các cơ chế hỗ trợ để kết luận này có thể duy trì trong vận hành.
+This lesson focuses on verifying and handing over least privilege readiness. Account inventory, credential management, JIT/JEA, session monitoring, and incident response are supporting mechanisms enabling this conclusion to hold in operations.
 
-## 2. Điều kiện PASS phải được thống nhất trước
+## 2. PASS Conditions Must Be Agreed Upfront
 
-### 2.1. Đơn vị kiểm tra không chỉ là tài khoản
+### 2.1. The Unit of Verification Is Not Just an Account
 
-Đơn vị kiểm tra hữu ích là một quan hệ:
+A useful unit of verification is a relationship:
 
-> Danh tính → nhiệm vụ → quyền được phép → tài nguyên → điều kiện sử dụng → thời hạn → bằng chứng.
+> Identity → duty → allowed permissions → resource → usage conditions → duration → evidence.
 
-Ví dụ, “kỹ sư vận hành được xử lý sự cố” còn quá rộng. Một phát biểu có thể nghiệm thu được là:
+For example, "operations engineers handle incidents" is too broad. An acceptable, testable statement is:
 
-> Nhóm trực ca của dịch vụ thanh toán được khởi động lại đúng dịch vụ đã chỉ định trên nhóm máy production được duyệt, trong cửa sổ kích hoạt đặc quyền có thời hạn, thông qua đường PAM được kiểm soát; không được sửa cấu hình thực thi, thay đổi chính sách cấp quyền hoặc truy cập dịch vụ khác.
+> The payment service on-call team may restart only the designated service on the approved production host group, within a time-bound privilege activation window, through the controlled PAM path; they may not edit execution configs, alter authorization policies, or access other services.
 
-Phát biểu này chưa thay thế cấu hình kỹ thuật, nhưng tạo được cơ sở để đối chiếu quyền và thiết kế kiểm thử.
+This statement does not replace technical configuration, but it establishes a baseline to reconcile permissions and design tests.
 
-### 2.2. Các điều kiện tối thiểu
+### 2.2. Minimum Conditions
 
-| Điều kiện | Cần chứng minh | Ví dụ chưa đủ để kết luận |
+| Condition | What Must Be Proven | Insufficient Basis for Conclusion |
 |---|---|---|
-| Đúng danh tính | Chủ sở hữu, mục đích và loại tài khoản rõ ràng | Tài khoản có tên “ops-limited” |
-| Đúng nhiệm vụ | Mỗi quyền có liên hệ với một công việc được duyệt | Sao chép quyền từ một quản trị viên lâu năm |
-| Đúng phạm vi | Quyền giới hạn theo tài nguyên, môi trường và đối tượng dữ liệu phù hợp | Chỉ kiểm tra tên nhóm mà bỏ qua tài nguyên thực tế |
-| Đúng thời gian | Quyền tạm thời hết hạn và quyền thường trực có lý do | Ticket có ngày kết thúc nhưng quyền không bị thu hồi |
-| Có thực thi | Thao tác ngoài phạm vi bị kiểm soát trên đường truy cập thực | Chỉ xem cấu hình mong muốn trong kho mã |
-| Có bằng chứng | Kết quả kiểm thử và cấu hình hiệu lực có thể đối chiếu | Ảnh chụp không có phiên bản hoặc thời điểm |
-| Có duy trì | Có người chịu trách nhiệm theo dõi thay đổi và ngoại lệ | Kiểm tra một lần rồi không rà soát lại |
+| Right identity | Clear owner, purpose, and account type | Account named "ops-limited" |
+| Right duty | Every permission maps to an approved task | Copying permissions from a veteran administrator |
+| Right scope | Permissions bounded to appropriate resources, environments, and data objects | Checking only group names while ignoring actual resources |
+| Right timing | Temporary access expires and standing access has justification | Ticket has an end date, yet permissions were never revoked |
+| Enforced | Out-of-scope actions are controlled on real access paths | Inspecting only desired state in a code repository |
+| Evidenced | Test results and effective configs can be cross-checked | Screenshots lacking versions or timestamps |
+| Maintained | Accountable owner monitors changes and exceptions | One-time check with no subsequent reviews |
 
-Không phải mọi danh tính đều phù hợp với cơ chế cấp quyền giống nhau. Người quản trị có thể dùng JIT; một tiến trình chạy liên tục có thể cần quyền thường trực hẹp, danh tính workload và credential được quản lý. Điều cần nghiệm thu là mức quyền phù hợp với nhiệm vụ, thay vì ép mọi trường hợp dùng cùng một cách cấp quyền.
+Not every identity fits the same provisioning mechanism. Administrators may use JIT; a continuously running process may need narrow standing permissions, workload identities, and managed credentials. Acceptance checks whether the privilege level fits the task, rather than forcing every case through one provisioning style.
 
-## 3. Chốt phạm vi và baseline quyền cần thiết
+## 3. Lock Scope and Necessary Permission Baseline
 
-### 3.1. Kiểm kê những nhóm danh tính liên quan
+### 3.1. Inventory Relevant Identity Groups
 
-Trong phạm vi triển khai, cần nhận diện tối thiểu:
+Within deployment scope, identify at minimum:
 
-- Người dùng thông thường có quyền quản trị cục bộ hoặc quyền nâng đặc quyền.
-- Tài khoản quản trị cá nhân và tài khoản dùng chung còn tồn tại.
-- Tài khoản dịch vụ, workload, agent, scheduler và job nền.
-- Pipeline triển khai, công cụ tự động hóa và tích hợp qua API.
-- Tài khoản của nhà cung cấp, nhà thầu và bên hỗ trợ từ xa.
-- Danh tính quản trị PAM, vault, broker, connector và hệ thống lưu bằng chứng.
-- Tài khoản khẩn cấp hoặc cơ chế break-glass được giữ lại.
+- Ordinary users holding local admin or elevation rights.
+- Personal admin accounts and remaining shared accounts.
+- Service accounts, workloads, agents, schedulers, and background jobs.
+- Deployment pipelines, automation tools, and API integrations.
+- Vendor, contractor, and remote support accounts.
+- Admin identities for PAM, vault, broker, connectors, and evidence storage.
+- Retained emergency accounts or break-glass mechanisms.
 
-Mỗi danh tính cần có chủ sở hữu chịu trách nhiệm về mục đích và quyền sử dụng. Với danh tính máy, chủ sở hữu thường là nhóm vận hành ứng dụng hoặc dịch vụ; không nên dùng việc “không có người đăng nhập trực tiếp” để bỏ qua trách nhiệm này.
+Each identity must have an owner accountable for its purpose and usage. For machine identities, the owner is typically the application or service operations team; "no interactive human login" should not excuse skipping accountability.
 
-Một tài khoản không xác định được chủ sở hữu không thể được mặc định là cần toàn bộ quyền hiện có. Cần đưa nó vào quy trình xác minh và quyết định xử lý, có xem xét phụ thuộc nghiệp vụ trước khi thay đổi.
+An unowned account cannot be assumed to need all its existing permissions. Put it through a verification and disposition workflow, assessing business dependencies before making changes.
 
-### 3.2. Lập ma trận nhiệm vụ và quyền
+### 3.2. Build a Task-to-Permission Matrix
 
-Ví dụ dưới đây là ma trận thiết kế cho một phạm vi giả định, không phải bộ quyền dùng chung cho mọi hệ thống:
+The example below is a design matrix for a hypothetical scope, not a universal permission set for all systems:
 
-| Danh tính hoặc vai trò | Nhiệm vụ hợp lệ | Phạm vi cho phép | Quyền phải loại trừ | Cách cấp |
+| Identity or Role | Valid Duty | Permitted Scope | Permissions to Exclude | Grant Mechanism |
 |---|---|---|---|---|
-| Nhân viên trực ca | Khởi động lại dịch vụ được giao | Đúng dịch vụ và nhóm máy đã duyệt | Sửa cấu hình thực thi, tạo người dùng, thay đổi policy | Kích hoạt có thời hạn qua PAM |
-| Người đọc báo cáo | Xem báo cáo vận hành | Tập dữ liệu báo cáo được chỉ định | Sửa dữ liệu nguồn, đọc credential, cấp quyền | Quyền đọc thường trực theo vai trò |
-| Workload xử lý thanh toán | Đọc và cập nhật dữ liệu phục vụ luồng xử lý | Đúng cơ sở dữ liệu, bảng hoặc giao diện cần dùng | Quản trị schema, tạo role, truy cập dữ liệu dịch vụ khác | Danh tính dịch vụ có quyền hẹp |
-| Pipeline triển khai | Triển khai bản phát hành đã duyệt | Đúng ứng dụng và môi trường đích | Sửa chính sách IAM chung, dùng quyền triển khai cho ứng dụng khác | Quyền triển khai theo ngữ cảnh và thời hạn phù hợp |
-| Nhà cung cấp | Chẩn đoán thành phần được hỗ trợ | Đúng tài sản và cửa sổ hỗ trợ | Truy cập ngang hệ thống, duy trì tài khoản sau hợp đồng | Cấp tạm, phê duyệt và giám sát |
-| Quản trị PAM | Vận hành thành phần PAM theo phân công | Thành phần và thao tác quản trị cần thiết | Tự duyệt mọi quyền, tự xóa toàn bộ bằng chứng giám sát | Phân tách trách nhiệm và quyền quản trị phù hợp |
+| On-call engineer | Restart assigned service | Only approved service and host group | Edit execution configs, create users, change policies | Time-bound activation via PAM |
+| Report reader | View operational reports | Designated reporting datasets | Modify source data, read credentials, grant permissions | Role-based standing read access |
+| Payment processing workload | Read and update flow data | Only required database, tables, or interfaces | Schema admin, role creation, access to other services' data | Narrow service identity |
+| Deployment pipeline | Deploy approved releases | Only target application and environment | Edit global IAM policies, use deploy rights for other apps | Contextual deployment rights with appropriate duration |
+| Vendor | Diagnose supported component | Only supported assets and support window | Lateral access across systems, retaining account post-contract | Temporary grant, approved and monitored |
+| PAM admin | Operate PAM components per assignment | Necessary admin components and actions | Self-approving all privileges, deleting all monitoring evidence | Appropriate separation of duties and admin rights |
 
-Quyền trong ma trận cần được ánh xạ thành quyền thực tế của từng nền tảng. “Khởi động lại dịch vụ” phải được kiểm tra cùng những quyền phụ trợ như sửa script, thay binary, thay đường dẫn tải thư viện hoặc thay cấu hình. “Triển khai ứng dụng” cũng cần xét khả năng bản triển khai sử dụng danh tính chạy ứng dụng để tiếp cận tài nguyên khác.
+Matrix permissions must map to actual platform permissions. "Restart service" must be inspected alongside auxiliary rights like editing scripts, replacing binaries, altering library load paths, or modifying configs. "Deploy application" must also examine whether deployment lets a user leverage the application's runtime identity to reach other resources.
 
-### 3.3. Phân biệt baseline với quan sát sử dụng
+### 3.3. Distinguish Baseline from Observed Usage
 
-Log sử dụng quyền giúp phát hiện quyền thừa, nhưng “không xuất hiện trong log gần đây” không tự động có nghĩa là không cần. Một quyền có thể chỉ dùng trong khôi phục sự cố, công việc theo tháng hoặc một nhánh nghiệp vụ ít xảy ra.
+Permission usage logs help uncover excess privileges, yet "not seen in recent logs" does not automatically mean unneeded. A permission might only be used during incident recovery, monthly jobs, or rare business paths.
 
-Ngược lại, quyền đang được dùng thường xuyên cũng không tự động là quyền hợp lệ. Có thể quy trình hiện tại đang phụ thuộc vào một quyền quá rộng hoặc một cách vận hành cần được thay đổi.
+Conversely, a frequently used permission is not automatically legitimate. Current workflows may simply be relying on overly broad access or an operational practice that needs to change.
 
-Baseline phải kết hợp yêu cầu nghiệp vụ, thiết kế kỹ thuật, lịch vận hành và bằng chứng quan sát. Mỗi quyền nhạy cảm cần có lý do đủ cụ thể để người khác có thể rà soát.
+The baseline must combine business needs, technical design, operational schedules, and observational evidence. Every sensitive permission needs a rationale specific enough for others to review.
 
-## 4. Kiểm tra quyền hiệu lực trên toàn bộ đường truy cập
+## 4. Check Effective Permissions Across All Access Paths
 
-### 4.1. Kiểm tra nhiều nguồn cấp quyền
+### 4.1. Inspect Multiple Permission Sources
 
-Một danh tính có thể nhận quyền từ nhiều nơi:
+An identity may acquire permissions from many places:
 
-- Gán trực tiếp cho tài khoản.
-- Nhóm, nhóm lồng nhau hoặc vai trò được kế thừa.
-- Vai trò liên kết từ hệ thống định danh.
-- Chính sách gắn với tài nguyên.
-- Cơ chế nâng quyền trên máy chủ hoặc trong ứng dụng.
-- Khả năng nhận, kích hoạt hoặc ủy quyền một vai trò khác.
-- Credential hoặc token của danh tính khác mà tài khoản có thể lấy được.
-- Phiên hoặc token đã cấp trước khi policy được thu hẹp.
+- Direct assignment to the account.
+- Groups, nested groups, or inherited roles.
+- Federated roles from identity systems.
+- Resource-attached policies.
+- Privilege elevation mechanisms on hosts or within apps.
+- Ability to assume, activate, or delegate another role.
+- Credentials or tokens of other identities retrievable by the account.
+- Sessions or tokens issued before policies were narrowed.
 
-Không nên cộng hoặc giao các danh sách quyền bằng một công thức chung rồi coi đó là kết quả chính xác cho mọi nền tảng. Cách đánh giá policy, điều kiện và quy tắc từ chối phụ thuộc hệ thống thực thi. Khi nghiệm thu phải dùng cơ chế đánh giá phù hợp và kiểm tra hành vi trên đường truy cập liên quan.
+Do not add or intersect permission lists using a generic formula and treat it as accurate for every platform. Policy evaluation, conditions, and deny rules depend on the enforcement system. Acceptance must use appropriate evaluation tools and verify behavior on relevant access paths.
 
-Nếu đã gỡ quyền quản trị trực tiếp nhưng người dùng vẫn ở một nhóm có cùng quyền, kết quả thực tế chưa thay đổi. Nếu đã thu hẹp vai trò trên PAM nhưng vẫn có credential truy cập trực tiếp tới máy đích, giới hạn của PAM có thể chưa bao phủ đường đó.
+Removing direct admin rights while leaving the user in a group holding the same rights changes nothing in practice. Narrowing roles in PAM while credentials allow direct access to the target machine means PAM limits may not cover that path.
 
-### 4.2. Xem xét khả năng tăng quyền gián tiếp
+### 4.2. Evaluate Indirect Privilege Escalation Paths
 
-Những quyền dưới đây có thể ảnh hưởng tới least privilege dù không mang tên “administrator”:
+The following capabilities can undermine least privilege even without "administrator" in the name:
 
-| Khả năng | Lý do cần xem xét |
+| Capability | Why It Needs Review |
 |---|---|
-| Sửa policy, gán role hoặc thay thành viên nhóm đặc quyền | Có thể tự tạo thêm quyền |
-| Đọc credential, private key hoặc token của tài khoản khác | Có thể chuyển sang danh tính có quyền cao hơn |
-| Sửa mã, script hoặc cấu hình được thực thi với đặc quyền cao | Có thể biến quyền ghi thành khả năng thực thi đặc quyền |
-| Thay danh tính chạy workload hoặc cấp cho workload một role khác | Có thể mở rộng phạm vi truy cập của mã đang chạy |
-| Chỉnh pipeline có quyền triển khai production | Có thể điều khiển nội dung được triển khai hoặc cách sử dụng credential |
-| Chỉnh cơ chế phê duyệt, thời hạn hoặc nhóm được kích hoạt JIT | Có thể làm mất giới hạn cấp quyền |
-| Thay hoặc xóa log mà chính danh tính đó tạo ra | Làm suy yếu khả năng phát hiện và truy vết lạm dụng |
+| Edit policies, assign roles, or change privileged group members | Can self-grant additional privileges |
+| Read credentials, private keys, or tokens of other accounts | Can pivot to higher-privileged identities |
+| Edit code, scripts, or configs executed with higher privileges | Can turn write access into privileged execution |
+| Change workload runtime identity or attach another role to it | Can expand access scope of running code |
+| Edit pipelines with production deployment permissions | Can control deployed code or how credentials are used |
+| Modify approvals, durations, or groups activatable via JIT | Can defeat provisioning boundaries |
+| Alter or delete logs generated by that same identity | Weakens detection and abuse traceability |
 
-Mục tiêu không phải coi mọi quyền ghi đều là đặc quyền quản trị. Mục tiêu là chỉ ra quan hệ giữa đối tượng được ghi, danh tính thực thi nó và tài nguyên mà danh tính đó có thể truy cập.
+The goal is not to treat every write permission as administrative privilege. The goal is to map relationships between the writable object, the identity executing it, and the resources that identity can reach.
 
-Ví dụ, quyền sửa một tệp tài liệu trong vùng riêng khác với quyền sửa script mà tác vụ hệ thống sẽ chạy. Cùng là quyền ghi, nhưng hậu quả đối với đặc quyền rất khác nhau.
+For instance, write access to a document in a private space differs from write access to a script executed by a system task. Both are write permissions, yet their privilege consequences differ sharply.
 
-### 4.3. Phân biệt quyền đủ điều kiện và quyền đang hoạt động
+### 4.3. Distinguish Eligible Rights from Active Rights
 
-Với Just-in-Time access (JIT), một người có thể đủ điều kiện kích hoạt vai trò nhưng chưa có quyền thực hiện tác vụ nhạy cảm. Cần kiểm tra cả hai trạng thái:
+With Just-in-Time access (JIT), someone may be eligible to activate a role without holding active permissions to perform sensitive tasks. Both states must be tested:
 
-1. Trước kích hoạt: tác vụ đặc quyền chưa được phép.
-2. Khi yêu cầu: danh tính, lý do, phạm vi, thời hạn và yêu cầu phê duyệt được kiểm tra.
-3. Sau kích hoạt: chỉ phạm vi đã duyệt được sử dụng.
-4. Khi hết hạn hoặc bị thu hồi: khả năng thực hiện tác vụ không tiếp tục tồn tại ngoài giới hạn đã thống nhất.
+1. Before activation: privileged task is not permitted.
+2. Upon request: identity, reason, scope, duration, and approvals are checked.
+3. After activation: only the approved scope can be used.
+4. Upon expiration or revocation: ability to perform the task does not persist beyond agreed limits.
 
-Không kết luận PASS chỉ vì yêu cầu kích hoạt đã có người duyệt. Phải kiểm tra quyền được cấp xuống đích, thời hạn hiệu lực và hành vi của các phiên đang tồn tại.
+Never mark PASS merely because an activation request was approved. Inspect permissions actually pushed to the target, effective lifetime, and behavior of existing sessions.
 
-Với Just Enough Administration (JEA), cần kiểm tra tập thao tác được ủy quyền và khả năng thoát khỏi giới hạn đó qua tham số, công cụ con, tệp thực thi hoặc những quyền phụ trợ. Một danh sách tên lệnh được phép chưa đủ nếu các lệnh đó có thể gọi thao tác tùy ý.
+With Just Enough Administration (JEA), inspect the delegated operation set and ways to break out via parameters, sub-tools, executables, or auxiliary rights. A list of allowed command names is insufficient if those commands can invoke arbitrary actions.
 
-## 5. Các điểm cần kiểm tra theo loại danh tính
+## 5. Checks by Identity Category
 
-### 5.1. Người quản trị và nhân sự trực ca
+### 5.1. Administrators and On-Call Personnel
 
-Tài khoản dùng hằng ngày và hoạt động quản trị cần được tổ chức sao cho việc sử dụng đặc quyền có thể nhận diện, giới hạn và truy vết. Phương án cụ thể có thể dùng danh tính quản trị riêng hoặc cơ chế kích hoạt vai trò theo chính sách của tổ chức.
+Daily-use accounts and administrative activity must be structured so privilege use is identifiable, bounded, and traceable. Specific designs may use separate admin identities or role activation mechanisms per organizational policy.
 
-Trước nghiệm thu cần xác nhận:
+Before acceptance, verify:
 
-- Không giữ quyền quản trị thường trực chỉ vì tài khoản từng tham gia triển khai.
-- Vai trò được cấp phù hợp với trách nhiệm hiện tại, không tích lũy theo lịch sử chuyển nhóm.
-- Quyền kích hoạt, quyền phê duyệt và quyền thay đổi chính sách có phân tách phù hợp.
-- Người dùng không thể dùng một đường đăng nhập khác để nhận lại toàn bộ quyền đã gỡ.
-- Tác vụ thường gặp được thực hiện bằng mức quyền dự kiến, tránh phát sinh thói quen dùng tài khoản khẩn cấp.
-- Việc xác thực mạnh và kiểm soát phiên hỗ trợ truy cập, nhưng không được dùng thay cho giới hạn quyền.
+- Standing admin rights are not kept simply because an account participated in initial setup.
+- Assigned roles match current responsibilities, rather than accumulating across historical team transfers.
+- Activation, approval, and policy-editing rights are appropriately separated.
+- Users cannot use an alternate login path to regain removed privileges.
+- Common tasks run at expected privilege levels, avoiding habits of falling back to emergency accounts.
+- Strong authentication and session controls support access, without substituting for permission limits.
 
-MFA làm tăng độ tin cậy của xác thực; nó không làm cho một vai trò quá rộng trở thành vai trò tối thiểu. Tương tự, ghi hình phiên giúp quan sát thao tác nhưng không thay thế việc ngăn thao tác ngoài phạm vi.
+MFA raises authentication assurance; it does not make an overly broad role minimal. Likewise, session recording observes actions without blocking out-of-scope commands.
 
-### 5.2. Tài khoản dịch vụ và workload
+### 5.2. Service Accounts and Workloads
 
-Least privilege cho danh tính máy cần gắn với luồng nghiệp vụ cụ thể. Một workload chỉ cần đọc báo cáo không nên được cấp quyền quản trị cơ sở dữ liệu để tránh phải phân tích quyền.
+Least privilege for machine identities must bind to specific business flows. A reporting workload should not receive database admin rights just to skip permission analysis.
 
-Các điểm cần đối chiếu:
+Items to reconcile:
 
-- Tài khoản chỉ phục vụ mục đích và phạm vi đã được xác định.
-- Không dùng chung một danh tính quyền rộng cho nhiều ứng dụng có nhu cầu khác nhau mà không có lý do và kiểm soát được duyệt.
-- Quyền lấy secret hoặc token được giới hạn tương ứng với workload cần dùng.
-- Quyền đọc secret không bao gồm tùy ý đọc credential quản trị của dịch vụ khác.
-- Credential không được phân phối rộng hơn phạm vi tiêu thụ hợp lệ.
-- Các phụ thuộc như health check, job định kỳ, khởi động và khôi phục có trong kịch bản kiểm thử.
-- Việc thay credential, cấp lại token và thu hồi danh tính có quy trình rõ ràng.
+- Accounts serve only defined purposes and scopes.
+- A broad identity is not shared across multiple apps with differing needs without justification and approved controls.
+- Secret or token retrieval permissions match what the workload needs.
+- Secret read rights do not allow arbitrarily reading other services' admin credentials.
+- Credentials are not distributed beyond valid consumers.
+- Dependencies like health checks, scheduled jobs, startup, and recovery are included in test scenarios.
+- Credential rotation, token re-issuance, and identity revocation follow clear procedures.
 
-Luân chuyển credential và least privilege giải quyết hai khía cạnh khác nhau. Luân chuyển một mật khẩu của tài khoản toàn quyền không tự thu hẹp quyền của tài khoản đó. Thu hẹp quyền cũng không giải quyết việc credential đã bị sao chép trái phép.
+Credential rotation and least privilege solve different problems. Rotating the password of an all-powerful account does not narrow its permissions. Narrowing permissions does not clean up an already leaked credential copy.
 
-### 5.3. Pipeline và tự động hóa
+### 5.3. Pipelines and Automation
 
-Pipeline có thể triển khai mã, cấp tài nguyên hoặc lấy credential; vì vậy nó thường là một đường ảnh hưởng lớn tới production.
+Pipelines can deploy code, provision resources, or fetch credentials, making them a major production-impact path.
 
-Cần kiểm tra quyền theo từng giai đoạn và ngữ cảnh. Một job kiểm tra mã không nhất thiết cần quyền triển khai. Một job triển khai một ứng dụng không nên mặc nhiên có quyền thay chính sách IAM của toàn bộ môi trường.
+Inspect permissions by stage and context. A code-linting job does not need deploy permissions. A job deploying one app should not implicitly hold permissions to alter IAM policies across the whole environment.
 
-Đồng thời, kiểm tra ai có thể sửa định nghĩa pipeline, thay biến chạy, đổi kho nguồn hoặc điều khiển artifact đầu vào. Nếu một người không có quyền quản trị trực tiếp nhưng có thể tùy ý thay job chạy với credential quản trị, quyền hiệu lực của người đó có thể rộng hơn ma trận ban đầu.
+Simultaneously check who can edit pipeline definitions, change runtime variables, swap source repos, or control input artifacts. If someone lacks direct admin rights yet can arbitrarily alter a job running with admin credentials, their effective access exceeds the original matrix.
 
-Không đưa credential production thật vào ví dụ, tài liệu nghiệm thu hoặc log của pipeline.
+Never place real production credentials in examples, acceptance docs, or pipeline logs.
 
-### 5.4. Nhà cung cấp và tài khoản khẩn cấp
+### 5.4. Vendors and Emergency Accounts
 
-Quyền nhà cung cấp cần có phạm vi hỗ trợ, người bảo trợ, cửa sổ truy cập và thời điểm kết thúc. Một phiên được giám sát nhưng truy cập được mọi máy trong mạng vẫn có thể vượt nhu cầu hỗ trợ.
+Vendor rights require support scope, sponsor, access windows, and end dates. A monitored session that reaches every host on the network still exceeds support needs.
 
-Break-glass là ngoại lệ có chủ đích cho tình huống khẩn cấp, không phải cách bù cho vai trò thường ngày bị thiết kế thiếu. Khi nghiệm thu cần ghi rõ:
+Break-glass is an intentional exception for emergencies, not a patch for poorly designed daily roles. Acceptance must document:
 
-- Trường hợp nào được phép sử dụng.
-- Ai có thể tiếp cận và ai được thông báo.
-- Phạm vi đặc quyền được giữ lại cùng lý do.
-- Cách ghi nhận sử dụng khi đường PAM thông thường không hoạt động.
-- Cách đóng quyền, xử lý credential và rà soát sau sử dụng.
+- Under what circumstances usage is allowed.
+- Who can access it and who gets notified.
+- Which privileges are retained and why.
+- How usage is recorded when normal PAM paths fail.
+- How access is closed, credentials handled, and post-use review done.
 
-Sự tồn tại của một tài khoản khẩn cấp quyền cao không tự động làm mọi kiểm soát least privilege thất bại. Tuy nhiên, không thể bỏ tài khoản đó khỏi phạm vi kiểm kê hoặc gọi toàn bộ môi trường là “không còn đặc quyền thường trực” nếu thực tế vẫn còn ngoại lệ như vậy.
+Having a high-privilege emergency account does not automatically fail all least privilege controls. However, that account cannot be excluded from inventory, nor can the whole environment be called "zero standing privilege" while such exceptions exist.
 
-## 6. Thiết kế bộ kiểm thử nghiệm thu
+## 6. Designing Acceptance Tests
 
-### 6.1. Có cả kiểm thử cho phép và kiểm thử từ chối
+### 6.1. Include Both Allow Tests and Deny Tests
 
-Chỉ kiểm tra người dùng không làm được thao tác nguy hiểm có thể dẫn đến một cấu hình chặn luôn công việc hợp lệ. Chỉ kiểm tra công việc hợp lệ chạy thành công lại có thể bỏ sót quyền vượt phạm vi.
+Testing only that dangerous actions fail can leave a configuration that breaks legitimate work. Testing only that legitimate work succeeds can miss out-of-scope permissions.
 
-Bộ kiểm thử cần có hai phía:
+The test suite needs both sides:
 
-- **Kiểm thử cho phép:** tác vụ đã được duyệt hoàn thành với đúng danh tính, đúng đường truy cập và mức quyền dự kiến.
-- **Kiểm thử từ chối:** thao tác ngoài nhiệm vụ hoặc ngoài điều kiện không tạo ra thay đổi trái phép.
+- **Allow tests:** approved tasks succeed using the expected identity, access path, and privilege level.
+- **Deny tests:** out-of-duty or out-of-condition actions produce no unauthorized changes.
 
-Kết quả bị từ chối phải được xác minh ở đúng lớp. Một yêu cầu lỗi vì sai mật khẩu, mất mạng hoặc sai tên tài nguyên không chứng minh được policy phân quyền đã chặn nó. Cần phân biệt lỗi xác thực, lỗi kết nối, lỗi tham số và quyết định cấp quyền.
+Denials must be verified at the right layer. A request failing due to wrong password, network drop, or typo in resource name does not prove authorization policy blocked it. Distinguish auth failures, connectivity errors, parameter errors, and authorization decisions.
 
-### 6.2. Ví dụ bộ kiểm thử cho nhân viên trực ca
+### 6.2. Example Test Suite for On-Call Engineers
 
-Giả sử vai trò trực ca được phép khởi động lại dịch vụ thanh toán A trong một nhóm máy đã duyệt, với phiên kích hoạt đặc quyền tạm thời.
+Suppose the on-call role is permitted to restart payment service A on an approved host group during a temporary privileged activation.
 
-| Mã | Kịch bản | Kết quả mong đợi | Bằng chứng cần giữ |
+| ID | Scenario | Expected Result | Evidence to Retain |
 |---|---|---|---|
-| LP-01 | Thực hiện thao tác trước khi kích hoạt | Không có quyền khởi động lại | Danh tính, trạng thái chưa kích hoạt, quyết định từ chối |
-| LP-02 | Kích hoạt đúng vai trò qua quy trình được duyệt | Cấp đúng phạm vi và thời hạn | Yêu cầu, phê duyệt nếu áp dụng, role và thời điểm hiệu lực |
-| LP-03 | Khởi động lại dịch vụ A trên máy thuộc phạm vi | Hoàn thành theo quy trình vận hành | Sự kiện thao tác, tài nguyên đích, kết quả dịch vụ |
-| LP-04 | Thao tác với dịch vụ B ngoài phạm vi | Bị từ chối, không thay đổi dịch vụ B | Quyết định cấp quyền và trạng thái đích |
-| LP-05 | Tạo người dùng hoặc gán thêm quyền | Bị từ chối | Sự kiện và kiểm tra không có đối tượng hoặc quyền mới |
-| LP-06 | Sửa script hoặc cấu hình thực thi đặc quyền ngoài nhiệm vụ | Bị từ chối | Phạm vi tệp được kiểm tra và trạng thái sau thử |
-| LP-07 | Kích hoạt hết hạn rồi thực hiện tác vụ mới | Không còn quyền thực hiện | Thời điểm hết hạn, thử lại, kết quả |
-| LP-08 | Thu hồi sớm khi còn phiên đang hoạt động | Hành vi phù hợp yêu cầu thu hồi đã thống nhất | Thời điểm thu hồi, phiên/token liên quan, kết quả thử lại |
-| LP-09 | Dùng đường truy cập trực tiếp ngoài PAM | Không đạt được đặc quyền bị giới hạn | Đường truy cập đã kiểm tra và kết quả tại đích |
+| LP-01 | Perform action prior to activation | No permission to restart | Identity, inactive status, deny decision |
+| LP-02 | Activate right role via approved workflow | Right scope and duration granted | Request, approval if applicable, role, and effective timestamps |
+| LP-03 | Restart service A on in-scope host | Completes per runbook | Action event, target resource, service outcome |
+| LP-04 | Act on out-of-scope service B | Denied, no changes to service B | Authorization decision and target state |
+| LP-05 | Create user or assign extra rights | Denied | Event and check confirming no new object or grant |
+| LP-06 | Edit scripts or privileged execution configs outside duty | Denied | Inspected file scope and post-test state |
+| LP-07 | Activation expires, then attempt new task | Permission no longer available | Expiration timestamp, retry, result |
+| LP-08 | Early revocation while session is active | Behavior matches agreed revocation requirements | Revocation timestamp, session/token IDs, retry result |
+| LP-09 | Use direct access path outside PAM | Restricted privileges not attainable | Tested path and target outcome |
 
-Kịch bản cụ thể phải được thực hiện trong phạm vi kiểm thử đã được phép. Với thao tác có thể gây gián đoạn, ưu tiên môi trường tương đương để kiểm tra đầy đủ, sau đó xác minh trên production bằng phương thức phù hợp với quy trình thay đổi. Không thử phá hoại một tài nguyên thật chỉ để có bằng chứng “đã kiểm tra”.
+Specific scenarios must execute within approved test scopes. For potentially disruptive actions, prefer equivalent staging environments for full testing, then verify in production using change-approved methods. Never damage a real resource just to get "tested" evidence.
 
-Kết quả tại môi trường thử nghiệm không tự động đại diện cho production nếu cấu hình, gán nhóm, danh tính hoặc đường truy cập khác nhau. Hồ sơ nghiệm thu cần chỉ ra phần nào đã được kiểm tra ở đâu và cách xác nhận cấu hình tương ứng.
+Staging results do not automatically represent production if configs, group memberships, identities, or access paths differ. Acceptance records must specify what was tested where and how production configuration alignment was verified.
 
-### 6.3. Kiểm thử danh tính dịch vụ
+### 6.3. Testing Service Identities
 
-Với workload xử lý thanh toán, các kịch bản có thể gồm:
+For the payment processing workload, scenarios may include:
 
-1. Chạy một luồng nghiệp vụ hợp lệ với dữ liệu thử đã được phép.
-2. Xác nhận workload chỉ lấy được secret hoặc token cần thiết.
-3. Thử truy cập đối tượng ngoài phạm vi bằng danh tính kiểm thử tương ứng.
-4. Xác nhận không có quyền tạo role, cấp quyền hoặc quản trị cấu trúc ngoài nhiệm vụ.
-5. Kiểm tra job định kỳ và đường khởi động lại để phát hiện phụ thuộc bị bỏ sót.
-6. Kiểm tra hành vi khi quyền hoặc credential bị thu hồi theo quy trình.
+1. Run a valid business flow with approved test data.
+2. Confirm the workload retrieves only required secrets or tokens.
+3. Attempt to access out-of-scope objects using the corresponding test identity.
+4. Confirm no rights to create roles, grant permissions, or alter schemas outside duty.
+5. Check scheduled jobs and restart flows to catch missed dependencies.
+6. Test behavior when permissions or credentials are revoked per process.
 
-Không dùng một tài khoản quản trị để chạy hộ luồng nghiệp vụ rồi ghi nhận workload đã PASS. Bằng chứng phải chỉ ra danh tính thực sự được sử dụng.
+Never run a business flow under an admin account and mark the workload PASS. Evidence must reflect the actual identity used.
 
-## 7. Xác minh hết hạn, thu hồi và phiên đang tồn tại
+## 7. Verifying Expiration, Revocation, and Existing Sessions
 
-Đây là điểm thường bị bỏ sót khi đánh dấu checklist. Thu hẹp policy hoặc hết hạn một lần kích hoạt không luôn đồng nghĩa mọi khả năng truy cập hiện tại biến mất tức thì.
+This is frequently overlooked when checking boxes. Narrowing a policy or expiring an activation does not always make existing access vanish instantly.
 
-Cần xem xét riêng:
+Inspect separately:
 
-| Thành phần | Câu hỏi nghiệm thu |
+| Component | Acceptance Question |
 |---|---|
-| Quyền gán | Quyền hoặc tư cách kích hoạt đã được gỡ đúng nơi chưa? |
-| Token đã cấp | Token có tiếp tục được chấp nhận không, trong bao lâu và với phạm vi nào? |
-| Phiên đang mở | Phiên có còn thực hiện được thao tác đặc quyền sau thu hồi không? |
-| Credential đã biết | Có cần thay credential hoặc chặn đường truy cập dùng credential cũ không? |
-| Cache cấp quyền | Có độ trễ cập nhật quyền tại ứng dụng hoặc máy đích không? |
-| Quyền tại đích | Có bản sao role, nhóm cục bộ hoặc cấu hình khác còn hiệu lực không? |
+| Permission assignment | Have the assignment or activation eligibility been removed in the right places? |
+| Issued tokens | Are tokens still accepted, for how long, and for what scope? |
+| Open sessions | Can open sessions still run privileged commands after revocation? |
+| Known credentials | Must credentials be rotated or credential-based paths blocked? |
+| Authorization cache | Is there permission refresh lag on apps or target hosts? |
+| Target permissions | Do local role copies, local groups, or other configs remain active? |
 
-Thiết kế cần xác định yêu cầu thu hồi cho từng đường truy cập. Nếu một thành phần chỉ áp dụng quyền mới ở lần đăng nhập tiếp theo, phải ghi nhận điều đó và đánh giá xem có đáp ứng yêu cầu production hay không. Nếu cần kết thúc phiên hoặc vô hiệu hóa token bổ sung, đây phải là một phần của quy trình, không được giả định đã có.
+Design must specify revocation requirements per access path. If a component refreshes permissions only on next login, record that behavior and evaluate whether it meets production requirements. If extra session termination or token invalidation is needed, make it part of the procedure rather than assuming it happens automatically.
 
-Trong kiểm thử thu hồi, cần đo ít nhất thời điểm yêu cầu thu hồi và thời điểm thao tác thử lại không còn được phép. Phân biệt một yêu cầu đang thực thi với một yêu cầu mới sau thu hồi; khả năng hủy công việc đang chạy phụ thuộc hệ thống và thiết kế tác vụ.
+In revocation tests, measure at least the revocation request time and the time when retried operations are denied. Distinguish an in-flight request from a new request post-revocation; canceling running tasks depends on platform and job design.
 
-Không tự đưa ra một cam kết chung như “mọi quyền bị thu hồi ngay lập tức”. Cam kết phải bám vào hành vi đã kiểm tra và giới hạn thực tế của từng thành phần.
+Never make blanket claims like "all rights are revoked immediately." Commitments must rely on tested behavior and actual component limits.
 
-## 8. Triển khai thu hẹp quyền có kiểm soát
+## 8. Controlled Rollout of Privilege Reduction
 
-### 8.1. Trình tự áp dụng
+### 8.1. Sequencing
 
-Một trình tự triển khai phù hợp có thể gồm:
+A sound rollout sequence may include:
 
-1. Chốt danh tính, tài nguyên và phiên bản baseline.
-2. Đối chiếu quyền hiện có với các nhiệm vụ đã được duyệt.
-3. Thiết kế vai trò hẹp, cơ chế cấp tạm và các ngoại lệ cần giữ.
-4. Kiểm thử trên môi trường phù hợp, gồm cả luồng ít xảy ra.
-5. Áp dụng theo nhóm nhỏ hoặc từng phạm vi có thể theo dõi.
-6. Xác minh quyền hiệu lực và vận hành nghiệp vụ sau thay đổi.
-7. Gỡ các đường cấp quyền cũ khi đường mới đã sẵn sàng theo kế hoạch.
-8. Hoàn tất bằng chứng và bàn giao trách nhiệm theo dõi.
+1. Lock identities, resources, and baseline version.
+2. Reconcile existing rights against approved duties.
+3. Design narrow roles, temporary grants, and retained exceptions.
+4. Test in appropriate environments, including rare flows.
+5. Apply to small groups or observable scopes.
+6. Verify effective permissions and business operations post-change.
+7. Remove legacy grant paths once new paths are ready per plan.
+8. Finalize evidence and hand over monitoring accountability.
 
-Giai đoạn chuyển tiếp có thể tồn tại đồng thời quyền cũ và quyền mới. Khi đó, một kiểm thử từ chối có thể bị quyền cũ làm mất hiệu lực. Phải ghi rõ trạng thái chuyển tiếp và chỉ chốt hạng mục khi cấu hình cuối cùng đã được xác minh.
+During transitions, old and new permissions may coexist. During that time, negative tests can fail due to lingering old rights. Record transitional states clearly and close the item only once the final configuration is verified.
 
-### 8.2. Theo dõi tác động nghiệp vụ
+### 8.2. Monitoring Business Impact
 
-Các tín hiệu cần quan sát gồm lỗi cấp quyền của ứng dụng, tác vụ nền thất bại, hàng đợi chậm xử lý, job khôi phục không chạy được và yêu cầu hỗ trợ tăng bất thường.
+Signals to watch include app authorization errors, failed background tasks, queue backlogs, failing recovery jobs, and spikes in support tickets.
 
-Một lỗi sau thu hẹp quyền cần được phân tích theo thao tác, danh tính và tài nguyên. Không nên lập tức khôi phục vai trò quản trị rộng chỉ vì một tác vụ thất bại. Có thể nguyên nhân là thiếu một quyền hẹp hợp lệ, sai phạm vi tài nguyên hoặc ứng dụng đang dùng nhầm danh tính.
+Analyze post-tightening failures by action, identity, and resource. Do not immediately restore broad admin roles just because one job failed. The root cause may be a single missing narrow permission, wrong resource scope, or an app using the wrong identity.
 
-Nếu phải khôi phục quyền để bảo đảm dịch vụ, cần gắn thay đổi đó với sự cố, chủ sở hữu, thời hạn và kế hoạch khắc phục. Sau khi khôi phục, kết luận nghiệm thu trước đó phải được xem xét lại theo cấu hình mới.
+If restoring permissions is necessary to protect service availability, tie that change to an incident, owner, expiration, and remediation plan. After restoration, prior acceptance conclusions must be revisited against the new configuration.
 
-### 8.3. Rollback không trở thành quyền vĩnh viễn
+### 8.3. Rollback Must Not Become Permanent Privilege
 
-Kế hoạch rollback cần nêu rõ:
+Rollback plans must specify:
 
-- Điều kiện kích hoạt và người quyết định.
-- Cấu hình hoặc phạm vi quyền được khôi phục.
-- Thời hạn và mức giám sát khi quyền rộng được mở lại.
-- Cách xác minh dịch vụ phục hồi.
-- Người chịu trách nhiệm thu hẹp lại quyền sau xử lý.
-- Bằng chứng cần cập nhật trước khi chốt lại hạng mục.
+- Trigger conditions and decision-makers.
+- Which configuration or permission scope gets restored.
+- Time limit and monitoring level while broad permissions are re-opened.
+- How service recovery is verified.
+- Who is responsible for narrowing permissions back down afterward.
+- Which evidence must be updated before re-closing the item.
 
-Rollback một thay đổi cấp quyền không nhất thiết chỉ là phục hồi nguyên file policy. Có thể còn token, phiên, credential hoặc gán quyền tại đích cần được xử lý tương ứng.
+Rolling back a permission change does not always mean simply reverting a policy file. Tokens, sessions, credentials, or target-side assignments may also need corresponding handling.
 
-## 9. Bộ bằng chứng bàn giao
+## 9. Handover Evidence Package
 
-Bằng chứng tốt phải giúp một người khác trả lời được: **ai đã có quyền gì, trên đâu, vào thời điểm nào, theo cấu hình nào và điều gì đã được kiểm thử**.
+Good evidence lets someone else answer: **who had what rights, on what targets, at what time, under which config, and what was tested.**
 
-Một hồ sơ có thể gồm:
+A package may include:
 
-| Thành phần | Nội dung cần có |
+| Component | Required Content |
 |---|---|
-| Phạm vi nghiệm thu | Dịch vụ, môi trường, nhóm tài nguyên, loại danh tính |
-| Baseline | Phiên bản ma trận nhiệm vụ và quyền, chủ sở hữu phê duyệt |
-| Cấu hình hiệu lực | Policy/role/gán nhóm liên quan, thời điểm trích xuất, nguồn đối chiếu |
-| Kết quả kiểm thử | Kịch bản, danh tính sử dụng, kết quả mong đợi và thực tế |
-| Bằng chứng thu hồi | Thời điểm hết hạn hoặc thu hồi, hành vi token/phiên và độ trễ quan sát |
-| Ngoại lệ | Lý do, phạm vi, rủi ro, kiểm soát bổ sung, người duyệt, thời hạn |
-| Bàn giao vận hành | Chủ sở hữu theo dõi, điều kiện rà soát lại và quy trình thay đổi |
+| Acceptance scope | Services, environments, resource groups, identity types |
+| Baseline | Version of duty-to-permission matrix, approving owner |
+| Effective configuration | Relevant policies/roles/group memberships, extraction time, source references |
+| Test results | Scenarios, identities used, expected vs. actual outcomes |
+| Revocation evidence | Expiration or revocation timestamps, token/session behavior, observed lag |
+| Exceptions | Rationale, scope, risk, compensating controls, approver, expiration |
+| Operational handover | Monitoring owner, re-review triggers, and change workflow |
 
-Dấu thời gian nên có múi giờ rõ ràng; các hệ thống liên quan cần có cơ sở đối chiếu thời gian để ghép sự kiện. Mã sự kiện hoặc mã yêu cầu thường hữu ích hơn một ảnh chụp tách rời ngữ cảnh.
+Timestamps should include clear timezones; related systems need time correlation to stitch events. Event IDs or request IDs are usually more useful than contextless screenshots.
 
-Không đưa mật khẩu, private key, token có thể sử dụng hoặc secret thật vào hồ sơ. Chỉ giữ định danh, phiên bản và bằng chứng đủ để kiểm tra; che hoặc loại bỏ dữ liệu nhạy cảm theo quy trình lưu trữ của tổ chức.
+Do not place passwords, private keys, usable tokens, or real secrets into the package. Keep only identifiers, versions, and sufficient verification evidence; redact or scrub sensitive data per organizational retention policy.
 
-Bằng chứng không nên phụ thuộc hoàn toàn vào người vừa được cấp đặc quyền. Với các tài nguyên quan trọng, cần phân tách quyền chỉnh cấu hình, phê duyệt và bảo quản bằng chứng ở mức phù hợp. Một người tự cấp quyền rồi tự xóa được mọi dấu vết làm suy yếu khả năng kiểm chứng sau này.
+Evidence should not depend entirely on the person who just received privileges. For critical assets, separate permissions for editing configs, approving access, and protecting evidence appropriately. Letting someone grant themselves rights and delete all traces undermines post-facto verification.
 
-## 10. Mẫu ghi nhận kết quả
+## 10. Sample Result Record
 
-Mẫu dưới đây chỉ minh họa nội dung hồ sơ nghiệm thu. Đây không phải schema cấu hình của một sản phẩm PAM hay một tệp có thể nạp trực tiếp để thực thi quyền.
+The sample below illustrates acceptance record content only. It is not a PAM product configuration schema or a file to load directly to enforce permissions.
 
 ```yaml
 control: least-privilege
@@ -357,99 +357,99 @@ decision:
   review_trigger: privilege-policy-or-access-path-change
 ```
 
-Số 45 giây là dữ liệu giả định minh họa, không phải mục tiêu hoặc bảo đảm áp dụng cho mọi hệ thống. Mỗi phạm vi phải có yêu cầu thu hồi và phép đo riêng. Các nhãn PASS trong mẫu phải được thay bằng kết quả thực tế có bằng chứng trước khi sử dụng.
+The 45-second figure is illustrative dummy data, not a target or guarantee for all systems. Every scope requires its own revocation targets and measurements. The PASS labels in the sample must be replaced with real, evidence-backed outcomes before use.
 
-Trạng thái có ngoại lệ cần được hiển thị rõ, không đổi thành PASS thuần túy để làm đẹp checklist. Nếu quy trình phát hành không cho phép loại ngoại lệ đó, phải giữ hạng mục ở trạng thái chưa đạt.
+Status with exceptions must be displayed transparently rather than changed to pure PASS to beautify the checklist. If release policy does not allow that exception type, keep the item failing.
 
-## 11. Checklist nghiệm thu thực hành
+## 11. Practical Acceptance Checklist
 
-### 11.1. Phạm vi và căn cứ cấp quyền
+### 11.1. Scope and Grant Justification
 
-- [ ] Đã xác định danh tính người và máy trong phạm vi.
-- [ ] Mỗi danh tính có chủ sở hữu và mục đích sử dụng rõ ràng.
-- [ ] Đã thống nhất các nhiệm vụ hợp lệ cùng phạm vi tài nguyên.
-- [ ] Mỗi quyền nhạy cảm có lý do phù hợp với nhiệm vụ.
-- [ ] Đã xét tác vụ định kỳ, khôi phục và các luồng nghiệp vụ ít xảy ra.
-- [ ] Các quyền thường trực và ngoại lệ có căn cứ riêng.
+- [ ] Human and machine identities in scope are identified.
+- [ ] Every identity has a clear owner and usage purpose.
+- [ ] Valid duties and resource scopes are agreed upon.
+- [ ] Every sensitive permission has a rationale matching the duty.
+- [ ] Periodic tasks, recovery, and infrequent business flows are accounted for.
+- [ ] Standing permissions and exceptions have dedicated justifications.
 
-### 11.2. Quyền hiệu lực và giới hạn đặc quyền
+### 11.2. Effective Permissions and Privilege Boundaries
 
-- [ ] Đã đối chiếu gán trực tiếp, nhóm, kế thừa và vai trò liên kết.
-- [ ] Đã kiểm tra khả năng kích hoạt hoặc nhận thêm vai trò.
-- [ ] Đã xem xét đường lấy credential/token của danh tính khác.
-- [ ] Đã xem xét quyền sửa mã, script, cấu hình và pipeline có thể làm tăng quyền.
-- [ ] Phạm vi production được phân biệt rõ với môi trường khác.
-- [ ] Quyền lấy secret giới hạn theo nhu cầu của từng workload.
-- [ ] Những đường truy cập trực tiếp ngoài PAM đã được kiểm tra.
-- [ ] Quyền quản trị PAM và bằng chứng có phân tách trách nhiệm phù hợp.
+- [ ] Direct assignments, groups, inheritance, and federated roles are reconciled.
+- [ ] Ability to activate or assume additional roles is checked.
+- [ ] Paths to obtain credentials/tokens of other identities are inspected.
+- [ ] Permissions to modify code, scripts, configs, and pipelines that could escalate privilege are examined.
+- [ ] Production scope is cleanly separated from other environments.
+- [ ] Secret retrieval rights are scoped to each workload's needs.
+- [ ] Direct access paths outside PAM have been checked.
+- [ ] PAM administration and evidence rights have appropriate separation of duties.
 
-### 11.3. Cấp tạm, hết hạn và thu hồi
+### 11.3. Temporary Grants, Expiration, and Revocation
 
-- [ ] JIT, nếu áp dụng, có phạm vi, điều kiện và thời hạn rõ ràng.
-- [ ] Quyền trước và sau kích hoạt đã được kiểm tra.
-- [ ] JEA hoặc cơ chế ủy quyền tương đương đã kiểm tra thao tác và tham số liên quan.
-- [ ] Đã kiểm tra hết hạn và thu hồi sớm.
-- [ ] Đã ghi nhận hành vi của token, cache và phiên đang hoạt động.
-- [ ] Độ trễ và phạm vi thu hồi đáp ứng yêu cầu đã thống nhất.
-- [ ] Break-glass có kiểm soát sử dụng và xử lý sau sử dụng.
+- [ ] JIT, if used, has clear scope, conditions, and duration.
+- [ ] Pre-activation and post-activation permissions have been tested.
+- [ ] JEA or equivalent delegation mechanisms have tested operations and parameters.
+- [ ] Expiration and early revocation have been tested.
+- [ ] Behavior of tokens, caches, and active sessions is documented.
+- [ ] Revocation lag and scope meet agreed requirements.
+- [ ] Break-glass has usage controls and post-use handling.
 
-### 11.4. Kiểm thử và bàn giao
+### 11.4. Testing and Handover
 
-- [ ] Tác vụ hợp lệ chạy bằng đúng danh tính dự kiến.
-- [ ] Tác vụ ngoài phạm vi bị từ chối vì kiểm soát quyền thực sự.
-- [ ] Các kiểm thử không tạo thay đổi trái phép hoặc ảnh hưởng ngoài phạm vi.
-- [ ] Cấu hình cuối cùng khớp với phiên bản được kiểm thử.
-- [ ] Có bằng chứng đủ thời gian, danh tính, tài nguyên và kết quả.
-- [ ] Ngoại lệ có người duyệt, thời hạn và kế hoạch xử lý.
-- [ ] Có kế hoạch rollback và thu hẹp lại quyền khi cần.
-- [ ] Đã bàn giao người theo dõi thay đổi và điều kiện rà soát lại.
+- [ ] Authorized tasks execute under the intended identity.
+- [ ] Out-of-scope tasks are denied by genuine permission controls.
+- [ ] Tests caused no unauthorized changes or out-of-scope impact.
+- [ ] Final configuration matches the tested version.
+- [ ] Evidence includes sufficient timestamps, identities, resources, and outcomes.
+- [ ] Exceptions have approvers, expirations, and remediation plans.
+- [ ] Rollback and re-narrowing plans exist if needed.
+- [ ] Monitoring of changes and re-review triggers have been handed over.
 
-Không nên đánh dấu một ô nếu chỉ có lời xác nhận mà chưa có căn cứ phù hợp. Khi không áp dụng một mục, cần ghi rõ lý do; “không áp dụng” không phải cách bỏ qua một đường truy cập chưa được kiểm kê.
+Do not check a box based solely on verbal assurance without proper evidence. When an item does not apply, record the rationale; "not applicable" is not a way to skip an uninventoried access path.
 
-## 12. Quyết định PASS, có ngoại lệ hoặc chưa đạt
+## 12. PASS, Exception, or Not Ready Decisions
 
-Có thể dùng ba kết luận vận hành sau, tùy quy trình nội bộ:
+Three operational dispositions may be used depending on internal process:
 
-**PASS:** các điều kiện bắt buộc trong phạm vi đã đạt; công việc hợp lệ và giới hạn quyền được chứng minh; bằng chứng khớp cấu hình cuối cùng.
+**PASS:** mandatory conditions in scope are met; legitimate work and permission limits are proven; evidence matches final configuration.
 
-**PASS_WITH_APPROVED_EXCEPTION:** các điều kiện nền tảng đã được kiểm tra nhưng còn ngoại lệ được phép theo quy trình. Ngoại lệ phải chỉ rõ giới hạn, người chấp nhận, thời hạn, kiểm soát bổ sung và kế hoạch đóng. Quyết định chấp nhận thuộc người có thẩm quyền, không do người điền checklist tự suy diễn.
+**PASS_WITH_APPROVED_EXCEPTION:** foundational conditions are verified, with a process-permitted exception remaining. Exceptions must specify limits, acceptor, expiration, compensating controls, and closure plan. Acceptance belongs to authorized decision-makers, not inferred by whoever fills out the checklist.
 
-**NOT_READY:** thiếu bằng chứng quan trọng, còn đường tăng quyền chưa kiểm soát, công việc hợp lệ không chạy được hoặc hành vi thu hồi chưa đáp ứng yêu cầu. Cần ghi rõ điều kiện để kiểm tra lại.
+**NOT_READY:** critical evidence is missing, uncontrolled escalation paths remain, legitimate work fails, or revocation fails requirements. Record clear criteria for retesting.
 
-Ví dụ các trường hợp chưa đủ để chốt PASS:
+Examples insufficient to sign off PASS:
 
-- Tài khoản trực ca chỉ có một role hẹp, nhưng vẫn thuộc nhóm quản trị cũ.
-- Đã bật JIT nhưng sau hết hạn vẫn dùng được token cho các thao tác đặc quyền mới vượt yêu cầu.
-- Workload chạy thành công nhờ credential của người quản trị được cài tạm.
-- Các thao tác bị từ chối chỉ vì tài khoản thử không đăng nhập được.
-- Cấu hình thử nghiệm đã PASS nhưng production có gán nhóm khác chưa được đối chiếu.
-- Một ngoại lệ đã hết hạn nhưng quyền vẫn còn hiệu lực.
-- Có log theo dõi nhưng không có bằng chứng thao tác ngoài nhiệm vụ bị giới hạn.
+- On-call account holds one narrow role, yet remains in a legacy admin group.
+- JIT is enabled, yet expired sessions still let tokens run new privileged commands past requirements.
+- Workload runs successfully only thanks to an admin's temporarily placed credentials.
+- Actions are denied only because the test account couldn't log in.
+- Staging passed, yet production has different group assignments not reconciled.
+- An exception expired while the permissions remain active.
+- Monitoring logs exist, yet there is no evidence out-of-duty actions are blocked.
 
-Một bộ kiểm thử hữu hạn không chứng minh tuyệt đối rằng không còn mọi đường tăng quyền. Kết luận phải nêu đúng phạm vi đã kiểm kê, cấu hình được xem xét và những kịch bản đã kiểm tra; các rủi ro còn lại cần được xử lý theo quy trình phù hợp.
+A finite test suite never proves absolutely zero escalation paths remain. Conclusions must state exact inventoried scope, reviewed configs, and tested scenarios; residual risks must flow through appropriate risk processes.
 
-## 13. Duy trì trạng thái sau go-live
+## 13. Sustaining State After Go-Live
 
-Least privilege có thể suy giảm sau nghiệm thu khi thêm ứng dụng, thay người trực ca, mở quyền tạm trong sự cố hoặc thay pipeline. Vì vậy, bàn giao cần có các điều kiện kích hoạt rà soát lại:
+Least privilege can erode after acceptance when adding apps, rotating on-call staff, opening temporary incident rights, or changing pipelines. Handover must therefore include re-review triggers:
 
-- Thay đổi vai trò, nhóm hoặc chính sách liên quan tới production.
-- Thay chủ sở hữu hoặc mục đích của danh tính dịch vụ.
-- Thêm tài nguyên, môi trường hoặc đường truy cập mới.
-- Thay thành phần PAM, vault, connector hoặc cơ chế định danh.
-- Thay credential, token, cách cấp quyền hoặc cách thu hồi.
-- Sự cố phải mở rộng quyền, dùng break-glass hoặc khôi phục quyền cũ.
-- Ngoại lệ đến hạn hoặc phát hiện quyền vượt baseline.
+- Changes to roles, groups, or policies affecting production.
+- Changes to service identity owner or purpose.
+- Addition of new resources, environments, or access paths.
+- Changes to PAM components, vaults, connectors, or identity mechanisms.
+- Changes to credentials, tokens, provisioning, or revocation workflows.
+- Incidents requiring broadened permissions, break-glass use, or rollback to old rights.
+- Expiring exceptions or detection of rights exceeding baseline.
 
-Các chỉ số hỗ trợ theo dõi có thể gồm số danh tính chưa có chủ sở hữu, số quyền thường trực chưa có lý do, số ngoại lệ quá hạn và số thay đổi quyền chưa có rà soát. Các chỉ số cần có phạm vi và mẫu số rõ ràng; một con số đẹp không thay thế kiểm tra quyền hiệu lực.
+Supporting metrics may include count of unowned identities, unjustified standing permissions, overdue exceptions, and unreviewed permission changes. Metrics need clear scopes and denominators; attractive numbers do not replace checking effective permissions.
 
-Không tự động gỡ một quyền chỉ dựa vào việc không có log sử dụng trong một khoảng thời gian ngắn. Ngược lại, không giữ một quyền vô thời hạn chỉ vì từng có sự cố cần dùng nó. Chủ sở hữu phải đánh giá lại nhu cầu và chọn cách cấp phù hợp.
+Do not automatically remove a permission solely because no logs show usage over a short period. Conversely, do not keep a permission forever just because an incident once needed it. Owners must re-evaluate need and pick the appropriate grant method.
 
-## 14. Tình huống tự kiểm tra
+## 14. Self-Check Scenario
 
-Một đội vận hành báo đã hoàn tất least privilege vì mọi người dùng đều đăng nhập qua PAM và phiên đều được ghi hình. Kiểm tra thêm cho thấy tài khoản trực ca vẫn đọc được credential quản trị chung trong vault, còn phiên máy đích vẫn thực hiện được tác vụ quản trị sau khi lần kích hoạt đã hết hạn.
+An operations team reports least privilege is complete because all users log in via PAM and all sessions are recorded. Further inspection reveals on-call accounts can still read shared admin credentials in the vault, and target host sessions can still perform admin tasks after activation expires.
 
-Trong tình huống này, đường đăng nhập và khả năng quan sát đã được cải thiện, nhưng chưa đủ căn cứ chốt least privilege. Cần xác định mục đích và phạm vi quyền đọc credential, kiểm tra khả năng dùng credential đó ngoài phạm vi nhiệm vụ, đồng thời đối chiếu hành vi phiên với yêu cầu hết hạn và thu hồi.
+In this scenario, login path and observability improved, yet insufficient basis exists to sign off least privilege. You must establish the purpose and scope of credential read rights, check whether those credentials work outside duty scope, and reconcile session behavior against expiration and revocation requirements.
 
-Nếu nhu cầu hợp lệ chỉ là khởi động lại một dịch vụ, phương án khắc phục cần hướng tới đúng khả năng đó: thu hẹp quyền tại đích, giới hạn đường lấy credential, kiểm soát thời gian và xác minh lại cả thao tác được phép lẫn thao tác bị từ chối. Sau thay đổi, hồ sơ nghiệm thu phải thể hiện cấu hình mới, kết quả thực tế và mọi ngoại lệ còn được giữ lại.
+If the valid need is solely restarting a service, remediation should target that exact capability: narrow target-side rights, restrict credential retrieval paths, enforce time bounds, and retest both allowed and denied actions. Post-change, acceptance records must reflect the new config, actual results, and any retained exceptions.
 
-Hạng mục “Đã bật least privilege” chỉ được chốt khi có thể nối liền nhiệm vụ được duyệt, quyền hiệu lực, kết quả kiểm thử và trách nhiệm vận hành trong cùng một phạm vi production rõ ràng.
+"Least privilege enabled" is signed off only when approved duties, effective permissions, test results, and operational accountability connect cleanly within a well-defined production scope.

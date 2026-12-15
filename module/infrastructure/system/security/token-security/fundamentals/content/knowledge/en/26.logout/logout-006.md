@@ -1,118 +1,118 @@
-# Refresh token revoke khi logout
+# Refresh Token Revocation on Logout
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, người học xây dựng mô hình tin cậy và hiểu vòng đời token bảo mật: JWT và opaque token, access token và refresh token, OAuth 2.0/OIDC, phát hành và kiểm tra claims, scope, audience, lưu trữ, thu hồi, phòng chống token bị đánh cắp hoặc phát lại. Ở chương **Logout**, bài **“Refresh token revoke khi logout”** tập trung vào một yêu cầu thiết yếu: **khi người dùng đăng xuất, làm thế nào để refresh token không còn là con đường cấp access token mới cho phiên vừa kết thúc?**
+In the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, learners build trust models and understand secure token lifecycles: JWTs and opaque tokens, access tokens and refresh tokens, OAuth 2.0/OIDC, claim issuance and validation, scopes, audiences, storage, revocation, and defense against token theft or replay. In the **Logout** chapter, the lesson **"Refresh Token Revocation on Logout"** focuses on an essential requirement: **when a user logs out, how do we ensure the refresh token can no longer serve as a path to mint new access tokens for the ended session?**
 
-Học xong, bạn có thể:
+After finishing, you will be able to:
 
-- Phân biệt **đóng session ứng dụng**, **thu hồi refresh token (RT)**, **thu hồi RT family**, **thu hồi authorization grant/consent**, **thu hồi access token (AT)** và **đăng xuất tại OpenID Provider (OP)**.
-- Hiểu vì sao **xóa cookie/local storage không đủ** nếu AS vẫn chấp nhận RT đã cấp.
-- Mô tả **OAuth 2.0 Token Revocation (RFC 7009)**: endpoint nhận `token` và `token_type_hint=refresh_token`, client authentication/binding, `200 OK` kể cả token không nhận biết, quan hệ giữa RT và AT.
-- Thiết kế logout đúng **phạm vi**: thiết bị/phiên hiện tại, mọi phiên của user tại một client, một authorization grant, hoặc OP SSO session.
-- Chặn refresh đồng thời với logout bằng **state machine, transaction/locking/CAS, grant/session binding** và chiến lược rotation/reuse detection.
-- Phân tích sự khác nhau giữa **AT JWT verify offline** và **opaque AT introspection** sau khi RT bị revoke; không hứa AT hết hiệu lực tức thì nếu RS không có revocation check.
-- Xử lý **mất response RFC 7009**, logout retry, stale RT sau rotation, mất mạng, race giữa nhiều thiết bị, logout CSRF và token/session theft.
-- Đưa ra kiến trúc **BFF, confidential web app, SPA public client và native app**, có ví dụ HTTP/Java/Mermaid, kiểm thử và checklist vận hành an toàn.
+- Distinguish **closing an application session**, **revoking a refresh token (RT)**, **revoking an RT family**, **revoking an authorization grant/consent**, **revoking an access token (AT)**, and **logging out at the OpenID Provider (OP)**.
+- Understand why **deleting cookies/local storage is insufficient** if the AS still accepts issued RTs.
+- Describe **OAuth 2.0 Token Revocation (RFC 7009)**: an endpoint receiving `token` and `token_type_hint=refresh_token`, client authentication/binding, `200 OK` even for unrecognized tokens, and the relationship between RT and AT.
+- Design logout with the exact **scope**: current device/session, all user sessions for one client, one authorization grant, or the OP SSO session.
+- Prevent refreshes concurrent with logout using **state machines, transactions/locking/CAS, grant/session binding**, and rotation/reuse detection strategies.
+- Analyze the difference between **offline-verified AT JWTs** and **opaque AT introspection** after RT revocation; never promise immediate AT invalidation if the RS lacks revocation checks.
+- Handle **lost RFC 7009 responses**, logout retries, stale RTs after rotation, network loss, multi-device races, logout CSRF, and token/session theft.
+- Present architectures for **BFF, confidential web apps, SPA public clients, and native apps**, with HTTP/Java/Mermaid examples, tests, and a secure operations checklist.
 
-> **Nguyên tắc:** **Logout của một phiên phải làm vô hiệu đường làm mới token của chính phiên ấy theo chính sách.** Với RT có rotation, thường phải xử lý **refresh token family/session** chứ không chỉ xóa chuỗi RT ở browser. **Thu hồi RT không tự bảo đảm mọi access token đã phát hành bị Resource Server từ chối ngay**; cần cơ chế revocation/expiry riêng cho AT.
+> **Principle:** **Logging out of a session must invalidate that session's token-refresh path per policy.** With rotated RTs, you must usually handle the **refresh token family/session**, not just delete an RT string in the browser. **Revoking an RT does not automatically guarantee already-issued access tokens are rejected immediately by the Resource Server**; separate revocation/expiry mechanisms are needed for ATs.
 
-## 1. Vấn đề thực tế: “Đăng xuất” nhưng refresh token vẫn hoạt động
+## 1. The real-world problem: "Logged out", yet the refresh token still works
 
-Một ứng dụng web dùng OAuth Authorization Code + PKCE để đăng nhập, AS/OP trả:
+A web application uses OAuth Authorization Code + PKCE to log in, and the AS/OP returns:
 
 ```text
 Resource Owner: user-42
 OAuth Client:   portal-bff
 Issuer/AS:      https://identity.example.com
 Orders API:     aud = api://orders
-Access Token:   AT1, hạn còn khoảng 10 phút
-Refresh Token:  RT1, liên kết Grant G1 và phiên BFF S1
+Access Token:   AT1, ~10 minutes remaining
+Refresh Token:  RT1, linked to Grant G1 and BFF session S1
 Browser cookie: __Host-portal-session = opaque session reference
 ```
 
-Nếu user nhấn **“Đăng xuất”**, BFF chỉ xóa session cookie trong browser nhưng AS vẫn lưu `RT1=ACTIVE`, hệ thống có thể rơi vào trạng thái:
+If the user clicks **"Log out"** and the BFF only deletes the browser session cookie while the AS still keeps `RT1=ACTIVE`, the system can enter this state:
 
 ```text
-User thấy UI: "Bạn đã đăng xuất".
-Browser cookie: đã xóa.
-Server-side token vault: vẫn còn RT1 hoặc một bản RT trong backup.
-AS Token Endpoint: RT1 vẫn được chấp nhận nếu client/grant binding hợp lệ.
+User sees UI: "You have logged out".
+Browser cookie: deleted.
+Server-side token vault: still holds RT1 or a backup copy of RT.
+AS Token Endpoint: RT1 is still accepted if client/grant bindings match.
 
-Kẻ có RT1 + khả năng client authentication/binding cần thiết
-  -> có thể xin AT2 sau logout (tùy threat model).
+Anyone holding RT1 + required client authentication/binding
+  -> can request AT2 after logout (depending on threat model).
 ```
 
-**Đăng xuất giao diện không đồng nghĩa credential hết hiệu lực tại AS.** Logout đúng phải cân nhắc **đóng session**, **xóa token local**, **revoke RT/family** và **tác động đối với AT đang còn hạn**.
+**UI logout does not equal credential invalidation at the AS.** Proper logout must address **closing the session**, **deleting local tokens**, **revoking RT/family**, and **handling still-unexpired ATs**.
 
-### 1.1. Mô hình vai trò
+### 1.1. Role model
 
-| Vai trò | Làm gì khi logout? |
+| Role | What does it do on logout? |
 | --- | --- |
-| **Resource Owner** | Yêu cầu kết thúc phiên hoặc thu hồi ủy quyền; phải hiểu phạm vi hành động. |
-| **OAuth Client/Relying Party (RP)** | Đóng phiên ứng dụng, xóa token vault/local token, gọi AS revocation endpoint nếu được phép, điều phối logout. |
-| **Authorization Server (AS)** | Thu hồi RT hoặc family/grant theo policy, từ chối refresh tương lai, ghi audit và hỗ trợ revocation liên quan. |
-| **OpenID Provider (OP)** | Quản lý phiên SSO/Login riêng khi dùng OIDC; có thể cung cấp OIDC logout protocols. |
-| **Resource Server (RS)** | Kiểm tra AT và quyền API, biết trạng thái AT revoked nếu kiến trúc có cơ chế đó. |
+| **Resource Owner** | Requests ending a session or revoking authorization; must understand the action's scope. |
+| **OAuth Client/Relying Party (RP)** | Closes application session, cleans token vault/local tokens, calls AS revocation endpoint if permitted, coordinates logout. |
+| **Authorization Server (AS)** | Revokes RTs or families/grants per policy, rejects future refreshes, writes audits, and handles cascading revocation. |
+| **OpenID Provider (OP)** | Manages separate SSO/Login sessions when OIDC is used; may offer OIDC logout protocols. |
+| **Resource Server (RS)** | Validates ATs and API permissions; observes revoked AT status if the architecture provides a mechanism. |
 
-**Client authentication khác user authentication.** Một confidential BFF xác thực bằng secret/key ở token/revocation endpoint; user xác thực với OP. Public SPA/mobile không thể bảo vệ một shared client secret chỉ nhờ giấu trong bundle.
+**Client authentication differs from user authentication.** A confidential BFF authenticates with a secret/key at the token/revocation endpoint; the user authenticates with the OP. Public SPAs/mobile apps cannot protect a shared client secret merely by hiding it in a bundle.
 
-## 2. Sáu trạng thái không được đánh đồng
+## 2. Six states that must not be equated
 
-| Trạng thái/hành động | Tác động trực tiếp | Điều chưa được bảo đảm |
+| State/action | Direct effect | What is not yet guaranteed |
 | --- | --- | --- |
-| **Local logout** | Cookie/session tại RP bị xóa hoặc hết hiệu lực, user không còn vào app qua session ấy. | RT đang có tại AS bị vô hiệu. |
-| **Revoke một RT** | AS không tiếp tục chấp nhận token RT được chỉ định. | Mọi RT successor/family khác bị chặn nếu AS không liên kết chúng. |
-| **Revoke RT family/session** | Không thể dùng RT của family/session ấy để tiếp tục lấy AT theo policy. | AT đã phát hành bị RS chặn tức thì. |
-| **Revoke một AT** | AT cụ thể bị RS từ chối nếu có revocation-aware enforcement. | RT vẫn còn khả năng xin AT khác. |
-| **Revoke consent/authorization grant** | AS rút cơ sở ủy quyền; cần ngăn issuance mới và xử lý các RT/AT liên quan. | Tất cả OP SSO sessions hoặc dữ liệu đã tải bị xóa. |
-| **OIDC OP logout** | Kết thúc OP/SSO session theo profile, có thể gửi thông báo tới các RP. | OAuth grant và tất cả RT/AT tự bị revoke ở mọi AS/RS. |
+| **Local logout** | Cookies/sessions at the RP are deleted or invalidated; user can no longer enter the app via that session. | RTs held at the AS are invalidated. |
+| **Revoke one RT** | AS stops accepting the specified RT token. | Other successor/family RTs are blocked if AS does not link them. |
+| **Revoke RT family/session** | No RT in that family/session can keep obtaining ATs per policy. | Already-issued ATs are blocked immediately by the RS. |
+| **Revoke one AT** | Specific AT is rejected by RS if revocation-aware enforcement exists. | RT can still request another AT. |
+| **Revoke consent/authorization grant** | AS withdraws authorization basis; blocks new issuance and handles linked RTs/ATs. | All OP SSO sessions or already-downloaded data are deleted. |
+| **OIDC OP logout** | Ends OP/SSO session per profile, optionally notifying RPs. | OAuth grants and all RTs/ATs are automatically revoked across every AS/RS. |
 
-Một người có thể đang đăng nhập trên **laptop** và **điện thoại**, cả hai qua cùng OP nhưng dùng các **RP sessions/RT families khác nhau**. Đăng xuất laptop không nhất thiết phải đăng xuất điện thoại nếu UI hứa **“Đăng xuất thiết bị này”**.
+A person may be logged in on both a **laptop** and a **phone**, both via the same OP but using different **RP sessions/RT families**. Logging out the laptop must not log out the phone if the UI promises **"Log out this device"**.
 
-### 2.1. Các loại logout theo phạm vi
+### 2.1. Logout types by scope
 
-| Lựa chọn user | Phạm vi cần xử lý |
+| User choice | Scope to handle |
 | --- | --- |
-| **Đăng xuất trên thiết bị này** | RP session hiện tại, RT family/token vault gắn với session ấy, AT liên quan theo policy. |
-| **Đăng xuất khỏi mọi thiết bị của ứng dụng** | Tất cả RP sessions/refresh families gắn user và client đó; không mặc định mọi client khác. |
-| **Ngắt kết nối ứng dụng khỏi tài khoản** | Revoke OAuth grant/consent tương ứng, RT families và xử lý AT còn hạn theo AS/RS policy. |
-| **Đăng xuất SSO/Identity Provider** | Kết thúc OP session và gửi logout tới RP theo OIDC profile khi hỗ trợ; OAuth token revocation là quyết định bổ sung, không mặc định. |
-| **Xử lý tài khoản bị chiếm quyền** | Có thể rộng hơn: revoke mọi session/grant cần thiết, đổi credential, kiểm tra keys/AT/RT và thông báo theo incident policy. |
+| **Log out on this device** | Current RP session, RT family/token vault tied to that session, linked ATs per policy. |
+| **Log out of all devices for this app** | All RP sessions/refresh families tied to that user and client; not automatically other clients. |
+| **Disconnect app from account** | Revoke corresponding OAuth grant/consent, RT families, and handle unexpired ATs per AS/RS policy. |
+| **Log out of SSO/Identity Provider** | End OP session and send logout to RPs per OIDC profile if supported; OAuth token revocation is an additional decision, not automatic. |
+| **Handle suspected account compromise** | Broader: revoke all necessary sessions/grants, change credentials, inspect keys/ATs/RTs, and notify per incident policy. |
 
-**Không biến một nút “Đăng xuất” thành “Revoke mọi grant của user”** nếu điều đó gây mất phiên ngoài ý muốn. Ngược lại, không quảng cáo “Đăng xuất tất cả” khi chỉ xóa cookie của một tab.
+**Do not turn a "Log out" button into "Revoke all of the user's grants"** if that causes unintended session loss. Conversely, do not advertise "Log out everywhere" when only clearing one tab's cookies.
 
-## 3. Luồng logout đúng: browser, BFF, AS và RS
+## 3. Correct logout flow: browser, BFF, AS, and RS
 
-Ví dụ **Backend for Frontend** giữ RT server-side và browser chỉ giữ session cookie:
+Example of a **Backend for Frontend** keeping RTs server-side while the browser holds only a session cookie:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant B as Browser
     participant RP as BFF / OIDC Client
     participant V as Session + Token Vault
     participant AS as AS / OP Token Revocation
     participant RS as Orders API
-    U->>B: Nhấn Đăng xuất
+    U->>B: Click Log out
     B->>RP: POST /logout + session cookie + CSRF
-    RP->>RP: Xác thực session và quyền thao tác
-    RP->>V: Đánh dấu session LOGGING_OUT / block refresh
+    RP->>RP: Authenticate session and authorization to act
+    RP->>V: Mark session LOGGING_OUT / block refresh
     RP->>AS: POST /revoke token=RT_current
-    AS->>AS: Kiểm tra client binding + token/family policy
-    AS-->>RP: 200 OK hoặc lỗi phù hợp
-    RP->>V: Commit session REVOKED, xóa RT/AT khỏi vault
-    RP-->>B: Set-Cookie xóa session, 204/redirect an toàn
-    B->>B: Xóa UI state/token cache của phiên này
-    Note over AS,RS: AT đã cấp có thể còn dùng được<br/>nếu RS không kiểm tra revocation
+    AS->>AS: Verify client binding + token/family policy
+    AS-->>RP: 200 OK or appropriate error
+    RP->>V: Commit session REVOKED, delete RT/AT from vault
+    RP-->>B: Set-Cookie delete session, 204/safe redirect
+    B->>B: Clear UI state/token caches for this session
+    Note over AS,RS: Issued AT may still remain usable<br/>if RS does not check revocation
 ```
 
-Đây là **luồng lý tưởng hóa**. Trong thực tế, gọi AS qua mạng và ghi local DB không thể luôn nằm trong một transaction nguyên tử. BFF cần xử lý **mất kết nối và retry** mà không để phiên sống lại hoặc RT có thể được refresh trong lúc logout.
+This is an **idealized flow**. In reality, calling the AS over the network and writing to the local DB cannot always sit inside one atomic transaction. The BFF must handle **network drops and retries** without letting the session revive or allowing RTs to refresh during logout.
 
-### 3.1. Điều gì xảy ra sau khi AS chấp nhận revoke?
+### 3.1. What happens after the AS accepts revocation?
 
-Một refresh request với RT đã revoke thường nhận lỗi từ **token endpoint**:
+A refresh request with a revoked RT normally receives an error from the **token endpoint**:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -123,25 +123,25 @@ Pragma: no-cache
 {"error":"invalid_grant"}
 ```
 
-`invalid_grant` còn có thể do RT expired, rotated/reused, client binding sai hoặc grant không hợp lệ; **không suy chỉ từ lỗi này rằng user vừa logout**.
+`invalid_grant` can also occur due to an expired RT, rotated/reused RT, wrong client binding, or invalid grant; **never infer solely from this error that the user just logged out**.
 
-### 3.2. AT vẫn còn trước `exp`
+### 3.2. AT remains valid before `exp`
 
-Nếu AT1 là JWT và Orders API chỉ verify chữ ký, issuer, audience và `exp`, AT1 có thể còn được chấp nhận sau khi AS revoke RT. Nếu hệ thống yêu cầu **“đăng xuất là chặn API ngay”**, phải bổ sung:
+If AT1 is a JWT and Orders API only verifies signature, issuer, audience, and `exp`, AT1 can still be accepted after the AS revokes the RT. If the system requires **"logout blocks APIs immediately"**, you must add:
 
-- **AT denylist theo `jti`/token reference**.
-- **RS kiểm tra session/grant version hoặc trạng thái session đã revoke**.
-- **Opaque AT introspection `active=false`** qua RFC 7662.
-- **Revocation event với cache invalidation**, kết hợp giới hạn thời gian stale state.
-- Hoặc **TTL AT rất ngắn** nếu business chấp nhận không chặn tức thì.
+- **AT denylist by `jti`/token reference**.
+- **RS checking session/grant version or revoked session status**.
+- **Opaque AT introspection `active=false`** via RFC 7662.
+- **Revocation events with cache invalidation**, paired with bounded stale-state windows.
+- Or **very short AT TTLs** if the business accepts non-instant blocking.
 
-Không coi việc BFF đã xóa cookie là chứng minh **bản sao AT bị lấy trước logout** không thể gọi trực tiếp RS.
+Never treat cookie deletion by the BFF as proof that **a copy of an AT stolen before logout** cannot call the RS directly.
 
-## 4. RFC 7009: Thu hồi refresh token tại revocation endpoint
+## 4. RFC 7009: Revoking refresh tokens at the revocation endpoint
 
-**RFC 7009 — OAuth 2.0 Token Revocation** định nghĩa endpoint để client yêu cầu AS làm mất hiệu lực token được trình. AS **MUST hỗ trợ refresh token revocation** và **SHOULD hỗ trợ access token revocation**.
+**RFC 7009 — OAuth 2.0 Token Revocation** defines an endpoint for clients to ask the AS to invalidate a presented token. The AS **MUST support refresh token revocation** and **SHOULD support access token revocation**.
 
-### 4.1. HTTP request minh họa cho confidential BFF
+### 4.1. Illustrative HTTP request for a confidential BFF
 
 ```http
 POST /oauth2/revoke HTTP/1.1
@@ -152,68 +152,68 @@ Content-Type: application/x-www-form-urlencoded
 token=<refresh-token-to-revoke>&token_type_hint=refresh_token
 ```
 
-Các điều kiện:
+Conditions:
 
-1. Endpoint phải lấy từ **AS/issuer được cấu hình đáng tin**, qua HTTPS; không nhận URL revoke tùy ý từ callback/query, tránh token exfiltration/SSRF.
-2. `token` là **credential nhạy cảm**, gửi ở **request body form**, không đặt trên query URL, telemetry hay support ticket.
-3. `token_type_hint=refresh_token` chỉ là **gợi ý tra cứu**, không phải chứng cứ token thuộc đúng loại.
-4. Confidential client xác thực theo registration (`client_secret_basic`, `private_key_jwt`, mTLS... khi được hỗ trợ). Public client được nhận diện/binding theo profile, không dùng secret cứng trong SPA/mobile.
-5. AS phải đảm bảo client không thể dùng request này để tùy tiện revoke token/refresh family của client khác.
-6. Nếu client muốn thu hồi **toàn bộ family/grant**, phải sử dụng khả năng AS **thực sự hỗ trợ** (policy, grant/session management endpoint, server-side mapping); **một request chứa RT cụ thể không tự quy định chuẩn phải thu hồi mọi family**.
+1. The endpoint must come from a **trusted configured AS/issuer** over HTTPS; never take revoke URLs from callbacks/queries, preventing token exfiltration/SSRF.
+2. `token` is a **sensitive credential**, sent in the **form request body**, never in URL queries, telemetry, or support tickets.
+3. `token_type_hint=refresh_token` is only a **lookup hint**, not proof the token is of that type.
+4. Confidential clients authenticate per registration (`client_secret_basic`, `private_key_jwt`, mTLS, etc. when supported). Public clients are identified/bound per profile; never hardcode static secrets in SPAs/mobile apps.
+5. The AS must ensure a client cannot abuse this endpoint to revoke tokens/refresh families belonging to another client.
+6. If the client wants to revoke an **entire family/grant**, it must use a capability the AS **actually supports** (policy, grant/session management endpoint, server-side mapping); **a standard request carrying a specific RT does not universally mandate revoking all families**.
 
-### 4.2. Phản hồi thành công và token không nhận biết
+### 4.2. Success response and unrecognized tokens
 
 ```http
 HTTP/1.1 200 OK
 Cache-Control: no-store
 ```
 
-Theo RFC 7009, AS trả **`200 OK` với body rỗng cả khi token không nhận biết/không hợp lệ**, hạn chế revocation endpoint biến thành *token-existence oracle*. Vì vậy:
+Per RFC 7009, the AS returns **`200 OK` with an empty body even when a token is unrecognized/invalid**, preventing the revocation endpoint from becoming a *token-existence oracle*. Therefore:
 
-- **200 không chứng minh** RT đó đã từng tồn tại, còn active, thuộc user nào hoặc đã được client dùng.
-- **200 không chứng minh** các bản AT đã phát hành bị RS từ chối tức thì.
-- **200 không bảo đảm** logout đã xóa toàn bộ phiên/RT families nếu AS và RP chỉ xử lý một token.
+- **`200` does not prove** that the RT ever existed, was active, belonged to which user, or was used by the client.
+- **`200` does not prove** already-issued AT copies are immediately rejected by RSs.
+- **`200` does not guarantee** logout wiped all sessions/RT families if the AS and RP only handled one token.
 
-### 4.3. Liên hệ với access token
+### 4.3. Relationship to access tokens
 
-RFC 7009 mô tả AS có thể tác động các token liên quan của cùng authorization grant. Khi **revoke RT**, AS **SHOULD** đồng thời vô hiệu access tokens dựa trên cùng authorization grant nếu AS hỗ trợ AT revocation. Tuy nhiên **RS enforcement** còn phụ thuộc kiến trúc, đặc biệt khi JWT đã phát hành được xác minh offline hoặc cache introspection đang stale.
+RFC 7009 describes how the AS may affect related tokens of the same authorization grant. When **revoking an RT**, the AS **SHOULD** also invalidate access tokens based on the same authorization grant if the AS supports AT revocation. However, **RS enforcement** still depends on the architecture, particularly when already-issued JWTs are verified offline or introspection caches are stale.
 
-**Không hứa tác động AT tức thì chỉ vì RFC nói AS nên hỗ trợ việc đó.** Cần kiểm thử mỗi RS có nhận status revoked không.
+**Do not promise immediate AT impact solely because the RFC says the AS should support it.** Test every RS to confirm whether it observes revoked status.
 
-### 4.4. Khi request revoke lỗi
+### 4.4. When the revoke request fails
 
-| Kết quả tại revocation endpoint | Cách hiểu | BFF/client nên làm |
+| Outcome at revocation endpoint | How to interpret | What BFF/client should do |
 | --- | --- | --- |
-| `200 OK` body rỗng. | Request đã được xử lý theo hợp đồng RFC 7009. | Hoàn tất local cleanup; xác minh policy family/AT nếu cần. |
-| Timeout/mất kết nối. | **Không biết** AS đã xử lý chưa. | Local session fail-closed, giữ pending revoke reference an toàn và retry có backoff khi hợp lệ. |
-| `invalid_client`/HTTP 401 theo client auth profile. | Client authentication không thành công. | Không bỏ client auth; đánh dấu vận hành cần can thiệp, không để RT dùng lại từ phiên đã logout. |
-| `unsupported_token_type`. | AS không hỗ trợ loại token được trình theo profile. | Kiểm tra registration/capability; với RT phải điều tra không tương thích RFC 7009. |
-| HTTP 503/5xx. | AS chưa xác nhận revoke đáng tin cậy. | Không báo mọi credential đã bị thu hồi; thực hiện retry/compensation phù hợp. |
-| Token đã expired/rotated/không nhận biết. | Có thể vẫn nhận 200. | Không coi RT family chắc chắn đã bị vô hiệu nếu không có family/session state check. |
+| `200 OK` empty body. | Request processed per RFC 7009 contract. | Finish local cleanup; verify family/AT policy if needed. |
+| Timeout/connection lost. | **Unknown** whether AS processed it. | Fail-closed local session, store safe pending revoke reference, retry with backoff where valid. |
+| `invalid_client`/HTTP 401 per client auth profile. | Client authentication failed. | Do not skip client auth; flag operational intervention, never reuse RT from logged-out session. |
+| `unsupported_token_type`. | AS does not support presented token type per profile. | Check registration/capabilities; for RT, investigate RFC 7009 incompatibility. |
+| HTTP 503/5xx. | AS did not reliably confirm revocation. | Do not report all credentials revoked; execute appropriate retry/compensation. |
+| Token already expired/rotated/unrecognized. | May still return 200. | Do not assume RT family is invalidated without family/session state checks. |
 
-**Không hiển thị nguyên response lỗi nội bộ** chứa credential, client secret, token fingerprint hay claims nhạy cảm cho browser.
+**Never expose raw internal error responses** containing credentials, client secrets, token fingerprints, or sensitive claims to the browser.
 
-## 5. Refresh token rotation và vì sao phải xử lý cả family
+## 5. Refresh token rotation and why the entire family must be handled
 
-Với RT rotation, mỗi refresh thành công biến RT hiện tại thành RT đã dùng và phát RT mới:
+With RT rotation, each successful refresh turns the current RT into a consumed RT and issues a new RT:
 
 ```text
 Grant G1, BFF session S1, Refresh family F1
   RT0 (ROTATED) -> RT1 (ROTATED) -> RT2 (ACTIVE)
 
-User logout khi server nhận request mang S1.
+User logs out when server receives request carrying S1.
 
-Mục tiêu:
+Goal:
   S1 = LOGGED_OUT
-  F1 = REVOKED (theo session logout policy)
-  RT0 / RT1 / RT2 / mọi successor của F1 = NOT ACCEPTED
+  F1 = REVOKED (per session logout policy)
+  RT0 / RT1 / RT2 / any successor of F1 = NOT ACCEPTED
   refresh(S1, RT2) -> invalid_grant
-  AT cũ -> theo RS access-token revocation policy.
+  Old ATs -> per RS access-token revocation policy.
 ```
 
-### 5.1. Revoke một RT cũ có đủ không?
+### 5.1. Is revoking an old RT enough?
 
-Giả sử RT2 đã được rotation thành RT3 ngay trước khi user logout, nhưng token vault của node BFF xử lý logout vẫn chỉ nhìn thấy RT2 (cache cũ):
+Suppose RT2 rotated into RT3 right before the user logged out, yet the BFF node handling logout only sees stale RT2 in its cache:
 
 ```mermaid
 sequenceDiagram
@@ -229,28 +229,28 @@ sequenceDiagram
     U->>B: Logout session S1
     B->>DB: Read stale RT2 (race)
     B->>AS: Revoke RT2
-    AS-->>B: 200 OK (RT2 đã dùng/không còn active)
-    Note over AS,B: Nếu AS chỉ revoke token RT2<br/>thì RT3 có thể vẫn ACTIVE
+    AS-->>B: 200 OK (RT2 already used/inactive)
+    Note over AS,B: If AS only revokes token RT2<br/>then RT3 may remain ACTIVE
 ```
 
-**Đây là lỗ hổng thường gặp:** `200 OK` cho RT2 không bảo đảm RT3 bị thu hồi. Mục tiêu session logout nên được biểu diễn bằng **server-side session/family/grant reference**:
+**This is a common vulnerability:** `200 OK` for RT2 does not guarantee RT3 was revoked. Session logout should target a **server-side session/family/grant reference**:
 
-- Session S1 được đánh dấu **LOGGING_OUT/REVOKED** để mọi BFF node không tiếp tục dùng RT của S1.
-- AS có khả năng revoke **refresh family F1**, hoặc grant/session binding phù hợp, chứ không chỉ một RT stale.
-- Nếu AS chỉ có revocation endpoint RFC 7009 với token cụ thể và không hỗ trợ revoke family, client phải xác định rõ giới hạn, đồng bộ token vault/giao dịch và/hoặc dùng cơ chế grant revoke có thẩm quyền khác.
-- Token refresh response đến sau khi logout **không được ghi đè** state REVOKED của session hoặc phục hồi RT trong vault.
+- Session S1 is marked **LOGGING_OUT/REVOKED** so no BFF node continues using S1's RTs.
+- The AS can revoke **refresh family F1**, or an appropriate grant/session binding, rather than a single stale RT.
+- If the AS only offers an RFC 7009 token-specific endpoint without family revocation, the client must explicitly document the limit, synchronize its token vault/transactions, and/or use another authorized grant-revocation mechanism.
+- Token refresh responses arriving after logout **must not overwrite** the session's REVOKED state or restore RTs into the vault.
 
-### 5.2. Khi AS không hỗ trợ refresh token rotation?
+### 5.2. When the AS does not support refresh token rotation?
 
-Một AS có thể sử dụng **sender-constrained refresh token** hoặc chính sách khác theo profile. Trong public clients, **RFC 9700** yêu cầu cơ chế replay detection cho RT như **rotation hoặc sender-constraining**. Nếu RT không rotate, logout vẫn phải revoke **RT hiện hành**; session/grant mapping vẫn cần để xác định đúng credential.
+An AS may use **sender-constrained refresh tokens** or other profile policies. For public clients, **RFC 9700** requires RT replay protection such as **rotation or sender-constraining**. When RTs do not rotate, logout must still revoke the **current RT**; session/grant mapping is still needed to locate the exact credential.
 
-Không thiết kế “logout chỉ xóa RT local” chỉ vì RT đã bị ràng buộc DPoP/mTLS: client hợp lệ hoặc attacker chiếm runtime/khóa có thể còn dùng RT nếu AS chưa revoke.
+Never design "logout only deletes local RT" merely because the RT is DPoP/mTLS-bound: a legitimate client or an attacker compromising the runtime/key could still refresh if the AS hasn't revoked it.
 
-### 5.3. Reuse detection không tự thay logout
+### 5.3. Reuse detection does not replace logout
 
-AS phát hiện **RT cũ được dùng lại** sau rotation có thể revoke family để chặn replay. Đó là **tín hiệu nghi compromise**, không phải một sự kiện user logout. Ngược lại, user logout chủ động cần thu hồi session/family **ngay cả khi chưa có reuse detection**.
+An AS detecting **an old RT being reused** after rotation can revoke the family to block replay. That is a **suspected compromise signal**, not a user logout event. Conversely, intentional user logout must revoke the session/family **even when no reuse has occurred**.
 
-Audit nên phân biệt:
+Audits should distinguish:
 
 ```text
 USER_LOGOUT_REQUESTED
@@ -260,45 +260,45 @@ GRANT_REVOKED_BY_USER
 OP_SSO_LOGOUT_COMPLETED
 ```
 
-Trộn tất cả thành một trạng thái `LOGOUT` có thể khiến điều tra sai nguyên nhân hoặc thực thi thu hồi quá rộng.
+Collapsing everything into a single `LOGOUT` status can mislead incident investigations or trigger overly broad revocations.
 
-## 6. Trạng thái session và điểm quyết định an toàn
+## 6. Session states and safe decision points
 
-Một thiết kế BFF có thể dùng:
+A BFF design can use:
 
 ```mermaid
 flowchart TD
-    A["Session ACTIVE<br/>RT family F1 ACTIVE"] --> B{"User logout<br/>hoặc security policy?"}
-    B -- Có --> C["LOGGING_OUT<br/>Chặn tất cả refresh mới"]
-    C --> D["Revoke RT family / grant<br/>theo AS policy"]
-    D --> E{"AS xác nhận<br/>theo contract?"}
-    E -- Có --> F["LOGGED_OUT<br/>Xóa token vault + cookie"]
-    E -- Chưa / lỗi --> P["PENDING_REVOCATION<br/>Local session vẫn bị khóa"]
-    P --> R["Retry/ops reconcile<br/>không hồi sinh session"]
+    A["Session ACTIVE<br/>RT family F1 ACTIVE"] --> B{"User logout<br/>or security policy?"}
+    B -- Yes --> C["LOGGING_OUT<br/>Block all new refreshes"]
+    C --> D["Revoke RT family / grant<br/>per AS policy"]
+    D --> E{"AS confirms<br/>per contract?"}
+    E -- Yes --> F["LOGGED_OUT<br/>Clear token vault + cookie"]
+    E -- Not yet / error --> P["PENDING_REVOCATION<br/>Local session stays locked"]
+    P --> R["Retry/ops reconcile<br/>do not revive session"]
     R --> F
-    A -->|"Expire / revoke vì lý do khác"| X["Session INVALID<br/>Không dùng RT"]
+    A -->|"Expire / revoke for another reason"| X["Session INVALID<br/>Do not use RT"]
 ```
 
-Đây là **state machine minh họa**, không phải OAuth RFC định nghĩa. Một app có thể dùng enum khác, nhưng nên đảm bảo:
+This is an **illustrative state machine**, not an OAuth RFC definition. An app may name enums differently, yet must ensure:
 
-- **Sau khi logout được ghi nhận local, không đường xử lý nào được refresh và thiết lập lại session ấy.**
-- Logout retry/mất response không được chuyển `REVOKED` về `ACTIVE`.
-- AS token state là nguồn quyết định RT có thể đổi token; BFF local state là nguồn quyết định session app có cho phép hoạt động hay không.
-- Nếu revocation AS thất bại, **local session vẫn bị khóa**, và hệ thống phải có cơ chế **retry/reconciliation** đủ tin cậy, không tuyên bố AS đã revoke thành công.
-- Token response đang trên đường về khi user logout không được dùng để tái tạo vault/phiên.
-- Phạm vi family/thiết bị/user phải rõ trước khi đánh dấu các sessions khác.
+- **Once logout is recorded locally, no code path may refresh and re-establish that session.**
+- Logout retries/lost responses must never revert `REVOKED` back to `ACTIVE`.
+- AS token state is authoritative for whether an RT can exchange for tokens; BFF local state is authoritative for whether the app session may operate.
+- If AS revocation fails, **keep the local session locked**, and maintain reliable **retry/reconciliation** without claiming AS revocation succeeded.
+- In-flight token responses returning while the user logs out must never rebuild the vault/session.
+- Family/device/user scope must be clear before marking other sessions.
 
-### 6.1. “Logout thành công” là một hợp đồng UX
+### 6.1. "Logout succeeded" is a UX contract
 
-Nếu BFF đã đóng session nhưng AS tạm thời không truy cập được, UI có thể thông báo **“Bạn đã đăng xuất khỏi thiết bị này; quá trình vô hiệu token tại hệ thống xác thực đang được xử lý”** nếu đúng trạng thái và sản phẩm cho phép. Không được nói **“Mọi thiết bị và token đã vô hiệu ngay lập tức”** nếu server chưa xác nhận hoặc RS chỉ verify JWT offline.
+If the BFF closed the session while the AS is temporarily unreachable, the UI can state **"You have signed out of this device; token invalidation at the authentication service is in progress"** if accurate and permitted by product policy. Never say **"All devices and tokens were invalidated immediately"** if the server has not confirmed or if RSs verify JWTs offline.
 
-Sự thật kỹ thuật phải được giữ trong audit và trạng thái backend; phản hồi trình duyệt không nên tiết lộ raw RT, family ID nhạy cảm hay chi tiết token store.
+Keep technical truth in audits and backend state; browser responses should not leak raw RTs, sensitive family IDs, or token-store internals.
 
-## 7. Race condition: refresh và logout xảy ra đồng thời
+## 7. Race condition: refresh and logout happening concurrently
 
-Đây là vấn đề trung tâm của việc **“revoke refresh token khi logout”** trong hệ thống có nhiều instance, retry và token rotation.
+This is the central challenge of **"revoking refresh tokens on logout"** across multi-instance systems, retries, and token rotation.
 
-### 7.1. Race cơ bản giữa refresh và logout
+### 7.1. Basic race between refresh and logout
 
 ```mermaid
 sequenceDiagram
@@ -321,14 +321,14 @@ sequenceDiagram
     B->>AS: Revoke family F1 / RT according to AS capabilities
     AS-->>B: Revocation result
     B->>V: Finalize session invalidation
-    Note over A,B: Không cho RT3 hoặc AT3<br/>phục hồi phiên S1
+    Note over A,B: Prevent RT3 or AT3<br/>from reviving session S1
 ```
 
-**Bất biến phía BFF:** sau khi `S1=LOGGING_OUT` được commit, **không response refresh nào** được ghi trở lại token vault hoặc làm session ACTIVE. Điều này đòi so sánh **session state và generation/version** tại thời điểm lưu token, không chỉ kiểm tra session khi bắt đầu refresh.
+**BFF-side invariant:** once `S1=LOGGING_OUT` commits, **no refresh response** may be written back to the token vault or flip the session ACTIVE. This requires comparing **session state and generation/version** at token-write time, not merely checking session at refresh start.
 
-**Bất biến phía AS khi logout yêu cầu revoke family/grant:** sau khi AS commit F1/G1 revoked, **không refresh nào theo family/grant ấy được mint AT/RT mới**. Nếu refresh đã commit trước revoke, AT có thể được tạo trước nhưng phải nằm trong phạm vi chính sách xử lý AT hiện hữu.
+**AS-side invariant when logout requires revoking family/grant:** once the AS commits F1/G1 revoked, **no refresh under that family/grant may mint new AT/RTs**. If a refresh committed right before revocation, the newly minted AT falls under existing AT handling policies.
 
-### 7.2. CAS và generation: ngăn “refresh response hồi sinh session”
+### 7.2. CAS and generation: preventing "refresh responses from reviving sessions"
 
 ```text
 Shared session S1:
@@ -336,31 +336,31 @@ Shared session S1:
     version = 12
     current_refresh_ref = RT2
 
-Refresh node đọc S1 version 12.
-Logout node commit S1 state LOGGING_OUT, version 13.
-Refresh node nhận RT3 và thử:
+Refresh node reads S1 version 12.
+Logout node commits S1 state LOGGING_OUT, version 13.
+Refresh node receives RT3 and tries:
     UPDATE session SET RT=RT3, version=13
     WHERE id=S1 AND state=ACTIVE AND version=12
 
-Result: 0 rows updated -> không đưa RT3 về session.
+Result: 0 rows updated -> RT3 is not persisted to session.
 ```
 
-Từ chối lưu RT3 ở BFF **không tự revoke RT3 trên AS**. Nếu AS vừa cấp RT3, cần có **AS-side family revocation** hoặc compensation/reconciliation xử lý credential này. Đây là lý do chỉ khóa local session hoặc chỉ gọi revoke với **bản RT cũ** không hoàn chỉnh khi có rotation.
+Refusing to store RT3 in the BFF **does not automatically revoke RT3 at the AS**. If the AS just issued RT3, you need **AS-side family revocation** or compensation/reconciliation for that credential. That is why locking only the local session or calling revoke with **an older RT copy** is incomplete under rotation.
 
-### 7.3. Refresh đã commit trên AS trước khi logout
+### 7.3. Refresh committed at the AS before logout
 
 ```text
-T0  Refresh RT2 -> RT3 + AT3 commit ở AS
-T1  Logout local S1 -> LOGGING_OUT
-T2  AS revoke F1 -> toàn bộ RT của F1 không còn refresh được
-T3  AT3 còn hạn -> tùy RS revoke policy
+T0  Refresh RT2 -> RT3 + AT3 commits at AS
+T1  Local logout S1 -> LOGGING_OUT
+T2  AS revokes F1 -> all RTs in F1 can no longer refresh
+T3  AT3 remains unexpired -> per RS revoke policy
 ```
 
-AT3 có thể đã phát hành **đúng trước thời điểm revoke**, không phải AS “phát token sau logout” nếu hệ thống đặt ranh giới quyết định tại T2. Tuy vậy, nếu UX/security policy đòi ngắt truy cập ngay, RS vẫn phải chặn AT3 dựa trên session/grant revoke hoặc token denylist.
+AT3 may have been issued **just prior to revocation** rather than "issued after logout" if the decision boundary is at T2. Still, if UX/security policy requires cutting access immediately, the RS must block AT3 via session/grant revocation or a token denylist.
 
-### 7.4. Refresh sau khi AS đã revoke
+### 7.4. Refresh after the AS has revoked
 
-Nếu một refresh request ở node khác **đến AS sau khi family F1 bị revoke**, AS phải từ chối dù RT string vẫn đúng format/chữ ký và chưa tới `exp`:
+If a refresh request from another node **reaches the AS after family F1 is revoked**, the AS must reject it even if the RT string is well-formed/validly signed and before `exp`:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -370,34 +370,34 @@ Cache-Control: no-store
 {"error":"invalid_grant"}
 ```
 
-Không dùng chiến lược **“refresh token có `exp` chưa qua thì cho mint AT”** mà bỏ kiểm tra family/grant state. Với RT JWT có cấu trúc, chữ ký chỉ chứng minh nguồn phát hành và integrity, **không chứng minh nó chưa bị revoke**.
+Never adopt a strategy of **"if the RT's `exp` hasn't passed, mint AT"** while skipping family/grant state checks. For structured JWT RTs, signatures prove issuer origin and integrity, **not that the token hasn't been revoked**.
 
-### 7.5. Mất response, retry và tính idempotent
+### 7.5. Lost responses, retries, and idempotency
 
-Logout có thể rơi vào tình huống:
+Logout can encounter:
 
 ```text
 BFF -> AS: revoke RT_current
-AS: commit RT/Family REVOKED
-Mạng: HTTP response bị mất
-BFF: thấy timeout
+AS: commits RT/Family REVOKED
+Network: HTTP response dropped
+BFF: sees timeout
 ```
 
-BFF **không biết** AS đã commit chưa. Nên:
+The BFF **does not know** whether the AS committed. It must:
 
-- Giữ local session **không thể dùng lại**.
-- Lưu công việc retry/compensation với **reference bảo mật** và trạng thái `PENDING_REVOCATION` nếu cần. Nếu AS chỉ hỗ trợ token-based revoke, cần quản lý an toàn credential đủ để retry mà không làm lộ trong queue/log.
-- Retry có backoff theo chính sách. RFC 7009 có response 200 cho token đã không hợp lệ, nên request lặp có thể xử lý không tạo tác động thêm; **không được kết luận family đã revoke** nếu chỉ gọi bằng RT stale.
-- Có monitoring, dead-letter và reconciliation để tránh pending kéo dài âm thầm.
-- Không tự phục hồi session `ACTIVE` sau timeout chỉ để user tiếp tục dùng app.
+- Keep the local session **unusable**.
+- Store a retry/compensation job with a **protected reference** and `PENDING_REVOCATION` state if needed. If the AS only supports token-based revocation, securely manage the credential needed for retries without leaking it in queues/logs.
+- Retry with policy-based backoff. RFC 7009 returns 200 for already-invalid tokens, so duplicate requests can complete safely without extra effects; **never conclude the whole family is revoked** if only calling with a stale RT.
+- Implement monitoring, dead-lettering, and reconciliation to avoid silent lingering pending jobs.
+- Never revert the session to `ACTIVE` after a timeout just so the user can keep using the app.
 
-**Idempotent business operation** có thể dùng `logout_operation_id`/session ID nội bộ. **RFC 7009 không định nghĩa một chuẩn idempotency key riêng cho toàn bộ logout workflow**; transaction/outbox/retry là phần triển khai của ứng dụng.
+**Idempotent business operations** can use an internal `logout_operation_id`/session ID. **RFC 7009 does not define a standard idempotency key for the entire logout workflow**; transactions/outboxes/retries are application implementation details.
 
-## 8. Java pseudocode: Logout Service với session và RT family
+## 8. Java pseudocode: Logout Service with sessions and RT families
 
-Ví dụ sau minh họa kiến trúc **BFF + AS tích hợp** có khả năng revoke family qua một API **nội bộ có thẩm quyền**. API family **không phải endpoint RFC 7009 chuẩn**. Nếu chỉ có AS bên thứ ba hỗ trợ `/revoke` token đơn lẻ, cần dùng khả năng AS thực tế và chấp nhận/giải quyết giới hạn.
+The following example illustrates an **integrated BFF + AS** architecture capable of revoking a family via a **privileged internal API**. The family API **is not a standard RFC 7009 endpoint**. If using a third-party AS supporting only single-token `/revoke`, adapt to actual AS capabilities and address/document the limitations.
 
-### 8.1. Yêu cầu phía business
+### 8.1. Business requirements
 
 ```text
 Session S1: ACTIVE
@@ -417,7 +417,7 @@ If AS unavailable:
   do not claim AS revocation confirmed.
 ```
 
-### 8.2. Pseudocode cho BFF logout
+### 8.2. Pseudocode for BFF logout
 
 ```java
 LogoutOutcome logoutCurrentDevice(
@@ -427,7 +427,7 @@ LogoutOutcome logoutCurrentDevice(
     requirePostWithCsrfOrEquivalentProtection(request);
     requireAuthenticatedSession(browser);
 
-    // Transaction ngắn: khóa phiên tại BFF, không gọi AS remote bên trong.
+    // Short transaction: lock session at BFF, no remote AS call inside.
     LogoutTicket ticket = localTransaction.execute(() -> {
         AppSession session = sessions.lockById(browser.sessionId());
         requireSameAuthenticatedOwner(browser, session);
@@ -440,7 +440,7 @@ LogoutOutcome logoutCurrentDevice(
         session.markLoggingOutAndIncrementVersion();
         sessions.save(session);
 
-        // Chỉ lưu reference bí mật trong vault phân quyền, không log RT raw.
+        // Store only secret references in restricted vault, never log raw RT.
         LogoutTicket created = logoutOutbox.create(
             session.id(),
             session.refreshFamilyRef(),
@@ -450,7 +450,7 @@ LogoutOutcome logoutCurrentDevice(
         return created;
     });
 
-    // Sau commit LOGGING_OUT, mọi node BFF phải chặn refresh/session use.
+    // After LOGGING_OUT commits, all BFF nodes must block refresh/session use.
     RevocationAttempt attempt = trustedRevocationDispatcher.tryRevoke(ticket);
 
     if (attempt.confirmedByAs()) {
@@ -474,18 +474,18 @@ LogoutOutcome logoutCurrentDevice(
 }
 ```
 
-**Giới hạn minh họa:**
+**Illustrative limitations:**
 
-- `trustedRevocationDispatcher` có thể gọi RFC 7009 **với RT hiện hành** và/hoặc một **family/grant revocation operation** được AS hỗ trợ/ủy quyền. Phải xác định rõ liệu `attempt.confirmedByAs()` có xác nhận đúng **phạm vi cần revoke** hay chỉ xác nhận một token request.
-- Nếu không có API family-level, **không được tự tạo claim** “đã revoke mọi RT successor”.
-- Token vault có thể cần giữ **credential retry** trong vùng cách ly/TTL ngắn. Không xóa toàn bộ khả năng retry trước khi AS xác nhận, nhưng cũng **không cho session ACTIVE** sử dụng credential ấy nữa.
-- `existingOrIdempotentLogoutTicket` phải xử lý cả `LOGGING_OUT`, `PENDING_REVOCATION` và `LOGGED_OUT` phù hợp, tránh tạo nhiều tác vụ gây race.
-- Nếu chưa có một phiên hợp lệ (cookie hết hạn), vẫn có thể xóa cookie/đưa user về UI đăng nhập; không được tự revoke các session khác dựa vào `user_id` trong request.
-- Không ghi raw bearer tokens/secret trong `safeFailureClass`, audit hay queue.
+- `trustedRevocationDispatcher` can call RFC 7009 **with the current RT** and/or a **family/grant revocation operation** supported/authorized by the AS. Clarify whether `attempt.confirmedByAs()` confirms the exact **desired revocation scope** or merely a single token request.
+- Without a family-level API, **never fabricate a claim** of "all successor RTs revoked".
+- The token vault may need to retain the **retry credential** inside an isolated/short-TTL zone. Do not destroy all retry ability before AS confirmation, while **never letting an ACTIVE session** use that credential again.
+- `existingOrIdempotentLogoutTicket` must handle `LOGGING_OUT`, `PENDING_REVOCATION`, and `LOGGED_OUT` properly without spawning duplicate racing jobs.
+- If there is no valid session (expired cookie), you can still clear the cookie/show login UI; never revoke other sessions based on a `user_id` in the request.
+- Never write raw bearer tokens/secrets into `safeFailureClass`, audits, or queues.
 
-### 8.3. AS xử lý family revocation
+### 8.3. AS handling family revocation
 
-Ví dụ **API quản trị nội bộ** được AS thiết kế riêng; không nhầm với RFC 7009:
+Example **internal admin API** custom-built by the AS; do not confuse with RFC 7009:
 
 ```java
 FamilyRevocationResult revokeRefreshFamily(
@@ -506,7 +506,7 @@ FamilyRevocationResult revokeRefreshFamily(
         family.markRevoked(trustedClock.instant());
         refreshTokens.revokeAllActiveForFamily(family.id());
 
-        // AS policy: AT liên quan cần RS biết để áp revoke.
+        // AS policy: linked ATs need RS awareness to enforce revocation.
         revocationOutbox.recordFamilyRevoked(
             family.safeReference(),
             family.grantSafeReference(),
@@ -520,9 +520,9 @@ FamilyRevocationResult revokeRefreshFamily(
 }
 ```
 
-**Quan trọng:** mọi handler `grant_type=refresh_token` tại AS phải kiểm tra **family/grant vẫn ACTIVE** trước issuance; API revoke family trên một node sẽ vô nghĩa nếu token endpoint node khác chỉ kiểm tra RT chữ ký.
+**Important:** every `grant_type=refresh_token` handler at the AS must verify the **family/grant is still ACTIVE** before issuance; a family-revoke API on one node is useless if another token endpoint node only verifies the RT signature.
 
-### 8.4. AS token endpoint kiểm tra RT family khi refresh
+### 8.4. AS token endpoint checking RT family on refresh
 
 ```java
 TokenResponse refresh(RefreshRequest request,
@@ -536,7 +536,7 @@ TokenResponse refresh(RefreshRequest request,
 
         RefreshFamily family = families.lockById(rt.familyId());
         if (family.state() != ACTIVE) {
-            throw new InvalidGrantException(); // Logout/revoke chặn refresh.
+            throw new InvalidGrantException(); // Logout/revoke blocks refresh.
         }
 
         Grant grant = grants.lockById(rt.grantId());
@@ -552,11 +552,11 @@ TokenResponse refresh(RefreshRequest request,
 }
 ```
 
-**Các bước cần đảm bảo bằng transaction/lock/CAS** trên toàn AS cluster. Không dựa vào `synchronized` của một JVM. Với refresh token reuse detection cần tính đến tình huống `throw` làm rollback các thay đổi revoke family: nếu phát hiện reuse và cần commit revocation, phải dùng cấu trúc **return error result sau commit** hoặc transaction riêng/outbox bảo đảm sự kiện được lưu.
+**Steps must be guaranteed by transactions/locks/CAS** across the entire AS cluster. Never rely on single-JVM `synchronized`. For refresh token reuse detection, account for `throw` rolling back family revocation changes: when detecting reuse and needing to commit revocation, **return an error result after commit** or use a separate transaction/outbox guaranteeing the event persists.
 
-### 8.5. Race giữa logout outbox và refresh response
+### 8.5. Race between logout outbox and refresh response
 
-Nếu logout đã chuyển session S1 sang `LOGGING_OUT`, nhưng AS vừa mint RT3 và client refresh handler nhận response sau đó, **refresh handler phải kiểm tra S1 version trước khi lưu RT3**:
+If logout moved session S1 to `LOGGING_OUT`, yet the AS had just minted RT3 and the client refresh handler receives the response afterward, **the refresh handler must verify S1's version before storing RT3**:
 
 ```java
 boolean storeRefreshedTokensIfSessionActive(
@@ -567,7 +567,7 @@ boolean storeRefreshedTokensIfSessionActive(
         AppSession s = sessions.lockById(sessionId);
         if (s.state() != ACTIVE ||
             s.version() != versionAtRefreshStart) {
-            return false; // Không làm session sống lại.
+            return false; // Never revive the session.
         }
         tokenVault.replaceTokens(sessionId, rotatedTokens);
         s.incrementVersion();
@@ -576,85 +576,85 @@ boolean storeRefreshedTokensIfSessionActive(
 }
 ```
 
-Nếu phương thức trả `false`, backend phải **dispose/compensate token response** theo threat model, bao gồm bảo đảm family revoke ở AS theo workflow; không chỉ bỏ AT/RT vào garbage collector rồi coi AS đã vô hiệu.
+If this returns `false`, the backend must **dispose/compensate the token response** per threat model, including ensuring family revocation at the AS workflow; never just drop AT/RT for garbage collection and assume the AS invalidated them.
 
-## 9. Kiến trúc client: BFF, SPA, mobile và server-to-server
+## 9. Client architectures: BFF, SPA, mobile, and server-to-server
 
-| Client/kiến trúc | Nơi thường giữ RT | Logout và revoke cần lưu ý |
+| Client/architecture | Where RT typically lives | Logout and revocation considerations |
 | --- | --- | --- |
-| **Confidential server-side web/BFF** | Token vault server-side; browser giữ session cookie. | Khóa session, revoke RT/family server-to-server, xóa vault/cookie, bảo vệ CSRF, xử lý retry/AS outage. |
-| **SPA browser-only (public)** | Nếu được AS cấp RT, token có thể nằm trong JS runtime/storage. | Gọi revocation endpoint nếu AS hỗ trợ CORS/client profile, xóa local token, RT rotation/sender constraint, chống XSS. |
-| **Native/mobile public client** | Secure storage của nền tảng (keystore/keychain khi phù hợp). | Revoke RT qua AS khi online, xóa secure storage, xử lý offline/pending revoke, không nhúng shared secret. |
-| **Desktop/CLI public client** | OS credential manager/keychain hoặc vùng lưu bảo mật. | Revoke token theo profile, xóa local credentials/config, chống log token và tránh phục hồi từ cache. |
-| **Confidential background service** | Secret manager/token vault server-side. | Không dùng “user logout” cho client_credentials grant; revoke credential/grant theo admin/service policy. |
+| **Confidential server-side web/BFF** | Server-side token vault; browser holds session cookie. | Lock session, revoke RT/family server-to-server, clear vault/cookie, protect CSRF, handle retries/AS outages. |
+| **Browser-only SPA (public)** | If AS issues RT, token sits in JS runtime/storage. | Call revocation endpoint if AS supports CORS/client profile, clear local tokens, RT rotation/sender constraints, prevent XSS. |
+| **Native/mobile public client** | Platform secure storage (keystore/keychain where suitable). | Revoke RT via AS when online, wipe secure storage, handle offline/pending revoke, never embed shared secrets. |
+| **Desktop/CLI public client** | OS credential manager/keychain or protected store. | Revoke tokens per profile, delete local credentials/config, avoid logging tokens or restoring from cache. |
+| **Confidential background service** | Server-side secret manager/token vault. | Do not use "user logout" for `client_credentials` grants; revoke credentials/grants per admin/service policy. |
 
-### 9.1. Vì sao BFF giảm rủi ro?
+### 9.1. Why does BFF reduce risk?
 
-BFF giữ refresh token **ngoài browser JavaScript**, giảm khả năng XSS chỉ đọc một chuỗi RT từ `localStorage`. Browser gửi session cookie `HttpOnly`, `Secure`, `SameSite` phù hợp:
+A BFF keeps refresh tokens **outside browser JavaScript**, reducing the risk of XSS simply reading an RT string from `localStorage`. The browser sends a cookie with appropriate `HttpOnly`, `Secure`, `SameSite` flags:
 
 ```http
 Set-Cookie: __Host-portal-session=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Khi logout:
+On logout:
 
 ```http
 Set-Cookie: __Host-portal-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax
 ```
 
-Cookie `__Host-` phải tuân thủ `Secure`, `Path=/` và không có `Domain`. **Xóa cookie trong response không đủ**: server-side session ID phải bị invalidated trước, nhất là khi cookie/session reference đã bị đánh cắp. XSS vẫn có thể gửi request qua session còn active trước logout, nên phải chống XSS/CSRF và phân quyền API.
+`__Host-` cookies must satisfy `Secure`, `Path=/`, and no `Domain`. **Deleting the cookie in the response is not enough**: the server-side session ID must be invalidated first, especially when the cookie/session reference was stolen. XSS can still issue requests through an active session before logout, so XSS/CSRF defenses and API authorization remain required.
 
-### 9.2. Browser SPA và token storage
+### 9.2. Browser SPAs and token storage
 
-SPA có thể làm Code + PKCE nhưng **không trở thành confidential client** vì chứa `client_secret` trong JavaScript minified bundle. Nếu AS cấp RT cho SPA:
+An SPA can perform Code + PKCE yet **never becomes a confidential client** by embedding a `client_secret` in a minified JavaScript bundle. If the AS issues an RT to an SPA:
 
-- Bảo vệ token khỏi XSS bằng CSP/Trusted Types, giảm dependencies, chính sách token storage và thời hạn ngắn phù hợp.
-- AS cần RT rotation hoặc sender-constraining chống replay cho public clients (RFC 9700).
-- Khi logout, **revoke ở AS** nếu endpoint/profile hỗ trợ rồi xóa local tokens, không chỉ xóa `localStorage`.
-- Khi revocation request thất bại, xóa local session vẫn không chứng minh bản RT đã bị bên khác lấy không còn dùng được.
-- **CORS support là lựa chọn của AS**, không giả định mọi revocation endpoint cho phép browser gọi trực tiếp. Nếu không hỗ trợ, cần kiến trúc/proxy/flow được đăng ký phù hợp, không gửi RT tới backend tùy ý.
+- Protect tokens from XSS using CSP/Trusted Types, minimizing dependencies, strict token-storage policies, and short lifetimes.
+- AS needs RT rotation or sender-constraining against replay for public clients (RFC 9700).
+- On logout, **revoke at the AS** if the endpoint/profile supports it and then delete local tokens; do not merely clear `localStorage`.
+- When the revocation request fails, clearing the local session still does not prove a stolen RT copy cannot be used.
+- **CORS support is an AS choice**; never assume every revocation endpoint lets browsers call it directly. If unsupported, use an appropriate registered architecture/proxy/flow rather than sending RTs to arbitrary backends.
 
 ### 9.3. Mobile app offline logout
 
-Người dùng nhấn logout khi điện thoại không có mạng. Ứng dụng có thể xóa credential local và đóng session ngay, nhưng **AS chưa nhận yêu cầu revoke**:
+User taps logout while the phone has no network. The app can clear local credentials and close its session immediately, yet **the AS has not received the revocation request**:
 
-- Ghi nhận **pending revocation** an toàn nếu sản phẩm có cách retry, bảo vệ secret/reference trong secure storage; không để nền tảng backup tự phục hồi token đang pending.
-- Nếu không thể giữ token để retry mà đã xóa mọi bản sao, cần nói rõ giới hạn remote revoke và cân nhắc cơ chế AS-side session/grant management khác.
-- Khi device online trở lại, retry/reconcile nếu có thể theo profile; không tự đăng nhập lại chỉ vì auth SDK thấy RT từ backup.
-- Nếu user nghi ngờ thiết bị bị mất/đánh cắp, cung cấp **remote session revoke** từ thiết bị khác, ưu tiên revoke family/session tại AS.
+- Record **pending revocation** safely if the product supports retries, protecting secrets/references in secure storage; prevent platform backups from restoring pending tokens.
+- If the token cannot be kept for retry and every copy was deleted, clearly communicate remote revocation limits and consider AS-side session/grant management alternatives.
+- When the device comes back online, retry/reconcile per profile; never auto-login merely because an auth SDK finds an RT from backup.
+- If the user suspects the device was lost/stolen, offer **remote session revocation** from another device, prioritizing family/session revocation at the AS.
 
-### 9.4. Client Credentials và “logout”
+### 9.4. Client Credentials and "logout"
 
-Grant `client_credentials` không biểu thị một user login session để logout như OIDC. Nếu workload/service cần ngừng quyền truy cập, đó là **revoke access token/client credential/service grant theo admin policy**, không phải “logout user” hoặc token family của người dùng.
+The `client_credentials` grant does not represent a user login session to log out like OIDC. When a workload/service needs access terminated, that is **revoking access tokens/client credentials/service grants per admin policy**, not "user logout" or a user's token family.
 
-## 10. Logout và OpenID Connect (OIDC)
+## 10. Logout and OpenID Connect (OIDC)
 
-**OAuth RT revocation** và **OIDC OP session logout** là hai chiều độc lập. OIDC cung cấp ID Token để RP xác minh user authentication, nhưng ID Token **không phải access token để gọi RS**, và không có quy tắc chung “đóng OP session là revoke mọi OAuth RT”.
+**OAuth RT revocation** and **OIDC OP session logout** are two independent dimensions. OIDC provides an ID Token for the RP to verify user authentication, yet the ID Token **is not an access token for calling RSs**, and there is no universal rule that "closing an OP session revokes all OAuth RTs".
 
 ### 10.1. RP-Initiated Logout
 
-Một RP có thể dùng **OpenID Connect RP-Initiated Logout 1.0** nếu OP hỗ trợ, với `end_session_endpoint` từ OP metadata đáng tin. Tham số có thể gồm `id_token_hint`, `post_logout_redirect_uri`, `state` và `client_id` theo profile:
+An RP can use **OpenID Connect RP-Initiated Logout 1.0** if supported by the OP, via `end_session_endpoint` from trusted OP metadata. Parameters may include `id_token_hint`, `post_logout_redirect_uri`, `state`, and `client_id` per profile:
 
 ```text
-1. RP đóng local session và phối hợp revoke RT theo policy.
-2. RP điều hướng browser tới OP end_session_endpoint
-   qua URL đã cấu hình từ trusted issuer metadata.
-3. OP xử lý kết thúc session SSO theo profile/chính sách.
-4. OP chuyển user về post_logout_redirect_uri đã được đăng ký.
-5. RP đối chiếu logout state, không coi redirect là bằng chứng RT revoked.
+1. RP closes local session and coordinates RT revocation per policy.
+2. RP directs browser to OP end_session_endpoint
+   via configured URL from trusted issuer metadata.
+3. OP handles ending SSO session per profile/policy.
+4. OP redirects user to registered post_logout_redirect_uri.
+5. RP matches logout state, never treating redirect as proof RT was revoked.
 ```
 
-**Không đưa refresh token vào OP logout URL.** `id_token_hint` nếu dùng là ID Token được sử dụng theo profile như gợi ý session/user cho OP, **không phải refresh token**. Do `id_token_hint` có thể xuất hiện trên front-channel, cần bảo vệ browser history/log/referrer và tuân thủ profile OP.
+**Never put a refresh token into the OP logout URL.** `id_token_hint`, if used, is an ID Token used per profile as a session/user hint to the OP, **not a refresh token**. Because `id_token_hint` can appear on the front-channel, protect browser history/logs/referrers and follow the OP profile.
 
 ### 10.2. Front-Channel Logout
 
-**OIDC Front-Channel Logout** có thể dùng browser iframe/navigation để thông báo các RP kết thúc session. Nó phụ thuộc browser/cookie/privacy policy và có thể không được tải đầy đủ hoặc mất cookie trong iframe.
+**OIDC Front-Channel Logout** can use browser iframes/navigation to tell RPs to end sessions. It relies on browser/cookie/privacy policies and may fail to load completely or lose cookies inside iframes.
 
-Vì vậy **không chỉ trông chờ front-channel signal để revoke RT an toàn**. RP vẫn cần server-side mapping phiên→RT family và có cơ chế revoke/reconciliation độc lập nếu yêu cầu bảo mật.
+Therefore, **never rely solely on front-channel signals to revoke RTs safely**. The RP still needs server-side session→RT family mappings and independent revocation/reconciliation mechanisms when required by security.
 
 ### 10.3. Back-Channel Logout
 
-Trong **OIDC Back-Channel Logout**, OP gửi **Logout Token** đến RP qua kênh server-to-server. RP phải xác minh JWT Logout Token theo profile: issuer, audience, chữ ký/thuật toán, `iat`, `jti`/replay, `events` chứa sự kiện logout tương ứng, `sid` hoặc `sub` theo quy tắc; claim `nonce` không được có trong Logout Token theo spec.
+In **OIDC Back-Channel Logout**, the OP sends a **Logout Token** to the RP over a server-to-server channel. The RP must verify the Logout Token JWT per profile: issuer, audience, signature/algorithm, `iat`, `jti`/replay, `events` containing the logout event, and `sid` or `sub` per rules; the `nonce` claim must not be present per spec.
 
 ```mermaid
 sequenceDiagram
@@ -665,31 +665,31 @@ sequenceDiagram
     participant AS as OAuth Authorization Server
     OP->>RP: POST backchannel_logout_uri<br/>logout_token=JWT
     RP->>RP: Verify Logout Token iss/aud/sig/events/sid/sub/jti
-    RP->>ST: Tìm session(s) đúng issuer + sid/sub
-    ST-->>RP: Session S1 và RT family ref F1
-    RP->>ST: Invalid S1, block refresh/replay
-    RP->>AS: Revoke F1/RT theo logout policy
-    AS-->>RP: Kết quả revocation
-    RP-->>OP: HTTP response theo profile
+    RP->>ST: Find session(s) matching issuer + sid/sub
+    ST-->>RP: Session S1 and RT family ref F1
+    RP->>ST: Invalidate S1, block refresh/replay
+    RP->>AS: Revoke F1/RT per logout policy
+    AS-->>RP: Revocation outcome
+    RP-->>OP: HTTP response per profile
 ```
 
-**Bảo vệ đặc biệt:** không tin raw `sid`/`sub` từ request form của bên lạ, không revoke phiên của issuer/client khác vì trùng ID, và không dùng Logout Token như access token. Nếu back-channel signal đến lặp, thao tác logout phải idempotent. **OP gửi Logout Token không tự có nghĩa RT đã được AS revoke**; RP/AS phải phối hợp theo policy.
+**Special defenses:** never trust raw `sid`/`sub` from unauthenticated form requests, never revoke sessions of another issuer/client due to matching IDs, and never use Logout Tokens as access tokens. If back-channel signals arrive repeatedly, logout handling must be idempotent. **The OP sending a Logout Token does not automatically mean the AS revoked RTs**; RP/AS must coordinate per policy.
 
-### 10.4. OP logout có phải “logout mọi ứng dụng”?
+### 10.4. Is OP logout "log out all applications"?
 
-Không mặc định. OP có thể thông báo nhiều RP, nhưng mỗi RP áp profile/cơ chế bảo vệ phiên khác nhau; RT/AT đang lưu ở một client hoặc AS khác không tự bị revoke. Đừng tuyên bố **global logout** nếu không kiểm thử **tất cả** relying parties, ASs và Resource Servers liên quan.
+Not by default. The OP can notify multiple RPs, yet each RP enforces its own session profiles/protections; RTs/ATs stored in another client or AS are not automatically revoked. Never claim **global logout** without testing **all** involved relying parties, ASs, and Resource Servers.
 
-### 10.5. User logout RP nhưng vẫn đăng nhập OP SSO
+### 10.5. User logs out of RP yet stays logged into OP SSO
 
-RP đã revoke RT và xóa local session. User mở lại app, OP vẫn có SSO session nên OIDC Authorization Code + PKCE có thể cấp code/ID Token mới **không cần nhập password lại** (tùy policy). Đây là **phiên/authorization transaction mới**, không phải RT cũ được hồi sinh. Nếu sản phẩm muốn buộc user nhập credential lại, cần dùng policy reauthentication (ví dụ `prompt=login`/`max_age` theo OIDC) và verify `auth_time`/assurance, không dựa vào việc đã xóa RT.
+RP revoked the RT and cleared the local session. User reopens the app; OP still has an SSO session, so OIDC Authorization Code + PKCE may issue a new code/ID Token **without asking for a password again** (per policy). This is **a new session/authorization transaction**, not the old RT resurrecting. If the product needs to force re-entering credentials, use reauthentication policies (e.g., `prompt=login`/`max_age` per OIDC) and verify `auth_time`/assurance rather than relying on having deleted the RT.
 
-## 11. Access token sau logout: lựa chọn enforcement ở Resource Server
+## 11. Access tokens after logout: enforcement options at the Resource Server
 
-Revoke refresh token nhằm ngăn **cấp access token mới**. Một AT đã được cấp trước logout vẫn có thể nằm trên thiết bị, trong BFF, cache, log bị lộ hoặc trong hệ thống delegated token exchange.
+Revoking refresh tokens aims to block **issuing new access tokens**. An AT issued before logout may still sit on a device, in a BFF, caches, leaked logs, or delegated token-exchange systems.
 
-### 11.1. JWT access token với offline validation
+### 11.1. JWT access tokens with offline validation
 
-Payload AT minh họa:
+Illustrative AT payload:
 
 ```json
 {
@@ -706,13 +706,13 @@ Payload AT minh họa:
 }
 ```
 
-`sid` và `grant_ref` trong ví dụ là **claims mở rộng theo profile nội bộ**, không phải mọi OAuth access token đều có. **Không đồng nhất OIDC ID Token `sid` với JWT AT session reference** nếu chưa định nghĩa quan hệ tin cậy rõ ràng.
+`sid` and `grant_ref` here are **internal profile extension claims**, not present in every OAuth access token. **Do not equate OIDC ID Token `sid` with a JWT AT session reference** without explicitly defining the trust relationship.
 
-Một RS chỉ kiểm tra `iss`, `aud`, `exp`, chữ ký/alg và scope **không biết** phiên BFF đã logout. AT có thể còn được API chấp nhận đến `exp` (và trong phạm vi clock skew hợp lệ) dù AS đã revoke RT.
+An RS checking only `iss`, `aud`, `exp`, signature/alg, and scope **does not know** the BFF session logged out. The AT can still be accepted by the API until `exp` (plus allowed clock skew) even though the AS revoked the RT.
 
-### 11.2. Opaque AT và introspection (RFC 7662)
+### 11.2. Opaque ATs and introspection (RFC 7662)
 
-RS có thể gửi opaque access token tới **trusted introspection endpoint** của AS:
+The RS can send opaque access tokens to the AS's **trusted introspection endpoint**:
 
 ```http
 POST /oauth2/introspect HTTP/1.1
@@ -723,7 +723,7 @@ Content-Type: application/x-www-form-urlencoded
 token=<opaque-access-token>&token_type_hint=access_token
 ```
 
-Trước logout:
+Before logout:
 
 ```json
 {
@@ -735,30 +735,30 @@ Trước logout:
 }
 ```
 
-Sau khi AS revoke RT/AT cùng grant theo policy, AS có thể trả:
+After the AS revokes RT/AT with the grant per policy, the AS can return:
 
 ```json
 {"active":false}
 ```
 
-**RS phải nhận được response mới**: nếu cache `active=true` từ trước logout trong 5 phút, nó có thể vẫn chấp nhận AT trong cửa sổ cache đó. Introspection `active=false` cũng không thay thế kiểm tra business permission, còn `active=true` không có nghĩa được truy cập mọi order.
+**The RS must observe the fresh response**: if it caches `active=true` from before logout for 5 minutes, it may keep accepting the AT within that cache window. Introspection `active=false` also does not replace business permission checks, while `active=true` does not mean access to every order.
 
-### 11.3. Chiến lược xử lý AT đã cấp
+### 11.3. Strategies for handling already-issued ATs
 
-| Phương án | Hiệu quả sau logout | Đánh đổi |
+| Approach | Post-logout effectiveness | Trade-off |
 | --- | --- | --- |
-| **JWT AT TTL ngắn** | AT tự hết hạn nhanh; không chặn ngay. | Đơn giản, dễ scale; cửa sổ rủi ro tới `exp` còn lại. |
-| **Denylist AT `jti`/ref** | RS từ chối AT cụ thể khi thấy revoked marker. | Cần shared store/cache, TTL marker qua expiry+clock skew. |
-| **Session/grant version check** | RS từ chối các AT thuộc session/grant đã bị revoke. | Cần AT mang metadata đáng tin và RS lấy current state. |
-| **Opaque introspection `active=false`** | AS kiểm soát token active; RS hỏi trạng thái. | Latency/availability và cache staleness. |
-| **Revocation event + RS invalidation** | Thu hẹp độ trễ nếu event đến đúng lúc. | Event loss, out-of-order, offline consumers; cần reconciliation. |
-| **Sender-constrained AT (DPoP/mTLS)** | Giảm replay chỉ với bản sao token, không thu hồi credential khi user logout. | Vẫn cần status revocation/expiry. |
+| **Short-TTL JWT AT** | AT expires quickly; not blocked instantly. | Simple, scales easily; risk window up to remaining `exp`. |
+| **AT `jti`/ref denylist** | RS rejects specific AT upon seeing revoked marker. | Needs shared store/cache, marker TTL past expiry+clock skew. |
+| **Session/grant version check** | RS rejects ATs belonging to revoked session/grant. | Requires AT carrying trusted metadata and RS fetching current state. |
+| **Opaque introspection `active=false`** | AS controls token activity; RS queries state. | Latency/availability and cache staleness. |
+| **Revocation event + RS invalidation** | Narrows delay when events arrive on time. | Event loss, out-of-order, offline consumers; needs reconciliation. |
+| **Sender-constrained AT (DPoP/mTLS)** | Reduces replay from bare token copy, does not revoke on user logout. | Still requires status revocation/expiry. |
 
-**Tùy mức độ nhạy cảm**, hệ thống có thể kết hợp TTL ngắn, session/grant revocation và kiểm tra động ở RS. Nếu app là ngân hàng hoặc xử lý quyền admin, việc chấp nhận AT cũ sau logout trong nhiều phút có thể không phù hợp threat model.
+**Depending on sensitivity**, systems combine short TTLs, session/grant revocation, and dynamic RS checks. For banking or admin privilege handling, accepting old ATs for many minutes post-logout may violate the threat model.
 
-### 11.4. HTTP lỗi sau khi token bị vô hiệu
+### 11.4. HTTP errors once a token is invalidated
 
-RS phát hiện AT expired/revoked/invalid thường phản hồi theo **RFC 6750**:
+An RS detecting an expired/revoked/invalid AT typically responds per **RFC 6750**:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -766,33 +766,33 @@ WWW-Authenticate: Bearer realm="orders", error="invalid_token"
 Cache-Control: no-store
 ```
 
-Token hợp lệ nhưng thiếu scope lại có thể nhận:
+A valid token lacking required scopes receives:
 
 ```http
 HTTP/1.1 403 Forbidden
 WWW-Authenticate: Bearer realm="orders", error="insufficient_scope"
 ```
 
-Nếu RS **không xác minh được trạng thái revoke** do introspection backend lỗi và chính sách yêu cầu strict validation, **fail closed** với lỗi hạ tầng thích hợp (ví dụ `503`), không tự cho phép request. **Đăng xuất không thay thế object authorization**: dù AT còn active, Orders API vẫn phải xét `aud`, `scope`, tenant, owner/ACL và policy trên từng đơn.
+If the RS **cannot verify revocation status** due to introspection backend failure and policy demands strict validation, **fail closed** with an appropriate infrastructure error (e.g., `503`), rather than permitting the request. **Logging out does not replace object authorization**: even when an AT is active, Orders API must still check `aud`, `scope`, tenant, owner/ACL, and policy per order.
 
-### 11.5. Những requests đã được cho phép trước logout
+### 11.5. Requests already authorized before logout
 
 ```text
-10:00:00  Orders API nhận PATCH /orders/101 + AT1
-10:00:01  RS verify AT1, cho phép xử lý
-10:00:02  User logout, AS revoke RT/AT theo policy
-10:00:03  API đang commit thay đổi order
+10:00:00  Orders API receives PATCH /orders/101 + AT1
+10:00:01  RS verifies AT1, permits processing
+10:00:02  User logs out, AS revokes RT/AT per policy
+10:00:03  API is committing order change
 ```
 
-**Thu hồi không tự rollback operation đã được API cho phép trước đó.** Với thao tác rất nhạy cảm, business service có thể cần **revalidate quyền gần thời điểm commit** hoặc cơ chế transactional authorization. Đây là lựa chọn consistency ở API, không phải RFC 7009 tự giải quyết.
+**Revocation does not automatically roll back an operation previously authorized by the API.** For highly sensitive actions, the business service may need to **revalidate authorization close to commit time** or use transactional authorization. This is an API consistency choice, not something RFC 7009 solves automatically.
 
-## 12. Logout endpoint: CSRF, cookie và session fixation
+## 12. Logout endpoint: CSRF, cookies, and session fixation
 
-Logout là **thao tác thay đổi trạng thái bảo mật**: nó có thể khóa phiên, làm mất công việc chưa lưu hoặc khiến user phải xác thực lại. Vì vậy không nên xem logout request từ browser là vô hại.
+Logout is a **security-state-changing operation**: it can lock out sessions, discard unsaved work, or force reauthentication. Never treat browser logout requests as harmless.
 
-### 12.1. Dùng POST và bảo vệ CSRF
+### 12.1. Use POST and protect against CSRF
 
-Ví dụ:
+Example:
 
 ```http
 POST /logout HTTP/1.1
@@ -804,79 +804,79 @@ X-CSRF-Token: <protected-csrf-token>
 logout_scope=current_device
 ```
 
-Điều kiện:
+Conditions:
 
-- **Xác thực session** và ràng buộc thao tác với user/thiết bị thật; không tin `user_id` hay `session_id` từ form như chứng cứ.
-- **CSRF token, Origin/Referer validation** và cookie `SameSite` phù hợp; không dùng `GET /logout` không bảo vệ như API gây side effect trong chính ứng dụng.
-- **CSRF protection** vẫn cần cho logout vì attacker có thể kích user đăng xuất liên tục, thậm chí kích hoạt revoke nhiều phiên nếu scope bị lợi dụng.
-- **No open redirect** sau logout. Giá trị `returnUrl` chỉ được chọn từ allowlist nội bộ hoặc `post_logout_redirect_uri` đăng ký với OP.
-- Không dùng logout chỉ bằng client-side `localStorage.clear()` khi server session/RT vẫn sống.
-- Dù request đã gửi, **browser không nên giữ một local session usable** sau khi server xác định logout.
+- **Authenticate the session** and bind the action to the real user/device; never trust `user_id` or `session_id` from the form as proof.
+- **CSRF token, Origin/Referer validation**, and proper `SameSite` cookies; never use an unprotected `GET /logout` as a side-effecting API within your app.
+- **CSRF protection** remains necessary for logout because attackers can repeatedly force users out, or even trigger multi-session revocation if scope is abused.
+- **No open redirects** after logout. `returnUrl` values must come strictly from an internal allowlist or a `post_logout_redirect_uri` registered with the OP.
+- Never implement logout solely via client-side `localStorage.clear()` while server sessions/RTs stay alive.
+- Even after the request is sent, **the browser must not retain a usable local session** once the server commits logout.
 
-### 12.2. Session fixation, hijacking và cookie deletion
+### 12.2. Session fixation, hijacking, and cookie deletion
 
-- **Đăng nhập** nên rotate session ID, đặc biệt sau step-up/nâng quyền, để chống session fixation.
-- **Đăng xuất** phải invalid session ID ở **server-side store**, không chỉ gửi `Set-Cookie Max-Age=0`.
-- Cookie dùng `Secure`/`HttpOnly`/`SameSite` và scope `Path`/`Domain` nhất quán khi xóa; `__Host-` cookie không có `Domain`.
-- Nếu session cookie bị attacker sao chép trước logout, server-side invalidation khiến cookie bản sao không còn xác thực.
-- Nếu vẫn có API dùng AT độc lập với cookie, cần revocation/expiry ở RS để tránh request ngoài RP.
+- **Login** should rotate the session ID, especially after step-up/privilege elevation, to prevent session fixation.
+- **Logout** must invalidate the session ID in the **server-side store**, not just return `Set-Cookie Max-Age=0`.
+- Cookies use `Secure`/`HttpOnly`/`SameSite` and consistent `Path`/`Domain` scopes when deleting; `__Host-` cookies have no `Domain`.
+- If an attacker copied a session cookie before logout, server-side invalidation ensures the copied cookie stops authenticating.
+- If APIs also accept ATs independent of cookies, RS revocation/expiry is needed to stop requests outside the RP.
 
-### 12.3. Browser history, cache và nút Back
+### 12.3. Browser history, caches, and the Back button
 
-Sau logout, browser có thể hiển thị lại giao diện trước đó từ **back/forward cache** hoặc HTTP cache, nhưng không được có khả năng gọi API có xác thực bằng session đã hủy. Các endpoint chứa dữ liệu nhạy cảm cần chính sách cache phù hợp, session validity check tại server và xử lý UI state khi người dùng bấm Back.
+After logout, the browser might redisplay prior screens from the **back/forward cache** or HTTP cache, yet must not be able to make authenticated API calls using the destroyed session. Endpoints serving sensitive data need appropriate cache policies, server-side session validity checks, and UI state cleanup when users press Back.
 
-**Không dùng việc trang login được hiển thị lại làm bằng chứng credential thật sự đã bị revoke**: cần kiểm tra AS/RS riêng.
+**Never treat the reappearance of the login page as proof that credentials were actually revoked**: verify AS/RS separately.
 
-### 12.4. Logout trong môi trường multi-tab
+### 12.4. Logout in multi-tab environments
 
-Nếu hai tab cùng dùng một BFF session:
+When two tabs share one BFF session:
 
 ```text
 Tab A: POST /logout
 BFF: S1 -> LOGGING_OUT -> LOGGED_OUT
-Tab B: còn UI cũ / còn in-memory API request
-Tab B: gửi request với cookie S1 -> server từ chối
-Tab B: phải xóa UI/cache trạng thái user
+Tab B: still has stale UI / in-flight API requests
+Tab B: sends request with cookie S1 -> server rejects
+Tab B: must clear user-state UI/caches
 ```
 
-Broadcast/logout event trên browser có thể giúp UX cập nhật nhanh giữa các tab, **nhưng server-side session invalidation là nguồn quyết định bảo mật**. Không cho tab B tự refresh RT và hồi sinh session chỉ vì chưa nhận event từ tab A.
+Browser broadcast/logout events help update UX quickly across tabs, **yet server-side session invalidation is the security source of truth**. Never let Tab B auto-refresh the RT and resurrect the session just because it missed Tab A's event.
 
-## 13. Threat model: RT bị đánh cắp hoặc phát lại sau logout
+## 13. Threat model: stolen or replayed RTs after logout
 
-### 13.1. Bearer refresh token bị lộ
+### 13.1. Compromised bearer refresh token
 
-RT là credential có thể cấp access tokens mới nếu AS cho phép. Khi RT bị lộ:
+An RT is a credential capable of minting new access tokens if accepted by the AS. When an RT is exposed:
 
-- **Chỉ xóa local token** không làm bản sao attacker giữ mất hiệu lực.
-- Revoke RT/family tại AS và đảm bảo token endpoint **kiểm tra state** trước issuance.
-- Đánh giá attacker đã có AT hoặc access vào session/key/client authentication hay chưa.
-- Cân nhắc revoke **AT hiện hữu** theo mức rủi ro, không chỉ RT.
-- Kiểm tra credential leak trong logs/APM/backups, không yêu cầu user gửi token qua chat/email để “kiểm thử”.
+- **Deleting local tokens alone** does not invalidate the attacker's copy.
+- Revoke the RT/family at the AS and ensure the token endpoint **checks state** before issuance.
+- Assess whether the attacker already obtained ATs or access to the session/key/client authentication.
+- Consider revoking **existing ATs** based on risk, not only the RT.
+- Check for credential leaks in logs/APM/backups; never ask users to send tokens over chat/email for "testing".
 
 ### 13.2. RT rotation replay
 
 ```text
-Client hợp lệ:  RT1 -> refresh -> RT2
-Attacker:       gửi lại RT1
-AS:             phát hiện RT1 đã dùng, có thể revoke family F1
+Valid client:   RT1 -> refresh -> RT2
+Attacker:       resends RT1
+AS:             detects RT1 already used, can revoke family F1
 ```
 
-Nếu logout xảy ra cùng lúc, AS vẫn phải xử lý **family state** một cách nguyên tử và audit phân biệt `USER_LOGOUT` với `REUSE_DETECTED`. BFF không được suy một lỗi `invalid_grant` luôn nghĩa là logout hoàn tất: nó có thể do rotation/reuse/expiry/client binding.
+If logout occurs simultaneously, the AS must still manage **family state** atomically and audit `USER_LOGOUT` distinctly from `REUSE_DETECTED`. The BFF must not assume every `invalid_grant` means logout succeeded: it could be due to rotation/reuse/expiry/client binding.
 
-### 13.3. Sender-constrained RT: DPoP và mTLS
+### 13.3. Sender-constrained RTs: DPoP and mTLS
 
-RFC 9700 yêu cầu bảo vệ chống replay cho RT của **public clients** qua **rotation hoặc sender-constraining**. DPoP (RFC 9449) và mTLS (RFC 8705) có thể hạn chế attacker chỉ giữ chuỗi RT mà không có khóa/chứng chỉ phù hợp, tùy AS hỗ trợ.
+RFC 9700 requires replay protection for **public client** RTs via **rotation or sender-constraining**. DPoP (RFC 9449) and mTLS (RFC 8705) restrict an attacker holding only the RT string without the matching key/cert, when supported by the AS.
 
-**Không có chuyện “RT đã DPoP-bound thì logout khỏi AS không cần revoke”.** Client nắm private key (hoặc attacker chiếm runtime) có thể vẫn refresh nếu family/grant còn ACTIVE. Sender-constraining không thay đổi quyết định user kết thúc phiên.
+**Never assume "the RT is DPoP-bound so AS logout revocation is unnecessary".** A client holding the private key (or an attacker compromising the runtime) can still refresh while the family/grant stays ACTIVE. Sender-constraining does not override the user's decision to end the session.
 
-### 13.4. Cross-device và session ID confusion
+### 13.4. Cross-device and session ID confusion
 
-Một subject có thể có nhiều phiên/clients và issuers:
+A subject may have multiple sessions/clients and issuers:
 
 ```text
 Issuer A, Client portal-bff
-  Session Laptop S1 -> RT family F1
-  Session Mobile S2 -> RT family F2
+  Laptop Session S1 -> RT family F1
+  Mobile Session S2 -> RT family F2
 
 Issuer A, Client reporting-app
   Grant G3 -> RT family F3
@@ -885,50 +885,50 @@ Issuer B, Client portal-bff
   Session S4 -> RT family F4
 ```
 
-Nếu user logout **Laptop S1**, không nên gửi lệnh revoke `F2/F3/F4` nếu UI không yêu cầu. Server phải dùng **trusted issuer + verified subject + registered client + session/family ref**, không chỉ một chuỗi `sid` có thể trùng giữa providers.
+If the user logs out of **Laptop S1**, never revoke `F2/F3/F4` unless requested by the UI. The server must key off **trusted issuer + verified subject + registered client + session/family ref**, not just a bare `sid` string that can collide across providers.
 
-Ngược lại, khi user chọn **“Đăng xuất mọi thiết bị của portal-bff”**, chỉ revoke F1 sẽ bỏ sót F2. Hãy định nghĩa scope đúng với hợp đồng UI.
+Conversely, when the user selects **"Log out all devices of portal-bff"**, revoking only F1 misses F2. Match scope strictly to the UI contract.
 
-### 13.5. Logout CSRF và DoS
+### 13.5. Logout CSRF and DoS
 
-Kẻ tấn công có thể tạo trang web khiến browser đang có session gửi request logout. Nếu server không kiểm tra CSRF/Origin/intent:
+An attacker can build a web page causing a browser with an active session to fire logout requests. Without CSRF/Origin/intent checks:
 
-- User bị đăng xuất bất ngờ hoặc mất công việc.
-- Một “global logout” không được bảo vệ có thể revoke token trên nhiều thiết bị.
-- Hệ thống có thể bị spam revocation endpoint để gây tải và mất availability.
+- Users get logged out unexpectedly or lose work.
+- An unprotected "global logout" can revoke tokens across many devices.
+- Systems can be spammed on the revocation endpoint, degrading availability.
 
-Biện pháp: CSRF, chỉ cho method phù hợp, session binding, rate limits, step-up cho thao tác phạm vi lớn và tránh dùng một hyperlink GET gây side effect.
+Defenses: CSRF protection, safe HTTP methods only, session binding, rate limits, step-up for broad actions, and avoiding side-effecting GET hyperlinks.
 
 ### 13.6. Token-existence oracle
 
-RFC 7009 trả `200 OK` với token không nhận biết để không cho client suy token tồn tại. Nếu ứng dụng bọc `/revoke` bằng API riêng rồi trả:
+RFC 7009 returns `200 OK` for unrecognized tokens so callers cannot probe whether tokens exist. If an app wraps `/revoke` in a custom API returning:
 
 ```json
 {"user":"user@example.com","refresh_token_exists":true}
 ```
 
-thì nó đã **tái tạo oracle và lộ PII**. API quản lý session có thể trả trạng thái chi tiết **cho subject/admin có quyền**, nhưng phải kiểm tra object authorization và không cho caller trái quyền tra token của người khác.
+it has **reintroduced the oracle and leaked PII**. Session management APIs may return detailed status **to authorized subjects/admins**, yet must enforce object authorization and never let unauthorized callers probe others' tokens.
 
-### 13.7. Một bản sao AT cũ vẫn còn
+### 13.7. An old AT copy remains
 
-Sau khi RT bị revoke, attacker có thể vẫn cầm **access token đã cấp trước logout**. Với JWT verify offline, nó còn hiệu lực tới `exp` nếu không có cơ chế check trạng thái. Một thiết kế an toàn cần đặt **access token revocation SLO** và diễn giải với người dùng/đội vận hành, nhất là sự cố lộ credential.
+After RT revocation, an attacker may still hold an **access token issued before logout**. With offline JWT verification, it stays valid until `exp` absent state checks. A secure design defines an **access token revocation SLO** and communicates it to users/operators, especially during credential-exposure incidents.
 
-## 14. Resilience: AS không khả dụng, retry và queue an toàn
+## 14. Resilience: AS unavailability, retries, and secure queues
 
-### 14.1. Logout không phải distributed transaction miễn phí
+### 14.1. Logout is not a free distributed transaction
 
-Trong hệ thống BFF + AS bên thứ ba:
+In a BFF + third-party AS system:
 
 ```text
-1. BFF commit session LOGGING_OUT
-2. BFF gửi revoke RT qua mạng
-3. AS commit RT REVOKED
-4. BFF nhận response, xóa vault, commit LOGGED_OUT
+1. BFF commits session LOGGING_OUT
+2. BFF sends RT revoke over network
+3. AS commits RT REVOKED
+4. BFF receives response, cleans vault, commits LOGGED_OUT
 ```
 
-Các bước không nằm trong **một transaction ACID chung**. Nếu sự cố ở bước 2–4, cần **state machine và reconciliation** thay vì giả định tất cả hoặc không gì xảy ra.
+These steps do not share **one ACID transaction**. If failures occur in steps 2–4, use a **state machine and reconciliation** rather than assuming all-or-nothing.
 
-### 14.2. Transactional outbox và retry
+### 14.2. Transactional outbox and retry
 
 ```mermaid
 flowchart LR
@@ -943,37 +943,37 @@ flowchart LR
     AS --> R["AS/RS revocation<br/>state propagation"]
 ```
 
-Outbox phải **không chứa raw RT trong message queue rộng quyền**. Nếu RFC 7009 cần token string để retry, dispatcher có thể lấy credential từ vault **được mã hóa và hạn chế quyền**, chỉ dùng tại revocation operation; sau khi confirmed/cancelled theo policy thì xóa. Nếu AS cung cấp API revoke family theo **server-side reference có ủy quyền**, ưu tiên cơ chế đó cho session logout phức tạp.
+The outbox must **never place raw RTs into a broadly accessible message queue**. If RFC 7009 requires the token string for retries, the dispatcher can retrieve the credential from an **encrypted, strictly scoped vault** solely for the revocation call, deleting it upon confirmation/cancellation per policy. If the AS offers an API to revoke families via an **authorized server-side reference**, prefer that for complex session logouts.
 
-### 14.3. Retry có điều kiện, không vô hạn
+### 14.3. Bounded retries, never infinite
 
-| Nguyên nhân | Cách xử lý |
+| Cause | Handling |
 | --- | --- |
-| Timeout/mất mạng tạm thời. | Retry có exponential backoff/jitter, giữ session local bị khóa, audit pending. |
-| AS trả 200. | Đánh dấu xác nhận **đúng phạm vi request**; kiểm tra family semantics, cleanup local. |
-| Client auth fail. | Đưa vào vận hành/security remediation; không thử bỏ auth hay gửi RT sang endpoint lạ. |
-| Family reference không còn khả dụng do rotation. | Reconciliation qua AS grant/session management nếu hỗ trợ; không kết luận stale RT revoke đủ. |
-| Outbox event mất, worker chết. | Outbox retry/dead-letter, health alerts, periodic reconciliation. |
-| AS revocation đã hoàn tất nhưng BFF chưa commit final. | Retry idempotent, không đảo trạng thái hoặc dùng lại RT. |
+| Temporary timeout/network drop. | Retry with exponential backoff/jitter, keep local session locked, audit pending. |
+| AS returns 200. | Mark confirmed **for the request's scope**; verify family semantics, clean local store. |
+| Client auth fails. | Escalate to ops/security remediation; never drop auth or send RT to unknown endpoints. |
+| Family reference unavailable due to rotation. | Reconcile via AS grant/session management if supported; do not assume stale RT revoke sufficed. |
+| Outbox event lost, worker died. | Outbox retry/dead-letter, health alerts, periodic reconciliation. |
+| AS revocation finished while BFF didn't commit final. | Idempotent retry; never invert state or reuse RT. |
 
-Với yêu cầu compliance/security cao, đặt **SLO cho thời gian RT revoke sau logout** và cảnh báo công việc pending vượt hạn; không giữ secret vô hạn trong retry vault.
+For strict compliance/security needs, set an **SLO for post-logout RT revocation time** and alert on overdue pending jobs; never retain secrets indefinitely in retry vaults.
 
-### 14.4. Cache/session invalidation nhiều node BFF
+### 14.4. Cache/session invalidation across BFF nodes
 
-Nếu node A logout nhưng node B dùng local cache `S1=ACTIVE` trong 5 phút, node B có thể tiếp tục thực hiện API/refresh. Cần:
+If node A logs out while node B caches `S1=ACTIVE` for 5 minutes, node B may continue processing APIs/refreshes. Ensure:
 
-- Session state **nguồn sự thật chung** hoặc cache invalidation/TTL phù hợp SLO.
-- Không cho token refresh handler chấp nhận stale ACTIVE khi lưu RT mới.
-- Event phiên logout có version/sequence; consumer không được ghi đè state REVOKED bằng ACTIVE cũ.
-- Cấm replay session ID đã logout; rotate session ID khi login mới.
+- **Single shared authoritative** session state, or cache invalidation/TTL within SLO.
+- Token refresh handlers reject stale ACTIVE when writing new RTs.
+- Logout session events carry versions/sequences; consumers never overwrite REVOKED with older ACTIVE.
+- Reject replay of logged-out session IDs; rotate session IDs on new logins.
 
-Không thể đạt bảo đảm immediate logout nếu ứng dụng cho phép **session cache offline/không có invalidation** tiếp tục hoạt động lâu. Thiết kế phải diễn đạt rủi ro này.
+Immediate logout guarantees are impossible if applications allow **offline/un-invalidated session caches** to stay valid for long periods. Document this risk explicitly.
 
-## 15. Audit và kiểm soát thông tin nhạy cảm khi logout
+## 15. Auditing and protecting sensitive info during logout
 
-Khi cần điều tra “vì sao user đã logout mà app vẫn lấy được AT?”, hệ thống phải nối được **session, RT family, grant và revocation attempt**, nhưng không nên ghi raw credential.
+When investigating *"why did the app still get ATs after the user logged out?"*, the system must link **session, RT family, grant, and revocation attempt**, without logging raw credentials.
 
-### 15.1. Mẫu sự kiện kiểm toán
+### 15.1. Sample audit event
 
 ```json
 {
@@ -992,216 +992,216 @@ Khi cần điều tra “vì sao user đã logout mà app vẫn lấy được A
 }
 ```
 
-Đây là **schema minh họa**; OAuth RFC không bắt buộc tên events/field này. `session_ref`/`family_ref` chỉ là tham chiếu không dùng như bearer credential và cần kiểm soát quyền truy cập, retention, namespace theo issuer.
+This is an **illustrative schema**; OAuth RFCs do not mandate these event/field names. `session_ref`/`family_ref` are non-bearer references requiring access control, retention, and issuer namespacing.
 
-### 15.2. Không log những dữ liệu nào?
+### 15.2. What data must never be logged?
 
-| Dữ liệu | Rủi ro nếu ghi log | Thay bằng |
+| Data | Risk if logged | Replace with |
 | --- | --- | --- |
-| Raw refresh token/current RT successor | Có thể dùng để xin AT khi còn active. | Family/token reference HMAC, generation/version, outcome. |
-| Access token JWT/opaque | Có thể gọi API đến `exp` hoặc trước revoke enforcement. | `jti` đã verify/opaque reference có phân quyền. |
-| Client secret/private key/DPoP signing key | Có thể giả confidential client hoặc tạo proof. | Authentication method và success/failure category. |
-| `Authorization`, `Cookie`, `Set-Cookie` đầy đủ | Chứa bearer/session credentials. | Route template, correlation ID, boolean token-present. |
-| Authorization code, PKCE verifier | Có thể bị lợi dụng trước khi code consumed. | Transaction reference đã bảo vệ. |
-| OIDC Logout Token/ID Token nguyên vẹn | Chứa claims về user/session, có thể dùng để nhầm lẫn token purpose. | Verified issuer, trusted session ref, event ID. |
-| Email, account number, tenant PII không cần thiết | Rò thông tin user khi log/metric được chia sẻ rộng. | Pseudonymous subject/tenant refs có quyền truy cập. |
+| Raw refresh token/current RT successor | Can mint ATs while active. | HMAC family/token reference, generation/version, outcome. |
+| JWT/opaque access token | Can call APIs until `exp` or revocation enforcement. | Verified `jti`/access-controlled opaque reference. |
+| Client secret/private key/DPoP signing key | Can impersonate confidential client or forge proofs. | Authentication method and success/failure category. |
+| Full `Authorization`, `Cookie`, `Set-Cookie` | Contains bearer/session credentials. | Route template, correlation ID, boolean token-present. |
+| Authorization code, PKCE verifier | Can be abused before code is consumed. | Protected transaction reference. |
+| Raw OIDC Logout Token/ID Token | Contains user/session claims, risks token-purpose confusion. | Verified issuer, trusted session ref, event ID. |
+| Unnecessary email, account number, tenant PII | Leaks user info when logs/metrics are broadly shared. | Access-controlled pseudonymous subject/tenant refs. |
 
-Redaction phải áp tại **gateway, reverse proxy, token/revocation client middleware, Java filters, APM/tracing, exception handling, message queue và support tooling**. Không chỉ cấm `logger.info(refreshToken)` ở một method.
+Redaction must apply across **gateways, reverse proxies, token/revocation client middleware, Java filters, APM/tracing, exception handlers, message queues, and support tooling**—not just avoiding `logger.info(refreshToken)` in one method.
 
-### 15.3. Chỉ số vận hành
+### 15.3. Operational metrics
 
-- **Logout session invalidation latency:** từ user POST đến session không còn usable tại mọi BFF node.
-- **AS RT revocation latency:** từ local logout state đến AS xác nhận family/token bị revoke.
-- **Pending revocation queue age:** các lệnh revoke chưa hoàn tất/đang retry.
-- **Refresh attempts after logout:** phải bị từ chối; ghi client/session reference và failure class, không raw RT.
-- **RT family active after logout:** invariant cần theo dõi khi AS hỗ trợ family status.
-- **AT accepted after logout:** đo theo RS policy và SLO đã công bố, không gọi “vi phạm” nếu hệ thống chấp nhận until-expiry có chủ đích.
-- **Outbox/consumer lag, duplicate events, network errors:** giúp phát hiện revocation propagation chậm.
-- **Repeated logout/CSRF failure signals:** phân biệt UX bấm lặp với request giả mạo hoặc DoS.
+- **Logout session invalidation latency:** from user POST until session is unusable on all BFF nodes.
+- **AS RT revocation latency:** from local logout state until AS confirms family/token revoked.
+- **Pending revocation queue age:** incomplete/retrying revocations.
+- **Refresh attempts after logout:** must be rejected; log client/session ref and failure class, never raw RT.
+- **RT family active after logout:** invariant to monitor when AS exposes family state.
+- **AT accepted after logout:** measure against RS policy and published SLO; do not label intentional until-expiry behavior a "violation".
+- **Outbox/consumer lag, duplicate events, network errors:** reveal slow revocation propagation.
+- **Repeated logout/CSRF failure signals:** distinguish double-clicks from forged requests or DoS.
 
-### 15.4. Không tin nguyên nhân từ bên ngoài
+### 15.4. Never trust external reason codes
 
-`reason_code=USER_REQUESTED` chỉ hợp lệ khi user session/CSRF/intent đã được xác minh. Nếu một admin hoặc security service revoke RT vì compromise, log `ADMIN_POLICY` hoặc `SECURITY_REPLAY_DETECTED` theo policy, không gán nhầm cho user logout.
+`reason_code=USER_REQUESTED` is only valid after verifying user session/CSRF/intent. If an admin or security service revokes an RT due to compromise, log `ADMIN_POLICY` or `SECURITY_REPLAY_DETECTED` per policy rather than misattributing it to user logout.
 
-## 16. Những anti-pattern cần tránh
+## 16. Anti-patterns to avoid
 
-| Anti-pattern | Hậu quả | Thiết kế đúng |
+| Anti-pattern | Consequence | Right design |
 | --- | --- | --- |
-| **Logout = xóa cookie trong trình duyệt**. | BFF session/RT ở AS có thể vẫn hoạt động. | Server-side session invalidation + RT revoke. |
-| Xóa RT trong `localStorage` mà không revoke AS. | Bản sao RT bị lấy trước logout vẫn refresh được. | AS-side revocation theo client profile + local cleanup. |
-| Revoke RT0 đã rotated nhưng RT2 successor còn ACTIVE. | Logout bị bypass vì family chưa bị thu hồi. | Revoke family/grant/session theo AS capability, kiểm tra race. |
-| Nhận 200 từ RFC 7009 rồi suy **mọi RT trong family đã chết**. | Token không nhận biết vẫn 200; successor có thể còn hoạt động. | Xác minh hợp đồng AS family behavior hoặc dùng family API. |
-| Đánh dấu session ACTIVE lại sau revocation timeout. | Credential bị hồi sinh/tiếp tục dùng trong lúc pending. | Local session fail-closed, outbox/retry. |
-| RT refresh đang chạy ghi RT successor vào vault sau logout. | Lệnh logout mất tác dụng, BFF tự phục hồi session. | CAS session state/version khi lưu response. |
-| AS check chữ ký/`exp` RT JWT nhưng không kiểm tra revoked family. | RT cũ còn mint AT sau logout. | State check trong token endpoint. |
-| User chọn logout laptop nhưng AS revoke tất cả grants mọi client. | Gián đoạn lớn, trái phạm vi user chọn. | Session/client/family scoping rõ ràng. |
-| “Đăng xuất mọi thiết bị” nhưng chỉ revoke RT của một tab. | Thiết bị khác tiếp tục refresh. | Enumerate/revoke đủ family/sessions theo scope. |
-| OP SSO logout được xem là RT revoke tự động. | RP/AT/RT có thể còn ACTIVE tùy provider. | Điều phối OIDC logout và OAuth revocation riêng. |
-| Revoke RT đồng nghĩa JWT AT ở RS ngừng ngay. | Bản AT đã phát hành vẫn có thể dùng tới `exp`. | Revocation-aware RS hoặc thông báo bounded TTL. |
-| Thêm RT hoặc bearer AT vào logout URL/query. | Credential rò qua browser history, logs, redirect. | Token trong request body chỉ tới AS trusted endpoint. |
-| SPA dùng client secret nhúng sẵn để gọi revoke. | Secret có thể bị trích xuất, giả client. | Public client registration hoặc confidential BFF. |
-| Logout bằng GET không CSRF trên web app. | Logout CSRF, DoS hoặc revoke nhiều phiên ngoài ý muốn. | POST + CSRF/Origin/session validation. |
-| Dùng `user_id` từ request để revoke family không kiểm tra owner. | IDOR/BOLA: user A revoke token của user B. | Verified subject, tenant/client/family authorization. |
-| Đặt `state`/`sid` từ OP chưa verify làm session lookup toàn cục. | Logout Token giả gây logout người khác. | Verify Logout Token issuer/aud/sig/sid/sub/jti/events và replay. |
-| Khi AS unreachable, RS tin mọi AT là active. | Fail-open với token đáng lẽ đã bị revoke. | Strict fail-closed nếu policy yêu cầu. |
-| Log raw RT trong retry queue. | Tạo vùng chứa bearer credential rộng quyền. | Vault reference bảo mật, TTL/restriction và redaction. |
-| Cứ nhận `invalid_grant` thì thử nhiều RT cũ. | Replay/reuse detection kích hoạt, tăng tấn công và tải. | Stop refresh flow, xử lý session/logout policy. |
-| Không test multi-node hoặc mất response. | Race chỉ xuất hiện ở production, session hồi sinh. | Integration/concurrency tests với shared storage. |
+| **Logout = deleting browser cookie**. | BFF session/RT at AS can stay active. | Server-side session invalidation + RT revocation. |
+| Deleting RT in `localStorage` without AS revoke. | RT copy stolen before logout still refreshes. | AS-side revocation per client profile + local cleanup. |
+| Revoking rotated RT0 while successor RT2 stays ACTIVE. | Logout bypassed because family wasn't revoked. | Revoke family/grant/session per AS capability, check races. |
+| Receiving 200 from RFC 7009 and assuming **all RTs in family are dead**. | Unrecognized tokens also return 200; successors may live. | Verify AS family contract or use family API. |
+| Flipping session back to ACTIVE after revocation timeout. | Credentials resurrect/continue working while pending. | Local session fail-closed, outbox/retries. |
+| In-flight RT refresh writes successor RT to vault post-logout. | Logout nullified, BFF revives session. | CAS session state/version when persisting response. |
+| AS checks RT JWT signature/`exp` without checking revoked family. | Old RT keeps minting ATs after logout. | State check in token endpoint. |
+| User logs out laptop yet AS revokes all grants for all clients. | Broad disruption violating user's chosen scope. | Explicit session/client/family scoping. |
+| "Log out all devices" revoking only one tab's RT. | Other devices keep refreshing. | Enumerate/revoke all scoped families/sessions. |
+| Treating OP SSO logout as automatic RT revocation. | RP/AT/RT may stay ACTIVE depending on provider. | Coordinate OIDC logout and OAuth revocation separately. |
+| Equating RT revocation with immediate JWT AT death at RS. | Issued ATs can still work until `exp`. | Revocation-aware RS or communicated bounded TTL. |
+| Putting RT or bearer AT in logout URL/query. | Credentials leak in browser history, logs, redirects. | Token in request body only to trusted AS endpoint. |
+| SPA embedding static client secret to call revoke. | Secret extractable, client impersonation. | Public client registration or confidential BFF. |
+| Unprotected GET logout on web apps. | Logout CSRF, DoS, or unintended multi-session revocation. | POST + CSRF/Origin/session validation. |
+| Using `user_id` from request to revoke family without owner check. | IDOR/BOLA: user A revokes user B's tokens. | Verified subject, tenant/client/family authorization. |
+| Treating unverified OP `state`/`sid` as global session lookup. | Forged Logout Tokens log out other users. | Verify Logout Token issuer/aud/sig/sid/sub/jti/events and replay. |
+| RS trusting all ATs as active when AS is unreachable. | Fail-open on tokens that should be revoked. | Strict fail-closed where policy requires. |
+| Logging raw RTs in retry queues. | Creates broadly accessible bearer credential store. | Protected vault references, TTL/restrictions, redaction. |
+| Retrying multiple old RTs on `invalid_grant`. | Triggers reuse detection, amplifies attack alerts and load. | Stop refresh flow, handle session/logout policy. |
+| Skipping multi-node or lost-response tests. | Races surface only in production, resurrecting sessions. | Integration/concurrency tests with shared storage. |
 
-## 17. Tình huống thực tế: chọn đúng phạm vi thu hồi
+## 17. Real-world scenarios: choosing the right revocation scope
 
-### 17.1. Một laptop đăng xuất, điện thoại vẫn đăng nhập
+### 17.1. Laptop logs out, phone stays logged in
 
 ```text
 User-42 / portal-bff
 Laptop S1 -> Refresh Family F1
 Mobile S2 -> Refresh Family F2
-Grant G1  -> Ủy quyền cho portal-bff theo policy
+Grant G1  -> Authorization for portal-bff per policy
 ```
 
-User chọn **“Đăng xuất khỏi laptop này”**:
+User selects **"Log out of this laptop"**:
 
-1. RP invalid session S1, vô hiệu mọi cookie/session reference của S1.
-2. AS revoke F1/RT hiện hành của S1 theo contract.
-3. AT đã cấp cho S1 bị xử lý theo policy RS (denylist/session state/introspection hoặc TTL).
-4. F2/S2 có thể tiếp tục nếu policy cho phép và user không chọn all devices.
+1. RP invalidates session S1, invalidating all cookies/session references of S1.
+2. AS revokes F1/current RT of S1 per contract.
+3. ATs issued for S1 are handled per RS policy (denylist/session state/introspection or TTL).
+4. F2/S2 can continue if policy allows and the user didn't choose all devices.
 
-Không revoke F2 chỉ vì nó có cùng subject/client, trừ khi security response hoặc UI yêu cầu.
+Never revoke F2 solely because it shares the same subject/client, unless security response or UI demands it.
 
-### 17.2. Người dùng chọn “Đăng xuất mọi thiết bị”
+### 17.2. User selects "Log out all devices"
 
-UI phải xác nhận phạm vi. AS/RP cần xác định **toàn bộ sessions và refresh families thuộc user/client đã được xác minh**. Khi revoke:
+UI must confirm scope. AS/RP must identify **all sessions and refresh families belonging to the verified user/client**. When revoking:
 
-- Không chỉ gửi `/revoke` với RT đang nằm trong browser/session hiện tại.
-- Có thể dùng admin/session-management API được AS hỗ trợ hoặc revoke grant khi semantics trùng với mong muốn; chú ý revoke grant có thể ảnh hưởng consent và yêu cầu re-consent sau này.
-- Xử lý AT của mỗi session theo chính sách RS và kiểm tra mọi node BFF.
-- Audit danh sách **tham chiếu an toàn** và số sessions bị ảnh hưởng, không raw RT.
+- Do not just call `/revoke` with the RT in the current browser/session.
+- Use AS-supported admin/session-management APIs or revoke the grant when semantics match; note grant revocation can drop consent and force future re-consent.
+- Handle each session's ATs per RS policy and check all BFF nodes.
+- Audit the list of **safe references** and count of affected sessions, never raw RTs.
 
-### 17.3. Người dùng mất thiết bị đang offline
+### 17.3. User loses an offline device
 
-Không thể dựa vào app trên thiết bị mất để gửi revoke. User cần **remote revoke** từ một phiên khác hoặc trang quản lý account:
+You cannot rely on the lost device's app to send revocation. The user needs **remote revocation** from another session or account security portal:
 
-1. Xác thực owner (và step-up nếu risk cao).
-2. Tìm đúng session/client/family của thiết bị mất.
-3. AS revoke family, RP invalid session reference, RS xử lý AT còn hạn.
-4. Điều tra nếu có dấu hiệu token/khóa đã bị lộ; thu hồi rộng hơn theo incident policy.
+1. Authenticate owner (plus step-up if high risk).
+2. Locate the exact session/client/family of the lost device.
+3. AS revokes family, RP invalidates session reference, RS handles unexpired ATs.
+4. Investigate if token/key exposure is suspected; broaden revocation per incident policy.
 
-**Không tin device name do attacker tự khai** làm chứng cứ identity; cần metadata thiết bị được hệ thống quản lý và quyền người dùng đã verify.
+**Never trust a self-asserted attacker-controlled device name** as identity proof; use system-managed device metadata and verified user authority.
 
-### 17.4. BFF revoke RT thành công nhưng user vẫn thấy logged in ở ứng dụng khác
+### 17.4. BFF revokes RT successfully, yet user remains logged into another app
 
-OP session hoặc RP khác vẫn hoạt động. Đây có thể là **hành vi đúng** nếu phạm vi chỉ logout một RP session. Hỏi sản phẩm cần:
+The OP session or another RP stays active. That can be **correct behavior** if the scope was a single RP session. Ask the product whether it needs:
 
 - Local RP logout?
 - OP/SSO logout?
-- Back-Channel Logout tới các RP?
-- Revoke delegated OAuth grants trên nhiều apps?
+- Back-Channel Logout to RPs?
+- Revoking delegated OAuth grants across apps?
 
-Không tự mở rộng phạm vi vì một ứng dụng khác còn hiển thị user.
+Do not arbitrarily widen scope just because another app still displays the user.
 
-### 17.5. AT còn hạn sau logout bị thử sử dụng
+### 17.5. Unexpired AT attempted after logout
 
-Attacker giữ AT copy trước logout. Sau khi RT family bị revoke, nó vẫn thử gọi Orders:
+Attacker holds an AT copied before logout. After RT family revocation, they call Orders:
 
-- Nếu RS introspection nhận `active=false` hoặc denylist/grant state updated, trả `401 invalid_token`.
-- Nếu RS JWT offline chỉ verify signature/aud/exp, AT có thể được chấp nhận đến `exp`.
-- DPoP/mTLS có thể giảm replay nếu attacker không có bound key/cert, nhưng không thay RS revocation.
-- Incident review phải xét **những API calls đã được chấp nhận trước và sau thời điểm revoke** trong giới hạn log/retention.
+- If RS introspection returns `active=false` or denylist/grant state updated, return `401 invalid_token`.
+- If offline RS JWT only verifies signature/aud/exp, AT may still be accepted until `exp`.
+- DPoP/mTLS reduces replay if the attacker lacks the bound key/cert, yet does not replace RS revocation.
+- Incident review must evaluate **API calls accepted both before and after revocation time** within log/retention bounds.
 
-### 17.6. Logout và re-login ngay sau đó
+### 17.6. Logout and immediate re-login
 
-User logout S1 rồi login thành công S2:
+User logs out S1 and successfully logs into S2:
 
 ```text
 S1 LOGGED_OUT, F1 REVOKED
-S2 ACTIVE,     F2 ACTIVE, grant/session theo authorization mới
+S2 ACTIVE,     F2 ACTIVE, grant/session per new authorization
 
-Old RT F1 -> không thể refresh.
-New RT F2 -> chỉ hoạt động theo grant/policy mới.
+Old RT F1 -> cannot refresh.
+New RT F2 -> works strictly under new grant/policy.
 ```
 
-Không phục hồi S1 hoặc F1 vì cùng user/client vừa đăng nhập lại. Session IDs và token family references phải tách biệt; outbox revoke F1 đến trễ không được làm mất F2 nếu nó chỉ có phạm vi F1.
+Never revive S1 or F1 just because the same user/client logged back in. Keep session IDs and token family references separate; a delayed F1 outbox revoke must never wipe F2 if scoped properly to F1.
 
-### 17.7. BFF đã xóa RT trước khi gửi revoke
+### 17.7. BFF deleted RT before sending revoke
 
-Vấn đề:
+Problem:
 
 ```text
-1. logout handler xóa RT trong vault
-2. cố gọi AS /revoke với RT đã xóa
-3. không còn credential/handle để xác định family cần revoke
+1. logout handler deletes RT in vault
+2. tries calling AS /revoke with deleted RT
+3. no longer has credential/handle to identify family to revoke
 ```
 
-Hướng sửa: **khóa session trước**, giữ **tham chiếu được bảo vệ** đủ cho việc revoke/retry theo capability AS, rồi mới cleanup vault hoàn toàn sau khi xác nhận hoặc theo policy giám sát. Không giữ token mãi mãi trong queue chỉ vì muốn retry, và không cho RT pending được bất kỳ phiên nào sử dụng.
+Fix: **lock the session first**, retain a **protected reference** sufficient for revocation/retries per AS capabilities, and wipe the vault completely after confirmation or monitoring policy. Never retain tokens forever in queues just for retries, and never allow pending RTs to be used by any session.
 
-### 17.8. Consent bị thu hồi nhưng OP session còn
+### 17.8. Consent withdrawn while OP session persists
 
-User chọn **“Ngắt kết nối portal-bff”**, AS revoke grant và RT families. SSO session tại OP vẫn có thể còn. Nếu portal cố khởi tạo OIDC request mới, AS phải đánh giá **authorization/consent** như một giao dịch mới theo policy, không tự tái sử dụng RT của grant cũ.
+User clicks **"Disconnect portal-bff"**; AS revokes the grant and RT families. The SSO session at the OP may remain. If portal starts a new OIDC request, the AS must evaluate **authorization/consent** as a fresh transaction per policy, never reusing the old grant's RT.
 
-**OIDC login thành công không tự cấp quyền API**. Token mới phải đúng issuer, audience, scope và business authorization ở RS.
+**Successful OIDC login does not automatically grant API authorization.** New tokens must match issuer, audience, scope, and business authorization at the RS.
 
-## 18. Ma trận kiểm thử logout và refresh token revocation
+## 18. Test matrix for logout and refresh token revocation
 
-Môi trường thử nghiệm mẫu:
+Sample test environment:
 
 ```text
 Issuer / AS:        https://identity.example.com
 OIDC Client:        portal-bff (confidential)
 User:              user-42
 Orders API:        aud = api://orders
-Session Laptop:    S1 (ACTIVE)
+Laptop Session:    S1 (ACTIVE)
 Refresh Family:    F1, RT0 -> RT1 -> RT2 (current)
-Session Mobile:    S2, Family F2 (ACTIVE)
-AT1:               còn hạn 10 phút
-Logout policy:     CURRENT_DEVICE; revoke F1 và session S1
+Mobile Session:    S2, Family F2 (ACTIVE)
+AT1:               10 minutes remaining
+Logout policy:     CURRENT_DEVICE; revoke F1 and session S1
 ```
 
-Các giá trị trên **chỉ là fixture giả lập**. Không ghi raw token hoặc credentials production vào test report.
+The values above are **synthetic fixtures only**. Never put raw production tokens or credentials into test reports.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Browser S1 gửi POST logout với CSRF/session hợp lệ. | BFF khóa S1, thực hiện revoke F1/RT theo AS capability, xóa token vault/cookie và ghi audit. |
-| Browser chưa có session gửi POST logout. | Không revoke RT của người khác; có thể xóa cookie không hợp lệ và trả trạng thái an toàn. |
-| Logout request là GET thiếu CSRF/session intent theo app policy. | Không gây revoke/đăng xuất bất ngờ. |
-| User A cố revoke S2/F2 của user B qua tham số body. | Từ chối object authorization/tenant binding; không làm thay đổi phiên B. |
-| User S1 logout, S2/F2 cùng client còn active. | F1 bị revoke; F2 không bị ảnh hưởng nếu policy chỉ current device. |
-| User chọn “đăng xuất mọi thiết bị” đã xác thực quyền. | Tất cả sessions/families thuộc user/client được revoke đúng phạm vi; các client khác theo policy. |
-| User logout trong lúc RT2 đang refresh tại AS. | AS/BFF ngăn RT successor sống lại session; family revoke nhất quán và cleanup token response. |
-| Refresh RT2 đã phát RT3, logout node cầm RT2 stale. | Không tuyên bố F1 đã revoke chỉ vì RFC 7009 trả 200 cho RT2; kiểm tra family semantics. |
-| Refresh response AT3/RT3 đến sau `S1=LOGGING_OUT`. | CAS/session version không cho lưu RT3 hoặc chuyển S1 ACTIVE. |
-| AS token endpoint nhận RT của F1 sau commit F1 REVOKED. | Từ chối `invalid_grant`, không cấp AT/RT. |
-| AS token endpoint chỉ verify RT JWT signature/`exp` mà bỏ family state. | **Security test FAIL**: phải kiểm tra revoke/grant ở token endpoint. |
-| RFC 7009 được gọi với RT đang active và client hợp lệ. | `200 OK` body rỗng; RT bị revoke đúng contract, audit an toàn. |
-| RFC 7009 được gọi với RT expired/unknown/rotated. | `200 OK` theo RFC, **không** tự chứng minh successor family đã revoked. |
-| Client A cố revoke RT thuộc client B. | AS bảo vệ client binding; không cho cross-client revoke, response không lộ owner. |
-| Confidential client authentication bị lỗi tại revocation endpoint. | Không bỏ auth, không coi revoke thành công; session local vẫn bị khóa và báo lỗi vận hành. |
-| Revocation endpoint trả timeout sau khi AS đã commit. | Retry/idempotency an toàn, session không hồi sinh, state xác nhận qua contract/reconciliation. |
-| Revocation endpoint trả 503 và AS chưa commit. | BFF giữ local session invalid, pending outbox/retry và không nói AS revoke đã confirmed. |
-| Logout outbox bị gửi lại hai lần. | Idempotent, không tự tạo session/token mới, không revoke nhầm F2. |
-| Logout event version mới đến rồi stale ACTIVE event đến trễ. | Consumer không ghi đè REVOKED/LOGGED_OUT bằng ACTIVE. |
-| BFF node A logout, node B đang giữ local session cache S1 ACTIVE. | Cache invalidation hoặc strict store check chặn node B; không cho refresh. |
-| Tab B chưa biết tab A logout, gửi API request qua cookie cũ. | Server-side session invalidation từ chối request; UI đồng bộ về logout. |
-| Session cookie đã xóa trong browser nhưng server-side S1 ACTIVE. | **Security test FAIL**: session store phải invalid. |
-| Browser Back hiển thị giao diện cũ từ cache. | Không thể gọi API authenticated với S1; dữ liệu nhạy cảm có cache policy phù hợp. |
-| AT1 JWT còn hạn, Orders chỉ verify offline. | Có thể tiếp tục được chấp nhận tới `exp`; không quảng cáo instant AT revoke. |
-| AT1 bị denylist và RS check đúng issuer/`jti`. | Orders trả `401 invalid_token` dù JWT còn hạn. |
-| Opaque AT introspection sau logout trả `active=false`. | RS từ chối `401 invalid_token`. |
-| Introspection cache vẫn giữ `active=true` sau logout. | Test đo stale window, invalidation hoặc TTL giới hạn đúng SLO. |
-| Revocation backend unavailable trong strict RS policy. | Fail-closed/lỗi hạ tầng phù hợp, không cho request qua mặc định. |
-| AT còn active nhưng không có `orders:write`. | Orders từ chối `403 insufficient_scope`, không nhầm với revoked AT. |
-| AT còn active, đủ scope nhưng order thuộc tenant khác. | RS từ chối theo object-level policy, không dựa riêng OAuth login. |
-| OP SSO logout nhưng RT family chưa được AS revoke. | Test làm rõ đây là hai bước độc lập; policy phải phối hợp nếu cần. |
-| Back-Channel Logout Token chữ ký sai/issuer lạ. | RP từ chối, không revoke session của người khác. |
-| Back-Channel Logout Token hợp lệ nhưng bị gửi lại cùng `jti`. | RP xử lý idempotent/replay-safe, không làm phiên mới bị revoke. |
-| Logout Token có `sid` từ issuer khác trùng session ID local. | Session lookup namespace theo expected issuer/client, không cross-issuer. |
-| Front-channel OP logout iframe không tải vì browser cookie policy. | Có reconciliation/back-channel hoặc cơ chế phù hợp; không phụ thuộc duy nhất iframe. |
-| SPA hard-code `client_secret` để gọi token revocation. | Test kiến trúc FAIL; public client profile hoặc BFF. |
-| Mobile logout offline, xóa local token nhưng AS chưa nhận revoke. | Local session đóng, remote state pending được ghi nhận, có recovery/remote revoke theo policy. |
-| User re-login S2 ngay sau logout S1, outbox F1 tới trễ. | F1 revoke không làm mất session/family S2 do khác reference/version. |
-| RT/AT xuất hiện trong gateway log, audit event hoặc queue. | Security test FAIL; redaction và vault reference. |
-| Logout pending quá lâu nhưng UI luôn nói “mọi token đã ngắt ngay”. | Product/security contract FAIL; cần thông báo thực tế và alert pending. |
+| Browser S1 sends POST logout with valid CSRF/session. | BFF locks S1, revokes F1/RT per AS capability, clears token vault/cookie, writes audit. |
+| Browser without session sends POST logout. | Never revokes someone else's RT; can clear invalid cookie and return safe state. |
+| Logout request is GET lacking CSRF/session intent per policy. | Causes no unexpected revocation/logout. |
+| User A tries revoking user B's S2/F2 via body parameter. | Rejected by object authorization/tenant binding; B's session untouched. |
+| User logs out S1 while S2/F2 on same client stay active. | F1 revoked; F2 unaffected under current-device policy. |
+| Authorized user selects "log out all devices". | All scoped user/client sessions/families revoked; other clients per policy. |
+| User logs out while RT2 is refreshing at AS. | AS/BFF prevent RT successor from reviving session; family revocation consistent and token response cleaned. |
+| Refresh RT2 issued RT3, logout node holds stale RT2. | Never claim F1 revoked just because RFC 7009 returned 200 for RT2; check family semantics. |
+| Refresh response AT3/RT3 arrives after `S1=LOGGING_OUT`. | CAS/session version rejects storing RT3 or flipping S1 ACTIVE. |
+| AS token endpoint receives F1 RT after F1 REVOKED commits. | Rejects `invalid_grant`, mints no AT/RT. |
+| AS token endpoint checks only RT JWT signature/`exp` skipping family state. | **Security test FAIL**: token endpoint must check revocation/grant. |
+| RFC 7009 called with active RT and valid client. | `200 OK` empty body; RT revoked per contract, safe audit. |
+| RFC 7009 called with expired/unknown/rotated RT. | `200 OK` per RFC, **does not** prove successor family revoked. |
+| Client A attempts to revoke Client B's RT. | AS enforces client binding; denies cross-client revoke without leaking owner. |
+| Confidential client auth fails at revocation endpoint. | Never skips auth, never reports revoke succeeded; local session stays locked and alerts ops. |
+| Revocation endpoint times out after AS committed. | Safe retry/idempotency, session never revives, state confirmed via contract/reconciliation. |
+| Revocation endpoint returns 503 and AS did not commit. | BFF keeps local session invalid, pending outbox/retry, never claims AS revoke confirmed. |
+| Logout outbox dispatched twice. | Idempotent, creates no new session/tokens, never accidentally revokes F2. |
+| Newer logout event arrives before delayed stale ACTIVE event. | Consumer does not overwrite REVOKED/LOGGED_OUT with ACTIVE. |
+| BFF node A logs out while node B caches local session S1 ACTIVE. | Cache invalidation or strict store check blocks node B; denies refresh. |
+| Tab B unaware of Tab A logout sends API request with old cookie. | Server-side session invalidation rejects request; UI syncs to logged out. |
+| Browser session cookie deleted while server-side S1 ACTIVE. | **Security test FAIL**: session store must be invalid. |
+| Browser Back renders old UI from cache. | Cannot call authenticated APIs with S1; sensitive data has proper cache policy. |
+| Unexpired JWT AT1 while Orders verifies offline. | May continue being accepted until `exp`; never advertise instant AT revoke. |
+| AT1 denylisted and RS checks exact issuer/`jti`. | Orders returns `401 invalid_token` despite unexpired JWT. |
+| Opaque AT introspection after logout returns `active=false`. | RS rejects `401 invalid_token`. |
+| Introspection cache retains `active=true` post-logout. | Test measures stale window, invalidation, or bounded TTL meeting SLO. |
+| Revocation backend unavailable under strict RS policy. | Fail-closed/appropriate infra error, never default-allow. |
+| Active AT lacks `orders:write`. | Orders rejects `403 insufficient_scope`, distinct from revoked AT. |
+| Active AT with right scope yet order in another tenant. | RS rejects per object-level policy, not solely OAuth login. |
+| OP SSO logs out while RT family unrevoked at AS. | Test highlights two independent steps; policy coordinates if required. |
+| Back-Channel Logout Token invalid signature/unknown issuer. | RP rejects, never revokes another user's session. |
+| Valid Back-Channel Logout Token replayed with same `jti`. | RP handles idempotently/replay-safely without revoking new sessions. |
+| Logout Token `sid` from another issuer matches local session ID. | Session lookup namespaced by expected issuer/client, never cross-issuer. |
+| Front-channel OP logout iframe fails due to browser cookie policy. | Has reconciliation/back-channel or fallback; never relies solely on iframe. |
+| SPA hardcodes `client_secret` to call revocation. | Architecture test FAIL; use public client profile or BFF. |
+| Mobile offline logout clears local token before AS receives revoke. | Local session closed, pending remote state tracked, recovery/remote revoke per policy. |
+| User re-logs into S2 right after S1 logout, delayed F1 outbox arrives. | F1 revoke does not kill S2 session/family due to distinct ref/version. |
+| RT/AT appears in gateway logs, audit events, or queues. | Security test FAIL; enforce redaction and vault references. |
+| Logout pending too long while UI claims "all tokens cut immediately". | Product/security contract FAIL; display accurate status and alert pending. |
 
-### 18.1. Test concurrency bằng controlled barriers
+### 18.1. Concurrency test with controlled barriers
 
 ```text
 Setup:
@@ -1225,12 +1225,12 @@ Expected:
   no AT minted after AS revoke commit
 ```
 
-Thực hiện test với **nhiều BFF instances/AS nodes** và transaction store chung. Không chỉ dùng `synchronized` trong một JVM để kết luận race đã được loại bỏ.
+Run across **multiple BFF instances/AS nodes** and a shared transaction store. Never rely solely on single-JVM `synchronized` to declare races eliminated.
 
 ### 18.2. Java test pseudocode
 
 ```java
-// Test doubles để minh họa, không biên dịch độc lập.
+// Illustrative test doubles, not standalone compilable.
 @Test
 void logoutMakesCurrentRefreshFamilyUnusable() {
     logoutService.logoutCurrentDevice(browserS1, validCsrfRequest);
@@ -1283,148 +1283,148 @@ void oldJwtMaySurviveWithoutRsRevocationChecks() {
 }
 ```
 
-Test cuối là **nhận diện giới hạn**, không phải khuyến khích cho AT còn được dùng ngoài policy. Nếu business yêu cầu immediate AT revocation, test cần cấu hình RS denylist/introspection/grant check và xác nhận `401 invalid_token`.
+The final test **recognizes a limitation**, not recommending leaving ATs usable against policy. If business requires immediate AT revocation, tests must configure RS denylist/introspection/grant checks and assert `401 invalid_token`.
 
-### 18.3. Test lỗi OIDC logout
+### 18.3. OIDC logout error tests
 
 ```text
-1. Logout Token của issuer không tin -> reject, không revoke S1.
-2. Logout Token có aud không chứa RP client_id -> reject.
-3. Logout Token events sai / thiếu sid-sub theo profile -> reject.
-4. Logout Token nonce xuất hiện khi profile cấm -> reject.
-5. Logout Token jti cũ/replay -> idempotent/deny theo profile.
-6. OP logout thành công nhưng AS RT revoke lỗi -> RP local vẫn invalid,
-   ghi pending và không tuyên bố mọi token đã revoke.
+1. Logout Token from untrusted issuer -> reject, do not revoke S1.
+2. Logout Token aud missing RP client_id -> reject.
+3. Logout Token invalid events / missing sid-sub per profile -> reject.
+4. Logout Token nonce present when profile forbids -> reject.
+5. Logout Token stale/replayed jti -> idempotent/deny per profile.
+6. OP logout succeeds while AS RT revoke errors -> RP local stays invalid,
+   record pending and do not claim all tokens revoked.
 ```
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-1. Vì sao xóa session cookie trong browser chưa đủ để ngăn refresh token bị đánh cắp hoạt động?
-2. RFC 7009 nhận RT ở đâu và `token_type_hint` có phải bằng chứng token type không?
-3. Vì sao RFC 7009 trả `200 OK` cho token không nhận biết?
-4. Revoke RT có tự làm mọi JWT AT đã cấp hết hiệu lực tại RS ngay không?
-5. Khi user muốn “Đăng xuất thiết bị này”, phải phân biệt RT family F1 với F2 ở thiết bị khác thế nào?
-6. Nếu user muốn “Ngắt kết nối ứng dụng”, chỉ revoke RT hiện hành có đủ không?
-7. Rotation RT0 → RT1 → RT2: tại sao revoke RT0 không nhất thiết làm RT2 bị chặn?
-8. Nếu refresh request trả RT3 sau khi BFF session đã `LOGGING_OUT`, có được lưu RT3 vào vault không?
-9. AS phải kiểm tra điều gì khi nhận RT mới sau logout?
-10. `invalid_grant` từ refresh token có chắc chắn nghĩa user vừa logout không?
-11. Khi AS revocation endpoint timeout, có được coi là revoke thất bại hoàn toàn hoặc thành công chắc chắn không?
-12. Một local session đã khóa nhưng AS revoke đang pending, client nên truyền đạt trạng thái thế nào?
-13. Logout BFF và RP-Initiated Logout OIDC có giống nhau không?
-14. OP Back-Channel Logout Token có tự revoke mọi OAuth RT của RP không?
-15. Tại sao back-channel logout cần verify issuer, audience, chữ ký, `events`, `sid`/`sub` và `jti`?
-16. Khi mobile offline logout, một RT đã lộ trước đó có thể còn hoạt động ở AS không?
-17. Tại sao logout endpoint browser cần CSRF protection?
-18. DPoP/mTLS có thay AS-side RT revoke không?
-19. Với AT còn hạn, khi nào RS trả `401 invalid_token` và khi nào `403 insufficient_scope`?
-20. Đăng xuất mọi thiết bị có tự xóa dữ liệu user mà bên thứ ba đã tải xuống trước đây không?
+1. Why is deleting the browser session cookie insufficient to stop a stolen refresh token from working?
+2. Where does RFC 7009 accept the RT, and is `token_type_hint` proof of token type?
+3. Why does RFC 7009 return `200 OK` for unrecognized tokens?
+4. Does revoking an RT automatically invalidate all issued JWT ATs at the RS immediately?
+5. When a user selects "Log out this device", how must RT family F1 be isolated from F2 on another device?
+6. If a user selects "Disconnect app", is revoking only the current RT sufficient?
+7. Rotation RT0 → RT1 → RT2: why doesn't revoking RT0 necessarily block RT2?
+8. If a refresh request returns RT3 after the BFF session is already `LOGGING_OUT`, may RT3 be saved in the vault?
+9. What must the AS verify upon receiving a new RT after logout?
+10. Does `invalid_grant` from a refresh token guarantee the user just logged out?
+11. When the AS revocation endpoint times out, can revocation be assumed completely failed or definitely succeeded?
+12. If a local session is locked while AS revocation is pending, how should the client communicate status?
+13. Are BFF logout and OIDC RP-Initiated Logout identical?
+14. Does an OP Back-Channel Logout Token automatically revoke all of the RP's OAuth RTs?
+15. Why must back-channel logout verify issuer, audience, signature, `events`, `sid`/`sub`, and `jti`?
+16. During mobile offline logout, can a previously exposed RT still work at the AS?
+17. Why do browser logout endpoints need CSRF protection?
+18. Do DPoP/mTLS replace AS-side RT revocation?
+19. For an unexpired AT, when does the RS return `401 invalid_token` vs. `403 insufficient_scope`?
+20. Does logging out all devices automatically delete user data previously downloaded by a third party?
 
-**Gợi ý trả lời:**
+**Suggested answers:**
 
-1. RT là credential ở AS/token vault; bản sao có thể còn dùng nếu AS chưa revoke.
-2. RT trong `POST` form body tới trusted revocation endpoint; hint chỉ hỗ trợ lookup.
-3. Tránh token-existence oracle, không chứng minh family đã revoked.
-4. Không. JWT offline vẫn có thể được RS chấp nhận đến `exp` nếu không có revocation-aware check.
-5. Session/family phải gắn issuer, client, subject và thiết bị; current-device logout chỉ xử lý F1.
-6. Không nhất thiết. Cần revoke grant/consent và các RT families/AT liên quan theo policy.
-7. RT0 có thể đã rotated, AS trả 200 cho token cũ mà successor RT2 vẫn active nếu không có family policy.
-8. Không. CAS phải kiểm tra state/version và không hồi sinh local session.
-9. Token/client binding, RT expiry/rotation/reuse, family/grant ACTIVE và policy trước khi mint AT.
-10. Không. Có thể do expired, rotated, wrong binding, revoked family hoặc grant.
-11. Không. Kết quả **không chắc chắn**, cần local fail-closed và retry/reconciliation.
-12. Nói rõ đã đóng phiên local nhưng AS revocation đang xử lý nếu đó là thực tế, không hứa “tất cả token đã chết”.
-13. Không. Local RP session/logout và OP SSO session là hai lớp riêng, có thể được phối hợp.
-14. Không tự động. RP/AS phải map session và RT family, chủ động revoke theo policy.
-15. Chống giả mạo logout, cross-issuer/session confusion và replay.
-16. Có. Xóa local RT không tác động AS ngay khi offline, nên cần remote revoke/retry theo policy.
-17. Để chống logout CSRF/DoS hoặc revoke phạm vi lớn ngoài ý muốn.
-18. Không. Sender constraint giảm replay chỉ bằng token string nhưng client hợp lệ vẫn refresh nếu RT/family ACTIVE.
-19. AT invalid/revoked/expired → `401 invalid_token`; AT hợp lệ nhưng thiếu scope → `403 insufficient_scope`.
-20. Không. OAuth logout/revocation ngăn truy cập tương lai, không tự xóa bản sao dữ liệu đã có.
+1. The RT is a credential at the AS/token vault; copies can still be used unless revoked by the AS.
+2. RT in a `POST` form body to a trusted revocation endpoint; hint only aids lookup.
+3. Avoids a token-existence oracle; does not prove the family was revoked.
+4. No. Offline JWTs may remain accepted by RSs until `exp` without revocation-aware checks.
+5. Sessions/families must bind issuer, client, subject, and device; current-device logout handles only F1.
+6. Not necessarily. Revoke the grant/consent and linked RT families/ATs per policy.
+7. RT0 may have rotated; AS returns 200 for the old token while successor RT2 stays active absent family policies.
+8. No. CAS must verify state/version and never revive the local session.
+9. Token/client binding, RT expiry/rotation/reuse, ACTIVE family/grant, and policy before minting AT.
+10. No. Could be expired, rotated, wrong binding, revoked family, or grant.
+11. No. Outcome is **uncertain**; require local fail-closed and retry/reconciliation.
+12. Clearly state the local session closed while AS revocation is processing if true; never promise "all tokens are dead".
+13. No. Local RP session/logout and OP SSO session are separate layers that can be coordinated.
+14. Not automatically. RP/AS must map sessions and RT families and revoke proactively per policy.
+15. Prevents forged logouts, cross-issuer/session confusion, and replays.
+16. Yes. Local RT deletion doesn't immediately reach the AS offline, requiring remote revocation/retries per policy.
+17. Prevents logout CSRF/DoS or unintended broad-scope revocations.
+18. No. Sender constraints reduce bare-string replay, yet a legitimate client can still refresh if the RT/family is ACTIVE.
+19. Invalid/revoked/expired AT → `401 invalid_token`; valid AT lacking scope → `403 insufficient_scope`.
+20. No. OAuth logout/revocation blocks future access; it does not erase existing data copies.
 
-## 20. Checklist triển khai: Refresh token revoke khi logout
+## 20. Implementation checklist: Refresh token revocation on logout
 
-### 20.1. Xác định ngữ nghĩa logout
+### 20.1. Define logout semantics
 
-- [ ] Tách **đăng xuất phiên hiện tại**, **đăng xuất mọi thiết bị của client**, **ngắt kết nối grant/consent** và **đăng xuất OP/SSO**.
-- [ ] UI thông báo **phạm vi** thực sự, không gọi một thao tác xóa cookie là “revoke mọi token”.
-- [ ] Map session ↔ verified issuer ↔ client registration ↔ subject ↔ grant ↔ RT family một cách đáng tin.
-- [ ] Với Client Credentials grant, dùng service credential/grant revocation phù hợp, không gán thao tác user logout.
-- [ ] Nếu hỗ trợ remote device logout, subject/admin phải được xác thực và kiểm tra object/tenant authorization trước khi revoke family.
+- [ ] Separate **log out current session**, **log out all devices of client**, **disconnect grant/consent**, and **log out OP/SSO**.
+- [ ] UI reports the **true scope**, never calling cookie deletion "revoked all tokens".
+- [ ] Reliably map session ↔ verified issuer ↔ client registration ↔ subject ↔ grant ↔ RT family.
+- [ ] For Client Credentials grants, use service credential/grant revocation rather than user logout semantics.
+- [ ] If supporting remote device logout, authenticate subject/admin and verify object/tenant authorization before revoking families.
 
-### 20.2. BFF/RP và browser session
+### 20.2. BFF/RP and browser sessions
 
-- [ ] Browser logout dùng **POST**, có CSRF/Origin/session validation và không open redirect.
-- [ ] BFF invalid **server-side session**; gửi cookie expiry chỉ là một phần cleanup.
-- [ ] Session state `ACTIVE → LOGGING_OUT/PENDING_REVOCATION → LOGGED_OUT` hoặc tương đương phải đơn điệu; không hồi sinh sau timeout.
-- [ ] Shared session/token store có CAS/version hoặc transaction để chặn RT successor ghi về sau logout.
-- [ ] Token vault không tiếp tục phục vụ RT cho session đang logout hoặc đã logged out.
-- [ ] Outbox/retry lưu **reference an toàn**; raw RT nếu tạm cần để gửi RFC 7009 phải ở kho bảo mật/retention ngắn, không trong queue/log.
-- [ ] Cleanup AT/RT local và cookie/session references theo policy sau khi bảo đảm có khả năng revoke/retry cần thiết.
-- [ ] Browser multiple tabs/Back cache không được gọi API bằng session đã hủy; không coi UI là security source of truth.
+- [ ] Browser logout uses **POST**, with CSRF/Origin/session validation and no open redirects.
+- [ ] BFF invalidates **server-side session**; sending cookie expiry is only part of cleanup.
+- [ ] Session state transitions `ACTIVE → LOGGING_OUT/PENDING_REVOCATION → LOGGED_OUT` (or equivalent) are monotonic; never revive on timeout.
+- [ ] Shared session/token store uses CAS/versioning or transactions to block late RT successor writes post-logout.
+- [ ] Token vault stops serving RTs for logging-out or logged-out sessions.
+- [ ] Outbox/retry stores **safe references**; if raw RT is briefly needed for RFC 7009, keep in protected/short-retention vault, never in queues/logs.
+- [ ] Clean local AT/RT and cookie/session references per policy after securing needed revocation/retry capability.
+- [ ] Multiple browser tabs/Back caches cannot call APIs with invalidated sessions; never treat UI as the security source of truth.
 
-### 20.3. Authorization Server và RFC 7009
+### 20.3. Authorization Server and RFC 7009
 
-- [ ] Có trusted HTTPS revocation endpoint; gửi RT bằng `POST` form body với `token_type_hint=refresh_token` chỉ là hint.
-- [ ] Confidential client authentication theo registration; public client không nhúng shared client secret.
-- [ ] AS kiểm tra token/client binding, issuer, grant và thẩm quyền revoke; không lộ token existence.
-- [ ] Tuân thủ `200 OK` cho token unknown/invalid theo RFC 7009, nhưng **không suy family revoke đã hoàn tất**.
-- [ ] Xác minh khả năng AS **revoke RT family/grant**; nếu chỉ hỗ trợ RT đơn lẻ, ghi rõ giới hạn khi có rotation.
-- [ ] Mọi token endpoint refresh phải kiểm tra **family/grant ACTIVE**, token generation, rotation/replay state trước issuance.
-- [ ] Revoke family/refresh đồng thời có transaction/locking/CAS xuyên nhiều AS nodes.
-- [ ] Trong xử lý RT reuse, audit/revocation phải **commit thật** trước khi trả lỗi, tránh rollback ngầm vì exception.
-- [ ] Khi AS outage, local session vẫn invalid, pending revoke được retry/reconcile và quan sát vận hành.
-- [ ] Revoke một phiên không tùy tiện làm mất sessions/grants khác nếu user không chọn.
+- [ ] Trusted HTTPS revocation endpoint; send RT in `POST` form body with `token_type_hint=refresh_token` as hint only.
+- [ ] Confidential client authentication per registration; public clients never embed shared client secrets.
+- [ ] AS enforces token/client binding, issuer, grant, and revocation authority without leaking token existence.
+- [ ] Follow `200 OK` for unknown/invalid tokens per RFC 7009, yet **never infer family revocation completed**.
+- [ ] Verify whether AS supports **revoking RT families/grants**; if single-RT only, document limits under rotation.
+- [ ] Every token endpoint refresh checks **ACTIVE family/grant**, token generation, and rotation/replay state before issuance.
+- [ ] Concurrent family revocation/refresh uses transactions/locking/CAS across all AS nodes.
+- [ ] On RT reuse handling, audits/revocations **commit durably** before returning errors, avoiding silent rollbacks via exceptions.
+- [ ] During AS outages, local sessions stay invalid, pending revokes are retried/reconciled, and operations observe them.
+- [ ] Revoking one session never arbitrarily drops other sessions/grants unless selected by the user.
 
-### 20.4. Resource Server và AT đang còn hạn
+### 20.4. Resource Server and unexpired ATs
 
-- [ ] Xác định rõ AT sau logout **until-expiry**, **bounded-staleness** hay **near-immediate revocation**.
-- [ ] Với JWT, RS verify `iss`, `aud`, chữ ký/alg, token type, `exp`/`nbf`, scope và policy; thêm denylist/session/grant state nếu cần chặn sớm.
-- [ ] Với opaque AT, dùng trusted introspection `active` và cache/invalidation đáp ứng revocation SLO.
-- [ ] Nếu dùng event, có outbox, retry, idempotency, version ordering, TTL/reconciliation, không tin stale ACTIVE sau REVOKED.
-- [ ] Strict RS validation **không coi UNKNOWN là ACTIVE**; xử lý backend outage bằng fail-closed/lỗi hạ tầng phù hợp.
-- [ ] API trả `401 invalid_token` cho credential bị revoke; `403 insufficient_scope` cho thiếu scope, tiếp tục xét owner/tenant/object policy.
-- [ ] Định nghĩa xử lý **in-flight sensitive operations** và có thể recheck authorization trước commit nếu cần.
-- [ ] Không dùng ID Token, refresh token, authorization code hoặc client assertion thay access token tại RS.
+- [ ] Explicitly define post-logout AT behavior: **until-expiry**, **bounded-staleness**, or **near-immediate revocation**.
+- [ ] For JWTs, RS verifies `iss`, `aud`, signature/alg, token type, `exp`/`nbf`, scope, and policy; add denylist/session/grant state if early blocking is required.
+- [ ] For opaque ATs, use trusted `active` introspection with caches/invalidations meeting the revocation SLO.
+- [ ] If event-driven, include outbox, retries, idempotency, version ordering, TTL/reconciliation; never trust stale ACTIVE over REVOKED.
+- [ ] Strict RS validation **never treats UNKNOWN as ACTIVE**; handle backend outages by fail-closed/appropriate infra errors.
+- [ ] API returns `401 invalid_token` for revoked credentials; `403 insufficient_scope` for missing scopes; still enforces owner/tenant/object policies.
+- [ ] Define handling for **in-flight sensitive operations**, optionally rechecking authorization before commit.
+- [ ] Never accept ID Tokens, refresh tokens, authorization codes, or client assertions as access tokens at the RS.
 
-### 20.5. OIDC logout và public clients
+### 20.5. OIDC logout and public clients
 
-- [ ] RP-Initiated Logout dùng OP metadata đáng tin, `post_logout_redirect_uri` đã đăng ký và `state` phù hợp, không đưa RT vào URL.
-- [ ] Front-Channel Logout không được coi là signal duy nhất đáng tin để revoke family nếu browser iframe/cookie có thể bị chặn.
-- [ ] Back-Channel Logout Token phải verify issuer, audience, signature, `events`, `sid`/`sub`, `jti`/replay, `iat` và quy tắc không có `nonce`.
-- [ ] Mapping OP `sid` → đúng RP session/RT family được namespace theo issuer/client, chống cross-user logout.
-- [ ] OP SSO logout không mặc nhiên RT revoke; phải có bước theo policy nếu cần.
-- [ ] SPA/native dùng public client profile, RT rotation hoặc sender-constraining chống replay, secure storage/chống XSS theo nền tảng.
-- [ ] Mobile offline logout có chiến lược local invalidation, remote revoke/retry hoặc khả năng quản lý phiên từ thiết bị khác.
+- [ ] RP-Initiated Logout uses trusted OP metadata, registered `post_logout_redirect_uri`, and proper `state`, never placing RTs in URLs.
+- [ ] Front-Channel Logout is never relied upon as the sole reliable signal to revoke families when browser iframes/cookies can be blocked.
+- [ ] Back-Channel Logout Tokens verify issuer, audience, signature, `events`, `sid`/`sub`, `jti`/replay, `iat`, and absence of `nonce`.
+- [ ] Mapping OP `sid` → RP session/RT family is namespaced by issuer/client, preventing cross-user logouts.
+- [ ] OP SSO logout does not automatically revoke RTs; execute separate policy steps if required.
+- [ ] SPAs/native apps use public client profiles, RT rotation or sender-constraining against replay, and platform-appropriate secure storage/XSS defenses.
+- [ ] Mobile offline logout has local invalidation, remote revoke/retry strategies, or session management from other devices.
 
-### 20.6. Security QA, vận hành và audit
+### 20.6. Security QA, operations, and auditing
 
-- [ ] Không log raw RT/AT, secret, DPoP key, `Authorization`/`Cookie` headers, code verifier, ID Token/Logout Token nguyên vẹn.
-- [ ] Audit có actor verified, issuer/client/session/family references, outcome, logout scope, timestamp và reason code, retention phù hợp.
-- [ ] Test stale RT sau rotation, hai BFF nodes, refresh response về muộn, replay/duplicate logout và CAS.
-- [ ] Test AS revocation timeout/503, mất response sau commit, outbox retry, token vault cleanup và session fail-closed.
-- [ ] Test logout S1 không revoke nhầm S2; global logout thực sự revoke toàn bộ session/family đã chọn.
-- [ ] Test JWT AT còn hạn với RS offline và RS revocation-aware; không tuyên bố instant nếu architecture không bảo đảm.
-- [ ] Test CSRF, IDOR/BOLA trên session/family refs, malicious OIDC Logout Token và cross-issuer `sid` confusion.
-- [ ] Đặt và đo **RT revoke SLO**, session invalidation lag, AT revocation lag và công việc pending quá hạn.
-- [ ] Có incident runbook cho RT bị lộ hoặc thiết bị bị đánh cắp: revoke, điều tra AT hiện hữu, kiểm tra cache/keys và thông báo phù hợp.
+- [ ] Never log raw RTs/ATs, secrets, DPoP keys, `Authorization`/`Cookie` headers, code verifiers, or raw ID/Logout Tokens.
+- [ ] Audits record verified actor, issuer/client/session/family references, outcome, logout scope, timestamp, and reason code with proper retention.
+- [ ] Test stale RTs after rotation, two BFF nodes, late refresh responses, replayed/duplicate logouts, and CAS.
+- [ ] Test AS revocation timeouts/503s, lost responses post-commit, outbox retries, token vault cleanup, and fail-closed sessions.
+- [ ] Test S1 logout not revoking S2; global logout truly revoking all selected sessions/families.
+- [ ] Test unexpired JWT ATs against offline RS vs. revocation-aware RS; never claim instant blocking if unsupported.
+- [ ] Test CSRF, IDOR/BOLA on session/family refs, malicious OIDC Logout Tokens, and cross-issuer `sid` confusion.
+- [ ] Define and measure **RT revoke SLO**, session invalidation lag, AT revocation lag, and overdue pending jobs.
+- [ ] Maintain an incident runbook for leaked RTs or stolen devices: revoke, inspect existing ATs, check caches/keys, and notify appropriately.
 
-## Tài liệu nền tảng
+## Foundational references
 
-- **RFC 7009 — OAuth 2.0 Token Revocation:** revocation endpoint, `token`/`token_type_hint`, client authentication, `200 OK` với token không nhận biết, quan hệ giữa revoke RT và AT.
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** AS/client/RS, authorization grant, access/refresh token, `invalid_grant` và token endpoint.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** refresh token rotation/sender-constraining ở public clients, replay defense và những kiểm soát OAuth hiện đại.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** `active`, metadata token và hệ quả của introspection cache khi revoke.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** revocation endpoint, `token`/`token_type_hint`, client authentication, `200 OK` for unrecognized tokens, relationship between revoking RTs and ATs.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** AS/client/RS, authorization grants, access/refresh tokens, `invalid_grant`, and token endpoint.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** refresh token rotation/sender-constraining in public clients, replay defense, and modern OAuth controls.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** `active`, token metadata, and introspection cache consequences on revocation.
 - **RFC 6750 — OAuth 2.0 Bearer Token Usage:** `Authorization: Bearer`, `WWW-Authenticate`, `401 invalid_token`/`403 insufficient_scope`.
-- **RFC 7519 / RFC 9068:** JWT claims và JWT Profile for OAuth 2.0 Access Tokens, issuer, audience, expiry, token type và giới hạn JWT offline validation.
-- **RFC 7636 — Proof Key for Code Exchange (PKCE):** bảo vệ Authorization Code khi đăng nhập/làm mới session mới theo OAuth/OIDC.
-- **RFC 9449 / RFC 8705:** DPoP và mTLS sender-constrained tokens, giảm replay nhưng không thay token revocation.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** giới hạn audience/resource khi AS hỗ trợ.
-- **OpenID Connect Core 1.0:** OP/RP, ID Token, authentication session, `prompt`, `max_age` và `auth_time`.
-- **OpenID Connect RP-Initiated Logout 1.0:** kết thúc OP SSO session qua `end_session_endpoint` và post-logout redirect.
-- **OpenID Connect Front-Channel Logout 1.0:** thông báo browser-mediated giữa OP và RP, lưu ý browser cookie/iframe limitations.
-- **OpenID Connect Back-Channel Logout 1.0:** Logout Token validation và thông báo server-to-server đến RP.
-- **OWASP OAuth 2.0 Cheat Sheet / OWASP Session Management Cheat Sheet:** token storage, logout session invalidation, CSRF, cookie attributes, least privilege và chống lộ credential.
+- **RFC 7519 / RFC 9068:** JWT claims and JWT Profile for OAuth 2.0 Access Tokens, issuer, audience, expiry, token type, and limits of offline JWT validation.
+- **RFC 7636 — Proof Key for Code Exchange (PKCE):** protecting Authorization Codes during login/fresh sessions in OAuth/OIDC.
+- **RFC 9449 / RFC 8705:** DPoP and mTLS sender-constrained tokens, mitigating replay without replacing token revocation.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** restricting audience/resources where supported by the AS.
+- **OpenID Connect Core 1.0:** OP/RP, ID Token, authentication session, `prompt`, `max_age`, and `auth_time`.
+- **OpenID Connect RP-Initiated Logout 1.0:** ending OP SSO sessions via `end_session_endpoint` and post-logout redirects.
+- **OpenID Connect Front-Channel Logout 1.0:** browser-mediated notifications between OP and RP, noting browser cookie/iframe limitations.
+- **OpenID Connect Back-Channel Logout 1.0:** Logout Token validation and server-to-server notifications to RPs.
+- **OWASP OAuth 2.0 Cheat Sheet / OWASP Session Management Cheat Sheet:** token storage, logout session invalidation, CSRF, cookie attributes, least privilege, and credential leak prevention.
 
-**Ghi nhớ:** **Refresh token revoke khi logout** không chỉ là xóa RT ở browser hay xóa cookie. Cần xác định đúng **phiên và phạm vi logout**, khóa session ở client/BFF, **thu hồi RT hiện hành hoặc RT family/grant tại Authorization Server theo capability thực tế**, và ngăn **refresh đồng thời/lost response** làm session sống lại. **RFC 7009 trả `200 OK` cả cho token không nhận biết**, vì thế revoke RT stale không tự bảo đảm successor đã chết. Đồng thời, **access token đã phát hành có vòng đời riêng**, nhất là JWT RS verify offline; nếu logout phải chặn API ngay thì cần **revocation-aware Resource Server**. OIDC OP logout, consent/grant revoke, AT revoke và session cleanup là các phần **riêng nhưng có thể phối hợp** trong một quy trình có kiểm thử, audit, CSRF, versioning, retry và fail-closed phù hợp.
+**Takeaway:** **Revoking refresh tokens on logout** is more than deleting the RT in the browser or clearing cookies. You must identify the exact **session and logout scope**, lock the session at the client/BFF, **revoke the active RT or RT family/grant at the Authorization Server per real capabilities**, and prevent **concurrent refreshes/lost responses** from reviving the session. **RFC 7009 returns `200 OK` even for unrecognized tokens**, so revoking a stale RT never proves successors died. Moreover, **already-issued access tokens have their own lifecycle**, especially offline-verified JWTs; if logout must cut API access immediately, you need a **revocation-aware Resource Server**. OIDC OP logout, consent/grant revocation, AT revocation, and session cleanup are **separate yet coordinated** steps in a workflow equipped with proper testing, auditing, CSRF protection, versioning, retries, and fail-closed design.

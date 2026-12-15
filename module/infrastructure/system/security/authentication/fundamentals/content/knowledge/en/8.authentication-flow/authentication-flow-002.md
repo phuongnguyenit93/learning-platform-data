@@ -1,109 +1,109 @@
-# Request authentication — Khởi tạo yêu cầu xác thực
+# Request Authentication — Initiating an Authentication Request
 
-Một khách hàng mở trang lịch sử thanh toán nhưng chưa đăng nhập. Ứng dụng cần biết **có nên yêu cầu xác thực, yêu cầu ở đâu, cần mức bảo đảm nào và gắn kết quả xác thực với yêu cầu ban đầu ra sao**. Những quyết định này diễn ra trước khi hệ thống có thể tin rằng người dùng hiện tại là chủ tài khoản. Nếu khởi tạo sai, ứng dụng có thể bị login CSRF, chuyển hướng độc hại, tráo kết quả đăng nhập, phát lại yêu cầu hoặc cho qua một thao tác nhạy cảm chỉ vì đã có phiên cũ.
+A customer opens the billing history page without being logged in. The application needs to know **whether to require authentication, where to prompt for it, what assurance level is required, and how to bind the authentication result back to the original request**. These decisions happen before the system can trust that the current user is the account owner. If initiated improperly, the application can suffer login CSRF, malicious redirects, login result swapping, request replay, or bypassing a sensitive operation simply because an old session exists.
 
-Bài học thuộc chương **Authentication flow** của học phần **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Trọng tâm là bước **request authentication** (yêu cầu xác thực): từ nhận biết một yêu cầu cần đăng nhập, phát sinh thử thách hoặc chuyển tới nhà cung cấp danh tính, đến bảo vệ giao dịch xác thực và tiếp nhận kết quả. Nội dung liên hệ với credential, mật khẩu, MFA, passkey, chứng chỉ, token, phiên, liên kết danh tính và khôi phục tài khoản; người học cần nắm ranh giới tin cậy và cách chống phishing, replay, lạm dụng đăng nhập.
+This lesson belongs to the **Authentication flow** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. It focuses on the **request authentication** step: from recognizing when a request requires login, issuing a challenge or redirecting to an identity provider, to protecting the authentication transaction and receiving the result. The material connects to credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity federation, and account recovery; learners need to grasp trust boundaries and how to mitigate phishing, replay, and login abuse.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **yêu cầu tài nguyên** (resource request), **yêu cầu bắt đầu xác thực** (authentication request), **thử thách xác thực** (authentication challenge) và **phản hồi xác thực**.
-- Xác định khi nào dịch vụ phải bắt đầu đăng nhập, khi nào có thể dùng phiên hiện tại, khi nào phải yêu cầu xác thực lại hoặc tăng cường (step-up).
-- Mô tả luồng đăng nhập cục bộ và luồng chuyển hướng qua OpenID Connect (OIDC), bao gồm vai trò của `state`, PKCE và `nonce` khi áp dụng.
-- Liên kết kết quả xác thực với đúng phiên, ứng dụng, nhà phát hành, hành động và yêu cầu đã khởi tạo; tránh lẫn định danh với phân quyền.
-- Xử lý đúng trường hợp thiếu credential, hết hạn phiên, sai token, từ chối xác thực, callback bất hợp lệ và đăng nhập nhiều tab.
-- Thiết kế tiêu chí kiểm thử cho login CSRF, replay, open redirect, phishing, account enumeration, credential stuffing và hạ cấp mức bảo đảm xác thực.
+- Distinguish among a **resource request**, an **authentication request**, an **authentication challenge**, and an **authentication response**.
+- Determine when a service must initiate login, when it may use the current session, and when it must require re-authentication or step-up authentication.
+- Describe local login flows and redirect flows via OpenID Connect (OIDC), including the roles of `state`, PKCE, and `nonce` where applicable.
+- Bind the authentication result to the right session, application, issuer, action, and initiated request; avoid conflating identification with authorization.
+- Properly handle missing credentials, expired sessions, invalid tokens, authentication denials, invalid callbacks, and multi-tab logins.
+- Design test criteria for login CSRF, replay, open redirect, phishing, account enumeration, credential stuffing, and assurance-level downgrades.
 
-## 2. “Request authentication” xuất hiện ở đâu?
+## 2. Where does "request authentication" appear?
 
-Trong thực tế, cụm **request authentication** có hai cách dùng liên quan nhưng khác vai trò:
+In practice, the phrase **request authentication** has two related meanings with different roles:
 
-1. **Yêu cầu tài nguyên phải được xác thực:** trình duyệt hoặc client gọi một tài nguyên được bảo vệ, và dịch vụ quyết định yêu cầu này cần chủ thể đã đăng nhập. Ví dụ `GET /me/orders` khi chưa có phiên hợp lệ.
-2. **Yêu cầu khởi tạo một lần xác thực:** ứng dụng bắt đầu một giao dịch xác thực cụ thể với bộ phận đăng nhập nội bộ hoặc nhà cung cấp danh tính (Identity Provider, IdP). Ví dụ điều hướng tới endpoint `/authorize` của OIDC.
+1. **Requiring a resource request to be authenticated:** a browser or client calls a protected resource, and the service decides the request requires a logged-in principal—for instance, `GET /me/orders` without a valid session.
+2. **Initiating an authentication transaction:** the application starts a specific authentication transaction with an internal login handler or an Identity Provider (IdP)—for instance, navigating to the OIDC `/authorize` endpoint.
 
-Hai bước thường nối tiếp nhau, nhưng có thể tồn tại độc lập: người dùng chủ động bấm “Đăng nhập” trước khi truy cập tài nguyên; hoặc API từ chối một yêu cầu không có token mà không tự mở màn hình đăng nhập.
+These two steps often follow one another, though they can exist independently: a user may explicitly click "Log in" before accessing a resource, or an API may reject an unauthenticated request without opening a login screen.
 
-| Thành phần / dữ liệu | Vai trò trong luồng |
+| Component / artifact | Role in the flow |
 | --- | --- |
-| **User agent / client** | Trình duyệt, ứng dụng di động hoặc hệ thống gọi API; là nơi bắt đầu yêu cầu, nhưng không tự được tin về danh tính hay quyền. |
-| **Relying Party (RP) / ứng dụng** | Quyết định có cần xác thực, lưu giao dịch đăng nhập, kiểm tra kết quả và tạo phiên ứng dụng. |
-| **Identity Provider (IdP) / Authorization Server (AS)** | Xác thực người dùng theo chính sách và phát hành kết quả/token được giao thức quy định. |
-| **Resource Server (API)** | Xác minh bằng chứng truy cập, kiểm tra scope và quyền trên tài nguyên trước khi phục vụ yêu cầu. |
-| **Authentication request** | Mô tả phiên giao dịch: client nào, callback nào, yêu cầu độ mới/mức bảo đảm gì và thông tin chống tráo/phát lại. |
-| **Authentication response** | Kết quả thành công, từ chối hoặc lỗi; phải được đối chiếu với giao dịch khởi tạo trước khi tạo phiên. |
+| **User agent / client** | Browser, mobile app, or API caller; originates requests, but is not inherently trusted regarding identity or permissions. |
+| **Relying Party (RP) / application** | Decides whether authentication is needed, stores the login transaction, verifies the result, and establishes the application session. |
+| **Identity Provider (IdP) / Authorization Server (AS)** | Authenticates the user per policy and issues protocol-defined results/tokens. |
+| **Resource Server (API)** | Verifies access proof, validates scopes and resource permissions before serving the request. |
+| **Authentication request** | Describes the transaction: which client, which callback, required freshness/assurance level, and anti-tampering/anti-replay data. |
+| **Authentication response** | Success, denial, or error result; must be matched against the initiated transaction before establishing a session. |
 
-**Điểm quan trọng:** một yêu cầu gửi tới IdP chưa chứng minh người dùng đã xác thực. Tương tự, việc nhận được một `code` hoặc chuỗi token tại callback chưa đủ để tin nó; bên nhận phải kiểm tra giao thức, nguồn phát hành, ràng buộc với yêu cầu ban đầu và thời hạn.
+**Key point:** a request sent to the IdP does not prove the user has authenticated. Likewise, receiving a `code` or token string at the callback is not enough to trust it; the recipient must verify the protocol, issuer, binding to the original request, and expiration.
 
-## 3. Xác định khi nào cần xác thực
+## 3. Determining when authentication is required
 
-Từ một yêu cầu tài nguyên, máy chủ cần quyết định theo tài sản và rủi ro nghiệp vụ, không dựa vào việc giao diện có hiển thị tên người dùng hay không.
+Upon receiving a resource request, the server must decide based on asset sensitivity and business risk, rather than whether the UI displays a username.
 
-| Tình huống | Hành vi điển hình | Câu hỏi phải trả lời |
+| Scenario | Typical behavior | Questions to answer |
 | --- | --- | --- |
-| Xem trang công khai | Cho truy cập không cần đăng nhập nếu sản phẩm cho phép | Có lý do nghiệp vụ nào thực sự cần định danh không? |
-| Xem hồ sơ cá nhân | Yêu cầu phiên hoặc access token hợp lệ | Phiên của ai, dành cho ứng dụng/API nào, còn hiệu lực không? |
-| Gửi yêu cầu API với token hợp lệ | Kiểm tra danh tính/khả năng gọi và quyền tài nguyên | Token có đúng issuer, audience, loại và scope không? Người gọi có quyền trên đối tượng này không? |
-| Phiên hết hạn hoặc bị thu hồi | Yêu cầu xác thực mới; không âm thầm dùng trạng thái giao diện cũ | Có thể lưu tiếp ngữ cảnh an toàn để người dùng hoàn thành việc đang làm không? |
-| Đổi mật khẩu, thêm passkey, đổi email khôi phục | Yêu cầu xác thực lại đủ mới hoặc step-up, kiểm tra quyền | Phương thức hiện tại có đủ mức bảo đảm? Có rủi ro bị chiếm phiên không? |
-| Giao dịch tài chính hoặc quản trị nhạy cảm | Áp dụng chính sách step-up và có thể xác nhận đúng nội dung giao dịch | Yêu cầu bảo đảm gì để giảm chiếm đoạt, lạm dụng và thao tác nhầm? |
-| Máy với máy | Xác thực client/workload và kiểm tra quyền | Chủ thể là ứng dụng hay người dùng? Khóa/chứng chỉ/token thuộc workload nào? |
+| Viewing a public page | Allow unauthenticated access if product rules permit | Is there any genuine business reason requiring identification? |
+| Viewing a personal profile | Require a valid session or access token | Whose session is it, for which app/API, and is it still valid? |
+| Sending an API request with a valid token | Verify caller identity/eligibility and resource permissions | Does the token have the right issuer, audience, type, and scope? Is the caller authorized for this object? |
+| Expired or revoked session | Require fresh authentication; do not silently rely on stale UI state | Can the context be safely preserved so the user can resume their work? |
+| Changing password, adding a passkey, updating recovery email | Require sufficiently recent re-authentication or step-up, plus authorization checks | Does the current method meet assurance requirements? Is there a session hijacking risk? |
+| Financial or sensitive admin transaction | Enforce step-up policy and optionally confirm exact transaction details | What assurance is needed to reduce takeover, abuse, and accidental actions? |
+| Machine-to-machine | Authenticate client/workload and verify permissions | Is the principal an app or a user? Which workload owns the key/certificate/token? |
 
-Một ứng dụng tốt phân biệt:
+A well-designed application distinguishes:
 
-- **Authentication required:** chưa có bằng chứng xác thực phù hợp → bắt đầu đăng nhập hoặc trả challenge.
-- **Reauthentication required:** đã có phiên nhưng kết quả xác thực quá cũ hoặc không còn đủ tin cậy → yêu cầu xác thực lại.
-- **Step-up required:** thao tác cần mức bảo đảm cao hơn (ví dụ xác thực chống phishing hoặc thêm yếu tố), dù phiên thông thường vẫn hợp lệ.
-- **Authorization denied:** đã xác thực nhưng **không có quyền**; không được tự suy rằng đăng nhập lại sẽ cấp thêm quyền.
+- **Authentication required:** no suitable authentication proof is present → initiate login or return a challenge.
+- **Reauthentication required:** a session exists, but the authentication event is too old or no longer sufficiently trustworthy → require fresh authentication.
+- **Step-up required:** the action demands a higher assurance level (e.g., phishing-resistant auth or an additional factor), even though the regular session remains valid.
+- **Authorization denied:** authenticated, yet **lacks permission**; never assume logging in again grants extra permissions.
 
-Hệ thống không nên quyết định step-up bằng một tín hiệu đơn lẻ dễ giả mạo như User-Agent, địa chỉ IP hay một cờ `mfa=true` do trình duyệt gửi. Mức bảo đảm và thời điểm xác thực phải được rút ra từ kết quả đáng tin của cơ chế xác thực cùng chính sách máy chủ.
+The system should not decide step-up based on a single easily spoofed signal like User-Agent, IP address, or a browser-sent `mfa=true` flag. Assurance level and authentication timestamp must come from trusted verification outputs combined with server-side policy.
 
-## 4. Luồng tổng quan: từ tài nguyên được bảo vệ đến phiên hợp lệ
+## 4. Overview flow: from protected resource to valid session
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt
-    participant RP as Ứng dụng/RP
+    actor U as User
+    participant B as Browser
+    participant RP as Application/RP
     participant IdP as IdP/AS
     participant API as API
-    U->>B: Mở tài nguyên riêng tư
+    U->>B: Open private resource
     B->>RP: GET /account/orders
-    RP->>RP: Kiểm tra phiên và chính sách
-    alt Chưa xác thực
-        RP->>RP: Tạo giao dịch đăng nhập, state, PKCE
-        RP-->>B: Chuyển hướng đến IdP
+    RP->>RP: Check session and policy
+    alt Unauthenticated
+        RP->>RP: Create login transaction, state, PKCE
+        RP-->>B: Redirect to IdP
         B->>IdP: Authorization request
-        IdP->>U: Yêu cầu credential/MFA/passkey theo chính sách
-        U->>IdP: Hoàn tất xác thực
+        IdP->>U: Request credential/MFA/passkey per policy
+        U->>IdP: Complete authentication
         IdP-->>B: Redirect code + state
-        B->>RP: Callback tới RP
-        RP->>IdP: Đổi code, xác minh kết quả
-        RP->>RP: Gắn đúng người dùng và tạo phiên mới
+        B->>RP: Callback to RP
+        RP->>IdP: Exchange code, verify result
+        RP->>RP: Bind correct user and establish new session
     end
-    B->>RP: Gửi lại yêu cầu với phiên hợp lệ
-    RP->>API: Yêu cầu kèm ngữ cảnh/token được phép
-    API->>API: Kiểm tra token, scope, quyền tài nguyên
-    API-->>RP: Kết quả được phép
-    RP-->>B: Trả nội dung
+    B->>RP: Resend request with valid session
+    RP->>API: Request with permitted context/token
+    API->>API: Verify token, scope, resource permissions
+    API-->>RP: Authorized result
+    RP-->>B: Return content
 ```
 
-Sơ đồ minh họa kiểu **backend/BFF** và OIDC Authorization Code Flow. Không phải mọi hệ thống đều có IdP bên ngoài: một ứng dụng có thể tự kiểm tra mật khẩu/passkey tại backend của mình rồi tạo phiên cục bộ. Ứng dụng di động hoặc SPA có cách lưu kết quả đăng nhập và trao đổi code khác, nhưng nguyên tắc **gắn từng phản hồi với giao dịch đã khởi tạo và kiểm tra phía đáng tin cậy** vẫn giữ nguyên.
+The diagram illustrates a **backend/BFF** pattern and the OIDC Authorization Code Flow. Not every system uses an external IdP: an application may verify passwords/passkeys directly on its own backend and issue a local session. Mobile apps or SPAs differ in how they store login results and exchange codes, yet the principle of **binding each response to an initiated transaction and verifying on the trusted side** remains the same.
 
-Diễn giải các bước:
+Step-by-step explanation:
 
-1. Tài nguyên được yêu cầu; dịch vụ xác định yêu cầu xác thực dựa trên chính sách.
-2. Ứng dụng tạo một **giao dịch đăng nhập** có thời hạn, ngẫu nhiên, chỉ sử dụng được trong ngữ cảnh đã lưu.
-3. Client được hướng tới phương thức đăng nhập đã định. Với OIDC, request chứa tham số giao thức phù hợp.
-4. IdP hoặc dịch vụ xác thực tương tác với người dùng để thu thập bằng chứng, có thể gồm MFA hoặc passkey.
-5. RP tiếp nhận callback/kết quả, đối chiếu giao dịch và kiểm tra mọi điều kiện trước khi xác định danh tính.
-6. RP tạo/luân chuyển định danh phiên theo chính sách; API tiếp tục **kiểm tra quyền ở từng yêu cầu**, chứ không coi một lần đăng nhập là cấp toàn quyền.
+1. A resource is requested; the service determines authentication is required based on policy.
+2. The application creates a time-limited, random **login transaction** usable only within the stored context.
+3. The client is directed to the designated authentication method. For OIDC, the request includes appropriate protocol parameters.
+4. The IdP or authentication service interacts with the user to collect evidence, potentially including MFA or passkeys.
+5. The RP receives the callback/result, matches it against the transaction, and validates all conditions before establishing identity.
+6. The RP creates/rotates the session identifier per policy; the API continues to **check authorization on every request**, rather than treating a single login as granting blanket access.
 
-Trường hợp người dùng không hoàn tất đăng nhập (đóng tab, từ chối MFA, hết hạn hoặc bị lỗi), ứng dụng phải kết thúc giao dịch phù hợp và giữ tài nguyên được bảo vệ ở trạng thái chưa truy cập.
+If the user fails to complete login (closes the tab, declines MFA, times out, or encounters an error), the application must terminate the transaction appropriately and keep the protected resource inaccessible.
 
-## 5. Khởi tạo yêu cầu xác thực OIDC an toàn
+## 5. Safely initiating an OIDC authentication request
 
-Với OIDC Authorization Code Flow, RP thường gửi yêu cầu tới **authorization endpoint** của IdP đã cấu hình. Ví dụ dưới đây chỉ là minh họa dạng HTTP đã rút gọn; các giá trị ngẫu nhiên và URL giả định không phải credential hoạt động:
+With the OIDC Authorization Code Flow, the RP typically sends a request to the configured IdP's **authorization endpoint**. The example below is a shortened HTTP illustration; the random values and placeholder URLs are not active credentials:
 
 ```http
 GET /authorize?response_type=code&client_id=web-client
@@ -116,92 +116,92 @@ GET /authorize?response_type=code&client_id=web-client
 Host: login.example.test
 ```
 
-Khi gửi thật, URL là một dòng đã mã hóa tham số đúng cách. Phần `<...>` chỉ là placeholder; trạng thái và khóa PKCE phải được sinh từ bộ tạo số ngẫu nhiên an toàn, lưu/ràng buộc phù hợp và không dùng những chuỗi cố định có thể đoán được.
+When actually sent, the URL is a single line with properly encoded parameters. `<...>` marks placeholders; state and PKCE secrets must be generated from a cryptographically secure random number generator, stored/bound properly, and never use static or predictable strings.
 
-| Thành phần | Công dụng | Quy tắc thực hành |
+| Parameter | Purpose | Practical rule |
 | --- | --- | --- |
-| `response_type=code` | Yêu cầu authorization code để đổi lấy token qua bước tiếp theo | Dùng luồng được IdP và client đăng ký hỗ trợ; không coi code là token truy cập. |
-| `client_id` | Xác định ứng dụng yêu cầu | Lấy từ cấu hình tin cậy; **client ID không phải bí mật**. |
-| `redirect_uri` | Nơi nhận kết quả của luồng | Đăng ký và khớp theo quy tắc của nhà cung cấp; không lấy URL callback tùy ý từ người dùng. |
-| `scope=openid ...` | Báo hiệu yêu cầu xác thực OIDC và các claim/scope cần thiết | Xin đúng phạm vi; không xin quá nhiều dữ liệu chỉ để “tiện”. |
-| `state` | Tương quan phản hồi với giao dịch khởi tạo, giúp chống login CSRF/tráo luồng | Ngẫu nhiên, có hạn, dùng một lần, ràng buộc phiên/ngữ cảnh thích hợp. |
-| PKCE: `code_challenge`, `S256` | Ràng buộc code với lần yêu cầu có `code_verifier` bí mật tương ứng | Dùng PKCE đúng giao thức; bảo vệ `code_verifier`, không đưa verifier vào URL authorize. |
-| `nonce` (khi sử dụng) | Ràng buộc ID token với lần yêu cầu xác thực OIDC | Kiểm tra chính xác `nonce` của ID token theo luồng/profile áp dụng. |
-| `max_age`, `acr_values`, `prompt` (nếu cần) | Diễn đạt yêu cầu độ mới, mức bảo đảm hoặc cách tương tác | Chỉ là phần **yêu cầu**; RP phải kiểm chứng kết quả `auth_time`, `acr` và điều kiện thực tế theo thỏa thuận với IdP. |
+| `response_type=code` | Requests an authorization code to exchange for tokens in the next step | Use flows registered and supported by both IdP and client; do not treat the code as an access token. |
+| `client_id` | Identifies the requesting application | Read from trusted configuration; **client ID is not a secret**. |
+| `redirect_uri` | Destination receiving the flow result | Pre-registered and matched per provider rules; never accept arbitrary callback URLs from the user. |
+| `scope=openid ...` | Signals an OIDC authentication request and needed claims/scopes | Request only needed scopes; avoid over-requesting data merely for "convenience". |
+| `state` | Correlates response with the initiated transaction, defending against login CSRF/flow swapping | Random, time-limited, single-use, bound to the appropriate session/context. |
+| PKCE: `code_challenge`, `S256` | Binds the code to the request holding the matching secret `code_verifier` | Use PKCE per protocol; protect `code_verifier`, never put the verifier in the authorize URL. |
+| `nonce` (when used) | Binds the ID token to the OIDC authentication request | Strictly verify ID token `nonce` according to the applicable flow/profile. |
+| `max_age`, `acr_values`, `prompt` (if needed) | Expresses freshness, assurance level, or interaction requirements | These are only **requests**; the RP must verify actual `auth_time`, `acr`, and conditions per agreement with the IdP. |
 
-**Không đặt** mật khẩu, OTP, access token, refresh token, bí mật của client hoặc thông tin nhạy cảm của người dùng vào URL authorize. Những giá trị trong URL có thể bị lưu ở browser history, nhật ký proxy, công cụ phân tích hoặc rò qua referrer nếu thiết kế không phù hợp.
+**Never put** passwords, OTPs, access tokens, refresh tokens, client secrets, or sensitive user information in the authorize URL. Values in URLs can persist in browser history, proxy logs, analytics tools, or leak via referrers if poorly designed.
 
-### Lưu trạng thái giao dịch phía máy chủ
+### Server-side transaction state storage
 
-Một giao dịch khởi tạo có thể lưu các trường sau:
+An initiated transaction may store the following fields:
 
 ```text
-transaction_id:        định danh nội bộ
-intent:                LOGIN hoặc STEP_UP
-bound_browser_session: phiên tiền đăng nhập / phiên hiện có
-selected_idp:          cấu hình IdP đã xác minh
-expected_issuer:       issuer được chấp nhận
-redirect_uri:          callback đã đăng ký
-state:                 giá trị tương quan ngẫu nhiên
-nonce:                 giá trị nonce nếu dùng OIDC
-pkce_verifier:         chỉ lưu ở thành phần cần đổi code
-created_at/expires_at: giới hạn thời gian
-return_path:           đường dẫn nội bộ đã chuẩn hóa, nếu cần
-required_assurance:    mức/độ mới xác thực được chính sách yêu cầu
-consumed:              chống callback lặp
+transaction_id:        internal identifier
+intent:                LOGIN or STEP_UP
+bound_browser_session: pre-login session / existing session
+selected_idp:          verified IdP configuration
+expected_issuer:       accepted issuer
+redirect_uri:          registered callback
+state:                 random correlation value
+nonce:                 nonce value if using OIDC
+pkce_verifier:         stored only on the component exchanging the code
+created_at/expires_at: time bounds
+return_path:           normalized internal path, if needed
+required_assurance:    authentication level/freshness required by policy
+consumed:              prevents callback replay
 ```
 
-Có thể lưu state qua kho server-side, cookie giao dịch được bảo vệ hoặc cơ chế tương đương tùy kiến trúc, nhưng phải đảm bảo **tính toàn vẹn, chống phát lại và ràng buộc đúng phiên/ý định**. Đối với callback từ IdP, thiết kế cookie `SameSite` cần phù hợp kiểu chuyển hướng và phương thức HTTP của callback; không nên sửa cookie thành chế độ quá rộng chỉ để che một lỗi thiết kế.
+State can be persisted via a server-side store, protected transaction cookie, or equivalent mechanism depending on architecture, while ensuring **integrity, replay protection, and binding to the correct session/intent**. For IdP callbacks, cookie `SameSite` settings must match the redirect pattern and callback HTTP method; do not weaken cookie settings globally just to mask a design flaw.
 
-Một người dùng có thể mở nhiều tab cùng lúc. Nếu chỉ lưu duy nhất một `state` và ghi đè mỗi lần bắt đầu, callback hợp lệ từ tab trước có thể thất bại. Có thể hỗ trợ nhiều giao dịch độc lập có TTL và giới hạn số lượng, đồng thời xử lý callback theo đúng `state` và ngữ cảnh đã lưu. **Không nới lỏng xác minh state** để sửa lỗi nhiều tab.
+A user may open multiple tabs simultaneously. If only a single `state` is stored and overwritten on each start, a valid callback from an earlier tab will fail. Multiple independent transactions with TTLs and count caps can be supported, processing each callback by its stored `state` and context. **Never relax state verification** to fix multi-tab issues.
 
-## 6. Callback phải chứng minh điều gì?
+## 6. What must the callback prove?
 
-Một phản hồi OIDC authorization code thành công thường quay về với `code` và `state`. Trước khi tạo phiên, RP phải:
+A successful OIDC authorization code response typically returns with `code` and `state`. Before creating a session, the RP must:
 
-1. Đối chiếu `state` với **giao dịch đang chờ** và phiên/ngữ cảnh liên quan; từ chối nếu sai, hết hạn hoặc đã tiêu thụ.
-2. Xác nhận giao dịch đang dùng đúng IdP/authorization server đã chọn, tránh **issuer mix-up** khi tích hợp nhiều nhà cung cấp.
-3. Trao đổi `code` với token endpoint tin cậy bằng đúng client và redirect URI đã cấu hình, kèm `code_verifier` PKCE; bảo vệ thông tin xác thực client nếu client dạng confidential.
-4. Kiểm chứng ID token theo OIDC: chữ ký, thuật toán/khóa được phép, `iss`, `aud`, `exp`, các claim bắt buộc và `nonce` nếu đã yêu cầu; kiểm tra `azp`, `auth_time`, `acr` khi liên quan.
-5. Ánh xạ danh tính từ cặp định danh **issuer + subject** đã kiểm chứng với tài khoản nội bộ theo chính sách. **Không tự ghép tài khoản chỉ vì email trùng nhau.**
-6. Kiểm tra tài khoản có còn được phép đăng nhập và mức bảo đảm có đáp ứng yêu cầu ban đầu không; nếu chưa, giữ tác vụ nhạy cảm ở trạng thái chờ và xử lý step-up an toàn.
-7. Tạo hoặc xoay phiên ứng dụng để chống session fixation, đặt thuộc tính cookie phù hợp, đóng giao dịch một lần và chuyển tới đường dẫn nội bộ an toàn.
+1. Match `state` against a **pending transaction** and its associated session/context; reject if mismatched, expired, or already consumed.
+2. Confirm the transaction targets the exact IdP/authorization server originally selected, preventing **issuer mix-up** when integrating multiple providers.
+3. Exchange `code` at the trusted token endpoint using the exact configured client and redirect URI, together with the PKCE `code_verifier`; authenticate the client if it is a confidential client.
+4. Verify the ID token per OIDC: signature, allowed algorithms/keys, `iss`, `aud`, `exp`, required claims, and `nonce` if requested; validate `azp`, `auth_time`, and `acr` when relevant.
+5. Map the verified **issuer + subject** identifier pair to an internal account per policy. **Never auto-merge accounts solely on matching email.**
+6. Check that the account is still permitted to sign in and meets the original assurance requirement; if not, keep sensitive tasks pending and handle step-up safely.
+7. Create or rotate the application session to prevent session fixation, set appropriate cookie attributes, close the transaction once, and redirect to a safe internal path.
 
-Khi callback trả lỗi như `access_denied`, `login_required` hoặc thông tin phản hồi bị thiếu, RP cần kiểm tra tương quan giao dịch, chấm dứt/đánh dấu kết quả phù hợp và hiển thị lỗi có kiểm soát. Không được tự tạo phiên “tạm” để tiếp tục thao tác đã bị từ chối.
+When the callback returns errors such as `access_denied`, `login_required`, or missing parameters, the RP must verify transaction correlation, close/mark the outcome appropriately, and show a controlled error. Never create a "temporary" session to proceed with a denied operation.
 
-**Ranh giới tin cậy:** IdP chứng minh điều gì đó về **danh tính** theo chính sách của họ. RP vẫn chịu trách nhiệm chọn đúng tài khoản ứng dụng, quản lý phiên, kiểm tra tenant, trạng thái người dùng và phân quyền. API chịu trách nhiệm kiểm tra token và quyền truy cập từng tài nguyên. Một ID token không phải access token chung để gọi API.
+**Trust boundary:** The IdP attests something about **identity** under its policies. The RP remains responsible for selecting the right application account, managing sessions, checking tenant and user status, and enforcing authorization. APIs remain responsible for validating tokens and per-resource access permissions. An ID token is not a general-purpose access token for calling APIs.
 
-## 7. Khi dùng đăng nhập cục bộ: yêu cầu và thử thách xác thực
+## 7. Local login: authentication requests and challenges
 
-Không phải mọi ứng dụng đều dùng OIDC. Nếu backend tự xác thực credential:
+Not every application uses OIDC. If the backend authenticates credentials directly:
 
-1. Client yêu cầu mở luồng đăng nhập; máy chủ phát hành giao dịch có TTL và bảo vệ CSRF phù hợp.
-2. Dịch vụ tiếp nhận bằng chứng theo phương thức đang hỗ trợ: mật khẩu, passkey/WebAuthn, mã MFA hoặc chứng chỉ trong môi trường phù hợp.
-3. Dịch vụ kiểm chứng **ở phía tin cậy**, áp dụng chống lạm dụng đăng nhập, giới hạn thử và chính sách rủi ro. Không dựa vào việc frontend báo `authenticated=true`.
-4. Nếu cần nhiều yếu tố, chỉ đánh dấu hoàn tất sau khi **toàn bộ** yêu cầu xác thực đạt; một bước thành công chưa đủ để cấp phiên đầy đủ.
-5. Khi thành công, xoay phiên/định danh phiên, đặt thời hạn, ghi sự kiện an ninh và chuyển người dùng về tài nguyên an toàn đã yêu cầu.
+1. The client requests starting a login flow; the server issues a transaction with a TTL and appropriate CSRF protection.
+2. The service receives evidence via supported methods: password, passkey/WebAuthn, MFA code, or certificate in suitable environments.
+3. The service verifies **on the trusted side**, enforcing login abuse protections, attempt limits, and risk policies. Never rely on the frontend reporting `authenticated=true`.
+4. If multiple factors are required, mark completion only after **all** authentication requirements are met; one successful step is insufficient to issue a full session.
+5. On success, rotate the session/session ID, set expiration, log security events, and return the user to the requested safe resource.
 
-Với passkey, phía máy chủ phải tạo **challenge ngẫu nhiên**, có thời hạn và gắn với giao dịch; WebAuthn assertion cần được xác minh đúng challenge, RP ID, origin, chữ ký, credential, cờ user presence/user verification theo chính sách và các kiểm tra khác của giao thức. Không chấp nhận một assertion hợp lệ nhưng thuộc **challenge cũ** hoặc RP khác. Passkey cung cấp khả năng chống phishing dựa trên origin tốt hơn so với OTP nhập tay, nhưng phiên/token được cấp sau đó vẫn có thể bị đánh cắp nếu ứng dụng quản lý phiên kém.
+With passkeys, the server must generate a **random challenge**, time-limited and bound to the transaction; the WebAuthn assertion must be verified for matching challenge, RP ID, origin, signature, credential, user presence/user verification flags per policy, and other protocol checks. Never accept a valid assertion belonging to a **stale challenge** or a different RP. Passkeys offer stronger origin-bound phishing resistance than manually entered OTPs, though sessions/tokens issued afterward can still be stolen if session management is weak.
 
-Với mật khẩu, dịch vụ cần xử lý kết quả kiểm chứng an toàn, giới hạn lạm dụng, tránh lộ tồn tại tài khoản qua thông báo lỗi hoặc khác biệt hành vi quá rõ. Với MFA, phân biệt các phương thức: OTP/SMS có thể bị phishing thời gian thực, còn phương thức có ràng buộc origin/khóa có tính chống phishing mạnh hơn. Phương thức khôi phục không được trở thành đường vòng vô điều kiện khi người dùng thất bại MFA.
+With passwords, the service must handle verification results securely, rate-limit abuse, and avoid leaking account existence via error messages or obvious behavioral differences. With MFA, distinguish methods: OTP/SMS can be phished in real time, whereas origin/key-bound methods offer stronger phishing resistance. Recovery methods must never become an unconditional bypass when a user fails MFA.
 
-### Authentication challenge khác authorization challenge
+### Authentication challenge vs. authorization challenge
 
-**Authentication challenge** yêu cầu chủ thể chứng minh danh tính hoặc quyền sở hữu credential; **authorization** quyết định chủ thể có quyền làm hành động hay không. Ví dụ, yêu cầu xuất trình passkey khi đổi email khôi phục là bước tăng bảo đảm xác thực. Việc cho phép đổi email sau đó vẫn phụ thuộc vào quyền tài khoản, chính sách thời gian chờ, phát hiện rủi ro và kiểm soát tác vụ.
+An **authentication challenge** asks the principal to prove identity or credential possession; **authorization** decides whether the principal is permitted to perform an action. For example, prompting for a passkey when changing a recovery email increases authentication assurance. Allowing the email change afterward still depends on account permissions, cooldown policies, risk detection, and operation controls.
 
-## 8. HTTP: trả gì khi yêu cầu chưa được xác thực?
+## 8. HTTP: what to return when a request is unauthenticated?
 
-Ứng dụng web tương tác và API thường xử lý khác nhau. **API không nên tự chuyển hướng sang trang đăng nhập HTML** nếu hợp đồng API mong chờ phản hồi JSON và challenge theo chuẩn.
+Interactive web applications and APIs generally respond differently. **An API should not redirect to an HTML login page** if the API contract expects JSON responses and standard challenges.
 
-| Trường hợp | Cách phản hồi thường dùng | Lưu ý |
+| Scenario | Common response pattern | Notes |
 | --- | --- | --- |
-| API thiếu hoặc có credential không hợp lệ | `401 Unauthorized`, có `WWW-Authenticate` cho cơ chế HTTP auth tương ứng | 401 về bản chất là thiếu/chưa đạt xác thực; không rò chi tiết bí mật hoặc định danh tài khoản. |
-| API đã xác thực nhưng thiếu scope cần thiết | `403 Forbidden` trong trường hợp phù hợp; với Bearer có thể kèm challenge nêu `insufficient_scope` theo giao thức | Phân biệt 403 với 401; kiểm tra quyền đối tượng tại API. |
-| Tài nguyên không nên bị lộ tồn tại | Có thể dùng `404 Not Found` theo chính sách | Không dựa vào cách này để thay kiểm tra quyền. |
-| Trang web bảo vệ cần tương tác | Điều hướng có kiểm soát tới luồng login, thường qua redirect | `return_path` phải là đường dẫn nội bộ an toàn, không thành open redirect. |
-| Phiên hợp lệ nhưng cần step-up | Trả trạng thái yêu cầu tăng cường rõ ràng theo hợp đồng ứng dụng | Không thực thi thao tác nhạy cảm trước khi hoàn thành xác thực bổ sung. |
+| API missing or invalid credential | `401 Unauthorized`, with `WWW-Authenticate` for the corresponding HTTP auth scheme | 401 fundamentally means missing/insufficient authentication; do not leak secret details or account identifiers. |
+| API authenticated but lacks required scope | `403 Forbidden` where appropriate; with Bearer may include a challenge indicating `insufficient_scope` per spec | Distinguish 403 from 401; enforce object-level authorization at the API. |
+| Resource whose existence must stay hidden | May return `404 Not Found` per policy | Do not rely on this in place of permission checks. |
+| Interactive protected web page | Controlled navigation to login flow, typically via redirect | `return_path` must be a safe internal path, never an open redirect. |
+| Valid session requiring step-up | Return explicit step-up status per API contract | Never execute the sensitive operation before supplemental authentication completes. |
 
-Ví dụ API dùng Bearer:
+Bearer API example:
 
 ```http
 GET /api/me/orders HTTP/1.1
@@ -214,49 +214,49 @@ Content-Type: application/json
 {"error":"authentication_required"}
 ```
 
-Sau khi token hợp lệ được trình ra, API còn phải kiểm tra quyền và trạng thái tài khoản. Đừng hiểu “401 Unauthorized” theo tên tiếng Anh như quyết định **phân quyền** cuối cùng; trong HTTP, 401 là challenge/yêu cầu xác thực, còn 403 thường biểu thị không được phép xử lý yêu cầu khi đã có ngữ cảnh thích hợp.
+Once a valid token is presented, the API must still check permissions and account status. Do not misread "401 Unauthorized" literally as a final **authorization** decision; in HTTP, 401 is an authentication challenge/requirement, whereas 403 usually indicates the action is forbidden given an authenticated context.
 
-## 9. Xác thực theo rủi ro và xác thực tăng cường
+## 9. Risk-based and step-up authentication
 
-Yêu cầu xác thực có thể cần một **mức bảo đảm** hoặc **độ mới** nhất định. Ví dụ:
+An authentication request may require a specific **assurance level** or **freshness**. For example:
 
-| Hoạt động | Điều kiện gợi ý |
+| Activity | Recommended conditions |
 | --- | --- |
-| Đọc thông tin cá nhân thông thường | Phiên đã xác thực, chưa hết hạn, đúng tenant và không có dấu hiệu bị thu hồi. |
-| Đổi thông tin khôi phục | Xác thực lại đủ mới bằng credential được chấp nhận; thông báo thay đổi và kiểm tra chống chiếm tài khoản. |
-| Thêm passkey hoặc liên kết IdP | Chứng minh quyền kiểm soát tài khoản hiện tại và credential mới/IdP bên ngoài; chống liên kết tài khoản của kẻ tấn công. |
-| Duyệt khoản thanh toán lớn | Step-up theo rủi ro; nếu nghiệp vụ yêu cầu, gắn xác nhận với đúng giao dịch và kiểm tra quyền người phê duyệt. |
-| Truy cập quản trị nhạy cảm | Ưu tiên phương thức chống phishing, phiên/thiết bị phù hợp và nhật ký kiểm toán. |
+| Reading routine personal profile data | Authenticated, unexpired session, matching tenant, and no revocation signals. |
+| Changing recovery information | Sufficiently fresh re-authentication with an accepted credential; notify on change and check for account takeover. |
+| Adding a passkey or linking an IdP | Prove control of the current account and the new credential/external IdP; prevent attacker account linking. |
+| Approving a large payment | Risk-based step-up; if business rules require, bind confirmation to the exact transaction and check approver permissions. |
+| Sensitive administrative access | Prefer phishing-resistant methods, suitable session/device controls, and audit logging. |
 
-Trong OIDC, RP có thể yêu cầu `max_age` để đòi độ mới, hoặc sử dụng `acr_values` theo hợp đồng với IdP để diễn đạt lớp xác thực mong muốn. Tuy vậy, **yêu cầu gửi đi không bảo đảm IdP đã đáp ứng**: RP cần kiểm tra kết quả thực tế (`auth_time`, `acr`, `amr` khi phù hợp và được định nghĩa tin cậy). Không tự kết luận “MFA vừa hoàn tất” chỉ vì đã có access token hay cookie phiên.
+In OIDC, the RP can pass `max_age` to request freshness, or use `acr_values` per agreement with the IdP to express the desired authentication class. However, **sending the request does not guarantee the IdP fulfilled it**: the RP must inspect actual results (`auth_time`, `acr`, `amr` when applicable and reliably defined). Never assume "MFA just completed" simply because an access token or session cookie exists.
 
-Khi yêu cầu step-up thất bại, ứng dụng phải giữ nguyên trạng thái chưa thực hiện thao tác. Đối với yêu cầu thay đổi dữ liệu, bảo vệ chống thao tác trùng/đua sau khi người dùng quay về từ luồng xác thực: kiểm tra lại dữ liệu, quyền và điều kiện nghiệp vụ **ngay tại thời điểm thực thi**, dùng idempotency hoặc bảo vệ đồng thời khi cần.
+When step-up fails, the application must leave the state unchanged without executing the operation. For state-changing requests, guard against duplicate or race-condition execution after returning from authentication: re-verify data, permissions, and business preconditions **right at execution time**, using idempotency or concurrency guards where needed.
 
-## 10. Mối đe dọa ở giai đoạn request authentication
+## 10. Threats during the request authentication stage
 
-| Rủi ro | Cách phát sinh | Kiểm soát thiết kế |
+| Risk | How it arises | Design control |
 | --- | --- | --- |
-| **Login CSRF / session swapping** | Kẻ tấn công làm trình duyệt nạn nhân nhận callback của một phiên đăng nhập khác | `state` ngẫu nhiên, dùng một lần, gắn phiên và giao dịch; xoay phiên sau đăng nhập. |
-| **OAuth authorization code injection** | Kẻ tấn công tráo hoặc chèn code từ giao dịch khác | PKCE, xác minh `state`, redirect URI và IdP đã ghim. |
-| **Issuer mix-up / token substitution** | Ứng dụng nhiều IdP chấp nhận kết quả từ sai issuer/client | Ghi IdP đã chọn trong giao dịch, kiểm tra issuer, audience và loại token. |
-| **Open redirect** | Giá trị `returnUrl` hoặc redirect URI do client cung cấp chuyển người dùng tới miền lừa đảo | Callback cố định/đăng ký; chỉ cho return path nội bộ hoặc danh sách cho phép. |
-| **Replay** | Gửi lại state, code, nonce, challenge hoặc kết quả xác thực cũ | Giao dịch một lần, TTL, kiểm tra nonce/challenge, từ chối sau khi đã tiêu thụ. |
-| **Credential stuffing / password spraying** | Bot khởi tạo và thử mật khẩu hàng loạt | Chống tự động hóa theo tín hiệu đa chiều, giới hạn tốc độ theo ngữ cảnh, giám sát và MFA/passkey. |
-| **Account enumeration** | Thông báo đăng nhập hoặc khôi phục tiết lộ email nào đã đăng ký | Thông báo lỗi hợp lý, bảo vệ khác biệt thời gian/luồng ở nơi cần thiết, giới hạn thử. |
-| **Phishing / MFA phishing** | Người dùng bị dụ nhập mật khẩu/OTP ở trang giả | Phương thức chống phishing như passkey, nhận biết đúng origin, quản lý redirect và truyền thông an toàn. |
-| **Session fixation / hijacking** | Phiên trước đăng nhập tiếp tục có đặc quyền, cookie bị lấy cắp | Xoay ID phiên sau xác thực, cookie an toàn, hết hạn/thu hồi, step-up khi nhạy cảm. |
-| **Assurance downgrade** | Yêu cầu xác thực mạnh nhưng RP chấp nhận kết quả yếu hơn | Kiểm tra độ mới và mức bảo đảm từ nguồn tin cậy, từ chối nếu không đáp ứng. |
-| **CSRF trong hành động nhạy cảm** | Trình duyệt tự gửi cookie cùng yêu cầu sửa dữ liệu | CSRF protection, `SameSite` phù hợp, kiểm tra quyền và step-up theo ngữ cảnh. |
+| **Login CSRF / session swapping** | Attacker causes victim's browser to receive a callback from another login session | Random, single-use `state` bound to session and transaction; rotate session after login. |
+| **OAuth authorization code injection** | Attacker swaps or injects a code from another transaction | PKCE, `state` verification, pinned redirect URI and IdP. |
+| **Issuer mix-up / token substitution** | Multi-IdP app accepts results from the wrong issuer/client | Record selected IdP in transaction, verify issuer, audience, and token type. |
+| **Open redirect** | Client-supplied `returnUrl` or redirect URI sends user to a phishing domain | Fixed/registered callbacks; allow only internal return paths or an explicit allowlist. |
+| **Replay** | Resubmitting stale state, code, nonce, challenge, or authentication response | Single-use transactions, TTL, nonce/challenge verification, reject once consumed. |
+| **Credential stuffing / password spraying** | Bots initiate flows and test passwords at scale | Multi-signal bot mitigation, contextual rate limiting, monitoring, and MFA/passkeys. |
+| **Account enumeration** | Login or recovery errors reveal which emails are registered | Careful error messages, timing/flow parity where needed, attempt limits. |
+| **Phishing / MFA phishing** | User tricked into entering password/OTP on a spoofed page | Phishing-resistant methods like passkeys, origin awareness, strict redirect and channel controls. |
+| **Session fixation / hijacking** | Pre-login session retains privileges, or cookies are stolen | Rotate session ID after auth, secure cookies, expiration/revocation, step-up on sensitive actions. |
+| **Assurance downgrade** | Strong auth required, yet RP accepts a weaker result | Verify freshness and assurance from trusted claims, reject if insufficient. |
+| **CSRF on sensitive actions** | Browser automatically attaches cookies to state-changing requests | CSRF protection, proper `SameSite`, authorization checks, and contextual step-up. |
 
-Không có một biện pháp duy nhất giải quyết tất cả. Chẳng hạn, HTTPS bảo vệ kết nối nhưng không tự chống phishing, code injection hoặc một bearer token đã bị đánh cắp. Giới hạn số lần thử chống đoán mật khẩu nhưng khóa tài khoản quá dễ có thể trở thành công cụ từ chối dịch vụ của kẻ tấn công.
+No single control solves everything. For example, HTTPS protects transport but does not prevent phishing, code injection, or replay of a stolen bearer token. Attempt limits deter password guessing, yet locking accounts too aggressively can become a denial-of-service vector for attackers.
 
-### Ghi nhật ký mà không làm lộ credential
+### Logging without exposing credentials
 
-Nên ghi sự kiện bắt đầu đăng nhập, IdP được dùng, kết quả thành công/thất bại, loại nguyên nhân, yêu cầu step-up, thời gian và mã tương quan **không mang bí mật**. Không ghi mật khẩu, OTP, authorization code, ID/access/refresh token, `code_verifier`, private key hay URL chứa bí mật. Giảm lộ danh tính trong log; giới hạn quyền xem và thời gian lưu theo chính sách.
+Log login initiation events, IdP used, success/failure outcomes, reason categories, step-up prompts, timestamps, and correlation IDs **without secrets**. Never log passwords, OTPs, authorization codes, ID/access/refresh tokens, `code_verifier`, private keys, or URLs containing secrets. Minimize identity exposure in logs; restrict read access and retention per policy.
 
-## 11. Pseudocode: khởi tạo và hoàn tất một giao dịch đăng nhập
+## 11. Pseudocode: initiating and completing a login transaction
 
-Ví dụ dưới đây minh họa ứng dụng backend/BFF, sử dụng các thư viện OIDC và session có kiểm chứng. Hàm chỉ thể hiện **bất biến an ninh**; không phải bộ thư viện có thể sao chép chạy trực tiếp.
+The example below illustrates a backend/BFF application using vetted OIDC and session libraries. The functions express **security invariants**, not a copy-paste production library:
 
 ```ts
 async function startAuthentication(req) {
@@ -275,7 +275,7 @@ async function startAuthentication(req) {
     expiresAt: nowPlusShortTTL()
   };
 
-  await pendingLoginStore.save(tx); // TTL, giới hạn số giao dịch
+  await pendingLoginStore.save(tx); // TTL, max pending transactions cap
   return redirectToTrustedAuthorizationEndpoint({
     provider: idp,
     clientId: idp.clientId,
@@ -316,13 +316,13 @@ async function completeAuthentication(req) {
   if (!user) return handleUnlinkedIdentityAccordingToPolicy();
 
   await rotateAndEstablishSession(req, user.id);
-  return redirect(tx.returnPath); // Chỉ đường dẫn nội bộ đã kiểm tra
+  return redirect(tx.returnPath); // Verified internal path only
 }
 ```
 
-Một triển khai hoàn chỉnh cần xử lý callback lỗi, đảm bảo `consumeOnce` nguyên tử, kiểm tra số phiên/giao dịch cho nhiều tab, hỗ trợ ràng buộc trạng thái khi phiên tiền đăng nhập đổi ID, và kiểm tra `auth_time`/`acr` theo yêu cầu nếu là step-up. Không dùng `user_id` lấy từ callback không tin cậy để quyết định tài khoản đích; với giao dịch **liên kết danh tính**, phải dùng luồng LINK và xác thực tài khoản đang đăng nhập riêng.
+A complete implementation must handle error callbacks, ensure `consumeOnce` is atomic, manage transaction quotas for multiple tabs, preserve state binding if pre-login session IDs change, and check `auth_time`/`acr` requirements when performing step-up. Never use a `user_id` from an untrusted callback to determine the target account; for **identity linking**, use a dedicated LINK flow and independently authenticate the currently logged-in account.
 
-Ở tầng API, cơ chế yêu cầu xác thực có thể tối giản hơn:
+At the API layer, requesting authentication can be simpler:
 
 ```ts
 async function protectedEndpoint(req) {
@@ -336,67 +336,67 @@ async function protectedEndpoint(req) {
 }
 ```
 
-Hàm `verifyCredentialForThisApi` phải kiểm tra đúng định dạng/token type, issuer, audience, chữ ký hoặc introspection, thời hạn, sender constraint nếu có và trạng thái cần thiết. Đây là khác biệt giữa **yêu cầu mỗi request phải được xác thực** và **khởi tạo một phiên đăng nhập mới**.
+`verifyCredentialForThisApi` must verify the expected format/token type, issuer, audience, signature or introspection, expiration, sender constraint if applicable, and required status. This distinguishes **requiring each request to be authenticated** from **initiating a new login session**.
 
-## 12. Tình huống thực tế: thay đổi tài khoản nhận tiền
+## 12. Real-world scenario: changing a payout bank account
 
-Một dịch vụ thương mại điện tử có người dùng đã đăng nhập bằng phiên web. Họ muốn đổi tài khoản ngân hàng nhận tiền. Chính sách bảo mật yêu cầu một lần xác thực đủ mới và phương thức bảo đảm cao trước khi lưu thay đổi.
+An e-commerce service has a user logged in via a web session. They want to change their payout bank account. Security policy requires sufficiently recent authentication with a high-assurance method before saving the change.
 
-**Luồng an toàn:**
+**Safe flow:**
 
-1. Người dùng gửi yêu cầu đổi thông tin. Backend nhận diện tài khoản, quyền, tenant và kiểm tra độ mới/mức bảo đảm của phiên.
-2. Nếu chưa đủ, backend **không ghi dữ liệu**, tạo giao dịch step-up ràng buộc phiên và ý định “đổi tài khoản nhận tiền”; giữ thông tin dự kiến thay đổi theo cách có toàn vẹn và thời hạn.
-3. Người dùng hoàn tất passkey hoặc phương thức step-up theo chính sách, trực tiếp hoặc qua IdP được tin cậy.
-4. Backend kiểm tra kết quả đúng giao dịch, đúng chủ thể và mức bảo đảm; sau đó hiển thị/kiểm tra lại thông tin cần xác nhận.
-5. Ngay trước khi ghi, backend kiểm tra lại quyền, trạng thái tài khoản và tính hợp lệ của dữ liệu; lưu kết quả theo cơ chế chống ghi lặp và ghi nhận sự kiện bảo mật.
+1. The user submits the update request. The backend identifies the account, permissions, and tenant, and checks the session's freshness/assurance level.
+2. If insufficient, the backend **does not write the change**, creates a step-up transaction bound to the session and the intent "change payout account", and preserves the proposed change with integrity and an expiration window.
+3. The user completes a passkey or policy-compliant step-up method, directly or via a trusted IdP.
+4. The backend verifies the result matches the exact transaction, principal, and assurance level, then re-displays/verifies the details needing confirmation.
+5. Immediately before writing, the backend re-checks permissions, account status, and data validity; saves the change with idempotency protection and logs a security audit event.
 
-**Các lỗi thường thấy:**
+**Common bugs:**
 
-- Frontend gửi `mfaPassed: true` và backend chấp nhận giá trị này.
-- Callback step-up thuộc người dùng B được dùng để hoàn tất hành động của người dùng A.
-- Sau khi step-up, backend thực thi một yêu cầu thay đổi **khác** với nội dung mà người dùng đã xác nhận.
-- Một callback đã tiêu thụ vẫn được xử lý lần thứ hai để ghi giao dịch trùng.
-- Backend coi ID token hay access token còn hạn là bằng chứng cho **độ mới** của MFA mà không kiểm chứng thông tin xác thực thực tế.
+- The frontend sends `mfaPassed: true` and the backend accepts it.
+- A step-up callback belonging to user B is used to complete user A's action.
+- After step-up, the backend executes a change **different** from what the user confirmed.
+- An already-consumed callback is processed a second time to write duplicate transactions.
+- The backend treats a non-expired ID token or access token as proof of MFA **freshness** without verifying actual authentication claims.
 
-Yêu cầu tăng cường là một phần của điều kiện kinh doanh. Nếu không xác thực được, thao tác nhạy cảm phải thất bại an toàn và người dùng cần có đường trở lại ứng dụng rõ ràng.
+Step-up requirements are part of business preconditions. If authentication fails, the sensitive operation must fail safely and the user must have a clear path back to the application.
 
-## 13. Tiêu chí chấp nhận và kiểm thử
+## 13. Acceptance criteria and testing
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Người dùng chưa đăng nhập mở trang riêng tư | Ứng dụng tạo luồng xác thực hoặc challenge phù hợp; không tiết lộ dữ liệu. |
-| Phiên hợp lệ mở tài nguyên nhưng không có quyền | API từ chối theo quyền; đăng nhập lại không tự sinh thêm quyền. |
-| Authorization request hợp lệ, IdP trả code và state tương ứng | RP kiểm tra giao dịch, đổi code bằng PKCE, kiểm chứng token và tạo đúng phiên. |
-| `state` bị sửa, hết hạn, thiếu hoặc đã dùng | Callback bị từ chối, không tạo phiên. |
-| Code bị tráo hoặc `code_verifier` không tương ứng | Trao đổi code thất bại, không tạo phiên. |
-| ID token sai issuer, audience, chữ ký, nonce (nếu dùng) hoặc đã hết hạn | Không chấp nhận kết quả đăng nhập. |
-| Hai tab khởi tạo hai giao dịch khác nhau | Mỗi callback khớp giao dịch riêng; không bỏ qua kiểm tra `state`. |
-| `returnTo` chứa URL ngoại miền | Không redirect tới miền lạ; dùng đường dẫn mặc định an toàn. |
-| Người dùng từ chối MFA hoặc đóng tab | Không tạo phiên với mức bảo đảm bị thiếu, tài nguyên vẫn được bảo vệ. |
-| Một WebAuthn challenge cũ được gửi lại | Từ chối; challenge mới phải đúng RP và giao dịch. |
-| API thiếu Bearer token | Trả challenge 401 đúng cơ chế, không redirect HTML tùy tiện. |
-| API nhận access token đúng chữ ký nhưng sai audience | Từ chối xác thực cho API này. |
-| Phiên đủ để đọc hồ sơ nhưng chưa đủ mới để đổi email khôi phục | Yêu cầu step-up; chưa thực thi thay đổi. |
-| Callback step-up thành công nhưng thuộc người dùng khác | Từ chối, không thực hiện hành động nhạy cảm. |
-| Tài khoản đã bị vô hiệu hóa sau khi bắt đầu đăng nhập | Không cho tạo phiên hợp lệ khi xử lý kết quả. |
-| Đăng nhập thất bại hàng loạt từ bot | Có giới hạn thử, giám sát phù hợp và không tiết lộ tài khoản qua thông báo lỗi. |
+| Unauthenticated user opens a private page | Application initiates an appropriate auth flow or challenge; no data leaked. |
+| Valid session opens a resource without permission | API denies based on authorization; re-authenticating does not grant extra privileges. |
+| Valid authorization request; IdP returns matching code and state | RP verifies transaction, exchanges code with PKCE, validates tokens, and establishes the proper session. |
+| `state` tampered, expired, missing, or already used | Callback rejected, no session established. |
+| Swapped code or mismatched `code_verifier` | Code exchange fails, no session established. |
+| ID token with wrong issuer, audience, signature, nonce (if used), or expired | Login result rejected. |
+| Two tabs initiate two separate transactions | Each callback matches its own transaction; `state` validation is never bypassed. |
+| `returnTo` contains an external domain URL | No redirect to foreign domain; falls back to safe default path. |
+| User declines MFA or closes tab | No session established with missing assurance; resource stays protected. |
+| Stale WebAuthn challenge replayed | Rejected; fresh challenge must match RP and transaction. |
+| API missing Bearer token | Returns protocol-compliant 401 challenge, not an arbitrary HTML redirect. |
+| API receives validly signed access token with wrong audience | Reject authentication for this API. |
+| Session sufficient to view profile but not fresh enough to change recovery email | Step-up required; change not executed yet. |
+| Step-up callback succeeds but belongs to another user | Rejected; sensitive action not executed. |
+| Account disabled after login started | Disallow establishing a valid session upon completion. |
+| Mass failed login attempts from bots | Rate limiting and monitoring active; error messages do not enumerate accounts. |
 
-Theo dõi tỷ lệ bắt đầu và hoàn thành xác thực, tỷ lệ abandon theo IdP/phương thức, độ trễ p50/p95, lỗi callback theo nguyên nhân, lần thử lại khi hết hạn giao dịch, tỷ lệ step-up thành công, đăng nhập bị từ chối nhầm và dấu hiệu tấn công. Đo theo nhóm thiết bị/khả năng tiếp cận nhưng bảo vệ riêng tư; không lưu credential hoặc token thô để lấy số liệu.
+Monitor authentication start and completion rates, abandonment rates by IdP/method, p50/p95 latency, callback errors by cause, retries after transaction expiration, step-up success rates, false rejections, and attack indicators. Segment metrics by device/accessibility groups while preserving privacy; never store raw credentials or tokens for analytics.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-check exercise
 
-Một SaaS quản lý hóa đơn có hai cách đăng nhập: tài khoản nội bộ với passkey và SSO của khách hàng doanh nghiệp. Trang danh sách hóa đơn yêu cầu phiên hợp lệ; thao tác “đổi người nhận thanh toán” yêu cầu xác thực đủ mới.
+An invoicing SaaS supports two login methods: local accounts with passkeys and enterprise customer SSO. The invoice list page requires a valid session; the "change payout recipient" action requires sufficiently recent authentication.
 
-Hãy thiết kế:
+Design:
 
-1. Chuỗi bước từ `GET /invoices` khi chưa có phiên tới lúc người dùng xem được hóa đơn sau đăng nhập SSO. Bước nào tạo `state` và PKCE? Bước nào xác minh `iss`, `aud`, `sub` và `nonce`?
-2. Cách xử lý khi cùng một người mở hai tab đăng nhập, tab đầu thành công còn tab thứ hai trả callback muộn.
-3. Cách phân biệt phản hồi `401`, `403` và yêu cầu step-up khi gọi API `POST /payout-account`.
-4. Ba trường hợp replay/tráo callback hoặc open redirect mà hệ thống phải từ chối.
-5. Cách bảo đảm kết quả step-up chỉ mở khóa **đúng thao tác của đúng người**, không cấp quyền thay đổi dữ liệu của tenant khác.
+1. The step sequence from `GET /invoices` without a session until the user views invoices after SSO login. Which step generates `state` and PKCE? Which step verifies `iss`, `aud`, `sub`, and `nonce`?
+2. Handling the case where the same user opens two login tabs, the first tab succeeds, and the second tab returns its callback late.
+3. Distinguishing `401`, `403`, and step-up requirements when calling `POST /payout-account`.
+4. Three replay/callback-swapping or open-redirect cases the system must reject.
+5. Ensuring the step-up result unlocks **only the exact action for the exact user**, without granting permission to modify another tenant's data.
 
-**Gợi ý tự đánh giá:** câu trả lời tốt phải gọi tên rõ **bên khởi tạo, bên phát challenge, bên xác minh, giao dịch đang chờ, bằng chứng xác thực, phiên/token, ranh giới tin cậy và quyền trên tài nguyên**. Hãy trình bày điều kiện thất bại cho từng bước, không chỉ sơ đồ “login → success”.
+**Self-evaluation hint:** a solid answer clearly names the **initiator, challenge issuer, verifier, pending transaction, authentication evidence, session/token, trust boundaries, and resource permissions**. Specify failure conditions for every step, rather than just drawing a "login → success" diagram.
 
 ---
 
-**Ghi nhớ:** request authentication là bước đưa một yêu cầu từ trạng thái **chưa đủ bằng chứng danh tính** sang một giao dịch xác thực có kiểm soát. Tính an toàn phụ thuộc vào **chọn đúng lúc cần xác thực, ghim đúng nhà cung cấp và tài khoản, sinh giao dịch ngẫu nhiên dùng một lần, xác minh đầy đủ kết quả, gắn đúng phiên/ngữ cảnh và kiểm tra quyền sau đăng nhập**. Các thao tác rủi ro cao còn cần kiểm tra độ mới và mức bảo đảm trước khi thực thi.
+**Key takeaway:** request authentication is the step that transitions a request from **insufficient identity proof** into a controlled authentication transaction. Security depends on **choosing the right moment to require auth, pinning the right provider and account, generating single-use random transactions, thoroughly validating responses, binding the correct session/context, and enforcing post-login authorization**. High-risk operations also require checking authentication freshness and assurance level before execution.

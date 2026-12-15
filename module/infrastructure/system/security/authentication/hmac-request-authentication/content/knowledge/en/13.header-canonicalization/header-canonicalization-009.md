@@ -1,28 +1,28 @@
-# Header không được ký
+# Unsigned Headers
 
-Trong xác thực HTTP request bằng HMAC, không phải **mọi header xuất hiện trên request đều được chữ ký bảo vệ**. Nếu hợp đồng ký chỉ chọn một tập header, các header còn lại là **header không được ký** (*unsigned headers*): thay đổi giá trị của chúng thường **không làm thay đổi HMAC**, miễn là các thành phần còn lại của canonical request không đổi.
+In HTTP request authentication using HMAC, not **every header appearing on a request is protected by the signature**. If the signing contract selects only a subset of headers, the remaining headers are **unsigned headers**: modifying their values typically **does not change the HMAC**, provided the rest of the canonical request remains unchanged.
 
-Điều này có thể hoàn toàn hợp lý. Chẳng hạn, một reverse proxy có thể thay `Connection` hoặc `Content-Length`, hệ thống quan sát có thể sinh `X-Request-Id` mới, và một HTTP client có thể thay `User-Agent`. Nhưng nếu ứng dụng lấy một header không được ký để **quyết định tenant, HTTP method hiệu lực, tài nguyên, số tiền, quyền hay idempotency**, thiết kế có thể để kẻ tấn công thay đổi ý nghĩa request mà chữ ký vẫn hợp lệ.
+This can be entirely reasonable. For instance, a reverse proxy might modify `Connection` or `Content-Length`, an observability system might generate a fresh `X-Request-Id`, and an HTTP client might change `User-Agent`. However, if an application reads an unsigned header to **determine the tenant, effective HTTP method, resource, amount, permissions, or idempotency**, the design can allow an attacker to alter the request's meaning while keeping the signature valid.
 
-Bài học thuộc chương **Header canonicalization** của mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Mô-đun thiết kế xác thực HTTP request bằng **shared secret và canonical request** gồm method, URI, header hoặc body theo hợp đồng; đồng thời thực hành xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt **authentication** với **authorization**.
+This lesson belongs to the **Header canonicalization** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module designs HTTP request authentication using a **shared secret and canonical request** covering method, URI, headers, or body per contract; while practicing signature verification, replay protection via timestamp/nonce, key rotation management, proxy/gateway testing, and distinguishing **authentication** from **authorization**.
 
-> **Nguyên tắc trọng tâm:** “Header không được ký” không có nghĩa là header đó luôn vô hại. Một header chỉ nên nằm ngoài HMAC khi hệ thống **không tin nó để đưa ra quyết định bảo mật**, hoặc giá trị đó được bảo vệ bởi **một ranh giới tin cậy độc lập** có kiểm soát. Nếu header ảnh hưởng tới ý nghĩa request hoặc chính sách bảo mật, phải **ký nó, loại bỏ nó, suy ra từ server**, hoặc thiết lập và bảo vệ nó tại một thành phần trung gian tin cậy.
+> **Core principle:** "Unsigned header" does not mean that header is always harmless. A header should stay outside HMAC only when the system **does not trust it to make security decisions**, or its value is protected by a **controlled independent trust boundary**. If a header affects request meaning or security policy, it must be **signed, stripped, derived server-side**, or set and protected at a trusted intermediary.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **signed headers**, **unsigned headers**, **signature metadata** và các **thành phần request không phải header**.
-2. Giải thích tại sao sửa một unsigned header có thể không ảnh hưởng tới HMAC và khi nào đó là rủi ro.
-3. Phân loại header: header ứng dụng ảnh hưởng nghiệp vụ, header quan sát/tracing, header framing/connection, header do gateway thêm, và giá trị chữ ký.
-4. Thiết kế một hợp đồng ký có **tập header bắt buộc** và chính sách xử lý header ngoài tập.
-5. Xử lý đúng tên header không phân biệt hoa/thường, khoảng trắng, giá trị lặp, header trống và sự khác biệt parser giữa client/proxy/server.
-6. Viết Java 17 tạo canonical signed headers và xác minh HMAC-SHA256 trong một contract minh họa.
-7. Kiểm thử tampering trên unsigned headers, key rotation, timestamp/nonce, gateway, request smuggling và phân quyền.
+1. Distinguish **signed headers**, **unsigned headers**, **signature metadata**, and **non-header request components**.
+2. Explain why altering an unsigned header may leave HMAC unaffected and when that poses a risk.
+3. Classify headers: business-impacting application headers, observability/tracing headers, framing/connection headers, gateway-injected headers, and signature values.
+4. Design a signing contract with a **required header set** and policies for handling out-of-set headers.
+5. Properly handle case-insensitive header names, whitespace, repeated values, empty headers, and parser differences across client/proxy/server.
+6. Write Java 17 code to construct canonical signed headers and verify HMAC-SHA256 in an illustrative contract.
+7. Test tampering on unsigned headers, key rotation, timestamp/nonce, gateway behavior, request smuggling, and authorization.
 
-## 2. Signed header và unsigned header khác nhau như thế nào?
+## 2. How Do Signed Headers and Unsigned Headers Differ?
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -38,138 +38,138 @@ X-Signature: <base64url-hmac-tag>
 {"orderId":"order-42","amount":125000}
 ~~~
 
-Một hợp đồng ký minh họa quy định HMAC bao gồm **method**, **canonical path**, **canonical query**, **audience**, **Content-Type**, **X-Key-Id**, **X-Timestamp**, **X-Nonce** và **SHA-256 của raw body**. Trong hợp đồng này:
+An illustrative signing contract specifies that HMAC covers **method**, **canonical path**, **canonical query**, **audience**, **Content-Type**, **X-Key-Id**, **X-Timestamp**, **X-Nonce**, and **SHA-256 of the raw body**. Under this contract:
 
-| Thành phần | Có trong canonical request? | Hệ quả |
+| Component | Included in canonical request? | Consequence |
 | --- | --- | --- |
-| `POST` | Có | Sửa method làm sai HMAC |
-| `/v1/orders` | Có | Sửa path làm sai HMAC |
-| Canonical query | Có | Sửa query có ý nghĩa làm sai HMAC |
-| `audience:orders-api` | Có | Ràng buộc request với đích do contract/server xác định |
-| `Content-Type: application/json` | Có | Sửa content type làm sai HMAC hoặc bị từ chối theo contract |
-| `X-Key-Id` | Có | Sửa key ID làm sai HMAC; server tra đúng key record |
-| `X-Timestamp`, `X-Nonce` | Có | Sửa freshness metadata làm sai HMAC |
-| Raw body SHA-256 | Có | Sửa body làm sai HMAC |
-| `X-Request-Id` | **Không** | Thay ID tracing không làm thay đổi HMAC |
-| `User-Agent` | **Không** | Thay chuỗi client tự khai không làm thay đổi HMAC |
-| `X-Signature` | **Không**, trong canonical bytes của chính chữ ký đó | Là tag cần so sánh, không phải dữ liệu tự ký |
-| `Host` | Không, **trong ví dụ cụ thể** | Chỉ an toàn nếu audience và routing được ràng buộc tin cậy; xem mục 6 |
+| `POST` | Yes | Altering method invalidates HMAC |
+| `/v1/orders` | Yes | Altering path invalidates HMAC |
+| Canonical query | Yes | Altering meaningful query invalidates HMAC |
+| `audience:orders-api` | Yes | Binds request to target determined by contract/server |
+| `Content-Type: application/json` | Yes | Altering content type invalidates HMAC or gets rejected per contract |
+| `X-Key-Id` | Yes | Altering key ID invalidates HMAC; server looks up right key record |
+| `X-Timestamp`, `X-Nonce` | Yes | Altering freshness metadata invalidates HMAC |
+| Raw body SHA-256 | Yes | Altering body invalidates HMAC |
+| `X-Request-Id` | **No** | Changing tracing ID does not alter HMAC |
+| `User-Agent` | **No** | Changing client-declared string does not alter HMAC |
+| `X-Signature` | **No**, in the canonical bytes of that signature itself | It is the tag to compare, not self-signed data |
+| `Host` | No, **in this specific example** | Safe only if audience and routing are reliably bound; see Section 6 |
 
-Lưu ý: **Một header được truyền qua HTTPS không tự động trở thành signed header.** TLS có thể bảo vệ header trên một kết nối, nhưng HMAC ở tầng ứng dụng chỉ bảo vệ những byte đã đưa vào canonical request; tại gateway nơi TLS kết thúc, một số header có thể được thay đổi trước khi tới backend.
+Note: **A header transmitted over HTTPS does not automatically become a signed header.** TLS protects headers on a single connection, yet application-layer HMAC protects only the bytes included in the canonical request; at the gateway where TLS terminates, some headers may change before reaching the backend.
 
-### 2.1. “Không ký” là một lựa chọn của hợp đồng, không phải đặc tính cố định của header
+### 2.1. "Unsigned" Is a Contract Choice, Not a Fixed Property of a Header
 
-`User-Agent` thường không được ký, nhưng về mặt kỹ thuật **có thể** đưa nó vào HMAC. `Content-Type` đôi khi không được ký trong protocol khác, nhưng **nên được bảo vệ** nếu nó quyết định cách parser đọc body.
+`User-Agent` is typically unsigned, though technically it **could** be included in HMAC. `Content-Type` is sometimes unsigned in other protocols, yet **should be protected** when it dictates how parsers read the body.
 
-Không có danh sách toàn cầu kiểu “header A luôn ký, header B không bao giờ ký”. Quyết định phải dựa trên:
+There is no universal list like "always sign header A, never sign header B". Decisions must be based on:
 
-- **Request semantics:** Header có thay đổi action, resource, body interpretation, tenant, permission hay idempotency không?
-- **Ownership:** Giá trị do client quyết định, server suy ra, hay gateway tin cậy thiết lập?
-- **Stability:** Header có thể bị HTTP stack/proxy đổi một cách hợp lệ trên đường truyền không?
-- **Security boundary:** Backend có kiểm chứng được header từ nguồn tin cậy và từ chối client giả mạo không?
-- **Interoperability:** Client và server có thể tái tạo cùng byte canonical của header đó không?
+- **Request semantics:** Does the header alter the action, resource, body interpretation, tenant, permission, or idempotency?
+- **Ownership:** Is the value chosen by the client, derived by the server, or set by a trusted gateway?
+- **Stability:** Might the HTTP stack/proxy legitimately modify the header in transit?
+- **Security boundary:** Can the backend verify the header came from a trusted source and reject client spoofing?
+- **Interoperability:** Can client and server reproduce the exact same canonical bytes for that header?
 
-### 2.2. Ví dụ tampering với unsigned header
+### 2.2. Tampering Example with an Unsigned Header
 
-Client ký request có:
+A client signs a request having:
 
 ~~~http
 X-Request-Id: req-100
 X-Signature: <valid-tag>
 ~~~
 
-Một trung gian đổi thành:
+An intermediary modifies it to:
 
 ~~~http
 X-Request-Id: req-999
 X-Signature: <same-valid-tag>
 ~~~
 
-Nếu `X-Request-Id` không nằm trong canonical request, HMAC **có thể vẫn hợp lệ**. Điều này chấp nhận được nếu `X-Request-Id` chỉ phục vụ logging/tracing và không ảnh hưởng quyết định nghiệp vụ.
+Because `X-Request-Id` is outside the canonical request, the HMAC **may still remain valid**. This is acceptable if `X-Request-Id` is used solely for logging/tracing and does not affect business decisions.
 
-Ngược lại, nếu backend sử dụng `X-Request-Id` làm **idempotency key** để kiểm soát “thanh toán chỉ một lần”, attacker có thể thay giá trị header để tạo thao tác trùng trong khi MAC vẫn đúng. Khi đó phải **ký idempotency key** (hoặc chuyển nó vào signed body), đồng thời vẫn cần kho idempotency phía server.
+Conversely, if the backend uses `X-Request-Id` as an **idempotency key** to enforce "pay only once", an attacker can swap the header value to trigger duplicate actions while the MAC stays valid. In that case, **sign the idempotency key** (or move it into the signed body), while still maintaining a server-side idempotency store.
 
-## 3. Các nhóm header thường không được ký
+## 3. Categories of Commonly Unsigned Headers
 
-### 3.1. Header chỉ phục vụ quan sát, telemetry
+### 3.1. Headers Used Only for Observability and Telemetry
 
-Ví dụ:
+Examples:
 
-- `User-Agent` — mô tả HTTP client, do caller tự khai.
-- `X-Request-Id` — correlation ID, **nếu chỉ phục vụ tracing**.
-- `traceparent`, `tracestate` — truyền ngữ cảnh distributed tracing.
-- Một số header debug nội bộ không ảnh hưởng handler.
+- `User-Agent` — describes the HTTP client, caller-asserted.
+- `X-Request-Id` — correlation ID, **if used solely for tracing**.
+- `traceparent`, `tracestate` — propagate distributed tracing context.
+- Internal debug headers that do not affect handlers.
 
-Chúng có thể không được ký khi thay đổi chúng **không thay đổi quyền hay kết quả nghiệp vụ quan trọng**.
+They can remain unsigned when modifying them **cannot alter permissions or important business outcomes**.
 
-Tuy vậy, vẫn cần giới hạn kích thước, kiểm tra cú pháp, tránh log injection và không sử dụng dữ liệu tracing tự khai làm identity. Nếu `traceparent` hoặc correlation ID được dùng làm khóa chống trùng lặp tác vụ, nó **không còn là telemetry thuần túy** và phải được ràng buộc hoặc thay bằng một idempotency key chuyên biệt đã ký.
+Even so, still enforce size limits, validate syntax, prevent log injection, and never use self-declared tracing data as identity. If `traceparent` or a correlation ID is used as a deduplication key for operations, it is **no longer pure telemetry** and must be bound or replaced by a dedicated signed idempotency key.
 
-### 3.2. Header liên quan kết nối và hop-by-hop
+### 3.2. Connection-Related and Hop-by-Hop Headers
 
-Trong HTTP/1.1, một số header dùng để quản lý **kết nối cụ thể** thay vì nội dung end-to-end của thao tác. Ví dụ:
+In HTTP/1.1, certain headers manage a **specific connection** rather than the end-to-end content of an operation. Examples:
 
-| Header | Vai trò điển hình | Cách xử lý khi ký HMAC |
+| Header | Typical role | Handling when signing HMAC |
 | --- | --- | --- |
-| `Connection` | Khai báo tùy chọn kết nối và connection-specific field names | Thường không ký; HTTP parser/gateway vẫn phải kiểm soát đúng |
-| `Keep-Alive` | Thông số duy trì kết nối (trong ngữ cảnh HTTP/1.x) | Thường không ký |
-| `Transfer-Encoding` | HTTP/1.1 message framing/transfer coding | Không dùng giá trị client tự khai để quyết định trusted body; xử lý framing nghiêm ngặt |
-| `TE` | Khả năng transfer coding/trailer theo ngữ cảnh protocol | Xử lý đúng phiên bản HTTP; không xem là signed business metadata |
-| `Trailer` | Khai báo trailer fields theo HTTP framing | Nếu trailer ảnh hưởng dữ liệu ứng dụng thì phải có hợp đồng riêng; không mặc định bỏ qua |
-| `Upgrade` | Đề nghị thay đổi giao thức trên kết nối | Thường ngoài hợp đồng HMAC REST request |
-| `Proxy-Connection` | Header không chuẩn xuất hiện ở một số hệ thống cũ | Không tin; thường từ chối hoặc xử lý tại proxy |
-| `Proxy-Authorization` | Credential gửi tới proxy trong ngữ cảnh riêng | Không dùng như credential ứng dụng tại backend |
+| `Connection` | Declares connection options and connection-specific field names | Usually unsigned; HTTP parser/gateway must still control properly |
+| `Keep-Alive` | Connection persistence parameters (in HTTP/1.x context) | Usually unsigned |
+| `Transfer-Encoding` | HTTP/1.1 message framing/transfer coding | Never trust client-declared value to determine trusted body; handle framing strictly |
+| `TE` | Transfer coding/trailer capabilities per protocol context | Handle per HTTP version; never treat as signed business metadata |
+| `Trailer` | Declares trailer fields per HTTP framing | If trailers affect application data, require a dedicated contract; never ignore blindly |
+| `Upgrade` | Requests protocol change on the connection | Usually outside REST HMAC request contract |
+| `Proxy-Connection` | Non-standard header appearing in legacy systems | Distrust; typically reject or handle at proxy |
+| `Proxy-Authorization` | Credential sent to a proxy in a separate context | Never use as application credential at backend |
 
-Một proxy có thể thêm/bỏ một số header theo từng chặng. Vì vậy, ký raw header bytes này từ client đến backend thường **không bền vững**, nhưng **không ký không có nghĩa là bỏ kiểm tra**.
+A proxy may add or strip certain headers per hop. Therefore, signing raw bytes of these headers from client to backend is usually **brittle**, yet **unsigned does not mean unvalidated**.
 
-**Đặc biệt:** `Content-Length` là **trường framing** trong HTTP; không nên mô tả mọi trường hợp của nó là hop-by-hop. Proxy có thể tái tính `Content-Length` khi chuyển HTTP/1.1 ↔ HTTP/2, buffer body hoặc thay framing. Một thiết kế HMAC thường không ký raw `Content-Length`, nhưng phải bảo đảm **đúng entity body bytes** được hash và handler xử lý.
+**Specifically:** `Content-Length` is a **framing field** in HTTP; it should not be described in all cases as hop-by-hop. A proxy may recompute `Content-Length` when translating HTTP/1.1 ↔ HTTP/2, buffering bodies, or changing framing. An HMAC design typically avoids signing raw `Content-Length`, while ensuring the **exact entity body bytes** are hashed and processed by the handler.
 
-### 3.3. Header do proxy thêm và có thể đổi
+### 3.3. Proxy-Added Headers That May Change
 
-Ví dụ:
+Examples:
 
-- `Via`, một số thông tin kết nối và chẩn đoán do proxy thêm.
+- `Via`, connection and diagnostic info added by proxies.
 - `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`.
-- `X-Original-URI` hoặc `X-Forwarded-Prefix` do cấu hình gateway sử dụng.
+- `X-Original-URI` or `X-Forwarded-Prefix` used by gateway configurations.
 
-Những trường này thường **không thể được client ký theo giá trị cuối cùng** nếu proxy thêm chúng sau khi client tạo HMAC.
+These fields usually **cannot be signed by the client with their final values** if proxies add them after the client computes HMAC.
 
-Nhưng đây cũng là nhóm nguy hiểm: chúng có thể ảnh hưởng cách backend xác định **IP client, scheme, host, URL gốc hoặc tenant**. Không được tin các giá trị `X-Forwarded-*` do Internet gửi trực tiếp. Gateway phải **xóa hoặc kiểm soát chuỗi header từ nguồn không tin cậy**, thiết lập metadata đáng tin và bảo vệ chặng gateway–backend.
+Yet this is also a dangerous group: they can affect how the backend determines **client IP, scheme, host, original URL, or tenant**. Never trust `X-Forwarded-*` values sent directly from the Internet. The gateway must **strip or sanitize header chains from untrusted sources**, establish trusted metadata, and protect the gateway–backend hop.
 
-### 3.4. Header ảnh hưởng đàm phán biểu diễn response
+### 3.4. Headers Affecting Response Representation Negotiation
 
-Ví dụ `Accept`, `Accept-Language` hoặc `Accept-Encoding` đôi khi không có trong hợp đồng ký request.
+Examples like `Accept`, `Accept-Language`, or `Accept-Encoding` are sometimes omitted from the request signing contract.
 
-Chúng có thể không ký nếu **chỉ ảnh hưởng biểu diễn response theo chính sách server**, không thể thay đổi dữ liệu được phép truy cập. Tuy nhiên:
+They may remain unsigned if they **affect only response formatting per server policy**, unable to alter accessible data. However:
 
-- Nếu `Accept` quyết định API trả dữ liệu chi tiết hơn, cần đánh giá lại.
-- Nếu `Accept-Language` dùng để chọn chính sách nội dung khác nhau, không mặc nhiên coi là vô hại.
-- Nếu `Range` hoặc conditional headers ảnh hưởng lượng dữ liệu được trả về hay cập nhật, cần chính sách ký/ủy quyền tương ứng.
-- Cache/CDN phải được cấu hình phù hợp (`Vary`, cache key và kiểm soát quyền); HMAC không tự làm cache an toàn.
+- If `Accept` determines whether an API returns more sensitive details, re-evaluate.
+- If `Accept-Language` selects different content policies, do not blindly treat it as harmless.
+- If `Range` or conditional headers affect the volume of returned or updated data, apply corresponding signing/authorization policies.
+- Caches/CDNs must be configured properly (`Vary`, cache keys, and access controls); HMAC does not automatically make caching safe.
 
-## 4. Những header **không thể tùy tiện bỏ khỏi chữ ký**
+## 4. Headers That **Cannot Be Arbitrarily Omitted from the Signature**
 
-“Header không được ký” là chủ đề học, không phải khuyến nghị **ký càng ít càng tốt**. Nếu một header do caller quyết định có thể thay đổi **ý nghĩa HTTP operation**, phải ràng buộc nó vào HMAC hoặc không cho client sử dụng.
+"Unsigned headers" is a study topic, not a recommendation to **sign as little as possible**. If a caller-controlled header can alter the **HTTP operation's semantics**, bind it in HMAC or prohibit clients from sending it.
 
-| Header hoặc nhóm header | Nếu không ký có thể xảy ra gì? | Hướng xử lý |
+| Header or header group | What can happen if unsigned? | Handling approach |
 | --- | --- | --- |
-| `Content-Type` | Parser chuyển từ JSON sang form/multipart hoặc cách hiểu body khác | Ký và validate đúng MIME type, hoặc ép fixed parser phía server |
-| `Content-Encoding` | Gateway/backend giải nén hay diễn giải body theo đường khác | Ký nếu cho phép; đơn giản hơn là từ chối encoding không được hỗ trợ |
-| `X-HTTP-Method-Override` | Handler thực thi `DELETE` dù method được ký là `POST` | Từ chối override hoặc ký **effective method** theo contract thống nhất |
-| `X-Tenant-Id`, `X-Account-Id` | Đổi tenant/account dùng cho routing/nghiệp vụ | Không tin làm identity; lấy principal/policy từ server, và ký nếu có vai trò tham số |
-| `X-Role`, `X-Scope`, `X-Authenticated-User` | Caller tự khai quyền cao hơn | Không cho caller đặt; phải thiết lập tại trust boundary và kiểm chứng |
-| `Idempotency-Key` | Đổi khóa để lách chặn xử lý trùng | Ký hoặc đưa vào signed body, cộng với idempotency store |
-| `If-Match` | Đổi điều kiện optimistic concurrency của cập nhật | Ký nếu ảnh hưởng semantics của write operation |
-| `X-Api-Version`, `X-Feature-Flag` | Chọn phiên bản API hoặc nhánh xử lý khác | Ký hoặc chốt từ policy phía server |
-| `Host` / HTTP/2 `:authority` | Có thể quyết định virtual host, tenant hoặc service được route | Ký canonical authority hoặc dùng signed audience đã ràng buộc với routing thực |
-| `X-Signature-Version`, `X-Signed-Headers` | Hạ thấp version hoặc bỏ các field quan trọng khỏi chữ ký | Cố định contract hoặc bảo vệ metadata và áp dụng mandatory signed fields |
+| `Content-Type` | Parser switches from JSON to form/multipart or alters body interpretation | Sign and validate exact MIME type, or enforce fixed parser server-side |
+| `Content-Encoding` | Gateway/backend decompresses or interprets body via another path | Sign if permitted; simpler to reject unsupported encodings |
+| `X-HTTP-Method-Override` | Handler executes `DELETE` despite signed method being `POST` | Reject overrides or sign **effective method** per unified contract |
+| `X-Tenant-Id`, `X-Account-Id` | Swaps tenant/account used for routing/business logic | Never trust as identity; derive principal/policy from server, and sign if acting as parameter |
+| `X-Role`, `X-Scope`, `X-Authenticated-User` | Caller asserts elevated privileges | Forbid caller setting them; must be established at trust boundary and verified |
+| `Idempotency-Key` | Swaps key to bypass duplicate-processing guard | Sign or place in signed body, alongside idempotency store |
+| `If-Match` | Alters optimistic concurrency condition of updates | Sign if affecting write operation semantics |
+| `X-Api-Version`, `X-Feature-Flag` | Selects a different API version or processing branch | Sign or lock via server-side policy |
+| `Host` / HTTP/2 `:authority` | Can dictate virtual host, tenant, or routed service | Sign canonical authority or use signed audience bound to actual routing |
+| `X-Signature-Version`, `X-Signed-Headers` | Downgrades version or drops critical fields from signature | Fix contract or protect metadata and enforce mandatory signed fields |
 
-Một header có thể được bảo vệ **gián tiếp**: ví dụ client không gửi `X-Tenant-Id`, còn backend lấy tenant từ key record đã xác thực. Khi đó không cần ký header ấy vì nó **không được phép làm nguồn dữ liệu cho quyết định**.
+A header can be protected **indirectly**: for instance, the client sends no `X-Tenant-Id`, and the backend derives the tenant from the authenticated key record. Then that header need not be signed because it is **disallowed as a decision input**.
 
-Ngược lại, nếu client gửi `X-Tenant-Id` như một **tham số yêu cầu**, việc ký chỉ chứng minh client muốn tenant đó; vẫn cần authorization chứng minh principal **được phép** thao tác trên tenant đó.
+Conversely, if the client sends `X-Tenant-Id` as a **request parameter**, signing only proves the client requested that tenant; authorization is still required to prove the principal **is permitted** to operate on that tenant.
 
-### 4.1. Trường hợp nguy hiểm: sửa Content-Type
+### 4.1. Dangerous Case: Modifying `Content-Type`
 
-Giả sử client ký HMAC chỉ trên method, path và body bytes:
+Suppose a client computes HMAC solely over method, path, and body bytes:
 
 ~~~http
 POST /v1/payments HTTP/1.1
@@ -179,11 +179,11 @@ X-Signature: <valid-tag>
 {"amount":100}
 ~~~
 
-Kẻ tấn công hoặc proxy thay `Content-Type` thành `application/x-www-form-urlencoded` trong khi giữ body bytes. HMAC vẫn có thể đúng nếu content type không được ký, nhưng lớp parser ứng dụng có thể thay đổi cách xử lý hoặc trả lỗi.
+An attacker or proxy changes `Content-Type` to `application/x-www-form-urlencoded` while preserving body bytes. HMAC may remain valid if content type is unsigned, yet the application parser may alter processing or fail.
 
-Đây không phải lý do để **mặc định ký mọi header**, mà là lý do phải bảo vệ những header thay đổi parser/ngữ nghĩa. Với endpoint chỉ chấp nhận JSON, cách đơn giản là **ký Content-Type và kiểm tra chính xác giá trị được phép**.
+This is not a reason to **sign every header by default**, but a reason to protect headers that change parsers/semantics. For JSON-only endpoints, the simple path is **signing `Content-Type` and validating the exact allowed value**.
 
-### 4.2. Method override: chữ ký đúng, hành động sai
+### 4.2. Method Override: Valid Signature, Wrong Action
 
 ~~~http
 POST /v1/orders/42 HTTP/1.1
@@ -191,76 +191,76 @@ X-HTTP-Method-Override: DELETE
 X-Signature: <tag-over-POST-and-path>
 ~~~
 
-Nếu verifier chỉ ký HTTP method là `POST` nhưng router thực thi hành động `DELETE` vì header override, HMAC không bảo vệ **effective action**. Giải pháp an toàn là vô hiệu hóa method override ở API HMAC, hoặc thiết kế signed effective-method contract được cả verifier/router áp dụng.
+If the verifier signs only the HTTP method `POST` while the router executes `DELETE` due to the override header, HMAC fails to protect the **effective action**. The safe solution is disabling method override on HMAC APIs, or designing a signed effective-method contract enforced by both verifier and router.
 
-Không dùng bước “HMAC trên method gốc, authorization trên method đã override” mà không đối chiếu hai cách hiểu.
+Never implement "HMAC over original method, authorization over overridden method" without aligning both interpretations.
 
-### 4.3. Conditional request và Range
+### 4.3. Conditional Requests and Range
 
-`If-Match`, `If-Unmodified-Since`, `Range` và các conditional headers có thể ảnh hưởng thao tác được thực thi hoặc response. Nếu endpoint dựa vào các header đó để quyết định **cập nhật có điều kiện** hoặc **phạm vi dữ liệu được tiết lộ**, hãy đánh giá rủi ro và ký chúng khi chúng là đầu vào có ý nghĩa bảo mật.
+`If-Match`, `If-Unmodified-Since`, `Range`, and conditional headers can affect the executed operation or response. If an endpoint relies on those headers for **conditional updates** or **scope of disclosed data**, assess risk and sign them when they are security-relevant inputs.
 
-Nếu API không hỗ trợ conditional/range behavior, có thể **từ chối các header tương ứng** thay vì ký chúng.
+If the API does not support conditional/range behavior, **reject the corresponding headers** rather than signing them.
 
-## 5. Tại sao `X-Signature` thường không được ký?
+## 5. Why Is `X-Signature` Normally Unsigned?
 
-Chữ ký HMAC được tạo như sau:
+An HMAC signature is computed as follows:
 
 ~~~text
 canonicalBytes = Canonicalize(method, URI, selectedHeaders, bodyDigest, ...)
 signature = HMAC-SHA256(sharedSecret, canonicalBytes)
 ~~~
 
-Nếu đưa **chính giá trị `X-Signature`** vào `canonicalBytes` rồi lại yêu cầu tính `X-Signature` từ canonical bytes đó, sẽ xuất hiện **phụ thuộc vòng**: muốn tính signature cần biết signature.
+If **the `X-Signature` value itself** were placed into `canonicalBytes` while requiring `X-Signature` to be computed from those canonical bytes, a **circular dependency** arises: computing the signature would require knowing the signature already.
 
-Do đó các giao thức HMAC thông thường **loại chính trường mang tag ra khỏi dữ liệu ký**. Server đọc `X-Signature` để decode và so sánh với tag tự tính.
+Hence standard HMAC protocols **exclude the tag-carrying field itself from signed data**. The server reads `X-Signature` to decode and compare against its recomputed tag.
 
-Điều này **không** có nghĩa được bỏ qua việc validate:
+This **does not** mean validation can be skipped:
 
-- Yêu cầu đúng một giá trị `X-Signature`, không chấp nhận header trùng.
-- Kiểm tra cú pháp Base64URL và độ dài tag theo thuật toán/version.
-- Không chấp nhận chữ ký bị cắt hoặc encode theo nhiều cách không được protocol cho phép.
-- So sánh tag byte bằng cơ chế an toàn như `MessageDigest.isEqual` sau khi decode và kiểm tra độ dài.
-- Không lộ chi tiết khóa/nonce qua response; không log full signed request nếu có nguy cơ replay.
+- Require exactly one `X-Signature` value, rejecting duplicate headers.
+- Validate Base64URL syntax and tag length per algorithm/version.
+- Reject truncated signatures or non-canonical encodings disallowed by the protocol.
+- Compare tag bytes using a safe mechanism like `MessageDigest.isEqual` after decoding and length validation.
+- Do not expose key/nonce details in responses; avoid logging full signed requests if replay risk exists.
 
-### 5.1. Signature metadata khác signature value
+### 5.1. Signature Metadata vs. Signature Value
 
-Các trường như `X-Key-Id`, `X-Timestamp`, `X-Nonce`, `X-Signature-Version` hoặc `X-Signed-Headers` là **metadata**. Nhiều trường trong đó **phải nằm trong canonical request** vì attacker có thể sửa chúng để đổi khóa, né chống replay hoặc hạ thấp phạm vi bảo vệ.
+Fields like `X-Key-Id`, `X-Timestamp`, `X-Nonce`, `X-Signature-Version`, or `X-Signed-Headers` are **metadata**. Many of them **must reside inside the canonical request** because attackers could modify them to switch keys, evade replay checks, or downgrade protection scope.
 
-Bản thân `X-Signature` là **kết quả** để xác minh, thường không được ký bởi chính HMAC đó. Hai loại không được nhầm lẫn.
+`X-Signature` itself is the **output** to verify, typically unsigned by that same HMAC. The two categories must not be confused.
 
-## 6. Host, authority và audience: một trường hợp cần phân tích riêng
+## 6. Host, Authority, and Audience: A Case Requiring Separate Analysis
 
-`Host` của HTTP/1.1 và `:authority` trong HTTP/2 có thể được thay đổi hoặc ánh xạ tại proxy/gateway. Một số API có nhiều hostname cùng trỏ về một backend:
+HTTP/1.1 `Host` and HTTP/2 `:authority` can be altered or mapped at proxies/gateways. Some APIs have multiple hostnames pointing to one backend:
 
 ~~~text
 api.partner.example.test -> Gateway -> orders-api
 orders.internal.test     -> Backend -> orders-api
 ~~~
 
-Nếu client ký raw `Host: api.partner.example.test` nhưng backend nhận `Host: orders.internal.test`, HMAC sẽ sai trừ khi contract xác định cách canonical authority hoặc điểm xác minh phù hợp.
+If the client signs raw `Host: api.partner.example.test` while the backend receives `Host: orders.internal.test`, HMAC will fail unless the contract defines canonical authority or an appropriate verification point.
 
-Để tránh phụ thuộc vào hostname có thể rewrite, một hợp đồng có thể ký **audience ổn định**, ví dụ:
+To avoid depending on hostnames subject to rewriting, a contract can sign a **stable audience**, for example:
 
 ~~~text
 audience:orders-api
 ~~~
 
-Nhưng **không được chỉ ký chuỗi `orders-api` rồi mặc nhiên bỏ qua routing**. Verifier phải kiểm tra:
+However, **do not just sign the string `orders-api` and blindly ignore routing**. The verifier must check:
 
-1. Credential/key record được phép sử dụng với audience `orders-api`.
-2. Gateway/router đã chọn đúng service mà verifier coi là `orders-api`.
-3. Request không thể bị chuyển đến service/tenant khác chỉ nhờ sửa `Host` hoặc `:authority` không được ký.
-4. Nếu ứng dụng dùng hostname để chọn tenant, hostname phải được ràng buộc đáng tin qua signed canonical authority, trusted routing context hoặc policy server-side.
+1. The credential/key record is authorized for audience `orders-api`.
+2. The gateway/router actually selected the service the verifier treats as `orders-api`.
+3. Requests cannot be routed to another service/tenant merely by altering an unsigned `Host` or `:authority`.
+4. If the application uses hostname to select tenant, the hostname must be reliably bound via signed canonical authority, trusted routing context, or server-side policy.
 
-**Kết luận:** Có thể không ký raw `Host` trong một contract có audience ổn định, nhưng không được để nó trở thành kênh đổi đối tượng xử lý ngoài phạm vi đã xác minh.
+**Conclusion:** Raw `Host` may stay unsigned in a contract with a stable audience, yet it must never become a channel for switching processing targets outside the verified scope.
 
-## 7. Framing/transport header không được ký vẫn phải được kiểm tra
+## 7. Unsigned Framing/Transport Headers Must Still Be Validated
 
-Một lỗi rất nguy hiểm là nghĩ: “`Content-Length` và `Transfer-Encoding` không nằm trong HMAC, nên verifier không cần quan tâm chúng”.
+A very dangerous mistake is thinking: "`Content-Length` and `Transfer-Encoding` are not in HMAC, so the verifier doesn't need to care about them."
 
-Điều này sai vì các header framing quyết định **HTTP parser thấy body bắt đầu và kết thúc ở đâu**. Nếu front proxy và backend phân tích độ dài request khác nhau, có thể dẫn đến **HTTP request smuggling** hoặc desynchronization, ngay cả khi HMAC được triển khai đúng cho các request bình thường.
+This is false because framing headers dictate **where the HTTP parser sees the body start and end**. If a front proxy and backend parse request boundaries differently, **HTTP request smuggling** or desynchronization can occur, even if HMAC is implemented accurately for normal requests.
 
-Ví dụ rủi ro ở HTTP/1.1:
+Risk example in HTTP/1.1:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -270,31 +270,31 @@ Transfer-Encoding: chunked
 X-Signature: <illustrative-tag>
 ~~~
 
-Đây là một **ví dụ cấu trúc không nhất quán**, không phải request hợp lệ để dùng. Những tổ hợp framing mơ hồ phải bị chặn/chuẩn hóa theo quy tắc HTTP tại điểm nhận, không chuyển thẳng qua các parser có behavior khác nhau.
+This is an **inconsistent structural example**, not a valid request to send. Ambiguous framing combinations must be blocked/normalized per HTTP rules at receipt, never forwarded across parsers with differing behaviors.
 
-### 7.1. Ranh giới byte của body digest
+### 7.1. Byte Boundaries of the Body Digest
 
-Nếu protocol ký:
+If the protocol signs:
 
 ~~~text
 body-sha256 = SHA-256(applicationBodyBytes)
 ~~~
 
-cần định nghĩa rõ `applicationBodyBytes` là gì. Với HTTP/1.1 chunked transfer coding, chunk-size lines và các byte framing **không phải cùng thứ với entity content bytes** mà ứng dụng xử lý. Với HTTP/2, body truyền qua DATA frames chứ không dùng cùng framing của HTTP/1.1.
+`applicationBodyBytes` must be explicitly defined. With HTTP/1.1 chunked transfer coding, chunk-size lines and framing bytes **are not the same as the entity content bytes** processed by the application. With HTTP/2, the body travels in DATA frames rather than HTTP/1.1 framing.
 
-Một lựa chọn thông thường là ký **bytes của body nội dung mà verifier và handler cùng nhìn thấy sau khi HTTP framing được xử lý đúng**, trước các phép parse/transform không thuộc hợp đồng. Nếu `Content-Encoding` cho phép nén, phải xác định digest được tính **trước hay sau giải nén** và ai được phép biến đổi.
+A common choice is signing the **content body bytes seen identically by both verifier and handler after proper HTTP framing removal**, prior to any out-of-contract parses/transforms. If `Content-Encoding` permits compression, specify whether the digest is computed **before or after decompression** and who is authorized to transform.
 
-Chỉ khi mọi bên thống nhất những byte đó, HMAC body digest mới ràng buộc chính xác request payload.
+Only when all parties agree on those exact bytes does the HMAC body digest accurately bind the request payload.
 
-### 7.2. Header trailer
+### 7.2. Trailer Headers
 
-Nếu backend dùng giá trị trailer để kiểm tra checksum, trạng thái hay quyền, không thể mặc nhiên coi chúng vô hại chỉ vì không nằm trong tập header ban đầu. Protocol phải **cấm trailer ảnh hưởng semantics** hoặc định nghĩa rõ cách ràng buộc các trailer được phép vào chữ ký. Gateway/HTTP version có thể thay đổi cách truyền trailer, nên cần test ở từng hop.
+If the backend uses trailer values to check checksums, state, or permissions, they cannot be blindly treated as harmless merely because they sit outside initial headers. The protocol must **forbid trailers from affecting semantics** or explicitly define how permitted trailers bind into the signature. Gateways/HTTP versions can alter trailer propagation, so test at every hop.
 
-## 8. Canonicalization và header không được ký
+## 8. Canonicalization and Unsigned Headers
 
-### 8.1. Tập signed headers cố định
+### 8.1. Fixed Set of Signed Headers
 
-Một thiết kế dễ kiểm chứng là **HMAC-REQUEST-V1** có signed headers bắt buộc:
+An easily auditable design is **HMAC-REQUEST-V1** with required signed headers:
 
 ~~~text
 content-type
@@ -303,7 +303,7 @@ x-timestamp
 x-nonce
 ~~~
 
-Bên cạnh đó ký các thành phần ngoài header:
+Alongside non-header signed components:
 
 ~~~text
 method
@@ -313,9 +313,9 @@ audience
 body-sha256
 ~~~
 
-Các header như `User-Agent`, `X-Request-Id`, `traceparent`, `Accept-Encoding` và `Connection` **không được chèn vào canonical request V1**.
+Headers such as `User-Agent`, `X-Request-Id`, `traceparent`, `Accept-Encoding`, and `Connection` **are not inserted into the V1 canonical request**.
 
-Một canonical request minh họa:
+An illustrative canonical request:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -330,45 +330,45 @@ x-nonce:6bfb21974a08417199273b09ca49a3ec
 body-sha256:<64-lowercase-hex-characters>
 ~~~
 
-Quy ước cụ thể:
+Specific conventions:
 
-- Đầu vào dùng **UTF-8**; các dòng nối bằng LF, **không có LF cuối**.
-- Dòng query ở ví dụ rỗng, nhưng vẫn có một dòng trống giữ đúng cấu trúc.
-- Tên signed header được chuyển thành **chữ thường ASCII**.
-- Protocol cố định **thứ tự dòng**; server không dựa vào thứ tự header trên wire.
-- `Content-Type` phải là `application/json` trong ví dụ này; các header token khác phải theo format đã định nghĩa.
-- `<64-lowercase-hex-characters>` là placeholder cho SHA-256 thật của raw body bytes.
-- `X-Signature` mang HMAC tag nhưng **không nằm trong canonical bytes**.
-- `audience:orders-api` do contract/key registry tin cậy xác định; server đối chiếu nó với service đang nhận.
+- Input uses **UTF-8**; lines joined by LF, **no trailing LF**.
+- The query line in the example is empty, yet retains an empty line preserving structure.
+- Signed header names are converted to **ASCII lowercase**.
+- Protocol fixes **line order**; server does not rely on wire header order.
+- `Content-Type` must be `application/json` in this example; other token headers must match defined formats.
+- `<64-lowercase-hex-characters>` is a placeholder for the actual SHA-256 of raw body bytes.
+- `X-Signature` carries the HMAC tag yet **does not sit inside canonical bytes**.
+- `audience:orders-api` is determined by trusted contract/key registry; server matches it against the receiving service.
 
-Đây là một **hợp đồng minh họa**, không phải định dạng chuẩn áp dụng cho mọi API HMAC.
+This is an **illustrative contract**, not a universal format applicable to every HMAC API.
 
-### 8.2. Vì sao không ký “tất cả header HTTP”?
+### 8.2. Why Not Sign "All HTTP Headers"?
 
-Header có thể được HTTP stack/proxy thêm, bỏ hoặc đổi theo từng kết nối. Nếu ký tất cả:
+Headers can be added, stripped, or changed by HTTP stacks/proxies per connection. Signing all of them:
 
-- `Content-Length` có thể thay khi request được buffer hoặc đổi protocol version.
-- `Connection` không phải metadata end-to-end ổn định.
-- `User-Agent` có thể thay khi một HTTP library được nâng cấp.
-- Tracing IDs có thể do gateway sinh ra sau thời điểm client ký.
-- Request có thể qua nhiều hop TLS termination, HTTP/1.1 và HTTP/2.
+- `Content-Length` can change when requests are buffered or protocol versions change.
+- `Connection` is not stable end-to-end metadata.
+- `User-Agent` can change when an HTTP library upgrades.
+- Tracing IDs may be generated by the gateway after the client signs.
+- Requests may cross multiple hops of TLS termination, HTTP/1.1, and HTTP/2.
 
-Ký tất cả header tạo **tính mong manh** mà không chắc tăng bảo mật. Cách đúng là **ký tập nhỏ nhưng đủ bảo vệ ý nghĩa request**, đồng thời xác định chính sách nghiêm ngặt cho những header còn lại.
+Signing every header creates **fragility** without necessarily increasing security. The right approach is **signing a minimal set sufficient to protect request meaning**, while defining strict policies for remaining headers.
 
-### 8.3. Tên header không phân biệt hoa/thường
+### 8.3. Case-Insensitive Header Names
 
-Hai tên:
+Two names:
 
 ~~~http
 Content-Type: application/json
 content-type: application/json
 ~~~
 
-có cùng tên trường theo semantics HTTP. Khi canonicalize, nên đưa về `content-type`. Tuy nhiên, nếu **cả hai cùng xuất hiện trong một request**, chúng tạo **header trùng** và có thể khiến proxy/framework gộp hoặc chọn giá trị khác nhau.
+have the same field name under HTTP semantics. When canonicalizing, fold to `content-type`. However, if **both appear in a single request**, they create **duplicate headers** and can cause proxies/frameworks to merge or choose different values.
 
-Với signed header dạng đơn trị như `X-Key-Id`, `X-Timestamp`, `X-Nonce` và `Content-Type` trong ví dụ, **từ chối mọi trường hợp lặp hoặc nhập nhằng**. HTTP adapter phải giữ được thông tin về giá trị lặp trước khi canonicalizer quyết định.
+For single-valued signed headers such as `X-Key-Id`, `X-Timestamp`, `X-Nonce`, and `Content-Type` in the example, **reject all duplicate or ambiguous cases**. The HTTP adapter must preserve duplicate-value information before the canonicalizer decides.
 
-### 8.4. Khoảng trắng quanh giá trị
+### 8.4. Whitespace Around Values
 
 ~~~http
 X-Key-Id: partner-a-k3
@@ -376,27 +376,27 @@ X-Key-Id:  partner-a-k3
 X-Key-Id: partner-a-k3  
 ~~~
 
-Một số thư viện bỏ optional whitespace (OWS), một số giữ nó trong chuỗi đọc. Protocol có thể quy định **trim OWS SP/HTAB một cách xác định trước khi ký**, hoặc yêu cầu giá trị canonical chặt chẽ như ví dụ Java dưới đây. Dù chọn cách nào, client, gateway và verifier phải thực hiện cùng quy tắc.
+Some libraries strip optional whitespace (OWS), while others keep it in the read string. The protocol can mandate **deterministically trimming SP/HTAB OWS before signing**, or require strict canonical values as in the Java example below. Whichever is chosen, client, gateway, and verifier must execute the same rule.
 
-Không được cắt khoảng trắng **bên trong** giá trị một cách tùy tiện nếu nó có ý nghĩa, chẳng hạn trong quoted strings. Reject CR/LF và obsolete line folding để tránh request/header injection.
+Never arbitrarily trim whitespace **inside** values when it carries meaning, such as in quoted strings. Reject CR/LF and obsolete line folding to prevent request/header injection.
 
-## 9. Quy tắc đối với unsigned headers
+## 9. Rules for Unsigned Headers
 
-Một hợp đồng có tập signed headers cố định vẫn cần quyết định cách xử lý **header khác**. Không nên mặc định “không ký tức cho phép mọi giá trị”.
+A contract with a fixed signed headers set still needs a policy for **other headers**. Never assume "unsigned means any value is allowed".
 
-Có ba nhóm chính:
+Three main groups exist:
 
-| Nhóm | Ví dụ | Chính sách phù hợp |
+| Group | Examples | Appropriate policy |
 | --- | --- | --- |
-| **Unsigned nhưng được phép dùng cho mục đích không bảo mật** | `User-Agent`, tracing/correlation IDs | Cho phép có giới hạn, parse an toàn, không dùng cho quyền/idempotency |
-| **Unsigned nhưng thuộc lớp vận chuyển/proxy** | `Connection`, framing headers, `Via` | Do HTTP parser/proxy xử lý chặt theo protocol, không đưa thành input đáng tin cho business |
-| **Có thể thay đổi semantics/bảo mật** | Method override, tenant, role, idempotency, content encoding | **Bắt buộc ký**, hoặc **từ chối**, hoặc **suy ra tại nguồn tin cậy** |
+| **Unsigned yet permitted for non-security purposes** | `User-Agent`, tracing/correlation IDs | Permit within limits, parse safely, never use for permissions/idempotency |
+| **Unsigned yet belonging to transport/proxy layer** | `Connection`, framing headers, `Via` | Handled strictly by HTTP parser/proxy per protocol, never passed as trusted business input |
+| **Capable of altering semantics/security** | Method override, tenant, role, idempotency, content encoding | **Must sign**, or **reject**, or **derive from trusted source** |
 
-Đặc biệt, một header không được ký có thể **được attacker thêm vào**, không chỉ sửa giá trị đã có. Để bảo vệ business handlers, hệ thống nên có một chính sách “**deny-or-ignore unsupported semantic headers**” tại gateway/HTTP filter.
+Specifically, an unsigned header can be **added by an attacker**, not just modified in place. To protect business handlers, systems should enforce a "**deny-or-ignore unsupported semantic headers**" policy at the gateway/HTTP filter.
 
-### 9.1. Không dùng unsigned header làm nguồn xác thực người dùng
+### 9.1. Never Use Unsigned Headers as User Authentication Sources
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -404,31 +404,31 @@ X-Authenticated-User: administrator
 X-Signature: <valid-tag-for-other-fields>
 ~~~
 
-Nếu backend tin `X-Authenticated-User` do client tự gửi, attacker có thể tự đặt giá trị khác trong khi HMAC vẫn đúng. Ngay cả khi `X-Authenticated-User` **được ký bởi client**, điều đó chỉ chứng minh client có secret đã ký lời khai ấy, chứ không chứng minh họ thật sự là administrator.
+If the backend trusts client-sent `X-Authenticated-User`, an attacker can set any value while the HMAC stays valid. Even if `X-Authenticated-User` **were signed by the client**, that only proves the client holds a secret that signed that claim, not that they truly are an administrator.
 
-Danh tính phải đến từ **credential/key record đã xác thực hoặc assertion của gateway được tin cậy**. Nếu gateway dùng header để truyền principal tới backend, nó phải xóa mọi giá trị từ Internet, bảo vệ chặng nội bộ và cho backend biết nguồn đáng tin.
+Identity must come from an **authenticated credential/key record or a trusted gateway assertion**. If the gateway uses a header to pass principal to the backend, it must strip all Internet-originated values, protect the internal hop, and inform the backend of the trusted source.
 
-### 9.2. Không dùng unsigned header để điều khiển rate limit đáng tin cậy
+### 9.2. Never Use Unsigned Headers to Drive Trusted Rate Limits
 
-Nếu rate limiter dùng `X-Forwarded-For` từ client chưa được kiểm chứng làm “IP thật”, attacker có thể thay IP để lách giới hạn. Gateway cần xác định địa chỉ nguồn dựa trên **chuỗi proxy được tin cậy**, làm sạch `Forwarded/X-Forwarded-*` do caller tự khai, rồi truyền metadata nguồn cho service qua kênh bảo vệ.
+If a rate limiter uses unverified client `X-Forwarded-For` as the "real IP", an attacker can spoof IPs to evade limits. The gateway must determine source address based on a **trusted proxy chain**, sanitize caller-asserted `Forwarded/X-Forwarded-*`, then transmit source metadata to services over a protected channel.
 
-Ở cấp HMAC, principal được xác thực từ secret có thể là một khóa rate limit tốt hơn địa chỉ IP tự khai.
+At the HMAC layer, the principal authenticated by secret can serve as a better rate-limit key than self-declared IP addresses.
 
-## 10. Java 17: canonicalize đúng signed headers, loại unsigned headers
+## 10. Java 17: Properly Canonicalizing Signed Headers, Excluding Unsigned Headers
 
-Mã minh họa sử dụng Java 17 và JCA. Hợp đồng:
+Illustrative code uses Java 17 and JCA. Contract:
 
-- Chỉ endpoint `POST /v1/orders` có body JSON.
+- Only `POST /v1/orders` endpoint with JSON body.
 - Signed headers: `Content-Type`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`.
-- `Content-Type` phải đúng chuỗi canonical `application/json`.
-- `keyId`, timestamp và nonce có format ASCII cố định.
-- Không dùng `User-Agent`, `X-Request-Id`, `traceparent`, `Connection` hoặc `Content-Length` trong canonical bytes.
-- `Host` không được ký trực tiếp **chỉ vì contract ký audience ổn định và server bắt buộc kiểm tra routing/audience riêng**.
-- Signature dùng HMAC-SHA256, Base64URL không padding của 32 byte (43 ký tự).
+- `Content-Type` must equal the exact canonical string `application/json`.
+- `keyId`, timestamp, and nonce have fixed ASCII formats.
+- `User-Agent`, `X-Request-Id`, `traceparent`, `Connection`, or `Content-Length` are excluded from canonical bytes.
+- `Host` is excluded directly **only because the contract signs a stable audience and the server enforces routing/audience checks separately**.
+- Signature uses HMAC-SHA256, unpadded Base64URL of 32 bytes (43 characters).
 
-**Ranh giới tin cậy của ví dụ:** Interface `HeaderValues` phải trả lại **mọi giá trị** của một header, kể cả header cùng tên khác chữ hoa/thường. Không dùng adapter đã gộp/làm mất thông tin header trùng trước khi xác minh.
+**Trust boundary of the example:** The `HeaderValues` interface must return **all values** of a header, including headers with the same name in different casing. Never use an adapter that merged/discarded duplicate header information prior to verification.
 
-### 10.1. Đọc các signed headers bắt buộc
+### 10.1. Reading Required Signed Headers
 
 ~~~java
 import java.util.List;
@@ -436,8 +436,8 @@ import java.util.regex.Pattern;
 
 public final class SignedHeaderV1 {
     public interface HeaderValues {
-        // lowerCaseName luôn là ASCII lowercase.
-        // Adapter phải trả về TOÀN BỘ giá trị (kể cả duplicate).
+        // lowerCaseName is always ASCII lowercase.
+        // Adapter must return ALL values (including duplicates).
         List<String> values(String lowerCaseName);
     }
 
@@ -476,9 +476,9 @@ public final class SignedHeaderV1 {
         String timestamp = exactlyOne(headers, "x-timestamp");
         String nonce = exactlyOne(headers, "x-nonce");
 
-        // Contract ví dụ: không trim/không chuyển case các VALUE.
-        // HTTP adapter cần chuyển về một dạng ổn định hoặc từ chối
-        // input mà các thành phần khác có thể parse khác.
+        // Example contract: do not trim/re-case VALUES.
+        // HTTP adapter must convert to a stable form or reject
+        // input that components might parse differently.
         if (!"application/json".equals(contentType)
                 || !KEY_ID.matcher(keyId).matches()
                 || !TIMESTAMP.matcher(timestamp).matches()
@@ -491,11 +491,11 @@ public final class SignedHeaderV1 {
 }
 ~~~
 
-**Lưu ý:** `SignedHeaderV1.read` kiểm tra cú pháp/độ lặp, **không xác thực key ID**. Server còn phải tra exact key record, kiểm tra status/audience/algorithm/notBefore/acceptUntil rồi lấy secret. Header value do caller gửi vẫn chưa đáng tin trước khi MAC khớp.
+**Note:** `SignedHeaderV1.read` checks syntax/multiplicity, **not validating the key ID**. The server must still look up the exact key record, check status/audience/algorithm/notBefore/acceptUntil, and fetch the secret. Caller-sent header values remain untrusted before MAC matches.
 
-Trong production, bộ chuyển đổi HTTP adapter cần giữ **giá trị thực sau parsing được thống nhất với wire format**, từ chối obs-fold, header trùng và các dạng gộp nhiều giá trị mơ hồ. Với signed headers dạng token như trên, dấu phẩy/khoảng trắng ngoài cú pháp sẽ bị regex từ chối.
+In production, the HTTP adapter must preserve the **actual post-parse value aligned with wire format**, rejecting obs-fold, duplicate headers, and ambiguous multi-value merges. For token-shaped signed headers as above, extraneous commas/whitespace are rejected by the regex.
 
-### 10.2. Tạo canonical request và xác minh HMAC
+### 10.2. Building Canonical Request and Verifying HMAC
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -520,8 +520,8 @@ public final class HmacHeaderVerifierV1 {
                 .digest(rawBody);
         String bodyHash = HexFormat.of().formatHex(digest);
 
-        // method/path/query được canonicalize và validate ở lớp riêng.
-        // Chúng không được chứa CR/LF hoặc dấu phân cách mơ hồ.
+        // method/path/query are canonicalized and validated in a separate layer.
+        // They must not contain CR/LF or ambiguous delimiters.
         String canonical = String.join("\n",
                 "HMAC-REQUEST-V1",
                 method,
@@ -576,62 +576,62 @@ public final class HmacHeaderVerifierV1 {
 }
 ~~~
 
-Ở `canonicalBytes`, **không hề có các tham số `User-Agent` hoặc `X-Request-Id`**; chúng không ảnh hưởng tag HMAC. Đó là hành vi **có chủ đích**. Nếu backend bắt đầu dùng `X-Request-Id` làm idempotency key, cần thay contract và ký header đó hoặc dùng một trường khác đã được ký.
+In `canonicalBytes`, **parameters `User-Agent` or `X-Request-Id` do not appear at all**; they do not affect the HMAC tag. That behavior is **intentional**. If the backend starts using `X-Request-Id` as an idempotency key, update the contract and sign that header or use another signed field.
 
-### 10.3. Thử thay đổi unsigned header
+### 10.3. Testing Modifying Unsigned Headers
 
-Giả sử đã có hai request chỉ khác:
+Suppose two requests differ only by:
 
 ~~~http
 User-Agent: DemoClient/1.0
 ~~~
 
-và:
+and:
 
 ~~~http
 User-Agent: DemoClient/2.0
 ~~~
 
-Nếu các signed fields và raw body giữ nguyên, `canonicalBytes(...)` và `sign(...)` trong ví dụ cho **cùng tag**. Điều này chứng minh `User-Agent` không được HMAC bảo vệ, chứ không chứng minh `User-Agent` có nguồn gốc đáng tin.
+If signed fields and raw body stay unchanged, `canonicalBytes(...)` and `sign(...)` in the example yield the **exact same tag**. This proves `User-Agent` is unprotected by HMAC, not that `User-Agent` originates from a trusted source.
 
-Để tránh nhầm với chống replay, hãy kiểm thử tampering ở **cấp primitive/canonical bytes** hoặc dùng một signed request mới, chưa bị ghi nonce. Khi chạy toàn bộ middleware, request thứ hai với **cùng nonce** phải bị từ chối dù HMAC vẫn đúng.
+To avoid confusion with replay protection, test tampering at the **primitive/canonical-bytes level** or use a fresh signed request whose nonce has not been recorded. When running the full middleware, a second request with the **same nonce** must be rejected even though the HMAC remains valid.
 
-### 10.4. Kiểm tra freshness, key rotation và phân quyền nằm ngoài helper
+### 10.4. Freshness, Key Rotation, and Authorization Checks Reside Outside Helpers
 
-Code trên chưa hoàn chỉnh để nhận request production. Luồng đầy đủ cần:
+The code above is incomplete for receiving production requests. The full flow requires:
 
-1. Nhận request trong giới hạn kích thước/header count và kiểm tra framing.
-2. Parse signed header duy nhất, validate các giá trị.
-3. Tra `keyId` theo exact match, kiểm tra key record/algorithm/audience/trạng thái.
-4. Lấy secret tin cậy, canonicalize method/path/query/signed headers/raw body.
-5. Verify HMAC bằng tag đúng format và so sánh byte an toàn.
-6. Kiểm tra timestamp ở cửa sổ chấp nhận.
-7. Ghi nonce **nguyên tử** vào shared replay store; từ chối nonce trùng.
-8. Tạo principal từ key record và authorize theo action/resource/tenant.
-9. Áp dụng idempotency/rate limits/validation nghiệp vụ trước khi handler thực thi.
+1. Receive request within size/header-count limits and validate framing.
+2. Parse unique signed headers, validate values.
+3. Look up `keyId` by exact match, verify key record/algorithm/audience/status.
+4. Retrieve trusted secret, canonicalize method/path/query/signed headers/raw body.
+5. Verify HMAC via format-checked tag and safe byte comparison.
+6. Check timestamp within acceptance window.
+7. Record nonce **atomically** in shared replay store; reject duplicate nonces.
+8. Construct principal from key record and authorize per action/resource/tenant.
+9. Apply idempotency/rate limits/business validation before executing the handler.
 
-Có thể kiểm tra freshness format và window **trước khi tính HMAC** để tiết kiệm chi phí, nhưng không ghi nonce vào store dựa trên dữ liệu chưa được xác thực.
+Freshness format and window can be checked **before computing HMAC** to save cost, yet never record a nonce in the store based on unauthenticated data.
 
-## 11. Nếu protocol truyền danh sách `SignedHeaders` thì sao?
+## 11. What If the Protocol Passes a `SignedHeaders` List?
 
-Một số giao thức không cố định danh sách header; client gửi metadata liệt kê những header đã ký. Ví dụ:
+Some protocols do not hardcode the header list; the client sends metadata listing signed headers. For example:
 
 ~~~http
 X-Signed-Headers: content-type;x-key-id;x-timestamp;x-nonce
 ~~~
 
-Đây là một thiết kế khả thi nhưng có thêm những yêu cầu bảo mật:
+This is a viable design but carries extra security requirements:
 
-- Chuẩn hóa tên header sang lowercase ASCII, tách và sắp xếp theo quy tắc có version.
-- Không chấp nhận tên trùng, tên rỗng, header không tồn tại hoặc header không thể canonicalize.
-- Danh sách `SignedHeaders` phải được **ràng buộc vào nội dung ký**.
-- Server có **mandatory signed components** không thể bị client xóa: method, URI, freshness, key ID, body digest và các header liên quan semantics.
-- Không tự cho phép header tùy ý bị loại khỏi chữ ký chỉ vì caller bỏ nó trong danh sách.
-- Mọi header mới mà handler bắt đầu dùng cho quyền hoặc nghiệp vụ phải đi kèm **đánh giá lại contract**.
+- Normalize header names to lowercase ASCII, split, and sort per a versioned rule.
+- Reject duplicate names, empty names, absent headers, or headers impossible to canonicalize.
+- The `SignedHeaders` list itself must be **bound into signed content**.
+- The server enforces **mandatory signed components** that the client cannot remove: method, URI, freshness, key ID, body digest, and semantics-impacting headers.
+- Never allow an arbitrary header to be excluded from signature merely because the caller dropped it from the list.
+- Any new header the handler starts using for permissions or business logic must trigger a **contract re-evaluation**.
 
-### 11.1. Tấn công hạ thấp phạm vi ký
+### 11.1. Signing Scope Downgrade Attack
 
-Client gửi:
+A client sends:
 
 ~~~http
 X-Signed-Headers: x-key-id;x-timestamp
@@ -640,11 +640,11 @@ Content-Type: application/json
 X-Signature: <hmac-over-only-two-headers>
 ~~~
 
-Nếu server xác minh theo đúng danh sách do caller tự khai mà không yêu cầu ký body, method, path hay tenant header, nó có thể chấp nhận một request bị sửa đáng kể. Đó là lỗi **thiết kế tập ký**, không phải lỗi HMAC-SHA256.
+If the server verifies strictly against the caller-declared list without requiring signing body, method, path, or tenant header, it could accept a heavily altered request. That is a **signing-set design flaw**, not an HMAC-SHA256 flaw.
 
-**Cách khắc phục:** Định nghĩa tập tối thiểu từ phía server. Client có thể chọn ký **thêm** header, nhưng không thể bỏ các thành phần bắt buộc. Với API đơn giản, danh sách cố định theo version thường dễ triển khai hơn.
+**Fix:** Define a server-side minimum set. Clients may choose to sign **additional** headers, never omit mandatory components. For simple APIs, a version-fixed list is usually easier to implement.
 
-## 12. Proxy/gateway và sự thay đổi unsigned headers
+## 12. Proxies/Gateways and Changes to Unsigned Headers
 
 ~~~mermaid
 sequenceDiagram
@@ -655,44 +655,44 @@ sequenceDiagram
 
     C->>G: HTTPS + signed fields + unsigned headers
     Note over G: TLS termination / framing / tracing headers
-    G->>V: Forward request, có thể thay một số unsigned headers
-    V->>V: Parse signed fields và key record
+    G->>V: Forward request, may modify some unsigned headers
+    V->>V: Parse signed fields and key record
     V->>V: Canonicalize HMAC, verify tag, timestamp/nonce
     V->>A: Trusted principal + validated request
-    A->>A: Authorization rồi nghiệp vụ
+    A->>A: Authorization then business logic
 ~~~
 
-Tại gateway, nên phân biệt:
+At the gateway, distinguish:
 
-**Nhóm được thay đổi hợp lệ:** tracing/correlation fields, `Connection`, message framing phù hợp HTTP protocol, thông tin proxy phù hợp chính sách. Những thay đổi này không làm sai HMAC nếu chúng ngoài signed set và không thay đổi signed semantics/body bytes.
+**Legitimately modifiable:** tracing/correlation fields, `Connection`, protocol-compliant message framing, policy-compliant proxy info. These changes do not break HMAC if outside the signed set and not altering signed semantics/body bytes.
 
-**Nhóm không được thay đổi tùy tiện:** `Content-Type` (nếu ký), `X-Key-Id`, `X-Timestamp`, `X-Nonce`, method, path, query và raw body đã ký. Việc thay đổi cần bị từ chối hoặc dùng một giao thức ký lại có ranh giới tin cậy khác, không lặng lẽ bỏ xác minh.
+**Must not be arbitrarily modified:** `Content-Type` (when signed), `X-Key-Id`, `X-Timestamp`, `X-Nonce`, method, path, query, and signed raw body. Changes must be rejected or use a re-signing protocol with a different trust boundary, never silently skipping verification.
 
-**Nhóm phải được thiết lập lại tin cậy:** `X-Authenticated-Principal`, `X-Forwarded-*` hoặc original URI headers nếu backend cần chúng. Gateway cần xóa dữ liệu client tự gửi, tạo dữ liệu tin cậy và bảo vệ nó tới backend.
+**Must be reliably reset:** `X-Authenticated-Principal`, `X-Forwarded-*`, or original URI headers if needed by the backend. The gateway must strip client-supplied data, generate trusted data, and protect it to the backend.
 
-### 12.1. Verifier ở gateway
+### 12.1. Verifier at the Gateway
 
-Nếu gateway xác minh HMAC từ Internet:
+If the gateway verifies HMAC from the Internet:
 
-- Kiểm tra mọi signed field **trước khi rewrite** không được contract cho phép.
-- Tạo principal và context đáng tin sau xác thực.
-- Chỉ cho backend tin principal từ gateway qua authenticated internal channel.
-- Đảm bảo routing/handler cuối cùng tương ứng với method, URI và audience đã ký.
-- Không đưa các unsigned headers từ client vào quyết định quyền của backend.
+- Check all signed fields **before rewrites** disallowed by the contract.
+- Create trusted principal and context after authentication.
+- Allow the backend to trust principals only from the gateway via an authenticated internal channel.
+- Ensure final routing/handler matches the signed method, URI, and audience.
+- Never feed client-supplied unsigned headers into backend permission decisions.
 
-### 12.2. Verifier ở backend
+### 12.2. Verifier at the Backend
 
-Nếu backend xác minh:
+If the backend verifies:
 
-- Gateway phải giữ nguyên semantics và canonical representation của signed fields.
-- Nếu gateway thay header ngoài tập ký, backend không được coi header đó là thông tin xác thực của client.
-- Nếu proxy thêm metadata bắt buộc cho routing, phải có một **trust mechanism riêng** giữa gateway và backend, không sử dụng trực tiếp unsigned header tự khai.
-- HTTP/2 ↔ HTTP/1.1 có thể thay framing/`Host`; cần kiểm thử qua các protocol version thực tế.
-- Không dùng signature fallback để “thử ký cả header trước và sau proxy” mà không có contract version và policy rõ ràng.
+- The gateway must preserve semantics and canonical representation of signed fields.
+- If the gateway modifies headers outside the signed set, the backend must not treat those headers as client-authenticated data.
+- If the proxy adds routing-mandatory metadata, there must be a **separate trust mechanism** between gateway and backend, rather than trusting raw self-asserted unsigned headers.
+- HTTP/2 ↔ HTTP/1.1 can alter framing/`Host`; test across real protocol versions.
+- Never use signature fallback to "try signing both pre- and post-proxy headers" without explicit contract versions and policies.
 
-## 13. Rủi ro đặc biệt: header không được ký nhưng ảnh hưởng authorization
+## 13. Special Risk: Unsigned Headers Affecting Authorization
 
-Ví dụ một client sở hữu secret của tenant A:
+Consider a client holding tenant A's secret:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -703,205 +703,205 @@ X-Signature: <valid-hmac-for-other-fields>
 {"orderId":"order-42"}
 ~~~
 
-Nếu `X-Tenant-Id` không được ký, nó có thể bị sửa mà HMAC vẫn đúng. Nhưng ngay cả nếu nó **được ký bởi client A**, server vẫn không được mặc nhiên cho phép A thao tác trên B.
+If `X-Tenant-Id` is unsigned, it can be modified while HMAC stays valid. Yet even if it **were signed by client A**, the server must never automatically allow A to operate on B.
 
-**Authentication** chứng minh request được ký bằng credential nào, còn **authorization** quyết định principal của credential đó có quyền trên tenant/resource/action cụ thể không.
+**Authentication** proves which credential signed the request, while **authorization** determines whether that credential's principal has permission on the specific tenant/resource/action.
 
-Một thiết kế tốt là:
+A sound design:
 
-- `keyId` trỏ đến `principalId` và tenant/scope do server quản lý.
-- Nếu tenant là tham số nghiệp vụ, có thể nằm trong signed URI/body/header để bảo vệ tính toàn vẹn của **yêu cầu**.
-- Server vẫn so sánh tenant được yêu cầu với những tenant principal được phép truy cập.
-- Không cho caller quyết định principal bằng header như `X-Authenticated-User`, dù header đó có được ký theo một cách nào.
+- `keyId` maps to a server-managed `principalId` and tenant/scope.
+- If tenant is a business parameter, it can reside in the signed URI/body/header to protect the integrity of the **request**.
+- The server still compares the requested tenant against the tenants the principal is allowed to access.
+- Never let callers choose principal via headers like `X-Authenticated-User`, even if that header is somehow signed.
 
-Một nguyên tắc tương tự áp dụng cho các header `X-Scope`, `X-Role`, `X-Is-Admin` và `X-Internal-Request`: **client tự khai giá trị không thể tạo quyền.**
+A similar rule applies to `X-Scope`, `X-Role`, `X-Is-Admin`, and `X-Internal-Request`: **caller-declared values cannot create privileges.**
 
-## 14. Replay, key rotation và unsigned headers
+## 14. Replay, Key Rotation, and Unsigned Headers
 
-### 14.1. Replay vẫn cần timestamp và nonce đã ký
+### 14.1. Replay Still Requires Signed Timestamp and Nonce
 
-HMAC hợp lệ không chứng minh request chưa từng được gửi. Với signed metadata:
+A valid HMAC does not prove the request was never sent before. With signed metadata:
 
 ~~~text
 x-timestamp:1790000000
 x-nonce:6bfb21974a08417199273b09ca49a3ec
 ~~~
 
-Server kiểm tra timestamp trong cửa sổ cho phép và ghi nonce vào shared replay store với thao tác **atomic put-if-absent**, chỉ **sau khi HMAC đúng**. TTL của nonce phải bao phủ **toàn bộ thời gian request có thể còn được chấp nhận**.
+The server validates timestamp within the allowed window and records nonce in a shared replay store with **atomic put-if-absent**, only **after valid HMAC**. Nonce TTL must cover the **entire duration the request can remain acceptable**.
 
-Một unsigned `X-Request-Id` **không được dùng thay nonce chống replay**. Kẻ tấn công có thể đổi request ID mà giữ nguyên HMAC, hoặc retry bằng request mới. Với thanh toán, idempotency nghiệp vụ vẫn cần dù nonce đã được kiểm soát.
+An unsigned `X-Request-Id` **must not substitute for an anti-replay nonce**. Attackers can swap request IDs while keeping HMAC intact, or retry with a fresh request. For payments, business idempotency is still required even when nonces are enforced.
 
-### 14.2. Key rotation và tập signed headers
+### 14.2. Key Rotation and the Signed Header Set
 
-Trong rotation:
+During rotation:
 
 ~~~text
 keyId: partner-a-k2 -> secret v2, RETIRING
 keyId: partner-a-k3 -> secret v3, ACTIVE
 ~~~
 
-Server tra exact `keyId` để lấy secret, algorithm, audience và status. **Tập signed headers không được vô tình thay đổi** chỉ vì đổi secret. Nếu muốn thêm `Idempotency-Key` hoặc `Content-Encoding` vào các signed fields, nên:
+The server looks up exact `keyId` to get secret, algorithm, audience, and status. **The signed header set must not accidentally change** merely because a secret rotated. If adding `Idempotency-Key` or `Content-Encoding` to signed fields:
 
-1. Ban hành phiên bản contract ký rõ ràng.
-2. Cấp hoặc gắn protocol version với credential/key record.
-3. Có test vectors client/server.
-4. Thiết lập giai đoạn chuyển tiếp hữu hạn và giới hạn algorithm/header policy được phép.
-5. Thu hồi contract/credential cũ theo kế hoạch; không “thử tất cả danh sách header” đến khi HMAC khớp.
+1. Release an explicit signing contract version.
+2. Provision or bind the protocol version to credential/key records.
+3. Provide client/server test vectors.
+4. Establish a finite transition window and restrict allowed algorithm/header policies.
+5. Revoke old contracts/credentials on schedule; never "try all header lists" until an HMAC matches.
 
-Nếu secret bị lộ, attacker có thể tạo HMAC hợp lệ cho request mới. Tăng số header ký không sửa được sự cố lộ khóa; cần **thu hồi, cấp lại và xử lý sự cố credential**.
+If a secret is compromised, attackers can craft valid HMACs for new requests. Adding more signed headers cannot fix a key compromise; **revoke, reissue, and execute credential incident response**.
 
-## 15. Ma trận kiểm thử signed và unsigned headers
+## 15. Signed and Unsigned Headers Test Matrix
 
-Ma trận nên được chạy từ **unit test canonicalizer** tới **HTTP integration test qua gateway**.
+The matrix should run from **canonicalizer unit tests** to **HTTP integration tests through the gateway**.
 
-| Test | Thay đổi hoặc cấu hình | Kỳ vọng |
+| Test | Change or configuration | Expected |
 | --- | --- | --- |
-| HMAC cơ bản | Signed headers, method, path, body đúng | MAC khớp, tiếp tục freshness/authorization |
-| Đổi `User-Agent` | Thay 1.0 thành 2.0, các signed fields không đổi | **Tag không đổi**; không dùng User-Agent làm identity |
-| Đổi `X-Request-Id` | Thay correlation ID | **Tag không đổi** nếu chỉ dùng cho tracing |
-| Đổi `traceparent` | Thay trace context | **Tag không đổi** nếu không ảnh hưởng security/business |
-| Thêm unsigned telemetry header | Thêm `X-Debug-Trace` được phép | Không thay HMAC, vẫn giới hạn kích thước/giá trị |
-| Đổi `Content-Type` | JSON thành loại khác | HMAC sai hoặc contract từ chối |
-| Đổi `X-Key-Id` | Dùng ID credential khác | Từ chối |
-| Đổi `X-Timestamp` | Đổi thời gian đã ký | HMAC sai |
-| Đổi `X-Nonce` | Đổi nonce đã ký | HMAC sai |
-| Sửa body | Đổi byte JSON | HMAC sai do body digest |
-| Sửa method/path/query | Đổi thành phần đã ký | HMAC sai |
-| Thêm `X-Tenant-Id` unsigned | Caller tự chọn tenant khác | Header bị bỏ qua/từ chối làm identity; authorization dựa server |
-| Thêm `X-Authenticated-User` | Caller khai admin | Không được nâng quyền; gateway loại bỏ hoặc backend từ chối |
-| Thêm method override | `X-HTTP-Method-Override: DELETE` | Từ chối nếu contract không hỗ trợ |
-| Thêm `Idempotency-Key` unsigned | Dùng làm business idempotency | Test phải phát hiện thiết kế sai; bổ sung ký trước khi sử dụng |
-| Header `X-Key-Id` lặp | Hai giá trị cùng tên | Từ chối |
-| Tên header khác case, bị lặp | `X-Key-Id` và `x-key-id` | Từ chối thay vì chọn một |
-| Signed header trống | `X-Timestamp:` | Từ chối |
-| Khoảng trắng ngoài contract | Giá trị ký có OWS khác client | Từ chối hoặc canonicalize đúng quy tắc thống nhất |
-| CR/LF/obs-fold | Header line folding hoặc injection | Từ chối input mơ hồ |
-| Tag sai độ dài/encoding | Chữ ký cắt ngắn, padding không được phép | Từ chối |
-| Framing mơ hồ | `Content-Length` và `Transfer-Encoding` xung đột | HTTP parser/gateway từ chối trước nghiệp vụ |
-| HTTP/2 ↔ HTTP/1.1 | Proxy tái tạo framing và authority | Chỉ thay phần được phép; canonical HMAC và routing khớp |
-| Gateway sửa `Host` | Backend host khác host ngoài | Đúng audience/routing policy hoặc từ chối |
-| Caller giả `X-Forwarded-For` | Đặt IP tùy ý | Không chi phối trusted source IP/rate limit |
-| Key bị thu hồi | Tag tính đúng bằng secret revoked | Từ chối |
-| Timestamp hết hạn | Tag vẫn đúng nhưng request cũ | Từ chối freshness |
-| Replay nguyên request | Gửi lại cùng nonce | Lần sau bị từ chối tại nonce store |
-| Replay đồng thời | Hai instance cùng nonce | Tối đa một request vượt replay gate |
-| Đúng MAC, sai tenant | Principal A yêu cầu tài nguyên B | Authorization từ chối |
+| Basic HMAC | Valid signed headers, method, path, body | MAC matches, proceed to freshness/authorization |
+| Change `User-Agent` | 1.0 to 2.0, signed fields unchanged | **Tag unchanged**; never use User-Agent as identity |
+| Change `X-Request-Id` | Change correlation ID | **Tag unchanged** if used solely for tracing |
+| Change `traceparent` | Change trace context | **Tag unchanged** if no security/business impact |
+| Add unsigned telemetry header | Add permitted `X-Debug-Trace` | HMAC unchanged, still enforce size/value limits |
+| Change `Content-Type` | JSON to another type | HMAC fails or contract rejects |
+| Change `X-Key-Id` | Use another credential ID | Reject |
+| Change `X-Timestamp` | Alter signed timestamp | HMAC fails |
+| Change `X-Nonce` | Alter signed nonce | HMAC fails |
+| Alter body | Change JSON byte | HMAC fails due to body digest |
+| Alter method/path/query | Change signed component | HMAC fails |
+| Add unsigned `X-Tenant-Id` | Caller selects another tenant | Header ignored/rejected as identity; server-based authorization |
+| Add `X-Authenticated-User` | Caller claims admin | No privilege escalation; gateway strips or backend rejects |
+| Add method override | `X-HTTP-Method-Override: DELETE` | Reject if unsupported by contract |
+| Add unsigned `Idempotency-Key` | Used for business idempotency | Test exposes design flaw; add to signature before use |
+| Duplicate `X-Key-Id` header | Two values with same name | Reject |
+| Duplicate differing in casing | `X-Key-Id` and `x-key-id` | Reject instead of picking one |
+| Empty signed header | `X-Timestamp:` | Reject |
+| Out-of-contract whitespace | Signed value has OWS differing from client | Reject or canonicalize per unified rule |
+| CR/LF/obs-fold | Header line folding or injection | Reject ambiguous input |
+| Wrong tag length/encoding | Truncated signature, disallowed padding | Reject |
+| Ambiguous framing | Conflicting `Content-Length` and `Transfer-Encoding` | HTTP parser/gateway rejects before business logic |
+| HTTP/2 ↔ HTTP/1.1 | Proxy rebuilds framing and authority | Alters only permitted parts; canonical HMAC and routing align |
+| Gateway rewrites `Host` | Backend host differs from external host | Matches audience/routing policy or rejects |
+| Caller spoofs `X-Forwarded-For` | Arbitrary IP set | Does not influence trusted source IP/rate limits |
+| Revoked key | Tag validly computed with revoked secret | Reject |
+| Expired timestamp | Tag valid yet request stale | Reject freshness |
+| Replay exact request | Resend same nonce | Subsequent attempt rejected at nonce store |
+| Concurrent replay | Two instances same nonce | At most one request passes replay gate |
+| Valid MAC, wrong tenant | Principal A requests tenant B's resource | Authorization rejects |
 
-**Chú ý khi test tampering:** Một request được gửi lần hai với cùng timestamp/nonce có thể bị replay gate từ chối **dù tag HMAC vẫn giống nhau**. Muốn chứng minh một unsigned header không ảnh hưởng tag, cần so sánh **canonical bytes/MAC ở cấp primitive**; muốn kiểm thử end-to-end, phải phân biệt rõ “HMAC hợp lệ” với “request được chấp nhận sau replay check”.
+**Note on tampering tests:** A request sent a second time with the same timestamp/nonce may be rejected by the replay gate **even when the HMAC tag matches**. To prove an unsigned header does not affect the tag, compare **canonical bytes/MAC at the primitive level**; to test end-to-end, distinguish "valid HMAC" from "request accepted past replay check".
 
-### 15.1. Golden test cho canonical bytes
+### 15.1. Golden Tests for Canonical Bytes
 
-Với cùng request mẫu, lưu test fixture gồm:
+For the same sample request, store a test fixture with:
 
 - Method, canonical path/query.
-- Những header được ký và thứ tự canonical.
-- Danh sách unsigned headers được phép.
-- SHA-256 của raw body bytes.
-- Toàn bộ canonical bytes UTF-8.
-- HMAC tag Base64URL dùng secret test.
-- Test vector sau khi đổi từng signed/unsigned header.
+- Signed headers and canonical order.
+- List of permitted unsigned headers.
+- SHA-256 of raw body bytes.
+- Complete canonical UTF-8 bytes.
+- Base64URL HMAC tag using a test secret.
+- Test vectors after altering individual signed/unsigned headers.
 
-Golden tests nên chạy cả ở client và verifier, giúp phát hiện bất đồng khi HTTP library hoặc gateway được nâng cấp.
+Golden tests should run on both client and verifier, catching discrepancies when HTTP libraries or gateways are upgraded.
 
-## 16. Tình huống thực tế: ký webhook qua API gateway
+## 16. Real-World Scenario: Signing Webhooks Through an API Gateway
 
-Một đối tác ký webhook cập nhật trạng thái thanh toán. Gateway nhận HTTPS, thêm `X-Request-Id` và `traceparent` rồi chuyển tiếp đến backend. Backend dựa vào `X-Key-Id` để xác thực partner và dùng JSON body để cập nhật giao dịch.
+A partner signs payment-status update webhooks. The gateway receives HTTPS, adds `X-Request-Id` and `traceparent`, and forwards to the backend. The backend uses `X-Key-Id` to authenticate the partner and uses the JSON body to update transactions.
 
-### 16.1. Yêu cầu
+### 16.1. Requirements
 
-- Gateway được phép thay telemetry headers.
-- Backend phải phát hiện sửa method, path, query, JSON body hoặc metadata xác thực.
-- `X-Tenant-Id` do Internet tự khai không được coi là principal/tenant đáng tin.
-- `Content-Type` phải là JSON đúng contract.
-- Mỗi signed request chỉ được chấp nhận một lần trong cửa sổ timestamp.
-- Không có route/handler hoặc policy nào phụ thuộc vào header chưa được ràng buộc tin cậy.
+- The gateway may modify telemetry headers.
+- The backend must detect tampering with method, path, query, JSON body, or authentication metadata.
+- Internet-originated `X-Tenant-Id` must not be trusted as principal/tenant.
+- `Content-Type` must be JSON per contract.
+- Each signed request is accepted at most once within the timestamp window.
+- No route/handler or policy may rely on headers without trusted binding.
 
-### 16.2. Thiết kế
+### 16.2. Design
 
-1. Contract cố định `HMAC-REQUEST-V1` với signed method, URI, audience, `Content-Type`, `X-Key-Id`, `X-Timestamp`, `X-Nonce` và raw body digest.
-2. `X-Signature` chỉ mang tag Base64URL, không tự được ký.
-3. `User-Agent`, `X-Request-Id` và tracing headers được phép thay đổi nhưng chỉ dùng cho observability; không dùng làm idempotency key hoặc principal.
-4. Gateway validate framing/header mơ hồ, loại bỏ các header principal do Internet gửi và chuyển tiếp signed fields theo contract.
-5. Backend xác minh HMAC bằng secret từ key registry, kiểm tra timestamp và nonce atomically.
-6. Backend lấy principal/tenant được phép từ key record, giải quyết idempotency và authorization trên giao dịch.
-7. Tổ chức test qua gateway để chứng minh telemetry thay đổi không phá chữ ký, còn sửa `Content-Type` hoặc body thì bị từ chối.
+1. Fixed contract `HMAC-REQUEST-V1` signing method, URI, audience, `Content-Type`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`, and raw body digest.
+2. `X-Signature` carries only the Base64URL tag, unsigned itself.
+3. `User-Agent`, `X-Request-Id`, and tracing headers may change yet serve only observability; never used as idempotency key or principal.
+4. Gateway validates framing/ambiguous headers, strips Internet-originated principal headers, and forwards signed fields per contract.
+5. Backend verifies HMAC using secret from key registry, validates timestamp, and atomically records nonce.
+6. Backend derives permitted principal/tenant from key record, handling idempotency and transaction authorization.
+7. Run gateway tests proving telemetry changes do not break signatures, while tampering with `Content-Type` or body is rejected.
 
-### 16.3. Phân tích sự cố giả định
+### 16.3. Hypothetical Incident Analysis
 
-**Sự cố A:** HMAC thất bại sau khi gateway đổi `User-Agent`.  
-**Đánh giá:** Nếu contract thực sự không ký `User-Agent`, việc đổi header này **không phải nguyên nhân trực tiếp**. Cần so sánh canonical bytes, body digest, path/query và signed headers trước/sau gateway.
+**Incident A:** HMAC fails after the gateway alters `User-Agent`.  
+**Assessment:** If the contract truly leaves `User-Agent` unsigned, altering this header is **not the direct cause**. Compare canonical bytes, body digest, path/query, and signed headers before/after the gateway.
 
-**Sự cố B:** Một yêu cầu có HMAC hợp lệ nhưng được thực thi ở tenant khác.  
-**Đánh giá:** Có thể một header như `X-Tenant-Id`/`X-Forwarded-Host` chưa được bảo vệ vẫn tác động tới routing/authorization. Cần xem lại trust boundary và nguồn xác định tenant, không chỉ thay thuật toán HMAC.
+**Incident B:** A request with a valid HMAC executes in a different tenant.  
+**Assessment:** An unprotected header such as `X-Tenant-Id`/`X-Forwarded-Host` may still affect routing/authorization. Review trust boundaries and tenant derivation sources, not just the HMAC algorithm.
 
-**Sự cố C:** Proxy thay `Content-Length`, nhưng HMAC vẫn hợp lệ.  
-**Đánh giá:** Điều này có thể bình thường nếu body bytes cuối cùng được verifier và handler nhìn thấy không đổi. Tuy nhiên vẫn cần bảo đảm HTTP framing đúng và không có request smuggling.
+**Incident C:** Proxy alters `Content-Length`, yet HMAC remains valid.  
+**Assessment:** This can be normal if final body bytes seen by verifier and handler remain unchanged. Still ensure proper HTTP framing and absence of request smuggling.
 
-**Sự cố D:** Retry webhook cùng signature, thay `X-Request-Id` mới.  
-**Đánh giá:** HMAC vẫn có thể đúng vì correlation ID không ký. Nhưng nonce HMAC đã dùng phải bị từ chối; idempotency của webhook event còn bảo vệ khỏi gửi lại bằng signed request mới.
+**Incident D:** Webhook retried with same signature, new `X-Request-Id`.  
+**Assessment:** HMAC may still match because correlation ID is unsigned. Yet the already-used HMAC nonce must be rejected; webhook event idempotency also protects against re-delivery via a newly signed request.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài tập 1 — Phân loại signed/unsigned headers
+### Exercise 1 — Classifying Signed/Unsigned Headers
 
-Với endpoint `POST /v1/payments`, hãy phân loại `Content-Type`, `Content-Length`, `X-Key-Id`, `X-Nonce`, `User-Agent`, `Idempotency-Key`, `X-Tenant-Id` và `X-HTTP-Method-Override`. Với mỗi header, trả lời: **nó có ảnh hưởng semantics không, ai sở hữu nó, có cần ký không, và nếu không ký thì cần kiểm soát gì khác?**
+For endpoint `POST /v1/payments`, classify `Content-Type`, `Content-Length`, `X-Key-Id`, `X-Nonce`, `User-Agent`, `Idempotency-Key`, `X-Tenant-Id`, and `X-HTTP-Method-Override`. For each header, answer: **does it affect semantics, who owns it, does it need signing, and if unsigned, what other control is needed?**
 
-### Bài tập 2 — Tampering test
+### Exercise 2 — Tampering Test
 
-Tạo một request đã ký có `X-Request-Id` và `User-Agent` không được ký. Tính tag gốc; sửa hai header này rồi tính lại canonical bytes và HMAC. So sánh với kết quả sửa `Content-Type` hoặc `X-Nonce`.
+Create a signed request with unsigned `X-Request-Id` and `User-Agent`. Compute the original tag; modify these two headers then recompute canonical bytes and HMAC. Compare against modifying `Content-Type` or `X-Nonce`.
 
-### Bài tập 3 — Phát hiện header trùng
+### Exercise 3 — Detecting Duplicate Headers
 
-Thiết lập một HTTP adapter trả về cả hai giá trị cho `X-Key-Id` nếu request chứa:
+Configure an HTTP adapter returning both values for `X-Key-Id` if a request contains:
 
 ~~~http
 X-Key-Id: partner-a-k3
 x-key-id: partner-b-k1
 ~~~
 
-Chứng minh `SignedHeaderV1.read(...)` từ chối thay vì chọn giá trị đầu/cuối. Thử thêm whitespace, CR/LF và giá trị rỗng.
+Prove `SignedHeaderV1.read(...)` rejects instead of picking first/last value. Also test whitespace, CR/LF, and empty values.
 
-### Bài tập 4 — Gateway/HTTP protocol
+### Exercise 4 — Gateway/HTTP Protocol
 
-Cho request qua gateway HTTP/2 → HTTP/1.1; so sánh `Host`, `:authority`, `Content-Length`, framing và raw body bytes. Chứng minh audience/key record cùng chọn đúng service và các signed fields không bị đổi ngoài contract.
+Route a request through an HTTP/2 → HTTP/1.1 gateway; compare `Host`, `:authority`, `Content-Length`, framing, and raw body bytes. Prove audience/key records still pick the right service and signed fields remain unmodified outside the contract.
 
-### Bài tập 5 — Đánh giá idempotency và phân quyền
+### Exercise 5 — Assessing Idempotency and Authorization
 
-Backend đang dùng unsigned `X-Request-Id` để chặn tạo hai giao dịch. Hãy thiết kế lại để dùng `Idempotency-Key` đã ký hoặc event ID nằm trong body đã ký, có server-side idempotency store. Sau đó giải thích vì sao ký `X-Tenant-Id` vẫn không cấp quyền truy cập tenant B cho client A.
+A backend currently uses unsigned `X-Request-Id` to prevent duplicate transactions. Redesign it to use a signed `Idempotency-Key` or an event ID inside the signed body, backed by a server-side idempotency store. Then explain why signing `X-Tenant-Id` still does not grant client A permission to access tenant B.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-- [ ] Contract HMAC có version, khai báo tập header **bắt buộc được ký** và các thành phần method/URI/body digest.
-- [ ] Mỗi header được chọn vì ảnh hưởng request semantics, không vì tiện triển khai.
-- [ ] Những header không được ký có mục đích cụ thể; không dùng dữ liệu tự khai đó làm principal, quyền hoặc idempotency.
-- [ ] `X-Signature` được xử lý như tag để verify, không đưa vào chính canonical text tạo nó.
-- [ ] `X-Key-Id`, timestamp, nonce và protocol metadata ảnh hưởng xác thực phải được ràng buộc và kiểm tra.
-- [ ] Signed header names lowercase ASCII; thứ tự và giá trị canonical có quy tắc rõ, gồm OWS và giá trị rỗng.
-- [ ] Reject duplicate/ambiguous headers, CR/LF, obs-fold và các định dạng không có trong contract.
-- [ ] `Content-Type`/`Content-Encoding` được ký hoặc cố định/từ chối nếu ảnh hưởng parser.
-- [ ] Không cho method-override, tenant/role/client principal headers tự khai vượt qua trust boundary.
-- [ ] Message framing (`Content-Length`, `Transfer-Encoding`, HTTP/2 frames) được parser/gateway xử lý nghiêm ngặt; body digest đúng byte ứng dụng xử lý.
-- [ ] `Host`/`:authority`, routing và audience được ràng buộc theo một chính sách đáng tin.
-- [ ] Gateway xóa header định danh/forwarded không tin cậy; bảo vệ kết nối và context tới backend.
-- [ ] Signed timestamp/nonce đi cùng replay store atomically, TTL đủ dài, policy an toàn khi store lỗi.
-- [ ] Key ID tra đúng secret/algorithm/audience; rotation, revocation và cache invalidation có quy trình.
-- [ ] Authorization kiểm tra principal/action/resource/tenant, không suy quyền từ request headers.
-- [ ] Golden tests cho signed header canonicalization và tampering tests xác minh unsigned headers không làm thay MAC.
-- [ ] End-to-end tests qua HTTP/1.1, HTTP/2, reverse proxy, API gateway và framework thật.
+- [ ] HMAC contract is versioned, declaring the **required signed header** set and method/URI/body digest components.
+- [ ] Every header is selected because it affects request semantics, not out of implementation convenience.
+- [ ] Unsigned headers serve explicit purposes; self-declared data is never used for principal, permissions, or idempotency.
+- [ ] `X-Signature` is treated as a tag to verify, excluded from the canonical text that produces it.
+- [ ] `X-Key-Id`, timestamp, nonce, and auth-affecting protocol metadata are bound and validated.
+- [ ] Signed header names are ASCII lowercase; canonical ordering and values have explicit rules, including OWS and empty values.
+- [ ] Reject duplicate/ambiguous headers, CR/LF, obs-fold, and out-of-contract formats.
+- [ ] `Content-Type`/`Content-Encoding` are signed or fixed/rejected if affecting parsers.
+- [ ] Prevent caller-declared method-override, tenant/role/client principal headers from crossing the trust boundary.
+- [ ] Message framing (`Content-Length`, `Transfer-Encoding`, HTTP/2 frames) is strictly handled by parser/gateway; body digest covers exact application bytes.
+- [ ] `Host`/`:authority`, routing, and audience are bound by a trusted policy.
+- [ ] Gateway strips untrusted identity/forwarded headers; secures connections and context to backend.
+- [ ] Signed timestamp/nonce pair with an atomic replay store, sufficiently long TTL, and safe fail-closed store-error policy.
+- [ ] Key ID resolves exact secret/algorithm/audience; rotation, revocation, and cache invalidation have procedures.
+- [ ] Authorization checks principal/action/resource/tenant, never inferring permissions from request headers.
+- [ ] Golden tests for signed header canonicalization and tampering tests verifying unsigned headers do not change MAC.
+- [ ] End-to-end tests across real HTTP/1.1, HTTP/2, reverse proxies, API gateways, and frameworks.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. **Header không được ký có nghĩa header đó đã được HMAC bảo vệ không?** Không. Chỉ các trường nằm trong canonical request mới được HMAC ràng buộc.
-2. **Thay `User-Agent` có phải luôn làm signature sai không?** Không. Nếu `User-Agent` nằm ngoài signed set và các signed fields giữ nguyên, HMAC không đổi.
-3. **Vì sao `X-Signature` thường không nằm trong nội dung được ký?** Vì nó là kết quả HMAC; đưa chính kết quả vào đầu vào tạo nó dẫn đến phụ thuộc vòng.
-4. **Có nên để `X-Timestamp`/`X-Nonce` không ký không?** Không, nếu chúng dùng cho freshness/replay. Chúng phải được ràng buộc mật mã với request.
-5. **Tại sao có thể không ký `Content-Length` nhưng vẫn phải kiểm tra framing?** Vì transport/framing có thể thay đổi qua proxy, còn parser differential có thể gây request smuggling.
-6. **`X-Request-Id` không ký có phù hợp làm idempotency key không?** Không, nếu giá trị có thể bị sửa mà HMAC không đổi; cần trường đã được ràng buộc và store nghiệp vụ.
-7. **Vì sao không được tự tin `X-Forwarded-For` từ Internet?** Nó do caller có thể khai giả; chỉ tin chuỗi proxy được cấu hình/đảm bảo.
-8. **Có thể để `Host` không ký không?** Có trong contract có audience/routing tin cậy; nhưng không được để thay Host dẫn tới service/tenant khác ngoài phạm vi xác minh.
-9. **Khi signer và verifier ký đúng nhưng handler đọc unsigned `X-Tenant-Id`, nguy cơ gì?** Handler có thể xử lý tenant khác với danh tính/quyền đã xác thực.
-10. **Ký cả `X-Tenant-Id` có đủ để client A truy cập tenant B không?** Không. HMAC bảo vệ lời yêu cầu; authorization quyết định quyền trên B.
-11. **Khi client sửa unsigned telemetry header và gửi lại nguyên request, vì sao vẫn bị từ chối?** Có thể HMAC đúng nhưng nonce trùng khiến replay gate từ chối.
-12. **Vì sao fixed signed header list giúp an toàn hơn danh sách do client tự quyết?** Vì server không cho client bỏ những thành phần bắt buộc bảo vệ semantics/freshness.
+1. **Does an unsigned header mean it is HMAC-protected?** No. Only fields included in the canonical request are bound by HMAC.
+2. **Does changing `User-Agent` always invalidate the signature?** No. If `User-Agent` is outside the signed set and signed fields stay unchanged, HMAC does not change.
+3. **Why is `X-Signature` usually excluded from signed content?** Because it is the HMAC output; placing the output inside its own input creates a circular dependency.
+4. **Should `X-Timestamp`/`X-Nonce` remain unsigned?** No, if used for freshness/replay. They must be cryptographically bound to the request.
+5. **Why can `Content-Length` remain unsigned yet framing still require inspection?** Because transport/framing can change across proxies, while parser differentials can cause request smuggling.
+6. **Is an unsigned `X-Request-Id` suitable as an idempotency key?** No, if its value can be altered without changing HMAC; a bound field and business store are needed.
+7. **Why must `X-Forwarded-For` from the Internet never be blindly trusted?** It can be spoofed by callers; trust only configured/assured proxy chains.
+8. **Can `Host` stay unsigned?** Yes in a contract with trusted audience/routing; however, changing Host must never reach another service/tenant outside verification scope.
+9. **When signer and verifier sign properly yet the handler reads unsigned `X-Tenant-Id`, what is the risk?** The handler can operate on a tenant different from the authenticated identity/permissions.
+10. **Is signing `X-Tenant-Id` too enough for client A to access tenant B?** No. HMAC protects the request claim; authorization decides rights on B.
+11. **When a client alters an unsigned telemetry header and resends the exact request, why is it still rejected?** HMAC may match yet the duplicate nonce causes the replay gate to reject.
+12. **Why is a fixed signed header list safer than a client-chosen list?** Because the server prevents clients from omitting mandatory components protecting semantics/freshness.
 
-**Kết luận:** **Header không được ký vẫn là dữ liệu không được HMAC bảo vệ**, dù nó xuất hiện cạnh các header đã ký trong cùng HTTP request. Chỉ nên để các header có tác dụng phụ trợ, được phép biến đổi, hoặc được thiết lập qua ranh giới tin cậy riêng nằm ngoài canonical signature. Header ảnh hưởng identity, action, resource, body interpretation, replay hay idempotency phải được bảo vệ, suy ra từ server hoặc bị từ chối. Thiết kế an toàn dựa vào **hợp đồng signed fields đủ mạnh, canonicalization nhất quán, gateway được kiểm soát, chống replay, quản lý khóa và phân quyền độc lập**.
+**Conclusion:** **Unsigned headers remain data unprotected by HMAC**, even when sitting alongside signed headers in the same HTTP request. Leave outside canonical signatures only headers serving auxiliary roles, legitimately modified in transit, or set across an independent trust boundary. Headers influencing identity, action, resource, body interpretation, replay, or idempotency must be protected, derived server-side, or rejected. Secure design rests on a **sufficiently strong signed-field contract, consistent canonicalization, controlled gateways, replay protection, key management, and independent authorization**.

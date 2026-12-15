@@ -1,234 +1,234 @@
-# Forensics sau compromise — Điều tra pháp chứng khi khóa mật mã bị xâm phạm
+# Post-Compromise Forensics — Forensic Investigation When Cryptographic Keys Are Compromised
 
-## 1. Forensics sau key compromise là gì?
+## 1. What Is Post-Compromise Forensics?
 
-**Forensics sau compromise** là quá trình **thu thập, bảo toàn, đối chiếu và phân tích bằng chứng** nhằm xác định một sự cố liên quan đến khóa mật mã đã xảy ra như thế nào, kéo dài bao lâu, đối tượng nào có thể bị ảnh hưởng và những biện pháp khắc phục đã thực sự có hiệu lực hay chưa. Mục tiêu không chỉ là tìm nguyên nhân kỹ thuật; kết quả còn phải đủ rõ để **chủ sở hữu dữ liệu, đội Incident Response (IR), KMS/HSM administrators, kiểm toán và các bên có thẩm quyền** ra quyết định về containment, rotation, revocation, re-encryption, restoration và lưu hồ sơ.
+**Post-compromise forensics** is the process of **collecting, preserving, correlating, and analyzing evidence** to determine how a cryptographic key incident occurred, how long it lasted, which assets may have been affected, and whether remediation measures truly took effect. The goal goes beyond finding the technical root cause; findings must also be clear enough for **data owners, Incident Response (IR) teams, KMS/HSM administrators, auditors, and authorized decision-makers** to act on containment, rotation, revocation, re-encryption, restoration, and recordkeeping.
 
-Ví dụ: hệ thống hóa đơn dùng **AES-GCM DEK** được bọc bằng **KMS KEK**. Một security alert cho thấy IAM principal của Billing Service gọi thao tác Unwrap bất thường. Câu hỏi điều tra phải tách bạch:
+For example: a billing system uses an **AES-GCM DEK** wrapped by a **KMS KEK**. A security alert shows the Billing Service's IAM principal calling Unwrap anomalously. Investigative questions must separate:
 
-- Principal có bị chiếm không, và trong khoảng thời gian nào?
-- Có những thao tác Unwrap nào **thành công**, cho key reference và context nào?
-- KMS đã trả **plaintext DEK** cho workload hay thực hiện phép toán hoàn toàn bên trong boundary?
-- Workload có thể truy cập **ciphertext của tenant nào**? Có bằng chứng tải/đọc dữ liệu?
-- Raw KEK trong KMS có bị export không, hay chỉ là **lạm dụng quyền API**?
-- Các quyền đã bị thu hồi thực tế chưa? DEK/key version nào còn được sử dụng và dữ liệu nào cần xử lý?
+- Was the principal compromised, and over what timeframe?
+- Which Unwrap operations **succeeded**, for which key references and contexts?
+- Did KMS return a **plaintext DEK** to the workload or perform operations entirely inside its boundary?
+- Which **tenants' ciphertexts** could the workload access? Is there evidence of reads/downloads?
+- Was the raw KEK inside KMS exported, or was it strictly **API permission misuse**?
+- Have permissions genuinely been revoked? Which DEKs/key versions remain in use, and what data needs handling?
 
-Nếu chỉ viết trong báo cáo rằng “KMS key compromised, đã rotate”, người đọc sẽ không biết **vật liệu nào bị lộ, tác động thực tế và các giả định còn chưa được kiểm chứng**.
+Simply writing in a report that "KMS key compromised, rotated" tells readers nothing about **which material leaked, actual impact, and unverified assumptions**.
 
-Trong mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chủ đề thuộc chương **Revocation và compromise**. Bài học liên kết vòng đời khóa từ sinh, cấp phát, lưu trữ, sử dụng, rotation đến thu hồi/hủy với **mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, IAM và audit**.
+In the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, this topic sits in the **Revocation and Compromise** chapter. This lesson links the key lifecycle — generation, provisioning, storage, usage, rotation, and revocation/destruction — to **symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, IAM, and auditing**.
 
-> **Nguyên tắc:** Bảo toàn chứng cứ **không được tạo thêm đường rò khóa**. Hãy thu thập metadata và artifact có kiểm soát, giảm tối đa việc sao chép plaintext key. Đồng thời, forensic preservation **không phải lý do trì hoãn vô hạn việc ngăn lạm dụng đang diễn ra**.
+> **Principle:** Preserving evidence **must never create new key leakage paths**. Collect controlled metadata and artifacts while minimizing copies of plaintext keys. Meanwhile, forensic preservation **is never an excuse to indefinitely delay stopping ongoing abuse**.
 
-### 1.1. Kết quả forensics nên trả lời điều gì?
+### 1.1. What Should Forensic Findings Answer?
 
-| Câu hỏi | Kết quả mong đợi |
+| Question | Expected Output |
 | --- | --- |
-| **What?** | Loại sự cố: raw key exposure, unauthorized key use, public-trust tampering, nonce/RNG failure... |
+| **What?** | Incident category: raw key exposure, unauthorized key use, public-trust tampering, nonce/RNG failure... |
 | **Which key?** | Key ID, version/material, algorithm, purpose, owner, environment |
-| **Who?** | Principal, workload, actor/role và bằng chứng danh tính có độ tin cậy xác định |
-| **When?** | Timeline gồm thời gian xảy ra, phát hiện, containment, cutover và recovery |
-| **Where?** | Host/process, KMS/HSM resource, region, account, secret store, backup hoặc partner |
-| **How?** | Đường tấn công có chứng cứ: IAM grant, CI artifact, heap dump, secret log, JWKS tampering... |
-| **Impact?** | Dữ liệu, wrapped DEKs, tokens, chữ ký, phiên, tenants và relying parties bị ảnh hưởng |
-| **Evidence?** | Artifact nguồn, integrity hash, provenance, khả năng kiểm chứng và những khoảng trống |
-| **Remediation?** | Quyền đã bị chặn, key mới, migration, trust propagation, DR validation |
-| **Residual risk?** | Những bản sao/khả năng đọc hoặc ký giả không thể chứng minh đã loại bỏ |
+| **Who?** | Principal, workload, actor/role, and identity evidence with stated confidence |
+| **When?** | Timeline spanning occurrence, detection, containment, cutover, and recovery |
+| **Where?** | Host/process, KMS/HSM resource, region, account, secret store, backup, or partner |
+| **How?** | Evidenced attack vector: IAM grant, CI artifact, heap dump, secret log, JWKS tampering... |
+| **Impact?** | Affected data, wrapped DEKs, tokens, signatures, sessions, tenants, and relying parties |
+| **Evidence?** | Source artifacts, integrity hashes, provenance, verifiability, and gaps |
+| **Remediation?** | Blocked permissions, new keys, migration, trust propagation, DR validation |
+| **Residual risk?** | Copies or read/forgery capabilities whose elimination cannot be proven |
 
-### 1.2. Khác nhau giữa incident response và forensics
+### 1.2. Difference Between Incident Response and Forensics
 
-**Incident response** ưu tiên **dừng tổn hại tiếp diễn và phục hồi dịch vụ an toàn**. **Forensics** ưu tiên **chứng minh điều gì có thể đã xảy ra, dựa trên dữ kiện nào**. Chúng bổ trợ nhau nhưng có thể xung đột thời điểm: chặn workload lập tức có thể làm mất volatile evidence; tiếp tục giữ workload hoạt động có thể tạo thêm chữ ký giả hoặc lộ dữ liệu.
+**Incident response** prioritizes **halting ongoing damage and safely restoring service**. **Forensics** prioritizes **establishing what may have occurred based on what evidence**. They complement each other yet can conflict on timing: stopping a workload immediately may destroy volatile evidence; keeping a compromised workload running risks additional forged signatures or data leaks.
 
-Cách thực tế là **IR commander quyết định theo rủi ro**: thu thập nhanh volatile evidence nếu an toàn và được cho phép, đồng thời khóa credentials, grants hoặc network paths khi cần. Không đưa một checklist “phải dump toàn bộ RAM rồi mới revoke key” thành quy tắc tuyệt đối.
+In practice, **the IR commander decides based on risk**: capture volatile evidence quickly if safe and authorized, while locking down credentials, grants, or network paths when needed. Never turn "dump all RAM before revoking keys" into an absolute rule.
 
-## 2. Phân loại đối tượng và mức độ bằng chứng
+## 2. Classifying Targets and Evidence Levels
 
-**Key compromise** là một nhãn sự cố rộng. Forensics phải xác định **vật liệu khóa bị lấy**, **khả năng thao tác bị lạm dụng**, hay **nguồn tin cậy công khai bị giả mạo**.
+**Key compromise** is a broad incident label. Forensics must determine whether **key material was extracted**, **operation capability was abused**, or **public trust sources were falsified**.
 
-| Kết luận/giả thuyết | Bằng chứng điển hình | Không được suy diễn |
+| Conclusion / Hypothesis | Typical Evidence | Must Not Be Inferred |
 | --- | --- | --- |
-| **Raw secret key exposure** | Plaintext DEK, KEK, HMAC hoặc private key có mặt ở vị trí/người không được phép | Chưa chắc attacker đã có mọi ciphertext liên quan |
-| **KMS/HSM key-use abuse** | Sign, Decrypt, Unwrap, GenerateDataKey được gọi ngoài phê duyệt | Không tự kết luận raw KEK/private signing key đã rời HSM |
-| **Credential/IAM compromise** | Token/session/principal bị chiếm, grants bị thay | Chưa chắc tất cả key resources của account bị lộ material |
-| **Public key/trust compromise** | JWKS, CA certificate, truststore, fingerprint hoặc registry bị tráo | Không tự kết luận private key gốc bị trích xuất |
-| **Weak generation** | DRBG/seed lỗi, provenance không đạt, khóa dự đoán được | Không phải key nào cũng đã bị attacker đoán; cần khoanh batch |
-| **Cryptographic misuse** | Nonce AES-GCM tái sử dụng, ECDSA nonce yếu, algorithm downgrade | Có thể mất bí mật/toàn vẹn mà không hề lộ raw key |
-| **Suspected compromise** | Telemetry và quyền truy cập bất thường, chưa xác nhận output | Không báo confirmed khi chưa đủ chứng cứ |
-| **Availability/destructive abuse** | Disable/DeleteKey trái phép, xóa grants, mất material | Không đồng nghĩa data confidentiality đã bị phá |
+| **Raw secret key exposure** | Plaintext DEK, KEK, HMAC, or private key present in an unauthorized location/party | Not certain the attacker obtained all related ciphertexts |
+| **KMS/HSM key-use abuse** | Sign, Decrypt, Unwrap, GenerateDataKey called outside authorization | Do not assume raw KEK/private signing key left the HSM |
+| **Credential/IAM compromise** | Token/session/principal compromised, grants altered | Not certain key material for every resource in the account leaked |
+| **Public key/trust compromise** | JWKS, CA certificate, truststore, fingerprint, or registry swapped | Do not infer the original private key was extracted |
+| **Weak generation** | Broken DRBG/seed, failed provenance, predictable keys | Not every key was necessarily predicted by attackers; scope the batch |
+| **Cryptographic misuse** | AES-GCM nonce reuse, weak ECDSA nonces, algorithm downgrade | Secrecy/integrity may fail without any raw key leak |
+| **Suspected compromise** | Anomalous telemetry and access, output unconfirmed | Never report confirmed without sufficient evidence |
+| **Availability/destructive abuse** | Unauthorized Disable/DeleteKey, deleted grants, lost material | Does not mean data confidentiality was broken |
 
-### 2.1. Phân biệt “confirmed”, “probable”, “possible” và “unknown”
+### 2.1. Distinguishing "Confirmed," "Probable," "Possible," and "Unknown"
 
-Một hồ sơ nên ghi **mức độ chắc chắn cùng căn cứ**, thay vì một cờ compromised=true:
+A case file should record **certainty level alongside rationale**, rather than a bare `compromised=true` flag:
 
-- **Confirmed:** Có bằng chứng trực tiếp đáng tin cho mệnh đề cụ thể, chẳng hạn plaintext key đã xuất hiện trong artifact ngoài boundary hoặc KMS logs ghi Sign thành công.
-- **Probable:** Nhiều tín hiệu độc lập phù hợp cùng một giả thuyết; vẫn còn khả năng khác cần xét.
-- **Possible:** Đường tấn công tồn tại hoặc dữ liệu nằm trong vùng truy cập, nhưng chưa có chứng cứ hoạt động xảy ra.
-- **Unknown/Not established:** Chưa có dữ liệu đủ tin để kết luận; **không được viết là không xảy ra**.
+- **Confirmed:** Reliable direct evidence supports the specific proposition, e.g., a plaintext key appeared in an out-of-boundary artifact or KMS logs recorded successful Sign calls.
+- **Probable:** Multiple independent signals align with one hypothesis; alternative explanations still warrant review.
+- **Possible:** Attack path or data access boundary exists, but no operational evidence of occurrence has been observed.
+- **Unknown/Not established:** Insufficient trustworthy data to conclude; **never write "did not occur."**
 
-Ví dụ, việc tìm thấy **plaintext DEK trong logfile** xác nhận DEK đã được ghi ra log. Nó **không nhất thiết xác nhận một người ngoài đã đọc log**; cần thêm evidence về access/exports, retention và bản sao. Ngược lại, không có access log **không chứng minh không ai đọc** nếu logging bị tắt hoặc mất.
+For example, finding a **plaintext DEK in a logfile** confirms the DEK was written to the log. It **does not necessarily confirm an external actor read the log**; further evidence on accesses/exports, retention, and copies is required. Conversely, absent access logs **do not prove nobody read it** if logging was disabled or lost.
 
-### 2.2. Khả năng và hành động là hai tầng riêng
+### 2.2. Capability and Action Are Separate Layers
 
-Forensics cần phân biệt:
+Forensics must distinguish:
 
-1. **Capability:** Attacker có thể Decrypt/Sign/Unwrap vì có raw key hoặc quyền API.
-2. **Observed action:** Có log/sự kiện cho thấy một operation thành công.
-3. **Observed outcome:** Ciphertext/DEK/plaintext/token đã được trả hoặc được sử dụng ở đâu.
-4. **Downstream impact:** Dữ liệu thực sự bị đọc, thông điệp giả được chấp nhận, giao dịch phát sinh.
+1. **Capability:** Attacker could Decrypt/Sign/Unwrap via raw key or API permissions.
+2. **Observed action:** Logs/events show an operation succeeded.
+3. **Observed outcome:** Where ciphertext/DEK/plaintext/tokens were returned or used.
+4. **Downstream impact:** Data was actually read, forged messages accepted, transactions executed.
 
-Mỗi tầng cần **evidence và giới hạn kết luận**. Một KMS Decrypt thành công có thể chứng minh dịch vụ đã thực hiện operation, nhưng không tự chứng minh attacker đã đọc nội dung trả về nếu không biết endpoint và đường lấy output.
+Each layer requires **explicit evidence and bounded claims**. A successful KMS Decrypt proves the service performed the operation, not by itself that the attacker read the returned output if the caller endpoint and output path remain unknown.
 
-### 2.3. Public key không phải secret
+### 2.3. A Public Key Is Not a Secret
 
-Đọc public verification key từ JWKS không phải key leak. Tuy nhiên, việc **thay nguồn JWKS được verifier tin** có thể khiến token được ký bởi key của attacker được chấp nhận. Pháp chứng phải điều tra **trust-store/issuer configuration, change history, fetch/caching behavior và tokens**; không chỉ tìm private key file.
+Reading a public verification key from JWKS is not a key leak. However, **replacing the JWKS source trusted by verifiers** can cause tokens signed by an attacker's key to be accepted. Forensics must examine **trust-store/issuer configuration, change history, fetch/caching behavior, and tokens**, not solely look for private key files.
 
-## 3. Các nguyên tắc pháp chứng số áp dụng cho key material
+## 3. Digital Forensics Principles Applied to Key Material
 
-### 3.1. Tính nguyên vẹn và provenance
+### 3.1. Integrity and Provenance
 
-Một bằng chứng đáng tin cần:
+Reliable evidence requires:
 
-- **Nguồn gốc:** Artifact được tạo bởi host, account, service, logging system hoặc người nào; thu lúc nào và bằng phương pháp nào?
-- **Integrity:** Hash mạnh của **artifact đã thu thập** (ví dụ SHA-256), lưu cùng metadata và kiểm soát chỉnh sửa.
-- **Chain of custody:** Ai có quyền giữ/xem/chuyển artifact, vào thời điểm nào, bản gốc và bản làm việc ở đâu?
-- **Repeatability:** Người được ủy quyền có thể kiểm tra lại những truy vấn, parser, phiên bản tool và kết quả nào?
-- **Confidentiality:** Artifact có thể chứa raw secrets, tokens, PII hoặc thông tin nhạy cảm; phải được phân loại và hạn chế truy cập.
+- **Provenance:** Which host, account, service, logging system, or person produced the artifact; when and how was it acquired?
+- **Integrity:** Strong hash of the **collected artifact** (e.g., SHA-256), stored with metadata and edit controls.
+- **Chain of custody:** Who held/viewed/transferred the artifact, when, and where original versus working copies reside?
+- **Repeatability:** Can authorized reviewers re-run the exact queries, parsers, tool versions, and outputs?
+- **Confidentiality:** Artifacts may hold raw secrets, tokens, PII, or sensitive context; classify and restrict access strictly.
 
-**SHA-256 hash không tự chứng minh nguồn gốc hoặc thời điểm artifact được tạo.** Nó hỗ trợ phát hiện thay đổi khi so sánh với bản ghi hash đáng tin, nhưng hash do chính attacker gửi cùng artifact **không phải bằng chứng độc lập**.
+**A SHA-256 hash does not prove provenance or creation time on its own.** It detects tampering when compared against a trusted hash record, whereas a hash supplied by the attacker alongside an artifact **is not independent proof**.
 
-### 3.2. Bản gốc, bản làm việc và chính sách lưu giữ
+### 3.2. Originals, Working Copies, and Retention Policy
 
-Trong phạm vi IR/pháp lý cho phép:
+Within authorized IR/legal bounds:
 
-1. Thu thập từ nguồn có thẩm quyền với phương pháp đã được phê duyệt.
-2. Ghi **case ID, collector, UTC timestamp, system/region, query/range và collection method**.
-3. Tính hash và lưu vào **evidence register** có quyền truy cập hẹp.
-4. Bảo vệ bản gốc khỏi chỉnh sửa; phân tích trên **working copy**.
-5. Ghi mọi lần chuyển giao, truy cập, lọc, chuẩn hóa hoặc redaction.
-6. Đặt retention, legal hold và deletion approval theo quy trình tổ chức.
+1. Collect from authoritative sources via approved methods.
+2. Record **case ID, collector, UTC timestamp, system/region, query/range, and collection method**.
+3. Compute hashes and log into a tightly permissioned **evidence register**.
+4. Protect originals against modification; analyze on **working copies**.
+5. Log every transfer, access, filter, normalization, or redaction.
+6. Enforce retention, legal hold, and deletion approvals per organizational workflow.
 
-**Không mở rộng quyền đọc raw secrets cho toàn bộ nhóm điều tra**. Một bản trích xuất log chứa DEK có thể chính là bề mặt rò khóa thứ hai.
+**Never grant broad raw-secret read access to the entire investigative team.** A log extract holding a DEK can itself become a second key-leak surface.
 
-### 3.3. Chứng cứ volatile cần quyết định theo rủi ro
+### 3.3. Volatile Evidence Requires Risk-Based Decisions
 
-Memory, process state, network buffers, ephemeral tokens và in-memory cache có thể mất sau restart. Tuy vậy, **full memory dump** có thể chứa raw DEKs/private keys, credentials và PII, làm tăng đáng kể rủi ro.
+Memory, process state, network buffers, ephemeral tokens, and in-memory caches can vanish on restart. However, a **full memory dump** may contain raw DEKs/private keys, credentials, and PII, sharply elevating exposure risk.
 
-Ưu tiên **tối thiểu hóa dữ liệu thu thập**, dùng kỹ thuật và nhân sự forensic được phê duyệt; nếu phải thu full dump thì mã hóa, cách ly, hạn chế copy và audit truy cập. Không hướng dẫn mọi developer tự gửi heap dump chứa secrets vào ticket hoặc chat.
+Prioritize **data-minimized collection** using approved forensic tools and personnel; if full dumps are unavoidable, encrypt, isolate, restrict copying, and audit every access. Never tell ordinary developers to attach secret-laden heap dumps into tickets or chat.
 
-### 3.4. Thời gian có thể lệch
+### 3.4. Clocks Can Drift
 
-Timeline phải ghi:
+Timelines must record:
 
-- **Event time**: thời điểm hệ thống nguồn cho là sự kiện xảy ra.
-- **Ingestion time**: lúc collector/SIEM nhận log.
-- **Collection time**: lúc evidence được thu.
-- **Effective time**: lúc revoke/cutover thực sự có hiệu lực.
+- **Event time:** when the source system believes the event occurred.
+- **Ingestion time:** when the collector/SIEM received the log.
+- **Collection time:** when evidence was acquired.
+- **Effective time:** when revocation/cutover truly took effect.
 
-Cần chuẩn hóa **UTC/offset**, theo dõi clock skew, timezone/DST, mức chính xác và source clock. Log đến muộn không đồng nghĩa sự kiện xảy ra muộn. Một timestamp trong payload do attacker tự ký **không phải trusted timestamp** độc lập.
+Normalize to **UTC/offset** and track clock skew, timezone/DST, precision, and source clock. Late log arrival does not mean late event occurrence. A timestamp inside an attacker-signed payload **is not an independent trusted timestamp**.
 
-## 4. Preflight forensic: quyết định phạm vi và quyền thu thập
+## 4. Forensic Preflight: Scoping and Collection Authority
 
-Trước khi thao tác với evidence, mở một **incident case** với trách nhiệm rõ:
+Before touching evidence, open an **incident case** with clear accountability:
 
-| Trường | Ví dụ | Lý do |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| **Case/incident ID** | INC-KEY-2026-042 | Nhóm các artifacts và quyết định |
-| **Incident commander** | Vai trò IR được ủy quyền | Quyết định containment và escalation |
-| **Key inventory reference** | billing-kek-v3 | Không dựa vào alias hoặc key name mơ hồ |
-| **Allegation/hypothesis** | Unwrap API bị lạm dụng | Tách giả thuyết khỏi kết luận |
-| **Legal/compliance flags** | Retention, legal hold theo chính sách | Tránh hủy chứng cứ/vi phạm nghĩa vụ |
-| **Data owner & KMS owner** | Phụ trách dữ liệu và khóa | Phê duyệt truy vấn/migration |
-| **Collection scope** | Account/region/host, khoảng thời gian | Giảm tràn dữ liệu và chi phí |
+| **Case/incident ID** | INC-KEY-2026-042 | Group artifacts and decisions |
+| **Incident commander** | Authorized IR role | Decide containment and escalation |
+| **Key inventory reference** | billing-kek-v3 | Avoid ambiguous aliases or names |
+| **Allegation/hypothesis** | Unwrap API abused | Separate hypotheses from findings |
+| **Legal/compliance flags** | Retention, policy legal hold | Prevent evidence destruction/non-compliance |
+| **Data owner & KMS owner** | Owners of data and keys | Approve queries/migrations |
+| **Collection scope** | Account/region/host, time range | Minimize data sprawl and cost |
 | **Access roles** | Forensic collector, reviewer, approver | Separation of duties |
-| **Containment decision** | Suspend principal; preserve logs | Không trì hoãn xử lý rủi ro |
+| **Containment decision** | Suspend principal; preserve logs | Avoid delaying risk mitigation |
 
-### 4.1. Câu hỏi trước khi xem bất kỳ secret nào
+### 4.1. Questions Before Inspecting Any Secret
 
-- Có thật sự cần **raw key bytes** để kết luận không? Hầu hết điều tra bắt đầu với **metadata/log references**, không phải bản secret.
-- Chứng cứ nằm ở KMS/HSM, IAM, secret store, process logs hay backup?
-- Ai có quyền hợp lệ để thu, và thao tác có gây thay đổi trạng thái hoặc làm lộ plaintext không?
-- Có thể lấy **provider audit event/opaque key ID/hash của artifact** thay vì ExportKey không?
-- Có dữ liệu của tenant khác bị kéo vào phạm vi thu thập không?
+- Are **raw key bytes** truly needed to conclude? Most investigations start with **metadata/log references**, not secret bytes.
+- Does evidence sit in KMS/HSM, IAM, secret stores, process logs, or backups?
+- Who holds valid authority to collect, and does acquisition alter state or expose plaintext?
+- Can we pull **provider audit events / opaque key IDs / artifact hashes** instead of `ExportKey`?
+- Would collection pull in another tenant's data?
 
-Không thử giải mã dữ liệu khách hàng trên diện rộng chỉ để “xem compromised key có mở được không”. Mọi thử nghiệm phải có **ủy quyền, scope và nhật ký**.
+Never decrypt production customer data wholesale just to "see if the compromised key opens it." Every test requires **authorization, scope, and audit logging**.
 
-### 4.2. Preservation versus containment
+### 4.2. Preservation Versus Containment
 
-Một KMS role đang bị lạm dụng có thể tạo thêm decrypted data trong từng giây. **Tạm khóa grants/credentials** thường cần ưu tiên, song nên ghi nhận **policy/grants state trước và sau** từ nguồn audit khi khả thi. Nếu cần snapshot, không để quy trình chụp chứng cứ kéo dài việc chặn hành vi nguy hiểm.
+An abused KMS role can produce newly decrypted data every second. **Temporarily locking down grants/credentials** usually takes priority, while capturing **before-and-after policy/grant states** from audit sources where feasible. If snapshots are needed, do not let capture procedures prolong active dangerous abuse.
 
-**Destruction key chưa phải bước forensic đầu tiên**. Hủy sớm có thể ngăn khôi phục dữ liệu hoặc mất metadata hữu ích; đồng thời **không thu hồi raw key attacker đã lấy**. Phân biệt disable/revoke, rotate và destroy.
+**Key destruction is not the first forensic step.** Premature destruction can prevent data recovery or lose useful metadata, while **failing to recall raw keys the attacker already took**. Distinguish disable/revoke, rotate, and destroy.
 
-## 5. Nguồn bằng chứng: thu gì, tránh thu gì?
+## 5. Evidence Sources: What to Collect and What to Avoid
 
-| Nguồn | Những gì có thể hữu ích | Hạn chế/cảnh báo |
+| Source | Useful Signals | Limitations / Warnings |
 | --- | --- | --- |
-| **KMS/HSM audit logs** | Key ID, version/resource, operation, principal, thời gian, kết quả, context metadata | Không phải mọi provider ghi mọi output/raw key; log có thể trễ/thiếu |
-| **IAM/STS/identity logs** | Assume role, session issuance, grants, policy modifications, sign-ins | Danh tính token không nhất thiết chỉ ra người thật |
-| **Secret manager** | Secret version access, rotation, policy changes | ReadSecret có thể trả plaintext cho caller; tránh truy vấn thực làm lộ |
-| **Application logs/traces** | Request/tenant/record IDs, permission decisions, correlation IDs | Logs có thể chứa PII hoặc secret; không tin toàn bộ timestamp |
-| **CI/CD & code history** | Secret injection/export, image artifacts, pipeline runs, provenance | Lịch sử Git/artifact còn bản copy dù đã xóa dòng secret |
-| **Endpoint/host** | Process/user/session activity, file accesses, dump metadata | Thu memory/files phải có thẩm quyền và bảo vệ material |
-| **Database/object store** | Key references, encrypted data keys, ciphertext inventory, object versions | Không mặc định tải toàn bộ plaintext data |
-| **PKI/JWKS/truststores** | Issuer, key fingerprints, certificate chains, CRL/OCSP/trust updates | Cache và relying parties có thể chưa áp dụng |
-| **Network/proxy/egress** | Destinations, volume, mTLS identities, unusual data flow | Không mặc định suy ra nội dung nếu encrypted |
-| **Backup/DR** | Old key versions, grants, wrapped DEKs, snapshots và restore test | Backup cũ có thể hồi sinh revoked material/trust |
-| **Third parties** | Partner receipt, API logs, acknowledgement, certificate state | Có độ trễ và khả năng quan sát không đầy đủ |
+| **KMS/HSM audit logs** | Key ID, version/resource, operation, principal, time, outcome, context metadata | Providers may not log outputs/raw keys; logs may lag or miss regions |
+| **IAM/STS/identity logs** | AssumeRole, session issuance, grants, policy changes, sign-ins | Token identity does not automatically identify the human actor |
+| **Secret manager** | Secret version reads, rotations, policy updates | `ReadSecret` may return plaintext to callers; avoid test reads that expose secrets |
+| **Application logs/traces** | Request/tenant/record IDs, permission decisions, correlation IDs | Logs may leak PII or secrets; do not blindly trust timestamps |
+| **CI/CD & code history** | Secret injection/exports, build artifacts, pipeline runs, provenance | Git/artifact history retains copies even after deleting lines |
+| **Endpoint/host** | Process/user/session activity, file access, dump metadata | Memory/file acquisition requires authorization and material protection |
+| **Database/object store** | Key references, encrypted data keys, ciphertext inventory, object versions | Do not pull bulk plaintext data by default |
+| **PKI/JWKS/truststores** | Issuer, key fingerprints, certificate chains, CRL/OCSP/trust updates | Caches and relying parties may lag behind |
+| **Network/proxy/egress** | Destinations, volume, mTLS identities, anomalous data flows | Cannot infer content directly if encrypted |
+| **Backup/DR** | Old key versions, grants, wrapped DEKs, snapshots, restore tests | Old backups can resurrect revoked material/trust |
+| **Third parties** | Partner receipts, API logs, acknowledgments, certificate states | Subject to lag and incomplete visibility |
 
-### 5.1. Tránh tạo thêm bí mật trong quá trình thu thập
+### 5.1. Avoid Generating Extra Secrets During Collection
 
-Không dùng **Decrypt, Unwrap, Sign hoặc ExportKey** chỉ để tạo một sự kiện “kiểm tra” mà không có nhu cầu và phê duyệt. Một thao tác Unwrap được forensic team kích hoạt có thể làm timeline nhiễu và tạo bản DEK mới trong bộ nhớ.
+Never call **Decrypt, Unwrap, Sign, or ExportKey** simply to generate a "test event" without real need and approval. A forensic-triggered Unwrap pollutes the timeline and spawns a new DEK copy in memory.
 
-Khi cần test **principal cũ đã bị chặn**, ưu tiên **negative test có phê duyệt**, dữ liệu test hoặc metadata/permission evaluation theo khả năng provider. Không đưa raw key thật ra terminal để chứng minh nó còn tồn tại.
+To test that **the old principal is blocked**, prefer **approved negative tests**, test data, or metadata/permission evaluation supported by the provider. Never dump a real raw key to a terminal just to verify it still exists.
 
-### 5.2. Các nguồn bằng chứng không có tính tuyệt đối
+### 5.2. Evidence Sources Are Not Absolute
 
-KMS logging thường ghi metadata operation, nhưng **không bảo đảm mọi plaintext được trả ra đã bị attacker tải hay lưu lại**. Network egress logs cho thấy luồng dữ liệu, nhưng không nhất thiết chỉ ra loại plaintext trong kênh TLS. Trái lại, không có egress bất thường **không loại trừ** việc attacker đọc dữ liệu trong cùng tenant/account.
+KMS logging usually records operation metadata, **not guaranteeing whether returned plaintext was downloaded or saved by an attacker**. Network egress logs show transfer flows, not necessarily plaintext inside TLS. Conversely, zero anomalous egress **does not rule out** internal reads within the same tenant/account.
 
-Kết luận cần dựa trên **corroboration giữa nhiều nguồn**, mô tả coverage và khoảng trống quan sát.
+Conclusions require **cross-source corroboration**, explicitly stating coverage and visibility gaps.
 
-## 6. Lập timeline: sự kiện, trạng thái và mức chắc chắn
+## 6. Building Timelines: Events, States, and Certainty
 
-### 6.1. Một timeline forensic có cấu trúc
+### 6.1. A Structured Forensic Timeline
 
 ~~~text
-2026-11-20T01:05:00Z  [CONFIRMED] Role analytics-prod được cấp Unwrap grant mới
-2026-11-20T01:12:00Z  [CONFIRMED] KMS Unwrap thành công với key billing-kek-v3
-2026-11-20T01:15:00Z  [OBSERVED] Ứng dụng đọc 12 record references
-2026-11-20T01:20:00Z  [UNKNOWN]  Chưa có bằng chứng đáng tin về exfiltration
-2026-11-20T01:30:00Z  [CONFIRMED] IR vô hiệu hóa grants và credentials
-2026-11-20T01:34:00Z  [VERIFIED] Negative test không còn Unwrap được
-2026-11-20T02:10:00Z  [OBSERVED] Writers chuyển Encrypt mới sang DEK v2
+2026-11-20T01:05:00Z  [CONFIRMED] Role analytics-prod granted new Unwrap permission
+2026-11-20T01:12:00Z  [CONFIRMED] KMS Unwrap succeeded on key billing-kek-v3
+2026-11-20T01:15:00Z  [OBSERVED] App queried 12 record references
+2026-11-20T01:20:00Z  [UNKNOWN]  No reliable evidence of exfiltration yet
+2026-11-20T01:30:00Z  [CONFIRMED] IR disabled grants and credentials
+2026-11-20T01:34:00Z  [VERIFIED] Negative test confirms Unwrap denied
+2026-11-20T02:10:00Z  [OBSERVED] Writers switched new Encrypt to DEK v2
 ~~~
 
-**Timeline trên là giả định phục vụ học tập, không phải log từ một hệ thống có thật.** Chú ý phân biệt **observed event, confirmed fact, hypothesis và unknown**; “chưa thấy exfiltration” không phải “không có exfiltration”.
+**The timeline above is fictional for study, not logs from a real system.** Distinguish **observed events, confirmed facts, hypotheses, and unknowns**; "no exfiltration seen yet" does not equal "no exfiltration."
 
-### 6.2. Gắn evidence ID cho mỗi mệnh đề
+### 6.2. Attach Evidence IDs to Every Assertion
 
-Mỗi dòng timeline nên tham chiếu đến:
+Each timeline line should reference:
 
-- **evidenceId**: bản trích xuất hoặc artifact nào hỗ trợ?
-- **sourceEventId**: event gốc từ provider, không chỉ log text do app tự tạo.
-- **eventTimeUTC, ingestedAtUTC, collectionTimeUTC** và clock uncertainty.
+- **evidenceId:** which extract or artifact supports it?
+- **sourceEventId:** original provider event, not merely self-logged app text.
+- **eventTimeUTC, ingestedAtUTC, collectionTimeUTC**, plus clock uncertainty.
 - **source system / account / region / log retention window**.
-- **parser/query version** và điều kiện lọc.
-- **confidence & alternative explanations** nếu có.
+- **parser/query version** and filter conditions.
+- **confidence & alternative explanations** if applicable.
 
-Một conclusion có thể được hỗ trợ bởi nhiều artifacts; ghi liên kết rõ. Khi một source được bổ sung hoặc phát hiện không đáng tin, có thể cập nhật kết luận mà không xóa lịch sử reasoning đã được phê duyệt.
+One conclusion may be backed by multiple artifacts; record explicit links. When a source is added or found unreliable, update the conclusion without deleting approved reasoning history.
 
-### 6.3. Điều tra độ lệch đồng hồ và log gaps
+### 6.3. Investigating Clock Skew and Log Gaps
 
-Ví dụ KMS audit ghi event lúc 01:12 UTC, application trace 08:13 giờ địa phương và proxy log nhập hệ thống lúc 01:20 UTC. Không vội kết luận proxy xử lý trễ tám phút; cần chuẩn hóa timezone, kiểm tra **clock offset, ingestion delay, buffering, logging failures và sampling**.
+Suppose KMS audit logs an event at 01:12 UTC, app trace shows 08:13 local time, and proxy logs ingest at 01:20 UTC. Do not jump to "the proxy lagged eight minutes"; normalize timezones first, then inspect **clock offsets, ingestion delays, buffering, logging failures, and sampling**.
 
-Nếu SIEM chỉ giữ log 7 ngày nhưng incident phát hiện sau 30 ngày, ghi rõ **earliest observable event** không phải **actual first malicious event**.
+If the SIEM holds only 7 days of logs while an incident surfaces 30 days later, state explicitly that the **earliest observable event** is not the **actual first malicious event**.
 
-## 7. Forensics cho DEK, KEK và envelope encryption
+## 7. Forensics for DEKs, KEKs, and Envelope Encryption
 
-### 7.1. Quan hệ dữ liệu cần truy vết
+### 7.1. Data Relationships to Trace
 
 ~~~mermaid
 flowchart TB
     E["Evidence: KMS event / secret exposure / IAM change"] --> K["Key ID, material version,<br/>operation, principal, interval"]
     K --> W["KEK reference + wrapped DEK blobs"]
-    W --> D["DEK scope: per record, batch hoặc tenant"]
+    W --> D["DEK scope: per record, batch, or tenant"]
     D --> C["Ciphertext & AAD/context dependencies"]
     C --> B["Backup, object versions, DR replicas"]
     B --> IMP["Data exposure assessment & remediation"]
@@ -236,219 +236,219 @@ flowchart TB
     IR --> IMP
 ~~~
 
-Nếu sự cố ảnh hưởng **raw DEK**, phạm vi trực tiếp là ciphertext được mã hóa dưới DEK ấy. Nếu ảnh hưởng **raw KEK**, cần đi theo **wrapped DEKs** mà attacker có thể tiếp cận. Nếu chỉ lạm dụng KMS Decrypt/Unwrap, cần xem **ciphertext blobs thực tế được gửi**, grants và output đã tới những workloads nào.
+If an incident hits a **raw DEK**, direct scope is ciphertexts encrypted under that DEK. If it hits a **raw KEK**, follow **wrapped DEKs** accessible to the attacker. If only KMS Decrypt/Unwrap was abused, inspect **the exact ciphertext blobs submitted**, grants, and which workloads received outputs.
 
-### 7.2. Không suy luận từ tên alias
+### 7.2. Never Infer from Alias Names
 
-Một alias **billing-current-kek** có thể đã chuyển từ material-v2 sang v3. Trong forensics, không truy vấn chỉ bằng alias hiện tại rồi kết luận những records trong quá khứ dùng v3. Cần:
+An alias `billing-current-kek` may have moved from `material-v2` to `v3`. Never query solely by current alias and conclude past records used `v3`. Instead:
 
-1. Truy vết lịch sử **alias → key resource/material version** theo mốc thời gian.
-2. Kiểm tra **encrypted data key blob metadata** theo provider.
-3. Đối chiếu **key ID/version** được application lưu khi Encrypt/Wrap.
-4. Kiểm kê **rewrap migrations**, retries và một phần dữ liệu chưa chuyển.
-5. Thử **authorized readback** trên mẫu dữ liệu được phép, không dump key.
+1. Trace historical **alias → key resource/material version** mappings over time.
+2. Inspect **encrypted data key blob metadata** per provider.
+3. Cross-check **key ID/version** recorded by applications during Encrypt/Wrap.
+4. Inventory **rewrap migrations**, retries, and partially migrated datasets.
+5. Run **authorized readbacks** on permitted sample data without dumping keys.
 
-### 7.3. Sự khác biệt giữa rewrap và re-encrypt ảnh hưởng forensic
+### 7.3. How Rewrap vs Re-encrypt Affects Forensics
 
 ~~~text
-Trước rotation:
+Before rotation:
   C_old = AEAD_Encrypt(DEK_A, P, nonce_A, AAD)
   W_old = Wrap(KEK_v1, DEK_A)
 
-Sau rewrap:
-  C_old giữ nguyên
+After rewrap:
+  C_old unchanged
   W_new = Wrap(KEK_v2, DEK_A)
 
-Sau re-encrypt:
+After re-encrypt:
   C_new = AEAD_Encrypt(DEK_B, P, nonce_B, AAD_new)
   W_B = Wrap(KEK_active, DEK_B)
 ~~~
 
-Nếu **DEK_A đã lộ**, rewrap W_old sang W_new **không loại bỏ quyền giải mã C_old** của attacker có DEK_A. Nếu **KEK_v1 đã lộ**, rewrap những blobs hiện tại vẫn không thu hồi được bản W_old mà attacker có thể đã sao chép.
+If **DEK_A leaked**, rewrapping `W_old` to `W_new` **does not revoke decryption capability over `C_old`** for an attacker holding `DEK_A`. If **KEK_v1 leaked**, rewrapping current blobs still cannot recall any `W_old` copies the attacker already extracted.
 
-Vì vậy báo cáo phải phân biệt **new-write cutover**, **wrapped DEK migration**, **payload re-encryption**, **historical snapshot remediation** và những gì không thể thu hồi.
+Reports must therefore separate **new-write cutover**, **wrapped DEK migration**, **payload re-encryption**, **historical snapshot remediation**, and what cannot be recalled.
 
-### 7.4. Cần chứng cứ gì khi khẳng định raw key bị lộ?
+### 7.4. What Evidence Is Needed to Claim Raw Key Exposure?
 
-| Tình huống | Có thể xác nhận | Cần điều tra thêm |
+| Scenario | What Can Be Confirmed | Needs Further Investigation |
 | --- | --- | --- |
-| Plaintext DEK trong application log | Một bản DEK tồn tại ở log | Ai có quyền đọc, ai đã đọc, nơi log được export |
-| KMS Decrypt response có thể trả plaintext DEK | API design cho phép workload nhận DEK | Log có operation thành công không, output đi đâu |
-| Wrapped DEK bị lấy từ database | Encrypted key blobs bị tiếp cận | Attacker có KEK/Unwrap permission hoặc lỗi crypto khác không |
-| KEK ở HSM non-exportable | Provider hạn chế raw export theo thiết kế | Admin/API abuse, import/backup provenance, side channels theo threat model |
-| DEK trong memory dump | Secret có trong memory artifact | Dump ai có quyền tải, nơi backup/forensic copy tồn tại |
+| Plaintext DEK in application log | A DEK copy existed in logs | Who had read access, who read it, where logs exported |
+| KMS Decrypt response returns plaintext DEK | API design lets the workload receive DEKs | Did logs show successful ops, and where did outputs go |
+| Wrapped DEK taken from database | Encrypted key blobs accessed | Does attacker have KEK/Unwrap access or another crypto flaw |
+| KEK in non-exportable HSM | Provider restricts raw export by design | Admin/API abuse, import/backup provenance, side channels per threat model |
+| DEK in memory dump | Secret present in memory artifact | Who could download the dump, where backups/forensic copies sit |
 
-**Không nhân bản raw key để so sánh** giữa các environments khi chưa được phê duyệt. Nhiều câu hỏi có thể giải bằng key references, version metadata, controlled equality checks hoặc tài liệu provenance.
+**Never replicate raw keys across environments to compare them** without approval. Many questions resolve via key references, version metadata, controlled equality checks, or provenance documentation.
 
-### 7.5. AEAD nonce reuse là vấn đề khác raw-key theft
+### 7.5. AEAD Nonce Reuse Differs from Raw-Key Theft
 
-Nếu AES-GCM dùng lại nonce dưới cùng DEK, có thể gây tổn hại nghiêm trọng đến confidentiality/integrity theo điều kiện sử dụng, dù **raw DEK chưa từng xuất khỏi hệ thống**. Forensics cần kiểm tra **key identity, nonce allocation, ciphertext metadata, concurrency và usage count**, không chỉ IAM logs.
+If AES-GCM reuses a nonce under the same DEK, confidentiality/integrity can fail severely under operational conditions even though **the raw DEK never left the system**. Forensics must inspect **key identity, nonce allocation, ciphertext metadata, concurrency, and usage counts**, not just IAM logs.
 
-Một phép thống kê nonce collision chỉ có giá trị khi biết **đúng phạm vi DEK**. Hai records dùng cùng nonce nhưng **khác DEK** không tự chứng minh reuse dưới cùng key.
+Nonce collision statistics only mean something within the **exact DEK boundary**. Two records sharing a nonce under **different DEKs** do not prove same-key nonce reuse.
 
-## 8. Forensics cho signing keys, tokens và chữ ký lịch sử
+## 8. Forensics for Signing Keys, Tokens, and Historical Signatures
 
-### 8.1. Private material exposure versus signing oracle
+### 8.1. Private Material Exposure Versus Signing Oracle
 
-| Chứng cứ | Điều có thể kết luận |
+| Evidence | Valid Conclusion |
 | --- | --- |
-| Private signing key xuất hiện ngoài boundary | Rủi ro attacker có thể ký **ngoài** KMS/HSM |
-| KMS Sign call trái phép, private key vẫn non-exportable | Có **unauthorized signing activity**, chưa đủ kết luận raw private material bị lấy |
-| JWT có signature Verify=true nhưng signer không phê duyệt | Chữ ký hợp lệ về toán học, có thể giả mạo qua key/API/trust path |
-| JWKS bị thay public key | Verifier có thể chấp nhận attacker key dù private key gốc chưa lộ |
-| Certificate bị revoke | Chính sách trust thay đổi; có thể vẫn còn caching/offline clients |
+| Private signing key appears outside boundary | Risk attacker can sign **outside** KMS/HSM |
+| Unauthorized KMS Sign call, private key non-exportable | **Unauthorized signing activity**; insufficient to infer raw private material extraction |
+| JWT Verify=true yet signer lacks approval | Mathematically valid signature; potential forgery via key/API/trust path |
+| JWKS public key swapped | Verifier may accept attacker key even if original private key never leaked |
+| Certificate revoked | Trust policy changed; caches/offline clients may remain |
 
-### 8.2. Điều tra chữ ký và key trust
+### 8.2. Investigating Signatures and Key Trust
 
-Đối với một token hoặc chứng từ nghi ngờ:
+For a suspicious token or signed document:
 
-1. Giữ **original signed bytes**, signature bytes và protected header/manifest theo phạm vi được phép.
-2. Xác định **issuer, key ID/version, algorithm, public key fingerprint** từ nguồn tin cậy tại thời điểm.
-3. Kiểm tra **Sign event hoặc signing service audit**: principal, operation time, key, request/document ID và policy decision.
-4. Đối chiếu **business authorization**: lệnh thanh toán, hóa đơn, release approval có thực sự được cấp quyền?
-5. Xem **JWT issuer/audience/exp/nbf**, document domain, certificate KeyUsage/EKU, revocation và token/session state.
-6. Xác minh **relying party có chấp nhận** token/chữ ký hay chỉ có một signature được tạo?
-7. Đối chiếu **trusted timestamp** khi cần xác định chữ ký có thể đã tồn tại trước lúc key bị lộ.
+1. Preserve **original signed bytes**, signature bytes, and protected headers/manifests within authorized scope.
+2. Identify **issuer, key ID/version, algorithm, public key fingerprint** from authoritative sources at that point in time.
+3. Inspect **Sign events or signing service audits**: principal, timestamp, key, request/document ID, and policy decision.
+4. Correlate **business authorization**: was the payment order, invoice, or release actually approved?
+5. Check **JWT issuer/audience/exp/nbf**, document domain, certificate KeyUsage/EKU, revocation, and token/session state.
+6. Verify whether **relying parties accepted** the token/signature or merely that a signature was generated.
+7. Cross-check **trusted timestamps** when determining whether a signature could predate compromise.
 
-**Verify=true không chứng minh sự kiện nghiệp vụ hợp lệ.** Nó chỉ là một kết quả kiểm tra mật mã với public key và message bytes đã chọn.
+**`Verify=true` does not prove a business event was legitimate.** It is solely a cryptographic check over chosen message bytes against a chosen public key.
 
-### 8.3. Timestamp trong signed payload không phải trusted timestamp
+### 8.3. A Timestamp Inside a Signed Payload Is Not a Trusted Timestamp
 
-Nếu attacker có raw private key, họ có thể tạo chữ ký cho message ghi **signedAt là một ngày trong quá khứ**. Điều đó không chứng minh chữ ký thực sự được tạo ngày ấy. Với chữ ký có yêu cầu bằng chứng dài hạn, có thể cần **timestamp authority, revocation evidence, audit logs bất biến và quy trình pháp lý** tương ứng.
+If an attacker holds the raw private key, they can sign a message claiming **`signedAt` was a date in the past**. That does not prove the signature was actually produced on that date. Long-lived evidentiary signatures may require **timestamp authorities, revocation evidence, immutable audit logs, and legal processes**.
 
-Không tự kết luận mọi chữ ký v1 trước ngày compromise đều giả, cũng không chấp nhận mọi chữ ký v1 chỉ vì public Verify thành công.
+Neither assume all v1 signatures prior to compromise date are forged, nor trust every v1 signature merely because public verification passes.
 
-### 8.4. Phạm vi consumers và cache
+### 8.4. Consumer Scope and Caches
 
-Key rotation có thể tạo public-v2 trong JWKS, nhưng một verifier còn **cache public-v1** hoặc không kiểm tra revocation vẫn có thể nhận token v1. Điều tra phải thống kê:
+Key rotation can publish `public-v2` in JWKS, yet a verifier still **caching `public-v1`** or skipping revocation checks will still accept `v1` tokens. Investigate:
 
-- Những **issuer/clients/regions/partners** nào tin key-v1?
-- Mốc **last fetch, cache expiry, JWKS/CRL/OCSP update** và cấu hình client?
-- Có **key ID collision/algorithm confusion** giữa các issuers không?
-- Revoke trust đã có **negative-test evidence** trên các đường thực tế chưa?
+- Which **issuers/clients/regions/partners** trusted `key-v1`?
+- **Last fetch, cache expiry, JWKS/CRL/OCSP update** times and client settings?
+- Any **key ID collision/algorithm confusion** across issuers?
+- Is there **negative-test evidence** verifying trust revocation across live paths?
 
-### 8.5. HMAC forensics khác chữ ký số
+### 8.5. HMAC Forensics Differs from Digital Signatures
 
-Nếu webhook HMAC key được chia sẻ giữa hai tổ chức, **bất kỳ bên nào biết secret đều có thể tạo tag đúng**. Một HMAC hợp lệ **không quy trách nhiệm được chỉ từ tag**. Phải đối chiếu ingress logs, mTLS identities, business state, distribution history, timestamps và replay protection.
+If a webhook HMAC key is shared between two organizations, **either party holding the secret can produce valid tags**. A valid HMAC **cannot attribute origin from the tag alone**. Correlate ingress logs, mTLS identities, business state, secret distribution history, timestamps, and replay protections.
 
-## 9. Forensics cho KMS/HSM, IAM và secret manager
+## 9. Forensics for KMS/HSM, IAM, and Secret Managers
 
-### 9.1. Bốn bảng thông tin cần đối chiếu
+### 9.1. Four Tables to Correlate
 
-| Nhóm | Các trường trọng yếu |
+| Group | Critical Fields |
 | --- | --- |
 | **Identity** | Principal/session, account/region, source identity, authentication method |
-| **Permission** | Role/grant/policy trước-sau sự cố, key resource, operations được phép |
+| **Permission** | Pre/post-incident roles/grants/policies, key resources, allowed operations |
 | **Operation** | Timestamp, event ID, key ID, Wrap/Unwrap/Decrypt/Sign/Export, result |
 | **Asset** | Ciphertext/data reference, signed object, tenant, key material version |
 
-Lập join bằng **correlation/request ID hoặc những khóa kết nối được xác minh**. Nếu ứng dụng không ghi mapping event → record, không tự điền “tenant A” từ một context string client có thể thao túng.
+Join via **verified correlation/request IDs or validated linking keys**. If applications do not record event → record mappings, never backfill `"tenant A"` from a client-manipulable context string.
 
-### 9.2. Những điều audit KMS thường không trả lời trực tiếp
+### 9.2. Things KMS Audits Usually Do Not Answer Directly
 
-- Plaintext DEK **có được attacker lưu lại** không?
-- Một Sign call **có được relying party chấp nhận** hay không?
-- Mọi bản sao secret ở **memory, disk, backups và đối tác** đã được phát hiện chưa?
-- Đã có exploit **ngoài con đường KMS** hay chưa?
-- Public trust change có được mọi client áp dụng ngay không?
+- Did the attacker **save the plaintext DEK**?
+- Was a Sign call **accepted by a relying party**?
+- Were all secret copies across **memory, disk, backups, and partners** found?
+- Were there exploits **outside the KMS path**?
+- Did all clients immediately apply public trust updates?
 
-Vì vậy kết luận “không thấy event ExportKey” không tự đủ để chứng minh **private key chắc chắn chưa từng rời mọi boundary**, nhất là khi key được sinh/import hoặc backup bằng đường khác.
+Hence "saw no `ExportKey` event" does not prove **the private key never left any boundary**, especially if generated/imported or backed up via another mechanism.
 
-### 9.3. Admin/policy tampering
+### 9.3. Admin/Policy Tampering
 
-Nếu key-admin principal bị chiếm, điều tra lịch sử **CreateKey, ImportKey, Grant, RevokeGrant, DisableKey, ScheduleDeletion, UpdatePolicy và alias changes** tùy API provider. Một thao tác đổi quyền có thể khiến Sign/Decrypt xảy ra sau đó với principal trước đây không được phép.
+When a key-admin principal is compromised, inspect histories of **CreateKey, ImportKey, Grant, RevokeGrant, DisableKey, ScheduleDeletion, UpdatePolicy, and alias changes** per provider API. A policy/grant edit can enable later Sign/Decrypt calls by previously unauthorized principals.
 
-Giữ **policy snapshots trước/sau**, nhưng tránh ghi raw key material hoặc credential vào report. Không dùng một **live current-policy snapshot** làm chứng cứ duy nhất về policy đã tồn tại ở thời điểm trước.
+Preserve **before/after policy snapshots** without logging raw key material or credentials. Never rely on a **live current-policy snapshot** as sole proof of historical policy state.
 
-### 9.4. Secret manager access
+### 9.4. Secret Manager Access
 
-ReadSecret thường khác KMS Sign: nó có thể **trả toàn bộ plaintext secret** cho client. Forensics cần xem **secret version, consumer identity, retrieval time, replication/caching, secret rotation và logging**.
+`ReadSecret` typically differs from KMS Sign: it can **return the entire plaintext secret** to the client. Forensics must examine **secret version, consumer identity, retrieval timestamp, replication/caching, secret rotation, and audit logging**.
 
-Nếu một secret đã được đọc trái phép, revoke quyền ReadSecret có thể ngăn lần đọc tiếp nhưng **không xóa bản plaintext đã nhận**. Phải đánh giá rotation và mọi application dùng secret ấy.
+If a secret was read without authorization, revoking `ReadSecret` blocks future reads without **erasing already-retrieved plaintext**. Evaluate rotation and every application consuming that secret.
 
-## 10. Phân tích exfiltration và giới hạn khả năng quan sát
+## 10. Exfiltration Analysis and Observability Limits
 
-### 10.1. Tìm các dấu hiệu phù hợp
+### 10.1. Looking for Consistent Indicators
 
-Đối với endpoint có thể nhận DEK/plaintext:
+For endpoints able to receive DEKs/plaintext:
 
-- Tương quan **thành công của Unwrap/Decrypt** với data read/export từ ứng dụng.
-- Kiểm tra audit của **object store, database, file shares, backup exports**.
-- Đối chiếu network egress destination, DNS/proxy và lượng truyền, nếu có và được phép.
-- Kiểm tra **process crash dumps, debug logs, tracing collectors và CI artifacts** nhận bản sao.
-- Xem **đường truy cập nội bộ** giữa accounts/regions/containers, không chỉ public internet.
-- Xác định **logging/telemetry gaps, retention và network visibility**.
+- Correlate **successful Unwrap/Decrypt** with application data reads/exports.
+- Check audits of **object stores, databases, file shares, and backup exports**.
+- Cross-check network egress destinations, DNS/proxy logs, and transfer volumes where available and permitted.
+- Inspect **process crash dumps, debug logs, tracing collectors, and CI artifacts** receiving copies.
+- Check **internal lateral paths** across accounts/regions/containers, not only public internet egress.
+- Identify **logging/telemetry gaps, retention, and network visibility**.
 
-### 10.2. Từ volume tới kết luận
+### 10.2. From Volume to Conclusions
 
-Một egress burst 10 GiB không tự chứng minh 10 GiB plaintext đã bị lấy; có thể là ciphertext backup hợp lệ hoặc traffic khác. Một Decrypt thành công không tự chứng minh user trái phép đã đọc dữ liệu. Ngược lại, một attacker có thể lấy secret nhỏ như **32-byte DEK** rồi tải ciphertext ở nguồn khác, nên chỉ nhìn volume mạng sẽ bỏ sót rủi ro.
+A 10 GiB egress burst does not prove 10 GiB of plaintext left; it could be a legitimate ciphertext backup or unrelated traffic. A successful Decrypt does not prove an unauthorized user read data. Conversely, an attacker can exfiltrate a tiny secret like a **32-byte DEK** and collect ciphertexts elsewhere, so watching bandwidth alone misses risk.
 
-Nên trình bày:
+Report separately:
 
-- **Observed:** Dữ liệu được đo/log với source.
-- **Inferred:** Phỏng đoán có lý do dựa trên nhiều quan sát.
-- **Unverified:** Cần dữ liệu bổ sung nhưng chưa có.
-- **Residual:** Tác động có thể vẫn tồn tại ngay cả sau remediation.
+- **Observed:** directly measured/logged facts with source.
+- **Inferred:** reasoned inference backed by multiple observations.
+- **Unverified:** needs additional evidence not yet obtained.
+- **Residual:** impact that can persist even after remediation.
 
-### 10.3. Đừng tạo thêm exfiltration bằng quá trình điều tra
+### 10.3. Do Not Cause New Exfiltration During Investigation
 
-Không tải toàn bộ production database, decrypted records hoặc raw keys về laptop để “test impact” nếu có thể dùng **metadata, controlled queries hoặc môi trường forensic cách ly**. Khi cần dữ liệu mẫu, phải có phê duyệt, phân loại và cơ chế bảo vệ tương ứng.
+Do not download entire production databases, decrypted records, or raw keys onto laptops to "test impact" when **metadata, controlled queries, or isolated forensic environments** suffice. When sample data is necessary, enforce approval, classification, and protective controls.
 
-## 11. Quy trình thực hành forensic theo từng pha
+## 11. Phased Forensic Execution Workflow
 
-### Pha A — Tiếp nhận và ổn định
+### Phase A — Intake and Stabilization
 
-1. Tạo **incident ID**, xác định IR commander, key/data owners và kênh liên lạc bảo mật.
-2. Viết **initial hypothesis** kèm mức độ chắc chắn; không mặc định key bytes đã lộ.
-3. Xác định rủi ro đang hoạt động: token/grant bị chiếm, signer đang tạo giả mạo, logs tiếp tục chứa secret?
-4. Quyết định **containment và evidence preservation** với người có thẩm quyền.
-5. Ghi nhận trạng thái key/IAM/trust trước-sau thay đổi bằng nguồn audit được bảo vệ.
+1. Create **incident ID**; designate IR commander, key/data owners, and secure communications channel.
+2. State **initial hypothesis** with confidence level; do not assume key bytes leaked by default.
+3. Identify active ongoing risks: compromised tokens/grants, active unauthorized signer, logs still printing secrets?
+4. Decide **containment vs evidence preservation** with authorized leads.
+5. Capture before/after key/IAM/trust states using protected audit sources.
 
-### Pha B — Thu thập đúng phạm vi
+### Phase B — Scoped Acquisition
 
-1. Chốt key ID/material version, algorithm, key usage, accounts/regions và khoảng thời gian.
-2. Thu **KMS/HSM events** cùng IAM grant/session/policy history.
-3. Thu **application and storage access metadata**, correlation IDs và phiên bản deploy.
-4. Thu **PKI/JWKS/secret manager history** nếu loại khóa liên quan.
-5. Lập evidence register với hash, provenance, collector và access restrictions.
-6. Ghi những **nguồn không thể thu** do retention, quyền hoặc hệ thống không hỗ trợ.
+1. Lock down exact key ID/material version, algorithm, key usage, accounts/regions, and timeframe.
+2. Acquire **KMS/HSM events** alongside IAM grant/session/policy history.
+3. Acquire **application and storage access metadata**, correlation IDs, and deployment versions.
+4. Acquire **PKI/JWKS/secret manager history** if applicable to the key type.
+5. Build an evidence register with hashes, provenance, collector, and access limits.
+6. Document **uncollectible sources** caused by retention, permissions, or platform limits.
 
-### Pha C — Tái dựng
+### Phase C — Reconstruction
 
-1. Chuẩn hóa timestamp/UTC, sự lệch clock và event ingestion delays.
-2. Lập timeline về **who could**, **who called**, **what succeeded** và **what was accessed**.
-3. Join KMS operations với data/ciphertext records theo **verified references**, không đoán theo tên alias.
-4. Kiểm tra alternate explanations: migration job hợp lệ, rotation bình thường, backup/DR task, log duplication.
-5. Tính **blast radius tối đa có cơ sở** và **impact quan sát được**, trình bày hai số/phạm vi riêng.
-6. Peer review các kết luận quan trọng với IR, key owner và data owner.
+1. Normalize timestamps/UTC, clock skew, and event ingestion delays.
+2. Build timelines for **who could**, **who called**, **what succeeded**, and **what was accessed**.
+3. Join KMS operations to data/ciphertext records via **verified references**, not alias guesses.
+4. Check benign explanations: scheduled migration jobs, routine rotation, backup/DR runs, log retries.
+5. Compute **plausible upper-bound blast radius** and **observed impact**, reporting both separately.
+6. Peer-review key findings with IR, key owners, and data owners.
 
-### Pha D — Chữa lỗi và xác minh
+### Phase D — Remediation and Verification
 
-1. Thu hồi credential/grant/role hoặc trust bị lạm dụng.
-2. Sinh key material mới khi cần, xác định đúng **purpose và boundary**.
-3. Rewrap hoặc re-encrypt **đúng mục tiêu**, migrate với readback và policy authorization.
-4. Phân phối trusted public keys/revocation tới relying parties; theo dõi cache và offline clients.
-5. Chạy **negative tests, affected data readback và DR restore drills**.
-6. Đối soát **actual key state** tại KMS/HSM, không chỉ dashboard/application config.
+1. Revoke abused credentials/grants/roles or trust anchors.
+2. Generate new key material where needed with correct **purpose and boundaries**.
+3. Perform **targeted** rewrapping or re-encryption, migrating with readbacks and policy checks.
+4. Distribute trusted public keys/revocations to relying parties; monitor caches and offline clients.
+5. Execute **negative tests, affected-data readbacks, and DR restore drills**.
+6. Reconcile **actual key state** at KMS/HSM rather than dashboards/app config alone.
 
-### Pha E — Báo cáo và đóng hồ sơ
+### Phase E — Reporting and Closure
 
-1. Ghi **những điều confirmed, probable, possible và unknown**.
-2. Ghi timeline, evidence IDs, confidence, alternative explanations và root causes.
-3. Tách **containment completed**, **key replacement completed** và **data/trust remediation completed**.
-4. Xác định **thông tin còn thiếu, residual risk, owners và thời hạn theo dõi**.
-5. Review, phê duyệt, lưu hồ sơ theo policy; chỉ đóng incident theo tiêu chí đã đặt.
+1. Record **confirmed, probable, possible, and unknown** findings.
+2. Document timeline, evidence IDs, confidence, alternative hypotheses, and root causes.
+3. Separate **containment completed**, **key replacement completed**, and **data/trust remediation completed**.
+4. List **gaps, residual risks, owners, and monitoring deadlines**.
+5. Review, approve, and archive per policy; close only when defined closure criteria are met.
 
 ~~~mermaid
 flowchart TD
-    A["Alert/incident intake"] --> B{"Đang có nguy cơ<br/>tiếp diễn?"}
-    B -->|"Có"| C["IR containment<br/>revoke grants / block Sign/Unwrap"]
-    B -->|"Không rõ"| D["Preserve available evidence<br/>record uncertainty"]
+    A["Alert/incident intake"] --> B{"Ongoing active<br/>risk?"}
+    B -->|"Yes"| C["IR containment<br/>revoke grants / block Sign/Unwrap"]
+    B -->|"Unclear"| D["Preserve available evidence<br/>record uncertainty"]
     C --> D
     D --> E["Acquire KMS/IAM/app/PKI/storage<br/>metadata & protected artifacts"]
     E --> F["Chain of custody, hashes,<br/>UTC timeline, source coverage"]
     F --> G["Join key versions + operations<br/>to ciphertext/signatures/tenants"]
-    G --> H{"Raw-key exposure,<br/>API abuse hay trust tampering?"}
+    G --> H{"Raw-key exposure,<br/>API abuse, or trust tampering?"}
     H -->|"Raw material"| I["Replacement + data/key material review"]
     H -->|"API abuse"| J["Permission remediation + output review"]
     H -->|"Trust substitution"| K["Restore trust + verifier updates"]
@@ -458,14 +458,14 @@ flowchart TD
     L --> M["Evidence-backed report<br/>owner approval / follow-up"]
 ~~~
 
-**Không xem sơ đồ là quyền tự động phá hủy key hoặc tắt service.** Các hành động thật cần chính sách, trách nhiệm và thẩm quyền tương ứng.
+**Never treat this diagram as automatic permission to destroy keys or shut down services.** Real actions require corresponding policies, accountability, and approvals.
 
-## 12. Mẫu evidence ledger và chain of custody
+## 12. Evidence Ledger and Chain-of-Custody Templates
 
-### 12.1. Schema record minh họa
+### 12.1. Illustrative Record Schema
 
 ~~~yaml
-# Ví dụ metadata, KHÔNG chứa raw key hoặc bí mật điều tra.
+# Metadata example; MUST NOT contain raw keys or investigative secrets.
 caseId: INC-KEY-2026-042
 evidenceId: EV-018
 evidenceType: KMS_AUDIT_EXPORT
@@ -496,9 +496,9 @@ analysis:
   notes: "Coverage and gaps recorded separately"
 ~~~
 
-Đây là **mẫu tổ chức nội bộ**, không phải chuẩn pháp lý/chứng nhận chung. Cần hiện thực integrity controls ở kho evidence được phê duyệt; viết **originalImmutable=true** trong YAML mà không có cơ chế bảo vệ thực tế **không làm dữ liệu bất biến**.
+This is an **internal organizational template**, not a universal legal/certification standard. Enforce real integrity controls inside the approved evidence vault; merely writing `originalImmutable=true` in YAML **does not make data immutable**.
 
-### 12.2. Một sự kiện truy cập evidence
+### 12.2. An Evidence Access Entry
 
 ~~~text
 case=INC-KEY-2026-042
@@ -511,23 +511,23 @@ approval=CASE-APPROVAL-017
 result=ALLOW
 ~~~
 
-Đừng lưu **access tokens, HSM PIN, decrypted DEK, session cookies hoặc raw credentials** trong ledger. Những references có thể liên kết đến dữ liệu nhạy cảm cũng cần quyền đọc theo vai trò.
+Never store **access tokens, HSM PINs, decrypted DEKs, session cookies, or raw credentials** inside the ledger. References linking to sensitive payloads also require role-based read controls.
 
-### 12.3. Integrity hash không phải authentication
+### 12.3. An Integrity Hash Is Not Authentication
 
-SHA-256 của artifact giúp phát hiện thay đổi nếu so sánh với hash được giữ trong **hệ thống đáng tin cậy**. Hash **không chứng minh collector là ai, log là thật, clock là chính xác hay artifact hợp lệ về pháp lý**. Khi cần tính xác thực nguồn có thể dùng **digitally signed evidence manifest**, attestations hoặc nền tảng log có integrity guarantees phù hợp, kèm verification policy.
+An artifact's SHA-256 detects tampering when checked against a hash stored in a **trusted system**. Hashing alone **does not prove who collected it, whether the log is truthful, whether clocks were accurate, or legal admissibility**. When origin authenticity is needed, use **digitally signed evidence manifests**, attestations, or log platforms offering integrity guarantees paired with verification policies.
 
-Không tự ký một file bằng private key bất kỳ rồi kết luận đó là bằng chứng đáng tin: public verification key, người ký, phạm vi ký và thời điểm phải được xác thực từ **trust source độc lập**.
+Never self-sign a file with an arbitrary private key and treat it as trustworthy proof: public verification keys, signer identity, signing scope, and timestamps must validate against an **independent trust source**.
 
-## 13. Java 17: sắp xếp timeline và phân loại audit events không lộ khóa
+## 13. Java 17: Ordering Timelines and Classifying Audit Events Without Leaking Keys
 
-Đoạn mã minh họa này dùng **dữ liệu synthetic** đã được giảm nhạy cảm. Nó:
+This snippet uses sanitized **synthetic data**. It:
 
-- Kiểm tra mỗi sự kiện có **event ID, key ID, principal, operation, result và Instant UTC**.
-- Sắp xếp timeline theo thời gian và event ID để có thứ tự ổn định khi timestamp bằng nhau.
-- Đánh dấu những **operation thành công có nguy cơ** để IR review.
-- Không suy luận **raw KEK/private key bị xuất** chỉ vì có Decrypt/Sign.
-- Không xuất raw key, DEK, plaintext, token hay key bytes.
+- Validates each event carries **event ID, key ID, principal, operation, outcome, and UTC Instant**.
+- Sorts the timeline by timestamp and event ID for deterministic ordering on equal timestamps.
+- Flags **risky successful operations** for IR review.
+- Avoids inferring **raw KEK/private key export** merely from Decrypt/Sign.
+- Never prints raw keys, DEKs, plaintext, tokens, or key bytes.
 
 ~~~java
 import java.time.Instant;
@@ -633,7 +633,7 @@ public final class KeyForensicTimelineDemo {
 }
 ~~~
 
-Ví dụ đầu ra rút gọn:
+Abbreviated sample output:
 
 ~~~text
 2026-11-20T01:12:00Z | ev-01 | UNWRAP | SUCCESS | REVIEW_OUTPUT_AND_AUTHORIZATION
@@ -641,24 +641,24 @@ Ví dụ đầu ra rút gọn:
 2026-11-20T01:30:00Z | ev-03 | REVOKE_GRANT | SUCCESS | NO_SUCCESSFUL_CRYPTO_ACTION_IN_THIS_EVENT
 ~~~
 
-### 13.1. Giới hạn về độ tin cậy của ví dụ
+### 13.1. Trust Limitations of the Example
 
-1. **Code không truy cập KMS, IAM hay incident files thật**. AuditEvent phải đến từ **export đã được kiểm chứng**, không tin JSON tự khai từ client.
-2. **Thành công của Unwrap** chỉ khiến việc xem output/authorization cần ưu tiên; **không xác nhận raw KEK đã lộ**.
-3. **KMS Denied event** không đủ chứng minh không có operation thành công ở nguồn khác hoặc thời điểm khác.
-4. Thứ tự event dựa trên **reported timestamps**; chưa điều chỉnh clock drift hoặc event-time ambiguity.
-5. **Giá trị key ID, principal và event ID** có thể chứa metadata nhạy cảm và cần kiểm soát trong báo cáo.
-6. **Các nguồn logs có thể bị trùng hoặc mất**; deduplication chỉ theo event ID khi biết phạm vi uniqueness thật.
-7. **Outcome ERROR** có thể vẫn có side effect ở backend tùy API; cần tra semantics provider, không coi mọi ERROR là không có thay đổi.
-8. Chưa có **chain-of-custody storage, hashing, access review, peer approval hoặc signature verification**.
+1. **The code accesses no real KMS, IAM, or incident files.** `AuditEvent` records must originate from **verified exports**, never unverified client-supplied JSON.
+2. **Unwrap success** only prioritizes inspecting outputs/authorization; **it does not confirm raw KEK leakage**.
+3. **A KMS Denied event** does not prove no successful operations happened at other sources or times.
+4. Event ordering relies on **reported timestamps**, without compensating for clock drift or event-time ambiguity.
+5. **Key IDs, principals, and event IDs** can still carry sensitive metadata needing access control in reports.
+6. **Log sources can duplicate or drop events**; deduplicate by event ID only when actual uniqueness scope is known.
+7. **`Outcome.ERROR`** may still trigger backend side effects depending on the API; check provider semantics rather than assuming ERROR means no state change.
+8. **Chain-of-custody storage, hashing, access reviews, peer approvals, and signature verification** are omitted here.
 
-### 13.2. Khả năng tái lập kết quả
+### 13.2. Reproducibility
 
-Trong thực tế, giữ bản evidence gốc, ghi **parser version, query filters, event coverage** và tạo **working copy** có metadata reduction. Khi reviewer chạy lại cùng parser với cùng input đã bảo toàn, kết quả nên thống nhất; nếu khác, phải ghi lý do và không sửa dữ liệu gốc để khớp giả thuyết.
+In practice, preserve the original evidence, record **parser version, query filters, and event coverage**, and work on metadata-reduced **working copies**. When reviewers re-run the same parser over preserved inputs, outputs should match; any divergence must be explained rather than editing originals to match a hypothesis.
 
-## 14. Java 17: tạo SHA-256 integrity record cho artifact đã được phép thu
+## 14. Java 17: Creating a SHA-256 Integrity Record for Authorized Artifacts
 
-Đây là ví dụ **tính fingerprint của artifact**, không phải tính hash của private key để dò hoặc trích xuất key. Nó giả định **bên thu đã có artifact được phép xử lý** và đã kiểm soát nơi lưu trữ.
+This example computes an **artifact fingerprint**, not hashing a private key for probing or extraction. It assumes **the collector already holds an authorized artifact** with controlled storage.
 
 ~~~java
 import java.io.IOException;
@@ -686,21 +686,21 @@ public final class ForensicArtifactDigest {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- Function **không mở file tùy ý, không export keys và không upload dữ liệu**. Caller chịu trách nhiệm lấy artifact từ nguồn được phê duyệt.
-- Hash phải đi cùng **artifact identity, size, collector, collection time, access logs và storage integrity**.
-- Một digest trùng nhau hỗ trợ khẳng định **hai streams bytes giống nhau dưới SHA-256**, không chứng minh source artifact là sự thật.
-- Nếu artifact chứa raw secrets, **quyền giữ và truy cập artifact vẫn rất nhạy cảm**, dù digest bản thân không phải plaintext key.
-- Không hiển thị nội dung artifact trong log, và không tái sử dụng dòng hash làm bằng chứng nguồn gốc độc lập khi không có trust.
+- The function **opens no arbitrary files, exports no keys, and uploads no data**. Callers must obtain artifacts from approved sources.
+- The hash must accompany **artifact identity, size, collector, collection time, access logs, and storage integrity**.
+- Matching digests indicate **two byte streams match under SHA-256**, not that the source artifact itself is truthful.
+- If an artifact holds raw secrets, **holding and accessing it remains highly sensitive**, even though the digest itself is not a plaintext key.
+- Never print artifact payloads in logs, and never reuse hashes alone as independent origin proof without trust.
 
-## 15. Correlation và suy luận nhân quả: những bẫy khó thấy
+## 15. Correlation and Causal Inference: Subtle Pitfalls
 
-Forensics không chỉ là sắp xếp các dòng log. **KMS audit, application trace, network telemetry và storage events** có semantics riêng, đôi khi có độ trễ hoặc duplicate. Join sai có thể dẫn đến báo nhầm tenant, nhầm dữ liệu hoặc nhầm attacker.
+Forensics goes beyond sorting log lines. **KMS audits, application traces, network telemetry, and storage events** have distinct semantics, lags, and duplicates. Bad joins lead to blaming the wrong tenant, wrong data, or wrong actor.
 
-### 15.1. Thiết lập các liên kết có chứng cứ
+### 15.1. Establishing Evidenced Links
 
-Ví dụ một ứng dụng ghi:
+Suppose an application logs:
 
 ~~~text
 traceId=trace-1001
@@ -712,7 +712,7 @@ kmsRequestId=kms-2026-0123
 result=UNWRAP_SUCCEEDED
 ~~~
 
-Và audit KMS ghi:
+And KMS audit records:
 
 ~~~text
 eventId=kms-2026-0123
@@ -722,240 +722,240 @@ operation=Unwrap
 result=SUCCESS
 ~~~
 
-Khi **kmsRequestId** thật sự là định danh provider/trace được kiểm tra, tương quan có thể đáng tin hơn việc join theo timestamp gần nhất. Nhưng một trường tenantId **do client tự nhập** vẫn chưa chứng minh bản ghi thuộc tenant đó; phải kiểm tra **data ownership từ nguồn độc lập**.
+When **`kmsRequestId`** is a genuine, verified provider/trace ID, correlation is far more reliable than nearest-timestamp joins. Still, a **client-supplied `tenantId`** does not prove record ownership; verify **data ownership from an independent source**.
 
-### 15.2. Các nguồn có thể không độc lập
+### 15.2. Sources May Not Be Independent
 
-Hai logs cùng được sinh từ một application đã bị chiếm **không nhất thiết là hai bằng chứng độc lập**. Nếu attacker có quyền sửa app logs, nhiều dòng tương tự vẫn có thể mang cùng nguồn giả. Cần ưu tiên **provider-side audit, externally protected collector, immutable event storage hoặc cross-system traces** theo threat model.
+Two logs emitted by the same compromised application **are not independent corroboration**. If an attacker can alter app logs, multiple matching lines can reflect one forged source. Prefer **provider-side audits, externally protected collectors, immutable event storage, or cross-system traces** per threat model.
 
-### 15.3. Tương quan không chứng minh ý định
+### 15.3. Correlation Does Not Prove Intent
 
-Một KMS Decrypt và một database read cùng xảy ra trong một phút **không tự chứng minh dữ liệu đã bị exfiltrate**. Có thể là một backup job hợp lệ. Forensics cần:
+A KMS Decrypt and a database read occurring within the same minute **do not automatically prove data exfiltration**. It could be a legitimate backup job. Forensics should:
 
-1. Kiểm tra identity, job schedule, change request và expected service behavior.
-2. Đối chiếu source event IDs và routing.
-3. Phân biệt accesses được policy cho phép với **hành vi nghiệp vụ trái phép dù IAM Allow**.
-4. Ghi mức chắc chắn, không ép mọi event vào một câu chuyện tấn công duy nhất.
+1. Verify identity, job schedule, change tickets, and expected service behavior.
+2. Cross-check source event IDs and routing.
+3. Distinguish policy-permitted accesses from **unauthorized business behavior even under IAM Allow**.
+4. Record confidence rather than forcing every event into one attack narrative.
 
-### 15.4. Thiếu log không có nghĩa không có sự kiện
+### 15.4. Missing Logs Do Not Mean No Event Occurred
 
-Nguyên nhân log thiếu có thể là **sampling, mất kết nối, log retention, API không hỗ trợ logging, policy cố tình tắt hoặc attacker xóa/sửa logs**. Báo cáo nên nêu **coverage window** và **known gaps** trước mỗi kết luận phủ định.
+Missing logs can stem from **sampling, outages, retention limits, unlogged APIs, deliberately disabled policies, or attacker tampering**. Reports should state the **coverage window** and **known gaps** ahead of every negative statement.
 
-Ví dụ viết phù hợp: “Không tìm thấy thành công của Unwrap trong các KMS audit records đã thu cho account A, region B, từ T1–T2; không có coverage cho endpoint C trước T1.” Không viết “Không có bất kỳ ai giải bọc khóa” nếu bằng chứng chỉ bao phủ một phần hệ thống.
+Appropriate phrasing: "No successful Unwrap events were found in the collected KMS audit records for account A, region B, from T1–T2; endpoint C lacks coverage before T1." Never write "nobody ever unwrapped the key" when evidence covers only part of the environment.
 
-## 16. Containment và remediation phải để lại bằng chứng riêng
+## 16. Containment and Remediation Must Leave Their Own Evidence
 
-Một phần quan trọng của forensic sau compromise là chứng minh các biện pháp phòng vệ **đã có hiệu lực thực tế**.
+A major part of post-compromise forensics is proving defensive actions **actually took effect**.
 
-### 16.1. Tách các loại completion
+### 16.1. Separate Completion Milestones
 
-| Mốc | Điều cần chứng minh |
+| Milestone | What Must Be Proven |
 | --- | --- |
-| **Containment complete** | Principal/đường API nguy hiểm đã bị chặn theo scope |
-| **Key replacement complete** | Vật liệu mới được tạo đúng boundary và được dùng cho operation mới |
-| **Trust update complete** | Relying parties áp dụng key/trust/revocation policy mới |
-| **Data migration complete** | Các records còn cần đã được rewrap hoặc re-encrypt theo mục tiêu |
-| **Recovery validated** | Backup/DR restore được dữ liệu hợp lệ, không hồi sinh revoked grants |
-| **Forensic review complete** | Timeline, scope, gaps và confidence được review/phê duyệt |
-| **Incident closure** | Residual risk, nghĩa vụ theo dõi/thông báo và owners đã được chấp thuận |
+| **Containment complete** | Compromised principals/API paths blocked within scope |
+| **Key replacement complete** | Fresh material generated in proper boundary and used for new operations |
+| **Trust update complete** | Relying parties apply new keys/trust/revocation policies |
+| **Data migration complete** | Required records rewrapped or re-encrypted per target plan |
+| **Recovery validated** | Backups/DR restore valid data without resurrecting revoked grants |
+| **Forensic review complete** | Timeline, scope, gaps, and confidence reviewed and approved |
+| **Incident closure** | Residual risk, monitoring/notification duties, and owners accepted |
 
-Không gộp tất cả thành trạng thái **ROTATED**. Ví dụ key-v2 đã được tạo nhưng một signer ở region khác vẫn ký v1; hoặc application đã re-encrypt production nhưng backup vẫn giữ ciphertext/DEK cũ.
+Never merge all of these into one `ROTATED` status. For example, `key-v2` may exist while another region's signer still uses `v1`, or production re-encrypted while backups still hold old ciphertexts/DEKs.
 
-### 16.2. Những kiểm chứng cần ưu tiên
+### 16.2. Priority Verifications
 
-- **KMS/IAM negative test:** Principal cũ có còn Sign/Unwrap/Decrypt không?
-- **Actual key usage:** Có event Sign/Wrap/Encrypt mới bằng key-v1 sau cutover không?
-- **Ciphertext readback:** Dữ liệu migration mở được bằng key version/AAD mới không?
-- **Integrity:** AEAD authentication failures có tăng không, có mismatch metadata/ciphertext?
-- **JWKS/PKI trust:** Verifiers ở các regions/partners có còn chấp nhận key bị revoked trái policy không?
-- **DR:** Restore snapshot cũ có làm sống lại grant/trust bị thu hồi không?
-- **Root-cause regression:** Secret logger, CI artifact export hoặc authorization bug đã được sửa và test chưa?
+- **KMS/IAM negative test:** can the old principal still Sign/Unwrap/Decrypt?
+- **Actual key usage:** are any new Sign/Wrap/Encrypt events firing under `key-v1` post-cutover?
+- **Ciphertext readback:** does migrated data decrypt under the new key version and AAD?
+- **Integrity:** did AEAD auth failures rise, or are metadata/ciphertexts mismatched?
+- **JWKS/PKI trust:** do verifiers across regions/partners still accept keys revoked against policy?
+- **DR:** does restoring an older snapshot resurrect revoked grants or trust?
+- **Root-cause regression:** was the secret logger, CI export, or authz flaw fixed and tested?
 
-**Negative test không nên kéo raw private key hoặc DEK production ra ngoài boundary.** Có thể dùng key thử nghiệm với cùng policy hoặc thao tác bị từ chối qua API có phê duyệt, tùy ranh giới và nguy cơ.
+**Negative tests must never pull raw private keys or production DEKs outside boundaries.** Use test keys with matching policies or approved denied API calls depending on boundaries and risk.
 
-### 16.3. KMS/HSM deletion evidence
+### 16.3. KMS/HSM Deletion Evidence
 
-Một key ở trạng thái **pending deletion** không giống **destroyed**. Một record application ghi status=DELETED cũng không đủ chứng minh key material đã bị hủy ở các replicas, backups hoặc đối tác.
+A key in **pending deletion** is not **destroyed**. An app record saying `status=DELETED` also fails to prove material was destroyed across replicas, backups, or partners.
 
-Forensic report nên ghi rõ **backend state, effective timestamp, provider operation reference, protected backup/DR scope và residual copies**. Nếu không thể xác minh mọi bản sao, ghi giới hạn thay vì báo “khóa không còn tồn tại ở đâu”.
+Forensic reports should state **backend state, effective timestamp, provider operation reference, protected backup/DR scope, and residual copies**. If every copy cannot be verified, document the limit instead of claiming "the key no longer exists anywhere."
 
-## 17. Backup/DR, hủy khóa và pháp chứng dài hạn
+## 17. Backup/DR, Key Destruction, and Long-Term Forensics
 
-### 17.1. Vấn đề của bản backup trước incident
+### 17.1. Pre-Incident Backup Problem
 
-Giả sử:
+Consider:
 
 ~~~text
-T0  Backup chứa wrappedDEK dưới KEK_v1 và IAM grants cũ
-T1  Phát hiện compromise liên quan KEK_v1
-T2  Production chuyển writers sang KEK_v2
-T3  Rewrap/re-encrypt dữ liệu chính
-T4  Restore bản backup tại T0
+T0  Backup holds wrappedDEK under KEK_v1 and old IAM grants
+T1  Compromise involving KEK_v1 detected
+T2  Production switches writers to KEK_v2
+T3  Primary data rewrapped/re-encrypted
+T4  Backup from T0 restored
 ~~~
 
-Nếu hệ thống tại T4 tự dùng lại grants, alias hoặc truststore cũ, key bị thu hồi có thể được tin trở lại. Mặt khác, nếu **KEK_v1 đã bị destroy** nhưng backup vẫn cần nó để mở dữ liệu hợp lệ, restore có thể thất bại.
+If the system at T4 restores legacy grants, aliases, or truststores verbatim, revoked keys can become trusted again. Conversely, if **KEK_v1 was destroyed** while the backup still needs it for valid data, restoration can fail.
 
-Do đó cần **reconciliation sau restore**:
+Therefore enforce **post-restore reconciliation**:
 
-1. Đối soát **revocation epoch, key state, IAM grants** với nguồn có thẩm quyền hiện hành.
-2. Kiểm tra key versions cần để đọc **encrypted data keys** trong snapshot.
-3. Tách **read-only recovery environment** khỏi production traffic theo policy khi cần.
-4. Nếu buộc phải truy cập key cũ để migrate dữ liệu, dùng quyền hẹp/approval/audit.
-5. Không mở service trước khi xác minh **revoked signer, old MAC keys và trust anchors** không được dùng trái chính sách.
+1. Reconcile **revocation epoch, key state, and IAM grants** against current authoritative policy.
+2. Check which key versions are needed to read **encrypted data keys** inside snapshots.
+3. Isolate a **read-only recovery environment** from production traffic per policy when needed.
+4. If accessing an old key is unavoidable to migrate data, enforce narrow rights, approval, and auditing.
+5. Never open service traffic before proving **revoked signers, old MAC keys, and stale trust anchors** are blocked per policy.
 
-### 17.2. Retention và legal hold
+### 17.2. Retention and Legal Hold
 
-Khi sự cố có yêu cầu điều tra, dữ liệu chứng cứ có thể cần được giữ theo **legal hold/retention**. Nhưng điều này khác với việc giữ **raw private key hoặc MAC secret** vô thời hạn ở kho không bảo vệ.
+When an incident triggers investigation, evidentiary data may require preservation under **legal hold/retention**. That differs from holding **raw private keys or MAC secrets** indefinitely in unprotected storage.
 
-Nếu bằng chứng bắt buộc chứa key material, phải áp dụng **forensic secure storage, access control, logging, encryption và quy trình hủy khi hết nghĩa vụ**. Không suy từ việc có legal hold rằng mọi nhân viên IR đều được đọc mọi secret.
+If required evidence contains key material, enforce **secure forensic storage, access control, logging, encryption, and disposal workflows once obligations end**. Never interpret legal hold to mean all IR staff can inspect every secret.
 
-### 17.3. Chữ ký lịch sử và crypto agility
+### 17.3. Historical Signatures and Crypto Agility
 
-Hủy private signing key không cản trở **kiểm tra toán học chữ ký cũ** bằng public key, nếu message, signature và thuật toán còn sẵn. Tuy nhiên, việc đánh giá **độ tin cậy lịch sử** phụ thuộc issuer, certificate chain, status thu hồi, timestamp đáng tin và policy.
+Destroying a private signing key does not stop **mathematical verification of older signatures** with the public key while message, signature, and algorithm remain available. Evaluating **historical trustworthiness** still depends on issuer, certificate chain, revocation status, trusted timestamps, and policy.
 
-Với hồ sơ lưu lâu dài, có thể cần migration định dạng, thuật toán kiểm chứng và evidence preservation phù hợp. **Không ký lại âm thầm một chứng từ cũ bằng key mới** rồi coi đó là cùng một sự kiện pháp lý.
+Long-term records may need format migration, verification-algorithm upkeep, and proper evidence preservation. **Never quietly re-sign an old document with a new key** and pass it off as the same original legal event.
 
-### 17.4. Crypto-erasure có giới hạn
+### 17.4. Crypto-Erasure Has Boundaries
 
-Hủy DEK/KEK có thể khiến dữ liệu không còn giải mã được trong **phạm vi material và bản sao tổ chức quản lý**, nếu không còn đường khôi phục khác. Nhưng không thể thu hồi **raw key, ciphertext hoặc plaintext** mà attacker đã sao chép trước đó.
+Destroying DEKs/KEKs can render data undecryptable within **organizationally controlled material and copies**, assuming no recovery path remains. Yet it cannot recall **raw keys, ciphertexts, or plaintext** an attacker already copied earlier.
 
-Vì vậy, forensic closing statement phải nêu: **key-v1 đã bị ngừng sử dụng ở những backend nào, những bản copy nào đã được chứng minh xử lý, và những copy ngoài kiểm soát nào có thể còn tồn tại**.
+Forensic closing statements must therefore record: **which backends stopped serving `key-v1`, which copies were demonstrably handled, and which copies outside control may still persist**.
 
-## 18. Case study: điều tra nghi lộ khóa tại hệ thống thanh toán đa tenant
+## 18. Case Study: Investigating Suspected Key Compromise in a Multi-Tenant Payment Platform
 
-Giả sử một nền tảng Java có:
+Suppose a Java platform operates:
 
-- **Billing API** mã hóa hóa đơn tenant A/B bằng AES-GCM DEKs.
-- **KMS KEK-prod-v3** bảo vệ wrapped DEKs, IAM được cấp theo workload.
-- **Analytics Service** được phép xem dữ liệu tổng hợp, không được đọc raw PII.
-- **Receipt Signing Service** ký biên nhận bằng Ed25519 private key non-exportable trong HSM.
-- **JWKS/PKI** phân phối public signing keys cho bên xác minh.
-- **SRE/Security/Data owner** quản lý incident, backups, migration và DR.
+- **Billing API** encrypting tenant A/B invoices with AES-GCM DEKs.
+- **KMS KEK-prod-v3** protecting wrapped DEKs, with workload-scoped IAM.
+- **Analytics Service** allowed aggregate data only, prohibited from reading raw PII.
+- **Receipt Signing Service** signing receipts with a non-exportable Ed25519 private key in an HSM.
+- **JWKS/PKI** distributing public signing keys to verifiers.
+- **SRE/Security/Data owners** managing incidents, backups, migration, and DR.
 
-### 18.1. Phát hiện
+### 18.1. Detection
 
-Ở một khoảng thời gian không phù hợp, KMS ghi **Unwrap success** từ principal Analytics với context liên quan tenant A. Một SIEM alert đồng thời cho thấy Analytics container đã gọi một object store không nằm trong luồng bình thường.
+During off-hours, KMS logs **Unwrap success** from Analytics' principal with context linked to tenant A. Simultaneously, a SIEM alert flags the Analytics container calling an unexpected object store.
 
-**Điều đã biết:** Có operation KMS thành công và egress bất thường theo hai nguồn. **Điều chưa biết:** Raw KEK có lộ không? Plaintext DEK đã được lưu/đưa ra ngoài chưa? Luồng dữ liệu có liên quan đến cùng record không?
+**Known:** Both KMS success operations and anomalous egress occurred across two sources. **Unknown:** Did the raw KEK leak? Were plaintext DEKs saved/exfiltrated? Did the data flow involve those exact records?
 
 ### 18.2. Containment
 
-IR commander thu hồi Analytics principal, chặn những đường dữ liệu đang bị lạm dụng, giữ KMS/IAM và object-store event references. Đội không yêu cầu export KEK để “thử mở hóa đơn” và không destroy KEK-prod-v3 ngay.
+The IR commander revokes the Analytics principal, blocks abused data paths, and preserves KMS/IAM and object-store event references. The team neither requests KEK export to "test opening invoices" nor destroys `KEK-prod-v3` immediately.
 
-### 18.3. Thu evidence
+### 18.3. Evidence Collection
 
-| Evidence ID | Nguồn | Phát hiện | Khoảng trống |
+| Evidence ID | Source | Finding | Gap |
 | --- | --- | --- | --- |
-| EV-001 | KMS audit | Unwrap success theo keyId và principal | Không biết attacker có giữ plaintext DEK không |
-| EV-002 | IAM policy history | Grant Unwrap mới được cấp trước alert | Ai là người thật dùng role cần xác minh |
-| EV-003 | Billing data access metadata | Một số record references được truy vấn | Không chứa plaintext; có log sampling |
-| EV-004 | Network egress | Lưu lượng bất thường tới endpoint ngoài dự kiến | Chưa xác minh loại nội dung được truyền |
-| EV-005 | Secret/log scanner | Không thấy raw KEK trong logs đã kiểm | Chưa có coverage mọi dumps/backups |
-| EV-006 | KMS policy after containment | Grant cũ đã bị revoke | Cần negative test và multi-region readback |
+| EV-001 | KMS audit | Unwrap success by keyId and principal | Unclear whether attacker saved plaintext DEKs |
+| EV-002 | IAM policy history | New Unwrap grant issued prior to alert | Actual human actor behind role needs verification |
+| EV-003 | Billing data access metadata | Several record references queried | Lacks plaintext; log sampling active |
+| EV-004 | Network egress | Anomalous volume to unexpected endpoint | Payload contents unverified |
+| EV-005 | Secret/log scanner | No raw KEK seen in checked logs | Not all dumps/backups covered yet |
+| EV-006 | Post-containment KMS policy | Legacy grant revoked | Needs negative test and multi-region readback |
 
-Những record này **là ví dụ giả định**, không phải kết quả forensic thực tế. Chúng phải được lưu cùng integrity/collection metadata theo quy trình.
+These records are **synthetic examples**, not real forensic results. Store them alongside integrity and collection metadata per workflow.
 
-### 18.4. Tái dựng khả năng ảnh hưởng
+### 18.4. Reconstructing Potential Impact
 
-1. Từ EV-001 xác định các **KMS operations và request IDs thành công**.
-2. Đối chiếu với EV-003 để tìm **records/tenants mà Analytics có thể đã đọc**.
-3. Đối chiếu EV-004 nhằm đánh giá đường egress, không tự xem traffic là plaintext.
-4. Tra inventory KEK→wrapped DEK→ciphertext để tính **potentially impacted set**.
-5. Phân biệt **observed records** từ EV-003 với **additional records principal có thể truy cập** theo IAM/data permissions.
-6. Không kết luận raw KEK bị lộ chỉ vì KMS Unwrap success; kiểm tra provider capability/export history.
-7. Lập timeline từ trước grant lạ đến thời điểm revoke thực sự có hiệu lực, ghi log gaps.
+1. From EV-001, list **successful KMS operations and request IDs**.
+2. Cross-reference EV-003 to identify **records/tenants Analytics may have read**.
+3. Cross-check EV-004 to evaluate egress paths without equating traffic volume with plaintext.
+4. Query KEK → wrapped DEK → ciphertext inventory for the **potentially impacted set**.
+5. Separate **observed records** in EV-003 from **additional accessible records** allowed by IAM/data rights.
+6. Avoid concluding raw KEK exposure from KMS Unwrap success alone; verify provider capabilities/export history.
+7. Build the timeline from before the unfamiliar grant until verified revocation, marking log gaps explicitly.
 
-### 18.5. Khắc phục
+### 18.5. Remediation
 
-- Sửa **least-privilege grants** và business-level tenant/record authorization.
-- Điều tra những DEKs đã có thể được trả ra; cân nhắc **DEK replacement/payload re-encryption** theo data risk.
-- Nếu không có chứng cứ lộ raw KEK, vẫn có thể rotate KEK theo risk policy, nhưng không báo nó là “confirmed raw KEK exposure”.
-- Kiểm tra Analytics service không còn dùng secret/cache cũ, và hệ thống hợp lệ vẫn đọc được dữ liệu thuộc quyền.
-- Đối soát backup/DR và mọi region trước khi retire/destroy key material.
+- Fix **least-privilege grants** and business-level tenant/record authorization.
+- Inspect DEKs possibly returned; evaluate **DEK replacement / payload re-encryption** per data risk.
+- Without raw KEK leak evidence, KEK rotation may still proceed per risk policy, without calling it "confirmed raw KEK exposure."
+- Verify Analytics no longer uses stale secrets/caches while legitimate services read authorized data normally.
+- Reconcile backups/DR and all regions prior to retiring/destroying key material.
 
-### 18.6. Kết luận có trách nhiệm
+### 18.6. Responsible Conclusion Statement
 
-Một cách viết:
+One well-bounded phrasing:
 
-> Đã xác nhận các thao tác KMS Unwrap thành công bằng principal Analytics ngoài luồng được phê duyệt và đã thu hồi quyền API. Có một tập record references được quan sát và một tập dữ liệu tiềm năng rộng hơn theo grant. Chưa có đủ chứng cứ để khẳng định raw KEK đã bị xuất hoặc xác định toàn bộ plaintext đã bị exfiltrate. Dữ liệu còn cần được đánh giá để re-encrypt, và residual risk được theo dõi trong incident.
+> Confirmed successful KMS Unwrap operations by the Analytics principal outside approved workflows, and revoked its API access. A specific set of queried record references was observed alongside a broader potentially accessible dataset under existing grants. Insufficient evidence exists to confirm raw KEK export or wholesale plaintext exfiltration. Affected data remains under evaluation for re-encryption, with residual risk tracked in the incident record.
 
-Đây là **kết luận ràng buộc bởi evidence**, không đánh đồng **không thấy bản sao raw KEK** với **chứng minh chắc chắn không hề có compromise**.
+This is an **evidence-bound conclusion**, refusing to equate **not seeing a raw KEK copy** with **proof zero compromise occurred**.
 
-## 19. Ma trận kiểm thử tính đầy đủ của điều tra và khắc phục
+## 19. Verification Matrix for Investigation and Remediation Completeness
 
-Forensics thành công cần kiểm tra **evidence quality** và **remediation effectiveness**. Một phép Rotate thành công hoặc một phép decrypt(encrypt(x)) = x **không đủ**.
+Successful forensics checks **evidence quality** and **remediation effectiveness**. A successful Rotate or `decrypt(encrypt(x)) = x` check **is insufficient**.
 
-### 19.1. Kiểm tra evidence và timeline
+### 19.1. Evidence and Timeline Checks
 
-| Test case | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Evidence artifact bị đổi một byte | SHA-256 khác bản gốc và có cảnh báo integrity |
-| Chỉ có hash nhưng không có collector/source | Chưa được coi là chứng minh provenance |
-| Hai log có cùng event ID ở hai accounts khác nhau | Không dedupe sai nếu ID chỉ unique trong account |
-| KMS log đến muộn so với application trace | Timeline dùng event time + ingestion metadata |
-| Host clock lệch 5 phút | Báo clock uncertainty, không diễn giải thứ tự sai chắc chắn |
-| Log retention thiếu 48 giờ đầu | Báo gap thay vì “không có hoạt động” |
-| Sign success nhưng không có raw-key export event | Kết luận API Sign abuse, không tự kết luận raw key leak |
-| Plaintext DEK có mặt trong protected dump | Đánh giá boundary và quyền truy cập dump; không tự xác nhận attacker đọc |
-| Public JWKS bị thay | Điều tra trust source, issuer, clients và cache |
-| Chỉ có một application log do workload bị chiếm ghi | Cần corroboration từ nguồn độc lập |
-| Secret được đính vào evidence ticket | Security control phát hiện, hạn chế truy cập và remediation |
-| Working copy đã redacted | Có liên kết với original, method và access record |
+| Evidence artifact modified by one byte | SHA-256 differs from original and integrity alert fires |
+| Hash present without collector/source | Not accepted as proof of provenance |
+| Two logs share an event ID across two accounts | Avoid erroneous dedupe if IDs are only account-unique |
+| KMS log arrives later than application trace | Timeline uses event time + ingestion metadata |
+| Host clock skews by 5 minutes | Report clock uncertainty; avoid over-asserting strict ordering |
+| Retention missing first 48 hours | Report coverage gap instead of "zero activity" |
+| Sign success with no raw-key export event | Report API Sign abuse, not automatic raw key leak |
+| Plaintext DEK found in protected dump | Assess dump boundary and access; do not auto-confirm attacker read |
+| Public JWKS swapped | Investigate trust source, issuer, clients, and caches |
+| Single app log emitted by compromised workload | Require corroboration from independent sources |
+| Secret attached inside evidence ticket | Security controls detect, restrict access, and remediate |
+| Redacted working copy | Linked to original, method, and access log |
 
-### 19.2. Kiểm tra key state và dữ liệu sau sự cố
+### 19.2. Post-Incident Key State and Data Checks
 
-| Test case | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Principal đã bị revoke yêu cầu Unwrap | KMS/IAM từ chối, không có plaintext DEK trả về |
-| Principal không có quyền yêu cầu Sign | HSM/KMS từ chối, audit ghi operation |
-| Key v1 bị compromised vẫn được writer dùng Encrypt mới | Bị policy gate chặn và cảnh báo |
-| Rewrap KEK-v1 sang KEK-v2 | Wrapped DEK metadata đúng; không báo DEK đã thay |
-| Raw DEK-v1 đã lộ và dữ liệu cần bảo vệ tiếp | Đánh giá re-encrypt bằng DEK-v2, nonce mới, AEAD đúng |
-| Migrate ciphertext với AAD sai | Decrypt thất bại, không tạo plaintext fallback |
-| Migration race với writer | CAS/transaction ngăn ghi không nhất quán |
-| JWT ký bằng signer revoked | Verifier áp dụng issuer/trust revocation policy, không chỉ Verify chữ ký |
-| Relying party offline chưa cập nhật key | Được đánh dấu unacknowledged và residual risk |
-| HMAC key v1 đã lộ trong planned overlap | Emergency cutover chặn chấp nhận v1 theo policy |
-| Restore backup trước revoke | Reconcile IAM/grants/trust và không hồi sinh signer cũ |
-| KEK còn phụ thuộc backup trước destroy | Pre-destruction review chặn hủy |
-| KMS outage giữa remediation | Fail closed; không dùng raw KEK/hardcoded fallback |
-| Old key bị disable trên một region | Kiểm tra region khác, không báo containment toàn cục |
+| Revoked principal requests Unwrap | KMS/IAM denies; zero plaintext DEK returned |
+| Unauthorized principal requests Sign | HSM/KMS denies; audit records event |
+| Compromised key v1 still called by writer for Encrypt | Blocked by policy gate and alerted |
+| Rewrap KEK-v1 to KEK-v2 | Wrapped DEK metadata accurate; does not claim DEK changed |
+| Raw DEK-v1 leaked on data needing ongoing protection | Evaluate re-encrypt with DEK-v2, fresh nonces, valid AEAD |
+| Migrate ciphertext with wrong AAD | Decryption fails without plaintext fallback |
+| Migration races with writer | CAS/transaction prevents inconsistent writes |
+| JWT signed with revoked signer | Verifier enforces issuer/trust revocation policy beyond signature math |
+| Offline relying party un-updated | Tracked as unacknowledged and residual risk |
+| HMAC key v1 leaked during planned overlap | Emergency cutover rejects v1 per policy |
+| Pre-revocation backup restored | Reconciles IAM/grants/trust without reviving old signer |
+| KEK still needed by backup before destroy | Pre-destruction gate blocks deletion |
+| KMS outage mid-migration | Fails closed; never falls back to raw KEK/hardcoded key |
+| Old key disabled in one region | Inspect other regions; do not report global containment |
 
-### 19.3. Kiểm tra sự khác biệt giữa phép toán và hậu quả
+### 19.3. Checking the Gap Between Operation and Consequence
 
-Một test **KMS Unwrap success** có thể xác định backend trả plaintext DEK cho caller theo API contract. Nó **không tự chứng minh** caller đã ghi DEK ra file hoặc có người ngoài đọc được.
+A **KMS Unwrap success** test confirms the backend returned a plaintext DEK per API contract. It **does not prove** the caller wrote the DEK to disk or an outsider read it.
 
-Một test **signature Verify=true** không chứng minh tài liệu đã được business owner phê duyệt. Một test **JWKS v2 fetch thành công** không chứng minh tất cả clients đều đã quên v1. Cần test **authorization, acceptance, data access và cache/revocation propagation** ở đúng tầng.
+A **signature `Verify=true`** test does not prove business-owner approval. A **successful JWKS v2 fetch** does not prove every client forgot v1. Test **authorization, acceptance, data access, and cache/revocation propagation** at their true layers.
 
-## 20. Anti-pattern: lỗi pháp chứng làm trầm trọng thêm sự cố
+## 20. Anti-Patterns: Forensic Mistakes That Worsen Incidents
 
-| Sai lầm | Vì sao sai | Thay bằng |
+| Mistake | Why Wrong | Replace With |
 | --- | --- | --- |
-| **Ghi raw DEK/private key vào incident ticket** | Tạo bản sao bí mật ngoài boundary, tăng người truy cập | Key reference, artifact ID, protected forensic vault |
-| **Dump toàn bộ RAM lên nơi chia sẻ công khai** | Mang cả tokens, secrets, PII ra ngoài | Phương pháp thu được phê duyệt, scope tối thiểu, encrypted custody |
-| **Gọi ExportKey để kiểm tra key có lộ không** | Tự tạo đường lộ key mới | Metadata/provenance/policy evidence và negative tests có kiểm soát |
-| **Dùng KMS Decrypt trên dữ liệu sản xuất để “test” hàng loạt** | Sinh plaintext và audit noise không cần thiết | Authorized sample/readback và evidence review |
-| **Xóa logs ngay vì trong đó có secret** | Có thể hủy bằng chứng và mất timeline | Hạn chế truy cập, giữ chứng cứ theo policy rồi remediation |
-| **Giữ workload độc hại chạy vô hạn để bắt log** | Tiếp tục gây rò hoặc ký giả | IR cân bằng preservation với containment, giới hạn thời gian |
-| **Hash một artifact rồi khẳng định nó chính chủ** | Hash không có source authentication độc lập | Provenance, custody, trusted collection/signature |
-| **Báo “không exfiltration” vì egress nhỏ** | Raw DEK có thể chỉ vài chục byte | Phân tích capability, các đường dữ liệu và log gaps |
-| **Báo raw KEK leak từ một Unwrap success** | API misuse không chứng minh material đã export | Phân biệt output DEK, raw KEK và grant abuse |
-| **Dùng alias hiện tại để suy ra key quá khứ** | Alias mutable, key version có thể khác | Lịch sử key mapping/material version |
-| **Tin tenantId của request trong audit** | Client có thể giả trường tenant | Ownership/authorization từ nguồn độc lập |
-| **Coi mọi signature Verify=true là hợp pháp** | Chữ ký không kiểm tra business semantics/trust status | Issuer/purpose/claims/revocation và authorization |
-| **Mở rộng kết luận từ một vùng sang mọi region** | Replication, logging và grants khác nhau | Scope coverage theo account/region/provider |
-| **Trộn event time với ingestion time** | Timeline sai thứ tự | UTC, clock skew, độ trễ, source timestamp metadata |
-| **Dedupe theo tên key thay vì key ID/version** | Trộn nhiều materials hoặc tenants | Stable identifiers + key inventory |
-| **Rewrap rồi báo raw DEK đã được thay** | DEK vẫn giống nhau | Re-encrypt dữ liệu khi raw DEK bị lộ |
-| **Destroy KEK trước khi kiểm backup** | Mất khả năng phục hồi ciphertext cũ | Dependency/retention/DR checks |
-| **Thu hồi KMS grants rồi bỏ qua bản secret đã export** | Raw key còn tồn tại ngoài control plane | Rotation, data/trust impact và residual risk |
-| **Chỉ nhìn dashboard “resolved”** | Không chứng minh key usage/trust đã chuyển | Readback, negative tests, consumer ack và telemetry |
-| **Không lưu uncertainty và alternative hypotheses** | Báo cáo trông chắc chắn nhưng không được hỗ trợ | Confidence, gaps và peer-reviewed conclusions |
-| **Sao chép log nhạy cảm vào nhiều tools bên ngoài** | Mở rộng phạm vi xử lý dữ liệu trái policy | Forensic workbench được phê duyệt, access audit |
+| **Putting raw DEKs/private keys in incident tickets** | Duplicates secrets outside boundary, widening access | Key references, artifact IDs, protected forensic vault |
+| **Dumping full RAM onto shared storage** | Exposes tokens, secrets, PII | Approved collection methods, minimal scope, encrypted custody |
+| **Calling `ExportKey` to test if key leaked** | Creates a new key-exposure path | Metadata/provenance/policy evidence and controlled negative tests |
+| **Bulk KMS Decrypt on prod data to "test"** | Generates plaintext and noisy audit logs | Authorized readback samples and evidence review |
+| **Deleting logs immediately because they hold secrets** | Destroys evidence and timeline | Restrict access, preserve per policy, then remediate |
+| **Leaving malicious workloads live indefinitely to gather logs** | Continues leakage or forged signing | IR balances preservation with time-boxed containment |
+| **Hashing an artifact and calling it authentic** | Hashing lacks independent source authentication | Provenance, custody, trusted collection/signatures |
+| **Reporting "no exfiltration" due to low egress volume** | A raw DEK is only tens of bytes | Analyze capabilities, data paths, and log gaps |
+| **Reporting raw KEK leak from Unwrap success** | API misuse does not prove material export | Separate DEK outputs, raw KEK, and grant abuse |
+| **Inferring historical keys from current alias** | Aliases mutate; key versions differ | Historical key mappings / material versions |
+| **Trusting client `tenantId` in audit logs** | Callers can spoof tenant fields | Ownership/authorization from independent sources |
+| **Treating all `Verify=true` signatures as legitimate** | Signature ignores business semantics/trust state | Issuer/purpose/claims/revocation and authorization |
+| **Extrapolating one region's conclusion globally** | Replication, logging, and grants differ | Scope coverage per account/region/provider |
+| **Mixing event time and ingestion time** | Corrupted timeline order | UTC normalization, clock skew, lag, source timestamp metadata |
+| **Deduplicating by key name instead of ID/version** | Merges distinct materials or tenants | Stable identifiers + key inventory |
+| **Claiming rewrap replaced a raw DEK** | DEK bytes remain identical | Re-encrypt data when raw DEK leaked |
+| **Destroying KEK before checking backups** | Unrecoverable historical ciphertexts | Dependency/retention/DR checks |
+| **Revoking KMS grants and ignoring exported secrets** | Raw keys persist outside control plane | Rotation, data/trust impact, residual risk |
+| **Trusting only a "resolved" dashboard** | Fails to prove key use/trust actually shifted | Readbacks, negative tests, consumer acks, telemetry |
+| **Omitting uncertainty and alternative hypotheses** | Report looks certain without backing | Confidence levels, gaps, peer-reviewed conclusions |
+| **Copying sensitive logs into external tools** | Spreads sensitive data outside policy | Approved forensic workbench with access auditing |
 
-## 21. Mẫu báo cáo forensic sau compromise
+## 21. Post-Compromise Forensic Report Template
 
-Một báo cáo ngắn có thể dùng cấu trúc sau, với mọi phần được gắn **evidence IDs** và mức chắc chắn phù hợp.
+A concise report can follow this structure, attaching **evidence IDs** and appropriate certainty levels to every claim:
 
 ~~~text
 CASE ID:
@@ -1005,69 +1005,69 @@ OWNER / ENVIRONMENT / TENANT SCOPE:
    - Closure criteria, policy versions, audit references:
 ~~~
 
-### 21.1. Phân biệt phạm vi observed và potential
+### 21.1. Distinguishing Observed vs Potential Scope
 
-Ví dụ cách diễn đạt:
+Example phrasing:
 
-> **Observed:** 12 record references có KMS Unwrap thành công được liên kết bằng provider event IDs. **Potential:** Principal có quyền truy cập thêm tới các records của tenant A theo grant và application role trong cửa sổ T1–T2. **Not established:** Chưa có chứng cứ đầy đủ cho việc raw KEK đã bị xuất hoặc toàn bộ plaintext đã được exfiltrate.
+> **Observed:** 12 record references had successful KMS Unwrap operations correlated via provider event IDs. **Potential:** The principal could access additional tenant A records under its grants and application roles during T1–T2. **Not established:** Insufficient evidence confirms raw KEK export or full plaintext exfiltration.
 
-Một báo cáo như vậy hữu ích hơn câu “đã mất 12 records” nếu điều kiện thực sự mới chỉ chứng minh 12 **Unwrap operations**. Cần phân biệt key operation, business data access và bên nhận cuối.
+Such phrasing is far more accurate than "lost 12 records" when actual evidence only proves 12 **Unwrap operations**. Separate key operations, business data reads, and final recipients.
 
-### 21.2. Kết luận phải có scope và thời gian
+### 21.2. Conclusions Must State Scope and Timeframe
 
-Không viết “không có malicious signing activity” nếu chỉ xem logs của một HSM region trong một giờ. Viết **“không phát hiện trong các audit sources đã kiểm, từ T1 tới T2, tại region X”**, rồi ghi rõ phạm vi còn thiếu.
+Never write "no malicious signing activity" after inspecting one HSM region for one hour. Write **"none detected across inspected audit sources from T1 to T2 in region X,"** followed by missing coverage.
 
-Không xem **root cause corrected** đồng nghĩa **historical exposure remediated**. Key replacement giúp hạn chế tác hại tương lai; dữ liệu/chữ ký đã mất kiểm soát có thể vẫn cần xử lý nghiệp vụ hoặc thông báo theo chính sách và luật áp dụng.
+Never equate **root cause corrected** with **historical exposure remediated**. Key replacement limits future harm; already-exposed data/signatures may still demand business remediation or notifications per policy and law.
 
-## 22. Checklist forensic sau compromise
+## 22. Post-Compromise Forensic Checklist
 
-Trước khi kết thúc điều tra, hãy kiểm tra:
+Before closing an investigation, verify:
 
-1. **Case ownership:** Có incident commander, key owner, data owner, IR và người phê duyệt?
-2. **Key identity:** Đã xác định đúng key ID, material version, alias history, algorithm, purpose?
-3. **Classification:** Đã tách raw key exposure, API misuse, IAM abuse, trust substitution và crypto misuse?
-4. **Confidence:** Mỗi kết luận có confirmed/probable/possible/unknown và evidence reference?
-5. **Timeline:** Có UTC time, ingestion time, collection time, clock skew và gaps?
-6. **Chain of custody:** Có collector, acquisition method, artifact hash, transfer/access records?
-7. **Original preservation:** Bản gốc được bảo vệ; phân tích dùng working copies được quản lý?
-8. **Secret minimization:** Không đưa raw keys/tokens/PII vào ticket, report hoặc log mới?
-9. **KMS coverage:** Đã xem đủ operation types, key versions, accounts/regions và audit retention?
-10. **IAM history:** Có grants/policy/session state trước, trong và sau incident?
-11. **Application correlation:** KMS event gắn với verified record/tenant/principal ở đâu?
-12. **DEK/KEK graph:** Đã liệt kê wrapped DEKs, ciphertext và key dependencies?
-13. **Signing scope:** Có public key consumers, signed objects, token sessions và trusted timestamps khi cần?
-14. **HMAC scope:** Biết các bên giữ shared secret và anti-replay state?
-15. **Trust source:** Đã kiểm JWKS/PKI/truststore changes, certificate status và cache?
-16. **RNG/nonce:** Có kiểm tra entropy/nonce reuse nếu dấu hiệu hướng tới lỗi primitive?
-17. **Observed versus potential:** Đã tách hoạt động quan sát được khỏi khả năng truy cập?
-18. **Exfiltration uncertainty:** Có nêu network/storage coverage và giới hạn kết luận?
-19. **Alternate explanations:** Đã kiểm rotation job, backup, migration hoặc hoạt động hợp lệ?
-20. **Containment:** Có evidence principal/grant/operation nguy hiểm đã bị chặn?
-21. **Key replacement:** Vật liệu mới được tạo từ ranh giới tin cậy, đúng purpose/algorithm?
-22. **Data remediation:** Khi raw DEK lộ, đã đánh giá re-encrypt thay vì chỉ rewrap?
-23. **Record integrity:** Migration kiểm tra AEAD tag/AAD, version và concurrency?
-24. **Public trust propagation:** Clients/verifiers/partners đã cập nhật hoặc có residual risk?
-25. **Old-key use:** Có kiểm tra old Sign/Encrypt/Wrap sau cutover?
-26. **Backup/DR:** Restore không hồi sinh revoked grants/trust và vẫn khôi phục được dữ liệu hợp lệ?
-27. **Legal hold/retention:** Quy trình evidence và key destruction có được phê duyệt?
-28. **Negative tests:** Có test KMS AccessDenied, wrong tenant, wrong AAD, revoked key và cache cũ?
-29. **Root cause:** Đã sửa lỗ hổng IAM, logging, CI, trust distribution hoặc nonce allocator?
-30. **Final report:** Có evidence register, timeline, scope, confidence và root-cause analysis?
-31. **Residual risk:** Những key/data copies đã mất kiểm soát và unknown được ghi rõ?
-32. **Review/closure:** Owners phê duyệt, có follow-ups và giới hạn lời khẳng định?
+1. **Case ownership:** Incident commander, key owner, data owner, IR, and approvers assigned?
+2. **Key identity:** Exact key ID, material version, alias history, algorithm, and purpose confirmed?
+3. **Classification:** Separated raw key exposure, API misuse, IAM abuse, trust substitution, and crypto misuse?
+4. **Confidence:** Each conclusion tagged confirmed/probable/possible/unknown with evidence references?
+5. **Timeline:** UTC times, ingestion times, collection times, clock skew, and gaps documented?
+6. **Chain of custody:** Collector, acquisition method, artifact hashes, transfer/access logs recorded?
+7. **Original preservation:** Originals protected; analysis done on managed working copies?
+8. **Secret minimization:** Zero raw keys/tokens/PII placed into tickets, reports, or new logs?
+9. **KMS coverage:** Checked all operation types, key versions, accounts/regions, and audit retention?
+10. **IAM history:** Pre-, during-, and post-incident grant/policy/session states collected?
+11. **Application correlation:** Where do KMS events join to verified records/tenants/principals?
+12. **DEK/KEK graph:** Wrapped DEKs, ciphertexts, and key dependencies mapped?
+13. **Signing scope:** Public key consumers, signed objects, token sessions, and trusted timestamps checked where needed?
+14. **HMAC scope:** All shared-secret holders and anti-replay states identified?
+15. **Trust sources:** Checked JWKS/PKI/truststore edits, certificate statuses, and caches?
+16. **RNG/nonces:** Checked entropy/nonce reuse if indicators point to primitive failure?
+17. **Observed vs potential:** Separated observed activity from theoretical access reach?
+18. **Exfiltration uncertainty:** Network/storage coverage and conclusion limits stated?
+19. **Alternative explanations:** Checked rotation jobs, backups, migrations, or benign tasks?
+20. **Containment:** Evidence confirms compromised principals/grants/operations blocked?
+21. **Key replacement:** Fresh material generated inside trusted boundary with right purpose/algorithm?
+22. **Data remediation:** When raw DEK leaked, evaluated re-encryption rather than rewrap alone?
+23. **Record integrity:** Migration verified AEAD tags/AAD, revisions, and concurrency?
+24. **Public trust propagation:** Clients/verifiers/partners updated or tracked as residual risk?
+25. **Old-key usage:** Checked for post-cutover old Sign/Encrypt/Wrap?
+26. **Backup/DR:** Restore neither resurrects revoked grants/trust nor breaks valid data recovery?
+27. **Legal hold/retention:** Evidence handling and key-destruction approvals completed?
+28. **Negative tests:** Tested KMS AccessDenied, wrong tenant, wrong AAD, revoked key, and stale cache?
+29. **Root cause:** Fixed underlying IAM, logging, CI, trust distribution, or nonce-allocator flaws?
+30. **Final report:** Contains evidence register, timeline, scope, confidence, and root-cause analysis?
+31. **Residual risk:** Out-of-control key/data copies and unknowns documented?
+32. **Review/closure:** Owners signed off with follow-ups and explicit claim boundaries?
 
-## 23. Ghi nhớ
+## 23. Remember
 
-- **Forensics sau compromise là điều tra bằng chứng**, không chỉ là thao tác thay hoặc thu hồi khóa.
-- Phải **phân biệt raw key material bị lộ, KMS/HSM API bị lạm dụng, credential compromise và public-trust substitution**; chúng có đường tấn công, mức chứng cứ và remediation khác nhau.
-- **Evidence cần provenance, integrity, chain of custody, UTC timeline và giới hạn truy cập.** Hash giúp phát hiện thay đổi, nhưng không tự chứng minh nguồn gốc hoặc sự thật của log.
-- **Không thu thập raw secrets nếu metadata đủ**; một heap dump, audit export hay ticket chứa plaintext DEK có thể trở thành sự cố rò dữ liệu mới.
-- **KMS Unwrap/Sign success chỉ chứng minh operation trong phạm vi log**, không tự xác nhận raw KEK/private key đã rời HSM hay plaintext đã bị exfiltrate.
-- **DEK/KEK compromise phải được phân tích qua dependency graph**: KEK → wrapped DEKs → ciphertext → tenant/backup. Rewrap không sửa việc raw DEK đã bị lộ.
-- **Chữ ký đúng toán học không đủ để tin giao dịch**, đặc biệt khi private signer hoặc JWKS trust bị compromise. Cần issuer/purpose/authorization và chứng cứ thời gian phù hợp.
-- **Timeline cần phân biệt event, ingestion, collection và effective times**. Thiếu log không phải chứng cứ không có hành vi tấn công.
-- **Containment, key replacement, data remediation, trust propagation và recovery validation là các mốc khác nhau**; không gom tất cả vào status “ROTATED”.
-- **Backup/DR có thể giữ ciphertext hoặc IAM/trust cũ**. Restore phải đối soát với revocation policy hiện hành, đồng thời destruction không được làm mất dữ liệu còn cần.
-- **Báo cáo phải tách confirmed, probable, possible, unknown và residual risk**, với mỗi khẳng định được hỗ trợ bằng evidence references.
+- **Post-compromise forensics is evidence investigation**, not merely rotating or revoking a key.
+- You must **distinguish raw key material leakage, KMS/HSM API misuse, credential compromise, and public-trust substitution**; each has different attack paths, evidentiary bars, and remediations.
+- **Evidence needs provenance, integrity, chain of custody, UTC timelines, and access limits.** Hashes detect edits without proving origin or log truthfulness.
+- **Never collect raw secrets if metadata suffices**; a heap dump, audit extract, or ticket holding plaintext DEKs can become a fresh data breach.
+- **KMS Unwrap/Sign success only proves the operation within log coverage**, not that a raw KEK/private key left the HSM or plaintext was exfiltrated.
+- **DEK/KEK compromise must follow the dependency graph:** KEK → wrapped DEKs → ciphertexts → tenants/backups. Rewrap does not fix raw DEK leakage.
+- **A mathematically valid signature does not justify trusting a transaction**, especially when the private signer or JWKS trust was compromised. Verify issuer/purpose/authorization and appropriate time evidence.
+- **Timelines separate event, ingestion, collection, and effective times.** Absent logs are not proof against attack activity.
+- **Containment, key replacement, data remediation, trust propagation, and recovery validation are distinct milestones**; never collapse them into `"ROTATED"`.
+- **Backups/DR may retain legacy ciphertexts or IAM/trust.** Restores must reconcile against current revocation policy, while destruction must not erase needed data.
+- **Reports must separate confirmed, probable, possible, unknown, and residual risk**, backing every claim with evidence references.
 
-Khi điều tra **Forensics sau compromise**, hãy đặt ba câu hỏi: **“Chúng ta thực sự quan sát được điều gì và bằng chứng có đáng tin không?”, “Khóa, quyền sử dụng và dữ liệu nào có thể đã bị ảnh hưởng ngoài phần đã nhìn thấy?”, “Có thể chứng minh containment, recovery và giới hạn rủi ro tồn dư bằng những kiểm thử và hồ sơ nào?”** Chỉ khi trả lời được bằng **key inventory, KMS/HSM audit, IAM, chain of custody, timeline, dữ liệu phụ thuộc và xác minh độc lập**, tổ chức mới có thể xử lý sự cố khóa mật mã với kết luận đáng tin cậy mà không tạo thêm rủi ro.
+When conducting **Post-Compromise Forensics**, ask three core questions: **"What did we actually observe, and how trustworthy is the evidence?", "Which keys, usage rights, and datasets could be impacted beyond what is visible?", and "Which tests and records prove containment, recovery, and residual risk boundaries?"** Only by answering them via **key inventory, KMS/HSM audits, IAM, chain of custody, timelines, dependency maps, and independent verification** can an organization resolve key incidents credibly without creating additional risk.

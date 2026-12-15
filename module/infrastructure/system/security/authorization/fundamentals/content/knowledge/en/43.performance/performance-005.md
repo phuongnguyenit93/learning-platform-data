@@ -1,33 +1,33 @@
-# Batch authorization: đánh giá phân quyền theo lô an toàn và hiệu quả
+# Batch authorization: safe and efficient batch permission evaluation
 
-Trong ứng dụng nhiều tài nguyên, một request có thể cần kiểm tra quyền trên hàng chục hoặc hàng trăm đối tượng: danh sách tài liệu, kết quả tìm kiếm, một trang dashboard, bảng hóa đơn hoặc thao tác cập nhật hàng loạt. Nếu mỗi tài nguyên lại yêu cầu một lần gọi policy engine và nhiều truy vấn lấy membership, hệ thống dễ gặp vấn đề **N+1 authorization checks**: độ trễ tăng, dịch vụ phân quyền chịu nhiều kết nối và chi phí hạ tầng khó kiểm soát.
+In resource-rich applications, a single request may need to check permissions across dozens or hundreds of objects: a document list, search results, a dashboard page, an invoice table, or a bulk update operation. If every resource requires a separate policy engine call and multiple membership queries, the system quickly hits **N+1 authorization checks**: latency climbs, the authorization service handles too many connections, and infrastructure costs become hard to control.
 
-**Batch authorization** là kỹ thuật gom nhiều yêu cầu đánh giá quyền có liên quan thành một hoặc một số lời gọi có kiểm soát để giảm chi phí vận chuyển và tái sử dụng dữ liệu chung, trong khi **vẫn đưa ra quyết định trên từng subject – action – resource – context phù hợp**. Gom lời gọi không được biến một quyết định cho phép thành quyền bao trùm những tài nguyên chưa được đánh giá.
+**Batch authorization** is the technique of grouping multiple related permission evaluation requests into one or a few controlled calls to cut transport overhead and reuse shared data, while **still producing decisions per appropriate subject – action – resource – context**. Grouping calls must never turn a single allow decision into blanket access for unevaluated resources.
 
-Bài thuộc chương **Performance** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Người học vận dụng nền tảng phân biệt xác thực với phân quyền, RBAC/ABAC, quyền cấp đối tượng và tenant, kiểm tra ở server, quản lý chính sách, audit và kiểm thử lỗ hổng truy cập. Trọng tâm của tối ưu hóa là **giảm độ trễ mà không thay đổi ngữ nghĩa cấp quyền**.
+This lesson belongs to the **Performance** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. Learners apply foundations distinguishing authentication from authorization, RBAC/ABAC, object-level and tenant permissions, server-side checks, policy management, auditing, and access vulnerability testing. The focus of optimization is **reducing latency without changing authorization semantics**.
 
-## 1. Phân biệt batch authorization với bulk operation
+## 1. Distinguishing batch authorization from bulk operations
 
-Hai khái niệm liên quan nhưng không đồng nghĩa:
+The two concepts are related but not synonymous:
 
-| Khái niệm | Mục đích | Ví dụ | Lưu ý bảo mật |
+| Concept | Purpose | Example | Security note |
 | --- | --- | --- | --- |
-| **Batch authorization** | Đánh giá nhiều quyết định quyền trong một lời gọi | `canRead([doc1, doc2, doc3])` | Mỗi tài nguyên vẫn có quyết định riêng |
-| **Bulk operation** | Thực hiện nhiều thao tác nghiệp vụ | `bulkUpdate([doc1, doc2, doc3])` | Quy định atomic hoặc partial success và kiểm quyền từng đối tượng |
-| **Batch data loading** | Lấy thuộc tính nhiều tài nguyên bằng một truy vấn | `SELECT ... WHERE id IN (...)` | Ràng buộc tenant và quyền truy cập trước khi trả dữ liệu |
-| **Authorization-aware query** | Đưa điều kiện quyền vào truy vấn danh sách | Lọc tài liệu được xem trước phân trang | Điều kiện query phải tương đương chính sách, không bỏ sót ABAC |
-| **Decision cache** | Tái sử dụng kết quả quyền hợp lệ trong phạm vi cho phép | Cache theo subject/action/resource/tenant/version | Có rủi ro stale permission và chọn nhầm key |
+| **Batch authorization** | Evaluate multiple permission decisions in one call | `canRead([doc1, doc2, doc3])` | Each resource still receives its own decision |
+| **Bulk operation** | Execute multiple business operations | `bulkUpdate([doc1, doc2, doc3])` | Defines atomic or partial success and checks each object |
+| **Batch data loading** | Fetch attributes for multiple resources in one query | `SELECT ... WHERE id IN (...)` | Enforces tenant and access permissions before returning data |
+| **Authorization-aware query** | Embed permission conditions into list queries | Filter readable documents before pagination | Query conditions must match policy without dropping ABAC |
+| **Decision cache** | Reuse valid permission outcomes within allowed scope | Cache by subject/action/resource/tenant/version | Risks stale permissions and wrong key selection |
 
-Ví dụ, yêu cầu hiển thị 30 tài liệu có thể dùng batch authorization để quyết định tài liệu nào được xem. Nhưng yêu cầu **xóa 30 tài liệu** đòi hỏi thêm quy tắc giao dịch và hành vi khi chỉ 29 tài liệu được phép xóa. Việc gửi một batch đến PDP không trả lời câu hỏi “nên xóa cả lô hay một phần”; đó là **hợp đồng nghiệp vụ** cần thiết kế riêng.
+For instance, displaying 30 documents can use batch authorization to decide which documents are readable. However, **deleting 30 documents** additionally requires transaction rules and defined behavior when only 29 documents are permitted for deletion. Sending a batch to the PDP does not answer "should we delete the whole batch or partially?"; that is a **business contract** requiring explicit design.
 
-Đối với mọi kiến trúc, một access token hợp lệ chỉ xác nhận bằng chứng danh tính. Nó **không** thay cho quyết định `document:read` hoặc `document:delete` trên từng resource.
+Across all architectures, a valid access token only establishes proof of identity. It does **not** replace `document:read` or `document:delete` decisions on individual resources.
 
-## 2. Vì sao N+1 authorization gây chậm?
+## 2. Why does N+1 authorization cause slowdowns?
 
-Giả sử service trả 50 tài liệu. Sau khi tải danh sách, service lặp:
+Suppose a service returns 50 documents. After loading the list, the service loops:
 
 ```ts
-// Minh họa anti-pattern, không phải đề xuất.
+// Anti-pattern illustration, not recommended.
 for (const document of documents) {
   const decision = await policyClient.decide({
     subject, action: "document:read", resource: document
@@ -38,29 +38,29 @@ for (const document of documents) {
 }
 ```
 
-Nếu chạy tuần tự, 50 lần gọi network có thể chịu 50 vòng truyền/nhận, chưa kể truy vấn membership và thuộc tính lặp lại. Nếu gọi `Promise.all` không giới hạn, độ trễ có thể giảm nhưng tạo đột biến số kết nối, áp lực CPU, giới hạn tốc độ và nguy cơ cạn tài nguyên khi page lớn.
+If run sequentially, 50 network calls incur 50 round trips, plus repeated membership and attribute queries. Using unbounded `Promise.all` may lower latency yet triggers connection spikes, CPU pressure, rate limits, and resource exhaustion on large pages.
 
-Một cách nhìn gần đúng về thời gian:
+An approximate view of time:
 
 ```text
 Sequential:
-  T ≈ số quyết định × (round-trip + thời gian đánh giá mỗi quyết định)
+  T ≈ decision_count × (round-trip + evaluation_time_per_decision)
 
 Batch:
-  T ≈ một/vài round-trip + chuẩn bị dữ liệu chung
-      + chi phí đánh giá từng tài nguyên + chi phí đóng gói kết quả
+  T ≈ one/few round-trips + shared data preparation
+      + per-resource evaluation cost + result packaging cost
 ```
 
-Đây là **mô hình khái niệm**, không phải cam kết benchmark. Batch thường giảm chi phí network và việc tải context lặp lại, nhưng không nhất thiết giảm số phép kiểm tra logic bên trong PDP. Nếu policy rất phức tạp, batch quá lớn hoặc PDP phải gọi PIP riêng cho từng đối tượng, hiệu quả có thể kém hoặc gây timeout.
+This is a **conceptual model**, not a benchmark guarantee. Batching typically cuts network overhead and redundant context loading, yet does not necessarily reduce logical checks inside the PDP. If policies are very complex, batches are too large, or the PDP calls the PIP separately per object, efficiency can suffer or trigger timeouts.
 
-Mục tiêu không đơn giản là ít request nhất, mà là **tối ưu độ trễ end-to-end trong giới hạn đúng đắn và khả năng phục hồi**.
+The goal is not simply the fewest requests, but **optimizing end-to-end latency within correctness and resilience bounds**.
 
-## 3. Kiến trúc batch PDP/PEP
+## 3. Batch PDP/PEP architecture
 
 ```mermaid
 flowchart TD
     U[Client request] --> A[API / Service PEP]
-    A --> I[Xác thực session/token]
+    A --> I[Authenticate session/token]
     I --> M[Resolve verified subject + tenant membership]
     M --> R[Load candidate resources with tenant filter]
     R --> G[Group checks by policy scope / action / context]
@@ -73,38 +73,38 @@ flowchart TD
     X --> L[Audit + metrics]
 ```
 
-Các trách nhiệm cần tách rõ:
+Responsibilities must stay cleanly separated:
 
-- **PEP** (*Policy Enforcement Point*) ở API hoặc service sở hữu dữ liệu tập hợp đầu vào, kiểm tra và áp dụng từng quyết định. PEP không giao việc thực thi quyền cho client.
-- **PDP** (*Policy Decision Point*) đánh giá chính sách RBAC, ABAC, quyền cấp đối tượng, tenant và ngữ cảnh; trả kết quả gắn với **đúng tài nguyên và hành động**.
-- **PIP** (*Policy Information Point*) cung cấp thuộc tính của chủ thể, membership, tài nguyên, thời gian, trạng thái hoặc policy context từ nguồn tin cậy.
-- **Policy repository/distributor** cung cấp phiên bản chính sách đang hiệu lực; batch phải sử dụng snapshot/phiên bản rõ ràng để dễ giải thích và kiểm toán.
-- **Data store** tải resource theo tenant và hỗ trợ điều kiện giao dịch để không cập nhật dữ liệu ngoài quyền sau khi quyết định được đưa ra.
+- **PEP** (*Policy Enforcement Point*) in the API or data-owning service assembles inputs, validates, and enforces each decision. The PEP never delegates enforcement to the client.
+- **PDP** (*Policy Decision Point*) evaluates RBAC, ABAC, object-level, tenant, and context policies; returns results bound to the **exact resource and action**.
+- **PIP** (*Policy Information Point*) supplies subject, membership, resource, time, state, or policy-context attributes from trusted sources.
+- **Policy repository/distributor** provides the active policy version; batches must use an explicit snapshot/version for explainability and auditing.
+- **Data store** loads resources scoped by tenant and supports transactional preconditions so out-of-scope data is not mutated after a decision.
 
-Đặc điểm tối ưu quan trọng là **dùng lại phần chung** (subject, membership, tenant, policy version, môi trường request) nhưng **không hợp nhất phần riêng** (resource, owner, classification, action hoặc điều kiện theo resource).
+The key optimization property is **reusing shared parts** (subject, membership, tenant, policy version, request environment) while **never merging distinct parts** (resource, owner, classification, action, or per-resource conditions).
 
-## 4. Chọn khóa nhóm và phạm vi batch
+## 4. Choosing grouping keys and batch scope
 
-Không phải mọi request con đều có thể đưa vào cùng một batch mà không phân biệt:
+Not every sub-request can be thrown into one batch indiscriminately:
 
-| Thuộc tính | Có thể chia sẻ trong batch? | Điều kiện |
+| Attribute | Shareable within batch? | Condition |
 | --- | --- | --- |
-| Subject ID | Có | Cùng principal đã được xác thực |
-| Active tenant | Có | Membership tenant đã được xác minh; không trộn tenant |
-| Action | Thường nên nhóm riêng | Nếu PDP hỗ trợ nhiều action, mỗi kết quả phải gắn action chính xác |
-| Policy revision | Nên cố định snapshot | Tránh một batch dùng các revision không nhất quán |
-| Resource ID | Không thể thay bằng một ID chung | Mỗi tài nguyên cần được ánh xạ và kiểm quyền |
-| Resource attributes | Có thể tải theo lô nhưng giá trị khác nhau | Owner, lock, classification, status phải đến từ nguồn tin cậy |
-| Session assurance | Có, nếu cùng request | MFA/re-authentication phải được xác minh |
-| Context động | Tùy chính sách | Thời gian, quan hệ dự án, delegations có thể khác giữa item |
+| Subject ID | Yes | Same authenticated principal |
+| Active tenant | Yes | Verified tenant membership; never mix tenants |
+| Action | Usually group separately | If PDP supports multiple actions, each result must bind exact action |
+| Policy revision | Should fix snapshot | Avoid inconsistent revisions within one batch |
+| Resource ID | Cannot replace with one shared ID | Every resource must be mapped and checked |
+| Resource attributes | Can batch load, values differ | Owner, lock, classification, status must come from trusted sources |
+| Session assurance | Yes, if same request | MFA/re-authentication must be verified |
+| Dynamic context | Policy-dependent | Time, project relations, delegations may differ per item |
 
-Ví dụ, một tài khoản là `viewer` ở tenant A và `editor` ở tenant B. Không được gom các tài liệu A/B vào một batch rồi lấy role `editor` của B để cho phép sửa tài liệu A. Nếu một thao tác quản trị hợp lệ trải nhiều tenant, cần tách nhóm theo tenant và kiểm chứng **ủy quyền liên tenant** bằng chính sách riêng.
+For example, an account is `viewer` in tenant A and `editor` in tenant B. Never lump tenant A/B documents into one batch and apply B's `editor` role to edit A's documents. If a legitimate administrative operation spans tenants, split groups by tenant and verify **cross-tenant delegation** under a dedicated policy.
 
-Hệ thống nên dùng **context bất biến trong phạm vi một request**, trong đó tenant đã được lựa chọn và xác minh. Batch khác request, session hoặc principal không được chia sẻ kết quả quyết định nếu thiếu cơ chế cách ly/khóa cache đúng.
+The system should use an **immutable context within a single request**, where the tenant is selected and verified. Different requests, sessions, or principals must never share decision results without proper isolation/cache keying.
 
-## 5. Hợp đồng dữ liệu của batch authorization
+## 5. Batch authorization data contract
 
-Một API batch nên nhận đầu vào chuẩn hóa từ server. Ví dụ mô tả khái niệm:
+A batch API should accept server-normalized input. Conceptual example:
 
 ```json
 {
@@ -120,7 +120,7 @@ Một API batch nên nhận đầu vào chuẩn hóa từ server. Ví dụ mô t
 }
 ```
 
-Response cần ánh xạ chắc chắn từng item:
+The response must unambiguously map each item:
 
 ```json
 {
@@ -133,50 +133,50 @@ Response cần ánh xạ chắc chắn từng item:
 }
 ```
 
-Các bất biến của hợp đồng:
+Contract invariants:
 
-1. Mỗi resource được yêu cầu có **đúng một** decision, với `resourceId` (hoặc ID mục yêu cầu có tính duy nhất) rõ ràng.
-2. Decision không được chứa ID lạ, ID lặp, thay đổi action/tenant hoặc phiên bản chính sách không được chấp nhận.
-3. Kết quả `Permit` chỉ áp dụng cho **action + resource + subject + context đã kiểm chứng**; không áp dụng sang đối tượng khác.
-4. `Deny`, `NotApplicable` và `Indeterminate` đều **không được mở đường thực thi**. Nếu cần phân biệt lỗi hạ tầng thì có thể trả lỗi riêng, nhưng phải fail closed.
-5. Thiếu item trong response, lỗi parse hoặc timeout không được hiểu là `Permit`. Với thao tác atomic, lỗi của một item cần dừng toàn bộ.
-6. Quyết định có thể chứa metadata như `policyRevision` và `matchedRuleIds` cho audit nội bộ; không đưa chi tiết policy hoặc dữ liệu nhạy cảm vào response public nếu không cần thiết.
+1. Every requested resource has **exactly one** decision, with an explicit `resourceId` (or unique request-item ID).
+2. Decisions must contain no unknown IDs, duplicate IDs, altered action/tenant, or unaccepted policy revisions.
+3. A `Permit` result applies solely to the **verified action + resource + subject + context**; never carry it over to another object.
+4. `Deny`, `NotApplicable`, and `Indeterminate` **must never open an execution path**. Infrastructure errors may return a distinct error, yet must fail closed.
+5. Missing items in the response, parse errors, or timeouts must never be treated as `Permit`. For atomic operations, a single item failure must halt the whole batch.
+6. Decisions may include metadata like `policyRevision` and `matchedRuleIds` for internal auditing; omit internal policy details or sensitive data from public responses unless needed.
 
-Một API dựa vào **vị trí trong mảng** cũng có thể hoạt động nếu contract nghiêm ngặt, nhưng phải xác minh tính đầy đủ và thứ tự; ánh xạ bằng ID mục duy nhất thường giúp tránh lệch khi PDP trả kết quả không theo thứ tự input. Nếu resource ID bị lặp trong input, nên chuẩn hóa/deduplicate có chủ đích hoặc **từ chối** nếu semantics không được định nghĩa.
+An API relying on **array position** can work if the contract is strict, provided completeness and ordering are verified; mapping by unique item ID usually prevents mismatches when a PDP returns out-of-order results. If duplicate resource IDs appear in input, intentionally normalize/deduplicate or **reject** if semantics are undefined.
 
-## 6. Kết quả theo lô không tự cấp quyền cho cả lô
+## 6. Per-item batch results do not authorize the whole batch
 
-Giả sử ba quyết định trên là `Permit, Deny, Deny`. Cách áp dụng phụ thuộc loại thao tác:
+Suppose the three decisions above are `Permit, Deny, Deny`. Enforcement depends on the operation type:
 
-| Loại hành động | Cách xử lý phù hợp | Điểm cần lưu ý |
+| Action type | Appropriate handling | Key considerations |
 | --- | --- | --- |
-| Đọc từng phần tử trong danh sách | Chỉ hiển thị resource có Permit | Không rò nội dung/field của Deny |
-| Truy cập từng ID theo API chi tiết | Trả kết quả độc lập từng ID | Có thể che giấu ID ngoài tenant bằng 404 |
-| Bulk update **atomic** | Một Deny hoặc lỗi → không cập nhật item nào | Phải bảo đảm rollback toàn bộ |
-| Bulk update **partial** | Chỉ cập nhật item được phép; báo trạng thái theo item theo hợp đồng | Không lộ metadata item ngoài quyền |
-| Export dữ liệu | Chỉ xuất tập dữ liệu được cấp quyền và đáp ứng action `export` | `read` không tự tương đương `export` |
-| Bulk delete | Có thể bắt buộc toàn bộ item đều được phép | Quy định rõ atomicity và kiểm toán |
+| Reading items in a list | Display only `Permit`ed resources | Never leak contents/fields of `Deny` items |
+| Accessing specific IDs via detail API | Return independent per-ID results | May mask cross-tenant IDs with 404 |
+| **Atomic** bulk update | One Deny or error -> update zero items | Must guarantee full rollback |
+| **Partial** bulk update | Update only permitted items; report per-item status per contract | Never expose out-of-scope item metadata |
+| Data export | Export only authorized subset satisfying `export` action | `read` does not imply `export` |
+| Bulk delete | May require every item to be permitted | Specify atomicity and auditing clearly |
 
-Đặc biệt không được viết:
+In particular, never write:
 
 ```ts
-// SAI: chỉ cần một item Permit thì cho cập nhật cả lô.
+// WRONG: if even one item Permits, update the entire batch.
 const canUpdate = decisions.some(d => d.effect === "Permit");
 if (canUpdate) await repository.updateAll(requestedIds);
 ```
 
-Với thao tác atomic, logic cần bảo đảm **mọi** item được Permit (và mọi nghĩa vụ bắt buộc được thỏa mãn), sau đó thực thi qua transaction có ràng buộc quyền và trạng thái. Với partial mode, chỉ tập `allowedIds` được phép chuyển xuống tầng ghi, và DB vẫn phải bảo vệ tenant/owner/state.
+For atomic operations, logic must verify **every** item is Permitted (and all mandatory obligations are met), then execute inside a transaction with permission and state preconditions. For partial mode, only `allowedIds` reach the write layer, and the DB must still guard tenant/owner/state.
 
-**Batch authorization chỉ tối ưu quyết định. Nó không giải quyết thay cho transaction, tính nguyên tử, race condition hoặc tính nhất quán trong workflow bất đồng bộ.**
+**Batch authorization only optimizes decisions. It does not replace transactions, atomicity, race-condition controls, or consistency in asynchronous workflows.**
 
-## 7. Ví dụ TypeScript: atomic bulk update với batch PDP
+## 7. TypeScript example: atomic bulk update with batch PDP
 
-Ví dụ sau kiểm tra `document:update` cho nhiều tài liệu trong **một tenant**. Nó không dùng role từ body do client khai mà nhận principal đã được xác thực. `getMembership` và `findDocumentsWithinTenant` lấy dữ liệu từ server; `decideBatch` trả kết quả cho từng tài nguyên. Hàm `commitAllGuarded` được định nghĩa bằng **hợp đồng cần hiện thực** ở database/service để bảo vệ ranh giới commit.
+The following example checks `document:update` for multiple documents in **one tenant**. It does not read roles from a client-asserted body, taking an authenticated principal instead. `getMembership` and `findDocumentsWithinTenant` fetch server-side data; `decideBatch` returns per-resource decisions. `commitAllGuarded` is defined by an **implementation contract** at the database/service layer to protect commit boundaries.
 
 ```ts
 type Principal = Readonly<{
   userId: string;
-  tenantId: string;       // Tenant đã xác minh cho request.
+  tenantId: string;       // Verified tenant for the request.
 }>;
 
 type Membership = Readonly<{
@@ -206,7 +206,7 @@ type BatchDecision = Readonly<{
 type Ports = {
   getMembership(userId: string, tenantId: string): Promise<Membership | null>;
 
-  // Bắt buộc truy vấn WHERE tenant_id = ? AND id IN (...).
+  // Must query WHERE tenant_id = ? AND id IN (...).
   findDocumentsWithinTenant(
     ids: readonly string[],
     tenantId: string
@@ -219,12 +219,12 @@ type Ports = {
     context: { requestId: string; grantsVersion: string };
   }): Promise<readonly BatchDecision[]>;
 
-  // Contract của implementation:
-  // - Bắt đầu transaction; khóa/kiểm tra lại từng document + tenant.
-  // - Đảm bảo version, owner, locked và grantsVersion còn hợp lệ;
-  // - Xác nhận yêu cầu về độ tươi của policy revision.
-  // - Nếu một item vi phạm thì rollback TOÀN BỘ;
-  // - Ghi audit/outbox hoàn tất cùng commit nếu được yêu cầu.
+  // Implementation contract:
+  // - Begin transaction; lock/recheck each document + tenant.
+  // - Ensure version, owner, locked, and grantsVersion remain valid;
+  // - Verify policy revision freshness requirement.
+  // - If any item violates conditions, roll back the ENTIRE batch;
+  // - Write audit/outbox atomically with commit if required.
   commitAllGuarded(input: {
     actorId: string;
     tenantId: string;
@@ -247,7 +247,7 @@ export async function updateDocumentsAtomically(
   changes: readonly ItemChange[],
   ports: Ports
 ): Promise<void> {
-  // Giới hạn kích thước và cấm ID trùng để bảo toàn mapping.
+  // Bound size and forbid duplicate IDs to preserve mapping.
   if (changes.length === 0 || changes.length > 50) throw new BadRequest();
   const ids = changes.map(c => c.id);
   if (
@@ -274,7 +274,7 @@ export async function updateDocumentsAtomically(
   const documents = await ports.findDocumentsWithinTenant(
     ids, principal.tenantId
   );
-  // Không phân biệt ID không tồn tại và ID ngoài tenant.
+  // Do not distinguish nonexistent IDs from cross-tenant IDs.
   const byId = new Map(documents.map(doc => [doc.id, doc]));
   if (
     documents.length !== ids.length ||
@@ -286,7 +286,7 @@ export async function updateDocumentsAtomically(
     throw new NotFound();
   }
 
-  // Giữ thứ tự chuẩn theo input, không tin vào thứ tự DB trả về.
+  // Keep canonical input order; do not trust DB return order.
   const orderedDocs = ids.map(id => byId.get(id)!);
   const decisions = await ports.decideBatch({
     subject: {
@@ -299,7 +299,7 @@ export async function updateDocumentsAtomically(
     context: { requestId, grantsVersion: membership.grantsVersion }
   });
 
-  // Fail closed nếu PDP thiếu item, trả ID lạ/lặp hoặc trộn revision.
+  // Fail closed if PDP omits items, returns unknown/duplicate IDs, or mixes revisions.
   const decisionIds = new Set(decisions.map(d => d.resourceId));
   const revisions = new Set(decisions.map(d => d.policyRevision));
   if (
@@ -312,7 +312,7 @@ export async function updateDocumentsAtomically(
     throw new PolicyUnavailable();
   }
 
-  // Atomic: chỉ tiếp tục nếu MỌI đối tượng đều Permit.
+  // Atomic: proceed only if EVERY object is Permit.
   if (decisions.some(d => d.effect === "Indeterminate")) {
     throw new PolicyUnavailable();
   }
@@ -334,23 +334,23 @@ export async function updateDocumentsAtomically(
 }
 ```
 
-**Lưu ý về tính đúng đắn của ví dụ:**
+**Correctness notes on the example:**
 
-- Code giả định `principal` đã được tạo từ bằng chứng xác thực có kiểm tra session/token, và `tenantId` đã được đối chiếu membership. Nếu chỉ lấy `tenantId` từ header client mà không xác minh, ví dụ mất bảo đảm an toàn.
-- `findDocumentsWithinTenant` phải truy vấn theo tenant; kiểm tra kết quả ở service là lớp phòng thủ bổ sung. Không cho đối tượng ngoài tenant lọt vào response hoặc event debug.
-- `decideBatch` phải thực sự đánh giá RBAC/ABAC, object grants, owner, locked và các điều kiện chính sách. Một lời gọi batch **không có nghĩa** dùng một Boolean chung cho tất cả resource.
-- Hàm `commitAllGuarded` không được chỉ kiểm `version` rồi cập nhật. Phải xác nhận các thuộc tính ABAC, membership/grant và độ tươi policy theo yêu cầu nhất quán tại thời điểm ghi; nếu bất kỳ kiểm tra nào không đạt, rollback cả lô. Với dịch vụ PDP nằm ngoài transaction, cần một chiến lược phù hợp (chẳng hạn kiểm soát revision/epoch và chấp nhận hoặc ngăn thay đổi trong cửa sổ commit).
-- Code ví dụ chưa mô hình hóa obligation như MFA/audit bắt buộc. Nếu policy trả obligation, service phải kiểm tra chúng trước khi ghi.
-- Với `Indeterminate` hoặc lỗi PDP, không tiếp tục; với `Deny` hoặc `NotApplicable`, từ chối. API có thể chuẩn hóa lỗi công khai theo ngữ cảnh mà không rò ID/tài nguyên bị từ chối.
-- Nếu `decideBatch` ném timeout, request phải dừng. Không có nhánh fallback “Permit vì PDP chậm”.
+- The code assumes `principal` was created from verified authentication checking the session/token, and `tenantId` was verified against membership. Taking `tenantId` from a client header without verification strips away security guarantees.
+- `findDocumentsWithinTenant` must filter by tenant in the query; the service-level check is defense in depth. Never allow out-of-tenant objects into responses or debug events.
+- `decideBatch` must genuinely evaluate RBAC/ABAC, object grants, owner, locked, and policy conditions. A batch call **does not mean** applying one Boolean to every resource.
+- `commitAllGuarded` must not check `version` alone and update. It must verify ABAC attributes, membership/grants, and policy freshness per consistency requirements at write time; if any check fails, roll back the entire batch. When the PDP runs outside the transaction, an appropriate strategy is needed (such as revision/epoch checks and accepting or blocking changes within the commit window).
+- The example does not yet model obligations such as mandatory MFA or auditing. If the policy returns obligations, the service must satisfy them before writing.
+- On `Indeterminate` or PDP error, do not proceed; on `Deny` or `NotApplicable`, reject. The API may normalize public errors by context without leaking denied IDs/resources.
+- If `decideBatch` throws a timeout, the request must stop. There is no "Permit because PDP is slow" fallback.
 
-Hàm trên là **mô hình học tập về orchestration**, chưa phải một API triển khai hoàn chỉnh. Chất lượng bảo mật phụ thuộc các port thực hiện đúng hợp đồng và kiểm thử tích hợp ở database/PEP.
+This function is an **educational orchestration model**, not a complete production API. Security depends on ports fulfilling their contracts and database/PEP integration tests.
 
-## 8. Các lựa chọn khi kết quả một phần được phép
+## 8. Options when partial results are allowed
 
-Với API partial bulk, mỗi item có thể có kết quả độc lập. Tuy nhiên, không phải lúc nào cũng nên trả chi tiết “đối tượng X thuộc tenant B nhưng bạn không có quyền”, vì nó có thể tiết lộ sự tồn tại của tài nguyên ngoài phạm vi.
+With partial bulk APIs, each item can have an independent result. However, you should not always return details like "object X belongs to tenant B so you lack permission," as that can disclose the existence of out-of-scope resources.
 
-Một response API public có thể dùng mã tối giản:
+A public API response can use minimal status codes:
 
 ```json
 {
@@ -363,114 +363,114 @@ Một response API public có thể dùng mã tối giản:
 }
 ```
 
-Các giá trị `requestItemId` là khóa do request đặt ra đã được validate, không phải chi tiết nội bộ của resource. Có thể trả `not_found` cho cả tài nguyên không tồn tại và ngoài tenant theo chính sách anti-enumeration.
+`requestItemId` values are validated request-supplied keys, not internal resource details. `not_found` may be returned for both nonexistent and out-of-tenant resources under an anti-enumeration policy.
 
-Partial mode cần thiết kế rõ:
+Partial mode requires clear design:
 
-1. Mỗi item được kiểm quyền và ghi trong ranh giới trạng thái/transaction phù hợp.
-2. Không item bị từ chối nào được cập nhật.
-3. Một lỗi hệ thống cần phân biệt với một Deny hợp lệ ở phía audit/metrics; không mặc định là success.
-4. Retry phải có idempotency/operation ID để tránh thực thi trùng những item đã thành công.
-5. Kết quả không đưa thông tin chi tiết ngoài quyền, đặc biệt trong tenant khác.
-6. Nếu workflow tác động liên tài nguyên với các bất biến chung, **partial mode có thể không phù hợp**; nên dùng atomic hoặc saga có kiểm soát và cơ chế bù trừ rõ.
+1. Each item is authorized and written within an appropriate state/transaction boundary.
+2. No denied item is modified.
+3. System errors must be distinguished from valid Denys in audits/metrics; never default to success.
+4. Retries require an idempotency/operation ID to prevent re-executing already succeeded items.
+5. Results must not disclose out-of-scope details, especially across tenants.
+6. If the workflow spans resources with shared invariants, **partial mode may be unsuitable**; prefer atomic execution or a controlled saga with explicit compensation.
 
-## 9. Batch authorization cho list/search và phân trang
+## 9. Batch authorization for list/search and pagination
 
-Đọc một trang danh sách khác đáng kể với update một tập ID đã biết.
+Reading a list page differs significantly from updating a known set of IDs.
 
-### 9.1. Lọc kết quả sau khi lấy một trang có thể sai
+### 9.1. Filtering results after fetching a page can be wrong
 
-Giả sử query lấy 20 bản ghi rồi gọi PDP để lọc; chỉ 5 bản ghi được xem. Hệ thống có thể trả 5 phần tử, nhưng `totalCount` và phân trang vẫn được tính trên **toàn bộ bảng**, gây rò số lượng tài nguyên không được phép hoặc làm người dùng bỏ lỡ tài liệu hợp lệ ở các trang khác.
+Suppose a query fetches 20 records and calls the PDP to filter; only 5 records are readable. The system might return 5 items while `totalCount` and pagination are still computed over the **entire table**, leaking counts of unauthorized resources or causing users to miss valid documents on later pages.
 
 ```text
-Sai nếu count/pagination dựa trên dữ liệu chưa lọc:
+Wrong if count/pagination relies on unfiltered data:
   SELECT 20 items -> authorize 20 -> show 5, totalCount = all items
 
-Đúng hơn với chính sách có thể đưa xuống query:
+Better when policy can be pushed down to the query:
   apply authorization-equivalent filter -> count/sort/page -> return visible
 ```
 
-Nếu chính sách dựa trên thuộc tính phức tạp không thể biểu diễn an toàn bằng SQL/query DSL, cần chọn chiến lược có bảo đảm tương đương: truy vấn theo scope rộng hợp lệ, kiểm tra batch theo các trang nội bộ và chỉ tính count/pagination theo tập được phép. Việc này có thể đắt, nhưng **không được hy sinh tính đúng đắn của kết quả** để đạt tốc độ.
+If policies rely on complex attributes that cannot be safely expressed in SQL/query DSL, pick a strategy with equivalent guarantees: query a valid broad scope, batch-check across internal pages, and compute counts/pagination solely over the authorized set. This may be expensive, yet **result correctness must never be sacrificed** for speed.
 
-### 9.2. Cân nhắc đẩy điều kiện xuống database
+### 9.2. Considerations for pushing conditions down to the database
 
-Một số điều kiện có thể đưa xuống truy vấn, chẳng hạn `tenant_id = authorizedTenant` hoặc `owner_id = subject.id`. Với điều kiện thuộc tính và quyền phức tạp, cần bảo đảm query **tương đương** quyết định của PDP, không đơn giản hóa thành chỉ lọc tenant khi chính sách còn ABAC hay object grants.
+Some conditions can move into the query, such as `tenant_id = authorizedTenant` or `owner_id = subject.id`. For complex attribute and permission conditions, ensure the query is **equivalent** to PDP decisions—never simplify to just a tenant filter when the policy also involves ABAC or object grants.
 
-Nếu sử dụng Row-Level Security (RLS) hoặc view có lọc quyền, phải cấu hình trust boundary, principal/tenant context của kết nối và kiểm thử mọi cách truy vấn, kể cả raw SQL hoặc worker. RLS bổ sung một lớp kiểm soát mạnh khi được dùng đúng, nhưng không tự giải quyết mọi action hay quyền trên field/export.
+If using Row-Level Security (RLS) or permission-filtering views, configure trust boundaries, connection principal/tenant context, and test every query path, including raw SQL and workers. RLS adds a strong layer when used properly, yet does not automatically solve every action or field/export permission.
 
-### 9.3. Batch đọc chỉ trả projection được phép
+### 9.3. Batch reads return only permitted projections
 
-Một user có thể được `document:read` nhưng không được đọc `internalNotes` hoặc export toàn bộ nội dung. Mỗi item được Permit vẫn phải đi qua lớp field-level projection/serializer phù hợp. Không dùng batch decision `read` để cấp luôn `export`.
+A user may hold `document:read` without permission to read `internalNotes` or export full content. Every Permitted item must still pass through the appropriate field-level projection/serializer. Never let a batch `read` decision authorize `export`.
 
-## 10. Tối ưu tài nguyên cho batch PDP
+## 10. Optimizing resources for batch PDPs
 
-Một số tối ưu hữu ích mà không thay đổi ngữ nghĩa quyền:
+Useful optimizations that preserve permission semantics:
 
-- **Tải thuộc tính chung một lần:** membership, grant version, policy snapshot cho chủ thể/tenant.
-- **Batch resource query:** dùng truy vấn lọc tenant và danh sách ID, giới hạn số phần tử để tránh truy vấn quá lớn.
-- **Nhóm theo action/scope:** tránh gửi lẫn `read` và `delete` hoặc các tenant khác nhau rồi ghép sai kết quả.
-- **Giới hạn kích thước batch:** ví dụ đặt ngưỡng 50 ở API mẫu; giá trị thật phải chọn qua benchmark và giới hạn payload/memory.
-- **Bounded concurrency:** khi cần xử lý nhiều batch, dùng số request song song có kiểm soát để tránh thác tải trên PDP/PIP.
-- **Tái sử dụng policy snapshot:** parse/compile policy một lần theo revision rồi đánh giá từng resource; không bỏ qua điều kiện riêng của resource.
-- **Cache có phạm vi đúng:** cache bundle bất biến theo scope/environment/revision; với decision cache cần key đầy đủ và mục tiêu freshness rõ.
-- **Timeout và backpressure:** giới hạn thời gian của PDP, có circuit breaker/bulkhead phù hợp, và luôn fail closed nếu không có quyết định hợp lệ.
+- **Load shared attributes once:** membership, grant versions, policy snapshots for the subject/tenant.
+- **Batch resource queries:** filter by tenant and ID list, capping element count to avoid oversized queries.
+- **Group by action/scope:** avoid mixing `read` and `delete` or different tenants and mis-mapping results.
+- **Cap batch size:** e.g., limit to 50 in the sample API; choose real limits via benchmarks and payload/memory bounds.
+- **Bounded concurrency:** when running multiple batches, cap concurrent requests to prevent load storms on PDP/PIP.
+- **Reuse policy snapshots:** parse/compile policy once per revision and evaluate per resource; never skip per-resource conditions.
+- **Properly scoped caching:** cache immutable bundles by scope/environment/revision; for decision caches, require complete keys and clear freshness goals.
+- **Timeouts and backpressure:** bound PDP duration, use appropriate circuit breakers/bulkheads, and always fail closed without a valid decision.
 
-### Cache decision dễ sai hơn cache policy bundle
+### Decision caching is easier to get wrong than policy bundle caching
 
-Key cho cached authorization decision có thể cần `subjectId`, `tenantId`, `action`, `resourceId`, `resourceVersion`, `grantsVersion`, `policyRevision` và thuộc tính ngữ cảnh liên quan (ví dụ MFA assurance). Thiếu một thành phần quan trọng có thể khiến `Permit` cũ áp dụng sang request khác.
+A key for cached authorization decisions may require `subjectId`, `tenantId`, `action`, `resourceId`, `resourceVersion`, `grantsVersion`, `policyRevision`, and relevant context attributes (such as MFA assurance). Omitting one critical component can apply a stale `Permit` to another request.
 
-Không phải mọi môi trường đều nên cache quyết định quyền. Với thao tác có tác động lớn hoặc quyền thu hồi tức thì, đọc quyền hiện hành hoặc kiểm tra revision/epoch có thể quan trọng hơn tiết kiệm vài mili giây.
+Not every environment should cache permission decisions. For high-impact actions or immediate-revocation permissions, reading current permissions or checking revisions/epochs can matter more than saving a few milliseconds.
 
-## 11. Lỗi và tình huống suy giảm dịch vụ
+## 11. Failures and degraded service scenarios
 
-| Sự cố | Hành vi không an toàn | Cách xử lý an toàn |
+| Incident | Unsafe behavior | Safe handling |
 | --- | --- | --- |
-| PDP trả thiếu một decision | Mặc định Permit cho ID không có kết quả | Từ chối item hoặc cả atomic batch |
-| PDP trả ID lạ / trùng | Ghép nhầm Permit sang tài nguyên khác | Validate mapping và fail closed |
-| Batch gồm resource ngoài tenant | Trả thông tin resource của tenant khác | Scoped lookup, che giấu sự tồn tại |
-| Policy revision không nhất quán | Ghép quyết định từ hai phiên bản không cùng snapshot | Chặn/đánh giá lại theo contract |
-| PDP timeout hoặc lỗi parse | Tiếp tục bulk để “không chậm” | Không thực thi, trả lỗi vận hành phù hợp |
-| Membership bị thu hồi | Dùng role cache cũ cho thao tác nhạy cảm | Phiên bản grant/độ tươi và revalidation |
-| Tài nguyên bị khóa giữa check và commit | Ghi khi policy không còn cho phép | Version/conditional update/transaction |
-| Batch quá lớn | OOM, timeout, gây tắc nghẽn | Cap batch size, chunk và concurrency bound |
-| Retry sau timeout | Ghi trùng một số item | Idempotency key và theo dõi operation outcome |
-| Audit thiếu trong partial mode | Không điều tra được item được phép/bị từ chối | Log decision/item outcome với giới hạn dữ liệu |
-| Circuit breaker mở | Fallback thành quyền rộng hơn | Fail closed hoặc defer retry, không tự Permit |
+| PDP omits one decision | Default Permit for the missing ID | Deny the item or entire atomic batch |
+| PDP returns unknown / duplicate ID | Mis-map Permit to another resource | Validate mapping and fail closed |
+| Batch contains cross-tenant resource | Return info on another tenant's resource | Scoped lookup, conceal existence |
+| Inconsistent policy revisions | Mix decisions from two snapshots | Block/re-evaluate per contract |
+| PDP timeout or parse error | Proceed with bulk to "avoid slowing down" | Do not execute, return appropriate operational error |
+| Membership revoked | Use stale cached role for sensitive action | Grant versioning/freshness and revalidation |
+| Resource locked between check and commit | Write when policy no longer permits | Version/conditional update/transaction |
+| Batch too large | OOM, timeouts, congestion | Cap batch size, chunk with bounded concurrency |
+| Retry after timeout | Duplicate writes on some items | Idempotency keys and operation outcome tracking |
+| Missing audit in partial mode | Cannot investigate permitted/denied items | Log decisions/item outcomes with data limits |
+| Circuit breaker open | Fallback to broader permissions | Fail closed or defer retry, never auto-Permit |
 
-**Không đồng nhất kết quả quyền với HTTP status:** API có thể trả `202 Accepted` khi xếp lịch bulk job, nhưng việc này chưa chứng minh từng item đã được thực hiện thành công. Worker cần kiểm soát ủy quyền theo hợp đồng, và trạng thái kết quả phải phản ánh kết quả sau khi commit.
+**Do not equate permission outcome with HTTP status:** an API may return `202 Accepted` when queuing a bulk job, which does not prove every item succeeded. Workers must enforce authorization per contract, and result status must reflect post-commit outcomes.
 
-## 12. Đo hiệu năng mà không đánh đổi an toàn
+## 12. Measuring performance without sacrificing safety
 
-Trước khi thay đổi hệ thống, thiết lập baseline trên tập tình huống có dữ liệu thật về phân bố kích thước (hoặc dữ liệu giả có tính đại diện). Đo ít nhất:
+Before modifying the system, establish a baseline across scenarios with realistic size distributions (or representative synthetic data). Measure at least:
 
-| Chỉ số | Ý nghĩa | Cách dùng |
+| Metric | Meaning | Usage |
 | --- | --- | --- |
-| End-to-end latency `p50/p95/p99` | Người dùng nhìn thấy tốc độ phản hồi | So sánh trước/sau tối ưu |
-| PDP latency theo batch size | Độ trễ riêng của quyết định quyền | Tìm điểm batch quá lớn |
-| Số PDP/PIP calls mỗi request | Có giảm N+1 hay không | Phân tích chi phí network |
-| Số document/decision mỗi batch | Kích thước batch và phân bố đuôi | Tối ưu limit/chunk |
-| Cache hit/miss và staleness | Hiệu quả cache và nguy cơ quyền cũ | Kiểm tra mục tiêu thu hồi |
-| Rate `Deny/Indeterminate/missing` | Chất lượng quyết định và lỗi backend | Phân biệt từ chối hợp lệ với hệ thống lỗi |
-| CPU, memory, queue depth, timeout | Áp lực của PDP và service | Phát hiện bottleneck mới |
-| Time-to-revoke | Độ trễ từ thu hồi quyền đến việc request bị chặn | Bảo đảm yêu cầu an ninh |
-| Authorization correctness tests | Có cùng kết quả quyền như baseline đã xác minh | Guardrail bắt buộc trước rollout |
+| End-to-end latency `p50/p95/p99` | Response speed seen by users | Compare before/after optimization |
+| PDP latency by batch size | Latency of permission decisions alone | Find where batches become too large |
+| PDP/PIP calls per request | Whether N+1 was reduced | Analyze network cost |
+| Documents/decisions per batch | Batch sizes and tail distribution | Tune limits/chunks |
+| Cache hit/miss and staleness | Cache efficiency and stale permission risk | Verify revocation targets |
+| `Deny/Indeterminate/missing` rate | Decision quality and backend errors | Distinguish valid denials from system faults |
+| CPU, memory, queue depth, timeouts | Pressure on PDP and services | Spot new bottlenecks |
+| Time-to-revoke | Delay from revocation until requests are blocked | Ensure security compliance |
+| Authorization correctness tests | Same permission outcomes as verified baseline | Mandatory guardrail before rollout |
 
-Không suy từ giảm số lượng network calls rằng hiệu năng toàn hệ thống chắc chắn tốt hơn: chi phí serialize payload, tải dữ liệu, bộ nhớ của PDP và hàng đợi có thể tăng. Cần chạy thử với batch size nhỏ/vừa/lớn, tần suất đồng thời thực tế, cả tình huống nhiều Deny, timeout và resource có điều kiện ABAC phức tạp.
+Do not infer from fewer network calls that overall performance necessarily improved: payload serialization cost, data loading, PDP memory, and queues can increase. Test small/medium/large batch sizes, realistic concurrency, high-Deny workloads, timeouts, and resources with complex ABAC conditions.
 
-Ví dụ **mục tiêu thử nghiệm**, không phải kết quả đo: “Giảm số PDP round-trips cho một trang 40 tài liệu từ 40 xuống 1–4, trong khi giữ nguyên mọi quyết định Permit/Deny, không vượt giới hạn memory và không tăng p99 ngoài SLO.” Chỉ kết luận đạt mục tiêu sau khi đo trên hệ thống cụ thể.
+Example **experimental target**, not measured data: "Reduce PDP round-trips for a 40-document page from 40 to 1–4 while keeping all Permit/Deny decisions identical, staying within memory limits, and not pushing p99 outside SLO." Conclude a target is met only after measuring on the actual system.
 
-**Metric có cardinality cao:** không đưa `userId`, `resourceId`, `requestId`, token hoặc chuỗi query vào nhãn metric. Giữ các định danh cần điều tra trong log/audit được bảo vệ; metrics nên tổng hợp theo action, service, policy revision và nhóm batch size có giới hạn.
+**High-cardinality metrics:** never place `userId`, `resourceId`, `requestId`, tokens, or query strings in metric labels. Keep investigative identifiers in access-controlled logs/audits; aggregate metrics by action, service, policy revision, and bounded batch-size buckets.
 
-## 13. Audit batch authorization
+## 13. Auditing batch authorization
 
-Một batch có thể chứa nhiều quyết định. Cần chọn mức audit theo rủi ro:
+A batch can contain many decisions. Choose audit granularity based on risk:
 
-- **Summary event:** request ID, tenant, action, revision, số Permit/Deny/Indeterminate, thời gian đánh giá.
-- **Item-level decision audit:** cho thao tác nhạy cảm hoặc yêu cầu pháp lý, ghi từng resource ID và kết quả với phạm vi truy cập audit được kiểm soát.
-- **Action outcome:** ghi thực tế item nào được update/export/delete **sau commit**, tách khỏi quyết định quyền.
-- **Error event:** ghi trạng thái khi PDP timeout, thiếu decision, revision mismatch, lỗi cache hoặc audit pipeline.
+- **Summary event:** request ID, tenant, action, revision, Permit/Deny/Indeterminate counts, evaluation time.
+- **Item-level decision audit:** for sensitive operations or regulatory needs, log each resource ID and outcome under controlled audit access.
+- **Action outcome:** log which items were actually updated/exported/deleted **post-commit**, separate from permission decisions.
+- **Error event:** log states when PDP times out, omits decisions, has revision mismatches, or cache/audit pipelines fail.
 
-Ví dụ event tổng hợp (không chứa token hoặc dữ liệu tài liệu):
+Example summary event (containing no tokens or document data):
 
 ```json
 {
@@ -487,37 +487,37 @@ Ví dụ event tổng hợp (không chứa token hoặc dữ liệu tài liệu)
 }
 ```
 
-**`outcome=evaluated` không có nghĩa các tài liệu đã được cập nhật.** Nếu một lô atomic bị chặn vì hai Deny, log hành động cuối phải phản ánh không có thay đổi. Nếu partial mode được chọn và một item commit, cần ghi đúng item/operation outcome mà không tiết lộ chi tiết tenant khác ra response client.
+**`outcome=evaluated` does not mean documents were updated.** If an atomic batch was blocked by two Denys, final action logs must reflect zero changes. If partial mode is selected and one item commits, log the exact item/operation outcomes without leaking cross-tenant details into client responses.
 
-Với audit bắt buộc có độ bền cao, cân nhắc lưu event bằng cùng transaction/outbox với thay đổi nghiệp vụ. Log debug không đủ để đảm bảo bằng chứng cho thao tác cấp role, xóa dữ liệu hoặc xuất báo cáo nhạy cảm.
+For mandatory high-durability audits, consider storing events via the same transaction/outbox as business mutations. Debug logs are insufficient evidence for role grants, data deletions, or sensitive report exports.
 
-## 14. Kiểm thử tính đúng đắn và hiệu năng
+## 14. Testing correctness and performance
 
-Một bộ kiểm thử đủ tốt phải đối chiếu quyết định của batch với một **oracle chính sách độc lập**, và kiểm tra hậu điều kiện của mọi thao tác.
+A solid test suite must compare batch decisions against an **independent policy oracle** and check postconditions of every operation.
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expected |
 | --- | --- |
-| 3 tài liệu trong tenant, cả 3 Permit | Atomic bulk commit đúng 3; không sửa item khác |
-| Có 1 Deny trong lô atomic | Không item nào đổi |
-| Có 1 Deny trong partial mode | Chỉ item Permit đổi, không tiết lộ Deny ngoài tenant |
-| User editor A gửi ID tài liệu B | Scoped query/PEP từ chối; không rò thông tin B |
-| User có role editor B, viewer A | Role B không nâng quyền khi xử lý batch A |
-| PDP trả thứ tự đảo ngược | PEP ghép đúng kết quả theo ID |
-| PDP trả thiếu một ID | Fail closed; không có update trái phép |
-| PDP trả duplicate ID | Phát hiện response bất thường |
-| PDP trả ID không có trong input | Không sử dụng decision đó |
-| PDP trộn policy revision | Không ghép Permit sai snapshot |
-| Hai item trùng ID trong input | Reject hoặc xử lý theo semantics dedup đã quy định |
-| Batch size bằng 0 hoặc vượt limit | Reject request, không gọi PDP/ghi dữ liệu |
-| PDP/PIP timeout | Không mặc định Permit |
-| Membership bị thu hồi trước commit | Không tiếp tục thao tác vượt mục tiêu thu hồi |
-| Resource đổi owner/locked sau decision | Transaction/condition chặn update không còn quyền |
-| Search cần lọc theo object grants | Pagination/count không chứa item ngoài quyền |
-| File export chứa nhiều tài liệu | Không xuất bất kỳ đối tượng không có quyền export |
-| Retry sau network timeout | Không ghi trùng thao tác thành công |
-| Benchmark batch nhỏ/lớn và tải đồng thời | Không mất correctness; theo dõi p95/p99, memory và error rate |
+| 3 documents in tenant, all 3 Permit | Atomic bulk commits exactly 3; modifies no other items |
+| 1 Deny in atomic batch | Zero items change |
+| 1 Deny in partial mode | Only Permitted items change, no cross-tenant Deny disclosure |
+| User editor A submits tenant B doc ID | Scoped query/PEP denies; no B info leaked |
+| User has editor role in B, viewer in A | Role B does not escalate privileges in A batch |
+| PDP returns reversed order | PEP maps results accurately by ID |
+| PDP omits one ID | Fail closed; no unauthorized updates |
+| PDP returns duplicate ID | Abnormal response detected |
+| PDP returns ID absent from input | Decision unused |
+| PDP mixes policy revisions | Permits from mismatched snapshots unused |
+| Two input items share same ID | Rejected or handled per defined dedup semantics |
+| Batch size 0 or over limit | Request rejected, no PDP call/data write |
+| PDP/PIP timeout | Never defaults to Permit |
+| Membership revoked before commit | Operation blocked per revocation target |
+| Resource owner/locked changed post-decision | Transaction/condition blocks stale update |
+| Search needs filtering by object grants | Pagination/count excludes out-of-scope items |
+| File export spans multiple documents | No unpermitted document exported |
+| Retry after network timeout | No duplicate writes for succeeded actions |
+| Benchmark small/large batches and concurrency | No correctness loss; track p95/p99, memory, error rate |
 
-### Ví dụ unit test mapping kết quả
+### Unit test example for result mapping
 
 ```ts
 import { describe, expect, test } from "vitest";
@@ -544,20 +544,20 @@ function allDecisionsPermit(
 }
 
 describe("Batch authorization mapping", () => {
-  test("không phụ thuộc thứ tự kết quả", () => {
+  test("is independent of result ordering", () => {
     expect(allDecisionsPermit(["doc-1", "doc-2"], [
       { resourceId: "doc-2", effect: "Permit", policyRevision: "v1" },
       { resourceId: "doc-1", effect: "Permit", policyRevision: "v1" }
     ])).toBe(true);
   });
 
-  test("không cho phép khi PDP trả thiếu một quyết định", () => {
+  test("denies when PDP omits a decision", () => {
     expect(allDecisionsPermit(["doc-1", "doc-2"], [
       { resourceId: "doc-1", effect: "Permit", policyRevision: "v1" }
     ])).toBe(false);
   });
 
-  test("không cho phép khi có một item Deny", () => {
+  test("denies when any item is Deny", () => {
     expect(allDecisionsPermit(["doc-1", "doc-2"], [
       { resourceId: "doc-1", effect: "Permit", policyRevision: "v1" },
       { resourceId: "doc-2", effect: "Deny", policyRevision: "v1" }
@@ -566,63 +566,63 @@ describe("Batch authorization mapping", () => {
 });
 ```
 
-Unit test mapping cần được bổ sung **integration test** qua service, membership, PDP và DB. Test chỉ chứng minh hàm xử lý response đúng; nó chưa bảo đảm repository không bỏ qua tenant, mọi endpoint đã gọi PEP hoặc transaction không có TOCTOU.
+Mapping unit tests must be paired with **integration tests** across service, membership, PDP, and DB. The unit test proves only response-mapping correctness; it does not ensure repositories keep tenant filters, every endpoint calls the PEP, or transactions lack TOCTOU.
 
-Khi tối ưu, chạy **equivalence tests** so kết quả batch với tập case chính sách đã duyệt ở cả chế độ từng quyết định và batch, gồm RBAC/ABAC, owner, tenant, lock, session, policy revision và lỗi phụ thuộc. Nếu kết quả khác, tối ưu phải được xem là regression bảo mật cho đến khi được giải thích và phê duyệt.
+When optimizing, run **equivalence tests** comparing batch outputs against approved policy cases in both single-decision and batch modes, covering RBAC/ABAC, owner, tenant, lock, session, policy revision, and dependency failures. Any mismatch must be treated as a security regression until explained and approved.
 
-## 15. Những lỗi tối ưu thường gặp
+## 15. Common optimization mistakes
 
-| Anti-pattern | Tại sao nguy hiểm | Giải pháp |
+| Anti-pattern | Why dangerous | Solution |
 | --- | --- | --- |
-| `some(Permit)` cho cả bulk | Một item có quyền mở toàn bộ lô | Per-item decision; atomic dùng all-Permit |
-| `canUpdateTenant` chung cho mọi document | Thiếu owner, lock, object grant | Đánh giá resource cụ thể |
-| Dùng kết quả theo index không xác minh | PDP đổi thứ tự → ghép sai Permit | ID hoặc request-item key độc lập, validate đủ kết quả |
-| Query `WHERE id IN (...)` không có tenant | Trộn dữ liệu cross-tenant | Tenant-scoped lookup và PEP |
-| Không xử lý missing/Indeterminate | Lỗi PDP trở thành quyền mặc định | Fail closed |
-| Batch không có size limit | Tải lớn làm PDP quá tải/timeout | Giới hạn và chunk có bounded concurrency |
-| Cache chỉ theo role | Role của B dùng cho A; read dùng cho delete | Key theo principal/tenant/action/resource/context/version |
-| Lọc sau count/pagination | Rò số lượng và bỏ sót tài liệu hợp lệ | Lọc tương đương policy trước phân trang |
-| Đồng nhất `Permit` và commit | Audit sai khi DB rollback | Audit decision và outcome tách biệt |
-| Kiểm quyền lúc tạo job, không rõ quyền lúc thực thi | Quyền stale hoặc scope sai ở worker | Contract ủy quyền cho job và revalidation phù hợp |
-| Chỉ benchmark đường Permit | Bỏ qua chi phí/độ trễ của Deny và error | Đo tải hỗn hợp và failure mode |
+| `some(Permit)` for whole bulk | One permitted item opens the entire batch | Per-item decisions; atomic uses all-Permit |
+| Generic `canUpdateTenant` for all documents | Ignores owner, lock, object grants | Evaluate each specific resource |
+| Using results by array index unverified | PDP reorders -> Permit mapped to wrong resource | ID or unique request-item key, validate completeness |
+| Query `WHERE id IN (...)` without tenant | Mixes cross-tenant data | Tenant-scoped lookup and PEP |
+| Unhandled missing/Indeterminate | PDP errors turn into default access | Fail closed |
+| Unbounded batch size | Large loads overload/timeout PDP | Cap and chunk with bounded concurrency |
+| Caching only by role | B's role used for A; read reused for delete | Key by principal/tenant/action/resource/context/version |
+| Filtering after count/pagination | Leaks counts and skips valid documents | Policy-equivalent filtering before pagination |
+| Equating `Permit` with commit | Audit wrong if DB rolls back | Separate decision and outcome audits |
+| Checking permissions at job creation only | Stale permissions or wrong worker scope | Explicit job authorization contract and revalidation |
+| Benchmarking only the Permit path | Misses Deny and error cost/latency | Measure mixed workloads and failure modes |
 
-## 16. Bài tập thực hành
+## 16. Practice exercise
 
-Một hệ thống SaaS có 2 tenant A/B. Người dùng `u1` là `editor` trong A và `viewer` trong B. Trong tenant A có 3 tài liệu:
+A SaaS system has 2 tenants A/B. User `u1` is `editor` in A and `viewer` in B. Tenant A has 3 documents:
 
-- `doc-A-1`: owner là u1, `locked=false`.
-- `doc-A-2`: owner khác u1, `locked=false`.
-- `doc-A-3`: owner là u1, `locked=true`.
+- `doc-A-1`: owner is u1, `locked=false`.
+- `doc-A-2`: owner is someone other than u1, `locked=false`.
+- `doc-A-3`: owner is u1, `locked=true`.
 
-Tenant B có `doc-B-1` do tài khoản khác sở hữu. API `POST /documents/bulk-update` nhận danh sách ID và tên mới. Policy: editor chỉ được sửa tài liệu mình sở hữu, cùng tenant và chưa khóa; mọi lỗi đánh giá phải fail closed.
+Tenant B has `doc-B-1` owned by another account. API `POST /documents/bulk-update` accepts a list of IDs and new titles. Policy: editors may only update unlocked documents they own within the same tenant; all evaluation errors must fail closed.
 
-Thực hiện:
+Tasks:
 
-1. Viết expected decision `Permit/Deny` cho 4 tài liệu theo `subject=u1`, `action=document:update` và tenant A đang hoạt động.
-2. Mô tả query tải resource theo tenant và cách xử lý ID `doc-B-1` để không tiết lộ dữ liệu tenant B.
-3. Thiết kế request và response batch PDP có ID mapping, revision và cách xử lý kết quả thiếu, trùng hoặc sai revision.
-4. Nêu hậu điều kiện của **atomic mode** và **partial mode** khi một số item Deny.
-5. Giải thích cách bảo vệ khi `doc-A-1` bị khóa hoặc role editor của u1 bị thu hồi **sau khi PDP đã Permit nhưng trước khi commit**.
-6. Chọn batch size/concurrency để benchmark và đo số PDP calls, p95/p99, memory, timeout, deny rate và tính đúng đắn.
-7. Viết một integration test chứng minh lô chứa `doc-A-1` và `doc-B-1` không làm thay đổi tài liệu B trong mọi trường hợp.
+1. Write expected `Permit/Deny` decisions for the 4 documents given `subject=u1`, `action=document:update`, and active tenant A.
+2. Describe the tenant-scoped resource query and how `doc-B-1` is handled so tenant B data is never disclosed.
+3. Design the batch PDP request and response with ID mapping, revision, and handling for missing, duplicate, or mismatched revisions.
+4. State postconditions of **atomic mode** and **partial mode** when some items Deny.
+5. Explain how to protect against `doc-A-1` becoming locked or u1's editor role being revoked **after PDP Permit but before commit**.
+6. Pick batch size/concurrency to benchmark and measure PDP calls, p95/p99, memory, timeouts, deny rate, and correctness.
+7. Write an integration test proving a batch containing `doc-A-1` and `doc-B-1` never modifies tenant B's document under any condition.
 
-**Gợi ý:** Đối với một atomic batch chứa bất kỳ ID ngoài tenant hoặc Deny, không có tài liệu nào được cập nhật. Đối với partial mode, chỉ đối tượng được xác minh và Permit mới được phép thay đổi. Trong cả hai trường hợp, nội dung/metadata của `doc-B-1` không được tiết lộ và quyết định `Permit` phải được ràng buộc với tài nguyên thật.
+**Hint:** For an atomic batch containing any cross-tenant ID or Deny, zero documents are updated. For partial mode, only verified and Permitted objects may change. In both cases, `doc-B-1` contents/metadata must not be exposed, and `Permit` decisions must remain bound to the real resource.
 
-## 17. Checklist triển khai batch authorization
+## 17. Batch authorization implementation checklist
 
-Trước khi đưa batch authorization vào production, xác nhận:
+Before shipping batch authorization to production, confirm:
 
-1. Đầu vào được xác thực và xây dựng từ **subject, tenant, action, resource, context** đáng tin cậy tại server.
-2. Có ranh giới nhóm rõ ràng, không gộp quyền qua tenant/action hoặc nhầm session/role.
-3. Có **đúng một decision cho mỗi item**, mapping độc lập thứ tự và policy revision/snapshot nhất quán.
-4. Mọi `Deny/NotApplicable/Indeterminate`, missing decision, timeout hoặc lỗi policy đều không dẫn tới thực thi trái quyền.
-5. Có quy tắc **atomic hay partial** rõ ràng; tài nguyên bị từ chối không chịu tác dụng phụ.
-6. DB query được scope tenant và thao tác ghi có transaction/conditional check chống TOCTOU.
-7. List/search/count/pagination/export chỉ thể hiện tập tài nguyên/field được phép; không rò metadata ngoài quyền.
-8. Cache đúng key và mục tiêu độ tươi; revoke role hoặc policy có hiệu lực trong giới hạn đã cam kết.
-9. Có batch size limit, bounded concurrency, timeout và kiểm soát backpressure.
-10. Đo p50/p95/p99, PDP/PIP calls, memory, lỗi, tỷ lệ Permit/Deny và hành vi khi hệ thống suy giảm.
-11. Audit decision tách biệt với kết quả commit, có khả năng điều tra theo request/batch/item khi cần.
-12. Có test đối chiếu ngữ nghĩa với baseline, test BOLA/IDOR, cross-tenant, role stale, incomplete response và rollback.
+1. Inputs are authenticated and constructed server-side from trusted **subject, tenant, action, resource, and context**.
+2. Clear grouping boundaries exist, never merging permissions across tenants/actions or mixing sessions/roles.
+3. **Exactly one decision per item**, order-independent mapping, and consistent policy revision/snapshot.
+4. All `Deny/NotApplicable/Indeterminate`, missing decisions, timeouts, or policy errors prevent unauthorized execution.
+5. Explicit **atomic vs. partial** rules exist; denied resources incur no side effects.
+6. DB queries are tenant-scoped and writes use transactions/conditional checks against TOCTOU.
+7. Lists/searches/counts/pagination/exports expose only permitted resources/fields; no out-of-scope metadata leaks.
+8. Caches have proper keys and freshness targets; role or policy revocations take effect within committed bounds.
+9. Batch size limits, bounded concurrency, timeouts, and backpressure controls are in place.
+10. Measure p50/p95/p99, PDP/PIP calls, memory, errors, Permit/Deny ratios, and degraded behavior.
+11. Decision audits are separated from commit outcomes, enabling request/batch/item-level investigation when needed.
+12. Tests cover semantic equivalence against baseline, BOLA/IDOR, cross-tenant, stale roles, incomplete responses, and rollbacks.
 
-**Điểm cốt lõi:** Batch authorization là tối ưu hóa **cách thực hiện nhiều quyết định**, không phải rút gọn **số ranh giới phân quyền cần bảo vệ**. Hệ thống chỉ đạt hiệu năng bền vững khi giảm network/N+1 mà vẫn kiểm tra quyền của từng tài nguyên theo chính sách hiện hành, xử lý lỗi an toàn và chứng minh không có tác dụng phụ ngoài quyền.
+**Key takeaway:** Batch authorization optimizes **how multiple decisions are executed**, not reducing **how many authorization boundaries must be protected**. Sustainable performance comes from cutting network/N+1 overhead while evaluating every resource under current policy, handling failures safely, and proving zero unauthorized side effects.

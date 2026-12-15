@@ -1,68 +1,68 @@
-# Service identity — danh tính của dịch vụ
+# Service identity
 
-**Service identity** là danh tính dùng để nhận diện một dịch vụ phần mềm khi nó giao tiếp với hệ thống khác. Danh tính này đại diện cho chủ thể máy thực hiện công việc, không phải tài khoản cá nhân của lập trình viên, địa chỉ IP hiện tại hay tên được dịch vụ tự khai trong request.
+**Service identity** is the identity used to identify a software service when it communicates with other systems. This identity represents the machine principal performing the work, not a developer's personal account, a current IP address, or a self-declared name sent by the service in a request.
 
-Trong IAM, service identity giúp trả lời ba câu hỏi: dịch vụ nào đang gọi, nó chứng minh danh tính bằng cách nào, và nó được phép thực hiện hành động gì trên tài nguyên nào. Khi các câu hỏi này được giải quyết riêng, hệ thống có thể áp dụng nguyên tắc ít quyền nhất, kiểm toán theo dịch vụ và thay credential mà không phải thay toàn bộ chính sách truy cập.
+In IAM, service identity helps answer three questions: which service is calling, how it proves its identity, and which actions it is allowed to perform on which resources. When these questions are addressed separately, the system can enforce least privilege, audit by service, and rotate credentials without changing the entire access policy.
 
-## 1. Ví dụ: dịch vụ đơn hàng gọi dịch vụ tồn kho
+## 1. Example: an order service calling an inventory service
 
-Một hệ thống thương mại có `order-api`, `inventory-api` và `reporting-worker`. Khi tạo đơn hàng, `order-api` cần yêu cầu `inventory-api` giữ chỗ hàng tồn kho. `reporting-worker` chỉ cần đọc dữ liệu phục vụ báo cáo.
+An e-commerce system has `order-api`, `inventory-api`, and `reporting-worker`. When creating an order, `order-api` needs to ask `inventory-api` to reserve inventory. `reporting-worker` only needs to read data for reporting.
 
 ```text
 order-api
-    | danh tính đã xác minh + yêu cầu giữ chỗ
+    | verified identity + reservation request
     v
 inventory-api
-    | xác định bên gọi là order-api
-    | kiểm tra quyền inventory:reserve
+    | identifies caller as order-api
+    | checks permission inventory:reserve
     v
-Cho phép giữ chỗ trong phạm vi chính sách
+Allows reservation within policy scope
 
 reporting-worker
-    | yêu cầu giữ chỗ bằng danh tính riêng
+    | reservation request using its own identity
     v
-inventory-api -> từ chối nếu không được cấp quyền tương ứng
+inventory-api -> denies if not granted the corresponding permission
 ```
 
-Nếu cả ba dịch vụ dùng chung một secret “backend-admin”, `inventory-api` chỉ biết người gọi có secret đó, khó phân biệt ứng dụng nào thật sự thực hiện hành động. Một dịch vụ báo cáo bị xâm nhập cũng có thể mang theo quyền dành cho dịch vụ xử lý đơn hàng.
+If all three services share a single `"backend-admin"` secret, `inventory-api` only knows the caller possesses that secret, making it difficult to tell which application actually performed the action. A compromised reporting service could also carry permissions meant for the order-processing service.
 
-Service identity cho phép tách chủ thể và quyền. `order-api` có quyền giữ chỗ theo nhu cầu nghiệp vụ; `reporting-worker` có quyền đọc phù hợp; không dịch vụ nào nhận quyền quản trị chỉ vì nằm trong mạng nội bộ.
+Service identity allows separating principals and permissions. `order-api` has reservation permissions according to business needs; `reporting-worker` has appropriate read permissions; neither service receives administrative permissions just by being on the internal network.
 
-## 2. Phân biệt danh tính, credential và quyền
+## 2. Distinguishing identity, credential, and permission
 
-Ba thành phần liên quan nhưng không đồng nhất:
+These three components are related but not identical:
 
-| Thành phần | Ý nghĩa | Ví dụ trong bài |
+| Component | Meaning | Example in this lesson |
 |---|---|---|
-| Danh tính/Principal | Chủ thể nào đang được nhận diện | `order-api` thuộc môi trường production |
-| Credential/bằng chứng | Dữ liệu và cơ chế để chứng minh danh tính | Chứng thư cùng việc chứng minh giữ khóa riêng, hoặc token hợp lệ |
-| Chính sách phân quyền | Chủ thể được làm gì và trong điều kiện nào | Được gọi thao tác giữ chỗ của `inventory-api` |
+| Identity / Principal | Which subject is being identified | `order-api` in the production environment |
+| Credential / Proof | Data and mechanism used to prove identity | A certificate with proof of holding the private key, or a valid token |
+| Authorization policy | What the subject may do and under what conditions | Allowed to invoke the reservation operation of `inventory-api` |
 
-Tên principal không phải bí mật. Biết định danh `order-api` không được đủ để giả mạo dịch vụ. Chứng thư công khai cũng không phải khóa riêng: khi xác thực dựa trên chứng thư, bên gọi phải chứng minh sở hữu khóa tương ứng theo giao thức.
+A principal name is not a secret. Knowing the identifier `order-api` must not be enough to impersonate the service. A public certificate is also not a private key: when authenticating with a certificate, the caller must prove possession of the corresponding key according to the protocol.
 
-Ngược lại, một bearer token bị lấy cắp có thể được sử dụng bởi người giữ nó trong phạm vi token còn được chấp nhận, nếu không có ràng buộc bên gửi bổ sung. Vì vậy, gọi token là “danh tính” trong hội thoại không làm mất nghĩa vụ bảo vệ credential.
+Conversely, a stolen bearer token can be used by whoever holds it while the token remains accepted, if there is no additional sender binding. Therefore, casually calling a token an “identity” in conversation does not remove the obligation to protect the credential.
 
-Danh tính thường ổn định qua nhiều lần triển khai; credential có thể được cấp mới và thay thường xuyên. Khi một chứng thư của `order-api` hết hạn và được thay bằng chứng thư khác cho cùng principal, các quyền nghiệp vụ không cần tự động đổi theo số serial của chứng thư.
+An identity typically remains stable across many deployments; credentials can be reissued and rotated frequently. When a certificate for `order-api` expires and is replaced by another certificate for the same principal, business permissions do not automatically need to change with the certificate serial number.
 
-## 3. Danh tính dịch vụ khác những định danh nào?
+## 3. How does service identity differ from other identifiers?
 
-| Định danh hoặc khái niệm | Nó mô tả điều gì? | Vì sao không tự thay cho service identity? |
+| Identifier or concept | What does it describe? | Why does it not automatically replace service identity? |
 |---|---|---|
-| Tài khoản người dùng | Con người đăng nhập hoặc thực hiện nghiệp vụ | Dịch vụ tự chạy không nên phụ thuộc credential cá nhân |
-| Danh tính host/node | Máy hoặc node chạy phần mềm | Một node có thể chạy nhiều dịch vụ với quyền khác nhau |
-| Pod/container ID | Một lần thực thi cụ thể | Thay đổi khi restart hoặc scale; không nhất thiết là principal chính sách lâu dài |
-| IP hoặc subnet | Vị trí mạng của kết nối | Địa chỉ có thể thay đổi, dùng chung hoặc đi qua proxy |
-| DNS/service endpoint | Nơi định tuyến tới dịch vụ | Tên được tìm thấy không tự chứng minh bên đang phục vụ là đối tác tin cậy |
-| Tài khoản dịch vụ | Một đối tượng tài khoản cho phần mềm trong nền tảng | Còn cần credential, ánh xạ tin cậy và quyền tại hệ thống đích |
-| Kubernetes Service | Đối tượng mạng để truy cập một tập backend | Không đồng nghĩa đối tượng ServiceAccount hay bằng chứng xác thực |
+| User account | A human signing in or performing business tasks | Autonomous services should not depend on personal credentials |
+| Host / node identity | A machine or node running software | One node can run multiple services with different permissions |
+| Pod / container ID | A specific execution instance | Changes on restart or scaling; not necessarily a long-term policy principal |
+| IP or subnet | Network location of the connection | Addresses can change, be shared, or pass through proxies |
+| DNS / service endpoint | Where requests are routed to a service | A resolved name does not by itself prove the serving party is a trusted peer |
+| Service account | An account object for software within a platform | Still requires credentials, trust mapping, and permissions at the target system |
+| Kubernetes Service | A network object for accessing a set of backends | Not synonymous with a ServiceAccount object or authentication evidence |
 
-Phân tách này đặc biệt quan trọng khi nhiều workload cùng chạy trên một máy. Nếu mọi workload nhận cùng quyền từ danh tính node, dịch vụ có nhu cầu thấp có thể thừa hưởng quyền của dịch vụ có nhu cầu cao.
+This separation is especially important when multiple workloads run on the same machine. If every workload inherits the same permissions from the node identity, a service with low privilege needs could inherit permissions belonging to a service with high privilege needs.
 
-Con người vẫn có trách nhiệm quản trị service identity. Nhóm sở hữu cần phê duyệt quyền, xử lý sự cố và ngừng sử dụng danh tính khi dịch vụ bị loại bỏ. Tuy nhiên, người sở hữu quản trị không phải chủ thể mà dịch vụ dùng để gọi API.
+Humans still bear responsibility for governing service identities. The owning team must approve permissions, handle incidents, and retire the identity when the service is decommissioned. However, the administrative owner is not the principal the service uses to call APIs.
 
-## 4. Chọn phạm vi danh tính phù hợp
+## 4. Choosing an appropriate identity scope
 
-Một quy ước định danh có thể chứa miền tin cậy, môi trường, namespace và dịch vụ. Ví dụ minh họa theo cấu trúc SPIFFE:
+An identifying convention can include trust domain, environment, namespace, and service. An illustrative example using SPIFFE structure:
 
 ```text
 Production:
@@ -72,103 +72,103 @@ Staging:
 spiffe://stage.example/ns/orders/sa/order-api
 ```
 
-[SPIFFE Concepts](https://spiffe.io/docs/latest/spiffe-about/spiffe-concepts/) mô tả SPIFFE ID là URI nhận diện workload trong một trust domain; SVID là tài liệu có thể xác minh bằng mật mã để workload chứng minh danh tính. X.509-SVID và JWT-SVID là các dạng bằng chứng liên quan. SPIFFE ID và SVID không phải cùng một đối tượng.
+[SPIFFE Concepts](https://spiffe.io/docs/latest/spiffe-about/spiffe-concepts/) describes a SPIFFE ID as a URI identifying a workload within a trust domain; an SVID is a cryptographically verifiable document used by a workload to prove its identity. X.509-SVID and JWT-SVID are related evidence formats. A SPIFFE ID and an SVID are not the same object.
 
-Đường dẫn `ns/orders/sa/order-api` ở trên là quy ước của ví dụ. Không phải mọi service identity đều cần SPIFFE, cũng không phải Kubernetes tự sinh ánh xạ SPIFFE này mà không cấu hình hạ tầng tương ứng.
+The path `ns/orders/sa/order-api` above is a convention for the example. Not every service identity needs SPIFFE, nor does Kubernetes automatically generate this SPIFFE mapping without configuring the corresponding infrastructure.
 
-### 4.1. Tách theo dịch vụ và môi trường
+### 4.1. Separating by service and environment
 
-Danh tính của `order-api` không nên được dùng chung cho `reporting-worker` nếu hai thành phần có quyền và vòng đời khác nhau. Danh tính staging cũng không được mặc nhiên có quyền production chỉ vì cùng tên dịch vụ.
+The identity of `order-api` should not be shared with `reporting-worker` if the two components have different permissions and lifecycles. Staging identities must also not implicitly receive production permissions merely because they share the same service name.
 
-Cần kiểm tra đầy đủ phạm vi tin cậy. Nếu chỉ so đoạn cuối `order-api`, hệ thống có thể bỏ qua sự khác biệt giữa trust domain production và staging.
+The full trust scope must be checked. Comparing only the trailing segment `order-api` can cause the system to overlook the difference between production and staging trust domains.
 
-### 4.2. Danh tính logic và nhiều replica
+### 4.2. Logical identity and multiple replicas
 
-Nhiều replica cùng thực hiện một vai trò có thể dùng cùng service identity logic, trong khi mỗi replica nhận credential riêng theo cơ chế cấp phát. Cách này giữ chính sách ổn định khi scale mà không buộc chia sẻ cùng một khóa riêng được sao chép cho mọi instance.
+Multiple replicas performing the same role can share the same logical service identity, while each replica receives its own credentials through the issuance mechanism. This keeps policies stable during scaling without forcing the same private key to be copied to every instance.
 
-Khi cần điều tra một instance cụ thể, log có thể bổ sung deployment, pod/instance ID, phiên bản phần mềm và dấu nhận diện credential. Những thông tin này hỗ trợ truy vết; không tự trở thành quyền chỉ vì xuất hiện trong log hay header.
+When an investigation of a specific instance is needed, logs can supplement deployment, pod/instance ID, software version, and a credential identifier. These details aid traceability; they do not automatically confer permissions simply by appearing in logs or headers.
 
-Nếu hai nhóm instance cần quyền khác nhau, phải xem lại ranh giới principal. Một service identity quá rộng sẽ khiến việc thu hồi một bộ phận hoặc giới hạn tác động sự cố trở nên khó khăn.
+If two groups of instances require different permissions, the principal boundary must be revisited. An overly broad service identity makes it difficult to revoke one subset or limit incident blast radius.
 
-## 5. Dịch vụ được nhận credential bằng cách nào?
+## 5. How does a service receive credentials?
 
-Một chuỗi tin cậy cần giải quyết cả việc cấp phát ban đầu, không chỉ xác minh request sau đó:
+A trust chain must address initial issuance as well, not just subsequent request verification:
 
 ```text
-Workload khởi chạy
-    -> nền tảng xác minh ngữ cảnh thực thi
-    -> đối chiếu chính sách cấp danh tính
-    -> cấp credential cho principal phù hợp
-    -> workload dùng credential gọi hệ thống đích
-    -> hệ thống đích xác thực và phân quyền
+Workload starts
+    -> platform verifies execution context
+    -> matches identity issuance policy
+    -> issues credentials for the appropriate principal
+    -> workload uses credentials to call target system
+    -> target system authenticates and authorizes
 ```
 
-Thông tin tự khai như biến môi trường `SERVICE_NAME=order-api` không đủ làm bằng chứng. Nếu mọi container đều có thể tự đổi biến đó để nhận quyền của `order-api`, cơ chế cấp danh tính đã đánh mất ranh giới tin cậy.
+Self-declared information such as an environment variable `SERVICE_NAME=order-api` is not sufficient evidence. If any container can change that variable to receive `order-api` permissions, the identity issuance mechanism has lost its trust boundary.
 
-Một triển khai có thể dựa trên thông tin do nền tảng đáng tin cung cấp, như node được xác thực, namespace, tài khoản dịch vụ gắn workload và thuộc tính tiến trình. Ai được sửa deployment, chọn ServiceAccount hoặc thay thuộc tính được dùng để cấp danh tính cũng nằm trong phạm vi kiểm soát bảo mật.
+An implementation can rely on information provided by a trusted platform, such as an authenticated node, namespace, service account attached to the workload, and process attributes. Who is allowed to modify deployments, choose a ServiceAccount, or change attributes used for identity issuance is also within the security control boundary.
 
-[SPIRE Concepts](https://spiffe.io/docs/latest/spire-about/spire-concepts/) là một ví dụ cụ thể: registration entry ánh xạ SPIFFE ID với các điều kiện selector; agent thực hiện workload attestation để đối chiếu thuộc tính workload với các điều kiện đã đăng ký. SPIRE là một triển khai trong hệ sinh thái SPIFFE, không phải tên gọi chung cho mọi cơ chế service identity.
+[SPIRE Concepts](https://spiffe.io/docs/latest/spire-about/spire-concepts/) is a concrete example: a registration entry maps a SPIFFE ID to selector conditions; an agent performs workload attestation to match workload attributes against registered conditions. SPIRE is an implementation within the SPIFFE ecosystem, not a generic name for every service identity mechanism.
 
-Attestation không tự chứng minh toàn bộ mã ứng dụng vô hại. Độ mạnh của kết luận phụ thuộc nguồn bằng chứng, điều kiện đã chọn và quyền thay đổi các điều kiện đó. Nếu chỉ kiểm tra một thuộc tính dễ giả mạo, danh tính cấp ra có thể bị lạm dụng dù credential được ký đúng.
+Attestation does not by itself prove all application code is benign. The strength of the conclusion depends on the source of evidence, the chosen conditions, and permissions to modify those conditions. If only an easily spoofed attribute is checked, the issued identity can be abused even if the credential is properly signed.
 
-Credential có thể được cấp trực tiếp cho ứng dụng, qua agent, SDK, sidecar hoặc cơ chế danh tính của nền tảng. Cách phân phối phải giới hạn workload nào được nhận credential và giữ được ranh giới giữa các workload cùng host.
+Credentials can be delivered directly to the application, via an agent, SDK, sidecar, or platform identity mechanism. The distribution method must restrict which workloads receive the credential and maintain boundaries between workloads on the same host.
 
-## 6. Ví dụ với Kubernetes ServiceAccount
+## 6. Example with Kubernetes ServiceAccount
 
-Kubernetes có đối tượng ServiceAccount cho tiến trình/workload. Tài khoản này thuộc một namespace, khác tài khoản người dùng. Pod có thể được gắn ServiceAccount qua `spec.serviceAccountName`; cơ chế token ngắn hạn qua TokenRequest/projected volume hỗ trợ cấp và thay token. Có thể dùng `automountServiceAccountToken: false` để tắt việc tự động đưa credential vào Pod khi không cần. [Nguồn: Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
+Kubernetes has a ServiceAccount object for processes/workloads. This account belongs to a namespace and is distinct from user accounts. A Pod can be assigned a ServiceAccount via `spec.serviceAccountName`; short-lived tokens via TokenRequest/projected volumes support issuing and rotating tokens. `automountServiceAccountToken: false` can be used to disable automatically mounting credentials into a Pod when not needed. [Source: Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Ví dụ về ý định gắn danh tính, không phải manifest triển khai hoàn chỉnh:
+An example of identity assignment intent, not a complete deployment manifest:
 
 ```text
 Namespace:          orders
 Workload:           order-api
 ServiceAccount:     order-api
 
-Một workload báo cáo khác:
+Another reporting workload:
 Namespace:          reporting
 Workload:           reporting-worker
 ServiceAccount:     reporting-worker
 ```
 
-Ba điểm cần phân biệt khi thiết kế:
+Three points to distinguish when designing:
 
-1. **ServiceAccount không tự cấp quyền quản trị.** Quyền được trao theo các chính sách/binding áp dụng. Vấn đề của dùng chung tài khoản là khó phân tách quyền và trách nhiệm, không phải mọi tài khoản mặc định đều có sẵn quyền cao.
-2. **Kubernetes RBAC và quyền API nghiệp vụ là hai lớp.** Quyền đọc một đối tượng qua Kubernetes API không tự cho phép gọi `POST /reservations` tại `inventory-api`.
-3. **Token Kubernetes không mặc nhiên được mọi API hay cloud chấp nhận.** Hệ thống đích cần quan hệ tin cậy và kiểm tra đúng issuer, subject, audience cùng các điều kiện áp dụng, hoặc dùng cơ chế trao đổi credential được cấu hình rõ.
+1. **A ServiceAccount does not automatically grant administrative permissions.** Permissions are granted according to applicable policies/bindings. The problem with sharing an account is difficulty separating permissions and accountability, not that every default account automatically has high privileges.
+2. **Kubernetes RBAC and business API permissions are two separate layers.** Permission to read an object via the Kubernetes API does not automatically allow calling `POST /reservations` on `inventory-api`.
+3. **Kubernetes tokens are not automatically accepted by every API or cloud service.** The target system needs a trust relationship and proper verification of issuer, subject, audience, and applicable conditions, or a clearly configured credential exchange mechanism.
 
-Nếu token chỉ dành cho Kubernetes API, không tái sử dụng tùy tiện nó làm token truy cập cho một dịch vụ khác. Nếu có federation, cần giới hạn chính xác workload nào được ánh xạ thành danh tính đích; ánh xạ cả namespace hoặc mọi cluster quá rộng có thể tạo đường leo thang quyền.
+If a token is intended only for the Kubernetes API, do not arbitrarily reuse it as an access token for another service. If federation exists, precisely restrict which workloads map to the target identity; mapping an entire namespace or all clusters too broadly can create privilege escalation paths.
 
-Không đưa token vào image hay sao chép credential của một workload vào workload khác để xử lý lỗi xác thực. Nếu dùng projected credential, ứng dụng hoặc thành phần quản lý credential phải xử lý việc thay mới đúng cách, không chỉ đọc một lần rồi giữ bản cũ mãi.
+Do not bake tokens into images or copy one workload's credentials into another workload to fix authentication errors. When using projected credentials, the application or credential-managing component must handle rotation properly rather than reading once at startup and holding the old version indefinitely.
 
-## 7. Hai cách giao tiếp thường gặp: mTLS và access token
+## 7. Two common communication patterns: mTLS and access tokens
 
-### 7.1. Xác thực dịch vụ bằng mTLS
+### 7.1. Service authentication with mTLS
 
-Với mutual TLS, hai phía có thể xác thực nhau dựa trên chứng thư và việc chứng minh sở hữu khóa riêng. Trong một thiết kế dùng SPIFFE, danh tính workload được lấy từ chứng thư theo quy tắc của X.509-SVID và được đối chiếu với trust bundle phù hợp.
+With mutual TLS, both sides can authenticate each other based on certificates and proof of possessing the private key. In a SPIFFE-based design, the workload identity is extracted from the certificate according to X.509-SVID rules and checked against the appropriate trust bundle.
 
-Đối với `order-api` gọi `inventory-api`, hai phía cần xác nhận đúng đối tác mong đợi. Chỉ kiểm tra “chứng thư do một CA được tin ký” không đủ cho chính sách ứng dụng nếu CA đó cấp chứng thư cho nhiều dịch vụ khác nhau.
+For `order-api` calling `inventory-api`, both sides must confirm the expected peer. Checking only “certificate signed by a trusted CA” is insufficient for application policy if that CA issues certificates for many different services.
 
-Sau khi xác thực caller là `order-api`, `inventory-api` vẫn phải kiểm tra quyền giữ chỗ. Việc mTLS bắt tay thành công không tự cho phép mọi hành động, cũng không cho biết người dùng cuối nào đã khởi tạo yêu cầu.
+After authenticating the caller as `order-api`, `inventory-api` must still check the reservation permission. A successful mTLS handshake does not automatically allow every action, nor does it indicate which end user initiated the request.
 
-### 7.2. Xác thực client và nhận access token
+### 7.2. Client authentication and obtaining an access token
 
-Một dịch vụ có thể xác thực với Authorization Server để nhận access token cho API đích. Client credentials grant trong [RFC 6749, mục 4.4](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4) dành cho confidential client, với quyền truy cập được kiểm soát hoặc sắp xếp trước. Luồng này không phải bằng chứng rằng một người dùng cuối vừa đăng nhập hay đã ủy quyền cho mọi thao tác.
+A service can authenticate with an Authorization Server to obtain an access token for a target API. The client credentials grant in [RFC 6749, section 4.4](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4) is intended for confidential clients, with access permissions controlled or arranged in advance. This flow is not proof that an end user just signed in or authorized every operation.
 
 ```text
-order-api -- xác thực client --> Authorization Server
-order-api <-- access token ---- Authorization Server
+order-api -- client authentication --> Authorization Server
+order-api <-- access token ----------- Authorization Server
 
-order-api -- access token ----> inventory-api
-                               kiểm tra token và quyền
+order-api -- access token -----------> inventory-api
+                                       verifies token and permissions
 ```
 
-`inventory-api` kiểm tra audience dành cho mình, issuer tin cậy, hiệu lực và quyền theo profile token được chấp nhận. Không dùng một token có audience của dịch vụ khác chỉ vì cùng nhà phát hành.
+`inventory-api` checks the audience intended for itself, a trusted issuer, validity, and permissions according to the accepted token profile. Do not use a token whose audience belongs to another service merely because it shares the same issuer.
 
-Theo [RFC 8705](https://www.rfc-editor.org/rfc/rfc8705.html), mTLS client authentication với Authorization Server và access token được ràng buộc chứng thư là các cơ chế riêng có thể bổ trợ nhau. Dùng mTLS ở token endpoint không tự chứng minh API đã kiểm tra ràng buộc chứng thư của token. Muốn chống sử dụng token bị đánh cắp theo cơ chế này, bên phát hành và resource server phải thực thi ràng buộc tương ứng.
+According to [RFC 8705](https://www.rfc-editor.org/rfc/rfc8705.html), mTLS client authentication with the Authorization Server and certificate-bound access tokens are distinct mechanisms that can complement each other. Using mTLS at the token endpoint does not by itself prove the API checks token certificate binding. To prevent stolen tokens from being used via this mechanism, both the issuer and the resource server must enforce the corresponding binding.
 
-## 8. Áp dụng nguyên tắc ít quyền nhất cho service identity
+## 8. Applying least privilege to service identity
 
-Một chính sách khái niệm cho ví dụ có thể viết như sau. Đây là YAML minh họa ý định phân quyền, không phải cú pháp của Kubernetes, SPIRE hay một policy engine cụ thể.
+A conceptual policy for the example can be written as follows. This is YAML illustrating authorization intent, not syntax for Kubernetes, SPIRE, or a specific policy engine.
 
 ```yaml
 principal: spiffe://prod.example/ns/orders/sa/order-api
@@ -180,97 +180,97 @@ conditions:
   trustedOrderContextRequired: true
 ```
 
-Chính sách cần được thực thi bằng dữ liệu đã xác minh, không tin giá trị `environment` hay thông tin đơn hàng do caller tùy ý tự khai. Ví dụ trên không cấp quyền xuất toàn bộ tồn kho, xóa kho hay quản trị người dùng.
+The policy must be enforced using verified data, without trusting an `environment` value or order details arbitrarily declared by the caller. The example above does not grant permissions to export all inventory, delete warehouses, or administer users.
 
-Khi thiết kế RBAC hoặc ABAC cho dịch vụ, nên xác định:
+When designing RBAC or ABAC for services, you should identify:
 
-- Dịch vụ đích và tập hành động thật sự cần thiết.
-- Phạm vi dữ liệu như tenant, vùng hoặc loại tài nguyên.
-- Điều kiện ngữ cảnh lấy từ nguồn nào và ai được thay đổi.
-- Quyền xin token/credential mới và quyền sử dụng chúng ở downstream.
-- Bên phê duyệt, lịch rà soát và điều kiện thu hồi quyền.
+- Target services and the genuinely necessary set of actions.
+- Data scope such as tenant, region, or resource type.
+- Where context conditions come from and who is allowed to change them.
+- Permission to request new tokens/credentials and permission to use them downstream.
+- Approving parties, review schedules, and revocation conditions.
 
-Không cho mọi principal cùng trust domain toàn quyền gọi nhau. Trust domain cho biết căn cứ xác minh danh tính; chính sách vẫn phải chọn danh tính nào được thực hiện hành động nào.
+Do not grant all principals in the same trust domain full permission to call one another. The trust domain defines the basis for verifying identity; policy must still select which identity may perform which action.
 
-### Danh tính dịch vụ và người dùng cuối
+### Service identity and end users
 
-Khi người dùng tạo đơn hàng, chuỗi có thể là:
+When a user places an order, the chain may look like:
 
 ```text
-Người dùng -> order-api -> inventory-api
+User -> order-api -> inventory-api
 ```
 
-Service identity chứng minh `order-api` là bên gọi trực tiếp. Nó không tự chứng minh người dùng có quyền đặt hàng cho tenant bất kỳ. Nếu thao tác cần ngữ cảnh người dùng hoặc ủy quyền, phải chuyển và kiểm tra ngữ cảnh đó bằng cơ chế đáng tin phù hợp, giữ tách biệt danh tính actor và chủ thể nghiệp vụ.
+Service identity proves that `order-api` is the direct caller. It does not by itself prove the user is authorized to place an order for any arbitrary tenant. If the operation requires user or delegation context, that context must be passed and verified via an appropriately trusted mechanism, keeping the actor identity and the business subject separate.
 
-Không tin `X-User-Id`, `X-Service-Name` hay `X-Tenant` từ request bên ngoài như bằng chứng xác thực. Nếu proxy truyền ngữ cảnh danh tính đã xác minh, backend chỉ nên nhận nó qua đường tin cậy và phải ngăn caller bỏ qua proxy hoặc tự chèn cùng header.
+Do not trust `X-User-Id`, `X-Service-Name`, or `X-Tenant` from external requests as authentication proof. If a proxy forwards verified identity context, the backend should accept it only over a trusted path and prevent callers from bypassing the proxy or injecting the same headers themselves.
 
-## 9. Quản lý vòng đời và xử lý credential bị lộ
+## 9. Lifecycle management and handling compromised credentials
 
-Service identity cần được quản lý như một tài sản IAM có chủ sở hữu, không phải cấu hình bí mật được tạo một lần rồi quên.
+Service identity must be managed as an IAM asset with an owner, not a secret configuration created once and forgotten.
 
-| Giai đoạn | Việc cần xác định |
+| Stage | Items to define |
 |---|---|
-| Đăng ký | Dịch vụ, owner, môi trường, căn cứ cấp credential và mục đích |
-| Cấp quyền | Tài nguyên/hành động cần dùng, người phê duyệt và phạm vi dữ liệu |
-| Cấp credential | Workload nào đủ điều kiện nhận và nơi bảo vệ khóa/token |
-| Vận hành | Thay credential tự động, theo dõi hết hạn, kiểm toán và rà soát quyền |
-| Sự cố | Ngăn cấp mới, chặn credential hoặc principal phù hợp và đánh giá downstream |
-| Ngừng dịch vụ | Gỡ quyền, quan hệ cấp phát/federation và credential còn tồn tại |
+| Registration | Service, owner, environment, credential issuance criteria, and purpose |
+| Authorization | Required resources/actions, approvers, and data scope |
+| Credential issuance | Which workloads qualify and where keys/tokens are protected |
+| Operation | Automated credential rotation, expiration monitoring, auditing, and permission reviews |
+| Incident | Blocking new issuance, blocking the appropriate credential or principal, and assessing downstream impact |
+| Decommissioning | Removing permissions, issuance/federation bindings, and remaining credentials |
 
-Credential ngắn hạn làm giảm thời gian một bản sao bị lộ có thể sử dụng, nhưng không tự loại bỏ sự cố. Nếu workload bị chiếm quyền vẫn liên tục xin credential mới, chỉ chờ credential cũ hết hạn không chặn được kẻ tấn công.
+Short-lived credentials reduce the time a leaked copy can be used, but they do not eliminate an incident by themselves. If a compromised workload can still continuously request new credentials, merely waiting for the old credential to expire will not stop the attacker.
 
-Khi ngừng một instance bị xâm nhập, cần đánh giá có thể chặn riêng instance/credential hay phải ngừng toàn bộ principal. Mức tác động phụ thuộc cách cấp phát, ranh giới dùng chung và cơ chế thực thi thu hồi. Nếu token được xác minh cục bộ hoặc kết nối đã xác thực còn tồn tại lâu, phải tính tới cửa sổ chấp nhận còn lại.
+When stopping a compromised instance, assess whether the individual instance/credential can be blocked or whether the entire principal must be stopped. The impact depends on issuance design, sharing boundaries, and revocation enforcement mechanisms. If tokens are verified locally or authenticated connections remain open for long periods, the remaining acceptance window must be accounted for.
 
-Rotation cũng cần được xử lý trong tiến trình đang chạy. Thay file chứng thư mà ứng dụng vẫn giữ credential cũ trong bộ nhớ không bảo đảm đã chuyển sang credential mới. Không xử lý lỗi hết hạn bằng cách tắt xác minh chứng thư, chấp nhận mọi issuer hoặc dùng một secret dự phòng dùng chung toàn hệ thống.
+Rotation must also be handled in running processes. Replacing a certificate file while the application still holds the old credential in memory does not guarantee a switch to the new credential. Do not handle expiration errors by disabling certificate verification, accepting any issuer, or using a system-wide fallback secret.
 
-## 10. Ranh giới proxy, node và nền tảng cấp danh tính
+## 10. Proxy, node, and identity platform boundaries
 
-Trong nhiều hệ thống, sidecar hoặc gateway thực hiện mTLS thay cho mã ứng dụng. Khi đó, cần chỉ rõ nơi xác thực kết thúc và cách danh tính đến được bộ quyết định phân quyền.
+In many systems, a sidecar or gateway performs mTLS on behalf of application code. In such cases, it must be clear where authentication terminates and how identity reaches the authorization decision point.
 
 ```text
-Caller -> proxy xác thực -> ứng dụng xử lý nghiệp vụ
-          principal đã xác minh
+Caller -> authenticating proxy -> business application
+          verified principal
                |
-               +-- chuyển ngữ cảnh qua đường được bảo vệ
+               +-- forwards context over a protected path
 ```
 
-Nếu ứng dụng vẫn có cổng cho caller ngoài đi thẳng vào và tự khai principal, việc xác thực tại proxy có thể bị bỏ qua. Nếu proxy chỉ chứng minh danh tính gateway, backend không được mặc nhiên suy ra danh tính dịch vụ gốc nếu chưa có cơ chế truyền bằng chứng đáng tin.
+If the application still exposes a port where external callers can connect directly and self-declare a principal, proxy authentication can be bypassed. If the proxy proves only the gateway's identity, the backend must not implicitly infer the original service's identity without a mechanism to pass trustworthy evidence.
 
-Node, agent cấp danh tính và quyền triển khai cũng là thành phần của chuỗi tin cậy. Người có quyền gán ServiceAccount đặc quyền cho workload của họ hoặc sửa đăng ký cấp danh tính có thể chiếm một principal mà không cần đánh cắp credential trước đó.
+Nodes, identity-issuing agents, and deployment permissions are also part of the trust chain. Someone with permission to assign a privileged ServiceAccount to their workload or modify identity issuance registrations can take over a principal without stealing an existing credential first.
 
-Vì vậy, quyền tạo workload, quyền sửa chính sách cấp danh tính, quyền đọc credential và quyền quản trị nền tảng cần được hạn chế và kiểm toán riêng. Service identity không thay thế cơ chế cô lập workload, bảo vệ host hoặc kiểm soát chuỗi cung ứng phần mềm.
+Therefore, permissions to create workloads, modify identity issuance policies, read credentials, and administer the platform must be restricted and audited separately. Service identity does not replace workload isolation, host protection, or software supply chain controls.
 
-## 11. Tình huống cần kiểm chứng
+## 11. Scenarios to verify
 
-Các trường hợp dưới đây là gợi ý kiểm thử cho thiết kế, không phải báo cáo đã chạy trên một hệ thống cụ thể.
+The cases below are test suggestions for a design, not a report executed against a specific system.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| `order-api` production có credential đúng và quyền giữ chỗ | Được thực hiện hành động trong phạm vi dữ liệu cho phép |
-| `reporting-worker` gọi thao tác giữ chỗ | Bị từ chối nếu không được cấp quyền đó |
-| Caller chỉ gửi header `X-Service-Name: order-api` | Không được coi là đã xác thực |
-| Credential staging được dùng ở production | Bị từ chối theo ranh giới trust/policy |
-| Chứng thư hợp lệ của một dịch vụ khác | Không tự có quyền của `order-api` |
-| Token đúng chữ ký nhưng audience sai | Bị từ chối tại API không phải bên nhận |
-| Workload cùng node xin danh tính của `order-api` | Không được nhận nếu không đáp ứng điều kiện cấp phát |
-| Replica được thay hoặc scale thêm | Nhận đúng danh tính/quyền qua quy trình cấp phát, không cần copy secret thủ công |
-| Credential được rotate khi tiến trình đang chạy | Kết nối/yêu cầu mới dùng credential hợp lệ theo thiết kế |
-| Tắt một đường cấp credential sau sự cố | Không còn đường cấp mới ngoài ý muốn; credential cũ được xử lý trong cửa sổ đã định |
-| Caller bỏ qua proxy và gọi trực tiếp backend | Không vượt qua được kiểm tra danh tính và phân quyền |
-| Dịch vụ hợp lệ yêu cầu tài nguyên của tenant khác | Chỉ được phép nếu chính sách nghiệp vụ đã xác minh cho phép |
+| Production `order-api` with valid credential and reservation permission | Allowed to perform the action within permitted data scope |
+| `reporting-worker` invokes the reservation operation | Denied if not granted that permission |
+| Caller sends only the header `X-Service-Name: order-api` | Not considered authenticated |
+| Staging credential used in production | Denied by trust/policy boundaries |
+| Valid certificate of another service | Does not automatically receive `order-api` permissions |
+| Validly signed token with the wrong audience | Denied at the API that is not the intended recipient |
+| Co-located workload on the same node requests `order-api` identity | Denied if issuance conditions are not met |
+| Replica is replaced or scaled out | Receives proper identity/permissions via issuance process without manual secret copying |
+| Credential rotated while process is running | New connections/requests use valid credentials as designed |
+| Disabling a credential issuance path after an incident | No unintended issuance paths remain; old credentials handled within defined window |
+| Caller bypasses proxy and calls backend directly | Cannot pass identity and authorization checks |
+| Valid service requests resources of another tenant | Allowed only if verified business policy permits it |
 
-Log nên giúp trả lời dịch vụ nào gọi dịch vụ nào, trong môi trường nào, thực hiện hành động gì và quyết định truy cập dựa trên phiên bản chính sách nào. Có thể bổ sung instance và dấu nhận diện credential để điều tra, nhưng không ghi khóa riêng hoặc token nguyên văn.
+Logs should help answer which service called which service, in which environment, performing which action, and which policy version drove the access decision. Instance and credential identifiers can be included for investigation, but private keys or literal tokens must not be logged.
 
-## 12. Tự kiểm tra hiểu biết
+## 12. Self-check questions
 
-**Có tên `order-api` trong request có chứng minh caller là dịch vụ đó không?** Không. Tên là định danh tự khai nếu chưa được ràng buộc với bằng chứng và nguồn tin cậy.
+**Does the name `order-api` in a request prove the caller is that service?** No. A name is a self-declared identifier unless bound to evidence and a trusted source.
 
-**Service identity có phải chứng thư không?** Không. Danh tính là principal; chứng thư cùng cơ chế chứng minh giữ khóa có thể là một cách chứng minh principal đó.
+**Is a service identity a certificate?** No. The identity is the principal; a certificate paired with proof of key possession can be one way to prove that principal.
 
-**mTLS thành công có đồng nghĩa mọi API call được cho phép không?** Không. Xác thực đối tác và phân quyền hành động là hai trách nhiệm khác nhau.
+**Does successful mTLS mean every API call is permitted?** No. Peer authentication and action authorization are two distinct responsibilities.
 
-**Kubernetes ServiceAccount có tự cấp quyền tại API nghiệp vụ hoặc cloud không?** Không. Cần quan hệ tin cậy, ánh xạ và chính sách riêng tại hệ thống đích.
+**Does a Kubernetes ServiceAccount automatically grant permissions in business APIs or the cloud?** No. Separate trust relationships, mappings, and policies are required at the target system.
 
-**Nhiều replica có thể cùng service identity không?** Có, nếu chúng cùng vai trò và phạm vi quyền. Vẫn cần quản lý credential và thông tin truy vết instance phù hợp; không đồng nghĩa phải sao chép cùng một khóa riêng.
+**Can multiple replicas share the same service identity?** Yes, if they share the same role and permission scope. Proper credential management and instance traceability are still needed; this does not imply copying the same private key.
 
-**Credential ngắn hạn có đủ khi workload đang bị chiếm quyền không?** Không. Cần ngăn cấp credential mới, xử lý quyền và xác định cách chặn những credential hoặc phiên kết nối còn được chấp nhận.
+**Are short-lived credentials enough when a workload is actively compromised?** No. New credential issuance must be stopped, permissions addressed, and ways to block still-accepted credentials or active connections determined.

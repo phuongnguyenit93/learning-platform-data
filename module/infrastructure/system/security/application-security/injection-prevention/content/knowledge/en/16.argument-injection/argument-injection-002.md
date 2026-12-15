@@ -1,63 +1,63 @@
-# Command option injection: khi dữ liệu trở thành tùy chọn của lệnh hệ điều hành
+# Command Option Injection: When Data Becomes an OS Command Option
 
-## 1. Command option injection là gì?
+## 1. What Is Command Option Injection?
 
-**Command option injection** là một dạng **argument injection** xảy ra khi dữ liệu không tin cậy, vốn phải được dùng như một đối số thông thường (tên file, mẫu tìm kiếm, tên nhánh, URL, v.v.), lại được **bộ phân tích tham số dòng lệnh của chương trình đích** hiểu thành *option*, *flag* hoặc một thành phần điều khiển hành vi. Trong trường hợp này, dữ liệu vẫn có thể được truyền nguyên vẹn thành **một phần tử argv**: lỗi không nhất thiết nằm ở shell, mà nằm ở **ý nghĩa của đối số đối với chương trình được gọi**.
+**Command option injection** is a form of **argument injection** that occurs when untrusted data—intended to be used as an ordinary argument (filename, search pattern, branch name, URL, etc.)—is interpreted by the **target program's command-line argument parser** as an *option*, *flag*, or behavior-controlling component. In this case, the data may still be passed intact as **a single argv element**: the bug does not necessarily lie in the shell, but in **the meaning of the argument to the invoked program**.
 
-Ví dụ, một ứng dụng dùng chương trình tìm kiếm văn bản để tra cứu trong file. Người dùng được phép nhập *mẫu tìm kiếm*, chứ không được chọn chế độ tìm kiếm, đường dẫn output hoặc các tùy chọn khác. Nếu chương trình đích nhận chuỗi bắt đầu bằng dấu gạch ngang như `-n` hoặc `--help` tại vị trí mà nó phân tích thành option, hành vi thực thi có thể khác ý định.
+For example, an application uses a text search program to look inside a file. Users are allowed to enter a *search pattern*, not to choose search modes, output paths, or other options. If the target program receives a string starting with a dash like `-n` or `--help` in a position it parses as an option, execution behavior can deviate from intent.
 
-Nguyên tắc xuyên suốt module *Injection Prevention* là: **đừng để dữ liệu không tin cậy trở thành cú pháp hoặc quyền điều khiển**. Với SQL, ta dùng parameterized query; với LDAP, ta tách filter value khỏi filter syntax; với shell, ta tránh dựng command string; còn với **command option injection**, cần xử lý ranh giới giữa **các đối số dữ liệu** và **ngôn ngữ options của từng công cụ**.
+The overarching principle of the *Injection Prevention* module is: **never let untrusted data become syntax or control authority**. For SQL, we use parameterized queries; for LDAP, we separate filter values from filter syntax; for shells, we avoid building command strings; and for **command option injection**, we must handle the boundary between **data arguments** and **each tool's option language**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **shell command injection** với **option injection** trong chương trình đích.
-2. Giải thích vì sao sử dụng `argv` riêng hoặc `shell=false` là cần thiết nhưng có thể **chưa đủ**.
-3. Nhận diện dấu `-`, `--option`, option có giá trị, pseudo-argument và parser nhiều tầng trong CLI.
-4. Dùng `--` đúng khi công cụ hỗ trợ; ưu tiên API thư viện, allowlist flag và giá trị dữ liệu đã kiểm tra.
-5. Kiểm soát file path, executable, working directory, environment, quyền và giới hạn tài nguyên.
-6. Thiết kế test chứng minh dữ liệu không đổi được ý nghĩa command hoặc làm phát sinh side effect trái phép.
+1. Distinguish **shell command injection** from **option injection** in the target program.
+2. Explain why using separate `argv` or `shell=false` is necessary yet may **not be sufficient**.
+3. Recognize leading `-`, `--option`, options taking values, pseudo-arguments, and multi-layer parsers in CLIs.
+4. Use `--` properly when the tool supports it; prefer library APIs, flag allowlists, and validated data values.
+5. Control file paths, executables, working directories, environment, privileges, and resource limits.
+6. Design tests proving that data cannot alter command semantics or trigger unauthorized side effects.
 
-## 2. Ba tầng diễn giải rất dễ bị nhầm lẫn
+## 2. Three Interpretation Layers That Are Easily Confused
 
-Một chương trình backend tạo process thường đi qua những tầng sau:
+A backend program spawning a process typically goes through these layers:
 
 ```mermaid
 flowchart TD
-    A["Input HTTP / queue / file / database"] --> B["Application chọn executable, args, env"]
-    B --> C{"Có gọi shell?"}
-    C -->|"Có: sh -c, cmd /c..."| D["Shell phân tích toán tử, quote, expansion"]
-    C -->|"Không: argv riêng"| E["OS tạo process với argv"]
+    A["Input HTTP / queue / file / database"] --> B["Application selects executable, args, env"]
+    B --> C{"Invoke shell?"}
+    C -->|"Yes: sh -c, cmd /c..."| D["Shell parses operators, quotes, expansion"]
+    C -->|"No: separate argv"| E["OS creates process with argv"]
     D --> E
-    E --> F["CLI phân tích -x, --long-option, positional args"]
-    F --> G["CLI xử lý file / network / dữ liệu / subcommand"]
-    G --> H["Tác dụng thực tế dưới quyền của process"]
+    E --> F["CLI parses -x, --long-option, positional args"]
+    F --> G["CLI processes file / network / data / subcommand"]
+    G --> H["Actual effects under process privileges"]
 ```
 
-**Tầng 1 — Ứng dụng:** quyết định executable và tạo các argument từ đâu. Nếu client được tùy ý chọn executable, ứng dụng đã trao quyền ngoài ý định ngay cả khi không có shell.
+**Layer 1 — Application:** decides the executable and where arguments originate. If the client can arbitrarily choose the executable, the application has already granted unintended authority even without a shell.
 
-**Tầng 2 — Shell (nếu có):** diễn giải ký tự như `;`, `&&`, `|`, `$(...)`, redirection hay newline theo shell cụ thể. Ngăn shell injection bằng cách không đưa đầu vào chưa tin cậy vào chuỗi lệnh cho shell.
+**Layer 2 — Shell (if present):** interprets characters such as `;`, `&&`, `|`, `$(...)`, redirection, or newlines according to the specific shell. Prevent shell injection by not placing untrusted input into a shell command string.
 
-**Tầng 3 — CLI option parser:** sau khi process đã được tạo, công cụ như `grep`, `git`, `tar` hay `curl` tự quyết định các argv element nào là option, operand, tên file, pattern hoặc script. **Dấu `;` có thể chỉ còn là dữ liệu khi truyền argv riêng, nhưng chuỗi `-n` vẫn có thể là một option hợp lệ của công cụ.**
+**Layer 3 — CLI option parser:** after the process is created, tools like `grep`, `git`, `tar`, or `curl` decide for themselves which argv elements are options, operands, filenames, patterns, or scripts. **A `;` may become mere data when passed as separate argv, yet the string `-n` can still be a valid option of the tool.**
 
-Vì thế:
+Therefore:
 
-> **Không dùng shell ≠ mọi đối số đều là dữ liệu thuần.**
+> **Not using a shell ≠ every argument is pure data.**
 
-Một API có thể ngăn hoàn toàn shell tokenization mà vẫn cho input tác động trực tiếp đến trình phân tích options hoặc một *ngôn ngữ con* khác của chương trình đích.
+An API can completely prevent shell tokenization while still letting input directly influence the option parser or another *sub-language* of the target program.
 
-## 3. Ví dụ dễ hiểu: tìm trong file bằng grep
+## 3. Easy-to-Follow Example: Searching in a File with grep
 
-Giả sử endpoint chỉ cho người dùng tìm một chuỗi văn bản **theo nghĩa đen** trong một file đã được backend phê duyệt.
+Suppose an endpoint only lets users search for a **literal** text string in a backend-approved file.
 
-Code Python sử dụng mảng argv, không có shell, nhưng vẫn còn thiếu kiểm soát:
+Python code using an argv array without a shell, yet still lacking control:
 
 ```python
 import subprocess
 
 def search_unsafe(pattern: str, approved_file: str):
-    # Không gọi shell, nhưng pattern có thể bắt đầu bằng '-'.
+    # No shell invoked, yet pattern can start with '-'.
     return subprocess.run(
         ["/usr/bin/grep", "-F", pattern, approved_file],
         shell=False,
@@ -67,17 +67,17 @@ def search_unsafe(pattern: str, approved_file: str):
     )
 ```
 
-Ở đây `-F` là flag do ứng dụng chọn, yêu cầu tìm chuỗi literal thay vì diễn giải mẫu như regular expression. Nếu `pattern` bằng `hello`, công cụ tìm chuỗi `hello`. Nhưng khi `pattern` bằng `-n`, một số cách phân tích options có thể coi nó là flag **in số dòng**, chứ không phải chuỗi `-n` cần tìm. Tùy tool, phiên bản và trình phân tích options, những đối số bắt đầu bằng dấu gạch ngang có thể bị xử lý như options ngay cả khi xuất hiện sau một operand.
+Here `-F` is a flag chosen by the application, requesting a literal string search rather than interpreting the pattern as a regular expression. If `pattern` equals `hello`, the tool searches for `hello`. But when `pattern` equals `-n`, some option parsers may treat it as the **print line numbers** flag rather than the `-n` string to search for. Depending on the tool, version, and option parser, arguments starting with a dash may be processed as options even when appearing after an operand.
 
-Đó là một ví dụ thay đổi ngữ nghĩa không cần chạy thêm shell command. Với các công cụ có option điều khiển file output, cấu hình, thực thi hook hoặc truy cập network, ảnh hưởng có thể lớn hơn việc chỉ thêm số dòng.
+That is an example of altering semantics without running an extra shell command. For tools with options controlling output files, configurations, hook execution, or network access, the impact can be greater than merely adding line numbers.
 
-### Sửa bằng ranh giới kết thúc options (khi CLI hỗ trợ)
+### Fixing with an End-of-Options Boundary (When the CLI Supports It)
 
 ```python
 import subprocess
 
 def search_literal(pattern: str, approved_file: str) -> bool:
-    # Preconditions: pattern có giới hạn độ dài và file đã được authorize.
+    # Preconditions: pattern is length-bounded and file is authorized.
     result = subprocess.run(
         ["/usr/bin/grep", "-F", "--", pattern, approved_file],
         shell=False,
@@ -87,44 +87,44 @@ def search_literal(pattern: str, approved_file: str) -> bool:
         timeout=3,
     )
     if result.returncode == 0:
-        return True         # Có ít nhất một match.
+        return True         # At least one match found.
     if result.returncode == 1:
-        return False        # grep: không có match.
+        return False        # grep: no matches.
     raise RuntimeError("SEARCH_TOOL_FAILED")
 ```
 
-Trong `grep` hỗ trợ quy ước này, `--` cho biết **kết thúc phần options**. Đối số sau đó được hiểu là operand, nên chuỗi `-n` không bị biến thành option. `-F` bảo đảm nội dung `pattern` không thành regex; hai lớp này giải quyết **hai ngữ cảnh riêng**. `approved_file` phải là file hợp lệ, được phân quyền và do backend quyết định; một giá trị bằng `-` trong một số CLI vẫn có nghĩa “stdin” dù đứng sau `--`.
+In `grep` supporting this convention, `--` signals the **end of options**. Subsequent arguments are interpreted as operands, so the string `-n` is not turned into an option. `-F` ensures `pattern` content does not become a regex; these two layers address **two separate contexts**. `approved_file` must be a valid, authorized, backend-determined file; a value of `-` in some CLIs still means "stdin" even after `--`.
 
-**Đừng sao chép `--` một cách máy móc.** Mỗi công cụ cần được kiểm tra tài liệu/phiên bản: không phải CLI nào cũng hỗ trợ dấu kết thúc options, và vị trí đặt `--` có thể bị ảnh hưởng bởi subcommand hoặc cú pháp riêng. Một số công cụ dùng ký hiệu `-` cho stdin/stdout hoặc dùng chuỗi bắt đầu bằng `@` cho response/config file; `--` không nhất thiết vô hiệu hóa những ngữ nghĩa đó.
+**Do not copy `--` mechanically.** Every tool must be checked against its documentation/version: not every CLI supports an end-of-options marker, and the placement of `--` can be affected by subcommands or tool-specific syntax. Some tools use `-` for stdin/stdout or strings starting with `@` for response/config files; `--` does not necessarily disable those semantics.
 
-## 4. Shell injection và command option injection khác nhau thế nào?
+## 4. How Do Shell Injection and Command Option Injection Differ?
 
-| Thuộc tính | Shell command injection | Command option injection |
+| Attribute | Shell command injection | Command option injection |
 | --- | --- | --- |
-| Điểm dữ liệu thành cú pháp | Shell interpreter | Bộ parser options/arguments của executable |
-| Ví dụ đầu vào | `example.org; echo TEST` | `-n`, `--help` tại vị trí đáng lẽ là dữ liệu |
-| Có cần shell trung gian không? | Thường có | **Không** |
-| `shell=false` + argv riêng có giải quyết? | Thường ngăn lớp shell injection | **Chưa đủ** nếu argv vẫn mang nghĩa option |
-| Cơ chế phòng vệ chính | Không ghép input thành shell source | Chọn flags cố định, kết thúc options nếu hỗ trợ, kiểm tra nghĩa operand |
-| Rủi ro còn lại | CLI parser, path, network, quyền | Path, file pseudo-operand, script/DSL bên trong tool, quyền |
+| Point where data becomes syntax | Shell interpreter | Executable's options/arguments parser |
+| Input example | `example.org; echo TEST` | `-n`, `--help` in a position meant to be data |
+| Is an intermediate shell required? | Usually yes | **No** |
+| Does `shell=false` + separate argv solve it? | Usually prevents the shell injection layer | **Insufficient** if argv still carries option meaning |
+| Primary defense mechanism | Do not concatenate input into shell source | Choose fixed flags, end options if supported, validate operand meaning |
+| Remaining risks | CLI parser, paths, network, privileges | Paths, file pseudo-operands, internal tool scripts/DSLs, privileges |
 
-Ví dụ Node.js:
+Node.js example:
 
 ```js
 import { exec, execFile } from "node:child_process";
 
-// LỖI 1: shell command injection vì nối input thành source shell.
+// BUG 1: shell command injection from concatenating input into shell source.
 exec("grep " + untrustedPattern + " /srv/data/report.txt", callback);
 
-// LỖI 2: không có shell, nhưng pattern bắt đầu bằng '-' vẫn có thể
-// bị CLI diễn giải như option khi không phân cách đúng.
+// BUG 2: no shell, yet a pattern starting with '-' can still
+// be interpreted by the CLI as an option without proper separation.
 execFile(
   "/usr/bin/grep",
   ["-F", untrustedPattern, "/srv/data/report.txt"],
   callback
 );
 
-// THIẾT KẾ PHÙ HỢP: lệnh/flags cố định, có '--', file được authorize.
+// PROPER DESIGN: fixed command/flags, '--' present, authorized file.
 execFile(
   "/usr/bin/grep",
   ["-F", "--", validatedLiteralPattern, authorizedFile],
@@ -133,42 +133,42 @@ execFile(
 );
 ```
 
-`callback`, `validatedLiteralPattern` và `authorizedFile` được giả định do code gọi cung cấp; ví dụ tập trung vào khác biệt cơ chế chứ chưa phải một endpoint đầy đủ. Khi bắt kết quả của `grep`, cần phân biệt exit code 1 (không match) với exit code báo lỗi; tránh trả nguyên command, path nội bộ hoặc stderr cho client.
+`callback`, `validatedLiteralPattern`, and `authorizedFile` are assumed to be provided by the calling code; the example focuses on mechanism differences rather than a complete endpoint. When capturing `grep` results, distinguish exit code 1 (no match) from error exit codes; avoid returning the full command, internal paths, or stderr to the client.
 
-## 5. Cách CLI phân tích options
+## 5. How CLIs Parse Options
 
-Các công cụ dòng lệnh thường phân biệt:
+Command-line tools commonly distinguish:
 
-| Loại argv | Ví dụ khái niệm | Điểm cần kiểm tra |
+| argv type | Conceptual example | What to check |
 | --- | --- | --- |
-| Short option | `-n` | Có được hiểu là flag do user vô tình tạo không? |
-| Nhóm short options | `-abc` | Mỗi ký tự có thể là một flag tùy tool |
-| Long option | `--output` | Có thể thay đích output hoặc hành vi |
-| Long option kèm value | `--output=report.txt` | Cả option lẫn giá trị nằm trong một argv element |
-| Option có value là argument tiếp theo | `--output` rồi `report.txt` | Một đối số không được kiểm soát có thể trở thành option value |
-| End-of-options | `--` | Chỉ có nghĩa này nếu công cụ/subcommand hỗ trợ |
-| Pseudo-operand | `-` | Nhiều công cụ coi là stdin/stdout, không phải filename |
-| Response/config file | `@file` hay cú pháp tương tự | Một argument có thể yêu cầu công cụ đọc cấu hình |
-| Subcommand | `tool export` / `tool delete` | Subcommand thường là một phần của cấu trúc chương trình |
-| Biểu thức/DSL | Regex, template, truy vấn, option expression | Đối số vẫn có thể được phân tích bằng ngôn ngữ khác |
+| Short option | `-n` | Could it be interpreted as a flag unintentionally supplied by the user? |
+| Bundled short options | `-abc` | Each character may be a flag depending on the tool |
+| Long option | `--output` | Could it alter the output target or behavior |
+| Long option with value | `--output=report.txt` | Both the option and value reside in one argv element |
+| Option taking next argument as value | `--output` then `report.txt` | An uncontrolled argument can become the option value |
+| End-of-options | `--` | Only carries this meaning if the tool/subcommand supports it |
+| Pseudo-operand | `-` | Many tools treat it as stdin/stdout, not a filename |
+| Response/config file | `@file` or similar syntax | An argument can tell the tool to read configuration |
+| Subcommand | `tool export` / `tool delete` | Subcommands are usually part of program structure |
+| Expression/DSL | Regex, template, query, option expression | Arguments can still be parsed by another language |
 
-**Không tồn tại một chuẩn thống nhất cho mọi CLI.** Nhiều công cụ theo quy ước POSIX hoặc GNU `getopt`, nhưng công cụ khác có parser tự viết, đảo thứ tự options, chấp nhận option sau operand hoặc có nhiều cấp parser. Khi dùng `git` chẳng hạn, `git` và subcommand được chọn có thể có những tập options khác nhau; ranh giới end-of-options cần đặt đúng parser và đối tượng được dùng.
+**There is no single standard across all CLIs.** Many tools follow POSIX or GNU `getopt` conventions, yet others have custom parsers, reorder options, accept options after operands, or have multiple parser levels. When using `git`, for instance, `git` itself and the selected subcommand may have different option sets; the end-of-options boundary must be placed at the right parser and target object.
 
-### Ví dụ option parsing và lập luận phòng vệ
+### Option Parsing Example and Defensive Reasoning
 
-Giả sử chương trình có cú pháp `tool [FLAGS] INPUT`. Ứng dụng muốn người dùng chỉ chọn `INPUT`, nhưng gọi:
+Suppose a program has syntax `tool [FLAGS] INPUT`. The application wants users to pick only `INPUT`, yet invokes:
 
 ```text
 tool --mode=read <untrusted-input>
 ```
 
-Nếu `<untrusted-input>` bằng `--mode=write` và chương trình vẫn chấp nhận options ở vị trí đó, tác vụ có thể đổi từ đọc sang ghi. Dù `--mode=write` được gửi nguyên vẹn như một argv element, **nó không còn mang vai trò dữ liệu**.
+If `<untrusted-input>` equals `--mode=write` and the program still accepts options in that position, the task can switch from reading to writing. Even though `--mode=write` is sent intact as a single argv element, **it no longer plays the role of data**.
 
-Cách phòng ngừa không phải kiểm tra xem chuỗi có dấu chấm phẩy hay không. Cần điều khiển **cấu trúc invocation**, chỉ cho những flags được ứng dụng định nghĩa, rồi đặt operand ở vùng mà parser không diễn giải thành option. Nếu tool không có cách phân biệt an toàn, cân nhắc dùng thư viện/API khác hoặc giới hạn nghiêm ngặt miền giá trị hợp lệ.
+Prevention is not checking whether the string contains a semicolon. You must control the **invocation structure**, allow only application-defined flags, and place operands in a region the parser does not interpret as options. If the tool lacks a safe way to distinguish them, consider another library/API or strictly constrain the valid value domain.
 
-## 6. Thứ tự ưu tiên phòng vệ: đừng biến nghiệp vụ thành “CLI tùy ý”
+## 6. Defense Priority Order: Don't Turn Business Logic into an "Arbitrary CLI"
 
-Giả sử một ứng dụng cho người dùng lựa chọn thao tác nén file, đọc metadata, tìm kiếm hoặc xuất báo cáo. API tốt nên nhận **ý định nghiệp vụ** và tham số có kiểu, không nhận `commandLine` hoặc một mảng argv tùy ý rồi chuyển thẳng cho hệ điều hành:
+Suppose an application lets users choose operations to compress files, read metadata, search, or export reports. A good API should accept **business intent** and typed parameters, not a `commandLine` or arbitrary argv array passed straight to the OS:
 
 ```json
 {
@@ -179,22 +179,22 @@ Giả sử một ứng dụng cho người dùng lựa chọn thao tác nén fil
 }
 ```
 
-Backend kiểm tra `task`, quyền trên `fileId`, độ dài `pattern` và loại tìm kiếm. Nó **tự chọn** công cụ, option và file path; `caseSensitive=false` chỉ ánh xạ sang một flag đã được duyệt. Người dùng không có khả năng đặt `--output` hay một flag khác nếu không được đưa vào contract.
+The backend validates `task`, permissions on `fileId`, `pattern` length, and search type. It **selects on its own** the tool, options, and file path; `caseSensitive=false` simply maps to an approved flag. The user has no ability to set `--output` or another flag unless included in the contract.
 
-Ưu tiên theo thứ tự:
+Priority order:
 
-1. **API thư viện được thiết kế cho tác vụ**: thao tác file, tìm chuỗi literal, tính hash, gọi HTTP, xử lý ảnh, nén file bằng API có cấu trúc thường tránh hẳn bộ parser dòng lệnh.
-2. **Executable và subcommand cố định**: ứng dụng chọn đúng chương trình/hành động và không cho client gửi executable hoặc command fragment.
-3. **Option allowlist theo enum**: mỗi lựa chọn nghiệp vụ ánh xạ đến một số flag do lập trình viên sở hữu.
-4. **Ranh giới options/operands**: dùng `--` hoặc cú pháp tách tương đương **đã được kiểm tra** cho chương trình và subcommand cụ thể.
-5. **Đối số dữ liệu được validate**: kiểu, kích thước, nội dung, đường dẫn, ownership và ngữ nghĩa riêng của chương trình.
-6. **Least privilege và giới hạn tài nguyên**: không cấp quyền rộng cho worker; giới hạn filesystem, network, secret, thời gian, output và số process.
+1. **Task-specific library APIs:** manipulating files, literal string search, hashing, HTTP calls, image processing, and file compression with structured APIs typically bypass command-line parsers altogether.
+2. **Fixed executable and subcommand:** the application chooses the exact program/action and never lets clients send executables or command fragments.
+3. **Enum-based option allowlist:** each business choice maps to developer-owned flags.
+4. **Options/operands boundary:** use `--` or equivalent separation syntax **verified** for the specific program and subcommand.
+5. **Validated data arguments:** types, sizes, content, paths, ownership, and tool-specific semantics.
+6. **Least privilege and resource limits:** do not grant broad privileges to workers; restrict filesystem, network, secrets, time, output, and process count.
 
-Hãy hiểu cho rõ: **allowlist input không thay thế ranh giới argv/options**; ngược lại, `--` cũng không thay thế authorization hoặc validate dữ liệu. Phòng vệ tốt kết hợp các lớp mà chức năng thực sự cần.
+Be clear: **input allowlisting does not replace the argv/options boundary**; conversely, `--` does not replace authorization or data validation. Good defense combines the layers the feature actually needs.
 
-## 7. Allowlist: chuyển yêu cầu nghiệp vụ thành flags do code kiểm soát
+## 7. Allowlisting: Translating Business Requests into Code-Controlled Flags
 
-Ví dụ một tác vụ tìm kiếm văn bản cho người dùng chọn **có phân biệt hoa/thường** và **số dòng trả về tối đa**. Không nhận raw flag `-i`, `--regexp` hoặc `--file` từ người dùng. Backend dùng boolean và số nguyên có miền giá trị:
+Consider a text search task letting users choose **case sensitivity** and **maximum returned lines**. Do not accept raw flags `-i`, `--regexp`, or `--file` from users. The backend uses booleans and bounded integers:
 
 ```ts
 import { z } from "zod";
@@ -209,27 +209,27 @@ function buildGrepArgs(
   req: z.infer<typeof SearchRequest>,
   authorizedAbsolutePath: string
 ): string[] {
-  const flags = ["-F"]; // Literal search: không parse pattern như regex.
+  const flags = ["-F"]; // Literal search: do not parse pattern as regex.
   if (req.ignoreCase) {
-    flags.push("-i"); // Chỉ có thể chọn một option do code quy định.
+    flags.push("-i"); // Can only select a code-defined option.
   }
   return [...flags, "--", req.pattern, authorizedAbsolutePath];
 }
 ```
 
-**Phân tích từng nguồn dữ liệu:**
+**Analysis of each data source:**
 
-- `ignoreCase` là một boolean; nó không trở thành chuỗi tùy ý trong argv mà chỉ bật/tắt `-i`.
-- `pattern` là dữ liệu có thể chứa `-n`, dấu cách, ký tự shell, ký tự regex. Kết hợp `-F` và `--` giữ mục đích **tìm chuỗi literal** trong một operand.
-- `authorizedAbsolutePath` phải được backend tra cứu từ `fileId` sau kiểm tra quyền, không lấy từ trường `path` trong request.
-- `SearchRequest.strict()` từ chối trường lạ để contract không âm thầm mở ra `flags` hay `outputPath` do client tự khai báo.
-- `-F`/`-i`/`--` và thứ tự các phần tử là **cấu trúc cố định từ source code**. Nếu đổi sang công cụ khác, cần review lại toàn bộ các giả định.
+- `ignoreCase` is a boolean; it does not become an arbitrary string in argv and only toggles `-i`.
+- `pattern` is data that may contain `-n`, spaces, shell characters, or regex characters. Combining `-F` and `--` preserves the intent of **literal string search** in an operand.
+- `authorizedAbsolutePath` must be looked up by the backend from `fileId` after authorization checks, not taken from a `path` field in the request.
+- `SearchRequest.strict()` rejects unknown fields so the contract does not silently open up client-declared `flags` or `outputPath`.
+- `-F`/`-i`/`--` and element order are a **fixed structure from source code**. If switching to another tool, all assumptions must be re-reviewed.
 
-Lưu ý dữ liệu tìm kiếm dù được truyền literal vẫn có thể gây **chi phí xử lý cao** nếu file quá lớn; phải có giới hạn kích thước file, thời gian, số request và output. `grep` thường duyệt input tuyến tính cho literal matching, nhưng workload, encoding và filesystem vẫn ảnh hưởng hiệu năng.
+Note that search data, even when passed literally, can still cause **high processing cost** if the file is huge; file size, timeout, request rate, and output limits are required. `grep` generally scans input linearly for literal matching, yet workload, encoding, and filesystem still affect performance.
 
-### Khi enum hành động khác nhau có quyền khác nhau
+### When Different Enum Actions Have Different Privileges
 
-Giả sử sản phẩm cho người dùng lựa chọn `preview`, `export` hoặc `delete`. Đừng gom tất cả vào hàm generic gọi CLI và kiểm tra mỗi action là “enum hợp lệ” rồi kết luận an toàn. `delete` có tác dụng khác `preview`; cần kiểm tra authorization **từng action và từng tài nguyên**. Tách executor và credential theo chức năng nếu mức đặc quyền khác nhau.
+Suppose the product lets users select `preview`, `export`, or `delete`. Do not lump everything into a generic CLI-calling function, check that each action is a "valid enum", and conclude it is safe. `delete` has different effects than `preview`; authorization must be checked **per action and per resource**. Separate executors and credentials by function when privilege levels differ.
 
 ```ts
 type JobAction = "preview" | "export";
@@ -244,11 +244,11 @@ function optionsForAction(action: JobAction): string[] {
 }
 ```
 
-Đoạn này chỉ minh họa mapping từ enum sang flag literal, không có ý nói mọi tool đều hỗ trợ `--mode`. Với công cụ thật, cú pháp phải được đối chiếu tài liệu/phiên bản và test theo nhánh được bật.
+This snippet merely illustrates mapping an enum to literal flags, and does not imply every tool supports `--mode`. For real tools, syntax must be checked against documentation/version and tested per enabled branch.
 
-## 8. Truyền arguments riêng trong Node.js, Python và Java
+## 8. Passing Separate Arguments in Node.js, Python, and Java
 
-### 8.1. Node.js: không nhận raw command hoặc raw args từ request
+### 8.1. Node.js: Do Not Accept Raw Commands or Raw Args from Requests
 
 ```ts
 import { execFile } from "node:child_process";
@@ -273,8 +273,8 @@ async function containsLiteral(
     );
     return true;
   } catch (error) {
-    // grep: 0 = có match, 1 = không match, giá trị khác = lỗi.
-    // Không ghi toàn bộ error.command/stdout/stderr ra response/log công khai.
+    // grep: 0 = match found, 1 = no match, other values = error.
+    // Do not expose full error.command/stdout/stderr in public responses/logs.
     const code = (error as { code?: number }).code;
     if (code === 1) return false;
     throw new Error("SEARCH_TOOL_FAILED");
@@ -282,19 +282,19 @@ async function containsLiteral(
 }
 ```
 
-Ở đây `-q` do code chọn để chỉ quan tâm có match và không in dòng kết quả; mục đích giúp giảm rủi ro buffer output. Khi abort/timeout, cần xác định process và các subprocess của nó có thực sự bị dừng hay không; API này phù hợp minh họa một executable đơn giản, không phải cơ chế quản lý job phức tạp. `maxBuffer` không phải sandbox và không kiểm soát bộ nhớ của process con.
+Here `-q` is chosen by code to care only whether there is a match and not print matching lines; this helps reduce output buffer risk. On abort/timeout, verify whether the process and its subprocesses are actually terminated; this API illustrates invoking a simple executable, not complex job management. `maxBuffer` is not a sandbox and does not control child process memory.
 
-`execFile` thường không dùng shell trên Unix-like khi `shell: false`, nhưng các nền tảng/loại executable như script Windows có khác biệt; không mở `shell: true` để “sửa lỗi chạy script”. Nếu công cụ không hỗ trợ `--`, cần thiết kế riêng chứ không giả định mẫu trên áp dụng được.
+`execFile` normally avoids a shell on Unix-like systems when `shell: false`, yet platforms/executable types such as Windows scripts have differences; do not enable `shell: true` to "fix running a script". If the tool does not support `--`, design specifically for it rather than assuming the pattern above applies.
 
-### 8.2. Python: dùng list argv và kiểm tra exit code
+### 8.2. Python: Use an argv List and Check Exit Codes
 
 ```python
 import subprocess
 from pathlib import Path
 
 def contains_literal(pattern: str, authorized_file: Path) -> bool:
-    # Trước lời gọi: pattern đã giới hạn kích thước; file đã được authorize.
-    # Ví dụ áp dụng cho GNU/BSD grep hỗ trợ '--'.
+    # Pre-call: pattern is size-bounded; file is authorized.
+    # Example applies to GNU/BSD grep supporting '--'.
     completed = subprocess.run(
         ["/usr/bin/grep", "-F", "-q", "--", pattern, str(authorized_file)],
         shell=False,
@@ -311,9 +311,9 @@ def contains_literal(pattern: str, authorized_file: Path) -> bool:
     raise RuntimeError("SEARCH_TOOL_FAILED")
 ```
 
-Đầu vào bắt đầu bằng dấu gạch ngang không còn là option của `grep` khi `--` được hỗ trợ và đứng đúng chỗ. Nhưng chuỗi `-` ở vị trí file vẫn có thể là “đọc stdin”, nên **không dùng raw filename từ người dùng** và nên lấy path tuyệt đối do backend quản lý, đồng thời vô hiệu stdin khi không cần.
+Input starting with a dash is no longer an option to `grep` when `--` is supported and placed properly. However, the string `-` in a file position can still mean "read stdin", so **never use raw filenames from users**, obtain absolute paths managed by the backend, and disable stdin when unneeded.
 
-### 8.3. Java: ProcessBuilder không tự xác nhận tính an toàn của option
+### 8.3. Java: ProcessBuilder Does Not Automatically Verify Option Safety
 
 ```java
 import java.io.IOException;
@@ -334,7 +334,7 @@ boolean containsLiteral(
 
     Process process = builder.start();
     try {
-        process.getOutputStream().close(); // Đóng stdin, tránh chờ input.
+        process.getOutputStream().close(); // Close stdin, avoid waiting for input.
         if (!process.waitFor(3, TimeUnit.SECONDS)) {
             process.destroyForcibly();
             process.waitFor();
@@ -350,192 +350,192 @@ boolean containsLiteral(
 }
 ```
 
-Ví dụ Java dùng một danh sách argv rõ ràng và bỏ stdout/stderr để không chặn trên pipe. Khi cần đọc output, phải **consume stream đồng thời với process**, giới hạn bytes và xử lý timeout. Với những process phức tạp, cần xem xét cả process tree, việc giải phóng resource, các nhánh exception và platform-specific semantics.
+The Java example uses an explicit argv list and discards stdout/stderr so pipes do not block. When output must be read, you must **consume streams concurrently with the process**, bound bytes, and handle timeouts. For complex processes, also consider the process tree, resource release, exception branches, and platform-specific semantics.
 
-### So sánh nhanh ba ngôn ngữ
+### Quick Comparison of Three Languages
 
-| Câu hỏi review | Node.js | Python | Java |
+| Review question | Node.js | Python | Java |
 | --- | --- | --- | --- |
-| API gọi process trực tiếp | `execFile` / `spawn` | `subprocess.run` với list argv | `ProcessBuilder` |
-| Tránh gọi shell | `shell: false` | `shell=False` | Không bọc bằng `sh -c` / `cmd /c` |
-| Chọn executable | Literal path do backend sở hữu | Literal path do backend sở hữu | Literal path do backend sở hữu |
-| Chặn option injection | `--` khi tool hỗ trợ, allowlist flags | Tương tự | Tương tự |
-| Giới hạn thời gian/output | Timeout, maxBuffer hoặc xử lý stream | Timeout, output streaming có hạn mức | `waitFor(timeout)`, giới hạn stream |
-| Kiểm tra quyền/file | Service/backend + OS | Service/backend + OS | Service/backend + OS |
+| Direct process API | `execFile` / `spawn` | `subprocess.run` with argv list | `ProcessBuilder` |
+| Avoid shell invocation | `shell: false` | `shell=False` | Do not wrap with `sh -c` / `cmd /c` |
+| Choose executable | Backend-owned literal path | Backend-owned literal path | Backend-owned literal path |
+| Prevent option injection | `--` when tool supports it, flag allowlist | Same | Same |
+| Time/output limits | Timeout, maxBuffer, or stream handling | Timeout, capped output streaming | `waitFor(timeout)`, stream bounds |
+| Permission/file checks | Service/backend + OS | Service/backend + OS | Service/backend + OS |
 
-**Cảnh báo:** Dùng đúng API process không tự chứng minh endpoint an toàn nếu công cụ con còn hiểu argv như code/query, có quyền quá rộng, hoặc request được phép chỉ định key, file hoặc URL ngoài phạm vi nghiệp vụ.
+**Warning:** Using the right process API does not by itself prove an endpoint is safe if the child tool still interprets argv as code/queries, holds overly broad privileges, or requests are permitted to specify out-of-scope keys, files, or URLs.
 
-## 9. Dấu `--` giúp gì, và khi nào không đủ?
+## 9. What Does `--` Help With, and When Is It Insufficient?
 
-Một quy ước phổ biến trong nhiều CLI Unix là dùng `--` để nói với **option parser** rằng những argv element theo sau là **operand**. Nhưng đây không phải ký hiệu có hiệu lực toàn cục do hệ điều hành áp dụng; chính từng chương trình hoặc subcommand phải hỗ trợ.
+A common convention in many Unix CLIs is using `--` to tell the **option parser** that subsequent argv elements are **operands**. However, this is not a globally enforced OS symbol; each program or subcommand must support it itself.
 
-### Trường hợp `--` phù hợp
+### Cases Where `--` Fits
 
-Nếu `grep` nhận `grep -F -- PATTERN FILE`, `--` ngăn `PATTERN` bắt đầu bằng `-` bị hiểu như một flag. Phần `PATTERN` vẫn có ý nghĩa riêng theo `grep`, nhưng `-F` khiến nó là mẫu literal thay vì biểu thức chính quy.
+If `grep` receives `grep -F -- PATTERN FILE`, `--` prevents a `PATTERN` starting with `-` from being treated as a flag. `PATTERN` still carries tool-specific meaning to `grep`, yet `-F` makes it a literal pattern instead of a regular expression.
 
-Nếu `git` có một lệnh hỗ trợ cú pháp `... -- PATHS`, `--` có thể phân biệt phần tham chiếu revision/option với **phần đường dẫn**. Tuy nhiên quyền truy cập repository và các tên revision do người dùng chọn vẫn cần kiểm tra riêng. Không tự cho một client nhập `gitArgs` để gọi mọi subcommand.
+If `git` has a command supporting `... -- PATHS` syntax, `--` can separate revision/option references from **pathspecs**. Still, repository access permissions and user-selected revision names must be checked separately. Never let a client supply `gitArgs` to invoke arbitrary subcommands.
 
-### Những giới hạn quan trọng
+### Important Limitations
 
-1. **Không phải CLI nào cũng hỗ trợ `--`.** Một công cụ có parser tùy biến có thể hiểu ký hiệu đó như filename hoặc option sai.
-2. **Một CLI có nhiều parser.** Tùy chọn của chương trình chính, subcommand và các chuỗi biểu thức bên trong có thể có quy tắc khác nhau; đặt `--` tại parser sai sẽ không có tác dụng.
-3. **Không vô hiệu hóa mọi pseudo-operand.** Một đối số đơn `-` vẫn có thể nghĩa là stdin/stdout; tên file `@something` có thể kích hoạt cơ chế đọc response file ở một số công cụ.
-4. **Không bảo vệ dữ liệu bên trong DSL.** Một đối số đã là operand vẫn có thể được phân tích như regex, cú pháp tìm kiếm, script Lua, template, JSONPath hoặc URL.
-5. **Không kiểm tra quyền.** Một đường dẫn hoặc URL được truyền đúng cách có thể nằm ngoài thư mục, tenant hay host được phép.
-6. **Không giải quyết tác dụng của option cố định nhưng nguy hiểm.** Nếu developer tự bật một flag quá rộng như chạy hook, thực thi cấu hình hoặc ghi đè file, `--` không thu hồi năng lực đó.
+1. **Not every CLI supports `--`.** A tool with a custom parser may treat that token as a filename or an invalid option.
+2. **A single CLI can have multiple parsers.** Main program options, subcommands, and internal expression strings may have different rules; placing `--` in the wrong parser has no effect.
+3. **Does not disable every pseudo-operand.** A single `-` argument can still mean stdin/stdout; a filename `@something` can trigger response-file reading in some tools.
+4. **Does not protect data inside DSLs.** An argument that is already an operand can still be parsed as regex, search syntax, Lua script, template, JSONPath, or URL.
+5. **Does not check permissions.** A properly passed path or URL may still lie outside permitted directories, tenants, or hosts.
+6. **Does not undo effects of fixed yet dangerous options.** If the developer enables an overly broad flag like running hooks, executing configs, or overwriting files, `--` does not revoke that capability.
 
-Khi một công cụ không có cú pháp tách option/operand đáng tin cậy, các phương án có thể gồm **API thư viện thay thế**, truyền dữ liệu qua **stdin hoặc file nội bộ được kiểm soát** (nếu tool hỗ trợ), áp dụng **miền giá trị hẹp** cho dữ liệu, hoặc đổi công cụ thực thi. Không tự tạo cơ chế “quote flag” không được parser hỗ trợ.
+When a tool lacks reliable option/operand separation syntax, alternatives may include **library APIs**, passing data via **stdin or controlled internal files** (if supported by the tool), applying **narrow value domains** for data, or switching execution tools. Never invent a "flag quoting" mechanism not supported by the parser.
 
-### Tiền tố `./` và tên file bắt đầu bằng dấu gạch ngang
+### `./` Prefix and Filenames Starting with a Dash
 
-Với một số CLI Unix, khi **file nằm trong thư mục làm việc đã được kiểm soát**, chuỗi `./-report.txt` có thể được diễn giải như đường dẫn tương đối và không bắt đầu bằng `-`, khác với `-report.txt`. Nhưng đây chỉ là kỹ thuật thay đổi **hình thức đường dẫn**, không phải phép kiểm tra quyền hay phương án tổng quát cho mọi tên file. Path `../...`, symlink, pseudo-file, option parser đặc biệt hoặc file ngoài workspace vẫn phải được xử lý theo chính sách filesystem.
+With some Unix CLIs, when the **file resides in a controlled working directory**, the string `./-report.txt` can be interpreted as a relative path not starting with `-`, unlike `-report.txt`. Yet this is merely a technique to alter **path representation**, not an authorization check or a general solution for all filenames. `../...` paths, symlinks, pseudo-files, special option parsers, or files outside the workspace must still be handled under filesystem policy.
 
-Nên ưu tiên **path tuyệt đối do backend xác định** hoặc file handle/API thư viện thay vì nhận nguyên chuỗi tên file từ request. Sau đó kiểm tra executable có hỗ trợ `--` và vị trí đặt nó thực sự có hiệu lực.
+Prefer **backend-determined absolute paths** or file handles/library APIs rather than taking raw filename strings from requests. Then verify the executable supports `--` and that its placement actually takes effect.
 
-## 10. Mẫu rủi ro theo từng nhóm công cụ
+## 10. Risk Patterns by Tool Category
 
-### 10.1. Công cụ tìm kiếm: grep, ripgrep và regular expressions
+### 10.1. Search Tools: grep, ripgrep, and Regular Expressions
 
-Với `grep`, một pattern `-n` có thể bị hiểu thành option nếu không phân cách. Kể cả khi chặn option injection, nếu ứng dụng dùng regex mode, dấu `*`, `[]` hoặc những toán tử regex có thể thay đổi ý nghĩa tìm kiếm. Đây là **regex/DSL interpretation**, khác với option injection.
+With `grep`, a pattern `-n` can be mistaken for an option without separation. Even when option injection is blocked, if the application uses regex mode, `*`, `[]`, or other regex operators can change search meaning. This is **regex/DSL interpretation**, distinct from option injection.
 
-Nếu sản phẩm chỉ hỗ trợ tìm chuỗi literal, hãy chọn cơ chế literal như `grep -F` và tách options bằng `--`. Nếu sản phẩm cung cấp regex như một tính năng, cần đánh giá độ phức tạp biểu thức, input/file size, deadline và các kỹ thuật hạn chế ReDoS phù hợp engine.
+If the product only supports literal string search, select literal mode such as `grep -F` and separate options with `--`. If the product offers regex as a feature, evaluate expression complexity, input/file size, deadlines, and engine-appropriate ReDoS mitigation techniques.
 
-### 10.2. Công cụ quản lý mã nguồn: Git
+### 10.2. Source Control Tools: Git
 
-Một backend có thể dùng Git để xem lịch sử file, lấy metadata hoặc xử lý nhánh. Nếu người dùng chỉ được chọn **tên file** nhưng code đưa chuỗi đó vào tập arguments mà Git có thể hiểu là **option, revision, subcommand hoặc cấu hình**, truy vấn có thể hoạt động khác dự định.
+A backend may use Git to view file history, fetch metadata, or process branches. If users are only allowed to choose a **filename**, yet code puts that string into an argument set Git can interpret as an **option, revision, subcommand, or configuration**, queries may behave unexpectedly.
 
-Thiết kế cần:
+Design must:
 
-- Chọn **subcommand và các flags cố định**, không để client truyền `git subcommand` hoặc `git -c ...` tùy ý.
-- Với pathname, dùng vị trí tách option/revision/path đúng cú pháp của subcommand, chẳng hạn `--` nơi được hỗ trợ.
-- Nếu cần revision, xác định rõ loại revision/commit được phép và quyền truy cập repository; `--` dùng cho pathname không tự validate revision.
-- Dùng repository path do service sở hữu, hạn chế quyền đối với hooks, credential helper, network và filesystem.
-- Không chạy nội dung code hoặc script của pull request không tin cậy bằng credential production chỉ vì Git API xử lý thành công.
+- Select **fixed subcommands and flags**; never let clients pass arbitrary `git subcommand` or `git -c ...`.
+- For pathnames, use option/revision/path separation matching the subcommand's syntax, such as `--` where supported.
+- If revisions are needed, explicitly define allowed revision/commit forms and repository permissions; `--` for pathnames does not validate revisions automatically.
+- Use service-owned repository paths and restrict hooks, credential helpers, network, and filesystem access.
+- Do not run untrusted pull request code or scripts with production credentials merely because a Git API succeeded.
 
-### 10.3. Công cụ tạo/giải nén archive: tar và các tiện ích tương tự
+### 10.3. Archive Creation/Extraction Tools: tar and Similar Utilities
 
-Một ứng dụng đưa các tên file vào argv của công cụ archive có thể vô tình chuyển **tên file bắt đầu bằng `-`** thành flag. Dữ liệu có thể được lấy từ upload, từ danh sách file, hoặc do shell mở rộng wildcard; ở trường hợp sau, lập trình viên không trực tiếp nối chuỗi user vào lệnh nhưng **kết quả glob có thể chứa tên file do người khác tạo**.
+An application passing filenames into an archive tool's argv can inadvertently turn **filenames starting with `-`** into flags. Data may come from uploads, file lists, or shell wildcard expansion; in the latter case, the developer does not directly concatenate user strings into commands, yet **glob results can contain filenames created by others**.
 
-Phòng vệ gồm: không để shell glob tùy ý, tạo file list có kiểm soát, tách options/operands theo cú pháp của tool, giới hạn directory, loại file được xử lý và dung lượng. Khi **giải nén**, còn phải ngăn path traversal, symlink và archive bomb trong **nội dung archive**: `--` ở dòng lệnh không giải quyết các lỗ hổng này.
+Defenses include: avoiding arbitrary shell globs, building controlled file lists, separating options/operands per tool syntax, restricting directories, processed file types, and size. When **extracting**, you must also prevent path traversal, symlinks, and archive bombs in **archive contents**: `--` on the command line does not fix those vulnerabilities.
 
-### 10.4. HTTP client dạng CLI: curl
+### 10.4. CLI HTTP Clients: curl
 
-Một sản phẩm chỉ cho người dùng chọn URL không có nghĩa họ được phép chọn flags `curl`, file cấu hình, proxy hoặc output. Nếu URL được đưa vào vị trí CLI có thể diễn giải như option, một chuỗi đầu vào có thể thay đổi cách request được tạo.
+A product letting users only pick a URL does not mean they are permitted to choose `curl` flags, config files, proxies, or outputs. If a URL is placed where the CLI can interpret it as an option, an input string can alter how requests are constructed.
 
-Ngay cả khi `curl` nhận URL như **một operand hợp lệ**, còn nguy cơ **SSRF**: URL trỏ tới host nội bộ, IP metadata, redirect không được kiểm soát hoặc protocol không phục vụ nghiệp vụ. Vì vậy nên dùng HTTP client thư viện có policy về scheme, host, port, DNS/IP, redirect, timeout, response size và egress. Không cho client chuyển một mảng raw options của `curl` cho backend.
+Even when `curl` receives the URL as **a valid operand**, there is **SSRF** risk: URLs pointing to internal hosts, metadata IPs, uncontrolled redirects, or non-business protocols. Therefore, use a library HTTP client with policies for scheme, host, port, DNS/IP, redirects, timeouts, response size, and egress. Never let clients pass a raw `curl` options array to the backend.
 
-### 10.5. Media converter và build tools
+### 10.5. Media Converters and Build Tools
 
-Các công cụ xử lý ảnh, video, tài liệu hoặc build thường có những **option chứa biểu thức** (ví dụ filter graph, output template, input format, script path). Dù argv an toàn với shell, việc truyền biểu thức do người dùng gửi có thể làm tool thực hiện thao tác ngoài phạm vi, dùng file/network hoặc xử lý rất tốn tài nguyên.
+Image, video, document, or build tools often have **options accepting expressions** (e.g., filter graphs, output templates, input formats, script paths). Even if argv is safe from the shell, passing user-submitted expressions can cause the tool to perform out-of-scope operations, use files/network, or consume excessive resources.
 
-Cần chọn **mẫu xử lý và flags từ allowlist**, kiểm tra format, resolution, duration, nơi đọc/ghi, số output và giới hạn tài nguyên; không biến các tham số như `filter` hay `postProcessCommand` thành “text tự do” được chạy trong tool nếu chức năng không đòi hỏi thực thi code.
+Select **processing templates and flags from an allowlist**, validate format, resolution, duration, read/write locations, output count, and resource limits; do not turn parameters like `filter` or `postProcessCommand` into "free text" executed inside the tool if the feature does not require code execution.
 
-## 11. Parser nhiều tầng: option hợp lệ vẫn có thể mở một ngôn ngữ khác
+## 11. Multi-Layer Parsers: A Valid Option Can Still Open Another Language
 
-Giả sử ứng dụng gọi một tool với flag **`--expression`** do code cố định và cho phép người dùng nhập giá trị của flag. Parser CLI không bị đổi cấu trúc, nhưng chương trình đích có thể xem giá trị đó là **một ngôn ngữ biểu thức** rồi thực thi theo ý nghĩa khác mong đợi.
+Suppose an application invokes a tool with a code-fixed **`--expression`** flag and allows the user to input the flag's value. The CLI parser's structure is unchanged, yet the target program may treat that value as **an expression language** and execute it with unintended semantics.
 
 ```text
-Backend chọn fixed option: --expression
-  + input bên ngoài đi vào VALUE của option
-    → CLI parser giữ đúng ranh giới option/value
-    → expression parser đọc giá trị như cú pháp của DSL
-    → Có thể phát sinh injection ở tầng expression parser
+Backend picks fixed option: --expression
+  + external input goes into the option's VALUE
+    → CLI parser preserves option/value boundary
+    → expression parser reads value as DSL syntax
+    → Injection can arise at the expression parser layer
 ```
 
-Đây là lý do không thể nói “truyền đúng argv rồi thì an toàn”. Mỗi **interpreter kế tiếp** cần chính sách riêng:
+This is why you cannot say "passing proper argv makes it safe". Each **subsequent interpreter** needs its own policy:
 
-| Đối số được truyền vào tool | Có thể bị diễn giải như | Phòng vệ theo ngữ cảnh |
+| Argument passed to tool | May be interpreted as | Context-appropriate defense |
 | --- | --- | --- |
-| Text search | Regex | Literal mode hoặc regex policy/timeout |
-| Filter expression | Query DSL | Parameter API / query builder / allowlist cấu trúc |
-| Template | Template source | Template cố định, escape dữ liệu, sandbox nếu bắt buộc |
-| Source/script | Shell/Lua/Python code | Không cho input trở thành code; API có cấu trúc |
+| Text search | Regex | Literal mode or regex policy/timeout |
+| Filter expression | Query DSL | Parameter API / query builder / structural allowlist |
+| Template | Template source | Fixed template, data escaping, sandbox if required |
+| Source/script | Shell/Lua/Python code | Prevent input from becoming code; structured API |
 | URL | Scheme/host/path/redirect | URL parser, SSRF policy, egress |
-| Filename | Path, glob, pseudo-file | Resolve và authorize filesystem, kiểm tra option parser |
-| Output format | Template/phần mở rộng do tool hiểu | Format enum, output path server-controlled |
+| Filename | Path, glob, pseudo-file | Resolve and authorize filesystem, check option parser |
+| Output format | Tool-understood template/extension | Format enum, server-controlled output path |
 
-Ngay cả một file từng được ghi an toàn xuống database vẫn có thể trở thành **second-order option injection** khi worker đọc lại tên file/nhánh rồi đặt nó vào argv mà không kiểm tra. Tính “đã lưu trong DB” không thay đổi độ tin cậy của dữ liệu khi đến một parser mới.
+Even a filename once written safely to a database can become **second-order option injection** when a worker later reads back the filename/branch and puts it into argv without validation. Being "already stored in the DB" does not change data trustworthiness when reaching a new parser.
 
-## 12. CWD, PATH, environment và file system cũng là một phần của quyết định
+## 12. CWD, PATH, Environment, and Filesystem Are Also Part of the Decision
 
-**Command option injection thường giao nhau với path traversal, executable hijack và privilege abuse**, dù các lỗi này không đồng nghĩa. Khi ứng dụng khởi chạy CLI, cần xét toàn bộ ngữ cảnh process:
+**Command option injection often intersects with path traversal, executable hijacking, and privilege abuse**, though these bugs are not synonymous. When an application launches a CLI, evaluate the full process context:
 
-| Bề mặt | Nguy cơ | Kiểm soát |
+| Surface | Risk | Control |
 | --- | --- | --- |
-| Executable path | Process tìm nhầm chương trình theo `PATH` | Chỉ định executable tuyệt đối và bảo vệ binary |
-| Working directory | Đường dẫn tương đối trỏ ra nơi khác | `cwd` cố định, workspace riêng và authorize path |
-| Environment | Tool tự đọc proxy, plugin, config, credential hoặc biến điều khiển hành vi | Environment tối thiểu từ cấu hình đáng tin |
-| File path | `../`, symlink, hardlink hoặc file ngoài tenant | Chỉ dùng file ID nội bộ, kiểm tra root/ownership; cân nhắc cách mở file tránh race |
-| Filename đặc biệt | `-`, `@file`, stdin, response file | Kiểm tra parser cụ thể, không chỉ tiền tố `-` |
-| Output path | Ghi đè file hoặc xuất dữ liệu ra đích tùy ý | Output directory riêng, tên do server chọn, quyền ít nhất |
-| Network | URL/proxy/remote destination ngoài chính sách | Egress, allowlist, SSRF validation |
-| Process privilege | Credential/mount/capability quá rộng | Tài khoản ít quyền, sandbox và giới hạn tài nguyên |
+| Executable path | Process picks wrong program via `PATH` | Specify absolute executable and protect binary |
+| Working directory | Relative paths point elsewhere | Fixed `cwd`, isolated workspace, and authorize paths |
+| Environment | Tool automatically reads proxy, plugin, config, credentials, or behavior-controlling vars | Minimal environment from trusted config |
+| File path | `../`, symlinks, hardlinks, or cross-tenant files | Use internal file IDs only, verify root/ownership; consider race-safe file opening |
+| Special filenames | `-`, `@file`, stdin, response files | Check specific parser, not just `-` prefix |
+| Output path | Overwriting files or writing data to arbitrary destinations | Dedicated output directory, server-chosen names, least privilege |
+| Network | Out-of-policy URLs/proxies/remote destinations | Egress, allowlists, SSRF validation |
+| Process privileges | Overly broad credentials/mounts/capabilities | Low-privilege account, sandbox, and resource limits |
 
-Đừng chỉ gọi `Path.resolve()` rồi cho rằng mọi đường dẫn đã an toàn tuyệt đối. Nếu một kẻ tấn công có thể thay symlink giữa thời điểm kiểm tra và thời điểm tool mở file, có thể xảy ra **TOCTOU race**. Với tác vụ nhạy cảm, thiết kế cần hạn chế quyền ghi vào cây thư mục, dùng file descriptor/API mở file an toàn khi được hỗ trợ và/hoặc chạy tool trong sandbox chỉ nhìn thấy các file được phép.
+Do not merely call `Path.resolve()` and assume every path is completely safe. If an attacker can swap a symlink between check time and when the tool opens the file, a **TOCTOU race** can occur. For sensitive tasks, design to restrict write permissions on the directory tree, use file descriptors/safe file-opening APIs when supported, and/or run the tool in a sandbox that can only see permitted files.
 
-Đối với file được tạo từ upload, nên gán **ID do server cấp**, lưu tên gốc chỉ như metadata, đặt file trong vùng staging và hạn chế CLI chỉ có quyền trên vùng đó. Người dùng không nên cung cấp đường dẫn tùy ý trên máy chủ hay flags lựa chọn nơi ghi.
+For files created from uploads, assign a **server-issued ID**, keep the original name only as metadata, place files in a staging area, and restrict the CLI to access only that area. Users should not supply arbitrary server paths or flags selecting write locations.
 
-## 13. Least privilege: giới hạn thiệt hại nếu option injection vẫn xảy ra
+## 13. Least Privilege: Limiting Damage If Option Injection Still Occurs
 
-Một process dù không dùng shell vẫn có quyền truy cập file, kết nối mạng, đọc environment và tạo tiến trình con trong phạm vi được cấp. Nếu một option không mong muốn thay đổi hành vi công cụ, **giới hạn quyền thực tế** có thể ngăn hoặc giảm tác động.
+A process without a shell still has file access, network connections, environment reads, and child process creation within its granted scope. If an unintended option alters tool behavior, **practical privilege limits** can prevent or reduce impact.
 
-### Phân quyền theo tác vụ
+### Per-Task Privilege Separation
 
-| Thành phần | Quyền hợp lý | Quyền tránh cấp rộng |
+| Component | Reasonable privileges | Broad privileges to avoid |
 | --- | --- | --- |
-| Worker tìm kiếm nội dung file | Chỉ đọc những file đã chọn trong vùng staging | Đọc toàn filesystem, secret, thư mục tenant khác |
-| Worker xuất báo cáo | Đọc dữ liệu báo cáo được duyệt, ghi một vùng output | Ghi đè config, secret, file hệ thống |
-| Worker xử lý ảnh | Chỉ đọc file đầu vào và ghi output sandbox | Root, quyền mount host, mọi bucket cloud |
-| Service chạy công cụ Git | Chỉ đọc repository được ủy quyền và các refs cần thiết | Credential cho phép push/xóa repo tùy ý |
-| HTTP downloader | Network tới những host/protocol được phép | Kết nối toàn mạng nội bộ, metadata endpoint |
-| Pipeline xử lý nội dung bên ngoài | Chạy trên runtime/credential bị giới hạn | Token production, quyền phát hành, truy cập secret không cần |
+| File content search worker | Read only selected files in staging area | Reading entire filesystem, secrets, other tenants' directories |
+| Report export worker | Read approved report data, write one output area | Overwriting configs, secrets, system files |
+| Image processing worker | Read input file and write sandbox output only | Root, host mount rights, all cloud buckets |
+| Git-running service | Read authorized repositories and needed refs only | Credentials allowing arbitrary push/repo deletion |
+| HTTP downloader | Network to permitted hosts/protocols | Connections to whole internal network, metadata endpoints |
+| External content pipeline | Run on restricted runtime/credentials | Production tokens, publish rights, unneeded secret access |
 
-**Lớp bảo vệ nên phối hợp:**
+**Defense layers to combine:**
 
-- Chạy CLI bằng tài khoản riêng, không root/administrator; không tự retry bằng `sudo` hoặc credential quản trị khi permission denied.
-- Mount filesystem theo nguyên tắc chỉ đọc nơi có thể; chỉ ghi vào workspace/output riêng; không mount secret hoặc Docker socket nếu tác vụ không cần.
-- Giới hạn network egress, thời gian thực thi, CPU, memory, disk, số process, kích thước input/output.
-- Giới hạn quyền cloud/DB/storage của worker. Nếu chương trình có thể đọc token được inject vào process, phải coi token đó là tài nguyên có nguy cơ bị lộ khi process bị khai thác.
-- Tách runtime cho xử lý file bên ngoài với tác vụ quản trị/deploy có đặc quyền cao.
+- Run CLIs under dedicated non-root/non-administrator accounts; never auto-retry with `sudo` or admin credentials on permission denied.
+- Mount filesystems read-only where possible; write only to dedicated workspaces/outputs; do not mount secrets or the Docker socket if the task does not need them.
+- Restrict network egress, execution duration, CPU, memory, disk, process count, and input/output sizes.
+- Limit the worker's cloud/DB/storage permissions. If the program can read a token injected into the process, treat that token as at risk of exposure if the process is compromised.
+- Separate runtimes for external file processing from high-privilege admin/deploy tasks.
 
-Least privilege không chứng minh *không có option injection*. Một tài khoản chỉ có quyền đọc file báo cáo vẫn có thể bị lạm dụng để đọc dữ liệu thuộc tenant khác nếu backend không thực thi authorization theo từng tài nguyên. **Quyền của process và quyền nghiệp vụ của người gọi là hai lớp riêng.**
+Least privilege does not prove *the absence of option injection*. An account with read-only access to report files can still be abused to read another tenant's data if the backend fails to enforce per-resource authorization. **Process privileges and caller business permissions are two distinct layers.**
 
-## 14. Kiểm thử: phải quan sát hành vi, không chỉ kiểm tra chuỗi input
+## 14. Testing: Must Observe Behavior, Not Just Check Input Strings
 
-Một phép thử `; echo TEST` không chạy được khi `shell=false` chỉ chứng minh **một đường shell parser** đã được tránh. Nó chưa kiểm tra dữ liệu bắt đầu bằng `-`, option nhận value, pathname đặc biệt hoặc DSL nằm trong argument. Bộ test nên có ba tầng:
+A test showing `; echo TEST` fails to execute under `shell=false` only proves **one shell parser path** was avoided. It does not test data starting with `-`, options taking values, special pathnames, or DSLs inside arguments. The test suite should have three layers:
 
-1. **Unit test xây argv**: executable và những flags được tạo từ source code; input chỉ đi vào vị trí dữ liệu; không tự tách/ghép thêm argument.
-2. **Integration test với CLI thật trong môi trường cô lập**: xác minh `--`, version của tool, exit code và các hành vi đặc biệt như `-` hoặc response file.
-3. **Authorization và sandbox test**: xác minh không thể đọc/ghi file ngoài phạm vi, truy cập network bị chặn hoặc bật hành động trái quyền dù dữ liệu có hình thức hợp lệ.
+1. **argv construction unit tests:** executable and flags come from source code; input goes only into data positions; no extra splitting/joining of arguments.
+2. **Integration tests with the real CLI in an isolated environment:** verify `--`, tool version, exit codes, and special behaviors like `-` or response files.
+3. **Authorization and sandbox tests:** verify files outside scope cannot be read/written, network access is blocked, or unauthorized actions cannot be enabled even with well-formed data.
 
-### Ma trận test tối thiểu
+### Minimum Test Matrix
 
-| Input / tình huống | Điều cần xác minh | Kết quả mong đợi |
+| Input / scenario | What to verify | Expected result |
 | --- | --- | --- |
-| Pattern `hello` | Đường bình thường | Tìm literal thành công, không có option lạ |
-| Pattern `-n` | Short option injection | Được dùng như pattern, không bật in số dòng |
-| Pattern `--help` | Long option injection | Không chuyển sang chế độ help |
-| Pattern `--output=result.txt` | Option kèm value | Không tạo file output ngoài ý định |
-| Pattern chứa dấu cách/nháy | Phân tách argv | Vẫn là **một** đối số dữ liệu |
-| Pattern chứa `;`, `|` hoặc `$(...)` | Shell injection | Không chạy thêm command |
-| Pattern có `*`, `[]` | DSL/regex semantics | Tìm literal nếu contract yêu cầu literal |
-| Pattern rỗng | Validation | Bị reject nếu contract không hỗ trợ chuỗi rỗng |
-| Pattern vượt độ dài | Quota | Reject trước khi khởi chạy process |
-| Filename `-file.txt` | Filename thành flag | Không bị hiểu thành option |
-| Filename `-` | Pseudo-operand stdin | Không được nhận như file người dùng tùy ý |
-| Filename chứa `../` | Path traversal | Không thoát vùng được cấp quyền |
-| Filename được đổi thành symlink | Race/authorization | Không đọc file ngoài sandbox |
-| Action/flag ngoài enum | Business contract | Reject, không thêm argv tự do |
-| User A yêu cầu file của B | Object authorization | Từ chối trước khi tạo process |
-| Tool timeout, output quá lớn | Resource exhaustion | Kết thúc an toàn, không giữ job vô hạn |
-| Tool báo lỗi/exit khác 0 | Error handling | Không coi là thành công, không trả raw stderr |
-| Dữ liệu được lưu từ queue/DB | Second-order option injection | Vẫn kiểm tra tại nơi tạo argv |
-| Tool không hỗ trợ `--` | Giả định sai về tool | Test phát hiện, đổi thiết kế thay vì bỏ delimiter |
-| Tool có DSL khác | Parser tầng sau | Biểu thức chỉ được xử lý theo contract |
+| Pattern `hello` | Normal path | Literal search succeeds, no stray options |
+| Pattern `-n` | Short option injection | Treated as pattern, does not enable line numbering |
+| Pattern `--help` | Long option injection | Does not switch to help mode |
+| Pattern `--output=result.txt` | Option with value | Does not create unintended output file |
+| Pattern with spaces/quotes | argv separation | Remains **one** data argument |
+| Pattern with `;`, `\|`, or `$(...)` | Shell injection | Does not execute extra commands |
+| Pattern with `*`, `[]` | DSL/regex semantics | Searches literally if contract requires literal |
+| Empty pattern | Validation | Rejected if contract does not support empty strings |
+| Oversized pattern | Quota | Rejected before starting process |
+| Filename `-file.txt` | Filename as flag | Not interpreted as an option |
+| Filename `-` | Stdin pseudo-operand | Not accepted as an arbitrary user file |
+| Filename with `../` | Path traversal | Cannot escape permitted area |
+| Filename swapped to symlink | Race/authorization | Does not read files outside sandbox |
+| Out-of-enum action/flag | Business contract | Rejected, no free-form argv added |
+| User A requests B's file | Object authorization | Denied before process creation |
+| Tool timeout, huge output | Resource exhaustion | Terminates safely, does not hang job indefinitely |
+| Tool error/non-zero exit | Error handling | Not treated as success, does not return raw stderr |
+| Data loaded from queue/DB | Second-order option injection | Still validated where argv is built |
+| Tool does not support `--` | Wrong tool assumption | Test detects it, change design instead of dropping delimiter |
+| Tool has another DSL | Downstream parser | Expression processed strictly per contract |
 
-### Unit test cho cấu trúc argv
+### Unit Test for argv Structure
 
-Đoạn sau minh họa việc test **cấu trúc invocation**, không thực thi công cụ nào:
+The following illustrates testing **invocation structure** without executing any tool:
 
 ```ts
 import assert from "node:assert/strict";
@@ -575,94 +575,94 @@ assert.deepEqual(invocation.args, [
 assert.equal(invocation.args.length, 5);
 ```
 
-Test trên chứng minh code **không chèn raw option khác** vào argv và **không làm vỡ đối số `--help` thành nhiều phần**. Nó chưa chứng minh `authorizedFile` thực sự thuộc người gọi, process runner dùng đúng invocation, tool hiểu `--` theo kỳ vọng hoặc có sandbox. Cần test tương ứng tại service và OS.
+The test above proves the code **does not inject another raw option** into argv and **does not split `--help` into multiple pieces**. It does not yet prove `authorizedFile` truly belongs to the caller, that the process runner uses the exact invocation, that the tool interprets `--` as expected, or that a sandbox exists. Corresponding tests are needed at the service and OS levels.
 
-### Tập kiểm thử tiêu cực phải bắt trước side effect
+### Negative Test Suite Must Catch Before Side Effects
 
-Khi request có flag ngoài contract hoặc file không được phép, chỉ kiểm tra HTTP trả `400`/`403` **chưa đủ** nếu handler đã gọi CLI trước khi báo lỗi. Test nên xác nhận process runner **không được gọi**, không sinh output, không tạo/xóa file và không gửi request ngoài phạm vi. Với workflow async, kiểm tra cả queue job và worker phía sau.
+When a request contains an out-of-contract flag or unauthorized file, merely checking that HTTP returns `400`/`403` **is not enough** if the handler already called the CLI before reporting an error. Tests should confirm the process runner **was not invoked**, produced no output, created/deleted no files, and sent no out-of-scope requests. For async workflows, test both the queue job and downstream worker.
 
-Những tên file hoặc nhãn được ghi từ request ở lần chạy trước phải được thử lại ở **đường sử dụng về sau**. Việc đã lưu chuỗi bằng prepared SQL không bảo đảm worker xử lý nó an toàn khi tạo argv: đó là một dạng *second-order argument injection*.
+Filenames or labels written from requests in a previous run must be re-tested in **subsequent usage paths**. Storing a string via prepared SQL does not ensure a worker handles it safely when building argv: that is a form of *second-order argument injection*.
 
-## 15. Error handling, logging và giám sát không tạo điểm rò rỉ mới
+## 15. Error Handling, Logging, and Monitoring Without Creating New Leaks
 
-Các công cụ dòng lệnh dùng exit code/stderr theo ý nghĩa riêng; cần biết contract của executable trước khi phân loại lỗi. Với `grep`, exit code 0 biểu thị có match, 1 thường biểu thị không match và các giá trị khác biểu thị lỗi. Một tool khác có thể quy định exit code hoàn toàn khác; không ánh xạ toàn bộ khác 0 thành “không có dữ liệu”.
+Command-line tools use exit codes/stderr with tool-specific meanings; know the executable's contract before classifying errors. With `grep`, exit code 0 indicates matches found, 1 typically indicates no match, and other values indicate errors. Another tool may define exit codes completely differently; do not map every non-zero code to "no data".
 
-| Tình huống | Hành vi phù hợp |
+| Scenario | Appropriate behavior |
 | --- | --- |
-| Dữ liệu sai kiểu, vượt giới hạn hoặc option ngoài allowlist | Từ chối trước khi spawn |
-| Không có quyền đối tượng hoặc file | Từ chối theo policy; không lộ path nhạy cảm |
-| CLI không tồn tại / sai phiên bản | Lỗi cấu hình/dependency, không fallback sang chạy shell tùy ý |
-| CLI từ chối `--` hoặc không nhận option đã định | Lỗi integration/config; sửa invocation theo tài liệu tool |
-| CLI timeout hoặc bị kill | Lỗi có kiểm soát, dọn tiến trình/tài nguyên |
-| Output/stderr vượt giới hạn | Dừng/giới hạn theo chính sách, tránh cạn bộ nhớ |
-| Permission denied | Không retry bằng quyền cao hơn |
-| Network egress bị chặn | Không lách qua proxy hay URL không được duyệt |
+| Wrong data type, over limit, or out-of-allowlist option | Reject before spawning |
+| Missing object or file permissions | Deny per policy; do not expose sensitive paths |
+| Missing CLI / wrong version | Configuration/dependency error, never fall back to running arbitrary shell |
+| CLI rejects `--` or fails to recognize defined option | Integration/config error; fix invocation per tool documentation |
+| CLI timeout or killed | Controlled failure, clean up processes/resources |
+| Output/stderr exceeds limit | Stop/cap per policy, avoid memory exhaustion |
+| Permission denied | Do not retry with higher privileges |
+| Network egress blocked | Do not bypass via unapproved proxies or URLs |
 
-**Không đưa raw command, args có token, environment, file path, stdout hoặc stderr nhạy cảm vào response công khai.** Một số CLI tự echo input vào error message; nếu giá trị chứa newline, nó còn có thể gây **log injection** khi ghi nguyên văn. Tùy hệ thống, log nên có operation ID, tên tác vụ chuẩn hóa, correlation ID, exit status, runtime, lý do validation bị reject và cấu hình tool version **không chứa secret**.
+**Do not put raw commands, args with tokens, environment, sensitive file paths, stdout, or stderr into public responses.** Some CLIs echo input in error messages; if a value contains newlines, it can also cause **log injection** when logged verbatim. Depending on the system, logs should include operation ID, normalized task name, correlation ID, exit status, runtime, validation rejection reason, and configured tool version **without secrets**.
 
-Monitoring hữu ích gồm: tỷ lệ input bị từ chối, công cụ timeout, permission denied, output quá lớn, số lần option không được hỗ trợ, hành động trái quyền, và resource consumption bất thường. Đây là tín hiệu điều tra; không mặc định mọi lỗi CLI đều là nỗ lực tấn công.
+Useful monitoring includes: rejected input rates, tool timeouts, permission denied events, oversized outputs, unsupported option errors, unauthorized actions, and abnormal resource consumption. These are investigative signals; do not assume every CLI error is an attack attempt.
 
-## 16. Checklist code review cho command option injection
+## 16. Code Review Checklist for Command Option Injection
 
-1. Có chỗ nào nhận giá trị từ HTTP, webhook, queue, database, file, tên branch hoặc AI rồi truyền cho executable không?
-2. Đã ưu tiên thư viện/API có cấu trúc thay cho CLI nếu phù hợp chưa?
-3. Executable, subcommand và flags có được **ứng dụng** chọn từ tập cố định/allowlist không?
-4. Có chuỗi `command`, `argv`, `flags` hoặc `options` nào được client gửi nguyên và chuyển thẳng cho process không?
-5. CLI có được gọi qua argv riêng, tránh `shell=true`/`sh -c`/`cmd /c` và các nguồn shell injection không?
-6. Đối số dữ liệu có thể bắt đầu bằng `-` hoặc `--` không? Parser của **đúng tool và subcommand** có hiểu đó là option không?
-7. `--` có thực sự được công cụ hỗ trợ, đặt đúng vị trí và được xác nhận bằng integration test không?
-8. Có pseudo-operand như `-`, response file `@file` hoặc option nhận giá trị ở argument kế tiếp cần xử lý riêng không?
-9. Regex, template, expression, URL hoặc sublanguage được đưa vào tool có ranh giới và kiểm soát theo ngữ cảnh không?
-10. Filename/path có được xác định từ tài nguyên được backend cấp phép, tránh `../`, symlink và kiểm tra ownership đúng thời điểm không?
-11. `cwd`, `PATH`, executable path, env, plugin/config và secret có được kiểm soát để tránh hijack không?
-12. Quyền của process có giới hạn filesystem/network/cloud, không dùng root hoặc credential quản trị khi không cần không?
-13. Có deadline, quota CPU/memory/process, số bytes output, giới hạn input và phương án cleanup không?
-14. Lỗi thực thi có tránh fallback sang shell/quyền cao, tránh log/stderr nhạy cảm không?
-15. Test có chứng minh input `-n`, `--help`, `--output=...` **không đổi cấu trúc thao tác**, và request trái quyền không tạo side effect không?
+1. Are there places accepting values from HTTP, webhooks, queues, databases, files, branch names, or AI and passing them to an executable?
+2. Have structured libraries/APIs been preferred over CLIs where appropriate?
+3. Are the executable, subcommand, and flags selected by the **application** from fixed sets/allowlists?
+4. Are any `command`, `argv`, `flags`, or `options` strings sent verbatim by clients and passed straight to a process?
+5. Is the CLI invoked via separate argv, avoiding `shell=true`/`sh -c`/`cmd /c` and shell injection sources?
+6. Can data arguments start with `-` or `--`? Does the parser of the **exact tool and subcommand** interpret them as options?
+7. Is `--` actually supported by the tool, placed in the right position, and verified by integration tests?
+8. Are there pseudo-operands like `-`, response files `@file`, or options taking values in the next argument that need special handling?
+9. Do regexes, templates, expressions, URLs, or sublanguages fed to the tool have boundaries and context-appropriate controls?
+10. Are filenames/paths derived from backend-authorized resources, avoiding `../`, symlinks, and checking ownership at the right time?
+11. Are `cwd`, `PATH`, executable path, env, plugins/configs, and secrets controlled to prevent hijacking?
+12. Are process privileges restricted for filesystem/network/cloud, avoiding root or admin credentials when unneeded?
+13. Are deadlines, CPU/memory/process quotas, output byte caps, input limits, and cleanup mechanisms in place?
+14. Do error paths avoid falling back to shells/elevated privileges and avoid exposing sensitive logs/stderr?
+15. Do tests prove inputs `-n`, `--help`, `--output=...` **do not alter operation structure**, and unauthorized requests produce no side effects?
 
-## 17. Tình huống tự đánh giá
+## 17. Self-Assessment Scenarios
 
-### Tình huống A — `shell=false` là đủ?
+### Scenario A — Is `shell=false` Enough?
 
-Ứng dụng gọi `subprocess.run(["grep", userPattern, filePath], shell=False)`. Người dùng được chọn chuỗi tìm kiếm tùy ý.
+An application calls `subprocess.run(["grep", userPattern, filePath], shell=False)`. Users can choose an arbitrary search string.
 
-**Phân tích:** Đây là cách truyền đối số riêng, thường tránh shell command injection. Nhưng `userPattern` bắt đầu bằng `-` có thể bị `grep` diễn giải là option. Cần mode literal nếu nghiệp vụ yêu cầu, ranh giới `--` theo phiên bản tool và file path đã kiểm tra quyền.
+**Analysis:** This passes separate arguments, generally avoiding shell command injection. However, a `userPattern` starting with `-` can be interpreted by `grep` as an option. Literal mode is needed if business logic requires it, a `--` boundary per tool version, and an authorized file path.
 
-### Tình huống B — Đã có `--` thì có thể nhận mọi file path?
+### Scenario B — With `--` Present, Can Any File Path Be Accepted?
 
-Worker gọi `grep -F -- PATTERN FILE`, trong đó `FILE` là một đường dẫn do request cung cấp.
+A worker runs `grep -F -- PATTERN FILE`, where `FILE` is a path supplied by the request.
 
-**Phân tích:** `--` không làm đường dẫn trở nên được cấp quyền. Người dùng có thể chọn file nhạy cảm ngoài workspace, hoặc chương trình có quy tắc đặc biệt với tên file `-`. File phải được tra từ ID đã được kiểm tra quyền, và process phải chạy với filesystem permissions thấp nhất.
+**Analysis:** `--` does not make a path authorized. Users could pick sensitive files outside the workspace, or the program could have special rules for the filename `-`. Files must be looked up from authorization-checked IDs, and the process must run with minimal filesystem permissions.
 
-### Tình huống C — Giá trị của option có thể là script
+### Scenario C — An Option's Value Can Be a Script
 
-Backend cố định executable và flag `--expression` nhưng truyền một biểu thức được người dùng nhập tự do cho chương trình có expression language.
+The backend fixes the executable and `--expression` flag, yet passes a free-form expression entered by the user to a program with an expression language.
 
-**Phân tích:** Không có option injection ở cấp parser nếu option và vị trí value được cố định, nhưng có thể có **expression injection** ở parser tiếp theo. Cần API expression có cấu trúc, allowlist syntax/parameters hoặc sandbox và quota, tùy nhu cầu nghiệp vụ.
+**Analysis:** There is no option injection at the parser level if the option and value position are fixed, yet there can be **expression injection** at the next parser. A structured expression API, syntax/parameter allowlist, or sandbox and quota are needed depending on business requirements.
 
-### Tình huống D — Tên file upload được lưu bằng SQL parameter
+### Scenario D — Uploaded Filename Stored via SQL Parameter
 
-Tên file ban đầu do người dùng gửi được lưu an toàn trong database. Worker về sau dùng chuỗi này như một argv element cho công cụ archive.
+An original user-submitted filename is stored safely in the database. A worker later uses this string as an argv element for an archive tool.
 
-**Phân tích:** Việc lưu SQL an toàn không bảo vệ ngữ nghĩa của argv về sau. Nếu tên file bắt đầu bằng `-` và tool xử lý như flag, có **second-order option injection**. Nên dùng filename/path nội bộ do server tạo, không để metadata nhập vào control syntax.
+**Analysis:** Safe SQL storage does not protect argv semantics later. If the filename starts with `-` and the tool treats it as a flag, **second-order option injection** occurs. Server-generated internal filenames/paths should be used instead of letting metadata enter control syntax.
 
-### Tình huống E — Một AI agent đề nghị chạy lệnh
+### Scenario E — An AI Agent Proposes Running a Command
 
-Agent đọc email rồi xuất JSON `{"command":"...", "args":[...]}`; backend định chạy nguyên command và args đó.
+An agent reads an email and outputs JSON `{"command":"...", "args":[...]}`; the backend plans to execute that exact command and args.
 
-**Phân tích:** Email có thể chứa **prompt injection** làm agent đề xuất command ngoài mục tiêu. Backend không nên trao công cụ thực thi lệnh tùy ý cho agent; hãy expose những thao tác nghiệp vụ có schema, enum, authorization và các fixed-argv template. Hành động nhạy cảm cần xác nhận/phê duyệt độc lập khi thích hợp.
+**Analysis:** The email may contain **prompt injection** causing the agent to propose an unintended command. The backend must not grant an arbitrary command-execution tool to the agent; expose business operations with schemas, enums, authorization, and fixed-argv templates. Sensitive actions require independent confirmation/approval where appropriate.
 
-## 18. Tổng kết
+## 18. Summary
 
-Command option injection xuất hiện khi **đối số lẽ ra là dữ liệu lại được CLI hiểu như một tùy chọn điều khiển hành vi**. Nó có thể tồn tại **ngay cả khi ứng dụng không gọi shell** và truyền argv riêng cho hệ điều hành.
+Command option injection occurs when **an argument meant to be data is interpreted by a CLI as an option controlling behavior**. It can exist **even when the application does not invoke a shell** and passes separate argv to the OS.
 
-Một thiết kế phòng vệ bền vững có các đặc điểm:
+A durable defensive design has these characteristics:
 
-- Chức năng nhận **business input có schema**, không nhận raw command/flags.
-- Executable, subcommand và options được chọn từ **cấu trúc đáng tin do ứng dụng sở hữu**.
-- Dữ liệu được đặt ở **vị trí operand an toàn**; dùng `--` khi công cụ hỗ trợ và xử lý riêng pseudo-operand/DSL.
-- File path, URL, tài nguyên và tenant được **authorize** theo principal, không dựa vào chuỗi có hình thức hợp lệ.
-- Runtime được giới hạn bằng least privilege, sandbox, network policy, quota và timeout.
-- Test xác nhận **hành vi thực tế** của CLI và không có side effect trái phép, kể cả với dữ liệu được lưu từ trước.
+- Features accept **schema-validated business input**, not raw commands/flags.
+- Executables, subcommands, and options are selected from **trusted application-owned structures**.
+- Data is placed in **safe operand positions**; `--` is used when supported by the tool, with separate handling for pseudo-operands/DSLs.
+- File paths, URLs, resources, and tenants are **authorized** per principal rather than relying on well-formed strings.
+- Runtime is constrained via least privilege, sandboxing, network policies, quotas, and timeouts.
+- Tests verify **actual CLI behavior** and absence of unauthorized side effects, including for previously stored data.
 
-**Ghi nhớ:** `shell=false` giúp tránh một lớp shell injection, nhưng **không biến mọi argv element thành dữ liệu vô hại**. Hãy phân biệt ranh giới của shell, option parser và các ngôn ngữ con của công cụ; phòng vệ phải đặt đúng tại nơi dữ liệu có thể được diễn giải như quyền điều khiển.
+**Remember:** `shell=false` helps avoid a layer of shell injection, yet **does not turn every argv element into harmless data**. Distinguish the boundaries of the shell, option parser, and tool sub-languages; defenses must be placed right where data could be interpreted as control authority.

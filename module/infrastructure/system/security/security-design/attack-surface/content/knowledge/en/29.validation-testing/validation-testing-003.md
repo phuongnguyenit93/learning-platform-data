@@ -1,387 +1,387 @@
-# Endpoint enumeration review: kiểm kê và xác minh toàn bộ điểm cuối
+# Endpoint Enumeration Review: Inventorying and Verifying All Endpoints
 
-**Endpoint enumeration** là quá trình xác định các điểm giao tiếp mà người dùng, service, thiết bị hoặc hệ thống bên ngoài có thể truy cập. **Endpoint enumeration review** là hoạt động rà soát có phạm vi để đối chiếu endpoint được khai báo với endpoint đang tồn tại, xác định điểm vào bị bỏ sót, đánh giá exposure, authentication, authorization và bằng chứng vận hành.
+**Endpoint enumeration** is the process of identifying communication points accessible to users, services, devices, or external systems. An **endpoint enumeration review** is a scoped review activity that reconciles declared endpoints against existing endpoints, identifies missed entry points, and evaluates exposure, authentication, authorization, and operational evidence.
 
-Endpoint có thể là API route, web page, hostname, port, listener, webhook, RPC method, cloud service endpoint, management interface, database listener hoặc service discovery address. Một endpoint có thể tồn tại trong source code nhưng không được triển khai; ngược lại, một endpoint có thể xuất hiện do cấu hình gateway, cloud resource, plugin hoặc controller mà không có trong tài liệu ứng dụng.
+An endpoint can be an API route, web page, hostname, port, listener, webhook, RPC method, cloud service endpoint, management interface, database listener, or service discovery address. An endpoint may exist in source code without being deployed; conversely, an endpoint may appear via gateway configuration, cloud resources, plugins, or controllers without appearing in application documentation.
 
-Kiểm kê đầy đủ giúp phát hiện shadow API, legacy route, debug interface, public listener ngoài dự kiến, direct backend access và endpoint không có owner. Kết quả enumeration cần được xác minh bằng nhiều nguồn evidence, có thời điểm và phạm vi rõ ràng; một lần scan không thể chứng minh toàn bộ endpoint của hệ thống đã được tìm thấy.
+Comprehensive inventorying helps uncover shadow APIs, legacy routes, debug interfaces, unintended public listeners, direct backend access, and ownerless endpoints. Enumeration results must be verified with multiple evidence sources, with clear timestamps and scope; a single scan cannot prove that all system endpoints have been found.
 
-## 1. Endpoint enumeration trong quản lý bề mặt tấn công
+## 1. Endpoint enumeration in attack surface management
 
-Endpoint là điểm mà một caller có thể tương tác với hệ thống. Mỗi endpoint tạo ra một ranh giới cần kiểm soát:
+An endpoint is a point where a caller can interact with the system. Each endpoint creates a boundary that requires control:
 
-- Ai có thể kết nối?
-- Caller được xác thực bằng cơ chế nào?
-- Có quyền thực hiện action nào?
-- Dữ liệu nào có thể được gửi hoặc nhận?
-- Endpoint chuyển tiếp đến resource hoặc service nào?
-- Có rate limit, logging và monitoring không?
-- Endpoint có owner và purpose được phê duyệt không?
+- Who can connect?
+- How is the caller authenticated?
+- Which actions are authorized?
+- What data can be sent or received?
+- Which resources or services does the endpoint forward to?
+- Are rate limiting, logging, and monitoring in place?
+- Does the endpoint have an approved owner and purpose?
 
-Endpoint enumeration tập trung vào việc tìm và xác minh các điểm giao tiếp; attack surface assessment tiếp tục đánh giá rủi ro và đường tác động của từng điểm.
+Endpoint enumeration focuses on finding and verifying communication points; attack surface assessment continues by evaluating the risk and impact paths of each point.
 
-### 1.1. Các loại endpoint
+### 1.1. Types of endpoints
 
-| Nhóm | Ví dụ | Rủi ro cần rà soát |
+| Category | Examples | Risks to Review |
 |---|---|---|
 | Web/API | REST, GraphQL, gRPC, RPC | Auth bypass, excessive data exposure |
-| Admin | Console, management API, support portal | Privilege escalation, configuration abuse |
-| Network | TCP/UDP listener, socket | Public exposure, weak protocol |
-| DNS/domain | Hostname, subdomain, CNAME | Dangling record, unexpected routing |
-| Cloud | Load balancer, API gateway, private endpoint | Misconfiguration, direct access |
+| Admin | Consoles, management APIs, support portals | Privilege escalation, configuration abuse |
+| Network | TCP/UDP listeners, sockets | Public exposure, weak protocols |
+| DNS/domain | Hostnames, subdomains, CNAMEs | Dangling records, unexpected routing |
+| Cloud | Load balancers, API gateways, private endpoints | Misconfiguration, direct access |
 | Container/orchestration | Ingress, Service, NodePort | Cluster exposure, service discovery |
-| Integration | Webhook, callback, partner API | Forged request, SSRF, stale secret |
+| Integration | Webhooks, callbacks, partner APIs | Forged requests, SSRF, stale secrets |
 | Operations | Health, metrics, profiling, debug | Information disclosure |
-| Data service | Database, cache, search, broker | Unauthorized data access |
-| Remote access | SSH, RDP, WinRM, bastion | Management path exposure |
+| Data service | Databases, caches, search, brokers | Unauthorized data access |
+| Remote access | SSH, RDP, WinRM, bastions | Management path exposure |
 
-### 1.2. Endpoint không chỉ là URL
+### 1.2. Endpoints are not only URLs
 
-Một port listener có thể không có URL; một gRPC service có thể chỉ được mô tả trong protobuf; một webhook callback có thể được cấu hình trong vendor portal; một cloud private endpoint có thể không xuất hiện trong DNS public. Enumeration cần kết hợp protocol, host, port, path, method, service identity và resource.
+A port listener may have no URL; a gRPC service may only be described in protobuf; a webhook callback may be configured in a vendor portal; a cloud private endpoint may not appear in public DNS. Enumeration must combine protocol, host, port, path, method, service identity, and resource.
 
-## 2. Xác định phạm vi enumeration
+## 2. Defining enumeration scope
 
-Trước khi rà soát, ghi rõ mục tiêu, tài sản, môi trường và giới hạn kỹ thuật.
+Before reviewing, explicitly document targets, assets, environments, and technical limits.
 
-Phạm vi nên xác định:
+The scope should define:
 
-- Domain, subdomain và hostname được phép.
-- Public IP, CIDR, cloud account/project và region.
-- Application, API, service và repository.
-- Production, staging, development và sandbox.
-- Internal network, VPN, partner network và remote access.
-- Endpoint do tổ chức quản lý và endpoint bên thứ ba.
-- Cửa sổ thời gian và giới hạn tốc độ.
-- Tài khoản test và role được phép sử dụng.
-- Hành động được phép: discovery, request read-only, auth test hay validation sâu.
-- Contact xử lý sự cố và điều kiện dừng.
+- Authorized domains, subdomains, and hostnames.
+- Public IPs, CIDRs, cloud accounts/projects, and regions.
+- Applications, APIs, services, and repositories.
+- Production, staging, development, and sandbox environments.
+- Internal networks, VPNs, partner networks, and remote access.
+- Organization-managed endpoints and third-party endpoints.
+- Time windows and rate limits.
+- Authorized test accounts and roles.
+- Permitted actions: discovery, read-only requests, auth testing, or deep validation.
+- Incident contacts and stop conditions.
 
-Không giả định một domain sở hữu đồng nghĩa mọi IP hoặc service cùng provider đều thuộc scope. Xác minh ownership và authorization trước khi chủ động gửi traffic đến tài sản.
+Do not assume owning a domain implies all IPs or services on the same provider are in scope. Verify ownership and authorization before actively sending traffic to an asset.
 
-### 2.1. Passive và active enumeration
+### 2.1. Passive and active enumeration
 
-| Phương pháp | Đặc điểm | Giới hạn |
+| Method | Characteristics | Limitations |
 |---|---|---|
-| Passive discovery | Thu thập DNS, inventory, source, log và tài liệu có sẵn | Có thể thiếu endpoint không được ghi nhận |
-| Active discovery | Gửi request hoặc probe trong phạm vi được duyệt | Có thể tạo tải, trigger alert hoặc side effect |
-| Authenticated review | Dùng test account để quan sát route theo role | Phụ thuộc coverage của account |
-| Runtime observation | Kiểm tra listener, route và service đang chạy | Phản ánh trạng thái tại thời điểm thu thập |
-| Configuration review | Đọc gateway, ingress, firewall và cloud config | Cấu hình có thể khác effective state |
+| Passive discovery | Collects existing DNS, inventory, source, logs, and docs | May miss undocumented endpoints |
+| Active discovery | Sends requests or probes within approved scope | Can generate load, trigger alerts, or cause side effects |
+| Authenticated review | Uses test accounts to observe role-specific routes | Depends on account coverage |
+| Runtime observation | Inspects running listeners, routes, and services | Reflects state at collection time |
+| Configuration review | Reads gateway, ingress, firewall, and cloud configs | Configuration may differ from effective state |
 
-Ưu tiên passive discovery để xây dựng baseline, sau đó dùng active test có kiểm soát để xác minh. Active enumeration phải tuân thủ scope và rate limit của assessment.
+Prefer passive discovery to build a baseline, then use controlled active testing to verify. Active enumeration must adhere to the assessment's scope and rate limits.
 
-### 2.2. Phân loại mức độ tin cậy của kết quả
+### 2.2. Classifying result confidence
 
-Mỗi finding cần được gắn trạng thái:
+Each finding must be assigned a status:
 
-- **Confirmed:** endpoint được xác minh bằng response, listener hoặc runtime config.
-- **Configured:** có trong source/config nhưng chưa xác minh runtime.
-- **Observed:** có traffic/log nhưng chưa xác định owner hoặc purpose.
-- **Candidate:** được suy ra từ DNS, certificate, naming hoặc dependency.
-- **Unverified:** evidence thiếu hoặc mâu thuẫn.
-- **Retired:** owner xác nhận đã ngừng và có evidence không còn truy cập.
+- **Confirmed:** endpoint verified by response, listener, or runtime configuration.
+- **Configured:** present in source/config, not yet verified at runtime.
+- **Observed:** traffic/logs exist, but owner or purpose is undetermined.
+- **Candidate:** inferred from DNS, certificates, naming, or dependencies.
+- **Unverified:** evidence is missing or conflicting.
+- **Retired:** owner confirmed decommissioned and evidence shows it is no longer reachable.
 
-Không trình bày candidate như endpoint đã xác nhận. Ghi rõ thời điểm, nguồn và confidence của từng record.
+Do not present candidates as confirmed endpoints. Record the timestamp, source, and confidence for each record.
 
-## 3. Nguồn dữ liệu để phát hiện endpoint
+## 3. Data sources for endpoint discovery
 
-Không có một nguồn duy nhất bao phủ toàn bộ endpoint. Kết hợp các nguồn sau:
+No single source covers every endpoint. Combine the following sources:
 
-| Nguồn | Dữ liệu có thể phát hiện |
+| Source | Discoverable Data |
 |---|---|
-| Source repository | Route, controller, port binding, hardcoded URL |
-| API specification | Path, method, schema, version, auth requirement |
-| API gateway | Route, listener, upstream, policy |
-| Reverse proxy/ingress | Host/path rewrite và backend target |
-| DNS | Hostname, record, alias, delegation |
-| Certificate inventory | SAN, hostname, service identity |
-| Cloud asset inventory | LB, public IP, API endpoint, private link |
-| Firewall/flow log | Listener, source, destination, traffic |
-| Kubernetes | Service, Ingress, Gateway, EndpointSlice |
-| Service mesh | Virtual service, route, destination |
-| Application log | Request path, method, caller, result |
-| Monitoring | Health, metrics, synthetic endpoint |
-| CMDB/service catalog | Owner, purpose, dependency |
-| CI/CD/IaC | Endpoint được tạo bởi deployment/config |
-| Partner/vendor portal | Webhook, callback, integration URL |
+| Source repositories | Routes, controllers, port bindings, hardcoded URLs |
+| API specifications | Paths, methods, schemas, versions, auth requirements |
+| API gateways | Routes, listeners, upstreams, policies |
+| Reverse proxies/ingress | Host/path rewrites and backend targets |
+| DNS | Hostnames, records, aliases, delegations |
+| Certificate inventories | SANs, hostnames, service identities |
+| Cloud asset inventories | LBs, public IPs, API endpoints, private links |
+| Firewalls/flow logs | Listeners, sources, destinations, traffic |
+| Kubernetes | Services, Ingress, Gateways, EndpointSlices |
+| Service meshes | Virtual services, routes, destinations |
+| Application logs | Request paths, methods, callers, results |
+| Monitoring | Health, metrics, synthetic endpoints |
+| CMDB/service catalogs | Owners, purposes, dependencies |
+| CI/CD/IaC | Endpoints provisioned by deployment/config |
+| Partner/vendor portals | Webhooks, callbacks, integration URLs |
 
-### 3.1. Source code và API contract
+### 3.1. Source code and API contracts
 
-Tìm route registration, controller, annotation, router mapping, HTTP method, gRPC service definition, GraphQL resolver và webhook handler. Đối chiếu API specification với route thực tế để tìm undocumented endpoint hoặc spec cũ.
+Search for route registrations, controllers, annotations, router mappings, HTTP methods, gRPC service definitions, GraphQL resolvers, and webhook handlers. Compare API specifications against actual routes to find undocumented endpoints or stale specs.
 
-Kiểm tra:
+Check:
 
-- API version và route alias.
-- Admin/debug/test route.
-- Default route do framework tạo.
-- Health/readiness/metrics path.
-- File upload/download handler.
-- Static content và directory mapping.
-- Redirect, callback và error endpoint.
-- Method override và content negotiation.
-- Plugin hoặc module tự đăng ký route.
+- API versions and route aliases.
+- Admin/debug/test routes.
+- Default routes generated by frameworks.
+- Health/readiness/metrics paths.
+- File upload/download handlers.
+- Static content and directory mappings.
+- Redirect, callback, and error endpoints.
+- Method overrides and content negotiation.
+- Plugins or modules that self-register routes.
 
-Code search chỉ cho biết endpoint có thể được tạo. Cần xác minh build profile, feature flag và runtime registration.
+Code search only shows endpoints that can be created. Verify build profiles, feature flags, and runtime registration.
 
-### 3.2. DNS và certificate
+### 3.2. DNS and certificates
 
-DNS giúp tìm hostname; certificate SAN có thể chỉ ra hostname được phục vụ cùng certificate. So sánh DNS record, certificate inventory, load balancer và service catalog.
+DNS helps find hostnames; certificate SANs can indicate hostnames served under the same certificate. Compare DNS records, certificate inventories, load balancers, and service catalogs.
 
-Không coi certificate SAN là bằng chứng endpoint đang hoạt động. Certificate có thể cũ, wildcard hoặc dùng chung cho nhiều service. Ghi nhận expiry, issuer, owner và binding hiện tại.
+Do not treat a certificate SAN as proof of an active endpoint. Certificates may be old, wildcard, or shared across multiple services. Record expiry, issuer, owner, and current bindings.
 
-### 3.3. Cloud và network inventory
+### 3.3. Cloud and network inventories
 
-Đối chiếu public IP, listener, target group, API gateway, private endpoint, firewall/security group, route table và network ACL. Tìm resource không có owner, không có service mapping hoặc exposure khác với baseline.
+Reconcile public IPs, listeners, target groups, API gateways, private endpoints, firewalls/security groups, route tables, and network ACLs. Look for resources without owners, without service mappings, or with exposures differing from baseline.
 
-Xác minh đúng account, project, region và subscription. Resource name giống nhau có thể thuộc tenant khác hoặc môi trường test.
+Verify the exact account, project, region, and subscription. Identical resource names may belong to another tenant or a test environment.
 
-### 3.4. Runtime và service discovery
+### 3.4. Runtime and service discovery
 
-Kiểm tra listener/process, container port, Kubernetes Service, Ingress, EndpointSlice, service mesh route và registry. Runtime discovery có thể phát hiện endpoint được tạo động hoặc không có trong source documentation.
+Inspect process listeners, container ports, Kubernetes Services, Ingresses, EndpointSlices, service mesh routes, and registries. Runtime discovery can uncover dynamically created endpoints absent from source documentation.
 
-Ghi nhận timestamp và workload identity vì autoscaling, rolling deployment hoặc service discovery có thể làm endpoint thay đổi trong quá trình review.
+Record timestamps and workload identities because autoscaling, rolling deployments, or service discovery can alter endpoints during a review.
 
-## 4. Chuẩn hóa endpoint record
+## 4. Normalizing endpoint records
 
-Chuẩn hóa giúp so sánh nhiều nguồn và loại bỏ duplicate.
+Normalization enables cross-source comparison and deduplication.
 
-Một endpoint record nên có:
+An endpoint record should contain:
 
 - Stable endpoint ID.
 - Scheme/protocol.
 - Hostname/FQDN.
-- Port và network exposure.
-- Path hoặc RPC service/method.
-- HTTP method hoặc operation.
+- Port and network exposure.
+- Path or RPC service/method.
+- HTTP method or operation.
 - Environment/account/region.
 - Service/backend target.
-- Authentication và authorization.
+- Authentication and authorization.
 - Data classification.
-- Owner và business purpose.
-- Source evidence và first/last observed.
+- Owner and business purpose.
+- Source evidence and first/last observed.
 - Lifecycle state.
-- Confidence và review status.
+- Confidence and review status.
 
 ### 4.1. Canonicalization
 
-Chuẩn hóa hostname theo DNS rules; phân biệt path case-sensitive theo framework; giữ nguyên HTTP method; xác định port mặc định theo scheme; xử lý IPv4/IPv6 và wildcard cẩn thận.
+Normalize hostnames per DNS rules; distinguish path case sensitivity by framework; preserve HTTP methods; resolve default ports by scheme; handle IPv4/IPv6 and wildcards carefully.
 
-Không gộp hai endpoint chỉ vì URL nhìn giống nhau. Ví dụ, path khác trailing slash, case, method hoặc host có thể được route đến handler khác.
+Do not merge two endpoints merely because URLs look similar. For example, paths differing by trailing slash, case, method, or host may route to different handlers.
 
-### 4.2. Duplicate và alias
+### 4.2. Duplicates and aliases
 
-Một backend có thể được expose qua nhiều hostname, path rewrite hoặc gateway. Ghi nhận alias nhưng giữ từng external entry point riêng vì exposure và policy có thể khác.
+A single backend may be exposed via multiple hostnames, path rewrites, or gateways. Record aliases while keeping each external entry point separate because exposures and policies may differ.
 
-Một hostname có thể trỏ đến nhiều backend theo path hoặc header. Một backend có thể có direct listener bypass gateway. Biểu diễn quan hệ endpoint-to-backend thay vì chỉ một danh sách URL phẳng.
+One hostname may route to multiple backends by path or header. One backend may have a direct listener bypassing the gateway. Model endpoint-to-backend relationships rather than maintaining only a flat URL list.
 
-## 5. Phát hiện endpoint ẩn và undocumented
+## 5. Detecting hidden and undocumented endpoints
 
-Endpoint ẩn thường xuất hiện từ feature flag, plugin, legacy configuration, framework default hoặc deployment drift.
+Hidden endpoints often arise from feature flags, plugins, legacy configurations, framework defaults, or deployment drift.
 
-Các nhóm cần rà soát:
+Categories to review:
 
-- Route không có trong API specification.
-- Endpoint chỉ được gọi bởi internal service.
-- Admin/debug route bị expose trong production.
-- API version cũ vẫn hoạt động.
-- Alternate port hoặc listener phụ.
-- Direct backend access bỏ qua gateway.
-- Webhook/callback không có owner.
-- Test/mock endpoint được đóng gói trong release.
-- Health/metrics/profiling endpoint lộ thông tin.
-- Cloud resource public ngoài inventory.
-- Subdomain hoặc DNS alias không còn owner.
-- IPv6 hoặc alternate network path không có trong firewall baseline.
+- Routes absent from the API specification.
+- Endpoints intended only for internal services.
+- Admin/debug routes exposed in production.
+- Old API versions still active.
+- Alternate ports or secondary listeners.
+- Direct backend access bypassing the gateway.
+- Ownerless webhooks/callbacks.
+- Test/mock endpoints packaged in releases.
+- Health/metrics/profiling endpoints leaking information.
+- Public cloud resources outside the inventory.
+- Subdomains or DNS aliases without an owner.
+- IPv6 or alternate network paths omitted from the firewall baseline.
 
-### 5.1. Shadow API
+### 5.1. Shadow APIs
 
-Shadow API là endpoint hoạt động nhưng không nằm trong API catalog hoặc tài liệu chính thức. Có thể phát hiện bằng cách so sánh API gateway log, application route, DNS và source code.
+A shadow API is an active endpoint absent from the API catalog or official documentation. It can be discovered by comparing API gateway logs, application routes, DNS, and source code.
 
-Shadow API cần owner và purpose; nếu không có consumer hợp lệ, chuyển sang lifecycle review. Không tự động xóa khi chưa phân tích dependency.
+Shadow APIs need an owner and purpose; if there are no valid consumers, move them to lifecycle review. Do not delete them automatically without analyzing dependencies.
 
-### 5.2. Zombie endpoint
+### 5.2. Zombie endpoints
 
-Zombie endpoint là route hoặc listener còn tồn tại sau khi service/feature đã được thay thế. Có thể còn backend, credential hoặc certificate cũ.
+A zombie endpoint is a route or listener remaining after its service or feature has been replaced. It may retain old backends, credentials, or certificates.
 
-Kiểm tra traffic theo cửa sổ phù hợp, consumer theo lịch, contract đối tác và recovery workflow. Sau khi xác nhận, deprecate/disable theo quy trình change management.
+Inspect traffic over an appropriate window, scheduled consumers, partner contracts, and recovery workflows. Once confirmed, deprecate/disable via change management.
 
-### 5.3. Debug và diagnostic endpoint
+### 5.3. Debug and diagnostic endpoints
 
-Endpoint debug có thể lộ environment, stack trace, metrics, profiling data, configuration hoặc secret. Xác minh exposure và caller; kiểm tra production build, feature flag và network rule. Endpoint không cần thiết cần được loại khỏi release hoặc giới hạn trong management plane.
+Debug endpoints can expose environments, stack traces, metrics, profiling data, configurations, or secrets. Verify exposure and callers; check production builds, feature flags, and network rules. Unnecessary endpoints must be removed from releases or restricted to the management plane.
 
-## 6. Enumeration API theo route, method và version
+## 6. Enumerating APIs by route, method, and version
 
-API enumeration cần lập ma trận route-method-version và đối chiếu với role, data và backend.
+API enumeration requires building a route-method-version matrix and mapping it against roles, data, and backends.
 
-| Thành phần | Nội dung cần kiểm tra |
+| Component | Details to Check |
 |---|---|
-| Host | Public/private hostname và alias |
-| Path | Path, parameter, version và rewrite |
+| Host | Public/private hostnames and aliases |
+| Path | Path, parameters, version, and rewrites |
 | Method | GET, POST, PUT, PATCH, DELETE, OPTIONS |
 | Auth | Anonymous, session, token, mTLS |
 | Role | Viewer, user, operator, admin |
-| Request | Header, query, body, content type |
-| Response | Schema, data classification, error detail |
-| Backend | Service, queue, database hoặc external API |
+| Request | Headers, query, body, content type |
+| Response | Schema, data classification, error details |
+| Backend | Service, queue, database, or external API |
 | Controls | Authorization, rate limit, audit, validation |
 
-Không suy luận endpoint chỉ từ tên path. Kiểm tra API specification, gateway route và runtime response trong scope.
+Do not infer endpoints solely from path names. Inspect the API specification, gateway routes, and runtime responses within scope.
 
-### 6.1. HTTP method và method override
+### 6.1. HTTP methods and method override
 
-Một path có thể hỗ trợ nhiều method; method override qua header hoặc query có thể tạo hành vi khác với method hiển thị ở edge. Kiểm tra proxy/backend consistency, allowed method và authorization theo operation.
+One path may support multiple methods; method override via headers or query parameters can trigger behavior different from the method visible at the edge. Check proxy/backend consistency, allowed methods, and per-operation authorization.
 
-### 6.2. API version
+### 6.2. API versions
 
-Ghi nhận version theo path, header, media type hoặc hostname. Xác định deprecated/sunset version và consumer. Version cũ có thể giữ authentication hoặc validation khác.
+Record versions by path, header, media type, or hostname. Identify deprecated/sunset versions and consumers. Older versions may retain different authentication or validation.
 
 ### 6.3. GraphQL
 
-GraphQL thường có một endpoint nhưng nhiều query, mutation và resolver. Enumeration cần xét schema, resolver, field-level authorization, introspection policy, depth/complexity và batching. Một endpoint duy nhất không có nghĩa chỉ có một capability.
+GraphQL typically has one endpoint but many queries, mutations, and resolvers. Enumeration must inspect schemas, resolvers, field-level authorization, introspection policies, depth/complexity, and batching. A single endpoint does not mean a single capability.
 
-### 6.4. gRPC và RPC
+### 6.4. gRPC and RPC
 
-Ghi service, method, reflection exposure, authentication metadata và network listener. Kiểm tra service definition và runtime registration. Không bỏ qua RPC chỉ vì không phải HTTP route thông thường.
+Record services, methods, reflection exposure, authentication metadata, and network listeners. Inspect service definitions and runtime registration. Do not overlook RPC simply because it does not use standard HTTP routes.
 
-## 7. Enumeration theo authentication và authorization
+## 7. Enumeration by authentication and authorization
 
-Endpoint list cần gắn với caller và quyền. Cùng endpoint có thể cho kết quả khác nhau theo role, tenant, scope hoặc authentication strength.
+Endpoint lists must be tied to callers and permissions. The same endpoint can behave differently depending on role, tenant, scope, or authentication strength.
 
-Kiểm tra:
+Check:
 
 - Anonymous access.
 - Authenticated user access.
 - Tenant-scoped access.
 - Admin/operator access.
-- Service-to-service identity.
-- Vendor/support identity.
-- Expired/revoked token.
-- Missing/invalid audience hoặc scope.
-- Alternate authentication path.
-- Direct backend request.
+- Service-to-service identities.
+- Vendor/support identities.
+- Expired/revoked tokens.
+- Missing/invalid audience or scope.
+- Alternate authentication paths.
+- Direct backend requests.
 
-Dùng test account có quyền xác định. Không dùng account thật của người dùng hoặc credential không thuộc scope.
+Use test accounts with defined permissions. Do not use real user accounts or out-of-scope credentials.
 
-### 7.1. Endpoint công khai có chủ đích
+### 7.1. Intentionally public endpoints
 
-Public endpoint vẫn cần owner, purpose, data classification, abuse control, rate limit, logging và version policy. Public không đồng nghĩa anonymous hoặc không cần authorization.
+Public endpoints still require an owner, purpose, data classification, abuse controls, rate limits, logging, and a versioning policy. Public does not mean anonymous or lacking authorization.
 
-### 7.2. Endpoint nội bộ
+### 7.2. Internal endpoints
 
-Internal endpoint cần xác thực workload hoặc caller, giới hạn network path và authorization. Không coi private IP là bằng chứng trust. Workload bị compromise có thể truy cập các endpoint nội bộ nếu policy quá rộng.
+Internal endpoints require workload or caller authentication, restricted network paths, and authorization. Do not treat private IPs as proof of trust. A compromised workload can reach internal endpoints if policies are overly broad.
 
-### 7.3. Endpoint quản trị
+### 7.3. Administrative endpoints
 
-Admin endpoint cần được tách khỏi business endpoint khi phù hợp; yêu cầu privileged identity, MFA, access broker, role riêng và audit. Kiểm tra có direct public exposure hoặc legacy route bypass hay không.
+Admin endpoints should be separated from business endpoints where appropriate; require privileged identities, MFA, access brokers, dedicated roles, and auditing. Check for direct public exposure or legacy route bypasses.
 
-## 8. Phân tích network exposure và reachability
+## 8. Analyzing network exposure and reachability
 
-Endpoint enumeration phải xác định nguồn nào có thể kết nối, không chỉ endpoint đang listen.
+Endpoint enumeration must determine which sources can connect, not only which endpoints are listening.
 
-Các lớp cần đối chiếu:
+Layers to cross-check:
 
-- Internet/public network.
-- Corporate user network.
+- Internet/public networks.
+- Corporate user networks.
 - VPN/ZTNA.
-- Partner/vendor network.
+- Partner/vendor networks.
 - Cloud VPC/VNet peering.
-- Management subnet.
-- Workload-to-workload network.
+- Management subnets.
+- Workload-to-workload networks.
 - IPv4/IPv6.
-- Private link/service endpoint.
-- Local socket hoặc host-only listener.
+- Private link/service endpoints.
+- Local sockets or host-only listeners.
 
-### 8.1. Firewall và security group
+### 8.1. Firewalls and security groups
 
-Đối chiếu listener với inbound/outbound rule, source CIDR, port range và protocol. Tìm rule rộng, stale allowlist hoặc direct route ngoài gateway. Ghi owner và purpose của rule.
+Cross-check listeners against inbound/outbound rules, source CIDRs, port ranges, and protocols. Look for overly broad rules, stale allowlists, or direct routes bypassing gateways. Record rule owners and purposes.
 
-### 8.2. Load balancer và proxy chain
+### 8.2. Load balancers and proxy chains
 
-Một endpoint có thể đi qua CDN, WAF, load balancer, ingress, reverse proxy và backend. Xác định từng hop, nơi TLS terminate, nơi identity được thêm và policy được enforce.
+An endpoint may traverse a CDN, WAF, load balancer, ingress, reverse proxy, and backend. Identify each hop, where TLS terminates, where identity is injected, and where policies are enforced.
 
-Kiểm tra backend có thể truy cập trực tiếp hay không. Nếu backend public, gateway control có thể bị bypass.
+Check whether the backend is directly reachable. If a backend is public, gateway controls can be bypassed.
 
-### 8.3. DNS và routing
+### 8.3. DNS and routing
 
-Resolve hostname trong môi trường phù hợp; ghi CNAME chain, A/AAAA và TTL. Kiểm tra split-horizon DNS, wildcard record, private resolver và stale record.
+Resolve hostnames in the appropriate environment; record CNAME chains, A/AAAA records, and TTLs. Check split-horizon DNS, wildcard records, private resolvers, and stale records.
 
-Không kết luận endpoint unreachable chỉ vì DNS public không resolve; có thể còn private DNS hoặc alternate hostname.
+Do not conclude an endpoint is unreachable merely because public DNS fails to resolve; private DNS or alternate hostnames may exist.
 
-## 9. Enumeration webhook và integration endpoint
+## 9. Enumerating webhooks and integration endpoints
 
-Webhook receiver và callback thường bị bỏ sót vì được cấu hình ở bên ngoài source repository.
+Webhook receivers and callbacks are frequently missed because they are configured outside source repositories.
 
-Kiểm kê:
+Inventory:
 
-- Provider/partner và owner.
-- Callback URL và method.
-- Signing secret hoặc certificate.
-- Allowed source và retry policy.
-- Event type và payload classification.
+- Provider/partner and owner.
+- Callback URL and method.
+- Signing secret or certificate.
+- Allowed sources and retry policies.
+- Event types and payload classification.
 - Tenant binding.
-- Timeout, rate limit và replay protection.
-- Endpoint lifecycle và consumer migration.
+- Timeouts, rate limits, and replay protection.
+- Endpoint lifecycle and consumer migration.
 
-Kiểm tra signature validation, timestamp/replay window, idempotency và destination allowlist. Không để webhook endpoint tin payload tenant/actor do sender tự khai báo mà không xác minh.
+Check signature validation, timestamp/replay windows, idempotency, and destination allowlists. Never let webhook endpoints trust self-declared tenant/actor payloads without verification.
 
-## 10. Endpoint cho file, data và protocol
+## 10. File, data, and protocol endpoints
 
-File transfer, database, message broker và storage endpoint cần được đưa vào inventory như API.
+File transfer, database, message broker, and storage endpoints must be inventoried just like APIs.
 
-Ví dụ:
+Examples:
 
-- SFTP/FTPS và managed file transfer.
-- Object storage bucket endpoint.
-- Database listener và admin port.
-- Redis/cache/search endpoint.
-- Kafka/RabbitMQ/MQTT broker listener.
-- SMTP/IMAP relay.
-- NFS/SMB share.
-- Remote management protocol.
+- SFTP/FTPS and managed file transfers.
+- Object storage bucket endpoints.
+- Database listeners and admin ports.
+- Redis/cache/search endpoints.
+- Kafka/RabbitMQ/MQTT broker listeners.
+- SMTP/IMAP relays.
+- NFS/SMB shares.
+- Remote management protocols.
 
-Ghi authentication, encryption, network exposure, data classification, client identity và audit. Endpoint data service có thể không có web UI nhưng vẫn là điểm truy cập dữ liệu trực tiếp.
+Document authentication, encryption, network exposure, data classification, client identity, and auditing. Data service endpoints may lack a web UI yet remain direct data access points.
 
-## 11. Phát hiện sai lệch giữa expected và observed
+## 11. Detecting discrepancies between expected and observed state
 
-Một trong những mục tiêu chính của review là tìm chênh lệch giữa inventory dự kiến và endpoint thực tế.
+A key review goal is finding gaps between expected inventory and actual endpoints.
 
-Các loại drift:
+Drift types:
 
-- Observed endpoint không có trong inventory.
-- Configured endpoint không hoạt động hoặc đã retire.
-- Endpoint có exposure rộng hơn dự kiến.
-- Route có backend khác với catalog.
-- API method/version mới không có approval.
-- Certificate/DNS không khớp owner.
-- Runtime listener không có source/config reference.
-- IaC không quản lý resource đang tồn tại.
-- Endpoint đã retired nhưng xuất hiện lại.
+- Observed endpoints absent from inventory.
+- Configured endpoints that are inactive or retired.
+- Endpoints with broader exposure than intended.
+- Routes pointing to a different backend than cataloged.
+- Unapproved new API methods/versions.
+- Certificates/DNS mismatched with owners.
+- Runtime listeners without source/config references.
+- Live resources unmanaged by IaC.
+- Retired endpoints reappearing.
 
-Mỗi drift cần phân loại: expected change, temporary, unknown, unauthorized hoặc stale. Ghi evidence, owner và action cần thiết.
+Classify each drift as expected change, temporary, unknown, unauthorized, or stale. Record evidence, owner, and required action.
 
-### 11.1. Baseline
+### 11.1. Baselines
 
-Baseline cần version, owner, environment và thời điểm. Không dùng một snapshot cũ làm nguồn chân lý nếu hệ thống thay đổi thường xuyên. Cập nhật baseline qua change management và continuous discovery.
+Baselines require a version, owner, environment, and timestamp. Do not use a stale snapshot as the source of truth if the system changes frequently. Update baselines through change management and continuous discovery.
 
-### 11.2. Unknown endpoint
+### 11.2. Unknown endpoints
 
-Endpoint chưa xác định owner cần được ưu tiên xác minh theo exposure và risk. Thu thập DNS, flow, certificate, process, route và deployment evidence. Nếu có dấu hiệu nguy hiểm, áp dụng containment theo incident process trong phạm vi quyền hạn.
+Ownerless endpoints must be prioritized for verification based on exposure and risk. Collect DNS, flow, certificate, process, route, and deployment evidence. If signs of danger appear, apply containment per the incident process within authorized bounds.
 
-## 12. Endpoint inventory và graph
+## 12. Endpoint inventory and graphs
 
-Danh sách phẳng hữu ích cho thống kê nhưng không mô tả được quan hệ giữa hostname, route, gateway, backend và resource.
+Flat lists are useful for counts but cannot capture relationships among hostnames, routes, gateways, backends, and resources.
 
-Một endpoint graph có thể chứa:
+An endpoint graph can contain:
 
-- Hostname node.
-- Listener/port node.
-- Gateway/route node.
-- Service/backend node.
-- Identity/policy node.
-- Data/resource node.
-- Consumer node.
+- Hostname nodes.
+- Listener/port nodes.
+- Gateway/route nodes.
+- Service/backend nodes.
+- Identity/policy nodes.
+- Data/resource nodes.
+- Consumer nodes.
 
-Edge mô tả resolves-to, forwards-to, authenticates-with, authorizes-against, consumes hoặc exposes.
+Edges describe resolves-to, forwards-to, authenticates-with, authorizes-against, consumes, or exposes.
 
 ~~~mermaid
 flowchart LR
@@ -398,139 +398,139 @@ flowchart LR
     M --- S
 ~~~
 
-Graph giúp phát hiện direct backend access, shared listener, gateway bypass và dependency không được ghi nhận.
+Graphs help uncover direct backend access, shared listeners, gateway bypasses, and undocumented dependencies.
 
-## 13. Phân loại và ưu tiên endpoint finding
+## 13. Classifying and prioritizing endpoint findings
 
-| Finding | Impact tiềm tàng | Ưu tiên gợi ý |
+| Finding | Potential Impact | Suggested Priority |
 |---|---|---|
-| Public admin/debug endpoint | Privilege abuse, information disclosure | Rất cao |
-| Anonymous API trả dữ liệu nhạy cảm | Data disclosure | Rất cao |
-| Direct backend bypass gateway | Bypass WAF/auth/rate limit | Cao |
-| Unknown public listener | Unknown service exposure | Cao |
-| Legacy API thiếu security control | Abuse hoặc authorization bypass | Cao |
-| Dangling DNS/resource | Hostname takeover | Cao |
-| Internal endpoint không auth | Lateral movement | Cao |
-| Metrics/health lộ metadata | Information disclosure | Trung bình đến cao |
-| Stale endpoint có owner rõ | Maintenance và attack surface | Theo impact |
-| Candidate chưa xác minh | Chưa rõ | Điều tra thêm |
+| Public admin/debug endpoint | Privilege abuse, information disclosure | Very high |
+| Anonymous API returning sensitive data | Data disclosure | Very high |
+| Direct backend bypassing gateway | WAF/auth/rate-limit bypass | High |
+| Unknown public listener | Unknown service exposure | High |
+| Legacy API lacking security controls | Abuse or authorization bypass | High |
+| Dangling DNS/resource | Hostname takeover | High |
+| Unauthenticated internal endpoint | Lateral movement | High |
+| Metrics/health leaking metadata | Information disclosure | Medium to high |
+| Stale endpoint with clear owner | Maintenance and attack surface | By impact |
+| Unverified candidate | Unknown | Further investigation |
 
-Không chỉ xếp hạng theo số lượng endpoint. Một endpoint admin duy nhất có thể quan trọng hơn hàng trăm public read-only route.
+Do not rank purely by endpoint count. A single admin endpoint can matter more than hundreds of public read-only routes.
 
-## 14. Bằng chứng và chất lượng enumeration
+## 14. Evidence and enumeration quality
 
-Một finding tốt phải cho phép reviewer khác tái xác minh.
+A good finding must allow another reviewer to re-verify it.
 
-Evidence nên ghi:
+Evidence should record:
 
-- Scope và thời gian thu thập.
+- Scope and collection timestamp.
 - Source system/tool category.
-- Endpoint canonical form.
-- Protocol, host, port, path và method.
-- Request/response metadata đã loại secret.
-- Authentication state và test role.
-- Exposure và network path.
+- Canonical endpoint form.
+- Protocol, host, port, path, and method.
+- Secret-redacted request/response metadata.
+- Authentication state and test role.
+- Exposure and network path.
 - Backend/resource mapping.
-- Owner và purpose nếu biết.
-- Confidence và limitation.
-- Evidence reference và reviewer.
+- Owner and purpose if known.
+- Confidence and limitations.
+- Evidence reference and reviewer.
 
-Không lưu password, token, private key, session cookie hoặc raw sensitive payload trong report. Mask identifier và áp dụng access control cho evidence.
+Do not store passwords, tokens, private keys, session cookies, or raw sensitive payloads in reports. Mask identifiers and apply access controls to evidence.
 
 ### 14.1. Reproducibility
 
-Ghi phiên bản tool, config, DNS resolver, vantage point, account role và timestamp. Kết quả enumeration từ một network vantage có thể khác kết quả từ Internet hoặc private network.
+Record tool versions, configs, DNS resolvers, vantage points, account roles, and timestamps. Enumeration results from one network vantage point may differ from the Internet or a private network.
 
-### 14.2. False positive và false negative
+### 14.2. False positives and false negatives
 
-False positive có thể đến từ DNS cache, transient service, shared hosting hoặc scanner artifact. False negative có thể do auth requirement, rate limit, geo restriction, split DNS, dynamic route hoặc scan window không phù hợp.
+False positives can stem from DNS caching, transient services, shared hosting, or scanner artifacts. False negatives can result from auth requirements, rate limits, geo-restrictions, split DNS, dynamic routes, or unsuitable scan windows.
 
-Review kết quả bằng nhiều nguồn; không tự động tạo change destructive từ scan output đơn lẻ.
+Review results across multiple sources; never trigger destructive changes automatically from a single scan output.
 
-## 15. Quy trình Endpoint enumeration review
+## 15. Endpoint enumeration review process
 
-1. **Scope:** xác định domain, account, environment, CIDR và giới hạn.
-2. **Collect:** lấy source, API spec, DNS, cloud, network và telemetry.
-3. **Normalize:** chuẩn hóa endpoint record và loại duplicate.
-4. **Correlate:** nối hostname, listener, route, backend, identity và owner.
-5. **Validate:** xác minh endpoint bằng evidence runtime hoặc request được duyệt.
-6. **Classify:** public/private/admin/data/operational và lifecycle.
-7. **Compare:** đối chiếu expected baseline với observed state.
-8. **Assess:** phân tích authentication, authorization, data và attack path.
-9. **Assign:** gán owner và risk priority.
-10. **Remediate:** tạo action cho exposure, auth, route hoặc lifecycle.
-11. **Verify:** kiểm tra thay đổi và không có bypass.
-12. **Refresh:** cập nhật inventory và lịch review.
+1. **Scope:** define domains, accounts, environments, CIDRs, and limits.
+2. **Collect:** gather source, API specs, DNS, cloud, network, and telemetry data.
+3. **Normalize:** standardize endpoint records and remove duplicates.
+4. **Correlate:** link hostnames, listeners, routes, backends, identities, and owners.
+5. **Validate:** verify endpoints via runtime evidence or approved requests.
+6. **Classify:** public/private/admin/data/operational and lifecycle.
+7. **Compare:** reconcile expected baseline against observed state.
+8. **Assess:** analyze authentication, authorization, data, and attack paths.
+9. **Assign:** assign owners and risk priorities.
+10. **Remediate:** create actions for exposure, auth, routing, or lifecycle.
+11. **Verify:** confirm changes and verify no bypasses exist.
+12. **Refresh:** update the inventory and review schedule.
 
-## 16. Kiểm thử endpoint enumeration có phạm vi
+## 16. Scoped endpoint enumeration testing
 
-Kiểm thử cần được phê duyệt và dùng test identity. Xác định rõ discovery passive/active, rate, target và stop condition.
+Testing must be approved and use test identities. Clearly specify passive/active discovery, rate, targets, and stop conditions.
 
-Các bước xác minh:
+Verification steps:
 
-1. Đối chiếu API spec với route registry.
-2. So sánh DNS, certificate và cloud hostname inventory.
-3. Kiểm tra listener và network exposure từ vantage được phép.
-4. Xác minh route/method/version bằng request phù hợp.
-5. Dùng role test để kiểm tra auth và authorization.
-6. Kiểm tra public/private path và direct backend route.
-7. Xác minh admin/debug/metrics/health endpoint.
-8. Kiểm tra webhook, callback và integration inventory.
-9. Đối chiếu endpoint với owner, CMDB và change record.
-10. Xác minh unknown endpoint bằng runtime evidence.
-11. Kiểm tra IPv4/IPv6 và split-horizon DNS khi nằm trong scope.
-12. Xác minh rate limit và audit không bị bypass.
-13. Ghi nhận false positive/negative và coverage limitation.
-14. Cập nhật baseline và theo dõi drift.
+1. Cross-check API specs with route registries.
+2. Compare DNS, certificate, and cloud hostname inventories.
+3. Check listeners and network exposure from authorized vantage points.
+4. Verify routes/methods/versions with appropriate requests.
+5. Use test roles to check authentication and authorization.
+6. Check public/private paths and direct backend routes.
+7. Verify admin/debug/metrics/health endpoints.
+8. Check webhook, callback, and integration inventories.
+9. Reconcile endpoints against owners, CMDB, and change records.
+10. Verify unknown endpoints using runtime evidence.
+11. Check IPv4/IPv6 and split-horizon DNS when in scope.
+12. Verify rate limits and auditing cannot be bypassed.
+13. Document false positives/negatives and coverage limitations.
+14. Update baselines and monitor drift.
 
-Không scan ngoài scope hoặc tạo tải ảnh hưởng production. Dùng request nhẹ, giới hạn tốc độ và change window được duyệt.
+Do not scan out of scope or generate load that impacts production. Use lightweight requests, rate limits, and approved change windows.
 
 ### 16.1. Authenticated enumeration
 
-Một test account có thể chỉ thấy endpoint theo role. Dùng nhiều role test đã được phê duyệt để so sánh route visibility và authorization. Không suy ra endpoint không tồn tại chỉ vì một role không truy cập được.
+A single test account may only see role-specific endpoints. Use multiple approved test roles to compare route visibility and authorization. Never infer an endpoint does not exist merely because one role cannot access it.
 
 ### 16.2. Direct access validation
 
-Nếu endpoint đi qua gateway, kiểm tra backend exposure bằng config và test path được phép. Mục tiêu là xác minh backend không thể bị gọi trực tiếp để bỏ qua control của edge.
+If an endpoint sits behind a gateway, check backend exposure via configurations and authorized test paths. The goal is to verify the backend cannot be called directly to bypass edge controls.
 
-## 17. Detection và continuous enumeration
+## 17. Detection and continuous enumeration
 
-Endpoint surface thay đổi khi deploy, autoscale, thêm partner, tạo cloud resource hoặc thay DNS. Enumeration cần được lặp lại và so sánh theo thời gian.
+The endpoint surface shifts during deployments, autoscaling, partner additions, cloud resource creation, or DNS changes. Enumeration must be repeated and compared over time.
 
-Tín hiệu cần theo dõi:
+Signals to monitor:
 
-- Hostname hoặc certificate mới.
-- Public IP/listener mới.
-- API route/method/version mới.
-- Gateway upstream hoặc ingress rule thay đổi.
-- Service discovery entry mới.
-- Cloud resource public ngoài change record.
-- Endpoint không có owner.
-- Legacy endpoint nhận traffic trở lại.
-- Direct backend traffic ngoài baseline.
-- Debug/admin endpoint xuất hiện trong production.
-- DNS record trỏ đến resource không còn tồn tại.
+- New hostnames or certificates.
+- New public IPs/listeners.
+- New API routes/methods/versions.
+- Changed gateway upstreams or ingress rules.
+- New service discovery entries.
+- Public cloud resources outside change records.
+- Ownerless endpoints.
+- Legacy endpoints receiving traffic again.
+- Direct backend traffic outside the baseline.
+- Debug/admin endpoints appearing in production.
+- DNS records pointing to nonexistent resources.
 
-Tạo alert theo exposure và criticality. Endpoint mới có owner và change record hợp lệ có thể là expected change; endpoint mới không owner hoặc public ngoài baseline cần review nhanh.
+Alert based on exposure and criticality. A new endpoint with an owner and valid change record may be an expected change; a new ownerless or off-baseline public endpoint needs rapid review.
 
-## 18. Attack path thường gặp
+## 18. Common attack paths
 
-| Điểm bắt đầu | Điều kiện yếu | Đường tác động |
+| Starting Point | Weak Condition | Impact Path |
 |---|---|---|
-| Shadow API | Không nằm trong catalog và thiếu review | Bypass security policy chuẩn |
-| Debug endpoint | Public exposure | Lộ config, stack trace hoặc secret |
-| Direct backend | Gateway bypass | Bỏ qua WAF/auth/rate limit |
-| Legacy API version | Security control cũ | Authorization hoặc validation bypass |
-| Internal listener | Không auth, network rộng | Lateral movement |
-| Dangling hostname | Resource binding đã mất | Subdomain takeover |
-| Webhook callback | Signature/replay yếu | Forged event hoặc abuse |
-| Metrics endpoint | Không hạn chế caller | Lộ topology và metadata |
-| Cloud private endpoint | Policy/peering quá rộng | Cross-account access |
-| Alternate IPv6 path | Firewall baseline chỉ xét IPv4 | Exposure ngoài dự kiến |
+| Shadow API | Absent from catalog and unreviewed | Bypasses standard security policies |
+| Debug endpoint | Public exposure | Leaks configs, stack traces, or secrets |
+| Direct backend | Gateway bypass | Bypasses WAF/auth/rate limits |
+| Legacy API version | Outdated security controls | Authorization or validation bypass |
+| Internal listener | Unauthenticated, broad network | Lateral movement |
+| Dangling hostname | Lost resource binding | Subdomain takeover |
+| Webhook callback | Weak signature/replay protection | Forged events or abuse |
+| Metrics endpoint | Unrestricted callers | Leaks topology and metadata |
+| Cloud private endpoint | Overly broad policy/peering | Cross-account access |
+| Alternate IPv6 path | Firewall baseline covers only IPv4 | Unintended exposure |
 
-## 19. Ví dụ endpoint inventory
+## 19. Example endpoint inventory
 
-Ví dụ YAML sau mô tả một API endpoint đã được xác minh. Các giá trị chỉ minh họa.
+The following YAML illustrates a verified API endpoint. Values are illustrative only.
 
 ~~~yaml
 endpoint:
@@ -579,9 +579,9 @@ endpoint:
     runtime_observed: true
 ~~~
 
-Inventory cần được đối chiếu với effective config và runtime. Không coi YAML hoặc API specification là bằng chứng endpoint đã được triển khai đúng.
+Inventories must be reconciled against effective configuration and runtime. Do not treat YAML or an API specification as proof that an endpoint is deployed correctly.
 
-## 20. Ví dụ endpoint enumeration finding
+## 20. Example endpoint enumeration finding
 
 ~~~yaml
 finding:
@@ -613,32 +613,31 @@ finding:
       - runtime-observation
 ~~~
 
-Finding là bản ghi cần điều tra. Nếu endpoint có exposure đáng lo, containment phải theo incident/change process và có owner chịu trách nhiệm.
+A finding is a record requiring investigation. If an endpoint has concerning exposure, containment must follow the incident/change process with an accountable owner.
 
-## 21. Checklist Endpoint enumeration review
+## 21. Endpoint enumeration review checklist
 
-- [ ] Scope và authorization của assessment được ghi rõ.
-- [ ] Đã thu thập source, API spec, DNS, cloud, network và runtime data.
-- [ ] Endpoint record có hostname/path/method/port/protocol chuẩn hóa.
-- [ ] Đã phân loại public/private/admin/data/operational.
-- [ ] Đã đối chiếu expected baseline với observed endpoint.
-- [ ] Đã tìm shadow API, legacy route và debug endpoint.
-- [ ] Đã kiểm tra IPv4/IPv6, split DNS và alternate path trong scope.
-- [ ] Đã liên kết gateway, proxy, backend và service identity.
-- [ ] Đã xác minh authentication và authorization bằng test role.
-- [ ] Đã kiểm tra direct backend access và gateway bypass.
-- [ ] Đã kiểm kê webhook, callback và partner integration.
-- [ ] Đã xác minh owner, purpose và lifecycle.
-- [ ] Finding có confidence, timestamp và evidence reference.
-- [ ] False positive/negative và coverage limitation được ghi nhận.
-- [ ] Risk được xếp theo exposure, privilege và data impact.
-- [ ] Có owner và action cho unknown endpoint.
-- [ ] Có quy trình cập nhật inventory sau remediation.
-- [ ] Continuous discovery phát hiện endpoint drift.
-- [ ] Không có secret hoặc sensitive payload trong evidence.
-- [ ] Review có thể được tái lập từ thông tin đã lưu.
+- [ ] Assessment scope and authorization are clearly documented.
+- [ ] Source, API spec, DNS, cloud, network, and runtime data have been collected.
+- [ ] Endpoint records have normalized hostname/path/method/port/protocol.
+- [ ] Classified as public/private/admin/data/operational.
+- [ ] Expected baseline reconciled against observed endpoints.
+- [ ] Searched for shadow APIs, legacy routes, and debug endpoints.
+- [ ] Checked IPv4/IPv6, split DNS, and alternate paths in scope.
+- [ ] Linked gateways, proxies, backends, and service identities.
+- [ ] Verified authentication and authorization using test roles.
+- [ ] Checked direct backend access and gateway bypass.
+- [ ] Inventoried webhooks, callbacks, and partner integrations.
+- [ ] Verified owners, purposes, and lifecycle states.
+- [ ] Findings include confidence, timestamp, and evidence references.
+- [ ] False positives/negatives and coverage limitations are documented.
+- [ ] Risks ranked by exposure, privilege, and data impact.
+- [ ] Unknown endpoints have owners and actions assigned.
+- [ ] Process exists to update inventory after remediation.
+- [ ] Continuous discovery detects endpoint drift.
+- [ ] No secrets or sensitive payloads appear in evidence.
+- [ ] Review is reproducible from saved information.
 
-## Kết luận
+## Conclusion
 
-Endpoint enumeration review giúp tổ chức biết chính xác những điểm giao tiếp đang được triển khai, ai có thể truy cập và chúng dẫn đến tài nguyên nào. Kết quả đáng tin cậy cần kết hợp source/API contract, DNS/certificate, cloud/network config, runtime telemetry và owner evidence; chuẩn hóa endpoint record; xác minh authentication, authorization và direct path; sau đó đối chiếu với baseline để tìm shadow, legacy và unexpected endpoint. Một lần scan đơn lẻ không thể chứng minh coverage hoàn chỉnh. Khi enumeration có scope, confidence, evidence và được thực hiện liên tục, tổ chức có thể phát hiện endpoint mới hoặc bị bỏ quên trước khi chúng trở thành đường vào khó kiểm soát.
-
+Endpoint enumeration reviews tell an organization exactly which communication points are deployed, who can reach them, and which resources they lead to. Reliable results combine source/API contracts, DNS/certificates, cloud/network configs, runtime telemetry, and owner evidence; normalize endpoint records; verify authentication, authorization, and direct paths; and then reconcile against baselines to catch shadow, legacy, and unexpected endpoints. A single scan cannot prove complete coverage. When enumeration has defined scope, confidence, and evidence and runs continuously, organizations can spot new or forgotten endpoints before they become hard-to-control entry points.

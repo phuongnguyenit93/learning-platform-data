@@ -1,213 +1,213 @@
 # Cross device recovery
 
-## 1. Khôi phục xuyên thiết bị là chuyển tiếp quyền có kiểm soát
+## 1. Cross-device recovery is controlled privilege transfer
 
-Người dùng bắt đầu khôi phục tài khoản trên laptop mới nhưng bằng chứng còn lại nằm trên điện thoại. Một người khác mở liên kết recovery bằng ứng dụng email rồi muốn tiếp tục trong trình duyệt. Cũng có trường hợp điện thoại chính đã mất, còn khóa bảo mật dự phòng được dùng trên một máy khác.
+A user starts account recovery on a new laptop, yet the remaining evidence resides on their phone. Another person opens a recovery link in an email app and wants to continue in a browser. There are also cases where the primary phone is lost, while a backup security key is used on another machine.
 
-**Cross device recovery** là luồng khôi phục có nhiều thiết bị hoặc ngữ cảnh ứng dụng cùng tham gia. Máy chủ phải xác định bằng chứng thuộc tài khoản nào, cho phép hành động gì và ngữ cảnh nào được nhận quyền để tiếp tục.
+**Cross device recovery** is a recovery flow involving multiple devices or application contexts. The server must determine which account the evidence belongs to, what action is permitted, and which context receives authority to continue.
 
-Trong phạm vi khôi phục tài khoản khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, mục tiêu không chỉ là giúp hai màn hình “nhìn thấy nhau”. Mục tiêu là nối đúng bằng chứng với đúng yêu cầu, đồng thời ngăn kẻ tấn công gửi yêu cầu của mình cho chủ tài khoản phê duyệt.
+Within the scope of account recovery when a password, MFA, passkey, or authentication device is lost, the goal is not merely helping two screens “see each other”. The goal is binding the right evidence to the right request while preventing an attacker from sending their own request for the account owner to approve.
 
-Một thiết kế cần trả lời bốn câu hỏi:
+A design must answer four questions:
 
-1. Ai đang cung cấp bằng chứng được chấp nhận?
-2. Họ đang phê duyệt yêu cầu cụ thể nào?
-3. Quyền nào được phép cấp sau khi phê duyệt?
-4. Ngữ cảnh đích nào được nhận và sử dụng quyền đó?
+1. Who is providing accepted evidence?
+2. Which specific request are they approving?
+3. What authority may be granted after approval?
+4. Which target context receives and uses that authority?
 
-Không nên triển khai tính liên tục bằng cách sao chép cookie, refresh token, TOTP seed hoặc khóa riêng giữa các thiết bị. Sự liên tục của quy trình được giữ bằng trạng thái giao dịch và quyết định cấp quyền phía máy chủ.
+Continuity should not be implemented by copying cookies, refresh tokens, TOTP seeds, or private keys between devices. Workflow continuity is maintained through server-side transaction state and authorization decisions.
 
-## 2. Phân biệt các hoạt động dễ bị gọi chung là recovery
+## 2. Distinguishing activities often grouped as recovery
 
-| Hoạt động | Ví dụ | Ý nghĩa bảo mật |
+| Activity | Example | Security meaning |
 |---|---|---|
-| Đăng nhập bằng authenticator ở thiết bị khác | Dùng passkey trên điện thoại để đăng nhập laptop | Có thể là xác thực thông thường nếu đáp ứng chính sách |
-| Đồng bộ credential | Passkey có sẵn trong môi trường mới qua provider | Không tự chứng minh RP vừa thực hiện recovery |
-| Khôi phục và gắn phương thức thay thế | Dùng bằng chứng còn lại để đăng ký MFA mới | Cần quyết định cấp quyền cho thao tác thay bảo mật |
-| Chuyển ngữ cảnh hồ sơ | Bắt đầu trên máy tính, tiếp tục nộp bằng chứng trên điện thoại | Phải ràng buộc việc tiếp tục với đúng hồ sơ và người được phép |
-| OAuth device authorization | Một thiết bị dùng trình duyệt trên thiết bị khác để xin quyền truy cập | Là giao thức cấp quyền; không mặc định là quy trình recovery tài khoản |
+| Sign-in using an authenticator on another device | Using a passkey on a phone to sign in to a laptop | May be normal authentication if policy is met |
+| Credential synchronization | Passkey available in a new environment via provider | Does not prove the RP just performed recovery |
+| Recovering and attaching a replacement method | Using remaining evidence to enroll new MFA | Requires an authorization decision for changing security |
+| Transferring case context | Starting on a computer, continuing evidence submission on a phone | Must bind continuation to the right case and authorized person |
+| OAuth device authorization | One device uses a browser on another device to request access | An authorization protocol; not an account recovery workflow by default |
 
-FIDO mô tả cross-device authentication là dùng passkey trên một thiết bị để đăng nhập trên thiết bị khác. Do đó, việc quét QR để đăng nhập không tự chứng minh khóa đã được sao chép sang thiết bị mới. [Nguồn: FIDO Alliance — Passkeys, Cross-Device Authentication](https://fidoalliance.org/passkeys/).
+FIDO describes cross-device authentication as using a passkey on one device to sign in on another device. Thus, scanning a QR to sign in does not prove the key was copied to the new device. [Source: FIDO Alliance — Passkeys, Cross-Device Authentication](https://fidoalliance.org/passkeys/).
 
-RFC 8628 định nghĩa OAuth Device Authorization Grant cho các thiết bị bị hạn chế khả năng nhập hoặc thiếu trình duyệt phù hợp. Các ý tưởng về mã và phê duyệt có thể giúp phân tích thiết kế, nhưng một luồng recovery riêng không trở thành RFC 8628 chỉ vì có QR và polling. [Nguồn: RFC 8628 — Introduction](https://www.rfc-editor.org/rfc/rfc8628.html#section-1).
+RFC 8628 defines the OAuth Device Authorization Grant for devices with constrained input capabilities or lacking a suitable browser. Ideas around codes and approval can inform design analysis, yet a custom recovery flow does not become RFC 8628 merely by having a QR and polling. [Source: RFC 8628 — Introduction](https://www.rfc-editor.org/rfc/rfc8628.html#section-1).
 
-Nếu đã có phương thức đăng nhập tiêu chuẩn phù hợp, nên dùng nó thay vì tự xây thêm giao thức chuyển session. Nếu người dùng không còn đủ bằng chứng đăng nhập, phải áp dụng chính sách recovery tương ứng.
+If a suitable standard sign-in method is already available, use it instead of building an extra session-transfer protocol. If the user no longer has sufficient sign-in evidence, the corresponding recovery policy must apply.
 
-## 3. Vai trò của từng thiết bị và ranh giới tin cậy
+## 3. Role of each device and trust boundaries
 
-Trong mô hình tham khảo của bài học:
+In this lesson's reference model:
 
-- **Thiết bị khởi tạo hoặc thiết bị đích** là nơi người dùng muốn tiếp tục recovery hoặc sử dụng tài khoản.
-- **Thiết bị cung cấp bằng chứng** là nơi có authenticator, kênh hoặc quy trình được chính sách chấp nhận.
-- **Dịch vụ recovery** quản lý tài khoản đích, trạng thái giao dịch, bằng chứng và phạm vi quyền.
-- **Kênh thông báo** giúp người dùng nhận biết sự kiện, không tự thay thế bằng chứng phê duyệt.
+- **Initiating or target device** is where the user wants to continue recovery or use the account.
+- **Evidence-providing device** is where an authenticator, channel, or policy-accepted workflow resides.
+- **Recovery service** manages the target account, transaction state, evidence, and privilege scope.
+- **Notification channel** helps the user become aware of events, without replacing approval evidence.
 
 ```mermaid
 flowchart LR
-    N[Thiết bị đích] -->|Khởi tạo và giữ ngữ cảnh đích| R[Dịch vụ recovery]
-    N -->|Hiển thị mã hoặc QR tham chiếu| U[Người dùng]
-    U -->|Kiểm tra yêu cầu| T[Thiết bị cung cấp bằng chứng]
-    T -->|Bằng chứng và quyết định cho giao dịch| R
-    R -->|Trạng thái và quyền recovery có giới hạn| N
+    N[Target device] -->|Initiates and holds target context| R[Recovery service]
+    N -->|Displays reference code or QR| U[User]
+    U -->|Reviews request| T[Evidence-providing device]
+    T -->|Evidence and decision for transaction| R
+    R -->|Status and limited recovery authority| N
 ```
 
-Có hai trục phải được đánh giá riêng:
+Two axes must be evaluated separately:
 
-| Trục đánh giá | Câu hỏi |
+| Evaluation axis | Question |
 |---|---|
-| Bằng chứng của người phê duyệt | Người này có đáp ứng chính sách cho hành động đang yêu cầu không? |
-| Ngữ cảnh và môi trường đích | Quyền sẽ được cấp vào đâu, và môi trường đó phù hợp để nhận quyền nào? |
+| Approver's evidence | Does this person satisfy policy for the requested action? |
+| Target context and environment | Where will authority be issued, and which privileges is that environment fit to receive? |
 
-Một điện thoại cung cấp bằng chứng mạnh không làm máy tính công cộng trở thành thiết bị đáng tin cậy. Một cookie ràng buộc ngữ cảnh chứng minh bên gọi đang giữ ngữ cảnh đó, nhưng không chứng minh phần cứng sạch mã độc hoặc thuộc quyền sở hữu của người dùng.
+A phone providing strong evidence does not make a public computer a trusted device. A context-binding cookie proves the caller holds that context, not that the hardware is malware-free or owned by the user.
 
-Nếu tài khoản có yêu cầu thiết bị được tổ chức quản lý, cần kiểm tra yêu cầu đó bằng cơ chế riêng. Tên máy do client gửi hoặc fingerprint trình duyệt không nên được coi là bằng chứng thiết bị đã được quản lý.
+If the account requires an organization-managed device, check that requirement via a dedicated mechanism. Client-supplied machine names or browser fingerprints should not be treated as proof of a managed device.
 
-## 4. Mô hình đe dọa cho luồng nhiều thiết bị
+## 4. Threat model for multi-device flows
 
-| Tình huống | Nguy cơ | Ràng buộc cần có |
+| Scenario | Threat | Required constraint |
 |---|---|---|
-| Kẻ tấn công khởi tạo yêu cầu rồi gửi QR cho nạn nhân | Nạn nhân phê duyệt quyền vào ngữ cảnh của kẻ tấn công | Hiển thị mục đích, đối chiếu yêu cầu và kiểm tra ý định |
-| Người khác chụp màn hình mã đang chờ | Dò giao dịch hoặc can thiệp trước chủ tài khoản | Không dùng mã hiển thị làm bí mật duy nhất để nhận quyền |
-| Điện thoại đang mở tài khoản B nhưng yêu cầu dành cho A | Phê duyệt nhầm hoặc gắn sai tài khoản | Kiểm tra subject của bằng chứng với tài khoản trong giao dịch |
-| Chỉ còn session đã bị đánh cắp | Kẻ tấn công thêm phương thức của mình | Điều kiện phê duyệt riêng, không chỉ dựa vào session |
-| Phê duyệt đúng yêu cầu nhưng quyền bị đổi sau đó | Từ thay mật khẩu thành đổi email hoặc reset MFA | Khóa nội dung phê duyệt; thay đổi quan trọng phải phê duyệt lại |
-| Hai request cùng nhận kết quả | Phát nhiều grant từ một lần chấp nhận | Tiêu thụ nguyên tử, kiểm soát retry và trạng thái |
-| Callback do client tùy ý cung cấp | Token hoặc quyền bị đưa sang ứng dụng khác | Cấu hình đích quay lại và kiểm tra ngữ cảnh |
-| Thiết bị chính đã mất vẫn nhận push phê duyệt | Người đang giữ thiết bị mất xác nhận thay chủ tài khoản | Chọn bằng chứng còn an toàn, xử lý thiết bị bị ảnh hưởng |
+| Attacker initiates request and sends QR to victim | Victim approves authority into attacker's context | Display purpose, reconcile request, and verify intent |
+| Someone photographs a pending code | Transaction enumeration or interfering ahead of owner | Never use the displayed code as the sole secret to claim authority |
+| Phone is signed in to account B while request is for A | Accidental approval or binding wrong account | Verify evidence subject against transaction account |
+| Only a stolen session remains | Attacker adds their own method | Separate approval criteria, not session alone |
+| Right request approved, but privileges change afterward | From password reset to email change or MFA reset | Lock approved content; major changes require re-approval |
+| Two requests claim the outcome simultaneously | Issuing multiple grants from one approval | Atomic consumption, retry and state control |
+| Client-supplied arbitrary callback | Token or authority routed to another app | Configured return targets and context checks |
+| Lost primary device still receives approval pushes | Holder of lost device confirms in place of owner | Choose still-safe evidence; handle affected device |
 
-RFC 8628 nêu nguy cơ remote phishing khi yêu cầu được khởi tạo trên thiết bị của kẻ tấn công rồi gửi cho người dùng xác nhận. Mã đối chiếu và giải thích thiết bị đang được cấp quyền là biện pháp giảm rủi ro, không phải bảo đảm chống mọi lừa đảo tương tác trực tiếp. [Nguồn: RFC 8628 — Remote Phishing](https://www.rfc-editor.org/rfc/rfc8628.html#section-5.4).
+RFC 8628 notes the risk of remote phishing when a request is initiated on an attacker's device and sent to a user for confirmation. Verification codes and explaining which device is being authorized mitigate risk, rather than guaranteeing defense against all live interactive social engineering. [Source: RFC 8628 — Remote Phishing](https://www.rfc-editor.org/rfc/rfc8628.html#section-5.4).
 
-Vì vậy, thông báo “quét mã này để bảo vệ tài khoản” là quá mơ hồ. Người dùng cần biết họ sắp cho phép hành động nào trên yêu cầu do ai khởi tạo.
+Therefore, a prompt saying “scan this code to protect your account” is too vague. Users need to know which action they are about to permit on a request initiated by whom.
 
-## 5. Tách mã công khai, bí mật ngữ cảnh và quyền recovery
+## 5. Separating public codes, context secrets, and recovery authority
 
-Không nên dùng một chuỗi duy nhất cho mọi vai trò trong luồng.
+A single string should not serve every role in the flow.
 
-| Thành phần tham khảo | Vai trò | Cách đối xử |
+| Reference component | Role | How to treat |
 |---|---|---|
-| `requestRef` | Tra cứu giao dịch | Không coi riêng nó là quyền truy cập tài khoản |
-| `displayCode` | Giúp người dùng tìm và đối chiếu yêu cầu | Có hạn dùng, chống đoán; không đủ để nhận quyền đích |
-| Bí mật ngữ cảnh đích | Chứng minh bên tiếp tục giữ ngữ cảnh đã khởi tạo | Giữ tại thiết bị đích, không đưa vào QR phê duyệt |
-| Kết quả xác minh bằng chứng | Ghi nhận backend đã chấp nhận bằng chứng cho giao dịch | Gắn tài khoản, mục đích, nội dung và thời hạn |
-| Grant recovery | Cho phép thực hiện một bước đã được chấp nhận | Phạm vi hẹp, ràng buộc ngữ cảnh, dùng một lần theo thiết kế |
+| `requestRef` | Transaction lookup | Do not treat it alone as account access authority |
+| `displayCode` | Helps user locate and match the request | Expiring, guess-resistant; insufficient to claim target authority |
+| Target context secret | Proves the continuing party holds the initiated context | Kept on target device; never put in the approval QR |
+| Evidence verification outcome | Records backend accepted evidence for the transaction | Bound to account, purpose, content, and lifetime |
+| Recovery grant | Permits executing an accepted step | Narrow scope, context-bound, single-use as designed |
 
-Ví dụ, trong ứng dụng web, máy chủ có thể phát một bí mật ngữ cảnh trong cookie được bảo vệ và lưu giá trị kiểm tra phía máy chủ. QR chỉ dẫn tới màn hình phê duyệt cùng tham chiếu phù hợp. Người nhìn thấy QR không vì thế có bí mật nhận quyền ở trình duyệt đích.
+For example, in a web application, the server can issue a context secret inside a protected cookie and store a verification value server-side. The QR leads only to the approval screen with an appropriate reference. Seeing the QR does not give anyone the secret needed to claim authority on the target browser.
 
-Đây là cách tổ chức kiến trúc tham khảo, không phải đặc tả một giao thức mới để thay thế các chuẩn xác thực. Cơ chế cụ thể phải dùng thư viện và thành phần bảo mật phù hợp, đồng thời được đánh giá trong kiến trúc thực tế.
+This is a reference architectural pattern, not a specification of a new protocol replacing authentication standards. Specific mechanisms must use appropriate libraries and security components and be evaluated within the real architecture.
 
-Mã ngắn người dùng nhập cần hạn mức thử và không gian mã phù hợp. Bí mật tự động do máy giữ cần entropy cao. Không thể dùng cùng lập luận “mã hết hạn nhanh” để bỏ bảo vệ chống đoán cho mọi loại mã.
+Short user-entered codes need attempt limits and adequate code space. Machine-held automated secrets need high entropy. The same “short expiry” argument cannot justify omitting anti-guessing protections across all code types.
 
-Không đưa token recovery, OTP, seed hoặc cookie vào QR chỉ để giảm một bước thao tác. Cũng không mặc định coi dữ liệu nằm trong QR là bí mật: mã có thể bị nhìn, chụp hoặc chuyển tiếp.
+Do not place recovery tokens, OTPs, seeds, or cookies into QRs merely to save a step. Nor assume data inside a QR is secret: codes can be seen, photographed, or forwarded.
 
-## 6. Luồng tham khảo: laptop mới và authenticator còn dùng được trên điện thoại
+## 6. Reference flow: new laptop and usable authenticator on phone
 
-Giả sử người dùng mất một phương thức nhưng vẫn giữ bằng chứng trên điện thoại đáp ứng chính sách cho bước recovery được yêu cầu. Việc còn điện thoại không tự làm mọi session trên đó đủ điều kiện; máy chủ vẫn phải kiểm tra bằng chứng cần thiết.
+Suppose a user lost one method yet retains evidence on a phone satisfying policy for the requested recovery step. Having the phone does not automatically qualify every session on it; the server must still check required evidence.
 
 ```mermaid
 sequenceDiagram
-    participant N as Laptop mới
-    participant R as Dịch vụ recovery
-    participant T as Điện thoại có bằng chứng
-    N->>R: Khởi tạo yêu cầu đúng mục đích
-    R-->>N: Ngữ cảnh đích và mã đối chiếu
-    T->>R: Mở màn hình phê duyệt theo tham chiếu
-    R-->>T: Tài khoản, mục đích và nội dung yêu cầu
-    T->>R: Bằng chứng hợp lệ và xác nhận rõ ràng
-    R->>R: Ghi phê duyệt gắn với giao dịch
-    N->>R: Hỏi trạng thái bằng ngữ cảnh đích
-    R-->>N: Đã đủ điều kiện nhận quyền recovery hẹp
-    N->>R: Nhận quyền trong đúng ngữ cảnh
-    R->>R: Kiểm tra lại và tiêu thụ phê duyệt nguyên tử
-    R-->>N: Quyền thực hiện bước recovery đã chấp nhận
+    participant N as New laptop
+    participant R as Recovery service
+    participant T as Phone with evidence
+    N->>R: Initiate request for exact purpose
+    R-->>N: Target context and match code
+    T->>R: Open approval screen by reference
+    R-->>T: Account, purpose, and request details
+    T->>R: Valid evidence and explicit confirmation
+    R->>R: Record approval bound to transaction
+    N->>R: Poll status with target context
+    R-->>N: Eligible to claim narrow recovery authority
+    N->>R: Claim authority in exact context
+    R->>R: Re-check and atomically consume approval
+    R-->>N: Authority to execute accepted recovery step
 ```
 
-### Bước 1 — Khởi tạo không làm thay đổi quyền tài khoản
+### Step 1 — Initiation does not alter account privileges
 
-Tạo yêu cầu, đặt hạn dùng và ghi mục đích. Nếu người dùng nhập email, phản hồi công khai không nên làm lộ tài khoản có tồn tại hay các authenticator đang có.
+Create the request, set its lifetime, and record its purpose. If the user enters an email, the public response should not reveal whether the account exists or which authenticators are enrolled.
 
-Không tắt MFA, thu hồi mọi session hoặc thay email chỉ vì một người khởi tạo yêu cầu từ laptop mới. Những thay đổi đó cần điều kiện riêng.
+Do not disable MFA, revoke all sessions, or change email simply because someone initiated a request from a new laptop. Those changes require separate conditions.
 
-### Bước 2 — Mở màn hình xác nhận tại dịch vụ đúng
+### Step 2 — Open confirmation screen at the legitimate service
 
-Người dùng có thể mở ứng dụng chính thức hoặc địa chỉ được biết trước, rồi nhập mã đang hiển thị. Nếu dùng QR, cần kiểm tra đích thực sự và vẫn trình bày nội dung cần xác nhận.
+The user can open the official app or a known address and enter the displayed code. If using QR, verify the genuine destination and still present the content to confirm.
 
-Tham chiếu giao dịch không cho phép người chưa xác thực xem toàn bộ dữ liệu tài khoản. Màn hình phải bảo vệ thông tin theo quyền của bên đang truy cập.
+A transaction reference must not allow unauthenticated parties to view full account data. The screen must protect information according to the accessing party's permissions.
 
-### Bước 3 — Xác minh bằng chứng cho đúng tài khoản và mục đích
+### Step 3 — Verify evidence for the right account and purpose
 
-Máy chủ xác định người đang xác thực có khớp tài khoản trong yêu cầu hay không. Nếu trình duyệt điện thoại đang mở tài khoản khác, cần xử lý chuyển tài khoản hoặc từ chối rõ ràng, không tự gộp hai danh tính.
+The server determines whether the authenticating user matches the account on the request. If the phone's browser is signed in to another account, handle account switching or reject explicitly rather than silently merging two identities.
 
-Bằng chứng phải đáp ứng chính sách cho hành động đích. Một session đăng nhập cũ có thể giúp dẫn đường, nhưng không nên tự là lý do duy nhất để cấp quyền thay phương thức bảo mật.
+Evidence must satisfy policy for the target action. An old signed-in session may assist navigation, but should not be the sole reason to grant authority to replace security methods.
 
-NIST phân biệt việc xác thực, account recovery và gắn authenticator mới; tài liệu cũng yêu cầu thông báo khi gắn authenticator. Một bước xác nhận xuyên thiết bị phải được đặt trong quy trình phù hợp, không dùng để bỏ qua các điều kiện của bước sau. [Nguồn: NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
+NIST distinguishes authentication, account recovery, and binding new authenticators; the document also requires notification when binding authenticators. A cross-device confirmation step must sit within an appropriate workflow, not be used to skip conditions of later steps. [Source: NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
 
-### Bước 4 — Ghi phê duyệt với nội dung bất biến
+### Step 4 — Record approval with immutable content
 
-Phê duyệt gắn với tài khoản, mục đích, ngữ cảnh đích và phiên bản nội dung đang được xác nhận. Nếu thay mục đích từ đặt lại mật khẩu sang thay MFA, phải đánh giá và xác nhận lại theo chính sách.
+Approval binds to the account, purpose, target context, and the version of content being confirmed. Changing the purpose from password reset to replacing MFA requires re-evaluating and re-confirming per policy.
 
-### Bước 5 — Chỉ ngữ cảnh đích hợp lệ được nhận quyền hẹp
+### Step 5 — Only the valid target context receives narrow authority
 
-Máy chủ kiểm tra bí mật ngữ cảnh đích, trạng thái giao dịch, hạn dùng và trạng thái bảo mật hiện tại. Bên chỉ có QR hoặc mã hiển thị không được nhận grant thay cho laptop đã khởi tạo.
+The server checks the target context secret, transaction state, lifetime, and current security state. Someone holding only the QR or displayed code must not receive the grant in place of the initiating laptop.
 
-Kết quả ở đây là quyền thực hiện bước recovery được cho phép. Nó chưa nhất thiết là session sử dụng đầy đủ tài khoản.
+The outcome here is authority to execute the permitted recovery step. It is not necessarily a full account usage session.
 
-## 7. Màn hình phê duyệt phải diễn đạt đúng hậu quả
+## 7. Approval screen must state consequences accurately
 
-Một màn hình minh họa có thể trình bày:
+An illustrative screen might present:
 
 ```text
-Cho phép tiếp tục khôi phục phương thức xác thực
+Allow continuing authentication method recovery
 
-Tài khoản: m***@example.com
-Hành động: Đăng ký phương thức MFA thay thế
-Yêu cầu được tạo: vừa xong
-Mã đối chiếu: DEMO-7KQ2
+Account: m***@example.com
+Action: Enroll replacement MFA method
+Request created: just now
+Verification code: DEMO-7KQ2
 
-Chỉ tiếp tục nếu bạn vừa tự tạo yêu cầu này trên thiết bị
-đang ở trước mặt và mã ở cả hai nơi khớp nhau.
+Continue only if you just initiated this request on the device
+in front of you and the code matches in both places.
 
-[Từ chối]  [Xác minh và tiếp tục]
+[Deny]  [Verify and continue]
 ```
 
-Mã trên chỉ là dữ liệu minh họa. Độ dài và tập ký tự thực tế cần được thiết kế cùng hạn mức thử, thời hạn và quy mô hệ thống.
+The code above is illustrative data only. Actual length and character set must be designed alongside attempt limits, lifetime, and system scale.
 
-Các điều cần thể hiện rõ:
+Things to make clear:
 
-- Hành động được cho phép và phạm vi quyền sau đó.
-- Tài khoản đang được xử lý, trong giới hạn quyền riêng tư phù hợp.
-- Cách từ chối nếu người dùng không tự khởi tạo yêu cầu.
-- Việc xác nhận có đưa quyền vào thiết bị khác hay không.
+- The permitted action and subsequent privilege scope.
+- The account being processed, within appropriate privacy bounds.
+- How to deny if the user did not initiate the request themselves.
+- Whether confirming transfers authority to another device.
 
-Tên thiết bị và vị trí suy ra từ mạng chỉ nên là thông tin hỗ trợ, không phải bảo đảm về chủ sở hữu. Nếu tên do client cung cấp, không nên hiển thị như thể máy chủ đã kiểm chứng đó là “Laptop cá nhân an toàn”.
+Device names and network-derived locations should serve only as supporting info, not guarantees of ownership. If client-supplied, do not display a name as if the server verified it is a “Safe personal laptop”.
 
-OWASP nhấn mạnh việc cấp quyền giao dịch phải gắn với dữ liệu cụ thể và được thực thi phía máy chủ. Với recovery, cách áp dụng là khóa mục đích và nội dung đã được phê duyệt, rồi kiểm tra lại tại điểm thực hiện. [Nguồn: OWASP — Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP emphasizes that transaction authorization must bind to specific data and be enforced server-side. For recovery, this applies by locking the approved purpose and content, then re-checking at execution time. [Source: OWASP — Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-Mã đối chiếu giúp giảm phê duyệt nhầm. Tuy nhiên, nếu người dùng làm theo kẻ giả hỗ trợ và cố ý đối chiếu mã do kẻ đó cung cấp, ràng buộc kỹ thuật vẫn có thể đang nối đúng tới thiết bị của kẻ tấn công. Chính sách cho thao tác có thiệt hại cao cần xét cả nguy cơ này.
+Verification codes help reduce accidental approvals. However, if a user follows a fake support agent and deliberately matches a code supplied by that agent, technical bindings still connect cleanly to the attacker's device. Policy for high-impact operations must account for this risk as well.
 
-## 8. Trạng thái giao dịch và quyền tiếp tục
+## 8. Transaction states and continuation authority
 
-Một mô hình tham khảo:
+A reference model:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `PENDING_APPROVAL` | Đang chờ bằng chứng và quyết định phù hợp |
-| `APPROVED` | Đã chấp nhận cho đúng mục đích, chưa chuyển thành quyền ở đích |
-| `CLAIMED` | Ngữ cảnh đích hợp lệ đã nhận grant recovery |
-| `COMPLETED` | Bước recovery được cho phép đã hoàn tất |
-| `DENIED` | Người dùng hoặc chính sách từ chối |
-| `EXPIRED` | Hết thời gian hiệu lực |
-| `CANCELLED` | Đã hủy theo điều kiện được phép |
+| `PENDING_APPROVAL` | Awaiting evidence and appropriate decision |
+| `APPROVED` | Accepted for the exact purpose, not yet claimed into target authority |
+| `CLAIMED` | Valid target context received the recovery grant |
+| `COMPLETED` | Permitted recovery step completed |
+| `DENIED` | Denied by user or policy |
+| `EXPIRED` | Validity window elapsed |
+| `CANCELLED` | Cancelled under permitted conditions |
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING_APPROVAL
-    PENDING_APPROVAL --> APPROVED: Bằng chứng và xác nhận hợp lệ
-    PENDING_APPROVAL --> DENIED: Từ chối
+    PENDING_APPROVAL --> APPROVED: Valid evidence and confirmation
+    PENDING_APPROVAL --> DENIED: Denied
     PENDING_APPROVAL --> EXPIRED
-    APPROVED --> CLAIMED: Đúng ngữ cảnh đích nhận quyền
+    APPROVED --> CLAIMED: Right target context claims authority
     APPROVED --> CANCELLED
     APPROVED --> EXPIRED
-    CLAIMED --> COMPLETED: Thực hiện bước được cho phép
+    CLAIMED --> COMPLETED: Execute permitted step
     CLAIMED --> EXPIRED
     CLAIMED --> CANCELLED
     COMPLETED --> [*]
@@ -216,17 +216,17 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Grant con cần kiểm tra trạng thái và điều kiện liên quan của giao dịch cha, hoặc có cơ chế vô hiệu tương đương. Nếu hồ sơ đã bị hủy mà grant vẫn dùng được, trạng thái hiển thị không phản ánh quyền thực tế.
+Child grants must check parent transaction status and related conditions, or have an equivalent invalidation mechanism. If the case was cancelled while the grant still works, displayed status does not reflect actual authority.
 
-Polling chỉ trả trạng thái cho ngữ cảnh được phép. Nó không nên trả token đầy đủ cho bất kỳ bên nào biết mã ngắn. Nếu dùng OAuth Device Authorization Grant thực sự, phải tuân thủ các trường, khoảng polling và xử lý lỗi của giao thức đó; không thay thế bằng hợp đồng API tự đặt rồi vẫn gọi là triển khai chuẩn.
+Polling returns status only to the authorized context. It must never return full tokens to just anyone knowing a short code. If actually using OAuth Device Authorization Grant, adhere to that protocol's fields, polling intervals, and error handling; do not substitute a custom API contract and still call it a standard implementation.
 
-Việc tải lại màn hình hoặc mạng đứt không được tự mở lại phê duyệt đã tiêu thụ. Cần thiết kế retry có tính idempotent và cách tiếp tục an toàn khi phản hồi chứa bí mật bị mất.
+Page reloads or network drops must not reopen an already-consumed approval. Design idempotent retries and safe continuation when a response carrying secrets is lost.
 
-## 9. Minh họa Java: nhận grant trong đúng ngữ cảnh đích
+## 9. Java illustration: claiming a grant in the right target context
 
-Đoạn sau là mã giả cho tầng nghiệp vụ của mô hình trên. Nó không phải endpoint OAuth Device Grant, API WebAuthn hoặc thư viện recovery có sẵn.
+The following snippet is pseudocode for the business layer of the model above. It is not an OAuth Device Grant endpoint, WebAuthn API, or off-the-shelf recovery library.
 
-`VerifiedTargetContext` chỉ do backend tạo sau khi xác minh bí mật ngữ cảnh. Kết quả này không chứng minh thiết bị đáng tin về phần cứng; nó chỉ xác nhận bên gọi đang giữ ngữ cảnh được ràng buộc.
+`VerifiedTargetContext` is constructed only by the backend after verifying the context secret. This result does not prove hardware trustworthiness of the device; it only confirms the caller holds the bound context.
 
 ```java
 @Transactional
@@ -276,123 +276,123 @@ public RecoveryGrantDescriptor claimRecoveryStep(
 }
 ```
 
-Các điều kiện phải được bảo đảm khi hiện thực hóa:
+Conditions that must be guaranteed during implementation:
 
-- Xác minh ngữ cảnh không chỉ so một ID công khai; phải kiểm tra bí mật hoặc bằng chứng sở hữu tương ứng.
-- Kiểm tra subject, mục đích, hạn dùng, mức bằng chứng và trạng thái tài khoản diễn ra ở backend.
-- Mọi luồng cạnh tranh dùng thứ tự khóa nhất quán hoặc cơ chế đồng thời tương đương.
-- Tạo grant, tiêu thụ phê duyệt và đổi trạng thái phải cùng commit hoặc cùng rollback trong ranh giới giao dịch đã chọn.
-- `grantDelivery` phải chuyển quyền qua kênh được bảo vệ cho đúng ngữ cảnh, không đưa bí mật vào URL, log hoặc sự kiện outbox.
-- Nếu phản hồi thất lạc, retry không được phát thêm quyền độc lập hoặc đặt lại trạng thái `APPROVED` tùy tiện.
-- Thay đổi bảo mật sau khi phê duyệt có thể làm quyết định cũ không còn phù hợp; kiểm tra phiên bản phải được thực thi ở mọi điểm cần thiết.
+- Context verification does not merely compare a public ID; it must verify the corresponding secret or proof of possession.
+- Checks on subject, purpose, lifetime, evidence level, and account state happen on the backend.
+- All concurrent flows use consistent lock ordering or equivalent concurrency control.
+- Creating the grant, consuming approval, and updating state must commit or roll back together within the chosen transaction boundary.
+- `grantDelivery` must deliver authority via a protected channel for the exact context, never placing secrets into URLs, logs, or outbox events.
+- If the response is lost, retries must not issue extra independent grants or arbitrarily reset state to `APPROVED`.
+- Security changes after approval may render the prior decision unsuitable; version checks must be enforced at every necessary point.
 
-Endpoint thực tế còn cần kiểm soát CSRF khi dùng cookie, xác minh origin theo cơ chế phù hợp, hạn mức và xử lý lỗi không làm lộ dữ liệu. Mã giả không thể thay thế toàn bộ các lớp đó.
+Production endpoints also need CSRF controls when using cookies, origin verification via appropriate mechanisms, rate limits, and non-leaking error handling. Pseudocode cannot replace all of those layers.
 
-## 10. Thiết lập quyền ở thiết bị mới
+## 10. Establishing authority on the new device
 
-### 10.1. Quyền recovery không đồng nghĩa session đầy đủ
+### 10.1. Recovery authority does not equal a full session
 
-Nếu phê duyệt chỉ cho phép đăng ký MFA thay thế, grant tại thiết bị đích chỉ nên cho thao tác đó và các bước hỗ trợ cần thiết. Nó không tự cho đổi email, xuất dữ liệu hoặc xóa mọi phương thức cũ.
+If approval permits only enrolling replacement MFA, the grant on the target device should allow only that operation and necessary supporting steps. It does not automatically permit changing email, exporting data, or deleting all old methods.
 
-Sau khi phương thức mới được đăng ký và xác minh theo loại authenticator, hệ thống mới quyết định bước xác thực và quyền sử dụng tài khoản tiếp theo. Không gắn cờ `mfaVerified=true` chỉ vì thiết bị kia đã bấm đồng ý một yêu cầu chưa đáp ứng chính sách MFA.
+Only after the new method is enrolled and verified according to its authenticator type does the system decide subsequent authentication steps and account usage privileges. Never set `mfaVerified=true` merely because the other device tapped approve on a request that did not satisfy MFA policy.
 
-### 10.2. Không sao chép session từ thiết bị phê duyệt
+### 10.2. Do not copy sessions from the approving device
 
-Thiết bị đích cần ngữ cảnh và session riêng. Không chuyển cookie của điện thoại sang laptop và không phát lại refresh token của điện thoại cho laptop.
+The target device needs its own context and session. Do not copy the phone's cookies to the laptop and do not replay the phone's refresh tokens for the laptop.
 
-OWASP khuyến nghị đổi session ID khi mức quyền thay đổi và vô hiệu quyền phiên ở phía máy chủ khi cần kết thúc session. Điều này hỗ trợ tách phiên recovery với phiên sử dụng được thiết lập sau xác thực. [Nguồn: OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+OWASP recommends rotating session IDs on privilege changes and invalidating session authority server-side when ending sessions. This supports separating recovery sessions from usage sessions established after authentication. [Source: OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 
-Nếu thiết bị đích là máy mượn, có thể chỉ cho một phiên ngắn theo chính sách và không mặc định bật remember-me hoặc đăng ký authenticator thường trực. Cần đánh giá riêng rủi ro nếu người dùng muốn lưu phương thức mới trên môi trường đó.
+If the target device is a borrowed machine, policy may allow only a short session and disable remember-me or permanent authenticator enrollment by default. Separately evaluate risk if the user wishes to store a new method in that environment.
 
-### 10.3. Native app và trình duyệt có thể là hai ngữ cảnh khác nhau
+### 10.3. Native apps and browsers can be two separate contexts
 
-Khi ứng dụng mở trình duyệt hoặc nhận callback, phải ràng buộc kết quả với giao dịch khởi tạo. Không tin một tham số `returnUrl` tùy ý để chuyển token hoặc quyền.
+When an app opens a browser or receives a callback, bind the result to the initiating transaction. Never trust an arbitrary `returnUrl` parameter to forward tokens or authority.
 
-Với OAuth trong native app, RFC 8252 hướng dẫn dùng external user-agent và các cơ chế redirect phù hợp. Đây là hướng dẫn cho OAuth native app, không phải giấy phép chuyển bí mật recovery qua bất kỳ deep link nào. [Nguồn: RFC 8252 — OAuth 2.0 for Native Apps](https://www.rfc-editor.org/rfc/rfc8252.html).
+For OAuth in native apps, RFC 8252 guides using external user-agents and appropriate redirect mechanisms. That is guidance for OAuth native apps, not license to pass recovery secrets through arbitrary deep links. [Source: RFC 8252 — OAuth 2.0 for Native Apps](https://www.rfc-editor.org/rfc/rfc8252.html).
 
-Nếu hệ thống dùng IdP bên ngoài, cần giữ rõ tài khoản và giao dịch mà kết quả IdP xác thực. Một session SSO đang tồn tại không tự thay cho quyết định cho phép gắn credential mới ở RP.
+If the system uses an external IdP, keep track of the exact account and transaction the IdP result authenticates. An existing SSO session does not replace the decision permitting attachment of a new credential at the RP.
 
-## 11. Tiếp tục trên thiết bị khác và xử lý gián đoạn
+## 11. Resuming on another device and handling interruptions
 
-### Đổi trình duyệt hoặc mất cookie ngữ cảnh
+### Changing browsers or losing context cookies
 
-Người dùng mở liên kết recovery trong trình duyệt nhúng của email rồi chuyển sang trình duyệt chính. Hai môi trường có thể không chia sẻ cookie. Chỉ biết mã hiển thị không nên đủ để tự nhận quyền của ngữ cảnh cũ.
+A user opens a recovery link in an email app's embedded browser and then switches to their main browser. The two environments may not share cookies. Knowing the displayed code alone should not suffice to claim the old context's authority.
 
-Có thể cung cấp bước tiếp tục có xác minh và thời hạn rõ, hoặc hướng dẫn khởi tạo lại theo chính sách. Nếu hỗ trợ chuyển đích, việc đổi đích cần được phê duyệt hoặc xác minh lại phù hợp; không thay `targetContextId` chỉ vì client yêu cầu.
+A verified continuation step with an explicit lifetime can be provided, or the user can be guided to re-initiate per policy. If target transfer is supported, changing targets must be approved or re-verified appropriately; never mutate `targetContextId` solely because the client asked.
 
-### Nhiều yêu cầu cùng lúc
+### Multiple concurrent requests
 
-Người dùng có thể mở hai laptop hoặc nhiều tab. Mỗi yêu cầu cần được phân biệt, và xác nhận phải áp dụng đúng giao dịch đang hiển thị. Không dùng một trường “yêu cầu mới nhất của tài khoản” rồi mặc định mọi phê duyệt áp dụng vào đó.
+A user might open two laptops or multiple tabs. Each request must be distinct, and confirmation must apply to the exact displayed transaction. Never use a “user's latest request” lookup and apply every approval to it by default.
 
-Một chính sách có thể làm vô hiệu các grant cũ sau khi thay đổi bảo mật hoàn tất. Tuy nhiên, chỉ tạo yêu cầu công khai mới không nên tự hủy mọi quy trình hợp lệ của người dùng, vì kẻ tấn công có thể lạm dụng điều đó để gây gián đoạn.
+A policy may invalidate old grants once a security change completes. However, merely creating a new public request should not automatically cancel all of the user's legitimate workflows, as attackers could abuse that for disruption.
 
-### Thiết bị phê duyệt không còn hoặc bị nghi ngờ
+### Approving device no longer available or suspected compromised
 
-Nếu điện thoại đã mất, không thể coi push gửi đến điện thoại đó là đường recovery an toàn mặc định. Cần chọn bằng chứng khác như authenticator dự phòng hoặc tổ hợp recovery được chính sách chấp nhận.
+If the phone is lost, pushes sent to that phone cannot be treated as a safe default recovery path. Choose different evidence, such as a backup authenticator or a policy-accepted recovery combination.
 
-Nếu không còn thiết bị nào đủ tin cậy, luồng phải chuyển sang recovery phù hợp thay vì hạ điều kiện cho đến khi chỉ cần biết thông tin công khai. Việc người dùng có một thiết bị mới không tự tạo ra bằng chứng sở hữu tài khoản.
+If no sufficiently trusted device remains, the flow must route to appropriate recovery rather than lowering requirements until public information alone suffices. Having a new device does not by itself create proof of account ownership.
 
-### Không có camera hoặc không thể quét QR
+### No camera or unable to scan QR
 
-Nên có đường nhập mã và địa chỉ rõ ràng khi phù hợp. Khả năng tiếp cận giúp người dùng hoàn tất quy trình mà không phải gửi ảnh QR hoặc bí mật cho người khác hỗ trợ thao tác.
+An explicit code-entry path and URL should be available where appropriate. Accessibility helps users complete the workflow without sending QR screenshots or secrets to others for assistance.
 
-## 12. Thu hồi và kiểm soát session trong quá trình chuyển tiếp
+## 12. Revocation and session control during handoff
 
-Một giao dịch xuyên thiết bị không tự giải quyết rủi ro từ session cũ.
+A cross-device transaction does not automatically resolve risk from old sessions.
 
-| Sự kiện | Hành vi cần xác định trong chính sách |
+| Event | Behavior to define in policy |
 |---|---|
-| Chỉ khởi tạo yêu cầu mới | Không tự thu hồi mọi phiên hoặc đổi cấu hình tài khoản |
-| Báo mất thiết bị đã được xác minh đủ | Hạn chế hoặc thu hồi quyền liên quan theo phạm vi sự cố |
-| Phê duyệt chuyển bước recovery | Chỉ cấp phạm vi đã chấp nhận cho ngữ cảnh đích |
-| Hoàn tất thay phương thức | Xử lý credential, session và token cũ theo chính sách |
-| Hủy hoặc hết hạn giao dịch | Ngăn nhận quyền mới và vô hiệu quyền con liên quan |
+| Only initiating a new request | Do not automatically revoke all sessions or change account configuration |
+| Sufficiently verified lost-device report | Restrict or revoke related privileges per incident scope |
+| Approving a recovery step transfer | Grant only the accepted scope to the target context |
+| Completing method replacement | Handle old credentials, sessions, and tokens per policy |
+| Cancelling or expiring transaction | Prevent claiming new authority and invalidate related child grants |
 
-Nếu quyền đang được cấp dựa trên một phiên bản bảo mật, phải kiểm tra lại khi nhận grant và khi thực hiện bước thay đổi nhạy cảm. Một phê duyệt hợp lệ trước đó có thể không còn phù hợp sau khi tài khoản bị khóa do sự cố mới.
+If granted authority relies on a security version, re-check it when claiming the grant and when executing sensitive mutations. A previously valid approval may become unsuitable after the account is locked due to a new incident.
 
-Với hệ thống phân tán, cần xác định nguồn trạng thái có thẩm quyền và giới hạn độ trễ lan truyền. Không để một dịch vụ vẫn chấp nhận grant đã hủy chỉ vì cache chưa cập nhật mà không có ràng buộc bổ sung cho thao tác có thiệt hại cao.
+For distributed systems, identify the authoritative state source and propagation latency bounds. Do not let a service keep accepting a cancelled grant simply because a cache has not updated without extra constraints for high-impact operations.
 
-Không thu hồi thiết bị phê duyệt một cách mù quáng ngay khi thiết bị mới gửi yêu cầu. Cũng không giữ nguyên mọi quyền cũ chỉ để trải nghiệm chuyển tiếp có vẻ liền mạch. Hai quyết định cần dựa trên bằng chứng và phạm vi sự cố.
+Do not blindly revoke the approving device the moment a new device submits a request. Nor preserve all old privileges merely to make the transition look seamless. Both decisions must rest on evidence and incident scope.
 
-## 13. Ba tình huống thực tế
+## 13. Three practical scenarios
 
-### Tình huống A — Người dùng tự bắt đầu trên laptop mới
+### Scenario A — User self-initiates on a new laptop
 
-Hà mất một phương thức MFA nhưng vẫn có authenticator dự phòng trên thiết bị khác. Hà khởi tạo recovery trên laptop và tự mở ứng dụng chính thức để xem yêu cầu.
+Ha loses one MFA method yet still has a backup authenticator on another device. Ha initiates recovery on her laptop and opens the official app herself to view the request.
 
-Sau khi xác minh bằng chứng đáp ứng chính sách, Hà đối chiếu đúng yêu cầu và cho phép bước đăng ký phương thức thay thế. Laptop chỉ nhận grant trong ngữ cảnh đã khởi tạo. Việc đăng ký và xác minh phương thức mới vẫn được thực hiện riêng trước khi cấp quyền sử dụng phù hợp.
+After verifying policy-compliant evidence, Ha matches the exact request and authorizes the replacement-method enrollment step. The laptop receives only a grant in the initiated context. Enrolling and verifying the new method still run separately before issuing appropriate usage privileges.
 
-Điểm cần học: thiết bị thứ hai cung cấp bằng chứng cho một giao dịch, không gửi session của nó sang laptop.
+Lesson learned: the second device provides evidence for a transaction; it does not send its session to the laptop.
 
-### Tình huống B — Kẻ giả hỗ trợ gửi QR
+### Scenario B — Fake support agent sends a QR
 
-Kẻ tấn công mở recovery trên máy của mình rồi gửi QR cho Minh, nói rằng Minh cần quét để “hủy đăng nhập lạ”. Minh dùng authenticator thật để xác nhận.
+An attacker opens recovery on their own machine and sends the QR to Minh, claiming Minh needs to scan it to “cancel an unfamiliar sign-in”. Minh uses his real authenticator to confirm.
 
-Ràng buộc ngữ cảnh có thể vẫn hoạt động đúng về kỹ thuật: quyền được đưa về đúng máy đã tạo yêu cầu, nhưng máy đó thuộc kẻ tấn công. Vì vậy, chỉ có mã đối chiếu hoặc chữ ký hợp lệ chưa bảo đảm ý định của người dùng đã được hiểu đúng.
+Context binding may still work correctly on a technical level: authority goes to the exact machine that created the request, except that machine belongs to the attacker. Therefore, having a verification code or valid signature does not guarantee the user's intent was properly understood.
 
-Màn hình phải nêu rõ quyền sẽ cấp và nhắc người dùng chỉ xác nhận yêu cầu họ tự khởi tạo. Với hành động rủi ro cao, có thể cần thêm ràng buộc về thiết bị, bằng chứng độc lập hoặc quy trình hỗ trợ phù hợp. Không nên tuyên bố một nút xác nhận đã loại bỏ toàn bộ phishing.
+The screen must clearly state the privilege being granted and remind users to confirm only requests they initiated themselves. High-risk actions may require additional device bindings, independent evidence, or appropriate support processes. One should not claim a confirmation button eliminates all phishing.
 
-### Tình huống C — Đúng người nhưng sai tài khoản trên điện thoại
+### Scenario C — Right person, wrong account on phone
 
-Lan bắt đầu recovery tài khoản cá nhân A trên laptop, còn điện thoại đang đăng nhập tài khoản công việc B. Nếu backend lấy tài khoản B từ session rồi gắn phê duyệt vào yêu cầu A, dữ liệu danh tính đã bị trộn.
+Lan starts recovery for personal account A on her laptop, while her phone is signed in to work account B. If the backend pulls account B from the session and attaches the approval to request A, identities have been mixed.
 
-Luồng cần kiểm tra tài khoản của bằng chứng với tài khoản của yêu cầu, hướng dẫn chuyển tài khoản và xác minh theo chính sách. Không dùng việc cùng một người cầm điện thoại để tự bỏ kiểm tra subject giữa hai tài khoản.
+The flow must check the evidence's account against the request's account, guiding account switching and verification per policy. Never skip subject checks between two accounts just because the same person holds the phone.
 
-Điểm cần học: “đúng thiết bị phê duyệt” không thay thế “đúng tài khoản và đúng giao dịch”.
+Lesson learned: “right approving device” does not substitute for “right account and right transaction”.
 
-## 14. Chống lạm dụng và quan sát vận hành
+## 14. Abuse prevention and operational observability
 
-Một chính sách có thể kết hợp:
+A policy may combine:
 
-- Hạn mức tạo yêu cầu theo nhiều chiều để giảm spam và dò tài khoản.
-- Hạn mức nhập mã, xác minh bằng chứng và polling riêng biệt.
-- Giới hạn số yêu cầu đang chờ và tuổi của từng trạng thái theo chính sách sản phẩm.
-- Từ chối, hủy và báo cáo yêu cầu không nhận ra bằng đường dễ hiểu.
-- Thông báo qua kênh đã đăng ký phù hợp với mức rủi ro và khả năng kênh bị ảnh hưởng.
+- Multi-dimensional request-creation rate limits to reduce spam and account enumeration.
+- Separate rate limits for code entry, evidence verification, and polling.
+- Limits on concurrent pending requests and age per state per product policy.
+- Clear paths to deny, cancel, and report unrecognized requests.
+- Notifications via enrolled channels suited to risk level and potential channel compromise.
 
-Không gửi push liên tục sau mỗi lần polling. Một người đang mất phương thức dễ bị mệt mỏi và nhầm một phê duyệt lặp lại với bước bắt buộc để lấy lại tài khoản.
+Do not send repeated push prompts on every poll. Someone who has lost a method easily experiences fatigue and mistakes a repeated prompt for a mandatory step to regain their account.
 
-Ví dụ sự kiện đã nhận quyền ở đích:
+Example event when target claims authority:
 
 ```json
 {
@@ -407,21 +407,21 @@ Ví dụ sự kiện đã nhận quyền ở đích:
 }
 ```
 
-Đây là bản ghi minh họa, không chứa token, OTP, cookie hoặc toàn bộ URL có thể mang bí mật. Tham chiếu phải phục vụ điều tra và được bảo vệ bằng quyền truy cập phù hợp.
+This is an illustrative record containing no tokens, OTPs, cookies, or full URLs that might carry secrets. References must support investigation and be protected by appropriate access controls.
 
-Các chỉ số hữu ích gồm tỷ lệ người dùng từ chối yêu cầu không nhận ra, lỗi không khớp tài khoản, lỗi mất ngữ cảnh, số lần nhận quyền lặp, thời gian hoàn tất và tỷ lệ cần hỗ trợ. Cần đọc các chỉ số cùng rủi ro chiếm đoạt; tỷ lệ hoàn tất cao không có ý nghĩa tốt nếu người dùng đang phê duyệt nhầm thiết bị.
+Useful metrics include the rate at which users deny unrecognized requests, account-mismatch errors, lost-context errors, duplicate claim attempts, completion times, and support escalation rates. Read metrics alongside takeover risk; a high completion rate means little good if users are approving attackers' devices.
 
-## 15. Câu hỏi tự đánh giá thiết kế
+## 15. Design self-assessment questions
 
-1. Luồng đang thực hiện đăng nhập, tiếp tục hồ sơ hay khôi phục và gắn phương thức mới?
-2. Tài khoản, mục đích, nội dung và ngữ cảnh đích có được ràng buộc phía máy chủ không?
-3. Bên chỉ nhìn thấy QR hoặc biết mã ngắn có nhận được quyền recovery không?
-4. Session cũ trên thiết bị phê duyệt có bị coi là bằng chứng đủ cho mọi thay đổi bảo mật không?
-5. Người dùng có hiểu mình đang cấp quyền cho thiết bị và hành động nào không?
-6. Kẻ tấn công có thể gửi QR của chính mình rồi thuyết phục nạn nhân xác nhận không, và chính sách còn lớp bảo vệ nào?
-7. Hai request cạnh tranh hoặc retry sau lỗi mạng có thể phát nhiều grant từ một lần phê duyệt không?
-8. Khi mất cookie, đổi trình duyệt hoặc đổi thiết bị đích, việc tiếp tục có được xác minh lại phù hợp không?
-9. Giao dịch bị hủy hoặc tài khoản đổi trạng thái có thực sự chặn được grant con và session liên quan không?
-10. Người không còn thiết bị phê duyệt hoặc không thể quét QR có đường xử lý an toàn và khả thi không?
+1. Is the flow performing sign-in, resuming a case, or recovering and attaching a new method?
+2. Are account, purpose, content, and target context bound on the server side?
+3. Can someone who only sees the QR or knows the short code obtain recovery authority?
+4. Is an old session on the approving device treated as sufficient evidence for all security changes?
+5. Do users understand which device and which action they are granting authority to?
+6. Could an attacker send their own QR and persuade a victim to confirm, and what additional defenses does policy provide?
+7. Can two concurrent requests or retries after network errors issue multiple grants from one approval?
+8. When losing cookies, switching browsers, or changing target devices, is continuation appropriately re-verified?
+9. Does cancelling a transaction or changing account state actually block child grants and related sessions?
+10. Do users without an approving device or unable to scan QRs have a safe and feasible path?
 
-Khôi phục xuyên thiết bị cần duy trì đúng giao dịch và phạm vi quyền qua nhiều ngữ cảnh. Sự thuận tiện chỉ có giá trị khi bằng chứng hợp lệ được dùng đúng mục đích, đưa quyền đến đúng nơi và không biến thao tác phê duyệt thành đường cấp quyền cho người khác.
+Cross-device recovery must preserve the exact transaction and privilege scope across multiple contexts. Convenience is valuable only when valid evidence is used for its intended purpose, delivers authority to the right place, and never turns an approval action into an authorization path for someone else.

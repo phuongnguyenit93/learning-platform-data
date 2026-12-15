@@ -1,66 +1,66 @@
-# Least privilege là gì trong quản lý vòng đời danh tính IAM?
+# What is Least Privilege in IAM Identity Lifecycle Management?
 
-**Least privilege** (*nguyên tắc đặc quyền tối thiểu*) là nguyên tắc bảo mật yêu cầu **mỗi chủ thể chỉ nhận những quyền thực sự cần thiết để hoàn thành công việc hợp lệ, trên đúng tài nguyên, trong đúng phạm vi và thời gian cần thiết**. Chủ thể có thể là nhân viên, đối tác, quản trị viên, tài khoản dịch vụ hoặc workload tự động.
+**Least privilege** (*principle of least privilege*) is a security principle requiring that **each principal receive only the permissions truly necessary to complete a legitimate job, on the right resources, within the right scope, and for the required duration**. A principal can be an employee, partner, administrator, service account, or automated workload.
 
-Ví dụ, nhân viên hỗ trợ chỉ cần đọc ticket được phân công thì không nên có quyền xem mọi hồ sơ khách hàng, xóa cơ sở dữ liệu hoặc quản trị tài khoản. Một job chỉ cần tải báo cáo từ API cũng không nên dùng access token có quyền `admin`. Quyền tối thiểu không có nghĩa **cấm tất cả**, mà là **thiết kế quyền vừa đủ để công việc được thực hiện an toàn và có kiểm soát**.
+For example, a support agent who only needs to read assigned tickets should not have permission to view all customer records, delete databases, or administer accounts. A job that only needs to download reports from an API should not use an access token with `admin` privileges. Least privilege does not mean **forbidding everything**, but rather **designing permissions that are just enough for the job to be performed safely and under control**.
 
-Trong **Identity and Access Management (IAM)**, least privilege phải được duy trì xuyên suốt **Joiner–Mover–Leaver (JML)**: cấp quyền ban đầu theo nhiệm vụ, giảm hoặc thay quyền khi đổi vai trò và thu hồi khi chấm dứt quan hệ. Để làm được điều đó, tổ chức cần kết hợp **IdP, SSO, SCIM/connector, RBAC/ABAC, quản trị tài khoản dịch vụ, kiểm toán và đối soát quyền thực tế**.
+In **Identity and Access Management (IAM)**, least privilege must be maintained throughout **Joiner–Mover–Leaver (JML)**: granting initial permissions according to duties, reducing or replacing permissions when roles change, and revoking them when the relationship ends. To achieve this, organizations need to combine **IdP, SSO, SCIM/connectors, RBAC/ABAC, service account governance, auditing, and reconciliation of actual permissions**.
 
-## 1. Tại sao least privilege quan trọng?
+## 1. Why is least privilege important?
 
-Càng nhiều quyền, hậu quả của một tài khoản bị chiếm hoặc thao tác nhầm càng lớn. Một tài khoản chỉ được đọc tài liệu của một dự án gây ảnh hưởng khác với một tài khoản có thể xóa dữ liệu sản xuất, tạo administrator hoặc truy cập mọi tenant.
+The more permissions an account holds, the greater the impact of a compromised account or an accidental operation. An account that can only read documents of one project has a very different impact from an account that can delete production data, create administrators, or access every tenant.
 
-| Không áp dụng quyền tối thiểu | Rủi ro | Khi áp dụng đúng |
+| Without least privilege | Risk | When properly applied |
 | --- | --- | --- |
-| Mọi nhân viên đều có quyền export dữ liệu | Rò dữ liệu trên diện rộng | Export chỉ cấp cho vai trò và dữ liệu cần thiết |
-| Nhân viên Mover giữ role cũ | Tích lũy đặc quyền | Tính lại và gỡ quyền không còn căn cứ |
-| Mọi service account dùng quyền admin | Lan truyền đặc quyền khi secret lộ | Chia scope theo workload và tài nguyên |
-| Quyền khẩn cấp tồn tại vĩnh viễn | Lạm dụng quyền đặc biệt | Quyền có thời hạn, phê duyệt và giám sát |
-| Người đã nghỉ vẫn còn phiên SaaS | Truy cập tồn dư sau Leaver | Chặn phiên, token và entitlement tại đích |
-| Role chung cho nhiều partner | Truy cập xuyên tenant | Cô lập tenant, hợp đồng, dự án theo ABAC |
+| Every employee has data export permissions | Widespread data leakage | Export is granted only to roles and data that require it |
+| Mover employees retain old roles | Privilege accumulation | Recompute and remove permissions that no longer have justification |
+| All service accounts use admin permissions | Privilege propagation if a secret is exposed | Partition scopes by workload and resource |
+| Emergency privileges persist permanently | Abuse of special privileges | Time-bound, approved, and monitored privileges |
+| Departed users still have active SaaS sessions | Residual access after Leaver | Block sessions, tokens, and entitlements at the target |
+| Shared role across multiple partners | Cross-tenant access | Isolate tenants, contracts, and projects using ABAC |
 
-Least privilege giảm **attack surface** và **blast radius**: kẻ tấn công lấy được một credential không mặc nhiên có thể thực hiện mọi hành động.
+Least privilege reduces the **attack surface** and **blast radius**: an attacker who obtains a credential cannot automatically perform every action.
 
-Tuy nhiên, chỉ cấp ít quyền không tự bảo đảm an toàn. Hệ thống còn cần xác thực mạnh, vá lỗi, bảo vệ dữ liệu, kiểm tra authorization và giám sát hoạt động bất thường.
+However, granting minimal permissions alone does not guarantee security. Systems still require strong authentication, patching, data protection, authorization checks, and monitoring for anomalous activity.
 
-## 2. Quyền tối thiểu là tối thiểu theo những chiều nào?
+## 2. Along which dimensions is least privilege "least"?
 
-Một quyền hợp lệ cần được giới hạn ít nhất theo:
+A valid permission should be constrained at least along:
 
-1. **Chủ thể:** ai hoặc workload nào được cấp quyền?
-2. **Hành động:** đọc, tạo, cập nhật, phê duyệt, xuất hay xóa?
-3. **Tài nguyên:** dự án, bảng dữ liệu, thư mục, API, tenant nào?
-4. **Ngữ cảnh:** môi trường production hay staging, thiết bị và phiên nào?
-5. **Thời gian:** từ khi nào, đến khi nào và có cần xác thực lại không?
-6. **Mục đích và quan hệ:** công việc, hợp đồng hoặc trách nhiệm nào làm căn cứ?
-7. **Đường thực thi:** quyền được áp dụng qua role, group, ACL, token hay API key nào?
+1. **Principal:** who or which workload is granted the permission?
+2. **Action:** read, create, update, approve, export, or delete?
+3. **Resource:** which project, database table, folder, API, or tenant?
+4. **Context:** production or staging environment, which device and session?
+5. **Time:** from when, until when, and is re-authentication required?
+6. **Purpose and relationship:** which job, contract, or responsibility serves as justification?
+7. **Enforcement path:** through which role, group, ACL, token, or API key is the permission applied?
 
-Ví dụ `orders:read` có thể là phạm vi OAuth hợp lệ, nhưng **không đủ** nếu API không giới hạn đơn hàng theo owner hoặc tenant. Ngược lại, chỉ kiểm tra cùng tenant vẫn chưa đủ để cho phép thao tác `delete` khi người dùng chỉ cần đọc.
+For example, `orders:read` may be a valid OAuth scope, but **not sufficient** if the API does not restrict orders by owner or tenant. Conversely, checking only the same tenant is not enough to allow a `delete` operation when the user only needs to read.
 
-## 3. Phân biệt least privilege với những nguyên tắc gần gũi
+## 3. Distinguishing least privilege from closely related principles
 
-| Nguyên tắc | Nội dung | Quan hệ với least privilege |
+| Principle | Content | Relationship to least privilege |
 | --- | --- | --- |
-| **Need to know** | Chỉ xem thông tin cần biết | Tập trung vào dữ liệu, là một ứng dụng cụ thể |
-| **Deny by default** | Không có căn cứ cho phép thì từ chối | Cơ chế thực thi bảo vệ quyền tối thiểu |
-| **Separation of Duties (SoD)** | Phân tách các nhiệm vụ xung đột | Ngăn tập hợp quyền nguy hiểm dù từng quyền có lý do |
-| **Just-in-Time (JIT)** | Chỉ kích hoạt quyền khi cần, trong thời hạn ngắn | Giảm thời gian tồn tại của đặc quyền |
-| **Zero Trust** | Không mặc định tin cậy theo vị trí mạng | Phối hợp xác minh liên tục và quyền tối thiểu |
-| **Defense in depth** | Nhiều lớp bảo vệ độc lập | Quyền tối thiểu là một lớp quan trọng |
+| **Need to know** | View only information that is needed to know | Focuses on data; is a specific application |
+| **Deny by default** | Deny unless there is a valid basis to permit | Enforcement mechanism protecting least privilege |
+| **Separation of Duties (SoD)** | Separate conflicting duties | Prevents dangerous permission combinations even when each permission is justified |
+| **Just-in-Time (JIT)** | Activate permissions only when needed, for a short duration | Reduces the lifetime of privileges |
+| **Zero Trust** | Do not implicitly trust by network location | Combines continuous verification and least privilege |
+| **Defense in depth** | Multiple independent layers of protection | Least privilege is one important layer |
 
-Ví dụ một người có thể thực sự cần cả quyền tạo và duyệt hóa đơn trong hai nhiệm vụ khác nhau, nhưng chính sách **SoD** vẫn có thể cấm họ tự duyệt hóa đơn do mình tạo. Do đó least privilege và SoD phải được đánh giá cùng nhau, không thay thế lẫn nhau.
+For example, one person might genuinely need both invoice creation and invoice approval permissions in two different duties, yet an **SoD** policy can still forbid them from self-approving an invoice they created. Therefore, least privilege and SoD must be evaluated together, not as replacements for each other.
 
-## 4. Least privilege trong các mô hình authorization
+## 4. Least privilege across authorization models
 
-**RBAC (Role-Based Access Control)** gói permission thành role để cấp theo trách nhiệm. Một role chuẩn cần tập quyền vừa đủ, owner rõ và khả năng rà soát.
+**RBAC (Role-Based Access Control)** bundles permissions into roles assigned by responsibility. A sound role requires a just-enough permission set, a clear owner, and reviewability.
 
-**ABAC (Attribute-Based Access Control)** giới hạn quyền theo thuộc tính của chủ thể, tài nguyên, hành động và môi trường. Nó giúp tránh tạo vô số role cho từng dự án, tenant hay khu vực.
+**ABAC (Attribute-Based Access Control)** restricts permissions based on attributes of the principal, resource, action, and environment. It avoids creating countless roles for each project, tenant, or region.
 
-**PBAC (Policy-Based Access Control)** tổ chức các quy tắc cho phép/từ chối thành policy có thể quản trị, kiểm thử và thực thi nhất quán.
+**PBAC (Policy-Based Access Control)** organizes allow/deny rules into policies that can be governed, tested, and enforced consistently.
 
-**ACL hoặc quyền trực tiếp** có thể vẫn cần cho một tài nguyên cụ thể, nhưng phải được đưa vào kiểm toán vì dễ bị bỏ sót khi chỉ kiểm tra nhóm trung tâm.
+**ACLs or direct permissions** may still be needed for a specific resource, but must be included in audits because they are easily missed when checking only central groups.
 
-Ví dụ chính sách giả mã kết hợp RBAC và ABAC:
+Example pseudocode policy combining RBAC and ABAC:
 
 ```text
 PERMIT read_customer_ticket IF
@@ -71,175 +71,175 @@ PERMIT read_customer_ticket IF
 ELSE DENY
 ```
 
-Đây không phải cú pháp của một sản phẩm IAM cụ thể. Thông tin về role, tenant, nhóm và trạng thái JML phải được kiểm chứng từ nguồn đáng tin, không nhận trực tiếp từ trường do người dùng tự gửi.
+This is not the syntax of a specific IAM product. Information about roles, tenants, groups, and JML status must be verified from a trusted source, not accepted directly from fields submitted by the user.
 
-## 5. Least privilege không chỉ là gán role
+## 5. Least privilege is not just assigning roles
 
 ```mermaid
 flowchart TD
-    A[HRIS / hợp đồng / workload registry] --> B[IAM/IGA xác định quyền cần thiết]
-    B --> C[Policy RBAC/ABAC + phê duyệt]
-    C --> D[Provision qua AD/IdP/SCIM/connector]
-    D --> E[Entitlement thực tế tại ứng dụng/API]
-    E --> F[PEP kiểm tra hành động và tài nguyên]
-    F --> G{Quyền đúng phạm vi?}
-    G -->|Có| H[Cho phép thao tác và ghi audit]
-    G -->|Không| I[Từ chối và ghi audit]
-    E --> J[Reconciliation và access review]
+    A[HRIS / contracts / workload registry] --> B[IAM/IGA determines required permissions]
+    B --> C[RBAC/ABAC policy + approvals]
+    C --> D[Provision via AD/IdP/SCIM/connector]
+    D --> E[Actual entitlements at application/API]
+    E --> F[PEP checks action and resource]
+    F --> G{Permission within scope?}
+    G -->|Yes| H[Allow operation and log audit]
+    G -->|No| I[Deny and log audit]
+    E --> J[Reconciliation and access review]
     J --> B
 ```
 
-**Gán role đúng trong IAM nhưng chưa cập nhật tại ứng dụng** có thể làm người dùng thiếu quyền. Ngược lại, gỡ nhóm IdP nhưng ứng dụng còn một role cục bộ có thể làm người đã Mover hoặc Leaver tiếp tục truy cập.
+**Assigning the right role in IAM without updating it at the application** can leave users under-privileged. Conversely, removing an IdP group while the application still retains a local role can allow a Mover or Leaver to continue accessing the system.
 
-Bởi vậy phải quan sát **effective entitlement** tại nơi tài nguyên thực sự được bảo vệ, không chỉ tin vào trạng thái dự kiến của workflow.
+Therefore, **effective entitlements** must be observed where resources are actually protected, rather than trusting only the intended state of a workflow.
 
-## 6. Xác định tập quyền cần thiết
+## 6. Determining the required permission set
 
-Trước khi cấp quyền, cần trả lời:
+Before granting a permission, answer:
 
-- Nhiệm vụ nào đòi hỏi quyền này?
-- Chủ thể cần **xem**, **chỉnh sửa**, **phê duyệt** hay **quản trị**?
-- Phạm vi dữ liệu là một bản ghi, một dự án, một tenant hay toàn bộ hệ thống?
-- Quyền có thể cấp dưới dạng role ít đặc quyền hơn không?
-- Có cần phê duyệt của data owner/application owner không?
-- Quyền bắt đầu và kết thúc vào thời điểm nào?
-- Có xảy ra xung đột nhiệm vụ với role hiện có không?
-- Có đường truy cập khác qua nhóm lồng nhau, tài khoản phụ hoặc token không?
+- Which task requires this permission?
+- Does the principal need to **view**, **edit**, **approve**, or **administer**?
+- Is the data scope one record, one project, one tenant, or the entire system?
+- Can the permission be granted via a less privileged role?
+- Is approval from the data owner/application owner required?
+- When does the permission start and end?
+- Does a separation of duties conflict occur with existing roles?
+- Are there alternative access paths via nested groups, secondary accounts, or tokens?
 
-Ví dụ trong hệ thống CRM:
+Example in a CRM system:
 
-| Nhu cầu công việc | Quyền nên xem xét | Quyền không nên mặc định cấp |
+| Business need | Permissions to consider | Permissions that should not be granted by default |
 | --- | --- | --- |
-| Xử lý ticket được giao | `ticket.read`, `ticket.comment` trong team | `crm.admin`, `customer.export_all` |
-| Quản lý lịch trực | `schedule.update` cho nhóm được giao | Quản lý mọi account toàn công ty |
-| Phê duyệt giảm giá | `discount.approve` trong hạn mức | Thay đổi cấu hình hạn mức |
-| Xem báo cáo tổng hợp | `report.read` cho tập dữ liệu hợp lệ | Truy xuất trường PII không cần thiết |
+| Handle assigned tickets | `ticket.read`, `ticket.comment` within team | `crm.admin`, `customer.export_all` |
+| Manage on-call schedule | `schedule.update` for assigned group | Manage all company-wide accounts |
+| Approve discounts | `discount.approve` within limit | Modify limit configuration |
+| View summary reports | `report.read` for valid dataset | Retrieve unnecessary PII fields |
 
-Quyền phải phù hợp **công việc thực tế**, không chỉ tên chức danh. Hai người cùng chức danh có thể có dự án và trách nhiệm khác nhau.
+Permissions must match **actual job duties**, not merely job titles. Two people with the same job title may have different projects and responsibilities.
 
-## 7. Joiner: cấp ít nhất nhưng không cấp thiếu
+## 7. Joiner: grant the minimum without under-provisioning
 
-Joiner là điểm bắt đầu của vòng đời quyền. Một người mới cần đủ quyền thực hiện công việc nhưng không nhận đặc quyền vượt quá nhiệm vụ.
+Joiner is the starting point of the permission lifecycle. A new hire needs enough permissions to perform their job without receiving privileges beyond their duties.
 
-Quy trình mẫu:
+Sample workflow:
 
-1. HRIS hoặc nguồn quan hệ xác nhận identity, bộ phận, người quản lý và ngày hiệu lực.
-2. IAM xác minh và liên kết đúng identity với account đích.
-3. RBAC tính **birthright access** tối thiểu cho vị trí.
-4. ABAC giới hạn tenant, dự án, vùng dữ liệu và thời gian.
-5. Quyền nhạy cảm đi qua owner và phê duyệt riêng.
-6. SCIM/connector tạo account và đồng bộ role/group theo hỗ trợ.
-7. IdP/SSO và MFA bảo đảm đăng nhập phù hợp mức rủi ro.
-8. IAM đọc lại quyền tại ứng dụng, kiểm thử Permit/Deny và ghi audit.
+1. HRIS or the engagement source confirms identity, department, manager, and effective date.
+2. IAM verifies and links the right identity to the target account.
+3. RBAC calculates minimal **birthright access** for the position.
+4. ABAC restricts tenant, project, data region, and time.
+5. Sensitive permissions go through owners and separate approvals.
+6. SCIM/connectors create the account and synchronize roles/groups as supported.
+7. IdP/SSO and MFA ensure sign-in matches the risk level.
+8. IAM reads back permissions at the application, tests Permit/Deny, and logs audit records.
 
-**Chuẩn bị account trước ngày làm việc không đồng nghĩa cho phép sử dụng trước thời điểm bắt đầu.** Nếu ngày hiệu lực chưa đến, ứng dụng phải kiểm soát trạng thái và policy tương ứng.
+**Preparing an account before the start date does not mean allowing use before the start time.** If the effective date has not arrived, the application must enforce the corresponding status and policy.
 
-Cấp quá ít quyền đến mức cản trở công việc thường khiến người dùng tìm cách chia sẻ tài khoản hoặc dùng credential không quản lý. Vì vậy least privilege là **vừa đủ và có cơ chế yêu cầu bổ sung rõ ràng**, không phải từ chối mọi nhu cầu hợp lệ.
+Granting so few permissions that work is blocked often drives users to share accounts or use unmanaged credentials. Therefore, least privilege means **just enough with a clear mechanism to request additions**, not denying every legitimate need.
 
-## 8. Mover: giảm quyền cũ, không chỉ cộng quyền mới
+## 8. Mover: remove old permissions, not just add new ones
 
-Mover xảy ra khi nhân viên chuyển bộ phận, dự án, chức vụ hoặc thay đổi phạm vi trách nhiệm. Rủi ro điển hình là **privilege accumulation**: quyền mới được thêm vào trong khi quyền cũ không bị gỡ.
+Mover occurs when an employee changes department, project, job role, or scope of responsibility. A typical risk is **privilege accumulation**: new permissions are added while old permissions are not removed.
 
-| Trước Mover | Sau Mover mong muốn | Sai lệch cần phát hiện |
+| Before Mover | Desired after Mover | Drift to detect |
 | --- | --- | --- |
-| `invoice-approver` | `analytics-reader` | ERP còn role duyệt hóa đơn |
-| Quyền dự án A | Quyền dự án B | ACL dự án A tồn dư |
-| Quyền quản trị hạ tầng | Vai trò không quản trị | Token hoặc tài khoản admin phụ vẫn hoạt động |
-| Scope toàn khu vực | Chỉ scope một chi nhánh | API tiếp tục chấp nhận phạm vi cũ |
+| `invoice-approver` | `analytics-reader` | ERP still retains invoice approval role |
+| Project A permissions | Project B permissions | Residual Project A ACLs |
+| Infrastructure admin permissions | Non-admin role | Secondary admin token or account still active |
+| Region-wide scope | Single-branch scope | API continues accepting old scope |
 
-Một quy trình đúng cần tính lại **desired entitlements**, so với **observed entitlements** và xử lý cả chiều cấp thiếu lẫn thu hồi thừa.
+A proper workflow must recompute **desired entitlements**, compare them against **observed entitlements**, and handle both under-provisioning and over-provisioning.
 
-Khi cần bàn giao, quyền ngoại lệ có thể được duy trì **có thời hạn, owner, lý do và giám sát**. Không để ngoại lệ bàn giao thành một quyền vĩnh viễn không được tái đánh giá.
+When a handover is needed, exception permissions may be maintained **with a time limit, owner, reason, and monitoring**. Do not let handover exceptions become permanent permissions that are never re-evaluated.
 
-## 9. Leaver: quyền tối thiểu trở về không còn quyền công việc
+## 9. Leaver: least privilege becomes zero remaining work access
 
-Khi quan hệ lao động/hợp đồng kết thúc, tập quyền nghiệp vụ của người đã nghỉ thường phải bị thu hồi theo chính sách. Nhưng **disable account ở IdP chưa bảo đảm mọi session và token đã mất hiệu lực**.
+When an employment/contract relationship ends, the departed person's business permission set must generally be revoked per policy. However, **disabling the account at the IdP does not guarantee that all sessions and tokens have been invalidated**.
 
-| Đường truy cập | Hành động Leaver | Bằng chứng |
+| Access path | Leaver action | Evidence |
 | --- | --- | --- |
-| Account IdP/directory | Disable và ngăn xác thực mới | Không thể đăng nhập lại |
-| SaaS/application | SCIM/connector/API deprovision account và role | Readback account/entitlement |
-| Session/SSO | Thu hồi hoặc chặn phiên tại ứng dụng | Session cũ không thực hiện quyền |
-| Access/refresh token | Thu hồi khi hỗ trợ, kiểm soát TTL và trạng thái | API từ chối truy cập trái policy |
-| ACL/group cục bộ | Gỡ quyền trực tiếp, nhóm lồng nhau | Không còn effective permission |
-| API key/credential phụ | Thu hồi hoặc xoay nếu liên quan | Không còn đường truy cập độc lập |
+| IdP/directory account | Disable and prevent new authentication | Cannot sign in again |
+| SaaS/application | SCIM/connector/API deprovision account and roles | Account/entitlement readback |
+| Session/SSO | Revoke or block sessions at the application | Old session cannot exercise permissions |
+| Access/refresh token | Revoke where supported; control TTL and state | API denies access violating policy |
+| Local ACL/group | Remove direct permissions and nested groups | No effective permissions remain |
+| API key/secondary credential | Revoke or rotate if associated | No independent access path remains |
 
-Một JWT tự chứa có thể còn được API chấp nhận đến khi hết hạn nếu không có kiểm tra trạng thái hiện hành hoặc cơ chế revoke tương ứng. **Leaver chỉ hoàn tất về mặt truy cập khi những đường truy cập liên quan đã được xử lý và kiểm chứng**.
+A self-contained JWT may still be accepted by an API until expiration if there is no current-state check or corresponding revocation mechanism. **Leaver is complete from an access perspective only when the relevant access paths have been handled and verified**.
 
-Giữ hồ sơ người dùng cho mục đích kiểm toán không có nghĩa duy trì quyền đăng nhập hay quyền truy cập tài nguyên.
+Retaining a user record for audit purposes does not mean retaining sign-in rights or resource access permissions.
 
-## 10. IdP, SSO và SCIM phục vụ least privilege thế nào?
+## 10. How do IdP, SSO, and SCIM serve least privilege?
 
-| Thành phần | Đóng góp | Giới hạn |
+| Component | Contribution | Limitation |
 | --- | --- | --- |
-| **IdP** | Xác thực, MFA, quản lý một phần trạng thái account/group | Không tự quyết định mọi permission ứng dụng |
-| **SSO/OIDC/SAML** | Liên kết xác thực giữa IdP và RP/SP | Không tự thu hồi mọi app session |
-| **SCIM** | Tạo/cập nhật/disable user và group | Không phải giao thức thực thi authorization tại API |
-| **RBAC** | Gói permission thành role theo công việc | Role quá rộng gây overprivilege |
-| **ABAC/PBAC** | Giới hạn truy cập theo tài nguyên/ngữ cảnh/policy | Cần nguồn thuộc tính tin cậy và PEP |
-| **IGA/JML** | Phê duyệt, cấp/gỡ quyền theo quan hệ | Cần readback để chứng minh đích đã áp dụng |
-| **Audit/reconciliation** | Theo dõi thay đổi và quyền tồn dư | Không thay thế việc chặn request |
+| **IdP** | Authentication, MFA, partial management of account/group state | Does not autonomously decide all application permissions |
+| **SSO/OIDC/SAML** | Federates authentication between IdP and RP/SP | Does not automatically revoke all app sessions |
+| **SCIM** | Create/update/disable users and groups | Not an API authorization enforcement protocol |
+| **RBAC** | Bundles permissions into job roles | Overly broad roles cause overprivilege |
+| **ABAC/PBAC** | Restricts access by resource/context/policy | Requires trusted attribute sources and PEP |
+| **IGA/JML** | Approvals and granting/removing permissions by relationship | Requires readback to prove the target applied changes |
+| **Audit/reconciliation** | Tracks changes and residual permissions | Does not replace blocking requests |
 
-**ID token OIDC** chứng minh thông tin xác thực cho RP; **access token** dành cho resource server theo audience/scope phù hợp. API không được chấp nhận ID token làm credential truy cập tùy ý. Scope OAuth là một lớp giới hạn nhưng **không thay thế kiểm tra quyền theo từng tài nguyên**.
+An **OIDC ID token** proves authentication information to the RP; an **access token** is intended for the resource server with appropriate audience/scope. APIs must not accept ID tokens as arbitrary access credentials. OAuth scopes are one layer of restriction, but **do not replace per-resource permission checks**.
 
-## 11. Least privilege với tài khoản dịch vụ và workload
+## 11. Least privilege for service accounts and workloads
 
-Workload thường chạy liên tục hoặc theo lịch và ít có khả năng tương tác xác thực như con người. Vì vậy credential quá mạnh hoặc tồn tại lâu có thể tạo rủi ro lớn.
+Workloads typically run continuously or on a schedule and rarely have interactive human authentication. Therefore, overly powerful or long-lived credentials can create major risk.
 
-Các kiểm soát cần có:
+Required controls:
 
-- **Identity riêng cho từng workload hoặc nhóm workload có ranh giới rõ**, tránh dùng chung account admin.
-- **Scope API tối thiểu**: read-only nếu chỉ đọc; chỉ một bucket, queue, namespace hoặc database schema khi đủ.
-- **Credential ngắn hạn/managed identity** khi có thể; quản lý secret và rotation.
-- **Ràng buộc audience, issuer, môi trường** để token staging không gọi API production.
-- **Không dùng token nhân viên** làm credential lâu dài của job.
-- **Owner rõ ràng** và quy trình bàn giao khi người quản lý workload Mover/Leaver.
-- **Audit theo service identity** và tách khỏi hành động quản trị do con người thực hiện.
+- **Dedicated identity per workload or clearly bounded workload group**, avoiding shared admin accounts.
+- **Minimal API scopes**: read-only if only reading; a single bucket, queue, namespace, or database schema when sufficient.
+- **Short-lived credentials/managed identities** whenever possible; manage secrets and rotation.
+- **Bind audience, issuer, and environment** so staging tokens cannot call production APIs.
+- **Do not use employee tokens** as long-lived job credentials.
+- **Clear owner** and handover process when the workload maintainer experiences Mover/Leaver.
+- **Audit by service identity** and separate it from human administrative actions.
 
-Ví dụ job báo cáo cần `reports.read` trên dữ liệu tổng hợp. Không cấp `database.owner` hoặc quyền xóa bảng để “tránh lỗi permission”. Nếu quyền tối thiểu chưa đủ, xác định thao tác thực tế còn thiếu rồi sửa chính sách có kiểm soát.
+For example, a reporting job needs `reports.read` on aggregated data. Do not grant `database.owner` or table-drop permissions to "avoid permission errors." If minimal permissions are insufficient, identify the specific missing operation and update policy in a controlled way.
 
-**Service account không tự bị xóa khi kỹ sư tạo ra nó nghỉ việc**. Phải kiểm tra phụ thuộc, chuyển owner, thu hồi quyền cá nhân đối với secret/CI-CD và điều chỉnh quyền workload theo nhu cầu tiếp tục vận hành.
+**A service account is not automatically deleted when the engineer who created it leaves.** Dependencies must be checked, ownership transferred, personal access to secrets/CI-CD revoked, and workload permissions adjusted to ongoing operational needs.
 
-## 12. Tài khoản đặc quyền và Just-in-Time Access
+## 12. Privileged accounts and Just-in-Time Access
 
-Quyền quản trị hệ thống, tạo tài khoản, thay đổi chính sách hoặc truy cập dữ liệu nhạy cảm cần kiểm soát chặt hơn quyền thường.
+Permissions to administer systems, create accounts, change policies, or access sensitive data require tighter controls than standard permissions.
 
-**Privileged Access Management (PAM)** và **Just-in-Time (JIT)** cho phép người đủ điều kiện kích hoạt đặc quyền trong thời hạn, có lý do/phê duyệt và kiểm toán.
+**Privileged Access Management (PAM)** and **Just-in-Time (JIT)** allow eligible users to activate privileges for a bounded time, with justification/approval and auditing.
 
-Quy trình minh họa:
+Illustrative flow:
 
 ```mermaid
 flowchart TD
-    A[Người dùng yêu cầu quyền đặc biệt] --> B[Kiểm tra eligibility và SoD]
-    B --> C{Phê duyệt hợp lệ?}
-    C -->|Không| D[Từ chối, ghi audit]
-    C -->|Có| E[Step-up MFA nếu yêu cầu]
-    E --> F[Kích hoạt role giới hạn scope và thời hạn]
-    F --> G[Thực hiện công việc, ghi audit]
-    G --> H[Hết hạn / hoàn tất]
-    H --> I[Thu hồi role, session/token liên quan]
-    I --> J[Readback và kiểm tra quyền thực tế]
+    A[User requests privileged access] --> B[Check eligibility and SoD]
+    B --> C{Valid approval?}
+    C -->|No| D[Deny, log audit]
+    C -->|Yes| E[Step-up MFA if required]
+    E --> F[Activate role with limited scope and duration]
+    F --> G[Perform work, log audit]
+    G --> H[Expired / completed]
+    H --> I[Revoke role and related sessions/tokens]
+    I --> J[Readback and verify effective permissions]
 ```
 
-**MFA không tự cấp đặc quyền**. Một người xác thực rất mạnh vẫn phải có căn cứ và phê duyệt để dùng role `production-admin`.
+**MFA does not automatically grant privileges.** Someone who authenticates very strongly still needs justification and approval to use the `production-admin` role.
 
-Thời hạn JIT phải được thực thi ở hệ thống đích hoặc qua cơ chế kiểm soát phiên/token phù hợp. **Chỉ xóa quyền trong giao diện IAM trong khi API vẫn chấp nhận session cũ** chưa đáp ứng yêu cầu quyền tối thiểu theo thời gian.
+JIT duration must be enforced at the target system or via an appropriate session/token control mechanism. **Deleting a permission only in the IAM UI while the API still accepts an old session** does not satisfy time-bound least privilege.
 
-## 13. Separation of Duties và quyền tối thiểu
+## 13. Separation of Duties and least privilege
 
-**Separation of Duties (SoD)** hạn chế việc một chủ thể có tập quyền xung đột, ví dụ vừa tạo vừa phê duyệt cùng một khoản thanh toán.
+**Separation of Duties (SoD)** restricts a principal from holding conflicting permission sets, such as both creating and approving the same payment.
 
-- **Static SoD:** không cho gán đồng thời hai role xung đột.
-- **Dynamic SoD:** hạn chế kích hoạt cùng lúc các role trong ngữ cảnh theo chính sách.
-- **Transaction-level SoD:** không cho tự phê duyệt tài nguyên do chính mình tạo.
+- **Static SoD:** prohibits assigning two conflicting roles simultaneously.
+- **Dynamic SoD:** restricts activating conflicting roles simultaneously in context per policy.
+- **Transaction-level SoD:** prohibits self-approving a resource one created.
 
-Một người có thể được giao nhiều trách nhiệm hợp lệ, nhưng tổ chức vẫn cần phân tách những bước kiểm soát quan trọng. Nếu có ngoại lệ khẩn cấp, cần phê duyệt độc lập, giới hạn thời gian, theo dõi và đối soát sau sự kiện.
+One person may be assigned multiple legitimate responsibilities, yet the organization still needs to separate critical control steps. If an emergency exception occurs, independent approval, time limits, monitoring, and post-event reconciliation are required.
 
-## 14. Quyền tối thiểu trong hệ thống đa tenant và đối tác
+## 14. Least privilege in multi-tenant and partner systems
 
-Một đối tác B2B đăng nhập thành công qua IdP riêng vẫn không được tự động có quyền trên mọi dữ liệu của doanh nghiệp cung cấp.
+A B2B partner who signs in successfully via their own IdP must still not automatically have permissions over all data of the providing enterprise.
 
-Ví dụ chính sách:
+Example policy:
 
 ```text
 PERMIT read_order IF
@@ -250,127 +250,127 @@ PERMIT read_order IF
 ELSE DENY
 ```
 
-Đây là giả mã. Các trường `partner_id` và `contract_id` phải lấy từ nguồn đã xác minh và dữ liệu tài nguyên tại server. **Không dùng IP, email hoặc group claim không được kiểm soát làm bằng chứng duy nhất về tenant và quyền**.
+This is pseudocode. The `partner_id` and `contract_id` fields must come from verified sources and server-side resource data. **Do not use IPs, emails, or uncontrolled group claims as sole proof of tenant and permissions.**
 
-Khi hợp đồng hết hạn, đơn vị sở hữu ứng dụng phải chủ động thu hồi quyền B2B, kể cả khi IdP của partner vẫn cho người dùng đăng nhập.
+When a contract expires, the application owner must proactively revoke B2B permissions, even if the partner's IdP still allows the user to sign in.
 
-## 15. Rủi ro thường gặp khi triển khai
+## 15. Common implementation risks
 
-| Sai lầm | Hậu quả | Khắc phục |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Dùng role `admin` để xử lý lỗi thiếu quyền | Tăng blast radius | Xác định permission thật sự cần |
-| Gán role theo department mà không xét tài nguyên | Truy cập quá phạm vi | RBAC kết hợp ABAC |
-| Chỉ ẩn nút chức năng ở UI | API vẫn bị gọi trái phép | Enforcement tại backend |
-| Chỉ dựa vào scope OAuth | BOLA/IDOR theo object | Kiểm tra owner/tenant/resource |
-| Quyền cũ sau Mover không bị thu hồi | Privilege creep | Recompute và reconcile |
-| Chỉ disable IdP khi Leaver | Phiên/role ứng dụng tồn dư | Thu hồi ở RP/API và kiểm chứng |
-| Nhóm lồng nhau không được kiểm tra | Bỏ sót quyền hiệu lực | Tính effective permissions |
-| Token/secret tồn tại quá lâu | Credential bị lộ vẫn dùng được | Hạn ngắn, rotation, revoke khi khả thi |
-| Quyền JIT không hết hạn ở ứng dụng | Đặc quyền thành vĩnh viễn | Thực thi expiry và readback |
-| Owner của entitlement không rõ | Không ai rà soát | Bổ sung role/application owner |
+| Using the `admin` role to fix permission errors | Increases blast radius | Identify the actually needed permission |
+| Assigning roles by department without checking resources | Over-scoped access | Combine RBAC with ABAC |
+| Hiding action buttons only in the UI | APIs can still be called unauthorized | Enforcement at backend |
+| Relying solely on OAuth scopes | Object-level BOLA/IDOR | Check owner/tenant/resource |
+| Old permissions after Mover not revoked | Privilege creep | Recompute and reconcile |
+| Disabling only IdP on Leaver | Residual app sessions/roles | Revoke at RP/API and verify |
+| Nested groups not inspected | Missed effective permissions | Compute effective permissions |
+| Long-lived tokens/secrets | Exposed credentials remain usable | Short TTL, rotation, revoke when feasible |
+| JIT permissions do not expire in the app | Privileges become permanent | Enforce expiry and readback |
+| Unclear entitlement owner | Nobody reviews | Add role/application owners |
 
-Một lỗi phổ biến là áp dụng least privilege **chỉ tại thời điểm cấp quyền**. Nguyên tắc này cần được duy trì liên tục vì công việc, tài nguyên, quan hệ lao động và mức rủi ro đều thay đổi.
+A common mistake is applying least privilege **only at grant time**. This principle must be maintained continuously because duties, resources, employment relationships, and risk levels all change.
 
-## 16. Phân quyền theo đối tượng: ngăn BOLA/IDOR
+## 16. Object-level authorization: preventing BOLA/IDOR
 
-Giả sử API:
+Suppose an API:
 
 ```http
 GET /api/customer-tickets/T-1002
 Authorization: Bearer <access-token>
 ```
 
-Kiểm tra token có scope `tickets:read` là cần thiết nhưng chưa đủ. API còn phải hỏi: **T-1002 có thuộc tenant, dự án và phạm vi phân công của subject hay không?**
+Checking that the token has the `tickets:read` scope is necessary but insufficient. The API must also ask: **Does T-1002 belong to the subject's tenant, project, and assigned scope?**
 
-Nếu người dùng đổi ID từ `T-1002` sang `T-1003` và API trả ticket của bộ phận khác, ứng dụng có thể mắc lỗi **Broken Object Level Authorization (BOLA/IDOR)**.
+If a user changes the ID from `T-1002` to `T-1003` and the API returns another department's ticket, the application may suffer from **Broken Object Level Authorization (BOLA/IDOR)**.
 
-Phòng tránh:
+Prevention:
 
-1. Xác thực access token đúng issuer, audience và các điều kiện cần thiết.
-2. Xác định subject từ nguồn tin cậy.
-3. Tải thuộc tính owner/tenant của resource từ server.
-4. Đánh giá hành động `read` với đúng tài nguyên.
-5. Từ chối nếu không có permission hoặc thuộc tính cần thiết.
-6. Áp dụng tương tự cho truy vấn danh sách, export và cập nhật trường nhạy cảm.
+1. Validate the access token's issuer, audience, and required conditions.
+2. Resolve the subject from a trusted source.
+3. Load resource owner/tenant attributes from the server.
+4. Evaluate the `read` action against that exact resource.
+5. Deny if required permissions or attributes are missing.
+6. Apply the same checks to list queries, exports, and sensitive field updates.
 
-**Role tối thiểu nhưng resource check thiếu vẫn có thể gây rò dữ liệu lớn**. Cần kiểm tra ở điểm thực thi mỗi request, không chỉ ở trang giao diện trước đó.
+**Minimal roles without resource checks can still cause major data leaks.** Checks must happen at the enforcement point on every request, not only on a preceding UI page.
 
-## 17. Account reconciliation và access review
+## 17. Account reconciliation and access review
 
-Least privilege cần bằng chứng từ hệ thống đang lưu và thực thi quyền.
+Least privilege requires evidence from the systems that store and enforce permissions.
 
 ```text
 desired_entitlements =
-    quyền hợp lệ theo JML + role + phê duyệt + ngoại lệ còn hạn
+    valid permissions per JML + roles + approvals + unexpired exceptions
 
 observed_entitlements =
-    role + group + ACL + quyền cục bộ quan sát tại hệ thống đích
+    roles + groups + ACLs + local permissions observed at target system
 
 missing = desired_entitlements - observed_entitlements
 excess  = observed_entitlements - desired_entitlements
 ```
 
-Đây là mô hình logic. Trong triển khai cần xử lý role kế thừa, nhóm lồng nhau, quyền trực tiếp, account phụ, session và token. Những trường hợp `excess` có thể là quyền dư thực sự hoặc ngoại lệ hợp lệ chưa được ghi nhận; phải có quy trình điều tra và phê duyệt.
+This is a logical model. In practice, implementations must account for inherited roles, nested groups, direct permissions, secondary accounts, sessions, and tokens. `excess` cases may be truly excess permissions or valid unrecorded exceptions; an investigation and approval process is required.
 
-Quy trình đóng vòng:
+Closed-loop workflow:
 
-1. Nhận sự kiện JML hoặc chu kỳ access review.
-2. Tính desired state từ nguồn có thẩm quyền.
-3. Đọc observed state tại IdP/AD và từng ứng dụng.
-4. Phân loại thiếu quyền, dư quyền và ngoại lệ.
-5. Thực hiện provision/deprovision theo kiểm soát.
-6. Đọc lại trạng thái và thử hành động Permit/Deny.
-7. Lưu audit, mở cảnh báo nếu quyền nhạy cảm chưa mất hiệu lực.
+1. Receive a JML event or access review cycle.
+2. Compute desired state from authoritative sources.
+3. Read observed state at IdP/AD and each application.
+4. Classify missing permissions, excess permissions, and exceptions.
+5. Execute controlled provisioning/deprovisioning.
+6. Read back state and test Permit/Deny actions.
+7. Store audit logs and raise alerts if sensitive permissions remain active.
 
-**Không kết luận thành công chỉ vì connector trả HTTP 200**. Ứng dụng có thể vẫn lưu role cục bộ hoặc session cũ; cần xác minh trạng thái quyền thực tế.
+**Do not conclude success just because a connector returns HTTP 200.** The application may still retain local roles or old sessions; actual permission state must be verified.
 
-## 18. Đo lường hiệu quả và audit
+## 18. Measuring effectiveness and auditing
 
-Những chỉ số hữu ích:
+Useful metrics:
 
-- **Excess entitlement count:** số quyền quan sát được ngoài desired state.
-- **Privileged account coverage:** tỷ lệ account đặc quyền có owner, MFA và chính sách kiểm soát.
-- **Mover residual access:** số quyền của vai trò cũ chưa bị thu hồi.
-- **Leaver time to deny:** thời gian từ sự kiện chấm dứt đến khi truy cập thực tế bị từ chối.
-- **JIT privilege duration:** thời gian đặc quyền được kích hoạt.
-- **Orphaned identity/entitlement rate:** account hoặc quyền không có chủ thể/owner hợp lệ.
-- **Access review completion:** tỷ lệ quyền được xác nhận hoặc thu hồi đúng hạn.
-- **Cross-tenant negative test coverage:** độ bao phủ kiểm thử truy cập sai tenant.
-- **Service-account scope violations:** workload được cấp quyền vượt nhu cầu.
+- **Excess entitlement count:** number of observed permissions outside desired state.
+- **Privileged account coverage:** percentage of privileged accounts with an owner, MFA, and governance policy.
+- **Mover residual access:** number of old-role permissions not yet revoked.
+- **Leaver time to deny:** time from termination event until actual access is denied.
+- **JIT privilege duration:** duration for which privileges are active.
+- **Orphaned identity/entitlement rate:** accounts or permissions without a valid principal/owner.
+- **Access review completion:** percentage of permissions certified or revoked on time.
+- **Cross-tenant negative test coverage:** test coverage of wrong-tenant access attempts.
+- **Service-account scope violations:** workloads granted permissions beyond need.
 
-Audit cần ghi identity ổn định, target account, quyền/role, nguồn phê duyệt, owner, thời điểm, hệ thống đích và bằng chứng readback. **Không đưa mật khẩu, mã OTP, token, cookie, private key hoặc secret thô vào log**.
+Audits must record stable identity, target account, permission/role, approval source, owner, timestamp, target system, and readback evidence. **Do not include passwords, OTP codes, tokens, cookies, private keys, or raw secrets in logs.**
 
-Số quyền dư ít không đồng nghĩa rủi ro thấp nếu một quyền dư duy nhất là `production-admin`. Cần ưu tiên theo **mức nhạy cảm, phạm vi ảnh hưởng và khả năng khai thác**.
+A small number of excess permissions does not mean low risk if a single excess permission is `production-admin`. Prioritization must be based on **sensitivity, blast radius, and exploitability**.
 
-## 19. Checklist áp dụng least privilege
+## 19. Least privilege checklist
 
-| Câu hỏi | Kỳ vọng |
+| Question | Expectation |
 | --- | --- |
-| Account có identity hoặc owner hợp lệ? | Có, kể cả workload |
-| Permission có gắn với nhiệm vụ cụ thể? | Có lý do và chủ sở hữu |
-| Role có quyền admin ngoài nhu cầu? | Không |
-| API có kiểm tra action và object? | Có ở backend |
-| Tenant/dự án/hợp đồng có được giới hạn? | Có bằng ABAC/policy thích hợp |
-| Quyền nhạy cảm có phê duyệt và ngày hết hạn? | Có |
-| Mover có gỡ role cũ? | Có và đã readback |
-| Leaver có chặn session/token và quyền cục bộ? | Có theo khả năng và chính sách |
-| Service account có scope, owner, credential lifecycle? | Có |
-| Đối soát có phát hiện entitlement tồn dư? | Có, có quy trình xử lý |
+| Does the account have a valid identity or owner? | Yes, including workloads |
+| Is the permission tied to a specific task? | Has justification and owner |
+| Does the role include admin rights beyond need? | No |
+| Does the API check both action and object? | Yes, at the backend |
+| Are tenant/project/contract boundaries enforced? | Yes, via appropriate ABAC/policy |
+| Do sensitive permissions have approval and expiration dates? | Yes |
+| Did Mover remove old roles? | Yes, with readback |
+| Did Leaver block sessions/tokens and local permissions? | Yes, per capability and policy |
+| Do service accounts have scope, owner, and credential lifecycle? | Yes |
+| Does reconciliation detect residual entitlements? | Yes, with a remediation process |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-**Tình huống A:** Một developer cần đọc log production nhưng được cấp `production-admin` vì nhanh hơn. Có đúng least privilege không? **Không.** Cần quyền đọc log có giới hạn và phê duyệt thích hợp.
+**Scenario A:** A developer needs to read production logs but is granted `production-admin` because it is faster. Does this follow least privilege? **No.** Scoped log-read permissions and proper approval are needed.
 
-**Tình huống B:** Một nhân viên chuyển từ Finance sang Support nhưng giữ quyền duyệt hóa đơn. Điểm sai? **Privilege accumulation sau Mover**; phải thu hồi role cũ và đối soát ERP.
+**Scenario B:** An employee transfers from Finance to Support but keeps invoice approval permissions. What is wrong? **Privilege accumulation after Mover**; old roles must be revoked and ERP reconciled.
 
-**Tình huống C:** IdP đã disable Leaver nhưng cookie CRM vẫn truy cập được. Đã đáp ứng quyền tối thiểu chưa? **Chưa.** Phải xử lý session và entitlement tại CRM/API.
+**Scenario C:** IdP has disabled a Leaver, but a CRM cookie can still access data. Is least privilege satisfied? **No.** Sessions and entitlements at the CRM/API must be handled.
 
-**Tình huống D:** Access token có `orders:read` nên API cho đọc mọi đơn hàng. Có an toàn không? **Không.** Cần kiểm tra owner/tenant trên từng order.
+**Scenario D:** An access token has `orders:read`, so the API allows reading all orders. Is this safe? **No.** Owner/tenant checks per order are required.
 
-**Tình huống E:** Job sao lưu chỉ cần ghi vào một bucket nhưng có quyền xóa mọi bucket. Hướng xử lý? **Giới hạn quyền theo action/resource và identity workload**.
+**Scenario E:** A backup job only needs to write to one bucket but has permission to delete all buckets. How to fix? **Restrict permissions by action/resource and workload identity.**
 
-**Tình huống F:** JIT admin role đã hết hạn nhưng phiên quản trị cũ còn dùng được. Cần làm gì? **Bảo đảm việc hết hạn được thực thi tại API/session/token**, rồi readback và kiểm thử từ chối.
+**Scenario F:** A JIT admin role has expired, yet an old administrative session still works. What must be done? **Ensure expiration is enforced at API/session/token**, then read back and test denial.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Least privilege** nghĩa là **cấp đúng quyền cần thiết, đúng tài nguyên, đúng thời điểm và thu hồi ngay khi không còn căn cứ**. Để thực hiện bền vững cần phối hợp **RBAC/ABAC/PBAC, SoD, JIT/PAM, IdP/SSO, SCIM, quản trị service account, access review và reconciliation**. Trong **IAM Joiner–Mover–Leaver**, không chỉ quan tâm quyền được ghi trên hệ thống quản lý, mà phải **kiểm chứng quyền hiệu lực tại ứng dụng, phiên và API** để giảm đặc quyền dư và quyền truy cập tồn dư.
+**Least privilege** means **granting the exact permissions needed, for the right resources, at the right time, and revoking them as soon as justification ends**. Sustaining it requires combining **RBAC/ABAC/PBAC, SoD, JIT/PAM, IdP/SSO, SCIM, service account governance, access reviews, and reconciliation**. In **IAM Joiner–Mover–Leaver**, do not look only at permissions recorded in the management system; **verify effective permissions at applications, sessions, and APIs** to reduce excess privileges and residual access.

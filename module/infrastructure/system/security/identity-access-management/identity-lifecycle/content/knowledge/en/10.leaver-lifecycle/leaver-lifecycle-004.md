@@ -1,34 +1,34 @@
-# Thu hồi session trong Leaver lifecycle
+# Session Revocation in the Leaver Lifecycle
 
-**Thu hồi session** (*session revocation*) là quá trình chấm dứt hoặc làm mất hiệu lực trạng thái đăng nhập đang cho phép một chủ thể tiếp tục truy cập hệ thống. Trong quản lý vòng đời danh tính (**Identity and Access Management – IAM**), đây là một phần quan trọng của giai đoạn **Leaver** trong mô hình **Joiner–Mover–Leaver (JML)**. Khi nhân viên nghỉ việc, nhà thầu hết hợp đồng hoặc quyền truy cập của đối tác bị chấm dứt, việc vô hiệu hóa tài khoản chưa chắc làm những phiên đã thiết lập ngừng hoạt động ngay.
+**Session revocation** is the process of terminating or invalidating an active authenticated state that allows a subject to continue accessing a system. In **Identity and Access Management (IAM)**, it is a critical part of the **Leaver** stage in the **Joiner–Mover–Leaver (JML)** model. When an employee departs, a contractor's contract expires, or partner access is terminated, disabling the account does not necessarily stop already-established sessions from working immediately.
 
-Ví dụ, một nhân viên đã đăng nhập vào cổng khách hàng từ sáng, hệ thống nhân sự ghi nhận nghỉ việc vào buổi chiều và IdP khóa tài khoản. Nếu ứng dụng vẫn chấp nhận cookie phiên cũ mà không kiểm tra trạng thái truy cập, nhân viên ấy có thể tiếp tục xem dữ liệu. Vì vậy, Leaver phải xử lý **phiên tại IdP, phiên tại ứng dụng, token còn hiệu lực và khả năng thực thi quyền tại tài nguyên đích**, sau đó kiểm chứng việc truy cập đã bị chặn.
+For example, an employee logs into a customer portal in the morning, HR records their departure in the afternoon, and the IdP locks the account. If the application continues accepting the old session cookie without checking access status, the employee can keep viewing data. Therefore, Leaver must address **IdP sessions, application sessions, valid tokens, and permission enforcement at target resources**, and then verify that access is blocked.
 
-## 1. Session là gì, và tại sao khóa tài khoản chưa đủ?
+## 1. What Is a Session, and Why Is Account Locking Insufficient?
 
-Một **session** biểu diễn trạng thái đăng nhập hoặc tương tác đã được xác thực giữa chủ thể và hệ thống. Session có thể được theo dõi bằng cookie mang session ID, bằng dữ liệu phiên phía máy chủ hoặc qua token được ứng dụng chấp nhận trong thời gian nhất định. Các thành phần liên quan không có cùng cơ chế thu hồi.
+A **session** represents an authenticated login or interaction state between a subject and a system. Sessions may be tracked via cookies carrying a session ID, server-side session data, or tokens accepted by an application for a period of time. These related components do not share the same revocation mechanism.
 
-| Thành phần | Công dụng | Điều cần xem khi Leaver |
+| Component | Purpose | What to check during Leaver |
 | --- | --- | --- |
-| **Tài khoản IdP** | Danh tính đăng nhập do Identity Provider quản lý | Khóa tài khoản để ngăn lần xác thực mới |
-| **Phiên SSO ở IdP** | Cho phép đăng nhập liên kết tới các ứng dụng | Chấm dứt phiên IdP; xác định phạm vi tác động |
-| **Phiên ứng dụng** | Duy trì trạng thái người dùng trong CRM, ERP, portal | Vô hiệu hóa session ở ứng dụng đích, kể cả session tạo trước khi IdP bị khóa |
-| **Access token** | Cung cấp bằng chứng truy cập API trong một khoảng thời gian | Kiểm tra kiểu token, hạn dùng, cơ chế introspection hoặc thu hồi |
-| **Refresh token** | Xin access token mới mà không cần đăng nhập lại đầy đủ | Thu hồi hoặc vô hiệu hóa để ngăn phát hành token tiếp |
-| **Credential dài hạn** | Mật khẩu, khóa API, client secret, khóa riêng | Thu hồi/xoay vòng riêng nếu còn đường xác thực |
-| **Entitlement** | Role, nhóm, ACL, quyền trực tiếp | Thu hồi theo chính sách, không phụ thuộc duy nhất vào việc logout |
+| **IdP account** | Login identity managed by the Identity Provider | Lock account to prevent new authentications |
+| **IdP SSO session** | Enables federated login across applications | Terminate IdP session; determine scope of impact |
+| **Application session** | Maintains user state in CRM, ERP, portals | Invalidate session at target application, including sessions created before IdP lock |
+| **Access token** | Provides API/resource access proof for a time window | Check token type, lifetime, introspection, or revocation mechanism |
+| **Refresh token** | Obtains new access tokens without full re-login | Revoke or invalidate to prevent further token issuance |
+| **Long-lived credentials** | Passwords, API keys, client secrets, private keys | Revoke/rotate separately if direct auth paths remain |
+| **Entitlements** | Roles, groups, ACLs, direct permissions | Revoke per policy; do not rely solely on logout |
 
-**Logout ở trình duyệt không đồng nghĩa toàn bộ phiên phía máy chủ đã bị thu hồi.** Xóa cookie ở một thiết bị chỉ ảnh hưởng phiên đang có trên thiết bị ấy; các trình duyệt khác, thiết bị khác và phiên của ứng dụng liên kết có thể còn hoạt động.
+**Browser logout does not mean all server-side sessions are revoked.** Clearing a cookie on one device affects only the session on that device; other browsers, other devices, and sessions in federated applications may remain active.
 
-Đặc biệt, **SSO không có nghĩa một lần logout tại IdP sẽ chắc chắn logout mọi ứng dụng**. Việc hỗ trợ single logout, cơ chế front-channel/back-channel và hành vi của ứng dụng đích phụ thuộc giao thức và cách tích hợp thực tế.
+In particular, **SSO does not mean a single logout at the IdP guarantees logging out every application**. Single logout support, front-channel/back-channel mechanisms, and target application behavior depend on the protocol and actual integration.
 
-## 2. Các kiểu phiên và khả năng thu hồi
+## 2. Session Types and Revocation Capabilities
 
-### 2.1 Phiên có trạng thái phía máy chủ
+### 2.1 Server-Side Stateful Sessions
 
-Ứng dụng lưu session trong kho phiên, còn trình duyệt giữ session ID. Hệ thống có thể vô hiệu hóa session bằng cách xóa hoặc đánh dấu hết hiệu lực bản ghi phía máy chủ, sau đó từ chối yêu cầu sử dụng session ID cũ.
+The application stores sessions in a session store while the browser holds a session ID. The system can invalidate sessions by deleting or marking server-side records expired, then rejecting requests presenting the old session ID.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```text
 onLeaver(personId):
@@ -39,96 +39,96 @@ onLeaver(personId):
     recordRevocationResults(personId)
 ```
 
-Đây là mô hình logic. Khi triển khai thật, cần xác định session ID thuộc tài khoản nào, các session store phân tán có đồng bộ không và có ứng dụng nào vận hành kho phiên riêng.
+This is a logical model. In real implementations, determine which session IDs belong to which account, whether distributed session stores are synchronized, and whether any apps maintain separate session stores.
 
-### 2.2 Access token dạng tự chứa
+### 2.2 Self-Contained Access Tokens
 
-Một API có thể kiểm tra chữ ký, `iss`, `aud` và `exp` của JWT mà không gọi IdP trong mỗi yêu cầu. Khi đó, **khóa tài khoản hoặc thu hồi refresh token không nhất thiết làm access token đã phát hành mất hiệu lực ngay**. Token có thể vẫn được chấp nhận đến khi hết hạn, trừ khi hệ thống có thêm cơ chế kiểm tra trạng thái, danh sách thu hồi hoặc phiên bản quyền.
+An API may verify the signature, `iss`, `aud`, and `exp` of a JWT without calling the IdP on each request. In that case, **locking the account or revoking refresh tokens does not necessarily invalidate already-issued access tokens immediately**. Tokens may continue to be accepted until expiration unless the system adds state checks, revocation lists, or authorization versioning.
 
-Những biện pháp thường được cân nhắc gồm access token ngắn hạn, kiểm tra trạng thái tại API, revocation list phân tán và chính sách từ chối theo `subjectId` hoặc `sessionId`. Mỗi cách có chi phí về độ trễ, tính sẵn sàng và vận hành.
+Commonly considered measures include short-lived access tokens, API-side status checks, distributed revocation lists, and denial policies keyed by `subjectId` or `sessionId`. Each approach carries latency, availability, and operational trade-offs.
 
-### 2.3 Token có thể kiểm tra trạng thái tập trung
+### 2.3 Centrally Introspectable Tokens
 
-Với token được API kiểm tra bằng introspection hoặc tra cứu trạng thái ở máy chủ ủy quyền, việc thu hồi có thể được phản ánh sớm hơn. Tuy nhiên, **cache kết quả introspection** hoặc độ trễ đồng bộ vẫn có thể tạo một cửa sổ truy cập còn hiệu lực. Cần đo thời gian thu hồi thực tế thay vì giả định tức thì.
+For tokens checked by APIs via introspection or status lookup at the authorization server, revocation can take effect sooner. However, **introspection caching** or synchronization lag can still create a valid access window. Measure actual revocation propagation time instead of assuming immediacy.
 
-### 2.4 Phiên của ứng dụng qua SSO
+### 2.4 Application Sessions Established via SSO
 
-Khi đăng nhập qua IdP, ứng dụng thường tạo phiên nội bộ riêng. Thu hồi phiên SSO tại IdP có thể chặn đăng nhập mới nhưng **chưa chắc xóa phiên nội bộ** ở ứng dụng. Hệ thống Leaver cần danh sách ứng dụng liên quan, tính năng logout/revoke mà từng ứng dụng hỗ trợ và phương án kiểm tra khi ứng dụng không cung cấp API thu hồi.
+After logging in via the IdP, applications often create their own internal session. Revoking the SSO session at the IdP can block new logins, but **does not necessarily clear the application's internal session**. A Leaver system needs an inventory of relevant applications, the logout/revocation capabilities each supports, and a verification plan when an app provides no revocation API.
 
-## 3. Quy trình thu hồi session cho Leaver
+## 3. Session Revocation Workflow for Leaver
 
 ```mermaid
 flowchart TD
-    A[HR hoặc nguồn có thẩm quyền phát sự kiện Leaver] --> B[Xác nhận identity, tài khoản và thời điểm hiệu lực]
-    B --> C[Khóa xác thực mới tại IdP và tài khoản liên quan]
-    C --> D[Thu hồi phiên IdP, phiên ứng dụng và refresh token]
-    D --> E[Thu hồi role, entitlement, credential liên quan]
-    E --> F[Kiểm tra access token và cửa sổ hiệu lực]
-    F --> G[Đối soát, thử truy cập có kiểm soát]
-    G --> H{Mọi truy cập thuộc phạm vi đã bị chặn?}
-    H -->|Chưa| I[Khắc phục, biện pháp bù trừ và theo dõi]
+    A[HR or authoritative source emits Leaver event] --> B[Confirm identity, accounts, and effective timestamp]
+    B --> C[Block new authentication at IdP and related accounts]
+    C --> D[Revoke IdP sessions, app sessions, and refresh tokens]
+    D --> E[Revoke related roles, entitlements, and credentials]
+    E --> F[Check access tokens and residual validity window]
+    F --> G[Reconcile, run controlled access checks]
+    G --> H{All in-scope access blocked?}
+    H -->|No| I[Remediate, compensating controls, and monitor]
     I --> G
-    H -->|Có| J[Lưu bằng chứng và xác nhận hoàn tất]
+    H -->|Yes| J[Store evidence and confirm completion]
 ```
 
-### Bước 1 — Xác minh nguồn sự kiện và danh tính
+### Step 1 — Verify Event Source and Identity
 
-Leaver cần có **thời điểm chấm dứt có hiệu lực**, định danh ổn định và phạm vi quan hệ bị kết thúc. Không chỉ dựa vào email hoặc họ tên, vì một người có thể có nhiều tài khoản, tài khoản đặc quyền, thiết bị hoặc tư cách đối tác khác nhau.
+Leaver requires an **effective termination timestamp**, durable identifier, and scope of the ended relationship. Do not rely solely on email or full name, as a person may hold multiple accounts, privileged accounts, devices, or partner affiliations.
 
-Sự kiện nghỉ việc thông thường có thể được lên lịch theo ngày hợp đồng; trường hợp chấm dứt khẩn cấp cần cơ chế xử lý ưu tiên theo chính sách bảo mật và nhân sự. Không nên trì hoãn khóa truy cập chỉ vì một connector ứng dụng đích đang lỗi.
+Standard departure events can be scheduled by contract date; urgent terminations require priority handling per security and HR policy. Access blocking should not be delayed merely because a single target application connector fails.
 
-### Bước 2 — Ngăn phiên và đăng nhập mới
+### Step 2 — Prevent New Sessions and Logins
 
-Vô hiệu hóa tài khoản hoặc quyền đăng nhập ở IdP và ứng dụng cục bộ có liên quan. Kích hoạt các API hoặc chức năng thu hồi session mà nhà cung cấp hỗ trợ, bao gồm phiên trên nhiều thiết bị và refresh token khi phù hợp.
+Disable the account or login capability in the IdP and relevant local applications. Trigger session-revocation APIs or features supported by providers, including multi-device sessions and refresh tokens where applicable.
 
-Cần tránh giả định rằng **đổi mật khẩu sẽ tự động thu hồi toàn bộ session**. Tác dụng của đổi mật khẩu khác nhau theo nền tảng; chỉ áp dụng như một biện pháp được xác minh của hệ thống.
+Avoid assuming that **changing a password automatically revokes all sessions**. The effect of password changes varies by platform; rely on it only as a verified system-specific behavior.
 
-### Bước 3 — Thu hồi quyền và đường truy cập song song
+### Step 3 — Revoke Permissions and Parallel Access Paths
 
-Phiên bị vô hiệu hóa là một lớp kiểm soát; **RBAC/ABAC**, nhóm, quyền cục bộ, API key và tài khoản thứ cấp vẫn phải được kiểm tra độc lập. Với ứng dụng hỗ trợ **SCIM**, tổ chức có thể đồng bộ trạng thái user hoặc nhóm, nhưng SCIM không tự bảo đảm thu hồi mọi session/token của ứng dụng.
+Invalidating sessions is one layer of control; **RBAC/ABAC**, groups, local permissions, API keys, and secondary accounts must still be checked independently. For applications supporting **SCIM**, organizations can synchronize user or group status, though SCIM does not automatically guarantee revocation of all app sessions/tokens.
 
-Phải phân biệt tài khoản cá nhân với **service/workload identity**. Không vô hiệu hóa bừa một workload dùng chung đang phục vụ nghiệp vụ chỉ vì người tạo nó nghỉ việc; thay vào đó chuyển chủ sở hữu, loại bỏ quyền truy cập cá nhân của người nghỉ, xoay credential chịu ảnh hưởng và rà soát quyền dịch vụ.
+Distinguish personal accounts from **service/workload identities**. Do not indiscriminately disable a shared business workload just because its creator left; instead, transfer ownership, remove the departing person's personal access, rotate impacted credentials, and review service permissions.
 
-### Bước 4 — Kiểm chứng trạng thái và cửa sổ tồn dư
+### Step 4 — Verify State and Residual Window
 
-Đọc lại trạng thái tài khoản, phiên và quyền tại từng hệ thống đích. Kiểm tra cả kết quả từ API thu hồi và hành vi thực tế: yêu cầu hợp lệ trước đây của người nghỉ việc phải bị từ chối khi hết hiệu lực theo chính sách.
+Read back account, session, and permission states across target systems. Verify both revocation API results and actual behavior: previously valid requests from the departing user must be denied once effective per policy.
 
-Nếu hệ thống dùng access token không thể thu hồi tức thì, cần ghi lại **hạn hết hiệu lực tối đa có thể xảy ra**, biện pháp giảm rủi ro và thời điểm kiểm tra lại. Tùy kiến trúc, có thể chặn trực tiếp ở API gateway hoặc policy enforcement point để giảm thời gian quyền còn hiệu lực.
+If the system uses access tokens that cannot be revoked immediately, record the **maximum possible remaining lifetime**, risk-reduction measures, and re-check time. Depending on architecture, access can be blocked directly at an API gateway or policy enforcement point to shrink the residual access window.
 
-### Bước 5 — Ghi audit và xử lý lỗi
+### Step 5 — Audit Logging and Error Handling
 
-Audit tối thiểu cần có mã identity, sự kiện nguồn, thời điểm hiệu lực, tài khoản/ứng dụng đích, thao tác revoke, kết quả readback, thời điểm truy cập thực sự bị chặn và ngoại lệ còn tồn. Không ghi session cookie, bearer token, mã bí mật hoặc private key vào log.
+Audit logs should minimally include identity ID, source event, effective timestamp, target account/application, revocation action, readback result, actual time access was blocked, and remaining exceptions. Do not log session cookies, bearer tokens, secrets, or private keys.
 
-Nếu API thu hồi thất bại, cần retry có kiểm soát, cảnh báo cho owner và áp dụng biện pháp bù trừ phù hợp mức độ rủi ro. **Trạng thái “gửi yêu cầu thành công” không được coi là bằng chứng session đã bị vô hiệu hóa.**
+If a revocation API fails, perform controlled retries, alert owners, and apply compensating controls commensurate with risk. **A "request sent successfully" status must not be treated as proof that the session is invalidated.**
 
-## 4. Ví dụ: nhân viên nghỉ việc nhưng phiên CRM còn tồn tại
+## 4. Example: Employee Leaves While CRM Session Persists
 
-Giả sử Minh kết thúc hợp đồng lúc 17:00. Minh đã đăng nhập vào CRM lúc 13:00 qua SSO, và ứng dụng tạo cookie phiên nội bộ có hạn đến 21:00.
+Suppose Minh's contract ends at 17:00. Minh logged into CRM at 13:00 via SSO, and the app created an internal session cookie valid until 21:00.
 
-| Thời điểm | Sự kiện | Ý nghĩa |
+| Time | Event | Meaning |
 | --- | --- | --- |
-| 13:00 | Minh đăng nhập IdP và CRM | IdP và CRM có thể tạo hai phiên độc lập |
-| 17:00 | HR phát sự kiện Leaver | IAM bắt đầu khóa tài khoản và thu hồi quyền |
-| 17:01 | IdP vô hiệu hóa account và phiên SSO | Chặn đăng nhập lại qua IdP; chưa đủ để kết luận CRM đã chặn |
-| 17:02 | IAM gọi chức năng vô hiệu hóa phiên CRM | Cần xác minh ứng dụng đã áp dụng |
-| Sau thu hồi | Kiểm tra truy cập CRM với phiên cũ trong môi trường kiểm soát | Nếu bị từ chối: có bằng chứng; nếu vẫn được: cần xử lý |
+| 13:00 | Minh logs into IdP and CRM | IdP and CRM may create two independent sessions |
+| 17:00 | HR emits Leaver event | IAM begins account locking and access revocation |
+| 17:01 | IdP disables account and SSO session | Blocks re-login via IdP; insufficient to conclude CRM is blocked |
+| 17:02 | IAM calls CRM session invalidation function | Must verify the app applied the change |
+| Post-revocation | Test CRM access with old session in a controlled environment | If denied: evidence exists; if still allowed: remediation needed |
 
-Các mốc thời gian chỉ là ví dụ minh họa, **không phải SLA mặc định**. Nếu CRM không hỗ trợ thu hồi phiên theo người dùng, tổ chức cần phương án thay thế như kiểm tra trạng thái ở mỗi request, vô hiệu hóa tài khoản cục bộ kèm xác nhận hành vi, giảm TTL session hoặc chặn truy cập phía gateway nếu khả thi.
+These timestamps are illustrative examples only, **not default SLAs**. If CRM does not support per-user session revocation, the organization needs alternatives such as per-request status checks, disabling the local account with behavioral verification, shortening session TTL, or blocking access at a gateway if feasible.
 
-Điểm quyết định không phải CRM hiển thị “logout” mà là **phiên cũ còn thực hiện được hành động trên tài nguyên hay không**.
+The decisive point is not whether CRM displays "logged out," but whether **the old session can still perform actions on resources**.
 
-## 5. Quan hệ với IdP, SSO, SCIM, RBAC và ABAC
+## 5. Relationship with IdP, SSO, SCIM, RBAC, and ABAC
 
-| Thành phần | Vai trò trong Leaver | Giới hạn cần nhớ |
+| Component | Role in Leaver | Limitations to remember |
 | --- | --- | --- |
-| HRIS/nguồn có thẩm quyền | Cung cấp sự kiện và thời điểm chấm dứt | Sự kiện nguồn không tự thu hồi phiên |
-| IdP | Khóa danh tính đăng nhập, quản lý phiên và token thuộc phạm vi IdP | Không kiểm soát mặc định mọi phiên ứng dụng |
-| SSO | Thiết lập đăng nhập liên kết; một số giao thức có hỗ trợ logout liên kết | Không đảm bảo single logout được mọi ứng dụng thực thi |
-| SCIM/connector | Đồng bộ user/group và trạng thái tài khoản | Không phải cơ chế thu hồi token phiên phổ quát |
-| RBAC/ABAC | Chặn hành động không còn hợp lệ theo trạng thái và quyền | Phải thực thi ở nơi xử lý tài nguyên, cần thuộc tính hiện hành |
-| IGA/audit | Điều phối, theo dõi ngoại lệ và chứng minh thu hồi | Không thể thay thế xác nhận thực tế từ hệ thống đích |
+| HRIS / authoritative source | Supplies event and termination timestamp | Source event does not automatically revoke sessions |
+| IdP | Locks login identity, manages IdP-scoped sessions and tokens | Does not inherently control all application sessions |
+| SSO | Establishes federated login; some protocols support federated logout | Does not guarantee single logout is enforced by every app |
+| SCIM / connectors | Synchronizes users/groups and account status | Not a universal session-token revocation mechanism |
+| RBAC / ABAC | Blocks actions no longer valid per status and permissions | Must enforce where resources are processed, needing fresh attributes |
+| IGA / audit | Orchestrates, tracks exceptions, and proves revocation | Cannot replace actual confirmation from target systems |
 
-Một chính sách bảo vệ tài nguyên có thể kiểm tra trạng thái quan hệ ngay tại thời điểm yêu cầu:
+A resource protection policy can evaluate relationship state at request time:
 
 ```text
 ALLOW access IF
@@ -139,49 +139,49 @@ ALLOW access IF
 ELSE DENY
 ```
 
-Đây là giả mã, không phải cú pháp sản phẩm. Trạng thái `active` phải đến từ dữ liệu đáng tin cậy, đủ mới; cache trạng thái dài hạn có thể làm quyết định tiếp tục cho phép truy cập sau khi Leaver có hiệu lực.
+This is pseudocode, not product syntax. The `active` status must come from trusted, sufficiently fresh data; long-lived status caches can allow access to continue after a Leaver takes effect.
 
-## 6. Thiết kế để giảm thời gian truy cập tồn dư
+## 6. Designing to Reduce Residual Access Time
 
-Một số biện pháp có thể phối hợp tùy mức rủi ro:
+Several measures can be combined depending on risk:
 
-1. **TTL hợp lý:** rút ngắn vòng đời phiên và access token cho dữ liệu nhạy cảm; cân đối trải nghiệm và tải xác thực.
-2. **Thu hồi chủ động:** hỗ trợ revoke session theo người dùng, theo thiết bị hoặc theo ứng dụng khi nền tảng cho phép.
-3. **Kiểm tra trạng thái tại điểm thực thi:** API xác minh account/entitlement còn hiệu lực thay vì chỉ tin claims đã phát hành từ lâu.
-4. **Thu hồi refresh token:** ngăn tạo thêm access token sau khi sự kiện Leaver xảy ra.
-5. **Đồng bộ sự kiện có theo dõi:** cảnh báo sự kiện chậm, connector lỗi, ứng dụng đích chưa xác nhận.
-6. **Đối soát tài khoản mồ côi:** phát hiện account và session không còn gắn được với danh tính hoặc quan hệ hợp lệ.
-7. **Kiểm tra nhiều thiết bị:** đảm bảo các session khác nhau của cùng account được xử lý đầy đủ.
+1. **Appropriate TTLs:** shorten session and access token lifetimes for sensitive data, balancing user experience and authentication load.
+2. **Active revocation:** support revoking sessions by user, device, or application where platforms permit.
+3. **Enforcement-point status checks:** APIs verify active account/entitlement state instead of trusting long-lived issued claims alone.
+4. **Refresh token revocation:** prevent minting new access tokens after a Leaver event occurs.
+5. **Monitored event synchronization:** alert on delayed events, failing connectors, and unconfirmed target apps.
+6. **Orphan account reconciliation:** detect accounts and sessions no longer linked to a valid identity or relationship.
+7. **Multi-device inspection:** ensure sessions across different devices for the same account are all handled.
 
-Những biện pháp này có giới hạn triển khai. Ví dụ, token ngắn hạn **giảm** cửa sổ truy cập tồn dư nhưng không chứng minh token đã mất hiệu lực tức thì; một danh sách thu hồi phân tán có thể bị trễ do cache hay sự cố mạng.
+These measures have implementation trade-offs. For instance, short-lived tokens **reduce** the residual-access window but do not prove immediate invalidation; a distributed revocation list may lag due to caches or network issues.
 
-## 7. Tiêu chí nghiệm thu và chỉ số theo dõi
+## 7. Acceptance Criteria and Tracking Metrics
 
-| Mã | Tiêu chí | Bằng chứng cần có |
+| Code | Criterion | Required evidence |
 | --- | --- | --- |
-| L1 | Xác định đúng chủ thể và tài khoản liên quan | Định danh gốc, danh sách account và ứng dụng |
-| L2 | Chặn xác thực mới theo thời điểm Leaver | Trạng thái IdP và ứng dụng được đọc lại |
-| L3 | Phiên IdP đã bị thu hồi | Kết quả session revocation và kiểm tra lại |
-| L4 | Phiên ứng dụng đã xử lý | Readback hoặc kiểm thử truy cập bị từ chối |
-| L5 | Refresh token/credential có liên quan đã xử lý | Trạng thái thu hồi hoặc thay thế, hạn hiệu lực |
-| L6 | Role/entitlement đã thu hồi | Đối soát nhóm, ACL, quyền cục bộ và tài khoản đặc quyền |
-| L7 | Token không thể thu hồi được đánh giá | Hạn sử dụng còn lại và biện pháp giảm thiểu |
-| L8 | Ngoại lệ và audit được đóng đúng quy trình | Owner, thời hạn khắc phục, bằng chứng xác nhận |
+| L1 | Right subject and related accounts identified | Canonical ID, account and application inventory |
+| L2 | New authentication blocked at Leaver cutoff | Readback of IdP and application state |
+| L3 | IdP sessions revoked | Session revocation result and re-check |
+| L4 | Application sessions handled | Readback or denied-access verification |
+| L5 | Related refresh tokens/credentials handled | Revocation or replacement status, validity window |
+| L6 | Roles/entitlements revoked | Group, ACL, local permission, and privileged account reconciliation |
+| L7 | Non-revocable tokens assessed | Remaining lifetime and mitigating controls |
+| L8 | Exceptions and audits closed properly | Owner, remediation deadline, verification evidence |
 
-Các chỉ số vận hành hữu ích gồm **thời gian từ thời điểm Leaver có hiệu lực đến lúc truy cập thực sự bị từ chối**, tỷ lệ ứng dụng hỗ trợ revoke session, số phiên còn hiệu lực sau SLA, số tài khoản cục bộ bị bỏ sót và số ngoại lệ quá hạn. Nên tách kết quả theo IdP, ứng dụng, loại phiên và mức độ rủi ro.
+Useful operational metrics include **time from Leaver effective time to actual access denial**, percentage of apps supporting session revocation, count of sessions active past SLA, count of missed local accounts, and overdue exceptions. Results should be segmented by IdP, application, session type, and risk tier.
 
-## 8. Tình huống tự kiểm tra
+## 8. Self-Check Scenarios
 
-**Tình huống A:** Nhân viên đã bị vô hiệu hóa trên IdP nhưng cookie CRM cũ vẫn dùng được. Leaver đã hoàn tất chưa? **Chưa.** Phải xử lý session CRM và kiểm chứng truy cập bị từ chối.
+**Scenario A:** An employee is disabled in the IdP, yet an old CRM cookie still works. Is Leaver complete? **No.** CRM sessions must be addressed and access denial verified.
 
-**Tình huống B:** Ứng dụng đã thu hồi refresh token, nhưng access token JWT còn 15 phút mới hết hạn. Có thể nói truy cập dừng ngay không? **Không.** Cần đánh giá cơ chế xác minh token tại API và biện pháp thu hồi/chặn bổ sung nếu có.
+**Scenario B:** The app revoked the refresh token, but the JWT access token has 15 minutes left before expiry. Can we say access stopped immediately? **No.** Evaluate API token validation mechanisms and additional revocation/blocking controls if available.
 
-**Tình huống C:** Người dùng bấm logout trên một trình duyệt, còn phiên trên điện thoại vẫn hoạt động. Có đủ không? **Không.** Quy trình Leaver cần xử lý toàn bộ phiên liên quan và xác nhận phạm vi thu hồi.
+**Scenario C:** The user clicked logout in one browser, while a mobile session remains active. Is that enough? **No.** Leaver workflows must handle all related sessions and confirm revocation scope.
 
-**Tình huống D:** SCIM thông báo `active=false` nhưng ứng dụng vẫn cho phép cookie phiên cũ. Có thể tin báo cáo provisioning để đóng yêu cầu không? **Không.** Phải có bằng chứng tại ứng dụng hoặc điểm thực thi chính sách.
+**Scenario D:** SCIM reports `active=false`, yet the app still honors an old session cookie. Can we trust the provisioning report to close the request? **No.** Evidence from the application or policy enforcement point is required.
 
-**Tình huống E:** Một dịch vụ quan trọng dùng credential do nhân viên nghỉ việc quản lý. Có nên tắt dịch vụ ngay bằng cách xóa toàn bộ tài khoản dùng chung không? **Cần phân tích phụ thuộc nghiệp vụ.** Phải cắt quyền cá nhân, xác lập owner mới, xoay credential chịu ảnh hưởng và bảo đảm workload identity được quản lý độc lập.
+**Scenario E:** A critical service uses credentials managed by a departing employee. Should we shut down the service immediately by deleting all shared accounts? **Analyze business dependencies first.** Cut personal access, establish a new owner, rotate affected credentials, and ensure workload identities are managed independently.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Thu hồi session** là thành phần thiết yếu của **Leaver lifecycle** nhằm chặn người đã chấm dứt quan hệ tiếp tục sử dụng trạng thái đăng nhập cũ. Phải phân biệt **khóa account, kết thúc phiên IdP/SSO, vô hiệu hóa phiên ứng dụng, thu hồi refresh token, xử lý access token và thu hồi RBAC/ABAC entitlement**. Kết quả thành công phải được chứng minh tại hệ thống đích, có audit và xử lý ngoại lệ; đó là cách IAM giảm quyền truy cập tồn dư trong toàn bộ vòng đời **Joiner–Mover–Leaver**.
+**Session revocation** is an essential component of the **Leaver lifecycle** to block individuals whose relationship has ended from continuing to use old login states. **Account locking, IdP/SSO session termination, app session invalidation, refresh token revocation, access token handling, and RBAC/ABAC entitlement revocation** must be clearly distinguished. Success must be proven at target systems with auditing and exception management; that is how IAM reduces residual access across the **Joiner–Mover–Leaver** lifecycle.

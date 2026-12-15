@@ -1,510 +1,510 @@
-# Credential expiration
+# Credential Expiration
 
-**Credential expiration** là việc một credential mất hiệu lực sau một thời điểm, thời hạn hoặc điều kiện được xác định bởi giao thức và chính sách của hệ thống. Hết hạn giới hạn khoảng thời gian một password, certificate, API key, recovery code, refresh token hoặc phương thức xác thực được phép sử dụng. Mục tiêu là giảm thời gian một credential bị lộ có thể bị lạm dụng, loại bỏ credential cũ không còn phù hợp và buộc hệ thống đánh giá lại quyền kiểm soát theo vòng đời.
+**Credential expiration** is the process by which a credential loses validity after a point in time, duration, or condition defined by system protocols and policies. Expiration bounds how long a password, certificate, API key, recovery code, refresh token, or authentication method is permitted for use. Its goal is to limit the window during which an exposed credential can be abused, eliminate obsolete credentials that are no longer appropriate, and force systems to re-evaluate control throughout the lifecycle.
 
-Không phải credential nào cũng có ngày hết hạn được định nghĩa sẵn. X.509 certificate có trường thời gian hiệu lực; access token thường có claim hết hạn; recovery code có thể dùng một lần. Password, passkey, TOTP seed hoặc API key có thể tồn tại cho tới khi được thay đổi hay thu hồi, trừ khi hệ thống áp dụng thời hạn riêng. Vì vậy, thiết kế expiration phải dựa trên loại credential, khả năng thu hồi, mức rủi ro, cách phân phối và khả năng gia hạn.
+Not every credential has a built-in expiration date. X.509 certificates carry validity timestamps; access tokens typically carry an expiration claim; recovery codes may be single-use. Passwords, passkeys, TOTP seeds, or API keys may persist until changed or revoked unless the system enforces a separate lifetime. Therefore, expiration design must account for credential type, revocability, risk level, distribution method, and renewability.
 
-Bài học thuộc chương **Credential lifecycle** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Người học cần phân biệt expiration với rotation, renewal, revocation và session timeout; thiết kế thời hạn theo loại credential; triển khai gia hạn an toàn; xử lý credential hết hạn trong hệ thống phân tán; và tránh làm gián đoạn người dùng hoặc workload hợp lệ.
+This lesson belongs to the **Credential lifecycle** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. Learners need to distinguish expiration from rotation, renewal, revocation, and session timeout; design lifetimes by credential type; implement secure renewal; handle expired credentials in distributed systems; and avoid disrupting legitimate users or workloads.
 
-Điểm cốt lõi: **hết hạn là một điều kiện hiệu lực, không phải bằng chứng rằng credential chưa từng bị lộ**. Một certificate còn hạn vẫn có thể đã bị compromise; một password chưa tới ngày hết hạn vẫn có thể bị đánh cắp. Hệ thống phải hỗ trợ thu hồi khẩn cấp và phản ứng theo rủi ro, không chỉ dựa vào lịch hết hạn.
+Core takeaway: **expiration is a validity condition, not proof that a credential has never been compromised**. An unexpired certificate can already be compromised; a password well before its expiry date can already be stolen. Systems must support emergency revocation and risk-based response rather than relying solely on expiration schedules.
 
-## 1. Credential expiration là gì?
+## 1. What Is Credential Expiration?
 
-Credential là dữ liệu hoặc phương tiện được dùng để chứng minh quyền kiểm soát trong một lần xác thực hoặc để xin quyền truy cập. Credential expiration xác định thời điểm hoặc điều kiện mà hệ thống không còn chấp nhận credential đó.
+A credential is data or an artifact used to prove control during authentication or to request access. Credential expiration defines the timestamp or condition after which the system stops accepting that credential.
 
-Ví dụ:
+Examples:
 
-- Một client certificate chỉ hợp lệ trong khoảng thời gian ghi ở trường `notBefore` và `notAfter`.
-- Một access token có claim `exp`; sau thời điểm đó resource server phải từ chối token.
-- Một recovery code chỉ dùng một lần và có thể có thêm thời hạn.
-- Một API key được cấp cho integration trong 90 ngày theo policy nội bộ.
-- Một password không có trường `expiresAt` trong bản thân password verifier, nhưng hệ thống có thể yêu cầu thay đổi theo policy hoặc khi phát hiện compromise.
+- A client certificate is valid only within the window recorded in its `notBefore` and `notAfter` fields.
+- An access token carries an `exp` claim; after that timestamp, resource servers must reject the token.
+- A recovery code is single-use and may also carry an expiration time.
+- An API key is issued to an integration for 90 days per internal policy.
+- A password has no `expiresAt` field inside the password verifier itself, though the system may require a change per policy or upon detecting compromise.
 
-Expiration cần được kiểm tra tại nơi sử dụng credential. Việc hiển thị ngày hết hạn trong giao diện hoặc gửi email nhắc nhở không tự làm credential mất hiệu lực.
+Expiration must be enforced wherever the credential is used. Showing an expiration date in the UI or sending a reminder email does not by itself invalidate the credential.
 
-### 1.1. Các khái niệm liên quan
+### 1.1. Related Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Expiration** | Credential hết hiệu lực theo thời gian hoặc điều kiện. | Certificate qua `notAfter`. |
-| **Rotation** | Thay credential hiện tại bằng credential mới theo quy trình có overlap hoặc chuyển đổi. | Thay API key đang dùng bằng key mới. |
-| **Renewal** | Gia hạn hoặc cấp lại credential để tiếp tục sử dụng. | Cấp certificate mới trước khi certificate cũ hết hạn. |
-| **Revocation** | Thu hồi credential trước hoặc sau ngày hết hạn vì không còn được tin cậy. | Thu hồi certificate bị lộ private key. |
-| **Suspension** | Tạm ngừng chấp nhận credential trong khi điều tra hoặc chờ xác minh. | Tạm khóa API key có hành vi bất thường. |
-| **Session timeout** | Kết thúc trạng thái đăng nhập theo idle/absolute lifetime. | Session web hết hạn sau 30 phút không hoạt động. |
-| **Re-authentication** | Yêu cầu xác thực lại bằng credential còn hợp lệ. | Người dùng xác thực lại bằng passkey trước thao tác nhạy cảm. |
+| **Expiration** | Credential loses validity based on time or condition. | Certificate passes `notAfter`. |
+| **Rotation** | Replacing an active credential with a new one via an overlap or cutover workflow. | Replacing an active API key with a new key. |
+| **Renewal** | Extending or re-issuing a credential to continue use. | Issuing a new certificate before the old one expires. |
+| **Revocation** | Invalidating a credential before or after expiry because it is no longer trusted. | Revoking a certificate after private key exposure. |
+| **Suspension** | Temporarily halting credential acceptance during investigation or pending verification. | Temporarily locking an API key showing anomalous behavior. |
+| **Session timeout** | Ending login state based on idle or absolute lifetime. | Web session expires after 30 minutes of inactivity. |
+| **Re-authentication** | Requiring fresh authentication with a still-valid credential. | User re-authenticates with a passkey before a sensitive operation. |
 
-Các khái niệm này có thể xuất hiện cùng nhau nhưng không thay thế nhau. Rotation có thể cấp credential mới trước khi credential cũ hết hạn; revocation có thể xảy ra ngay khi phát hiện compromise; session timeout không nhất thiết thu hồi password hoặc passkey đã đăng ký.
+These concepts can appear together without replacing one another. Rotation can issue a new credential before the old one expires; revocation can occur immediately when compromise is detected; session timeout does not necessarily revoke registered passwords or passkeys.
 
-### 1.2. Expiration không đồng nghĩa credential đã bị lộ
+### 1.2. Expiration Does Not Mean Compromise
 
-Credential hết hạn vì policy hoặc giao thức quy định thời gian sử dụng. Credential bị compromise là sự kiện bảo mật riêng. Một credential có thể:
-- Hết hạn nhưng chưa từng bị lộ.
-- Còn hạn nhưng đã bị lộ và cần revoke ngay.
-- Được rotate bình thường dù credential cũ chưa có dấu hiệu bất thường.
-- Bị disable vì account owner rời tổ chức hoặc workload kết thúc.
+A credential expires because a policy or protocol caps its lifetime. Credential compromise is a separate security event. A credential can be:
+- Expired without ever having been leaked.
+- Unexpired yet already leaked and requiring immediate revocation.
+- Rotated routinely even with no signs of anomaly.
+- Disabled because the account owner left the organization or a workload ended.
 
-Do đó, hệ thống cần cả expiration tự động lẫn quy trình revoke khẩn cấp.
+Thus, systems need both automatic expiration and emergency revocation procedures.
 
-## 2. Vì sao credential cần thời hạn?
+## 2. Why Do Credentials Need Lifetimes?
 
-Credential lâu năm làm tăng khoảng thời gian một bí mật hoặc khóa bị lộ có thể bị sử dụng. Credential cũ cũng có thể gắn với nhân viên đã nghỉ việc, integration đã ngừng, thiết bị bị mất hoặc quyền không còn phù hợp.
+Long-lived credentials expand the window during which an exposed secret or key can be abused. Old credentials can also remain tied to departed employees, retired integrations, lost devices, or outdated permissions.
 
-Thời hạn và rotation có thể giúp:
-- Giới hạn thời gian sử dụng credential bị sao chép.
-- Loại bỏ credential không còn owner hoặc mục đích rõ ràng.
-- Buộc đánh giá lại account, thiết bị, thuật toán và phạm vi quyền.
-- Đồng bộ với chu kỳ vận hành, hợp đồng, chứng chỉ và workload.
-- Giảm nguy cơ một secret cũ tiếp tục tồn tại trong backup, log hoặc máy không còn quản lý.
+Lifetimes and rotation help:
+- Limit how long a copied credential remains usable.
+- Weed out credentials lacking clear owners or purposes.
+- Force re-evaluation of accounts, devices, algorithms, and permission scopes.
+- Align with operational cycles, contracts, certificates, and workloads.
+- Reduce the risk of old secrets persisting in backups, logs, or unmanaged hosts.
 
-Tuy nhiên, expiration quá ngắn hoặc rotation thủ công thường xuyên có thể tạo outage, thúc đẩy người dùng chọn password yếu, lưu secret vào file không an toàn hoặc bỏ qua quy trình. Thời hạn cần phản ánh rủi ro thực tế và khả năng thay thế an toàn.
+However, overly short lifetimes or frequent manual rotations can cause outages, drive users toward weak passwords, encourage storing secrets in insecure files, or incentivize bypassing controls. Lifetimes must reflect actual risk and safe replaceability.
 
-### 2.1. Thời hạn là một phần của risk policy
+### 2.1. Lifetimes Are Part of Risk Policy
 
-Không có một con số duy nhất phù hợp cho mọi credential. Policy cần xét:
-- Credential có thể được dùng để làm gì và phạm vi quyền rộng đến đâu.
-- Credential có chống phishing hoặc sender-constrained không.
-- Nó được lưu ở browser, thiết bị, HSM, vault hay file cấu hình.
-- Có thể phát hiện việc sử dụng trái phép nhanh đến đâu.
-- Có cơ chế revoke tức thời hoặc gần tức thời không.
-- Việc cấp lại có tự động, an toàn và không gây downtime không.
-- Credential thuộc người dùng, admin, service account hay workload.
-- Yêu cầu giao thức, hợp đồng, quy định hoặc trust framework.
+No single number fits every credential. Policies should evaluate:
+- What the credential can do and how broad its permissions are.
+- Whether the credential is phishing-resistant or sender-constrained.
+- Whether it is stored in a browser, device, HSM, vault, or config file.
+- How quickly unauthorized usage can be detected.
+- Whether immediate or near-immediate revocation exists.
+- Whether re-issuance is automated, secure, and zero-downtime.
+- Whether the credential belongs to a user, admin, service account, or workload.
+- Protocol, contractual, regulatory, or trust-framework requirements.
 
-Một token ngắn hạn có audience hẹp có thể phù hợp cho request API; một certificate của workload có thể cần chu kỳ dài hơn nếu quy trình cấp lại an toàn và tự động. Quyết định phải được ghi trong policy và có owner.
+A short-lived token with a narrow audience suits an API request; a workload certificate might warrant a longer cycle if renewal is automated and secure. Decisions must be documented in policy with an assigned owner.
 
-## 3. Expiration theo từng loại credential
+## 3. Expiration by Credential Type
 
-### 3.1. Password
+### 3.1. Passwords
 
-Password thường không mang trường hết hạn bên trong. Thời hạn, nếu có, được áp dụng bởi verifier hoặc hệ thống quản lý account.
+Passwords do not intrinsically carry an expiration field. Expiration, if enforced, is applied by the verifier or account management system.
 
-Chính sách hiện đại nên tránh buộc người dùng đổi password theo lịch cứng mà không có dấu hiệu compromise, vì việc đổi quá thường xuyên có thể dẫn tới password dễ đoán, biến thể tuần tự hoặc ghi chú không an toàn. Nên yêu cầu thay đổi khi:
-- Có bằng chứng password bị lộ hoặc xuất hiện trong danh sách credential compromise.
-- Có sự cố phishing, malware hoặc lộ dữ liệu ảnh hưởng account.
-- Người dùng hoặc admin yêu cầu reset qua quy trình đã xác minh.
-- Password bootstrap/tạm thời đã được dùng hoặc hết thời hạn.
-- Chính sách tổ chức hoặc quy định áp dụng yêu cầu một chu kỳ cụ thể; khi đó cần kiểm soát tác động và hỗ trợ thay đổi an toàn.
+Modern policies should avoid forcing users to change passwords on a rigid schedule without evidence of compromise, as frequent mandatory changes often lead to predictable passwords, sequential variations, or insecure written notes. Require changes when:
+- There is evidence the password leaked or appeared in compromised-credential lists.
+- A phishing, malware, or data-breach incident affected the account.
+- The user or admin requests a reset via a verified workflow.
+- A bootstrap/temporary password has been used or expired.
+- Organizational policy or applicable regulations mandate a specific cycle; in that case, manage impact and support secure changes.
 
-Không nên coi “password còn trong thời hạn” là lý do bỏ qua risk signals. Password có thể bị lộ ngay sau khi người dùng đổi.
+Never treat "the password has not expired yet" as a reason to ignore risk signals. A password can be leaked immediately after a user changes it.
 
-### 3.2. Passkey và security key
+### 3.2. Passkeys and Security Keys
 
-Passkey/WebAuthn thường không có ngày hết hạn mật mã cố định được nhúng trong credential. Credential có thể tiếp tục hoạt động cho tới khi RP xóa hoặc disable credential record, account bị đóng, authenticator bị thu hồi hoặc policy yêu cầu đăng ký lại.
+Passkeys/WebAuthn credentials generally do not embed a fixed cryptographic expiration date. A credential continues working until the RP deletes or disables the credential record, the account closes, the authenticator is revoked, or policy requires re-enrollment.
 
-Có thể đặt chính sách cho:
-- Rà soát credential không dùng trong thời gian dài.
-- Loại bỏ passkey gắn với thiết bị bị mất hoặc không còn thuộc người dùng.
-- Yêu cầu re-enrollment khi đổi RP, thay đổi trust hoặc có incident.
-- Thu hồi credential khi account bị disable hoặc người dùng rời tổ chức.
-- Kiểm tra last-used metadata nhưng không coi inactivity là bằng chứng compromise.
+Policies may cover:
+- Reviewing credentials unused for extended periods.
+- Removing passkeys bound to lost devices or devices no longer held by the user.
+- Requiring re-enrollment when changing RPs, shifting trust, or following an incident.
+- Revoking credentials when accounts are disabled or personnel leave.
+- Checking `last-used` metadata without treating inactivity as proof of compromise.
 
-Không xóa passkey chỉ vì một thời hạn tùy ý nếu điều đó khiến người dùng mất phương thức đăng nhập duy nhất. Cần phương thức dự phòng hoặc recovery đã được kiểm chứng trước khi loại bỏ credential.
+Never delete a passkey solely due to an arbitrary age threshold if doing so removes the user's only login method. Verified backups or recovery paths must exist before removing credentials.
 
-### 3.3. TOTP và authenticator seed
+### 3.3. TOTP and Authenticator Seeds
 
-Mã TOTP có thời gian sống rất ngắn theo time step; đó là **OTP code expiration**, khác với thời hạn của seed bí mật đã provision vào authenticator. Seed thường tồn tại tới khi bị rotate, reset hoặc revoke.
+TOTP codes have very short lifetimes per time step; that is **OTP code expiration**, distinct from the lifetime of the secret seed provisioned into the authenticator. The seed typically persists until rotated, reset, or revoked.
 
-Nếu seed bị lộ, hãy revoke seed cũ và enrollment seed mới qua quy trình xác minh. Không chỉ chờ mã hiện tại hết hạn, vì attacker có thể tiếp tục tạo mã mới từ seed đã sao chép.
+If a seed is exposed, revoke the old seed and enroll a new seed via a verified workflow. Do not merely wait for the current code to expire, because an attacker can keep generating new codes from the copied seed.
 
-### 3.4. Recovery code
+### 3.4. Recovery Codes
 
-Recovery code thường được thiết kế để dùng một lần. Sau khi sử dụng thành công, code phải được đánh dấu consumed và không thể dùng lại. Bộ recovery code mới có thể làm vô hiệu toàn bộ bộ cũ.
+Recovery codes are typically designed for single use. Once successfully used, a code must be marked consumed and cannot be reused. Issuing a new batch of recovery codes can invalidate the entire prior batch.
 
-Một hệ thống có thể đặt ngày hết hạn cho bộ code, nhưng cần:
-- Hiển thị code chỉ một lần khi tạo.
-- Lưu verifier/hash phù hợp thay vì plaintext.
-- Không ghi code vào log, email hoặc ticket.
-- Đánh dấu used atomically để hai request đồng thời không dùng cùng code.
-- Cấp lại qua quy trình đã xác minh và thu hồi bộ cũ.
+Systems may assign an expiration date to a code batch, and should:
+- Display codes only once at generation time.
+- Store appropriate verifiers/hashes rather than plaintext.
+- Never write codes to logs, emails, or tickets.
+- Mark codes used atomically so concurrent requests cannot reuse the same code.
+- Re-issue through a verified workflow while revoking the old batch.
 
-### 3.5. X.509 certificate
+### 3.5. X.509 Certificates
 
-Certificate có thời gian hiệu lực rõ qua `notBefore` và `notAfter`. Client/server phải kiểm tra certificate hiện tại nằm trong khoảng hợp lệ, đồng thời xác minh chain, trust anchor, tên/subject phù hợp, key usage, extended key usage và các yêu cầu profile.
+Certificates carry explicit validity via `notBefore` and `notAfter`. Clients and servers must check that the certificate falls within its valid interval while verifying the chain, trust anchor, matching subject/names, key usage, extended key usage, and profile requirements.
 
-Certificate còn hạn không bảo đảm private key vẫn an toàn. Nếu private key bị lộ, certificate cần được revoke hoặc trust bị loại bỏ theo quy trình CA; không chờ `notAfter`.
+An unexpired certificate does not guarantee the private key remains safe. If the private key leaks, the certificate must be revoked or trust removed per CA procedure; do not wait for `notAfter`.
 
-Certificate renewal thường tạo certificate mới, có thể cùng public key hoặc key pair mới tùy policy. Với workload và service identity, nên tự động hóa issuance/renewal, theo dõi ngày hết hạn và cảnh báo trước đủ lâu.
+Certificate renewal generally produces a new certificate, either with the same public key or a new key pair per policy. For workloads and service identities, automate issuance/renewal, monitor expiration dates, and alert well in advance.
 
-### 3.6. SSH key, API key và client secret
+### 3.6. SSH Keys, API Keys, and Client Secrets
 
-SSH key và API key thường không tự hết hạn nếu hệ thống chỉ lưu public key hoặc secret hash. Thời hạn phải được thực thi bởi inventory/policy và hệ thống xác minh.
+SSH keys and API keys do not self-expire if the system stores only a public key or secret hash. Expiration must be enforced by inventory/policy and the verifying system.
 
-Mỗi key cần có:
-- Owner và mục đích.
-- Client/service hoặc account được phép sử dụng.
-- Scope, resource và environment.
-- Ngày tạo, ngày hết hạn, lần dùng gần nhất.
-- Trạng thái active, pending rotation, revoked hoặc expired.
-- Quy trình cấp mới, overlap và revoke.
+Every key needs:
+- An owner and purpose.
+- Authorized client/service or account.
+- Scope, resource, and environment.
+- Creation date, expiration date, and last-used timestamp.
+- Status (`active`, `pending rotation`, `revoked`, or `expired`).
+- Renewal, overlap, and revocation workflows.
 
-API key nên có entropy cao, chỉ hiển thị secret một lần và lưu verifier/hash ở server. Không gửi secret mới qua ticket hoặc email. Client secret nên được quản lý trong secret manager và không nhúng vào source code.
+API keys should have high entropy, display the secret once, and store a server-side verifier/hash. Never send new secrets via tickets or email. Client secrets belong in a secret manager and must never be embedded in source code.
 
-### 3.7. Access token và refresh token
+### 3.7. Access Tokens and Refresh Tokens
 
-Access token thường có thời hạn ngắn; resource server kiểm tra `exp` cùng chữ ký, issuer, audience, scope và các điều kiện khác. Hết hạn access token không có nghĩa refresh token cũng hết hạn.
+Access tokens are typically short-lived; resource servers check `exp` along with signature, issuer, audience, scope, and other constraints. Access token expiration does not mean the refresh token has also expired.
 
-Refresh token có thể có:
-- Absolute lifetime: thời điểm tối đa token family được sử dụng.
-- Idle lifetime: hết hạn nếu không được sử dụng trong khoảng thời gian quy định.
-- Rotation: mỗi lần refresh cấp token mới và vô hiệu token cũ.
-- Reuse detection: phát hiện token đã tiêu thụ được dùng lại.
-- Revocation: thu hồi token hoặc family khi logout, compromise hoặc grant bị thu hồi.
+Refresh tokens may have:
+- Absolute lifetime: maximum point in time the token family may be used.
+- Idle lifetime: expires if unused for a specified duration.
+- Rotation: each refresh issues a new token and invalidates the old one.
+- Reuse detection: detects attempts to reuse an already-consumed token.
+- Revocation: invalidates the token or family upon logout, compromise, or grant revocation.
 
-Không nhầm token expiration với password/passkey expiration. Token là credential đại diện quyền truy cập được cấp trong một flow; nó cần policy riêng về audience, scope, lifetime, sender constraint và revocation.
+Do not confuse token expiration with password/passkey expiration. Tokens represent delegated access issued within a flow; they require distinct policies for audience, scope, lifetime, sender constraint, and revocation.
 
-## 4. Xác định thời hạn phù hợp
+## 4. Determining Appropriate Lifetimes
 
-Thời hạn nên xuất phát từ threat model và đặc tính credential. Có thể dùng ma trận sau làm điểm bắt đầu, sau đó hiệu chỉnh theo môi trường:
+Lifetimes should follow the threat model and credential properties. Use the matrix below as a starting point, then tune to your environment:
 
-| Credential | Cơ chế hết hạn thường gặp | Điều cần chú ý |
+| Credential | Common Expiration Mechanism | Key Considerations |
 | --- | --- | --- |
-| Password | Không nhất thiết có expiration định kỳ; reset khi compromise hoặc theo policy có căn cứ. | Ưu tiên password screening, MFA/passkey và reset an toàn. |
-| Passkey | Thường không có ngày hết hạn mật mã; revoke/re-enroll theo lifecycle. | Theo dõi thiết bị, account status và last-used; tránh xóa hàng loạt tùy tiện. |
-| TOTP seed | Thường tồn tại tới khi revoke/rotate; OTP code hết hạn theo time step. | Seed compromise cần reset, không chỉ đợi code hết hạn. |
-| Recovery code | One-time use; có thể thêm TTL cho bộ code. | Atomic consume, cấp bộ mới thì revoke bộ cũ. |
-| X.509 certificate | `notBefore`/`notAfter` theo CA/profile. | Auto-renew, chain validation và revocation khi compromise. |
-| SSH/API key | Thời hạn do inventory/policy thực thi. | Owner, scope, rotation và revoke phải rõ. |
-| Access token | Claim `exp` hoặc introspection policy. | Lifetime ngắn theo audience và mức rủi ro. |
-| Refresh token | Idle/absolute lifetime, rotation và revoke. | Phát hiện reuse và ràng buộc với client/grant. |
+| Password | No mandatory periodic expiry; reset on compromise or justified policy. | Prioritize password screening, MFA/passkeys, and safe resets. |
+| Passkey | Typically no fixed cryptographic expiry; revoke/re-enroll per lifecycle. | Track device, account status, and last-used; avoid arbitrary bulk deletions. |
+| TOTP seed | Persists until revoked/rotated; OTP codes expire per time step. | Seed compromise requires reset, not waiting for code expiry. |
+| Recovery code | Single-use; optional TTL on the batch. | Atomic consumption; issuing a new batch revokes the old batch. |
+| X.509 certificate | `notBefore`/`notAfter` per CA/profile. | Auto-renew, chain validation, and revocation on compromise. |
+| SSH/API key | Lifetime enforced by inventory/policy. | Explicit owner, scope, rotation, and revocation. |
+| Access token | `exp` claim or introspection policy. | Short lifetime aligned with audience and risk. |
+| Refresh token | Idle/absolute lifetime, rotation, and revocation. | Reuse detection and binding to client/grant. |
 
-Không áp dụng thời hạn giống nhau cho mọi account. Admin, production workload và credential có quyền rộng thường cần scope hẹp, monitoring mạnh, rotation tự động và khả năng revoke nhanh.
+Do not apply identical lifetimes to every account. Administrators, production workloads, and high-privilege credentials generally need narrower scopes, stronger monitoring, automated rotation, and fast revocation.
 
-### 4.1. Hết hạn theo thời gian và theo sự kiện
+### 4.1. Time-Based vs. Event-Based Invalidation
 
-Có hai nhóm điều kiện:
-- **Time-based expiration:** credential mất hiệu lực tại một thời điểm hoặc sau một khoảng thời gian.
-- **Event-based invalidation:** credential mất hiệu lực khi có sự kiện như account disable, nhân viên rời tổ chức, private key compromise, device lost, role revoked hoặc grant bị thu hồi.
+Two categories of conditions apply:
+- **Time-based expiration:** the credential loses validity at a timestamp or after a duration.
+- **Event-based invalidation:** the credential loses validity upon events such as account disablement, employee departure, private key compromise, lost device, role revocation, or grant revocation.
 
-Một credential có thể còn trong thời hạn nhưng phải bị vô hiệu hóa do event. Policy nên hỗ trợ cả hai.
+A credential can still be within its time window yet require immediate invalidation due to an event. Policies must support both.
 
-### 4.2. Idle expiration và absolute expiration
+### 4.2. Idle Expiration vs. Absolute Expiration
 
-Idle expiration phụ thuộc thời gian không sử dụng; absolute expiration phụ thuộc thời gian kể từ khi credential hoặc token được cấp. Chỉ dùng idle expiration có thể khiến credential tồn tại vô hạn nếu attacker thỉnh thoảng sử dụng nó. Chỉ dùng absolute expiration có thể làm gián đoạn workload dài hạn nếu không có renewal tự động.
+Idle expiration depends on periods of non-use; absolute expiration depends on time elapsed since issuance. Relying solely on idle expiration allows a credential to stay alive forever if an attacker uses it occasionally. Relying solely on absolute expiration can disrupt long-running workloads unless automated renewal is in place.
 
-Với refresh token, kết hợp idle và absolute lifetime thường giúp giới hạn cả credential bị bỏ quên lẫn token hoạt động kéo dài. Với API key lâu dài, inactivity có thể kích hoạt review hoặc disable sau thông báo, nhưng phải xem xét lịch batch hiếm và owner xác nhận trước khi thu hồi.
+For refresh tokens, combining idle and absolute lifetimes caps both abandoned credentials and long-running sessions. For long-lived API keys, inactivity can trigger review or disablement after notice, while accounting for infrequent batch schedules and owner confirmation before revocation.
 
-## 5. Renewal và rotation an toàn
+## 5. Safe Renewal and Rotation
 
-Renewal nên bắt đầu trước khi credential hết hạn đủ lâu để xử lý lỗi, phân phối credential mới và chuyển toàn bộ consumer. Không chờ tới phút cuối rồi thực hiện thay đổi thủ công trong production.
+Renewal should begin far enough before expiration to handle failures, distribute the new credential, and migrate all consumers. Never wait until the last minute to make manual production changes.
 
-### 5.1. Quy trình renewal tham khảo
+### 5.1. Reference Renewal Workflow
 
-1. Xác định credential sắp hết hạn từ inventory đáng tin.
-2. Kiểm tra owner, account/service, scope, trạng thái và mục đích còn hợp lệ.
-3. Xác minh actor hoặc workload có quyền yêu cầu renewal.
-4. Tạo credential mới qua quy trình chuẩn; dùng key pair mới khi policy yêu cầu.
-5. Kiểm tra proof of possession, certificate chain hoặc credential registration response.
-6. Phân phối credential mới qua kênh an toàn tới đúng consumer.
-7. Chạy kiểm tra hoạt động với credential mới.
-8. Kích hoạt credential mới và bắt đầu cửa sổ overlap có giới hạn nếu cần.
-9. Xác nhận mọi consumer đã chuyển sang credential mới.
-10. Revoke credential cũ, cập nhật inventory và audit kết quả.
+1. Identify credentials nearing expiration from a trusted inventory.
+2. Verify the owner, account/service, scope, status, and purpose remain valid.
+3. Confirm the actor or workload is authorized to request renewal.
+4. Generate the new credential through the standard flow; generate a new key pair when policy requires.
+5. Verify proof of possession, certificate chain, or credential registration response.
+6. Deliver the new credential over a secure channel to the right consumers.
+7. Run operational checks using the new credential.
+8. Activate the new credential and start a bounded overlap window if needed.
+9. Confirm all consumers have migrated to the new credential.
+10. Revoke the old credential, update the inventory, and audit the outcome.
 
-Renewal không được âm thầm gia hạn một credential đã bị đánh dấu compromised. Nếu có dấu hiệu compromise, cần quy trình incident response và key replacement, không chỉ kéo dài thời hạn.
+Renewal must never silently extend a credential marked compromised. Upon signs of compromise, execute incident response and key replacement rather than extending lifetimes.
 
-### 5.2. Overlap có giới hạn
+### 5.2. Bounded Overlap
 
-Trong một số hệ thống, credential cũ và mới cần cùng hoạt động trong thời gian chuyển đổi. Ví dụ, API key mới được triển khai tới nhiều instance trước khi key cũ bị revoke.
+In some systems, old and new credentials must both work during migration. For example, a new API key is deployed across multiple instances before the old key is revoked.
 
-Overlap cần:
-- Có thời điểm bắt đầu/kết thúc rõ ràng.
-- Giới hạn đúng client, scope và môi trường.
-- Theo dõi việc sử dụng credential cũ để biết consumer nào chưa chuyển.
-- Không kéo dài tự động khi migration lỗi.
-- Revoke ngay nếu credential cũ bị compromise.
+Overlap requires:
+- Explicit start and end timestamps.
+- Scoping to the exact client, permissions, and environment.
+- Monitoring usage of the old credential to spot un-migrated consumers.
+- No automatic extension when migration fails.
+- Immediate revocation if the old credential is compromised.
 
-Nếu overlap không cần thiết, chỉ kích hoạt credential mới sau khi mọi điều kiện kiểm tra đạt và revoke credential cũ theo một transaction/sequence có kiểm soát.
+When overlap is unnecessary, activate the new credential only after all checks pass and revoke the old credential in a controlled transaction/sequence.
 
-### 5.3. Không rotate bằng cách gửi secret qua kênh không an toàn
+### 5.3. Never Rotate by Sending Secrets Over Insecure Channels
 
-Không đưa password, private key, API secret, TOTP seed hoặc recovery code vào email, chat, issue tracker hay log. Dùng secret manager, HSM, secure enrollment ceremony hoặc kênh provisioning được bảo vệ. Giới hạn quyền đọc và ghi nhận ai đã truy cập secret metadata.
+Never put passwords, private keys, API secrets, TOTP seeds, or recovery codes in emails, chats, issue trackers, or logs. Use secret managers, HSMs, secure enrollment ceremonies, or protected provisioning channels. Restrict read permissions and log who accessed secret metadata.
 
-## 6. Gia hạn certificate và quản lý khóa
+## 6. Certificate Renewal and Key Management
 
-Certificate hết hạn là nguyên nhân phổ biến gây outage vì TLS handshake, mutual TLS hoặc client authentication có thể thất bại ngay khi certificate qua `notAfter`.
+Expired certificates are a leading cause of outages because TLS handshakes, mutual TLS, or client authentication can fail immediately once a certificate passes `notAfter`.
 
-### 6.1. Theo dõi certificate inventory
+### 6.1. Tracking Certificate Inventory
 
-Inventory nên lưu:
+An inventory should record:
 - Certificate fingerprint/serial number.
-- Subject, SAN và issuer.
-- Key usage và extended key usage.
-- Not-before/not-after.
-- Owner, service, environment và dependency.
-- CA/trust anchor và chain.
-- Trạng thái revocation.
-- Renewal method, automation owner và lần kiểm tra gần nhất.
+- Subject, SANs, and issuer.
+- Key usage and extended key usage.
+- `notBefore`/`notAfter`.
+- Owner, service, environment, and dependencies.
+- CA/trust anchor and chain.
+- Revocation status.
+- Renewal method, automation owner, and last check timestamp.
 
-Không chỉ theo dõi certificate ở load balancer. Certificate có thể nằm trong ingress, service mesh, database client, device, mobile app, signing service hoặc workload chưa được inventory.
+Do not track only load-balancer certificates. Certificates may reside in ingress controllers, service meshes, database clients, devices, mobile apps, signing services, or uninventoried workloads.
 
-### 6.2. Tự động hóa renewal
+### 6.2. Automating Renewal
 
-Với certificate có thể cấp lại tự động, sử dụng ACME, SPIFFE/SPIRE hoặc PKI automation phù hợp kiến trúc và trust model. Automation phải xác minh identity và quyền yêu cầu issuance; không cấp certificate chỉ vì một process có thể truy cập endpoint.
+For certificates eligible for automated re-issuance, use ACME, SPIFFE/SPIRE, or PKI automation aligned with your architecture and trust model. Automation must verify identity and issuance authorization; never issue a certificate merely because a process can reach an endpoint.
 
-Theo dõi:
-- Renewal attempt và kết quả.
-- Thời gian còn lại trước expiry.
-- Certificate mới đã được cài đặt trên mọi instance chưa.
-- Service đã reload/restart để dùng certificate mới chưa.
-- Chain và hostname validation sau khi triển khai.
-- Certificate cũ đã revoke/loại bỏ đúng thời điểm chưa.
+Monitor:
+- Renewal attempts and outcomes.
+- Remaining time before expiration.
+- Whether the new certificate is installed on all instances.
+- Whether services reloaded/restarted to pick up the new certificate.
+- Post-deployment chain and hostname validation.
+- Timely revocation/removal of the old certificate.
 
-### 6.3. Revocation và trạng thái certificate
+### 6.3. Revocation and Certificate Status
 
-CRL và OCSP là các cơ chế phổ biến để công bố trạng thái thu hồi certificate; cách client xử lý khi không truy vấn được status phụ thuộc profile và policy. Một số môi trường dùng short-lived certificate và quy trình trust update để giảm phụ thuộc vào revocation check trực tuyến.
+CRL and OCSP are common mechanisms for publishing certificate revocation status; how clients behave when status queries fail depends on profile and policy. Some environments use short-lived certificates and trust update workflows to reduce reliance on online revocation checks.
 
-Hệ thống cần xác định rõ:
-- Client có kiểm tra CRL/OCSP không.
-- Cache status trong bao lâu.
-- Hành vi khi responder không khả dụng.
-- Certificate bị compromise có cần denylist nội bộ khẩn cấp không.
-- Trust anchor hoặc intermediate CA bị thu hồi thì phạm vi ảnh hưởng ra sao.
+Systems must explicitly specify:
+- Whether clients check CRL/OCSP.
+- How long status is cached.
+- Behavior when responders are unavailable.
+- Whether compromised certificates require an emergency internal denylist.
+- Blast radius if a trust anchor or intermediate CA is revoked.
 
-Certificate hết hạn và certificate bị revoke đều phải bị từ chối, nhưng nguyên nhân và quy trình xử lý khác nhau.
+Both expired and revoked certificates must be rejected, though their causes and handling workflows differ.
 
-## 7. Hết hạn trong hệ thống token và session
+## 7. Expiration in Token and Session Systems
 
-Credential expiration thường bị nhầm với session timeout. Một lần đăng nhập có thể tạo session cookie, access token và refresh token; mỗi thành phần có thời hạn và cơ chế thu hồi riêng.
+Credential expiration is frequently confused with session timeout. A single login may produce a session cookie, an access token, and a refresh token; each has its own lifetime and revocation mechanism.
 
-### 7.1. Access token expiration
+### 7.1. Access Token Expiration
 
-Resource server phải kiểm tra thời hạn access token theo profile. Với JWT, kiểm tra chữ ký, issuer, audience, `exp` và các claim bắt buộc. Nếu token hết hạn, client cần xin token mới qua flow được cấp phép; không tự kéo dài `exp` hoặc chấp nhận token cũ để tránh lỗi UX.
+Resource servers must enforce access token lifetimes per profile. For JWTs, verify signature, issuer, audience, `exp`, and required claims. When a token expires, the client must obtain a new one through an authorized flow; never extend `exp` unilaterally or accept expired tokens to avoid UX friction.
 
-Access token ngắn hạn giới hạn thời gian token bị đánh cắp có thể sử dụng. Tuy nhiên, nếu refresh token còn hoạt động, attacker có thể xin token mới. Do đó cần bảo vệ refresh token, rotation/reuse detection và revoke theo grant/session.
+Short-lived access tokens bound how long a stolen token can be used. However, if the refresh token stays active, attackers can mint new tokens. Protect refresh tokens with rotation/reuse detection and grant/session revocation.
 
-### 7.2. Refresh token expiration
+### 7.2. Refresh Token Expiration
 
-Refresh token nên có lifetime và trạng thái rõ ràng. Có thể áp dụng:
-- Absolute expiration từ thời điểm cấp hoặc lần xác thực ban đầu.
-- Idle expiration từ lần sử dụng hợp lệ cuối.
-- Rotation sau mỗi lần refresh.
-- Reuse detection và revoke token family khi phát hiện token cũ được dùng lại.
-- Revocation khi logout, account disable, password/MFA reset theo policy hoặc grant bị thu hồi.
+Refresh tokens should have explicit lifetimes and states. Options include:
+- Absolute expiration from issuance or initial authentication.
+- Idle expiration from last valid use.
+- Rotation on every refresh.
+- Reuse detection and family revocation when an old token is replayed.
+- Revocation upon logout, account disablement, password/MFA reset per policy, or grant revocation.
 
-Không phải mọi lần đổi password đều phải thu hồi mọi token trong mọi hệ thống; semantics phải được xác định theo threat model và policy. Với account compromise, thu hồi session/token liên quan thường là một phần của containment.
+Not every password change must revoke all tokens in every system; semantics must match the threat model and policy. For account compromise, revoking related sessions/tokens is normally part of containment.
 
-### 7.3. Session expiration
+### 7.3. Session Expiration
 
-Session có thể có idle timeout và absolute timeout. Khi hết hạn, server phải ngừng chấp nhận session ID; xóa cookie ở browser là bước dọn dẹp bổ sung. Session timeout không tự thu hồi passkey, password hoặc certificate.
+Sessions can have idle and absolute timeouts. Upon expiration, the server must stop accepting the session ID; deleting the browser cookie is supplemental cleanup. Session timeout does not revoke passwords, passkeys, or certificates.
 
-Với thao tác nhạy cảm, có thể yêu cầu authentication freshness ngay cả khi session chưa hết hạn. Một session còn active không chứng minh lần xác thực ban đầu vẫn đủ mới cho mọi hành động.
+Sensitive operations may require authentication freshness even if the session has not expired. An active session does not prove the initial authentication is recent enough for every action.
 
-## 8. Kiểm tra thời gian và clock skew
+## 8. Time Checks and Clock Skew
 
-Expiration phụ thuộc thời gian. Nếu server, client, CA, resource server và container có đồng hồ lệch, credential có thể bị từ chối quá sớm hoặc được chấp nhận quá lâu.
+Expiration depends on time. If servers, clients, CAs, resource servers, and containers have drifted clocks, credentials may be rejected prematurely or accepted too long.
 
-Thực hành:
-- Dùng UTC cho thời điểm lưu trữ và audit.
-- Đồng bộ clock bằng nguồn thời gian được quản lý.
-- Dùng clock server tin cậy để kiểm tra credential; không tin thời gian do client tự khai.
-- Áp dụng clock-skew allowance nhỏ, có lý do và thống nhất theo profile.
-- Không cộng grace period dài tùy tiện để làm credential hết hạn tiếp tục được chấp nhận.
-- Monitor clock drift và cảnh báo khi vượt ngưỡng.
-- Kiểm tra biên thời gian, múi giờ, leap second và định dạng timestamp theo thư viện chuẩn.
+Practices:
+- Store and audit timestamps in UTC.
+- Synchronize clocks using a managed time source.
+- Use trusted server clocks for credential validation; never trust client-asserted time.
+- Apply a small, justified, profile-consistent clock-skew allowance.
+- Never add arbitrary long grace periods that keep expired credentials accepted.
+- Monitor clock drift and alert when thresholds are exceeded.
+- Test time boundaries, timezones, leap seconds, and timestamp formats using standard libraries.
 
-Với X.509, kiểm tra khoảng hiệu lực gồm cả not-before và not-after. Với JWT, xử lý `exp` và `nbf` theo specification và clock tolerance được cấu hình. Không bỏ qua expiry khi clock service gặp lỗi.
+For X.509, check the full validity window including `notBefore` and `notAfter`. For JWTs, enforce `exp` and `nbf` per specification with configured clock tolerance. Never skip expiry checks when a clock service malfunctions.
 
-### 8.1. Grace period có kiểm soát
+### 8.1. Controlled Grace Periods
 
-Grace period có thể giúp migration hoặc xử lý sự cố đồng hồ, nhưng phải được định nghĩa rõ:
-- Credential loại nào được hưởng.
-- Mức tối đa và lý do.
-- Resource/action nào vẫn bị chặn.
-- Có yêu cầu step-up hoặc fallback credential không.
-- Ai phê duyệt và thời điểm kết thúc.
-- Audit và alert nào được tạo.
+A grace period can assist during migrations or clock incidents, but must be strictly defined:
+- Which credential types qualify.
+- Maximum duration and justification.
+- Which resources/actions remain blocked.
+- Whether step-up or fallback credentials are required.
+- Who approves it and when it ends.
+- Which audits and alerts are emitted.
 
-Không dùng grace period để duy trì certificate hoặc API key đã bị compromise. Trong trường hợp key compromise, cần revoke/deny ngay theo incident policy.
+Never use a grace period to keep a compromised certificate or API key alive. Upon key compromise, revoke/deny immediately per incident policy.
 
-## 9. Hành vi khi credential hết hạn
+## 9. Behavior When a Credential Expires
 
-Khi credential hết hạn, hệ thống phải từ chối nó tại điểm xác minh và trả kết quả có thể xử lý an toàn.
+When a credential expires, the system must reject it at the verification point and return a safely actionable result.
 
-### 9.1. Người dùng tương tác
+### 9.1. Interactive Users
 
-Với password, passkey, MFA hoặc certificate người dùng:
-- Giải thích credential/phương thức cần cập nhật mà không tiết lộ chi tiết nội bộ.
-- Cung cấp renewal hoặc recovery flow chính thức.
-- Xác minh bằng phương thức còn tin cậy.
-- Không yêu cầu người dùng gửi secret cũ qua helpdesk.
-- Không tự động hạ xuống phương thức yếu hơn để tránh friction.
-- Thông báo tới kênh đã xác minh khi credential bị thu hồi hoặc thay mới.
+For user passwords, passkeys, MFA, or user certificates:
+- Explain which credential/method needs updating without exposing internal details.
+- Provide an official renewal or recovery flow.
+- Verify using another still-trusted method.
+- Never ask users to send old secrets via helpdesk.
+- Never silently downgrade to a weaker method to reduce friction.
+- Notify a verified channel when credentials are revoked or replaced.
 
-Nếu passkey không có expiry tự nhiên, UI không nên hiển thị “passkey hết hạn” chỉ vì một policy review. Hãy phân biệt credential bị disabled/revoked, cần re-enrollment hoặc authenticator không còn hỗ trợ.
+Because passkeys do not naturally expire, UIs should not claim "passkey expired" merely for a policy review. Distinguish disabled/revoked credentials, required re-enrollment, and unsupported authenticators.
 
-### 9.2. Workload và machine identity
+### 9.2. Workloads and Machine Identities
 
-Workload không thể luôn mở browser để người vận hành nhập password. Cần:
-- Renewal tự động trước expiry.
-- Identity bootstrap có thẩm quyền.
-- Secret manager, HSM hoặc workload identity provider.
-- Credential ngắn hạn và tự động cấp lại khi phù hợp.
-- Monitoring và alert đủ sớm.
-- Overlap để rollout an toàn.
-- Runbook khi issuer/CA/metadata service outage.
+Workloads cannot open a browser for an operator to type a password. They need:
+- Automated renewal before expiration.
+- Authoritative identity bootstrapping.
+- A secret manager, HSM, or workload identity provider.
+- Short-lived credentials with automated re-issuance where suitable.
+- Early monitoring and alerting.
+- Overlap for safe rollout.
+- Runbooks for issuer/CA/metadata service outages.
 
-Không hardcode secret mới vào image/container đã build sẵn. Ưu tiên lấy credential lúc runtime qua identity provider được tin cậy.
+Never hardcode new secrets into pre-built images/containers. Prefer fetching credentials at runtime from a trusted identity provider.
 
-### 9.3. Không chấp nhận fallback vô hạn
+### 9.3. Do Not Allow Unbounded Fallbacks
 
-Nếu credential hết hạn, hệ thống không nên âm thầm chấp nhận credential cũ, tắt kiểm tra expiry hoặc chuyển sang password yếu không có proofing. Fallback phải là phương thức đã được đăng ký và đáp ứng assurance cần thiết, hoặc một quy trình recovery có thẩm quyền.
+When a credential expires, the system must never silently accept the expired credential, disable expiry checks, or fall back to weak passwords without proofing. Fallbacks must be registered methods meeting required assurance, or an authoritative recovery workflow.
 
-## 10. Notification và inventory
+## 10. Notifications and Inventory
 
-Nhắc trước ngày hết hạn giúp người dùng và owner có thời gian gia hạn. Notification là hỗ trợ vận hành, không phải cơ chế bảo mật thực thi expiry.
+Expiring-soon reminders give users and owners time to renew. Notifications are operational aids, not the security mechanism enforcing expiration.
 
-Một thông báo hữu ích nên nêu:
-- Credential hoặc service nào sắp hết hạn, bằng reference không nhạy cảm.
-- Owner và application/resource bị ảnh hưởng.
-- Thời điểm hết hạn theo múi giờ rõ ràng.
-- Hành động cần thực hiện và link tới portal chính thức.
-- Trạng thái renewal và nơi liên hệ hỗ trợ.
+A helpful notification states:
+- Which credential or service is expiring, using a non-sensitive reference.
+- Affected owner and application/resource.
+- Expiration timestamp with an explicit timezone.
+- Required action and a link to the official portal.
+- Renewal status and support contact.
 
-Không gửi secret hoặc link cho phép tự thay credential mà không có xác minh. Không chỉ gửi tới email mới vừa được thay đổi nếu chưa xác minh; dùng contact channel đã được tin cậy theo policy.
+Never send secrets or links permitting unverified credential replacement. Do not notify only a newly changed email if unverified; use trusted contact channels per policy.
 
-### 10.1. Inventory là nguồn sự thật
+### 10.1. Inventory as the Source of Truth
 
-Mỗi credential cần được quản lý bằng inventory hoặc registry có owner. Các trường tham khảo:
-- Credential ID/reference và loại.
+Every credential should be managed in an inventory or registry with an owner. Reference fields:
+- Credential ID/reference and type.
 - Subject/account/client/workload.
-- Owner và contact đã xác minh.
-- Scope, audience, environment và resource.
-- Created-at, not-before, expires-at, last-used-at.
-- Rotation/revocation status và version.
-- Issuer/CA/key ID khi phù hợp.
-- Renewal automation và dependency.
-- Policy version, exception và approval.
+- Owner and verified contact.
+- Scope, audience, environment, and resource.
+- `created-at`, `not-before`, `expires-at`, `last-used-at`.
+- Rotation/revocation status and version.
+- Issuer/CA/key ID where applicable.
+- Renewal automation and dependencies.
+- Policy version, exceptions, and approvals.
 
-Không lưu raw secret trong inventory. Với API key hoặc password, chỉ lưu verifier/hash ở nơi xác minh chuyên trách; inventory giữ metadata và reference tới secret manager.
+Never store raw secrets in the inventory. For API keys or passwords, store verifiers/hashes only in dedicated verification stores; the inventory keeps metadata and secret-manager references.
 
-### 10.2. Cảnh báo nhiều mốc
+### 10.2. Multi-Threshold Alerts
 
-Có thể cảnh báo theo nhiều mốc, ví dụ 30 ngày, 7 ngày và 24 giờ trước khi hết hạn, tùy chu kỳ credential. Với certificate ngắn hạn hoặc workload tự động, dùng monitoring theo phần trăm lifetime còn lại và alert khi renewal thất bại.
+Alert at staggered milestones—such as 30 days, 7 days, and 24 hours before expiry—depending on credential cadence. For short-lived certificates or automated workloads, monitor percentage of remaining lifetime and alert on renewal failures.
 
-Không gửi cảnh báo quá nhiều khiến owner bỏ qua. Gộp theo service/owner và ưu tiên mức ảnh hưởng.
+Avoid alert fatigue that causes owners to ignore warnings. Group by service/owner and prioritize by impact.
 
-## 11. Credential hết hạn trong hệ thống phân tán
+## 11. Credential Expiration in Distributed Systems
 
-Một credential có thể được xác minh ở nhiều node, region hoặc resource server. Nếu mỗi nơi có cache và clock khác nhau, việc hết hạn hoặc revoke có thể không đồng nhất.
+A credential may be verified across multiple nodes, regions, or resource servers. If clocks and caches differ across nodes, expiration or revocation enforcement can diverge.
 
-### 11.1. Consistent enforcement
+### 11.1. Consistent Enforcement
 
-- Dùng nguồn thời gian và thư viện validation thống nhất.
-- Định nghĩa rõ ai là authority phát hành và trạng thái credential.
-- Cache public key/certificate status với TTL có giới hạn.
-- Cập nhật denylist/revocation state qua event có version.
-- Xử lý event duplicate, trễ và sai thứ tự.
-- Kiểm tra trạng thái online cho action nhạy cảm khi cần revoke nhanh.
-- Đặt maximum propagation delay và monitor thực tế.
+- Use consistent time sources and validation libraries.
+- Clearly define the authority for issuance and credential status.
+- Cache public keys/certificate status with bounded TTLs.
+- Propagate denylist/revocation state via versioned events.
+- Handle duplicate, delayed, and out-of-order events.
+- Check status online for sensitive actions when rapid revocation is needed.
+- Set a maximum propagation delay and monitor actual latency.
 
-Với JWT tự chứa, resource server có thể xác minh chữ ký mà không hỏi issuer ở mỗi request. Điều này tăng availability nhưng làm revocation khó tức thì. Token ngắn hạn, introspection hoặc state check có thể cân bằng theo yêu cầu.
+With self-contained JWTs, resource servers can verify signatures without querying the issuer on every request. This boosts availability yet makes instant revocation harder. Short-lived tokens, introspection, or state checks balance these requirements.
 
-### 11.2. Hết hạn khi offline
+### 11.2. Expiration While Offline
 
-Thiết bị hoặc workload có thể hoạt động offline. Khi không kết nối được issuer hoặc revocation service:
-- Không kéo dài credential hết hạn vô thời hạn.
-- Dùng offline validity window chỉ khi threat model và policy cho phép.
-- Giới hạn tài nguyên/hành động trong thời gian offline.
-- Lưu event và kiểm tra lại khi kết nối phục hồi.
-- Có phương án fail-safe cho thao tác đặc quyền.
+Devices or workloads may operate offline. When unable to reach the issuer or revocation service:
+- Do not extend expired credentials indefinitely.
+- Use offline validity windows only when threat model and policy allow.
+- Restrict resources/actions permitted while offline.
+- Log events and revalidate once connectivity returns.
+- Fail safely for privileged operations.
 
-Offline grace không nên vượt qua sự kiện revoke đã biết. Nếu thiết bị nhận được thông báo credential compromise, phải ưu tiên containment theo policy.
+Offline grace must never override a known revocation event. If a device receives a credential compromise notice, prioritize containment per policy.
 
-## 12. Threat model cho credential expiration
+## 12. Threat Model for Credential Expiration
 
-| Mối đe dọa | Cách xảy ra | Tác động | Kiểm soát |
+| Threat | How It Occurs | Impact | Controls |
 | --- | --- | --- | --- |
-| **Credential tồn tại quá lâu** | Secret/key không có owner hoặc expiry policy. | Credential bị lộ có thể bị lạm dụng dài hạn. | Inventory, owner, scope, review và expiration/rotation phù hợp. |
-| **Expired credential accepted** | Node bỏ qua `exp`/`notAfter` hoặc clock sai. | Credential hết hạn vẫn truy cập được. | Validation thống nhất, clock sync, boundary tests. |
-| **Compromised credential chưa revoke** | Hệ thống chờ tới expiry dù đã có dấu hiệu lộ. | Attacker tiếp tục truy cập. | Emergency revocation và incident response. |
-| **Renewal outage** | Certificate/key hết hạn trước khi rollout hoàn tất. | TLS/API/authentication ngừng hoạt động. | Auto-renew, alert, staging và overlap có giới hạn. |
-| **Unsafe overlap** | Credential cũ được giữ active quá lâu sau rotation. | Secret cũ vẫn là đường truy cập cho attacker. | Deadline, usage monitoring và revoke tự động. |
-| **Rotation race** | Consumer dùng key cũ trong khi issuer đã loại bỏ key. | Request hợp lệ bị lỗi hoặc validation không nhất quán. | Versioning, staged rollout và overlap có kiểm soát. |
-| **Clock manipulation/drift** | Đồng hồ node sai hoặc client cung cấp thời gian giả. | Token/certificate được chấp nhận sai thời điểm. | Trusted time source và server-side validation. |
-| **Notification phishing** | Attacker gửi email giả “credential sắp hết hạn”. | Người dùng nhập secret vào trang giả. | Portal chính thức, signed notification policy, không yêu cầu gửi secret. |
-| **Inactivity misclassification** | Key ít dùng do batch hiếm bị revoke tự động. | Workload production bị outage. | Owner review, lịch sử workload và grace có phê duyệt. |
-| **Fallback downgrade** | Expiry khiến hệ thống tự chuyển sang password/OTP yếu. | Mất assurance và mở đường tấn công. | Minimum assurance policy và recovery proofing. |
-| **Inventory gap** | Certificate/key không được ghi nhận. | Hết hạn bất ngờ hoặc không thể xác định owner. | Discovery scan, registry reconciliation và ownership. |
+| **Overly long-lived credentials** | Secret/key lacks owner or expiry policy. | Leaked credential can be abused long-term. | Inventory, owner, scope, review, and proper expiration/rotation. |
+| **Expired credential accepted** | Node ignores `exp`/`notAfter` or clock is wrong. | Expired credential retains access. | Consistent validation, clock sync, boundary tests. |
+| **Compromised credential unrevoked** | System waits for expiry despite exposure signs. | Attacker retains access. | Emergency revocation and incident response. |
+| **Renewal outage** | Certificate/key expires before rollout finishes. | TLS/API/authentication stops working. | Auto-renewal, alerts, staging, and bounded overlap. |
+| **Unsafe overlap** | Old credential kept active too long post-rotation. | Old secret stays an attack path. | Deadlines, usage monitoring, and automated revocation. |
+| **Rotation race** | Consumer uses old key while issuer drops it. | Valid requests fail or validation diverges. | Versioning, staged rollout, and controlled overlap. |
+| **Clock manipulation/drift** | Node clock wrong or client supplies fake time. | Tokens/certificates accepted at wrong times. | Trusted time source and server-side validation. |
+| **Notification phishing** | Attacker sends fake "credential expiring" email. | User enters secret on spoofed site. | Official portal, signed notification policy, never request secrets. |
+| **Inactivity misclassification** | Infrequently used batch key auto-revoked. | Production workload outage. | Owner review, workload history, and approved grace. |
+| **Fallback downgrade** | Expiry triggers silent fallback to weak password/OTP. | Loss of assurance and opens attack paths. | Minimum assurance policy and recovery proofing. |
+| **Inventory gap** | Unrecorded certificate/key. | Unexpected expiration or missing owner. | Discovery scans, registry reconciliation, and ownership. |
 
-## 13. Tình huống thực hành: certificate production sắp hết hạn
+## 13. Practical Scenario: Production Certificate About to Expire
 
-**Bối cảnh:** Một service nội bộ dùng mutual TLS với client certificate còn 5 ngày hiệu lực. Certificate được cài trên 40 instance ở ba region. Team vận hành tạo certificate mới nhưng chỉ cập nhật 35 instance. Một số instance vẫn dùng certificate cũ; sau ngày hết hạn, các kết nối từ chúng bị từ chối.
+**Context:** An internal service uses mutual TLS with a client certificate that has 5 days of validity left. The certificate is installed across 40 instances in three regions. Operations generates a new certificate but updates only 35 instances. Several instances continue using the old certificate; once it expires, connections from them are rejected.
 
-**Phân tích:**
+**Analysis:**
 
-1. Certificate mới được cấp không có nghĩa rollout đã hoàn tất.
-2. Inventory cần theo dõi từng instance/consumer, không chỉ một record certificate tổng.
-3. Việc để certificate cũ hết hạn gây outage; giữ nó active vô thời hạn lại làm tăng rủi ro.
-4. Nếu certificate cũ bị compromise, overlap dài có thể không chấp nhận được.
-5. Cần kiểm tra chain, SAN, EKU, trust store và việc service đã reload certificate mới.
+1. Issuing a new certificate does not mean rollout is complete.
+2. Inventory must track individual instances/consumers, not just a single aggregate certificate record.
+3. Letting the old certificate expire causes an outage; keeping it active indefinitely increases risk.
+4. If the old certificate was compromised, long overlap is unacceptable.
+5. Verify chain, SAN, EKU, trust stores, and confirm services reloaded the new certificate.
 
-**Thiết kế lại:**
+**Redesign:**
 
-- Bắt đầu renewal đủ sớm và tạo rollout job có trạng thái theo từng instance.
-- Kiểm tra certificate mới bằng test handshake và policy validation.
-- Phân phối qua secret/certificate manager; không gửi private key qua email.
-- Theo dõi instance đã cài, đã reload và đã kết nối thành công.
-- Chỉ duy trì overlap tới deadline đã phê duyệt.
-- Sau khi xác nhận tất cả consumer chuyển đổi, revoke hoặc loại bỏ certificate cũ theo policy.
-- Alert nếu còn instance dùng certificate cũ gần ngày hết hạn.
-- Nếu private key cũ bị compromise, chuyển sang incident rotation khẩn cấp và không chờ overlap thông thường.
+- Start renewal early enough and create a per-instance rollout tracking job.
+- Validate the new certificate via test handshakes and policy checks.
+- Distribute via secret/certificate manager; never email private keys.
+- Track instances that installed, reloaded, and connected successfully.
+- Maintain overlap only up to the approved deadline.
+- Once all consumers confirm migration, revoke or remove the old certificate per policy.
+- Alert if any instance still uses the old certificate close to expiry.
+- If the old private key is compromised, switch to emergency incident rotation without waiting for normal overlap.
 
-**Câu hỏi:** Nếu 5 instance chưa thể cập nhật trước expiry, có nên tự động gia hạn certificate cũ? Không. Cần đánh giá lý do, mức rủi ro và phương án rollback/containment. Gia hạn hoặc grace chỉ được thực hiện nếu CA/policy cho phép, không có dấu hiệu compromise và có approval rõ; nếu không, phải cập nhật consumer hoặc chuyển sang phương án dự phòng đã kiểm thử.
+**Question:** If 5 instances cannot be updated before expiry, should we automatically extend the old certificate? No. Evaluate the cause, risk level, and rollback/containment options. Extension or grace may only happen if CA/policy permits, no compromise is indicated, and explicit approval is granted; otherwise, update the consumers or switch to a tested fallback.
 
-## 14. Checklist thiết kế credential expiration
+## 14. Credential Expiration Design Checklist
 
-- [ ] Inventory mọi credential, owner, subject, client/workload, scope và resource.
-- [ ] Phân biệt expiration, rotation, renewal, revocation, suspension và session timeout.
-- [ ] Xác định credential nào có expiry theo giao thức và credential nào cần policy riêng.
-- [ ] Đặt thời hạn theo threat model, quyền, khả năng revoke và chi phí renewal.
-- [ ] Không buộc đổi password định kỳ một cách máy móc nếu không có căn cứ; reset khi compromise theo policy.
-- [ ] Phân biệt thời hạn OTP code với vòng đời TOTP seed.
-- [ ] Xử lý passkey/security key theo trạng thái account, thiết bị và revoke; không giả định mọi passkey có ngày hết hạn.
-- [ ] Dùng one-time consume cho recovery code và revoke bộ cũ khi cấp lại.
-- [ ] Kiểm tra certificate validity, chain, SAN, key usage, EKU và revocation status.
-- [ ] Quản lý API/SSH key bằng owner, scope, expiry metadata, rotation và secret manager.
-- [ ] Đặt access/refresh token lifetime riêng; hỗ trợ rotation, reuse detection và revocation.
-- [ ] Tự động hóa renewal trước expiry; kiểm thử credential mới trước khi chuyển traffic.
-- [ ] Chỉ cho overlap có giới hạn, theo dõi consumer và revoke key cũ đúng hạn.
-- [ ] Dùng UTC, trusted time source và clock-skew allowance nhỏ có lý do.
-- [ ] Không chấp nhận credential hết hạn hoặc compromised vì grace period tùy tiện.
-- [ ] Xác định fail-open/fail-closed và offline behavior theo độ nhạy tài nguyên.
-- [ ] Theo dõi inventory, last-used, renewal result, propagation và owner acknowledgement.
-- [ ] Gửi notification qua kênh tin cậy; không yêu cầu người dùng gửi secret.
-- [ ] Có emergency revoke/rotation runbook và kiểm tra session/token downstream.
-- [ ] Kiểm thử expiry boundary, clock drift, node cache, partial rollout, race và renewal outage.
+- [ ] Inventory all credentials, owners, subjects, clients/workloads, scopes, and resources.
+- [ ] Distinguish expiration, rotation, renewal, revocation, suspension, and session timeout.
+- [ ] Identify which credentials carry protocol-level expiry and which need explicit policies.
+- [ ] Set lifetimes by threat model, privilege, revocability, and renewal cost.
+- [ ] Do not force mechanical periodic password changes without cause; reset on compromise per policy.
+- [ ] Distinguish OTP code lifetime from TOTP seed lifecycle.
+- [ ] Manage passkeys/security keys by account status, device, and revocation; never assume every passkey expires.
+- [ ] Use atomic single-use consumption for recovery codes and revoke old batches on re-issuance.
+- [ ] Validate certificate validity, chain, SAN, key usage, EKU, and revocation status.
+- [ ] Manage API/SSH keys with owners, scopes, expiry metadata, rotation, and secret managers.
+- [ ] Set distinct access/refresh token lifetimes; support rotation, reuse detection, and revocation.
+- [ ] Automate renewal before expiry; test new credentials before shifting traffic.
+- [ ] Permit only bounded overlap, track consumers, and revoke old keys on deadline.
+- [ ] Use UTC, trusted time sources, and small justified clock-skew allowances.
+- [ ] Never accept expired or compromised credentials via arbitrary grace periods.
+- [ ] Define fail-open/fail-closed and offline behavior based on resource sensitivity.
+- [ ] Monitor inventory, last-used, renewal outcomes, propagation, and owner acknowledgements.
+- [ ] Send notifications over trusted channels; never ask users to submit secrets.
+- [ ] Maintain emergency revocation/rotation runbooks and downstream session/token checks.
+- [ ] Test expiry boundaries, clock drift, node caches, partial rollouts, races, and renewal outages.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. Credential expiration là gì?**  
-Là thời điểm hoặc điều kiện mà hệ thống không còn chấp nhận credential theo giao thức hoặc policy.
+**1. What is credential expiration?**  
+It is the timestamp or condition after which a system stops accepting a credential per protocol or policy.
 
-**2. Expiration khác revocation như thế nào?**  
-Expiration xảy ra theo thời hạn/điều kiện; revocation chủ động thu hồi credential trước hoặc sau expiry vì không còn được tin cậy.
+**2. How does expiration differ from revocation?**  
+Expiration occurs automatically by lifetime/condition; revocation proactively invalidates a credential before or after expiry because it is no longer trusted.
 
-**3. Password có bắt buộc phải hết hạn định kỳ không?**  
-Không phải mọi hệ thống đều cần. Nên tránh thay đổi định kỳ máy móc khi không có dấu hiệu compromise; yêu cầu reset khi có bằng chứng lộ hoặc theo policy có căn cứ.
+**3. Must passwords always expire periodically?**  
+Not in every system. Avoid mechanical periodic changes when there is no sign of compromise; require resets on evidence of exposure or justified policy.
 
-**4. Passkey có ngày hết hạn cố định không?**  
-Thông thường không có expiry mật mã cố định. RP quản lý trạng thái credential và có thể revoke, disable hoặc yêu cầu đăng ký lại theo lifecycle.
+**4. Do passkeys have a fixed expiration date?**  
+Typically there is no fixed cryptographic expiry. RPs manage credential state and can revoke, disable, or require re-enrollment per lifecycle.
 
-**5. TOTP code hết hạn có làm seed TOTP hết hạn không?**  
-Không. OTP code hết hạn theo time step; seed vẫn có thể tạo mã mới cho tới khi bị rotate hoặc revoke.
+**5. Does TOTP code expiration expire the TOTP seed?**  
+No. OTP codes expire per time step; the seed can still generate new codes until rotated or revoked.
 
-**6. Certificate còn hạn có chắc chắn an toàn không?**  
-Không. Private key có thể đã bị compromise; certificate cần được revoke hoặc trust bị loại bỏ ngay khi có căn cứ.
+**6. Is an unexpired certificate guaranteed safe?**  
+No. The private key may already be compromised; the certificate must be revoked or trust removed immediately when justified.
 
-**7. Vì sao cần overlap khi rotation?**  
-Để các consumer chuyển sang credential mới mà không gián đoạn. Overlap phải có thời hạn, scope và điều kiện revoke rõ.
+**7. Why is overlap needed during rotation?**  
+So consumers can migrate to the new credential without downtime. Overlap must have explicit time bounds, scope, and revocation criteria.
 
-**8. Access token hết hạn có làm refresh token hết hạn không?**  
-Không. Hai token có lifetime và policy riêng. Refresh token có thể tiếp tục xin access token mới cho tới khi idle/absolute expiry hoặc revoke.
+**8. Does access token expiration expire the refresh token?**  
+No. The two tokens have independent lifetimes and policies. A refresh token can continue obtaining new access tokens until its idle/absolute expiry or revocation.
 
-**9. Vì sao clock synchronization quan trọng?**  
-Vì kiểm tra not-before, not-after và exp dựa trên thời gian. Clock drift có thể gây từ chối sai hoặc chấp nhận credential ngoài thời hạn.
+**9. Why does clock synchronization matter?**  
+Because `notBefore`, `notAfter`, and `exp` checks depend on time. Clock drift can cause false rejections or accepting out-of-window credentials.
 
-**10. Khi phát hiện credential bị lộ, có nên đợi tới ngày hết hạn?**  
-Không. Cần revoke/rotate khẩn cấp, đánh giá session/token/grant liên quan và thực hiện incident response theo phạm vi ảnh hưởng.
+**10. When a credential is discovered leaked, should we wait until its expiration date?**  
+No. Execute emergency revocation/rotation, evaluate related sessions/tokens/grants, and run incident response according to blast radius.
 
-**Ghi nhớ:** Credential expiration giới hạn thời gian một credential được chấp nhận, nhưng không thay thế rotation, revocation hoặc giám sát compromise. Hãy đặt thời hạn theo từng loại credential và mức rủi ro, tự động hóa renewal, kiểm tra thời gian nhất quán, quản lý overlap có giới hạn và thu hồi ngay khi credential không còn đáng tin. Một vòng đời tốt phải bảo vệ account lẫn tính liên tục của dịch vụ.
+**Key Takeaway:** Credential expiration limits how long a credential stays accepted, yet does not replace rotation, revocation, or compromise monitoring. Set lifetimes by credential type and risk, automate renewal, enforce consistent time checks, govern bounded overlap, and revoke immediately once a credential is no longer trustworthy. A sound lifecycle protects both accounts and service continuity.

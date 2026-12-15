@@ -1,98 +1,98 @@
-# Khôi phục key từ backup
+# Restoring a Key from Backup
 
-Khôi phục key từ backup là quy trình đưa một key đã được bảo vệ trong bản backup trở lại trạng thái có thể sử dụng trong một HSM, KMS hoặc security domain phục hồi được phê duyệt. Mục tiêu không chỉ là làm cho thao tác restore thành công, mà còn phải chứng minh đúng key, đúng version, đúng thuộc tính bảo mật, đúng tenant/purpose và đúng chuỗi custody đã được khôi phục.
+Restoring a key from backup is the process of bringing a key protected inside a backup back into an operational state within an approved HSM, KMS, or recovery security domain. The goal is not merely making the restore operation succeed, but proving that the right key, right version, right security attributes, right tenant/purpose, and right chain of custody have been restored.
 
-Trong quản lý khóa, backup dữ liệu và backup key là hai việc khác nhau. Có ciphertext mà mất key cần thiết thì dữ liệu có thể không còn giải mã được. Có key mà không còn ciphertext, metadata hoặc mapping version thì cũng chưa khôi phục được ứng dụng. Vì vậy, bài thực hành này yêu cầu khôi phục cả key reference và khả năng thực hiện một operation kiểm chứng trên dữ liệu canary.
+In key management, data backup and key backup are two distinct tasks. Having ciphertext while losing the required key can make the data permanently undecryptable. Having a key without ciphertext, metadata, or version mapping also leaves the application unrecoverable. Therefore, this exercise requires restoring both the key reference and the ability to perform a verification operation on canary data.
 
-Bài học sử dụng hai đường thực hành. Lab Java 17 mô phỏng package backup đã được mã hóa xác thực bằng AES-GCM, kiểm tra metadata và phục hồi một test key. Phần vận hành HSM mô tả quy trình dùng backup/restore native của vendor, nơi key material được giữ trong security boundary và không được export plaintext chỉ để phục vụ bài tập. Hai đường này giúp hiểu cùng một nguyên tắc nhưng không có cùng security guarantee.
+This lesson uses two practice tracks. The Java 17 lab simulates a backup package authenticated and encrypted with AES-GCM, validates metadata, and restores a test key. The HSM operations track describes the workflow using vendor-native backup/restore, where key material stays within the security boundary and is never exported in plaintext merely for exercise purposes. These two tracks teach the same principles, though they do not carry the same security guarantees.
 
-## 1. Mục tiêu thực hành
+## 1. Exercise Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt backup key, backup dữ liệu, key replication và key escrow.
-- Xác định key ID/version, algorithm, purpose, tenant và provider cần khôi phục.
-- Kiểm tra backup manifest, nguồn gốc, integrity, authenticity và compatibility.
-- Xác minh recovery wrapping key hoặc HSM backup domain độc lập với key được phục hồi.
-- Chuẩn bị approval, quorum, custodian và isolated recovery environment.
-- Khôi phục key bằng cơ chế HSM/KMS native phù hợp với provider.
-- Kiểm tra thuộc tính key sau restore, gồm usage, sensitivity và extractability.
-- Dùng canary operation để chứng minh key hoạt động đúng.
-- Khôi phục mapping giữa ciphertext, wrapped DEK, KEK version và key registry.
-- Xử lý backup lỗi, sai version, sai tenant, sai security domain và anti-rollback.
-- Ghi audit evidence và cập nhật inventory sau restore.
-- Lập kế hoạch cutover, rollback, cleanup và diễn tập recovery.
+- Distinguish key backup, data backup, key replication, and key escrow.
+- Identify the key ID/version, algorithm, purpose, tenant, and provider to restore.
+- Verify the backup manifest, provenance, integrity, authenticity, and compatibility.
+- Verify a recovery wrapping key or HSM backup domain independent of the key being restored.
+- Prepare approvals, quorum, custodians, and an isolated recovery environment.
+- Restore a key using a native HSM/KMS mechanism appropriate for the provider.
+- Verify post-restore key attributes, including usage, sensitivity, and extractability.
+- Use a canary operation to prove the key functions properly.
+- Restore mappings among ciphertext, wrapped DEK, KEK version, and key registry.
+- Handle corrupted backups, wrong versions, wrong tenants, wrong security domains, and anti-rollback.
+- Record audit evidence and update inventory after restoration.
+- Plan cutover, rollback, cleanup, and recovery drills.
 
-## 2. Tình huống thực hành
+## 2. Exercise Scenario
 
-Một nền tảng thanh toán đa tenant dùng KEK trong HSM để wrap DEK của dữ liệu giao dịch. Một HSM site gặp sự cố thiết bị. Site dự phòng có HSM tương thích nhưng key object của tenant chưa được khôi phục đầy đủ.
+A multi-tenant payment platform uses a KEK in an HSM to wrap DEKs for transaction data. One HSM site experiences a hardware failure. The standby site has a compatible HSM, yet the tenant's key object has not been fully restored.
 
-Thông tin giả định cho lab:
+Hypothetical details for the lab:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative value |
 |---|---|
 | Service | Payment data encryption |
 | Environment | Recovery sandbox |
-| Tenant | tenant-42 |
-| Key ID | kek-payment-tenant-42 |
-| Key version | v3 |
-| Algorithm | AES-256 |
+| Tenant | `tenant-42` |
+| Key ID | `kek-payment-tenant-42` |
+| Key version | `v3` |
+| Algorithm | `AES-256` |
 | Purpose | Wrap/unwrap DEK |
-| Source | HSM security domain tại site A |
-| Target | Recovery HSM security domain tại site B |
-| Backup ID | hsm-backup-2026-11-28-01 |
-| Recovery request | REC-2026-0042 |
-| Approval | Hai custodian độc lập và key owner |
-| Validation | Unwrap test DEK và decrypt canary object |
+| Source | HSM security domain at site A |
+| Target | Recovery HSM security domain at site B |
+| Backup ID | `hsm-backup-2026-11-28-01` |
+| Recovery request | `REC-2026-0042` |
+| Approval | Two independent custodians and key owner |
+| Validation | Unwrap test DEK and decrypt canary object |
 
-Các tên và ID trên là dữ liệu giả. Người học phải thay bằng ID của môi trường sandbox do tổ chức cấp khi làm lab với HSM thật.
+The names and IDs above are synthetic data. Learners must substitute the sandbox environment IDs issued by their organization when practicing with a real HSM.
 
-## 3. Phân biệt backup, replication, escrow và restore
+## 3. Distinguishing Backup, Replication, Escrow, and Restore
 
-| Khái niệm | Ý nghĩa | Có thay thế khái niệm khác không? |
+| Concept | Meaning | Does it replace another concept? |
 |---|---|---|
-| Key backup | Bản sao key material hoặc key object được bảo vệ để phục hồi | Không phải backup ciphertext |
-| Data backup | Bản sao ciphertext, metadata và dữ liệu cần khôi phục | Không chứa đầy đủ key để giải mã |
-| Key replication | Đồng bộ key giữa node/region theo semantics của provider | Không mặc nhiên là bản backup độc lập |
-| Key escrow | Cơ chế custody/recovery có trustee và điều kiện truy cập | Không phải quyền restore tự do |
-| Restore | Khôi phục key hoặc key object từ backup vào đích được phép | Không tự khôi phục dữ liệu hoặc application mapping |
+| Key backup | Protected copy of key material or a key object for recovery | Not a ciphertext backup |
+| Data backup | Copy of ciphertext, metadata, and data needed for recovery | Does not contain full keys to decrypt |
+| Key replication | Synchronizing keys across nodes/regions per provider semantics | Not inherently an independent backup |
+| Key escrow | Custody/recovery mechanism involving trustees and access conditions | Not unrestricted restore permission |
+| Restore | Restoring a key or key object from backup into an authorized target | Does not automatically restore data or application mappings |
 
-Một HSM cluster có thể tự đồng bộ key object giữa node, nhưng nếu toàn bộ security domain hoặc custody credential bị mất thì replication không đủ. Ngược lại, backup HSM có thể tồn tại nhưng không dùng được nếu thiếu firmware compatibility, security domain, backup wrapping key, quorum hoặc metadata mapping.
+An HSM cluster may automatically synchronize key objects across nodes, yet if the entire security domain or custody credentials are lost, replication is insufficient. Conversely, an HSM backup may exist yet be unusable without firmware compatibility, security domain, backup wrapping key, quorum, or metadata mapping.
 
-## 4. Phân biệt key backup với data backup
+## 4. Distinguishing Key Backup from Data Backup
 
-Một encrypted object trong mô hình envelope encryption thường gồm:
+An encrypted object in the envelope encryption model typically comprises:
 
-- Ciphertext của dữ liệu.
-- Nonce và authentication tag.
+- Data ciphertext.
+- Nonce and authentication tag.
 - Wrapped DEK (EDK).
-- KEK ID/version đã dùng để wrap DEK.
-- Encryption context/AAD và format version.
-- Metadata về tenant, object và purpose.
+- KEK ID/version used to wrap the DEK.
+- Encryption context/AAD and format version.
+- Metadata about tenant, object, and purpose.
 
-Khôi phục dữ liệu cần cả ciphertext lẫn khả năng unwrap DEK. Khôi phục key không tự tạo lại ciphertext đã mất. Khôi phục ciphertext mà thiếu KEK hoặc DEK cần thiết có thể khiến dữ liệu không thể đọc.
+Restoring data requires both ciphertext and the ability to unwrap the DEK. Restoring keys does not recreate lost ciphertexts. Restoring ciphertexts without the required KEK or DEK can render the data unreadable.
 
-Trong lab, hãy kiểm tra hai danh mục độc lập: inventory của backup dữ liệu và inventory của backup key. Mỗi object phải truy được tới key ID/version cụ thể; không dựa vào alias có thể đổi đích.
+In the lab, inspect two independent catalogs: the data backup inventory and the key backup inventory. Every object must trace to a specific key ID/version; do not rely on an alias whose target can change.
 
-## 5. Phân loại key cần phục hồi
+## 5. Classifying Keys to Restore
 
-Không phải key nào cũng có cùng cách backup hoặc restore.
+Not every key has the same backup or restore method.
 
-| Loại key | Yêu cầu phục hồi |
+| Key type | Recovery requirement |
 |---|---|
-| KEK | Phục hồi key object và quyền unwrap các DEK phụ thuộc |
-| DEK | Có thể được lưu dưới dạng wrapped DEK cùng ciphertext; restore theo từng object hoặc batch |
-| Signing private key | Phục hồi theo custody/backup policy; kiểm tra certificate và trust state |
-| HMAC key | Phục hồi cùng consumer, version và verification window |
-| CA private key | Ceremony và quorum nghiêm ngặt; kiểm tra chain, certificate và revocation state |
-| Public key | Thường có thể lấy từ certificate/registry đã xác thực; vẫn phải kiểm tra fingerprint |
-| Recovery/backup wrapping key | Phải có domain custody độc lập để mở backup package |
+| KEK | Restore key object and permission to unwrap dependent DEKs |
+| DEK | May be stored as wrapped DEK alongside ciphertext; restore per object or batch |
+| Signing private key | Restore per custody/backup policy; verify certificate and trust state |
+| HMAC key | Restore together with consumers, versions, and verification windows |
+| CA private key | Strict ceremony and quorum; verify chain, certificates, and revocation state |
+| Public key | Usually retrievable from verified certificates/registries; still verify fingerprint |
+| Recovery/backup wrapping key | Must have an independent custody domain to open the backup package |
 
-Không dùng một key cho nhiều purpose chỉ để đơn giản hóa recovery. Nếu signing key bị compromise, quy trình phục hồi KEK không giải quyết được trust của chữ ký đã tạo.
+Do not reuse one key for multiple purposes merely to simplify recovery. If a signing key is compromised, the KEK recovery procedure does not restore trust in signatures already created.
 
-## 6. Kiến trúc recovery và dependency
+## 6. Recovery Architecture and Dependencies
 
-Một recovery plan cần biểu diễn chuỗi phụ thuộc:
+A recovery plan must represent the dependency chain:
 
 ~~~~mermaid
 flowchart TD
@@ -112,195 +112,195 @@ flowchart TD
     F --> G --> H --> I
 ~~~~
 
-Sơ đồ là dependency logic. Cơ chế native restore thực tế có thể khôi phục một security domain, partition hoặc nhóm key object theo cách riêng của vendor. Không giả định recovery wrapping key luôn là một key có thể export hoặc đọc trực tiếp từ thiết bị.
+The diagram shows logical dependencies. Actual native restore mechanisms may restore a security domain, partition, or group of key objects in a vendor-specific manner. Do not assume a recovery wrapping key is always a key that can be exported or read directly from the device.
 
-## 7. Chuẩn bị trước khi restore
+## 7. Pre-Restore Preparation
 
-Trước khi thực hiện restore, lập checklist preflight:
+Before executing a restore, establish a preflight checklist:
 
-1. Xác nhận incident/change/recovery request hợp lệ.
-2. Xác định owner của key và dữ liệu phụ thuộc.
-3. Xác minh key ID, version, tenant, purpose và algorithm.
-4. Kiểm tra trạng thái key ở source và target.
-5. Xác minh backup ID, thời điểm tạo và source security domain.
-6. Kiểm tra checksum/signature/manifest theo định dạng backup.
-7. Xác nhận target HSM model, firmware và provider compatibility.
-8. Xác minh recovery credential, custodian và quorum.
-9. Kiểm tra legal hold, retention và compromise status.
-10. Chuẩn bị isolated test partition và canary data.
-11. Xác định rollback point và người chịu trách nhiệm.
-12. Bảo đảm audit collector hoạt động trước khi thao tác.
+1. Confirm a valid incident/change/recovery request.
+2. Identify the key owner and dependent data.
+3. Verify key ID, version, tenant, purpose, and algorithm.
+4. Check key state at source and target.
+5. Verify backup ID, creation timestamp, and source security domain.
+6. Check checksum/signature/manifest according to the backup format.
+7. Confirm target HSM model, firmware, and provider compatibility.
+8. Verify recovery credentials, custodians, and quorum.
+9. Check legal hold, retention, and compromise status.
+10. Prepare an isolated test partition and canary data.
+11. Define the rollback point and responsible owner.
+12. Ensure the audit collector is operational before acting.
 
-Nếu backup có nguồn gốc không rõ, manifest không xác minh được, target không tương thích hoặc thiếu quorum, dừng ở trạng thái quarantine. Không thử import/restore lặp lại để “xem có chạy được không”.
+If the backup has an unknown origin, its manifest fails verification, the target is incompatible, or quorum is missing, halt in a quarantined state. Do not repeatedly attempt import/restore "to see if it works."
 
-## 8. Backup manifest cần có gì?
+## 8. What Must a Backup Manifest Contain?
 
-Manifest giúp nhận diện backup và kiểm tra compatibility. Tùy provider, một số field có thể nằm trong signed manifest riêng hoặc metadata của native backup.
+A manifest identifies the backup and checks compatibility. Depending on the provider, some fields may live in a separate signed manifest or native backup metadata.
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| backup_id | Định danh backup duy nhất |
-| format_version | Phiên bản format |
-| source_provider/model | Nguồn tạo backup |
-| source_device/security_domain | Thiết bị/domain nguồn |
-| source_partition | Partition hoặc scope liên quan |
-| key_id/key_version | Key được backup |
-| algorithm/key_type | Loại key |
-| purpose/usage | Operation được phép |
-| tenant/environment | Phạm vi sử dụng |
-| created_at | Thời điểm tạo |
-| sequence/checkpoint | Phát hiện rollback khi có cơ chế tin cậy |
-| integrity/signature reference | Kiểm tra authenticity/integrity |
-| compatibility | Target model/firmware được hỗ trợ |
-| custody reference | Hồ sơ bàn giao và custodian |
-| retention/legal hold | Điều kiện lưu giữ |
+| `backup_id` | Unique backup identifier |
+| `format_version` | Format version |
+| `source_provider/model` | Backup creation source |
+| `source_device/security_domain` | Source device/domain |
+| `source_partition` | Related partition or scope |
+| `key_id/key_version` | Backed-up key |
+| `algorithm/key_type` | Key type |
+| `purpose/usage` | Permitted operations |
+| `tenant/environment` | Usage scope |
+| `created_at` | Creation timestamp |
+| `sequence/checkpoint` | Rollback detection when a trusted mechanism exists |
+| `integrity/signature reference` | Authenticity/integrity verification |
+| `compatibility` | Supported target models/firmware |
+| `custody reference` | Handoff record and custodians |
+| `retention/legal hold` | Retention conditions |
 
-Không đưa raw key bytes, PIN, recovery share hoặc plaintext secret vào manifest. Hash/checksum đơn thuần chỉ phát hiện thay đổi nếu digest được bảo vệ; attacker có thể sửa cả file và checksum nếu cả hai không có authenticity anchor.
+Do not include raw key bytes, PINs, recovery shares, or plaintext secrets in the manifest. A plain hash/checksum only detects changes if the digest itself is protected; an attacker can alter both the file and checksum if neither has an authenticity anchor.
 
-## 9. Integrity, authenticity và anti-rollback
+## 9. Integrity, Authenticity, and Anti-Rollback
 
-Ba kiểm tra này có mục đích khác nhau:
+These three checks serve different purposes:
 
-- **Integrity:** package không bị thay đổi ngoài dự kiến.
-- **Authenticity/provenance:** package thực sự đến từ nguồn hoặc signer được tin cậy.
-- **Anti-rollback:** package cũ hợp lệ không bị dùng thay cho version mới hơn.
+- **Integrity:** the package has not been altered unexpectedly.
+- **Authenticity/provenance:** the package genuinely originates from a trusted source or signer.
+- **Anti-rollback:** an older valid package cannot be substituted for a newer version.
 
-Với native HSM backup, dùng cơ chế integrity/authentication và restore validation do vendor hỗ trợ. Với package do ứng dụng tự quản lý, cần authenticated encryption hoặc signature/manifest được bảo vệ độc lập. Không coi SHA-256 checksum không có chữ ký là bằng chứng nguồn gốc.
+For native HSM backups, use the vendor-supported integrity/authentication and restore validation mechanisms. For application-managed packages, use authenticated encryption or an independently protected signature/manifest. Do not treat an unsigned SHA-256 checksum as proof of provenance.
 
-Anti-rollback cần trạng thái tin cậy bên ngoài package, ví dụ registry append-only, monotonic sequence được ký hoặc recovery ledger. Nếu chỉ đọc sequence từ chính package, attacker có thể thay package cũ cùng sequence. Test phải mô phỏng restore một backup cũ nhưng vẫn có chữ ký hợp lệ và xác minh hệ thống từ chối khi policy yêu cầu version mới hơn.
+Anti-rollback requires trusted state external to the package, such as an append-only registry, signed monotonic sequence, or recovery ledger. If the sequence is read solely from the package itself, an attacker can substitute an older package along with its older sequence. Tests must simulate restoring an older yet validly signed backup and confirm the system rejects it when policy requires a newer version.
 
-## 10. Custody, approval và quorum
+## 10. Custody, Approval, and Quorum
 
-Recovery là operation đặc quyền. Tách các vai trò:
+Recovery is a privileged operation. Separate the roles:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Requester | Mở recovery request và nêu lý do |
-| Key owner | Xác nhận key ID/version và mục đích |
-| Data owner | Xác nhận dữ liệu cần khôi phục |
-| Custodian | Cung cấp phần custody/recovery được giao |
-| Security approver | Xác nhận threat, scope và policy |
-| HSM operator | Thực hiện native restore theo ceremony |
-| Auditor | Kiểm tra evidence độc lập |
+| Requester | Opens recovery request and states justification |
+| Key owner | Confirms key ID/version and purpose |
+| Data owner | Confirms data needing recovery |
+| Custodian | Supplies assigned custody/recovery share |
+| Security approver | Confirms threat, scope, and policy |
+| HSM operator | Executes native restore per ceremony |
+| Auditor | Independently inspects evidence |
 
-Requester không tự approve. Một người không được giữ toàn bộ recovery share nếu policy yêu cầu split knowledge. Quorum phải dựa trên cá nhân độc lập, không phải nhiều tài khoản của cùng một người.
+The requester must not self-approve. One person must not hold all recovery shares if policy requires split knowledge. Quorum must rely on independent individuals, not multiple accounts belonging to the same person.
 
-Approval cần gắn với backup ID, key ID/version, source/target security domain, operation, purpose, tenant, time window và request digest. Nếu target hoặc backup thay đổi sau khi duyệt, phải đánh giá lại approval.
+Approvals must bind to backup ID, key ID/version, source/target security domain, operation, purpose, tenant, time window, and request digest. If the target or backup changes after approval, re-evaluate approval.
 
-## 11. Tách recovery domain khỏi key được phục hồi
+## 11. Separating the Recovery Domain from the Restored Key
 
-Recovery wrapping key hoặc HSM backup domain không được phụ thuộc vào chính key đang cần restore.
+The recovery wrapping key or HSM backup domain must not depend on the very key being restored.
 
-Ví dụ circular dependency nguy hiểm:
+Examples of dangerous circular dependencies:
 
-- KEK cần restore đang bảo vệ backup package của chính KEK đó.
-- Backup wrapping key chỉ tồn tại trong HSM đã mất.
-- Recovery credential được mã hóa bằng key chỉ có thể lấy sau khi restore hoàn tất.
+- The KEK needing restoration protects the backup package of that same KEK.
+- The backup wrapping key exists solely inside the lost HSM.
+- Recovery credentials are encrypted with a key obtainable only after restoration completes.
 
-Cần thiết kế recovery root/domain riêng, có backup và custody độc lập, được diễn tập định kỳ. Độc lập có thể gồm account, HSM security domain, site, identity, administrator và audit plane khác nhau theo threat model.
+Design a separate recovery root/domain with independent backups and custody, rehearsed regularly. Independence may span distinct accounts, HSM security domains, sites, identities, administrators, and audit planes according to the threat model.
 
-## 12. Quy trình restore HSM native
+## 12. Native HSM Restore Procedure
 
-Đây là quy trình tổng quát; phải dùng đúng hướng dẫn và semantics của vendor.
+This is a general workflow; always follow the exact vendor documentation and semantics.
 
-1. Xác minh backup package và source security domain.
-2. Xác minh target HSM model, firmware, license và compatibility.
-3. Tạo hoặc chọn target security domain/partition được phê duyệt.
-4. Xác minh operator role và quorum.
-5. Kết nối recovery media/channel theo quy trình vendor.
-6. Thực hiện native restore vào isolated target.
-7. Đọc lại key inventory và key attributes từ HSM.
-8. Kiểm tra key ID/version, algorithm, usage, sensitive và extractability.
-9. Xác minh key policy, grants, labels và partition mapping.
-10. Chạy canary operation.
-11. Đối chiếu audit log và provider operation ID.
-12. Chỉ sau khi pass mới cập nhật registry/cutover.
+1. Verify the backup package and source security domain.
+2. Verify the target HSM model, firmware, licenses, and compatibility.
+3. Create or select an approved target security domain/partition.
+4. Verify operator roles and quorum.
+5. Connect recovery media/channels per vendor procedure.
+6. Execute native restore into the isolated target.
+7. Read back key inventory and key attributes from the HSM.
+8. Verify key ID/version, algorithm, usage, sensitivity, and extractability.
+9. Verify key policies, grants, labels, and partition mapping.
+10. Run canary operations.
+11. Reconcile audit logs and provider operation IDs.
+12. Update the registry and perform cutover only after checks pass.
 
-Native backup thường bảo vệ key material trong format chỉ HSM tương thích hoặc security domain được phép mới khôi phục. Không dùng PrivateKey.getEncoded() hoặc SecretKey.getEncoded() để thay thế native backup của non-extractable key. Nếu API trả null cho encoding, đó không phải lỗi cần khắc phục bằng cách export key qua đường khác.
+Native backups typically protect key material in a format restorable only by compatible HSMs or authorized security domains. Do not use `PrivateKey.getEncoded()` or `SecretKey.getEncoded()` as a substitute for native backup of non-extractable keys. If the API returns `null` for encoding, that is not an error to bypass by exporting the key via another path.
 
-## 13. Quy trình restore key trong KMS cloud
+## 13. Cloud KMS Key Restore Procedure
 
-Một KMS cloud có thể cung cấp replication, import, backup hoặc restore semantics khác HSM on-premises. Một số dịch vụ không cho export key material đã tạo nội bộ; một số chỉ hỗ trợ import material hoặc multi-region replica.
+A cloud KMS may offer replication, import, backup, or restore semantics that differ from on-premises HSMs. Some services do not allow exporting internally generated key material; some only support key material import or multi-region replicas.
 
-Trước khi thao tác:
+Before acting:
 
-- Xác minh provider có hỗ trợ restore cho loại key đó không.
-- Phân biệt replica, imported key material và backup archive.
-- Kiểm tra account/project/region và key ID.
-- Xác minh IAM role, key policy, grant và organization guardrail.
-- Kiểm tra state transition và deletion window.
-- Kiểm tra provider audit event.
-- Xác minh key version mapping của application.
+- Verify whether the provider supports restore for that key type.
+- Distinguish replicas, imported key material, and backup archives.
+- Check account/project/region and key ID.
+- Verify IAM roles, key policies, grants, and organization guardrails.
+- Check state transitions and deletion windows.
+- Check provider audit events.
+- Verify the application's key version mapping.
 
-Không giả định có thể “download backup” cho mọi KMS key. Nếu provider không hỗ trợ restore, recovery plan có thể là tạo key mới, re-encrypt/re-wrap dữ liệu hoặc khôi phục từ một escrow process được thiết kế trước.
+Do not assume you can "download a backup" for every KMS key. If the provider does not support restore, the recovery plan may involve creating a new key, re-encrypting/rewrapping data, or restoring from a pre-designed escrow process.
 
-## 14. Kiểm tra key attributes sau restore
+## 14. Verifying Post-Restore Key Attributes
 
-Sau khi restore, xác minh thuộc tính thực tế từ HSM/KMS:
+After restoration, verify actual attributes from the HSM/KMS:
 
-- Key ID và version khớp manifest.
-- Algorithm, key size và curve đúng.
-- Key purpose/usage đúng.
-- Sensitive và non-extractable đúng policy.
-- Allowed mechanisms không bị mở rộng.
-- Export/wrap/derive permission không vượt yêu cầu.
-- Owner, tenant, environment và partition đúng.
-- Lifecycle state cho phép operation cần thiết.
-- Policy/grant và administrator role đúng.
-- Creation/import/restore provenance được ghi nhận.
+- Key ID and version match the manifest.
+- Algorithm, key size, and curve are correct.
+- Key purpose/usage is correct.
+- Sensitive and non-extractable match policy.
+- Allowed mechanisms have not been broadened.
+- Export/wrap/derive permissions do not exceed requirements.
+- Owner, tenant, environment, and partition are correct.
+- Lifecycle state permits required operations.
+- Policies/grants and administrator roles are correct.
+- Creation/import/restore provenance is recorded.
 
-Với PKCS#11, các attribute như CKA_SENSITIVE, CKA_EXTRACTABLE, CKA_ENCRYPT, CKA_DECRYPT, CKA_SIGN và CKA_UNWRAP có semantics cụ thể. Kiểm tra qua vendor tooling/provider API và tài liệu phiên bản đang dùng. Không chỉ tin label hoặc alias.
+With PKCS#11, attributes such as `CKA_SENSITIVE`, `CKA_EXTRACTABLE`, `CKA_ENCRYPT`, `CKA_DECRYPT`, `CKA_SIGN`, and `CKA_UNWRAP` have specific semantics. Verify through vendor tooling/provider APIs and the documentation for the version in use. Do not trust labels or aliases alone.
 
-## 15. Canary validation
+## 15. Canary Validation
 
-Canary là dữ liệu thử không nhạy cảm được tạo trước backup hoặc bằng test fixture đã biết. Nó giúp xác minh key restored thực hiện operation mong muốn.
+A canary is non-sensitive test data created prior to backup or from a known test fixture. It confirms that the restored key performs the expected operation.
 
-Ví dụ validation:
+Validation examples:
 
-- KEK: unwrap một test DEK đã được wrap trước backup.
-- DEK: decrypt một canary ciphertext với nonce, tag và AAD đã lưu.
-- Signing key: ký challenge mới rồi verify bằng public key/certificate đã pin.
-- HMAC key: tính MAC cho message test rồi so sánh bằng verifier độc lập.
-- CA key: kiểm tra certificate chain/test issuance trong môi trường cô lập theo policy.
+- KEK: unwrap a test DEK wrapped before backup.
+- DEK: decrypt a canary ciphertext with stored nonce, tag, and AAD.
+- Signing key: sign a fresh challenge and verify with a pinned public key/certificate.
+- HMAC key: compute a MAC for a test message and compare via an independent verifier.
+- CA key: test certificate chain/test issuance in an isolated environment per policy.
 
-Canary phải bind key ID/version, tenant và purpose. Không dùng dữ liệu production thật trong recovery drill. Một canary thành công chứng minh operation cụ thể hoạt động; nó không chứng minh toàn bộ inventory, backup chain hoặc mọi object đã được phục hồi.
+The canary must bind key ID/version, tenant, and purpose. Never use real production data in recovery drills. A successful canary proves that a specific operation works; it does not prove that the entire inventory, backup chain, or every object has been recovered.
 
-## 16. Khôi phục mapping và dependency
+## 16. Restoring Mappings and Dependencies
 
-Sau khi key object phục hồi, cần khôi phục mapping giữa:
+Once the key object is restored, restore mappings among:
 
-- key ID/version và provider resource.
-- tenant và key purpose.
-- wrapped DEK/EDK và KEK version.
-- ciphertext object và encryption context.
-- backup snapshot và key inventory revision.
-- application configuration và immutable key reference.
-- public certificate và private signing key version.
+- Key ID/version and provider resource.
+- Tenant and key purpose.
+- Wrapped DEK/EDK and KEK version.
+- Ciphertext object and encryption context.
+- Backup snapshot and key inventory revision.
+- Application configuration and immutable key reference.
+- Public certificate and private signing key version.
 
-Không tự gán alias cũ vào key mới nếu chưa chứng minh material tương ứng. Một key mới có cùng alias không thể giải mã ciphertext được mã hóa bằng key cũ.
+Do not reassign an old alias to a new key without proving the underlying material matches. A new key with the same alias cannot decrypt ciphertext encrypted with the old key.
 
-Nếu backup có nhiều KEK version, phục hồi đúng version theo dependency inventory. Không overwrite key version mới bằng backup cũ chỉ vì alias trùng.
+If a backup contains multiple KEK versions, restore the right version per dependency inventory. Do not overwrite a newer key version with an older backup merely because aliases collide.
 
-## 17. Lab Java 17: mô phỏng backup package
+## 17. Java 17 Lab: Simulating the Backup Package
 
-Lab dùng JDK 17 và chỉ dùng test key. Mô hình:
+The lab uses JDK 17 and test keys only. Model:
 
-1. Tạo recovery wrapping key ngẫu nhiên 256-bit trong thư mục custody riêng.
-2. Tạo test operational KEK ngẫu nhiên 256-bit.
-3. Mã hóa key bytes của test KEK bằng AES-GCM với recovery key.
-4. Bind key ID, version, algorithm và purpose vào AAD.
-5. Lưu package gồm metadata, nonce và ciphertext/tag.
-6. Tạo canary DEK, wrap DEK bằng test KEK rồi mã hóa canary data bằng DEK.
-7. Xóa best-effort các byte array trong process.
-8. Chạy restore, kiểm tra metadata, AEAD tag và canary.
+1. Generate a random 256-bit recovery wrapping key in a separate custody directory.
+2. Generate a random 256-bit test operational KEK.
+3. Encrypt the test KEK's key bytes using AES-GCM with the recovery key.
+4. Bind key ID, version, algorithm, and purpose into AAD.
+5. Save the package containing metadata, nonce, and ciphertext/tag.
+6. Generate a canary DEK, wrap the DEK with the test KEK, and encrypt canary data with the DEK.
+7. Perform best-effort clearing of byte arrays in the process.
+8. Run restore, checking metadata, AEAD tag, and canary.
 
-Trong mô phỏng, AES-GCM đóng vai trò authenticated wrapping container để bài tập có thể chạy bằng JDK chuẩn. Đây không phải tuyên bố rằng mọi HSM dùng AES-GCM làm key-wrap mechanism; production phải dùng native backup/restore hoặc wrapping mechanism được provider và cryptographic policy hỗ trợ. Mỗi lần mã hóa dùng nonce mới; hệ thống production phải có chiến lược bảo đảm nonce không lặp dưới cùng một key.
+In this simulation, AES-GCM serves as an authenticated wrapping container so the exercise can run with standard JDK. This is not a claim that every HSM uses AES-GCM as its key-wrap mechanism; production must use native backup/restore or a wrapping mechanism supported by the provider and cryptographic policy. Every encryption uses a new nonce; production systems must have a strategy guaranteeing nonces do not repeat under the same key.
 
-Đây là mô phỏng package backup do ứng dụng quản lý. Nó không mô phỏng security boundary, non-extractability, split knowledge hoặc vendor-native backup của HSM. Recovery key trong lab được lưu thành file test-only để tiện thực hành; hai thư mục khác nhau trên cùng máy không tạo ra failure-domain độc lập.
+This is a simulation of an application-managed backup package. It does not simulate HSM security boundaries, non-extractability, split knowledge, or vendor-native backups. The lab recovery key is saved as a test-only file for convenience; two different folders on the same machine do not form independent failure domains.
 
-## 18. Chuẩn bị thư mục lab
+## 18. Setting Up the Lab Directories
 
-Tạo hai thư mục riêng:
+Create two separate directories:
 
 ~~~~text
 key-recovery-lab/
@@ -308,24 +308,24 @@ key-recovery-lab/
   custody/
 ~~~~
 
-- backup/ chứa key-backup.pkg, canary-dek.bin và canary.bin.
-- custody/ chứa recovery-key.test.bin.
-- Không đưa các file này vào Git.
-- Không dùng key, token hoặc dữ liệu production.
-- Không gửi file recovery key qua chat, email hoặc ticket.
+- `backup/` holds `key-backup.pkg`, `canary-dek.bin`, and `canary.bin`.
+- `custody/` holds `recovery-key.test.bin`.
+- Do not commit these files to Git.
+- Do not use production keys, tokens, or data.
+- Do not send the recovery key file over chat, email, or tickets.
 
-Kiểm tra Java:
+Check Java:
 
 ~~~~powershell
 java -version
 javac -version
 ~~~~
 
-Cần JDK 17. Nếu đang dùng phiên bản khác, kiểm tra lại API tương thích trước khi chạy.
+JDK 17 is required. If using a different version, verify API compatibility before running.
 
-## 19. Java 17: chương trình tạo và phục hồi package
+## 19. Java 17: Package Creation and Restoration Program
 
-Lưu mã sau thành KeyBackupLab.java. Chương trình hỗ trợ create, restore và tamper. Nó giới hạn file size, kiểm tra magic/version, kiểm tra metadata mong đợi, dùng AES-GCM với AAD và xác minh canary sau restore.
+Save the following code as `KeyBackupLab.java`. The program supports `create`, `restore`, and `tamper`. It enforces file size limits, validates magic/version, checks expected metadata, uses AES-GCM with AAD, and verifies the canary after restoration.
 
 ~~~~java
 import java.io.ByteArrayOutputStream;
@@ -871,11 +871,11 @@ public final class KeyBackupLab {
 }
 ~~~~
 
-Trong lab, recovery key file chứa raw test key để có thể chạy lại chương trình. Đây là chủ ý mô phỏng và chỉ được phép dùng trong thư mục thử nghiệm không chứa dữ liệu thật. Trong production, recovery wrapping key phải được giữ trong HSM/security domain độc lập hoặc custody mechanism đã phê duyệt; không lưu raw key cạnh backup package.
+In the lab, the recovery key file holds a raw test key so the program can run repeatedly. This is intentionally simulated and permitted only in a test directory containing no real data. In production, the recovery wrapping key must be kept in an independent HSM/security domain or approved custody mechanism; never store raw keys next to the backup package.
 
-## 20. Chạy lab Java 17
+## 20. Running the Java 17 Lab
 
-Từ thư mục chứa KeyBackupLab.java:
+From the directory containing `KeyBackupLab.java`:
 
 ~~~~powershell
 javac KeyBackupLab.java
@@ -883,7 +883,7 @@ java KeyBackupLab create .\key-recovery-lab\backup .\key-recovery-lab\custody
 java KeyBackupLab restore .\key-recovery-lab\backup .\key-recovery-lab\custody
 ~~~~
 
-Kết quả restore mong đợi:
+Expected restore output:
 
 ~~~~text
 RESTORE_VALIDATED
@@ -894,180 +894,180 @@ purpose=TENANT_KEK
 canary=PASS
 ~~~~
 
-Nếu chương trình báo RESTORE_VALIDATED, lab đã giải mã được test key từ package và dùng key vừa khôi phục để giải mã canary. Điều đó chứng minh package có thể đọc bằng recovery key trong lab và key phục hồi phù hợp với canary fixture. Nó không chứng minh HSM production restore, quorum hoặc custody đã hoạt động.
+If the program prints `RESTORE_VALIDATED`, the lab decrypted the test key from the package and used the restored key to decrypt the canary. That proves the package is readable using the lab recovery key and the restored key matches the canary fixture. It does not prove that production HSM restore, quorum, or custody works.
 
-## 21. Thử nghiệm tamper và sai metadata
+## 21. Testing Tampering and Wrong Metadata
 
-Tạo bản package bị sửa một bit:
+Create a bit-flipped package:
 
 ~~~~powershell
 java KeyBackupLab tamper .\key-recovery-lab\backup .\key-recovery-lab\custody
 java KeyBackupLab restore .\key-recovery-lab\backup .\key-recovery-lab\custody key-backup.tampered.pkg
 ~~~~
 
-Kết quả mong đợi là restore thất bại do GCM authentication tag không hợp lệ. Không được in restored key hoặc canary plaintext.
+Expected result is restore failure due to an invalid GCM authentication tag. Neither the restored key nor canary plaintext must be printed.
 
-Các thử nghiệm bổ sung:
+Additional tests:
 
-- Đổi một byte trong metadata key ID.
-- Đổi key version trong package.
-- Dùng recovery key khác.
-- Thay canary file.
-- Cắt cụt package.
-- Thêm byte ở cuối package.
-- Thay package bằng backup cũ có chữ ký hợp lệ nhưng sequence thấp hơn trusted checkpoint.
-- Đưa package tenant-42 vào recovery request tenant-43.
+- Modify one byte in the key ID metadata.
+- Change the key version in the package.
+- Use a different recovery key.
+- Swap the canary file.
+- Truncate the package.
+- Append bytes to the end of the package.
+- Replace the package with an older validly signed backup whose sequence is lower than the trusted checkpoint.
+- Submit `tenant-42`'s package into a `tenant-43` recovery request.
 
-Với test sửa metadata, AAD mismatch hoặc expected metadata check phải làm restore bị từ chối. Với rollback, cần một trusted checkpoint bên ngoài package; AES-GCM không tự phát hiện một package cũ vẫn hợp lệ.
+For metadata modification tests, AAD mismatch or expected metadata checks must reject the restore. For rollback, a trusted checkpoint external to the package is required; AES-GCM does not inherently detect a valid older package.
 
-## 22. Kết quả mong đợi và evidence lab
+## 22. Expected Outcomes and Lab Evidence
 
-Ghi lại evidence sau mỗi bước:
+Record evidence after each step:
 
-| Bước | Evidence | Pass criteria |
+| Step | Evidence | Pass criteria |
 |---|---|---|
-| Preflight | Recovery request và approval | Đúng owner, key ID/version, scope |
-| Backup selection | Backup ID và manifest | Nguồn/format/compatibility hợp lệ |
-| Integrity | Signature/hash/AEAD result | Xác minh thành công |
-| Custody | Custodian/quorum record | Đúng số người và identity độc lập |
-| Restore | Provider operation ID hoặc lab output | Restore hoàn tất, không có error |
-| Attribute check | Key attribute report | Algorithm/usage/extractability đúng |
-| Canary | Canary operation result | Decrypt/verify pass |
-| Registry | Key version mapping | Trỏ đúng immutable key ID/version |
-| Audit | Source event IDs | Có actor, action, resource và outcome |
-| Cutover | Change record/canary traffic | Chỉ mở traffic sau validation |
+| Preflight | Recovery request and approval | Right owner, key ID/version, scope |
+| Backup selection | Backup ID and manifest | Valid source/format/compatibility |
+| Integrity | Signature/hash/AEAD result | Verification succeeds |
+| Custody | Custodian/quorum record | Right count and independent identities |
+| Restore | Provider operation ID or lab output | Restore completes without errors |
+| Attribute check | Key attribute report | Correct algorithm/usage/extractability |
+| Canary | Canary operation result | Decrypt/verify passes |
+| Registry | Key version mapping | Points to immutable key ID/version |
+| Audit | Source event IDs | Includes actor, action, resource, and outcome |
+| Cutover | Change record/canary traffic | Traffic opens only after validation |
 
-Không đính kèm recovery key, PIN, recovery share hoặc raw key material vào evidence. Chỉ lưu reference và kết quả kiểm chứng.
+Do not attach recovery keys, PINs, recovery shares, or raw key material to evidence. Store only references and verification results.
 
-## 23. HSM recovery drill: quy trình từng bước
+## 23. HSM Recovery Drill: Step-by-Step Procedure
 
-Khi chuyển từ lab mô phỏng sang HSM test environment:
+When moving from the simulated lab to an HSM test environment:
 
-1. Chọn HSM test partition và xác nhận vendor backup format.
-2. Tạo test key theo đúng key attributes cần phục hồi.
-3. Tạo một canary ciphertext hoặc signing challenge.
-4. Tạo backup bằng native HSM backup procedure.
-5. Ghi backup ID, source device/domain, firmware và manifest.
-6. Lưu backup theo custody policy độc lập.
-7. Chuẩn bị recovery target và xác minh compatibility.
-8. Mở recovery request, xác minh owner và approval.
-9. Tập hợp custodians theo quorum.
-10. Thực hiện restore native theo hướng dẫn vendor.
-11. Kiểm tra key ID/attributes/partition/policy.
-12. Chạy canary unwrap/decrypt/sign/verify.
-13. Đối soát audit source và provider operation.
-14. Cập nhật key registry và dependency mapping.
-15. Chỉ mở traffic canary sau khi key owner xác nhận.
-16. Thu hồi quyền tạm thời và đóng ceremony record.
+1. Select an HSM test partition and confirm the vendor backup format.
+2. Create a test key with the exact key attributes needing recovery.
+3. Create a canary ciphertext or signing challenge.
+4. Create a backup using the native HSM backup procedure.
+5. Record backup ID, source device/domain, firmware, and manifest.
+6. Store the backup under an independent custody policy.
+7. Prepare the recovery target and verify compatibility.
+8. Open a recovery request; verify owner and approvals.
+9. Assemble custodians per quorum.
+10. Execute native restore per vendor instructions.
+11. Inspect key ID/attributes/partition/policy.
+12. Run canary unwrap/decrypt/sign/verify.
+13. Reconcile audit sources and provider operations.
+14. Update the key registry and dependency mapping.
+15. Open canary traffic only after key owner confirmation.
+16. Revoke temporary permissions and close the ceremony record.
 
-Không chạy thử native restore trên production partition trong buổi thực hành đầu tiên. Dùng HSM sandbox hoặc môi trường recovery được phê duyệt.
+Do not run a native restore test against a production partition during your first exercise. Use an HSM sandbox or approved recovery environment.
 
-## 24. Cutover và rollback
+## 24. Cutover and Rollback
 
-Cutover chỉ được phép sau khi các kiểm tra key, data, policy và audit đạt yêu cầu.
+Cutover is permitted only after key, data, policy, and audit checks meet requirements.
 
 Cutover checklist:
 
-- Key ID/version được xác nhận.
-- Target security domain đúng.
-- Key attributes và policy đúng.
-- Canary decrypt/unwrap/sign/verify pass.
-- Application registry resolve đúng key.
-- Tenant isolation test pass.
-- Audit event được ghi và truy vấn được.
-- Backup/data dependency không còn gap.
-- Key owner và service owner ký xác nhận.
-- Monitoring và alert được bật.
+- Key ID/version is confirmed.
+- Target security domain is correct.
+- Key attributes and policy are correct.
+- Canary decrypt/unwrap/sign/verify passes.
+- Application registry resolves the right key.
+- Tenant isolation tests pass.
+- Audit events are logged and queryable.
+- No gaps remain in backup/data dependencies.
+- Key owner and service owner sign off.
+- Monitoring and alerts are enabled.
 
-Nếu restore thất bại:
+If restoration fails:
 
-- Giữ target key ở trạng thái quarantine/disabled theo policy.
-- Không overwrite backup gốc.
-- Không tạo key mới với cùng ID để che lỗi.
-- Không mở traffic production.
-- Bảo toàn audit và diagnostic evidence.
-- Kiểm tra compatibility, custody và manifest.
-- Tạo recovery attempt mới với request/approval phù hợp nếu cần.
+- Keep the target key in quarantine/disabled state per policy.
+- Do not overwrite the original backup.
+- Do not create a new key with the same ID to mask the error.
+- Do not open production traffic.
+- Preserve audit and diagnostic evidence.
+- Check compatibility, custody, and manifest.
+- Create a new recovery attempt with appropriate request/approval if needed.
 
-Rollback không đồng nghĩa xóa backup hoặc destroy key vừa restore. Mọi thao tác cleanup phải theo retention, evidence và key lifecycle policy.
+Rollback does not mean deleting the backup or destroying the just-restored key. All cleanup actions must follow retention, evidence, and key lifecycle policies.
 
-## 25. Failure modes thường gặp
+## 25. Common Failure Modes
 
-| Lỗi | Nguyên nhân có thể | Cách xử lý |
+| Error | Possible cause | Remediation |
 |---|---|---|
-| Backup không mở được | Sai recovery domain hoặc credential | Dừng, xác minh custody và source |
-| Target không tương thích | Model/firmware/security domain khác | Dùng target được hỗ trợ |
-| Key ID mismatch | Chọn nhầm backup hoặc mapping | Quarantine và kiểm tra inventory |
-| Key attributes sai | Restore policy không giữ nguyên attributes | Không cutover; kiểm tra native semantics |
-| Canary decrypt fail | Sai key/version/AAD hoặc ciphertext | Giữ target cô lập và điều tra |
-| AEAD tag fail | Package/canary bị sửa hoặc sai key | Không bỏ qua authentication |
-| Quorum thiếu | Thiếu custodian hoặc identity | Chờ đúng quorum, không hạ policy |
-| Backup cũ | Rollback hoặc chọn nhầm snapshot | So sánh trusted sequence/checkpoint |
-| Audit thiếu | Collector/provider audit lỗi | Dừng operation nhạy cảm theo policy |
-| Registry stale | Mapping key version không đồng bộ | Reconcile trước khi mở traffic |
-| HSM session full | Capacity/session leak | Xử lý session và scale theo thiết kế |
-| Restore timeout | Không rõ provider đã hoàn tất chưa | Reconcile operation ID, không retry mù |
+| Backup cannot be opened | Wrong recovery domain or credentials | Halt; verify custody and source |
+| Target incompatible | Different model/firmware/security domain | Use a supported target |
+| Key ID mismatch | Wrong backup or mapping selected | Quarantine and inspect inventory |
+| Wrong key attributes | Restore policy did not preserve attributes | Do not cut over; check native semantics |
+| Canary decrypt fails | Wrong key/version/AAD or ciphertext | Keep target isolated and investigate |
+| AEAD tag fails | Package/canary modified or wrong key | Never bypass authentication |
+| Quorum missing | Missing custodian or identity | Wait for proper quorum; never relax policy |
+| Stale backup | Rollback or wrong snapshot chosen | Compare against trusted sequence/checkpoint |
+| Missing audit | Audit collector/provider failure | Halt sensitive operations per policy |
+| Stale registry | Key version mapping out of sync | Reconcile before opening traffic |
+| HSM session full | Capacity/session leak | Clean up sessions and scale per design |
+| Restore timeout | Unclear if provider completed | Reconcile operation ID; do not retry blindly |
 
-## 26. Kiểm thử bảo mật và negative tests
+## 26. Security Testing and Negative Tests
 
-Bài thực hành cần chứng minh cả trường hợp thành công lẫn bị từ chối.
+The exercise must demonstrate both successful and rejected cases.
 
-| Test | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| Đúng backup, đúng recovery domain | Restore pass |
-| Backup bị sửa một bit | Integrity/authentication fail |
-| Recovery key sai | Restore fail |
-| Key ID sai | Metadata check fail |
-| Key version cũ | Anti-rollback policy từ chối |
-| Tenant mismatch | Restore/use bị từ chối |
-| Purpose mismatch | Key policy từ chối operation |
-| Target HSM không tương thích | Preflight fail |
-| Non-extractable key bị export | Provider từ chối |
-| Thiếu quorum | Không thực hiện restore |
-| Requester tự approve | Workflow từ chối |
-| Audit sink unavailable | Hành vi theo failure policy |
-| Restore response timeout | Chuyển unknown/reconcile |
+| Valid backup, valid recovery domain | Restore passes |
+| Backup modified by one bit | Integrity/authentication fails |
+| Wrong recovery key | Restore fails |
+| Wrong key ID | Metadata check fails |
+| Old key version | Anti-rollback policy rejects |
+| Tenant mismatch | Restore/use rejected |
+| Purpose mismatch | Key policy rejects operation |
+| Target HSM incompatible | Preflight fails |
+| Non-extractable key exported | Provider rejects |
+| Missing quorum | Restore does not execute |
+| Requester self-approves | Workflow rejects |
+| Audit sink unavailable | Behavior per failure policy |
+| Restore response timeout | Transitions to unknown/reconcile |
 | Duplicate restore request | Idempotency/reconciliation |
-| Canary AAD sai | Decrypt fail, không trả plaintext |
-| Key attributes mở rộng | Validation fail |
-| Registry alias trỏ nhầm key | Immutable ID check fail |
-| Backup sequence thấp hơn checkpoint | Anti-rollback fail |
-| Custodian role đã bị revoke | Approval invalidated |
-| Restore vào partition sai | Quarantine, không cutover |
+| Wrong canary AAD | Decrypt fails; no plaintext returned |
+| Broadened key attributes | Validation fails |
+| Registry alias points to wrong key | Immutable ID check fails |
+| Backup sequence below checkpoint | Anti-rollback fails |
+| Custodian role revoked | Approval invalidated |
+| Restored to wrong partition | Quarantine; no cutover |
 
-Không dùng production key hoặc production ciphertext để chạy negative test. Một số HSM có behavior đặc biệt khi export bị từ chối; xác minh bằng audit event và provider result.
+Do not use production keys or production ciphertexts to run negative tests. Some HSMs exhibit specific behavior when exports are denied; verify via audit events and provider responses.
 
-## 27. Audit sau restore
+## 27. Post-Restore Auditing
 
-Audit evidence cần liên kết recovery workflow và provider operation:
+Audit evidence must link the recovery workflow and provider operations:
 
 - Recovery request ID.
 - Backup ID/manifest reference.
-- Source và target HSM/security domain.
-- Key ID/version, tenant và purpose.
-- Requester, approver, custodian và executor.
+- Source and target HSM/security domain.
+- Key ID/version, tenant, and purpose.
+- Requester, approvers, custodians, and executor.
 - Approval/quorum reference.
-- Operation start/end và provider operation ID.
+- Operation start/end times and provider operation ID.
 - Integrity/authenticity result.
 - Key attribute validation result.
 - Canary result.
-- Registry revision trước/sau.
-- Cutover decision và owner.
-- Error, retry và reconciliation nếu có.
+- Registry revision before/after.
+- Cutover decision and owner.
+- Errors, retries, and reconciliation if any.
 
-Không ghi recovery share, PIN, raw key bytes, plaintext hoặc secret vào audit. Nếu cần chứng minh custody, lưu evidence reference có access control thay vì nội dung bí mật.
+Do not record recovery shares, PINs, raw key bytes, plaintext, or secrets in audits. If custody proof is required, store access-controlled evidence references rather than secret contents.
 
-## 28. RTO, RPO và recovery readiness
+## 28. RTO, RPO, and Recovery Readiness
 
-RPO và RTO phải được đo trong recovery drill:
+RPO and RTO must be measured during recovery drills:
 
-- RPO: khoảng dữ liệu hoặc thay đổi key metadata tối đa có thể mất theo mục tiêu.
-- RTO: thời gian từ khi bắt đầu recovery đến khi service được xác nhận hoạt động an toàn.
+- RPO: maximum window of data or key metadata changes that can be lost per target.
+- RTO: duration from starting recovery until the service is confirmed operating safely.
 
-Đo các mốc:
+Measure milestones:
 
 1. Incident declared.
-2. Custodian notified.
+2. Custodians notified.
 3. Approval quorum reached.
 4. Backup located and verified.
 5. Target HSM ready.
@@ -1077,168 +1077,167 @@ RPO và RTO phải được đo trong recovery drill:
 9. Registry synchronized.
 10. Service cutover approved.
 
-Không báo RTO chỉ dựa trên thời gian API restore. Custodian availability, target provisioning, metadata reconciliation và canary validation đều nằm trong recovery time.
+Do not report RTO based solely on the restore API call duration. Custodian availability, target provisioning, metadata reconciliation, and canary validation all count toward recovery time.
 
-## 29. Cleanup sau lab
+## 29. Post-Lab Cleanup
 
-Sau khi hoàn thành:
+After completion:
 
-- Giữ lại log kết quả và test report không chứa secret.
-- Xóa test recovery key và package theo policy của sandbox.
-- Xóa test HSM object bằng quy trình destruction được phê duyệt.
-- Thu hồi test identity và credential.
-- Xác minh test key không còn được tham chiếu trong registry.
-- Kiểm tra không có test artifact trong Git hoặc shared folder.
-- Không xóa evidence đang thuộc retention/legal hold.
-- Ghi lại thời gian cleanup và người thực hiện.
+- Keep result logs and test reports containing no secrets.
+- Delete test recovery keys and packages per sandbox policy.
+- Delete test HSM objects using an approved destruction procedure.
+- Revoke test identities and credentials.
+- Verify test keys are no longer referenced in the registry.
+- Check that no test artifacts remain in Git or shared folders.
+- Do not delete evidence subject to retention/legal hold.
+- Record cleanup timestamp and executor.
 
-Với lab local, xóa thư mục test sau khi đã lưu report cần thiết. Với HSM thật, không tự xóa key nếu chưa có approval và dependency clearance.
+For local labs, delete the test directory after saving needed reports. For real HSMs, do not delete keys without approval and dependency clearance.
 
-## 30. Deliverables cần nộp
+## 30. Deliverables to Submit
 
-Người học cần nộp một recovery report gồm:
+Learners must submit a recovery report containing:
 
-1. Sơ đồ dependency của key và dữ liệu.
-2. Recovery request và approval reference.
-3. Backup manifest đã redacted.
+1. Dependency diagram of keys and data.
+2. Recovery request and approval references.
+3. Redacted backup manifest.
 4. Source/target HSM compatibility check.
-5. Integrity/authenticity/anti-rollback result.
-6. Custody/quorum evidence reference.
-7. Restore operation ID và trạng thái.
-8. Key attributes sau restore.
+5. Integrity/authenticity/anti-rollback results.
+6. Custody/quorum evidence references.
+7. Restore operation ID and status.
+8. Post-restore key attributes.
 9. Canary operation result.
-10. Registry mapping trước/sau.
+10. Registry mapping before/after.
 11. Audit event references.
-12. RTO/RPO đo được.
+12. Measured RTO/RPO.
 13. Failure/negative test results.
-14. Cutover hoặc rollback decision.
+14. Cutover or rollback decision.
 15. Cleanup confirmation.
 
-Không nộp raw recovery key, PIN, key share, DEK, KEK hoặc plaintext. Giảng viên chỉ cần metadata, reference và kết quả xác minh.
+Do not submit raw recovery keys, PINs, key shares, DEKs, KEKs, or plaintext. Instructors only need metadata, references, and verification results.
 
-## 31. Rubric đánh giá
+## 31. Grading Rubric
 
-| Tiêu chí | Trọng số |
+| Criterion | Weight |
 |---|---:|
-| Preflight, identity, approval và quorum | 15% |
-| Backup manifest, integrity và authenticity | 15% |
-| Khôi phục đúng key ID/version và attributes | 20% |
-| Canary validation và dependency mapping | 15% |
-| Audit/evidence và custody | 10% |
-| Negative tests, tamper và anti-rollback | 10% |
-| Cutover, rollback và cleanup | 10% |
-| Báo cáo rõ assumptions và limitations | 5% |
+| Preflight, identity, approval, and quorum | 15% |
+| Backup manifest, integrity, and authenticity | 15% |
+| Restoring exact key ID/version and attributes | 20% |
+| Canary validation and dependency mapping | 15% |
+| Audit/evidence and custody | 10% |
+| Negative tests, tampering, and anti-rollback | 10% |
+| Cutover, rollback, and cleanup | 10% |
+| Clearly reporting assumptions and limitations | 5% |
 
-Điểm tối đa không bù được lỗi nghiêm trọng như sử dụng production secret trong lab, bỏ qua AEAD/tag failure, bypass quorum hoặc mở traffic khi key identity chưa xác minh. Các lỗi này làm bài thực hành không đạt.
+Maximum points elsewhere do not compensate for severe violations such as using production secrets in the lab, ignoring AEAD/tag failures, bypassing quorum, or opening traffic before verifying key identity. Those errors result in failing the exercise.
 
-## 32. Lỗi thường gặp khi khôi phục key
+## 32. Common Pitfalls When Restoring Keys
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Chỉ backup ciphertext | Không còn khả năng unwrap DEK | Backup key theo dependency |
-| Chỉ backup key | Không phục hồi được dữ liệu | Backup data và metadata đồng bộ |
-| Lưu recovery key cạnh package | Một lần compromise lấy được cả hai | Tách custody/domain |
-| Dùng checksum không có authenticity | Attacker có thể sửa cả file và checksum | Signature hoặc AEAD với trust anchor |
-| Không kiểm tra version | Restore nhầm key cũ | Immutable ID/version và checkpoint |
-| Restore vào production ngay | Khó cô lập lỗi | Isolated restore và canary |
-| Chỉ kiểm tra key tồn tại | Không chứng minh key hoạt động | Canary operation |
-| Bỏ qua attributes | Key có thể bị export hoặc dùng sai purpose | Validate key policy/attributes |
-| Dùng alias làm identity | Alias có thể đổi đích | Dùng immutable key reference |
-| Retry khi timeout | Có thể restore/execute hai lần | Reconcile provider operation ID |
-| Coi replication là backup | Mất toàn bộ domain vẫn không phục hồi | Backup độc lập và restore drill |
-| Ghi secret vào report | Tạo thêm điểm rò rỉ | Chỉ nộp reference và result |
+| Backing up only ciphertext | Unable to unwrap DEKs | Back up keys per dependency |
+| Backing up only keys | Unable to recover data | Back up data and metadata synchronously |
+| Storing recovery key next to package | One compromise exposes both | Separate custody/domains |
+| Using checksum without authenticity | Attacker can alter both file and checksum | Signature or AEAD with a trust anchor |
+| Not checking version | Restores wrong/stale key | Immutable ID/version and checkpoints |
+| Restoring straight to production | Hard to isolate errors | Isolated restore and canary |
+| Checking only that key exists | Does not prove key works | Canary operation |
+| Ignoring attributes | Key could be exported or used for wrong purpose | Validate key policy/attributes |
+| Using alias as identity | Alias can change target | Use immutable key reference |
+| Retrying on timeout | May restore/execute twice | Reconcile provider operation ID |
+| Treating replication as backup | Loss of whole domain leaves no recovery | Independent backup and restore drills |
+| Writing secrets into reports | Creates another leak point | Submit only references and results |
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-Check Questions
 
-**1. Key backup khác data backup thế nào?**
+**1. How does key backup differ from data backup?**
 
-Key backup phục hồi key hoặc key object; data backup phục hồi ciphertext, metadata và dữ liệu.
+Key backup recovers keys or key objects; data backup recovers ciphertexts, metadata, and data.
 
-**2. Vì sao cần backup cả key lẫn metadata?**
+**2. Why must both keys and metadata be backed up?**
 
-Vì key mà không có version mapping, tenant, purpose và ciphertext dependency có thể không sử dụng được.
+Because keys without version mapping, tenant, purpose, and ciphertext dependencies may be unusable.
 
-**3. HSM replication có thay backup không?**
+**3. Does HSM replication replace backups?**
 
-Không. Replication và backup có failure domain, retention và recovery semantics khác nhau.
+No. Replication and backup have different failure domains, retention, and recovery semantics.
 
-**4. Recovery wrapping key nên được lưu ở đâu?**
+**4. Where should the recovery wrapping key be stored?**
 
-Trong HSM/security domain hoặc custody domain độc lập, theo policy recovery đã được phê duyệt.
+In an independent HSM/security domain or custody domain per approved recovery policy.
 
-**5. Vì sao không lưu raw recovery key cạnh package?**
+**5. Why not store the raw recovery key next to the package?**
 
-Nếu cả hai bị lấy cùng lúc, attacker có thể khôi phục key được bảo vệ.
+If both are captured together, an attacker can recover the protected key.
 
-**6. Manifest cần có những thông tin nào?**
+**6. What information must a manifest contain?**
 
-Backup ID, source/domain, key ID/version, algorithm, purpose, thời gian, compatibility, integrity và custody reference.
+Backup ID, source/domain, key ID/version, algorithm, purpose, timestamp, compatibility, integrity, and custody reference.
 
-**7. Checksum có chứng minh authenticity không?**
+**7. Does a checksum prove authenticity?**
 
-Không nếu checksum không được bảo vệ độc lập; attacker có thể thay cả package và checksum.
+No, if the checksum is not independently protected; an attacker can replace both the package and the checksum.
 
-**8. AES-GCM trong lab kiểm tra điều gì?**
+**8. What does AES-GCM verify in the lab?**
 
-Nó xác thực ciphertext và AAD; sửa package hoặc sai recovery key sẽ làm authentication fail.
+It authenticates the ciphertext and AAD; modifying the package or using the wrong recovery key causes authentication to fail.
 
-**9. AES-GCM có tự chống rollback không?**
+**9. Does AES-GCM inherently prevent rollback?**
 
-Không. Cần trusted sequence/checkpoint hoặc state bên ngoài package.
+No. A trusted sequence/checkpoint or state external to the package is required.
 
-**10. Vì sao phải restore trong isolated environment?**
+**10. Why restore in an isolated environment?**
 
-Để xác minh key, attributes, policy và canary trước khi cho workload production sử dụng.
+To verify the key, attributes, policies, and canary before allowing production workloads to use it.
 
-**11. Canary operation chứng minh điều gì?**
+**11. What does a canary operation prove?**
 
-Chứng minh key phục hồi thực hiện được operation cụ thể trên test fixture đã biết.
+It proves the restored key performs a specific operation on a known test fixture.
 
-**12. Canary thành công có chứng minh mọi dữ liệu đã khôi phục không?**
+**12. Does a successful canary prove all data has been recovered?**
 
-Không. Cần đối soát toàn bộ dependency, backup chain và inventory.
+No. Full reconciliation of all dependencies, backup chains, and inventory is required.
 
-**13. Vì sao phải kiểm tra non-extractable sau restore?**
+**13. Why verify non-extractability after restoration?**
 
-Để bảo đảm key không bị mở rộng quyền export ngoài policy.
+To ensure the key's export permissions were not broadened outside policy.
 
-**14. Requester có thể tự approve recovery không?**
+**14. Can a requester self-approve a recovery?**
 
-Không nếu policy yêu cầu separation of duties; requester và approver phải độc lập.
+No, if policy requires separation of duties; requester and approvers must be independent.
 
-**15. Nếu target HSM khác model thì sao?**
+**15. What if the target HSM is a different model?**
 
-Kiểm tra vendor compatibility và security domain semantics; không tự giả định backup có thể restore chéo model.
+Verify vendor compatibility and security domain semantics; never assume backups restore across models.
 
-**16. Nếu provider timeout sau restore thì retry ngay không?**
+**16. If the provider times out during restore, should you retry immediately?**
 
-Không. Reconcile operation ID và provider state trước.
+No. Reconcile the operation ID and provider state first.
 
-**17. Vì sao phải kiểm tra tenant và purpose?**
+**17. Why check tenant and purpose?**
 
-Để tránh dùng key phục hồi cho dữ liệu hoặc workload ngoài phạm vi.
+To prevent using a restored key for data or workloads outside its scope.
 
-**18. RTO có chỉ tính thời gian restore API không?**
+**18. Does RTO count only the restore API duration?**
 
-Không. Nó gồm approval, custody, provisioning, validation, mapping và cutover.
+No. It includes approvals, custody, provisioning, validation, mapping, and cutover.
 
-**19. Lab Java có chứng minh HSM native restore không?**
+**19. Does the Java lab prove native HSM restoration?**
 
-Không. Nó chỉ mô phỏng package wrapping và AEAD verification bằng software test key.
+No. It only simulates package wrapping and AEAD verification with software test keys.
 
-**20. Recovery hoàn tất khi nào?**
+**20. When is recovery complete?**
 
-Khi key identity/attributes, dependency mapping, canary, audit, approval và service cutover đều được xác minh.
+When key identity/attributes, dependency mapping, canary, audits, approvals, and service cutover are all verified.
 
-## 34. Tài liệu tham khảo
+## 34. References
 
 - NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management.
 - NIST SP 800-34 Rev. 1 — Contingency Planning Guide for Federal Information Systems.
-- NIST SP 800-53 Rev. 5 — Security and Privacy Controls: backup, recovery, access control, separation of duties và audit.
+- NIST SP 800-53 Rev. 5 — Security and Privacy Controls: backup, recovery, access control, separation of duties, and audit.
 - NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations for Cybersecurity Risk Management.
 - FIPS 140-3 — Security Requirements for Cryptographic Modules.
 - PKCS #11 Cryptographic Token Interface Base Specification.
-- Java Cryptography Architecture (JCA) Reference Guide — AES/GCM/NoPadding và GCMParameterSpec.
-- Tài liệu backup/restore, replication, security domain và key attributes của HSM/KMS provider đang triển khai.
-- Chính sách nội bộ về key custody, backup retention, recovery quorum, evidence và disaster recovery.
-
+- Java Cryptography Architecture (JCA) Reference Guide — `AES/GCM/NoPadding` and `GCMParameterSpec`.
+- Backup/restore, replication, security domain, and key attribute documentation of the deployed HSM/KMS provider.
+- Internal policies on key custody, backup retention, recovery quorum, evidence, and disaster recovery.

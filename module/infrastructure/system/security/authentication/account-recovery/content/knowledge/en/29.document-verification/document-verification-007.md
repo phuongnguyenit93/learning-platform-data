@@ -1,104 +1,104 @@
 # Document evidence deletion
 
-Xóa bằng chứng giấy tờ là quá trình kết thúc việc lưu giữ và sử dụng dữ liệu được thu thập để xác minh danh tính. Trong khôi phục tài khoản, dữ liệu này có thể gồm ảnh giấy tờ, ảnh khuôn mặt, video, nội dung OCR, báo cáo của nhà cung cấp và những bản sao phát sinh trong vận hành. Xóa một hàng trong cơ sở dữ liệu hoặc làm cho ảnh biến mất khỏi giao diện chưa đủ để kết luận toàn bộ bằng chứng đã được xóa.
+Document evidence deletion is the process of ending the retention and use of data collected for identity verification. In account recovery, this data can include document images, facial photos, videos, OCR contents, vendor reports, and copies generated during operations. Deleting a database row or making an image disappear from the UI is not enough to conclude all evidence has been deleted.
 
-Một thiết kế tốt cần trả lời rõ: dữ liệu nào đang tồn tại, vì sao còn phải giữ, khi nào đến hạn xóa, hệ thống nào phải thực hiện và bằng chứng nào xác nhận công việc đã hoàn thành. Đồng thời, việc xóa dữ liệu không được làm thay đổi sai quyết định khôi phục, mở lại yêu cầu cũ hoặc xóa mất các kiểm soát chống chiếm đoạt tài khoản.
+A sound design must clearly answer: what data exists, why it is still retained, when deletion is due, which systems must execute it, and what evidence confirms completion. At the same time, deleting data must not wrongly alter recovery decisions, reopen old requests, or erase account-takeover controls.
 
-Các trạng thái, cấu trúc dữ liệu và pseudocode trong bài là thiết kế minh họa cho hệ thống khôi phục; chúng không phải schema bắt buộc của một nhà cung cấp hay quy định thời hạn lưu giữ chung.
+The states, data structures, and pseudocode in this article are illustrative designs for a recovery system; they are not a mandatory vendor schema or a universal retention schedule.
 
-## 1. Tách dữ liệu gốc khỏi dấu vết quyết định
+## 1. Separate raw evidence from decision trails
 
-Giả sử một người dùng mất thiết bị MFA và nộp giấy tờ để hỗ trợ khôi phục. Hệ thống có thể cần ảnh gốc trong lúc xác minh, nhưng sau đó chỉ cần một bản ghi tối thiểu để giải thích quyết định: yêu cầu nào đã được xử lý, kiểm tra gì đã được thực hiện, chính sách nào được áp dụng và kết quả là gì.
+Suppose a user loses an MFA device and submits a document to support recovery. The system may need raw images during verification, but afterward only needs a minimal record to explain the decision: which request was processed, which checks ran, which policy applied, and what the outcome was.
 
-Hai nhóm dữ liệu có mục đích và vòng đời khác nhau:
+Two groups of data have distinct purposes and lifecycles:
 
-| Nhóm dữ liệu | Ví dụ | Cách tiếp cận vòng đời |
+| Data group | Examples | Lifecycle approach |
 | --- | --- | --- |
-| Bằng chứng gốc | Ảnh hai mặt giấy tờ, selfie, video | Chỉ giữ khi còn mục đích được xác định; lên lịch xóa theo chính sách |
-| Dữ liệu dẫn xuất nhạy cảm | OCR, ảnh cắt khuôn mặt, đặc trưng sinh trắc học nếu có | Không mặc định được giữ lâu hơn ảnh gốc; quản lý từng mục đích |
-| Kết quả xác minh tối thiểu | Nhóm kiểm tra đã chạy, kết quả, thời điểm, mã cấu hình | Giữ phần cần thiết để hỗ trợ quyết định và giải trình |
-| Dấu vết khôi phục | Yếu tố nào được thay, grant nào đã được tiêu thụ, phiên nào bị thu hồi | Có vòng đời bảo mật riêng; không chứa bản sao giấy tờ |
-| Dấu vết xóa | Phạm vi đã xử lý, trạng thái từng nơi lưu, thời điểm xác nhận | Giảm dữ liệu, bảo vệ tính toàn vẹn và đặt hạn lưu riêng |
+| Raw evidence | Front/back document photos, selfies, videos | Retain only while a defined purpose exists; schedule deletion per policy |
+| Sensitive derived data | OCR output, cropped face images, biometric templates if any | Never retain longer than raw evidence by default; govern per purpose |
+| Minimal verification outcome | Executed check groups, outcomes, timestamps, configuration IDs | Retain what is needed to support decisions and accountability |
+| Recovery audit trail | Which factor was replaced, which grant was consumed, which sessions were revoked | Dedicated security lifecycle; contains no document copies |
+| Deletion trail | Processed scope, per-store status, confirmation timestamps | Minimize data, protect integrity, and set dedicated retention |
 
-Bản ghi quyết định tối thiểu vẫn có thể là dữ liệu cá nhân khi liên kết được với tài khoản. “Không còn ảnh” không đồng nghĩa “không còn dữ liệu cá nhân”. Cần kiểm soát cả quyền truy cập và thời hạn lưu của metadata.
+A minimal decision record can still constitute personal data when linkable to an account. "No images left" does not mean "no personal data left." Both access control and retention limits for metadata must be governed.
 
-Một mã băm ảnh hoặc số giấy tờ cũng không tự làm dữ liệu trở thành vô danh. Mã băm có thể cho phép đối chiếu giữa các hệ thống; số giấy tờ có miền giá trị dễ đoán còn có nguy cơ bị dò. Không giữ chúng chỉ để thay thế cho ảnh đã xóa mà chưa có mục đích rõ ràng.
+An image hash or document-number hash also does not automatically anonymize data. Hashes can allow cross-system linkage; document numbers with narrow domains also risk brute-force recovery. Do not keep them simply as replacements for deleted images without a clear purpose.
 
-## 2. Lập danh mục mọi nơi bằng chứng có thể xuất hiện
+## 2. Inventory every place evidence can appear
 
-Phạm vi xóa phải được thiết kế từ đường đi dữ liệu, thay vì chỉ từ bảng nghiệp vụ chính.
+Deletion scope must be designed from the data flow rather than solely from the primary business table.
 
-| Nơi tồn tại | Dữ liệu có thể có | Điểm dễ bỏ sót |
+| Location | Data that may exist | Easy-to-miss items |
 | --- | --- | --- |
-| Ứng dụng nhận tệp | Tệp tạm, ảnh chụp, dữ liệu xử lý trong bộ nhớ | Thư mục tạm, crash dump, tác vụ bị hủy giữa chừng |
-| Kho đối tượng | Ảnh gốc, ảnh đã nén, thumbnail | Phiên bản cũ, bản sao vùng khác, multipart upload chưa hoàn tất |
-| Cơ sở dữ liệu và chỉ mục | OCR, đường dẫn tệp, trường được trích xuất | Replica, bảng lịch sử, chỉ mục tìm kiếm, luồng CDC |
-| Hàng đợi và xử lý nền | Payload webhook, tác vụ OCR, thông điệp lỗi | Retry queue, dead-letter queue, sự kiện được phát lại |
-| Nhà cung cấp xác minh | Phiên xác minh, báo cáo, ảnh và dữ liệu dẫn xuất | Môi trường, tenant, bên xử lý phụ, bản xuất dashboard |
-| Công cụ hỗ trợ | Tệp đính kèm, ảnh màn hình, dữ liệu xuất | Bản tải về máy nhân viên, ticket được sao chép |
-| Quan sát hệ thống | Log, trace, lỗi ứng dụng, phân tích trải nghiệm | Request body, URL có token, ảnh bị ghi vào công cụ ghi lại phiên |
-| Sao lưu và khôi phục | Snapshot, bản sao lưu cơ sở dữ liệu, kho lưu trữ | Bản cũ làm dữ liệu đã xóa xuất hiện trở lại |
+| File-intake application | Temp files, captured photos, in-memory processing buffers | Temp directories, crash dumps, aborted jobs |
+| Object storage | Original images, compressed images, thumbnails | Old object versions, cross-region replicas, incomplete multipart uploads |
+| Databases and indexes | OCR text, file paths, extracted fields | Read replicas, history tables, search indexes, CDC streams |
+| Queues and background processing | Webhook payloads, OCR tasks, error messages | Retry queues, dead-letter queues, replayed events |
+| Verification vendor | Verification sessions, reports, images, and derived data | Environments, tenants, sub-processors, dashboard exports |
+| Support tooling | Attachments, screenshots, exported data | Downloads on agent machines, duplicated tickets |
+| Observability systems | Logs, traces, app errors, session replay analytics | Request bodies, tokenized URLs, images captured in session replay |
+| Backups and recovery | Snapshots, database backups, archive storage | Old backups causing deleted data to reappear |
 
-Danh mục cần có chủ sở hữu cho từng nơi lưu, cơ chế nhận diện dữ liệu, quyền thực hiện xóa và cách xác nhận kết quả. Một nơi chưa xác định được chủ sở hữu là một phần phạm vi chưa được kiểm soát, không phải lý do bỏ qua khỏi báo cáo hoàn thành.
+The inventory needs an owner for each store, a data-identification mechanism, deletion permissions, and a completion confirmation method. Any location without an identified owner is an uncontrolled gap in scope, not a reason to omit it from completion reports.
 
-Tốt hơn hết là hạn chế tạo bản sao ngay từ đầu. Ví dụ, trang nhân viên có thể xem ảnh qua quyền truy cập giới hạn thay vì tự động tải ảnh vào mọi ticket. Các hệ thống phân tích trải nghiệm không nên nhận nội dung giấy tờ.
+Better yet, restrict copying from the start. For example, agent UIs can view images via scoped access rather than attaching images into every ticket. Experience analytics tools should never receive document contents.
 
-OWASP khuyến nghị tránh ghi trực tiếp token, định danh phiên và dữ liệu cá nhân nhạy cảm vào log. Điều này hỗ trợ thiết kế giảm dữ liệu từ đầu; không nên dựa vào một công việc dọn log về sau để sửa mọi lần ghi thừa. [OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+OWASP recommends avoiding writing tokens, session identifiers, and sensitive personal data directly into logs. This supports minimizing data upfront rather than relying on a later log-cleanup job to fix over-logging. [OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
-## 3. Xác định chính sách giữ và xóa theo mục đích
+## 3. Define retention and deletion policies by purpose
 
-Không có một thời hạn giữ ảnh phù hợp cho mọi luồng khôi phục. Chính sách cần được xác định theo dữ liệu, mục đích, rủi ro, bối cảnh pháp lý và cam kết với người dùng. Đội kỹ thuật triển khai chính sách đã được xác lập, đồng thời làm rõ các giới hạn kỹ thuật của từng nơi lưu.
+No single image retention duration fits every recovery flow. Policy must be defined by data type, purpose, risk, legal context, and user commitments. Engineering implements the established policy while clarifying technical constraints of each storage system.
 
-### 3.1. Gắn hạn xóa với sự kiện có ý nghĩa
+### 3.1. Tie deletion deadlines to meaningful events
 
-Các mốc có thể dùng để tính hạn gồm:
+Milestones usable for calculating deadlines include:
 
-- Phiên thu thập bị bỏ dở hoặc hết hạn.
-- Yêu cầu khôi phục bị hủy.
-- Quyết định xác minh hoặc xem xét thủ công đã kết thúc.
-- Dữ liệu đã hoàn thành mục đích xử lý và kết thúc thời gian giữ bổ sung được cho phép.
-- Một yêu cầu xóa hợp lệ đã được xử lý theo quy trình thích hợp.
+- Capture session abandoned or expired.
+- Recovery request cancelled.
+- Verification decision or manual review completed.
+- Data fulfilled its processing purpose and any permitted supplementary retention ended.
+- A valid erasure request was processed under the appropriate workflow.
 
-Mỗi loại dữ liệu có thể có quy tắc riêng. Tệp tạm phục vụ xử lý ảnh không nhất thiết phải tồn tại đến lúc mọi tranh chấp của tài khoản kết thúc. Một dấu vết quyết định tối thiểu cũng không cần có cùng hạn xóa với video gốc.
+Each data class can have its own rule. Temp files from image processing do not need to survive until every account dispute concludes. A minimal decision trail also does not need the same expiration as raw video.
 
-Nên lưu `retentionPolicyVersion`, mốc tính hạn và `deleteDueAt`. Khi chính sách thay đổi, cần có quy tắc áp dụng cho dữ liệu hiện có, thay vì chỉ sửa cấu hình rồi giả định các lịch xóa cũ đã được cập nhật.
+Store `retentionPolicyVersion`, the milestone timestamp, and `deleteDueAt`. When policy changes, define rules for existing data rather than changing config and assuming old deletion schedules updated automatically.
 
-### 3.2. Không kéo dài thời hạn bằng hoạt động không liên quan
+### 3.2. Never extend retention via unrelated activity
 
-Một lần đăng nhập mới, một webhook retry hoặc việc nhân viên mở hồ sơ không nên tự động đặt lại đồng hồ lưu ảnh. Nếu có lý do cần gia hạn, phải thể hiện thành một quyết định riêng có phạm vi, người chịu trách nhiệm và thời điểm xem xét lại.
+A new login, a webhook retry, or an agent opening a case should not automatically reset the image retention clock. If an extension is justified, it must be represented as an explicit decision with scope, accountable owner, and review date.
 
-Yêu cầu bị từ chối hoặc bỏ dở cũng cần hạn xóa. Giữ mãi vì “chưa khôi phục thành công” sẽ tạo một kho giấy tờ của những người không còn sử dụng luồng nữa.
+Rejected or abandoned requests also need deletion deadlines. Keeping data forever because "recovery did not succeed" builds a trove of documents belonging to people who stopped using the flow.
 
-### 3.3. Ngoại lệ giữ dữ liệu phải có giới hạn
+### 3.3. Retention holds must be strictly bounded
 
-Một số bối cảnh có thể cần giữ dữ liệu phục vụ tranh chấp hoặc điều tra. Ngoại lệ này cần được xác định theo thẩm quyền và chính sách phù hợp, không phải một cờ `keepForever` do bất kỳ nhân viên nào bật được.
+Certain contexts may require retaining data for disputes or investigations. Such exceptions must be governed by proper authority and policy, not a `keepForever` flag any agent can toggle.
 
-Bản ghi ngoại lệ nên có lý do đã chuẩn hóa, phạm vi dữ liệu, người phê duyệt, thời điểm bắt đầu, hạn xem xét lại và điều kiện kết thúc. Chỉ giữ phần dữ liệu cần thiết; một hồ sơ đang được xem xét không nhất thiết đòi giữ mọi bản sao phát sinh.
+A hold record should include a standardized reason, data scope, approver, start time, review deadline, and release condition. Keep only the necessary data; a case under review does not necessarily require preserving every generated copy.
 
-Nếu công việc xóa đã vượt qua điểm không thể khôi phục, một quyết định giữ dữ liệu đến sau không thể tạo lại dữ liệu đó. Hệ thống cần thể hiện đúng ranh giới thời gian này, thay vì hứa rằng đặt cờ giữ luôn cứu được bằng chứng đang bị xóa.
+If a deletion job has passed the point of no return, a later retention hold cannot recreate that data. The system must accurately reflect this timing boundary instead of promising that setting a hold flag always rescues evidence currently being purged.
 
-## 4. Phân biệt các thao tác thường bị gọi chung là “xóa”
+## 4. Distinguish operations commonly lumped together as "delete"
 
-| Thao tác | Tác dụng | Giới hạn |
+| Operation | Effect | Limitations |
 | --- | --- | --- |
-| Thu hồi quyền xem | Chặn truy cập qua ứng dụng hoặc quyền phiên | Byte dữ liệu có thể vẫn còn trong kho và bản sao |
-| Đánh dấu đã xóa | Ẩn dữ liệu khỏi truy vấn thông thường | Người có quyền khác hoặc quy trình phục hồi vẫn có thể truy cập |
-| Xóa đối tượng hoặc phiên bản | Yêu cầu kho loại bỏ đối tượng được chỉ định | Cần xét phiên bản cũ, replica, cache và chính sách khóa lưu giữ |
-| Redaction | Loại bỏ hoặc thay thế các trường nhạy cảm theo cơ chế cụ thể | Phạm vi và thời điểm hoàn tất phụ thuộc hệ thống thực hiện |
-| Hủy khóa để làm dữ liệu không thể giải mã | Có thể hỗ trợ xử lý dữ liệu mã hóa trong một kiến trúc phù hợp | Không hiệu quả với bản rõ hoặc các bản khóa còn dùng được |
-| Hết hạn bản sao lưu | Loại dữ liệu khỏi các thế hệ backup theo chính sách | Không đồng nghĩa bản sao biến mất ngay khi dữ liệu chính bị xóa |
+| Revoke view access | Blocks access via app or session permissions | Bytes may still remain in storage and copies |
+| Soft delete / mark deleted | Hides data from normal queries | Other privileged users or recovery processes may still access it |
+| Delete object or version | Requests store to remove specified object | Must account for old versions, replicas, caches, and retention locks |
+| Redaction | Removes or replaces sensitive fields per specific mechanism | Scope and completion time depend on the executing system |
+| Key destruction (crypto-shredding) | Can support deletion of encrypted data in an appropriate architecture | Ineffective for plaintext or surviving usable key copies |
+| Backup expiration | Removes data from backup generations per policy | Does not mean copies vanish immediately when primary data is deleted |
 
-Hết hạn URL ký sẵn chỉ hạn chế khả năng truy cập bằng URL đó; nó không xóa nội dung mà người nhận đã tải xuống. Việc xóa một hàng chứa URL cũng không chứng minh đối tượng phía sau URL đã bị loại bỏ.
+Expiring a pre-signed URL only limits access via that URL; it does not delete content a recipient already downloaded. Deleting a row storing a URL also does not prove the underlying object was removed.
 
-Một ví dụ cụ thể: trong S3 bucket bật versioning, thao tác xóa không chỉ định version ID thường tạo delete marker. Truy cập thông thường có thể trả `404` dù phiên bản cũ vẫn tồn tại. Muốn xử lý các phiên bản phải dùng cơ chế tương ứng và quyền phù hợp. [Tài liệu AWS về xóa phiên bản đối tượng S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/DeletingObjectVersions.html).
+A concrete example: in an S3 bucket with versioning enabled, deleting without specifying a version ID typically creates a delete marker. Normal access may return `404` while prior versions still exist. Removing versions requires the corresponding mechanism and permissions. [AWS documentation on deleting S3 object versions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/DeletingObjectVersions.html).
 
-Vì vậy, kết quả “không nhìn thấy ảnh” và “đã xử lý toàn bộ bản sao trong phạm vi” cần được ghi nhận riêng.
+Therefore, "images no longer visible" and "all in-scope copies processed" must be tracked separately.
 
-## 5. Tách vòng đời bằng chứng khỏi vòng đời khôi phục
+## 5. Decouple evidence lifecycle from recovery lifecycle
 
-Một tài khoản có thể đã khôi phục xong trong khi việc xóa tại vendor còn đang xử lý. Ngược lại, ảnh của một yêu cầu bị hủy có thể đã xóa nhưng dấu vết yêu cầu bị hủy vẫn cần tồn tại để chặn kết quả đến muộn.
+An account may finish recovery while vendor-side deletion is still in progress. Conversely, images from a cancelled request may already be deleted while the cancelled-request record must remain to block late-arriving results.
 
-Không nên dùng một trường `status` duy nhất cho cả hai quy trình. Có thể tách:
+Do not use a single `status` field for both processes. They can be separated:
 
 ```text
 RecoveryRequest
@@ -121,32 +121,32 @@ EvidenceBundle
   backupDispositionState
 ```
 
-`evidenceGeneration` phân biệt các đợt thu thập. Nếu một người dùng phải nộp lại ảnh, thế hệ mới cần định danh và vòng đời riêng. Tác vụ xóa thế hệ cũ không được xóa nhầm ảnh mới do tái sử dụng cùng đường dẫn hoặc mã bundle.
+`evidenceGeneration` distinguishes capture batches. If a user must resubmit images, the new generation needs its own identifier and lifecycle. Deletion jobs for an old generation must never accidentally delete new images due to reusing paths or bundle IDs.
 
-Sơ đồ minh họa cho phần dữ liệu đang hoạt động:
+Illustrative state diagram for active data:
 
 ```mermaid
 stateDiagram-v2
     [*] --> COLLECTING
-    COLLECTING --> SEALED: Kết thúc hoặc hủy thu thập
-    SEALED --> HELD: Có quyết định giữ hợp lệ
-    HELD --> SEALED: Kết thúc giữ
-    SEALED --> DELETE_DUE: Đến hạn và đủ điều kiện
-    DELETE_DUE --> PURGING: Khóa phạm vi, thu hồi truy cập
-    PURGING --> PARTIAL: Còn đích chưa xử lý xong
-    PARTIAL --> PURGING: Thử lại hoặc đối soát
-    PURGING --> ACTIVE_DATA_DELETED: Mọi đích đang hoạt động đã xác nhận
+    COLLECTING --> SEALED: Capture completed or cancelled
+    SEALED --> HELD: Valid retention hold applied
+    HELD --> SEALED: Hold released
+    SEALED --> DELETE_DUE: Due and eligible
+    DELETE_DUE --> PURGING: Lock scope, revoke access
+    PURGING --> PARTIAL: Unfinished targets remain
+    PARTIAL --> PURGING: Retry or reconcile
+    PURGING --> ACTIVE_DATA_DELETED: All active targets confirmed
 ```
 
-`ACTIVE_DATA_DELETED` trong sơ đồ không khẳng định backup đã hết hạn. Hệ thống cần hiển thị trạng thái backup và các ngoại lệ còn tồn tại riêng biệt.
+`ACTIVE_DATA_DELETED` in the diagram does not claim backups have expired. The system must surface backup disposition and any active exceptions separately.
 
-Việc xóa bằng chứng không tự chuyển một yêu cầu bị từ chối thành được chấp nhận, không gỡ MFA và không tạo recovery grant mới. Nếu đã có quyết định hợp lệ, hệ thống sử dụng bản ghi quyết định được bảo vệ theo chính sách; không coi sự vắng mặt của ảnh là lý do tự cho qua hoặc bắt buộc nộp lại trong mọi trường hợp.
+Evidence deletion does not turn a rejected request into an accepted one, does not remove MFA, and does not create new recovery grants. Once a valid decision exists, the system relies on the policy-protected decision record; never treat missing images as grounds to auto-approve or force re-submission in every case.
 
-## 6. Xây dựng kế hoạch xóa có phạm vi cụ thể
+## 6. Build a tightly scoped deletion plan
 
-Một công việc xóa cần nhận định danh nội bộ, sau đó tra các đích đã được máy chủ quản lý. Không cho frontend gửi một URL hoặc bucket bất kỳ để backend xóa theo.
+A deletion job should take an internal identifier and resolve server-managed targets. Never let the frontend send an arbitrary URL or bucket name for the backend to delete.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 DeletionPlan
@@ -170,31 +170,31 @@ DeletionPlan
     reasonCode
 ```
 
-`resourceReference` có thể là mã phiên vendor hoặc mã đối tượng trong kho. Đây là dữ liệu nội bộ có giới hạn truy cập, không phải nội dung giấy tờ và cũng không phải token cho phép khôi phục tài khoản.
+`resourceReference` might be a vendor session ID or an object storage key. This is access-restricted internal data, not document content and not a token authorizing account recovery.
 
-Các trạng thái đích nên phân biệt `REQUESTED`, `IN_PROGRESS`, `CONFIRMED`, `RETRY_PENDING`, `BLOCKED` và `NOT_APPLICABLE` theo ngữ nghĩa đã xác định. Chỉ được dùng `NOT_APPLICABLE` khi có căn cứ rằng nơi đó không chứa dữ liệu thuộc phạm vi, không dùng để làm cho báo cáo nhanh chóng chuyển xanh.
+Target states should distinguish `REQUESTED`, `IN_PROGRESS`, `CONFIRMED`, `RETRY_PENDING`, `BLOCKED`, and `NOT_APPLICABLE` with defined semantics. Use `NOT_APPLICABLE` only when grounded evidence confirms that location never held in-scope data, not to make reports turn green quickly.
 
-Nếu gặp `not found`, cần xem hợp đồng của kho hoặc vendor: đó là đối tượng thực sự không tồn tại, đã được xóa, sai môi trường, thiếu quyền, hay chỉ đang bị ẩn? Không diễn giải mọi `404` thành xác nhận xóa hoàn tất.
+When encountering `not found`, check the store or vendor contract: does the object truly not exist, was it deleted, wrong environment, missing permissions, or merely hidden? Never interpret every `404` as confirmed complete deletion.
 
-### 6.1. Không xóa mất thông tin cần để tiếp tục công việc
+### 6.1. Never delete references needed to finish the job
 
-Một lỗi phổ biến là xóa hàng liên kết với vendor trước, rồi phát hiện không còn mã phiên để yêu cầu vendor xóa ảnh. Kế hoạch xóa cần giữ các tham chiếu tối thiểu cho đến khi các đích đã được xử lý hoặc được bàn giao sang một cơ chế tiếp tục đáng tin cậy.
+A common mistake is deleting the vendor-link row first, then realizing the session ID needed to request vendor-side image deletion is gone. The deletion plan must retain minimal orchestration references until targets are processed or handed off to a reliable continuation mechanism.
 
-Sau khi hoàn tất, tham chiếu phục vụ điều phối cũng phải được giảm hoặc xóa theo vòng đời riêng. Không biến deletion plan thành một danh mục giấy tờ vĩnh viễn.
+After completion, orchestration references must also be minimized or deleted on their own lifecycle. Do not turn a deletion plan into a permanent document catalog.
 
-### 6.2. Kiểm soát phạm vi khi có quyết định giữ dữ liệu
+### 6.2. Control scope when retention holds exist
 
-Việc tạo kế hoạch, đặt hoặc giải phóng trạng thái giữ cần được phối hợp qua một nguồn trạng thái có thẩm quyền. Trước mỗi hành động không thể đảo ngược, worker kiểm tra lại quyền xử lý và phiên bản phạm vi theo giao thức của hệ thống.
+Creating plans, applying holds, or releasing holds must coordinate through an authoritative state source. Before each irreversible action, workers re-verify processing eligibility and scope version per system protocol.
 
-Không thể dùng một transaction cơ sở dữ liệu để bảo đảm nguyên tử cho mọi lệnh xóa ở các dịch vụ độc lập. Vì vậy, hệ thống phải xác định rõ điểm bắt đầu xóa không thể hủy, xử lý xung đột với yêu cầu giữ đến đồng thời và ghi nhận phần nào đã thực sự bị loại bỏ. Khi một phần đã xóa, trạng thái phải phản ánh sự thật đó.
+A single database transaction cannot make deletions atomic across independent services. Thus, the system must define the irreversible deletion boundary, handle races with concurrent hold requests, and record what was actually removed. When partial deletion occurs, state must reflect that reality.
 
-## 7. Ngăn dữ liệu xuất hiện trở lại sau khi bắt đầu xóa
+## 7. Prevent data from reappearing after deletion starts
 
-Xóa các đối tượng đang biết là chưa đủ nếu một tác vụ OCR vẫn đang chạy và chuẩn bị ghi kết quả mới. Tương tự, webhook cũ hoặc sự kiện trong dead-letter queue có thể tạo lại bản ghi chứa dữ liệu nhạy cảm.
+Deleting known objects is insufficient if an OCR task is still running and about to write new results. Likewise, stale webhooks or events in dead-letter queues can recreate records containing sensitive data.
 
-Trước khi bắt đầu purge, cần kết thúc hoặc khóa thế hệ thu thập tương ứng và thu hồi quyền truy cập thông thường. Các đường ghi phải kiểm tra trạng thái thế hệ, bao gồm upload, xử lý nền, nhập kết quả vendor và phát lại thông điệp.
+Before starting a purge, close or seal the corresponding capture generation and revoke routine access rights. Write paths must check generation state, including uploads, background processing, vendor result ingestion, and message replays.
 
-Một cách minh họa:
+An illustrative pattern:
 
 ```text
 scheduleDeletion(bundleId, generation):
@@ -217,17 +217,17 @@ consumeLateEvidence(event):
     continue through the normal authorized ingestion path
 ```
 
-Pseudocode thể hiện ranh giới xử lý; không giả định mọi tài nguyên bên ngoài đã ngừng ghi ngay khi transaction kết thúc.
+The pseudocode illustrates processing boundaries; do not assume all external resources stop writing the moment the transaction commits.
 
-Nếu URL upload đã được cấp và không thể thu hồi tức thời bằng cơ chế đang dùng, cần tính đến tệp được tải lên muộn: sử dụng đường dẫn không tái dùng, nhận diện thế hệ và có tác vụ dọn tệp muộn hoặc mồ côi. Với vendor, cần sử dụng khả năng hủy hoặc khóa phiên khi có, đồng thời đối soát tài nguyên tạo ra sau thời điểm lập kế hoạch.
+If pre-signed upload URLs were issued and cannot be revoked immediately under the current mechanism, account for late uploads: use non-reused paths, recognize generations, and run a cleanup job for late or orphaned files. With vendors, use session cancellation or locking features when available, and reconcile resources created after planning time.
 
-Dấu chặn ghi lại dữ liệu có thể được lưu dưới dạng tombstone tối thiểu trong hệ thống nội bộ. Tombstone này là tín hiệu vòng đời của bằng chứng; nó khác với delete marker của kho lưu trữ. Hạn giữ dấu chặn cần bao phủ những đường replay, nguồn sự kiện và khoảng phục hồi mà hệ thống thực sự cho phép.
+Write-blocking markers can be stored as minimal tombstones in the internal system. This tombstone is an evidence lifecycle signal; it differs from an object-store delete marker. Tombstone retention must cover all replay paths, event sources, and restore windows the system actually permits.
 
-## 8. Thực thi xóa như một công việc có thể retry
+## 8. Execute deletion as a retryable workflow
 
-Một yêu cầu khôi phục có thể liên quan nhiều nơi lưu, và từng nơi có thể hoàn thành vào thời điểm khác nhau. Cần coi đây là công việc bền vững, thay vì một chuỗi lệnh “gọi thử rồi quên”.
+A recovery request can span multiple stores, each completing at different times. Treat this as a durable job rather than a "fire and forget" sequence of calls.
 
-Worker xử lý từng đích theo kế hoạch đã xác định, dùng khóa thao tác ổn định nếu dịch vụ hỗ trợ và ghi lại kết quả từng bước. Khi worker bị dừng, lần chạy tiếp theo phải tiếp tục phần còn thiếu. Không cần tải ảnh gốc xuống chỉ để biết rằng một lệnh xóa trước đã hoàn thành.
+Workers process each target per the defined plan, use stable operation keys when supported by the service, and record per-step outcomes. When a worker stops, the next run resumes remaining work. There is no need to download original images merely to verify a prior deletion command completed.
 
 ```text
 processDeletionTarget(planId, targetId):
@@ -250,58 +250,58 @@ processDeletionTarget(planId, targetId):
         save BLOCKED with a reason code and responsible owner
 ```
 
-Không giữ transaction cơ sở dữ liệu mở trong lúc chờ vendor. Cần cơ chế lease, kiểm tra phiên bản hoặc tương đương để hai worker không áp dụng kết quả xung đột. Nếu lease hết hạn trong lúc lệnh bên ngoài đã thành công, worker mới phải đối soát hoặc thực hiện lại theo ngữ nghĩa idempotent đã xác định.
+Never hold a database transaction open while waiting on a vendor. Use leases, version checks, or equivalents so two workers cannot apply conflicting results. If a lease expires while an external command succeeded, the new worker must reconcile or retry under defined idempotent semantics.
 
-Retry cần có backoff, giới hạn tài nguyên và cảnh báo khi quá hạn. Đưa một công việc lỗi vào dead-letter queue không làm dữ liệu hết tồn tại; hàng đợi lỗi phải có chủ sở hữu và đường xử lý tiếp.
+Retries require backoff, resource limits, and overdue alerts. Moving a failed job to a dead-letter queue does not make the data vanish; dead-letter queues need an owner and a continuation path.
 
-Một target bị `BLOCKED` không được khiến toàn plan báo đã xóa đầy đủ. Có thể báo dữ liệu chính đã xử lý, vendor đang chờ hoặc kho bị khóa lưu giữ, với phạm vi cụ thể cho từng kết quả.
+One `BLOCKED` target must not cause the entire plan to report fully deleted. Reports can show primary data purged, vendor pending, or store locked by retention hold, with explicit scope for each outcome.
 
-## 9. Xác nhận xóa ở nhà cung cấp
+## 9. Confirm vendor-side deletion
 
-Hợp đồng tích hợp cần xác định lệnh nào chỉ tiếp nhận yêu cầu, trạng thái nào thể hiện đã hoàn tất và phạm vi hoàn tất bao gồm những gì. Phạm vi có thể khác nhau giữa ảnh, báo cáo, metadata, log, bên xử lý phụ và bản sao lưu.
+Integration contracts must specify which call only accepts a request, which status represents completion, and what completion scope covers. Scope may differ across images, reports, metadata, logs, sub-processors, and backups.
 
-Ví dụ cụ thể: Stripe Identity có thao tác redact `VerificationSession`. Tài liệu mô tả xử lý bất đồng bộ với `redaction.status` từ `processing` sang `redacted` và có sự kiện thông báo hoàn tất. Đối tượng API có thể vẫn còn nhưng các trường dữ liệu cá nhân được thay bằng giá trị redacted. Vì vậy, còn thấy mã đối tượng không nhất thiết có nghĩa nội dung nhạy cảm còn nguyên. [Tài liệu Stripe về redact VerificationSession](https://docs.stripe.com/api/identity/verification_sessions/redact).
+A concrete example: Stripe Identity provides an operation to redact a `VerificationSession`. Documentation describes asynchronous processing with `redaction.status` moving from `processing` to `redacted` alongside a completion event. The API object may remain while personal data fields are replaced with redacted values. Thus, seeing an object ID still present does not necessarily mean sensitive contents remain intact. [Stripe documentation on redacting a VerificationSession](https://docs.stripe.com/api/identity/verification_sessions/redact).
 
-Ví dụ trên không chứng minh rằng gọi redact ở vendor cũng xóa được bản ảnh ứng dụng đã tải về, payload webhook đã ghi vào inbox hay tệp nhân viên đã xuất. Mỗi bản sao cần nằm trong kế hoạch của bên đang quản lý nó.
+This example does not prove that calling redact at a vendor also deletes image copies your app downloaded, webhook payloads saved in your inbox, or files exported by staff. Every copy must be in the deletion plan of the party managing it.
 
-Quy trình xác nhận cần:
+Confirmation workflows need to:
 
-- Ràng buộc mã phiên với đúng tenant, môi trường, bundle và thế hệ bằng chứng.
-- Lưu mã thao tác hoặc xác nhận tối thiểu cần thiết cho việc đối soát.
-- Xác thực webhook hoàn tất theo cơ chế của vendor trước khi áp dụng.
-- Có cách tra cứu hoặc đối soát khi không nhận được webhook.
-- Phân biệt lỗi quyền truy cập với việc dữ liệu đã được xóa.
-- Xử lý việc nhà cung cấp không thể hoàn tất đúng hạn bằng một trách nhiệm vận hành cụ thể.
+- Bind the session ID to the exact tenant, environment, bundle, and evidence generation.
+- Record minimal operation IDs or confirmations needed for reconciliation.
+- Authenticate completion webhooks per vendor mechanism before applying them.
+- Provide polling or reconciliation when webhooks do not arrive.
+- Distinguish access-permission errors from confirmed data deletion.
+- Assign explicit operational ownership when a vendor fails to complete on time.
 
-Không cần lưu nguyên response có dữ liệu nhạy cảm làm “bằng chứng đã xóa”. Biên nhận chỉ nên chứa các trường cần để xác định phạm vi và kết quả; các trường đó cũng phải có quyền truy cập và thời hạn giữ phù hợp.
+Do not store full responses containing sensitive data as "proof of deletion." Receipts should contain only fields needed to identify scope and outcome; those fields also require appropriate access control and retention limits.
 
-## 10. Xử lý cache, bản sao và backup
+## 10. Handle caches, replicas, and backups
 
-### 10.1. Dữ liệu đang phục vụ truy cập
+### 10.1. Live serving data
 
-Khi bắt đầu xóa, ứng dụng cần ngừng cấp quyền xem mới đối với bằng chứng thuộc phạm vi. Các quyền truy cập đã cấp phải được xử lý theo khả năng thực tế của cơ chế đang dùng; không mặc định xóa một bản ghi là lập tức vô hiệu mọi URL đã phát hành.
+When deletion begins, the application must stop issuing new view grants for in-scope evidence. Already-issued access grants must be handled within the real capabilities of the mechanism in use; never assume deleting a record instantly invalidates all issued URLs.
 
-Nếu có cache hoặc bản sao phục vụ đọc, phải biết cơ chế vô hiệu hóa, thời gian lan truyền và cách phát hiện dữ liệu còn phục vụ ngoài dự kiến. Không chỉ kiểm tra một endpoint nếu người dùng còn có đường đọc qua replica hoặc dashboard khác.
+If caches or read replicas exist, understand invalidation mechanisms, propagation delays, and how to detect unexpected residual serving. Do not check just one endpoint if users or staff have read paths through other replicas or dashboards.
 
-### 10.2. Bản sao lưu cần trạng thái riêng
+### 10.2. Backups need their own state
 
-Một thiết kế có thể không sửa từng backup bất biến ngay lập tức mà để backup hết hạn theo chính sách được xác lập. Trong trường hợp đó, cần ghi rõ dữ liệu đã bị loại khỏi hệ thống đang hoạt động nhưng còn trong các thế hệ backup nào, đến khi nào và dưới những giới hạn truy cập nào.
+A design may avoid mutating immutable backups immediately and instead let backups expire per established policy. In that case, record clearly that data was removed from active systems while specifying which backup generations still contain it, until when, and under what access restrictions.
 
-Không báo “mọi bản sao đã xóa” khi còn backup chưa được xử lý. Đồng thời, backup không nên trở thành kho dữ liệu mà nhân viên có thể tìm và đọc giấy tờ tùy ý.
+Never report "all copies deleted" when unprocessed backups remain. Likewise, backups must not become a data store where staff can freely search and view documents.
 
-Quy trình phục hồi phải tránh đưa dữ liệu đã xóa quay trở lại sử dụng. Có thể phục hồi vào môi trường cách ly, áp dụng danh sách xóa có thẩm quyền và xử lý các bản sao tương ứng trước khi mở phục vụ. Danh sách này phải tồn tại đủ lâu so với những bản backup còn có thể phục hồi và không bị mất chỉ vì bản backup cũ được nạp lại.
+Restore procedures must avoid bringing deleted data back into service. Restores can target an isolated environment, apply an authoritative deletion list, and purge corresponding copies before serving traffic. This deletion list must outlive all restorable backups and must not be lost simply because an older backup is loaded.
 
-Nếu có các luồng nhập lại từ CDC, sự kiện cũ hoặc hệ thống đối tác, chúng cũng cần tôn trọng quyết định xóa. Chỉ làm sạch cơ sở dữ liệu phục hồi mà bỏ qua hàng đợi được phát lại vẫn có thể làm dữ liệu xuất hiện trở lại.
+If replay streams from CDC, old events, or partner systems exist, they must respect deletion decisions too. Cleaning only the restored database while ignoring replayed queues can still resurrect data.
 
-### 10.3. Giới hạn của hủy khóa mã hóa
+### 10.3. Limits of cryptographic key destruction
 
-Hủy khóa có thể hỗ trợ kiến trúc xóa khi dữ liệu chỉ tồn tại dưới dạng mã hóa và mọi cách lấy lại khóa giải mã đều đã được xử lý. Cần đánh giá khóa được bọc, bản sao khóa, cache, backup khóa và những bản rõ đã từng được xuất ra.
+Key destruction can support deletion architectures when data exists solely in encrypted form and every path to recover the decryption key has been addressed. Evaluate wrapped keys, key copies, caches, key backups, and any plaintext copies ever exported.
 
-Xóa một con trỏ khóa hoặc đặt lịch hủy khóa chưa đồng nghĩa mọi bản sao đã không thể giải mã. Dùng chung một khóa cho nhiều người cũng khiến việc hủy khóa để xử lý một bundle có thể ảnh hưởng dữ liệu ngoài phạm vi. Đây là quyết định kiến trúc cần được xác định trước, không phải phương án vá sau khi đã lưu giấy tờ bằng mọi đường khác nhau.
+Deleting a key pointer or scheduling key destruction does not automatically mean every copy is unrecoverable. Sharing one key across multiple users also means destroying a key for one bundle could affect out-of-scope data. This is an architectural decision that must be designed upfront, not patched on after documents have already been saved across many paths.
 
-## 11. Giữ dấu vết xóa mà không tạo kho bằng chứng mới
+## 11. Keep a deletion trail without creating a new evidence store
 
-Bản ghi xóa tối thiểu có thể gồm:
+A minimal deletion record might contain:
 
 ```text
 DeletionReceipt
@@ -319,47 +319,47 @@ DeletionReceipt
   receiptRetentionUntil
 ```
 
-Các trường chỉ được điền khi có căn cứ tương ứng. Nếu không biết hạn backup cuối cùng, không tự đặt một mốc suy đoán để làm báo cáo có vẻ đầy đủ. Nếu một hệ thống trả xác nhận chỉ cho phạm vi dữ liệu đang hoạt động, biên nhận không được mô tả nó thành xác nhận cho mọi bản sao.
+Fields are populated only when grounded. If the latest backup expiration is unknown, do not invent an estimated timestamp just to make reports look complete. If a system confirms deletion only for active data, the receipt must not describe it as confirmation for all copies.
 
-Dấu vết cần được bảo vệ khỏi sửa trái phép và chỉ cho người có nhiệm vụ đọc. Thông tin hiển thị cho người dùng có thể ít hơn thông tin nội bộ, nhưng phải diễn đạt đúng phần đã hoàn tất và phần còn đang xử lý.
+Trails must be protected against unauthorized alteration and readable only by authorized roles. User-facing summaries can show less detail than internal records, while still accurately stating what completed and what remains pending.
 
-Nên theo dõi số bundle quá hạn, target còn chờ, lỗi quyền, độ trễ xác nhận vendor, dữ liệu muộn bị chặn và các trường hợp phục hồi làm dữ liệu quay lại. Chỉ số nên dùng định danh mờ và mức chi tiết phù hợp; không đưa số giấy tờ vào nhãn metric hoặc nội dung cảnh báo.
+Monitor overdue bundles, pending targets, permission errors, vendor confirmation latency, blocked late data, and restore events resurrecting data. Metrics should use opaque identifiers and appropriate granularity; never place document numbers in metric labels or alert messages.
 
-Một biên nhận xóa là bằng chứng vận hành trong phạm vi hệ thống ghi nhận. Nó không tự chứng minh mọi thiết bị ngoài quyền kiểm soát đã mất các ảnh từng tải xuống. Giảm xuất dữ liệu và kiểm soát truy cập ngay từ đầu giúp giảm giới hạn này.
+A deletion receipt is operational evidence within the recorded system scope. It does not prove that external devices outside your control lost images previously downloaded. Minimizing exports and restricting access upfront reduces this exposure.
 
-## 12. Bảo vệ thao tác xóa trong luồng khôi phục tài khoản
+## 12. Protect deletion operations in account recovery flows
 
-### 12.1. Xóa đúng phạm vi và đúng thẩm quyền
+### 12.1. Delete within exact scope and authority
 
-Backend phải kiểm tra người hoặc dịch vụ yêu cầu có quyền xử lý bundle đó không. Việc biết `evidenceBundleId` hoặc mã phiên vendor không phải là quyền xóa. Dịch vụ thực thi xóa chỉ nên có quyền trên các kho và tài nguyên cần thiết; thao tác quản trị có phạm vi rộng cần được kiểm soát riêng.
+The backend must verify the requesting user or service is authorized to act on that bundle. Knowing an `evidenceBundleId` or vendor session ID is not deletion authority. Deletion workers should hold permissions only over required stores and resources; broad administrative actions require separate controls.
 
-Đối với yêu cầu của người đang mất khả năng đăng nhập, quy trình xác lập quyền yêu cầu xóa cần phù hợp với mục đích bảo vệ dữ liệu. Không được tự coi việc họ yêu cầu xóa là bằng chứng đủ để khôi phục tài khoản. Cũng không nên tiết lộ tài khoản hoặc bằng chứng có tồn tại cho một người chưa có quyền biết.
+For requests from users currently locked out, establishing authority to request deletion must match data-protection goals. Never treat a deletion request as sufficient proof to recover the account. Nor should the system disclose whether an account or evidence exists to an unauthorized caller.
 
-### 12.2. Không dùng xóa để né giới hạn thử lại
+### 12.2. Never use deletion to bypass retry limits
 
-Người tấn công có thể nộp giấy tờ nhiều lần, yêu cầu xóa rồi kỳ vọng mọi dấu vết thất bại được đặt lại. Vòng đời bằng chứng gốc phải tách khỏi bộ đếm và dấu vết chống lạm dụng tối thiểu có mục đích riêng.
+An attacker may submit documents repeatedly, request deletion, and expect all failure counters to reset. Raw evidence lifecycles must stay separate from minimal, purpose-scoped anti-abuse counters and trails.
 
-Điều này không cho phép giữ ảnh hoặc nhận dạng nhạy cảm vô thời hạn dưới tên gọi chống gian lận. Hệ thống cần xác định dữ liệu tối thiểu, thời hạn và phạm vi sử dụng cho những kiểm soát đó. Khi dữ liệu chống lạm dụng cũng đến hạn xóa, phải có vòng đời thực thi tương ứng.
+This does not permit keeping raw photos or sensitive identifiers indefinitely under the label of anti-fraud. The system must define minimal data, retention periods, and usage scope for those controls. When anti-abuse data reaches its own deletion deadline, enforce its corresponding lifecycle.
 
-### 12.3. Không trộn trạng thái xóa với quyền đăng nhập
+### 12.3. Never mix deletion state with login permissions
 
-Ảnh đã xóa không làm recovery grant chưa dùng trở thành hợp lệ mãi, không gia hạn token và không khôi phục session cũ. Nếu người dùng hủy yêu cầu trước khi quyết định được đưa ra, kết quả vendor đến muộn không được tái kích hoạt yêu cầu chỉ vì việc xóa chưa xong.
+Deleted images must not make an unused recovery grant valid forever, extend tokens, or restore old sessions. If a user cancels a request before a decision is made, a late vendor result must not reactivate the request simply because deletion is unfinished.
 
-Nếu mục đích xử lý kết thúc nhưng một phần xóa còn lỗi, hệ thống tiếp tục điều phối xóa và hạn chế truy cập dữ liệu đó. Lỗi xóa cũng không phải lý do tự cấp quyền đăng nhập, tự thu hồi mọi quyền của tài khoản hoặc yêu cầu nạn nhân nộp thêm giấy tờ không cần thiết.
+If the processing purpose ends while part of deletion fails, the system continues orchestrating deletion and restricts access to that data. Deletion errors are also no reason to auto-grant login access, revoke all account privileges, or force the victim to submit unnecessary extra documents.
 
-## 13. Ví dụ vòng đời đầy đủ
+## 13. Full lifecycle example
 
-Một người dùng mất điện thoại chứa MFA. Yêu cầu khôi phục `R17`, lần thử `A2`, đã sử dụng bundle `E17` thế hệ `G1`. Hệ thống hoàn tất các bước quyết định và xử lý yếu tố xác thực mới theo chính sách. Dữ liệu giấy tờ gốc có hạn xóa đã được tính từ mốc phù hợp của quy trình.
+A user loses the phone containing their MFA app. Recovery request `R17`, attempt `A2`, used bundle `E17` generation `G1`. The system completes decision steps and processes the new authentication factor per policy. Raw document data has a deletion deadline calculated from the appropriate workflow milestone.
 
-Khi đến hạn, tiến trình xử lý diễn ra như sau:
+When due, processing proceeds as follows:
 
-1. Backend xác nhận phạm vi `E17/G1`, chính sách đang áp dụng và không có ngoại lệ giữ dữ liệu cản trở công việc.
-2. Hệ thống đóng đường ghi của thế hệ này, thu hồi quyền xem qua ứng dụng và lập kế hoạch xóa các tài nguyên đã biết.
-3. Kho ảnh xử lý các đối tượng và phiên bản thuộc phạm vi; dữ liệu OCR và bản sao phục vụ đọc được xử lý theo kế hoạch.
-4. Nhà cung cấp tiếp nhận yêu cầu xóa. Target vendor vẫn ở trạng thái đang xử lý, dù lệnh API đã trả thành công.
-5. Một webhook cũ đến muộn. Hệ thống nhận diện thế hệ đã đóng, không tạo lại ảnh hoặc mở lại yêu cầu khôi phục; nếu xuất hiện tài nguyên ngoài danh mục cũ thì đưa vào đường dọn bổ sung.
-6. Vendor xác nhận hoàn tất theo giao thức đã xác định. Hệ thống cập nhật phạm vi vendor đã xử lý và giữ biên nhận tối thiểu.
-7. Một backup cũ vẫn chưa đến hạn hết hiệu lực. Báo cáo thể hiện dữ liệu đang hoạt động đã xóa, vendor đã xác nhận và backup còn chờ xử lý theo chính sách.
-8. Khi mọi backup thuộc phạm vi đã được xử lý hoặc hết hạn theo cơ chế đã xác lập, trạng thái được cập nhật dựa trên bằng chứng thực tế. Biên nhận và dấu chặn replay tiếp tục theo vòng đời riêng của chúng.
+1. The backend confirms scope `E17/G1`, the applicable policy, and that no retention hold blocks the operation.
+2. The system seals write paths for this generation, revokes application view permissions, and creates a deletion plan for known resources.
+3. Object storage processes in-scope objects and versions; OCR data and read replicas are handled per plan.
+4. The vendor accepts the deletion request. The vendor target remains in progress even though the API call succeeded.
+5. An old webhook arrives late. The system recognizes the generation is sealed, does not recreate images or reopen the recovery request; if a resource outside the old inventory appears, it registers it for cleanup.
+6. The vendor confirms completion per the defined protocol. The system updates the vendor scope as processed and keeps a minimal receipt.
+7. An old backup has not yet reached expiration. Reports show active data deleted, vendor confirmed, and backups pending per policy.
+8. Once all in-scope backups are processed or expire under the established mechanism, state updates based on actual evidence. The receipt and replay-blocking tombstone follow their own lifecycles.
 
-Nếu người dùng cần nộp bằng chứng cho một yêu cầu khác, hệ thống tạo bundle hoặc thế hệ mới với đường dẫn riêng. Tác vụ cũ không được chạm vào dữ liệu mới. Quyết định khôi phục, grant đã tiêu thụ và các session được quản lý độc lập với công việc xóa ảnh, nhờ đó việc giảm dữ liệu không tạo ra một đường chiếm đoạt tài khoản mới.
+If the user must submit evidence for another request, the system creates a new bundle or generation with separate paths. Old jobs must never touch new data. Recovery decisions, consumed grants, and sessions are managed independently from image deletion so data minimization never opens a new account-takeover path.

@@ -1,62 +1,62 @@
 # Role assignment
 
-Role assignment là quá trình liên kết một danh tính (user, group, workload, service account hoặc ứng dụng) với một role trong một phạm vi tài nguyên cụ thể để cấp tập quyền cần thiết. Role mô tả những hành động được phép; assignment xác định ai hoặc thành phần nào nhận các quyền đó, ở đâu, trong thời gian bao lâu và theo điều kiện nào. Một role được thiết kế tốt vẫn có thể tạo rủi ro nghiêm trọng nếu được gán cho sai principal, sai scope hoặc tồn tại lâu hơn nhu cầu.
+Role assignment is the process of binding an identity (user, group, workload, service account, or application) to a role within a specific resource scope to grant the required set of permissions. A role describes allowed actions; an assignment specifies who or which component receives those permissions, where, for how long, and under what conditions. A well-designed role can still introduce serious risk if assigned to the wrong principal, at the wrong scope, or kept active longer than needed.
 
-Trong access-control attack surface, role assignment là điểm nối giữa identity, permission và resource. Một thay đổi nhỏ như thêm user vào group, gán role ở cấp subscription thay vì resource, bật kế thừa hoặc cấp role cho service account có thể mở rộng đáng kể blast radius. Kẻ tấn công thường tìm cách chiếm principal có role mạnh, lạm dụng quyền gán role, tạo assignment bền vững hoặc đi qua chuỗi quyền kế thừa để đạt privilege escalation.
+Within the access-control attack surface, role assignment is the link between identity, permission, and resource. A small change—such as adding a user to a group, assigning a role at the subscription level rather than the resource level, enabling inheritance, or granting a role to a service account—can significantly expand the blast radius. Attackers commonly look to compromise a principal holding strong roles, abuse role-assignment permissions, establish persistent assignments, or traverse inherited permission chains to achieve privilege escalation.
 
-Mục tiêu là xác định role có ý nghĩa rõ ràng, gán cho đúng principal và đúng scope, áp dụng least privilege, tách nhiệm vụ, giới hạn thời gian, kiểm soát phê duyệt và theo dõi thay đổi. Inventory cần liên kết principal, role, permission set, resource scope, assignment source, conditions, owner, approver, start/end time, justification và bằng chứng review.
+The objective is to define clear roles, assign them to the right principals and scopes, enforce least privilege, separate duties, bound durations, control approvals, and monitor changes. The inventory must link principal, role, permission set, resource scope, assignment source, conditions, owner, approver, start/end times, justification, and review evidence.
 
-## 1. Role assignment là gì?
+## 1. What is a role assignment?
 
-Role assignment là một bản ghi hoặc quan hệ cấp quyền giữa principal và role trong một phạm vi. Một assignment thường trả lời:
+A role assignment is a record or grant relationship linking a principal to a role within a scope. An assignment typically answers:
 
-- **Who:** principal nào nhận quyền?
-- **What:** role nào được gán?
-- **Where:** role có hiệu lực trên resource, project, namespace, account hay tenant nào?
-- **When:** assignment bắt đầu và hết hạn khi nào?
-- **Under what conditions:** có điều kiện như MFA, thiết bị, network, tag, approval hoặc session context không?
-- **Why:** lý do nghiệp vụ và owner chịu trách nhiệm là ai?
+- **Who:** which principal receives the permissions?
+- **What:** which role is assigned?
+- **Where:** on which resource, project, namespace, account, or tenant is the role effective?
+- **When:** when does the assignment start and expire?
+- **Under what conditions:** are conditions such as MFA, device, network, tag, approval, or session context required?
+- **Why:** what is the business justification and who is the accountable owner?
 
-Ví dụ, một kỹ sư có thể được gán role `DatabaseReadOnly` trên database staging trong thời gian dự án. Một deployment workload có thể nhận role `ArtifactPublisher` trên một registry cụ thể. Một operator có thể kích hoạt role quản trị trong thời gian xử lý incident qua quy trình just-in-time (JIT).
+For example, an engineer may be assigned the `DatabaseReadOnly` role on a staging database for the duration of a project. A deployment workload may receive the `ArtifactPublisher` role on a specific registry. An operator may activate an administrative role during incident response through a just-in-time (JIT) workflow.
 
-Role assignment không đồng nghĩa với đăng nhập hoặc authentication. Authentication xác minh principal; assignment và authorization quyết định principal đó được làm gì với resource.
+Role assignment is not equivalent to login or authentication. Authentication verifies the principal; assignment and authorization determine what that principal may do with resources.
 
-## 2. Các thành phần của một role assignment
+## 2. Components of a role assignment
 
-Một mô hình phổ biến gồm:
+A common model includes:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Examples |
 |---|---|---|
-| Principal/subject | Danh tính nhận quyền | User, group, workload identity |
-| Role | Tên vai trò được gán | `Reader`, `Operator`, `BillingApprover` |
-| Permission set | Các action mà role cho phép | Read, update, approve, deploy |
-| Resource/scope | Nơi quyền có hiệu lực | Project, account, database, namespace |
-| Condition | Điều kiện bổ sung | MFA, device posture, resource tag |
-| Assignment source | Nơi tạo quan hệ | Direct, group, inherited, automation |
-| Time boundary | Thời hạn | Permanent, start/end, JIT session |
-| Governance | Lý do và kiểm soát | Ticket, approver, owner, review date |
+| Principal/subject | Identity receiving permissions | User, group, workload identity |
+| Role | Name of assigned role | `Reader`, `Operator`, `BillingApprover` |
+| Permission set | Actions permitted by the role | Read, update, approve, deploy |
+| Resource/scope | Where permissions apply | Project, account, database, namespace |
+| Condition | Additional constraints | MFA, device posture, resource tag |
+| Assignment source | How the relationship was created | Direct, group, inherited, automation |
+| Time boundary | Duration | Permanent, start/end, JIT session |
+| Governance | Rationale and controls | Ticket, approver, owner, review date |
 
-Không phải nền tảng nào cũng lưu các trường này trong một object. Có hệ thống lưu role binding riêng, có hệ thống kế thừa từ group hoặc policy, có hệ thống dùng entitlement package. Inventory cần chuẩn hóa chúng thành một mô hình thống nhất mà vẫn giữ nguồn gốc assignment.
+Not every platform stores these fields in a single object. Some systems store separate role bindings, some inherit from groups or policies, and some use entitlement packages. The inventory must normalize them into a unified model while preserving assignment provenance.
 
-## 3. Role, permission và principal khác nhau thế nào?
+## 3. How role, permission, and principal differ
 
-Permission là hành động cụ thể trên resource, ví dụ đọc bản ghi, tạo user, đổi cấu hình hoặc xóa artifact. Role gom các permission có mục đích nghiệp vụ thành một đơn vị dễ quản lý. Principal là identity được xác thực và có thể nhận role.
+A permission is a specific action on a resource, such as reading records, creating users, modifying configurations, or deleting artifacts. A role groups permissions serving a business purpose into a manageable unit. A principal is an authenticated identity eligible to receive roles.
 
-Ví dụ:
+Examples:
 
 - Permission: `orders.read`.
 - Permission: `orders.refund`.
-- Role: `OrderSupportReader` gồm `orders.read`.
-- Role: `RefundOperator` gồm `orders.read` và `orders.refund` trong scope được phép.
+- Role: `OrderSupportReader` containing `orders.read`.
+- Role: `RefundOperator` containing `orders.read` and `orders.refund` within permitted scope.
 - Principal: group `customer-support-tier-2`.
 
-Không gán quyền trực tiếp theo tên chức danh nếu role thực tế không khớp nhiệm vụ. Chức danh “Engineer” hoặc “Admin” thường quá rộng để làm đơn vị authorization. Hãy mô tả role theo nhiệm vụ, dữ liệu, resource và rủi ro.
+Do not assign permissions directly by job title when actual responsibilities do not match the role. Titles like "Engineer" or "Admin" are usually too broad to serve as authorization units. Describe roles by task, data, resource, and risk.
 
-## 4. Role assignment trong mô hình RBAC
+## 4. Role assignment in the RBAC model
 
-Role-Based Access Control (RBAC) gán permission vào role, sau đó gán role cho user hoặc group. Mô hình này giảm số lượng quan hệ permission trực tiếp và giúp access review theo chức năng.
+Role-Based Access Control (RBAC) attaches permissions to roles, then assigns roles to users or groups. This model reduces direct permission relationships and streamlines functional access reviews.
 
-Một mô hình đơn giản:
+A simple model:
 
 ```mermaid
 flowchart TD
@@ -67,247 +67,247 @@ flowchart TD
     G[Group membership] --> U
 ```
 
-RBAC phù hợp khi nhiệm vụ tương đối ổn định và có thể mô tả bằng role. Tuy nhiên, role không tự giới hạn mọi ngữ cảnh. Một role `Editor` có thể cần chỉ áp dụng cho một project hoặc một loại dữ liệu; scope và condition vẫn rất quan trọng.
+RBAC fits well when duties are relatively stable and expressible as roles. However, roles do not restrict every context on their own. An `Editor` role may need to apply only to one project or one data category; scope and conditions remain crucial.
 
-Rà soát:
+Review:
 
-- Role có tên và mục đích rõ ràng không?
-- Permission trong role có đúng nhiệm vụ không?
-- Có role trùng lặp hoặc gần như giống nhau không?
-- Principal được gán trực tiếp hay thông qua group?
-- Scope có nhỏ nhất có thể không?
-- Có role chứa permission nhạy cảm ngoài dự kiến không?
+- Does the role have a clear name and purpose?
+- Do permissions in the role match the duties?
+- Are there duplicate or nearly identical roles?
+- Are principals assigned directly or via groups?
+- Is the scope as narrow as possible?
+- Does any role contain unexpectedly sensitive permissions?
 
-## 5. ABAC và điều kiện trong role assignment
+## 5. ABAC and conditions in role assignments
 
-Attribute-Based Access Control (ABAC) dùng thuộc tính của principal, resource, action và environment để quyết định quyền. Role assignment có thể kết hợp ABAC condition, ví dụ chỉ cho phép role có hiệu lực khi principal thuộc team phù hợp, thiết bị đạt posture, resource mang tag đúng hoặc request đến từ network được phép.
+Attribute-Based Access Control (ABAC) uses attributes of the principal, resource, action, and environment to make access decisions. Role assignments can incorporate ABAC conditions—for example, allowing a role to take effect only when the principal belongs to the right team, the device passes posture checks, the resource carries the right tag, or the request originates from an allowed network.
 
-Các thuộc tính có thể gồm:
+Attributes may include:
 
 - Principal: department, team, employment status, workload identity.
 - Resource: owner, classification, environment, project tag.
 - Action: read, write, approve, delete, administer.
-- Environment: thời gian, location, network, device state, MFA context.
+- Environment: time, location, network, device state, MFA context.
 
-Condition phải được kiểm tra ở authorization point đáng tin cậy. Không dựa vào attribute do client tự gửi mà server không xác minh. Cần kiểm tra cách xử lý khi attribute thiếu, stale hoặc không thể tải; với quyền nhạy cảm, fail-closed thường phù hợp hơn.
+Conditions must be evaluated at a trusted authorization point. Never rely on client-sent attributes that the server has not verified. Check how missing, stale, or unloadable attributes are handled; for sensitive permissions, fail-closed is generally appropriate.
 
-## 6. Thiết kế role theo nhiệm vụ
+## 6. Designing roles around duties
 
-Role nên phản ánh một nhóm nhiệm vụ có ranh giới rõ, thay vì gom nhiều quyền vì thuận tiện vận hành.
+Roles should reflect a clearly bounded set of duties rather than bundling permissions for operational convenience.
 
-Nguyên tắc:
+Principles:
 
-- Một role có mục đích và owner cụ thể.
-- Tên role thể hiện chức năng và mức quyền.
-- Permission được thêm dựa trên use case đã xác minh.
-- Tách role đọc, vận hành, phê duyệt và quản trị.
-- Không đưa quyền hiếm dùng vào role cơ bản.
-- Role nhạy cảm cần owner, approval và review cadence.
-- Có role riêng cho workload thay vì tái sử dụng role của con người.
-- Loại bỏ role không còn consumer hoặc owner.
+- Each role has a specific purpose and owner.
+- Role names reflect function and privilege level.
+- Permissions are added based on verified use cases.
+- Separate read, operational, approval, and administrative roles.
+- Keep rarely used permissions out of baseline roles.
+- Sensitive roles require an owner, approval, and review cadence.
+- Maintain separate roles for workloads instead of reusing human roles.
+- Retire roles with no remaining consumers or owners.
 
-Ví dụ, `ReportViewer` chỉ đọc báo cáo; `ReportPublisher` phát hành báo cáo; `ReportAdmin` thay đổi nguồn dữ liệu và quyền truy cập. Không nên tạo một role `ReportManager` chứa cả ba nhóm quyền nếu người dùng thường chỉ cần một phần.
+For instance, `ReportViewer` only reads reports; `ReportPublisher` publishes reports; `ReportAdmin` modifies data sources and access permissions. Avoid creating a `ReportManager` role combining all three if users typically need only one subset.
 
-## 7. Role granularity và role explosion
+## 7. Role granularity and role explosion
 
-Role quá rộng tạo overprivilege; role quá nhỏ khiến số lượng role tăng nhanh và assignment khó quản lý. Đây là bài toán cân bằng giữa least privilege và khả năng vận hành.
+Overly broad roles create overprivilege; overly fine-grained roles cause role counts to explode and assignments to become unmanageable. This is a trade-off between least privilege and operability.
 
-Đánh giá granularity theo:
+Evaluate granularity by:
 
-- Khác biệt về nhiệm vụ và trách nhiệm.
-- Mức độ nhạy cảm của permission.
-- Phạm vi resource và blast radius.
-- Số lượng consumer và tần suất thay đổi.
-- Yêu cầu audit hoặc segregation of duties.
-- Khả năng tái sử dụng role giữa các môi trường.
+- Differences in duties and accountability.
+- Permission sensitivity.
+- Resource scope and blast radius.
+- Number of consumers and frequency of change.
+- Audit or segregation of duties requirements.
+- Role reusability across environments.
 
-Nếu hai nhóm user có quyền gần giống nhưng khác một action nhạy cảm, cân nhắc tách role hoặc dùng condition. Nếu role chỉ khác tên nhưng có cùng permission/scope, hợp nhất có thể giảm độ phức tạp. Không tạo role mới chỉ để né một quy trình approval.
+If two user groups have nearly identical permissions except for one sensitive action, consider splitting roles or applying conditions. If roles differ only in name while sharing identical permissions/scopes, consolidation reduces complexity. Never create a new role merely to bypass an approval workflow.
 
-## 8. Scope và role inheritance
+## 8. Scope and role inheritance
 
-Nhiều hệ thống cho phép role được gán ở cấp cha và kế thừa xuống resource con. Ví dụ, quyền ở organization có thể ảnh hưởng project, folder, account hoặc resource bên dưới.
+Many systems allow roles to be assigned at a parent level and inherited by child resources. For example, organization-level permissions can affect projects, folders, accounts, or underlying resources.
 
-Rủi ro thường gặp:
+Common risks:
 
-- Gán role ở scope cao hơn nhu cầu.
-- Không nhận ra assignment kế thừa từ group hoặc parent resource.
-- Resource mới tự động nhận quyền rộng.
-- Deny/exception ở scope con không hoạt động như người quản trị kỳ vọng.
-- Di chuyển resource làm thay đổi effective access.
+- Assigning roles at a higher scope than needed.
+- Overlooking assignments inherited from groups or parent resources.
+- New resources automatically receiving broad permissions.
+- Denies/exceptions at child scopes not behaving as administrators expect.
+- Moving resources altering effective access.
 
-Mọi assignment cần ghi rõ scope chính xác. Khi review, tính effective permissions sau khi áp dụng inheritance, group membership, nested group, condition và deny policy. Không chỉ đọc danh sách direct assignment.
+Every assignment must specify its exact scope. During reviews, compute effective permissions after accounting for inheritance, group memberships, nested groups, conditions, and deny policies. Never inspect only direct assignment lists.
 
-## 9. Direct assignment và group-based assignment
+## 9. Direct assignment and group-based assignment
 
-Direct assignment gán role thẳng cho một principal. Group-based assignment gán role cho group, sau đó user hoặc workload nhận quyền thông qua membership.
+Direct assignment binds a role straight to a principal. Group-based assignment binds a role to a group, and users or workloads receive permissions through membership.
 
-Group-based thường dễ quản trị và review theo team; direct assignment có thể cần cho trường hợp ngoại lệ hoặc workload riêng. Cả hai đều có rủi ro:
+Group-based assignment is generally easier to govern and review by team; direct assignment may be needed for exceptions or dedicated workloads. Both carry risks:
 
-- Group có nested membership không được nhìn thấy đầy đủ.
-- User rời team nhưng membership không bị thu hồi.
-- Group owner có thể thêm thành viên để cấp quyền gián tiếp.
-- Direct assignment bị bỏ quên sau khi dự án kết thúc.
-- Một principal nhận cùng role qua nhiều đường khác nhau.
+- Nested group memberships lacking full visibility.
+- Users leaving teams without membership revocation.
+- Group owners adding members to grant permissions indirectly.
+- Direct assignments left behind after projects end.
+- One principal receiving the same role via multiple paths.
 
-Inventory phải giữ assignment path: direct, group, nested group, inherited hay dynamic. Khi gỡ quyền, cần xác định mọi đường cấp role để tránh quyền vẫn tồn tại qua nguồn khác.
+The inventory must preserve the assignment path: direct, group, nested group, inherited, or dynamic. When removing access, trace every path granting the role so permissions do not persist via another source.
 
-## 10. Role assignment cho human identity
+## 10. Role assignment for human identities
 
-Người dùng thường cần quyền theo team, nhiệm vụ, dự án và thời gian. Assignment phải theo lifecycle của nhân sự và thay đổi trách nhiệm.
+Users typically need permissions tied to teams, duties, projects, and durations. Assignments must track personnel lifecycles and shifting responsibilities.
 
-Kiểm soát:
+Controls:
 
-- Dùng identity cá nhân, không chia sẻ account quản trị.
-- Đồng bộ lifecycle từ hệ thống nhân sự hoặc identity governance.
-- Gán role theo group được quản lý và owner rõ ràng.
-- Thu hồi hoặc điều chỉnh quyền khi chuyển team, nghỉ việc hoặc hết hợp đồng.
-- Yêu cầu MFA/strong authentication cho role nhạy cảm.
-- Hạn chế permanent privileged assignment.
-- Tổ chức access review theo mức độ rủi ro.
-- Giữ bằng chứng approval và business justification.
+- Use individual identities; do not share administrative accounts.
+- Synchronize lifecycle events from HR or identity governance systems.
+- Assign roles via managed groups with clear owners.
+- Revoke or adjust permissions upon team transfers, departures, or contract end.
+- Require MFA/strong authentication for sensitive roles.
+- Restrict permanent privileged assignments.
+- Conduct access reviews proportional to risk.
+- Retain approval and business justification evidence.
 
-Không để quyền cũ tồn tại chỉ vì user vẫn còn trong directory. Role phải phản ánh nhiệm vụ hiện tại và resource còn cần truy cập.
+Do not leave old permissions active simply because a user remains in the directory. Roles must reflect current duties and resources still requiring access.
 
-## 11. Role assignment cho service account và workload
+## 11. Role assignment for service accounts and workloads
 
-Service account, managed identity, Kubernetes service account và workload federation là principal không phải con người. Chúng thường chạy tự động và có thể hoạt động liên tục, vì vậy role quá rộng có thể tạo đường tấn công bền vững.
+Service accounts, managed identities, Kubernetes service accounts, and workload federations are non-human principals. They typically run automated tasks continuously, so overly broad roles create persistent attack paths.
 
-Nguyên tắc:
+Principles:
 
-- Mỗi workload hoặc trust boundary có identity riêng.
-- Không dùng personal user account cho automation.
-- Không chia sẻ một service account giữa ứng dụng không liên quan.
-- Gán role theo action/resource cụ thể mà workload cần.
-- Ưu tiên short-lived credential và federation.
-- Hạn chế quyền tạo role assignment cho workload.
-- Có owner, purpose, deployment source và rotation/expiry.
-- Thu hồi identity và assignment khi workload ngừng hoạt động.
+- Each workload or trust boundary has its own identity.
+- Never use personal user accounts for automation.
+- Do not share a single service account across unrelated applications.
+- Assign roles scoped to the exact actions and resources the workload requires.
+- Prefer short-lived credentials and federation.
+- Restrict workloads' permission to create role assignments.
+- Document owner, purpose, deployment source, and rotation/expiry.
+- Revoke identities and assignments when workloads are decommissioned.
 
-Một workload cần đọc object storage không nên có quyền quản trị IAM, tạo credential hoặc gán role cho principal khác. Tách runtime role khỏi deployment/provisioning role.
+A workload needing to read object storage should not hold permissions to administer IAM, create credentials, or assign roles to other principals. Separate runtime roles from deployment/provisioning roles.
 
-## 12. Privileged role và administrative assignment
+## 12. Privileged roles and administrative assignments
 
-Privileged role có thể thay đổi identity, policy, network, key, audit hoặc resource quan trọng. Quyền này có blast radius cao và cần quy trình riêng.
+Privileged roles can modify identities, policies, networks, keys, audits, or critical resources. These carry a high blast radius and require dedicated controls.
 
-Kiểm soát:
+Controls:
 
-- Tách role quản trị identity, security, network, data và platform.
-- Hạn chế số principal có quyền permanent.
-- Yêu cầu MFA mạnh và device posture cho activation.
-- Dùng JIT/PIM với thời hạn ngắn khi nền tảng hỗ trợ.
-- Yêu cầu justification và approval độc lập.
-- Ghi audit assignment, activation và thao tác thực tế.
-- Alert khi role admin được gán hoặc kích hoạt ngoài quy trình.
-- Có break-glass account được kiểm soát riêng.
+- Separate identity, security, network, data, and platform administration roles.
+- Limit the number of principals holding permanent privileges.
+- Require strong MFA and device posture for activation.
+- Use JIT/PIM with short durations when supported by the platform.
+- Require justification and independent approval.
+- Audit assignment, activation, and actual operations.
+- Alert when admin roles are assigned or activated outside workflow.
+- Maintain separately controlled break-glass accounts.
 
-Không dùng `Owner`, `Global Admin`, `Administrator` hoặc role tương đương làm role mặc định cho kỹ sư. Dùng role tác vụ hẹp và elevation chỉ khi thực sự cần.
+Do not use `Owner`, `Global Admin`, `Administrator`, or equivalent roles as default roles for engineers. Use narrow task-oriented roles and elevate only when genuinely needed.
 
-## 13. Just-in-time (JIT) và Privileged Identity Management
+## 13. Just-in-time (JIT) and Privileged Identity Management
 
-JIT cấp quyền trong một khoảng thời gian ngắn theo nhu cầu đã phê duyệt. PIM hoặc cơ chế tương đương có thể cho phép user eligible kích hoạt role, thay vì giữ quyền active liên tục.
+JIT grants permissions for a short interval based on approved need. PIM or equivalent mechanisms allow eligible users to activate roles rather than holding active privileges continuously.
 
-Một activation flow thường gồm:
+An activation flow typically includes:
 
-1. User yêu cầu kích hoạt role và nêu lý do.
-2. Hệ thống kiểm tra eligibility, MFA, device và condition.
-3. Approver độc lập phê duyệt nếu policy yêu cầu.
-4. Role được kích hoạt trong thời hạn đã định.
-5. Hệ thống ghi audit và có thể giám sát session.
-6. Quyền tự hết hạn và được xác nhận đã thu hồi.
+1. User requests role activation and states a justification.
+2. System checks eligibility, MFA, device, and conditions.
+3. Independent approver approves if required by policy.
+4. Role is activated for the defined duration.
+5. System records audit logs and may monitor the session.
+6. Permissions expire automatically and revocation is confirmed.
 
-Rà soát:
+Review:
 
-- Eligibility và active assignment có được phân biệt không?
-- Thời lượng activation có giới hạn?
-- Có thể gia hạn liên tục mà không review không?
-- Approver có độc lập với requester không?
-- Role activation có yêu cầu MFA lại không?
-- Quyền có tự thu hồi khi session hết hạn không?
+- Are eligible and active assignments distinguished?
+- Is activation duration bounded?
+- Can activations be extended repeatedly without review?
+- Is the approver independent of the requester?
+- Does role activation require fresh MFA?
+- Are permissions automatically revoked upon session expiry?
 
-JIT giảm thời gian phơi nhiễm nhưng không làm role an toàn nếu permission quá rộng hoặc approval chỉ mang tính hình thức.
+JIT reduces exposure time but does not make a role safe if its permissions are too broad or approvals are rubber-stamped.
 
 ## 14. Segregation of duties (SoD)
 
-Segregation of duties tách các nhiệm vụ có thể tạo xung đột lợi ích hoặc cho phép một người thực hiện toàn bộ chuỗi hành động nhạy cảm.
+Segregation of duties separates responsibilities that could create conflicts of interest or allow one individual to execute an entire sensitive chain of actions.
 
-Ví dụ:
+Examples:
 
-- Người tạo payment không đồng thời tự phê duyệt payment đó.
-- Người phát hành artifact không tự thay đổi policy kiểm tra và ký.
-- Người yêu cầu quyền admin không tự phê duyệt quyền của mình.
-- Người quản trị IAM không tự xóa audit evidence.
-- Người triển khai production không tự thay đổi approval gate.
+- The person creating a payment does not simultaneously self-approve that payment.
+- The person releasing an artifact cannot alter verification and signing policies.
+- The person requesting admin access cannot self-approve their own access.
+- The IAM administrator cannot delete audit evidence.
+- The production deployer cannot alter approval gates.
 
-SoD có thể được triển khai bằng role separation, workflow approval, dual control hoặc policy cấm combination. Xác định cả quyền trực tiếp lẫn quyền kết hợp qua nhiều role/group. Một user có thể không có role `PaymentApprover` trực tiếp nhưng vẫn có quyền đó qua nested group.
+SoD can be implemented via role separation, approval workflows, dual control, or policies prohibiting combinations. Evaluate both direct permissions and permissions combined across multiple roles/groups. A user might lack a direct `PaymentApprover` role yet still hold that permission through nested groups.
 
-## 15. Role assignment request và approval workflow
+## 15. Role assignment request and approval workflow
 
-Quy trình yêu cầu quyền nên thu thập đủ thông tin để người phê duyệt đánh giá nhu cầu và rủi ro.
+Access request workflows should capture enough detail for approvers to assess need and risk.
 
-Một request tốt có:
+A solid request includes:
 
-- Principal và manager/owner.
-- Role, permission purpose và resource scope.
-- Environment, data classification và business impact.
-- Thời hạn hoặc điều kiện hết hạn.
-- Ticket/project/incident liên quan.
-- Justification và nhiệm vụ cụ thể.
-- Approver có thẩm quyền và không xung đột SoD.
-- Bằng chứng hoàn tất, ngày review tiếp theo.
+- Principal and manager/owner.
+- Role, permission purpose, and resource scope.
+- Environment, data classification, and business impact.
+- Duration or expiration condition.
+- Related ticket/project/incident.
+- Justification and specific duties.
+- Authorized approver without SoD conflicts.
+- Completion evidence and next review date.
 
-Không chấp nhận request kiểu “cần quyền admin để làm việc”. Yêu cầu phải mô tả action, resource và thời gian. Với quyền nhạy cảm, approval cần độc lập và có thể kiểm tra lại.
+Reject vague requests like "need admin access to work." Requests must specify action, resource, and duration. For sensitive permissions, approvals must be independent and verifiable.
 
-## 16. Temporary, permanent và eligible assignment
+## 16. Temporary, permanent, and eligible assignments
 
-Các trạng thái assignment khác nhau:
+Distinct assignment states:
 
-- **Permanent active:** quyền luôn có hiệu lực cho đến khi bị thu hồi.
-- **Time-bound active:** quyền tự hết hạn vào thời điểm cụ thể.
-- **Eligible:** principal có thể yêu cầu kích hoạt nhưng hiện chưa có quyền active.
-- **JIT activation:** quyền được bật trong một session/thời gian ngắn.
-- **Emergency/break-glass:** quyền khẩn cấp theo quy trình ngoại lệ.
+- **Permanent active:** permissions remain effective until revoked.
+- **Time-bound active:** permissions expire automatically at a specified time.
+- **Eligible:** principal may request activation but currently lacks active permissions.
+- **JIT activation:** permissions enabled for a short session/duration.
+- **Emergency/break-glass:** emergency access under exception procedures.
 
-Inventory và access review phải phân biệt các trạng thái này. Eligible assignment vẫn là một khả năng cấp quyền và cần kiểm soát; nó không tương đương với việc không có quyền.
+Inventories and access reviews must distinguish these states. An eligible assignment still represents a capability to obtain privileges and requires governance; it is not equivalent to having no access.
 
-Đối với assignment tạm thời, cần xác minh expiry thực sự được enforce bởi nền tảng hoặc automation đáng tin cậy. Tránh chỉ ghi ngày hết hạn trong ticket rồi trông chờ người quản trị nhớ thu hồi.
+For temporary assignments, verify that expiration is actually enforced by the platform or reliable automation. Avoid merely noting an end date in a ticket and hoping administrators remember to revoke it.
 
-## 17. Role hierarchy và nested roles
+## 17. Role hierarchies and nested roles
 
-Một số ứng dụng hoặc nền tảng cho phép role kế thừa role khác. Hierarchy giảm lặp permission nhưng có thể tạo quyền hiệu dụng khó thấy.
+Some applications or platforms allow roles to inherit other roles. Hierarchies reduce duplicate permission definitions but can produce obscure effective permissions.
 
-Rà soát:
+Review:
 
-- Role cha chứa những role con nào?
-- Có vòng lặp hoặc chain kế thừa quá sâu không?
-- Thêm permission vào role cha ảnh hưởng bao nhiêu principal?
-- Role con có thể bị gán trực tiếp ngoài hierarchy không?
-- Deny policy có ưu tiên hơn allow như mong đợi không?
-- Có thể tính effective permission tự động không?
+- Which child roles does a parent role include?
+- Are there cycles or overly deep inheritance chains?
+- How many principals are affected by adding a permission to a parent role?
+- Can child roles be assigned directly outside the hierarchy?
+- Do deny policies override allow policies as expected?
+- Can effective permissions be computed automatically?
 
-Thay đổi một role cha có thể mở rộng quyền cho hàng trăm user. Cần impact analysis và approval tương xứng trước khi sửa hierarchy. Tránh hierarchy phức tạp khiến reviewer không thể hiểu quyền cuối cùng.
+Modifying a parent role can expand permissions for hundreds of users. Conduct impact analysis and proportional approval before altering hierarchies. Avoid complex hierarchies that prevent reviewers from understanding final privileges.
 
-## 18. Cloud IAM role assignment
+## 18. Cloud IAM role assignments
 
-Cloud IAM thường hỗ trợ role ở nhiều cấp như organization, folder, account/subscription, project, resource group và resource. Assignment ở scope cao có thể ảnh hưởng nhiều tài nguyên con.
+Cloud IAM typically supports roles across multiple scopes such as organization, folder, account/subscription, project, resource group, and resource. High-scope assignments can affect many child resources.
 
-Kiểm soát:
+Controls:
 
-- Chọn scope nhỏ nhất đáp ứng nhu cầu.
-- Ưu tiên predefined role được duy trì nếu phù hợp.
-- Review custom role permission và wildcard action.
-- Tách role quản lý resource khỏi role quản lý IAM.
-- Hạn chế quyền `PassRole`, `AssumeRole`, impersonation hoặc tương đương.
-- Kiểm tra policy inheritance và deny control.
-- Theo dõi cross-account/cross-project trust.
-- Dùng condition/resource tag khi policy engine hỗ trợ đáng tin cậy.
+- Choose the narrowest scope satisfying the requirement.
+- Prefer maintained predefined roles where suitable.
+- Review custom role permissions and wildcard actions.
+- Separate resource management roles from IAM management roles.
+- Restrict `PassRole`, `AssumeRole`, impersonation, or equivalent permissions.
+- Inspect policy inheritance and deny controls.
+- Monitor cross-account/cross-project trust relationships.
+- Apply conditions/resource tags when reliably supported by the policy engine.
 
-Không gán role ở cấp toàn organization để giải quyết một tác vụ trên một bucket hoặc một database. Cần hiểu semantics của từng cloud provider và cách scope inheritance được thực thi.
+Never assign an organization-wide role to handle a task on a single bucket or database. Understand each cloud provider's semantics and how scope inheritance is enforced.
 
-## 19. Kubernetes RBAC role assignment
+## 19. Kubernetes RBAC role assignments
 
-Kubernetes dùng Role/ClusterRole để định nghĩa quyền và RoleBinding/ClusterRoleBinding để liên kết subject với role. Role thường có scope namespace; ClusterRole có thể áp dụng ở cấp cluster hoặc được bind trong namespace.
+Kubernetes uses `Role`/`ClusterRole` to define permissions and `RoleBinding`/`ClusterRoleBinding` to bind subjects to roles. A `Role` is typically namespace-scoped; a `ClusterRole` can apply cluster-wide or be bound within a namespace.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -325,238 +325,238 @@ roleRef:
   name: reports-reader
 ```
 
-Rà soát:
+Review:
 
-- Subject có đúng user/group/service account không?
-- Binding là namespace-scoped hay cluster-wide?
-- Role có wildcard `*` cho verbs/resources không?
-- Có quyền đọc Secret, tạo Pod, exec, impersonate hoặc bind/escalate role không?
-- Service account token có được mount khi không cần không?
-- Ai có quyền tạo RoleBinding/ClusterRoleBinding?
-- Có role binding cũ sau khi workload bị xóa không?
+- Is the subject the exact user/group/service account?
+- Is the binding namespace-scoped or cluster-wide?
+- Does the role contain wildcard `*` verbs/resources?
+- Does it grant permissions to read Secrets, create Pods, `exec`, `impersonate`, or `bind`/`escalate` roles?
+- Are service account tokens mounted when unnecessary?
+- Who holds permissions to create `RoleBinding`/`ClusterRoleBinding`?
+- Do stale role bindings remain after workloads are deleted?
 
-Các quyền như `bind`, `escalate`, `impersonate`, tạo Pod trong namespace nhạy cảm hoặc đọc Secret có thể dẫn đến privilege escalation. Cần kiểm tra đường đi kết hợp, không chỉ từng verb riêng lẻ.
+Permissions such as `bind`, `escalate`, `impersonate`, creating Pods in sensitive namespaces, or reading Secrets can enable privilege escalation. Inspect combined paths, not just individual verbs in isolation.
 
-## 20. Application role assignment
+## 20. Application role assignments
 
-Ứng dụng có thể lưu role trong database, group claim trong token hoặc policy service. Cần bảo đảm role claim đến từ issuer tin cậy và được kiểm tra ở server.
+Applications may store roles in a database, group claims inside tokens, or a policy service. Ensure role claims come from a trusted issuer and are verified server-side.
 
-Kiểm soát:
+Controls:
 
-- Không tin role do client tự gửi trong request body/header.
-- Xác minh issuer, audience, signature và thời hạn của token.
-- Kiểm tra assignment và scope ở server-side.
-- Không chỉ ẩn nút UI để enforce authorization.
-- Xử lý token cũ sau khi role bị thu hồi.
-- Có cache invalidation hoặc short token lifetime phù hợp.
-- Tách application admin khỏi platform admin.
-- Ghi audit khi role được gán, thay đổi hoặc thu hồi.
+- Never trust client-sent roles in request bodies/headers.
+- Verify token issuer, audience, signature, and expiry.
+- Verify assignments and scope server-side.
+- Do not rely solely on hiding UI buttons to enforce authorization.
+- Handle stale tokens after roles are revoked.
+- Implement appropriate cache invalidation or short token lifetimes.
+- Separate application admins from platform admins.
+- Record audit logs when roles are assigned, modified, or revoked.
 
-Nếu ứng dụng dùng JWT role claim, thay đổi role trong database không nhất thiết có hiệu lực ngay cho token đã phát hành. Cần có cơ chế revocation, short TTL hoặc authorization lookup theo yêu cầu rủi ro.
+If an application relies on JWT role claims, updating a role in the database does not automatically take effect for already-issued tokens. Implement revocation, short TTLs, or authorization lookups aligned with risk requirements.
 
-## 21. Group membership và nested group
+## 21. Group memberships and nested groups
 
-Group là cách phổ biến để phân phối role cho nhiều principal. Tuy nhiên, nested group và dynamic group có thể làm quyền hiệu dụng khó truy vết.
+Groups are a common way to distribute roles to many principals. However, nested groups and dynamic groups can make effective permissions hard to trace.
 
-Rà soát:
+Review:
 
-- Ai có quyền thêm/xóa thành viên?
-- Group có owner và purpose không?
-- Có nested group nhiều tầng không?
-- Dynamic membership dựa trên attribute nào?
-- Attribute có được xác minh và cập nhật kịp thời không?
-- Group membership có được đồng bộ từ HR/IdP đúng lifecycle không?
-- Một user nhận role qua bao nhiêu group?
-- Có group dùng cho nhiều môi trường hoặc tenant không?
+- Who can add/remove members?
+- Does the group have an owner and purpose?
+- Are there multi-tier nested groups?
+- Which attributes drive dynamic membership?
+- Are attributes verified and updated promptly?
+- Are group memberships synchronized from HR/IdP according to lifecycle?
+- Through how many groups does a user receive a role?
+- Is any group shared across multiple environments or tenants?
 
-Hạn chế nested group sâu và group không có owner. Khi review role, expand membership theo trạng thái thực tế và giữ đường dẫn cấp quyền để có thể thu hồi chính xác.
+Limit deep nesting and unowned groups. During role reviews, expand actual memberships and retain the grant path so access can be revoked accurately.
 
-## 22. Cross-account, cross-tenant và federation assignment
+## 22. Cross-account, cross-tenant, and federated assignments
 
-Role assignment có thể cho phép principal từ account, organization hoặc tenant khác truy cập resource. Đây là trust relationship có rủi ro cao nếu subject hoặc condition quá rộng.
+Role assignments can allow principals from another account, organization, or tenant to access resources. This is a high-risk trust relationship if subjects or conditions are overly broad.
 
-Kiểm soát:
+Controls:
 
-- Chỉ định chính xác external tenant/account và principal.
-- Giới hạn audience, subject, issuer và claims trong federation.
-- Yêu cầu approval của resource owner.
-- Không dùng wildcard principal hoặc wildcard subject khi không cần.
-- Áp dụng condition theo repository, branch, workload, environment hoặc source identity.
-- Review external trust định kỳ và khi đối tác thay đổi.
-- Ghi rõ data boundary và trách nhiệm giữa hai tổ chức.
-- Thu hồi trust khi hợp đồng hoặc integration kết thúc.
+- Specify the exact external tenant/account and principal.
+- Constrain audience, subject, issuer, and claims in federation.
+- Require resource owner approval.
+- Avoid wildcard principals or wildcard subjects unnecessarily.
+- Apply conditions by repository, branch, workload, environment, or source identity.
+- Review external trusts periodically and whenever partners change.
+- Document data boundaries and responsibilities between both organizations.
+- Revoke trust when contracts or integrations end.
 
-Federation giúp tránh credential dài hạn nhưng không tự động làm trust an toàn. Một trust policy chấp nhận mọi repository của một organization có thể cấp quyền cho workload không liên quan.
+Federation avoids long-lived credentials but does not automatically make trust safe. A trust policy accepting every repository in an organization can grant access to unrelated workloads.
 
-## 23. Role assignment cho CI/CD và automation
+## 23. Role assignment for CI/CD and automation
 
-CI/CD pipeline thường cần quyền đọc source, publish artifact, deploy hoặc thay đổi hạ tầng. Nếu tất cả stage dùng một role mạnh, code chạy ở stage ít tin cậy có thể lạm dụng quyền production.
+CI/CD pipelines commonly need permissions to read source, publish artifacts, deploy, or modify infrastructure. If every stage shares one powerful role, code running in less-trusted stages can abuse production privileges.
 
-Thiết kế:
+Design:
 
-- Tách role cho build, test, publish, sign và deploy.
-- Dùng identity federation và token ngắn hạn.
-- Ràng buộc trust với repository, protected branch, workflow và environment.
-- Hạn chế quyền ghi và quyền IAM của pull request job.
-- Yêu cầu approval cho production deployment.
-- Không để build identity tự cấp role mới cho chính nó.
-- Audit role assumption, session duration và resource action.
-- Thu hồi role khi pipeline/repository bị decommission.
+- Separate roles for build, test, publish, sign, and deploy.
+- Use identity federation and short-lived tokens.
+- Bind trust to specific repositories, protected branches, workflows, and environments.
+- Restrict write and IAM permissions on pull request jobs.
+- Require approvals for production deployments.
+- Prevent build identities from granting themselves new roles.
+- Audit role assumptions, session durations, and resource actions.
+- Revoke roles when pipelines/repositories are decommissioned.
 
-Role assignment của pipeline phải dựa trên workflow identity đã xác minh, không chỉ tên service account hoặc tên job do contributor có thể sửa.
+Pipeline role assignments must rely on verified workflow identities, not merely service account names or job names editable by contributors.
 
-## 24. Role assignment change và privilege escalation
+## 24. Role assignment changes and privilege escalation
 
-Một principal có thể đạt quyền cao hơn bằng cách gán role cho chính mình, thêm mình vào group, tạo credential cho identity khác hoặc sửa policy để mở rộng quyền.
+A principal can gain higher privileges by assigning roles to themselves, adding themselves to groups, creating credentials for another identity, or modifying policies to expand permissions.
 
-Các quyền cần chú ý:
+Permissions requiring close scrutiny:
 
-- Tạo/xóa role assignment.
-- Sửa role definition hoặc permission set.
-- Quản lý group membership.
-- Impersonate/assume identity khác.
-- Tạo service account hoặc credential.
-- Sửa trust/federation policy.
-- Thay đổi scope, condition hoặc inheritance.
-- Tắt audit hoặc xóa bằng chứng.
+- Creating/deleting role assignments.
+- Modifying role definitions or permission sets.
+- Managing group memberships.
+- Impersonating/assuming another identity.
+- Creating service accounts or credentials.
+- Modifying trust/federation policies.
+- Changing scopes, conditions, or inheritance.
+- Disabling audits or deleting evidence.
 
-Đánh giá attack path theo chuỗi quyền. Ví dụ, quyền tạo service account kết hợp với quyền gán role và quyền tạo key có thể tạo principal mới có quyền rộng. Không chỉ kiểm tra ai đang là admin; cần xác định ai có thể trở thành admin qua các quyền quản trị trung gian.
+Evaluate attack paths across permission chains. For example, permission to create a service account combined with permission to assign roles and create keys can produce a new broadly privileged principal. Do not check only who is currently an admin; identify who can become an admin through intermediate administrative permissions.
 
-## 25. Deny policy, conflict và effective access
+## 25. Deny policies, conflicts, and effective access
 
-Một số hệ thống hỗ trợ explicit deny, permission boundary, session policy hoặc condition để giới hạn quyền được cấp từ role. Thứ tự ưu tiên giữa allow, deny và inheritance khác nhau theo nền tảng.
+Some systems support explicit denies, permission boundaries, session policies, or conditions to constrain role-granted permissions. Precedence among allow, deny, and inheritance varies by platform.
 
-Rà soát:
+Review:
 
-- Deny có áp dụng ở scope cha/con như mong đợi không?
-- Permission boundary có giới hạn role session không?
-- Group/role inheritance có vượt qua condition không?
-- Có policy conflict khiến quyền bị mở ngoài dự kiến?
-- Default allow hoặc fallback có tồn tại không?
-- Policy evaluation có được kiểm thử bằng test case?
+- Do denies apply across parent/child scopes as expected?
+- Do permission boundaries constrain role sessions?
+- Does group/role inheritance bypass conditions?
+- Do policy conflicts open permissions unexpectedly?
+- Does any default-allow or fallback exist?
+- Is policy evaluation covered by test cases?
 
-Không giả định mọi hệ thống đều dùng quy tắc “deny overrides allow” giống nhau. Đọc semantics của authorization engine và xác minh effective permission qua công cụ mô phỏng hoặc test có phạm vi.
+Do not assume every system shares the same "deny overrides allow" semantics. Read the authorization engine's semantics and verify effective permissions via simulation tools or scoped tests.
 
-## 26. Access review và recertification
+## 26. Access reviews and recertification
 
-Access review xác nhận principal vẫn cần role và scope hiện tại. Tần suất review nên dựa trên mức độ nhạy cảm, privilege và thay đổi của tổ chức.
+Access reviews confirm that principals still need their current roles and scopes. Review frequency should reflect sensitivity, privilege, and organizational churn.
 
-Review nên kiểm tra:
+Reviews should check:
 
-- Principal còn tồn tại và còn thuộc team/organization?
-- Role có phù hợp nhiệm vụ hiện tại không?
-- Scope có rộng hơn nhu cầu không?
-- Assignment có direct, group, inherited hay eligible?
-- Có role trùng hoặc quyền nhận qua nhiều đường không?
-- Có justification và owner còn hiệu lực không?
-- Assignment tạm thời đã hết hạn chưa?
-- Có xung đột SoD hoặc external trust không?
+- Does the principal still exist and belong to the team/organization?
+- Does the role match current duties?
+- Is the scope broader than needed?
+- Is the assignment direct, group-based, inherited, or eligible?
+- Are there duplicate roles or permissions received through multiple paths?
+- Are justification and owner still valid?
+- Have temporary assignments expired?
+- Are there SoD conflicts or external trusts?
 
-Với role admin, signing, finance, production data và IAM, review nên thường xuyên hơn role đọc tài liệu thông thường. Kết quả phải có quyết định giữ, giảm, thu hồi hoặc yêu cầu giải trình và lưu evidence.
+Admin, signing, finance, production data, and IAM roles should be reviewed more frequently than ordinary document-reading roles. Reviews must produce explicit keep, reduce, revoke, or justification decisions with preserved evidence.
 
-## 27. Joiner, mover, leaver và lifecycle automation
+## 27. Joiner, mover, leaver, and lifecycle automation
 
-Role assignment phải thay đổi cùng lifecycle nhân sự và workload. Quy trình joiner/mover/leaver (JML) giúp gán quyền ban đầu, cập nhật khi chuyển nhiệm vụ và thu hồi khi rời tổ chức.
+Role assignments must evolve with personnel and workload lifecycles. Joiner/mover/leaver (JML) processes provision initial access, update roles upon role changes, and revoke access upon departure.
 
-Thiết kế:
+Design:
 
-- Joiner: cấp role cơ bản theo team và vị trí đã xác minh.
-- Mover: tính lại role theo nhiệm vụ mới, loại bỏ quyền cũ trước hoặc đồng thời cấp quyền mới theo policy.
-- Leaver: disable identity, revoke session/token và gỡ assignment/group membership.
-- Contractor: gắn sponsor, end date và review cadence.
-- Workload decommission: xóa identity, federation trust, role và credential.
+- Joiner: grant baseline roles based on verified team and position.
+- Mover: recalculate roles for new duties, removing old permissions before or alongside granting new ones per policy.
+- Leaver: disable identity, revoke sessions/tokens, and remove assignments/group memberships.
+- Contractor: attach sponsor, end date, and review cadence.
+- Workload decommission: delete identity, federation trust, roles, and credentials.
 
-Không chỉ disable user mà để service token hoặc access key còn hiệu lực. Lifecycle phải bao phủ principal, group, role assignment, credential và session.
+Do not merely disable a user while leaving service tokens or access keys valid. Lifecycle governance must cover principals, groups, role assignments, credentials, and sessions.
 
-## 28. Break-glass và emergency access
+## 28. Break-glass and emergency access
 
-Break-glass access là quyền khẩn cấp để khôi phục dịch vụ hoặc xử lý sự cố khi quy trình bình thường không khả dụng. Đây là ngoại lệ có rủi ro cao và cần kiểm soát riêng.
+Break-glass access provides emergency privileges to restore service or handle incidents when normal workflows are unavailable. This is a high-risk exception requiring dedicated controls.
 
-Yêu cầu:
+Requirements:
 
-- Số lượng emergency principal tối thiểu.
-- Credential/identity được bảo vệ mạnh và lưu trữ theo quy trình an toàn.
-- Activation có justification và thông báo tức thời.
-- Có thời hạn, auto-expiry và kiểm tra sau sử dụng.
-- Audit không thể bị chính principal đó xóa.
-- Test định kỳ để bảo đảm hoạt động khi cần.
-- Rotate credential sau khi dùng nếu có nguy cơ exposure.
-- Review mọi action thực hiện trong emergency session.
+- Minimal number of emergency principals.
+- Strongly protected credentials/identities stored under secure procedures.
+- Activation requires justification and immediate notification.
+- Bounded duration, auto-expiry, and post-use review.
+- Audits cannot be deleted by that principal.
+- Periodic testing to confirm availability when needed.
+- Credential rotation after use if exposure risk exists.
+- Review of every action executed during the emergency session.
 
-Không dùng break-glass làm tài khoản admin thường ngày. Nếu được sử dụng, phải có post-incident review và xác nhận quyền đã trở về trạng thái bình thường.
+Never use break-glass as a daily administrative account. Whenever used, conduct a post-incident review and verify permissions return to normal state.
 
-## 29. Role assignment qua API và automation
+## 29. Role assignments via APIs and automation
 
-Role assignment thường được tạo bằng console, API, CLI, IaC hoặc workflow. Automation giúp nhất quán nhưng có thể khuếch đại lỗi nếu template hoặc service identity quá quyền.
+Role assignments are often created via console, API, CLI, IaC, or workflows. Automation brings consistency but can amplify mistakes if templates or service identities are overprivileged.
 
-Kiểm soát:
+Controls:
 
-- Chỉ cho phép API caller có quyền assignment cần thiết.
-- Validate principal, role và scope trước khi ghi.
-- Idempotency để tránh duplicate assignment.
-- Có approval gate cho role nhạy cảm.
-- Ghi actor, source, change ID và before/after.
-- Hạn chế quyền delete/update assignment.
-- Kiểm tra drift giữa desired state và runtime state.
-- Có rollback và reconciliation khi API lỗi giữa chừng.
+- Allow only API callers with required assignment permissions.
+- Validate principal, role, and scope before writing.
+- Enforce idempotency to avoid duplicate assignments.
+- Enforce approval gates for sensitive roles.
+- Record actor, source, change ID, and before/after state.
+- Restrict assignment delete/update permissions.
+- Detect drift between desired state and runtime state.
+- Provide rollback and reconciliation upon mid-flight API failures.
 
-Không dùng một automation identity có quyền gán mọi role ở mọi scope nếu pipeline chỉ quản lý một ứng dụng. Tách quyền provisioning theo domain và resource boundary.
+Do not use one automation identity permitted to assign every role at every scope if a pipeline manages only a single application. Partition provisioning privileges by domain and resource boundary.
 
-## 30. Policy-as-code và role assignment governance
+## 30. Policy-as-code and role assignment governance
 
-Policy-as-code có thể chặn assignment vi phạm baseline trước khi triển khai hoặc phát hiện drift sau đó.
+Policy-as-code can block baseline violations prior to deployment or detect drift afterward.
 
-Ví dụ policy:
+Example policies:
 
-- Không gán role admin permanent cho user thông thường.
-- Không cho workload nhận quyền quản trị IAM nếu không có exception.
-- Không cho role nhạy cảm ở scope organization nếu nhu cầu chỉ là một resource.
-- Mọi external principal phải có owner, expiry và approval.
-- Assignment production phải có ticket/change reference.
-- Role mới phải có permission review và owner.
-- Không cho untrusted CI job assume production deploy role.
-- Mọi assignment tạm thời phải có expiration được enforce.
+- Disallow permanent admin roles for regular users.
+- Disallow workloads from receiving IAM admin rights without an exception.
+- Disallow sensitive roles at organization scope when only one resource is needed.
+- All external principals must have an owner, expiry, and approval.
+- Production assignments must carry a ticket/change reference.
+- New roles require permission review and an owner.
+- Disallow untrusted CI jobs from assuming production deploy roles.
+- All temporary assignments must have enforced expirations.
 
-Exception cần owner, lý do, phạm vi, compensating control, expiry và reviewer. Không biến policy thành danh sách allowlist vô thời hạn.
+Exceptions require an owner, rationale, scope, compensating controls, expiry, and reviewer. Never turn policies into permanent allowlists.
 
-## 31. Logging, monitoring và alerting
+## 31. Logging, monitoring, and alerting
 
-Theo dõi cả thay đổi assignment và hành vi sử dụng quyền để phát hiện lạm dụng.
+Monitor both assignment changes and permission usage to detect abuse.
 
-Sự kiện nên ghi:
+Events to log:
 
-- Principal, role, scope và action.
-- Actor tạo, sửa hoặc xóa assignment.
-- Assignment source: direct, group, inherited, federation hoặc automation.
-- Approval/ticket và justification reference.
-- Start/end time, activation và session ID.
-- Thay đổi group membership hoặc role definition.
-- Role assumption, impersonation và token issuance.
-- Denied action, privilege escalation attempt và policy failure.
-- Break-glass activation và post-use review.
+- Principal, role, scope, and action.
+- Actor creating, modifying, or deleting assignments.
+- Assignment source: direct, group, inherited, federation, or automation.
+- Approval/ticket and justification references.
+- Start/end times, activations, and session IDs.
+- Group membership or role definition changes.
+- Role assumptions, impersonations, and token issuances.
+- Denied actions, privilege escalation attempts, and policy failures.
+- Break-glass activations and post-use reviews.
 
-Alert khi role admin được gán ngoài change window, assignment mở rộng scope, external principal được thêm, service account nhận quyền IAM, user tự nâng quyền hoặc audit logging bị thay đổi. Log cần bảo vệ integrity và retention; không để principal đang được giám sát tự xóa dấu vết.
+Alert when admin roles are assigned outside change windows, assignments broaden scope, external principals are added, service accounts receive IAM rights, users self-elevate, or audit logging is altered. Protect log integrity and retention; never allow monitored principals to erase their own trails.
 
-## 32. Inventory cho role assignment
+## 32. Role assignment inventory
 
-Inventory phải thể hiện quyền hiệu dụng và nguồn cấp quyền, không chỉ danh sách role trực tiếp.
+The inventory must reflect effective permissions and grant sources, not just direct role lists.
 
-| Nhóm trường | Trường gợi ý | Mục đích |
+| Field group | Suggested fields | Purpose |
 |---|---|---|
-| Principal | ID, type, issuer, status | Xác định danh tính |
-| Role | Role ID/name, version, owner | Xác định vai trò |
-| Permission | Action/resource type, sensitive flag | Hiểu quyền |
-| Scope | Tenant/account/project/namespace/resource | Xác định phạm vi |
-| Assignment path | Direct/group/nested/inherited/federated | Truy nguồn cấp |
-| Condition | Attribute, MFA, device, network, tag | Hiểu điều kiện |
-| Time | Created, activated, expires, last used | Quản lý thời hạn |
-| Governance | Request, justification, approver, ticket | Kiểm soát phê duyệt |
-| Ownership | Principal owner, resource owner, role owner | Giao trách nhiệm |
-| Lifecycle | Permanent/eligible/JIT/emergency | Xác định trạng thái |
-| Effective access | Calculated permissions and conflicts | Đánh giá quyền thực tế |
-| Evidence | Last review, audit reference, observed_at | Xác minh |
+| Principal | ID, type, issuer, status | Identify identity |
+| Role | Role ID/name, version, owner | Identify role |
+| Permission | Action/resource type, sensitive flag | Understand permissions |
+| Scope | Tenant/account/project/namespace/resource | Identify scope |
+| Assignment path | Direct/group/nested/inherited/federated | Trace grant provenance |
+| Condition | Attribute, MFA, device, network, tag | Understand conditions |
+| Time | Created, activated, expires, last used | Manage duration |
+| Governance | Request, justification, approver, ticket | Control approvals |
+| Ownership | Principal owner, resource owner, role owner | Assign accountability |
+| Lifecycle | Permanent/eligible/JIT/emergency | Identify state |
+| Effective access | Calculated permissions and conflicts | Assess actual privileges |
+| Evidence | Last review, audit reference, `observed_at` | Verify |
 
-Ví dụ bản ghi:
+Sample record:
 
 ```yaml
 assignment_id: orders-report-reader-prod
@@ -586,165 +586,165 @@ review:
   next_review: scheduled-date
 ```
 
-Các giá trị chỉ minh họa. Không đưa credential hoặc token vào inventory. Với assignment qua group, lưu membership path hoặc reference để có thể tính principal thực tế nhận quyền.
+Values are illustrative only. Never place credentials or tokens in the inventory. For group-based assignments, store the membership path or reference so actual receiving principals can be computed.
 
-## 33. Kiểm thử role assignment có phạm vi
+## 33. Scoped testing of role assignments
 
-Kiểm thử phải xác định identity, role, scope, resource và loại thao tác được phép. Dùng tenant/project thử nghiệm hoặc principal canary; không thử tự nâng quyền trên production ngoài phạm vi phê duyệt.
+Testing must define identities, roles, scopes, resources, and allowed operations. Use test tenants/projects or canary principals; never attempt self-escalation in production outside approved scope.
 
-Kế hoạch nên ghi:
+The plan should record:
 
-- Identity/principal và role nằm trong scope.
-- Resource, tenant, account, project hoặc namespace liên quan.
-- Assignment source: direct, group, inheritance, federation hay automation.
-- Expected allow/deny action và scope boundary.
-- Thao tác read-only hay assignment change trong môi trường thử nghiệm.
-- Không gán role admin production hoặc truy cập dữ liệu ngoài scope.
-- Giới hạn số lần request và thời gian.
-- Điều kiện dừng, owner, rollback và contact.
-- Audit reference và evidence cần lưu.
+- In-scope identities/principals and roles.
+- Related resources, tenants, accounts, projects, or namespaces.
+- Assignment sources: direct, group, inheritance, federation, or automation.
+- Expected allow/deny actions and scope boundaries.
+- Whether operations are read-only or assignment changes in a test environment.
+- No production admin assignments or out-of-scope data access.
+- Request count and duration limits.
+- Stopping conditions, owner, rollback, and contacts.
+- Audit references and evidence to retain.
 
-Các bước xác minh an toàn:
+Safe verification steps:
 
-1. Đối chiếu role definition, owner và permission với inventory.
-2. Tính effective access từ direct, group, nested group và inheritance.
-3. Kiểm tra assignment có đúng principal, role, scope và condition không.
-4. Xác minh user không thể tự gán role hoặc sửa membership ngoài quyền.
-5. Kiểm tra deny policy, permission boundary và scope inheritance.
-6. Thử access vào resource ngoài scope bằng principal canary để xác nhận bị từ chối.
-7. Xác minh temporary/JIT assignment tự hết hạn và session bị thu hồi theo policy.
-8. Kiểm tra SoD combination và approval independence.
-9. Kiểm tra service account/CI identity không có quyền IAM thừa.
-10. Xác minh audit ghi actor, assignment path, role, scope và result.
-11. Sau khắc phục, lặp lại test và cập nhật inventory.
+1. Reconcile role definitions, owners, and permissions against the inventory.
+2. Compute effective access across direct, group, nested group, and inheritance paths.
+3. Verify assignments match expected principal, role, scope, and conditions.
+4. Verify users cannot self-assign roles or alter memberships outside authority.
+5. Test deny policies, permission boundaries, and scope inheritance.
+6. Attempt out-of-scope resource access with a canary principal to confirm denial.
+7. Verify temporary/JIT assignments auto-expire and sessions revoke per policy.
+8. Check SoD combinations and approval independence.
+9. Verify service accounts/CI identities lack excess IAM permissions.
+10. Verify audits record actor, assignment path, role, scope, and outcome.
+11. After remediation, retest and update the inventory.
 
-Không dùng quyền production thật để thử privilege escalation hoặc tự gán admin. Dùng môi trường sandbox, identity thử nghiệm và policy test có thể rollback.
+Never use real production privileges to test privilege escalation or self-grant admin. Use sandbox environments, test identities, and rollback-capable policy tests.
 
-## 34. Ứng phó khi role assignment bị lạm dụng
+## 34. Responding when role assignments are abused
 
-Khi phát hiện assignment bất thường, quyền tăng đột ngột hoặc principal bị compromise, cần xác định quyền hiệu dụng và mọi đường cấp quyền.
+When anomalous assignments, sudden privilege increases, or principal compromises are detected, identify effective permissions and every grant path.
 
-Quy trình:
+Procedure:
 
-1. Xác định principal, role, scope, assignment source và thời điểm thay đổi.
-2. Bảo toàn identity audit, group membership history, API event và approval record.
-3. Xác định actor tạo assignment và principal nào đã sử dụng quyền.
-4. Disable/revoke assignment hoặc session theo runbook, cân nhắc tác động dịch vụ.
-5. Thu hồi token, credential, federation trust hoặc session liên quan.
-6. Kiểm tra role definition, group, nested membership, inheritance và policy change.
-7. Xác định resource/data/action đã bị truy cập hoặc thay đổi.
-8. Khôi phục role/scope đã được phê duyệt và kiểm tra effective access.
-9. Kiểm tra persistence như service account mới, key, token hoặc automation job.
-10. Rotate credential và xử lý resource nếu có dấu hiệu compromise.
-11. Cập nhật inventory, alert, policy và access review.
+1. Identify principal, role, scope, assignment source, and change timestamp.
+2. Preserve identity audits, group membership history, API events, and approval records.
+3. Identify the actor who created the assignment and which principals used the permissions.
+4. Disable/revoke assignments or sessions per runbook, accounting for service impact.
+5. Revoke related tokens, credentials, federation trusts, or sessions.
+6. Inspect role definitions, groups, nested memberships, inheritance, and policy changes.
+7. Identify resources/data/actions accessed or modified.
+8. Restore approved roles/scopes and verify effective access.
+9. Check for persistence such as new service accounts, keys, tokens, or automation jobs.
+10. Rotate credentials and remediate resources if compromise indicators exist.
+11. Update inventories, alerts, policies, and access reviews.
 
-Không chỉ xóa assignment bất thường nếu attacker vẫn có quyền tạo lại nó qua group management, role administration hoặc automation identity. Phải xử lý cả đường cấp quyền và session đã được phát hành.
+Do not simply delete the anomalous assignment if the attacker still holds permission to recreate it via group management, role administration, or an automation identity. Close both the grant path and already-issued sessions.
 
-## 35. Ưu tiên rủi ro và chỉ số quản lý
+## 35. Risk prioritization and management metrics
 
-Ưu tiên dựa trên độ nhạy permission, scope, principal type, khả năng nâng quyền và thời gian assignment tồn tại.
+Prioritize based on permission sensitivity, scope, principal type, escalation capability, and assignment duration.
 
-| Yếu tố | Câu hỏi đánh giá |
+| Factor | Evaluation question |
 |---|---|
-| Privilege | Role có thể quản trị IAM, key, network, data hoặc audit không? |
-| Scope | Assignment ở resource hay organization/cluster level? |
-| Principal | Human, workload, external identity hay shared account? |
-| Path | Direct, nested group, inherited hay federation? |
-| Duration | Permanent, eligible, JIT hay emergency? |
-| Change control | Có owner, justification, approval và expiry không? |
-| SoD | Có combination cho phép một principal kiểm soát toàn chuỗi không? |
-| Escalation | Principal có thể tự gán role hoặc sửa trust policy không? |
-| Effective access | Có quyền rộng do inheritance hoặc duplicate path không? |
-| Evidence | Có audit và access review gần nhất không? |
+| Privilege | Can the role administer IAM, keys, networks, data, or audits? |
+| Scope | Is the assignment at resource level or organization/cluster level? |
+| Principal | Human, workload, external identity, or shared account? |
+| Path | Direct, nested group, inherited, or federated? |
+| Duration | Permanent, eligible, JIT, or emergency? |
+| Change control | Does it have an owner, justification, approval, and expiry? |
+| SoD | Are there combinations allowing one principal to control an entire chain? |
+| Escalation | Can the principal self-assign roles or alter trust policies? |
+| Effective access | Are permissions broadened by inheritance or duplicate paths? |
+| Evidence | Are recent audits and access reviews present? |
 
-Các trường hợp thường cần ưu tiên cao:
+Typically high-priority cases:
 
-- Role admin permanent gán cho user hoặc group rộng.
-- Assignment ở tenant/organization/cluster scope khi chỉ cần resource scope.
-- Workload có quyền tạo role assignment hoặc impersonate identity.
-- External federation trust chấp nhận subject quá rộng.
-- Group owner có thể thêm thành viên vào group đặc quyền mà không approval.
-- Temporary assignment không tự hết hạn.
-- User có thể vừa tạo vừa phê duyệt quyền nhạy cảm.
-- Role definition chứa wildcard action hoặc quyền đọc secret.
-- Không thể tính effective access do nested group/inheritance phức tạp.
+- Permanent admin roles assigned to users or broad groups.
+- Assignments at tenant/organization/cluster scope when only resource scope is needed.
+- Workloads holding permission to create role assignments or impersonate identities.
+- External federation trusts accepting overly broad subjects.
+- Group owners able to add members to privileged groups without approval.
+- Temporary assignments lacking enforced expiration.
+- Users able to both request and approve sensitive permissions.
+- Role definitions containing wildcard actions or secret-read permissions.
+- Inability to compute effective access due to complex nested groups/inheritance.
 
-Chỉ số có thể theo dõi:
+Metrics to track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Số principal có privileged role active | Theo dõi privileged footprint |
-| Tỷ lệ privileged access dùng JIT/PIM | Đo giảm quyền thường trực |
-| Tỷ lệ assignment có owner/justification/expiry | Đo governance coverage |
-| Số assignment ở scope rộng hơn nhu cầu | Theo dõi over-scoping |
-| Tỷ lệ access review hoàn tất đúng hạn | Đo recertification |
-| Số orphan role/group và principal không owner | Phát hiện quyền mồ côi |
-| Số external trust/assignment chưa review | Theo dõi external exposure |
-| Số SoD conflict chưa xử lý | Đo xung đột nhiệm vụ |
-| Thời gian revoke sau leaver hoặc incident | Đo lifecycle/containment |
-| Số thay đổi assignment ngoài workflow | Phát hiện bypass |
+| Number of principals with active privileged roles | Tracks privileged footprint |
+| Percentage of privileged access using JIT/PIM | Measures reduction in standing privilege |
+| Percentage of assignments with owner/justification/expiry | Measures governance coverage |
+| Number of assignments broader than required scope | Tracks over-scoping |
+| Percentage of access reviews completed on time | Measures recertification |
+| Number of orphan roles/groups and unowned principals | Detects orphaned privileges |
+| Number of unreviewed external trusts/assignments | Tracks external exposure |
+| Number of unresolved SoD conflicts | Measures duty conflicts |
+| Revocation time after leaver or incident | Measures lifecycle/containment |
+| Number of out-of-workflow assignment changes | Detects bypasses |
 
-Mỗi chỉ số cần định nghĩa phạm vi, mẫu số, nguồn dữ liệu và chu kỳ. Không dùng tổng số role làm thước đo an toàn; cần xem effective permission, scope, principal và assignment path.
+Each metric needs a defined scope, denominator, data source, and cadence. Do not use raw role counts as a safety metric; evaluate effective permissions, scope, principal, and assignment paths.
 
-## 36. Ví dụ thực hành: cấp quyền vận hành production có thời hạn
+## 36. Practical example: time-bound production operations access
 
-Một kỹ sư on-call cần khởi động lại một workload production và xem log của namespace `orders`. Nhóm hiện cấp role `ClusterAdmin` permanent cho toàn bộ nhóm vận hành để xử lý nhanh. Điều này cho phép mỗi thành viên đọc Secret, tạo RoleBinding và thay đổi workload ở mọi namespace.
+An on-call engineer needs to restart a production workload and view logs in the `orders` namespace. The team currently grants permanent `ClusterAdmin` to the entire operations group for convenience. This allows every member to read Secrets, create `RoleBinding`s, and modify workloads across all namespaces.
 
-| Quan sát | Rủi ro | Hướng xử lý |
+| Observation | Risk | Remediation direction |
 |---|---|---|
-| `ClusterAdmin` permanent | Blast radius toàn cluster | Tách role theo nhiệm vụ |
-| Cả nhóm nhận quyền như nhau | Không gắn với incident cụ thể | Gán role theo principal và ca trực |
-| Có quyền đọc Secret và sửa RBAC | Có thể lấy credential và tự nâng quyền | Loại bỏ permission không cần |
-| Không có expiry | Quyền tồn tại sau khi hết ca | JIT activation với thời hạn |
-| Không có access review | Thành viên cũ vẫn giữ quyền | Đồng bộ lifecycle và recertification |
+| Permanent `ClusterAdmin` | Cluster-wide blast radius | Split roles by duty |
+| Entire group receives identical rights | Not tied to specific incidents | Assign roles by principal and on-call shift |
+| Permissions to read Secrets and edit RBAC | Can extract credentials and self-escalate | Remove unneeded permissions |
+| No expiry | Privileges persist after shift ends | Time-bound JIT activation |
+| No access reviews | Former members retain rights | Sync lifecycle and recertification |
 
-Nhóm tạo role `OrdersWorkloadOperator` chỉ cho phép thao tác cần thiết trong namespace `orders`, cùng role `OrdersLogReader` để đọc log. Kỹ sư đủ điều kiện yêu cầu kích hoạt qua PIM/JIT, cung cấp incident reference, thực hiện MFA và được approver độc lập phê duyệt. Assignment tự hết hạn, audit ghi lại activation và thao tác; quyền ClusterAdmin chỉ giữ cho break-glass có quy trình riêng. Kiểm thử sandbox xác nhận principal không thể đọc Secret, tạo RoleBinding hoặc thao tác trên namespace khác.
+The team creates an `OrdersWorkloadOperator` role permitting only required operations in the `orders` namespace, alongside an `OrdersLogReader` role for reading logs. Eligible engineers request activation via PIM/JIT, supply an incident reference, complete MFA, and obtain independent approver sign-off. Assignments auto-expire, audits record activations and operations, and `ClusterAdmin` is reserved solely for break-glass under a separate procedure. Sandbox testing confirms the principal cannot read Secrets, create `RoleBinding`s, or act in other namespaces.
 
-Ví dụ cho thấy role assignment cần gắn nhiệm vụ, scope và thời gian. Một role vận hành production không cần mặc định trở thành quyền quản trị toàn cluster.
+This example shows role assignments must bind to duty, scope, and duration. A production operational role need not default to cluster-wide administrative privileges.
 
-## 37. Sai lầm thường gặp
+## 37. Common mistakes
 
-- **Gán role theo chức danh chung:** quyền không phản ánh nhiệm vụ thực tế.
-- **Dùng role admin làm role mặc định:** tạo overprivilege và blast radius lớn.
-- **Chỉ kiểm tra direct assignment:** bỏ sót group, nested group và inheritance.
-- **Không ghi scope:** role có thể áp dụng rộng hơn dự kiến.
-- **Chia sẻ service account:** khó quy trách nhiệm và thu hồi chính xác.
-- **Cấp role cho workload quá rộng:** code compromise có thể trở thành IAM compromise.
-- **Không tách quyền tạo assignment và phê duyệt:** một người có thể tự nâng quyền.
-- **Để assignment tạm thời không có expiry enforce:** quyền tồn tại vô thời hạn.
-- **Tin rằng JIT tự động an toàn:** role permission và approval vẫn có thể quá rộng.
-- **Không review role hierarchy:** thay đổi role cha mở rộng quyền ngoài dự kiến.
-- **Không tính SoD qua nhiều group:** xung đột quyền bị che khuất.
-- **Không xử lý token/session sau revoke:** quyền có thể tiếp tục được dùng trong thời gian còn hiệu lực.
-- **Chỉ xóa assignment mà không sửa đường cấp quyền:** attacker có thể gán lại qua group/API.
-- **Không audit role definition change:** quyền có thể tăng mà assignment không đổi.
-- **Không inventory external federation:** principal bên ngoài có thể giữ quyền sau khi integration kết thúc.
+- **Assigning roles by generic job title:** permissions do not match actual duties.
+- **Using admin roles as default roles:** creates overprivilege and large blast radius.
+- **Checking only direct assignments:** misses groups, nested groups, and inheritance.
+- **Omitting scope:** roles may apply more broadly than intended.
+- **Sharing service accounts:** hinders accountability and accurate revocation.
+- **Granting workloads overly broad roles:** code compromise becomes IAM compromise.
+- **Failing to separate assignment creation and approval:** one person can self-escalate.
+- **Leaving temporary assignments without enforced expiry:** permissions persist indefinitely.
+- **Assuming JIT is automatically safe:** role permissions and approvals may still be overly broad.
+- **Not reviewing role hierarchies:** changing a parent role expands permissions unexpectedly.
+- **Not calculating SoD across multiple groups:** conflicting privileges remain hidden.
+- **Ignoring tokens/sessions after revocation:** permissions remain usable until expiration.
+- **Deleting only the assignment without fixing the grant path:** attackers can reassign via groups/APIs.
+- **Not auditing role definition changes:** permissions can grow without any assignment change.
+- **Not inventorying external federations:** external principals retain access after integrations end.
 
-## 38. Checklist quản lý role assignment
+## 38. Role assignment management checklist
 
-- [ ] Mỗi role có mục đích, owner và permission được review.
-- [ ] Role được thiết kế theo nhiệm vụ, không chỉ theo chức danh.
-- [ ] Principal, role, scope, condition và thời hạn được xác định rõ.
-- [ ] Scope nhỏ nhất đáp ứng nhu cầu; inheritance được tính vào effective access.
-- [ ] Direct, group, nested group, dynamic và federated assignment được inventory.
-- [ ] Human identity gắn với lifecycle joiner/mover/leaver.
-- [ ] Workload/service account có identity riêng và quyền tối thiểu.
-- [ ] Privileged role được tách, hạn chế permanent và bảo vệ bằng MFA.
-- [ ] JIT/PIM có justification, approval, thời hạn và auto-expiry.
-- [ ] SoD conflict được xác định qua quyền kết hợp và group membership.
-- [ ] Temporary/eligible/emergency assignment có trạng thái và quy trình riêng.
-- [ ] Cloud IAM, Kubernetes RBAC và application role binding được kiểm tra theo semantics nền tảng.
-- [ ] Cross-account/tenant federation có subject, audience, owner và expiry rõ.
-- [ ] CI/CD role được tách theo build, publish, sign và deploy.
-- [ ] Quyền tạo role assignment, sửa role và quản lý group được giới hạn.
-- [ ] Deny policy, permission boundary và role hierarchy được kiểm thử.
-- [ ] Access review hoàn tất theo mức rủi ro.
-- [ ] Break-glass được bảo vệ, audit và review sau sử dụng.
-- [ ] API/automation assignment có validation, approval, idempotency và audit.
-- [ ] Policy-as-code chặn assignment vượt baseline và quản lý exception.
-- [ ] Logging bao phủ assignment change, activation, role use và denied action.
-- [ ] Incident response bao gồm revoke assignment, session, token và đường cấp quyền.
-- [ ] Kiểm thử dùng sandbox/canary, không tự nâng quyền production ngoài scope.
-- [ ] Inventory có owner, justification, review date, expiry và evidence.
+- [ ] Every role has a purpose, owner, and reviewed permissions.
+- [ ] Roles are designed around duties, not merely job titles.
+- [ ] Principal, role, scope, conditions, and duration are clearly defined.
+- [ ] Scope is the narrowest meeting requirements; inheritance is included in effective access.
+- [ ] Direct, group, nested group, dynamic, and federated assignments are inventoried.
+- [ ] Human identities are tied to joiner/mover/leaver lifecycles.
+- [ ] Workloads/service accounts have dedicated identities and least-privilege permissions.
+- [ ] Privileged roles are separated, limited as permanent grants, and protected with MFA.
+- [ ] JIT/PIM enforces justification, approval, duration, and auto-expiry.
+- [ ] SoD conflicts are evaluated across combined permissions and group memberships.
+- [ ] Temporary/eligible/emergency assignments have distinct states and workflows.
+- [ ] Cloud IAM, Kubernetes RBAC, and application role bindings are checked per platform semantics.
+- [ ] Cross-account/tenant federations have explicit subject, audience, owner, and expiry.
+- [ ] CI/CD roles are separated across build, publish, sign, and deploy.
+- [ ] Permissions to create role assignments, edit roles, and manage groups are restricted.
+- [ ] Deny policies, permission boundaries, and role hierarchies are tested.
+- [ ] Access reviews are completed on schedules matching risk.
+- [ ] Break-glass is protected, audited, and reviewed after use.
+- [ ] API/automation assignments enforce validation, approval, idempotency, and auditing.
+- [ ] Policy-as-code blocks assignments exceeding baseline and governs exceptions.
+- [ ] Logging covers assignment changes, activations, role usage, and denied actions.
+- [ ] Incident response covers revoking assignments, sessions, tokens, and grant paths.
+- [ ] Testing uses sandboxes/canaries without self-escalating in production out of scope.
+- [ ] Inventories contain owner, justification, review date, expiry, and evidence.
 
-Role assignment là cơ chế biến role và permission thành quyền thực tế của từng principal trên tài nguyên. Khi tổ chức kiểm soát principal, role definition, scope, inheritance, group membership, thời hạn, approval và effective access, quyền được cấp đúng nhiệm vụ và có thể truy vết, thu hồi trước khi trở thành đường leo thang đặc quyền.
+Role assignment is the mechanism turning roles and permissions into real privileges for each principal on resources. When organizations govern principals, role definitions, scopes, inheritance, group memberships, durations, approvals, and effective access, permissions match duties and can be traced and revoked before becoming privilege escalation paths.

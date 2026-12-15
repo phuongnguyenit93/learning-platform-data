@@ -1,51 +1,51 @@
-# Đánh giá lựa chọn JWT trước yêu cầu thay đổi quyền tức thời
+# Evaluating JWT Choices Against Immediate Permission-Change Requirements
 
-## 1. Mục tiêu thực hành
+## 1. Exercise Objectives
 
-Trong bài này, bạn sẽ đánh giá một hệ thống đang dùng JSON Web Token (JWT) access token tự chứa, sau đó nhận yêu cầu nghiệp vụ mới: khi quản trị viên thu hồi quyền của một người dùng, mọi request tiếp theo phải mất quyền gần như tức thời.
+In this lesson, you will evaluate a system currently using self-contained JSON Web Token (JWT) access tokens, then address a new business requirement: when an administrator revokes a user's permission, all subsequent requests must lose that permission nearly immediately.
 
-Bạn sẽ so sánh các cách triển khai, định lượng độ trễ thu hồi, chọn mô hình phù hợp với mức rủi ro và thiết kế kiểm thử để chứng minh hệ thống thực sự đáp ứng yêu cầu. Trọng tâm là quyết định kiến trúc và hợp đồng vận hành, không phụ thuộc ngôn ngữ lập trình hoặc framework.
+You will compare implementation approaches, quantify revocation latency, select a model matching the risk profile, and design tests proving the system truly satisfies the requirement. The focus is on architectural decisions and operational contracts, independent of programming language or framework.
 
-Sau bài thực hành, bạn cần có thể:
+After this exercise, you should be able to:
 
-1. Phân biệt xác thực token với quyết định authorization hiện tại.
-2. Giải thích vì sao JWT tự chứa được xác minh ngoại tuyến không tự nhận biết quyền vừa thay đổi.
-3. Chuyển yêu cầu “tức thời” thành một Service Level Objective (SLO) có mốc thời gian và phạm vi rõ ràng.
-4. So sánh token lifetime ngắn, denylist theo jti, authorization version, introspection và cache invalidation.
-5. Thiết kế mô hình lai giữa xác minh chữ ký JWT và kiểm tra trạng thái trực tuyến.
-6. Xử lý cache, replication, network partition, retry và request đang chạy dở.
-7. Viết pseudocode, ma trận quyết định, test plan và runbook cho thay đổi quyền.
+1. Distinguish token authentication from current authorization decisions.
+2. Explain why offline-verified self-contained JWTs do not automatically recognize recently changed permissions.
+3. Translate "immediate" into a Service Level Objective (SLO) with explicit timing bounds and scope.
+4. Compare short token lifetimes, `jti` denylists, authorization versions, introspection, and cache invalidation.
+5. Design a hybrid model combining JWT signature verification with online state checks.
+6. Handle caching, replication, network partitions, retries, and in-flight requests.
+7. Write pseudocode, decision matrices, test plans, and runbooks for permission changes.
 
-## 2. Tình huống nghiệp vụ
+## 2. Business Scenario
 
-Một hệ thống thương mại điện tử có Identity Service phát hành JWT access token và Orders API xác minh token cục bộ bằng public key đã cache.
+An e-commerce system has an Identity Service issuing JWT access tokens and an Orders API verifying tokens locally using cached public keys.
 
-Token chứa các thông tin như subject, audience, expiration và scope. Người dùng có quyền đọc đơn hàng và tạo đơn hàng. Quản trị viên có thể khóa tài khoản hoặc thu hồi quyền tạo đơn hàng.
+Tokens contain information such as subject, audience, expiration, and scope. Users have permissions to read orders and create orders. Administrators can lock accounts or revoke order-creation permissions.
 
-Yêu cầu ban đầu:
+Initial requirements:
 
-- Access token có thời hạn 15 phút.
-- Orders API xác minh chữ ký và claims cục bộ.
-- Không gọi Identity Service cho mỗi request.
-- Quyền trong token được dùng để quyết định scope của endpoint.
+- Access tokens have a 15-minute lifetime.
+- Orders API verifies signatures and claims locally.
+- Do not call the Identity Service on every request.
+- Permissions inside the token determine endpoint scopes.
 
-Yêu cầu mới:
+New requirement:
 
-> Khi quản trị viên thu hồi quyền tạo đơn hàng của một người dùng, request tạo đơn hàng mới phải bị từ chối trong vòng 2 giây kể từ khi thay đổi quyền được commit thành công.
+> When an administrator revokes a user's order-creation permission, new order-creation requests must be denied within 2 seconds after the permission change is successfully committed.
 
-Yêu cầu này tạo ra một thay đổi kiến trúc. Token đã phát hành là một snapshot của trạng thái tại thời điểm phát hành. Nếu Orders API chỉ kiểm tra chữ ký, issuer, audience và expiration, API không biết scope trong token đã bị thu hồi sau đó.
+This requirement introduces an architectural shift. An already-issued token is a snapshot of state at issuance time. If the Orders API checks only signature, issuer, audience, and expiration, it does not know that a scope inside the token was subsequently revoked.
 
-## 3. Phân biệt xác thực và authorization hiện tại
+## 3. Distinguishing Authentication from Current Authorization
 
-Hai câu hỏi cần được trả lời riêng:
+Two questions must be answered separately:
 
-**Authentication / token validation:** Token có được phát hành bởi issuer tin cậy, dành cho API này, còn hiệu lực và đúng profile không?
+**Authentication / token validation:** Was the token issued by a trusted issuer, intended for this API, still valid, and compliant with the profile?
 
-**Authorization:** Tại thời điểm thực hiện request, chủ thể có còn được phép thực hiện hành động trên tài nguyên cụ thể không?
+**Authorization:** At the moment the request executes, is the principal still allowed to perform the action on the specific resource?
 
-Chữ ký JWT giúp xác minh tính toàn vẹn và nguồn ký theo khóa đã tin cậy. Nó không tự đồng bộ trạng thái quyền mới từ Identity Service đến resource server.
+JWT signatures verify integrity and signing origin under a trusted key. They do not automatically synchronize updated permission state from the Identity Service to resource servers.
 
-Ví dụ token được phát hành lúc 10:00:
+Example token issued at 10:00:
 
 ~~~json
 {
@@ -59,26 +59,26 @@ Ví dụ token được phát hành lúc 10:00:
 }
 ~~~
 
-Lúc 10:03, quản trị viên thu hồi orders:write. Chữ ký token vẫn hợp lệ, exp vẫn ở tương lai và payload vẫn chứa scope cũ. Nếu API chỉ kiểm tra token, nó vẫn có thể cho phép tạo đơn hàng.
+At 10:03, the administrator revokes `orders:write`. The token signature remains valid, `exp` remains in the future, and the payload still contains the old scope. If the API checks only the token, it may still allow creating orders.
 
-Điều này không phải lỗi của thuật toán JWT. Đây là hệ quả của mô hình token tự chứa và xác minh không cần hỏi trạng thái bên ngoài.
+This is not a bug in JWT cryptography. It is a direct consequence of self-contained tokens verified without querying external state.
 
-### 3.1. JWT không bắt buộc hệ thống phải stateless
+### 3.1. JWT Does Not Force a System to Be Stateless
 
-JWT là định dạng biểu diễn claims. Hệ thống có thể:
+JWT is a format for representing claims. A system can:
 
-- Xác minh JWT hoàn toàn cục bộ.
-- Xác minh chữ ký cục bộ rồi kiểm tra authorization state trực tuyến.
-- Gọi introspection để hỏi token còn active hay không.
-- Kết hợp JWT với session version, authorization version hoặc denylist.
+- Verify JWTs completely locally.
+- Verify signatures locally, then check authorization state online.
+- Call introspection to ask whether the token remains active.
+- Combine JWTs with session versions, authorization versions, or denylists.
 
-Do đó, câu hỏi kiến trúc không đơn giản là “JWT hay session”. Câu hỏi chính là resource server lấy trạng thái quyền hiện tại từ đâu, mức nhất quán nào được bảo đảm và khi không lấy được trạng thái thì xử lý ra sao.
+Thus, the architectural question is not simply "JWT vs. sessions." The real question is where resource servers obtain current permission state, what consistency level is guaranteed, and how failures to reach state are handled.
 
-## 4. Định nghĩa “tức thời” thành SLO có thể đo
+## 4. Translating "Immediate" into a Measurable SLO
 
-Không có hệ thống phân tán nào nên dùng từ “tức thời” mà không định nghĩa điểm bắt đầu, điểm kết thúc và sai số chấp nhận được.
+No distributed system should use the word "immediate" without defining start points, end points, and acceptable tolerances.
 
-Trong bài tập, dùng SLO minh họa:
+In this exercise, use the illustrative SLO:
 
 ~~~text
 Permission revocation SLO:
@@ -97,134 +97,134 @@ Permission revocation SLO:
     no request admitted using stale permission after the deadline
 ~~~
 
-Đây là ngưỡng minh họa. Hệ thống thực tế phải chọn SLO theo mức độ nhạy cảm, tải, topology và khả năng vận hành.
+This threshold is illustrative. Real systems must choose SLOs based on sensitivity, load, topology, and operational capabilities.
 
-Hai dòng đo lường trên có ý nghĩa khác nhau: p99 là mục tiêu thống kê về độ trễ propagation; điều kiện không chấp nhận stale permission sau deadline là invariant bảo mật cứng. Nếu tổ chức chỉ cam kết p99, phải công bố rằng một tỷ lệ nhỏ request có thể vượt 2 giây và không được diễn đạt cam kết đó như bảo đảm tuyệt đối.
+The two measurement lines carry different meanings: `p99` is a statistical goal for propagation latency; admitting zero stale-permission requests after the deadline is a hard security invariant. If an organization commits only to `p99`, it must disclose that a small percentage of requests can exceed 2 seconds and must not present that commitment as an absolute guarantee.
 
-### 4.1. Cần định nghĩa những mốc nào?
+### 4.1. Which Milestones Must Be Defined?
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| T0 | Thay đổi quyền được commit tại nguồn dữ liệu có thẩm quyền |
-| T1 | Sự kiện thay đổi được phát đi |
-| T2 | Các node resource server nhận và áp dụng invalidation |
-| T3 | Cache hoặc authorization snapshot cũ không còn được dùng |
-| T4 | Request mới được đánh giá theo trạng thái mới |
+| T0 | Permission change is committed at the authoritative data source |
+| T1 | Change event is emitted |
+| T2 | Resource server nodes receive and apply invalidation |
+| T3 | Stale caches or authorization snapshots are no longer used |
+| T4 | New requests are evaluated against the new state |
 
-Độ trễ thu hồi thực tế là T4 - T0. Chỉ đo thời gian publish event hoặc thời gian API quản trị trả response là chưa đủ.
+Actual revocation latency is `T4 - T0`. Measuring only event publication time or admin API response time is insufficient.
 
-### 4.2. Xác định phạm vi request
+### 4.2. Defining Request Scope
 
-Contract cần làm rõ:
+The contract must clarify:
 
-- Request bắt đầu sau T0 có được phép dùng quyền cũ trong thời gian propagation không?
-- Request đến sau T0 nhưng trước deadline có được phép hay phải bị từ chối ngay khi nguồn dữ liệu commit?
-- Request đã được authorize trước T0 nhưng commit side effect sau T0 có được hoàn tất không?
-- SLO áp dụng cho mọi endpoint hay chỉ hành động nhạy cảm?
-- SLO áp dụng trên mọi region, replica và worker hay chỉ một cụm?
+- Are requests started after T0 allowed to use stale permissions during the propagation window?
+- Are requests arriving after T0 but before the deadline allowed, or must they be denied immediately upon data-source commit?
+- Can requests authorized before T0 that commit side effects after T0 complete?
+- Does the SLO apply to all endpoints or only sensitive actions?
+- Does the SLO apply across all regions, replicas, and workers or a single cluster?
 
-Nếu yêu cầu là không có request nào được chấp nhận sau T0, đó là yêu cầu mạnh hơn SLO 2 giây. Khi đó cần một điểm đồng bộ authorization có tính nhất quán phù hợp, và có thể phải chấp nhận thêm latency hoặc giảm availability.
+If the requirement is that zero requests may be admitted after T0, that is stricter than a 2-second SLO. It requires a synchronous authorization point with matching consistency, potentially trading higher latency or lower availability.
 
-## 5. Baseline: JWT tự chứa với expiration
+## 5. Baseline: Self-Contained JWT with Expiration
 
-Phương án hiện tại chỉ verify chữ ký và claims cục bộ. Quyền trong token được giữ đến khi token hết hạn.
+The current approach verifies signatures and claims locally only. Permissions in the token hold until the token expires.
 
-### 5.1. Cách hoạt động
+### 5.1. How It Works
 
-1. Issuer xác thực người dùng và phát hành access token.
-2. Token chứa scope được cấp tại thời điểm phát hành.
-3. Orders API lấy public key từ JWKS cache.
-4. API verify chữ ký, issuer, audience, token type và thời gian.
-5. API đọc scope đã xác minh và thực hiện authorization.
-6. Không có truy vấn trạng thái quyền hiện tại.
+1. Issuer authenticates the user and issues an access token.
+2. Token contains scopes granted at issuance time.
+3. Orders API retrieves public keys from the JWKS cache.
+4. API verifies signature, issuer, audience, token type, and timestamps.
+5. API reads verified scopes and performs authorization.
+6. No lookup of current permission state occurs.
 
-### 5.2. Độ trễ thu hồi
+### 5.2. Revocation Latency
 
-Nếu access token còn 15 phút, quyền bị thu hồi có thể vẫn được sử dụng trong gần 15 phút còn lại. Clock skew và cách áp dụng expiration có thể làm cửa sổ thực tế dài hơn một chút.
+If an access token has 15 minutes remaining, revoked permissions may continue to be used for nearly the remaining 15 minutes. Clock skew and expiration rules can make the effective window slightly longer.
 
-Đặt TTL token ngắn hơn giúp giảm cửa sổ rủi ro, nhưng không tạo ra thu hồi tức thời.
+Setting shorter token TTLs shrinks the risk window, but does not achieve immediate revocation.
 
-| Token lifetime | Cửa sổ quyền cũ có thể tồn tại tối đa gần đúng |
+| Token Lifetime | Approximate Maximum Stale Permission Window |
 | --- | --- |
-| 15 phút | Gần 15 phút |
-| 5 phút | Gần 5 phút |
-| 1 phút | Gần 1 phút |
-| 30 giây | Gần 30 giây |
+| 15 minutes | Nearly 15 minutes |
+| 5 minutes | Nearly 5 minutes |
+| 1 minute | Nearly 1 minute |
+| 30 seconds | Nearly 30 seconds |
 
-Đây là ước lượng trong điều kiện token vừa được phát hành trước khi quyền thay đổi. Cần tính thêm clock skew và quy tắc chấp nhận thời gian của verifier.
+These estimates assume a token was issued right before permissions changed. Clock skew and verifier time-acceptance rules must also be added.
 
-### 5.3. Ưu và nhược điểm
+### 5.3. Pros and Cons
 
-**Ưu điểm**
+**Pros**
 
-- Không cần trạng thái tập trung cho mỗi request.
-- Độ trễ xác minh ổn định và thấp.
-- Resource server có thể hoạt động khi issuer tạm thời không truy cập được, miễn key cache còn hợp lệ.
-- Dễ mở rộng ngang khi chỉ có verify cục bộ.
+- No central state required per request.
+- Predictable, low verification latency.
+- Resource servers keep operating during brief issuer outages as long as key caches remain valid.
+- Easy horizontal scaling with local-only verification.
 
-**Hạn chế**
+**Limitations**
 
-- Không đáp ứng SLO 2 giây nếu token lifetime dài hơn đáng kể.
-- Token đã phát hành giữ quyền cũ đến khi hết hạn.
-- Rút ngắn TTL làm tăng tần suất refresh và tải lên issuer.
-- Không giải quyết ngay việc khóa tài khoản hoặc thu hồi session nếu API không kiểm tra trạng thái.
+- Fails a 2-second SLO if token lifetime is significantly longer.
+- Issued tokens retain stale permissions until expiration.
+- Shortening TTLs increases refresh frequency and issuer load.
+- Does not immediately address account locks or session revocations unless APIs check state.
 
-**Kết luận:** Chỉ dùng expiration là không đáp ứng yêu cầu mới. Nó phù hợp khi nghiệp vụ chấp nhận một cửa sổ thu hồi bằng thời hạn token còn lại.
+**Conclusion:** Expiration alone does not meet the new requirement. It works when the business accepts a revocation window equal to remaining token lifetime.
 
-## 6. Phương án A: Denylist theo jti
+## 6. Option A: Denylist by `jti`
 
-Issuer cấp mỗi token một jti duy nhất. Khi cần thu hồi một token, hệ thống ghi nhận jti đó vào kho trạng thái; resource server kiểm tra denylist trước khi cho phép request.
+The issuer assigns each token a unique `jti`. When a token must be revoked, the system records that `jti` in a state store; resource servers check the denylist before admitting requests.
 
-### 6.1. Cách hoạt động
+### 6.1. How It Works
 
-1. Verify chữ ký và toàn bộ claims của JWT.
-2. Lấy jti từ claims đã xác minh.
-3. Tra cứu trạng thái thu hồi theo namespace issuer + jti.
-4. Nếu tồn tại marker thu hồi, từ chối token.
-5. Nếu không tồn tại, tiếp tục authorization.
+1. Verify the JWT signature and all claims.
+2. Extract `jti` from verified claims.
+3. Look up revocation status namespaced by `issuer + jti`.
+4. If a revocation marker exists, reject the token.
+5. If absent, proceed to authorization.
 
-Không tra cứu denylist dựa trên jti chưa xác minh. Attacker có thể tự tạo token với jti tùy ý để gây tải hoặc tác động nhầm vào namespace.
+Never query the denylist using an unverified `jti`. Attackers could craft tokens with arbitrary `jti` values to induce load or collide across namespaces.
 
-### 6.2. Vòng đời marker
+### 6.2. Marker Lifecycle
 
-Marker phải tồn tại đến khi token không còn được bất kỳ verifier nào chấp nhận. Thời hạn lưu cần tính đến:
+Markers must persist until the token can no longer be accepted by any verifier. Retention duration must account for:
 
-- exp của token.
-- Clock skew được phép.
-- Khác biệt đồng hồ giữa các node.
-- Cache hoặc replication delay.
-- Quy tắc expiration của verifier.
+- Token `exp`.
+- Permitted clock skew.
+- Clock differences across nodes.
+- Cache or replication delays.
+- Verifier expiration rules.
 
-Có thể lưu hash/fingerprint của định danh token thay vì raw JWT. Không cần lưu toàn bộ bearer token trong denylist.
+A hash/fingerprint of the token identifier can be stored instead of the raw JWT. Storing full bearer tokens in the denylist is unnecessary.
 
-### 6.3. Ưu và nhược điểm
+### 6.3. Pros and Cons
 
-| Tiêu chí | Đánh giá |
+| Criterion | Evaluation |
 | --- | --- |
-| Thu hồi một token | Phù hợp |
-| Thu hồi tất cả token của một user | Cần liệt kê token hoặc bổ sung trạng thái theo subject/session |
-| Latency | Có thêm state lookup |
-| Availability | Phụ thuộc denylist store |
-| Khả năng mở rộng | Cần partitioning, TTL và kiểm soát tăng trưởng |
-| Độ nhất quán | Phải bảo đảm marker đã ghi được mọi verifier nhìn thấy trong SLO |
+| Revoking a single token | Well suited |
+| Revoking all tokens of a user | Requires enumerating tokens or adding subject/session state |
+| Latency | Adds state lookup |
+| Availability | Depends on denylist store |
+| Scalability | Requires partitioning, TTLs, and growth controls |
+| Consistency | Must ensure committed markers become visible to all verifiers within SLO |
 
-Denylist theo jti phù hợp với thu hồi token cụ thể, nhưng không phải lựa chọn hiệu quả nhất nếu mỗi thay đổi quyền phải vô hiệu hóa hàng nghìn token của cùng một subject.
+`jti` denylists suit targeted token revocation, but are inefficient if every permission change must invalidate thousands of tokens belonging to the same subject.
 
-### 6.4. Điểm cần kiểm thử
+### 6.4. Items to Test
 
-- Marker được ghi thành công trước khi API quản trị báo thay đổi hoàn tất.
-- Mọi resource server đều nhìn thấy marker trong SLO.
-- Marker không hết TTL trước cửa sổ chấp nhận token.
-- Hai request đồng thời không vượt qua kiểm tra khi marker vừa được commit.
-- Store outage không biến trạng thái unknown thành “chưa bị thu hồi”.
+- Marker commits successfully before the admin API reports completion.
+- All resource servers observe the marker within the SLO.
+- Marker TTL does not expire before the token's acceptance window closes.
+- Two concurrent requests do not slip through right as the marker commits.
+- Store outages never convert `unknown` state into "not revoked".
 
-## 7. Phương án B: Authorization version hoặc session version
+## 7. Option B: Authorization Version or Session Version
 
-Thay vì thu hồi từng token, issuer đưa một phiên bản trạng thái vào token. Khi quyền của subject hoặc session thay đổi, hệ thống tăng version tại nguồn có thẩm quyền. Resource server so sánh version trong token với version hiện tại.
+Instead of revoking individual tokens, the issuer embeds a state version in the token. When a subject's or session's permissions change, the system increments the version at the authoritative source. Resource servers compare the token's version against the current version.
 
-### 7.1. Ví dụ
+### 7.1. Example
 
-Token được phát hành với:
+Token issued with:
 
 ~~~json
 {
@@ -235,7 +235,7 @@ Token được phát hành với:
 }
 ~~~
 
-Khi quản trị viên thu hồi orders:write, hệ thống cập nhật trạng thái authorization của subject:
+When an admin revokes `orders:write`, the system updates the subject's authorization state:
 
 ~~~text
 user-482:
@@ -244,101 +244,101 @@ user-482:
     - orders:read
 ~~~
 
-Request tiếp theo mang token có authz_ver = 12. Resource server đọc version hiện tại là 13 và từ chối token cũ hoặc yêu cầu cấp lại token theo policy.
+The next request carries a token with `authz_ver = 12`. The resource server reads current version `13` and rejects the stale token or requires re-issuance per policy.
 
-authz_ver là claim tùy biến do contract định nghĩa, không phải registered claim của JWT. Trong môi trường có nhiều issuer/consumer, nên dùng tên claim có namespace tránh xung đột hoặc một định danh URI collision-resistant; phải chốt kiểu dữ liệu, phạm vi version và semantics khi version thay đổi.
+`authz_ver` is a contract-defined custom claim, not a registered JWT claim. In multi-issuer/consumer environments, use collision-resistant namespaced claim names or URIs; lock down data types, version scope, and transition semantics.
 
-### 7.2. Chọn phạm vi version
+### 7.2. Choosing Version Scope
 
-Có thể dùng các phạm vi khác nhau:
+Different scopes can be used:
 
-| Version scope | Tác dụng |
+| Version Scope | Effect |
 | --- | --- |
-| Subject authorization version | Vô hiệu hóa token cũ của subject khi quyền user thay đổi |
-| Session version | Thu hồi token của một phiên hoặc thiết bị |
-| Client version | Vô hiệu hóa token của một client cụ thể |
-| Tenant/policy version | Làm mới token hoặc policy khi cấu hình tenant thay đổi |
+| Subject authorization version | Invalidates old subject tokens when user permissions change |
+| Session version | Revokes tokens of one session or device |
+| Client version | Invalidates tokens of a specific client |
+| Tenant/policy version | Refreshes tokens or policies when tenant configuration changes |
 
-Không dùng một version toàn hệ thống nếu thay đổi nhỏ của một user sẽ làm vô hiệu hóa token của tất cả người dùng.
+Do not use a single global version where one user's minor change invalidates tokens for all users.
 
-### 7.3. Version mismatch có nghĩa gì?
+### 7.3. What Does a Version Mismatch Mean?
 
-Có hai cách xử lý:
+Two handling options exist:
 
-**Từ chối token cũ:** Version không khớp thì trả lỗi xác thực hoặc trạng thái cần cấp token mới. Cách này đơn giản và an toàn, nhưng người dùng có thể phải lấy access token mới.
+**Reject stale tokens:** Version mismatch returns an authentication error or signals the need for a fresh token. Simple and safe, though users must obtain new access tokens.
 
-**Đánh giá quyền hiện tại:** Version không khớp thì tải entitlement hiện tại và tạo authorization context mới theo policy. Cách này có thể giữ session nhưng cần định nghĩa rõ liệu token cũ còn được dùng làm danh tính hay phải cấp token mới.
+**Evaluate current permissions:** On mismatch, load current entitlements and construct a new authorization context per policy. This can preserve sessions, but requires explicitly defining whether old tokens remain valid for identity or require re-issuance.
 
-Không âm thầm thay claims trong token. JWT đã ký là bất biến; trạng thái hiện tại phải được lấy từ nguồn có thẩm quyền.
+Never silently mutate claims inside a token. A signed JWT is immutable; current state must come from an authoritative source.
 
-### 7.4. Ưu và nhược điểm
+### 7.4. Pros and Cons
 
-**Ưu điểm**
+**Pros**
 
-- Thu hồi tất cả token cũ của một subject/session bằng một thay đổi version.
-- Không cần lưu từng jti đã phát hành.
-- Có thể kết hợp với JWT tự chứa để giảm dữ liệu cần truy vấn.
+- Revokes all stale tokens of a subject/session with a single version increment.
+- Eliminates storing every issued `jti`.
+- Pairs cleanly with self-contained JWTs to minimize lookup payload size.
 
-**Hạn chế**
+**Limitations**
 
-- Resource server phải đọc version hiện tại hoặc dùng cache có giới hạn.
-- Version cache stale sẽ làm chậm hiệu lực thu hồi.
-- Cần namespace và semantics rõ giữa subject, session, client và tenant.
-- Nếu version và entitlement không được cập nhật nguyên tử, có thể xuất hiện trạng thái không nhất quán.
+- Resource servers must read the current version or use bounded caches.
+- Stale version caches delay revocation enforcement.
+- Requires clear namespacing and semantics across subject, session, client, and tenant.
+- Non-atomic updates between version and entitlements can cause inconsistent states.
 
-Đây là phương án phù hợp khi hệ thống muốn giữ JWT nhưng cần khả năng vô hiệu hóa hàng loạt token theo subject/session.
+This option works well when teams want to retain JWTs while supporting bulk invalidation per subject or session.
 
-## 8. Phương án C: Introspection trực tuyến
+## 8. Option C: Online Introspection
 
-Với OAuth 2.0 Token Introspection theo RFC 7662, resource server gửi token đến authorization server hoặc introspection endpoint được tin cậy để hỏi token có đang active hay không.
+With OAuth 2.0 Token Introspection per RFC 7662, the resource server sends the token to the authorization server or a trusted introspection endpoint to ask whether the token is active.
 
-### 8.1. Cách hoạt động
+### 8.1. How It Works
 
-1. Client gửi access token đến Orders API.
-2. Orders API gọi introspection endpoint qua kênh được bảo vệ.
-3. Authorization server xác định token, trạng thái và các metadata được phép trả về.
-4. Orders API kiểm tra active cùng các thuộc tính cần thiết như audience, scope và client.
-5. API thực hiện authorization cho resource.
+1. Client sends access token to Orders API.
+2. Orders API calls the introspection endpoint over a protected channel.
+3. Authorization server identifies the token, status, and permitted metadata.
+4. Orders API checks `active` along with attributes like audience, scope, and client.
+5. API enforces resource authorization.
 
-Với JWT, resource server vẫn có thể xác minh chữ ký cục bộ trước hoặc theo contract kết hợp. Introspection không tự thay thế mọi kiểm tra profile. Hợp đồng phải xác định nguồn nào có thẩm quyền cho trạng thái token và claims.
+With JWTs, resource servers may still verify signatures locally first or follow a hybrid contract. Introspection does not automatically replace all profile checks. The contract must specify which source is authoritative for token status and claims.
 
-### 8.2. Định nghĩa active
+### 8.2. Defining `active`
 
-Không nên giả định active chỉ có nghĩa “chữ ký hợp lệ và chưa hết hạn”. Authorization server cần định nghĩa rõ active có phản ánh:
+Do not assume `active` merely means "valid signature and unexpired." The authorization server must specify whether `active` reflects:
 
-- Token đã bị revoke hay chưa.
-- Session hoặc grant có còn hiệu lực không.
-- Subject có bị disable không.
-- Client có còn được phép không.
-- Audience/resource có phù hợp không.
-- Quyền đã bị thu hồi có được phản ánh vào scope/entitlement trả về không.
+- Whether the token has been revoked.
+- Whether the session or grant remains valid.
+- Whether the subject is disabled.
+- Whether the client remains permitted.
+- Whether audience/resource matches.
+- Whether revoked permissions are reflected in returned scopes/entitlements.
 
-Nếu introspection chỉ kiểm tra token tồn tại và chưa hết hạn, nó không tự giải quyết thay đổi quyền nghiệp vụ.
+If introspection checks only token existence and expiration, it does not automatically resolve business permission changes.
 
-### 8.3. Cache introspection
+### 8.3. Introspection Caching
 
-Cache active response giúp giảm latency và tải lên authorization server, nhưng tạo cửa sổ stale. Nếu cache TTL là 30 giây, một token vừa bị revoke có thể tiếp tục được coi là active gần 30 giây, cộng thêm propagation và replication delay.
+Caching `active` responses lowers latency and authorization server load, but introduces a stale window. If cache TTL is 30 seconds, a revoked token can still appear active for nearly 30 seconds, plus propagation and replication delays.
 
-Với SLO 2 giây, cache active 30 giây không phù hợp. Cần TTL nhỏ hơn ngân sách SLO hoặc invalidation có bảo đảm. Nếu cache không thể bị invalidated đáng tin cậy, TTL là giới hạn trên của thời gian stale.
+With a 2-second SLO, a 30-second active cache is unsuitable. TTL must be smaller than the SLO budget or backed by guaranteed invalidation. If a cache cannot be reliably invalidated, TTL sets the upper bound on staleness.
 
-### 8.4. Ưu và nhược điểm
+### 8.4. Pros and Cons
 
-| Tiêu chí | Đánh giá |
+| Criterion | Evaluation |
 | --- | --- |
-| Thu hồi token tập trung | Tốt nếu authorization server cập nhật trạng thái đúng |
-| Kiểm tra mỗi request | Có thể tăng latency và tải |
-| Availability | Phụ thuộc introspection endpoint |
-| Cache | Giảm tải nhưng làm chậm revocation |
-| Nhiều resource server | Có thể dùng chung một trạng thái trung tâm |
-| Phân vùng mạng | Cần quyết định fail-closed hoặc policy dự phòng |
+| Centralized token revocation | Effective if authorization server updates state accurately |
+| Per-request checking | Can increase latency and load |
+| Availability | Depends on introspection endpoint |
+| Caching | Reduces load but slows revocation |
+| Multiple resource servers | Can share centralized status |
+| Network partitions | Requires explicit fail-closed or fallback policy |
 
-Introspection là lựa chọn phù hợp khi cần trạng thái token tập trung và có thể chấp nhận dependency trực tuyến.
+Introspection suits architectures needing centralized token status that can accept an online dependency.
 
-## 9. Phương án D: Push invalidation và phân phối sự kiện
+## 9. Option D: Push Invalidation and Event Distribution
 
-Khi quyền thay đổi, nguồn dữ liệu có thẩm quyền phát một sự kiện để các resource server xóa cache hoặc cập nhật version.
+When permissions change, the authoritative data source emits an event so resource servers clear caches or update versions.
 
-Ví dụ sự kiện:
+Example event:
 
 ~~~json
 {
@@ -350,45 +350,45 @@ Ví dụ sự kiện:
 }
 ~~~
 
-### 9.1. Luồng xử lý
+### 9.1. Processing Flow
 
-1. Thay đổi quyền và tăng version được commit trong cùng transaction tại nguồn dữ liệu.
-2. Transactional outbox ghi sự kiện cần phát.
-3. Event publisher gửi sự kiện đến các consumer.
-4. Mỗi resource server cập nhật version hoặc invalidates cache tương ứng.
-5. Consumer xác nhận event đã áp dụng.
-6. Hệ thống theo dõi propagation lag và consumer không hoạt động.
+1. Permission change and version increment commit in the same database transaction.
+2. Transactional outbox records the event to emit.
+3. Event publisher delivers the event to consumers.
+4. Each resource server updates its version or invalidates matching caches.
+5. Consumer ACKs that the event has been applied.
+6. System monitors propagation lag and inactive consumers.
 
-### 9.2. Tại sao chỉ dùng pub/sub là chưa đủ?
+### 9.2. Why Pub/Sub Alone Is Insufficient
 
-Thông điệp có thể:
+Messages can:
 
-- Bị trễ.
-- Bị gửi lặp.
-- Đến sai thứ tự.
-- Bị mất khi consumer ngắt kết nối.
-- Chưa đến một region đang bị partition.
-- Được ACK trước khi cache thực sự bị invalidated nếu consumer xử lý sai.
+- Be delayed.
+- Be delivered more than once.
+- Arrive out of order.
+- Be lost while a consumer is disconnected.
+- Fail to reach a partitioned region.
+- Be ACKed before caches are actually invalidated if consumer handling is buggy.
 
-Do đó, event delivery không tự bảo đảm mọi node đã cập nhật trong 2 giây.
+Therefore, event delivery alone does not guarantee every node updates within 2 seconds.
 
-### 9.3. Điều kiện để push invalidation đáng tin
+### 9.3. Requirements for Reliable Push Invalidation
 
-- Event có ID duy nhất và xử lý idempotent.
-- Event có version tăng đơn điệu hoặc sequence để phát hiện thứ tự cũ.
-- Consumer ACK sau khi trạng thái đã được áp dụng.
-- Có retry, dead-letter handling và cảnh báo consumer lag.
-- Consumer reconnect phải resync từ nguồn có thẩm quyền.
-- Có cơ chế phát hiện event gap.
-- Khi vượt propagation deadline, resource server không được tiếp tục dùng cache cũ cho hành động bị bảo vệ.
+- Events carry unique IDs and are processed idempotently.
+- Events carry monotonically increasing versions or sequence numbers to detect stale ordering.
+- Consumers ACK only after state has been applied.
+- Retries, dead-letter handling, and consumer lag alerts are present.
+- Reconnecting consumers resync from the authoritative source.
+- Event gap detection exists.
+- When propagation deadlines are exceeded, resource servers must stop serving stale caches for protected actions.
 
-Push invalidation thường nên kết hợp với một fallback có giới hạn, ví dụ cache TTL ngắn hoặc version lookup. Nếu chỉ dựa vào event, một node bị mất kết nối có thể giữ quyền cũ vô thời hạn.
+Push invalidation should usually pair with a bounded fallback, such as short cache TTLs or version lookups. Relying solely on events leaves disconnected nodes holding stale permissions indefinitely.
 
-## 10. Phương án E: Kiểm tra entitlement hiện tại tại thời điểm request
+## 10. Option E: Checking Current Entitlements at Request Time
 
-Thay vì xem scope trong token là quyền cuối cùng, API dùng token để xác định subject/client, sau đó hỏi authorization service hoặc policy store về quyền hiện tại cho hành động và resource cụ thể.
+Instead of treating scopes in the token as final permissions, the API uses the token to verify subject/client identity, then queries an authorization service or policy store for current permissions on the specific action and resource.
 
-Ví dụ:
+Example:
 
 ~~~text
 function authorizeCurrentRequest(principal, action, resource):
@@ -401,55 +401,55 @@ function authorizeCurrentRequest(principal, action, resource):
     allow
 ~~~
 
-Token vẫn xác minh danh tính và ràng buộc issuer/audience. Quyền thực tế được quyết định từ trạng thái hiện tại.
+The token still verifies identity and issuer/audience bindings. Actual permissions are decided from current state.
 
-### 10.1. Khi nào nên dùng?
+### 10.1. When to Use
 
-- Quyền thay đổi thường xuyên.
-- Quyền phụ thuộc trạng thái tài nguyên.
-- Cần áp dụng chính sách mới mà không chờ access token hết hạn.
-- Các hành động có hậu quả lớn cần quyết định mới nhất.
+- Permissions change frequently.
+- Permissions depend on resource state.
+- New policies must take effect without waiting for access tokens to expire.
+- High-impact actions require the freshest possible decision.
 
-### 10.2. Trade-off
+### 10.2. Trade-Offs
 
-Mỗi request có thể cần thêm một hoặc nhiều truy vấn. Cần cache policy có version, timeout, bulkhead và chiến lược fail-closed. Nếu policy service không khả dụng, không tự cấp quyền dựa trên claim cũ khi SLO yêu cầu thu hồi tức thời.
+Each request may incur one or more lookups. Requires versioned policy caching, timeouts, bulkheads, and fail-closed strategies. If the policy service is unavailable, never grant permissions from stale claims when the SLO requires immediate revocation.
 
-Với thao tác nhạy cảm, cần kiểm tra quyền lại gần thời điểm commit side effect để tránh race giữa authorization và ghi dữ liệu.
+For sensitive operations, re-check permissions close to side-effect commit time to avoid races between authorization and data writes.
 
-## 11. So sánh các lựa chọn
+## 11. Comparing Options
 
-| Phương án | Cách phản ánh thay đổi quyền | Độ trễ có thể đạt | Chi phí request | Rủi ro chính |
+| Option | How Permission Changes Reflect | Achievable Latency | Request Cost | Key Risks |
 | --- | --- | --- | --- | --- |
-| JWT local + exp ngắn | Chờ token hết hạn | Bị chặn bởi TTL còn lại | Thấp | Không đáp ứng SLO nhỏ hơn TTL |
-| Denylist jti | Tra trạng thái token bị revoke | Phụ thuộc write/read propagation | State lookup mỗi request hoặc cache | Tăng trưởng store, consistency |
-| Subject/session version | So sánh version hiện tại | Phụ thuộc version lookup/cache | Một state lookup hoặc cache | Cache stale, version update không nguyên tử |
-| Introspection | Hỏi authorization server | Phụ thuộc endpoint và cache TTL | Network call hoặc cache | Availability và tail latency |
-| Push invalidation | Phân phối thay đổi đến node | Phụ thuộc event propagation/ACK | Event traffic và consumer state | Event loss, lag, partition |
-| Current entitlement check | Đọc quyền hiện tại | Phụ thuộc policy store | Policy lookup | Dependency tập trung, latency |
-| Mô hình lai | Kết hợp các cơ chế | Theo SLO và consistency của thành phần mạnh nhất | Trung bình đến cao | Phức tạp vận hành |
+| Local JWT + short `exp` | Waits for token expiration | Bounded by remaining TTL | Low | Fails SLOs shorter than TTL |
+| `jti` denylist | Checks revoked token status | Depends on write/read propagation | State lookup or cache per request | Store growth, consistency |
+| Subject/session version | Compares current version | Depends on version lookup/cache | Single state lookup or cache | Stale cache, non-atomic version updates |
+| Introspection | Queries authorization server | Depends on endpoint and cache TTL | Network call or cache | Availability and tail latency |
+| Push invalidation | Broadcasts changes to nodes | Depends on event propagation/ACK | Event traffic and consumer state | Event loss, lag, partitions |
+| Current entitlement check | Reads current permissions | Depends on policy store | Policy lookup | Centralized dependency, latency |
+| Hybrid model | Combines mechanisms | Bounded by SLO and consistency of strongest component | Medium to high | Operational complexity |
 
-Không có phương án nào tự động tốt nhất. Lựa chọn phải dựa trên:
+No single option is universally best. Selection must consider:
 
-- Thời gian tối đa cho phép quyền cũ còn hiệu lực.
-- Quy mô số request và số subject/token.
-- Số region và topology.
-- Mức độ chấp nhận dependency trực tuyến.
-- Khả năng vận hành event, cache và trạng thái tập trung.
-- Hậu quả khi cho phép sai một request sau khi quyền đã bị thu hồi.
+- Maximum time stale permissions may remain valid.
+- Request volume and subject/token scale.
+- Region count and topology.
+- Tolerance for online dependencies.
+- Operational maturity with events, caches, and central state.
+- Impact of wrongly admitting a request after permission revocation.
 
-## 12. Thiết kế mô hình lai tham chiếu
+## 12. Reference Hybrid Design
 
-Với tình huống Orders API, có thể chọn:
+For the Orders API scenario, one suitable choice is:
 
-1. JWT vẫn được dùng để xác minh issuer, subject, client, audience, token type và thời hạn.
-2. Token chứa authz_ver tại thời điểm phát hành.
-3. Nguồn dữ liệu quyền tăng authz_ver nguyên tử khi quyền của subject thay đổi.
-4. Resource server nhận push invalidation để cập nhật cache nhanh.
-5. Resource server có version lookup trực tuyến hoặc cache có TTL ngắn làm nguồn kiểm chứng/fallback.
-6. Hành động tạo/hủy đơn hàng dùng authorization check gần thời điểm commit.
-7. Nếu không xác định được version hiện tại trong thời hạn policy, từ chối hành động nhạy cảm.
+1. Keep JWTs to verify issuer, subject, client, audience, token type, and lifetime.
+2. Include `authz_ver` in tokens at issuance time.
+3. Increment `authz_ver` atomically at the authorization store whenever a subject's permissions change.
+4. Have resource servers consume push invalidations for fast cache updates.
+5. Maintain an online version lookup or short-TTL cache as a verification/fallback source.
+6. Perform authorization checks near commit time for order creation/cancellation.
+7. Deny sensitive actions if the current version cannot be verified within policy bounds.
 
-### 12.1. Luồng request
+### 12.1. Request Flow
 
 ~~~text
 Client
@@ -484,7 +484,7 @@ Transactional outbox / event publisher
 Resource server instances invalidate/update cache
 ~~~
 
-### 12.2. Pseudocode xác minh và so sánh version
+### 12.2. Verification and Version Comparison Pseudocode
 
 ~~~text
 function authorizeOrdersRequest(request):
@@ -520,38 +520,38 @@ function authorizeOrdersRequest(request):
     return authorizationContext(claims.sub, decision)
 ~~~
 
-Đây là pseudocode khái niệm. Tên hàm consistency không đại diện API cụ thể; contract triển khai phải chỉ rõ nguồn dữ liệu, mức nhất quán, cache TTL, timeout và hành vi khi không đọc được trạng thái.
+This is conceptual pseudocode. Function names like `consistency` do not represent a concrete API; implementation contracts must specify data sources, consistency levels, cache TTLs, timeouts, and behavior when state cannot be read.
 
-### 12.3. Lưu ý về cấp quyền mới
+### 12.3. Notes on Granting New Permissions
 
-Khi thêm quyền, token cũ có thể không chứa scope mới. Có hai chính sách:
+When adding permissions, older tokens may lack the new scope. Two policies exist:
 
-- Yêu cầu client lấy access token mới để nhận scope mới.
-- API đánh giá entitlement hiện tại độc lập với scope cũ nếu profile và authorization contract cho phép.
+- Require the client to acquire a new access token carrying the new scope.
+- Have the API evaluate current entitlements independently of old scopes if allowed by profile and authorization contract.
 
-Không tự thêm quyền vào principal chỉ vì version mới hơn. Việc cấp quyền phải đến từ nguồn policy có thẩm quyền. Cũng không để token cũ giữ quyền đã bị thu hồi.
+Never grant permissions to a principal merely because a version incremented. Permissions must originate from an authoritative policy source. Nor should stale tokens retain revoked permissions.
 
-## 13. Chọn mô hình theo mức độ rủi ro
+## 13. Selecting Controls by Risk Level
 
-Một thiết kế có thể phân loại hành động:
+A design can classify actions:
 
-| Hành động | Ví dụ | Cách kiểm tra tham chiếu |
+| Action | Example | Reference Check |
 | --- | --- | --- |
-| Đọc ít nhạy cảm | Đọc nội dung công khai hoặc dữ liệu ít rủi ro | JWT local và token lifetime phù hợp |
-| Đọc dữ liệu cá nhân | Xem đơn hàng hoặc thông tin tài khoản | JWT verify và entitlement/session state theo SLO |
-| Thay đổi dữ liệu thông thường | Cập nhật thông tin đơn hàng | JWT verify, current authorization và resource ownership |
-| Thao tác có hậu quả lớn | Hoàn tiền, hủy đơn, đổi thông tin bảo mật | Current authorization, recheck tại commit, audit |
-| Quản trị | Cấp/thu hồi role, khóa tài khoản | Authorization state có tính nhất quán mạnh và audit đầy đủ |
+| Low-sensitivity read | Public content or low-risk data | Local JWT with suitable token lifetime |
+| Personal data read | Viewing orders or account details | JWT verification plus entitlement/session state per SLO |
+| Routine data modification | Updating order details | JWT verification, current authorization, and resource ownership |
+| High-impact operation | Refunds, cancellations, security changes | Current authorization, commit-time recheck, audit |
+| Administrative | Granting/revoking roles, locking accounts | Strongly consistent authorization state and full audit |
 
-Không nên chỉ dựa vào HTTP method để phân loại. Một GET có thể trả dữ liệu rất nhạy cảm; một POST có thể là thao tác ít rủi ro. Policy phải gắn với action và resource thực tế.
+Do not classify actions solely by HTTP method. A `GET` can return highly sensitive data; a `POST` can be low-risk. Policies must bind to actual actions and resources.
 
-## 14. Xử lý cache và consistency
+## 14. Handling Caching and Consistency
 
-Cache là yếu tố trực tiếp quyết định thời gian quyền cũ còn được chấp nhận.
+Caching directly determines how long stale permissions remain accepted.
 
-### 14.1. Tính ngân sách stale
+### 14.1. Calculating the Stale Budget
 
-Nếu dùng cache TTL, thời gian stale tối đa gần đúng gồm:
+When using cache TTLs, approximate maximum staleness includes:
 
 ~~~text
 stale_window =
@@ -561,290 +561,290 @@ stale_window =
   + clock_or_scheduling_margin
 ~~~
 
-Không cộng các thành phần một cách máy móc nếu chúng chồng lấp; hãy đo end-to-end từ commit đến quyết định cuối cùng. Nhưng mọi thành phần đều phải được tính vào ngân sách SLO.
+Do not sum components mechanically if they overlap; measure end-to-end from commit to final decision. Yet every component must fit inside the SLO budget.
 
-### 14.2. Event invalidation và TTL fallback
+### 14.2. Event Invalidation and Fallback TTL
 
-Ví dụ:
+Example:
 
-- Event thường đến trong 100 ms.
-- Consumer áp dụng invalidation trong 100 ms tiếp theo.
-- Nếu event bị mất, fallback cache TTL là 1 giây.
-- Hệ thống phát hiện consumer lag và fail-closed khi vượt deadline.
+- Events normally arrive within 100 ms.
+- Consumers apply invalidation within the next 100 ms.
+- If an event is lost, fallback cache TTL is 1 second.
+- System detects consumer lag and fails closed when exceeding the deadline.
 
-Các con số chỉ minh họa. Để tuyên bố đáp ứng SLO 2 giây, cần chứng minh cả đường bình thường lẫn đường fallback trong điều kiện tải và lỗi.
+Numbers are illustrative only. Claiming compliance with a 2-second SLO requires proving both normal and fallback paths under load and failure conditions.
 
-### 14.3. Strong consistency và eventual consistency
+### 14.3. Strong Consistency vs. Eventual Consistency
 
-Nếu mọi request sau commit phải thấy version mới ngay, nguồn đọc phải cung cấp mức nhất quán đáp ứng yêu cầu đó. Một replica eventual consistency có thể trả version cũ sau khi primary đã commit.
+If every request after commit must immediately see the new version, reads must use a consistency level meeting that requirement. An eventually consistent replica might return an old version after the primary commits.
 
-Có thể:
+Options:
 
-- Đọc từ nguồn có tính nhất quán mạnh.
-- Dùng cơ chế đồng bộ/lease có semantics rõ.
-- Dùng event invalidation nhưng phải có ACK và fallback khi node không đồng bộ.
-- Giới hạn hành động trên node/region không chứng minh được freshness.
+- Read from a strongly consistent source.
+- Use synchronization/lease mechanisms with clear semantics.
+- Use event invalidation with ACKs and fallbacks for unsynchronized nodes.
+- Restrict actions on nodes/regions unable to prove freshness.
 
-Không gọi một hệ thống là “tức thời” chỉ vì event thường đến nhanh trong môi trường bình thường.
+Never call a system "immediate" merely because events travel quickly under normal conditions.
 
-## 15. Network partition và fail-open/fail-closed
+## 15. Network Partitions and Fail-Open / Fail-Closed
 
-Giả sử Orders API ở region B mất kết nối đến authorization store và cũng không nhận được event invalidation. Region B chỉ còn cache version cũ.
+Suppose Orders API in region B loses connectivity to the authorization store and misses invalidation events. Region B holds only a cached older version.
 
-Có hai lựa chọn:
+Two choices:
 
-**Fail-open:** tiếp tục cho phép request bằng trạng thái cache cũ. Availability cao hơn, nhưng không thể bảo đảm SLO thu hồi quyền.
+**Fail-open:** continue admitting requests using stale cache state. Higher availability, but cannot guarantee the permission revocation SLO.
 
-**Fail-closed:** từ chối hoặc tạm dừng hành động cần kiểm tra trạng thái. Bảo vệ yêu cầu thu hồi, nhưng một lỗi mạng có thể làm giảm availability.
+**Fail-closed:** deny or pause actions requiring state verification. Protects revocation guarantees, though network faults reduce availability.
 
-Với yêu cầu thu hồi quyền tức thời cho hành động nhạy cảm, fail-closed là lựa chọn tham chiếu. Nếu nghiệp vụ chọn fail-open, phải công bố rõ SLO bị nới lỏng và rủi ro chấp nhận.
+For immediate permission revocation on sensitive actions, fail-closed is the reference choice. If business requirements dictate fail-open, explicitly publish the relaxed SLO and accepted risk.
 
-### 15.1. Trạng thái unknown không phải trạng thái active
+### 15.1. Unknown State Is Not Active State
 
-Khi không đọc được authorization state, kết quả là unknown. Không được diễn giải unknown thành:
+When authorization state cannot be read, the result is `unknown`. Never interpret `unknown` as:
 
-- Subject vẫn active.
-- Permission vẫn được cấp.
-- Token chưa bị revoke.
-- Cache cũ chắc chắn còn đúng.
+- Subject is still active.
+- Permission is still granted.
+- Token has not been revoked.
+- Stale cache is definitely still valid.
 
-Phân biệt rõ active, revoked và unknown trong API nội bộ cũng như metric vận hành.
+Explicitly separate `active`, `revoked`, and `unknown` across internal APIs and operational metrics.
 
-## 16. Request đang chạy khi quyền bị thu hồi
+## 16. In-Flight Requests During Permission Revocation
 
-Một điểm thường bị bỏ sót: request có thể đã vượt qua authorization trước khi quản trị viên thu hồi quyền nhưng chưa commit side effect.
+An often-overlooked case: a request passes authorization just before an admin revokes permissions, but has not yet committed side effects.
 
-Ví dụ:
+Example:
 
-1. Request tạo đơn hàng được authorize lúc T0 - 100 ms.
-2. Admin thu hồi orders:write tại T0.
-3. Request ghi dữ liệu tại T0 + 300 ms.
+1. Order-creation request is authorized at `T0 - 100 ms`.
+2. Admin revokes `orders:write` at `T0`.
+3. Request writes data at `T0 + 300 ms`.
 
-Nếu hệ thống chỉ kiểm tra ở đầu request, side effect vẫn có thể xảy ra sau khi quyền đã bị thu hồi.
+If the system checks only at the start of the request, side effects can still occur after permissions are revoked.
 
-Contract cần chọn semantics:
+The contract must choose semantics:
 
-- **Admission-time authorization:** quyền được quyết định tại thời điểm request bắt đầu xử lý.
-- **Commit-time authorization:** quyền phải còn hiệu lực tại thời điểm side effect được commit.
-- **Lease/transaction authorization:** request có một khoảng lease hoặc transaction snapshot được định nghĩa rõ.
+- **Admission-time authorization:** permissions decided when request handling begins.
+- **Commit-time authorization:** permissions must remain valid when side effects commit.
+- **Lease/transaction authorization:** request holds a defined lease window or transaction snapshot.
 
-Với thao tác có hậu quả lớn, cân nhắc kiểm tra lại version/entitlement ngay trước commit hoặc ràng buộc thay đổi quyền và side effect bằng transaction/serialization phù hợp.
+For high-impact actions, consider re-checking version/entitlements right before commit or binding permission updates and side effects with appropriate transactions/serialization.
 
-Không phải mọi hệ thống đều có thể thu hồi một side effect đã commit. Cần định nghĩa ranh giới nghiệp vụ: request đã được chấp nhận trước thời điểm thu hồi có thể hoàn tất hay phải bị hủy.
+Not every system can undo committed side effects. Define the business boundary: whether requests admitted prior to revocation may finish or must abort.
 
-## 17. Kiểm thử SLO thu hồi quyền
+## 17. Testing the Permission Revocation SLO
 
-Test phải đo từ thời điểm thay đổi quyền được commit, không chỉ từ lúc event được publish.
+Tests must measure from when the permission change commits, not just when the event publishes.
 
-### 17.1. Functional tests
+### 17.1. Functional Tests
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Token cũ có orders:write trước khi thu hồi | Ban đầu được phép |
-| Admin thu hồi orders:write và commit | Version hoặc trạng thái quyền thay đổi |
-| Request mới dùng token cũ sau khi propagation hoàn tất | Bị từ chối |
-| Token mới chỉ có orders:read | Đọc được nếu các điều kiện khác hợp lệ |
-| Token mới cố tạo đơn hàng | Bị từ chối |
-| Thu hồi một permission | Không vô tình thu hồi quyền không liên quan nếu policy yêu cầu giữ lại |
-| Khóa tài khoản | Mọi hành động bị cấm theo account policy |
-| Thu hồi một session | Session khác không bị ảnh hưởng nếu phạm vi là session-level |
+| Old token has `orders:write` before revocation | Initially allowed |
+| Admin revokes `orders:write` and commits | Version or permission state changes |
+| New request uses old token after propagation completes | Rejected |
+| New token has `orders:read` only | Reads succeed if other checks pass |
+| New token attempts to create order | Rejected |
+| Revoke one permission | Unrelated permissions retained if policy requires |
+| Account locked | All actions blocked per account policy |
+| Single session revoked | Other sessions unaffected if scope is session-level |
 
-### 17.2. Timing tests
+### 17.2. Timing Tests
 
-- Đo T0 đến khi từng instance áp dụng thay đổi.
-- Gửi request liên tục trong cửa sổ propagation.
-- Xác nhận p50, p95, p99 và maximum observed delay.
-- Chạy với cold cache và warm cache.
-- Chạy trong giờ tải cao.
-- Chạy khi event queue có backlog.
-- Chạy khi một instance vừa restart.
-- Chạy khi có nhiều region.
+- Measure from T0 until each instance applies the change.
+- Send continuous requests across the propagation window.
+- Verify p50, p95, p99, and maximum observed delay.
+- Run with cold caches and warm caches.
+- Run under peak load.
+- Run with event queue backlogs.
+- Run right after an instance restarts.
+- Run across multiple regions.
 
-Nếu SLO quy định chỉ sau deadline mới bắt buộc deny, test phải kiểm tra tất cả request bắt đầu sau deadline. Nếu contract yêu cầu deny ngay tại commit, mọi request được authorize sau T0 phải bị từ chối.
+If the SLO mandates denial only after the deadline, tests must verify all requests starting after the deadline. If the contract mandates denial immediately at commit, every request authorized after T0 must be rejected.
 
-### 17.3. Concurrency và race tests
+### 17.3. Concurrency and Race Tests
 
-- Hai request đồng thời dùng cùng token trong khi permission update commit.
-- Permission update xảy ra giữa authorization và database commit.
-- Hai event version đến sai thứ tự.
-- Event bị gửi lặp.
-- Consumer ACK nhưng cache chưa cập nhật.
-- Subject bị thu hồi rồi được cấp lại quyền.
-- Token cũ được gửi sau khi version đã tăng nhiều lần.
+- Two concurrent requests using the same token while a permission update commits.
+- Permission update occurring between authorization and database commit.
+- Two version events arriving out of order.
+- Duplicate event delivery.
+- Consumer ACKs before cache actually updates.
+- Subject permission revoked and then re-granted.
+- Old token submitted after version has incremented multiple times.
 
-Invariant quan trọng: version cũ không được làm trạng thái quyền mới bị ghi đè hoặc hạ xuống.
+Key invariant: older versions must never overwrite or downgrade newer permission states.
 
-### 17.4. Failure tests
+### 17.4. Failure Tests
 
 - Introspection timeout.
 - Authorization store timeout.
 - Event broker outage.
-- Consumer offline quá SLO.
+- Consumer offline past SLO.
 - Region partition.
-- Cache không thể invalidated.
-- Replication lag vượt ngưỡng.
-- Clock drift giữa các node.
-- Retry sau timeout khi không biết lần ghi trước đã commit hay chưa.
+- Un-invalidatable cache.
+- Replication lag exceeding thresholds.
+- Clock drift across nodes.
+- Retries after timeouts when prior write commit status is unknown.
 
-Kết quả unknown phải tuân theo fail-closed/fail-open policy đã định nghĩa. Không để fallback vô tình chấp nhận quyền cũ.
+`unknown` outcomes must obey defined fail-closed/fail-open policies. Never let fallbacks accidentally honor stale permissions.
 
-## 18. Metric và vận hành
+## 18. Metrics and Operations
 
-Theo dõi các chỉ số:
+Track the following metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| permission_change_commit_timestamp | Mốc bắt đầu SLO |
-| authorization_invalidation_lag | Độ trễ từ commit đến áp dụng |
-| revocation_denied_request_count | Request bị từ chối do trạng thái đã thu hồi |
-| stale_authorization_cache_age | Tuổi dữ liệu quyền trong cache |
-| authz_version_mismatch_count | Token có version cũ |
-| introspection_latency/error | Sức khỏe introspection |
-| authorization_store_latency/error | Sức khỏe nguồn trạng thái |
-| event_consumer_lag | Độ trễ consumer |
-| event_gap_or_duplicate_count | Sự kiện mất thứ tự/lặp |
-| fail_closed_request_count | Request bị từ chối do không xác minh được trạng thái |
-| post_revocation_admission_count | Request được cho phép sau mốc deadline |
+| `permission_change_commit_timestamp` | SLO start milestone |
+| `authorization_invalidation_lag` | Latency from commit to application |
+| `revocation_denied_request_count` | Requests denied due to revoked state |
+| `stale_authorization_cache_age` | Age of permission data in cache |
+| `authz_version_mismatch_count` | Tokens carrying stale versions |
+| `introspection_latency/error` | Health of introspection |
+| `authorization_store_latency/error` | Health of state source |
+| `event_consumer_lag` | Consumer delay |
+| `event_gap_or_duplicate_count` | Out-of-order or duplicate events |
+| `fail_closed_request_count` | Requests denied due to inability to verify state |
+| `post_revocation_admission_count` | Requests admitted after the deadline |
 
-Metric cuối cùng cần bằng zero trong điều kiện SLO được cam kết. Không log raw JWT hoặc Authorization header. Dùng subject identifier đã kiểm soát hoặc pseudonymous ID phù hợp với chính sách dữ liệu.
+The final metric must equal zero under the committed SLO. Never log raw JWTs or `Authorization` headers. Use controlled subject identifiers or pseudonymous IDs per data policy.
 
-### 18.1. Runbook khi SLO bị vi phạm
+### 18.1. Runbook When SLO Is Breached
 
-1. Xác định T0 từ audit record của thay đổi quyền.
-2. Xác định resource server/region nào còn dùng version cũ.
-3. Kiểm tra event delivery, consumer lag và ACK.
-4. Kiểm tra cache TTL, invalidation và fallback path.
-5. Kiểm tra replica lag hoặc partition.
-6. Chuyển hành động nhạy cảm sang fail-closed nếu freshness không còn được bảo đảm.
-7. Resync trạng thái từ nguồn có thẩm quyền.
-8. Xác minh request sau deadline đều bị từ chối.
-9. Ghi nhận nguyên nhân gốc và cập nhật SLO/test.
+1. Identify T0 from the permission change audit record.
+2. Identify which resource servers/regions still hold old versions.
+3. Check event delivery, consumer lag, and ACKs.
+4. Check cache TTLs, invalidation, and fallback paths.
+5. Check replica lag or partitions.
+6. Switch sensitive actions to fail-closed if freshness is no longer guaranteed.
+7. Resync state from the authoritative source.
+8. Verify requests past the deadline are rejected.
+9. Document root cause and update SLO/tests.
 
-## 19. Bài tập thiết kế
+## 19. Design Exercise
 
-Hãy giả định bạn chịu trách nhiệm cho Orders API và phải trình bày quyết định trước hội đồng kiến trúc.
+Assume you are responsible for the Orders API and must present your decision to an architecture review board.
 
-### 19.1. Dữ kiện
+### 19.1. Given Facts
 
-- 20.000 request/giây trên toàn hệ thống.
-- 8 resource server instance ở 2 region.
-- JWT access token lifetime 15 phút.
-- Quyền user có thể thay đổi bất kỳ lúc nào.
-- Yêu cầu: request mới phải phản ánh quyền bị thu hồi trong 2 giây kể từ commit.
-- API quản trị cần báo thành công chỉ sau khi thay đổi quyền được commit.
-- Một số thao tác tạo/hủy đơn hàng có hậu quả nghiệp vụ cao.
-- Khi không thể xác minh trạng thái mới, hệ thống không được tiếp tục dùng quyền cũ cho thao tác nhạy cảm.
+- 20,000 requests/second system-wide.
+- 8 resource server instances across 2 regions.
+- 15-minute JWT access token lifetime.
+- User permissions can change at any time.
+- Requirement: new requests must reflect revoked permissions within 2 seconds of commit.
+- Admin API must report success only after the permission change commits.
+- Certain order-creation/cancellation operations carry high business impact.
+- When updated state cannot be verified, the system must not continue using stale permissions for sensitive operations.
 
-### 19.2. Nhiệm vụ
+### 19.2. Tasks
 
-1. Tính cửa sổ rủi ro của thiết kế JWT local hiện tại.
-2. Chọn ít nhất ba phương án để so sánh.
-3. Chọn nguồn dữ liệu có thẩm quyền cho permission/version.
-4. Xác định phạm vi version: subject, session, client hay tenant.
-5. Định nghĩa event invalidation, ACK, retry và resync.
-6. Chọn cache TTL và ngân sách propagation sao cho tổng thể đáp ứng 2 giây.
-7. Định nghĩa fail-open/fail-closed khi một region bị partition.
-8. Xác định cách xử lý request đã authorize nhưng chưa commit.
-9. Viết ít nhất 10 positive, negative, timing, concurrency và failure tests.
-10. Đề xuất metric, dashboard và runbook.
+1. Calculate the risk window of the current local-JWT design.
+2. Select at least three approaches to compare.
+3. Select the authoritative data source for permissions/versions.
+4. Specify version scope: subject, session, client, or tenant.
+5. Define event invalidation, ACKs, retries, and resync.
+6. Choose cache TTLs and propagation budgets so the end-to-end flow meets 2 seconds.
+7. Define fail-open/fail-closed behavior when one region is partitioned.
+8. Specify how in-flight requests authorized prior to commit are handled.
+9. Write at least 10 positive, negative, timing, concurrency, and failure tests.
+10. Propose metrics, dashboards, and runbooks.
 
-### 19.3. Mẫu bảng quyết định
+### 19.3. Sample Decision Table
 
-| Tiêu chí | JWT local + TTL | jti denylist | authz version + push | Introspection |
+| Criterion | Local JWT + TTL | `jti` Denylist | `authz` Version + Push | Introspection |
 | --- | --- | --- | --- | --- |
-| Đáp ứng 2 giây |  |  |  |  |
-| Latency mỗi request |  |  |  |  |
-| Tải lên dịch vụ trung tâm |  |  |  |  |
-| Hành vi khi partition |  |  |  |  |
-| Thu hồi một token |  |  |  |  |
-| Thu hồi quyền của subject |  |  |  |  |
-| Độ phức tạp vận hành |  |  |  |  |
-| Khả năng kiểm chứng SLO |  |  |  |  |
+| Meets 2-second SLO |  |  |  |  |
+| Per-request latency |  |  |  |  |
+| Load on central services |  |  |  |  |
+| Partition behavior |  |  |  |  |
+| Revoking a single token |  |  |  |  |
+| Revoking subject permissions |  |  |  |  |
+| Operational complexity |  |  |  |  |
+| SLO verifiability |  |  |  |  |
 
-Không điền bảng chỉ bằng “nhanh/chậm” hoặc “an toàn/không an toàn”. Ghi rõ điều kiện, TTL, consistency và failure behavior của từng phương án.
+Do not fill cells merely with "fast/slow" or "safe/unsafe." Record explicit conditions, TTLs, consistency, and failure behavior for each option.
 
-## 20. Đáp án tham khảo
+## 20. Reference Answer
 
-Một phương án hợp lý cho dữ kiện bài tập là giữ JWT để xác minh danh tính và nguồn phát hành, kết hợp authorization version cùng push invalidation, và có version lookup có kiểm soát làm nguồn xác nhận.
+A sound approach for the exercise constraints is retaining JWTs to verify identity and issuing origin, pairing an authorization version with push invalidation, and maintaining a controlled version lookup as the confirmation source.
 
-Lý do:
+Rationale:
 
-- JWT local vẫn giữ được ưu điểm xác minh chữ ký và kiểm tra issuer/audience mà không phải introspect mọi thứ.
-- Authorization version cho phép vô hiệu hóa toàn bộ token cũ của một subject/session bằng một cập nhật nhỏ.
-- Push invalidation giúp các instance nhận thay đổi nhanh.
-- Version lookup hoặc fallback freshness check giúp phát hiện node bị lỡ event.
-- Fail-closed cho thao tác nhạy cảm khi không chứng minh được trạng thái hiện tại.
-- Commit-time recheck giảm race giữa thu hồi quyền và side effect.
+- Local JWT verification preserves signature checking and issuer/audience validation without introspecting everything.
+- Authorization versions invalidate all stale tokens of a subject/session with one small update.
+- Push invalidation propagates changes to instances quickly.
+- Version lookups or fallback freshness checks catch nodes that miss events.
+- Fail-closed protects sensitive operations when current state cannot be proven.
+- Commit-time rechecks mitigate races between permission revocation and side effects.
 
-Một thiết kế tham chiếu:
+A reference design:
 
-1. Cập nhật permission và tăng authz_ver trong cùng transaction.
-2. Ghi event vào transactional outbox cùng transaction.
-3. Publisher gửi event có event_id và authz_ver.
-4. Resource server chỉ áp dụng version lớn hơn version hiện tại.
-5. Consumer ACK sau khi cache đã được cập nhật.
-6. Cache version có TTL nhỏ hơn ngân sách SLO.
-7. Nếu event lag vượt ngưỡng, node không được dùng cache cũ cho action nhạy cảm.
-8. Khi store không truy cập được, node từ chối action cần freshness.
-9. Với tạo/hủy đơn hàng, kiểm tra version/entitlement lại trước commit.
-10. Dashboard đo commit-to-deny trên từng region và instance.
+1. Update permissions and increment `authz_ver` within the same transaction.
+2. Write events to a transactional outbox in the same transaction.
+3. Publisher emits events carrying `event_id` and `authz_ver`.
+4. Resource servers apply only versions strictly greater than their current version.
+5. Consumers ACK only after updating caches.
+6. Version caches have TTLs shorter than the SLO budget.
+7. If event lag exceeds thresholds, nodes stop serving stale caches for sensitive actions.
+8. When the store is unreachable, nodes reject actions requiring freshness.
+9. For creating/canceling orders, re-check version/entitlements prior to commit.
+10. Dashboards track commit-to-deny latency per region and instance.
 
-Không thể khẳng định mô hình này tự động đạt 2 giây chỉ bằng cách đặt cache TTL 1 giây. Cần đo propagation, queue, invalidation, read consistency và scheduling dưới tải thực. Nếu một node có thể bị partition vô thời hạn mà vẫn tiếp tục cho phép bằng cache cũ, SLO không được bảo đảm.
+You cannot claim this model automatically meets 2 seconds simply by setting a 1-second cache TTL. You must measure propagation, queuing, invalidation, read consistency, and scheduling under real load. If a node can remain partitioned indefinitely while still admitting requests from stale cache, the SLO is not guaranteed.
 
-## 21. Rubric đánh giá thiết kế
+## 21. Design Evaluation Rubric
 
-| Tiêu chí | Đạt yêu cầu khi |
+| Criterion | Meets Expectations When |
 | --- | --- |
-| Hiểu JWT | Nêu đúng giới hạn của token tự chứa và phân biệt authentication/authorization |
-| SLO | Có T0, deadline, phạm vi request và cách đo |
-| So sánh | Đánh giá ít nhất ba phương án cùng latency, consistency, availability và chi phí |
-| Trạng thái | Xác định nguồn có thẩm quyền và phạm vi version/revocation |
-| Cache/event | Có TTL, invalidation, ACK, retry, gap detection và resync |
-| Partition | Có hành vi fail-open/closed rõ theo mức rủi ro |
-| Race | Xử lý request in-flight và commit-time authorization |
-| Kiểm thử | Có timing, concurrency, multi-region và failure tests |
-| Vận hành | Có metric, cảnh báo và runbook |
-| Lập luận | Mọi đánh đổi được gắn với yêu cầu và bằng chứng đo lường |
+| JWT understanding | Accurately states limits of self-contained tokens and separates authentication/authorization |
+| SLO | Includes T0, deadline, request scope, and measurement method |
+| Comparison | Evaluates at least three options across latency, consistency, availability, and cost |
+| State | Identifies authoritative source and version/revocation scope |
+| Cache/events | Includes TTL, invalidation, ACKs, retries, gap detection, and resync |
+| Partitions | Specifies explicit fail-open/closed behavior per risk level |
+| Races | Handles in-flight requests and commit-time authorization |
+| Testing | Includes timing, concurrency, multi-region, and failure tests |
+| Operations | Includes metrics, alerts, and runbooks |
+| Reasoning | All trade-offs tie back to requirements and measurable evidence |
 
-## 22. Tình huống tự kiểm tra
+## 22. Self-Check Scenario
 
-Một subject có token chứa authz_ver = 4. Admin thu hồi quyền và nguồn dữ liệu commit authz_ver = 5. Region A nhận event sau 200 ms; Region B đang bị partition và tiếp tục dùng cache version 4. SLO quy định mọi request mới sau 2 giây phải bị từ chối nếu dùng quyền đã thu hồi.
+A subject holds a token containing `authz_ver = 4`. An admin revokes a permission and the data source commits `authz_ver = 5`. Region A receives the event after 200 ms; Region B is partitioned and continues holding cached version 4. The SLO mandates that every new request after 2 seconds must be denied if it uses the revoked permission.
 
-**Câu hỏi 1:** Region B có thể tiếp tục cho phép request chỉ vì chữ ký JWT hợp lệ không?
+**Question 1:** Can Region B continue allowing requests simply because the JWT signature is valid?
 
-**Trả lời:** Không. Chữ ký chỉ xác minh token được ký hợp lệ. Region B không thể chứng minh authorization state còn mới, nên phải áp dụng fallback freshness check hoặc fail-closed khi không thể xác minh.
+**Answer:** No. Signatures only verify the token was validly signed. Region B cannot prove authorization state is fresh, so it must apply fallback freshness checks or fail closed when unable to verify.
 
-**Câu hỏi 2:** Chỉ đặt cache TTL 1 giây có đủ không?
+**Question 2:** Is setting a 1-second cache TTL sufficient by itself?
 
-**Trả lời:** Chưa đủ nếu node có thể tiếp tục dùng cache hết hạn khi store không truy cập được. TTL chỉ giới hạn stale khi cache hết hạn thực sự buộc hệ thống refresh hoặc từ chối. Phải kiểm thử hành vi khi refresh thất bại.
+**Answer:** Not if nodes can continue using expired caches when the store is unreachable. TTL bounds staleness only when cache expiration actually forces a refresh or denial. Behavior on refresh failure must be tested.
 
-**Câu hỏi 3:** Event version 4 đến sau event version 5 có được áp dụng không?
+**Question 3:** Should a version-4 event arriving after a version-5 event be applied?
 
-**Trả lời:** Không. Consumer phải bỏ qua version cũ hơn version hiện tại. Event ID/version giúp xử lý lặp và sai thứ tự.
+**Answer:** No. Consumers must ignore versions older than the current version. Event IDs/versions handle duplicates and out-of-order delivery.
 
-**Câu hỏi 4:** Request đã authorize trước khi thu hồi nhưng chưa commit thì sao?
+**Question 4:** What about a request authorized prior to revocation that has not yet committed?
 
-**Trả lời:** Kết quả phụ thuộc contract admission-time hay commit-time. Với hành động có hậu quả cao, kiểm tra lại quyền/version gần thời điểm commit để tránh side effect sau khi quyền đã mất.
+**Answer:** Outcome depends on an admission-time vs. commit-time contract. For high-impact actions, re-check permissions/versions near commit time to prevent side effects after permissions are lost.
 
-**Câu hỏi 5:** Nếu introspection cache active trong 30 giây nhưng SLO là 2 giây thì sao?
+**Question 5:** What if introspection caches `active` responses for 30 seconds while the SLO is 2 seconds?
 
-**Trả lời:** Cache TTL đó không đáp ứng SLO nếu không có invalidation có bảo đảm. Phải giảm TTL, bổ sung invalidation đáng tin cậy hoặc chọn cơ chế khác.
+**Answer:** That cache TTL violates the SLO unless backed by guaranteed invalidation. Lower the TTL, add reliable invalidation, or pick another mechanism.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-JWT tự chứa đã ký là snapshot của claims tại thời điểm phát hành. Xác minh chữ ký cục bộ không thể tự biết quyền vừa bị thu hồi. Token lifetime ngắn chỉ giới hạn cửa sổ rủi ro; nó không tạo thu hồi tức thời.
+A signed self-contained JWT is a snapshot of claims at issuance time. Local signature verification cannot inherently know when permissions were subsequently revoked. Short token lifetimes only cap the risk window; they do not provide immediate revocation.
 
-Muốn phản ánh quyền thay đổi nhanh, cần một nguồn trạng thái hiện tại và một hợp đồng về freshness: denylist, authorization/session version, introspection, current entitlement lookup hoặc push invalidation có fallback. Cache, event propagation và replication đều phải nằm trong ngân sách SLO.
+Reflecting permission changes quickly requires a current state source and a freshness contract: denylist, authorization/session version, introspection, current entitlement lookup, or push invalidation with fallbacks. Caching, event propagation, and replication must all fit inside the SLO budget.
 
-Đừng quên request đang chạy dở. Nếu nghiệp vụ yêu cầu quyền còn hiệu lực tại thời điểm side effect commit, cần kiểm tra lại ở ranh giới commit. Khi không thể xác minh trạng thái trong điều kiện yêu cầu thu hồi nghiêm ngặt, fail-open sẽ phá vỡ bảo đảm.
+Do not overlook in-flight requests. If business rules require permissions to remain valid when side effects commit, re-check at the commit boundary. When state cannot be verified under strict revocation requirements, failing open breaks security guarantees.
 
-**Quyết định đúng không nằm ở việc chọn JWT hay không chọn JWT; nó nằm ở cách hệ thống chứng minh quyền vẫn còn hiệu lực tại thời điểm thực hiện hành động.**
+**The right decision is not about choosing JWT or not choosing JWT; it is about how the system proves permissions remain valid at the moment an action executes.**
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc token, claims và thời hạn.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): kiểm tra trạng thái token tại authorization server.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): giao thức thu hồi token.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile access token JWT.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành xác minh JWT an toàn.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ access token, refresh token và thực hành OAuth 2.0.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): token structure, claims, and lifetimes.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): checking token status at the authorization server.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token revocation protocol.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): secure JWT verification practices.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting access tokens, refresh tokens, and OAuth 2.0 practices.

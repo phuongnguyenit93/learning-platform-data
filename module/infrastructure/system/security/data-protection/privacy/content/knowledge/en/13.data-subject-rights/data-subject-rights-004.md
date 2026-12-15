@@ -1,267 +1,267 @@
-# Quyền xóa dữ liệu
+# Right to Erasure of Data
 
-> **Chương:** Quyền của chủ thể dữ liệu  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, tối thiểu hóa dữ liệu, minh bạch, quyền chủ thể, Privacy by Design, kiểm soát chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.  
-> **Đối tượng:** Product, Legal/Privacy, Security, Backend/Data Engineering, SRE/Operations, Support và QA.  
-> **Đầu ra học tập:** Biết đánh giá và thực hiện một yêu cầu xóa dữ liệu cá nhân có căn cứ, từ tiếp nhận đến xác nhận kết quả tại các hệ thống và bên liên quan; phân biệt phần phải xóa, phần cần tiếp tục lưu hợp lệ và những việc chưa hoàn thành.
+> **Chapter:** Data Subject Rights  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle: purpose specification, data minimization, transparency, subject rights, Privacy by Design, sharing controls, retention, erasure, and privacy impact assessment.  
+> **Audience:** Product, Legal/Privacy, Security, Backend/Data Engineering, SRE/Operations, Support, and QA.  
+> **Learning outcome:** Know how to evaluate and execute a grounded personal data erasure request, from intake to verifying results across systems and relevant parties; distinguish what must be deleted, what must remain validly retained, and what remains incomplete.
 
-> **Lưu ý:** Đây là tài liệu đào tạo, không thay thế đánh giá pháp lý đối với trường hợp thật. Điều kiện, ngoại lệ, thời hạn, đối tượng chịu trách nhiệm và kỹ thuật cần áp dụng phải được xác minh theo luật có hiệu lực, vai trò của tổ chức, mục đích và loại dữ liệu cụ thể. Không suy ra mọi yêu cầu xóa đều phải được đáp ứng vô điều kiện, cũng không sử dụng “vì luật yêu cầu” để từ chối toàn bộ.
+> **Note:** This is training material, not a substitute for legal evaluation of real cases. Conditions, exceptions, deadlines, accountable parties, and required techniques must be verified against effective laws, the organization's role, purposes, and specific data types. Do not assume every erasure request must be fulfilled unconditionally, nor invoke "because the law requires" to refuse everything.
 
-## 1. Quyền xóa dữ liệu là gì?
+## 1. What Is the Right to Erasure?
 
-Giả sử một học viên ngừng sử dụng nền tảng học trực tuyến và gửi yêu cầu: “Tôi muốn xóa thông tin cá nhân của mình”. Hệ thống có tài khoản, email, lịch sử học, điểm gợi ý do mô hình tạo, sự kiện analytics, nội dung hỗ trợ, hóa đơn, log và bản sao lưu. Một số dữ liệu còn đã được chuyển cho nhà cung cấp thông báo.
+Suppose a learner stops using an online learning platform and submits a request: "I want to delete my personal information." The system holds account details, email, learning history, model-generated recommendation scores, analytics events, support threads, invoices, logs, and backups. Some data has also been transferred to a notification provider.
 
-Nếu chỉ xóa hàng trong bảng \`users\`, yêu cầu có thể **chưa được giải quyết đầy đủ**. Email vẫn còn ở hệ thống gửi thư, lịch sử trong kho phân tích, điểm gợi ý trong bảng dẫn xuất hoặc dữ liệu trong file xuất. Nhưng xóa tất cả không xét điều kiện cũng có thể làm mất hồ sơ phải lưu theo nghĩa vụ phù hợp.
+If only the row in the `users` table is deleted, the request may **not be fully resolved**. The email remains in the mail delivery system, history sits in the analytics warehouse, recommendation scores stay in derived tables, or data exists in export files. Conversely, deleting everything unconditionally could destroy records that must be retained under valid obligations.
 
-**Quyền xóa dữ liệu cá nhân** là quyền của chủ thể dữ liệu yêu cầu bên có trách nhiệm xóa dữ liệu cá nhân liên quan đến mình khi đáp ứng các điều kiện pháp luật áp dụng. Ở EU GDPR, thường được gọi là *right to erasure* hoặc, trong phạm vi quy định, *right to be forgotten*. Ở Việt Nam, Luật Bảo vệ dữ liệu cá nhân quy định quyền yêu cầu xóa và các trường hợp xóa, hủy hoặc khử nhận dạng.
+**The right to erasure of personal data** is the right of a data subject to request an accountable party to delete personal data concerning them when conditions under applicable law are met. Under EU GDPR, it is commonly called the *right to erasure* or, within prescribed scope, the *right to be forgotten*. In Vietnam, the Law on Personal Data Protection regulates the right to request deletion and cases of deletion, destruction, or de-identification.
 
-Từ góc độ kỹ thuật, xử lý quyền xóa nghĩa là trả lời một cách có bằng chứng:
+From an engineering standpoint, handling the right to erasure means answering with evidence:
 
-1. **Ai** yêu cầu, có tư cách/thẩm quyền phù hợp không?
-2. **Dữ liệu nào** liên quan tới cá nhân đó và đang có ở những nơi nào?
-3. **Vì sao** dữ liệu được xử lý, căn cứ/mục đích và thời hạn hiện tại là gì?
-4. **Phần nào phải xóa**, phần nào được hoặc cần tiếp tục lưu theo điều kiện/ngoại lệ hợp lệ?
-5. **Làm thế nào** thực hiện xóa an toàn ở kho chính, kho phụ, dữ liệu dẫn xuất, bên xử lý và backup?
-6. **Khi nào, ai thực hiện và đã hoàn thành đến mức nào**?
-7. **Phản hồi ra sao** để người yêu cầu hiểu kết quả mà không làm lộ dữ liệu của người khác?
+1. **Who** is requesting, and do they have valid standing/authority?
+2. **Which data** relates to that individual and where does it reside?
+3. **Why** was the data processed, and what are the current legal basis/purpose and retention period?
+4. **Which parts must be deleted**, and which parts may or must continue to be stored under valid conditions/exceptions?
+5. **How** to safely delete across primary stores, secondary stores, derived data, processors, and backups?
+6. **When, by whom, and to what extent** was it completed?
+7. **How to respond** so the requester understands the result without exposing others' data?
 
-### Mục tiêu sau bài học
+### Objectives After This Lesson
 
-Bạn có thể phân tích căn cứ xóa, thiết kế quy trình tiếp nhận và xác minh yêu cầu, xây data map phục vụ xóa, phối hợp bộ phận nghiệp vụ/pháp lý/kỹ thuật, viết một luồng xóa có trạng thái và bằng chứng kiểm tra, xử lý retry/lỗi/phụ thuộc, tránh tái tạo dữ liệu đã xóa sau restore và giải thích các giới hạn một cách chính xác.
+You will be able to analyze erasure grounds, design an intake and verification workflow, build a deletion data map, coordinate business/legal/engineering teams, write a stateful erasure flow with verification evidence, handle retries/errors/dependencies, prevent deleted data from reappearing after restore, and explain limitations accurately.
 
-## 2. Phân biệt xóa, hủy, ẩn danh, khử nhận dạng và ngừng sử dụng
+## 2. Distinguishing Erasure, Destruction, Anonymization, De-identification, and Discontinuing Use
 
-Các thao tác có thể cùng nhằm giảm rủi ro nhưng **không tương đương**.
+Operations may share the goal of reducing risk, yet they are **not equivalent**.
 
-| Thao tác | Ý nghĩa thực hành | Có thể đáp ứng yêu cầu xóa không? |
+| Operation | Practical meaning | Can it fulfill an erasure request? |
 | --- | --- | --- |
-| **Xóa bản ghi (logical/physical deletion)** | Loại dữ liệu khỏi hệ thống theo cơ chế đã thiết kế; mức vật lý/khả năng khôi phục cần xem riêng | Có thể, nếu đủ phạm vi, hiệu quả và an toàn theo điều kiện áp dụng. |
-| **Hủy dữ liệu** | Làm dữ liệu không còn có thể sử dụng/khôi phục ngoài phạm vi được phép bằng phương pháp phù hợp | Có thể thuộc biện pháp yêu cầu, tùy loại lưu trữ và quy định. |
-| **Ẩn danh thực sự** | Làm dữ liệu không còn liên quan tới cá nhân có thể nhận diện theo bối cảnh và phương tiện hợp lý | Có thể là phương án đáp ứng một số nghĩa vụ, nhưng phải đánh giá khả năng nhận diện lại. |
-| **Khử nhận dạng/bút danh** | Loại/che trực tiếp định danh hoặc thay bằng mã; còn khóa liên kết hay khả năng tái nhận dạng | Không tự coi là đã xóa dữ liệu cá nhân; phải đánh giá điều kiện và luật áp dụng. |
-| **Ngừng xử lý/hạn chế** | Chặn hoặc giới hạn hoạt động đối với dữ liệu vẫn còn tồn tại | Có thể là biện pháp tạm thời hay quyền khác, không đồng nghĩa đã xóa. |
-| **Đóng tài khoản** | Ngừng quyền truy cập dịch vụ, khóa đăng nhập hoặc đổi trạng thái tài khoản | Không tự đồng nghĩa đã xóa hồ sơ, log, hợp đồng hoặc dữ liệu ở bên thứ ba. |
-| **Ẩn khỏi giao diện** | Không hiển thị kết quả tìm kiếm hay trang hồ sơ | Chỉ là thay đổi hiển thị; dữ liệu nền vẫn có thể còn. |
+| **Record deletion (logical/physical deletion)** | Removing data from systems per designed mechanisms; physical level/recoverability reviewed separately | Potentially, if scope, effectiveness, and security satisfy applicable conditions. |
+| **Data destruction** | Rendering data unusable/unrecoverable outside permitted scope via suitable methods | May be a required measure depending on storage medium and rules. |
+| **True anonymization** | Rendering data no longer relatable to an identifiable individual given context and reasonable means | May satisfy certain obligations, provided re-identification risk is assessed. |
+| **De-identification / pseudonymization** | Removing/masking direct identifiers or replacing with codes; linkage keys or re-identification remain possible | Not automatically treated as deleted personal data; evaluate conditions and applicable law. |
+| **Ceasing processing / restriction** | Blocking or limiting operations on data that still exists | May be an interim measure or separate right; does not equal deletion. |
+| **Closing account** | Stopping service access, locking login, or changing account state | Does not automatically mean records, logs, contracts, or third-party data are deleted. |
+| **Hiding from UI** | Not displaying in search results or profile pages | Only a display change; underlying data may still remain. |
 
-**Ví dụ:** Nếu hệ thống đổi email \`an@example.test\` thành chuỗi \`user-042\` nhưng vẫn giữ bảng ánh xạ \`user-042 → an@example.test\`, dữ liệu có thể vẫn liên quan đến An. Việc gắn nhãn “anonymous” trong schema **không đủ** chứng minh đã ẩn danh.
+**Example:** If a system replaces email `an@example.test` with `user-042` while keeping a mapping table `user-042 → an@example.test`, the data may still relate to An. Labeling a schema column `"anonymous"` is **not enough** to prove anonymization.
 
-### Xóa ở mức ứng dụng khác với không thể khôi phục bằng mọi cách
+### Application-Level Deletion Differs from Unrecoverable by Any Means
 
-Một \`DELETE FROM users WHERE id = ...\` có thể xóa row đang hoạt động nhưng bản ghi còn trong snapshot, replica, WAL, backup hoặc bản export. Ngược lại, việc yêu cầu **xóa vật lý ngay lập tức khỏi mọi bản sao** có thể không tương thích với kỹ thuật backup có kiểm soát. Cần quyết định dựa trên quy định, chính sách retention, khả năng khôi phục, kiểm soát truy cập và kế hoạch loại bỏ bản sao an toàn.
+A `DELETE FROM users WHERE id = ...` may delete an active row while records remain in snapshots, replicas, WALs, backups, or exports. Conversely, demanding **instant physical deletion from every copy** may be incompatible with controlled backup engineering. Decisions must weigh regulations, retention policies, recoverability, access controls, and safe copy disposal plans.
 
-## 3. Khung pháp lý: quyền xóa không tuyệt đối
+## 3. Legal Frameworks: The Right to Erasure Is Not Absolute
 
-### 3.1. EU GDPR: Điều 17 và các điều khoản liên quan
+### 3.1. EU GDPR: Article 17 and Related Provisions
 
-**Điều 17 GDPR** quy định quyền yêu cầu xóa trong các trường hợp nhất định, ví dụ dữ liệu không còn cần cho mục đích ban đầu, sự đồng ý làm căn cứ bị rút và không còn căn cứ khác, phản đối xử lý trong điều kiện áp dụng, dữ liệu đã được xử lý trái pháp luật, hoặc việc xóa là cần thiết để tuân thủ nghĩa vụ pháp lý.
+**GDPR Article 17** grants the right to request erasure in specific situations, such as when data is no longer necessary for original purposes, consent forming the legal basis is withdrawn and no other ground exists, the subject objects under applicable conditions, data was unlawfully processed, or erasure is required to comply with a legal obligation.
 
-Tuy nhiên, **Điều 17(3)** có những ngoại lệ, chẳng hạn xử lý cần thiết cho tự do biểu đạt/thông tin, tuân thủ nghĩa vụ pháp lý hoặc thực hiện nhiệm vụ công trong phạm vi áp dụng, lý do lợi ích công cộng về y tế, một số mục đích lưu trữ/nghiên cứu/thống kê được bảo vệ, hoặc xác lập/thực hiện/bảo vệ yêu cầu pháp lý. Không phải mọi ngoại lệ đều áp dụng cho mọi dữ liệu: cần phân tích đúng điều kiện.
+However, **Article 17(3)** contains exceptions, such as processing necessary for freedom of expression/information, compliance with a legal obligation or performance of a public task within applicable scope, public interest in public health, certain protected archiving/research/statistical purposes, or establishing/exercising/defending legal claims. Not every exception applies to all data: conditions must be properly analyzed.
 
-Nếu tổ chức đã **công khai dữ liệu** và có nghĩa vụ xóa theo điều kiện Điều 17(2), có những yêu cầu hợp lý liên quan việc thông tin cho các bên kiểm soát khác về yêu cầu xóa liên kết, bản sao hoặc tái bản. Ngoài ra, Điều 19 đề cập thông báo việc xóa/chỉnh sửa/hạn chế cho các bên nhận trong điều kiện áp dụng, trừ những ngoại lệ tương ứng.
+If the organization has **made data public** and is obliged to erase it under Article 17(2), reasonable steps apply regarding informing other controllers of requests to erase links, copies, or replications. In addition, Article 19 addresses communicating erasure/rectification/restriction to recipients under applicable conditions, subject to corresponding exceptions.
 
-Theo **Điều 12 GDPR**, khi nhận yêu cầu thực hiện quyền, tổ chức nhìn chung phải thông tin về việc xử lý yêu cầu **không chậm trễ và trong vòng một tháng**; có thể gia hạn thêm trong những trường hợp đáp ứng điều kiện, kèm thông báo phù hợp. Đây **không phải thời hạn chung của mọi quốc gia**.
+Under **GDPR Article 12**, upon receiving a rights request, the organization must generally provide information on action taken **without undue delay and within one month**; extensions may be available in qualifying cases with appropriate notification. This is **not a universal deadline for all countries**.
 
-Nguồn: [GDPR — Regulation (EU) 2016/679 trên EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/), đặc biệt Điều 12, 17 và 19.
+Source: [GDPR — Regulation (EU) 2016/679 on EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/), especially Articles 12, 17, and 19.
 
-### 3.2. Việt Nam: Luật 91/2025/QH15 và Nghị định 356/2025/NĐ-CP
+### 3.2. Vietnam: Law 91/2025/QH15 and Decree 356/2025/NĐ-CP
 
-Tại Việt Nam, **Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15** có hiệu lực từ **01/01/2026**. **Khoản 1 Điều 4** ghi nhận quyền yêu cầu xóa dữ liệu cá nhân. **Điều 14** quy định các trường hợp xóa/hủy dữ liệu, trong đó có yêu cầu hợp lệ của chủ thể gắn với những điều kiện pháp luật, mục đích xử lý đã hoàn thành, hết thời hạn lưu trữ, quyết định của cơ quan nhà nước có thẩm quyền, thỏa thuận và trường hợp khác theo quy định.
+In Vietnam, the **Law on Personal Data Protection No. 91/2025/QH15** takes effect **01/01/2026**. **Article 4(1)** establishes the right to request erasure of personal data. **Article 14** governs cases of data deletion/destruction, including valid subject requests tied to statutory conditions, completion of processing purposes, expiration of storage periods, decisions of competent state agencies, agreements, and other prescribed cases.
 
-**Điều 14 khoản 2** xác định trường hợp không thực hiện yêu cầu xóa/hủy, liên hệ với **Điều 19** và giới hạn tại **Điều 4 khoản 3**. Điều 14 cũng đề cập trách nhiệm của bên kiểm soát hoặc bên kiểm soát và xử lý yêu cầu bên xử lý/bên thứ ba xóa, hủy khi cần; yêu cầu xóa an toàn, ngăn khôi phục trái phép; và nghĩa vụ thông báo khi không thể xóa vì lý do chính đáng. Việc khử nhận dạng có yêu cầu riêng, không được tái nhận dạng trái phép.
+**Article 14(2)** defines cases where deletion/destruction requests are not fulfilled, referencing **Article 19** and limits in **Article 4(3)**. Article 14 also addresses the duty of controllers or controller-and-processors to instruct processors/third parties to delete/destroy when needed; safe deletion preventing unauthorized recovery; and the duty to notify when unable to delete for legitimate reasons. De-identification carries separate requirements, prohibiting unauthorized re-identification.
 
-**Điều 5 khoản 4 Nghị định 356/2025/NĐ-CP**, có hiệu lực **01/01/2026**, quy định đối với yêu cầu xóa **đúng thủ tục**: phản hồi và cung cấp thông tin về thủ tục trong **02 ngày làm việc**; thực hiện trong **20 ngày**; nếu cần yêu cầu bên xử lý/bên thứ ba cung cấp, xóa hoặc hạn chế xử lý thì thời hạn **30 ngày**. Khi có điều kiện gia hạn do mức độ phức tạp, nghị định cho phép **tối đa một lần không quá 20 ngày**, yêu cầu thông báo lý do và chứng minh tính cần thiết, hợp lý của việc gia hạn.
+**Article 5(4) of Decree 356/2025/NĐ-CP**, effective **01/01/2026**, provides for erasure requests **following proper procedures**: respond and provide procedural info within **02 working days**; execute within **20 days**; if requiring a processor/third party to provide, delete, or restrict processing, the deadline is **30 days**. Where extension conditions apply due to complexity, the decree allows **at most once not exceeding 20 days**, requiring notification of reasons and proof that the extension is necessary and reasonable.
 
-**Cần xác minh kỹ** khi áp dụng thực tế: điều kiện thế nào là yêu cầu đúng thủ tục, cách xác định mốc bắt đầu và tính thời hạn, trường hợp không được xóa, trách nhiệm theo vai trò, nghĩa vụ chuyên ngành và khả năng có văn bản sửa đổi sau thời điểm tài liệu này được biên soạn. Không lấy thời hạn GDPR thay thế thời hạn của Việt Nam, và ngược lại.
+**Verify carefully** in real application: conditions for a procedurally proper request, how start times and deadlines are calculated, non-deletion cases, role-based responsibilities, sector-specific obligations, and potential amending instruments issued after this material was authored. Do not substitute GDPR deadlines for Vietnam deadlines, or vice versa.
 
-Nguồn chính thức: [Luật số 91/2025/QH15 trên Công báo Chính phủ](https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578.htm); [Nghị định số 356/2025/NĐ-CP trên Cổng văn bản Chính phủ](https://vanban.chinhphu.vn/?classid=1&docid=216387&pageid=27160).
+Official sources: [Law No. 91/2025/QH15 on the Government Official Gazette](https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578.htm); [Decree No. 356/2025/NĐ-CP on the Government Documents Portal](https://vanban.chinhphu.vn/?classid=1&docid=216387&pageid=27160).
 
-### 3.3. So sánh để không nhập nhằng
+### 3.3. Comparison to Prevent Ambiguity
 
-| Vấn đề | GDPR | Khung Việt Nam nêu trên |
+| Aspect | GDPR | Vietnamese framework cited above |
 | --- | --- | --- |
-| Quyền liên quan | Điều 17: *right to erasure* | Điều 4 và Điều 14 Luật 91/2025: quyền yêu cầu xóa và các trường hợp xóa/hủy |
-| Điều kiện | Các căn cứ tại Điều 17(1) và ngoại lệ Điều 17(3) | Điều kiện, trường hợp theo Điều 14, giới hạn Điều 4(3), Điều 19 và quy định khác |
-| Thời hạn | Theo Điều 12 và tình huống áp dụng; nguyên tắc không chậm trễ | Theo Điều 5 Nghị định 356/2025 với điều kiện yêu cầu đúng thủ tục |
-| Bên nhận/bên xử lý | Nghĩa vụ liên quan Điều 17(2), Điều 19 tùy tình huống | Trách nhiệm yêu cầu bên xử lý/bên thứ ba khi cần theo Điều 14 và hướng dẫn |
-| Từ chối/hạn chế | Phải có căn cứ/ngoại lệ và phản hồi phù hợp | Phải xác định lý do hợp lệ, thông báo khi không thể xóa vì lý do chính đáng |
-| Công việc kỹ thuật | Xóa an toàn, kiểm tra bản sao và việc tiếp tục xử lý | Xóa/hủy an toàn, ngăn khôi phục trái phép, quản trị xóa tại các bên liên quan |
+| Relevant right | Article 17: *right to erasure* | Articles 4 and 14 of Law 91/2025: right to request deletion and deletion/destruction cases |
+| Conditions | Grounds in Article 17(1) and exceptions in 17(3) | Conditions/cases under Article 14, limits under Articles 4(3), 19, and other rules |
+| Deadlines | Per Article 12 and applicable circumstances; without undue delay | Per Article 5 of Decree 356/2025 subject to procedurally proper request conditions |
+| Recipients / processors | Obligations linked to Articles 17(2), 19 depending on situation | Responsibility to request processors/third parties when needed per Article 14 and guidance |
+| Refusal / limitation | Must have valid ground/exception and proper response | Must establish valid reason, notify when unable to delete for legitimate reasons |
+| Technical work | Safe deletion, checking copies, and ongoing processing | Safe deletion/destruction, preventing unauthorized recovery, governing deletion across parties |
 
-**Kết luận:** Một hệ thống đa quốc gia có thể cần quy tắc xử lý yêu cầu **theo chế độ pháp lý và dữ liệu cụ thể**, không lập một cờ \`can_delete=true\` toàn cục rồi áp dụng cho mọi hoạt động.
+**Conclusion:** A multinational system may need request-handling rules **tailored to specific legal regimes and data**, rather than creating one global `can_delete=true` flag applied to every activity.
 
-## 4. Khi nào cần xem xét xóa, khi nào cần xem xét ngoại lệ?
+## 4. When to Consider Deletion, When to Consider Exceptions?
 
-Không nên bắt đầu bằng “xóa toàn bộ” hoặc “không xóa”. Trước tiên chia dữ liệu theo **mục đích và nghĩa vụ đang áp dụng**.
+Do not start with "delete everything" or "delete nothing". First segment data by **purpose and currently applicable obligations**.
 
-| Nhóm tình huống | Ví dụ | Câu hỏi cần làm rõ |
+| Scenario group | Example | Questions to clarify |
 | --- | --- | --- |
-| Mục đích đã kết thúc | Khóa học hoàn thành, dữ liệu thử không còn dùng | Còn căn cứ hoặc mục đích hợp lệ khác không? |
-| Rút lại đồng ý | Người dùng tắt cá nhân hóa dựa trên consent | Có căn cứ xử lý khác cho phần dữ liệu đó không, quyền và hệ quả gì? |
-| Xử lý ngoài phạm vi hoặc trái luật | SDK gửi dữ liệu vượt mục đích, dự án thử nghiệm sai | Biện pháp dừng, xóa, điều tra và nghĩa vụ thông báo/khắc phục nào cần thiết? |
-| Hết thời hạn lưu | Dữ liệu đã qua mốc retention và không còn ngoại lệ | Có bản sao, đối tác hoặc hold nào hợp lệ không? |
-| Yêu cầu chủ thể | Người dùng yêu cầu xóa dữ liệu đã cung cấp | Danh tính, quyền đại diện, hệ thống liên quan và điều kiện áp dụng? |
-| Nghĩa vụ chứng từ/thuế/kế toán | Một phần thông tin trên hóa đơn cần lưu hợp lệ | Điều khoản nào, loại chứng từ, thời hạn, trường cụ thể nào? |
-| Tranh chấp hoặc yêu cầu pháp lý | Hồ sơ liên quan vụ việc cần bảo toàn theo căn cứ có hiệu lực | Phạm vi, phê duyệt, thời hạn và điều kiện gỡ legal hold? |
-| Dữ liệu về nhiều người | Ticket hỗ trợ có người mua, người giao, nhân viên | Xóa thông tin của A có làm ảnh hưởng quyền/lợi ích của B? |
-| Dữ liệu suy luận/dẫn xuất | Điểm sở thích, hồ sơ quảng cáo, tập dữ liệu huấn luyện | Có còn liên quan đến cá nhân và đang được dùng như thế nào? |
+| Purpose ended | Course completed, test data no longer used | Is there another valid basis or purpose? |
+| Consent withdrawn | User turns off consent-based personalization | Is there another processing basis for that data, and what rights/consequences apply? |
+| Out-of-scope or unlawful processing | SDK sends data beyond purpose, flawed pilot | What stopping, deletion, investigation, and notice/remediation obligations apply? |
+| Retention period expired | Data passed retention mark with no exceptions | Are there valid copies, partners, or holds? |
+| Subject request | User asks to delete data they provided | Identity, representation authority, relevant systems, and applicable conditions? |
+| Statutory/tax/accounting records | Certain invoice details required to be retained validly | Which provision, record type, duration, and specific fields? |
+| Dispute or legal claim | Records related to a case needing preservation under valid basis | Scope, approval, duration, and conditions to lift legal hold? |
+| Multi-subject data | Support ticket involves buyer, recipient, agent | Does deleting A's info affect B's rights/interests? |
+| Inferred / derived data | Interest scores, ad profiles, training datasets | Does it still relate to an individual and how is it used? |
 
-**Lý do “hệ thống khó xóa” không tự là ngoại lệ pháp lý.** Nó là trở ngại kỹ thuật cần đánh giá, thiết kế xử lý và thông tin phù hợp, trong khi các ngoại lệ đúng phải có căn cứ rõ ràng từ luật áp dụng.
+**"System is hard to delete from" is not itself a legal exception.** It is a technical obstacle requiring assessment, engineering remediation, and appropriate disclosure, whereas genuine exceptions must rest on clear foundations in applicable law.
 
-### Không đồng nhất xóa với rút lại đồng ý
+### Do Not Equate Deletion with Withdrawing Consent
 
-Rút lại đồng ý ảnh hưởng đến hoạt động xử lý dựa trên sự đồng ý theo quy định. Quyền xóa có **điều kiện và phạm vi riêng**. Một người có thể rút lại đồng ý tiếp thị nhưng vẫn có giao dịch đang thực hiện; một yêu cầu xóa có thể cần giữ lại chứng từ hợp lệ. Thiết kế phải **tách trạng thái consent, trạng thái tài khoản, quyền truy cập và quyết định xóa theo từng dataset**.
+Withdrawing consent affects processing activities relying on consent per rules. The right to erasure has **its own conditions and scope**. Someone may withdraw marketing consent while still having an active transaction; an erasure request may require retaining valid accounting records. Designs must **separate consent state, account state, access permissions, and deletion decisions per dataset**.
 
-## 5. Phân biệt yêu cầu xóa với xử lý hết hạn định kỳ
+## 5. Distinguishing Erasure Requests from Periodic Expiration Processing
 
-Hai nguồn kích hoạt khác nhau nhưng có thể dùng chung hạ tầng xóa:
+Two different triggers that can share underlying deletion infrastructure:
 
-| Khía cạnh | Yêu cầu của chủ thể (DSAR) | Xóa theo lịch retention |
+| Aspect | Data subject request (DSAR) | Scheduled retention deletion |
 | --- | --- | --- |
-| Kích hoạt | Cá nhân/người đại diện gửi yêu cầu | Chính sách và thời điểm hết hạn/mục đích kết thúc |
-| Điều kiện đầu vào | Danh tính, thẩm quyền, phạm vi yêu cầu, quyền và ngoại lệ | Mốc tính, loại dữ liệu, nghĩa vụ giữ, legal hold, trạng thái |
-| Phạm vi tra cứu | Dữ liệu liên quan đến cá nhân trong các hệ thống | Dữ liệu theo tập, tuổi đời và quy tắc lưu |
-| Quyết định | Có thể xóa toàn phần, một phần, chưa đủ điều kiện hoặc không thực hiện phần cụ thể | Xóa/hủy/ẩn danh theo quy tắc được phê duyệt |
-| Phản hồi | Trả thông tin theo thủ tục và thời hạn pháp luật áp dụng | Giám sát, báo cáo vận hành và kiểm toán |
-| Bằng chứng | Case ID, quyết định, kết quả từng hệ thống, thông tin cho người yêu cầu | Job ID, dataset, số lượng/kết quả, lỗi và cách xử lý |
+| Trigger | Individual/representative submits request | Policy and expiration / purpose-end timestamp |
+| Input conditions | Identity, authority, request scope, rights, and exceptions | Calculation point, data type, retention duty, legal hold, state |
+| Search scope | Data related to an individual across systems | Data by dataset, age, and storage rules |
+| Decision | Full deletion, partial, ineligible, or specific non-execution | Delete/destroy/anonymize per approved rules |
+| Response | Provide info per applicable legal procedures and deadlines | Operational monitoring, reporting, and audits |
+| Evidence | Case ID, decision, per-system results, info sent to requester | Job ID, dataset, counts/results, errors, and handling |
 
-**Privacy by Design:** Nếu thiết kế hệ thống có khả năng xóa đúng lúc theo retention, xử lý yêu cầu cá nhân dễ hơn nhiều. Nhưng công cụ retention không tự đủ cho yêu cầu xóa, vì nó có thể thiếu xác minh chủ thể và xử lý ngoại lệ.
+**Privacy by Design:** If systems are designed to delete timely per retention schedules, handling individual requests becomes much easier. Yet retention tooling alone is insufficient for erasure requests, as it may lack subject verification and exception handling.
 
-## 6. Quy trình chín bước xử lý một yêu cầu xóa
+## 6. Nine-Step Workflow for Handling an Erasure Request
 
-### Bước 1 — Tiếp nhận và tạo hồ sơ yêu cầu
+### Step 1 — Intake and Create Case Record
 
-Có kênh dễ tìm: phần cài đặt quyền riêng tư, web form, support hoặc phương thức đã công bố. Đặt \`request_id\`, thời điểm nhận, kênh, nội dung yêu cầu, nhóm chủ thể, người xử lý và chế độ pháp lý cần đánh giá. **Không bắt buộc mọi người phải có tài khoản**: người nhận hàng do người mua nhập hộ hoặc người được nhắc trong ảnh cũng có thể có dữ liệu liên quan.
+Provide easy-to-find channels: privacy settings, web form, support, or published methods. Assign `request_id`, receipt timestamp, channel, request content, subject category, handler, and legal regime to evaluate. **Do not require everyone to have an account**: a delivery recipient entered by a buyer or someone appearing in an image can also have related data.
 
-**Đầu ra:** hồ sơ yêu cầu với trạng thái \`RECEIVED\`, deadline dự kiến và người sở hữu.
+**Output:** case record with status `RECEIVED`, expected deadline, and owner.
 
-### Bước 2 — Xác minh danh tính và thẩm quyền tương xứng
+### Step 2 — Verify Identity and Authority Proportionately
 
-Trước khi xóa dữ liệu của một người, cần hạn chế nguy cơ kẻ giả mạo yêu cầu xóa tài khoản người khác. Chọn phương pháp xác minh đủ đáng tin theo ngữ cảnh: đăng nhập và xác thực bổ sung khi cần, xác minh kênh liên hệ đã có, mã đơn/sự kiện cùng yếu tố phù hợp, hoặc kiểm tra giấy ủy quyền nếu có người đại diện. Tránh thu **quá nhiều giấy tờ định danh mới** nếu có phương án ít dữ liệu hơn.
+Before deleting a person's data, mitigate the risk of an impersonator requesting deletion of another's account. Choose verification reliable for the context: login plus additional auth if needed, verifying existing contact channels, order/event codes with suitable factors, or checking power of attorney for representatives. Avoid collecting **excessive new ID documents** if lower-data options exist.
 
-**Đầu ra:** \`IDENTITY_VERIFIED\` hoặc \`AWAITING_VERIFICATION\`, với bằng chứng tối thiểu và biện pháp bảo vệ dữ liệu.
+**Output:** `IDENTITY_VERIFIED` or `AWAITING_VERIFICATION`, with minimal evidence and data protection safeguards.
 
-### Bước 3 — Xác định phạm vi yêu cầu
+### Step 3 — Define Request Scope
 
-Làm rõ người đó muốn xóa một bản ghi, mục đích cụ thể, lịch sử xử lý hay đóng tài khoản. Không diễn giải “không nhận quảng cáo nữa” thành lệnh xóa toàn bộ đơn hàng. Nếu nội dung mơ hồ, hướng dẫn người yêu cầu theo cách không gây cản trở bất hợp lý và ghi phạm vi đã xác định.
+Clarify whether the person wants to delete one record, a specific purpose, processing history, or close their account. Do not interpret "stop sending ads" as a command to delete all orders. If wording is vague, guide the requester without creating unreasonable barriers and record the clarified scope.
 
-**Đầu ra:** \`scope\` gồm nhóm dữ liệu, mục đích, hệ thống và những câu hỏi còn phải xác minh.
+**Output:** `scope` detailing data categories, purposes, systems, and open clarification questions.
 
-### Bước 4 — Tìm dữ liệu liên quan trong toàn bộ hệ thống
+### Step 4 — Locate Related Data Across All Systems
 
-Dùng data inventory, purpose register, data map và lineage: tài khoản, giao dịch, log, warehouse, cache, search index, file xuất, ticket, ảnh/âm thanh, dữ liệu suy luận, nhà cung cấp và backup. Tìm theo ID nội bộ được phép; kiểm tra dữ liệu liên quan đến người không có tài khoản và dữ liệu phi cấu trúc.
+Use data inventory, purpose register, data map, and lineage: accounts, transactions, logs, warehouses, caches, search indices, exports, tickets, images/audio, inferred data, vendors, and backups. Search by permitted internal IDs; check data relating to non-account holders and unstructured data.
 
-**Đầu ra:** \`data_location_matrix\` với mỗi dataset, owner, loại dữ liệu, liên hệ tới chủ thể, nguồn và bên nhận.
+**Output:** `data_location_matrix` listing each dataset, owner, data type, subject linkage, source, and recipients.
 
-### Bước 5 — Đánh giá quyền, căn cứ giữ và ngoại lệ trên từng nhóm dữ liệu
+### Step 5 — Assess Rights, Retention Grounds, and Exceptions per Data Group
 
-Legal/Privacy cùng owner nghiệp vụ và kỹ thuật rà soát mục đích còn hiệu lực, quy định chuyên ngành, dữ liệu người khác, nghĩa vụ chứng từ, legal hold và loại dữ liệu nhạy cảm. Ghi rõ **xóa**, **giữ có giới hạn và căn cứ**, **hạn chế tạm thời**, **không thuộc dữ liệu cá nhân trong phạm vi**, hoặc **cần xác minh thêm**.
+Legal/Privacy alongside business and technical owners review ongoing valid purposes, sector rules, others' data, accounting record duties, legal holds, and sensitive data types. Explicitly record **erase**, **retain with limits and basis**, **temporarily restrict**, **not personal data in scope**, or **needs further verification**.
 
-**Đầu ra:** bảng quyết định có điều khoản/điều kiện, nguồn bằng chứng, người duyệt và thời hạn xử lý.
+**Output:** decision table with clauses/conditions, evidence sources, approver, and processing deadlines.
 
-### Bước 6 — Ngăn dữ liệu tái sinh hoặc tiếp tục được xử lý ngoài phạm vi
+### Step 6 — Prevent Data Regeneration or Out-of-Scope Processing
 
-Tùy trường hợp, cần dừng event producer, job cá nhân hóa, email marketing, đồng bộ CRM, thiết bị client hoặc đồng bộ tài khoản trước khi xóa. Nếu xóa bảng chính nhưng hàng đợi cũ hoặc ETL ngày hôm sau tạo lại hồ sơ, yêu cầu có thể thất bại. Các hoạt động cần tiếp tục theo căn cứ khác phải được tách và giới hạn.
+Depending on the case, halt event producers, personalization jobs, marketing emails, CRM syncs, client devices, or account syncs before deleting. If the main table is cleared yet an old queue or next-day ETL recreates the profile, the request fails. Activities continuing on valid separate grounds must be isolated and constrained.
 
-**Đầu ra:** kế hoạch chặn luồng tái tạo, các dependency và chính sách xử lý khi tác vụ đang chờ.
+**Output:** plan to block regeneration flows, dependencies, and handling policies for in-flight tasks.
 
-### Bước 7 — Thực thi xóa/hủy/khử nhận dạng theo quyết định
+### Step 7 — Execute Deletion / Destruction / De-identification per Decision
 
-Engineering/Data vận hành xóa ở kho được phép, hệ thống phụ, chỉ mục, cache, file export, dữ liệu dẫn xuất, job và nhà cung cấp. Mỗi thao tác có trạng thái, cơ chế retry an toàn, phân quyền và log metadata. Bản ghi thuộc ngoại lệ hợp lệ được giữ **riêng mục đích và quyền truy cập** chứ không phải sao lưu toàn bộ trong “kho tránh xóa”.
+Engineering/Data execute deletion across authorized stores, secondary systems, indices, caches, export files, derived data, jobs, and vendors. Every operation carries status, safe retries, access control, and metadata logs. Records covered by valid exceptions are retained **strictly for their purpose and access scope**, not backed up wholesale into an "anti-deletion store".
 
-**Đầu ra:** trạng thái thực hiện theo hệ thống; lỗi và phần cần kiểm tra tồn tại rõ ràng.
+**Output:** execution status per system; explicit visibility into errors and remaining checks.
 
-### Bước 8 — Xác minh kết quả, xử lý backup và khôi phục
+### Step 8 — Verify Results, Handle Backups and Recovery
 
-Đọc lại dữ liệu qua đường truy xuất có thẩm quyền; kiểm tra index/cache/warehouse, khả năng query theo ID liên quan, xác nhận nhà cung cấp; thử các tác vụ có thể tạo lại dữ liệu. Với backup không hỗ trợ xóa chọn lọc tức thì, xem chính sách luân chuyển, hạn chế truy cập, thời điểm hết hạn và cơ chế áp dụng danh sách xóa khi restore để tránh **khôi phục trái phép** dữ liệu đã được xử lý xóa.
+Re-read data via authorized lookup paths; inspect indices/caches/warehouses, queryability by linked IDs, vendor confirmations; test tasks capable of regenerating data. For backups not supporting immediate selective deletion, apply rotation policies, access restrictions, expiration dates, and mechanisms to reapply deletion lists during restore to prevent **unauthorized restoration** of deleted data.
 
-**Đầu ra:** bằng chứng \`VERIFIED\` cho phần đã hoàn thành và vấn đề còn mở cho phần chưa xác minh.
+**Output:** `VERIFIED` evidence for completed parts and open items for unverified parts.
 
-### Bước 9 — Phản hồi, lưu dấu vết tối thiểu và đóng case
+### Step 9 — Respond, Record Minimal Trail, and Close Case
 
-Phản hồi theo thời hạn áp dụng, phân biệt dữ liệu đã xóa, còn được giữ hợp lệ và những phần chưa thể hoàn thành, giải thích phù hợp quyền của chủ thể. Chỉ đóng case khi có tiêu chí rõ ràng; không đánh dấu \`COMPLETED\` chỉ vì job đã được đưa vào hàng đợi.
+Respond within applicable deadlines, distinguishing deleted data, validly retained data, and uncompleted parts, explaining appropriately per subject rights. Close the case only when clear criteria are met; do not mark `COMPLETED` just because a job was queued.
 
-**Đầu ra:** thư/biên nhận kết quả và audit metadata tối thiểu, có retention riêng.
+**Output:** outcome letter/receipt and minimal audit metadata with its own retention schedule.
 
-### Sơ đồ quy trình
+### Workflow Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Tiếp nhận yêu cầu xóa"] --> B["Xác minh danh tính / đại diện"]
-    B --> C{"Yêu cầu và<br/>thẩm quyền hợp lệ?"}
-    C -->|"Chưa rõ"| D["Yêu cầu xác minh bổ sung<br/>tối thiểu và theo dõi deadline"]
-    C -->|"Có"| E["Xác định phạm vi và tìm dữ liệu<br/>trong inventory / lineage"]
-    E --> F["Legal/Privacy phân loại<br/>xóa / giữ hợp lệ / ngoại lệ"]
-    F --> G["Chặn luồng xử lý/tái tạo<br/>không còn được phép"]
-    G --> H["Thực thi xóa ở hệ thống<br/>chính, phụ, vendor"]
-    H --> I{"Đã xác minh kết quả<br/>và các bản sao?"}
-    I -->|"Chưa"| J["Retry, điều tra lỗi,<br/>escalation và phản hồi phù hợp"]
+    A["Receive erasure request"] --> B["Verify identity / representation"]
+    B --> C{"Valid request and<br/>authority?"}
+    C -->|"Unclear"| D["Request minimal extra verification<br/>and track deadline"]
+    C -->|"Yes"| E["Define scope and locate data<br/>in inventory / lineage"]
+    E --> F["Legal/Privacy classify<br/>erase / valid retain / exception"]
+    F --> G["Block processing/regeneration flows<br/>no longer permitted"]
+    G --> H["Execute deletion across primary,<br/>secondary, vendor systems"]
+    H --> I{"Verified results<br/>and copies?"}
+    I -->|"Not yet"| J["Retry, investigate errors,<br/>escalate, and respond suitably"]
     J --> I
-    I -->|"Đã đạt phạm vi hợp lệ"| K["Phản hồi, lưu bằng chứng tối thiểu<br/>và đóng case"]
+    I -->|"Reached valid scope"| K["Respond, store minimal evidence,<br/>and close case"]
 ~~~
 
-## 7. Bảng quyết định: dữ liệu nào xóa, dữ liệu nào tiếp tục giữ?
+## 7. Decision Matrix: Which Data to Delete, Which Data to Keep?
 
-Ví dụ một hệ thống thương mại điện tử có người mua An và người nhận hàng Bình:
+Example e-commerce system with buyer An and delivery recipient Bình:
 
-| Dữ liệu | Mục đích và nơi lưu | Hướng đánh giá khi An yêu cầu xóa | Điểm phải xác minh |
+| Data | Purpose and storage | Evaluation when An requests erasure | Points to verify |
 | --- | --- | --- | --- |
-| Hồ sơ marketing của An | CRM, nền tảng email | Xem nghĩa vụ ngừng/xóa theo điều kiện áp dụng | Căn cứ, trạng thái đồng ý/đối tượng nhận, dữ liệu ở vendor |
-| Tài khoản đăng nhập của An | Auth, user DB | Xem khả năng xóa/đóng và các quyền đang hoạt động | Giao dịch chưa kết thúc, quyền truy cập, bảo mật |
-| Lịch sử gợi ý sản phẩm của An | Model features, analytics | Xem xóa dữ liệu cá nhân dẫn xuất và chặn tái sinh | Cách liên kết ID, cache, model, retention |
-| Chứng từ thuộc nghĩa vụ giữ | Kho hóa đơn/chứng từ | Có thể cần giữ đúng phạm vi/điều kiện | Văn bản, loại hồ sơ, thời hạn và giới hạn dùng |
-| Địa chỉ và điện thoại người nhận Bình | Đơn hàng/giao vận | Không được xóa hoặc tiết lộ tùy tiện chỉ vì An yêu cầu | Dữ liệu liên quan nhiều chủ thể, nghĩa vụ giao hàng và quyền của Bình |
-| Ticket của An có nhắc Bình | Support/attachments | Cần đánh giá các phần dữ liệu của từng cá nhân | Quyền của các bên, giữ thông tin làm bằng chứng |
-| Request log/backup | Logging/recovery | Xem mục đích, retention và giải pháp xóa/khôi phục | Loại thông tin, quyền xem, backup vòng quay |
-| Dữ liệu tổng hợp | Báo cáo doanh thu nhóm | Có thể không còn liên quan cá nhân sau khi tổng hợp hợp lệ | Khả năng tái nhận dạng theo nhóm và dữ liệu bổ trợ |
+| An's marketing profile | CRM, email platform | Assess stop/erase duty under applicable conditions | Basis, consent/audience state, vendor data |
+| An's login account | Auth, user DB | Assess deletion/closure and active permissions | Pending transactions, access rights, security |
+| An's product recommendation history | Model features, analytics | Assess deleting derived personal data and blocking regeneration | ID linkage, caches, models, retention |
+| Statutory retention documents | Invoice/document store | May need to retain within strict scope/conditions | Instruments, record type, period, usage limits |
+| Recipient Bình's address & phone | Orders/logistics | Must not delete or disclose arbitrarily just because An asked | Multi-subject data, delivery duties, Bình's rights |
+| An's ticket mentioning Bình | Support/attachments | Must evaluate each individual's data portions | Parties' rights, retaining info as evidence |
+| Request logs / backups | Logging/recovery | Review purpose, retention, and deletion/restore solutions | Info types, read access, backup rotation |
+| Aggregated data | Group revenue reports | May no longer relate to individuals after valid aggregation | Group size, outliers, re-identification risk |
 
-**Không dùng một trường \`delete_all=true\` thay cho bảng quyết định.** Nên có \`dataset_id\`, \`purpose_id\`, \`decision\`, \`legal_review_ref\`, \`retention_ref\`, \`execution_status\` và \`verification_status\` cho từng phạm vi.
+**Do not replace a decision table with a single `delete_all=true` field.** Maintain `dataset_id`, `purpose_id`, `decision`, `legal_review_ref`, `retention_ref`, `execution_status`, and `verification_status` per scope.
 
-## 8. Định vị dữ liệu: bắt đầu từ bản đồ thay vì xóa bằng phỏng đoán
+## 8. Locating Data: Start from Maps Instead of Guessing Deletions
 
-Một yêu cầu xóa thường đi qua nhiều nguồn. **Data discovery** và **data mapping** quyết định khả năng đáp ứng:
+An erasure request typically traverses many sources. **Data discovery** and **data mapping** govern feasibility:
 
-| Nguồn / nơi lưu | Cần tìm gì? | Kiểm chứng thế nào? |
+| Source / Location | What to look for? | How to verify? |
 | --- | --- | --- |
-| Database chính | Tài khoản, hồ sơ, giao dịch, quan hệ nhiều người | Truy vấn có thẩm quyền theo khóa liên kết, kiểm tra bản ghi còn tồn tại |
-| Database replica/cache | Bản sao, session, dữ liệu xem nhanh | Phân tích TTL, invalidation, dữ liệu có thể được ghi trở lại |
-| Search index | Tài liệu được lập chỉ mục, trường gợi ý | Kiểm tra index sau xóa và job reindex |
-| Data warehouse / BI | Event, bảng dẫn xuất, bản xuất phân tích | Tìm lineage từ dataset nguồn, schema, khóa liên kết |
-| Log và telemetry | ID truy cập, email vô tình ghi, payload, sự kiện | Kiểm soát truy cập, chính sách retention, kiểm tra dữ liệu thừa |
-| Files, email, support | CSV, PDF, ticket, ảnh, âm thanh, ghi chú | Kênh lưu, owner, quyền đọc, bản sao và dữ liệu nhiều chủ thể |
-| Queue/stream | Event chưa được tiêu thụ, retry, dead-letter | Chặn consumer, loại/bỏ tác vụ hoặc áp dụng chính sách mới |
-| Sao lưu và snapshot | Backup theo chu kỳ, bản DR và offsite | Lịch luân chuyển, quyền restore, khả năng tái đưa dữ liệu trở lại |
-| Nhà cung cấp | Email/SMS, thanh toán, cloud, analytics, vận chuyển | Vai trò xử lý, thông báo xóa/hạn chế, API và bằng chứng bên nhận |
-| Dữ liệu AI/dẫn xuất | Feature store, embedding, điểm phân loại, tập training | Khả năng nhận diện và nguồn dữ liệu, phương án xóa/khắc phục |
+| Primary DB | Accounts, profiles, transactions, multi-person relations | Authorized queries by linkage keys, verify no remaining records |
+| DB replicas / caches | Replicas, sessions, fast-read data | Analyze TTL, invalidation, whether data can be repopulated |
+| Search indices | Indexed documents, suggestion fields | Check index post-deletion and reindex jobs |
+| Data warehouse / BI | Events, derived tables, analytics exports | Trace lineage from source datasets, schemas, linkage keys |
+| Logs & telemetry | Access IDs, accidentally logged emails, payloads, events | Access controls, retention policies, check for excess data |
+| Files, email, support | CSVs, PDFs, tickets, images, audio, notes | Storage channels, owners, read permissions, copies, multi-subject data |
+| Queues / streams | Unconsumed events, retries, dead-letters | Block consumers, drop/cancel tasks, or apply updated policy |
+| Backups & snapshots | Periodic backups, DR and offsite copies | Rotation schedules, restore rights, risk of reintroducing data |
+| Vendors | Email/SMS, payments, cloud, analytics, shipping | Processing roles, delete/restrict notices, APIs, recipient proof |
+| AI / derived data | Feature stores, embeddings, classification scores, training sets | Identifiability and data sources, deletion/remediation options |
 
-### Một bản ghi có thể liên quan nhiều người
+### One Record Can Involve Multiple People
 
-Đơn hàng có email người mua, địa chỉ người nhận và danh tính nhân viên giao. **Không vì An có quyền yêu cầu xóa dữ liệu của mình mà tự xóa mọi dữ liệu liên quan đến Bình**, hoặc cung cấp cho An toàn bộ thông tin riêng của Bình. Thiết kế quan hệ \`subject ↔ dataset/record ↔ role\` để quyết định phần nào thuộc quyền, và đưa trường hợp phức tạp sang Legal/Privacy review.
+An order holds a buyer's email, recipient's address, and courier's identity. **Just because An requests erasure of her data does not mean deleting all data concerning Bình**, or handing An all of Bình's private details. Model `subject ↔ dataset/record ↔ role` relationships to decide what falls under the right, routing complex cases to Legal/Privacy review.
 
-### Người không có tài khoản vẫn có dữ liệu
+### Non-Account Holders Still Have Data
 
-Người nhận hàng, người giới thiệu ứng viên hoặc người trong ảnh có thể không đăng nhập được. Quy trình cần cổng tiếp nhận khác và xác minh tương xứng, không tự từ chối do “không có user ID”.
+Delivery recipients, job referrals, or people in photos may be unable to log in. Workflows need alternative intake channels and proportionate verification, rather than rejecting mechanically for "no user ID".
 
-## 9. Thiết kế kiến trúc xóa an toàn và có thể thử nghiệm
+## 9. Designing a Safe and Testable Deletion Architecture
 
-### 9.1. Chia tầng quyết định và tầng thực thi
+### 9.1. Separating Decision Layer from Execution Layer
 
-Không để một API công khai nhận \`email\` rồi xóa thẳng dữ liệu của bất kỳ người nào chỉ dựa trên tham số đó. Một thiết kế đáng tin cậy có thể gồm:
+Never expose a public API taking `email` and immediately deleting anyone's data based solely on that parameter. A reliable design may include:
 
-1. **Request intake**: tiếp nhận, chống lạm dụng, phân loại loại quyền.
-2. **Identity/authority verification**: xác thực chủ thể/người đại diện và quyền yêu cầu.
-3. **Privacy decision**: xác định phạm vi hợp lệ và ngoại lệ với owner có thẩm quyền.
-4. **Data locator**: map người–dataset–purpose–vị trí và những bên nhận.
-5. **Deletion orchestrator**: lập kế hoạch, chạy tác vụ, retry và kiểm soát trạng thái.
-6. **Per-system worker**: adapter xóa/hủy/hạn chế theo hợp đồng dữ liệu đã duyệt.
-7. **Verification & communication**: xác nhận, ghi bằng chứng tối thiểu, phản hồi.
+1. **Request intake**: receive, anti-abuse, classify right type.
+2. **Identity/authority verification**: authenticate subject/representative and standing.
+3. **Privacy decision**: establish valid scope and exceptions with authorized owners.
+4. **Data locator**: map person–dataset–purpose–location and recipients.
+5. **Deletion orchestrator**: plan, run tasks, retry, and control state.
+6. **Per-system worker**: delete/destroy/restrict adapters per approved data contract.
+7. **Verification & communication**: confirm, log minimal evidence, respond.
 
-Không nhất thiết mỗi bước là microservice riêng. Quan trọng là **phân quyền, phân tách quyết định pháp lý với thao tác kỹ thuật và khả năng chứng minh**.
+Each step need not be a separate microservice. What matters is **authorization, separating legal decisions from technical operations, and provability**.
 
-### Sơ đồ thực thi
+### Execution Diagram
 
 ~~~mermaid
 flowchart LR
-    U["Chủ thể / người đại diện"] --> I["DSAR intake"]
-    I --> V["Xác minh / rà soát phạm vi"]
+    U["Subject / representative"] --> I["DSAR intake"]
+    I --> V["Verify / review scope"]
     V --> P["Privacy decision"]
     P --> O["Deletion orchestrator"]
     O --> A["User/Account DB"]
@@ -279,35 +279,35 @@ flowchart LR
     R --> I
 ~~~
 
-### 9.2. Dùng kế hoạch xóa có trạng thái
+### 9.2. Using Stateful Deletion Plans
 
-Đề xuất trạng thái ở cấp case:
+Suggested case-level statuses:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| \`RECEIVED\` | Nhận được yêu cầu, chưa xác minh đầy đủ |
-| \`AWAITING_VERIFICATION\` | Đang chờ xác minh danh tính hoặc quyền đại diện |
-| \`SCOPED\` | Đã xác định phạm vi và hệ thống cần xem |
-| \`UNDER_REVIEW\` | Đang đánh giá điều kiện, ngoại lệ hoặc dữ liệu nhiều chủ thể |
-| \`APPROVED_FOR_EXECUTION\` | Kế hoạch cho phần đủ điều kiện đã được xác nhận |
-| \`IN_PROGRESS\` | Đang xóa hoặc xử lý ở các hệ thống |
-| \`PARTIALLY_COMPLETED\` | Một phần thành công, phần khác còn phụ thuộc/lỗi/ngoại lệ |
-| \`VERIFYING\` | Đang xác minh bản sao, vendor và chống tái sinh |
-| \`COMPLETED\` | Phạm vi được duyệt đã hoàn thành và xác minh theo tiêu chí |
-| \`CLOSED_WITH_EXCEPTIONS\` | Đã giải quyết theo phạm vi pháp lý và phản hồi rõ phần giữ/không thể xóa |
-| \`ESCALATED\` | Cần xử lý tranh chấp, lỗi, nguy cơ hoặc quyết định đặc biệt |
+| `RECEIVED` | Request received, not yet fully verified |
+| `AWAITING_VERIFICATION` | Waiting for identity or representation verification |
+| `SCOPED` | Scope and systems to review identified |
+| `UNDER_REVIEW` | Assessing conditions, exceptions, or multi-subject data |
+| `APPROVED_FOR_EXECUTION` | Plan for eligible portion confirmed |
+| `IN_PROGRESS` | Deleting or processing across systems |
+| `PARTIALLY_COMPLETED` | Some parts succeeded, others have dependencies/errors/exceptions |
+| `VERIFYING` | Verifying copies, vendors, and anti-regeneration |
+| `COMPLETED` | Approved scope finished and verified per criteria |
+| `CLOSED_WITH_EXCEPTIONS` | Resolved per legal scope with clear explanation of retained/un-deletable parts |
+| `ESCALATED` | Needs handling for dispute, error, risk, or special decision |
 
-**Không đặt \`COMPLETED\` khi chỉ vừa phát message xóa.** Có thể có trạng thái riêng ở từng hệ thống: \`QUEUED\`, \`RUNNING\`, \`SUCCEEDED\`, \`FAILED\`, \`NOT_APPLICABLE\`, \`LEGALLY_RETAINED\`, \`VERIFIED\`.
+**Do not set `COMPLETED` upon merely publishing deletion messages.** Per-system statuses can exist separately: `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `NOT_APPLICABLE`, `LEGALLY_RETAINED`, `VERIFIED`.
 
-### 9.3. Idempotency và xử lý lỗi
+### 9.3. Idempotency and Error Handling
 
-Một yêu cầu có thể gửi lại do mạng lỗi. Tác vụ \`erase(request_id, dataset_id, subject_ref)\` nên có tính **idempotent**: chạy lại không gây xóa nhầm dữ liệu của người khác và không đảo trạng thái. Retry có giới hạn, backoff, hàng đợi lỗi, cảnh báo và đường xử lý thủ công phải được thiết kế.
+A request might be retried due to network errors. The operation `erase(request_id, dataset_id, subject_ref)` should be **idempotent**: reruns do not delete another person's data or corrupt state. Bounded retries, backoff, dead-letter queues, alerts, and manual remediation paths must be designed.
 
-### 9.4. Chống cạnh tranh với tác vụ đang xử lý
+### 9.4. Preventing Races with In-Flight Tasks
 
-Một event cũ có thể đến sau lệnh xóa và tạo lại hồ sơ marketing. Nên có **cơ chế nhận biết trạng thái mới**: kiểm tra trạng thái quyền/mục đích ở consumer, version tăng dần, hủy tác vụ chờ khi phù hợp hoặc từ chối tạo lại dữ liệu không còn được phép sử dụng. Việc áp dụng phải tránh chặn sai các hoạt động còn cơ sở hợp lệ.
+An old event may arrive after a deletion command and recreate a marketing profile. Implement **fresh-state awareness**: check right/purpose state in consumers, monotonic versions, cancel pending tasks where appropriate, or reject recreating data no longer permitted. Apply carefully to avoid wrongly blocking activities with remaining valid grounds.
 
-## 10. Ví dụ giả mã xử lý yêu cầu xóa
+## 10. Pseudocode Example for Handling Erasure Requests
 
 ~~~typescript
 type Decision = "ERASE" | "RETAIN_RESTRICTED" | "REVIEW";
@@ -344,7 +344,7 @@ async function executeApprovedErasure(dsar: ErasureCase) {
       continue;
     }
 
-    // Mọi tác vụ cần được ràng buộc vào quyết định và đúng chủ thể.
+    // Every task must be bound to the decision and right subject.
     await blockUnauthorizedRecreation(item);
     const result = await eraseFromApprovedSystem(item, {
       idempotencyKey: dsar.caseId + ":" + item.datasetId
@@ -352,94 +352,94 @@ async function executeApprovedErasure(dsar: ErasureCase) {
     await recordMinimalOutcome(dsar.caseId, item, result.status);
   }
 
-  // Không tuyên bố xong trước khi kiểm tra các bản sao và bên nhận.
+  // Do not declare done before checking copies and recipients.
   return verifyAllScopedOutcomes(dsar.caseId);
 }
 ~~~
 
-Đoạn code là **giả mã TypeScript**, không chạy độc lập và không đủ bảo đảm an toàn production. Những hàm được gọi cần triển khai xác thực, phân quyền, kiểm tra scope/điều kiện pháp lý đã duyệt, transaction, xử lý dependency, đồng bộ vendor, kiểm soát log, kiểm tra kết quả và bảo vệ khỏi truy cập trái phép. Không dùng địa chỉ email thô làm khóa xóa nếu email có thể thuộc nhiều chủ thể hoặc chưa xác minh sở hữu.
+This snippet is **TypeScript pseudocode**, non-standalone and insufficient for production safety. Called functions must implement authentication, authorization, verification of approved scope/legal conditions, transactions, dependency handling, vendor sync, log controls, outcome verification, and unauthorized access protection. Do not use raw email addresses as deletion keys if emails can belong to multiple subjects or lack verified ownership.
 
-### Đặt kiểm soát trước side effect
+### Placing Controls Before Side Effects
 
-Một lệnh xóa có thể có tác động không thể đảo ngược. Cần chắc chắn case đã được phê duyệt, dataset có đúng liên kết với chủ thể, không có nhiệm vụ hợp lệ bị hủy nhầm và dữ liệu của người khác được bảo vệ. Với thao tác nhạy cảm, có thể dùng phê duyệt hai người hoặc kênh có kiểm soát theo rủi ro và chính sách nội bộ.
+A deletion command can have irreversible impact. Ensure the case is approved, datasets correctly link to the subject, valid tasks are not mistakenly canceled, and others' data is protected. For sensitive actions, use two-person approval or controlled channels commensurate with risk and internal policy.
 
-## 11. Backup, snapshot và nguy cơ hồi sinh dữ liệu
+## 11. Backups, Snapshots, and the Risk of Data Resurrection
 
-**Backup** là một trong những điểm khó nhất. Một bản sao toàn bộ cơ sở dữ liệu có thể được mã hóa, đặt offline, giữ theo vòng quay và không cho sửa từng bản ghi. Tránh hai tuyên bố không có căn cứ:
+**Backups** are one of the hardest areas. Full database backups may be encrypted, offline, rotated on schedules, and disallow single-record edits. Avoid two unfounded claims:
 
-- “Tất cả backup đã xóa ngay” khi chưa có cơ chế chứng minh.
-- “Dữ liệu trong backup không bao giờ cần xử lý” khi không có căn cứ và chính sách phù hợp.
+- "All backups are deleted immediately" without a provable mechanism.
+- "Data in backups never needs consideration" without valid grounds and policy.
 
-### 11.1. Phân loại bản sao
+### 11.1. Classifying Copies
 
-| Loại | Vấn đề | Biện pháp cần xem |
+| Type | Issue | Measures to consider |
 | --- | --- | --- |
-| Replica đang phục vụ truy vấn | Có thể tiếp tục trả dữ liệu sau xóa | Đồng bộ, xác nhận replication và kiểm tra read path |
-| Cache/session | Có thể còn thông tin hiển thị | Invalidate/TTL, chặn repopulate |
-| Index tìm kiếm | Có thể vẫn tìm thấy dữ liệu đã xóa | Xóa index, reindex đúng nguồn, kiểm thử |
-| Snapshot ngắn hạn | Không nhất thiết hỗ trợ xóa chọn lọc | Giới hạn truy cập, vòng quay, ngăn phục hồi trái phép |
-| Backup phục hồi thảm họa | Có thể chứa bản ghi ở thời điểm trước xóa | Chính sách retention, kiểm soát restore và reapplied deletion |
-| File xuất thủ công | Có thể ở máy nhân viên và khó truy tìm | Kiểm kê, giới hạn export, xác nhận xử lý theo quy trình |
-| Dữ liệu bên thứ ba | Không nằm dưới quyền thao tác trực tiếp | Hợp đồng, lệnh xóa/hạn chế và bằng chứng xác nhận |
+| Read replicas serving queries | May continue returning data post-delete | Sync, confirm replication, check read paths |
+| Caches / sessions | May still hold displayed info | Invalidate/TTL, block repopulation |
+| Search indices | Deleted data may still be searchable | Delete from index, reindex accurate source, test |
+| Short-term snapshots | May not support selective deletion | Restrict access, rotate, prevent unauthorized restore |
+| Disaster recovery backups | May contain records prior to deletion | Retention policies, restore controls, reapplied deletion |
+| Manual exports | May sit on employee machines and be hard to trace | Inventory, limit exports, confirm handling per workflow |
+| Third-party data | Not under direct operational control | Contracts, delete/restrict orders, confirmation evidence |
 
-### 11.2. Deletion ledger và khôi phục
+### 11.2. Deletion Ledger and Recovery
 
-Một giải pháp vận hành có thể sử dụng **ledger các yêu cầu đã được xử lý** (chỉ metadata và định danh kỹ thuật tối thiểu) để đối chiếu khi restore snapshot cũ. Trước khi mở lại hệ thống phục hồi cho người dùng hoặc job, áp dụng các quyết định xóa/hạn chế cần thiết theo thứ tự hợp lệ, kiểm thử và đánh dấu kết quả.
+An operational solution can use a **ledger of processed requests** (only minimal metadata and technical identifiers) to cross-check when restoring old snapshots. Before reopening a recovered system to users or jobs, apply required deletion/restriction decisions in valid order, test, and mark results.
 
-Ledger không phải kho “giữ toàn bộ hồ sơ cá nhân để biết từng xóa ai”. Nó vẫn là dữ liệu có thể liên quan đến cá nhân, cần mục đích, quyền truy cập, thời hạn và cơ chế xử lý phù hợp; không dùng làm lý do tái tạo dữ liệu marketing hay giám sát người dùng.
+The ledger is not a store "keeping full personal dossiers just to know whom we deleted". It remains data potentially relating to individuals, requiring purpose, access control, retention, and appropriate handling; never use it to recreate marketing data or surveil users.
 
-### 11.3. Xóa bằng khóa mã hóa
+### 11.3. Cryptographic Erasure
 
-*Cryptographic erasure* (hủy khả năng giải mã bằng cách hủy khóa phù hợp) có thể hữu ích với dữ liệu lưu theo khóa tách biệt, nhưng chỉ an toàn khi xác minh **không còn bản rõ, bản sao, khóa dự phòng hoặc đường khôi phục khác**. Không tự quảng cáo “đã xóa tuyệt đối” chỉ vì xóa một khóa trong hệ thống chưa được thiết kế cho cơ chế này.
+*Cryptographic erasure* (destroying decryption capability by destroying the appropriate key) can be useful for data stored under per-subject keys, yet is only safe once verified that **no plaintext, copies, backup keys, or alternative recovery paths remain**. Do not advertise "total deletion" merely for deleting a key in a system not designed for that mechanism.
 
-## 12. Dữ liệu dẫn xuất, analytics và AI
+## 12. Derived Data, Analytics, and AI
 
-Một yêu cầu xóa dữ liệu có thể liên quan đến dữ liệu **suy luận và dẫn xuất**, không chỉ form gốc.
+An erasure request may involve **inferred and derived** data, not just original forms.
 
-| Đối tượng | Có thể liên quan đến cá nhân như thế nào? | Cần làm rõ |
+| Object | How can it relate to an individual? | What to clarify |
 | --- | --- | --- |
-| Sự kiện analytics có user ID | Có thể liên kết trực tiếp/gián tiếp | Có còn mục đích hợp lệ? Xóa/giới hạn ở đâu? |
-| Điểm sở thích theo tài khoản | Suy luận gắn với một người | Có cần xóa trong feature store và serving cache? |
-| Embedding của nội dung cá nhân | Có thể cho phép truy vết nội dung/danh tính trong bối cảnh | Nguồn, khả năng tái nhận dạng, các bản sao và index |
-| Tập dữ liệu huấn luyện có bản ghi thật | Có thể chứa dữ liệu cá nhân hoặc nội dung người khác | Phạm vi cần xóa, phiên bản dữ liệu, nhà cung cấp và quy trình |
-| Trọng số mô hình đã huấn luyện | Không thể kết luận tự động mọi trọng số là dữ liệu cá nhân hoặc không | Đánh giá khả năng ghi nhớ, trích xuất, liên kết và nghĩa vụ áp dụng |
-| Báo cáo tổng hợp | Có thể không xác định được cá nhân nếu tổng hợp phù hợp | Kích thước nhóm, dữ liệu ngoại lệ, khả năng tái nhận dạng |
+| Analytics events with user ID | Directly/indirectly linkable | Is there a valid ongoing purpose? Where to delete/limit? |
+| Account interest scores | Inference tied to one person | Must it be deleted from feature stores and serving caches? |
+| Embeddings of personal content | May allow tracing content/identity in context | Source, re-identifiability, copies, and indices |
+| Training datasets with real records | May contain personal data or others' content | Scope to delete, data versions, vendors, and workflow |
+| Trained model weights | Cannot automatically conclude all weights are or are not personal data | Assess memorization, extraction, linkage, and applicable obligations |
+| Aggregated reports | May not identify individuals if properly aggregated | Group size, outliers, re-identifiability |
 
-**Tránh các cực đoan:** Không tự coi mọi model là cần huấn luyện lại chỉ vì có yêu cầu xóa; cũng không khẳng định mọi dữ liệu đã đưa vào mô hình trở nên ẩn danh. Cần đánh giá kỹ thuật và pháp lý theo dữ liệu, mô hình, khả năng suy luận, mục đích và tính khả thi, đặc biệt với hệ thống có tác động cao.
+**Avoid extremes:** Do not assume every model requires retraining for any erasure request; nor assert all data fed into a model becomes anonymous. Conduct technical and legal evaluation by data, model, inference capability, purpose, and feasibility, especially for high-impact systems.
 
-### Ví dụ: gợi ý khóa học
+### Example: Course Recommendations
 
-Nếu người học An muốn xóa dữ liệu cá nhân hóa, kiểm tra ít nhất: lịch sử sở thích, sự kiện học tập sử dụng cho gợi ý, feature store, vector index, bảng gợi ý đã tạo và cache. Sau đó xem tập training, mô hình, các bản sao và bên nhận theo quy trình đánh giá đã được phê duyệt. Không kết luận đã hoàn thành chỉ bằng cách xóa \`recommendations\` của An.
+If learner An requests deleting personalization data, check at least: preference history, learning events used for recommendations, feature stores, vector indices, generated recommendation tables, and caches. Then inspect training sets, models, copies, and recipients per approved evaluation workflow. Do not conclude completion just by deleting An's `recommendations`.
 
-## 13. Bên xử lý, nhà cung cấp và dữ liệu đã công khai
+## 13. Processors, Vendors, and Publicly Disclosed Data
 
-### 13.1. Phải biết đã chia sẻ dữ liệu đến đâu
+### 13.1. Knowing Where Data Was Shared
 
-Một tổ chức có thể dùng nhà cung cấp lưu trữ, email, thanh toán, analytics, cloud, hỗ trợ, chuyển phát hoặc dịch vụ AI. Data map cần ghi **bên nhận, phạm vi dữ liệu, mục đích, vai trò, quốc gia/vị trí xử lý có liên quan, cách gửi và kênh yêu cầu xóa**.
+An organization may use storage, email, payment, analytics, cloud, support, logistics, or AI providers. The data map must record **recipients, data scope, purposes, roles, relevant processing countries/locations, submission methods, and erasure request channels**.
 
-### 13.2. Không đồng nhất “đã gửi yêu cầu” với “đã xóa”
+### 13.2. Do Not Equate "Request Sent" with "Deleted"
 
-Đối với bên xử lý, ghi tối thiểu:
+For processors, record at minimum:
 
-1. Đã xác định bên nhận và quan hệ dữ liệu liên quan.
-2. Yêu cầu được gửi qua kênh đúng thẩm quyền, có mã tham chiếu.
-3. Bên nhận xác nhận đã tiếp nhận và phạm vi phải xử lý.
-4. Có kết quả thực hiện, trường hợp ngoại lệ và thời điểm.
-5. Có bằng chứng phù hợp hoặc cơ chế kiểm chứng, không chỉ email “đã nhận”.
+1. Identified the recipient and relevant data relationship.
+2. Request sent via authorized channel with a reference ID.
+3. Recipient confirmed receipt and scope to process.
+4. Execution outcome, exceptions, and timestamp.
+5. Appropriate evidence or verification mechanism, not just an "acknowledged" email.
 
-Nếu bên nhận thất bại hoặc từ chối, phải có owner xử lý, thời hạn, hợp đồng và đường escalation. Không đóng case bằng cách đánh dấu tất cả vendor “success” khi chưa nhận kết quả.
+If a recipient fails or refuses, have an assigned owner, deadline, contractual recourse, and escalation path. Do not close cases by marking all vendors `"success"` before receiving outcomes.
 
-### 13.3. Dữ liệu đã công khai
+### 13.3. Publicly Available Data
 
-Đăng bài công khai, ảnh trên trang cộng đồng hoặc thông tin đã được lập chỉ mục có thể tạo tình huống khó. Khi phải xóa theo pháp luật áp dụng, cần xem việc gỡ tại nguồn, bản sao, liên kết, thông báo cho các bên liên quan và giới hạn thực tế. **Không thể hứa xóa được mọi ảnh chụp màn hình hoặc bản sao độc lập trên toàn Internet**, nhưng cũng không dùng tính khó đó để bỏ qua phần nghĩa vụ còn có thể thực hiện.
+Public posts, photos on community pages, or indexed information create difficult situations. When required to erase under applicable law, evaluate removal at source, copies, links, notifications to relevant parties, and practical limits. **One cannot promise erasing every screenshot or independent copy across the entire Internet**, yet do not use that difficulty to skip remaining actionable obligations.
 
-### 13.4. Bên thứ ba có căn cứ xử lý độc lập
+### 13.4. Third Parties with Independent Processing Grounds
 
-Một bên nhận có thể có nghĩa vụ riêng hoặc vai trò kiểm soát độc lập; không giả định mọi bên nhận đều phải xóa theo cùng một lệnh kỹ thuật. Legal/Privacy cần xác định cơ sở, trách nhiệm thông tin và chuyển tiếp yêu cầu, trong khi Engineering theo dõi những hành động thực tế mà tổ chức có quyền yêu cầu.
+A recipient may have separate obligations or an independent controller role; do not assume every recipient must delete upon the same technical command. Legal/Privacy must determine bases, notice duties, and forwarding requests, while Engineering tracks concrete actions the organization is entitled to request.
 
-## 14. Mẫu hồ sơ yêu cầu xóa và ma trận thực thi
+## 14. Sample Erasure Case Record and Execution Matrix
 
-Mẫu YAML dưới đây là **cấu trúc vận hành minh họa**, không phải mẫu pháp lý bắt buộc. Sử dụng định danh giả lập; không ghi họ tên, giấy tờ tùy thân, token hoặc dữ liệu bí mật thật vào tài liệu học tập.
+The YAML template below is an **illustrative operational structure**, not a mandatory legal form. Use simulated identifiers; do not enter real names, ID documents, tokens, or secrets into training materials.
 
 ~~~yaml
 case_id: "DSAR-ERASE-EXAMPLE-042"
@@ -499,253 +499,253 @@ review_triggers:
   - "restore_reintroduces_data"
 ~~~
 
-### Bảng theo dõi per-system
+### Per-System Tracking Table
 
-| Dataset / nơi xử lý | Liên kết đến cá nhân | Quyết định | Trạng thái kỹ thuật | Bằng chứng cần có |
+| Dataset / processing location | Link to individual | Decision | Technical status | Required evidence |
 | --- | --- | --- | --- | --- |
-| Profile DB | user_id có thẩm quyền | ERASE | VERIFIED | Truy vấn sau xóa, không còn bản ghi trong phạm vi |
-| Analytics | event/correlation ID | ERASE hoặc REVIEW | IN_PROGRESS | Job kết quả và kiểm tra output |
-| Search index | document ID | ERASE | PENDING | Kiểm tra query/reindex |
-| Nhà gửi email | vendor contact ID | ERASE | PENDING_VENDOR | Xác nhận theo kênh/hợp đồng, kiểm tra nếu khả thi |
-| Hóa đơn | record ID | REVIEW/RETAIN_RESTRICTED | NOT_APPLICABLE_TO_DELETE | Cơ sở lưu và thời hạn đã xác minh |
-| Backup | snapshot identifier | Theo chính sách phù hợp | CONTROLLED_RETENTION | Luân chuyển, quyền restore và replay yêu cầu |
+| Profile DB | Authorized user_id | ERASE | VERIFIED | Post-delete query, no records left in scope |
+| Analytics | Event/correlation ID | ERASE or REVIEW | IN_PROGRESS | Job output and result check |
+| Search index | Document ID | ERASE | PENDING | Query/reindex verification |
+| Email provider | Vendor contact ID | ERASE | PENDING_VENDOR | Channel/contract confirmation, check if feasible |
+| Invoices | Record ID | REVIEW/RETAIN_RESTRICTED | NOT_APPLICABLE_TO_DELETE | Verified storage basis and duration |
+| Backups | Snapshot identifier | Per suitable policy | CONTROLLED_RETENTION | Rotation, restore permissions, request replay |
 
-**Lưu ý:** Một trạng thái \`RETAIN_RESTRICTED\` phải có căn cứ và giới hạn rõ. Không dùng nhãn này như ngăn chứa vô thời hạn dành cho mọi bản ghi xóa không thành công.
+**Note:** A `RETAIN_RESTRICTED` status must have a clear basis and bounds. Do not use this label as an indefinite bucket for every failed deletion record.
 
-## 15. Kiểm thử quyền xóa dữ liệu: phải thử cả thất bại
+## 15. Testing the Right to Erasure: Must Test Failures Too
 
-| Ca kiểm thử | Hành động | Kết quả mong đợi |
+| Test case | Action | Expected result |
 | --- | --- | --- |
-| Người dùng hợp lệ yêu cầu xóa | Xác thực chủ thể và gửi DSAR | Tạo case, xác định deadline theo chế độ, truy vết dữ liệu |
-| Người lạ dùng email của người khác | Gửi yêu cầu từ kênh không được xác minh | Không xóa dữ liệu của người khác; có đường xác minh tương xứng |
-| Người nhận không có tài khoản | Cung cấp yêu cầu và bằng chứng phù hợp | Có cách định vị dữ liệu và review quyền, không từ chối máy móc |
-| Một record chứa hai người | An yêu cầu xóa ticket có dữ liệu Bình | Không xóa/lộ phần của Bình sai điều kiện; có review |
-| Dữ liệu phải giữ hợp lệ | Xóa tài khoản có chứng từ thuộc nghĩa vụ | Chỉ giữ phần cần, hạn chế mục đích, phản hồi rõ |
-| Vendor API timeout | Xóa dữ liệu ở bên xử lý | Retry an toàn, ghi lỗi, escalation, không tuyên bố toàn bộ xong |
-| Hàng đợi cũ chạy sau xóa | Consumer xử lý event trước yêu cầu | Không tái tạo hồ sơ trái phạm vi sau xóa |
-| Index còn dữ liệu | DB đã xóa nhưng search còn record | Phát hiện, chạy xử lý index và kiểm chứng |
-| Bản sao lưu được phục hồi | Restore snapshot trước ngày xóa | Áp dụng lại quyết định xóa/hạn chế trước khi mở luồng sử dụng |
-| Yêu cầu được gửi hai lần | Trùng case hoặc job retry | Idempotent, không xóa nhầm hoặc báo hoàn tất sai |
-| Yêu cầu rút đồng ý | Chỉ có yêu cầu dừng cá nhân hóa | Không tự xóa hồ sơ thuộc mục đích khác mà chưa đánh giá |
-| Job xóa thất bại một phần | DB thành công, vendor chưa xác nhận | PARTIALLY_COMPLETED; chỉ phản hồi phần đã xác minh |
-| Thay luật/retention | Một hồ sơ trước đây thuộc ngoại lệ | Có trigger review, cập nhật quyết định và kế hoạch |
+| Valid user requests erasure | Authenticate subject and submit DSAR | Case created, deadline set per regime, data traced |
+| Stranger uses another's email | Submit request from unverified channel | Others' data not deleted; proportionate verification path triggered |
+| Recipient without account | Submit request and appropriate evidence | Way to locate data and review rights, not mechanically rejected |
+| One record holds two people | An requests deleting ticket with Bình's data | Bình's part not wrongly deleted/exposed; reviewed |
+| Data validly required to retain | Delete account with statutory documents | Retains only required parts, restricts purpose, explains clearly |
+| Vendor API timeout | Delete data at processor | Safe retry, error logged, escalated, not declared fully done |
+| Stale queue runs post-delete | Consumer processes pre-request event | Does not recreate out-of-scope profile after deletion |
+| Index still holds data | DB deleted yet search keeps record | Detected, index job run and verified |
+| Backup restored | Restore snapshot dated pre-deletion | Reapplies delete/restrict decisions before reopening flows |
+| Request submitted twice | Duplicate case or job retry | Idempotent, no wrong deletions or false completions |
+| Consent withdrawal request | Request only to stop personalization | Does not auto-delete records for other purposes without review |
+| Partial deletion job failure | DB succeeds, vendor unconfirmed | PARTIALLY_COMPLETED; reports only verified scope |
+| Law/retention changes | Record previously under exception | Review trigger updates decision and plan |
 
-### Bộ kiểm thử tối thiểu cho một sản phẩm
+### Minimal Test Suite for a Product
 
-1. **Test quyền và xác minh:** ai có thể yêu cầu xóa dữ liệu của ai?
-2. **Test phạm vi:** một người – một mục đích – nhiều hệ thống; nhiều người – một bản ghi.
-3. **Test propagation:** kho chính, cache, index, warehouse, vendor nhận trạng thái đúng.
-4. **Test chống tái sinh:** event cũ, batch, restore backup.
-5. **Test ngoại lệ:** giữ đúng dữ liệu có căn cứ, không giữ toàn bộ.
-6. **Test bằng chứng:** phân biệt \`QUEUED\`, \`EXECUTED\`, \`VERIFIED\`.
-7. **Test phản hồi:** nội dung đúng kết quả, không lộ dữ liệu bên thứ ba.
+1. **Permission & verification tests:** who can request deleting whose data?
+2. **Scope tests:** one person – one purpose – many systems; many people – one record.
+3. **Propagation tests:** primary store, cache, index, warehouse, vendor receive correct states.
+4. **Anti-regeneration tests:** stale events, batch jobs, backup restores.
+5. **Exception tests:** keep strictly grounded data, not everything.
+6. **Evidence tests:** distinguish `QUEUED`, `EXECUTED`, `VERIFIED`.
+7. **Response tests:** content matches outcome, no third-party data leakage.
 
-**Dùng dữ liệu mô phỏng** và môi trường được phép, tránh kiểm thử xóa bằng dữ liệu thật khi không cần. Không tạo thêm bảng sao chép mọi giá trị cá nhân để chứng minh đã xóa.
+**Use simulated data** in authorized environments; avoid testing deletion on real data unnecessarily. Do not build extra tables copying every personal value just to prove deletion.
 
-## 16. Vận hành thời hạn, gia hạn và thông tin cho chủ thể
+## 16. Operating Deadlines, Extensions, and Subject Communication
 
-### 16.1. Theo dõi deadline có ngữ cảnh pháp lý
+### 16.1. Tracking Deadlines in Legal Context
 
-Tạo đồng hồ thời hạn sau khi nhận yêu cầu theo luật áp dụng và quy tắc mốc tính đúng thủ tục. Case management phải tách **mốc nhận**, **mốc phản hồi ban đầu**, **mốc hoàn tất**, **mốc liên quan bên thứ ba**, **gia hạn (nếu hợp lệ)** và **mốc phản hồi cuối**. Không để kỳ SLA tự đặt của hệ thống thay thế quy định.
+Start deadline clocks upon request receipt according to applicable law and procedural trigger rules. Case management must separate **receipt date**, **initial response deadline**, **completion deadline**, **third-party milestone**, **extension (if valid)**, and **final response date**. Never let arbitrary internal SLAs override regulations.
 
-Ví dụ, với trường hợp thuộc **Nghị định 356/2025/NĐ-CP Điều 5(4)** ở Việt Nam, có các mốc phản hồi 02 ngày làm việc và xử lý 20/30 ngày như đã nêu, kèm điều kiện gia hạn. Một case thuộc GDPR theo Điều 12 cần theo mốc và quy tắc khác. Luật chuyên ngành, ngoại lệ và sửa đổi có thể ảnh hưởng; phải xác minh từng trường hợp.
+For example, cases under **Decree 356/2025/NĐ-CP Article 5(4)** in Vietnam carry 02-working-day response and 20/30-day execution milestones as noted, plus extension rules. A GDPR case under Article 12 follows different milestones and rules. Sector laws, exceptions, and amendments may affect handling; verify every case.
 
-### 16.2. Khi cần thêm thông tin xác minh
+### 16.2. When Additional Verification Info Is Needed
 
-Yêu cầu bổ sung phải **tương xứng** với rủi ro xóa nhầm và quyền của người yêu cầu. Đừng buộc tất cả mọi người tải ảnh căn cước nếu đã có kênh xác thực tin cậy khác. Phải lưu trạng thái và tính deadline theo quy định; không tự động “đặt lại thời hạn” mỗi lần hỗ trợ hỏi thêm.
+Additional requests must be **proportionate** to the risk of wrongful deletion and the requester's rights. Do not force everyone to upload ID photos if reliable auth channels exist. Track status and compute deadlines per regulations; do not automatically "reset the clock" every time support asks a follow-up question.
 
-### 16.3. Khi phải từ chối hoặc chỉ đáp ứng một phần
+### 16.3. When Refusing or Only Partially Fulfilling
 
-Phản hồi nên nêu: phần nào đã được xử lý, phần nào chưa hoặc không được xóa, lý do và cơ sở phù hợp, quyền/kênh tiếp theo và thời gian dự kiến khi còn xử lý. Không tiết lộ thông tin bí mật, dữ liệu của người khác hoặc thông tin bị hạn chế công bố theo luật.
+Responses should state: what was processed, what was not or cannot be deleted, reasons and suitable grounds, follow-on rights/channels, and estimated timelines if work continues. Do not disclose confidential info, others' data, or legally restricted details.
 
-### 16.4. Không hứa hoàn tất trước khi có bằng chứng
+### 16.4. Do Not Promise Completion Before Evidence Exists
 
-Câu “Yêu cầu của bạn đã được tiếp nhận” khác với “Dữ liệu đã được xóa”. Nếu bên nhận đang xử lý hoặc backup còn thuộc kế hoạch được kiểm soát, phải diễn đạt đúng tình trạng, nghĩa vụ và giới hạn. Không dùng banner UI “Xóa tài khoản thành công” như bằng chứng pháp lý rằng toàn bộ dữ liệu đã bị xóa.
+"Your request has been received" differs from "Your data has been deleted". If recipients are still processing or backups remain under controlled plans, state the real status, obligations, and limits. Do not treat a UI banner "Account deleted successfully" as legal proof that all data is gone.
 
-## 17. Ví dụ phản hồi cho người yêu cầu
+## 17. Example Responses to Requesters
 
-Một phản hồi thực tế cần tùy chỉnh theo dữ liệu, kết quả và quy định. Mẫu dưới đây dành cho tình huống **đã kiểm tra phạm vi**, không phải văn bản có thể gửi tự động mọi trường hợp.
+Real responses must be tailored to actual data, results, and rules. Templates below apply to situations **after scope verification**, not text to auto-send in every case.
 
-> **Chúng tôi đã tiếp nhận yêu cầu xóa dữ liệu của bạn** với mã tham chiếu [mã yêu cầu] vào [ngày]. Chúng tôi đang xác minh những dữ liệu liên quan trong các hệ thống và bên xử lý có liên quan, đồng thời xem xét các thông tin phải tiếp tục lưu theo nghĩa vụ pháp luật nếu có. Chúng tôi sẽ thông tin kết quả và những bước cần thiết theo thời hạn áp dụng qua kênh đã được xác minh.
+> **We have received your data erasure request** under reference [request ID] on [date]. We are verifying related data across relevant systems and processors, and reviewing any information that must continue to be retained under legal obligations if applicable. We will inform you of the outcome and necessary steps within the applicable deadline via your verified channel.
 
-Khi đã hoàn tất, có thể thông tin rõ từng nhóm:
+Once complete, detail each category clearly:
 
-> **Kết quả xử lý yêu cầu:** Chúng tôi đã xóa những dữ liệu phục vụ mục đích [mục đích] trong các hệ thống [nhóm hệ thống] và xác minh kết quả tương ứng. Một số hồ sơ thuộc [loại hồ sơ] tiếp tục được giữ với quyền truy cập hạn chế vì [căn cứ đã được xác minh] cho đến [mốc hoặc quy tắc đã xác định]. Đối với [bên nhận hoặc bản sao], trạng thái hiện tại là [đã xác minh/chưa hoàn thành theo phạm vi]. Bạn có thể liên hệ [kênh] để được giải thích về quyết định và quyền liên quan.
+> **Request processing outcome:** We have deleted data serving [purpose] in [system groups] and verified the corresponding results. Certain records belonging to [record type] continue to be retained with restricted access due to [verified basis] until [defined milestone or rule]. For [recipients or copies], current status is [verified/pending within scope]. You may contact [channel] for explanations regarding the decision and related rights.
 
-**Không điền lời hứa “đã xóa hoàn toàn” vào mẫu nếu hệ thống chưa thể chứng minh.** Và không đưa họ tên người mua, thông tin nhân viên hoặc dữ liệu của người khác vào phản hồi gửi cho người nhận hàng chỉ vì họ cùng xuất hiện trong một giao dịch.
+**Do not insert promises of "completely deleted" into templates if systems cannot prove it.** And do not include buyer names, staff details, or others' data in responses sent to a delivery recipient merely because they appeared in the same transaction.
 
-## 18. Các tình huống biên cần phân tích riêng
+## 18. Edge Cases Requiring Dedicated Analysis
 
-### 18.1. Trẻ em và người đại diện
+### 18.1. Children and Representatives
 
-Khi cha mẹ/người giám hộ yêu cầu xóa thông tin của trẻ, xác minh thẩm quyền và điều kiện theo luật áp dụng. Không mặc định tài khoản của phụ huynh cho phép xóa mọi dữ liệu học tập hoặc bằng chứng của bên thứ ba. Khi quan hệ đại diện thay đổi, xem lại phạm vi quyền theo thủ tục phù hợp.
+When parents/guardians request deleting a child's info, verify authority and conditions under applicable law. Do not assume a parent's account allows deleting all learning data or third-party evidence. When representation changes, review permission scope per proper procedure.
 
-### 18.2. Tài khoản bị chiếm quyền
+### 18.2. Compromised Accounts
 
-Kẻ tấn công có thể yêu cầu xóa để che dấu vết hoặc gây mất dữ liệu. Thiết kế xác minh bổ sung khi rủi ro cao, quyền hạn thao tác và quy trình bảo mật phù hợp; không dùng nguy cơ chung này để cản mọi yêu cầu xóa hợp lệ.
+Attackers may request deletion to cover tracks or cause data loss. Design heightened verification for high-risk cases, action authorization, and security workflows; do not use this general threat to block all valid erasure requests.
 
-### 18.3. Hồ sơ có nhiều chủ thể
+### 18.3. Multi-Subject Records
 
-Một email/ticket/ảnh có thể chứa thông tin của nhiều cá nhân. Cần đánh giá việc xóa một đoạn, che thông tin, giới hạn truy cập hoặc giữ một số nội dung theo điều kiện được xác minh, thay vì xóa hoặc xuất nguyên bản cho một người.
+An email/ticket/photo may hold info on multiple individuals. Evaluate deleting a segment, masking info, restricting access, or keeping certain content under verified conditions, rather than deleting or exporting verbatim for one person.
 
-### 18.4. Dữ liệu công khai trên Internet
+### 18.4. Public Internet Data
 
-Gỡ dữ liệu khỏi trang do tổ chức kiểm soát chưa đồng nghĩa xóa toàn bộ bản lưu trong máy tìm kiếm, CDN, đối tác hoặc bản sao độc lập. Phải phân biệt trách nhiệm mà tổ chức có thể trực tiếp thực hiện với yêu cầu thông báo, nỗ lực hợp lý hoặc quyền của bên khác theo luật.
+Removing data from organization-controlled pages does not equal erasing all cached copies in search engines, CDNs, partners, or independent copies. Distinguish responsibilities the organization can directly perform from notification duties, reasonable steps, or others' rights under law.
 
-### 18.5. Dữ liệu phải lưu theo quy định ngành
+### 18.5. Data Retained Under Sector Regulations
 
-Hồ sơ thuế, kế toán, bảo hiểm, lao động, giao dịch tài chính hoặc hồ sơ tố tụng có thể chịu thời hạn riêng. Không tự gắn mọi thứ vào một biến \`retentionYears=10\`. Legal/Privacy và owner chuyên môn phải xác nhận văn bản, loại hồ sơ, thời điểm tính, quyền và biện pháp hạn chế trong khi giữ.
+Tax, accounting, insurance, labor, financial transaction, or litigation records may carry specific retention durations. Do not tie everything to a single `retentionYears=10` variable. Legal/Privacy and domain owners must confirm legal instruments, record types, start dates, rights, and restriction safeguards during retention.
 
-### 18.6. Xóa tại blockchain hoặc hệ thống khó thay đổi
+### 18.6. Deletion on Blockchains or Immutable Systems
 
-Nếu dữ liệu cá nhân đã được đặt trên ledger không hỗ trợ sửa/xóa, đây là **vấn đề kiến trúc phải được đánh giá từ thiết kế**, không phải ngoại lệ pháp lý tự động. Có thể cần thiết kế tránh đưa dữ liệu cá nhân lên chuỗi hoặc dùng tham chiếu ngoài chuỗi; các giải pháp mã hóa/loại bỏ khóa phải được đánh giá thực tế và pháp lý.
+If personal data was placed on a ledger disallowing edits/deletes, this is **an architectural flaw to address at design time**, not an automatic legal exception. Avoid placing personal data on-chain or use off-chain references; encryption/key-destruction approaches require practical and legal evaluation.
 
-### 18.7. Dữ liệu đã được ẩn danh
+### 18.7. Anonymized Data
 
-Nếu dữ liệu thực sự không còn có thể liên quan đến cá nhân theo đánh giá phù hợp, việc xử lý quyền xóa có thể khác dữ liệu vẫn nhận diện được. Nhưng không được tự gọi dữ liệu là ẩn danh chỉ vì đã băm email hoặc bỏ tên hiển thị; phải xét phương tiện liên kết, dữ liệu phụ trợ và khả năng tái nhận diện.
+If data genuinely can no longer relate to an individual under proper assessment, erasure handling may differ from identifiable data. Yet do not label data anonymous merely because emails were hashed or display names dropped; assess linkage means, auxiliary data, and re-identifiability.
 
-## 19. Phân vai giữa Product, Privacy, Security và Engineering
+## 19. Division of Roles Across Product, Privacy, Security, and Engineering
 
-| Vai trò | Trách nhiệm | Bằng chứng cần bàn giao |
+| Role | Responsibilities | Deliverables |
 | --- | --- | --- |
-| **Product/Business** | Mô tả dữ liệu dùng cho mục đích nào, ảnh hưởng khi xóa, thông tin giao tiếp với người dùng | Purpose map, chức năng phụ thuộc, phạm vi nghiệp vụ |
-| **Legal/Privacy** | Đánh giá quyền, ngoại lệ, thời hạn, luật/chế độ áp dụng, thẩm quyền và phản hồi | Decision log, nguồn luật, điều kiện/giới hạn |
-| **Support/Privacy Operations** | Tiếp nhận, xác minh theo quy trình, giao tiếp, deadline, điều phối case | Request ID, các mốc, trạng thái, phản hồi |
-| **Data Governance/Data Engineering** | Inventory, lineage, đối chiếu bản ghi, xóa dữ liệu dẫn xuất/warehouse | Data map, danh mục dữ liệu, kết quả job |
-| **Backend/Platform** | Orchestrator, adapter, API, chống tái tạo, idempotency, access control | Cấu hình, test, trạng thái thực thi |
-| **Security** | Đảm bảo người yêu cầu có thẩm quyền, xóa an toàn, audit, kiểm soát restore/vendor | Kiểm tra truy cập, giám sát và kế hoạch ứng phó |
-| **SRE/Operations** | Backup, restore, queue, cache, retry, khôi phục và lịch retention | Runbook, log metadata và bằng chứng kiểm chứng |
-| **Vendor manager** | Hợp đồng, bên xử lý phụ, lệnh xóa/hạn chế và xác nhận | Ticket/vendor response, phạm vi, mốc hoàn tất |
-| **QA** | Test phạm vi, ngoại lệ, lỗi phần, dữ liệu nhiều người và restore | Test cases, kết quả và sai lệch cần sửa |
+| **Product/Business** | Describe what purposes data serves, deletion impact, user communication | Purpose map, dependent features, business scope |
+| **Legal/Privacy** | Assess rights, exceptions, deadlines, applicable law/regime, authority, and responses | Decision log, legal sources, conditions/limits |
+| **Support/Privacy Operations** | Intake, procedural verification, communication, deadlines, case coordination | Request ID, milestones, status, responses |
+| **Data Governance/Data Engineering** | Inventory, lineage, record matching, deleting derived/warehouse data | Data map, data catalog, job outcomes |
+| **Backend/Platform** | Orchestrator, adapters, APIs, anti-regeneration, idempotency, access control | Configs, tests, execution state |
+| **Security** | Ensure requester authority, safe deletion, audit, restore/vendor controls | Access checks, monitoring, response plans |
+| **SRE/Operations** | Backups, restores, queues, caches, retries, recovery, and retention schedules | Runbooks, metadata logs, verification evidence |
+| **Vendor Manager** | Contracts, subprocessors, deletion/restriction orders, and confirmations | Tickets/vendor responses, scope, completion timestamps |
+| **QA** | Test scope, exceptions, partial errors, multi-person data, and restores | Test cases, results, and discrepancies to fix |
 
-Khi có bất đồng (“Finance phải giữ mọi dữ liệu” so với “User muốn xóa tất cả”), không để Engineering tự chọn cực đoan. **Tách theo mục đích và loại dữ liệu, xác minh căn cứ và phê duyệt quyết định**, sau đó kỹ thuật thực thi đúng phạm vi.
+When disagreements arise ("Finance must keep everything" vs. "User wants everything deleted"), do not let Engineering pick an extreme. **Segment by purpose and data type, verify bases, and approve decisions**, then let Engineering execute within exact scope.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why dangerous | Remediation |
 | --- | --- | --- |
-| Xóa một row \`users\` rồi báo hoàn tất | Dữ liệu còn ở warehouse, log, vendor, backup | Discovery, propagation và verification theo hệ thống |
-| Đóng tài khoản thay cho xóa | Khóa đăng nhập không làm dữ liệu biến mất | Phân biệt account state và erasure scope |
-| Coi quyền xóa là tuyệt đối | Có thể vi phạm nghĩa vụ giữ/bảo vệ quyền khác | Review điều kiện và ngoại lệ theo luật áp dụng |
-| Viện dẫn luật chung để giữ tất cả | Gây giữ vượt mục đích, quyền bị từ chối sai | Ghi điều khoản, trường, thời hạn và mục đích cụ thể |
-| Chỉ kiểm tra email để xác minh | Kẻ khác có thể giả mạo/chiếm quyền | Xác minh tương xứng, thẩm quyền và chống lạm dụng |
-| Không xét người không có tài khoản | Bỏ sót người nhận hàng, người được nhắc | Kênh DSAR và data locator riêng |
-| Xóa chung dữ liệu của nhiều người | Ảnh hưởng quyền và giao dịch của bên thứ ba | Đánh giá relation, phạm vi và ngoại lệ |
-| Không dừng consumer hoặc job | Dữ liệu vừa xóa được tạo lại | Kiểm soát pipeline, queue, version/tombstone đúng mục đích |
-| Đánh dấu completed lúc gửi message | Bên nhận có thể chưa xử lý hoặc đã lỗi | Trạng thái per-system, retry, verify |
-| Coi băm email là đã ẩn danh | Có thể đối chiếu lại hoặc còn khóa ánh xạ | Đánh giá rủi ro tái nhận diện thực tế |
-| Không xét feature store/AI | Dữ liệu suy luận vẫn liên quan đến người | Lineage và review dữ liệu dẫn xuất |
-| Phục hồi backup mà không áp dụng lại lệnh xóa | Dữ liệu xuất hiện trở lại trái phạm vi | Restore guard và ledger tối thiểu |
-| Ghi toàn bộ dữ liệu yêu cầu vào audit | Tạo kho dữ liệu cá nhân mới | Audit metadata, phân quyền và retention |
-| Không thông tin khi không thể xóa | Chủ thể không biết phạm vi quyền được xử lý | Phản hồi nêu căn cứ và giới hạn đúng luật |
-| Tự áp thời hạn GDPR cho Việt Nam | Có thể sai quy định và tính deadline | Cấu hình theo jurisdiction/loại yêu cầu/luật hiện hành |
+| Deleting one `users` row and reporting done | Data remains in warehouse, logs, vendors, backups | Discovery, propagation, and per-system verification |
+| Closing account instead of deleting | Locking login does not erase data | Separate account state and erasure scope |
+| Treating right to erasure as absolute | May violate retention duties or others' rights | Review conditions and exceptions under applicable law |
+| Citing broad laws to keep everything | Causes over-retention, wrongful denial of rights | Cite specific clauses, fields, durations, and purposes |
+| Verifying via email alone | Others may impersonate or hijack | Proportionate verification, authority checks, anti-abuse |
+| Ignoring non-account holders | Misses delivery recipients, mentioned people | Dedicated DSAR intake and data locator |
+| Blindly deleting multi-person data | Harms third-party rights and transactions | Evaluate relationships, scope, and exceptions |
+| Not stopping consumers or jobs | Freshly deleted data gets recreated | Control pipelines, queues, purpose-scoped versions/tombstones |
+| Marking completed when sending message | Recipient may not have processed or failed | Per-system states, retries, verification |
+| Treating hashed emails as anonymous | May be cross-referenced or retain mapping keys | Assess real re-identification risk |
+| Ignoring feature stores / AI | Inferred data still relates to individuals | Lineage and derived data review |
+| Restoring backups without reapplying deletions | Out-of-scope data reappears | Restore guards and minimal ledger |
+| Logging full request data in audits | Creates a new personal data store | Audit metadata, permissions, and retention |
+| Not informing when unable to delete | Subject unaware of rights scope handled | Response citing valid reasons and limits per law |
+| Applying GDPR deadlines blindly to Vietnam | May breach regulations and deadline calculations | Configure by jurisdiction/request type/effective law |
 
-## 21. Bài tập tình huống có hướng dẫn
+## 21. Guided Case Studies
 
-### Bài tập A — Xóa tài khoản giao đồ ăn
+### Exercise A — Deleting a Food Delivery Account
 
-Người dùng An ngừng sử dụng ứng dụng và yêu cầu xóa: hồ sơ tài khoản, địa chỉ, lịch sử đặt món, nội dung support, dữ liệu quảng cáo và thông tin chứng từ. Dữ liệu ở ứng dụng, CRM, nhà cung cấp giao vận, analytics, hệ thống gửi tin, kho backup và file CSV.
+User An stops using the app and requests deletion of: account profile, addresses, order history, support content, ad data, and invoice details. Data sits in the app, CRM, logistics provider, analytics, messaging system, backups, and CSV files.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Lập ma trận \`dataset – purpose – owner – decision – nơi lưu – bước xác minh\`.
-2. Phân biệt phần phục vụ marketing với chứng từ có thể cần giữ theo nghĩa vụ riêng.
-3. Thiết kế ba thao tác chống dữ liệu tái sinh khi job ban đêm còn trong queue.
-4. Đề xuất quy trình yêu cầu xóa đến nhà cung cấp và phản hồi khi vendor chưa hoàn thành.
-5. Viết hai test case cho cache và backup restore.
+1. Build a `dataset – purpose – owner – decision – storage location – verification step` matrix.
+2. Distinguish marketing parts from documents that may need retention under separate obligations.
+3. Design three controls preventing data regeneration when nightly jobs remain queued.
+4. Propose a vendor deletion request workflow and how to respond while a vendor is still pending.
+5. Write two test cases for caches and backup restores.
 
-**Gợi ý:** Không xóa mù mọi bản ghi giao dịch; chỉ giữ khi có căn cứ và giới hạn, còn dữ liệu khác cần xem xóa/hạn chế tương ứng. Có \`case_id\`, kiểm tra từng hệ thống và giữ bằng chứng tối thiểu.
+**Hint:** Do not blindly delete every transaction record; retain only with basis and limits, while assessing deletion/restriction for other data. Track `case_id`, verify per system, and retain minimal evidence.
 
-### Bài tập B — Người nhận hàng không có tài khoản
+### Exercise B — Delivery Recipient Without an Account
 
-Người nhận Bình phát hiện số điện thoại của mình ở một đơn do người khác đặt. Bình yêu cầu xóa số điện thoại sau khi giao thành công, nhưng Support nói chỉ chủ tài khoản mua hàng mới được gửi yêu cầu.
+Recipient Bình discovers their phone number on an order placed by someone else. Bình requests deleting the phone number after successful delivery, but Support claims only the purchasing account owner can submit requests.
 
-**Yêu cầu:** Xác định các chủ thể liên quan, kênh tiếp nhận, xác minh tương xứng và những hệ thống phải tìm; phân biệt dữ liệu của Bình với dữ liệu riêng của người mua; viết một phản hồi không tiết lộ đơn hàng ngoài phạm vi.
+**Tasks:** Identify concerned subjects, intake channels, proportionate verification, and systems to search; distinguish Bình's data from the buyer's private data; draft a response not disclosing out-of-scope order details.
 
-**Gợi ý:** Người không có tài khoản vẫn có thể là chủ thể dữ liệu. Cần quy trình tìm theo quan hệ người nhận, đánh giá điều kiện xóa, nghĩa vụ giữ và quyền của bên khác; không bắt Bình phải đăng nhập tài khoản người mua.
+**Hint:** Individuals without accounts can still be data subjects. Provide a workflow searching by recipient relationship, assessing deletion conditions, retention obligations, and others' rights; do not force Bình to log into the buyer's account.
 
-### Bài tập C — Tài khoản bị xóa nhưng quảng cáo vẫn chạy
+### Exercise C — Account Deleted Yet Ads Keep Running
 
-Một nền tảng học tập đã xóa \`users\` và đổi màn hình thành “Tài khoản của bạn đã được xóa”. Nhưng một job ETL vẫn lấy dữ liệu từ bảng sự kiện cũ, tạo lại profile cá nhân hóa và gửi sang nhà quảng cáo.
+A learning platform deleted `users` and updated the UI to "Your account has been deleted." However, an ETL job still pulls from legacy event tables, rebuilds personalization profiles, and sends them to ad providers.
 
-**Yêu cầu:** Vẽ lineage, xác định luồng tái sinh, đề xuất điều kiện chặn consumer, cách xử lý dữ liệu đã chuyển, ca kiểm thử âm tính và nguyên tắc thông báo kết quả.
+**Tasks:** Draw lineage, identify the regeneration flow, propose consumer blocking conditions, handle already-transferred data, write negative test cases, and outline response principles.
 
-**Gợi ý:** Không chỉ xóa nguồn hiển thị; phải chặn tác vụ không còn được phép, xác minh dữ liệu dẫn xuất, bên nhận và kiểm tra sau sửa. Không tuyên bố đã xóa hoàn tất khi chưa đủ bằng chứng.
+**Hint:** Do not delete only display sources; block impermissible jobs, verify derived data and recipients, and test post-fix. Do not claim deletion is complete without evidence.
 
-### Bài tập D — Hệ thống AI đã dùng dữ liệu hỗ trợ
+### Exercise D — AI System Used Support Data
 
-Một nhà cung cấp AI hỗ trợ tóm tắt ticket có dữ liệu khách hàng và người được nhắc đến. Sau khi một khách yêu cầu xóa, ứng dụng xóa ticket gốc nhưng không biết bản sao, embeddings và các bản ghi vendor có còn hay không.
+An AI provider helps summarize tickets containing customer data and mentioned individuals. After a customer requests erasure, the app deletes the source ticket without knowing whether copies, embeddings, and vendor logs persist.
 
-**Yêu cầu:** Tạo danh sách câu hỏi cần gửi vendor, phân tích khả năng định vị dữ liệu dẫn xuất, điều kiện pháp lý cần review và những phần không thể khẳng định nếu thiếu bằng chứng.
+**Tasks:** Create a vendor questionnaire, analyze derived-data locatability, legal conditions to review, and claims that cannot be made without evidence.
 
-**Gợi ý:** Truy theo nguồn–model/feature–output–vendor; phân biệt xóa dữ liệu truy vấn được với đánh giá dữ liệu trong mô hình; không hứa “mô hình đã quên” khi chưa được kiểm chứng.
+**Hint:** Trace source–model/feature–output–vendor; distinguish deleting queryable data from evaluating data inside models; do not promise "the model has forgotten" if unverified.
 
-### Bài tập E — Đánh giá thời hạn theo quốc gia
+### Exercise E — Country-Specific Deadline Assessment
 
-Hệ thống có khách ở Việt Nam và EU. Công cụ quản lý yêu cầu chỉ dùng một SLA “30 ngày cho tất cả” và đánh dấu \`done\` khi chuyển yêu cầu cho bộ phận kỹ thuật.
+A system serves customers in Vietnam and the EU. Its request tool enforces a single "30 days for all" SLA and marks `done` once routed to engineering.
 
-**Yêu cầu:** Viết logic cấu hình deadline theo chế độ pháp lý, loại yêu cầu, tính hợp lệ và bên thứ ba; nêu sự khác nhau giữa tiếp nhận, phản hồi, thực thi và xác minh; xác định cách xử lý gia hạn có căn cứ.
+**Tasks:** Write deadline configuration logic by legal regime, request type, validity, and third parties; distinguish intake, initial response, execution, and verification; define grounded extension handling.
 
-**Gợi ý:** Không lấy số ngày chung thay văn bản. Cần tham chiếu GDPR Điều 12/17 và Luật 91/2025, Nghị định 356/2025 trong trường hợp áp dụng; hệ thống phải có lịch, owner và phản hồi theo thực tế.
+**Hint:** Do not use a generic day count instead of legal texts. Reference GDPR Articles 12/17 and Law 91/2025, Decree 356/2025 where applicable; systems need calendars, owners, and truthful responses.
 
-## 22. Checklist trước khi phát hành chức năng “Xóa dữ liệu của tôi”
+## 22. Pre-Release Checklist for "Delete My Data" Feature
 
-- [ ] Có cổng yêu cầu dễ tìm và tiếp nhận được người không có tài khoản khi phù hợp.
-- [ ] Phương thức xác minh chủ thể/người đại diện tương xứng, không thu giấy tờ vượt nhu cầu.
-- [ ] Hệ thống phân biệt xóa dữ liệu, đóng tài khoản, rút đồng ý và hạn chế xử lý.
-- [ ] Có quy tắc phạm vi theo purpose/dataset/loại dữ liệu, không dùng cờ xóa chung.
-- [ ] Legal/Privacy xác minh điều kiện, ngoại lệ, nghĩa vụ giữ và thời hạn theo chế độ áp dụng.
-- [ ] Có data inventory/map/lineage đủ để tìm bản ghi, bản sao, dữ liệu dẫn xuất và nhà cung cấp.
-- [ ] Có cơ chế bảo vệ dữ liệu của người khác trong bản ghi nhiều chủ thể.
-- [ ] Đã thiết kế chặn tác vụ tạo lại dữ liệu trái phạm vi sau xóa.
-- [ ] Có orchestration, idempotency, retry, dead-letter và giám sát lỗi theo hệ thống.
-- [ ] Có phương án xử lý cache, search index, warehouse, log, file export và nhà cung cấp.
-- [ ] Backup có retention, kiểm soát khôi phục và biện pháp chống tái kích hoạt dữ liệu đã xóa.
-- [ ] Không coi bút danh là ẩn danh nếu còn khả năng nhận diện hợp lý.
-- [ ] Dữ liệu AI/feature store/training được đánh giá riêng về tính liên quan và cách xử lý.
-- [ ] Có deadline tiếp nhận/phản hồi/thực thi/gia hạn phù hợp theo luật và thủ tục.
-- [ ] \`COMPLETED\` chỉ khi đã có bằng chứng đạt phạm vi được duyệt; không gộp lỗi vào thành công.
-- [ ] Phản hồi phân biệt đã xóa, giữ hợp lệ, chưa thực hiện và kênh hỗ trợ.
-- [ ] Audit trail chỉ giữ metadata cần thiết, có phân quyền và chính sách lưu.
-- [ ] Có test giả mạo, dữ liệu nhiều chủ thể, lỗi vendor, retry, job cũ và backup restore.
+- [ ] Easy-to-find request portal accepting non-account holders where appropriate.
+- [ ] Proportionate subject/representative verification without over-collecting documents.
+- [ ] System distinguishes data erasure, account closure, consent withdrawal, and processing restriction.
+- [ ] Scope rules structured by purpose/dataset/data type, not a global delete flag.
+- [ ] Legal/Privacy verifies conditions, exceptions, retention obligations, and deadlines per applicable regime.
+- [ ] Data inventory/map/lineage sufficient to locate records, copies, derived data, and vendors.
+- [ ] Mechanisms protect others' data inside multi-subject records.
+- [ ] Designed blocks against jobs recreating out-of-scope data post-deletion.
+- [ ] Orchestration, idempotency, retries, dead-lettering, and per-system error monitoring in place.
+- [ ] Handling plans cover caches, search indices, warehouses, logs, exports, and vendors.
+- [ ] Backups enforce retention, restore controls, and safeguards against reactivating deleted data.
+- [ ] Pseudonymized data not treated as anonymous if reasonable re-identification remains.
+- [ ] AI/feature store/training data separately assessed for relevance and handling.
+- [ ] Intake/response/execution/extension deadlines configured per law and procedure.
+- [ ] `COMPLETED` set only upon evidence meeting approved scope; errors never lumped into success.
+- [ ] Responses distinguish deleted, validly retained, pending parts, and support channels.
+- [ ] Audit trail keeps only necessary metadata with access controls and retention policy.
+- [ ] Tests cover impersonation, multi-subject data, vendor failures, retries, stale jobs, and backup restores.
 
-### Thước đo hoàn thành
+### Completion Yardstick
 
-Người review phải có thể lần theo:
+A reviewer must be able to trace:
 
-**Yêu cầu → danh tính/thẩm quyền → phạm vi và cơ sở pháp lý → data map → quyết định từng dataset → tác vụ xóa/hạn chế → bản sao/bên nhận → bằng chứng xác minh → phản hồi và thời hạn.**
+**Request → identity/authority → scope and legal basis → data map → per-dataset decision → delete/restrict tasks → copies/recipients → verification evidence → response and deadlines.**
 
-Nếu thiếu một mắt xích, cần ghi rõ **chưa xác minh**, người phụ trách và cách xử lý. Một chức năng xóa giao diện đẹp không tự chứng minh quyền xóa đã được thực hiện đúng.
+If any link is missing, mark **unverified**, assign an owner, and define remediation. A polished delete UI does not by itself prove the right to erasure was properly fulfilled.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Vì sao xóa row tài khoản chưa đủ để kết luận toàn bộ dữ liệu đã bị xóa?
-2. Xóa dữ liệu, ẩn danh, bút danh và đóng tài khoản khác nhau ở đâu?
-3. GDPR Điều 17 có quyền xóa trong những tình huống nào, và vì sao có ngoại lệ?
-4. Điều 14 Luật 91/2025/QH15 liên quan thế nào đến trường hợp xóa theo yêu cầu và xóa khi hết mục đích?
-5. Vì sao thời hạn theo Nghị định 356/2025 không thể mặc nhiên áp dụng cho tất cả yêu cầu tại EU?
-6. Người không có tài khoản có thể gửi yêu cầu xóa thông tin của mình không?
-7. Khi dữ liệu của hai chủ thể ở cùng ticket, cần cân nhắc những quyền/lợi ích gì?
-8. Legal hold hợp lệ khác với lý do “đội kỹ thuật chưa xóa được” thế nào?
-9. Vì sao phải chặn event/consumer sau khi xử lý xóa?
-10. Khi backup restore làm dữ liệu xuất hiện lại, cần có biện pháp gì?
-11. Xóa bản ghi ở nhà cung cấp có thể được xác minh qua những thông tin nào?
-12. Vì sao \`delete_requested\` không phải \`delete_completed\`?
-13. Có thể khẳng định trọng số mô hình AI không còn chứa dữ liệu cá nhân chỉ vì đã xóa dataset đầu vào không?
-14. Những trường metadata nào đủ để chứng minh việc xóa mà không lưu thêm bản sao dữ liệu thô?
+1. Why is deleting an account row insufficient to conclude all data was deleted?
+2. How do erasure, anonymization, pseudonymization, and account closure differ?
+3. Under what situations does GDPR Article 17 grant erasure, and why do exceptions exist?
+4. How does Article 14 of Law 91/2025/QH15 relate to erasure upon request vs. erasure upon end of purpose?
+5. Why can't deadlines under Decree 356/2025 be applied by default to all EU requests?
+6. Can individuals without an account submit requests to delete their information?
+7. When two subjects' data coexists in one ticket, what rights/interests must be weighed?
+8. How does a valid legal hold differ from "engineering hasn't deleted it yet"?
+9. Why must events/consumers be blocked after processing deletion?
+10. When a backup restore brings data back, what safeguards are required?
+11. Through what evidence can record deletion at a vendor be verified?
+12. Why is `delete_requested` not `delete_completed`?
+13. Can you claim AI model weights no longer hold personal data merely because input datasets were deleted?
+14. Which metadata fields suffice to prove deletion without storing extra raw data copies?
 
-**Gợi ý trả lời:** Một cá nhân có thể liên quan đến nhiều dataset và bên nhận; các thao tác xóa/ẩn danh/bút danh có hệ quả khác nhau. Quyền xóa được đánh giá theo điều kiện, ngoại lệ và thời hạn từng khung pháp lý. Người không có tài khoản vẫn cần kênh tiếp nhận nếu dữ liệu liên quan đến họ. Xóa đúng đòi data map, quyết định theo dataset, kiểm tra vendor/backup, chống tái sinh và bằng chứng hoàn tất; mô hình AI cần đánh giá kỹ thuật/pháp lý riêng.
+**Suggested answers:** One individual may span multiple datasets and recipients; deletion/anonymization/pseudonymization carry distinct consequences. Erasure is assessed by conditions, exceptions, and deadlines per legal framework. Non-account holders still need intake channels if data relates to them. Proper deletion requires data maps, per-dataset decisions, vendor/backup checks, anti-regeneration, and completion evidence; AI models need dedicated technical/legal assessment.
 
-## 24. Tài liệu tham khảo
+## 24. References
 
-1. **Việt Nam — Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15**, ban hành 26/06/2025, hiệu lực 01/01/2026. Đọc đặc biệt Điều 4 (quyền chủ thể), Điều 10 (rút lại đồng ý/hạn chế), **Điều 14 (xóa, hủy, khử nhận dạng)**, Điều 19 (trường hợp không cần đồng ý) và các điều ngành nghề có liên quan: [Công báo Chính phủ](https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578.htm).
-2. **Việt Nam — Nghị định 356/2025/NĐ-CP**, ban hành 31/12/2025, hiệu lực 01/01/2026. Tham khảo **Điều 5 khoản 4** về trình tự và thời hạn xử lý yêu cầu xóa: [Cổng văn bản Chính phủ](https://vanban.chinhphu.vn/?classid=1&docid=216387&pageid=27160).
-3. **EU — Regulation (EU) 2016/679 (GDPR)**, đặc biệt Điều 12, **Điều 17**, Điều 19 và các điều về điều kiện xử lý và quyền: [EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
+1. **Vietnam — Law on Personal Data Protection No. 91/2025/QH15**, issued 26/06/2025, effective 01/01/2026. Pay special attention to Article 4 (subject rights), Article 10 (consent withdrawal/restriction), **Article 14 (deletion, destruction, de-identification)**, Article 19 (cases not requiring consent), and relevant sector provisions: [Government Official Gazette](https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578.htm).
+2. **Vietnam — Decree 356/2025/NĐ-CP**, issued 31/12/2025, effective 01/01/2026. See **Article 5(4)** on procedures and deadlines for handling erasure requests: [Government Documents Portal](https://vanban.chinhphu.vn/?classid=1&docid=216387&pageid=27160).
+3. **EU — Regulation (EU) 2016/679 (GDPR)**, especially Article 12, **Article 17**, Article 19, and provisions on processing conditions and rights: [EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
 
-Khi áp dụng trong sản phẩm thật, kiểm tra **bản văn có hiệu lực tại ngày xử lý**, quy định chuyên ngành, điều khoản chuyển tiếp/sửa đổi, trách nhiệm theo vai trò và quy tắc tính thời hạn. Bài không thay thế ý kiến tư vấn pháp lý trong vụ việc cụ thể.
+When applying to real products, verify **the legislation in force on the handling date**, sector regulations, transitional/amending clauses, role-based duties, and deadline calculation rules. This lesson does not replace legal advice in specific cases.
 
-## 25. Ghi nhớ và áp dụng
+## 25. Key Takeaways and Application
 
-**Quyền xóa dữ liệu là một quy trình xác định phạm vi, ra quyết định có căn cứ, thực thi kỹ thuật và xác minh kết quả — không chỉ là nút “Delete account”.** Xóa an toàn còn đòi giới hạn những dữ liệu cần giữ hợp lệ, bảo vệ dữ liệu của người khác, ngăn bản ghi tái sinh từ job cũ hoặc backup, theo dõi việc xử lý ở nhà cung cấp và phản hồi trung thực cho chủ thể.
+**The right to erasure is a workflow of scoping, grounded decision-making, technical execution, and outcome verification — not just a "Delete account" button.** Safe deletion also demands constraining validly retained data, protecting others' data, preventing record regeneration from stale jobs or backups, tracking vendor execution, and responding truthfully to the subject.
 
-Trong dự án tiếp theo, hãy chọn **một người dùng giả lập**, lập bản đồ ít nhất **năm nơi dữ liệu của họ có thể tồn tại**, xác định trường hợp nào được xóa/giữ theo điều kiện đã xác minh, xây một luồng xóa idempotent và thực hiện test **backup restore** hoặc **job chạy muộn**. Khi mỗi quyết định đều có chủ sở hữu, mỗi tác vụ có kết quả kiểm chứng và người yêu cầu nhận được phản hồi đúng thực tế, tổ chức đã biến quyền xóa thành một năng lực vận hành của *Privacy by Design*.
+In your next project, pick **one simulated user**, map at least **five places their data may exist**, decide which cases are deleted/retained under verified conditions, build an idempotent deletion flow, and test **backup restore** or **late-arriving jobs**. When every decision has an owner, every task yields verifiable results, and requesters receive truthful responses, the organization has turned the right to erasure into an operational capability of *Privacy by Design*.

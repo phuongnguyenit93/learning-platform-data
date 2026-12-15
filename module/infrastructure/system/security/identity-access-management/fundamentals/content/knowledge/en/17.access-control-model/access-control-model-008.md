@@ -1,10 +1,10 @@
 # Field-level access
 
-## 1. Field-level access bảo vệ điều gì?
+## 1. What does field-level access protect?
 
-**Field-level access** là kiểm soát quyền truy cập ở mức từng trường dữ liệu của một tài nguyên. Người được phép truy cập một hồ sơ chưa chắc được đọc hoặc sửa mọi thuộc tính trong hồ sơ đó.
+**Field-level access** controls access at the granularity of individual data fields within a resource. Being permitted to access a record does not guarantee permission to read or modify every attribute in that record.
 
-Ví dụ, hồ sơ nhân viên có thể chứa:
+For example, an employee record might contain:
 
 ```json
 {
@@ -12,67 +12,67 @@ Ví dụ, hồ sơ nhân viên có thể chứa:
   "displayName": "Lan",
   "department": "Platform",
   "workEmail": "lan@example.test",
-  "homeAddress": "Địa chỉ minh họa",
+  "homeAddress": "Illustrative address",
   "salary": 30000000,
-  "managerNotes": "Ghi chú nội bộ minh họa",
+  "managerNotes": "Illustrative internal notes",
   "tenantId": "acme",
   "managerId": "E-020"
 }
 ```
 
-Toàn bộ giá trị trong bài là dữ liệu giả định. Đồng nghiệp có thể cần tên, phòng ban và email công việc. Lan cần xem thông tin cá nhân của mình. Người quản lý cần một số ghi chú về nhân viên trực tiếp. Bộ phận payroll cần dữ liệu lương trong phạm vi được giao.
+All values in this article are fictitious sample data. Colleagues may need name, department, and work email. Lan needs to view her personal details. Managers need notes about direct reports. Payroll staff need salary figures within their assigned scope.
 
-Nếu API chỉ kiểm tra “được xem hồ sơ E-104” rồi serialize toàn bộ object, những người này có thể nhận nhiều dữ liệu hơn quyền của họ.
+If an API checks only “allowed to view record E-104” and serializes the whole object, these callers can receive far more data than authorized.
 
-OWASP gọi nhóm lỗi liên quan là Broken Object Property Level Authorization: truy cập một đối tượng không đủ để kết luận được đọc hay thay đổi mọi property của đối tượng đó. Lỗi có thể xảy ra ở cả chiều trả dữ liệu và chiều nhận cập nhật. [Nguồn: OWASP API Security Top 10 — API3:2023](https://owasp.org/API-Security/editions/2023/en/0xa3-broken-object-property-level-authorization/).
+OWASP classifies this family of flaws as Broken Object Property Level Authorization: access to an object does not justify reading or modifying every property of that object. Flaws occur on both data return paths and update paths. [Source: OWASP API Security Top 10 — API3:2023](https://owasp.org/API-Security/editions/2023/en/0xa3-broken-object-property-level-authorization/).
 
-Trong IAM, field-level access là một mức phân quyền chi tiết. Nó cần kết hợp danh tính, hành động, tài nguyên, quan hệ và ngữ cảnh phù hợp với nghiệp vụ.
+In IAM, field-level access is a fine-grained authorization tier. It must combine identity, action, resource, relationships, and context aligned with business rules.
 
-## 2. Phân biệt quyền chức năng, quyền đối tượng và quyền trường
+## 2. Distinguishing function, object, and field access
 
-| Mức kiểm soát | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| Function-level | Có được dùng chức năng này không? | Có được gọi API quản lý nhân viên? |
-| Object-level hoặc row-level | Có được truy cập đối tượng cụ thể không? | Có được xem hồ sơ E-104 thuộc Acme? |
-| Field-level hoặc property-level | Được đọc hoặc ghi phần nào của đối tượng? | Có được đọc salary hoặc sửa managerId? |
+| Control level | Question | Example |
+|---|---|---|
+| Function-level | May the caller use this feature? | May they call the employee management API? |
+| Object-level or row-level | May the caller access this specific object? | May they view record `E-104` in Acme? |
+| Field-level or property-level | Which parts of the object may they read or write? | May they read `salary` or modify `managerId`? |
 
-Các mức kiểm soát bổ sung cho nhau.
+These layers complement one another.
 
-Một người có quyền đọc trường salary trong phạm vi payroll vẫn không được đọc salary của tenant khác nếu không có quyền trên đối tượng tương ứng. Ngược lại, có quyền xem một hồ sơ trong danh bạ không tự cho phép đọc salary.
+Someone authorized to read `salary` for payroll still cannot read `salary` in another tenant without access to that object. Conversely, viewing a directory entry does not grant permission to read `salary`.
 
-Một biểu thức khái niệm:
+A conceptual expression:
 
 ```text
 allow_read_field(subject, object, field, context)
-    = được truy cập object trong phạm vi phù hợp
-      AND được đọc field theo chính sách
-      AND thỏa các điều kiện bắt buộc
+    = permitted to access object within valid scope
+      AND permitted to read field per policy
+      AND satisfies mandatory conditions
 ```
 
-Với ghi:
+For writes:
 
 ```text
 allow_write_field(subject, object, field, proposed_value, context)
-    = được thực hiện loại cập nhật trên object
-      AND được thay đổi field
-      AND được thực hiện chuyển trạng thái tương ứng
-      AND dữ liệu hợp lệ
+    = permitted to perform update kind on object
+      AND permitted to modify field
+      AND permitted to perform corresponding state transition
+      AND proposed value is valid
 ```
 
-Quyền truy cập và tính hợp lệ của giá trị là hai điều kiện khác nhau. Một mức lương đúng kiểu số và nằm trong khoảng hợp lệ vẫn không được chấp nhận nếu người gửi không có quyền điều chỉnh lương.
+Access rights and value validity are distinct conditions. A numeric salary within valid bounds must still be rejected if the sender lacks authority to adjust compensation.
 
-## 3. Quyền đọc và quyền ghi cần được mô hình hóa riêng
+## 3. Read and write permissions must be modeled separately
 
-Một trường có thể:
+A field may be:
 
-- Được đọc nhưng không được sửa.
-- Được ghi qua một nghiệp vụ đặc biệt nhưng không được đọc lại nguyên giá trị.
-- Được đọc ở dạng rút gọn nhưng chỉ một nhóm được xem đầy đủ.
-- Không được xuất hiện trong API thông thường.
+- Readable but not editable.
+- Writable through a specialized business workflow without being readable verbatim afterward.
+- Readable in redacted form while only a specific group views the full value.
+- Excluded from ordinary APIs altogether.
 
-Ví dụ, Lan có thể xem salary của mình nhưng không được tự tăng salary. Người quản lý có thể sửa managerNotes của nhân viên trực tiếp nhưng không được đọc salary nếu chính sách tổ chức không cấp quyền đó.
+For example, Lan can view her own `salary` but cannot give herself a raise. A manager can edit `managerNotes` for a direct report without necessarily reading `salary` if company policy restricts it.
 
-Không nên dùng một cờ `accessible=true` chung cho cả hai chiều. Hệ thống có thể cần các quyền:
+Do not use a single shared `accessible=true` flag for both directions. A system may need distinct permissions:
 
 ```text
 employee.read_field.salary
@@ -82,86 +82,86 @@ employee.write_field.manager_notes
 employee.change_reporting_line
 ```
 
-Đây là tên quyền minh họa, không phải chuẩn bắt buộc. Chọn một hành động nghiệp vụ như `update_compensation` thường rõ hơn cho thao tác cần phê duyệt hoặc kiểm soát bổ sung, thay vì cho phép ghi một cột bất kỳ qua API hồ sơ chung.
+These are illustrative names, not mandatory conventions. Choosing a domain action like `update_compensation` is often clearer for operations needing approval or extra controls than letting a generic profile API mutate raw columns.
 
-Quyền ghi một field cũng không tự bao gồm quyền thay đổi những field khác có quan hệ. Sửa `displayName` không cho phép sửa `tenantId`, `managerId` hoặc những thuộc tính quyết định phân quyền.
+Permission to write one field does not implicitly allow altering related fields. Editing `displayName` does not allow modifying `tenantId`, `managerId`, or attributes governing authorization.
 
-## 4. Ví dụ chính sách cho hồ sơ nhân viên
+## 4. Example policy for employee profiles
 
-### 4.1. Giả định nghiệp vụ
+### 4.1. Business assumptions
 
-Ta xét ứng dụng nhân sự của Acme với các phạm vi:
+Consider an Acme HR application with these scopes:
 
-- **Bản thân**: người dùng truy cập đúng hồ sơ gắn với danh tính mình.
-- **Quản lý trực tiếp**: quan hệ quản lý hiện hành với nhân viên.
-- **Payroll được phân công**: người có quyền payroll trên tập nhân viên được giao.
-- **Đồng nghiệp**: chỉ có quyền danh bạ trong phạm vi tổ chức cho phép.
+- **Self**: user accessing the exact record bound to their own identity.
+- **Direct manager**: active reporting relationship to the employee.
+- **Assigned payroll**: user holding payroll rights over an assigned set of employees.
+- **Colleague**: directory access only within organization-permitted bounds.
 
-Giả định mọi tài khoản đang hoạt động và các kiểm tra tenant, phạm vi đối tượng đã đạt. Bảng dưới chỉ mô tả quyền trường trong những điều kiện đó.
+Assume all accounts are active and tenant and object-scope checks pass. The table below describes field access strictly under those conditions.
 
-### 4.2. Quyền đọc
+### 4.2. Read permissions
 
-| Trường | Bản thân | Quản lý trực tiếp | Payroll được phân công | Đồng nghiệp |
-| --- | --- | --- | --- | --- |
-| id, displayName, department, workEmail | Có | Có | Có | Có |
-| homeAddress | Có | Không | Không | Không |
-| salary | Có | Không | Có | Không |
-| managerNotes | Không | Có | Không | Không |
+| Field | Self | Direct manager | Assigned payroll | Colleague |
+|---|---|---|---|---|
+| `id`, `displayName`, `department`, `workEmail` | Yes | Yes | Yes | Yes |
+| `homeAddress` | Yes | No | No | No |
+| `salary` | Yes | No | Yes | No |
+| `managerNotes` | No | Yes | No | No |
 
-Việc payroll không được đọc homeAddress trong ví dụ là một lựa chọn nghiệp vụ. Một hệ thống khác có thể cần địa chỉ cho công việc thuế, nhưng phải cấp quyền theo nhu cầu đó, không tự suy ra từ nhãn payroll.
+Denying `homeAddress` to payroll in this example is a business choice. Another system might need addresses for tax filings, in which case grant access per that requirement rather than inferring it from the word “payroll”.
 
-Một người có nhiều quan hệ hoặc role cần được đánh giá theo quy tắc kết hợp được thiết kế. Ví dụ, một payroll user đọc hồ sơ của chính mình có thể xem homeAddress qua quan hệ bản thân, dù nhánh payroll không cấp trường đó.
+A user with multiple relationships or roles must be evaluated under designed combination rules. For instance, a payroll user viewing their own profile can see `homeAddress` via the self relationship even though the payroll branch does not grant it.
 
-### 4.3. Quyền ghi
+### 4.3. Write permissions
 
-| Thao tác hoặc trường | Người được phép theo ví dụ |
-| --- | --- |
-| Đổi displayName qua luồng hồ sơ cá nhân | Bản thân |
-| Đổi homeAddress qua luồng hồ sơ cá nhân | Bản thân |
-| Sửa managerNotes | Quản lý trực tiếp của nhân viên tương ứng |
-| Điều chỉnh salary | Payroll được phân công, qua nghiệp vụ điều chỉnh lương |
-| Đổi department hoặc managerId | Quy trình quản trị nhân sự riêng, ngoài API hồ sơ cá nhân |
-| Đổi id hoặc tenantId | Không cho cập nhật qua những API đang xét |
+| Operation or field | Authorized actor in example |
+|---|---|
+| Update `displayName` via self-profile flow | Self |
+| Update `homeAddress` via self-profile flow | Self |
+| Edit `managerNotes` | Employee’s direct manager |
+| Adjust `salary` | Assigned payroll, via compensation-adjustment workflow |
+| Change `department` or `managerId` | Dedicated HR admin workflow, outside self-profile API |
+| Change `id` or `tenantId` | Disallowed across all APIs under consideration |
 
-Quy trình điều chỉnh lương còn có ràng buộc tách nhiệm vụ: người có quyền payroll không được tự điều chỉnh lương của mình trong ví dụ này. Quyền role được cấp chưa làm mất điều kiện hạn chế đó.
+The salary-adjustment workflow also enforces separation of duties: a payroll user cannot adjust their own salary in this example. Holding the role does not remove that constraint.
 
-Những ràng buộc bắt buộc như tenant hoặc tách nhiệm vụ không nên bị một nhánh allow rộng vô tình bỏ qua. Cần định nghĩa thứ tự và cách kết hợp chính sách rõ ràng.
+Mandatory invariants like tenant boundaries or separation of duties must never be bypassed accidentally by an overly broad allow branch. Define evaluation order and policy combination explicitly.
 
-### 4.4. Kết hợp RBAC, ABAC và ReBAC
+### 4.4. Combining RBAC, ABAC, and ReBAC
 
-Một quyết định có thể dựa trên nhiều loại dữ kiện:
+A decision may rely on multiple fact types:
 
 ```text
-Được đọc salary nếu:
-    người gọi là chính nhân viên
-    OR là payroll được phân công trong phạm vi phù hợp
+May read salary if:
+    caller is the employee themselves
+    OR is assigned payroll within valid scope
 
-Được sửa managerNotes nếu:
-    người gọi có quan hệ quản lý trực tiếp hiện hành
+May edit managerNotes if:
+    caller holds active direct-manager relationship
 
-Được điều chỉnh salary nếu:
-    có quyền payroll phù hợp
-    AND được phân công đối tượng
-    AND người gọi không phải chính nhân viên
-    AND quy trình điều chỉnh cho phép chuyển trạng thái này
+May adjust salary if:
+    holds matching payroll permission
+    AND is assigned to target employee
+    AND caller is not the employee themselves
+    AND adjustment workflow allows this transition
 ```
 
-Role thể hiện chức năng, quan hệ thể hiện người quản lý hoặc phạm vi phân công, còn thuộc tính và ngữ cảnh thể hiện điều kiện bổ sung. Field-level access là mức chi tiết của quyết định, không bắt buộc chỉ dùng một kiểu mô hình.
+Roles express capabilities, relationships express management or assignment scope, and attributes/context express additional constraints. Field-level access is a decision granularity, not a mandate to use one single model.
 
-## 5. Kiểm soát chiều đọc: chỉ dựng biểu diễn được phép trả
+## 5. Controlling reads: construct only the permitted representation
 
-### 5.1. Không trả domain entity nguyên vẹn
+### 5.1. Never return raw domain entities
 
-Một cách dễ gây lộ dữ liệu là:
+An approach prone to data leaks is:
 
 ```text
 requireCanReadEmployee(principal, employee)
 return serialize(employee)
 ```
 
-Dòng kiểm tra có thể chỉ cấp quyền danh bạ, trong khi entity còn chứa salary, homeAddress và managerNotes.
+That check might grant only directory access while the entity still holds `salary`, `homeAddress`, and `managerNotes`.
 
-Cách tiếp cận rõ ràng hơn là xây response từ những field được phép:
+A clearer approach builds the response strictly from permitted fields:
 
 ```text
 requireObjectAccess(principal, employee)
@@ -172,11 +172,11 @@ response = approvedProjection(employee, readableFields)
 return response
 ```
 
-Không nên chuyển toàn bộ entity xuống client rồi dùng JavaScript ẩn field. Dữ liệu đã tới trình duyệt vẫn có thể được xem qua công cụ phát triển hoặc một HTTP client khác.
+Never send the entire entity to the client and use JavaScript to hide fields. Data delivered to the browser remains visible in DevTools or another HTTP client.
 
-### 5.2. Ví dụ ánh xạ có kiểm soát
+### 5.2. Controlled mapping example
 
-Đoạn mã kiểu Java sau minh họa việc dựng response. Nó giả định đã kiểm tra object và những field danh bạ luôn được đọc trong luồng này:
+The Java-style snippet below illustrates building a response. It assumes object access was checked and directory fields are always readable in this flow:
 
 ```java
 Map<String, Object> response = new LinkedHashMap<>();
@@ -198,13 +198,13 @@ if (policy.canRead(principal, employee, EmployeeField.MANAGER_NOTES, context)) {
 }
 ```
 
-Đây là minh họa ý tưởng, không phải mã tích hợp sẵn vào repository. Các type và dịch vụ policy cần được hiện thực trong hệ thống thật.
+This illustrates the concept, not ready-to-drop-in repository code. Real types and policy services must be implemented in the production system.
 
-Điểm quan trọng là danh sách field đầu ra được chủ động xác định. Khi entity có thêm một cột nhạy cảm, cột đó không tự xuất hiện chỉ vì serializer phát hiện getter mới.
+The key point is that output fields are explicitly selected. When a sensitive column is added to the entity later, it will not appear accidentally just because a serializer discovers a new getter.
 
-### 5.3. DTO và projection hỗ trợ ranh giới dữ liệu
+### 5.3. DTOs and projections reinforce data boundaries
 
-Một DTO danh bạ có thể chỉ chứa:
+A directory DTO might include only:
 
 ```java
 record EmployeeDirectoryView(
@@ -215,17 +215,17 @@ record EmployeeDirectoryView(
 ) {}
 ```
 
-DTO làm rõ hợp đồng đầu ra, nhưng chưa tự chứng minh người gọi được xem đối tượng. Với các trường phụ thuộc quan hệ hoặc ngữ cảnh, vẫn cần policy trước khi tạo biểu diễn.
+A DTO clarifies the output contract, yet does not verify whether the caller may view the object. For fields governed by relationships or context, policies must still run before assembling the view.
 
-Projection ở tầng truy vấn giúp không lấy những cột không cần thiết. Tuy nhiên, truy vấn chọn ít cột và việc ra quyết định quyền là hai trách nhiệm khác nhau; một projection cố định chưa thay thế chính sách động.
+Query-level projections avoid fetching unneeded columns. However, selecting fewer columns and evaluating authorization are separate responsibilities; a static projection does not replace dynamic policies.
 
-## 6. Bỏ field, trả null và che một phần dữ liệu
+## 6. Omitting fields, returning null, and partial masking
 
-### 6.1. Bỏ field khỏi response
+### 6.1. Omit the field from the response
 
-Nếu người gọi không được đọc salary, API có thể không đưa field salary vào response. Cách này thể hiện rằng field không thuộc biểu diễn đang được cấp.
+If a caller cannot read `salary`, the API can omit `salary` from the response. This signals the field is absent from the granted representation.
 
-Ví dụ response danh bạ:
+Example directory response:
 
 ```json
 {
@@ -236,15 +236,15 @@ Ví dụ response danh bạ:
 }
 ```
 
-### 6.2. Trả null
+### 6.2. Returning null
 
-Một số hợp đồng API chọn trả `salary: null`. Khi đó cần quy định null mang nghĩa không có giá trị, bị ẩn hay cả hai.
+Some API contracts return `salary: null`. In that case, specify whether `null` means absent, hidden, or either.
 
-Nếu client phải phân biệt “chưa nhập” với “không được xem”, có thể cần một biểu diễn riêng. Nhưng metadata về việc field có dữ liệu cũng có thể nhạy cảm; không nên tự công bố `hasSalary=true` nếu chính sách không cho phép.
+If clients must distinguish “not entered” from “not authorized to view”, a dedicated representation may be needed. Even metadata indicating whether a field has a value can be sensitive; do not expose `hasSalary=true` unless policy permits it.
 
-### 6.3. Masking là một mức công bố dữ liệu
+### 6.3. Masking is a level of disclosure
 
-Trường tài khoản ngân hàng có thể không được trả nguyên giá trị, nhưng được công bố phần cuối:
+A bank account field might not be returned in full, yet disclose its trailing digits:
 
 ```json
 {
@@ -252,19 +252,19 @@ Trường tài khoản ngân hàng có thể không được trả nguyên giá 
 }
 ```
 
-Đây là quyền đọc một biểu diễn đã rút gọn, không phải quyền đọc full bankAccount. Cần bảo đảm giá trị đầy đủ không vẫn nằm trong field ẩn, response header, log hoặc object lồng bên cạnh.
+This grants permission to read a redacted representation, not full `bankAccount`. Ensure the full value does not remain in hidden fields, response headers, logs, or adjacent nested objects.
 
-Masking cũng không đồng nghĩa mã hóa hay ẩn danh. Bốn số cuối, độ dài hoặc tiền tố có thể là thông tin đáng bảo vệ tùy dữ liệu và bối cảnh.
+Masking is also not encryption or anonymization. Last four digits, length, or prefixes can still be sensitive depending on data and context.
 
-### 6.4. Yêu cầu chọn field không tạo quyền
+### 6.4. Requesting fields does not grant permission
 
-API có thể nhận:
+An API may accept:
 
 ```text
 GET /employees/E-104?fields=id,displayName,salary
 ```
 
-Tập field được trả phải nằm trong phạm vi được yêu cầu và được phép:
+Returned fields must lie within both requested and permitted sets:
 
 ```text
 returned_fields
@@ -273,86 +273,86 @@ returned_fields
       INTERSECT supported_response_fields
 ```
 
-Hợp đồng cũng có thể chọn từ chối request nếu yêu cầu chứa field không được phép, thay vì trả tập con. Cần chọn hành vi rõ ràng và nhất quán.
+A contract may also reject the request if disallowed fields are requested rather than returning a subset. Choose explicit, consistent behavior.
 
-Dù chọn cách nào, client yêu cầu salary không tự cấp cho client quyền đọc salary.
+Either way, requesting `salary` never grants the client permission to read `salary`.
 
-## 7. Kiểm soát chiều ghi và mass assignment
+## 7. Controlling writes and mass assignment
 
-### 7.1. Lỗi bind request vào entity
+### 7.1. Binding requests directly into entities
 
-Giả sử API hồ sơ cá nhân cho phép sửa displayName và homeAddress. Người dùng gửi:
+Suppose the profile API allows editing `displayName` and `homeAddress`. A user sends:
 
 ```json
 {
-  "displayName": "Lan mới",
-  "homeAddress": "Địa chỉ mới minh họa",
+  "displayName": "New Lan",
+  "homeAddress": "New illustrative address",
   "salary": 90000000,
   "tenantId": "other-tenant",
   "managerId": "E-999"
 }
 ```
 
-Nếu framework bind mọi field vào entity và backend gọi save, các thuộc tính nhạy cảm có thể bị thay đổi dù giao diện chưa từng hiển thị ô nhập tương ứng.
+If a framework binds every field onto the entity and the backend calls save, sensitive attributes can be overwritten even though the UI never rendered inputs for them.
 
-Đây là một dạng mass assignment. OWASP khuyến nghị dùng input DTO dành riêng và allowlist những thuộc tính có thể bind; các biện pháp đó vẫn phải đi cùng kiểm tra quyền trên đối tượng và hành động. [Nguồn: OWASP — Mass Assignment Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html).
+This is a form of mass assignment. OWASP recommends dedicated input DTOs and allowlisting bindable properties; those measures must still accompany object- and action-level authorization checks. [Source: OWASP — Mass Assignment Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html).
 
-### 7.2. Allowlist tốt hơn việc chỉ loại vài field đã biết
+### 7.2. Allowlists beat excluding a few known fields
 
-Nếu input cho phép mọi field trừ salary và tenantId, một field mới như `isPrivileged` có thể trở nên sửa được khi entity được mở rộng.
+If input allows everything except `salary` and `tenantId`, a newly added field like `isPrivileged` becomes writable as soon as the entity grows.
 
-Một hợp đồng cập nhật tên có thể chỉ nhận:
+A name-update contract can accept strictly:
 
 ```java
 record ChangeDisplayNameCommand(String displayName) {}
 ```
 
-Hợp đồng này không có managerId hoặc salary. Backend vẫn phải kiểm tra người gọi có được đổi displayName của đúng hồ sơ hay không.
+This contract contains neither `managerId` nor `salary`. The backend still must verify whether the caller is authorized to change `displayName` on that exact profile.
 
-Không nên dùng cùng một DTO đọc đầy đủ làm DTO cập nhật. Danh sách field được đọc và được ghi thường khác nhau.
+Never reuse a full read DTO as an update DTO. Readable and writable field sets usually differ.
 
-### 7.3. Chọn cách xử lý field bị cấm
+### 7.3. Choose how to handle forbidden fields
 
-Với ví dụ này, ta chọn hành vi nghiêm ngặt: nếu request cập nhật hồ sơ chứa một field không được phép, toàn bộ request bị từ chối và không field nào được lưu.
+In this example, we choose strict behavior: if a profile-update request contains any unauthorized field, the entire request is rejected and no fields are saved.
 
-Như vậy, request ở phần 7.1 không được đổi displayName rồi âm thầm bỏ salary. Client nhận một kết quả phù hợp với hợp đồng và có thể sửa request.
+Thus, the request in Section 7.1 cannot update `displayName` while silently ignoring `salary`. The client receives a contract-consistent rejection and can correct the payload.
 
-Một API khác có thể chủ ý bỏ qua một số unknown field để tương thích, nhưng phải phân biệt rõ unknown field với một field nhạy cảm bị cấm. Không được báo cập nhật thành công một giá trị mà hệ thống thực ra không chấp nhận.
+Other APIs may intentionally ignore certain unknown fields for compatibility, yet must cleanly separate harmless unknown fields from forbidden sensitive fields. Never report update success for values the system actually refused.
 
-### 7.4. Kiểm tra trước khi làm thay đổi entity được quản lý
+### 7.4. Check before mutating managed entities
 
-Luồng an toàn về thứ tự xử lý:
+Safe processing order:
 
 ```text
-1. Xác thực principal.
-2. Nạp đúng đối tượng trong phạm vi tenant.
-3. Phân tích các field và thao tác được yêu cầu.
-4. Kiểm tra quyền đối tượng và toàn bộ field liên quan.
-5. Kiểm tra giá trị và chuyển trạng thái nghiệp vụ.
-6. Áp dụng các thay đổi đã được cho phép.
-7. Ghi dữ liệu theo giao dịch phù hợp.
-8. Dựng response theo quyền đọc, không trả entity nguyên vẹn.
+1. Authenticate principal.
+2. Load exact object within tenant scope.
+3. Parse requested fields and operation.
+4. Verify object permission and all involved fields.
+5. Validate values and business state transitions.
+6. Apply permitted changes.
+7. Persist changes within an appropriate transaction.
+8. Construct response per read permissions, never returning the raw entity.
 ```
 
-Không nên bind trước vào một entity đang được ORM quản lý rồi mới kiểm tra. Dirty checking hoặc một lần flush ngoài dự kiến có thể làm dữ liệu bị thay đổi trước khi luồng kiểm tra kết thúc.
+Avoid binding directly into an ORM-managed entity before checking permissions. Dirty checking or an early flush could persist mutations before authorization completes.
 
-Một field bị cấm vẫn cần bị từ chối nếu giá trị gửi vào trùng với giá trị hiện hành, theo hợp đồng nghiêm ngặt đang chọn. Không nên dùng việc so sánh bí mật với input của người dùng làm cách quyết định họ có được gửi field đó hay không.
+Under our strict contract, a forbidden field must still be rejected even if the submitted value matches the current stored value. Never use secret comparisons against user input to decide whether they are allowed to submit that field.
 
-## 8. Cập nhật từng phần: absent, null và thao tác xóa
+## 8. Partial updates: absent, null, and deletions
 
-### 8.1. Field không có trong request khác với field có giá trị null
+### 8.1. Omitted fields differ from explicit null
 
-Với một API cập nhật từng phần:
+In a partial-update API:
 
 ```json
 {
-  "displayName": "Lan mới"
+  "displayName": "New Lan"
 }
 ```
 
-không nên tự hiểu là xóa homeAddress chỉ vì homeAddress không xuất hiện.
+omitting `homeAddress` should not automatically be interpreted as clearing `homeAddress`.
 
-Trong khi:
+Whereas:
 
 ```json
 {
@@ -360,20 +360,20 @@ Trong khi:
 }
 ```
 
-có thể là yêu cầu xóa hoặc đặt giá trị null, tùy hợp đồng. Cả việc gán lẫn xóa đều là thay đổi cần quyền.
+may mean clearing or setting null depending on contract. Both assigning and clearing are mutations requiring permission.
 
-Một DTO chỉ dùng nullable field có thể không phân biệt được “không gửi” và “gửi null”. Tầng phân tích request cần giữ được thông tin presence nếu giao thức đòi hỏi.
+A DTO with plain nullable fields cannot distinguish “omitted” from “explicitly sent null”. Request parsing must preserve presence metadata when the protocol requires it.
 
 ### 8.2. JSON Merge Patch
 
-Trong JSON Merge Patch, giá trị null trong một member của object biểu thị việc loại bỏ member đó khỏi tài liệu đích; các member không xuất hiện không bị thay đổi theo cách đó. Đây là ngữ nghĩa của định dạng, không phải quy tắc chung cho mọi PATCH JSON. [Nguồn: RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396).
+In JSON Merge Patch, a `null` value in an object member signals removing that member from the target document; omitted members remain untouched. That is the semantics of the format, not a universal rule for every JSON `PATCH`. [Source: RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396).
 
-Khi ánh xạ vào domain, phải xác định việc loại bỏ member tương ứng với điều gì và có được nghiệp vụ cho phép không. Một field bắt buộc hoặc field hệ thống không thể bị xóa chỉ vì patch hợp lệ về cú pháp.
+When mapping onto a domain model, specify what removing a member means and whether business rules permit it. Mandatory or system-managed fields cannot be deleted merely because a patch is syntactically valid.
 
-### 8.3. Thay thế toàn bộ đối tượng
+### 8.3. Full object replacement
 
-Một thao tác thay thế có thể ảnh hưởng cả những field không có trong body, vì hợp đồng có thể gán lại chúng về mặc định hoặc loại bỏ chúng.
+A replace operation can affect fields absent from the body because the contract may reset them to defaults or remove them.
 
-Không chỉ kiểm tra những key được gửi rồi bỏ qua các thay đổi ngầm. Cần xác định toàn bộ tác động dự kiến trước khi lưu.
+Do not inspect only keys present in the payload and ignore implicit resets. Determine all intended side effects before saving.
 
-Với dữ liệu có nhiều field hệ thống, API hành động chuyên biệt thường dễ giữ ranh giới hơn một endpoint thay thế entity tùy ý.
+For records with many system-managed fields, dedicated action endpoints maintain clearer boundaries than an arbitrary entity-replacement endpoint.

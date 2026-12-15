@@ -1,67 +1,67 @@
 # Profile data reconciliation
 
-## 1. Đối soát dữ liệu hồ sơ khi hợp nhất tài khoản
+## 1. Reconciling profile data when merging accounts
 
-Trong quá trình khôi phục tài khoản, người dùng có thể phát hiện mình có hai tài khoản: một tài khoản cũ chứa lịch sử sử dụng và một tài khoản mới được tạo khi mất quyền truy cập. Nếu sản phẩm cho phép hợp nhất, hệ thống phải quyết định dữ liệu hồ sơ nào được giữ, dữ liệu nào được chuyển và trường nào cần người có thẩm quyền lựa chọn.
+During account recovery, users may discover they have two accounts: an old account containing usage history and a new account created after losing access. If the product allows merging, the system must decide which profile data is kept, which data is transferred, and which fields require an authorized person's choice.
 
-**Profile data reconciliation** là quá trình đối chiếu các giá trị hồ sơ, áp dụng chính sách theo từng trường, giải quyết xung đột và tạo một kết quả có thể giải thích, truy vết. Đây không phải thao tác sao chép toàn bộ đối tượng người dùng từ tài khoản này sang tài khoản kia.
+**Profile data reconciliation** is the process of comparing profile values, applying per-field policy, resolving conflicts, and producing an explainable, traceable outcome. It is not an operation that copies the entire user object from one account to the other.
 
-Trong phạm vi `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, mục tiêu là giúp người dùng giữ lại thông tin cần thiết sau recovery mà không vô tình chuyển danh tính đã xác minh, yếu tố xác thực hoặc quyền truy cập sang một tài khoản không đủ điều kiện.
+Within `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, the objective is to help users retain necessary information after recovery without inadvertently transferring verified identity claims, authentication factors, or access privileges to an ineligible account.
 
-Ví dụ: tài khoản cũ của Linh có tên hiển thị “Linh Nguyễn”, ngôn ngữ tiếng Việt và một địa chỉ email đã được xác minh trong ngữ cảnh tài khoản cũ. Tài khoản mới có tên “Linh”, ngôn ngữ tiếng Anh và email khác. Hệ thống có thể cho Linh chọn tên hiển thị và ngôn ngữ, nhưng không được vì hợp nhất tên mà tự gắn cờ xác minh của email cũ cho email mới.
+For example, Linh's old account has display name "Linh Nguyễn," language Vietnamese, and an email address verified in the context of the old account. The new account has name "Linh," language English, and a different email. The system may let Linh choose the display name and language, but it must not attach the old email's verification flag to the new email just because names are being merged.
 
-## 2. Điều kiện an toàn trước khi đọc và hợp nhất
+## 2. Security preconditions before reading and merging
 
-Đối soát hồ sơ chỉ bắt đầu khi quy trình merge đã xác lập quyền thao tác đối với cả hai tài khoản theo chính sách sản phẩm. Đang đăng nhập vào tài khoản mới không đủ để lấy dữ liệu của tài khoản cũ.
+Profile reconciliation starts only once the merge workflow has established authority to act on both accounts under product policy. Being signed in to the new account is insufficient to fetch the old account's data.
 
-Các điều kiện đầu vào cần có:
+Required input conditions include:
 
-- Tài khoản nguồn và tài khoản đích đã được xác định từ dữ liệu có thẩm quyền.
-- Người thao tác có quyền xem và đề nghị hợp nhất cả hai hồ sơ.
-- Tuyến recovery hoặc xác thực cần thiết đã hoàn thành, còn hiệu lực và đúng phạm vi.
-- Cặp tài khoản thuộc phạm vi merge được hỗ trợ, bao gồm tenant hoặc tổ chức nếu có.
-- Không có trạng thái ngăn merge như hồ sơ đang bị điều tra hoặc ràng buộc quản lý chưa được giải quyết, nếu chính sách sản phẩm quy định.
-- Hệ thống đã xác định tài khoản nào tồn tại sau merge và tài khoản nào trở thành nguồn chuyển dữ liệu.
+- Source and target accounts have been identified from authoritative data.
+- The operator has permission to view and propose merging both profiles.
+- Required recovery or authentication paths have completed, remain valid, and match the scope.
+- The account pair belongs to a supported merge scope, including tenant or organization if applicable.
+- No blocking state prevents merge, such as a profile under investigation or unresolved administrative constraints, if defined by product policy.
+- The system has determined which account survives post-merge and which becomes the source of transferred data.
 
-Hai tài khoản có cùng tên, ảnh đại diện hoặc email giống nhau không tự chứng minh chúng thuộc cùng một chủ thể. So khớp hồ sơ có thể hỗ trợ phát hiện trùng, nhưng không thay thế việc xác minh thẩm quyền.
+Two accounts having the same name, profile photo, or identical email do not by themselves prove they belong to the same subject. Profile matching can assist duplicate detection, but it does not replace verifying authority.
 
-Ngay cả khi người dùng có quyền với cả hai tài khoản, họ vẫn không mặc nhiên được chuyển dữ liệu do một tổ chức quản lý sang tài khoản cá nhân. Quyền thao tác của người dùng và quyền chuyển từng loại dữ liệu là các điều kiện khác nhau.
+Even when the user has authority over both accounts, they are still not implicitly permitted to move organization-managed data into a personal account. User operational permission and permission to transfer each data category are distinct conditions.
 
-## 3. Phân loại trường trước khi chọn quy tắc
+## 3. Classifying fields before choosing rules
 
-Không thể áp dụng một chiến lược chung cho mọi thuộc tính trong bảng `user`.
+A single universal strategy cannot be applied to every attribute in the `user` table.
 
-| Nhóm dữ liệu | Ví dụ | Cách xử lý phù hợp |
+| Data group | Examples | Appropriate handling |
 |---|---|---|
-| Hồ sơ hiển thị | Tên hiển thị, giới thiệu ngắn, ảnh đại diện | Theo chính sách từng trường, có thể cần người dùng chọn |
-| Tùy chọn trải nghiệm | Ngôn ngữ, múi giờ, định dạng ngày | Giữ đích hoặc cho chọn; không làm thay đổi mức tin cậy |
-| Kênh liên hệ | Email, số điện thoại | Xử lý theo quy trình liên kết và xác minh riêng |
-| Thuộc tính đã chứng thực | Tên đã xác minh, mức độ xác minh danh tính | Giữ nguồn gốc và phạm vi chứng thực; không sao chép cờ đơn lẻ |
-| Quyền và quan hệ tổ chức | Vai trò, nhóm, tenant, quyền quản trị | Không hợp nhất như dữ liệu hồ sơ thông thường |
-| Bí mật và yếu tố xác thực | Password hash, MFA secret, recovery code, passkey | Ngoài phạm vi đối soát hồ sơ; theo workflow bảo mật riêng |
-| Cài đặt riêng tư và lựa chọn liên hệ | Mức công khai, tùy chọn nhận thông báo | Không tự mở rộng phạm vi công khai hoặc lựa chọn của người dùng |
-| Dữ liệu do tổ chức quản lý | Chức danh, mã nhân viên, email doanh nghiệp | Theo nguồn quản lý và chính sách tổ chức |
+| Display profile | Display name, short bio, avatar | Per-field policy; may require user choice |
+| Experience preferences | Language, timezone, date format | Keep target or allow selection; does not alter trust level |
+| Contact channels | Email, phone number | Handle via dedicated linking and verification workflows |
+| Attested attributes | Verified name, identity verification level | Preserve origin and attestation scope; do not copy a standalone flag |
+| Privileges and org relationships | Roles, groups, tenant, admin rights | Do not merge like ordinary profile data |
+| Secrets and auth factors | Password hash, MFA secret, recovery codes, passkeys | Outside profile reconciliation scope; follow dedicated security workflow |
+| Privacy settings and contact choices | Visibility level, notification preferences | Do not auto-expand public visibility or user opt-ins |
+| Organization-managed data | Job title, employee ID, corporate email | Follow authoritative source and organization policy |
 
-Các danh sách trên chỉ là ví dụ. Mỗi sản phẩm cần một danh mục trường được phép merge rõ ràng. Trường chưa có quy tắc không nên tự động được thêm vào quá trình chuyển chỉ vì xuất hiện trong schema mới.
+The lists above are examples only. Each product needs an explicit catalog of fields permitted for merge. Fields lacking a rule should not automatically enter the transfer process merely because they appear in a new schema.
 
-Một allowlist giúp ngăn lỗi mass assignment: chỉ các trường đã được phê duyệt mới được đưa vào kế hoạch đối soát. Không nhận một JSON tùy ý rồi ghi mọi key vào đối tượng hồ sơ đích.
+An allowlist helps prevent mass assignment vulnerabilities: only approved fields enter the reconciliation plan. Do not accept arbitrary JSON and write every key into the target profile object.
 
-## 4. Mô hình giá trị: không chỉ có null và chuỗi
+## 4. Value model: not just null and strings
 
-Một trường hồ sơ cần phân biệt những trạng thái có ý nghĩa khác nhau:
+A profile field must distinguish states with different meanings:
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| State | Meaning | Example |
 |---|---|---|
-| `MISSING` | Chưa có giá trị trong nguồn dữ liệu này | Tài khoản mới chưa nhập phần giới thiệu |
-| `VALUE` | Có giá trị được lưu hợp lệ | Ngôn ngữ giao diện là `vi` |
-| `CLEARED` | Người có quyền đã chủ động xóa giá trị | Người dùng xóa phần giới thiệu cũ |
-| Không đọc được | Không xác định được giá trị vì lỗi hoặc thiếu quyền | Dịch vụ hồ sơ nguồn không phản hồi |
+| `MISSING` | No value present in this data source | New account has not entered a bio yet |
+| `VALUE` | Valid stored value exists | Interface language is `vi` |
+| `CLEARED` | An authorized party intentionally deleted the value | User removed the old bio |
+| Unreadable | Value cannot be determined due to error or missing permission | Source profile service did not respond |
 
-“Không đọc được” không được biến thành `MISSING`. Nếu không, lỗi đọc nguồn có thể khiến hệ thống kết luận sai rằng không có xung đột hoặc ghi đè một giá trị hợp lệ bằng rỗng.
+"Unreadable" must not be converted into `MISSING`. Otherwise, a source read error could lead the system to falsely conclude there is no conflict or overwrite a valid value with empty.
 
-`CLEARED` cũng khác `MISSING`: một người có thể đã chủ động gỡ tên hiển thị cũ hoặc xóa thông tin cá nhân. Tự khôi phục giá trị cũ từ tài khoản nguồn có thể đảo ngược lựa chọn đó.
+`CLEARED` also differs from `MISSING`: a person may have intentionally removed an old display name or deleted personal information. Automatically restoring the old value from the source account could reverse that choice.
 
-Ngoài giá trị, cần có metadata thích hợp:
+Beyond the value, appropriate metadata is needed:
 
 ```text
 field_name
@@ -71,80 +71,80 @@ source_system
 field_version
 updated_at
 updated_by_reference
-verification_reference, nếu có
-management_policy_reference, nếu có
-visibility_scope, nếu có
+verification_reference, if any
+management_policy_reference, if any
+visibility_scope, if any
 ```
 
-Không phải mọi trường đều cần toàn bộ metadata, nhưng giá trị cần được hiểu trong đúng ngữ cảnh. `verified=true` mà không biết xác minh giá trị nào, ở đâu và lúc nào là thông tin không đủ để chuyển mức tin cậy.
+Not every field needs all metadata, but values must be interpreted in proper context. Having `verified=true` without knowing which value was verified, where, and when is insufficient information to transfer trust level.
 
-## 5. Các chiến lược đối soát theo từng trường
+## 5. Per-field reconciliation strategies
 
-### Giữ giá trị đích
+### Keep target value
 
-Phù hợp khi tài khoản đích được chọn làm hồ sơ tiếp tục sử dụng và người dùng đã cấu hình gần đây. Đây thường là lựa chọn ít gây thay đổi ngoài ý muốn, nhưng vẫn phải kiểm tra ràng buộc quản lý và yêu cầu của trường.
+Suitable when the target account is chosen as the continuing profile and the user configured it recently. This is usually the option least likely to cause unintended changes, yet management constraints and field requirements must still be checked.
 
-Không nên âm thầm bỏ dữ liệu nguồn. Bản xem trước có thể cho biết trường nào không được chuyển và tại sao, trong giới hạn dữ liệu mà người xem được phép truy cập.
+Source data should not be discarded silently. The preview can indicate which fields will not be transferred and why, within the bounds of data the viewer is authorized to access.
 
-### Điền từ nguồn khi đích chưa có
+### Fill from source when target is missing
 
-Có thể áp dụng cho trường hiển thị không nhạy cảm đã được cho phép. Ví dụ, đích chưa chọn múi giờ còn nguồn có một giá trị hợp lệ.
+Applicable to permitted non-sensitive display fields. For example, target has not chosen a timezone while source has a valid value.
 
-Quy tắc này chỉ áp dụng khi đích thực sự `MISSING`, không phải đã chủ động xóa, bị che do quyền hoặc tạm thời không đọc được. Cũng phải xác nhận nguồn đáp ứng chính sách dữ liệu hiện hành.
+This rule applies only when target is genuinely `MISSING`, not intentionally deleted, hidden by permissions, or temporarily unreadable. It must also be confirmed that source satisfies current data policy.
 
-### Yêu cầu lựa chọn rõ ràng
+### Require explicit choice
 
-Nếu cả hai bên có giá trị khác nhau, hiển thị các giá trị và cho người có thẩm quyền chọn. Bản lựa chọn cần gắn với phiên bản kế hoạch, không chỉ gửi chuỗi mới rời rạc.
+If both sides have different values, display the values and let an authorized person choose. The selection must bind to the plan version, rather than sending standalone new strings.
 
-Ví dụ, người dùng chọn tên từ nguồn nhưng giữ ngôn ngữ từ đích. Hệ thống lưu quyết định theo từng trường, thay vì một nút “ưu tiên nguồn cho tất cả” có thể kéo theo các thuộc tính nhạy cảm.
+For instance, the user picks the name from source while keeping language from target. The system stores decisions per field, rather than a "prefer source for everything" button that could drag along sensitive attributes.
 
-### Giữ nguồn quản lý có thẩm quyền
+### Preserve authoritative managed source
 
-Với dữ liệu do tổ chức quản lý, lựa chọn của cá nhân có thể không có hiệu lực. Nếu chức danh hoặc mã nhân viên đến từ directory của tổ chức, việc merge không được biến giá trị tự nhập thành giá trị quản lý chính thức.
+For organization-managed data, individual choice may not be valid. If a job title or employee ID comes from an organizational directory, merging must not turn self-entered values into official managed values.
 
-Nếu hai nguồn quản lý mâu thuẫn, có thể phải dừng trường đó hoặc dừng cả merge tùy mức ràng buộc. Không chọn ngẫu nhiên theo thời điểm cập nhật.
+If two managed sources conflict, it may be necessary to block that field or block the entire merge depending on constraint strictness. Do not choose arbitrarily by update timestamp.
 
-### Hợp nhất tập giá trị
+### Union value sets
 
-Chỉ dùng khi trường thật sự có ngữ nghĩa tập hợp, chẳng hạn danh sách sở thích không nhạy cảm. Cần chuẩn hóa, loại trùng, kiểm tra giới hạn và nguồn hợp lệ.
+Use only when the field truly has set semantics, such as a list of non-sensitive interests. Normalize, deduplicate, and check limits and valid sources.
 
-Không áp dụng phép hợp cho danh sách quyền, nhóm truy cập, thiết bị tin cậy hoặc phương thức khôi phục. Hợp hai tập quyền có thể làm tài khoản đích có nhiều đặc quyền hơn bất kỳ tuyến merge nào cho phép.
+Do not apply union to permission lists, access groups, trusted devices, or recovery methods. Unioning two privilege sets can give the target account more privileges than any merge path permits.
 
-### Không chuyển hoặc yêu cầu xác minh lại
+### Do not transfer or require re-verification
 
-Áp dụng với các trường chưa đáp ứng điều kiện chuyển. Một kênh liên hệ mới có thể được giữ dưới dạng chưa liên kết hoặc chờ xác minh theo quy trình riêng, thay vì biến thành kênh recovery ngay khi merge hồ sơ.
+Applies to fields that do not yet meet transfer conditions. A new contact channel may be retained as unlinked or pending verification under a separate workflow, rather than turning into a recovery channel right when reconciling profiles.
 
-## 6. Vì sao “giá trị mới nhất thắng” thường không đủ?
+## 6. Why "latest value wins" is often insufficient
 
-Timestamp chỉ cho biết thời điểm ghi theo một nguồn, không chứng minh độ đúng hoặc quyền chỉnh sửa.
+A timestamp only tells when a source recorded a write; it does not prove correctness or authority to edit.
 
-Ví dụ:
+For example:
 
-- Tên hiển thị mới nhất có thể do người tấn công sửa trong một phiên bị chiếm đoạt.
-- Một bản đồng bộ directory chạy hôm nay có thể mang dữ liệu có hiệu lực từ nhiều tháng trước.
-- Hai hệ thống dùng đồng hồ khác nhau hoặc cập nhật `updated_at` khi chỉ thay metadata.
-- Việc chủ động xóa giá trị ở đích có thể bị dữ liệu cũ được ghi lại ở nguồn lấn át.
+- The newest display name could have been modified by an attacker in a hijacked session.
+- A directory sync running today might carry data effective from months ago.
+- Two systems use different clocks or update `updated_at` when only metadata changes.
+- Intentionally clearing a value on target could be overwritten by old data re-written on source.
 
-Do đó, last-write-wins chỉ phù hợp khi trường và nguồn dữ liệu có các giả định rõ ràng. Không dùng timestamp làm quy tắc chung cho email, tên đã chứng thực, trạng thái xác minh hoặc dữ liệu do tổ chức quản lý.
+Therefore, last-write-wins is suitable only when the field and data source have explicit assumptions. Do not use timestamps as a general rule for emails, attested names, verification statuses, or organization-managed data.
 
-Tương tự, “giá trị đã xác minh thắng” không phải quy tắc phổ quát. Một giá trị có thể đã được xác minh cho tài khoản nguồn, mục đích và thời điểm nhất định nhưng không đủ điều kiện áp dụng cho đích. Cần xét phạm vi của chứng thực, không chỉ một cờ boolean.
+Similarly, "verified value wins" is not a universal rule. A value may have been verified for the source account, a specific purpose, and a specific time, yet remain ineligible for the target. The scope of the attestation must be examined, not just a boolean flag.
 
-## 7. Kênh liên hệ, chứng thực và quyền truy cập
+## 7. Contact channels, attestation, and access rights
 
-Một trong những lỗi nghiêm trọng nhất là hợp nhất dữ liệu hiển thị đồng thời nâng mức tin cậy của tài khoản.
+One of the most severe mistakes is merging display data while simultaneously elevating the account's trust level.
 
-Ví dụ sai:
+Incorrect example:
 
 ```text
-Nguồn: email = old@example.invalid, emailVerified = true
-Đích:  email = new@example.invalid, emailVerified = false
+Source: email = old@example.invalid, emailVerified = true
+Target: email = new@example.invalid, emailVerified = false
 
-Sau merge: email = new@example.invalid, emailVerified = true
+After merge: email = new@example.invalid, emailVerified = true
 ```
 
-Cờ xác minh của địa chỉ cũ đã bị gắn sang địa chỉ mới. Đây là thay đổi ý nghĩa bảo mật, không phải giải quyết xung đột hồ sơ.
+The verification flag of the old address was attached to the new address. This alters security semantics, rather than resolving a profile conflict.
 
-Một mô hình đúng cần giữ xác minh gắn với giá trị và ngữ cảnh:
+A proper model must keep verification bound to value and context:
 
 ```text
 verification.subject_reference
@@ -152,21 +152,21 @@ verification.value_reference
 verification.purpose
 verification.method
 verification.verified_at
-verification.expires_at, nếu có
+verification.expires_at, if any
 verification.issuer_reference
 ```
 
-Chỉ chuyển hoặc tái sử dụng chứng thực nếu workflow riêng xác định được điều kiện hợp lệ. Nếu không, giữ trạng thái chưa xác minh hoặc yêu cầu thực hiện lại bước cần thiết.
+Transfer or reuse attestation only if a dedicated workflow establishes valid conditions. Otherwise, keep the unverified state or require re-performing the necessary step.
 
-Tên hiển thị giống nhau cũng không làm hai tài khoản trở thành cùng một danh tính pháp lý hay danh tính tổ chức. Tên đã được một nhà cung cấp chứng thực có thể phải giữ dưới dạng claim do nguồn đó quản lý, tách khỏi tên tự nhập.
+Identical display names also do not make two accounts the same legal identity or organizational identity. A name attested by an identity provider may need to be kept as a claim managed by that source, separate from self-entered names.
 
-Password hash, bí mật MFA, recovery code và khóa passkey không thuộc danh sách trường profile để tự sao chép. Việc giữ hoặc thay đổi phương thức đăng nhập sau merge cần quy trình riêng về ràng buộc chủ thể, phiên, token và thông báo bảo mật.
+Password hashes, MFA secrets, recovery codes, and passkey credentials are not profile fields to copy automatically. Retaining or changing login methods post-merge requires a separate workflow covering subject binding, sessions, tokens, and security notifications.
 
-Vai trò quản trị, quyền thuê bao, tài sản hay dữ liệu giao dịch cũng không tự hợp nhất theo quy tắc hồ sơ. Chúng cần mô hình chuyển giao riêng nếu sản phẩm có hỗ trợ.
+Administrative roles, subscription rights, assets, or transaction data do not merge automatically under profile rules either. They require a dedicated transfer model if the product supports it.
 
-## 8. Tạo kế hoạch đối soát trước khi ghi
+## 8. Building a reconciliation plan before writing
 
-Một kế hoạch nên mô tả dữ liệu đầu vào và kết quả đề nghị theo từng trường:
+A plan should describe input data and proposed outcomes per field:
 
 ```json
 {
@@ -195,15 +195,15 @@ Một kế hoạch nên mô tả dữ liệu đầu vào và kết quả đề n
 }
 ```
 
-Ví dụ chỉ mô tả tham chiếu và quyết định. Hệ thống thực tế cần giữ snapshot hoặc tham chiếu tới các giá trị có phiên bản để biết chính xác dữ liệu được chọn; không dựa vào một profile luôn bị sửa tại chỗ.
+The example depicts only references and decisions. Real systems must retain snapshots or references to versioned values so they know exactly which data was selected, rather than relying on a profile constantly mutated in place.
 
-Bản xem trước cho người dùng có thể hiển thị giá trị cũ, giá trị dự kiến và lý do. Chỉ đưa dữ liệu của cả hai bên lên giao diện sau khi quyền xem tương ứng đã được xác lập. Bản xem trước cũng không nên chứa token, giấy tờ hoặc các thuộc tính nội bộ.
+The user preview can show old values, projected values, and reasons. Present data from both sides in the UI only after corresponding viewing permissions have been established. The preview must also not contain tokens, identity documents, or internal attributes.
 
-Nếu còn xung đột bắt buộc chưa được giải quyết, không cho commit âm thầm bằng giá trị mặc định. Có thể tiếp tục các trường độc lập chỉ khi sản phẩm đã định nghĩa rõ merge một phần; không để tài khoản ở trạng thái nửa hợp nhất mà không ai biết.
+If mandatory unresolved conflicts remain, do not silently commit default values. Independent fields may proceed only when the product has explicitly defined partial merges; do not leave an account in a half-merged state nobody knows about.
 
-## 9. Minh họa đối soát tên hiển thị bằng Java
+## 9. Java illustration of display name reconciliation
 
-Ví dụ sau chỉ xử lý một trường hiển thị, không dùng cho email, quyền hoặc chứng thực. Đầu vào phải được backend đọc từ đúng hai hồ sơ đã được cho phép, và lựa chọn của người dùng phải được ràng buộc với kế hoạch hiện hành.
+The following example handles only a single display field; it is not for emails, privileges, or attestations. Inputs must be read by the backend from the exact two authorized profiles, and the user's choice must be bound to the active plan.
 
 ```java
 import java.util.Objects;
@@ -261,60 +261,60 @@ public final class DisplayNameReconciler {
 }
 ```
 
-Trong quy tắc minh họa, giá trị đã chủ động xóa ở đích không bị tự khôi phục từ nguồn. Nếu người dùng chủ động chọn nguồn trong một kế hoạch hợp lệ, đó là quyết định rõ ràng khác với tự động điền thiếu.
+In this illustrative rule, a value intentionally deleted on target is not automatically restored from source. If the user explicitly picks source within a valid plan, that is an explicit decision distinct from automatically filling missing fields.
 
-`COPY_SOURCE` với nguồn `CLEARED` biểu thị người dùng đã chọn trạng thái xóa, không phải sao chép chuỗi rỗng. Giao diện phải diễn đạt rõ hậu quả này trước khi xác nhận.
+`COPY_SOURCE` with a `CLEARED` source indicates the user selected the cleared state, not copying an empty string. The UI must clearly express this consequence prior to confirmation.
 
-`NEEDS_CHOICE` không mang giá trị có thể ghi. Coordinator phải dừng việc commit trường chưa giải quyết, thay vì chuyển `null` thành lệnh xóa dữ liệu đích.
+`NEEDS_CHOICE` carries no writable value. The coordinator must block committing unresolved fields rather than turning `null` into an instruction to wipe target data.
 
-Đoạn mã không biểu diễn lỗi đọc nguồn: lỗi đó phải được xử lý trước khi tạo `FieldValue`. Nó cũng chưa kiểm tra độ dài, ký tự, chính sách tổ chức, phiên bản hay giao dịch. Các kiểm tra ấy thuộc pipeline theo trường và bước thực thi kế hoạch.
+The snippet does not model source read errors: those errors must be handled before constructing `FieldValue`. Nor does it check length, characters, organizational policy, versions, or transactions. Those checks belong to the per-field pipeline and plan execution step.
 
-## 10. Chuẩn hóa và kiểm tra dữ liệu
+## 10. Normalization and data validation
 
-Chuẩn hóa giúp đối chiếu nhất quán nhưng không được làm mất ý nghĩa hoặc biến dữ liệu thành bằng chứng danh tính.
+Normalization aids consistent comparison, but it must not strip meaning or turn data into identity proof.
 
-Ví dụ:
+For example:
 
-- Ngôn ngữ và múi giờ được kiểm tra bằng tập giá trị sản phẩm hỗ trợ.
-- Tên hiển thị cần giới hạn độ dài và xử lý ký tự điều khiển theo chính sách.
-- Văn bản giới thiệu được hiển thị bằng cơ chế escape hoặc lọc nội dung phù hợp.
-- Ảnh đại diện được chuyển qua pipeline tệp được phép, không tùy ý tải URL do người dùng cung cấp từ backend.
-- Danh sách sở thích được kiểm tra phần tử, loại trùng và giới hạn số lượng.
+- Languages and timezones are validated against the set of values supported by the product.
+- Display names require length limits and control-character handling per policy.
+- Bio text is rendered using appropriate escaping or content filtering.
+- Avatars go through an allowed file pipeline rather than having the backend fetch arbitrary user-supplied URLs.
+- Interest lists undergo element validation, deduplication, and count limits.
 
-Không áp dụng một phép lowercase hoặc bỏ ký tự chung cho mọi trường. Ví dụ, biến đổi tên có thể làm thay đổi cách người dùng tự giới thiệu; quy tắc so sánh địa chỉ liên hệ cũng không nên tự phát minh bằng xử lý chuỗi đơn giản.
+Do not apply a blanket lowercase or character-stripping transform to all fields. For instance, transforming a name can alter how a user presents themselves; contact comparison rules should not be invented via naive string processing either.
 
-Chuỗi Unicode nhìn giống nhau không chứng minh hai danh tính giống nhau. Nếu sản phẩm chuẩn hóa Unicode cho một trường, phải lưu và so sánh theo chính sách nhất quán; không lấy sự giống nhau sau chuẩn hóa làm điều kiện đủ cho merge.
+Visually identical Unicode strings do not prove two identities are the same. If a product applies Unicode normalization to a field, it must store and compare under a consistent policy; do not take post-normalization similarity as a sufficient condition to merge.
 
-Đường dẫn ảnh, nội dung HTML và liên kết trong phần giới thiệu là dữ liệu không tin cậy. Dữ liệu đã tồn tại ở tài khoản nguồn không tự trở nên an toàn chỉ vì được chuyển nội bộ sang đích.
+Image paths, HTML content, and links in bios are untrusted data. Data that already existed on the source account does not automatically become safe just because it is transferred internally to the target.
 
-## 11. Riêng tư và lựa chọn liên hệ
+## 11. Privacy and contact preferences
 
-Hợp nhất giá trị không nên âm thầm mở rộng nơi dữ liệu xuất hiện.
+Merging values should not silently broaden where data appears.
 
-Ví dụ: nguồn có số điện thoại chỉ dùng nội bộ, còn đích có hồ sơ công khai. Nếu sản phẩm cho phép chuyển số điện thoại, không tự gắn mức hiển thị công khai của đích vào số vừa chuyển. Quy tắc visibility cần được xác định theo trường và ngữ cảnh.
+For example: source has a phone number used only internally, while target has a public profile. If the product allows transferring the phone number, do not automatically attach target's public visibility level to the newly transferred number. Visibility rules must be determined by field and context.
 
-Một mặc định thận trọng cho dữ liệu được phép chuyển là không mở rộng phạm vi công khai nếu chưa có quyết định phù hợp. Tuy nhiên, không nên mô tả mọi phạm vi thành một thứ tự đơn giản “private nhỏ hơn public”: dữ liệu dùng trong một tổ chức và dữ liệu dùng trong một nhóm khác có thể là hai phạm vi không thể so sánh trực tiếp.
+A cautious default for transferable data is not expanding public scope without a proper decision. However, not every scope should be reduced to a simple ordering like "private is less than public": data used inside one organization and data used inside another group may be two scopes that cannot be compared directly.
 
-Lựa chọn nhận email tiếp thị, thông báo sản phẩm và cảnh báo bảo mật cũng không phải một cờ duy nhất. Không lấy sự đồng ý ở nguồn để tự bật mọi loại liên hệ ở đích. Cần giữ mục đích, kênh, bối cảnh và phiên bản lựa chọn theo mô hình sản phẩm.
+Choices to receive marketing emails, product notifications, and security alerts are not a single flag either. Do not take consent on source to automatically enable every contact category on target. Purpose, channel, context, and choice version must be preserved per product model.
 
-Thông báo bảo mật cần thiết cho merge thuộc chính sách riêng, không bị vô tình tắt chỉ vì một tùy chọn quảng cáo được giữ từ nguồn. Ngược lại, cần chống gửi lặp và chỉ gửi qua kênh đã được hệ thống cho phép.
+Security notifications required for merging belong to a separate policy and must not be accidentally suppressed just because a promotional preference was kept from source. Conversely, prevent duplicate sends and send only over system-approved channels.
 
-## 12. Ghi kết quả nhất quán và chống thay đổi đồng thời
+## 12. Consistent result writes and concurrency protection
 
-Giữa lúc người dùng xem trước và lúc xác nhận, hồ sơ có thể thay đổi. Nếu commit không kiểm tra phiên bản, hệ thống có thể ghi đè một chỉnh sửa mới mà người dùng chưa từng xem.
+Between the time a user previews and confirms, the profile may change. If commit does not check versions, the system could overwrite a new edit the user never saw.
 
-Luồng thực thi có thể là:
+An execution flow can be:
 
-1. Đọc snapshot hoặc phiên bản hồ sơ nguồn và đích.
-2. Tạo kế hoạch với chính sách, kết quả từng trường và xung đột còn lại.
-3. Nhận lựa chọn đã được phân quyền, gắn với revision của kế hoạch.
-4. Trước khi ghi, kiểm tra lại quyền, trạng thái merge case và hiệu lực xác minh.
-5. Khóa hoặc kiểm tra phiên bản các dữ liệu có liên quan.
-6. Áp dụng các trường được phép, lưu provenance và audit trong giao dịch phù hợp.
-7. Đánh dấu kết quả kế hoạch cùng sự kiện đồng bộ phát sinh.
-8. Commit rồi mới cập nhật các hệ thống phụ hoặc gửi thông báo.
+1. Read snapshots or versions of source and target profiles.
+2. Build the plan with policies, per-field outcomes, and remaining conflicts.
+3. Receive authorized selections bound to the plan revision.
+4. Before writing, re-verify permissions, merge case status, and verification validity.
+5. Lock or check versions of relevant data.
+6. Apply allowed fields, saving provenance and audit within an appropriate transaction.
+7. Mark plan outcome along with emitted sync events.
+8. Commit before updating secondary systems or sending notifications.
 
-Một câu cập nhật có điều kiện cho hồ sơ đích có thể là:
+A conditional update statement for the target profile might look like:
 
 ```sql
 UPDATE user_profile
@@ -326,29 +326,29 @@ WHERE tenant_id = :tenant_id
   AND profile_version = :expected_target_version;
 ```
 
-SQL chỉ minh họa bước ghi các giá trị đã được giải quyết. Nó không tự kiểm tra quyền với nguồn, trạng thái xóa, chính sách từng trường hoặc tính hợp lệ của toàn bộ merge.
+The SQL illustrates only writing resolved values. It does not by itself verify authority over source, deletion state, per-field policies, or overall merge validity.
 
-Nếu nguồn cũng có thể thay đổi, phải bảo vệ phiên bản nguồn trong cùng chiến lược nhất quán. Chỉ kiểm tra phiên bản đích là chưa đủ khi kế hoạch đang sao chép dữ liệu nguồn. Cách thực hiện có thể là khóa các bản ghi cần thiết hoặc dùng điều kiện phiên bản được bảo đảm bởi ranh giới giao dịch thích hợp.
+If source can also change, source versions must be protected within the same consistency strategy. Checking only the target version is insufficient when the plan copies source data. Implementation can lock required records or use version preconditions guaranteed by an appropriate transaction boundary.
 
-Khi phát hiện xung đột, đọc lại và tạo bản xem trước mới. Không tự áp lựa chọn cũ cho một giá trị mới chỉ vì tên trường giống nhau.
+When a conflict is detected, re-read and generate a new preview. Do not automatically apply the old choice to a new value just because the field name is the same.
 
-## 13. Idempotency, đồng bộ và hoàn tác
+## 13. Idempotency, synchronization, and undo
 
-Người dùng có thể bấm xác nhận nhiều lần hoặc gửi lại sau timeout. Một kế hoạch đã áp dụng không nên bị chạy lần nữa làm tăng phiên bản liên tục, gửi nhiều thông báo hay khôi phục dữ liệu cũ.
+Users may click confirm multiple times or retry after a timeout. An already-applied plan must not run a second time, repeatedly bumping versions, sending duplicate notifications, or restoring stale data.
 
-Khóa idempotency cần gắn với merge case, revision kế hoạch, người có quyền và nhận diện lựa chọn. Cùng khóa với payload khác phải được phát hiện. Khi khóa hết thời gian lưu, trạng thái của kế hoạch vẫn cần ngăn áp dụng lặp.
+The idempotency key must bind to merge case, plan revision, authorized actor, and choice identifier. The same key with a different payload must be detected. Once the key expires from retention, plan state must still prevent duplicate application.
 
-Nếu dữ liệu còn được đồng bộ tới search index, cache hoặc dịch vụ hồ sơ khác, sự kiện nên mang revision và định danh thao tác. Consumer cần chống trùng và không áp sự kiện cũ lên trạng thái mới hơn. Hồ sơ được bảo vệ riêng tư không nên tạm xuất hiện công khai vì index chưa cập nhật đúng thứ tự.
+If data is also synced to a search index, cache, or other profile services, events should carry revision and operation identifiers. Consumers must deduplicate and never apply older events over newer state. A privacy-protected profile must not temporarily appear public because an index processed updates out of order.
 
-Hoàn tác cũng cần giới hạn rõ. Có thể khôi phục một số trường hồ sơ từ snapshot nếu còn đủ điều kiện, nhưng không được ghi đè các chỉnh sửa hợp lệ đã xảy ra sau merge. Có thể dùng điều kiện “chỉ hoàn tác nếu giá trị và phiên bản vẫn thuộc thao tác này”, còn xung đột thì chuyển xử lý riêng.
+Undo also needs clear limits. Certain profile fields might be restorable from a snapshot if still eligible, yet valid edits occurring after merge must not be overwritten. A condition such as "undo only if value and version still belong to this operation" can be used, routing conflicts to separate handling.
 
-Không hứa rằng toàn bộ account merge luôn đảo ngược được chỉ vì có thể hoàn tác tên hiển thị. Dữ liệu nghiệp vụ, liên kết định danh và quyền truy cập có thể có cơ chế khác. Snapshot chứa dữ liệu cá nhân cũng cần kiểm soát quyền đọc và thời hạn lưu phù hợp, không tạo thêm một bản sao không được quản lý.
+Do not promise that an entire account merge is always reversible merely because a display name can be undone. Business data, identity links, and access privileges may follow different mechanisms. Snapshots containing personal data also require read access control and appropriate retention limits, without creating another unmanaged copy.
 
-## 14. Audit và khả năng giải thích
+## 14. Audit and explainability
 
-Một kết quả đối soát tốt cho phép trả lời: trường nào thay đổi, từ đâu, theo quy tắc nào và ai đã chọn.
+A good reconciliation result enables answering: which field changed, from where, under what rule, and who chose it.
 
-Audit có thể ghi:
+Audit may record:
 
 ```text
 merge_case_id / reconciliation_plan_revision
@@ -356,49 +356,49 @@ source_account_reference / target_account_reference
 source_profile_version / target_profile_version
 field_name / resolution_strategy
 selected_origin_reference
-user_choice_reference, nếu có
+user_choice_reference, if any
 policy_version
 actor_reference
 applied_at / operation_id
 resulting_profile_version
 ```
 
-Không cần đưa toàn bộ giá trị hồ sơ vào log ứng dụng. Có thể giữ tham chiếu tới snapshot được bảo vệ và ghi thông tin thay đổi tối thiểu cho mục đích vận hành. Địa chỉ liên hệ, ghi chú cá nhân và dữ liệu xác minh không nên bị sao chép tới nhiều hệ thống log.
+Full profile values do not need to be dumped into application logs. References to protected snapshots can be kept while logging minimal change details for operational purposes. Contact addresses, personal notes, and verification data should not be replicated across numerous logging systems.
 
-Với người dùng, giải thích có thể ngắn gọn: “Giữ tên hiển thị của tài khoản đích theo lựa chọn của bạn”, “Lấy múi giờ từ tài khoản nguồn vì đích chưa đặt”, “Email được giữ nguyên và xử lý theo bước xác minh riêng”. Không cần lộ mã nội bộ hoặc dữ liệu của bên họ không có quyền xem.
+For users, explanations can be concise: "Kept the target account's display name per your selection," "Copied timezone from the source account because target was unset," "Email remained unchanged and is handled via a separate verification step." Do not expose internal codes or data from a side they lack permission to view.
 
-## 15. Tình huống xuyên suốt
+## 15. End-to-end scenario
 
-Sau khi hoàn thành tuyến recovery cần thiết, Linh được phép merge tài khoản cũ A vào tài khoản mới B. Chính sách xác định B là tài khoản tồn tại sau merge và không cho chuyển quyền tổ chức trong bước hồ sơ.
+After completing the required recovery path, Linh is permitted to merge old account A into new account B. Policy establishes B as the surviving account and disallows transferring organizational roles during the profile step.
 
-| Trường | Nguồn A | Đích B | Kết quả đề nghị |
+| Field | Source A | Target B | Proposed outcome |
 |---|---|---|---|
-| Tên hiển thị | Linh Nguyễn | Linh | Yêu cầu Linh chọn |
-| Ngôn ngữ | Tiếng Việt | Tiếng Anh | Giữ B hoặc chọn rõ ràng |
-| Múi giờ | Asia/Ho_Chi_Minh | Chưa đặt | Điền từ A nếu hợp lệ |
-| Phần giới thiệu | Có nội dung cũ | Đã chủ động xóa | Giữ trạng thái xóa của B |
-| Email | Địa chỉ cũ đã xác minh | Địa chỉ mới chưa xác minh | Không chuyển cờ xác minh |
-| Vai trò quản trị | Có trong tổ chức cũ | Không có | Ngoài phạm vi đối soát hồ sơ |
+| Display name | Linh Nguyễn | Linh | Prompt Linh to choose |
+| Language | Vietnamese | English | Keep B or choose explicitly |
+| Timezone | Asia/Ho_Chi_Minh | Unset | Fill from A if valid |
+| Bio | Has old content | Intentionally cleared | Preserve B's cleared state |
+| Email | Old verified address | New unverified address | Do not transfer verification flag |
+| Admin role | Present in old org | None | Outside profile reconciliation scope |
 
-Linh chọn tên từ A, giữ ngôn ngữ ở B và đồng ý dùng múi giờ nguồn. Hệ thống ghi các lựa chọn vào plan revision 3, gắn với hai phiên bản hồ sơ đã xem.
+Linh chooses the name from A, keeps language on B, and agrees to use the source timezone. The system records these selections into plan revision 3, bound to the two viewed profile versions.
 
-Trước lúc commit, Linh đổi tên ở B trong một tab khác. Phiên bản B thay đổi nên lần xác nhận merge bị phát hiện xung đột. Hệ thống tạo bản xem trước mới, thay vì dùng lựa chọn cũ để ghi đè tên vừa sửa.
+Before commit, Linh edits the name on B in another tab. B's version changes, so the merge confirmation detects a conflict. The system generates a new preview instead of using the stale choice to overwrite the freshly edited name.
 
-Sau khi xác nhận lại trên revision mới, hệ thống áp dụng các trường được phép, giữ phần giới thiệu đã xóa, giữ nguyên trạng thái email và không sao chép vai trò quản trị. Sự kiện đồng bộ chỉ được phát sau khi giao dịch thành công, có định danh để chống xử lý lặp.
+After re-confirming on the new revision, the system applies permitted fields, preserves the cleared bio, leaves email status untouched, and does not copy the admin role. Sync events are emitted only after the transaction succeeds, carrying identifiers to prevent duplicate processing.
 
-Linh vẫn cần hoàn thành workflow liên hệ nếu muốn sử dụng email khác làm kênh recovery. Việc giữ tên và múi giờ không làm giảm điều kiện xác minh ở bước đó.
+Linh still must complete the contact workflow to use the other email as a recovery channel. Keeping the name and timezone does not relax verification conditions at that step.
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common design mistakes
 
-- **Sao chép toàn bộ đối tượng user:** kéo theo quyền, tenant hoặc bí mật xác thực ngoài phạm vi.
-- **Luôn chọn giá trị mới nhất:** bỏ qua nguồn quản lý, trạng thái xóa và nguy cơ chỉnh sửa trong phiên bị chiếm đoạt.
-- **Chuyển cờ xác minh mà không gắn giá trị:** nâng mức tin cậy cho email hoặc số điện thoại chưa được chứng minh.
-- **Coi lỗi đọc là không có dữ liệu:** tạo kết quả sai hoặc xóa dữ liệu ngoài ý muốn.
-- **Tự phục hồi trường đã xóa:** đảo ngược lựa chọn riêng tư trước đó.
-- **Hợp tất cả các tập giá trị:** cộng dồn quyền hoặc quan hệ tổ chức không được phép.
-- **Hiển thị cả hai hồ sơ trước khi xác minh quyền:** làm lộ dữ liệu qua chức năng xem trước.
-- **Không ràng buộc lựa chọn với phiên bản:** áp lựa chọn cũ lên dữ liệu đã đổi.
-- **Cho consumer áp sự kiện cũ:** ghi đè kết quả merge bằng trạng thái trước đó.
-- **Hứa hoàn tác toàn bộ từ snapshot hồ sơ:** bỏ qua các phần merge có tính chất và ràng buộc khác.
+- **Copying the entire user object:** pulls in out-of-scope privileges, tenants, or authentication secrets.
+- **Always picking the newest value:** ignores managed sources, cleared states, and tampering risks in a hijacked session.
+- **Transferring verification flags without binding values:** elevates trust for an unproven email or phone number.
+- **Treating read errors as missing data:** produces wrong outcomes or unintended data deletion.
+- **Auto-restoring cleared fields:** reverses prior privacy choices.
+- **Unioning all value sets:** combines unpermitted privileges or organizational relationships.
+- **Displaying both profiles before verifying authority:** leaks data via the preview feature.
+- **Not binding choices to versions:** applies old selections onto changed data.
+- **Letting consumers apply stale events:** overwrites merge results with earlier state.
+- **Promising full undo from profile snapshots:** ignores parts of the merge with different semantics and constraints.
 
-Profile data reconciliation cần tạo ra một hồ sơ đích hợp lệ và giải thích được, đồng thời giữ nguyên ý nghĩa bảo mật của từng loại dữ liệu. Quy tắc theo trường, provenance, lựa chọn có phiên bản và thực thi nhất quán giúp việc hợp nhất sau recovery giữ lại thông tin hữu ích mà không tự trao thêm quyền truy cập hoặc độ tin cậy.
+Profile data reconciliation must produce a valid, explainable target profile while preserving the security semantics of every data type. Per-field rules, provenance, versioned choices, and consistent execution ensure post-recovery merging retains useful information without automatically granting extra access or trust.

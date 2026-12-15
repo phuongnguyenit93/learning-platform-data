@@ -1,10 +1,10 @@
-# Không lộ chi tiết secret
+# Never Disclose Secret Details
 
-## 1. Vì sao error semantics là một ranh giới bảo mật của HMAC?
+## 1. Why Are Error Semantics a Security Boundary for HMAC?
 
-Trong xác thực **HTTP request bằng HMAC**, phía gửi và phía nhận chia sẻ một **secret** dùng để tính message authentication code (MAC) trên một **canonical request**. Canonical request có thể chứa method, URI, signed headers, timestamp, nonce và SHA-256 của raw body. Khi chữ ký hợp lệ, server vẫn phải kiểm key state/rotation, cửa sổ thời gian, chống replay và authorization của authenticated principal.
+In **HMAC-based HTTP request authentication**, sender and receiver share a **secret** used to compute a message authentication code (MAC) over a **canonical request**. The canonical request may include the method, URI, signed headers, timestamp, nonce, and SHA-256 of the raw body. When the signature is valid, the server must still check key state/rotation, time window, anti-replay, and authorization for the authenticated principal.
 
-Một hệ thống có thể xác minh MAC đúng về mặt mật mã, nhưng vẫn thất bại nghiêm trọng nếu khi reject request nó trả:
+A system may verify MACs cryptographically correctly yet fail catastrophically if, when rejecting a request, it returns:
 
 ```json
 {
@@ -16,45 +16,45 @@ Một hệ thống có thể xác minh MAC đúng về mặt mật mã, nhưng v
 }
 ```
 
-Đây là **ví dụ phản hồi nguy hiểm, không được triển khai**. Lỗi không chỉ nằm ở trường `secret`: expected MAC, raw Authorization/signature header, signed request và secret-store locator có thể hỗ trợ phát lại request, tìm cấu trúc nội bộ hoặc điều tra tấn công.
+This is a **dangerous anti-pattern response and must never be implemented**. The flaw is not just the `secret` field: expected MACs, raw Authorization/signature headers, signed requests, and secret-store locators can assist request replays, internal topology discovery, or attack reconnaissance.
 
-Bài **“Không lộ chi tiết secret”** thuộc chương **Error semantics**, mô-đun **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`**. Mô-đun hướng dẫn thiết kế xác thực HTTP request bằng HMAC với shared secret và canonical request gồm method, URI, header hoặc body theo hợp đồng ký; xác minh chữ ký, chống replay timestamp/nonce, key rotation, kiểm thử proxy/gateway và phân biệt authentication với authorization.
+The **“Never disclose secret details”** lesson belongs to the **Error semantics** chapter of the **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`** module. The module teaches designing HTTP request authentication using HMAC with shared secrets and canonical requests covering method, URI, headers, or body per signing contract; verifying signatures, timestamp/nonce anti-replay, key rotation, proxy/gateway testing, and distinguishing authentication from authorization.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-- Phân biệt **raw shared secret**, **secret reference**, **key ID**, **MAC tag**, **canonical request**, **nonce/timestamp** và **authenticated principal** về mức độ nhạy cảm.
-- Thiết kế **public error contract** không lộ secret, expected signature, key existence hay hạ tầng nội bộ.
-- Chọn đúng **400/401/403/413/429/503** mà không tạo authentication bypass hoặc tiết lộ thông tin không cần thiết.
-- Áp dụng **allowlist-based structured logging**, exception sanitization, trace/metric cardinality control và request-header redaction.
-- Chặn leak qua Servlet/WebFlux filters, Spring Security exceptions, DTO serialization, `toString()`, logging MDC, APM agents và gateway.
-- Triển khai ví dụ Java 17 HMAC-SHA-256 và Spring Security failure handling theo hướng **fail closed**.
-- Kiểm thử bằng **sentinel secret**, golden vectors độc lập, negative cases, mock HTTP responses và fault injection.
-- Thiết kế runbook khi phát hiện secret đã lọt vào logs, HTTP error, traces hoặc hỗ trợ khách hàng.
+- Distinguish **raw shared secret**, **secret reference**, **key ID**, **MAC tag**, **canonical request**, **nonce/timestamp**, and **authenticated principal** by sensitivity level.
+- Design a **public error contract** that never discloses secrets, expected signatures, key existence, or backend internals.
+- Choose appropriate **400/401/403/413/429/503** codes without introducing authentication bypasses or unnecessary disclosures.
+- Apply **allowlist-based structured logging**, exception sanitization, trace/metric cardinality controls, and request-header redaction.
+- Block leaks across Servlet/WebFlux filters, Spring Security exceptions, DTO serialization, `toString()`, logging MDC, APM agents, and gateways.
+- Implement Java 17 HMAC-SHA-256 and Spring Security failure handling following a **fail-closed** model.
+- Verify defenses using **sentinel secrets**, independent golden vectors, negative cases, mock HTTP responses, and fault injection.
+- Build an incident runbook for when a secret leaks into logs, HTTP errors, traces, or support artifacts.
 
-**Nguyên tắc:** lỗi xác thực phải cung cấp cho client **đủ thông tin để xử lý theo hợp đồng**, nhưng không công bố những dữ liệu giúp giả mạo credentials, enumerate key/tenant hoặc thăm dò kiến trúc backend.
+**Principle:** authentication errors must give clients **enough information to act per contract**, without publishing data that helps forge credentials, enumerate keys/tenants, or probe backend architecture.
 
-## 2. Trước tiên phải phân loại dữ liệu: cái gì là “secret”?
+## 2. Classify Data First: What Counts as a “Secret”?
 
-Trong một giao thức HMAC, không phải mọi metadata đều là secret mật mã, nhưng nhiều metadata vẫn phải được hạn chế trong error responses và telemetry.
+In an HMAC protocol, not every piece of metadata is a cryptographic secret, yet many metadata items still must be restricted in error responses and telemetry.
 
-| Dữ liệu | Ví dụ | Phân loại/ứng xử |
+| Data Item | Example | Classification / Handling |
 | --- | --- | --- |
-| Raw shared secret | 32 random bytes | **Bí mật tuyệt đối**, không bao giờ phản hồi hoặc log |
-| Secret được encode | Base64/hex của 32 bytes | **Cùng mức độ bí mật như raw bytes** |
-| Secret manager credential | Vault token, IAM bearer token | **Bí mật tuyệt đối** |
-| Secret reference / locator | `vault://prod/tenant-42/...` | Metadata nội bộ nhạy cảm; không đưa ra public response |
-| Key ID/version | `k-2026-11` | Không phải raw secret, nhưng có thể tiết lộ credential inventory/rotation |
-| Client ID/tenant ID | `client-api`/`tenant-42` | Có thể là thông tin riêng tư/cơ sở cho enumeration |
-| Supplied HMAC tag | 32-byte MAC encode Base64 | **Authentication proof** gắn với signed request; tránh log/echo |
-| Expected HMAC tag | Tag server tính từ secret | Tuy không tiết lộ ngay secret, **không công bố** vì có thể giúp so sánh, oracle và replay |
-| Canonical request | Path/query/headers/body hash | Có thể chứa PII, signed nonce và business metadata; không trả đầy đủ |
-| Raw request body | JSON payment, webhook data | Có thể chứa dữ liệu cá nhân/kinh doanh; không log mặc định |
-| Timestamp + nonce | `1795856400` + 16-byte nonce | Không phải key, nhưng là dữ liệu của signed attempt; không cần echo |
-| Authenticated principal | `svc-payments-42` | Identity từ trusted catalog sau verify; chỉ hiển thị theo policy |
-| HTTP status + generic error code | `401`, `invalid_request_authentication` | Dữ liệu công khai có thể chấp nhận |
-| Server-generated request ID | Opaque random identifier | Có thể phản hồi để hỗ trợ troubleshooting |
+| Raw shared secret | 32 random bytes | **Strictly secret**; never return in responses or log |
+| Encoded secret | Base64/hex of 32 bytes | **Identical secrecy level to raw bytes** |
+| Secret manager credential | Vault token, IAM bearer token | **Strictly secret** |
+| Secret reference / locator | `vault://prod/tenant-42/...` | Sensitive internal metadata; exclude from public responses |
+| Key ID/version | `k-2026-11` | Not a raw secret, yet reveals credential inventory/rotation |
+| Client ID/tenant ID | `client-api`/`tenant-42` | Potentially private info / enumeration vector |
+| Supplied HMAC tag | Base64-encoded 32-byte MAC | **Authentication proof** bound to signed request; avoid logging/echoing |
+| Expected HMAC tag | Server-computed tag from secret | Does not immediately expose secret, yet **never publish** (enables comparison, oracles, replay) |
+| Canonical request | Path/query/headers/body hash | May hold PII, signed nonces, and business metadata; never return in full |
+| Raw request body | Payment JSON, webhook payload | May contain personal/business data; do not log by default |
+| Timestamp + nonce | `1795856400` + 16-byte nonce | Not a key, yet part of signed attempt data; no need to echo |
+| Authenticated principal | `svc-payments-42` | Identity from trusted catalog post-verify; expose only per policy |
+| HTTP status + generic error code | `401`, `invalid_request_authentication` | Acceptable public data |
+| Server-generated request ID | Opaque random identifier | Safe to return to assist troubleshooting |
 
-### 2.1. Raw secret và secret được encode là một thứ
+### 2.1. Raw Secret and Encoded Secret Are the Same Thing
 
 ```text
 raw bytes 32 B
@@ -62,33 +62,33 @@ raw bytes 32 B
    -> hex string 64 ASCII chars
 ```
 
-Ba dạng là **biểu diễn của cùng key material**. “Không log raw bytes” nhưng lại log `Base64.getEncoder().encodeToString(secret)` vẫn là **lộ secret hoàn toàn**.
+All three forms **represent the same key material**. “Not logging raw bytes” while logging `Base64.getEncoder().encodeToString(secret)` is still a **complete secret leak**.
 
-### 2.2. MAC tag không phải shared secret, nhưng vẫn không được echo
+### 2.2. MAC Tags Are Not Shared Secrets, Yet Must Never Be Echoed
 
-MAC tag trên một message **không thông thường cho phép suy ngược raw secret** của HMAC-SHA-256 nếu primitive và key mạnh. Tuy nhiên, tag là **chữ ký của request cụ thể**. Nếu timestamp còn hạn, nonce chưa được consume hoặc một dịch vụ không chống replay, attacker có thể thử dùng lại signed message.
+A MAC tag on one message **does not normally allow recovering the raw secret** of HMAC-SHA-256 when primitives and keys are strong. However, the tag is the **signature for a specific request**. If the timestamp remains valid, the nonce has not been consumed, or another service lacks anti-replay, an attacker can try reusing that signed message.
 
-Đừng tuyên bố “tag không phải secret nên có thể log”. Giữ response/log ở mức **outcome**, không phải raw proof.
+Never argue “tags aren't secrets so we can log them”. Keep responses and logs at the **outcome** level, not raw proofs.
 
-### 2.3. Key ID không cho phép ký request, nhưng có thể là thông tin nội bộ
+### 2.3. Key IDs Cannot Sign Requests, Yet Expose Internal State
 
-`k-2026-11` tự nó không cho phép tính HMAC. Dù vậy, response dạng:
+`k-2026-11` alone does not compute an HMAC. Even so, a response like:
 
 ```json
 {"error":"key k-2026-11 exists, but k-2026-10 is active"}
 ```
 
-có thể tiết lộ **trạng thái rotation**, khách hàng đang dùng key nào và key tồn tại hay không. Trả generic error trên public API; giữ lý do cụ thể ở audit nội bộ có phân quyền.
+exposes **rotation state**, which keys customers use, and whether a key exists. Return generic errors on public APIs and keep specific reasons inside access-controlled internal audits.
 
-## 3. Threat model: secret có thể rò qua những đường nào?
+## 3. Threat Model: Which Channels Can Leak Secrets?
 
 ```mermaid
 flowchart TD
-    A[Raw HMAC secret trong KMS/Vault] --> B[Key resolver / HMAC verifier]
+    A[Raw HMAC secret in KMS/Vault] --> B[Key resolver / HMAC verifier]
     B --> C[Expected MAC + verification result]
-    C --> D{Xác thực thành công?}
-    D -- Không --> E[Exception + HTTP error]
-    D -- Có --> F[Authentication + authorization]
+    C --> D{Authentication succeeded?}
+    D -- No --> E[Exception + HTTP error]
+    D -- Yes --> F[Authentication + authorization]
     E --> G[HTTP response]
     E --> H[Logger / MDC]
     E --> I[Trace / APM / error reporting]
@@ -101,53 +101,53 @@ flowchart TD
     K --> M
 ```
 
-**Những trust boundaries quan trọng:**
+**Critical trust boundaries:**
 
-1. **Secret manager → verifier memory:** secret được dùng để tính MAC, không mang sang HTTP response.
-2. **Verifier → exception:** exception không chứa raw secret, full tag hoặc canonical request.
-3. **Exception → Spring Security handler:** chỉ nhận **safe classification**, không serialize throwable.
-4. **HTTP handler → Internet client:** không tiết lộ key inventory, internal URLs, stacktrace.
-5. **Application → logs/traces/metrics:** dữ liệu ra khỏi process sang những hệ thống có quyền truy cập rộng hơn và retention dài hơn.
-6. **Gateway/proxy → backend:** debug logging hoặc proxy-generated 4xx/5xx có thể lộ headers/body dù application đã redact.
-7. **Support/incident → bên thứ ba:** screenshots, raw traces, HAR files và ticket attachments có thể tiết lộ credential.
+1. **Secret manager → verifier memory:** secret is used solely to compute the MAC and never flows into HTTP responses.
+2. **Verifier → exception:** exceptions never hold raw secrets, full tags, or canonical requests.
+3. **Exception → Spring Security handler:** passes only a **safe classification**, never serializing throwables.
+4. **HTTP handler → Internet client:** exposes no key inventory, internal URLs, or stack traces.
+5. **Application → logs/traces/metrics:** data leaves the process into systems with broader access and longer retention.
+6. **Gateway/proxy → backend:** verbose debug logging or proxy-generated 4xx/5xx pages can expose headers/bodies even when the app redacts.
+7. **Support/incident → third parties:** screenshots, raw traces, HAR files, and ticket attachments can leak credentials.
 
-### 3.1. Attacker cần biết gì?
+### 3.1. What Can an Attacker Control?
 
-Một attacker có thể điều khiển:
+An attacker can control:
 
 - `X-Client-Id`, `X-Key-Id`, `X-Timestamp`, `X-Nonce`, `X-Signature`.
-- Method, URL, query, headers và raw body trước gateway.
-- Tần suất, thời điểm và loại request để quan sát **status/body/timing**.
-- Các chuỗi chứa CRLF, tab, JSON escape hoặc dữ liệu rất dài nhằm gây **log injection**.
-- Một client credential bị lộ của chính tenant, để thử leo qua boundaries tenant/merchant.
+- Method, URL, query, headers, and raw body upstream of the gateway.
+- Request frequency, timing, and payloads to observe **status/body/timing**.
+- Strings containing CRLF, tabs, JSON escapes, or huge inputs to trigger **log injection**.
+- A compromised credential of their own tenant to probe lateral movement across tenant/merchant boundaries.
 
-Attacker thường **không** có quyền trực tiếp đọc Vault, nhưng có thể lợi dụng exception log, debug endpoint hoặc APM dashboard bị cấu hình sai để suy thêm chi tiết.
+Attackers normally **lack** direct Vault read access, yet they can exploit exception logs, debug endpoints, or misconfigured APM dashboards to infer sensitive details.
 
-### 3.2. “Chỉ hiển thị khi debug” không đủ
+### 3.2. “Show Only in Debug Mode” Is Insufficient
 
-Debug mode có thể vô tình bật trong production, logs bị thu thập tự động và tồn tại lâu hơn key validity. Một secret trong debug log vẫn là sự cố bảo mật. Không xây an toàn dựa trên `if (log.isDebugEnabled())` cho nội dung raw secret.
+Debug mode can be accidentally enabled in production, and logs are aggregated automatically and retained longer than key lifetimes. A secret inside a debug log is still a security incident. Never rely on `if (log.isDebugEnabled())` to guard raw secret contents.
 
-### 3.3. Log/trace không phải vùng “nội bộ tuyệt đối”
+### 3.3. Logs and Traces Are Not Strictly “Private”
 
-Nhân viên hỗ trợ, nhà cung cấp APM, log forwarders và các service accounts có thể đọc telemetry. Quyền truy cập log thường rộng hơn quyền đọc Vault. Khi đưa raw shared secret vào log, bạn đã mở thêm bề mặt tấn công và phá nguyên tắc **least privilege**.
+Support staff, APM vendors, log forwarders, and service accounts read telemetry. Log permissions are almost always broader than Vault permissions. Writing raw shared secrets into logs widens the attack surface and violates **least privilege**.
 
-## 4. Public error contract: đủ dùng nhưng không lộ internals
+## 4. Public Error Contract: Helpful Without Leaking Internals
 
-Một API HMAC backend-to-backend có thể công bố một tập lỗi an toàn, **không phản chiếu input không tin cậy**:
+A backend-to-backend HMAC API can publish a safe error set that **never reflects untrusted inputs**:
 
-| Trường hợp | Public HTTP | Public body minh họa | Có tạo authenticated principal? |
+| Scenario | Public HTTP | Illustrative Public Code | Creates Authenticated Principal? |
 | --- | ---: | --- | --- |
-| Thiếu/sai HMAC, unknown client/key, revoked key | 401 | `invalid_request_authentication` | Không |
-| Timestamp stale / nonce replay | 401 | `invalid_request_authentication` | Không |
-| Malformed HTTP framing hoặc request không theo shape | 400 | `invalid_request` | Không |
-| Signed body vượt size limit | 413 | `payload_too_large` | Không |
-| Gateway rate limiting | 429 | `too_many_requests` | Không |
-| KMS/Vault/catalog/replay store unavailable | 503 | `authentication_temporarily_unavailable` | Không |
-| HMAC đúng nhưng principal thiếu quyền | 403 | `access_denied` | Có |
-| HMAC đúng nhưng resource thuộc tenant khác | 403 hoặc 404 theo policy | `access_denied` hoặc `not_found` | Có |
-| Unexpected application bug | 500 | `internal_error` | Không suy ngược từ status |
+| Missing/bad HMAC, unknown client/key, revoked key | 401 | `invalid_request_authentication` | No |
+| Stale timestamp / nonce replay | 401 | `invalid_request_authentication` | No |
+| Malformed HTTP framing or invalid request shape | 400 | `invalid_request` | No |
+| Signed body exceeds size limit | 413 | `payload_too_large` | No |
+| Gateway rate limiting | 429 | `too_many_requests` | No |
+| KMS/Vault/catalog/replay store unavailable | 503 | `authentication_temporarily_unavailable` | No |
+| Valid HMAC, principal lacks permission | 403 | `access_denied` | Yes |
+| Valid HMAC, resource belongs to another tenant | 403 or 404 per policy | `access_denied` or `not_found` | Yes |
+| Unexpected application bug | 500 | `internal_error` | Do not infer from status |
 
-Response 401 minh họa:
+Illustrative 401 response:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -158,34 +158,34 @@ Cache-Control: no-store
 {"error":"invalid_request_authentication","requestId":"r-opaque-123"}
 ```
 
-**`HMAC` trong challenge là scheme nội bộ mang tính minh họa**, cần được API tự định nghĩa; không phải tên một chuẩn HMAC áp dụng cho mọi provider. HTTP 401 yêu cầu authentication challenge phù hợp. Nếu API có contract khác, đừng trả `Basic` hoặc `Bearer` một cách tùy tiện.
+**`HMAC` in the challenge is an illustrative internal scheme** that the API must define itself; it is not a universal standard name across all providers. HTTP 401 requires an appropriate authentication challenge. If the API uses a different contract, never arbitrarily return `Basic` or `Bearer`.
 
-### 4.1. Gợi ý cho client mà không lộ khóa
+### 4.1. Guiding Clients Without Exposing Keys
 
-Bên đối tác có thể nhận tài liệu public mô tả:
+Partners can receive public documentation explaining:
 
-- Cần ký method/URI/headers/body theo **versioned canonical contract**.
-- Timestamp cần nằm trong cửa sổ chính thức.
-- Dùng nonce mới và ký lại khi retry.
-- Cách liên hệ support kèm **requestId**, không kèm shared secret.
+- Sign method/URI/headers/body per the **versioned canonical contract**.
+- Keep timestamps within the official window.
+- Generate a fresh nonce and re-sign when retrying.
+- Contact support with the **`requestId`**, never with the shared secret.
 
-Các lời khuyên này có thể đưa vào **tài liệu API**, không nhất thiết phải phản chiếu mọi chi tiết nội bộ trong response cụ thể.
+Put this guidance in **API documentation** rather than reflecting internal diagnostics inside individual error responses.
 
-### 4.2. Không nhầm 401 và 403
+### 4.2. Never Confuse 401 and 403
 
-Nếu HMAC sai, server chưa biết caller là ai → **401**. Nếu MAC và anti-replay pass, server biết principal nhưng resource authorization không cho phép → **403** (hoặc 404 theo policy che giấu tồn tại resource).
+When the HMAC fails, the server does not know who the caller is → **401**. When MAC and anti-replay pass, the server knows the principal, yet resource authorization denies access → **403** (or 404 under a resource-hiding policy).
 
-Đổi mọi lỗi thành 401 không giúp che giấu secret tốt hơn nếu làm mất semantics, tạo retry sai và phá authorization monitoring.
+Turning every denial into 401 does not hide secrets better; it breaks semantics, triggers wrong retry behavior, and blinds authorization monitoring.
 
-### 4.3. 503 là fail-closed, không phải xác thực thất bại của caller
+### 4.3. 503 Is Fail-Closed, Not Caller Authentication Failure
 
-Khi Vault/Redis outage, server **không đủ bằng chứng** để xác minh. Không accept request và cũng không tự khẳng định key client sai. `503` có thể giúp caller áp dụng backoff và giữ trách nhiệm vận hành rõ.
+During a Vault/Redis outage, the server **lacks evidence** to verify. Never admit the request, and never claim the client's key is wrong. `503` lets callers apply backoff and keeps operational ownership clear.
 
-Không đặt `Retry-After` bằng một con số tuỳ ý nếu không có backoff policy hoặc dự báo đáng tin.
+Never pick an arbitrary `Retry-After` number without an underlying backoff policy or reliable recovery estimate.
 
-## 5. Authentication oracle: tránh tiết lộ key existence qua lỗi
+## 5. Authentication Oracles: Preventing Key-Existence Leaks via Errors
 
-Một lỗi thường gặp là phản hồi chi tiết theo từng nhánh lookup:
+A common mistake is emitting distinct errors per lookup branch:
 
 ```json
 {"error":"tenant-42 exists but client-api is unknown"}
@@ -199,9 +199,9 @@ Một lỗi thường gặp là phản hồi chi tiết theo từng nhánh looku
 {"error":"signature mismatch; expected ..."}
 ```
 
-Ba response có thể cho attacker biết tenant/client/key ID có tồn tại không, key rotation đang ở giai đoạn nào và thông tin phục vụ tấn công tiếp.
+These three responses let attackers learn whether tenants/clients/key IDs exist, where key rotation stands, and data aiding follow-up attacks.
 
-**Thiết kế đề xuất:**
+**Recommended design:**
 
 ```text
 Internal reasons:
@@ -218,9 +218,9 @@ Public:
   {"error":"invalid_request_authentication"}
 ```
 
-### 5.1. Generic response không có nghĩa che hết observability
+### 5.1. Generic Responses Do Not Mean Zero Observability
 
-Internal reason vẫn cần cho metrics và audit có phân quyền:
+Internal reasons remain essential for access-controlled metrics and audits:
 
 ```text
 auth.outcome    = rejected
@@ -230,65 +230,65 @@ requestId       = server-generated opaque ID
 responseStatus  = 401
 ```
 
-**Không** đưa raw signature, expected tag, raw body hoặc secret-store locator vào event.
+**Never** place raw signatures, expected tags, raw bodies, or secret-store locators into the event.
 
-### 5.2. Status/body thống nhất chưa giải quyết timing oracle
+### 5.2. Uniform Status/Body Alone Does Not Eliminate Timing Oracles
 
-Kể cả trả cùng 401, thời gian xử lý có thể khác giữa unknown key và known key do:
+Even with identical 401 bodies, latency can still differ between unknown and known keys due to:
 
-- Vault/cache hits/misses.
-- Database access pattern.
-- HMAC computation skipped cho unknown credential.
-- Key version/tenant policy lookup.
-- Rate limiting và HTTP connection behavior.
+- Vault/cache hits vs. misses.
+- Database access patterns.
+- Skipping HMAC computation on unknown credentials.
+- Key version/tenant policy lookups.
+- Rate limiting and HTTP connection behavior.
 
-`MessageDigest.isEqual` không khiến **toàn endpoint constant-time**. Nếu threat model có enumeration qua timing, cần đánh giá và giảm chênh lệch, rate-limit và load-test. Không đánh đổi tính đúng bằng cách “chọn dummy key rồi accept nếu MAC khớp”; dummy computation nếu dùng chỉ là kỹ thuật phụ được review và **không bao giờ cấp principal**.
+`MessageDigest.isEqual` does not make **the entire endpoint constant-time**. If your threat model covers timing enumeration, measure and minimize variance, rate-limit, and load-test. Never sacrifice correctness by “picking a dummy key and accepting if its MAC matches”; if dummy computation is used at all, keep it strictly reviewed and **never grant a principal**.
 
-### 5.3. Public errors phải không bị client input chi phối
+### 5.3. Public Errors Must Not Be Influenced by Client Input
 
-Không làm:
+Do not do this:
 
 ```java
-// SAI: phản chiếu keyId/nonce vào HTTP response.
+// WRONG: reflects keyId/nonce into HTTP response.
 response.getWriter().write(
     "{\"error\":\"Unknown key " + request.getHeader("X-Key-Id") + "\"}");
 ```
 
-Ngoài enumeration, chuỗi attacker điều khiển có thể gây response injection/JSON invalid nếu escape sai. Chỉ sử dụng **allowlisted error codes và constants** trong public response.
+Beyond enumeration, attacker-controlled strings can cause response injection or broken JSON if poorly escaped. Use only **allowlisted error codes and constants** in public responses.
 
-## 6. Ranh giới giữa metadata an toàn và authentication proof
+## 6. Boundary Between Safe Metadata and Authentication Proof
 
-Một số thông tin có thể được hiển thị **sau một kênh hỗ trợ đã xác thực và được ủy quyền**, nhưng không được xuất hiện tự động trong error response công khai.
+Some details may be shown **through an authenticated, authorized support channel**, yet must never appear automatically in public error responses.
 
-| Cần hỗ trợ | Phương án ít rủi ro | Tránh |
+| Support Need | Low-Risk Approach | Avoid |
 | --- | --- | --- |
-| Client hỏi vì sao 401 | Trả requestId, hướng dẫn kiểm canonical contract | Echo expected MAC/canonical raw bytes |
-| Khách hàng quên key | Cấp **new credential** qua secure enrollment | “Nhắc lại” raw secret trong HTTP error |
-| Đối tác đang xoay key | Authenticated management API hiển thị key ID và trạng thái được phép | Public error báo key mới nào active |
-| Incident của key A | Key revocation event trong audit có ACL | Log raw A, dump cache |
-| Request bị ký sai body | Debug với **test-only fixture** và hash từ bên gửi | Gửi production body/secret đến public pastebin |
-| Need correlation | Server-generated request ID và audit category | Full Authorization header/cookie/nonce |
-| Tenant ownership mismatch | Generic deny và protected policy audit | Response tiết lộ tenant khác sở hữu merchant |
+| Client asks why 401 occurred | Return `requestId`, point to canonical contract docs | Echoing expected MAC or raw canonical bytes |
+| Customer lost key | Provision **new credential** via secure enrollment | “Reminding” them of the raw secret in an HTTP error |
+| Partner rotating keys | Authenticated management API shows permitted key IDs/statuses | Public error announcing which new key is active |
+| Key A incident | Revocation event in ACL-protected audit log | Logging raw key A or dumping caches |
+| Wrong body signature | Debug with **test-only fixture** and sender-side hashes | Pasting production bodies/secrets into public pastebins |
+| Need correlation | Server-generated request ID and audit category | Full Authorization header, cookies, or nonces |
+| Tenant ownership mismatch | Generic denial and protected policy audit | Response revealing which tenant owns the merchant |
 
-### 6.1. Một “key fingerprint” không mặc nhiên an toàn
+### 6.1. A “Key Fingerprint” Is Not Automatically Safe
 
-Hash không khóa `SHA-256(secret)` giúp liên kết logs nhưng nếu secret entropy yếu hoặc lấy từ mật khẩu, fingerprint có thể hỗ trợ dictionary attack. Đừng xuất raw hash/fingerprint secret ra public errors.
+An unkeyed `SHA-256(secret)` helps link logs, yet if the secret has weak entropy or is password-derived, fingerprints enable dictionary attacks. Never expose raw secret hashes/fingerprints in public errors.
 
-Nếu thật sự cần correlation trong internal telemetry, dùng **opaque server-generated key record ID** đã được phân quyền; hoặc keyed pseudonymization bằng key riêng với rotation/ACL policy. **Không** lấy key HMAC request làm key để tạo log fingerprints một cách tùy tiện.
+When correlation is truly needed in internal telemetry, use an **access-controlled opaque server-generated key record ID**, or keyed pseudonymization using a separate key with rotation/ACL policies. **Never** reuse the request's HMAC key to generate log fingerprints arbitrarily.
 
-### 6.2. Đừng gửi “expected signature” để tiện debug
+### 6.2. Never Return “Expected Signature” for Debugging Convenience
 
-Expected signature là kết quả MAC do server tính. Việc trả expected bytes cho request attacker tự tạo tạo **MAC oracle**: với đủ quyền điều khiển message, attacker có thể nhận tag hợp lệ cho message đó và dùng lại trong cửa sổ freshness/nonce nếu server không chặn phù hợp.
+The expected signature is a server-computed MAC output. Returning expected bytes for attacker-chosen requests creates a **MAC oracle**: with enough control over messages, an attacker obtains valid tags for those messages and can replay them within the freshness window if gaps exist.
 
-Ngay cả khi chỉ một vài callers nhìn thấy thông tin này, đó vẫn là một điểm yếu kiến trúc. **Tuyệt đối không đưa expected MAC vào public response.**
+Even when visible to only a few callers, it remains an architectural flaw. **Never place expected MACs into public responses.**
 
-### 6.3. Canonical request có thể mang dữ liệu nhạy cảm
+### 6.3. Canonical Requests Can Carry Sensitive Data
 
-Một canonical request có thể chứa query chứa email/merchant ID, headers `X-Nonce`, body digest và đường dẫn tenant. Không echo toàn canonical request để chứng minh “server đã ký chuỗi nào” trong production. Debug canonicalization bằng **golden fixtures**, test environment hoặc tool phía client dùng **chính dữ liệu của họ**.
+A canonical request can contain queries with emails/merchant IDs, `X-Nonce` headers, body digests, and tenant paths. Never echo full canonical requests in production to prove “what the server signed”. Debug canonicalization using **golden fixtures**, test environments, or client-side tools operating on **the client's own data**.
 
-## 7. Error semantics và các trust boundaries trong Spring Security
+## 7. Error Semantics and Trust Boundaries in Spring Security
 
-Trong Spring MVC Servlet, custom HMAC filter thường nằm trước authorization filters và có thể đứng **trước** `ExceptionTranslationFilter`:
+In Spring MVC Servlet, custom HMAC filters usually run before authorization filters and may sit **before** `ExceptionTranslationFilter`:
 
 ```text
 SecurityContextHolderFilter
@@ -305,19 +305,19 @@ AuthorizationFilter
 Controller
 ```
 
-`ExceptionTranslationFilter` chủ yếu bắt các `AuthenticationException` và `AccessDeniedException` từ **phần downstream** mà nó bao quanh. Nếu custom HMAC filter ném `BadCredentialsException` trực tiếp khi đứng trước `ExceptionTranslationFilter`, bạn **không được mặc định tin** ETF sẽ chuyển nó thành 401.
+`ExceptionTranslationFilter` primarily catches `AuthenticationException` and `AccessDeniedException` thrown **downstream** inside its wrapped chain. If a custom HMAC filter ahead of `ExceptionTranslationFilter` throws `BadCredentialsException` directly, **do not blindly assume** ETF will convert it to 401.
 
-### 7.1. Cách tổ chức an toàn
+### 7.1. Safe Structuring
 
-- Ở **HMAC filter**: bắt đúng `HmacRejectedException` và gọi `AuthenticationEntryPoint`; backend unavailable → 503; malformed/size theo contract.
-- Ở **authorization layer**: `AccessDeniedHandler` xử lý 403 sau khi principal đã xác thực.
-- Ở **business layer**: `@ControllerAdvice`/business error handler xử lý domain validation/DB errors.
-- Ở **generic server boundary**: unexpected exceptions → 500 generic + protected alert, **không trả stacktrace**.
+- At the **HMAC filter**: catch `HmacRejectedException` explicitly and call `AuthenticationEntryPoint`; backend unavailable → 503; malformed/size errors per contract.
+- At the **authorization layer**: `AccessDeniedHandler` handles 403 once the principal is authenticated.
+- At the **business layer**: `@ControllerAdvice`/business error handlers manage domain validation and DB errors.
+- At the **generic server boundary**: unexpected exceptions → generic 500 + protected alerts, **never stack traces**.
 
-### 7.2. Không bọc `chain.doFilter` bằng catch-all thành 401
+### 7.2. Never Wrap `chain.doFilter` in a Catch-All Turning Errors into 401
 
 ```java
-// SAI: biến downstream 403/500 thành "Invalid HMAC".
+// WRONG: turns downstream 403/500 into "Invalid HMAC".
 try {
     verifyHmac();
     chain.doFilter(request, response);
@@ -326,15 +326,15 @@ try {
 }
 ```
 
-Đoạn trên có **hai lỗi**: bắt sai phạm vi và trả `any.getMessage()` có thể chứa internals/secret. Kể cả exception không có secret, HTTP 401 cũng sai nếu MAC đã hợp lệ nhưng thiếu quyền.
+This snippet has **two bugs**: catching too broad a scope and returning `any.getMessage()`, which can leak internals or secrets. Even without secrets, HTTP 401 is wrong when the MAC passed yet permissions failed.
 
-### 7.3. `@ControllerAdvice` không bao trùm mọi Servlet Filter exception
+### 7.3. `@ControllerAdvice` Does Not Cover All Servlet Filter Exceptions
 
-`@ControllerAdvice` áp dụng qua Spring MVC exception resolution. Một custom filter có thể ném exception trước `DispatcherServlet`, nên không được coi advice là lớp bảo vệ duy nhất chống leak.
+`@ControllerAdvice` operates within Spring MVC exception resolution. A custom filter may throw before `DispatcherServlet`, so never treat advice as the sole anti-leak boundary.
 
-## 8. Thiết kế exception taxonomy: lý do nội bộ, thông điệp public cố định
+## 8. Exception Taxonomy Design: Internal Reasons, Fixed Public Messages
 
-Tách lý do nội bộ khỏi thông điệp mà HTTP client nhìn thấy.
+Separate internal reasons from what HTTP clients observe.
 
 ```java
 import org.springframework.security.core.AuthenticationException;
@@ -355,21 +355,21 @@ public final class HmacAuthRejectedV1
     private final Reason internalReason;
 
     public HmacAuthRejectedV1(Reason internalReason) {
-        // Không chứa clientId, keyId, secret, expected MAC
-        // hoặc canonical request trong message.
+        // Never embed clientId, keyId, secret, expected MAC,
+        // or canonical request in the exception message.
         super("HMAC authentication rejected");
         this.internalReason =
             java.util.Objects.requireNonNull(internalReason);
     }
 
     public Reason internalReason() {
-        // Chỉ dành cho metrics/audit nội bộ đã được bảo vệ.
+        // For protected internal metrics/audits only.
         return internalReason;
     }
 }
 ```
 
-Backend unavailable có kiểu khác:
+Backend unavailability gets its own type:
 
 ```java
 public final class HmacBackendUnavailableV1
@@ -396,35 +396,35 @@ public final class HmacBackendUnavailableV1
 }
 ```
 
-### 8.1. Tại sao cần tách `cause` khỏi public message?
+### 8.1. Why Separate `cause` from Public Messages?
 
-`cause` từ secret-manager SDK có thể chứa internal HTTP URL, secret locator, request headers hoặc access-token-related context tùy library. Hãy **không serialize throwable** vào HTTP response và **không log raw cause một cách mặc định**.
+A `cause` from a secret-manager SDK can carry internal HTTP URLs, secret locators, request headers, or access-token context depending on the library. **Never serialize throwables** into HTTP responses and **never log raw causes unconditionally**.
 
-Trên secure incident channel, có thể giữ exception trace đã sanitized và được kiểm quyền; còn public response chỉ là constant error code.
+On secure incident channels, you may retain sanitized exception traces under access control, while public responses emit only constant error codes.
 
-### 8.2. Không dùng exception message để mang dynamic credential data
+### 8.2. Never Use Exception Messages to Carry Dynamic Credential Data
 
 ```java
-// SAI: formatter/toString/log có thể tự xuất message.
+// WRONG: formatters/toString/loggers can automatically emit the message.
 throw new BadCredentialsException(
     "Expected HMAC " + expectedTagB64
     + " for secret " + secretB64);
 ```
 
-Dù handler hiện tại bỏ message, một layer khác có thể gọi `ex.toString()`, logger hoặc tracer thu exception detail. **Từ nguồn**, không đưa secret/expected tag vào exception message hoặc cause tự tạo.
+Even if the current handler ignores the message, another layer might invoke `ex.toString()`, a logger, or a tracer capturing exception details. **At the source**, keep secrets and expected tags out of exception messages and custom causes.
 
-### 8.3. Exception classification phục vụ cả vận hành
+### 8.3. Exception Classification Helps Operations Too
 
-- `HmacAuthRejectedV1` là **client-supplied request không đạt policy**.
-- `HmacBackendUnavailableV1` là **hệ thống không xác minh được**.
-- `AccessDeniedException` là **authenticated principal thiếu quyền**.
-- Unknown programming exceptions là **bug**.
+- `HmacAuthRejectedV1` = **client-supplied request failed policy**.
+- `HmacBackendUnavailableV1` = **system could not verify**.
+- `AccessDeniedException` = **authenticated principal lacked permission**.
+- Unknown programming exceptions = **bugs**.
 
-Không map mọi exception thành BAD_MAC; sẽ che outage và gây đối tác rotate keys vô ích.
+Never map all exceptions to `BAD_MAC`; doing so hides outages and tricks partners into pointless key rotations.
 
-## 9. Java 17: public error response DTO không chứa secret fields
+## 9. Java 17: Public Error Response DTO Without Secret Fields
 
-Một cách tránh serialize nhầm là dùng DTO có **đúng hai trường được phép**:
+One safeguard against accidental serialization is a DTO with **strictly two allowed fields**:
 
 ```java
 public record HmacPublicErrorV1(
@@ -453,7 +453,7 @@ public record HmacPublicErrorV1(
 }
 ```
 
-Nếu dùng Jackson/Spring MVC serialize record trên, nó có thể trở thành:
+Serialized by Jackson/Spring MVC, this record produces:
 
 ```json
 {
@@ -462,21 +462,21 @@ Nếu dùng Jackson/Spring MVC serialize record trên, nó có thể trở thàn
 }
 ```
 
-**Không thêm** fields như `debugSecret`, `expectedSignature`, `keyExists` hoặc `exceptionStackTrace`, kể cả dưới `if (debug)` trong production.
+**Never add** fields like `debugSecret`, `expectedSignature`, `keyExists`, or `exceptionStackTrace`, even behind `if (debug)` in production.
 
-### 9.1. `requestId` phải do server cấp
+### 9.1. `requestId` Must Be Server-Issued
 
-Một attacker có thể tự đặt `X-Request-Id` với CRLF hoặc chuỗi cực dài nhằm gây log injection. Nếu cho phép client-supplied correlation ID, bắt buộc validate length/charset, và vẫn phân biệt nó với **trusted server-generated ID**.
+Attackers can send `X-Request-Id` with CRLF or huge strings to inject logs. If accepting client-supplied correlation IDs, strictly validate length/charset and keep them separate from **trusted server-generated IDs**.
 
-Ví dụ server-generated ID là `UUID.randomUUID()` encode theo format có giới hạn; không dùng HMAC secret hoặc full request body làm seed.
+For example, use `UUID.randomUUID()` formatted cleanly; never seed IDs with HMAC secrets or full request bodies.
 
-### 9.2. Error DTO là một lớp chặn, không phải toàn bộ bảo vệ
+### 9.2. Error DTOs Are One Layer, Not Complete Protection
 
-Một response writer có thể vô tình gọi `response.sendError(500, exception.getMessage())` ngoài DTO; gateway cũng có thể gắn thêm debug headers. Cần **integration tests trên HTTP response thật**, không chỉ unit test constructor.
+A response writer might still mistakenly call `response.sendError(500, exception.getMessage())` bypassing the DTO, or a gateway might append debug headers. Always run **integration tests against actual HTTP responses**, not just DTO constructor unit tests.
 
-## 10. Java 17: HTTP error writer allowlist và no-store
+## 10. Java 17: Allowlisted HTTP Error Writer and `no-store`
 
-Với Servlet `HttpServletResponse`, tạo response writer nhận **hằng số trạng thái và error code**, không nhận exception raw.
+For Servlet `HttpServletResponse`, create a writer accepting **constant status/error codes**, never raw exceptions.
 
 ```java
 import java.io.IOException;
@@ -491,7 +491,7 @@ public final class SafeHmacHttpErrorsV1 {
             String trustedRequestId) throws IOException {
 
         if (!response.isCommitted()) {
-            // Private HTTP HMAC scheme được API công bố.
+            // Private HTTP HMAC scheme published by the API.
             response.setHeader("WWW-Authenticate",
                     "HMAC realm=\"payments\"");
         }
@@ -525,7 +525,7 @@ public final class SafeHmacHttpErrorsV1 {
             String code,
             String trustedRequestId) throws IOException {
 
-        // Không cho caller gửi arbitrary error string.
+        // Never let callers pass arbitrary error strings.
         if (!java.util.Set.of(
                 "invalid_request_authentication",
                 "authentication_temporarily_unavailable",
@@ -539,7 +539,7 @@ public final class SafeHmacHttpErrorsV1 {
         }
 
         if (response.isCommitted()) {
-            // Không thể bảo đảm đổi response đã được gửi.
+            // Cannot safely alter an already-sent response.
             return;
         }
 
@@ -560,26 +560,26 @@ public final class SafeHmacHttpErrorsV1 {
 }
 ```
 
-### 10.1. Những lựa chọn có chủ đích
+### 10.1. Intentional Design Choices
 
-- `code` chỉ có thể đến từ **allowlist constants**, không phải `ex.getMessage()`.
-- `trustedRequestId` phải được sinh/validate ở server-side boundary.
-- `401` có `WWW-Authenticate` theo hợp đồng riêng của API.
-- `Cache-Control: no-store` tránh caching response chứa metadata.
-- `setStatus` + writer dùng để kiểm soát body; không dùng `sendError(..., secretBearingMessage)`.
-- Nếu response đã committed, writer không cố **ghi response thứ hai**.
+- `code` comes exclusively from **allowlist constants**, never `ex.getMessage()`.
+- `trustedRequestId` is generated/validated at a server-side boundary.
+- `401` carries `WWW-Authenticate` per the API's custom contract.
+- `Cache-Control: no-store` prevents caching responses carrying metadata.
+- `setStatus` + writer keeps body control explicit; never call `sendError(..., secretBearingMessage)`.
+- If the response is already committed, the writer never attempts **a second response**.
 
-### 10.2. Lỗi sau khi HTTP response đã committed
+### 10.2. Failures After the HTTP Response Has Committed
 
-Nếu một downstream handler đã stream response 200 rồi gặp exception, không thể chắc chắn đổi nó thành 401/503. **Đó là lý do HMAC phải được xác minh trước khi business xử lý hoặc xuất response.**
+If a downstream handler already streamed a 200 response before throwing, you cannot reliably replace it with a 401/503. **That is why HMAC must be verified before business logic runs or emits response bytes.**
 
-### 10.3. JSON xây bằng string có an toàn không?
+### 10.3. Is String-Concatenated JSON Safe Here?
 
-Trong ví dụ này, `code` và `requestId` có grammar rất chặt, không chứa dấu nháy, gạch chéo ngược, CRLF hoặc user input tự do. Trong ứng dụng lớn, có thể dùng JSON serializer trên **allowlisted DTO**; điều quan trọng vẫn là **không nhét raw Throwable hoặc credential object vào DTO**.
+In this example, `code` and `requestId` have strict grammars without quotes, backslashes, CRLF, or free-form user input. In larger applications, use a JSON serializer on **allowlisted DTOs**; the essential rule remains **never putting raw `Throwable` or credential objects into DTOs**.
 
-## 11. Java 17: `AuthenticationEntryPoint` và `AccessDeniedHandler`
+## 11. Java 17: `AuthenticationEntryPoint` and `AccessDeniedHandler`
 
-Spring Security có hai handlers khác nhau:
+Spring Security separates these two handlers:
 
 ```java
 import org.springframework.security.web.AuthenticationEntryPoint;
@@ -604,7 +604,7 @@ public final class HmacSecurityHandlersV1 {
 }
 ```
 
-Hàm trợ giúp tạo request ID server-side:
+Helper generating server-side request IDs:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -624,8 +624,8 @@ public final class ServerRequestIdsV1 {
             return known;
         }
 
-        // UUID không chứa key material và không lấy input
-        // chưa tin cậy làm authority.
+        // UUID contains no key material and takes no untrusted
+        // input as authority.
         String created =
                 UUID.randomUUID().toString().replace("-", "");
         request.setAttribute(ATTR, created);
@@ -634,28 +634,28 @@ public final class ServerRequestIdsV1 {
 }
 ```
 
-**Lưu ý:** `AuthenticationEntryPoint` dành cho chưa authenticated hoặc authentication không hợp lệ; `AccessDeniedHandler` dành cho đã authenticated nhưng không có quyền. Không sử dụng `HmacSecurityHandlersV1.entryPoint()` cho mọi exception từ business code.
+**Note:** `AuthenticationEntryPoint` is for unauthenticated or invalid authentication; `AccessDeniedHandler` is for authenticated callers lacking permission. Never invoke `HmacSecurityHandlersV1.entryPoint()` for general business exceptions.
 
-## 12. Anti-pattern: tự log toàn bộ HMAC verification context
+## 12. Anti-Pattern: Logging the Entire HMAC Verification Context
 
-Một đoạn code dễ viết nhưng nguy hiểm:
+Easy to write, dangerous in practice:
 
 ```java
-// KHÔNG LÀM: 'debug' không biện minh việc ghi credential.
+// DO NOT DO THIS: 'debug' does not justify logging credentials.
 log.warn("HMAC failed: key={}, secret={}, expected={}, actual={}, canonical={}",
         keyId, secret, expectedMac, suppliedSignature, canonical);
 ```
 
-Rủi ro:
+Risks:
 
-1. Nếu secret là `String`/Base64, logger có thể ghi **trọn secret**.
-2. `expectedMac` là output secret-derived, không được cho attacker xem.
-3. `suppliedSignature` là proof có thể replay trong cửa sổ ngắn.
-4. `canonical` có thể chứa signed URI, body hash, nonce, data định danh.
-5. `keyId` từ request là untrusted, có thể chứa log-forging/control characters nếu parser chưa chặn.
-6. Log collector/APM có thể sao chép sang nhiều tenants hoặc nhà cung cấp.
+1. If `secret` is a `String`/Base64, the logger writes the **entire secret**.
+2. `expectedMac` is secret-derived output that attackers must never see.
+3. `suppliedSignature` is proof replayable within short windows.
+4. `canonical` may expose signed URIs, body hashes, nonces, and identifying data.
+5. `keyId` from the request is untrusted and can carry log-forging/control characters if unparsed.
+6. Log collectors/APMs can replicate logs across tenants or third-party vendors.
 
-**Thay bằng structured event allowlist:**
+**Replace with an allowlisted structured event:**
 
 ```text
 event=HMAC_AUTH_REJECTED
@@ -667,44 +667,44 @@ algorithm=HmacSHA256
 publicStatus=401
 ```
 
-Trong log minh họa không có raw key, key value, supplied/expected MAC, nonce hay body.
+In this sample log, there are no raw keys, key values, supplied/expected MACs, nonces, or bodies.
 
-### 12.1. Redaction bằng blacklist thường không đủ
+### 12.1. Blacklist Redaction Is Usually Insufficient
 
-Một blacklist xóa `password`, `secret` và `token` nhưng bỏ sót:
+A blacklist stripping `password`, `secret`, and `token` misses:
 
 - `Authorization`, `X-Signature`, `X-Api-Key`.
 - `hmacKey`, `clientSecret`, `credentialValue`.
-- Custom nested property `config.auth.hmac.shared`.
-- Base64 secret trong exception message không có field name.
-- HTTP response headers echo `X-Debug-Canonical`.
-- Multi-line logs và escaped representations.
+- Custom nested properties like `config.auth.hmac.shared`.
+- Base64 secrets embedded in exception messages without field names.
+- HTTP response headers echoing `X-Debug-Canonical`.
+- Multi-line logs and escaped representations.
 
-**Ưu tiên allowlist**: chỉ ghi những fields đã thiết kế an toàn; không log object hoặc map toàn bộ rồi cố thay chuỗi sau.
+**Prefer an allowlist**: emit only fields explicitly designed to be safe; never log whole request objects or maps expecting regexes to scrub them afterward.
 
-### 12.2. Không dùng `toString()` của request/credential records
+### 12.2. Never Rely on `toString()` of Request or Credential Records
 
-Auto-generated `record.toString()` hoặc Lombok `@Data` có thể đưa mọi field vào log. Nếu một record chứa `byte[]` nó có thể in object identity thay vì bytes; nhưng **không dựa vào đặc điểm hiện tại của `toString()` để đảm bảo an toàn**, vì sau này field có thể thành `String` hoặc serializer có thể encode bytes.
+Auto-generated `record.toString()` or Lombok `@Data` can dump every field into logs. A record holding `byte[]` happens to print an object identity rather than bytes, yet **never rely on current `toString()` quirks for security**, as fields may later become `String` or serializers may encode byte arrays.
 
-Tách **metadata record dùng audit** khỏi **secret-bearing object**.
+Keep **audit metadata records** strictly separate from **secret-bearing objects**.
 
-### 12.3. Logging arguments có thể bị thu thập ngoài ý muốn
+### 12.3. Logger Arguments Can Still Be Captured Unintentionally
 
-Kể cả khi `log.debug` không bật, một số instrumentation/appender có thể nhìn thấy throwable/arguments nếu được cấu hình; đừng tạo message chứa raw secret. Không dùng `String.format("secret=%s", ...)` trước khi kiểm debug flag.
+Even when `log.debug` is disabled, instrumentation or appenders may inspect throwables/arguments if configured; never even construct messages holding raw secrets. Never write `String.format("secret=%s", ...)` prior to checking debug flags.
 
 
-## 13. Java 17: giữ HMAC key trong phạm vi ngắn, không biến nó thành exception
+## 13. Java 17: Keep HMAC Keys Short-Lived and Out of Exceptions
 
-Một shared secret có thể được lưu bằng Vault/KMS/secret manager, rồi resolver đọc một **owned raw byte array** để tính MAC. Dù secret bytes không đi vào error DTO, nó vẫn có nguy cơ lộ nếu code vô tình:
+A shared secret stored in Vault/KMS/secret manager may be fetched by a resolver as an **owned raw byte array** to compute the MAC. Even when secret bytes never reach the error DTO, they can still leak if code accidentally:
 
-- Convert sang `String`, hex hoặc Base64 để debug.
-- Gắn `secret` vào `RuntimeException` message.
-- Cho `Exception.toString()` của một credential wrapper chứa secret.
-- Đưa `SecretKeySpec`, `rawKey` hoặc `expectedTag` vào `Authentication.credentials`.
-- Dump toàn bộ variables vào error reporting/APM.
-- Serialize object chứa key cùng API response.
+- Converts them to `String`, hex, or Base64 for debugging.
+- Embeds `secret` in a `RuntimeException` message.
+- Lets `Exception.toString()` on a credential wrapper print the secret.
+- Stores `SecretKeySpec`, `rawKey`, or `expectedTag` inside `Authentication.credentials`.
+- Dumps local variables to error reporting/APM tools.
+- Serializes a key-holding object inside an API response.
 
-### 13.1. Primitive MAC: không log expected tag hoặc secret
+### 13.1. MAC Primitive: Never Log Expected Tags or Secrets
 
 ```java
 import java.security.GeneralSecurityException;
@@ -718,8 +718,8 @@ import javax.crypto.spec.SecretKeySpec;
 public final class HmacFullTagVerifierV1 {
     private HmacFullTagVerifierV1() {}
 
-    // rawKey phải là một bản copy thuộc quyền sở hữu
-    // của request hiện tại; function sẽ zeroize best-effort.
+    // rawKey must be a copy owned by the current request;
+    // this function performs best-effort zeroization.
     public static boolean matches(
             byte[] ownedRawKey,
             byte[] canonicalBytes,
@@ -730,11 +730,11 @@ public final class HmacFullTagVerifierV1 {
         Objects.requireNonNull(canonicalBytes);
 
         try {
-            // Format bắt buộc: full HMAC-SHA256 32 bytes,
-            // Base64 Basic padded chính tắc 44 ký tự.
+            // Required format: full 32-byte HMAC-SHA256,
+            // canonical 44-char padded Basic Base64.
             if (ownedRawKey.length != 32) {
-                // Server provisioning/configuration bug,
-                // không giả thành HMAC mismatch 401.
+                // Server provisioning/configuration bug;
+                // never disguise as 401 HMAC mismatch.
                 throw new IllegalStateException(
                     "Invalid provisioned HMAC key length");
             }
@@ -765,7 +765,7 @@ public final class HmacFullTagVerifierV1 {
                     ownedRawKey, "HmacSHA256"));
             byte[] expectedTag = mac.doFinal(canonicalBytes);
 
-            // Không truyền expectedTag ra logger/response.
+            // Never pass expectedTag to loggers/responses.
             try {
                 return MessageDigest.isEqual(
                         expectedTag, suppliedTag);
@@ -773,42 +773,42 @@ public final class HmacFullTagVerifierV1 {
                 Arrays.fill(expectedTag, (byte) 0);
             }
         } finally {
-            // Best effort: JVM/HSM/libs có thể giữ copies.
+            // Best effort: JVM/HSM/libs may retain copies.
             Arrays.fill(ownedRawKey, (byte) 0);
         }
     }
 }
 ```
 
-**Giới hạn của ví dụ:** class này chỉ kiểm full tag. **Credential lookup, key ownership/state/rotation, canonical request, timestamp, nonce atomic, tenant scoping và authorization phải được xử lý ở các layers khác**. Trả `true` từ `matches` **không tự động cấp quyền truy cập**.
+**Limits of this example:** this class only checks the full tag. **Credential lookup, key ownership/state/rotation, canonical requests, timestamps, atomic nonces, tenant scoping, and authorization must be handled by other layers**. Returning `true` from `matches` **does not automatically grant access**.
 
-### 13.2. Tại sao không in “expected vs received” khi mismatch?
+### 13.2. Why Never Print “Expected vs. Received” on Mismatch?
 
-Một kỹ sư thường thêm:
+Engineers often write:
 
 ```java
-// KHÔNG LÀM THẾ.
+// NEVER DO THIS.
 throw new IllegalArgumentException(
     "Expected tag=" + Base64.getEncoder()
        .encodeToString(expectedTag)
     + ", received=" + suppliedBase64Tag);
 ```
 
-Đoạn đó biến exception thành một vật chứa authentication proof, và message có thể bị truyền tới gateway/HTTP error/APM. Thay bằng `new HmacAuthRejectedV1(Reason.BAD_MAC)`. Nếu cần phân tích mismatch, dùng **public golden fixtures** hoặc chạy local integration test với secret test-only.
+That turns the exception into a container for authentication proofs, whose message can travel to gateways, HTTP errors, or APMs. Throw `new HmacAuthRejectedV1(Reason.BAD_MAC)` instead. To diagnose mismatches, use **public golden fixtures** or local integration tests with test-only secrets.
 
-### 13.3. Xóa byte[] chỉ là best effort
+### 13.3. Zeroing `byte[]` Is Best-Effort Only
 
-`Arrays.fill(ownedRawKey, (byte) 0)` chỉ xóa array mà verifier sở hữu; secret manager, JCA provider, native code hoặc heap copies có thể vẫn chứa bytes. Không tuyên bố “đã xóa secret khỏi RAM hoàn toàn”.
+`Arrays.fill(ownedRawKey, (byte) 0)` only clears the array owned by the verifier; the secret manager, JCA provider, native libraries, or heap copies may retain bytes. Never claim “secrets are completely wiped from RAM”.
 
-Với key thường xuyên sử dụng, production có thể dùng secret manager caching hoặc HSM MAC interface, nhưng phải bảo vệ lifecycle, key revocation, IAM, heap dump policy và logs. Không xóa một **shared cache byte[]** mà nhiều requests còn dùng; adapter cần đưa **per-request owned copy** cho helper trên.
+For high-throughput keys, production systems may use secret manager caching or HSM MAC interfaces, while enforcing lifecycle, revocation, IAM, heap-dump policies, and log hygiene. Never zeroize a **shared cached `byte[]`** still used by concurrent requests; adapters must pass a **per-request owned copy** to the helper above.
 
-### 13.4. Không cấp secret qua error endpoint
+### 13.4. Never Provision Secrets Through Error Endpoints
 
-Một lỗi key rotation không phải lý do gửi raw key cho caller trong JSON response. Nếu client cần cấp lại credential, dùng **authenticated provisioning workflow** với kênh bảo mật, thời gian hiển thị giới hạn và chính sách thu hồi. Đừng dùng response của HMAC verification để “nhắc” shared secret.
+A key rotation error is no excuse to return the raw key to a caller inside JSON. If a client needs credential re-issuance, use an **authenticated provisioning workflow** with secure transport, bounded display duration, and revocation policies. Never use HMAC verification responses to “remind” callers of shared secrets.
 
-## 14. `SecurityContext` chỉ giữ principal/authorities đáng tin
+## 14. `SecurityContext` Holds Only Trusted Principal and Authorities
 
-Một verified caller nên là record nhỏ, không có secret-bearing fields:
+A verified caller should be a compact record with zero secret-bearing fields:
 
 ```java
 import java.security.Principal;
@@ -855,21 +855,21 @@ public final class HmacVerifiedIdentityV1 {
 }
 ```
 
-**Trust contract:** `VerifiedCaller` chỉ do HMAC verifier return khi **đúng credential, full MAC, timestamp window và nonce single-use**. Principal và `GrantedAuthority` phải được gán từ trusted key/authorization catalog, không lấy từ `X-Role` hoặc request body do caller tự khai.
+**Trust contract:** `VerifiedCaller` is returned by the HMAC verifier only when **credential, full MAC, timestamp window, and single-use nonce all pass**. Principal and `GrantedAuthority` values must come from trusted key/authorization catalogs, never from caller-declared `X-Role` headers or request bodies.
 
-### 14.1. Không dùng `Authentication.credentials` để lưu raw HMAC key
+### 14.1. Never Store the Raw HMAC Key in `Authentication.credentials`
 
-`UsernamePasswordAuthenticationToken.authenticated(principal, null, authorities)` là một lựa chọn adapter sau verification. Đặt credentials bằng `null`, không phải shared key hay HMAC tag. Token có thể xuất hiện trong debug, `toString()` hoặc security event.
+`UsernamePasswordAuthenticationToken.authenticated(principal, null, authorities)` is a clean adapter option post-verification. Set credentials to `null`, not the shared key or HMAC tag. Tokens can surface in debug dumps, `toString()`, or security events.
 
-### 14.2. Principal và secret là hai vòng đời khác nhau
+### 14.2. Principals and Secrets Have Separate Lifecycles
 
-Khi xoay key A→B, cùng service principal có thể ký bằng hai key versions khác nhau trong planned grace. Không đổi danh tính business chỉ vì key ID đổi.
+When rotating key A→B, the same service principal may sign with two key versions during a planned grace period. Never change business identity merely because the key ID rotated.
 
-**Khi key A revoked**, request dùng A không được tạo `VerifiedCaller`, kể cả MAC toán học vẫn khớp. Điều kiện key lifecycle phải được kiểm **trước** khi cấp authenticated context.
+**When key A is revoked**, requests using A must never yield a `VerifiedCaller`, even if the MAC matches mathematically. Key lifecycle rules must run **before** creating an authenticated context.
 
-## 15. Servlet filter: lỗi được map an toàn trước business operation
+## 15. Servlet Filter: Safely Mapping Errors Before Business Operations
 
-Mẫu **Spring MVC servlet** dưới đây minh họa điểm đặt public response writer và cleanup. `HmacRequestVerifierV1` là interface miền nghiệp vụ đã kiểm đầy đủ HMAC, timestamp/nonce, key state và chuẩn bị **replayable request wrapper** nếu đã consume body.
+This **Spring MVC servlet** sample shows where to place public response writers and cleanup. `HmacRequestVerifierV1` is a domain interface that fully verifies HMAC, timestamp/nonce, and key state, and prepares a **replayable request wrapper** if it consumed the body.
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -886,7 +886,7 @@ public interface HmacRequestVerifierV1 {
 }
 ```
 
-Filter dùng exception classification có chọn lọc:
+Filter using selective exception classification:
 
 ```java
 import java.io.IOException;
@@ -926,13 +926,13 @@ public final class SafeHmacAuthenticationFilterV1
                 ServerRequestIdsV1.getOrCreate(request);
 
         try {
-            // Chỉ catch lỗi của verification phase.
+            // Catch only errors from the verification phase.
             final HmacRequestVerifierV1.Result result;
             try {
                 result = verifier.verify(request);
             } catch (HmacAuthRejectedV1 rejected) {
-                // Không đọc rejected.getMessage() hoặc
-                // exception cause để đưa vào response.
+                // Never read rejected.getMessage() or
+                // exception cause to put into response.
                 entryPoint.commence(
                         request, response, rejected);
                 return;
@@ -945,7 +945,7 @@ public final class SafeHmacAuthenticationFilterV1
             if (result == null
                     || result.caller() == null
                     || result.replayableRequest() == null) {
-                // Fail closed khi verifier vi phạm contract.
+                // Fail closed when verifier violates contract.
                 entryPoint.commence(
                     request, response,
                     new HmacAuthRejectedV1(
@@ -964,9 +964,8 @@ public final class SafeHmacAuthenticationFilterV1
             context.setAuthentication(authentication);
             SecurityContextHolder.setContext(context);
 
-            // Downstream exceptions được xử lý bởi layer
-            // authorization / MVC / server error boundary,
-            // KHÔNG bị catch thành 401 BAD_MAC.
+            // Downstream exceptions are handled by authorization /
+            // MVC / server error boundaries, NEVER caught as 401 BAD_MAC.
             chain.doFilter(result.replayableRequest(), response);
         } finally {
             SecurityContextHolder.clearContext();
@@ -975,34 +974,34 @@ public final class SafeHmacAuthenticationFilterV1
 }
 ```
 
-**Những điểm không được bỏ qua:**
+**Non-negotiable requirements:**
 
-- `verifier.verify(...)` phải kiểm HMAC **trên đúng HTTP bytes** theo canonical contract đã công bố, không chỉ lookup key ID.
-- Vì body có thể chỉ đọc một lần, `Result.replayableRequest()` phải giữ đúng raw body bytes cho MVC. Nếu chưa cần đọc body, nó có thể trả original request.
-- `HmacAuthRejectedV1` gọi entry point với **public generic response**, dù internal reason khác nhau.
-- `HmacBackendUnavailableV1` trả 503/fail closed, không thử secret khác hoặc accept.
-- Khi `verifier` ném unexpected runtime exception, nó propagate cho generic 500 boundary; context vẫn được clear.
-- `chain.doFilter` không nằm trong catch của verifier, nên `AccessDeniedException` từ downstream không bị đổi thành 401.
-- Không gắn full request body, raw secret hay expected tag vào `SecurityContext`.
-- `finally` dọn ThreadLocal ngay cả khi handler lỗi hoặc client disconnect.
+- `verifier.verify(...)` must verify HMAC **over exact HTTP bytes** per the published canonical contract, not merely look up key IDs.
+- Since bodies may be readable only once, `Result.replayableRequest()` must preserve exact raw body bytes for MVC. When body reading isn't needed, it may return the original request.
+- `HmacAuthRejectedV1` invokes the entry point with a **generic public response**, regardless of internal reason.
+- `HmacBackendUnavailableV1` returns 503/fails closed—never falls back to another secret or accepts.
+- When `verifier` throws an unexpected runtime exception, it propagates to the generic 500 boundary while clearing context.
+- `chain.doFilter` sits outside the verifier's catch block, so downstream `AccessDeniedException` never mutates into 401.
+- Never place full request bodies, raw secrets, or expected tags into `SecurityContext`.
+- `finally` clears ThreadLocal even on handler failures or client disconnects.
 
-### 15.1. Filter đứng trước ExceptionTranslationFilter
+### 15.1. Filter Running Ahead of `ExceptionTranslationFilter`
 
-Nếu filter HMAC được chèn trước `UsernamePasswordAuthenticationFilter` thì nó có thể đứng **trước `ExceptionTranslationFilter`**. Exception ném trực tiếp từ HMAC filter không mặc nhiên được ETF bắt; vì thế ví dụ tự gọi `AuthenticationEntryPoint` cho authentication rejects.
+Inserting an HMAC filter before `UsernamePasswordAuthenticationFilter` can place it **ahead of `ExceptionTranslationFilter`**. Exceptions thrown directly by the HMAC filter are not guaranteed to be caught by ETF; therefore, this example explicitly invokes `AuthenticationEntryPoint` on auth rejections.
 
-**Đừng** giả định `@ControllerAdvice` bắt được mọi exception từ servlet filters; nó phục vụ cơ chế exception resolution của Spring MVC handler.
+**Never** assume `@ControllerAdvice` catches all servlet filter exceptions; it serves Spring MVC handler exception resolution.
 
-### 15.2. Unexpected verifier failure
+### 15.2. Unexpected Verifier Failures
 
-Nếu lỗi xuất hiện sau khi secret được đọc nhưng trước khi HMAC xong, verify implementation phải giải phóng owned key bytes trong `finally`. Filter **không** cố tạo `Authentication` khi verifier exception. Generic 500 response cũng phải sử dụng **safe constant message**, không echo throwable/cause.
+If a failure occurs after fetching the secret yet before HMAC finishes, the verifier implementation must wipe owned key bytes inside `finally`. The filter **never** attempts to populate `Authentication` on verifier errors. Generic 500 responses must likewise use **safe constant messages** without echoing throwables or causes.
 
-### 15.3. Không đăng ký filter hai lần
+### 15.3. Never Register the Filter Twice
 
-Khi dùng Spring Boot, filter được tạo qua `new` trong `SecurityFilterChain` có thể tránh tình huống một bean filter bị auto-register ở servlet container **và** chèn vào Spring Security chain. Double execution có thể đọc body hai lần hoặc reserve nonce hai lần, rồi leak exception nội bộ trong error path.
+In Spring Boot, instantiating the filter via `new` inside `SecurityFilterChain` avoids a filter bean being auto-registered on the servlet container **and** inserted into the Spring Security chain. Double execution can read the body twice or double-claim the nonce, then leak internal exceptions down the error path.
 
-## 16. Cấu hình Spring Security: entry point và access denied riêng
+## 16. Spring Security Config: Separate Entry Point and Access Denied Handler
 
-Cấu hình mẫu dành cho **backend HMAC API thuần**, không dùng cookie-based browser authentication:
+Sample configuration for a **pure backend HMAC API** without cookie-based browser authentication:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1056,27 +1055,27 @@ public class SafeHmacSecurityConfigV1 {
 }
 ```
 
-### 16.1. Tại sao stateless và NullSecurityContextRepository?
+### 16.1. Why Stateless and `NullSecurityContextRepository`?
 
-HMAC authentication của API này là **per request**. Không được lưu context thành `HttpSession` để request kế tiếp thiếu signature vẫn thành authenticated. `NullSecurityContextRepository` ngăn persistence qua repository, nhưng **không** thay thế anti-replay nonce store có trạng thái dùng chung giữa nodes.
+This API's HMAC authentication is **per-request**. Never persist the context into an `HttpSession` so a subsequent unsigned request appears authenticated. `NullSecurityContextRepository` blocks repository persistence, though it **does not** replace the stateful anti-replay nonce store shared across nodes.
 
-### 16.2. Tại sao tắt CSRF trong ví dụ?
+### 16.2. Why Disable CSRF in This Example?
 
-Vì profile này chỉ có machine-to-machine HMAC credentials, **không dựa vào browser cookie để xác thực**. Nếu ứng dụng dùng session/cookie authentication trên route khác, CSRF vẫn phải được thiết kế cho route đó. Không copy `csrf.disable()` thành blanket policy khi có browser flows.
+Because this profile exclusively uses machine-to-machine HMAC credentials and **never relies on browser cookies for authentication**. If the application uses session/cookie authentication on other routes, CSRF protection must still be configured for those routes. Never copy `csrf.disable()` blindly when browser flows exist.
 
-### 16.3. Route matcher và multi-chain
+### 16.3. Route Matchers and Multi-Chain Setups
 
-`securityMatcher("/v1/**")` không bao phủ `/v2/**`, actuator, admin key rotation hoặc WebSocket endpoints. Những route còn lại cần security chains riêng; không để một fallback permit-all vô tình cho phép truy cập dữ liệu.
+`securityMatcher("/v1/**")` does not cover `/v2/**`, actuator, admin key-rotation endpoints, or WebSockets. Other routes require dedicated security chains; never leave a permit-all fallback accidentally exposing data.
 
-### 16.4. Public errors có thể khác nhau giữa tầng server và application
+### 16.4. Public Errors Can Differ Between Server Edge and Application
 
-Gateway/WAF có thể trả 413/429/502/504 trước Spring Security. Phải kiểm **cả gateway responses**, không chỉ Java filter, để không lộ signed headers hoặc secret-store paths trong error pages.
+Gateways/WAFs may emit 413/429/502/504 ahead of Spring Security. Always test **gateway responses too**, not only Java filters, to make sure signed headers or secret-store paths never appear on edge error pages.
 
-## 17. Structured logging: allowlist từ lúc tạo event
+## 17. Structured Logging: Allowlist from Event Construction
 
-Một audit event an toàn nên chứa **tập trường cố định**, tránh serializing bất kỳ `HttpServletRequest`/`Authentication`/`Throwable` nào.
+A safe audit event should carry a **fixed set of fields**, avoiding serializing any `HttpServletRequest`, `Authentication`, or `Throwable`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Objects;
@@ -1121,7 +1120,7 @@ public final class HmacSafeAuditV1 {
         Objects.requireNonNull(log);
         Objects.requireNonNull(event);
 
-        // Chỉ log trusted short ID + enum names + status.
+        // Log only trusted short ID + enum names + status.
         log.info(
             "hmac_auth requestId={} outcome={} category={} status={}",
             event.serverRequestId(),
@@ -1132,38 +1131,38 @@ public final class HmacSafeAuditV1 {
 }
 ```
 
-**Không có `rawSecret` field để ghi**, cũng không có `getMessage()` của throwable, `X-Signature` hoặc canonical request.
+**There is no `rawSecret` field to log**, nor any throwable `getMessage()`, `X-Signature`, or canonical request.
 
-### 17.1. Internal reason vẫn phải được phân quyền
+### 17.1. Internal Reasons Still Require Access Control
 
-`Category.BAD_MAC` hoặc `KEY_CATALOG` phục vụ vận hành, nhưng có thể gián tiếp tiết lộ credential inventory nếu user dễ xem logs. Audit access phải theo quyền, retention và scope tenant/operations. Với public client, chỉ dùng generic error.
+`Category.BAD_MAC` or `KEY_CATALOG` aids operations, yet can indirectly disclose credential inventory if broad users read logs. Gate audit access by role, retention, and tenant/operations scope. Public clients receive only generic errors.
 
-### 17.2. Vì sao không ghi untrusted `clientId` trực tiếp?
+### 17.2. Why Never Log Untrusted `clientId` Directly?
 
-Giá trị HTTP header có thể chứa CRLF, Unicode control chars hoặc hàng megabytes nếu upstream không limit. Nếu cần correlation theo client ID, chỉ ghi **authenticated ID từ trusted catalog**, đã validate và có policy retention; tuyệt đối không ghi full secret hoặc claimed roles.
+HTTP header values may hold CRLF, Unicode control characters, or megabytes of data if upstream omits limits. When correlation by client ID is needed, log only the **authenticated ID from the trusted catalog** after validation and under retention policies; never log full secrets or claimed roles.
 
-### 17.3. Log format thay đổi không làm input đáng tin hơn
+### 17.3. Changing Log Formats Does Not Make Untrusted Inputs Safe
 
-JSON logging hay structured events giúp parse dễ, nhưng nếu đưa raw secret vào field `"secret"`, giá trị vẫn lộ. **Chọn field an toàn trước**, không trông chờ JSON escaping/obfuscation bảo vệ nội dung.
+JSON logging or structured events simplify parsing, yet putting a raw secret into a `"secret"` field still leaks it. **Choose safe fields first** rather than expecting JSON escaping or obfuscation to protect secrets.
 
-### 17.4. Đừng log `Throwable` tự động cho mọi HMAC reject
+### 17.4. Never Automatically Log `Throwable` for Every HMAC Rejection
 
-Các lỗi BAD_MAC/nonce replay có thể xảy ra rất nhiều. Ghi stacktrace cho từng request vừa tốn tài nguyên vừa có nguy cơ chứa request metadata trong exception chain. Chỉ ghi safe category/metrics và đưa **sanitized stacktrace cho incidents backend** vào kênh bảo vệ có giới hạn.
+`BAD_MAC` and nonce replay rejections can happen at high volume. Recording full stack traces per request wastes resources and risks embedding request metadata inside exception chains. Log safe categories/metrics for normal rejections, and route **sanitized backend incident stack traces** to restricted channels.
 
-## 18. MDC: rò dữ liệu xuyên thread và telemetry
+## 18. MDC: Cross-Thread and Telemetry Leaks
 
-`MDC` (Mapped Diagnostic Context) thường chứa request ID, tenant và trace context. Nó có thể bị **lưu trong ThreadLocal** và bị tái sử dụng ở thread pools nếu không xóa.
+`MDC` (Mapped Diagnostic Context) typically carries request IDs, tenant IDs, and trace context. It is often **stored in ThreadLocal** and can bleed across pooled threads if not cleared.
 
 ```java
-// KHÔNG LÀM: dán HMAC credential vào logging context.
+// DO NOT DO THIS: attaching HMAC credentials to logging context.
 org.slf4j.MDC.put("secret", sharedSecretBase64);
 org.slf4j.MDC.put("signature", request.getHeader("X-Signature"));
 org.slf4j.MDC.put("rawBody", rawBodyJson);
 ```
 
-Một số logging patterns tự động in **tất cả MDC fields** (`%X`). Khi đó secret có thể xuất hiện ở bất kỳ log statement nào, kể cả không liên quan authentication.
+Many logging patterns automatically print **all MDC fields** (`%X`). When that happens, secrets leak into unrelated log statements across the app.
 
-### 18.1. MDC chỉ chứa những giá trị phù hợp policy
+### 18.1. MDC Should Hold Policy-Approved Values Only
 
 ```java
 import org.slf4j.MDC;
@@ -1193,38 +1192,38 @@ public final class SafeMdcScopeV1 implements AutoCloseable {
 }
 ```
 
-Dùng với `try-with-resources` cho **synchronous scope** phù hợp:
+Use with `try-with-resources` for **synchronous scopes**:
 
 ```java
 try (var scope = new SafeMdcScopeV1(trustedRequestId)) {
-    // Chỉ log safe fields, không log secrets.
+    // Log only safe fields, never secrets.
     auditService.recordSafeEvent();
 }
 ```
 
-Ví dụ này không tự giải quyết MDC propagation trên async executors hoặc Reactor pipelines; các mô hình đó cần context propagation và cleanup riêng.
+This example does not automatically propagate MDC across async executors or Reactor pipelines; those models need explicit context propagation and cleanup.
 
-### 18.2. Reactor/WebFlux không dùng MDC ThreadLocal như Servlet một cách ngây thơ
+### 18.2. Reactor/WebFlux Cannot Naively Rely on Servlet-Style ThreadLocal MDC
 
-Trong WebFlux, reactive work có thể chuyển threads; đặt MDC từ một request rồi tưởng nó “đi cùng” pipeline là sai. Dùng Reactor Context/OpenTelemetry context propagation được cấu hình rõ, **không đưa raw secret vào context**, và kiểm log/trace từ các operators trên nhiều threads.
+In WebFlux, reactive execution switches threads; setting MDC on an incoming request expecting it to “follow” operators breaks. Use properly configured Reactor Context / OpenTelemetry context propagation, **never store raw secrets in context**, and verify logs/traces across multi-threaded operators.
 
-### 18.3. `@Async` và executor
+### 18.3. `@Async` and Executors
 
-Executor workers được tái sử dụng. Một task có thể vô tình mang MDC cũ của tenant-42 sang tenant-99 nếu copy/cleanup sai. Cần task decorator hoặc managed context propagation có kiểm soát, và luôn xóa/khôi phục scoped values ở `finally`.
+Executor worker threads are reused. One task can accidentally carry stale MDC from `tenant-42` into `tenant-99` if copying/cleanup is buggy. Use task decorators or controlled context propagation, always clearing or restoring scoped values inside `finally`.
 
-## 19. APM, tracing và exception recording: rò rỉ không chỉ ở logger
+## 19. APM, Tracing, and Exception Recording: Leaks Beyond Loggers
 
-Tracing có thể tự động thu thập:
+Tracing agents can automatically capture:
 
-- HTTP request headers, query string và response status.
-- Error stacktrace, `exception.message`, `exception.stacktrace`.
-- DB/HTTP client spans, URLs và request/response bodies.
-- Baggage được propagate sang services khác.
-- Attributes được user thêm qua `span.setAttribute(...)`.
+- HTTP request headers, query strings, and response statuses.
+- Error stack traces, `exception.message`, and `exception.stacktrace`.
+- DB/HTTP client spans, URLs, and request/response bodies.
+- Baggage propagated to downstream services.
+- Custom attributes attached via `span.setAttribute(...)`.
 
-**Tuyệt đối không đưa** raw key, full signature, Authorization header, canonical request, signed body hoặc secret-store credential vào span attributes/events/baggage.
+**Never put** raw keys, full signatures, Authorization headers, canonical requests, signed bodies, or secret-store credentials into span attributes, events, or baggage.
 
-### 19.1. Safe span attributes
+### 19.1. Safe Span Attributes
 
 ```text
 hmac.auth.outcome = "rejected"
@@ -1234,7 +1233,7 @@ http.route = "/v1/tenants/{tenantId}/payments"
 service.name = "payments-api"
 ```
 
-Không nên dùng:
+Avoid:
 
 ```text
 hmac.secret.base64 = ...
@@ -1244,31 +1243,31 @@ http.request.body = ...
 hmac.canonical_request = ...
 ```
 
-### 19.2. `recordException(e)` không mặc nhiên an toàn
+### 19.2. `recordException(e)` Is Not Safe by Default
 
-OpenTelemetry/APM `recordException` có thể thu `exception.message` và stacktrace. Nếu upstream library tạo exception chứa secret path hoặc header, trace xuất ra vẫn lộ.
+OpenTelemetry/APM `recordException` captures `exception.message` and stack traces. If an upstream SDK throws an exception containing a secret path or header, exported traces leak it.
 
-- Tạo **safe domain exceptions** từ nguồn, không nhét key/expected MAC.
-- Kiểm instrumentation auto-capture và config redaction.
-- Với backend incidents, chỉ gửi sanitized category/stacktrace qua telemetry có ACL, không dùng raw Throwable ở mọi trường hợp.
-- Kiểm tracing baggage không được propagate secret qua HTTP headers sang dịch vụ khác.
+- Construct **safe domain exceptions** at the source without keys or expected MACs.
+- Audit instrumentation auto-capture settings and redaction configs.
+- For backend incidents, emit sanitized categories/traces only to ACL-protected telemetry rather than dumping raw throwables everywhere.
+- Confirm tracing baggage does not propagate secrets via HTTP headers to other services.
 
-### 19.3. Sentry, Crashlytics, APM agents và heap dumps
+### 19.3. Sentry, Crashlytics, APM Agents, and Heap Dumps
 
-Ngay cả khi application logger đã dùng allowlist, một exception reporter có thể tự attach request object, session details, environment variables hoặc local variables.
+Even when application loggers use allowlists, an error reporter may attach request objects, session details, environment variables, or local variables automatically.
 
-Cần cấu hình:
-- Sensitive-field scrubbing **trước upload**, không chỉ tại dashboard.
-- Disable request body/raw sensitive headers capture cho HMAC routes.
-- Secret-store exceptions được sanitize.
-- ACL/retention đối với artifacts và crash dumps.
-- Test thật bằng sentinel values để chứng minh không có leak.
+Configure:
+- Sensitive-field scrubbing **prior to upload**, not only in the dashboard UI.
+- Disable request body / raw sensitive header capture on HMAC routes.
+- Sanitize secret-store exceptions.
+- Enforce ACLs/retention on artifacts and crash dumps.
+- Test with real sentinel values to prove zero leaks.
 
-Không khẳng định một plugin “đã bật redaction” là đủ nếu chưa kiểm output lưu ở vendor side.
+Never assume a plugin with “redaction enabled” suffices until you inspect the stored output on the vendor side.
 
-## 20. Metrics và dashboard: giảm cardinality, không nhét credential vào labels
+## 20. Metrics and Dashboards: Bound Cardinality, Exclude Credentials from Labels
 
-Metrics thường được đọc rộng và giữ lâu. Một lỗi instrumentation phổ biến:
+Metrics are widely readable and retained long-term. A common instrumentation flaw:
 
 ```text
 hmac_auth_failure{
@@ -1279,9 +1278,9 @@ hmac_auth_failure{
 } 1
 ```
 
-**Không làm vậy.** Secret và signature không bao giờ là nhãn metric. Raw user-provided IDs tạo **high cardinality** và có thể bị attacker lợi dụng để làm cạn bộ nhớ của metrics backend.
+**Never do this.** Secrets and signatures must never become metric labels. Raw user-supplied IDs cause **high cardinality** and let attackers exhaust metrics backend memory.
 
-### 20.1. Metric labels đề xuất
+### 20.1. Recommended Metric Labels
 
 ```text
 hmac_auth_total{result="success"}
@@ -1295,19 +1294,19 @@ hmac_auth_response_total{status="503"}
 hmac_key_revocation_propagation_seconds
 ```
 
-`result`, `reason` và `dependency` có **tập enum hữu hạn**. Không gán `clientId`/`keyId`/`nonce` trực tiếp cho mọi request metric. Nếu cần phân tích theo khách hàng, dùng restricted audit events hoặc rollups với số lượng labels được kiểm soát.
+`result`, `reason`, and `dependency` use **finite enum vocabularies**. Never attach raw `clientId`/`keyId`/`nonce` to per-request metrics. When customer-level breakdown is required, use restricted audit events or rollups with tightly bounded labels.
 
-### 20.2. Tránh “hash signature để làm metric label”
+### 20.2. Avoid “Hashing the Signature into a Metric Label”
 
-Một SHA-256 của signature vẫn có thể tạo label khác nhau theo từng request, gây cardinality explosion và cho phép correlate signed attempts. Không dùng content-derived identifiers làm nhãn metrics mặc định.
+A SHA-256 of a signature still generates a distinct label per request, causing cardinality explosion and enabling correlation of signed attempts. Never use content-derived identifiers as default metric labels.
 
-### 20.3. Tách security monitoring với business authorization
+### 20.3. Separate Security Monitoring from Business Authorization
 
-HMAC BAD_MAC là **authentication rejected**, còn `payments:create` deny là **authorization denied**. Hai nhóm metrics khác nhau giúp phát hiện sự cố key rotation so với permission rollout. Không ghi toàn bộ context và key material chỉ để tiện dashboard.
+HMAC `BAD_MAC` is **authentication rejected**, whereas `payments:create` denial is **authorization denied**. Separating these metrics helps distinguish key rotation incidents from permission rollouts without dumping full context or key material onto dashboards.
 
-## 21. Reverse proxy, API Gateway và Web Application Firewall
+## 21. Reverse Proxies, API Gateways, and Web Application Firewalls
 
-Gateway có thể tự sinh error response trước khi request đến Spring Security:
+A gateway can generate error responses before a request ever reaches Spring Security:
 
 ```text
 Internet client
@@ -1325,11 +1324,11 @@ Spring Security    -> 401/403/503 response
 Business service
 ```
 
-Nếu gateway bật request/response logging quá chi tiết, nó có thể capture `X-Signature`, `Authorization`, query/body hoặc internal `X-Original-URI` **ngay cả khi Java app không log gì**.
+If the gateway enables verbose request/response logging, it can capture `X-Signature`, `Authorization`, queries/bodies, or internal `X-Original-URI` headers **even when the Java app logs nothing**.
 
-### 21.1. Header redaction ở mọi lớp
+### 21.1. Header Redaction at Every Layer
 
-Các tên header cần xem là nhạy cảm trong profile HMAC, tùy contract:
+Headers treated as sensitive in an HMAC profile (depending on contract):
 
 ```text
 Authorization
@@ -1342,11 +1341,11 @@ Set-Cookie
 Proxy-Authorization
 ```
 
-`X-Client-Id`, `X-Key-Id`, `X-Timestamp` và `X-Nonce` có thể không chứa raw secret nhưng không cần ghi toàn bộ vào mọi access log. Cần **default deny capture** hoặc allowlist fields ở từng lớp.
+`X-Client-Id`, `X-Key-Id`, `X-Timestamp`, and `X-Nonce` may not hold raw secrets yet need not be recorded verbatim in every access log. Enforce **default-deny capture** or field allowlists at each layer.
 
-### 21.2. Không tin inbound debug headers
+### 21.2. Never Trust Inbound Debug Headers
 
-Một client có thể gửi:
+A client might send:
 
 ```http
 X-Debug-Hmac: true
@@ -1354,30 +1353,30 @@ X-Return-Canonical: true
 X-Log-Signature: true
 ```
 
-Không cho client điều khiển chính sách tiết lộ internals chỉ bằng header. Debug mode trong production, nếu tồn tại, phải dựa trên authenticated administrative channel, policy/approval, không trả raw key hoặc expected MAC.
+Never allow clients to toggle internal disclosure policy via headers. Production debug modes, if any exist, must require authenticated administrative channels, policy/approval, and still never emit raw keys or expected MACs.
 
-### 21.3. Không echo các header không tin cậy
+### 21.3. Never Echo Untrusted Headers
 
 ```http
 X-Original-URI: /internal/keys?secret=...
 X-Authenticated-Principal: admin
 ```
 
-Các header từ Internet phải bị strip/validate tại gateway. Không trả chúng trong lỗi HTTP hoặc log như trusted identity. Đối với HMAC, nếu gateway rewrite public URI, cần verify trước rewrite hoặc bảo vệ canonical public target metadata khi chuyển tới backend.
+Internet-originating internal headers must be stripped/validated at the gateway. Never return them in HTTP errors or log them as trusted identities. For HMAC, if the gateway rewrites the public URI, verify before rewriting or protect canonical public-target metadata passed to the backend.
 
-### 21.4. Proxy lỗi không đồng nghĩa backend đã reject HMAC
+### 21.4. Proxy Errors Do Not Mean the Backend Rejected HMAC
 
-Một `502 Bad Gateway` có thể do network/KMS outage trước ứng dụng; public response nên dùng generic gateway message, không expose private upstream IP, stacktrace hay secret-store URLs. Correlation ID cần được nối giữa gateway và backend bằng cơ chế tin cậy.
+A `502 Bad Gateway` may stem from a network/KMS outage ahead of the app; public responses should emit a generic gateway message without exposing private upstream IPs, stack traces, or secret-store URLs. Link correlation IDs between gateway and backend through a trusted mechanism.
 
-## 22. Multi-tenant và key rotation: không rò credential inventory
+## 22. Multi-Tenancy and Key Rotation: Never Leak Credential Inventory
 
-Trong hệ thống nhiều tenants, credential lookup phải scope theo:
+In multi-tenant systems, credential lookups must be scoped by:
 
 ```text
 (tenantId, clientId, environment, purpose, keyId)
 ```
 
-Hai tenants có thể cùng tên `client-api` và cùng text `k-2026-11`, nhưng **raw secrets độc lập**. Một public 401 không được nói:
+Two tenants might share names like `client-api` and `k-2026-11`, yet hold **independent raw secrets**. A public 401 must never return:
 
 ```json
 {
@@ -1390,27 +1389,27 @@ Hai tenants có thể cùng tên `client-api` và cùng text `k-2026-11`, nhưng
 }
 ```
 
-Thông tin đó có thể chỉ hiển thị trong **authenticated management UI/API** với quyền scope đúng tenant/client và audit, không trong HMAC authentication failure response.
+Such details belong strictly in an **authenticated management UI/API** scoped to the proper tenant/client with auditing—never in an HMAC authentication failure response.
 
-### 22.1. Planned rotation và emergency revoke khác nhau
+### 22.1. Planned Rotation vs. Emergency Revocation
 
-- **Planned:** key A có thể `VERIFY_ONLY` một thời gian để hỗ trợ client cutover sang B. Public HMAC error không cần nói cụ thể key A/B nào đang active.
-- **Compromise:** key A `REVOKED`, không được verify dù MAC đúng; không cho grace cứu key đã lộ.
-- **Secret store unavailable:** trả 503/fail closed, không fallback đến một key cũ bị revoke.
+- **Planned:** key A may remain `VERIFY_ONLY` briefly to aid client cutover to B. Public HMAC errors should not announce which of A/B is active.
+- **Compromise:** key A is `REVOKED` and must not verify even with a valid MAC; never grant a grace period to a leaked key.
+- **Secret store unavailable:** return 503/fail closed; never fall back to a previously revoked key.
 
-Khi key bị lộ qua log, đó là **security incident**; cần revoke/rotate theo blast radius, không chỉ bật log redaction rồi coi như đủ.
+When a key leaks into logs, it is a **security incident**; revoke and rotate according to blast radius rather than merely turning on log redaction.
 
-### 22.2. Secret path có thể lộ tenant structure
+### 22.2. Secret Paths Can Leak Tenant Topology
 
-Ngay cả khi không ghi raw secret, locator `vault://prod/tenants/tenant-42/client-api/key-B` có thể tiết lộ tên tenant, environment, cấu trúc deployment và key rotation. Không đưa locator vào error body hoặc broad telemetry. Secret manager access phải dựa trên server-side trusted catalog/IAM, không dựa vào path caller truyền.
+Even without raw secret bytes, a locator like `vault://prod/tenants/tenant-42/client-api/key-B` reveals tenant names, environments, deployment layout, and key rotation. Exclude locators from error bodies and broad telemetry. Secret manager access must rely on a server-side trusted catalog/IAM, never a caller-supplied path.
 
-### 22.3. Tenant ID từ header chưa đáng tin
+### 22.3. Caller-Supplied Tenant ID Headers Are Untrusted
 
-`X-Tenant-Id: tenant-42` do caller tự khai chỉ là candidate lookup hint. Sau MAC và key record ownership verified mới được tạo authenticated tenant principal. Không gắn `X-Tenant-Id` trực tiếp vào audit field tên `authenticatedTenant` trước verification.
+A caller-declared `X-Tenant-Id: tenant-42` is only a candidate lookup hint. Only after MAC and key-record ownership verify should an authenticated tenant principal be created. Never write unverified `X-Tenant-Id` into an audit field named `authenticatedTenant`.
 
-## 23. Replay protection và idempotency trong error contract
+## 23. Replay Protection and Idempotency in the Error Contract
 
-Đối với HMAC request:
+For an HMAC request:
 
 ```text
 Client request:
@@ -1426,34 +1425,34 @@ Server:
   -> authenticated
 ```
 
-Khi gửi lại cùng request:
+When the exact same request is re-sent:
 
 ```text
 replayStore.reserveOnce(principal, N1) = false
 -> authentication rejected, public 401 generic
 ```
 
-### 23.1. Vì sao không trả “nonce N1 đã được dùng vào lúc ...”?
+### 23.1. Why Not Return “Nonce N1 Already Used at ...”?
 
-Echo nonce và thời điểm có thể cung cấp replay-state oracle, tiết lộ xử lý nội bộ, hoặc làm lộ dữ liệu request. Public response chỉ cần `invalid_request_authentication`; internal reason `NONCE_REPLAY` có thể phục vụ rate limiting và security alerts.
+Echoing nonces and timestamps can provide a replay-state oracle, expose internal processing, or leak request details. Public responses only need `invalid_request_authentication`; internal `NONCE_REPLAY` reasons can drive rate limiting and security alerts.
 
-### 23.2. Redis timeout khác nonce trùng
+### 23.2. Redis Timeout Differs from Duplicate Nonce
 
-- `false`: server **biết** nonce đã tồn tại → reject.
-- Timeout/unavailable: server **không xác minh được** uniqueness → 503/fail closed.
-- Không chuyển timeout thành local in-memory allowlist để cứu availability khi có nhiều pods/regions.
+- `false`: server **knows** the nonce already exists → reject.
+- Timeout/unavailable: server **cannot verify** uniqueness → 503/fail closed.
+- Never fall back to a local in-memory allowlist to preserve availability across multiple pods/regions.
 
-### 23.3. Retry sau timeout
+### 23.3. Retrying After Timeout
 
-Một request đã reserve nonce có thể hoàn tất business nhưng response mất. Khi retry, client dùng **timestamp mới, nonce mới, signature mới**; giữ business `Idempotency-Key` cho cùng intent. Không cần trả raw nonce cũ trong lỗi HTTP để client retry được.
+A request that reserved its nonce may finish business execution while the response drops. On retry, the client uses a **fresh timestamp, fresh nonce, and fresh signature**, keeping the business `Idempotency-Key` for the same intent. The server never needs to echo the old raw nonce in HTTP errors for the client to retry.
 
-### 23.4. Không dùng idempotency key như HMAC secret
+### 23.4. Never Treat an Idempotency Key as an HMAC Secret
 
-`Idempotency-Key` là business request identifier, không phải shared secret. Nó cần scope theo authenticated principal/tenant và có privacy/length policy; không ghi vô hạn vào metrics. Kể cả idempotency cache hit, phải xác thực và authorization trước khi trả cached result.
+`Idempotency-Key` is a business request identifier, not a shared secret. Scope it by authenticated principal/tenant with privacy/length rules, and avoid logging unbounded keys in metrics. Even on idempotency cache hits, authenticate and authorize before returning cached results.
 
-## 24. Resource authorization và 403: không lộ tenant/resource tồn tại
+## 24. Resource Authorization and 403: Do Not Reveal Tenant/Resource Existence
 
-Nếu HMAC của tenant-42 hợp lệ nhưng caller yêu cầu merchant thuộc tenant-99:
+If tenant-42's HMAC is valid yet the caller requests a merchant belonging to tenant-99:
 
 ```text
 HMAC verification:
@@ -1466,7 +1465,7 @@ Business authorization:
   -> DENY
 ```
 
-Đây **không** phải BAD_MAC. Nhưng response `403` có thể vô tình tiết lộ:
+This is **not** `BAD_MAC`. Still, a `403` response can inadvertently leak:
 
 ```json
 {
@@ -1477,28 +1476,28 @@ Business authorization:
 }
 ```
 
-Đừng làm vậy. Nếu threat model cần không xác nhận sự tồn tại resource, sử dụng **404 not found** theo API policy nhất quán, nhưng vẫn đảm bảo không có cross-tenant access và không để timing/lookup patterns tiết lộ dữ liệu nhạy cảm quá mức.
+Never do this. If the threat model prohibits confirming resource existence, return **404 not found** under a consistent API policy while blocking cross-tenant access and ensuring timing/lookup patterns do not leak sensitive data.
 
-### 24.1. Chỉ dùng trusted principal trong policy
+### 24.1. Use Only the Trusted Principal in Policies
 
-Authorization service không nên lấy tenant từ `X-Tenant-Id` chưa được HMAC verify. Nó cần lấy **authenticated principal** đã được tạo từ credential record và tenant boundary, sau đó so ownership của resource.
+Authorization services must not take tenant identity from an unverified `X-Tenant-Id` header. Use the **authenticated principal** constructed from the verified credential record and tenant boundary, then check resource ownership.
 
-### 24.2. 403 có thể xuất hiện sau business method security
+### 24.2. 403 Can Arise Later via Method Security
 
-Spring `@PreAuthorize`/`AuthorizationManager` có thể từ chối quyền sau khi filter đã set `Authentication`. Nếu filter bắt `AccessDeniedException` downstream rồi trả HMAC 401, hệ thống phân loại sai và có thể lộ thông tin khi debug.
+Spring `@PreAuthorize`/`AuthorizationManager` may deny access after the filter sets `Authentication`. If a filter catches downstream `AccessDeniedException` and returns HMAC 401, the system misclassifies the error and risks confusing debug info.
 
-### 24.3. Không đưa authorization policy nội bộ vào lỗi
+### 24.3. Exclude Internal Authorization Policies from Errors
 
-Không trả expression `hasAuthority('ROLE_ADMIN') && tenantId == ...` hoặc danh sách quyền còn thiếu. Đó có thể là dữ liệu giúp attacker tìm đường leo quyền; management APIs có authenticated/self-service permission discovery thì cần contract riêng.
+Never return expressions like `hasAuthority('ROLE_ADMIN') && tenantId == ...` or lists of missing permissions. Those help attackers map privilege-escalation paths; authenticated/self-service permission-discovery APIs require a dedicated contract.
 
 
-## 25. Golden HMAC vectors công khai để debug mà không cần production secret
+## 25. Public Golden HMAC Vectors for Secret-Free Debugging
 
-Một cách giúp đối tác sửa canonicalization **mà không yêu cầu họ tiết lộ shared secret** là cung cấp **test-only HMAC vectors**: raw key công khai, request cố định, body hash và signature mong đợi. Những vectors đó chỉ dùng cho unit tests, **không thể đại diện production credentials**.
+One way to help partners fix canonicalization **without asking for shared secrets** is publishing **test-only HMAC vectors**: a public raw key, fixed request, body hash, and expected signature. These vectors are strictly for unit tests and **never represent production credentials**.
 
-Profile riêng của bài: `HMAC-ERROR-REDACTION-V1`, HMAC-SHA-256, full 32-byte tag, Base64 Basic padded.
+Lesson profile: `HMAC-ERROR-REDACTION-V1`, HMAC-SHA-256, full 32-byte tag, padded Basic Base64.
 
-Request mẫu:
+Sample request:
 
 ```http
 POST /v1/tenants/tenant-42/payments?merchantId=m-42 HTTP/1.1
@@ -1513,25 +1512,25 @@ X-Signature: <Base64 Basic full HMAC tag>
 {"orderId":"O-42","amountMinor":250000,"currency":"VND"}
 ```
 
-Body có **56 UTF-8 bytes**, không LF cuối:
+The body is **56 UTF-8 bytes**, with no trailing LF:
 
 ```json
 {"orderId":"O-42","amountMinor":250000,"currency":"VND"}
 ```
 
-SHA-256 body lowercase hex:
+Body SHA-256 lowercase hex:
 
 ```text
 eaeb86c57439a64c80d023bc882535c45ebfcabb7617add8d2a628637faab41a
 ```
 
-**Test key công khai**, 32 raw bytes, hiển thị bằng hex:
+**Public test key**, 32 raw bytes shown in hex:
 
 ```text
 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
 ```
 
-**Canonical request chính xác 11 dòng**, ghép bằng LF (`\n`), không có LF sau dòng cuối; **282 UTF-8 bytes**:
+**Canonical request of exactly 11 lines**, joined by LF (`\n`), with no trailing LF; **282 UTF-8 bytes**:
 
 ```text
 HMAC-ERROR-REDACTION-V1
@@ -1557,55 +1556,55 @@ Tag Base64 Basic padded, 44 ASCII chars:
 jB6O+J6igkzKRgGDVyfiQKhO/yLYeX3o0sa2tW6yM44=
 ```
 
-### 25.1. Khi body bị sửa số tiền
+### 25.1. When the Body Amount Changes
 
-Nếu `amountMinor` từ `250000` thành `250001`:
+If `amountMinor` changes from `250000` to `250001`:
 
 ```json
 {"orderId":"O-42","amountMinor":250001,"currency":"VND"}
 ```
 
-Body SHA-256 mới:
+New body SHA-256:
 
 ```text
 db14082abf9cce1c093d31baca5cb661e24b54afe5650eb13f5bef67bb217d28
 ```
 
-Tag mới (nếu ký lại bằng key test):
+New tag (if re-signed with the test key):
 
 ```text
 R6AG20QO/8bpXldoh8VSI1LHrmcC0tAvbURIIgipU5Y=
 ```
 
-Nếu attacker giữ tag cũ `jB6O+...` thì MAC mismatch → **401 generic**, không có expected tag trong error response.
+If an attacker keeps the old tag `jB6O+...`, MAC mismatches → **generic 401**, with no expected tag in the error response.
 
-### 25.2. Khi đổi tenant
+### 25.2. When Changing Tenant
 
-Nếu đổi **cả path và signed tenant ID** thành `tenant-99` nhưng dùng cùng key **test-only**:
+If **both path and signed tenant ID** change to `tenant-99` while keeping the same **test-only** key:
 
 ```text
 uqIECPkJk8TSEgKLCusjVYnvj48m1TLoe3s8Qrq94fU=
 ```
 
-Tag thay đổi vì canonical identity/target thay đổi. Trong production, tenant-99 phải sở hữu **key material riêng**, và verifier chỉ lookup theo scope tenant/client/environment/purpose/keyId, không fallback secret tenant-42.
+The tag changes because canonical identity/target changed. In production, `tenant-99` must hold **separate key material**, and the verifier looks up strictly within the tenant/client/environment/purpose/keyId scope without falling back to `tenant-42`'s secret.
 
-### 25.3. Ba vectors để so sánh
+### 25.3. Three Vectors for Comparison
 
-| Input | Body length | Canonical length | Base64 full tag |
+| Input | Body Length | Canonical Length | Base64 Full Tag |
 | --- | ---: | ---: | --- |
-| Hợp lệ | 56 B | 282 B | `jB6O+J6igkzKRgGDVyfiQKhO/yLYeX3o0sa2tW6yM44=` |
+| Valid | 56 B | 282 B | `jB6O+J6igkzKRgGDVyfiQKhO/yLYeX3o0sa2tW6yM44=` |
 | Body amount +1 | 56 B | 282 B | `R6AG20QO/8bpXldoh8VSI1LHrmcC0tAvbURIIgipU5Y=` |
-| Tenant/path đổi | 56 B | 282 B | `uqIECPkJk8TSEgKLCusjVYnvj48m1TLoe3s8Qrq94fU=` |
+| Tenant/path changed | 56 B | 282 B | `uqIECPkJk8TSEgKLCusjVYnvj48m1TLoe3s8Qrq94fU=` |
 
-**Các giá trị trên được tính độc lập từ raw body bytes và raw 32-byte test key.** Chúng giúp gỡ lỗi ở môi trường phát triển **mà không cần ghi production secret/expected tag vào log**.
+**The values above are computed independently from raw body bytes and the raw 32-byte test key.** They enable debugging in development environments **without ever writing production secrets or expected tags to logs**.
 
-### 25.4. Test vector không có nghĩa mọi request tương tự được authenticate
+### 25.4. Test Vectors Do Not Mean Similar Requests Will Authenticate
 
-Ngay cả MAC test hợp lệ vẫn bị reject nếu timestamp `1795856400` nằm ngoài cửa sổ hiện tại, nonce đã được dùng hoặc key không còn active. Unit tests cần dùng `Clock.fixed`/test replay store theo contract để kiểm các layer đó.
+Even a valid test MAC is rejected if timestamp `1795856400` falls outside the current window, the nonce is already consumed, or the key is inactive. Unit tests must use `Clock.fixed` and test replay stores per contract to cover those layers.
 
-## 26. JUnit 5: kiểm golden vectors mà không dùng production credentials
+## 26. JUnit 5: Verifying Golden Vectors Without Production Credentials
 
-Ví dụ Java 17 dưới đây dùng JCA Mac và SHA-256 trực tiếp, tách khỏi Spring Security; no production secret:
+This Java 17 snippet uses JCA `Mac` and SHA-256 directly, decoupled from Spring Security; no production secrets:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1716,7 +1715,7 @@ class HmacErrorRedactionGoldenV1Test {
         byte[] tamperedCanonical =
             canonical("tenant-42", body(250001));
 
-        // Secret array được helper zeroize; cấp mới mỗi call.
+        // Secret array is zeroized by helper; allocate fresh copy each call.
         assertTrue(HmacFullTagVerifierV1.matches(
             testKey(), originalCanonical,
             "jB6O+J6igkzKRgGDVyfiQKhO/yLYeX3o0sa2tW6yM44="));
@@ -1728,21 +1727,21 @@ class HmacErrorRedactionGoldenV1Test {
 }
 ```
 
-### 26.1. Tại sao test expected MAC vẫn có mặt trong mã nguồn?
+### 26.1. Why Are Expected Test MACs Present in Source Code?
 
-Đây là **public, deterministic test fixture**. Nó không sử dụng production key và không có giá trị xác thực trên production. Chúng ta không cấm mọi chữ ký xuất hiện trong tài liệu: ta cấm lộ **production secret/production expected MAC/actual signed requests** qua lỗi và telemetry.
+These are **public, deterministic test fixtures**. They use no production keys and carry no authentication value in production. We do not forbid test signatures in docs: we forbid leaking **production secrets, production expected MACs, and actual signed requests** through errors and telemetry.
 
-### 26.2. Nên để fixtures ở đâu?
+### 26.2. Where Should Fixtures Live?
 
-Trong project thực, đặt fixtures test-only, không bundle keys vào production config. CI có thể chạy test cryptographic bytes bằng JCA, nhưng không nên đọc production Vault credentials để tạo golden snapshot.
+In real projects, keep fixtures in test-only scopes and never bundle test keys into production configs. CI runs cryptographic byte tests via JCA without reading production Vault credentials to generate golden snapshots.
 
-## 27. Sentinel secret tests: chứng minh lỗi không chứa dữ liệu nhạy cảm
+## 27. Sentinel Secret Tests: Proving Errors Contain No Sensitive Data
 
-Một bộ test cần đặt **giá trị giả dễ nhận dạng** vào nơi có thể bị leak, rồi xem **HTTP response** và **log appender/test trace exporter** không chứa giá trị đó.
+A test suite should place an **easily recognizable dummy value** into leak-prone spots, then assert that **HTTP responses** and **captured log appenders/test trace exporters** never contain that value.
 
-**Chỉ dùng canary/test-only strings**, không bao giờ dùng raw production secret cho leak tests.
+**Use canary/test-only strings exclusively**—never use raw production secrets in leak tests.
 
-### 27.1. Test response khi verifier reject
+### 27.1. Testing Responses When the Verifier Rejects
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1753,7 +1752,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 
 class HmacErrorExposureV1Test {
 
-    // KHÔNG PHẢI key production; chỉ là test sentinel.
+    // NOT a production key; test sentinel only.
     static final String SENTINEL =
         "TEST_ONLY_SECRET_CANARY_4fc8d2c1e952";
 
@@ -1806,7 +1805,7 @@ class HmacErrorExposureV1Test {
             throws Exception {
 
         HmacRequestVerifierV1 unavailable = input -> {
-            // Giả lập SDK vô tình chứa secret trong cause.
+            // Simulate SDK accidentally embedding secret in cause.
             throw new HmacBackendUnavailableV1(
                 HmacBackendUnavailableV1.Dependency.SECRET_MANAGER,
                 new IllegalStateException(
@@ -1834,11 +1833,11 @@ class HmacErrorExposureV1Test {
 }
 ```
 
-**Giới hạn quan trọng:** canary xuất hiện trong source test vì test chủ động khai báo nó. Mục tiêu là **không thấy canary trong dữ liệu được xuất khỏi process**, như HTTP response, log, trace, metrics hoặc crash report. Không thể đơn giản grep toàn bộ source rồi yêu cầu canary không tồn tại.
+**Important caveat:** the canary appears in test sources because the test declares it. The objective is ensuring **the canary never appears in process outputs**, such as HTTP responses, logs, traces, metrics, or crash reports—you cannot simply grep the entire codebase expecting the canary string to be absent.
 
-### 27.2. Test logger với captured events
+### 27.2. Testing the Logger with Captured Events
 
-Nếu project dùng Logback test scope, có thể attach một test appender vào logger `HmacSafeAuditV1` và kiểm formatted messages:
+When using Logback in test scope, attach a test appender to `HmacSafeAuditV1`'s logger and inspect formatted messages:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1884,36 +1883,36 @@ class HmacSafeAuditV1Test {
 }
 ```
 
-**Cần kiểm thêm** các loggers của KMS client, HTTP client, gateway access logs và APM. Một unit test của `HmacSafeAuditV1` không chứng minh mọi logger của cả hệ thống đã an toàn.
+**Also test** KMS client loggers, HTTP client loggers, gateway access logs, and APM exporters. A unit test on `HmacSafeAuditV1` alone does not prove every logger system-wide is safe.
 
-### 27.3. Kiểm nhiều dạng biểu diễn của cùng secret
+### 27.3. Check Multiple Encodings of the Same Secret
 
-Nếu test có raw sentinel bytes, cần kiểm cả các biến thể:
+When a test holds raw sentinel bytes, assert across all encodings:
 
 - Raw text sentinel.
-- Base64 encoded sentinel.
-- Hex encoded sentinel.
+- Base64-encoded sentinel.
+- Hex-encoded sentinel.
 - URL-encoded/JSON-escaped representations.
-- Upper/lowercase hoặc chunked fragments nếu exporter cắt messages.
+- Upper/lowercase variants or chunked fragments if exporters split messages.
 
-Không đưa các biến thể vào public error nhằm phục vụ test; chỉ xác nhận **chúng không có mặt trong output**. Với production secret, không sinh ra các dạng encode để “tìm trong log” trừ khi incident plan xác định cách xử lý bí mật an toàn.
+Never inject these variants into public errors for testing; assert **none appear in outputs**. For production secrets, never generate encoded strings to “search logs” unless an incident plan defines safe handling.
 
-### 27.4. Negative tests có tính bảo mật cao
+### 27.4. High-Security Negative Tests
 
-- Exception `getCause()` chứa canary → client vẫn chỉ nhận safe error.
-- `X-Key-Id` chứa CRLF/long string → không được phản chiếu thành log/response.
-- Unknown/revoked/bad MAC → cùng public status/body shape.
-- Failed HMAC → không có authenticated principal, business không chạy.
-- Backend unavailable → 503, không fallback to stale secret.
-- Authorization denied → 403, không tiết lộ resource owner tenant.
-- Debug flag/header từ caller → không sinh extra fields `expectedMac`.
-- Throwable serializer/`@ControllerAdvice` → không đưa stacktrace hoặc raw headers vào JSON.
+- Exception `getCause()` contains canary → client still receives only a safe error.
+- `X-Key-Id` holds CRLF/long strings → never reflected into logs or responses.
+- Unknown/revoked/bad MAC → identical public status and body shape.
+- Failed HMAC → no authenticated principal, business logic never executes.
+- Backend unavailable → 503, never falls back to stale secret.
+- Authorization denied → 403, never exposes owning tenant.
+- Caller sends debug flags/headers → no extra `expectedMac` fields emitted.
+- Throwable serializer/`@ControllerAdvice` → never inserts stack traces or raw headers into JSON.
 
-## 28. WebFlux: cùng nguyên tắc, khác cơ chế phản hồi
+## 28. WebFlux: Same Principles, Different Response Mechanism
 
-Trong Spring WebFlux, lỗi có thể phát ra từ một `Mono` hoặc `Flux`. `ReactiveSecurityContextHolder` mang authentication qua **Reactor Context**, không dựa trên Servlet ThreadLocal. Error handling phải giới hạn **phạm vi của verification publisher** để không bắt nhầm downstream exception.
+In Spring WebFlux, errors may emit from a `Mono` or `Flux`. `ReactiveSecurityContextHolder` carries authentication via **Reactor Context** rather than Servlet ThreadLocal. Error handling must stay scoped to **the verification publisher** so downstream exceptions are not mis-caught.
 
-Một publisher minh họa:
+Illustrative publisher:
 
 ```java
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -1928,8 +1927,8 @@ public final class SafeReactiveHmacFilterV1
         implements WebFilter {
 
     public interface Verifier {
-        // Mono.just(VerifiedCaller) chỉ sau full HMAC,
-        // key lifecycle, timestamp và nonce atomic PASS.
+        // Mono.just(VerifiedCaller) only after full HMAC,
+        // key lifecycle, timestamp, and atomic nonce PASS.
         Mono<HmacVerifiedIdentityV1.VerifiedCaller> verify(
             ServerWebExchange exchange);
     }
@@ -1967,8 +1966,8 @@ public final class SafeReactiveHmacFilterV1
             ServerWebExchange exchange,
             WebFilterChain chain) {
 
-        // Chỉ map exception từ verifier, không đặt
-        // onErrorResume bao quanh cả chain.filter(...).
+        // Map verifier exceptions only; never wrap
+        // chain.filter(...) in onErrorResume.
         Mono<Decision> phase = verifier.verify(exchange)
             .switchIfEmpty(Mono.error(
                 new HmacAuthRejectedV1(
@@ -2012,7 +2011,7 @@ public final class SafeReactiveHmacFilterV1
 }
 ```
 
-Response writer dùng allowlist:
+Allowlisted response writer:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -2065,379 +2064,373 @@ public final class ReactiveSafeHmacErrorsV1 {
 }
 ```
 
-### 28.1. Không dùng `subscribe()` để chạy verification phụ
+### 28.1. Never Use `subscribe()` to Run Verification Out-of-Band
 
 ```java
-// SAI: authentication chạy ở publisher tách rời,
-// request business có thể tiếp tục trước kết quả.
+// WRONG: authentication runs in a detached publisher,
+// allowing business logic to run before the result completes.
 verifier.verify(exchange).subscribe();
 return chain.filter(exchange);
 ```
 
-Đúng là dùng `flatMap` để chain chỉ chạy **sau khi verifier emit `VerifiedCaller`** và cấu hình Reactor Context.
+Properly compose with `flatMap` so the chain runs **only after the verifier emits `VerifiedCaller`** and sets Reactor Context.
 
-### 28.2. Body handling trong reactive verifier
+### 28.2. Body Handling in a Reactive Verifier
 
-Nếu HMAC ký SHA-256 raw body, `Verifier.verify(exchange)` phải **consume body một lần, giới hạn bytes, tính MAC và cung cấp `ServerHttpRequestDecorator`** chứa exact bytes cho downstream. Mẫu WebFilter trên chỉ minh họa **error mapping / context**, không cung cấp body replay implementation. Không copy nguyên mẫu để ký body rồi cho controller đọc source `Flux<DataBuffer>` đã consume.
+If HMAC signs the SHA-256 of the raw body, `Verifier.verify(exchange)` must **consume the body once, cap bytes, compute the MAC, and supply a `ServerHttpRequestDecorator`** holding the exact bytes downstream. The `WebFilter` snippet above illustrates **error mapping and context** only, not body replay. Never copy it verbatim to sign the body and then leave controllers reading an already-consumed `Flux<DataBuffer>`.
 
-### 28.3. Đừng lạm dụng error hooks
+### 28.3. Do Not Misuse Error Hooks
 
-`doOnError(error -> log.error("{}", error))` có thể in `Throwable.toString()` chứa sensitive cause. Dùng safe error categories, tracing scrubber và đủ correlation ID. Không ghi raw HMAC secret trong Reactor Context hoặc tracing baggage.
+`doOnError(error -> log.error("{}", error))` can print `Throwable.toString()` containing sensitive causes. Use safe error categories, tracing scrubbers, and proper correlation IDs. Never place raw HMAC secrets inside Reactor Context or tracing baggage.
 
-### 28.4. Authorization denied vẫn là 403
+### 28.4. Authorization Denial Remains 403
 
-`chain.filter(exchange)` ở nhánh thành công được để nguyên cho Spring Security authorization/error handling; không đặt một catch-all `onErrorResume(Throwable.class, e -> 401)` bao quanh nó. Thiếu quyền sau HMAC không phải bad signature.
+In the success branch, `chain.filter(exchange)` is left to Spring Security authorization and error handling; never wrap it in a catch-all `onErrorResume(Throwable.class, e -> 401)`. Missing permissions after HMAC are not invalid signatures.
 
-## 29. Integration tests: kiểm HTTP response thật, không chỉ DTO
+## 29. Integration Tests: Verify Real HTTP Responses, Not Just DTOs
 
-MockMvc/WebTestClient cần chứng minh **cả status, headers, JSON body, absence of secret, absence of business side effect**.
+`MockMvc`/`WebTestClient` tests must prove **status, headers, JSON body, absence of secrets, and zero business side effects**.
 
-| Test | HTTP status | Không được lộ |
+| Test | HTTP Status | Must Never Disclose |
 | --- | ---: | --- |
 | Missing signature | 401 | Expected MAC, key status |
-| Signature Base64 malformed | 401 | Parser stacktrace |
+| Malformed Base64 signature | 401 | Parser stack trace |
 | Wrong HMAC | 401 | Secret, expected tag, canonical bytes |
-| Unknown client | 401 | Danh sách registered clients |
+| Unknown client | 401 | List of registered clients |
 | Unknown key | 401 | Available key IDs |
 | Revoked key | 401 | Rotation timeline |
-| Key expired | 401 | verifyUntil nội bộ |
-| Stale timestamp | 401 | Exact server clock/internal TTL nếu không theo contract |
+| Expired key | 401 | Internal `verifyUntil` |
+| Stale timestamp | 401 | Exact server clock/internal TTL unless contracted |
 | Nonce replay | 401 | Stored nonce/replay cache state |
 | Secret manager timeout | 503 | Vault path/host/token, cause message |
-| Replay store timeout | 503 | Redis URL/credential |
-| Catalog DB exception | 503 hoặc generic 5xx | SQL query/parameters |
-| Malformed framing/duplicate signed header | 400/401 theo API contract | Header debug dump |
+| Replay store timeout | 503 | Redis URL/credentials |
+| Catalog DB exception | 503 or generic 5xx | SQL query/parameters |
+| Malformed framing/duplicate signed header | 400/401 per API contract | Header debug dump |
 | Body > allowed size | 413 | Body contents/partial payload |
-| Rate limiting | 429 | Internal quota state và sensitive identifiers |
-| HMAC pass nhưng thiếu authority | 403 | Authorization policy expression |
-| HMAC pass nhưng merchant tenant khác | 403/404 | Tenant owner identity |
-| Downstream unexpected exception | 500 | Stacktrace, raw request data |
+| Rate limiting | 429 | Internal quota state and sensitive identifiers |
+| Valid HMAC, missing authority | 403 | Authorization policy expression |
+| Valid HMAC, merchant in another tenant | 403/404 | Owning tenant identity |
+| Downstream unexpected exception | 500 | Stack trace, raw request data |
 | Gateway 502/504 | 502/504 | Internal upstream URL/secrets |
-| Response already committed | Không cố ghi response lần hai | Secret/canonical trên fallback error page |
+| Response already committed | Do not write second response | Secrets/canonical data on fallback error page |
 
-### 29.1. MockMvc/Spring Security
+### 29.1. MockMvc / Spring Security
 
-Dùng `@SpringBootTest` + `@AutoConfigureMockMvc` hoặc `MockMvcBuilders.webAppContextSetup(...).apply(springSecurity())` để chạy filter chain thật. Unit test gọi filter trực tiếp chỉ kiểm response mapping, chưa đảm bảo filter order/route coverage.
+Use `@SpringBootTest` + `@AutoConfigureMockMvc` or `MockMvcBuilders.webAppContextSetup(...).apply(springSecurity())` to run the real filter chain. Unit tests invoking the filter standalone check only response mapping, not filter ordering or route coverage.
 
-**`@WithMockUser` không chứng minh HMAC verification**. Nó đưa sẵn test authentication, có thể hữu ích để test authorization nhưng phải tách với end-to-end HMAC signed request tests.
+**`@WithMockUser` does not prove HMAC verification works.** It injects pre-built authentication—useful for testing authorization, yet separate from end-to-end HMAC signed request tests.
 
-### 29.2. WebTestClient/Spring WebFlux
+### 29.2. WebTestClient / Spring WebFlux
 
-Dùng `@SpringBootTest` + `@AutoConfigureWebTestClient` hoặc WebTestClient bind application context. Với reactive body phải kiểm cả **exact downstream bytes**; hash đúng ở filter nhưng handler nhận body biến đổi là lỗi security.
+Use `@SpringBootTest` + `@AutoConfigureWebTestClient` or `WebTestClient` bound to the application context. For reactive bodies, verify **exact downstream bytes** too; hashing accurately in a filter while the handler receives altered bytes is a security defect.
 
-### 29.3. Đưa canary vào nơi dễ leak
+### 29.3. Inject Canaries into Leak-Prone Spots
 
-Trong test profile, inject sentinel vào:
+In test profiles, inject sentinels into:
 
 - Secret manager SDK exception cause.
-- Header `X-Signature` và `Authorization` giả.
-- `keyId` chứa chuỗi có escape characters.
-- Raw body chứa marker.
-- Trace/APM mock exporter.
+- Forged `X-Signature` and `Authorization` headers.
+- `keyId` containing escaped characters.
+- Raw body carrying markers.
+- Mock trace/APM exporter.
 - Mock gateway upstream 502 message.
-- Structured audit event với fields giới hạn.
+- Structured audit event with bounded fields.
 
-Assert sentinel **không xuất hiện trong HTTP body/headers, log output hay exported telemetry**. Những trường được phép như server request ID và generic status vẫn phải có.
+Assert the sentinel **never appears in HTTP bodies/headers, log outputs, or exported telemetry**, while allowed fields like server request IDs and generic statuses remain present.
 
-### 29.4. Reuse key IDs across tenants
+### 29.4. Reused Key IDs Across Tenants
 
-Khi tenant-42/client-api và tenant-99/client-api cùng `k-test-01` text, phải dùng key material/catalog records khác. HMAC tenant-42 không cho quyền đọc tenant-99; public error không tiết lộ key tenant khác tồn tại. Kiểm negative cross-tenant key lookup và cache scoping.
+When `tenant-42/client-api` and `tenant-99/client-api` share the text `k-test-01`, they must use distinct key material and catalog records. Tenant-42's HMAC grants zero read access to tenant-99, and public errors must not disclose another tenant's key existence. Test negative cross-tenant lookups and cache scoping.
 
-## 30. Ma trận kiểm thử bảo mật và fault injection
+## 30. Security and Fault-Injection Test Matrix
 
-### 30.1. Unit tests cho public errors và serialization
+### 30.1. Unit Tests for Public Errors and Serialization
 
-| ID | Trường hợp | Kỳ vọng |
+| ID | Case | Expectation |
 | --- | --- | --- |
-| U01 | Missing signature | Public 401 generic |
-| U02 | Unknown client | Cùng body shape như BAD_MAC |
-| U03 | Unknown key | Không trả registered keys |
-| U04 | Revoked key | Không tiết lộ key version/state |
-| U05 | Malformed Base64 tag | Không echo supplied bytes |
-| U06 | Truncated tag | Reject, không chấp nhận prefix |
-| U07 | BAD_MAC | Không trả expected tag |
-| U08 | Canonicalization mismatch | Không echo canonical request |
-| U09 | Stale timestamp | Không ghi signed timestamp vào response |
-| U10 | Nonce replay | Không công bố replay-store entry |
-| U11 | Secret-store unavailable | 503, không lộ Vault path/cause |
-| U12 | Catalog DB unavailable | 503/5xx, không SQL |
-| U13 | Replay-store timeout | 503, không Redis URL |
-| U14 | HMAC key length sai server config | Internal failure, không thành “MAC đúng” |
-| U15 | Secret-bearing exception cause | Public response không chứa sentinel |
-| U16 | Log invocation with credential | Linter/test chặn credential serialization |
-| U17 | Safe event `toString()` | Không chứa raw secret/tag/body |
-| U18 | `HmacPublicErrorV1` serializer | Chỉ fields allowlisted |
-| U19 | `requestId` input chứa CRLF | Validation reject |
-| U20 | Inbound `X-Debug-Hmac` | Không bật debug secret output |
-| U21 | Base64/hex encoded sentinel | Không có trong response/log |
-| U22 | Spring error handler `include-message` | Không expose cause |
-| U23 | Response committed | Không ghi body lỗi lần hai |
-| U24 | Authorization denied | 403, không giả thành BAD_MAC |
-| U25 | Wrong tenant merchant | Không lộ actual owner |
-| U26 | Key cache metadata | Không log secret locator |
-| U27 | `Authentication.credentials` | Null/không chứa raw key |
-| U28 | Session/cookie reuse | Không thay signature bắt buộc mỗi request |
-| U29 | Golden fixture original | Full tag khớp |
-| U30 | Golden fixture amount tampered | Tag mới khác và old tag bị reject |
-| U31 | Golden fixture tenant changed | Canonical tag khác |
-| U32 | Internal logging enum category | Bounded vocabulary, không raw inputs |
+| U01 | Missing signature | Generic public 401 |
+| U02 | Unknown client | Same body shape as `BAD_MAC` |
+| U03 | Unknown key | Never returns registered keys |
+| U04 | Revoked key | Never reveals key version/state |
+| U05 | Malformed Base64 tag | Never echoes supplied bytes |
+| U06 | Truncated tag | Rejects; never accepts prefixes |
+| U07 | `BAD_MAC` | Never returns expected tag |
+| U08 | Canonicalization mismatch | Never echoes canonical request |
+| U09 | Stale timestamp | Never writes signed timestamp in response |
+| U10 | Nonce replay | Never exposes replay-store entry |
+| U11 | Secret-store unavailable | 503, hides Vault path/cause |
+| U12 | Catalog DB unavailable | 503/5xx, hides SQL |
+| U13 | Replay-store timeout | 503, hides Redis URL |
+| U14 | Wrong server-configured HMAC key length | Internal failure; never “valid MAC” |
+| U15 | Secret-bearing exception cause | Public response omits sentinel |
+| U16 | Log invocation with credential | Linter/test blocks credential serialization |
+| U17 | Safe event `toString()` | Omits raw secret/tag/body |
+| U18 | `HmacPublicErrorV1` serializer | Emits allowlisted fields only |
+| U19 | `requestId` input with CRLF | Rejected by validation |
+| U20 | Inbound `X-Debug-Hmac` | Does not enable debug secret output |
+| U21 | Base64/hex encoded sentinel | Absent from responses/logs |
+| U22 | Spring error handler `include-message` | Does not expose cause |
+| U23 | Response committed | Never writes a second error body |
+| U24 | Authorization denied | 403, never disguised as `BAD_MAC` |
+| U25 | Wrong tenant merchant | Does not leak actual owner |
+| U26 | Key cache metadata | Never logs secret locator |
+| U27 | `Authentication.credentials` | Null / holds no raw key |
+| U28 | Session/cookie reuse | Never replaces per-request signature |
+| U29 | Golden fixture original | Full tag matches |
+| U30 | Golden fixture tampered amount | New tag differs and old tag rejected |
+| U31 | Golden fixture changed tenant | Canonical tag changes |
+| U32 | Internal logging enum category | Bounded vocabulary, no raw inputs |
 
-### 30.2. Integration tests cho end-to-end leak boundaries
+### 30.2. Integration Tests for End-to-End Leak Boundaries
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| I01 | 401 do HMAC invalid qua gateway | Không có `X-Debug-Signature`/raw auth header |
-| I02 | 401 do key revoked | Không leak key catalog inventory |
-| I03 | 503 khi Vault outage | Không leak Vault URL/token |
-| I04 | 503 khi Redis outage | Không leak Redis config/stack |
-| I05 | 403 thiếu `payments:create` | Không leak policy details |
-| I06 | 403/404 cross-tenant resource | Không leak tenant owner |
-| I07 | 413 từ WAF trước app | Gateway error page không echo raw body |
-| I08 | 429 rate limit | Không leak per-user private quotas |
+| I01 | 401 from invalid HMAC via gateway | No `X-Debug-Signature`/raw auth header |
+| I02 | 401 from revoked key | Does not leak key catalog inventory |
+| I03 | 503 during Vault outage | Does not leak Vault URL/token |
+| I04 | 503 during Redis outage | Does not leak Redis config/stack |
+| I05 | 403 missing `payments:create` | Does not leak policy details |
+| I06 | 403/404 cross-tenant resource | Does not leak owning tenant |
+| I07 | 413 from WAF before app | Gateway error page never echoes raw body |
+| I08 | 429 rate limit | Does not leak per-user private quotas |
 | I09 | Client sends Authorization with canary | Access logs/header capture redacted |
 | I10 | Request body contains canary | APM capture disabled/sanitized |
-| I11 | Exception cause contains canary | HTTP body/log/trace không chứa |
-| I12 | Debug toggle from caller | Không tiết lộ expected MAC |
-| I13 | WebFlux exception event | Reactor tracing không expose secret |
-| I14 | HMAC filter đứng trước ETF | 401 entrypoint đúng, không 500 stacktrace |
-| I15 | Downstream `AccessDeniedException` | 403, không bị HMAC filter bắt thành 401 |
-| I16 | Downstream DB 500 | Generic body, không SQL/secret |
-| I17 | Gateway public URI rewrite | Không echo raw canonical request khi MAC mismatch |
-| I18 | HTTP/2 lowercase + duplicate headers | Reject ambiguous request và log an toàn |
-| I19 | Secret rotation in grace | Key state private, no public inventory |
-| I20 | Emergency revoked key | MAC toán học đúng vẫn 401 |
-| I21 | Multi-region stale key cache | Revocation SLA test, không log key material |
-| I22 | Same keyId text across tenants | Scope isolation và generic failures |
-| I23 | Two pods same nonce | Chỉ một pass; không echo nonce |
-| I24 | Gateway và backend cùng reserve nonce | Test phát hiện double-consumption |
-| I25 | Retry payment A→B key rotation | Stable Idempotency-Key, no duplicate charge |
-| I26 | Error body cached by intermediary | `Cache-Control: no-store` policy |
-| I27 | Error `Throwable` auto capture | APM scrubbing được kiểm |
-| I28 | Crash report upload | Không attach environment secrets/raw headers |
-| I29 | Support export/HAR file | HMAC-bearing headers bị scrub |
-| I30 | Logs được chuyển tới vendor SIEM | ACL/retention/sanitizer policy đạt |
+| I11 | Exception cause contains canary | Absent from HTTP body/logs/traces |
+| I12 | Caller debug toggle | Does not expose expected MAC |
+| I13 | WebFlux exception event | Reactor tracing exposes no secrets |
+| I14 | HMAC filter ahead of ETF | Proper 401 entrypoint, no 500 stack trace |
+| I15 | Downstream `AccessDeniedException` | 403, not caught by HMAC filter as 401 |
+| I16 | Downstream DB 500 | Generic body, no SQL/secrets |
+| I17 | Gateway public URI rewrite | Never echoes raw canonical request on MAC mismatch |
+| I18 | HTTP/2 lowercase + duplicate headers | Rejects ambiguous request and logs safely |
+| I19 | Secret rotation in grace | Key state stays private, no public inventory |
+| I20 | Emergency revoked key | Mathematically valid MAC still returns 401 |
+| I21 | Multi-region stale key cache | Meets revocation SLA, logs no key material |
+| I22 | Same keyId text across tenants | Scope isolation and generic failures |
+| I23 | Two pods same nonce | Only one passes; never echoes nonce |
+| I24 | Both gateway and backend reserve nonce | Test catches double-consumption bug |
+| I25 | Payment retry across A→B key rotation | Stable `Idempotency-Key`, no double charge |
+| I26 | Intermediary caches error body | `Cache-Control: no-store` enforced |
+| I27 | Error `Throwable` auto-capture | APM scrubbing verified |
+| I28 | Crash report upload | Does not attach env secrets/raw headers |
+| I29 | Support export/HAR file | HMAC-bearing headers scrubbed |
+| I30 | Logs forwarded to vendor SIEM | Meets ACL/retention/sanitizer policies |
 
-### 30.3. Fault injection nên thử
-
-```text
-F1. Vault timeout với secret locator trong SDK exception message.
-F2. Redis timeout khi nonce reservation có thể đã ghi.
-F3. SQL exception từ key catalog chứa query parameters.
-F4. Duplicate X-Signature headers qua HTTP/1.1 -> HTTP/2 gateway.
-F5. Unknown key và valid key MAC sai: so status/body/latency distribution.
-F6. Client gửi X-Debug-Hmac: true.
-F7. Client gửi X-Key-Id kèm CRLF/log-injection payload.
-F8. DataBuffer/Servlet body reader ném lỗi giữa raw body.
-F9. Security filter đã set context, controller ném AccessDeniedException.
-F10. Controller stream partial response rồi ném RuntimeException.
-F11. HMAC filter vô tình register hai lần, nonce bị consume lại.
-F12. Emergency revoke key A nhưng cache region B vẫn verify-only.
-F13. Secret store trả raw key array shared cache bị zeroize nhầm.
-F14. APM agent bật capture HTTP request headers/body.
-F15. Crash dump/heap dump ở thời điểm verifier có key trong RAM.
-F16. MDC còn dữ liệu request trước trên pooled thread.
-F17. WebFlux Reactor pipeline đổi worker thread giữa các operators.
-F18. Support ticket tự attach full HAR file.
-F19. Gateway trả 502 chứa upstream internal hostname.
-F20. Client retry signed request cũ và được ghi nhiều logs.
-```
-
-Với mỗi fault, xác nhận **không có secret/proof trong HTTP response, logs, metrics, tracing hoặc support artifacts**, không có authentication bypass, error status hợp đồng đúng và có đủ safe correlation để vận hành.
-
-## 31. Checklist review trước khi triển khai production
-
-### 31.1. Quy tắc secrets và authentication
-
-- [ ] Raw shared secret chỉ tồn tại trong protected secret manager/memory cần thiết; không đi vào error response.
-- [ ] Không log Base64/hex representation của secret.
-- [ ] Không trả expected HMAC tag, full provided tag hoặc raw canonical request.
-- [ ] Signature có full 32 raw bytes và Base64 canonical; không accept truncated tag.
-- [ ] Credential lookup scope đúng tenant/client/environment/purpose/keyId.
-- [ ] Key revoked/expired không verify kể cả MAC đúng.
-- [ ] Timestamp/nonce được ký; replay reservation atomic, fail closed khi unavailable.
-- [ ] Không tạo authenticated principal trước HMAC + key policy + freshness + replay.
-- [ ] Không dùng client-supplied `X-Roles` làm `GrantedAuthority`.
-- [ ] `Authentication.credentials` không chứa shared secret/tag.
-
-### 31.2. Quy tắc public error semantics
-
-- [ ] Unknown key, revoked key, BAD_MAC có public response đồng nhất theo contract.
-- [ ] Response 401 dùng challenge phù hợp; không tùy tiện chọn Basic/Bearer.
-- [ ] Authenticated-but-denied trả 403/404 theo resource policy, không 401 giả.
-- [ ] Secret manager/catalog/replay outage trả lỗi hạ tầng và **không accept**.
-- [ ] Response DTO có **allowlisted fields**, không serialize Throwable.
-- [ ] Không reflect untrusted client/key IDs, nonce, request body hoặc internal secret paths.
-- [ ] `Cache-Control: no-store` cho auth errors theo policy.
-- [ ] HTTP response đã committed thì không cố ghi thêm debug body.
-- [ ] Spring MVC `@ControllerAdvice` không bị xem là handler duy nhất cho filter exceptions.
-- [ ] Spring Security filter order và entrypoint/access-denied behavior được integration test.
-
-### 31.3. Quy tắc telemetry và vận hành
-
-- [ ] Structured logs dùng allowlist, không log request objects hoặc credential `toString()`.
-- [ ] MDC chỉ có server-generated request ID và approved fields, cleanup đúng scope.
-- [ ] APM/tracing không capture raw signed headers, body, secret locator hoặc exception cause không sanitize.
-- [ ] Metrics labels là bounded enums, không chứa secret/nonce/signature.
-- [ ] Gateway/CDN/WAF/ingress redaction được kiểm bằng HTTP end-to-end test.
-- [ ] Heap dumps/crash reports được bảo vệ bằng ACL/retention và secret handling policy.
-- [ ] Support workflow không yêu cầu đối tác gửi raw shared secret qua chat/ticket.
-- [ ] Canary tests cho HTTP response, captured logs và tracing exporter.
-- [ ] Key compromise runbook có revoke/rotate, containment và forensic scope.
-- [ ] Production toggles không thể bật raw HMAC diagnostics bằng public headers.
-- [ ] Backup/restore không tái kích hoạt key đã revoked.
-
-## 32. Runbook: nếu phát hiện secret xuất hiện trong error hoặc log
-
-Giả sử phát hiện `X-Signature` hoặc shared key material trong production logs. Cần phân biệt **raw shared secret compromise** với **authentication proof/canonical metadata exposure**, nhưng cả hai đều cần phản ứng theo threat model và thời gian lưu trữ.
-
-### 32.1. Bước 1 — Xác định loại dữ liệu bị lộ
-
-- **Raw shared secret** (kể cả Base64/hex): giả định credential đó có thể bị sử dụng để tạo HMAC cho request bất kỳ cho đến khi revoke.
-- **Full signed request + MAC tag**: đánh giá replay window, nonce consumption, URL/body/tenant scope; có thể vẫn nguy hiểm nếu nonce store hoặc gateway không nhất quán.
-- **Expected MAC tag**: đánh giá nguy cơ MAC oracle và khả năng attacker reuse signature.
-- **Key IDs/secret paths/tenant inventory**: lộ metadata; xem privilege escalation/enumeration impact.
-- **Body/PII trong canonical/request dump**: đánh giá data breach/privacy obligations riêng.
-
-Không đưa chính dữ liệu đã lộ vào kênh support công khai để “xác minh” sự cố.
-
-### 32.2. Bước 2 — Ngăn rò thêm nhưng giữ bằng chứng phù hợp
-
-1. Tắt/rollback debug middleware hoặc instrumentation đang ghi sensitive fields.
-2. Cập nhật redaction/sanitizer ở application, gateway, collectors và APM.
-3. Khoanh vùng log buckets/indexes, restrict ACL và retention policy.
-4. Bảo quản forensic evidence cần thiết qua kênh có kiểm quyền, không sao chép raw secrets tùy tiện.
-5. Đánh giá logs đã được forward/export/cached tới những hệ thống/đối tác nào.
-
-**Chỉ tắt logging không làm key đã lộ trở lại an toàn.**
-
-### 32.3. Bước 3 — Revoke và rotate theo blast radius
-
-Nếu raw shared secret của `tenant-42/client-api/k-A` bị lộ:
+### 30.3. Fault Injections to Test
 
 ```text
-1. Mark k-A REVOKED hoặc kích hoạt deny policy phù hợp SLO.
-2. Ngăn verifier nodes dùng stale cached k-A.
-3. Provision key B mới độc lập bằng CSPRNG, keyId mới.
-4. Deliver key B qua secure enrollment channel.
-5. Kiểm canary signed request bằng B.
-6. Không giữ grace chấp nhận key A đã compromised.
-7. Theo dõi bad MAC/replay/authorization attempts.
-8. Audit clients và tenants bị ảnh hưởng theo scope.
+F1. Vault timeout with secret locator in SDK exception message.
+F2. Redis timeout when nonce reservation may already have succeeded.
+F3. SQL exception from key catalog containing query parameters.
+F4. Duplicate X-Signature headers across HTTP/1.1 -> HTTP/2 gateway.
+F5. Unknown key vs. valid key with bad MAC: compare status/body/latency distributions.
+F6. Client sends X-Debug-Hmac: true.
+F7. Client sends X-Key-Id with CRLF/log-injection payload.
+F8. DataBuffer/Servlet body reader throws mid-raw-body.
+F9. Security filter set context, then controller throws AccessDeniedException.
+F10. Controller streams partial response then throws RuntimeException.
+F11. HMAC filter accidentally registered twice, double-consuming nonces.
+F12. Emergency revocation of key A while region B cache stays verify-only.
+F13. Secret store returns shared cached raw key array that gets zeroized by mistake.
+F14. APM agent configured to capture HTTP request headers/body.
+F15. Crash dump/heap dump taken while verifier holds key in RAM.
+F16. Stale MDC from earlier request lingering on pooled thread.
+F17. WebFlux Reactor pipeline switching worker threads across operators.
+F18. Support ticket auto-attaches full HAR file.
+F19. Gateway returns 502 embedding internal upstream hostname.
+F20. Client retries old signed request generating multiple log lines.
 ```
 
-Không revoke tất cả tenants nếu incident chỉ giới hạn rõ trong một client và IAM isolation thực sự đạt; ngược lại, nếu tenant master key hoặc secret manager root credential bị compromise, phải đánh giá phạm vi **rộng hơn**.
+For each fault, confirm **zero secrets/proofs enter HTTP responses, logs, metrics, tracing, or support artifacts**, zero authentication bypasses occur, contracted error statuses apply, and operations retain safe correlation.
 
-### 32.4. Bước 4 — Đánh giá request đã được attacker gửi
+## 31. Pre-Production Review Checklist
 
-- Audit server-side verified principals, route/resource access, time window và nonce store events.
-- Tìm bất thường sau thời điểm secret bị lộ.
-- Kiểm server clock skew và replay store consistency giữa regions.
-- Kiểm các business operations idempotency ledger / payment effects.
-- Không dựa vào logs chứa full HMAC tag như một “proof” duy nhất về attack; cần correlating trusted audit events.
+### 31.1. Secrets and Authentication Rules
 
-### 32.5. Bước 5 — Khôi phục an toàn và ngăn tái diễn
+- [ ] Raw shared secrets exist only in protected secret managers and minimal memory; never enter error responses.
+- [ ] Base64/hex encodings of secrets are never logged.
+- [ ] Expected HMAC tags, full supplied tags, and raw canonical requests are never returned.
+- [ ] Signatures enforce full 32 raw bytes and canonical Base64; truncated tags are rejected.
+- [ ] Credential lookup scopes strictly to tenant/client/environment/purpose/keyId.
+- [ ] Revoked/expired keys never verify even with a matching MAC.
+- [ ] Timestamps/nonces are signed; replay reservations are atomic and fail closed when unavailable.
+- [ ] No authenticated principal is created prior to HMAC + key policy + freshness + replay checks.
+- [ ] Client-supplied `X-Roles` headers are never used as `GrantedAuthority`.
+- [ ] `Authentication.credentials` contains no shared secrets or tags.
 
-- Thêm regression test với sentinel cho đúng leak path.
-- Đánh giá code paths có `ex.getMessage()`, request dump, `toString()`, baggage, APM exporters.
-- Kiểm error contract từ gateway tới application.
-- Xác nhận key A bị revoke ở **mọi region**, kể cả sau restore/failover.
-- Rà soát IAM/log access/retention và documentation debug.
-- Nếu có nghĩa vụ disclosure hoặc privacy incident process, xử lý qua chính sách/pháp luật hiện hành với bộ phận phụ trách.
+### 31.2. Public Error Semantics Rules
 
-### 32.6. Khi không phải raw secret nhưng là full signature
+- [ ] Unknown key, revoked key, and `BAD_MAC` return uniform public responses per contract.
+- [ ] `401` responses use appropriate challenges; never arbitrarily pick Basic/Bearer.
+- [ ] Authenticated-but-denied requests return 403/404 per resource policy, not fake 401s.
+- [ ] Secret manager/catalog/replay outages return infrastructure errors and **never accept**.
+- [ ] Response DTOs use **allowlisted fields** and never serialize `Throwable`.
+- [ ] Untrusted client/key IDs, nonces, request bodies, and internal secret paths are never reflected.
+- [ ] `Cache-Control: no-store` applied to auth errors per policy.
+- [ ] Committed HTTP responses never receive appended debug bodies.
+- [ ] Spring MVC `@ControllerAdvice` is never treated as the sole handler for filter exceptions.
+- [ ] Spring Security filter ordering and entry-point/access-denied behavior are integration-tested.
 
-Nếu chỉ lộ `X-Signature` của một request, **không kết luận ngay shared secret đã bị suy ra**. HMAC mạnh không dễ bị đảo ngược từ tag. Tuy nhiên full signed request có thể bị replay nếu timestamp window còn hiệu lực và nonce protection yếu. Cần kiểm impact, containment và chính sách incident tương ứng; không phản ứng như thể mọi MAC tag đều là raw secret, nhưng cũng không bỏ qua.
+### 31.3. Telemetry and Operations Rules
 
-## 33. Bài tập thực hành: bảo vệ error và telemetry của HMAC API
+- [ ] Structured logs use allowlists; never log request objects or credential `toString()`.
+- [ ] MDC holds only server-generated request IDs and approved fields, cleaned up per scope.
+- [ ] APM/tracing never captures raw signed headers, bodies, secret locators, or unsanitized exception causes.
+- [ ] Metric labels are bounded enums without secrets, nonces, or signatures.
+- [ ] Gateway/CDN/WAF/ingress redaction is verified with HTTP end-to-end tests.
+- [ ] Heap dumps/crash reports are protected by ACLs, retention, and secret-handling policies.
+- [ ] Support workflows never ask partners to paste raw shared secrets into chats/tickets.
+- [ ] Canary tests cover HTTP responses, captured logs, and tracing exporters.
+- [ ] Key compromise runbooks cover revocation, rotation, containment, and forensic scope.
+- [ ] Production toggles cannot enable raw HMAC diagnostics via public headers.
+- [ ] Backups/restores never reactivate revoked keys.
 
-Bạn quản lý API payment multi-tenant viết bằng Java 17 và Spring Security. Client ký `POST /v1/tenants/{tenantId}/payments` bằng HMAC-SHA-256; gateway có WAF, backend tra key catalog/Vault, Redis chống replay, Spring kiểm authorization và log được gửi sang APM.
+## 32. Runbook: If a Secret Appears in an Error or Log
 
-**Câu hỏi:**
+Suppose `X-Signature` or shared key material is discovered in production logs. Distinguish a **raw shared secret compromise** from **authentication proof/canonical metadata exposure**, though both demand action per threat model and retention windows.
 
-1. Raw shared secret khác HMAC tag như thế nào về khả năng tạo chữ ký?
-2. Base64/hex của shared secret có được xem là public debug output không?
-3. Vì sao không trả expected HMAC tag trong response 401?
-4. Vì sao log đầy đủ canonical request có thể nhạy cảm?
-5. Key ID có phải raw secret không? Có nên luôn đưa nó ra 401 không?
-6. Unknown key, revoked key, bad MAC nên có public error giống nhau vì sao?
-7. Một API nên trả 401 khi nào, trả 403 khi nào?
-8. Nếu Vault timeout, nên trả 401, 403 hay 503 theo profile bài?
-9. Nếu Redis `reserveOnce` trả false và nếu timeout, khác nhau thế nào?
-10. Có thể đặt `X-Role: ADMIN` từ client thành `GrantedAuthority` không?
-11. `Authentication.credentials` có nên giữ key HMAC sau verify không?
-12. Vì sao `@ControllerAdvice` không bảo đảm bắt exception từ custom filter?
-13. Filter đứng trước `ExceptionTranslationFilter` nên xử lý `HmacAuthRejectedV1` thế nào?
-14. Vì sao không `catch(Exception)` quanh cả `chain.doFilter` rồi trả 401?
-15. Khi response committed, có thể thay body bằng 401 JSON không?
-16. Vì sao log `Throwable` nguyên xi có thể lộ secret path?
-17. Vì sao một `record` chứa secret không nên được log qua `toString()`?
-18. MDC chứa `X-Signature` có thể gây leak như thế nào?
-19. Vì sao logback pattern `%X` có thể xuất mọi MDC fields?
-20. Reactor Context/WebFlux khác Servlet ThreadLocal trong propagation?
-21. APM `recordException` có thể thu những gì?
-22. Metric label theo raw nonce/signature có những rủi ro nào?
-23. Vì sao gateway access logs phải redact HMAC headers dù backend đã an toàn?
-24. Public `X-Debug-Hmac: true` có được bật expected signature output không?
-25. Khi key A bị revoked nhưng server cache vẫn dùng A, rủi ro gì?
-26. Vì sao idempotency không thay nonce anti-replay?
-27. Tại sao retry payment sau timeout phải tạo signature/nonce mới nhưng giữ business idempotency key?
-28. Golden HMAC fixture có thể dùng public raw key vì sao?
-29. Cần kiểm những output nào bằng sentinel secret?
-30. Nếu raw secret xuất hiện trong log, vì sao xóa log và tắt debug là chưa đủ?
-31. Nếu chỉ lộ một full HMAC tag, có thể kết luận đã lộ raw secret không?
-32. Bên hỗ trợ có thể yêu cầu client gửi gì để tìm lỗi mà không nhận raw key?
-33. Nếu HMAC hợp lệ nhưng merchant thuộc tenant khác, nên phản hồi gì theo resource policy?
-34. Hãy đề xuất ba fault injections để kiểm không lộ secret.
+### 32.1. Step 1 — Identify the Exposed Data Type
 
-### Gợi ý đáp án
+- **Raw shared secret** (including Base64/hex): assume that credential can forge HMACs for any request until revoked.
+- **Full signed request + MAC tag**: assess replay window, nonce consumption, URL/body/tenant scope; still hazardous if the nonce store or gateway has gaps.
+- **Expected MAC tag**: assess MAC oracle risk and potential signature reuse.
+- **Key IDs/secret paths/tenant inventory**: metadata exposure; evaluate privilege escalation and enumeration impact.
+- **Body/PII in canonical/request dump**: evaluate data breach and privacy notification duties separately.
 
-1. Shared secret cho phép tính MAC trên message mới; tag là output cho một message cụ thể.
-2. Không; encode không làm key bớt bí mật.
-3. Có thể tạo MAC oracle/proof reuse và lộ thông tin nội bộ.
-4. Nó có thể chứa signed headers, path, nonce và business metadata/PII.
-5. Không phải raw secret, nhưng có thể lộ credential inventory/rotation; public error nên generic.
-6. Tránh enumeration và giảm oracle, giữ reasons chi tiết ở internal audit.
-7. 401 chưa authenticated/invalid HMAC; 403 authenticated nhưng thiếu quyền.
-8. 503/fail closed, không bypass authentication.
-9. False là duplicate biết rõ, timeout là chưa xác minh được uniqueness.
-10. Không; authorities từ trusted server policy.
-11. Không, dùng `null`/token chỉ có principal và authorities.
-12. Filter có thể chạy trước `DispatcherServlet` và MVC resolver.
-13. Gọi `AuthenticationEntryPoint` theo filter order/contract, không phụ thuộc ETF bắt upstream.
-14. Có thể đổi 403/500 downstream thành 401 và leak exception message.
-15. Không đáng tin; status/headers/body có thể đã gửi.
-16. SDK cause có thể chứa URL, secret locator, headers hoặc internal hosts.
-17. Auto `toString()` có thể serialize fields, kể cả secret dưới String.
-18. MDC được log ở nơi khác/threads và có thể bị propagate sang vendors.
-19. Nó có thể in tất cả MDC entries, không chỉ requestId.
-20. WebFlux dùng Reactor Context theo subscription; Servlet thường dùng ThreadLocal.
-21. Exception message/stacktrace, auto request details và attributes.
-22. Cardinality explosion, correlation và tiết lộ authentication proof.
-23. Gateway là lớp độc lập, có thể ghi headers/body trước khi Java lọc.
-24. Không, inbound debug flag chưa được tin và không bao giờ cho phép raw key/MAC.
-25. Node có thể accept compromised key sau revoke, vi phạm SLO.
-26. Nonce bảo vệ HTTP attempt; idempotency bảo vệ business intent.
-27. Mỗi attempt cần freshness/unique nonce, còn payment intent vẫn như cũ.
-28. Nó hoàn toàn test-only, không đại diện production credential.
-29. HTTP headers/body, app/gateway logs, traces/APM, metrics, crash/support exports.
-30. Key có thể đã bị đọc/sao chép; phải revoke/rotate và điều tra blast radius.
-31. Không; MAC không mặc nhiên tiết lộ secret, nhưng có replay/oracle risk.
-32. Server-issued requestId, API version, approximate timestamp, test vectors/result không bí mật.
-33. 403 hoặc 404 theo policy che resource existence, không công bố owner tenant.
-34. Vault exception chứa secret locator, public debug header, APM capture signed headers.
+Never paste exposed secrets into public support channels to “verify” the incident.
 
-## 34. Tổng kết
+### 32.2. Step 2 — Stop Further Leaks While Preserving Evidence
 
-**Không lộ chi tiết secret** không chỉ là “đừng trả password”. Với HMAC authentication, phải bảo vệ **raw shared key và mọi biểu diễn của nó**, không trả expected HMAC tag, không echo signed headers/canonical request/body và không dùng public errors để tiết lộ key/tenant inventory hoặc rotation state.
+1. Disable/roll back debug middleware or instrumentation logging sensitive fields.
+2. Patch redaction/sanitizers across applications, gateways, collectors, and APMs.
+3. Quarantine log buckets/indexes and tighten ACLs and retention policies.
+4. Preserve required forensic evidence via access-controlled channels without copying raw secrets loosely.
+5. Audit which downstream systems or vendors logs were forwarded, exported, or cached into.
 
-Một API có thể trả **401 generic cho invalid authentication**, **403 cho authenticated principal không đủ quyền**, **400/413/429 cho HTTP/rate policy** và **503 fail closed khi catalog/Vault/Redis không phục vụ được**. Public error body nên chỉ chứa **allowlisted codes và server-generated correlation ID**, còn internal reasons ở audit/metrics bảo vệ theo quyền.
+**Turning off logging alone does not make a leaked key safe again.**
 
-Ở Spring Security, custom HMAC filter chỉ được tạo authenticated `SecurityContext` **sau khi key policy, full MAC, timestamp và atomic nonce checks thành công**; không catch lỗi business thành 401, không serialize Throwable ra response, và dọn context ở mọi đường xử lý. Với WebFlux, cùng nguyên tắc áp dụng qua `ReactiveSecurityContextHolder` và publisher error stages.
+### 32.3. Step 3 — Revoke and Rotate by Blast Radius
 
-Cuối cùng, cần kiểm cả **gateway, application, logging MDC, tracing/APM, metrics, crash reports và support exports**. Dùng **public golden vectors** để debug canonicalization thay vì production credentials; dùng **sentinel canaries** để xác nhận không rò dữ liệu; có **revoke/rotate incident runbook** khi một shared key đã bị lộ. Một chữ ký được xác minh đúng chỉ an toàn khi **các thông tin bí mật liên quan không bị phát tán qua đường báo lỗi và quan sát hệ thống**.
+If the raw shared secret for `tenant-42/client-api/k-A` leaked:
 
+```text
+1. Mark k-A REVOKED or trigger deny policies meeting SLO.
+2. Prevent verifier nodes from using stale cached k-A.
+3. Provision an independent new key B via CSPRNG with a new keyId.
+4. Deliver key B over a secure enrollment channel.
+5. Verify with a canary request signed by B.
+6. Grant zero grace period for compromised key A.
+7. Monitor bad MAC/replay/authorization attempts.
+8. Audit affected clients and tenants within scope.
+```
 
+Do not revoke all tenants if the incident is strictly isolated to one client and IAM isolation holds; conversely, if a tenant master key or secret manager root credential was compromised, evaluate a **broader** scope.
 
+### 32.4. Step 4 — Audit Requests Sent by Attackers
 
+- Audit server-side verified principals, route/resource accesses, time windows, and nonce-store events.
+- Search for anomalies occurring after the secret exposure timestamp.
+- Check server clock skew and cross-region replay store consistency.
+- Inspect business operations, idempotency ledgers, and payment effects.
+- Never rely on logs containing full HMAC tags as sole “proof” of an attack; correlate trusted audit events.
 
+### 32.5. Step 5 — Recover Safely and Prevent Recurrence
 
+- Add regression tests using sentinels targeting the exact leak path.
+- Review code paths calling `ex.getMessage()`, request dumps, `toString()`, baggage, and APM exporters.
+- Verify the error contract end-to-end from gateway to application.
+- Confirm key A is revoked in **every region**, including post-restore/failover.
+- Audit IAM, log access, retention, and debug documentation.
+- If breach disclosure or privacy incident obligations apply, coordinate with legal/compliance teams under active policies.
+
+### 32.6. When It Is Not the Raw Secret, Just One Full Signature
+
+If only a single request's `X-Signature` leaked, **do not immediately conclude the shared secret was recovered**. Strong HMACs cannot feasibly be inverted from a tag. However, the full signed request may be replayable if the timestamp window remains open and nonce checks are weak. Assess impact, containment, and incident policy proportionally—neither treating every MAC tag as a raw secret nor ignoring it.
+
+## 33. Practice Exercise: Securing Errors and Telemetry of an HMAC API
+
+You operate a multi-tenant payment API written in Java 17 and Spring Security. Clients sign `POST /v1/tenants/{tenantId}/payments` with HMAC-SHA-256; a gateway includes a WAF, the backend queries a key catalog/Vault, Redis enforces anti-replay, Spring enforces authorization, and logs flow to an APM.
+
+**Questions:**
+
+1. How does a raw shared secret differ from an HMAC tag in signature-forging capability?
+2. Can Base64/hex of a shared secret be treated as public debug output?
+3. Why never return the expected HMAC tag inside a 401 response?
+4. Why can logging the full canonical request be sensitive?
+5. Is a key ID a raw secret? Should it always appear in 401 responses?
+6. Why should unknown keys, revoked keys, and bad MACs share the same public error?
+7. When should an API return 401 vs. 403?
+8. If Vault times out, should the profile return 401, 403, or 503?
+9. How do Redis `reserveOnce` returning `false` vs. timing out differ?
+10. Can client-sent `X-Role: ADMIN` become a `GrantedAuthority`?
+11. Should `Authentication.credentials` retain the HMAC key post-verification?
+12. Why is `@ControllerAdvice` not guaranteed to catch exceptions from custom filters?
+13. How should a filter ahead of `ExceptionTranslationFilter` handle `HmacAuthRejectedV1`?
+14. Why never wrap `chain.doFilter` in `catch(Exception)` returning 401?
+15. Once a response is committed, can we swap the body to a 401 JSON?
+16. Why can logging a `Throwable` verbatim leak secret paths?
+17. Why should a `record` holding a secret never be logged via `toString()`?
+18. How can putting `X-Signature` into MDC cause leaks?
+19. Why can Logback's `%X` pattern expose every MDC field?
+20. How do Reactor Context/WebFlux differ from Servlet ThreadLocal in propagation?
+21. What can APM `recordException` capture?
+22. What risks come from metric labels using raw nonces or signatures?
+23. Why must gateway access logs redact HMAC headers even if the backend is already clean?
+24. Can a public `X-Debug-Hmac: true` toggle enable expected signature output?
+25. When key A is revoked yet a server cache still serves A, what is the risk?
+26. Why does idempotency not replace nonce anti-replay?
+27. Why must payment retries after timeouts generate a fresh signature/nonce while preserving the business idempotency key?
+28. Why can golden HMAC fixtures use a public raw key?
+29. Which outputs must be checked using a sentinel secret?
+30. If a raw secret appears in logs, why are deleting logs and disabling debug insufficient?
+31. If only one full HMAC tag leaks, can we conclude the raw secret leaked?
+32. What can support ask clients to provide for troubleshooting without collecting raw keys?
+33. If HMAC is valid yet the merchant belongs to another tenant, what should the resource policy return?
+34. Propose three fault injections to test zero secret leakage.
+
+### Suggested Answers
+
+1. A shared secret computes MACs on arbitrary new messages; a tag is the output for one specific message.
+2. No; encoding does not reduce key secrecy.
+3. Doing so creates a MAC oracle/proof-reuse risk and discloses internal processing.
+4. It can hold signed headers, paths, nonces, and business metadata/PII.
+5. Not a raw secret, yet can reveal credential inventory/rotation; public errors should stay generic.
+6. Prevents enumeration and reduces oracles while keeping detailed reasons in internal audits.
+7. 401 = unauthenticated/invalid HMAC; 403 = authenticated yet lacking permissions.
+8. 503/fail closed, never bypassing authentication.
+9. `false` is a known duplicate; timeout means uniqueness could not be verified.
+10. No; authorities come from trusted server policy.
+11. No; set `null` / keep only principal and authorities.
+12. Filters can run ahead of `DispatcherServlet` and MVC resolvers.
+13. Invoke `AuthenticationEntryPoint` per filter order/contract instead of relying on downstream ETF.
+14. It can turn downstream 403/500 responses into 401 and leak exception messages.
+15. Not reliably; status, headers, and body bytes may already be transmitted.
+16. SDK causes can embed URLs, secret locators, headers, or internal hostnames.
+17. Auto-generated `toString()` serializes fields, including secrets stored as `String`.
+18. MDC gets printed across unrelated logs/threads and exported to third-party vendors.
+19. It prints all MDC entries, not just `requestId`.
+20. WebFlux uses subscription-scoped Reactor Context; Servlet typically uses ThreadLocal.
+21. Exception messages/stack traces, auto-captured request details, and attributes.
+22. Cardinality explosion, attempt correlation, and exposure of authentication proofs.
+23. The gateway is a separate layer that can log headers/bodies before Java filters execute.
+24. No; inbound debug flags are untrusted and raw keys/MACs must never be exposed.
+25. Nodes may accept a compromised key post-revocation, violating security SLOs.
+26. Nonces guard individual HTTP attempts; idempotency guards business intent.
+27. Each attempt requires freshness and a unique nonce, while the payment intent remains identical.
+28. It is strictly test-only and never represents a production credential.
+29. HTTP headers/bodies, app/gateway logs, traces/APM, metrics, crash/support exports.
+30. Keys may have been read/copied; you must revoke/rotate and investigate blast radius.
+31. No; MACs do not trivially expose secrets, though replay/oracle risks remain.
+32. Server-issued `requestId`, API version, approximate timestamp, and non-secret test vectors/results.
+33. 403 or 404 per resource-existence-hiding policy, without revealing owning tenant.
+34. Vault exception embedding secret locator, public debug header, APM capturing signed headers.
+
+## 34. Summary
+
+**Never disclosing secret details** goes beyond “don't return passwords”. With HMAC authentication, you must protect **raw shared keys and every encoded representation**, never return expected HMAC tags, never echo signed headers/canonical requests/bodies, and never use public errors to reveal key/tenant inventory or rotation state.
+
+An API should return **generic 401s for invalid authentication**, **403 for authenticated principals lacking permissions**, **400/413/429 for HTTP/rate policies**, and **fail-closed 503s when catalogs/Vault/Redis are unavailable**. Public error bodies should contain only **allowlisted codes and server-generated correlation IDs**, while internal reasons stay in access-controlled audits and metrics.
+
+In Spring Security, custom HMAC filters may create an authenticated `SecurityContext` **only after key policy, full MAC, timestamp, and atomic nonce checks all succeed**; never turn business errors into 401, never serialize throwables into responses, and always clear context along every path. In WebFlux, apply the same principles via `ReactiveSecurityContextHolder` and scoped publisher error handling.
+
+Finally, inspect **gateways, applications, logging MDC, tracing/APM, metrics, crash reports, and support exports** end to end. Use **public golden vectors** to debug canonicalization instead of production credentials; use **sentinel canaries** to verify zero leaks; and maintain a **revocation/rotation incident runbook** if a shared key ever leaks. A cryptographically verified signature is only secure when **associated secrets are never leaked through error handling and observability**.

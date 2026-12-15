@@ -1,252 +1,252 @@
 # Automated recovery abuse
 
-Luồng khôi phục tài khoản thường phải tiếp nhận yêu cầu từ người chưa đăng nhập hoặc vừa mất phương thức xác thực. Đây là điều kiện cần để hỗ trợ người quên mật khẩu, mất điện thoại MFA hoặc mất thiết bị chứa passkey. Nhưng chính điểm vào công khai đó cũng cho phép phần mềm tự động tạo lượng lớn yêu cầu với chi phí thấp.
+An account recovery flow typically has to accept requests from someone who is not signed in or has just lost an authentication method. This is a necessary condition to assist users who forgot their password, lost their MFA phone, or lost a device holding a passkey. However, that very public entry point also allows automated software to generate large volumes of requests at low cost.
 
-**Automated recovery abuse** là việc dùng tự động hóa để khai thác luồng khôi phục nhằm gây hại: dò tài khoản, gửi thư hoặc SMS hàng loạt, thử mã, chiếm tài nguyên, làm tê liệt hỗ trợ hoặc tìm đường thay phương thức xác thực trái phép.
+**Automated recovery abuse** is the use of automation to exploit the recovery flow to cause harm: enumerating accounts, sending bulk emails or SMS messages, guessing codes, consuming resources, overwhelming support, or finding paths to replace authentication methods without authorization.
 
-Mục tiêu thiết kế là hạn chế hành vi gây hại và chi phí mà nó tạo ra, đồng thời giữ cho chủ tài khoản có một con đường khôi phục phù hợp. Một hệ thống chặn được bot nhưng khiến người bị mất thiết bị không thể lấy lại tài khoản vẫn chưa đáp ứng mục đích của luồng khôi phục.
+The design goal is to limit harmful behavior and the costs it generates, while preserving a viable recovery path for the account owner. A system that blocks bots but prevents a user who lost their device from recovering their account still fails to meet the purpose of the recovery flow.
 
-## 1. Tự động hóa không đồng nghĩa với lạm dụng
+## 1. Automation does not automatically mean abuse
 
-Không phải mọi request lặp hoặc có vẻ tự động đều độc hại. Người dùng có thể nhấn gửi lại vì email đến chậm; ứng dụng có thể retry khi mất mạng; nhiều người có thể cùng truy cập qua mạng công ty. Công cụ hỗ trợ tiếp cận cũng có thể tương tác khác với thao tác chuột thông thường.
+Not every repeated or automated-looking request is malicious. A user might click resend because an email arrives late; an app might retry when the network drops; multiple people might access the service through a shared corporate network. Assistive accessibility tools can also interact differently from typical mouse movements.
 
-Cần đánh giá hành vi trong ngữ cảnh:
+Behavior must be evaluated in context:
 
-| Hành vi quan sát | Khả năng gây hại | Điều cần xem thêm |
+| Observed behavior | Potential harm | Additional context to examine |
 | --- | --- | --- |
-| Nhiều yêu cầu cho một email | Làm ngập hộp thư của nạn nhân | Nhịp gửi thực tế, lịch sử giao dịch và việc retry |
-| Nhiều email từ một nguồn | Dò danh sách tài khoản | Phạm vi định danh được thử và kết quả xử lý |
-| Một tài khoản bị nhắm từ nhiều nguồn | Lạm dụng phân tán | Tổng lưu lượng theo tài khoản hoặc đích nhận |
-| Nhiều lần nhập sai mã | Đoán bằng chứng | Tổng số lần thử, không chỉ số request tại một instance |
-| Nhiều yêu cầu hỗ trợ cùng nội dung | Làm đầy hàng chờ hoặc gây áp lực cho nhân viên | Mối liên hệ giữa các hồ sơ và bằng chứng đã xác minh |
-| Tăng mạnh việc gọi nhà cung cấp SMS | Tiêu hao ngân sách | Số lần gửi, retry, đích nhận và hạn mức chi phí |
+| Multiple requests for one email | Flooding the victim's inbox | Actual dispatch cadence, transaction history, and retries |
+| Multiple emails from one source | Account list enumeration | Range of identifiers tried and processing outcomes |
+| One account targeted from many sources | Distributed abuse | Total traffic per account or destination |
+| Multiple incorrect code entries | Evidence guessing | Total attempt count, not just request count on a single instance |
+| Multiple support requests with identical content | Filling the queue or pressuring staff | Links between cases and verified evidence |
+| Sharp spike in SMS provider calls | Budget exhaustion | Send count, retries, destinations, and cost limits |
 
-Một tín hiệu rủi ro hỗ trợ quyết định kiểm soát. Nó không tự chứng minh người gọi là kẻ tấn công hoặc người đã vượt qua kiểm tra rủi ro là chủ tài khoản.
+A risk signal supports control decisions. It does not by itself prove the caller is an attacker, nor that someone who passed a risk check is the account owner.
 
-## 2. Nhìn toàn bộ bề mặt khôi phục
+## 2. Look at the entire recovery surface
 
-Chỉ đặt giới hạn ở nút “quên mật khẩu” dễ bỏ sót các đường khác tới cùng một tác dụng phụ.
+Placing limits only on the "forgot password" button easily misses other paths leading to the same side effect.
 
-Các điểm cần được xem là một phần của luồng:
+Points that must be treated as part of the flow:
 
-- Bắt đầu khôi phục bằng email, tên đăng nhập hoặc số điện thoại.
-- Gửi lại email, SMS, cuộc gọi hoặc thông báo tới thiết bị.
-- Tạo và trả lời challenge; nhập token, OTP hoặc mã dự phòng.
-- Chọn phương thức thay thế khi mất MFA hoặc passkey.
-- Tải lên bằng chứng và mở hồ sơ hỗ trợ.
-- Xác nhận thay mật khẩu, thêm phương thức xác thực và hoàn tất khôi phục.
-- Đọc trạng thái giao dịch, hủy giao dịch và gửi phản hồi “không phải tôi”.
+- Starting recovery by email, username, or phone number.
+- Resending email, SMS, voice calls, or device notifications.
+- Generating and answering challenges; entering tokens, OTPs, or backup codes.
+- Selecting alternative methods when MFA or a passkey is lost.
+- Uploading evidence and opening support cases.
+- Confirming a password change, adding an authentication method, and completing recovery.
+- Reading transaction status, canceling a transaction, and submitting "this wasn't me" responses.
 
-API web, ứng dụng di động và các endpoint cũ có thể cùng gọi một dịch vụ gửi. Nếu mỗi endpoint có ngân sách riêng không liên kết, việc chuyển endpoint có thể nhân số lần gửi được phép.
+Web APIs, mobile apps, and legacy endpoints may all call the same dispatch service. If each endpoint has an unlinked separate budget, switching endpoints can multiply the number of allowed dispatches.
 
-Tương tự, một request cho phép gửi tới nhiều đích có thể tạo nhiều tác dụng phụ. Giới hạn số request không đủ nếu không giới hạn số thao tác bên trong request.
+Similarly, a single request that allows sending to multiple destinations can trigger multiple side effects. Limiting the request count is insufficient if the number of operations within a request is not bounded.
 
-## 3. Tách các mục tiêu tấn công
+## 3. Separate the attack objectives
 
-### Dò sự tồn tại của tài khoản
+### Account existence enumeration
 
-Kẻ gọi thử nhiều định danh rồi so sánh thông báo, mã HTTP, kích thước dữ liệu, thời gian phản hồi hoặc metadata của hạn mức. Chỉ đổi câu chữ thành “nếu tài khoản tồn tại” chưa đủ nếu phần còn lại vẫn phân biệt được.
+Callers test multiple identifiers and compare messages, HTTP status codes, payload sizes, response times, or rate-limit metadata. Simply changing wording to "if the account exists" is not enough if the rest of the response remains distinguishable.
 
-### Làm ngập kênh nhận
+### Channel flooding
 
-Mỗi request có thể hoàn toàn đúng cú pháp nhưng khiến hệ thống gửi thêm một email hoặc SMS. Hộp thư nạn nhân bị làm phiền, thông báo quan trọng bị che khuất và uy tín gửi của dịch vụ có thể bị ảnh hưởng.
+Each request may be completely well-formed syntactically yet cause the system to send another email or SMS. The victim's inbox is harassed, important alerts are buried, and the service's sending reputation can be harmed.
 
-### Đoán bằng chứng
+### Evidence guessing
 
-Các request thử token hoặc mã ngắn khai thác số lần thử được phép. Nếu bộ đếm chỉ theo IP, bên gọi có thể phân tán nguồn. Nếu tạo giao dịch mới làm reset bộ đếm tổng, hạn mức theo từng giao dịch cũng không còn đủ.
+Requests trying tokens or short codes exploit the number of allowed attempts. If counters are tracked only by IP, the caller can distribute requests across sources. If creating a new transaction resets the total counter, per-transaction limits are also no longer sufficient.
 
-### Tiêu hao tài nguyên và ngân sách
+### Resource and budget exhaustion
 
-Tra cứu, sinh token, ghi database, tải tệp, kiểm tra giấy tờ, gọi nhà cung cấp và xử lý hỗ trợ đều có chi phí. OWASP API4:2023 nhấn mạnh rằng tài nguyên API bao gồm cả dịch vụ tính phí theo lần gọi, đồng thời đề cập giới hạn payload, tần suất thao tác và ngân sách tích hợp. Xem [Unrestricted Resource Consumption](https://api-security.owasp.org/editions/2023/en/0xa4-unrestricted-resource-consumption/).
+Lookups, token generation, database writes, file uploads, document verification, provider calls, and support handling all carry costs. OWASP API4:2023 emphasizes that API resources include pay-per-call third-party services, and highlights payload limits, operation rates, and integration budgets. See [Unrestricted Resource Consumption](https://api-security.owasp.org/editions/2023/en/0xa4-unrestricted-resource-consumption/).
 
-### Gây khóa hoặc ép mở đường yếu hơn
+### Triggering lockouts or forcing weaker paths
 
-Bên gây hại có thể liên tục kích hoạt khôi phục để làm hết hạn đường dẫn của nạn nhân, khóa tài khoản hoặc tạo áp lực để nhân viên bỏ qua bằng chứng. Cơ chế phòng vệ không được vô tình cung cấp những khả năng đó cho người chưa xác thực.
+Malicious actors may repeatedly trigger recovery to expire the victim's links, lock the account, or create pressure for support staff to skip evidence checks. Defense mechanisms must not inadvertently grant those capabilities to unauthenticated callers.
 
-## 4. Đặt kiểm soát trước tác dụng phụ tốn kém
+## 4. Place controls before expensive side effects
 
-Luồng dưới đây là một thiết kế minh họa, không phải một quy trình bắt buộc cho mọi sản phẩm:
+The flow below is an illustrative design, not a mandatory process for every product:
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu công khai"] --> B["Giới hạn kích thước và chi phí đầu vào"]
-    B --> C["Ngân sách theo nguồn và toàn dịch vụ"]
-    C --> D["Chuẩn hóa định danh theo quy tắc tài khoản"]
-    D --> E["Policy theo định danh, giao dịch và kênh"]
-    E --> F["Quyết định tác dụng phụ được phép"]
-    F --> G["Hàng chờ có giới hạn và chống trùng"]
-    G --> H["Kiểm tra ngân sách gửi tại thời điểm thực hiện"]
-    H --> I["Gửi hoặc xử lý theo policy"]
-    F --> J["Phản hồi công khai nhất quán"]
+    A["Public request"] --> B["Limit input size and cost"]
+    B --> C["Per-source and service-wide budgets"]
+    C --> D["Normalize identifier per account rules"]
+    D --> E["Policy by identifier, transaction, and channel"]
+    E --> F["Decide allowed side effects"]
+    F --> G["Bounded, deduplicated queue"]
+    G --> H["Check dispatch budget at execution time"]
+    H --> I["Send or process per policy"]
+    F --> J["Consistent public response"]
 ~~~
 
-Kiểm tra rẻ và có khả năng loại sớm nên diễn ra trước bước tốn kém. Ví dụ, giới hạn kích thước body trước khi phân tích dữ liệu lớn; kiểm soát số lần gửi trước khi gọi nhà cung cấp.
+Cheap checks capable of rejecting early should run before expensive steps. For example, limit body size before parsing large payloads; enforce dispatch count controls before calling providers.
 
-Đường xác minh bằng chứng có thể được xử lý riêng với đường yêu cầu gửi mới. Một đợt làm ngập endpoint gửi không nên mặc nhiên ngăn người dùng đang giữ token hợp lệ hoàn tất giao dịch. Endpoint xác minh vẫn cần giới hạn phù hợp để chống đoán và bảo vệ tài nguyên.
+The evidence verification path can be handled separately from the new-dispatch request path. A flood against the dispatch endpoint should not by default prevent a user holding a valid token from completing their transaction. The verification endpoint still needs appropriate limits to prevent guessing and protect resources.
 
-Hàng chờ không tự tạo ra an toàn. Một API phản hồi nhanh nhưng đẩy mọi request vào queue không giới hạn chỉ chuyển điểm nghẽn sang phía sau.
+A queue does not create safety by itself. An API that responds quickly by pushing every request into an unbounded queue merely moves the bottleneck downstream.
 
-## 5. Dùng nhiều chiều giới hạn
+## 5. Use multiple limiting dimensions
 
-Không có một khóa giới hạn duy nhất phù hợp với mọi kiểu lạm dụng.
+No single rate-limit key fits all types of abuse.
 
-| Chiều kiểm soát | Mục tiêu | Hạn chế nếu dùng riêng |
+| Control dimension | Objective | Limitation if used alone |
 | --- | --- | --- |
-| Nguồn mạng đã xác định đúng | Hạn chế một nguồn tạo nhiều yêu cầu | Mạng dùng chung dễ bị ảnh hưởng; nguồn có thể thay đổi |
-| Định danh được nhập | Giảm việc nhắm liên tục vào một định danh | Có thể bị lợi dụng để làm cạn ngân sách của nạn nhân |
-| Đích nhận đã đăng ký | Giới hạn email, SMS hoặc cuộc gọi thực tế | Cần xử lý cẩn thận khi nhiều tài khoản dùng chung đích |
-| Giao dịch khôi phục | Giới hạn resend và thử bằng chứng trong một luồng | Tạo giao dịch mới có thể né giới hạn nếu không có lớp tổng |
-| Tài khoản và họ bằng chứng | Hạn chế thử trải rộng qua nhiều giao dịch | Phải tránh biến số lần thử công khai thành khóa đăng nhập toàn cục |
-| Tenant hoặc tổ chức | Ngăn một nhóm sử dụng hết tài nguyên chung | Cần chính sách công bằng giữa các nhóm |
-| Nhà cung cấp và toàn dịch vụ | Giữ chi phí, queue và năng lực trong giới hạn | Quá tải chung có thể tác động người dùng hợp lệ |
+| Properly identified network source | Limit one source from generating many requests | Shared networks are easily impacted; sources can rotate |
+| Submitted identifier | Reduce continuous targeting of one identifier | Can be abused to exhaust the victim's budget |
+| Registered destination | Limit actual emails, SMS, or calls | Requires careful handling when multiple accounts share a destination |
+| Recovery transaction | Limit resends and evidence attempts within a single flow | Creating new transactions can bypass limits without an aggregate layer |
+| Account and evidence family | Limit guessing spread across multiple transactions | Must avoid turning public attempt counts into a global login lockout |
+| Tenant or organization | Prevent one group from exhausting shared resources | Requires fairness policies across groups |
+| Provider and service-wide | Keep costs, queues, and capacity within limits | Global overload can impact legitimate users |
 
-Các chiều này phối hợp với nhau. Không cộng hạn mức của từng endpoint rồi coi đó là ngân sách tổng. Cũng không giả định mọi chiều đều phải có cùng một phản ứng khi vượt ngưỡng.
+These dimensions work together. Do not sum per-endpoint limits and treat them as a total budget. Nor should you assume every dimension must trigger the same response when a threshold is exceeded.
 
-Ví dụ thiết kế: vượt ngân sách gửi cho một đích có thể khiến hệ thống bỏ qua việc gửi thêm trong khoảng chờ, trong khi bằng chứng đã phát và còn hiệu lực vẫn được xét theo policy riêng.
+Design example: exceeding the dispatch budget for a destination may cause the system to suppress additional dispatches during a cooldown period, while an already issued and still valid piece of evidence continues to be evaluated under its own policy.
 
-Giá trị ngưỡng cần dựa vào lưu lượng, rủi ro, độ trễ kênh và năng lực vận hành của sản phẩm. Một con số cố định sao chép từ hệ thống khác không tự trở thành chính sách phù hợp.
+Threshold values should be based on traffic, risk, channel latency, and the product's operational capacity. A fixed number copied from another system does not automatically become a suitable policy.
 
-## 6. Khóa giới hạn phải phản ánh đúng thực thể
+## 6. Rate-limit keys must reflect the true entity
 
-Nếu cùng một định danh có nhiều cách biểu diễn hợp lệ nhưng mỗi cách dùng một bộ đếm, bên gọi có thể phân tán yêu cầu giữa các biến thể.
+If the same identifier has multiple valid representations and each uses a separate counter, a caller can spread requests across variants.
 
-Chuẩn hóa phải dùng quy tắc của chính hệ thống tài khoản. Không tự xóa dấu chấm, bỏ phần sau dấu cộng hoặc đổi mọi phần của email về chữ thường nếu mô hình định danh chưa cho phép việc đó. Một phép chuẩn hóa sai có thể gộp hai tài khoản khác nhau hoặc làm liên kết nhầm kênh khôi phục.
+Normalization must follow the rules of the account system itself. Do not strip dots, drop everything after a plus sign, or lowercase every part of an email address if the identity model does not permit it. Incorrect normalization can merge two distinct accounts or misassociate recovery channels.
 
-Với địa chỉ nguồn, chỉ tin metadata từ proxy đã được cấu hình. Header do client tự gửi không phải bằng chứng rằng request đến từ địa chỉ được khai báo. Địa chỉ IP cũng chỉ là một tín hiệu; nó không đồng nghĩa với một người hay một thiết bị.
+For source addresses, trust metadata only from configured proxies. Client-supplied headers are not proof that a request originated from the declared address. An IP address is also only a signal; it is not synonymous with a person or a device.
 
-Có thể tạo khóa nội bộ bằng HMAC trên định danh đã chuẩn hóa, kèm namespace cho mục đích và tenant. Cách này giúp tránh đưa email thô vào tên khóa hoặc log. Nó vẫn là dữ liệu có khả năng liên kết, cần kiểm soát truy cập và thời gian lưu; không nên gọi đó là dữ liệu vô danh.
+Internal keys can be generated using an HMAC over the normalized identifier, combined with a namespace for purpose and tenant. This avoids putting raw email addresses into key names or logs. It remains linkable data that requires access controls and retention limits; it should not be called anonymous data.
 
-Kho bộ đếm cần có TTL và giới hạn số khóa. Nếu mỗi chuỗi tùy ý đều tạo bản ghi sống lâu, cơ chế chống lạm dụng có thể trở thành mục tiêu gây đầy bộ nhớ.
+Counter stores need TTLs and caps on the number of keys. If every arbitrary string creates a long-lived record, the anti-abuse mechanism itself can become a target for memory exhaustion.
 
-## 7. Phản hồi công khai không được tiết lộ tài khoản
+## 7. Public responses must not disclose account status
 
-OWASP khuyến nghị thông báo nhất quán cho tài khoản tồn tại và không tồn tại, kiểm soát khác biệt thời gian, hạn chế gửi tự động quá mức và tránh thay đổi tài khoản trước khi có token hợp lệ. Tham khảo [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
+OWASP recommends consistent messages for existing and non-existing accounts, controlling timing differences, limiting excessive automated sending, and avoiding account changes before a valid token is presented. Reference [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request).
 
-Một thông báo minh họa:
-
-~~~text
-Nếu thông tin phù hợp với tài khoản, hướng dẫn khôi phục
-sẽ được gửi theo chính sách của dịch vụ.
-
-Hãy kiểm tra kênh liên hệ đã đăng ký trước khi thử lại.
-~~~
-
-Hành vi thực hiện nội bộ có thể khác nhau: không có tài khoản thì không gửi; đã đạt ngân sách gửi thì không tạo thêm thông báo. Phản hồi công khai không cần tiết lộ chi tiết đó.
-
-Cần cân nhắc đồng thời nội dung, mã trạng thái, header và độ trễ:
-
-- Không trả “đã đạt giới hạn của tài khoản” chỉ cho email tồn tại.
-- Không công khai số lần gửi còn lại theo tài khoản trên endpoint chưa xác thực.
-- Không trả nhanh ngay cho email không tồn tại nhưng chờ gọi nhà cung cấp ở trường hợp còn lại.
-- Khi cần hạn chế theo nguồn, áp dụng phản ứng cùng nguyên tắc cho các định danh được thử, thay vì để kết quả tra tài khoản quyết định việc lộ hạn mức.
-
-Xử lý bất đồng bộ và đường phản hồi có cấu trúc tương đồng giúp giảm khác biệt. Việc giữ mọi kết nối bằng một khoảng sleep dài tùy ý có thể làm tăng nguy cơ cạn tài nguyên, nên không được coi là giải pháp đầy đủ cho timing.
-
-Định danh không tồn tại cũng cần được tính trong ngân sách thăm dò thích hợp, nhưng không vì thế mà tạo trạng thái vô hạn cho mọi đầu vào.
-
-## 8. Giảm khuếch đại ở kênh gửi
-
-Trong thiết kế minh họa, bước yêu cầu gửi và bước thực sự gửi được kiểm soát riêng:
-
-1. Kiểm tra ngân sách của yêu cầu.
-2. Xác định tác dụng phụ có được phép tạo hay không.
-3. Dành ngân sách hoặc giữ chỗ cho job gửi theo cơ chế nhất quán.
-4. Chống tạo job trùng trong phạm vi đã xác định.
-5. Kiểm tra lại điều kiện còn hiệu lực khi job được thực hiện.
-6. Ghi nhận kết quả mà không đưa bí mật vào log.
-
-Một khoảng chờ resend có thể giảm số thông báo mà nạn nhân nhận. Tuy nhiên, mỗi lần bị từ chối không nên tự kéo dài thời gian chờ mãi mãi; nếu không, người ngoài có thể duy trì tình trạng từ chối dịch vụ.
-
-Không tự hủy mọi token còn hiệu lực mỗi khi có yêu cầu khôi phục công khai mới. Nếu áp dụng chính sách thay token, cần xác định ai có quyền thay và trong giao dịch nào. Mục tiêu là tránh việc nạn nhân mở liên kết hợp lệ thì liên kết vừa bị một request khác làm mất hiệu lực.
-
-Idempotency có thể ngăn một lần retry tạo hai lần gửi, nhưng khóa idempotency do client cung cấp không phải giấy phép bỏ qua ngân sách. Cần ràng buộc khóa với phạm vi thao tác và ngữ cảnh, đồng thời giữ giới hạn tổng khi bên gọi thay khóa liên tục.
-
-Retry của nhà cung cấp cũng phải có giới hạn và được tính vào chi phí. Khi kết quả gửi chưa rõ, không giả định gửi lại luôn miễn phí hoặc không tạo thêm thông báo.
-
-Với email, không hoàn tất thay đổi tài khoản chỉ vì một GET được mở. Bộ quét liên kết và tính năng xem trước cũng có thể truy cập URL. Với push, tránh biến việc xác nhận thiếu ngữ cảnh thành hành động dễ được người dùng chấp nhận chỉ để tắt thông báo.
-
-## 9. Friction tăng dần không thay thế bằng chứng
-
-Có thể tăng yêu cầu tương tác khi rủi ro cao: trì hoãn gửi mới, yêu cầu hoàn tất một challenge chống bot, giới hạn đường gửi tốn kém hoặc chuyển sang quy trình hỗ trợ được quản lý.
-
-Những biện pháp này điều tiết việc sử dụng dịch vụ. Chúng không thay thế bằng chứng sở hữu tài khoản.
-
-Một người vượt qua CAPTCHA vẫn có thể đang yêu cầu khôi phục tài khoản của người khác. Một client có lịch sử “sạch” cũng không được phép đăng ký MFA mới nếu chưa đạt điều kiện khôi phục.
-
-Challenge chống bot cần được máy chủ kiểm tra theo phạm vi và thời hạn phù hợp. Chỉ ẩn nút trên giao diện hoặc tin một trường `captchaPassed=true` do client gửi không tạo ra ranh giới kiểm soát.
-
-Cần có lựa chọn phù hợp cho người dùng gặp khó khăn với challenge, mất thiết bị cũ hoặc dùng công cụ hỗ trợ tiếp cận. Đường thay thế vẫn phải có ngân sách và quy trình xác minh; không tự động trở thành đường ít bảo vệ hơn.
-
-Thông báo cho người dùng nên nói rõ việc có thể làm tiếp theo. Tránh tiết lộ công thức chấm điểm, ngưỡng nội bộ hoặc chi tiết giúp điều chỉnh hành vi né kiểm soát.
-
-## 10. Giữ cơ chế nhất quán khi nhiều instance cùng xử lý
-
-Một bộ đếm chỉ nằm trong bộ nhớ của từng instance không phản ánh tổng lưu lượng. Nhiều request đồng thời cũng có thể cùng đọc trạng thái “còn một lượt” rồi cùng gửi nếu việc kiểm tra và dành ngân sách không nguyên tử.
-
-Điểm quyết định nên dựa vào cơ chế dùng chung có bảo đảm phù hợp:
+An illustrative message:
 
 ~~~text
-Request A: xin giữ chỗ cho một job gửi tới đích D.
-Request B: đồng thời xin giữ chỗ cho cùng đích D.
+If the information matches an account, recovery instructions
+will be sent according to service policy.
 
-Kho kiểm soát chỉ cấp số chỗ phù hợp với ngân sách.
-Chỉ job có quyền giữ chỗ hợp lệ mới đi tới nhà cung cấp.
+Please check your registered contact channel before trying again.
 ~~~
 
-Đây là mô hình khái niệm. Cách triển khai phụ thuộc kho dữ liệu, kiến trúc queue và yêu cầu sẵn sàng. Cần tính tới việc giữ chỗ hết hạn, job bị hủy, timeout và việc xác nhận kết quả đến trễ.
+Internal execution behavior can differ: if no account exists, nothing is sent; if the dispatch budget is reached, no additional notification is created. The public response does not need to disclose those details.
 
-Kiểm tra ở API gateway hữu ích cho lưu lượng bên ngoài, nhưng tác dụng phụ vẫn cần kiểm soát ở dịch vụ thực thi. Công việc trong queue, endpoint nội bộ hoặc một đường API khác không nên vô tình bỏ qua cùng policy.
+Content, status codes, headers, and latency must be considered together:
 
-Khi thành phần chống lạm dụng bị lỗi, hành vi dự phòng phải được xác định trước. Không mở vô hạn việc gửi SMS hoặc tự bỏ qua giới hạn thử bằng chứng. Có thể tạm giảm năng lực gửi mới, giữ đường đọc trạng thái đã được bảo vệ hoặc ưu tiên giao dịch có bằng chứng hợp lệ theo khả năng của hệ thống.
+- Do not return "account limit reached" only for existing emails.
+- Do not expose remaining per-account send counts on an unauthenticated endpoint.
+- Do not return immediately for non-existing emails while waiting on a provider call for existing ones.
+- When source-based throttling is needed, apply responses under the same rule across tested identifiers rather than letting the account lookup outcome decide whether a limit is revealed.
 
-Tình trạng quá tải không phải lý do để giảm điều kiện xác minh trước khi thay mật khẩu, MFA hay passkey.
+Asynchronous processing and structurally similar response paths help reduce differences. Holding every connection open with an arbitrary long sleep can increase the risk of resource exhaustion, so it should not be treated as a complete timing solution.
 
-## 11. Không biến kiểm soát thành công cụ khóa nạn nhân
+Non-existing identifiers also need to be counted within an appropriate probing budget, without creating unbounded state for arbitrary inputs.
 
-Một yêu cầu khôi phục ban đầu chưa chứng minh ai đang gọi. Vì vậy, việc người ngoài tạo nhiều yêu cầu không nên tự dẫn tới:
+## 8. Reduce amplification in the dispatch channel
 
-- Khóa đăng nhập toàn bộ tài khoản của nạn nhân.
-- Thu hồi mọi session đang hợp lệ.
-- Xóa hoặc thay phương thức xác thực.
-- Hủy mọi giao dịch mà chủ tài khoản đang thực hiện.
-- Tự động nâng hồ sơ lên mức “đã xác minh” chỉ vì có nhiều yêu cầu khẩn cấp.
+In the illustrative design, the dispatch-request step and the actual-sending step are controlled separately:
 
-Giới hạn thử bằng chứng có thể dừng một giao dịch hoặc yêu cầu bằng chứng mới theo policy. Cần phân biệt phản ứng cục bộ đó với việc khóa mọi khả năng truy cập của tài khoản.
+1. Check the request's budget.
+2. Determine whether a side effect is permitted to be created.
+3. Reserve budget or hold a slot for the dispatch job using a consistent mechanism.
+4. Prevent duplicate job creation within the defined scope.
+5. Re-verify validity conditions when the job executes.
+6. Record the outcome without placing secrets into logs.
 
-Sau khi chủ tài khoản được xác minh và hoàn tất khôi phục, các thay đổi session hoặc authenticator được thực hiện theo chính sách của giao dịch. Đó là quyết định có bằng chứng, khác với tác dụng phụ tự động từ một đợt gửi công khai.
+A resend cooldown can reduce the number of notifications a victim receives. However, each rejected request should not automatically extend the wait time indefinitely; otherwise, an outsider can sustain a denial-of-service condition.
 
-Nếu phải dùng hỗ trợ thủ công, nhân viên cần nhìn thấy lịch sử đã tổng hợp và quy trình xác minh rõ ràng. Lượng ticket lớn, lời thúc giục hoặc việc bot đã tạo nhiều dấu vết không được coi là bằng chứng danh tính.
+Do not automatically invalidate all active tokens on every new public recovery request. If a token-replacement policy is used, define who has authority to replace tokens and within which transaction. The goal is to prevent a victim from opening a valid link only to find it just invalidated by another request.
 
-## 12. Quan sát chi phí, hiệu quả và ảnh hưởng người dùng
+Idempotency can prevent a retry from creating two dispatches, but a client-supplied idempotency key is not a license to bypass budgets. Keys must be bound to operation scope and context while maintaining aggregate limits when callers rotate keys continuously.
 
-Số request bị chặn không đủ để đánh giá cơ chế. Chặn nhiều nhưng vẫn gửi hàng nghìn SMS là kết quả khác với giảm được số lần gửi thực tế.
+Provider retries must also be bounded and accounted for in costs. When the delivery result is unclear, do not assume retrying is always free or produces no extra notification.
 
-Các nhóm dữ liệu vận hành có ích:
+For email, do not complete an account change solely because a GET request was opened. Link scanners and preview features can also access URLs. For push notifications, avoid turning context-free confirmations into actions a user easily accepts just to silence alerts.
 
-| Nhóm | Dữ liệu cần hiểu |
+## 9. Progressive friction does not replace evidence
+
+Interaction requirements can be increased when risk is high: delaying new dispatches, requiring completion of an anti-bot challenge, restricting costly dispatch paths, or routing to a managed support workflow.
+
+These measures throttle service usage. They do not replace proof of account ownership.
+
+Someone who passes a CAPTCHA may still be requesting recovery for someone else's account. A client with a "clean" history is also not permitted to register new MFA unless recovery requirements are met.
+
+Anti-bot challenges must be verified server-side with appropriate scope and expiration. Simply hiding a button in the UI or trusting a client-sent `captchaPassed=true` field does not establish a control boundary.
+
+Suitable alternatives are needed for users who struggle with challenges, lost their old device, or use accessibility tools. Alternative paths must still have budgets and verification procedures; they must not automatically become less protected paths.
+
+User-facing messages should clearly state what can be done next. Avoid revealing scoring formulas, internal thresholds, or details that help tune evasion behavior.
+
+## 10. Maintain consistency across multiple processing instances
+
+A counter held solely in each instance's memory does not reflect total traffic. Concurrent requests can also both read "one attempt remaining" and both dispatch if checking and reserving budget are not atomic.
+
+Decision points should rely on a shared mechanism with appropriate guarantees:
+
+~~~text
+Request A: requests to reserve a slot for a dispatch job to destination D.
+Request B: concurrently requests to reserve a slot for the same destination D.
+
+The control store grants only the number of slots allowed by the budget.
+Only jobs with a valid reservation proceed to the provider.
+~~~
+
+This is a conceptual model. Implementation depends on the data store, queue architecture, and availability requirements. Reservation expiration, job cancellation, timeouts, and late delivery confirmations must all be accounted for.
+
+API gateway checks are useful for external traffic, but side effects still require controls at the executing service. Queued jobs, internal endpoints, or alternative API paths must not inadvertently bypass the same policy.
+
+When the anti-abuse component fails, fallback behavior must be defined in advance. Do not open unlimited SMS sending or automatically bypass evidence-attempt limits. The system can temporarily reduce new dispatch capacity, preserve protected status-reading paths, or prioritize transactions with valid evidence within system capacity.
+
+Overload is not a reason to weaken verification requirements before changing a password, MFA, or passkey.
+
+## 11. Do not turn controls into a tool to lock out the victim
+
+An initial recovery request does not prove who is calling. Therefore, an outsider generating many requests should not automatically lead to:
+
+- Locking login for the victim's entire account.
+- Revoking all valid active sessions.
+- Deleting or replacing authentication methods.
+- Canceling all transactions the account owner is currently performing.
+- Automatically elevating a case to "verified" simply because there are many urgent requests.
+
+Evidence-attempt limits can stop a transaction or require new evidence per policy. That local reaction must be distinguished from locking all access capabilities on the account.
+
+Once the account owner is verified and completes recovery, session or authenticator changes are applied according to the transaction's policy. That is an evidence-backed decision, unlike automatic side effects from a public request flood.
+
+If manual support is needed, staff must see an aggregated history and a clear verification procedure. High ticket volume, urgency claims, or numerous bot-generated traces must not be treated as proof of identity.
+
+## 12. Observe cost, effectiveness, and user impact
+
+Blocked request counts alone are not enough to evaluate a mechanism. Blocking many requests while still sending thousands of SMS messages is a very different result from reducing actual dispatches.
+
+Useful operational data groups:
+
+| Group | Data to understand |
 | --- | --- |
-| Tác dụng phụ | Số job được tạo, số lần gửi thực tế, retry và chi phí tương ứng |
-| Hành vi | Số định danh trên một nguồn, số nguồn nhắm cùng đích, tỷ lệ thử sai |
-| Năng lực | Độ dài queue, độ trễ, số job bị gộp hoặc bỏ qua, tải kho kiểm soát |
-| Trải nghiệm | Tỷ lệ người hợp lệ hoàn tất, số lần resend và nhu cầu hỗ trợ |
-| Chính sách | Loại quyết định, phiên bản policy và nguyên nhân được phân loại |
+| Side effects | Jobs created, actual dispatches, retries, and corresponding costs |
+| Behavior | Identifiers per source, sources targeting the same destination, failure rates |
+| Capacity | Queue depth, latency, coalesced or suppressed jobs, control-store load |
+| Experience | Legitimate user completion rate, resend count, and support demand |
+| Policy | Decision types, policy versions, and categorized reasons |
 
-Tránh dùng email, số điện thoại hoặc token làm nhãn metric có số lượng giá trị không giới hạn. Token, OTP, mã dự phòng và URL chứa bí mật không được đưa vào log phân tích.
+Avoid using emails, phone numbers, or tokens as high-cardinality metric labels. Tokens, OTPs, backup codes, and URLs containing secrets must not be written to analytics logs.
 
-Chỉ số theo nguồn hoặc theo đích cần giới hạn truy cập và thời gian lưu thích hợp. Khi dùng tín hiệu mạng hoặc thiết bị, cần xem cả ảnh hưởng tới người dùng chung mạng và người vừa mất thiết bị; đây chính là nhóm có thể thiếu lịch sử tin cậy.
+Per-source or per-destination metrics need appropriate access controls and retention windows. When using network or device signals, also evaluate the impact on users sharing networks and users who just lost a device—precisely the group likely to lack trusted history.
 
-Cảnh báo chi phí nên gắn với hành động vận hành cụ thể, chẳng hạn hạn chế một kênh đang bị lạm dụng hoặc điều chỉnh năng lực queue. Không tự biến mọi cảnh báo thành khóa tài khoản.
+Cost alerts should tie to concrete operational actions, such as throttling an abused channel or adjusting queue capacity. Do not automatically turn every alert into an account lockout.
 
-## 13. Ví dụ: nhiều nguồn cùng làm ngập một hộp thư
+## 13. Example: multiple sources flooding a single inbox
 
-Hà mất điện thoại chứa MFA và bắt đầu khôi phục. Cùng lúc, một đợt tự động hóa gửi hàng trăm yêu cầu cho email của Hà từ nhiều nguồn mạng.
+Ha loses her MFA phone and begins recovery. At the same time, an automated wave sends hundreds of requests for Ha's email from multiple network sources.
 
-Nếu chỉ giới hạn theo IP, mỗi nguồn có thể ở dưới ngưỡng nhưng tổng số email vẫn lớn. Nếu mỗi lần gửi làm mất hiệu lực token trước, Hà còn có thể không dùng được hướng dẫn vừa nhận.
+If limits are only per IP, each source may stay below the threshold while the total email count remains large. If each dispatch invalidates previous tokens, Ha might not even be able to use the instructions she just received.
 
-Trong thiết kế của bài này, ngân sách theo nguồn chặn một phần lưu lượng, ngân sách theo đích hạn chế tác dụng phụ và cơ chế chống trùng giữ queue không phình theo mọi request. Phản hồi công khai vẫn không tiết lộ trạng thái tài khoản. Những yêu cầu mới không tự thu hồi session hoặc hủy bằng chứng hợp lệ mà Hà đang sử dụng.
+In this design, source budgets block part of the traffic, destination budgets cap side effects, and deduplication keeps the queue from growing with every request. Public responses still do not disclose account status. New requests do not automatically revoke sessions or cancel valid evidence Ha is using.
 
-Khi Hà mở liên kết và thực hiện bước xác minh, dịch vụ áp dụng ngân sách thử riêng cùng điều kiện khôi phục của tài khoản. Việc vượt qua kiểm soát chống bot không tự cho phép thay MFA; bằng chứng vẫn phải được xác nhận đầy đủ.
+When Ha opens the link and performs the verification step, the service applies a separate attempt budget along with the account's recovery requirements. Passing anti-bot controls does not automatically allow changing MFA; evidence still has to be fully verified.
 
-Nếu lượng gửi vượt năng lực chung, hệ thống điều tiết kênh gửi và bảo vệ các giao dịch có quyền tiếp tục theo chính sách. Dữ liệu vận hành giúp phân biệt yêu cầu bị chặn, thông báo thực sự được gửi và người dùng đã hoàn tất.
+If sending volume exceeds overall capacity, the system throttles the dispatch channel and protects transactions authorized to proceed under policy. Operational telemetry distinguishes blocked requests, actual notifications sent, and completed user recoveries.
 
-Thiết kế này coi lạm dụng tự động là bài toán xuyên suốt luồng khôi phục: kiểm soát điểm vào, chi phí, tác dụng phụ và quyền thay đổi tài khoản phải phối hợp, trong khi đường đi của chủ tài khoản vẫn được bảo vệ.
+This design treats automated abuse as a cross-cutting problem across the recovery flow: entry points, costs, side effects, and account-change authority must work together while keeping the account owner's path protected.

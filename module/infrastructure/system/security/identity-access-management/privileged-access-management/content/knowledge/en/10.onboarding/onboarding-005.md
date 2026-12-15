@@ -1,162 +1,162 @@
-# Onboard cloud account
+# Onboarding a Cloud Account
 
-**Onboard cloud account vào Privileged Access Management (PAM)** là đưa một phạm vi cloud cùng các danh tính và đường truy cập đặc quyền liên quan vào cơ chế quản lý có chủ sở hữu, chính sách và bằng chứng. Kết quả cần đạt là kiểm soát được ai hoặc workload nào được thực hiện hành động gì, trên tài nguyên nào, trong bao lâu, và quyền đó được thu hồi như thế nào.
+**Onboarding a cloud account into Privileged Access Management (PAM)** means bringing a cloud scope together with its associated identities and privileged access paths into a management mechanism with ownership, policies, and evidence. The desired outcome is controlling which user or workload can perform which actions, on which resources, for how long, and how those privileges are revoked.
 
-Bài học thuộc chương **Onboarding**, trong phạm vi bảo vệ tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Quy trình kết hợp kiểm kê quyền, least privilege, truy cập đúng lúc (JIT), giới hạn hành động (JEA theo cơ chế phù hợp), vault, quản lý vòng đời credential, giám sát phiên và audit phục vụ điều tra, kiểm toán.
+This lesson belongs to the **Onboarding** chapter, within the scope of protecting administrative accounts, service accounts, and sensitive infrastructure. The workflow combines privilege inventory, least privilege, just-in-time (JIT) access, action restriction (JEA via appropriate mechanisms), vaulting, credential lifecycle management, session monitoring, and auditing for investigation and compliance.
 
-Một bản ghi cloud account trong giao diện PAM chưa chứng minh rằng mọi đường quản trị đã được kiểm soát. Onboarding cần bao gồm kết nối kỹ thuật, thiết kế quyền, chuyển đổi cách truy cập, kiểm chứng thu hồi và bàn giao vận hành.
+A cloud account record in the PAM interface does not prove that all management paths are controlled. Onboarding must include technical connectivity, privilege design, access path migration, revocation verification, and operational handover.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt phạm vi tài nguyên cloud với danh tính dùng để quản trị phạm vi đó.
-- Chuẩn bị kết nối PAM–cloud có ranh giới tin cậy và quyền tối thiểu.
-- Thiết kế luồng truy cập cho quản trị viên và workload, cùng cơ chế JIT và thu hồi.
-- Xác định bằng chứng cần thu thập và các kiểm tra phải đạt trước khi chuyển sang vận hành.
+- Distinguish cloud resource scopes from the identities used to administer those scopes.
+- Prepare PAM–cloud connectivity with clear trust boundaries and minimum privileges.
+- Design access flows for administrators and workloads, along with JIT and revocation mechanisms.
+- Identify evidence to collect and checks that must pass before transitioning to operations.
 
-## 1. Cloud account là phạm vi nào?
+## 1. Which Scope Is a "Cloud Account"?
 
-Từ “account” có thể chỉ nhiều đối tượng khác nhau:
+The term "account" can refer to several different objects:
 
-| Đối tượng | Ý nghĩa trong onboarding |
+| Object | Meaning in Onboarding |
 |---|---|
-| Phạm vi quản trị tài nguyên | Một account, subscription, project hoặc đơn vị tương đương của nền tảng cloud |
-| Tenant hoặc tổ chức danh tính | Nơi quản lý danh tính, quan hệ federation hoặc các chính sách cấp trên |
-| Người dùng quản trị | Danh tính cá nhân truy cập console, CLI hoặc API |
-| Danh tính workload | Danh tính mà ứng dụng, pipeline hoặc tác vụ tự động dùng để truy cập tài nguyên |
-| Role và binding quyền | Định nghĩa hành động và cách danh tính được cấp quyền trên phạm vi tài nguyên |
-| Credential | Password, access key, secret, chứng thư hoặc token dùng trong xác thực |
+| Resource management scope | An account, subscription, project, or equivalent cloud platform unit |
+| Identity tenant or organization | Where identities, federation relationships, or higher-level policies are managed |
+| Administrative user | Personal identity accessing the console, CLI, or API |
+| Workload identity | Identity used by an application, pipeline, or automated task to access resources |
+| Roles and privilege bindings | Definitions of actions and how identities are granted privileges on a resource scope |
+| Credential | Password, access key, secret, certificate, or token used in authentication |
 
-Onboard một phạm vi tài nguyên không đồng nghĩa đưa một mật khẩu quản trị vào vault. Với cloud, nhiều luồng truy cập dựa trên federation, role và token có thời hạn; credential cố định có thể không cần xuất hiện trong luồng người dùng thông thường.
+Onboarding a resource scope is not synonymous with putting an administrative password into the vault. In cloud environments, many access flows rely on federation, roles, and time-bound tokens; static credentials may not need to appear in normal human user flows.
 
-Cần tách hai lớp:
+Two layers must be separated:
 
-1. **Đăng ký phạm vi cloud:** PAM biết quản lý tài nguyên nào, theo chính sách nào, qua connector nào.
-2. **Đưa danh tính và quyền vào quản lý:** xác định người dùng, workload, role, credential và các đường cấp quyền liên quan.
+1. **Registering the cloud scope:** PAM knows which resources to manage, under which policies, and via which connectors.
+2. **Bringing identities and privileges under management:** identifying users, workloads, roles, credentials, and associated authorization paths.
 
-Một phạm vi đã được đăng ký nhưng vẫn có access key quản trị không được kiểm kê là một phạm vi chưa hoàn tất kiểm soát truy cập đặc quyền.
+A registered scope that still has uninventoried administrative access keys is a scope where privileged access control is incomplete.
 
-## 2. Xác định kết quả cần đạt trước khi kết nối
+## 2. Defining Desired Outcomes Before Connecting
 
-Một hồ sơ onboarding cần trả lời ít nhất các câu hỏi sau:
+An onboarding profile must answer at least the following questions:
 
-- Phạm vi cloud chính xác là gì và thuộc tổ chức nào?
-- Ai sở hữu nghiệp vụ, ai vận hành kỹ thuật, ai phê duyệt truy cập và ai xử lý sự cố?
-- Những hành động nào cần quyền đặc biệt, ai thực sự cần thực hiện chúng?
-- Người quản trị dùng console, CLI, API hay phiên vào máy ảo?
-- Workload nào đang dùng credential hoặc quyền có thể bị ảnh hưởng khi chuyển đổi?
-- Những quyền, token hoặc phiên nào cần có thời hạn và cách kiểm chứng thu hồi là gì?
-- Dữ liệu audit nằm ở đâu, ai có thể đọc và ai có thể thay đổi cấu hình ghi log?
-- Nếu PAM hoặc IdP không hoạt động, đường phục hồi nào còn sử dụng được?
+- What is the exact cloud scope and which organization does it belong to?
+- Who holds business ownership, who operates it technically, who approves access, and who handles incidents?
+- Which actions require special privileges, and who truly needs to perform them?
+- Do administrators use the console, CLI, API, or sessions into virtual machines?
+- Which workloads are using credentials or privileges that could be affected during transition?
+- Which privileges, tokens, or sessions must be time-bound, and how is revocation verified?
+- Where does audit data reside, who can read it, and who can alter logging configurations?
+- If PAM or the IdP is down, which recovery path remains usable?
 
-### Ví dụ phạm vi rõ ràng
+### Example of a Clear Scope
 
 ```text
-Phạm vi: một đơn vị tài nguyên cloud cho hệ thống thanh toán production
-Định danh: ID do nền tảng cloud cấp, được xác minh trực tiếp
-Chủ sở hữu: nhóm Payment Platform
-Người dùng: nhóm vận hành production, truy cập theo ca bảo trì
-Workload: pipeline triển khai và dịch vụ sao lưu
-Hành động nhạy cảm: sửa IAM, thay đổi mạng, đọc secret, quản lý khóa
-Mục tiêu: giảm quyền thường trực, cấp quyền có thời hạn, giữ đủ audit
+Scope: one cloud resource unit for the production payment system
+Identifier: cloud-platform-assigned ID, directly verified
+Owner: Payment Platform team
+Users: production operations team, accessing per maintenance shift
+Workloads: deployment pipeline and backup service
+Sensitive actions: modifying IAM, changing networking, reading secrets, managing keys
+Goal: reduce standing privileges, grant time-bound access, retain sufficient audit
 ```
 
-Tên hiển thị như `payment-prod` chỉ hỗ trợ con người nhận biết. Nó không thay thế định danh kỹ thuật; cùng một tên có thể xuất hiện trong những tenant hoặc tổ chức khác nhau.
+A display name like `payment-prod` only helps humans recognize it. It does not replace technical identifiers; the same name can appear in different tenants or organizations.
 
-## 3. Kiểm kê trước khi thay đổi quyền
+## 3. Inventorying Before Changing Privileges
 
-### 3.1 Kiểm kê phạm vi tài nguyên
+### 3.1 Inventorying the Resource Scope
 
-Thu thập định danh phạm vi, quan hệ với tổ chức hoặc tenant cấp trên, môi trường, nhóm tài nguyên nhạy cảm và các vùng triển khai liên quan. Phân biệt tài nguyên thuộc phạm vi hiện tại với tài nguyên được truy cập qua quan hệ liên phạm vi.
+Collect the scope identifier, relationship to parent organization or tenant, environment, sensitive resource groups, and relevant deployment regions. Distinguish resources belonging to the current scope from resources accessed via cross-scope relationships.
 
-Kiểm kê phải xét cả tài nguyên khu vực và tài nguyên toàn cục theo mô hình của nền tảng. Chỉ liệt kê tài nguyên ở một vùng mặc định có thể bỏ sót đối tượng cần bảo vệ.
+The inventory must consider both regional and global resources according to the platform's model. Listing resources in only one default region may miss objects needing protection.
 
-### 3.2 Kiểm kê danh tính và quyền hiệu lực
+### 3.2 Inventorying Identities and Effective Privileges
 
-Cần tìm các danh tính cá nhân, tài khoản dùng chung, service identity, role, nhóm, quan hệ federation, credential dài hạn và đường cấp quyền chéo giữa các phạm vi.
+Find personal identities, shared accounts, service identities, roles, groups, federation relationships, long-lived credentials, and cross-scope privilege delegation paths.
 
-Quyền hiệu lực không chỉ đến từ một role trực tiếp. Nó có thể chịu ảnh hưởng của nhóm, quyền kế thừa, chính sách tài nguyên, điều kiện, giới hạn cấp trên hoặc quy tắc từ chối. Vì vậy, đọc một tên role chứa chữ “read” chưa đủ để kết luận mọi khả năng đều chỉ đọc.
+Effective privileges do not come solely from a direct role. They can be influenced by groups, inherited permissions, resource policies, conditions, higher-level boundaries, or deny rules. Therefore, reading a role name containing "read" is insufficient to conclude all capabilities are read-only.
 
-Đặc biệt kiểm tra khả năng gián tiếp nâng quyền:
+Specifically inspect indirect privilege-escalation capabilities:
 
-- Sửa chính sách, trust hoặc membership để tự cấp thêm quyền.
-- Gán một role đặc quyền cho workload do người dùng kiểm soát.
-- Tạo credential mới hoặc thay phương thức xác thực của danh tính khác.
-- Sửa mã chạy của một dịch vụ đang có quyền cao.
-- Tắt audit, sửa nơi nhận log hoặc quản lý khóa bảo vệ bằng chứng.
+- Modifying policies, trust, or membership to grant oneself additional privileges.
+- Assigning a privileged role to a workload controlled by the user.
+- Creating new credentials or changing the authentication method of another identity.
+- Modifying the running code of a service that holds high privileges.
+- Disabling auditing, changing log destinations, or managing keys that protect evidence.
 
-### 3.3 Kiểm kê phụ thuộc của credential
+### 3.3 Inventorying Credential Dependencies
 
-Với mỗi secret hoặc access key dài hạn, ghi nhận chủ sở hữu, bên sử dụng, nơi lưu, lần kiểm tra gần nhất, cơ chế cập nhật và phương án thu hồi. Không sao chép giá trị secret vào bảng kiểm kê, ticket hoặc hồ sơ onboarding.
+For each long-lived secret or access key, record the owner, consumers, storage locations, last verification date, update mechanism, and revocation plan. Do not copy secret values into inventory spreadsheets, tickets, or onboarding records.
 
-Một credential nhìn có vẻ không còn được dùng có thể vẫn nằm trong tác vụ định kỳ ít chạy. Cần phối hợp với chủ dịch vụ và bằng chứng sử dụng trước khi vô hiệu hóa.
+A credential that appears unused may still reside in an infrequently run scheduled job. Coordinate with service owners and usage evidence before disabling it.
 
-## 4. Kiến trúc kết nối và ranh giới tin cậy
+## 4. Connection Architecture and Trust Boundaries
 
 ```mermaid
 flowchart LR
-    U[Người quản trị] --> I[IdP và MFA]
-    I --> P[Chính sách và phê duyệt PAM]
-    P --> B[Bộ cấp quyền hoặc broker]
-    B --> C[Danh tính hoặc role cloud có phạm vi]
-    C --> T[Cloud API và tài nguyên]
-    W[Workload] --> F[Federation hoặc cơ chế cấp credential]
+    U[Administrator] --> I[IdP and MFA]
+    I --> P[PAM Policies and Approvals]
+    P --> B[Provisioning Engine or Broker]
+    B --> C[Scoped Cloud Identity or Role]
+    C --> T[Cloud APIs and Resources]
+    W[Workload] --> F[Federation or Credential Issuance Mechanism]
     F --> C
-    V[Vault nếu cần secret] --> B
-    P --> A[Audit PAM]
-    T --> L[Audit cloud]
-    A --> E[Giám sát và lưu bằng chứng]
+    V[Vault if Secrets Needed] --> B
+    P --> A[PAM Audit]
+    T --> L[Cloud Audit]
+    A --> E[Monitoring and Evidence Retention]
     L --> E
 ```
 
-Sơ đồ là mô hình logic. Một giải pháp có thể thực hiện các vai trò này bằng connector, broker, agent hoặc tích hợp khác. Không phải mọi sản phẩm PAM đều hỗ trợ mọi dạng danh tính cloud.
+The diagram is a logical model. A solution may implement these roles using connectors, brokers, agents, or other integrations. Not every PAM product supports every cloud identity type.
 
-Có ba câu hỏi về trust cần được trả lời độc lập:
+There are three trust questions that must be answered independently:
 
-1. **Cloud tin danh tính kết nối nào?** Xác định issuer, principal và điều kiện xác thực tương ứng với cơ chế được dùng.
-2. **Danh tính đó được làm gì?** Quy định hành động, tài nguyên, điều kiện và giới hạn kế thừa.
-3. **PAM cho ai sử dụng khả năng đó?** Ánh xạ người dùng hoặc workload vào đúng role và phạm vi được duyệt.
+1. **Which connecting identity does the cloud trust?** Identify the issuer, principal, and authentication conditions corresponding to the mechanism used.
+2. **What is that identity allowed to do?** Specify actions, resources, conditions, and inheritance boundaries.
+3. **Whom does PAM allow to use that capability?** Map users or workloads to the exact approved role and scope.
 
-Một kết nối xác thực thành công không chứng minh ba lớp trên đều đúng. Connector có thể kết nối được nhưng vào nhầm tenant, hoặc được cấp nhiều quyền hơn mục tiêu onboarding.
+A successfully authenticated connection does not prove all three layers above are right. The connector might connect successfully yet enter the wrong tenant, or be granted broader privileges than the onboarding goal.
 
-## 5. Tạo danh tính tích hợp PAM với least privilege
+## 5. Creating PAM Integration Identities with Least Privilege
 
-### 5.1 Phân tách nhiệm vụ tích hợp
+### 5.1 Separating Integration Duties
 
-Tùy nền tảng và khả năng của giải pháp, có thể tách các nhóm quyền:
+Depending on the platform and solution capabilities, permission groups can be separated:
 
-| Nhiệm vụ | Khả năng cần thiết | Ranh giới cần giữ |
+| Duty | Required Capabilities | Boundaries to Maintain |
 |---|---|---|
-| Discovery | Đọc danh tính, role, metadata và tài nguyên trong phạm vi đã chọn | Không mặc nhiên được tạo quyền hoặc đọc mọi secret |
-| Cấp quyền JIT | Tạo hoặc điều chỉnh binding, lease hay quyền tạm được cho phép | Chỉ dùng các role, đối tượng nhận và tài nguyên nằm trong chính sách |
-| Kết nối hoặc broker | Nhận danh tính phiên hoặc sử dụng role đích | Không tự sửa trust để mở rộng quyền |
-| Quản lý credential | Tạo, cập nhật, thu hồi credential thuộc tập được quản lý | Không có quyền quản lý toàn bộ danh tính của tổ chức nếu không cần |
-| Audit | Đọc các sự kiện cần cho đối soát và điều tra | Tách khỏi khả năng xóa hoặc tắt log khi có thể |
+| Discovery | Read identities, roles, metadata, and resources within selected scope | Must not automatically create privileges or read all secrets |
+| JIT provisioning | Create or adjust permitted bindings, leases, or temporary privileges | Only use roles, recipients, and resources listed in policy |
+| Connection or broker | Assume session identity or use target role | Must not modify trust itself to expand privileges |
+| Credential management | Create, update, revoke credentials within managed set | Must not hold org-wide identity management rights if unneeded |
+| Audit | Read events required for reconciliation and investigation | Separated from ability to delete or disable logs where possible |
 
-Không phải cloud nào cũng cho phép diễn đạt đầy đủ mọi giới hạn ở mức IAM. Nếu không thể giới hạn một thao tác như mong muốn, cần ghi nhận khoảng trống và thiết kế cơ chế bù phù hợp, thay vì tuyên bố connector đã có quyền tối thiểu.
+Not every cloud allows expressing every restriction fully at the IAM level. If an operation cannot be restricted as desired, document the gap and design appropriate compensating controls rather than declaring the connector has minimum privileges.
 
-### 5.2 Ưu tiên cơ chế có thời hạn và ràng buộc danh tính
+### 5.2 Preferring Time-Bound Mechanisms and Identity Binding
 
-Khi nền tảng và giải pháp hỗ trợ, federation hoặc danh tính workload với token có thời hạn có thể giảm nhu cầu giữ credential dài hạn. Trust phải ràng buộc đúng bên phát hành, đối tượng nhận, subject và phạm vi sử dụng theo cơ chế thực tế.
+When the platform and solution support it, federation or workload identities with time-bound tokens can reduce the need to keep long-lived credentials. Trust must bind the exact issuer, audience, subject, and usage scope according to the actual mechanism.
 
-Không nên tin mọi danh tính từ một nguồn chỉ vì nguồn đó là hợp lệ. Một pipeline thử nghiệm và một pipeline triển khai production có thể dùng cùng hệ thống phát token nhưng cần quyền khác nhau.
+Do not trust every identity from a source merely because that source is valid. A test pipeline and a production deployment pipeline may use the same token-issuing system yet require different privileges.
 
-Với tích hợp từ dịch vụ quản lý nhiều khách hàng hoặc nhiều tenant, cần ràng buộc đúng phạm vi của tổ chức để giảm rủi ro dịch vụ bị sử dụng thay mặt một bên khác ngoài ý muốn. Các điều kiện hỗ trợ chống nhầm bên ủy quyền phải đi cùng kiểm tra trust và phân quyền; một mã tham chiếu riêng lẻ không thay thế được các lớp này.
+For integrations from multi-customer or multi-tenant managed services, bind the exact organization scope to reduce the risk of the service being used on behalf of an unintended party. Conditions supporting confused-deputy prevention must accompany trust and authorization checks; a single reference ID alone does not replace these layers.
 
-### 5.3 Khi phải dùng secret dài hạn
+### 5.3 When Long-Lived Secrets Must Be Used
 
-Nếu tích hợp yêu cầu client secret hoặc access key:
+If the integration requires a client secret or access key:
 
-- Lưu trong kho được bảo vệ, gán chủ sở hữu và hạn chế bên được sử dụng.
-- Chỉ đưa vào connector bằng cơ chế tiếp nhận secret phù hợp; không đặt trong manifest hoặc log.
-- Xác định thời hạn, luân chuyển, cập nhật bên dùng và cách phát hiện lỗi xác thực sau đổi.
-- Kiểm thử thu hồi credential cũ và xử lý công việc đang sử dụng nó.
-- Bảo vệ cả danh tính có quyền tạo lại credential, vì đó cũng là một đường duy trì truy cập.
+- Store it in a protected repository, assign an owner, and restrict consumers.
+- Pass it into the connector only via an appropriate secret ingestion mechanism; do not place it in manifests or logs.
+- Define lifetime, rotation, consumer updates, and how to detect authentication failures after rotation.
+- Test revoking old credentials and handling work currently using them.
+- Protect identities permitted to regenerate credentials as well, because that is also a path to maintain access.
 
-Không dùng danh tính cao nhất của phạm vi cloud như credential tích hợp thường ngày chỉ để tránh thiết kế quyền. Danh tính khẩn cấp hoặc quyền quản trị tối cao cần một quy trình riêng.
+Do not use the highest-privilege identity of the cloud scope as a routine integration credential just to avoid designing permissions. Emergency identities or supreme administrative privileges require a separate workflow.
 
-## 6. Hồ sơ onboarding tham chiếu
+## 6. Reference Onboarding Profile
 
-Ví dụ sau chỉ mô tả dữ liệu cần có, không phải cấu hình của một sản phẩm hoặc chính sách cloud có thể triển khai trực tiếp:
+The following example only describes required data, not a product configuration or directly deployable cloud policy:
 
 ```yaml
 cloud_onboarding:
@@ -190,240 +190,240 @@ cloud_onboarding:
     break_glass_procedure_reference: emergency-cloud-payments
 ```
 
-Không có secret trong ví dụ. Các tham chiếu role và procedure phải trỏ tới đối tượng đã được tạo, kiểm soát và xác minh. Tên role không chứng minh nội dung quyền; cần kiểm tra định nghĩa và quyền hiệu lực.
+There are no secrets in the example. Role and procedure references must point to objects that have been created, controlled, and verified. Role names do not prove privilege content; inspect definitions and effective privileges.
 
-Một môi trường không có tenant riêng hoặc có mô hình tổ chức khác sẽ cần điều chỉnh hồ sơ cho đúng thực tế. Không ép mọi cloud vào một cấu trúc IAM giống nhau.
+An environment without a separate tenant or with a different organizational model will require adjusting the profile to match reality. Do not force every cloud into an identical IAM structure.
 
-## 7. Quy trình onboarding theo từng giai đoạn
+## 7. Phased Onboarding Workflow
 
-### Bước 1: Chốt phạm vi, người chịu trách nhiệm và kế hoạch chuyển đổi
+### Step 1: Finalize Scope, Accountability, and Transition Plan
 
-Chủ tài nguyên xác nhận phạm vi được quản lý, mức nhạy cảm, danh tính liên quan, cửa sổ thay đổi và người xử lý khi lỗi. Xác định ngay tiêu chí hoàn tất và điều kiện phải dừng hoặc hoàn tác.
+The resource owner confirms the managed scope, sensitivity level, related identities, change window, and failure handlers. Immediately define completion criteria and stop or rollback conditions.
 
-Không mở rộng từ một phạm vi thử nghiệm sang toàn bộ tổ chức chỉ vì connector có thể discovery được các phạm vi khác.
+Do not expand from a pilot scope to the entire organization merely because the connector can discover other scopes.
 
-### Bước 2: Chuẩn bị điều kiện nền tảng
+### Step 2: Prepare Platform Prerequisites
 
-Kiểm tra kết nối mạng và endpoint được phép, phân giải tên, xác minh chứng thư, khả năng xác thực, cấu hình thời gian và nơi nhận audit. Với một tích hợp federation, kiểm tra các thông tin trust và thời hạn tương ứng.
+Check network connectivity and permitted endpoints, name resolution, certificate verification, authentication capability, time configuration, and audit destinations. For a federation integration, check corresponding trust details and lifetimes.
 
-Những hạn chế cấp tổ chức hoặc chính sách từ chối có thể làm một thao tác không thực hiện được dù role ở phạm vi con có quyền. Cần nhận diện nguyên nhân thật trước khi tăng quyền cho connector.
+Organization-level restrictions or deny policies can prevent an operation even if a child-scope role has permission. Identify the true cause before increasing connector privileges.
 
-### Bước 3: Kết nối bằng phạm vi quyền nhỏ nhất đã xác định
+### Step 3: Connect with the Minimum Defined Privilege Scope
 
-Tạo hoặc sử dụng danh tính tích hợp theo thiết kế, cấu hình vào PAM và xác minh định danh phạm vi cloud mà kết nối thực sự nhìn thấy. Nếu bắt đầu bằng chế độ discovery, giữ nguyên ranh giới đọc cho tới khi chuyển giai đoạn có kiểm soát.
+Create or use the designed integration identity, configure it in PAM, and verify the cloud scope ID the connection actually sees. If starting in discovery mode, maintain read boundaries until transitioning under controlled phases.
 
-Lưu bằng chứng về danh tính tích hợp, quyền được gán, trust và thời điểm cấu hình. Bằng chứng không chứa giá trị credential.
+Retain evidence of the integration identity, assigned privileges, trust, and configuration timestamp. Evidence must contain no credential values.
 
-### Bước 4: Discovery và đối chiếu kiểm kê
+### Step 4: Discovery and Inventory Reconciliation
 
-Đối chiếu kết quả connector với hồ sơ tài nguyên, danh tính và quyền đã chuẩn bị. Những đối tượng không đọc được, vùng chưa quét hoặc tài khoản không có chủ sở hữu phải được ghi nhận rõ.
+Reconcile connector results against the prepared resource, identity, and privilege profile. Unreadable objects, unscanned regions, or ownerless accounts must be clearly documented.
 
-Discovery không có lỗi kỹ thuật vẫn có thể chưa đầy đủ nếu connector thiếu quyền nhìn thấy một loại tài nguyên. Phải biết phạm vi mà kết quả có thể đại diện.
+Discovery without technical errors can still be incomplete if the connector lacks permission to see a resource type. Know the scope that results can actually represent.
 
-### Bước 5: Thiết kế role truy cập và cơ chế cấp quyền
+### Step 5: Design Access Roles and Provisioning Mechanisms
 
-Ánh xạ công việc thực tế vào role có phạm vi: chẳng hạn vận hành một dịch vụ, quản lý một nhóm máy hoặc điều tra một tập log. Xét cả hành động có thể gián tiếp nâng quyền, không chỉ các thao tác nghiệp vụ bề ngoài.
+Map real tasks into scoped roles: such as operating a service, managing a host group, or investigating a log set. Consider actions that could indirectly elevate privileges, not just surface-level business operations.
 
-Với JIT, xác định cấp quyền bằng cách nào, thời điểm bắt đầu, thời điểm kết thúc, ai thu hồi và ai kiểm tra thu hồi. Một role định nghĩa sẵn có thể tồn tại lâu dài trong khi binding cho người dùng có thời hạn; không bắt buộc mọi triển khai đều tạo role mới cho từng yêu cầu.
+For JIT, specify how privileges are granted, start time, end time, who revokes, and who verifies revocation. A predefined role may persist long-term while user bindings are time-bound; not every deployment is required to create a new role per request.
 
-### Bước 6: Kết nối audit và kiểm chứng liên kết danh tính
+### Step 6: Connect Auditing and Verify Identity Correlation
 
-Bảo đảm có thể liên kết người yêu cầu ở PAM với danh tính hoặc role được cloud ghi nhận. Kiểm tra cả hành động cấu hình trust, cấp quyền và truy cập tài nguyên cần giám sát.
+Ensure the requester in PAM can be linked to the identity or role recorded by the cloud. Verify configuration of trust changes, privilege grants, and access to monitored resources.
 
-Nếu giải pháp không truyền được mã liên kết trực tiếp vào ngữ cảnh phiên cloud, phải có cơ chế ánh xạ khác đủ tin cậy. Chỉ dùng gần đúng theo thời gian có thể không phân biệt được các phiên đồng thời của một tài khoản chung.
+If the solution cannot pass correlation IDs directly into the cloud session context, another sufficiently reliable mapping mechanism is needed. Approximating by timestamp alone may fail to distinguish concurrent sessions of a shared account.
 
-### Bước 7: Thử nghiệm với nhóm nhỏ
+### Step 7: Pilot with a Small Group
 
-Chọn một công việc có phạm vi rõ và một nhóm người dùng hoặc workload đại diện. Kiểm tra cả thao tác được phép và bị cấm, thời hạn truy cập, thu hồi, kết nối lại và tình huống phụ thuộc lỗi.
+Pick a clearly scoped task and a representative group of users or workloads. Test both allowed and prohibited operations, access duration, revocation, reconnection, and dependency failure scenarios.
 
-Không dùng việc “đăng nhập được console” làm toàn bộ tiêu chí đạt. Người dùng có thể vào được nhưng quyền quá rộng, không có audit hoặc vẫn giữ token sử dụng được lâu hơn thiết kế.
+Do not use "able to log in to console" as the entire pass criterion. Users may get in while having overly broad privileges, lacking audits, or retaining tokens usable longer than designed.
 
-### Bước 8: Chuyển đổi, giảm quyền cũ và bàn giao
+### Step 8: Cutover, Reduce Legacy Privileges, and Handover
 
-Khi đường truy cập mới và phương án khôi phục đã được chứng minh, giảm hoặc loại bỏ quyền thường trực, credential cũ và đường truy cập không còn cần thiết theo kế hoạch. Ghi nhận ngoại lệ còn tồn tại, chủ sở hữu và thời hạn xử lý.
+Once new access paths and recovery options are proven, reduce or remove old standing privileges, redundant credentials, and unneeded access paths per plan. Document remaining exceptions, owners, and resolution deadlines.
 
-Bàn giao cho vận hành với hồ sơ quyền, runbook sự cố, giám sát, lịch rà soát và trách nhiệm xử lý công việc thu hồi thất bại. Trạng thái kỹ thuật “đã kết nối” nên được phân biệt với việc hoàn tất toàn bộ chuyển đổi.
+Hand over to operations with privilege profiles, incident runbooks, monitoring, review schedules, and responsibility for handling failed revocation jobs. Technical "connected" status should be distinguished from completing the entire transition.
 
-## 8. Luồng người dùng: console, CLI, API và máy ảo
+## 8. User Flows: Console, CLI, API, and Virtual Machines
 
-### 8.1 Console và CLI/API
+### 8.1 Console and CLI/API
 
-Người dùng bắt đầu bằng danh tính cá nhân qua IdP và cơ chế MFA theo chính sách. Sau khi yêu cầu được duyệt, broker hoặc cơ chế JIT cung cấp khả năng sử dụng role trong phạm vi và thời gian cho phép.
+Users start with their personal identity via IdP and policy-mandated MFA. After request approval, the broker or JIT mechanism provides the ability to use a role within permitted scope and duration.
 
-Cần xác định rõ:
+Clearly determine:
 
-- Console và CLI có dùng cùng cơ chế cấp quyền không.
-- Người dùng có thể tự tạo access key, token khác hoặc quan hệ trust mới không.
-- Token có thể được dùng ngoài client hoặc vị trí dự kiến không, và điều kiện nào thực sự được nền tảng thực thi.
-- Khi kết nối lại, quyền và thời gian được kiểm tra ra sao.
-- Dữ liệu audit phân biệt được người dùng nào phía sau role hoặc tài khoản dùng chung không.
+- Do console and CLI use the same privilege-granting mechanism?
+- Can users self-create access keys, other tokens, or new trust relationships?
+- Can tokens be used outside expected clients or locations, and which conditions are actually enforced by the platform?
+- Upon reconnection, how are privileges and durations checked?
+- Does audit data distinguish which user is behind a role or shared account?
 
-Một công cụ cung cấp credential có thời hạn có thể vẫn làm credential xuất hiện trong bộ nhớ hoặc môi trường client. Không nên mô tả mọi cơ chế broker là credential luôn được giấu khỏi người dùng.
+A tool issuing time-bound credentials may still leave credentials in client memory or environment. Do not describe every broker mechanism as always keeping credentials hidden from the user.
 
-### 8.2 Truy cập máy ảo là một luồng khác
+### 8.2 Virtual Machine Access Is a Separate Flow
 
-Quyền quản lý máy ảo qua cloud API và quyền đăng nhập SSH/RDP vào hệ điều hành là hai lớp. Quản lý một phạm vi cloud không tự đưa mọi tài khoản cục bộ, khóa SSH hoặc mật khẩu quản trị trong máy ảo vào PAM.
+Privileges to manage VMs via cloud APIs and privileges to log in via SSH/RDP into the OS are two separate layers. Managing a cloud scope does not automatically bring all local accounts, SSH keys, or admin passwords inside VMs into PAM.
 
-Nếu cần session proxy, phải onboarding tài nguyên, tài khoản đích và đường mạng tương ứng. Việc ghi phiên SSH/RDP cũng không tự ghi lại mọi thao tác cloud console hoặc API.
+If a session proxy is needed, onboard the corresponding resources, target accounts, and network paths. Recording SSH/RDP sessions also does not automatically record all cloud console or API operations.
 
-### 8.3 Giới hạn hành động và JEA
+### 8.3 Action Restrictions and JEA
 
-Với cloud API, giới hạn hành động thường được hiện thực qua IAM/RBAC, điều kiện, chính sách tài nguyên và ràng buộc cấp trên. Tính tương đương về mục tiêu là chỉ cho phép công việc cần thiết.
+For cloud APIs, action restrictions are typically implemented via IAM/RBAC, conditions, resource policies, and higher-level guardrails. Goal equivalence means allowing only necessary tasks.
 
-JEA còn có nghĩa cụ thể trong những hệ sinh thái có endpoint quản trị giới hạn. Không nên gọi một role cloud có tên “operator” là đã triển khai JEA nếu chưa xác định những hành động và đường nâng quyền còn được phép.
+JEA also has a specific meaning in ecosystems with constrained administrative endpoints. Do not call a cloud role named "operator" a JEA implementation without identifying which remaining actions and privilege-escalation paths are permitted.
 
-## 9. Luồng workload và tài khoản dịch vụ
+## 9. Workload and Service Account Flows
 
-Workload không nên bị buộc sử dụng phiên tương tác của quản trị viên. Quy trình phù hợp thường là ánh xạ workload tới một danh tính riêng và cấp quyền cho đúng ứng dụng, pipeline hoặc tác vụ.
+Workloads should not be forced to use interactive administrator sessions. The appropriate workflow usually maps a workload to a dedicated identity and grants privileges to the exact application, pipeline, or task.
 
-Các điểm cần xác định gồm:
+Points to determine include:
 
-- Bằng chứng nhận diện workload đến từ đâu và ai có thể giả mạo hoặc thay đổi bằng chứng đó.
-- Quyền cấp cho môi trường thử nghiệm và production có được tách không.
-- Một pipeline có thể chạy mã không tin cậy nhưng vẫn nhận quyền production không.
-- Token hoặc secret được giữ ở đâu, ai có quyền đọc và chúng xuất hiện trong log như thế nào.
-- Thu hồi hoặc thay danh tính có ảnh hưởng tới kết nối, công việc đang chạy và cơ chế retry ra sao.
+- Where does workload identification evidence come from and who can spoof or alter that evidence?
+- Are privileges granted for test environments and production separated?
+- Could a pipeline run untrusted code yet still receive production privileges?
+- Where are tokens or secrets kept, who can read them, and how do they appear in logs?
+- How does revoking or replacing an identity affect connections, running jobs, and retry mechanisms?
 
-Nếu workload có thể dùng federation hoặc danh tính được nền tảng quản lý phù hợp, có thể giảm nhu cầu dùng access key dài hạn. Nếu vẫn phải sử dụng secret, vault và luân chuyển cần đi cùng cập nhật bên dùng và kiểm tra sức khỏe ứng dụng.
+If a workload can use federation or an appropriate platform-managed identity, the need for long-lived access keys can be reduced. If secrets must still be used, vaulting and rotation must accompany consumer updates and application health checks.
 
-Không tự động đổi toàn bộ credential sau khi import mà chưa biết bên phụ thuộc. Một onboarding làm gián đoạn dịch vụ vì credential không được cập nhật đầy đủ chưa đạt mục tiêu vận hành.
+Do not automatically rotate all credentials after import without knowing dependencies. An onboarding that disrupts service because credentials were incompletely updated fails operational goals.
 
-## 10. JIT và thu hồi: ba trạng thái cần phân biệt
+## 10. JIT and Revocation: Three States to Distinguish
 
-Trong cloud, cần theo dõi ít nhất ba lớp:
+In cloud environments, track at least three layers:
 
-1. **Quyền được yêu cầu và phê duyệt:** PAM cho phép truy cập trong một khoảng thời gian.
-2. **Quyền hoặc binding ở cloud:** danh tính có thể được cấp token hoặc thực hiện hành động theo chính sách hiện tại.
-3. **Token, phiên và tác vụ đã tồn tại:** chúng có vòng đời và cơ chế thu hồi riêng.
+1. **Requested and approved entitlement:** PAM allows access for a duration.
+2. **Cloud-side privilege or binding:** the identity can be issued tokens or perform actions under current policies.
+3. **Existing tokens, sessions, and tasks:** they have their own lifecycle and revocation mechanisms.
 
-Xóa một phê duyệt ở PAM không mặc nhiên xóa binding cloud. Xóa binding hoặc thay trust có thể ngăn việc cấp mới nhưng chưa chắc vô hiệu mọi token đã được phát hành. Credential hết hạn cũng không tự hoàn tác tác vụ đã khởi chạy hoặc thay đổi đã thực hiện.
+Deleting an approval in PAM does not automatically delete a cloud binding. Deleting a binding or changing trust may prevent new issuances yet not necessarily invalidate all already-issued tokens. Credential expiration also does not automatically revert already-launched tasks or executed changes.
 
-### Ví dụ thời hạn
+### Duration Example
 
-Một yêu cầu được duyệt trong 30 phút. Nếu ở phút thứ 29 người dùng vẫn có thể nhận token với thời hạn dài hơn cửa sổ được duyệt, khả năng sử dụng quyền thực tế có thể vượt 30 phút tùy cơ chế nền tảng.
+A request is approved for 30 minutes. If at minute 29 a user can still obtain a token with a lifetime exceeding the approved window, actual privilege usability may exceed 30 minutes depending on platform mechanics.
 
-Thiết kế cần phối hợp thời hạn phê duyệt, điều kiện cấp token, thời hạn token, binding và khả năng chặn hoặc thu hồi thực tế. Nếu không thể chấm dứt ngay một token, phải biết thời gian hiệu lực còn lại và biện pháp ứng phó được hỗ trợ. Không hứa thu hồi tức thời khi chưa kiểm chứng.
+Design must coordinate approval durations, token issuance conditions, token lifetimes, bindings, and actual blocking or revocation capabilities. If an issued token cannot be immediately invalidated, state the remaining validity window and supported response measures. Do not promise instant revocation without verifying.
 
-### Công việc thu hồi phải có kết quả quan sát được
+### Revocation Jobs Must Have Observable Outcomes
 
-Hệ thống cần lưu thời hạn bền vững, thực hiện thu hồi và xác minh bằng dữ liệu hoặc phép thử phù hợp. Nếu API từ chối, timeout hoặc có độ trễ áp dụng chính sách, công việc phải được theo dõi đến kết quả thay vì coi là hoàn tất chỉ vì đã gửi yêu cầu.
+The system must persistently store expiration times, execute revocation, and verify via appropriate data or tests. If the API rejects, times out, or has policy-propagation latency, the job must be tracked to an outcome rather than considered complete merely because a request was sent.
 
-Độ trễ đồng bộ quyền cũng ảnh hưởng lúc cấp quyền. Người vận hành cần phân biệt “yêu cầu đã được chấp nhận” với “quyền đã có hiệu lực”, để tránh cấp thêm quyền rộng hơn chỉ vì kiểm tra quá sớm.
+Permission propagation latency also affects grant time. Operators must distinguish "request accepted" from "privileges active" to avoid granting broader rights just because a check ran too early.
 
-## 11. Bằng chứng, giám sát và giới hạn quan sát
+## 11. Evidence, Monitoring, and Observability Limitations
 
-### 11.1 Chuỗi liên kết cần giữ
+### 11.1 Correlation Chain to Preserve
 
 ```text
-Danh tính cá nhân hoặc workload
-  → Yêu cầu và quyết định chính sách PAM
-  → Quyền hoặc role được cấp tại cloud
-  → Token hoặc ngữ cảnh phiên khi có dữ liệu phù hợp
-  → Hành động trên tài nguyên
-  → Kết quả thu hồi và đối soát
+Individual or workload identity
+  → PAM request and policy decision
+  → Cloud-granted privilege or role
+  → Token or session context where suitable data exists
+  → Actions on resources
+  → Revocation outcome and reconciliation
 ```
 
-Thông tin nên xem xét gồm mã yêu cầu, danh tính, phạm vi cloud bất biến, role, người duyệt, lý do, thời điểm cấp/hết hạn/thu hồi, sự kiện API liên quan và trạng thái audit. Không thu thập giá trị secret hoặc token chỉ để tăng khả năng liên kết.
+Information to consider includes request ID, identity, immutable cloud scope, role, approver, justification, grant/expiration/revocation timestamps, related API events, and audit status. Do not collect secret or token values merely to improve correlation.
 
-### 11.2 Phân biệt audit cloud với ghi màn hình
+### 11.2 Distinguishing Cloud Audit from Screen Recording
 
-Audit của nền tảng có thể cung cấp các sự kiện API hoặc quản trị trong phạm vi dịch vụ và loại sự kiện được cấu hình. Không phải mọi thao tác dữ liệu đều được thu thập mặc định. Cần kiểm chứng các hành động quan trọng thực sự xuất hiện và có đủ trường để điều tra.
+Platform audits can provide API or administrative events within configured services and event types. Not every data operation is collected by default. Verify critical actions actually appear and contain sufficient fields for investigation.
 
-Audit API không phải bản ghi màn hình console. Ngược lại, có video một phiên quản trị cũng chưa chứng minh rằng mọi API hoặc hoạt động nền của workload đều được ghi trong video. Mỗi loại bằng chứng cần có phạm vi được mô tả rõ.
+API auditing is not console screen recording. Conversely, having video of an administrative session does not prove every API call or background workload activity was captured on video. Each evidence type must have a clearly described scope.
 
-### 11.3 Bảo vệ đường bằng chứng
+### 11.3 Protecting the Evidence Path
 
-Log nên được chuyển tới nơi có kiểm soát truy cập, thời hạn lưu và cơ chế bảo vệ tính toàn vẹn phù hợp. Xét quyền xóa log, tắt nguồn ghi và thay khóa mã hóa như những quyền nhạy cảm riêng.
+Logs should be shipped to a location with access controls, retention periods, and appropriate integrity protection. Treat log deletion, disabling logging sources, and changing encryption keys as separate sensitive privileges.
 
-Các cảnh báo hữu ích gồm tạo credential mới, sửa trust, mở rộng quyền connector, dùng quyền tối cao, tắt audit, truy cập qua đường ngoài thiết kế và công việc thu hồi quá hạn. Cần quan sát cả sức khỏe nguồn log để phát hiện khoảng trống bằng chứng.
+Useful alerts include creating new credentials, modifying trust, expanding connector privileges, using supreme privileges, disabling auditing, accessing via out-of-design paths, and overdue revocation jobs. Also monitor log source health to detect evidence gaps.
 
-## 12. Ví dụ: onboarding phạm vi cloud cho dịch vụ thanh toán
+## 12. Example: Onboarding a Cloud Scope for a Payment Service
 
-Một nhóm vận hành cần khởi động lại nhóm máy ứng dụng và đọc log production. Pipeline triển khai cần cập nhật phiên bản ứng dụng. Các thao tác sửa IAM, thay cấu hình mạng và quản lý khóa chỉ dành cho một nhóm riêng theo yêu cầu có phê duyệt.
+An operations team needs to restart application host groups and read production logs. The deployment pipeline needs to update application versions. Modifying IAM, changing network configurations, and managing keys are reserved for a separate group under approved requests.
 
-### 12.1 Phân chia quyền
+### 12.1 Privilege Partitioning
 
-| Bên sử dụng | Quyền nghiệp vụ | Những khả năng cần đánh giá để ngăn mở rộng phạm vi |
+| Consumer | Business Privilege | Capabilities to Evaluate to Prevent Scope Expansion |
 |---|---|---|
-| Nhóm vận hành | Xem trạng thái, đọc log được phép, khởi động lại nhóm tài nguyên cụ thể | Sửa IAM, tạo credential mới, thay workload thành một danh tính quyền cao |
-| Pipeline triển khai | Cập nhật phiên bản trong tập tài nguyên triển khai | Sửa trust, tự gán role rộng, triển khai vào phạm vi khác |
-| Nhóm quản trị nhạy cảm | Thao tác IAM, mạng hoặc khóa trong yêu cầu được duyệt | Quyền thường trực không cần thiết, tự duyệt yêu cầu, làm mất audit |
-| Connector PAM | Discovery, broker hoặc cấp quyền trong tập được quản lý | Quản trị toàn tổ chức, tắt audit, tự mở rộng trust ngoài phạm vi |
+| Operations team | View status, read permitted logs, restart specific resource groups | Modifying IAM, creating new credentials, swapping workload to a high-privilege identity |
+| Deployment pipeline | Update versions within deployment resource set | Modifying trust, self-assigning broad roles, deploying into other scopes |
+| Sensitive admin group | IAM, network, or key operations within approved requests | Unneeded standing privileges, self-approving requests, breaking audits |
+| PAM connector | Discovery, brokering, or provisioning within managed set | Organization-wide administration, disabling audits, self-expanding trust out of scope |
 
-Quyền thực tế phải được diễn đạt bằng cơ chế của nền tảng và kiểm tra cả quyền kế thừa. Bảng trên mô tả ý định, chưa phải chính sách kỹ thuật.
+Effective privileges must be expressed via platform mechanisms and checked including inherited permissions. The table above describes intent, not yet technical policy.
 
-### 12.2 Pilot và chuyển đổi
+### 12.2 Pilot and Transition
 
-Bắt đầu với một nhóm nhỏ người vận hành và một công việc có thể quan sát kết quả. Xác minh đăng nhập, phạm vi quyền, sự kiện audit, hết thời hạn và khả năng phục hồi. Tiếp đó onboarding pipeline với một danh tính riêng và kiểm tra rằng nguồn chạy không được phép không thể nhận quyền production.
+Start with a small group of operators and a task with observable outcomes. Verify login, privilege scope, audit events, expiration, and recoverability. Next, onboard the pipeline with a dedicated identity and verify unauthorized run sources cannot obtain production privileges.
 
-Sau khi các luồng đạt tiêu chí, giảm quyền thường trực cũ và thu hồi credential dư thừa theo kế hoạch. Nếu còn một tài khoản cũ có thể quản trị toàn phạm vi bằng đường trực tiếp, ghi nhận ngoại lệ với người chịu trách nhiệm và thời hạn xử lý; không coi đường đó đã được kiểm soát chỉ vì nhóm pilot dùng PAM.
+Once flows meet criteria, reduce old standing privileges and revoke redundant credentials per plan. If an old account remains able to administer the entire scope via a direct path, document an exception with an owner and resolution deadline; do not consider that path controlled merely because the pilot group uses PAM.
 
-### 12.3 Một lỗi onboarding cần phát hiện
+### 12.3 An Onboarding Error to Detect
 
-Connector lấy được token và đọc được tài nguyên, nhưng principal thực tế thuộc phạm vi thử nghiệm có tên giống production. Kiểm tra chỉ dựa trên tên hiển thị sẽ bỏ qua lỗi này.
+The connector obtains a token and reads resources, but the actual principal belongs to a test scope sharing a similar name to production. Checks based solely on display names will miss this error.
 
-Cách phát hiện là đối chiếu định danh phạm vi, quan hệ tổ chức/tenant và danh tính mà API xác nhận với hồ sơ onboarding. Khi chưa khớp, dừng các thao tác thay đổi và sửa trust hoặc cấu hình phạm vi trước khi tiếp tục.
+Detection requires cross-checking scope identifiers, organization/tenant relationships, and API-confirmed identities against the onboarding profile. When mismatched, halt modifying operations and fix trust or scope configuration before continuing.
 
-## 13. Kiểm chứng trước khi bàn giao
+## 13. Verification Before Handover
 
-Các tình huống dưới đây dành cho môi trường được phép thử nghiệm. Chúng là đề xuất thực hành, không phải kết quả kiểm thử của một sản phẩm cụ thể.
+The scenarios below are intended for authorized test environments. They are practical suggestions, not test results of a specific product.
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to Observe |
 |---|---|
-| Xác thực connector | Đúng principal, đúng tenant hoặc tổ chức và đúng định danh phạm vi |
-| Thực hiện công việc được cấp | Thành công trong phạm vi role, có audit gắn với yêu cầu |
-| Truy cập tài nguyên ngoài phạm vi | Bị từ chối theo chính sách, không nhận thêm quyền ngoài dự kiến |
-| Tạo credential hoặc tự nâng quyền khi không được cấp | Bị từ chối; không có đường gián tiếp tạo quyền tương đương |
-| Yêu cầu JIT không đủ điều kiện | Không cấp quyền; có lý do và sự kiện liên quan |
-| Hết hạn truy cập | Binding và khả năng sử dụng token được xử lý theo cơ chế đã thiết kế |
-| Thu hồi thất bại hoặc có độ trễ | Có trạng thái theo dõi, cảnh báo và bước xác minh kết quả |
-| Thay credential tích hợp nếu có | Connector tiếp tục hoạt động, credential cũ được xử lý theo kế hoạch |
-| Mất PAM, IdP hoặc nguồn audit | Hành vi đúng chính sách, không tự bỏ kiểm soát bắt buộc |
-| Dùng đường khẩn cấp | Thực hiện được công việc phục hồi cần thiết và giữ bằng chứng phù hợp |
-| Truy tìm một thao tác quản trị | Liên kết được người/workload, yêu cầu, role, phạm vi và hành động cloud |
+| Connector authentication | Right principal, right tenant or organization, and right scope identifier |
+| Performing granted task | Succeeds within role scope, with audit tied to request |
+| Accessing out-of-scope resources | Denied per policy, receiving no unexpected extra privileges |
+| Creating credentials or self-elevating when ungranted | Denied; no indirect path to create equivalent privileges |
+| Ineligible JIT request | No privileges granted; reason and related events recorded |
+| Access expiration | Bindings and token usability handled per designed mechanism |
+| Failed or delayed revocation | Tracked state, alerts, and outcome verification steps |
+| Changing integration credentials if applicable | Connector continues operating; old credential handled per plan |
+| Loss of PAM, IdP, or audit source | Behavior matches policy without silently dropping mandatory controls |
+| Using emergency path | Performs necessary recovery work and retains appropriate evidence |
+| Tracing an administrative operation | Correlates human/workload, request, role, scope, and cloud action |
 
-Kiểm tra từ chối phải được thiết kế với tác động nhỏ và phạm vi đã cho phép; không cần thực hiện hành động phá hoại để chứng minh rằng một quyền nguy hiểm đã bị loại bỏ.
+Denial tests must be designed with minimal impact and within approved scope; destructive actions are not needed to prove a dangerous privilege has been removed.
 
-## 14. Xử lý lỗi, rollback và offboarding
+## 14. Troubleshooting, Rollback, and Offboarding
 
-### 14.1 Một số lỗi thường gặp
+### 14.1 Common Failures
 
-| Hiện tượng | Hướng điều tra |
+| Symptom | Investigation Direction |
 |---|---|
-| Xác thực được nhưng không đọc được tài nguyên | Phạm vi sai, thiếu quyền discovery, chính sách cấp trên hoặc nguồn dữ liệu chưa bao phủ |
-| PAM cho phép nhưng cloud từ chối | Binding chưa có hiệu lực, giới hạn cấp trên, điều kiện trust hoặc phạm vi role không khớp |
-| Người dùng có quyền vượt nhu cầu | Quyền kế thừa, nhóm khác, trust rộng hoặc khả năng gián tiếp nâng quyền |
-| Hết hạn ở PAM nhưng vẫn thao tác được | Token hoặc phiên còn hiệu lực, binding chưa được thu hồi hoặc có đường truy cập khác |
-| Ứng dụng lỗi sau luân chuyển | Credential mới chưa cập nhật đủ bên dùng, pool kết nối hoặc tác vụ retry còn dùng bản cũ |
-| Thiếu bằng chứng hoạt động | Nguồn audit chưa bật đúng loại sự kiện, lỗi chuyển log hoặc thiếu liên kết danh tính |
+| Authenticates yet cannot read resources | Wrong scope, missing discovery permissions, higher-level policies, or uncovered data sources |
+| PAM allows yet cloud denies | Binding not yet effective, higher-level guardrails, trust conditions, or mismatched role scope |
+| User holds privileges beyond need | Inherited permissions, other groups, overly broad trust, or indirect privilege escalation |
+| Expired in PAM yet still able to operate | Tokens or sessions remain valid, binding not yet revoked, or another access path exists |
+| Application fails after rotation | New credential not updated across all consumers, connection pools, or retries still using old copy |
+| Missing activity evidence | Audit source lacks required event types, log forwarding failure, or missing identity correlation |
 
-Không giải quyết mọi lỗi bằng cách cấp role quản trị toàn quyền cho connector. Cách đó có thể che nguyên nhân và tạo thêm một danh tính có khả năng thay đổi toàn bộ phạm vi cloud.
+Do not solve every failure by granting a full-privilege admin role to the connector. Doing so masks the cause and creates another identity capable of altering the entire cloud scope.
 
-### 14.2 Rollback có giới hạn
+### 14.2 Bounded Rollback
 
-Trước thay đổi, lưu định nghĩa quyền, trust, ánh xạ và các tham chiếu cần khôi phục bằng cơ chế phù hợp. Nếu pilot gây lỗi, dừng cấp quyền mới, xác định các thay đổi đã thực hiện và khôi phục phần cần thiết theo kế hoạch.
+Before changes, save privilege definitions, trust, mappings, and references needed for restoration via appropriate mechanisms. If the pilot causes failures, halt new grants, identify changes made, and restore necessary parts per plan.
 
-Rollback không nên có nghĩa tự động khôi phục mọi credential cũ hoặc quyền rộng đã loại bỏ, nhất là khi có dấu hiệu lộ lọt. Sau rollback vẫn phải xử lý token, binding tạm và tài khoản đã được tạo trong giai đoạn thử nghiệm.
+Rollback should not mean automatically restoring every old credential or broad privilege removed, especially if there are signs of compromise. Even after rollback, clean up tokens, temporary bindings, and accounts created during testing.
 
-### 14.3 Offboarding không chỉ xóa bản ghi trong PAM
+### 14.3 Offboarding Is More Than Deleting the PAM Record
 
-Khi một phạm vi rời khỏi quản lý, cần có quy trình chuyển quyền sở hữu, dừng yêu cầu mới, xử lý công việc đang chạy, thu hồi trust và credential tích hợp, dọn binding được tạo và xác nhận không còn quyền ngoài kế hoạch.
+When a scope leaves management, establish a workflow to transfer ownership, stop new requests, handle running tasks, revoke integration trust and credentials, clean up created bindings, and confirm no unplanned privileges remain.
 
-Giữ bằng chứng theo chính sách áp dụng và xác định rõ nơi tiếp nhận trách nhiệm kiểm soát truy cập. Xóa bản ghi PAM trước khi thu hồi kết nối cloud có thể để lại một danh tính đặc quyền không còn được theo dõi.
+Retain evidence per applicable policy and clearly designate where access control responsibility transitions. Deleting a PAM record before revoking cloud connections can leave behind an unmonitored privileged identity.
 
-## 15. Tiêu chí hoàn tất và vận hành liên tục
+## 15. Completion Criteria and Ongoing Operations
 
-Một đợt onboarding có thể được coi là hoàn tất khi có bằng chứng cho các điều kiện đã thống nhất:
+An onboarding effort can be considered complete when evidence exists for agreed conditions:
 
-- Phạm vi cloud, tenant/tổ chức liên quan và chủ sở hữu đã được xác minh.
-- Danh tính tích hợp cùng quyền và trust được ghi nhận, có giới hạn phù hợp.
-- Danh tính cá nhân và workload được ánh xạ đúng với công việc cần thực hiện.
-- Luồng truy cập, thời hạn, thu hồi và các ngoại lệ được kiểm chứng.
-- Credential dài hạn còn tồn tại có chủ sở hữu, bên phụ thuộc và vòng đời quản lý.
-- Audit và bằng chứng được thu thập, liên kết, bảo vệ và truy xuất được.
-- Đường khẩn cấp, xử lý lỗi, rollback và offboarding có người chịu trách nhiệm.
-- Quyền cũ hoặc đường truy cập còn ngoài kiểm soát được xử lý hoặc theo dõi như ngoại lệ có thời hạn.
+- Cloud scope, related tenant/organization, and owner are verified.
+- Integration identities along with privileges and trust are documented and appropriately constrained.
+- Individual and workload identities are accurately mapped to required tasks.
+- Access flows, durations, revocation, and exceptions are verified.
+- Remaining long-lived credentials have owners, dependencies, and managed lifecycles.
+- Audits and evidence are collected, correlated, protected, and retrievable.
+- Emergency paths, troubleshooting, rollback, and offboarding have accountable owners.
+- Legacy privileges or uncontrolled access paths are remediated or tracked as time-bound exceptions.
 
-Sau bàn giao, cần phát hiện drift: quyền connector bị mở rộng, trust thay đổi, danh tính mới có quyền cao, credential xuất hiện ngoài vault hoặc audit bị tắt. Việc rà soát định kỳ phải xét quyền hiệu lực và khả năng thu hồi thực tế, cùng các thay đổi về workload và tài nguyên.
+After handover, detect drift: expanded connector privileges, modified trust, new high-privilege identities, credentials appearing outside the vault, or disabled auditing. Periodic reviews must assess effective privileges and actual revocation capability, along with changes in workloads and resources.
 
-Giá trị của onboarding được thể hiện ở khả năng cấp đúng quyền cho công việc, chấm dứt quyền theo thiết kế và truy vết được hành động trên cloud. Những khả năng đó cần tiếp tục được giữ khi tổ chức, hạ tầng và cách vận hành thay đổi.
+The value of onboarding is demonstrated in the ability to grant the right privileges for the job, terminate privileges by design, and trace actions on the cloud. Those capabilities must continue to be maintained as the organization, infrastructure, and operations evolve.

@@ -1,134 +1,134 @@
 # Cross-border data transfer
 
-## 1. Chuyển dữ liệu xuyên biên giới là một yêu cầu về toàn bộ luồng xử lý
+## 1. Cross-Border Data Transfer Is a Requirement Across the Entire Processing Flow
 
-**Cross-border data transfer** trong bài học này chỉ nhóm hoạt động đưa dữ liệu, bản sao hoặc khả năng truy cập dữ liệu qua ranh giới quốc gia hoặc vùng pháp lý cần được kiểm soát. Đây là phạm vi kỹ thuật để lập bản đồ và quản trị rủi ro; việc một hoạt động có phải là chuyển dữ liệu theo một chế độ pháp luật cụ thể hay không phải được phân loại riêng.
+**Cross-border data transfer** in this lesson refers to activities that transmit data, copies, or data-access capabilities across national borders or legal jurisdictions requiring governance. This is a technical scope for mapping and risk management; whether an activity constitutes a transfer under a specific legal regime must be classified independently.
 
-Ví dụ, database đặt tại khu vực đã chọn nhưng hệ thống vẫn có thể gửi dữ liệu sang nơi khác qua backup, dịch vụ email, phân tích, công cụ quan sát, hỗ trợ từ xa hoặc nhà thầu phụ. Vì vậy, yêu cầu “chọn đúng region” chưa đủ mô tả nghĩa vụ và cách thực thi.
+For instance, a database may sit in a chosen region while the system still sends data elsewhere via backups, email providers, analytics, observability tools, remote support, or subcontractors. Therefore, a requirement to "pick the right region" fails to describe obligations and enforcement adequately.
 
-Mục tiêu của chương Privacy requirement là chuyển các quyết định về dữ liệu và hoạt động xử lý thành yêu cầu cụ thể:
+The Privacy requirement chapter aims to translate data and processing decisions into concrete requirements:
 
-> Chỉ cho phép luồng đã được xác định rõ về dữ liệu, mục đích, bên nhận, nơi xử lý và điều kiện bảo vệ; phát hiện thay đổi, ngăn chuyển ngoài phạm vi và lưu được bằng chứng cần thiết.
+> Permit only flows with clearly defined data, purpose, recipient, processing location, and safeguards; detect changes, block out-of-scope transfers, and retain necessary evidence.
 
-Bài học tập trung vào đặc tả hệ thống, liên kết yêu cầu với rủi ro, kiến trúc và tiêu chí kiểm thử. Các địa điểm A/B/C, tên dịch vụ, thời hạn và ngưỡng vận hành dưới đây là ví dụ giả định. Phê duyệt nội bộ trong ví dụ là một kiểm soát của tổ chức, không mặc nhiên có nghĩa là mọi luồng đều phải xin phép cơ quan nhà nước trước khi chuyển.
+This lesson focuses on system specification, tying requirements to risks, architecture, and test criteria. Locations A/B/C, service names, timeframes, and operational thresholds below are hypothetical examples. Internal approval in examples is an organizational control, not an assertion that every flow requires prior regulatory authorization before transfer.
 
-## 2. Phân biệt vị trí lưu, truy cập và phân loại pháp lý
+## 2. Distinguishing Storage Location, Access, and Legal Classification
 
-| Khái niệm | Câu hỏi cần trả lời | Điều không được tự suy ra |
-|---|---|---|
-| Data residency | Những bản dữ liệu nào được lưu tại đâu? | Database chính đúng region không chứng minh mọi bản sao cũng ở đó |
-| Data localization | Có yêu cầu lưu hoặc xử lý trong một phạm vi cụ thể không? | Không phải mọi hệ thống đều có cùng nghĩa vụ nội địa hóa |
-| Nơi xử lý | Compute, phân tích, gửi email hoặc suy luận diễn ra ở đâu? | Không ghi xuống ổ đĩa vẫn có thể có hoạt động xử lý cần đánh giá |
-| Truy cập từ xa | Ai từ đâu được làm dữ liệu sẵn có hoặc đọc dữ liệu? | Không tải file không đồng nghĩa không có tiết lộ dữ liệu |
-| Chủ thể pháp lý nhận dữ liệu | Pháp nhân nào nhận, với vai trò và trách nhiệm gì? | Cùng thương hiệu hoặc cùng tập đoàn không mặc nhiên là cùng một bên |
-| Chuyển dữ liệu theo luật áp dụng | Hoạt động nào đáp ứng tiêu chí pháp lý của từng chế độ? | Không thể quyết định chỉ từ quốc gia của địa chỉ IP |
+| Concept | Question to Answer | What Must Not Be Inferred |
+| --- | --- | --- |
+| Data residency | Where are which data copies stored? | Primary DB in the right region does not prove all copies reside there |
+| Data localization | Is there a requirement to store or process within a specific territory? | Not every system shares identical localization obligations |
+| Processing location | Where do compute, analytics, email sending, or inference occur? | Not writing to disk can still constitute processing needing review |
+| Remote access | Who from where makes data available or reads it? | No file download does not mean zero data disclosure |
+| Receiving legal entity | Which legal entity receives it, under what role and duties? | Shared brand or corporate group does not automatically make them one party |
+| Transfer under applicable law | Which activities meet legal criteria under each regime? | Cannot decide solely from IP address geolocation |
 
-Trong profile GDPR, EDPB xác định ba tiêu chí đồng thời: bên xuất chịu GDPR cho hoạt động đó; làm dữ liệu sẵn có cho một controller/processor khác; bên nhận ở nước thứ ba hoặc là tổ chức quốc tế. Nhân viên thuộc cùng controller truy cập khi đi công tác có thể khác với cung cấp dữ liệu cho pháp nhân khác. Xem [EDPB Guidelines 05/2021](https://www.edpb.europa.eu/system/files/documents/2023-02/edpb_guidelines_05-2021_interplay_between_the_application_of_art3-chapter_v_of_the_gdpr_v2_en_0.pdf).
+Under a GDPR profile, the EDPB sets three cumulative criteria: the exporter is subject to GDPR for the processing; data is disclosed or made available to another controller/processor; and the importer is in a third country or is an international organization. An employee of the same controller accessing data while traveling abroad differs from disclosing data to another legal entity. See [EDPB Guidelines 05/2021](https://www.edpb.europa.eu/system/files/documents/2023-02/edpb_guidelines_05-2021_interplay_between_the_application_of_art3-chapter_v_of_the_gdpr_v2_en_0.pdf).
 
-Do đó, inventory kỹ thuật nên bao phủ rộng các đường dữ liệu và truy cập, sau đó gắn kết quả phân loại pháp lý tương ứng. Không loại một luồng khỏi đánh giá an toàn chỉ vì nó không thuộc khái niệm chuyển dữ liệu của một điều khoản cụ thể.
+Thus, the technical inventory should cast a wide net across data paths and access, then attach corresponding legal classifications. Never exclude a flow from security review merely because it falls outside one specific statutory definition of transfer.
 
-## 3. Xác định profile pháp lý trước khi đặt điều kiện kỹ thuật
+## 3. Determining the Legal Profile Before Setting Technical Conditions
 
-### 3.1. Một luồng có thể chịu nhiều nhóm điều kiện
+### 3.1. One Flow Can Face Multiple Sets of Conditions
 
-Tổ chức cần xác định quy định áp dụng theo hoạt động, vai trò, dữ liệu và phạm vi liên quan. Chỉ biết quốc tịch người dùng hoặc quốc gia của máy chủ chưa đủ để xác định toàn bộ nghĩa vụ.
+Organizations must determine applicable rules by activity, role, data, and relevant scope. Knowing only user nationality or server country is insufficient to establish all obligations.
 
-Các đầu vào cần được người có trách nhiệm xác lập gồm:
+Inputs accountable owners must establish include:
 
-- Phạm vi dữ liệu và loại hoạt động xử lý.
-- Vai trò của bên chuyển, bên nhận và bên xử lý tiếp theo.
-- Căn cứ xử lý dữ liệu và nghĩa vụ minh bạch liên quan.
-- Cơ chế hoặc điều kiện cho việc chuyển, nếu được yêu cầu.
-- Hồ sơ đánh giá, thông báo, thủ tục, hợp đồng và nghĩa vụ cập nhật theo chế độ áp dụng.
-- Các ràng buộc theo hợp đồng khách hàng hoặc theo ngành có liên quan.
+- Data scope and processing activity type.
+- Roles of exporter, importer, and onward sub-processors.
+- Lawful basis and transparency obligations.
+- Required transfer mechanisms or conditions, if applicable.
+- Assessments, notices, filings, contracts, and update duties under applicable regimes.
+- Relevant customer contract or sector-specific constraints.
 
-Một cơ chế chuyển hợp lệ không tự tạo quyền xử lý cho mọi mục đích. Tương tự, có căn cứ xử lý không có nghĩa mọi bên nhận và địa điểm đều được phép.
+A valid transfer mechanism does not authorize arbitrary purposes. Likewise, having a lawful processing basis does not allow any recipient or location.
 
-### 3.2. Ví dụ đối chiếu Việt Nam
+### 3.2. Vietnam Reference Example
 
-Tại thời điểm tham chiếu 27/11/2026 của bài học, [Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15](https://vanban.chinhphu.vn/?docid=214590&pageid=27160) và [Nghị định 356/2025/NĐ-CP](https://chinhphu.vn/?docid=216387&pageid=27160) có ngày hiệu lực từ 01/01/2026. Với hệ thống thuộc phạm vi áp dụng, cần đối chiếu quy định về chuyển dữ liệu xuyên biên giới, hồ sơ và trường hợp áp dụng/loại trừ theo các văn bản liên quan.
+At the lesson's reference date of 27/11/2026, Vietnam's [Personal Data Protection Law No. 91/2025/QH15](https://vanban.chinhphu.vn/?docid=214590&pageid=27160) and [Decree 356/2025/NĐ-CP](https://chinhphu.vn/?docid=216387&pageid=27160) took effect on 01/01/2026. For in-scope systems, cross-border transfer rules, dossiers, and applicability/exemption cases must be verified against relevant legal texts.
 
-Điều 20 của Luật đề cập cả chuyển tới hệ thống lưu trữ ngoài Việt Nam, cung cấp cho bên ở nước ngoài và sử dụng nền tảng ngoài Việt Nam để xử lý dữ liệu được thu thập tại Việt Nam. Xem [bản Luật đăng Công báo](https://congbao.cdnchinhphu.vn/CongBaoCP/VanBan/2025/6/45578/57730-1-2025971-97291-2025-qh15.pdf). Vì vậy, chỉ rà vị trí của database không bao phủ đủ các dạng luồng cần phân tích.
+Article 20 of the Law covers transfers to storage systems outside Vietnam, provision to overseas parties, and using platforms outside Vietnam to process data collected in Vietnam. See [Official Gazette text](https://congbao.cdnchinhphu.vn/CongBaoCP/VanBan/2025/6/45578/57730-1-2025971-97291-2025-qh15.pdf). Thus, auditing only database location misses several flow types requiring analysis.
 
-Các thời hạn và nội dung hồ sơ phải được lấy từ profile pháp lý đang hiệu lực. Không hard-code một quy trình cũ rồi coi đó là quy tắc bất biến cho mọi dịch vụ.
+Deadlines and dossier contents must come from the active legal profile. Never hardcode an outdated procedure as an immutable rule for all services.
 
-### 3.3. Ví dụ đối chiếu GDPR
+### 3.3. GDPR Reference Example
 
-Ủy ban châu Âu liệt kê các công cụ như adequacy decision, standard contractual clauses — SCC, binding corporate rules — BCR và những ngoại lệ có điều kiện. Xem [quy tắc chuyển dữ liệu quốc tế](https://commission.europa.eu/law/law-topic/data-protection/international-dimension-data-protection/rules-international-data-transfers_en).
+The European Commission lists tools such as adequacy decisions, standard contractual clauses (SCCs), binding corporate rules (BCRs), and conditional derogations. See [international data transfer rules](https://commission.europa.eu/law/law-topic/data-protection/international-dimension-data-protection/rules-international-data-transfers_en).
 
-Không dùng một checkbox “đồng ý chuyển” hoặc một mẫu hợp đồng như cơ chế mặc định cho mọi trường hợp. Cần xác định công cụ có phù hợp với vai trò, hoạt động và bên nhận thực tế hay không. [Quyết định 2021/914 về SCC](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=celex%3A32021D0914) cũng xác định vai trò của các điều khoản đối với bảo đảm cho chuyển dữ liệu, không thay thế toàn bộ nghĩa vụ bảo vệ dữ liệu.
+Do not treat a "consent to transfer" checkbox or a single contract template as the default mechanism for all scenarios. Verify whether the tool fits actual roles, activities, and recipients. [Decision 2021/914 on SCCs](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=celex%3A32021D0914) also clarifies clauses' role in transfer safeguards without replacing overall data-protection duties.
 
-Việc dựa vào một quyết định hoặc hồ sơ không nên được đóng cứng thành danh sách quốc gia “luôn an toàn”. Policy cần có nguồn, ngày đánh giá, phạm vi, điều kiện và cơ chế xem xét lại.
+Relying on an adequacy decision or dossier should not hardcode an "always safe" country list. Policies need sources, review dates, scopes, conditions, and re-evaluation mechanisms.
 
-## 4. Tình huống: nền tảng học tập có nhiều dịch vụ bên ngoài
+## 4. Scenario: Learning Platform Using Multiple External Services
 
-Giả sử một nền tảng quản lý hồ sơ và kết quả học tập tại miền A. Nhóm muốn dùng dịch vụ phân tích tại miền B, lưu bản phục hồi tại C và thuê hỗ trợ vận hành từ địa điểm D.
+Suppose a platform manages learner profiles and grades in region A. The team wants to use an analytics service in region B, store recovery backups in C, and hire operational support from location D.
 
 ```mermaid
 flowchart LR
-    S[Ứng dụng và dữ liệu tại A] --> T[Cổng chuyển và kiểm policy]
-    T --> B[Dịch vụ phân tích tại B]
-    S --> K[Kho backup tại C]
-    S --> L[Telemetry và ticket hỗ trợ]
-    O[Nhân sự hỗ trợ tại D] --> J[Cổng truy cập có kiểm soát]
+    S[App and data in A] --> T[Transfer and policy gate]
+    T --> B[Analytics service in B]
+    S --> K[Backup store in C]
+    S --> L[Telemetry and support tickets]
+    O[Support staff in D] --> J[Controlled access portal]
     J --> S
-    B --> P[Bên xử lý tiếp theo nếu có]
+    B --> P[Onward processors if any]
 ```
 
-Mỗi mũi tên là một luồng cần đưa vào inventory để xác định dữ liệu, bên nhận và kiểm soát. Sơ đồ không tự khẳng định mọi mũi tên đều có cùng phân loại pháp lý.
+Every arrow is a flow needing inventory entry to identify data, recipients, and controls. The diagram does not imply all arrows share the same legal classification.
 
-| Luồng | Câu hỏi dễ bị bỏ sót |
-|---|---|
-| Sự kiện học tập gửi tới analytics | Có email, IP, ID ổn định hoặc nội dung tự do không? |
-| Backup tại miền C | Repository, replica, khóa và nơi restore được kiểm soát ra sao? |
-| Hỗ trợ từ địa điểm D | Nhân sự thuộc pháp nhân nào, có đọc plaintext hay tải bản sao không? |
-| Log và crash report | URL, header, truy vấn hoặc payload có dữ liệu cá nhân không? |
-| Email thông báo | Nhà cung cấp nhận địa chỉ và nội dung gì, xử lý tiếp ở đâu? |
-| Dịch vụ AI nếu được dùng | Prompt, file, embedding, log và việc sử dụng tiếp dữ liệu thuộc phạm vi nào? |
-| Control plane hoặc công cụ quản trị | Metadata nào có thể nhận diện người dùng hoặc tiết lộ nội dung? |
+| Flow | Frequently Missed Questions |
+| --- | --- |
+| Learning events sent to analytics | Are emails, IPs, stable IDs, or free text included? |
+| Backups in region C | How are repositories, replicas, keys, and restore sites governed? |
+| Support from location D | Which entity employs staff; do they view plaintext or download copies? |
+| Logs and crash reports | Do URLs, headers, queries, or payloads hold personal data? |
+| Notification emails | What addresses and content reach the provider, and where are they processed? |
+| AI services if used | What scope covers prompts, files, embeddings, logs, and reuse? |
+| Control planes or admin tools | Which metadata could identify users or expose content? |
 
-Thiết kế nên bắt đầu từ nhu cầu tối thiểu. Nếu analytics chỉ cần số lượng hoàn thành theo nhóm, không mặc định gửi toàn bộ hồ sơ học viên. Nếu hỗ trợ có thể dùng dữ liệu tổng hợp hoặc mẫu tổng hợp, không mở quyền đọc database production cho tiện.
+Design should start from minimum need. If analytics needs only group completion counts, do not default to sending full learner profiles. If support can use aggregated or sanitized fixtures, do not grant production database read access for convenience.
 
-## 5. Mô hình đe dọa và bất biến
+## 5. Threat Model and Invariants
 
-| Mã | Tình huống | Rủi ro cần hạn chế |
-|---|---|---|
-| R1 | Chuyển tới sai region, endpoint hoặc bên nhận | Dữ liệu rời phạm vi đã được chấp thuận |
-| R2 | Luồng ẩn qua log, SDK, support hoặc backup | Inventory và hồ sơ không phản ánh thực tế |
-| R3 | Bên nhận dùng thêm nhà thầu phụ hoặc mục đích mới | Mất kiểm soát chuyển tiếp và sử dụng dữ liệu |
-| R4 | Policy, hợp đồng hoặc điều kiện đánh giá hết hiệu lực nhưng job vẫn chạy | Tiếp tục chuyển dựa trên điều kiện cũ |
-| R5 | Mã hóa được mô tả quá mức trong khi bên nhận vẫn có quyền giải mã | Đánh giá sai khả năng tiếp cận plaintext |
-| R6 | Failover, retry hoặc restore tự đổi địa điểm | Tính sẵn sàng làm vượt ranh giới dữ liệu |
-| R7 | Payload có dữ liệu ngoài schema hoặc nhầm tenant | Gửi quá mức hoặc gửi dữ liệu không thuộc profile |
-| R8 | Không thể truy vết, dừng hoặc xử lý dữ liệu đã gửi | Thiếu bằng chứng và khả năng ứng phó |
+| ID | Scenario | Risk to Mitigate |
+| --- | --- | --- |
+| R1 | Transfer sent to wrong region, endpoint, or recipient | Data leaves approved scope |
+| R2 | Hidden flows via logs, SDKs, support, or backups | Inventory and dossiers mismatch reality |
+| R3 | Recipient adds sub-processors or new purposes | Loss of onward transfer and usage control |
+| R4 | Policy, contract, or assessment expires yet jobs continue | Transfers keep running on stale conditions |
+| R5 | Encryption overstated while recipient retains decryption rights | Misjudging plaintext exposure |
+| R6 | Failover, retry, or restore silently shifts location | Availability overrides data boundaries |
+| R7 | Payload holds out-of-schema fields or wrong tenant | Over-disclosure or out-of-profile transfer |
+| R8 | Unable to trace, halt, or handle already-sent data | Lack of evidence and response capability |
 
-Bất biến của hệ thống giả định:
+Invariants of the hypothetical system:
 
-1. Một luồng chỉ được chạy khi có policy hợp lệ cho đúng dữ liệu, mục đích, bên nhận và địa điểm liên quan.
-2. Client không tự quyết định quốc gia, bên nhận, classification hoặc phiên bản policy được chấp nhận.
-3. Luồng phụ và luồng phục hồi phải có cùng mức kiểm soát thích hợp với dữ liệu chúng xử lý.
-4. Thay đổi điều kiện quan trọng phải kích hoạt đánh giá lại, không kế thừa chấp thuận vô thời hạn.
-5. Khi không chứng minh được điều kiện chuyển, hệ thống phải dừng hoặc giữ dữ liệu trong vùng được phép theo contract.
+1. A flow runs only under a valid policy matching its data, purpose, recipient, and locations.
+2. Clients never dictate accepted countries, recipients, classifications, or policy versions.
+3. Auxiliary and recovery flows enforce controls commensurate with the data they handle.
+4. Material condition changes trigger re-evaluation rather than indefinite approval inheritance.
+5. When transfer conditions cannot be verified, the system halts or keeps data within permitted regions per contract.
 
-## 6. Transfer register: đặc tả một luồng bằng dữ liệu có thể đối chiếu
+## 6. Transfer Register: Specifying Flows with Reconcilable Data
 
-Một transfer register là danh mục các luồng và điều kiện của chúng. Nó cần liên kết với kiến trúc, vendor register, cấu hình triển khai và policy thực thi, thay vì chỉ là một bảng tài liệu nằm ngoài vận hành.
+A transfer register catalogs flows and their conditions. It must link to architecture, vendor registers, deployment configs, and runtime policy enforcement rather than sitting in disconnected documentation.
 
-Mỗi luồng nên ghi rõ:
+Each flow should specify:
 
-| Nhóm | Thuộc tính minh họa |
-|---|---|
-| Nhận diện | Transfer ID, hệ thống nguồn, owner, phiên bản |
-| Dữ liệu | Dataset, schema, chủ thể liên quan, classification, khối lượng |
-| Mục đích | Hoạt động cần thực hiện, sự cần thiết, thời hạn |
-| Các bên | Pháp nhân chuyển, nhận, vai trò và bên xử lý tiếp theo |
-| Địa điểm | Nơi lưu, xử lý, backup, hỗ trợ truy cập và phạm vi cần xác minh |
-| Pháp lý/quản trị | Profile áp dụng, kết luận đánh giá, tài liệu và thời điểm rà soát |
-| Kỹ thuật | Endpoint được phê duyệt, danh tính workload, khóa, cách giới hạn dữ liệu |
-| Vòng đời | Retention, xóa, dừng chuyển, sự cố và điều kiện thay đổi |
-| Bằng chứng | Tham chiếu cấu hình, hợp đồng, đánh giá, log và kết quả kiểm thử |
+| Group | Illustrative Attributes |
+| --- | --- |
+| Identity | Transfer ID, source system, owner, version |
+| Data | Dataset, schema, affected subjects, classification, volume |
+| Purpose | Activity needed, necessity, duration |
+| Parties | Exporting entity, importing entity, roles, onward processors |
+| Locations | Storage, processing, backups, support access, verifiable scope |
+| Legal/governance | Applicable profile, assessment conclusion, filings, review date |
+| Technical | Approved endpoints, workload identity, keys, data-reduction rules |
+| Lifecycle | Retention, deletion, suspension, incidents, change triggers |
+| Evidence | Config, contract, assessment, log, and test references |
 
-Ví dụ cấu hình trừu tượng:
+Abstract configuration example:
 
 ```yaml
 transferId: learning-analytics-demo
@@ -148,41 +148,41 @@ state: APPROVED
 reviewDueAt: "2026-12-15T00:00:00Z"
 ```
 
-Các ID và zone ở đây là tên giả định, không phải mã quốc gia hay region của một nhà cung cấp cụ thể. Registry thực tế phải phân biệt region kỹ thuật với phạm vi quốc gia hoặc vùng pháp lý mà quyết định áp dụng.
+IDs and zones here are synthetic names, not specific country codes or cloud regions. Real registries must distinguish technical regions from legal countries or jurisdictions covered by decisions.
 
-Một trường `state: APPROVED` chỉ có giá trị nếu có người hoặc quy trình được ủy quyền tạo quyết định, phạm vi khớp và hệ thống kiểm trạng thái đó. Không để workload tự ghi `APPROVED` cho luồng mà chính nó muốn thực hiện.
+A `state: APPROVED` field matters only if an authorized person or workflow produced the decision, scope matches, and systems enforce it. Never let a workload mark `APPROVED` on a flow it wants to execute.
 
-## 7. Đánh giá bên nhận và biện pháp bảo vệ
+## 7. Assessing Recipients and Safeguards
 
-### 7.1. Từ chứng từ tới hoạt động thực tế
+### 7.1. From Paperwork to Actual Operations
 
-Đánh giá cần hiểu dịch vụ sẽ làm gì, ai có thể truy cập dữ liệu, công nghệ nào được dùng và bên nào có thể yêu cầu hoặc thực hiện việc cung cấp dữ liệu. Chỉ xem nhãn chứng nhận của nhà cung cấp không đủ để chứng minh từng luồng đã đáp ứng điều kiện.
+Assessments must understand what the service does, who can access data, which technologies apply, and who might compel or perform disclosures. Reading vendor certification badges alone does not prove individual flows meet conditions.
 
-Trong profile GDPR sử dụng công cụ theo Điều 46, [EDPB Recommendations 01/2020](https://www.edpb.europa.eu/system/files/documents/2021-06/edpb_recommendations_202001vo.2.0_supplementarymeasurestransferstools_en.pdf) hướng dẫn đánh giá hiệu quả bảo đảm trong bối cảnh chuyển cụ thể và biện pháp bổ sung khi cần. Đánh giá tác động chuyển dữ liệu không nên bị nhầm với một bản kiểm tra lỗ hổng kỹ thuật hoặc thay thế mọi đánh giá quyền riêng tư khác.
+Under a GDPR profile using Article 46 tools, [EDPB Recommendations 01/2020](https://www.edpb.europa.eu/system/files/documents/2021-06/edpb_recommendations_202001vo.2.0_supplementarymeasurestransferstools_en.pdf) guide evaluating safeguard effectiveness in specific transfer contexts and adding supplementary measures where needed. Transfer impact assessments must not be confused with technical vulnerability scans or replace general privacy assessments.
 
-Các câu hỏi thiết kế cần chuyển thành bằng chứng gồm:
+Design questions to turn into evidence include:
 
-- Nhà cung cấp có cần plaintext để thực hiện dịch vụ không?
-- Bản sao và quyền vận hành có giới hạn theo phạm vi đã thỏa thuận không?
-- Có thể hạn chế trường dữ liệu hoặc giảm khả năng nhận diện trước khi gửi không?
-- Hợp đồng và vận hành xử lý thay đổi bên nhận, sự cố và yêu cầu tiếp cận dữ liệu ra sao?
-- Có phương án dừng, chuyển dịch vụ hoặc xử lý dữ liệu khi điều kiện không còn phù hợp không?
+- Does the vendor require plaintext to deliver the service?
+- Are copies and operational access bounded to agreed scope?
+- Can fields be restricted or identifiability reduced prior to dispatch?
+- How do contracts and ops handle sub-processor changes, incidents, and disclosure demands?
+- Is there an exit plan to halt, migrate, or handle data if conditions become unsuitable?
 
-### 7.2. Mã hóa không tự loại mọi rủi ro
+### 7.2. Encryption Does Not Eliminate Every Risk
 
-TLS bảo vệ kênh trong phạm vi cơ chế đó; mã hóa lưu trữ bảo vệ những tình huống lưu trữ tương ứng. Nếu dịch vụ bên nhận phải đọc plaintext hoặc có quyền dùng khóa, không thể suy rằng mã hóa đã ngăn bên nhận tiếp cận nội dung.
+TLS protects transit within its scope; encryption at rest protects corresponding storage threats. If the receiving service must read plaintext or holds key access, encryption does not prevent recipient access to content.
 
-Cần phân biệt ai tạo khóa, ai giữ khóa, ai được gọi giải mã, nơi thực hiện thao tác và người quản trị nào có thể đổi policy. Nhãn “customer-managed key” không tự chứng minh rằng không ai khác có khả năng giải mã.
+Distinguish who generates keys, who holds keys, who may invoke decryption, where operations run, and which admins can alter policies. A "customer-managed key" label does not prove nobody else can decrypt.
 
-EDPB cũng phân tích khác biệt giữa lưu trữ dữ liệu đã mã hóa với dịch vụ cần xử lý plaintext trong các use case của [Recommendations 01/2020](https://www.edpb.europa.eu/system/files/documents/2021-06/edpb_recommendations_202001vo.2.0_supplementarymeasurestransferstools_en.pdf). Lựa chọn biện pháp phải phù hợp khả năng truy cập thực tế, không chỉ tên thuật toán.
+EDPB also distinguishes encrypted-only hosting from services needing plaintext processing across use cases in [Recommendations 01/2020](https://www.edpb.europa.eu/system/files/documents/2021-06/edpb_recommendations_202001vo.2.0_supplementarymeasurestransferstools_en.pdf). Safeguards must match real access capabilities, not algorithm names alone.
 
-Pseudonymization có thể giảm phơi lộ nếu thông tin liên kết được bảo vệ riêng và người nhận không có đường nhận diện tương đương. Không tự coi dữ liệu đã hash hoặc bỏ tên là dữ liệu vô danh, không còn cần đánh giá luồng chuyển.
+Pseudonymization can reduce exposure when linking tables are protected separately and recipients lack equivalent identification paths. Never assume hashed or de-named data is anonymous and exempt from transfer review.
 
-## 8. Cổng chuyển phải thực thi đúng quyết định đã được phê duyệt
+## 8. Transfer Gates Must Enforce Approved Decisions
 
-### 8.1. Policy phải gắn với cả luồng và dữ liệu
+### 8.1. Policy Must Bind Both Flow and Data
 
-Một mẫu thiết kế là chỉ cho workload gửi dữ liệu qua đường được quản trị. Cổng chuyển kiểm identity, profile, schema và bên nhận trước khi gửi, không chỉ kiểm một cờ bật/tắt ở giao diện quản trị.
+One design pattern allows workloads to send data only via governed paths. The transfer gate checks identity, profile, schema, and recipient before dispatch—not merely an admin UI toggle.
 
 ```text
 sendApprovedTransfer(workloadIdentity, transferId, sourceBatch):
@@ -206,133 +206,133 @@ sendApprovedTransfer(workloadIdentity, transferId, sourceBatch):
     record delivery outcome and transfer manifest reference
 ```
 
-Đây là mã giả cho contract, không phải triển khai hoàn chỉnh của một sản phẩm. `loadCurrentTransferPolicy` phải kiểm trạng thái, điều kiện và độ mới, không chỉ tìm thấy một bản cấu hình bất kỳ.
+This is pseudocode for a contract, not a complete production implementation. `loadCurrentTransferPolicy` must check status, conditions, and freshness rather than fetching any stale config.
 
-`transferId` do người gọi gửi không đủ làm bằng chứng được phép. Policy phải giới hạn workload, dữ liệu và mục đích. Một batch có nội dung nhầm tenant hoặc có field mới không được gửi chỉ vì nó mang một Transfer ID hợp lệ.
+A caller-supplied `transferId` is insufficient proof of permission. Policy limits workload, data, and purpose. A batch holding wrong-tenant data or new fields must not ship merely because it carries a valid Transfer ID.
 
-### 8.2. Giảm dữ liệu trước điểm rời phạm vi
+### 8.2. Minimizing Data Before It Leaves Scope
 
-Phép biến đổi cần dùng allowlist. Ví dụ, analytics chỉ nhận mã giả danh theo scope, mã khóa học và khoảng thời gian đã giảm độ chi tiết; không nhận email, token phiên, nội dung hỗ trợ hay hồ sơ đầy đủ.
+Transformations must use allowlists. For example, analytics receives only scope-specific pseudonymous IDs, course IDs, and coarsened time buckets—never emails, session tokens, support text, or full profiles.
 
-Kiểm soát phải xảy ra trước khi dữ liệu tới bên không được nhận phần đó. Không gửi cả payload tới nhà cung cấp rồi yêu cầu họ tự bỏ field nhạy cảm để coi là đã giảm phơi lộ tại nguồn.
+Enforcement must happen before data reaches a party unauthorized for that slice. Never ship full payloads to a vendor and ask them to strip sensitive fields to claim source-side minimization.
 
-Dữ liệu không có nhãn, không phân loại được hoặc không khớp schema cần bị chặn hay đưa vào vùng cách ly được bảo vệ. Không dùng một classification mặc định ít nhạy cảm hơn để tránh làm gián đoạn pipeline.
+Unlabeled, unclassified, or schema-mismatched data must be blocked or routed to protected quarantine. Never default to a lower sensitivity classification just to keep pipelines moving.
 
-### 8.3. Chặn đường vòng
+### 8.3. Blocking Bypass Paths
 
-Nếu backend bị giới hạn egress nhưng trình duyệt vẫn gửi PII tới SDK bên ngoài, contract chuyển vẫn bị phá vỡ. Cần đánh giá SDK frontend, mobile, tag manager, webhook, upload trực tiếp, công cụ debug và những workload có đường mạng riêng.
+If backend egress is restricted while browsers still send PII to external SDKs, the transfer contract breaks. Evaluate frontend SDKs, mobile apps, tag managers, webhooks, direct uploads, debug tools, and workloads with separate network routes.
 
-Link chia sẻ hoặc quyền đọc object cũng có thể làm dữ liệu sẵn có cho bên nhận. Không giới hạn inventory vào các HTTP request có payload lớn do chính server chủ động gửi.
+Shared links or object read ACLs can also make data available to recipients. Never limit inventories solely to large HTTP payloads pushed actively by servers.
 
-## 9. Thực thi giới hạn địa điểm và bên nhận
+## 9. Enforcing Location and Recipient Constraints
 
-### 9.1. Kiểm soát nhiều lớp
+### 9.1. Layered Controls
 
-Yêu cầu có thể được thực thi bằng phối hợp:
+Requirements can be enforced by combining:
 
-- Policy triển khai và cấu hình hạ tầng giới hạn region, replica và repository.
-- Danh tính workload, quyền dịch vụ và phạm vi tài khoản của nhà cung cấp.
-- Egress gateway hoặc đường kết nối được phép, với endpoint và dịch vụ đã được quản trị.
-- Cấu hình của nhà cung cấp cho processing location, retention và truy cập hỗ trợ.
-- Phát hiện drift cùng quy trình đối chiếu bằng chứng từ các bên liên quan.
+- Deployment policies and infrastructure configs restricting regions, replicas, and repositories.
+- Workload identities, service permissions, and scoped vendor accounts.
+- Egress gateways or permitted paths with managed endpoints and services.
+- Vendor configurations for processing location, retention, and support access.
+- Drift detection alongside evidence reconciliation across involved parties.
 
-Chỉ kiểm GeoIP không đủ xác định pháp nhân nhận, nơi dữ liệu được lưu hoặc nơi nhân sự xử lý. VPN, proxy, mạng phân phối và endpoint dùng chung có thể làm vị trí mạng quan sát được khác với phạm vi cần quản trị.
+GeoIP checks alone cannot establish the receiving legal entity, storage site, or staff location. VPNs, proxies, CDNs, and shared endpoints cause observed network IPs to diverge from governed scope.
 
-Xác thực TLS của endpoint cũng không chứng minh dữ liệu không bị chuyển tiếp phía sau endpoint. Cần phân biệt bằng chứng mà hệ thống mình quan sát được với bằng chứng phụ thuộc cấu hình, hợp đồng hoặc đánh giá nhà cung cấp.
+Endpoint TLS validation also does not prove data is not forwarded behind that endpoint. Separate directly observable system evidence from evidence dependent on vendor settings, contracts, or assessments.
 
-### 9.2. Phát hiện drift so với register
+### 9.2. Detecting Drift Against the Register
 
-Inventory phải được đối chiếu với cấu hình thực tế: tài nguyên mới, bật tính năng analytics, đổi region backup, thêm endpoint log hoặc thay đổi default của SDK có thể tạo luồng mới.
+Reconcile inventories against live configs: new resources, enabled analytics toggles, changed backup regions, added log endpoints, or SDK default shifts can open unapproved flows.
 
-Các thuộc tính quan trọng có thể được đưa vào kiểm tra trước deploy và kiểm tra sau triển khai. Nếu không quan sát trực tiếp được một thuộc tính bên nhà cung cấp, phải chỉ rõ owner, nguồn chứng minh và thời điểm rà soát thay vì đánh dấu tự động “đã kiểm chứng”.
+Key attributes can enter pre-deploy checks and post-deploy audits. Where a vendor attribute cannot be observed directly, name the owner, evidence source, and review date rather than auto-marking "verified."
 
-Không lấy một cam kết chung “dữ liệu ở trong khu vực X” làm bằng chứng cho cả control plane, support access, backup và mọi subprocessor nếu phạm vi cam kết không bao phủ chúng.
+Never use a generic "data stays in region X" statement as proof covering control planes, support access, backups, and all sub-processors if the commitment excludes them.
 
-## 10. Truy cập từ xa và đặc quyền hỗ trợ
+## 10. Remote Access and Support Privileges
 
-Truy cập từ xa có thể công bố dữ liệu mà không tạo một file export rõ ràng. Contract cần nêu pháp nhân sử dụng nhân sự, nhóm người được phép, địa điểm/phạm vi truy cập, loại dữ liệu, mục đích và thời gian.
+Remote access can disclose data without creating a clear export file. Contracts must specify the employing entity, permitted roles, access locations/scope, data types, purposes, and durations.
 
-Một profile hỗ trợ minh họa có thể yêu cầu:
+An illustrative support profile can require:
 
-- Ưu tiên dữ liệu tổng hợp, đã làm sạch hoặc màn hình giới hạn trước khi cấp plaintext.
-- Danh tính cá nhân, xác thực phù hợp và quyền có thời hạn gắn với ticket.
-- Quyền theo tenant, tài nguyên và thao tác; không dùng tài khoản chung toàn production.
-- Kiểm soát download, clipboard, công cụ chuyển file và session recording theo phạm vi phù hợp.
-- Theo dõi việc cấp, dùng và thu hồi quyền; kiểm cả phiên đang hoạt động khi hết thời hạn.
+- Aggregated, sanitized, or masked views before granting plaintext.
+- Individual identities, appropriate authentication, and ticket-bound time-limited access.
+- Permissions scoped by tenant, resource, and action; zero shared production-wide accounts.
+- Controls on downloads, clipboards, file transfers, and session recording as suited.
+- Auditing grant, use, and revocation; checking active sessions upon expiry.
 
-Các biện pháp giao diện không bảo đảm tuyệt đối rằng không thể chụp lại dữ liệu bằng phương tiện khác. Yêu cầu phải nói đúng mức bảo vệ và phối hợp kỹ thuật, quản trị cùng đánh giá bên nhận.
+UI restrictions do not absolutely prevent capturing screens by external means. Requirements must state realistic assurance levels and combine technical, administrative, and recipient assessments.
 
-Nếu nguồn vị trí của nhân sự không đáng tin cậy, không suy rằng kiểm một địa chỉ IP đã xác nhận họ ở quốc gia được phép. Cần cơ chế tin cậy phù hợp hoặc không cấp truy cập đòi hỏi điều kiện mà hệ thống không thể chứng minh.
+If staff location signals are untrusted, never infer an IP check confirms presence in a permitted country. Require reliable mechanisms or withhold access conditioned on facts the system cannot prove.
 
-Đường truy cập khẩn cấp cũng phải được đặc tả. Tên gọi “break glass” không tự cho phép bỏ ràng buộc chuyển hoặc cam kết với khách hàng; phạm vi ngoại lệ phải có căn cứ, thẩm quyền, thời hạn và bằng chứng.
+Break-glass emergency paths must also be specified. Calling something "break glass" never waives transfer limits or customer commitments; exception scopes need rationale, authority, time caps, and evidence.
 
-## 11. Chuyển tiếp, quyền của chủ thể và kết thúc dịch vụ
+## 11. Onward Transfers, Subject Rights, and Offboarding
 
-### 11.1. Onward transfer cần một đồ thị trách nhiệm
+### 11.1. Onward Transfers Require a Responsibility Graph
 
-Bên nhận có thể dùng dịch vụ lưu trữ, hỗ trợ hoặc analytics khác. Register cần nêu bên xử lý tiếp theo, hoạt động, nơi xử lý và điều kiện thay đổi. Nếu chỉ ghi nhà cung cấp cấp một, tổ chức có thể mất dấu phần còn lại của chuỗi.
+Recipients may use sub-processors for hosting, support, or analytics. Registers must document onward processors, activities, locations, and change rules. Recording only Tier-1 vendors loses sight of the rest of the chain.
 
-Hợp đồng và quy trình vận hành cần xử lý việc thêm hoặc thay subprocessor theo profile áp dụng. Không mặc định chấp thuận nhà cung cấp A đồng nghĩa chấp thuận mọi bên mà A sẽ sử dụng trong tương lai.
+Contracts and ops must handle adding or swapping sub-processors per applicable profile. Approving vendor A never implies approving every future entity A hires.
 
-Khi phát hiện bên nhận mới ngoài phạm vi, hệ thống cần có cách ngừng luồng hoặc hạn chế dữ liệu trong thời gian đánh giá. Một thông báo của vendor không tự trở thành quyết định mở rộng policy của tổ chức.
+When spotting an out-of-scope new recipient, systems need ways to pause flows or restrict data during evaluation. A vendor announcement email does not automatically expand organizational policy.
 
-### 11.2. Phối hợp thực hiện quyền và xử lý sự cố
+### 11.2. Coordinating Subject Rights and Incident Response
 
-Thiết kế phải duy trì được liên kết giữa dữ liệu đã chuyển và nguồn, nhằm hỗ trợ truy xuất, sửa, xóa hoặc hạn chế theo quyết định hợp lệ. Pseudonymization không được làm mất toàn bộ khả năng phối hợp mà nghiệp vụ và profile vẫn cần.
+Designs must maintain linkage between transferred data and sources to support access, correction, deletion, or restriction under valid decisions. Pseudonymization must not break coordination capabilities required by business and profiles.
 
-Các mốc phối hợp với bên nhận cần tách thời gian tiếp nhận, phản hồi, thực hiện, xác nhận và các bản sao có retention khác. Thời hạn thông báo sự cố hoặc hỗ trợ quyền được lấy theo profile và thỏa thuận áp dụng, không dùng một con số chung cho mọi quốc gia và mọi vai trò.
+Coordination timelines with recipients should separate intake, response, execution, confirmation, and differing backup retentions. Incident or rights deadlines come from applicable profiles and agreements—never one universal number across all countries and roles.
 
-Yêu cầu từ cơ quan có thẩm quyền cần có đường tiếp nhận, đánh giá, quyết định và lưu bằng chứng phù hợp. Quy tắc thông báo cho bên chuyển hoặc chủ thể phải phản ánh điều kiện pháp luật thực tế; không cam kết rằng luôn có thể thông báo mọi yêu cầu trong mọi tình huống.
+Demands from public authorities need proper intake, review, decision, and evidence paths. Rules for notifying exporters or subjects must reflect real legal constraints; never promise universal notification in every situation.
 
-### 11.3. Hết hạn hoặc kết thúc hợp đồng
+### 11.3. Contract Expiry or Termination
 
-Ngừng gửi dữ liệu mới không tự xóa dữ liệu đã giao. Exit plan phải xác định việc trả lại, chuyển sang dịch vụ khác, xóa bản online, xử lý backup và bằng chứng mà bên nhận có thể cung cấp.
+Stopping new transmissions does not delete already delivered data. Exit plans must address return, migration, live-store deletion, backup handling, and achievable recipient evidence.
 
-Hủy credential chỉ chặn một đường truy cập; nó không chứng minh payload đã mất khỏi queue, object, replica hoặc snapshot bên nhận. Từng nghĩa vụ phải có cơ chế và bằng chứng riêng.
+Revoking credentials blocks only one access path; it does not prove payloads vanished from recipient queues, objects, replicas, or snapshots. Each obligation needs its own mechanism and proof.
 
-Không mô tả việc thu hồi khóa dùng chung như phương án xóa theo từng người nếu nó không thực sự đạt phạm vi đó. Cũng cần tính tới bên nào đã có plaintext hoặc bản sao trước khi khóa bị thu hồi.
+Never describe revoking a shared key as per-subject erasure if it does not actually achieve that scope. Account for who already held plaintext or copies before key revocation.
 
-## 12. Retry, failover và phục hồi không được mở rộng phạm vi
+## 12. Retries, Failover, and Recovery Must Not Widen Scope
 
-### 12.1. Job trong queue phải được đánh giá lại
+### 12.1. Queued Jobs Must Be Re-Evaluated
 
-Một job được đưa vào queue khi policy còn hiệu lực có thể chạy sau khi luồng đã bị đình chỉ. Do đó, việc kiểm quyền chỉ lúc enqueue là không đủ; cần kiểm lại ở điểm gửi theo contract về độ mới.
+A job enqueued under a valid policy may execute after that flow is suspended. Enqueue-time checks alone are insufficient; re-check at dispatch per freshness contracts.
 
-Retry không được tự chọn endpoint toàn cầu, region mặc định hoặc nhà cung cấp dự phòng ngoài profile. Giới hạn idempotency và chống trùng lặp nghiệp vụ cũng cần giữ, nhưng chúng không thay thế kiểm điều kiện chuyển.
+Retries must never fall back to global endpoints, default regions, or unapproved backup vendors outside the profile. Idempotency and business deduplication remain necessary yet never replace transfer-condition checks.
 
-Nếu policy service, khóa hoặc biện pháp bảo vệ bắt buộc không hoạt động, luồng cần dừng hoặc giữ dữ liệu trong queue được bảo vệ tại phạm vi được phép. Dead-letter queue và dữ liệu lỗi phải có cùng kiểm soát phù hợp; không gửi raw payload sang hệ thống giám sát toàn cầu để debug.
+If policy services, keys, or mandatory safeguards fail, flows must halt or buffer inside protected storage within permitted zones. Dead-letter queues and failure dumps need equivalent controls; never forward raw payloads to global monitoring tools for debugging.
 
-### 12.2. DR phải được phê duyệt như một luồng
+### 12.2. DR Must Be Approved as a Transfer Flow
 
-Disaster recovery có thể sao chép dữ liệu sang địa điểm khác, mở khóa tại nơi khác hoặc cấp quyền hỗ trợ bổ sung. Các khả năng đó cần được xác định trước, không coi là chi tiết vận hành nằm ngoài mô hình dữ liệu.
+Disaster recovery can replicate data cross-region, decrypt elsewhere, or grant extra support access. Anticipate those capabilities upfront instead of treating ops details as outside the data model.
 
-RTO và RPO phải được thiết kế cùng ràng buộc dữ liệu. Nếu mọi điểm phục hồi được phép đều không khả dụng, đặc tả phải nêu hành vi suy giảm phù hợp; không tự failover xuyên ranh giới chưa được phép chỉ để giữ dịch vụ hoạt động.
+Design RTO and RPO alongside data constraints. If no permitted recovery point is available, specify graceful degradation; never fail over across unapproved boundaries merely to stay online.
 
-Diễn tập restore cần xác nhận region, tài khoản, quyền, khóa, logging và policy hiện tại trước khi phục vụ. Restore một cấu hình cũ không được làm sống lại luồng đã bị loại bỏ.
+Restore drills must verify regions, accounts, ACLs, keys, logging, and current policies prior to serving. Restoring stale configs must never resurrect retired transfer flows.
 
-### 12.3. Ngân sách dừng chuyển phải đo được
+### 12.3. Transfer-Suspension Budgets Must Be Measurable
 
-Ví dụ yêu cầu kỹ thuật:
+Example technical requirement:
 
-> Sau khi quyết định đình chỉ một Transfer ID được ghi bền vững tại T0, mọi lần gửi mới thuộc luồng đó phải bị từ chối từ T0 + 60 giây; job tồn đọng và retry cũng nằm trong phạm vi.
+> Once a decision suspending a Transfer ID is durably persisted at T0, all new dispatches under that flow must be rejected by T0 + 60 seconds; backlogged queue items and retries are in scope.
 
-Con số 60 giây là lựa chọn minh họa. Muốn cam kết phải giới hạn cache, thời hạn quyền, đường gửi trực tiếp và hành vi của worker khi không cập nhật được trạng thái. Một cảnh báo sau vài giờ không đáp ứng yêu cầu này.
+60 seconds is an illustrative choice. Achieving it requires capping cache TTLs, token lifetimes, direct dispatch paths, and worker behavior when state refreshes fail. Alerting hours later fails this requirement.
 
-Đặc tả phải nói rõ xử lý request đang truyền hoặc phiên hỗ trợ đang mở. Ngừng phát hành yêu cầu mới không thu hồi được dữ liệu đã tới bên nhận; việc xử lý dữ liệu trước đó là luồng ứng phó riêng.
+Specify behavior for in-flight requests or open support sessions. Stopping new dispatches does not recall data already received externally; addressing previously sent data belongs to a separate response flow.
 
-## 13. Quản lý thay đổi, audit và ứng phó
+## 13. Change Management, Auditing, and Incident Response
 
-### 13.1. Khi nào phải xem xét lại?
+### 13.1. When Must Flows Be Re-Reviewed?
 
-Các trigger có thể gồm đổi bên nhận hoặc pháp nhân, thêm quốc gia/region, thêm mục đích, đổi loại dữ liệu, mở quyền plaintext, thêm subprocessor, đổi cách quản lý khóa, thay hồ sơ pháp lý hoặc thay đổi điều kiện được viện dẫn.
+Triggers include changing recipient or legal entity, adding countries/regions, adding purposes, changing data categories, opening plaintext access, adding sub-processors, altering key management, changing legal profiles, or changing relied-upon conditions.
 
-Không phải mọi thay đổi nhỏ đều cần cùng một quy trình, nhưng policy phải phân loại được điều gì ảnh hưởng tới quyết định chuyển. Một phiên bản schema tăng thêm địa chỉ email có thể quan trọng hơn nhiều so với một bản sửa tên field thuần túy.
+Not every minor edit demands identical workflow, yet policies must classify what affects transfer decisions. A schema bump adding email addresses matters far more than renaming a benign field.
 
-Registry cần lưu lịch sử quyết định và thời điểm hiệu lực. Không sửa đè một kết luận cũ khiến không thể biết vì sao một batch trước đó đã được cho phép.
+Registries must retain decision history and effective timestamps. Never overwrite old conclusions such that prior batch approvals become unexplainable.
 
-### 13.2. Audit cần đủ điều tra mà không nhân bản dữ liệu
+### 13.2. Audits Must Enable Investigation Without Duplicating Data
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ```yaml
 eventType: CROSS_BORDER_TRANSFER_EVALUATED
@@ -347,34 +347,34 @@ batchAuditRef: batch-demo-321
 correlationId: trace-demo-914
 ```
 
-Audit không chứa raw payload, secret, token truy cập hoặc thông tin nhận diện không cần thiết. Log cũng có nơi lưu và bên xử lý; chính audit pipeline phải nằm trong inventory tương ứng.
+Audits omit raw payloads, secrets, access tokens, and unneeded identifiers. Logs also have storage sites and processors; the audit pipeline itself belongs in the inventory.
 
-Một transfer manifest có thể giúp đối chiếu batch, scope, bên nhận, thời điểm, policy và kết quả. “Đã gửi” phải được định nghĩa rõ: bắt đầu truyền, được endpoint chấp nhận hay được bên nhận xác nhận xử lý. Không dùng một trạng thái duy nhất cho mọi mốc.
+Transfer manifests aid reconciling batches, scope, recipients, timing, policies, and outcomes. Clearly define "sent": transmission started, endpoint accepted, or recipient confirmed processing. Never lump all milestones under one status.
 
-### 13.3. Xử lý phát hiện chuyển ngoài phạm vi
+### 13.3. Handling Discovered Out-of-Scope Transfers
 
-Quy trình cần xác định cách chặn luồng, thu hồi quyền liên quan, bảo toàn bằng chứng, xác định dữ liệu/bên nhận chịu tác động và phối hợp xử lý bản sao đã giao. Việc thông báo và báo cáo theo profile áp dụng phải được giao cho owner rõ ràng.
+Procedures must specify halting flows, revoking credentials, preserving evidence, scoping affected data/recipients, and coordinating handling of delivered copies. Applicable notices and reports under the active profile need clear owners.
 
-Sửa endpoint hiện tại không chứng minh sự cố đã được khắc phục hoàn toàn. Phải kiểm cả queue cũ, retry, backup, SDK, công cụ hỗ trợ và đường chuyển tiếp đã hoạt động trong giai đoạn ảnh hưởng.
+Patching the current endpoint does not prove full remediation. Inspect stale queues, retries, backups, SDKs, support tools, and onward flows active during the exposure window.
 
-## 14. Bộ yêu cầu bảo mật mẫu liên kết với rủi ro
+## 14. Risk-Linked Sample Security Requirement Set
 
-| ID | Yêu cầu | Rủi ro và bằng chứng nghiệm thu |
-|---|---|---|
-| XFER-01 | Mỗi luồng dữ liệu hoặc quyền truy cập qua ranh giới cần kiểm soát có inventory, owner và kết quả phân loại theo profile | R1, R2; đối chiếu sơ đồ, tài nguyên, SDK và vendor register |
-| XFER-02 | Policy chuyển xác định dữ liệu, mục đích, bên nhận, địa điểm, cơ sở đánh giá và thời điểm rà soát | R1, R4; hồ sơ quyết định có phiên bản và scope khớp |
-| XFER-03 | Payload được giảm theo allowlist trước khi gửi; thiếu classification hoặc sai schema dẫn đến chặn/cách ly | R7; dữ liệu canary, schema mới và kiểm payload tại ranh giới |
-| XFER-04 | Chỉ workload được cấp mới dùng Transfer ID; client không tự mở rộng bên nhận hoặc region | R1, R7; ca giả mạo metadata, đổi endpoint và workload khác |
-| XFER-05 | Cấu hình triển khai, egress, vendor service và quyền storage phù hợp registry; phát hiện drift có owner xử lý | R1, R2; kiểm cấu hình hiệu lực và đường truy cập trực tiếp |
-| XFER-06 | Biện pháp mã hóa và quản lý khóa được mô tả theo khả năng truy cập thực tế của từng bên | R5; ma trận quyền khóa, đường giải mã và đánh giá plaintext |
-| XFER-07 | Truy cập hỗ trợ có danh tính, scope, thời hạn và điều kiện địa điểm phù hợp; không có tài khoản chung vượt phạm vi | R2, R5; thử cấp/thu hồi quyền và kiểm phiên hỗ trợ |
-| XFER-08 | Bên xử lý tiếp theo và thay đổi mục đích/địa điểm được đánh giá theo policy trước khi mở rộng luồng | R3, R4; thay subprocessor và kiểm kết quả gate |
-| XFER-09 | Policy đình chỉ hoặc hết hiệu lực ngăn gửi mới trong ngân sách đã công bố, gồm queue và retry | R4, R8; đo end-to-end trên mọi worker và đường gửi |
-| XFER-10 | Backup, failover, restore và telemetry giữ ràng buộc dữ liệu; không fallback sang đích ngoài profile | R2, R6; diễn tập DR, lỗi phụ thuộc và kiểm vùng trung gian |
-| XFER-11 | Có cơ chế phối hợp quyền của chủ thể, retention, kết thúc dịch vụ và xử lý dữ liệu đã giao | R3, R8; diễn tập yêu cầu, exit plan và bằng chứng từ bên nhận |
-| XFER-12 | Audit truy vết quyết định và kết quả theo policy mà không tạo bản sao PII ngoài phạm vi; thay đổi quan trọng kích hoạt rà soát | R2, R4, R8; kiểm log, manifest, lịch sử và trigger thay đổi |
+| ID | Requirement | Risk and Acceptance Evidence |
+| --- | --- | --- |
+| XFER-01 | Every data flow or access path crossing controlled boundaries has inventory entry, owner, and profile classification | R1, R2; reconcile diagrams, resources, SDKs, and vendor registers |
+| XFER-02 | Transfer policies specify data, purpose, recipient, locations, assessment basis, and review dates | R1, R4; versioned decision records matching live scope |
+| XFER-03 | Payloads minimize via allowlists prior to dispatch; missing classification or schema errors block/quarantine | R7; canary fixtures, new schemas, and boundary payload inspection |
+| XFER-04 | Only authorized workloads use a Transfer ID; clients cannot widen recipients or regions | R1, R7; spoofed metadata, swapped endpoints, and unauthorized workload tests |
+| XFER-05 | Deployment configs, egress, vendor settings, and storage ACLs match the register; drift alerts assign owners | R1, R2; inspect effective configs and direct access paths |
+| XFER-06 | Encryption and key management are described per each party's actual plaintext access capability | R5; key-permission matrices, decryption paths, plaintext evaluations |
+| XFER-07 | Support access binds to individual identity, scope, duration, and location preconditions; zero shared broad accounts | R2, R5; test grant/revocation and support session controls |
+| XFER-08 | Sub-processors and purpose/location shifts undergo policy review prior to widening flows | R3, R4; swap sub-processor and verify gate blocks |
+| XFER-09 | Suspended or expired policies halt new dispatches within published budgets, covering queues and retries | R4, R8; measure end-to-end across all workers and dispatchers |
+| XFER-10 | Backups, failovers, restores, and telemetry uphold data constraints; zero out-of-profile destination fallbacks | R2, R6; DR drills, dependency faults, staging inspection |
+| XFER-11 | Mechanisms coordinate subject rights, retention, service exit, and already-sent data handling | R3, R8; rights drills, exit plans, recipient evidence |
+| XFER-12 | Audits trace decisions and outcomes per policy without copying PII out of scope; material changes trigger reviews | R2, R4, R8; inspect logs, manifests, history, and change gates |
 
-Ví dụ đặc tả chi tiết cho chống mở rộng phạm vi khi lỗi:
+Detailed specification example preventing failure-time scope expansion:
 
 ```yaml
 id: XFER-10
@@ -396,46 +396,46 @@ evidence:
 owner: data-platform
 ```
 
-Thước đo trên chỉ có giá trị khi xác định được những điểm gửi nằm trong phạm vi thực thi. Một gateway báo không có lần vi phạm không chứng minh SDK hoặc service khác không có đường gửi vòng.
+Metrics above hold value only when all dispatch points in enforcement scope are mapped. Zero violations at one gateway does not prove another SDK or service lacks a bypass route.
 
-## 15. Ma trận kiểm thử và bằng chứng ở đúng ranh giới
+## 15. Test Matrix and Evidence at the Exact Boundaries
 
-Đây là tiêu chí thiết kế kiểm thử, chưa phải kết quả QA của một triển khai cụ thể. Dùng dữ liệu tổng hợp và tài khoản có thẩm quyền.
+These are test design criteria, not QA results of a specific deployment. Use synthetic data and authorized accounts.
 
-| Tình huống | Kết quả mong đợi |
-|---|---|
-| Luồng đúng workload, schema, bên nhận và policy | Được gửi, có quyết định và kết quả truy vết được |
-| Client đổi Transfer ID hoặc giả tenant/classification | Không vượt phạm vi dữ liệu và workload được cấp |
-| Payload xuất hiện email, token hoặc field ngoài schema | Bị loại đúng profile hoặc chặn trước ranh giới, không âm thầm gửi |
-| Endpoint đúng tên miền nhưng cấu hình service/region đổi | Drift được phát hiện; hành vi theo contract đã định |
-| Primary endpoint lỗi, chỉ có fallback ngoài profile | Không gửi tới fallback đó |
-| Policy service lỗi, policy hết hạn hoặc không đủ mới | Không bỏ kiểm tra để tiếp tục chuyển |
-| Job được enqueue trước khi policy bị đình chỉ | Khi chạy vẫn bị chặn theo ngân sách dừng chuyển |
-| Worker retry sau restart với cấu hình cache cũ | Không khôi phục quyền chuyển đã bị thu hồi |
-| Nhân sự hỗ trợ thử đọc ngoài tenant hoặc sau hết thời hạn | Bị từ chối theo scope và quy tắc phiên |
-| Người gọi thử đi thẳng object storage, webhook hoặc API phụ | Không vượt cổng và quyền đã đặc tả |
-| SDK frontend hoặc crash report có canary dữ liệu cá nhân | Không phát tán canary qua đường ngoài profile |
-| Thay khóa hoặc policy cho phép bên nhận giải mã thêm | Kích hoạt đánh giá theo mức thay đổi và kiểm quyền thực tế |
-| Vendor thêm subprocessor hoặc nơi hỗ trợ mới | Không tự kế thừa chấp thuận ngoài phạm vi |
-| Failover/restore chọn region hoặc cấu hình cũ không được phép | Bị chặn trước khi dữ liệu được chuyển hoặc phục vụ |
-| Yêu cầu sửa/xóa/hạn chế dữ liệu đã chuyển được chấp nhận | Có phối hợp, trạng thái và bằng chứng theo phạm vi công bố |
-| Hết hạn hợp đồng nhưng queue, backup hoặc credential còn tồn tại | Ngừng gửi mới và xử lý bản sao theo exit plan |
-| Kiểm audit, error log và vùng cách ly | Có bằng chứng cần thiết, không lộ payload/secret ngoài policy |
-| Thay profile pháp lý hoặc điều kiện được viện dẫn | Có quyết định phiên bản mới và tác động tới luồng liên quan |
+| Scenario | Expected Outcome |
+| --- | --- |
+| Flow matches workload, schema, recipient, and policy | Dispatched with traceable decision and outcome |
+| Client swaps Transfer ID or spoofs tenant/classification | Cannot exceed data scope or granted workload |
+| Payload contains email, token, or out-of-schema field | Stripped per profile or blocked before boundary, never silently sent |
+| Endpoint hostname matches while service/region config drifts | Drift detected; system obeys failure contract |
+| Primary endpoint fails with only out-of-profile fallback available | Does not dispatch to that fallback |
+| Policy service unavailable, expired, or stale | Never skips checks to continue transferring |
+| Job enqueued prior to policy suspension | Blocked at runtime within suspension budget |
+| Worker retries after restart with stale cache | Cannot resurrect revoked transfer permission |
+| Support staff tries reading outside tenant or past expiry | Denied per scope and session rules |
+| Caller hits object storage, webhook, or auxiliary API directly | Cannot bypass specified gates and permissions |
+| Frontend SDK or crash report carries personal data canary | Zero canary leakage via out-of-profile paths |
+| Key or policy shift grants recipient wider decryption | Triggers change-level review and re-verifies real permissions |
+| Vendor adds new sub-processor or support site | Never inherits out-of-scope approval automatically |
+| Failover/restore picks disallowed region or stale config | Blocked prior to transferring or serving data |
+| Accepted correction/deletion/restriction on transferred data | Coordinated with statuses and evidence matching published scope |
+| Contract expires while queues, backups, or credentials linger | Halts new sends and disposes copies per exit plan |
+| Inspect audits, error logs, and quarantine areas | Required evidence present; zero out-of-policy payload/secret leaks |
+| Legal profile or relied-upon basis changes | New versioned decision recorded and applied to affected flows |
 
-Bằng chứng kỹ thuật có thể gồm policy hiệu lực, cấu hình cloud, log quyết định, quan sát egress, trạng thái queue và kết quả diễn tập. Bằng chứng từ bên nhận có thể gồm cấu hình được xác nhận, phạm vi dịch vụ, hồ sơ đánh giá hoặc kết quả kiểm tra theo thỏa thuận.
+Technical evidence can include active policies, cloud configs, decision logs, egress observations, queue states, and drill records. Recipient evidence can include confirmed settings, service scope, assessment dossiers, or agreed audit results.
 
-Phải ghi rõ giới hạn quan sát. Hệ thống nguồn có thể chứng minh nó không gửi field bị cấm qua đường đã kiểm soát, nhưng không tự chứng minh mọi hoạt động nội bộ của nhà cung cấp chỉ bằng packet capture ở nguồn.
+State observation limits clearly. Source systems can prove they omitted forbidden fields on controlled paths, yet cannot prove a vendor's internal operations solely via source-side packet captures.
 
-## 16. Những lỗi đặc tả thường gặp
+## 16. Common Specification Mistakes
 
-- **“Máy chủ chính ở đúng nước là đủ.”** Bỏ sót replica, backup, support, telemetry và bên xử lý tiếp theo.
-- **“Mọi truy cập từ nước ngoài đều có cùng phân loại pháp lý.”** Không phân biệt hoạt động, chủ thể pháp lý và chế độ áp dụng.
-- **“Đã ký SCC hoặc đã có đồng ý thì chuyển gì cũng được.”** Không kiểm scope, điều kiện, mục đích và hiệu quả bảo đảm.
-- **“Có TLS và mã hóa ổ đĩa nên bên nhận không đọc được.”** Bỏ qua nhu cầu xử lý plaintext và quyền sử dụng khóa.
-- **“GeoIP đúng là đã chứng minh residency.”** Nhầm vị trí mạng với nơi lưu, xử lý và pháp nhân nhận.
-- **“Queue đã được cho phép lúc tạo nên cứ gửi.”** Không kiểm đình chỉ, hết hiệu lực hoặc thay đổi policy tại điểm thực thi.
-- **“DR là ngoại lệ tự động.”** Cho phép tính sẵn sàng vượt ranh giới chưa được xác định.
-- **“Ngừng gọi API là đã xóa dữ liệu bên nhận.”** Không xử lý dữ liệu đã giao, chuyển tiếp và backup.
+- **"Primary servers in the right country suffice."** Misses replicas, backups, support, telemetry, and onward processors.
+- **"All cross-border access shares one legal classification."** Fails to distinguish activities, legal entities, and applicable regimes.
+- **"Signed SCCs or got consent means anything can move."** Skips scope, conditions, purposes, and safeguard effectiveness.
+- **"TLS and disk encryption mean recipients cannot read it."** Ignores plaintext processing needs and key usage rights.
+- **"Right GeoIP proves residency."** Confuses network IPs with storage, processing sites, and receiving entities.
+- **"Enqueued when allowed so send it anyway."** Ignores mid-flight suspensions, expirations, and policy shifts.
+- **"DR is an automatic exemption."** Lets availability breach undefined borders.
+- **"Stopping API calls equals deleting recipient data."** Neglects delivered copies, onward transfers, and backups.
 
-Một yêu cầu chuyển dữ liệu xuyên biên giới tốt nối được quyết định pháp lý và quản trị với một luồng kỹ thuật cụ thể: dữ liệu nào, từ đâu, tới pháp nhân và dịch vụ nào, với mục đích, quyền truy cập và biện pháp bảo vệ nào. Khi phạm vi, điều kiện thay đổi, hành vi khi lỗi và bằng chứng được đặc tả rõ, tổ chức mới có thể kiểm chứng rằng kiến trúc thực tế tiếp tục tuân theo quyết định đã đưa ra.
+A strong cross-border transfer requirement links governance and legal decisions to concrete technical flows: which data, from where, to which legal entity and service, for what purpose, under what access controls and safeguards. When scope, change triggers, failure behaviors, and evidence are explicitly specified, organizations can continuously verify that live architecture obeys the decisions made.

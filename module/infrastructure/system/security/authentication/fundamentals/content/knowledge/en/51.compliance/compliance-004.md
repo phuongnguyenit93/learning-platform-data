@@ -1,66 +1,66 @@
-# Access review — Rà soát quyền truy cập và vòng đời quyền danh tính
+# Access review — Access reviews and the identity entitlement lifecycle
 
-## 1. Access review là gì?
+## 1. What is an access review?
 
-**Access review** (rà soát quyền truy cập) là quy trình định kỳ hoặc theo sự kiện để xác nhận mỗi người dùng, service identity và workload chỉ còn những quyền cần thiết, đúng phạm vi và có người chịu trách nhiệm. Người rà soát xem ai đang có quyền gì, quyền đó được cấp vì mục đích nào, còn cần thiết không, có vượt quá vai trò hay không và cần giữ, giảm, thu hồi hoặc điều tra.
+An **access review** is a periodic or event-driven process to confirm that every user, service identity, and workload retains only the permissions that are necessary, properly scoped, and have an accountable owner. Reviewers examine who holds which permissions, why those permissions were granted, whether they are still needed, whether they exceed the role, and whether they should be kept, reduced, revoked, or investigated.
 
-Ví dụ: một nhân viên chuyển từ nhóm vận hành sang nhóm phát triển. Hệ thống nhân sự đã cập nhật phòng ban nhưng quyền truy cập production, nhóm quản trị và OAuth grant cũ vẫn còn. Access review đối chiếu vai trò hiện tại với các quyền thực tế, yêu cầu owner xác nhận quyền còn cần, sau đó thu hồi các quyền không còn phù hợp và ghi lại bằng chứng.
+For example: an employee transfers from operations to product development. HR updates the department, but production access, admin groups, and old OAuth grants remain. An access review reconciles the current role against actual entitlements, asks the owner to confirm continued need, revokes inappropriate permissions, and records the evidence.
 
-Trong chương **Compliance** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, access review kết nối credential, mật khẩu, MFA, passkey, chứng chỉ, token, session, liên kết danh tính và khôi phục tài khoản. Người học cần hiểu access review là kiểm soát vòng đời quyền: xác định danh tính, xác minh người phê duyệt, rà soát entitlement, thực thi quyết định và giữ audit evidence. Việc xác thực thành công chỉ chứng minh một principal đã được xác minh theo một mức assurance; nó không tự chứng minh principal được phép truy cập mọi tài nguyên.
+In the **Compliance** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, access reviews connect credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Learners should understand access reviews as a permission lifecycle control: identifying identities, verifying approvers, reviewing entitlements, enforcing decisions, and retaining audit evidence. Successful authentication only proves a principal was verified at a given assurance level; it does not by itself prove the principal is permitted to access every resource.
 
-**Access review không chỉ là gửi danh sách quyền cho quản lý bấm Approve.** Review có giá trị khi dữ liệu đầy đủ, người phê duyệt hiểu phạm vi, quyết định có căn cứ, quyền bị thu hồi thực sự ở mọi hệ thống và bằng chứng có thể kiểm tra lại.
+**An access review is not just sending a list of permissions to a manager to click Approve.** A review is meaningful only when data is complete, approvers understand scope, decisions are justified, permissions are actually revoked across every system, and evidence is verifiable.
 
-## 2. Vì sao access review quan trọng?
+## 2. Why are access reviews important?
 
-Quyền truy cập thay đổi theo thời gian. Nhân viên chuyển nhóm, nghỉ việc, làm dự án tạm thời; nhà cung cấp kết thúc hợp đồng; workload được thay thế; ứng dụng được tích hợp qua OAuth; certificate và API key có thể tồn tại lâu hơn mục đích ban đầu.
+Access changes over time. Employees change teams, leave the organization, or work on temporary projects; vendors finish contracts; workloads are replaced; applications integrate via OAuth; and certificates and API keys can outlive their original purpose.
 
-Nếu quyền không được rà soát:
+If permissions are not reviewed:
 
-- Người dùng giữ quyền cũ sau khi chuyển vai trò.
-- Tài khoản đã nghỉ việc vẫn còn session, token hoặc key hoạt động.
-- Nhóm đặc quyền có thành viên không còn nhiệm vụ phù hợp.
-- Service account có scope rộng và không có owner.
-- OAuth grant vẫn truy cập dữ liệu sau khi dự án kết thúc.
-- Tài khoản khẩn cấp hoặc break-glass không được kiểm tra sau khi sử dụng.
-- Credential dự phòng hoặc thiết bị cũ vẫn được tin cậy.
-- Một người có thể vừa tạo vừa tự phê duyệt quyền của mình.
+- Users retain old privileges after changing roles.
+- Departed accounts still have active sessions, tokens, or keys.
+- Privileged groups contain members whose duties no longer fit.
+- Service accounts hold broad scopes with no owner.
+- OAuth grants continue accessing data after a project ends.
+- Emergency or break-glass accounts go unexamined after use.
+- Backup credentials or old devices remain trusted.
+- One person might create and self-approve their own access.
 
-Access review giúp phát hiện quyền dư thừa và xác nhận trách nhiệm. Nó bổ sung cho provisioning, deprovisioning, authorization policy, MFA và monitoring; không thay thế các kiểm soát này.
+Access reviews detect excessive access and confirm accountability. They complement provisioning, deprovisioning, authorization policies, MFA, and monitoring; they do not replace those controls.
 
-## 3. Phân biệt identity, authentication, entitlement và authorization
+## 3. Distinguishing identity, authentication, entitlement, and authorization
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| **Identity** | Ai hoặc workload nào đang được đại diện? | Nhân viên, service principal, thiết bị hoặc đối tác. |
-| **Authentication** | Bằng chứng nào xác minh principal? | Password + MFA, passkey, certificate hoặc workload credential. |
-| **Entitlement** | Principal được cấp những quyền nào? | Nhóm, role, scope, policy assignment, API grant. |
-| **Authorization** | Principal có được phép thực hiện hành động cụ thể trên resource này không? | Được đọc hồ sơ thuộc tenant A nhưng không được sửa. |
-| **Access review** | Các entitlement hiện tại có còn đúng và được phê duyệt không? | Owner xác nhận hoặc thu hồi role production. |
+| **Identity** | Who or which workload is represented? | Employee, service principal, device, or partner. |
+| **Authentication** | What evidence verifies the principal? | Password + MFA, passkey, certificate, or workload credential. |
+| **Entitlement** | Which permissions are assigned to the principal? | Groups, roles, scopes, policy assignments, API grants. |
+| **Authorization** | Is the principal allowed to perform a specific action on this resource? | Allowed to read records in tenant A, but not modify them. |
+| **Access review** | Are current entitlements still accurate and approved? | Owner confirms or revokes a production role. |
 
-Một access token hợp lệ không đảm bảo mọi quyền trong token vẫn phù hợp. Token có thể được phát hành trước khi role hoặc membership bị thu hồi. Resource server cần authorization theo policy hiện tại hoặc freshness contract phù hợp; access review giúp phát hiện và sửa quyền không còn cần thiết.
+A valid access token does not guarantee all permissions in the token remain appropriate. A token may have been issued before a role or membership was revoked. Resource servers need authorization against current policy or an appropriate freshness contract; access reviews detect and remediate unneeded entitlements.
 
-## 4. Phạm vi cần rà soát
+## 4. Scope to review
 
-Access review nên bao phủ cả người dùng và danh tính phi con người:
+Access reviews should cover both human users and non-human identities:
 
-| Đối tượng | Quyền hoặc tài sản cần xem |
+| Subject | Permissions or assets to review |
 | --- | --- |
-| Nhân viên | Role, group, application access, tenant membership, dữ liệu và môi trường. |
-| Contractor/vendor | Phạm vi dự án, thời hạn hợp đồng, sponsor và quyền truy cập đối tác. |
-| Privileged user | Admin role, production access, break-glass và quyền phê duyệt. |
-| Service account | Database role, API scope, secret, certificate và quyền triển khai. |
-| Workload identity | Cloud role, federation trust, audience, namespace và resource permission. |
-| OAuth application | Consent, delegated scope, application permission và owner. |
-| Device/credential | Passkey, security key, certificate, API key và binding còn active. |
-| Group/nested group | Thành viên trực tiếp, membership kế thừa và quyền phát sinh. |
-| External identity | IdP trust, partner account, federation mapping và guest access. |
-| Emergency account | Người quản lý, điều kiện sử dụng, credential, alert và review sau sử dụng. |
+| Employee | Roles, groups, application access, tenant memberships, data, and environments. |
+| Contractor/vendor | Project scope, contract end date, sponsor, and partner access. |
+| Privileged user | Admin roles, production access, break-glass, and approval rights. |
+| Service account | Database roles, API scopes, secrets, certificates, and deployment permissions. |
+| Workload identity | Cloud roles, federation trust, audiences, namespaces, and resource permissions. |
+| OAuth application | Consent, delegated scopes, application permissions, and owner. |
+| Device/credential | Active passkeys, security keys, certificates, API keys, and bindings. |
+| Group/nested group | Direct members, inherited memberships, and derived permissions. |
+| External identity | IdP trust, partner accounts, federation mappings, and guest access. |
+| Emergency account | Custodians, usage conditions, credentials, alerts, and post-use reviews. |
 
-Không chỉ xem danh sách user trong ứng dụng chính. Quyền có thể được kế thừa qua group, role mapping, cloud policy, CI/CD, database, API gateway hoặc federation. Cần biết nguồn nào là authoritative và cách quyền lan truyền tới từng resource.
+Do not look solely at user lists in the primary application. Permissions can be inherited via groups, role mappings, cloud policies, CI/CD, databases, API gateways, or federation. Know which sources are authoritative and how permissions propagate to each resource.
 
-## 5. Ranh giới tin cậy và quy trình access review
+## 5. Trust boundaries and the access review workflow
 
-Một quy trình điển hình kết hợp nguồn nhân sự/danh tính, entitlement inventory, người sở hữu quyền, hệ thống thực thi và kho bằng chứng:
+A typical workflow combines HR/identity sources, an entitlement inventory, permission owners, enforcement systems, and an evidence store:
 
 ~~~mermaid
 flowchart TD
@@ -80,292 +80,292 @@ flowchart TD
     INV --> AUD
 ~~~
 
-Identity governance tổng hợp principal và quan hệ vai trò. Entitlement inventory thu thập quyền từ ứng dụng, cloud, database và hệ thống federation. Campaign tạo danh sách cần review. Manager hoặc resource owner đưa ra quyết định. Provisioning/authorization system thực thi quyết định; audit store lưu trạng thái trước/sau và bằng chứng.
+Identity governance aggregates principals and role relationships. The entitlement inventory collects permissions from applications, cloud, databases, and federation systems. The campaign generates the review items. Managers or resource owners make decisions. Provisioning/authorization systems enforce those decisions; the audit store retains before/after states and evidence.
 
-Các ranh giới phải rõ:
+Boundaries must be clear:
 
-- Người dùng không tự khai quyền hiện có để thay thế inventory từ hệ thống.
-- Người phê duyệt phải được xác thực và có thẩm quyền với resource.
-- Quyết định phải gắn với đúng principal, entitlement, scope và thời hạn.
-- Hệ thống thực thi phải xác nhận đã áp dụng thay đổi.
-- Audit evidence không được sửa bởi chính actor đang bị review.
-- Quyền đọc danh sách entitlement phải tuân theo tenant và data access policy.
+- Users do not self-declare current permissions as a substitute for system inventories.
+- Approvers must be authenticated and hold authority over the resource.
+- Decisions must bind to the exact principal, entitlement, scope, and duration.
+- Enforcement systems must confirm changes were applied.
+- Audit evidence cannot be modified by the actor under review.
+- Viewing entitlement lists must respect tenant and data access policies.
 
-## 6. Nguồn dữ liệu và entitlement inventory
+## 6. Data sources and entitlement inventory
 
-Một review đáng tin cần inventory đầy đủ và có thể đối chiếu:
+A reliable review needs a complete, reconcilable inventory:
 
-- Principal ID, loại identity, trạng thái account và tenant.
-- Manager, sponsor, resource owner hoặc service owner.
-- Role/group trực tiếp và membership kế thừa.
-- Application, resource, environment và data classification.
-- Scope, permission, action và điều kiện policy.
-- Ngày cấp, nguồn cấp, ticket/approval reference và expiry.
-- Credential hoặc authentication method liên quan ở mức reference.
-- Last used, last authenticated và hoạt động gần nhất nếu có dữ liệu đáng tin.
-- Session/token grant và trạng thái revoke nếu phạm vi review bao gồm.
-- Owner của service account/workload và hệ thống tiêu thụ credential.
+- Principal ID, identity type, account status, and tenant.
+- Manager, sponsor, resource owner, or service owner.
+- Direct roles/groups and inherited memberships.
+- Application, resource, environment, and data classification.
+- Scopes, permissions, actions, and policy conditions.
+- Grant date, provisioning source, ticket/approval reference, and expiry.
+- Related credentials or authentication methods at a reference level.
+- Last used, last authenticated, and recent activity if reliable data exists.
+- Session/token grants and revocation state if in review scope.
+- Owner of service accounts/workloads and consuming systems.
 
-Inventory nên lưu nguồn và thời điểm đồng bộ để reviewer biết dữ liệu mới đến đâu. Nếu một connector không trả được quyền hoặc group membership, phải đánh dấu coverage gap thay vì hiển thị danh sách như thể đầy đủ.
+The inventory should store sources and sync timestamps so reviewers know how current the data is. If a connector fails to return permissions or group memberships, flag a coverage gap rather than displaying the list as complete.
 
-### Quyền trực tiếp và quyền kế thừa
+### Direct and inherited permissions
 
-Ví dụ, user không được gán trực tiếp role Administrator nhưng là thành viên của group Operations-Admin, và group đó được lồng trong Production-Operators. Review phải tính quyền hiệu lực sau khi mở rộng membership và policy inheritance.
+For example, a user is not directly assigned the Administrator role, but belongs to the `Operations-Admin` group, which is nested inside `Production-Operators`. The review must compute effective permissions after expanding memberships and policy inheritance.
 
-Không chỉ xóa membership trực tiếp nếu quyền vẫn được kế thừa từ group khác. Cần hiển thị đường dẫn entitlement để reviewer hiểu quyền đến từ đâu.
+Do not merely remove a direct membership if the permission is still inherited via another group. Display the entitlement path so reviewers understand where the access comes from.
 
-## 7. Các loại access review
+## 7. Types of access reviews
 
-| Loại review | Trigger | Ví dụ |
+| Review type | Trigger | Example |
 | --- | --- | --- |
-| **Periodic review** | Theo lịch cố định | Rà soát quyền hàng quý hoặc nửa năm. |
-| **Event-driven review** | Sự kiện vòng đời | Chuyển nhóm, nghỉ việc, đổi sponsor hoặc kết thúc hợp đồng. |
-| **Privileged access review** | Quyền có impact cao | Rà soát admin, production, security console. |
-| **Application review** | Theo ứng dụng/resource | Owner xác nhận user và scope đang truy cập ứng dụng. |
-| **Role/group review** | Theo entitlement | Xác nhận membership và nested group. |
-| **Third-party review** | Theo đối tác/vendor | Kiểm tra guest access và quyền hỗ trợ. |
-| **Service identity review** | Theo workload | Xác nhận owner, scope, key, certificate và dependency. |
-| **Emergency access review** | Sau khi break-glass được dùng | Kiểm tra actor, thời gian, lý do và hành động. |
+| **Periodic review** | Fixed schedule | Quarterly or semi-annual access reviews. |
+| **Event-driven review** | Lifecycle event | Team transfer, termination, sponsor change, or contract end. |
+| **Privileged access review** | High-impact permissions | Reviewing admin, production, or security console access. |
+| **Application review** | By application/resource | Owner confirms users and scopes accessing an application. |
+| **Role/group review** | By entitlement | Confirming memberships and nested groups. |
+| **Third-party review** | By partner/vendor | Checking guest access and support privileges. |
+| **Service identity review** | By workload | Confirming owner, scope, keys, certificates, and dependencies. |
+| **Emergency access review** | After break-glass use | Reviewing actor, timing, justification, and actions. |
 
-Tần suất phải dựa trên rủi ro và yêu cầu tổ chức/khung áp dụng. Quyền quản trị production có thể cần review thường xuyên hơn quyền đọc tài liệu công khai. Không áp một chu kỳ chung mà bỏ qua sensitivity, exposure và tốc độ thay đổi.
+Frequency must be based on risk and organizational/framework requirements. Production admin access may need more frequent reviews than public documentation read access. Do not apply a single cadence everywhere while ignoring sensitivity, exposure, and rate of change.
 
-## 8. Ai nên phê duyệt?
+## 8. Who should approve?
 
-Người phê duyệt phải hiểu mục đích quyền và chịu trách nhiệm cho resource:
+Approvers must understand the permission's purpose and be accountable for the resource:
 
-- **Line manager:** xác nhận nhân viên còn thuộc nhóm và cần quyền theo công việc.
-- **Resource owner:** xác nhận quyền truy cập vào hệ thống/dữ liệu họ quản lý.
-- **Application owner:** xác nhận role và scope của ứng dụng.
-- **Data owner:** xác nhận quyền với dữ liệu nhạy cảm.
-- **Service/workload owner:** xác nhận service identity còn cần quyền và có consumer hợp lệ.
-- **Security/IAM:** kiểm tra policy, đặc quyền, ngoại lệ và xung đột nhiệm vụ.
+- **Line manager:** confirms the employee still belongs to the team and needs the access for their job.
+- **Resource owner:** confirms access to systems/data they manage.
+- **Application owner:** confirms application roles and scopes.
+- **Data owner:** confirms access to sensitive data.
+- **Service/workload owner:** confirms a service identity still needs permissions and has valid consumers.
+- **Security/IAM:** checks policies, privileges, exceptions, and segregation-of-duties conflicts.
 
-Manager có thể không hiểu scope kỹ thuật của OAuth grant hoặc quyền database. Với entitlement nhạy cảm, nên cần cả manager và resource owner hoặc approval chuyên môn. Không để một người tự phê duyệt quyền của chính mình nếu policy yêu cầu independent review.
+A manager may not understand the technical scope of an OAuth grant or database privilege. For sensitive entitlements, require both the manager and resource owner or specialized approval. Never let a person self-approve their own permissions when policy requires an independent review.
 
 ### Delegation
 
-Nếu người review vắng mặt, có thể ủy quyền cho người khác theo thời hạn, phạm vi và quyền rõ ràng. Delegation phải được ghi audit; người được ủy quyền không được mở rộng phạm vi review hoặc tự ủy quyền tiếp nếu policy không cho phép.
+If a reviewer is absent, they may delegate to another person with explicit time limits, scope, and authority. Delegation must be audited; delegates must not expand review scope or re-delegate further unless policy permits.
 
-## 9. Quyết định review: keep, reduce, revoke và investigate
+## 9. Review decisions: keep, reduce, revoke, and investigate
 
-Mỗi entitlement cần một quyết định có nghĩa rõ:
+Each entitlement requires a decision with clear meaning:
 
-| Quyết định | Ý nghĩa | Hành động |
+| Decision | Meaning | Action |
 | --- | --- | --- |
-| **Keep** | Quyền còn cần và đúng scope. | Giữ quyền, ghi lý do/owner và thời điểm review. |
-| **Reduce** | Chỉ một phần quyền còn cần. | Giảm role, scope, resource hoặc thời hạn. |
-| **Revoke** | Quyền không còn cần hoặc không được phê duyệt. | Thu hồi entitlement và xác minh hiệu lực. |
-| **Time-bound** | Quyền chỉ cần tạm thời. | Gắn expiry và owner; tự động thu hồi khi hết hạn. |
-| **Investigate** | Dữ liệu thiếu, bất thường hoặc có xung đột. | Tạm giữ hoặc hạn chế theo risk; mở ticket xác minh. |
-| **Exception** | Có lý do nghiệp vụ đặc biệt. | Ghi rationale, approver, compensating control và ngày hết hạn. |
+| **Keep** | Access is still needed and properly scoped. | Retain access, record rationale/owner and review timestamp. |
+| **Reduce** | Only part of the access is still needed. | Narrow role, scope, resource, or duration. |
+| **Revoke** | Access is no longer needed or not approved. | Revoke entitlement and verify effectiveness. |
+| **Time-bound** | Access is needed only temporarily. | Attach expiry and owner; auto-revoke upon expiration. |
+| **Investigate** | Data is missing, anomalous, or conflicting. | Hold or restrict per risk; open verification ticket. |
+| **Exception** | Special business justification exists. | Record rationale, approver, compensating control, and expiration date. |
 
-Không coi im lặng là approval. Nếu reviewer không phản hồi trước deadline, áp dụng escalation hoặc default action đã được policy phê duyệt. Với quyền đặc quyền, có thể tạm suspend hoặc yêu cầu revalidation thay vì tự động giữ.
+Do not treat silence as approval. If a reviewer does not respond before the deadline, apply escalation or a policy-approved default action. For privileged access, consider temporary suspension or revalidation rather than automatic retention.
 
-## 10. Least privilege và quyền có thời hạn
+## 10. Least privilege and time-bound permissions
 
-Access review là cơ hội áp dụng **least privilege**:
+Access reviews are an opportunity to enforce **least privilege**:
 
-- Chỉ cấp action cần thiết, không cấp role rộng hơn chỉ để tiện.
-- Giới hạn resource, tenant, environment và data scope.
-- Dùng role chuyên biệt thay vì group admin tổng quát.
-- Quyền đặc quyền chỉ active trong thời gian cần thiết.
-- Tách quyền đọc, ghi, deploy, approve và quản trị.
-- Dùng just-in-time access khi phù hợp.
-- Gắn owner và expiry cho entitlement tạm thời.
+- Grant only required actions, not broader roles merely for convenience.
+- Restrict resources, tenants, environments, and data scope.
+- Use specialized roles instead of broad admin groups.
+- Privileged permissions are active only while needed.
+- Separate read, write, deploy, approve, and admin permissions.
+- Use just-in-time access where appropriate.
+- Attach owners and expiry to temporary entitlements.
 
-Quyền có thời hạn vẫn cần review nếu được gia hạn nhiều lần hoặc không có owner. Một expiry tự động không thay thế việc xác nhận lý do và scope trước khi cấp lại.
+Time-bound permissions still need review if renewed repeatedly or lacking an owner. An automatic expiry does not replace verifying justification and scope before re-granting.
 
-## 11. Access review cho privileged access
+## 11. Access reviews for privileged access
 
-Quyền đặc quyền có thể gây impact lớn nên cần quy trình riêng:
+Privileged access carries high potential impact and needs dedicated procedures:
 
-- Liệt kê admin role, cloud control plane, production shell và database superuser.
-- Kiểm tra quyền trực tiếp và quyền kế thừa.
-- Xác nhận người sở hữu và nhiệm vụ cần quyền.
-- Kiểm tra MFA/phishing-resistant authentication và step-up policy.
-- Xem thời điểm sử dụng gần nhất, nhưng không dùng “chưa dùng” làm tiêu chí duy nhất.
-- Xác minh break-glass account, custody và alert.
-- Kiểm tra quyền tạo user, cấp role, thay đổi policy và xóa audit.
-- Yêu cầu independent approval cho thay đổi rủi ro cao.
+- Inventory admin roles, cloud control planes, production shells, and database superusers.
+- Inspect both direct and inherited permissions.
+- Confirm the owner and job duties requiring the privilege.
+- Check MFA/phishing-resistant authentication and step-up policies.
+- Inspect last-used timestamps, without using "unused" as the sole criterion.
+- Verify break-glass accounts, custody, and alerts.
+- Review permissions to create users, assign roles, change policies, and delete audit logs.
+- Require independent approval for high-risk changes.
 
-Một admin account không hoạt động có thể vẫn cần giữ cho tình huống dự phòng; khi đó phải có kiểm soát bù như credential custody, disabled-by-default, alert và test định kỳ. Không xóa tài khoản khẩn cấp mà chưa có phương án thay thế đã kiểm chứng.
+An inactive admin account may still be needed for contingency scenarios; in that case, enforce compensating controls such as credential custody, disabled-by-default state, alerts, and periodic testing. Do not delete emergency accounts without a verified alternative.
 
-## 12. Access review cho service account và workload identity
+## 12. Access reviews for service accounts and workload identities
 
-Service identity thường bị bỏ sót vì không có manager như nhân viên. Mỗi identity cần:
+Service identities are often overlooked because they lack a human manager. Each identity requires:
 
-- Owner chịu trách nhiệm và nhóm hỗ trợ.
-- Purpose/business function cụ thể.
-- Workload, namespace, pipeline hoặc application tiêu thụ.
-- Role, scope, audience và resource được phép.
-- Authentication method: certificate, federated identity, API key hoặc managed identity.
-- Credential expiry, rotation và revocation owner.
-- Last used và dependency inventory.
-- Cơ chế thay thế/retire khi workload kết thúc.
+- An accountable owner and support group.
+- Specific purpose/business function.
+- Consuming workload, namespace, pipeline, or application.
+- Permitted roles, scopes, audiences, and resources.
+- Authentication method: certificate, federated identity, API key, or managed identity.
+- Credential expiry, rotation, and revocation owner.
+- Last-used data and dependency inventory.
+- Replacement/retirement mechanism when the workload ends.
 
-Không dùng một service account chung cho nhiều ứng dụng hoặc nhiều môi trường nếu không cần. Shared identity làm khó attribution và tăng blast radius. Nếu service identity không có owner hoặc không xác định được consumer, đánh dấu investigate và hạn chế theo policy.
+Do not share a single service account across multiple applications or environments unnecessarily. Shared identities obscure attribution and increase blast radius. If a service identity has no owner or identifiable consumer, mark it for investigation and restrict per policy.
 
-## 13. OAuth grant, application permission và federation access
+## 13. OAuth grants, application permissions, and federation access
 
-Access review cần xem quyền được cấp qua giao thức và liên kết danh tính:
+Access reviews must examine permissions granted via protocols and identity links:
 
-- Delegated OAuth scopes được người dùng hoặc admin consent.
-- Application permissions chạy dưới danh tính ứng dụng.
-- Refresh token/grant còn active.
-- OIDC/SAML federation trust và claim mapping.
-- External IdP, guest account và partner access.
-- Service principal có quyền truy cập dữ liệu tenant.
+- Delegated OAuth scopes consented by users or admins.
+- Application permissions running under an application identity.
+- Active refresh tokens/grants.
+- OIDC/SAML federation trust and claim mappings.
+- External IdPs, guest accounts, and partner access.
+- Service principals with access to tenant data.
 
-Kiểm tra scope theo nguyên tắc tối thiểu và xác nhận ứng dụng vẫn còn owner. Một ứng dụng không còn sử dụng nhưng vẫn giữ grant có thể tiếp tục truy cập dữ liệu. Khi revoke consent hoặc grant, cần xác minh token đã phát hành và refresh token family được xử lý theo semantics của hệ thống; chỉ xóa application assignment có thể chưa đủ.
+Verify scopes under least privilege and confirm the application still has an owner. An unused application holding an active grant can continue accessing data. When revoking consent or grants, verify issued tokens and refresh token families are handled per system semantics; deleting an application assignment alone may not suffice.
 
-## 14. Credential inventory liên quan đến access review
+## 14. Credential inventory related to access reviews
 
-Review quyền không phải lúc nào cũng cần xem secret, nhưng cần biết credential nào có thể mở đường truy cập:
+Reviewing permissions does not always require viewing secrets, but requires knowing which credentials can unlock access:
 
-- Passkey/security key đang active và thuộc principal nào.
-- TOTP/push authenticator và thiết bị binding.
-- Certificate, issuer, serial, key usage và expiry.
-- API key/client secret reference, scope và consumer.
-- Recovery method và kênh đã xác minh.
-- Session/token family liên quan đến quyền đang review.
+- Active passkeys/security keys and their bound principals.
+- TOTP/push authenticators and bound devices.
+- Certificates, issuers, serials, key usage, and expiry.
+- API key/client secret references, scopes, and consumers.
+- Recovery methods and verified channels.
+- Session/token families tied to the permissions under review.
 
-Không hiển thị password, OTP, recovery code, private key hoặc token bản rõ trong review interface. Reviewer cần thấy loại credential, trạng thái, owner, thời điểm tạo/sử dụng và thao tác thu hồi ở mức được phép.
+Never display plaintext passwords, OTPs, recovery codes, private keys, or tokens in the review interface. Reviewers should see credential type, status, owner, creation/last-used timestamps, and permitted revocation actions.
 
-Nếu credential không còn thuộc quyền kiểm soát của người dùng hoặc workload, xử lý như một vấn đề credential lifecycle: suspend/revoke, re-enroll hoặc rotate. Không chỉ xóa role trong ứng dụng mà bỏ qua token, certificate hoặc key có quyền tương đương ở downstream.
+If a credential is no longer controlled by the user or workload, treat it as a credential lifecycle issue: suspend/revoke, re-enroll, or rotate. Do not merely remove a role in one application while leaving equivalent downstream tokens, certificates, or keys active.
 
-## 15. Joiner, mover, leaver và access review
+## 15. Joiner, mover, leaver, and access reviews
 
-Access review nên kết nối với quy trình vòng đời nhân sự:
+Access reviews should integrate with HR lifecycle processes:
 
-| Sự kiện | Kiểm soát cần thực hiện |
+| Event | Controls to execute |
 | --- | --- |
-| **Joiner** | Tạo identity, xác minh, cấp quyền tối thiểu theo role và owner. |
-| **Mover** | Đánh giá quyền cũ và mới; thu hồi entitlement không còn phù hợp khi chuyển nhóm. |
-| **Leaver** | Disable account, revoke session/token, thu hồi credential và external access theo thời điểm hiệu lực. |
-| **Contract end** | Kiểm tra sponsor, tài khoản đối tác, VPN, guest và service access liên quan. |
-| **Role change** | Cập nhật group/role, re-evaluate policy và review quyền đặc quyền. |
+| **Joiner** | Create identity, verify, assign least-privilege access by role and owner. |
+| **Mover** | Evaluate old and new permissions; revoke entitlements no longer suited to the new team. |
+| **Leaver** | Disable account, revoke sessions/tokens, revoke credentials and external access at effective time. |
+| **Contract end** | Check sponsor, partner accounts, VPN, guest, and related service access. |
+| **Role change** | Update groups/roles, re-evaluate policy, and review privileged access. |
 
-Không chỉ dựa vào lịch review định kỳ. Khi HR hoặc vendor registry phát event mover/leaver, hệ thống cần kích hoạt workflow kịp thời. Nếu nguồn nhân sự không sẵn sàng, cần quy trình manual có owner và audit, tránh để quyền cũ tồn tại vô thời hạn.
+Do not rely solely on periodic review schedules. When HR or vendor registries emit mover/leaver events, workflows should trigger promptly. If HR sources are unavailable, establish an owned, audited manual process so stale permissions do not linger indefinitely.
 
-## 16. Segregation of duties và toxic combination
+## 16. Segregation of duties and toxic combinations
 
-Một người có thể có nhiều quyền riêng lẻ hợp lệ nhưng khi kết hợp lại tạo rủi ro:
+An individual may hold multiple individually valid permissions that create risk when combined:
 
-- Người tạo nhà cung cấp đồng thời phê duyệt thanh toán.
-- Người triển khai production đồng thời phê duyệt thay đổi của chính mình.
-- Người quản trị IAM đồng thời xóa audit trail.
-- Người yêu cầu recovery đồng thời là approver helpdesk.
-- Người tạo credential đồng thời có quyền cấp role đặc quyền cho nó.
+- Someone who creates vendors also approves payments.
+- Someone who deploys to production also approves their own changes.
+- Someone who administers IAM also deletes audit trails.
+- Someone who requests recovery is also the helpdesk approver.
+- Someone who creates a credential also has authority to grant it privileged roles.
 
-**Segregation of duties (SoD)** tách các nhiệm vụ nhạy cảm giữa các actor. Access review cần kiểm tra toxic combinations theo policy và context, không chỉ đếm số role.
+**Segregation of duties (SoD)** separates sensitive duties across actors. Access reviews must check for toxic combinations against policy and context, not merely count roles.
 
-Khi không thể tách hoàn toàn, có thể dùng compensating controls: independent approval, dual control, time-bound privilege, transaction limit, monitoring và review sau hành động. Ngoại lệ phải có owner, rationale và expiry.
+When full separation is infeasible, apply compensating controls: independent approval, dual control, time-bound privilege, transaction limits, monitoring, and post-action review. Exceptions require an owner, rationale, and expiry.
 
-## 17. Tần suất, campaign và phạm vi review
+## 17. Review frequency, campaigns, and scope
 
-Một campaign nên xác định:
+A campaign should define:
 
-- Mục tiêu và lý do review.
-- Population: principal, application, tenant, resource và entitlement.
-- Risk tier và tần suất.
-- Người phê duyệt và người hỗ trợ.
-- Ngày bắt đầu, deadline và escalation.
-- Quy tắc xử lý non-response.
-- Hành động được phép và approval bổ sung.
-- Bằng chứng cần lưu.
-- Tiêu chí hoàn tất và metrics.
+- Review objective and rationale.
+- Population: principals, applications, tenants, resources, and entitlements.
+- Risk tier and cadence.
+- Approvers and delegates/supporters.
+- Start date, deadline, and escalation.
+- Non-response handling rules.
+- Permitted actions and additional approvals.
+- Evidence to retain.
+- Completion criteria and metrics.
 
-Có thể chia campaign theo application owner, data sensitivity, privileged role hoặc business unit. Tránh gửi hàng nghìn entitlement không có nhóm hoặc ngữ cảnh; reviewer khó hiểu và có xu hướng approve hàng loạt.
+Campaigns can be segmented by application owner, data sensitivity, privileged roles, or business units. Avoid sending thousands of ungrouped entitlements without context; reviewers struggle to understand them and tend to rubber-stamp approvals.
 
 ### Risk-based cadence
 
-Quyền quản trị, dữ liệu nhạy cảm và external access thường cần review thường xuyên hơn quyền ít rủi ro. Tần suất phải phù hợp yêu cầu nội bộ, hợp đồng và khung tuân thủ áp dụng. Không tự tuyên bố một chu kỳ cụ thể là bắt buộc cho mọi tổ chức.
+Administrative permissions, sensitive data, and external access typically require more frequent reviews than low-risk access. Cadence must align with internal policies, contracts, and applicable compliance frameworks. Do not claim a specific cycle is mandatory for every organization.
 
-## 18. Workflow và bằng chứng phê duyệt
+## 18. Workflow and approval evidence
 
-Một entitlement nên đi qua các trạng thái có thể theo dõi:
+Each entitlement should move through trackable states:
 
-1. Inventory snapshot được tạo và gắn thời điểm/source version.
-2. Campaign xác định reviewer và deadline.
-3. Reviewer xác thực, kiểm tra entitlement và đưa quyết định.
-4. Quyết định được lưu cùng actor, thời điểm, rationale và policy version.
-5. Approval bổ sung được thực hiện nếu quyền nhạy cảm hoặc có SoD conflict.
-6. Provisioning system thực thi keep/reduce/revoke/expiry.
-7. Hệ thống xác minh trạng thái thực tế đã thay đổi.
-8. Exception hoặc lỗi được đưa vào queue xử lý.
-9. Audit evidence được lưu và campaign được đóng khi tiêu chí hoàn tất đạt.
+1. Inventory snapshot is created with timestamp/source version.
+2. Campaign identifies reviewers and deadlines.
+3. Reviewer authenticates, inspects entitlements, and decides.
+4. Decision is stored with actor, timestamp, rationale, and policy version.
+5. Additional approval is obtained for sensitive permissions or SoD conflicts.
+6. Provisioning system executes keep/reduce/revoke/expiry.
+7. System verifies actual effective state changed.
+8. Exceptions or failures are queued for handling.
+9. Audit evidence is stored and the campaign closes once completion criteria are met.
 
-Không đánh dấu campaign complete chỉ vì reviewer đã bấm Submit. Phải xác nhận các revoke/reduce đã được áp dụng, các lỗi có owner và ngoại lệ có expiry.
+Do not mark a campaign complete merely because a reviewer clicked Submit. Confirm revocations/reductions were applied, failures have owners, and exceptions have expiry.
 
-## 19. Automation và continuous access review
+## 19. Automation and continuous access reviews
 
-Automation có thể:
+Automation can:
 
-- Đồng bộ entitlement inventory từ IdP, cloud, SaaS, database và code platform.
-- Tính quyền hiệu lực từ group/role inheritance.
-- Phát hiện account không có owner, stale credential hoặc entitlement không dùng.
-- Kích hoạt review khi mover/leaver, đổi role hoặc thay đổi risk.
-- Tạo task cho manager/resource owner.
-- Thực thi quyết định qua provisioning API.
-- Kiểm tra lại trạng thái sau khi thực thi.
-- Tạo audit evidence và metrics.
+- Sync entitlement inventories from IdPs, cloud, SaaS, databases, and code platforms.
+- Compute effective permissions from group/role inheritance.
+- Detect ownerless accounts, stale credentials, or unused entitlements.
+- Trigger reviews on mover/leaver, role changes, or risk changes.
+- Create tasks for managers/resource owners.
+- Execute decisions via provisioning APIs.
+- Re-verify state after execution.
+- Generate audit evidence and metrics.
 
-Automation không nên tự động revoke chỉ dựa trên last-used nếu chưa hiểu workload và dependency. Một service account chỉ chạy theo quý có thể là hợp lệ. Dùng owner, purpose, schedule, dependency graph và policy để phân loại.
+Automation should not auto-revoke based solely on last-used timestamps without understanding workloads and dependencies. A service account running quarterly may be legitimate. Use owner, purpose, schedule, dependency graph, and policy to classify.
 
-Continuous access evaluation có thể phát hiện thay đổi giữa các campaign, nhưng vẫn cần review có trách nhiệm cho những quyền mà policy yêu cầu con người xác nhận.
+Continuous access evaluation can detect changes between campaigns, but accountable human reviews remain necessary where policy requires human attestation.
 
-## 20. Xử lý ngoại lệ và quyền khẩn cấp
+## 20. Handling exceptions and emergency access
 
-Ngoại lệ thường xuất hiện do migration, incident response, vendor support hoặc nhiệm vụ đặc biệt:
+Exceptions often arise from migrations, incident response, vendor support, or special assignments:
 
-- Ghi lý do nghiệp vụ và resource cụ thể.
-- Chỉ định sponsor/owner và approver độc lập.
-- Giới hạn scope, tenant, environment và thời hạn.
-- Áp dụng MFA/step-up và monitoring phù hợp.
-- Có ngày hết hạn và quy trình gia hạn.
-- Review sau khi sử dụng hoặc sau incident.
-- Tự động thu hồi khi hết hạn nếu không được gia hạn hợp lệ.
+- Document specific business justification and resources.
+- Assign a sponsor/owner and an independent approver.
+- Restrict scope, tenant, environment, and duration.
+- Enforce appropriate MFA/step-up and monitoring.
+- Include an expiration date and renewal procedure.
+- Review after use or after the incident.
+- Auto-revoke upon expiration if not validly renewed.
 
-Break-glass access cần credential custody riêng, cảnh báo khi sử dụng và review sau sự kiện. Không dùng break-glass như tài khoản admin thông thường hoặc bỏ qua audit vì đây là quyền khẩn cấp.
+Break-glass access requires separate credential custody, alerting upon use, and post-event review. Do not use break-glass as a routine admin account or skip auditing simply because it is an emergency privilege.
 
-## 21. Metrics đánh giá chất lượng access review
+## 21. Metrics for measuring access review quality
 
-Đo chất lượng và hiệu quả, không chỉ tỷ lệ hoàn thành:
+Measure quality and effectiveness, not just completion rates:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Review completion rate | Tỷ lệ entitlement được quyết định trước deadline. |
-| Revocation completion time | Thời gian từ quyết định tới khi quyền thực sự bị thu hồi. |
-| Overdue entitlement count | Số quyền chưa được review đúng hạn. |
-| Orphan identity count | Số identity/service account không có owner. |
-| Stale entitlement count | Quyền không còn cần hoặc không có activity phù hợp. |
-| Exception age | Thời gian ngoại lệ tồn tại và số lần gia hạn. |
-| Privileged access coverage | Tỷ lệ quyền đặc quyền nằm trong campaign. |
-| Evidence completeness | Tỷ lệ quyết định có actor, rationale, timestamp và execution proof. |
-| Reversal/rework rate | Quyết định phải sửa do inventory hoặc context sai. |
-| Toxic combination findings | Xung đột SoD được phát hiện và xử lý. |
+| Review completion rate | Share of entitlements decided before deadline. |
+| Revocation completion time | Time from decision until access is actually revoked. |
+| Overdue entitlement count | Number of permissions not reviewed on time. |
+| Orphan identity count | Number of identities/service accounts lacking an owner. |
+| Stale entitlement count | Permissions no longer needed or lacking valid activity. |
+| Exception age | How long exceptions persist and renewal counts. |
+| Privileged access coverage | Share of privileged permissions included in campaigns. |
+| Evidence completeness | Share of decisions with actor, rationale, timestamp, and execution proof. |
+| Reversal/rework rate | Decisions requiring correction due to faulty inventory or context. |
+| Toxic combination findings | SoD conflicts detected and remediated. |
 
-Không tối ưu completion rate bằng cách tự động approve mọi quyền hoặc đóng campaign khi chưa thực thi revoke. Metrics cần phản ánh kết quả kiểm soát và chất lượng dữ liệu.
+Do not optimize completion rate by auto-approving everything or closing campaigns before revocations execute. Metrics must reflect control outcomes and data quality.
 
-## 22. Rủi ro và lỗi thường gặp
+## 22. Common risks and mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Inventory thiếu group kế thừa | Quyền hiệu lực bị bỏ sót. | Tính entitlement theo toàn bộ inheritance path. |
-| Reviewer không hiểu scope | Approve theo thói quen. | Cung cấp purpose, resource, sensitivity và last-use context. |
-| Im lặng được coi là approval | Quyền dư thừa tiếp tục tồn tại. | Escalation/default action theo policy. |
-| Chỉ review nhân viên | Bỏ sót service account, OAuth grant và vendor. | Mở rộng population theo identity type. |
-| Không xác minh revoke | Dashboard nói đã thu hồi nhưng downstream vẫn chấp nhận. | Kiểm tra effective state tại verifier/resource. |
-| Chỉ dựa vào last-used | Thu hồi nhầm workload theo lịch thưa. | Kết hợp owner, purpose và dependency. |
-| Self-approval | Người cấp quyền tự hợp thức hóa quyền. | SoD và independent approval. |
-| Exception không expiry | Quyền tạm thời trở thành vĩnh viễn. | Owner, deadline và auto-expiry. |
-| Chỉ xóa role, quên token | Token cũ vẫn mang scope hoặc session còn hiệu lực. | Revoke grant/family/session theo semantics. |
-| Inventory stale | Review dựa trên dữ liệu cũ. | Gắn timestamp, source version và coverage gap. |
-| Bulk revoke không kiểm soát | Gián đoạn production hoặc recovery. | Change plan, dependency validation và rollback an toàn. |
+| Inventory omits inherited groups | Effective permissions missed. | Compute entitlements across full inheritance paths. |
+| Reviewer does not understand scope | Rubber-stamp approvals. | Provide purpose, resource, sensitivity, and last-use context. |
+| Silence treated as approval | Excessive access persists. | Policy-defined escalation/default actions. |
+| Reviewing only employees | Service accounts, OAuth grants, and vendors missed. | Expand population across all identity types. |
+| Not verifying revocation | Dashboard says revoked while downstream still accepts. | Verify effective state at verifiers/resources. |
+| Relying solely on last-used | Infrequently scheduled workloads mistakenly revoked. | Combine owner, purpose, and dependencies. |
+| Self-approval | Permission holder legitimizes own access. | SoD and independent approval. |
+| Exceptions without expiry | Temporary access becomes permanent. | Owner, deadline, and auto-expiry. |
+| Removing role only, forgetting tokens | Old tokens still carry scopes or active sessions. | Revoke grants/families/sessions per semantics. |
+| Stale inventory | Review relies on outdated data. | Attach timestamps, source versions, and coverage gaps. |
+| Uncontrolled bulk revocation | Production or recovery outage. | Change plans, dependency validation, and safe rollback. |
 
-## 23. Mã giả: campaign access review
+## 23. Pseudocode: access review campaign
 
-Mã giả minh họa một workflow có quyết định, thực thi và xác minh:
+Pseudocode illustrating a workflow with decisions, execution, and verification:
 
 ~~~text
 runAccessReviewCampaign(scope, reviewer):
@@ -410,121 +410,121 @@ runAccessReviewCampaign(scope, reviewer):
     closeCampaignOnlyWhenCompletionCriteriaMet()
 ~~~
 
-Trong triển khai thật:
+In real implementations:
 
-- Inventory phải lấy từ connector/API có xác thực và gắn source timestamp.
-- Quyết định của reviewer phải gắn principal, resource, entitlement và snapshot version.
-- Approval không được replay hoặc sửa bởi actor không có quyền.
-- Provisioning có thể thất bại một phần; cần retry idempotent và reconciliation.
-- Kiểm tra effective permission ở resource server, không chỉ trạng thái trong governance tool.
-- Ngoại lệ phải có expiry và owner; không tự gia hạn vô hạn.
+- Inventory must come from authenticated connectors/APIs with source timestamps.
+- Reviewer decisions must bind principal, resource, entitlement, and snapshot version.
+- Approvals must not be replayable or modifiable by unauthorized actors.
+- Provisioning can fail partially; idempotent retries and reconciliation are required.
+- Verify effective permissions at the resource server, not only status in the governance tool.
+- Exceptions must have expiry and owners; never auto-renew indefinitely.
 
-## 24. Tình huống thực tế: nhân viên chuyển nhóm nhưng giữ quyền production
+## 24. Real-world scenario: employee transfers teams yet retains production access
 
-Một nhân viên chuyển từ vận hành sang phát triển sản phẩm. HR cập nhật bộ phận, nhưng đồng bộ group sang cloud chậm. Nhân viên vẫn thuộc nhóm Production-Admin và có OAuth grant tới hệ thống dữ liệu khách hàng.
+An employee moves from operations to product development. HR updates the department, but group sync to the cloud lags. The employee remains in `Production-Admin` and holds an OAuth grant to the customer data system.
 
-### Phân tích
+### Analysis
 
-1. Mover event cho biết role mới không còn cần quyền production.
-2. Inventory cho thấy quyền admin được kế thừa qua nested group.
-3. OAuth grant vẫn active dù dự án cũ đã kết thúc.
-4. Một refresh token family có thể tiếp tục cấp access token trong thời gian quyền chưa được đồng bộ.
-5. Review owner phải xác nhận quyền nào còn cần cho nhiệm vụ mới.
+1. The mover event indicates the new role no longer needs production access.
+2. Inventory reveals admin rights were inherited via a nested group.
+3. The OAuth grant remains active even though the prior project ended.
+4. A refresh token family could continue issuing access tokens while permissions have not synced.
+5. The review owner must confirm which permissions remain necessary for the new role.
 
-### Xử lý
+### Remediation
 
-1. Thu hồi membership cũ và kiểm tra quyền hiệu lực ở cloud/resource server.
-2. Revoke grant hoặc scope không còn cần; xử lý token/session liên quan theo policy.
-3. Cấp role mới theo least privilege và thời hạn nếu là quyền tạm.
-4. Kiểm tra các key/certificate/workload access có liên quan tới nhiệm vụ cũ.
-5. Ghi audit actor, approver, entitlement trước/sau và kết quả thực thi.
-6. Theo dõi propagation và xác nhận quyền production cũ bị từ chối.
+1. Revoke old memberships and verify effective permissions at the cloud/resource server.
+2. Revoke unneeded grants or scopes; handle related tokens/sessions per policy.
+3. Grant the new role under least privilege with time bounds if temporary.
+4. Inspect keys/certificates/workload access linked to prior duties.
+5. Audit actor, approver, before/after entitlements, and execution results.
+6. Monitor propagation and confirm old production access is denied.
 
-Nếu nhân viên vẫn cần quyền hỗ trợ production trong giai đoạn chuyển tiếp, tạo exception time-bound với owner và independent approval thay vì giữ nguyên quyền cũ không thời hạn.
+If the employee still needs temporary production support during handover, create a time-bound exception with an owner and independent approval instead of leaving old permissions intact indefinitely.
 
-## 25. Kiểm thử access review
+## 25. Testing access reviews
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| User có role trực tiếp | Inventory hiển thị entitlement và nguồn cấp. |
-| User có nested group | Quyền kế thừa được tính và có đường dẫn giải thích. |
-| User chuyển nhóm | Mover event kích hoạt review/thu hồi quyền cũ theo policy. |
-| Nhân viên nghỉ việc | Account, session, token và credential được xử lý theo leaver workflow. |
-| Service account không có owner | Được đánh dấu orphan và đưa vào xử lý. |
-| OAuth grant không còn owner | Scope/application permission được review và revoke khi phù hợp. |
-| Privileged role | Có reviewer chuyên môn, independent approval và evidence đầy đủ. |
-| Reviewer không phản hồi | Escalation/default policy; không tự coi là approved. |
-| Reviewer không có quyền | Hệ thống từ chối quyết định. |
-| Self-approval | Bị chặn theo SoD policy. |
-| Exception thiếu expiry | Không được phê duyệt hoặc không thể đóng campaign. |
-| Revoke API timeout | Task giữ trạng thái pending/failed; không báo completed. |
-| Provisioning thành công nhưng resource stale | Reconciliation tiếp tục cho tới khi verifier từ chối quyền cũ. |
-| Token còn scope sau revoke | Token/grant/session được xử lý theo revocation semantics. |
-| Inventory connector mất dữ liệu | Campaign báo coverage gap; không hiển thị complete. |
-| Event duplicate | Workflow idempotent, không tạo quyết định/thao tác lặp. |
-| Snapshot thay đổi giữa review | Version conflict được phát hiện và task cần re-evaluate. |
-| Emergency access vừa được dùng | Post-use review và alert được tạo. |
+| User has direct role | Inventory shows entitlement and provisioning source. |
+| User has nested group | Inherited permissions computed with an explanatory path. |
+| User transfers teams | Mover event triggers review/revocation of old permissions per policy. |
+| Employee leaves | Account, sessions, tokens, and credentials handled per leaver workflow. |
+| Service account lacks owner | Flagged as orphan and routed for remediation. |
+| OAuth grant lacks owner | Scopes/application permissions reviewed and revoked where appropriate. |
+| Privileged role | Domain-competent reviewer, independent approval, and complete evidence. |
+| Non-responsive reviewer | Escalation/default policy; not auto-approved. |
+| Unauthorized reviewer | System rejects decision. |
+| Self-approval | Blocked by SoD policy. |
+| Exception missing expiry | Cannot be approved or campaign cannot close. |
+| Revoke API timeout | Task remains pending/failed; not reported completed. |
+| Provisioning succeeds but resource stale | Reconciliation continues until verifier denies old access. |
+| Token retains scope after revocation | Token/grant/session handled per revocation semantics. |
+| Inventory connector drops data | Campaign reports coverage gap; not shown as complete. |
+| Duplicate event | Idempotent workflow, no duplicate decisions/operations. |
+| Snapshot changes mid-review | Version conflict detected and task re-evaluated. |
+| Emergency access recently used | Post-use review and alert generated. |
 
-### Kiểm thử vận hành
+### Operational testing
 
-- Đo inventory freshness và connector coverage.
-- Kiểm tra thời gian từ decision tới effective revocation.
-- Diễn tập review quyền đặc quyền và vendor access.
-- Kiểm tra evidence export, retention và access control.
-- Kiểm thử nested group, role inheritance và cross-tenant boundary.
-- Kiểm tra expiry job, retry và reconciliation khi provisioning lỗi.
+- Measure inventory freshness and connector coverage.
+- Check elapsed time from decision to effective revocation.
+- Conduct drills for privileged access and vendor access reviews.
+- Verify evidence exports, retention, and access controls.
+- Test nested groups, role inheritance, and cross-tenant boundaries.
+- Test expiry jobs, retries, and reconciliation on provisioning failures.
 
-## 26. Checklist thiết kế access review
+## 26. Access review design checklist
 
-- [ ] Xác định population gồm employee, contractor, guest, service account, workload và application.
-- [ ] Inventory bao gồm quyền trực tiếp, kế thừa, OAuth grant, cloud role và downstream permission.
-- [ ] Gắn owner, purpose, source, timestamp, scope và expiry cho entitlement.
-- [ ] Hiển thị nguồn gốc quyền để reviewer hiểu vì sao principal có access.
-- [ ] Chọn reviewer có thẩm quyền và chuyên môn phù hợp resource.
-- [ ] Tách actor, requester, approver và executor cho quyền nhạy cảm.
-- [ ] Có periodic và event-driven review cho joiner/mover/leaver.
-- [ ] Phân loại risk và đặt cadence phù hợp.
-- [ ] Quyết định keep/reduce/revoke/investigate/exception có rationale.
-- [ ] Không coi non-response là approval nếu policy chưa quy định.
-- [ ] Quyền tạm có owner, expiry và auto-revocation.
-- [ ] Kiểm tra SoD/toxic combination và independent approval.
-- [ ] Rà soát service identity, API key, certificate, passkey và OAuth grant theo reference.
-- [ ] Không hiển thị secret bản rõ trong review interface hoặc evidence.
-- [ ] Thực thi quyết định qua provisioning/authorization system và xác minh effective state.
-- [ ] Xử lý session, refresh token và cache khi quyền bị thu hồi.
-- [ ] Lưu inventory snapshot, decision, approver, execution result và audit evidence.
-- [ ] Có reconciliation, escalation, exception expiry và metrics chất lượng.
+- [ ] Define population covering employees, contractors, guests, service accounts, workloads, and applications.
+- [ ] Inventory includes direct permissions, inherited permissions, OAuth grants, cloud roles, and downstream permissions.
+- [ ] Attach owner, purpose, source, timestamp, scope, and expiry to entitlements.
+- [ ] Display permission provenance so reviewers understand why the principal has access.
+- [ ] Select reviewers with appropriate authority and resource expertise.
+- [ ] Separate actor, requester, approver, and executor for sensitive permissions.
+- [ ] Maintain periodic and event-driven reviews for joiner/mover/leaver.
+- [ ] Classify risk and set appropriate cadences.
+- [ ] Require rationale for keep/reduce/revoke/investigate/exception decisions.
+- [ ] Never treat non-response as approval unless explicitly governed by policy.
+- [ ] Temporary access has an owner, expiry, and auto-revocation.
+- [ ] Check SoD/toxic combinations and require independent approval.
+- [ ] Review service identities, API keys, certificates, passkeys, and OAuth grants by reference.
+- [ ] Never display plaintext secrets in review interfaces or evidence.
+- [ ] Execute decisions via provisioning/authorization systems and verify effective state.
+- [ ] Handle sessions, refresh tokens, and caches when permissions are revoked.
+- [ ] Retain inventory snapshots, decisions, approvers, execution results, and audit evidence.
+- [ ] Maintain reconciliation, escalation, exception expiry, and quality metrics.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-check questions
 
-**Câu 1.** Authentication thành công có chứng minh người dùng được phép truy cập resource không?
+**Question 1.** Does successful authentication prove a user is allowed to access a resource?
 
-**Gợi ý:** Không. Authentication xác minh principal; authorization quyết định quyền trên resource/action. Access review kiểm tra entitlement còn phù hợp.
+**Hint:** No. Authentication verifies the principal; authorization decides permissions on resources/actions. Access reviews verify whether entitlements remain appropriate.
 
-**Câu 2.** Vì sao access review phải tính nested group và quyền kế thừa?
+**Question 2.** Why must access reviews compute nested groups and inherited permissions?
 
-**Gợi ý:** User có thể nhận quyền hiệu lực qua nhiều lớp group hoặc policy dù không được gán role trực tiếp.
+**Hint:** A user can receive effective permissions through multiple layers of groups or policies even without a directly assigned role.
 
-**Câu 3.** Vì sao service account cần owner và purpose?
+**Question 3.** Why do service accounts need an owner and purpose?
 
-**Gợi ý:** Không có manager như con người; owner/purpose giúp xác định workload còn cần quyền và ai chịu trách nhiệm thu hồi.
+**Hint:** They have no human manager; owner/purpose establish whether the workload still needs access and who is accountable for revocation.
 
-**Câu 4.** Reviewer không phản hồi có nên được coi là đã phê duyệt?
+**Question 4.** Should a non-responsive reviewer be treated as having approved?
 
-**Gợi ý:** Không mặc định. Cần escalation hoặc default action được policy phê duyệt, đặc biệt với quyền đặc quyền.
+**Hint:** Not by default. Escalation or a policy-approved default action is required, especially for privileged access.
 
-**Câu 5.** Thu hồi role có đảm bảo token cũ mất quyền ngay không?
+**Question 5.** Does revoking a role guarantee old tokens lose access immediately?
 
-**Gợi ý:** Không nhất thiết. Cần xử lý grant, token family, session, cache và authorization state ở resource server.
+**Hint:** Not necessarily. Grants, token families, sessions, caches, and authorization state at resource servers must be handled.
 
-**Câu 6.** Khi nào cần independent approval?
+**Question 6.** When is independent approval required?
 
-**Gợi ý:** Với quyền đặc quyền, thay đổi rủi ro cao hoặc tình huống có xung đột nhiệm vụ/self-approval.
+**Hint:** For privileged access, high-risk changes, or situations involving segregation-of-duties/self-approval conflicts.
 
-**Câu 7.** Vì sao campaign chỉ được đóng sau khi xác minh thực thi?
+**Question 7.** Why can a campaign only close after verifying execution?
 
-**Gợi ý:** Quyết định review có thể không được provisioning áp dụng hoặc downstream còn stale; phải kiểm tra effective access.
+**Hint:** Review decisions may fail to apply in provisioning or remain stale downstream; effective access must be verified.
 
-## 28. Ghi nhớ
+## 28. Key takeaways
 
-**Access review xác nhận quyền hiện tại của người dùng và workload còn cần thiết, đúng scope và có người chịu trách nhiệm hay không.** Quy trình cần inventory đầy đủ cả quyền trực tiếp, quyền kế thừa, OAuth grant, cloud role, credential và service identity; reviewer có thẩm quyền; quyết định keep/reduce/revoke/exception có rationale; và kiểm tra quyền thực tế sau khi thực thi. Review phải kết nối joiner/mover/leaver, least privilege, privileged access, segregation of duties, session/token revocation và audit evidence. Không coi im lặng là approval, không chỉ xóa role ở một hệ thống rồi giả định token/downstream đã mất quyền, và không đóng campaign trước khi coverage cùng kết quả thực thi được xác minh.
+**Access reviews confirm whether current permissions of users and workloads remain necessary, properly scoped, and owned.** The process requires a complete inventory covering direct permissions, inherited permissions, OAuth grants, cloud roles, credentials, and service identities; authorized reviewers; justified keep/reduce/revoke/exception decisions; and post-execution verification of actual effective access. Reviews must connect joiner/mover/leaver, least privilege, privileged access, segregation of duties, session/token revocation, and audit evidence. Never treat silence as approval, never remove a role in one system assuming downstream tokens/permissions automatically vanish, and never close a campaign before coverage and execution results are verified.

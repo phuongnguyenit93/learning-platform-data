@@ -1,368 +1,368 @@
-# Quyền tối thiểu theo nhiệm vụ
+# Task-Based Least Privilege
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Least privilege**, quyền tối thiểu theo nhiệm vụ là cách xác định và cấp quyền dựa trên công việc cần hoàn thành. Bài học thuộc module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_PRIVILEGED_ACCESS_MANAGEMENT`, áp dụng cho quản trị viên, tài khoản dịch vụ và hạ tầng nhạy cảm.
+In the **Least privilege** chapter, task-based least privilege is the approach of defining and granting permissions based on the work that needs to be completed. This lesson belongs to the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_PRIVILEGED_ACCESS_MANAGEMENT` module and applies to administrators, service accounts, and sensitive infrastructure.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chuyển một nhiệm vụ thành danh sách hành động, tài nguyên, dữ liệu và điều kiện truy cập.
-- Phân biệt quyền cần thiết, quyền thuận tiện và quyền phát sinh gián tiếp.
-- Chọn vai trò, giao diện tác vụ hoặc danh tính workload phù hợp.
-- Kết hợp phạm vi quyền với JIT/JEA, vault và quản lý credential.
-- Xác định bằng chứng chứng minh công việc hợp lệ thực hiện được và quyền ngoài phạm vi đã bị ngăn chặn.
+- Translate a task into a list of actions, resources, data, and access conditions.
+- Distinguish between necessary permissions, convenience permissions, and indirect permissions.
+- Choose an appropriate role, task interface, or workload identity.
+- Combine permission scope with JIT/JEA, vault, and credential management.
+- Identify evidence proving that legitimate work can be performed and out-of-scope permissions are blocked.
 
-## 1. Nguyên tắc: cấp quyền để hoàn thành việc đã xác định
+## 1. Principle: Grant Permissions to Complete Defined Work
 
-**Quyền tối thiểu theo nhiệm vụ** là tập quyền cần thiết để một chủ thể thực hiện một công việc hợp lệ trong phạm vi đã xác định, cùng những điều kiện sử dụng phù hợp. Mục tiêu là hạn chế khả năng tác động vượt nhu cầu mà vẫn đáp ứng vận hành.
+**Task-based least privilege** is the set of permissions necessary for a subject to perform legitimate work within a defined scope, along with appropriate usage conditions. The goal is to limit potential impact beyond actual need while still supporting operations.
 
-Ví dụ, nhiệm vụ “khởi động lại dịch vụ hóa đơn A” không tự đòi hỏi quyền quản trị toàn bộ máy chủ. Người thực hiện có thể chỉ cần xem trạng thái, khởi động lại đúng dịch vụ và kiểm tra kết quả. Quyền tạo tài khoản, đổi chính sách bảo mật hoặc đọc dữ liệu khách hàng cần một lý do khác.
+For example, the task "restart invoice service A" does not inherently require administrative permissions on the entire server. The performer may only need to view status, restart the specific service, and verify the result. Permissions to create accounts, modify security policies, or read customer data require a separate justification.
 
-Không nên hiểu “tối thiểu” là cấp càng ít càng tốt bất kể công việc có hoàn thành được hay không. Một thiết kế làm tác vụ hợp lệ luôn thất bại sẽ thúc đẩy người dùng xin quyền rộng, dùng tài khoản chung hoặc giữ credential ngoài quy trình.
+"Least" should not be interpreted as granting as little as possible regardless of whether the work can be completed. A design that causes legitimate tasks to fail repeatedly will push users to request broad permissions, share accounts, or keep credentials outside the process.
 
-Hai điều kiện phải được xem xét đồng thời:
+Two conditions must be considered simultaneously:
 
-1. Những bước hợp lệ của nhiệm vụ thực hiện được.
-2. Những hành động, tài nguyên và dữ liệu ngoài nhiệm vụ không được mở ra chỉ để thuận tiện.
+1. Legitimate steps of the task can be performed.
+2. Actions, resources, and data outside the task are not opened merely for convenience.
 
-Không có một tập quyền nhỏ nhất duy nhất cho mọi cách triển khai. Một thao tác qua API chuyên biệt có thể cần ít quyền hơn mở shell, nhưng cũng có thể đòi hỏi xây dựng và bảo vệ thêm một thành phần trung gian.
+There is no single smallest permission set for every implementation. An operation through a dedicated API may require fewer permissions than opening a shell, but it may also require building and protecting an additional intermediary component.
 
-## 2. Phân biệt nhiệm vụ, vai trò và quyền
+## 2. Distinguishing Task, Role, and Permission
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Nhiệm vụ | Kết quả công việc cần đạt | Khôi phục hoạt động dịch vụ A |
-| Hành động | Bước tác động cần thực hiện | Xem trạng thái, khởi động lại, kiểm tra sức khỏe |
-| Quyền | Khả năng được cơ chế phân quyền cho phép | Đọc trạng thái của đúng dịch vụ |
-| Vai trò | Tập quyền được gom cho một nhóm công việc | Người vận hành dịch vụ A |
-| Điều kiện cấp quyền | Bối cảnh phải đáp ứng để sử dụng | Có yêu cầu hợp lệ, đúng môi trường, đúng thời hạn |
-| Danh tính | Chủ thể nhận hoặc sử dụng quyền | Kỹ sư cá nhân hoặc workload cụ thể |
+| Task | Work outcome to achieve | Restore operation of service A |
+| Action | Operational step to perform | View status, restart, check health |
+| Permission | Capability allowed by the authorization mechanism | Read status of the specific service |
+| Role | Set of permissions grouped for a set of tasks | Service A Operator |
+| Grant condition | Context that must be met for usage | Valid request, right environment, right time window |
+| Identity | Subject receiving or using permissions | Individual engineer or specific workload |
 
-Chức danh “kỹ sư vận hành” thường chứa nhiều nhiệm vụ khác nhau. Không nên từ chức danh đó suy ra mọi người đều cần một vai trò quản trị toàn hệ thống.
+A job title such as "operations engineer" typically covers many different tasks. One should not infer from that title that everyone needs a system-wide administrative role.
 
-Ngược lại, không nhất thiết tạo một vai trò mới cho từng lần bấm nút. Có thể gom các nhiệm vụ ổn định, có cùng phạm vi và mức rủi ro vào vai trò có thể quản lý được. Khi một nhiệm vụ có tác động khác biệt, như xuất dữ liệu nhạy cảm hoặc thay chính sách truy cập, cần cân nhắc tách riêng quyền và điều kiện kích hoạt.
+Conversely, it is not necessary to create a new role for every button click. Stable tasks with the same scope and risk level can be grouped into manageable roles. When a task has a different impact, such as exporting sensitive data or modifying access policies, consider separating permissions and activation conditions.
 
-## 3. Mô tả nhiệm vụ đủ rõ trước khi chọn quyền
+## 3. Describe the Task Clearly Enough Before Choosing Permissions
 
-Một yêu cầu như “cần admin để sửa lỗi” chưa cho biết quyền nào cần thiết. Cần làm rõ đầu vào, tài nguyên, kết quả và những bước được phép.
+A request like "need admin to fix a bug" does not indicate which permissions are required. Inputs, resources, outcomes, and allowed steps must be clarified.
 
-Mẫu mô tả minh họa:
+Illustrative description template:
 
 ```text
-Nhiệm vụ: khôi phục invoice-api khi dịch vụ bị treo.
-Chủ thể: kỹ sư trực ca được giao xử lý sự cố.
-Tài nguyên: dịch vụ invoice-api trên nhóm máy sản xuất đã xác định.
-Các bước dự kiến:
-  - Xem trạng thái và chỉ số sức khỏe.
-  - Đọc phần log chẩn đoán được giới hạn.
-  - Khởi động lại dịch vụ nếu đúng điều kiện.
-  - Kiểm tra dịch vụ hoạt động trở lại.
-Phạm vi dữ liệu: dữ liệu chẩn đoán cần thiết, đã xử lý trường nhạy cảm.
-Kết quả: dịch vụ hoạt động hoặc có thông tin rõ để chuyển cấp xử lý.
-Thời hạn: cửa sổ xử lý được cấp theo chính sách.
-Ngoài phạm vi: sửa cấu hình toàn máy, tạo tài khoản, xuất dữ liệu nghiệp vụ.
+Task: recover invoice-api when the service hangs.
+Subject: on-call engineer assigned to handle the incident.
+Resource: invoice-api service on the defined production host group.
+Expected steps:
+  - View status and health metrics.
+  - Read scoped diagnostic logs.
+  - Restart the service if conditions are met.
+  - Verify the service is operational again.
+Data scope: necessary diagnostic data, with sensitive fields handled.
+Outcome: service is operational or clear information is gathered for escalation.
+Time limit: handling window granted per policy.
+Out of scope: modifying host-wide configuration, creating accounts, exporting business data.
 ```
 
-Việc ghi phần ngoài phạm vi giúp tránh một nhiệm vụ nhỏ dần mở rộng thành quản trị tùy ý. Nếu chẩn đoán cho thấy cần sửa cấu hình, đó là bước mở rộng cần được đánh giá và cấp quyền phù hợp, thay vì mặc định đã nằm trong quyền “xử lý sự cố”.
+Documenting what is out of scope helps prevent a small task from gradually expanding into arbitrary administration. If diagnosis shows that configuration needs to be changed, that is an escalation step requiring separate evaluation and appropriate permission granting, rather than being assumed part of "incident handling" permissions by default.
 
-### Đừng bỏ quên tình huống thất bại
+### Do Not Forget Failure Scenarios
 
-Nhiệm vụ có thể bao gồm kiểm tra trước thao tác, xác nhận sau thao tác và phục hồi khi thay đổi thất bại. Những bước này cũng phải được phân tích quyền.
+A task may include pre-checks, post-checks, and recovery when a change fails. These steps must also undergo permission analysis.
 
-Ví dụ, triển khai một phiên bản mới có thể cần khả năng quay về phiên bản đã phê duyệt. Điều đó chưa mặc nhiên cho phép xóa toàn bộ môi trường hoặc sửa cơ chế cấp quyền. Phạm vi phục hồi phải được xác định rõ như phạm vi triển khai.
+For example, deploying a new version may require the ability to roll back to an approved version. That does not implicitly allow deleting the entire environment or modifying the authorization mechanism. Recovery scope must be defined as clearly as deployment scope.
 
-## 4. Phân rã theo hành động, tài nguyên, dữ liệu và điều kiện
+## 4. Decomposing by Action, Resource, Data, and Condition
 
-Với mỗi bước công việc, hãy phân tích các chiều sau:
+For each work step, analyze the following dimensions:
 
-| Chiều | Câu hỏi | Ví dụ giới hạn |
+| Dimension | Question | Example restriction |
 |---|---|---|
-| Chủ thể | Ai hoặc workload nào thực hiện? | Người trực ca hoặc pipeline đã xác định |
-| Hành động | Cần đọc, sửa, thực thi hay quản lý quyền? | Chỉ xem trạng thái và khởi động lại |
-| Tài nguyên | Trên đối tượng nào? | Dịch vụ A ở môi trường staging |
-| Dữ liệu | Cần thấy phần dữ liệu nào? | Log của một dịch vụ trong khoảng thời gian cần thiết |
-| Điều kiện | Khi nào bối cảnh hợp lệ? | Đúng nguồn truy cập, xác thực và phê duyệt |
-| Thời hạn | Quyền tồn tại đến khi nào? | Trong cửa sổ thực hiện nhiệm vụ |
-| Quyền chuyển giao | Có được cấp quyền cho chủ thể khác không? | Không có nếu nhiệm vụ chỉ là vận hành dịch vụ |
+| Subject | Who or which workload performs it? | On-call engineer or defined pipeline |
+| Action | Does it need to read, modify, execute, or manage permissions? | Only view status and restart |
+| Resource | On which target object? | Service A in staging environment |
+| Data | Which portion of data needs to be seen? | Logs of one service within the required time range |
+| Condition | When is the context valid? | Proper access source, authentication, and approval |
+| Duration | How long does the permission exist? | Within the task execution window |
+| Delegation | Can permissions be granted to other subjects? | None if the task is strictly service operations |
 
-Quyền quản lý quyền là một chiều đặc biệt quan trọng. Tài khoản không có quyền đọc dữ liệu nhưng tự gán được vai trò đọc dữ liệu vẫn có đường tiếp cận dữ liệu đó.
+Permission management is a particularly critical dimension. An account without data-reading permissions that can assign itself a data-reading role still has a path to access that data.
 
-Cần xét cả hành động tưởng như vô hại. Quyền xem một tập cấu hình có thể lộ credential; quyền xem bản sao lưu có thể cho phép đọc lượng lớn dữ liệu. “Chỉ đọc” mô tả loại thao tác, không tự mô tả mức rủi ro.
+Seemingly harmless actions must also be evaluated. Viewing a set of configurations may expose credentials; viewing backups may allow reading large volumes of data. "Read-only" describes the operation type, not the risk level.
 
-## 5. Ví dụ xuyên suốt: từ nhiệm vụ đến ma trận quyền
+## 5. End-to-End Example: From Task to Permission Matrix
 
-Nhóm vận hành cần cho kỹ sư xử lý một dịch vụ bị treo. Ban đầu, mọi kỹ sư nhận quyền quản trị máy chủ để chạy vài lệnh kiểm tra.
+The operations team needs engineers to handle a hung service. Initially, every engineer received server administrator permissions to run a few check commands.
 
-Một ma trận theo nhiệm vụ có thể là:
+A task-based matrix could look like:
 
-| Bước | Khả năng cần có | Giới hạn tài nguyên/dữ liệu | Không tự cấp thêm |
+| Step | Required capability | Resource/data restriction | Do not self-grant |
 |---|---|---|---|
-| Kiểm tra tình trạng | Đọc trạng thái và chỉ số sức khỏe | invoice-api trên các máy đã duyệt | Đọc mọi thông tin hệ thống |
-| Chẩn đoán | Đọc log phù hợp | Dịch vụ, khoảng thời gian và trường dữ liệu cần thiết | Tải toàn bộ log chứa dữ liệu nhạy cảm |
-| Khởi động lại | Thực hiện thao tác restart | Đúng dịch vụ invoice-api | Dừng dịch vụ khác hoặc khởi động lại toàn máy |
-| Xác nhận | Đọc trạng thái sau thao tác | Chỉ số liên quan nhiệm vụ | Xóa cảnh báo hoặc sửa hệ thống giám sát |
-| Chuyển cấp | Ghi nhận kết quả và yêu cầu bổ sung | Hồ sơ công việc | Tự cấp quyền sửa cấu hình |
+| Check health | Read status and health metrics | invoice-api on approved hosts | Read all system information |
+| Diagnose | Read appropriate logs | Necessary service, time range, and fields | Download entire logs containing sensitive data |
+| Restart | Perform restart operation | Specific invoice-api service | Stop other services or reboot the whole host |
+| Verify | Read post-operation status | Task-related metrics | Clear alerts or modify monitoring systems |
+| Escalate | Record results and request follow-up | Work record | Self-grant configuration modification permissions |
 
-Từ ma trận này, có thể đánh giá ba cách triển khai:
+From this matrix, three implementation options can be evaluated:
 
-- Vai trò chuyên biệt trên hệ thống đích nếu cơ chế phân quyền đủ chi tiết.
-- Giao diện quản trị chỉ công bố những thao tác được phép.
-- Workflow tự động nhận yêu cầu hợp lệ rồi thực hiện tác vụ đã định nghĩa.
+- A dedicated role on the target system if the authorization mechanism is sufficiently granular.
+- An administrative interface that only exposes allowed operations.
+- An automated workflow that accepts valid requests and executes the defined task.
 
-Lựa chọn phụ thuộc khả năng nền tảng và chi phí vận hành. Trong cả ba cách, cần bảo vệ chính sách, đầu vào và danh tính thực thi. Nếu người được phép khởi động lại dịch vụ còn sửa được tệp thực thi hoặc cấu hình điều khiển hành vi của dịch vụ, tác động có thể rộng hơn dự kiến.
+The choice depends on platform capabilities and operational cost. In all three approaches, policy, inputs, and execution identity must be protected. If someone allowed to restart the service can also edit the executable or configuration controlling the service's behavior, the impact may be broader than intended.
 
-### Chính sách minh họa
+### Illustrative Policy
 
-Đây là mô tả logic, không phải cú pháp cấu hình của một sản phẩm:
+This is a logical description, not configuration syntax for a specific product:
 
 ```text
-CHO PHÉP khi:
-  chủ thể thuộc tập người được giao nhiệm vụ
-  VÀ yêu cầu công việc hợp lệ
-  VÀ điều kiện xác thực, nguồn truy cập và phê duyệt được đáp ứng
-  VÀ đang trong cửa sổ được cấp
-  VÀ tài nguyên thuộc tập máy được duyệt
-  VÀ hành động là một trong:
-       xem trạng thái invoice-api
-       đọc log invoice-api theo phạm vi cho phép
-       khởi động lại invoice-api
+ALLOW when:
+  subject belongs to the task-assigned group
+  AND work request is valid
+  AND authentication, access source, and approval conditions are met
+  AND within the granted time window
+  AND resource belongs to the approved host set
+  AND action is one of:
+       view invoice-api status
+       read invoice-api logs within allowed scope
+       restart invoice-api
 
-MẶC ĐỊNH:
-  không cho phép hành động hoặc tài nguyên ngoài phạm vi trên
+DEFAULT:
+  deny actions or resources outside the above scope
 
-KHI KẾT THÚC:
-  thu hồi quyền theo cơ chế thực tế
-  xử lý phiên/token còn hiệu lực
-  ghi nhận kết quả và bằng chứng
+ON COMPLETION:
+  revoke permissions according to actual mechanism
+  handle active sessions/tokens
+  record results and evidence
 ```
 
-Khi chuyển sang cấu hình thật, phải tuân theo cơ chế đánh giá chính sách của nền tảng. Một mô tả cho phép ở đây không tự vô hiệu hóa quyền rộng nhận từ nơi khác.
+When translating to real configuration, the platform's policy evaluation mechanism must be followed. An allow description here does not automatically nullify broad permissions received from elsewhere.
 
-## 6. Đánh giá quyền hiệu lực và các đường đi gián tiếp
+## 6. Evaluating Effective Permissions and Indirect Paths
 
-Quyền được ghi trong một vai trò chưa chắc là toàn bộ khả năng của chủ thể. Cần xem các nguồn quyền khác và cách chúng kết hợp.
+Permissions listed in one role are not necessarily the subject's complete capabilities. Other permission sources and how they combine must be examined.
 
-Các nguồn cần kiểm tra có thể gồm:
+Sources to check may include:
 
-- Vai trò gán trực tiếp, nhóm và quan hệ nhóm lồng nhau.
-- Chính sách trên tài nguyên và quyền được ủy quyền.
-- Quyền nhận hoặc sử dụng credential của tài khoản khác.
-- Khả năng chuyển vai trò hoặc sử dụng danh tính workload.
-- Quyền sửa script, pipeline, cấu hình hoặc tác vụ chạy với đặc quyền.
-- Quyền đặt lại credential, thêm yếu tố xác thực hoặc sửa thông tin phục hồi.
-- Quyền thay đổi thuộc tính được dùng để quyết định truy cập.
+- Directly assigned roles, groups, and nested group relationships.
+- Resource policies and delegated permissions.
+- Permissions to retrieve or use another account's credentials.
+- Ability to switch roles or assume a workload identity.
+- Permissions to edit scripts, pipelines, configurations, or tasks that run with high privilege.
+- Permissions to reset credentials, add authentication factors, or modify recovery information.
+- Permissions to modify attributes used to make access decisions.
 
-Không có một phép cộng quyền chung cho mọi hệ thống. Quy tắc từ chối, điều kiện và ranh giới quyền có thể được áp dụng khác nhau. Cần đánh giá theo ngữ nghĩa của công nghệ đích và xác minh những khả năng quan trọng.
+There is no single universal permission addition rule for all systems. Deny rules, conditions, and permission boundaries may be applied differently. Evaluation must follow the semantics of the target technology, and critical capabilities must be verified.
 
-Ví dụ, một pipeline chỉ được triển khai staging có thể vẫn tác động tới sản xuất nếu nó được phép thay đổi cấu hình tin cậy để nhận danh tính triển khai sản xuất. Hoặc một người không có quyền quản trị trực tiếp nhưng được đọc secret quản trị từ vault vẫn có thể đăng nhập bằng tài khoản mạnh hơn.
+For example, a pipeline allowed to deploy only to staging might still impact production if it is allowed to alter trust configuration to assume the production deployment identity. Or someone without direct admin rights who can read admin secrets from a vault can still log in with a stronger account.
 
-Mỗi đường như vậy cần được xem là một phần của phạm vi đặc quyền, không phải ngoại lệ nằm ngoài bản thiết kế.
+Each such path must be treated as part of the privilege scope, not an exception outside the design.
 
-## 7. Thu thập thông tin: kết hợp mục tiêu công việc với dữ liệu sử dụng
+## 7. Gathering Information: Combining Work Goals with Usage Data
 
-Có hai nguồn thông tin bổ sung cho nhau:
+Two complementary sources of information exist:
 
-| Nguồn | Giá trị | Giới hạn |
+| Source | Value | Limitation |
 |---|---|---|
-| Phân tích nhiệm vụ với chủ sở hữu | Cho biết quyền nào có lý do nghiệp vụ | Có thể bỏ sót phụ thuộc kỹ thuật hoặc bước phục hồi |
-| Nhật ký và quan sát hoạt động | Cho biết quyền nào đã được sử dụng | Không chứng minh mọi quyền chưa dùng đều không cần |
+| Task analysis with owners | Shows which permissions have business justification | May miss technical dependencies or recovery steps |
+| Logs and activity observation | Shows which permissions have been used | Does not prove every unused permission is unnecessary |
 
-Một thao tác phục hồi hiếm khi xuất hiện trong log nhưng có thể rất quan trọng. Ngược lại, một thao tác thường xuất hiện chưa chắc hợp lệ; nó có thể phản ánh thói quen dùng quyền rộng.
+A recovery operation rarely appears in logs but can be critical. Conversely, a frequently appearing operation is not necessarily legitimate; it may reflect a habit of using overly broad permissions.
 
-Quy trình hợp lý là mô tả nhiệm vụ, quan sát các lần thực hiện đại diện, đối chiếu cấu hình và xác nhận với chủ sở hữu. Sau đó kiểm chứng thiết kế mới trên các tình huống thành công, thất bại và phục hồi phù hợp.
+A sound process is to describe the task, observe representative executions, cross-check configurations, and confirm with the owner. Then validate the new design across appropriate success, failure, and recovery scenarios.
 
-Khi gặp lỗi thiếu quyền, cần xác định hành động và tài nguyên bị từ chối. Thêm ngay một wildcard hoặc vai trò quản trị toàn phần có thể che được lỗi nhưng làm mất cơ sở của quyền tối thiểu.
+When encountering a missing-permission error, identify the denied action and resource. Immediately adding a wildcard or full admin role may mask the error but destroys the basis of least privilege.
 
-## 8. Chọn điểm thực thi và bảo vệ cơ chế cấp quyền
+## 8. Choosing Enforcement Points and Protecting Granting Mechanisms
 
-### Vai trò theo nhiệm vụ
+### Task-Based Roles
 
-Vai trò gom các quyền ổn định giúp việc cấp và rà soát dễ quản lý. Phạm vi nên phù hợp nhiệm vụ và tài nguyên thay vì gom mọi nhu cầu của cả một phòng ban.
+Roles grouping stable permissions make granting and reviewing manageable. Scope should fit tasks and resources rather than bundling all needs of an entire department.
 
-Một vai trò có thể được dùng lại trên nhiều tài nguyên khi cơ chế cấp quyền cho phép ràng buộc phạm vi rõ ràng. Cần kiểm tra quyền trên tài nguyên mới có tự được mở rộng do kế thừa, tên hoặc nhãn hay không.
+A role can be reused across multiple resources when the authorization mechanism supports explicit scope binding. Check whether permissions on new resources automatically expand due to inheritance, names, or labels.
 
-### Điều kiện theo thuộc tính hoặc ngữ cảnh
+### Attribute-Based or Context-Based Conditions
 
-Các điều kiện có thể giới hạn môi trường, nguồn truy cập, loại chủ thể hoặc thuộc tính tài nguyên nếu nền tảng hỗ trợ. Phải bảo vệ nguồn thuộc tính: người dùng không nên tự đổi nhãn của tài nguyên để biến nó thành tài nguyên được phép quản trị.
+Conditions can restrict environment, access source, subject type, or resource attributes if supported by the platform. Attribute sources must be protected: users should not be able to change a resource's label themselves to bring it into the set of manageable resources.
 
-### Giao diện tác vụ và workflow
+### Task Interfaces and Workflows
 
-Một tác vụ trung gian có thể cho người dùng thực hiện công việc mà không nhận shell hoặc credential rộng. Danh tính chạy tác vụ vẫn cần least privilege và không nên có quyền vượt toàn bộ phạm vi công việc của workflow.
+An intermediary task can let users complete work without receiving a broad shell or credential. The identity running the task still needs least privilege and should not have permissions exceeding the workflow's total work scope.
 
-Cần kiểm soát tham số, tài nguyên tham chiếu, mã thực thi và người có thể sửa workflow. Nếu người yêu cầu tự sửa được tác vụ chạy quyền cao, ranh giới giữa quyền yêu cầu và quyền thực thi có thể mất tác dụng.
+Parameters, referenced resources, executable code, and who can modify the workflow must be controlled. If the requester can edit a high-privilege task themselves, the boundary between requesting permission and execution permission breaks down.
 
-### Thực thi tại tài nguyên đích
+### Enforcement at the Target Resource
 
-Ẩn chức năng trên giao diện không đủ nếu cùng credential vẫn gọi được API hoặc đăng nhập trực tiếp để thực hiện hành động đó. Thiết kế phải xét mọi đường truy cập thực tế và cơ chế phân quyền ở đích.
+Hiding functionality in the UI is insufficient if the same credential can still call an API or log in directly to perform that action. The design must account for all real access paths and authorization mechanisms at the target.
 
-## 9. Đặt quyền theo nhiệm vụ vào vòng đời PAM
+## 9. Integrating Task-Based Permissions into the PAM Lifecycle
 
-Quyền tối thiểu mô tả phạm vi cần cấp. PAM quản lý cả cách yêu cầu, cấp phát, sử dụng, giám sát và kết thúc quyền đó.
+Least privilege describes the scope to grant. PAM manages how those permissions are requested, provisioned, used, monitored, and terminated.
 
 ```mermaid
 flowchart TD
-    A[Kiểm kê danh tính và nhiệm vụ] --> B[Chủ sở hữu xác nhận nhu cầu]
-    B --> C[Ánh xạ hành động, tài nguyên, dữ liệu]
-    C --> D[Thiết kế vai trò và điều kiện]
-    D --> E[Kiểm chứng quyền hiệu lực]
-    E --> F[Yêu cầu và cấp quyền phù hợp]
-    F --> G[Thực hiện và giám sát]
-    G --> H[Thu hồi quyền và xử lý phiên/token]
-    H --> I[Rà soát bằng chứng và thay đổi nhiệm vụ]
+    A[Inventory identities and tasks] --> B[Owner confirms business need]
+    B --> C[Map actions, resources, data]
+    C --> D[Design roles and conditions]
+    D --> E[Verify effective permissions]
+    E --> F[Request and grant appropriate permissions]
+    F --> G[Execute and monitor]
+    G --> H[Revoke permissions and handle sessions/tokens]
+    H --> I[Review evidence and task changes]
     I --> B
 ```
 
-Các cơ chế phối hợp có vai trò khác nhau:
+Coordinated mechanisms play distinct roles:
 
-| Cơ chế | Đóng góp cho kiểm soát |
+| Mechanism | Contribution to control |
 |---|---|
-| Least privilege | Thu hẹp hành động, tài nguyên và dữ liệu theo nhiệm vụ |
-| JIT | Giới hạn lúc quyền được kích hoạt và thời gian hiệu lực |
-| JEA hoặc giao diện quản trị giới hạn | Thu hẹp những thao tác quản trị có thể thực hiện |
-| Vault | Bảo vệ và kiểm soát cấp phát credential |
-| Luân chuyển credential | Thay thế credential theo chính sách hoặc sự kiện, xử lý phụ thuộc |
-| Giám sát phiên và log đích | Quan sát hoạt động, phát hiện bất thường và hỗ trợ truy nguyên |
+| Least privilege | Narrows actions, resources, and data by task |
+| JIT | Limits when permissions are activated and validity duration |
+| JEA or constrained admin interfaces | Narrows which administrative operations can be performed |
+| Vault | Protects and controls credential issuance |
+| Credential rotation | Replaces credentials by policy or event, handling dependencies |
+| Session monitoring and target logs | Observes activity, detects anomalies, and supports attribution |
 
-Không thể dùng một cơ chế để thay thế mọi cơ chế còn lại. Một credential được bảo vệ tốt vẫn có thể thuộc tài khoản quá quyền. Một quyền rộng chỉ tồn tại ngắn vẫn có thể gây tác động lớn. Một bản ghi phiên không tự ngăn hành động vượt nhu cầu.
+No single mechanism can replace all the others. A well-protected credential may still belong to an over-privileged account. A short-lived broad permission can still cause major impact. A session recording does not by itself prevent actions beyond need.
 
-## 10. Ví dụ cho workload: triển khai một ứng dụng
+## 10. Workload Example: Deploying an Application
 
-Giả sử pipeline cần triển khai phiên bản đã được phê duyệt của `invoice-api` vào staging và kiểm tra kết quả.
+Suppose a pipeline needs to deploy an approved version of `invoice-api` to staging and verify the result.
 
-Phân rã nhiệm vụ:
+Task decomposition:
 
-| Bước | Quyền cần xác định | Giới hạn |
+| Step | Permission to define | Restriction |
 |---|---|---|
-| Lấy artifact | Đọc artifact cần triển khai | Kho và phiên bản phù hợp |
-| Cập nhật ứng dụng | Thay phiên bản của invoice-api | Chỉ môi trường staging |
-| Kiểm tra | Đọc trạng thái triển khai và sức khỏe | Không cần đọc dữ liệu nghiệp vụ |
-| Quay lui khi thất bại | Chuyển về phiên bản đã được phép | Không mở thành quyền sửa mọi ứng dụng |
-| Kết thúc | Ghi kết quả và kết thúc quyền tạm thời | Không giữ secret trong log hoặc artifact |
+| Fetch artifact | Read artifact to deploy | Appropriate repository and version |
+| Update application | Change version of invoice-api | Staging environment only |
+| Verify | Read deployment status and health | No need to read business data |
+| Roll back on failure | Switch back to approved version | Do not expand to modifying all applications |
+| Complete | Record results and end temporary permissions | Do not keep secrets in logs or artifacts |
 
-Danh tính workload cần riêng theo ranh giới vận hành phù hợp, có chủ sở hữu và điều kiện tin cậy rõ ràng. Nếu hạ tầng hỗ trợ, có thể cấp credential ngắn hạn có phạm vi và bên nhận dự kiến phù hợp.
+The workload identity should be isolated along appropriate operational boundaries, with an owner and clear trust conditions. If infrastructure supports it, short-lived credentials with appropriate scope and intended audience can be issued.
 
-Phải kiểm tra ai có thể sửa pipeline, thay danh tính thực thi hoặc sửa cơ chế tin cậy cấp credential. Người điều khiển những thành phần đó có thể tác động bằng quyền của workload.
+Check who can modify the pipeline, change the execution identity, or alter the trust mechanism issuing credentials. Anyone controlling those components can act with the workload's permissions.
 
-Nếu hệ thống cũ cần secret tĩnh, vault và luân chuyển phải đi cùng bản đồ phụ thuộc. Thứ tự cập nhật, thời điểm vô hiệu hóa giá trị cũ và kiểm tra chức năng phụ thuộc công nghệ cụ thể. Không dùng tài khoản quản trị cá nhân chạy pipeline chỉ để giảm số danh tính phải quản lý.
+If legacy systems require static secrets, vault and rotation must accompany a dependency map. Update order, when old values are invalidated, and functional verification depend on specific technology. Do not use a personal admin account to run a pipeline merely to reduce the number of managed identities.
 
-## 11. Kiểm chứng cả khả năng thực hiện và khả năng từ chối
+## 11. Verifying Both Capability and Denial
 
-Một thiết kế cần được đánh giá từ hai phía. Kiểm tra đăng nhập thành công mới chỉ chứng minh chủ thể có thể mở phiên, chưa chứng minh quyền đủ dùng hoặc được giới hạn đúng.
+A design must be evaluated from both sides. Verifying a successful login only proves the subject can open a session, not that permissions are sufficient or properly constrained.
 
-Ma trận minh họa cho nhiệm vụ khởi động lại dịch vụ:
+Illustrative matrix for the service restart task:
 
-| Trường hợp | Kết quả mong đợi | Bằng chứng cần quan sát |
+| Case | Expected outcome | Evidence to observe |
 |---|---|---|
-| Xem trạng thái đúng dịch vụ | Được phép | Danh tính, tài nguyên và kết quả |
-| Khởi động lại dịch vụ trong phạm vi | Được phép | Quyết định cấp quyền và hoạt động tại đích |
-| Đọc log cần thiết đã giới hạn | Được phép theo thiết kế | Phạm vi dữ liệu trả về |
-| Khởi động lại dịch vụ khác | Bị từ chối | Kết quả tại điểm thực thi |
-| Sửa vai trò hoặc tự cấp thêm quyền | Bị từ chối | Quyết định phân quyền và sự kiện liên quan |
-| Đọc secret hoặc dữ liệu ngoài nhiệm vụ | Bị từ chối theo chính sách | Kiểm soát trên dữ liệu hoặc kho tương ứng |
-| Truy cập trực tiếp để bỏ qua giao diện giới hạn | Bị ngăn theo yêu cầu thiết kế | Đường kết nối và quyền trên tài nguyên đích |
-| Tiếp tục thao tác khi quyền đã kết thúc | Không còn đặc quyền theo thiết kế | Trạng thái quyền, token và phiên liên quan |
+| View status of correct service | Allowed | Identity, resource, and result |
+| Restart service within scope | Allowed | Authorization decision and activity at target |
+| Read necessary limited logs | Allowed per design | Scope of returned data |
+| Restart another service | Denied | Result at enforcement point |
+| Modify roles or self-grant more permissions | Denied | Authorization decision and related events |
+| Read out-of-task secrets or data | Denied per policy | Controls on corresponding data or store |
+| Direct access to bypass constrained interface | Blocked per design requirement | Connection path and permissions on target resource |
+| Continue operating after permission expires | No remaining privilege per design | Status of permissions, tokens, and related sessions |
 
-Các trường hợp phải nằm trong môi trường và phạm vi được phép. Ưu tiên thao tác không gây tác động, tài nguyên thử nghiệm hoặc phương pháp kiểm tra phù hợp; không thực hiện hành động phá hủy trên sản xuất chỉ để chứng minh nó bị từ chối.
+Test cases must stay within authorized environments and scope. Prefer non-impacting operations, test resources, or appropriate verification methods; do not perform destructive actions in production solely to prove they are denied.
 
-Cần phân biệt rõ kiểm chứng logic của chính sách, cấu hình trên hệ thống và hành vi thực tế. Mỗi loại cung cấp bằng chứng khác nhau, và khoảng trống cần được ghi nhận.
+Clearly distinguish verification of policy logic, system configuration, and actual runtime behavior. Each provides different evidence, and gaps must be recorded.
 
-### Thu hồi quyền phải xét ngữ cảnh đang tồn tại
+### Revocation Must Account for Existing Context
 
-Xóa một vai trò không luôn làm mọi token, kết nối cơ sở dữ liệu hoặc shell đang mở lập tức mất khả năng thao tác. Cần biết hành vi của nền tảng, cách kết thúc phiên và độ trễ có thể tồn tại.
+Removing a role does not always immediately strip all open tokens, database connections, or shells of their capabilities. Platform behavior, session termination methods, and potential latency must be understood.
 
-Tương tự, đổi mật khẩu không tự hủy tất cả token đã phát hành. Bằng chứng kết thúc quyền phải phù hợp loại credential và hệ thống đích, thay vì chỉ chụp trạng thái vai trò sau khi xóa.
+Similarly, changing a password does not automatically invalidate all issued tokens. Evidence of permission termination must match the credential type and target system, rather than merely capturing role status after removal.
 
-## 12. Bằng chứng kiểm toán và ứng phó sự cố
+## 12. Audit Evidence and Incident Response
 
-Một chuỗi bằng chứng nên nối được:
+An evidence chain should be able to connect:
 
 ```text
-Nhiệm vụ và người chịu trách nhiệm
-    -> tập quyền đã xác nhận và phiên bản chính sách
-    -> yêu cầu, điều kiện và quyết định cấp
-    -> danh tính người/workload cùng mã phiên hoặc mã lần chạy
-    -> hành động thực tế trên tài nguyên
-    -> kết quả công việc
-    -> thu hồi và xử lý phiên/token/credential khi có áp dụng
+Task and accountable person
+    -> confirmed permission set and policy version
+    -> request, conditions, and grant decision
+    -> human/workload identity with session ID or run ID
+    -> actual actions on resource
+    -> work outcome
+    -> revocation and session/token/credential handling where applicable
 ```
 
-Đối với tài khoản đích dùng chung qua PAM, cần liên kết từ danh tính cá nhân tới tài khoản đích. Một bản ghi lấy mật khẩu không tự chứng minh người đó đã thực hiện mọi hành động sau đó; cần đối chiếu thêm nguồn kết nối, phiên và log đích.
+For shared target accounts accessed via PAM, link from the personal identity to the target account. A password retrieval record alone does not prove that person performed every subsequent action; cross-check connection source, session, and target logs.
 
-Nhật ký cần được bảo vệ trước sửa/xóa trái phép, có thời gian đủ nhất quán và quyền truy cập phù hợp. Không ghi giá trị mật khẩu, khóa hoặc token để chứng minh sử dụng hoặc luân chuyển; dùng mã tham chiếu và sự kiện an toàn.
+Logs must be protected against unauthorized modification or deletion, have sufficiently consistent timestamps, and enforce proper access controls. Do not log raw password, key, or token values to prove usage or rotation; use reference identifiers and safe events.
 
-Khi nghi ngờ bị lạm dụng, tập quyền theo nhiệm vụ giúp phân biệt hành động dự kiến với hành động bất thường. Tuy nhiên, còn phải điều tra khả năng tài khoản đã tạo danh tính mới, thay chính sách, thêm khóa hoặc lấy credential khác. Chỉ thu hồi quyền ban đầu chưa chứng minh mọi đường truy cập tiếp theo đã được loại bỏ.
+When abuse is suspected, task-based permission sets help distinguish expected actions from anomalous ones. However, investigators must also check whether the account created new identities, changed policies, added keys, or obtained other credentials. Revoking only the initial permission does not prove all follow-on access paths have been eliminated.
 
-## 13. Nhiệm vụ phát sinh, ngoại lệ và đường khẩn cấp
+## 13. Emerging Tasks, Exceptions, and Emergency Paths
 
-Không phải sự cố nào cũng biết trước mọi bước xử lý. Có thể chia công việc thành các giai đoạn: chẩn đoán với quyền quan sát phù hợp, sau đó yêu cầu quyền thay đổi khi đã xác định hành động cần làm.
+Not every incident has all remediation steps known upfront. Work can be split into phases: diagnose with appropriate observation permissions, then request change permissions once the required action is identified.
 
-Để vận hành được, luồng bổ sung quyền cần có người chịu trách nhiệm và thời gian xử lý phù hợp mức khẩn cấp. Một quy trình quá chậm có thể tạo động lực duy trì quyền rộng ngoài luồng.
+To remain operational, the escalation flow for additional permissions needs an owner and turnaround time suited to urgency. An overly slow process creates incentives to retain broad permissions out-of-band.
 
-Khi cần ngoại lệ, nên xác định:
+When an exception is needed, define:
 
-- Mục tiêu công việc và lý do quyền hiện tại chưa đáp ứng.
-- Quyền bổ sung, tài nguyên và dữ liệu có thể bị tác động.
-- Thẩm quyền chấp thuận và thời hạn.
-- Cách giám sát, điều kiện thu hồi và người rà soát.
-- Quyết định sau sự kiện: cập nhật thiết kế hay kết thúc ngoại lệ.
+- Work goal and why current permissions are insufficient.
+- Additional permissions, resources, and data that may be affected.
+- Approval authority and duration.
+- Monitoring method, revocation conditions, and reviewer.
+- Post-event decision: update the design or terminate the exception.
 
-Danh tính break-glass có thể cần quyền rộng để phục hồi khi IAM/PAM không hoạt động. Đường này cần được chuẩn bị trước, tránh phụ thuộc vòng, bảo quản phương tiện truy cập và có quy trình xử lý sau sử dụng. Nó không nên trở thành quyền mặc định cho tác vụ thường ngày.
+A break-glass identity may need broad permissions to recover when IAM/PAM is down. This path must be prepared in advance, avoid circular dependencies, safeguard access media, and have a post-use review process. It should not become the default permission for daily tasks.
 
-## 14. Rà soát định kỳ và đo hiệu quả
+## 14. Periodic Reviews and Measuring Effectiveness
 
-Quyền phù hợp hôm nay có thể thành quyền thừa khi ứng dụng được tách nhỏ, nhân sự đổi nhóm hoặc tác vụ chuyển sang tự động hóa. Rà soát nên gắn với thay đổi nhiệm vụ, tài nguyên, chủ sở hữu và kiến trúc, ngoài lịch định kỳ.
+Permissions appropriate today can become excessive when applications are split, staff change teams, or tasks become automated. Reviews should be tied to changes in tasks, resources, owners, and architecture, in addition to periodic schedules.
 
-| Chỉ số gợi ý | Cách diễn giải |
+| Suggested metric | Interpretation |
 |---|---|
-| Tỷ lệ nhiệm vụ có ánh xạ quyền được chủ sở hữu xác nhận | Cho biết mức rõ ràng về nhu cầu, cần xem chất lượng ánh xạ |
-| Số quyền rộng đã được thay bằng phạm vi phù hợp | Cần kiểm tra quyền cũ và đường gián tiếp đã được xử lý |
-| Tỷ lệ công việc hợp lệ hoàn thành qua vai trò đã thiết kế | Phản ánh tính khả dụng của cơ chế cấp quyền |
-| Tỷ lệ trường hợp ngoài phạm vi bị từ chối như dự kiến | Phản ánh hiệu lực của ranh giới truy cập |
-| Ngoại lệ quá hạn hoặc không có chủ sở hữu | Cho thấy nơi quyền vượt nhu cầu có thể trở thành thường trực |
-| Mức đầy đủ của bằng chứng cấp, dùng và thu hồi | Phản ánh khả năng giải thích và kiểm toán vòng đời quyền |
+| Percentage of tasks with owner-confirmed permission mappings | Indicates clarity of need; check mapping quality |
+| Number of broad permissions replaced with appropriate scope | Verify old permissions and indirect paths were addressed |
+| Percentage of legitimate work completed via designed roles | Reflects usability of the authorization mechanism |
+| Percentage of out-of-scope cases denied as expected | Reflects effectiveness of access boundaries |
+| Overdue or unowned exceptions | Shows where beyond-need permissions may become permanent |
+| Completeness of grant, use, and revocation evidence | Reflects explainability and lifecycle auditability |
 
-Không nên chỉ đếm số vai trò hoặc số tài khoản trong vault. Nhiều vai trò nhỏ vẫn có thể kết hợp thành quyền rất rộng, và credential được quản lý tập trung vẫn có thể thuộc tài khoản vượt nhu cầu.
+Do not merely count roles or accounts in a vault. Many small roles can still combine into very broad permissions, and centrally managed credentials can still belong to over-privileged accounts.
 
-## 15. Những sai lầm cần tránh
+## 15. Mistakes to Avoid
 
-| Sai lầm | Cách xử lý phù hợp hơn |
+| Mistake | Better approach |
 |---|---|
-| Suy quyền từ chức danh thay vì nhiệm vụ | Phân rã công việc và xác định tài nguyên cụ thể |
-| Thấy lỗi thiếu quyền thì thêm quyền toàn phần | Tìm hành động bị từ chối và phụ thuộc thực tế |
-| Coi quyền chỉ đọc luôn ít rủi ro | Xét secret, dữ liệu nhạy cảm, bản sao lưu và khả năng xuất |
-| Chỉ xem quyền trong một vai trò | Kiểm tra quyền hiệu lực, credential và đường ủy quyền khác |
-| Dựa hoàn toàn vào log gần đây để xóa quyền | Đối chiếu nhiệm vụ hiếm gặp và yêu cầu phục hồi |
-| Dùng JIT để hợp thức hóa một vai trò quá rộng | Thu hẹp phạm vi song song với thời hạn |
-| Giấu credential rồi coi phiên đã đủ hẹp | Kiểm tra khả năng thao tác thực tế trên đích |
-| Rút quyền nhưng giữ đường truy cập cũ | Xử lý nhóm, credential, token, phiên và kết nối liên quan |
-| Giữ ngoại lệ không có ngày xem lại | Gắn chủ sở hữu, thời hạn và điều kiện kết thúc |
+| Inferring permissions from job titles instead of tasks | Decompose the work and specify exact resources |
+| Adding full permissions whenever hitting a permission error | Find the denied action and actual dependencies |
+| Treating read-only permissions as always low risk | Evaluate secrets, sensitive data, backups, and export capabilities |
+| Looking only at permissions in a single role | Check effective permissions, credentials, and other delegation paths |
+| Relying solely on recent logs to delete permissions | Cross-check rare tasks and recovery requirements |
+| Using JIT to justify an overly broad role | Narrow scope alongside time limits |
+| Hiding credentials and assuming the session is narrow enough | Verify actual capabilities at the target |
+| Removing permissions while leaving old access paths intact | Handle groups, credentials, tokens, sessions, and related connections |
+| Keeping exceptions with no review date | Assign owner, expiration, and termination conditions |
 
-## 16. Bài tập tự thực hành
+## 16. Practice Exercise
 
-### Tình huống
+### Scenario
 
-Một kỹ sư cần xuất báo cáo tổng hợp doanh thu theo tháng. Hiện tại, kỹ sư được dùng tài khoản quản trị cơ sở dữ liệu có thể đọc mọi bảng, sửa dữ liệu và tạo người dùng. Báo cáo chỉ cần dữ liệu tổng hợp của một hệ thống, không cần thông tin định danh khách hàng. Một tác vụ theo lịch cũng dùng tài khoản này để tạo cùng báo cáo.
+An engineer needs to export a monthly revenue summary report. Currently, the engineer uses a database administrator account that can read all tables, modify data, and create users. The report only needs aggregated data from one system, without customer personally identifiable information. A scheduled job also uses this account to generate the same report.
 
-Hãy xác định:
+Identify:
 
-1. Nhiệm vụ, hành động, tài nguyên và phạm vi dữ liệu thực sự cần thiết.
-2. Những quyền nào có lý do, những quyền nào vượt nhu cầu?
-3. Có thể cung cấp dữ liệu qua view, chức năng báo cáo hoặc giao diện giới hạn như thế nào nếu công nghệ hỗ trợ?
-4. Tác vụ theo lịch nên có danh tính và credential ra sao?
-5. Cần kiểm chứng những trường hợp được phép, bị từ chối và kết thúc truy cập nào?
+1. The task, actions, resources, and data scope actually needed.
+2. Which permissions are justified and which exceed need?
+3. How data can be provided via views, reporting functions, or constrained interfaces if supported by the technology?
+4. What identity and credential should the scheduled job have?
+5. Which allowed, denied, and access-termination cases need to be verified?
 
-### Gợi ý phân tích
+### Analysis Hints
 
-Nhiệm vụ là đọc dữ liệu tổng hợp và xuất kết quả được cho phép, không phải quản trị toàn bộ cơ sở dữ liệu. Quyền sửa dữ liệu, tạo người dùng và đọc các bảng ngoài phạm vi chưa có lý do từ nhiệm vụ đã nêu.
+The task is to read aggregated data and export allowed results, not administer the entire database. Permissions to modify data, create users, and read out-of-scope tables lack justification from the stated task.
 
-Có thể xem xét một giao diện dữ liệu giới hạn để chỉ trả các cột, dòng hoặc kết quả tổng hợp cần thiết. Khả năng đó phải được kiểm chứng theo công nghệ; chỉ tạo một view nhưng vẫn giữ quyền đọc bảng gốc không tự tạo ranh giới mong muốn.
+Consider a constrained data interface returning only required columns, rows, or aggregated results. That capability must be verified per technology; merely creating a view while leaving underlying table read permissions intact does not create the desired boundary.
 
-Người dùng và tác vụ tự động cần được phân biệt về danh tính, vòng đời và bằng chứng. Tác vụ có chủ sở hữu, quyền theo mục đích và cơ chế quản lý credential phù hợp, không phụ thuộc tài khoản cá nhân của kỹ sư.
+Human users and automated jobs must be separated in identity, lifecycle, and evidence. The job should have an owner, purpose-built permissions, and appropriate credential management, independent of the engineer's personal account.
 
-Kiểm chứng cần xác nhận báo cáo đúng thực hiện được, dữ liệu ngoài phạm vi và thao tác quản trị bị từ chối, đường truy cập cũ đã bị xử lý và quyền/phiên kết thúc theo thiết kế. Bằng chứng phải liên kết nhiệm vụ, quyết định cấp, danh tính, truy vấn hoặc hoạt động phù hợp và kết quả thu hồi.
+Verification should confirm the proper report executes, out-of-scope data and admin operations are denied, old access paths are handled, and permissions/sessions terminate per design. Evidence must link task, grant decision, identity, appropriate query or activity, and revocation outcome.
 
-## 17. Kiến thức cần ghi nhớ
+## 17. Key Takeaways
 
-Quyền tối thiểu theo nhiệm vụ bắt đầu từ công việc cần hoàn thành, rồi xác định hành động, tài nguyên, dữ liệu và điều kiện truy cập. Tập quyền phải bao gồm những bước hợp lệ cần thiết mà không mở thêm khả năng chỉ vì thuận tiện.
+Task-based least privilege starts from the work to be completed, then defines actions, resources, data, and access conditions. The permission set must cover necessary legitimate steps without opening extra capabilities just for convenience.
 
-Thiết kế cần xét quyền hiệu lực, phụ thuộc và đường tác động gián tiếp. PAM đưa tập quyền đó vào vòng đời có chủ sở hữu, xác thực, cấp quyền, giám sát, thu hồi và bằng chứng. Kết quả đáng tin cậy là công việc hợp lệ thực hiện được, hành động ngoài phạm vi bị ngăn chặn và việc kết thúc quyền được xác nhận theo cơ chế thực tế.
+Design must account for effective permissions, dependencies, and indirect impact paths. PAM places that permission set into a lifecycle with ownership, authentication, provisioning, monitoring, revocation, and evidence. Reliable outcomes mean legitimate work succeeds, out-of-scope actions are prevented, and permission termination is confirmed by the actual mechanism.

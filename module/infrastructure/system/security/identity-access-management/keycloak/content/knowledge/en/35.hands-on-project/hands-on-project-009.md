@@ -1,93 +1,93 @@
-# Thiết kế chính sách quyền trên tài nguyên mẫu
+# Designing Permission Policies on Sample Resources
 
-Bài thực hành này dùng Keycloak Authorization Services để mô hình hóa quyền đọc, sửa và xuất bản tài liệu. Bạn sẽ tạo resource, authorization scope, policy và permission, đánh giá các ca cho phép hoặc từ chối, rồi xác định chính xác phần nào API phải thực thi.
+This hands-on lab uses Keycloak Authorization Services to model read, edit, and publish permissions on documents. You will create resources, authorization scopes, policies, and permissions, evaluate allow and deny cases, and define precisely which checks the API must still enforce.
 
-Mục tiêu là biến một yêu cầu nghiệp vụ thành quyết định có thể kiểm chứng: người dùng đúng chức năng và đúng tenant mới được yêu cầu thao tác trên tài liệu. Những điều kiện liên quan đến tác giả và trạng thái tài liệu được kiểm tra tại API, nơi có dữ liệu giao dịch tin cậy. Ví dụ độc lập với Java và Spring Security.
+The objective is to turn a business requirement into verifiable decisions: only users with both the right function and the right tenant may request operations on a document. Conditions involving authorship and document state are enforced at the API, where authoritative transaction data lives. Examples are independent of Java and Spring Security.
 
-## 1. Đề bài và các ranh giới cần bảo vệ
+## 1. Problem Statement and Boundaries to Protect
 
-Hệ thống có hai tenant `tenant-a`, `tenant-b`. Mỗi tài liệu thuộc một tenant, có tác giả và trạng thái `draft`, `in_review` hoặc `published`.
+The system has two tenants, `tenant-a` and `tenant-b`. Each document belongs to one tenant, has an author, and has state `draft`, `in_review`, or `published`.
 
-Các quy tắc:
+Rules:
 
-1. Người đọc chỉ đọc tài liệu trong tenant được phân công.
-2. Người sửa cần quyền sửa; trong bài chỉ tác giả được sửa tài liệu của mình khi tài liệu còn là bản nháp.
-3. Người xuất bản cần quyền xuất bản, đúng tenant, tài liệu đang được duyệt và không phải do chính mình tạo.
-4. Không có permission phù hợp thì từ chối.
-5. ID tài liệu, resource ID hoặc scope do trình duyệt tự khai không được dùng để bỏ qua kiểm tra tại API.
-6. Tài khoản nghiệp vụ không được nhận quyền quản trị Keycloak.
+1. Readers may only read documents within their assigned tenant.
+2. Editors need edit permission; in this lab, only the author may edit their own document while it remains a draft.
+3. Publishers need publish permission, matching tenant, document currently under review, and must not be the author themselves.
+4. Lack of an explicit matching permission must result in denial.
+5. Browser-supplied document IDs, resource IDs, or scopes must never bypass API enforcement.
+6. Business accounts must never hold Keycloak administrative privileges.
 
-Phân chia trách nhiệm của lab:
+Division of responsibility in this lab:
 
-| Quy tắc | Nơi kiểm tra |
+| Rule | Where Enforced |
 |---|---|
-| Chức năng đọc, sửa, xuất bản | Policy dựa trên client role ở Keycloak |
-| Thành viên tenant | Policy dựa trên group ở Keycloak |
-| Resource tương ứng với tài liệu nào | Ánh xạ tin cậy tại API và quy trình provisioning |
-| Tác giả, trạng thái hiện tại | Dữ liệu và chính sách tại API |
-| Chữ ký, issuer, audience, thời gian của token | Middleware xác thực của API |
-| Chỉ thực hiện thao tác khi mọi điều kiện đạt | Điểm thực thi tại API |
+| Read, edit, publish functions | Role-based policies in Keycloak |
+| Tenant membership | Group-based policies in Keycloak |
+| Which resource maps to which document | Trusted mapping in API and provisioning workflow |
+| Author and current state | Data and policy in API |
+| Token signature, issuer, audience, timestamps | API authentication middleware |
+| Executing action only when all conditions pass | API enforcement point |
 
-Không đưa mọi dữ liệu động vào Keycloak chỉ vì hệ thống có Authorization Services. Việc đặt `owner_id` hoặc `tenant_id` vào thuộc tính resource không tự tạo ra điều kiện so sánh; phải có policy sử dụng chúng thì chúng mới ảnh hưởng quyết định.
+Do not push every piece of dynamic business data into Keycloak merely because Authorization Services is available. Adding `owner_id` or `tenant_id` as resource attributes does not automatically create comparison logic; a policy must explicitly evaluate them for them to affect decisions.
 
-## 2. Bốn khái niệm của Authorization Services
+## 2. Four Concepts of Authorization Services
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question It Answers | Example |
 |---|---|---|
-| Resource | Đang bảo vệ cái gì? | Tài liệu `doc-a-101` |
-| Authorization scope | Muốn làm gì với resource? | `document:read` |
-| Policy | Điều kiện nào phải thỏa? | Có role đọc; thuộc group tenant-a |
-| Permission | Policy nào áp dụng cho resource và scope nào? | Đọc doc-a-101 cần cả hai policy trên |
+| Resource | What is being protected? | Document `doc-a-101` |
+| Authorization scope | What action is requested on the resource? | `document:read` |
+| Policy | Which condition must be satisfied? | Holds read role; member of `tenant-a` group |
+| Permission | Which policies apply to which resource and scope? | Reading `doc-a-101` requires both policies above |
 
-Authorization scope trong phần này là hành động trên tài nguyên, không đồng nhất với tham số OAuth scope như `openid`, `profile` hoặc `email`. Thêm `document:publish` vào một chuỗi do trình duyệt gửi lên không tự cấp quyền xuất bản.
+Authorization scopes here represent resource actions and are not identical to OAuth scope parameters like `openid`, `profile`, or `email`. Appending `document:publish` to a browser-sent string does not grant publish rights.
 
 ```mermaid
 flowchart LR
-    A[Access token của người gọi] --> B[API xác minh token]
-    B --> C[Tải tài liệu và resource ID tin cậy]
-    C --> D[Keycloak đánh giá resource + scope]
-    E[Client role] --> D
-    F[Group tenant] --> D
-    D --> G{Được phép ở lớp nền tảng?}
-    G -->|Không| H[Từ chối]
-    G -->|Có| I[API kiểm tra tác giả và trạng thái]
-    I --> J{Đủ điều kiện nghiệp vụ?}
-    J -->|Không| H
-    J -->|Có| K[Thực hiện thao tác và ghi sự kiện]
+    A[Caller access token] --> B[API verifies token]
+    B --> C[Load document and trusted resource ID]
+    C --> D[Keycloak evaluates resource + scope]
+    E[Client roles] --> D
+    F[Tenant groups] --> D
+    D --> G{Permitted at platform layer?}
+    G -->|No| H[Deny]
+    G -->|Yes| I[API checks author and state]
+    I --> J{Business conditions met?}
+    J -->|No| H
+    J -->|Yes| K[Execute operation and log event]
 ```
 
-Trong sơ đồ, Keycloak đóng vai trò quyết định chính sách cho phần được giao; API là nơi thực thi. Chỉ bật Authorization Services trong client không khiến các route HTTP của API tự được bảo vệ.
+In this diagram, Keycloak acts as the policy decision point for delegated rules; the API is the enforcement point. Simply toggling Authorization Services on a client does not automatically protect the API's HTTP routes.
 
-## 3. Chuẩn bị realm, client và người dùng
+## 3. Preparing Realm, Clients, and Users
 
-Chọn một phiên bản Keycloak cụ thể, ghi lại cấu hình triển khai và tạo realm `resource-policy-lab`. Các bước giao diện có thể khác tên giữa các phiên bản; cần kiểm tra cấu hình hiệu lực.
+Select a specific Keycloak version, document deployment configuration, and create realm `resource-policy-lab`. UI labels may vary across versions; verify the effective configuration.
 
-### 3.1. Client tài nguyên `documents-api`
+### 3.1. Resource Client `documents-api`
 
-Tạo OpenID Connect client `documents-api`, bật Client authentication và Authorization Services theo cơ chế của phiên bản đang chạy. Đây là client đại diện resource server, không phải public client của trình duyệt.
+Create OIDC client `documents-api`, enabling Client authentication and Authorization Services per your running version. This client represents the resource server, not a browser public client.
 
-Không dùng luồng đăng nhập người dùng trực tiếp cho client tài nguyên trong bài. Nếu dùng service account để provisioning qua Protection API, giới hạn quyền và giữ credential ở phía máy chủ. Bài tạo tài nguyên bằng Admin Console nên không cần đưa credential này cho người học ở trình duyệt.
+Do not use interactive user login flows on this resource client in the lab. If using a service account for provisioning via the Protection API, restrict its permissions and keep credentials server-side. This lab creates resources via the Admin Console so no provisioning credential is exposed to browser learners.
 
-Trong phần Authorization settings:
+Under Authorization settings:
 
-- Chọn chế độ thực thi `Enforcing`.
-- Chọn decision strategy `Unanimous` cho mô hình của bài.
-- Rà soát resource, policy và permission mẫu được tạo sẵn, nếu có.
-- Loại bỏ hoặc thay thế những cấu hình mặc định cho phép rộng trước khi kiểm thử.
+- Set enforcement mode to `Enforcing`.
+- Set decision strategy to `Unanimous` for this lab model.
+- Inspect any default sample resources, policies, and permissions created automatically.
+- Remove or replace permissive default configurations before testing.
 
-Không giữ một permission cho phép mọi người truy cập mọi resource rồi kỳ vọng permission hẹp sẽ luôn phủ định nó. Phải hiểu tập permission áp dụng và kiểm tra kết quả thực.
+Never leave a default catch-all permission allowing everyone access to every resource while expecting narrower permissions to override it. Understand the full set of applicable permissions and test actual outcomes.
 
-### 3.2. Client đăng nhập `documents-web`
+### 3.2. Login Client `documents-web`
 
-Chuẩn bị public client `documents-web` cho ứng dụng kiểm thử. Dùng Authorization Code với PKCE `S256`, redirect URI và web origin chính xác, tắt các luồng không sử dụng. Không truyền secret của `documents-api` cho client này.
+Set up public client `documents-web` for the test web app. Use Authorization Code with PKCE `S256`, exact redirect URIs and web origins, and disable unused flows. Never pass `documents-api`'s secret to this client.
 
-Đảm bảo access token của web có audience `documents-api` qua mapper phù hợp và có client role nghiệp vụ theo hợp đồng. Tham số audience khi xin quyết định quyền không thay thế kiểm tra audience trong middleware API.
+Ensure web access tokens carry audience `documents-api` via an appropriate mapper alongside business client roles per contract. Passing an audience parameter when requesting a permission decision does not replace audience validation in API middleware.
 
-Nếu chưa có ứng dụng web, bạn vẫn làm được các bước tạo cấu hình và đánh giá chính sách bằng chức năng Evaluate của Keycloak. Phần gọi quyết định qua HTTP cần một access token người dùng thật lấy từ luồng đăng nhập đã cấu hình; không dùng password grant để rút ngắn bài.
+If no web app is built yet, you can still configure and test policies using Keycloak's Evaluate feature. Calling the decision endpoint over HTTP requires a real user access token obtained from the configured login flow; do not use password grant as a shortcut.
 
-### 3.3. Role và group
+### 3.3. Roles and Groups
 
-Tạo client role trong `documents-api`:
+Create client roles inside `documents-api`:
 
 ```text
 documents-read
@@ -95,41 +95,41 @@ documents-edit
 documents-publish
 ```
 
-Tạo các group chức năng:
+Create functional groups:
 
-| Group | Client role mapping |
+| Group | Client Role Mapping |
 |---|---|
 | `/functions/readers` | `documents-read` |
 | `/functions/editors` | `documents-read`, `documents-edit` |
 | `/functions/publishers` | `documents-read`, `documents-publish` |
 
-Tạo các group tenant độc lập:
+Create independent tenant groups:
 
 ```text
 /tenants/tenant-a
 /tenants/tenant-b
 ```
 
-Không gán role nghiệp vụ lên group cha `/functions` hoặc `/tenants`. Quyền từ group cha có thể được kế thừa và làm mở rộng kết quả ngoài dự kiến.
+Do not assign business roles to parent groups `/functions` or `/tenants`. Inherited roles from parent groups can unexpectedly broaden permissions.
 
-### 3.4. Tài khoản kiểm thử
+### 3.4. Test Accounts
 
-| Người dùng | Group chức năng | Group tenant |
+| User | Functional Group | Tenant Group |
 |---|---|---|
-| alice | readers | tenant-a |
-| bob | editors | tenant-a |
-| carol | publishers | tenant-b |
-| dave | publishers | tenant-a |
-| erin | Không có | tenant-a |
-| mallory | editors | tenant-b |
+| `alice` | readers | tenant-a |
+| `bob` | editors | tenant-a |
+| `carol` | publishers | tenant-b |
+| `dave` | publishers | tenant-a |
+| `erin` | None | tenant-a |
+| `mallory` | editors | tenant-b |
 
-Dùng mật khẩu riêng cho tài khoản lab. Kiểm tra không có role trực tiếp, composite hoặc default role cấp thêm quyền ngoài bảng. Trong bài, tenant dựa trên group được quản trị tại Keycloak, không dựa trên một thuộc tính người dùng tự sửa.
+Use individual passwords for lab accounts. Verify no direct roles, composites, or default roles grant permissions outside this table. In this lab, tenant membership comes from Keycloak-managed groups rather than user-editable attributes.
 
-## 4. Khai báo scope và resource mẫu
+## 4. Declaring Scopes and Sample Resources
 
-### 4.1. Authorization scope
+### 4.1. Authorization Scopes
 
-Trong Authorization Services của `documents-api`, tạo:
+Under `documents-api` Authorization Services, create:
 
 ```text
 document:read
@@ -137,118 +137,118 @@ document:edit
 document:publish
 ```
 
-Đặt tên nhất quán với hành động API. Không tạo scope chung `all` nếu bạn chưa có yêu cầu rõ ràng về việc ai được thực hiện mọi hành động.
+Name them consistently with API actions. Avoid creating a broad `all` scope until you have an explicit requirement defining who may perform every action.
 
-### 4.2. Resource
+### 4.2. Resources
 
-Tạo hai resource:
+Create two resources:
 
-| Thuộc tính | Resource A | Resource B |
+| Property | Resource A | Resource B |
 |---|---|---|
 | Name | `doc-a-101` | `doc-b-201` |
 | Type | `urn:lab:document` | `urn:lab:document` |
-| URI minh họa | `/documents/101` | `/documents/201` |
+| Illustrative URI | `/documents/101` | `/documents/201` |
 | Scopes | read, edit, publish | read, edit, publish |
-| Thuộc tính tenant minh họa | `tenant-a` | `tenant-b` |
+| Illustrative tenant attribute | `tenant-a` | `tenant-b` |
 
-Các scope trong bảng là tên đầy đủ đã tạo ở trên. Ghi lại ID nội bộ do Keycloak cấp cho từng resource, không chỉ tên hiển thị.
+Scopes in the table refer to the full names created above. Record the internal IDs Keycloak assigns to each resource, not just their display names.
 
-URI là thông tin mô hình hóa; nó không khiến Keycloak tự chặn request đến `/documents/101`. Trong thiết kế gọi quyết định trực tiếp của bài, API chọn resource ID và scope theo route và dữ liệu đã tải.
+URIs here are modeling metadata; they do not cause Keycloak to intercept HTTP requests to `/documents/101`. Under this lab's direct decision-query design, the API selects the resource ID and scope based on the route and loaded database record.
 
-Tại database ứng dụng, lưu ánh xạ:
+In the application database, store the mapping:
 
 ```text
-Document 101 -> tenant-a -> Keycloak resource ID của doc-a-101
-Document 201 -> tenant-b -> Keycloak resource ID của doc-b-201
+Document 101 -> tenant-a -> Keycloak resource ID for doc-a-101
+Document 201 -> tenant-b -> Keycloak resource ID for doc-b-201
 ```
 
-Không lấy resource ID từ request body. Nếu API tải tài liệu của tenant-b nhưng xin quyền trên resource của tenant-a, quyết định của Keycloak có thể đúng cho resource được hỏi mà API vẫn làm lộ dữ liệu sai. Tính đúng của ánh xạ là một phần của bảo vệ tài nguyên.
+Never read the resource ID from the request body. If the API loads a `tenant-b` document yet requests a decision on `tenant-a`'s resource ID, Keycloak may return allow for the queried resource while the API leaks wrong-tenant data. Mapping integrity is part of resource protection.
 
-### 4.3. Phân biệt hai nghĩa của owner
+### 4.3. Distinguishing Two Meanings of Owner
 
-Resource owner trong cơ chế UMA của Keycloak không tự động là tác giả trong database nghiệp vụ. Resource được tạo dưới quyền client tài nguyên có thể gắn với owner theo mô hình quản lý của client.
+A resource owner in Keycloak's UMA model is not automatically the document author in the business database. Resources created under a resource client may be owned according to that client's management model.
 
-Trong bài, trường `authorSubject` của tài liệu được API quản lý và là căn cứ cấm tự xuất bản. Không suy ra tác giả từ owner mặc định của resource, và không bật cơ chế chia sẻ do resource owner quản lý khi bài chưa thiết kế luồng đó.
+In this lab, the document's `authorSubject` field is managed by the API and enforces the no-self-publishing rule. Never infer authorship from the resource's default UMA owner, and do not enable resource-owner sharing unless that workflow is explicitly designed.
 
-## 5. Tạo policy nhỏ, rõ và có thể kết hợp
+## 5. Creating Small, Composable Policies
 
-Dùng các policy tích hợp sẵn dựa trên role và group. Bài không yêu cầu tải lên script hoặc bật cơ chế chạy mã tùy ý ở máy chủ danh tính.
+Use built-in role and group policies. This lab does not require uploading scripts or enabling arbitrary script execution on the identity server.
 
-### 5.1. Role policy
+### 5.1. Role Policies
 
-Tạo ba role policy, logic `Positive`:
+Create three role policies with `Positive` logic:
 
-| Policy | Client role được kiểm tra |
+| Policy | Client Role Checked |
 |---|---|
 | `has-document-read` | `documents-api:documents-read` |
 | `has-document-edit` | `documents-api:documents-edit` |
 | `has-document-publish` | `documents-api:documents-publish` |
 
-Chọn role trong đúng namespace client. Một realm role hoặc role của client khác có cùng tên không được coi là tương đương.
+Select roles from the exact client namespace. A realm role or another client's role with the same name must not be treated as equivalent.
 
-Mỗi policy chỉ chọn một role trong lab để loại bỏ sự mơ hồ về kết hợp nhiều role. Nếu thêm nhiều role vào một policy, phải kiểm tra lại cách cấu hình required role và điều kiện đạt của loại policy đó.
+Each policy checks a single role in the lab to eliminate ambiguity around multi-role combinations. If adding multiple roles to a policy, verify required-role flags and matching semantics for that policy type.
 
-### 5.2. Group policy
+### 5.2. Group Policies
 
-Tạo hai group policy, logic `Positive`:
+Create two group policies with `Positive` logic:
 
 | Policy | Group |
 |---|---|
 | `member-of-tenant-a` | `/tenants/tenant-a` |
 | `member-of-tenant-b` | `/tenants/tenant-b` |
 
-Không chọn group cha `/tenants`. Nếu phiên bản có tùy chọn áp dụng cho group con, cấu hình chủ đích và ghi lại; không bật kế thừa rộng khi chưa cần.
+Do not select the parent `/tenants` group. If your version provides a "extend to children" option, configure it deliberately and document it; avoid enabling broad inheritance unnecessarily.
 
-Group policy kiểm tra membership được hệ thống quản lý. Nó không đọc một header như `X-Tenant` rồi tin đó là tenant của người dùng.
+Group policies check system-managed memberships. They never trust a caller-sent header like `X-Tenant` as the user's tenant.
 
-## 6. Tạo scope permission với điều kiện AND
+## 6. Creating Scope Permissions with AND Logic
 
-Tạo các scope-based permission sau, mỗi permission gắn đúng một resource, một scope và hai policy:
+Create the following scope-based permissions, each binding exactly one resource, one scope, and two policies:
 
-| Permission | Resource | Scope | Policy bắt buộc |
+| Permission | Resource | Scope | Required Policies |
 |---|---|---|---|
-| `a-read` | doc-a-101 | document:read | has-document-read AND member-of-tenant-a |
-| `a-edit` | doc-a-101 | document:edit | has-document-edit AND member-of-tenant-a |
-| `a-publish` | doc-a-101 | document:publish | has-document-publish AND member-of-tenant-a |
-| `b-read` | doc-b-201 | document:read | has-document-read AND member-of-tenant-b |
-| `b-edit` | doc-b-201 | document:edit | has-document-edit AND member-of-tenant-b |
-| `b-publish` | doc-b-201 | document:publish | has-document-publish AND member-of-tenant-b |
+| `a-read` | `doc-a-101` | `document:read` | `has-document-read` AND `member-of-tenant-a` |
+| `a-edit` | `doc-a-101` | `document:edit` | `has-document-edit` AND `member-of-tenant-a` |
+| `a-publish` | `doc-a-101` | `document:publish` | `has-document-publish` AND `member-of-tenant-a` |
+| `b-read` | `doc-b-201` | `document:read` | `has-document-read` AND `member-of-tenant-b` |
+| `b-edit` | `doc-b-201` | `document:edit` | `has-document-edit` AND `member-of-tenant-b` |
+| `b-publish` | `doc-b-201` | `document:publish` | `has-document-publish` AND `member-of-tenant-b` |
 
-Đặt decision strategy của từng permission là `Unanimous`, để cả policy chức năng và policy tenant đều phải đạt trong cấu hình này.
+Set each permission's decision strategy to `Unanimous` so both the functional policy and tenant policy must pass in this configuration.
 
-Nếu chọn `Affirmative`, một policy cho phép có thể đủ để permission đạt. Khi đó người có role đọc nhưng sai tenant, hoặc người đúng tenant nhưng không có role, có thể được cho phép ngoài thiết kế. Đây là một lỗi cần kiểm thử trực tiếp, không chỉ kiểm tra bằng mắt tên policy.
+If set to `Affirmative`, one passing policy alone can satisfy the permission. Then a user with a read role in the wrong tenant, or a user in the right tenant lacking any role, could gain unintended access. Test this explicitly rather than merely eyeing policy names.
 
-Decision strategy ở cấp resource server và ở cấp permission có vai trò trong các tầng kết hợp khác nhau. Việc đặt đúng strategy không thay thế kiểm tra những permission khác cũng áp dụng cho cùng resource và scope. Bài giữ mỗi cặp resource/scope có một permission rõ ràng để hạn chế chồng lấn.
+Decision strategies at the resource server level and the permission level operate at different evaluation layers. Setting one correctly does not replace auditing overlapping permissions targeting the same resource and scope. This lab assigns one explicit permission per resource/scope pair to avoid overlaps.
 
-## 7. Đánh giá chính sách trong Admin Console
+## 7. Evaluating Policies in the Admin Console
 
-Dùng chức năng Evaluate của Authorization Services, chọn người dùng, resource và scope cần kiểm tra. Đọc cả quyết định cuối và chi tiết policy thành công hoặc thất bại.
+Use Authorization Services' Evaluate tool, selecting each user, resource, and scope. Inspect both the final decision and individual policy pass/fail details.
 
-Ma trận mong đợi ở lớp Keycloak:
+Expected matrix at the Keycloak layer:
 
-| Người dùng | A read | A edit | A publish | B read | B edit | B publish |
+| User | A read | A edit | A publish | B read | B edit | B publish |
 |---|---:|---:|---:|---:|---:|---:|
-| alice | Cho phép | Từ chối | Từ chối | Từ chối | Từ chối | Từ chối |
-| bob | Cho phép | Cho phép | Từ chối | Từ chối | Từ chối | Từ chối |
-| carol | Từ chối | Từ chối | Từ chối | Cho phép | Từ chối | Cho phép |
-| dave | Cho phép | Từ chối | Cho phép | Từ chối | Từ chối | Từ chối |
-| erin | Từ chối | Từ chối | Từ chối | Từ chối | Từ chối | Từ chối |
-| mallory | Từ chối | Từ chối | Từ chối | Cho phép | Cho phép | Từ chối |
+| `alice` | Permit | Deny | Deny | Deny | Deny | Deny |
+| `bob` | Permit | Permit | Deny | Deny | Deny | Deny |
+| `carol` | Deny | Deny | Deny | Permit | Deny | Permit |
+| `dave` | Permit | Deny | Permit | Deny | Deny | Deny |
+| `erin` | Deny | Deny | Deny | Deny | Deny | Deny |
+| `mallory` | Deny | Deny | Deny | Permit | Permit | Deny |
 
-Các ca quan trọng nhất:
+Key observations:
 
-- `alice` đọc A đạt nhưng đọc B bị chặn dù có cùng role đọc.
-- `erin` thuộc tenant-a vẫn không đọc được A vì thiếu role.
-- `bob` sửa A đạt ở Keycloak nhưng chưa có nghĩa mọi trạng thái của tài liệu đều được API cho sửa.
-- `carol` có quyền xuất bản B ở Keycloak nhưng API còn phải cấm tự xuất bản nếu carol là tác giả.
+- `alice` succeeds on A read yet is blocked on B read despite holding the same read role.
+- `erin` belongs to `tenant-a` yet cannot read A due to missing role.
+- `bob` passes A edit in Keycloak, which does not mean the API permits editing in every document state.
+- `carol` holds B publish in Keycloak, yet the API must still block self-publishing if `carol` is the author.
 
-Chức năng Evaluate kiểm tra cấu hình chính sách, không chứng minh API đã gọi nó hoặc đã xác minh token người dùng. Cần tiếp tục kiểm thử trên đường request thật.
+Evaluate checks policy configuration, not whether the API actually invokes it or validates user tokens. Continue testing along the real request path.
 
-## 8. Xin quyết định quyền qua token endpoint
+## 8. Requesting Permission Decisions via the Token Endpoint
 
-Trong lab, API có thể hỏi trực tiếp quyết định cho một resource và scope bằng UMA grant với `response_mode=decision`. Người gọi phải cung cấp access token người dùng hợp lệ; không thay bằng service account token của API nếu mục tiêu là xét quyền của người dùng đó.
+In the lab, the API can query a direct decision for a resource and scope using the UMA grant with `response_mode=decision`. The caller must present a valid user access token; never substitute the API's service account token when evaluating that user's permissions.
 
-Dạng yêu cầu minh họa:
+Illustrative request format:
 
 ```http
 POST /realms/resource-policy-lab/protocol/openid-connect/token
@@ -261,9 +261,9 @@ grant_type=urn:ietf:params:oauth:grant-type:uma-ticket
 &response_mode=decision
 ```
 
-Body thực tế phải được URL-encode đúng. Ký tự `#` phân cách resource và scope trong giá trị permission; không ghép thủ công rồi để nó bị hiểu như fragment URL.
+The actual body must be properly URL-encoded. `#` separates resource and scope in `permission`; never concatenate unencoded strings where `#` could be parsed as a URL fragment.
 
-Khi cho phép, chế độ decision trả kết quả dạng:
+When permitted, decision mode returns:
 
 ```json
 {
@@ -271,13 +271,13 @@ Khi cho phép, chế độ decision trả kết quả dạng:
 }
 ```
 
-Yêu cầu bị từ chối không được coi là thành công chỉ vì kết nối HTTP tới Keycloak thực hiện được. Kiểm tra status, nội dung phản hồi và hợp đồng của phiên bản đang chạy.
+Denied requests must never be treated as successful merely because the HTTP call to Keycloak succeeded. Check status codes, response payloads, and your running version's contract.
 
-Đây là cách hỏi quyết định trực tuyến, không phải luồng API nhận một RPT đã được cấp sẵn và kiểm tra permission trong RPT. Hai cách đều có thể được thiết kế, nhưng cách xử lý token và thời gian tồn tại quyết định khác nhau. Bài chọn một cách để đường thực thi rõ ràng.
+This is online decision querying, rather than a flow where the API receives a pre-issued RPT and inspects embedded permissions. Either architecture can be designed, with different token handling and decision-lifetime tradeoffs. This lab selects one clear execution path.
 
-### 8.1. Hàm gọi quyết định mẫu
+### 8.1. Sample Decision Client Function
 
-Mã dưới dùng `fetch` và `AbortSignal.timeout` trong một phiên bản Node.js có hỗ trợ các API này. Thay issuer bằng URL thật đã cấu hình và tin cậy, không lấy URL từ request người dùng.
+The code below uses `fetch` and `AbortSignal.timeout` on a Node.js version supporting those APIs. Replace the issuer with your real trusted configured URL; never derive the URL from user requests.
 
 ```javascript
 const ISSUER = 'https://identity.example/realms/resource-policy-lab';
@@ -333,15 +333,15 @@ export async function askKeycloakDecision({
 }
 ```
 
-Hàm chỉ trả cho phép khi nhận đúng kết quả cho phép. Timeout, lỗi mạng, chuyển hướng, phản hồi không hợp lệ hoặc lỗi dịch vụ đều không tạo ra quyền mặc định.
+The function returns allow only upon receiving an explicit affirmative decision. Timeouts, network errors, redirects, malformed payloads, or service errors never default to permit.
 
-API có thể trả lỗi dịch vụ như `503` khi hệ thống quyết định quyền không khả dụng, thay vì nói người dùng chắc chắn thiếu quyền. Điều cần giữ là thao tác không được thực hiện trong tình trạng chưa có quyết định hợp lệ. Log kỹ thuật không chứa access token hoặc toàn bộ header.
+The API may return a service error such as `503` when the authorization service is unavailable rather than claiming the user definitely lacks permission. What must be preserved is that the operation never executes without a valid permit decision. Technical logs must exclude access tokens and full headers.
 
-Trong ví dụ này, credential client tài nguyên không được dùng để thay danh tính người dùng khi hỏi quyết định. Nếu triển khai có yêu cầu client authentication bổ sung, cần cấu hình theo đúng luồng và phiên bản; secret phải ở máy chủ, không đi qua web.
+In this example, the resource client's credential does not replace the user's identity when querying decisions. If a deployment requires additional client authentication, configure per flow and release; secrets must stay server-side, never reaching the browser.
 
-## 9. Kết hợp quyết định với điều kiện nghiệp vụ
+## 9. Combining Decisions with Business Rules
 
-Tài liệu trong database có dạng:
+Document record in the database:
 
 ```json
 {
@@ -354,7 +354,7 @@ Tài liệu trong database có dạng:
 }
 ```
 
-Mã kiểm tra phần nghiệp vụ độc lập:
+Standalone business-condition checker:
 
 ```javascript
 export function businessAllows(subject, document, scope) {
@@ -380,116 +380,116 @@ export function businessAllows(subject, document, scope) {
 }
 ```
 
-Hàm này chỉ là một phần điều kiện; không được gọi riêng rồi bỏ qua Keycloak. Kết quả cuối cùng phải là:
+This function checks only part of the rules; never invoke it alone while skipping Keycloak. The final decision must satisfy:
 
 ```text
-token hợp lệ
-AND ánh xạ tài liệu-resource đáng tin
-AND Keycloak cho phép resource + scope
-AND businessAllows trả true
+valid token
+AND trusted document-to-resource mapping
+AND Keycloak permits resource + scope
+AND businessAllows returns true
 ```
 
-Thứ tự tích hợp cho route xuất bản:
+Integration sequence for the publish route:
 
 ```text
-1. Xác minh access token bằng thư viện phù hợp.
-2. Kiểm tra issuer, audience documents-api, thuật toán và thời gian hiệu lực.
-3. Lấy sub từ token đã xác minh.
-4. Tải tài liệu theo ID route; lấy authzResourceId từ database.
-5. Hỏi Keycloak đúng resourceId và scope document:publish.
-6. Nếu không cho phép, dừng request.
-7. Kiểm tra state và tác giả từ dữ liệu tin cậy.
-8. Cập nhật bằng giao dịch hoặc điều kiện version/state để tránh dữ liệu đã đổi.
-9. Ghi audit event, không ghi token.
+1. Verify access token with an appropriate library.
+2. Check issuer, audience documents-api, algorithm, and validity window.
+3. Extract sub from verified token.
+4. Load document by route ID; obtain authzResourceId from database.
+5. Query Keycloak for exact resourceId and scope document:publish.
+6. If denied, abort request.
+7. Check state and author from trusted data.
+8. Update atomically via transaction or version/state condition to avoid stale overwrites.
+9. Write audit event without logging tokens.
 ```
 
-Không kiểm tra quyền trên version 7 rồi ghi đè version 8 mà không phát hiện thay đổi. Với thao tác nhạy cảm, điều kiện trạng thái và phiên bản cần được kiểm tra trong cách cập nhật có tính nhất quán phù hợp.
+Never check permissions on version 7 and then overwrite version 8 without detecting concurrent changes. For sensitive operations, state and version preconditions must be enforced consistently inside the update.
 
-## 10. Kiểm thử đủ hai lớp
+## 10. Testing Both Layers Thoroughly
 
-### 10.1. Điều kiện nghiệp vụ
+### 10.1. Business Conditions
 
-Dùng cùng resource A và thay đổi trạng thái trong dữ liệu lab:
+Using resource A while varying state in lab data:
 
-| Request | Keycloak | Điều kiện API | Kết quả cuối |
+| Request | Keycloak | API Conditions | Final Result |
 |---|---|---|---|
-| bob sửa A do bob tạo, A đang draft | Cho phép edit | Đúng tác giả và trạng thái | Cho phép |
-| bob sửa A đang in_review | Cho phép edit | Sai trạng thái | Từ chối |
-| dave xuất bản A do bob tạo, A đang draft | Cho phép publish | Chưa vào in_review | Từ chối |
-| dave xuất bản A do bob tạo, A đang in_review | Cho phép publish | Thỏa | Cho phép |
-| carol xuất bản B do carol tạo, B đang in_review | Cho phép publish | Tự xuất bản | Từ chối |
-| alice xuất bản A đang in_review | Từ chối publish | Không cần thực hiện thao tác | Từ chối |
+| `bob` edits A authored by `bob`, A is `draft` | Permit edit | Valid author and state | Allow |
+| `bob` edits A while `in_review` | Permit edit | Invalid state | Deny |
+| `dave` publishes A authored by `bob`, A is `draft` | Permit publish | Not yet `in_review` | Deny |
+| `dave` publishes A authored by `bob`, A is `in_review` | Permit publish | Satisfied | Allow |
+| `carol` publishes B authored by `carol`, B is `in_review` | Permit publish | Self-publish | Deny |
+| `alice` publishes A while `in_review` | Deny publish | No action needed | Deny |
 
-API cần trả mã lỗi theo hợp đồng, chẳng hạn `403` khi thiếu quyền và `409` khi trạng thái không còn phù hợp. Không làm lộ nội dung tài liệu tenant khác trong thông báo lỗi.
+The API should return contract-appropriate codes, such as `403` for insufficient permissions and `409` for invalid state transitions. Never disclose content from another tenant's document in error responses.
 
-### 10.2. Thử làm sai ánh xạ và tham số
+### 10.2. Testing Tampered Mappings and Parameters
 
-Trên lab, kiểm tra các request:
+In the lab, test these requests:
 
-- Gửi thêm `scope=document:read` trong body của route xuất bản: API vẫn phải chọn `document:publish` từ route.
-- Gửi resource ID của A khi gọi tài liệu B: API phải bỏ qua hoặc từ chối giá trị do người gọi khai.
-- Đổi ID đường dẫn sang tài liệu tenant khác: không được trả nội dung ngoài quyền.
-- Dùng access token của client khác hoặc realm khác: middleware phải từ chối theo hợp đồng token.
-- Dùng ID token của web: không được chấp nhận làm access token cho API.
-- Gửi trực tiếp HTTP request không qua giao diện: các kiểm tra vẫn phải hoạt động.
+- Send `scope=document:read` in the publish route body: the API must still select `document:publish` based on the route.
+- Send A's resource ID when accessing document B: the API must ignore or reject caller-supplied IDs.
+- Switch the URL path ID to another tenant's document: must never leak unauthorized content.
+- Present an access token from another client or realm: middleware must reject per token contract.
+- Present a web ID token: must not be accepted as an API access token.
+- Send direct HTTP requests bypassing the UI: all checks must still enforce.
 
-Ẩn nút sửa hoặc xuất bản trên web chỉ hỗ trợ trải nghiệm; người dùng vẫn có thể tạo request trực tiếp.
+Hiding edit or publish buttons in the web UI improves UX only; callers can always craft direct requests.
 
-### 10.3. Thử khi Keycloak không khả dụng
+### 10.3. Testing When Keycloak Is Unavailable
 
-Chặn kết nối từ API tới endpoint quyết định quyền trong môi trường lab, rồi gọi một thao tác cần đánh giá. Kết quả phải không thực hiện thay đổi. Kiểm tra timeout, mã lỗi và log đã lọc bí mật.
+Block connectivity from the API to the decision endpoint in the lab, then invoke a protected operation. Confirm zero state mutations occur. Inspect timeouts, error codes, and secret-redacted logs.
 
-Không thêm fallback “tạm cho phép nếu trước đó đã đăng nhập” để chữa lỗi. Nếu dùng cache quyết định trong một thiết kế khác, cần định nghĩa khóa cache đầy đủ, thời hạn, điều kiện vô hiệu và cửa sổ quyền còn tồn tại sau thay đổi.
+Never add a fallback "temporarily allow if previously logged in" to mask failures. If caching decisions in another architecture, define full cache keys, TTLs, invalidation conditions, and privilege persistence windows after changes.
 
-## 11. Thử thay đổi chính sách và thu hồi
+## 11. Testing Policy Changes and Revocation
 
-Thực hiện từng thay đổi, lấy access token mới khi cần và ghi lại kết quả:
+Apply each change individually, obtaining fresh access tokens as needed, and record observations:
 
-| Thay đổi | Điều cần kiểm tra |
+| Change | What to Verify |
 |---|---|
-| Gỡ dave khỏi publishers | Quyết định mới không còn cho xuất bản A |
-| Gỡ alice khỏi tenant-a | Không còn đọc A dù vẫn có role đọc |
-| Thêm erin vào readers | Chỉ quyền đọc trong tenant-a được mở |
-| Đổi permission từ Unanimous sang Affirmative trong lab | Phát hiện được trường hợp chỉ thỏa một policy mà vẫn được cấp |
-| Tạo một permission rộng chồng lấn | Bộ kiểm thử phát hiện quyền ngoài dự kiến |
-| Xóa hoặc đổi resource A | API không chuyển sang cho phép mặc định khi mapping lỗi |
+| Remove `dave` from `publishers` | New decisions no longer permit publishing A |
+| Remove `alice` from `tenant-a` | Can no longer read A despite still holding read role |
+| Add `erin` to `readers` | Grants read access strictly within `tenant-a` |
+| Flip permission from `Unanimous` to `Affirmative` in lab | Detects cases passing only one policy yet granted access |
+| Create a broad overlapping permission | Test suite catches unintended privilege expansion |
+| Delete or alter resource A | API does not default to allow when mapping fails |
 
-Vai trò trong token, group membership, cache và cách provider lấy thông tin có thể ảnh hưởng thời gian thay đổi được quan sát. Việc hỏi quyết định trực tuyến không phải bằng chứng tự động rằng mọi thông tin quyền đều được làm mới tức thời. Đo hành vi của phiên bản và cấu hình thực tế.
+Token roles, group memberships, caches, and provider fetch mechanics all influence when changes take effect. Online decision queries do not guarantee every piece of authorization state refreshes instantaneously. Measure actual version and configuration behavior.
 
-Nếu chọn thiết kế dùng RPT thay cho decision trực tuyến, cần xét riêng permission đã được ghi trong RPT còn hiệu lực bao lâu. Một RPT đã cấp hoặc một cache quyết định không tự bị chỉnh nội dung khi sửa policy.
+If using RPTs instead of online decisions, assess how long permissions embedded in an issued RPT remain valid. Neither an issued RPT nor a decision cache mutates automatically when policies are edited.
 
-## 12. Quản lý vòng đời resource và policy
+## 12. Resource and Policy Lifecycle Management
 
-Lab tạo hai tài nguyên thủ công; hệ thống thật có thể có rất nhiều tài liệu. Trước khi tự động hóa cần quyết định mức chi tiết phù hợp: resource theo từng đối tượng, theo collection hoặc theo loại tài nguyên, kết hợp điều kiện tại ứng dụng.
+The lab creates two resources manually; real systems can hold thousands or millions of documents. Before automating, choose the right granularity: per-object resources, collection resources, or resource types paired with application-level checks.
 
-Resource theo từng tài liệu cho phép gán chính sách cụ thể nhưng làm tăng khối lượng provisioning, đối soát và thu dọn. Không tạo hàng triệu resource nếu yêu cầu chỉ cần policy theo tenant và loại tài liệu, nhưng cũng không gom quá rộng khiến API không còn diễn tả được phạm vi cần bảo vệ.
+Per-document resources allow granular policy assignment, yet multiply provisioning, reconciliation, and cleanup overhead. Do not create millions of Keycloak resources if requirements only call for tenant-and-type policies, yet do not group so broadly that the API can no longer express required protection boundaries.
 
-Với provisioning tự động:
+For automated provisioning:
 
-- Chỉ dịch vụ được phép mới tạo, cập nhật hoặc xóa resource qua API bảo vệ tương ứng.
-- Secret hoặc token provisioning được giữ ở máy chủ và có quyền tối thiểu.
-- Lưu ID resource tại dữ liệu ứng dụng, không liên kết bằng tên hiển thị dễ thay đổi.
-- Có cơ chế đối soát resource mồ côi, mapping thiếu và tài liệu đã xóa.
-- Nếu tạo tài liệu và resource không cùng giao dịch, trạng thái trung gian phải mặc định không công khai.
-- Chuyển tenant của tài liệu phải cập nhật chính sách và mapping một cách có kiểm soát; không chỉ sửa một cột trong database.
+- Only authorized services may create, update, or delete resources via protected APIs.
+- Provisioning secrets or tokens stay server-side with least privilege.
+- Store Keycloak resource IDs in application records rather than linking by mutable display names.
+- Reconcile orphaned resources, missing mappings, and deleted documents.
+- If document creation and resource creation are not atomic, default intermediate states to private/inaccessible.
+- Moving a document between tenants must update policies and mappings under controlled workflows rather than updating a single database column.
 
-Thay đổi policy cần được rà soát như thay đổi mã phân quyền: có người phê duyệt, bản cấu hình trước/sau, kiểm thử phủ định và cách quay lui. Export cấu hình phải được xem xét bí mật trước khi lưu vào kho mã.
+Policy edits should be reviewed like authorization code changes: require reviewers, before/after configuration diffs, negative tests, and rollback plans. Review exported configs for secrets before committing to repositories.
 
-## 13. Bằng chứng nghiệm thu
+## 13. Acceptance Evidence
 
-Ghi rõ phiên bản, realm, client, resource ID, policy và decision strategy thực tế. Bằng chứng tối thiểu gồm:
+Record exact versions, realms, clients, resource IDs, policies, and decision strategies. Minimum evidence includes:
 
-| Nhóm bằng chứng | Nội dung |
+| Evidence Group | Contents |
 |---|---|
-| Mô hình | Resource, scope, policy, permission và quy tắc nghiệp vụ |
-| Cấu hình | Role/group mapping, strategy, cấu hình mặc định đã rà soát |
-| Evaluate | Kết quả từng dòng của ma trận sáu người dùng |
-| Đường request thật | API hỏi đúng resource/scope và không bỏ qua quyết định |
-| Điều kiện nghiệp vụ | Cấm sửa sai trạng thái và cấm tự xuất bản |
-| Ca phủ định | Sai tenant, thiếu role, token sai, tham số bị sửa |
-| Vận hành | Lỗi endpoint quyết định không dẫn tới cho phép |
-| Thu hồi | Thời gian và điều kiện quyền mới được quan sát sau thay đổi |
+| Model | Resources, scopes, policies, permissions, and business rules |
+| Configuration | Role/group mappings, strategy, audited default settings |
+| Evaluate | Per-row matrix results for all six users |
+| Real request path | API queries exact resource/scope without bypassing decisions |
+| Business conditions | Invalid-state edits and self-publishing blocked |
+| Negative cases | Wrong tenant, missing role, invalid token, tampered parameters |
+| Operations | Decision endpoint outage never defaults to permit |
+| Revocation | Observed delay and conditions for permission updates to take effect |
 
-Không trình bày kết quả kỳ vọng trong bài như thể đã chạy thành công trên hệ thống của bạn. Lưu kết quả thực, các khác biệt và cách xử lý; tránh đưa token, secret hoặc dữ liệu người dùng thật vào báo cáo.
+Never present expected results in this lesson as though you ran them on your system. Record real outputs, discrepancies, and fixes; exclude tokens, secrets, and real user data from reports.
 
-Bài hoàn thành khi quyết định của Keycloak và điểm thực thi tại API cùng bảo vệ đúng một tài liệu, một hành động và một danh tính, đồng thời những trường hợp vượt quyền đều có bằng chứng bị chặn.
+The lab succeeds when Keycloak decisions and API enforcement work together to protect the exact document, action, and identity, with evidence proving every unauthorized path is blocked.

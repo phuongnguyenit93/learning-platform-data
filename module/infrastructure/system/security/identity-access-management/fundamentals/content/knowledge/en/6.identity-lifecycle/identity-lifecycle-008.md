@@ -1,204 +1,204 @@
-# Identity deletion: xóa danh tính và khép kín vòng đời truy cập
+# Identity deletion: deleting identities and closing the access lifecycle
 
-## 1. Identity deletion giải quyết vấn đề gì?
+## 1. What problem does identity deletion solve?
 
-**Identity deletion** là quá trình loại bỏ một danh tính hoặc tài khoản khỏi phạm vi hoạt động đã xác định, xử lý các liên kết truy cập của nó và xóa dữ liệu theo chính sách áp dụng. Trong hệ thống IAM thực tế, đây thường là một quy trình nhiều bước qua nhiều hệ thống, không phải chỉ một câu lệnh xóa bản ghi người dùng.
+**Identity deletion** is the process of removing an identity or account from a defined operational scope, handling its access bindings, and erasing data according to applicable policy. In real IAM systems, this is typically a multi-step workflow spanning multiple systems, not a single command deleting a user row.
 
-Ví dụ, khi một nhà thầu kết thúc công việc, tài khoản tại IdP có thể bị xóa nhưng phiên đăng nhập trong ứng dụng vẫn còn, một personal access token vẫn gọi được API và tài khoản SaaS chưa được xử lý. Giao diện quản trị không còn hiển thị người dùng không có nghĩa mọi khả năng truy cập đã chấm dứt.
+For example, when a contractor finishes work, their IdP account may be deleted while an application login session remains active, a personal access token can still call APIs, and a SaaS account goes unhandled. The user disappearing from the admin UI does not mean all access capabilities have ended.
 
-Một quy trình deletion cần làm rõ hai kết quả:
+A deletion workflow must clarify two outcomes:
 
-1. **Kết thúc khả năng truy cập trong phạm vi yêu cầu:** không đăng nhập, không tiếp tục dùng quyền hoặc nhận credential mới trái chính sách.
-2. **Xử lý vòng đời dữ liệu:** xóa phần được phép xóa, giới hạn phần còn phải giữ và giải thích được những việc chưa hoàn tất.
+1. **End access capability within requested scope:** no logins, no continued permission use, and no unauthorized issuance of new credentials.
+2. **Manage data lifecycle:** erase what is eligible for deletion, restrict what must be retained, and account for incomplete items.
 
-Trong nền tảng quản lý danh tính và quyền truy cập (IAM), deletion nối quản lý tài khoản với MFA, phiên, cấp phát ứng dụng, RBAC/ABAC, OAuth/OIDC, danh tính workload, đặc quyền và kiểm toán. Nếu thiếu một mắt xích, tài khoản mồ côi hoặc credential còn hiệu lực có thể trở thành đường truy cập ngoài quản lý.
+In an identity and access management (IAM) platform, deletion links account management with MFA, sessions, application provisioning, RBAC/ABAC, OAuth/OIDC, workload identities, privileges, and auditing. Missing a single link can leave orphaned accounts or active credentials as unmanaged access paths.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt deletion với disable, suspension, termination, deprovisioning và data erasure.
-- Xác định phạm vi tài khoản, quyền, phiên và credential phải xử lý.
-- Thiết kế thứ tự thực hiện mà không chờ xóa dữ liệu mới thu hồi truy cập.
-- Hiểu giới hạn của SCIM DELETE, token revocation và logout.
-- Theo dõi kết quả ở từng hệ thống, xử lý lỗi một phần và chống tái tạo danh tính từ sự kiện cũ.
+- Distinguish deletion from disablement, suspension, termination, deprovisioning, and data erasure.
+- Identify the scope of accounts, permissions, sessions, and credentials requiring handling.
+- Design execution order that revokes access without waiting on data erasure.
+- Understand limitations of SCIM DELETE, token revocation, and logout.
+- Track per-system outcomes, handle partial failures, and prevent identity recreation from stale events.
 
-## 2. Phân biệt những thao tác gần nghĩa
+## 2. Distinguish closely related operations
 
-| Khái niệm | Ý nghĩa chính | Điều không tự bảo đảm |
+| Concept | Primary meaning | What is not automatically guaranteed |
 | --- | --- | --- |
-| Disable | Tắt một khả năng hoặc tài khoản theo cơ chế của sản phẩm | Dữ liệu đã bị xóa hoặc mọi phiên đã kết thúc |
-| Suspension | Đình chỉ, thường có khả năng xem xét khôi phục | Quan hệ tài khoản đã kết thúc vĩnh viễn |
-| Termination/account closure | Kết thúc tài khoản theo vòng đời | Mọi dữ liệu phải biến mất ngay tại thời điểm đó |
-| Deprovisioning | Gỡ quyền, ngừng cấp phát hoặc xử lý tài khoản ở hệ thống đích | Mọi bản sao ngoài hệ thống đích đã bị xóa |
-| Soft delete | Đánh dấu đã xóa hoặc ẩn bản ghi khỏi luồng thông thường | Authenticator, token và phiên không còn được chấp nhận |
-| Hard delete/purge | Xóa bản ghi hoặc dữ liệu khỏi một kho cụ thể | Những kho, bản sao lưu và nhà cung cấp khác cũng đã xóa |
-| Anonymization | Xử lý để dữ liệu không còn nhận diện cá nhân theo đánh giá phù hợp | Chỉ thay tên hoặc băm một field là đã đạt mục tiêu |
-| Unlink | Gỡ một liên kết danh tính hoặc tài khoản | Tài khoản gốc và những liên kết khác cũng bị xóa |
+| Disable | Turn off a capability or account per product mechanism | Data was deleted or all sessions ended |
+| Suspension | Temporarily suspend, usually reviewable for restoration | Account relationship ended permanently |
+| Termination/account closure | Close account per lifecycle | All data must vanish at that exact instant |
+| Deprovisioning | Remove permissions, stop provisioning, or process accounts in target systems | Copies outside target systems were deleted |
+| Soft delete | Mark deleted or hide record from normal flows | Authenticators, tokens, and sessions are no longer accepted |
+| Hard delete/purge | Delete records or data from a specific store | Other stores, backups, and providers also deleted it |
+| Anonymization | Process data so individuals are no longer identifiable under proper assessment | Changing names or hashing one field achieves the goal |
+| Unlink | Remove an identity or account binding | Root account and other bindings were also deleted |
 
-Tên gọi khác nhau giữa sản phẩm. Vì vậy, đặc tả cần mô tả hiệu quả thực tế: endpoint nào bị chặn, dữ liệu nào biến mất, phần nào còn giữ và có thể khôi phục bằng cơ chế nào.
+Terminology differs across products. Specifications must describe actual effects: which endpoints are blocked, which data disappears, what stays, and what recovery mechanisms exist.
 
-Theo NIST SP 800-63A-4, việc đình chỉ hoặc chấm dứt subscriber account và việc xóa thông tin cá nhân sau chấm dứt là các yêu cầu có quan hệ nhưng được mô tả riêng. Xóa dữ liệu phải tuân theo chính sách lưu giữ, xử lý đã được tài liệu hóa; không được suy ra một thời hạn xóa chung cho mọi tổ chức. [Nguồn: NIST SP 800-63A-4, mục 5.4](https://pages.nist.gov/800-63-4/sp800-63a/accounts/#subscriber-account-suspension-or-termination).
+Per NIST SP 800-63A-4, suspending or terminating a subscriber account and deleting personal information after termination are related yet separately specified requirements. Data erasure must follow documented retention and disposal policies; no universal deletion timeline applies to every organization. [Source: NIST SP 800-63A-4, Section 5.4](https://pages.nist.gov/800-63-4/sp800-63a/accounts/#subscriber-account-suspension-or-termination).
 
-## 3. Xác định đúng đối tượng và phạm vi xóa
+## 3. Identify the exact target and deletion scope
 
-### 3.1. Một người có thể liên quan đến nhiều danh tính
+### 3.1. One person may relate to multiple identities
 
-Một cá nhân có thể có tài khoản nhân viên, tài khoản quản trị riêng, tư cách khách trong tenant khác và tài khoản khách hàng không liên quan đến công việc. Một tài khoản ứng dụng cũng có thể liên kết nhiều IdP.
+An individual may hold an employee account, a separate admin account, guest membership in another tenant, and unrelated consumer accounts. An application account can also link multiple IdPs.
 
-Do đó, yêu cầu “xóa người dùng” cần xác định:
+Therefore, a "delete user" request must establish:
 
-- Danh tính nội bộ hoặc tài khoản nào là đối tượng?
-- Trong tenant, tổ chức và quan hệ nghiệp vụ nào?
-- Xóa toàn bộ tài khoản, một tư cách thành viên hay chỉ một liên kết federation?
-- Tài khoản nào ở hệ thống đích nằm trong phạm vi quản lý?
-- Tài sản, dữ liệu dùng chung và danh tính dịch vụ nào có liên quan nhưng không thuộc phạm vi xóa trực tiếp?
+- Which internal identity or account is the target?
+- Within which tenant, organization, and business relationship?
+- Delete the entire account, a single membership, or only one federation binding?
+- Which accounts in target systems fall inside management scope?
+- Which assets, shared data, and service identities are related yet excluded from direct deletion?
 
-Nếu một người rời dự án A nhưng vẫn làm dự án B, việc gỡ quyền dự án A không nên trở thành xóa toàn bộ danh tính. Ngược lại, nếu họ rời doanh nghiệp, chỉ gỡ một nhóm ở ứng dụng A có thể để sót phần lớn quyền.
+If someone leaves project A yet stays on project B, removing project A permissions must not become deleting the entire identity. Conversely, if they leave the enterprise, removing one group in app A leaves most access untouched.
 
-### 3.2. Ràng buộc bằng định danh ổn định
+### 3.2. Bind using stable identifiers
 
-Yêu cầu deletion nên gắn với định danh nội bộ, tenant và phiên bản hoặc lần tồn tại cụ thể của tài khoản. Không dùng email làm tiêu chí duy nhất để tìm và xóa trên mọi hệ thống.
+Deletion requests should bind to an internal identifier, tenant, and specific account instance or version. Never use email as the sole criterion to locate and delete across systems.
 
-Email có thể đổi hoặc được cấp lại. Nếu một tác vụ xóa chậm tìm lại người dùng theo email, nó có thể xóa nhầm tài khoản mới được cấp cho người khác. Bản đồ liên kết cần giữ đủ thông tin để tác vụ nhắm đúng resource đã được phê duyệt.
+Emails can change or be reassigned. If a slow deletion task looks up users by email days later, it can accidentally delete a new account assigned to someone else. Binding maps must retain enough details to target only the approved resources.
 
-Với federation, subject cần được hiểu trong phạm vi issuer. Gỡ một cặp issuer–subject không tự chứng minh nên xóa tài khoản RP nếu tài khoản đó còn liên kết hợp lệ khác.
+With federation, subjects must be interpreted within issuer scope. Removing one issuer–subject pair does not by itself justify deleting an RP account if other valid bindings remain.
 
-### 3.3. Nguồn yêu cầu phải có thẩm quyền
+### 3.3. Request sources must hold authority
 
-Yêu cầu có thể đến từ nguồn nhân sự, hệ thống quản lý nhà thầu, người dùng tự đóng tài khoản hoặc người quản trị có thẩm quyền. Mỗi luồng cần có quy tắc xác thực, phân quyền, phạm vi và thời điểm có hiệu lực.
+Requests may come from HR sources, contractor management systems, user self-closure, or authorized administrators. Each flow needs rules for authentication, authorization, scope, and effective timing.
 
-Đối với tự phục vụ, phải ngăn kẻ chỉ lấy được một phiên yếu hoặc giả mạo request thực hiện xóa trái phép. Đối với quản trị, cần kiểm tra quyền đối với đúng tenant và tài khoản đích. Với webhook hoặc sự kiện nguồn, cần xác minh nguồn và chống xử lý nhầm dữ liệu cũ.
+For self-service, prevent someone holding only a weak session or forging requests from executing unauthorized deletion. For admins, verify permissions for the exact tenant and target account. For webhooks or source events, authenticate the source and prevent acting on stale data.
 
-Xác thực lại hoặc phê duyệt bổ sung có thể phù hợp với rủi ro, nhưng không có một quy tắc trong bài yêu cầu mọi loại deletion đều dùng cùng một số người phê duyệt. Chính sách cần phân biệt đóng tài khoản thông thường, tình huống khẩn cấp và yêu cầu có phạm vi lớn.
+Re-authentication or extra approvals may match risk, though this lesson imposes no single rule requiring the same number of approvers for every deletion type. Policy must distinguish routine account closure, emergencies, and broad-scope requests.
 
-## 4. Lập bản đồ phụ thuộc trước khi xóa bản ghi gốc
+## 4. Map dependencies before deleting the root record
 
-Một danh tính là điểm nối của nhiều đối tượng. Xóa điểm nối quá sớm có thể làm mất khả năng xác định những tài khoản và credential còn phải thu hồi.
+An identity is the hub of many objects. Deleting that hub too early destroys the ability to identify remaining accounts and credentials requiring revocation.
 
 ```mermaid
 flowchart TD
-    I[Danh tính hoặc tài khoản trong phạm vi xóa]
-    I --> A[Authenticator và kênh khôi phục]
-    I --> S[Phiên IdP và phiên ứng dụng]
-    I --> T[Access token, refresh token và grant]
-    I --> R[Nhóm, vai trò, ACL và ủy quyền]
-    I --> P[Tài khoản ở các ứng dụng đích]
-    I --> K[API key, SSH key và credential khác]
-    I --> O[Tài sản và workload có chủ sở hữu liên quan]
-    I --> D[Dữ liệu hồ sơ và bằng chứng proofing]
-    I --> L[Nhật ký, hồ sơ lưu giữ và bản sao lưu]
+    I[Identity or account in deletion scope]
+    I --> A[Authenticators and recovery channels]
+    I --> S[IdP sessions and app sessions]
+    I --> T[Access tokens, refresh tokens, and grants]
+    I --> R[Groups, roles, ACLs, and delegations]
+    I --> P[Accounts in target applications]
+    I --> K[API keys, SSH keys, and other credentials]
+    I --> O[Assets and workloads with linked ownership]
+    I --> D[Profile data and proofing evidence]
+    I --> L[Logs, retention records, and backups]
 ```
 
-Danh mục xử lý có thể bao gồm:
+A processing checklist may include:
 
-| Nhóm | Ví dụ cần tìm |
+| Category | Examples to locate |
 | --- | --- |
-| Đăng nhập | Tài khoản IdP, tài khoản cục bộ, các liên kết SSO |
-| Xác thực | Mật khẩu, passkey credential, TOTP secret, recovery code, credential dự phòng |
-| Phiên và token | Cookie phiên phía máy chủ, refresh token, OAuth grant, personal access token |
-| Quyền | Vai trò trực tiếp, nhóm lồng nhau, ACL tài nguyên, quyền tạm thời, delegation |
-| Cấp phát | Resource ID ở SaaS, tài khoản VPN, hệ thống nội bộ |
-| Credential bổ sung | API key, SSH public key được chấp nhận, chứng thư và quyền truy cập secret |
-| Sở hữu | Repository, dashboard, lịch chạy, ứng dụng OAuth, workload và tài khoản dịch vụ |
-| Dữ liệu | Hồ sơ, ảnh giấy tờ, sinh trắc, bản export, cache, log, backup |
+| Login | IdP accounts, local accounts, SSO links |
+| Authentication | Passwords, passkey credentials, TOTP secrets, recovery codes, backup credentials |
+| Sessions and tokens | Server-side session cookies, refresh tokens, OAuth grants, personal access tokens |
+| Permissions | Direct roles, nested groups, resource ACLs, temporary rights, delegations |
+| Provisioning | Resource IDs in SaaS, VPN accounts, internal systems |
+| Additional credentials | API keys, accepted SSH public keys, certificates, and secret access rights |
+| Ownership | Repositories, dashboards, schedules, OAuth apps, workloads, and service accounts |
+| Data | Profiles, ID photos, biometrics, exports, caches, logs, backups |
 
-Không nhất thiết mọi hệ thống đều có tất cả đối tượng trên. Điều quan trọng là biết rõ tài sản nào có thể tiếp tục cho phép hành động thay mặt danh tính đó và dữ liệu nào tồn tại ở đâu.
+Not every system contains all objects above. What matters is knowing which assets can continue authorizing actions on behalf of that identity and where data resides.
 
-## 5. Tổ chức quy trình thành các giai đoạn có kết quả riêng
+## 5. Structure the workflow into phases with distinct outcomes
 
-### 5.1. Thu hồi khả năng truy cập trước, xử lý dữ liệu theo vòng đời
+### 5.1. Revoke access first, handle data by lifecycle
 
-Một trình tự tham khảo:
+A reference sequence:
 
-1. Tiếp nhận và xác minh yêu cầu, phạm vi, thời điểm hiệu lực.
-2. Ngăn đăng nhập mới, cấp token mới, activation và recovery không còn được phép.
-3. Thu hồi phiên, credential, grant và quyền trong phạm vi yêu cầu.
-4. Xử lý tài khoản ứng dụng và chuyển giao tài sản cần thiết.
-5. Xóa hoặc giảm dữ liệu theo phân loại retention, xử lý phần cần giữ.
-6. Đối soát các hệ thống và báo cáo kết quả, ngoại lệ còn lại.
+1. Receive and verify request, scope, and effective timestamp.
+2. Block new logins, new token issuance, activation, and disallowed recovery.
+3. Revoke sessions, credentials, grants, and permissions within requested scope.
+4. Handle application accounts and transfer needed assets.
+5. Delete or minimize data per retention classification; secure retained parts.
+6. Reconcile systems and report results plus remaining exceptions.
 
-Một số bước có thể chạy song song. Khi cần chặn truy cập ngay, không nên trì hoãn chỉ vì việc chuyển quyền sở hữu một dashboard chưa xong. Việc bàn giao có thể do một chủ thể khác có thẩm quyền thực hiện sau khi tài khoản đã bị chặn.
+Some steps can run in parallel. When immediate blocking is needed, do not delay just because transferring dashboard ownership is unfinished. Handover can be performed by another authorized party after the account is blocked.
 
-### 5.2. Trạng thái vòng đời và tiến độ công việc là hai chiều
+### 5.2. Lifecycle state and job progress are two axes
 
-Ví dụ mô hình nội bộ:
+Illustrative internal model:
 
 ```text
-Trạng thái tài khoản:
+Account state:
     ACTIVE -> ACCESS_BLOCKED -> CLOSED
 
-Tiến độ công việc deletion:
+Deletion job progress:
     REQUESTED -> VALIDATED -> EXECUTING -> VERIFYING -> COMPLETED
                                 |
                                 -> PARTIAL_FAILURE -> RETRYING
 
-Tiến độ dữ liệu:
+Data progress:
     PENDING_CLASSIFICATION -> PURGING -> PURGED
                            -> RETAINED_BY_POLICY -> REVIEW_DUE
 ```
 
-Đây là mô hình minh họa, không phải state machine bắt buộc của NIST hay SCIM. Tài khoản có thể đã bị chặn trong khi một tác vụ purge ở nhà cung cấp vẫn chờ xử lý. Không dùng trạng thái công việc “đang chờ” để cho phép tài khoản tiếp tục hoạt động.
+This is an illustrative model, not a mandatory state machine from NIST or SCIM. An account may already be blocked while a provider purge job remains queued. Never use a "pending" job state to let the account keep operating.
 
-Ngược lại, không báo “đã xóa mọi dữ liệu” chỉ vì tài khoản đã closed. Giao diện và API nên trình bày kết quả đúng với phạm vi đã hoàn tất.
+Conversely, never report "all data deleted" simply because the account is closed. UIs and APIs should present results matching the actually completed scope.
 
-## 6. Thu hồi đăng nhập, phiên và token
+## 6. Revoking logins, sessions, and tokens
 
-### 6.1. Ngăn tạo khả năng truy cập mới
+### 6.1. Block creating new access capabilities
 
-Điểm chặn cần áp dụng tại nơi có thể tạo đăng nhập, token hoặc credential mới. Ví dụ, ngoài cờ đình chỉ ở IdP, cần xử lý luồng tạo tài khoản theo SSO, lời mời pending, reset mật khẩu và các liên kết recovery liên quan.
+Blocking checkpoints must apply wherever new logins, tokens, or credentials can be created. Beyond an IdP suspension flag, handle SSO account-creation flows, pending invitations, password resets, and related recovery links.
 
-Một người đã bị kết thúc không được dùng một invitation cũ để tái kích hoạt. Một cơ chế just-in-time provisioning cũng không được tạo lại tài khoản chỉ vì nhận được assertion từ một IdP vẫn đang hoạt động trong phạm vi khác.
+A terminated person must not use an old invitation to reactivate. A just-in-time provisioning mechanism must also not recreate an account merely upon receiving an assertion from an IdP still active in another scope.
 
-### 6.2. Phiên IdP và phiên RP cần được xem xét riêng
+### 6.2. IdP sessions and RP sessions need separate handling
 
-IdP quản lý phiên của mình, còn ứng dụng RP có thể quản lý phiên cục bộ. Xóa tài khoản hoặc đăng xuất ở một nơi không có nghĩa mọi ứng dụng đã nhận và thực thi cùng một quyết định.
+The IdP manages its sessions, while RP apps may manage local sessions. Deleting an account or logging out in one place does not mean every application received and enforced the decision.
 
-OIDC Back-Channel Logout cung cấp cơ chế để OP gửi Logout Token đến RP tham gia nhằm kết thúc những phiên được chỉ ra. Đây là cơ chế quản lý phiên, không phải yêu cầu xóa dữ liệu tài khoản; phạm vi hỗ trợ phải được xác nhận trong triển khai. [Nguồn: OpenID Connect Back-Channel Logout 1.0, mục 2](https://openid.net/specs/openid-connect-backchannel-1_0.html).
+OIDC Back-Channel Logout provides a mechanism for an OP to send a Logout Token to participating RPs to terminate indicated sessions. This is a session management mechanism, not an account data erasure command; support scope must be confirmed in deployment. [Source: OpenID Connect Back-Channel Logout 1.0, Section 2](https://openid.net/specs/openid-connect-backchannel-1_0.html).
 
-Với ứng dụng không hỗ trợ cơ chế đó, cần phương án thực thi khác: thu hồi phiên phía máy chủ, kiểm tra trạng thái tài khoản ở điểm truy cập hoặc tích hợp quản trị phù hợp. Nếu tồn tại khoảng trễ, cần biết giới hạn và rủi ro của nó.
+For apps lacking support for that mechanism, alternative enforcement is needed: server-side session revocation, account status checks at access points, or appropriate administrative integrations. Where lag exists, understand its bounds and risk.
 
-### 6.3. Token OAuth có vòng đời riêng
+### 6.3. OAuth tokens have their own lifecycle
 
-Refresh token, access token và authorization grant cần được kiểm kê theo cơ chế hệ thống hỗ trợ. RFC 7009 mô tả token revocation; với access token tự chứa được resource server kiểm tra độc lập, hiệu quả thu hồi còn phụ thuộc thiết kế liên lạc và kiểm tra trạng thái. Chỉ xóa bản ghi người dùng không sửa nội dung một JWT đã phát hành. [Nguồn: RFC 7009, mục 2–3](https://datatracker.ietf.org/doc/html/rfc7009).
+Refresh tokens, access tokens, and authorization grants must be inventoried per system capabilities. RFC 7009 describes token revocation; for self-contained access tokens validated independently by resource servers, revocation effectiveness also depends on communication and status-check design. Simply deleting a user record does not alter the contents of an already-issued JWT. [Source: RFC 7009, Sections 2–3](https://datatracker.ietf.org/doc/html/rfc7009).
 
-Một thiết kế có thể dùng token ngắn hạn, introspection, kiểm tra trạng thái hoặc danh sách thu hồi phù hợp. Mỗi cách có độ trễ và chi phí; cần xác định lúc nào API thực sự ngừng chấp nhận token cũ, không chỉ lúc yêu cầu revocation được gửi.
+Designs can use short-lived tokens, introspection, status checks, or suitable revocation lists. Each carries latency and cost; determine when APIs actually stop accepting old tokens, not merely when a revocation request was sent.
 
-Không coi logout là thao tác mặc định thu hồi mọi grant offline hoặc mọi credential gọi API. Deletion cần có chính sách thu hồi riêng cho những khả năng truy cập còn lại đó.
+Never treat logout as implicitly revoking all offline grants or API credentials. Deletion needs dedicated revocation policies for those remaining access paths.
 
-### 6.4. Authenticator và credential không chỉ gồm mật khẩu
+### 6.4. Authenticators and credentials go beyond passwords
 
-| Loại | Cần xử lý trong phạm vi liên quan |
+| Type | Handling needed within relevant scope |
 | --- | --- |
-| Password và verifier | Ngăn xác thực, xử lý dữ liệu lưu theo chính sách |
-| TOTP và recovery code | Không còn chấp nhận secret hoặc mã dự phòng của tài khoản đã đóng |
-| WebAuthn/passkey credential | Gỡ hoặc vô hiệu liên kết credential tại RP/CSP cần xử lý |
-| SSH key hoặc chứng thư | Gỡ quyền sử dụng, thu hồi hoặc thay đổi trust theo hạ tầng áp dụng |
-| API key và personal access token | Thu hồi ở hệ thống phát hành hoặc nơi kiểm tra hiệu lực |
-| Credential dùng chung đã từng bị truy cập | Đánh giá việc thay credential và cập nhật bên sử dụng hợp lệ |
+| Passwords and verifiers | Block authentication, process stored verifiers per policy |
+| TOTP and recovery codes | Stop accepting secrets or backup codes of closed accounts |
+| WebAuthn/passkey credentials | Remove or invalidate credential bindings at relevant RP/CSP |
+| SSH keys or certificates | Remove usage rights, revoke, or update trust per applicable infrastructure |
+| API keys and personal access tokens | Revoke at issuing system or validation points |
+| Shared credentials previously accessed | Evaluate rotating credentials and updating legitimate consumers |
 
-Gỡ một passkey credential phía máy chủ không có nghĩa hệ thống có thể xóa toàn bộ thiết bị hoặc kho passkey cá nhân của người dùng. Chỉ xử lý tài khoản và liên kết thuộc phạm vi quản lý; không xóa credential của các tài khoản không liên quan.
+Removing a passkey credential server-side does not mean the system can wipe the user's entire device or personal passkey vault. Handle only accounts and bindings inside management scope; never delete credentials belonging to unrelated accounts.
 
-## 7. Gỡ quyền truy cập theo mọi đường cấp quyền
+## 7. Removing permissions across every grant path
 
-Quyền có thể đến từ nhiều đường: role trực tiếp, nhóm lồng nhau, thuộc tính ABAC, ACL của từng tài nguyên, quyền được ủy quyền hoặc phiên đặc quyền đang hoạt động. Deletion cần tính đến những đường này, không chỉ xóa membership nhìn thấy trên một màn hình.
+Permissions can stem from many paths: direct roles, nested groups, ABAC attributes, per-resource ACLs, delegations, or active privileged sessions. Deletion must account for these paths, not merely memberships visible on one screen.
 
-Ví dụ, người dùng đã rời nhóm “Developers” nhưng vẫn được gán trực tiếp quyền quản trị repository. Hoặc nhóm đã được gỡ nhưng một phiên đặc quyền tạm thời còn hiệu lực. Các khả năng truy cập đó phải được kiểm tra theo phạm vi yêu cầu.
+For example, a user leaves the "Developers" group yet retains a direct repository admin assignment. Or a group was removed while a temporary privileged session stays valid. Those access paths must be checked within requested scope.
 
-Những điểm dễ bỏ sót gồm:
+Easily missed items include:
 
-- Membership gián tiếp qua nhóm lồng nhau hoặc đồng bộ từ nguồn khác.
-- Resource policy tham chiếu subject, username hoặc email.
-- Quyền sở hữu cho phép sửa policy và cấp lại quyền.
-- Delegation hoặc quyền hành động thay mặt người khác.
-- Cache quyết định quyền chưa được làm mới.
-- Luồng tự cấp lại quyền dựa trên thuộc tính nguồn đã cũ.
+- Indirect membership via nested groups or external source sync.
+- Resource policies referencing subject, username, or email.
+- Ownership rights allowing policy modification and re-granting permissions.
+- Delegations or act-on-behalf-of rights.
+- Unrefreshed permission decision caches.
+- Auto-regranting flows based on stale source attributes.
 
-Nếu chuyển quyền sở hữu, cần chọn người hoặc nhóm có thẩm quyền và ghi nhận phạm vi. Không tự thay mọi chỗ bằng tài khoản quản trị chung, vì cách đó có thể tạo đặc quyền tập trung và làm mất trách nhiệm giải trình.
+When transferring ownership, select an authorized person or group and record scope. Avoid replacing every spot with a single shared admin account, which concentrates privilege and erodes accountability.
 
-## 8. Deprovisioning bằng SCIM và giới hạn của DELETE
+## 8. Deprovisioning with SCIM and limits of DELETE
 
-SCIM hỗ trợ yêu cầu xóa resource bằng HTTP DELETE. RFC 7644 cho phép service provider không xóa vĩnh viễn dữ liệu nội bộ, nhưng resource đã xóa phải không còn xuất hiện trong kết quả truy vấn và các thao tác với resource cũ trả lỗi 404. DELETE thành công trả 204. Vì vậy, kết quả giao thức không tự chứng minh mọi bản sao dữ liệu đã bị purge. [Nguồn: RFC 7644, mục 3.6](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.6).
+SCIM supports deleting resources via HTTP DELETE. RFC 7644 allows a service provider not to permanently erase internal data, provided deleted resources no longer appear in query results and operations on the old resource return 404. Successful DELETE returns 204. Thus, protocol outcome does not prove all data copies were purged. [Source: RFC 7644, Section 3.6](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.6).
 
-Minh họa request qua một kết nối được bảo vệ và có xác thực phù hợp; không phải lệnh để chạy trực tiếp:
+Illustrative request over a protected, properly authenticated connection; not a runnable command:
 
 ```http
 DELETE /scim/v2/Users/user-demo-008 HTTP/1.1
@@ -207,189 +207,189 @@ Host: iam.example.org
 HTTP/1.1 204 No Content
 ```
 
-Cần xác nhận thêm hành vi ứng dụng đối với phiên, đăng nhập cục bộ, credential và dữ liệu được giữ lại. Đặt `active = false` là thay đổi trạng thái quản trị, không đồng nhất với DELETE.
+Confirm application behavior regarding sessions, local logins, credentials, and retained data. Setting `active = false` is an administrative status change, not identical to DELETE.
 
-### 8.1. Đối soát resource chính xác
+### 8.1. Reconcile resources accurately
 
-Kết quả “không tìm thấy” có thể hữu ích khi xác nhận mục tiêu không còn tồn tại, nhưng không được tự coi mọi lỗi 404 là thành công. Cần biết request đã đi tới đúng tenant, đúng ứng dụng, đúng endpoint và đúng resource đã được liên kết từ trước.
+A "not found" result can be useful to confirm a target no longer exists, yet not every 404 can automatically be treated as success. Verify the request reached the right tenant, right application, right endpoint, and previously linked resource.
 
-Nếu một connector gọi nhầm ID, nó có thể nhận 404 trong khi tài khoản thật vẫn hoạt động. Nếu định danh bị tái sử dụng hoặc ánh xạ sai, connector còn có thể tác động nhầm người.
+If a connector calls the wrong ID, it may get 404 while the real account stays active. If identifiers are reassigned or mis-mapped, the connector can even affect the wrong person.
 
-### 8.2. Theo dõi riêng từng ứng dụng
+### 8.2. Track each application separately
 
-Không đánh dấu toàn bộ deprovisioning thành công chỉ vì lần gọi đầu tiên đã được nhận. Mỗi hệ thống đích cần trạng thái yêu cầu, phản hồi, lần kiểm tra, lỗi và việc xử lý tiếp theo.
+Do not mark all deprovisioning complete simply because the first call was accepted. Each target system needs request status, response, verification timestamp, errors, and follow-up tracking.
 
-Nếu ứng dụng chỉ cung cấp disable hoặc soft delete, cần ghi đúng mức xử lý và thực hiện phần xóa dữ liệu bằng cơ chế mà ứng dụng hỗ trợ. Không dùng tên chức năng “Delete user” thay cho việc xác nhận hành vi thực tế.
+If an app only offers disable or soft delete, record the exact handling level and perform data erasure via mechanisms the app supports. Never substitute a UI label "Delete user" for confirming actual behavior.
 
-## 9. Tài sản, tài khoản dịch vụ và workload liên quan
+## 9. Related assets, service accounts, and workloads
 
-### 9.1. Sở hữu không đồng nghĩa phải xóa tài sản
+### 9.1. Ownership does not mean deleting the asset
 
-Một nhân viên có thể là chủ sở hữu repository, dashboard, lịch chạy hoặc ứng dụng tích hợp. Xóa tài khoản của họ không có nghĩa xóa tài sản dùng chung của tổ chức.
+An employee may own repositories, dashboards, schedules, or integration apps. Deleting their account does not mean deleting shared organizational assets.
 
-Trước khi mất khả năng tra cứu liên kết, cần xác định tài sản nào được chuyển giao, tài sản nào chấm dứt và ai chịu trách nhiệm. Có thể lưu trạng thái “chờ chuyển giao” trong công việc deletion mà vẫn giữ tài khoản người dùng ở trạng thái không được truy cập.
+Before losing lookup links, determine which assets transfer, which terminate, and who holds responsibility. Deletion jobs can hold a "pending handover" state while keeping the user account blocked from access.
 
-### 9.2. Workload có danh tính riêng vẫn cần owner hợp lệ
+### 9.2. Workloads with separate identities still need valid owners
 
-Nếu workload identity vẫn phục vụ nghiệp vụ, có thể cần chuyển owner và đánh giá lại quyền, thay vì xóa nó cùng tài khoản người tạo. Ngược lại, workload không còn cần thiết phải được kết thúc vòng đời, thu hồi credential và loại bỏ trust tương ứng.
+If a workload identity continues serving business needs, transfer ownership and re-evaluate permissions rather than deleting it alongside the creator's account. Conversely, unneeded workloads must have their lifecycle ended, credentials revoked, and corresponding trust removed.
 
-Một tác vụ CI chạy bằng personal access token của người nghỉ việc là dấu hiệu liên kết sai giữa danh tính con người và máy. Khi xử lý, cần chuyển sang danh tính workload phù hợp và thu hồi token cũ; không để tài khoản người dùng tiếp tục active chỉ để tránh sửa tác vụ.
+A CI job running on a departed employee's personal access token indicates improper coupling between human and machine identities. Migrate it to a proper workload identity and revoke the old token; never leave a user account active just to avoid fixing the job.
 
-### 9.3. Secret đã được biết không thể bị “quên” bằng thao tác xóa user
+### 9.3. Known secrets cannot be "un-known" by deleting a user
 
-Nếu người dùng từng đọc một secret dùng chung, xóa quyền đọc trong vault không làm bản sao họ đã có biến mất. Cần đánh giá thay secret và cập nhật các bên sử dụng hợp lệ theo quy trình quản lý bí mật.
+If a user ever read a shared secret, deleting read access in the vault does not erase copies they already hold. Assess rotating secrets and updating valid consumers per secret management workflows.
 
-Phạm vi thay thế phải dựa trên credential có nguy cơ và kiến trúc thực tế. Không mặc nhiên thay mọi khóa ký của toàn hệ thống chỉ vì xóa một tài khoản thông thường; cũng không bỏ qua secret dùng chung chỉ vì tài khoản cá nhân đã bị đóng.
+Replacement scope should reflect at-risk credentials and actual architecture. Do not routinely rotate every system-wide signing key just for deleting a regular account; nor ignore shared secrets merely because a personal account closed.
 
-## 10. Xóa dữ liệu theo phân loại và chính sách lưu giữ
+## 10. Deleting data by classification and retention policy
 
-### 10.1. Đóng tài khoản và xóa dữ liệu có thời điểm khác nhau
+### 10.1. Account closure and data deletion happen at different times
 
-Hồ sơ tài khoản có thể chứa thông tin liên hệ, thuộc tính đã validation, bằng chứng proofing, sinh trắc và lịch sử sự kiện. Những nhóm dữ liệu này có thể có mục đích lưu giữ khác nhau sau khi tài khoản đóng.
+Account records may hold contact details, validated attributes, proofing evidence, biometrics, and event history. These classes may carry different retention purposes after closure.
 
-NIST SP 800-63A-4 yêu cầu xóa thông tin cá nhân khỏi subscriber account records sau termination theo các yêu cầu retention và disposal đã được ghi trong practice statement. Cần diễn đạt đúng phần này thay vì hứa mọi dữ liệu biến mất tức thì hoặc cho rằng nhật ký được phép giữ vô hạn. [Nguồn: NIST SP 800-63A-4, mục 5.4](https://pages.nist.gov/800-63-4/sp800-63a/accounts/#subscriber-account-suspension-or-termination).
+NIST SP 800-63A-4 requires deleting personal information from subscriber account records after termination per retention and disposal requirements documented in the practice statement. State this accurately instead of promising instant erasure of all data or claiming logs may be kept forever. [Source: NIST SP 800-63A-4, Section 5.4](https://pages.nist.gov/800-63-4/sp800-63a/accounts/#subscriber-account-suspension-or-termination).
 
-| Nhóm dữ liệu | Câu hỏi cần giải quyết |
+| Data class | Questions to resolve |
 | --- | --- |
-| Hồ sơ vận hành | Thuộc tính nào không còn mục đích và có thể xóa? |
-| Bằng chứng proofing | Ảnh giấy tờ, video và kết quả còn cần giữ theo điều kiện nào? |
-| Sinh trắc | Mẫu, template và bản sao ở nhà cung cấp được xử lý ra sao? |
-| Credential | Dữ liệu bí mật hoặc liên kết còn tồn tại ở đâu sau thu hồi? |
-| Dữ liệu nghiệp vụ | Thuộc sở hữu cá nhân hay là hồ sơ giao dịch, tài sản dùng chung cần xử lý riêng? |
-| Audit log | Giữ thông tin tối thiểu nào để giải trình và trong thời gian nào? |
-| Backup và export | Khi nào hết hạn, ai được truy cập và cách xử lý khi phục hồi? |
+| Operational profile | Which attributes no longer have a purpose and can be deleted? |
+| Proofing evidence | Under what conditions must ID photos, videos, and outcomes still be kept? |
+| Biometrics | How are samples, templates, and provider copies handled? |
+| Credentials | Where do secrets or bindings still exist after revocation? |
+| Business data | Is it personal property or transaction records / shared assets needing separate handling? |
+| Audit logs | What minimal info is kept for accountability, and for how long? |
+| Backups and exports | When do they expire, who accesses them, and how are restores handled? |
 
-Những điều kiện lưu giữ bắt buộc hoặc tạm hoãn xóa theo quy trình có thẩm quyền phải được ghi nhận cụ thể. Bài không đặt một thời hạn chung và không coi một nhãn “compliance” là lý do đủ để giữ mọi trường dữ liệu.
+Mandatory retention conditions or authorized deletion holds must be explicitly recorded. This lesson sets no universal timeframe and does not treat a "compliance" label as sufficient reason to retain every field.
 
-### 10.2. Dữ liệu được giữ phải có mục đích và quyền riêng
+### 10.2. Retained data needs purpose and separate permissions
 
-Nếu một phần hồ sơ còn được giữ để xử lý tranh chấp hoặc đáp ứng điều kiện áp dụng, cần giới hạn người truy cập, mục đích sử dụng và thời điểm xem xét lại. Không để dữ liệu đó tiếp tục xuất hiện trong danh sách người dùng active hoặc phục vụ tiếp thị ngoài mục đích đã xác định.
+If part of a record is retained for dispute resolution or applicable obligations, restrict who can access it, allowed usage purpose, and review dates. Keep that data out of active user lists or marketing outside defined purposes.
 
-Giữ hồ sơ sau đóng tài khoản cũng không có nghĩa giữ khả năng đăng nhập của người đó. Kho lưu giữ và cơ chế cho phép hoạt động cần được phân tách.
+Retaining records after closure also does not mean retaining the person's login ability. Archival stores and operational authorization mechanisms must stay separated.
 
-### 10.3. Xóa phải đi qua các bản sao thực tế
+### 10.3. Deletion must traverse actual copies
 
-Các nơi dễ bị bỏ sót gồm thumbnail, file tạm, cache, search index, bản export, attachment trong ticket, hàng đợi lỗi, hệ thống phân tích và kho của nhà cung cấp. Một luồng xóa chỉ biết bảng `users` sẽ không bao phủ được những nơi này.
+Easily missed locations include thumbnails, temporary files, caches, search indices, exports, ticket attachments, dead-letter queues, analytics systems, and vendor stores. A deletion flow knowing only the `users` table will miss these places.
 
-NIST yêu cầu tài liệu hóa chính sách retention, protection và deletion của dữ liệu cá nhân, nhạy cảm và sinh trắc, kể cả việc xử lý khi CSP ngừng hoặc chuyển hoạt động. Đây là một phần của thiết kế dịch vụ, không chỉ một tác vụ dọn database. [Nguồn: NIST SP 800-63A-4, mục 3.1 và 3.3](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
+NIST requires documenting retention, protection, and deletion policies for personal, sensitive, and biometric data, including handling when a CSP ceases or transfers operations. This is part of service design, not merely a database cleanup script. [Source: NIST SP 800-63A-4, Sections 3.1 and 3.3](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
 
-## 11. Tombstone, định danh lịch sử và tránh nhận nhầm người
+## 11. Tombstones, historical identifiers, and avoiding misidentification
 
-### 11.1. Không cấp lại định danh bất biến cho người khác
+### 11.1. Never reassign immutable identifiers to others
 
-Nếu subject ID cũ được gán lại, ACL hoặc nhật ký lịch sử có thể bị hiểu thành liên quan đến người mới. Thiết kế cần phân biệt định danh tài nguyên ổn định với username hoặc địa chỉ có thể đổi.
+If an old subject ID is reassigned, ACLs or historical logs could be misinterpreted as referring to the new person. Designs must separate stable resource identifiers from mutable usernames or addresses.
 
-SCIM quy định `id` là định danh ổn định, không được gán lại cho resource khác. Đây là một đặc tính của `id`, không phải cam kết rằng mọi username hay email sẽ bị giữ vĩnh viễn. [Nguồn: RFC 7643, mục 3.1](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
+SCIM specifies `id` as a stable identifier never reassigned to another resource. This is a property of `id`, not a guarantee that every username or email is held forever. [Source: RFC 7643, Section 3.1](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
 
-Nếu một người quay lại, tổ chức cần quyết định cách tạo hoặc liên kết danh tính theo chính sách hiện tại. Không tự cấp lại toàn bộ quyền cũ chỉ vì họ dùng lại địa chỉ email trước đây.
+If someone returns, the organization must decide how to create or link identities per current policy. Never automatically restore all old permissions simply because they reuse a prior email address.
 
-### 11.2. Tombstone là một công cụ, không phải lý do giữ toàn bộ hồ sơ
+### 11.2. A tombstone is a tool, not an excuse to keep the whole profile
 
-Một tombstone tối thiểu có thể giúp nhận biết resource đã kết thúc, ngăn sự kiện cũ tái tạo nó và đối soát tác vụ xóa. Tùy thiết kế, nó có thể chỉ cần mã nội bộ, phiên bản kết thúc và tham chiếu công việc.
+A minimal tombstone helps recognize that a resource ended, prevents stale events from recreating it, and reconciles deletion tasks. Depending on design, it may only need internal ID, closing version, and job reference.
 
-Tombstone vẫn có thể liên quan đến cá nhân nếu tra ngược hoặc liên kết được. Cần xác định mục đích, quyền truy cập và vòng đời của nó, không lưu lại toàn bộ hồ sơ dưới tên “đã xóa”.
+Tombstones can still relate to an individual if reversible or linkable. Define their purpose, access control, and lifecycle rather than keeping the entire profile under a "deleted" flag.
 
-### 11.3. Giữ khả năng giải trình mà không sửa lịch sử sang người mới
+### 11.3. Preserve accountability without rewriting history to the new holder
 
-Khi một tài khoản bị xóa, ứng dụng có thể hiển thị tác giả cũ bằng một biểu diễn tối thiểu phù hợp. Không nên thay tác giả mọi thao tác quá khứ thành người tiếp quản tài sản, vì người tiếp quản không phải người đã thực hiện hành động đó.
+When an account is deleted, applications can represent past authors via a suitable minimal representation. Never rewrite past action authors to whoever took over asset ownership, because the successor did not perform those actions.
 
-Tách quyền sở hữu hiện tại, tác giả lịch sử và dữ liệu định danh được giữ giúp giải quyết nhu cầu nghiệp vụ mà không đồng nhất chúng thành một cột `owner` bị thay thế hàng loạt.
+Separating current ownership, historical authorship, and retained identifying data meets business needs without collapsing them into a bulk-replaced `owner` column.
 
-## 12. Deletion trong hệ thống phân tán
+## 12. Deletion in distributed systems
 
-### 12.1. Không có một giao dịch cơ sở dữ liệu bao trùm mọi SaaS
+### 12.1. No single database transaction spans all SaaS apps
 
-IAM, IdP, các ứng dụng và nhà cung cấp có thể độc lập về giao dịch. Một hệ thống thành công, hệ thống khác timeout, rồi thông báo được giao lại. Vì vậy, cần xem deletion như một công việc có thể tiếp tục và đối soát, không giả định tất cả cùng commit.
+IAM, IdP, applications, and providers can have independent transactions. One system succeeds, another times out, and messages redeliver. Treat deletion as a resumable, reconcilable job rather than assuming everything commits together.
 
-Một cách tổ chức logic minh họa:
+Illustrative logic organization:
 
 ```text
-Tiếp nhận yêu cầu đã được xác minh:
-    xác định subject, tenant, phạm vi và phiên bản tài khoản
-    xác định các resource đích và điều kiện xử lý dữ liệu
+Receive verified request:
+    identify subject, tenant, scope, and account version
+    identify target resources and data handling conditions
 
-Trong giao dịch cục bộ:
-    ghi nhận ý định kết thúc và phiên bản vòng đời mới
-    chặn đường cấp truy cập mới trong phạm vi quản lý
-    lưu công việc deletion và danh sách phụ thuộc cần theo dõi
-    ghi sự kiện vào outbox
+In local transaction:
+    record closure intent and new lifecycle version
+    block new access issuance paths within management scope
+    save deletion job and dependency list to track
+    write events to outbox
     commit
 
-Với từng hệ thống đích:
-    kiểm tra đúng resource và phạm vi
-    thực hiện thu hồi hoặc xóa theo khả năng tích hợp
-    ghi phản hồi và bằng chứng đối soát
-    nếu lỗi tạm thời: retry có giới hạn và điều phối phù hợp
-    nếu lỗi cần can thiệp: chuyển người có thẩm quyền xử lý
+For each target system:
+    verify exact resource and scope
+    execute revocation or deletion per integration capability
+    record response and reconciliation evidence
+    if transient error: bounded retry with appropriate coordination
+    if intervention needed: route to authorized handler
 
-Với dữ liệu:
-    phân loại phần xóa, phần chờ và phần được giữ theo chính sách
-    theo dõi cả kho nội bộ và nhà cung cấp
+For data:
+    classify items to purge, hold, and retain per policy
+    track both internal stores and vendors
 
-Chỉ kết thúc công việc theo tiêu chí đã định:
-    mọi bước bắt buộc đã được xác nhận
-    ngoại lệ được ghi rõ và có người chịu trách nhiệm
-    kết quả báo cáo phản ánh đúng phần còn tồn tại
+End job only under defined criteria:
+    all mandatory steps confirmed
+    exceptions documented with accountable owner
+    reported outcome accurately reflects remaining items
 ```
 
-Đây là giả mã giải thích thiết kế, không phải script thực thi. Transactional outbox có thể giúp tránh mất sự kiện sau commit, nhưng không tự bảo đảm mọi hệ thống xử lý đúng một lần.
+This is design pseudocode, not an executable script. Transactional outbox helps prevent dropping events after commit, though it does not guarantee exactly-once processing across all systems.
 
-### 12.2. Retry phải nhắm đúng lần tồn tại của tài khoản
+### 12.2. Retries must target the exact account instance
 
-Tác vụ cần mang resource ID, tenant và ngữ cảnh phiên bản phù hợp. Nếu chỉ mang email rồi tra cứu lại, một lần retry sau nhiều ngày có thể tác động đến tài khoản mới.
+Tasks must carry resource ID, tenant, and appropriate version context. Carrying only email and re-querying means a retry days later could hit a new account.
 
-Xử lý lặp nên không tạo tác hại mới. Ví dụ, retry yêu cầu gỡ quyền đã gỡ không được chuyển sang xóa một tài khoản khác chỉ vì mapping cũ không tìm thấy.
+Idempotent handling must cause no new harm. For example, retrying removal of an already-removed permission must not fall back to deleting a different account merely because the old mapping wasn't found.
 
-### 12.3. Ngăn tái sinh từ dữ liệu và sự kiện cũ
+### 12.3. Prevent resurrection from stale data and events
 
-Những nguồn có thể vô tình tạo lại danh tính gồm đồng bộ nhân sự cũ, job provisioning đang chờ, sự kiện activation giao muộn, luồng JIT hoặc thao tác restore database.
+Sources that can accidentally recreate identities include old HR syncs, queued provisioning jobs, late activation events, JIT flows, or database restores.
 
-Thiết kế cần có thứ tự hoặc phiên bản vòng đời, kiểm tra trạng thái mong muốn hiện tại và quy tắc ưu tiên nguồn có thẩm quyền. Nếu chỉ xóa bản ghi mà không xử lý nguồn đang ra lệnh tạo lại, danh tính có thể xuất hiện lại ngay ở chu kỳ đồng bộ tiếp theo.
+Designs need lifecycle ordering or versioning, current desired-state checks, and authoritative source precedence rules. Deleting a record without addressing the source commanding its recreation causes the identity to reappear on the next sync cycle.
 
-### 12.4. Lỗi purge không nên tự bật lại truy cập
+### 12.4. Purge failures must not reopen access
 
-Không thể hoàn tác an toàn mọi bước đã thực hiện bằng cách mở lại tài khoản. Một số credential đã thu hồi hoặc dữ liệu đã purge không thể khôi phục nguyên vẹn.
+Already-executed steps cannot be safely undone by reopening the account. Some revoked credentials or purged data cannot be restored intact.
 
-Khi một bước xóa dữ liệu thất bại, nên giữ trạng thái không được hoạt động và tiếp tục xử lý phần còn lại theo quy trình. Nếu cần khôi phục do yêu cầu sai, đó là một quyết định mới có xác minh và giới hạn rõ, không phải phản ứng tự động với lỗi connector.
+When a data erasure step fails, keep access inactive and continue handling the rest per workflow. If restoration is needed due to an erroneous request, that is a new decision with verification and clear limits, not an automated reaction to a connector error.
 
-## 13. Backup, phục hồi và giới hạn của việc xác nhận xóa
+## 13. Backups, restoration, and limits of erasure confirmation
 
-### 13.1. Bản sao lưu có vòng đời riêng
+### 13.1. Backups have their own lifecycle
 
-Xóa khỏi hệ thống vận hành không tự loại bỏ dữ liệu trong mọi bản backup. Chính sách cần xác định thời hạn bản sao lưu, quyền truy cập, cách hết hạn và những điều kiện sử dụng khi phải restore.
+Deleting from operational systems does not remove data from every backup. Policy must define backup lifetimes, access permissions, expiration methods, and conditions when restores are needed.
 
-Nếu phục hồi một bản sao trước thời điểm deletion, hệ thống phải tránh làm tài khoản trở lại active. Có thể cần giữ hoặc tái áp dụng các quyết định kết thúc và yêu cầu xóa phát sinh sau thời điểm bản sao được tạo.
+If restoring a snapshot from before deletion, the system must prevent accounts from becoming active again. Retaining or re-applying closure decisions and deletion requests issued after snapshot creation may be necessary.
 
-### 13.2. Mã hóa không đồng nghĩa xóa
+### 13.2. Encryption does not equal deletion
 
-Mã hóa giúp bảo vệ dữ liệu còn lưu. Việc hủy khóa chỉ có ý nghĩa xóa theo thiết kế khi phạm vi khóa, bản sao, bản lưu khóa và khả năng phục hồi đã được kiểm soát phù hợp.
+Encryption protects data at rest. Key destruction provides deletion semantics by design only when key scope, copies, key backups, and recoverability are properly controlled.
 
-Không nên tuyên bố đã xóa toàn bộ chỉ vì một khóa bị vô hiệu, trong khi vẫn có bản dữ liệu giải mã được bằng khóa khác hoặc bản export ở nơi khác. Cũng không được hủy một khóa dùng chung để xử lý một người nếu việc đó làm mất dữ liệu của nhiều chủ thể không liên quan.
+Never claim full deletion simply because one key was invalidated while copies decryptable by another key or exports exist elsewhere. Never destroy a shared key to erase one person if doing so destroys data of unrelated subjects.
 
-### 13.3. Báo đúng khả năng của hệ thống
+### 13.3. Report actual system capabilities accurately
 
-Nếu một nhà cung cấp chỉ xác nhận đã nhận yêu cầu xóa, công việc vẫn cần phản ánh trạng thái chờ. Nếu backup sẽ hết hạn theo lịch, cần diễn đạt đúng việc dữ liệu đã bị loại khỏi sử dụng thông thường và phần bản sao còn tồn tại theo chính sách.
+If a vendor only confirms receiving a deletion request, the job must still reflect pending status. If backups expire on schedule, accurately communicate that data was removed from active use while backup copies remain per policy.
 
-Việc không thể quan sát trực tiếp từng bit trên hạ tầng bên thứ ba không được biến thành một cam kết xóa tuyệt đối không có căn cứ. Cần xác định bằng chứng hoàn tất nào có thể thu thập và trách nhiệm của các bên.
+Inability to directly inspect every bit on third-party infrastructure must never turn into an unsubstantiated absolute deletion claim. Define collectible completion evidence and responsibilities across parties.
 
-## 14. Kiểm tra kết quả và bằng chứng hoàn tất
+## 14. Verifying outcomes and completion evidence
 
-### 14.1. Phân biệt ý định và trạng thái đã quan sát
+### 14.1. Distinguish intent from observed state
 
-Đối với mỗi hệ thống, có thể ghi nhận trạng thái mong muốn, trạng thái đã xác nhận, lần kiểm tra gần nhất và phần chưa giải quyết. Không nên chỉ lưu `deleteRequested = true` rồi coi đó là kết quả cuối cùng.
+For each system, record desired state, confirmed state, last check timestamp, and unresolved items. Never store only `deleteRequested = true` and treat it as the final outcome.
 
-Các điều kiện kết thúc có thể bao gồm:
+Completion criteria can include:
 
-- Đường đăng nhập mới và phát hành credential mới trong phạm vi đã bị chặn.
-- Những phiên, token, credential và quyền bắt buộc đã được xử lý theo thiết kế.
-- Tài khoản đích đã ở trạng thái tương ứng và không bị tạo lại bởi đồng bộ.
-- Tài sản dùng chung được chuyển hoặc kết thúc theo quyết định có thẩm quyền.
-- Dữ liệu cần xóa đã được xử lý; phần giữ lại có mục đích và vòng đời rõ.
-- Những lỗi hoặc giới hạn còn lại có chủ thể chịu trách nhiệm và thời điểm xử lý tiếp.
+- New login and credential issuance paths in scope are blocked.
+- Mandatory sessions, tokens, credentials, and permissions handled per design.
+- Target accounts are in matching state and not recreated by sync.
+- Shared assets transferred or closed per authoritative decision.
+- Eligible data erased; retained parts have clear purpose and lifecycle.
+- Remaining errors or limits have an accountable owner and next action date.
 
-Đây là các tiêu chí thiết kế kiểm chứng cho hệ thống IAM, không phải việc chỉ thử tìm user trên giao diện. Nếu kiểm tra hiệu lực truy cập trong môi trường thực tế, cần phương pháp được phép và không ghi lại bí mật hay dùng credential trái thẩm quyền.
+These are verification design criteria for IAM systems, not merely searching for a user in the UI. When testing access validity in live environments, use authorized methods without logging secrets or improperly using real credentials.
 
-### 14.2. Ví dụ báo cáo nội bộ theo phạm vi
+### 14.2. Example scoped internal report
 
 ```json
 {
@@ -407,51 +407,51 @@ Các điều kiện kết thúc có thể bao gồm:
 }
 ```
 
-Đây là schema minh họa. Trong ví dụ, không được diễn giải `closed` là mọi hệ thống đã thu hồi xong: SaaS B vẫn cần xử lý và purge còn một phần. Trạng thái tổng thể phải bộc lộ giới hạn đó cho người vận hành.
+This is an illustrative schema. In this example, `closed` must not be interpreted as all systems having finished revocation: SaaS B still needs handling and purge is partial. Overall status must surface that gap to operators.
 
-### 14.3. Nhật ký đủ giải trình và tối thiểu dữ liệu
+### 14.3. Logs sufficient for accountability and data minimization
 
-Nhật ký nên cho biết yêu cầu nào, ai phê duyệt hoặc dịch vụ nào phát hành, phạm vi nào, lúc nào, bước nào thành công và bằng chứng nào hỗ trợ kết luận. Tránh ghi password, token, khóa riêng, recovery code hoặc toàn bộ bằng chứng danh tính.
+Logs should indicate which request, who approved or which service issued it, which scope, when, which steps succeeded, and what evidence supports the outcome. Avoid logging passwords, tokens, private keys, recovery codes, or raw identity evidence.
 
-Mã subject và mã công việc vẫn có thể liên quan đến cá nhân. Chúng cần phân quyền và retention phù hợp. Không tự xem dữ liệu là ẩn danh chỉ vì thay tên người bằng một giá trị băm.
+Subject IDs and job IDs can still relate to individuals. They need appropriate access control and retention. Never treat data as anonymous simply by replacing a person's name with a hash.
 
-## 15. Ví dụ: kết thúc tài khoản nhà thầu có tích hợp nhiều hệ thống
+## 15. Example: closing a contractor account integrated with multiple systems
 
-An kết thúc hợp đồng. Doanh nghiệp quản lý tài khoản IdP, tài khoản repository, hai SaaS và một dashboard do An sở hữu. Một tác vụ CI vẫn đang dùng personal access token của An.
+An finishes a contract. The enterprise manages an IdP account, repository account, two SaaS apps, and a dashboard owned by An. A CI job still uses An's personal access token.
 
-1. Nguồn hợp đồng phát yêu cầu có hiệu lực. IAM xác định đúng subject, tenant và những tài khoản trong phạm vi; không tìm mục tiêu chỉ bằng email.
-2. Đến thời điểm hiệu lực, hệ thống chặn đăng nhập và phát hành credential mới, xử lý lời mời hoặc recovery pending, đồng thời bắt đầu thu hồi phiên và token liên quan.
-3. Quyền nhóm, quyền trực tiếp và quyền đặc quyền được gỡ theo bản đồ truy cập. Các ứng dụng có tài khoản cục bộ được xử lý riêng.
-4. Dashboard được chuyển cho nhóm có trách nhiệm mà không đổi tác giả của các hành động lịch sử. Không chờ An đăng nhập lại để bàn giao sau khi truy cập đã bị chặn.
-5. Tác vụ CI được chuyển sang workload identity phù hợp. Token cá nhân của An bị thu hồi; những secret dùng chung mà An từng biết được đánh giá để thay theo rủi ro.
-6. Một SaaS xác nhận xóa tài khoản, SaaS còn lại gặp lỗi tích hợp. Công việc ghi lỗi cần can thiệp và tiếp tục đối soát; không báo hoàn tất toàn bộ chỉ vì IdP đã đóng.
-7. Hồ sơ và bằng chứng được phân loại theo chính sách lưu giữ. Phần hết mục đích được xóa ở các kho liên quan, phần còn giữ bị giới hạn truy cập và có lịch xử lý tiếp.
-8. Khi xác nhận các bước bắt buộc đã đạt, báo cáo ghi rõ phạm vi thu hồi, trạng thái dữ liệu và phần lưu giữ. Các chu kỳ đồng bộ sau đó không được tái tạo tài khoản từ sự kiện cũ.
+1. Contract source emits an effective request. IAM identifies the right subject, tenant, and in-scope accounts; never targets solely by email.
+2. At effective time, the system blocks logins and new credential issuance, handles pending invitations or recovery, and begins revoking related sessions and tokens.
+3. Group, direct, and privileged permissions are removed per access map. Apps with local accounts are handled separately.
+4. The dashboard transfers to an accountable team without altering authors of historical actions. Handover does not wait for An to log in after access is blocked.
+5. The CI job migrates to an appropriate workload identity. An's personal token is revoked; shared secrets An knew are evaluated for risk-based rotation.
+6. One SaaS confirms account deletion; the other hits an integration error. The job logs an error requiring intervention and continues reconciling; never reports full completion just because the IdP closed.
+7. Records and evidence are classified per retention policy. Out-of-purpose items erase across relevant stores; retained items get restricted access and scheduled follow-up.
+8. Once mandatory steps confirm, reporting explicitly notes revocation scope, data status, and retained items. Subsequent sync cycles cannot recreate the account from stale events.
 
-Nếu An quay lại làm việc sau này, quy trình mới phải đánh giá liên kết chủ thể, điều kiện nhân sự, authenticator và quyền hiện tại. Dùng lại email không tự cho phép kế thừa token hoặc quyền quản trị của lần làm việc trước.
+If An returns later, a new workflow must evaluate subject binding, HR eligibility, authenticators, and current permissions. Reusing an email must never allow inheriting tokens or admin privileges from prior engagement.
 
-## 16. Những hiểu lầm thường gặp
+## 16. Common misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Accurate understanding |
 | --- | --- |
-| “Xóa user ở IdP là hết mọi truy cập.” | Ứng dụng, token, phiên và credential khác có thể có vòng đời riêng. |
-| “Disable cũng chính là xóa dữ liệu.” | Disable chủ yếu thay đổi khả năng hoạt động theo sản phẩm. |
-| “SCIM DELETE 204 chứng minh dữ liệu đã bị purge hết.” | Đây là kết quả xử lý resource theo giao thức; cần xác nhận phần dữ liệu và hệ thống khác. |
-| “Logout sẽ thu hồi mọi offline grant.” | Quản lý phiên và thu hồi grant cần được xem xét riêng. |
-| “JWT đã phát hành tự mất hiệu lực khi xóa user.” | Resource server phải có cơ chế thực thi trạng thái hoặc giới hạn hiệu lực phù hợp. |
-| “Retry bằng email là đủ.” | Email có thể đổi hoặc được cấp lại; cần ràng buộc đúng resource và phạm vi. |
-| “Giữ audit nghĩa là giữ toàn bộ hồ sơ mãi mãi.” | Cần tối thiểu hóa, giới hạn mục đích và retention cụ thể. |
-| “Xóa người tạo thì phải xóa cả workload.” | Cần đánh giá vòng đời workload và chuyển owner hoặc kết thúc riêng. |
-| “Purge lỗi thì mở lại tài khoản để khôi phục.” | Xử lý lỗi dữ liệu không mặc nhiên cho phép phục hồi truy cập. |
-| “Restore backup có thể bỏ qua những yêu cầu xóa trước đó.” | Quy trình phục hồi phải ngăn tái sinh tài khoản và dữ liệu ngoài chính sách. |
+| "Deleting the user at the IdP ends all access." | Applications, tokens, sessions, and other credentials may have separate lifecycles. |
+| "Disable is the same as deleting data." | Disable primarily changes operational ability per product. |
+| "SCIM DELETE 204 proves all data was purged." | That is protocol resource handling; data and other systems still need verification. |
+| "Logout revokes all offline grants." | Session management and grant revocation require separate handling. |
+| "Issued JWTs invalidate automatically on user deletion." | Resource servers need state enforcement or suitable lifetime limits. |
+| "Retrying by email suffices." | Emails can change or be reassigned; bind exact resource and scope. |
+| "Keeping audit means keeping entire profiles forever." | Minimization, purpose limits, and specific retention are required. |
+| "Deleting the creator must delete the workload too." | Evaluate workload lifecycle and transfer owner or terminate separately. |
+| "If purge fails, reopen account to recover." | Data error handling never justifies restoring access. |
+| "Backup restore can ignore prior deletion requests." | Restoration workflows must prevent unpermitted account and data resurrection. |
 
-Identity deletion cần được xác nhận bằng trạng thái thực tế của truy cập và dữ liệu trong phạm vi yêu cầu. Một quy trình khép kín giữ được khả năng truy vết đến khi các phụ thuộc được xử lý, không tái tạo tài khoản từ dữ liệu cũ và không cam kết xóa rộng hơn bằng chứng mà hệ thống có thể cung cấp.
+Identity deletion must be confirmed by actual access and data states within the requested scope. A closed-loop workflow preserves traceability until dependencies are processed, prevents recreating accounts from stale data, and never promises broader erasure than the evidence the system can provide.
 
-## Tài liệu tham khảo
+## References
 
-- [NIST SP 800-63A-4 — Subscriber Accounts: suspension, termination và xóa dữ liệu theo retention](https://pages.nist.gov/800-63-4/sp800-63a/accounts/).
-- [NIST SP 800-63A-4 — Identity Proofing Requirements: hồ sơ, quyền riêng tư và chính sách lưu giữ](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
-- [RFC 7644 — SCIM Protocol, mục 3.6: Deleting Resources](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.6).
-- [RFC 7643 — SCIM Core Schema, mục 3.1: định danh resource ổn định, không gán lại](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
+- [NIST SP 800-63A-4 — Subscriber Accounts: suspension, termination, and retention-based erasure](https://pages.nist.gov/800-63-4/sp800-63a/accounts/).
+- [NIST SP 800-63A-4 — Identity Proofing Requirements: records, privacy, and retention policies](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
+- [RFC 7644 — SCIM Protocol, Section 3.6: Deleting Resources](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.6).
+- [RFC 7643 — SCIM Core Schema, Section 3.1: stable, non-reassigned resource identifiers](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
 - [RFC 7009 — OAuth 2.0 Token Revocation](https://datatracker.ietf.org/doc/html/rfc7009).
-- [OpenID Connect Back-Channel Logout 1.0: kết thúc phiên tại RP tham gia](https://openid.net/specs/openid-connect-backchannel-1_0.html).
+- [OpenID Connect Back-Channel Logout 1.0: ending sessions at participating RPs](https://openid.net/specs/openid-connect-backchannel-1_0.html).

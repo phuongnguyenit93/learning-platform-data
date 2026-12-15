@@ -1,75 +1,75 @@
-# Test verify sai mật khẩu: kiểm thử negative path của password hashing
+# Testing Wrong Password Verification: Negative-Path Testing for Password Hashing
 
-## 1. Vì sao phải kiểm thử trường hợp mật khẩu sai?
+## 1. Why Must Wrong Password Cases Be Tested?
 
-Một luồng đăng nhập an toàn không chỉ cần chứng minh **mật khẩu đúng thì đăng nhập được**. Hệ thống còn phải xử lý chính xác khi người dùng nhập sai, khi verifier bị hỏng, khi thuật toán không được hỗ trợ, khi pepper/KMS tạm thời không khả dụng hoặc khi nhiều request xảy ra đồng thời.
+A secure login flow must do more than prove **the right password logs in**. The system must also behave properly when a user enters a wrong password, when a verifier is corrupted, when an algorithm is unsupported, when a pepper/KMS is temporarily unavailable, or when concurrent requests arrive.
 
-Nếu chỉ kiểm thử happy path, các lỗi nghiêm trọng có thể bị bỏ sót:
+If only the happy path is tested, critical bugs can slip through:
 
-- Mật khẩu sai nhưng service vẫn cấp session;
-- Mật khẩu sai làm hệ thống rehash hoặc ghi đè verifier;
-- Một verifier hỏng bị coi như password mismatch, che giấu lỗi dữ liệu;
-- Response khác nhau giúp attacker dò xem tài khoản có tồn tại;
-- Input quá dài hoặc tham số KDF bất thường làm cạn CPU/RAM;
-- Một nhánh fallback tự thử hash yếu hơn khi verifier mới lỗi;
-- Log ghi lại password ứng viên hoặc encoded verifier;
-- Request sai làm tăng sai credential epoch hoặc thay đổi password history.
+- Wrong password still gets a session issued;
+- Wrong password causes the system to rehash or overwrite the verifier;
+- A corrupted verifier is treated as a password mismatch, masking data corruption;
+- Distinct responses let attackers enumerate whether accounts exist;
+- Overly long inputs or abnormal KDF parameters exhaust CPU/RAM;
+- A fallback branch tries a weaker hash when the new verifier fails;
+- Logs capture candidate passwords or encoded verifiers;
+- Failed requests falsely increment the credential epoch or alter password history.
 
-Bài **“Test verify sai mật khẩu”** thuộc chương **Kiểm thử chức năng** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Module giúp nắm cách lưu và xác minh mật khẩu an toàn trước nguy cơ **dò đoán ngoại tuyến**, phân biệt password hashing với mã hóa thông thường, so sánh **Argon2id, bcrypt, scrypt, PBKDF2**, thực hành salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập.
+The **"Testing Wrong Password Verification"** lesson belongs to the **Functional Testing** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The module covers storing and verifying passwords safely against **offline guessing**, distinguishing password hashing from ordinary encryption, comparing **Argon2id, bcrypt, scrypt, and PBKDF2**, practicing salting, tuning computation cost, upgrading hashes, and protecting the login flow.
 
-> **Nguyên tắc:** Password mismatch là kết quả xác minh bình thường. Verifier lỗi, format không hỗ trợ hoặc dependency mật mã không khả dụng là lỗi vận hành/bảo toàn dữ liệu. Cả hai đều không được cấp quyền, nhưng phải được phân biệt nội bộ để hệ thống không âm thầm bỏ qua lỗi hoặc hạ chuẩn bảo mật.
+> **Principle:** A password mismatch is a normal verification result. A corrupted verifier, unsupported format, or unavailable cryptographic dependency is an operational/data-integrity error. Neither may grant access, yet they must be distinguished internally so the system does not silently swallow errors or lower security standards.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xây dựng test case cho password mismatch trên Argon2id, bcrypt, scrypt và PBKDF2.
-2. Phân biệt `MATCH`, `MISMATCH`, `INVALID_VERIFIER` và `ERROR/UNAVAILABLE`.
-3. Xác minh password sai không cấp session, không rehash và không ghi đè credential.
-4. Kiểm tra input Unicode, khoảng trắng, độ dài, encoding và các trường hợp biên.
-5. Kiểm thử response chống account enumeration và xử lý timing đúng cách.
-6. Kiểm tra rate limiting, lockout policy, KDF resource bounds và pepper/KMS outage.
-7. Kiểm thử race giữa login, rehash, đổi/reset mật khẩu và cập nhật session.
-8. Xây dựng unit, integration, API và security regression tests có thể lặp lại.
+1. Build password mismatch test cases for Argon2id, bcrypt, scrypt, and PBKDF2.
+2. Distinguish `MATCH`, `MISMATCH`, `INVALID_VERIFIER`, and `ERROR/UNAVAILABLE`.
+3. Verify that wrong passwords issue no session, trigger no rehash, and do not overwrite credentials.
+4. Test Unicode, whitespace, length, encoding, and boundary cases.
+5. Test anti-enumeration responses and handle timing properly.
+6. Test rate limiting, lockout policies, KDF resource bounds, and pepper/KMS outages.
+7. Test races between login, rehash, password change/reset, and session updates.
+8. Build repeatable unit, integration, API, and security regression tests.
 
-## 2. Định nghĩa đúng các kết quả verify
+## 2. Properly Defining Verification Outcomes
 
-Trước khi viết test, cần có contract rõ ràng cho kết quả xác minh:
+Before writing tests, establish a clear contract for verification outcomes:
 
-| Kết quả nội bộ | Ý nghĩa | Xử lý |
+| Internal Outcome | Meaning | Handling |
 | --- | --- | --- |
-| **MATCH** | Candidate password khớp verifier hợp lệ | Tiếp tục kiểm tra MFA, account status, policy và cấp session nếu đủ điều kiện |
-| **MISMATCH** | Verifier hợp lệ, candidate không khớp | Từ chối xác thực; không rehash hoặc thay current verifier |
-| **INVALID_VERIFIER** | Chuỗi hash sai format, bị cắt, cost ngoài giới hạn hoặc metadata không hợp lệ | Fail closed, cảnh báo nội bộ, không fallback sang format khác |
-| **UNSUPPORTED_FORMAT** | Service không có adapter được phê duyệt cho format đã lưu | Không cấp quyền; xử lý compatibility/recovery |
-| **ERROR/UNAVAILABLE** | KMS, pepper, database, KDF dependency hoặc hạ tầng cần thiết gặp lỗi | Không cấp quyền; ghi nhận lỗi vận hành và retry theo policy phù hợp |
+| **MATCH** | Candidate password matches a valid verifier | Proceed to MFA, account status, and policy checks, and issue session if eligible |
+| **MISMATCH** | Valid verifier, candidate does not match | Deny authentication; do not rehash or replace current verifier |
+| **INVALID_VERIFIER** | Hash string malformed, truncated, cost out of bounds, or invalid metadata | Fail closed, internal alert, never fall back to another format |
+| **UNSUPPORTED_FORMAT** | Service has no approved adapter for the stored format | Deny access; handle via compatibility/recovery |
+| **ERROR/UNAVAILABLE** | KMS, pepper, database, KDF dependency, or required infrastructure failed | Deny access; log operational error and retry per appropriate policy |
 
-**Không gom tất cả thành `False` ở mọi tầng.** API công khai có thể trả thông điệp trung tính để không tiết lộ tài khoản, nhưng tầng xác minh và monitoring phải giữ được phân loại lỗi đủ chính xác.
+**Do not collapse everything into `False` across all layers.** The public API may return a neutral message to avoid disclosing accounts, but the verification layer and monitoring must preserve accurate error classification.
 
-### 2.1. Mismatch không có nghĩa verifier bị hỏng
+### 2.1. Mismatch Does Not Mean the Verifier Is Corrupted
 
-Ví dụ một verifier Argon2id hợp lệ được tạo từ password `correct-password`. Nếu người dùng gửi `wrong-password`, thư viện phải trả kết quả mismatch. Không cần reset dữ liệu, không cần đổi format và không được kết luận DB corrupt.
+For example, suppose a valid Argon2id verifier was created from `correct-password`. If a user submits `wrong-password`, the library must return mismatch. There is no need to reset data, change formats, or conclude DB corruption.
 
-Ngược lại, nếu chuỗi PHC thiếu salt, sai encoding hoặc có memory cost vượt giới hạn được cho phép, đó không phải là một lần nhập sai thông thường. Coi nó như mismatch sẽ che giấu lỗi dữ liệu và có thể làm hệ thống bỏ qua cảnh báo bảo mật.
+Conversely, if a PHC string is missing its salt, has invalid encoding, or specifies a memory cost above allowed limits, that is not a normal typo. Treating it as a mismatch hides data corruption and can cause the system to miss security alerts.
 
-### 2.2. Lỗi vận hành không được biến thành thành công
+### 2.2. Operational Failures Must Never Turn into Success
 
-Nếu pepper key không truy cập được, database timeout hoặc thư viện KDF lỗi, hệ thống không thể chứng minh password đúng. Kết quả phải **fail closed**: không cấp session, không bỏ pepper, không thử thuật toán yếu hơn và không giả định candidate hợp lệ.
+If the pepper key is unreachable, the database times out, or the KDF library errors out, the system cannot prove the password is correct. The result must **fail closed**: issue no session, never omit the pepper, never try a weaker algorithm, and never assume the candidate is valid.
 
-## 3. Luồng cần kiểm thử
+## 3. Flow to Be Tested
 
-Một luồng đăng nhập có thể gồm:
+A login flow typically includes:
 
-1. Parse identifier và password input;
-2. Kiểm tra kích thước/encoding đầu vào;
-3. Áp dụng rate limit và risk policy;
-4. Tìm account và current verifier;
-5. Parse format, thuật toán, salt, cost và key version;
-6. Xác minh candidate bằng đúng adapter;
-7. Nếu mismatch, ghi nhận attempt theo policy và trả kết quả từ chối;
-8. Nếu match, mới xem xét rehash;
-9. Kiểm tra account status, MFA và authorization policy;
-10. Cấp session/token và ghi audit thành công.
+1. Parse identifier and password input;
+2. Check input size/encoding;
+3. Apply rate limit and risk policy;
+4. Look up account and current verifier;
+5. Parse format, algorithm, salt, cost, and key version;
+6. Verify candidate with the appropriate adapter;
+7. On mismatch, record the attempt per policy and return rejection;
+8. On match, only then evaluate rehashing;
+9. Check account status, MFA, and authorization policy;
+10. Issue session/token and write success audit.
 
 ```mermaid
 flowchart TD
@@ -88,25 +88,25 @@ flowchart TD
     M --> N["Issue session and audit success"]
 ```
 
-### 3.1. Điều kiện quan trọng của nhánh sai mật khẩu
+### 3.1. Critical Conditions for the Wrong-Password Branch
 
-Khi nhận `MISMATCH`, hệ thống có thể cập nhật **failed-attempt counter**, rate-limit bucket, security audit hoặc risk signal. Tuy nhiên, không được:
+Upon receiving `MISMATCH`, the system may update the **failed-attempt counter**, rate-limit bucket, security audit, or risk signal. However, it must NOT:
 
-- Thay `encoded_verifier` bằng hash của password sai;
-- Cập nhật `password_changed_at`;
-- Tăng `credential_epoch` như thể người dùng đổi mật khẩu;
-- Chạy `check_needs_rehash` rồi nâng cấp verifier;
-- Ghi password sai vào password history;
-- Tạo reset token hoặc session;
-- Đánh dấu MFA hoàn tất.
+- Replace `encoded_verifier` with a hash of the wrong password;
+- Update `password_changed_at`;
+- Increment `credential_epoch` as if the user changed their password;
+- Run `check_needs_rehash` and upgrade the verifier;
+- Record the wrong password in password history;
+- Create a reset token or session;
+- Mark MFA as completed.
 
-Đây là điểm cần kiểm thử ở **database integration**, không chỉ assert HTTP status.
+This must be tested in **database integration tests**, not just via HTTP status assertions.
 
-## 4. Test đơn vị với Argon2id
+## 4. Unit Testing with Argon2id
 
-Argon2id là lựa chọn ưu tiên phổ biến cho password storage khi thư viện và môi trường hỗ trợ. Thư viện cần lưu encoded verifier chứa thông tin cần để verify, bao gồm variant, version, cost, salt và digest.
+Argon2id is a common preferred choice for password storage when supported by libraries and environments. The library must store an encoded verifier containing the information needed for verification, including variant, version, cost, salt, and digest.
 
-### 4.1. Ví dụ pytest
+### 4.1. pytest Example
 
 ```python
 import pytest
@@ -116,7 +116,7 @@ from argon2.exceptions import VerifyMismatchError
 
 @pytest.fixture
 def password_hasher():
-    # Cost nhỏ hơn để test chạy nhanh; production phải benchmark riêng.
+    # Lower cost for fast test execution; production must be benchmarked separately.
     return PasswordHasher(
         time_cost=2,
         memory_cost=19_456,
@@ -151,15 +151,15 @@ def test_wrong_password_does_not_change_stored_verifier(
     assert stored_verifier == before
 ```
 
-Đây là test minh họa dùng `argon2-cffi`. Cost được giảm để test suite không quá chậm; **không sao chép các thông số test thành production policy**. Trong test mismatch, `VerifyMismatchError` là kết quả dự kiến. Các exception khác của thư viện cần được xử lý ở nhánh lỗi verifier/vận hành theo version thư viện đang dùng.
+This illustrative test uses `argon2-cffi`. Costs are reduced so the test suite is not overly slow; **do not copy test parameters into production policy**. In the mismatch test, `VerifyMismatchError` is the expected result. Other library exceptions must be handled in the verifier/operational error branch according to the pinned library version.
 
-### 4.2. Không tự so sánh digest của Argon2id
+### 4.2. Do Not Manually Compare Argon2id Digests
 
-Không nên tự parse PHC, tự tính digest rồi dùng `==` để quyết định password đúng/sai. Hãy dùng API verify đã được thư viện kiểm chứng. API này xử lý đúng format, salt, parameters và phép so sánh nội bộ.
+Do not manually parse PHC strings, compute digests, and use `==` to decide whether a password matches. Use the library's proven verify API, which handles format, salt, parameters, and internal comparison properly.
 
-### 4.3. Kiểm thử exception order
+### 4.3. Testing Exception Ordering
 
-Nếu `VerifyMismatchError` là subclass của nhóm exception verification rộng hơn trong version thư viện, phải bắt mismatch **trước** exception tổng quát:
+If `VerifyMismatchError` is a subclass of a broader verification exception in your library version, catch mismatch **before** the general exception:
 
 ```python
 from argon2.exceptions import (
@@ -181,22 +181,22 @@ def classify_argon2_verify(hasher, encoded_verifier, candidate):
         return "ERROR"
 ```
 
-Tên exception và quan hệ kế thừa cần được xác nhận theo **version argon2-cffi đang pin**. Đoạn code là ví dụ về thứ tự phân loại; adapter production cần bao gồm đúng exception types và không bắt mọi exception rồi biến thành mismatch.
+Exception names and inheritance hierarchies must be verified against the **pinned `argon2-cffi` version**. This snippet illustrates classification order; production adapters must include the exact exception types and never catch all exceptions and turn them into mismatch.
 
-## 5. Kiểm thử bcrypt, scrypt và PBKDF2
+## 5. Testing bcrypt, scrypt, and PBKDF2
 
-Một hệ thống có thể còn verifier legacy trong quá trình migration. Mỗi adapter phải xác minh bằng đúng thuật toán, variant, encoding, salt và cost đã dùng lúc tạo.
+A system may retain legacy verifiers during migration. Each adapter must verify using the exact algorithm, variant, encoding, salt, and cost used at creation time.
 
-### 5.1. Bảng kiểm thử theo thuật toán
+### 5.1. Algorithm Testing Matrix
 
-| Thuật toán | Positive case | Negative case | Điều cần kiểm tra |
+| Algorithm | Positive Case | Negative Case | What to Verify |
 | --- | --- | --- | --- |
-| **Argon2id** | Password đúng khớp PHC hợp lệ | Password sai trả mismatch | `m/t/p`, version, salt, encoded format và resource bounds |
-| **bcrypt** | Password đúng khớp modular crypt string | Password sai trả mismatch | Prefix, cost, salt và behavior input dài 72 byte theo runtime legacy |
-| **scrypt** | Password đúng khớp verifier đã lưu | Password sai trả mismatch | `N/r/p`, dkLen, salt, RAM/CPU bounds |
-| **PBKDF2** | Password đúng khớp PRF/iterations đã lưu | Password sai trả mismatch | PRF, iterations, salt, dkLen và encoding |
+| **Argon2id** | Correct password matches valid PHC | Wrong password returns mismatch | `m/t/p`, version, salt, encoded format, and resource bounds |
+| **bcrypt** | Correct password matches modular crypt string | Wrong password returns mismatch | Prefix, cost, salt, and 72-byte input behavior per legacy runtime |
+| **scrypt** | Correct password matches stored verifier | Wrong password returns mismatch | `N/r/p`, dkLen, salt, RAM/CPU bounds |
+| **PBKDF2** | Correct password matches stored PRF/iterations | Wrong password returns mismatch | PRF, iterations, salt, dkLen, and encoding |
 
-### 5.2. Ví dụ test bcrypt
+### 5.2. bcrypt Test Example
 
 ```python
 import bcrypt
@@ -219,9 +219,9 @@ def test_bcrypt_correct_password_is_true(bcrypt_verifier):
     assert bcrypt.checkpw(b"correct-password", bcrypt_verifier) is True
 ```
 
-Ví dụ dùng API `bcrypt.checkpw`. Nếu version thư viện có thể ném exception với input không hợp lệ hoặc input quá dài, test riêng nhánh đó. **Không tự cắt password xuống 72 byte** để biến test thành pass; hành vi legacy phải được xác định và xử lý qua migration/recovery.
+This example uses `bcrypt.checkpw`. If your library version can raise exceptions on invalid or overly long inputs, test that branch separately. **Do not truncate passwords to 72 bytes** to force tests to pass; legacy behavior must be defined and handled through migration/recovery.
 
-### 5.3. Ví dụ PBKDF2 negative test
+### 5.3. PBKDF2 Negative Test Example
 
 ```python
 import hashlib
@@ -245,9 +245,9 @@ def test_pbkdf2_wrong_password_mismatches():
     assert not hmac.compare_digest(actual, expected)
 ```
 
-Test này minh họa primitive PBKDF2-HMAC-SHA-256 và constant-time digest comparison. Production cần lấy **iterations, PRF, salt và dkLen từ verifier metadata đã được xác thực**, không hard-code cost test cho mọi record.
+This test illustrates the PBKDF2-HMAC-SHA-256 primitive and constant-time digest comparison. Production must read **iterations, PRF, salt, and dkLen from validated verifier metadata**, rather than hardcoding test costs across all records.
 
-### 5.4. Scrypt negative test
+### 5.4. scrypt Negative Test
 
 ```python
 import hashlib
@@ -273,11 +273,11 @@ def test_scrypt_wrong_password_mismatches():
     assert not hmac.compare_digest(actual, expected)
 ```
 
-Các tham số trong ví dụ chỉ dành cho test fixture. Production phải dùng policy được duyệt, validate `N/r/p/dklen` và memory limit trước khi gọi KDF. Không cho một encoded verifier tùy ý yêu cầu hệ thống cấp hàng gigabyte RAM.
+Parameters in this example are for test fixtures only. Production must use an approved policy, validating `N/r/p/dklen` and memory limits before calling the KDF. Never allow an arbitrary encoded verifier to request gigabytes of RAM.
 
-### 5.5. Test cùng một password nhưng verifier khác nhau
+### 5.5. Testing Same Password with Distinct Verifiers
 
-Khi tạo verifier mới, salt phải ngẫu nhiên riêng. Cùng một password có thể tạo ra hai encoded verifier khác nhau, nhưng cả hai đều verify đúng password:
+When creating a new verifier, the salt must be uniquely random. The same password can produce two different encoded verifiers, and both must verify the right password:
 
 ```python
 def test_same_password_has_independent_salts(password_hasher):
@@ -289,31 +289,31 @@ def test_same_password_has_independent_salts(password_hasher):
     assert password_hasher.verify(second, "same-password")
 ```
 
-Test này xác nhận library sinh salt mới theo cấu hình. Nó không chứng minh CSPRNG, entropy hoặc storage production đã được cấu hình đúng; các thuộc tính đó cần review/test riêng.
+This test confirms the library generates fresh salts as configured. It does not prove CSPRNG quality, entropy, or production storage configuration; those properties require separate review/testing.
 
-## 6. Test contract của Auth service khi password sai
+## 6. Testing the Auth Service Contract on Wrong Passwords
 
-Unit test cho KDF chưa đủ. Cần kiểm thử toàn bộ login service để chứng minh mismatch **không tạo side effect xác thực thành công**.
+KDF unit tests alone are not enough. You must test the full login service to prove a mismatch **produces no successful-authentication side effects**.
 
-### 6.1. Các assertion quan trọng
+### 6.1. Key Assertions
 
-| Thành phần | Khi password sai |
+| Component | On Wrong Password |
 | --- | --- |
-| HTTP/API result | Kết quả từ chối xác thực theo contract |
-| Session/token issuer | Không được gọi |
-| MFA completion | Không được đánh dấu hoàn tất |
-| Credential writer | Không cập nhật current verifier |
-| Rehash service | Không được gọi |
-| `password_changed_at` | Không đổi |
-| `last_rehashed_at` | Không đổi |
-| `verifier_revision` | Không tăng chỉ vì mismatch |
-| `credential_epoch` | Không tăng chỉ vì mismatch |
-| Password history | Không thêm password sai |
-| Failed-attempt counter | Có thể tăng theo policy |
-| Rate-limit bucket | Có thể cập nhật theo policy |
-| Security audit | Có thể ghi failure category an toàn |
+| HTTP/API result | Authentication failure response per contract |
+| Session/token issuer | Must not be called |
+| MFA completion | Must not be marked complete |
+| Credential writer | Must not update current verifier |
+| Rehash service | Must not be called |
+| `password_changed_at` | Unchanged |
+| `last_rehashed_at` | Unchanged |
+| `verifier_revision` | Must not increment solely on mismatch |
+| `credential_epoch` | Must not increment solely on mismatch |
+| Password history | Must not record wrong password |
+| Failed-attempt counter | May increment per policy |
+| Rate-limit bucket | May update per policy |
+| Security audit | May log safe failure category |
 
-### 6.2. Test bằng mock
+### 6.2. Testing with Mocks
 
 ```python
 def test_wrong_password_never_issues_session(
@@ -333,11 +333,11 @@ def test_wrong_password_never_issues_session(
     credential_repository.replace_verifier.assert_not_called()
 ```
 
-Đây là pseudocode vì tên dependency và result type tùy ứng dụng. Test thật cần cấu hình repository có verifier hợp lệ cho password đúng khác với candidate gửi vào. Không mock toàn bộ KDF thành `False` trong mọi test, vì như vậy test không chứng minh adapter đang được gọi đúng.
+This is pseudocode because dependency names and result types vary by application. Real tests must configure the repository with a valid verifier for a password different from the submitted candidate. Do not mock the entire KDF to return `False` in all tests, or the suite fails to prove the adapter is actually invoked properly.
 
-### 6.3. Test DB integration: verifier không bị đổi
+### 6.3. DB Integration Test: Verifier Remains Unchanged
 
-Tạo account test với verifier đã biết, đọc snapshot trước khi login sai, gọi endpoint/service, rồi đọc lại:
+Create a test account with a known verifier, take a snapshot before the failed login, invoke the endpoint/service, and read it back:
 
 ```text
 BEFORE:
@@ -362,13 +362,13 @@ EXPECTED:
     safe failure audit may be inserted
 ```
 
-Không assert toàn bộ row phải bất biến nếu hệ thống có failed-attempt counter, lockout state hoặc audit. Hãy assert **các trường credential và session** không bị thay đổi trái phép.
+Do not assert the entire row is immutable if the system maintains failed-attempt counters, lockout state, or audit columns. Assert specifically that **credential and session fields** are not unauthorizedly altered.
 
-## 7. Không rehash khi password sai
+## 7. Never Rehash on a Wrong Password
 
-Rehash-on-login chỉ được thực hiện **sau khi candidate đã verify MATCH**. Nếu gọi `check_needs_rehash` trước verify hoặc rehash cả khi mismatch, attacker có thể khiến hệ thống ghi hash của một password sai vào account thật.
+Rehash-on-login must only occur **after the candidate verifies as MATCH**. Calling `check_needs_rehash` before verification or rehashing on mismatch could allow an attacker to overwrite a real account's verifier with the hash of a wrong password.
 
-### 7.1. Test thứ tự
+### 7.1. Testing Call Order
 
 ```text
 EXPECTED CALL ORDER:
@@ -387,7 +387,7 @@ EXPECTED CALL ORDER:
        continue MFA/account policy
 ```
 
-### 7.2. Test không gọi rehash
+### 7.2. Testing That Rehash Is Not Called
 
 ```python
 def test_mismatch_does_not_rehash(
@@ -403,45 +403,45 @@ def test_mismatch_does_not_rehash(
     rehash_service.rehash.assert_not_called()
 ```
 
-Nếu hệ thống dùng legacy bcrypt/PBKDF2, password sai vẫn phải được verify bằng đúng verifier cũ. Không được tự tạo Argon2id từ candidate sai, không nâng policy version và không thay format chỉ vì client gửi request.
+If the system holds legacy bcrypt/PBKDF2 records, wrong passwords must still verify against the old verifier. Never generate an Argon2id hash from a wrong candidate, bump policy versions, or switch formats simply because a client sent a request.
 
-## 8. Test malformed, tampered và unsupported verifier
+## 8. Testing Malformed, Tampered, and Unsupported Verifiers
 
-Đây là negative path khác với sai mật khẩu. Ví dụ:
+This is a distinct negative path from wrong passwords. Examples include:
 
-- Chuỗi PHC bị cắt hoặc thiếu trường;
-- Base64 salt/digest sai;
-- Prefix không nằm trong allowlist;
-- Version KDF không được hỗ trợ;
-- Cost/iterations vượt giới hạn;
-- Digest có kích thước không hợp lệ;
-- Metadata format và encoded verifier mâu thuẫn;
-- Pepper key ID không tồn tại hoặc không được phép dùng.
+- Truncated PHC string or missing fields;
+- Malformed Base64 salt/digest;
+- Prefix not on the allowlist;
+- Unsupported KDF version;
+- Cost/iterations exceeding limits;
+- Digest with invalid size;
+- Conflicting metadata format and encoded verifier;
+- Missing or disallowed pepper key ID.
 
-### 8.1. Bảng phân loại
+### 8.1. Classification Table
 
-| Input/state | Kết quả nội bộ mong muốn | Có cấp session? |
+| Input/State | Desired Internal Outcome | Session Issued? |
 | --- | --- | --- |
-| Verifier hợp lệ + password sai | MISMATCH | Không |
-| Verifier hợp lệ + password đúng | MATCH | Chưa; còn account/MFA policy |
-| Verifier malformed | INVALID_VERIFIER | Không |
-| Format bị retire/không hỗ trợ | UNSUPPORTED_FORMAT | Không |
-| KDF cost vượt maximum | INVALID_VERIFIER hoặc policy reject | Không |
-| Pepper/KMS timeout | ERROR/UNAVAILABLE | Không |
-| Database read timeout | ERROR/UNAVAILABLE | Không |
-| Verifier field null khi password login bật | DATA_INTEGRITY_ERROR | Không |
+| Valid verifier + wrong password | MISMATCH | No |
+| Valid verifier + correct password | MATCH | Not yet; account/MFA policy remains |
+| Malformed verifier | INVALID_VERIFIER | No |
+| Retired/unsupported format | UNSUPPORTED_FORMAT | No |
+| KDF cost above maximum | INVALID_VERIFIER or policy reject | No |
+| Pepper/KMS timeout | ERROR/UNAVAILABLE | No |
+| Database read timeout | ERROR/UNAVAILABLE | No |
+| Verifier field null when password login enabled | DATA_INTEGRITY_ERROR | No |
 
-### 8.2. Test không fallback xuống hash cũ
+### 8.2. Testing No Fallback to Old Hashes
 
-Giả sử schema đang transition có `encoded_verifier` mới và `legacy_hash` cũ. Nếu verifier mới có mặt nhưng malformed, không được tự thử `legacy_hash`:
+Suppose a transitioning schema has a new `encoded_verifier` and an old `legacy_hash`. If the new verifier is present but malformed, it must never fall back to `legacy_hash`:
 
 ```python
 def test_malformed_current_verifier_does_not_fallback(
     auth_service,
     legacy_verifier_adapter,
 ):
-    # Fixture có current verifier hiện diện nhưng bị malformed,
-    # đồng thời còn legacy field từ giai đoạn migration.
+    # Fixture has a current verifier present but malformed,
+    # alongside a legacy field from the migration phase.
     result = auth_service.login(
         identifier="user@example.invalid",
         password="candidate",
@@ -451,11 +451,11 @@ def test_malformed_current_verifier_does_not_fallback(
     legacy_verifier_adapter.verify.assert_not_called()
 ```
 
-Test này bảo vệ invariant **một current verifier source of truth**. Fallback chỉ được phép khi record thực sự chưa được chuyển và transition policy còn cho phép, không phải khi verifier hiện hành bị hỏng.
+This test protects the **single current verifier source of truth** invariant. Fallback is only permitted when a record has genuinely not yet migrated and transition policy still allows it—not when the active verifier is corrupted.
 
-### 8.3. Test cost bounds trước KDF
+### 8.3. Testing Cost Bounds Before KDF
 
-Một verifier có thể chứa `m/t/p` hoặc iterations rất lớn. Trước khi chạy KDF, adapter phải validate giới hạn đã cấu hình:
+A verifier might contain huge `m/t/p` or iteration counts. Before executing the KDF, the adapter must validate configured limits:
 
 ```python
 def test_rejects_argon2_memory_cost_above_limit(
@@ -476,26 +476,26 @@ def test_rejects_argon2_memory_cost_above_limit(
     kdf_spy.verify.assert_not_called()
 ```
 
-Pseudocode này giả định parser có giới hạn cost và trả outcome nội bộ. Không cần gọi KDF để “xem thử” một tham số có hợp lệ không; làm vậy có thể gây resource exhaustion ngay trong test hoặc production.
+This pseudocode assumes the parser enforces cost bounds and returns an internal outcome. Never call the KDF just "to see if" a parameter is valid; doing so can trigger resource exhaustion in tests or production.
 
-## 9. Test account enumeration
+## 9. Testing Account Enumeration
 
-Nếu API phản hồi khác nhau cho tài khoản không tồn tại và password sai, attacker có thể dò danh sách tài khoản:
-
-```text
-identifier không tồn tại -> "User not found"
-identifier tồn tại + sai password -> "Incorrect password"
-```
-
-Phản hồi công khai nên có **cùng contract trung tính**, ví dụ:
+If the API responds differently for non-existent accounts versus wrong passwords, attackers can enumerate valid accounts:
 
 ```text
-"Thông tin đăng nhập không hợp lệ."
+non-existent identifier -> "User not found"
+existing identifier + wrong password -> "Incorrect password"
 ```
 
-Tùy threat model, cần đồng nhất status code, response shape, redirect, challenge behavior và các side channel có thể quan sát. Không nhất thiết phải làm mọi request mất thời gian giống hệt nhau tuyệt đối; cần giảm khác biệt có thể khai thác.
+Public responses should share the **same neutral contract**, such as:
 
-### 9.1. Test response shape
+```text
+"Invalid login credentials."
+```
+
+Depending on the threat model, unify status codes, response shapes, redirects, challenge behaviors, and observable side channels. It is not always possible for every request to take the exact same millisecond, so focus on reducing exploitable differences.
+
+### 9.1. Testing Response Shape
 
 ```python
 def test_unknown_user_and_wrong_password_have_same_public_contract(
@@ -522,65 +522,65 @@ def test_unknown_user_and_wrong_password_have_same_public_contract(
     assert "user_exists" not in wrong_password.json()
 ```
 
-Trong test thực, fixture `existing_identifier` phải được tạo từ dữ liệu test. Không dùng tài khoản production. Một số hệ thống có thể trả response chung nhưng khác thời gian; vì vậy còn cần đánh giá timing riêng.
+In real tests, the `existing_identifier` fixture must be created from test data. Never use production accounts. Some systems return generic responses while differing in execution time, requiring separate timing evaluation.
 
-### 9.2. Dummy verification cho identifier không tồn tại
+### 9.2. Dummy Verification for Non-Existent Identifiers
 
-Một chiến lược giảm timing enumeration là chạy một lần verify giả có cost gần tương đương cho identifier không tồn tại:
+One strategy to reduce timing enumeration is running a dummy verification of comparable cost for non-existent identifiers:
 
-- Dùng dummy verifier hợp lệ, được tạo từ test/deployment fixture riêng;
-- Không dùng dummy verifier làm current credential của tài khoản thật;
-- Chọn policy/cost tương ứng với hệ thống hiện hành;
-- Giới hạn request trước KDF để tránh attacker dùng endpoint làm KDF DoS;
-- Không tiết lộ dummy verifier hoặc thông tin format trong response/log công khai.
+- Use a valid dummy verifier generated from a dedicated test/deployment fixture;
+- Never use the dummy verifier as a real account's current credential;
+- Match the policy/cost to the active system configuration;
+- Rate-limit requests before the KDF so attackers cannot abuse the endpoint for KDF DoS;
+- Never expose the dummy verifier or format details in public responses/logs.
 
-Đây là biện pháp giảm một side channel, không phải bảo đảm timing bằng nhau tuyệt đối. Nếu hệ thống hỗ trợ nhiều KDF cost/legacy formats, cần thiết kế ngân sách thời gian và kiểm thử phân phối thay vì giả định một dummy hash che được mọi khác biệt.
+This mitigates one side channel, not an absolute guarantee of identical timing. If the system supports multiple KDF costs/legacy formats, design a time budget and test distributions rather than assuming one dummy hash masks all differences.
 
-### 9.3. Không kiểm thử timing bằng một assertion cứng
+### 9.3. Do Not Test Timing with a Hard Assertion
 
-Không viết test kiểu:
+Never write a test like:
 
 ```python
 assert abs(time_for_unknown - time_for_wrong_password) < 1
 ```
 
-Timing phụ thuộc CPU scheduling, cache, network, KDF cost, load và môi trường CI. Một assertion đơn lẻ thường flaky và không chứng minh chống enumeration. Với security/performance assessment, thu nhiều mẫu trên môi trường kiểm soát, phân tích phân phối/độ lệch và xác định ngưỡng theo threat model. Unit test nên tập trung vào response contract và nhánh logic.
+Timing depends on CPU scheduling, caches, network, KDF cost, load, and the CI environment. A single-sample assertion is flaky and does not prove anti-enumeration safety. For security/performance assessments, collect many samples in a controlled environment, analyze distributions/variance, and set thresholds according to the threat model. Unit tests should focus on response contracts and control flow.
 
-## 10. Test password input và Unicode
+## 10. Testing Password Inputs and Unicode
 
-Password là dữ liệu nhạy cảm; xử lý sai encoding hoặc normalization có thể làm người dùng bị khóa khỏi tài khoản hoặc tạo khác biệt không dự kiến.
+Passwords are sensitive data; incorrect encoding or normalization handling can lock users out or create unexpected equivalences.
 
-### 10.1. Không tự ý trim hoặc đổi chữ hoa/thường
+### 10.1. Do Not Arbitrarily Trim or Alter Case
 
-Password thường được xác minh theo đúng chuỗi/bytes đã được xử lý khi enrollment. Không tự động:
+Passwords are normally verified using the exact string/bytes processed at enrollment. Never automatically:
 
-- `strip()` khoảng trắng đầu/cuối;
+- `strip()` leading/trailing whitespace;
 - Lowercase/uppercase;
-- Thay nhiều dấu cách thành một;
-- Bỏ ký tự Unicode;
-- Normalize Unicode ở login nhưng không normalize lúc tạo verifier.
+- Collapse multiple spaces into one;
+- Strip Unicode characters;
+- Normalize Unicode at login without normalizing during verifier creation.
 
-Nếu hệ thống có chính sách normalization, phải áp dụng **nhất quán tại enrollment, change, reset và verify**, có versioning và test vectors.
+If the system has a normalization policy, it must be applied **consistently across enrollment, change, reset, and verify**, with versioning and test vectors.
 
-### 10.2. Ma trận input
+### 10.2. Input Matrix
 
-| Input | Mục tiêu test |
+| Input | Test Objective |
 | --- | --- |
-| Password đúng | MATCH |
-| Một ký tự khác | MISMATCH |
-| Sai chữ hoa/thường | MISMATCH nếu password gốc phân biệt case |
-| Thêm khoảng trắng đầu/cuối | Theo đúng contract, không trim ngầm |
-| Chuỗi Unicode tiếng Việt | Encoding nhất quán |
-| Ký tự combining mark | Behavior normalization nhất quán |
-| Emoji/supplementary characters | Không cắt sai UTF-8/UTF-16 |
-| Chuỗi rỗng | Theo policy; không crash hoặc bypass |
-| Input rất dài | Bị giới hạn an toàn trước KDF hoặc xử lý theo contract rõ |
-| Ký tự null/control | Validate/reject theo policy, không truncation ngầm |
-| Invalid UTF-8 ở tầng bytes | Reject an toàn, không thay bằng chuỗi khác |
+| Correct password | MATCH |
+| One character different | MISMATCH |
+| Wrong case | MISMATCH if original password is case-sensitive |
+| Extra leading/trailing whitespace | Follows contract, no silent trimming |
+| Vietnamese Unicode strings | Consistent encoding |
+| Combining mark characters | Consistent normalization behavior |
+| Emoji/supplementary characters | No UTF-8/UTF-16 truncation |
+| Empty string | Per policy; no crash or bypass |
+| Very long input | Safely bounded before KDF or handled per explicit contract |
+| Null/control characters | Validated/rejected per policy, no silent truncation |
+| Invalid UTF-8 at byte layer | Safely rejected, never substituted with replacement strings |
 
-### 10.3. Test bcrypt input dài
+### 10.3. Testing Long bcrypt Inputs
 
-Bcrypt truyền thống có giới hạn input 72 byte trong nhiều triển khai. Một số version/library xử lý input dài khác nhau, bao gồm reject hoặc behavior legacy. Test phải phản ánh **đúng thư viện/phiên bản đã tạo verifier**, không tự truncate:
+Traditional bcrypt has a 72-byte input limit in many implementations. Different library versions handle overly long inputs differently, including rejection or legacy truncation. Tests must reflect **the exact library/version that created the verifier**, never silently truncating:
 
 ```text
 Test cases:
@@ -595,24 +595,24 @@ Expected:
     - legacy records use the documented historical verification path
 ```
 
-Nếu cần thay đổi semantics, đó là migration/recovery decision, không phải một chỉnh sửa tiện tay trong hàm login.
+Changing semantics is a migration/recovery decision, not an ad-hoc tweak inside the login function.
 
-## 11. Test rate limiting và failed-attempt policy
+## 11. Testing Rate Limiting and Failed-Attempt Policies
 
-Password mismatch có thể được gửi liên tục để brute force hoặc làm cạn tài nguyên. Test chức năng phải kiểm tra rate limiting, nhưng không được làm account lockout thành công cụ DoS.
+Password mismatches can be submitted repeatedly to brute-force accounts or exhaust resources. Functional tests must verify rate limiting without turning account lockouts into a DoS weapon.
 
-### 11.1. Các chiều rate limit
+### 11.1. Rate-Limit Dimensions
 
-- Theo source/IP/network risk;
-- Theo account identifier hoặc account bucket;
-- Theo device/client/session signals nếu phù hợp;
-- Theo endpoint/tenant;
-- Theo workload và ngân sách KDF concurrency;
-- Theo toàn hệ thống để tránh nhiều instance cùng vượt giới hạn.
+- By source/IP/network risk;
+- By account identifier or account bucket;
+- By device/client/session signals where appropriate;
+- By endpoint/tenant;
+- By workload and KDF concurrency budget;
+- Globally across the system to stop multi-instance bypasses.
 
-Không dựa duy nhất vào IP vì nhiều người có thể dùng chung NAT, còn attacker có thể phân tán nguồn.
+Never rely solely on IP, as multiple legitimate users may share NAT while attackers can distribute traffic.
 
-### 11.2. Test failed attempt
+### 11.2. Testing Failed Attempts
 
 ```python
 def test_wrong_password_increments_failure_counter_only(
@@ -633,36 +633,36 @@ def test_wrong_password_increments_failure_counter_only(
     session_issuer.issue.assert_not_called()
 ```
 
-Tên method/field là pseudocode. Nếu policy có bucket riêng hoặc ghi attempt vào bảng audit, test theo đúng thiết kế. Không bắt buộc phải khóa toàn bộ account vĩnh viễn sau N lần sai; chọn backoff/risk controls giảm khả năng attacker khóa tài khoản người khác.
+Method/field names are pseudocode. If policy uses a separate bucket or records attempts in an audit table, test according to the actual design. Avoid permanent full-account lockouts after N failures; prefer backoff/risk controls that reduce the risk of attackers locking out others.
 
-### 11.3. Test rate limit và recovery
+### 11.3. Testing Rate Limits and Recovery
 
-1. Gửi số lần sai dưới ngưỡng: response mismatch và counter tăng theo policy;
-2. Gửi tới ngưỡng: hệ thống áp dụng backoff/challenge/rate limit;
-3. Gửi từ nguồn khác: kiểm tra account-wide và global policy;
-4. Password đúng trong trạng thái bị rate limit: xử lý theo contract đã công bố, không vô tình bypass;
-5. Hết cửa sổ rate limit: xác thực có thể tiếp tục theo policy;
-6. Không để rate-limit reset chỉ bằng cách đổi casing/encoding identifier;
-7. Không tiết lộ counter chính xác hoặc trạng thái account cho attacker.
+1. Submit failures below threshold: mismatch response and counter increments per policy;
+2. Reach threshold: system applies backoff/challenge/rate limit;
+3. Submit from another source: verify account-wide and global policies;
+4. Correct password while rate-limited: handled per published contract, no accidental bypass;
+5. Rate-limit window expires: authentication can resume per policy;
+6. Rate limit cannot be reset simply by changing identifier casing/encoding;
+7. Exact counter or account status is never exposed to attackers.
 
-## 12. Test pepper, KMS và dependency failures
+## 12. Testing Pepper, KMS, and Dependency Failures
 
-Nếu password verification dùng pepper, việc lấy key là một dependency bắt buộc của scheme. Khi key không khả dụng, service không thể xác minh đầy đủ.
+If password verification uses a pepper, fetching the key is a mandatory dependency of the scheme. When the key is unavailable, the service cannot complete verification.
 
-### 12.1. Các ca cần kiểm thử
+### 12.1. Cases to Test
 
-| Tình huống | Expected |
+| Scenario | Expected |
 | --- | --- |
-| Pepper key đúng và password đúng | Có thể MATCH |
-| Pepper key đúng và password sai | MISMATCH |
-| Key ID không tồn tại | ERROR/UNAVAILABLE hoặc key configuration error |
-| KMS timeout | ERROR/UNAVAILABLE, không cấp session |
-| KMS permission denied | Internal alert, không bỏ pepper |
-| Key version đã retire nhưng record còn dùng | Không fallback sang key khác; recovery/rotation path |
-| HMAC/pepper key sai | Không MATCH giả |
-| KMS trả response malformed | Fail closed và ghi nhận lỗi |
+| Right pepper key and right password | Can MATCH |
+| Right pepper key and wrong password | MISMATCH |
+| Missing key ID | ERROR/UNAVAILABLE or key configuration error |
+| KMS timeout | ERROR/UNAVAILABLE, no session issued |
+| KMS permission denied | Internal alert, never drop pepper |
+| Retired key version still referenced by record | No fallback to another key; recovery/rotation path |
+| Wrong HMAC/pepper key | No false MATCH |
+| KMS returns malformed response | Fail closed and log error |
 
-### 12.2. Test không downgrade khi dependency lỗi
+### 12.2. Testing No Downgrade on Dependency Failure
 
 ```python
 def test_pepper_unavailable_does_not_fallback_to_unpeppered_hash(
@@ -683,20 +683,20 @@ def test_pepper_unavailable_does_not_fallback_to_unpeppered_hash(
     session_issuer.issue.assert_not_called()
 ```
 
-Đây là pseudocode cho scheme có pepper. Không phải mọi hệ thống đều có adapter unpeppered; assertion bảo vệ một invariant quan trọng: **lỗi lấy pepper không được biến thành nhánh xác minh yếu hơn**.
+This is pseudocode for a peppered scheme. Not every system has an unpeppered adapter; the assertion protects a core invariant: **a pepper retrieval failure must never downgrade into a weaker verification branch**.
 
-## 13. Test database, cache và concurrency
+## 13. Testing Databases, Caches, and Concurrency
 
-Một lần verify sai không được thay current credential. Nhưng trong hệ thống nhiều instance, race có thể xảy ra với login đúng, rehash, reset hoặc revoke.
+A failed verification must never alter the current credential. Yet in multi-instance deployments, races can occur with valid logins, rehashes, resets, or revocations.
 
-### 13.1. Race giữa mismatch và reset
+### 13.1. Race Between Mismatch and Reset
 
-Một request password sai có thể đọc snapshot verifier V1. Đồng thời người dùng hợp lệ reset mật khẩu thành V2. Request sai hoàn tất sau đó không được ghi V1 trở lại hoặc cập nhật credential revision/epoch.
+A wrong-password request may read verifier snapshot `V1`. Simultaneously, the legitimate user resets the password to `V2`. The wrong-password request finishing later must never write `V1` back or overwrite credential revision/epoch.
 
 ```mermaid
 sequenceDiagram
-    participant A as Login sai mật khẩu
-    participant B as Password reset hợp lệ
+    participant A as Wrong-password login
+    participant B as Valid password reset
     participant DB as Credential DB
     A->>DB: Read V1, revision=7, epoch=3
     DB-->>A: V1
@@ -704,60 +704,60 @@ sequenceDiagram
     B->>DB: Commit V2, revision=8, epoch=4
     DB-->>B: Success
     A->>DB: Record failed attempt only
-    Note over A,DB: Không ghi verifier/revision/epoch
+    Note over A,DB: Never write verifier/revision/epoch
     A-->>A: Return generic auth failure
 ```
 
-### 13.2. Test concurrent mismatch
+### 13.2. Testing Concurrent Mismatches
 
-- Nhiều request sai đồng thời không được làm mất failed-attempt count do lost update;
-- Counter/rate-limit bucket phải có atomic update hoặc semantics đã định;
-- Không request sai nào được ghi verifier;
-- Không tạo nhiều session;
-- Event/audit không chứa password candidate;
-- Nếu account bị suspended/revoked trong lúc verify, không cấp quyền theo snapshot cũ.
+- Multiple concurrent wrong attempts must not lose failed-attempt counts via lost updates;
+- Counters/rate-limit buckets must use atomic updates or defined semantics;
+- No failed request may write the verifier;
+- Multiple sessions must not be created;
+- Events/audits must not contain candidate passwords;
+- If an account is suspended/revoked mid-verification, access must not be granted using the stale snapshot.
 
-### 13.3. Cache stale
+### 13.3. Stale Cache
 
-Nếu cache chứa verifier hoặc account status:
+If a cache stores verifiers or account status:
 
-- Mismatch không được cập nhật cache verifier;
-- Reset/revoke phải invalidation/reconcile theo policy;
-- Event cũ không ghi lùi epoch/revision;
-- Cache miss/error không được fallback sang credential yếu;
-- Test multi-node để xác minh hành vi nhất quán theo guarantee.
+- Mismatches must never update the verifier cache;
+- Resets/revocations must invalidate/reconcile per policy;
+- Stale events must never roll back epoch/revision;
+- Cache misses/errors must never fall back to weak credentials;
+- Test multi-node behavior to confirm consistency per system guarantees.
 
-Không dùng một unit test đơn lẻ để tuyên bố đã bảo đảm linearizability. Cần integration test với database/coordination thực tế và failure injection khi phù hợp.
+Never use a single unit test to claim linearizability. Run integration tests against real databases/coordination systems with failure injection where appropriate.
 
-## 14. Test logging, audit và metrics
+## 14. Testing Logging, Auditing, and Metrics
 
-Password sai là input do attacker có thể kiểm soát. Nếu log nguyên request body hoặc Authorization header, negative-path test có thể vô tình tạo một kho password candidate.
+Wrong passwords are attacker-controlled input. Logging raw request bodies or `Authorization` headers during negative-path testing can accidentally create a plaintext store of password candidates.
 
-### 14.1. Những gì không được ghi
+### 14.1. What Must Never Be Logged
 
-- Password candidate đúng hoặc sai;
-- Encoded verifier đầy đủ, salt/digest nếu không có nhu cầu được phê duyệt;
-- Pepper key, HMAC key hoặc KMS plaintext response;
-- Reset token, access token, session cookie;
-- Raw Authorization header;
-- Nội dung request body chứa credential.
+- Correct or wrong candidate passwords;
+- Full encoded verifiers, salts/digests unless specifically approved;
+- Pepper keys, HMAC keys, or KMS plaintext responses;
+- Reset tokens, access tokens, session cookies;
+- Raw `Authorization` headers;
+- Request body contents containing credentials.
 
-### 14.2. Audit/metrics an toàn
+### 14.2. Safe Audit/Metrics
 
-Có thể ghi:
+You may log:
 
 - Outcome category: `MISMATCH`, `INVALID_VERIFIER`, `UNAVAILABLE`;
-- Algorithm family/format family theo nhãn giới hạn;
-- Bounded failure reason;
-- Source/risk bucket;
-- KDF latency bucket và queue saturation;
-- Rate-limit decision;
-- Request correlation ID không chứa secret;
-- Event ID và timestamp.
+- Bounded algorithm family/format family labels;
+- Bounded failure reasons;
+- Source/risk buckets;
+- KDF latency buckets and queue saturation;
+- Rate-limit decisions;
+- Secret-free request correlation IDs;
+- Event ID and timestamp.
 
-Không dùng email, username, password hoặc encoded hash làm metric label có cardinality cao. Nếu cần tra cứu account trong audit, dùng internal identifier được kiểm soát và store có quyền đọc riêng.
+Do not use email, username, password, or encoded hashes as high-cardinality metric labels. If account lookup is needed in audits, use controlled internal identifiers in a separately access-controlled store.
 
-### 14.3. Test redaction
+### 14.3. Testing Redaction
 
 ```python
 def test_auth_failure_log_does_not_contain_password(
@@ -771,70 +771,70 @@ def test_auth_failure_log_does_not_contain_password(
     assert "Authorization: Bearer" not in caplog.text
 ```
 
-Trong test thực, có thể kiểm tra structured log fields và tracing exporter. Dùng secret giả duy nhất cho test; không chèn password thật của người dùng vào fixture hoặc snapshot.
+In real tests, inspect structured log fields and tracing exporters as well. Use unique synthetic secrets for tests; never embed real user passwords in fixtures or snapshots.
 
-## 15. Phân biệt mismatch với account state khác
+## 15. Distinguishing Mismatch from Other Account States
 
-Một login bị từ chối có thể do nhiều nguyên nhân ngoài password:
+A rejected login can happen for reasons other than the password:
 
-| Trạng thái | Kết quả xác thực | Có cấp session? | Ghi chú |
+| State | Verification Outcome | Session Issued? | Notes |
 | --- | --- | --- | --- |
-| Password sai | MISMATCH | Không | Failed attempt theo policy |
-| Password đúng, account disabled | MATCH nhưng policy deny | Không | Không coi account disabled là mismatch nội bộ |
-| Password đúng, cần MFA | MATCH | Chỉ challenge nếu policy cho phép | Chưa cấp full session |
-| Password đúng, password expired theo policy | MATCH nhưng cần recovery/change | Không cấp session thường | Dùng flow thay đổi đã xác minh |
-| Verifier corrupt | INVALID_VERIFIER | Không | Alert/recovery |
-| KMS unavailable | ERROR | Không | Dependency failure |
-| Account không tồn tại | Không có verifier thật | Không | Public response trung tính |
-| Account bị rate limited | Có thể chưa chạy KDF hoặc policy từ chối | Không | Không tiết lộ trạng thái |
+| Wrong password | MISMATCH | No | Failed attempt per policy |
+| Correct password, account disabled | MATCH but policy deny | No | Do not treat disabled account internally as mismatch |
+| Correct password, MFA required | MATCH | Challenge only if policy permits | No full session yet |
+| Correct password, password expired per policy | MATCH but requires recovery/change | No regular session | Use verified change flow |
+| Corrupt verifier | INVALID_VERIFIER | No | Alert/recovery |
+| KMS unavailable | ERROR | No | Dependency failure |
+| Account does not exist | No real verifier | No | Neutral public response |
+| Account rate limited | KDF may not run or policy rejects | No | Do not leak state |
 
-### 15.1. Không giả mạo MATCH để che account disabled
+### 15.1. Do Not Fake MATCH to Hide Disabled Accounts
 
-Ở API công khai, thông điệp có thể chung. Nhưng audit nội bộ phải phân biệt:
+On the public API, messages may be uniform. Internally, however, audit logs must distinguish:
 
 - Password mismatch;
-- Password đúng nhưng account disabled;
-- Account bị suspended;
-- MFA chưa hoàn tất;
-- Credential bị revoked;
-- Dependency không khả dụng.
+- Correct password but disabled account;
+- Suspended account;
+- Incomplete MFA;
+- Revoked credential;
+- Unavailable dependency.
 
-Điều này giúp incident response và support không nhầm lỗi credential với lỗi trạng thái tài khoản.
+This helps incident response and support avoid confusing credential errors with account-status blocks.
 
-## 16. Kiểm thử API và HTTP contract
+## 16. Testing the API and HTTP Contract
 
-### 16.1. Bộ test endpoint tối thiểu
+### 16.1. Minimum Endpoint Test Set
 
-| Request | Expected public behavior |
+| Request | Expected Public Behavior |
 | --- | --- |
-| Identifier hợp lệ + password đúng + đủ MFA | Thành công theo policy |
-| Identifier hợp lệ + password sai | Generic authentication failure |
-| Identifier không tồn tại | Cùng contract lỗi công khai với sai password |
-| Thiếu password field | Validation error không lộ account state |
-| Password field sai type | Từ chối an toàn, không crash |
-| Password quá dài | Từ chối theo limit trước KDF hoặc theo contract rõ |
-| Verifier corrupt | Response an toàn; internal alert/error category |
-| KMS/database unavailable | Không cấp session; response vận hành phù hợp |
-| Rate limit hit | Response theo rate-limit contract, không lộ password |
-| Account disabled | Public response trung tính; internal state riêng |
+| Valid identifier + right password + complete MFA | Succeeds per policy |
+| Valid identifier + wrong password | Generic authentication failure |
+| Non-existent identifier | Same public error contract as wrong password |
+| Missing password field | Validation error without leaking account state |
+| Wrong type for password field | Safe rejection, no crash |
+| Overly long password | Rejected per limit before KDF or per explicit contract |
+| Corrupt verifier | Safe response; internal alert/error category |
+| KMS/database unavailable | No session issued; appropriate operational response |
+| Rate limit hit | Response per rate-limit contract, no password leak |
+| Account disabled | Neutral public response; distinct internal state |
 
-### 16.2. Test không cấp cookie/token
+### 16.2. Testing That No Cookie/Token Is Issued
 
-Khi password sai:
+On wrong password:
 
-- Không có `Set-Cookie` session hợp lệ;
-- Không có access/refresh token;
-- Không tạo auth grant;
-- Không cập nhật last-successful-login;
-- Không đánh dấu MFA satisfied;
-- Không gửi event login-success;
-- Không redirect sang trang yêu cầu đăng nhập như thể đã xác thực.
+- No valid session `Set-Cookie`;
+- No access/refresh tokens;
+- No auth grant created;
+- No update to last-successful-login;
+- MFA not marked satisfied;
+- No login-success event emitted;
+- No redirect to an authenticated page as though signed in.
 
-Một số framework có thể tạo cookie chống CSRF hoặc correlation cookie trước xác thực; test cần phân biệt cookie kỹ thuật đó với session đã đăng nhập.
+Some frameworks set pre-auth anti-CSRF or correlation cookies; tests should distinguish those technical cookies from authenticated sessions.
 
-### 16.3. Không để response lộ verifier metadata
+### 16.3. Preventing Responses from Leaking Verifier Metadata
 
-Response lỗi không nên trả:
+Error responses must never return:
 
 ```json
 {
@@ -846,22 +846,22 @@ Response lỗi không nên trả:
 }
 ```
 
-Đây là **response phản ví dụ**. Nó tiết lộ account existence, thuật toán và key metadata. Dùng response công khai trung tính; giữ chi tiết ở log/audit nội bộ có phân quyền.
+This is an **anti-pattern response**. It leaks account existence, algorithm, and key metadata. Return neutral public responses and keep details in access-controlled internal logs/audits.
 
-## 17. Test property và regression
+## 17. Property and Regression Testing
 
-Ngoài test case cố định, có thể dùng property-based testing để tạo input ngẫu nhiên và kiểm tra invariant:
+Beyond fixed cases, property-based testing can generate random inputs to verify invariants:
 
-- Password sai không bao giờ tạo session;
-- Password sai không đổi current verifier;
-- Verifier malformed không gọi KDF vượt giới hạn;
-- Unknown format không fallback;
-- Token/session chỉ được cấp sau MATCH + policy pass;
-- Không có log field nào chứa candidate secret;
-- Cùng verifier + cùng candidate cho cùng kết quả trong điều kiện dependency ổn định;
-- Hai verifier cùng password nhưng salt khác vẫn verify đúng.
+- Wrong passwords never create a session;
+- Wrong passwords never alter the current verifier;
+- Malformed verifiers never invoke the KDF beyond bounds;
+- Unknown formats never fall back;
+- Tokens/sessions are issued only after MATCH + policy pass;
+- No log field contains candidate secrets;
+- Same verifier + same candidate produces the same outcome under stable dependencies;
+- Two verifiers for the same password with different salts both verify correctly.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```python
 from hypothesis import assume, given, strategies as st
@@ -883,255 +883,255 @@ def test_mutated_password_does_not_authenticate(candidate):
         test_hasher.verify(stored_verifier, candidate)
 ```
 
-Đây là ví dụ độc lập dùng password tổng hợp và cost nhỏ để minh họa; trong test suite lớn, có thể tạo verifier một lần trong fixture/session scope để tránh chạy KDF tạo hash cho từng example. `assume` loại trường hợp candidate trùng password đã enroll. Property test không thay thế test vector cho Unicode, bcrypt length, PHC parser và legacy scheme.
+This standalone example uses a synthetic password and low cost for illustration; in large test suites, generate the verifier once in a session/module fixture to avoid running the hashing KDF for every example. `assume` filters out candidates matching the enrolled password. Property tests do not replace test vectors for Unicode, bcrypt length, PHC parsers, and legacy schemes.
 
-### 17.1. Regression sau migration thuật toán
+### 17.1. Regressions After Algorithm Migration
 
-Khi chuyển bcrypt → Argon2id:
+When migrating bcrypt → Argon2id:
 
-1. Account legacy + password sai: mismatch trên bcrypt, không rehash;
-2. Account legacy + password đúng: verify bcrypt rồi mới có thể rehash;
-3. Account mới + password sai: mismatch trên Argon2id;
-4. Record đã chuyển nhưng malformed: invalid verifier, không thử bcrypt cũ;
-5. Rollback service cũ: không được chấp nhận nếu nó không đọc được current format;
-6. Password reset đồng thời: rehash CAS conflict, không hồi sinh password cũ.
+1. Legacy account + wrong password: mismatch on bcrypt, no rehash;
+2. Legacy account + right password: verify bcrypt first, only then allow rehash;
+3. New account + wrong password: mismatch on Argon2id;
+4. Migrated record but malformed: invalid verifier, never try old bcrypt;
+5. Rollback to old service: must not be accepted if it cannot read current format;
+6. Concurrent password reset: rehash CAS conflict, never resurrect old password.
 
-## 18. Test performance và khả năng chống DoS
+## 18. Testing Performance and DoS Resistance
 
-Negative path vẫn phải chạy KDF với verifier hợp lệ. Kẻ tấn công có thể cố tình gửi rất nhiều password sai để tiêu tốn memory/CPU.
+Even the negative path must execute the KDF for valid verifiers. Attackers can deliberately flood wrong passwords to burn memory/CPU.
 
-### 18.1. Điều cần đo
+### 18.1. What to Measure
 
-- Verify latency p50/p95/p99 theo KDF format/cost;
-- KDF concurrency và memory peak;
+- Verify latency p50/p95/p99 by KDF format/cost;
+- KDF concurrency and peak memory;
 - Queue wait/backpressure;
-- Tỉ lệ mismatch/invalid verifier/error;
-- Rate-limit rejection;
-- KMS latency và timeout;
+- Mismatch/invalid verifier/error rates;
+- Rate-limit rejections;
+- KMS latency and timeouts;
 - Database pool saturation;
-- Rehash workload riêng (không được xảy ra ở mismatch);
-- Tác động khi nhiều instance nhận traffic đồng thời.
+- Separate rehash workload (must never occur on mismatch);
+- Impact when multiple instances receive concurrent traffic.
 
-### 18.2. Test giới hạn concurrency
+### 18.2. Testing Concurrency Limits
 
-Test tải nên chứng minh hệ thống:
+Load tests should prove the system:
 
-- Không tạo số KDF đồng thời vượt ngân sách RAM;
-- Có backpressure/queue hoặc từ chối theo policy khi quá tải;
-- Không bỏ qua rate limit vì request đi qua node khác;
-- Không hạ cost KDF để giảm latency trong lúc tấn công;
-- Không dùng verifier parameters không tin cậy để yêu cầu tài nguyên vô hạn.
+- Never spawns concurrent KDF calls exceeding the RAM budget;
+- Applies backpressure/queueing or rejects per policy under overload;
+- Never bypasses rate limits across multiple nodes;
+- Never lowers KDF cost to reduce latency during an attack;
+- Never lets untrusted verifier parameters request unbounded resources.
 
-### 18.3. Không đặt latency threshold quá cứng trong unit test
+### 18.3. Do Not Hardcode Rigid Latency Thresholds in Unit Tests
 
-KDF cố ý chậm và phụ thuộc phần cứng. Unit test nên kiểm tra kết quả logic. Benchmark/performance test chạy trên môi trường ổn định với cấu hình gần production; đặt ngưỡng dựa vào ngân sách latency/RAM thực tế, không dùng một con số chung cho mọi máy.
+KDFs are intentionally slow and hardware-dependent. Unit tests should verify logical outcomes. Benchmarks/performance tests run in stable environments near production specs; set thresholds from real latency/RAM budgets rather than one universal constant across all machines.
 
-## 19. Test fixtures và dữ liệu an toàn
+## 19. Test Fixtures and Safe Data
 
-### 19.1. Dùng dữ liệu tổng hợp
+### 19.1. Use Synthetic Data
 
-- Tạo account test trong DB riêng;
-- Sinh verifier từ password giả;
-- Không import production dump chỉ để thử password sai;
-- Không dùng password thật của nhân viên làm fixture;
-- Không lưu candidate vào snapshot/log;
-- Xóa fixture/reset DB sau test theo quy trình.
+- Create test accounts in an isolated DB;
+- Generate verifiers from synthetic passwords;
+- Never import production dumps just to test wrong passwords;
+- Never use real employee passwords as fixtures;
+- Never save candidates in snapshots/logs;
+- Clean up fixtures/reset DB after tests per procedure.
 
-### 19.2. Tạo fixture độc lập
+### 19.2. Create Independent Fixtures
 
-Không dùng cùng một verifier được hard-code cho mọi test nếu test cần xác nhận salt/cost/parser. Sinh verifier trong fixture hoặc dùng test vector công khai đã được kiểm chứng, nhưng không dùng dữ liệu test có thể bị nhầm với production credential.
+Do not reuse one hardcoded verifier across all tests if tests need to validate salts/costs/parsers. Generate verifiers in fixtures or use vetted public test vectors, never test data that could be confused with production credentials.
 
-### 19.3. Tránh flaky test
+### 19.3. Avoiding Flaky Tests
 
-- Mock clock cho expiry/rate-limit;
-- Dùng fake KMS có deterministic outcomes;
-- Test concurrency bằng barrier/latch thay sleep tùy tiện;
-- Dùng transaction rollback/DB fixture isolation;
-- Không assert timing bằng một mẫu;
-- Pin thư viện KDF và test behavior khi nâng version;
-- Tách performance suite khỏi unit suite.
+- Mock clocks for expiry/rate-limits;
+- Use fake KMS with deterministic outcomes;
+- Test concurrency with barriers/latches instead of arbitrary `sleep` calls;
+- Use transaction rollback/DB fixture isolation;
+- Do not assert timing on a single sample;
+- Pin KDF libraries and test behavior on version upgrades;
+- Separate the performance suite from the unit suite.
 
-## 20. Ma trận test tổng hợp
+## 20. Comprehensive Test Matrix
 
-| Nhóm | Test case | Expected |
+| Group | Test Case | Expected |
 | --- | --- | --- |
-| KDF | Argon2id password sai | MISMATCH |
-| KDF | bcrypt password sai | MISMATCH |
-| KDF | scrypt password sai | MISMATCH |
-| KDF | PBKDF2 password sai | MISMATCH |
-| KDF | Cùng password, salt khác | Hai verifier khác, đều MATCH |
-| KDF | Input Unicode/space/case | Theo contract enrollment/verify |
-| KDF | bcrypt trên 72 byte | Theo pinned legacy behavior, không truncate ngầm |
-| Format | PHC malformed | INVALID_VERIFIER |
+| KDF | Argon2id wrong password | MISMATCH |
+| KDF | bcrypt wrong password | MISMATCH |
+| KDF | scrypt wrong password | MISMATCH |
+| KDF | PBKDF2 wrong password | MISMATCH |
+| KDF | Same password, different salts | Two distinct verifiers, both MATCH |
+| KDF | Unicode/space/case inputs | Per enrollment/verify contract |
+| KDF | bcrypt over 72 bytes | Per pinned legacy behavior, no silent truncation |
+| Format | Malformed PHC | INVALID_VERIFIER |
 | Format | Unsupported prefix/version | UNSUPPORTED_FORMAT |
-| Format | Cost ngoài bounds | Reject trước KDF |
-| State | Password sai | Không session/token |
-| State | Password sai | Không rehash/write current verifier |
-| State | Password sai | Không tăng credential epoch |
-| State | Password sai | Failed-attempt counter theo policy |
-| State | Password đúng, account disabled | Policy deny, không full session |
-| Enumeration | User không tồn tại vs password sai | Public response contract tương đương |
-| Timing | Unknown user vs wrong password | Phân tích thống kê, không assertion một mẫu |
-| Pepper | KMS unavailable | ERROR, không downgrade |
-| DB | Concurrent reset + mismatch | Không ghi đè current credential |
-| Cache | Revoke/update trong lúc verify | Không cấp quyền từ state stale theo policy |
-| Rate limit | Nhiều lần sai | Áp backoff/rate limit |
-| Logging | Candidate secret trong log | Không xuất hiện |
-| Session | Wrong password | Không cookie/token xác thực |
-| Recovery | Legacy verifier | Chỉ verify đúng adapter trong transition |
-| Migration | New verifier malformed, old field tồn tại | Không fallback old verifier |
-| Performance | Nhiều request sai | KDF concurrency nằm trong budget |
+| Format | Cost out of bounds | Reject before KDF |
+| State | Wrong password | No session/token |
+| State | Wrong password | No rehash/write to current verifier |
+| State | Wrong password | No credential epoch increment |
+| State | Wrong password | Failed-attempt counter per policy |
+| State | Right password, disabled account | Policy deny, no full session |
+| Enumeration | Non-existent user vs wrong password | Equivalent public response contract |
+| Timing | Unknown user vs wrong password | Statistical analysis, no single-sample assertion |
+| Pepper | KMS unavailable | ERROR, no downgrade |
+| DB | Concurrent reset + mismatch | Current credential not overwritten |
+| Cache | Revoke/update during verify | No authorization from stale state per policy |
+| Rate limit | Repeated failures | Apply backoff/rate limit |
+| Logging | Candidate secret in logs | Absent |
+| Session | Wrong password | No auth cookies/tokens |
+| Recovery | Legacy verifier | Verifies only via proper adapter during transition |
+| Migration | New verifier malformed, old field exists | No fallback to old verifier |
+| Performance | Flood of wrong requests | KDF concurrency stays within budget |
 
-## 21. Những lỗi kiểm thử thường gặp
+## 21. Common Testing Mistakes
 
-| Lỗi | Vì sao không đủ? | Cách cải thiện |
+| Mistake | Why It Is Insufficient | How to Improve |
 | --- | --- | --- |
-| Chỉ test password đúng | Bỏ qua negative path quan trọng | Test đúng, sai, malformed và unavailable |
-| Assert mọi exception đều là mismatch | Che giấu corruption/KMS outage | Phân loại outcome nội bộ |
-| Mock KDF luôn trả False | Không test adapter/parser thật | Có unit test thư viện và integration test |
-| Sai password nhưng test chỉ assert HTTP 401 | Không phát hiện session/DB side effect | Assert token, session, verifier, epoch và history |
-| Gọi rehash trước verify | Có thể ghi password sai | Chỉ rehash sau MATCH |
-| Fallback hash cũ khi hash mới lỗi | Có thể hồi sinh password đã thay đổi | Một current verifier source of truth |
-| So sánh digest bằng `==` tự viết | Không đảm bảo timing behavior | Dùng library verify hoặc compare_digest cho digest phù hợp |
-| Dùng Argon2id cho token random mỗi request | Tốn RAM/CPU, dễ DoS | Digest/HMAC cho token entropy cao |
-| Dùng SHA-256 cho human password | Dễ dò offline | Password KDF có salt/cost |
-| Trim/normalize password chỉ lúc login | Người dùng không xác minh được password gốc | Contract normalization nhất quán và có test |
-| Tự cắt bcrypt input 72 byte | Có thể chấp nhận password khác | Giữ đúng legacy behavior, migration/recovery |
-| Assert timing bằng một threshold cứng | Flaky, không chứng minh side-channel an toàn | Phân tích phân phối trong security test |
-| Không test unknown user | Account enumeration có thể tồn tại | Response contract và dummy verify theo threat model |
-| Không test KMS outage | Có thể bypass pepper | Fail closed và test dependency failure |
-| Lock account vĩnh viễn sau N lần sai | Attacker có thể DoS nạn nhân | Backoff/risk policy và recovery |
-| Log password sai để debug | Tạo secret archive | Redaction và structured safe audit |
-| Chỉ test một instance | Cache/race đa node chưa được kiểm tra | Integration test multi-instance |
-| Không pin thư viện KDF | Behavior thay đổi theo version | Dependency pin + upgrade regression suite |
+| Testing only correct passwords | Misses critical negative paths | Test right, wrong, malformed, and unavailable |
+| Asserting all exceptions are mismatch | Hides corruption/KMS outages | Classify internal outcomes |
+| Mocking KDF to always return False | Never tests real adapter/parser | Include library unit tests and integration tests |
+| Wrong password test only checks HTTP 401 | Misses session/DB side effects | Assert tokens, sessions, verifier, epoch, and history |
+| Calling rehash before verify | Could overwrite with wrong password | Rehash only after MATCH |
+| Falling back to old hash when new hash errors | Could resurrect rotated passwords | Maintain a single current verifier source of truth |
+| Comparing digests with custom `==` | Lacks timing safety guarantees | Use library verify or `compare_digest` for raw digests |
+| Using Argon2id for per-request random tokens | Burns RAM/CPU, enables DoS | Use digest/HMAC for high-entropy tokens |
+| Using SHA-256 for human passwords | Vulnerable to offline guessing | Use salted/costed password KDF |
+| Trimming/normalizing password only at login | Users cannot verify original passwords | Enforce consistent tested normalization contract |
+| Truncating bcrypt input at 72 bytes yourself | May accept wrong passwords | Preserve exact legacy behavior, handle via migration/recovery |
+| Asserting timing with one hard threshold | Flaky, fails to prove side-channel safety | Analyze distributions in security tests |
+| Not testing unknown users | Account enumeration may exist | Enforce response contract and dummy verify per threat model |
+| Not testing KMS outages | Could bypass pepper | Fail closed and test dependency failures |
+| Locking accounts permanently after N failures | Attackers can DoS victims | Use backoff/risk policies and recovery |
+| Logging wrong passwords to debug | Creates a secret archive | Redaction and safe structured audits |
+| Testing only one instance | Multi-node caches/races untested | Multi-instance integration tests |
+| Not pinning KDF libraries | Behavior changes across versions | Pin dependencies + upgrade regression suite |
 
-## 22. Bài tập tình huống kèm lời giải
+## 22. Scenario Exercises with Solutions
 
-### Bài 1 — Sai password nhưng session vẫn được cấp
+### Exercise 1 — Wrong Password Still Receives a Session
 
-**Đề:** API trả HTTP 401 nhưng browser vẫn nhận refresh token hợp lệ. Test nào phát hiện?
+**Problem:** The API returns HTTP 401, yet the browser still receives a valid refresh token. What test catches this?
 
-**Lời giải:** Assert session/token issuer không được gọi; kiểm tra không có cookie session, refresh token hoặc auth grant trong DB. HTTP status riêng lẻ không chứng minh session chưa được tạo.
+**Solution:** Assert that the session/token issuer is never called; verify no session cookie, refresh token, or auth grant exists in the DB. HTTP status alone does not prove no session was created.
 
-### Bài 2 — Rehash password sai
+### Exercise 2 — Rehashing a Wrong Password
 
-**Đề:** Account đang dùng bcrypt cost thấp. Người dùng nhập password sai; service vẫn gọi `check_needs_rehash` và ghi Argon2id. Lỗi ở đâu?
+**Problem:** An account uses low-cost bcrypt. A user enters a wrong password; the service still calls `check_needs_rehash` and writes Argon2id. Where is the bug?
 
-**Lời giải:** Rehash chạy trước MATCH. Test call order và assert rehash service không được gọi khi mismatch; verifier/revision/epoch phải giữ nguyên.
+**Solution:** Rehash ran before MATCH. Test call order and assert the rehash service is not called on mismatch; verifier/revision/epoch must remain untouched.
 
-### Bài 3 — Verifier bị cắt
+### Exercise 3 — Truncated Verifier
 
-**Đề:** PHC string thiếu digest; service trả “wrong password” và không phát cảnh báo. Vì sao không đúng?
+**Problem:** A PHC string is missing its digest; the service returns "wrong password" without raising an alert. Why is this wrong?
 
-**Lời giải:** Đây là INVALID_VERIFIER, không phải MISMATCH. Test malformed verifier phải xác nhận fail closed, internal error category và alert; không fallback.
+**Solution:** This is `INVALID_VERIFIER`, not `MISMATCH`. Tests for malformed verifiers must verify fail-closed behavior, internal error classification, and alerting; no fallback.
 
-### Bài 4 — Account enumeration
+### Exercise 4 — Account Enumeration
 
-**Đề:** User không tồn tại trả 404, user tồn tại nhưng password sai trả 401. Rủi ro?
+**Problem:** A non-existent user returns 404, while an existing user with a wrong password returns 401. What is the risk?
 
-**Lời giải:** Attacker có thể dò tài khoản. Test response status/body/headers/redirect/challenge có contract trung tính và đánh giá timing side channel riêng.
+**Solution:** Attackers can enumerate accounts. Test that response status/body/headers/redirects/challenges share a neutral contract, and evaluate timing side channels separately.
 
-### Bài 5 — Pepper timeout
+### Exercise 5 — Pepper Timeout
 
-**Đề:** KMS timeout, service bỏ qua pepper rồi verify bằng hash không pepper để tăng availability. Có được không?
+**Problem:** On a KMS timeout, the service skips the pepper and verifies against an unpeppered hash to preserve availability. Is this acceptable?
 
-**Lời giải:** Không. Đây là downgrade. Test KMS timeout phải xác nhận ERROR/UNAVAILABLE, không cấp session và không gọi adapter yếu hơn.
+**Solution:** No. This is a security downgrade. Tests for KMS timeout must confirm `ERROR/UNAVAILABLE`, no session issued, and no weaker adapter invoked.
 
-### Bài 6 — Bcrypt input dài
+### Exercise 6 — Long bcrypt Input
 
-**Đề:** Password 73 byte bị cắt thành 72 byte và verify MATCH. Có thể chấp nhận?
+**Problem:** A 73-byte password is truncated to 72 bytes and verifies as MATCH. Is this acceptable?
 
-**Lời giải:** Không tự ý cắt. Test đúng behavior thư viện/version legacy, phân biệt bytes với Unicode characters và xử lý migration/recovery nếu semantics thay đổi.
+**Solution:** Never truncate arbitrarily. Test the exact legacy library/version behavior, distinguish bytes from Unicode characters, and handle semantics changes through migration/recovery.
 
-### Bài 7 — Failed attempt counter bị mất
+### Exercise 7 — Lost Failed-Attempt Counter
 
-**Đề:** Hai request sai đồng thời đều đọc counter 3 rồi ghi 4; kết quả cuối cùng là 4 thay vì 5. Test gì?
+**Problem:** Two concurrent wrong attempts both read counter 3 and write 4; the final value is 4 instead of 5. What should be tested?
 
-**Lời giải:** Concurrent integration test kiểm tra atomic increment/transaction hoặc update expression; counter và rate limit không được mất update.
+**Solution:** Concurrent integration tests verifying atomic increments/transactions or update expressions; counters and rate limits must not suffer lost updates.
 
-### Bài 8 — Rehash đè password vừa reset
+### Exercise 8 — Rehash Overwrites Newly Reset Password
 
-**Đề:** Request A verify bcrypt P1; B reset P1 sang P2 và commit; A commit hash của P1 sau đó. Vì sao cần CAS?
+**Problem:** Request A verifies bcrypt P1; B resets P1 to P2 and commits; A commits a hash of P1 afterward. Why is CAS needed?
 
-**Lời giải:** Nếu update không điều kiện, P1 sống lại sau reset. A phải CAS theo snapshot revision/epoch; conflict thì không ghi, revalidate trạng thái trước khi tạo session.
+**Solution:** Without a conditional update, P1 gets resurrected after reset. A must use CAS against its snapshot revision/epoch; on conflict, it must not write and must revalidate state before issuing a session.
 
-### Bài 9 — Salt cố định
+### Exercise 9 — Static Salt
 
-**Đề:** Hai account cùng password tạo verifier giống hệt nhau; test nào chỉ ra lỗi?
+**Problem:** Two accounts with the same password produce identical verifiers; which test exposes this?
 
-**Lời giải:** Tạo hai verifier từ cùng password và assert khác nhau, đồng thời cả hai verify đúng. Điều tra CSPRNG/salt handling nếu test thất bại.
+**Solution:** Generate two verifiers from the same password and assert they differ while both verify correctly. Investigate CSPRNG/salt handling if the test fails.
 
-### Bài 10 — SHA-256 cho password
+### Exercise 10 — SHA-256 for Passwords
 
-**Đề:** Developer dùng SHA-256 để test password sai vì test chạy nhanh. Có thể dùng cùng cách ở production không?
+**Problem:** A developer uses SHA-256 to test wrong passwords because tests run fast. Can the same approach be used in production?
 
-**Lời giải:** Không. Test primitive có thể dùng digest để minh họa một số thuộc tính, nhưng human password production phải dùng KDF chuyên dụng. Test suite cần có adapter thực tế và benchmark.
+**Solution:** No. Primitive tests may use digests to illustrate certain properties, but production human passwords require a dedicated KDF. The test suite needs real adapters and benchmarks.
 
-### Bài 11 — Sai Unicode
+### Exercise 11 — Wrong Unicode Handling
 
-**Đề:** Password tạo với ký tự tiếng Việt NFC, login bị normalize NFD nên mismatch. Sửa bằng lowercase/trim toàn bộ input?
+**Problem:** A password created with NFC Vietnamese characters is normalized to NFD at login, causing mismatch. Fix by lowercasing/trimming all input?
 
-**Lời giải:** Không. Xác định contract normalization tại enrollment/change/verify, version hóa nếu thay đổi và test vectors Unicode. Không thay password semantics bằng biến đổi tùy tiện.
+**Solution:** No. Define a normalization contract at enrollment/change/verify, version it if changed, and test Unicode vectors. Do not alter password semantics via arbitrary transformations.
 
-### Bài 12 — Không log candidate
+### Exercise 12 — Never Log Candidates
 
-**Đề:** Security team muốn log password sai để biết attacker đang thử từ điển nào. Rủi ro?
+**Problem:** The security team wants to log wrong passwords to see which wordlists attackers are trying. What is the risk?
 
-**Lời giải:** Log tạo kho password candidate có thể bị lộ và dùng để thử offline ở nơi khác. Chỉ ghi failure category, risk/source bucket và metrics được kiểm soát; không log secret.
+**Solution:** Logs create a repository of candidate passwords that could leak and be tried offline elsewhere. Record only failure categories, risk/source buckets, and controlled metrics; never log secrets.
 
-### Bài 13 — Cost ngoài giới hạn
+### Exercise 13 — Cost Out of Bounds
 
-**Đề:** Verifier chứa Argon2id memory cost cực lớn; test chạy verify rồi timeout. Test đúng nên làm gì?
+**Problem:** A verifier has a massive Argon2id memory cost; tests call verify and time out. What should proper tests do?
 
-**Lời giải:** Validate metadata/cost bounds trước khi KDF và từ chối verifier không hợp lệ. Test spy xác nhận KDF không được gọi.
+**Solution:** Validate metadata/cost bounds before the KDF and reject invalid verifiers. Test with a spy confirming the KDF is never invoked.
 
-### Bài 14 — Sai password bị ghi vào history
+### Exercise 14 — Wrong Passwords Recorded in History
 
-**Đề:** Mỗi login sai thêm candidate vào password history. Vì sao sai?
+**Problem:** Every failed login appends the candidate to password history. Why is this wrong?
 
-**Lời giải:** History dùng để kiểm tra mật khẩu đã được thiết lập trước đó, không phải kho candidate từ login. Không lưu password sai; chỉ ghi failed attempt/risk event theo policy.
+**Solution:** History tracks previously established passwords, not login candidates. Never store wrong passwords; record only failed attempts/risk events per policy.
 
-### Bài 15 — Rate limit chỉ theo IP
+### Exercise 15 — IP-Only Rate Limiting
 
-**Đề:** Attacker phân tán request qua nhiều IP nên không bị limit. Test nào phát hiện?
+**Problem:** An attacker distributes requests across many IPs and bypasses limits. What test detects this?
 
-**Lời giải:** Test account-level, global, tenant và source controls phối hợp; không dựa duy nhất IP. Đồng thời tránh lockout vĩnh viễn để attacker không DoS người dùng.
+**Solution:** Test combined account-level, global, tenant, and source controls; never rely on IP alone. Simultaneously avoid permanent lockouts so attackers cannot DoS users.
 
-## 23. Checklist hoàn thành test verify sai mật khẩu
+## 23. Wrong-Password Verification Testing Completion Checklist
 
-- [ ] Có contract riêng cho MATCH, MISMATCH, INVALID_VERIFIER, UNSUPPORTED_FORMAT và ERROR/UNAVAILABLE.
-- [ ] Password sai được kiểm thử trên Argon2id, bcrypt, scrypt và PBKDF2 còn được hỗ trợ.
-- [ ] Test dùng đúng stored salt/cost/PRF/encoding; không hard-code giả định mới cho record legacy.
-- [ ] Password sai không cấp session, access token, refresh token hoặc auth grant.
-- [ ] Password sai không gọi rehash, không ghi current verifier và không tăng verifier revision.
-- [ ] Password sai không tăng credential epoch hoặc password_changed_at.
-- [ ] Failed-attempt counter/rate-limit/audit chỉ thay đổi theo policy đã định.
-- [ ] Malformed/unsupported verifier được phân loại nội bộ, fail closed và không fallback.
-- [ ] KDF cost ngoài bounds bị từ chối trước khi cấp tài nguyên.
-- [ ] Pepper/KMS/database outage không tạo nhánh xác minh yếu hơn.
-- [ ] Response không phân biệt account tồn tại với password sai theo contract công khai.
-- [ ] Timing side-channel được đánh giá bằng phương pháp thống kê phù hợp, không assertion một mẫu.
-- [ ] Unicode, whitespace, case, empty, invalid encoding, long input và bcrypt 72-byte behavior có test.
-- [ ] Không trim/normalize/truncate password ngoài contract nhất quán.
-- [ ] Concurrent mismatch, reset, rehash, revoke và cache invalidation được kiểm thử.
-- [ ] Rate limiting có account/source/global dimensions và không tạo lockout DoS.
-- [ ] Logs/traces/metrics không chứa password, verifier, token, pepper hoặc Authorization header.
-- [ ] Unit test, DB integration test, API test và multi-instance test được tách đúng mục tiêu.
-- [ ] Fixtures dùng dữ liệu tổng hợp, không copy production credentials.
-- [ ] Dependency KDF được pin và có regression tests khi nâng version.
-- [ ] Performance test đo latency/RAM/concurrency riêng, không làm unit test phụ thuộc timing.
-- [ ] Test suite chứng minh mismatch không thể làm sống lại credential đã reset/revoke.
+- [ ] Distinct contracts exist for `MATCH`, `MISMATCH`, `INVALID_VERIFIER`, `UNSUPPORTED_FORMAT`, and `ERROR/UNAVAILABLE`.
+- [ ] Wrong passwords are tested across supported Argon2id, bcrypt, scrypt, and PBKDF2 schemes.
+- [ ] Tests use stored salt/cost/PRF/encoding; no hardcoded modern assumptions applied to legacy records.
+- [ ] Wrong passwords never issue sessions, access tokens, refresh tokens, or auth grants.
+- [ ] Wrong passwords never trigger rehashing, write current verifiers, or increment verifier revisions.
+- [ ] Wrong passwords never increment credential epochs or `password_changed_at`.
+- [ ] Failed-attempt counters/rate limits/audits change strictly per defined policy.
+- [ ] Malformed/unsupported verifiers are classified internally, fail closed, and never fall back.
+- [ ] Out-of-bounds KDF costs are rejected before allocating resources.
+- [ ] Pepper/KMS/database outages never trigger a weaker verification branch.
+- [ ] Public responses do not distinguish non-existent accounts from wrong passwords.
+- [ ] Timing side channels are evaluated with proper statistical methods, not single-sample assertions.
+- [ ] Unicode, whitespace, case, empty strings, invalid encoding, long inputs, and bcrypt 72-byte behavior are tested.
+- [ ] Passwords are never trimmed/normalized/truncated outside a consistent contract.
+- [ ] Concurrent mismatches, resets, rehashes, revocations, and cache invalidations are tested.
+- [ ] Rate limiting includes account/source/global dimensions without enabling lockout DoS.
+- [ ] Logs/traces/metrics never contain passwords, verifiers, tokens, peppers, or `Authorization` headers.
+- [ ] Unit tests, DB integration tests, API tests, and multi-instance tests are properly scoped.
+- [ ] Fixtures use synthetic data, never copied production credentials.
+- [ ] KDF dependencies are pinned with upgrade regression tests.
+- [ ] Performance tests measure latency/RAM/concurrency separately without making unit tests timing-dependent.
+- [ ] Test suite proves mismatches can never resurrect reset/revoked credentials.
 
-**Tiêu chí hoàn thành:** Bạn xây dựng được bộ **functional negative-path tests** chứng minh password sai luôn bị từ chối và không tạo side effect xác thực thành công; đồng thời hệ thống phân biệt mismatch với verifier corrupt hoặc dependency failure, không lộ thông tin account, không downgrade KDF, không ghi đè credential và vẫn kiểm soát rate limit/tài nguyên. Các test phải chạy được lặp lại bằng dữ liệu giả, bao phủ từng KDF còn hỗ trợ và các race quan trọng của luồng đăng nhập.
+**Completion criteria:** You have built a suite of **functional negative-path tests** proving wrong passwords are always rejected with no successful-authentication side effects, while the system distinguishes mismatches from corrupted verifiers or dependency failures, leaks no account details, never downgrades the KDF, never overwrites credentials, and enforces rate limits/resource bounds. Tests must be repeatable with synthetic data, covering every supported KDF and critical login concurrency races.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password KDF, salt, pepper, work factor và migration.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): thông báo lỗi, account enumeration, rate limiting và xác thực.
-- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): recovery flow và reset token.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu không nên ghi log và kiểm soát audit.
-- [OWASP API Security Top 10](https://owasp.org/API-Security/): xác thực, resource exhaustion và API abuse.
-- [argon2-cffi — PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html): hash, verify, exception và rehash check.
-- [Python hashlib — PBKDF2 and scrypt](https://docs.python.org/3/library/hashlib.html): API PBKDF2-HMAC và scrypt.
-- [Python hmac — compare_digest](https://docs.python.org/3/library/hmac.html#hmac.compare_digest): so sánh digest.
-- [pytest documentation](https://docs.pytest.org/): fixtures, exception assertions và test isolation.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password KDFs, salts, peppers, work factors, and migration.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): error messages, account enumeration, rate limiting, and authentication.
+- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): recovery flows and reset tokens.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data not to log and audit controls.
+- [OWASP API Security Top 10](https://owasp.org/API-Security/): authentication, resource exhaustion, and API abuse.
+- [argon2-cffi — PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html): hash, verify, exceptions, and rehash checks.
+- [Python hashlib — PBKDF2 and scrypt](https://docs.python.org/3/library/hashlib.html): PBKDF2-HMAC and scrypt APIs.
+- [Python hmac — compare_digest](https://docs.python.org/3/library/hmac.html#hmac.compare_digest): digest comparison.
+- [pytest documentation](https://docs.pytest.org/): fixtures, exception assertions, and test isolation.

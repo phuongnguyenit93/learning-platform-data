@@ -1,83 +1,83 @@
-# Backup recovery audit: kiểm toán sao lưu và phục hồi dữ liệu recovery
+# Backup recovery audit: auditing backup and restoration of recovery data
 
-## 1. Audit phải chứng minh điều gì?
+## 1. What must the audit prove?
 
-Một tác vụ báo “restore completed” chưa chứng minh dịch vụ khôi phục tài khoản đã an toàn để hoạt động. Database có thể đọc được nhưng token đã dùng lại xuất hiện như chưa dùng, phê duyệt đã bị thu hồi vẫn còn trong snapshot hoặc worker chuẩn bị gửi lại một đường dẫn reset cũ.
+A job reporting "restore completed" does not prove the account recovery service is safe to operate. The database may be readable, yet used tokens reappear as unused, revoked approvals remain in the snapshot, or workers prepare to resend an old reset link.
 
-**Backup recovery audit** là việc ghi nhận, bảo vệ và đối chiếu các bằng chứng về tạo, truy cập, phục hồi và đưa bản sao vào sử dụng. Mục tiêu là giải thích được ai cho phép thao tác, dữ liệu nào đã được dùng, những trạng thái bảo mật nào đã được đối soát và vì sao hệ thống được phép mở lại.
+**Backup recovery audit** is the recording, protection, and reconciliation of evidence regarding creating, accessing, restoring, and putting backup copies into use. The goal is to explain who authorized the operation, which data was used, which security states were reconciled, and why the system was permitted to reopen.
 
-Trong `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, audit phải gắn với khả năng khôi phục an toàn khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Nó cần phản ánh tác động tới xác minh danh tính, token dùng một lần, chống lạm dụng, phiên đăng nhập và các quyết định recovery.
+In `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, auditing must tie into safe recovery when passwords, MFA, passkeys, or authenticator devices are lost. It must reflect impacts on identity verification, one-time tokens, abuse prevention, login sessions, and recovery decisions.
 
-Cần trả lời ít nhất năm câu hỏi:
+At least five questions must be answered:
 
-1. Ai yêu cầu, ai phê duyệt và danh tính nào thực thi backup hoặc restore?
-2. Bản sao nào, thuộc môi trường và phạm vi tenant nào, được sử dụng?
-3. Tính toàn vẹn và các phụ thuộc cần thiết đã được xác minh bằng gì?
-4. Trạng thái token, thu hồi, bằng chứng và authorization sau restore đã được xử lý ra sao?
-5. Ai quyết định mở lưu lượng, vào thời điểm nào và còn điều kiện hạn chế nào?
+1. Who requested, who approved, and which identity executed the backup or restore?
+2. Which backup copy, belonging to which environment and tenant scope, was used?
+3. How were integrity and required dependencies verified?
+4. How were post-restore token, revocation, evidence, and authorization states handled?
+5. Who decided to open traffic, at what time, and under what remaining restrictions?
 
-Audit không tự ngăn mọi lỗi. Nó cần được nối với các cổng kiểm soát thực thi, thay vì chỉ ghi log sau khi một thao tác có quyền cao đã diễn ra.
+Auditing does not prevent every error by itself. It must be wired into execution control gates rather than merely logging after a high-privilege operation has already occurred.
 
-## 2. Tách audit trail, log vận hành và bằng chứng kiểm tra
+## 2. Separate audit trails, operational logs, and verification evidence
 
-Ba loại thông tin thường bị gộp chung nhưng có vai trò khác nhau.
+Three types of information are often lumped together but serve different roles.
 
-| Loại | Ví dụ | Công dụng |
+| Type | Example | Purpose |
 | --- | --- | --- |
-| Audit trail | Người phê duyệt restore bản B vào môi trường T | Truy trách nhiệm và tái dựng chuỗi quyết định |
-| Log vận hành | Thời gian nạp database, lỗi kết nối kho object | Chẩn đoán và quan sát thực thi |
-| Bằng chứng kiểm tra | Báo cáo đối soát token, receipt kiểm chứng manifest | Chứng minh một điều kiện cụ thể đã được kiểm tra |
+| Audit trail | Person who approved restoring copy B into environment T | Accountability and reconstructing the decision chain |
+| Operational logs | Database load time, object store connection errors | Diagnostics and execution observability |
+| Verification evidence | Token reconciliation report, manifest verification receipt | Proving a specific condition was verified |
 
-Một dòng log “verification passed” do chính script restore in ra là một tuyên bố, chưa chắc là bằng chứng đủ mạnh. Báo cáo cần xác định đã kiểm tra đối tượng nào, phiên bản nào, bằng phương pháp nào và kết quả được lưu tại đâu.
+A log line saying "verification passed" printed by the restore script itself is a claim, not necessarily strong enough evidence. Reports must identify which object was checked, which version, by which method, and where the result is stored.
 
-Ngược lại, một checksum hợp lệ không cho biết người thực hiện restore có quyền hay không. Một audit event có actor và thời gian không tự chứng minh backup còn giải mã được. Muốn kết luận đầy đủ phải liên kết đúng các nguồn bằng chứng.
+Conversely, a valid checksum does not tell whether the person performing the restore had authority. An audit event with actor and timestamp does not by itself prove the backup is still decryptable. Reaching a complete conclusion requires linking the right evidence sources together.
 
-Không dùng log debug làm nơi duy nhất lưu sự kiện nhạy cảm. Debug log có thể bị tắt, bị lấy mẫu, xoay vòng sớm hoặc vô tình chứa bí mật. Audit cần schema, quyền truy cập, thời hạn lưu và chính sách xử lý lỗi rõ ràng.
+Never use debug logs as the sole storage for sensitive events. Debug logs may be disabled, sampled, rotated out early, or inadvertently contain secrets. Audits need clear schemas, access controls, retention periods, and error-handling policies.
 
-## 3. Phạm vi audit theo vòng đời backup
+## 3. Audit scope across the backup lifecycle
 
-Audit không chỉ bắt đầu khi có thảm họa. Một người tải xuống bản backup có thể tiếp cận dữ liệu nhạy cảm mà không hề thực hiện restore.
+Auditing does not start only when disaster strikes. Someone downloading a backup can access sensitive data without ever performing a restore.
 
-Các sự kiện nên được mô hình hóa theo hành động:
+Events should be modeled by action:
 
-| Giai đoạn | Sự kiện tiêu biểu | Thông tin cần liên kết |
+| Stage | Representative events | Information to link |
 | --- | --- | --- |
-| Tạo bản sao | Yêu cầu, bắt đầu, hoàn tất, thất bại | Job, phạm vi, checkpoint, manifest |
-| Truy cập | Đọc metadata, tải xuống, giải mã, xuất dữ liệu | Actor, quyền, mục đích, phạm vi được đọc |
-| Quản lý | Đổi retention, khóa bảo vệ, xóa hoặc thay cấu hình | Chính sách trước/sau và người cho phép |
-| Chuẩn bị restore | Chọn bản sao, yêu cầu và phê duyệt | Backup ID, môi trường đích, plan version |
-| Thực hiện restore | Bắt đầu, nạp dữ liệu, kiểm tra phụ thuộc | Run ID, công cụ hoặc dịch vụ thực thi |
-| Đối soát an ninh | Áp dụng thu hồi, chuyển generation, xử lý outbox | Checkpoint nguồn chuẩn và báo cáo kết quả |
-| Mở hoạt động | Mở từng phạm vi lưu lượng hoặc worker | Người cho phép, điều kiện và hạn chế còn lại |
-| Kết thúc | Hoàn tất, hủy, dọn dữ liệu tạm, thu hồi quyền tạm | Bằng chứng đóng run và trạng thái cuối |
+| Copy creation | Requested, started, completed, failed | Job, scope, checkpoint, manifest |
+| Access | Metadata read, download, decrypt, data export | Actor, permission, purpose, scope read |
+| Management | Retention change, protection lock, delete, or config change | Before/after policy and authorizer |
+| Restore preparation | Copy selection, request, and approval | Backup ID, target environment, plan version |
+| Restore execution | Started, data loaded, dependency check | Run ID, execution tool or service |
+| Security reconciliation | Applying revocations, switching generations, handling outbox | Authoritative source checkpoint and result report |
+| Opening operations | Opening each traffic scope or worker | Authorizer, conditions, and remaining restrictions |
+| Closure | Completed, canceled, temporary data cleaned, temp access revoked | Run closure evidence and final state |
 
-Các lần bị từ chối hoặc thất bại cũng cần dấu vết. Ví dụ, một tài khoản thử giải mã nhiều backup ngoài phạm vi tenant là tín hiệu quan trọng dù không đọc được dữ liệu.
+Denied or failed attempts also need a trail. For example, an account attempting to decrypt multiple backups outside its tenant scope is an important signal even if it could not read data.
 
-Không cần ghi mọi byte đã đọc vào audit. Cần ghi đúng sự kiện và phạm vi ở mức đủ để giải thích quyền truy cập, đồng thời tránh tạo thêm một kho dữ liệu nhạy cảm trong hệ thống logging.
+There is no need to log every byte read into the audit. Log the right events and scopes at a level sufficient to explain access, while avoiding creating another store of sensitive data inside the logging system.
 
-## 4. Định danh actor và phân tách trách nhiệm
+## 4. Actor identification and separation of duties
 
-Restore thường liên quan người yêu cầu, người duyệt, tài khoản automation và người mở dịch vụ. Nếu mọi bước chỉ hiện `actor=backup-service`, không thể xác định ai đã khởi xướng và chịu trách nhiệm cho quyết định.
+Restores typically involve a requester, an approver, an automation account, and someone opening the service. If every step shows only `actor=backup-service`, it is impossible to tell who initiated and is accountable for decisions.
 
-Nên phân biệt:
+Distinguish:
 
-- **Initiator:** người hoặc tiến trình yêu cầu công việc.
-- **Approver:** chủ thể chấp thuận phạm vi kế hoạch.
-- **Executor:** danh tính kỹ thuật đang thực thi.
-- **Delegation context:** người được đại diện hoặc chuỗi ủy quyền, nếu có.
-- **Release authority:** chủ thể được phép mở hoạt động sau đối soát.
+- **Initiator:** person or process requesting the work.
+- **Approver:** principal approving the plan scope.
+- **Executor:** technical identity executing the operation.
+- **Delegation context:** represented person or delegation chain, if any.
+- **Release authority:** principal authorized to open operations after reconciliation.
 
-Thông tin actor phải được lấy từ ngữ cảnh xác thực có thẩm quyền. Không tin `initiatorId` hoặc `approvedBy` chỉ vì chúng có trong request client gửi lên. Một service account cần ghi được liên kết tới yêu cầu và phê duyệt đã xác minh, không nhận một tên nhân viên tùy ý làm bằng chứng.
+Actor details must come from authoritative authenticated context. Never trust `initiatorId` or `approvedBy` just because they appear in a client request payload. A service account must record links to verified requests and approvals, not accept an arbitrary employee name as proof.
 
-Quyền tạo backup, đọc backup, dùng khóa giải mã, restore và xóa bằng chứng nên được đánh giá riêng. Người có quyền chạy restore không nên vì thế mà có quyền sửa lịch sử để che thao tác đó.
+Permissions to create backups, read backups, use decryption keys, restore, and delete evidence should be evaluated separately. Someone permitted to run restores should not thereby have permission to alter history to hide that operation.
 
-Phê duyệt phải ràng buộc với backup, đích phục hồi, tenant scope, kế hoạch và thời hạn. Nếu đổi bản sao hoặc chuyển từ môi trường diễn tập sang production, phê duyệt cũ không được mặc nhiên áp dụng.
+Approvals must bind to backup, restore destination, tenant scope, plan, and expiration. If switching copies or moving from a drill environment to production, the old approval must not automatically apply.
 
-Tài khoản dùng chung làm suy yếu khả năng quy trách nhiệm. Nếu một đường khẩn cấp bắt buộc tồn tại, audit cần ghi đúng ngoại lệ và bằng chứng sử dụng, không giả vờ đó là luồng phân tách nhiệm vụ thông thường.
+Shared accounts weaken accountability. If an emergency path must exist, audits must log the exact exception and usage evidence rather than pretending it was a normal separation-of-duties flow.
 
-## 5. Schema sự kiện: đủ ngữ cảnh nhưng không chứa bí mật
+## 5. Event schema: sufficient context without secrets
 
-Một sự kiện cần có định danh riêng và liên kết tới đúng đối tượng. Ví dụ khái niệm:
+An event needs a unique identifier and links to the right objects. Conceptual example:
 
 ```json
 {
@@ -104,45 +104,45 @@ Một sự kiện cần có định danh riêng và liên kết tới đúng đ�
 }
 ```
 
-Các giá trị chỉ minh họa cấu trúc. Một event thật phải tham chiếu được tới hồ sơ có thẩm quyền; không coi một JSON tự khai là bằng chứng đã vượt cổng an ninh.
+Values illustrate structure only. A real event must reference authoritative records; never treat a self-asserted JSON as proof that a security gate passed.
 
-Không ghi những dữ liệu sau vào audit:
+Never record the following in audits:
 
-- Token recovery, refresh token, access token hoặc session cookie.
-- Secret TOTP, mã OTP, recovery code hoặc mật khẩu.
-- Khóa giải mã, khóa ký hoặc URL chứa credential truy cập kho backup.
-- Nội dung giấy tờ định danh, toàn bộ bằng chứng hoặc dữ liệu cá nhân không cần thiết.
-- Stack trace hay câu truy vấn chứa tham số bí mật dưới dạng message tùy ý.
+- Recovery tokens, refresh tokens, access tokens, or session cookies.
+- TOTP secrets, OTP codes, recovery codes, or passwords.
+- Decryption keys, signing keys, or URLs containing backup store credentials.
+- Identity document contents, full evidence, or unnecessary personal data.
+- Stack traces or queries containing secret parameters as arbitrary messages.
 
-Nên dùng mã lý do có cấu trúc và tham chiếu được bảo vệ. Whitelist tên field chưa đủ nếu một giá trị `reference` lại chứa toàn bộ token; quy trình tạo tham chiếu và nguồn dữ liệu cũng phải được kiểm soát.
+Use structured reason codes and protected references. Field-name allowlisting is insufficient if a `reference` value ends up containing an entire token; reference generation and data sources must also be controlled.
 
-## 6. Liên kết sự kiện và thứ tự khi hệ thống phân tán
+## 6. Linking events and ordering in distributed systems
 
-Một restore run có thể đi qua scheduler, database service, KMS, object store, verifier và hệ thống thông báo. `restoreRunId` giúp nối chuỗi, nhưng không tự chứng minh các sự kiện thuộc cùng một công việc được ủy quyền.
+A restore run may traverse schedulers, database services, KMS, object stores, verifiers, and notification systems. `restoreRunId` helps stitch the chain, but does not by itself prove events belong to the same authorized job.
 
-Các liên kết hữu ích gồm:
+Useful links include:
 
-- Event ID do nguồn có thẩm quyền sinh.
-- Run ID và plan version.
-- Backup ID, manifest revision và checkpoint.
-- Parent event hoặc command reference đã được xác minh.
-- Source ID, source sequence và thời điểm tiếp nhận tại kho audit.
+- Event ID generated by an authoritative source.
+- Run ID and plan version.
+- Backup ID, manifest revision, and checkpoint.
+- Verified parent event or command reference.
+- Source ID, source sequence, and ingestion timestamp at the audit store.
 
-Correlation ID từ client có thể phục vụ truy vết nhưng không nên quyết định quyền hoặc thay thế run ID do máy chủ quản lý. Kẻ tấn công có thể gửi một ID giống run hợp lệ để làm nhiễu phân tích.
+Client-supplied correlation IDs can aid tracing, but should not govern authorization or replace server-managed run IDs. Attackers can send an ID matching a valid run to confuse analysis.
 
-Thời gian cũng cần được hiểu đúng. `occurredAt` và `receivedAt` có thể khác nhau do hàng đợi hoặc gián đoạn mạng. Đồng hồ các máy có thể lệch; không chỉ sắp xếp timestamp rồi kết luận thứ tự nhân quả.
+Time must also be interpreted carefully. `occurredAt` and `receivedAt` can differ due to queues or network outages. Machine clocks can skew; never sort purely by timestamp and conclude causal ordering.
 
-Sequence theo nguồn giúp phát hiện thiếu hoặc đảo thứ tự trong phạm vi nguồn đó. Nó không mặc nhiên tạo thứ tự toàn cục giữa mọi dịch vụ. Nếu cần biết một quyết định thu hồi đã được áp dụng trước khi mở lưu lượng, cần checkpoint hoặc receipt có ý nghĩa nghiệp vụ từ các thành phần liên quan.
+Per-source sequence numbers help detect gaps or out-of-order delivery within that source's scope. They do not automatically establish global ordering across all services. If needing to know a revocation decision was applied before opening traffic, meaningful checkpoints or receipts from relevant components are required.
 
-Khi resend sự kiện, giữ event ID ổn định để kho nhận có thể deduplicate. Tuy nhiên, hai lần thử khác nhau cần attempt ID hoặc sự kiện riêng; không dùng cùng khóa đến mức che mất một chuỗi truy cập bị từ chối.
+When resending events, keep event IDs stable so the receiving store can deduplicate. However, two distinct attempts need separate attempt IDs or events; never reuse the same key to the point of hiding a chain of denied accesses.
 
-## 7. Bảo vệ audit khỏi sửa, xóa và rollback
+## 7. Protect audits from tampering, deletion, and rollback
 
-Audit được lưu cùng database và cùng quyền quản trị với dữ liệu cần phục hồi có thể bị quay về cùng thời điểm. Khi đó, các sự kiện “token đã dùng”, “case đã thu hồi” hoặc “backup đã bị truy cập” sau checkpoint có thể biến mất.
+Audits stored in the same database and under the same administrative permissions as the data being restored can be rolled back to the same point in time. When that happens, events like "token used," "case revoked," or "backup accessed" after the checkpoint can disappear.
 
-Một kiến trúc cần cân nhắc nguồn audit bền vững ngoài miền rollback và quyền vận hành được tách phù hợp. Điều này có thể bao gồm lưu trữ append-only, bảo vệ retention, sao chép sang miền lỗi khác và hạn chế quyền sửa hoặc xóa. Cần đánh giá những bảo đảm thực tế của từng thành phần, không chỉ đặt tên bucket là “immutable”.
+An architecture must consider durable audit sources outside the rollback domain with suitably separated operational permissions. This may include append-only storage, retention locks, cross-failure-domain replication, and restrictions on modifying or deleting. Evaluate actual guarantees of each component, rather than just naming a bucket "immutable."
 
-Hash chain có thể giúp phát hiện sửa hoặc mất mắt xích:
+Hash chains can help detect tampering or missing links:
 
 ```text
 eventHash[n] = H(
@@ -153,37 +153,37 @@ eventHash[n] = H(
 )
 ```
 
-Phép tính khái niệm này cần cách mã hóa chuẩn hóa, ranh giới trường rõ ràng và quy tắc phiên bản. Trường chứa hash hoặc chữ ký của chính sự kiện phải được xử lý theo định dạng đã định, không tự đưa vào vòng tính mơ hồ.
+This conceptual calculation requires canonical encoding, clear field boundaries, and versioning rules. Fields holding the event's own hash or signature must be handled in a defined format without introducing ambiguous self-referential hashing.
 
-Hash chain tự nó không ngăn kẻ có quyền viết lại cả chuỗi. Chữ ký hoặc MAC cần quản lý khóa phù hợp; checkpoint đầu chuỗi hoặc đầu mới nhất được neo tại nguồn độc lập có thể giúp phát hiện cắt cụt lịch sử. Nếu cả chuỗi lẫn checkpoint đều bị rollback, bảo đảm đó không còn như kỳ vọng.
+A hash chain alone does not stop someone with permission to rewrite the entire chain. Signatures or MACs require proper key management; anchoring the chain head or latest tip in an independent source can help detect history truncation. If both the chain and the anchor are rolled back, those guarantees no longer hold as expected.
 
-Mã hóa giúp bảo mật nội dung, nhưng không thay thế kiểm soát tính toàn vẹn và khả năng phát hiện sự kiện bị thiếu. Ngược lại, hash toàn vẹn không bảo vệ dữ liệu cá nhân khỏi người được phép đọc file.
+Encryption protects content confidentiality, but does not replace integrity controls and missing-event detection. Conversely, integrity hashes do not protect personal data from someone permitted to read the file.
 
-## 8. Audit bền vững tại ranh giới quyết định
+## 8. Durable auditing at decision boundaries
 
-Nếu thực thi một thay đổi nhạy cảm rồi mới cố gửi log qua mạng, lỗi gửi có thể để lại trạng thái “thay đổi thành công nhưng không có dấu vết”. Với quyết định trong một database, có thể ghi thay đổi nghiệp vụ và audit journal hoặc transactional outbox trong cùng giao dịch.
+If executing a sensitive change first and then trying to send a log over the network, a send failure can leave a "change succeeded with no trace" state. For decisions inside a database, the business change and audit journal or transactional outbox can be written in the same transaction.
 
 ```text
 BEGIN TRANSACTION
-  kiểm tra quyền và phạm vi restore plan
-  kiểm tra điều kiện chuyển trạng thái
-  cập nhật trạng thái điều phối
-  ghi audit event bền vững
-  ghi outbox phục vụ xuất audit hoặc tác vụ tiếp theo
+  verify permissions and restore plan scope
+  verify state transition conditions
+  update orchestration state
+  write durable audit event
+  write outbox for audit export or next tasks
 COMMIT
 ```
 
-Consumer xuất audit cần idempotent và có cơ chế retry, giám sát độ trễ, phát hiện thiếu event. Ghi vào outbox không đồng nghĩa hệ thống kiểm toán độc lập đã nhận và bảo vệ sự kiện.
+Audit export consumers must be idempotent and have retry mechanisms, lag monitoring, and missing-event detection. Writing to an outbox does not mean the independent audit system has received and protected the event.
 
-Nếu chính sách yêu cầu bằng chứng độc lập trước một hành động đặc biệt nhạy cảm, cổng thực thi phải đợi receipt phù hợp. Không tự đổi yêu cầu “đã được kho độc lập xác nhận” thành “đã tạo một dòng log local”.
+If policy requires independent evidence before an especially sensitive action, the execution gate must wait for the appropriate receipt. Never convert a requirement for "confirmed by independent store" into "created one local log line."
 
-Với tác động bên ngoài như nạp dữ liệu hoặc mở traffic, không nên giả vờ có một transaction duy nhất bao trùm mọi dịch vụ. Có thể ghi ý định trước, trạng thái bắt đầu, receipt thực thi và kết quả đối soát sau đó. Các trạng thái chưa biết cần được thể hiện rõ để run có thể được điều tra và tiếp tục an toàn.
+For external side effects such as loading data or opening traffic, do not pretend a single transaction spans all services. Record intent beforehand, start state, execution receipts, and subsequent reconciliation results. Unknown states must be represented explicitly so runs can be investigated and resumed safely.
 
-Khi audit không ghi bền vững được, hành vi phải theo chính sách của hành động. Đường cấp quyền recovery nhạy cảm có thể phải dừng; các thao tác chẩn đoán chỉ đọc có thể có quy tắc khác. Không dùng một chế độ “bỏ audit khi lỗi” chung cho mọi API.
+When audits cannot be durably written, behavior must follow the action's policy. Sensitive recovery authorization paths may have to stop; read-only diagnostic operations may have different rules. Never apply one blanket "skip audit on error" mode across every API.
 
-## 9. Ví dụ Java: biểu diễn sự kiện bằng kiểu dữ liệu có giới hạn
+## 9. Java example: representing events with bounded data types
 
-Ví dụ sau mô tả event cho quá trình restore. Nó dùng trường có kiểu rõ và reason code thay vì một map tùy ý chứa toàn bộ request. Mã chỉ tạo đối tượng sự kiện, không xác minh phê duyệt, ký event hoặc ghi vào kho audit.
+The following example models an event for the restore process. It uses strongly typed fields and reason codes rather than an arbitrary map containing the entire request. The code only constructs event objects; it does not verify approvals, sign events, or write to the audit store.
 
 ```java
 import java.time.Instant;
@@ -259,116 +259,116 @@ public final class RestoreAuditModel {
 }
 ```
 
-UUID ở đây là tham chiếu opaque đến dữ liệu có quyền truy cập riêng, không phải bằng chứng rằng dữ liệu đó hợp lệ. Event builder ở máy chủ phải lấy actor từ phiên đã xác thực, approval từ quyết định đã kiểm tra và evidence từ kết quả thực thi thật.
+UUIDs here are opaque references to separately access-controlled data, not proof that those records are valid. Server-side event builders must pull actors from authenticated sessions, approvals from verified decisions, and evidence from actual execution outcomes.
 
-Các kiểm tra constructor chỉ ngăn một số tổ hợp biểu diễn không hợp lệ. Chúng không chứng minh cổng an ninh đã thực sự vượt qua. Ghi `RESTORE_SECURITY_GATE_PASSED` cần được gắn với bước điều phối có quyền và báo cáo đã được xác nhận cho đúng run, backup và plan version.
+Constructor checks only prevent certain invalid representation combinations. They do not prove the security gate actually passed. Recording `RESTORE_SECURITY_GATE_PASSED` must be tied to an authorized orchestration step and a verified report for the right run, backup, and plan version.
 
-Không đưa exception message tùy ý vào reason code. Chi tiết chẩn đoán có thể được lưu ở nguồn vận hành được bảo vệ và liên kết bằng tham chiếu đã kiểm soát. Việc serialize, ký, đánh số thứ tự và ghi bền vững phải tuân thủ giao thức audit của hệ thống.
+Never put arbitrary exception messages into reason codes. Diagnostic details can be stored in protected operational stores and linked via controlled references. Serialization, signing, sequencing, and durable storage must follow the system's audit protocol.
 
-## 10. Đối soát trước khi mở lại dịch vụ recovery
+## 10. Reconciling before reopening the recovery service
 
-Một audit report sau restore cần thể hiện các điều kiện cụ thể, thay vì một kết quả tổng `PASS` không có phạm vi.
+A post-restore audit report must present specific conditions rather than a scope-less blanket `PASS` result.
 
-| Điều kiện | Bằng chứng nên có | Điều không được kết luận chỉ từ đó |
+| Condition | Evidence that should exist | What must not be concluded from it alone |
 | --- | --- | --- |
-| Đúng bản sao | Backup ID, manifest đã kiểm chứng, scope | Dữ liệu trong đó vẫn là trạng thái hiện hành |
-| Đọc được dữ liệu | Receipt restore, schema compatibility | Credential và token cũ còn được phép dùng |
-| Phụ thuộc còn đủ | Key reference, evidence object, policy reference | Mọi bằng chứng cũ vẫn đủ điều kiện cấp recovery |
-| Trạng thái dùng một lần an toàn | Generation mới hoặc ledger đối soát | Mọi loại token khác tự bị vô hiệu hóa |
-| Thu hồi được áp dụng | Checkpoint và receipt từ nguồn có thẩm quyền | Không còn bất kỳ thay đổi nào ngoài khoảng đã đối soát |
-| Outbox được kiểm soát | Danh sách công việc giữ, hủy hoặc được phép retry | Tác động bên ngoài chưa từng diễn ra |
-| Verifier thực thi trạng thái mới | Xác nhận từ các cổng liên quan | Chỉ thay số version trong database là đủ |
+| Correct copy | Backup ID, verified manifest, scope | Data inside is still current state |
+| Data readable | Restore receipt, schema compatibility | Old credentials and tokens remain permitted |
+| Dependencies intact | Key reference, evidence objects, policy reference | All old evidence still qualifies to grant recovery |
+| One-time state safe | New generation or reconciled ledger | All other token types are automatically invalidated |
+| Revocations applied | Checkpoints and receipts from authoritative sources | No changes exist outside the reconciled window |
+| Outbox controlled | List of jobs held, canceled, or permitted to retry | External side effects never occurred |
+| Verifiers enforce new state | Confirmation from relevant gates | Simply changing a version number in the database is enough |
 
-Cần xác định phạm vi của từng receipt. Ví dụ, một verifier áp dụng recovery generation mới không chứng minh refresh token đã bị thu hồi nếu refresh token dùng cơ chế khác.
+The scope of each receipt must be identified. For example, a verifier enforcing a new recovery generation does not prove refresh tokens were revoked if refresh tokens use a different mechanism.
 
-Phê duyệt account recovery trong backup cần được kiểm tra theo chính sách hiện hành, quyền hiện hành, thời hạn và trạng thái case. Audit phải phân biệt “giữ lại bản ghi phê duyệt để điều tra” với “cho phép tiếp tục thực thi phê duyệt”.
+Account recovery approvals in the backup must be checked against current policy, current permissions, expiration, and case status. Audits must distinguish "retaining approval records for investigation" from "authorizing continued execution of approvals."
 
-Audit cũng cần ghi các quyết định không mở dịch vụ: chưa đủ bằng chứng, chỉ cho đọc lịch sử, mở một nhóm tenant hoặc giữ tác vụ phát token ở trạng thái chặn. Đây là trạng thái hợp lệ của quá trình phục hồi, không nên bị ép thành thành công hoặc thất bại chung chung.
+Audits must also record decisions not to open service: insufficient evidence, read-only historical lookup, opening a subset of tenants, or keeping token-issuing tasks blocked. These are valid recovery states and should not be forced into generic success or failure.
 
-## 11. Khoảng trống lịch sử phải được ghi nhận là khoảng trống
+## 11. History gaps must be recorded as gaps
 
-Giả sử database được restore về checkpoint C1, còn audit độc lập chỉ chắc chắn đến C2. Nếu không biết các sự kiện sau C2 đã được ghi bền vững hay chưa, không thể kết luận “không có thay đổi thu hồi nào sau C2”.
+Suppose the database is restored to checkpoint C1, while the independent audit is only certain up to C2. If it is unknown whether events after C2 were durably recorded, it cannot be concluded that "no revocation changes occurred after C2."
 
-Cần phân biệt:
+Distinguish:
 
-- **Không thấy sự kiện:** truy vấn hiện tại không trả kết quả.
-- **Đã chứng minh không thiếu sự kiện trong một phạm vi:** có checkpoint, sequence và độ bền phù hợp để xác nhận phạm vi đó đầy đủ.
+- **No events seen:** the current query returned no results.
+- **Proven no missing events in a range:** appropriate checkpoints, sequences, and durability confirm that range is complete.
 
-RPO của audit và độ trễ xuất log phải được xét cùng RPO của dữ liệu chính. Nếu cả hai mất cùng một khoảng quyết định nhạy cảm, việc đối soát từ audit có thể không đủ. Khi đó cần vô hiệu hóa khả năng cũ hoặc hạn chế hoạt động theo chính sách thay vì suy đoán.
+Audit RPO and log export latency must be evaluated alongside primary data RPO. If both lost the same window of sensitive decisions, reconciling from audits may be insufficient. In that case, invalidate old capabilities or restrict operations per policy instead of guessing.
 
-Báo cáo nên ghi rõ thời gian hoặc sequence bị thiếu, nguồn đã đối chiếu, mức chắc chắn và hành động bù trừ. Có thể cần yêu cầu xác minh account recovery mới thay vì tiếp tục các case nằm trong vùng không xác định.
+Reports should explicitly record missing time windows or sequences, consulted sources, confidence level, and compensating actions. Requiring new account recovery verifications may be needed rather than continuing cases falling in an undetermined zone.
 
-Không tạo event có timestamp cũ để lấp lịch sử như thể nó đã được quan sát lúc đó. Nếu có bằng chứng bổ sung về một hành động trước đây, ghi một sự kiện reconciliation ở thời điểm hiện tại, tham chiếu hành động cũ và nêu nguồn bằng chứng.
+Never fabricate backdated events to patch history as if observed at that time. If supplemental evidence of a past action is found, write a reconciliation event at the current time, referencing the past action and citing the evidence source.
 
-## 12. Cảnh báo và phát hiện hành vi bất thường
+## 12. Alerting and detecting anomalous behavior
 
-Audit có ích nhất khi các tín hiệu cần thiết được đưa tới người chịu trách nhiệm, thay vì chỉ lưu để tìm sau sự cố.
+Audits are most useful when key signals reach accountable parties, rather than merely being stored for post-incident lookup.
 
-Các tín hiệu có thể gồm:
+Signals may include:
 
-- Đọc hoặc giải mã nhiều bản backup ngoài mẫu công việc thông thường.
-- Restore vào môi trường hoặc tenant không khớp phê duyệt.
-- Một người vừa đề xuất vừa duyệt bằng tài khoản khác của cùng chủ thể.
-- Đổi retention, quyền xóa hoặc chính sách bảo vệ ngay trước sự cố.
-- Nhiều lần cố mở traffic trước khi có receipt cổng an ninh.
-- Độ trễ audit tăng, nguồn ngừng phát hoặc sequence bị thiếu.
-- Sử dụng quyền khẩn cấp nhưng không có bằng chứng đóng nhiệm vụ.
+- Reading or decrypting multiple backups outside normal job patterns.
+- Restoring into an environment or tenant that does not match approval.
+- One person both proposing and approving using another account of the same principal.
+- Changing retention, deletion permissions, or protection policies right before an incident.
+- Repeated attempts to open traffic before security gate receipts exist.
+- Increasing audit lag, stopped sources, or missing sequences.
+- Using emergency access without task-closure evidence.
 
-Mỗi cảnh báo cần có run, actor và đối tượng đủ để điều tra, nhưng không đính kèm bí mật. Một URL dashboard không nên chứa token truy cập kho backup hoặc toàn bộ tham số nhạy cảm.
+Each alert needs run, actor, and target details sufficient for investigation, without attaching secrets. A dashboard URL should not contain backup store access tokens or full sensitive parameters.
 
-Cần quản lý tải của chính audit. Ghi nhận mọi lần bị từ chối mà không kiểm soát có thể bị lợi dụng gây đầy kho hoặc cản trở dịch vụ. Có thể áp dụng rate limit và tổng hợp có cấu trúc cho luồng phù hợp, nhưng phải giữ bằng chứng cần thiết và không lấy mẫu mất các quyết định bảo mật quan trọng.
+Manage the load of auditing itself. Uncontrolled logging of every denied attempt can be abused to fill storage or degrade service. Rate limiting and structured aggregation can be applied to appropriate flows, while preserving essential evidence and avoiding sampling away critical security decisions.
 
-Một cặp actor thường xuyên làm việc cùng nhau chưa tự chứng minh thông đồng. Cảnh báo là tín hiệu điều tra; kết luận cần đối chiếu thẩm quyền, bối cảnh, bằng chứng và hành vi thực tế.
+A pair of actors frequently working together does not automatically prove collusion. Alerts are investigation signals; conclusions require checking authority, context, evidence, and actual behavior.
 
-## 13. Quy trình audit một restore run
+## 13. Auditing workflow for a restore run
 
-Một quy trình có thể tổ chức theo ba thời điểm:
+A workflow can be organized across three phases:
 
 ```mermaid
 flowchart TD
-    A[Trước restore: xác nhận phạm vi và thẩm quyền] --> B[Trong restore: theo dõi trạng thái và bằng chứng]
-    B --> C[Đối soát token, thu hồi, audit và tác vụ]
-    C --> D{Đủ điều kiện mở hoạt động?}
-    D -->|Chưa đủ| E[Giữ cô lập và ghi điều kiện còn thiếu]
+    A[Before restore: confirm scope and authority] --> B[During restore: track state and evidence]
+    B --> C[Reconcile tokens, revocations, audits, and tasks]
+    C --> D{Ready to open operations?}
+    D -->|Not yet| E[Keep isolated and record missing conditions]
     E --> C
-    D -->|Đủ| F[Ghi quyết định mở theo phạm vi]
-    F --> G[Sau restore: đối chiếu tác động và đóng quyền tạm]
+    D -->|Ready| F[Record scoped opening decision]
+    F --> G[After restore: reconcile impact and close temp access]
 ```
 
-Trước restore, người đánh giá xác nhận backup và đích, thẩm quyền của actor, phạm vi phê duyệt, plan version và nguồn bằng chứng dự kiến. Cần biết nguồn nào vẫn đáng tin nếu dữ liệu chính bị rollback.
+Before restore, reviewers confirm the backup and destination, actor authority, approval scope, plan version, and expected evidence sources. Identify which sources remain trustworthy if primary data is rolled back.
 
-Trong restore, đối chiếu chuỗi trạng thái với receipt thực tế. Phân biệt `DATA_LOADED`, `SECURITY_GATE_PASSED` và `TRAFFIC_OPENED`; không dùng một trạng thái duy nhất cho cả ba.
+During restore, reconcile the state chain against actual receipts. Distinguish `DATA_LOADED`, `SECURITY_GATE_PASSED`, and `TRAFFIC_OPENED`; never use a single status for all three.
 
-Sau restore, xác nhận việc mở hoạt động đúng phạm vi, các công việc giữ lại không bị phát mù quáng và các quyền tạm đã được xử lý. Nếu một bước vẫn cần reconciliation, báo cáo cần giữ trạng thái mở và người chịu trách nhiệm rõ ràng.
+After restore, confirm operations opened within the right scope, held jobs were not replayed blindly, and temporary privileges were handled. If a step still needs reconciliation, the report must remain open with a clear accountable owner.
 
-Các phát hiện nên ghi đối tượng, bằng chứng, tác động và hành động xử lý. Ví dụ, “chưa có receipt từ refresh service nên giữ chặn cấp phiên mới” hữu ích hơn “có rủi ro token”. Không đánh dấu run đã hoàn tất chỉ vì báo cáo được tạo thành file.
+Findings should record object, evidence, impact, and remediation action. For example, "missing receipt from refresh service, keeping new session issuance blocked" is more useful than "token risk exists." Do not mark a run complete just because a report file was generated.
 
-## 14. Ví dụ xuyên suốt: bản sao hợp lệ nhưng lịch sử chưa đủ
+## 14. End-to-end example: valid copy but incomplete history
 
-Một đội vận hành chọn backup B để phục hồi dịch vụ recovery. Manifest và checksum được kiểm chứng, khóa giải mã có thể truy cập và dữ liệu nạp thành công. Audit ghi rõ đây mới là `RESTORE_DATA_LOADED`.
+An operations team selects backup B to restore the recovery service. Manifest and checksums verify, decryption keys are accessible, and data loads cleanly. The audit explicitly records this as only `RESTORE_DATA_LOADED`.
 
-Trong bước đối soát, nguồn audit độc lập xác nhận một số case đã bị thu hồi sau checkpoint của B, nhưng còn một khoảng chưa có bằng chứng đầy đủ. Đội không kết luận các case trong khoảng đó vẫn được phép tiếp tục. Họ áp dụng chính sách hủy capability recovery thế hệ cũ và giữ những case cần xác minh lại.
+During reconciliation, the independent audit source confirms several cases were revoked after B's checkpoint, while one window lacks complete evidence. The team does not conclude cases in that window may continue. They apply policy canceling old-generation recovery capabilities and hold cases requiring re-verification.
 
-Nguồn điều khiển độc lập cấp generation mới. Các verifier liên quan xác nhận đã áp dụng. Outbox cũ được kiểm tra để không gửi lại link reset. Refresh service được đối soát riêng vì không dùng cùng cơ chế generation với token recovery.
+The independent control source issues a new generation. Relevant verifiers confirm enforcement. The old outbox is inspected so reset links are not resent. The refresh service is reconciled separately because it does not share the same generation mechanism as recovery tokens.
 
-Báo cáo đối soát giữ các tham chiếu receipt và ghi rõ khoảng lịch sử còn thiếu cùng hành động bù trừ. Chỉ sau khi các điều kiện mở dịch vụ đạt, chủ thể đủ quyền mới cho phép mở traffic. Audit ghi sự kiện đó cho đúng run và plan version.
+The reconciliation report retains receipt references and explicitly documents the missing history window and compensating actions. Only after service-opening conditions are met does an authorized principal approve opening traffic. The audit records that event for the exact run and plan version.
 
-Nếu sau đó phát hiện worker thông báo vẫn giữ công việc cũ, hệ thống mở phát hiện mới và xử lý tác động; không sửa báo cáo trước như thể bước đó chưa từng có vấn đề. Lịch sử phải phản ánh điều đã biết ở từng thời điểm.
+If notification workers are later discovered still holding old jobs, the system opens a new finding and handles the impact; never edit the earlier report as if that step never had an issue. History must reflect what was known at each point in time.
 
-Ví dụ cho thấy backup có tính toàn vẹn không đồng nghĩa toàn bộ trạng thái bảo mật trong đó còn hiệu lực. Audit tốt làm rõ sự khác biệt này và liên kết quyết định mở hoạt động với bằng chứng thực tế.
+This example shows that an intact backup does not mean all security state inside it remains valid. Good auditing clarifies this distinction and binds operational release decisions to actual evidence.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-| Lỗi | Hậu quả | Cách thiết kế phù hợp |
+| Mistake | Consequence | Appropriate design approach |
 | --- | --- | --- |
-| Chỉ ghi `restore success` | Không phân biệt nạp dữ liệu với mở dịch vụ an toàn | Ghi trạng thái và bằng chứng theo từng cổng |
-| Chỉ có actor là service account | Không xác định người khởi xướng và phê duyệt | Giữ initiator, approver, executor và ngữ cảnh ủy quyền |
-| Audit nằm cùng miền rollback duy nhất | Mất các sự kiện cần để đối soát | Có nguồn bền vững và checkpoint ngoài miền lỗi phù hợp |
-| Checksum nằm cạnh file được coi là bằng chứng nguồn gốc | Người có quyền sửa có thể thay cả hai | Bảo vệ manifest và cơ chế kiểm chứng độc lập |
-| Ghi request hoặc exception nguyên vẹn | Lộ token, khóa hoặc dữ liệu cá nhân | Dùng schema có giới hạn, reason code và tham chiếu |
-| Không thấy event thì coi như không có hành động | Bỏ qua khoảng trống lịch sử | Đánh giá tính đầy đủ và ghi mức không chắc chắn |
-| Dùng outbox là bằng chứng audit độc lập đã nhận | Đánh giá sai độ bền của lịch sử | Phân biệt local commit với receipt từ nguồn nhận |
-| Phê duyệt không khóa phạm vi | Đổi backup hoặc môi trường mà vẫn dùng chữ ký cũ | Ràng buộc backup, target, scope và plan version |
-| Tự sửa lịch sử để lấp dữ liệu thiếu | Mất độ tin cậy của audit | Ghi reconciliation mới với nguồn bằng chứng rõ ràng |
+| Logging only `restore success` | Fails to distinguish loading data from safely opening service | Record state and evidence per gate |
+| Actor recorded only as service account | Cannot identify initiator and approver | Preserve initiator, approver, executor, and delegation context |
+| Audit stored in the same single rollback domain | Loses events needed for reconciliation | Maintain durable sources and checkpoints outside the failure domain |
+| Checksum next to file treated as provenance proof | Someone with edit access can alter both | Protect manifests and independent verification mechanisms |
+| Logging raw requests or exceptions | Exposes tokens, keys, or personal data | Use bounded schemas, reason codes, and references |
+| Seeing no events treated as no actions occurred | Overlooks history gaps | Assess completeness and record uncertainty |
+| Treating outbox as proof independent audit received it | Misjudges durability of history | Distinguish local commits from receiver receipts |
+| Approvals not locked to scope | Changing backup or environment while reusing old signatures | Bind backup, target, scope, and plan version |
+| Editing history to patch missing data | Destroys audit trustworthiness | Write new reconciliation entries with clear evidence sources |
 
-Backup recovery audit cần kết nối thẩm quyền, bản sao, quá trình thực thi và trạng thái bảo mật hiện hành thành một chuỗi giải thích được. Một báo cáo có giá trị phải chỉ ra điều đã được chứng minh, phạm vi bằng chứng còn thiếu và các cổng thực thi bảo đảm dữ liệu quá khứ không tự trở thành quyền recovery mới.
+Backup recovery audit must connect authority, backup copy, execution process, and current security state into an explainable chain. A valuable report must identify what was proven, where evidence is missing, and the enforcement gates ensuring past data never turns itself into new recovery privileges.

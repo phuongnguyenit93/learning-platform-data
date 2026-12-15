@@ -1,985 +1,985 @@
-# Dùng dữ liệu thật trong môi trường kiểm thử
+# Using Real Data in Test Environments
 
-> **Chương:** Sử dụng dữ liệu nội bộ  
-> **Mô-đun:** SECURITY_DATA_PROTECTION_PRIVACY  
-> **Trọng tâm:** Nhận diện rủi ro khi đưa dữ liệu cá nhân của người dùng, khách hàng, nhân viên hoặc đối tác từ môi trường vận hành thật (production) vào môi trường phát triển, kiểm thử, staging, demo hay công cụ thử nghiệm; lựa chọn dữ liệu tổng hợp/giả lập, dữ liệu đã được ẩn danh thực chất hoặc phương án ít xâm lấn hơn; chỉ cân nhắc ngoại lệ dùng dữ liệu thật khi có nhu cầu chứng minh được, điều kiện xử lý phù hợp, kiểm soát và phê duyệt trước, cùng kế hoạch xóa và bằng chứng hậu kiểm.
+> **Chapter:** Internal Data Use  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY  
+> **Focus:** Identifying risks when bringing personal data of users, customers, employees, or partners from live operations (production) into development, testing, staging, demo, or experimental environments; choosing synthetic/fake data, genuinely anonymized data, or less intrusive options; considering real-data exceptions only with a demonstrable need, appropriate processing conditions, upfront controls and approvals, plus deletion plans and post-verification evidence.
 
-Một đội phát triển cần tái hiện lỗi hiển thị hóa đơn. Kỹ sư xuất một bản sao toàn bộ cơ sở dữ liệu production, đưa vào staging để “có dữ liệu giống thật”, sau đó chia link môi trường cho nhóm QA và nhà thầu. Staging dùng chung tài khoản quản trị, ghi log mọi request, kết nối đến dịch vụ email thật và không có chính sách xóa dữ liệu sau kiểm thử. Lỗi hiển thị được sửa trong một ngày, nhưng bản sao chứa địa chỉ, số điện thoại, lịch sử giao dịch và ghi chú hỗ trợ vẫn tồn tại nhiều tháng.
+A development team needs to reproduce an invoice rendering bug. An engineer exports a full copy of the production database and puts it into staging to “have realistic data,” then shares the environment link with QA and contractors. Staging uses a shared admin account, logs every request, connects to the live email service, and has no post-test deletion policy. The rendering bug is fixed in one day, yet the copy containing addresses, phone numbers, transaction history, and support notes persists for months.
 
-Ở góc nhìn kỹ thuật, kiểm thử đã thành công. Ở góc nhìn quyền riêng tư, tổ chức vừa tạo thêm **một nơi lưu dữ liệu cá nhân**, **một nhóm người có thể truy cập**, **những luồng chia sẻ mới** và **một vòng đời dữ liệu không rõ khi nào kết thúc**. Không có kẻ tấn công nào là điều kiện bắt buộc để phát sinh rủi ro: chính quy trình dùng dữ liệu thật cho kiểm thử đã làm tăng mức tiếp xúc của cá nhân.
+From a technical viewpoint, testing succeeded. From a privacy viewpoint, the organization just created **another personal data storage location**, **another group of people with access**, **new sharing flows**, and **a data lifecycle with no clear end**. An attacker is not required for risk to arise: the very workflow of using real data for testing increased individual exposure.
 
-Vì vậy, câu hỏi đúng không chỉ là “Dữ liệu production có giúp tái hiện lỗi nhanh hơn không?”, mà là:
+Therefore, the right question is not just “Does production data help reproduce bugs faster?” but:
 
-> **“Kiểm thử này có thể đạt mục tiêu bằng dữ liệu không phải dữ liệu cá nhân thật hay không? Nếu không, cần một phần dữ liệu thật nào, ai được phép dùng, dưới điều kiện nào, trong bao lâu và làm sao chứng minh đã kiểm soát cũng như xóa đúng?”**
+> **“Can this test achieve its goal using non-real personal data? If not, which exact subset of real data is needed, who may use it, under what conditions, for how long, and how do we prove both proper control and proper deletion?”**
 
-Trong mô-đun **SECURITY_DATA_PROTECTION_PRIVACY**, quyết định này liên quan trực tiếp đến **mục đích xử lý, tối thiểu hóa dữ liệu, minh bạch, quyền của chủ thể dữ liệu, Privacy by Design, quản lý bên nhận, lưu giữ và xóa, cùng đánh giá tác động quyền riêng tư (PIA/DPIA)**.
+Within **SECURITY_DATA_PROTECTION_PRIVACY**, this decision directly connects to **processing purpose, data minimization, transparency, data subject rights, Privacy by Design, recipient governance, retention and deletion, and privacy impact assessment (PIA/DPIA)**.
 
-> **Giới hạn pháp lý:** Bài trình bày nguyên tắc và quy trình thực hành, không giả định rằng mọi dữ liệu production đều bị pháp luật cấm đưa vào mọi môi trường kiểm thử, cũng không coi việc “phục vụ QA” là cơ sở pháp lý tự động. Việc dùng dữ liệu cá nhân thật phải được xem theo **mục đích, vai trò tổ chức, cơ sở/điều kiện xử lý, thông tin đã cung cấp, loại dữ liệu, nhà cung cấp và luật thực sự áp dụng**. GDPR có thể được nhắc như ví dụ khung pháp lý, nhưng **không mặc định GDPR áp dụng cho mọi hoạt động tại Việt Nam**. Các tiêu chí/điểm rủi ro trong bài là minh họa quản trị, không phải ngưỡng pháp lý.
+> **Legal boundary:** This lesson presents practical principles and workflows; it neither assumes every piece of production data is legally prohibited from all test environments nor treats “for QA” as an automatic legal basis. Using real personal data must be examined against **purpose, organizational role, processing basis/conditions, information provided, data categories, vendors, and actually applicable law**. GDPR may be referenced as a legal framework example, yet **GDPR does not apply by default to all activities in Vietnam**. Risk criteria/scores in this lesson are governance illustrations, not legal thresholds.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao dữ liệu cá nhân thật trong dev/test/staging/demo có thể tạo rủi ro mới dù production được bảo vệ tốt.
-2. Phân biệt **dữ liệu giả lập, dữ liệu tổng hợp, dữ liệu ẩn danh thực chất, dữ liệu bút danh, dữ liệu được che/mã hóa** và dữ liệu cá nhân thật còn nhận diện được.
-3. Áp dụng thứ tự ưu tiên **không dùng dữ liệu thật → giảm/biến đổi dữ liệu → kiểm thử giới hạn có kiểm soát → chỉ dùng dữ liệu thật khi thật sự được phép và cần thiết**.
-4. Xác định lý do kỹ thuật cụ thể cần dữ liệu thực, thay vì dùng nhãn chung “dữ liệu giả không giống production”.
-5. Đánh giá mục đích, cơ sở/điều kiện xử lý, tính tương xứng, thông báo, thời hạn lưu và quyền chủ thể trước khi sao chép.
-6. Thiết kế ranh giới giữa production và non-production: danh tính, phân quyền, mạng, khóa, logging, egress, vendor và tệp tạm.
-7. Lập kế hoạch lấy mẫu tối thiểu, tạo dữ liệu thử tương đương về cấu trúc nhưng không giữ thông tin nhận diện không cần thiết.
-8. Bảo vệ môi trường CI/CD, hệ thống build, snapshot, backup, issue tracker và công cụ AI có thể vô tình chứa dữ liệu thật.
-9. Thực hiện vòng đời **đề nghị – đánh giá – phê duyệt – chuẩn bị – kiểm thử – kiểm chứng – xóa – đối soát**, với bằng chứng đủ để giải trình.
-10. Ứng phó khi phát hiện dữ liệu production bị sao chép trái quy trình hoặc đã đi ra bên thứ ba.
+1. Explain why real personal data in dev/test/staging/demo creates new risks even when production is well protected.
+2. Distinguish **fake/mock data, synthetic data, genuinely anonymized data, pseudonymous data, masked/encrypted data**, and identifiable real personal data.
+3. Apply the priority order **no real data → reduced/transformed data → controlled limited testing → real data only when genuinely permitted and necessary**.
+4. Identify specific technical reasons needing real data, rather than relying on the vague excuse “fake data isn't like production.”
+5. Evaluate purpose, processing basis/conditions, proportionality, notices, retention, and subject rights before copying.
+6. Design boundaries between production and non-production: identities, permissions, networks, keys, logging, egress, vendors, and temporary files.
+7. Plan minimal sampling, generating test data that is structurally equivalent without retaining unnecessary identifying details.
+8. Protect CI/CD environments, build systems, snapshots, backups, issue trackers, and AI tools that could accidentally hold real data.
+9. Execute the lifecycle **request – evaluate – approve – prepare – test – verify – delete – reconcile**, with accountable evidence.
+10. Respond when production data is discovered copied outside workflow or transmitted to third parties.
 
-## 2. Khái niệm và ranh giới môi trường
+## 2. Concepts and Environment Boundaries
 
-### 2.1. Production và môi trường không phải production
+### 2.1. Production and Non-Production Environments
 
-**Production (môi trường vận hành thật)** là nơi cung cấp dịch vụ cho người dùng và thực hiện những hoạt động xử lý dữ liệu thật của tổ chức. **Non-production** có thể gồm:
+**Production (live operational environment)** is where services are delivered to users and the organization's real data processing activities occur. **Non-production** can include:
 
-| Môi trường | Mục đích thường gặp | Rủi ro privacy dễ bị xem nhẹ |
+| Environment | Common purpose | Privacy risks easily overlooked |
 | --- | --- | --- |
-| **Local development** | Kỹ sư chạy và sửa ứng dụng trên máy phát triển | Tệp dump tồn trên ổ cá nhân, đồng bộ đám mây hoặc bị đọc bởi công cụ khác |
-| **Development server** | Tích hợp tính năng đang phát triển | Quyền truy cập rộng, tài khoản chung, secret mặc định |
-| **QA/Test** | Kiểm thử chức năng, hồi quy và tự động | Screenshot, video test, log thất bại, dữ liệu tồn qua nhiều vòng |
-| **Staging/Pre-production** | Kiểm tra phiên bản gần production | Dễ nhầm rằng “staging giống production” nghĩa là cần dữ liệu production |
-| **UAT** | Người dùng nghiệp vụ kiểm tra tính phù hợp | Nhiều người không thuộc đội kỹ thuật truy cập dữ liệu thật |
-| **Demo/Sandbox** | Thuyết trình, huấn luyện, thử tích hợp | Môi trường có thể mở ngoài tổ chức hoặc cho nhà cung cấp xem |
-| **CI/CD runner** | Build, test và triển khai tự động | Artifact, log, cache và runner bên ngoài lưu payload |
-| **Incident reproduction** | Tái hiện lỗi/sự cố khó gặp | Áp lực thời gian khiến bản ghi thật bị chuyển ngoài quy trình |
+| **Local development** | Engineers run and fix apps on dev machines | Dump files left on personal drives, cloud-synced, or read by other tools |
+| **Development server** | Integrate in-progress features | Broad access, shared accounts, default secrets |
+| **QA/Test** | Functional, regression, and automated testing | Screenshots, test videos, failure logs, data lingering across cycles |
+| **Staging/Pre-production** | Verify near-production releases | Easy to confuse “staging resembles prod” with needing prod data |
+| **UAT** | Business users verify fitness | Many non-technical staff accessing real data |
+| **Demo/Sandbox** | Presentations, training, integration trials | Environments may open externally or to vendors |
+| **CI/CD runner** | Automated builds, tests, and deployments | Artifacts, logs, caches, and external runners storing payloads |
+| **Incident reproduction** | Reproduce hard-to-hit bugs/incidents | Time pressure pushes real records outside workflow |
 
-Tên môi trường không phải bảo đảm an toàn. Một staging được bảo vệ tốt vẫn cần xác định **mục đích và quyền dùng dữ liệu thật**; một máy local có ổ đĩa mã hóa vẫn có thể là điểm sai mục đích hoặc sao chép không được kiểm soát.
+Environment names do not guarantee safety. A well-secured staging environment still needs defined **purpose and permissions for real data**; an encrypted local disk can still be an out-of-purpose or uncontrolled copy point.
 
-### 2.2. “Dữ liệu thật” là gì?
+### 2.2. What Is “Real Data”?
 
-Trong bài này, **dữ liệu thật** là dữ liệu lấy từ hoạt động của người dùng hoặc từ nguồn vận hành thực, có thể liên quan đến một cá nhân xác định hoặc có thể nhận diện, kể cả sau khi một số trường đã được thay đổi nhưng người đó vẫn có thể được nhận diện hoặc liên kết.
+In this lesson, **real data** means data taken from user activity or real operational sources that relates to an identified or identifiable individual, including after some fields are altered if that person can still be identified or linked.
 
-Ví dụ:
+Examples:
 
-- Tên, email, điện thoại, địa chỉ, mã khách hàng.
-- Hồ sơ giao dịch, lịch học, lịch sử hỗ trợ hoặc nội dung chat.
-- IP, cookie ID, device ID, sự kiện hành vi và vị trí.
-- Bản ghi sức khỏe, tài chính, thông tin nhân sự hoặc dữ liệu về trẻ em.
-- Mã bút danh có bảng ánh xạ về danh tính.
-- Đặc trưng hành vi hoặc chuỗi sự kiện đủ đặc biệt để liên kết với một người.
+- Name, email, phone number, address, customer ID.
+- Transaction records, learning history, support history, or chat contents.
+- IP, cookie ID, device ID, behavioral events, and location.
+- Health records, financial data, HR info, or children's data.
+- Pseudonymous codes with a mapping table back to identities.
+- Behavioral features or event sequences distinctive enough to link to a person.
 
-**Không chỉ dữ liệu có cột “name” mới là dữ liệu cá nhân.** Một bản ghi giao dịch hoặc hành trình hiếm gặp có thể nhận diện lại khi kết hợp thông tin khác.
+**Not only data with a “name” column is personal data.** A transaction record or rare journey can re-identify someone when combined with other information.
 
-### 2.3. Không phải mọi dữ liệu từ production đều chứa dữ liệu cá nhân
+### 2.3. Not All Data from Production Contains Personal Data
 
-Số liệu kỹ thuật không liên kết cá nhân, cấu hình công khai, dữ liệu tổng hợp đạt mức ẩn danh phù hợp hoặc dữ liệu giả có thể không thuộc cùng mức bảo vệ dữ liệu cá nhân. Tuy nhiên cần **xác minh đặc tính thật**, không tự kết luận chỉ vì đã xóa tên hoặc đổi email.
+Unlinked technical metrics, public configurations, aggregated data meeting appropriate anonymity standards, or fake data may not require the same personal-data protection level. However, **actual properties must be verified**, rather than assuming safety merely from deleting names or changing emails.
 
-### 2.4. Các thành phần ngầm của non-production
+### 2.4. Hidden Components of Non-Production
 
-Môi trường kiểm thử không chỉ có một database. Dữ liệu có thể hiện diện tại:
+A test environment is not just one database. Data can reside in:
 
-- Snapshot, backup và object storage.
-- Container volume, disk image và máy ảo.
-- Bản ghi ở hệ thống queue, event bus hoặc cache.
-- Search index, data warehouse và notebook phân tích.
-- Trình theo dõi lỗi, APM, monitoring và crash report.
-- Screenshot, video, trace của công cụ tự động hóa.
-- Tệp CSV/JSON/SQL và thư mục Downloads của nhân viên.
-- Gói artifact CI, log build và cache runner.
-- Git history, pull request, comment, wiki hoặc chat nội bộ.
-- Nhà cung cấp kiểm thử, dịch vụ SaaS hoặc công cụ AI.
+- Snapshots, backups, and object storage.
+- Container volumes, disk images, and virtual machines.
+- Records in queues, event buses, or caches.
+- Search indexes, data warehouses, and analytical notebooks.
+- Error trackers, APM, monitoring, and crash reports.
+- Screenshots, videos, and traces from automation tools.
+- CSV/JSON/SQL files and employees' Downloads folders.
+- CI artifact bundles, build logs, and runner caches.
+- Git history, pull requests, comments, wikis, or internal chats.
+- Testing vendors, SaaS services, or AI tools.
 
-Vì vậy, xóa database staging nhưng để dump trong CI artifact **chưa phải kết thúc vòng đời của tập dữ liệu thật**.
+Thus, deleting the staging database while leaving dumps in CI artifacts **is not the end of a real dataset's lifecycle**.
 
-## 3. Vì sao không nên dùng dữ liệu thật làm mặc định?
+## 3. Why Should Real Data Not Be the Default?
 
-### 3.1. Mở rộng số nơi có dữ liệu
+### 3.1. Expanding the Number of Data Locations
 
-Một hồ sơ cá nhân vốn chỉ cần được truy cập ở vài hệ thống production có thể xuất hiện thêm trên máy kỹ sư, kho thử, dashboard QA và hệ thống vendor. **Mỗi nơi mới** có thể tăng khả năng truy cập trái phép, sai mục đích, sai retention và khó đáp ứng yêu cầu quyền.
+A personal profile originally needing access in only a few production systems can end up on engineers' laptops, test stores, QA dashboards, and vendor systems. **Every new location** increases risks of unauthorized access, out-of-purpose use, retention violations, and difficulty fulfilling rights requests.
 
-### 3.2. Môi trường thử thường được thay đổi liên tục
+### 3.2. Test Environments Change Constantly
 
-Trong kiểm thử, các nhóm có thể:
+During testing, teams may:
 
-- Tắt một số cơ chế tối ưu hoặc thay đổi cấu hình.
-- Tạo tài khoản kỹ thuật và dữ liệu không nhất quán.
-- Debug chi tiết hơn, ghi thêm log.
-- Reset/restore dữ liệu nhiều lần.
-- Cấp quyền tạm cho nhà thầu.
-- Chạy script thử nghiệm chưa được kiểm tra như production.
-- Cố tình tạo lỗi, tải dữ liệu hàng loạt hoặc giả lập lưu lượng bất thường.
+- Disable optimizations or change configurations.
+- Create technical accounts and inconsistent data.
+- Enable verbose debugging and extra logging.
+- Reset/restore data repeatedly.
+- Grant temporary access to contractors.
+- Run experimental scripts less vetted than production code.
+- Intentionally trigger errors, bulk-load data, or simulate abnormal traffic.
 
-Những hành vi này có thể hợp lý đối với **dữ liệu giả**, nhưng tạo rủi ro đáng kể khi dữ liệu thật được đưa vào cùng môi trường.
+These actions are reasonable on **fake data**, yet create significant risks when real data enters the same environment.
 
-### 3.3. Dữ liệu có thể được dùng ngoài mục đích ban đầu
+### 3.3. Data May Be Used Beyond Its Original Purpose
 
-Người dùng cung cấp địa chỉ để nhận hàng; mục đích đó khác việc một nhà thầu phần mềm dùng địa chỉ trên dashboard demo. Việc sao chép từ production sang staging là **một hoạt động xử lý bổ sung**, cần đánh giá mục đích và điều kiện thực tế.
+A user provides an address for shipping; that purpose differs from a software contractor displaying that address on a demo dashboard. Copying from production to staging is **an additional processing activity**, requiring assessment of purpose and actual conditions.
 
-### 3.4. Dữ liệu thật làm tăng nguy cơ gửi nhầm tác vụ
+### 3.4. Real Data Increases Risk of Accidental Live Actions
 
-Staging có thể vẫn kết nối:
+Staging may still connect to:
 
-- Email/SMS gateway thật.
-- Payment provider ở chế độ live.
-- Webhook CRM hoặc giao hàng.
-- Nền tảng thông báo đẩy.
-- Dịch vụ xác minh danh tính.
-- SDK analytics/advertising.
+- Live email/SMS gateways.
+- Payment providers in live mode.
+- CRM or shipping webhooks.
+- Push notification platforms.
+- Identity verification services.
+- Analytics/advertising SDKs.
 
-Một test chạy sai cấu hình có thể gửi email hóa đơn thật, trừ tiền, nhắn SMS hoặc cập nhật hồ sơ người dùng. **Không chỉ rò rỉ dữ liệu, mà cả việc ghi thay đổi thật ngoài kỳ vọng** cũng là nguy cơ.
+A misconfigured test run can send real invoice emails, charge money, send SMS messages, or update user profiles. **Not only data leakage, but unexpected real writes** are also a hazard.
 
-### 3.5. Khó xóa và giải thích vòng đời
+### 3.5. Hard to Delete and Account for Lifecycle
 
-Sau nhiều tháng, không ai nhớ bản dump đến từ ngày nào, ai đã tải, nó có ở những snapshot nào hoặc vendor đã sao chép tiếp chưa. Khi cá nhân yêu cầu xóa hoặc một sự cố được phát hiện, tổ chức có thể không còn bản đồ bản sao để xử lý.
+Months later, nobody remembers what date a dump came from, who downloaded it, which snapshots hold it, or whether a vendor copied it further. When an individual requests erasure or an incident occurs, the organization may no longer have a copy map to act upon.
 
-### 3.6. Kết quả test không nhất thiết tốt hơn
+### 3.6. Test Results Are Not Necessarily Better
 
-Dữ liệu production thường có chất lượng không đồng đều, nhiều trường thiếu hoặc chứa các đặc thù lịch sử. Nếu sao chép không có mục tiêu, nhóm QA có thể vẫn bỏ sót edge case trong khi phải bảo vệ một tập dữ liệu rất lớn. **Đặc tính cần kiểm thử** quan trọng hơn **dữ liệu thật nhiều đến đâu**.
+Production data often has uneven quality, missing fields, or historical quirks. Copying indiscriminately can leave QA missing edge cases while forcing them to guard a massive dataset. **The properties needing testing** matter more than **how much real data is present**.
 
-## 4. Nguyên tắc lựa chọn dữ liệu thử theo mức xâm lấn
+## 4. Principle for Selecting Test Data by Intrusiveness
 
-Một thứ tự thực hành hữu ích:
+A practical priority order:
 
-1. **Dữ liệu giả hoặc fixture do nhóm tạo:** Không liên quan người thật; dễ lặp lại, dễ sinh lỗi biên.
-2. **Dữ liệu tổng hợp (synthetic) đủ chất lượng:** Được tạo để mô phỏng đặc tính cấu trúc/phân bố, với kiểm soát nguy cơ tái tạo bản ghi thật.
-3. **Dữ liệu đã ẩn danh thực chất:** Chỉ dùng khi đã đánh giá phù hợp về khả năng nhận diện lại và bối cảnh; không mặc định sau một thao tác che trường đã ẩn danh.
-4. **Dữ liệu bút danh/biến đổi từ dữ liệu thật:** Vẫn có thể là dữ liệu cá nhân; cần xem cơ sở và kiểm soát tương ứng.
-5. **Một tập con dữ liệu thật giới hạn:** Chỉ cân nhắc khi mục tiêu cụ thể không thể đáp ứng hợp lý bằng phương án ít xâm lấn và hoạt động được phép theo luật/quy chế, có phê duyệt và bảo vệ đầy đủ.
+1. **Fake data or team-authored fixtures:** Unrelated to real people; repeatable, easy to construct boundary errors.
+2. **High-quality synthetic data:** Generated to simulate structural/distributional properties, with controls against recreating real records.
+3. **Genuinely anonymized data:** Used only after appropriate assessment of re-identification potential and context; never assume field masking achieved anonymity.
+4. **Pseudonymous/transformed production data:** May still be personal data; check basis and corresponding controls.
+5. **A limited real-data subset:** Considered only when a specific goal cannot be reasonably met by less intrusive means, the activity is permitted under law/policy, and full approvals and safeguards exist.
 
-**Đây là thứ tự ưu tiên quản trị, không phải danh sách các “cấp quyền hợp pháp”.** Có những cách tạo synthetic từ production cũng là xử lý dữ liệu cá nhân ở khâu tạo; cần kiểm soát bước trích xuất và đánh giá việc dữ liệu tổng hợp có vô tình ghi nhớ bản gốc hay không.
+**This is a governance priority order, not a list of “legal authorization tiers.”** Some methods of generating synthetic data from production are also personal data processing at the generation step; extraction must be controlled and checks performed to ensure synthetic data does not inadvertently memorize source records.
 
-### 4.1. Khi nào fixture là tốt nhất?
+### 4.1. When Are Fixtures Best?
 
-Fixture được viết bằng dữ liệu giả rất phù hợp để:
+Fixtures written with fake data are ideal for:
 
-- Kiểm thử validation bắt buộc/tùy chọn.
-- Kiểm thử trạng thái đơn hàng.
-- Kiểm thử quyền theo tenant và vai trò.
-- Kiểm thử số lượng cực lớn, chuỗi Unicode, múi giờ, ngày nhuận.
-- Kiểm thử logic consent/rút lại, retention và yêu cầu quyền.
-- Test tích hợp bằng mock endpoint.
-- Tạo lỗi phân quyền ở tình huống được kiểm soát.
+- Testing required/optional validation.
+- Testing order state machines.
+- Testing tenant and role permissions.
+- Testing extreme counts, Unicode strings, time zones, leap days.
+- Testing consent/withdrawal logic, retention, and rights requests.
+- Integration tests with mock endpoints.
+- Triggering authorization failures in controlled scenarios.
 
-Fixture có thể **phong phú hơn dữ liệu thật** vì nhóm tạo chủ động đủ trường hợp hiếm.
+Fixtures can be **richer than real data** because creators deliberately cover rare cases.
 
-### 4.2. Khi nào dữ liệu tổng hợp hữu ích?
+### 4.2. When Is Synthetic Data Useful?
 
-Synthetic data có thể dùng để mô phỏng:
+Synthetic data can simulate:
 
-- Phân bố độ dài tên, số sản phẩm/đơn, trạng thái giao dịch.
-- Tần suất sự kiện và quan hệ một-nhiều.
-- Tính không đồng nhất của tập dữ liệu.
-- Tỷ lệ dữ liệu thiếu hoặc lỗi.
-- Khối lượng và tải hệ thống.
+- Distributions of name lengths, items/order counts, transaction statuses.
+- Event frequencies and one-to-many relationships.
+- Dataset heterogeneity.
+- Missing or malformed data ratios.
+- System volume and load.
 
-Tuy nhiên, nếu mô hình sinh dữ liệu được huấn luyện trên tập rất nhỏ hoặc nhạy cảm, có thể **ghi nhớ hoặc tái tạo bản ghi thật**. Vì vậy không tự gắn nhãn “synthetic = an toàn tuyệt đối”; cần đánh giá phương pháp và kiểm tra nguy cơ giống hệt/khả năng liên kết.
+However, if a generative model is trained on a very small or sensitive dataset, it can **memorize or reconstruct real records**. Therefore, never slap “synthetic = completely safe” on it; evaluate the method and check similarity/linkability risks.
 
-### 4.3. Khi nào thật sự khó tránh dữ liệu thực?
+### 4.3. When Is Real Data Truly Hard to Avoid?
 
-Một số lỗi có thể phụ thuộc đặc tính dữ liệu lịch sử khó mô phỏng: mã hóa ký tự bị hỏng trong dữ liệu cũ, tương quan phức tạp sau nhiều lần migration, lỗi chỉ xảy ra với quan hệ bản ghi bất thường hoặc dữ liệu ngoài quy cách cũ.
+Some bugs depend on hard-to-simulate historical quirks: corrupted character encoding in legacy data, complex correlations across multiple migrations, bugs occurring only with abnormal record relationships, or non-standard legacy rows.
 
-Ngay cả khi vậy, cần hỏi:
+Even then, ask:
 
-1. Có thể mô tả **đặc tính gây lỗi** mà không lấy cả hồ sơ người dùng không?
-2. Có thể tạo một fixture mô phỏng sau khi phân tích đặc tính ở môi trường được phép không?
-3. Có thể chạy truy vấn/kiểm thử giới hạn ngay trong production qua quy trình an toàn, chỉ xuất **kết quả kỹ thuật đã giảm định danh** không?
-4. Có thể lấy chỉ một bản ghi hoặc một tập nhỏ, biến đổi/che phù hợp trước khi chuyển không?
-5. Nếu bắt buộc phải dùng dữ liệu cá nhân thật, có **quyền, điều kiện, bằng chứng và môi trường đủ bảo vệ** không?
+1. Can we describe the **fault-triggering property** without taking full user profiles?
+2. Can we build a simulating fixture after analyzing properties in an authorized environment?
+3. Can we run limited queries/tests directly in production via a safe workflow, exporting only **de-identified technical indicators**?
+4. Can we take only one record or a tiny subset, transformed/masked appropriately before transfer?
+5. If real personal data is unavoidable, do we have **permissions, conditions, evidence, and a sufficiently protected environment**?
 
-Không chọn “dump toàn bộ production” chỉ vì đó là cách nhanh nhất.
+Never choose “dump all of production” simply because it is fastest.
 
-## 5. Phân biệt anonymization, pseudonymization, masking và synthetic
+## 5. Distinguishing Anonymization, Pseudonymization, Masking, and Synthetic
 
-| Thuật ngữ | Ý nghĩa vận hành | Rủi ro/giới hạn |
+| Term | Operational meaning | Risks/limitations |
 | --- | --- | --- |
-| **Ẩn danh thực chất (anonymization)** | Dữ liệu được xử lý để cá nhân không còn có thể được nhận diện theo phép đánh giá và tiêu chí pháp lý/bối cảnh áp dụng | Cần xét tái nhận diện, liên kết nguồn khác và sự phát triển kỹ thuật |
-| **Bút danh (pseudonymization)** | Thay định danh trực tiếp bằng mã, khóa hoặc cơ chế ánh xạ được quản lý tách biệt | Thường vẫn là dữ liệu cá nhân nếu có thể liên kết lại |
-| **Che dữ liệu (masking)** | Ẩn hoặc biến đổi một phần giá trị, ví dụ email hiển thị a***@... | Có thể chỉ là biện pháp UI; backend/log vẫn giữ dữ liệu thật |
-| **Mã hóa (encryption)** | Bảo vệ dữ liệu khỏi bên không có khóa | Dữ liệu có thể được giải mã, không đồng nghĩa vô danh |
-| **Tokenization** | Thay giá trị bằng token, có thể tra ngược qua kho/token service | Token vẫn có thể gắn người hoặc được tra ngược; cần xem thực chất |
-| **Dữ liệu tổng hợp (synthetic)** | Bản ghi được tạo, không phải bản sao trực tiếp của từng cá nhân | Phương pháp sinh từ tập thật có thể ghi nhớ hoặc làm lộ thông tin nguồn |
-| **Dữ liệu giả (fake/test fixture)** | Bản ghi do đội tự tạo theo logic và edge case | Cần bảo đảm không vô tình dùng địa chỉ/email/số liên hệ của người thật |
-| **Khử nhận diện (de-identification)** | Thuật ngữ rộng cho các biện pháp giảm khả năng gắn với danh tính | Mức bảo vệ khác nhau; không tự mặc định đã ẩn danh theo luật |
+| **True anonymization** | Data processed so individuals can no longer be identified per applicable legal/contextual assessment | Must assess re-identification, cross-source linking, and tech advances |
+| **Pseudonymization** | Replacing direct identifiers with codes, keys, or separately managed mappings | Usually still personal data if re-linkable |
+| **Masking** | Hiding or partially transforming values, e.g., displaying email as `a***@...` | May only be UI-deep; backend/logs may still hold real data |
+| **Encryption** | Protecting data from parties lacking the key | Data can be decrypted; does not equal anonymity |
+| **Tokenization** | Replacing values with tokens reversible via a vault/token service | Tokens can still bind to people or be detokenized; examine substance |
+| **Synthetic data** | Generated records, not direct copies of individuals | Generators trained on real sets can memorize or leak source info |
+| **Fake data (test fixtures)** | Team-authored records covering logic and edge cases | Must ensure real people's addresses/emails/phones aren't accidentally used |
+| **De-identification** | Broad term for measures reducing identity linkage | Protection levels vary; does not automatically satisfy legal anonymity |
 
-### 5.1. Bỏ tên và email chưa đủ
+### 5.1. Dropping Names and Emails Is Not Enough
 
-Ví dụ bản ghi có các trường: **ngày giao dịch, nơi ở theo tọa độ, nghề nghiệp hiếm, số tiền chính xác**. Sau khi xóa cột tên và email, vẫn có thể nhận diện một người qua kết hợp dữ liệu công khai. Vì vậy cần xem:
+Suppose a record has: **transaction date, location coordinates, rare occupation, exact amount**. After deleting name and email columns, an individual can still be identified by combining with public data. Check:
 
-- Thuộc tính định danh trực tiếp.
-- Thuộc tính có thể liên kết (quasi-identifiers).
-- Dữ liệu hiếm hoặc chuỗi sự kiện đặc trưng.
-- Khả năng đối chiếu với nguồn khác có thể truy cập.
-- Những người có quyền biết khóa/bảng ánh xạ.
-- Bối cảnh sử dụng và nhóm người nhận dữ liệu.
+- Direct identifying attributes.
+- Linkable attributes (quasi-identifiers).
+- Rare values or distinctive event sequences.
+- Cross-referencing potential with other accessible sources.
+- Who has access to keys/mapping tables.
+- Usage context and data recipient group.
 
-### 5.2. Hash email không tự làm dữ liệu vô danh
+### 5.2. Hashing Emails Does Not Automatically Anonymize Data
 
-Email có không gian giá trị đoán được và có thể đối chiếu. Một hash trực tiếp, nhất là dùng chung giữa nhiều bên, có thể hỗ trợ liên kết dữ liệu. Ngay cả khi có một cơ chế bút danh mạnh hơn, bản ghi hành vi vẫn có thể có tính cá nhân và còn nghĩa vụ xử lý.
+Emails have predictable value spaces and can be matched. A direct hash, especially shared across parties, can facilitate data linking. Even with stronger pseudonymization, behavioral records can remain personal and carry processing obligations.
 
-### 5.3. Masking giao diện không phải masking trên bản sao xuất
+### 5.3. UI Masking Is Not Export-Copy Masking
 
-Một dashboard hiển thị **n***@example.invalid** không có nghĩa tệp CSV, log API hoặc database staging đã loại email gốc. Kiểm soát phải xảy ra **trước khi dữ liệu rời vùng được phép**, và phải kiểm tra các bản sao về sau.
+A dashboard displaying **n***@example.invalid** does not mean CSV files, API logs, or staging databases removed the original email. Controls must occur **before data leaves the authorized zone**, and downstream copies must be checked.
 
-### 5.4. Biến đổi bảo toàn quan hệ nhưng tránh giữ khóa ở test
+### 5.4. Transform Preserving Relationships Without Keeping Keys in Test
 
-Kiểm thử nghiệp vụ có thể cần quan hệ giữa khách hàng – đơn hàng – hóa đơn. Có thể dùng mã giả **mới, không liên quan ID thật**, giữ tính nhất quán giữa bảng giả lập. Nếu có một bảng ánh xạ về ID production, bảng đó phải được bảo vệ trong vùng được phép; không nên chuyển sang non-production nếu không thật sự cần và được phép.
+Business testing may require customer–order–invoice relationships. **New fake IDs unrelated to real IDs** can maintain consistency across mock tables. If a mapping table to production IDs exists, protect it inside the authorized zone; do not move it to non-production unless genuinely necessary and permitted.
 
-### 5.5. Những hạn chế của k-anonymity hoặc làm nhiễu đơn giản
+### 5.5. Limitations of k-Anonymity or Simple Noise
 
-Các phương pháp nhóm hóa, làm tròn, thêm nhiễu hoặc k-anonymity có thể hữu ích trong ngữ cảnh phù hợp, nhưng **không là bằng chứng chung rằng mọi thông tin đều vô danh**. Cần xét dữ liệu nhạy cảm trong nhóm nhỏ, suy luận từ nhiều truy vấn, dữ liệu không cân bằng và khả năng liên kết với nguồn ngoài.
+Generalization, rounding, noise addition, or k-anonymity can help in appropriate contexts, yet **are not blanket proof that all information is anonymous**. Check sensitive attributes in small groups, multi-query inference, skewed data, and external linkage.
 
-## 6. Một bản sao dữ liệu thật là một hoạt động xử lý mới
+## 6. A Copy of Real Data Is a New Processing Activity
 
-### 6.1. Các thao tác cần đưa vào phạm vi đánh giá
+### 6.1. Operations to Include in Assessment Scope
 
-Đưa dữ liệu từ production sang test có thể bao gồm:
+Moving data from production to test can include:
 
-1. Đọc hoặc xuất dữ liệu từ nguồn production.
-2. Sao chép qua mạng/tệp/backup hoặc cloud account.
-3. Biến đổi, lọc, che và kiểm tra dữ liệu.
-4. Lưu vào test database hoặc object storage.
-5. Cấp quyền cho QA, Engineering, nhà thầu hoặc vendor.
-6. Thực hiện test, truy vấn, phân tích, debug hoặc ghi log.
-7. Tạo bản sao trong snapshot, CI artifact, cache, screenshot.
-8. Đặt hạn lưu, hủy và kiểm chứng không còn bản sao ngoài phạm vi.
+1. Reading or exporting data from production sources.
+2. Copying over networks/files/backups or cloud accounts.
+3. Transforming, filtering, masking, and validating data.
+4. Storing in test databases or object storage.
+5. Granting access to QA, Engineering, contractors, or vendors.
+6. Executing tests, queries, analysis, debugging, or logging.
+7. Creating copies in snapshots, CI artifacts, caches, screenshots.
+8. Setting retention, destroying, and verifying no out-of-scope copies remain.
 
-Mỗi thao tác có thể liên quan mục đích, bên xử lý, vùng địa lý và nguy cơ khác nhau. Không chỉ đặt câu hỏi “database test có mã hóa không?”.
+Each operation can involve distinct purposes, processors, geographic regions, and risks. Do not only ask “Is the test database encrypted?”
 
-### 6.2. Đánh giá tính hợp pháp và minh bạch
+### 6.2. Assessing Lawfulness and Transparency
 
-Các câu hỏi cho đầu mối Privacy/Legal/owner:
+Questions for Privacy/Legal/owners:
 
-- Mục đích dùng dữ liệu thật để kiểm thử cụ thể là gì?
-- Có phù hợp mục đích thu ban đầu và cơ sở/điều kiện xử lý theo luật áp dụng không?
-- Có phương án ít dữ liệu hơn đạt kết quả tương đương không?
-- Dữ liệu gồm loại nào, có nhạy cảm, trẻ em hoặc thông tin nhân sự không?
-- Những cá nhân nào có thể bị ảnh hưởng và hậu quả nếu dữ liệu lộ/dùng sai?
-- Có nhà cung cấp hoặc nhà thầu mới được truy cập không?
-- Việc chuyển vùng/lãnh thổ có nghĩa vụ đặc thù không?
-- Thông báo, hợp đồng, quyền của chủ thể và lưu giữ có còn chính xác không?
-- Có điều kiện PIA/DPIA hoặc thẩm định khác trước khi xử lý không?
+- What is the specific purpose of using real data for testing?
+- Does it align with the original collection purpose and processing basis/conditions under applicable law?
+- Is there a lower-data option achieving equivalent results?
+- Which data categories are involved—sensitive, children's, or HR data?
+- Which individuals may be affected and what happens if data leaks or is misused?
+- Will new vendors or contractors gain access?
+- Do regional/territorial transfers carry specific obligations?
+- Do notices, contracts, subject rights, and retention remain accurate?
+- Is a PIA/DPIA or other prior assessment required?
 
-**Không được diễn giải “dữ liệu do công ty sở hữu” thành quyền tự do dùng cho bất kỳ mục đích nào.** Doanh nghiệp vận hành hệ thống không có nghĩa quyền và lợi ích cá nhân biến mất.
+**Never interpret “company-owned data” as freedom to use it for any purpose.** Operating a system does not erase individuals' rights and interests.
 
-### 6.3. Có được dùng “hợp đồng” hay “lợi ích hợp pháp” không?
+### 6.3. Can “Contract” or “Legitimate Interest” Be Used?
 
-Điều này tùy hệ thống luật, loại hoạt động, mục đích, tính cần thiết và điều kiện tương ứng. Không tự gán một cơ sở chung cho mọi lần sao chép. Ví dụ kiểm thử nhằm vận hành dịch vụ có thể liên quan mục đích bảo đảm chức năng, nhưng **đưa toàn bộ hồ sơ nhạy cảm lên máy cá nhân của nhà thầu** vẫn cần đánh giá tính cần thiết, tương xứng và kiểm soát riêng.
+This depends on the legal regime, activity type, purpose, necessity, and corresponding conditions. Never attach one blanket basis to all copies. For instance, testing to maintain service operations may relate to ensuring functionality, yet **putting entire sensitive profiles onto a contractor's personal laptop** still requires separate necessity, proportionality, and control assessment.
 
-### 6.4. Không tự giải quyết bằng checkbox “đồng ý mọi QA”
+### 6.4. Do Not Solve via an “Agree to All QA” Checkbox
 
-Nếu tổ chức dùng hoặc phải dựa trên sự đồng ý theo luật, cần đáp ứng điều kiện của sự đồng ý hợp lệ. Việc chèn một checkbox chung trong đăng ký để được sao chép mọi dữ liệu thật vào mọi môi trường thử **không tự hợp thức hóa** xử lý không cần thiết, ngoài mục đích hoặc không đủ minh bạch.
+If an organization relies on or must use consent under law, valid consent conditions must be satisfied. Inserting a blanket signup checkbox to copy all real data into every test environment **does not automatically legitimize** unnecessary, out-of-purpose, or insufficiently transparent processing.
 
-### 6.5. Không đặt ngưỡng phê duyệt thay luật
+### 6.5. Do Not Substitute Approval Thresholds for Law
 
-Một quy trình nội bộ có thể nói “cần phê duyệt nếu hơn N bản ghi”, nhưng việc có **một bản ghi rất nhạy cảm** vẫn có thể đòi hỏi đánh giá sâu. Điểm rủi ro và quy mô dữ liệu hỗ trợ quản trị, không tự quyết định tính hợp pháp.
+An internal process may say “requires approval if over N records,” yet **a single highly sensitive record** can still demand deep review. Risk scores and data volume assist governance; they do not decide lawfulness on their own.
 
-## 7. Chứng minh sự cần thiết về mặt kỹ thuật
+## 7. Demonstrating Technical Necessity
 
-### 7.1. Mẫu câu hỏi “vì sao dữ liệu giả không đủ?”
+### 7.1. Template for “Why Is Fake Data Insufficient?”
 
-Một yêu cầu tốt nêu:
+A good request states:
 
-> “Lỗi [mô tả] chỉ xảy ra với [đặc tính dữ liệu cụ thể] trong phiên bản [phiên bản]. Chúng tôi đã thử fixture [mã] và synthetic [mã] nhưng chưa tái hiện được vì [lý do có bằng chứng]. Chúng tôi đề xuất [cách kiểm thử giới hạn], cần [những trường tối thiểu] và sẽ lưu tối đa [khoảng thời gian được duyệt], với [kiểm soát/phê duyệt] và cách xóa/kiểm chứng [quy trình].”
+> “Bug [description] occurs only with [specific data property] in version [version]. We tried fixture [ID] and synthetic [ID] but could not reproduce it because [evidence-backed reason]. We propose [bounded testing method], require [minimal fields], and will retain for at most [approved duration], under [controls/approvals] and deletion/verification [workflow].”
 
-Không phải một lời hứa xin phép đủ để phê duyệt; nó là **thông tin giúp thẩm định tính cần thiết**.
+A polite request is not enough for approval; it provides **information to scrutinize necessity**.
 
-### 7.2. Bằng chứng thay thế đã thử
+### 7.2. Evidence of Tried Alternatives
 
-Có thể ghi:
+Can record:
 
-- Tập fixture, loại edge case và lý do chưa tái hiện.
-- Sơ đồ hoặc thống kê chỉ ra đặc tính lỗi cần mô phỏng.
-- Đánh giá khả năng tạo synthetic dữ liệu tương đương.
-- Kết quả test trên nguồn production theo cách giới hạn/được phép, chỉ lấy chỉ báo kỹ thuật.
-- Khả năng xây bản ghi giả tối thiểu dựa trên mô hình lỗi đã hiểu.
-- Lý do không thể giảm tập dữ liệu hơn mức đề nghị.
+- Fixture set, edge cases, and why reproduction failed.
+- Schemas or statistics showing the fault property needing simulation.
+- Evaluation of generating equivalent synthetic data.
+- Results of controlled/authorized tests on production returning only technical indicators.
+- Feasibility of building a minimal fake record from the understood fault pattern.
+- Why the proposed subset cannot be reduced further.
 
-Nếu chưa có thử nghiệm thay thế nào, yêu cầu “cần dump toàn bộ production” chưa chứng minh được sự cần thiết.
+Without trying alternatives, requesting “full production dump” fails to demonstrate necessity.
 
-### 7.3. Lỗi phụ thuộc dữ liệu lịch sử không có nghĩa cần toàn bộ lịch sử
+### 7.3. Historical-Data Bugs Do Not Mean Needing All History
 
-Ví dụ migration thất bại ở các đơn hàng có trạng thái thanh toán bất thường. Cách tiếp cận có thể:
+For example, a migration fails on orders with unusual payment states. An approach can be:
 
-1. Xác định nhóm trạng thái hoặc chuỗi chuyển trạng thái gây lỗi.
-2. Tạo đồ thị trạng thái bằng dữ liệu giả để tái hiện.
-3. Kiểm tra truy vấn trên production trong quy trình được duyệt, chỉ xuất đặc tính cần thiết.
-4. Nếu vẫn không đủ, cân nhắc một tập nhỏ được biến đổi trong vùng an toàn.
-5. Chỉ sau đó mới xem ngoại lệ dùng dữ liệu thật, với phạm vi, hạn lưu và bảo vệ đã phê duyệt.
+1. Identify the state group or state-transition sequence causing failure.
+2. Build the state graph with fake data to reproduce it.
+3. Run authorized queries on production outputting only necessary properties.
+4. If still insufficient, consider a small subset transformed inside a secure zone.
+5. Only then consider a real-data exception, with approved scope, retention, and safeguards.
 
-## 8. Các nguy cơ đặc biệt trong QA, staging và demo
+## 8. Special Hazards in QA, Staging, and Demos
 
-### 8.1. Dữ liệu thật bị hiển thị trong screenshot và video
+### 8.1. Real Data Exposed in Screenshots and Videos
 
-Công cụ end-to-end test thường ghi ảnh màn hình khi lỗi. Nếu UI chứa tên thật, email, địa chỉ, tình trạng sức khỏe hoặc số dư, ảnh có thể được đính vào issue tracker và artifact CI có quyền truy cập rộng hơn database.
+End-to-end test tools often capture screenshots on failure. If the UI displays real names, emails, addresses, health statuses, or balances, images may attach to issue trackers and CI artifacts with broader access than the database.
 
-**Biện pháp:** Ưu tiên fixture; giới hạn screenshot khi chứa dữ liệu; áp dụng che thực chất, phân quyền artifact, TTL và không chia sẻ ảnh rộng rãi.
+**Measures:** Prefer fixtures; limit screenshots when data is present; apply substantive redaction, artifact permissions, TTLs, and avoid broad sharing.
 
-### 8.2. Truy vấn debug để lại dữ liệu trong log
+### 8.2. Debug Queries Leaving Data in Logs
 
-Developer có thể bật debug request/response, query parameter, exception stack và trace. Tệp log có thể được đưa sang SaaS giám sát bên ngoài, lưu lâu hơn thử nghiệm.
+Developers may turn on request/response, query-parameter, exception-stack, and trace debugging. Logs can ship to external monitoring SaaS and persist longer than the test itself.
 
-**Biện pháp:** Tách dữ liệu kỹ thuật khỏi payload, redaction ở nguồn, kiểm tra cấu hình APM và đặt retention theo mục đích.
+**Measures:** Separate technical data from payloads, redact at source, audit APM configurations, and set purpose-driven retention.
 
-### 8.3. Dữ liệu production bị dùng để giới thiệu sản phẩm
+### 8.3. Production Data Used for Product Demos
 
-Demo cho khách hàng tiềm năng hoặc nhà cung cấp thường có nhiều người xem, ghi hình và chia sẻ lại. Không dùng hồ sơ thật của khách hiện hữu làm “mẫu minh họa đẹp” nếu chưa có điều kiện phù hợp. Tốt hơn dùng nhân vật và giao dịch giả rõ ràng.
+Demos for prospects or vendors often have many viewers, get recorded, and get reshared. Never use an existing customer's real profile as a “nice sample” without proper conditions. Clearly fake characters and transactions are better.
 
-### 8.4. Môi trường test gửi email hoặc thanh toán thật
+### 8.4. Test Environments Sending Real Emails or Payments
 
-Một staging chứa email thật và dùng credential của provider live có thể gửi thông báo ngoài ý muốn. Không chỉ “tắt nút gửi” trên giao diện; cần cấu hình **sandbox endpoint, deny-by-default egress hoặc sinkhole**, tài khoản thử phù hợp và test tình huống lỗi.
+Staging holding real emails alongside live provider credentials can fire unintended messages. Never rely on “don't click Send” in the UI; configure **sandbox endpoints, deny-by-default egress or sinkholes**, test accounts, and test error paths.
 
-### 8.5. Nhiều nhân viên có quyền đọc nhưng không có nhu cầu
+### 8.5. Many Staff Holding Read Access Without Need
 
-Trong production, chỉ nhân viên hỗ trợ được phép xem một số hồ sơ. Khi copy sang test, cả team QA và nhà thầu có thể có admin. Như vậy thay đổi nhóm bên được tiếp cận, phải được đánh giá **theo đúng hoạt động**, không chấp nhận chỉ vì họ đều “làm cho công ty”.
+In production, only support agents may view certain profiles. When copied to test, the entire QA team and contractors may hold admin access. That changes who can access data and must be evaluated **for that exact activity**, not accepted just because everyone “works for the company.”
 
-## 9. Bảo vệ dữ liệu không chỉ bằng mã hóa
+## 9. Protecting Data Beyond Encryption Alone
 
-### 9.1. Các chiều kiểm soát
+### 9.1. Control Dimensions
 
-| Chiều | Câu hỏi quan trọng |
+| Dimension | Critical question |
 | --- | --- |
-| **Mục đích** | Dùng cho lỗi/test cụ thể nào; có bị tái sử dụng cho demo/AI/analytics không? |
-| **Dữ liệu** | Có thể không thu, giảm trường, rút ngắn lịch sử hoặc thay bằng dữ liệu giả không? |
-| **Con người** | Ai thật sự cần quyền, trong bao lâu và có khả năng export không? |
-| **Môi trường** | Mạng, IAM, key, logging, backup và provider có tách biệt không? |
-| **Đường ra** | Có thể gửi email, webhook, SDK, ticket, artifact hoặc Internet không? |
-| **Thời gian** | Khi nào kiểm thử xong, dữ liệu và các bản sao sẽ bị xóa/thu hồi thế nào? |
-| **Quyền** | Có khả năng truy vết bản sao và thực hiện nghĩa vụ quyền chủ thể không? |
-| **Bằng chứng** | Ai phê duyệt, kiểm chứng, giám sát và xác nhận xóa? |
+| **Purpose** | Used for which specific bug/test; could it be reused for demo/AI/analytics? |
+| **Data** | Can we avoid collecting, strip fields, shorten history, or replace with fake data? |
+| **People** | Who genuinely needs access, for how long, and can they export? |
+| **Environment** | Are networks, IAM, keys, logging, backups, and providers isolated? |
+| **Egress** | Can it send emails, webhooks, SDKs, tickets, artifacts, or reach the Internet? |
+| **Time** | When testing finishes, how will data and copies be deleted/revoked? |
+| **Rights** | Can copies be traced and subject-rights obligations fulfilled? |
+| **Evidence** | Who approves, verifies, monitors, and confirms deletion? |
 
-### 9.2. Mã hóa là cần thiết trong nhiều ngữ cảnh nhưng chưa đủ
+### 9.2. Encryption Is Often Necessary Yet Insufficient
 
-Nếu mọi kỹ sư có quyền giải mã và export, mã hóa ở ổ đĩa không ngăn truy cập vượt mục đích. Nếu hệ thống test có thể gửi email thật, TLS bảo vệ đường truyền nhưng **không ngăn dữ liệu gửi tới người nhận sai**.
+If every engineer can decrypt and export, disk encryption does not prevent out-of-purpose access. If a test system can send real emails, TLS protects transport yet **does not prevent sending data to the wrong recipients**.
 
-### 9.3. Chính sách “non-prod chỉ dùng dữ liệu giả” cần được thực thi
+### 9.3. A “Non-Prod Uses Fake Data Only” Policy Must Be Enforced
 
-Một câu trong wiki không chặn script tải dump lên staging. Cần:
+A wiki sentence does not stop a script loading a dump onto staging. Needed:
 
-- Policy rõ phạm vi và ngoại lệ nếu được phép.
-- Nhận diện/kiểm tra tập dữ liệu trước khi import.
-- Phân quyền và cổng phê duyệt.
-- Mẫu dữ liệu giả chất lượng để nhóm không phải tự tìm đường vòng.
-- Giám sát dữ liệu nhạy cảm trong artifact/log khi phù hợp.
-- Quy trình phát hiện, báo cáo, khoanh vùng và xóa bản sao ngoài quy trình.
+- Policy clarifying scope and exceptions if permitted.
+- Dataset identification/checks before import.
+- Access controls and approval gates.
+- High-quality fake data templates so teams do not seek workarounds.
+- Monitoring sensitive data in artifacts/logs where appropriate.
+- Workflow to detect, report, contain, and delete out-of-workflow copies.
 
-**Privacy by Design** nghĩa là lựa chọn an toàn trở thành **đường thực hiện thuận tiện nhất**, thay vì chỉ nhắc mọi người “đừng copy production”.
+**Privacy by Design** means the safe choice becomes **the easiest path**, rather than just reminding people “don't copy production.”
 
-## 10. Quy trình quyết định trước khi dùng dữ liệu thật
+## 10. Decision Workflow Before Using Real Data
 
-### 10.1. Cổng quyết định gồm bốn lớp
+### 10.1. Four-Layer Decision Gate
 
-Một quy trình quản trị nên trả lời theo thứ tự:
+A governance workflow should answer in order:
 
-1. **Mục tiêu thử nghiệm:** Vấn đề kỹ thuật hoặc nghiệp vụ nào phải được chứng minh?
-2. **Phương án ít xâm lấn:** Có thể dùng fixture, synthetic, dữ liệu đã ẩn danh thực chất, chỉ báo tổng hợp hoặc kiểm thử giới hạn tại nguồn không?
-3. **Điều kiện của hoạt động thật:** Nếu vẫn cần dữ liệu cá nhân, mục đích/căn cứ/điều kiện xử lý, vai trò, thông báo, đối tượng và phạm vi có phù hợp không?
-4. **Bảo vệ và kiểm chứng:** Trước khi sao chép có môi trường, người dùng, quyền, egress, thời hạn, quyền chủ thể, phương án xử lý sự cố và bằng chứng đủ không?
+1. **Test objective:** What technical or business issue must be proven?
+2. **Less intrusive options:** Can fixtures, synthetic data, genuinely anonymized data, aggregate indicators, or limited in-place source checks work?
+3. **Live activity conditions:** If personal data is still needed, are purpose/basis/conditions, roles, notices, subjects, and scope appropriate?
+4. **Protection and verification:** Before copying, are environment, users, permissions, egress, expiry, subject rights, incident plans, and evidence sufficient?
 
-**Không đi thẳng đến bước 4** để nói “đã mã hóa nên có thể dùng” khi bước 2 hoặc 3 chưa được đáp ứng.
+**Do not jump straight to step 4** to say “it's encrypted so we can use it” when step 2 or 3 has not been met.
 
-### 10.2. Sơ đồ quyết định
+### 10.2. Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    A[Nhu cầu tái hiện lỗi hoặc kiểm thử] --> B[Viết kịch bản và đặc tính dữ liệu cần]
-    B --> C{Fixture/synthetic hoặc dữ liệu không cá nhân có đủ?}
-    C -- Có --> D[Dùng dữ liệu giả, kiểm thử và ghi kết quả]
-    C -- Chưa --> E[Đánh giá cách test giới hạn tại vùng production được phép]
-    E --> F{Có thể thu chỉ báo kỹ thuật đã giảm dữ liệu?}
-    F -- Có --> G[Chỉ xuất đặc tính cần thiết, dựng fixture]
-    F -- Không --> H[Đề xuất ngoại lệ dùng dữ liệu cá nhân thật]
-    H --> I{Mục đích, điều kiện pháp lý và tính cần thiết được thẩm định?}
-    I -- Không --> J[Không sao chép; thiết kế lại phương pháp]
-    I -- Có --> K{Môi trường, vendor, quyền, egress, hạn và xóa đã kiểm chứng?}
-    K -- Không --> J
-    K -- Có --> L[Phê duyệt ngoại lệ giới hạn, có thời hạn]
-    L --> M[Trích xuất/biến đổi trong vùng an toàn]
-    M --> N[Kiểm thử và giám sát theo phạm vi]
-    N --> O[Thu hồi quyền, xóa mọi bản sao, đối soát]
-    O --> P[Đóng hồ sơ có bằng chứng và rút kinh nghiệm]
+    A[Need to reproduce bug or test] --> B[Write scenario and needed data properties]
+    B --> C{Are fixtures/synthetic or non-personal data sufficient?}
+    C -- Yes --> D[Use fake data, test, and record results]
+    C -- Not yet --> E[Evaluate bounded testing inside authorized production zone]
+    E --> F{Can reduced technical indicators be extracted?}
+    F -- Yes --> G[Export only needed properties, build fixtures]
+    F -- No --> H[Propose real personal data exception]
+    H --> I{Purpose, legal conditions, and necessity verified?}
+    I -- No --> J[Do not copy; redesign method]
+    I -- Yes --> K{Environment, vendors, permissions, egress, expiry, deletion verified?}
+    K -- No --> J
+    K -- Yes --> L[Approve bounded, time-limited exception]
+    L --> M[Extract/transform inside secure zone]
+    M --> N[Test and monitor within scope]
+    N --> O[Revoke permissions, delete all copies, reconcile]
+    O --> P[Close record with evidence and lessons learned]
 ~~~
 
-Sơ đồ này là **quy trình nội bộ mẫu**. Đối với hoạt động cần đánh giá tác động hoặc điều kiện pháp lý riêng, phải hoàn tất phần đó trước khi xử lý theo quy định; không dùng một ô “approved” để bỏ qua nghĩa vụ.
+This diagram is a **sample internal workflow**. For activities requiring separate impact assessments or legal conditions, complete those before processing per regulations; never use an “approved” box to skip obligations.
 
-### 10.3. “Không có thời gian tạo synthetic” chưa phải ngoại lệ
+### 10.3. “No Time to Build Synthetic” Is Not an Exception
 
-Áp lực deadline là tình huống thực tế, nhưng không tự chứng minh tính cần thiết của bản sao production. Tổ chức nên đầu tư công cụ tạo fixture, bộ dữ liệu chuẩn và môi trường test được bảo vệ **trước khi** phát sinh sự cố khẩn cấp.
+Deadline pressure is real, yet does not prove necessity for a production copy. Organizations should invest in fixture generators, baseline datasets, and protected test environments **before** emergencies arise.
 
-### 10.4. Quyết định phải có người chịu trách nhiệm
+### 10.4. Decisions Need Accountable Owners
 
-Một quyền export trên database không tự cấp quyền thay đổi mục đích. Chủ nghiệp vụ cần xác định nhu cầu; kỹ thuật chứng minh tính cần; Security đánh giá bảo vệ; Privacy/Legal xem điều kiện xử lý và quyền; Operations vận hành vòng đời; owner có thẩm quyền quyết định theo quy chế. Tùy luật và tổ chức, một số quyết định cần chuyên gia độc lập hoặc đầu mối bảo vệ dữ liệu.
+Database export permission does not grant authority to change purpose. Business owners define the need; engineers prove necessity; Security evaluates protections; Privacy/Legal checks processing conditions and rights; Operations runs the lifecycle; authorized owners decide per governance rules. Depending on law and organization, some decisions require independent experts or data protection officers.
 
-## 11. Mẫu yêu cầu ngoại lệ: thông tin tối thiểu phải có
+## 11. Exception Request Template: Minimum Required Info
 
-| Nội dung | Mô tả cần ghi |
+| Field | Description to record |
 | --- | --- |
-| **Mã đề nghị** | Tham chiếu để theo dõi, không ghi PII vào tiêu đề |
-| **Lỗi hoặc mục tiêu** | Đặc tính cần thử, liên kết tới testcase/sự cố |
-| **Lý do không dùng dữ liệu giả** | Các phương án đã thử, kết quả và giới hạn |
-| **Nguồn dự kiến** | Hệ thống, nhóm bản ghi; không đính dump vào yêu cầu |
-| **Danh mục trường** | Chỉ dữ liệu và quan hệ thật sự cần |
-| **Nhóm chủ thể** | Khách hàng/nhân viên/trẻ em hoặc nhóm liên quan |
-| **Loại nhạy cảm** | Nhãn và phân tích theo bối cảnh, không chỉ tên cột |
-| **Mục đích và điều kiện xử lý** | Đánh giá theo luật và thông báo/nguồn thu |
-| **Khối lượng** | Số bản ghi tối đa, phạm vi thời gian và đơn vị đo |
-| **Phương pháp biến đổi** | Lọc, giảm, bút danh, tổng hợp; đánh giá nhận diện lại |
-| **Môi trường đích** | ID chính xác, vùng, owner, mạng, phân quyền |
-| **Người truy cập** | Tài khoản/nhóm có nhu cầu và thời hạn |
-| **Vendor/egress** | Bên nhận, đường ra, phần bị chặn và nghĩa vụ liên quan |
-| **Cơ chế ngăn side effect** | Email, SMS, thanh toán, webhook, analytics live |
-| **Hạn sử dụng** | Thời điểm bắt đầu, hết hạn và điều kiện gia hạn |
-| **Cơ chế xóa** | Database, snapshot, CI artifact, cache, log và bản sao |
-| **Bằng chứng hậu kiểm** | Job ID, xác nhận xóa, rà soát quyền và lưu chứng cứ |
-| **Chủ sở hữu và phê duyệt** | Người thẩm định, điều kiện và quyết định |
-| **Rủi ro còn lại** | Hậu quả với cá nhân, điểm bất định và phương án giảm |
+| **Request ID** | Tracking reference; never put PII in titles |
+| **Bug or objective** | Property needing testing, linked to test case/incident |
+| **Why fake data fails** | Tried options, outcomes, and limitations |
+| **Intended source** | System, record group; do not attach dumps to the request |
+| **Field list** | Only genuinely required data and relationships |
+| **Subject group** | Customers/employees/children or relevant group |
+| **Sensitivity categories** | Labels and contextual analysis, not just column names |
+| **Purpose and processing conditions** | Assessment against law and notices/collection source |
+| **Volume** | Max record count, timeframe, and unit |
+| **Transformation method** | Filtering, reduction, pseudonymization, aggregation; re-identification review |
+| **Target environment** | Exact ID, region, owner, network, permissions |
+| **Accessors** | Accounts/groups with need and duration |
+| **Vendors/egress** | Recipients, outbound paths, blocked parts, related obligations |
+| **Side-effect prevention** | Email, SMS, payments, webhooks, live analytics |
+| **Expiry** | Start time, expiration, and renewal conditions |
+| **Deletion mechanism** | Databases, snapshots, CI artifacts, caches, logs, and copies |
+| **Post-verification evidence** | Job ID, deletion confirmation, access review, evidence storage |
+| **Owner and approvals** | Reviewers, conditions, and decision |
+| **Residual risk** | Consequences to individuals, uncertainties, and mitigations |
 
-### 11.1. Cần định nghĩa phạm vi **có thể kiểm tra được**
+### 11.1. Define **Verifiable** Scope
 
-Yêu cầu “cần ít dữ liệu” quá mơ hồ. Thay bằng:
+Asking for “minimal data” is too vague. Replace with:
 
-> “Chỉ kiểm tra trạng thái đơn hàng của một nhóm bản ghi thuộc phiên bản migration cũ, không cần tên, điện thoại, địa chỉ hay tin nhắn. Tối đa [số bản ghi đã được duyệt], trong [khoảng thời gian], chỉ trên [môi trường], không có kết nối outbound; xóa trước [mốc].”
+> “Check only order statuses for records from the legacy migration version, without names, phones, addresses, or messages. At most [approved record count], during [timeframe], only in [environment], with zero outbound connections; delete before [deadline].”
 
-Đây vẫn là ví dụ cần được duyệt, nhưng dễ kiểm chứng và đối soát hơn “sao chép database cho QA”.
+This still requires approval, yet is far easier to verify and reconcile than “copy database for QA.”
 
-### 11.2. Phê duyệt phải đi trước trích xuất
+### 11.2. Approval Must Precede Extraction
 
-Không nên xuất dữ liệu trước rồi gửi email “xin phê duyệt” sau khi đã có file. Hãy phân biệt:
+Never export data first and email “asking for approval” after the file already exists. Separate:
 
-- Phê duyệt **đánh giá nhu cầu và điều kiện**.
-- Cho phép **trích xuất** bởi một vai trò giới hạn.
-- Cho phép **import** vào đúng môi trường đích.
-- Cho phép **truy cập và thực thi test**.
-- Xác nhận **xóa/đóng** sau khi kết thúc.
+- Approval of **need and condition review**.
+- Authorization to **extract** by a restricted role.
+- Authorization to **import** into the exact target environment.
+- Authorization to **access and execute tests**.
+- Confirmation of **deletion/closure** upon completion.
 
-Một số tổ chức có thể gộp bước hành chính, nhưng cần đủ bằng chứng về những quyết định có ý nghĩa.
+Organizations may combine administrative steps, yet must retain sufficient evidence of substantive decisions.
 
-### 11.3. Hết hạn không chỉ là đóng ticket
+### 11.3. Expiration Is Not Just Closing a Ticket
 
-Hết thời hạn được duyệt cần kích hoạt thu hồi quyền, dừng job, xóa bản sao và kiểm chứng. Nếu test kéo dài, phải rà soát lại nhu cầu và điều kiện, không gia hạn vô hạn bằng cách đổi ngày trên ticket.
+Approved expiration must trigger revoking permissions, stopping jobs, deleting copies, and verifying. If testing extends, re-review need and conditions rather than extending indefinitely by editing a date in the ticket.
 
-## 12. Phân tách production và non-production
+## 12. Separating Production and Non-Production
 
-### 12.1. Tách định danh và quyền truy cập
+### 12.1. Separating Identities and Access Rights
 
-Kiểm soát có thể gồm:
+Controls can include:
 
-- Tài khoản cloud/subscription/project riêng khi phù hợp.
-- IAM theo vai trò và môi trường, không dùng cùng nhóm admin mặc định.
-- Không tái sử dụng credential production hoặc tài khoản khách thật.
-- Tài khoản dịch vụ có phạm vi, thời hạn, chính sách rotation riêng.
-- MFA và session phù hợp với mức rủi ro.
-- Cấp quyền có phê duyệt, ghi log tối thiểu và rà soát sau khi hết nhu cầu.
-- Tránh dùng tài khoản chung làm mất khả năng biết ai đã xem/export.
+- Separate cloud accounts/subscriptions/projects where appropriate.
+- Role- and environment-based IAM, avoiding shared default admin groups.
+- Never reusing production credentials or real customer accounts.
+- Service accounts with dedicated scope, expiry, and rotation policies.
+- MFA and sessions proportionate to risk.
+- Approved provisioning, minimal logging, and post-need reviews.
+- Avoiding shared accounts that obscure who viewed/exported.
 
-**Tách tên database không phải phân tách thực sự** nếu test dùng chung credential và mọi kỹ sư có quyền vào cả hai.
+**Different database names are not real separation** if tests share credentials and every engineer can enter both.
 
-### 12.2. Tách mạng và đường ra
+### 12.2. Separating Networks and Egress
 
-Đặc biệt khi non-production có dữ liệu cá nhân thật:
+Especially when non-production holds real personal data:
 
-- Không cho môi trường test truy cập tùy ý production.
-- Chặn kết nối đến dịch vụ gửi email/SMS/thanh toán live khi không cần.
-- Chỉ cho outbound đến endpoint đã được đánh giá.
-- Phân tách tài khoản/bucket lưu trữ và quyền tải xuống.
-- Hạn chế mạng quản trị, remote access và nhà thầu.
-- Giám sát lưu lượng bất thường, nhất là export và gọi bên thứ ba.
-- Kiểm tra DNS, proxy, webhook, tag manager và SDK dùng chung.
+- Do not let test environments arbitrarily reach production.
+- Block connections to live email/SMS/payment providers when unneeded.
+- Allow outbound only to assessed endpoints.
+- Separate storage accounts/buckets and download permissions.
+- Restrict admin networks, remote access, and contractors.
+- Monitor abnormal traffic, especially exports and third-party calls.
+- Inspect DNS, proxies, webhooks, tag managers, and shared SDKs.
 
-Một staging có quy định “không gửi email thật” nhưng vẫn có API key live **không đủ kiểm soát**. Cần cấu hình để thao tác ngoài ý muốn bị chặn ở tầng phù hợp.
+A staging rule saying “don't send real emails” while still holding a live API key **is insufficient control**. Configure layers so unintended actions are blocked at the proper enforcement tier.
 
-### 12.3. Khóa và bí mật
+### 12.3. Keys and Secrets
 
-Không sao chép private key, token, mật khẩu người dùng hoặc secret production sang test để làm môi trường “giống thật”. Dùng secret riêng, môi trường riêng và cơ chế giả lập. Nếu dữ liệu chứa hash mật khẩu hoặc thông tin xác thực, cần đánh giá loại bỏ hoàn toàn khi không cần cho kịch bản, không chỉ đổi tên cột.
+Do not copy private keys, tokens, user passwords, or production secrets to test to make environments “realistic.” Use dedicated secrets, separate environments, and mocks. If data contains password hashes or auth credentials, evaluate stripping them completely when unneeded for the scenario, not just renaming columns.
 
-### 12.4. Bảo vệ máy phát triển
+### 12.4. Protecting Developer Machines
 
-Ngay cả khi chính sách cho phép một ngoại lệ hạn chế trên máy phát triển, cần xem:
+Even when policy allows a restricted exception on developer machines, check:
 
-- Thiết bị có được quản lý, mã hóa và cập nhật không?
-- Quyền quản trị và tài khoản cá nhân có tách biệt không?
-- File dump có đồng bộ qua cloud cá nhân/backup tự động không?
-- IDE/plugin có thể đọc code và file dữ liệu được mở không?
-- Có công cụ kiểm soát egress, phần mềm độc hại và lưu vết phù hợp không?
-- Dữ liệu có được xóa có kiểm chứng sau khi hết hạn không?
+- Is the device managed, encrypted, and patched?
+- Are admin rights and personal accounts separated?
+- Do dump files sync to personal clouds/automatic backups?
+- Can IDE/plugins read open code and data files?
+- Are egress controls, anti-malware, and appropriate logging active?
+- Is data verifiably deleted upon expiration?
 
-Một cách giảm rủi ro thường hữu ích là **không cho phép tập dữ liệu thật rời vùng xử lý được quản trị**, thay vì cố làm mọi laptop của nhân viên trở thành nơi chứa dữ liệu production.
+A common risk-reducing practice is **prohibiting real datasets from leaving managed processing zones**, rather than trying to turn every employee laptop into a production-grade data store.
 
-### 12.5. Hạn chế kết nối ngược production
+### 12.5. Restricting Reverse Connections to Production
 
-Non-prod không nên có quyền ghi lại vào database production hoặc hệ thống khách hàng thật. Nếu có ngoại lệ để chẩn đoán, cần giới hạn đúng chức năng, quyền và được phê duyệt; ưu tiên truy vấn có giám sát trong vùng production thay vì gắn hai môi trường bằng một kết nối dùng chung.
+Non-prod should not have write access back to production databases or live customer systems. If a diagnostic exception exists, tightly bind functions, permissions, and approvals; prefer supervised in-place queries inside production over linking both environments with a shared connection.
 
-## 13. Thiết kế test data mà không cần sao chép định danh thật
+## 13. Designing Test Data Without Copying Real Identifiers
 
-### 13.1. Bắt đầu từ **đặc tính** thay vì bản ghi
+### 13.1. Start from **Properties** Instead of Records
 
-Kiểm thử đăng ký có thể cần:
+Testing registration might need:
 
-- Email đúng/sai định dạng.
-- Tên Unicode có dấu, nhiều ký tự và dấu cách.
-- Người dùng chưa có số điện thoại.
-- Dữ liệu trùng/thiếu liên kết.
-- Các mốc thời gian ở múi giờ khác nhau.
-- Bản ghi có số lượng đơn bất thường.
-- Vai trò/tenant và quyền theo đối tượng.
+- Valid/invalid email formats.
+- Accented Unicode names, multi-character strings, whitespace.
+- Users lacking phone numbers.
+- Duplicate/unlinked records.
+- Timestamps across time zones.
+- Records with unusually high order counts.
+- Roles/tenants and object-level permissions.
 
-Tất cả đều có thể được tạo bằng fixture mà không cần danh sách khách thật.
+All of these can be built with fixtures without any real customer list.
 
-### 13.2. Dữ liệu có quan hệ một-nhiều
+### 13.2. One-to-Many Relational Data
 
-Ví dụ một khách có nhiều đơn:
+Example of one customer with multiple orders:
 
-| Test customer | Test order | Tình huống |
+| Test customer | Test order | Scenario |
 | --- | --- | --- |
-| test-user-001 | test-order-001 | Đã thanh toán, đang giao |
-| test-user-001 | test-order-002 | Đã hoàn tiền |
-| test-user-002 | test-order-003 | Đơn hủy |
-| test-user-003 | không có | Tài khoản chưa có giao dịch |
+| test-user-001 | test-order-001 | Paid, shipping |
+| test-user-001 | test-order-002 | Refunded |
+| test-user-002 | test-order-003 | Cancelled |
+| test-user-003 | none | Account with zero transactions |
 
-Mã và thông tin trong bảng đều là **giả lập**, không liên hệ ID production. Có thể mở rộng thành hàng nghìn bản ghi với bộ sinh theo seed để test lặp lại.
+All IDs and details in the table are **mocked**, unrelated to production IDs. This can scale to thousands of records using seeded generators for repeatable tests.
 
-### 13.3. Tạo edge case có chủ đích
+### 13.3. Deliberately Constructing Edge Cases
 
-Các ca hiếm thường là nơi dữ liệu giả tốt hơn:
+Rare cases are where fake data excels:
 
-- Ngày 29/02 và mốc chuyển năm.
-- Tiếng Việt có dấu kết hợp, ký tự ngoài BMP, emoji.
-- Trường bị thiếu nhưng vẫn hợp lệ ở phiên bản cũ.
-- Bản ghi đã xóa mềm, đang chờ đồng bộ hoặc đã hết hạn.
-- Nhiều đơn được tạo đồng thời.
-- Quan hệ sai có chủ đích để thử kiểm tra toàn vẹn.
-- Người dùng rút lại consent giữa hai batch.
-- Dữ liệu thuộc tài khoản khác để test phân quyền.
+- February 29 and year-end transitions.
+- Combined-diacritic Vietnamese, non-BMP characters, emojis.
+- Missing fields that were valid under legacy versions.
+- Soft-deleted, pending-sync, or expired records.
+- Concurrent order creation.
+- Intentionally broken relationships to test integrity checks.
+- Users withdrawing consent between two batches.
+- Data belonging to another account to test authorization.
 
-Không cần giữ hồ sơ của người thật chỉ để có chuỗi Unicode hoặc một đơn hàng bị hoàn tiền.
+You do not need a real person's profile just to get a Unicode string or a refunded order.
 
-### 13.4. Tỷ lệ và phân bố
+### 13.4. Scale and Distributions
 
-Khi kiểm thử hiệu năng, cần số lượng và phân bố đủ giống thực tế, nhưng có thể sinh các giá trị không cá nhân. Nếu phân bố được tính từ production, cân nhắc xuất **thống kê tổng hợp đã giảm nguy cơ suy luận** thay vì bản ghi; những nhóm quá nhỏ vẫn có thể làm lộ thông tin.
+For performance testing, scale and distributions must resemble reality, yet values can remain non-personal. If distributions are measured from production, consider exporting **aggregated statistics with reduced inference risk** instead of records; tiny cohorts can still leak info.
 
-### 13.5. Dữ liệu nhạy cảm trong fixture
+### 13.5. Sensitive Data in Fixtures
 
-Nên dùng nhãn giả như **Tình huống bệnh lý A** hoặc **Loại tài liệu thử**, không sao chép câu chuyện, ảnh hoặc văn bản sức khỏe của người thật. Các trường như mã giấy tờ cần dùng giá trị rõ ràng không thật, ví dụ **TEST-ID-0001**, và tách test cần định dạng hợp lệ khỏi tình huống có thể liên hệ một người có thật.
+Use fake labels such as **Medical Scenario A** or **Test Document Type**, never copying real people's stories, photos, or health texts. Document ID fields should use clearly non-real values like **TEST-ID-0001**, separating format-validation tests from anything matching a real individual.
 
-### 13.6. Sử dụng domain và liên hệ giả an toàn
+### 13.6. Safe Fake Domains and Contacts
 
-Trong ví dụ và kiểm thử, ưu tiên miền **example.invalid** hoặc miền thử nghiệm được tổ chức kiểm soát, sinkhole email/SMS và mã liên hệ giả. Không dùng email hoặc số điện thoại ngẫu nhiên có thể thuộc người thật rồi bật hệ thống gửi thông báo ra ngoài.
+In examples and tests, prefer **example.invalid** or organization-controlled test domains, email/SMS sinkholes, and fake contact IDs. Never pick random emails or phone numbers that might belong to real people and let the system send outbound messages.
 
-## 14. Thận trọng khi tạo dữ liệu tổng hợp từ dữ liệu cá nhân
+## 14. Caution When Generating Synthetic Data from Personal Data
 
-### 14.1. Tạo synthetic là một quy trình xử lý
+### 14.1. Generating Synthetic Data Is Processing
 
-Ngay cả khi kết quả cuối không còn dữ liệu cá nhân, bước truy cập/huấn luyện từ bản ghi thật có thể vẫn là hoạt động xử lý cá nhân. Cần xác định **ai tạo, trên môi trường nào, dùng dữ liệu nào, giữ bao lâu và có rủi ro model memorization/reconstruction không**.
+Even if final outputs contain no personal data, accessing/training on real records can still be personal data processing. Identify **who generates it, in which environment, using which data, retained how long, and whether model memorization/reconstruction risks exist**.
 
-### 14.2. Đánh giá tính đại diện và quyền riêng tư song song
+### 14.2. Evaluate Representativeness and Privacy Together
 
-Một bộ dữ liệu tổng hợp có thể rất giống thống kê nguồn nhưng:
+A synthetic dataset can closely match source statistics yet:
 
-- Giữ nguyên một vài bản ghi hiếm.
-- Sao chép nguyên chuỗi văn bản hoặc mã định danh.
-- Tạo kết hợp trường có thể suy ra một người trong tập nhỏ.
-- Ghi nhớ những sự kiện đặc biệt nhạy cảm.
-- Làm biến mất edge case quan trọng, khiến kiểm thử không chính xác.
+- Retain a few rare records verbatim.
+- Copy original text strings or identifiers verbatim.
+- Produce field combinations deducible to one person in a small set.
+- Memorize particularly sensitive events.
+- Drop critical edge cases, causing inaccurate tests.
 
-Vì vậy cần cả **kiểm tra utility** và **kiểm tra rủi ro tiết lộ**, không lấy một chỉ số độ giống làm bảo đảm an toàn.
+Therefore, run both **utility checks** and **disclosure-risk checks**; never treat one similarity metric as a safety guarantee.
 
-### 14.3. Kiểm tra mức trùng và tái nhận diện
+### 14.3. Checking Duplication and Re-Identification
 
-Có thể cần kiểm tra:
+Checks may include:
 
-- Dòng nào giống hệt hoặc gần giống bản ghi nguồn trên tập đặc trưng phù hợp?
-- Có email, số điện thoại, địa chỉ hoặc mã gốc xuất hiện không?
-- Các giá trị hiếm có thể được liên kết qua nguồn ngoài không?
-- Một đối tượng có thể bị suy đoán là có mặt trong tập huấn luyện không?
-- Có cơ chế hạn chế truy vấn hoặc model inversion khi chia sẻ mô hình sinh không?
+- Are any rows identical or near-identical to source records on relevant features?
+- Do real emails, phone numbers, addresses, or original IDs appear?
+- Can rare values be linked via external sources?
+- Can a subject be inferred to have been in the training set?
+- Are query limits or model-inversion defenses present if sharing the generative model?
 
-Việc kiểm tra phải thực hiện **ở vùng dữ liệu được phép**, tránh xuất chính tập đối chiếu production sang môi trường rộng quyền.
+Run checks **inside an authorized data zone**, avoiding exporting the production comparison set into wide-access environments.
 
-### 14.4. Không gắn nhãn “đã ẩn danh” chỉ vì dùng AI để tạo
+### 14.4. Do Not Label “Anonymized” Merely Because AI Generated It
 
-Nếu mô hình chỉ biến đổi từng bản ghi bằng cách thay họ tên nhưng giữ nguyên các trường còn lại, kết quả có thể là **bút danh hoặc che dữ liệu**, không phải ẩn danh thực chất.
+If a model only transforms each record by swapping names while keeping remaining fields intact, the result may be **pseudonymization or masking**, not true anonymization.
 
-### 14.5. Lưu kết luận và giới hạn chia sẻ
+### 14.5. Record Conclusions and Sharing Limits
 
-Nếu một tập dữ liệu được đánh giá đủ điều kiện sử dụng dưới hình thức không phải dữ liệu cá nhân trong bối cảnh cụ thể, vẫn cần ghi **phạm vi đánh giá, giả định, người nhận và điều kiện sử dụng**. Việc cung cấp cho một nhà nghiên cứu có nguồn liên kết khác có thể thay đổi khả năng nhận diện lại.
+If a dataset is assessed as qualifying for non-personal use in a specific context, still document **assessment scope, assumptions, recipients, and usage conditions**. Giving it to a researcher who holds another linking source can alter re-identification potential.
 
-## 15. Đánh giá rủi ro quyền riêng tư cho non-production
+## 15. Privacy Risk Assessment for Non-Production
 
-### 15.1. Không chỉ chấm nguy cơ bị tấn công
+### 15.1. Do Not Score Only External Attack Risk
 
-Kịch bản có thể gồm:
+Scenarios can include:
 
-- QA có thể tìm hồ sơ của bạn bè hoặc đồng nghiệp mà không có nhiệm vụ.
-- Bản dump được gửi đến cloud storage cá nhân.
-- Screenshot của test chứa thông tin khách được đưa vào issue tracker công khai.
-- Staging gửi SMS thật hoặc kích hoạt webhook đối tác.
-- Dữ liệu nhạy cảm được gửi sang SaaS monitoring/AI không được đánh giá.
-- Tập dữ liệu test không có retention và bị giữ qua nhiều năm.
-- Dữ liệu đã xóa ở production vẫn hiện trong staging.
-- Nhà thầu được cấp quyền test nhưng vẫn giữ quyền sau khi hợp đồng kết thúc.
-- Snapshot test được dùng cho demo trước khách hàng khác.
+- QA looking up friends' or colleagues' profiles without a task.
+- Dumps sent to personal cloud storage.
+- Test screenshots with customer info posted to a public issue tracker.
+- Staging sending real SMS or firing partner webhooks.
+- Sensitive data sent to unassessed SaaS monitoring/AI.
+- Test datasets lacking retention kept for years.
+- Production-erased data still appearing in staging.
+- Contractors granted test access retaining it post-contract.
+- Test snapshots used for demos to other customers.
 
-### 15.2. Khả năng xảy ra và mức độ ảnh hưởng
+### 15.2. Likelihood and Impact
 
-**Likelihood** hỏi khả năng sự kiện xảy ra trong phạm vi/điều kiện được xét. **Impact** hỏi hậu quả đối với cá nhân nếu xảy ra: mất quyền kiểm soát, quấy rối, lừa đảo, tiết lộ sức khỏe, việc làm, tài chính, vị trí hoặc quyền lợi.
+**Likelihood** asks how probable an event is within the evaluated scope/conditions. **Impact** asks the consequences to individuals if it occurs: loss of control, harassment, fraud, exposure of health, employment, finances, location, or rights.
 
-| Kịch bản | Yếu tố ảnh hưởng likelihood | Yếu tố ảnh hưởng impact |
+| Scenario | Factors affecting likelihood | Factors affecting impact |
 | --- | --- | --- |
-| Dump nằm trên laptop | Máy có quản lý không, quyền và chia sẻ file thế nào | Loại dữ liệu, số cá nhân, độ nhạy, khả năng bị sao chép |
-| Screenshot trong CI | Test có tự chụp hình, artifact ai xem được | Nội dung hiện trên màn hình, thời gian lưu, tính công khai |
-| Email thật từ staging | Credential và endpoint có bị chặn không | Thông tin gửi nhầm, hậu quả và số người nhận |
-| Nhà thầu truy cập tập dữ liệu | Quyền, xác thực, thời hạn, giám sát | Dữ liệu nhạy cảm và khả năng dùng tiếp ngoài mục đích |
-| Dữ liệu xóa ở production nhưng còn test | Test có lịch refresh/xóa và bản đồ bản sao không | Quyền chủ thể, rủi ro kéo dài hoặc sử dụng sai |
+| Dump sitting on laptop | Device management, permissions, file sharing | Data types, subject count, sensitivity, copyability |
+| Screenshot in CI | Auto-capture enabled, who views artifacts | Displayed content, retention, publicness |
+| Real email from staging | Whether credentials and endpoints are blocked | Misdirected content, consequences, recipient count |
+| Contractor accesses dataset | Permissions, authentication, expiry, monitoring | Sensitive data and out-of-purpose reuse risk |
+| Deleted in prod, still in test | Refresh/deletion schedule and copy map | Subject rights, prolonged risk, or misuse |
 
-Điểm số nội bộ chỉ hỗ trợ ưu tiên; **không tự cho phép sao chép nếu hoạt động thiếu cơ sở/điều kiện xử lý**.
+Internal scores only help prioritize; **they never authorize copying if the activity lacks a valid basis/conditions**.
 
-### 15.3. Dấu hiệu cần đánh giá sâu
+### 15.3. Triggers for Deeper Assessment
 
-- Tập dữ liệu chứa sức khỏe, sinh trắc, trẻ em, vị trí rất chi tiết hoặc hoàn cảnh riêng tư.
-- Số lượng lớn hoặc có khả năng ghép nhiều nguồn thành hồ sơ sâu.
-- Nhà thầu hoặc vendor ở ngoài phạm vi xử lý hiện tại.
-- Môi trường có kết nối outbound khó kiểm soát.
-- Dữ liệu được lưu hoặc sao chép lâu, không có cơ chế thu hồi/xóa.
-- Việc công khai hoặc sử dụng sai có thể gây hậu quả đặc biệt nghiêm trọng.
-- Không rõ trường nào được thu, ai truy cập hoặc có thể tái nhận diện.
+- Datasets holding health, biometrics, children's data, granular location, or private circumstances.
+- Large scale or ability to combine multiple sources into rich profiles.
+- Contractors or vendors outside current processing scope.
+- Environments with hard-to-control outbound connectivity.
+- Long-retained or widely copied data lacking revocation/deletion mechanisms.
+- Particularly severe harm if disclosed or misused.
+- Unclear which fields are collected, who accesses, or whether re-identifiable.
 
-Trong những trường hợp cần theo pháp luật, phải xem **PIA/DPIA, tham vấn hoặc biện pháp bổ sung** trước hoạt động. Không giả định một thang điểm L×I cố định quyết định nghĩa vụ DPIA.
+Where required by law, consider **PIA/DPIA, consultation, or extra safeguards** prior to the activity. Never assume a fixed L×I score dictates statutory DPIA obligations.
 
-### 15.4. Đánh giá rủi ro còn lại
+### 15.4. Assessing Residual Risk
 
-Một kiểm soát chỉ được tính có hiệu lực khi đã được triển khai và có bằng chứng. Ví dụ lời hứa “sẽ chặn email live trước demo” không làm giảm likelihood gửi nhầm hiện tại nếu credential live vẫn hoạt động. Ghi riêng **rủi ro hiện tại, kế hoạch giảm và mức dự kiến sau cải tiến**.
+A control counts as effective only once implemented and evidenced. For example, promising “we'll block live email before the demo” does not reduce current misdirected-send likelihood while live credentials remain active. Document separately **current risk, mitigation plan, and expected post-remediation level**.
 
-## 16. Quyền của chủ thể dữ liệu khi tồn tại bản sao test
+## 16. Data Subject Rights When Test Copies Exist
 
-### 16.1. Tại sao quyền cá nhân liên quan tới non-production?
+### 16.1. Why Individual Rights Apply to Non-Production
 
-Dữ liệu cá nhân thật trong staging hoặc QA vẫn có thể là dữ liệu cá nhân đang được tổ chức xử lý. Không nên mặc định rằng vì là “bản sao nội bộ” nên nó không liên quan đến yêu cầu truy cập, đính chính, xóa, hạn chế hoặc các quyền khác theo luật áp dụng.
+Real personal data in staging or QA can remain personal data processed by the organization. Never assume that being an “internal copy” exempts it from access, rectification, erasure, restriction, or other rights under applicable law.
 
-### 16.2. Vấn đề thường gặp
+### 16.2. Common Problems
 
-- Cá nhân yêu cầu xóa, production được xử lý nhưng staging không có danh mục để tìm.
-- Người dùng rút lại lựa chọn cho mục đích phụ; bản sao test vẫn được dùng trong thử nghiệm ngoài phạm vi.
-- Một hồ sơ đã đính chính ở nguồn nhưng ảnh thử và snapshot cũ còn chứa giá trị sai.
-- Dữ liệu được giữ trong CI artifact dài hơn chính nguồn production.
-- Khi điều tra sự cố, nhóm không biết những ai đã nhận bản copy và có tiếp tục dùng không.
+- Individual requests erasure; production handles it, yet staging lacks an inventory entry to find it.
+- User withdraws choice for a secondary purpose; test copies remain in out-of-scope experiments.
+- Profile corrected at source, yet old test images and snapshots hold wrong values.
+- Data persists in CI artifacts longer than the production source itself.
+- During incident response, teams do not know who received copies or still uses them.
 
-### 16.3. Quản lý quyền theo nguồn và bản sao
+### 16.3. Managing Rights Across Sources and Copies
 
-Thiết kế cần có:
+Designs should include:
 
-1. **Định danh tập dữ liệu**: dataset ID, nguồn, thời điểm, phạm vi và owner.
-2. **Bản đồ vị trí**: môi trường đích, storage, log, artifact, nhà cung cấp.
-3. **Người phụ trách**: ai nhận và thực thi yêu cầu có liên quan.
-4. **Cơ chế xử lý**: xóa, hạn chế, refresh hoặc chặn sử dụng theo điều kiện pháp lý.
-5. **Kiểm chứng**: không chỉ xóa ở một bảng; cần rà soát bản sao liên quan.
-6. **Bằng chứng**: ghi tác vụ và kết quả nhưng không lưu toàn bộ dữ liệu nhạy cảm thêm lần nữa.
+1. **Dataset identification**: dataset ID, source, timestamp, scope, and owner.
+2. **Location map**: target environments, storage, logs, artifacts, vendors.
+3. **Accountable owners**: who receives and executes relevant requests.
+4. **Execution mechanism**: delete, restrict, refresh, or block use per legal conditions.
+5. **Verification**: do not delete in just one table; check related copies.
+6. **Evidence**: record tasks and outcomes without duplicating all sensitive data again.
 
-Quyền và ngoại lệ có thể khác theo luật; ví dụ một bản sao lưu hoặc bằng chứng phục vụ nghĩa vụ khác có quy tắc riêng. Nhưng cần **đánh giá và giải thích theo thực tế**, không dùng nhãn “test” làm căn cứ từ chối chung.
+Rights and exceptions may vary by law; for instance, backups or evidence retained for another obligation have distinct rules. Yet **evaluate and explain truthfully**, never using “test” as a blanket refusal excuse.
 
-### 16.4. Giải pháp gốc: không tạo bản sao không cần
+### 16.4. Root Solution: Avoid Creating Unneeded Copies
 
-Nếu QA dùng hoàn toàn dữ liệu giả không liên hệ người thật, yêu cầu xóa hồ sơ của một khách ở production sẽ không phải truy vết một bản sao QA tương ứng. **Giảm thu và sao chép ngay từ thiết kế làm giảm cả rủi ro lẫn gánh nặng thực hiện quyền.**
+If QA uses solely fake data unlinked to real people, a customer's production erasure request will not require hunting down a matching QA copy. **Minimizing collection and copying by design cuts both risk and rights-fulfillment burden.**
 
-## 17. Runbook ngoại lệ: từ đề nghị đến đóng vòng đời
+## 17. Exception Runbook: From Request to Lifecycle Closure
 
-### Giai đoạn A — Tiếp nhận và phản biện nhu cầu
+### Phase A — Intake and Challenging Necessity
 
-**Đầu vào:** Kịch bản lỗi, ticket, mục tiêu test, giả thuyết về đặc tính dữ liệu và lý do cần kiểm chứng.
+**Inputs:** Bug scenario, ticket, test goal, hypothesis about data properties, and reason requiring verification.
 
-**Người tham gia:** Chủ hệ thống/nghiệp vụ, kỹ sư, QA, Security và đầu mối Privacy/Legal nếu có dữ liệu cá nhân thật.
+**Participants:** System/business owner, engineering, QA, Security, and Privacy/Legal contact if real personal data is involved.
 
-**Hành động:**
+**Actions:**
 
-1. Viết sự cố cần tái hiện, không đưa dữ liệu cá nhân thật vào ticket khi không cần.
-2. Xem fixture, synthetic, dữ liệu đã ẩn danh thực chất hoặc kiểm thử giới hạn tại nguồn.
-3. Đánh giá lợi ích và giới hạn của những phương án thay thế.
-4. Nếu còn nhu cầu dùng dữ liệu thật, xác định rõ trường và bản ghi tối thiểu.
-5. Sàng lọc điều kiện xử lý, quyền, vendor, đánh giá tác động và rủi ro.
+1. Document the issue to reproduce without putting real personal data into the ticket unnecessarily.
+2. Check fixtures, synthetic data, genuinely anonymized data, or bounded at-source testing.
+3. Evaluate benefits and limits of alternatives.
+4. If real-data need remains, define exact minimal fields and records.
+5. Screen processing conditions, rights, vendors, impact assessments, and risks.
 
-**Điểm dừng:** Không có mục đích hợp lệ hoặc không chứng minh được sự cần thiết → **không sao chép dữ liệu thật**, tiếp tục phát triển phương pháp test an toàn hơn.
+**Stop gate:** No valid purpose or necessity unproven → **do not copy real data**; keep developing safer test methods.
 
-### Giai đoạn B — Xác minh môi trường đích
+### Phase B — Verify Target Environment
 
-Trước khi trích xuất, người phụ trách kiểm tra:
+Before extraction, responsible owners verify:
 
-- ID môi trường và owner.
-- Ai có quyền đọc, xuất, cập nhật và quản trị.
-- Kết nối mạng, kênh outbound và các credential đang được cấu hình.
-- Vendor, cloud region, subprocessor và công cụ quan sát.
-- Khả năng chụp screenshot, tạo artifact/log và backup.
-- Cách giới hạn tệp, dữ liệu tạm và hạn dùng.
-- Cơ chế theo dõi và thu hồi quyền.
-- Cách chứng minh xóa và xử lý khi test bị gián đoạn.
+- Environment ID and owner.
+- Who holds read, export, update, and admin permissions.
+- Network connections, outbound paths, and configured credentials.
+- Vendors, cloud regions, subprocessors, and observability tools.
+- Screenshot capture, artifact/log generation, and backups.
+- How temporary files, scratch data, and expiry limits are enforced.
+- Monitoring and permission revocation mechanisms.
+- Deletion verification and handling if tests abort early.
 
-**Điểm dừng:** Môi trường có tài khoản chung không truy vết, kết nối đến hệ thống live không kiểm soát hoặc không có kế hoạch xóa → cần khắc phục trước.
+**Stop gate:** Environment has untraceable shared accounts, uncontrolled live connections, or no deletion plan → remediate first.
 
-### Giai đoạn C — Thẩm định và phê duyệt
+### Phase C — Assessment and Approval
 
-Hồ sơ phải ghi:
+The record must capture:
 
-- Quyết định được phép hoặc không được phép theo quy trình.
-- Phạm vi trường/bản ghi, mục tiêu test, thời hạn và người được truy cập.
-- Biện pháp xử lý dữ liệu trước khi chuyển, nếu có.
-- Những nghĩa vụ về thông báo, cơ sở xử lý, dữ liệu nhạy cảm hoặc chuyển dữ liệu đã được xem.
-- Rủi ro còn lại và điều kiện bắt buộc trước thực hiện.
-- Người được ủy quyền thực thi và người kiểm chứng độc lập khi cần.
+- Approved or denied decision per workflow.
+- Field/record scope, test goal, duration, and authorized accessors.
+- Pre-transfer data treatment measures, if any.
+- Reviewed obligations regarding notices, processing basis, sensitive data, or transfers.
+- Residual risk and mandatory preconditions before execution.
+- Authorized executor and independent verifier when required.
 
-**Không dùng chữ ký của người không có thẩm quyền để thay kết luận về luật áp dụng**.
+**Never let an unauthorized person's signature substitute for conclusions on applicable law.**
 
-### Giai đoạn D — Chuẩn bị dữ liệu trong vùng được phép
+### Phase D — Prepare Data Inside Authorized Zone
 
-Nếu đã được phép:
+If approved:
 
-1. Ưu tiên thực hiện trích lọc/biến đổi **ngay trong vùng nguồn được quản trị**.
-2. Không xuất toàn bộ bản ghi rồi mới xóa bớt trên laptop.
-3. Không đưa khóa ánh xạ bút danh, mật khẩu, OTP hoặc secret production sang test.
-4. Đối chiếu schema và dữ liệu thật sự đi qua đường chuyển.
-5. Đặt dataset ID, owner, thời hạn hết hạn và phạm vi sử dụng.
-6. Bảo vệ kênh truyền và quyền truy cập theo rủi ro.
-7. Lưu bằng chứng thao tác ở mức tối thiểu, không lưu thêm một bản dump vào audit.
+1. Prefer extracting/transforming **directly inside the governed source zone**.
+2. Never export full records and trim them afterward on a laptop.
+3. Never transfer pseudonym mapping keys, passwords, OTPs, or production secrets to test.
+4. Verify schemas and data actually traversing the transfer path.
+5. Assign dataset ID, owner, expiration timestamp, and usage scope.
+6. Protect transfer channels and access permissions proportionately to risk.
+7. Log minimal operational evidence without storing another dump inside audits.
 
-### Giai đoạn E — Kiểm thử theo phạm vi
+### Phase E — Scoped Testing
 
-- Chỉ chạy testcase được phê duyệt.
-- Không tự tái sử dụng tập dữ liệu cho demo, nghiên cứu khác hoặc huấn luyện AI.
-- Không bật logging chứa raw payload để “xem cho rõ” nếu chưa đánh giá.
-- Không mở rộng người dùng hoặc môi trường đích tùy tiện.
-- Dừng khi có dấu hiệu dữ liệu rời phạm vi, bị gửi ra live endpoint hoặc xuất hiện trong CI artifact ngoài kế hoạch.
-- Ghi kết quả kỹ thuật bằng **thông tin đã giảm**, đủ để nhóm tái hiện lỗi trong tương lai bằng fixture.
+- Run only approved test cases.
+- Do not reuse the dataset for demos, other research, or AI training.
+- Do not enable raw-payload logging “to see better” without assessment.
+- Do not arbitrarily expand users or target environments.
+- Halt if signs appear of data leaving scope, hitting live endpoints, or landing in unplanned CI artifacts.
+- Record technical findings in **minimized form**, sufficient for the team to reproduce via fixtures in the future.
 
-### Giai đoạn F — Đóng, xóa và kiểm chứng
+### Phase F — Closure, Deletion, and Verification
 
-Sau khi hoàn tất hoặc hết hạn:
+Upon completion or expiration:
 
-1. Dừng job, khóa đường truy cập và thu hồi quyền tạm.
-2. Xóa tập dữ liệu khỏi môi trường kiểm thử theo cơ chế phù hợp.
-3. Tìm và xử lý bản sao trong snapshot, object storage, container, local cache, tệp export, CI artifact và công cụ bên ngoài.
-4. Kiểm tra việc xóa/giới hạn theo quy tắc backup và khôi phục; không tự hứa mọi bản sao lưu tức thì biến mất khi hệ thống có lịch vòng đời riêng phải được đánh giá.
-5. Kiểm tra dữ liệu không được tự động tái tạo qua restore, pipeline refresh hoặc queue replay.
-6. Lưu **bằng chứng xóa tối thiểu**: dataset ID, job reference, người xác nhận, thời điểm, phạm vi và ngoại lệ còn lại đã được duyệt.
-7. Cập nhật ticket, đóng quyền và tạo fixture an toàn nếu đã hiểu nguyên nhân lỗi.
+1. Stop jobs, close access paths, and revoke temporary permissions.
+2. Delete the dataset from the test environment via appropriate mechanisms.
+3. Locate and handle copies in snapshots, object storage, containers, local caches, exports, CI artifacts, and external tools.
+4. Check deletion/restriction per backup and recovery rules; never promise all backups vanish immediately when systems have separate lifecycle schedules requiring assessment.
+5. Verify data will not automatically recreate via restores, pipeline refreshes, or queue replays.
+6. Save **minimal deletion evidence**: dataset ID, job reference, verifier, timestamp, scope, and approved residual exceptions.
+7. Update tickets, close permissions, and build a safe fixture once root cause is understood.
 
-### 17.1. Nguyên tắc “trạng thái” thay cho lời hứa
+### 17.1. Principle of “States” Instead of Promises
 
-| Trạng thái | Ý nghĩa | Điều chưa được nói |
+| State | Meaning | What it does NOT state |
 | --- | --- | --- |
-| REQUESTED | Có đề nghị nhưng chưa thẩm định | “Đã được phép dùng” |
-| ALTERNATIVES_REVIEWED | Đã xem dữ liệu ít xâm lấn hơn | “Bắt buộc phải dùng thật” |
-| LEGAL_AND_SECURITY_APPROVED | Điều kiện được thẩm định theo phạm vi | “Mọi bản sao đều được bảo vệ vĩnh viễn” |
-| DATA_PREPARED | Tập dữ liệu được chuẩn bị/giảm theo thiết kế | “Đã nhập vào test” |
-| TEST_ACTIVE | Có kiểm thử đang chạy | “Được dùng cho mục đích khác” |
-| TEST_DONE | Testcase đã xong | “Dữ liệu đã xóa” |
-| CLEANUP_IN_PROGRESS | Đang xử lý các bản sao | “Mọi dữ liệu đã biến mất” |
-| CLEANUP_VERIFIED | Kiểm chứng theo phạm vi và chính sách | “Không còn hậu quả ở những nơi ngoài phạm vi xác minh” |
-| CLOSED | Hồ sơ hoàn tất và có owner quản trị | “Không thể mở lại nếu phát hiện sai” |
+| REQUESTED | Proposal submitted, not yet assessed | “Permitted to use” |
+| ALTERNATIVES_REVIEWED | Less intrusive options evaluated | “Real data is mandatory” |
+| LEGAL_AND_SECURITY_APPROVED | Conditions assessed within scope | “Every copy is protected forever” |
+| DATA_PREPARED | Dataset prepared/reduced per design | “Already imported to test” |
+| TEST_ACTIVE | Approved test is running | “Usable for other purposes” |
+| TEST_DONE | Test cases finished | “Data is deleted” |
+| CLEANUP_IN_PROGRESS | Handling copies | “All data is gone” |
+| CLEANUP_VERIFIED | Verified within scope and policy | “Zero residue in unverified places” |
+| CLOSED | Record complete with accountable owner | “Cannot reopen if error found” |
 
-## 18. Lưu giữ, xóa và chống tái xuất hiện
+## 18. Retention, Deletion, and Anti-Resurrection
 
-### 18.1. Dùng dữ liệu thật phải có thời hạn ngay từ đầu
+### 18.1. Real-Data Use Must Have an Upfront Expiration
 
-Không nên ghi “xóa khi không cần nữa” mà không có mốc hoặc owner. Một hồ sơ ngoại lệ có thể quy định:
+Never write “delete when no longer needed” without dates or owners. An exception record can specify:
 
-- Thời điểm bắt đầu dùng.
-- Thời điểm kết thúc dự kiến.
-- Thời hạn tối đa trước khi cần xem xét lại.
-- Khi nào tự khóa quyền hoặc dừng test.
-- Khi nào xóa hoặc chuyển sang quy trình lưu được phê duyệt.
-- Ai chịu trách nhiệm kiểm chứng.
+- Usage start time.
+- Expected end time.
+- Maximum duration before re-review.
+- When permissions auto-lock or tests halt.
+- When to delete or transition to an approved retention workflow.
+- Who is accountable for verification.
 
-**Không có một con số ngày chung** hợp lệ cho mọi dữ liệu. Thời hạn phải phù hợp mục đích, nghĩa vụ và tình huống thật.
+**There is no single universal day-count** valid for all data. Duration must fit purpose, obligations, and real circumstances.
 
-### 18.2. Những bản sao cần đưa vào kế hoạch
+### 18.2. Copies to Include in Cleanup Plans
 
-| Vị trí | Cách dữ liệu có thể còn | Câu hỏi cần kiểm chứng |
+| Location | How data can linger | Verification question |
 | --- | --- | --- |
-| Database test | Bảng, index, snapshot | Đã xóa bộ dữ liệu/instance đúng phạm vi chưa? |
-| Object storage | File dump/CSV/parquet/ảnh | Có bản sao hoặc versioning không? |
-| VM/container | Disk image, volume, build layer | Image/volume tạm có bị giữ lại không? |
-| Local machine | Downloads, thư mục dự án, cache | Có đồng bộ cloud hoặc backup cá nhân không? |
-| CI/CD | Artifact, runner cache, log | TTL và quyền tải như thế nào? |
-| Issue tracker | Tệp đính kèm, screenshot, comment | Có ảnh/data cần che và xử lý không? |
-| Observability | Trace/request body, exception | Có dữ liệu nhận diện và retention riêng không? |
-| Vendor | Tệp debug, sandbox, dịch vụ hỗ trợ | Có xác nhận xử lý và nghĩa vụ tiếp theo không? |
-| Backup | Bản lưu theo chu kỳ | Có kiểm soát sử dụng, khôi phục và hạn lưu không? |
-| Event/queue | Message, dead-letter, replay | Có thể ghi lại dữ liệu sau khi xóa không? |
+| Test database | Tables, indexes, snapshots | Were dataset/instances deleted within exact scope? |
+| Object storage | Dump/CSV/parquet/image files | Are replicas or object versioning enabled? |
+| VM/container | Disk images, volumes, build layers | Are temporary images/volumes retained? |
+| Local machine | Downloads, project folders, caches | Did cloud sync or personal backups capture it? |
+| CI/CD | Artifacts, runner caches, logs | What are TTLs and download permissions? |
+| Issue tracker | Attachments, screenshots, comments | Are there images/data needing redaction and disposal? |
+| Observability | Traces/request bodies, exceptions | Is identifying data present with separate retention? |
+| Vendors | Debug files, sandboxes, support services | Is disposal confirmed and further obligations checked? |
+| Backups | Periodic snapshots | Are usage, restore, and retention controlled? |
+| Events/queues | Messages, dead-letter, replay | Can it rewrite data after deletion? |
 
-### 18.3. Backup và nghĩa vụ lưu khác bản sao dùng hằng ngày
+### 18.3. Backups and Retention Obligations Differ from Everyday Copies
 
-Không có quy tắc chung rằng mọi backup phải được xóa tức thì hoặc có thể giữ vô hạn. Cần xác định **mục đích, điều kiện pháp lý, khả năng truy cập, lịch vòng đời, cơ chế phục hồi và tác động đến yêu cầu quyền**. Nếu có ngoại lệ giữ một bản sao theo nghĩa vụ, phạm vi sử dụng phải được giới hạn đúng mục đích.
+There is no blanket rule that every backup must be deleted instantly or may be kept forever. Determine **purpose, legal conditions, accessibility, lifecycle schedules, recovery mechanisms, and impact on rights requests**. If an exception retains a copy under an obligation, restrict its use strictly to that purpose.
 
-### 18.4. Ngăn dữ liệu trở lại sau khi xóa
+### 18.4. Preventing Data from Returning After Deletion
 
-Một pipeline staging định kỳ khôi phục snapshot production cũ có thể **tự tái tạo dữ liệu** sau khi đã xóa. Cần xem:
+A staging pipeline that periodically restores old production snapshots can **automatically recreate data** after deletion. Check:
 
-- Tác vụ cron và data refresh.
-- Dead-letter queue và retry.
-- Tệp nguồn ở object storage.
-- Snapshot làm mẫu cho môi trường mới.
-- Cache/CDN và search index.
-- Chức năng restore/clone môi trường.
-- Vendor có giữ bản cache riêng không.
+- Cron jobs and data refreshes.
+- Dead-letter queues and retries.
+- Source files in object storage.
+- Template snapshots for new environments.
+- Caches/CDNs and search indexes.
+- Environment restore/clone features.
+- Whether vendors hold separate caches.
 
-Kiểm thử cleanup phải bao gồm **một lần khôi phục giả lập hoặc replay được kiểm soát**, không chỉ lệnh DELETE ở database.
+Cleanup verification must include a **controlled simulated restore or replay test**, not merely a database `DELETE` statement.
 
-### 18.5. Không biến bằng chứng xóa thành bản sao mới
+### 18.5. Do Not Turn Deletion Evidence into a New Copy
 
-Không nên đính kèm toàn bộ dữ liệu trước và sau khi xóa để “chứng minh”. Thường có thể dùng mã tập dữ liệu, checksum của artifact khi phù hợp, job ID, số lượng/tình trạng bản ghi và xác nhận có phân quyền. Nếu checksum có khả năng liên kết dữ liệu nhạy cảm, cũng cần bảo vệ và đánh giá phạm vi.
+Never attach full before/after data to “prove” deletion. Usually dataset IDs, artifact checksums where appropriate, job IDs, record counts/statuses, and authorized confirmations suffice. If a checksum could link sensitive data, protect and scope it too.
 
-## 19. CI/CD, test automation và logging
+## 19. CI/CD, Test Automation, and Logging
 
-### 19.1. Runner là một môi trường xử lý dữ liệu
+### 19.1. Runners Are Data Processing Environments
 
-Khi unit/integration/e2e test sử dụng dữ liệu thật, CI runner có thể:
+When unit/integration/e2e tests touch real data, CI runners can:
 
-- Lưu workspace và cache sau khi job kết thúc.
-- Ghi console output và exception chứa dữ liệu.
-- Tạo artifact tải được cho cả dự án.
-- Quay video màn hình và network trace.
-- Truyền log tới nhà cung cấp CI bên ngoài.
-- Có secret hoặc token để truy cập production.
+- Retain workspaces and caches after jobs finish.
+- Write console outputs and exceptions containing data.
+- Produce artifacts downloadable across the entire project.
+- Record screen videos and network traces.
+- Stream logs to external CI providers.
+- Hold secrets or tokens reaching production.
 
-Do đó không mặc định CI là “chỉ chạy code, không có dữ liệu”.
+Therefore, never assume CI is “just running code, no data.”
 
-### 19.2. Mặc định dùng fixture trong pipeline
+### 19.2. Default to Fixtures in Pipelines
 
-Một pipeline tốt nên:
+A sound pipeline should:
 
-- Tạo dữ liệu giả trước mỗi lần test bằng seed cố định khi cần.
-- Chạy test trên database tạm riêng với dữ liệu được tạo trong job.
-- Không truy cập production để lấy bản ghi.
-- Chặn host/credential production và dịch vụ live ngoài phạm vi.
-- Hạn chế screenshot/trace hoặc dùng giao diện không chứa dữ liệu thật.
-- Xóa workspace/artifact tạm theo cấu hình đã kiểm tra.
-- Có test phân quyền và xử lý mục đích/quyền bằng fixture.
+- Generate fake data before each test run using a fixed seed when needed.
+- Run tests on ephemeral databases with job-created data.
+- Never reach production to pull records.
+- Block production hosts/credentials and out-of-scope live services.
+- Limit screenshots/traces or run UIs without real data.
+- Clean temporary workspaces/artifacts per verified config.
+- Include authorization and purpose/rights tests using fixtures.
 
-### 19.3. Phát hiện dữ liệu production bị đưa nhầm
+### 19.3. Detecting Accidental Production Data Insertion
 
-Có thể thiết kế kiểm tra:
+Checks can be designed:
 
-1. Tập dữ liệu phải có **manifest/provenance** với loại dữ liệu và owner.
-2. Nếu manifest chỉ ra có dữ liệu cá nhân thật, job phải dừng trừ khi đi qua ngoại lệ được duyệt đúng phạm vi.
-3. Kiểm tra các mẫu dữ liệu không được phép ở artifact/log bằng biện pháp phù hợp, tránh sao chép nội dung nhạy cảm mới vào công cụ quét ngoài.
-4. Kiểm tra nguồn database connection và endpoint egress.
-5. Theo dõi và báo cáo thao tác nhập dữ liệu lớn vào môi trường non-prod.
+1. Datasets must carry a **manifest/provenance** noting data class and owner.
+2. If the manifest indicates real personal data, jobs must halt unless backed by an exact-scope approved exception.
+3. Scan artifacts/logs for forbidden data patterns appropriately without shipping new sensitive content to external scanners.
+4. Check database connection sources and egress endpoints.
+5. Monitor and report bulk data imports into non-prod environments.
 
-**Lưu ý:** Quét theo regex chỉ là tín hiệu; không thể phát hiện đầy đủ dữ liệu cá nhân hoặc chứng minh dữ liệu không còn nhận diện được. Manifest có thể bị khai sai; kiểm soát phải có **nguồn đáng tin cậy và phân quyền**, không chỉ một file tự khai.
+**Note:** Regex scanning is only a signal; it cannot detect all personal data or prove data is unidentifiable. Manifests can be misdeclared; controls must rely on **trusted sources and permissions**, not self-asserted files.
 
-### 19.4. Nguy cơ từ screenshot và report
+### 19.4. Risks from Screenshots and Reports
 
-Đặc biệt khi test thất bại, framework có thể lưu:
+Especially on test failure, frameworks may save:
 
-- Screenshot vùng chứa hồ sơ.
-- HAR/network response.
-- DOM snapshot.
-- Video phiên.
-- Console log và trace.
+- Screenshots of profile areas.
+- HAR/network responses.
+- DOM snapshots.
+- Session videos.
+- Console logs and traces.
 
-Nếu đã có ngoại lệ dữ liệu thật, cần xem **từng loại artifact**, người có quyền tải, nơi lưu, thời hạn và phương án làm sạch. Cách an toàn hơn vẫn là **dùng fixture** để test UI.
+If a real-data exception exists, review **each artifact type**, download permissions, storage locations, expiry, and cleanup. Safer still is **using fixtures** for UI tests.
 
-### 19.5. Không đưa dữ liệu thật vào Git
+### 19.5. Keep Real Data Out of Git
 
-Git history có thể lưu giá trị cũ dù một commit sau đã xóa file. Nếu phát hiện dump có PII trong repository, cần báo đúng quy trình bảo mật/quyền riêng tư, ngăn truy cập, đánh giá việc dữ liệu đã được clone/đẩy lên dịch vụ ngoài và thực hiện xử lý phù hợp. Chỉ sửa file ở commit mới **không chứng minh dữ liệu đã biến mất khỏi lịch sử hoặc các clone**.
+Git history retains old values even after a subsequent commit deletes the file. If a PII dump is found in a repo, report via proper security/privacy channels, restrict access, assess clones/pushes to external services, and execute appropriate remediation. Deleting the file in a new commit **does not prove data vanished from history or clones**.
 
-## 20. Nhà thầu, nhà cung cấp và công cụ AI
+## 20. Contractors, Vendors, and AI Tools
 
-### 20.1. Một nhà thầu QA có thể trở thành người nhận dữ liệu mới
+### 20.1. A QA Contractor Can Become a New Data Recipient
 
-Khi nhà thầu hoặc vendor được cấp quyền xem staging có dữ liệu khách thật, tổ chức phải đánh giá:
+When contractors or vendors gain access to staging holding real customer data, evaluate:
 
-- Họ đang đóng vai gì trong hoạt động xử lý?
-- Hợp đồng, chỉ dẫn và điều kiện truy cập tương ứng là gì?
-- Họ có được tải/export, quay video, lưu tệp cục bộ không?
-- Có nhà xử lý phụ hoặc công cụ test bên ngoài nào?
-- Vùng/lãnh thổ truy cập có nghĩa vụ riêng không?
-- Dữ liệu và quyền sẽ được thu hồi khi nào?
-- Quy trình incident và thông báo giữa các bên thế nào?
+- What role do they play in the processing activity?
+- What contracts, instructions, and access conditions apply?
+- Can they download/export, record videos, or store local files?
+- Are there subprocessors or external testing tools?
+- Do access regions/territories trigger specific obligations?
+- When will data and access be revoked?
+- How do incident and notification workflows operate between parties?
 
-Không vì vendor đã ký NDA mà tự cho phép truy cập mọi loại dữ liệu; NDA là **một biện pháp hợp đồng**, không thay tính cần thiết, điều kiện xử lý hay kiểm soát thực tế.
+Having a vendor sign an NDA does not automatically allow accessing every data type; an NDA is **a contractual measure**, not a substitute for necessity, processing conditions, or real controls.
 
-### 20.2. Sandbox của vendor chưa chắc là vùng kín
+### 20.2. A Vendor Sandbox Is Not Guaranteed Closed
 
-Một nhà cung cấp có thể gọi dịch vụ “sandbox” nhưng:
+A provider may label a service “sandbox” yet:
 
-- Log payload để debug.
-- Cho nhiều nhân viên hỗ trợ truy cập.
-- Lưu dữ liệu lâu hơn môi trường test.
-- Tự động chuyển dữ liệu sang khu vực xử lý khác.
-- Dùng dữ liệu nhằm cải thiện dịch vụ riêng.
+- Log payloads for debugging.
+- Allow broad support staff access.
+- Retain data longer than the test environment.
+- Route data across processing regions automatically.
+- Use data to improve its own services.
 
-Cần kiểm tra tài liệu, hợp đồng và hành vi kỹ thuật, không chỉ tin tên sản phẩm.
+Inspect documentation, contracts, and technical behavior—never trust the product name alone.
 
-### 20.3. Công cụ AI để tìm lỗi
+### 20.3. AI Tools for Debugging
 
-Việc dán stack trace có chứa email, nội dung chat hoặc dữ liệu sức khỏe vào công cụ AI bên ngoài có thể tạo **một hoạt động chia sẻ mới**. Trước khi dùng AI:
+Pasting stack traces containing emails, chat contents, or health data into external AI tools can create **a new sharing activity**. Before using AI:
 
-- Xác định công cụ có được phê duyệt và phạm vi dữ liệu cho phép không.
-- Ưu tiên tạo stack trace với dữ liệu giả hoặc cắt bỏ payload.
-- Xem thông tin được gửi, lưu, dùng huấn luyện hoặc chuyển cho bên nào.
-- Không dùng mô hình sinh nội dung để quyết định một dữ liệu đã vô danh mà không có đánh giá phù hợp.
-- Có cách khắc phục khi phát hiện dữ liệu thật đã được gửi nhầm.
+- Verify whether the tool is approved and what data scope is allowed.
+- Prefer generating stack traces with fake data or stripping payloads.
+- Check what info is sent, stored, used for training, or transferred onward.
+- Do not use generative models to decide whether a dataset is anonymous without proper assessment.
+- Maintain remediation steps if real data is sent by mistake.
 
-### 20.4. Công cụ analytics trong test
+### 20.4. Analytics Tools in Testing
 
-Một app staging có thể phát sự kiện thật vào tài khoản analytics production, làm lẫn báo cáo và tiết lộ ID/thuộc tính test chứa PII. Cần tách project, key, endpoint và kiểm soát outbound; ưu tiên mock hoặc tắt những luồng không cần.
+A staging app can emit real events into the production analytics account, polluting reports and exposing test IDs/attributes holding PII. Separate projects, keys, endpoints, and egress controls; prefer mocks or disabling unneeded streams.
 
-### 20.5. Vendor không thể xác nhận đã xóa
+### 20.5. Vendor Cannot Confirm Deletion
 
-Nếu tệp debug đã được đưa lên vendor và họ chưa có bằng chứng xóa, không tuyên bố rằng mọi bản sao đã biến mất. Phải quản lý trạng thái, hợp đồng, khả năng thu hồi và rủi ro còn lại theo quy trình; người có thẩm quyền đánh giá nghĩa vụ tiếp theo.
+If debug files went to a vendor lacking deletion evidence, never claim all copies vanished. Manage status, contracts, revocability, and residual risk per workflow; authorized people evaluate next obligations.
 
-## 21. Một ví dụ xuyên suốt: lỗi import hóa đơn cũ
+## 21. End-to-End Example: Legacy Invoice Import Bug
 
-### 21.1. Tình huống
+### 21.1. Scenario
 
-Một hệ thống hóa đơn có bản ghi từ phiên bản cũ. Sau khi nâng cấp, một số hóa đơn hiển thị sai vì trường **taxAmount** từng được lưu dưới nhiều kiểu và có dòng thiếu thuộc tính **currency**. Nhóm QA đề nghị chụp toàn bộ production database để tìm lỗi.
+An invoicing system has records from legacy versions. After an upgrade, some invoices render incorrectly because `taxAmount` was stored across multiple types and some line items lack a `currency` attribute. QA asks to snapshot the entire production database to hunt the bug.
 
-### 21.2. Đánh giá nhu cầu thực tế
+### 21.2. Evaluating Real Need
 
-Đặc tính gây lỗi có thể là:
+Fault-triggering properties may include:
 
-- Giá trị thuế được biểu diễn bằng số thực hoặc chuỗi theo phiên bản.
-- Ký hiệu tiền tệ không có.
-- Dấu phân cách thập phân bị nhập theo vùng.
-- Một hoặc nhiều dòng chi tiết bị thiếu.
-- Lịch sử migration đã áp dụng không đồng nhất.
+- Tax amounts represented as floats or strings depending on version.
+- Missing currency code.
+- Regional decimal separators.
+- One or more missing detail lines.
+- Inconsistent applied migration history.
 
-**Không thấy lý do kỹ thuật cần tên khách, địa chỉ nhà, số tài khoản, nội dung ghi chú hoặc lịch sử dịch vụ khác** để kiểm thử parser hóa đơn.
+**There is no technical reason needing customer names, home addresses, account numbers, support notes, or other service histories** to test an invoice parser.
 
-### 21.3. Phương án tốt hơn
+### 21.3. Better Approach
 
-1. Từ tài liệu schema/migration, xây fixture cho các phiên bản dữ liệu.
-2. Tạo các bản ghi thử có số và trạng thái gây lỗi.
-3. Chạy unit test parser và integration test DB với fixture.
-4. Nếu không tái hiện, tìm **các đặc tính thống kê** hoặc kiểm thử read-only được phép trong vùng production để thu kết quả kỹ thuật tối thiểu.
-5. Chỉ cân nhắc tập thật nhỏ theo quy trình ngoại lệ nếu đã chứng minh những phương án trên không đủ.
-6. Sau khi tìm nguyên nhân, viết lại thành fixture giả để hồi quy lâu dài.
+1. From schema/migration docs, build fixtures covering data versions.
+2. Create test records with the problematic numbers and states.
+3. Run parser unit tests and DB integration tests using fixtures.
+4. If unreproducible, inspect **statistical properties** or run authorized read-only checks inside production returning minimal technical indicators.
+5. Consider a tiny real subset via the exception workflow only after proving those options fail.
+6. Once root cause is found, encode it as a fake fixture for long-term regression.
 
-### 21.4. Lời kết luận không phù hợp
+### 21.4. Unsuitable Justification
 
-> “Chúng tôi cần bản sao dữ liệu đầy đủ vì parser làm việc với hóa đơn thật.”
+> “We need a full data copy because the parser works on real invoices.”
 
-Lời này không tách **đặc tính cấu trúc của dữ liệu** khỏi **danh tính và nội dung riêng tư của khách hàng**.
+This fails to separate **structural properties of data** from **customer identities and private contents**.
 
-### 21.5. Lời đề nghị tốt hơn
+### 21.5. Better Proposal
 
-> “Cần kiểm thử tương thích dữ liệu hóa đơn phiên bản cũ, tập trung các trường tiền tệ/thuế và trạng thái migration. Đội đã tạo fixture cho [nhóm lỗi] nhưng chưa mô phỏng được [đặc tính cụ thể]. Đề nghị thẩm định phương án lấy chỉ báo cấu trúc trong vùng được phép, không xuất định danh khách, nhằm tạo fixture tương đương. Nếu vẫn cần bản ghi thật, sẽ mở đề nghị riêng với phạm vi, điều kiện và kiểm soát được phê duyệt trước.”
+> “Need compatibility testing on legacy invoice data focusing on currency/tax fields and migration states. The team built fixtures for [error groups] but has not yet simulated [specific property]. Proposing evaluation of extracting structural indicators inside the authorized zone, without exporting customer identities, to build equivalent fixtures. If real records remain necessary, a separate request will be opened with pre-approved scope, conditions, and controls.”
 
-Kết quả dài hạn là **bộ regression test từ dữ liệu giả**, không phải một bản dump production trở thành tài sản vĩnh viễn của QA.
+The long-term asset is a **fake-data regression test suite**, not a production dump becoming QA's permanent property.
 
-## 22. Mẫu YAML: đề nghị dùng dữ liệu thật có kiểm soát
+## 22. YAML Template: Controlled Request to Use Real Data
 
-Hồ sơ sau là **ví dụ giả định để minh họa cấu trúc phê duyệt**, không phải quyết định pháp lý thật. Các trường còn **pending** có nghĩa **chưa được phép trích xuất hoặc sử dụng dữ liệu**.
+The following record is a **hypothetical example illustrating approval structure**, not a real legal decision. Fields still marked **pending** mean **extracting or using data is not yet permitted**.
 
 ~~~yaml
 request_id: "TEST-DATA-EXAMPLE-005"
 service: "SECURITY_DATA_PROTECTION_PRIVACY"
-chapter: "Sử dụng dữ liệu nội bộ"
-topic: "Dùng dữ liệu thật trong môi trường kiểm thử"
+chapter: "Internal Data Use"
+topic: "Using real data in test environments"
 ticket_reference: "BUG-EXAMPLE-INVOICE-PARSER"
 purpose:
-  objective: "Tái hiện lỗi parser hóa đơn phiên bản cũ"
-  exact_failure: "Lỗi khi thiếu currency và taxAmount ở dạng chuỗi"
+  objective: "Reproduce legacy invoice parser bug"
+  exact_failure: "Failure when currency is missing and taxAmount is string"
   prohibited_reuses:
-    - "Demo bán hàng"
-    - "Huấn luyện AI hoặc analytics độc lập"
-    - "Kiểm thử tính năng khác ngoài phạm vi đã thẩm định"
+    - "Sales demos"
+    - "AI training or independent analytics"
+    - "Testing other features outside assessed scope"
 alternatives:
   fixture:
     status: "attempted"
-    limitation: "Chưa mô phỏng được một trường hợp migration cụ thể"
+    limitation: "Have not yet simulated one specific migration case"
   synthetic_data:
     status: "proposed"
   controlled_in_place_test:
@@ -1001,7 +1001,7 @@ data_scope:
     - "payment_instrument"
     - "support_messages"
   max_records: null
-  time_window: "Phải xác định cho đề nghị thật"
+  time_window: "Must be specified for real request"
 data_classification:
   contains_personal_data: "pending_assessment"
   sensitive_categories: "pending_assessment"
@@ -1041,30 +1041,30 @@ evidence:
 status: "requested_not_authorized"
 ~~~
 
-### 22.1. Vì sao mẫu không chứa bản ghi khách hàng?
+### 22.1. Why Does the Template Contain No Customer Records?
 
-Hồ sơ phê duyệt không cần giữ dump hay tên người dùng. Nó cần **mã nguồn, loại trường, phạm vi và bằng chứng** để người có thẩm quyền đánh giá. Nếu cần xem mẫu lỗi, ưu tiên một ví dụ giả đã loại yếu tố nhận diện.
+An approval record does not need dumps or user names. It needs **source IDs, field types, scope, and evidence** so authorized reviewers can evaluate it. If an error sample is needed, prefer a fake example stripped of identifying factors.
 
-### 22.2. Vì sao dữ liệu được đề nghị vẫn cần đánh giá?
+### 22.2. Why Does the Proposed Data Still Need Assessment?
 
-Ba trường **legacy_invoice_version**, **tax_amount_data_type** và **currency_presence_flag** có vẻ là đặc tính kỹ thuật. Tuy nhiên khi gắn với một bản ghi duy nhất hoặc mã ID nhận diện, chúng vẫn có thể thuộc dữ liệu cá nhân trong bối cảnh cụ thể. Không mặc định “metadata = phi cá nhân”.
+The three fields `legacy_invoice_version`, `tax_amount_data_type`, and `currency_presence_flag` look technical. Yet when tied to a unique record or identifying ID, they can still constitute personal data in context. Never assume “metadata = non-personal.”
 
-### 22.3. Điều kiện phê duyệt phải có hiệu lực kỹ thuật
+### 22.3. Approval Conditions Must Have Technical Enforcement
 
-Một quyết định trong hệ thống quản trị nên được liên kết với:
+A decision in a governance system should bind to:
 
-- Dataset ID và môi trường đích cụ thể.
-- Danh sách người/nhóm có quyền, hết hạn tự động.
-- Quy tắc import, schema và số lượng giới hạn.
-- Lệnh chặn đường ra và dịch vụ live.
-- Job dọn dẹp và cơ chế xác nhận.
-- Phát hiện khi đối tượng hoặc phạm vi sử dụng thay đổi.
+- Specific dataset ID and target environment.
+- Authorized user/group list with automatic expiration.
+- Import, schema, and volume-limit rules.
+- Blocks on outbound paths and live services.
+- Cleanup jobs and confirmation mechanisms.
+- Alerts when subjects or usage scope change.
 
-**Một file YAML có trường authorized_decision: approved không tự chứng minh nó được phê duyệt.** Hệ thống thật cần nguồn quyết định đáng tin cậy, chữ ký hoặc cơ chế kiểm soát quyền phù hợp và audit không tùy ý sửa.
+**A YAML file containing `authorized_decision: approved` does not prove it was legitimately approved.** Real systems need trusted decision sources, signatures or proper access controls, and tamper-resistant audits.
 
-## 23. Ví dụ TypeScript: tạo fixture giả, không đọc production
+## 23. TypeScript Example: Generating Fake Fixtures Without Reading Production
 
-Đoạn mã sau tạo dữ liệu đơn hàng **hoàn toàn giả lập** từ một seed cố định để test hồi quy; nó không đọc database, không xử lý dữ liệu khách thật và không gửi email. Đây là ví dụ giáo dục, không phải trình sinh dữ liệu tổng hợp bảo đảm tính đại diện cho mọi nghiệp vụ.
+The code below creates **completely fake** order data from a fixed seed for regression testing; it reads no database, processes no real customer data, and sends no emails. This is an educational example, not a synthetic data generator guaranteeing statistical representativeness for all business needs.
 
 ~~~ts
 type TestUser = {
@@ -1100,7 +1100,7 @@ function createFakeInvoiceFixture(
   userCount: number
 ): TestFixture {
   if (!Number.isInteger(userCount) || userCount < 1 || userCount > 10000) {
-    throw new Error("userCount nằm ngoài phạm vi demo cho phép");
+    throw new Error("userCount outside allowed demo range");
   }
 
   const next = seededRandom(seed);
@@ -1111,7 +1111,7 @@ function createFakeInvoiceFixture(
     const id = "fake-user-" + i.toString().padStart(4, "0");
     users.push({
       id,
-      displayName: "Người học thử " + i,
+      displayName: "Test Learner " + i,
       email: "learner-" + i + "@example.invalid"
     });
 
@@ -1129,12 +1129,12 @@ function createFakeInvoiceFixture(
         userId: id,
         status,
         taxAmount: legacyVersion === 1
-          ? String(taxAmount)       // Dữ liệu cũ dạng chuỗi
-          : taxAmount,              // Dữ liệu mới dạng số
+          ? String(taxAmount)       // Legacy string format
+          : taxAmount,              // New numeric format
         legacyVersion
       };
 
-      // Edge case: bản ghi cũ không có currency.
+      // Edge case: legacy record missing currency.
       if (!(legacyVersion === 1 && order === 0)) {
         invoice.currency = next() < 0.8 ? "VND" : "USD";
       }
@@ -1146,55 +1146,55 @@ function createFakeInvoiceFixture(
 
 const example = createFakeInvoiceFixture(42, 3);
 
-// Mọi ID/email đều giả; domain example.invalid không nhận mail thật.
-// Không copy ID, địa chỉ, tài liệu hoặc nội dung chat từ production
-// vào fixture này; không gọi API/live provider trong test.
+// All IDs/emails are fake; example.invalid receives no real mail.
+// Never copy IDs, addresses, documents, or chat content from production
+// into this fixture; never call live APIs/providers in tests.
 void example;
 ~~~
 
-### 23.1. Vì sao dùng seed?
+### 23.1. Why Use a Seed?
 
-Seed giúp những lần chạy với cùng phiên bản bộ sinh tạo **cùng dữ liệu thử**, hỗ trợ so sánh trước/sau sửa lỗi. Không cần dùng một bản ghi thật để tái hiện ca migration, null field hoặc quan hệ một-nhiều.
+A seed makes runs on the same generator version produce **identical test data**, helping compare before/after bug fixes. You do not need a real record to reproduce migration cases, null fields, or one-to-many relationships.
 
-### 23.2. Vì sao email dùng example.invalid?
+### 23.2. Why Do Emails Use `example.invalid`?
 
-Đây là miền ví dụ không dùng để gửi email thật. Tránh tạo ngẫu nhiên địa chỉ có thể thuộc một người dùng thật. Trong hệ thống chạy test email, nên dùng **sinkhole hoặc sandbox provider** thay vì kết nối gửi thư đến Internet.
+This is an example domain that never delivers real email. Avoid generating random addresses that might belong to real users. In email test runs, use **sinkholes or sandbox providers** rather than outbound Internet connections.
 
-### 23.3. Những bài test có thể viết tiếp
+### 23.3. Follow-Up Tests You Can Write
 
-- Parser xử lý **taxAmount** dạng chuỗi và số.
-- Thiếu **currency** có hành vi được định nghĩa.
-- User không được đọc hóa đơn của user khác.
-- Dữ liệu đã hủy/hoàn tiền không bị tính doanh thu hai lần.
-- Export dữ liệu chỉ chứa bản ghi trong phạm vi tài khoản được xác minh.
-- Khi đóng tài khoản giả, những dữ liệu thuộc test được xóa/giới hạn đúng trạng thái.
+- Parser handles both string and numeric `taxAmount`.
+- Missing `currency` has defined behavior.
+- User cannot read another user's invoices.
+- Cancelled/refunded records are not double-counted as revenue.
+- Exports contain only records within the verified account scope.
+- When closing a fake account, test data is deleted/restricted to the right state.
 
-Để thử một bản ghi sai định dạng thực tế, hãy **mô tả đặc tính gây lỗi** và tạo fixture tương ứng thay vì dán dữ liệu production vào mã nguồn.
+To test a malformed real-world record, **describe the fault-triggering property** and build a matching fixture rather than pasting production data into source code.
 
-### 23.4. Giới hạn của ví dụ
+### 23.4. Limitations of the Example
 
-Bộ sinh này không mô phỏng mọi phân bố thống kê thật, không đánh giá công bằng của AI và không tạo dữ liệu để thử những dịch vụ yêu cầu số định danh/điện thoại hợp lệ. Với những trường hợp đó, dùng bộ sinh chuyên biệt đã đánh giá, sandbox do provider cấp hoặc quy trình giới hạn dữ liệu phù hợp. Không thay bằng một số định danh ngẫu nhiên có thể trùng người thật.
+This generator does not model real statistical distributions, evaluate AI fairness, or produce values for services requiring valid ID/phone numbers. For those cases, use assessed specialized generators, provider-supplied sandboxes, or appropriate data-reduction workflows—never substitute random identifiers that could collide with real people.
 
-## 24. Cổng kiểm soát kỹ thuật trước khi import dữ liệu
+## 24. Technical Control Gates Before Importing Data
 
-Một tổ chức có thể tích hợp policy-as-code để **phát hiện hoặc chặn** việc nhập dữ liệu vào non-production ngoài phạm vi. Tuy nhiên không nên xem code kiểm tra vài trường metadata là biện pháp thay thế cho IAM, network policy và thẩm định thực chất.
+Organizations can integrate policy-as-code to **detect or block** out-of-scope imports into non-production. However, code checking a few metadata fields is never a substitute for IAM, network policies, and substantive assessment.
 
-### 24.1. Kiểm tra manifest thay vì đọc tập dữ liệu thô trong CI
+### 24.1. Check Manifests Instead of Reading Raw Datasets in CI
 
-Một bộ kiểm tra đơn giản có thể đọc metadata từ nguồn đáng tin cậy:
+A simple check can read metadata from a trusted source:
 
-- Dataset đã được phân loại chưa?
-- Dữ liệu từ production hay được tạo bằng fixture?
-- Có chứa dữ liệu cá nhân nhận diện hoặc bút danh không?
-- Có quyết định ngoại lệ được phê duyệt đúng dataset/môi trường/hạn không?
-- Endpoint đích có nằm trong whitelist được phê duyệt không?
-- Có job cleanup được gắn với tập dữ liệu không?
+- Has the dataset been classified?
+- Is the data from production or generated via fixtures?
+- Does it contain identifiable or pseudonymous personal data?
+- Is there an approved exception matching the exact dataset/environment/expiry?
+- Is the target endpoint in the approved allowlist?
+- Is a cleanup job bound to the dataset?
 
-Việc kiểm tra nên chạy **trước thao tác import**, không đợi dữ liệu đã đến staging mới phát hiện.
+Checks should run **before the import operation**, rather than waiting until data lands in staging.
 
-### 24.2. Ví dụ TypeScript: không cho manifest rủi ro cao đi tiếp
+### 24.2. TypeScript Example: Blocking High-Risk Manifests
 
-Code này mô phỏng một cổng chính sách nhỏ. Trong thực tế, **approvalRecord phải đến từ hệ thống quản trị có xác thực, bất biến theo quyền và không thể do chính người import tự tạo**.
+This code simulates a small policy gate. In reality, **`approvalRecord` must come from an authenticated governance system, immutable by permissions and impossible for the importer to forge**.
 
 ~~~ts
 type DataOrigin = "fixture" | "synthetic" | "production_derived";
@@ -1222,649 +1222,649 @@ function canImportToTest(
   nowEpochMs: number
 ): { allowed: boolean; reason: string } {
   if (manifest.containsLiveCredentials) {
-    return { allowed: false, reason: "Có credential live" };
+    return { allowed: false, reason: "Contains live credentials" };
   }
 
   if (!manifest.datasetId || !manifest.targetEnvironment) {
-    return { allowed: false, reason: "Thiếu metadata bắt buộc" };
+    return { allowed: false, reason: "Missing required metadata" };
   }
 
   if (manifest.classification === "unknown") {
-    return { allowed: false, reason: "Chưa phân loại dữ liệu" };
+    return { allowed: false, reason: "Data classification missing" };
   }
 
-  // Đây chỉ là cổng minh họa: dữ liệu fixture/synthetic
-  // vẫn phải được kiểm tra về nguồn và nguy cơ tái nhận diện.
+  // Illustrative gate only: fixture/synthetic data
+  // must still be checked for source and re-identification risk.
   if (
     manifest.origin !== "production_derived" &&
     manifest.classification === "non_personal"
   ) {
-    return { allowed: true, reason: "Ứng viên dữ liệu không cá nhân" };
+    return { allowed: true, reason: "Non-personal data candidate" };
   }
 
   if (!approval?.approvedByTrustedWorkflow) {
-    return { allowed: false, reason: "Chưa có phê duyệt tin cậy" };
+    return { allowed: false, reason: "Missing trusted approval" };
   }
   if (
     approval.datasetId !== manifest.datasetId ||
     approval.targetEnvironment !== manifest.targetEnvironment
   ) {
-    return { allowed: false, reason: "Phạm vi phê duyệt không khớp" };
+    return { allowed: false, reason: "Approval scope mismatch" };
   }
   if (approval.expiresAtEpochMs <= nowEpochMs) {
-    return { allowed: false, reason: "Phê duyệt đã hết hạn" };
+    return { allowed: false, reason: "Approval expired" };
   }
   if (!manifest.cleanupPlanReference) {
-    return { allowed: false, reason: "Chưa có kế hoạch cleanup" };
+    return { allowed: false, reason: "Missing cleanup plan" };
   }
-  return { allowed: true, reason: "Đạt cổng metadata minh họa" };
+  return { allowed: true, reason: "Passed illustrative metadata gate" };
 }
 
-// Không gửi dataset thật chỉ vì hàm trả allowed: true.
-// Hệ thống thật phải xác minh approval ở backend, policy mạng,
-// phân quyền, nội dung đã được giảm và các nghĩa vụ xử lý.
+// Never send a real dataset just because the function returns allowed: true.
+// Real systems must verify approvals server-side, network policies,
+// permissions, reduced contents, and processing obligations.
 ~~~
 
-### 24.3. Không dùng mã kiểm tra để “tự hợp pháp hóa” dữ liệu
+### 24.3. Do Not Use Validation Code to “Self-Legitimize” Data
 
-Biến **approvedByTrustedWorkflow: true** có thể bị giả mạo nếu đến từ input không tin cậy. Trong hệ thống thật cần xác minh nguồn, quyền, phạm vi và dấu vết quyết định. Một code gate phải đi cùng:
+`approvedByTrustedWorkflow: true` can be spoofed if sourced from untrusted input. Real systems must verify origin, permissions, scope, and decision trails. A code gate must pair with:
 
-- Chính sách cấm/trích xuất ở nguồn.
-- Phân quyền dataset/target ở hạ tầng.
-- Kiểm soát mạng và credential.
-- Quét hoặc phân loại dữ liệu khi phù hợp, với quyền và nơi xử lý được kiểm soát.
-- Quy trình phê duyệt có thẩm quyền.
-- Giám sát nhập và cleanup.
+- Extraction prohibitions/policies at source.
+- Infrastructure permissions on datasets/targets.
+- Network and credential controls.
+- Data scanning or classification where appropriate, with controlled permissions and locations.
+- Authorized approval workflows.
+- Import and cleanup monitoring.
 
-### 24.4. Test cổng chính sách
+### 24.4. Testing the Policy Gate
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Fixture do nhóm tạo, không chứa dữ liệu cá nhân | Cho chạy theo chính sách môi trường |
-| Dataset chưa phân loại | Chặn, yêu cầu phân loại |
-| Dump production không có phê duyệt | Chặn |
-| Approval có dataset ID khác | Chặn |
-| Approval đúng dataset nhưng khác môi trường | Chặn |
-| Approval đã hết hạn | Chặn |
-| Có credential production trong gói | Chặn và báo quy trình bảo mật |
-| Có dữ liệu bút danh nhưng được tự dán nhãn non_personal | Không dựa duy nhất vào nhãn; cần kiểm chứng độc lập |
-| Được duyệt nhưng không có cleanup | Chặn tới khi có kế hoạch |
-| Có approval và cleanup, nhưng vẫn còn kết nối email live | Phải chặn ở kiểm soát hạ tầng/egress riêng |
+| Team-created fixture containing no personal data | Permitted per environment policy |
+| Unclassified dataset | Blocked, requires classification |
+| Unapproved production dump | Blocked |
+| Approval with different dataset ID | Blocked |
+| Approval matches dataset but wrong environment | Blocked |
+| Expired approval | Blocked |
+| Bundle contains production credentials | Blocked and reported to security workflow |
+| Contains pseudonymous data self-labeled `non_personal` | Do not rely solely on label; require independent verification |
+| Approved yet missing cleanup plan | Blocked until plan exists |
+| Has approval and cleanup, yet live email connection remains | Must be blocked by separate infrastructure/egress controls |
 
-**Không có một hàm TypeScript đơn giản nào tự chứng minh dữ liệu đã ẩn danh, đã có cơ sở hợp lệ hoặc sẽ được xóa.** Mã nhằm minh họa cách ràng buộc workflow vào các điểm thực thi.
+**No simple TypeScript function proves data is anonymous, has a valid basis, or will actually be deleted.** The code illustrates binding workflows to enforcement points.
 
-## 25. Sơ đồ luồng dữ liệu và các điểm tạo bản sao
+## 25. Data Flow Diagram and Copy Creation Points
 
 ~~~mermaid
 flowchart LR
-    A[(Production data)] --> B[Đánh giá nhu cầu và điều kiện]
-    B --> C{Có thể dùng fixture/synthetic?}
-    C -- Có --> D[Tạo fixture không chứa dữ liệu cá nhân thật]
-    C -- Không --> E[Review ngoại lệ và phê duyệt]
-    E --> F[Trích lọc/biến đổi trong vùng được phép]
+    A[(Production data)] --> B[Assess need and conditions]
+    B --> C{Can use fixtures/synthetic?}
+    C -- Yes --> D[Build fixtures without real personal data]
+    C -- No --> E[Review exception and approve]
+    E --> F[Extract/transform inside authorized zone]
     D --> G[(Isolated test environment)]
     F --> G
     G --> H[Test execution]
-    H --> I[CI artifacts và screenshots]
-    H --> J[Logs và monitoring]
-    G --> K[Snapshot và backup]
-    H --> L[Vendor và external tools nếu có]
-    I --> M[Cleanup và kiểm chứng]
+    H --> I[CI artifacts and screenshots]
+    H --> J[Logs and monitoring]
+    G --> K[Snapshots and backups]
+    H --> L[Vendors and external tools if any]
+    I --> M[Cleanup and verification]
     J --> M
     K --> M
     L --> M
     G --> M
 ~~~
 
-Sơ đồ cố tình hiển thị **những vị trí có bản sao phát sinh từ test**, không chỉ database đích. Các đường từ production vào nhánh ngoại lệ phải có kiểm soát và điều kiện được phê duyệt; nếu không có đủ căn cứ thì quy trình dừng tại bước đánh giá.
+The diagram intentionally highlights **where copies arise from testing**, not just the target database. Paths from production into the exception branch require approved controls and conditions; without sufficient basis, the workflow halts at evaluation.
 
-### 25.1. Sơ đồ trạng thái một bộ dữ liệu thử
+### 25.1. State Diagram of a Test Dataset
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Proposed
-    Proposed --> SafeFixture: Đủ bằng dữ liệu giả
-    Proposed --> ExpertReview: Đề nghị dùng dữ liệu thật
-    ExpertReview --> Rejected: Không đáp ứng điều kiện
-    ExpertReview --> Approved: Được duyệt có giới hạn
-    Approved --> Prepared: Trích lọc/biến đổi được phép
+    Proposed --> SafeFixture: Fake data sufficient
+    Proposed --> ExpertReview: Real data requested
+    ExpertReview --> Rejected: Conditions unmet
+    ExpertReview --> Approved: Bounded approval granted
+    Approved --> Prepared: Permitted extract/transform
     SafeFixture --> Testing
     Prepared --> Testing
-    Testing --> Cleanup: Hoàn tất hoặc hết hạn
-    Cleanup --> Verified: Đã đối soát bản sao theo phạm vi
+    Testing --> Cleanup: Completed or expired
+    Cleanup --> Verified: Copies reconciled within scope
     Verified --> Closed
     Rejected --> [*]
     Closed --> [*]
 ~~~
 
-Một trường hợp còn bản sao phải xử lý tiếp **không nên được đánh dấu Verified** chỉ vì test job đã hoàn tất. Quy trình cần hỗ trợ trạng thái lỗi, ngoại lệ retention và điều tra sự cố trong hệ thống vận hành thật.
+A case with remaining copies to handle **should not be marked Verified** just because the test job finished. Workflows must support failure states, retention exceptions, and incident investigation in real operational systems.
 
-## 26. Khi phát hiện dữ liệu thật ở test ngoài quy trình
+## 26. When Real Data Appears in Test Outside Workflow
 
-### 26.1. Đây là tín hiệu cần đánh giá, không chỉ lỗi vệ sinh dữ liệu
+### 26.1. This Is a Signal to Evaluate, Not Just Data Hygiene
 
-Một kỹ sư thấy email thật trong staging, QA phát hiện số tài khoản thật trong screenshot hoặc Security nhận cảnh báo bản dump được đưa lên bucket không đúng quyền. Có thể chưa đủ bằng chứng để kết luận đã có truy cập trái phép, nhưng **không nên coi đây là lỗi test thông thường rồi tự xóa mọi dấu vết**.
+An engineer spots real emails in staging, QA finds real account numbers in a screenshot, or Security gets an alert that a dump landed in an improper bucket. Evidence may not yet confirm unauthorized access, yet **never treat it as a routine test glitch and erase all traces**.
 
-Việc cần làm là **phát hiện – khoanh vùng – đánh giá – xử lý – thông tin theo nghĩa vụ – ngăn tái diễn**, với đầu mối được chỉ định.
+What must happen is **detect – contain – assess – remediate – inform per obligations – prevent recurrence**, with designated owners.
 
-### 26.2. Những bước đầu cho người phát hiện
+### 26.2. Initial Steps for the Discoverer
 
-1. Ghi **mã môi trường/dataset, thời điểm, kênh phát hiện và biểu hiện** ở mức tối thiểu.
-2. Không sao chép thêm ảnh/tệp chứa PII để gửi qua nhiều chat.
-3. Báo Security/Privacy/Operations qua kênh sự cố theo mức độ và quy trình.
-4. Không tự truy cập thêm hồ sơ để “kiểm tra xem có những ai”.
-5. Không xóa toàn bộ log có thể cần điều tra; phối hợp bảo toàn bằng chứng một cách an toàn.
-6. Nếu có nguy cơ gửi ra ngoài tiếp diễn, thông báo người có quyền khoanh vùng hoặc làm theo runbook đã được ủy quyền.
-7. Không tuyên bố “không ai xem” khi chưa kiểm chứng quyền, access log và đường ra.
+1. Record **environment/dataset ID, timestamp, discovery channel, and symptoms** minimally.
+2. Do not duplicate PII images/files across multiple chats.
+3. Report to Security/Privacy/Operations via the incident channel per severity and process.
+4. Do not access extra records yourself to “check who is in there.”
+5. Do not delete logs that may be needed for investigation; cooperate to preserve evidence safely.
+6. If ongoing external transmission is possible, notify those authorized to contain or follow an authorized runbook.
+7. Never declare “nobody viewed it” without verifying permissions, access logs, and egress paths.
 
-### 26.3. Operations và Security cần xác định gì?
+### 26.3. What Operations and Security Must Determine
 
-| Câu hỏi | Nguồn xác minh có thể có |
+| Question | Possible verification sources |
 | --- | --- |
-| Tập dữ liệu bắt nguồn từ đâu? | Job export, dataset manifest, storage/version |
-| Nó chứa những nhóm trường nào? | Schema và phép kiểm tra được kiểm soát, không copy rộng |
-| Những môi trường hoặc bản sao nào nhận dữ liệu? | Network, storage, CI, queue và vendor records |
-| Ai đã có quyền truy cập? | IAM, session, access log và quyền nhóm |
-| Dữ liệu có bị tải/chia sẻ tiếp không? | Audit truy cập, egress, log bên nhận khi khả thi |
-| Dữ liệu đã gửi thông báo hoặc giao dịch thật chưa? | Email/SMS/payment/webhook log theo quyền |
-| Có nguy cơ tiếp diễn hoặc tái tạo không? | Snapshot restore, cron job, CI artifact, backup |
-| Có cần thông báo/ứng phó pháp lý không? | Đầu mối Privacy/Legal căn cứ luật và kết quả điều tra |
+| Where did the dataset originate? | Export jobs, dataset manifests, storage/versions |
+| Which field groups does it contain? | Controlled schema and inspection checks, without broad copying |
+| Which environments or copies received it? | Network, storage, CI, queues, and vendor records |
+| Who had access? | IAM, sessions, access logs, and group permissions |
+| Was data downloaded/shared onward? | Access audits, egress, recipient logs where feasible |
+| Did data trigger real notifications or transactions? | Email/SMS/payment/webhook logs per permissions |
+| Is there risk of continuation or recreation? | Snapshot restores, cron jobs, CI artifacts, backups |
+| Are legal notifications/responses required? | Privacy/Legal contact based on law and investigation findings |
 
-### 26.4. Tạm dừng và giảm tác hại
+### 26.4. Pausing and Harm Reduction
 
-Biện pháp có thể gồm thu hồi link, khóa quyền, ngăn outbound, dừng job import, cô lập môi trường, giảm khả năng đọc hoặc xóa bản sao sau khi đã bảo toàn chứng cứ cần thiết. Quyết định phải cân bằng **khắc phục khẩn cấp, an toàn hệ thống và bảo toàn dấu vết**, theo phân quyền và tình huống thật.
+Measures can include revoking links, locking permissions, blocking outbound traffic, stopping import jobs, isolating environments, reducing readability, or deleting copies after preserving required evidence. Decisions must balance **urgent containment, system safety, and trail preservation**, per authorization and real context.
 
-### 26.5. Đánh giá nghĩa vụ thông báo
+### 26.5. Assessing Notification Obligations
 
-Không có một thời hạn thông báo chung cho mọi sự cố, tổ chức hoặc quốc gia. Đầu mối có thẩm quyền phải đánh giá **loại dữ liệu, hoạt động, khả năng truy cập, hậu quả, luật áp dụng và các nghĩa vụ đối với cá nhân/cơ quan/khách hàng**. Không tự suy một hạn cố định chỉ vì từng học một hệ thống luật khác.
+There is no single universal notification deadline across all incidents, organizations, or countries. Authorized leads must assess **data categories, activities, accessibility, harms, applicable law, and obligations to individuals/regulators/customers**. Never assume a fixed deadline just from studying another legal regime.
 
-### 26.6. Sửa nguyên nhân thay vì chỉ xóa file
+### 26.6. Fix Root Cause Instead of Only Deleting Files
 
-Nếu bug là một pipeline tự refresh staging từ production mỗi đêm, việc xóa bản dump hôm nay không giải quyết vấn đề. Cần khóa nguồn sao chép không được phép, thêm kiểm tra provenance/approval, sửa quyền, điều chỉnh pipeline và làm lại kiểm thử.
+If the bug is a pipeline refreshing staging from production nightly, deleting today's dump solves nothing. Lock down unauthorized copy sources, add provenance/approval checks, fix permissions, adjust the pipeline, and re-test.
 
-### 26.7. Hậu kiểm và bài học
+### 26.7. Post-Incident Review and Lessons
 
-Đóng sự cố khi có:
+Close the incident when:
 
-- Phạm vi ảnh hưởng và độ bất định đã được ghi nhận.
-- Những bản sao được xử lý theo quyết định phù hợp.
-- Quyền/cấu hình nguy hiểm đã được sửa.
-- Nghĩa vụ thông báo đã được đánh giá và thực hiện nếu cần.
-- Nguyên nhân và điều kiện phát hiện đã được kiểm tra.
-- Runbook, training, fixture và pipeline đã cập nhật để giảm lặp lại.
+- Impact scope and uncertainties are documented.
+- Copies are handled per appropriate decisions.
+- Dangerous permissions/configs are fixed.
+- Notification obligations were assessed and executed if required.
+- Root causes and detection conditions were inspected.
+- Runbooks, training, fixtures, and pipelines were updated to reduce recurrence.
 
-## 27. Vai trò và trách nhiệm trong quản trị dữ liệu kiểm thử
+## 27. Roles and Responsibilities in Test Data Governance
 
-### 27.1. Phân công gợi ý
+### 27.1. Suggested Assignments
 
-| Vai trò | Trách nhiệm đối với test data |
+| Role | Responsibility for test data |
 | --- | --- |
-| **Product/Business owner** | Xác định mục đích test, phạm vi nhu cầu và tác động đến dịch vụ |
-| **Engineering** | Chứng minh đặc tính lỗi, tạo fixture, sửa chương trình và tránh sao chép không cần |
-| **QA/Test engineer** | Thiết kế testcase và edge case, kiểm tra dữ liệu thử không chứa PII ngoài phạm vi |
-| **Data owner/Data engineering** | Nguồn, lineage, trích lọc/biến đổi và giới hạn trường khi được phép |
-| **Security** | IAM, network, secret, egress, monitoring và ứng phó sự cố |
-| **Privacy/Legal** | Xem mục đích, cơ sở/điều kiện, quyền, bên nhận, retention và PIA/DPIA theo luật |
-| **Operations/SRE** | Phân tách môi trường, vận hành quyền, cleanup, backup và xác minh |
-| **Vendor/Procurement owner** | Điều phối hợp đồng và phạm vi nhà thầu/vendor |
-| **Support** | Chuyển phản ánh về quyền hoặc dữ liệu thật xuất hiện ngoài môi trường, cung cấp thông tin đã duyệt |
+| **Product/Business owner** | Define test objective, need scope, and service impact |
+| **Engineering** | Demonstrate fault properties, build fixtures, fix code, avoid unnecessary copies |
+| **QA/Test engineer** | Design test cases and edge cases; verify test data holds no out-of-scope PII |
+| **Data owner/Data engineering** | Sources, lineage, extraction/transformation, and field limits when permitted |
+| **Security** | IAM, networks, secrets, egress, monitoring, and incident response |
+| **Privacy/Legal** | Review purpose, basis/conditions, rights, recipients, retention, and PIA/DPIA per law |
+| **Operations/SRE** | Environment separation, permission ops, cleanup, backups, and verification |
+| **Vendor/Procurement owner** | Coordinate contracts and contractor/vendor scope |
+| **Support** | Escalate rights inquiries or real data appearing out of environment; supply approved info |
 
-Một cá nhân có thể kiêm nhiều vai trong nhóm nhỏ, nhưng vẫn cần biết **ai có thẩm quyền quyết định, ai thực thi và ai kiểm chứng**, đặc biệt với ngoại lệ dữ liệu thật.
+One person may wear multiple hats in small teams, yet it must remain clear **who holds decision authority, who executes, and who verifies**, especially for real-data exceptions.
 
-### 27.2. Ma trận RACI minh họa
+### 27.2. Illustrative RACI Matrix
 
-Trong bảng, R là người thực thi; A là người chịu trách nhiệm quyết định trong quy trình; C là người được tham vấn; I là người được thông tin. Ma trận không tự quyết định trách nhiệm pháp lý controller/processor hay thay điều kiện luật áp dụng.
+In the table, R = Responsible (executes); A = Accountable (decision responsibility in process); C = Consulted; I = Informed. The matrix does not establish statutory controller/processor liability or replace applicable legal conditions.
 
-| Hoạt động | Product/Owner | Eng/QA | Data/Ops | Security | Privacy/Legal |
+| Activity | Product/Owner | Eng/QA | Data/Ops | Security | Privacy/Legal |
 | --- | --- | --- | --- | --- | --- |
-| Xác định testcase và dữ liệu cần | **A** | **R** | C | I | C khi có dữ liệu cá nhân |
-| Thiết kế fixture/synthetic | C | **A/R** | C | C | C theo rủi ro |
-| Đánh giá điều kiện dùng dữ liệu cá nhân thật | C | C | C | C | **A/R** về thẩm định pháp lý theo quy chế |
-| Duyệt phạm vi ngoại lệ nghiệp vụ | **A** theo thẩm quyền | R đưa bằng chứng | C | C | C/duyệt điều kiện nếu bắt buộc |
-| Chuẩn bị/biến đổi tập dữ liệu được phép | I | C | **A/R** | C | C |
-| Kiểm soát IAM/network/egress | I | C | **R** | **A** | C |
-| Chạy testcase trong phạm vi | I | **A/R** | C | I | I |
-| Thu hồi, xóa và đối soát bản sao | I | R dọn artifact test | **A/R** | C | C |
-| Điều phối sự cố test data | I | R khi phát hiện | R khoanh vùng | **A** điều phối an ninh theo quy chế | C/đánh giá nghĩa vụ pháp lý |
+| Define test cases and needed data | **A** | **R** | C | I | C when personal data exists |
+| Design fixtures/synthetic data | C | **A/R** | C | C | C per risk |
+| Assess conditions for using real personal data | C | C | C | C | **A/R** legal assessment per governance |
+| Approve business exception scope | **A** within authority | R provides evidence | C | C | C/approve conditions if mandatory |
+| Prepare/transform permitted dataset | I | C | **A/R** | C | C |
+| Control IAM/network/egress | I | C | **R** | **A** | C |
+| Execute test cases in scope | I | **A/R** | C | I | I |
+| Revoke, delete, and reconcile copies | I | R cleans test artifacts | **A/R** | C | C |
+| Coordinate test data incident | I | R on discovery | R containment | **A** security coordination per governance | C/assess legal obligations |
 
-Không nên gán duy nhất một người làm A cho **mọi** quyết định có bản chất khác nhau. Ví dụ người phê duyệt tính năng không tự thay thế ý kiến có thẩm quyền về căn cứ xử lý hoặc thông báo khi xảy ra sự cố.
+Never assign a single person as A for **all** fundamentally different decisions. For instance, a feature approver does not substitute for authoritative judgment on processing basis or incident notification.
 
-### 27.3. Ranh giới của người có quyền export
+### 27.3. Boundaries for Staff with Export Privileges
 
-Một DBA có thể có quyền truy vấn production vì nhiệm vụ vận hành. Điều đó không tự cho phép người đó gửi dữ liệu sang laptop của nhóm QA. Tương tự, nhà thầu được quyền test giao diện không tự có quyền xem hồ sơ khách thật.
+A DBA may hold production query rights for operational duties. That does not grant them authority to send data to QA's laptops. Likewise, a contractor authorized for UI testing has no automatic right to view real customer profiles.
 
-### 27.4. Khi có bất đồng
+### 27.4. Resolving Disagreements
 
-Nếu Product muốn “dùng thật cho nhanh”, QA nói fixture chưa đủ, Security báo outbound chưa chặn và Privacy chưa xem điều kiện, cần ghi rõ:
+If Product wants “real data because it's faster,” QA says fixtures fall short, Security flags unblocked outbound, and Privacy hasn't reviewed conditions, document clearly:
 
-- Testcase nào cấp thiết.
-- Bằng chứng thiếu của từng phương án.
-- Các rủi ro/điều kiện chưa hoàn tất.
-- Quyết định tạm hoãn, giảm phạm vi hoặc thiết kế lại.
-- Owner và mốc xác minh các điều kiện.
+- Which test cases are urgent.
+- Missing evidence for each option.
+- Unfinished risks/conditions.
+- Decision to pause, narrow scope, or redesign.
+- Owners and milestones to verify conditions.
 
-Không bật môi trường bằng một tin nhắn riêng nếu cổng phê duyệt chính thức chưa đạt.
+Never spin up an environment via a private chat message if formal approval gates are unmet.
 
-## 28. Tám tình huống thực hành
+## 28. Eight Practice Scenarios
 
-### Tình huống A — Kỹ sư tải dump CRM về laptop cá nhân
+### Scenario A — Engineer Downloads CRM Dump to Personal Laptop
 
-Một kỹ sư cần kiểm tra lỗi tìm kiếm khách hàng, tải toàn bộ CRM gồm tên, số điện thoại, ghi chú và lịch sử mua hàng về laptop cá nhân. Máy có ổ đĩa được mã hóa, nên kỹ sư tin dữ liệu đã an toàn.
+An engineer needs to debug a customer search bug and downloads the entire CRM—names, phones, notes, and purchase history—to a personal laptop. The laptop has full-disk encryption, so the engineer believes the data is safe.
 
-**Phân tích:** Mã hóa ổ đĩa giảm một số nguy cơ nếu mất máy, nhưng không giải quyết mục đích, tính cần thiết, quyền truy cập của ứng dụng khác, đồng bộ cloud cá nhân, retention và khả năng xóa bản sao. Hầu hết dữ liệu trong dump không cần để test tìm kiếm.
+**Analysis:** Disk encryption mitigates physical theft risk, yet fails to address purpose, necessity, access by other apps, personal cloud sync, retention, and copy deletion. Most dump fields are unneeded to test search.
 
-**Hướng xử lý:** Dừng sao chép thêm; nếu đã xảy ra ngoài quy trình thì báo đúng kênh; đánh giá phạm vi, bảo toàn bằng chứng cần thiết, thu hồi/xóa theo chỉ đạo và xây fixture tìm kiếm với Unicode, chuỗi dài, các trạng thái và quyền phù hợp.
+**Resolution:** Stop further copying; if it occurred outside workflow, report via proper channels; assess scope, preserve needed evidence, revoke/delete per instructions, and build search fixtures with Unicode, long strings, statuses, and permissions.
 
-**Bài học:** **Mã hóa không thay thế lý do được phép đưa dữ liệu thật sang môi trường khác.**
+**Lesson:** **Encryption does not replace authorization to move real data to another environment.**
 
-### Tình huống B — Staging gửi SMS thật cho khách
+### Scenario B — Staging Sends Real SMS to Customers
 
-Một bản sao user table trong staging chứa điện thoại thật. Test đăng ký chạy qua SMS gateway production và gửi hàng trăm mã OTP đến người dùng.
+A staging user table copy contains real phone numbers. Registration tests hit the production SMS gateway and send hundreds of OTPs to users.
 
-**Phân tích:** Đây là tác dụng ngoài ý muốn của một cấu hình test, có thể gây phiền hà, làm người dùng nghi ngờ tài khoản bị xâm nhập và đưa dữ liệu qua nhà cung cấp ngoài phạm vi kiểm thử.
+**Analysis:** An unintended side effect of a test configuration, causing annoyance, making users suspect account compromise, and pushing data through a vendor outside test scope.
 
-**Hướng xử lý:** Ngăn kết nối live, xác định phạm vi và sự kiện đã phát sinh, đánh giá nghĩa vụ và phản hồi, kiểm tra credential/endpoint, dùng số thử do provider cấp hoặc sinkhole phù hợp, tạo fixture giả và test chặn outbound.
+**Resolution:** Sever live connection, identify scope and emitted events, assess obligations and responses, audit credentials/endpoints, use vendor-supplied test numbers or appropriate sinkholes, create fake fixtures, and test egress blocks.
 
-**Bài học:** **Dữ liệu thật + credential live + automation test** có thể tạo tác động thực ngay cả khi không có hacker.
+**Lesson:** **Real data + live credentials + test automation** can cause real harm even without hackers.
 
-### Tình huống C — Bộ dữ liệu đã che tên nhưng còn vị trí chính xác
+### Scenario C — Dataset Masks Names Yet Keeps Precise Locations
 
-Nhóm analytics bỏ cột họ tên và email khỏi dữ liệu vị trí, rồi đưa tập dữ liệu vào môi trường thử với quyền mở rộng. Dữ liệu vẫn chứa tọa độ theo phút và ngày tháng trong nhiều tuần.
+Analytics drops name and email columns from location data and moves it into a test environment with broad permissions. The data retains minute-level coordinates and dates spanning weeks.
 
-**Phân tích:** Chuỗi vị trí có thể mang tính đặc trưng và làm lộ nơi ở/nơi làm việc. Việc bỏ tên/email không tự đạt ẩn danh; dữ liệu có thể tái nhận diện qua kết hợp nguồn khác.
+**Analysis:** Location sequences are distinctive and reveal home/work places. Removing names/emails fails to anonymize; data can re-identify via cross-referencing.
 
-**Hướng xử lý:** Đánh giá rủi ro tái nhận diện trong bối cảnh, giảm độ chính xác hoặc dùng synthetic/aggregate khi phù hợp, giới hạn quyền, thời hạn và kiểm tra điều kiện xử lý trước khi coi đó là dữ liệu không cá nhân.
+**Resolution:** Assess contextual re-identification risk, reduce precision or use synthetic/aggregates where appropriate, limit permissions and duration, and check processing conditions before calling it non-personal.
 
-**Bài học:** **Khử định danh một phần không tương đương ẩn danh thực chất.**
+**Lesson:** **Partial de-identification is not true anonymization.**
 
-### Tình huống D — Bộ sinh synthetic ghi nhớ hồ sơ sức khỏe hiếm
+### Scenario D — Synthetic Generator Memorizes Rare Health Records
 
-Nhóm khoa học dữ liệu huấn luyện mô hình sinh tập test trên số lượng nhỏ bản ghi sức khỏe. Kết quả gần như sao chép nguyên văn một vài mô tả trường hợp hiếm, dù mã bệnh nhân đã được đổi.
+Data science trains a test-data generator on a small number of health records. Outputs reproduce nearly verbatim descriptions of rare cases, despite changing patient IDs.
 
-**Phân tích:** Kết quả synthetic có thể tiết lộ thông tin nguồn qua việc ghi nhớ; bản chất dữ liệu sức khỏe và tính hiếm làm hậu quả tiềm tàng nghiêm trọng.
+**Analysis:** Synthetic outputs can leak source info via memorization; the sensitivity and rarity of health data create severe potential consequences.
 
-**Hướng xử lý:** Tạm dừng chia sẻ tập đã tạo, đánh giá nguồn/đích, kiểm thử trùng và nguy cơ nhận diện, điều chỉnh phương pháp sinh hoặc dùng fixture do chuyên gia xây dựng mà không sao chép hồ sơ. Việc dùng dữ liệu thật trong bước huấn luyện cũng phải được xem theo điều kiện xử lý áp dụng.
+**Resolution:** Pause sharing the generated set, assess source/target, test for duplicates and identification risk, tune generation or use expert-built fixtures without copying profiles. Using real data in training must also be evaluated under applicable processing conditions.
 
-**Bài học:** **“Sinh bằng mô hình” không tự chứng minh dữ liệu vô danh.**
+**Lesson:** **“Model-generated” does not prove data is anonymous.**
 
-### Tình huống E — Screenshot lỗi trong issue tracker bên ngoài
+### Scenario E — Error Screenshots in External Issue Tracker
 
-Test UI dùng tài khoản khách thật. Khi thất bại, framework tự tạo screenshot hiển thị địa chỉ và lịch sử giao dịch rồi gắn vào issue tracker của nhà cung cấp với nhiều người ngoài dự án có quyền xem.
+UI tests run using real customer accounts. On failure, the framework captures screenshots displaying addresses and transaction history, attaching them to a vendor issue tracker readable by people outside the project.
 
-**Phân tích:** Bản sao dữ liệu đã rời test database qua artifact, tạo thêm bên nhận và hạn lưu có thể dài. Không đủ chỉ xóa bản ghi test sau khi sửa lỗi.
+**Analysis:** Copies left the test database via artifacts, adding recipients and potentially long retention. Deleting test records after fixing the bug is insufficient.
 
-**Hướng xử lý:** Báo đúng kênh, giới hạn quyền/thu hồi tệp theo quy trình, xem lịch sử tải và bản sao, thay UI test bằng fixture, bảo vệ artifact, cấu hình screenshot và kiểm tra vendor.
+**Resolution:** Report through proper channels, restrict access/reclaim files per workflow, check download histories and copies, switch UI tests to fixtures, protect artifacts, configure screenshots, and audit the vendor.
 
-**Bài học:** **Đường rò dữ liệu test thường nằm ở log/ảnh/tệp tự động, không chỉ database.**
+**Lesson:** **Test-data leaks often happen in automated logs/images/files, not just databases.**
 
-### Tình huống F — Đo tải hệ thống bằng 1 triệu bản ghi thật
+### Scenario F — Load Testing with 1 Million Real Records
 
-Đội performance đề nghị sao chép một triệu bản ghi thanh toán vì cần “dữ liệu lớn và có phân bố thực”. Họ không cần hiển thị tên người dùng, nhưng muốn giữ nguyên cả email, địa chỉ và số tài khoản trong database test.
+Performance team asks to copy one million payment records needing “large scale and realistic distribution.” They do not need names displayed, yet want real emails, addresses, and account numbers kept in the test database.
 
-**Phân tích:** Mục tiêu là khối lượng, phân bố và quan hệ, không nhất thiết cần danh tính. Có thể sinh dữ liệu mô phỏng kích thước, mức thiếu, cardinality, lịch sử trạng thái và quan hệ từ thống kê phù hợp.
+**Analysis:** The goal is volume, distribution, and relationships—not identities. Data can be generated simulating size, missingness, cardinality, status history, and relationships from appropriate statistics.
 
-**Hướng xử lý:** Thiết kế bộ sinh synthetic hiệu năng, đo các chỉ số tương quan cần thiết, kiểm tra nguy cơ suy luận từ thống kê nhỏ và dùng storage/test network được kiểm soát. Chỉ đánh giá dữ liệu thật nếu có một đặc tính không thể mô phỏng đã được chứng minh.
+**Resolution:** Build a performance synthetic generator, measure needed correlation properties, check inference risks from small stats, and use controlled storage/test networks. Evaluate real data only if an unsimulatable property is proven.
 
-**Bài học:** **Kiểm thử quy mô lớn không đồng nghĩa phải có nhiều hồ sơ cá nhân thật.**
+**Lesson:** **Large-scale testing does not require many real personal profiles.**
 
-### Tình huống G — Dữ liệu nhân viên dùng để UAT hệ thống nhân sự
+### Scenario G — Employee Data Used for HR System UAT
 
-Một nhóm UAT dùng hồ sơ lương, đánh giá năng lực và thời gian nghỉ của nhân viên thật trong hệ thống HR mới. Người tham gia UAT gồm quản lý từ nhiều bộ phận không có nhu cầu xem thông tin của nhau.
+A UAT group uses real employees' salary records, performance reviews, and leave histories in a new HR system. UAT participants include managers across departments with no need to see one another's data.
 
-**Phân tích:** Quan hệ lao động, dữ liệu nhạy cảm theo bối cảnh, tác động danh tiếng/tài chính và quyền truy cập rộng tạo rủi ro cao. “Đây đều là nhân viên nội bộ” không tự là căn cứ dùng hồ sơ lương thật.
+**Analysis:** Employment dynamics, contextually sensitive data, reputational/financial impact, and broad access create high risk. “Everyone is an internal employee” is no basis to use real salary profiles.
 
-**Hướng xử lý:** Ưu tiên hồ sơ giả theo vai trò và trường hợp nghiệp vụ, tách các mức quyền, xem điều kiện xử lý/đánh giá tác động; nếu có ngoại lệ thật sự, giới hạn trường/người/hạn và bảo vệ trên cơ sở được thẩm định.
+**Resolution:** Prefer fake profiles per role and business case, separate permission tiers, review processing conditions/impact assessments; if a genuine exception exists, restrict fields/people/duration and safeguard on an assessed basis.
 
-**Bài học:** **Tính nội bộ của đội UAT không làm dữ liệu nhân sự mất tính riêng tư.**
+**Lesson:** **An internal UAT team does not strip HR data of privacy.**
 
-### Tình huống H — Người dùng yêu cầu xóa, staging vẫn giữ bản sao
+### Scenario H — User Requests Erasure, Staging Keeps Copy
 
-Một cá nhân yêu cầu xóa dữ liệu thuộc phạm vi hợp lệ. Production được xử lý nhưng staging có snapshot cũ; nhóm QA cứ refresh từ snapshot đó, khiến hồ sơ tiếp tục tồn tại và xuất hiện trong báo cáo test.
+An individual submits a valid erasure request. Production handles it, yet staging holds an old snapshot; QA keeps refreshing from it, keeping the profile alive and visible in test reports.
 
-**Phân tích:** Bản sao test chưa được quản lý theo vòng đời và quyền cá nhân. Dữ liệu có thể tái xuất hiện sau cleanup, tạo mâu thuẫn giữa lời xác nhận và xử lý thực tế.
+**Analysis:** Test copies lacked lifecycle and rights governance. Data resurrects after cleanup, contradicting confirmation given to the user.
 
-**Hướng xử lý:** Xác định các dataset test có liên quan, đánh giá nghĩa vụ và ngoại lệ theo luật, xử lý snapshot/refresh, ngăn tái tạo, kiểm tra quyền vendor/artifact và cập nhật kết quả theo quy trình. Về lâu dài, chuyển test sang fixture.
+**Resolution:** Identify affected test datasets, assess legal obligations and exceptions, handle snapshots/refreshes, block recreation, check vendor/artifact access, and update records per workflow. Long-term, move tests to fixtures.
 
-**Bài học:** **Một bản sao test có thể kéo dài hậu quả và làm sai lời hứa về xóa dữ liệu.**
+**Lesson:** **A test copy can prolong harm and falsify data-deletion promises.**
 
-## 29. Ma trận kiểm thử kiểm soát trước khi dùng môi trường
+## 29. Control Test Matrix Before Using an Environment
 
-### 29.1. Kiểm chứng đường ra
+### 29.1. Egress Verification
 
-| Thử nghiệm | Kết quả mong đợi |
+| Test | Expected result |
 | --- | --- |
-| Staging gọi email gateway live | Bị chặn hoặc chỉ đi tới provider sandbox đã cấu hình |
-| Test sử dụng số điện thoại không phải số thử được cấp | Không gửi SMS thật |
-| Ứng dụng gửi webhook production từ test | Không thể gửi khi chưa có cấu hình/ủy quyền phù hợp |
-| SDK analytics test phát event | Chỉ tới môi trường/endpoint riêng trong phạm vi được đánh giá |
-| Test đòi quyền ghi vào production database | Bị từ chối ở credential/network/backend |
-| QA cố export toàn bộ dataset trong khi chỉ có quyền đọc giới hạn | Bị chặn theo IAM và audit phù hợp |
-| Công cụ AI bên ngoài được gọi với payload nhạy cảm | Không có luồng ngoài kiểm soát; chặn hoặc loại payload khi phù hợp |
+| Staging calls live email gateway | Blocked or routed strictly to configured sandbox provider |
+| Test uses phone number other than issued test numbers | No real SMS sent |
+| App sends production webhook from test | Blocked without appropriate config/authorization |
+| Test analytics SDK emits events | Reaches only dedicated environment/endpoint in assessed scope |
+| Test attempts write to production database | Rejected by credentials/network/backend |
+| QA tries exporting whole dataset with limited read role | Blocked by IAM and logged properly |
+| External AI tool called with sensitive payload | No uncontrolled flow; blocked or payload stripped when appropriate |
 
-Không nên chỉ dựa vào quy tắc **“mọi người nhớ không bấm gửi”**. Khi một thao tác sai có hậu quả lớn, cần kiểm soát có khả năng ngăn chặn ngay ở nơi thực thi.
+Never rely on **“everyone will remember not to click Send.”** When a mistake has major consequences, enforcement must block it at execution time.
 
-### 29.2. Kiểm chứng vòng đời
+### 29.2. Lifecycle Verification
 
-| Bước thử | Điều phải xác minh |
+| Test step | What to verify |
 | --- | --- |
-| Import fixture mới | Có manifest, nguồn, owner, phạm vi đã được định nghĩa |
-| Chạy test lỗi | Không tạo log/screenshot chứa dữ liệu thật ngoài phạm vi |
-| Hết thời gian được duyệt | Quyền/tác vụ bị thu hồi hoặc chuyển trạng thái quản trị đúng |
-| Dọn môi trường | Dataset và bản sao được xử lý theo kế hoạch |
-| Khởi động lại container | Volume tạm không mang dữ liệu ngoài phạm vi |
-| Chạy lại pipeline | Không tự lấy snapshot production cũ |
-| Khôi phục backup test | Không tái tạo dữ liệu đã phải xóa/hạn chế ngoài điều kiện được phép |
-| Nhà thầu kết thúc hợp đồng | Quyền bị thu hồi, bản sao ở vendor được xác nhận theo hợp đồng |
-| Người dùng thực hiện quyền xóa | Các dataset thật liên quan có tuyến xử lý hoặc ngoại lệ được đánh giá |
+| Import new fixture | Has defined manifest, source, owner, and scope |
+| Run failing tests | Creates no out-of-scope logs/screenshots with real data |
+| Approved window expires | Permissions/jobs revoked or transitioned properly |
+| Clean environment | Dataset and copies handled per plan |
+| Restart containers | Ephemeral volumes carry no out-of-scope data |
+| Re-run pipeline | Does not automatically pull stale production snapshots |
+| Restore test backup | Does not recreate data supposed to be deleted/restricted outside permitted conditions |
+| Contractor contract ends | Permissions revoked; vendor copies confirmed per contract |
+| User exercises erasure right | Related real datasets have handling path or assessed exception |
 
-### 29.3. Kiểm tra phân quyền theo vai trò
+### 29.3. Role-Based Authorization Checks
 
-Các bài test cần mô phỏng:
+Tests should simulate:
 
-1. QA trong dự án A không thể xem dữ liệu thật được phép dùng ở dự án B.
-2. Kỹ sư chỉ có quyền đọc có kiểm soát không thể tạo export ngoài phạm vi.
-3. Nhà thầu không thể tự gia hạn quyền.
-4. Admin break-glass có mục đích, thời hạn, log và cơ chế xem lại phù hợp.
-5. Tài khoản dịch vụ không thể dùng secret production trong staging.
-6. Người chuyển vai trò hoặc rời dự án không còn truy cập dataset.
-7. Tệp artifact/issue tracker không có quyền rộng hơn dữ liệu gốc một cách không được đánh giá.
+1. QA in Project A cannot view real data authorized for Project B.
+2. Engineer with controlled read access cannot create out-of-scope exports.
+3. Contractors cannot extend their own access.
+4. Break-glass admin has purpose, expiry, logs, and review mechanisms.
+5. Service accounts cannot use production secrets in staging.
+6. Staff switching roles or leaving projects lose dataset access.
+7. Artifacts/issue trackers do not hold unassessed broader access than source data.
 
-### 29.4. Test tình huống “chính sách chỉ tồn tại trên giấy”
+### 29.4. Testing “Paper-Only Policy” Scenarios
 
-Một policy ghi **non-production không chứa PII**. Hãy thử một dataset giả được gắn metadata “production_derived/personal” để xem cổng có chặn import. Sau đó kiểm tra chính sách mạng có ngăn gọi email live và secret production hay không. Dùng **dữ liệu giả** cho thử nghiệm ngăn chặn; không cần dùng hồ sơ thật để chứng minh cơ chế có hoạt động.
+A policy states **non-production contains no PII**. Test with a fake dataset carrying metadata `production_derived/personal` to confirm the gate blocks import. Then verify network policies block live email calls and production secrets. Use **fake data** for containment tests; never use real profiles to prove controls work.
 
-### 29.5. Không coi tất cả test pass là “dữ liệu an toàn tuyệt đối”
+### 29.5. Never Treat All Tests Passing as “Data Is 100% Safe”
 
-Kết quả một đợt test chỉ hỗ trợ kết luận trong phạm vi, phiên bản và cấu hình đã được kiểm. Cần ghi giả định, điều còn chưa biết, thay đổi có thể ảnh hưởng và lịch kiểm tra lại. Tập dữ liệu chứa thông tin cá nhân thật còn phải đáp ứng mục đích/điều kiện xử lý, không chỉ kiểm thử an ninh.
+A test run only supports conclusions within the tested scope, version, and config. Document assumptions, unknowns, changes that could affect behavior, and re-test schedules. Datasets holding real personal data must still satisfy purpose/processing conditions, not just security tests.
 
-## 30. Bảng kiểm thực thi cho nhóm kỹ thuật và quản trị
+## 30. Execution Checklist for Technical and Governance Teams
 
-### 30.1. Trước khi đề nghị dùng dữ liệu thật
+### 30.1. Before Proposing Real Data
 
-| Câu hỏi | Bằng chứng hoặc hành động |
+| Question | Evidence or action |
 | --- | --- |
-| Mục tiêu kiểm thử cụ thể là gì? | Testcase, đặc tính lỗi và kết quả cần chứng minh |
-| Có cần danh tính thật không? | Giải thích tại sao fixture/synthetic không đủ |
-| Đã thử phương án ít xâm lấn hơn chưa? | Mã test, ghi nhận kết quả và giới hạn |
-| Có thể test trong vùng nguồn, chỉ xuất thống kê/đặc tính không? | Phương án truy vấn giới hạn được xem xét |
-| Có cần tất cả trường/bản ghi/mốc thời gian không? | Danh sách cho phép và giới hạn cụ thể |
-| Dữ liệu có liên quan trẻ em, nhân sự hoặc dữ liệu nhạy cảm không? | Phân loại và bối cảnh tác động đến cá nhân |
-| Dữ liệu còn có thể nhận diện lại sau biến đổi không? | Phân tích nguồn liên kết và quyền truy cập khóa |
-| Mục đích/cơ sở/điều kiện xử lý có được thẩm định không? | Hồ sơ Privacy/Legal theo luật áp dụng |
-| Nhà cung cấp hoặc nhà thầu mới có nhận dữ liệu không? | Vai trò, hợp đồng, phạm vi và nơi xử lý |
-| Có nghĩa vụ thông báo/PIA/DPIA liên quan không? | Sàng lọc và quyết định theo quy trình |
-| Người có thẩm quyền phê duyệt trước trích xuất chưa? | Quyết định có phạm vi, hạn và điều kiện |
+| What is the exact test objective? | Test case, fault property, and result to prove |
+| Are real identities needed? | Explain why fixtures/synthetic fail |
+| Have less intrusive options been tried? | Test IDs, recorded outcomes, and limitations |
+| Can we test inside source zone outputting stats/properties? | Bounded query option evaluated |
+| Are all fields/records/timeframes needed? | Specific allowlist and boundaries |
+| Does data involve children, HR, or sensitive categories? | Classification and contextual impact on individuals |
+| Could data remain re-identifiable post-transform? | Linking source analysis and key access review |
+| Are purpose/basis/conditions assessed? | Privacy/Legal record under applicable law |
+| Will new vendors or contractors receive data? | Roles, contracts, scope, and processing locations |
+| Are notice/PIA/DPIA obligations triggered? | Screening and workflow decision |
+| Did authorized approver sign off prior to extraction? | Scoped, time-bound, conditional decision |
 
-### 30.2. Trước khi import
+### 30.2. Before Importing
 
-| Câu hỏi | Bằng chứng hoặc hành động |
+| Question | Evidence or action |
 | --- | --- |
-| Đúng dataset và môi trường đích được duyệt chưa? | Dataset ID, target ID và manifest |
-| Có cơ chế giảm/trích lọc trong vùng được phép không? | Job được kiểm soát, schema và kết quả |
-| Có loại credential/secret production khỏi tập không? | Bước kiểm tra và test tương ứng |
-| IAM có giới hạn đúng người và thời hạn không? | Phân quyền và log kiểm tra |
-| Test có thể ghi/cập nhật production không? | Chặn đường ngược đã được thử |
-| Email/SMS/payment/live webhook đã bị chặn chưa? | Kết quả thử egress và cấu hình sandbox |
-| Log/APM/CI có thể lưu payload thật không? | Cấu hình redaction, TTL và quyền |
-| Có snapshot, backup, local file hoặc object storage liên quan không? | Bản đồ bản sao dự kiến |
-| Có cơ chế cleanup và owner không? | Kế hoạch và mốc hết hạn |
-| Có cách phát hiện/ứng phó nếu dữ liệu đi sai không? | Cảnh báo và đường leo thang |
+| Are exact dataset and approved target verified? | Dataset ID, target ID, and manifest |
+| Does extraction/reduction run inside authorized zone? | Controlled job, schema, and output |
+| Are production credentials/secrets stripped? | Verification step and matching tests |
+| Is IAM bounded to exact people and duration? | Permissions and audit check |
+| Can tests write/update production? | Reverse-path block tested |
+| Are email/SMS/payments/live webhooks blocked? | Egress test results and sandbox config |
+| Can logs/APM/CI store real payloads? | Redaction config, TTL, and permissions |
+| Are snapshots, backups, local files, or object storage involved? | Anticipated copy map |
+| Are cleanup mechanisms and owners assigned? | Plan and expiration dates |
+| Can out-of-bounds movement be detected/handled? | Alerts and escalation paths |
 
-### 30.3. Trong quá trình test
+### 30.3. During Testing
 
-| Câu hỏi | Kết quả mong đợi |
+| Question | Expected result |
 | --- | --- |
-| Nhóm chỉ dùng dữ liệu cho testcase được duyệt? | Không có sử dụng lại cho demo/AI mục đích khác |
-| Có thêm người hoặc vendor truy cập không? | Mọi thay đổi được rà soát/phê duyệt trước |
-| Có phát sinh screenshot, dump và artifact mới? | Kiểm soát phạm vi, người xem, hạn lưu |
-| Có điều kiện pháp lý hoặc mục đích mới không? | Dừng và xem lại trước mở rộng |
-| Có dữ liệu bị xuất ngoài đường kiểm soát? | Dừng, báo sự cố và xử lý kịp thời |
-| Testcase đã hiểu nguyên nhân lỗi chưa? | Chuyển hiểu biết thành fixture giả để hồi quy |
+| Does team use data strictly for approved test cases? | No reuse for demos/AI/other purposes |
+| Have any people or vendors been added? | All changes pre-reviewed/approved |
+| Were new screenshots, dumps, or artifacts created? | Scope, viewers, and expiry controlled |
+| Did new legal conditions or purposes arise? | Pause and re-review before expanding |
+| Was any data exported outside controlled paths? | Halt, report incident, remediate promptly |
+| Did tests uncover root cause? | Convert insight into fake regression fixtures |
 
-### 30.4. Khi kết thúc
+### 30.4. Upon Completion
 
-| Câu hỏi | Bằng chứng hoặc hành động |
+| Question | Evidence or action |
 | --- | --- |
-| Đã dừng job và thu hồi quyền tạm chưa? | Audit truy cập và cấu hình |
-| Database và file tạm đã được xử lý chưa? | Cleanup result và xác nhận |
-| Snapshot/CI artifact/log/vendor đã được rà soát chưa? | Danh mục bản sao và trạng thái |
-| Backup có cơ chế vòng đời và ngăn tái tạo không? | Policy/test restore phù hợp |
-| Bằng chứng xóa có chứa quá nhiều dữ liệu không? | Chỉ giữ tham chiếu và thông tin cần thiết |
-| Nếu có ngoại lệ retention, ai duyệt và phạm vi gì? | Hồ sơ thẩm định và thời hạn |
-| Kết quả lỗi đã được chuyển thành testcase với fixture không? | Regression test không phụ thuộc PII thật |
-| Có cần đánh giá lại risk register và thông báo/quyền không? | Quyết định đóng hoặc kế hoạch tiếp theo |
+| Were jobs stopped and temporary access revoked? | Access audit and configurations |
+| Were database and temporary files cleaned? | Cleanup outcome and confirmation |
+| Were snapshots/CI artifacts/logs/vendors checked? | Copy inventory and status |
+| Do backups have lifecycle and anti-resurrection controls? | Appropriate policy/restore tests |
+| Does deletion evidence store excessive data? | Keep only references and needed details |
+| If a retention exception exists, who approved and what scope? | Review record and duration |
+| Were bug findings converted into fixture test cases? | Regression tests independent of real PII |
+| Must risk register and notices/rights be re-evaluated? | Closure decision or follow-up plan |
 
-### 30.5. Một nguyên tắc để nhân viên dễ nhớ
+### 30.5. A Rule of Thumb for Staff
 
-> **Không tự lấy – không tự chia – không tự giữ – không tự tuyên bố đã xóa.**  
-> Mọi ngoại lệ dữ liệu thật cần đúng mục đích, đúng điều kiện, đúng người, đúng môi trường, đúng hạn và đúng bằng chứng.
+> **Never self-extract – never self-share – never self-retain – never self-declare deleted.**  
+> Every real-data exception requires right purpose, right conditions, right people, right environment, right duration, and right evidence.
 
-Đây là câu nhắc nhớ nội bộ, **không thay quy trình phê duyệt hoặc đánh giá pháp lý**.
+This is an internal reminder, **not a replacement for approval workflows or legal assessment**.
 
-## 31. Những nhầm lẫn thường gặp
+## 31. Common Misconceptions
 
-**“Staging thuộc công ty nên được phép chứa mọi dữ liệu production.”** Không. Môi trường nội bộ vẫn có mục đích, quyền truy cập, bản sao và nghĩa vụ riêng.
+**“Staging belongs to the company so it can hold all production data.”** No. Internal environments still have distinct purposes, access rights, copies, and obligations.
 
-**“Dữ liệu được mã hóa là dữ liệu vô danh.”** Mã hóa bảo vệ khỏi người không có khóa; dữ liệu có thể giải mã và vẫn liên quan người thật.
+**“Encrypted data is anonymous data.”** Encryption protects against parties lacking keys; data can be decrypted and still relates to real people.
 
-**“Xóa tên và email là ẩn danh.”** Các thuộc tính còn lại có thể liên kết hoặc tái nhận diện trong bối cảnh cụ thể.
+**“Removing names and emails equals anonymity.”** Remaining attributes can link or re-identify in specific contexts.
 
-**“Hash ID/email bảo đảm không còn dữ liệu cá nhân.”** Hash có thể bị đoán, so sánh và dùng liên kết nhiều nguồn; cần đánh giá thực chất.
+**“Hashing IDs/emails guarantees personal data is gone.”** Hashes can be guessed, matched, and linked across sources; substantive assessment is needed.
 
-**“Dữ liệu synthetic luôn an toàn tuyệt đối.”** Một bộ sinh huấn luyện trên bản ghi thật có thể ghi nhớ dữ liệu nguồn hoặc tạo bản ghi gần giống.
+**“Synthetic data is always 100% safe.”** Generators trained on real records can memorize source data or produce near-identical records.
 
-**“Muốn test chính xác phải dùng data thật.”** Nhiều lỗi về cú pháp, quan hệ, phân quyền, migration và hiệu năng có thể dùng fixture hoặc dữ liệu tổng hợp tốt hơn.
+**“Accurate testing requires real data.”** Many syntax, relational, authorization, migration, and performance bugs are better tested with fixtures or synthetic data.
 
-**“Cần kiểm thử số lượng lớn nên cần dump production lớn.”** Khối lượng và phân bố có thể được mô phỏng mà không giữ tên/địa chỉ/số tài khoản thật.
+**“Large-volume testing needs a big production dump.”** Volume and distribution can be simulated without keeping real names/addresses/account numbers.
 
-**“NDA với vendor là đủ.”** Cần tính cần thiết, điều kiện xử lý, phân quyền, nơi nhận, hạn lưu và kiểm chứng thực tế.
+**“An NDA with a vendor is enough.”** Necessity, processing conditions, permissions, recipients, retention, and actual verification are still needed.
 
-**“QA có quyền admin test nên được xem mọi hồ sơ.”** Quyền kỹ thuật không tự tạo nhu cầu nghiệp vụ hoặc thẩm quyền dùng dữ liệu cá nhân thật.
+**“QA has test admin rights so they can view all profiles.”** Technical permission does not create business need or authority over real personal data.
 
-**“Dữ liệu dùng trong nội bộ không cần thông báo hoặc mục đích.”** Xử lý nội bộ vẫn cần xem điều kiện pháp luật và những thông tin cá nhân đã nhận được.
+**“Internally used data needs no notice or purpose.”** Internal processing still requires checking legal conditions and what notices individuals received.
 
-**“Có thể export trước để xem có đúng lỗi, rồi xin phép sau.”** Đề nghị và phê duyệt phù hợp phải đến **trước** thao tác sao chép dữ liệu có rủi ro.
+**“We can export first to check the bug, then ask permission later.”** Appropriate requests and approvals must happen **before** risky data copying.
 
-**“Khi test xong chỉ cần DELETE bảng staging.”** Dữ liệu có thể còn trong log, artifact, file, snapshot, backup, vendor hoặc queue.
+**“After testing, just DELETE the staging table.”** Data may linger in logs, artifacts, files, snapshots, backups, vendors, or queues.
 
-**“Backup test luôn phải xóa ngay, không cần đánh giá.”** Cần quản lý theo mục đích, nghĩa vụ, lịch vòng đời và cơ chế phục hồi; không có một quy tắc chung cho mọi loại bản sao.
+**“Test backups must always be deleted immediately without assessment.”** Govern per purpose, obligations, lifecycle schedules, and recovery mechanics; no single rule fits every copy type.
 
-**“Đã xóa nguồn chính nghĩa là xóa hết.”** Một snapshot cũ hoặc pipeline refresh có thể tái tạo dữ liệu sau đó.
+**“Deleting the primary source means everything is deleted.”** Old snapshots or refresh pipelines can recreate data afterward.
 
-**“Screenshot không phải dữ liệu cá nhân.”** Ảnh test có thể chứa tên, nội dung riêng tư, địa chỉ hoặc thông tin nhận diện khác.
+**“Screenshots aren't personal data.”** Test screenshots can contain names, private content, addresses, or other identifiers.
 
-**“Chỉ database là nơi cần phân quyền.”** CI artifact, issue tracker, notebook, file, logs và vendor cũng có thể có dữ liệu.
+**“Only the database needs access control.”** CI artifacts, issue trackers, notebooks, files, logs, and vendors can also hold data.
 
-**“Chúng tôi không có sự cố, nên không cần quản lý việc copy production.”** Không có sự cố được báo cáo không chứng minh dữ liệu không bị tiếp cận hoặc dùng sai.
+**“We've had no incidents, so we don't need copy controls.”** Zero reported incidents does not prove data wasn't accessed or misused.
 
-**“Công cụ AI chỉ giúp debug, nên có thể dán log thật vào.”** Chia sẻ log có PII cho AI có thể tạo hoạt động xử lý và bên nhận mới.
+**“AI tools just help debug, so pasting real logs is fine.”** Sharing PII logs with AI can create a new processing activity and recipient.
 
-**“Không có tên trong SQL dump nên không có người dùng nào được nhận diện.”** Hành vi, vị trí, ID, thời gian và quan hệ bản ghi vẫn có thể liên kết.
+**“No names in the SQL dump means no users can be identified.”** Behaviors, locations, IDs, timestamps, and record relationships remain linkable.
 
-**“Một lần phê duyệt dùng dữ liệu thật có hiệu lực cho mọi lần thử và mọi môi trường.”** Phạm vi, thời hạn, người truy cập và mục tiêu cần được giới hạn; thay đổi có thể cần rà soát lại.
+**“One real-data approval covers every test and every environment.”** Scope, duration, accessors, and objectives must be bounded; changes may require re-review.
 
-**“Đã approved trong YAML là hợp pháp.”** Một trường metadata có thể bị sửa; phải có nguồn phê duyệt tin cậy và đánh giá điều kiện thực tế.
+**“Marked `approved` in YAML makes it lawful.”** Metadata fields can be edited; trusted approval sources and real-condition assessments are required.
 
-**“Chỉ cần giảm số bản ghi là giảm mọi rủi ro xuống thấp.”** Một bản ghi rất nhạy cảm hoặc khó đảo ngược hậu quả vẫn có thể tạo nguy cơ nghiêm trọng.
+**“Just reducing row counts lowers all risks to low.”** One highly sensitive record or irreversible consequence can still pose severe risk.
 
-**“Test không ghi production nên không có tác dụng với người thật.”** Nó vẫn có thể gửi email/SMS, lộ dữ liệu hoặc tạo quyết định bên ngoài.
+**“Tests don't write to production so real people are unaffected.”** They can still send emails/SMS, leak data, or trigger external decisions.
 
-**“Tập thử được dùng lâu dài vì nhóm sẽ còn sửa lỗi.”** Cần thời hạn, xem xét lại, cleanup và phương án test lâu dài bằng fixture giả.
+**“Keep the test dataset long-term because we'll keep fixing bugs.”** Require expiry, re-review, cleanup, and long-term fake-fixture testing.
 
-**“Rủi ro thấp theo ma trận là đủ căn cứ dùng dữ liệu.”** Đánh giá rủi ro không thay thế mục đích và điều kiện pháp lý.
+**“Low risk on a matrix is enough basis to use data.”** Risk assessment does not replace purpose and legal conditions.
 
-**“Người dùng đã đồng ý điều khoản là được đưa mọi dữ liệu vào test.”** Điều khoản chung không tự đáp ứng mọi điều kiện của xử lý, tính cần thiết, giới hạn mục đích và quyền.
+**“Users agreed to terms so any data can enter testing.”** Blanket terms do not satisfy processing conditions, necessity, purpose limits, and rights.
 
-**“Bản sao kiểm thử không liên quan quyền truy cập/xóa của cá nhân.”** Nếu vẫn là dữ liệu cá nhân, bản sao cần được phân tích trong phạm vi nghĩa vụ và ngoại lệ áp dụng.
+**“Test copies don't involve individual access/deletion rights.”** If still personal data, copies must be analyzed within applicable obligations and exceptions.
 
-**“Rollback cấu hình nghĩa là thu hồi dữ liệu đã gửi sang vendor.”** Dữ liệu có thể đã được nhận/lưu hoặc sao chép tiếp; cần đối soát hậu quả thực.
+**“Rolling back config recalls data sent to a vendor.”** Data may already have been received/stored or copied further; reconcile actual consequences.
 
-**“Càng nhiều quyền truy cập thì QA càng nhanh và hiệu quả.”** Quyền rộng có thể tăng rủi ro và giảm khả năng truy vết; cần cấp đúng nhu cầu và thời hạn.
+**“More access makes QA faster and more effective.”** Broad access increases risk and weakens traceability; grant per need and duration.
 
-**“Privacy chỉ là việc của Legal, còn test data là việc thuần kỹ thuật.”** Cần phối hợp Product, QA, Engineering, Data, Security, Operations, Privacy/Legal và vendor owner.
+**“Privacy is Legal's job; test data is purely technical.”** Requires collaboration across Product, QA, Engineering, Data, Security, Operations, Privacy/Legal, and vendor owners.
 
-## 32. Câu hỏi tự kiểm tra và bài tập
+## 32. Self-Check Questions and Exercises
 
-### 32.1. Câu hỏi nền tảng
+### 32.1. Foundational Questions
 
-1. Vì sao sao chép production database sang staging làm tăng rủi ro ngay cả khi chưa có truy cập trái phép?
-2. Dữ liệu thật trong môi trường kiểm thử khác fixture giả ở những mặt nào về mục đích, quyền truy cập, lưu giữ và quyền của chủ thể dữ liệu?
-3. Hãy phân biệt **ẩn danh thực chất**, **bút danh**, **masking**, **mã hóa** và **synthetic data**. Biện pháp nào không tự loại bỏ tính cá nhân của dữ liệu?
-4. Một QA chỉ cần kiểm thử parser ngày/tháng bị lỗi ở dữ liệu lịch sử. Họ có cần toàn bộ hồ sơ khách không? Những phương án ít xâm lấn nào nên thử?
-5. Vì sao việc băm email không tự bảo đảm một tập dữ liệu đã trở thành vô danh?
-6. Một môi trường staging có dữ liệu thật nhưng không mở ra Internet. Đã đủ điều kiện để sử dụng dữ liệu đó chưa? Vì sao?
-7. Một nhà thầu ký NDA và có tài khoản QA. Có thể cho họ xem tất cả dữ liệu khách thật không?
-8. Phân biệt **test đã kết thúc**, **database đã được xóa**, và **các bản sao đã được kiểm chứng xử lý**.
-9. Tại sao screenshot, HAR trace và CI artifact phải nằm trong bản đồ dữ liệu test?
-10. Vì sao synthetic data tạo từ hồ sơ sức khỏe vẫn cần đánh giá khả năng ghi nhớ/tái hiện dữ liệu nguồn?
-11. Một bộ sinh fixture có seed cố định mang lại lợi ích gì so với dump production?
-12. Có thể dùng thang điểm risk 1–5 để tự hợp pháp hóa bản sao dữ liệu production không? Vì sao?
-13. Nếu backup test có dữ liệu thật, có thể nói rằng mọi backup đều phải xóa ngay hoặc luôn được phép giữ vĩnh viễn không?
-14. Khi người dùng yêu cầu xóa dữ liệu, tổ chức cần cân nhắc bản sao test như thế nào theo luật và phạm vi thực tế?
-15. Nếu staging có tài khoản email thật và live SMTP credential, nguy cơ nào có thể xảy ra dù không ai đánh cắp dữ liệu?
-16. Phê duyệt ngoại lệ cần xác định những trường nào về dữ liệu, mục đích, môi trường, người truy cập, thời hạn và cleanup?
-17. Tại sao nên biến một lỗi được phát hiện bằng dữ liệu thật thành fixture giả sau khi hiểu nguyên nhân?
-18. Kể ba dấu hiệu cho thấy một data test manifest có thể khai sai hoặc không đáng tin cậy.
-19. Tại sao cần phân tách chức năng review pháp lý, phê duyệt nghiệp vụ, thực thi kỹ thuật và kiểm chứng hậu kiểm?
-20. Khi phát hiện dữ liệu khách thật trong issue tracker công khai, việc đầu tiên nên làm và những điều không nên làm là gì?
+1. Why does copying a production database to staging increase risk even before unauthorized access occurs?
+2. How does real data in test environments differ from fake fixtures regarding purpose, access, retention, and data subject rights?
+3. Distinguish **true anonymization**, **pseudonymization**, **masking**, **encryption**, and **synthetic data**. Which do not automatically remove personal nature?
+4. A QA engineer only needs to test a date-parser bug on historical data. Do they need entire customer profiles? Which less intrusive options should be tried?
+5. Why does hashing emails not guarantee a dataset became anonymous?
+6. A staging environment holds real data yet is closed off from the Internet. Are conditions to use that data satisfied? Why?
+7. A contractor signed an NDA and holds a QA account. May they view all real customer data?
+8. Distinguish **test finished**, **database deleted**, and **copies verified handled**.
+9. Why must screenshots, HAR traces, and CI artifacts appear on the test-data map?
+10. Why must synthetic data generated from health records still be checked for memorization/reconstruction?
+11. What advantages does a fixed-seed fixture generator offer over a production dump?
+12. Can a 1–5 risk score self-legitimize a production data copy? Why?
+13. If test backups hold real data, can we say every backup must be deleted immediately or kept forever?
+14. When a user requests erasure, how must an organization consider test copies under law and practical scope?
+15. If staging holds real email addresses and live SMTP credentials, what risks exist even if nobody steals data?
+16. Which fields must an exception approval specify regarding data, purpose, environment, accessors, duration, and cleanup?
+17. Why turn a bug discovered via real data into fake fixtures once root cause is understood?
+18. Name three signs that a test-data manifest may be misdeclared or untrustworthy.
+19. Why separate legal review, business approval, technical execution, and post-verification?
+20. When real customer data is found in a public issue tracker, what should you do first and what must you avoid?
 
-### 32.2. Bài tập A — Tái thiết kế test parser hóa đơn
+### 32.2. Exercise A — Redesigning Invoice Parser Tests
 
-**Bối cảnh giả định:** Hệ thống bán hàng có dữ liệu từ ba phiên bản. Parser mới lỗi khi gặp taxAmount là chuỗi, currency thiếu, dữ liệu ngày tháng ở định dạng cũ. QA muốn chụp bản sao toàn bộ database production.
+**Hypothetical context:** A sales system has data across three versions. The new parser fails when `taxAmount` is a string, `currency` is missing, and dates use legacy formats. QA wants to snapshot the entire production database.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tách **đặc tính gây lỗi** khỏi **danh tính và nội dung riêng tư**.
-2. Thiết kế bộ fixture gồm ít nhất sáu trường hợp: ba phiên bản, hai kiểu thuế, thiếu tiền tệ, ngày không chuẩn và một quan hệ đơn-hóa đơn bất thường.
-3. Xác định trường nào **không cần** (ví dụ tên, địa chỉ, lịch sử hỗ trợ).
-4. Viết lý do vì sao fixture vẫn có thể bảo đảm tính chính xác của testcase.
-5. Giả sử fixture không tái hiện được: mô tả phương án truy vấn giới hạn được thẩm định trong vùng nguồn, chỉ xuất đặc tính cần.
-6. Nếu phải xin ngoại lệ, liệt kê điều kiện phải được phê duyệt **trước** trích xuất.
-7. Thiết kế bước cuối để regression test không còn phụ thuộc bản ghi thật.
+1. Separate **fault-triggering properties** from **identities and private contents**.
+2. Design a fixture set with at least six cases: three versions, two tax types, missing currency, non-standard dates, and an abnormal order–invoice relationship.
+3. Identify fields **not needed** (e.g., names, addresses, support history).
+4. Explain why fixtures still guarantee test-case accuracy.
+5. Suppose fixtures fail to reproduce: describe an assessed bounded-query plan inside the source zone exporting only needed properties.
+6. If an exception must be requested, list conditions requiring approval **before** extraction.
+7. Design the final step so regression tests no longer depend on real records.
 
-**Tiêu chí đạt:** Không dùng “nhanh hơn” làm lý do duy nhất; có phương án ít dữ liệu, test lặp lại được và đường thoát khỏi phụ thuộc dữ liệu production.
+**Passing criteria:** Never rely on “it's faster” alone; demonstrate lower-data options, repeatable tests, and an exit path from production-data dependency.
 
-### 32.3. Bài tập B — Kiểm tra môi trường staging và đường ra
+### 32.3. Exercise B — Auditing Staging and Egress Paths
 
-**Bối cảnh giả định:** Staging của một ứng dụng học tập dùng một snapshot user table có email và điện thoại thật. Các môi trường dùng chung cloud account; staging có credential email provider và webhook CRM live. Kỹ sư muốn chạy test luồng đăng ký tự động.
+**Hypothetical context:** Staging for a learning app uses a user-table snapshot with real emails and phones. Environments share a cloud account; staging holds live email-provider credentials and live CRM webhooks. Engineers want to run automated signup tests.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ luồng từ staging đến email, SMS, CRM, log, CI và vendor.
-2. Phân loại nguy cơ dữ liệu bị **đọc**, **gửi**, **sửa** và **lưu quá hạn**.
-3. Đề xuất cách thay snapshot bằng dữ liệu giả có email **example.invalid** và số thử phù hợp.
-4. Chỉ ra cách phân tách credential, IAM và endpoint production/non-prod.
-5. Thiết kế test chứng minh không thể gửi email/SMS thật từ staging.
-6. Xây quy trình xử lý nếu test đã gửi nhầm thông báo ngoài phạm vi.
-7. Xác định log và artifact cần rà soát sau test.
+1. Draw flows from staging to email, SMS, CRM, logs, CI, and vendors.
+2. Classify risks of data being **read**, **sent**, **modified**, and **over-retained**.
+3. Propose replacing the snapshot with fake data using `example.invalid` emails and appropriate test numbers.
+4. Show how to separate credentials, IAM, and production/non-prod endpoints.
+5. Design tests proving staging cannot send real emails/SMS.
+6. Build a response workflow if tests accidentally sent out-of-scope notifications.
+7. Identify logs and artifacts requiring post-test review.
 
-**Tiêu chí đạt:** Kiểm soát ngăn hậu quả ở điểm thực thi, không dựa trên việc QA “sẽ nhớ tắt nút”.
+**Passing criteria:** Controls prevent impact at execution points rather than relying on QA “remembering to turn off the button.”
 
-### 32.4. Bài tập C — Kiểm tra tập dữ liệu “đã ẩn danh”
+### 32.4. Exercise C — Auditing an “Anonymized” Dataset
 
-**Bối cảnh giả định:** Một bộ dữ liệu thử bỏ họ tên và email nhưng còn tọa độ GPS từng phút, lịch sử giao dịch, ngày làm việc và mã pseudonym cố định. Bảng ánh xạ về user ID thật được giữ ở một dịch vụ khác, cùng nhóm kỹ sư có quyền truy cập.
+**Hypothetical context:** A test dataset strips names and emails yet retains minute-level GPS coordinates, transaction history, work dates, and a fixed pseudonym code. The mapping table back to real user IDs lives in another service accessible to the same engineering team.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Phân loại tập này là chắc chắn vô danh hay vẫn có khả năng liên kết? Giải thích.
-2. Nêu ít nhất ba nguồn thông tin có thể hỗ trợ nhận diện lại.
-3. Đánh giá tác động nếu dữ liệu lộ tới một nhà thầu.
-4. Đề xuất phương án giảm độ chính xác hoặc dùng aggregate/synthetic theo mục đích test.
-5. Nêu những kiểm tra cần thực hiện trước khi công bố “đã ẩn danh”.
-6. Ghi giới hạn bối cảnh: tập dữ liệu có thể an toàn ở một nhóm người nhận nhưng không còn như vậy nếu người nhận có nguồn liên kết mới?
+1. Classify this set as definitively anonymous or still linkable. Explain.
+2. List at least three information sources that could aid re-identification.
+3. Assess impact if the dataset leaks to a contractor.
+4. Propose reducing precision or using aggregates/synthetic data per test objective.
+5. State checks required before claiming “anonymized.”
+6. Note contextual limits: could a dataset be safe for one recipient group yet unsafe if recipients acquire a new linking source?
 
-**Tiêu chí đạt:** Không dùng việc bỏ hai cột làm bằng chứng duy nhất về trạng thái không cá nhân; xem cả cơ chế tái nhận diện.
+**Passing criteria:** Never use dropping two columns as sole proof of non-personal status; evaluate re-identification mechanics too.
 
-### 32.5. Bài tập D — Thiết kế quy trình ngoại lệ có thời hạn
+### 32.5. Exercise D — Designing a Time-Bound Exception Workflow
 
-**Bối cảnh giả định:** Sau nhiều lần thử, một nhóm chứng minh lỗi chỉ tái hiện với một đặc tính lịch sử khó mô phỏng và đề xuất ngoại lệ dùng số lượng rất hạn chế bản ghi production trong một môi trường cô lập.
+**Hypothetical context:** After several attempts, a team proves a bug reproduces only with a hard-to-simulate historical property and proposes an exception using a very limited number of production records in an isolated environment.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Soạn hồ sơ theo mẫu phần 22 nhưng không chứa dữ liệu cá nhân thật.
-2. Nêu nhóm người/loại dữ liệu, mục đích, trường tối thiểu và phương án đã thử.
-3. Xác định những người phải thẩm định nhu cầu, điều kiện xử lý, Security và quyền của chủ thể.
-4. Mô tả phân tách môi trường, quyền, credential và egress.
-5. Chỉ định hạn sử dụng, owner, cách dừng và xóa bản sao.
-6. Liệt kê dữ liệu có thể xuất hiện ở CI, log, snapshot và vendor.
-7. Viết điều kiện **không được duyệt** nếu còn mơ hồ về quyền/trách nhiệm hoặc cleanup.
-8. Xây bảng bằng chứng hậu kiểm mà không đính nguyên dữ liệu thật.
+1. Draft a record following Section 22's template without real personal data.
+2. Specify subject group/data categories, purpose, minimal fields, and tried options.
+3. Identify who must review necessity, processing conditions, Security, and subject rights.
+4. Describe environment separation, permissions, credentials, and egress.
+5. Specify expiry, owner, halting, and copy deletion.
+6. List data that may appear in CI, logs, snapshots, and vendors.
+7. Write **denial conditions** if ownership/accountability or cleanup remains vague.
+8. Build a post-verification evidence table without attaching real data.
 
-**Tiêu chí đạt:** Phê duyệt không phải “được dùng dữ liệu tùy ý”; nó gắn mục đích, môi trường, người, thời gian và bằng chứng rõ ràng.
+**Passing criteria:** Approval is not “arbitrary data use”; it binds clearly to purpose, environment, people, duration, and evidence.
 
-### 32.6. Bài tập E — Phản ứng với dữ liệu thật bị lộ qua artifact
+### 32.6. Exercise E — Responding to Real Data Exposed via Artifacts
 
-**Bối cảnh giả định:** Một test tự động được chạy với tài khoản thật. Khi lỗi, CI đăng ảnh hồ sơ và log chứa thông tin giao dịch vào artifact dùng chung cho nhiều nhóm. Một nhà thầu đã tải artifact trước khi đội phát hiện.
+**Hypothetical context:** An automated test ran against a real account. On failure, CI posted profile screenshots and logs containing transaction details into an artifact shared across many teams. A contractor downloaded the artifact before discovery.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết một thông báo sự cố nội bộ với dữ kiện đã biết và những điều chưa xác minh.
-2. Xác định nơi dữ liệu có thể được sao chép tiếp.
-3. Nêu bước khoanh vùng, bảo vệ bằng chứng và điều không nên làm.
-4. Phân biệt vai trò Security/Operations/Privacy/Legal/Vendor owner.
-5. Xác định điều kiện xem có nghĩa vụ thông báo bên ngoài theo luật áp dụng; **không đoán một mốc luật chung**.
-6. Thiết kế cách thay test bằng fixture và ngăn ảnh/log chứa dữ liệu thật xuất hiện lại.
-7. Đề xuất cách đánh giá sau khi vendor xác nhận hoặc không xác nhận xử lý artifact.
+1. Write an internal incident notice stating known facts and unverified unknowns.
+2. Identify where data could have been copied onward.
+3. Outline containment steps, evidence preservation, and what not to do.
+4. Distinguish roles of Security/Operations/Privacy/Legal/Vendor owner.
+5. Identify criteria for evaluating external notification obligations under applicable law; **do not guess a universal statutory deadline**.
+6. Design replacing the test with fixtures and preventing real-data images/logs from reappearing.
+7. Propose post-response assessment depending on whether the vendor confirms artifact handling.
 
-**Tiêu chí đạt:** Không tuyên bố “không ai đọc” khi chưa đủ bằng chứng; sửa nguồn và kiểm soát artifact, không chỉ xóa một link.
+**Passing criteria:** Never claim “nobody read it” without evidence; fix the source and artifact controls, not just delete one link.
 
-### 32.7. Bài tập F — Kiểm tra quyền xóa xuyên môi trường
+### 32.7. Exercise F — Checking Erasure Rights Across Environments
 
-**Bối cảnh giả định:** Người dùng đã thực hiện yêu cầu xóa hợp lệ ở production. Tổ chức có hai staging, một data lab, ba artifact test chứa screenshot, một backup và một pipeline refresh theo tuần.
+**Hypothetical context:** A user completed a valid erasure request in production. The organization has two stagings, one data lab, three test artifacts holding screenshots, one backup, and a weekly refresh pipeline.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ data lineage từ production sang các bản sao.
-2. Phân loại bản sao còn dữ liệu cá nhân, bản sao giả và tập đã ẩn danh thực chất nếu có bằng chứng.
-3. Xác định owner, cách tìm dữ liệu và nghĩa vụ/ngoại lệ theo luật áp dụng.
-4. Đặt quy trình xử lý bản sao còn thuộc phạm vi cần xóa hoặc hạn chế.
-5. Thiết kế test bảo đảm pipeline refresh không tái tạo dữ liệu đã được xử lý ngoài phạm vi cho phép.
-6. Xác định cách trả lời đúng thực tế nếu backup có vòng đời và điều kiện riêng.
-7. Đề xuất thay đổi kiến trúc để non-prod không tiếp tục nhận bản sao hồ sơ thật.
+1. Draw data lineage from production to copies.
+2. Classify copies holding personal data, fake copies, and genuinely anonymized sets if evidenced.
+3. Identify owners, lookup paths, and obligations/exceptions under applicable law.
+4. Define handling workflows for copies remaining within erasure or restriction scope.
+5. Design tests ensuring the refresh pipeline does not recreate out-of-scope processed data.
+6. Determine honest response wording if backups have separate lifecycles and conditions.
+7. Propose architectural changes so non-prod stops receiving real profile copies.
 
-**Tiêu chí đạt:** Quản lý quyền trên toàn vòng đời, không đồng nhất xóa database chính với xóa hết.
+**Passing criteria:** Govern rights across the full lifecycle; never equate primary DB deletion with complete deletion.
 
-### 32.8. Bài tập nhóm — Tranh luận quyết định release
+### 32.8. Group Exercise — Debating a Release Decision
 
-Chia vai:
+Split roles:
 
-- **QA:** Muốn tái hiện lỗi chính xác trong thời hạn ngắn.
-- **Engineering:** Đưa ra các phương án tạo fixture, synthetic và kiểm thử tại nguồn.
-- **Product:** Mô tả ảnh hưởng của lỗi với người dùng.
-- **Security/Ops:** Chứng minh hoặc nêu lỗ hổng của ranh giới môi trường.
-- **Privacy/Legal:** Xem mục đích, điều kiện xử lý, quyền và tác động.
-- **Vendor owner:** Xác định dữ liệu có thể đi đến nhà thầu hoặc provider nào.
+- **QA:** Wants exact bug reproduction within a short deadline.
+- **Engineering:** Presents fixture, synthetic, and at-source testing options.
+- **Product:** Describes user impact of the bug.
+- **Security/Ops:** Demonstrates or flags gaps in environment boundaries.
+- **Privacy/Legal:** Reviews purpose, processing conditions, rights, and impacts.
+- **Vendor owner:** Identifies which contractors or providers data could reach.
 
-Mỗi nhóm phải trả lời:
+Each group must answer:
 
-1. Vì sao cần hoặc không cần dữ liệu thật?
-2. Những phương án nào đã thử và bằng chứng là gì?
-3. Những điều kiện nào khiến hoạt động **không được triển khai**?
-4. Ai chịu trách nhiệm về quyền, egress, cleanup và xác nhận?
-5. Khi nào phải rà soát lại quyết định?
-6. Sau khi sửa lỗi, làm sao ngăn việc tiếp tục phụ thuộc dữ liệu thật?
+1. Why is real data needed or unneeded?
+2. Which options were tried and what is the evidence?
+3. Which conditions **block proceeding**?
+4. Who owns permissions, egress, cleanup, and confirmation?
+5. When must the decision be re-evaluated?
+6. After fixing the bug, how do we prevent ongoing real-data dependency?
 
-Kết quả là một **quyết định có điều kiện và bằng chứng**, không chỉ một nhãn “approved” hoặc “rejected”.
+The output is a **conditional, evidence-backed decision**, not merely an “approved” or “rejected” label.
 
-### 32.9. Đáp án định hướng
+### 32.9. Guided Answer Key
 
-Một bài làm đạt yêu cầu không nhất thiết phải chọn cùng một phương án kỹ thuật trong mọi trường hợp. Điểm cốt lõi:
+A solid answer need not choose the exact same technical solution in every scenario. Core points:
 
-- **Lấy cá nhân làm trung tâm:** Xem hậu quả đối với người dùng, khách hàng, nhân viên và người khác liên quan.
-- **Không mặc định dùng thật:** Kiểm tra fixture, synthetic, tổng hợp hoặc test giới hạn ở nguồn trước.
-- **Phân loại đúng:** Nhận diện khả năng liên kết và tái nhận diện; không đồng nhất masking/bút danh với ẩn danh.
-- **Có điều kiện xử lý:** Mục đích, cơ sở, thông báo, quyền, bên nhận và luật áp dụng được xem thực chất.
-- **Giảm dữ liệu:** Chỉ dùng những trường, bản ghi, khoảng thời gian và người cần thiết.
-- **Tách môi trường:** Không dùng credential live hoặc đường ghi ngược production, có chặn egress.
-- **Quản lý bản sao:** Biết dữ liệu có thể xuất hiện trong snapshot, log, CI, file và vendor.
-- **Có vòng đời:** Hạn sử dụng, thu hồi quyền, cleanup, kiểm chứng, phòng tái tạo.
-- **Có phản ứng sự cố:** Khi phát hiện đi sai phạm vi, có báo cáo, khoanh vùng, đánh giá pháp lý và sửa nguyên nhân.
-- **Có thể kiểm chứng:** Quyết định và hành động được ghi bằng chứng ở mức cần thiết, không tạo thêm kho PII trong audit.
+- **Person-centered:** Examine consequences for users, customers, employees, and affected third parties.
+- **No default real data:** Check fixtures, synthetic data, aggregates, or limited at-source tests first.
+- **Accurate classification:** Recognize linkability and re-identification; never equate masking/pseudonymization with anonymity.
+- **Valid processing conditions:** Purpose, basis, notices, rights, recipients, and applicable law are evaluated substantively.
+- **Data minimization:** Use only necessary fields, records, timeframes, and people.
+- **Environment separation:** No live credentials or production write-back paths; block egress.
+- **Copy governance:** Account for snapshots, logs, CI, files, and vendors.
+- **Lifecycle:** Expiration, permission revocation, cleanup, verification, anti-resurrection.
+- **Incident readiness:** When out-of-scope leakage occurs, report, contain, legally assess, and fix root cause.
+- **Verifiability:** Decisions and actions carry necessary evidence without building new PII stores inside audits.
 
-## Kết luận
+## Conclusion
 
-**Dùng dữ liệu thật trong môi trường kiểm thử** có thể giúp giải quyết những vấn đề kỹ thuật khó tái hiện, nhưng nó đồng thời tạo ra **hoạt động xử lý, điểm lưu trữ, nhóm truy cập, bản sao và rủi ro mới đối với dữ liệu cá nhân**. Một môi trường được gọi là “nội bộ”, “staging” hoặc “sandbox” không tự có quyền dùng mọi dữ liệu production, và biện pháp mã hóa không thay được mục đích, tính cần thiết, minh bạch hay quyền của chủ thể.
+**Using real data in test environments** can help solve hard-to-reproduce technical problems, yet simultaneously creates **new processing activities, storage locations, access groups, copies, and personal data risks**. Calling an environment “internal,” “staging,” or “sandbox” does not grant authority to use all production data, and encryption does not substitute for purpose, necessity, transparency, or subject rights.
 
-Hướng tiếp cận nên bắt đầu từ **không dùng dữ liệu thật nếu không cần**: xây fixture phong phú, tổng hợp dữ liệu có kiểm soát, tạo edge case chủ động và chỉ khai thác đặc tính kỹ thuật cần thiết. Khi vẫn cần cân nhắc dữ liệu cá nhân thật, phải có **lý do cụ thể, đánh giá điều kiện xử lý theo luật, phê duyệt đúng thẩm quyền, phạm vi giới hạn, môi trường cô lập, ngăn đường ra, thời hạn sử dụng, quản lý vendor và kế hoạch xóa/kiểm chứng trên mọi bản sao**.
+The right approach starts from **avoiding real data whenever unnecessary**: build rich fixtures, synthesize data carefully, deliberately craft edge cases, and extract only needed technical properties. When real personal data must still be considered, it requires **specific justification, legal condition assessment, authorized approval, narrow scope, isolated environments, egress blocking, time limits, vendor governance, and deletion/verification plans across every copy**.
 
-Thực hành tốt biến hiểu biết rút ra từ dữ liệu thật thành **test fixture không liên hệ người thật**, thay vì giữ bản dump suốt nhiều năm. Khi được đưa vào quy trình thiết kế, CI/CD, quyền truy cập, vận hành và xử lý sự cố, **Privacy by Design** giúp đội kỹ thuật kiểm thử chính xác mà vẫn tôn trọng mục đích, quyền lựa chọn, minh bạch, quyền của chủ thể và trách nhiệm của tổ chức **xuyên suốt vòng đời dữ liệu cá nhân**.
+Good practice turns insights learned from real data into **test fixtures unlinked to real people**, rather than keeping dumps around for years. When embedded into design, CI/CD, access control, operations, and incident response, **Privacy by Design** enables engineering teams to test accurately while respecting purpose, choice, transparency, individual rights, and organizational accountability **throughout the entire personal data lifecycle**.

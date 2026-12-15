@@ -1,66 +1,66 @@
-# Thiết lập cảnh báo vận hành cho password hashing
+# Setting Up Operational Alerts for Password Hashing
 
-Hệ thống lưu và xác minh mật khẩu cần được giám sát liên tục vì một lỗi nhỏ ở luồng xác thực có thể làm người dùng không đăng nhập được, khiến tài nguyên máy chủ cạn kiệt hoặc làm suy yếu khả năng bảo vệ thông tin xác thực. Cảnh báo vận hành giúp đội ngũ phát hiện sớm các thay đổi như thời gian xác minh tăng, lỗi truy cập kho hash, thiếu bộ nhớ khi chạy Argon2id, sự cố với pepper hoặc một đợt thử mật khẩu bất thường.
+Systems that store and verify passwords require continuous monitoring because a minor flaw in the authentication flow can lock users out, exhaust server resources, or weaken credential protection. Operational alerts help teams detect issues early, such as rising verification latency, hash store access errors, memory exhaustion when running Argon2id, pepper issues, or an unusual password-guessing wave.
 
-Một cảnh báo tốt chỉ được gửi khi có tín hiệu đủ tin cậy cho thấy ai đó cần hành động. Cảnh báo phải nêu rõ điều gì đang xảy ra, mức độ ảnh hưởng, dịch vụ liên quan và bước điều tra đầu tiên. Nếu chỉ gửi thông báo cho mỗi lần người dùng nhập sai mật khẩu, hệ thống sẽ tạo quá nhiều nhiễu và làm che khuất sự cố thực sự.
+A good alert fires only on reliable signals indicating someone needs to take action. Alerts must clearly state what is happening, the impact, the affected service, and the first investigative step. Alerting on every mistyped password generates excessive noise and obscures real incidents.
 
-## 1. Xác định điều cần được cảnh báo
+## 1. Defining What Needs Alerting
 
-Hãy bắt đầu từ các rủi ro của toàn bộ luồng xác thực. Password hashing là một công đoạn có chi phí tính toán cao; Argon2id còn sử dụng bộ nhớ đáng kể. Vì vậy, một thay đổi lưu lượng hoặc cấu hình có thể làm tăng độ trễ và hàng đợi dù endpoint vẫn trả phản hồi thành công.
+Start from the risks across the entire authentication flow. Password hashing is computationally expensive; Argon2id also consumes significant memory. Consequently, a shift in traffic or configuration can drive up latency and queues even while endpoints still return success responses.
 
-Các nhóm tín hiệu chính gồm:
+Main signal groups include:
 
-| Nhóm | Điều cần theo dõi | Tác động khi có sự cố |
+| Group | What to Monitor | Impact During an Incident |
 |---|---|---|
-| Khả năng phục vụ | Tỷ lệ đăng nhập thành công, lỗi nội bộ, timeout và độ trễ | Người dùng không thể đăng nhập hoặc phải chờ lâu |
-| Tài nguyên KDF | CPU, bộ nhớ, số phép verify đồng thời, hàng đợi và OOM | Worker bị bão hòa, tiến trình bị dừng hoặc các request khác bị ảnh hưởng |
-| Kho thông tin xác thực | Lỗi đọc/ghi hash, timeout cơ sở dữ liệu và lỗi kết nối | Không thể tải hoặc cập nhật hash để xác minh mật khẩu |
-| Khóa và pepper | Lỗi truy cập KMS/HSM, phiên bản khóa không khả dụng, lỗi giải mã pepper | Không thể xác minh hoặc nâng cấp hash phụ thuộc khóa |
-| Chính sách hash | Tỷ lệ hash dùng thuật toán/tham số cũ, lỗi rehash khi đăng nhập | Quá trình chuyển đổi sang cấu hình an toàn bị đình trệ |
-| Lạm dụng xác thực | Tăng bất thường của request thất bại, rate limit và nguồn gửi | Có thể đang xảy ra thử mật khẩu hoặc credential stuffing |
-| Hệ thống cảnh báo | Mất dữ liệu metric, exporter ngừng hoạt động, thông báo không được gửi | Sự cố có thể xảy ra mà không ai nhận được tín hiệu |
+| Service availability | Login success rate, internal errors, timeouts, and latency | Users cannot log in or experience long waits |
+| KDF resources | CPU, memory, concurrent verifications, queues, and OOMs | Workers saturate, processes get killed, or other requests suffer |
+| Credential store | Hash read/write errors, database timeouts, and connection errors | Unable to load or update hashes to verify passwords |
+| Keys and pepper | KMS/HSM access errors, unavailable key versions, pepper decryption errors | Unable to verify or upgrade key-dependent hashes |
+| Hash policy | Share of hashes using legacy algorithms/parameters, rehash-on-login errors | Migration to secure configurations stalls |
+| Authentication abuse | Abnormal spikes in failed requests, rate limits, and source distributions | Password guessing or credential stuffing may be underway |
+| Alerting pipeline | Missing metric data, stopped exporters, undelivered notifications | Incidents can occur without anyone receiving signals |
 
-Phân biệt rõ **mật khẩu không khớp** với **lỗi nội bộ khi xác minh**. Người dùng nhập sai mật khẩu là kết quả nghiệp vụ bình thường. Timeout cơ sở dữ liệu, lỗi thư viện KDF, thiếu bộ nhớ hoặc không truy cập được pepper mới là lỗi vận hành. Gộp hai loại này vào cùng một bộ đếm sẽ khiến cảnh báo khó diễn giải và dễ gây báo động giả.
+Clearly distinguish **password mismatches** from **internal verification errors**. A user entering the wrong password is a normal business outcome. Database timeouts, KDF library errors, out-of-memory errors, or unreachable peppers are operational failures. Merging both into one counter makes alerts hard to interpret and causes false alarms.
 
-## 2. Chuẩn hóa metric và log
+## 2. Standardizing Metrics and Logs
 
-Trước khi tạo rule, cần thống nhất tên và ý nghĩa của metric. Ví dụ, dịch vụ có thể xuất các metric sau:
+Before writing rules, agree on metric names and semantics. For example, a service might export the following metrics:
 
-| Metric minh họa | Loại dữ liệu | Mục đích |
+| Illustrative Metric | Data Type | Purpose |
 |---|---|---|
-| `password_verify_operations_total` | Counter, nhãn `result` | Đếm lượt verify thành công, mật khẩu không khớp và lỗi nội bộ |
-| `password_verify_duration_seconds` | Histogram | Đo thời gian chạy hàm verify, có thể tính p50/p95/p99 |
-| `password_verify_inflight` | Gauge | Số phép verify đang chạy |
-| `password_verify_queue_depth` | Gauge | Số yêu cầu đang chờ worker KDF |
-| `password_hash_store_operations_total` | Counter, nhãn `result` | Đếm lỗi đọc hoặc ghi bản ghi hash |
-| `password_pepper_operations_total` | Counter, nhãn `result` | Theo dõi lỗi truy cập khóa/pepper qua KMS hoặc HSM |
-| `password_hash_rehash_operations_total` | Counter, nhãn `result` | Theo dõi kết quả nâng cấp hash sau đăng nhập thành công |
-| `password_hash_records` | Gauge, nhãn `algorithm` và `policy_version` | Ước lượng số hash theo thuật toán hoặc phiên bản chính sách |
-| `password_rate_limit_decisions_total` | Counter, nhãn `decision` và `scope` | Theo dõi request được cho phép hoặc bị giới hạn |
+| `password_verify_operations_total` | Counter, label `result` | Counts successful verifications, password mismatches, and internal errors |
+| `password_verify_duration_seconds` | Histogram | Measures verify function runtime, enabling p50/p95/p99 calculation |
+| `password_verify_inflight` | Gauge | Number of currently running verifications |
+| `password_verify_queue_depth` | Gauge | Number of requests waiting for KDF workers |
+| `password_hash_store_operations_total` | Counter, label `result` | Counts hash record read or write errors |
+| `password_pepper_operations_total` | Counter, label `result` | Monitors KMS or HSM key/pepper access errors |
+| `password_hash_rehash_operations_total` | Counter, label `result` | Tracks hash upgrade outcomes after successful login |
+| `password_hash_records` | Gauge, labels `algorithm` and `policy_version` | Estimates hash counts by algorithm or policy version |
+| `password_rate_limit_decisions_total` | Counter, labels `decision` and `scope` | Tracks allowed vs. rate-limited requests |
 
-Các tên trên là ví dụ; khi triển khai, hãy dùng tên metric thực tế của hệ thống và giữ ý nghĩa nhất quán giữa các phiên bản dịch vụ. Không thêm mật khẩu, hash, email, tên đăng nhập, token, IP hoặc ID người dùng vào nhãn metric. Những giá trị này có thể làm lộ dữ liệu và tạo cardinality rất lớn. Chỉ dùng nhãn có tập giá trị nhỏ như `result`, `algorithm`, `policy_version`, `scope` hoặc `dependency`.
+These names are examples; in production, use your system's actual metric names and keep meanings consistent across service releases. Never add passwords, hashes, emails, usernames, tokens, IPs, or user IDs to metric labels. Those values leak data and create massive cardinality. Use only small-set labels such as `result`, `algorithm`, `policy_version`, `scope`, or `dependency`.
 
-Log phục vụ điều tra cần có mã tương quan không chứa thông tin xác thực, thời điểm, phiên bản dịch vụ, loại lỗi và dependency liên quan. Không ghi mật khẩu đầu vào, chuỗi hash đầy đủ, pepper, khóa bí mật hoặc token. Quyền truy cập log và thời hạn lưu phải phù hợp với mức nhạy cảm của dữ liệu.
+Investigative logs should carry a credential-free correlation ID, timestamp, service version, error category, and relevant dependency. Never log input passwords, full hash strings, peppers, secret keys, or tokens. Log access permissions and retention must match data sensitivity.
 
-## 3. Thiết kế ngưỡng và mức độ cảnh báo
+## 3. Designing Alert Thresholds and Severities
 
-Không chọn ngưỡng chỉ vì một con số có vẻ hợp lý. Hãy đo đường cơ sở trong điều kiện lưu lượng bình thường, theo dõi thay đổi theo giờ cao điểm và đặt ngưỡng dựa trên SLO, năng lực phần cứng cùng mức ảnh hưởng tới người dùng. Ngưỡng cần có thời gian duy trì tối thiểu để tránh cảnh báo do một đỉnh tải ngắn.
+Do not pick thresholds merely because a number sounds reasonable. Measure baselines under normal traffic, track peak-hour variations, and base thresholds on SLOs, hardware capacity, and user impact. Thresholds need a minimum sustained duration to avoid paging on brief spikes.
 
-Có thể phân chia mức độ như sau:
+Severities can be structured as:
 
-- **Critical:** xác thực gần như không hoạt động, dependency thiết yếu không truy cập được trên diện rộng, worker liên tục OOM hoặc có nguy cơ mất khả năng phục vụ. Cần đánh thức người trực và bắt đầu xử lý ngay.
-- **Warning:** độ trễ, hàng đợi hoặc tỷ lệ lỗi đang xấu đi nhưng dịch vụ vẫn phục vụ được. Cần điều tra trong ca trực và theo dõi xu hướng.
-- **Info:** sự kiện phục vụ theo dõi như bắt đầu rollout chính sách hash mới hoặc tỷ lệ hash cũ thay đổi. Thường hiển thị trên dashboard hoặc báo cáo định kỳ, không cần gửi thông báo khẩn.
+- **Critical:** authentication is largely broken, essential dependencies are broadly unreachable, workers repeatedly OOM, or service availability is at risk. Requires paging on-call and immediate response.
+- **Warning:** latency, queues, or error rates are degrading while the service still operates. Requires investigation during shift and trend monitoring.
+- **Info:** tracking events such as starting a new hash policy rollout or shifts in legacy hash ratios. Usually shown on dashboards or periodic reports without urgent notifications.
 
-Một rule thường cần có đủ bốn phần: điều kiện, cửa sổ thời gian, mức độ và hành động tiếp theo. Chẳng hạn, tỷ lệ lỗi nội bộ vượt ngưỡng trong 5 phút và có đủ số lượng request sẽ đáng tin hơn việc chỉ có một lỗi đơn lẻ. Cần thêm điều kiện lưu lượng tối thiểu để tránh tỷ lệ phần trăm tăng vọt khi mẫu số quá nhỏ.
+A rule usually needs four parts: condition, time window, severity, and next action. For example, an internal error rate above threshold for 5 minutes with sufficient request volume is far more reliable than a single isolated error. Add a minimum traffic condition to prevent percentages from spiking when denominators are tiny.
 
-## 4. Các cảnh báo nên có
+## 4. Recommended Alerts
 
-### Lỗi xác minh mật khẩu
+### Password Verification Errors
 
-Theo dõi riêng kết quả `success`, `mismatch` và `error`. Cảnh báo khi tỷ lệ `error` tăng cao trong một khoảng thời gian và số lượt verify đủ lớn. Nếu `mismatch` tăng nhưng `error` ổn định, đó có thể là thay đổi hành vi đăng nhập hoặc hoạt động thử mật khẩu; cần đối chiếu thêm rate limit và các tín hiệu bảo mật.
+Track `success`, `mismatch`, and `error` outcomes separately. Alert when the `error` ratio rises over a window with sufficient verification volume. If `mismatch` rises while `error` stays flat, it may reflect shifting login behavior or password guessing; cross-check rate limits and security signals.
 
-Ví dụ PromQL minh họa cho tỷ lệ lỗi nội bộ:
+Illustrative PromQL for internal error rate:
 
 ```promql
 sum(rate(password_verify_operations_total{result="error"}[5m]))
@@ -69,13 +69,13 @@ clamp_min(sum(rate(password_verify_operations_total[5m])), 0.001)
 > 0.02
 ```
 
-Trong rule thực tế, kết hợp điều kiện về số lượt verify trong cửa sổ và thời gian `for`, ví dụ chỉ cảnh báo khi tỷ lệ lỗi trên 2% duy trì 5 phút và có đủ lưu lượng. Mức 2% chỉ là giá trị minh họa; cần hiệu chỉnh theo SLO và đường cơ sở. Nếu lỗi chỉ tập trung ở một dependency, tạo nhãn phân loại an toàn để tìm đúng thành phần.
+In actual rules, combine a request volume check within the window and a `for` clause—for example, alerting only when the error rate stays above 2% for 5 minutes with adequate traffic. The 2% figure is illustrative; calibrate it to your SLO and baseline. If errors concentrate on one dependency, include safe classification labels to isolate the component.
 
-### Độ trễ xác minh tăng
+### Rising Verification Latency
 
-Dùng histogram để theo dõi p95 và p99 của `password_verify_duration_seconds`. Độ trễ tăng có thể đến từ việc tăng tham số chi phí của Argon2id/bcrypt/scrypt/PBKDF2, CPU bị tranh chấp, bộ nhớ thiếu, garbage collection hoặc máy chủ yếu hơn sau khi thay đổi hạ tầng.
+Use histograms to monitor p95 and p99 of `password_verify_duration_seconds`. Latency increases can stem from higher Argon2id/bcrypt/scrypt/PBKDF2 cost parameters, CPU contention, memory shortage, garbage collection, or weaker hardware after infrastructure changes.
 
-Ví dụ truy vấn p99:
+Illustrative p99 query:
 
 ```promql
 histogram_quantile(
@@ -84,50 +84,50 @@ histogram_quantile(
 )
 ```
 
-So sánh với SLO hoặc đường cơ sở theo từng nhóm máy. Không dùng một ngưỡng thời gian duy nhất cho mọi môi trường nếu phần cứng và cấu hình KDF khác nhau. Khi độ trễ tăng, xem đồng thời CPU, bộ nhớ, số phép verify đang chạy và hàng đợi để tìm nguyên nhân.
+Compare against SLOs or baselines per host class. Do not apply one latency threshold across all environments if hardware and KDF configurations differ. When latency rises, inspect CPU, memory, active verifications, and queues simultaneously to pinpoint the cause.
 
-### Worker KDF gần bão hòa
+### KDF Workers Near Saturation
 
-Đặt cảnh báo khi số phép verify đang chạy tiến sát giới hạn worker hoặc hàng đợi tăng liên tục. Ví dụ, nếu dịch vụ có giới hạn 40 phép verify đồng thời, mức sử dụng trên 80% trong nhiều phút có thể phát cảnh báo Warning. Nếu hàng đợi tiếp tục tăng và endpoint bắt đầu timeout, nâng mức độ theo tiêu chí sự cố của dịch vụ.
+Alert when concurrent verifications approach worker caps or queues grow continuously. For instance, if a service caps concurrent verifications at 40, utilization above 80% for several minutes can trigger a Warning alert. If queues continue climbing and endpoints begin timing out, escalate severity per service incident criteria.
 
-Với Argon2id, cần theo dõi bộ nhớ cùng CPU vì mỗi phép verify có thể tiêu thụ lượng bộ nhớ cấu hình đáng kể. Tăng concurrency mà không tính tổng memory cost có thể gây OOM. Đặt cảnh báo cho memory pressure, swap bất thường, OOM kill và số lần khởi động lại tiến trình.
+With Argon2id, monitor memory alongside CPU since each verification consumes substantial configured memory. Raising concurrency without accounting for total memory cost can cause OOMs. Alert on memory pressure, abnormal swap usage, OOM kills, and process restarts.
 
-### Lỗi kho hash và dependency khóa
+### Hash Store and Key Dependency Errors
 
-Cảnh báo khi tỷ lệ lỗi đọc/ghi kho thông tin xác thực tăng, timeout vượt SLO hoặc kết nối bị cạn. Nếu hệ thống dùng pepper, cần cảnh báo lỗi truy cập KMS/HSM, lỗi lấy phiên bản khóa hiện hành và thời gian phản hồi bất thường. Phân biệt lỗi tạm thời có retry thành công với lỗi kéo dài làm đăng nhập thất bại.
+Alert when credential store read/write error rates rise, timeouts exceed SLO, or connections saturate. If the system uses a pepper, alert on KMS/HSM access failures, errors retrieving the active key version, and abnormal response times. Distinguish transient errors resolved by retries from persistent errors causing logins to fail.
 
-Không ghi giá trị pepper hoặc khóa vào alert. Nội dung cảnh báo chỉ nên nêu tên dependency, vùng hoặc key version theo định danh nội bộ không nhạy cảm và mã lỗi đã chuẩn hóa.
+Never include pepper values or keys in alert payloads. Alert text should state only the dependency name, region, non-sensitive internal key version identifier, and standardized error code.
 
-### Quá trình nâng cấp hash bị đình trệ
+### Stalled Hash Upgrade Process
 
-Khi người dùng đăng nhập thành công, hệ thống có thể kiểm tra `needs_rehash` và nâng cấp hash theo chính sách hiện hành. Theo dõi số lần rehash thành công/thất bại, số bản ghi còn dùng thuật toán hoặc tham số cũ và xu hướng giảm theo thời gian.
+When users log in successfully, the system may check `needs_rehash` and upgrade hashes to the current policy. Track rehash successes/failures, records still using old algorithms/parameters, and decline trends over time.
 
-Không nhất thiết phát cảnh báo khẩn chỉ vì còn hash cũ: tài khoản không hoạt động có thể chưa có lần đăng nhập để nâng cấp. Cần đặt mục tiêu chuyển đổi, theo dõi tiến độ và cảnh báo khi tỷ lệ rehash thất bại tăng hoặc tiến độ không đạt mốc đã cam kết. Nếu cần xử lý tài khoản lâu không hoạt động, dùng quy trình riêng như yêu cầu đặt lại mật khẩu theo chính sách.
+Do not page urgently just because legacy hashes remain: inactive accounts may not have logged in yet to upgrade. Set conversion targets, monitor progress, and alert when rehash failure rates rise or progress falls behind committed milestones. For long-dormant accounts, use separate workflows such as policy-driven password reset prompts.
 
-### Dấu hiệu thử mật khẩu bất thường
+### Abnormal Password-Guessing Signals
 
-Theo dõi tỷ lệ đăng nhập thất bại, số quyết định rate limit, phân bố nguồn gửi và số tài khoản bị nhắm tới trong cùng khoảng thời gian. Một nguồn gửi có nhiều lần thất bại có thể là dò đoán; nhiều tài khoản cùng bị thử từ nhiều nguồn có thể gợi ý credential stuffing. Kết hợp nhiều tín hiệu và ngưỡng theo hành vi để giảm cảnh báo nhầm do người dùng quên mật khẩu hoặc sự cố ứng dụng khách.
+Monitor failed login rates, rate-limit decisions, source distributions, and targeted accounts within the same window. One source producing many failures may indicate guessing; many accounts targeted across many sources may suggest credential stuffing. Combine multiple signals and behavioral thresholds to cut false alerts from users forgetting passwords or client bugs.
 
-Không gửi alert riêng cho từng lần đăng nhập sai. Tổng hợp theo cửa sổ thời gian và dùng log sự kiện có kiểm soát để điều tra khi cần. Các giới hạn theo tài khoản, IP và toàn dịch vụ cần được đo cùng nhau vì chỉ dựa vào IP có thể bỏ sót hoạt động phân tán, còn chỉ dựa vào tài khoản có thể ảnh hưởng người dùng hợp lệ.
+Never send individual alerts for every wrong login. Aggregate over time windows and rely on access-controlled event logs when investigation is needed. Per-account, per-IP, and service-wide limits must be measured together because IP-only checks miss distributed activity, while account-only checks can impact legitimate users.
 
-## 5. Ví dụ bộ rule cảnh báo
+## 5. Sample Alert Rule Set
 
-Bảng dưới đây là điểm khởi đầu để thiết kế rule. Các ngưỡng phải được thay bằng số liệu thực tế của dịch vụ.
+The table below provides a starting point for rule design. Replace thresholds with actual service metrics.
 
-| Tên cảnh báo | Điều kiện minh họa | Mức độ | Hành động đầu tiên |
+| Alert Name | Illustrative Condition | Severity | First Action |
 |---|---|---|---|
-| VerifyInternalErrorRateHigh | Tỷ lệ lỗi nội bộ trên 2% trong 5 phút, có đủ request | Critical hoặc Warning tùy SLO | Kiểm tra phiên bản deploy, log lỗi và dependency |
-| VerifyLatencyP99High | p99 vượt SLO trong 10 phút | Warning | Đối chiếu CPU, memory, concurrency và tham số KDF |
-| KdfQueueGrowing | Hàng đợi tăng liên tục hoặc worker sử dụng trên 80% công suất trong 5 phút | Warning | Kiểm tra lưu lượng, giới hạn concurrency và năng lực worker |
-| KdfWorkerOutOfMemory | Có OOM kill hoặc tiến trình KDF khởi động lại lặp lại | Critical | Bảo vệ năng lực phục vụ, kiểm tra memory cost và concurrency |
-| CredentialStoreUnavailable | Lỗi kết nối/timeout kho hash kéo dài vượt ngưỡng SLO | Critical | Kiểm tra cơ sở dữ liệu, mạng và connection pool |
-| PepperServiceUnavailable | KMS/HSM không thể cung cấp thao tác khóa cần thiết | Critical | Kiểm tra trạng thái dependency và quyền truy cập khóa |
-| RehashFailureRateHigh | Tỷ lệ rehash lỗi tăng kéo dài | Warning | Kiểm tra chính sách, thư viện KDF và kho lưu trữ |
-| LegacyHashMigrationStalled | Số hash cũ không giảm theo mục tiêu chuyển đổi | Warning | Kiểm tra số tài khoản hoạt động và kế hoạch nâng cấp |
-| AuthenticationAbuseSpike | Tín hiệu thất bại/rate limit tăng bất thường ở nhiều phạm vi | Warning | Đối chiếu nguồn gửi, tài khoản bị nhắm tới và biện pháp giảm thiểu |
-| MonitoringDataMissing | Metric xác thực hoặc heartbeat exporter bị mất | Warning/Critical | Kiểm tra pipeline metric và chính exporter |
+| `VerifyInternalErrorRateHigh` | Internal error rate > 2% for 5 minutes with sufficient requests | Critical or Warning per SLO | Check deployed version, error logs, and dependencies |
+| `VerifyLatencyP99High` | p99 exceeds SLO for 10 minutes | Warning | Cross-check CPU, memory, concurrency, and KDF parameters |
+| `KdfQueueGrowing` | Queue growing continuously or worker utilization > 80% for 5 minutes | Warning | Check traffic, concurrency limits, and worker capacity |
+| `KdfWorkerOutOfMemory` | OOM kill detected or KDF processes restarting repeatedly | Critical | Protect serving capacity; check memory cost and concurrency |
+| `CredentialStoreUnavailable` | Hash store connection/timeout errors exceed SLO continuously | Critical | Inspect database, network, and connection pool |
+| `PepperServiceUnavailable` | KMS/HSM unable to provide required key operations | Critical | Check dependency status and key permissions |
+| `RehashFailureRateHigh` | Rehash error rate stays elevated | Warning | Check policy, KDF library, and storage |
+| `LegacyHashMigrationStalled` | Legacy hash count fails to drop per conversion target | Warning | Review active account counts and upgrade plan |
+| `AuthenticationAbuseSpike` | Failure/rate-limit signals spike abnormally across multiple scopes | Warning | Cross-check sources, targeted accounts, and mitigations |
+| `MonitoringDataMissing` | Authentication metrics or exporter heartbeat missing | Warning/Critical | Inspect metric pipeline and exporter itself |
 
-Ví dụ cấu hình Prometheus minh họa cho cảnh báo tỷ lệ lỗi:
+Illustrative Prometheus rule configuration for error rate alerting:
 
 ```yaml
 groups:
@@ -147,15 +147,15 @@ groups:
           severity: warning
           service: authentication
         annotations:
-          summary: "Tỷ lệ lỗi nội bộ khi xác minh mật khẩu tăng"
-          description: "Kiểm tra dịch vụ xác thực, worker KDF và dependency liên quan."
+          summary: "Internal error rate during password verification is elevated"
+          description: "Check authentication service, KDF workers, and related dependencies."
 ```
 
-Đây là ví dụ cú pháp và metric giả định. Cần xác nhận metric đã được xuất, rule được Prometheus nạp thành công và hệ thống Alertmanager định tuyến đúng nhóm trực trước khi đưa vào sử dụng.
+This is illustrative syntax with hypothetical metrics. Verify metrics are exported, rules load cleanly in Prometheus, and Alertmanager routes to the right on-call team before enabling in production.
 
-## 6. Viết nội dung alert có thể hành động
+## 6. Writing Actionable Alert Messages
 
-Một thông báo nên trả lời được bốn câu hỏi: sự cố gì, ảnh hưởng ở đâu, bắt đầu từ khi nào và người trực cần kiểm tra gì trước. Ví dụ:
+A notification should answer four questions: what is wrong, where is the impact, when did it start, and what should on-call check first. Example:
 
 ```text
 Alert: VerifyInternalErrorRateHigh
@@ -171,35 +171,35 @@ First checks:
 Runbook: /runbooks/authentication/password-verification
 ```
 
-Nội dung thực tế cần dùng đường dẫn runbook và tên dịch vụ đúng với môi trường. Không đưa thông tin người dùng hoặc dữ liệu bí mật vào phần mô tả. Nếu alert được gộp theo dịch vụ, cần giữ đủ thông tin để người trực xác định phạm vi bị ảnh hưởng.
+Actual alerts must use environment-accurate runbook paths and service names. Never put user data or secrets into descriptions. If alerts are grouped by service, retain enough context for on-call to determine the affected scope.
 
-Mỗi alert nên có chủ sở hữu, mức độ, runbook, điều kiện tự hết và thời hạn đánh giá lại. Alert không còn tạo ra hành động hữu ích nên được điều chỉnh hoặc loại bỏ sau khi xác minh nguyên nhân, thay vì để tồn tại và làm người trực quen với cảnh báo.
+Every alert should have an owner, severity, runbook, auto-resolution condition, and review schedule. Alerts that no longer prompt useful action should be tuned or retired after investigating root causes, rather than left active to cause alert fatigue.
 
-## 7. Kiểm thử và vận hành hệ thống cảnh báo
+## 7. Testing and Operating the Alerting System
 
-Không chờ sự cố thật mới biết rule có hoạt động. Trước khi triển khai, hãy kiểm thử cả điều kiện kích hoạt lẫn đường đi của thông báo:
+Do not wait for a real outage to learn whether rules work. Before deployment, test both trigger conditions and notification routing:
 
-1. **Xác nhận metric:** tạo request thử nghiệm hợp lệ, sai mật khẩu và lỗi mô phỏng trong môi trường kiểm thử; xác nhận từng kết quả tăng đúng counter.
-2. **Kiểm tra ngưỡng:** tạo chuỗi dữ liệu có tỷ lệ lỗi, độ trễ và hàng đợi ở dưới rồi vượt ngưỡng; xác nhận `for` và cửa sổ thời gian hoạt động như thiết kế.
-3. **Kiểm tra phục hồi:** đưa số liệu về bình thường và xác nhận alert chuyển sang resolved; kiểm tra thời gian chờ và thông báo khi trạng thái thay đổi.
-4. **Kiểm tra định tuyến:** gửi alert thử tới đúng kênh trực, xác nhận người nhận, mức độ ưu tiên và nội dung runbook.
-5. **Kiểm tra mất dữ liệu:** dừng exporter hoặc làm gián đoạn pipeline metric trong staging; xác nhận cảnh báo `MonitoringDataMissing` phát hiện được việc không còn số liệu.
-6. **Diễn tập runbook:** để người trực thực hiện các bước điều tra theo thông báo, ghi lại bước thiếu hoặc không còn đúng với hệ thống hiện tại.
-7. **Rà soát sau triển khai:** theo dõi số alert, tỷ lệ cảnh báo sai, thời gian phát hiện và thời gian xử lý; điều chỉnh rule khi có bằng chứng từ vận hành.
+1. **Verify metrics:** send test valid logins, wrong passwords, and simulated errors in a test environment; confirm each outcome increments the right counter.
+2. **Test thresholds:** generate time series below and above error-rate, latency, and queue thresholds; verify `for` durations and time windows trigger as designed.
+3. **Test recovery:** return metrics to normal and confirm the alert resolves; verify wait times and state-change notifications.
+4. **Test routing:** send test alerts to the intended on-call channel and verify recipients, priority, and runbook links.
+5. **Test missing data:** stop the exporter or disrupt the metric pipeline in staging; verify `MonitoringDataMissing` detects missing telemetry.
+6. **Runbook drills:** have on-call engineers follow investigative steps from the alert text and note missing or outdated steps.
+7. **Post-deploy review:** monitor alert volume, false-positive rates, time to detect, and time to resolve; refine rules using operational evidence.
 
-Khi một cảnh báo kích hoạt, quy trình xử lý nên bắt đầu bằng xác định phạm vi và thời điểm bắt đầu, sau đó đối chiếu deploy gần nhất, lưu lượng đăng nhập, độ trễ KDF, CPU/bộ nhớ, hàng đợi và trạng thái dependency. Nếu cần giảm tải, chỉ thay đổi concurrency hoặc tham số KDF theo quy trình đã được kiểm thử; giảm chi phí băm tùy tiện có thể làm suy yếu khả năng chống đoán mật khẩu ngoại tuyến. Sau sự cố, ghi lại nguyên nhân gốc, tác động, thời gian phát hiện và thay đổi cần thực hiện để alert lần sau hữu ích hơn.
+When an alert fires, response should start by identifying scope and onset time, then checking recent deploys, login traffic, KDF latency, CPU/memory, queues, and dependency health. If load shedding is required, adjust concurrency or KDF parameters only via tested procedures; lowering hashing cost arbitrarily weakens resistance to offline password guessing. After an incident, document root cause, impact, detection time, and improvements so future alerts are even more effective.
 
-## 8. Tiêu chí hoàn tất
+## 8. Completion Criteria
 
-Hệ thống cảnh báo password hashing có thể xem là sẵn sàng khi:
+A password hashing alerting system can be considered ready when:
 
-- Có metric riêng cho kết quả verify thành công, mật khẩu không khớp và lỗi nội bộ.
-- Có theo dõi độ trễ, concurrency, hàng đợi, CPU/bộ nhớ và lỗi OOM của worker KDF.
-- Có cảnh báo cho lỗi kho hash và dependency quản lý pepper/khóa nếu hệ thống sử dụng chúng.
-- Có theo dõi tiến độ nâng cấp hash và cảnh báo khi quá trình rehash gặp lỗi kéo dài.
-- Có tín hiệu tổng hợp cho hoạt động thử mật khẩu bất thường, phối hợp với rate limit.
-- Metric, log và nội dung alert không chứa mật khẩu, hash đầy đủ, pepper, khóa bí mật hoặc định danh cá nhân không cần thiết.
-- Mỗi cảnh báo có ngưỡng, mức độ, chủ sở hữu và hướng dẫn xử lý; rule và đường gửi thông báo đã được kiểm thử.
-- Có cảnh báo cho chính pipeline giám sát khi metric hoặc exporter bị mất.
+- Separate metrics exist for successful verifications, password mismatches, and internal errors.
+- Latency, concurrency, queues, CPU/memory, and KDF worker OOMs are monitored.
+- Alerts cover hash store errors and pepper/key management dependencies where used.
+- Hash upgrade progress is tracked and sustained rehash failures trigger alerts.
+- Aggregated signals detect abnormal password-guessing activity alongside rate limits.
+- Metrics, logs, and alert payloads contain no passwords, full hashes, peppers, secret keys, or unnecessary personal identifiers.
+- Every alert has thresholds, severity, an owner, and remediation instructions; rules and routing have been tested.
+- Alerts monitor the telemetry pipeline itself for missing metrics or exporter outages.
 
-Rà soát các rule sau khi thay đổi thuật toán, tham số KDF, phần cứng, lưu lượng, dependency hoặc chính sách đăng nhập. Một bộ cảnh báo tốt giúp đội ngũ nhận ra sớm suy giảm dịch vụ, xử lý sự cố có trọng tâm và duy trì khả năng xác minh mật khẩu an toàn theo thời gian.
+Review rules after changing algorithms, KDF parameters, hardware, traffic, dependencies, or login policies. A solid alerting suite helps teams catch service degradation early, focus incident response, and maintain secure password verification over time.

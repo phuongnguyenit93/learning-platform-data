@@ -1,156 +1,156 @@
-# Destruction evidence
+# Destruction Evidence
 
-**Destruction evidence** là tập hợp hồ sơ và dấu vết kỹ thuật dùng để chứng minh một yêu cầu hủy khóa đã được phê duyệt, thực hiện trên đúng đối tượng, đạt trạng thái dự kiến và được xử lý đầy đủ trên các vị trí liên quan. Bằng chứng giúp chủ sở hữu khóa, đội vận hành, kiểm toán viên và bên đánh giá độc lập hiểu được khóa nào đã bị hủy, ai thực hiện, khi nào, bằng cơ chế nào và còn ngoại lệ nào.
+**Destruction evidence** is the collection of records and technical trails used to prove that a key destruction request was approved, executed on the right target, reached the expected state, and was thoroughly handled across all relevant locations. Evidence helps key owners, operations teams, auditors, and independent assessors understand which key was destroyed, who executed it, when, by what mechanism, and what exceptions remain.
 
-Trong quản lý vòng đời khóa, hủy khóa là thao tác có thể làm mất vĩnh viễn khả năng giải mã dữ liệu, khôi phục bản sao lưu hoặc sử dụng khóa cho mục đích xác minh. Vì vậy, một thông báo “đã xóa” hoặc một trạng thái `DISABLED` riêng lẻ không đủ để đóng hồ sơ. Bằng chứng phải nối được quyết định nghiệp vụ với thao tác kỹ thuật và kết quả xác minh.
+In key lifecycle management, destroying a key is an operation that can permanently eliminate the ability to decrypt data, restore backups, or use the key for verification. Therefore, a "deleted" message or a `DISABLED` status alone is insufficient to close a record. Evidence must connect the business decision to the technical operation and verification results.
 
-## 1. Vì sao cần bằng chứng hủy khóa?
+## 1. Why Is Key Destruction Evidence Needed?
 
-Bằng chứng hủy khóa phục vụ nhiều mục tiêu:
+Key destruction evidence serves multiple objectives:
 
-- **Kiểm soát vận hành:** xác nhận thao tác được thực hiện đúng khóa, đúng phiên bản, đúng phạm vi và đúng quy trình.
-- **Trách nhiệm giải trình:** xác định người yêu cầu, người phê duyệt, người thực hiện và người chứng kiến khi cần.
-- **Kiểm toán:** cung cấp hồ sơ để đánh giá chính sách lưu giữ, phân tách nhiệm vụ, quản lý quyền truy cập và việc tuân thủ quy trình.
-- **Quản lý rủi ro:** phát hiện khóa còn tồn tại trong backup, replica, thiết bị dự phòng, cache hoặc hệ thống phụ thuộc.
-- **Ứng phó sự cố:** giúp xác định thời điểm khóa ngừng được sử dụng, phạm vi đã xử lý và những bản sao còn phải điều tra.
-- **Chứng minh crypto-erasure:** hỗ trợ đánh giá liệu các bản dữ liệu đã mã hóa còn có thể giải mã bằng bất kỳ bản sao khóa nào hay không.
+- **Operational control:** confirms the operation was performed on the right key, right version, right scope, and following the right procedure.
+- **Accountability:** identifies the requester, approver, executor, and witness when required.
+- **Auditing:** provides records to evaluate retention policies, separation of duties, access management, and procedural compliance.
+- **Risk management:** detects keys persisting in backups, replicas, standby devices, caches, or dependent systems.
+- **Incident response:** helps determine when a key stopped being used, the scope processed, and remaining copies requiring investigation.
+- **Proving crypto-erasure:** supports evaluating whether encrypted data copies can still be decrypted using any remaining key copy.
 
-Hồ sơ tốt không chỉ ghi kết quả cuối cùng. Nó phải cho thấy đường đi từ yêu cầu đến phê duyệt, thực thi, xác minh và đóng hồ sơ. Điều này đặc biệt quan trọng khi hủy khóa của hệ thống sản xuất, khóa gốc, khóa mã hóa khóa (KEK), khóa bảo vệ backup hoặc khóa được dùng chung bởi nhiều ứng dụng.
+A strong record does not just log the final result. It must show the path from request to approval, execution, verification, and record closure. This is especially critical when destroying production keys, root keys, key encryption keys (KEKs), backup protection keys, or keys shared by multiple applications.
 
-## 2. Bằng chứng cần trả lời những câu hỏi nào?
+## 2. What Questions Must Evidence Answer?
 
-Một bộ bằng chứng có thể được đánh giá bằng các câu hỏi sau:
+An evidence package can be evaluated using the following questions:
 
-| Câu hỏi | Thông tin cần có |
+| Question | Information required |
 |---|---|
-| Hủy khóa nào? | Định danh khóa, phiên bản, loại khóa, mục đích, hệ thống và phạm vi quản lý |
-| Ai cho phép hủy? | Người yêu cầu, chủ sở hữu, người phê duyệt, căn cứ và thời điểm phê duyệt |
-| Ai thực hiện? | Danh tính tài khoản hoặc người vận hành, vai trò, hệ thống thực hiện và người chứng kiến nếu cần |
-| Thực hiện khi nào? | Thời điểm yêu cầu, phê duyệt, bắt đầu, hoàn tất và thời điểm ghi nhận; nên lưu theo UTC và giữ múi giờ gốc nếu có |
-| Hủy bằng cách nào? | Thao tác KMS/HSM, xóa vật liệu trong bộ nhớ, crypto-erasure, sanitization hoặc phá hủy vật lý |
-| Phạm vi đã xử lý đến đâu? | Bản chính, phiên bản, replica, backup, snapshot, bản xuất, thiết bị dự phòng và các bản sao dẫn xuất |
-| Kết quả được xác minh ra sao? | Phản hồi thao tác, trạng thái sau hủy, nhật ký kiểm toán, kiểm tra độc lập và kết quả kiểm tra sử dụng lại |
-| Còn vấn đề gì? | Bản sao đang chờ hết hạn, legal hold, thiết bị ngoại tuyến, lỗi thao tác, ngoại lệ và người chịu trách nhiệm xử lý |
+| Which key was destroyed? | Key identifier, version, key type, purpose, system, and management scope |
+| Who authorized destruction? | Requester, owner, approver, rationale, and approval timestamp |
+| Who executed it? | Account or operator identity, role, executing system, and witness if required |
+| When was it executed? | Timestamps for request, approval, start, completion, and logging; store in UTC and preserve original timezone if applicable |
+| How was it destroyed? | KMS/HSM operation, memory wiping, crypto-erasure, sanitization, or physical destruction |
+| How far was the scope processed? | Primary copy, versions, replicas, backups, snapshots, exports, standby devices, and derived copies |
+| How was the result verified? | Operation response, post-destruction state, audit logs, independent checks, and reuse check results |
+| What issues remain? | Copies awaiting expiration, legal holds, offline devices, operation errors, exceptions, and accountable owners |
 
-Nếu hồ sơ không xác định được định danh và phiên bản khóa, người đọc có thể nhầm một khóa với khóa khác. Nếu chỉ có phản hồi API mà không có bằng chứng về backup và replica, phạm vi hủy chưa được làm rõ. Nếu không lưu ngoại lệ, hồ sơ dễ tạo ấn tượng rằng công việc đã hoàn tất trong khi một số bản sao vẫn còn.
+If a record lacks the key identifier and version, readers may confuse one key with another. If only an API response exists without evidence covering backups and replicas, destruction scope is unclear. If exceptions are omitted, the record creates a false impression of completion while some copies still exist.
 
-## 3. Các nhóm bằng chứng
+## 3. Categories of Evidence
 
-Không có một tệp hoặc một bản ghi duy nhất phù hợp với mọi môi trường. Thông thường cần kết hợp nhiều nhóm bằng chứng có mục đích khác nhau.
+No single file or record fits every environment. Typically, multiple categories of evidence serving different purposes must be combined.
 
-### 3.1. Bằng chứng quản trị và phê duyệt
+### 3.1. Governance and Approval Evidence
 
-Nhóm này chứng minh việc hủy có căn cứ và đúng thẩm quyền:
+This category proves destruction was justified and properly authorized:
 
-- Phiếu yêu cầu hoặc ticket hủy khóa, có mã tham chiếu duy nhất.
-- Định danh chủ sở hữu khóa, hệ thống nghiệp vụ và lý do hủy.
-- Đánh giá tác động đối với dữ liệu đang lưu, khả năng giải mã, chữ ký số, backup và khôi phục thảm họa.
-- Phê duyệt của chủ sở hữu dữ liệu hoặc người có thẩm quyền theo chính sách.
-- Bằng chứng phân tách nhiệm vụ hoặc kiểm soát kép đối với thao tác có ảnh hưởng lớn.
-- Xác nhận yêu cầu lưu giữ, legal hold và thời hạn khôi phục đã được xem xét.
+- Key destruction request form or ticket with a unique reference ID.
+- Key owner identity, business system, and destruction reason.
+- Impact assessment covering stored data, decryption capability, digital signatures, backups, and disaster recovery.
+- Approval from the data owner or authorized personnel per policy.
+- Evidence of separation of duties or dual control for high-impact operations.
+- Confirmation that retention requirements, legal holds, and recovery timeframes were reviewed.
 
-Phê duyệt phải gắn với đúng định danh khóa và phạm vi thao tác. Một phê duyệt chung như “dọn khóa cũ” không đủ rõ nếu hệ thống có nhiều khóa hoặc nhiều phiên bản.
+Approvals must bind to the exact key identifier and operation scope. A generic approval like "clean up old keys" is insufficiently specific when a system holds multiple keys or versions.
 
-### 3.2. Bằng chứng thực thi kỹ thuật
+### 3.2. Technical Execution Evidence
 
-Nhóm này cho biết thao tác nào đã được gửi đến hệ thống quản lý khóa hoặc thiết bị:
+This category shows which operations were sent to the key management system or device:
 
-- Nhật ký sự kiện từ KMS/HSM, gồm mã sự kiện hoặc mã giao dịch.
-- Định danh khóa, phiên bản, partition, slot hoặc thiết bị chịu tác động, tùy nền tảng.
-- Danh tính principal hoặc tài khoản thực hiện, phương thức xác thực và vai trò được dùng.
-- Tên thao tác, tham số không nhạy cảm, thời điểm và kết quả trả về.
-- Trạng thái trước và sau thao tác, chẳng hạn đang hoạt động, bị vô hiệu hóa, chờ xóa hoặc đã hủy.
-- Nhật ký của ứng dụng hoặc hệ thống điều phối nếu thao tác đi qua một workflow trung gian.
+- Event logs from KMS/HSM, including event IDs or transaction IDs.
+- Affected key identifier, version, partition, slot, or device, depending on platform.
+- Executing principal or account identity, authentication method, and role used.
+- Operation name, non-sensitive parameters, timestamp, and returned result.
+- Pre- and post-operation states, such as active, disabled, pending deletion, or destroyed.
+- Logs from applications or orchestration systems if the operation passed through an intermediate workflow.
 
-Không ghi giá trị khóa, PIN, mật khẩu quản trị, secret token, recovery share hoặc dữ liệu có thể khôi phục khóa vào ticket hay log. Cần giới hạn quyền đọc hồ sơ vì metadata về hệ thống, người vận hành và cấu trúc khóa cũng có thể nhạy cảm.
+Never record key values, PINs, admin passwords, secret tokens, recovery shares, or key-recoverable data in tickets or logs. Restrict read access to records because metadata about systems, operators, and key structures can also be sensitive.
 
-### 3.3. Bằng chứng xác minh kết quả
+### 3.3. Result Verification Evidence
 
-Phản hồi thành công chỉ cho thấy hệ thống đã chấp nhận hoặc xử lý một yêu cầu theo ngữ nghĩa của API. Cần có kiểm tra sau thao tác phù hợp với nền tảng:
+A successful response shows only that the system accepted or processed a request per API semantics. Post-operation checks appropriate to the platform are required:
 
-- Tra cứu trạng thái khóa bằng API hoặc giao diện quản trị độc lập.
-- Xác nhận định danh khóa cũ không còn ở trạng thái có thể sử dụng.
-- Thử thao tác được kiểm soát để xác nhận việc dùng khóa cũ bị từ chối, nếu phép thử an toàn và phù hợp.
-- Kiểm tra trạng thái zeroize hoặc trạng thái xóa của HSM theo tài liệu thiết bị.
-- Đối chiếu bản sao, replica và backup với danh mục kiểm kê.
-- Xác nhận workflow xử lý ngoại lệ đã kết thúc hoặc có người chịu trách nhiệm cùng thời hạn cụ thể.
+- Querying key status via an independent API or management console.
+- Confirming the old key identifier is no longer in a usable state.
+- Controlled testing to confirm attempts to use the old key are rejected, if the test is safe and appropriate.
+- Checking HSM zeroization or deletion status per device documentation.
+- Reconciling copies, replicas, and backups against the inventory.
+- Confirming exception-handling workflows have closed or have a specific accountable owner and deadline.
 
-Một phép thử âm tính có giới hạn. Ví dụ, API từ chối thao tác có thể do quyền truy cập bị thu hồi hoặc khóa bị disable, chứ chưa chứng minh vật liệu đã bị xóa. Vì vậy, kết quả cần được đọc cùng log thực thi và bằng chứng trạng thái của hệ thống.
+A negative test has limitations. For instance, an API rejecting an operation could stem from revoked access permissions or a disabled key rather than proof that key material was erased. Therefore, results must be read alongside execution logs and system state evidence.
 
-### 3.4. Bằng chứng phạm vi và bản sao
+### 3.4. Scope and Copy Evidence
 
-Khóa có thể tồn tại dưới nhiều dạng và ở nhiều vị trí. Bằng chứng phạm vi cần cho thấy tổ chức đã xem xét:
+Keys can exist in multiple forms and locations. Scope evidence must show the organization examined:
 
-- Bản chính và các phiên bản của khóa trong KMS/HSM.
-- Bản xuất hoặc bản sao khóa đã được bọc (wrapped key) ở ứng dụng hay kho dữ liệu.
-- Replica đa vùng, node dự phòng, thiết bị HSM dự phòng và môi trường DR.
-- Backup, snapshot, image, bản sao cấu hình và bản lưu trữ ngoại tuyến.
-- Cache, bộ nhớ tiến trình, dump và vùng đệm nếu vật liệu khóa từng được đưa ra khỏi KMS/HSM.
-- Khóa dẫn xuất, khóa phiên hoặc khóa khác có thể tạo lại quyền truy cập tương đương.
+- Primary copy and key versions in KMS/HSM.
+- Exports or wrapped key copies in applications or data stores.
+- Multi-region replicas, standby nodes, standby HSM devices, and DR environments.
+- Backups, snapshots, images, configuration copies, and offline archives.
+- Caches, process memory, dumps, and buffers if key material ever left KMS/HSM.
+- Derived keys, session keys, or other keys capable of recreating equivalent access.
 
-Với backup có thời hạn lưu giữ, bằng chứng có thể là lịch hết hạn, chính sách retention, xác nhận xóa theo đợt hoặc hồ sơ hủy phương tiện. Nếu bản sao chưa thể xóa ngay, phải ghi rõ trạng thái còn tồn tại, biện pháp ngăn sử dụng, thời điểm dự kiến xử lý và người chịu trách nhiệm. Không nên đánh dấu toàn bộ hồ sơ là hoàn tất nếu phạm vi hủy chưa đạt điều kiện đã định.
+For backups with retention periods, evidence may include expiration schedules, retention policies, batch deletion confirmations, or media destruction records. If a copy cannot be deleted immediately, clearly record its continued existence, usage-prevention controls, expected handling date, and responsible owner. Never mark the entire record complete if the destruction scope has not met defined conditions.
 
-### 3.5. Bằng chứng phá hủy phương tiện
+### 3.5. Media Destruction Evidence
 
-Khi khóa được lưu trên thiết bị hoặc phương tiện vật lý cần sanitization hay phá hủy, hồ sơ có thể bao gồm:
+When keys are stored on devices or physical media requiring sanitization or destruction, records may include:
 
-- Mã tài sản, số sê-ri, loại phương tiện và vị trí trước khi bàn giao.
-- Người bàn giao, người tiếp nhận, thời điểm và chữ ký trong chuỗi bàn giao.
-- Phương pháp sanitization hoặc phá hủy, thiết bị/quy trình được sử dụng và kết quả.
-- Người chứng kiến, nhà cung cấp dịch vụ, mã lô và chứng nhận hủy nếu có.
-- Ảnh hoặc biên bản hiện trường khi chính sách yêu cầu và việc lưu ảnh không làm lộ thông tin nhạy cảm.
-- Đối chiếu số lượng phương tiện đã bàn giao với số lượng được xử lý và số lượng còn thiếu.
+- Asset tag, serial number, media type, and location prior to handover.
+- Handover party, receiving party, timestamp, and signatures in the chain of custody.
+- Sanitization or destruction method, equipment/procedure used, and result.
+- Witness, service vendor, batch ID, and destruction certificate if applicable.
+- Photos or on-site records when required by policy and when capturing images does not expose sensitive information.
+- Reconciliation of media count handed over versus processed and missing counts.
 
-Chứng nhận của nhà cung cấp cần chỉ rõ phạm vi tài sản hoặc lô được xử lý. Một giấy chứng nhận chung không có mã tài sản, số sê-ri hay liên kết với danh mục bàn giao sẽ khó chứng minh thiết bị cụ thể đã được hủy.
+Vendor certificates must specify the exact asset scope or batch processed. A generic certificate lacking asset tags, serial numbers, or links to the handover manifest struggles to prove a specific device was destroyed.
 
-## 4. Bằng chứng theo từng phương pháp hủy
+## 4. Evidence by Destruction Method
 
-Loại bằng chứng phải phù hợp với cơ chế thực tế. Không thể dùng cùng một mẫu xác nhận cho thao tác xóa khóa logic trong KMS và phá hủy vật lý thiết bị.
+Evidence type must match the actual mechanism used. You cannot use the same confirmation template for logical key deletion in a KMS and physical device destruction.
 
-| Phương pháp | Bằng chứng chính | Điều cần kiểm tra thêm |
+| Method | Primary evidence | Additional checks needed |
 |---|---|---|
-| Hủy khóa trong KMS | Audit event, key ID/version, principal, operation ID, thời điểm và trạng thái sau hủy | Ý nghĩa chính xác của trạng thái, thời gian chờ xóa, replica, backup và quyền khôi phục |
-| Zeroize khóa trong HSM | Nhật ký thiết bị, định danh partition/slot hoặc key object, kết quả lệnh và trạng thái thiết bị | Lệnh tác động một khóa hay toàn thiết bị; backup HSM, security domain và bản sao dự phòng |
-| Crypto-erasure | Bằng chứng hủy DEK/KEK cần thiết, sơ đồ phụ thuộc khóa và kiểm kê ciphertext | Không còn bản sao khóa, khóa bọc, bản xuất hoặc đường khôi phục khác |
-| Xóa vật liệu trong ứng dụng | Log workflow, phiên bản ứng dụng, kết quả xóa vùng đệm và kiểm soát dump/cache | Provider, runtime, heap dump, swap, replica và bản sao do ứng dụng tạo |
-| Sanitization/phá hủy phương tiện | Asset inventory, chain of custody, phương pháp, biên bản và chứng nhận xử lý | Đối chiếu đầy đủ tài sản; phương pháp phù hợp loại phương tiện và chính sách |
+| Key destruction in KMS | Audit event, key ID/version, principal, operation ID, timestamp, and post-destruction state | Exact meaning of state, deletion waiting period, replicas, backups, and recovery rights |
+| Key zeroization in HSM | Device logs, partition/slot or key object ID, command result, and device status | Whether command affects one key or whole device; HSM backups, security domains, and standby copies |
+| Crypto-erasure | Proof of destruction for required DEKs/KEKs, key dependency diagram, and ciphertext inventory | No remaining key copies, wrapping keys, exports, or other recovery paths |
+| Clearing material in apps | Workflow logs, application version, buffer clearing results, and dump/cache controls | Provider, runtime, heap dumps, swap, replicas, and application-created copies |
+| Media sanitization/destruction | Asset inventory, chain of custody, method, records, and processing certificate | Complete asset reconciliation; method appropriate to media type and policy |
 
-Với dịch vụ KMS do nhà cung cấp cloud quản lý, khách hàng thường chỉ quan sát được sự kiện và trạng thái qua control plane cùng tài liệu dịch vụ. Khách hàng không nên tuyên bố đã trực tiếp chứng kiến việc xóa vật lý bên trong hạ tầng nhà cung cấp nếu không có bằng chứng tương ứng. Hồ sơ cần nói rõ đâu là bằng chứng do khách hàng thu thập, đâu là xác nhận của nhà cung cấp và phạm vi mà mỗi loại bằng chứng bao phủ.
+With cloud-provider-managed KMS services, customers typically observe events and states only via the control plane and service documentation. Customers should not claim to have directly witnessed physical erasure inside provider infrastructure without corresponding evidence. Records must clearly state what evidence the customer collected, what confirmations came from the provider, and the scope each type of evidence covers.
 
-## 5. Quy trình tạo và đóng hồ sơ bằng chứng
+## 5. Workflow for Creating and Closing Evidence Records
 
-Quy trình dưới đây có thể áp dụng cho cả hủy khóa trong KMS/HSM và xử lý khóa trên phương tiện lưu trữ. Từng tổ chức cần điều chỉnh theo chính sách và khả năng của nền tảng.
+The workflow below applies to both KMS/HSM key destruction and handling keys on storage media. Each organization must tailor it to policy and platform capabilities.
 
-1. **Mở hồ sơ:** tạo mã yêu cầu duy nhất, ghi lý do, chủ sở hữu, hệ thống, định danh khóa và phiên bản dự kiến hủy.
-2. **Xác nhận phạm vi:** kiểm tra loại khóa, phụ thuộc dữ liệu, bản sao, backup, replica, thiết bị dự phòng và mọi đường khôi phục.
-3. **Đánh giá tác động và phê duyệt:** xác định dữ liệu còn cần truy cập, yêu cầu lưu giữ, legal hold, kế hoạch thay thế và người có thẩm quyền.
-4. **Chuẩn bị thực thi:** kiểm tra quyền, cửa sổ thay đổi, kiểm soát kép, phương án xử lý lỗi và khả năng phục hồi trước thời điểm hủy.
-5. **Thu thập bằng chứng khi thực hiện:** lưu audit event, operation ID, danh tính thực hiện, thời điểm và phản hồi hệ thống. Ghi lại phiên bản công cụ hoặc workflow khi cần tái hiện.
-6. **Xác minh sau hủy:** đối chiếu trạng thái khóa, kiểm tra thao tác sử dụng lại, rà soát bản sao và ghi rõ giới hạn của từng phép kiểm tra.
-7. **Xử lý ngoại lệ:** mở hành động khắc phục cho bản sao chưa xử lý, thiết bị ngoại tuyến hoặc lỗi xác minh; chỉ đóng khi điều kiện hoàn tất được đáp ứng hoặc ngoại lệ được chấp nhận chính thức theo chính sách.
-8. **Niêm phong hồ sơ:** lưu tài liệu, log và chứng nhận vào kho kiểm toán có kiểm soát truy cập; bảo vệ tính toàn vẹn và áp dụng thời hạn lưu giữ.
-9. **Cập nhật kiểm kê:** ghi trạng thái vòng đời cuối cùng, thời điểm hủy, tham chiếu hồ sơ và người chịu trách nhiệm.
+1. **Open record:** create a unique request ID; record reason, owner, system, key identifier, and planned version to destroy.
+2. **Confirm scope:** check key type, data dependencies, copies, backups, replicas, standby devices, and all recovery paths.
+3. **Impact assessment and approval:** determine data still requiring access, retention requirements, legal holds, replacement plans, and authorized personnel.
+4. **Prepare execution:** check permissions, change windows, dual control, error handling, and recoverability prior to destruction time.
+5. **Collect evidence during execution:** store audit events, operation IDs, executor identity, timestamps, and system responses. Record tool or workflow versions when reproducibility is needed.
+6. **Post-destruction verification:** reconcile key state, check reuse operations, review copies, and note limitations of each check.
+7. **Handle exceptions:** open remediation actions for unprocessed copies, offline devices, or verification failures; close only when completion criteria are met or exceptions are formally accepted per policy.
+8. **Seal the record:** store documents, logs, and certificates in an access-controlled audit store; protect integrity and apply retention periods.
+9. **Update inventory:** record final lifecycle state, destruction timestamp, record reference, and accountable party.
 
 ```mermaid
 flowchart TD
-    A[Tạo yêu cầu hủy] --> B[Xác định khóa và phạm vi bản sao]
-    B --> C[Đánh giá tác động và yêu cầu lưu giữ]
-    C --> D[Phê duyệt và kiểm tra quyền]
-    D --> E[Thực hiện thao tác hủy]
-    E --> F[Thu thập log và phản hồi]
-    F --> G[Đối chiếu trạng thái và bản sao]
-    G --> H{Đạt điều kiện hoàn tất?}
-    H -- Chưa --> I[Ghi ngoại lệ và khắc phục]
+    A[Create destruction request] --> B[Identify key and copy scope]
+    B --> C[Assess impact and retention requirements]
+    C --> D[Approve and verify permissions]
+    D --> E[Execute destruction operation]
+    E --> F[Collect logs and responses]
+    F --> G[Reconcile status and copies]
+    G --> H{Completion criteria met?}
+    H -- Not yet --> I[Record exceptions and remediate]
     I --> G
-    H -- Đạt --> J[Niêm phong hồ sơ]
-    J --> K[Cập nhật kiểm kê khóa]
+    H -- Met --> J[Seal the record]
+    J --> K[Update key inventory]
 ```
 
-Điều kiện hoàn tất phải được xác định trước khi thao tác. Ví dụ, một quy trình có thể yêu cầu khóa không còn khả năng sử dụng, tất cả bản sao đang hoạt động đã bị xử lý và backup còn thời hạn đã có lịch hủy được phê duyệt. Nếu chính sách yêu cầu xóa ngay mọi bản sao, một lịch xử lý trong tương lai không đáp ứng điều kiện đó.
+Completion criteria must be defined before acting. For example, a workflow might require the key to be unusable, all active copies processed, and backups within retention to have an approved deletion schedule. If policy mandates immediate deletion of all copies, a future processing schedule does not satisfy that requirement.
 
-## 6. Cấu trúc một bản ghi destruction evidence
+## 6. Structure of a Destruction Evidence Record
 
-Một bản ghi có cấu trúc giúp hệ thống kiểm toán tìm kiếm và đối chiếu nhất quán. Ví dụ dưới đây chỉ minh họa metadata; các giá trị là giả định và không chứa vật liệu khóa:
+A structured record enables consistent searching and reconciliation by audit systems. The example below illustrates metadata only; values are hypothetical and contain no key material:
 
 ```json
 {
@@ -193,98 +193,98 @@ Một bản ghi có cấu trúc giúp hệ thống kiểm toán tìm kiếm và 
 }
 ```
 
-Các trường `replicas_reviewed`, `backups` hoặc `exported_copies` phải phản ánh kết quả kiểm kê thực tế. Không điền `none-known` chỉ vì không có thông tin; cần ghi rõ phạm vi đã rà soát và giới hạn hiểu biết. `result: confirmed-by-provider` cũng cần được diễn giải theo cam kết và ngữ nghĩa của dịch vụ, không tự động đồng nghĩa với việc khách hàng đã xác minh mọi bản sao vật lý.
+Fields such as `replicas_reviewed`, `backups`, or `exported_copies` must reflect actual inventory results. Never enter `none-known` simply out of ignorance; clearly state the reviewed scope and knowledge limits. `result: confirmed-by-provider` must also be interpreted per service commitments and semantics, not automatically equated with the customer verifying every physical copy.
 
-Tùy môi trường, bản ghi có thể bổ sung loại phương tiện, serial number, partition HSM, mã chứng nhận, thời hạn lưu hồ sơ, phân loại dữ liệu và tham chiếu đến log bất biến. Không nên đưa secret, key bytes, mật khẩu, recovery material hoặc nội dung nhạy cảm không cần thiết vào manifest.
+Depending on the environment, records may add media type, serial number, HSM partition, certificate ID, record retention period, data classification, and references to immutable logs. Avoid placing secrets, key bytes, passwords, recovery material, or unnecessary sensitive content into manifests.
 
-## 7. Bảo vệ tính toàn vẹn và chuỗi lưu giữ bằng chứng
+## 7. Protecting Integrity and Chain of Custody of Evidence
 
-Bằng chứng hủy khóa có giá trị khi người đánh giá tin rằng hồ sơ không bị sửa đổi âm thầm sau sự kiện. Một số biện pháp thường dùng:
+Key destruction evidence is valuable when assessors trust the records were not silently altered after the event. Common measures include:
 
-- Gửi audit log đến kho tập trung có quyền ghi tách biệt với quyền quản trị KMS/HSM.
-- Dùng lưu trữ append-only hoặc cơ chế WORM khi yêu cầu lưu giữ và nền tảng hỗ trợ.
-- Ghi hash của từng tệp bằng chứng vào manifest để phát hiện thay đổi ngoài dự kiến.
-- Ký manifest hoặc biên bản bằng khóa ký kiểm toán độc lập với khóa đang bị hủy.
-- Đồng bộ thời gian giữa hệ thống, lưu timestamp có múi giờ rõ ràng và giữ tham chiếu sự kiện gốc.
-- Ghi nhận ai đã truy cập, xuất, thay đổi nhãn hoặc chuyển hồ sơ bằng chứng.
-- Giới hạn quyền xóa hồ sơ, áp dụng phân tách nhiệm vụ và kiểm tra quyền định kỳ.
+- Sending audit logs to a centralized store whose write permissions are separated from KMS/HSM admin privileges.
+- Using append-only storage or WORM mechanisms when retention demands and the platform supports it.
+- Recording hashes of each evidence file in a manifest to detect unexpected modifications.
+- Signing the manifest or record with an audit signing key independent of the key being destroyed.
+- Synchronizing clocks across systems, storing timestamps with clear timezones, and retaining original event references.
+- Logging who accessed, exported, relabeled, or moved evidence records.
+- Restricting record deletion rights, enforcing separation of duties, and auditing permissions periodically.
 
-Không dùng chính khóa đang được hủy để làm khóa duy nhất ký xác nhận hủy, vì việc hủy khóa đó có thể khiến hồ sơ khó xác minh về sau. Chữ ký hoặc dấu thời gian nên dựa trên cơ chế kiểm toán độc lập, có quy trình quản lý khóa và thời hạn xác minh riêng.
+Never use the key being destroyed as the sole key signing its destruction confirmation, as destroying that key can make future record verification difficult. Signatures or timestamps should rely on an independent audit mechanism with its own key management workflow and verification lifetime.
 
-Hash chỉ giúp phát hiện nội dung thay đổi khi giá trị tham chiếu được bảo vệ. Nếu người có quyền có thể thay cả tệp lẫn hash trong cùng một kho, hash đơn lẻ không tạo ra bằng chứng chống sửa đổi. Tương tự, chữ ký số chứng minh nguồn gốc và tính toàn vẹn của tài liệu theo khóa ký, nhưng không tự chứng minh nội dung khai báo là đúng; cần đối chiếu với log nguồn và kiểm tra độc lập.
+Hashing only detects content modification when the reference value is protected. If someone with privileges can modify both the file and the hash in the same store, hashing alone does not provide tamper-resistant proof. Similarly, a digital signature proves document origin and integrity relative to the signing key, but does not by itself prove the declared content is truthful; cross-check against source logs and independent verification.
 
-Chuỗi lưu giữ (chain of custody) đặc biệt quan trọng với thiết bị vật lý. Mỗi lần bàn giao phải ghi người giao, người nhận, thời gian, vị trí, tình trạng niêm phong và mã tài sản. Nếu có khoảng trống trong chuỗi bàn giao, cần ghi nhận và đánh giá ảnh hưởng thay vì tự suy đoán thiết bị vẫn được kiểm soát.
+Chain of custody is especially critical for physical devices. Every handover must record the handing-over party, receiving party, timestamp, location, seal condition, and asset tag. If gaps appear in the chain of custody, record them and assess impact rather than assuming the device remained controlled.
 
-## 8. Những trạng thái không được nhầm với “đã hủy”
+## 8. States That Must Not Be Confused with "Destroyed"
 
-Các hệ thống có thể cung cấp nhiều trạng thái trung gian. Tên và ngữ nghĩa cụ thể thay đổi theo nhà cung cấp, vì vậy cần đối chiếu tài liệu sản phẩm và cấu hình thực tế.
+Systems may expose various intermediate states. Exact names and semantics vary by vendor, so check product documentation and actual configuration.
 
-| Trạng thái hoặc sự kiện | Có thể kết luận gì? | Cần thêm bằng chứng gì? |
+| State or event | What can be concluded? | What additional evidence is needed? |
 |---|---|---|
-| Yêu cầu đã tạo | Quy trình hủy đã được khởi tạo | Phê duyệt và kết quả thực thi |
-| Đã phê duyệt | Người có thẩm quyền cho phép thao tác | Nhật ký thực thi và xác minh |
-| `DISABLED` hoặc `DEACTIVATED` | Khóa bị chặn sử dụng theo ngữ nghĩa nền tảng | Trạng thái hủy vật liệu và xử lý bản sao |
-| `SCHEDULED_FOR_DELETION` | Việc xóa được lên lịch hoặc đang trong thời gian chờ | Thời điểm hoàn tất, khả năng khôi phục và sự kiện destroy cuối cùng |
-| API trả về thành công | Hệ thống đã chấp nhận hoặc hoàn tất thao tác theo hợp đồng API | Trạng thái sau thao tác, phạm vi bản sao và audit event |
-| `DESTROYED` hoặc `ZEROIZED` | Hệ thống báo đối tượng hoặc phạm vi tương ứng đã bị hủy | Xác nhận ngữ nghĩa, phạm vi, bản sao và bằng chứng độc lập phù hợp |
+| Request created | Destruction workflow has been initiated | Approvals and execution results |
+| Approved | Authorized personnel permitted the operation | Execution logs and verification |
+| `DISABLED` or `DEACTIVATED` | Key is blocked from use per platform semantics | Material destruction status and copy handling |
+| `SCHEDULED_FOR_DELETION` | Deletion is scheduled or in a waiting period | Completion timestamp, recoverability, and final destroy event |
+| API returned success | System accepted or completed the call per API contract | Post-operation state, copy scope, and audit events |
+| `DESTROYED` or `ZEROIZED` | System reports the target object or scope has been destroyed | Semantic confirmation, scope, copies, and appropriate independent evidence |
 
-Một hồ sơ có thể ở trạng thái “đã vô hiệu hóa, chờ hủy” trong một khoảng thời gian. Khi đó, cần ghi rõ trạng thái hiện tại, thời hạn chờ và người theo dõi. Không được đổi nhãn hồ sơ thành “đã hủy” chỉ để phản ánh rằng khóa không còn được dùng trong ứng dụng.
+A record may sit in a "disabled, pending deletion" state for a period of time. In that case, clearly state the current status, waiting deadline, and monitor. Never relabel a record as "destroyed" merely to indicate the key is no longer used in applications.
 
-## 9. Ngoại lệ và tình huống khó
+## 9. Exceptions and Difficult Scenarios
 
-### 9.1. Backup chưa hết thời hạn lưu giữ
+### 9.1. Backups Not Yet Past Retention Period
 
-Một số bản sao lưu không thể xóa riêng một khóa ngay mà không làm hỏng chuỗi backup hoặc vi phạm chính sách lưu giữ. Hồ sơ cần chỉ rõ backup nào còn tồn tại, ai quản lý, khi nào hết hạn, khóa nào bảo vệ backup và biện pháp ngăn sử dụng. Nếu crypto-erasure là mục tiêu, phải đánh giá mọi bản sao của DEK/KEK và mọi bản sao có thể phục hồi khóa. Lịch hết hạn backup tự nó không chứng minh khóa đã bị hủy.
+Some backups cannot selectively delete one key immediately without breaking backup chains or violating retention policies. Records must specify which backups persist, who manages them, when they expire, which key protects the backups, and usage-prevention measures. If crypto-erasure is the goal, assess all DEK/KEK copies and all key-recoverable copies. A backup expiration schedule alone does not prove a key has been destroyed.
 
-### 9.2. Thiết bị ngoại tuyến hoặc không liên lạc được
+### 9.2. Offline or Unreachable Devices
 
-Thiết bị HSM dự phòng hoặc phương tiện ngoại tuyến có thể chưa nhận lệnh hủy. Ghi lại định danh thiết bị, vị trí, trạng thái kết nối, người quản lý và kế hoạch xử lý. Khóa chỉ nên được xem là đã hủy trên toàn phạm vi sau khi có bằng chứng phù hợp cho thiết bị đó hoặc khi một cơ chế khác được chứng minh là đã loại bỏ khả năng sử dụng vật liệu khóa.
+Standby HSM devices or offline media may not have received the destruction command. Record device identifiers, locations, connectivity status, custodians, and handling plans. A key should be considered destroyed across the entire scope only after suitable evidence exists for that device or another mechanism is proven to have eliminated key material usability.
 
-### 9.3. Khóa bị lộ cần hủy khẩn cấp
+### 9.3. Exposed Key Requiring Emergency Destruction
 
-Khi khóa bị lộ, ưu tiên ngăn việc sử dụng trái phép: thu hồi quyền, vô hiệu hóa hoặc thay khóa theo quy trình ứng phó sự cố. Thu thập log và bảo toàn bằng chứng trước khi chúng bị xoay vòng hoặc hết hạn lưu trữ. Việc ngăn sử dụng khẩn cấp và việc hủy vật liệu có thể là hai bước khác nhau; hồ sơ phải ghi thời điểm của từng bước để điều tra có thể dựng lại diễn biến.
+When a key is exposed, prioritize preventing unauthorized use: revoke permissions, disable, or rotate the key per incident response procedures. Collect logs and preserve evidence before they rotate out or expire. Emergency usage containment and material destruction may be two distinct steps; records must log timestamps for each step so investigations can reconstruct the timeline.
 
-### 9.4. Nhà cung cấp chỉ trả về xác nhận tổng quát
+### 9.4. Provider Returns Only Generic Confirmation
 
-Nếu nhà cung cấp không cung cấp log chi tiết hoặc chứng nhận vật lý, hãy ghi chính xác bằng chứng khách hàng nhận được, tài liệu dịch vụ làm căn cứ và giới hạn quan sát. Có thể cần bổ sung báo cáo kiểm soát độc lập, điều khoản hợp đồng hoặc xác nhận từ nhà cung cấp theo quy trình tổ chức. Không mở rộng kết luận vượt quá nội dung bằng chứng hiện có.
+If a provider does not supply detailed logs or physical certificates, record the exact evidence the customer received, the supporting service documentation, and observability limits. Independent control reports, contractual terms, or provider attestations may need to be supplemented per organizational workflows. Never expand conclusions beyond available evidence.
 
-## 10. Lỗi thường gặp khi lập hồ sơ
+## 10. Common Mistakes When Compiling Records
 
-| Lỗi | Rủi ro | Cách cải thiện |
+| Mistake | Risk | Improvement |
 |---|---|---|
-| Chỉ lưu ảnh chụp màn hình trạng thái | Khó xác định nguồn, thời điểm, định danh và tính toàn vẹn | Lưu audit event gốc, operation ID và tham chiếu hệ thống |
-| Không ghi phiên bản khóa | Có thể hủy nhầm hoặc bỏ sót phiên bản | Ghi key ID và version ở mọi bằng chứng liên quan |
-| Ghi `DISABLED` là `DESTROYED` | Tạo kết luận sai về trạng thái vật liệu khóa | Dùng trạng thái đúng theo ngữ nghĩa nền tảng |
-| Không kiểm kê backup và replica | Khóa có thể được phục hồi hoặc vẫn tồn tại ở nơi khác | Gắn checklist phạm vi và bằng chứng cho từng vị trí |
-| Không lưu danh tính người thực hiện | Không truy cứu được trách nhiệm và quyền hạn | Ghi principal, vai trò, nguồn xác thực và mã phiên nếu phù hợp |
-| Dùng log có thể sửa mà không có kiểm soát | Bằng chứng có thể bị thay đổi sau sự kiện | Lưu tập trung, append-only, kiểm soát quyền và ký manifest |
-| Ghi bí mật vào hồ sơ | Hồ sơ kiểm toán trở thành nguồn rò rỉ khóa | Chỉ lưu metadata cần thiết; rà soát và lọc dữ liệu nhạy cảm |
-| Đóng hồ sơ khi còn ngoại lệ | Người đọc hiểu sai rằng mọi bản sao đã được xử lý | Ghi trạng thái mở, chủ sở hữu ngoại lệ và điều kiện đóng |
-| Dùng khóa bị hủy để ký hồ sơ duy nhất | Có thể không xác minh được hồ sơ dài hạn | Dùng khóa kiểm toán độc lập và lưu tài liệu xác minh |
+| Saving only state screenshots | Difficult to determine source, timestamp, identity, and integrity | Save raw audit events, operation IDs, and system references |
+| Omitting key version | May destroy the wrong version or miss a version | Record key ID and version in all related evidence |
+| Recording `DISABLED` as `DESTROYED` | Produces false conclusions about key material state | Use accurate states matching platform semantics |
+| Not inventorying backups and replicas | Key may be recovered or persist elsewhere | Attach scope checklists and evidence for each location |
+| Omitting executor identity | Unable to trace accountability and authorization | Record principal, role, auth source, and session ID if applicable |
+| Using mutable logs without controls | Evidence may be altered after the event | Centralize storage, append-only, access control, and sign manifests |
+| Recording secrets in records | Audit records become a key leak vector | Store only necessary metadata; review and filter sensitive data |
+| Closing records with open exceptions | Readers mistakenly believe all copies were handled | Record open status, exception owner, and closure conditions |
+| Using the destroyed key as sole record signer | May be unable to verify the record long-term | Use an independent audit key and retain verification artifacts |
 
-## 11. Checklist đóng hồ sơ
+## 11. Record Closure Checklist
 
-Trước khi đánh dấu một yêu cầu hủy khóa là hoàn tất, người phụ trách nên xác nhận các điểm sau:
+Before marking a key destruction request complete, the responsible party should confirm the following points:
 
-- [ ] Định danh khóa, phiên bản, loại khóa và hệ thống được ghi chính xác.
-- [ ] Lý do hủy, chủ sở hữu, người yêu cầu và phê duyệt có tham chiếu kiểm tra được.
-- [ ] Phụ thuộc dữ liệu, chữ ký, backup, replica, snapshot và khóa liên quan đã được đánh giá.
-- [ ] Thao tác kỹ thuật có log nguồn, mã giao dịch, danh tính thực hiện và thời điểm.
-- [ ] Trạng thái sau hủy được xác minh theo tài liệu và ngữ nghĩa của nền tảng.
-- [ ] Bản sao và phương tiện nằm trong phạm vi đã được xử lý hoặc được ghi nhận thành ngoại lệ có kiểm soát.
-- [ ] Không có secret hoặc vật liệu khóa thô trong hồ sơ.
-- [ ] Tài liệu và log được lưu ở vị trí có kiểm soát truy cập và bảo vệ tính toàn vẹn.
-- [ ] Kiểm kê khóa được cập nhật và tham chiếu đến hồ sơ bằng chứng.
-- [ ] Người có thẩm quyền xác nhận điều kiện đóng đã đáp ứng.
+- [ ] Key identifier, version, key type, and system are accurately recorded.
+- [ ] Destruction reason, owner, requester, and approvals have auditable references.
+- [ ] Dependencies across data, signatures, backups, replicas, snapshots, and related keys have been evaluated.
+- [ ] Technical operations have source logs, transaction IDs, executor identities, and timestamps.
+- [ ] Post-destruction state is verified per platform documentation and semantics.
+- [ ] Copies and media within scope have been handled or recorded as controlled exceptions.
+- [ ] No secrets or raw key material appear in the record.
+- [ ] Documents and logs are stored in an access-controlled, integrity-protected location.
+- [ ] Key inventory is updated and links to the evidence record.
+- [ ] Authorized personnel confirm closure criteria are met.
 
-Nếu một mục chưa đạt, hãy giữ hồ sơ ở trạng thái đang xử lý hoặc ngoại lệ theo quy trình. Không dùng một xác nhận chung để che khuất những phần chưa được kiểm chứng.
+If any item is unmet, keep the record in an in-progress or exception state per workflow. Never use a generic confirmation to mask unverified portions.
 
-## 12. Nguyên tắc thiết kế hệ thống
+## 12. System Design Principles
 
-Muốn tạo bằng chứng đáng tin cậy, hệ thống quản lý khóa nên phát sinh log có cấu trúc ngay từ đầu. Mỗi thao tác vòng đời cần có mã tương quan, định danh khóa và phiên bản, principal thực hiện, thời điểm, kết quả và tham chiếu yêu cầu. Các hệ thống điều phối nên truyền cùng mã tương quan qua KMS/HSM, ứng dụng, hệ thống ticket và kho kiểm toán để người đánh giá nối được các sự kiện.
+To produce reliable evidence, key management systems should emit structured logs from the outset. Each lifecycle operation needs a correlation ID, key identifier and version, executing principal, timestamp, result, and request reference. Orchestration systems should propagate the same correlation ID across KMS/HSM, applications, ticketing systems, and audit stores so assessors can link events.
 
-Quyền quản trị khóa, quyền phê duyệt hủy và quyền sửa hoặc xóa hồ sơ kiểm toán nên được phân tách. Log nên được chuyển ra khỏi miền quản trị của hệ thống tạo log, đồng bộ thời gian và bảo vệ khỏi sửa đổi. Chính sách lưu giữ hồ sơ phải đủ dài để đáp ứng yêu cầu kiểm toán và điều tra, đồng thời tránh lưu bí mật hoặc metadata nhạy cảm quá mức cần thiết.
+Key administration privileges, destruction approval authority, and permission to alter or delete audit records should be separated. Logs should be shipped outside the administrative domain of the log-producing system, time-synchronized, and protected from tampering. Record retention policies must be long enough to meet audit and investigative needs while avoiding storing secrets or excessive sensitive metadata.
 
-Với từng loại khóa, tổ chức nên định nghĩa trước điều kiện được xem là “hủy hoàn tất”, bằng chứng bắt buộc, người xác minh và cách xử lý bản sao ngoại tuyến hoặc backup. Khi có thay đổi nhà cung cấp, phiên bản dịch vụ hoặc loại thiết bị, cần xem lại ngữ nghĩa API và mẫu bằng chứng vì một trạng thái có thể đổi ý nghĩa giữa các sản phẩm.
+For each key type, organizations should predefine criteria considered "complete destruction," mandatory evidence, verifiers, and how to handle offline copies or backups. When providers, service versions, or device models change, re-examine API semantics and evidence templates because a state name can change meaning across products.
 
-Một bộ destruction evidence có chất lượng cho phép người đánh giá độc lập tái dựng được quyết định, thao tác, phạm vi và kết quả. Nó phải trung thực về những gì đã xác minh, chỉ rõ giới hạn quan sát và giữ lại mọi ngoại lệ cho đến khi được giải quyết theo chính sách.
+Quality destruction evidence allows an independent assessor to reconstruct the decision, operation, scope, and outcome. It must be honest about what was verified, clearly indicate observability limits, and keep all exceptions open until resolved per policy.

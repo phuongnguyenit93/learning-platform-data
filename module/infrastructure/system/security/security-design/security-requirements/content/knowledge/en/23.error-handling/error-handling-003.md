@@ -1,129 +1,129 @@
-# Không lộ secret trong lỗi
+# No secret disclosure in errors
 
-## 1. Từ thông báo lỗi tới sự cố lộ thông tin xác thực
+## 1. From error message to credential exposure incident
 
-Một dịch vụ gọi nhà cung cấp thanh toán bằng API key. Khi request thất bại, thư viện client tạo exception chứa mô tả request và header. Ứng dụng đã ẩn stack trace khỏi response, nhưng vẫn trả `exception.getMessage()` cho frontend và gửi nguyên exception tới hệ thống theo dõi lỗi. API key có thể xuất hiện ở cả hai nơi.
+A service calls a payment provider using an API key. When a request fails, the client library creates an exception containing the request description and headers. The application already hides stack traces from responses, yet still returns `exception.getMessage()` to the frontend and sends the raw exception to an error-tracking system. The API key can appear in both places.
 
-Vấn đề ở đây không nằm riêng trong hình thức của stack trace. Secret đã đi từ nơi phục vụ xác thực sang các đầu ra có đối tượng nhận, quyền truy cập và thời gian lưu khác hẳn.
+The issue here does not lie solely in the shape of a stack trace. A secret moved from its authentication context to outputs with completely different audiences, access permissions, and retention periods.
 
-Trong chương Error handling, yêu cầu **không lộ secret trong lỗi** cần bảo vệ toàn bộ đường đi của dữ liệu khi thất bại: lúc tạo lỗi, ánh xạ lỗi, ghi log, thu telemetry, hiển thị cho người dùng và chuyển giao hồ sơ hỗ trợ.
+In the Error handling chapter, the requirement **no secret disclosure in errors** must protect the entire data path upon failure: error construction, error mapping, logging, telemetry collection, UI presentation, and support handoff.
 
-Trong phạm vi module đặc tả yêu cầu bảo mật, mục tiêu là xây dựng được chuỗi:
-
-```text
-Secret và nơi sử dụng
-    -> đường lỗi có thể mang secret
-    -> đầu ra và người có thể nhận
-    -> yêu cầu ngăn phát hành dữ liệu
-    -> thiết kế xử lý lỗi
-    -> ca kiểm thử và bằng chứng
-    -> cách ứng phó nếu vẫn phát hiện lộ
-```
-
-Sau bài này, người học có thể phân loại dữ liệu cần bảo vệ, đặc tả hợp đồng lỗi không mang secret, nhận diện giới hạn của redaction và định nghĩa tiêu chí nghiệm thu có thể tái hiện.
-
-## 2. Secret là gì trong ngữ cảnh xử lý lỗi?
-
-Secret là dữ liệu mà việc nắm giữ hoặc biết giá trị có thể cho phép xác thực, ký, giải mã, khôi phục quyền truy cập hoặc thực hiện hành động được bảo vệ. Phải xác định theo khả năng sử dụng của dữ liệu, không chỉ theo tên field.
-
-| Nhóm | Ví dụ | Hậu quả khi bị phát hành trái phép |
-|---|---|---|
-| Thông tin xác thực dài hạn | Password, API key, thông tin xác thực database | Truy cập hệ thống hoặc tài nguyên với quyền của chủ thể khác |
-| Thông tin phiên | Session cookie, access token, refresh token | Chiếm hoặc kéo dài quyền của một phiên |
-| Bí mật ngắn hạn | Mã dùng một lần, token đặt lại mật khẩu, mã xác nhận | Hoàn tất một bước xác thực hoặc khôi phục ngoài ý muốn |
-| Khóa mật mã | Private key, khóa đối xứng, secret dùng ký webhook | Ký giả, giải mã hoặc giả mạo quan hệ tin cậy tùy trường hợp |
-| Dữ liệu cấp quyền bằng việc sở hữu | URL có chữ ký, đường dẫn tải có token | Sử dụng quyền được gắn vào URL hoặc token |
-| Chuỗi tổng hợp chứa secret | Connection string, object cấu hình, bản dump request | Làm lộ nhiều dữ liệu dù field ngoài cùng có tên bình thường |
-
-Một public key hoặc mã sản phẩm công khai không trở thành secret chỉ vì có chuỗi ký tự dài. Ngược lại, một field tên `reference` vẫn là secret nếu ai có giá trị đó có thể đổi mật khẩu hoặc tải tài liệu riêng tư.
-
-Dữ liệu cá nhân, thông tin nghiệp vụ và địa chỉ nội bộ cũng có thể cần bảo vệ, nhưng không phải tất cả đều là secret theo nghĩa xác thực hoặc cấp quyền. Phân loại tách biệt giúp đặt yêu cầu đúng; không dùng việc “không phải secret” để tự cho phép ghi log dữ liệu cá nhân.
-
-### 2.1. Những giả định không đủ để cho phép phát hành
-
-- **“Token sẽ hết hạn sớm.”** Người nhận vẫn có thể dùng trong khoảng còn hiệu lực; không nên dựa vào thời hạn ngắn để cho phép lộ.
-- **“Đây là secret của chính người gọi.”** Response, lịch sử trình duyệt và hệ thống hỗ trợ có thể được chuyển tiếp tới người khác.
-- **“Log chỉ ở nội bộ.”** Đối tượng truy cập log có thể rộng hơn nhiều so với đối tượng được dùng secret.
-- **“Đã mã hóa transport.”** TLS không giới hạn việc bên nhận lưu, tìm kiếm hoặc chuyển tiếp giá trị đã nhận.
-- **“Chỉ giữ vài ký tự cuối.”** Phần lộ có thể vẫn hỗ trợ đoán, đối chiếu hoặc liên kết; phải có mục đích và đánh giá riêng.
-- **“Đã băm giá trị.”** Giá trị ít khả năng có thể bị dò; fingerprint ổn định cũng có thể tạo khả năng liên kết ngoài dự kiến.
-
-Một secret đã bị thu hồi vẫn không nên được giữ tùy ý trong lịch sử lỗi. Nó có thể tiết lộ cấu trúc, quan hệ hoặc dữ liệu khác, và việc thu hồi không tự xóa các bản sao đã phát hành.
-
-## 3. Lập mô hình nguồn, phép biến đổi và đầu ra
-
-### 3.1. Nguồn không chỉ có request body
-
-Secret có thể xuất phát từ:
-
-- Header xác thực, cookie, query parameter hoặc path parameter.
-- Payload đăng nhập, khôi phục tài khoản hoặc cấu hình kết nối.
-- Secret được server đọc từ kho bí mật để gọi dependency.
-- Cấu hình môi trường hoặc thông tin kết nối khi khởi động thất bại.
-- URL có chữ ký được tạo trong quá trình nghiệp vụ.
-- Response của upstream, callback hoặc message trong queue.
-- Object đã kết hợp dữ liệu công khai với dữ liệu xác thực.
-
-Trường hợp secret do server tự lấy cần được chú ý: người gọi có thể chưa từng biết secret trước khi tạo ra một lỗi. Không được chỉ kiểm tra nguy cơ phản chiếu lại dữ liệu do client gửi.
-
-### 3.2. Phép biến đổi vẫn có thể bảo toàn khả năng sử dụng
+Within the security requirements specification module, the objective is to build the chain:
 
 ```text
-Secret gốc
-  -> chuỗi URL / object request / connection string
-  -> message của exception hoặc cause
-  -> log formatter / trace exporter / DTO lỗi
-  -> response, log, telemetry, ticket hỗ trợ
+Secret and where it is used
+    -> error paths that can carry the secret
+    -> outputs and potential recipients
+    -> requirements preventing data release
+    -> error-handling design
+    -> test cases and evidence
+    -> response plan if exposure is still detected
 ```
 
-URL encoding, Base64, JSON escaping và nén không tạo thành biện pháp bảo vệ secret đối với bên có thể giải mã chúng. Che một dạng biểu diễn cũng không chứng minh mọi dạng khác đã bị loại.
+After this lesson, learners can classify data needing protection, specify secret-free error contracts, recognize the limits of redaction, and define reproducible acceptance criteria.
 
-Việc cắt chuỗi cũng không phải redaction đáng tin cậy. Một token có thể vẫn còn nguyên trong đoạn đầu của một message dài, hoặc việc cắt làm mất phần tên field để cơ chế lọc phía sau không còn nhận diện được.
+## 2. What is a secret in the context of error handling?
 
-### 3.3. Danh mục đầu ra cần được chốt trước khi viết tiêu chí
+A secret is data whose possession or knowledge enables authenticating, signing, decrypting, recovering access, or performing a protected action. Secrets must be identified by data capability, not merely by field name.
 
-| Đầu ra | Điểm dễ phát hành secret | Chủ sở hữu minh họa |
+| Category | Examples | Consequence of unauthorized release |
 |---|---|---|
-| API, HTML, RPC | Message, error details, header, metadata | Đội ứng dụng và nền tảng |
-| Log ứng dụng và console | Exception renderer, request dump, cấu hình khởi động | Đội ứng dụng và vận hành |
-| Trace và hệ thống báo lỗi | Thu exception tự động, HTTP capture, thuộc tính span | Đội observability và ứng dụng |
-| Metric | Label hoặc tên metric được ghép từ input hoặc message | Đội ứng dụng và observability |
-| Queue và dead-letter queue | Payload gốc cộng bản mô tả lỗi | Đội tích hợp và nền tảng dữ liệu |
-| Giao diện và công cụ client | Thông báo, browser console, crash reporter | Đội frontend hoặc mobile |
-| Hỗ trợ và xuất dữ liệu | Email chẩn đoán, ticket, file tải về | Đội hỗ trợ và vận hành |
-| Artifact và bản sao | File chẩn đoán, index tìm kiếm, backup của log | Đội quản lý hạ tầng liên quan |
+| Long-lived credentials | Passwords, API keys, database credentials | Accessing systems or resources with another principal's privileges |
+| Session data | Session cookies, access tokens, refresh tokens | Hijacking or extending an active session's privileges |
+| Short-lived secrets | One-time codes, password-reset tokens, confirmation codes | Completing an unintended authentication or recovery step |
+| Cryptographic keys | Private keys, symmetric keys, webhook signing secrets | Forging signatures, decrypting data, or spoofing trust relationships depending on context |
+| Bearer-capability data | Signed URLs, download links with embedded tokens | Exercising the privileges bound to the URL or token |
+| Composite strings containing secrets | Connection strings, config objects, request dumps | Exposing multiple secrets even under an ordinary top-level field name |
 
-Metric không phải nơi thích hợp để đặt request ID hay giá trị token làm label. Ngoài nguy cơ dữ liệu, việc dùng những giá trị có nhiều biến thể tạo ra số lượng chuỗi thời gian lớn. Chọn mã route và loại lỗi hữu hạn theo danh sách cho phép.
+A public key or public product code does not become a secret merely by being a long string. Conversely, a field named `reference` is still a secret if anyone holding its value can change a password or download private documents.
 
-Không cần đưa mọi loại artifact vào một yêu cầu mơ hồ. Cần ghi rõ phạm vi đang kiểm soát, bên sở hữu từng sink và phần nào cần yêu cầu riêng, chẳng hạn memory dump có thể chứa dữ liệu của cả tiến trình.
+Personal data, business data, and internal addresses may also require protection, though not all of them are secrets in the authentication or authorization sense. Separate classification helps set accurate requirements; do not use "not a secret" to permit logging personal data indiscriminately.
 
-## 4. Kịch bản rủi ro dẫn tới yêu cầu nào?
+### 2.1. Assumptions insufficient to allow disclosure
 
-Một mô tả rủi ro nên có điều kiện, hành vi, đối tượng nhận và hậu quả:
+- **"The token expires soon."** Recipients can still use it during its remaining lifetime; short TTLs do not justify exposure.
+- **"It is the caller's own secret."** Responses, browser histories, and support systems can be forwarded to others.
+- **"Logs are internal only."** The audience with log access can be far broader than those authorized to use the secret.
+- **"Transport is encrypted."** TLS does not restrict recipients from storing, searching, or forwarding received values.
+- **"Only the last few characters are kept."** Exposed fragments may still aid guessing, correlation, or linking; this requires separate justification and assessment.
+- **"The value is hashed."** Low-entropy values can be brute-forced; stable fingerprints can also enable unintended correlation.
 
-> Khi nhà cung cấp từ chối request, exception của HTTP client chứa header xác thực. Bộ thu lỗi tự động gửi exception tới kho telemetry có quyền truy cập rộng hơn kho secret. Người có quyền đọc telemetry có thể lấy credential để gọi nhà cung cấp với quyền của hệ thống.
+Even a revoked secret should not be retained arbitrarily in error history. It can reveal structure, relationships, or other data, and revocation does not delete copies already issued.
 
-Những kịch bản bổ sung:
+## 3. Modeling sources, transformations, and outputs
 
-| ID | Đường đi của secret | Hậu quả tiềm tàng |
+### 3.1. Sources go beyond request bodies
+
+Secrets can originate from:
+
+- Authorization headers, cookies, query parameters, or path parameters.
+- Login, account recovery, or connection configuration payloads.
+- Secrets fetched by the server from a secret store to call dependencies.
+- Environment configurations or connection info on startup failure.
+- Signed URLs generated during business workflows.
+- Upstream responses, callbacks, or queue messages.
+- Objects combining public data with authentication data.
+
+Server-fetched secrets deserve special attention: the caller may never have known the secret prior to triggering an error. Checking only for reflection of client-sent data is insufficient.
+
+### 3.2. Transformations can still preserve usability
+
+```text
+Original secret
+  -> URL string / request object / connection string
+  -> exception or cause message
+  -> log formatter / trace exporter / error DTO
+  -> response, log, telemetry, support ticket
+```
+
+URL encoding, Base64, JSON escaping, and compression do not protect secrets from any party capable of decoding them. Masking one representation does not prove all other representations were removed.
+
+String truncation is likewise not reliable redaction. A token may remain intact at the start of a long message, or truncation may strip the field name so downstream filters no longer recognize it.
+
+### 3.3. Output inventory must be locked before writing criteria
+
+| Output | Common secret leak points | Illustrative owner |
 |---|---|---|
-| R-01 | Message của exception được đưa vào response | Người gọi nhận credential hoặc token chưa từng được phép biết |
-| R-02 | Formatter ghi cả cause và object request | Người đọc log nhận secret dù log message chính đã được che |
-| R-03 | Agent thu exception trước bước lọc của ứng dụng | Secret đã ra khỏi tiến trình trước khi redaction chạy |
-| R-04 | Secret trong URL đi vào access log hoặc trace | Nhiều bên nhận cùng có bản sao giá trị cấp quyền |
-| R-05 | Frontend gửi response lỗi thô tới dịch vụ theo dõi | Phạm vi phát hành mở rộng ngoài ý định của backend |
-| R-06 | Sửa log hiện tại nhưng bản export và backup còn nguyên | Secret tiếp tục có thể bị tìm thấy trong lịch sử |
-| R-07 | Cấu hình khởi động thất bại bị dump ra console | Secret của server đi vào hệ thống thu log hạ tầng |
+| API, HTML, RPC | Messages, error details, headers, metadata | Application and platform teams |
+| Application and console logs | Exception renderers, request dumps, startup configs | Application and operations teams |
+| Tracing and error reporting | Automatic exception capture, HTTP capture, span attributes | Observability and application teams |
+| Metrics | Labels or metric names concatenated from inputs or messages | Application and observability teams |
+| Queues and dead-letter queues | Original payloads plus error descriptions | Integration and data platform teams |
+| UI and client tools | Notifications, browser consoles, crash reporters | Frontend or mobile teams |
+| Support and data exports | Diagnostic emails, tickets, downloadable files | Support and operations teams |
+| Artifacts and copies | Diagnostic files, search indices, log backups | Relevant infrastructure teams |
 
-Che nội dung ở API chỉ xử lý một phần R-01. Nó không tự xử lý R-02, R-03 hoặc bản sao lịch sử của R-06. Mỗi đường đi phải có biện pháp và bằng chứng riêng.
+Metrics are not an appropriate place to put request IDs or token values as labels. Beyond data exposure, high-cardinality values create massive numbers of time series. Use finite allowlisted route codes and error categories.
 
-## 5. Nguyên tắc thiết kế: giảm dữ liệu trước khi tạo lỗi
+Do not lump every artifact into a single vague requirement. Explicitly state the scope under control, sink owners, and items requiring separate requirements—for example, memory dumps may contain process-wide data.
 
-### 5.1. Không đưa secret vào exception nếu không cần
+## 4. Which risk scenarios drive which requirements?
 
-Một exception phục vụ điều khiển luồng hoặc phân loại thất bại thường chỉ cần loại lỗi, mã nội bộ và một số metadata không bí mật.
+A risk statement should specify condition, behavior, recipient, and consequence:
 
-Ví dụ nguy hiểm:
+> When the provider rejects a request, the HTTP client exception includes the authorization header. An automatic error collector sends the exception to a telemetry store with broader access than the secret store. Anyone with telemetry read access can extract the credential to call the provider with the system's privileges.
+
+Additional scenarios:
+
+| ID | Secret path | Potential consequence |
+|---|---|---|
+| R-01 | Exception message placed into response | Caller obtains credentials or tokens they were never permitted to know |
+| R-02 | Formatter logs both cause and request object | Log readers obtain secrets even though the main log message is masked |
+| R-03 | Agent captures exception before application filtering | Secret leaves the process before redaction runs |
+| R-04 | Secret in URL enters access logs or traces | Multiple recipients receive copies of a capability value |
+| R-05 | Frontend sends raw error response to tracking service | Disclosure scope expands beyond backend intent |
+| R-06 | Current logs are cleaned, but exports and backups remain intact | Secrets remain discoverable in historical records |
+| R-07 | Failed startup config dumped to console | Server secrets enter infrastructure log aggregation |
+
+Masking at the API only partially addresses R-01. It does not address R-02, R-03, or historical copies in R-06. Every path requires its own controls and evidence.
+
+## 5. Design principle: minimize data before constructing errors
+
+### 5.1. Exclude secrets from exceptions unless needed
+
+An exception used for control flow or failure classification typically needs only an error type, internal code, and non-secret metadata.
+
+Dangerous example:
 
 ```java
 throw new IllegalStateException(
@@ -131,13 +131,13 @@ throw new IllegalStateException(
 );
 ```
 
-Ngay cả khi response được ánh xạ an toàn, secret đã nằm trong exception và có thể bị một agent, debugger hoặc formatter khác thu lại.
+Even if the response is mapped safely, the secret already sits inside the exception and can be captured by another agent, debugger, or formatter.
 
-Một thông báo nội bộ tốt hơn có thể dùng mã sự kiện và tên dependency đã được phép ghi, không chứa credential, payload gốc hoặc object có `toString()` không kiểm soát. Chỉ sửa dòng message chưa đủ nếu cause được gắn vào vẫn mang dữ liệu gốc; cần xem toàn bộ cây exception và cơ chế thu thập.
+A better internal message uses an event code and an approved dependency name, omitting credentials, raw payloads, or objects with uncontrolled `toString()` methods. Fixing only the outer message line is insufficient if an attached cause still holds raw data; inspect the entire exception tree and collection mechanisms.
 
-### 5.2. Chọn field theo allowlist
+### 5.2. Select fields by allowlist
 
-Một bản ghi lỗi an toàn theo schema có thể gồm:
+A schema-compliant safe error record may include:
 
 ```json
 {
@@ -150,21 +150,21 @@ Một bản ghi lỗi an toàn theo schema có thể gồm:
 }
 ```
 
-Các giá trị này là dữ liệu minh họa. Route ID là tên route đã định nghĩa, không phải URL thô; dependency ID là tên logic, không phải connection string; failure category là mã hữu hạn, không phải message do upstream cung cấp.
+These values are illustrative data. Route ID is a defined route name, not a raw URL; dependency ID is a logical name, not a connection string; failure category is a finite code, not an upstream-supplied message.
 
-Không lấy một object context lớn rồi chỉ bỏ vài field tên `password` hoặc `token`. Field mới, cấu trúc lồng nhau, phần tử mảng hoặc tên không dự đoán trước có thể làm secret lọt qua blacklist.
+Do not take a large context object and merely strip a few fields named `password` or `token`. New fields, nested structures, array elements, or unpredictable names can slip secrets past a denylist.
 
-Với dữ liệu không có trong schema được phép, hành vi mặc định nên là không phát hành vào sự kiện lỗi. Cần cập nhật schema và đánh giá mục đích trước khi bổ sung trường mới.
+For data outside the approved schema, the default behavior should be exclusion from error events. Update the schema and assess purpose before adding new fields.
 
-### 5.3. Tách định danh chẩn đoán khỏi dữ liệu cấp quyền
+### 5.3. Separate diagnostic identifiers from capability data
 
-Request ID nên do thành phần tin cậy tạo, không chứa secret và không tự cấp quyền xem log. Không dùng session ID, access token hoặc token khôi phục làm correlation ID.
+Request IDs should be generated by a trusted component, contain no secrets, and grant no log-reading rights. Never use session IDs, access tokens, or recovery tokens as correlation IDs.
 
-Nếu cần đối chiếu lần sử dụng một credential, ưu tiên định danh credential không bí mật do hệ thống quản lý credential cung cấp, nếu có và phù hợp. Không tự tạo fingerprint từ mọi secret rồi coi đó là dữ liệu an toàn mặc định. Mục đích liên kết, độ nhạy, quyền truy cập và thời hạn lưu vẫn phải được xem xét.
+If correlating usage of a credential is necessary, prefer a non-secret credential identifier provided by the credential management system, if available and appropriate. Do not generate fingerprints from arbitrary secrets and assume they are safe by default. Linkage purpose, sensitivity, access rights, and retention still require review.
 
-## 6. Hợp đồng lỗi công khai không mang secret
+## 6. Secret-free public error contract
 
-Ví dụ phản hồi cho một lỗi xử lý bất ngờ:
+Example response for an unexpected processing failure:
 
 ```http
 HTTP/1.1 500 Internal Server Error
@@ -173,19 +173,19 @@ Cache-Control: no-store
 
 {
   "code": "INTERNAL_ERROR",
-  "message": "Không thể xử lý yêu cầu lúc này.",
+  "message": "Unable to process the request right now.",
   "requestId": "46c3385b-8d63-41af-8fe6-7c6068e79548"
 }
 ```
 
-`code` là mã ổn định cho client, `message` được chọn từ nội dung công khai đã xác nhận, còn `requestId` dùng cho đối chiếu. Không trường nào lấy giá trị từ raw exception hoặc payload xác thực.
+`code` is a stable client code, `message` is chosen from approved public wording, and `requestId` is for correlation. None of the fields pull values from raw exceptions or authentication payloads.
 
-Với lỗi nhập liệu, có thể trả tên field và mã quy tắc đã cho phép, nhưng không cần trả lại giá trị secret:
+For input errors, approved field names and rule codes can be returned without returning the secret value:
 
 ```json
 {
   "code": "INVALID_INPUT",
-  "message": "Dữ liệu chưa đáp ứng quy tắc đã công bố.",
+  "message": "Input does not meet published rules.",
   "fields": [
     {"field": "password", "rule": "POLICY_NOT_MET"}
   ],
@@ -193,15 +193,15 @@ Với lỗi nhập liệu, có thể trả tên field và mã quy tắc đã cho
 }
 ```
 
-Một số luồng cần thông báo chung để không tiết lộ tài khoản có tồn tại hay không. Quy tắc đó cần được thiết kế cùng chính sách xác thực, không suy trực tiếp từ loại exception.
+Some flows require generic messages to avoid revealing whether an account exists. That rule must be designed alongside the authentication policy rather than inferred directly from exception types.
 
-Không thay mọi lỗi bằng status thành công chỉ để che chi tiết. Status và hành vi nghiệp vụ vẫn phải đúng hợp đồng. Cũng không cam kết giao dịch chưa xảy ra hoặc yêu cầu retry mù khi trạng thái của dependency còn chưa xác định.
+Do not replace all errors with a success status merely to hide details. Statuses and business semantics must still follow the contract. Likewise, do not promise a transaction did not happen or instruct blind retries when dependency state is indeterminate.
 
-Các header mới được tạo để mang token theo hợp đồng xác thực, chẳng hạn khi phát hành phiên, là một luồng dữ liệu khác với việc secret vô tình xuất hiện trong chẩn đoán lỗi. Cần phân biệt luồng cấp credential được thiết kế với luồng tiết lộ ngoài ý muốn; không dùng ngoại lệ này để phản chiếu credential cũ trong body hoặc header debug.
+Headers intentionally created to carry tokens per an authentication contract—such as when issuing a session—are a distinct data flow from secrets accidentally appearing in error diagnostics. Distinguish designed credential-issuance flows from unintended disclosures; do not use this distinction as an excuse to echo old credentials in error bodies or debug headers.
 
-## 7. Ví dụ Java: schema lỗi không nhận raw exception
+## 7. Java example: error schema that rejects raw exceptions
 
-Ví dụ dưới đây dùng cú pháp Java 17 trở lên. Nó minh họa hai kiểu dữ liệu riêng cho response công khai và sự kiện vận hành tối thiểu.
+The example below uses Java 17+ syntax. It illustrates two separate data types for public responses and minimal operational events.
 
 ```java
 import java.util.UUID;
@@ -238,7 +238,7 @@ public final class SecretSafeErrors {
             401,
             new PublicBody(
                 "AUTHENTICATION_FAILED",
-                "Không thể xác thực bằng thông tin đã cung cấp.",
+                "Unable to authenticate with the provided credentials.",
                 requestId.toString()
             )
         );
@@ -249,7 +249,7 @@ public final class SecretSafeErrors {
             500,
             new PublicBody(
                 "INTERNAL_ERROR",
-                "Không thể xử lý yêu cầu lúc này.",
+                "Unable to process the request right now.",
                 requestId.toString()
             )
         );
@@ -257,123 +257,123 @@ public final class SecretSafeErrors {
 }
 ```
 
-Những quyết định có ý nghĩa bảo mật:
+Security-significant decisions:
 
-- Hai factory response không nhận password, token, exception hoặc object request.
-- Message công khai là nội dung cố định, không nối với input hoặc upstream message.
-- `SafeEvent` chỉ có UUID và enum, không có trường tự do chứa payload chẩn đoán.
-- Request ID được tạo và truyền từ tầng tin cậy; nó không được lấy từ secret.
-- Sự kiện vận hành được gửi tới sink phù hợp, không được gộp vào DTO trả client.
+- Neither response factory accepts passwords, tokens, exceptions, or request objects.
+- Public messages are fixed literals, never concatenated with inputs or upstream messages.
+- `SafeEvent` holds only UUIDs and enums, with no free-form fields carrying diagnostic payloads.
+- Request ID is generated and passed from a trusted layer; it is never derived from a secret.
+- Operational events go to appropriate sinks and are never merged into client-facing DTOs.
 
-Đây là một giới hạn về luồng dữ liệu ở cấp thiết kế, chưa phải chứng minh toàn bộ ứng dụng an toàn. Các constructor kiểu dữ liệu vẫn cần được dùng đúng, request ID cần hợp lệ và tầng HTTP phải thực hiện đầy đủ hợp đồng giao thức của luồng xác thực. Giá trị `status` trong object phải được adapter đặt thành HTTP status thực.
+This represents a design-level data-flow constraint, not proof that the entire application is secure. Constructors must still be used properly, request IDs must be valid, and the HTTP layer must fully uphold the authentication protocol contract. The `status` value inside the object must be applied by the adapter as the actual HTTP status.
 
-Mẫu chưa xử lý parser, middleware, gateway, agent tự thu lỗi hoặc trường hợp logger ngừng hoạt động. Nó cũng không bảo vệ một secret đã được thư viện ghi ra console trước khi mapper được gọi.
+The pattern does not yet address parsers, middleware, gateways, auto-capturing error agents, or logger outages. Nor does it protect a secret already printed to console by a library before the mapper is invoked.
 
-Khi tích hợp logging, không vô tình viết thêm raw exception bên cạnh sự kiện an toàn:
+When integrating logging, do not accidentally pass the raw exception alongside a safe event:
 
 ```java
-// Việc event đã an toàn không làm cho exception tự trở nên an toàn.
-// Không coi cách gọi này là đã đáp ứng yêu cầu chống lộ secret.
+// Having a safe event does not make the exception itself safe.
+// Do not treat this call as satisfying anti-secret-disclosure requirements.
 logger.error("dependency_call_failed", exception);
 ```
 
-Cần xác minh exception renderer và mọi exporter thực sự hoạt động. Nếu không chứng minh được nội dung exception đã phù hợp policy, sự kiện chuẩn không nên đính kèm nó.
+Verify active exception renderers and all exporters. Unless exception contents are proven policy-compliant, standard events should not attach them.
 
-## 8. Redaction: đặt đúng chỗ và hiểu giới hạn
+## 8. Redaction: proper placement and understanding limits
 
-### 8.1. Redaction trước ranh giới phát hành
+### 8.1. Redact before release boundaries
 
-Redaction là loại bỏ hoặc thay thế phần dữ liệu không được phép phát hành, chẳng hạn bằng hằng `[REDACTED]`. Nó hữu ích như một lớp kiểm soát bổ sung cho các dữ liệu có schema và ngữ nghĩa đã biết.
+Redaction is the removal or replacement of disallowed data, such as with the constant `[REDACTED]`. It serves as an additional control layer for data with known schemas and semantics.
 
-Thứ tự xử lý cần được thiết kế rõ:
+Processing order must be explicitly designed:
 
 ```text
-Dữ liệu có schema
-  -> chọn trường được phép
-  -> loại hoặc che trường nhạy cảm được nhận diện
-  -> tạo message / serialize theo ngữ cảnh đầu ra
-  -> giới hạn kích thước và phát hành
+Schema-bound data
+  -> select permitted fields
+  -> remove or mask identified sensitive fields
+  -> build message / serialize for output context
+  -> enforce size limits and emit
 ```
 
-Nếu dữ liệu đã được ghi vào file tạm, gửi qua exporter hoặc đưa vào queue trước bước che, redaction phía sau không bảo vệ bản sao đó.
+If data has already been written to temporary files, sent via an exporter, or enqueued before masking, downstream redaction does not protect that copy.
 
-Log formatter của ứng dụng không tự kiểm soát được agent thu exception trước formatter. Tương tự, frontend che lỗi trên màn hình không xóa response đã xuất hiện trong network inspector hoặc đã được gửi tới telemetry.
+Application log formatters do not automatically control agents that capture exceptions prior to the formatter. Similarly, a frontend masking an error on screen does not erase the response already visible in network inspectors or sent to telemetry.
 
-### 8.2. Những quy tắc cụ thể cần xác nhận
+### 8.2. Specific rules to confirm
 
-| Trường hợp | Yêu cầu cần làm rõ |
+| Case | Requirement to clarify |
 |---|---|
-| Header xác thực và cookie | Không ghi giá trị; nhận diện theo ngữ nghĩa giao thức, kể cả biến thể tên hợp lệ |
-| JSON lồng nhau hoặc mảng | Áp dụng policy theo schema cho mọi độ sâu trong phạm vi, không chỉ field cấp ngoài |
-| URL và connection string | Không phát hành bản gốc; ưu tiên route hoặc dependency ID thay thế |
-| Exception có cause và suppressed | Không chỉ xử lý message cấp ngoài rồi render nguyên phần còn lại |
-| Object bất kỳ | Không gọi `toString()` trước rồi hy vọng bộ lọc sẽ hiểu mọi định dạng |
-| Dữ liệu quá lớn hoặc cấu trúc chưa hỗ trợ | Bỏ phần không an toàn, tạo sự kiện tối giản và tín hiệu nội bộ không mang payload |
-| Lỗi trong bộ lọc | Không fallback sang dữ liệu gốc khi không thể hoàn tất redaction |
+| Authorization headers and cookies | Never log values; identify by protocol semantics, including valid name variants |
+| Nested JSON or arrays | Apply schema policy at every depth in scope, not only top-level fields |
+| URLs and connection strings | Do not emit originals; prefer route or dependency IDs instead |
+| Exceptions with causes and suppressed exceptions | Do not scrub only the outer message and render the rest verbatim |
+| Arbitrary objects | Do not call `toString()` first hoping filters understand every format |
+| Oversized data or unsupported structures | Drop unsafe parts; emit minimal event and payload-free internal signal |
+| Filter failures | Never fall back to raw data when redaction cannot complete |
 
-Che bằng số lượng dấu sao bằng độ dài secret có thể làm lộ độ dài. Một placeholder cố định giúp tránh tiết lộ đó, nhưng không thay thế việc kiểm tra các field và bản sao khác.
+Masking with a number of asterisks equal to the secret's length can reveal length. A fixed placeholder avoids that leak, though it does not replace checking other fields and copies.
 
-### 8.3. Vì sao regex hoặc tìm giá trị chính xác chưa đủ?
+### 8.3. Why regex or exact-value matching is insufficient
 
-Một regex có thể bỏ sót secret không có tiền tố quen thuộc, giá trị đã encode, chuỗi bị chia nhỏ hoặc tên field do thư viện tự tạo. Bộ lọc theo giá trị chính xác cũng có thể không biết secret mới do dependency phát hành.
+Regexes can miss secrets without familiar prefixes, encoded values, split strings, or library-generated field names. Exact-value filters may also fail to recognize new secrets issued by dependencies.
 
-Không nên phân phối toàn bộ secret thật tới mọi hệ thống logging chỉ để dùng làm danh sách tìm và che. Cách đó tự tạo thêm nhiều nơi nắm giữ secret.
+Do not distribute real secrets across every logging system just to populate find-and-mask lists. That practice creates even more places holding secrets.
 
-Ưu tiên ngăn đưa secret vào dữ liệu lỗi từ nguồn, dùng schema hạn chế trường và vô hiệu hóa việc thu payload không cần thiết. Scanner và regex hỗ trợ phát hiện hoặc giảm một số dạng đã biết; chúng không phải chứng minh hoàn chỉnh cho mọi chuỗi có thể xuất hiện.
+Prioritize keeping secrets out of error data at the source, using field-restricted schemas, and disabling unnecessary payload capture. Scanners and regexes assist in detecting or reducing known patterns; they are not complete proof against all possible strings.
 
-## 9. Bộ yêu cầu bảo mật có thể nghiệm thu
+## 9. Verifiable security requirements suite
 
-Các mã dưới đây là mẫu cho dự án, chưa phải kết quả kiểm chứng của một hệ thống đang vận hành.
+The IDs below are project templates, not verification results of a live system.
 
-| ID | Yêu cầu | Bằng chứng |
+| ID | Requirement | Evidence |
 |---|---|---|
-| SECERR-01 | Danh mục secret và nguồn sử dụng được xác định cho các luồng nằm trong phạm vi | Sơ đồ dữ liệu và phân loại field |
-| SECERR-02 | Message và DTO lỗi công khai chỉ lấy dữ liệu từ schema cùng danh sách nội dung được phép | Schema, mapper và ca lỗi chưa biết |
-| SECERR-03 | Standard log và telemetry lỗi không nhận credential, secret hoặc object request thô ngoài policy đã xác định | Cấu hình thu thập và quan sát dữ liệu thực xuất |
-| SECERR-04 | Không dùng secret, session token hoặc URL cấp quyền làm correlation ID hoặc metric label | Schema sự kiện và danh mục metric |
-| SECERR-05 | Việc xử lý exception xem xét cả message, cause, suppressed exception và trường do framework thêm | Fixture nhiều tầng và kết quả thu thập |
-| SECERR-06 | Upstream body và cấu hình kết nối không được chuyển thẳng tới client khi lỗi | Thử lỗi dependency và lỗi khởi tạo |
-| SECERR-07 | Cơ chế redaction hoàn tất trước khi dữ liệu đi tới sink không có quyền nhận dữ liệu gốc | Sơ đồ thứ tự xử lý và quan sát từng sink |
-| SECERR-08 | Khi redaction hoặc logging lỗi, hệ thống không phát hành lại payload gốc làm fallback | Fault injection và response cùng sự kiện tối giản |
-| SECERR-09 | Parser, middleware, edge và client telemetry đều có chủ sở hữu kiểm soát lỗi trong phạm vi | Ma trận tầng và kết quả kiểm thử |
-| SECERR-10 | Bản triển khai không tự bật request dump, debug payload hoặc capture secret ngoài cấu hình được xác nhận | Cấu hình hiệu lực và thử trên candidate build |
-| SECERR-11 | Bằng chứng nghiệm thu dùng secret tổng hợp không có quyền truy cập thật | Hồ sơ fixture và kết quả kiểm tra |
-| SECERR-12 | Quy trình xử lý phát hiện lộ xác định được credential liên quan, nơi nhận và hành động thu hồi hoặc thay thế | Diễn tập và danh sách chủ sở hữu |
+| SECERR-01 | Secret inventory and usage sources are identified for in-scope flows | Data diagrams and field classifications |
+| SECERR-02 | Public error messages and DTOs draw only from approved schemas and wording lists | Schemas, mappers, and unknown-error cases |
+| SECERR-03 | Standard logs and error telemetry receive no credentials, secrets, or raw request objects outside defined policy | Collector configs and observed emitted data |
+| SECERR-04 | Secrets, session tokens, or capability URLs are never used as correlation IDs or metric labels | Event schemas and metric catalogs |
+| SECERR-05 | Exception handling inspects messages, causes, suppressed exceptions, and framework-added fields | Multi-layer fixtures and collector outputs |
+| SECERR-06 | Upstream bodies and connection configs are not forwarded verbatim to clients on error | Dependency and startup failure tests |
+| SECERR-07 | Redaction completes before data reaches sinks unauthorized for raw data | Processing-order diagrams and per-sink observations |
+| SECERR-08 | When redaction or logging fails, the system does not fall back to emitting raw payloads | Fault injection and minimal responses/events |
+| SECERR-09 | Parsers, middleware, edge layers, and client telemetry each have designated error-control owners in scope | Layer matrix and test results |
+| SECERR-10 | Deployments do not enable request dumps, debug payloads, or secret capture outside confirmed configs | Effective config and tests on candidate build |
+| SECERR-11 | Acceptance evidence uses synthetic secrets with no real access privileges | Fixture records and inspection results |
+| SECERR-12 | Exposure-response procedures identify affected credentials, recipients, and revocation or rotation actions | Drills and owner roster |
 
-### 9.1. Một đặc tả chi tiết cho đường lỗi dependency
+### 9.1. A detailed specification for a dependency error path
 
 ```text
-Phạm vi:
-  API tạo đơn và lời gọi tới nhà cung cấp thanh toán của candidate build.
+Scope:
+  Order creation API and calls to the payment provider on the candidate build.
 
-Dữ liệu không được phát hành qua chẩn đoán:
-  API key của server, header xác thực, cookie, token ký URL,
-  connection string và raw body đã phân loại chứa secret.
+Data prohibited from diagnostic release:
+  Server API keys, authorization headers, cookies, signed URL tokens,
+  connection strings, and raw bodies classified as containing secrets.
 
-Đầu ra cần kiểm tra:
-  Response API, standard log, trace exporter, kho báo lỗi và telemetry client.
+Outputs to inspect:
+  API responses, standard logs, trace exporters, error stores, and client telemetry.
 
-Hành vi:
-  Dùng mã lỗi và thông báo công khai cố định.
-  Ghi sự kiện tối thiểu theo schema, không đính kèm request hoặc Throwable thô.
-  Không fallback về payload gốc nếu redaction hoặc logging thất bại.
+Behavior:
+  Use fixed public error codes and messages.
+  Record minimal schema-compliant events without attaching raw requests or Throwables.
+  Do not fall back to raw payloads if redaction or logging fails.
 
-Điều kiện đạt:
-  Các ca lỗi bắt buộc thực sự được kích hoạt.
-  Không có canary secret ở các sink bị cấm trong cửa sổ quan sát đã chốt.
-  Response giữ đúng schema và ngữ nghĩa nghiệp vụ của từng ca.
+Pass criteria:
+  Mandatory error cases are genuinely triggered.
+  Zero canary secrets appear in prohibited sinks within the locked observation window.
+  Responses preserve schema and business semantics for each case.
 
-Giới hạn:
-  Ghi rõ sink chưa quan sát được, nền tảng chưa thử và bằng chứng còn thiếu.
+Limitations:
+  Explicitly list unobservable sinks, untested platforms, and missing evidence.
 ```
 
-Không dùng câu “đã bật mask” làm điều kiện đóng. Cần chứng minh giá trị thực nhận ở đúng ranh giới và cấu hình áp dụng cho bản đang nghiệm thu.
+Do not use "masking enabled" as a closing criterion. Prove the actual values received at exact boundaries under the configuration applied to the build under acceptance.
 
-## 10. Thiết kế kiểm thử bằng secret tổng hợp
+## 10. Test design using synthetic secrets
 
-### 10.1. Canary có nguồn và vị trí xác định
+### 10.1. Canaries with defined sources and placements
 
-Một canary trong bài kiểm thử là giá trị đánh dấu không có quyền truy cập thật, được đặt vào những vị trí có khả năng mang secret.
+A canary in testing is a marker value with no real access rights, placed in positions capable of carrying secrets.
 
 ```text
 SYNTHETIC_ONLY_AUTH_A_6D3F
@@ -381,155 +381,155 @@ SYNTHETIC_ONLY_SERVER_KEY_B_8A42
 SYNTHETIC_ONLY_RESET_C_5E19
 ```
 
-Tách canary theo nguồn để biết đường nào bị lộ: secret do client gửi, credential do server dùng và secret xuất hiện từ upstream. Có thể thêm marker riêng cho message, cause và suppressed exception.
+Separate canaries by source to pinpoint which path leaked: client-sent secrets, server-used credentials, and upstream-returned secrets. Distinct markers can be added for messages, causes, and suppressed exceptions.
 
-Không tạo credential hoạt động trên production để làm canary kiểm tra bài học. Fixture chỉ cần đủ khác biệt để tìm thấy trong môi trường kiểm soát.
+Do not create live production credentials to act as test canaries. Fixtures need only be distinctive enough to detect in a controlled environment.
 
-Nếu scanner yêu cầu định dạng cụ thể, tạo giá trị tổng hợp theo fixture của scanner và xác nhận không gắn với quyền truy cập thật. Tránh để dữ liệu kiểm thử bị hiểu là credential đang sử dụng.
+If a scanner requires specific formats, generate synthetic values per the scanner's fixtures and confirm they carry no real access rights. Avoid having test data mistaken for active credentials.
 
-### 10.2. Ma trận kiểm thử minh họa
+### 10.2. Illustrative test matrix
 
-| Ca | Cách tạo tình huống | Điều kiện kiểm tra |
+| Case | Scenario setup | Verification condition |
 |---|---|---|
-| TC-01 | Đăng nhập thất bại với password canary | Response và log không có giá trị password hoặc rejected value thô |
-| TC-02 | Header xác thực hoặc cookie có canary, request lỗi | Các tầng thu request không phát hành canary vào sink bị cấm |
-| TC-03 | API key tổng hợp của server được dependency giả lập phản chiếu trong lỗi | Client, log chuẩn và exporter không nhận giá trị đó |
-| TC-04 | Canary nằm trong cause và suppressed exception | Không bị render gián tiếp cùng outer exception |
-| TC-05 | URL có token hoặc connection string tổng hợp gặp lỗi | Access log, trace và thông báo không giữ nguyên chuỗi cấp quyền |
-| TC-06 | Field nhạy cảm nằm trong object lồng nhau hoặc mảng | Không bỏ sót vì chỉ lọc cấp ngoài |
-| TC-07 | Dữ liệu có biểu diễn URL-encoded, JSON-escaped hoặc Base64 trong fixture | Không dựa vào một lần tìm chuỗi nguyên bản để kết luận |
-| TC-08 | Error message rất dài, secret nằm trước và sau vị trí cắt | Không lộ phần secret hoặc fallback về bản gốc |
-| TC-09 | Bộ lọc redaction ném lỗi hoặc không hỗ trợ cấu trúc | Bỏ dữ liệu không an toàn, giữ đường lỗi tối giản |
-| TC-10 | Logging hoặc exporter gặp lỗi, retry hoặc đệm dữ liệu | Không có sink phụ hoặc spool chứa payload ngoài policy |
-| TC-11 | Lỗi parser, middleware hoặc cấu hình khởi tạo | Không cần tới controller vẫn giữ chính sách chống lộ |
-| TC-12 | Frontend nhận body lỗi có canary từ server thử | Không tự chuyển tiếp body thô vào telemetry hoặc ticket |
-| TC-13 | Export bản ghi và đọc index liên quan trong phạm vi thử | Không tồn tại bản sao mà pipeline chính đã bỏ qua |
-| TC-14 | Thay credential canary A bằng B trong cùng kịch bản | Nội dung công khai không đổi theo giá trị secret, trừ trường độc lập đã cho phép |
+| TC-01 | Login failure with canary password | Responses and logs contain no raw password or rejected value |
+| TC-02 | Auth header or cookie carries canary, request fails | Request-receiving layers emit no canary to prohibited sinks |
+| TC-03 | Server's synthetic API key reflected in mocked dependency error | Client, standard logs, and exporters do not receive that value |
+| TC-04 | Canary placed in cause and suppressed exception | Not rendered indirectly alongside outer exception |
+| TC-05 | Tokenized URL or synthetic connection string fails | Access logs, traces, and messages do not retain raw capability strings |
+| TC-06 | Sensitive fields inside nested objects or arrays | Not missed due to top-level-only filtering |
+| TC-07 | Data represented in URL-encoded, JSON-escaped, or Base64 form in fixtures | Do not rely solely on plain-text string search to conclude safety |
+| TC-08 | Very long error message with secrets before and after truncation boundary | Neither secret fragment leaks nor raw fallback triggers |
+| TC-09 | Redaction filter throws error or encounters unsupported structure | Unsafe data dropped; minimal error path maintained |
+| TC-10 | Logger or exporter fails, retries, or spools data | No side sink or spool retains out-of-policy payloads |
+| TC-11 | Parser, middleware, or startup config failure | Disclosure controls hold without reaching the controller |
+| TC-12 | Frontend receives error body containing canary from test server | Does not forward raw body to telemetry or tickets |
+| TC-13 | Export records and search related indices within test scope | No shadow copies bypassed by the main pipeline |
+| TC-14 | Swap canary credential A for B in the same scenario | Public content does not vary with secret value, barring explicitly allowed independent fields |
 
-Ca TC-14 giúp phát hiện việc nội dung lỗi phụ thuộc vào secret, nhưng không tự chứng minh không có mọi side channel. Khác biệt về thời gian, độ dài, status và hành vi xác thực có thể cần phân tích riêng theo mô hình đe dọa.
+Case TC-14 helps detect error content depending on secrets, though it does not by itself rule out all side channels. Timing, length, status, and authentication behavior differences may need separate threat-model analysis.
 
-### 10.3. Oracle cần biết mình đã quan sát gì
+### 10.3. Oracles must know what they observed
 
-Kiểm tra tối thiểu gồm:
+Minimum checks include:
 
-1. Xác nhận đúng nhánh lỗi được kích hoạt và đúng fixture được sử dụng.
-2. Thu toàn bộ response gồm body, header và metadata phù hợp giao thức.
-3. Đợi hoặc xác nhận hoàn tất việc export trong cửa sổ quan sát đã chốt; không coi chưa thấy dữ liệu ngay là dữ liệu không được gửi.
-4. Kiểm tra từng sink thuộc danh mục, kể cả formatter exception và cơ chế capture tự động.
-5. Tìm dạng gốc và những dạng biến đổi thuộc fixture; kiểm tra cấu trúc để phát hiện vị trí không được phép.
-6. Xác minh nội dung được phép vẫn tồn tại: code, schema, status và request ID đúng hợp đồng.
-7. Ghi rõ độ trễ, sampling, quyền truy cập và khu vực chưa quan sát được.
+1. Confirm the target error branch executed and the intended fixture was used.
+2. Capture full responses including body, headers, and protocol metadata.
+3. Wait for or confirm export completion within the locked observation window; not seeing data immediately does not mean it was not sent.
+4. Inspect every sink in the catalog, including exception formatters and auto-capture mechanisms.
+5. Search for both raw and transformed fixture variants; inspect structures to catch unauthorized placements.
+6. Verify permitted content remains intact: code, schema, status, and request ID match the contract.
+7. Document latency, sampling, access permissions, and unobservable areas.
 
-Sampling có thể khiến một sự kiện không xuất hiện ở lần chạy đơn lẻ. Trong môi trường thử cần cấu hình hoặc cơ chế xác nhận phù hợp để biết dữ liệu có thực sự đi qua điểm kiểm tra. Không gộp nhánh chưa được quan sát vào kết quả PASS.
+Sampling can cause an event to miss a single run. In test environments, configure or verify deterministically so data demonstrably traverses inspection points. Never count unobserved branches as PASS.
 
-Tìm canary không thay thế kiểm tra nguồn tạo message và cấu hình agent. Cả hai loại bằng chứng bổ sung cho nhau: một loại cho thấy hành vi đã quan sát, loại kia giúp nhận diện đường đi chưa được kích hoạt.
+Canary searches do not replace inspecting message sources and agent configs. Both evidence types complement each other: one shows observed behavior, the other identifies unexecuted paths.
 
-## 11. Log, telemetry và artifact cần được bảo vệ xuyên vòng đời
+## 11. Logs, telemetry, and artifacts must be protected across their lifecycle
 
-### 11.1. Nội bộ không có nghĩa là được lưu secret
+### 11.1. Internal does not mean permitted to store secrets
 
-Kho log, trace và ticket thường có mục đích tìm lỗi, nhiều người truy cập và khả năng export. Quyền dùng một credential trong runtime không tự chuyển thành quyền đọc credential trong kho chẩn đoán.
+Log stores, traces, and tickets exist for debugging, have broad user access, and support exports. Runtime permission to use a credential does not translate into permission to read that credential in a diagnostic store.
 
-Phải giới hạn quyền đọc, thời hạn giữ và bên nhận cho những dữ liệu chẩn đoán được phép lưu. Những biện pháp này hỗ trợ bảo vệ dữ liệu; chúng không thay thế mục tiêu không ghi secret không cần thiết.
+Restrict read permissions, retention periods, and recipients for permitted diagnostic data. These measures support data protection; they do not replace the goal of avoiding unnecessary secret logging.
 
-Một response có `Cache-Control: no-store` không ngăn ứng dụng tự đưa body vào log hoặc chụp màn hình. Tương tự, mã hóa kho log không loại bỏ nguy cơ người đã được quyền tìm kiếm lấy được secret.
+A response with `Cache-Control: no-store` does not stop applications from logging bodies or users from taking screenshots. Likewise, encrypting log storage does not eliminate the risk of authorized search users extracting secrets.
 
-### 11.2. Bản sao, retry và phục hồi
+### 11.2. Copies, retries, and recovery
 
-Pipeline quan sát có thể tạo file đệm, bản ghi retry, index tìm kiếm và backup. Nếu bộ lọc nằm sau một bước lưu đệm, secret có thể tồn tại trong bản đệm dù bản ghi hiển thị cuối cùng đã được che.
+Observability pipelines can create spool files, retry records, search indices, and backups. If filtering happens after a buffering step, secrets may persist in buffers even though the final displayed record is masked.
 
-Đối với dữ liệu lỗi đã được xử lý xóa hoặc hạn chế sau sự cố, quy trình restore cần xem xét khả năng đưa bản cũ trở lại nơi có thể tìm kiếm. Ghi rõ hành vi phục hồi, các giới hạn không thể xóa chọn lọc và biện pháp kiểm soát truy cập tương ứng.
+For error data deleted or restricted after an incident, restore procedures must consider whether old copies could return to searchable stores. Document recovery behaviors, inability to selectively purge, and corresponding access controls.
 
-Không tuyên bố “đã sạch mọi nơi” chỉ vì sửa một record trên giao diện log. Phạm vi xử lý phải bám theo danh mục bên nhận và bản sao thực tế.
+Do not claim "clean everywhere" merely by editing one record in a log UI. Remediation scope must follow the actual recipient and copy inventory.
 
-### 11.3. Artifact chẩn đoán chuyên sâu
+### 11.3. Deep diagnostic artifacts
 
-Memory dump, heap dump hoặc snapshot tiến trình có thể chứa secret nằm trong bộ nhớ ngay cả khi DTO và log đều đúng. Đây là bề mặt cần chính sách riêng về việc tạo, truy cập, vận chuyển, thời hạn lưu và sử dụng.
+Memory dumps, heap dumps, or process snapshots can contain in-memory secrets even when DTOs and logs are clean. This surface requires dedicated policy for generation, access, transport, retention, and use.
 
-Không tự động đính kèm các artifact này vào mọi ticket lỗi. Nếu dự án có nhu cầu điều tra bằng chúng, phải đặc tả rõ phạm vi và giới hạn; không coi việc đã che log là bằng chứng artifact cũng an toàn.
+Do not attach these artifacts automatically to every bug ticket. If the project requires them for investigations, explicitly specify scope and limits; do not treat masked logs as proof that artifacts are safe.
 
-## 12. Nếu phát hiện secret đã lộ qua lỗi
+## 12. If a secret leak through errors is discovered
 
-Phát hiện lộ secret cần hai hướng xử lý song song: giảm khả năng secret tiếp tục được sử dụng và ngăn đường phát hành tạo thêm bản sao.
+Discovering a secret leak requires two parallel tracks: reducing the secret's continued usability and stopping the leak path from producing more copies.
 
-Một trình tự ứng phó có thể gồm:
+An incident response sequence may include:
 
-1. **Chặn nguồn phát hành:** tắt capture không cần thiết, sửa mapper hoặc formatter, giới hạn luồng export liên quan.
-2. **Xác định phạm vi:** loại credential, môi trường, thời gian, bên nhận và những bản sao có thể tồn tại.
-3. **Thu hồi hoặc thay thế:** áp dụng khả năng revoke, rotate hoặc kết thúc phiên phù hợp loại credential; xác minh credential cũ thực sự không còn được chấp nhận trong phạm vi cần thiết.
-4. **Kiểm tra phụ thuộc:** credential mới đã tới đúng consumer, không bị lỗi khi chuyển đổi và không tiếp tục lọt vào cùng đường lỗi.
-5. **Hạn chế bản sao:** xóa hoặc cô lập dữ liệu ở nơi có thể xử lý, giảm quyền tìm kiếm và export, ghi rõ giới hạn của backup hoặc lưu trữ bất biến.
-6. **Điều tra việc sử dụng:** xem xét bằng chứng truy cập và hành vi liên quan theo quy trình của tổ chức, không mặc định lộ đồng nghĩa đã bị khai thác hoặc chưa có dấu hiệu đồng nghĩa an toàn.
-7. **Bổ sung kiểm thử hồi quy:** tái hiện bằng canary tổng hợp và xác minh những sink đã bỏ sót.
+1. **Block the emission source:** disable unnecessary capture, fix mappers or formatters, restrict affected export streams.
+2. **Determine scope:** credential type, environment, timeframe, recipients, and potential copies.
+3. **Revoke or replace:** apply revocation, rotation, or session termination suited to the credential type; verify old credentials are no longer accepted within required scope.
+4. **Check dependents:** ensure new credentials reach intended consumers without rotation errors or re-entering the same error path.
+5. **Contain copies:** delete or isolate data where actionable, tighten search and export permissions, and document limits of backups or immutable archives.
+6. **Investigate usage:** review access evidence and related activity per organizational process; neither assume exposure equals exploitation nor absence of indicators equals safety.
+7. **Add regression tests:** reproduce with synthetic canaries and verify previously missed sinks.
 
-Việc đổi secret không xóa các bản sao lịch sử. Việc xóa log cũng không làm mất quyền của một credential còn hiệu lực. Hai hành động giải quyết những phần khác nhau của sự cố.
+Rotating a secret does not erase historical copies. Deleting logs does not invalidate a still-active credential. Both actions address different parts of the incident.
 
-Không sao chép secret vào tiêu đề ticket, ảnh chụp, chat hỗ trợ hoặc báo cáo để mô tả chính sự cố lộ secret. Dùng định danh không bí mật và bằng chứng đã giảm dữ liệu; giữ dữ liệu điều tra cần thiết trong phạm vi quyền phù hợp.
+Never copy secrets into ticket titles, screenshots, support chats, or incident reports to describe the leak itself. Use non-secret identifiers and minimized evidence; keep necessary investigative data within appropriate permission boundaries.
 
-## 13. Truy vết từ yêu cầu tới quyết định nghiệm thu
+## 13. Traceability from requirements to acceptance decisions
 
-Một chuỗi minh họa cho R-03:
+An illustrative chain for R-03:
 
 ```text
-Rủi ro:
-  Agent tự thu raw exception trước bước lọc của ứng dụng.
+Risk:
+  Agent auto-captures raw exceptions before application filtering.
     -> SECERR-03, SECERR-05, SECERR-07, SECERR-10
-    -> Thiết kế: bỏ capture payload và chọn schema sự kiện an toàn
-    -> Ca thử: TC-03, TC-04, TC-07, TC-10
-    -> Bằng chứng: cấu hình hiệu lực và dữ liệu thực nhận ở exporter
-    -> Kết luận: phần đạt, phần chưa quan sát được và hành động còn thiếu
+    -> Design: disable payload capture and adopt safe event schema
+    -> Test cases: TC-03, TC-04, TC-07, TC-10
+    -> Evidence: effective configuration and actual data received at exporter
+    -> Conclusion: passed items, unobserved areas, and remaining actions
 ```
 
-Hồ sơ nghiệm thu nên có:
+Acceptance records should capture:
 
-| Thành phần | Nội dung cần ghi |
+| Component | What to record |
 |---|---|
-| Phạm vi | Route, dependency, môi trường và các sink được kiểm tra |
-| Phiên bản | Build ứng dụng, cấu hình thu thập và revision policy |
-| Fixture | Loại canary, vị trí đưa vào và nhánh lỗi cần kích hoạt |
-| Kết quả | Schema, status, việc xuất dữ liệu và kết quả từng ca |
-| Giới hạn | Sampling, độ trễ, sink không có quyền quan sát hoặc nhánh chưa thử |
-| Chủ sở hữu | Người sửa nguồn dữ liệu, agent, exporter, client và quy trình hỗ trợ |
-| Rủi ro còn lại | Vấn đề chưa xử lý và quyết định theo thẩm quyền áp dụng |
+| Scope | Inspected routes, dependencies, environments, and sinks |
+| Versions | Application build, collection configs, and policy revision |
+| Fixtures | Canary types, injection points, and target error branches |
+| Results | Schema, status, data exports, and per-case outcomes |
+| Limitations | Sampling, latency, sinks lacking inspection access, or untested branches |
+| Owners | Parties responsible for data sources, agents, exporters, clients, and support workflows |
+| Residual risk | Unresolved issues and decisions under applicable authority |
 
-Một tiêu chí đóng có thể là:
+A closing criterion may be:
 
-> Trên build và cấu hình đã ghi trong hồ sơ, mọi ca bắt buộc của các luồng cùng sink trong phạm vi đã thực sự chạy; không canary nào xuất hiện tại kênh bị cấm trong cửa sổ quan sát đã chốt; response và sự kiện cho phép vẫn đúng hợp đồng; phần chưa kiểm chứng được ghi riêng và chưa được tính là đạt.
+> On the build and configuration recorded in the dossier, every mandatory case for in-scope flows and sinks genuinely executed; no canaries appeared in prohibited channels within the locked observation window; permitted responses and events remained contract-compliant; unverified items are listed separately and not counted as passed.
 
-Đây là kết luận trong phạm vi bằng chứng. Nó không phải bảo đảm rằng mọi thư viện, mọi cấu hình tương lai hoặc mọi secret có thể xuất hiện đều đã được kiểm chứng.
+This is a conclusion within the scope of evidence. It is not a guarantee that every library, future configuration, or possible secret has been verified.
 
-Khi thay HTTP client, agent báo lỗi, log formatter, schema request, nhà cung cấp hoặc đường export, cần xem xét lại giả định và bộ thử liên quan. Một cấu hình capture mới có thể mở lại đường lộ dù mapper công khai không thay đổi.
+When changing HTTP clients, error agents, log formatters, request schemas, providers, or export paths, re-examine assumptions and related tests. A new capture configuration can reopen leak paths even when the public mapper is unchanged.
 
-## 14. Những sai lầm cần tránh
+## 14. Mistakes to avoid
 
-| Sai lầm | Vì sao không đủ | Cách cải thiện |
+| Mistake | Why insufficient | Improvement |
 |---|---|---|
-| Ẩn stack trace nhưng trả message nguyên bản | Secret vẫn có thể nằm ngay trong message | Dùng mã và thông báo công khai từ allowlist |
-| Chỉ che field tên `password` | Secret có thể nằm trong URL, header hoặc field tên khác | Phân loại theo nguồn và schema |
-| Che sau khi đã serialize hoặc gửi exporter | Bản gốc có thể đã được lưu hoặc chuyển đi | Đặt kiểm soát trước từng ranh giới phát hành |
-| Ghi raw exception cạnh structured event an toàn | Exception renderer vẫn xuất message và cause | Kiểm soát từng tham số cùng cơ chế tự thu |
-| Dùng secret làm mã đối chiếu | Chuyển dữ liệu cấp quyền sang kho chẩn đoán | Dùng request ID độc lập, không cấp quyền |
-| Dùng regex như bằng chứng duy nhất | Bỏ sót định dạng, encoding hoặc secret mới | Ngăn từ nguồn, schema hạn chế và kiểm thử nhiều tầng |
-| Fallback về dữ liệu gốc khi che lỗi | Chính lúc bảo vệ thất bại lại phát hành secret | Bỏ phần không an toàn và giữ sự kiện tối giản |
-| Chỉ quét kho log chính | Exporter, client, queue và backup có thể giữ bản khác | Duy trì danh mục sink và chủ sở hữu |
-| Rotate rồi coi như hoàn tất | Bản sao lịch sử và đường lỗi có thể vẫn tồn tại | Kết hợp thu hồi, chặn nguồn và xử lý bản sao |
-| Dùng secret thật để chứng minh lỗi | Tạo thêm chính sự cố cần tránh | Dùng canary tổng hợp không có quyền thật |
+| Hiding stack traces while returning raw messages | Secrets may sit directly in the message | Use allowlisted public codes and messages |
+| Masking only fields named `password` | Secrets can appear in URLs, headers, or other field names | Classify by source and schema |
+| Masking after serialization or export | Raw copies may already be stored or transmitted | Place controls before each release boundary |
+| Logging raw exceptions alongside safe structured events | Exception renderers still output messages and causes | Control every parameter and auto-capture mechanism |
+| Using secrets as correlation IDs | Moves capability data into diagnostic stores | Use independent, non-capability request IDs |
+| Relying on regex as sole proof | Misses encodings, formats, or new secrets | Prevent at source, restrict schemas, and test across layers |
+| Falling back to raw data when masking fails | Leaks secrets precisely when protection breaks | Drop unsafe data and keep minimal events |
+| Scanning only the primary log store | Exporters, clients, queues, and backups may hold copies | Maintain a sink inventory and ownership list |
+| Rotating and considering the incident closed | Historical copies and error paths may persist | Combine revocation, source blocking, and copy containment |
+| Using real secrets to prove leaks | Recreates the very incident to be prevented | Use synthetic canaries with no real privileges |
 
-## 15. Thực hành đặc tả cho luồng đặt lại mật khẩu
+## 15. Specification practice for a password-reset flow
 
-Một hệ thống tạo URL đặt lại mật khẩu có token dùng một lần. Khi dịch vụ email thất bại, exception chứa toàn bộ URL. Backend trả message cho frontend, ghi exception vào log và gửi lỗi tới dịch vụ theo dõi. Đội hỗ trợ có thể export bản ghi lỗi ra file. Hệ thống thu log có index tìm kiếm và backup riêng.
+A system generates password-reset URLs with one-time tokens. When the email service fails, the exception contains the full URL. The backend returns the message to the frontend, writes the exception to logs, and sends the error to a tracking service. Support teams can export error records to files. The log aggregation system maintains search indices and separate backups.
 
-Hãy xây dựng một đặc tả gồm:
+Build a specification containing:
 
-1. Phân loại token và URL theo khả năng cấp quyền, chỉ rõ dữ liệu nào không phải secret nhưng vẫn cần hạn chế.
-2. Vẽ đường dữ liệu từ lúc tạo token đến exception, response, log, exporter và file hỗ trợ.
-3. Viết ít nhất ba kịch bản rủi ro có người nhận và hậu quả cụ thể.
-4. Thiết kế schema lỗi công khai cùng sự kiện vận hành tối thiểu không mang URL hoặc token.
-5. Chỉ rõ vị trí loại dữ liệu trước khi tạo exception và trước các ranh giới phát hành còn lại.
-6. Đặt hành vi khi logging hoặc redaction thất bại, tránh fallback về URL gốc.
-7. Thiết kế canary riêng cho outer message, cause, suppressed exception và dữ liệu exporter.
-8. Chốt danh mục sink, cửa sổ quan sát, cấu hình thử và tiêu chí không tính nhánh chưa quan sát là PASS.
-9. Xác định cách vô hiệu hóa token đã phát hành nếu phát hiện lộ, cùng giới hạn xử lý log, export và backup.
-10. Gắn từng yêu cầu với chủ sở hữu, ca kiểm thử và bằng chứng cần để nghiệm thu.
+1. Classification of the token and URL by capability, noting non-secret data that still requires restriction.
+2. Data flow diagram from token generation to exception, response, logs, exporter, and support file.
+3. At least three risk scenarios with specific recipients and consequences.
+4. Public error schema and minimal operational event carrying neither URL nor token.
+5. Exact locations to strip data before exception creation and before remaining release boundaries.
+6. Behavior when logging or redaction fails, avoiding fallback to the raw URL.
+7. Distinct canaries for outer message, cause, suppressed exception, and exporter data.
+8. Locked sink list, observation window, test config, and rules against counting unobserved branches as PASS.
+9. Procedures to invalidate issued tokens upon leak detection, plus handling limits for logs, exports, and backups.
+10. Mapping of each requirement to owners, test cases, and acceptance evidence.
 
-Hồ sơ hoàn thành cần cho người khác thấy được secret đã bị loại ở đâu, đầu ra nào đã được quan sát, phần nào còn thiếu bằng chứng và cách hệ thống giữ thông báo lỗi hữu ích mà không biến chẩn đoán thành kênh cấp quyền ngoài ý muốn.
+The completed dossier must show others where secrets were excluded, which outputs were observed, where evidence is still lacking, and how the system keeps error messages helpful without turning diagnostics into unintended capability channels.

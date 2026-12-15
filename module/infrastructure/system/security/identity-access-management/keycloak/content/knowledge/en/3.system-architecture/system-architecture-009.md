@@ -1,214 +1,214 @@
-# Phân biệt cấu hình lúc xây dựng với cấu hình lúc chạy
+# Distinguishing Build-Time Configuration from Runtime Configuration
 
-## 1. Vì sao phải phân biệt thời điểm áp dụng cấu hình?
+## 1. Why Must We Distinguish When Configuration Takes Effect?
 
-Khi triển khai Keycloak, việc một giá trị được cung cấp bằng biến môi trường không có nghĩa giá trị đó luôn được quyết định tại thời điểm container khởi động. Một số lựa chọn được dùng để chuẩn bị bản phân phối tối ưu trong bước xây dựng; những lựa chọn khác được đọc khi tiến trình chạy; cấu hình realm, client và người dùng lại chủ yếu nằm trong cơ sở dữ liệu.
+When deploying Keycloak, passing a value via an environment variable does not guarantee that value is evaluated when the container starts. Some choices are used to prepare an optimized distribution during the build step; others are read when the process runs; realm, client, and user configurations reside primarily in the database.
 
-Không phân biệt các lớp này dễ dẫn đến những lỗi khó hiểu:
+Failing to distinguish these layers easily leads to confusing bugs:
 
-- Đã đổi một biến môi trường nhưng chức năng mong muốn không thay đổi.
-- Mỗi lần khởi động đều chuẩn bị lại bản phân phối, làm thời gian phục hồi khó dự đoán.
-- Bí mật của môi trường vận hành bị ghi vào image hoặc log build.
-- Nhóm triển khai dựng lại image chỉ để sửa redirect URI của một client.
-- Một image được dùng ở nhiều môi trường nhưng lại mang sẵn hostname hoặc tài khoản cơ sở dữ liệu của một môi trường cụ thể.
+- An environment variable was changed, yet the expected behavior did not change.
+- Every startup re-prepares the distribution, making recovery times unpredictable.
+- Production secrets get baked into images or build logs.
+- A deployment team rebuilds an image merely to fix a client's redirect URI.
+- One image is promoted across multiple environments while baking in the hostname or database account of one specific environment.
 
-Mục tiêu của bài học là xác định **giá trị nào được quyết định ở giai đoạn nào, nằm ở đâu và cần thao tác gì để thay đổi có hiệu lực**. Cách nhìn này áp dụng cho vận hành Keycloak nói chung, không phụ thuộc ngôn ngữ của ứng dụng sử dụng nó.
+The goal of this lesson is to identify **which values are decided at which stage, where they live, and what action is required for changes to take effect**. This perspective applies to Keycloak operations generally, independent of the language of integrating applications.
 
-## 2. Bốn lớp cần tách biệt
+## 2. Four Layers to Separate
 
-Có thể tổ chức cấu hình thành bốn lớp thực tế:
+Configuration can be organized into four practical layers:
 
-| Lớp | Thời điểm quyết định | Ví dụ | Thay đổi thường yêu cầu |
+| Layer | Decision time | Examples | Change typically requires |
 |---|---|---|---|
-| Artifact/image | Khi đóng gói phần mềm | Phiên bản Keycloak, tập thành phần được đưa vào image | Tạo và triển khai artifact mới |
-| Cấu hình build của Keycloak | Khi chạy bước chuẩn bị bản phân phối tối ưu | Loại cơ sở dữ liệu, một số khả năng được bật khi build | Build lại với bộ giá trị phù hợp |
-| Cấu hình runtime của máy chủ | Khi tiến trình khởi động, trừ các trường hợp có cơ chế nạp lại riêng | Địa chỉ DB, thông tin kết nối, hostname, chứng chỉ TLS | Cập nhật cấu hình và thường khởi động lại |
-| Cấu hình nghiệp vụ danh tính | Qua quản trị/API/import theo quy trình | Realm, client, redirect URI, role, group, authentication flow | Thay đổi trạng thái quản trị trong cơ sở dữ liệu |
+| Artifact/image | When packaging software | Keycloak version, components included in the image | Building and deploying a new artifact |
+| Keycloak build config | When preparing the optimized distribution | Database vendor, certain capabilities enabled at build | Rebuilding with the right option set |
+| Server runtime config | At process startup, except where reload mechanisms exist | DB address, connection details, hostname, TLS certs | Updating config and usually restarting |
+| Identity business config | Via admin/API/import workflows | Realms, clients, redirect URIs, roles, groups, auth flows | Modifying admin state in the database |
 
-Hai lớp đầu có thể diễn ra trong cùng một Docker build, nhưng không phải cùng một khái niệm. Docker tạo image; lệnh build của Keycloak chuẩn bị nội dung Keycloak trong image đó. Có thể chạy build Keycloak ngoài container, và cũng có thể tạo một container image mà chưa thực hiện bước build tối ưu của Keycloak.
+The first two layers can occur within the same Docker build, yet they are distinct concepts. Docker builds the container image; Keycloak's build command prepares Keycloak's contents inside that image. You can run Keycloak's build outside a container, and you can also build a container image without running Keycloak's optimized build step.
 
-Hai lớp cuối cũng khác nhau. Đổi địa chỉ database là cấu hình tiến trình; thêm client OIDC là thay đổi dữ liệu quản trị. Chúng có đường triển khai, quyền hạn và cách quay lại khác nhau.
+The last two layers also differ. Changing a database host is process configuration; adding an OIDC client is an administrative data change. They follow different deployment paths, permission models, and rollback strategies.
 
 ```mermaid
 flowchart LR
-    V[Phiên bản và nội dung đóng gói] --> B[Bước build Keycloak]
-    BC[Cấu hình build] --> B
-    B --> I[Artifact hoặc image đã chuẩn bị]
-    I --> S[Khởi động tiến trình]
-    RC[Cấu hình runtime và bí mật] --> S
-    S --> K[Keycloak đang chạy]
-    DB[(Cơ sở dữ liệu: realm, client, user)] <--> K
-    AD[Quản trị hoặc API] --> K
+    V[Version and packaged contents] --> B[Keycloak build step]
+    BC[Build configuration] --> B
+    B --> I[Prepared artifact or image]
+    I --> S[Process startup]
+    RC[Runtime config and secrets] --> S
+    S --> K[Running Keycloak]
+    DB[(Database: realms, clients, users)] <--> K
+    AD[Admin or API] --> K
 ```
 
-## 3. Cấu hình lúc xây dựng là gì?
+## 3. What Is Build-Time Configuration?
 
-### 3.1. Build chuẩn bị một bản phân phối để chạy
+### 3.1. Build Prepares a Distribution to Run
 
-Trong các bản phân phối Keycloak hiện đại sử dụng lệnh `kc.sh` hoặc `kc.bat`, bước `build` chuẩn bị máy chủ dựa trên các lựa chọn cần biết trước khi chạy tối ưu. Kết quả không chỉ là một file văn bản cấu hình; bản phân phối đã có trạng thái được chuẩn bị theo các lựa chọn đó.
+In modern Keycloak distributions using `kc.sh` or `kc.bat`, the `build` step prepares the server based on options needed before optimized startup. The output is not merely a plain text config file; the distribution itself holds prepared state reflecting those choices.
 
-Ví dụ minh họa trên môi trường dùng shell tương ứng:
+Illustrative example in a compatible shell environment:
 
 ```sh
 bin/kc.sh build --db=postgres --health-enabled=true --metrics-enabled=true
 ```
 
-Ý nghĩa của ví dụ:
+Meaning of this example:
 
-- Chuẩn bị Keycloak cho loại cơ sở dữ liệu PostgreSQL.
-- Bật các khả năng health và metrics thuộc nhóm lựa chọn build của các bản phân phối có hỗ trợ các tùy chọn này.
-- Không cung cấp địa chỉ database, mật khẩu database hay hostname của một môi trường cụ thể.
+- Prepares Keycloak for the PostgreSQL database type.
+- Enables health and metrics capabilities belonging to the build-option group in distributions supporting these options.
+- Supplies no database host, database password, or environment-specific hostname.
 
-Tên tùy chọn, giá trị được hỗ trợ và cách phân loại có thể thay đổi theo phiên bản. Khi triển khai thật, phải đối chiếu tài liệu và trợ giúp cấu hình đúng phiên bản đang dùng. Các ví dụ trong bài minh họa quy trình, không phải một danh sách đầy đủ cho mọi bản phát hành Keycloak.
+Option names, supported values, and classifications can change across versions. In real deployments, check the documentation and configuration help for your exact running version. Examples in this lesson illustrate the workflow rather than providing an exhaustive reference for every Keycloak release.
 
-### 3.2. Loại database khác với nơi đặt database
+### 3.2. Database Vendor Differs from Database Location
 
-Hai thông tin dưới đây có vai trò khác nhau:
+These two pieces of information play different roles:
 
 ```text
-Loại database: PostgreSQL
-Database của môi trường vận hành: db-prod.internal.example.vn
+Database type: PostgreSQL
+Production environment database: db-prod.internal.example.vn
 ```
 
-Loại database ảnh hưởng cách Keycloak được chuẩn bị để làm việc với hệ quản trị dữ liệu tương ứng. Hostname, tên database và tài khoản là thông tin kết nối của môi trường chạy.
+The database type affects how Keycloak is prepared to work with the corresponding database engine. Hostname, database name, and credentials are environment connection details at runtime.
 
-Nhờ tách chúng, cùng một image đã build cho PostgreSQL có thể được dùng ở kiểm thử và vận hành với các máy chủ PostgreSQL khác nhau, miễn là phiên bản và cấu hình còn lại tương thích. Điều này không có nghĩa có thể dùng image đã chuẩn bị cho một loại database rồi tùy ý đổi sang loại khác bằng một biến runtime.
+By separating them, the same image built for PostgreSQL can be deployed across test and production environments pointing to different PostgreSQL servers, provided versions and remaining settings are compatible. This does not mean an image prepared for one database vendor can be switched arbitrarily to another via a runtime variable.
 
-### 3.3. Giá trị build được ghi nhớ
+### 3.3. Build Values Are Persisted
 
-Sau bước build, các lựa chọn build liên quan được lưu vào trạng thái của bản phân phối đã chuẩn bị. Khi khởi động theo đường tối ưu, Keycloak dựa vào trạng thái này thay vì mặc định chuẩn bị lại mọi thứ từ đầu.
+After the build step, relevant build choices are recorded in the prepared distribution's state. When starting in optimized mode, Keycloak relies on that recorded state rather than re-preparing everything from scratch by default.
 
-Do đó, việc đặt một biến môi trường mang tên một build option vào lúc chạy không phải cách đáng tin cậy để thay đổi artifact. Hành vi cảnh báo hoặc từ chối khi giá trị không khớp phụ thuộc phiên bản và tùy chọn; điều cần giữ là không xem runtime override như một lần build thay thế.
+Consequently, setting an environment variable named after a build option at runtime is not a reliable way to alter the artifact. Whether mismatched values warn or fail depends on the version and option; the rule to uphold is never treating a runtime override as a replacement for a build.
 
-Các lựa chọn build không phải nơi giữ bí mật. Không truyền mật khẩu hay token nhạy cảm vào một quy trình có thể ghi giá trị vào artifact, cache build hoặc log. Việc tên tham số trông giống cấu hình không làm dữ liệu đó an toàn để đóng gói.
+Build options are not places for secrets. Never pass passwords or sensitive tokens into a step that can record values into artifacts, build caches, or logs. Just because a parameter looks like configuration does not make it safe to bake into a package.
 
-## 4. Cấu hình lúc chạy là gì?
+## 4. What Is Runtime Configuration?
 
-Cấu hình runtime cung cấp thông tin mà một instance cần để phục vụ trong môi trường cụ thể. Những ví dụ thường gặp gồm:
+Runtime configuration supplies the values an instance needs to serve in a specific environment. Common examples include:
 
-- Địa chỉ, cổng và tên database cần kết nối.
-- Tài khoản và bí mật kết nối database.
-- Hostname công khai của nền tảng danh tính.
-- Vị trí chứng chỉ và khóa TLS nếu Keycloak trực tiếp xử lý TLS.
-- Cách phối hợp với reverse proxy theo mô hình triển khai.
-- Một số thiết lập log và các tham số vận hành được phiên bản đó cho phép cấu hình lúc chạy.
+- Host, port, and database name to connect to.
+- Database connection username and secret.
+- Public hostname of the identity platform.
+- TLS certificate and private key paths if Keycloak terminates TLS directly.
+- Reverse proxy coordination settings per deployment model.
+- Certain logging settings and operational parameters configurable at runtime in that version.
 
-Một bộ giá trị khái niệm có thể như sau:
+A conceptual configuration set might look like:
 
 ```text
 KC_DB_URL_HOST=db-prod.internal.example.vn
 KC_DB_URL_DATABASE=keycloak
 KC_DB_USERNAME=keycloak_app
-KC_DB_PASSWORD=<giá trị được cấp từ cơ chế quản lý bí mật>
+KC_DB_PASSWORD=<value supplied by secrets manager>
 KC_HOSTNAME=https://sso.example.vn
 KC_HTTPS_CERTIFICATE_FILE=/run/tls/tls.crt
 KC_HTTPS_CERTIFICATE_KEY_FILE=/run/tls/tls.key
 ```
 
-Đây là mô tả cấu hình, không phải file chứa bí mật để đưa vào kho mã nguồn. Các đường dẫn TLS phải tồn tại trong môi trường thực, có quyền đọc phù hợp và khớp mô hình kết thúc TLS đã chọn. Nếu TLS kết thúc tại proxy, cấu hình runtime cần phản ánh mô hình proxy đó thay vì sao chép nguyên bộ ví dụ.
+This is a configuration description, not a secrets file to check into source control. TLS paths must exist in the live environment with proper read permissions and match the chosen TLS termination model. If TLS terminates at a proxy, runtime config must reflect that proxy model rather than copying these lines verbatim.
 
-### Runtime không có nghĩa tự thay đổi trong tiến trình
+### Runtime Does Not Mean Hot-Reloading Inside the Process
 
-Một cấu hình là runtime vì nó được cung cấp cho lần chạy, nhưng thường vẫn được đọc khi khởi động. Đổi một giá trị trong secret store hay thay một file không đảm bảo tiến trình đang hoạt động sẽ tự đọc lại.
+A setting is runtime because it is supplied for the run, yet it is still normally read at startup. Updating a value in a secret store or swapping a file does not guarantee a running process reloads it automatically.
 
-Cần hỏi riêng:
+Ask separately:
 
-1. Giá trị có thể được cung cấp lúc khởi động không?
-2. Thành phần có hỗ trợ nạp lại giá trị này khi đang chạy không?
-3. Nếu có, điều kiện và cơ chế nạp lại là gì?
+1. Can the value be supplied at startup?
+2. Does the component support reloading this value while running?
+3. If so, what are the conditions and reload mechanism?
 
-Nếu không có xác nhận hỗ trợ reload cho đúng cấu hình và phiên bản, hãy thiết kế thay đổi thông qua triển khai hoặc khởi động lại có kiểm soát. Không suy luận rằng mọi biến môi trường hoặc chứng chỉ đều được tự động làm mới.
+Without confirmed reload support for that exact option and version, plan changes through controlled redeployment or restarts. Do not assume all environment variables or certificates refresh automatically.
 
-### Khởi động vẫn có thể làm nhiều việc
+### Startup Still Performs Substantial Work
 
-Khởi động bằng đường tối ưu không loại bỏ việc kết nối database, kiểm tra cấu hình, thiết lập kết nối mạng hoặc thực hiện các bước khởi tạo mà phiên bản đang dùng cần đến. Khi nâng cấp, vẫn phải đánh giá khả năng thay đổi schema và tương thích dữ liệu.
+Starting via the optimized path does not eliminate connecting to the database, validating configuration, opening network listeners, or running initialization tasks required by that version. During upgrades, schema changes and data compatibility must still be evaluated.
 
-Từ “optimized” mô tả việc tận dụng bản phân phối đã chuẩn bị; nó không phải lời hứa rằng tiến trình sẽ bỏ qua mọi hoạt động khởi động hoặc không thể thất bại.
+The word "optimized" describes leveraging the pre-built distribution; it is not a promise that the process skips all startup work or cannot fail.
 
-## 5. Nguồn cấu hình không quyết định vòng đời cấu hình
+## 5. Configuration Source Does Not Determine Configuration Lifecycle
 
-Một giá trị có thể được đưa vào bằng dòng lệnh, biến môi trường hoặc file cấu hình. Đó là **nguồn cung cấp**, khác với việc giá trị thuộc build hay runtime.
+A value may be supplied via CLI flags, environment variables, or configuration files. That is the **input source**, distinct from whether the option belongs to build time or runtime.
 
-Ví dụ:
+For example:
 
 ```text
 KC_DB=postgres
 ```
 
-Nếu được cung cấp trước khi chạy `build`, giá trị tham gia bước chuẩn bị. Nếu chỉ được đặt khi chạy một artifact đã build tối ưu, nó không tự làm artifact đó được chuẩn bị lại cho một lựa chọn khác.
+If provided before running `build`, the value participates in the preparation step. If set only when launching an already optimized artifact, it does not automatically re-prepare that artifact for a different choice.
 
-Tương tự:
+Likewise:
 
 ```text
 KC_HOSTNAME=https://sso.example.vn
 ```
 
-Giá trị này thường thuộc cấu hình runtime của máy chủ, dù được khai báo qua manifest triển khai thay vì viết trực tiếp trong lệnh chạy.
+This value typically belongs to server runtime configuration, even if declared inside a deployment manifest rather than passed directly on the command line.
 
-Một bảng phân tích hữu ích:
+A useful breakdown table:
 
-| Câu hỏi | Ví dụ câu trả lời |
+| Question | Example answer |
 |---|---|
-| Tùy chọn thuộc giai đoạn nào? | Build hoặc runtime theo phiên bản Keycloak |
-| Giá trị đến từ đâu? | Tham số CLI, biến môi trường, file cấu hình hoặc nguồn được hỗ trợ |
-| Giá trị nào có hiệu lực khi trùng nguồn? | Theo thứ tự ưu tiên của cơ chế cấu hình |
-| Có trạng thái đã build cần đối chiếu không? | Có, với build option của bản phân phối tối ưu |
-| Có cần restart hoặc rebuild không? | Theo vòng đời của tùy chọn, không theo định dạng file |
+| Which stage does the option belong to? | Build or runtime per Keycloak version |
+| Where does the value come from? | CLI flag, environment variable, config file, or supported source |
+| Which value wins on overlapping sources? | Per the configuration system's precedence order |
+| Is there persisted build state to match? | Yes, for build options of an optimized distribution |
+| Does changing it need a restart or rebuild? | Determined by option lifecycle, not file format |
 
-Đối với cấu hình máy chủ thông thường, dòng lệnh, biến môi trường và file có thứ tự ưu tiên do Keycloak quy định; cần tra đúng phiên bản nếu có nhiều nguồn cùng khai báo. Trạng thái build đã lưu lại là một khía cạnh bổ sung, không thể bỏ qua chỉ bằng cách nói “biến môi trường có ưu tiên cao hơn”.
+For standard server options, CLI arguments, environment variables, and files follow Keycloak's precedence order; consult the exact version when multiple sources declare the same key. Saved build state is an additional dimension that cannot be brushed aside simply by claiming "environment variables have higher priority."
 
-Cách vận hành dễ kiểm soát là hạn chế khai báo một giá trị ở nhiều nơi. Nếu hostname có trong image, file mount, manifest và cả tham số CLI, việc xác định nguồn thực sự có hiệu lực sẽ khó hơn đáng kể.
+An easily controlled practice is avoiding declaring the same value in multiple places. If a hostname appears in the image, a mounted file, a manifest, and CLI flags, tracing the effective source becomes significantly harder.
 
-## 6. `build`, `start` và `start --optimized`
+## 6. `build`, `start`, and `start --optimized`
 
-### 6.1. Build tường minh
+### 6.1. Explicit Build
 
-Quy trình chuẩn bị trước:
+Pre-build workflow:
 
 ```sh
 bin/kc.sh build --db=postgres --health-enabled=true --metrics-enabled=true
 ```
 
-Sau đó cung cấp cấu hình runtime và chạy:
+Then provide runtime configuration and launch:
 
 ```sh
 bin/kc.sh start --optimized
 ```
 
-Các lệnh minh họa giả định người vận hành đã cung cấp đủ cấu hình production cần thiết, bao gồm database và TLS hoặc proxy phù hợp. Chúng không phải công thức triển khai hoàn chỉnh chỉ gồm hai dòng lệnh.
+These illustrative commands assume the operator has supplied all required production settings, including database and appropriate TLS or proxy configuration. They are not a complete production deployment recipe consisting of just two lines.
 
-Điểm có ích của quy trình này là xác định sớm bộ build option và tạo artifact có thể kiểm tra trước khi đưa vào môi trường chạy.
+The benefit of this workflow is locking down the build-option set early and producing a testable artifact before promotion to runtime environments.
 
-### 6.2. Khởi động có khả năng chuẩn bị tự động
+### 6.2. Startup with Automatic Preparation
 
-Với đường khởi động thông thường, Keycloak có thể thực hiện bước chuẩn bị khi cần dựa trên cấu hình và trạng thái hiện có. Cách này thuận tiện trong một số môi trường nhưng có các hệ quả:
+With standard startup, Keycloak can run preparation when needed based on current configuration and state. This is convenient in some environments, but carries consequences:
 
-- Thời gian từ lúc tiến trình bắt đầu đến lúc sẵn sàng có thể dài hơn.
-- Kết quả chạy có thể phụ thuộc những build option được cung cấp ở môi trường khởi động.
-- Nội dung phân phối có thể cần vị trí ghi phù hợp cho quá trình chuẩn bị.
-- Các instance cùng image nhưng khác bộ biến môi trường có thể không còn tương đương như dự kiến.
+- Time from process start to readiness can be longer.
+- Runtime results can depend on build options present in the launch environment.
+- Distribution contents may require writable storage for preparation.
+- Instances sharing an image but receiving different environment variables may no longer behave identically as expected.
 
-Không nên mô tả đây là “Keycloak luôn build lại toàn bộ mỗi lần start”. Hành vi phụ thuộc trạng thái và thay đổi cấu hình. Điều quan trọng là đường khởi động này có thể gắn thêm công việc chuẩn bị vào thời điểm phục hồi dịch vụ.
+Do not describe this as "Keycloak always rebuilds everything on every start." Behavior depends on state and configuration changes. What matters is that this startup path can inject preparation work right during service recovery.
 
-### 6.3. Khởi động tối ưu cần artifact phù hợp
+### 6.3. Optimized Startup Requires a Matching Artifact
 
-`start --optimized` phù hợp khi bước build cần thiết đã được thực hiện và nội dung đóng gói không bị thay đổi theo cách làm mất tính nhất quán.
+`start --optimized` fits when required build steps have already run and packaged contents have not been altered inconsistently.
 
-Nó không có nghĩa:
+It does not mean:
 
-- Một image bất kỳ tự trở thành image đã được chuẩn bị đúng.
-- Có thể đổi tùy ý build option tại runtime.
-- Không cần cấu hình database hoặc URL công khai.
-- Có thể dùng cấu hình development cho môi trường vận hành.
-- Không cần kiểm tra tương thích khi nâng cấp Keycloak.
+- Any arbitrary image is automatically a properly prepared image.
+- Build options can be swapped freely at runtime.
+- Database or public URL configuration is unnecessary.
+- Development settings can be used in production.
+- Compatibility checks are unnecessary during Keycloak upgrades.
 
-Nếu nội dung hoặc bộ lựa chọn build thay đổi, hãy tạo artifact mới qua cùng quy trình kiểm soát thay vì sửa tại chỗ trên một container đang phục vụ.
+If contents or build options change, produce a new artifact through the same controlled pipeline rather than patching a live serving container in place.
 
-## 7. Ví dụ tổ chức image và cấu hình môi trường
+## 7. Example Organization of Images and Environment Configurations
 
-### 7.1. Image giữ những quyết định ổn định
+### 7.1. Images Hold Stable Decisions
 
-Ví dụ Dockerfile khái niệm:
+Conceptual Dockerfile example:
 
 ```dockerfile
 ARG KEYCLOAK_IMAGE
@@ -229,208 +229,208 @@ ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]
 CMD ["start", "--optimized"]
 ```
 
-`KEYCLOAK_IMAGE` cần được hệ thống build cung cấp bằng phiên bản đã chọn hoặc digest đã xác định. Hai stage phải dùng nguồn tương thích; dùng cùng một digest giúp tránh việc tên tag thay đổi giữa các lần lấy image.
+`KEYCLOAK_IMAGE` should be supplied by the build system using a chosen version or pinned digest. Both stages must use compatible sources; using the same digest avoids floating tag drift between pulls.
 
-Ví dụ cố ý không đóng gói:
+What is intentionally excluded from the image:
 
-- Hostname của môi trường vận hành.
-- Mật khẩu database.
-- Khóa TLS riêng.
-- Tài khoản SMTP hoặc client secret.
-- Dữ liệu realm thực tế của người dùng.
+- Production environment hostname.
+- Database password.
+- TLS private keys.
+- SMTP credentials or client secrets.
+- Real user realm data.
 
-Không có giá trị mặc định cho image đầu vào để quy trình build phải đưa ra lựa chọn rõ ràng. Trong triển khai thực tế, cần thêm các kiểm soát tổ chức yêu cầu như nguồn registry tin cậy, quét artifact và thông tin truy vết phiên bản.
+Leaving no default value on the base image argument forces the build pipeline to make an explicit choice. In real deployments, add organizational controls such as trusted registries, artifact scanning, and version provenance tracking.
 
-### 7.2. Runtime cung cấp khác biệt giữa các môi trường
+### 7.2. Runtime Supplies Environment Differences
 
-Cùng artifact có thể được triển khai với hai bộ cấu hình:
+The same artifact can be deployed with two configuration sets:
 
-| Giá trị | Kiểm thử | Vận hành |
+| Value | Staging / Test | Production |
 |---|---|---|
 | Hostname | `https://sso-test.example.vn` | `https://sso.example.vn` |
 | DB host | `db-test.internal.example.vn` | `db-prod.internal.example.vn` |
-| DB account | Tài khoản riêng cho kiểm thử | Tài khoản riêng cho vận hành |
-| DB secret | Secret của kiểm thử | Secret của vận hành |
-| TLS material | Chứng chỉ kiểm thử phù hợp | Chứng chỉ công bố vận hành |
-| Build profile | PostgreSQL, health và metrics đã chuẩn bị | Cùng profile nếu nhu cầu tương đương |
+| DB account | Dedicated test account | Dedicated production account |
+| DB secret | Test secret | Production secret |
+| TLS material | Appropriate test certificate | Production public certificate |
+| Build profile | PostgreSQL, health, and metrics prepared | Same profile if needs match |
 
-Cùng image không có nghĩa dùng chung dữ liệu, tài khoản hoặc khóa giữa môi trường. Mỗi môi trường vẫn cần quyền truy cập riêng và chính sách bảo vệ riêng.
+Sharing an image does not mean sharing data, accounts, or keys across environments. Each environment still needs separate access controls and protection policies.
 
-Nếu một môi trường cần tập khả năng build khác, có thể cần một biến thể artifact riêng. Không cố đạt “một image cho mọi trường hợp” bằng cách để từng instance tự thay đổi các lựa chọn build lúc khởi động.
+If one environment needs a different set of build capabilities, it may require a distinct artifact variant. Do not chase "one image for every case" by letting instances alter build options on startup.
 
-### 7.3. Cấu hình realm đi theo một luồng khác
+### 7.3. Realm Configuration Follows a Different Flow
 
-Sau khi Keycloak kết nối database, các realm và client của môi trường được đọc từ dữ liệu quản trị tương ứng. Các ví dụ sau không đòi hỏi build lại máy chủ chỉ vì nội dung của chúng thay đổi:
+Once Keycloak connects to the database, environment realms and clients are read from corresponding administrative data. The following changes do not require rebuilding the server binary merely because their values changed:
 
 ```text
-Thêm client learning-web
-Sửa redirect URI của client
-Thêm role course-editor
-Đổi nhóm người dùng
-Điều chỉnh authentication flow của realm
-Cập nhật thông tin SMTP của realm
+Add client learning-web
+Edit client redirect URI
+Add role course-editor
+Change user groups
+Adjust realm authentication flow
+Update realm SMTP settings
 ```
 
-Những thay đổi này vẫn có thể rất nhạy cảm. Chúng cần phân quyền quản trị, ghi nhận thay đổi và kiểm tra tác động. Việc không cần rebuild không làm chúng trở thành thay đổi ít rủi ro.
+These changes can still be highly sensitive. They require administrative permissions, change tracking, and impact testing. Not needing a rebuild does not make them low-risk changes.
 
-Cũng không nên hứa rằng mọi thay đổi quản trị sẽ ngay lập tức sửa mọi phiên hoặc token đã phát hành. Chẳng hạn, role được thay đổi trong database không tự viết lại payload của một JWT đang nằm ở API. Hành vi cần được đánh giá với chính sách phiên, token và cách ứng dụng sử dụng dữ liệu danh tính.
+Nor should you promise that every admin change instantly updates all existing sessions or issued tokens. For example, changing a role in the database does not rewrite the payload of a JWT already held by an API. Evaluate behavior against session policies, token policies, and how applications consume identity data.
 
-## 8. Bí mật cần đi theo vòng đời riêng
+## 8. Secrets Must Follow Their Own Lifecycle
 
-Một nguyên tắc hữu ích là tách ba nhóm:
+A helpful rule is separating three groups:
 
-| Nhóm | Ví dụ | Cách quản lý |
+| Group | Examples | Management approach |
 |---|---|---|
-| Quyết định build không nhạy cảm | Loại database, khả năng health/metrics | Định nghĩa trong mã triển khai và hồ sơ build |
-| Cấu hình runtime không bí mật | Hostname, DB host, mức log đã duyệt | Cấu hình theo môi trường, có kiểm soát thay đổi |
-| Bí mật | Mật khẩu DB, khóa TLS, thông tin gửi thư | Nguồn bí mật chuyên dụng và quyền truy cập tối thiểu |
+| Non-sensitive build choices | Database type, health/metrics capabilities | Defined in deployment code and build records |
+| Non-secret runtime config | Hostname, DB host, approved log levels | Environment-specific config under change control |
+| Secrets | DB password, TLS keys, mail credentials | Dedicated secret store with least-privilege access |
 
-### Vì sao không để bí mật trong image?
+### Why Keep Secrets Out of Images?
 
-Image được sao chép vào registry, cache build, máy quét và nhiều node chạy. Xóa một file ở layer sau không đảm bảo nội dung nhạy cảm trong layer trước không thể truy xuất. Lệnh build và đầu ra chẩn đoán cũng có thể làm lộ giá trị.
+Images are copied to registries, build caches, scanners, and multiple runtime nodes. Deleting a file in a later layer does not prevent extracting sensitive content from earlier layers. Build commands and diagnostic outputs can also expose values.
 
-Vì vậy, không đưa bí mật vào `ARG`, `ENV`, file được `COPY` hoặc dòng lệnh build rồi xem việc xóa sau đó là đủ. Nếu một quy trình thực sự cần một bí mật tạm thời khi build, phải dùng cơ chế secret của hệ thống build và xác minh artifact đầu ra không giữ lại nó. Tuy nhiên, các thông tin kết nối database của Keycloak thường không phải thứ cần thiết để chuẩn bị artifact.
+Therefore, never place secrets in `ARG`, `ENV`, `COPY`ed files, or build command lines expecting later deletion to suffice. If a build step genuinely needs a transient secret, use the build system's secret mounting mechanism and verify the output artifact does not retain it. However, Keycloak's database connection details are not needed to prepare the artifact.
 
-Runtime injection cũng không tự bảo vệ khỏi mọi hình thức lộ lọt. Quyền xem manifest, mô tả tiến trình, đọc file mount hoặc log cấu hình đều cần được kiểm soát. Không in toàn bộ môi trường hoặc toàn bộ cấu hình đã giải quyết khi chúng có thể chứa bí mật.
+Runtime injection does not automatically prevent every leak either. Access to view manifests, inspect process descriptions, read mounted files, or read configuration logs must all be controlled. Never dump the full environment or full resolved config when they can contain secrets.
 
-### Luân chuyển bí mật khác với build lại
+### Secret Rotation Differs from Rebuilding
 
-Khi đổi mật khẩu database, mục tiêu là thay thông tin mà tiến trình dùng để kết nối và kiểm chứng kết nối mới. Thường không có lý do phải tạo image Keycloak mới chỉ vì mật khẩu đổi.
+When rotating a database password, the goal is updating what the process uses to connect and verifying new connections. There is usually no reason to build a new Keycloak image just because a password changed.
 
-Một kế hoạch luân chuyển cần xét:
+A rotation plan must account for:
 
-1. Cách database cho phép chuyển từ thông tin cũ sang mới.
-2. Nơi phát hành secret và quyền nhận của instance.
-3. Việc tiến trình cần restart hay có cơ chế reload được hỗ trợ.
-4. Kết nối cũ đang tồn tại và hành vi khi phải tạo kết nối mới.
-5. Khả năng thu hồi thông tin cũ sau khi kiểm chứng.
+1. How the database allows transitioning from old credentials to new ones.
+2. Where secrets are issued and instance read permissions.
+3. Whether the process requires a restart or has supported reload behavior.
+4. Existing open connections and behavior when opening new connections.
+5. Revoking old credentials after verification.
 
-Nếu chỉ đổi secret trong nơi lưu mà không đảm bảo tiến trình dùng giá trị mới, sự cố có thể chỉ xuất hiện khi connection pool mở kết nối mới hoặc khi node khởi động lại sau đó.
+If you only update the secret in the vault without ensuring the process picks up the new value, outages may surface only later when the connection pool opens new connections or a node restarts.
 
-## 9. Đưa sự phân biệt vào quy trình phát hành
+## 9. Embedding This Distinction in the Release Process
 
-### 9.1. Đầu vào của một bản build
+### 9.1. Inputs to a Build
 
-Một hồ sơ build nên cho biết:
-
-```text
-Phiên bản hoặc digest Keycloak gốc
-Phiên bản nội dung được đóng gói thêm nếu có
-Bộ build option và giá trị
-Mã nguồn cấu hình build
-Định danh artifact đầu ra
-Kết quả kiểm tra artifact
-```
-
-Danh sách này không chứa bí mật runtime. Nó giúp trả lời hai instance có thực sự chạy cùng artifact và cùng lựa chọn build hay không.
-
-### 9.2. Đầu vào của một lần triển khai
-
-Hồ sơ triển khai bổ sung:
+A build record should identify:
 
 ```text
-Artifact được chọn
-Môi trường và cụm đích
-Bộ cấu hình runtime đã kiểm soát
-Tham chiếu đến secret, không phải bản sao giá trị
-Cách cung cấp chứng chỉ và dữ liệu cần mount
-Phiên bản thay đổi cấu hình realm nếu có
-Kế hoạch tương thích database khi nâng cấp
+Base Keycloak version or digest
+Versions of any additionally packaged assets
+Build option set and values
+Build configuration source
+Output artifact identifier
+Artifact verification results
 ```
 
-Tách hai hồ sơ cho phép phân biệt “cùng phần mềm, khác môi trường” với “khác phần mềm”. Điều này rất hữu ích khi điều tra sự cố giữa kiểm thử và vận hành.
+This list contains no runtime secrets. It answers whether two instances truly run the same artifact and the same build choices.
 
-### 9.3. Kiểm tra ở đúng giai đoạn
+### 9.2. Inputs to a Deployment
 
-| Giai đoạn | Điều nên kiểm tra |
+A deployment record adds:
+
+```text
+Selected artifact
+Target environment and cluster
+Controlled runtime configuration set
+References to secrets, not copies of values
+Certificate delivery and mounted file details
+Realm configuration change version if applicable
+Database compatibility plan for upgrades
+```
+
+Separating the two records distinguishes "same software, different environment" from "different software." This is invaluable when investigating discrepancies between staging and production.
+
+### 9.3. Checking at the Right Stage
+
+| Stage | What to verify |
 |---|---|
-| Sau build | Artifact dùng đúng phiên bản, bộ build option và nội dung dự kiến |
-| Trước triển khai | Runtime config đầy đủ, secret được cấp quyền, đường TLS/proxy phù hợp |
-| Khi khởi động | Không phát sinh chuẩn bị ngoài dự kiến, kết nối DB và trạng thái sẵn sàng hợp lệ |
-| Sau triển khai | Metadata/issuer, đăng nhập, callback và trao đổi token hoạt động |
-| Sau thay đổi realm | Đúng client, flow, quyền và hành trình bị ảnh hưởng |
+| Post-build | Artifact has expected version, build options, and packaged contents |
+| Pre-deploy | Runtime config complete, secrets authorized, TLS/proxy paths aligned |
+| At startup | No unexpected preparation triggered, DB connection and readiness valid |
+| Post-deploy | Metadata/issuer, login, callback, and token exchange work |
+| Post-realm change | Target clients, flows, permissions, and impacted journeys |
 
-Không dùng việc `build` thành công để kết luận database vận hành truy cập được. Bước build không có cùng trách nhiệm với bước chạy. Ngược lại, một instance khởi động được không chứng minh mọi client có redirect URI hay quyền phù hợp.
+Do not treat a successful `build` as proof that the production database is reachable. Build and runtime have different responsibilities. Conversely, an instance starting up does not prove every client has valid redirect URIs or permissions.
 
-## 10. Các tình huống dễ nhầm
+## 10. Commonly Confused Scenarios
 
-### Tình huống 1: đặt `KC_METRICS_ENABLED=true` nhưng không có kết quả mong đợi
+### Scenario 1: Setting `KC_METRICS_ENABLED=true` Produces No Expected Output
 
-Nếu artifact đã được build với lựa chọn khác và khởi động tối ưu, chỉ thêm một biến lúc chạy không phải bằng chứng khả năng metrics đã được chuẩn bị đúng.
+If the artifact was built with a different choice and launched in optimized mode, merely adding a runtime variable is not proof that metrics capability was prepared properly.
 
-Cần kiểm tra:
+Check:
 
-1. Đây có phải build option trong phiên bản đang chạy không?
-2. Giá trị thực tế được dùng trong bước build là gì?
-3. Artifact đang chạy có đúng bản vừa tạo không?
-4. Máy chủ có công bố endpoint ở giao diện/cổng phù hợp không?
-5. Proxy, firewall và công cụ thu thập có kết nối đúng nơi không?
+1. Is this a build option in the running version?
+2. What value was actually used during the build step?
+3. Is the running artifact the exact one just produced?
+4. Is the server exposing the endpoint on the right interface/port?
+5. Are proxies, firewalls, and scrapers connecting to the right target?
 
-Cấu hình build đúng chỉ giải quyết việc chuẩn bị khả năng. Nó không tự bảo đảm endpoint đã được định tuyến hay chỉ cho phép đúng nguồn truy cập.
+Correct build config only prepares the capability. It does not guarantee the endpoint is routed or restricted to authorized callers.
 
-### Tình huống 2: đổi PostgreSQL host nhưng dựng lại image không giải quyết được lỗi
+### Scenario 2: Changing PostgreSQL Host, Rebuilding Image Does Not Fix the Error
 
-Địa chỉ host là thông tin runtime. Cần tìm nơi giá trị có hiệu lực được cung cấp: manifest, file mount, biến môi trường hoặc dòng lệnh. Một nguồn ưu tiên cao hơn có thể vẫn giữ địa chỉ cũ.
+The host address is runtime information. Locate where the effective value is supplied: manifest, mounted file, environment variable, or CLI flag. A higher-precedence source may still hold the old address.
 
-Kiểm tra cả DNS, quyền truy cập mạng, tài khoản và TLS của database nếu áp dụng. Rebuild cùng artifact với cùng build option không tự sửa thông tin kết nối của môi trường.
+Also verify DNS, network access rules, credentials, and database TLS if applicable. Rebuilding the same artifact with the same build options does not fix environment connection parameters.
 
-### Tình huống 3: sửa redirect URI rồi chờ rolling restart
+### Scenario 3: Editing a Redirect URI and Waiting for a Rolling Restart
 
-Redirect URI là cấu hình của client trong realm, không phải một build option của máy chủ. Nếu thay đổi được thực hiện qua quy trình quản trị đúng, việc dựng lại image thường không phải bước cần thiết chỉ để lưu giá trị đó.
+A redirect URI is client configuration inside a realm, not a server build option. If updated through proper administrative workflows, rebuilding the image is generally unnecessary just to persist that value.
 
-Tuy nhiên, cần chắc rằng ứng dụng gửi đúng redirect URI và đang dùng đúng realm/client. Sửa một client ở kiểm thử không làm client tương ứng trong vận hành tự đổi theo.
+However, verify the application sends the right redirect URI and targets the right realm/client. Editing a client in staging does not automatically update the corresponding client in production.
 
-### Tình huống 4: container khởi động rất chậm sau một thay đổi manifest
+### Scenario 4: Container Starts Very Slowly After a Manifest Change
 
-Có thể môi trường đang đi qua đường khởi động có chuẩn bị tự động do thay đổi build option. Cũng có thể nguyên nhân nằm ở DNS, database, migration, tài nguyên hoặc kho lưu trữ.
+The environment may be running automatic preparation on startup due to a build-option change. Or the cause could be DNS, database, migration, resources, or storage.
 
-Không kết luận mọi độ trễ startup đều do build. Cần tách các mốc thời gian trong log: chuẩn bị phân phối, khởi tạo máy chủ, kết nối phụ thuộc và đạt trạng thái sẵn sàng. Sau đó mới quyết định đưa bước chuẩn bị về pipeline build hay xử lý phụ thuộc runtime.
+Do not blame all startup latency on builds. Separate timestamps in logs: distribution preparation, server startup, dependency connections, and reaching readiness. Only then decide whether to move preparation back into the build pipeline or fix runtime dependencies.
 
-### Tình huống 5: image giống nhau nhưng các node hành xử khác nhau
+### Scenario 5: Same Image, Yet Nodes Behave Differently
 
-Cần kiểm tra cả image digest và cấu hình hiệu lực. Cùng một tag không chứng minh cùng nội dung nếu tag có thể thay đổi. Cùng một digest cũng chưa đủ nếu node nhận runtime config, secret, file mount hoặc tham số khởi động khác nhau.
+Check both image digest and effective configuration. The same tag does not prove identical contents if tags are mutable. Even the same digest is not enough if nodes receive different runtime configs, secrets, mounted files, or startup arguments.
 
-Nếu cho phép chuẩn bị lại lúc start, bộ build option khác nhau còn có thể làm trạng thái chuẩn bị khác nhau. Bản ghi triển khai cần phân biệt các lớp này để tránh đánh đồng “cùng tên image” với “cùng hệ thống”.
+If re-preparation at start is allowed, different build options can also produce different prepared states. Deployment records must track these layers separately to avoid equating "same image name" with "identical system."
 
-## 11. Thay đổi, rollback và dữ liệu bền vững
+## 11. Changes, Rollbacks, and Persistent Data
 
-Một thay đổi có thể thuộc nhiều lớp cùng lúc. Ví dụ, nâng Keycloak lên phiên bản mới có thể đi kèm build lại artifact, đổi một runtime option và cập nhật dữ liệu trong database.
+A single change may span multiple layers simultaneously. For instance, upgrading Keycloak to a new version may involve rebuilding the artifact, changing a runtime option, and updating database data.
 
-Đường rollback vì thế không chỉ là đưa image cũ trở lại:
+Rollback paths therefore require more than reverting to an old image:
 
-- Nếu chỉ thay runtime hostname hoặc log level, có thể quay lại cấu hình trước theo quy trình triển khai.
-- Nếu đổi build option, cần dùng artifact tương ứng đã được chuẩn bị và kiểm chứng.
-- Nếu đổi realm/client, cần cách phục hồi hoặc sửa dữ liệu quản trị tương ứng.
-- Nếu nâng cấp đã thay đổi schema hoặc định dạng dữ liệu, image cũ có thể không còn tương thích với database hiện tại.
+- If only a runtime hostname or log level changed, roll back configuration per deployment procedure.
+- If a build option changed, use the corresponding previously prepared and tested artifact.
+- If realm/client data changed, have a way to restore or revert that administrative data.
+- If an upgrade altered schemas or data formats, the old image may no longer be compatible with the current database.
 
-Phải đánh giá rollback theo hướng dẫn nâng cấp của đúng phiên bản và có phương án dữ liệu phù hợp. Một artifact bất biến giúp truy vết phần mềm nhưng không tự hoàn tác cơ sở dữ liệu.
+Evaluate rollbacks against the upgrade guide for your exact version and maintain suitable data recovery plans. An immutable artifact gives software traceability, not automatic database undo.
 
-Tương tự, đóng gói một file import realm trong image không làm toàn bộ cấu hình realm trở thành “cấu hình build”. File đó là dữ liệu đầu vào cho một thao tác khởi tạo/import. Cần biết khi nào thao tác chạy, điều kiện áp dụng và có ảnh hưởng realm đã tồn tại hay không. Không giả định rằng thay file rồi restart luôn cập nhật trạng thái quản trị đang có theo mong muốn.
+Similarly, packaging a realm import file inside an image does not turn realm config into "build configuration." That file is input data to an initialization/import operation. Know when it runs, its applicability conditions, and whether it affects existing realms. Never assume replacing the file and restarting always updates existing admin state as desired.
 
-Với nhiều tenant hoặc nhiều realm, quy trình thay đổi cấu hình nghiệp vụ càng cần tách rõ khỏi phát hành máy chủ. Một lỗi redirect URI của một tenant không nên dẫn đến việc tùy tiện thay toàn bộ artifact hoặc ghi đè cấu hình các tenant khác.
+With multiple tenants or realms, business configuration changes should be kept cleanly separated from server releases. A single tenant's redirect URI typo should never prompt rebuilding the entire server artifact or overwriting other tenants' settings.
 
-## 12. Cách quyết định khi gặp một tùy chọn mới
+## 12. How to Classify Any New Option
 
-Thay vì ghi nhớ một danh sách tùy chọn cố định, có thể dùng chuỗi câu hỏi sau:
+Instead of memorizing a fixed option list, walk through these questions:
 
-1. **Đây là cấu hình máy chủ hay dữ liệu realm/client?** Nếu là dữ liệu quản trị, xác định API hoặc quy trình quản trị chịu trách nhiệm.
-2. **Nếu là cấu hình máy chủ, tài liệu đúng phiên bản phân loại nó thế nào?** Tìm dấu hiệu build-time và khả năng hỗ trợ giá trị.
-3. **Nguồn giá trị nằm ở đâu?** Tránh khai báo trùng hoặc một giá trị cũ đang ghi đè nguồn mới.
-4. **Artifact đã được chuẩn bị với giá trị nào?** Đối chiếu hồ sơ build và artifact đang chạy.
-5. **Có chứa bí mật hoặc khác biệt theo môi trường không?** Chọn cơ chế runtime thích hợp khi đó là loại cấu hình runtime.
-6. **Cần rebuild, restart, reload hay chỉ thay dữ liệu?** Chọn theo vòng đời đã xác nhận, không theo thói quen.
-7. **Kiểm chứng hành vi nào sau thay đổi?** Xác định một kết quả quan sát được như endpoint, kết nối DB, issuer hoặc luồng đăng nhập.
+1. **Is this server config or realm/client data?** If admin data, identify the responsible API or admin workflow.
+2. **If server config, how does docs for this exact version classify it?** Look for build-time markers and supported values.
+3. **Where does the value come from?** Avoid duplicate declarations or stale higher-priority overrides.
+4. **With what value was the artifact prepared?** Cross-check build records and the running artifact.
+5. **Does it contain secrets or vary by environment?** Pick the proper runtime mechanism when it is runtime config.
+6. **Does it need a rebuild, restart, reload, or data edit?** Follow the verified lifecycle rather than habit.
+7. **Which observable behavior verifies the change?** Pick a concrete check such as endpoint, DB connection, issuer, or login flow.
 
-Ví dụ áp dụng:
+Example application:
 
-| Thay đổi mong muốn | Phân loại ban đầu | Hướng thực hiện |
+| Desired change | Initial classification | Execution path |
 |---|---|---|
-| Chuyển loại hệ quản trị database | Build và kế hoạch dữ liệu | Chuẩn bị artifact phù hợp, đánh giá di chuyển dữ liệu |
-| Đổi DB host trong cùng loại được hỗ trợ | Runtime | Cập nhật cấu hình kết nối và triển khai có kiểm soát |
-| Đổi mật khẩu DB | Bí mật runtime | Luân chuyển, bảo đảm tiến trình sử dụng giá trị mới |
-| Đổi hostname công khai | Runtime và cấu hình tích hợp liên quan | Kiểm tra issuer, redirect, TLS, email và client |
-| Thêm một client OIDC | Dữ liệu quản trị | Thay đổi realm theo quyền và quy trình tương ứng |
-| Bật khả năng được đánh dấu build-time | Build | Tạo artifact mới và kiểm tra công bố chức năng khi chạy |
-| Thay khóa TLS | Runtime với cơ chế áp dụng tùy triển khai | Cấp khóa/chứng chỉ, reload hoặc restart theo hỗ trợ |
+| Switching database engine | Build and data plan | Prepare matching artifact, plan data migration |
+| Changing DB host within same supported engine | Runtime | Update connection config and deploy controllably |
+| Rotating DB password | Runtime secret | Rotate and ensure process picks up new value |
+| Changing public hostname | Runtime and related integration settings | Check issuer, redirects, TLS, email, and clients |
+| Adding an OIDC client | Administrative data | Update realm per permissions and workflow |
+| Enabling an option marked build-time | Build | Produce new artifact and verify exposed capability |
+| Replacing TLS keys | Runtime with deployment-specific apply | Issue cert/key, reload or restart as supported |
 
-Bất biến cần giữ là mỗi quyết định có đúng nơi sở hữu: artifact mô tả phần mềm và các lựa chọn chuẩn bị, runtime mô tả môi trường chạy, còn cơ sở dữ liệu quản trị mô tả miền danh tính. Khi ba phần này được phân biệt rõ và truy vết được, việc triển khai, phục hồi và mở rộng Keycloak trở nên dễ kiểm soát hơn.
+The invariant to preserve is giving every decision its right owner: the artifact describes the software and build choices, runtime describes the execution environment, and the administrative database describes the identity domain. When these three parts are clearly separated and traceable, deploying, recovering, and scaling Keycloak becomes far easier to control.

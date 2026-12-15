@@ -1,201 +1,201 @@
-# Session reconnect trong PAM
+# Session reconnect in PAM
 
-Session reconnect là việc thiết lập lại khả năng tương tác sau khi một đường kết nối của phiên truy cập bị gián đoạn. Trong Privileged Access Management (PAM), reconnect phải giữ đúng danh tính, phạm vi quyền, thời hạn và chuỗi bằng chứng của phiên, đồng thời xử lý được trạng thái thực tế tại hệ thống đích.
+Session reconnect is re-establishing interactive capability after a connection path of an access session is interrupted. In Privileged Access Management (PAM), reconnect must preserve the exact identity, privilege scope, time limits, and evidence chain of the session while accounting for actual state on the target system.
 
-Mất kết nối không đồng nghĩa phiên đích đã kết thúc. Ngược lại, mở lại được giao diện PAM không chứng minh shell, phiên đồ họa hoặc kết nối ứng dụng trước đó vẫn còn. Do đó, reconnect là một quyết định truy cập mới trong ngữ cảnh một phiên đã có, không chỉ là thao tác tự thử lại đường truyền.
+Losing connectivity does not mean the target session ended. Conversely, reopening the PAM UI does not prove the prior shell, graphical session, or application connection still exists. Therefore, reconnect is a new access decision within the context of an existing session, not merely an automatic transport retry.
 
-Bài học tập trung vào phiên quản trị qua gateway hoặc broker. Hành vi cụ thể phụ thuộc giao thức, hệ điều hành, ứng dụng và khả năng của sản phẩm PAM; không có một cơ chế resume chung cho mọi loại phiên.
+This lesson focuses on administrative sessions through a gateway or broker. Exact behavior depends on protocol, OS, application, and PAM product capabilities; there is no single universal resume mechanism for all session types.
 
-## 1. Mục tiêu và thuật ngữ
+## 1. Objectives and terminology
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt reconnect kênh truyền, gắn lại phiên đích và mở một phiên mới.
-- Xác định trạng thái nào còn tồn tại khi client, gateway hoặc target mất kết nối.
-- Thiết kế kiểm tra danh tính, quyền và thời hạn trước khi cho nối lại.
-- Ngăn chiếm phiên, nối nhầm phiên và tạo nhiều bên điều khiển ngoài chính sách.
-- Duy trì metadata, bản ghi và dấu vết khi có nhiều lần kết nối.
-- Xử lý thao tác đang dở mà không tự phát lại tác vụ có thể đã thực thi.
+- Distinguish transport reconnect, target session reattach, and opening a new session.
+- Identify which state persists when client, gateway, or target loses connectivity.
+- Design identity, privilege, and time-limit checks prior to allowing reconnection.
+- Prevent session hijacking, mis-attaching sessions, and creating multiple controllers outside policy.
+- Maintain metadata, recordings, and audit trails across multiple connections.
+- Handle in-flight operations without automatically replaying tasks that may already have executed.
 
-| Thuật ngữ | Ý nghĩa trong bài |
+| Term | Meaning in this lesson |
 | --- | --- |
-| Phiên logic PAM | Đơn vị quản lý truy cập gắn với người hoặc workload, target, policy và phạm vi thời gian |
-| Kết nối | Một kênh client–gateway hoặc gateway–target theo kiến trúc |
-| Phiên đích | Shell, phiên đồ họa, phiên ứng dụng hoặc đối tượng tương ứng tại target |
-| Reconnect | Thiết lập lại một hoặc nhiều kênh sau gián đoạn |
-| Reattach hoặc resume | Gắn trở lại một trạng thái phiên còn tồn tại khi có cơ chế hỗ trợ |
-| New session | Tạo trạng thái truy cập mới; có thể cần quyết định, credential hoặc approval mới |
-| Grace period | Khoảng được xem xét reconnect theo chính sách, không phải quyền kéo dài tùy ý |
+| PAM logical session | Access management unit bound to human or workload, target, policy, and time scope |
+| Connection | A client–gateway or gateway–target channel per architecture |
+| Target session | Shell, graphical session, application session, or equivalent object on the target |
+| Reconnect | Re-establishing one or more channels after interruption |
+| Reattach or resume | Attaching back to an existing session state when supported by mechanisms |
+| New session | Creating new access state; may require a new decision, credential, or approval |
+| Grace period | Window during which reconnect is considered per policy, not an arbitrary extension right |
 
-## 2. Xác định lớp nào bị ngắt
+## 2. Identifying which layer disconnected
 
 ```mermaid
 flowchart LR
-    CLIENT[Client của người quản trị] --> FRONT[Cổng hoặc gateway PAM]
-    FRONT --> TARGET[Hệ thống đích]
-    POLICY[Danh tính và policy] -. quyết định truy cập .-> FRONT
-    VAULT[Vault hoặc dịch vụ cấp quyền] -. credential hoặc grant .-> FRONT
-    FRONT --> AUDIT[Audit và bản ghi]
-    TARGET -. trạng thái đích khi có .-> AUDIT
+    CLIENT[Administrator client] --> FRONT[PAM portal or gateway]
+    FRONT --> TARGET[Target system]
+    POLICY[Identity and policy] -. access decision .-> FRONT
+    VAULT[Vault or authorization service] -. credential or grant .-> FRONT
+    FRONT --> AUDIT[Audit and recordings]
+    TARGET -. target state when available .-> AUDIT
 ```
 
-Trong sơ đồ tham chiếu này, ít nhất ba tình huống cần được phân biệt:
+In this reference diagram, at least three scenarios must be distinguished:
 
-| Điểm gián đoạn | Điều có thể còn tồn tại | Điều không được tự giả định |
+| Interruption point | What may still persist | What must not be assumed |
 | --- | --- | --- |
-| Client tới gateway | Gateway có thể còn giữ kênh tới target | Người dùng hiện tại vẫn được quyền gắn lại hoặc output vẫn được ghi đầy đủ |
-| Gateway tới target | Phiên hoặc tiến trình ở target có thể còn hoặc đã kết thúc | Kết nối mới sẽ tiếp tục đúng shell hoặc trạng thái cũ |
-| Gateway bị lỗi hoàn toàn | Target có thể còn một phiên không được quan sát | Gateway khác tự có đủ trạng thái để tiếp quản |
-| Chỉ mất kênh điều khiển hoặc quan sát | Kênh dữ liệu có thể vẫn hoạt động | Không còn heartbeat nghĩa là không còn thao tác đặc quyền |
+| Client to gateway | Gateway may still hold channel to target | Current user remains authorized to reattach or output is still fully captured |
+| Gateway to target | Session or processes on target may remain or have ended | New connection will resume the exact old shell or state |
+| Complete gateway failure | Target may hold an unobserved session | Another gateway inherently has enough state to take over |
+| Control or observation channel lost only | Data channel may still remain active | Missing heartbeat means no privileged operations remain |
 
-Giữ trạng thái theo từng lớp giúp tránh gán một nhãn `disconnected` cho mọi thành phần. Nếu không còn quan sát được target, trạng thái phù hợp có thể là chưa rõ thay vì đã kết thúc.
+Tracking state per layer avoids slapping one `disconnected` label onto all components. When the target is no longer observable, an appropriate state may be unknown rather than ended.
 
-## 3. Reconnect có ý nghĩa khác nhau theo giao thức
+## 3. Reconnect means different things by protocol
 
-### 3.1. Terminal và SSH
+### 3.1. Terminal and SSH
 
-Kết nối SSH mới không tự khôi phục một shell đã mất theo cách chung cho mọi triển khai. Nếu chỉ kênh client–gateway bị gián đoạn trong khi gateway giữ kết nối đích, sản phẩm có thể có khả năng cho client gắn lại kênh đó.
+A new SSH connection does not universally restore a lost shell across all deployments. If only the client–gateway leg dropped while the gateway kept the target connection, a product may allow the client to reattach to that channel.
 
-Nếu kênh gateway–target đã mất, việc mở SSH mới thường là một lần thiết lập kết nối mới. Khả năng tiếp tục công việc cũ phụ thuộc cơ chế được triển khai tại gateway hoặc target, chẳng hạn môi trường làm việc có hỗ trợ gắn lại trạng thái.
+If the gateway–target channel dropped, opening a new SSH connection is normally a fresh connection setup. Resuming previous work depends on mechanisms deployed at the gateway or target, such as a workspace supporting state reattachment.
 
-Không giả định mọi tiến trình kết thúc khi SSH ngắt. Một số công việc có thể tiếp tục theo cách chúng được khởi chạy và cấu hình đích. Cần kiểm tra trạng thái thay vì mở lại và tự chạy lại lệnh cuối.
+Do not assume all processes exit when SSH drops. Some jobs may continue depending on how they were launched and target config. Check state rather than reopening and automatically re-running the last command.
 
-Nếu dùng cơ chế giữ phiên tại target, nó cũng nằm trong phạm vi quản lý quyền và audit. Không để nó trở thành đường tiếp tục dùng quyền ngoài thời hạn PAM chỉ vì kênh mới đã được nối lại.
+If a session-persistence mechanism runs on the target, it also falls under privilege management and audit scope. Never let it become a path to continue exercising privileges past PAM time limits simply because a new channel reconnected.
 
-### 3.2. Phiên đồ họa từ xa
+### 3.2. Remote graphical sessions
 
-Một số môi trường đồ họa phân biệt ngắt kết nối với đăng xuất. Phiên tại target có thể còn ứng dụng và dữ liệu trong khi client không còn kết nối.
+Some graphical environments distinguish disconnect from logoff. Target sessions can retain applications and data while no client is connected.
 
-Reconnect cần xác định đúng phiên đích, người được quyền điều khiển và thời hạn. Đăng nhập bằng cùng một tài khoản dùng chung không tự chứng minh đó là phiên thuộc người yêu cầu hiện tại.
+Reconnect must identify the exact target session, authorized controller, and time limits. Logging in with the same shared account does not prove a session belongs to the current requester.
 
-Nếu connector hoặc target không thể phân biệt an toàn các phiên của nhiều người qua một tài khoản chung, cần điều chỉnh mô hình danh tính, giới hạn đồng thời hoặc từ chối reattach trong tình huống đó. Không chọn tùy tiện “phiên gần nhất” để gắn cho người dùng.
+If a connector or target cannot safely distinguish multiple people's sessions under a shared account, adjust the identity model, concurrency limits, or deny reattach in that scenario. Never arbitrarily attach the user to the "most recent session".
 
-### 3.3. Cơ sở dữ liệu và ứng dụng
+### 3.3. Databases and applications
 
-Kết nối mới có thể không mang theo transaction, biến phiên, khóa hoặc trạng thái ứng dụng trước đó. Hành vi khi mất kết nối phải được xác định theo hệ thống cụ thể.
+A new connection may not carry over prior transactions, session variables, locks, or application state. Behavior on disconnection must be defined per target system.
 
-Nếu client mất phản hồi sau một yêu cầu ghi, không biết chắc yêu cầu chưa thực thi. Gửi lại tự động có thể tạo tác động lặp. Reconnect của PAM không thay thế cơ chế idempotency hoặc đối soát nghiệp vụ của ứng dụng.
+If the client loses response after a write request, it is uncertain whether the request did not execute. Automatic retries can cause duplicate effects. PAM reconnect does not replace application idempotency or business reconciliation.
 
-### 3.4. Console và phiên web
+### 3.4. Consoles and web sessions
 
-Cookie, token và trạng thái xác thực với nhà cung cấp có vòng đời riêng. Khôi phục kênh proxy không nhất thiết khôi phục hoặc gia hạn được phiên tại ứng dụng.
+Cookies, tokens, and provider authentication states have independent lifecycles. Restoring a proxy channel does not necessarily restore or extend an application session.
 
-Không đưa cookie hoặc resume token vào metadata công khai để tiện reconnect. Chúng có thể là bearer credential cho phép chiếm phiên nếu bị lộ.
+Never put cookies or resume tokens into public metadata for reconnect convenience. They can act as bearer credentials enabling session hijacking if exposed.
 
-## 4. Chính sách reconnect phải ràng buộc gì?
+## 4. What must a reconnect policy bind?
 
-| Thuộc tính | Câu hỏi cần có câu trả lời |
+| Attribute | Question requiring an answer |
 | --- | --- |
-| Chủ thể | Ai được nối lại: người khởi tạo, người tiếp quản được duyệt hay workload nào? |
-| Phiên logic | Đang nối lại phiên nào và mối quan hệ với kết nối trước là gì? |
-| Target | Có đúng target, môi trường và phiên đích đã ràng buộc không? |
-| Danh tính hiệu lực | Tài khoản hoặc vai trò tại đích còn phù hợp phạm vi đã cho phép không? |
-| Approval và policy | Reconnect có nằm trong phạm vi được duyệt và policy hiện tại không? |
-| Thời gian | Còn trong grace period, thời hạn tuyệt đối và thời hạn grant không? |
-| Mức xác thực | Có cần xác thực lại hoặc xác thực bổ sung do độ mới hay rủi ro không? |
-| Số lần và đồng thời | Có giới hạn số lần nối lại hoặc số bên điều khiển không? |
-| Bằng chứng | Gateway có thể duy trì audit và recording theo cam kết không? |
-| Trạng thái đích | Đã biết phiên còn tồn tại, đã kết thúc hay chưa rõ? |
+| Subject | Who may reconnect: initiator, approved handover actor, or which workload? |
+| Logical session | Which session is resuming and what is its relationship to prior connections? |
+| Target | Do target, environment, and bound target session match? |
+| Effective identity | Does the target account or role still fit permitted scope? |
+| Approval and policy | Is reconnect within approved scope and current policy? |
+| Time | Still within grace period, absolute limit, and grant expiry? |
+| Authentication assurance | Is re-auth or step-up required due to age or risk? |
+| Count and concurrency | Are reconnect attempts or simultaneous controllers bounded? |
+| Evidence | Can the gateway sustain committed audits and recording? |
+| Target state | Is the session known alive, ended, or unknown? |
 
-Approval cho một phiên chỉ bao gồm reconnect nếu chính sách đã định nghĩa điều đó. Không dùng reconnect làm cách mở vô hạn các phiên đích mới dưới approval một lần.
+Approval for a session includes reconnect only if policy defines it. Never use reconnect to open unlimited fresh target sessions under a single-use approval.
 
-Nếu thao tác thực tế sẽ tạo một phiên mới hoặc tăng quyền ngoài phạm vi, cần đánh giá theo luồng mới tương ứng. Giao diện có nút “reconnect” không quyết định bản chất của hành động ở target.
+If the actual operation spawns a new session or expands privileges out of scope, evaluate it through the corresponding new-session flow. A UI "reconnect" button does not dictate the action's nature at the target.
 
-## 5. Kiểm tra danh tính và quyền tại thời điểm nối lại
+## 5. Checking identity and privileges at reconnect time
 
-### 5.1. Xác thực caller hiện tại
+### 5.1. Authenticate the current caller
 
-Xác thực người hoặc workload đang gửi yêu cầu. Session ID, đường link hoặc việc biết tên target không đủ để được tiếp tục phiên đặc quyền.
+Authenticate the human or workload sending the request. A session ID, link, or knowing the target name is insufficient to continue a privileged session.
 
-Ràng buộc caller với người được phép tham gia phiên, tenant và môi trường. Nếu có tiếp quản hoặc hỗ trợ, đó phải là vai trò và hành động được cho phép, có audit riêng.
+Bind the caller to permitted session participants, tenant, and environment. If takeover or assistance occurs, it must be an authorized role and action with separate auditing.
 
-Xác định khi nào cần xác thực lại. Ví dụ, policy có thể yêu cầu xác thực bổ sung khi gián đoạn lâu, thay đổi ngữ cảnh thiết bị hoặc có tín hiệu rủi ro. Không mặc định cookie cổng PAM còn hạn là đủ cho mọi reconnect.
+Define when re-authentication is required. For example, policy may demand step-up auth after long interruptions, device posture changes, or risk signals. Never assume a still-valid PAM portal cookie suffices for every reconnect.
 
-### 5.2. Đánh giá trạng thái quyền hiện tại
+### 5.2. Evaluate current privilege state
 
-Kiểm tra tài khoản người dùng còn hoạt động, approval chưa bị thu hồi theo quy tắc áp dụng, grant còn hiệu lực và target chưa bị cách ly. Policy tại thời điểm mở phiên không phải quyền bỏ qua các hạn chế mới.
+Check that the user account remains active, approval has not been revoked under applicable rules, the grant remains valid, and the target is not isolated. Policy at session open is not a license to ignore new restrictions.
 
-Nếu vai trò hiệu lực tại target đã thay đổi trong phiên, cần biết reconnect có gắn trở lại trạng thái quyền đó không. Không chỉ kiểm tra tài khoản ban đầu rồi bỏ qua một phiên đích đang giữ mức quyền cao hơn.
+If effective roles at the target changed mid-session, know whether reconnect reattaches to that privilege state. Do not merely check the initial account while ignoring a target session holding elevated privileges.
 
-Nếu không quan sát được trạng thái đích đủ để bảo đảm ràng buộc bắt buộc, áp dụng chế độ hạn chế hoặc đối soát theo thiết kế. Không tự coi trạng thái thiếu là hợp lệ.
+When target state cannot be observed well enough to guarantee mandatory obligations, apply restricted mode or reconciliation per design. Never treat missing state as valid.
 
-### 5.3. Kiểm tra trước bước gắn thực tế
+### 5.3. Check right before actual attachment
 
-Có thể xảy ra thay đổi giữa lần đánh giá policy và lúc gateway gắn vào phiên. Quy trình cần hạn chế khoảng trống đó và kiểm tra các ràng buộc quan trọng tại điểm thực thi.
+Changes can occur between policy evaluation and when the gateway attaches to the session. Flows must narrow that gap and check critical constraints at enforcement points.
 
-Nếu approval bị thu hồi hoặc có yêu cầu terminate trong lúc reconnect đang chờ, không để một kết quả xác thực cũ làm sống lại phiên. Cần điều phối trạng thái và thế hệ kết nối phù hợp.
+If approval is revoked or termination is requested while reconnect is pending, never let a stale authentication result revive the session. Coordinate connection state and generation appropriately.
 
-## 6. Resume token và quyền điều khiển
+## 6. Resume tokens and control rights
 
-### 6.1. Phân biệt identifier với capability
+### 6.1. Distinguish identifiers from capabilities
 
-`session_id` là mã đối chiếu nếu thiết kế định nghĩa như vậy. Resume token hoặc artifact được dùng để gắn vào phiên có thể mang quyền truy cập và phải được bảo vệ như credential.
+`session_id` is a reference identifier when defined as such by design. Resume tokens or artifacts used to attach to a session can carry access authority and must be protected like credentials.
 
-Nếu sử dụng token reconnect, cần thiết kế các thuộc tính như:
+When using reconnect tokens, design properties such as:
 
-- Gắn với phiên, chủ thể hoặc bên nhận được phép, tenant và gateway hay dịch vụ nhận phù hợp.
-- Có thời hạn ngắn theo mục đích và không vượt các hạn truy cập áp dụng.
-- Có khả năng kiểm tra trạng thái sử dụng hoặc thu hồi theo yêu cầu hệ thống.
-- Được truyền qua kênh bảo vệ; không nằm trong URL, log, trace hoặc thông báo không được kiểm soát.
-- Có quy tắc phát lại, thay thế và xử lý khi bị nghi lộ.
+- Bound to session, authorized subject or recipient, tenant, and appropriate gateway or service.
+- Short-lived per purpose and never exceeding applicable access bounds.
+- Capable of checking usage status or revocation per system requirements.
+- Transmitted over protected channels; never in URLs, logs, traces, or uncontrolled notifications.
+- Rules for replay, replacement, and suspected compromise handling.
 
-Chữ ký hợp lệ không tự chứng minh token chưa bị dùng lại hoặc phiên chưa bị thu hồi. Cách kiểm tra phải phù hợp mô hình tin cậy và trạng thái của hệ thống.
+A valid signature alone does not prove a token has not been reused or the session unrevoked. Verification must fit the system's trust model and state.
 
-### 6.2. Một người điều khiển hay nhiều người?
+### 6.2. Single controller or multiple?
 
-Nếu chỉ cho một bên điều khiển, thao tác chiếm quyền điều khiển cần được điều phối nguyên tử hoặc bằng cơ chế tương đương. Hai tab cùng reconnect không được tạo hai chủ điều khiển ngoài dự kiến.
+If only one controller is allowed, control takeover must be coordinated atomically or by an equivalent mechanism. Two tabs reconnecting simultaneously must not produce two unexpected controllers.
 
-Nếu cho phép đồng điều khiển, phải là chế độ rõ ràng với danh tính, vai trò và bằng chứng phù hợp. Người chỉ được xem không nên có khả năng gửi input chỉ vì đã gắn vào cùng một phiên.
+If co-control is permitted, it must be an explicit mode with appropriate identities, roles, and evidence. View-only participants should not be able to send input just by attaching to the same session.
 
-Khi thay token hoặc chuyển quyền điều khiển, cần xét client cũ vẫn còn chạy. Không dựa vào việc đóng cửa sổ mới để bảo đảm client cũ đã hết quyền.
+When rotating tokens or transferring control, account for old clients still running. Never rely on closing a new window to ensure an old client lost access.
 
-## 7. Thời hạn không được kéo dài do reconnect
+## 7. Time limits must not extend due to reconnect
 
-### 7.1. Các loại timeout
+### 7.1. Timeout types
 
-| Giới hạn | Ý nghĩa |
+| Limit | Meaning |
 | --- | --- |
-| Thời hạn truy cập tuyệt đối | Mốc kết thúc được phép theo policy hoặc approval |
-| Thời hạn grant hoặc credential | Hiệu lực thực tế của quyền hay vật liệu xác thực |
-| Idle timeout | Giới hạn không hoạt động theo định nghĩa đã chọn |
-| Disconnected timeout | Khoảng cho phép trạng thái ngắt tồn tại trước hành động xử lý |
-| Reconnect grace period | Khoảng được xem xét nối lại sau gián đoạn |
+| Absolute access limit | Permitted end timestamp per policy or approval |
+| Grant or credential lifetime | Actual validity of privileges or auth material |
+| Idle timeout | Inactivity limit per chosen definition |
+| Disconnected timeout | Duration a disconnected state may persist before action |
+| Reconnect grace period | Window during which reconnect is considered after interruption |
 
-Các bộ đếm không nên được reset tùy tiện về toàn bộ thời lượng ban đầu. Đặc biệt, reconnect không làm mới thời hạn tuyệt đối của approval hoặc grant.
+Timers should not arbitrarily reset to the full initial duration. In particular, reconnect never refreshes approval or grant absolute limits.
 
-Idle cần có định nghĩa: không có input người dùng, không có hoạt động giao thức hay một dấu hiệu khác. Keepalive không nhất thiết chứng minh người dùng đang làm việc.
+Idle requires a definition: no user input, no protocol activity, or another signal. Keepalives do not necessarily prove a user is working.
 
-### 7.2. Ví dụ giới hạn thời gian
+### 7.2. Time limit example
 
-Một phiên có quyền truy cập đến 02:30 UTC, grant đích đến 02:25, và grace period reconnect là 5 phút. Nếu ngắt lúc 02:10, hạn xem xét reconnect không nên vượt 02:15 theo grace period trong ví dụ này, đồng thời truy cập sau nối lại vẫn phải kết thúc theo các giới hạn áp dụng.
+A session has access until 02:30 UTC, a target grant until 02:25, and a 5-minute reconnect grace period. If disconnected at 02:10, reconnect consideration should not pass 02:15 under this grace period, and post-reconnect access must still end per applicable limits.
 
-Nếu ngắt lúc 02:24, không thể cấp lại thêm 5 phút hoạt động bất chấp grant hết hạn lúc 02:25. Phải áp dụng hạn còn lại và cơ chế đích, hoặc từ chối nếu không đáp ứng được chính sách.
+If disconnected at 02:24, an extra 5 minutes of activity cannot be granted despite the grant expiring at 02:25. Apply remaining limits and target mechanisms, or deny if policy cannot be met.
 
-Các con số trên chỉ minh họa cách ràng buộc, không phải mặc định cho mọi môi trường. Cũng cần xác định rõ biên thời gian và hành vi khi yêu cầu đến sát hạn.
+Numbers above illustrate constraint binding, not defaults for every environment. Also define exact time boundaries and behavior near limits.
 
-Với password tĩnh, metadata `access_until` không tự làm password hết hiệu lực. Reconnect an toàn cần nối với kiểm soát phiên, quyền đích và vòng đời credential thực tế.
+For static passwords, an `access_until` metadata field does not invalidate the password on its own. Secure reconnect must tie into session controls, target privileges, and actual credential lifecycles.
 
-## 8. Luồng reconnect tham chiếu
+## 8. Reference reconnect flow
 
 ```mermaid
 flowchart TD
-    ACTIVE[Phiên được quan sát đang hoạt động] --> LOST[Phát hiện gián đoạn kênh]
-    LOST --> OBSERVE[Xác định trạng thái còn biết và chưa rõ]
-    OBSERVE --> REQUEST[Yêu cầu reconnect]
-    REQUEST --> AUTH[Xác thực caller và đánh giá quyền hiện tại]
-    AUTH -->|Không đủ điều kiện| DENY[Chặn reconnect và xử lý trạng thái còn tồn tại]
-    AUTH -->|Đủ điều kiện| RESERVE[Giữ quyền gắn hoặc điều khiển]
-    RESERVE --> CLASSIFY[Xác định gắn lại hay cần phiên mới]
-    CLASSIFY -->|Gắn lại được hỗ trợ| ATTACH[Gắn đúng phiên và đúng thế hệ kết nối]
-    CLASSIFY -->|Cần phiên mới| NEW[Đánh giá theo luồng mở phiên mới]
-    ATTACH --> VERIFY[Xác minh kết quả và tiếp tục ghi nhận]
+    ACTIVE[Observed active session] --> LOST[Channel interruption detected]
+    LOST --> OBSERVE[Determine known and unknown states]
+    OBSERVE --> REQUEST[Reconnect request]
+    REQUEST --> AUTH[Authenticate caller and evaluate current rights]
+    AUTH -->|Conditions unmet| DENY[Block reconnect and handle lingering state]
+    AUTH -->|Eligible| RESERVE[Reserve attach or control right]
+    RESERVE --> CLASSIFY[Determine reattach vs new session]
+    CLASSIFY -->|Reattach supported| ATTACH[Attach exact session and connection generation]
+    CLASSIFY -->|New session needed| NEW[Evaluate via new-session authorization flow]
+    ATTACH --> VERIFY[Verify outcome and continue capture]
     VERIFY --> ACTIVE
-    ATTACH -->|Kết quả chưa rõ| RECON[Đối soát trước khi thử tiếp]
+    ATTACH -->|Outcome unknown| RECON[Reconcile before retrying]
 ```
 
-Đây là luồng logic. Chặn reconnect không đồng nghĩa đã chấm dứt phiên tại target; việc dọn quyền, phiên hoặc tác vụ còn tồn tại là một bước cần theo dõi riêng.
+This is a logical flow. Blocking reconnect does not mean the target session terminated; cleaning up remaining privileges, sessions, or tasks is a separate tracked step.
 
-Mã giả sau minh họa các ràng buộc, không phải API của một sản phẩm:
+The pseudocode below illustrates constraints, not a product API:
 
 ```text
 caller = authenticate_current_caller(request)
@@ -214,118 +214,118 @@ else:
 record_observed_outcome_without_secret(attempt)
 ```
 
-Các kiểm tra phải có hiệu lực tại backend và điểm thực thi. Một giao diện khóa nút reconnect không đủ để ngăn request đồng thời hoặc caller sửa tham số.
+Checks must hold at the backend and enforcement points. Disabling a UI reconnect button is insufficient against concurrent requests or parameter tampering.
 
-## 9. Chạy đồng thời, retry và kết quả chưa rõ
+## 9. Concurrency, retries, and uncertain outcomes
 
-### 9.1. Hai client cùng nối lại
+### 9.1. Two clients reconnecting together
 
-Ràng buộc mỗi lần thử với session, caller, target, chế độ và thế hệ kết nối. Dùng cơ chế điều phối để chỉ các bên được phép nắm quyền điều khiển.
+Bind each attempt to session, caller, target, mode, and connection generation. Use coordination so only authorized parties hold control.
 
-Idempotency key có thể giúp nhận diện gửi lại cùng thao tác. Nó phải có phạm vi; dùng lại key với session, chủ thể hoặc đích khác cần bị từ chối hoặc báo xung đột.
+Idempotency keys help detect resends of the same operation. They must be scoped; reusing a key across different sessions, subjects, or targets must be rejected or flagged as conflict.
 
-Không coi key do client tự chọn là bằng chứng được phép nhận kết quả của một thao tác cũ. Xác thực và kiểm tra quyền vẫn cần được thực hiện.
+Never treat a client-chosen key as proof of authorization to retrieve an old operation's result. Authentication and permission checks remain required.
 
-### 9.2. Callback hoặc heartbeat cũ
+### 9.2. Stale callbacks or heartbeats
 
-Một lần thử cũ có thể phản hồi sau khi người dùng đã nối lại bằng một lần mới hoặc phiên đã bị terminate. Nếu chỉ lấy thông báo đến sau cùng, hệ thống có thể ghi đè trạng thái mới bằng dữ liệu cũ.
+An old attempt may respond after the user already reconnected via a newer attempt or the session terminated. Accepting only the latest-arriving message can overwrite current state with stale data.
 
-Giữ định danh lần thử, connection ID, thứ tự trong phạm vi nguồn hoặc generation phù hợp. Chỉ cho kết quả còn hợp lệ cập nhật quyền điều khiển và trạng thái hiện tại.
+Retain attempt IDs, connection IDs, per-source sequence numbers, or appropriate generations. Allow only valid attempts to update control rights and current state.
 
-Đây không phải lý do bỏ bằng chứng cũ. Sự kiện đến muộn vẫn có giá trị lịch sử nhưng không được tự mở lại một phiên đã bị kết thúc.
+This is not a reason to discard old evidence. Late events retain historical value, yet must never reopen a terminated session.
 
-### 9.3. Timeout sau khi gắn
+### 9.3. Timeout after attaching
 
-Gateway có thể đã gắn vào phiên đích nhưng client không nhận được xác nhận. Retry mù có thể mở thêm kênh, thêm phiên hoặc thêm bên điều khiển.
+The gateway may have attached to the target session while the client missed confirmation. Blind retries can open extra channels, extra sessions, or extra controllers.
 
-Giữ trạng thái `reattach_uncertain` hoặc tương đương và đối soát trước khi tạo hành động mới. Nếu có một token dùng một lần đã được tiêu thụ, không tự coi nó chưa dùng chỉ vì response thất bại.
+Hold a `reattach_uncertain` or equivalent state and reconcile before initiating a new action. If a single-use token was consumed, never treat it as unused merely because the response failed.
 
-Có thể cấp artifact thay thế sau khi kiểm tra trạng thái và quyền hiện tại nếu thiết kế cho phép. Không trả lại lượt sử dụng hoặc khôi phục token cũ một cách tự động.
+Replacement artifacts may be issued after verifying current state and rights if design permits. Never automatically refund usage counts or restore old tokens.
 
-### 9.4. Giới hạn retry
+### 9.4. Retry limits
 
-Đặt giới hạn số lần, khoảng chờ và thời gian tổng. Dừng khi hết quyền, hết grace period, bị thu hồi, phát hiện sai target hoặc có nguy cơ gây khóa tài khoản.
+Set caps on attempts, backoff, and total duration. Stop upon expired rights, expired grace periods, revocation, target mismatch, or account-lockout risk.
 
-Phân biệt lỗi mạng với lỗi xác thực, thiếu quyền và trạng thái phiên không tồn tại. Không liên tục thử credential cũ chỉ vì lần đầu không nối lại được.
+Distinguish network errors from auth errors, missing permissions, and non-existent session states. Do not keep hammering old credentials just because the first attempt failed to reconnect.
 
-## 10. Gateway lỗi và khả năng tiếp quản
+## 10. Gateway failure and takeover capability
 
-### 10.1. Không đồng nhất HA với resume phiên
+### 10.1. Do not equate HA with session resume
 
-Một cụm gateway có thể tiếp tục nhận kết nối mới khi một nút lỗi nhưng chưa chắc tiếp quản được kênh đang tồn tại. Trạng thái giao thức, bộ nhớ, credential tạm thời hoặc vật liệu bảo vệ kênh có thể không được chia sẻ theo cách cho phép resume.
+A gateway cluster can keep accepting new connections when a node fails without inherently taking over existing channels. Protocol state, memory, ephemeral credentials, or channel-protection material might not be shared in a resumable way.
 
-Cần xác định rõ sản phẩm hỗ trợ điều gì: nối lại client tới cùng gateway, tái thiết kết nối target, gắn vào phiên đích được giữ lại hay chỉ mở phiên mới.
+Specify clearly what the product supports: client reconnecting to the same gateway, re-establishing target connections, attaching to preserved target sessions, or only opening new sessions.
 
-Không quảng bá chuyển gateway như tiếp tục phiên liền mạch nếu thực tế shell hoặc trạng thái ứng dụng đã thay đổi. Metadata và thông báo cho người vận hành cần phản ánh đúng hành vi.
+Never advertise gateway switching as seamless session continuation if shells or app states actually reset. Metadata and operator notices must reflect true behavior.
 
-### 10.2. Ngăn hai gateway cùng điều khiển
+### 10.2. Preventing dual-gateway control
 
-Nếu gateway cũ chưa chắc đã dừng, một gateway mới không nên tự chiếm cùng phiên mà không có cơ chế điều phối phù hợp. Cần xét cả kênh cũ, quyền điều khiển và khả năng còn gửi input tới target.
+If an old gateway is not confirmed stopped, a new gateway should not seize the same session without proper coordination. Consider old channels, control rights, and ability to keep sending input to the target.
 
-Khóa hoặc lease ở lớp quản lý chỉ có ý nghĩa đầy đủ nếu đường thực thi ngăn được tác vụ cũ tiếp tục ngoài quyền. Khi không bảo đảm được, có thể cần hạn chế, chấm dứt đường cũ theo cơ chế hỗ trợ hoặc chuyển sang quy trình phục hồi có người xử lý.
+Control-plane locks or leases only provide full protection if execution paths prevent stale tasks from continuing out of authority. Where unguaranteeable, restrict operations, close old paths via supported mechanisms, or escalate to human-handled recovery.
 
-### 10.3. Khi không biết target còn phiên hay không
+### 10.3. When target session persistence is unknown
 
-Đối soát bằng nguồn có thẩm quyền phù hợp: gateway, agent hoặc API target nếu có. Dùng target session reference và ràng buộc danh tính, không chọn tùy ý một phiên cùng username.
+Reconcile using an authoritative source: gateway, agent, or target API if available. Use target session references and identity bindings rather than arbitrarily picking any session with the same username.
 
-Nếu không thể xác minh an toàn, không âm thầm tạo phiên mới rồi vẫn gọi là tiếp tục phiên cũ. Có thể chặn reattach và đánh giá một phiên mới riêng, đồng thời theo dõi phiên cũ chưa rõ.
+If unable to verify safely, do not silently create a new session while calling it resuming the old one. Block reattach and evaluate a separate new session while tracking the unknown old session.
 
-## 11. Không tự phát lại thao tác đang dở
+## 11. Never automatically replay in-flight operations
 
-Mất kết nối sau khi gửi một lệnh không cho biết lệnh đã nhận, đang chạy, đã hoàn tất hay chưa từng tới đích. Reconnect không giải quyết được sự không chắc chắn đó bằng cách gửi lại mọi input.
+Dropping connectivity after sending a command does not reveal whether it was received, is running, completed, or never reached the target. Reconnect does not resolve that uncertainty by resending all input.
 
-Ví dụ, người quản trị gửi yêu cầu thay đổi cấu hình rồi mất phản hồi. Gửi lại có thể tạo tác động lặp hoặc ghi đè trạng thái mới. Cần kiểm tra kết quả ở ứng dụng hay target trước.
+For example, an administrator sends a configuration change and loses response. Automatic resending can duplicate impact or overwrite newer state. Inspect application or target results first.
 
-Các nguyên tắc thực hành gồm:
+Practical rules include:
 
-- Không tự gửi lại lệnh, thao tác clipboard hoặc yêu cầu nghiệp vụ chỉ vì giao diện vừa kết nối lại.
-- Nếu tầng giao thức hỗ trợ resume dữ liệu, dùng đúng cơ chế của nó; không tự suy ra rằng replay cả lệnh là an toàn.
-- Đánh dấu trạng thái thao tác chưa rõ và hướng người vận hành tới phương pháp đối soát phù hợp.
-- Phân biệt khôi phục hiển thị output với thực thi lại input.
-- Với tác vụ không tương tác, dùng cơ chế theo dõi job hoặc idempotency của ứng dụng khi có, thay vì dựa vào vòng đời terminal.
+- Never auto-resend commands, clipboard actions, or business requests simply because the UI reconnected.
+- If the protocol layer supports data-stream resume, use its native mechanism; never infer replaying entire commands is safe.
+- Mark operation state unknown and guide operators toward appropriate reconciliation methods.
+- Separate restoring output display from re-executing input.
+- For non-interactive tasks, rely on job tracking or application idempotency where available rather than terminal lifecycles.
 
-Output được lưu đệm cũng có thể chứa dữ liệu nhạy cảm. Chỉ cấp lại cho chủ thể hiện tại còn được phép xem; không coi buffer là dữ liệu công khai vì nó đã xuất hiện trong phiên trước.
+Buffered output can also hold sensitive data. Serve it only to currently authorized subjects; never treat buffers as public data just because they appeared earlier in the session.
 
-## 12. Audit, metadata và tính liên tục của bản ghi
+## 12. Audit, metadata, and recording continuity
 
-### 12.1. Một phiên logic, nhiều lần kết nối
+### 12.1. One logical session, multiple connections
 
-Giữ session ID ổn định khi định nghĩa policy coi đây là cùng một phiên; tạo connection ID và reconnect attempt ID cho các lần tương ứng. Nếu thực tế là phiên mới, dùng định danh mới và liên kết về phiên trước khi cần.
+Keep the session ID stable when policy defines it as the same session; generate connection IDs and reconnect attempt IDs for each attempt. If it is actually a new session, assign a new identifier and link back to the prior session where needed.
 
-Các sự kiện hữu ích gồm:
+Useful events include:
 
-| Sự kiện minh họa | Thông tin cần giữ |
+| Illustrative event | Info to retain |
 | --- | --- |
-| `connection.lost` | Lớp bị gián đoạn, nguồn quan sát, thời điểm và trạng thái chưa rõ |
-| `reconnect.requested` | Caller, session, thiết bị hoặc nguồn nếu phù hợp, lần thử |
-| `reconnect.authorized` hoặc `reconnect.denied` | Decision reference, policy, lý do, giới hạn còn lại |
-| `reconnect.reserved` | Chủ thể hoặc gateway được giữ quyền gắn, generation nếu dùng |
-| `session.reattached` | Kết nối mới, target session reference và kết quả quan sát |
-| `reconnect.uncertain` | Điểm lỗi, điều chưa biết, owner xử lý |
-| `controller.changed` | Người hoặc client cũ, bên mới, lý do và quyền điều khiển |
-| `session.terminated` | Kết quả chấm dứt ở lớp tương ứng, không chỉ lệnh đã gửi |
+| `connection.lost` | Interrupted layer, observation source, timestamp, and unknown states |
+| `reconnect.requested` | Caller, session, device or source if applicable, attempt |
+| `reconnect.authorized` or `reconnect.denied` | Decision reference, policy, reason, remaining limits |
+| `reconnect.reserved` | Subject or gateway holding attach rights, generation if used |
+| `session.reattached` | New connection, target session reference, and observed outcome |
+| `reconnect.uncertain` | Failure point, unknowns, remediation owner |
+| `controller.changed` | Prior person/client, new party, reason, and control rights |
+| `session.terminated` | Termination outcome at respective layer, not merely sent command |
 
-Không ghi resume token, cookie, password, private key hoặc response chứa credential vào audit. Dùng tham chiếu cần thiết và phân quyền cả metadata.
+Never log resume tokens, cookies, passwords, private keys, or credential-bearing responses into audits. Use necessary references and authorize metadata too.
 
-### 12.2. Khoảng trống bằng chứng
+### 12.2. Evidence gaps
 
-Nếu client mất kết nối nhưng gateway vẫn thu thập từ target, bản ghi có thể còn tiếp tục. Nếu gateway mất khả năng thu thập, có thể xuất hiện khoảng trống. Cần nêu rõ nguồn và khoảng thời gian được quan sát.
+If the client disconnects while the gateway continues capturing from the target, recording may stay continuous. If the gateway loses capture ability, gaps can arise. Explicitly document observed sources and intervals.
 
-Liên kết các đoạn recording bằng manifest hoặc cơ chế tương đương. Giữ thứ tự, thời gian, nguồn và tình trạng đầy đủ theo khả năng hệ thống.
+Link recording segments via manifests or equivalents. Preserve ordering, timestamps, sources, and completeness status per system capabilities.
 
-Không nối các đoạn thành một video trông liên tục rồi che giấu khoảng không có dữ liệu. Nếu chỉ biết khoảng gián đoạn ước lượng, ghi rõ độ không chắc chắn thay vì bịa thời gian chính xác.
+Never stitch segments into a seemingly seamless video hiding unrecorded intervals. If only an estimated gap interval is known, record uncertainty rather than fabricating exact timestamps.
 
-Kiểm tra recording ở cả trước và sau reconnect. Một nhãn “recording enabled” chưa chứng minh các đoạn mới đã tải lên hoặc được bảo vệ đầy đủ.
+Verify recording both before and after reconnect. A "recording enabled" label does not prove new segments uploaded or received full protection.
 
-### 12.3. Thời lượng và báo cáo
+### 12.3. Duration and reporting
 
-Thời gian phiên logic, tổng thời gian các kênh hoạt động và khoảng ngắt là các đại lượng khác nhau. Định nghĩa rõ trước khi báo cáo hoặc dùng cho policy.
+Logical session span, total active channel time, and disconnected intervals are distinct quantities. Define them clearly before reporting or using in policy.
 
-Không loại mọi khoảng disconnected khỏi thời hạn tuyệt đối chỉ để người dùng luôn nhận đủ một lượng thời gian active. Nếu chính sách có ngân sách thời gian hoạt động riêng, nó vẫn phải nằm trong các hạn tổng thể đã chấp thuận.
+Never subtract all disconnected intervals from absolute limits just to guarantee users a fixed amount of active time. If policy grants a separate active-time budget, it must still stay within overall approved limits.
 
-## 13. Policy reconnect minh họa
+## 13. Illustrative reconnect policy
 
-Cấu hình dưới đây mô tả ý định, không phải schema của một sản phẩm:
+The configuration below expresses intent, not a product schema:
 
 ```yaml
 reconnect_policy:
@@ -352,80 +352,80 @@ reconnect_policy:
     require_gap_visibility: true
 ```
 
-Mỗi tham chiếu cần được ánh xạ tới hành vi thực tế: mức xác thực, hạn, số lần, cách xác minh đích và tiêu chí bằng chứng. Các cờ cấu hình không tự chứng minh backend đã thực thi.
+Each reference must map to real behavior: auth level, limits, retry counts, target verification method, and evidence criteria. Config flags do not prove backend enforcement.
 
-Nếu một điều kiện không thể đáp ứng ở giao thức hoặc target đang dùng, cần điều chỉnh luồng và tiêu chí chấp nhận. Không gắn nhãn an toàn cho một hành vi chưa được hỗ trợ.
+If a condition cannot be met for a protocol or target in use, adjust the flow and acceptance criteria. Never label an unsupported behavior as safe.
 
-## 14. Tình huống: kỹ sư mất mạng khi bảo trì Orders
+## 14. Scenario: engineer loses network during Orders maintenance
 
-An đang thao tác qua gateway vào máy chủ production. Phiên logic được phép đến 02:30 UTC, grant tại đích đến 02:25 và policy minh họa cho phép xem xét reconnect trong 5 phút sau ngắt.
+An operates via gateway on a production server. The logical session is permitted until 02:30 UTC, target grant until 02:25, and illustrative policy considers reconnect for 5 minutes after drop.
 
-### Bước 1: Phát hiện gián đoạn
+### Step 1: Detecting interruption
 
-Lúc 02:10, client mất mạng. Gateway vẫn quan sát kênh đích hoạt động và tiếp tục thu thập theo cấu hình. Metadata ghi client disconnected, không ghi target session ended.
+At 02:10, the client loses network. The gateway still observes the target channel active and keeps capturing per config. Metadata logs client disconnected, not target session ended.
 
-Một lệnh bảo trì vừa được gửi có kết quả chưa rõ với người dùng. Luồng reconnect không tự đưa lệnh đó vào hàng đợi gửi lại.
+A maintenance command just sent has an outcome unknown to the user. The reconnect flow does not auto-queue that command for resending.
 
-### Bước 2: Xác thực và ràng buộc
+### Step 2: Authentication and binding
 
-Lúc 02:12, An gửi reconnect. PAM xác thực caller hiện tại, kiểm tra policy, approval, grant và target. Một yêu cầu từ người khác biết session ID bị từ chối.
+At 02:12, An sends a reconnect. PAM authenticates the current caller and checks policy, approval, grant, and target. A request from someone else knowing the session ID is denied.
 
-Gateway đối chiếu đúng phiên đích và quyền điều khiển. Hai tab của An cùng gửi request được điều phối thành một lần gắn hoặc trả trạng thái đã tồn tại theo thiết kế.
+The gateway cross-checks the exact target session and control rights. Two tabs from An sending concurrent requests are coordinated into one attach or return existing state per design.
 
-### Bước 3: Nối lại đúng trạng thái
+### Step 3: Reattaching to the right state
 
-Kênh mới được gắn vào phiên còn tồn tại mà sản phẩm hỗ trợ. Connection ID mới được nối với session ID cũ, output được cấp theo quyền hiện tại và các đoạn bản ghi giữ được quan hệ.
+The new channel attaches to the existing session supported by the product. The new connection ID links to the old session ID, buffered output is served per current rights, and recording segments retain linkage.
 
-An kiểm tra trạng thái lệnh bảo trì bằng nguồn phù hợp trước khi quyết định thực hiện hành động tiếp theo. Không suy rằng mất màn hình nghĩa là lệnh chưa chạy.
+An verifies the maintenance command status via an appropriate source before deciding next steps. Never infer that losing screen visibility meant the command did not run.
 
-### Bước 4: Áp dụng hạn còn lại
+### Step 4: Applying remaining limits
 
-Reconnect lúc 02:12 không tạo thêm toàn bộ thời lượng ban đầu. Grant vẫn kết thúc theo mốc 02:25 nếu không có một quyết định mới hợp lệ và cơ chế tương ứng.
+Reconnecting at 02:12 does not grant a full fresh duration. The grant still expires at 02:25 without a valid new decision and matching mechanism.
 
-Nếu An yêu cầu lại sau khi quyền đã hết hoặc phiên đã bị terminate, PAM từ chối hồi sinh phiên. Nhu cầu tiếp tục phải đi qua luồng truy cập mới phù hợp.
+If An requests again after rights expire or the session terminated, PAM refuses to resurrect the session. Continuing work must go through an appropriate new access flow.
 
-### Biến thể: gateway đã hỏng
+### Variant: gateway failed
 
-Nếu gateway cũ không còn hoạt động và kiến trúc không hỗ trợ chuyển trạng thái, gateway mới không tự tuyên bố đã resume cùng shell. Hệ thống đối soát phiên cũ và đánh giá mở phiên mới riêng nếu cần.
+If the old gateway is down and the architecture cannot transfer state, the new gateway does not falsely claim it resumed the same shell. The system reconciles the old session and evaluates opening a separate new session if needed.
 
-Trường hợp target còn một phiên đặc quyền không được kiểm soát đầy đủ phải tiếp tục được theo dõi. Một client mới kết nối thành công không giải quyết phần tồn đọng đó.
+Cases where the target retains an insufficiently controlled privileged session must continue being tracked. A new client connecting successfully does not resolve that leftover state.
 
-## 15. Ma trận kiểm thử chấp nhận
+## 15. Acceptance testing matrix
 
-Thực hiện các phép thử trong môi trường và phạm vi được chấp thuận; không gây mất kết nối production chỉ để kiểm tra một nhãn tính năng.
+Execute tests in approved environments and scopes; never disrupt production connectivity merely to test a feature label.
 
-| Trường hợp | Điều kiện đạt |
+| Case | Pass condition |
 | --- | --- |
-| Mất kênh client nhưng đích còn hoạt động | Phân biệt đúng lớp, kiểm tra lại quyền và gắn đúng phiên khi được hỗ trợ |
-| Kênh target đã mất | Không giả định trạng thái cũ tự tiếp tục; chọn đúng luồng resume hoặc phiên mới |
-| Người khác dùng session ID | Bị từ chối dù biết định danh |
-| Artifact reconnect bị phát lại | Áp dụng đúng ràng buộc sử dụng, thời hạn và caller |
-| Hai client nối đồng thời | Không có hai bên điều khiển ngoài policy |
-| Approval hoặc grant bị thu hồi khi đang chờ | Không dùng quyết định cũ để mở lại quyền trái phép |
-| Reconnect sát hạn | Không vượt hạn tuyệt đối hoặc hạn grant thực tế |
-| Gateway chuyển nút | Hành vi đúng khả năng sản phẩm, không mất kiểm soát gateway cũ |
-| Mất xác nhận sau attach | Đối soát trước lần gắn mới, không tự reset lượt dùng |
-| Callback hoặc heartbeat cũ đến muộn | Không ghi đè trạng thái mới hoặc hồi sinh phiên đã kết thúc |
-| Lệnh trước ngắt có kết quả chưa rõ | Không tự phát lại thao tác nghiệp vụ |
-| Recording có khoảng trống | Hiển thị và giữ bằng chứng về phần thiếu |
-| Target dùng tài khoản chung | Không gắn nhầm phiên của người khác chỉ từ username |
-| Log, trace và export | Không lộ token nối lại, cookie hoặc credential |
+| Client channel drops while target stays active | Layers separated, rights rechecked, right session reattached when supported |
+| Target channel lost | Old state not assumed continuing; selects right resume or new-session flow |
+| Another person uses session ID | Denied despite knowing identifier |
+| Reconnect artifact replayed | Usage, expiry, and caller bindings enforced |
+| Two clients attach concurrently | No dual controllers violating policy |
+| Approval or grant revoked while pending | Stale decision cannot reopen access illicitly |
+| Reconnect near cutoff | Never exceeds absolute or actual grant deadline |
+| Gateway switches nodes | Behavior matches product capability without losing control of old gateway |
+| Confirmation lost after attach | Reconciles before new attach; never auto-resets usage counts |
+| Stale callbacks or heartbeats arrive late | Never overwrites new state or resurrects terminated sessions |
+| Pre-drop command outcome unknown | Does not auto-replay business operations |
+| Recording has gaps | Displays and preserves evidence of missing parts |
+| Target uses shared account | Never mis-attaches another's session from username alone |
+| Logs, traces, and exports | Expose no resume tokens, cookies, or credentials |
 
-Các chỉ số hữu ích gồm tỷ lệ reconnect thành công theo giao thức, thời gian gián đoạn, số lần bị từ chối theo lý do, phiên đích chưa rõ sau lỗi gateway, sự kiện điều khiển xung đột và khoảng trống recording chưa được xử lý.
+Useful metrics include reconnect success rate by protocol, outage duration, denial counts by reason, unknown target sessions post-gateway failure, control conflict events, and unaddressed recording gaps.
 
-Tỷ lệ reconnect cao không phải mục tiêu duy nhất. Một hệ thống từ chối đúng yêu cầu hết hạn tốt hơn hệ thống nối lại mọi phiên bằng cách bỏ qua kiểm soát.
+A high reconnect rate is not the sole goal. A system that properly rejects expired requests outperforms one that reconnects everything by bypassing controls.
 
-## 16. Bài thực hành thiết kế
+## 16. Design exercise
 
-Thiết kế reconnect cho một phiên terminal và một phiên đồ họa:
+Design reconnect for a terminal session and a graphical session:
 
-1. Vẽ các lớp client, gateway và target; xác định trạng thái nào còn tồn tại khi từng kênh ngắt.
-2. Định nghĩa khi nào giữ session ID, khi nào tạo connection ID mới và khi nào phải mở phiên logic mới.
-3. Liệt kê kiểm tra caller, target, danh tính hiệu lực, approval và quyền hiện tại.
-4. Tính giới hạn reconnect khi grace period, hạn phiên và hạn grant khác nhau.
-5. Mô tả chống phát lại token và điều phối hai client cùng nối lại.
-6. Xử lý timeout sau attach và gateway cũ chưa chắc đã ngừng gửi input.
-7. Thiết kế bằng chứng cho khoảng trống recording và lệnh có kết quả chưa rõ.
-8. Viết tiêu chí kết thúc khi không thể resume an toàn nhưng target có thể còn phiên đặc quyền.
+1. Diagram client, gateway, and target layers; identify which state persists when each channel drops.
+2. Define when to preserve `session_id`, when to generate a new `connection_id`, and when to open a new logical session.
+3. List checks for caller, target, effective identity, approval, and current privileges.
+4. Compute reconnect limits when grace period, session limit, and grant limit differ.
+5. Describe anti-replay for tokens and coordinating two clients reconnecting together.
+6. Handle timeout post-attach and old gateways not confirmed stopped from sending input.
+7. Design evidence for recording gaps and unknown-outcome commands.
+8. Write termination criteria when safe resume is impossible yet the target may still hold a privileged session.
 
-Bản thiết kế đạt yêu cầu khi reconnect khôi phục đúng khả năng tương tác đã được cho phép, giữ nguyên các giới hạn và không che trạng thái chưa rõ. Trong PAM, tiếp tục một phiên phải luôn đi cùng tiếp tục kiểm soát danh tính, quyền và bằng chứng.
+The design passes when reconnect restores only permitted interactive capability, preserves all limits, and never hides unknown states. In PAM, continuing a session must always accompany continuing control of identity, privileges, and evidence.

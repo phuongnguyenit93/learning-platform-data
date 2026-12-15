@@ -1,352 +1,352 @@
-# Quyền của chủ thể dữ liệu
+# Data Subject Rights
 
-Một học viên đọc thông báo quyền riêng tư của nền tảng học trực tuyến và thấy câu “Chúng tôi tôn trọng quyền riêng tư của bạn”. Nhưng họ không tìm được cách xem dữ liệu đã lưu, sửa hồ sơ sai, rút lựa chọn tiếp thị hoặc yêu cầu xử lý dữ liệu khi ngừng học. Bộ phận hỗ trợ chuyển yêu cầu qua nhiều nhóm, còn hệ thống chỉ có một nút “Xóa tài khoản” không liên kết với kho phân tích và nhà cung cấp. **Thông báo quyền riêng tư có câu chữ tích cực chưa đủ để quyền của chủ thể thực sự được thực hiện.**
+A learner reads an online learning platform’s privacy notice and sees the sentence “We respect your privacy.” Yet they cannot find how to view stored data, fix an inaccurate profile, withdraw marketing preferences, or request data handling when leaving the platform. Support forwards the request across multiple teams, while the system has only a “Delete Account” button disconnected from the analytics warehouse and external vendors. **A privacy notice with positive phrasing is not enough for data subject rights to actually be exercised.**
 
-Bài thuộc chương **Thông báo quyền riêng tư** của module **SECURITY_DATA_PROTECTION_PRIVACY**. Chủ đề là **quyền của chủ thể dữ liệu**: nội dung các quyền, cách giải thích trong thông báo sao cho dễ hiểu, cách tiếp nhận và thực hiện yêu cầu, cũng như các kiểm soát và bằng chứng xuyên vòng đời dữ liệu cá nhân. Nội dung liên hệ với xác định mục đích, giảm thu thập, lawful basis, sự đồng ý, chia sẻ, lưu giữ, xóa dữ liệu, đánh giá tác động quyền riêng tư và *Privacy by Design*.
+This lesson belongs to the **Privacy Notices** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. The topic is **data subject rights**: the substance of those rights, how to explain them clearly in a notice, how to receive and fulfill requests, and controls and evidence across the personal data lifecycle. Content connects with purpose specification, collection minimization, lawful basis, consent, sharing, retention, data deletion, privacy impact assessment, and *Privacy by Design*.
 
-> **Nguyên tắc:** Thông báo không chỉ kể tên quyền mà cần chỉ rõ **quyền nào có thể áp dụng, chủ thể gửi yêu cầu ở đâu, tổ chức xác minh và xử lý ra sao, phạm vi hoặc ngoại lệ nào có thể có và cách theo dõi kết quả**. Có trang chính sách nhưng không có quy trình thực thi là một khoảng trống quyền riêng tư.
+> **Principle:** A notice must not merely list right names, but clearly specify **which rights apply, where data subjects submit requests, how the organization verifies and processes them, what scope or exceptions may exist, and how to track outcomes**. Having a policy page without execution workflows is a privacy gap.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-1. Nêu các nhóm quyền của chủ thể dữ liệu và phân biệt khuôn khổ Việt Nam với GDPR.
-2. Giải thích quyền được biết, xem/truy cập, yêu cầu cung cấp, chỉnh sửa, rút đồng ý, hạn chế, phản đối và xóa theo ngữ cảnh.
-3. Nhận biết quyền chuyển dữ liệu và quyền liên quan quyết định tự động trong GDPR, không đồng nhất với các quyền được diễn đạt khác ở Việt Nam.
-4. Viết phần “Quyền của bạn” cho privacy notice bằng ngôn ngữ minh bạch và hướng dẫn thực hiện cụ thể.
-5. Thiết kế quy trình tiếp nhận, xác minh, phân loại, đối chiếu pháp luật, thực hiện, đối soát và phản hồi.
-6. Phân tích quyền trong hệ thống có nhiều mục đích, nhiều kho, bản sao lưu và bên nhận dữ liệu.
-7. Xây kiểm thử bảo vệ quyền, tránh lộ dữ liệu người khác hoặc đánh dấu hoàn tất sai thực tế.
+1. State the groups of data subject rights and distinguish Vietnam’s framework from GDPR.
+2. Explain the rights to be informed, view/access, request provision, rectify, withdraw consent, restrict, object, and erase in context.
+3. Recognize the right to data portability and rights regarding automated decision-making under GDPR, without equating them to differently worded rights in Vietnam.
+4. Write a “Your Rights” section for a privacy notice using transparent language and concrete execution instructions.
+5. Design workflows for intake, verification, classification, legal checks, execution, reconciliation, and response.
+6. Analyze rights in systems spanning multiple purposes, multiple stores, backups, and data recipients.
+7. Build rights-protection tests to prevent exposing others’ data or falsely marking incomplete deletions as finished.
 
-## 2. Chủ thể dữ liệu, bên kiểm soát và bên xử lý
+## 2. Data Subjects, Controllers, and Processors
 
-**Chủ thể dữ liệu cá nhân** là cá nhân mà dữ liệu đang được xử lý liên quan đến. Ở nền tảng học tập, đó có thể là người đăng ký, học viên, giảng viên, người liên hệ hỗ trợ hoặc người có tên/thông tin trong một bản ghi.
+A **personal data subject** is the individual to whom the processed data relates. On a learning platform, that may be a registrant, learner, instructor, support contact, or someone named/referenced in a record.
 
-**Quyền của chủ thể** là những quyền được pháp luật quy định để cá nhân được biết, yêu cầu hoặc tìm kiếm biện pháp bảo vệ liên quan đến dữ liệu của mình, trong những điều kiện cụ thể.
+**Data subject rights** are rights established by law enabling individuals to know, request, or seek protective measures regarding their data under specific conditions.
 
-| Vai trò | Ví dụ | Vai trò trong thực hiện quyền |
+| Role | Example | Role in Fulfilling Rights |
 | --- | --- | --- |
-| Chủ thể | Học viên yêu cầu xem điểm và thông tin hồ sơ | Nêu yêu cầu, thực hiện xác minh phù hợp khi cần |
-| Bên kiểm soát | Đơn vị quyết định mục đích quản lý khóa học | Xác định điều kiện, tổ chức tiếp nhận, xử lý và phản hồi |
-| Bên kiểm soát và xử lý | Đơn vị vừa quyết định mục đích vừa trực tiếp vận hành hệ thống | Thực hiện trách nhiệm theo khuôn khổ luật áp dụng |
-| Bên xử lý (*processor*) | Nhà cung cấp email hoặc hạ tầng theo chỉ dẫn | Hỗ trợ xử lý yêu cầu trong phạm vi trách nhiệm |
-| Bên kiểm soát độc lập | Đối tác có mục đích sử dụng riêng | Chịu trách nhiệm riêng đối với hoạt động của họ |
-| Nhiều bên đồng kiểm soát nếu có | Hai đơn vị cùng quyết định một hoạt động | Phân công và phối hợp để chủ thể không bị bỏ sót |
+| Data subject | Learner requests to view grades and profile details | Submits request, performs appropriate verification when needed |
+| Controller | Entity deciding course-management purposes | Determines conditions, organizes intake, processing, and response |
+| Controller and processor | Entity both deciding purposes and directly operating the system | Fulfills duties under the applicable legal framework |
+| Processor | Email or infrastructure provider acting under instructions | Assists request handling within scope of responsibility |
+| Independent controller | Partner having its own usage purposes | Bears separate responsibility for its own activities |
+| Joint controllers, if any | Two entities jointly deciding an activity | Allocate duties and coordinate so data subjects are not dropped |
 
-Không nên bắt học viên hiểu cấu trúc hệ thống để tìm đúng bộ phận nhận yêu cầu. Thông báo cần cung cấp **đầu mối liên hệ rõ ràng** và quy trình nội bộ để điều phối.
+Learners should not have to understand system architecture to find the right department to receive requests. The notice must provide a **clear point of contact** and internal workflows to coordinate.
 
-### 2.1. Quyền không phải chức năng giao diện đơn lẻ
+### 2.1. Rights Are Not Isolated UI Features
 
-- Nút “Chỉnh sửa hồ sơ” có thể chỉ sửa bản ghi giao diện, không cập nhật nhà cung cấp.
-- Nút “Tải dữ liệu” có thể chỉ tải thông tin tài khoản, bỏ qua dữ liệu liên quan ở các kho khác.
-- Nút “Xóa” có thể chỉ gắn cờ ẩn, chưa xử lý cache, search, analytics hoặc bản sao lưu.
-- Một mục đích tiếp thị có thể ngừng khi người dùng rút đồng ý, nhưng một chứng từ vẫn cần lưu theo nghĩa vụ độc lập hợp lệ.
+- An “Edit Profile” button may update only the UI record without updating vendors.
+- A “Download Data” button may export only account info while omitting related data in other stores.
+- A “Delete” button may set only a hidden flag without handling caches, search, analytics, or backups.
+- A marketing purpose may stop upon consent withdrawal, yet a billing record still needs retention under an independent valid obligation.
 
-**Bảo vệ quyền phải đi qua toàn bộ luồng dữ liệu**, không chỉ trang cá nhân.
+**Protecting rights must traverse the entire data flow**, not just the profile page.
 
-## 3. Phân biệt các hệ thống pháp luật trước khi liệt kê quyền
+## 3. Distinguish Legal Systems Before Listing Rights
 
-Một privacy notice có thể phục vụ nhiều khu vực pháp lý. Không nên sao chép danh sách quyền ở một nước rồi tuyên bố tất cả người dùng đều có cùng nội dung, điều kiện và thủ tục.
+A single privacy notice may serve multiple jurisdictions. Never copy one country’s list of rights and claim all users share identical content, conditions, and procedures.
 
-### 3.1. Việt Nam: Luật Bảo vệ dữ liệu cá nhân 91/2025/QH15
+### 3.1. Vietnam: Personal Data Protection Law No. 91/2025/QH15
 
-Luật số **91/2025/QH15** có hiệu lực từ **01/01/2026**. **Khoản 1 Điều 4** nêu các nhóm quyền của chủ thể dữ liệu cá nhân:
+Law No. **91/2025/QH15** takes effect on **01/01/2026**. **Clause 1, Article 4** sets out the groups of rights of personal data subjects:
 
-- **Được biết** về hoạt động xử lý dữ liệu cá nhân.
-- **Đồng ý hoặc không đồng ý**, yêu cầu **rút lại sự đồng ý**.
-- **Xem, chỉnh sửa hoặc yêu cầu chỉnh sửa** dữ liệu cá nhân.
-- **Yêu cầu cung cấp, xóa, hạn chế xử lý** và **gửi yêu cầu phản đối** xử lý dữ liệu cá nhân.
-- **Khiếu nại, tố cáo, khởi kiện, yêu cầu bồi thường thiệt hại** theo pháp luật.
-- **Yêu cầu cơ quan có thẩm quyền hoặc bên liên quan thực hiện biện pháp bảo vệ** dữ liệu cá nhân theo pháp luật.
+- **To be informed** about personal data processing activities.
+- **To consent or not consent**, and to request **withdrawal of consent**.
+- **To view, rectify, or request rectification** of personal data.
+- **To request provision, deletion, restriction of processing**, and **to submit requests to object** to personal data processing.
+- **To file complaints, denunciations, lawsuits, and claim damages** in accordance with law.
+- **To request competent authorities or relevant parties to implement measures protecting** personal data in accordance with law.
 
-Danh sách trên là khung nhận biết. Cần xem **điều kiện, trình tự, ngoại lệ và quy định chuyên ngành** cho từng quyền. Luật còn quy định nghĩa vụ của chủ thể dữ liệu; một quyền không phải giấy phép tiết lộ dữ liệu của người khác.
+The list above is an identification framework. Examine **conditions, procedures, exceptions, and sector-specific rules** for each right. The law also prescribes obligations of data subjects; a right is not a license to disclose other people’s data.
 
-**Nghị định 356/2025/NĐ-CP**, có hiệu lực từ **01/01/2026**, có các nội dung hướng dẫn thực hiện quyền, thủ tục và thời hạn tương ứng. Không nên tự giả định mọi loại yêu cầu đều có cùng một thời hạn hoặc cùng một cơ chế gia hạn.
+**Decree 356/2025/NĐ-CP**, effective **01/01/2026**, details procedures, execution guidance, and corresponding timelines for exercising rights. Do not assume all request types share the exact same deadline or extension mechanism.
 
-### 3.2. GDPR: các quyền theo Chương III
+### 3.2. GDPR: Rights Under Chapter III
 
-Theo **GDPR**, Chương III (đặc biệt **Điều 12–22**) nêu yêu cầu minh bạch và các quyền: được thông tin, truy cập, chỉnh sửa, xóa, hạn chế, chuyển dữ liệu, phản đối và các quyền liên quan quyết định chỉ dựa trên xử lý tự động trong điều kiện quy định.
+Under **GDPR**, Chapter III (especially **Articles 12–22**) outlines transparency duties and rights: to be informed, access, rectification, erasure, restriction, data portability, objection, and rights relating to decisions based solely on automated processing under specified conditions.
 
-| Nhóm quyền | Việt Nam — Luật 91/2025 | GDPR — quy định tham chiếu |
+| Right Group | Vietnam — Law 91/2025 | GDPR — Reference Provisions |
 | --- | --- | --- |
-| Biết việc xử lý | Điều 4 và nghĩa vụ thông tin liên quan | Điều 12–14 về minh bạch và thông tin |
-| Xem / truy cập / cung cấp | Điều 4 và thủ tục tương ứng | Điều 15 về truy cập |
-| Chỉnh sửa | Điều 4 | Điều 16 |
-| Xóa | Điều 4, điều kiện liên quan | Điều 17, có giới hạn/ngoại lệ |
-| Hạn chế | Điều 4 và các điều kiện cụ thể | Điều 18 |
-| Phản đối | Điều 4, quyền gửi yêu cầu phản đối | Điều 21, phụ thuộc căn cứ/mục đích |
-| Rút đồng ý | Điều 4 và quy định liên quan | Điều 7(3) đối với xử lý dựa trên consent |
-| Chuyển dữ liệu | Không đồng nhất với quyền yêu cầu cung cấp | Điều 20, có điều kiện áp dụng |
-| Quyết định tự động | Xem yêu cầu tại luật áp dụng | Điều 22, có điều kiện cụ thể |
-| Khiếu nại và biện pháp bảo vệ | Điều 4 và pháp luật liên quan | Các cơ chế ở Chương VIII và điều khác |
+| Know about processing | Article 4 and related information obligations | Articles 12–14 on transparency and information |
+| View / access / provision | Article 4 and corresponding procedures | Article 15 on right of access |
+| Rectification | Article 4 | Article 16 |
+| Deletion / erasure | Article 4, relevant conditions | Article 17, with limits/exceptions |
+| Restriction | Article 4 and specific conditions | Article 18 |
+| Objection | Article 4, right to submit objection requests | Article 21, depending on basis/purpose |
+| Withdraw consent | Article 4 and related provisions | Article 7(3) for consent-based processing |
+| Data portability | Not identical to the right to request provision | Article 20, with applicable conditions |
+| Automated decisions | Check requirements in applicable law | Article 22, with specific conditions |
+| Complaints and protective remedies | Article 4 and relevant laws | Mechanisms under Chapter VIII and other articles |
 
-**Không tự coi những tên quyền giống nhau là có cùng điều kiện.** Ví dụ, quyền chuyển dữ liệu theo GDPR không phải mọi yêu cầu tải dữ liệu thông thường; phạm vi cũng không nhất thiết bao gồm mọi dữ liệu suy luận của hệ thống.
+**Do not assume similarly named rights carry identical conditions.** For instance, GDPR’s right to data portability is not every ordinary data download request; nor does its scope necessarily cover all system-inferred data.
 
-## 4. Quyền được biết: mục tiêu trọng tâm của privacy notice
+## 4. Right to Be Informed: Core Objective of a Privacy Notice
 
-Quyền được biết giúp người dùng hiểu **ai xử lý dữ liệu nào, để làm gì và điều gì xảy ra tiếp theo**. Một thông báo hữu ích cần trả lời các câu hỏi tương ứng với nghĩa vụ áp dụng:
+The right to be informed helps users understand **who processes which data, for what purpose, and what happens next**. A useful notice must answer questions matching applicable obligations:
 
-| Câu hỏi của người dùng | Nội dung nên thể hiện rõ |
+| User Question | Content That Should Be Clear |
 | --- | --- |
-| Ai chịu trách nhiệm? | Tổ chức, vai trò và kênh liên hệ có hiệu lực |
-| Thu thập dữ liệu gì? | Nhóm dữ liệu và nguồn, kể cả dữ liệu tự ghi nhận nếu liên quan |
-| Xử lý để làm gì? | Mục đích cụ thể, phân biệt vận hành, an ninh, phân tích, tiếp thị |
-| Dựa trên điều kiện nào? | Lawful basis hoặc điều kiện theo luật thực sự áp dụng |
-| Ai nhận dữ liệu? | Bên xử lý và bên nhận có mục đích riêng khi liên quan |
-| Lưu đến khi nào? | Thời hạn hoặc tiêu chí lưu giữ, ngoại lệ nếu có |
-| Quyền nào được thực hiện? | Danh sách phù hợp với khu vực, căn cứ, điều kiện |
-| Thực hiện bằng cách nào? | Kênh liên hệ, trang quản lý, quy trình cơ bản |
-| Có quyết định/phân tích tự động đáng kể không? | Thông tin và bảo đảm tương ứng khi pháp luật yêu cầu |
-| Có thể khiếu nại ở đâu? | Đầu mối và cơ chế phù hợp với khuôn khổ áp dụng |
+| Who is responsible? | Organization, role, and active contact channel |
+| What data is collected? | Data categories and sources, including auto-recorded data if relevant |
+| Why is it processed? | Specific purposes, separating operations, security, analytics, marketing |
+| On what condition? | Lawful basis or conditions under actually applicable law |
+| Who receives the data? | Processors and recipients with separate purposes where relevant |
+| How long is it kept? | Retention period or criteria, exceptions if any |
+| Which rights apply? | List appropriate to jurisdiction, basis, and conditions |
+| How to exercise them? | Contact channel, management page, basic workflow |
+| Are there significant automated decisions/profiling? | Corresponding disclosures and safeguards when required by law |
+| Where to complain? | Contact point and mechanisms aligned with applicable framework |
 
-Không nên chỉ viết “chúng tôi sử dụng dữ liệu để nâng cao trải nghiệm” nếu thực tế dùng dữ liệu học tập để xây hồ sơ quảng cáo hoặc chia sẻ kết quả cho đối tác.
+Do not write only “we use data to enhance experience” if learning data is actually used to build advertising profiles or share results with partners.
 
-### 4.1. Thông báo theo lớp
+### 4.1. Layered Notice
 
-Một thiết kế dễ tiếp cận thường gồm:
+An accessible design typically includes:
 
-1. **Thông báo ngay tại điểm thu**: nội dung chính và lựa chọn liên quan.
-2. **Trang privacy notice đầy đủ**: mục đích, dữ liệu, bên nhận, lưu giữ, quyền, liên hệ.
-3. **Trung tâm quyền riêng tư**: xem lựa chọn, gửi yêu cầu và theo dõi trạng thái.
-4. **Giải thích theo ngữ cảnh**: vì sao điểm thi được dùng để cấp chứng chỉ hoặc vì sao cần thông tin thanh toán.
+1. **Immediate notice at collection point:** core content and relevant choices.
+2. **Full privacy notice page:** purposes, data, recipients, retention, rights, contact.
+3. **Privacy center:** review choices, submit requests, and track status.
+4. **Contextual explanations:** why exam scores are used to issue certificates or why billing details are needed.
 
-Lớp ngắn là cách trình bày, không phải lý do bỏ thông tin bắt buộc. Nội dung phải nhất quán giữa giao diện, API, tài liệu và thực tế.
+Short layers are a presentation format, not an excuse to omit mandatory information. Content must stay consistent across UI, APIs, documentation, and reality.
 
-## 5. Quyền xem, truy cập và yêu cầu cung cấp
+## 5. Rights to View, Access, and Request Provision
 
-Người học muốn biết nền tảng đang có thông tin gì về mình. Một trang hồ sơ có thể hiển thị email và tên nhưng dữ liệu còn nằm ở nhiều nơi:
+Learners want to know what information the platform holds about them. A profile page may display email and name, yet data resides in many places:
 
-- Kho bài làm, điểm, chứng chỉ và tiến độ.
-- Ticket hỗ trợ, lịch sử trao đổi.
-- Event tương tác liên kết được bằng ID.
-- Kho thống kê, object storage, search index, bản xuất.
-- Nhà cung cấp email hoặc đối tác được chia sẻ trong phạm vi trách nhiệm.
+- Submission, score, certificate, and progress stores.
+- Support tickets and correspondence history.
+- Interaction events linkable via ID.
+- Statistics stores, object storage, search indexes, exports.
+- Email providers or partners sharing data within responsibility scope.
 
-Cần đánh giá **phạm vi quyền và dữ liệu có liên quan**, không mặc định phải cung cấp mọi log thô hoặc dữ liệu thuộc người khác. Khi quyền áp dụng, phải có cách tổng hợp thông tin theo phạm vi, kiểm tra quyền truy cập và tạo phản hồi dễ hiểu.
+Assess **right scope and relevant data**, without assuming every raw log or third party’s data must be supplied. When the right applies, provide a way to aggregate scoped information, check access permissions, and generate an understandable response.
 
-### 5.1. Những điểm cần kiểm thử
+### 5.1. Points to Test
 
-- API trả dữ liệu của đúng học viên và đúng tenant không?
-- Có bỏ sót dữ liệu ở kho mới hoặc qua mã giả danh không?
-- Một ticket có thông tin người thứ ba có cần che/lược bớt không?
-- File xuất có bảo vệ quyền truy cập và hạn tải thích hợp không?
-- Nội dung dữ liệu dẫn xuất có thuộc phạm vi theo luật đang áp dụng không?
-- Nếu không có dữ liệu thuộc phạm vi, phản hồi có giải thích trung thực không?
+- Does the API return data for the right learner and right tenant?
+- Is data missed in new stores or under pseudonymous IDs?
+- Does a ticket containing third-party info require masking/redaction?
+- Are exported files protected with access controls and appropriate download expiry?
+- Is derived data within scope under applicable law?
+- If no in-scope data exists, does the response explain honestly?
 
-Một HTTP 200 không đủ chứng minh quyền truy cập đã được thực thi đầy đủ.
+An HTTP 200 does not prove the access right was properly fulfilled.
 
-## 6. Quyền chỉnh sửa hoặc yêu cầu chỉnh sửa
+## 6. Right to Rectify or Request Rectification
 
-Người học có thể đổi email, sửa số điện thoại hoặc báo rằng họ tên trên chứng chỉ bị nhập sai. Hệ thống cần phân biệt **sửa dữ liệu hiển thị**, **sửa dữ liệu nguồn**, **sửa bản sao** và **đính chính bản ghi cần bảo toàn lịch sử**.
+Learners may change their email, fix a phone number, or report a misspelled name on a certificate. Systems must distinguish **editing display data**, **editing source data**, **updating copies**, and **amending records requiring history preservation**.
 
-| Tình huống | Phân tích và hướng xử lý |
+| Situation | Analysis and Handling Direction |
 | --- | --- |
-| Sai số điện thoại | Xác minh phù hợp, sửa thông tin liên hệ, đồng bộ đích |
-| Sai tên trên chứng chỉ | Kiểm tra hồ sơ gốc, sửa/cấp lại theo quy trình có lịch sử |
-| Email đã thay đổi | Cập nhật kênh xác thực, thông báo và bản sao liên quan |
-| Điểm kiểm tra bị khiếu nại | Có quy trình đối soát, không tự ghi đè kết quả không kiểm chứng |
-| Dữ liệu ở DB đúng nhưng CRM sai | Điều phối chỉnh sửa theo vai trò bên nhận và xác nhận thực hiện |
-| Bài làm nhóm có nhiều học viên | Không làm ảnh hưởng trái phạm vi đến dữ liệu người khác |
+| Wrong phone number | Verify appropriately, fix contact info, sync targets |
+| Misspelled name on certificate | Check original record, amend/reissue per history-preserving workflow |
+| Email changed | Update authentication, notification, and relevant copy channels |
+| Disputed exam score | Use a reconciliation workflow; never overwrite unverified results |
+| DB accurate but CRM wrong | Coordinate correction per recipient role and confirm execution |
+| Group submission with multiple learners | Do not improperly alter others’ data out of scope |
 
-Sửa dữ liệu cá nhân không có nghĩa xóa luôn mọi dấu vết phục vụ nghĩa vụ hợp lệ; phần lịch sử cần có mục đích, quyền truy cập và thời hạn riêng.
+Rectifying personal data does not mean erasing every audit trail serving valid obligations; historical records require their own purpose, access control, and retention limit.
 
-## 7. Quyền rút đồng ý và quản lý lựa chọn
+## 7. Right to Withdraw Consent and Manage Choices
 
-Một học viên muốn **dừng bản tin giới thiệu khóa mới** nhưng vẫn học khóa đã mua. Điều này đòi hỏi phân biệt mục đích và căn cứ xử lý:
+A learner wants to **stop promotional newsletters about new courses** while continuing courses already purchased. This requires separating purposes and processing bases:
 
-- Thông báo vận hành khóa học cần được đánh giá theo điều kiện riêng.
-- Gửi quảng cáo dựa trên consent, nếu có, cần theo đúng phạm vi đồng ý đang có hiệu lực.
-- Việc rút đồng ý cho một mục đích không tự động xóa mọi dữ liệu có căn cứ hợp lệ khác.
-- Không được dùng dữ liệu còn tồn tại cho một mục đích khác làm đường vòng tiếp tục tiếp thị đã bị dừng.
+- Course operational notifications must be evaluated under separate conditions.
+- Consent-based advertising, if any, must follow currently active consent scope.
+- Withdrawing consent for one purpose does not automatically erase all data having other valid bases.
+- Data persisting for another purpose must never be used as a workaround to continue halted marketing.
 
-**Giao diện rõ không đủ nếu backend vẫn xử lý sai.** Kiểm tra cả queue, job gửi email, SDK, CRM và hệ thống phân tích.
+**Clear UI is insufficient if the backend still processes wrongly.** Check queues, email-sending jobs, SDKs, CRMs, and analytics systems too.
 
-### 7.1. Lỗi trạng thái cũ
+### 7.1. Stale-State Bug
 
-Ví dụ: danh sách gửi tin tạo lúc 09:00, người dùng thay đổi lựa chọn có hiệu lực lúc 09:05, worker gửi lúc 09:20. Nếu việc gửi cần bị dừng, worker phải kiểm tra trạng thái có hiệu lực **ở điểm dùng dữ liệu** hoặc có cơ chế tương đương; không chỉ tin snapshot lúc xếp lịch.
+Example: a mailing list is generated at 09:00, the user changes preferences effective 09:05, and the worker sends at 09:20. If sending must stop, the worker must check active preference state **at the point of data use** or use an equivalent mechanism; never rely solely on a scheduling-time snapshot.
 
-Cách thay đổi/rút, hiệu lực và ngoại lệ cần theo pháp luật áp dụng. Không mặc định mọi thay đổi đều có cùng hiệu lực hồi tố.
+How changes/withdrawals work, effective timing, and exceptions must follow applicable law. Do not assume all changes carry identical retroactive effect.
 
-## 8. Quyền hạn chế xử lý và phản đối
+## 8. Rights to Restrict Processing and Object
 
-Hạn chế xử lý có thể có nghĩa dữ liệu vẫn được giữ có kiểm soát nhưng **không tiếp tục sử dụng cho một số hoạt động**. Phản đối là yêu cầu về việc không tiếp tục xử lý trong phạm vi và điều kiện của luật liên quan.
+Restricting processing can mean data remains kept under control yet **is not further used for certain activities**. Objection is a request to cease processing within the scope and conditions of relevant law.
 
-Ví dụ:
+Examples:
 
-- Học viên cho rằng một kết quả đánh giá sai, đề nghị hạn chế dùng nó trong quá trình xác minh.
-- Người dùng gửi yêu cầu phản đối một hoạt động lập hồ sơ quảng cáo.
-- Tổ chức có nghĩa vụ giữ một chứng từ nhưng không có lý do tiếp tục dùng nó để tiếp thị.
+- A learner believes an assessment result is inaccurate and requests restricting its use during verification.
+- A user submits an objection to an advertising profiling activity.
+- An organization must keep an invoice yet has no ground to continue using it for marketing.
 
-Không nên xử lý mọi yêu cầu này bằng một nút “xóa toàn bộ”, cũng không nên phản hồi “không thể xóa nên không làm gì được”.
+Do not handle all such requests with one “delete all” button, nor reply “cannot delete, so nothing can be done.”
 
-| Trạng thái nghiệp vụ | Ý nghĩa | Cần kiểm soát |
+| Business Status | Meaning | Controls Needed |
 | --- | --- | --- |
-| `pending_review` | Đang xác minh hoặc đánh giá quyền | Mốc xử lý, biện pháp tạm thời nếu cần |
-| `restricted_for_purpose` | Hạn chế một hoạt động theo quyết định | API, ETL, job và bên nhận không tiếp tục dùng ngoài phạm vi |
-| `objected` | Có yêu cầu phản đối | Phân tích điều kiện phản đối và kết quả phải áp dụng |
-| `consent_withdrawn` | Đồng ý đã rút trong phạm vi có hiệu lực | Ngừng xử lý dựa trên đồng ý đó |
-| `processing_ended` | Một mục đích đã kết thúc | Lưu giữ, xóa/hủy hoặc hạn chế phần còn lại |
+| `pending_review` | Verifying or assessing right | Processing milestone, interim safeguards if needed |
+| `restricted_for_purpose` | One activity restricted per decision | APIs, ETLs, jobs, and recipients do not use out of scope |
+| `objected` | Objection request present | Analyze objection conditions and outcome to apply |
+| `consent_withdrawn` | Consent withdrawn within effective scope | Halt processing relying on that consent |
+| `processing_ended` | A purpose has ended | Retain, delete/destroy, or restrict remainder |
 
-Tên trạng thái chỉ là thiết kế minh họa; không thay thế quyết định pháp lý.
+Status names are illustrative design only; they do not replace legal determinations.
 
-## 9. Quyền yêu cầu xóa và giới hạn hợp lệ
+## 9. Right to Request Deletion and Valid Limits
 
-Nút “Xóa tài khoản” có thể là điểm tiếp nhận, không phải bằng chứng dữ liệu đã bị hủy trên mọi hệ thống.
+A “Delete Account” button may be an intake point, not proof that data was destroyed across all systems.
 
-Một tài khoản có thể tồn tại ở:
+An account may exist across:
 
-- Kho định danh và token đăng nhập.
-- Kho bài làm, tiến độ, chứng chỉ.
-- Hệ thống hỗ trợ, CRM và nhà gửi thông báo.
-- Cache, search index, object storage, event log.
-- Warehouse/feature store, file CSV và bản xuất cho bên nhận.
-- Backup/snapshot và kho chứng từ giao dịch.
+- Identity stores and login tokens.
+- Submission, progress, and certificate stores.
+- Support systems, CRMs, and notification providers.
+- Caches, search indexes, object storage, event logs.
+- Warehouses/feature stores, CSV files, and recipient exports.
+- Backups/snapshots and transaction record stores.
 
-**Không phải mọi bản ghi đều có cùng hành động.** Có dữ liệu đủ điều kiện xóa, phần cần hạn chế và phần cần giữ theo nghĩa vụ hợp lệ. Yêu cầu phải được đánh giá theo mục đích, loại dữ liệu, vai trò các bên, pháp luật và phạm vi thực tế.
+**Not every record takes the same action.** Some data qualifies for deletion, some needs restriction, and some must be retained under valid obligations. Requests must be evaluated by purpose, data category, party roles, law, and real scope.
 
-### 9.1. Thông báo về quyền xóa nên nêu
+### 9.1. Notice on Deletion Rights Should State
 
-- Cách gửi yêu cầu và xác minh phù hợp.
-- Khả năng có ngoại lệ hoặc giới hạn theo luật.
-- Cách tổ chức thông báo kết quả, phần còn lại và lý do khi không thực hiện toàn bộ.
-- Cơ chế phối hợp với bên xử lý khi liên quan.
-- Thực tế vòng đời backup và cách ngăn dữ liệu bị phục hồi ngoài phạm vi.
+- How to submit requests and appropriate verification.
+- Potential statutory exceptions or limits.
+- How the organization communicates outcomes, remaining items, and reasons when not fully executed.
+- Coordination mechanisms with processors where relevant.
+- Backup lifecycle realities and how data is prevented from being restored out of scope.
 
-Tránh hứa “xóa vĩnh viễn mọi dữ liệu ngay lập tức” khi hệ thống không làm được hoặc còn nghĩa vụ lưu giữ; tránh viện lý do backup để bỏ qua mọi nghĩa vụ.
+Avoid promising “permanently delete all data immediately” when systems cannot do so or retention duties remain; avoid using backups as an excuse to ignore all duties.
 
-## 10. Những quyền theo GDPR cần nói riêng
+## 10. GDPR-Specific Rights to Highlight Separately
 
-### 10.1. Chuyển dữ liệu (*data portability*)
+### 10.1. Data Portability
 
-GDPR Điều 20 quy định quyền chuyển dữ liệu trong những điều kiện nhất định. Khi áp dụng, cần xem phạm vi, căn cứ xử lý, phương thức xử lý và định dạng dữ liệu có cấu trúc, thông dụng, đọc được bằng máy.
+GDPR Article 20 establishes the right to data portability under specific conditions. Where applicable, inspect scope, processing basis, automated processing method, and structured, commonly used, machine-readable formats.
 
-Ví dụ JSON/CSV có schema rõ có thể hữu ích, nhưng cần bảo vệ kênh tải và dữ liệu người khác. **Không đồng nhất tự động quyền này với yêu cầu cung cấp dữ liệu theo luật Việt Nam**, vì điều kiện và mục tiêu pháp lý có thể khác.
+For example, JSON/CSV with clear schemas can be useful, yet download channels and other people’s data must be protected. **Do not automatically equate this right with the right to request data provision under Vietnamese law**, as legal conditions and objectives may differ.
 
-### 10.2. Quyết định chỉ dựa trên xử lý tự động
+### 10.2. Decisions Based Solely on Automated Processing
 
-GDPR Điều 22 có quy định cho những quyết định chỉ dựa trên xử lý tự động gây tác động pháp lý hoặc tương tự đáng kể. Một hệ thống gợi ý bài học không tự nhiên thuộc cùng mức với quyết định tự động bác bỏ ứng viên, nhưng phải đánh giá bối cảnh thực tế.
+GDPR Article 22 regulates decisions based solely on automated processing producing legal or similarly significant effects. A lesson recommendation system does not naturally fall in the same tier as an automated system rejecting job applicants, yet real context must be evaluated.
 
-Nếu có tính năng ảnh hưởng đáng kể đến cá nhân, privacy notice và quy trình có thể cần giải thích thông tin và biện pháp bảo vệ tương ứng theo luật áp dụng. Không ghi “không dùng thuật toán quyết định” nếu hệ thống thật đang dùng.
+If a feature significantly impacts individuals, privacy notices and workflows may need to explain corresponding information and safeguards under applicable law. Do not write “no algorithmic decision-making used” if the live system actually uses it.
 
-## 11. Viết phần “Quyền của bạn” dễ hiểu
+## 11. Writing an Understandable “Your Rights” Section
 
-Một phần tốt gồm:
+A strong section includes:
 
-1. **Quyền và điều kiện:** nêu quyền theo pháp luật áp dụng, tránh hứa quá phạm vi.
-2. **Hướng dẫn thực hiện:** kênh, nơi đăng nhập, cách liên hệ khi không còn tài khoản.
-3. **Quy trình phản hồi:** xác minh hợp lý, thời hạn/điều kiện/ngoại lệ và kênh khiếu nại khi áp dụng.
+1. **Rights and conditions:** state rights under applicable law, avoiding over-promising scope.
+2. **Execution instructions:** channels, where to log in, how to contact without an active account.
+3. **Response workflow:** reasonable verification, timelines/conditions/exceptions, and complaint channels where applicable.
 
-### 11.1. Mẫu diễn đạt để tùy biến
+### 11.1. Customizable Wording Sample
 
-> **Quyền của bạn đối với dữ liệu cá nhân**
+> **Your Rights Regarding Personal Data**
 >
-> Tùy pháp luật và hoàn cảnh xử lý, bạn có thể xem hoặc yêu cầu cung cấp thông tin liên quan đến dữ liệu cá nhân của mình, yêu cầu chỉnh sửa dữ liệu không chính xác, gửi yêu cầu xóa hoặc hạn chế xử lý, phản đối một hoạt động xử lý và thay đổi hoặc rút sự đồng ý đối với những hoạt động dựa trên sự đồng ý. Bạn có thể gửi yêu cầu qua **[kênh liên hệ quyền riêng tư]** hoặc sử dụng **[trang quản lý quyền riêng tư]**.
+> Depending on applicable law and processing circumstances, you may view or request provision of information relating to your personal data, request correction of inaccurate data, submit a request to delete or restrict processing, object to a processing activity, and change or withdraw consent for activities based on consent. You may submit requests via **[privacy contact channel]** or use **[privacy management page]**.
 >
-> Chúng tôi có thể cần xác minh phù hợp để bảo vệ dữ liệu của bạn và người khác. Một số yêu cầu có điều kiện hoặc ngoại lệ theo pháp luật; nếu có giới hạn, chúng tôi sẽ giải thích phạm vi và cách xử lý phù hợp. Bạn có thể sử dụng kênh liên hệ hoặc cơ chế khiếu nại theo quy định áp dụng.
+> We may require appropriate verification to protect your data and others’. Some requests carry legal conditions or exceptions; if limitations apply, we will explain the scope and appropriate handling. You may use our contact channel or complaint mechanisms under applicable regulations.
 
-Đây là **mẫu học tập**, không phải văn bản pháp lý có thể đăng nguyên xi. Khi triển khai phải thay placeholder bằng kênh có thật, bổ sung những quyền/thông tin bắt buộc, thời hạn cụ thể phù hợp và mô tả đúng khả năng xử lý của tổ chức.
+This is a **learning sample**, not legal text ready to publish verbatim. Upon deployment, replace placeholders with real channels, add mandatory rights/info, verified timelines, and accurately reflect organizational capabilities.
 
-### 11.2. Những câu nên tránh
+### 11.2. Phrases to Avoid
 
-| Câu | Vấn đề | Cách diễn đạt khác |
+| Phrase | Issue | Alternative Wording |
 | --- | --- | --- |
-| “Bạn có toàn quyền với dữ liệu” | Dễ hứa vượt quyền và ngoại lệ | Nêu quyền cụ thể, điều kiện và cách liên hệ |
-| “Liên hệ nếu có vấn đề” | Thiếu kênh rõ | Địa chỉ/form/kênh hiện hành và cách gửi yêu cầu |
-| “Chúng tôi sẽ xóa ngay mọi dữ liệu” | Không phản ánh nhiều kho và nghĩa vụ lưu giữ | Nêu quy trình đánh giá/xử lý đúng phạm vi |
-| “Chúng tôi không chia sẻ dữ liệu” | Có thể có processor hoặc bên nhận | Mô tả đúng vai trò và loại chia sẻ |
-| “Mọi yêu cầu được xử lý sau 30 ngày” | Thời hạn có thể khác theo quyền và luật | Dùng thời hạn riêng đã xác minh |
-| “Bạn có mọi quyền của GDPR” | Không đúng cho mọi người dùng/khu vực | Trình bày theo phạm vi pháp luật áp dụng |
+| “You have complete rights over your data” | Risks promising beyond rights and exceptions | State specific rights, conditions, and contact methods |
+| “Contact us if you have issues” | Lacks a clear channel | Active address/form/channel and submission steps |
+| “We will immediately delete all data” | Ignores multiple stores and retention duties | State evaluation/handling workflow within accurate scope |
+| “We do not share data” | Processors or recipients may exist | Accurately describe roles and sharing categories |
+| “All requests are processed within 30 days” | Deadlines may vary by right and law | Use separate verified deadlines |
+| “You have all GDPR rights” | Inaccurate for all users/regions | Present per applicable legal scope |
 
-## 12. Trung tâm quyền riêng tư giúp biến thông báo thành thao tác
+## 12. Privacy Centers Turn Notices Into Actions
 
-| Chức năng | Người dùng làm gì | Kiểm soát phía sau |
+| Feature | What Users Do | Backend Controls |
 | --- | --- | --- |
-| Xem hồ sơ | Kiểm tra thông tin cơ bản | Đọc đúng chủ thể/tenant và mục đích |
-| Cập nhật liên hệ | Đổi email hoặc số điện thoại | Xác minh phù hợp, đồng bộ các đích |
-| Lựa chọn tiếp thị | Thay đổi từng mục đích/kênh | Consent registry, worker, CRM và SDK |
-| Yêu cầu truy cập/cung cấp | Gửi yêu cầu, nhận dữ liệu theo phạm vi áp dụng | Điều phối nhiều kho, bảo vệ file xuất |
-| Yêu cầu chỉnh sửa | Nêu dữ liệu sai | Quy trình xác minh, cập nhật nguồn/bản sao |
-| Yêu cầu xóa/hạn chế/phản đối | Chỉ ra mục đích hoặc tập dữ liệu | Phân tích điều kiện, ngoại lệ, thực thi |
-| Theo dõi trạng thái | Biết yêu cầu đang ở bước nào | Ticket ID, trạng thái thực tế, deadline |
-| Liên hệ/khiếu nại | Gửi phản hồi hoặc thắc mắc | Kênh hoạt động, chủ sở hữu và phản hồi |
+| View profile | Check basic info | Read correct subject/tenant and purpose |
+| Update contact | Change email or phone number | Appropriate verification, sync permitted targets |
+| Marketing preferences | Toggle per purpose/channel | Consent registry, workers, CRM, and SDKs |
+| Access/provision request | Submit request, receive data per applicable scope | Coordinate multiple stores, protect export files |
+| Rectification request | Flag inaccurate data | Verification workflow, update source/copies |
+| Deletion/restriction/objection request | Specify purpose or dataset | Analyze conditions, exceptions, execute |
+| Status tracking | Know which step the request is at | Ticket ID, real status, deadlines |
+| Contact/complaints | Send feedback or inquiries | Working channel, owner, and responses |
 
-Cần hỗ trợ **người không còn đăng nhập**, thiết bị di động, khả năng tiếp cận (trình đọc màn hình, bàn phím, nhãn rõ ràng) và kênh thay thế phù hợp. Không được chỉ thiết kế cho người có tài khoản đang hoạt động.
+Must support **users who can no longer log in**, mobile devices, accessibility (screen readers, keyboard, clear labels), and appropriate alternative channels. Never design solely for active logged-in accounts.
 
-## 13. Quy trình xử lý yêu cầu quyền
+## 13. Rights Request Handling Workflow
 
 ```mermaid
 flowchart TD
-    A["Chủ thể đọc thông báo và gửi yêu cầu"] --> B["Tiếp nhận, ghi mã và thời điểm"]
-    B --> C["Phân loại quyền, phạm vi, luật áp dụng"]
-    C --> D["Xác minh danh tính / thẩm quyền tương xứng"]
-    D --> E["Tra data map: mục đích, kho, bên nhận"]
-    E --> F["Đánh giá điều kiện, ngoại lệ, dữ liệu người khác"]
-    F --> G["Lập kế hoạch và thực thi từng đích"]
-    G --> H["Đối soát kết quả, retry/khắc phục"]
-    H --> I["Phản hồi đúng phạm vi và lưu bằng chứng tối thiểu"]
+    A["Subject reads notice and submits request"] --> B["Intake, record ID and timestamp"]
+    B --> C["Classify right, scope, applicable law"]
+    C --> D["Proportionate identity / authority verification"]
+    D --> E["Consult data map: purposes, stores, recipients"]
+    E --> F["Assess conditions, exceptions, third-party data"]
+    F --> G["Plan and execute per target"]
+    G --> H["Reconcile outcomes, retry/remediate"]
+    H --> I["Respond within scope and retain minimal evidence"]
 ```
 
-Các bước:
+Steps:
 
-1. **Tiếp nhận:** ghi loại yêu cầu, mốc, kênh và mã tham chiếu, tránh thu thừa.
-2. **Xác minh:** bảo đảm người yêu cầu có quyền; không tiết lộ tồn tại tài khoản không cần thiết.
-3. **Phân loại:** quyền có thể bị gộp trong cùng một câu; phân tích riêng từng phần.
-4. **Xác định luật/điều kiện:** xem căn cứ xử lý, quyền của chủ thể, ngoại lệ, thời hạn.
-5. **Tìm dữ liệu:** truy vết database, analytics, log liên quan, backup và bên nhận.
-6. **Thực thi:** xem/cung cấp/chỉnh sửa/hạn chế/xóa hoặc xử lý phản đối và consent.
-7. **Đối soát:** theo dõi trạng thái từng đích, không nhầm nhận yêu cầu với hoàn thành.
-8. **Phản hồi:** nêu kết quả, ngoại lệ có lý do và kênh tiếp theo.
-9. **Bảo vệ bằng chứng:** phân quyền, tối thiểu hóa và retention riêng.
+1. **Intake:** log request type, milestone, channel, and reference code; avoid over-collection.
+2. **Verification:** ensure requester holds authority; avoid unnecessarily disclosing account existence.
+3. **Classification:** multiple rights may be combined in one sentence; parse each part separately.
+4. **Determine law/conditions:** check processing basis, subject rights, exceptions, deadlines.
+5. **Locate data:** trace databases, analytics, relevant logs, backups, and recipients.
+6. **Execute:** view/provide/rectify/restrict/delete or handle objection and consent.
+7. **Reconcile:** track status per target; do not confuse receiving a request with completion.
+8. **Respond:** state results, justified exceptions, and next steps.
+9. **Protect evidence:** access controls, minimization, and separate retention.
 
-### 13.1. Mô hình trạng thái
+### 13.1. State Model
 
 ```mermaid
 stateDiagram-v2
     [*] --> Received
-    Received --> Verification: Cần xác minh
-    Verification --> Assessment: Đã xác minh
-    Received --> Assessment: Đã có căn cứ xác minh
-    Assessment --> NeedInfo: Cần làm rõ hợp lý
-    NeedInfo --> Assessment: Có thông tin
-    Assessment --> InProgress: Đã xác định scope
-    InProgress --> Reconcile: Có kết quả từng đích
-    Reconcile --> Completed: Tất cả điều kiện đóng đạt
-    Reconcile --> Partial: Còn lỗi hoặc ngoại lệ
-    Partial --> InProgress: Khắc phục / retry
+    Received --> Verification: Needs verification
+    Verification --> Assessment: Verified
+    Received --> Assessment: Verification basis already present
+    Assessment --> NeedInfo: Reasonable clarification needed
+    NeedInfo --> Assessment: Info received
+    Assessment --> InProgress: Scope defined
+    InProgress --> Reconcile: Per-target results in
+    Reconcile --> Completed: All closure criteria met
+    Reconcile --> Partial: Errors or exceptions remain
+    Partial --> InProgress: Remediate / retry
     Completed --> [*]
 ```
 
-**Không đánh dấu `completed`** nếu còn kho bắt buộc chưa xử lý hoặc processor mới chỉ nhận yêu cầu. Trường hợp có ngoại lệ hợp lệ cần trạng thái/giải thích riêng, không tự biến thành “đã xóa hết”.
+**Do not mark `completed`** if a required store remains unprocessed or a processor has only acknowledged receipt. Valid exceptions require a dedicated status/explanation rather than turning into “fully deleted.”
 
-## 14. Xác minh danh tính mà không tạo rào cản quá mức
+## 14. Identity Verification Without Creating Excessive Barriers
 
-Một kẻ giả mạo có thể yêu cầu xuất điểm hoặc xóa chứng chỉ của người khác. Do đó xác minh rất quan trọng, nhưng yêu cầu ảnh giấy tờ cho mọi thao tác cũng có thể tạo rủi ro.
+An impostor might request someone else’s grade export or certificate deletion. Verification is therefore vital, yet demanding ID photos for every action can also create risk.
 
-| Vấn đề | Cách tiếp cận tương xứng |
+| Issue | Proportionate Approach |
 | --- | --- |
-| Yêu cầu xuất dữ liệu nhạy cảm | Xác thực đủ tin cậy trước khi cung cấp |
-| Người đã đóng tài khoản | Có phương án xác minh khác không bắt buộc đăng nhập |
-| Mã học viên trùng hoặc tenant khác | Kiểm soát bản ghi và scope phía server |
-| Người đại diện | Kiểm tra quyền đại diện theo luật và trường hợp cụ thể |
-| Đổi email liên hệ | Không chỉ tin vào email cũ chưa còn được kiểm soát |
-| Yêu cầu qua hỗ trợ | Không gửi dữ liệu trực tiếp tới email tự khai chưa kiểm chứng |
-| Thu ảnh giấy tờ | Chỉ khi cần thiết, bảo vệ và xử lý theo vòng đời rõ |
+| Request to export sensitive data | Sufficiently strong authentication before providing |
+| User with closed account | Alternative verification method not requiring login |
+| Colliding learner IDs or different tenants | Server-side record and scope enforcement |
+| Authorized representative | Verify authority under law and specific case |
+| Changing contact email | Do not trust only an old email no longer controlled |
+| Request via support | Do not send data directly to an unverified self-declared email |
+| Collecting ID photos | Only when necessary; protect and handle under clear lifecycle |
 
-Cần phân biệt **người yêu cầu biết hệ thống có tài khoản** với **người có quyền truy cập dữ liệu của tài khoản đó**. Thông báo lỗi hoặc xác minh không nên làm lộ dữ liệu không cần thiết.
+Distinguish **someone knowing the system holds an account** from **someone authorized to access that account’s data**. Error or verification messages should not leak unnecessary data.
 
-## 15. Trẻ em, người đại diện và dữ liệu của nhiều người
+## 15. Children, Representatives, and Multi-Person Data
 
-Nền tảng học tập có thể có trẻ em hoặc một bài làm nhóm. Phải đánh giá yêu cầu riêng về trẻ, người đại diện, độ tuổi và quyền của những người khác theo luật áp dụng.
+A learning platform may involve children or group assignments. Assess specific rules on children, representatives, age thresholds, and other people’s rights under applicable law.
 
-Ví dụ:
+Examples:
 
-- Phụ huynh gửi yêu cầu liên quan trẻ: cần xác định thẩm quyền và phạm vi.
-- Học viên A xin xuất cuộc trò chuyện nhóm có email và số điện thoại của B, C: không tự cấp mọi thông tin.
-- Một chứng chỉ chứa thông tin của giảng viên và học viên: cân nhắc việc cung cấp/che thông tin theo quyền và điều kiện.
+- Parent submits a request regarding a child: verify authority and scope.
+- Learner A requests export of a group chat containing B’s and C’s emails and phone numbers: do not automatically release all info.
+- A certificate contains info of both instructor and learner: weigh providing/masking info per rights and conditions.
 
-Có thể cần cung cấp **một phần dữ liệu đã che**, yêu cầu xác minh bổ sung hợp lý hoặc giải thích ngoại lệ. Không mặc định từ chối mọi yêu cầu chỉ vì có dữ liệu người khác.
+One may need to supply **partially redacted data**, request reasonable additional verification, or explain exceptions. Never reject every request by default solely because another person’s data appears.
 
-## 16. Phối hợp giữa các kho và bên thứ ba
+## 16. Coordinating Across Stores and Third Parties
 
 ```mermaid
 flowchart LR
@@ -357,7 +357,7 @@ flowchart LR
     O --> A[("Analytics / warehouse")]
     O --> P["Email provider / CRM / processor"]
     O --> B["Backup lifecycle"]
-    I --> V["Đối soát và phản hồi"]
+    I --> V["Reconciliation and response"]
     L --> V
     S --> V
     A --> V
@@ -365,26 +365,26 @@ flowchart LR
     B --> V
 ```
 
-Một **data map** nên ghi cho từng đích: dữ liệu, mục đích, khóa tra cứu, bên chịu trách nhiệm, khả năng sửa/xóa, điều kiện lưu giữ và cách xác minh kết quả.
+A **data map** should record for each target: data, purpose, lookup key, accountable owner, edit/delete capability, retention conditions, and verification method.
 
-### 16.1. Backup không được biến thành lý do bỏ qua quyền
+### 16.1. Backups Must Not Become an Excuse to Ignore Rights
 
-Backup có thể bất biến hoặc không xóa từng bản ghi được. Cần quản lý vòng đời, hạn chế truy cập và quy trình restore có đối soát những yêu cầu đã xử lý sau snapshot, tránh dữ liệu bị “hồi sinh” phục vụ ngoài phạm vi.
+Backups may be immutable or incapable of single-record deletion. Manage lifecycle, restrict access, and run restore procedures that reconcile rights requests processed after snapshot creation, preventing data from “resurrecting” out of scope.
 
-Việc quyền cụ thể đòi hỏi xử lý đến mức nào ở backup phụ thuộc pháp luật, hợp đồng, công nghệ và tình huống. Không nên cam kết “đã xóa ngay khỏi mọi backup” khi chưa xác minh.
+The extent to which a specific right requires backup handling depends on law, contracts, technology, and situation. Do not promise “immediately deleted from all backups” without verifying.
 
-### 16.2. Bên nhận: phân biệt đã gửi và đã hoàn tất
+### 16.2. Recipients: Distinguish Sent From Completed
 
-- `requested`: đã gửi yêu cầu cho bên xử lý.
-- `acknowledged`: bên nhận đã tiếp nhận.
-- `completed`: bên nhận xác nhận đã xử lý theo phạm vi.
-- `verified`: đã có bằng chứng/đối soát cần thiết để kết luận.
+- `requested`: request sent to processor.
+- `acknowledged`: recipient acknowledged receipt.
+- `completed`: recipient confirmed handling within scope.
+- `verified`: necessary evidence/reconciliation obtained to conclude.
 
-Với bên kiểm soát độc lập, cần phân định trách nhiệm riêng; không mặc định mình có thể ra lệnh xóa mọi dữ liệu họ kiểm soát. Với processor, cần cơ chế chỉ dẫn, hỗ trợ và xác nhận theo hợp đồng/pháp luật.
+With independent controllers, delineate separate responsibilities; do not assume you can command deletion of all data they control. With processors, establish instruction, assistance, and confirmation mechanisms per contract/law.
 
-## 17. Mô hình dữ liệu để theo dõi yêu cầu
+## 17. Data Model for Tracking Requests
 
-Ví dụ phiếu công việc **giả lập**, không chứa dữ liệu người dùng thật:
+**Simulated** work ticket example containing no real user data:
 
 ```yaml
 requestId: DSAR-DEMO-001
@@ -413,23 +413,23 @@ response:
   status: not_sent
 ```
 
-Bản ghi thực tế cần phân quyền, thời hạn lưu, người chủ trì và các quyết định ngoại lệ. Không cho client tự khai `verification.status = verified` hoặc tự sửa loại quyền để lấy dữ liệu người khác.
+Production records need access controls, retention limits, an owner, and exception decisions. Never let clients self-assert `verification.status = verified` or tamper with `rightType` to obtain others’ data.
 
-### 17.1. Những trường bằng chứng tối thiểu
+### 17.1. Minimum Evidence Fields
 
-- Mã yêu cầu, loại quyền, mốc tiếp nhận, kênh.
-- Kết quả xác minh, không lưu thừa giấy tờ định danh.
-- Phạm vi hoạt động xử lý và dữ liệu liên quan.
-- Kết luận về điều kiện, ngoại lệ và nguồn quyết định.
-- Trạng thái từng kho/bên nhận, thời điểm kết quả và lỗi.
-- Bằng chứng phản hồi, giải thích và bước tiếp theo.
-- Phiên bản chính sách/quy trình áp dụng.
+- Request ID, right type, intake timestamp, channel.
+- Verification outcome, without retaining excessive identity documents.
+- Scope of processing activities and relevant data.
+- Determination on conditions, exceptions, and decision source.
+- Status of each store/recipient, outcome timestamp, and errors.
+- Evidence of response, explanations, and next steps.
+- Version of applicable policy/workflow.
 
-**Audit cũng có thể là dữ liệu cá nhân** nếu có ID liên kết được. Không biến hệ thống ghi nhận yêu cầu xóa thành kho chứa bản sao mọi dữ liệu cần xóa.
+**Audit records can also be personal data** if linkable via IDs. Do not turn the deletion-request tracker into a store holding copies of all data slated for deletion.
 
-## 18. Ví dụ TypeScript: cổng kiểm soát quy trình
+## 18. TypeScript Example: Workflow Control Gate
 
-Ví dụ này minh họa việc **xác minh và đánh giá phạm vi trước khi tạo nhiệm vụ**, không phải hệ thống tự động xác định kết luận pháp lý.
+This example illustrates **verifying and assessing scope before creating tasks**, not automatically making legal conclusions.
 
 ```ts
 type Right = "access" | "rectify" | "erase" | "restrict";
@@ -467,7 +467,7 @@ function planTasks(
     throw new Error("Rights scope requires assessment");
   }
 
-  // Đích phải do backend lấy từ data map/chính sách đã duyệt.
+  // Targets must be fetched by the backend from an approved data map/policy.
   return approvedTargets.map((target) => ({
     target,
     action: actionByRight[request.right],
@@ -482,197 +482,197 @@ function allTargetsResolved(tasks: readonly Task[]): boolean {
 }
 ```
 
-**Giới hạn:**
+**Limitations:**
 
-- Pháp luật áp dụng và ngoại lệ được quyết định trước, không suy ra từ `right`.
-- `not_applicable` phải có giải thích đã xác minh, không phải nhãn dùng để đóng ticket.
-- Hệ thống sản xuất cần kiểm tra xác thực, quyền từng bản ghi/tenant, idempotency, retry, outbox, định danh liên kết, kênh xuất an toàn và dữ liệu của người khác.
-- Quyền có điều kiện/hạn chế cần mô hình đánh giá riêng, không bị bỏ qua chỉ vì trạng thái khác `approved`.
-- Kết quả một service không chứng minh mọi kho đã xử lý.
-- `allTargetsResolved` chỉ có ích khi danh sách đích là **đầy đủ và đã được xác minh**.
+- Applicable law and exceptions are determined beforehand, not inferred from `right`.
+- `not_applicable` must carry a verified explanation, not serve as a label to close tickets.
+- Production systems must check authentication, per-record/tenant authorization, idempotency, retries, outbox, linked identifiers, secure export channels, and third-party data.
+- Conditional/limited rights need their own assessment model, not ignored merely because status differs from `approved`.
+- One service’s result does not prove all stores were handled.
+- `allTargetsResolved` is useful only when the target list is **complete and verified**.
 
-## 19. Ma trận kiểm thử thông báo và thực hiện quyền
+## 19. Test Matrix for Notice and Rights Execution
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| RIGHTS-01 | Người dùng không tìm thấy phần quyền | Kiểm tra UX thất bại; phải có đường truy cập dễ tìm |
-| RIGHTS-02 | Link gửi yêu cầu bị hỏng | Test fail; kênh tiếp nhận phải hoạt động |
-| RIGHTS-03 | Người đã đóng tài khoản gửi yêu cầu | Có kênh và phương án xác minh thay thế |
-| RIGHTS-04 | Người A yêu cầu dữ liệu B | Không lộ thông tin ngoài thẩm quyền |
-| RIGHTS-05 | Người dùng sửa email | Thay đổi đúng nguồn, đồng bộ đích được phép |
-| RIGHTS-06 | Điểm thi bị khiếu nại | Có quy trình xác minh/đính chính có kiểm soát |
-| RIGHTS-07 | Rút consent tiếp thị | Job, queue và vendor ngừng xử lý theo phạm vi có hiệu lực |
-| RIGHTS-08 | Rút tiếp thị nhưng tài khoản học hợp lệ | Không xóa/hạn chế quá phạm vi |
-| RIGHTS-09 | Yêu cầu xóa có chứng từ lưu giữ hợp lệ | Phân tích ngoại lệ, giữ tối thiểu phần cần thiết |
-| RIGHTS-10 | DB đã xóa nhưng search còn dữ liệu | Workflow chưa kết luận hoàn tất |
-| RIGHTS-11 | Backup cũ được restore | Không hồi sinh dữ liệu đã được xử lý ngoài phạm vi |
-| RIGHTS-12 | Vendor mới báo tiếp nhận | Chưa tự chuyển trạng thái thành thực hiện xong |
-| RIGHTS-13 | Bài nộp nhóm có dữ liệu B, C | Không xuất toàn bộ dữ liệu người khác |
-| RIGHTS-14 | Người đại diện gửi yêu cầu cho trẻ | Xác minh thẩm quyền theo điều kiện áp dụng |
-| RIGHTS-15 | Người dùng thay đổi mục đích trong request | Backend kiểm tra scope, không tin tham số tự khai |
-| RIGHTS-16 | Yêu cầu truy cập có nhiều kho | Truy vết dữ liệu theo data map và phạm vi |
-| RIGHTS-17 | Tải file dữ liệu qua link công khai | Bị chặn; kiểm soát kênh, thời hạn truy cập |
-| RIGHTS-18 | Mục đích mới không có trong privacy notice | Trigger review và cập nhật nội dung |
-| RIGHTS-19 | Worker mất kết nối giữa chừng | Retry an toàn, lưu trạng thái bền vững |
-| RIGHTS-20 | Trang quyền không dùng được bằng bàn phím | Kiểm tra accessibility thất bại |
-| RIGHTS-21 | Đối tác có mục đích độc lập | Phân định trách nhiệm, không tự cam kết thay đối tác |
-| RIGHTS-22 | Một yêu cầu bao gồm xem và xóa | Phân loại, thực hiện theo phạm vi và thời hạn riêng |
-| RIGHTS-23 | GDPR portability được chấp nhận | Cung cấp đúng phạm vi/định dạng phù hợp và an toàn |
-| RIGHTS-24 | Dashboard báo hoàn tất còn task lỗi | Không đạt tiêu chí đóng yêu cầu |
-| RIGHTS-25 | Kết quả AI tự động có tác động lớn nhưng notice ghi không có | Review điều kiện, sửa nội dung và biện pháp bảo vệ |
+| RIGHTS-01 | User cannot find rights section | UX check fails; easily discoverable path required |
+| RIGHTS-02 | Request submission link broken | Test fails; intake channel must work |
+| RIGHTS-03 | User with closed account submits request | Alternative channel and verification option exist |
+| RIGHTS-04 | User A requests B’s data | No unauthorized data leaked |
+| RIGHTS-05 | User corrects email | Source updated accurately, permitted targets synced |
+| RIGHTS-06 | Disputed exam score | Controlled verification/amendment workflow exists |
+| RIGHTS-07 | Withdraw marketing consent | Jobs, queues, and vendors stop processing within effective scope |
+| RIGHTS-08 | Withdraw marketing while learning account valid | No over-broad deletion/restriction |
+| RIGHTS-09 | Deletion request with valid retained invoices | Exception analyzed; minimal necessary part kept |
+| RIGHTS-10 | Deleted in DB yet data remains in search | Workflow does not conclude completion |
+| RIGHTS-11 | Old backup restored | Processed deletions are not resurrected out of scope |
+| RIGHTS-12 | Vendor only acknowledges receipt | Does not automatically flip status to completed |
+| RIGHTS-13 | Group submission contains B, C data | Do not export all third-party data |
+| RIGHTS-14 | Representative submits request for child | Authority verified under applicable conditions |
+| RIGHTS-15 | User alters purpose in request | Backend validates scope, does not trust client-supplied params |
+| RIGHTS-16 | Access request spans multiple stores | Data traced per data map and scope |
+| RIGHTS-17 | Data export downloadable via public link | Blocked; channel and access expiry controlled |
+| RIGHTS-18 | New purpose absent from privacy notice | Triggers review and content update |
+| RIGHTS-19 | Worker loses connection mid-flight | Safe retry, durable state persisted |
+| RIGHTS-20 | Rights page unusable by keyboard | Accessibility test fails |
+| RIGHTS-21 | Partner has independent purpose | Responsibilities delineated; no unauthorized commitments on partner’s behalf |
+| RIGHTS-22 | Single request includes both view and delete | Classified and executed per separate scopes and deadlines |
+| RIGHTS-23 | GDPR portability accepted | Provided in appropriate scope/format and securely |
+| RIGHTS-24 | Dashboard reports complete while task failed | Fails request closure criteria |
+| RIGHTS-25 | Automated AI outputs have major impact while notice claims none | Review conditions, fix disclosures and safeguards |
 
-Kiểm tra trên dữ liệu giả lập nhiều người/tenant để tránh xâm phạm thật. Không chỉ nhìn response HTTP: cần xác minh dữ liệu thực được cung cấp, thay đổi hoặc xóa đúng phạm vi.
+Test on synthetic multi-user/multi-tenant data to avoid real violations. Do not inspect only HTTP responses: verify actual data provided, modified, or deleted within proper scope.
 
-## 20. Thời hạn, phản hồi và trách nhiệm giải trình
+## 20. Deadlines, Responses, and Accountability
 
-Thời hạn xử lý có thể khác theo loại yêu cầu, pháp luật, yếu tố xác minh, độ phức tạp, bên xử lý và các điều kiện gia hạn. **GDPR Điều 12** và **Nghị định 356/2025/NĐ-CP của Việt Nam** có quy định cần được đối chiếu cụ thể, không nên áp một cấu hình chung như `dueInDays = 30` cho mọi yêu cầu.
+Processing deadlines can differ by request type, law, verification factors, complexity, processors, and extension conditions. **GDPR Article 12** and **Vietnam’s Decree 356/2025/NĐ-CP** have rules requiring specific verification rather than applying one blanket config like `dueInDays = 30` to all requests.
 
-Các mốc cần quản trị:
+Milestones to manage:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| Tiếp nhận | Xác định thời điểm nhận và loại yêu cầu |
-| Xác minh | Biết thông tin cần thiết đã đủ chưa, tránh hỏi thừa |
-| Phân tích luật/phạm vi | Tính đúng deadline/điều kiện theo quyền cụ thể |
-| Giao việc tới đích | Không bỏ sót nơi dữ liệu được lưu/xử lý |
-| Có kết quả từng đích | Phân biệt nhận lệnh, thực hiện và kiểm chứng |
-| Gia hạn hoặc giới hạn nếu hợp lệ | Có lý do và thông báo phù hợp |
-| Trả lời chủ thể | Phản ánh đúng trạng thái và quyền liên quan |
-| Đóng hồ sơ | Đã đối soát mọi phần cần xử lý hoặc có kết luận hợp lệ |
+| Intake | Establish receipt timestamp and request type |
+| Verification | Know whether needed info suffices, avoiding redundant questions |
+| Legal/scope analysis | Compute correct deadline/conditions per specific right |
+| Dispatch to targets | Miss no locations where data is stored/processed |
+| Per-target outcome | Distinguish dispatched, executed, and verified |
+| Extension or limitation if valid | Grounded reasons and appropriate notice |
+| Subject response | Accurately reflects status and related rights |
+| Case closure | All items requiring action reconciled or valid conclusion reached |
 
-Không hứa “mọi yêu cầu trong 24 giờ” nếu luật hoặc hệ thống thực tế không cho phép bảo đảm. Không trì hoãn chỉ vì thiếu một bộ phận chịu trách nhiệm rõ ràng.
+Do not promise “all requests within 24 hours” if law or real systems cannot guarantee it. Do not stall merely because a clear accountable team is missing.
 
-### 20.1. Chỉ số vận hành
+### 20.1. Operational Metrics
 
-- Số yêu cầu theo loại quyền và trạng thái.
-- Tuổi yêu cầu đang chờ và số trường hợp nguy cơ quá hạn.
-- Tỷ lệ yêu cầu cần xác minh bổ sung và lý do.
-- Tỷ lệ hoàn tất đúng phạm vi theo từng kho/bên nhận.
-- Số yêu cầu bị xử lý thiếu, lỗi retry hoặc phục hồi dữ liệu sau xóa.
-- Tỷ lệ phản hồi có giải thích khi có ngoại lệ.
-- Số lỗi UI, link hỏng, biểu mẫu khó sử dụng.
-- Tỷ lệ yêu cầu có bằng chứng tối thiểu nhưng không chứa dữ liệu thừa.
+- Request volume by right type and status.
+- Age of open requests and count at risk of missing deadlines.
+- Rate of requests needing additional verification and reasons.
+- In-scope completion rate per store/recipient.
+- Count of incomplete handling, retry errors, or post-deletion data resurrection.
+- Rate of responses with explanations when exceptions apply.
+- Count of UI bugs, broken links, hard-to-use forms.
+- Rate of requests holding minimal evidence without excess data.
 
-## 21. Tình huống xuyên suốt: người học yêu cầu xem, sửa và ngừng dùng dữ liệu
+## 21. End-to-End Scenario: Learner Requests Access, Correction, and Stopping Use
 
-**Bối cảnh:** Học viên A có tài khoản, điểm, bài làm, ticket hỗ trợ và tham gia bản tin tiếp thị. Họ yêu cầu: “Cho tôi biết hệ thống lưu gì, sửa email sai và đừng dùng điểm học tập để quảng cáo nữa.”
+**Context:** Learner A has an account, grades, submissions, support tickets, and receives marketing newsletters. They ask: “Tell me what the system stores, fix my wrong email, and stop using my learning scores for advertising.”
 
-### 21.1. Không gộp ba yêu cầu làm một
+### 21.1. Do Not Merge Three Requests Into One
 
-| Phần yêu cầu | Nhóm quyền/cơ chế cần xét | Việc phải làm |
+| Request Part | Right/Mechanism to Examine | Actions Needed |
 | --- | --- | --- |
-| Biết và xem dữ liệu | Được biết, xem/truy cập/yêu cầu cung cấp theo luật áp dụng | Xác minh; tra kho; tổng hợp đúng phạm vi |
-| Sửa email | Chỉnh sửa/yêu cầu chỉnh sửa | Kiểm tra thông tin; cập nhật nguồn và bên nhận liên quan |
-| Ngừng dùng điểm để quảng cáo | Rút đồng ý/hạn chế/phản đối hoặc kiểm tra mục đích và căn cứ, tùy trường hợp | Xác định đang xử lý theo điều kiện nào; ngừng luồng phải dừng; đối soát |
+| Know and view data | To be informed, view/access/request provision under applicable law | Verify; inspect stores; aggregate within proper scope |
+| Correct email | Rectify / request rectification | Check info; update source and relevant recipients |
+| Stop using scores for ads | Withdraw consent/restrict/object or review purpose and basis, as applicable | Determine under what conditions it is processed; stop flows that must stop; reconcile |
 
-### 21.2. Những dữ liệu có thể cần tra
+### 21.2. Data Stores Potentially Requiring Lookup
 
-| Kho | Dữ liệu có liên quan | Cần kiểm tra |
+| Store | Related Data | Checks Needed |
 | --- | --- | --- |
-| `identity_db` | Email, tài khoản | Xác minh, sửa và bảo vệ kênh liên hệ |
-| `learning_db` | Điểm, bài làm | Quyền truy cập, mục đích học tập độc lập |
-| `support_service` | Ticket, dữ liệu người khác | Che thông tin nếu cần, xử lý đúng phạm vi |
-| `analytics_warehouse` | Sự kiện/mã giả danh | Tính liên kết và hoạt động quảng cáo |
-| `email_processor` | Danh sách email | Đồng bộ sửa/đổi lựa chọn, xác nhận kết quả |
-| `marketing_crm` | Phân khúc/quảng cáo | Rà soát mục đích, bên nhận, ngừng sử dụng phù hợp |
-| `backup_archive` | Snapshot | Vòng đời, khôi phục không tạo lại sai trạng thái |
+| `identity_db` | Email, account | Verify, update, and protect contact channel |
+| `learning_db` | Grades, submissions | Access rights, independent learning purpose |
+| `support_service` | Tickets, third-party data | Redact info if needed, handle within scope |
+| `analytics_warehouse` | Events/pseudonymous IDs | Linkability and advertising activity |
+| `email_processor` | Email lists | Sync edits/preference changes, confirm outcome |
+| `marketing_crm` | Segments/ads | Review purpose, recipient, cease usage appropriately |
+| `backup_archive` | Snapshots | Lifecycle, restoration does not recreate invalid state |
 
-### 21.3. Phản hồi minh họa
+### 21.3. Illustrative Response
 
-> Chúng tôi đã tiếp nhận yêu cầu liên quan đến dữ liệu cá nhân của bạn. Để bảo vệ thông tin, chúng tôi sẽ xác minh yêu cầu theo phương thức phù hợp, sau đó xử lý từng phần: cung cấp thông tin trong phạm vi áp dụng, kiểm tra và cập nhật email, đánh giá việc sử dụng điểm học tập cho mục đích quảng cáo. Chúng tôi sẽ thông báo kết quả hoặc lý do giới hạn theo thời hạn quy định và kênh liên hệ đã công bố.
+> We have received your request regarding your personal data. To protect your information, we will verify the request appropriately and then process each part: providing information within applicable scope, checking and updating your email, and evaluating the use of learning scores for advertising purposes. We will notify you of the outcome or any justified limitations within the statutory timeframe via our published contact channel.
 
-Đây là thông điệp **tiếp nhận**, không phải xác nhận tất cả dữ liệu đã được sửa, xóa hoặc ngừng dùng. Chỉ phản hồi “đã hoàn tất” khi có kết quả đối soát thực tế.
+This is an **acknowledgment** message, not confirmation that all data was fixed, deleted, or stopped. Reply “completed” only after real reconciliation results exist.
 
-## 22. Những phản mẫu phổ biến
+## 22. Common Anti-Patterns
 
-| Phản mẫu | Vấn đề | Cải thiện |
+| Anti-Pattern | Problem | Improvement |
 | --- | --- | --- |
-| “Chúng tôi tôn trọng mọi quyền” | Không giải thích quyền hoặc cách thực hiện | Nêu quyền cụ thể và đầu mối |
-| “Có privacy policy là đủ” | Thiếu năng lực xử lý yêu cầu | Quy trình và hệ thống thực thi |
-| “Tất cả người dùng đều có mọi quyền của GDPR” | Không đúng phạm vi luật và điều kiện | Phân biệt luật và ngoại lệ |
-| “Tất cả phải đăng nhập mới gửi yêu cầu” | Bỏ sót người đã mất tài khoản | Kênh xác minh thay thế |
-| “Luôn gửi ảnh giấy tờ” | Thu thêm dữ liệu không cần | Xác minh tương xứng |
-| “Rút đồng ý tức xóa mọi hồ sơ” | Có thể xóa quá phạm vi | Tách mục đích, căn cứ và nghĩa vụ |
-| “Đã gửi lệnh xóa là đã xóa” | Bỏ sót kho/bên nhận | Đối soát, retry, phản hồi đúng |
-| “Đã xóa ở UI” | Backend, cache, backup còn | Kiểm tra thực tế xuyên hệ thống |
-| “Mọi quyền có deadline giống nhau” | Có thể không đúng luật | Theo dõi theo quyền/khuôn khổ |
-| “Bên thứ ba có dữ liệu thì hết trách nhiệm” | Không xác định quan hệ các bên | Phân công và phối hợp |
-| “Đã xác minh bằng email tự khai” | Có thể lộ dữ liệu người khác | Kiểm tra thẩm quyền trước cung cấp |
-| “Cứ trả toàn bộ ticket” | Có dữ liệu người khác | Đánh giá scope và redaction |
-| “Giữ đầy đủ bản sao vào audit” | Tạo kho dữ liệu cá nhân mới | Bằng chứng tối thiểu, retention |
-| “Thông báo không cần cập nhật” | Mục đích và quyền thay đổi | Trigger khi product/legal change |
+| “We respect all rights” | Fails to explain rights or how to exercise them | State specific rights and contact points |
+| “Having a privacy policy is enough” | Lacks capability to fulfill requests | Execution workflows and systems |
+| “All users have all GDPR rights” | Inaccurate legal scope and conditions | Distinguish laws and exceptions |
+| “Everyone must log in to submit a request” | Excludes users who lost accounts | Alternative verification channel |
+| “Always send ID card photos” | Collects unnecessary extra data | Proportionate verification |
+| “Withdrawing consent deletes all records” | May over-delete out of scope | Separate purposes, bases, and obligations |
+| “Delete command sent equals deleted” | Misses stores/recipients | Reconcile, retry, respond accurately |
+| “Deleted in UI” | Backend, caches, backups remain | Check reality across systems |
+| “All rights share the same deadline” | May violate law | Track per right/framework |
+| “Third party holds data so our duty ends” | Fails to establish party relationships | Allocate duties and coordinate |
+| “Verified by self-declared email” | May expose another person’s data | Check authority before providing |
+| “Return the whole ticket” | Contains third-party data | Assess scope and redaction |
+| “Keep full copies in audit” | Creates new personal data store | Minimal evidence, retention |
+| “Notice never needs updating” | Purposes and rights change | Trigger on product/legal change |
 
-## 23. Checklist kiểm tra privacy notice và hệ thống quyền
+## 23. Checklist for Reviewing Privacy Notices and Rights Systems
 
-- [ ] Có danh sách quyền đúng theo pháp luật áp dụng, không gộp hai khuôn khổ làm một.
-- [ ] Thông báo nêu ai chịu trách nhiệm, dữ liệu, mục đích, bên nhận, thời hạn/tiêu chí lưu và kênh liên hệ.
-- [ ] Các quyền được diễn giải bằng ngôn ngữ dễ hiểu, có điều kiện/ngoại lệ khi cần.
-- [ ] Kênh thực hiện quyền có thật, dễ tìm, có lựa chọn cho người không còn tài khoản.
-- [ ] Cơ chế xác minh bảo vệ quyền nhưng không thu dữ liệu quá mức.
-- [ ] Có data map chứa nguồn, kho chính, kho dẫn xuất, bên xử lý và bản sao.
-- [ ] Truy cập/cung cấp dữ liệu được kiểm tra đúng người, tenant, loại dữ liệu và quyền người khác.
-- [ ] Chỉnh sửa dữ liệu có bước xác minh và cập nhật đích liên quan.
-- [ ] Rút consent, hạn chế và phản đối được xử lý theo từng mục đích/điều kiện phù hợp.
-- [ ] Xóa có kế hoạch xuyên hệ thống, ngoại lệ lưu giữ và xử lý backup.
-- [ ] Có người xử lý các yêu cầu liên quan trẻ em/người đại diện.
-- [ ] Có trạng thái từng công việc, retry và đối soát thay vì một `done` toàn cục.
-- [ ] Deadline theo loại yêu cầu và luật đã được xác minh.
-- [ ] Có bằng chứng phản hồi, ngoại lệ và những đích chưa hoàn tất.
-- [ ] Log/ticket về yêu cầu không lưu thừa dữ liệu cá nhân.
-- [ ] Có test cho cross-tenant, yêu cầu giả mạo, queue cũ, đối tác và restore.
-- [ ] Thông báo cập nhật khi sản phẩm, bên nhận, luật hoặc quy tắc lưu giữ thay đổi.
-- [ ] Có đánh giá tác động quyền riêng tư khi thay đổi có rủi ro cần xem xét.
+- [ ] Rights list matches applicable law without conflating two frameworks into one.
+- [ ] Notice states who is responsible, data, purposes, recipients, retention periods/criteria, and contact channels.
+- [ ] Rights are explained in plain language with conditions/exceptions where needed.
+- [ ] Rights-exercise channels actually exist, are easy to find, and offer options for users without active accounts.
+- [ ] Verification protects rights without over-collecting data.
+- [ ] Data map covers sources, primary stores, derived stores, processors, and copies.
+- [ ] Data access/provision checks correct person, tenant, data type, and others’ rights.
+- [ ] Data correction includes verification and updates relevant targets.
+- [ ] Consent withdrawal, restriction, and objection are processed per appropriate purpose/conditions.
+- [ ] Deletion includes cross-system planning, retention exceptions, and backup handling.
+- [ ] Handlers exist for requests involving children/representatives.
+- [ ] Per-task status, retries, and reconciliation exist instead of one global `done`.
+- [ ] Deadlines per request type and law are verified.
+- [ ] Evidence exists for responses, exceptions, and incomplete targets.
+- [ ] Request logs/tickets do not store excess personal data.
+- [ ] Tests cover cross-tenant, spoofed requests, stale queues, partners, and restores.
+- [ ] Notice updates when product, recipients, laws, or retention rules change.
+- [ ] Privacy impact assessments are conducted when changes carry risks needing review.
 
-## 24. Câu hỏi tự kiểm tra và bài tập
+## 24. Self-Check Questions and Exercises
 
-### Câu hỏi
+### Questions
 
-1. Vì sao phần “Quyền của bạn” không thể chỉ là một danh sách tên quyền?
-2. Nêu bốn nhóm quyền tại Điều 4 Luật 91/2025/QH15, kèm một ví dụ thực hành.
-3. Vì sao không thể đồng nhất quyền yêu cầu cung cấp ở Việt Nam với quyền chuyển dữ liệu GDPR?
-4. Một nút xóa tài khoản không xử lý backup có đủ để khẳng định mọi dữ liệu đã hủy không?
-5. Vì sao người đã đóng tài khoản vẫn cần kênh yêu cầu quyền?
-6. Khi chỉnh sửa email, vì sao phải xét cả nhà cung cấp gửi thư?
-7. Học viên rút đồng ý quảng cáo nhưng vẫn dùng khóa học. Cần phân biệt những mục đích nào?
-8. Một ticket hỗ trợ có thông tin hai người. Cần kiểm tra gì trước khi cung cấp?
-9. Khi nào trạng thái `acknowledged` khác `completed` đối với processor?
-10. Vì sao thời hạn xử lý yêu cầu phải được quản trị theo loại quyền và luật áp dụng?
-11. Nếu người đại diện gửi yêu cầu cho trẻ, bước xác minh nào cần được cân nhắc?
-12. Một hệ thống đánh giá tự động ảnh hưởng đáng kể tới người học có thể liên quan phần thông báo nào?
+1. Why can a “Your Rights” section not just be a list of right names?
+2. Name four right groups under Article 4 of Law 91/2025/QH15 with one practical example each.
+3. Why can the right to request provision in Vietnam not be equated with GDPR data portability?
+4. Is an account deletion button that ignores backups sufficient to claim all data is destroyed?
+5. Why do users who closed their accounts still need a rights-request channel?
+6. When correcting an email, why must the email delivery provider also be considered?
+7. A learner withdraws ad consent yet keeps using courses. Which purposes must be distinguished?
+8. A support ticket contains two people’s details. What must be checked before providing it?
+9. When does `acknowledged` differ from `completed` for a processor?
+10. Why must request-handling deadlines be managed by right type and applicable law?
+11. If a representative submits a request for a child, what verification steps must be considered?
+12. Which parts of a notice may relate to an automated grading system that significantly affects learners?
 
-### Bài tập thực hành
+### Practical Exercise
 
-Giả sử nền tảng có `identity_db`, `learning_db`, `support_service`, `analytics_warehouse`, `email_processor` và `backup_archive`. Một học viên gửi ba yêu cầu: **xem dữ liệu**, **sửa email**, **ngừng dùng tiến độ học để quảng cáo**.
+Assume a platform has `identity_db`, `learning_db`, `support_service`, `analytics_warehouse`, `email_processor`, and `backup_archive`. A learner submits three requests: **view data**, **fix email**, **stop using learning progress for ads**.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Tách ba yêu cầu theo nhóm quyền/cơ chế, nêu điều kiện cần đánh giá.
-2. Lập ma trận **quyền → dữ liệu → kho/bên nhận → hành động → owner → bằng chứng**.
-3. Viết đoạn thông báo ngắn có kênh liên hệ và giải thích giới hạn trung thực.
-4. Vẽ luồng xác minh và thực thi, trong đó không được cấp dữ liệu của tenant khác.
-5. Viết ít nhất sáu ca kiểm thử, gồm cross-tenant, dữ liệu người thứ ba, đồng bộ CRM, worker gửi tin trễ, ID giả danh ở warehouse và đích không phản hồi.
-6. Đề xuất trạng thái, chỉ số, trách nhiệm và tiêu chí đóng hồ sơ.
-7. Chỉ ra những gì **thông báo đã hứa** và bằng chứng nào chứng minh hệ thống **đã thực hiện đúng**.
+1. Separate the three requests by right/mechanism group and state conditions to evaluate.
+2. Build a matrix: **right → data → store/recipient → action → owner → evidence**.
+3. Write a short notice snippet with a contact channel and honest limitation explanation.
+4. Diagram the verification and execution flow, ensuring no other tenant’s data can be provided.
+5. Write at least six test cases covering cross-tenant, third-party data, CRM sync, delayed mailer worker, pseudonymous warehouse ID, and unresponsive target.
+6. Propose statuses, metrics, responsibilities, and closure criteria.
+7. Identify what the **notice promised** and what evidence proves the system **executed properly**.
 
-**Tiêu chí đánh giá:** Lời giải tốt trả lời được ai có quyền, điều kiện nào áp dụng, chủ thể liên hệ ở đâu, ai xác minh/phê duyệt, dữ liệu nào bị ảnh hưởng và chứng cứ nào cho thấy kết quả thực tế.
+**Evaluation Criteria:** A strong solution answers who holds rights, which conditions apply, where subjects contact, who verifies/approves, which data is affected, and what evidence demonstrates real outcomes.
 
-## 25. Ghi nhớ và tài liệu tham khảo
+## 25. Key Takeaways and References
 
-- **Quyền của chủ thể phải được giải thích và có thể thực hiện**, không chỉ được nêu trong một văn bản dài.
-- **Khung quyền khác nhau giữa các hệ pháp luật.** Chỉ trình bày những quyền, điều kiện và ngoại lệ phù hợp.
-- **Xác minh tương xứng** giúp tránh lộ dữ liệu người khác mà không biến thủ tục thành rào cản quá mức.
-- **Rút đồng ý, phản đối, hạn chế, truy cập và xóa là những hành động khác nhau**, cần quy trình và kiểm soát đúng phạm vi.
-- **Một yêu cầu có thể đi qua nhiều hệ thống và bên nhận.** Data map, retention, đối soát và xử lý backup rất quan trọng.
-- **Bằng chứng phải chứng minh kết quả thật.** Đã tiếp nhận, đã giao việc, đã thực hiện và đã xác minh khác nhau.
-- **Privacy by Design đưa quyền vào thiết kế từ đầu**, trước khi sản phẩm thu và chia sẻ dữ liệu mới.
+- **Data subject rights must be explained and executable**, not merely listed in a long document.
+- **Rights frameworks differ across legal systems.** Present only appropriate rights, conditions, and exceptions.
+- **Proportionate verification** prevents leaking others’ data without turning procedures into excessive barriers.
+- **Withdrawing consent, objecting, restricting, accessing, and deleting are distinct actions** requiring properly scoped workflows and controls.
+- **One request can span multiple systems and recipients.** Data maps, retention, reconciliation, and backup handling matter greatly.
+- **Evidence must prove real results.** Received, dispatched, executed, and verified are different states.
+- **Privacy by Design builds rights in from the start**, before products collect and share new data.
 
-**Nguồn chính thức để đối chiếu:**
+**Official Sources for Reference:**
 
-1. [Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15](https://vanban.chinhphu.vn/?docid=214590&pageid=27160), đặc biệt Điều 4 về quyền của chủ thể dữ liệu.
-2. [Nghị định 356/2025/NĐ-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160) hướng dẫn thi hành Luật Bảo vệ dữ liệu cá nhân.
-3. [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/), đặc biệt Chương III, Điều 12–22.
+1. [Personal Data Protection Law No. 91/2025/QH15](https://vanban.chinhphu.vn/?docid=214590&pageid=27160), especially Article 4 on data subject rights.
+2. [Decree 356/2025/NĐ-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160) guiding implementation of the Personal Data Protection Law.
+3. [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/), especially Chapter III, Articles 12–22.
 4. [European Data Protection Board — Data subject rights](https://www.edpb.europa.eu/topics/key-gdpr-concepts/data-subject-rights_en).
 
-Bài là nội dung học thuật/thiết kế hệ thống, không phải kết luận pháp lý cho một hợp đồng hay tổ chức cụ thể. Khi áp dụng cần kiểm tra văn bản hiện hành, nghĩa vụ chuyên ngành và dữ liệu thực tế.
+This lesson is academic/system-design material, not a legal conclusion for a specific contract or organization. In practice, verify current enactments, sector-specific obligations, and real data.
 
-Khi đánh giá một privacy notice, hãy hỏi: **“Nếu ngày mai học viên muốn xem, sửa, hạn chế hoặc xóa dữ liệu, thông báo có chỉ đường rõ ràng — và hệ thống có tìm, xử lý, đối soát và giải thích được kết quả trên mọi đích liên quan không?”**
+When evaluating a privacy notice, ask: **“If tomorrow a learner wants to view, correct, restrict, or delete data, does the notice point a clear way — and can the system locate, process, reconcile, and explain outcomes across every relevant target?”**

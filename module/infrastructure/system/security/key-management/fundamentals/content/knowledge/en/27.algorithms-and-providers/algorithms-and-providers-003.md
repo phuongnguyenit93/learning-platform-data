@@ -1,16 +1,16 @@
-# Algorithm name
+# Algorithm Name
 
-Trong Java Cryptography Architecture (JCA), **algorithm name** là tên định danh mà ứng dụng dùng để yêu cầu một dịch vụ mật mã từ API Java và Security provider. Ví dụ, SHA-256 là tên thuật toán băm, SHA256withRSA là tên thuật toán chữ ký, AES/GCM/NoPadding là một transformation cho mã hóa, còn RSA là tên thuật toán khóa bất đối xứng thường dùng khi tạo hoặc xử lý key pair.
+In the Java Cryptography Architecture (JCA), an **algorithm name** is the identifier an application uses to request a cryptographic service from Java APIs and Security providers. For example, SHA-256 is a hash algorithm name, SHA256withRSA is a signature algorithm name, AES/GCM/NoPadding is a cipher transformation, and RSA is an asymmetric key algorithm name commonly used when generating or handling key pairs.
 
-Tên thuật toán không chỉ là chuỗi để viết vào code. Nó xác định loại dịch vụ được yêu cầu, ảnh hưởng đến provider được chọn, cách tham số được truyền, loại key tương thích và khả năng liên thông giữa các hệ thống. Chọn nhầm tên hoặc hiểu nhầm ý nghĩa có thể khiến ứng dụng dùng sai thuật toán, sai mode, sai padding hoặc một cơ chế không đáp ứng chính sách bảo mật.
+An algorithm name is not merely a string typed into code. It specifies the requested service type, influences provider selection, dictates how parameters are passed, determines compatible key types, and governs interoperability between systems. Choosing the wrong name or misunderstanding its meaning can cause an application to use the wrong algorithm, mode, padding, or a mechanism that violates security policy.
 
-Bài học thuộc phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chương **Algorithm và provider**. Nội dung kết nối tên thuật toán với vòng đời khóa: tạo, cấp phát, lưu trữ, sử dụng, backup, xoay vòng, thu hồi và hủy; đồng thời xét mật mã đối xứng, bất đối xứng, chữ ký số, certificate/PKI, KMS/HSM, kiểm soát truy cập và kiểm toán.
+This lesson falls under **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chapter **Algorithm and Provider**. It connects algorithm names to the key lifecycle—generation, distribution, storage, usage, backup, rotation, revocation, and destruction—while addressing symmetric cryptography, asymmetric cryptography, digital signatures, certificates/PKI, KMS/HSM, access control, and auditing.
 
-## 1. Tên thuật toán dùng để làm gì?
+## 1. What Are Algorithm Names Used For?
 
-JCA cung cấp các engine class như MessageDigest, Signature, Cipher, Mac, KeyGenerator và KeyPairGenerator. Khi tạo một engine object, ứng dụng truyền tên thuật toán để yêu cầu loại dịch vụ cần dùng.
+JCA provides engine classes such as MessageDigest, Signature, Cipher, Mac, KeyGenerator, and KeyPairGenerator. When instantiating an engine object, the application passes an algorithm name to request the desired service.
 
-Ví dụ:
+Examples:
 
 ~~~java
 MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -20,85 +20,85 @@ Mac mac = Mac.getInstance("HmacSHA256");
 KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
 ~~~
 
-Mỗi tên được hiểu trong ngữ cảnh của engine class:
+Each name is interpreted in the context of its engine class:
 
-- SHA-256 trong MessageDigest yêu cầu một hàm băm.
-- SHA256withRSA trong Signature yêu cầu thuật toán chữ ký kết hợp SHA-256 và RSA.
-- AES/GCM/NoPadding trong Cipher yêu cầu thuật toán mã hóa AES với mode GCM và không dùng padding kiểu block.
-- HmacSHA256 trong Mac yêu cầu cơ chế xác thực thông điệp dựa trên HMAC và SHA-256.
-- RSA trong KeyPairGenerator yêu cầu dịch vụ sinh cặp khóa RSA.
+- SHA-256 in MessageDigest requests a hash function.
+- SHA256withRSA in Signature requests a signature algorithm combining SHA-256 and RSA.
+- AES/GCM/NoPadding in Cipher requests AES encryption in GCM mode without block padding.
+- HmacSHA256 in Mac requests a message authentication mechanism based on HMAC and SHA-256.
+- RSA in KeyPairGenerator requests an RSA key pair generation service.
 
-Một chuỗi giống nhau có thể mang nghĩa khác khi dùng với engine class khác. Vì vậy, khi đọc cấu hình, phải xem cả tên engine/service type và tên thuật toán.
+The same string can mean different things when passed to a different engine class. Therefore, when reading configurations, always inspect both the engine/service type and the algorithm name.
 
-## 2. Phân biệt các loại tên thường gặp
+## 2. Distinguishing Common Name Types
 
-Không phải mọi chuỗi có vẻ giống tên thuật toán đều là algorithm name của JCA.
+Not every string resembling an algorithm name is a JCA algorithm name.
 
-| Loại tên | Ví dụ | Ý nghĩa |
+| Name category | Example | Meaning |
 |---|---|---|
-| Message digest | SHA-256 | Hàm băm tạo digest. |
-| Signature algorithm | SHA256withRSA | Thuật toán ký và xác minh. |
-| Cipher transformation | AES/GCM/NoPadding | Thuật toán mã hóa, mode và padding. |
-| MAC algorithm | HmacSHA256 | Mã xác thực thông điệp. |
-| Key algorithm | RSA, EC, AES, Ed25519 | Loại khóa hoặc thuật toán khóa. |
-| Key derivation algorithm | PBKDF2WithHmacSHA256 | Dẫn xuất khóa từ đầu vào và salt. |
-| KeyStore type | PKCS12, JKS, PKCS11 | Loại kho khóa hoặc backend. |
-| TLS protocol | TLSv1.3 | Phiên bản giao thức bảo mật. |
-| TLS cipher suite | TLS_AES_128_GCM_SHA256 | Bộ thuật toán được TLS thương lượng. |
-| Object alias | payments-signing-key-v4 | Định danh một entry/key object trong hệ thống. |
-| ASN.1 object identifier | 1.2.840.113549.1.1.11 | OID định danh thuật toán hoặc đối tượng trong cấu trúc ASN.1. |
+| Message digest | SHA-256 | Hash function producing a digest. |
+| Signature algorithm | SHA256withRSA | Signing and verification algorithm. |
+| Cipher transformation | AES/GCM/NoPadding | Encryption algorithm, mode, and padding. |
+| MAC algorithm | HmacSHA256 | Message authentication code. |
+| Key algorithm | RSA, EC, AES, Ed25519 | Key type or key algorithm. |
+| Key derivation algorithm | PBKDF2WithHmacSHA256 | Derives keys from input and salt. |
+| KeyStore type | PKCS12, JKS, PKCS11 | Keystore format or backend type. |
+| TLS protocol | TLSv1.3 | Security protocol version. |
+| TLS cipher suite | TLS_AES_128_GCM_SHA256 | Suite of algorithms negotiated by TLS. |
+| Object alias | payments-signing-key-v4 | Identifier of an entry/key object in a system. |
+| ASN.1 object identifier | 1.2.840.113549.1.1.11 | OID identifying an algorithm or object in ASN.1 structures. |
 
-Ví dụ, TLS_AES_128_GCM_SHA256 là tên cipher suite của TLS 1.3, không phải transformation để truyền trực tiếp cho Cipher.getInstance. Ngược lại, AES/GCM/NoPadding là transformation của JCA, không phải cipher suite TLS.
+For instance, TLS_AES_128_GCM_SHA256 is a TLS 1.3 cipher suite name, not a transformation to pass directly to Cipher.getInstance. Conversely, AES/GCM/NoPadding is a JCA transformation, not a TLS cipher suite.
 
-## 3. Tên thuật toán gắn với engine class
+## 3. Algorithm Names Are Bound to Engine Classes
 
-JCA định danh dịch vụ bằng cặp service type và algorithm name. Một số engine class quan trọng:
+JCA identifies services by pairs of service type and algorithm name. Important engine classes include:
 
-| Engine class | Ví dụ tên | Mục đích |
+| Engine class | Example names | Purpose |
 |---|---|---|
-| MessageDigest | SHA-256 | Tạo digest. |
-| Signature | SHA256withRSA, SHA256withECDSA, Ed25519 | Ký và xác minh. |
-| Cipher | AES/GCM/NoPadding, RSA/ECB/OAEPWithSHA-256AndMGF1Padding | Mã hóa và giải mã. |
-| Mac | HmacSHA256 | Tạo và kiểm tra MAC. |
-| KeyGenerator | AES, HmacSHA256 | Sinh khóa đối xứng. |
-| KeyPairGenerator | RSA, EC, Ed25519 | Sinh cặp khóa. |
-| KeyFactory | RSA, EC, Ed25519 | Chuyển đổi key specification và key object. |
-| KeyAgreement | ECDH | Thỏa thuận bí mật chung. |
-| SecretKeyFactory | PBKDF2WithHmacSHA256 | Tạo secret key từ key specification. |
-| AlgorithmParameters | GCM, OAEP, EC | Biểu diễn tham số thuật toán. |
-| SecureRandom | DRBG | Sinh số ngẫu nhiên mật mã. |
-| KeyStore | PKCS12, JKS, PKCS11 | Truy cập kho khóa. |
+| MessageDigest | SHA-256 | Compute digests. |
+| Signature | SHA256withRSA, SHA256withECDSA, Ed25519 | Sign and verify. |
+| Cipher | AES/GCM/NoPadding, RSA/ECB/OAEPWithSHA-256AndMGF1Padding | Encrypt and decrypt. |
+| Mac | HmacSHA256 | Generate and verify MACs. |
+| KeyGenerator | AES, HmacSHA256 | Generate symmetric keys. |
+| KeyPairGenerator | RSA, EC, Ed25519 | Generate key pairs. |
+| KeyFactory | RSA, EC, Ed25519 | Convert between key specifications and key objects. |
+| KeyAgreement | ECDH | Agree on a shared secret. |
+| SecretKeyFactory | PBKDF2WithHmacSHA256 | Create secret keys from key specifications. |
+| AlgorithmParameters | GCM, OAEP, EC | Represent algorithm parameters. |
+| SecureRandom | DRBG | Cryptographic random number generation. |
+| KeyStore | PKCS12, JKS, PKCS11 | Access keystores. |
 
-Tên sau dấu chấm trong getInstance thuộc ngữ cảnh engine class tương ứng. Không thể dùng SHA-256 với KeyPairGenerator hoặc dùng RSA làm tên MessageDigest.
+The name passed to getInstance belongs to the corresponding engine class context. You cannot pass SHA-256 to KeyPairGenerator or use RSA as a MessageDigest name.
 
-## 4. Tên chuẩn và alias
+## 4. Standard Names and Aliases
 
-**Tên chuẩn (canonical/standard name)** là tên được tài liệu JCA/JDK công bố cho một dịch vụ hoặc thuật toán. **Alias** là tên thay thế mà provider ánh xạ về cùng một service.
+A **standard (canonical) name** is the name published by JCA/JDK documentation for a service or algorithm. An **alias** is an alternative name that a provider maps to the same service.
 
-Ví dụ, một provider có thể công bố tên chuẩn SHA256withRSA và một hoặc nhiều alias tương thích. Alias có thể được giữ để hỗ trợ ứng dụng cũ, tên lịch sử hoặc quy ước của một thư viện khác.
+For example, a provider may publish the standard name SHA256withRSA alongside one or more compatible aliases. Aliases may be kept to support legacy applications, historical names, or conventions of another library.
 
-Không nên tự suy ra alias chỉ từ cách viết. Một tên được một provider chấp nhận có thể không được provider khác hỗ trợ. Khi cần khả năng tương thích, hãy dùng tên chuẩn trong tài liệu Java Standard Algorithm Names hoặc tài liệu provider được phê duyệt.
+Do not guess aliases from spelling alone. A name accepted by one provider may be unsupported by another. When portability is required, use standard names from the Java Standard Algorithm Names specification or approved provider documentation.
 
-Provider có thể công bố alias qua thuộc tính dạng Alg.Alias.<service-type>.<alias> hoặc qua metadata service. Service type và tên thuật toán trong framework JCA thường được so sánh không phân biệt hoa thường, nhưng cấu hình bên ngoài, thư viện khác và hệ thống PKI có thể có quy tắc riêng. Nên giữ cách viết chuẩn để cấu hình dễ đọc và dễ kiểm toán.
+Providers may publish aliases via properties like Alg.Alias.<service-type>.<alias> or via service metadata. Service types and algorithm names in the JCA framework are generally matched case-insensitively, though external configurations, third-party libraries, and PKI systems may enforce stricter rules. Maintain canonical spelling so configurations remain readable and auditable.
 
-## 5. Cách JCA tra cứu tên thuật toán
+## 5. How JCA Resolves Algorithm Names
 
-Khi ứng dụng gọi:
+When an application calls:
 
 ~~~java
 Signature signature = Signature.getInstance("SHA256withRSA");
 ~~~
 
-JCA tìm provider đã đăng ký có service type Signature và algorithm tương ứng. Nếu không chỉ định provider, runtime áp dụng quy tắc lựa chọn provider theo cấu hình và khả năng hỗ trợ.
+JCA searches registered providers for one offering the Signature service type and matching algorithm. If no provider is specified, the runtime applies provider selection rules based on configuration and capability.
 
-Có thể chỉ định provider tường minh:
+You can specify a provider explicitly:
 
 ~~~java
 Signature signature =
         Signature.getInstance("SHA256withRSA", "SunRsaSign");
 ~~~
 
-Hoặc truyền đối tượng Provider:
+Or pass a Provider object:
 
 ~~~java
 Provider provider = java.security.Security.getProvider("SunRsaSign");
@@ -109,24 +109,24 @@ if (provider == null) {
 Signature signature = Signature.getInstance("SHA256withRSA", provider);
 ~~~
 
-Nếu không tìm thấy service phù hợp, getInstance thường ném NoSuchAlgorithmException. Nếu chỉ định tên provider không tồn tại, overload tương ứng có thể ném NoSuchProviderException. Tạo được engine object chưa chứng minh key, tham số hoặc backend sẽ hoạt động; cần kiểm tra tiếp ở bước init và operation.
+If no matching service is found, getInstance typically throws NoSuchAlgorithmException. If a nonexistent provider name is specified, the corresponding overload may throw NoSuchProviderException. Instantiating an engine object does not prove the key, parameters, or backend will work; further validation is needed at init and operation time.
 
-## 6. Tên thuật toán chữ ký số
+## 6. Digital Signature Algorithm Names
 
-Tên chữ ký thường biểu diễn thuật toán chữ ký và, với nhiều thuật toán, cả hàm băm được dùng trước khi ký.
+Signature names typically express the signing algorithm and, for many schemes, the hash function applied prior to signing.
 
-| Tên JCA | Ý nghĩa khái quát | Loại key thường dùng |
+| JCA name | General meaning | Typical key type |
 |---|---|---|
-| SHA256withRSA | SHA-256 kết hợp chữ ký RSA theo profile PKCS#1 v1.5 | RSA |
-| SHA384withRSA | SHA-384 kết hợp chữ ký RSA PKCS#1 v1.5 | RSA |
-| SHA256withECDSA | SHA-256 kết hợp ECDSA | EC |
-| SHA384withECDSA | SHA-384 kết hợp ECDSA | EC |
-| RSASSA-PSS | Chữ ký RSA-PSS; cần tham số PSS phù hợp | RSA |
-| Ed25519 | Chữ ký EdDSA với Ed25519 | Ed25519 |
+| SHA256withRSA | SHA-256 combined with RSA signature per PKCS#1 v1.5 profile | RSA |
+| SHA384withRSA | SHA-384 combined with RSA PKCS#1 v1.5 signature | RSA |
+| SHA256withECDSA | SHA-256 combined with ECDSA | EC |
+| SHA384withECDSA | SHA-384 combined with ECDSA | EC |
+| RSASSA-PSS | RSA-PSS signature; requires appropriate PSS parameters | RSA |
+| Ed25519 | EdDSA signature with Ed25519 | Ed25519 |
 
-SHA256withRSA không đồng nghĩa RSASSA-PSS. SHA256withRSA thường chỉ RSA PKCS#1 v1.5 signature, còn RSA-PSS là scheme khác có salt và tham số riêng. Nếu giao thức yêu cầu PSS, phải chọn đúng thuật toán và cấu hình PSSParameterSpec; không đổi tên một cách tùy ý.
+SHA256withRSA is not synonymous with RSASSA-PSS. SHA256withRSA usually indicates an RSA PKCS#1 v1.5 signature, whereas RSA-PSS is a distinct scheme with salt and dedicated parameters. If a protocol mandates PSS, select the exact algorithm and configure PSSParameterSpec; never substitute names arbitrarily.
 
-Ví dụ dùng SHA256withRSA:
+Example using SHA256withRSA:
 
 ~~~java
 Signature signer = Signature.getInstance("SHA256withRSA");
@@ -140,13 +140,13 @@ verifier.update(message);
 boolean valid = verifier.verify(signed);
 ~~~
 
-Ví dụ giả định privateKey và publicKey là một cặp tương ứng, message được mã hóa theo quy ước chung và provider hỗ trợ key type này.
+The example assumes privateKey and publicKey form a matching pair, the message is encoded per shared conventions, and the provider supports this key type.
 
-## 7. RSA-PSS và tham số chữ ký
+## 7. RSA-PSS and Signature Parameters
 
-RSASSA-PSS là một scheme chữ ký RSA có tham số, gồm hash algorithm, mask generation function, salt length và trailer field. Chỉ ghi tên RSASSA-PSS có thể chưa đủ để hai hệ thống tạo cùng kết quả hoặc xác minh tương thích.
+RSASSA-PSS is a parameterized RSA signature scheme comprising hash algorithm, mask generation function, salt length, and trailer field. Recording only RSASSA-PSS may be insufficient for two systems to produce identical results or verify compatibly.
 
-Ví dụ cấu hình PSS với SHA-256:
+Example configuring PSS with SHA-256:
 
 ~~~java
 import java.security.Signature;
@@ -167,42 +167,42 @@ signer.update(message);
 byte[] signed = signer.sign();
 ~~~
 
-Provider có thể yêu cầu thiết lập tham số ở thời điểm khác hoặc kiểm tra thứ tự init/setParameter theo API và phiên bản. Phải kiểm thử với provider thực tế và cấu hình giống bên xác minh. Hai bên cần thống nhất hash, MGF, hash cho MGF1, salt length và trailer field.
+Providers may require setting parameters at different points or enforce specific init/setParameter ordering depending on API and version. Test with the actual provider and mirror the configuration on the verifier. Both sides must agree on hash, MGF, MGF1 hash, salt length, and trailer field.
 
-Với Ed25519, tên thuật toán đã bao hàm scheme và không ghép thêm SHA256 như SHA256withRSA. Không tự băm thông điệp trước khi gọi Ed25519 trừ khi giao thức quy định một cơ chế prehash riêng như Ed25519ph.
+With Ed25519, the algorithm name encompasses the scheme and does not prepend SHA256 like SHA256withRSA. Do not pre-hash the message yourself before calling Ed25519 unless the protocol specifies a separate prehash mechanism like Ed25519ph.
 
-## 8. Tên Cipher transformation
+## 8. Cipher Transformation Names
 
-Đối với Cipher, chuỗi transformation thường có dạng:
+For Cipher, the transformation string generally takes the form:
 
 ~~~text
 algorithm/mode/padding
 ~~~
 
-Trong đó:
+Where:
 
-- algorithm chỉ thuật toán cơ sở, ví dụ AES hoặc RSA.
-- mode chỉ chế độ vận hành, ví dụ GCM hoặc CBC.
-- padding chỉ cơ chế padding, ví dụ NoPadding hoặc PKCS5Padding.
+- algorithm indicates the base algorithm, e.g., AES or RSA.
+- mode indicates the mode of operation, e.g., GCM or CBC.
+- padding indicates how non-block-aligned input is padded, or an asymmetric padding scheme.
 
-Ví dụ:
+Examples:
 
-| Transformation | Ý nghĩa |
+| Transformation | Meaning |
 |---|---|
-| AES/GCM/NoPadding | AES ở chế độ GCM, cung cấp mã hóa có xác thực (AEAD). |
-| AES/CBC/PKCS5Padding | AES-CBC với padding kiểu PKCS5/PKCS7 theo block size; không tự cung cấp integrity. |
-| AES/CTR/NoPadding | AES ở chế độ counter; cần cơ chế xác thực riêng nếu dùng bảo vệ dữ liệu. |
-| RSA/ECB/OAEPWithSHA-256AndMGF1Padding | RSA-OAEP với SHA-256 trong tên transformation; cần kiểm tra đầy đủ tham số OAEP. |
+| AES/GCM/NoPadding | AES in GCM mode, providing authenticated encryption (AEAD). |
+| AES/CBC/PKCS5Padding | AES-CBC with PKCS5/PKCS7-style padding per block size; does not inherently provide integrity. |
+| AES/CTR/NoPadding | AES in counter mode; requires separate authentication when protecting data. |
+| RSA/ECB/OAEPWithSHA-256AndMGF1Padding | RSA-OAEP with SHA-256 in the transformation name; requires verifying full OAEP parameters. |
 
-Với RSA, phần ECB trong tên transformation là quy ước tên của API Cipher, không có nghĩa RSA vận hành theo block mode ECB như AES.
+For RSA, the ECB segment in the transformation name is a Cipher API naming convention; it does not mean RSA operates in ECB block mode like AES.
 
-Không nên chỉ gọi Cipher.getInstance("AES") cho dữ liệu mới vì mode và padding có thể phụ thuộc provider/default. Hãy ghi rõ transformation và truyền tham số cần thiết.
+Avoid calling Cipher.getInstance("AES") for new data, as mode and padding may depend on provider defaults. Specify the full transformation and pass required parameters.
 
-## 9. AES-GCM và tên transformation
+## 9. AES-GCM and Transformation Names
 
-AES/GCM/NoPadding là lựa chọn phổ biến cho mã hóa có xác thực. GCM tạo ciphertext và authentication tag, giúp phát hiện sửa đổi dữ liệu. Ứng dụng phải quản lý nonce/IV đúng cách: không được tái sử dụng nonce với cùng một key.
+AES/GCM/NoPadding is a common choice for authenticated encryption. GCM produces ciphertext and an authentication tag, enabling detection of tampered data. Applications must manage nonces/IVs properly: never reuse a nonce under the same key.
 
-Ví dụ:
+Example:
 
 ~~~java
 import javax.crypto.Cipher;
@@ -221,11 +221,11 @@ cipher.init(
 byte[] ciphertext = cipher.doFinal(plaintext);
 ~~~
 
-Đây là ví dụ tối giản; nonce phải được lưu cùng ciphertext để giải mã. Với hệ thống ghi dữ liệu lớn, cần cơ chế bảo đảm nonce duy nhất theo key trên nhiều instance và sau restore. Chỉ gọi SecureRandom không tự giải quyết bài toán uniqueness ở mọi quy mô.
+This is a minimal example; the nonce must be stored alongside the ciphertext for decryption. For high-volume writers, a mechanism guaranteeing per-key nonce uniqueness across multiple instances and post-restore is needed. Calling SecureRandom alone does not automatically solve uniqueness at all scales.
 
-## 10. RSA-OAEP và tham số mã hóa
+## 10. RSA-OAEP and Encryption Parameters
 
-Tên transformation RSA/ECB/OAEPWithSHA-256AndMGF1Padding thường được dùng cho RSA-OAEP. Tuy nhiên, tên transformation không phải lúc nào cũng thể hiện hết mọi tham số MGF1 mà provider áp dụng. Nếu yêu cầu tương thích nghiêm ngặt, hãy truyền OAEPParameterSpec tường minh.
+The transformation name RSA/ECB/OAEPWithSHA-256AndMGF1Padding is commonly used for RSA-OAEP. However, the transformation name does not always reflect every MGF1 parameter applied by a provider. When strict compatibility is needed, pass an explicit OAEPParameterSpec.
 
 ~~~java
 import javax.crypto.Cipher;
@@ -245,34 +245,34 @@ cipher.init(Cipher.ENCRYPT_MODE, recipientPublicKey, oaep);
 byte[] wrapped = cipher.doFinal(dataKeyBytes);
 ~~~
 
-Ví dụ minh họa bọc một khóa dữ liệu ngắn; RSA-OAEP không dùng để mã hóa khối dữ liệu lớn. Trong envelope encryption, dữ liệu được mã hóa bằng DEK đối xứng, còn RSA-OAEP hoặc KEK/KMS có thể dùng để bọc DEK.
+The example illustrates wrapping a short data key; RSA-OAEP is not used to encrypt large data payloads. In envelope encryption, data is encrypted with a symmetric DEK, while RSA-OAEP or a KEK/KMS can wrap the DEK.
 
-## 11. Tên hàm băm
+## 11. Hash Function Names
 
-MessageDigest dùng tên hàm băm. Một số tên thường gặp:
+MessageDigest uses hash function names. Common names:
 
-| Tên | Kết quả |
+| Name | Output |
 |---|---|
-| SHA-256 | Digest 256 bit |
-| SHA-384 | Digest 384 bit |
-| SHA-512 | Digest 512 bit |
-| SHA3-256 | Digest SHA-3 256 bit |
-| SHA3-512 | Digest SHA-3 512 bit |
+| SHA-256 | 256-bit digest |
+| SHA-384 | 384-bit digest |
+| SHA-512 | 512-bit digest |
+| SHA3-256 | 256-bit SHA-3 digest |
+| SHA3-512 | 512-bit SHA-3 digest |
 
-Ví dụ:
+Example:
 
 ~~~java
 MessageDigest digest = MessageDigest.getInstance("SHA-256");
 byte[] fingerprint = digest.digest(certificate.getEncoded());
 ~~~
 
-Không nhầm digest với chữ ký. SHA-256 tạo giá trị băm nhưng không chứng minh ai đã tạo dữ liệu. Để xác thực nguồn gốc, cần chữ ký số hoặc MAC theo threat model.
+Do not confuse a digest with a signature. SHA-256 computes a hash value but does not prove who created the data. Origin authentication requires a digital signature or MAC per the threat model.
 
-MD5 và SHA-1 có thể còn xuất hiện trong dữ liệu legacy hoặc compatibility API, nhưng không nên chọn cho thiết kế bảo mật mới. Việc một provider hỗ trợ tên thuật toán không có nghĩa thuật toán đó phù hợp chính sách hiện hành.
+MD5 and SHA-1 may still appear in legacy data or compatibility APIs, but should not be chosen for new security designs. A provider supporting an algorithm name does not mean it satisfies current policy.
 
-## 12. Tên MAC
+## 12. MAC Names
 
-MAC (Message Authentication Code) xác thực tính toàn vẹn và nguồn gốc dữ liệu giữa các bên cùng có secret key. Tên phổ biến là HmacSHA256 hoặc HmacSHA384.
+MAC (Message Authentication Code) verifies data integrity and origin between parties sharing a secret key. Common names are HmacSHA256 or HmacSHA384.
 
 ~~~java
 import javax.crypto.Mac;
@@ -283,13 +283,13 @@ mac.init(hmacKey);
 byte[] tag = mac.doFinal(message);
 ~~~
 
-HmacSHA256 là tên dịch vụ Mac, không phải tên MessageDigest. Không truyền HmacSHA256 vào MessageDigest.getInstance hoặc SHA-256 vào Mac.getInstance nếu muốn HMAC.
+HmacSHA256 is a Mac service name, not a MessageDigest name. Do not pass HmacSHA256 to MessageDigest.getInstance or SHA-256 to Mac.getInstance when HMAC is desired.
 
-So sánh MAC phải dùng cách so sánh chống timing side-channel phù hợp, chẳng hạn MessageDigest.isEqual trong một số trường hợp Java. Không dùng String.equals cho secret/tag nếu yêu cầu bảo mật đòi hỏi constant-time comparison.
+MAC comparison must use a timing side-channel resistant method, such as MessageDigest.isEqual in relevant Java contexts. Never use String.equals for secrets or tags where constant-time comparison is required.
 
-## 13. Tên thuật toán sinh khóa
+## 13. Key Generation Algorithm Names
 
-KeyGenerator dùng tên thuật toán khóa đối xứng; KeyPairGenerator dùng tên thuật toán cặp khóa bất đối xứng.
+KeyGenerator uses symmetric key algorithm names; KeyPairGenerator uses asymmetric key pair algorithm names.
 
 ~~~java
 KeyGenerator aesGenerator = KeyGenerator.getInstance("AES");
@@ -301,38 +301,38 @@ rsaGenerator.initialize(3072);
 KeyPair rsaPair = rsaGenerator.generateKeyPair();
 ~~~
 
-Các tên thường gặp:
+Common names:
 
-| Engine | Algorithm name | Ví dụ |
+| Engine | Algorithm name | Example |
 |---|---|---|
-| KeyGenerator | AES | Sinh secret key AES. |
-| KeyGenerator | HmacSHA256 | Sinh khóa HMAC-SHA-256. |
-| KeyPairGenerator | RSA | Sinh RSA key pair. |
-| KeyPairGenerator | EC | Sinh EC key pair, cần chỉ định curve/parameter. |
-| KeyPairGenerator | Ed25519 | Sinh key pair Ed25519 trên runtime hỗ trợ. |
+| KeyGenerator | AES | Generate an AES secret key. |
+| KeyGenerator | HmacSHA256 | Generate an HMAC-SHA-256 key. |
+| KeyPairGenerator | RSA | Generate an RSA key pair. |
+| KeyPairGenerator | EC | Generate an EC key pair; requires specifying curve/parameters. |
+| KeyPairGenerator | Ed25519 | Generate an Ed25519 key pair on supported runtimes. |
 
-Tên thuật toán thường không chứa đầy đủ key size hoặc curve. Ví dụ, EC cần parameter spec hoặc named curve phù hợp; RSA cần key size. Phải cấu hình tham số rõ ràng theo policy thay vì dựa vào mặc định.
+Algorithm names often do not contain full key size or curve details. For instance, EC requires a parameter spec or named curve; RSA requires a key size. Configure parameters explicitly per policy rather than relying on defaults.
 
-## 14. Tên thuật toán của KeyFactory và KeyAgreement
+## 14. KeyFactory and KeyAgreement Algorithm Names
 
-KeyFactory chuyển đổi giữa key specification và key object. KeyAgreement thực hiện thỏa thuận bí mật chung.
+KeyFactory converts between key specifications and key objects. KeyAgreement performs shared secret agreement.
 
-Ví dụ tên KeyFactory:
+Example KeyFactory names:
 
-- RSA cho khóa RSA.
-- EC cho khóa elliptic curve.
-- Ed25519 cho khóa Ed25519 khi runtime/provider hỗ trợ.
+- RSA for RSA keys.
+- EC for elliptic curve keys.
+- Ed25519 for Ed25519 keys when supported by runtime/provider.
 
-Ví dụ tên KeyAgreement:
+Example KeyAgreement names:
 
-- ECDH cho Elliptic Curve Diffie-Hellman.
-- DH cho Diffie-Hellman cổ điển.
+- ECDH for Elliptic Curve Diffie-Hellman.
+- DH for classical Diffie-Hellman.
 
-Tên này mô tả thuật toán hoặc họ key, không chỉ ra mọi tham số. Với ECDH, hai bên phải dùng curve và tham số tương thích. Kết quả KeyAgreement cần được đưa qua KDF phù hợp trước khi dùng làm khóa ứng dụng, theo giao thức đã định nghĩa.
+These names describe the algorithm or key family without specifying all parameters. For ECDH, both parties must use compatible curves and parameters. The KeyAgreement output must be passed through an appropriate KDF before being used as application keys, per the defined protocol.
 
-## 15. Tên KDF và SecretKeyFactory
+## 15. KDF and SecretKeyFactory Names
 
-SecretKeyFactory có thể cung cấp dịch vụ tạo secret key từ KeySpec. Ví dụ PBKDF2WithHmacSHA256 là tên thường gặp cho PBKDF2 dùng HMAC-SHA-256.
+SecretKeyFactory can provide services that create secret keys from a KeySpec. For example, PBKDF2WithHmacSHA256 is a common name for PBKDF2 using HMAC-SHA-256.
 
 ~~~java
 import javax.crypto.SecretKeyFactory;
@@ -347,53 +347,53 @@ try {
     SecretKeyFactory factory =
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
     byte[] derivedKey = factory.generateSecret(spec).getEncoded();
-    // Bảo vệ derivedKey và xóa khi không còn cần thiết.
+    // Protect derivedKey and clear it when no longer needed.
 } finally {
     spec.clearPassword();
     Arrays.fill(password, '\0');
 }
 ~~~
 
-iterationCount và saltGenerator trong ví dụ được cung cấp bởi chính sách ứng dụng. Không lấy một con số lặp từ ví dụ làm chuẩn chung; cần chọn tham số theo hướng dẫn hiện hành, hiệu năng mục tiêu và yêu cầu bảo vệ password. PBKDF2 là KDF, không phải thuật toán mã hóa dữ liệu trực tiếp.
+iterationCount and saltGenerator in the example are supplied by application policy. Never copy a literal iteration count from an example as a universal standard; choose parameters per current guidance, performance targets, and password protection requirements. PBKDF2 is a KDF, not a direct data encryption algorithm.
 
-Tên KDF phải được hỗ trợ bởi provider. Các KDF như Argon2 có thể cần thư viện/provider bổ sung; không giả định mọi JDK đều cung cấp.
+KDF names must be supported by the provider. KDFs like Argon2 may require additional libraries/providers; do not assume every JDK provides them out of the box.
 
-## 16. Tên AlgorithmParameters
+## 16. AlgorithmParameters Names
 
-Một số thuật toán cần tham số ngoài key, ví dụ IV, nonce, salt, curve hoặc OAEP parameters. JCA có engine AlgorithmParameters và AlgorithmParameterGenerator.
+Some algorithms require parameters beyond the key, such as IV, nonce, salt, curve, or OAEP parameters. JCA provides the AlgorithmParameters and AlgorithmParameterGenerator engines.
 
-Một số tên thường gặp:
+Common names:
 
-| Tên | Tham số liên quan |
+| Name | Associated parameters |
 |---|---|
-| GCM | Nonce/IV và authentication tag length |
-| OAEP | Hash, MGF, MGF parameters và label |
+| GCM | Nonce/IV and authentication tag length |
+| OAEP | Hash, MGF, MGF parameters, and label |
 | EC | Curve/domain parameters |
-| PBE | Salt và iteration count |
-| DH | Prime, generator và các domain parameters |
+| PBE | Salt and iteration count |
+| DH | Prime, generator, and domain parameters |
 
-Tên AlgorithmParameters không nhất thiết trùng với tên Cipher transformation. Ví dụ, Cipher transformation AES/GCM/NoPadding thường dùng GCMParameterSpec; engine AlgorithmParameters có thể dùng tên GCM tùy provider.
+AlgorithmParameters names do not necessarily match Cipher transformation names. For example, the Cipher transformation AES/GCM/NoPadding typically uses GCMParameterSpec; the AlgorithmParameters engine may use the name GCM depending on the provider.
 
-## 17. KeyStore type không phải tên thuật toán mật mã
+## 17. KeyStore Type Is Not a Cryptographic Algorithm Name
 
-KeyStore.getInstance nhận tên type để chọn cách lưu hoặc backend:
+KeyStore.getInstance accepts a type name to select the storage format or backend:
 
 ~~~java
 KeyStore fileStore = KeyStore.getInstance("PKCS12");
 KeyStore legacyStore = KeyStore.getInstance("JKS");
 ~~~
 
-Các tên như PKCS12, JKS hoặc PKCS11 xác định loại keystore/provider service. Chúng không phải thuật toán mã hóa dùng để bảo vệ dữ liệu nghiệp vụ.
+Names such as PKCS12, JKS, or PKCS11 identify keystore types or provider services. They are not encryption algorithms used to protect business data.
 
-Tương tự, tên provider như SunJCE hoặc SunPKCS11 là tên provider, không phải algorithm name. Alias trong keystore như app-signing-key là định danh entry, không phải thuật toán.
+Similarly, provider names like SunJCE or SunPKCS11 are provider identifiers, not algorithm names. A keystore alias such as app-signing-key is an entry identifier, not an algorithm.
 
-## 18. Tên thuật toán và ASN.1 Object Identifier (OID)
+## 18. Algorithm Names and ASN.1 Object Identifiers (OIDs)
 
-Trong certificate X.509, CSR, CMS/PKCS#7 và các cấu trúc ASN.1, thuật toán thường được định danh bằng **Object Identifier (OID)**. JCA thường dùng tên dạng chuỗi, còn cấu trúc ASN.1 dùng OID cùng tham số đi kèm.
+In X.509 certificates, CSRs, CMS/PKCS#7, and ASN.1 structures, algorithms are typically identified by an **Object Identifier (OID)**. JCA usually uses string names, whereas ASN.1 structures use OIDs alongside accompanying parameters.
 
-Một số ví dụ:
+Examples:
 
-| Thuật toán/đối tượng | Tên thường thấy | OID |
+| Algorithm/object | Common name | OID |
 |---|---|---|
 | RSA public key | rsaEncryption | 1.2.840.113549.1.1.1 |
 | SHA-256 with RSA | sha256WithRSAEncryption | 1.2.840.113549.1.1.11 |
@@ -401,29 +401,29 @@ Một số ví dụ:
 | ECDSA with SHA-256 | ecdsa-with-SHA256 | 1.2.840.10045.4.3.2 |
 | Ed25519 | Ed25519 | 1.3.101.112 |
 
-OID trong certificate có thể mô tả thuật toán ký certificate, thuật toán public key trong SubjectPublicKeyInfo hoặc thuật toán dùng trong một cấu trúc khác. Các vị trí đó có ý nghĩa khác nhau.
+An OID in a certificate can describe the certificate signing algorithm, the public key algorithm in SubjectPublicKeyInfo, or an algorithm used in another structure. Those locations carry distinct meanings.
 
-Ví dụ, certificate có thể chứa public key RSA trong SubjectPublicKeyInfo nhưng certificate lại được CA ký bằng ECDSA. Không được lấy OID public key để suy ra thuật toán chữ ký của issuer.
+For instance, a certificate may hold an RSA public key in SubjectPublicKeyInfo while being signed by the CA using ECDSA. Do not read the public key OID and infer the issuer's signature algorithm.
 
-Tên JCA và OID không phải lúc nào cũng ánh xạ một-một nếu còn tham số. Với RSA-PSS, AlgorithmIdentifier chứa tham số PSS như hash, MGF và salt length. Khi chuyển đổi giữa JCA và ASN.1, cần giữ đúng cả OID lẫn tham số.
+JCA names and OIDs do not always map one-to-one when parameters are involved. For RSA-PSS, AlgorithmIdentifier carries PSS parameters such as hash, MGF, and salt length. When converting between JCA and ASN.1, preserve both the OID and its parameters accurately.
 
-## 19. Tên thuật toán trong TLS
+## 19. Algorithm Names in TLS
 
-TLS sử dụng nhiều loại tên khác nhau:
+TLS uses several distinct kinds of names:
 
-- TLSv1.2 hoặc TLSv1.3 là tên protocol version.
-- TLS_AES_128_GCM_SHA256 là tên cipher suite.
-- RSA, ECDSA hoặc Ed25519 có thể mô tả loại khóa/chữ ký dùng trong xác thực.
-- AES/GCM/NoPadding là transformation JCA cho Cipher.
-- SHA-256 là tên digest.
+- TLSv1.2 or TLSv1.3 are protocol version names.
+- TLS_AES_128_GCM_SHA256 is a cipher suite name.
+- RSA, ECDSA, or Ed25519 may describe key/signature types used in authentication.
+- AES/GCM/NoPadding is a JCA Cipher transformation.
+- SHA-256 is a digest name.
 
-Trong TLS 1.3, cipher suite như TLS_AES_128_GCM_SHA256 mô tả AEAD và hash cho HKDF/transcript; key exchange và certificate authentication được thương lượng theo các phần khác của handshake. Không đọc tên cipher suite như một tên transformation Cipher đầy đủ.
+In TLS 1.3, a cipher suite like TLS_AES_128_GCM_SHA256 specifies the AEAD and the hash for HKDF/transcript; key exchange and certificate authentication are negotiated in other parts of the handshake. Do not read a cipher suite name as a complete Cipher transformation name.
 
-Trong Java, SSLContext.getInstance("TLS") yêu cầu dịch vụ TLS của JSSE; nó không phải tên thuật toán mã hóa dữ liệu trực tiếp.
+In Java, SSLContext.getInstance("TLS") requests a JSSE TLS service; it is not a direct data encryption algorithm name.
 
-## 20. Kiểm tra tên và service trên provider
+## 20. Checking Names and Services on a Provider
 
-Có thể xem thuật toán được runtime công bố:
+You can inspect algorithms advertised by the runtime:
 
 ~~~java
 import java.security.Provider;
@@ -441,9 +441,9 @@ if (provider != null) {
 }
 ~~~
 
-Security.getAlgorithms trả về tập tên mà các provider đã đăng ký cho service type. Provider.getService kiểm tra một service cụ thể. Đây là cách kiểm tra khả dụng trước khi khởi tạo engine object.
+Security.getAlgorithms returns the set of names registered across providers for a service type. Provider.getService checks a specific service. This verifies availability before instantiating an engine object.
 
-Với Cipher, provider thường đăng ký service theo thuật toán cơ sở, chẳng hạn AES. Mode và padding được chỉ định ở transformation và cần kiểm tra bằng cách tạo Cipher với toàn bộ tên transformation:
+For Cipher, providers often register the service under the base algorithm, such as AES. Mode and padding are specified in the transformation and should be verified by instantiating Cipher with the full transformation name:
 
 ~~~java
 import java.security.Provider;
@@ -459,66 +459,66 @@ if (cipherProvider == null
 Cipher gcm = Cipher.getInstance("AES/GCM/NoPadding", cipherProvider);
 ~~~
 
-Để kiểm tra provider thực tế được chọn:
+To check the provider actually selected:
 
 ~~~java
 Signature signature = Signature.getInstance("SHA256withRSA");
 System.out.println(signature.getProvider().getName());
 ~~~
 
-Không nên chỉ kiểm tra danh sách tên rồi kết luận thao tác sẽ chạy. Provider có thể từ chối key size, curve, parameter, mode hoặc key object khi init.
+Do not merely inspect advertised name lists and assume an operation will succeed. Providers may still reject key sizes, curves, parameters, modes, or key objects during init.
 
-## 21. Kiểm thử algorithm name trên môi trường thực tế
+## 21. Testing Algorithm Names in Real Environments
 
-Một quy trình kiểm thử nên gồm:
+A testing procedure should include:
 
-1. Xác định engine class và tên chuẩn cần dùng.
-2. Xác định provider được phép và backend chứa key.
-3. Kiểm tra service có tồn tại trong provider.
-4. Tạo engine object bằng đúng tên và provider.
-5. Khởi tạo với key và parameters thực tế.
-6. Chạy known-answer test hoặc test vector đã được phê duyệt.
-7. Kiểm tra kết quả, lỗi, encoding và khả năng liên thông.
-8. Kiểm tra audit cho provider, key ID, operation và kết quả.
+1. Identify the engine class and standard name to use.
+2. Identify the approved provider and key-holding backend.
+3. Verify the service exists in the provider.
+4. Instantiate the engine object using the exact name and provider.
+5. Initialize with production-equivalent keys and parameters.
+6. Run known-answer tests or approved test vectors.
+7. Verify outputs, error handling, encoding, and interoperability.
+8. Verify auditing for provider, key ID, operation, and result.
 
-Ví dụ, với AES/GCM/NoPadding, không chỉ xác minh Cipher.getInstance thành công. Cần xác minh GCMParameterSpec được chấp nhận, nonce/tag được xử lý đúng và dữ liệu bị sửa sẽ bị từ chối khi giải mã.
+For example, with AES/GCM/NoPadding, do not verify only that Cipher.getInstance succeeds. Verify GCMParameterSpec is accepted, nonce/tag are handled properly, and modified data is rejected upon decryption.
 
-Với chữ ký, phải ký và xác minh bằng đúng thuật toán, key type, tham số và định dạng chữ ký. Chữ ký RSA-PSS và RSA PKCS#1 v1.5 không thể thay thế cho nhau chỉ bằng cách đổi tên.
+For signatures, sign and verify using the exact algorithm, key type, parameters, and signature format. RSA-PSS and RSA PKCS#1 v1.5 signatures are not interchangeable merely by changing the name.
 
-## 22. Tên thuật toán có thể khác giữa provider
+## 22. Algorithm Names Can Differ Across Providers
 
-Các provider có thể khác nhau về:
+Providers can differ in:
 
-- Tên canonical và alias được đăng ký.
-- Thuật toán, key size và curve được hỗ trợ.
-- Transformation có mode/padding nào.
-- Tham số mặc định và cách diễn giải tham số.
-- Loại key object được chấp nhận.
-- Phiên bản JDK hoặc thư viện native yêu cầu.
-- Hành vi lỗi khi thuật toán bị vô hiệu hóa.
+- Canonical names and registered aliases.
+- Supported algorithms, key sizes, and curves.
+- Which mode/padding combinations exist in transformations.
+- Default parameters and parameter interpretation.
+- Accepted key object types.
+- Required JDK versions or native libraries.
+- Error behavior when an algorithm is disabled.
 
-Một provider có thể hỗ trợ SHA256withRSA nhưng không hỗ trợ Ed25519; provider khác có thể hỗ trợ Ed25519 nhưng không hỗ trợ một transformation RSA cụ thể. Việc một thuật toán có trong Java Standard Names không bảo đảm mọi provider đều triển khai.
+One provider may support SHA256withRSA while lacking Ed25519; another may support Ed25519 while lacking a specific RSA transformation. An algorithm appearing in Java Standard Names does not guarantee every provider implements it.
 
-Không tự động đổi sang alias gần giống khi service không tồn tại. Nếu cần tương thích nhiều provider, xác định danh sách tên/provider được hỗ trợ, kiểm thử trên từng runtime và ghi nhận lựa chọn thực tế.
+Do not automatically switch to a similar-looking alias if a service is missing. When cross-provider compatibility is needed, define the list of supported names/providers, test on each runtime, and log the actual selection.
 
-## 23. Thuật toán bị hạn chế bởi security policy
+## 23. Algorithms Restricted by Security Policy
 
-JDK có các security properties và chính sách provider để hạn chế thuật toán yếu hoặc không còn được chấp nhận. Ví dụ, TLS và certificate path validation có thể có danh sách thuật toán bị vô hiệu hóa riêng.
+The JDK has security properties and provider policies to restrict weak or deprecated algorithms. For instance, TLS and certificate path validation can have separate disabled algorithm lists.
 
-Tên thuật toán xuất hiện trong danh sách hỗ trợ không có nghĩa ứng dụng được phép sử dụng nó trong mọi ngữ cảnh. Thuật toán có thể bị chặn bởi:
+An algorithm appearing in a supported list does not mean the application is allowed to use it in every context. Algorithms may be blocked by:
 
-- Security properties của JDK.
-- Chính sách TLS hoặc certificate path.
-- Cấu hình provider hoặc HSM.
-- Yêu cầu FIPS hoặc tiêu chuẩn nội bộ.
-- Policy của KMS/IAM theo key purpose.
-- Quy định của giao thức hoặc đối tác.
+- JDK security properties.
+- TLS or certificate path policies.
+- Provider or HSM configuration.
+- FIPS requirements or internal standards.
+- KMS/IAM policies by key purpose.
+- Protocol or partner rules.
 
-Không hạ security policy hoặc bật thuật toán yếu chỉ để tương thích một hệ thống cũ. Hãy xác định dữ liệu và đối tác bị ảnh hưởng, lập phương án chuyển đổi có thời hạn và ghi nhận phê duyệt.
+Do not relax security policy or enable weak algorithms just for compatibility with a legacy system. Identify affected data and partners, create a time-bound transition plan, and document approvals.
 
-## 24. Đặt tên thuật toán trong cấu hình và inventory
+## 24. Naming Algorithms in Configuration and Inventory
 
-Để tránh nhầm lẫn, cấu hình nên ghi riêng engine/service type, algorithm/transformation, provider, key reference và parameters:
+To avoid ambiguity, configurations should separately record engine/service type, algorithm/transformation, provider, key reference, and parameters:
 
 ~~~yaml
 operation: sign
@@ -533,62 +533,62 @@ parameters:
   saltLength: 32
 ~~~
 
-Ví dụ trên là metadata minh họa, không chứa key material. Giá trị provider và key ID phải được xác định theo môi trường. Với một thao tác mã hóa AES-GCM, inventory nên lưu transformation, key ID/version, nonce policy và tag length; không ghi secret key hoặc nonce reuse state vào nơi không phù hợp.
+The example above is illustrative metadata and contains no key material. Provider and key ID values must be set per environment. For an AES-GCM encryption operation, inventory should store the transformation, key ID/version, nonce policy, and tag length; never write secret keys or nonce reuse state to inappropriate locations.
 
-Không dùng tên hiển thị tự do như "Strong RSA" thay cho algorithm name chính xác. Tên hiển thị có thể dùng cho UI, nhưng cấu hình vận hành cần giá trị chuẩn, tham số và provider rõ ràng.
+Do not use freeform display labels like "Strong RSA" instead of precise algorithm names. Display names can appear in UIs, but operational configs require exact canonical values, parameters, and providers.
 
-## 25. Những lỗi thường gặp
+## 25. Common Mistakes
 
-- Nhầm tên digest SHA-256 với tên chữ ký SHA256withRSA.
-- Dùng HmacSHA256 với MessageDigest thay vì Mac.
-- Dùng TLS_AES_128_GCM_SHA256 như Cipher transformation.
-- Chỉ gọi Cipher.getInstance("AES") và để mode/padding phụ thuộc mặc định.
-- Nhầm SHA256withRSA với RSASSA-PSS.
-- Chọn RSA nhưng không cấu hình key size hoặc OAEP/PSS parameters theo policy.
-- Nghĩ mọi provider đều hỗ trợ cùng tên và alias.
-- Dùng alias nội bộ của provider làm tên thuật toán portable.
-- Nhầm PKCS12/JKS là thuật toán mã hóa dữ liệu.
-- Nhầm tên provider SunJCE/SunRsaSign với algorithm name.
-- Chỉ kiểm tra getInstance mà không init và chạy operation.
-- Bỏ qua OID parameters khi xử lý certificate hoặc CMS.
-- Chuyển đổi tên thuật toán nhưng làm mất salt length, MGF digest, IV hoặc tag length.
-- Chọn thuật toán yếu chỉ vì provider vẫn công bố nó.
-- Không ghi provider và key version thực tế vào audit.
+- Confusing digest name SHA-256 with signature name SHA256withRSA.
+- Passing HmacSHA256 to MessageDigest instead of Mac.
+- Passing TLS_AES_128_GCM_SHA256 as a Cipher transformation.
+- Calling only Cipher.getInstance("AES") and leaving mode/padding to defaults.
+- Confusing SHA256withRSA with RSASSA-PSS.
+- Choosing RSA without configuring key size or OAEP/PSS parameters per policy.
+- Assuming all providers support identical names and aliases.
+- Using a provider's internal alias as a portable algorithm name.
+- Confusing PKCS12/JKS with data encryption algorithms.
+- Confusing provider names SunJCE/SunRsaSign with algorithm names.
+- Checking only getInstance without calling init and executing operations.
+- Dropping OID parameters when processing certificates or CMS.
+- Converting algorithm names while losing salt length, MGF digest, IV, or tag length.
+- Choosing a weak algorithm merely because a provider still advertises it.
+- Omitting the actual provider and key version from audit logs.
 
-## 26. Ví dụ thực tế: chọn tên thuật toán cho một dịch vụ
+## 26. Practical Example: Choosing Algorithm Names for a Service
 
-Một dịch vụ cần ba chức năng: mã hóa dữ liệu, ký metadata và xác thực thông điệp giữa hai workload.
+A service requires three capabilities: data encryption, metadata signing, and message authentication between two workloads.
 
-Thiết kế có thể xác định:
+The design can specify:
 
-1. Mã hóa dữ liệu: Cipher với AES/GCM/NoPadding, DEK AES, nonce duy nhất theo key và tag length được thống nhất.
-2. Bọc DEK: KMS/HSM dùng KEK hoặc RSA-OAEP theo profile đã phê duyệt; lưu key ID/version và tham số cần thiết.
-3. Ký metadata: Signature với RSASSA-PSS hoặc thuật toán chữ ký khác được hai bên hỗ trợ; xác định rõ PSS parameters.
-4. Xác thực workload: Mac với HmacSHA256 và secret key riêng cho phạm vi workload.
-5. Băm fingerprint: MessageDigest với SHA-256.
-6. Kiểm tra provider: xác nhận provider hỗ trợ đúng engine, algorithm, key type và parameter.
-7. Audit: ghi engine, algorithm/transformation, provider, key ID/version, principal và operation; không ghi key bytes.
+1. Data encryption: Cipher with AES/GCM/NoPadding, AES DEK, unique per-key nonce, and agreed tag length.
+2. DEK wrapping: KMS/HSM using a KEK or RSA-OAEP per approved profile; store key ID/version and required parameters.
+3. Metadata signing: Signature with RSASSA-PSS or another signature algorithm supported by both sides; explicitly specify PSS parameters.
+4. Workload authentication: Mac with HmacSHA256 and a dedicated workload-scoped secret key.
+5. Fingerprint hashing: MessageDigest with SHA-256.
+6. Provider check: confirm the provider supports the exact engine, algorithm, key type, and parameters.
+7. Auditing: log engine, algorithm/transformation, provider, key ID/version, principal, and operation; never log key bytes.
 
-Mỗi chức năng có mục đích và loại key riêng. Không dùng một key hoặc một tên thuật toán chung cho mọi operation chỉ để đơn giản cấu hình.
+Each capability has its own purpose and key type. Do not use a single key or generic algorithm name across every operation simply to simplify configuration.
 
-## 27. Checklist chọn algorithm name
+## 27. Algorithm Name Selection Checklist
 
-Trước khi cấu hình hoặc gọi một dịch vụ mật mã, hãy xác nhận:
+Before configuring or invoking a cryptographic service, confirm:
 
-- [ ] Đã xác định đúng engine class/service type.
-- [ ] Đã chọn tên chuẩn theo tài liệu JCA/JDK hoặc provider được phê duyệt.
-- [ ] Đã phân biệt algorithm name, alias, transformation, key type, OID và protocol/cipher suite.
-- [ ] Với Cipher, đã chỉ rõ algorithm, mode và padding.
-- [ ] Với Signature, đã xác định hash, scheme và tham số cần thiết.
-- [ ] Với RSA-PSS/OAEP, đã xác định đầy đủ hash, MGF, salt length hoặc label.
-- [ ] Với AES-GCM, đã có nonce policy và tag length rõ ràng.
-- [ ] Đã xác định key type, key size, curve và key version tương thích.
-- [ ] Đã xác định provider/backend được phép.
-- [ ] Đã kiểm tra service thực sự tồn tại trên runtime mục tiêu.
-- [ ] Đã init engine với key/parameters và chạy test phù hợp.
-- [ ] Đã kiểm tra security properties, compliance và policy nội bộ.
-- [ ] Đã xác minh ánh xạ OID/parameters nếu trao đổi certificate hoặc ASN.1.
-- [ ] Đã ghi engine, algorithm, provider, key ID/version và operation vào inventory/audit.
-- [ ] Không tự fallback sang thuật toán yếu hoặc alias không được phê duyệt.
+- [ ] Correct engine class/service type is identified.
+- [ ] Standard name is chosen per JCA/JDK docs or approved provider documentation.
+- [ ] Algorithm name, alias, transformation, key type, OID, and protocol/cipher suite are clearly distinguished.
+- [ ] For Cipher, algorithm, mode, and padding are explicitly specified.
+- [ ] For Signature, hash, scheme, and required parameters are defined.
+- [ ] For RSA-PSS/OAEP, hash, MGF, salt length, or label are fully specified.
+- [ ] For AES-GCM, nonce policy and tag length are clearly established.
+- [ ] Compatible key type, key size, curve, and key version are defined.
+- [ ] Approved provider/backend is specified.
+- [ ] Service is verified to actually exist on the target runtime.
+- [ ] Engine is initialized with keys/parameters and appropriate tests are run.
+- [ ] Security properties, compliance, and internal policy are verified.
+- [ ] OID/parameter mapping is verified if exchanging certificates or ASN.1.
+- [ ] Engine, algorithm, provider, key ID/version, and operation are recorded in inventory/audit.
+- [ ] No automatic fallback to weak algorithms or unapproved aliases exists.
 
-Algorithm name là hợp đồng giữa ứng dụng, JCA provider và hệ thống trao đổi dữ liệu. Để dùng an toàn, phải xác định đúng service type, tên chuẩn, tham số, key type và provider. Khi các thông tin này được quản lý cùng key ID/version và audit, tổ chức có thể triển khai thuật toán nhất quán, thay provider có kiểm soát và duy trì khả năng tương thích trong suốt vòng đời khóa.
+An algorithm name is a contract between the application, the JCA provider, and data-exchanging systems. Using it safely requires specifying the exact service type, standard name, parameters, key type, and provider. When this information is managed alongside key IDs/versions and audits, organizations can deploy algorithms consistently, replace providers under control, and maintain compatibility throughout the key lifecycle.

@@ -1,84 +1,84 @@
-# Safe API thay cho string concatenation
+# Safe API instead of string concatenation
 
-## 1. Vấn đề không phải ký tự `+`, mà là quyền điều khiển cấu trúc
+## 1. The issue is not the `+` character, but structural control
 
-Ứng dụng thường cần kết hợp phần cố định và dữ liệu đầu vào: tìm một khách hàng trong database, gọi công cụ tạo báo cáo, dựng một trang hiển thị hoặc gửi request đến dịch vụ khác. Rủi ro injection xuất hiện khi dữ liệu không đáng tin được ghép vào một biểu diễn mà thành phần phía sau sẽ phân tích như câu lệnh hoặc ngôn ngữ có cấu trúc.
+Applications often need to combine fixed parts with input data: looking up a customer in the database, invoking a report generator, building a display page, or sending requests to another service. Injection risk arises when untrusted data is concatenated into a representation that a downstream component parses as commands or structured language.
 
-Ví dụ, một tên khách hàng được ghép vào SQL có thể làm thay đổi cú pháp query. Một tên file được ghép vào shell command có thể làm thay đổi thao tác chạy. Một đoạn văn bản được ghép vào HTML có thể trở thành phần tử hoặc thuộc tính thay vì chỉ được hiển thị.
+For example, a customer name concatenated into SQL can alter query syntax. A filename concatenated into a shell command can alter the executed action. A text snippet concatenated into HTML can become elements or attributes rather than merely displayed text.
 
-Safe API trong bài này là API được chọn và sử dụng theo một hợp đồng rõ ràng, để dữ liệu nằm ở vị trí dữ liệu và cấu trúc thao tác vẫn do ứng dụng kiểm soát. Không có một nhãn “safe” áp dụng tuyệt đối cho mọi phương thức của một thư viện.
+A safe API in this lesson is an API chosen and used under an explicit contract so data stays in data slots while operation structure remains controlled by the application. No absolute “safe” label applies universally to every method in a library.
 
-Một yêu cầu bảo mật có thể kiểm chứng là:
+A verifiable security requirement is:
 
-> Dữ liệu không đáng tin không được nối hoặc nội suy vào cấu trúc câu lệnh tại các sink có khả năng diễn giải. Ứng dụng phải dùng cơ chế bind giá trị, truyền đối số có cấu trúc hoặc API xuất dữ liệu theo đúng ngữ cảnh. Những lựa chọn mang ý nghĩa cấu trúc phải được ánh xạ sang tập giá trị do server sở hữu.
+> Untrusted data must not be concatenated or interpolated into command structure at interpreting sinks. Applications must use value binding, structured argument passing, or context-appropriate output APIs. Choices carrying structural meaning must be mapped onto a server-owned value set.
 
-Mục tiêu này không cấm mọi phép nối chuỗi trong chương trình. Nối một mã hiển thị từ các giá trị thường khác với đưa chuỗi đó vào SQL, shell hoặc HTML. Điều cần kiểm soát là **đích sử dụng, quyền chọn cấu trúc và cách thành phần nhận diễn giải dữ liệu**.
+This goal does not forbid all string concatenation in a program. Concatenating a display code from ordinary values differs from placing that string into SQL, a shell, or HTML. What needs control is **the target sink, authority to choose structure, and how the receiving component interprets the data**.
 
-## 2. Đánh giá một API bằng hợp đồng, không bằng tên gọi
+## 2. Evaluate an API by its contract, not its name
 
-Trước khi gọi một API là lựa chọn an toàn cho một luồng dữ liệu, cần trả lời:
+Before calling an API a safe choice for a data flow, answer:
 
-1. API nhận riêng cấu trúc và giá trị hay chỉ nhận một string đã ghép xong?
-2. Tham số nào là dữ liệu, tham số nào chọn field, toán tử, template, chương trình hoặc chế độ thực thi?
-3. API có phương thức `raw`, `unsafe`, bỏ escaping hoặc đánh giá biểu thức không?
-4. Có thành phần nào parse hoặc đánh giá lại dữ liệu sau bước API này không?
-5. Hành vi có phụ thuộc driver, hệ điều hành, cấu hình hoặc chế độ ngôn ngữ không?
-6. Những thuộc tính nào vẫn phải được kiểm tra ngoài cơ chế chống injection?
+1. Does the API take structure and values separately, or only a pre-concatenated string?
+2. Which parameters are data, and which select fields, operators, templates, programs, or execution modes?
+3. Does the API expose `raw`, `unsafe`, escape-disabling, or expression-evaluating methods?
+4. Does any component re-parse or re-evaluate data after this API step?
+5. Does behavior depend on drivers, operating systems, configurations, or language modes?
+6. Which properties must still be verified outside anti-injection controls?
 
-Một hàm builder có thể giúp viết code có cấu trúc nhưng vẫn nhận tên field tùy ý. Một template engine có thể escape mặc định nhưng vẫn có chế độ xuất HTML thô. Một process API có thể tách đối số nhưng chương trình con vẫn hiểu một đối số là option có khả năng thay đổi hành vi.
+A builder function can help write structured code yet still accept arbitrary field names. A template engine can escape by default yet still expose a raw HTML output mode. A process API can split arguments yet the child program still interprets an argument as an option capable of changing behavior.
 
-Do đó, yêu cầu cần chỉ ra mẫu sử dụng được phép. “Dùng thư viện X” chưa đủ nếu cùng thư viện có cả đường bind giá trị và đường chạy biểu thức thô.
+Therefore, requirements must specify permitted usage patterns. “Use library X” is insufficient if the same library has both a value-binding path and a raw-expression execution path.
 
-### Ba lớp trách nhiệm cần tách rõ
+### Three layers of responsibility to separate clearly
 
-| Trách nhiệm | Điều phải được quyết định |
+| Responsibility | What must be decided |
 |---|---|
-| Kiểm soát cú pháp | Dữ liệu không thay đổi cấu trúc của ngôn ngữ tại sink |
-| Kiểm soát năng lực | Người gọi chỉ được chọn thao tác, field, option và tài nguyên đã được cấp |
-| Kiểm soát nghiệp vụ và tài nguyên | Giá trị đúng miền, đúng quyền, đúng thời điểm và trong giới hạn xử lý |
+| Syntactic control | Data does not alter language structure at the sink |
+| Capability control | Caller can select only granted operations, fields, options, and resources |
+| Business and resource control | Values fit domain, permissions, timing, and processing limits |
 
-Bind một ID đúng cách không chứng minh người gọi được đọc tài nguyên có ID đó. Tạo URL đúng cú pháp không chứng minh đích mạng được phép. Tách argv đúng cách không chứng minh chương trình con được phép đọc đường dẫn đó.
+Properly binding an ID does not prove the caller may read the resource with that ID. Building a syntactically valid URL does not prove the network target is permitted. Properly splitting argv does not prove the child program is permitted to read that path.
 
-## 3. Chọn API theo từng ngữ cảnh diễn giải
+## 3. Choosing APIs per interpretation context
 
-| Ngữ cảnh | Mẫu rủi ro | Hướng thiết kế |
+| Context | Risk pattern | Design direction |
 |---|---|---|
-| SQL hoặc ngôn ngữ query của ORM | Ghép input vào text query | Bind giá trị; cấu trúc động đi qua ánh xạ hữu hạn |
-| Query document hoặc pipeline | Chuyển nguyên object client thành thao tác database | Command có schema hẹp; field và toán tử do server dựng |
-| Chạy chương trình ngoài | Ghép một command string hoặc đưa input vào shell | Ưu tiên thư viện trực tiếp; nếu cần tiến trình thì cố định chương trình và truyền từng đối số |
-| Hiển thị văn bản trên trang | Ghép dữ liệu vào HTML thô | API text hoặc template có escaping đúng vị trí sử dụng |
-| Đường dẫn file | Ghép đường dẫn rồi tin đó là tài nguyên được phép | API đường dẫn kết hợp kiểm tra phạm vi và quyền; không chỉ nối separator |
-| URL đến dịch vụ ngoài | Ghép scheme, host, path và query tùy ý | API URL có cấu trúc kết hợp chính sách đích và chuyển hướng |
+| SQL or ORM query languages | Concatenating input into query text | Bind values; dynamic structures go through finite mappings |
+| Document queries or pipelines | Turning raw client objects into DB operations | Narrow-schema commands; fields and operators built by server |
+| Running external programs | Concatenating a command string or feeding input to a shell | Prefer direct libraries; if a process is needed, fix program and pass discrete arguments |
+| Displaying text on pages | Concatenating data into raw HTML | Text APIs or templates with escaping matching the usage slot |
+| File paths | Concatenating paths and trusting it's an authorized resource | Path APIs combined with scope and permission checks; not just joining separators |
+| URLs to external services | Concatenating arbitrary schemes, hosts, paths, and queries | Structured URL APIs combined with destination and redirect policies |
 
-Bảng thể hiện trách nhiệm thiết kế, không khẳng định chỉ cần gọi một hàm là hoàn thành toàn bộ phòng vệ. Với path và URL, việc biểu diễn đúng cú pháp vẫn cần kiểm tra quyền truy cập tài nguyên hoặc đích kết nối.
+The table shows design responsibilities, not an assertion that calling one function completes all defense. For paths and URLs, syntactically valid representation still requires checking resource access or connection target permissions.
 
-Không có một hàm `sanitize(String)` chung đủ để chuẩn bị cùng dữ liệu cho mọi dòng trong bảng. Quy tắc của một ngôn ngữ không tự bảo vệ ngôn ngữ khác, và dữ liệu đã được xử lý cho một ngữ cảnh có thể cần được xử lý khác ở ngữ cảnh tiếp theo.
+There is no universal `sanitize(String)` function sufficient to prepare the same data for every row in the table. One language's rules do not automatically protect another language, and data processed for one context may require different handling in the next context.
 
-## 4. Kiểm kê luồng dữ liệu trước khi thay code
+## 4. Inventory data flows before changing code
 
-Đơn vị rà soát hữu ích là một luồng từ nguồn đến sink:
+A useful unit of review is a flow from source to sink:
 
 ```text
-Nguồn không đáng tin
-  -> parse / chuyển kiểu / chuẩn hóa
-  -> command nghiệp vụ
-  -> kiểm tra quyền và điều kiện
-  -> dựng cấu trúc do ứng dụng sở hữu
-  -> truyền giá trị qua vị trí dữ liệu của API
-  -> sink thực hiện hoặc hiển thị
+Untrusted source
+  -> parse / type conversion / normalization
+  -> business command
+  -> permission and condition checks
+  -> build application-owned structure
+  -> pass values via data slots of API
+  -> sink executes or renders
 ```
 
-Nguồn không chỉ là HTTP body. Dữ liệu có thể đến từ query parameter, message, file import, nội dung đã lưu hoặc response của một dịch vụ khác. Nếu người dùng từng kiểm soát giá trị, việc lưu nó vào database không làm nó đủ tin cậy để ghép vào câu lệnh ở lần sử dụng sau.
+Sources are not limited to HTTP bodies. Data can arrive from query parameters, messages, imported files, stored content, or another service's responses. If users ever controlled a value, storing it in the database does not make it trustworthy enough to concatenate into statements later.
 
-Một danh mục sink nên ghi ít nhất: vị trí gọi, ngôn ngữ được diễn giải, API đang dùng, nguồn của từng tham số, quyền thực thi và mẫu thay thế dự kiến. Khi gặp wrapper, phải đọc hợp đồng của wrapper hoặc theo luồng đến API thực sự, thay vì dừng tại tên như `safeExecute`.
+A sink inventory should record at least: call site, interpreted language, API in use, provenance of each parameter, execution privileges, and intended replacement pattern. When encountering wrappers, read the wrapper's contract or trace through to the underlying API rather than stopping at a name like `safeExecute`.
 
-Ví dụ, wrapper nhận `String sql` và gọi `prepareStatement(sql)` không tự bảo vệ được chuỗi SQL đã bị ghép ở caller. Ranh giới tách cấu trúc và dữ liệu đã mất trước khi wrapper nhận tham số.
+For example, a wrapper accepting `String sql` and calling `prepareStatement(sql)` cannot protect an SQL string already concatenated at the caller. The boundary separating structure and data was already lost before the wrapper received the parameter.
 
-## 5. Ví dụ JDBC: giữ query cố định và bind giá trị
+## 5. JDBC example: keeping queries fixed and binding values
 
-Oracle mô tả việc dùng `PreparedStatement` để truyền dữ liệu qua tham số thay vì để dữ liệu trở thành một phần của text SQL. Cơ chế này bảo vệ những giá trị thực sự được bind; nó không sửa các đoạn text không đáng tin đã được nối vào query trước đó. Xem [Oracle JDBC — Using Prepared Statements](https://docs.oracle.com/javase/tutorial/jdbc/basics/prepared.html).
+Oracle describes using `PreparedStatement` to pass data via parameters rather than letting data become part of SQL text. This mechanism protects values that are actually bound; it does not fix untrusted text concatenated into the query beforehand. See [Oracle JDBC — Using Prepared Statements](https://docs.oracle.com/javase/tutorial/jdbc/basics/prepared.html).
 
-Ví dụ Java 17 sau tìm đơn hàng trong phạm vi tenant đã được xác minh. Schema database, quyền tìm kiếm và nguồn tạo scope là các giả định của tình huống minh họa.
+The Java 17 example below searches orders within a verified tenant scope. Database schema, search permissions, and scope-creation sources are assumptions of the illustrative scenario.
 
 ```java
 import java.sql.Connection;
@@ -140,34 +140,34 @@ public final class OrderLookupRepository {
 }
 ```
 
-Tên như `O'Connor` được truyền nguyên vẹn ở vị trí tham số. Không tự bỏ dấu nháy hoặc thay tên khách hàng chỉ để tránh cú pháp SQL. Quy tắc định dạng nghiệp vụ vẫn áp dụng, nhưng không dùng nó thay cho binding.
+Names like `O'Connor` are passed intact in the parameter position. Do not strip quotes or alter customer names merely to avoid SQL syntax. Business formatting rules still apply, but never substitute them for binding.
 
-Những điểm cần hiểu đúng trong ví dụ:
+Points to understand accurately in the example:
 
-- Placeholder không nằm trong cặp dấu nháy của một string literal SQL.
-- Cả tenant và tên khách hàng đều được bind, không ghép vào text query.
-- Scope phải do lớp xác thực và phân quyền tạo sau khi kiểm tra; record chỉ là mô hình dữ liệu, không tự chứng minh nguồn tin cậy.
-- `PreparedStatement` và `ResultSet` được đóng; `Connection` do caller quản lý vòng đời.
-- Các giới hạn 128 đơn vị UTF-16 và 100 dòng là lựa chọn minh họa, cần thay bằng hợp đồng của hệ thống thật.
-- Giới hạn số dòng không thay thế ngân sách thời gian query, phân trang hoặc thiết kế index.
-- Lỗi `SQLException` cần được ánh xạ ở lớp xử lý lỗi phù hợp, không trả nguyên chi tiết database cho người gọi.
+- Placeholders do not sit inside quotes of an SQL string literal.
+- Both tenant and customer name are bound, never concatenated into query text.
+- Scope must be created by the authentication and authorization layer after verification; the record is only a data model, not proof of trust provenance.
+- `PreparedStatement` and `ResultSet` are closed; `Connection` lifecycle is managed by the caller.
+- Limits of 128 UTF-16 units and 100 rows are illustrative choices and must be replaced with the real system's contract.
+- Row caps do not replace query time budgets, pagination, or index design.
+- `SQLException` errors must be mapped at the proper error-handling layer, without returning raw database details to callers.
 
-Mẫu sau vẫn không đáp ứng yêu cầu dù có gọi `prepareStatement`:
+The following pattern still fails the requirement despite calling `prepareStatement`:
 
 ```java
-// Sai về ranh giới cấu trúc/dữ liệu: input đã đi vào text SQL.
+// Wrong structure/data boundary: input already entered SQL text.
 String sql = "SELECT order_id FROM orders WHERE customer_name = '"
     + customerName + "'";
 PreparedStatement statement = connection.prepareStatement(sql);
 ```
 
-Việc một API được gọi ở cuối chuỗi không thể đảo ngược cách caller đã dựng nội dung của nó.
+Calling an API at the end of the chain cannot undo how the caller assembled its contents.
 
-## 6. Phần cấu trúc động cần ánh xạ, không giả làm tham số dữ liệu
+## 6. Dynamic structural parts must be mapped, not disguised as data parameters
 
-Tên bảng, tên cột và hướng sort không phải các giá trị dữ liệu để thay thế tùy ý bằng placeholder. OWASP khuyến nghị giữ cố định hoặc ánh xạ những lựa chọn này sang tập giá trị do ứng dụng sở hữu. Xem [OWASP — SQL Injection Prevention, Allow-List Input Validation](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html#allow-list-input-validation).
+Table names, column names, and sort directions are not data values to substitute arbitrarily via placeholders. OWASP recommends keeping them fixed or mapping these choices onto an application-owned value set. See [OWASP — SQL Injection Prevention, Allow-List Input Validation](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html#allow-list-input-validation).
 
-Ví dụ, API chỉ công bố hai cách sắp xếp:
+For example, the API publishes only two sort options:
 
 ```java
 enum OrderSort {
@@ -183,23 +183,23 @@ static String orderBy(OrderSort sort) {
 }
 ```
 
-Phần text được trả về trong ví dụ là hằng do ứng dụng chọn, không phải string người dùng gửi. Khi ghép nó với một query cố định, cần giữ toàn bộ các giá trị dữ liệu trong vị trí bind riêng. Một enum không có ích nếu caller vẫn có đường truyền một `rawOrderBy` tùy ý để bỏ qua ánh xạ.
+The text returned in the example is an application-chosen constant, not a user-sent string. When combining it with a fixed query, keep all data values in separate bind positions. An enum helps little if callers still have a path passing an arbitrary `rawOrderBy` that bypasses mapping.
 
-Với điều kiện `IN`, server có thể dựng số placeholder từ số phần tử đã kiểm tra và bind từng phần tử. Không ghép nội dung từng giá trị thành một danh sách SQL. Hợp đồng cần quy định mảng rỗng, phần tử `null`, giới hạn số phần tử và khả năng xử lý của driver.
+For `IN` conditions, the server can build the placeholder count from the validated element count and bind each element. Do not concatenate value contents into an SQL list. The contract must define empty arrays, `null` elements, element limits, and driver behavior.
 
-Với tìm kiếm `LIKE`, binding bảo vệ ranh giới SQL nhưng không quyết định người dùng được tìm theo literal hay theo wildcard. Nếu nghiệp vụ yêu cầu tìm literal, cần chính sách xử lý wildcard theo dialect đang dùng. Không gọi việc query không bị injection là bằng chứng rằng chức năng tìm kiếm có đúng ý nghĩa hay không bị mở rộng ngoài dự kiến.
+For `LIKE` searches, binding protects the SQL boundary but does not decide whether users search literally or with wildcards. If business logic requires literal matching, a wildcard-handling policy suited to the dialect is needed. Do not treat a query being free of injection as proof that search functionality has the intended semantics or isn't unexpectedly broadened.
 
-## 7. Ví dụ tiến trình: truyền đối số thay cho ghép shell command
+## 7. Process example: passing arguments instead of concatenating shell commands
 
-Khi có thư viện thực hiện trực tiếp chức năng cần thiết, có thể tránh hẳn việc tạo command cho hệ điều hành. Nếu bắt buộc chạy công cụ ngoài, chương trình, chế độ và tài nguyên được phép cần do server xác định.
+When a library directly performs the needed functionality, OS command creation can be avoided altogether. If running an external tool is mandatory, permitted programs, modes, and resources must be determined by the server.
 
-`ProcessBuilder` mô hình hóa chương trình và đối số bằng một danh sách string; tài liệu JDK lưu ý cách lệnh được biểu diễn có phụ thuộc nền tảng. Vì vậy cần kiểm chứng trên hệ điều hành và executable thực tế, không suy từ một bài test ở môi trường khác. Xem [Oracle JDK — ProcessBuilder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ProcessBuilder.html).
+`ProcessBuilder` models the program and arguments as a list of strings; JDK documentation notes command representation is platform-dependent. Hence verify on the actual OS and executable, rather than extrapolating from tests in a different environment. See [Oracle JDK — ProcessBuilder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ProcessBuilder.html).
 
-Ví dụ sau chỉ tạo builder cho một công cụ render giả định có hợp đồng option đã biết; nó không khởi chạy tiến trình:
+The snippet below only constructs a builder for a hypothetical rendering tool with a known option contract; it does not launch the process:
 
 ```java
-// Các path này đã được server phân giải từ job được cấp quyền.
-// Không nhận executable hoặc đường dẫn tùy ý từ request body.
+// These paths were resolved by the server from an authorized job.
+// Never accept arbitrary executables or paths from request bodies.
 ProcessBuilder builder = new ProcessBuilder(
     approvedExecutable.toString(),
     "--format", "pdf",
@@ -209,17 +209,17 @@ ProcessBuilder builder = new ProcessBuilder(
 builder.directory(approvedWorkingDirectory.toFile());
 ```
 
-Mỗi option và giá trị được đưa vào vị trí đối số riêng. Không ghép toàn bộ chúng thành một command string, cũng không chuyển dữ liệu người dùng thành nội dung cho `sh -c`, `cmd /c` hoặc một trình thông dịch tương đương.
+Each option and value goes into its own argument slot. Do not join all of them into one command string, and never pass user data as content for `sh -c`, `cmd /c`, or an equivalent interpreter.
 
-Tuy nhiên, tách đối số không tự ngăn **argument injection**: chương trình con vẫn có thể hiểu một giá trị được gửi là một option, biểu thức hoặc tên tài nguyên có ý nghĩa đặc biệt. Cần giới hạn đúng tập option và operand của công cụ được gọi. Chỉ dùng dấu kết thúc option như `--` khi công cụ thực sự hỗ trợ và hợp đồng đã được kiểm chứng. Xem [OWASP — OS Command Injection Defense](https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html#argument-injection).
+However, splitting arguments does not automatically prevent **argument injection**: the child program can still interpret a passed value as an option, expression, or special resource name. Restrict the exact set of options and operands for the invoked tool. Use end-of-options markers like `--` only when genuinely supported by the tool and the contract is verified. See [OWASP — OS Command Injection Defense](https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html#argument-injection).
 
-Một tên biến có tiền tố `approved` không làm path đáng tin. Thiết kế phải chỉ rõ bước phân giải ID sang tài nguyên, kiểm tra quyền đọc/ghi và cách xử lý filesystem thực tế. Việc nối path hoặc gọi `normalize()` không tự chứng minh file nằm trong phạm vi được phép, đặc biệt khi có liên kết hoặc thay đổi đồng thời.
+A variable name prefixed `approved` does not make a path trustworthy. Design must specify the ID-to-resource resolution step, read/write permission checks, and actual filesystem handling. Joining paths or calling `normalize()` does not prove a file lies within permitted scope, especially when links or concurrent mutations exist.
 
-Khi bổ sung bước chạy thật, còn cần hạn chế quyền tiến trình, environment, working directory, thời gian chạy và kích thước output. Phải quản lý stdout/stderr để không gây tắc nghẽn hoặc ghi dữ liệu nhạy cảm. Các điều kiện này bổ sung cho ranh giới đối số; chúng không được giải quyết chỉ bằng cách đổi constructor.
+When adding actual execution, also restrict process privileges, environment, working directory, runtime, and output size. Manage stdout/stderr to avoid deadlocks or logging sensitive data. These conditions complement the argument boundary; they are not solved merely by changing constructors.
 
-## 8. Ví dụ hiển thị: dùng API text khi yêu cầu là văn bản
+## 8. Display example: using text APIs when the requirement is text
 
-Giả sử giao diện cần hiển thị tên khách hàng trong một `span` thông thường. Nếu chức năng chỉ cần văn bản, không cần tạo HTML bằng cách ghép tên vào một string markup.
+Suppose the UI needs to display a customer name inside a plain `span`. If the feature needs only text, do not build HTML by concatenating the name into a markup string.
 
 ```javascript
 const customerLabel = document.createElement("span");
@@ -227,30 +227,30 @@ customerLabel.textContent = displayName;
 container.append(customerLabel);
 ```
 
-Trong ngữ cảnh phần tử văn bản này, nội dung được đặt như text thay vì đưa qua parser HTML. MDN phân biệt `textContent` với `innerHTML`, vốn xử lý HTML. Xem [MDN — Node.textContent](https://developer.mozilla.org/en-US/docs/Web/API/Node/textContent#differences_from_innerhtml).
+In this text-element context, content is assigned as text rather than sent through an HTML parser. MDN contrasts `textContent` with `innerHTML`, which parses HTML. See [MDN — Node.textContent](https://developer.mozilla.org/en-US/docs/Web/API/Node/textContent#differences_from_innerhtml).
 
-Ví dụ không cấp quyền dùng cùng dữ liệu làm nội dung script, CSS, URL hoặc event handler. Nó cũng không có nghĩa được đọc text rồi đưa nguyên vào `innerHTML` ở một bước sau. Ranh giới phải được giữ đến sink cuối cùng.
+The example does not grant permission to reuse the same data inside script, CSS, URL, or event handler contexts. Nor does it mean reading text back and assigning it straight into `innerHTML` later. The boundary must hold until the final sink.
 
-Nếu nghiệp vụ thật sự cần rich text, cần một hợp đồng khác: những phần tử, thuộc tính và loại URL nào được phép; bộ xử lý nào thực thi chính sách; kết quả được chèn vào vị trí nào; thay đổi phiên bản được kiểm chứng ra sao. Không tự gắn nhãn “đã an toàn” vào một string chỉ vì client nói rằng nó là HTML đã làm sạch.
+If business logic genuinely requires rich text, a different contract is needed: which elements, attributes, and URL types are permitted; which processor enforces policy; where output is inserted; and how version updates are verified. Never label a string “safe” simply because the client claims it is sanitized HTML.
 
-Template engine có escaping theo ngữ cảnh có thể là lựa chọn phù hợp. Tuy nhiên, chế độ xuất raw hoặc cơ chế tắt escaping phải được quản lý riêng. Yêu cầu cần chỉ rõ những đường nào bị cấm hoặc được phép theo một hợp đồng hẹp, thay vì chỉ ghi tên engine.
+A template engine with context-aware escaping can be an appropriate choice. Still, raw output modes or escape-disabling mechanisms must be governed separately. Requirements must specify which paths are forbidden or permitted under a narrow contract, rather than merely naming the engine.
 
-Tương tự, một JSON serializer tạo được JSON đúng cú pháp không tự bảo vệ mọi vị trí chèn vào trang HTML. Lớp chứa bên ngoài có ngữ pháp riêng; cần chọn cách truyền và tiêu thụ dữ liệu phù hợp với toàn bộ ngữ cảnh, không suy rằng đã serialize một lần là đủ cho mọi sink.
+Likewise, a JSON serializer producing syntactically valid JSON does not automatically protect every insertion point inside an HTML page. The enclosing layer has its own grammar; select data-passing and consumption mechanisms suited to the full context rather than assuming one serialization pass suffices for every sink.
 
-## 9. Thiết kế wrapper để caller không cần tự dựng ngôn ngữ
+## 9. Designing wrappers so callers need not construct languages
 
-Một wrapper có ích khi nó thu hẹp quyền của caller và giữ các quyết định nhạy cảm ở nơi có thể rà soát. Nếu wrapper chỉ đổi tên một phương thức chạy raw string, lợi ích chống injection rất hạn chế.
+A wrapper is useful when it narrows caller authority and keeps sensitive decisions in reviewable locations. If a wrapper merely renames a method executing raw strings, anti-injection benefit is severely limited.
 
-| Hợp đồng dễ bị lạm dụng | Hợp đồng nghiệp vụ hẹp hơn |
+| Abuse-prone contract | Narrower business contract |
 |---|---|
-| `execute(String query)` | Tìm đơn theo scope, tên khách hàng và sort enum |
-| `run(String command)` | Render một tài liệu được cấp quyền theo định dạng đã công bố |
-| `search(Map<String, Object> filter)` | Tìm theo command có field, kiểu và phép toán hữu hạn |
-| `show(String html)` cho mọi nơi | Hiển thị text; rich text đi qua một luồng riêng có chính sách |
+| `execute(String query)` | Find orders by scope, customer name, and sort enum |
+| `run(String command)` | Render one authorized document in a published format |
+| `search(Map<String, Object> filter)` | Search via command with finite fields, types, and operations |
+| `show(String html)` everywhere | Display text; rich text flows through a separate policy-enforced path |
 
-Caller của một chức năng xuất báo cáo thường chỉ cần chọn ID tài liệu và định dạng. Họ không cần biết executable, working directory, tên file tạm hoặc option của chương trình render. Giữ những chi tiết đó bên trong service giúp giảm số điểm có thể dựng thao tác không đúng hợp đồng.
+Callers of a report export feature typically need only choose document ID and format. They need not know executables, working directories, temp filenames, or renderer options. Keeping those details inside the service cuts the number of places capable of assembling out-of-contract operations.
 
-Một facade kiểu dữ liệu hẹp có thể là:
+A narrow-data-type facade might be:
 
 ```java
 enum ReportFormat {
@@ -262,120 +262,120 @@ record RenderRequest(String documentId, ReportFormat format) {
 }
 ```
 
-Service vẫn phải kiểm tra quyền với `documentId`, định dạng được hỗ trợ cho tài liệu đó và nguồn template được dùng. Kiểu enum chỉ giới hạn lựa chọn format; nó không tự cung cấp phân quyền hoặc chứng minh nội dung tài liệu an toàn.
+The service must still check permissions on `documentId`, formats supported for that document, and used template sources. Enum types constrain only format selection; they do not provide authorization or prove document contents are safe.
 
-Nếu tạo kiểu như `ValidatedPath`, `TrustedHtml` hoặc `AuthorizedScope`, cần bảo đảm chỉ những bước thực sự giữ được bất biến mới tạo được giá trị đó trong luồng đáng tin. Không deserialize trực tiếp một kiểu “đã xác minh” từ request rồi dùng tên kiểu làm bằng chứng.
+If creating types like `ValidatedPath`, `TrustedHtml`, or `AuthorizedScope`, ensure only steps genuinely preserving invariants can construct those values within trusted flows. Never deserialize a “verified” type directly from a request and use its type name as proof.
 
-### Giữ cấu trúc qua các lớp
+### Preserving structure across layers
 
-Một đường đi tốt là truyền dữ liệu có kiểu và giá trị riêng đến repository hoặc renderer. Một đường đi kém là tạo query an toàn, chuyển nó thành text có giá trị, rồi gửi text đó cho một lớp khác parse lại.
+A sound path passes typed structures and separate values to repositories or renderers. A poor path builds a safe query, renders it into value-embedded text, and hands that text to another layer to re-parse.
 
-Các hệ thống nhiều tầng cần kiểm kê nơi diễn giải lại: stored procedure dựng SQL động, worker đọc filter đã lưu, template con hoặc công cụ ngoài đọc một file cấu hình sinh từ input. Bảo vệ ở tầng trước không tự lan sang một ngôn ngữ mới phía sau.
+Multi-tier systems must inventory re-interpretation points: stored procedures building dynamic SQL, workers reading saved filters, nested templates, or external tools reading input-generated config files. Protection at an upstream layer does not automatically propagate into a new language downstream.
 
-Khi một procedure được gọi bằng tham số nhưng bên trong vẫn nối dữ liệu vào SQL động, cần bảo vệ cả điểm dựng SQL nội bộ. Tương tự, một process được gọi bằng argv nhưng tự đánh giá một đối số như biểu thức vẫn có một ranh giới cần đặc tả riêng.
+When a procedure is called with parameters yet still concatenates data into dynamic SQL inside, the internal SQL construction site must also be protected. Similarly, a process invoked via argv that evaluates one of its arguments as an expression still has a separate boundary requiring specification.
 
-## 10. Viết yêu cầu bảo mật đủ để nghiệm thu
+## 10. Writing verifiable security requirements
 
-Một câu “không nối chuỗi” thường dẫn đến tranh luận về cú pháp code hơn là rủi ro. Tập yêu cầu nên mô tả hành vi tại sink và bằng chứng tương ứng.
+Saying “do not concatenate strings” often leads to debates over code syntax rather than risk. Requirements should describe sink behavior and corresponding evidence.
 
-| Mã | Yêu cầu minh họa | Bằng chứng nghiệm thu |
+| ID | Illustrative requirement | Acceptance evidence |
 |---|---|---|
-| API-SAFE-01 | Mọi sink có khả năng diễn giải được kiểm kê cùng nguồn dữ liệu và ngữ cảnh | Danh mục luồng từ nguồn tới sink, bao gồm các worker và dữ liệu đã lưu |
-| API-SAFE-02 | Giá trị động được truyền qua vị trí dữ liệu của API phù hợp; không nội suy vào cấu trúc | Rà soát lời gọi và kiểm tra tích hợp ở ranh giới API/driver |
-| API-SAFE-03 | Tên field, toán tử, sort, chương trình và chế độ thực thi được ánh xạ từ tập server cho phép | Bảng ánh xạ và kịch bản gửi lựa chọn ngoài tập |
-| API-SAFE-04 | Không có đường raw hoặc tắt escaping trong luồng thông thường để bỏ qua hợp đồng | Kiểm kê phương thức đặc biệt, quyền gọi và các đường xử lý lỗi |
-| API-SAFE-05 | Scope quyền và các điều kiện bắt buộc không bị dữ liệu client ghi đè hoặc loại bỏ | Kịch bản đa tenant, tài nguyên ngoài quyền và điều kiện động |
-| API-SAFE-06 | Không parse hoặc đánh giá lại giá trị đã nhận như một câu lệnh ngoài hợp đồng | Truy vết dữ liệu qua lưu trữ, hàng đợi và tầng xử lý tiếp theo |
-| API-SAFE-07 | Lỗi bind, lỗi dựng thao tác hoặc input không hợp lệ phải dẫn tới từ chối có kiểm soát | Quan sát không có fallback sang nối chuỗi hoặc thao tác rộng hơn |
-| API-SAFE-08 | Quyền thực thi và ngân sách tài nguyên của sink được giới hạn theo nghiệp vụ | Chính sách quyền, giới hạn thời gian, output và kiểm tra khả dụng |
-| API-SAFE-09 | Dữ liệu hợp lệ có dấu phân cách hoặc ký tự đa ngôn ngữ giữ nguyên ý nghĩa | Các trường hợp tên có dấu nháy, Unicode và khoảng trắng theo schema |
-| API-SAFE-10 | Driver, runtime và cấu hình ảnh hưởng cách diễn giải có baseline được kiểm chứng | Hồ sơ cấu hình và kết quả thử trên môi trường cần hỗ trợ |
-| API-SAFE-11 | Lỗi và quan sát vận hành không lộ credential, nội dung nhạy cảm hoặc câu lệnh thô ngoài chính sách | Kiểm tra response, log, trace và báo cáo lỗi |
-| API-SAFE-12 | Wrapper dùng chung duy trì ranh giới cấu trúc/dữ liệu và có owner | Hợp đồng wrapper, phạm vi caller và bằng chứng kiểm tra luồng thực tế |
+| API-SAFE-01 | Every interpreting sink is inventoried with data sources and contexts | Source-to-sink flow catalog, including workers and stored data |
+| API-SAFE-02 | Dynamic values pass through data positions of appropriate APIs; no interpolation into structure | Call-site reviews and integration tests at API/driver boundary |
+| API-SAFE-03 | Field names, operators, sorts, programs, and execution modes map from server-permitted sets | Mapping tables and cases submitting out-of-set options |
+| API-SAFE-04 | No raw or escape-disabling paths in ordinary flows to bypass contracts | Inventory of special methods, call permissions, and error paths |
+| API-SAFE-05 | Permission scopes and mandatory conditions cannot be overwritten or dropped by client data | Multi-tenant, unauthorized resource, and dynamic condition scenarios |
+| API-SAFE-06 | Accepted values are never re-parsed or re-evaluated as out-of-contract statements | Tracing data across storage, queues, and subsequent processing layers |
+| API-SAFE-07 | Binding errors, operation-building errors, or invalid input yield controlled rejection | Observation of no fallback to string concatenation or broader operations |
+| API-SAFE-08 | Sink execution privileges and resource budgets are bounded per business logic | Privilege policies, time limits, output caps, and availability tests |
+| API-SAFE-09 | Valid data with delimiters or multilingual characters preserves meaning | Cases with quotes, Unicode, and whitespace per schema |
+| API-SAFE-10 | Drivers, runtimes, and configurations affecting interpretation have verified baselines | Configuration profiles and test results on supported environments |
+| API-SAFE-11 | Errors and operational observability do not leak credentials, sensitive content, or raw commands outside policy | Inspection of responses, logs, traces, and error reports |
+| API-SAFE-12 | Shared wrappers maintain structure/data boundaries and have clear owners | Wrapper contracts, caller scope, and real-flow test evidence |
 
-Các yêu cầu trong bảng là mẫu xây dựng cho dự án, không phải tuyên bố rằng chỉ cần đủ 12 mã là hệ thống đã đạt một tiêu chuẩn cụ thể. Mỗi yêu cầu cần liên kết với threat model, phạm vi chức năng và owner thực thi.
+Requirements in the table are project-building templates, not a claim that merely having these 12 IDs satisfies a specific standard. Each requirement must tie to the threat model, functional scope, and implementing owner.
 
-Đội ứng dụng thường sở hữu cách gọi API và mô hình command. Đội nền tảng sở hữu cấu hình runtime hoặc công cụ dùng chung. Đội dữ liệu có thể sở hữu quyền database và các procedure. Đội kiểm thử xác nhận hành vi xuyên các lớp, thay vì chỉ xác nhận một phương thức có tên đúng đã được gọi.
+Application teams typically own API calls and command models. Platform teams own runtime configurations or shared tools. Data teams may own database privileges and procedures. Testing teams verify cross-layer behavior rather than merely confirming a well-named method was invoked.
 
-## 11. Thiết kế kịch bản nghiệm thu theo từng sink
+## 11. Designing acceptance scenarios per sink
 
-Các kịch bản dưới đây là hướng dẫn cho vòng kiểm chứng của dự án. Chúng không phải báo cáo rằng code trong bài đã được chạy trong một hệ thống thực tế.
+The scenarios below guide project verification rounds. They are not reports that code in the lesson was executed in a real system.
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What must be proven |
 |---|---|
-| Tên khách hàng có dấu nháy đơn | Được xử lý như dữ liệu theo schema; query không đổi cấu trúc |
-| Giá trị tìm kiếm có hình thức giống biểu thức SQL | Không tạo điều kiện mới hoặc mở rộng tập kết quả ngoài ý nghĩa literal |
-| Client gửi tên cột hoặc hướng sort không công bố | Bị từ chối, không đi thẳng vào text query |
-| Danh sách `IN` rỗng hoặc vượt giới hạn | Hành vi theo hợp đồng, không bỏ điều kiện lọc hoặc tạo query không giới hạn |
-| Dữ liệu được lưu rồi được dùng trong báo cáo | Vẫn đi qua binding tại sink mới, không được tin vì đã nằm trong database |
-| Đường dẫn công cụ có khoảng trắng | Được truyền theo cấu trúc đối số đúng trên môi trường cần hỗ trợ |
-| Giá trị có hình thức giống option của chương trình con | Không chọn thêm năng lực ngoài hợp đồng; bị từ chối hoặc được xử lý như operand theo thiết kế |
-| Client đề nghị executable hoặc shell riêng | Không thể thay chương trình cố định của chức năng |
-| Tên hiển thị có dấu `<` và `>` | Trong phần tử text, ký tự được hiển thị chứ không tạo markup |
-| Một wrapper chuyển dữ liệu qua worker | Worker giữ vị trí dữ liệu và không dựng lại raw string để thực thi |
-| Binding hoặc dựng API thất bại | Không có đường dự phòng dùng nối chuỗi để “cứ chạy được” |
-| Dữ liệu đúng cấu trúc nhưng ngoài quyền | Vẫn bị kiểm tra quyền từ chối trước tác động không được phép |
-| Truy vấn hoặc chương trình con quá thời gian | Bị xử lý theo ngân sách; không chạy lại bằng đường rộng hoặc ít kiểm soát hơn |
+| Customer name contains single quote | Handled as data per schema; query structure unchanged |
+| Search value resembles SQL expression | Creates no new conditions or result expansion beyond literal meaning |
+| Client sends unpublished column or sort direction | Rejected, never goes straight into query text |
+| Empty or over-limit `IN` list | Contract-compliant behavior, never drops filter or runs unbounded query |
+| Data stored then used in reports | Still passes through binding at new sink, not trusted because in DB |
+| Tool path contains spaces | Passed via exact argument structure on supported environments |
+| Value resembles child program option | Selects no out-of-contract capabilities; rejected or treated as operand per design |
+| Client proposes custom executable or shell | Cannot replace the feature's fixed program |
+| Display name contains `<` and `>` | Inside text elements, characters display rather than creating markup |
+| Wrapper passes data through worker | Worker keeps data slots and never rebuilds raw strings for execution |
+| Binding or API construction fails | No concatenation fallback to “keep it working” |
+| Well-formed data outside permissions | Still denied by authorization checks prior to unauthorized effects |
+| Query or child process exceeds time limit | Handled per budget; never retried via broader or less-controlled path |
 
-Kiểm tra cần có dữ liệu đối chứng hợp lệ. Nếu tất cả input đều bị từ chối thì hệ thống có thể tránh được một số rủi ro nhưng không đáp ứng chức năng. Mục tiêu là giữ dữ liệu hợp lệ và từ chối khả năng điều khiển không được cấp.
+Tests need valid control data. Rejecting all inputs may avoid certain risks yet fails functionality. The goal is preserving valid data while denying ungranted control authority.
 
-Với SQL, có thể quan sát lời gọi ở driver hoặc kiểm tra cấu trúc thao tác và tập kết quả trên database thử nghiệm. Một dòng log hiển thị SQL kèm giá trị không tự chứng minh query đã bị nối ở code, vì công cụ chẩn đoán có thể tái dựng biểu diễn để hiển thị. Ngược lại, chỉ thấy tên `PreparedStatement` trong log cũng không chứng minh các vị trí động đều được bind.
+For SQL, driver calls can be observed or operation structure and result sets checked on a test database. A log line showing SQL with values does not prove queries were concatenated in code, because diagnostics can reconstruct display text. Conversely, seeing only `PreparedStatement` in logs does not prove all dynamic slots were bound.
 
-Với chương trình con, có thể dùng một công cụ kiểm thử được kiểm soát để ghi nhận danh sách đối số thực tế, thay vì chạy một công cụ nguy hiểm với payload thử. Cần xác minh executable và đối số được nhận, không chỉ so sánh một command string do ứng dụng tự in ra trước khi chạy.
+For child processes, a controlled test tool can record the actual argument list rather than running a dangerous tool with test payloads. Verify received executable and arguments, not just a command string printed by the application before execution.
 
-Với DOM, kiểm tra cấu trúc node và nội dung hiển thị. Không chỉ tìm một chuỗi trong HTML cuối cùng mà bỏ qua việc browser đã tạo ra phần tử hoặc thuộc tính khác với mục tiêu.
+For the DOM, verify node structure and rendered text. Do not merely grep for a string in raw HTML while overlooking that the browser created unexpected elements or attributes.
 
-Trong mọi trường hợp, dữ liệu dùng để kiểm thử và đầu ra chẩn đoán phải tuân theo chính sách bảo mật. Không dùng credential thật hoặc bật log chứa dữ liệu sản xuất chỉ để tạo bằng chứng.
+In all cases, test data and diagnostic outputs must obey security policy. Never use real credentials or turn on production-data logging solely to produce evidence.
 
-## 12. Chuyển một luồng cũ sang API có cấu trúc
+## 12. Migrating a legacy flow to structured APIs
 
-Việc chuyển đổi nên tạo ra một hợp đồng cụ thể cho từng sink, không thay cú pháp nối chuỗi hàng loạt mà chưa hiểu ngữ nghĩa.
+Migration should produce a concrete contract for each sink, rather than swapping string concatenation syntax en masse without understanding semantics.
 
-1. Xác định chức năng mong muốn và các nguồn input, kể cả dữ liệu đã lưu hoặc được đưa qua hàng đợi.
-2. Tách phần cấu trúc do ứng dụng quyết định khỏi phần giá trị được người dùng đề nghị.
-3. Chọn API và mẫu sử dụng có thể giữ sự tách biệt ở sink thực tế.
-4. Thay những lựa chọn cấu trúc cần thiết bằng enum hoặc bảng ánh xạ theo chức năng và quyền.
-5. Giữ kiểm tra kiểu, miền, quyền và tài nguyên; không xóa chúng vì đã chuyển sang API mới.
-6. Xác minh hành vi hợp lệ, hành vi lỗi và các đường diễn giải tiếp theo trước khi kết luận đã thay thế xong.
+1. Identify desired functionality and input sources, including stored data and queued messages.
+2. Separate application-determined structure from user-proposed values.
+3. Select APIs and usage patterns capable of maintaining separation at the actual sink.
+4. Replace necessary structural choices with enums or mapping tables per feature and permission.
+5. Retain type, range, permission, and resource checks; do not drop them because you moved to a new API.
+6. Verify valid behavior, error behavior, and downstream interpretation paths before declaring replacement complete.
 
-Khi wrapper dùng chung được sửa, cần kiểm kê caller có thể phụ thuộc vào hành vi cũ. Ví dụ, một caller từng gửi wildcard trong tên tìm kiếm có thể đang dùng một chức năng khác với tìm literal. Chuyển đổi cần quyết định rõ chức năng nào được duy trì và chức năng nào phải có hợp đồng riêng.
+When modifying shared wrappers, inventory callers that may rely on legacy behavior. For example, a caller previously sending wildcards in a search name may be using a different feature from literal search. Migration must decide which features stay and which require separate contracts.
 
-Không để hai đường tồn tại vô thời hạn: đường mới dùng binding và đường cũ dùng raw string khi gặp trường hợp đặc biệt. Nếu có một nhu cầu chưa được API hẹp hỗ trợ, cần mô hình hóa nó thành chức năng được kiểm soát, thay vì thêm cờ `skipSafety` do người gọi tự chọn.
+Do not let two paths coexist indefinitely: a new path using binding and an old path using raw strings for edge cases. If a need is not yet supported by the narrow API, model it as a controlled feature rather than adding a caller-selectable `skipSafety` flag.
 
-Các pattern search hoặc công cụ phân tích tĩnh có thể hỗ trợ tìm vị trí đáng rà soát. Chúng không tự chứng minh đã tìm đủ nguồn dữ liệu, wrapper, query động trong procedure hoặc template được nạp gián tiếp. Bằng chứng phải phù hợp với kiến trúc thực tế của hệ thống.
+Pattern searches or static analysis tools can help locate sites to review. They do not prove you found all data sources, wrappers, dynamic queries in procedures, or indirectly loaded templates. Evidence must match the system's real architecture.
 
-## 13. Những cách làm nhìn giống nhưng không giữ được ranh giới
+## 13. Approaches that look similar yet fail to hold the boundary
 
-| Cách làm | Vì sao chưa đáp ứng yêu cầu |
+| Approach | Why it fails requirements |
 |---|---|
-| Đổi `+` thành `String.format` hoặc nội suy | Dữ liệu vẫn có thể nằm trong cùng text được diễn giải |
-| Gọi `prepareStatement` sau khi nối input | Query đã chứa cấu trúc không đáng tin trước bước prepare |
-| Escape SQL một lần rồi dùng cho mọi nơi | Không giải quyết các ngữ cảnh khác hoặc mọi cấu hình ngôn ngữ |
-| Dùng ORM nhưng vẫn nối text JPQL/HQL | Một ngôn ngữ query khác vẫn có ranh giới cấu trúc/dữ liệu |
-| Đưa một command string duy nhất vào process API | Chưa mô hình hóa executable và từng đối số theo hợp đồng |
-| Truyền argv rồi tin mọi option được nhận | Chưa kiểm soát ý nghĩa mà chương trình con gán cho đối số |
-| Dùng template engine rồi xuất raw HTML | Đã bỏ cơ chế bảo vệ tại đúng vị trí tiêu thụ |
-| Tạo JSON đúng cú pháp rồi chèn vào mọi ngữ cảnh | Ngôn ngữ bao ngoài có thể diễn giải khác |
-| Dùng tên kiểu `TrustedValue` cho input client | Tên kiểu không xác lập nguồn tin cậy hoặc quyền |
-| Chỉ chặn ký tự bị xem là nguy hiểm | Có thể phá dữ liệu hợp lệ mà chưa kiểm soát cấu trúc tại sink |
+| Swap `+` for `String.format` or interpolation | Data can still sit inside the same interpreted text |
+| Call `prepareStatement` after concatenation | Query already contains untrusted structure before prepare |
+| Escape SQL once and reuse everywhere | Fails across other contexts or language configurations |
+| Use ORM yet concatenate JPQL/HQL text | Another query language still has a structure/data boundary |
+| Pass a single command string to process API | Fails to model executable and individual arguments per contract |
+| Pass argv then trust any received option | Fails to control meaning assigned to arguments by child program |
+| Use template engine then output raw HTML | Removed protection right at the consumption point |
+| Build valid JSON then insert in any context | Outer enclosing language may interpret differently |
+| Use type name `TrustedValue` for client input | Type names do not establish trust provenance or permissions |
+| Block only characters deemed dangerous | Can break valid data without controlling sink structure |
 
-Một cơ chế parameter của logger cũng không phải cơ chế bind SQL hay escaping HTML. Nó có hợp đồng của logger. Mỗi lần dữ liệu đổi sink, phải xác định lại ngữ nghĩa và chính sách đầu ra của sink đó.
+A logger's parameter mechanism is also not SQL binding or HTML escaping. It has the logger's contract. Whenever data switches sinks, re-establish semantics and output policy for that sink.
 
-API có cấu trúc cũng không thay thế cập nhật thư viện, giảm quyền, kiểm tra nghiệp vụ, giới hạn tài nguyên hoặc phát hiện bất thường. Các lớp này bảo vệ những điều kiện khác nhau; không nên dùng thành công của một lớp để suy rằng mọi rủi ro đã biến mất.
+Structured APIs also do not replace library updates, least privilege, business checks, resource limits, or anomaly detection. These layers protect distinct conditions; do not use one layer's success to infer all risks have vanished.
 
-## 14. Bài tập chuyển nguyên tắc thành yêu cầu
+## 14. Exercise turning principles into requirements
 
-Một chức năng báo cáo nhận tên khách hàng, sort và định dạng file. Repository đang ghép tên vào SQL. Worker xuất báo cáo nhận một command string từ API. Giao diện hiển thị tên file bằng HTML thô. Dữ liệu báo cáo còn có thể được lấy từ một cấu hình lưu trước đó.
+A reporting feature accepts customer name, sort, and file format. The repository currently concatenates the name into SQL. The export worker receives a command string from the API. The UI renders filenames using raw HTML. Report data can also come from a previously saved configuration.
 
-Hãy xây dựng:
+Construct:
 
-1. Danh mục nguồn, phép biến đổi và sink cho cả luồng trực tiếp lẫn cấu hình đã lưu.
-2. Hợp đồng repository phân biệt giá trị bind với lựa chọn sort do server sở hữu.
-3. Command nghiệp vụ cho worker chỉ giữ những lựa chọn người gọi cần được phép chọn.
-4. Mẫu hiển thị tên file đúng ngữ cảnh text và chính sách riêng nếu cần rich text.
-5. Các yêu cầu xử lý lỗi để không quay lại đường raw khi API mới không chấp nhận input.
-6. Ma trận nghiệm thu chứng minh dữ liệu hợp lệ giữ nguyên ý nghĩa, đồng thời không thể tạo thêm query, option hoặc markup ngoài quyền.
+1. An inventory of sources, transformations, and sinks for both direct flows and saved configurations.
+2. A repository contract distinguishing bound values from server-owned sort selections.
+3. A business command for the worker retaining only choices callers should be permitted to select.
+4. A filename display pattern suited to text contexts and a separate policy if rich text is needed.
+5. Error-handling requirements ensuring no fallback to raw paths when the new API rejects input.
+6. An acceptance matrix proving valid data keeps its meaning while preventing extra queries, options, or markup outside permissions.
 
-Kết quả cần chỉ ra API cụ thể, vị trí dữ liệu, phần cấu trúc cố định, owner và bằng chứng. Câu trả lời “escape hết input” chưa thể hiện được những ranh giới đó.
+Results must specify concrete APIs, data slots, fixed structural parts, owners, and evidence. Answering “escape all input” fails to capture those boundaries.
 
-Safe API phát huy tác dụng khi cách dùng của nó giữ nguyên sự phân biệt giữa cấu trúc và dữ liệu đến điểm tiêu thụ cuối cùng. Lựa chọn một API phù hợp là bước triển khai; yêu cầu bảo mật phải mô tả cả những gì caller được điều khiển, những gì server giữ quyền quyết định và cách xác minh ranh giới này.
+Safe APIs work when their usage preserves the distinction between structure and data all the way to the final point of consumption. Choosing an appropriate API is an implementation step; security requirements must describe what callers may control, what the server retains authority over, and how that boundary is verified.

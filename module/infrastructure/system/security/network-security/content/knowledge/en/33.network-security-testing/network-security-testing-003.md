@@ -1,186 +1,186 @@
-# Port scanning an toàn và có kiểm soát
+# Safe and Controlled Port Scanning
 
-## 1. Tại sao phải quét cổng khi kiểm thử bảo mật mạng?
+## 1. Why Perform Port Scanning in Network Security Testing?
 
-**Port scanning** là hoạt động gửi những gói hoặc yêu cầu kết nối có chủ đích tới các cổng mạng của một đích nhằm xác định trạng thái có thể quan sát được của từng cổng từ một vị trí mạng cụ thể. Đây là một kỹ thuật **kiểm thử bề mặt phơi lộ dịch vụ (network exposure)**, không đồng nghĩa khai thác lỗ hổng và cũng không tự chứng minh ứng dụng phía sau cổng đang an toàn.
+**Port scanning** is the practice of sending purposeful packets or connection attempts to network ports on a target to determine the observable state of each port from a specific network location. It is a technique for **testing network service exposure**, not synonymous with exploiting vulnerabilities and not proof that the application behind a port is secure.
 
-Trong chương **Kiểm thử và xác minh bảo mật mạng** của mô-đun **SECURITY_NETWORK_SECURITY**, quét cổng được dùng để kiểm tra hiệu lực của phân đoạn mạng, firewall, VPN, IDS/IPS, chính sách truy cập, DNS, mạng không dây và tài nguyên cloud. Ví dụ, sau khi triển khai một firewall rule chỉ cho phép HTTPS tới API gateway, nhóm network có thể kiểm tra từ từng vùng tin cậy rằng cổng 443 hoạt động, trong khi cổng quản trị 22 không được phép truy cập từ Internet.
+In the **Network Security Testing and Verification** chapter of the **SECURITY_NETWORK_SECURITY** module, port scanning verifies the effectiveness of network segmentation, firewalls, VPNs, IDS/IPS, access policies, DNS, wireless networks, and cloud resources. For example, after deploying a firewall rule allowing only HTTPS to an API gateway, the network team can verify from each trust zone that port 443 is reachable while administrative port 22 is unreachable from the Internet.
 
-Một cuộc quét tốt trả lời những câu hỏi có thể kiểm chứng:
+A well-executed scan answers verifiable questions:
 
-- Một IP hoặc hostname **thực sự có cổng TCP/UDP nào tiếp cận được từ điểm kiểm thử**?
-- Những cổng quản trị hoặc dịch vụ nội bộ có bị phơi lộ ra zone không phù hợp không?
-- Quy tắc firewall/ACL hoặc cloud security group có hoạt động như thiết kế không?
-- Một thay đổi cấu hình làm mở thêm cổng, đóng nhầm cổng hay thay đổi đường đi không?
-- Khác biệt giữa các góc nhìn Internet, mạng nội bộ, VPN và Wi-Fi khách là gì?
+- Which TCP/UDP ports on an IP or hostname **are actually reachable from the test vantage point**?
+- Are administrative ports or internal services exposed to inappropriate zones?
+- Do firewall/ACL rules or cloud security groups behave as designed?
+- Did a configuration change open extra ports, close the wrong port, or alter routing?
+- What differs across Internet, internal network, VPN, and guest Wi-Fi perspectives?
 
-**Ranh giới bắt buộc:** chỉ thực hiện quét trên hệ thống có quyền kiểm thử rõ ràng, trong đúng phạm vi, khung giờ và giới hạn đã được phê duyệt. Kể cả thao tác chỉ mở TCP connection cũng có thể ảnh hưởng thiết bị cũ, dịch vụ nhạy cảm hoặc hệ thống chống xâm nhập.
+**Mandatory boundary:** scan only systems with explicit testing authorization, within the approved scope, time window, and limits. Even opening a TCP connection can affect legacy devices, sensitive services, or intrusion prevention systems.
 
-Sau bài học, người học có thể xây dựng kế hoạch quét có kiểm soát, lựa chọn kỹ thuật ít tác động, đọc đúng kết quả, xác minh độc lập và báo cáo bằng chứng mà không nhầm trạng thái cổng với kết luận về lỗ hổng.
+After this lesson, learners can build controlled scan plans, choose low-impact techniques, read results accurately, corroborate independently, and report evidence without conflating port state with vulnerability conclusions.
 
-## 2. Port, socket và service: hiểu đúng đối tượng đang đo
+## 2. Port, Socket, and Service: Understanding What You Measure
 
-Trong TCP/IP, **port** là một trường 16 bit ở tầng transport, giúp phân biệt điểm cuối giao tiếp trong phạm vi địa chỉ IP và giao thức. TCP và UDP có không gian cổng riêng; TCP/53 và UDP/53 là hai trường hợp khác nhau. Một socket hoặc flow thường được mô tả bằng **5-tuple** gồm IP nguồn, port nguồn, IP đích, port đích và protocol.
+In TCP/IP, a **port** is a 16-bit transport-layer field distinguishing communication endpoints within an IP address and protocol. TCP and UDP have separate port spaces; TCP/53 and UDP/53 are distinct cases. A socket or flow is typically described by a **5-tuple**: source IP, source port, destination IP, destination port, and protocol.
 
-| Khái niệm | Ví dụ | Điều cần nhớ |
+| Concept | Example | Key Takeaway |
 | --- | --- | --- |
-| Port đích | TCP/443, TCP/22, UDP/53 | Số port không bảo đảm giao thức ứng dụng đúng như tên phổ biến |
-| Listening service | Tiến trình lắng nghe TCP/8443 | Có listener chưa chắc đi tới được từ mọi zone |
-| Network path | Client → Firewall → Load balancer → Server | Kết quả phụ thuộc điểm xuất phát và các policy trung gian |
-| Exposed service | TCP/443 được truy cập từ mạng khách | Cần đối chiếu thiết kế truy cập và owner |
-| Application security | TLS, authentication, authorization, patch level | Không thể xác định đầy đủ chỉ bằng trạng thái cổng |
-| Local-only binding | Listener trên 127.0.0.1 | Có thể xuất hiện trong host inventory nhưng không truy cập qua NIC ngoài |
+| Destination port | TCP/443, TCP/22, UDP/53 | Port number does not guarantee the application protocol matches the well-known name |
+| Listening service | Process listening on TCP/8443 | Having a listener does not mean it is reachable from every zone |
+| Network path | Client → Firewall → Load balancer → Server | Results depend on origin point and intermediate policies |
+| Exposed service | TCP/443 reachable from guest network | Must be reconciled against access design and owner |
+| Application security | TLS, authentication, authorization, patch level | Cannot be fully determined from port state alone |
+| Local-only binding | Listener on 127.0.0.1 | May appear in host inventory yet remain unreachable via external NICs |
 
-Quét cổng có thể xác nhận **khả năng giao tiếp tại điểm quét**, nhưng không thay thế kiểm toán cấu hình, xác minh danh tính dịch vụ hoặc kiểm thử ứng dụng.
+Port scanning confirms **reachability from the scan point**, but does not replace configuration audits, service identity verification, or application testing.
 
-### 2.1. Các trạng thái thường gặp trong Nmap
+### 2.1. Common Port States in Nmap
 
-| Trạng thái | Cách hiểu thực tế | Không nên suy diễn |
+| State | Practical Interpretation | What Not to Infer |
 | --- | --- | --- |
-| **open** | Probe nhận phản hồi phù hợp với cổng đang chấp nhận kết nối hoặc giao thức | Dịch vụ không có lỗ hổng, hoặc backend chính là máy đã quét |
-| **closed** | Đích/thiết bị trung gian trả phản hồi từ chối phù hợp; ví dụ TCP RST | Máy không có dịch vụ ở mọi interface hay mọi thời điểm |
-| **filtered** | Không đủ phản hồi hoặc có tín hiệu chặn, khiến công cụ không xác định open/closed | Chắc chắn một firewall cụ thể đã chặn |
-| **unfiltered** | Trạng thái lọc xác định bằng loại probe nhất định nhưng chưa kết luận open/closed | Cổng chắc chắn đang mở |
-| **open|filtered** | Không phân biệt được đang mở hay bị lọc, thường gặp ở UDP | UDP service chắc chắn đang chạy |
-| **closed|filtered** | Không đủ thông tin phân biệt hai trạng thái ở một số phương pháp | Đích chắc chắn đã đóng |
+| **open** | Probes received a response indicating the port is accepting connections or protocol traffic | That the service has no vulnerabilities, or that the responder is the backend host itself |
+| **closed** | Target or intermediary returned an appropriate rejection response, such as TCP RST | That the host has no service on any interface or at any time |
+| **filtered** | Insufficient response or blocking signal prevents determining open/closed | That a specific firewall definitely blocked it |
+| **unfiltered** | Filter state determined via a specific probe type, without concluding open/closed | That the port is definitely open |
+| **open\|filtered** | Cannot distinguish open from filtered, common with UDP | That the UDP service is definitely running |
+| **closed\|filtered** | Insufficient info to distinguish the two states in certain scan methods | That the target is definitely closed |
 
-Ý nghĩa và trạng thái khả dụng phụ thuộc **loại scan và cách phản hồi**. Ví dụ TCP connect scan nhận một kết nối thành công có thể đánh dấu open; UDP không trả lời có thể được ghi open|filtered vì nhiều dịch vụ UDP im lặng khi nhận payload không phù hợp.
+Available states and meanings depend on **scan type and response behavior**. For instance, a TCP connect scan that succeeds marks `open`; an unanswered UDP probe can be marked `open|filtered` because many UDP services stay silent upon receiving an invalid payload.
 
-## 3. Giới hạn pháp lý, phạm vi và Rules of Engagement (RoE)
+## 3. Legal Boundaries, Scope, and Rules of Engagement (RoE)
 
-**RoE** là thỏa thuận vận hành quy định chính xác hoạt động nào được phép, ở đâu, khi nào và ai chịu trách nhiệm. Không nên bắt đầu chỉ vì một IP xuất hiện trong tài liệu hay công ty có vẻ sở hữu domain. Một tài sản có thể thuộc nhà cung cấp cloud, đối tác, CDN hoặc bên thứ ba có chính sách kiểm thử riêng.
+**RoE** is the operational agreement specifying exactly what activities are permitted, where, when, and who is accountable. Never start simply because an IP appears in a document or the company appears to own a domain. An asset may belong to a cloud provider, partner, CDN, or third party with its own testing policies.
 
-### 3.1. Những câu hỏi phải có câu trả lời trước khi quét
+### 3.1. Questions That Must Be Answered Before Scanning
 
-1. **Ai phê duyệt?** Chủ sở hữu hệ thống, nhóm security/network, người điều phối thay đổi và đơn vị thứ ba nếu áp dụng.
-2. **Tài sản nào được phép?** Danh sách IP, hostname, subnet, interface, tenant, cluster hoặc instance ID; nêu rõ loại trừ.
-3. **Từ đâu được phép?** Source IP/zone, VPN, jump host hoặc điểm kiểm thử cloud; thiết lập quyền truy cập và ghi log.
-4. **Kỹ thuật nào?** TCP connect, kiểm tra cổng cụ thể, UDP có kiểm soát, service detection hay chỉ đọc cấu hình.
-5. **Lưu lượng tối đa?** Số đích đồng thời, số cổng, tốc độ probe, thời gian mỗi host, retry và cửa sổ maintenance.
-6. **Khi nào phải dừng?** Ứng dụng báo lỗi tăng, IDS/IPS alert nghiêm trọng, CPU tăng, packet drop hoặc yêu cầu từ người phụ trách.
-7. **Ai nhận thông báo?** NOC/SOC/on-call, kênh escalation, thời điểm bắt đầu/dừng và danh tính nguồn quét.
-8. **Dữ liệu được giữ thế nào?** File output, log, timestamp, địa chỉ và dữ liệu nhận diện dịch vụ; quyền xem, retention và đường truyền.
+1. **Who approves?** System owner, security/network teams, change coordinator, and third parties if applicable.
+2. **Which assets are authorized?** List of IPs, hostnames, subnets, interfaces, tenants, clusters, or instance IDs; state exclusions explicitly.
+3. **From where is it permitted?** Source IP/zone, VPN, jump host, or cloud test point; set up access and logging.
+4. **Which techniques?** TCP connect, targeted port checks, controlled UDP, service detection, or config review only.
+5. **Maximum traffic?** Concurrent targets, port count, probe rate, per-host timeout, retries, and maintenance window.
+6. **When must you stop?** Rising app errors, critical IDS/IPS alerts, CPU spikes, packet drops, or owner/on-call request.
+7. **Who gets notified?** NOC/SOC/on-call, escalation channel, start/stop times, and scan source identity.
+8. **How is data retained?** Output files, logs, timestamps, addresses, and service fingerprints; access control, retention, and transfer paths.
 
-Một mẫu RoE gọn:
+A concise RoE sample:
 
-| Mục | Ví dụ được phê duyệt |
+| Item | Approved Example |
 | --- | --- |
-| Mã kiểm thử | CHG-EXAMPLE-1042 |
-| Mục tiêu | Xác minh chỉ TCP/443 mở từ VLAN ứng dụng tới API gateway |
-| Tài sản | 192.0.2.10, một địa chỉ thử nghiệm đã được chỉ định |
-| Nguồn | Scanner ở VLAN TEST, IP đã đăng ký với SOC |
-| Trong phạm vi | TCP/22, 80, 443 và 8443 trên một host |
-| Ngoài phạm vi | UDP diện rộng, script khai thác, brute-force, stress test |
-| Thời gian | 02:00–02:20 UTC trong maintenance window |
-| Giới hạn | Một host tại một thời điểm, probe rate thấp, retry hạn chế |
-| Điều kiện dừng | Error rate tăng, báo động production, on-call yêu cầu |
-| Người liên hệ | Network on-call và chủ sở hữu API |
-| Bảo toàn kết quả | Output XML/text, UTC, command, phiên bản và change ticket |
+| Test ID | CHG-EXAMPLE-1042 |
+| Objective | Verify only TCP/443 is open from application VLAN to API gateway |
+| Asset | 192.0.2.10, a designated test address |
+| Source | Scanner in TEST VLAN, IP registered with SOC |
+| In-scope | TCP/22, 80, 443, and 8443 on one host |
+| Out-of-scope | Broad UDP, exploit scripts, brute-force, stress testing |
+| Time | 02:00–02:20 UTC inside maintenance window |
+| Limits | One host at a time, low probe rate, limited retries |
+| Stop conditions | Error rate spike, production alarm, on-call request |
+| Contacts | Network on-call and API owner |
+| Evidence preservation | XML/text output, UTC, command, version, and change ticket |
 
-Các địa chỉ 192.0.2.0/24, 198.51.100.0/24 và 203.0.113.0/24 trong bài là **dải dành cho tài liệu**, không phải đích quét thực tế; khi thực hành phải thay bằng tài sản lab hoặc tài sản đã cấp quyền.
+Addresses 192.0.2.0/24, 198.51.100.0/24, and 203.0.113.0/24 in this lesson are **documentation blocks**, not live scan targets; replace them with lab or authorized assets during practice.
 
-### 3.2. Tài sản cần được đánh giá riêng
+### 3.2. Assets Requiring Separate Evaluation
 
-Không áp dụng cùng mức quét cho mọi hệ thống:
+Do not apply the same scan intensity to every system:
 
-| Nhóm tài sản | Lưu ý |
+| Asset Group | Considerations |
 | --- | --- |
-| Server/VM thông thường | Quét tốc độ thấp theo RoE, theo dõi metrics và logs |
-| Firewall/router/VPN appliance | CPU control plane, rate limit, IDS/IPS, cơ chế quản trị dễ bị ảnh hưởng |
-| ICS/OT, medical, thiết bị mạng cũ | Có thể nhạy cảm với probe lạ; ưu tiên kiểm kê thụ động hoặc phê duyệt chuyên biệt |
-| Cloud managed service | Phải tuân chính sách provider, tenant và quyền đối với dịch vụ do bên thứ ba sở hữu |
-| Load balancer/CDN/WAF | Kết quả có thể phản ánh edge/VIP, không phản ánh origin |
-| Kubernetes/service mesh | Lưu lượng qua service VIP, sidecar và policy khác với node interface |
-| Wi-Fi/guest network | Ràng buộc 802.1X, client isolation, SSID, VLAN, NAC, controller policy |
+| Standard servers/VMs | Low-rate scan per RoE; monitor metrics and logs |
+| Firewalls/routers/VPN appliances | Control-plane CPU, rate limits, IDS/IPS, management planes are easily affected |
+| ICS/OT, medical, legacy network gear | May be fragile to unusual probes; prefer passive inventory or specialized approval |
+| Cloud managed services | Follow provider, tenant, and third-party service ownership policies |
+| Load balancers/CDNs/WAFs | Results may reflect edge/VIP rather than origin |
+| Kubernetes/service mesh | Traffic via service VIP, sidecar, and policies differs from node interfaces |
+| Wi-Fi/guest networks | Constrained by 802.1X, client isolation, SSID, VLAN, NAC, controller policies |
 
-Đặc biệt với hệ thống nhạy cảm, **không quét chủ động** nếu chưa có phương án được owner phê duyệt. Có thể bắt đầu từ configuration inventory, firewall log hoặc flow telemetry.
+For sensitive systems in particular, **do not actively scan** without an owner-approved plan. Start from configuration inventory, firewall logs, or flow telemetry.
 
-## 4. Mô hình tác động và kiểm soát tải
+## 4. Impact Model and Load Control
 
-Port scan thực chất tạo traffic và có thể kích hoạt state tables, log pipeline, endpoint connection handlers, authentication policy hoặc IDS/IPS. Rủi ro tăng khi số đích, số port, retry và parallelism tăng.
+Port scanning generates real traffic and can stress state tables, log pipelines, endpoint connection handlers, authentication policies, or IDS/IPS. Risk rises as target count, port count, retries, and parallelism increase.
 
-| Yếu tố | Nguy cơ | Kiểm soát |
+| Factor | Risk | Control |
 | --- | --- | --- |
-| Quét cả dải IP lớn | Tạo nhiều session và log, ảnh hưởng thiết bị mạng | Khởi đầu từ allowlist IP chính xác và ít port |
-| Retry cao khi filtered | Kéo dài traffic và tải trên firewall | Giới hạn retry, host-timeout và đánh giá lại thay vì ép phản hồi |
-| Song song nhiều host/port | Tăng connection backlog, CPU, session table | Giới hạn concurrent hosts và probe rate |
-| Service/version detection | Gửi payload ứng dụng không mong đợi | Chỉ dùng khi cần, được phép và trên port xác định |
-| UDP scan | Dễ bị mất phản hồi, có thể kích hoạt dịch vụ thật | Chỉ port đã cho phép, ngắt sớm nếu có tác động |
-| Script/automation không kiểm soát | Vượt phạm vi hoặc chạy vô hạn | Review command, dry-run kế hoạch, giới hạn thời gian |
-| IDS/IPS/WAF phản ứng với scan | Block, rate limit hoặc false positive | Thông báo SOC, giám sát, không cố lách hoặc vô hiệu hóa |
+| Scanning large IP blocks | Generates many sessions and logs, impacting network gear | Start from an exact IP allowlist and few ports |
+| High retries when filtered | Prolongs traffic and firewall load | Cap retries and host-timeout; re-evaluate rather than forcing replies |
+| High host/port concurrency | Increases connection backlog, CPU, session table use | Cap concurrent hosts and probe rate |
+| Service/version detection | Sends unexpected application payloads | Use only when needed, authorized, and on specific ports |
+| UDP scanning | Prone to silent drops, may trigger real services | Approved ports only; abort early on impact |
+| Uncontrolled scripts/automation | Exceeds scope or loops indefinitely | Review commands, dry-run plans, set time limits |
+| IDS/IPS/WAF reaction to scans | Blocks, rate-limits, or false positives | Notify SOC, monitor, never evade or disable controls |
 
-Không tồn tại một tốc độ được bảo đảm "an toàn" cho mọi hệ thống. **Giới hạn 5 packet/giây cũng có thể gây rủi ro cho một thiết bị rất yếu hoặc sai giao thức.** Sử dụng mức khởi đầu thận trọng, tăng chỉ khi chủ hệ thống cho phép và quan sát được tác động.
+No rate is guaranteed “safe” for every system. **Even 5 packets/second can pose risk to a very weak device or wrong protocol.** Start conservatively and increase only with owner approval and observed impact metrics.
 
-## 5. Chọn kỹ thuật phù hợp
+## 5. Choosing the Right Technique
 
-### 5.1. TCP connect scan
+### 5.1. TCP Connect Scan
 
-**TCP connect scan** sử dụng cơ chế connect của hệ điều hành để thử thiết lập TCP connection. Ưu điểm là hành vi dễ diễn giải, không cần raw packet privileges ở nhiều môi trường, phù hợp cho kiểm thử kết nối đến vài cổng đã được phê duyệt. Mỗi lần thử có thể tạo một session hoặc log trên hệ thống đích.
+**TCP connect scan** uses the OS connect call to attempt a full TCP connection. Advantages include straightforward interpretation, no raw packet privileges needed in many environments, and suitability for checking connectivity to a few approved ports. Each attempt may create a session or log entry on the target.
 
-### 5.2. TCP SYN scan
+### 5.2. TCP SYN Scan
 
-**TCP SYN scan** quan sát phản hồi với SYN mà không cần hoàn tất kết nối theo cách TCP connect thông thường. Cách thực hiện phụ thuộc quyền raw socket và nền tảng; thiết bị bảo mật vẫn có thể ghi nhận, chặn hoặc bị ảnh hưởng. Trong bài về **quét có kiểm soát**, TCP connect thường là điểm khởi đầu dễ quản trị hơn. Không sử dụng kỹ thuật để né giám sát hay che nguồn.
+**TCP SYN scan** observes responses to SYN packets without completing a standard TCP connect handshake. Execution depends on raw socket privileges and platform; security devices may still log, block, or be impacted by it. For **controlled testing**, TCP connect is often easier to govern as a starting point. Never use techniques to evade monitoring or spoof/hide sources.
 
-### 5.3. UDP scan
+### 5.3. UDP Scan
 
-UDP không có three-way handshake. Một UDP service hợp lệ có thể im lặng trước gói không đúng định dạng; một số lỗi ICMP có thể bị lọc hoặc giới hạn tốc độ. Vì thế UDP scan thường xuất hiện **open|filtered**. Khi cần xác minh DNS, NTP hoặc dịch vụ UDP khác, nên ưu tiên **truy vấn đúng giao thức với dữ liệu tối thiểu** do owner chấp thuận, thay vì dựa chỉ vào kết quả UDP scan diện rộng.
+UDP has no three-way handshake. A valid UDP service may ignore malformed packets silently; ICMP errors may be filtered or rate-limited. Thus UDP scans often report **open|filtered**. To verify DNS, NTP, or other UDP services, prefer **protocol-compliant minimal queries** approved by the owner rather than relying solely on broad UDP scans.
 
-### 5.4. Service detection và OS fingerprinting
+### 5.4. Service Detection and OS Fingerprinting
 
-Quét service version có thể phát payload ở tầng ứng dụng; OS fingerprinting có thể dùng nhiều probe khác nhau. Hai loại này **khác với xác nhận cổng cơ bản**, có nguy cơ tác động cao hơn và đòi hỏi phạm vi/phê duyệt riêng. Không mặc định bật toàn bộ chế độ phát hiện chỉ để lấy một danh sách port.
+Service version scanning sends application-layer payloads; OS fingerprinting uses varied probes. Both **differ from basic port verification**, carry higher impact risk, and require separate scope/approval. Do not enable full detection modes by default just to get a port list.
 
-| Phương án | Câu hỏi trả lời | Mức cân nhắc |
+| Option | Question Answered | Consideration Level |
 | --- | --- | --- |
-| Đọc listener tại host | Tiến trình đang lắng nghe cổng nào? | Không kiểm chứng mạng từ xa |
-| TCP connect trên cổng cụ thể | Đường tới port có thiết lập TCP không? | Khởi đầu phù hợp cho kiểm thử có phép |
-| SYN scan có phép | Trạng thái phản hồi SYN ở góc nhìn scanner | Cần hiểu hành vi và quyền công cụ |
-| UDP query đúng dịch vụ | Resolver/service có phản hồi hợp lệ không? | Chỉ khi biết giao thức và được phép |
-| Service/version probe | Dịch vụ ứng dụng nào trả phản hồi? | Chỉ dùng khi cần bằng chứng nâng cao |
-| Vulnerability scan | Có dấu hiệu cấu hình/yếu điểm đã biết không? | Phạm vi riêng, không đồng nhất với port scan |
+| Read host listeners | Which processes listen on which ports? | Does not verify remote network reachability |
+| TCP connect on specific ports | Does the path establish TCP to the port? | Good starting point for authorized testing |
+| Authorized SYN scan | SYN response state from scanner's view | Requires understanding behavior and tool privileges |
+| Protocol-specific UDP query | Does the resolver/service reply validly? | Only when protocol is known and authorized |
+| Service/version probe | Which application service responds? | Use only when deeper evidence is needed |
+| Vulnerability scan | Are known config/weakness signs present? | Separate scope; not synonymous with port scan |
 
-## 6. Quy trình quét an toàn từ lập kế hoạch đến xác minh
+## 6. Safe Scanning Workflow from Planning to Verification
 
 ~~~mermaid
 flowchart TD
-    A[Phê duyệt RoE và owner] --> B[Khóa danh sách IP, port, protocol, nguồn quét]
-    B --> C[Kiểm tra health, backup và thời gian]
-    C --> D[Chọn phương án ít tác động và mức rate thấp]
-    D --> E[Quét một host và ít port đầu tiên]
-    E --> F{Có cảnh báo hoặc tải bất thường?}
-    F -->|Có| G[Dừng, lưu bằng chứng, thông báo on-call]
-    F -->|Không| H[Đối chiếu listener, firewall, flow và ứng dụng]
-    H --> I{Cần quét tiếp trong phạm vi?}
-    I -->|Có| J[Tiếp tục từng nhóm nhỏ, theo dõi liên tục]
+    A[Approve RoE and owner] --> B[Lock IP, port, protocol, scan source lists]
+    B --> C[Check health, backups, and timing]
+    C --> D[Select low-impact method and low rate]
+    D --> E[Scan one host and few ports first]
+    E --> F{Alerts or abnormal load?}
+    F -->|Yes| G[Stop, save evidence, notify on-call]
+    F -->|No| H[Correlate listeners, firewall, flows, and app]
+    H --> I{More scans needed in scope?}
+    I -->|Yes| J[Proceed in small batches, monitor continuously]
     J --> F
-    I -->|Không| K[Tổng hợp kết quả, rủi ro và test lại]
+    I -->|No| K[Consolidate results, risks, and retest]
 ~~~
 
-### 6.1. Giai đoạn chuẩn bị
+### 6.1. Preparation Phase
 
-- Xác nhận IP thực tế của tài sản và mapping FQDN/DNS tại thời điểm kiểm thử.
-- Lấy cấu hình firewall, ACL, cloud security group hoặc network policy dự kiến; ghi expected open/closed theo nguồn.
-- Kiểm tra backup và cách khôi phục cấu hình khi có sự cố vận hành.
-- Thông báo SOC/NOC để phân biệt traffic thử nghiệm với tấn công thật; **không tắt IDS/IPS hoặc audit** chỉ để scan "đẹp".
-- Chọn health metrics giám sát: request error rate, latency, CPU control plane, firewall session drops, packet loss, log rate.
-- Chốt cách dừng quét, người nhận escalation và nơi lưu output.
+- Confirm actual asset IPs and FQDN/DNS mappings at test time.
+- Obtain expected firewall, ACL, cloud security group, or network policy configs; document expected open/closed per source.
+- Check backups and config recovery procedures in case of operational issues.
+- Notify SOC/NOC to distinguish test traffic from real attacks; **never disable IDS/IPS or auditing** to make a scan look “clean.”
+- Select health metrics to monitor: request error rate, latency, control-plane CPU, firewall session drops, packet loss, log rate.
+- Finalize stop procedure, escalation contacts, and output storage.
 
-### 6.2. Giai đoạn thực hiện
+### 6.2. Execution Phase
 
-Bắt đầu từ **một đích**, **một số cổng**, không bật tính năng khám phá toàn dải hoặc các script bổ sung. Chỉ tăng phạm vi nếu không có dấu hiệu ảnh hưởng và trong giới hạn RoE. Ghi giờ bắt đầu/kết thúc, source IP, command, Nmap version và cảnh báo trong hệ thống giám sát.
+Start with **one target** and **a few ports**, without broad discovery or extra scripts. Expand scope only if no impact appears and within RoE bounds. Record start/end times, source IP, command, Nmap version, and monitoring alerts.
 
-### 6.3. Giai đoạn kiểm chứng
+### 6.3. Verification Phase
 
-Đừng kết luận từ output scanner đơn lẻ. Đối chiếu với thông tin listener, chính sách firewall và log ở cả phía nguồn lẫn đích; kiểm tra dữ liệu khác biệt theo zone, NAT, VPN và load balancer. Mọi mở cổng ngoài dự kiến cần owner xác nhận có thật và có phù hợp thiết kế không.
+Do not conclude from scanner output alone. Cross-check with host listeners, firewall policies, and logs on both source and destination sides; examine differences by zone, NAT, VPN, and load balancer. Any unexpected open port requires owner confirmation of whether it is real and intentional.
 
-## 7. Bài lab: TCP connect scan rất giới hạn với Nmap
+## 7. Lab: Highly Bounded TCP Connect Scan with Nmap
 
-Ví dụ chỉ dành cho **host lab hoặc tài sản đã được cấp quyền** có IP tài liệu 192.0.2.10. Những lệnh này minh họa cú pháp, không được hiểu là yêu cầu quét một hệ thống công khai.
+Examples apply only to **lab hosts or authorized assets** using documentation IP 192.0.2.10. These commands illustrate syntax and must never be treated as instructions to scan public systems.
 
-### 7.1. Chọn một vài port được phê duyệt
+### 7.1. Selecting a Few Approved Ports
 
 ~~~bash
-# Chỉ một host, ba cổng TCP; dùng kết nối TCP chuẩn.
-# Không bật service detection, NSE script, OS fingerprinting hay quét UDP.
+# Single host, three TCP ports; standard TCP connections only.
+# No service detection, NSE scripts, OS fingerprinting, or UDP scanning.
 nmap -sT -n -p 22,80,443 \
   --max-retries 1 --max-rate 5 --max-parallelism 1 \
   --host-timeout 120s \
@@ -188,184 +188,184 @@ nmap -sT -n -p 22,80,443 \
   192.0.2.10
 ~~~
 
-Giải thích:
+Explanation:
 
-| Tùy chọn | Mục đích |
+| Option | Purpose |
 | --- | --- |
-| **-sT** | TCP connect scan, thử kết nối qua hệ điều hành |
-| **-n** | Tránh reverse DNS lookup cho địa chỉ đích |
-| **-p 22,80,443** | Chỉ scan ba port đã duyệt |
-| **--max-retries 1** | Giới hạn số lần truyền lại probe của Nmap; giảm thời lượng nhưng có thể tăng false negative |
-| **--max-rate 5** | Giới hạn tốc độ probe theo cơ chế scheduler của Nmap; không phải cam kết không tác động dịch vụ |
-| **--max-parallelism 1** | Hạn chế số probe outstanding trong cơ chế scan |
-| **--host-timeout 120s** | Giới hạn tổng thời gian xử lý một host |
-| **-oA** | Ghi kết quả normal, XML và grepable theo cùng tiền tố để phục vụ kiểm chứng |
+| **-sT** | TCP connect scan, attempts connections via OS |
+| **-n** | Avoids reverse DNS lookups for target addresses |
+| **-p 22,80,443** | Scans only three approved ports |
+| **--max-retries 1** | Limits Nmap probe retransmissions; reduces duration but may raise false negatives |
+| **--max-rate 5** | Caps probe rate via Nmap's scheduler; not a guarantee of zero service impact |
+| **--max-parallelism 1** | Limits outstanding probes in the scan engine |
+| **--host-timeout 120s** | Caps total time spent on one host |
+| **-oA** | Writes normal, XML, and grepable outputs with a shared prefix for verification |
 
-Các tham số thời gian là **minh họa**, không được coi là chuẩn an toàn cho thiết bị OT hoặc appliance đặc thù. Khi bị IDS/IPS block, kết quả có thể thay đổi giữa các lần quét; cần dừng và điều tra, không tìm cách né bộ lọc.
+Timing parameters are **illustrative**, not safety standards for OT devices or specialized appliances. If blocked by IDS/IPS, results may vary across runs; stop and investigate rather than attempting to evade filters.
 
-Nếu host discovery trước scan thất bại vì ICMP bị chặn, Nmap có thể báo host down mặc dù TCP service tồn tại. Tùy RoE, có thể thử **trên đúng một IP đã xác định** bằng cách bỏ qua bước host discovery:
+If host discovery fails prior to scanning because ICMP is blocked, Nmap may report the host down despite active TCP services. Subject to the RoE, you may test **against a single confirmed IP** by skipping host discovery:
 
 ~~~bash
-# Chỉ dùng -Pn khi đã xác minh mục tiêu và được phê duyệt.
+# Use -Pn only when target is verified and authorized.
 nmap -sT -Pn -n -p 443 \
   --max-retries 1 --max-rate 3 --host-timeout 90s \
   -oA scan-lab-443 \
   192.0.2.10
 ~~~
 
-**-Pn không phải cách lách firewall**: nó chỉ yêu cầu Nmap coi đích là up để thực hiện scan, dù host discovery không có phản hồi. Nếu dùng với danh sách đích rất lớn, sẽ tăng lượng probe và thời gian; vì vậy không dùng trên một CIDR rộng ngoài phạm vi.
+**-Pn is not a firewall bypass**: it merely tells Nmap to treat the target as up to perform the scan even when host discovery yields no reply. Using it on large target lists increases probes and duration; therefore avoid it on broad unverified CIDRs.
 
-### 7.2. Kiểm tra một cổng trên Windows
+### 7.2. Testing a Single Port on Windows
 
-Trên PowerShell của một client được phép kiểm thử:
+In PowerShell on an authorized test client:
 
 ~~~powershell
-# Kết quả phản ánh đường TCP từ đúng máy client đang chạy.
+# Output reflects the TCP path from this exact client machine.
 Test-NetConnection -ComputerName 192.0.2.10 -Port 443
 ~~~
 
-Thông tin quan trọng là kết quả TCP connect tại **điểm xuất phát cụ thể**. Công cụ này không kết luận được toàn bộ các tầng DNS, proxy, TLS, HTTP hoặc ứng dụng phía sau.
+The key output is TCP connect status from that **specific origin point**. This tool cannot validate DNS, proxy, TLS, HTTP, or backend application layers.
 
-### 7.3. Kiểm tra listener cục bộ
+### 7.3. Checking Local Listeners
 
-Nếu có quyền đọc trên server Linux đích:
+With read access on the target Linux server:
 
 ~~~bash
-# Chỉ đọc socket đang lắng nghe; -p có thể cần quyền phù hợp.
+# Read listening sockets only; -p may require appropriate privileges.
 ss -lntup
 
-# Xác nhận địa chỉ giao diện và route của chính host.
+# Confirm the host's own interface addresses and routes.
 ip -br addr
 ip route show
 ~~~
 
-Listener 0.0.0.0:443 hoặc [::]:443 có thể lắng nghe rộng hơn 127.0.0.1:443, nhưng firewall host, service mesh, policy routing hoặc cloud security group vẫn có thể chặn từ xa. Nếu Nmap báo open mà server không có listener tương ứng, hãy kiểm tra VIP, reverse proxy, NAT, transparent proxy hoặc việc quét nhầm asset.
+A listener on 0.0.0.0:443 or [::]:443 binds more broadly than 127.0.0.1:443, yet host firewalls, service meshes, policy routing, or cloud security groups can still block remote access. If Nmap reports `open` while the server lacks a matching listener, check VIPs, reverse proxies, NAT, transparent proxies, or whether the wrong asset was scanned.
 
-## 8. UDP scan: kiểm tra ít cổng và thừa nhận bất định
+## 8. UDP Scan: Checking Few Ports and Acknowledging Uncertainty
 
-Một ví dụ trong lab được phép kiểm tra UDP/53:
+A lab example authorized to test UDP/53:
 
 ~~~bash
-# Chỉ một UDP port; xem trước khả năng ảnh hưởng của dịch vụ.
+# One UDP port only; review service impact beforehand.
 nmap -sU -n -p 53 \
   --max-retries 1 --max-rate 2 --host-timeout 120s \
   -oA scan-lab-udp53 \
   192.0.2.10
 ~~~
 
-Nếu kết quả là **open|filtered**, không được ghi "DNS đang chạy" hoặc "firewall chặn" như kết luận chắc chắn. Máy chủ UDP có thể không phản hồi payload do scanner gửi. Với DNS resolver được phép kiểm thử, phép thử đúng giao thức và câu hỏi kiểm tra rõ ràng thường hữu ích hơn:
+If the result is **open|filtered**, never state definitively that “DNS is running” or “the firewall blocked it.” A UDP server may ignore the scanner's probe payload. For an authorized DNS resolver, a protocol-compliant query with a clear test question is usually more informative:
 
 ~~~bash
-# Kiểm tra truy vấn vô hại tới resolver được cấp quyền.
+# Run a benign query against an authorized resolver.
 dig @192.0.2.10 example.test A +time=2 +tries=1
 ~~~
 
-Đọc response code, answer và thời gian; nếu không có phản hồi, cần kiểm tra mạng, DNS ACL, query policy và logs. Không dùng các truy vấn gây thay đổi cấu hình hoặc yêu cầu zone transfer, khuếch đại hay tải lớn nếu chưa có phạm vi riêng. Một DNS query thành công cũng chỉ chứng minh **trường hợp đã thử** hoạt động.
+Inspect the response code, answer, and timing; if no reply arrives, check network paths, DNS ACLs, query policies, and logs. Never run queries that alter config, request zone transfers, cause amplification, or impose heavy load unless separately scoped. A successful DNS query also proves only that the **tested case** works.
 
-Với NTP, SNMP, SIP, VPN hoặc giao thức OT, cần biết request payload hợp lệ trước khi gửi probe; ưu tiên log, cấu hình và test native được owner chấp thuận. **Không quét UDP diện rộng theo mặc định**.
+For NTP, SNMP, SIP, VPN, or OT protocols, know valid request payloads before probing; prefer logs, configurations, and native owner-approved tests. **Do not perform broad UDP scans by default.**
 
-## 9. Diễn giải kết quả theo vị trí quét
+## 9. Interpreting Results by Scan Location
 
-Một port open từ mạng ứng dụng nhưng filtered từ mạng khách có thể là **đúng thiết kế**, không phải kết quả mâu thuẫn.
+A port showing `open` from the application network yet `filtered` from the guest network can be **working as designed**, not a contradiction.
 
-| Điểm xuất phát | Đích | TCP/443 | TCP/22 | Diễn giải ví dụ |
+| Origin | Target | TCP/443 | TCP/22 | Sample Interpretation |
 | --- | --- | --- | --- | --- |
-| VLAN APP | API VIP | open | filtered | Ứng dụng truy cập HTTPS; quản trị bị hạn chế |
-| VLAN GUEST | API VIP | filtered | filtered | Khách bị chặn theo segmentation |
-| VPN ADMIN | IP quản trị thiết bị | closed | open | SSH dành cho quản trị, HTTPS không có listener tại IP này |
-| Internet | Public WAF VIP | open | filtered | HTTPS được công bố, quản trị không lộ tại edge |
+| VLAN APP | API VIP | open | filtered | Application reaches HTTPS; admin restricted |
+| VLAN GUEST | API VIP | filtered | filtered | Guest blocked per segmentation |
+| VPN ADMIN | Device management IP | closed | open | SSH for admin; no HTTPS listener on this IP |
+| Internet | Public WAF VIP | open | filtered | HTTPS published; admin not exposed at edge |
 
-Bảng chỉ là **kết quả giả định**; một port closed có thể được phản hồi bởi thiết bị trung gian và filtered có thể do timeout, rate limiting hoặc sự cố định tuyến. Cần ghi thời gian, source IP, topology và firewall policy để hiểu đúng.
+The table shows **hypothetical results**; `closed` can come from an intermediary and `filtered` from timeouts, rate limiting, or routing faults. Record timestamps, source IP, topology, and firewall policies to interpret accurately.
 
-### 9.1. Quét từ Internet khác quét từ trong VPC
+### 9.1. Scanning from the Internet vs. Inside a VPC
 
-Một server sau load balancer có thể có cổng 22 mở **trên private IP** nhưng không có tuyến trực tiếp từ Internet. Ngược lại, VIP public có cổng 443 open do edge proxy chấp nhận TCP, dù backend đang down. Do đó không lấy kết quả scan VIP để suy ra chính xác trạng thái các backend.
+A server behind a load balancer may have port 22 open **on its private IP** without a direct Internet route. Conversely, a public VIP may show port 443 `open` because the edge proxy accepts TCP even while backends are down. Never infer backend state directly from VIP scan results.
 
-Với dual-stack, IPv4 và IPv6 có thể áp dụng firewall policy khác nhau. Nếu có AAAA record và endpoint nghe IPv6, cần kiểm tra IPv6 trong phạm vi phê duyệt; scan IPv4 không đủ kết luận "không phơi lộ Internet".
+In dual-stack setups, IPv4 and IPv6 can enforce different firewall policies. If AAAA records exist and endpoints listen on IPv6, test IPv6 within approved scope; scanning IPv4 alone cannot prove “no Internet exposure.”
 
-### 9.2. DNS và đích được quét
+### 9.2. DNS and Scanned Targets
 
-Hostname có thể trả nhiều A/AAAA theo khu vực, TTL hoặc sức khỏe backend; tại hai máy khác nhau có thể phân giải ra hai IP khác. Ghi **IP thực mà scanner đã thử**, resolver, answer và timestamp. Với CDN hoặc dịch vụ SaaS bên thứ ba, cần tuân theo điều kiện kiểm thử của chủ sở hữu; không coi quyền sở hữu hostname là quyền quét mọi hạ tầng mà DNS chỉ tới.
+A hostname can return multiple A/AAAA records by region, TTL, or backend health; two machines may resolve two different IPs. Record the **actual IP tested by the scanner**, resolver, answer, and timestamp. For CDNs or third-party SaaS services, follow owner testing rules; never treat hostname ownership as license to scan every underlying IP.
 
-### 9.3. NAT, proxy, WAF và tunnel
+### 9.3. NAT, Proxies, WAFs, and Tunnels
 
-NAT thay IP/port; reverse proxy L7 kết thúc TCP và thiết lập upstream connection mới; VPN có thể đóng gói outer traffic. Phép thử quét chỉ chứng minh **đường tới điểm trả lời probe**, không thể bỏ qua log session/NAT để xác định backend thực. IDS/IPS cũng có thể chặn hoặc rate limit scan, khiến nhiều trạng thái filtered xuất hiện cùng lúc.
+NAT translates IPs/ports; L7 reverse proxies terminate TCP and initiate new upstream connections; VPNs encapsulate outer traffic. Scanning proves only **reachability to the probe responder**, and cannot bypass session/NAT logs to identify real backends. IDS/IPS can also block or rate-limit scans, producing bursts of `filtered` states.
 
-## 10. Đối chiếu scanner với chính sách bảo mật
+## 10. Reconciling Scanner Output Against Security Policy
 
-Quét cổng an toàn phát huy giá trị khi có **expected exposure matrix**:
+Safe port scanning delivers real value when paired with an **expected exposure matrix**:
 
-| Tài sản và đường đi | Port được phép | Kết quả kỳ vọng | Bằng chứng bổ sung |
+| Asset and Path | Permitted Ports | Expected Result | Supporting Evidence |
 | --- | --- | --- | --- |
-| APP subnet → API gateway | TCP/443 | open | Gateway access log và firewall allow |
-| GUEST subnet → API gateway | TCP/443 | filtered hoặc không kết nối được theo policy | Firewall deny, network segmentation policy |
-| ADMIN VPN → firewall management | TCP/22 hoặc HTTPS management theo thiết kế | Chỉ open từ zone ADMIN | AAA log, management ACL, VPN identity |
-| Internet → firewall management | Không port quản trị nào được phép | Không thiết lập được connection | Internet-facing policy, device management binding |
-| API gateway → backend service | TCP/8443 | open từ gateway | Backend listener, host firewall, target health |
-| APP subnet → database | Chỉ đúng kết nối qua service được phép | Không truy cập trực tiếp nếu policy cấm | DB access policy và microsegmentation |
+| APP subnet → API gateway | TCP/443 | open | Gateway access logs and firewall allow |
+| GUEST subnet → API gateway | TCP/443 | filtered or unreachable per policy | Firewall deny, network segmentation policy |
+| ADMIN VPN → firewall management | TCP/22 or HTTPS mgmt per design | Open only from ADMIN zone | AAA logs, management ACL, VPN identity |
+| Internet → firewall management | No admin ports permitted | Connection fails to establish | Internet-facing policy, device management binding |
+| API gateway → backend service | TCP/8443 | open from gateway | Backend listener, host firewall, target health |
+| APP subnet → database | Authorized service flow only | No direct access if banned by policy | DB access policy and microsegmentation |
 
-Không phải mọi tổ chức đều dùng cùng port hay cùng kiểu chặn; matrix phải được xây từ **kiến trúc đã phê duyệt**. Mọi sai lệch cần gắn với owner, rủi ro, mức ảnh hưởng và thay đổi khắc phục được kiểm soát.
+Organizations do not all use identical ports or blocking styles; build the matrix from the **approved architecture**. Every deviation needs an owner, risk, impact, and controlled remediation change.
 
-**Open là thuộc tính quan sát, không phải lỗ hổng mặc định.** Dịch vụ có chủ đích xuất bản như HTTPS có thể hoàn toàn hợp lệ, nhưng vẫn cần kiểm tra TLS configuration, authentication, patch và access control bằng những phương pháp riêng. Cổng không mở từ một zone cũng không chứng minh dịch vụ được bảo vệ khỏi lateral movement từ zone khác.
+**Open is an observation, not a vulnerability by default.** Intentionally published services like HTTPS may be completely legitimate, yet still require separate assessment of TLS configuration, authentication, patching, and access control. Nor does a closed port from one zone prove protection against lateral movement from another.
 
-## 11. Khi kết quả không khớp dự kiến
+## 11. When Results Do Not Match Expectations
 
-### 11.1. Dự kiến closed/filtered nhưng scanner báo open
+### 11.1. Expected Closed/Filtered, Scanner Reports Open
 
-Đặt giả thuyết cạnh tranh:
+Form competing hypotheses:
 
-- Có listener ngoài ý định trên host hoặc container.
-- Firewall rule mới, security group, NACL hoặc Kubernetes NetworkPolicy mở quyền truy cập.
-- Scanner chạm VIP/load balancer/proxy khác với server được kỳ vọng.
-- DNS record hoặc IP mapping đã đổi sau deploy.
-- Một thiết bị trung gian trả lời thay backend.
-- Scan thực hiện từ zone được phép trong khi báo cáo mô tả zone khác.
+- An unintended listener exists on the host or container.
+- A new firewall rule, security group, NACL, or Kubernetes NetworkPolicy opened access.
+- The scanner hit a VIP/load balancer/proxy rather than the expected server.
+- DNS records or IP mappings shifted after deployment.
+- An intermediate device answered on behalf of the backend.
+- The scan ran from an allowed zone while the report describes a different zone.
 
-Xác minh bằng host socket/listener, firewall logs, LB backend mapping, config version và owner. Không sửa một rule production ngay chỉ dựa trên một dòng scanner.
+Verify via host sockets/listeners, firewall logs, LB backend mappings, config versions, and owners. Never alter a production rule solely from one scanner line.
 
-### 11.2. Dự kiến open nhưng scanner báo closed
+### 11.2. Expected Open, Scanner Reports Closed
 
-Có thể listener dừng, bind sai interface, firewall/host trả RST, backend restart hoặc scan tới IP cũ. Đối chiếu process/port listening, OS logs, LB target health, route và các lần thử application-level. **Closed không cho biết nguyên nhân duy nhất**.
+The listener may be stopped, bound to the wrong interface, rejected by firewall/host RST, restarting, or scanned at an old IP. Check listening processes/ports, OS logs, LB target health, routes, and application-level tests. **Closed does not identify a single root cause.**
 
-### 11.3. Dự kiến open nhưng scanner báo filtered
+### 11.3. Expected Open, Scanner Reports Filtered
 
-Có thể bị chặn bởi firewall/NACL/IDS, packet loss, route bất đối xứng, rate limit hoặc scanner timeout quá ngắn. Dùng firewall/session log và, khi thực sự cần, packet capture tại hai điểm để tìm SYN/SYN-ACK/RST. Không tăng retry, concurrency hoặc dùng cơ chế né IDS chỉ để biến filtered thành open.
+Traffic may be blocked by firewall/NACL/IDS, dropped due to packet loss, asymmetrically routed, rate-limited, or timed out by overly short scanner timeouts. Use firewall/session logs and, when truly necessary, dual-point packet captures to inspect SYN/SYN-ACK/RST. Never raise retries, concurrency, or use IDS evasion to force `filtered` into `open`.
 
-### 11.4. UDP open|filtered
+### 11.4. UDP `open|filtered`
 
-Điều này thường yêu cầu kiểm tra đúng giao thức hoặc cấu hình dịch vụ. Nếu cổng là UDP/53, DNS query hợp lệ có thể xác nhận resolver trả lời; với giao thức khác cần hướng dẫn của owner. Không suy rằng dịch vụ đang chạy chỉ vì không nhận ICMP port unreachable.
+This typically requires protocol-specific or service-config verification. On UDP/53, a valid DNS query confirms resolver response; other protocols need owner guidance. Never assume a service is running merely because no ICMP Port Unreachable returned.
 
-## 12. Giám sát an toàn trong khi quét
+## 12. Safety Monitoring During Scanning
 
-Một lần kiểm thử có kiểm soát phải để lại bằng chứng vận hành:
+Controlled testing must leave an operational audit trail:
 
-| Nguồn quan sát | Điều cần theo dõi |
+| Observation Source | What to Monitor |
 | --- | --- |
-| Scanner logs | Command, source, target, time UTC, elapsed time, errors |
-| Firewall/NAT session | Flow số lượng, rule match, drop/deny, session capacity |
-| IDS/IPS/WAF | Alert, block/rate-limit, false positive liên quan probe |
-| Application metrics | Error rate, latency, request timeout, throughput |
+| Scanner logs | Command, source, target, UTC time, elapsed time, errors |
+| Firewall/NAT sessions | Flow counts, rule matches, drops/denies, session capacity |
+| IDS/IPS/WAF | Alerts, blocks/rate-limits, probe-related false positives |
+| Application metrics | Error rate, latency, request timeouts, throughput |
 | Server/OS | CPU, memory, socket backlog, connection errors |
-| Router/switch | Interface drops, control-plane CPU, route adjacency |
-| Cloud/VPC logs | Network policy decisions và flow tại resource được hỗ trợ |
-| SOC/NOC incident channel | Người theo dõi và quyết định tiếp tục hoặc dừng |
+| Router/switch | Interface drops, control-plane CPU, route adjacencies |
+| Cloud/VPC logs | Network policy decisions and flow telemetry on supported resources |
+| SOC/NOC incident channel | Active observer and continue/stop authority |
 
-**Điều kiện dừng:** dừng nếu có tác động vận hành rõ ràng, vượt giới hạn RoE, cảnh báo ngoài dự kiến hoặc người phụ trách yêu cầu. Lưu thời điểm dừng và kết quả đã có; chỉ tiếp tục sau khi nguyên nhân và phạm vi được đánh giá lại.
+**Stop conditions:** stop on clear operational impact, RoE breaches, unexpected alarms, or owner/operator request. Record the stop timestamp and partial results; resume only after cause and scope are re-evaluated.
 
-Với production nhạy cảm, monitoring cần chủ động: không chờ scanner chạy hết mới kiểm tra dashboard. Việc "không ai báo lỗi" không phải bằng chứng tuyệt đối rằng scan không gây tác động.
+For sensitive production, monitoring must be proactive—do not wait for the scan to finish before checking dashboards. “Nobody reported errors” is not absolute proof of zero impact.
 
-## 13. Bằng chứng và báo cáo kiểm thử
+## 13. Evidence and Test Reporting
 
-Một bản báo cáo nên tách **quan sát**, **kỳ vọng thiết kế** và **đánh giá rủi ro**.
+A good report separates **observations**, **design expectations**, and **risk evaluation**.
 
-### 13.1. Mẫu kết quả minh họa
+### 13.1. Illustrative Result Template
 
 ~~~text
 TEST ID: CHG-EXAMPLE-1042
-Mục tiêu: Xác minh chỉ TCP/443 mở từ VLAN TEST tới API gateway
+Objective: Verify only TCP/443 is open from VLAN TEST to API gateway
 Owner: Network Security
-Ngày/giờ: 2026-11-28T02:05:00Z - 2026-11-28T02:07:00Z
-Scanner source: VLAN TEST, IP được đăng ký trong phạm vi phê duyệt
+Date/time: 2026-11-28T02:05:00Z - 2026-11-28T02:07:00Z
+Scanner source: VLAN TEST, IP registered in approved scope
 Target: 192.0.2.10 (lab/documentation address)
 Method: TCP connect, ports 22/80/443, low rate, no scripts
 
@@ -374,106 +374,106 @@ Expected:
   80: not reachable
   443: reachable
 
-Observed (giả định):
+Observed (hypothetical):
   22/tcp: filtered
   80/tcp: closed
   443/tcp: open
 
-Đối chiếu:
-  - Host listener xác nhận 443 đang nghe trên interface dự kiến
-  - Firewall policy cho phép TEST -> TCP/443, chặn TCP/22
-  - Không ghi nhận tăng error rate trong cửa sổ quét
+Corroboration:
+  - Host listener confirms 443 listening on expected interface
+  - Firewall policy allows TEST -> TCP/443, blocks TCP/22
+  - No error rate increase recorded during scan window
 
-Giới hạn:
-  - Chỉ một nguồn và một IP được kiểm thử
-  - Không kiểm tra UDP, IPv6, TLS hoặc lỗ hổng ứng dụng
-  - Trạng thái chỉ phản ánh cửa sổ kiểm thử
+Limitations:
+  - Only one source and one IP tested
+  - Did not test UDP, IPv6, TLS, or application vulnerabilities
+  - State reflects only the test window
 
-Kết luận:
-  - Các cổng được kiểm tra cho kết quả phù hợp với expected exposure
-  - Chưa đủ cơ sở kết luận toàn bộ API hoặc mọi zone đều an toàn
+Conclusion:
+  - Tested ports match expected exposure
+  - Insufficient basis to conclude the entire API or all zones are secure
 ~~~
 
-Mỗi kết quả nên giữ output thô có timestamp, Nmap version, command, scope phê duyệt và kết quả log phía thiết bị. XML/normal output có thể giúp tái kiểm tra; khi lưu phải tránh làm lộ sơ đồ dịch vụ và endpoint quản trị cho người không có quyền.
+Preserve raw outputs with timestamps, Nmap version, exact command, approved scope, and device logs. XML/normal outputs aid re-verification; secure them so service topologies and admin endpoints are not exposed to unauthorized personnel.
 
-### 13.2. Giữ nguyên nguồn gốc của bằng chứng
+### 13.2. Preserving Evidence Provenance
 
-Tạo mã phiên kiểm thử và gắn file output với asset, time window, scanner identity, RoE/change ticket. Hash output để đối chiếu tính toàn vẹn nếu cần:
+Generate a test session ID and link output files to asset, time window, scanner identity, and RoE/change ticket. Hash outputs to verify integrity when needed:
 
 ~~~bash
 sha256sum scan-lab-192-0-2-10.xml
 ~~~
 
-Hash giúp phát hiện file bị thay đổi so với giá trị lưu, không tự chứng minh kết quả quét đúng hoặc quyền quét đã được cấp. Nên giữ log gốc, output đã xử lý cho báo cáo và quyền truy cập theo chính sách.
+A hash detects file modification after hashing; it does not prove scan accuracy or valid authorization. Retain raw logs, report-processed outputs, and access controls per policy.
 
-## 14. Kịch bản thực hành: cổng quản trị lộ ngoài ý định
+## 14. Practical Scenario: Unintended Administrative Port Exposure
 
-**Bối cảnh:** hệ thống gồm API gateway có VIP 192.0.2.10, được phép công bố TCP/443 từ mạng khách. Cổng SSH/22 chỉ cho phép qua VPN quản trị. Sau một đợt thay đổi cloud security group, nhóm kiểm thử được giao xác minh cổng từ hai zone.
+**Context:** An API gateway has VIP 192.0.2.10, permitted to publish TCP/443 to the guest network. SSH/22 is allowed only via management VPN. Following a cloud security group change, the test team is tasked with verifying ports from both zones.
 
-### Bước 1. Xác định kỳ vọng
+### Step 1. Define Expectations
 
-| Zone kiểm thử | TCP/443 | TCP/22 |
+| Test Zone | TCP/443 | TCP/22 |
 | --- | --- | --- |
-| GUEST | Được phép | Phải chặn |
-| VPN ADMIN | Được phép nếu phù hợp thiết kế | Được phép cho nguồn quản trị đã xác thực |
+| GUEST | Permitted | Must be blocked |
+| VPN ADMIN | Permitted if aligned with design | Permitted for authenticated admin sources |
 
-### Bước 2. Quét một IP và đúng hai cổng theo RoE
+### Step 2. Scan One IP and Two Ports per RoE
 
-Từ GUEST, thực hiện TCP connect scan tốc độ thấp tới 22 và 443, theo dõi ứng dụng và log. Từ VPN ADMIN, làm tương tự trong cửa sổ được duyệt. Không mở rộng ra toàn subnet hoặc toàn bộ 65.535 port nếu không được phê duyệt.
+From GUEST, run a low-rate TCP connect scan against 22 and 443 while monitoring apps and logs. Repeat from VPN ADMIN within the approved window. Do not expand to the whole subnet or all 65,535 ports without approval.
 
-### Bước 3. Kết quả giả định và phân tích
+### Step 3. Hypothetical Results and Analysis
 
-| Nguồn | 22/tcp | 443/tcp | Đánh giá |
+| Source | 22/tcp | 443/tcp | Assessment |
 | --- | --- | --- | --- |
-| GUEST | open | open | **Sai thiết kế:** cổng quản trị tiếp cận được từ GUEST |
-| VPN ADMIN | open | open | Có thể phù hợp thiết kế |
+| GUEST | open | open | **Design violation:** admin port reachable from GUEST |
+| VPN ADMIN | open | open | Potentially compliant with design |
 
-Nhóm cần xác minh **chính xác endpoint nào trả lời cổng 22**: VIP, load balancer, firewall chuyển tiếp hay backend; đối chiếu security group, firewall rules, host listening và flow logs. Nếu mở nhầm thật, báo owner để sửa theo change process. Không tự động tắt SSH trên host production khi chưa có đường quản trị thay thế; có thể làm mất quyền truy cập phục hồi.
+The team must verify **which exact endpoint answered port 22**: VIP, load balancer, forwarding firewall, or backend; check security groups, firewall rules, host listeners, and flow logs. If truly exposed by mistake, notify the owner to remediate via change control. Never disable SSH on a production host blindly without an alternate admin path—doing so can lock out recovery access.
 
-### Bước 4. Khắc phục và kiểm thử lại
+### Step 4. Remediation and Retest
 
-Sau khi owner áp dụng policy đã phê duyệt, kiểm tra lại từ cả GUEST và VPN ADMIN:
+Once the owner applies the approved policy, retest from both GUEST and VPN ADMIN:
 
-- GUEST không thiết lập được TCP/22; TCP/443 vẫn hoạt động.
-- VPN ADMIN vẫn truy cập được cổng quản trị theo chính sách.
-- Firewall log và security group thể hiện rule mới, không có tăng lỗi ứng dụng.
-- Có chứng cứ timestamp trước/sau, change ticket và người xác nhận.
+- GUEST cannot establish TCP/22; TCP/443 still works.
+- VPN ADMIN can still reach the management port per policy.
+- Firewall logs and security groups reflect the updated rule with no rise in app errors.
+- Before/after timestamped evidence, change ticket, and verifier sign-off are recorded.
 
-**Bài học:** sửa mở cổng ngoài ý định phải đồng thời bảo vệ khả năng quản trị hợp lệ và kiểm tra các zone khác. Một kết quả filtered từ GUEST chưa tự chứng minh mọi đường đi khác đã bị đóng.
+**Lesson:** fixing an unintended open port must preserve legitimate administration and check other zones. A `filtered` result from GUEST alone does not prove all other paths are closed.
 
-## 15. Sai lầm thường gặp và cách tránh
+## 15. Common Mistakes and How to Avoid Them
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Quét IP hoặc dải mạng không có quyền | Rủi ro vận hành và pháp lý | RoE rõ owner, source, target, window |
-| Quét toàn bộ port ngay lần đầu | Tạo traffic và alert không cần thiết | Bắt đầu từ danh sách nhỏ, mở rộng có phép |
-| Tin vào giá trị mặc định là an toàn | Parallelism/retry có thể cao với thiết bị yếu | Đặt giới hạn, quan sát và stop conditions |
-| Bật script/service detection không đánh giá | Gửi payload ngoài dự kiến | Chỉ dùng kỹ thuật bổ sung nếu đã phê duyệt |
-| Gọi filtered là "firewall chắc chắn chặn" | Sai nguyên nhân | Kiểm tra route, IDS, timeout, packet capture/log |
-| Gọi closed là "host hoàn toàn an toàn" | Bỏ qua listener khác, đường khác hoặc IPv6 | Kết hợp inventory và nhiều zone |
-| Gọi open là "có lỗ hổng" | Kết luận sai | So với expected design, xác minh service và policy |
-| Quên NAT, WAF, LB, CDN | Quét nhầm edge thay backend | Ghi topology và IP thực đã được scanner thử |
-| Quên UDP và IPv6 trong phạm vi phù hợp | Thiếu một phần bề mặt phơi lộ | Lập kế hoạch protocol/address family có chọn lọc |
-| Dùng một client để suy mọi zone | Bỏ qua microsegmentation | So theo nguồn đã duyệt và policy |
-| Quên SYN retransmission, packet loss | Đếm nhầm hoặc kết luận filtered sai | Đối chiếu flow/PCAP, timeouts, counters |
-| Tăng tốc khi bị chặn | Làm tăng tải và làm IDS/IPS phản ứng mạnh | Dừng và điều tra cùng owner |
-| Không kiểm tra sau khi đổi rule | Không biết khắc phục có hiệu lực hay không | Retest cùng điều kiện, kèm negative test |
-| Chỉ giữ ảnh chụp màn hình | Thiếu ngữ cảnh, khó tái kiểm chứng | Lưu raw output, command, UTC, RoE và logs |
+| Scanning unauthorized IPs or ranges | Operational and legal risk | Clear RoE with owner, source, target, window |
+| Scanning all ports on the first run | Unnecessary traffic and alerts | Start from a small list; expand with approval |
+| Assuming defaults are safe | Parallelism/retries may overwhelm weak gear | Set limits, monitor, and define stop conditions |
+| Enabling scripts/service detection blindly | Sends unexpected payloads | Use extra techniques only when approved |
+| Calling `filtered` “definitely firewall-blocked” | Misdiagnosed root cause | Check routes, IDS, timeouts, packet capture/logs |
+| Calling `closed` “host completely secure” | Misses other listeners, paths, or IPv6 | Combine with inventory and multi-zone checks |
+| Calling `open` “vulnerable” | False conclusions | Compare against expected design; verify service/policy |
+| Forgetting NAT, WAF, LB, CDN | Scans edge instead of backend | Document topology and exact IP tested |
+| Skipping UDP and IPv6 when in scope | Misses part of exposure surface | Plan selective protocol/address-family tests |
+| Extrapolating from one client to all zones | Misses microsegmentation | Test per approved source and policy |
+| Ignoring SYN retransmissions, packet loss | Miscounts or misreads `filtered` | Cross-check flow/PCAP, timeouts, counters |
+| Speeding up when blocked | Increases load and triggers harsher IPS actions | Stop and investigate with the owner |
+| Not retesting after rule changes | Unknown whether remediation took effect | Retest under identical conditions with negative tests |
+| Keeping only screenshots | Lacks context, hard to re-verify | Save raw outputs, commands, UTC, RoE, and logs |
 
-## 16. Checklist kiểm thử port scanning an toàn
+## 16. Safe Port Scanning Checklist
 
-- [ ] Đã có phê duyệt và RoE rõ asset owner, subnet/host, nguồn quét, thời gian và kỹ thuật.
-- [ ] Đã loại trừ tài sản nhạy cảm hoặc có quy trình kiểm thử riêng, đặc biệt ICS/OT và thiết bị cũ.
-- [ ] Đã biết expected ports theo kiến trúc và zone tin cậy, không quét chỉ để thu danh sách dài.
-- [ ] Đã ghi IP thực, FQDN/DNS answer, asset ID và chính sách NAT/LB/proxy có liên quan.
-- [ ] Đã chọn phương án ít tác động, giới hạn port/host/rate/retries/time và không dùng scripts ngoài phạm vi.
-- [ ] Đã thông báo NOC/SOC, chuẩn bị metrics giám sát và điều kiện dừng.
-- [ ] Đã thực hiện theo nhóm nhỏ, không tăng tốc hoặc né IDS/IPS khi bị chặn.
-- [ ] Đã phân biệt open, closed, filtered và open|filtered theo đúng kiểu scan.
-- [ ] Đã đối chiếu với listener, firewall/ACL, security group, flow logs và tình trạng ứng dụng.
-- [ ] Đã xác minh khác biệt giữa client zones, VPN, cloud, Wi-Fi khách và IPv4/IPv6 nếu thuộc phạm vi.
-- [ ] Đã phân biệt bề mặt cổng với xác thực, cấu hình TLS, phiên bản dịch vụ và lỗ hổng ứng dụng.
-- [ ] Đã lưu command, tool version, timestamp UTC, kết quả thô, owner, change ticket và giới hạn của kết luận.
-- [ ] Đã thực hiện retest sau khắc phục, bao gồm luồng **được phép** và luồng **phải chặn**.
+- [ ] Approval and RoE specify asset owner, subnet/host, scan source, window, and techniques.
+- [ ] Sensitive assets are excluded or handled via dedicated procedures, especially ICS/OT and legacy gear.
+- [ ] Expected ports per architecture and trust zone are known; scanning is not done just for long lists.
+- [ ] Real IP, FQDN/DNS answers, asset ID, and relevant NAT/LB/proxy policies are recorded.
+- [ ] Low-impact options selected, capping ports/hosts/rate/retries/time and avoiding out-of-scope scripts.
+- [ ] NOC/SOC notified; monitoring metrics and stop conditions prepared.
+- [ ] Executed in small batches without accelerating or evading IDS/IPS when blocked.
+- [ ] Distinguished `open`, `closed`, `filtered`, and `open|filtered` according to scan type.
+- [ ] Cross-checked against listeners, firewalls/ACLs, security groups, flow logs, and app health.
+- [ ] Verified differences across client zones, VPN, cloud, guest Wi-Fi, and IPv4/IPv6 when in scope.
+- [ ] Distinguished port exposure from authentication, TLS config, service versions, and app flaws.
+- [ ] Stored commands, tool versions, UTC timestamps, raw output, owner, change ticket, and conclusion limits.
+- [ ] Retested after remediation, covering both **allowed** and **must-block** flows.
 
-**Nguyên tắc cuối:** port scanning có giá trị khi trả lời một câu hỏi kiểm thử cụ thể bằng lượng probe nhỏ nhất cần thiết, từ nguồn đã phê duyệt và có khả năng giám sát tác động. Kết quả phải được đọc trong bối cảnh firewall, NAT, VPN, IDS/IPS, DNS, cloud và lớp ứng dụng; một dòng trạng thái cổng chỉ là quan sát tại một thời điểm và vị trí, không phải phán quyết toàn diện về an toàn mạng.
+**Final principle:** port scanning is valuable when it answers a specific test question with the smallest necessary probe volume, from an authorized source, with impact monitoring. Interpret results in the context of firewalls, NAT, VPN, IDS/IPS, DNS, cloud, and application layers; one port-state line is only an observation at a single point and time, not a comprehensive verdict on network security.

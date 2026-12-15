@@ -1,155 +1,155 @@
 # Dormant privileged account
 
-## 1. Tài khoản đặc quyền không hoạt động là gì?
+## 1. What is a dormant privileged account?
 
-**Dormant privileged account** là tài khoản vẫn có đặc quyền hoặc khả năng nhận đặc quyền nhưng không có hoạt động phù hợp được xác nhận trong một khoảng thời gian do tổ chức quy định. Có thể gọi đây là tài khoản đặc quyền không hoạt động hoặc tài khoản đặc quyền bị bỏ quên, tùy kết quả xác minh.
+A **dormant privileged account** is an account that still holds privileges or the ability to receive privileges yet has no verified appropriate activity within an organization-defined period. It may be called an inactive privileged account or an abandoned privileged account, depending on verification outcomes.
 
-Hai ý cần tách biệt:
+Two ideas must be separated:
 
-- **Không quan sát thấy hoạt động:** các nguồn dữ liệu hiện có chưa ghi nhận việc sử dụng.
-- **Đã xác nhận không còn nhu cầu:** người có trách nhiệm cùng bằng chứng phù hợp cho thấy tài khoản hoặc quyền không còn phục vụ nhiệm vụ hợp lệ.
+- **No activity observed:** currently available data sources have not recorded usage.
+- **Confirmed no longer needed:** accountable owners alongside appropriate evidence show the account or permissions no longer serve a valid task.
 
-Ý thứ nhất là dấu hiệu để kiểm tra. Nó chưa đủ để kết luận ý thứ hai.
+The first idea is a signal to inspect. By itself, it is insufficient to conclude the second.
 
-Trong PAM, một tài khoản không được sử dụng nhưng vẫn có quyền quản trị là một đường đặc quyền cần quản lý. Mật khẩu, khóa hoặc quan hệ ủy quyền có thể còn hiệu lực, trong khi việc ít sử dụng khiến thay đổi bất thường khó được chú ý.
+In PAM, an unused account that still retains administrative permissions is a privilege path requiring management. Passwords, keys, or delegation relationships may remain valid while rare usage makes abnormal changes harder to notice.
 
-Mục tiêu xử lý dormant account là giảm quyền và credential không còn cần thiết, đồng thời bảo vệ khả năng vận hành và khôi phục. Không thể áp dụng cùng một quyết định cho tài khoản quản trị cá nhân, tài khoản dịch vụ chạy theo quý và tài khoản khẩn cấp.
+The goal of handling dormant accounts is reducing unneeded permissions and credentials while protecting operations and recovery capabilities. The same decision cannot be applied blindly to personal admin accounts, quarterly service accounts, and emergency accounts.
 
-## 2. Phân biệt dormant với những trạng thái gần giống
+## 2. Distinguishing dormant from similar states
 
-| Trạng thái | Ý nghĩa | Quan hệ với dormant |
+| State | Meaning | Relationship to dormant |
 |---|---|---|
-| Dormant theo tiêu chí quan sát | Chưa thấy hoạt động phù hợp trong cửa sổ đủ điều kiện đánh giá | Là căn cứ để xác minh nhu cầu và rủi ro |
-| Chưa đủ dữ liệu | Thiếu log, thời gian quan sát hoặc phạm vi nguồn | Chưa thể kết luận dormant một cách đáng tin cậy |
-| Orphaned — không còn chủ sở hữu phù hợp | Không có người hoặc nhóm nhận trách nhiệm, hoặc chủ thể liên quan đã rời tổ chức | Có thể đang hoạt động hoặc không hoạt động |
-| Disabled — bị vô hiệu hóa | Một cơ chế tại nền tảng đã chặn hoặc hạn chế tài khoản | Không tự chứng minh mọi phiên, token hoặc credential đã hết hiệu lực |
-| Expired — hết hạn | Một tài khoản, quyền hoặc credential đã qua thời hạn theo cơ chế cụ thể | Cần xác định chính xác đối tượng hết hạn |
-| Quyền không được dùng | Tài khoản có hoạt động nhưng không sử dụng một quyền mạnh nào đó | Có thể thu hẹp quyền mà vẫn giữ tài khoản |
-| Tài khoản dùng hiếm có chủ đích | Được giữ cho nhiệm vụ định kỳ dài hoặc khôi phục | Cần ngoại lệ có kiểm soát và rà soát, không mặc định là bỏ quên |
-| Tài khoản mới chờ sử dụng | Vừa được tạo hoặc cấp quyền | Chưa đủ thời gian để kết luận theo ngưỡng thông thường |
+| Dormant by observation criteria | No appropriate activity seen within an evaluation-eligible window | Basis for verifying need and risk |
+| Insufficient data | Missing logs, observation duration, or source coverage | Cannot reliably conclude dormant yet |
+| Orphaned — lacking appropriate owner | No accountable person or team, or related subject left the organization | May be active or inactive |
+| Disabled | A platform mechanism blocked or restricted the account | Does not itself prove all sessions, tokens, or credentials expired |
+| Expired | An account, permission, or credential passed its limit under a specific mechanism | Must identify the exact expired object |
+| Unused permissions | Account is active yet does not exercise a specific strong permission | Permissions can be narrowed while keeping the account |
+| Intentionally rarely used account | Retained for long-cycle periodic tasks or recovery | Requires controlled exception and review, not assumed abandoned |
+| Newly provisioned awaiting use | Recently created or granted permissions | Not enough time elapsed to judge by ordinary thresholds |
 
-Ví dụ, tài khoản của một kỹ sư có thể đăng nhập cổng nội bộ mỗi ngày nhưng không sử dụng quyền quản trị cơ sở dữ liệu trong sáu tháng. Tài khoản không dormant theo tiêu chí đăng nhập chung, nhưng quyền quản trị có thể đã không còn cần thiết.
+For example, an engineer's account may log into the internal portal every day yet never use database administrative permissions for six months. The account is not dormant by general login criteria, yet the administrative permissions may no longer be needed.
 
-Ngược lại, một tài khoản sao lưu chỉ chạy vào cuối quý có thể không có hoạt động trong 60 ngày mà vẫn đang phục vụ nhiệm vụ hợp lệ. Cần xem lịch công việc, bằng chứng thực thi và chủ sở hữu trước khi quyết định.
+Conversely, a backup account running only at quarter-end may show no activity for 60 days while still serving a legitimate task. Check job schedules, execution evidence, and owners before deciding.
 
-## 3. Vì sao dormant account tạo rủi ro?
+## 3. Why do dormant accounts create risk?
 
-### 3.1. Quyền vẫn còn dù nhu cầu có thể đã kết thúc
+### 3.1. Permissions remain even though need may have ended
 
-Một người chuyển bộ phận nhưng giữ vai trò quản trị cũ có thể tạo ra quyền thường trực không phù hợp. Một ứng dụng đã ngừng triển khai có thể để lại tài khoản dịch vụ, khóa và quan hệ tin cậy trên nhiều hệ thống.
+Someone transferring departments while keeping old administrative roles creates inappropriate standing privileges. A decommissioned application can leave behind service accounts, keys, and trust relationships across multiple systems.
 
-Việc không sử dụng không làm những quyền này tự biến mất. Nếu credential bị lấy hoặc một đường ủy quyền bị lạm dụng, tài khoản vẫn có thể trở thành điểm bắt đầu cho hoạt động đặc quyền.
+Lack of use does not cause those permissions to disappear. If credentials are obtained or a delegation path is abused, the account can still become a starting point for privileged activity.
 
-### 3.2. Dễ thiếu người theo dõi
+### 3.2. Easily lacks active oversight
 
-Tài khoản ít dùng có thể không còn người kiểm tra thông báo, xác nhận mục đích hoặc phát hiện thay đổi bất thường. Chủ sở hữu ghi trong inventory có thể đã chuyển nhóm, còn thông tin liên hệ thì lỗi thời.
+Infrequently used accounts may no longer have anyone checking alerts, confirming purpose, or noticing abnormal changes. The owner listed in inventory may have transferred teams while contact details grew stale.
 
-Một tài khoản vừa có quyền mạnh, credential tồn tại lâu dài và thiếu người nhận trách nhiệm cần được ưu tiên xác minh. Đây là đánh giá dựa trên nhiều yếu tố, không chỉ số ngày không đăng nhập.
+An account combining strong permissions, long-lived credentials, and missing accountability deserves priority verification. This is a multi-factor assessment, not solely days since last login.
 
-### 3.3. Credential và đường truy cập có thể bị bỏ sót
+### 3.3. Credentials and access paths may be overlooked
 
-Một tài khoản có thể dùng mật khẩu, khóa SSH, chứng thư, token hoặc quan hệ liên kết danh tính. Thay một mật khẩu không tự xử lý tất cả phương thức còn lại.
+An account may use passwords, SSH keys, certificates, tokens, or identity federation relationships. Changing one password does not automatically handle all remaining methods.
 
-Credential không được luân chuyển, bản sao không được quản lý hoặc quyền tại một hệ thống phụ thuộc có thể tiếp tục tồn tại sau khi tài khoản bị coi là không dùng. Vì vậy, xử lý dormant account phải xem cả tài khoản, quyền, credential và phiên liên quan.
+Unrotated credentials, unmanaged copies, or permissions on a dependent system may persist after an account is considered unused. Handling dormant accounts must therefore examine the account, permissions, credentials, and related sessions.
 
-### 3.4. Không hoạt động không đồng nghĩa đã bị xâm nhập
+### 3.4. Inactivity does not mean already compromised
 
-Dormant là dấu hiệu quản trị rủi ro, không phải bằng chứng tài khoản đã bị chiếm. Nếu xuất hiện đăng nhập hoặc thao tác bất thường từ một tài khoản lâu không dùng, cần đối chiếu bối cảnh và điều tra.
+Dormancy is a risk-governance signal, not proof an account was compromised. If unusual logins or actions appear from a long-unused account, cross-check context and investigate.
 
-Việc dùng lại có thể hợp lệ, chẳng hạn kiểm thử khôi phục được lên lịch. Cũng có thể là hành vi lạm dụng. Kết luận phải dựa trên bằng chứng, không dựa riêng vào nhãn dormant.
+Reuse may be legitimate, such as a scheduled recovery test. Or it may be abuse. Conclusions must rest on evidence rather than solely on a dormant label.
 
-## 4. Chọn tiêu chí hoạt động đúng với từng loại tài khoản
+## 4. Choosing activity criteria suited to each account type
 
-### 4.1. Các mốc thời gian có ý nghĩa khác nhau
+### 4.1. Timestamps carry different meanings
 
-| Dữ liệu | Cho biết điều gì? | Không tự chứng minh điều gì? |
+| Data point | What does it show? | What does it not prove by itself? |
 |---|---|---|
-| Lần xác thực thành công gần nhất | Có một lần xác thực được nguồn ghi nhận | Quyền quản trị đã được sử dụng hoặc còn cần thiết |
-| Lần mở phiên quản trị gần nhất | Có phiên được thiết lập theo đường đang quan sát | Trong phiên đã có thao tác cụ thể nào |
-| Lần kích hoạt vai trò gần nhất | Quyền được kích hoạt theo cơ chế tương ứng | Tác vụ đã hoàn thành |
-| Lần thực hiện thao tác đặc quyền gần nhất | Có hoạt động tại tài nguyên được quan sát | Mọi đường sử dụng khác đều đã được bao phủ |
-| Lần lấy bí mật gần nhất | Có chủ thể truy xuất credential từ kho quản lý | Credential đã được dùng tại đích hoặc chỉ người đó dùng |
-| Lần xác nhận chủ sở hữu gần nhất | Có người hoặc nhóm xác nhận trách nhiệm | Tài khoản đã phát sinh hoạt động kỹ thuật |
-| Lần thu thập inventory gần nhất | Nguồn còn thấy tài khoản hoặc cấu hình | Tài khoản đã được sử dụng |
+| Last successful authentication | One authentication recorded by the source | Administrative permissions were used or remain needed |
+| Last administrative session opened | A session established via observed path | Which specific actions occurred inside the session |
+| Last role activation | Permissions activated per corresponding mechanism | Task completed |
+| Last privileged action executed | Activity occurred on an observed resource | All other usage paths are covered |
+| Last secret retrieval | A subject retrieved the credential from managed vault | Credential was used at target or only by that person |
+| Last owner confirmation | Person or team confirmed accountability | Account generated technical activity |
+| Last inventory collection | Source still sees account or configuration | Account was used |
 
-Không nên gom tất cả các mốc này thành một trường “last active” mà không công bố cách tính. Việc một công cụ quản trị đọc metadata của tài khoản không nên tự động được coi là hoạt động nghiệp vụ của tài khoản đó.
+Do not merge all these timestamps into a single "last active" field without disclosing calculation rules. A management tool reading account metadata should not automatically count as business activity of that account.
 
-Các lần xác thực thất bại có thể là tín hiệu an ninh nhưng không chứng minh chủ thể đã sử dụng tài khoản thành công. Chúng không nên tự động làm mất nhãn dormant theo tiêu chí hoạt động hợp lệ.
+Failed authentications may be security signals yet do not prove a subject successfully used the account. They should not automatically clear a dormant flag under valid-activity criteria.
 
-### 4.2. Tài khoản cá nhân
+### 4.2. Personal accounts
 
-Với người dùng quản trị, có thể xem đăng nhập qua các đường được cho phép, kích hoạt quyền, phiên và hành động tại hệ thống đích. Đồng thời đối chiếu tình trạng làm việc, vai trò hiện tại và nhiệm vụ đã được giao.
+For human administrators, examine logins via authorized paths, permission activations, sessions, and actions at target systems. Also cross-check employment status, current role, and assigned tasks.
 
-Cần phân biệt việc tài khoản cá nhân vẫn hoạt động trong ứng dụng hằng ngày với việc quyền đặc biệt còn được sử dụng. Nếu không còn cần quyền quản trị, giải pháp có thể là bỏ vai trò hoặc chuyển sang quyền đủ điều kiện kích hoạt, không phải khóa toàn bộ danh tính làm việc.
+Distinguish a personal account remaining active in daily apps from special privileges still being used. If admin permissions are no longer needed, the solution may be removing the role or moving to eligible-for-activation permissions rather than locking the entire working identity.
 
-### 4.3. Tài khoản dịch vụ và workload
+### 4.3. Service and workload accounts
 
-Tài khoản dịch vụ có thể hoạt động qua API, kết nối cơ sở dữ liệu, agent hoặc tác vụ nền mà không có đăng nhập tương tác. Một kết nối tồn tại lâu cũng có thể tiếp tục được sử dụng mà không tạo một lần xác thực mới cho mỗi thao tác.
+Service accounts may operate via APIs, database connections, agents, or background jobs without interactive logins. A long-lived connection can also continue being used without generating a new authentication per operation.
 
-Nguồn đánh giá nên gồm log ứng dụng, lần chạy job, hoạt động tại đích và sự kiện cấp credential hoặc vai trò, tùy kiến trúc. Kiểm tra lịch chạy, dịch vụ phụ thuộc và chủ sở hữu workload.
+Evaluation sources should include application logs, job runs, target activity, and credential or role issuance events, depending on architecture. Check run schedules, dependent services, and workload owners.
 
-Một tác vụ kiểm tra sức khỏe có thể tạo hoạt động định kỳ dù chức năng nghiệp vụ chính đã ngừng dùng. Có hoạt động máy móc không tự chứng minh toàn bộ quyền hiện tại là cần thiết.
+A health-check task can generate periodic activity even after primary business functions ceased. Mechanical activity does not itself prove all current permissions remain necessary.
 
-### 4.4. Tài khoản khẩn cấp và nhiệm vụ dùng hiếm
+### 4.4. Emergency accounts and rarely used tasks
 
-Tài khoản break-glass hoặc tài khoản dùng cho khôi phục có thể không được dùng trong thời gian dài theo đúng thiết kế. Cần quản lý chúng bằng mục đích rõ ràng, chủ sở hữu, bảo vệ credential, cảnh báo sử dụng và kiểm thử theo kế hoạch.
+Break-glass or recovery accounts may go unused for long periods by design. Manage them with clear purpose, owners, credential protection, usage alerts, and scheduled testing.
 
-Không nên tạo hoạt động giả chỉ để một tài khoản vượt qua báo cáo dormant. Kiểm thử hợp lệ nên được ghi riêng để người đọc biết đó là hoạt động xác minh khả năng khôi phục, không phải nhu cầu quản trị hằng ngày.
+Do not generate fake activity just so an account passes dormant reports. Legitimate tests should be recorded separately so readers know it is recovery-capability verification rather than daily administrative need.
 
-## 5. Thiết lập ngưỡng mà không biến ngưỡng thành kết luận
+## 5. Setting thresholds without turning thresholds into conclusions
 
-### 5.1. Không có một số ngày phù hợp với mọi tài khoản
+### 5.1. No single day count fits every account
 
-Ngưỡng phải dựa trên loại chủ thể, tần suất nhiệm vụ, mức đặc quyền, độ quan trọng của hệ thống và độ bao phủ dữ liệu. Nếu chính sách dùng các mốc như 30, 60 hoặc 90 ngày, cần nêu rõ phạm vi áp dụng; các con số này không phải quy tắc chung cho mọi môi trường.
+Thresholds must depend on subject type, task frequency, privilege level, system criticality, and data coverage. If policy uses milestones like 30, 60, or 90 days, state the applicability scope clearly; these numbers are not universal rules for every environment.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Loại đối tượng | Cách xây dựng tiêu chí | Cách dùng kết quả |
+| Object type | How to build criteria | How to use results |
 |---|---|---|
-| Quyền quản trị cá nhân dùng thường xuyên | Ngưỡng theo tần suất công việc và chính sách rà soát | Xác minh nhu cầu, xem xét bỏ quyền thường trực |
-| Tài khoản dịch vụ chạy hằng đêm | Phát hiện bỏ lỡ số lần chạy hoặc thiếu hoạt động ngoài dự kiến | Kiểm tra dịch vụ và phụ thuộc; có thể là lỗi vận hành |
-| Tài khoản cho tác vụ theo quý | Cửa sổ đủ bao phủ chu kỳ dự kiến và khoảng đệm phù hợp | Đối chiếu kỳ thực thi, không áp ngưỡng của tác vụ hằng ngày |
-| Tài khoản khẩn cấp | Kiểm tra nhu cầu, bảo vệ và kiểm thử thay cho yêu cầu dùng thường xuyên | Duy trì ngoại lệ có trách nhiệm và theo dõi mọi lần sử dụng |
-| Quyền vừa được cấp | Xét thời gian từ khi cấp và mục đích | Không đánh giá như một quyền đã tồn tại lâu |
+| Frequently used personal admin permissions | Threshold per work frequency and review policy | Verify need, consider removing standing permissions |
+| Nightly service account | Detect missed runs or unexpected absence of activity | Check service and dependencies; may indicate operational failure |
+| Account for quarterly tasks | Window wide enough to cover expected cycle plus buffer | Cross-check execution period rather than applying daily-task thresholds |
+| Emergency account | Verify need, protection, and tests instead of frequent-use requirement | Maintain accountable exception and track every usage |
+| Newly granted permissions | Consider time since grant and purpose | Do not evaluate like long-standing permissions |
 
-Độ nhạy của cảnh báo khác với quyết định thu hồi. Có thể dùng một ngưỡng để đưa vào danh sách cần xem xét sớm, trong khi hành động vô hiệu hóa đòi hỏi xác minh và điều kiện khác.
+Alert sensitivity differs from revocation decisions. One threshold can place items onto an early-review list, while disabling actions require verification and additional conditions.
 
-### 5.2. Cửa sổ quan sát phải đủ dài và đủ nguồn
+### 5.2. Observation window must be long enough with sufficient sources
 
-Giả sử tiêu chí là không có hoạt động trong 90 ngày nhưng hệ thống chỉ lưu log 30 ngày. Nếu không thấy sự kiện nào, kết luận đúng là chưa đủ dữ liệu để xác nhận trọn cửa sổ 90 ngày.
+Suppose the criterion is 90 days of inactivity while the system retains logs for only 30 days. Seeing no events means the accurate conclusion is insufficient data to confirm the full 90-day window.
 
-Ngoài độ dài, cần biết các đường truy cập nào đã được ghi nhận. Có log từ cổng PAM nhưng không có API trực tiếp hoặc console thì chưa thể khẳng định không có hoạt động trên tất cả các đường.
+Beyond length, know which access paths were recorded. Having PAM gateway logs without direct API or console logs cannot confirm zero activity across all paths.
 
-Một kết luận nên ghi rõ:
+A conclusion should state clearly:
 
-> Không quan sát thấy hoạt động đặc quyền phù hợp trong cửa sổ đã xác định, với các nguồn và giới hạn được liệt kê; cần xác minh nhu cầu trước khi xử lý.
+> No appropriate privileged activity was observed within the defined window, with listed sources and limitations; verify need before acting.
 
-### 5.3. Tách thiếu dữ liệu khỏi giá trị “chưa từng dùng”
+### 5.3. Separate missing data from "never used"
 
-Giá trị trống có thể nghĩa là chưa từng dùng trong phạm vi được ghi nhận, không thu thập được, nguồn không hỗ trợ hoặc tài khoản vừa được phát hiện. Các trường hợp này khác nhau.
+An empty value could mean never used within recorded scope, failed to collect, unsupported source, or newly discovered account. These cases differ.
 
-Không thay mọi giá trị trống bằng một ngày rất cũ rồi tự động xếp vào nhóm dormant. Cần trạng thái chất lượng dữ liệu và lý do cụ thể. Nếu có dữ liệu đáng tin cậy cho thấy tài khoản được tạo nhưng chưa từng dùng, vẫn phải xét thời gian từ khi tạo và mục đích dự kiến.
+Do not replace every empty value with a very old date and automatically classify it as dormant. Data-quality statuses and explicit reasons are required. Even with reliable data showing an account was created and never used, still check time since creation and intended purpose.
 
-## 6. Mô hình đánh giá có thể giải thích
+## 6. An explainable evaluation model
 
-### 6.1. Điều kiện để tạo ứng viên dormant
+### 6.1. Conditions to generate a dormant candidate
 
-Một quy trình đánh giá có thể kiểm tra theo thứ tự:
+An evaluation workflow can check in order:
 
-1. Xác định tài khoản hoặc quyền nào đang được xem xét và phạm vi tài nguyên.
-2. Xác nhận đối tượng còn có quyền hoặc khả năng nhận quyền đặc biệt.
-3. Xác định loại chủ thể, chu kỳ nhiệm vụ và chính sách áp dụng.
-4. Kiểm tra thời gian quan sát, nguồn dữ liệu và các khoảng trống.
-5. Tìm hoạt động phù hợp trong cửa sổ, phân biệt hoạt động nghiệp vụ với kiểm thử hoặc theo dõi.
-6. Nếu không thấy hoạt động và dữ liệu đáp ứng tiêu chí, tạo ứng viên dormant.
-7. Nếu chưa đủ dữ liệu, tạo việc cần xác minh thay vì kết luận không hoạt động.
-8. Đối chiếu chủ sở hữu, nhu cầu, phụ thuộc và ngoại lệ trước khi chọn hành động.
+1. Identify which account or permission is under review and the resource scope.
+2. Confirm the subject still holds privileges or ability to receive special permissions.
+3. Determine subject type, task cycle, and applicable policy.
+4. Check observation duration, data sources, and gaps.
+5. Search for matching activity in the window, separating business activity from testing or monitoring.
+6. If no activity is seen and data meets criteria, generate a dormant candidate.
+7. If data is insufficient, create a verification task instead of concluding inactivity.
+8. Cross-check owner, need, dependencies, and exceptions before choosing action.
 
-Ứng viên dormant là kết quả phát hiện, chưa phải lệnh vô hiệu hóa tài khoản.
+A dormant candidate is a detection result, not an order to disable the account.
 
-### 6.2. Ví dụ một bản ghi đánh giá
+### 6.2. Example assessment record
 
-Dữ liệu sau là ví dụ minh họa, không phải cấu hình sản phẩm hoặc chính sách mặc định:
+The following data is an illustrative example, not a product configuration or default policy:
 
 ```json
 {
@@ -174,238 +174,238 @@ Dữ liệu sau là ví dụ minh họa, không phải cấu hình sản phẩm 
 }
 ```
 
-Trong ví dụ, ngưỡng 90 ngày chỉ phục vụ minh họa. Phần bao phủ giới hạn ở các đường truy cập đã công bố; nếu phát hiện thêm đường ngoài phạm vi, cần cập nhật đánh giá.
+In the example, the 90-day threshold is illustrative only. Coverage is limited to declared access paths; if out-of-scope paths are discovered, update the assessment.
 
-Bản ghi giữ nguồn bằng chứng và bước tiếp theo để giải thích được kết luận. Nó không chứa mật khẩu, khóa hoặc token, và cũng không tự thực hiện thao tác thu hồi.
+The record retains evidence sources and next steps to explain the conclusion. It contains no passwords, keys, or tokens, and does not itself execute revocation.
 
-## 7. Quy trình xử lý một ứng viên dormant
+## 7. Workflow for handling a dormant candidate
 
-### Bước 1: Kiểm tra lại phát hiện
+### Step 1: Re-verify the finding
 
-Xác nhận định danh, nguồn tài khoản, quyền và khoảng thời gian được đánh giá. Kiểm tra nguồn nào thu thập thành công, nguồn nào lỗi và sự kiện có thể đến muộn hay không.
+Confirm identifier, account source, permissions, and evaluated timeframe. Check which sources succeeded, which failed, and whether events may arrive late.
 
-Đối chiếu thời điểm tạo, cấp quyền và lần đổi tên hoặc tái tạo tài khoản. Một tên được tái sử dụng không có nghĩa mọi hoạt động cũ thuộc về tài khoản hiện tại.
+Cross-check creation time, grant time, and rename or recreation timestamps. A reused name does not mean old activity belongs to the current account.
 
-Nếu phát hiện thông tin bất thường như sử dụng từ nguồn lạ hoặc thay đổi quyền không có cơ sở, có thể cần chuyển sang luồng ứng phó sự cố. Không tiếp tục xử lý như một việc dọn dẹp thông thường nếu đã có dấu hiệu bị lạm dụng.
+If anomalies appear such as usage from an unfamiliar source or unjustified permission changes, escalation to incident response may be needed. Do not continue handling as routine cleanup if signs of abuse already exist.
 
-### Bước 2: Xác nhận người chịu trách nhiệm và mục đích
+### Step 2: Confirm accountable person and purpose
 
-Liên hệ đúng chủ hệ thống hoặc chủ dịch vụ theo quy trình của tổ chức. Với tài khoản cá nhân, đối chiếu vai trò công việc hiện tại; với tài khoản dịch vụ, xác định ứng dụng và nhóm vận hành.
+Contact the right system owner or service owner per organizational process. For personal accounts, cross-check current job roles; for service accounts, identify the application and operations team.
 
-Cần câu trả lời cụ thể: nhiệm vụ nào còn cần, quyền gì, tài nguyên nào và tần suất dự kiến. Một xác nhận chung như “để phòng khi cần” chưa đủ để giữ toàn bộ quyền thường trực nếu chưa có mục đích và kiểm soát rõ ràng.
+Concrete answers are needed: which task still needs it, which permissions, which resources, and expected frequency. A vague confirmation like "just in case" is insufficient to keep full standing permissions without clear purpose and controls.
 
-Chủ sở hữu không phản hồi là một vấn đề cần chuyển cấp xử lý theo chính sách, không phải bằng chứng tài khoản chắc chắn không được dùng.
+An unresponsive owner is an issue requiring escalation per policy, not proof the account is definitely unused.
 
-### Bước 3: Kiểm tra phụ thuộc và phương thức truy cập
+### Step 3: Check dependencies and access methods
 
-Tìm các job, ứng dụng, agent, cấu hình kết nối, kho credential và quan hệ ủy quyền có thể liên quan. Kiểm tra cả tác vụ theo lịch dài, khôi phục và các kết nối tồn tại lâu.
+Locate potentially related jobs, applications, agents, connection configs, credential stores, and delegation relationships. Check long-interval scheduled tasks, recovery, and long-lived connections too.
 
-Không cần lấy giá trị bí mật để lập danh sách phụ thuộc. Dùng metadata, tham chiếu quản lý và bằng chứng thực thi khi có thể.
+No secret values need retrieval to list dependencies. Use metadata, management references, and execution evidence when possible.
 
-Với tài khoản đã dùng credential tĩnh, xác định liệu credential có được nhiều bên sử dụng hay có bản sao ngoài quy trình hay không. Độ chắc chắn về điều này ảnh hưởng tới cách thu hồi và kiểm tra sau đó.
+For accounts using static credentials, determine whether the credential is used by multiple parties or has out-of-process copies. Certainty here affects subsequent revocation and verification.
 
-### Bước 4: Chọn cách xử lý theo nhu cầu và rủi ro
+### Step 4: Choose handling based on need and risk
 
-| Kết quả xác minh | Cách xử lý cần xem xét |
+| Verification outcome | Handling to consider |
 |---|---|
-| Tài khoản không còn nhu cầu và không còn phụ thuộc hợp lệ | Vô hiệu hóa hoặc chấm dứt theo quy trình, xử lý quyền và credential |
-| Tài khoản còn dùng nhưng quyền đặc biệt không còn cần | Thu hồi hoặc thu hẹp quyền, giữ phần truy cập hợp lệ |
-| Chỉ cần đặc quyền theo nhiệm vụ | Chuyển từ quyền thường trực sang JIT hoặc cơ chế kích hoạt phù hợp |
-| Nhiệm vụ chỉ cần một tập thao tác hẹp | Áp dụng least privilege và JEA theo khả năng nền tảng |
-| Tác vụ ít chạy nhưng còn hợp lệ | Duy trì có điều kiện, ghi chu kỳ và hạn rà soát |
-| Tài khoản khẩn cấp cần giữ | Ngoại lệ có chủ sở hữu, bảo vệ credential và kiểm thử |
-| Không đủ dữ liệu hoặc chưa rõ phụ thuộc | Bổ sung bằng chứng, quản lý rủi ro tạm thời và hẹn xác minh |
-| Có dấu hiệu xâm nhập | Thực hiện quy trình ứng phó, bảo toàn bằng chứng và ngăn chặn phù hợp |
+| Account no longer needed and no valid dependencies remain | Disable or terminate per process, handle permissions and credentials |
+| Account still used yet special permissions no longer needed | Revoke or narrow permissions, preserve valid access |
+| Privileges needed only per task | Move from standing permissions to JIT or suitable activation mechanism |
+| Task needs only a narrow set of operations | Apply least privilege and JEA per platform capabilities |
+| Infrequent task remains valid | Retain conditionally, record cycle and review deadline |
+| Emergency account needed | Exception with owner, credential protection, and testing |
+| Insufficient data or unclear dependencies | Gather evidence, manage temporary risk, schedule verification |
+| Signs of compromise | Execute response procedures, preserve evidence, and contain appropriately |
 
-JIT giải quyết thời điểm và thời hạn sử dụng quyền. JEA hướng đến giới hạn khả năng quản trị vào nhiệm vụ cần thiết. Hai cơ chế này không có nghĩa tài khoản sẽ biến mất, cũng không tự xử lý mọi credential còn tồn tại.
+JIT addresses when and how long permissions are used. JEA aims to restrict administrative capability to necessary tasks. These two mechanisms do not make the account vanish, nor do they automatically handle all remaining credentials.
 
-### Bước 5: Thực hiện thay đổi có kiểm soát
+### Step 5: Execute changes in a controlled manner
 
-Với thay đổi có thể ảnh hưởng dịch vụ, xác định phạm vi, thời điểm, người thực hiện, cách kiểm tra và phương án khôi phục phù hợp. Có thể thử trên một phần phạm vi trước nếu kiến trúc cho phép.
+For changes that could affect services, define scope, timing, executor, testing method, and appropriate rollback plans. Testing on a subset of scope first may be viable if architecture allows.
 
-Vô hiệu hóa trước khi xóa có thể là một bước trung gian trong một số quy trình. Tuy nhiên, không phải mọi nền tảng đều có cùng hành vi hoặc cần cùng thời gian chờ; không coi đây là công thức bắt buộc cho mọi hệ thống.
+Disabling before deleting can be an intermediate step in some workflows. However, not every platform behaves identically or needs the same waiting period; do not treat this as a mandatory formula for every system.
 
-Nếu cần khôi phục sau thay đổi, thực hiện qua quy trình xác minh nhu cầu và cấp quyền lại. Khi nghi credential đã bị lộ, không khôi phục bằng cách tiếp tục tin cậy credential cũ.
+If restoration is needed after a change, execute via need-verification and re-granting workflows. When credentials are suspected exposed, do not restore by continuing to trust the old credential.
 
-### Bước 6: Xác nhận kết quả thực tế
+### Step 6: Confirm actual outcomes
 
-Kiểm tra trạng thái tại nền tảng đích, tác động đến tác vụ hợp lệ và những lớp quyền còn liên quan. Ghi nhận kết quả thành công, thất bại hoặc chưa xác định theo từng phần.
+Check status on target platforms, impact on legitimate tasks, and related permission layers. Record success, failure, or undetermined status per component.
 
-Một thông báo “đã gửi lệnh khóa” từ cổng điều phối chưa đủ chứng minh tài khoản đã bị khóa ở đích. Nếu tác vụ thất bại hoặc còn khoảng trống, giữ việc cần xử lý mở và có người chịu trách nhiệm.
+A "lock command sent" notice from an orchestrator does not prove the account is locked at the target. If tasks fail or gaps remain, keep remediation items open with an accountable assignee.
 
-### Bước 7: Cập nhật inventory và theo dõi sau thay đổi
+### Step 7: Update inventory and monitor post-change
 
-Cập nhật nhu cầu, chủ sở hữu, trạng thái quyền, credential và bằng chứng xử lý. Giữ lịch sử cần thiết để điều tra thay vì xóa mọi dấu vết khi tài khoản bị chấm dứt.
+Update need, owner, permission state, credentials, and handling evidence. Retain necessary history for investigation instead of erasing all traces when an account is terminated.
 
-Theo dõi các lần cố sử dụng tài khoản hoặc credential đã xử lý. Một lần xác thực thất bại có thể do cấu hình cũ chưa cập nhật hoặc hành vi bất thường; cần đối chiếu nguồn và bối cảnh.
+Watch for attempts to use handled accounts or credentials. A failed authentication may stem from unupdated legacy configs or anomalous behavior; cross-check source and context.
 
-## 8. Thu hồi phải xem nhiều lớp, không chỉ nút “disable”
+## 8. Revocation must check multiple layers, not just a "disable" button
 
-### 8.1. Tài khoản và quyền tại hệ thống đích
+### 8.1. Account and permissions at the target system
 
-Tài khoản có thể nhận quyền từ vai trò, nhóm, cấu hình cục bộ hoặc quan hệ tin cậy. Khóa danh tính ở nguồn không luôn đồng nghĩa mọi tài khoản liên quan tại đích đã bị khóa.
+An account may receive permissions from roles, groups, local configurations, or trust relationships. Locking an identity at the source does not always mean all related target accounts are locked.
 
-Nếu chỉ một quyền không còn cần, có thể bỏ quyền đó mà không chấm dứt toàn bộ tài khoản. Cần kiểm tra quyền gián tiếp hoặc vai trò khác có tái tạo khả năng tương đương không.
+If only one permission is unneeded, remove that permission without terminating the whole account. Check whether indirect permissions or other roles recreate equivalent capability.
 
-### 8.2. Phiên và token
+### 8.2. Sessions and tokens
 
-Phiên đã mở hoặc token đã phát hành có thể có cơ chế hiệu lực khác với tài khoản nguồn. Cần xác định nền tảng hỗ trợ kết thúc, thu hồi hay chỉ chờ hết hạn, cùng các giới hạn thực tế.
+Opened sessions or issued tokens may have validity mechanisms distinct from the source account. Determine whether the platform supports termination, revocation, or only waiting for expiration, along with practical limits.
 
-Không báo “đã thu hồi hoàn toàn” chỉ từ việc gỡ một vai trò nếu chưa xem các phiên đang hoạt động. Với trường hợp chưa thể kết thúc ngay, cần nêu rõ phạm vi còn hiệu lực và biện pháp quản lý rủi ro.
+Do not report "fully revoked" simply from removing a role without checking active sessions. Where immediate termination is impossible, state remaining validity scope and risk-management measures.
 
-### 8.3. Credential tĩnh và credential ngắn hạn
+### 8.3. Static and short-lived credentials
 
-Mật khẩu, khóa SSH và những bí mật tồn tại lâu dài cần được vô hiệu hóa, thay hoặc loại khỏi nơi tin cậy theo cơ chế tương ứng. Một bản ghi trong vault bị xóa không tự làm credential mất hiệu lực trên hệ thống đích.
+Passwords, SSH keys, and long-lived secrets must be disabled, replaced, or removed from trusted stores via corresponding mechanisms. Deleting a vault record does not invalidate a credential on target systems.
 
-Với credential ngắn hạn, xem khả năng thu hồi, thời gian hết hạn và ảnh hưởng tới phiên đã tạo. Không giả định có thể “luân chuyển” mọi token theo cùng cách thay mật khẩu.
+For short-lived credentials, check revocability, expiration time, and effect on created sessions. Do not assume all tokens can be "rotated" in the same way passwords are changed.
 
-### 8.4. Tự động hóa và quan hệ ủy quyền
+### 8.4. Automation and delegation relationships
 
-Pipeline, agent hoặc ứng dụng khác có thể tiếp tục sử dụng một principal hoặc yêu cầu credential mới. Muốn chấm dứt đường truy cập, có thể phải cập nhật quyền phát hành, quan hệ tin cậy hoặc cấu hình của bên sử dụng.
+Pipelines, agents, or other applications may keep using a principal or requesting new credentials. Stopping an access path may require updating issuance permissions, trust relationships, or consumer configurations.
 
-Ngược lại, thay một bí mật mà chưa cập nhật phụ thuộc hợp lệ có thể gây gián đoạn. Cần phân biệt mục tiêu dừng sử dụng với mục tiêu chuyển sang cơ chế xác thực mới mà vẫn duy trì dịch vụ.
+Conversely, changing a secret without updating valid dependents can cause disruption. Distinguish stopping usage from transitioning to a new authentication mechanism while maintaining service continuity.
 
-## 9. Ví dụ xuyên suốt: ba tài khoản cùng không có đăng nhập mới
+## 9. End-to-end example: three accounts all lacking recent logins
 
-### 9.1. Kết quả phát hiện ban đầu
+### 9.1. Initial detection results
 
-Đội PAM xem xét ba tài khoản không có sự kiện đăng nhập mới trong nguồn theo dõi 90 ngày. Đây là khoảng thời gian minh họa cho đợt đánh giá, không phải ngưỡng chuẩn cho mọi tài khoản.
+The PAM team examines three accounts lacking new login events in a 90-day tracking source. This timeframe illustrates the evaluation run, not a standard threshold for every account.
 
-| Tài khoản | Quyền đang có | Quan sát ban đầu |
+| Account | Current permissions | Initial observation |
 |---|---|---|
-| `minh.db-admin` | Vai trò quản trị cơ sở dữ liệu | Không thấy đăng nhập hoặc thao tác đặc quyền trong các nguồn đã xác minh |
-| `svc-quarterly-export` | Quyền xuất dữ liệu cho báo cáo cuối quý | Không có đăng nhập tương tác; hoạt động thực tế chưa đối chiếu đủ |
-| `emergency-platform` | Quyền khôi phục nền tảng | Không dùng cho công việc hằng ngày; có mục đích khẩn cấp |
+| `minh.db-admin` | Database admin role | No logins or privileged operations seen in verified sources |
+| `svc-quarterly-export` | Data export permissions for quarter-end reports | No interactive logins; actual activity insufficiently cross-checked |
+| `emergency-platform` | Platform recovery permissions | Not used for daily work; has emergency purpose |
 
-Một quy tắc chỉ dựa trên đăng nhập có thể xếp cả ba vào cùng một nhóm. Quyết định phù hợp cần dữ liệu bổ sung.
+A rule based solely on logins might place all three in the same bucket. Appropriate decisions require supplementary data.
 
-### 9.2. Tài khoản quản trị cá nhân đã không còn nhiệm vụ
+### 9.2. Personal admin account with no remaining duty
 
-Đối chiếu cho thấy Minh đã chuyển sang phát triển ứng dụng, không còn nhiệm vụ quản trị cơ sở dữ liệu. Chủ hệ thống xác nhận vai trò cũ không cần duy trì.
+Cross-checking shows Minh moved to application development and no longer performs database administration. The system owner confirms the old role is unneeded.
 
-Hành động hợp lý có thể là thu hồi quyền quản trị và các tài khoản quản trị riêng không còn nhu cầu, trong khi giữ danh tính làm việc hằng ngày. Kiểm tra phiên, token và credential liên quan theo kiến trúc, rồi xác nhận kết quả tại cơ sở dữ liệu.
+A reasonable action is revoking administrative permissions and unneeded dedicated admin accounts while keeping Minh's daily working identity. Check related sessions, tokens, and credentials per architecture, then verify results at the database.
 
-Không cần khóa mọi truy cập của Minh chỉ để xử lý một quyền quản trị cũ.
+There is no need to lock all of Minh's access merely to handle an old administrative permission.
 
-### 9.3. Tài khoản dịch vụ có chu kỳ dài
+### 9.3. Service account with a long cycle
 
-Log job cho thấy `svc-quarterly-export` được dùng bằng kết nối không tương tác vào kỳ báo cáo. Nguồn “đăng nhập người dùng” ban đầu không phản ánh đường sử dụng này.
+Job logs show `svc-quarterly-export` was used via non-interactive connections during reporting periods. The initial "user login" source did not reflect this usage path.
 
-Đội vận hành xác nhận lịch, chủ sở hữu, phạm vi dữ liệu và các phụ thuộc. Tài khoản không được coi là bỏ quên chỉ từ việc thiếu đăng nhập tương tác, nhưng vẫn cần xem quyền xuất dữ liệu có vượt nhiệm vụ không.
+Operations confirms schedule, owner, data scope, and dependencies. The account is not considered abandoned merely due to missing interactive logins, yet whether its export permissions exceed task scope still requires review.
 
-Nếu chức năng chỉ chạy trong cửa sổ ngắn, có thể đánh giá quyền và credential theo thời hạn thay cho quyền rộng tồn tại liên tục. Cần kiểm tra khả năng nền tảng và độ tin cậy của quy trình cấp quyền trước khi thay đổi.
+If the function runs only during a short window, evaluate time-bound permissions and credentials instead of continuous broad permissions. Check platform capabilities and provisioning reliability before altering.
 
-### 9.4. Tài khoản khẩn cấp được duy trì có kiểm soát
+### 9.4. Emergency account retained under controls
 
-`emergency-platform` có mục đích khôi phục khi đường danh tính chính không hoạt động. Tài khoản được giữ theo ngoại lệ có chủ sở hữu, cơ chế bảo vệ credential, theo dõi sử dụng và lịch kiểm thử.
+`emergency-platform` serves recovery when primary identity paths fail. The account is retained under an exception with an owner, credential protection, usage monitoring, and test schedule.
 
-Kết quả đúng không phải “hoạt động bình thường”, vì tài khoản thực sự ít dùng. Có thể ghi rõ: không có hoạt động vận hành trong cửa sổ; nhu cầu khẩn cấp đã được xác nhận; ngoại lệ còn hiệu lực tới lần rà soát tiếp theo.
+The right status is not "normal activity", because the account is genuinely rarely used. Record explicitly: no operational activity in the window; emergency need confirmed; exception valid until next review.
 
-Mọi lần dùng ngoài kế hoạch cần được xác minh, kể cả khi sau đó tài khoản không còn đáp ứng tiêu chí dormant.
+Every unplanned usage must be verified, even if the account subsequently no longer meets dormant criteria.
 
-## 10. Luồng ra quyết định
+## 10. Decision flow
 
 ```mermaid
 flowchart TD
-    A[Tài khoản hoặc quyền có đặc quyền] --> B{Dữ liệu đủ để đánh giá?}
-    B -- Không --> C[Bổ sung nguồn và ghi nhận khoảng trống]
-    B -- Có --> D{Có hoạt động phù hợp trong cửa sổ?}
-    D -- Có --> E[Đánh giá nhu cầu và phạm vi quyền theo chu kỳ]
-    D -- Không --> F[Tạo ứng viên dormant]
-    F --> G[Xác minh chủ sở hữu, mục đích và phụ thuộc]
-    G --> H{Nhu cầu được xác nhận?}
-    H -- Không còn --> I[Thu hồi hoặc chấm dứt theo quy trình]
-    H -- Có --> J[Giữ có điều kiện hoặc thu hẹp quyền]
-    H -- Chưa rõ --> K[Quản lý rủi ro tạm thời và tiếp tục xác minh]
-    I --> L[Kiểm tra tài khoản, quyền, phiên và credential tại đích]
+    A[Privileged account or permission] --> B{Sufficient data to evaluate?}
+    B -- No --> C[Add sources and record gap]
+    B -- Yes --> D{Matching activity in window?}
+    D -- Yes --> E[Evaluate need and permission scope periodically]
+    D -- No --> F[Create dormant candidate]
+    F --> G[Verify owner, purpose, and dependencies]
+    G --> H{Need confirmed?}
+    H -- No longer --> I[Revoke or terminate per workflow]
+    H -- Yes --> J[Retain conditionally or narrow permissions]
+    H -- Unclear --> K[Manage temporary risk and continue verifying]
+    I --> L[Verify account, permissions, sessions, and credentials at target]
     J --> L
-    L --> M[Cập nhật inventory và lưu bằng chứng]
+    L --> M[Update inventory and save evidence]
 ```
 
-Luồng này không thay thế quy trình ứng phó khi có dấu hiệu bị xâm nhập. Trong trường hợp đó, ưu tiên ngăn chặn và bảo toàn bằng chứng theo mức rủi ro, đồng thời ghi nhận các quyết định và giới hạn đã biết.
+This flow does not replace incident response when signs of compromise appear. In that case, prioritize containment and evidence preservation per risk level while recording known decisions and limits.
 
-## 11. Bằng chứng và trách nhiệm xử lý
+## 11. Evidence and handling accountability
 
-### 11.1. Hồ sơ tối thiểu của một kết quả xử lý
+### 11.1. Minimum record of a handling outcome
 
-| Nhóm bằng chứng | Nội dung cần giữ |
+| Evidence group | Content to keep |
 |---|---|
-| Phát hiện | Định danh tài khoản hoặc quyền, ngưỡng, cửa sổ, nguồn và giới hạn dữ liệu |
-| Xác minh | Chủ sở hữu, mục đích, phụ thuộc, kết quả đối chiếu và ngày xác nhận |
-| Quyết định | Giữ, thu hẹp, chuyển sang quyền tạm thời hoặc chấm dứt; cơ sở quyết định |
-| Thực hiện | Người hoặc workload thực hiện, mã thay đổi, thời gian, phạm vi |
-| Kết quả | Trạng thái tại đích, phiên và credential liên quan, kiểm tra dịch vụ |
-| Phần còn lại | Ngoại lệ, việc chưa hoàn tất, người phụ trách và hạn xử lý |
+| Detection | Account or permission identifier, threshold, window, sources, and data limits |
+| Verification | Owner, purpose, dependencies, cross-check results, and confirmation date |
+| Decision | Keep, narrow, move to temporary permissions, or terminate; decision basis |
+| Execution | Executing person or workload, change ID, timestamp, scope |
+| Outcome | Target status, related sessions and credentials, service checks |
+| Remaining items | Exceptions, unfinished work, assignee, and remediation deadline |
 
-Log hoặc báo cáo không cần chứa giá trị bí mật. Tham chiếu credential, nguồn quan sát và mã sự kiện thường phù hợp hơn cho việc nối bằng chứng.
+Logs or reports need not contain secret values. Credential references, observation sources, and event IDs are usually better suited for connecting evidence.
 
-### 11.2. Phân chia trách nhiệm
+### 11.2. Division of responsibilities
 
-Nhóm IAM/PAM có thể phát hiện và điều phối. Chủ hệ thống xác nhận mức tác động và quyền cần thiết. Chủ dịch vụ xác nhận ứng dụng phụ thuộc. Đội vận hành thực hiện thay đổi và kiểm tra dịch vụ; đội an ninh tham gia khi có dấu hiệu bị lạm dụng.
+IAM/PAM teams can detect and coordinate. System owners confirm impact and needed permissions. Service owners confirm dependent applications. Operations teams execute changes and verify services; security teams engage when abuse signals appear.
 
-Người phê duyệt không thay thế việc kiểm tra kết quả tại đích. Tương tự, người sở hữu inventory không mặc nhiên có đủ thông tin để quyết định xóa tài khoản dịch vụ.
+Approvers do not replace checking outcomes at targets. Similarly, inventory owners do not inherently hold enough context to decide deleting a service account.
 
-Với ngoại lệ, cần người nhận trách nhiệm, lý do, kiểm soát bổ sung và hạn rà soát. Ngoại lệ không nên trở thành một nhãn vĩnh viễn giúp tài khoản thoát khỏi mọi lần xem xét sau.
+For exceptions, require an accountable owner, rationale, compensating controls, and review deadline. Exceptions should not become permanent labels letting accounts escape all future reviews.
 
-## 12. Tự động hóa phát hiện và xử lý
+## 12. Automating detection and handling
 
-### 12.1. Có thể tự động hóa phần nào?
+### 12.1. What parts can be automated?
 
-Các bước thường có thể tự động hóa gồm thu thập dữ liệu, kiểm tra độ mới, tính tiêu chí theo loại tài khoản, tạo ứng viên, gửi việc xác minh và đối chiếu kết quả thay đổi.
+Steps often automatable include data collection, freshness checks, calculating per-account-type criteria, generating candidates, dispatching verification tasks, and reconciling change outcomes.
 
-Tự động hóa nên giữ được nguồn gốc quyết định: phiên bản chính sách, cửa sổ dữ liệu, nguồn quan sát và lý do tài khoản được chọn. Khi dữ liệu nguồn thiếu, hệ thống cần biểu diễn trạng thái chưa xác định thay vì im lặng coi là không dùng.
+Automation should preserve decision provenance: policy version, data window, observation sources, and why the account was flagged. When source data is missing, the system must represent an undetermined state rather than silently treating it as unused.
 
-Các nguồn có độ trễ khác nhau cần được xét theo chính sách. Một tác vụ đánh giá chạy lúc 10 giờ nhưng chỉ có dữ liệu đầy đủ đến 8 giờ phải công bố mốc quan sát thực tế.
+Sources with different latencies must be accounted for per policy. An evaluation job running at 10:00 with complete data only up to 08:00 must disclose the actual observation cutoff.
 
-### 12.2. Khi nào cần giới hạn hành động tự động?
+### 12.2. When to limit automated actions?
 
-Việc vô hiệu hóa tự động có thể phù hợp với một số nhóm đã có quy trình và điều kiện được xác định rõ. Nó cần phạm vi nhỏ, dữ liệu đủ tin cậy, xử lý ngoại lệ, kiểm tra phụ thuộc và xác nhận kết quả.
+Automated disabling can fit groups with well-defined workflows and conditions. It requires small scope, sufficiently reliable data, exception handling, dependency checks, and outcome verification.
 
-Tài khoản dịch vụ quan trọng, đường khẩn cấp và đối tượng chưa rõ chủ sở hữu đòi hỏi cách đánh giá riêng. Không dùng một quy tắc chung “quá ngưỡng thì xóa” cho toàn bộ hệ thống.
+Critical service accounts, emergency paths, and unowned objects require separate evaluation. Do not apply a blanket "past threshold equals delete" rule across the entire system.
 
-Ngay cả khi quyết định đã được tự động hóa, cần xử lý lỗi từng đích và có người nhận việc khi thay đổi không hoàn tất. Một tác vụ chạy xong không có nghĩa mọi tài khoản trong danh sách đều đã được xử lý thành công.
+Even when decisions are automated, handle per-target errors and ensure someone owns unresolved changes. A job completing does not mean every account in the list succeeded.
 
-### 12.3. Tránh tạo động lực báo cáo sai
+### 12.3. Avoid creating incentives for false reporting
 
-Không nên yêu cầu người dùng đăng nhập định kỳ chỉ để xóa cảnh báo nếu không có nhiệm vụ thật. Cách này giữ quyền không cần thiết và làm mất ý nghĩa của chỉ số.
+Do not instruct users to log in periodically merely to clear alerts when no real task exists. That keeps unneeded permissions alive and empties metrics of meaning.
 
-Cũng không nên tự bỏ các tài khoản khó xác minh khỏi mẫu số. Hãy giữ chúng thành nhóm có khoảng trống dữ liệu hoặc việc đang mở để thể hiện đúng tình hình.
+Also do not drop hard-to-verify accounts from the denominator. Keep them grouped as data gaps or open items so the true situation remains visible.
 
-## 13. Chỉ số theo dõi hiệu quả
+## 13. Metrics to track effectiveness
 
-Không chỉ đo số tài khoản đã khóa. Cần biết việc xử lý có giảm đường đặc quyền dư thừa và có gây lỗi vận hành hay không.
+Do not measure only locked account counts. Know whether handling reduces excess privilege paths and whether it causes operational failures.
 
-| Chỉ số | Ý nghĩa | Điều cần công bố |
+| Metric | Meaning | What to disclose |
 |---|---|---|
-| Bao phủ đánh giá | Tỷ lệ tài khoản hoặc quyền được đánh giá bằng dữ liệu đủ điều kiện | Phạm vi inventory, nguồn và khoảng trống |
-| Ứng viên dormant theo loại | Khối lượng cần xác minh ở từng nhóm | Ngưỡng, chu kỳ và thời điểm đánh giá |
-| Thời gian xác nhận chủ sở hữu | Khả năng chuyển phát hiện thành quyết định | Nhóm chưa phản hồi và ngoại lệ |
-| Quyền thường trực đã thu hẹp | Phần quyền không cần thiết đã được bỏ hoặc chuyển mô hình | Kết quả thực thi và nhu cầu còn lại |
-| Kết quả thu hồi được xác nhận | Mức hoàn tất tại các điểm thực thi liên quan | Phiên hoặc credential chưa xử lý được |
-| Tác động sau thay đổi | Lỗi job, gián đoạn hoặc yêu cầu cấp lại | Nguyên nhân và cải thiện quy trình |
-| Ngoại lệ còn hiệu lực và quá hạn | Mức quản lý các trường hợp dùng hiếm | Chủ sở hữu, hạn rà soát và kiểm soát bổ sung |
+| Evaluation coverage | Percentage of accounts or permissions evaluated with eligible data | Inventory scope, sources, and gaps |
+| Dormant candidates by type | Verification workload per group | Thresholds, cycles, and evaluation timestamp |
+| Owner confirmation time | Ability to turn detections into decisions | Unresponsive teams and exceptions |
+| Standing permissions narrowed | Unneeded permissions removed or transitioned in model | Enforcement results and remaining needs |
+| Verified revocation outcomes | Completion level at relevant enforcement points | Unhandled sessions or credentials |
+| Post-change impact | Job failures, disruptions, or re-grant requests | Root causes and workflow improvements |
+| Active and overdue exceptions | Governance of rarely used cases | Owners, review deadlines, and compensating controls |
 
-Ví dụ, “đã xử lý 80% ứng viên” cần định nghĩa xử lý gồm những kết quả nào: thu hồi, giữ có căn cứ hay chỉ đóng việc. Không nên gộp chúng để tạo cảm giác 80% tài khoản đã bị loại bỏ.
+For example, "80% of candidates handled" must define which outcomes count as handled: revoked, retained with justification, or merely closed. Do not lump them together to give the impression 80% of accounts were removed.
 
-Nếu tỷ lệ dormant giảm sau khi hệ thống log ngừng thu thập hoặc sau khi đổi mẫu số, đó không phải bằng chứng rủi ro giảm. Chỉ số cần đi cùng chất lượng dữ liệu và lịch sử thay đổi cách tính.
+If dormant rates drop after logging stopped or after altering the denominator, that is not evidence of reduced risk. Metrics must accompany data quality and calculation-change history.
 
-## 14. Những nhầm lẫn cần tránh
+## 14. Misconceptions to avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Không có log nghĩa là không hoạt động | Có thể thiếu nguồn, cửa sổ hoặc quyền thu thập |
-| Đăng nhập gần đây nghĩa là quyền admin còn cần | Hoạt động của tài khoản và nhu cầu của từng quyền là hai vấn đề khác nhau |
-| Mọi tài khoản quá 90 ngày đều phải xóa | Ngưỡng phụ thuộc chính sách và loại tài khoản; cần xác minh |
-| Tài khoản dịch vụ không đăng nhập tương tác là dormant | Cần xem API, job, kết nối và hoạt động workload |
-| Tài khoản khẩn cấp ít dùng là không hợp lệ | Có thể là đặc tính thiết kế, nhưng phải có kiểm soát và rà soát |
-| Chủ sở hữu không trả lời nghĩa là không còn phụ thuộc | Đây là thiếu xác nhận, không phải kết luận kỹ thuật |
-| Khóa tài khoản là mọi quyền đã hết | Cần xét quyền tại đích, phiên, token, credential và ủy quyền |
-| Xóa bí mật khỏi vault là đã thu hồi ở đích | Hệ thống đích phải mất hiệu lực xác thực theo cơ chế phù hợp |
-| Tạo đăng nhập định kỳ sẽ giải quyết dormant | Chỉ làm thay đổi số liệu nếu không có nhu cầu thật |
-| Dormant có nghĩa tài khoản đã bị chiếm | Đây là dấu hiệu quản trị rủi ro, cần bằng chứng riêng cho kết luận xâm nhập |
+| No logs means no activity | May lack sources, window, or collection permissions |
+| Recent login means admin permissions are still needed | Account activity and need for specific permissions are two different questions |
+| Every account over 90 days must be deleted | Thresholds depend on policy and account type; verification required |
+| Service accounts without interactive logins are dormant | Must check APIs, jobs, connections, and workload activity |
+| Rarely used emergency accounts are invalid | May be intentional design, yet require controls and reviews |
+| Owner not replying means no dependencies remain | That is missing confirmation, not a technical conclusion |
+| Locking the account ends all permissions | Must check target permissions, sessions, tokens, credentials, and delegations |
+| Deleting the secret from the vault revokes it at targets | Target system must lose authentication validity via proper mechanism |
+| Generating periodic logins solves dormancy | Only alters metrics if no genuine need exists |
+| Dormant means the account was compromised | It is a risk-governance signal; separate evidence needed to conclude compromise |
 
-## 15. Ghi nhớ cốt lõi
+## 15. Core takeaways
 
-Dormant privileged account cần được đánh giá từ **nhu cầu sử dụng, quyền còn tồn tại, dữ liệu hoạt động và độ bao phủ quan sát**. Không thấy hoạt động chỉ là điểm bắt đầu; kết luận giữ hay thu hồi phải có chủ sở hữu, kiểm tra phụ thuộc và căn cứ phù hợp.
+Dormant privileged accounts must be evaluated from **usage need, remaining permissions, activity data, and observation coverage**. Absence of observed activity is only the starting point; deciding to retain or revoke requires an owner, dependency checks, and sound justification.
 
-PAM giúp chuyển kết quả phát hiện thành giảm quyền thường trực, cấp quyền JIT/JEA, quản lý credential, giám sát và thu hồi có kiểm chứng. Một quy trình tốt vừa đóng những đường đặc quyền không còn cần thiết, vừa duy trì khả năng vận hành và khôi phục với bằng chứng rõ ràng.
+PAM helps convert findings into reduced standing privileges, JIT/JEA provisioning, credential management, monitoring, and verified revocation. A solid workflow both closes unneeded privilege paths and preserves operational and recovery capability with clear evidence.

@@ -1,160 +1,160 @@
-# Một label cho mọi dữ liệu: anti-pattern phân loại đồng loạt và cách khắc phục
+# One Label for All Data: The Blanket-Classification Anti-Pattern and How to Fix It
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao **gắn một label cho tất cả dữ liệu** là anti-pattern khi các tài sản, trường, bản ghi và luồng xử lý có mức độ nhạy cảm, purpose và nghĩa vụ khác nhau.
-2. Phân biệt **under-classification**, **over-classification**, **mất độ hạt phân loại**, **label mặc định không được review** và trường hợp sử dụng **nhãn bao trùm có chủ đích** vẫn hợp lệ.
-3. Hiểu label dữ liệu khác **loại dữ liệu**, **mục đích xử lý**, **lawful condition**, **quyền truy cập**, **recipient**, **retention**, **quality/confidence** và **trạng thái phê duyệt**.
-4. Thiết kế taxonomy và data catalog cho **asset, table, column/field path, record, unstructured span, derived output và copy** với owner, phiên bản, provenance, approval và xử lý UNKNOWN.
-5. Chọn rule phân loại cho mixed-sensitivity assets, nested JSON, event payloads, multi-tenant records, logs, staging, backups, SaaS, analytics và AI/RAG mà không làm mất bối cảnh.
-6. Tách **effective protection của container** khỏi **labels của field/record** và thực thi fieldset/purpose/recipient-specific projection.
-7. Xác định dấu hiệu under/over-classification qua DLP, masking, least privilege, retention, deletion, data sharing và business functionality.
-8. Di chuyển từ blanket label sang cấu trúc có độ hạt phù hợp theo từng bước, kiểm soát rủi ro khi chưa đủ owner/metadata, và ngăn policy drift.
-9. Thiết kế các ví dụ **SQL, YAML, Java/Spring Boot-style pseudocode, JUnit-style assertions, Mermaid và Gherkin** phục vụ kỹ sư và data governance.
-10. Đánh giá kết quả bằng **negative/positive tests, independent ground truth, coverage denominator, detector precision/recall, policy action, actual egress và lifecycle evidence** thay vì chỉ đếm số nhãn.
+1. Explain why **applying a single label to all data** is an anti-pattern when assets, fields, records, and processing flows have different sensitivity levels, purposes, and obligations.
+2. Distinguish **under-classification**, **over-classification**, **loss of classification granularity**, **unreviewed default labels**, and cases where using an **intentional blanket label** remains valid.
+3. Understand how a data label differs from **data type**, **processing purpose**, **lawful condition**, **access permissions**, **recipient**, **retention**, **quality/confidence**, and **approval status**.
+4. Design a taxonomy and data catalog for **asset, table, column/field path, record, unstructured span, derived output, and copy** with owner, version, provenance, approval, and `UNKNOWN` handling.
+5. Select classification rules for mixed-sensitivity assets, nested JSON, event payloads, multi-tenant records, logs, staging, backups, SaaS, analytics, and AI/RAG without losing context.
+6. Separate **effective container protection** from **field/record labels** and enforce fieldset/purpose/recipient-specific projection.
+7. Identify indicators of under/over-classification across DLP, masking, least privilege, retention, deletion, data sharing, and business functionality.
+8. Migrate step by step from blanket labels to an appropriately granular structure, control risks when owners/metadata are insufficient, and prevent policy drift.
+9. Design examples in **SQL, YAML, Java/Spring Boot-style pseudocode, JUnit-style assertions, Mermaid, and Gherkin** for engineers and data governance.
+10. Evaluate outcomes using **negative/positive tests, independent ground truth, coverage denominators, detector precision/recall, policy action, actual egress, and lifecycle evidence** instead of merely counting labels.
 
-> **Nguyên tắc:** Một nhãn chung có thể là **mức bảo vệ tối thiểu của một container**, nhưng không được coi là thông tin duy nhất quyết định toàn bộ cách thu thập, đọc, chia sẻ, masking, retention hoặc xóa từng trường dữ liệu. Nhãn đúng phải gắn **đúng đối tượng, đúng thời điểm, đúng nguồn quyết định và đúng phạm vi sử dụng**.
+> **Principle:** A blanket label can serve as the **minimum protection level of a container**, but it must never be treated as the sole piece of information deciding how every individual data field is collected, read, shared, masked, retained, or deleted. A proper label must be attached to the **right subject, at the right time, from the right decision authority, and for the right scope of use**.
 
-Bài thuộc chương **Anti-pattern** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Phạm vi module gồm chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm, xác định mục đích và phạm vi chia sẻ tới masking, hạn chế thu thập, retention, xóa và bảo vệ log/bản sao/dữ liệu thử nghiệm trong suốt vòng đời.
+This lesson belongs to the **Anti-pattern** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module scope covers data classification and minimization policies from inventorying, sensitivity labeling, and defining purpose and sharing scope to masking, collection restriction, retention, deletion, and protecting logs, copies, and test data throughout the lifecycle.
 
-**Giới hạn:** Taxonomy, các ngưỡng và mô hình policy trong bài là ví dụ đào tạo, không phải tiêu chuẩn pháp lý thống nhất. Nghĩa vụ về personal data, retention, notice, consent, legal holds và transfers phụ thuộc quy định, hợp đồng, data owner và activity cụ thể. Không thử rule trên dữ liệu khách hàng thật ngoài quyền; các sample đều là synthetic hoặc conceptual.
+**Scope limitation:** The taxonomy, thresholds, and policy models in this lesson are training examples, not a uniform legal standard. Obligations regarding personal data, retention, notice, consent, legal holds, and transfers depend on applicable regulations, contracts, data owners, and specific activities. Do not test rules on unauthorized real customer data; all samples are synthetic or conceptual.
 
-## 1. Anti-pattern “một label cho mọi dữ liệu” là gì?
+## 1. What Is the "One Label for All Data" Anti-Pattern?
 
-Anti-pattern này xảy ra khi hệ thống **gắn hoặc suy một nhãn dữ liệu duy nhất lên tất cả assets, trường, bản ghi hoặc bản sao**, rồi dùng nhãn đó như kết luận đầy đủ về rủi ro và quyền xử lý, bất kể nội dung, ngữ cảnh và mục đích khác nhau.
+This anti-pattern occurs when a system **assigns or infers a single data label across all assets, fields, records, or copies**, and then uses that label as a complete conclusion about risk and processing rights, regardless of differing content, context, and purpose.
 
-Ví dụ: toàn bộ dữ liệu trong database Commerce được gắn INTERNAL, gồm public product names, customer contact, payment tokens và restricted fraud investigations. Nếu rule external egress xem INTERNAL là chia sẻ được với approved partner theo kiểu blanket, có thể vô tình đưa fraud notes cùng order-status message.
+For example: all data in the Commerce database is labeled `INTERNAL`, including public product names, customer contacts, payment tokens, and restricted fraud investigations. If an external egress rule treats `INTERNAL` as shareable with an approved partner in a blanket manner, it can inadvertently send fraud notes along with an order-status message.
 
-### 1.1. Một label cho cả tổ chức
+### 1.1. One Label for the Entire Organization
 
-Một công ty quyết định “mọi file đều CONFIDENTIAL”. Cách này có thể là **baseline bảo vệ tạm** nhưng không giúp nhận diện dữ liệu cần biện pháp mạnh hơn, cũng khiến tài liệu public khó phát hành đúng.
+A company decides "every file is `CONFIDENTIAL`." This approach may act as a **temporary protection baseline**, but it neither helps identify data requiring stronger measures nor makes it easy to publish public documentation properly.
 
-### 1.2. Một label cho cả database
+### 1.2. One Label for the Entire Database
 
-Schema/instance chứa nhiều classes, nhưng cloud tag hoặc database tag chỉ có một giá trị DATA_CLASS=INTERNAL. Application policies lấy tag đó thay vì kiểm field-level classification.
+A schema/instance contains multiple classes, yet the cloud tag or database tag holds only a single value `DATA_CLASS=INTERNAL`. Application policies read that tag instead of checking field-level classification.
 
-### 1.3. Một label cho cả JSON/event
+### 1.3. One Label for the Entire JSON/Event
 
-Một message OrderUpdated có status, orderRef, shippingAddress và secret-like internal token nhưng schema chỉ có eventClass=LOW. Consumer nhận toàn body vì tin rằng mọi field như nhau.
+An `OrderUpdated` message contains `status`, `orderRef`, `shippingAddress`, and a secret-like internal token, yet the schema only carries `eventClass=LOW`. Consumers receive the full body because they assume every field is the same.
 
-### 1.4. Một label cho mọi bản sao
+### 1.4. One Label for Every Copy
 
-Một nguồn đã được mask/tokenize cho analytics, nhưng report, raw staging, backup và DLQ đều kế thừa cùng nhãn. Kết quả có thể **under-protect raw copies** hoặc **over-restrict reviewed aggregates**.
+A source has been masked/tokenized for analytics, yet reports, raw staging, backups, and DLQs all inherit the exact same label. The result can be **under-protecting raw copies** or **over-restricting reviewed aggregates**.
 
-### 1.5. Một label cho mọi purpose
+### 1.5. One Label for Every Purpose
 
-Tất cả customer data được gắn RESTRICTED và từ đó hệ thống cho rằng chỉ cần có quyền xem RESTRICTED thì được dùng cho support, marketing, training, export. Đây là sai lầm nghiêm trọng: sensitivity label không thay thế purpose limitation.
+All customer data is labeled `RESTRICTED`, and from that the system assumes anyone authorized to view `RESTRICTED` may use it for support, marketing, training, and export. This is a serious mistake: a sensitivity label does not replace purpose limitation.
 
-### 1.6. Cần phân biệt trường hợp hợp lệ
+### 1.6. Distinguishing Valid Cases
 
-Nếu một file đơn lẻ thật sự chỉ chứa loại dữ liệu đồng nhất và mọi use đều cùng restrictions, một document-level label có thể đủ cho **lớp bảo vệ của tài sản đó**. Anti-pattern nằm ở việc **áp dụng nhãn chung bất chấp khác biệt quan trọng** hoặc coi label đó là chính sách hoàn chỉnh.
+If a single file genuinely contains only homogeneous data and all uses share the exact same restrictions, one document-level label may suffice for **that asset's protection layer**. The anti-pattern lies in **applying a blanket label despite material differences** or treating that label as the complete policy.
 
-## 2. Ba hình thái và hai hệ quả chính
+## 2. Three Forms and Two Primary Consequences
 
-### 2.1. Gắn thấp đồng loạt
+### 2.1. Blanket Low Labeling
 
-Tất cả tài sản = PUBLIC/INTERNAL vì muốn dễ share. Hệ quả là bỏ sót personal/secret/highly restricted fields, tạo nguy cơ disclosure.
+All assets = `PUBLIC`/`INTERNAL` to make sharing easy. The consequence is overlooking personal/secret/highly restricted fields, creating disclosure risk.
 
-### 2.2. Gắn cao đồng loạt
+### 2.2. Blanket High Labeling
 
-Tất cả = RESTRICTED để “an toàn tuyệt đối”. Hệ quả là over-masking, deny-all, search/analytics vô dụng, khó public đúng tài liệu và alert fatigue. Trường hợp này cũng có thể che việc **không review các loại dữ liệu cần obligations khác nhau**.
+Everything = `RESTRICTED` for "absolute safety." The consequence is over-masking, deny-all behavior, unusable search/analytics, difficulty publishing legitimate public materials, and alert fatigue. This pattern can also mask the **failure to review data types that carry distinct obligations**.
 
-### 2.3. Gắn nhãn từ môi trường
+### 2.3. Labeling by Environment
 
-Production = CONFIDENTIAL; Test = PUBLIC. Một production clone trong staging vẫn có raw personal data. Environment không phải proof của data sensitivity.
+Production = `CONFIDENTIAL`; Test = `PUBLIC`. A production clone in staging still holds raw personal data. Environment is not proof of data sensitivity.
 
 ### 2.4. Under-classification
 
-Một field thực sự cần protection được gắn nhãn thấp hơn policy đã phê duyệt: customerTaxId được đánh INTERNAL dù phải RESTRICTED. Chức năng chặn egress, masking hoặc access có thể không kích hoạt.
+A field that genuinely requires protection is given a lower label than approved policy requires: `customerTaxId` is marked `INTERNAL` even though it must be `RESTRICTED`. Egress blocking, masking, or access controls may fail to trigger.
 
 ### 2.5. Over-classification
 
-Một approved public manual bị gắn RESTRICTED cùng raw dataset, dẫn tới không thể publish; hoặc orderRef không phải government identifier bị chặn bởi detector. Cần review chính xác semantics, không tự downgrade những yếu tố linkability khác.
+An approved public manual is labeled `RESTRICTED` alongside a raw dataset, preventing publication; or `orderRef`, which is not a government identifier, is blocked by a detector. Accurate semantic review is needed—without blindly downgrading other linkability factors.
 
-### 2.6. Mất độ hạt tạo cả hai lỗi
+### 2.6. Loss of Granularity Causes Both Errors
 
-Một bảng Orders có các trường thuộc nhiều classes. Bất kể chọn nhãn thấp hay cao cho cả bảng, khả năng cấp **quyền vừa đủ trên từng use case** đều giảm. Một container-level maximum label có thể đúng cho storage control, nhưng không đủ cho field projection.
+An `Orders` table holds fields across multiple classes. Regardless of whether a low or high label is chosen for the whole table, the ability to grant **just-enough access per use case** diminishes. A container-level maximum label may be right for storage controls, yet insufficient for field projection.
 
-## 3. Vì sao anti-pattern hình thành?
+## 3. Why Does the Anti-Pattern Form?
 
-### 3.1. Tốc độ triển khai
+### 3.1. Delivery Speed
 
-Engineers thêm DATA_CLASS=INTERNAL vào mọi bảng để đạt checklist và không phải làm inventory/field review.
+Engineers add `DATA_CLASS=INTERNAL` to every table to satisfy a checklist and avoid performing inventory or field reviews.
 
-### 3.2. Taxonomy khó dùng
+### 3.2. Hard-to-Use Taxonomy
 
-Chính sách có 20 nhãn nhưng không định nghĩa rõ; owners chọn một nhãn “an toàn” cho mọi thứ vì không biết phân biệt.
+The policy has 20 labels without clear definitions; owners pick one "safe" label for everything because they cannot tell them apart.
 
-### 3.3. Catalog/tool chỉ hỗ trợ một nhãn
+### 3.3. Catalog/Tool Supports Only One Label
 
-Một metadata system cho phép một tag per dataset. Team vô tình xem giới hạn UI là giới hạn của privacy policy.
+A metadata system allows a single tag per dataset. The team inadvertently mistakes a UI limitation for a privacy policy boundary.
 
-### 3.4. Migration và legacy data
+### 3.4. Migration and Legacy Data
 
-Nguồn cũ không có field dictionary/owner; team migrate nguyên schema và chọn RESTRICTED_GLOBAL cho toàn target để bỏ qua bước review. Raw data tiếp tục lan sang views/exports.
+Legacy sources lack a field dictionary or owner; the team migrates the entire schema as-is and picks `RESTRICTED_GLOBAL` for the whole target to skip the review step. Raw data continues spreading into views and exports.
 
-### 3.5. Nhầm sensitivity và role
+### 3.5. Confusing Sensitivity and Role
 
-“SUPPORT được đọc CONFIDENTIAL” trở thành lý do cho phép support đọc toàn bộ CONFIDENTIAL, không xét tenant, case assignment, field, purpose.
+"SUPPORT may read `CONFIDENTIAL`" becomes justification for allowing support to read all `CONFIDENTIAL` data, without checking tenant, case assignment, field, or purpose.
 
-### 3.6. Tránh trách nhiệm phê duyệt
+### 3.6. Avoiding Approval Accountability
 
-Không ai muốn chịu quyết định phân loại; chọn một default chung rồi coi như privacy officer/security đã approval. Thiếu owner và evidence mới là root cause.
+No one wants to own classification decisions; teams pick a generic default and treat it as if the privacy officer/security already approved it. Missing owners and evidence are the actual root cause.
 
-### 3.7. Thiếu automated drift detection
+### 3.7. Lack of Automated Drift Detection
 
-Field mới xuất hiện trong JSON, CDC hoặc OCR text nhưng không có schema review; mọi dữ liệu tự kế thừa parent label mà không ai phát hiện.
+New fields appear in JSON, CDC, or OCR text without schema review; all data automatically inherits the parent label unnoticed.
 
-### 3.8. Sợ false negatives
+### 3.8. Fear of False Negatives
 
-Sau một incident, team đánh dấu EVERYTHING_RESTRICTED rồi vô hiệu hóa business workflows. Ngắn hạn containment có thể cần, nhưng trạng thái tạm này cần owner, due date và refinement.
+After an incident, a team marks `EVERYTHING_RESTRICTED` and breaks business workflows. Short-term containment may be necessary, but this temporary state needs an owner, a due date, and refinement.
 
-## 4. Phân biệt data classification với những chiều khác
+## 4. Separating Data Classification from Other Dimensions
 
-Một hệ thống an toàn không nên ép mọi câu hỏi vào một enum DATA_LABEL.
+A secure system should not force every question into a single `DATA_LABEL` enum.
 
-| Chiều | Câu hỏi | Ví dụ |
+| Dimension | Question | Example |
 |---|---|---|
-| Semantic data type | Dữ liệu là gì? | Order ID, email, health note, credential |
-| Sensitivity class | Tác động nếu lộ hoặc dùng sai? | INTERNAL, RESTRICTED |
-| Personal-data category | Có gắn với subject/loại đặc biệt? | Contact, identity, profile |
-| Processing purpose | Vì sao dùng? | Fulfillment, support, analytics |
-| Recipient/audience | Ai được nhận? | Assigned agent, shipping partner |
-| Operation | Hành động nào? | READ, EXPORT, DELETE, RESTORE |
-| Granularity | Scope bảo vệ ở đâu? | Dataset, field, record, document span |
-| Provenance | Có nguồn/chuyển đổi gì? | Raw prod, generated synthetic |
-| Confidence/review | Ai xác minh nhãn? | Candidate, approved, disputed |
-| Time and lifecycle | Có hiệu lực đến bao giờ? | Retention anchor, legal hold |
-| Environment/location | Chứa ở đâu? | Production, test, SaaS, backup |
-| Effective controls | Bảo vệ thế nào? | Mask, tokenize, isolate, restrict |
+| Semantic data type | What is the data? | Order ID, email, health note, credential |
+| Sensitivity class | What is the impact if exposed or misused? | `INTERNAL`, `RESTRICTED` |
+| Personal-data category | Is it tied to a subject / special category? | Contact, identity, profile |
+| Processing purpose | Why is it used? | Fulfillment, support, analytics |
+| Recipient/audience | Who may receive it? | Assigned agent, shipping partner |
+| Operation | Which action? | `READ`, `EXPORT`, `DELETE`, `RESTORE` |
+| Granularity | Where is the protection scope? | Dataset, field, record, document span |
+| Provenance | What is its source/transformation? | Raw prod, generated synthetic |
+| Confidence/review | Who verified the label? | Candidate, approved, disputed |
+| Time and lifecycle | Until when is it valid? | Retention anchor, legal hold |
+| Environment/location | Where is it stored? | Production, test, SaaS, backup |
+| Effective controls | How is it protected? | Mask, tokenize, isolate, restrict |
 
-### 4.1. Label chỉ là một thành phần input
+### 4.1. A Label Is Only One Input Component
 
-Một policy có thể có condition: data class RESTRICTED + recipient external + purpose unapproved ⇒ deny transfer. Nhưng cùng class RESTRICTED được xử lý trong approved support case có thể được đọc ở **safe minimal projection**.
+A policy may have the condition: data class `RESTRICTED` + external recipient + unapproved purpose => deny transfer. Yet the same `RESTRICTED` class processed within an approved support case may be readable in a **safe minimal projection**.
 
-### 4.2. Một field có thể mang nhiều attributes
+### 4.2. A Single Field Can Carry Multiple Attributes
 
-contactEmail có thể thuộc semantic type EMAIL, data class RESTRICTED_PERSONAL, purpose SUPPORT, retention policy SUPPORT_CASE, processor role CONTROLLER_SCOPE và region requirement. Không phải mọi attribute đều là một label.
+`contactEmail` may carry semantic type `EMAIL`, data class `RESTRICTED_PERSONAL`, purpose `SUPPORT`, retention policy `SUPPORT_CASE`, processor role `CONTROLLER_SCOPE`, and a region requirement. Not every attribute is a label.
 
-### 4.3. “Multi-label” cần định nghĩa rõ
+### 4.3. "Multi-label" Needs a Clear Definition
 
-Nhiều semantic tags không đồng nghĩa nhiều cấp sensitivity mâu thuẫn. Có thể duy trì **một effective sensitivity level** tại container cùng **nhiều typed attributes** ở field/copy/processing context.
+Multiple semantic tags do not mean multiple conflicting sensitivity levels. You can maintain **one effective sensitivity level** at the container alongside **multiple typed attributes** on the field, copy, or processing context.
 
-### 4.4. Label không tự tạo lawful authorization
+### 4.4. A Label Does Not Create Lawful Authorization by Itself
 
-Một source gắn PUBLIC bởi client không cho phép publish nếu data owner/legal review chưa approved. Ngược lại label HIGHLY_RESTRICTED không quyết định tự động thời gian giữ bao lâu.
+A source marked `PUBLIC` by a client does not authorize publication if data owner/legal review has not approved it. Conversely, a `HIGHLY_RESTRICTED` label does not automatically determine how long to retain data.
 
-### 4.5. Nhãn có thời gian hiệu lực
+### 4.5. Labels Have an Effective Validity Period
 
-Một field hôm nay là unlinked random reference có thể ngày mai được join với identity table. Classification và purpose cần review lại; old labels không bất biến.
+A field that is an unlinked random reference today may be joined with an identity table tomorrow. Classification and purpose require re-review; old labels are not immutable.
 
-### 4.6. Không suy quyền từ nhãn của actor
+### 4.6. Do Not Infer Permissions from the Actor's Label
 
-“Role=ANALYST” và “label=INTERNAL” không đủ. Resource owner, tenant, purpose, recipient, dataset contract và permissions ở PEP vẫn cần.
+"`Role=ANALYST`" and "`label=INTERNAL`" are not enough. Resource owner, tenant, purpose, recipient, dataset contract, and PEP permissions are still required.
 
-## 5. Ví dụ nền tảng Order Platform: một bảng nhiều loại dữ liệu
+## 5. Foundational Order Platform Example: One Table, Many Data Types
 
 ~~~text
 orders
@@ -169,84 +169,84 @@ orders
   marketingConsent      processing eligibility state
 ~~~
 
-### 5.1. Sai lầm: bảng gắn INTERNAL duy nhất
+### 5.1. Mistake: Labeling the Entire Table `INTERNAL`
 
-Nếu serializer/DLP dùng table label, có thể cho phép external notification mang address/fraud notes dù mục đích chỉ order-status.
+If the serializer/DLP relies on the table label, it may allow external notifications carrying address/fraud notes even when the purpose is solely order status.
 
-### 5.2. Sai lầm: bảng gắn RESTRICTED duy nhất rồi mask toàn bộ
+### 5.2. Mistake: Labeling the Entire Table `RESTRICTED` and Masking Everything
 
-Customer không nhìn được orderRef/status, support không tra cứu được đơn, BI không tạo KPI dù có aggregate approved. Dữ liệu được che nhưng business functionality hỏng.
+Customers cannot view `orderRef`/`status`, support cannot look up orders, and BI cannot compute KPIs despite approved aggregates. Data is obscured, yet business functionality breaks.
 
-### 5.3. Một cách mô tả tốt hơn
+### 5.3. A Better Description
 
 | Field | Semantic category | Illustrative sensitivity | Use for status notice |
 |---|---|---|---|
-| orderRef | Linkable business reference | INTERNAL/CONTEXT_REVIEW | Yes, scoped |
-| tenantRef | Tenant key | INTERNAL | Validate, not necessarily export |
-| status | Business status | INTERNAL | Yes |
-| placedAt | Timestamp linked to order | Context-dependent | Only if necessary |
-| shippingAddress | Personal location/contact | RESTRICTED_PERSONAL | No by default |
-| contactEmail | Contact info | RESTRICTED_PERSONAL | Approved channel reference preferred |
-| paymentProviderToken | Payment secret/reference | HIGHLY_RESTRICTED | No |
-| fraudReason | Investigation data | HIGHLY_RESTRICTED | No |
-| marketingConsent | Preference/eligibility | RESTRICTED_PERSONAL | Evaluate if relevant, not export raw |
+| `orderRef` | Linkable business reference | `INTERNAL`/`CONTEXT_REVIEW` | Yes, scoped |
+| `tenantRef` | Tenant key | `INTERNAL` | Validate, not necessarily export |
+| `status` | Business status | `INTERNAL` | Yes |
+| `placedAt` | Timestamp linked to order | Context-dependent | Only if necessary |
+| `shippingAddress` | Personal location/contact | `RESTRICTED_PERSONAL` | No by default |
+| `contactEmail` | Contact info | `RESTRICTED_PERSONAL` | Approved channel reference preferred |
+| `paymentProviderToken` | Payment secret/reference | `HIGHLY_RESTRICTED` | No |
+| `fraudReason` | Investigation data | `HIGHLY_RESTRICTED` | No |
+| `marketingConsent` | Preference/eligibility | `RESTRICTED_PERSONAL` | Evaluate if relevant, not export raw |
 
-Đây là taxonomy minh họa: orderRef có thể linkable/sensitive theo business context; không kết luận PUBLIC chỉ vì định danh không phải giấy tờ nhà nước.
+This is an illustrative taxonomy: `orderRef` can be linkable/sensitive depending on business context; never conclude `PUBLIC` merely because an identifier is not a government-issued ID.
 
-### 5.4. Container-level label vẫn hữu ích
+### 5.4. Container-Level Labels Remain Useful
 
-DB tablespace/backup của Orders có thể cần HIGHLY_RESTRICTED effective protection vì chứa fraud/payment fields. Nhưng một approved status-only view có thể xuất minimal projection có policy riêng sau kiểm chứng.
+The DB tablespace/backup of `Orders` may require `HIGHLY_RESTRICTED` effective protection because it stores fraud/payment fields. However, an approved status-only view can emit a minimal projection with its own policy after verification.
 
-### 5.5. Copy có data classes khác
+### 5.5. Copies Have Different Data Classes
 
-Raw orders snapshot, support-facing view và aggregate revenue report là ba representations khác nhau. Không tự gắn cùng một label xuống mọi output hoặc auto downgrade theo tên view.
+A raw `orders` snapshot, a support-facing view, and an aggregate revenue report are three distinct representations. Do not automatically propagate one label across all outputs or auto-downgrade based on view name.
 
-### 5.6. Metadata phải phản ánh actual bytes
+### 5.6. Metadata Must Reflect Actual Bytes
 
-Bảng “chỉ có status” nhưng một JSONB metadata column chứa full CustomerEntity vẫn có restricted bytes. Field-level scan/contract phải biết nested content, không chỉ top-level schema.
+A table labeled "status only" that contains a JSONB `metadata` column holding a full `CustomerEntity` still holds restricted bytes. Field-level scans/contracts must inspect nested content, not only the top-level schema.
 
-## 6. Hậu quả trong data minimization
+## 6. Consequences in Data Minimization
 
-### 6.1. Không phân biệt field cần và không cần
+### 6.1. Failure to Distinguish Necessary vs. Unnecessary Fields
 
-Nếu toàn bảng được gắn INTERNAL, API dễ copy full entity vì không có field necessity matrix. Nếu tất cả RESTRICTED, team có thể deny rồi workaround bằng file thủ công.
+If the entire table is labeled `INTERNAL`, APIs easily copy the full entity due to the absence of a field necessity matrix. If everything is `RESTRICTED`, teams may deny access and trigger workarounds via manual files.
 
-### 6.2. Collection stage
+### 6.2. Collection Stage
 
-Một form đăng ký cần email hoặc verified channel; nếu schema toàn bộ CUSTOMER_CONFIDENTIAL, developer có thể thêm birthdate/idNumber “sẵn cho tương lai”. Classification level không đánh giá **necessary**.
+A sign-up form needs an email or verified channel; if the whole schema is `CUSTOMER_CONFIDENTIAL`, developers may add `birthdate`/`idNumber` "ready for the future." A classification level does not evaluate **necessity**.
 
-### 6.3. Storage stage
+### 6.3. Storage Stage
 
-Một data lake copy cả raw source với tag INTERNAL, thay vì chỉ approved attributes. Storage rẻ làm phát sinh retention, sharing và breach blast radius.
+A data lake copies the entire raw source under an `INTERNAL` tag instead of only approved attributes. Cheap storage expands retention, sharing, and breach blast radius.
 
-### 6.4. Processing stage
+### 6.4. Processing Stage
 
-Analytics muốn daily counts nhưng truy cập full raw customer dataset vì cùng nhãn. Data minimization yêu cầu compute tại nguồn hoặc aggregate/projection đã duyệt.
+Analytics needs daily counts yet reads the full raw customer dataset because it shares the same label. Data minimization requires computing at the source or using an approved aggregate/projection.
 
-### 6.5. Sharing stage
+### 6.5. Sharing Stage
 
-Delivery partner chỉ cần approved stop/status fields; một label chung không tạo được recipient-specific fieldset và có thể gửi thừa profile hoặc notes.
+A delivery partner only needs approved stop/status fields; a blanket label cannot produce a recipient-specific fieldset and risks sending excess profile data or notes.
 
-### 6.6. Lifecycle stage
+### 6.6. Lifecycle Stage
 
-Một retention TTL chung cho entire table có thể xóa record cần giữ hoặc giữ contact data quá lâu. Purpose and field/copy-specific schedules không nên được suy từ label đơn.
+A single retention TTL for an entire table can delete records that must be preserved or retain contact data too long. Purpose- and field/copy-specific schedules must not be inferred from a single label.
 
-### 6.7. Cách sửa thực tế
+### 6.7. Practical Remediation
 
-Tạo **purpose-to-field necessity matrix**, data catalog có semantic types, source-side projections và tests cho both legitimate output/sensitive omission. Không phải chỉ đổi label PUBLIC → RESTRICTED.
+Build a **purpose-to-field necessity matrix**, a data catalog with semantic types, source-side projections, and tests covering both legitimate output and sensitive omission—not merely flipping `PUBLIC` → `RESTRICTED`.
 
-## 7. Hậu quả trong least-privilege access control
+## 7. Consequences in Least-Privilege Access Control
 
-### 7.1. Label-only authorization là thiếu thông tin
+### 7.1. Label-Only Authorization Is Under-Specified
 
 ~~~text
 if user.canRead("CONFIDENTIAL"):
     return entireCustomerEntity
 ~~~
 
-Đoạn trên là anti-pattern: không kiểm tenant/record ownership, case assignment, action-specific grants, purpose, expiration và fieldset.
+The snippet above is an anti-pattern: it fails to check tenant/record ownership, case assignment, action-specific grants, purpose, expiration, and fieldset.
 
-### 7.2. Quyền cần nhiều chiều
+### 7.2. Access Requires Multiple Dimensions
 
 ~~~text
 Decision inputs:
@@ -260,33 +260,33 @@ Decision inputs:
   current grant, revocation and exception state
 ~~~
 
-### 7.3. Cùng bảng, views khác nhau
+### 7.3. Same Table, Different Views
 
-Customer owner đọc own order status, assigned support đọc safe ticket excerpt, fraud reviewer đọc case-specific restricted reasons, analyst đọc aggregate. Không cần hạ nhãn của raw storage để cấp scoped projection.
+A customer owner reads their own order status, assigned support reads a safe ticket excerpt, a fraud reviewer reads case-specific restricted reasons, and an analyst reads aggregates. You do not need to downgrade raw storage labels to grant scoped projections.
 
-### 7.4. BOLA/IDOR vẫn xảy ra khi label đúng
+### 7.4. BOLA/IDOR Still Happens When Labels Are Correct
 
-Một order của tenant B và tenant A có thể cùng INTERNAL; nếu GET /orders/{id} chỉ kiểm label, A đọc B. Record ownership/tenant boundary độc lập với sensitivity class.
+An order for tenant B and an order for tenant A can both be `INTERNAL`; if `GET /orders/{id}` checks only the label, A reads B. Record ownership and tenant boundaries are independent of sensitivity class.
 
-### 7.5. Broad group labels làm privilege creep
+### 7.5. Broad Group Labels Cause Privilege Creep
 
-Role SUPPORT_READ_CONFIDENTIAL có thể dần nhận quyền tới nhiều datasets không liên quan khi mỗi asset mới được gắn CONFIDENTIAL. Access reviews phải thấy actual effective resources/actions.
+The `SUPPORT_READ_CONFIDENTIAL` role gradually gains access to unrelated datasets whenever each new asset is labeled `CONFIDENTIAL`. Access reviews must inspect actual effective resources and actions.
 
-### 7.6. Restore/admin khác read
+### 7.6. Restore/Admin Differs from Read
 
-Backup operator cần RESTORE vào enclave không tự có quyền DOWNLOAD snapshot hoặc EXPORT raw personal data. Label không thay access action model.
+A backup operator needing `RESTORE` into an enclave does not automatically have permission to `DOWNLOAD` snapshots or `EXPORT` raw personal data. A label does not replace an access action model.
 
-## 8. Hậu quả trong masking và redaction
+## 8. Consequences in Masking and Redaction
 
-### 8.1. Over-masking
+### 8.1. Over-Masking
 
-Nếu mọi field trong RESTRICTED asset bị thay bằng ****, orderRef/status không thể dùng trong support UI và reconciliation. Việc “mask tất cả” không đồng nghĩa least exposure đúng vì tạo workarounds.
+If every field in a `RESTRICTED` asset is replaced with `****`, `orderRef`/`status` becomes unusable in support UIs and reconciliation. "Mask everything" does not equal proper least exposure because it drives workarounds.
 
-### 8.2. Under-masking
+### 8.2. Under-Masking
 
-Nếu một asset chỉ có INTERNAL label và redactor bỏ qua mọi field, contactEmail, auth token hoặc free-text restricted note có thể vào API response/log.
+If an asset only carries an `INTERNAL` label and the redactor skips every field, `contactEmail`, auth tokens, or free-text restricted notes can enter API responses and logs.
 
-### 8.3. Field-aware projection
+### 8.3. Field-Aware Projection
 
 ~~~json
 {
@@ -295,27 +295,27 @@ Nếu một asset chỉ có INTERNAL label và redactor bỏ qua mọi field, co
 }
 ~~~
 
-Đây là example DTO cho approved customer status view. Raw table vẫn có contact/secret fields nhưng **không được serialize** vào output.
+This is an example DTO for an approved customer status view. The raw table still holds contact/secret fields, yet they are **never serialized** into the output.
 
-### 8.4. Free-text fields là điểm khó
+### 8.4. Free-Text Fields Are a Pain Point
 
-support.notes có thể chứa address, health-like information, passwords hoặc không có gì nhạy cảm tùy record. Một nhãn duy nhất cho NOTES không đủ; cần contextual scanning, human review, per-view field omission/redaction và safe failure mode.
+`support.notes` may contain addresses, health-like information, passwords, or nothing sensitive depending on the record. A single label for `NOTES` is insufficient; contextual scanning, human review, per-view field omission/redaction, and a safe failure mode are required.
 
-### 8.5. Structured tags hỗ trợ nhưng không thay kiểm bytes
+### 8.5. Structured Tags Help but Do Not Replace Byte Inspection
 
-Một field được gắn safeStatus=true trong DTO nhưng custom serializer/debug mapper thêm extraProperties vẫn có thể leak. Test actual serialized payload và error/header/log paths.
+A field tagged `safeStatus=true` in a DTO can still leak if a custom serializer or debug mapper appends `extraProperties`. Test the actual serialized payload plus error, header, and log paths.
 
-### 8.6. Masking không tạo anonymity
+### 8.6. Masking Does Not Create Anonymity
 
-Partial email, masked card suffix hoặc stable token có thể linkable. Data class và purpose/recipient restrictions vẫn còn khi re-identification risk chưa được đánh giá.
+Partial emails, masked card suffixes, or stable tokens can remain linkable. Data class and purpose/recipient restrictions still apply until re-identification risk has been evaluated.
 
-## 9. Hậu quả trong DLP và monitoring
+## 9. Consequences in DLP and Monitoring
 
-### 9.1. FPR và FNR cùng tăng theo cách khác nhau
+### 9.1. FPR and FNR Rise in Different Ways
 
-Một DLP rule “block any RESTRICTED asset” gây false positive policy action với approved public excerpt. Một rule “allow any INTERNAL asset” gây false negative violation khi dataset chứa hidden personal fields.
+A DLP rule "block any `RESTRICTED` asset" causes false-positive policy actions on approved public excerpts. A rule "allow any `INTERNAL` asset" causes false-negative violations when a dataset holds hidden personal fields.
 
-### 9.2. Detector, approved label và action tách nhau
+### 9.2. Separate Detector, Approved Label, and Action
 
 ~~~mermaid
 flowchart LR
@@ -326,41 +326,41 @@ flowchart LR
     E --> V["Observed test sinks and safe findings"]
 ~~~
 
-### 9.3. Một pattern match không tự xác định data class
+### 9.3. A Pattern Match Does Not Determine Data Class by Itself
 
-Một mã kho 12 số có thể match government-ID regex; một note tự do không match lại chứa PII hiếm. Tạo independent oracle và hard negatives/positives.
+A 12-digit warehouse code may match a government-ID regex; a free-form note that does not match may still contain rare PII. Establish an independent oracle alongside hard negatives and positives.
 
-### 9.4. False positive không nên chữa bằng global allowlist
+### 9.4. False Positives Should Not Be Fixed with a Global Allowlist
 
-Nếu customerRef bị nhận nhầm sensitive ID, suppress đúng rule/field/source/version khi được review, không ignore tất cả 12-digit values trong toàn nền tảng.
+If `customerRef` is misidentified as a sensitive ID, suppress specifically by rule/field/source/version once reviewed—do not ignore all 12-digit values platform-wide.
 
-### 9.5. False negative do blanket label
+### 9.5. False Negatives Caused by Blanket Labels
 
-Thử thêm fake sensitive marker vào newly added JSON field trong INTERNAL event; nếu DLP vẫn cho external transfer, label policy thiếu coverage.
+Try inserting a fake sensitive marker into a newly added JSON field inside an `INTERNAL` event; if DLP still permits external transfer, the label policy lacks coverage.
 
-### 9.6. Alert noise không chứng minh controls an toàn
+### 9.6. Alert Noise Does Not Prove Safe Controls
 
-100 alerts giống nhau cho một incident có thể là duplicate, không phải 99 false positives. Scanner không chạy nên 0 alerts là health failure, không phải privacy PASS.
+100 identical alerts for a single incident may be duplicates, not 99 false positives. Zero alerts because the scanner is not running is a health failure, not a privacy `PASS`.
 
-## 10. Hậu quả với retention, deletion và legal hold
+## 10. Consequences for Retention, Deletion, and Legal Hold
 
-### 10.1. Classification label không phải retention rule
+### 10.1. A Classification Label Is Not a Retention Rule
 
-Một account profile, invoice record, login security log và backup snapshot có thể cùng RESTRICTED nhưng retention anchors/requirements khác. Gắn một TTL cho mọi data loại đó có thể vi phạm policy.
+An account profile, invoice record, login security log, and backup snapshot may all be `RESTRICTED`, yet have different retention anchors and requirements. Attaching one TTL to all data of that class can violate policy.
 
-### 10.2. Delete all theo nhãn có nguy cơ
+### 10.2. Deleting All by Label Carries Risk
 
-Nếu DELETE_ALL_RESTRICTED chạy khi user rút optional marketing permission, hệ thống có thể xóa invoices hoặc security records còn nghĩa vụ giữ. Ngược lại, giữ toàn bộ RESTRICTED vì một legal hold gây over-retention.
+If `DELETE_ALL_RESTRICTED` runs when a user withdraws optional marketing permission, the system may delete invoices or security records still under preservation obligations. Conversely, keeping all `RESTRICTED` data because of a single legal hold causes over-retention.
 
-### 10.3. Legal hold có scope
+### 10.3. Legal Holds Have Scope
 
-Một hold cho ticket A1 không hợp thức hóa giữ mọi tickets/copies vô hạn. Dùng record/case/owner/time-bound preservation policy và audit.
+A hold on ticket `A1` does not legitimize retaining all tickets or copies indefinitely. Use record/case/owner/time-bound preservation policies and auditing.
 
-### 10.4. Bản sao có disposition khác
+### 10.4. Copies Have Different Dispositions
 
-Raw event trong DLQ, approved aggregate, backup tape, test clone và customer profile có retention/cleanup capacities riêng; không kế thừa một global label để tuyên bố “đã xóa”.
+Raw events in a DLQ, approved aggregates, backup tapes, test clones, and customer profiles have distinct retention and cleanup capabilities; do not inherit a global label to claim "deleted."
 
-### 10.5. Delete cần graph
+### 10.5. Deletion Requires a Graph
 
 ~~~mermaid
 flowchart TD
@@ -377,70 +377,70 @@ flowchart TD
     V --> E
 ~~~
 
-### 10.6. Restore sau deletion
+### 10.6. Restore After Deletion
 
-Snapshot có old labels hoặc đã xóa record ở primary. Khi restore phải áp current restrictions, deletion ledger và IAM trước serving; một label chung không giải quyết sự hồi sinh dữ liệu.
+A snapshot carries old labels or records already deleted from primary storage. Upon restore, current restrictions, deletion ledgers, and IAM must be applied before serving; a blanket label cannot prevent data resurrection.
 
-## 11. Độ hạt đúng: asset, field, record, span và representation
+## 11. Right Granularity: Asset, Field, Record, Span, and Representation
 
-### 11.1. Không có một độ hạt tối ưu cho mọi hệ thống
+### 11.1. No Single Granularity Fits Every System
 
-Classification ở mức file có thể phù hợp tài liệu độc lập đồng nhất, nhưng một database table hàng triệu rows với schema hỗn hợp cần ít nhất field semantics; records hoặc spans có thể mang mức nhạy cảm khác nhau.
+File-level classification may suit standalone homogeneous documents, whereas a multi-million-row database table with a mixed schema needs at least field semantics; individual records or spans can also carry distinct sensitivity levels.
 
-### 11.2. Các lớp độ hạt
+### 11.2. Granularity Layers
 
-| Layer | Đối tượng | Phù hợp khi | Giới hạn |
+| Layer | Subject | Appropriate when | Limitation |
 |---|---|---|---|
-| System | Database/account | Baseline storage/IAM | Quá thô cho business projection |
-| Dataset/table | Logical data asset | Thống nhất use/risk hoặc container max | Không thấy mixed fields |
-| Column/field | Known structured schema | Email, token, status khác nhau | Không thấy varying free text |
-| Record/row | Case-specific sensitivity/tenant | Fraud flag, restricted case, ownership | Tốn metadata/complexity |
+| System | Database/account | Baseline storage/IAM | Too coarse for business projection |
+| Dataset/table | Logical data asset | Uniform use/risk or container max | Blind to mixed fields |
+| Column/field | Known structured schema | Email, token, status differ | Blind to varying free text |
+| Record/row | Case-specific sensitivity/tenant | Fraud flag, restricted case, ownership | Metadata/complexity cost |
 | Nested path | JSON, GraphQL, Protobuf | Dynamic/nested sensitive fields | Schema drift/unknown keys |
 | Text span/attachment segment | Free text/multimodal | Contextual redaction | Detector uncertainty |
 | Derived output | View/report/aggregate/embedding | Transformed representation | Re-identification/copy lineage |
-| Copy/recipient | Export, log, backup, SaaS | Exposure và operational scope khác | Không thay semantic label |
-| Processing event | Purpose and action at time T | Dynamic consent/grant/retention | Không là data type |
+| Copy/recipient | Export, log, backup, SaaS | Exposure and operational scope differ | Does not replace semantic label |
+| Processing event | Purpose and action at time T | Dynamic consent/grant/retention | Not a data type |
 
-### 11.3. Độ hạt tối thiểu cần thiết
+### 11.3. Minimum Necessary Granularity
 
-Chọn granular đủ để phân biệt **các chính sách, quyền và rủi ro có tác động vật chất**, không nhất thiết gắn nhãn mỗi byte. Ví dụ tất cả 1.000 columns có cùng nghĩa vụ thì grouped fieldset có thể hợp lý nếu được review.
+Choose granularity fine enough to distinguish **policies, permissions, and risks with material impact**, without necessarily labeling every byte. For instance, if 1,000 columns share identical obligations, a grouped fieldset may be reasonable once reviewed.
 
-### 11.4. Container label là mức xử lý bảo vệ tổng
+### 11.4. Container Label as the Overall Protection Posture
 
-Nếu dataset chứa paymentToken HIGHLY_RESTRICTED, storage snapshot có thể cần higher effective protection. Nhưng status-only projection không tự mang mọi field cấm; nó có label/use contract riêng sau đánh giá.
+If a dataset contains `HIGHLY_RESTRICTED` `paymentToken`, storage snapshots may need higher effective protection. Yet a status-only projection does not inherently carry forbidden fields; it holds its own reviewed label/use contract.
 
-### 11.5. Mixed sensitivity trong một row
+### 11.5. Mixed Sensitivity Within One Row
 
-Một order có RESTRICTED address và INTERNAL status, các trường vẫn cần bảo vệ khác nhau; row-level label chỉ là bổ sung, không thay field classification.
+An order has a `RESTRICTED` address and an `INTERNAL` status, so fields still require distinct protection; row-level labels are supplemental and do not replace field classification.
 
-### 11.6. Sự thay đổi theo ngữ cảnh
+### 11.6. Context-Driven Changes
 
-Một identifier có thể nhận linkability tăng khi join với profile hoặc đưa sang recipient khác. Độ hạt cần kèm provenance và purpose, không chỉ tĩnh theo path.
+An identifier can gain linkability when joined with a profile or sent to another recipient. Granularity must incorporate provenance and purpose, rather than staying purely static by path.
 
-## 12. Data taxonomy: thiết kế nhãn có ngữ nghĩa và owner
+## 12. Data Taxonomy: Designing Labels with Semantics and Owners
 
-### 12.1. Phải mô tả label, không chỉ tên
+### 12.1. Describe Labels, Not Just Names
 
-Một taxonomy minh họa:
+An illustrative taxonomy:
 
-| Label | Ý nghĩa | Default protective stance |
+| Label | Meaning | Default protective stance |
 |---|---|---|
-| PUBLIC_APPROVED | Được phát hành theo scope đã duyệt | Publication contract applies |
-| INTERNAL | Nội bộ, không tự public | Authenticated/need-to-know |
-| CONFIDENTIAL | Thông tin business hoặc cá nhân nhạy cảm hơn | Restricted access/sharing |
-| RESTRICTED_PERSONAL | Personal information theo approved policy | Field/purpose/subject controls |
-| HIGHLY_RESTRICTED | Tác động cao, secrets hoặc protected categories | Strong access and review |
-| UNKNOWN | Chưa đủ approved evidence | Restrict/review |
-| DISPUTED | Có conflicting label evidence | Hold unsafe external use |
-| EXCEPTION_SCOPED | Miễn một rule cụ thể theo approval | Scope/expiry; not public |
+| `PUBLIC_APPROVED` | Approved for release within reviewed scope | Publication contract applies |
+| `INTERNAL` | Internal, not public by default | Authenticated/need-to-know |
+| `CONFIDENTIAL` | More sensitive business or personal information | Restricted access/sharing |
+| `RESTRICTED_PERSONAL` | Personal information under approved policy | Field/purpose/subject controls |
+| `HIGHLY_RESTRICTED` | High impact, secrets, or protected categories | Strong access and review |
+| `UNKNOWN` | Insufficient approved evidence | Restrict/review |
+| `DISPUTED` | Conflicting label evidence exists | Hold unsafe external use |
+| `EXCEPTION_SCOPED` | Exempted from a specific rule by approval | Scope/expiry; not public |
 
-**Không xem bảng này là taxonomy pháp lý bắt buộc**; nhãn thực tế tùy chương trình và có thể không xếp thành một trật tự tuyến tính.
+**Do not treat this table as a mandatory legal taxonomy**; actual labels depend on the program and may not form a strict linear order.
 
-### 12.2. Không ép mọi nhãn thành một con số
+### 12.2. Do Not Force Every Label into a Single Number
 
-Health data, active credentials và commercially confidential pricing có control obligations khác, dù cùng high sensitivity. Một rank chỉ phù hợp cho baseline protection ordering **được thiết kế có chủ đích**, còn policy obligations cần typed data categories.
+Health data, active credentials, and commercially confidential pricing carry different control obligations despite sharing high sensitivity. A rank works only for **intentionally designed** baseline protection ordering, whereas policy obligations require typed data categories.
 
-### 12.3. Typed semantic categories
+### 12.3. Typed Semantic Categories
 
 ~~~text
 dataCategory:
@@ -454,66 +454,66 @@ dataCategory:
   SECURITY_AUDIT_EVENT
 ~~~
 
-Một asset có thể chứa nhiều categories cùng lúc. Không biến semantic category thành một global sensitivity enum duy nhất.
+One asset can hold multiple categories simultaneously. Never collapse semantic categories into a single global sensitivity enum.
 
-### 12.4. Mapping label → controls cần version
+### 12.4. Label-to-Controls Mapping Needs Versioning
 
-Khi policy đổi yêu cầu masking hoặc retention, updated mapping phải có version/effective time; không retroactively áp nhầm old approval cho new data use.
+When policy updates masking or retention requirements, the updated mapping must carry a version and effective timestamp; do not retroactively misapply an old approval to a new data use.
 
-### 12.5. Một nhãn cần nguồn quyết định
+### 12.5. Every Label Needs a Decision Source
 
-Field/path label nên có approved owner, semantic rationale, policyRef, effective time và evidence. “Model predicted RESTRICTED” là candidate, không tự là authoritative data owner approval.
+A field/path label should include an approved owner, semantic rationale, `policyRef`, effective time, and evidence. "Model predicted `RESTRICTED`" is a candidate, not an authoritative data owner approval.
 
-### 12.6. Taxonomy quá phức tạp cũng là anti-pattern
+### 12.6. Overly Complex Taxonomies Are Also an Anti-Pattern
 
-Nếu có quá nhiều labels chồng lấn và không phân biệt nghĩa vụ, teams sẽ chọn default. Ưu tiên số nhãn vừa đủ cho material control differences, typed attributes rõ và review pathway.
+If there are too many overlapping labels without clear control distinctions, teams fall back to defaults. Prefer just enough labels to capture material control differences, clear typed attributes, and straightforward review pathways.
 
-## 13. Classification state và confidence không phải sensitivity
+## 13. Classification State and Confidence Are Not Sensitivity
 
-### 13.1. Bốn lớp trạng thái khác nhau
+### 13.1. Four Distinct State Layers
 
-- **Candidate label:** rule/model/schema detector đề nghị.
-- **Approved label:** owner/policy authority xác nhận.
-- **Effective control:** gateway/DB/service đang thực sự bảo vệ.
+- **Candidate label:** proposed by a rule, model, or schema detector.
+- **Approved label:** confirmed by the owner or policy authority.
+- **Effective control:** what the gateway, DB, or service actually enforces.
 - **Evidence state:** verified, observed, self-attested, unknown.
 
-Một trường có candidate PUBLIC không thể dùng làm lý do external export nếu chưa approved.
+A field with candidate `PUBLIC` cannot justify external export until approved.
 
-### 13.2. Confidence score khác approval
+### 13.2. Confidence Score Differs from Approval
 
-Model score 0.97 là output mô hình, không đồng nghĩa 97% chứng minh data là public, và không làm thay lawful review. Ground truth độc lập cần được dùng khi đánh giá rules.
+A model score of `0.97` is a model output, not 97% proof that data is public, nor a substitute for lawful review. Independent ground truth must be used when evaluating rules.
 
-### 13.3. UNKNOWN không bằng LOW
+### 13.3. `UNKNOWN` Does Not Equal `LOW`
 
-Unknown là thiếu thông tin. Đặt default safe interim xử lý trong approved policy, ví dụ restrict external sharing và route owner review. Không tự classify thành HIGHLY_RESTRICTED vĩnh viễn nếu không có evidence.
+`UNKNOWN` means missing information. Establish a safe interim handling default in approved policy—such as restricting external sharing and routing to owner review. Do not classify as `HIGHLY_RESTRICTED` permanently without evidence.
 
-### 13.4. DISPUTED có nghĩa gì?
+### 13.4. What Does `DISPUTED` Mean?
 
-Một field được data owner đánh INTERNAL nhưng DLP thấy regulated ID; hoặc taxonomy cũ và mới xung đột. Cần adjudication và giữ safe controls trong lúc review, không chọn nhãn thấp nhất để thông qua release.
+A field is marked `INTERNAL` by the data owner while DLP detects a regulated ID; or old and new taxonomies conflict. Adjudication is needed while keeping safe controls active during review—never pick the lowest label to push a release through.
 
-### 13.5. Label inheritance cần provenance
+### 13.5. Label Inheritance Requires Provenance
 
-Nếu output kế thừa RESTRICTED từ raw source, ghi inheritedFrom và transformVersion. Sau một transform được duyệt, reviewer có thể xác nhận output class khác; không được auto downgrade chỉ bởi transformName=HASH.
+If an output inherits `RESTRICTED` from a raw source, record `inheritedFrom` and `transformVersion`. After an approved transformation, a reviewer may confirm a different output class; never auto-downgrade solely because `transformName=HASH`.
 
-### 13.6. Đừng kết luận bằng ô màu
+### 13.6. Do Not Draw Conclusions from Colored Tiles
 
-Dashboard có 100% green labels nhưng connector lỗi có thể chỉ thấy 60% source. Label coverage và sensor health là các metrics khác nhau.
+A dashboard showing 100% green labels while a connector is failing might only see 60% of sources. Label coverage and sensor health are separate metrics.
 
-## 14. Container inheritance: dùng max-protection đúng cách
+## 14. Container Inheritance: Using Max-Protection Correctly
 
-### 14.1. Bảo vệ storage container theo dữ liệu rủi ro cao nhất
+### 14.1. Protect the Storage Container According to Its Highest-Risk Data
 
-Một file export chứa cả public product info và payment secret nên **môi trường lưu, ACL và vận chuyển** đủ bảo vệ secret. Không phải vì public field mà file được phép public.
+An export file containing both public product info and a payment secret requires **storage environment, ACL, and transit** controls sufficient for the secret. A public field does not make the file safe for public release.
 
-### 14.2. Nhưng không bắt buộc mọi field có cùng nghĩa vụ
+### 14.2. Yet Every Field Need Not Share Identical Obligations
 
-Có thể tách raw mixed file thành protected storage và các **purpose-specific, reviewed projections**. Ngay sau transform, policy mới của output cần được xác định theo actual content/recipient.
+A raw mixed file can be separated into protected storage and **purpose-specific, reviewed projections**. Immediately after transformation, the output's new policy must be determined from actual content and recipient.
 
-### 14.3. Khi thứ tự mức sensitivity không đầy đủ
+### 14.3. When Sensitivity Ordering Is Partial
 
-Các categories có obligations không so sánh bằng một rank. Thay vì MAX(label) đơn giản, tính **hợp các nghĩa vụ bảo vệ** theo taxonomy và container policy, ví dụ both confidentiality and credential-handling restrictions.
+Categories can carry obligations incomparable by a single rank. Rather than a simple `MAX(label)`, compute the **union of protective obligations** per taxonomy and container policy—for example, both confidentiality and credential-handling restrictions.
 
-### 14.4. Một công thức khái niệm
+### 14.4. A Conceptual Formula
 
 ~~~text
 containerProtection =
@@ -528,27 +528,27 @@ projectionClass =
     reviewedClass(actualOutput, sourceLineage, transform, destination)
 ~~~
 
-### 14.5. Khác biệt between aggregation và raw copy
+### 14.5. Difference Between Aggregation and Raw Copy
 
-Dataset raw có mixed fields; reviewed aggregate có thể có lower disclosure risk, nhưng single-subject cohort hoặc differencing vẫn lộ information. Không cho classifier tự gắn PUBLIC chỉ vì functionName=AGGREGATE.
+The raw dataset holds mixed fields; a reviewed aggregate may pose lower disclosure risk, yet single-subject cohorts or differencing can still expose information. Do not let a classifier auto-tag `PUBLIC` just because `functionName=AGGREGATE`.
 
-### 14.6. Không có automatic exemption theo location
+### 14.6. No Automatic Exemption by Location
 
-Backup/raw staging ở encrypted cloud vẫn có high sensitivity. Test không có production credentials không chứng minh data là synthetic.
+Backups or raw staging in an encrypted cloud remain high-sensitivity. Test environments lacking production credentials do not prove the data is synthetic.
 
-## 15. Nested JSON, schema-less stores và dynamic fields
+## 15. Nested JSON, Schema-Less Stores, and Dynamic Fields
 
-### 15.1. Tên table/document collection không nói hết nội dung
+### 15.1. Table/Collection Names Do Not Tell the Full Content Story
 
-Một collection customer_events gồm:
-- V1: orderRef, status.
-- V2: thêm shippingAddress.
-- V3: thêm metadata.debugContext chứa contactEmail.
-- V4: arbitrary attributes từ upstream third-party.
+A `customer_events` collection evolves:
+- V1: `orderRef`, `status`.
+- V2: adds `shippingAddress`.
+- V3: adds `metadata.debugContext` containing `contactEmail`.
+- V4: arbitrary attributes from an upstream third party.
 
-Nếu cả collection có label INTERNAL, rule theo level 0 bỏ qua trường mới.
+If the entire collection is labeled `INTERNAL`, level-0 rules ignore newly added fields.
 
-### 15.2. Field paths và wildcards
+### 15.2. Field Paths and Wildcards
 
 ~~~text
 events.orderRef                     -> INTERNAL_LINKABLE
@@ -559,83 +559,83 @@ events.metadata.extra.*             -> UNKNOWN_RESTRICT
 events.auth.*                       -> HIGHLY_RESTRICTED_OR_FORBIDDEN
 ~~~
 
-Wildcards phải được review và không tự gắn nhãn thấp cho unknown content.
+Wildcards must be reviewed and must never auto-assign low labels to unknown content.
 
-### 15.3. No free-form “catch all” external serialization
+### 15.3. No Free-Form "Catch-All" External Serialization
 
-Developer tạo DTO status nhưng dùng additionalProperties để copy mọi keys mới từ source sang target. Dù known fields đúng label, dữ liệu mới có thể lọt. Target nên default reject/quarantine unknown field.
+A developer builds a status DTO but uses `additionalProperties` to copy any new keys from source to target. Even if known fields carry valid labels, new data can slip through. Targets should reject or quarantine unknown fields by default.
 
-### 15.4. Content detection chỉ là một lớp
+### 15.4. Content Detection Is Only One Layer
 
-PII detector có thể bỏ sót hidden data hoặc báo nhầm orderRef. Cần data contracts/schema review và synthetic positives/negatives cùng actual serialized bytes.
+A PII detector can miss hidden data or flag `orderRef` by mistake. Data contracts/schema reviews and synthetic positives/negatives verified on actual serialized bytes are necessary.
 
-### 15.5. JSON arrays có mixed records
+### 15.5. JSON Arrays with Mixed Records
 
-Một array tickets có mỗi case sensitivity/tenant khác. Không serialize cả list vì root label INTERNAL; áp filtering từng element/record và fieldset.
+A `tickets` array has items with differing case sensitivities and tenants. Do not serialize the entire list just because the root label is `INTERNAL`; apply per-element/record filtering and fieldset enforcement.
 
-### 15.6. Schema evolution review trigger
+### 15.6. Schema Evolution Review Triggers
 
-Nếu upstream thêm nested field, kiểm label, purpose, authorized recipients và runtime mapping. Old signed fieldset chưa tự bao gồm key mới.
+Whenever an upstream source adds a nested field, verify label, purpose, authorized recipients, and runtime mapping. A previously signed fieldset does not automatically include new keys.
 
-## 16. Free text, attachments và unstructured data
+## 16. Free Text, Attachments, and Unstructured Data
 
-### 16.1. Một label chung cho “notes” không đủ ngữ cảnh
+### 16.1. One Blanket Label for "Notes" Lacks Context
 
-Support notes có thể chứa thông tin public product, customer addresses, personal/health-like data, credentials hoặc complaint detail. Một nhãn INTERNAL cho mọi notes có thể under-protect; RESTRICTED cho mọi bytes có thể overblock legitimate safe excerpts.
+Support notes can hold public product details, customer addresses, personal/health-like information, credentials, or complaint specifics. An `INTERNAL` label across all notes risks under-protection; `RESTRICTED` across every byte can overblock legitimate safe excerpts.
 
-### 16.2. Vai trò của content scanning
+### 16.2. The Role of Content Scanning
 
-Scanner giúp tìm entity/secret candidates trong text/image/PDF/OCR, nhưng không tự chứng minh lawfulness hay owner semantics. Ground truth có context, sample provenance và reviewer.
+Scanners help locate entity/secret candidates inside text, images, PDFs, or OCR output, yet cannot independently prove lawfulness or owner semantics. Ground truth requires context, sample provenance, and a reviewer.
 
-### 16.3. Redaction theo span và purpose
+### 16.3. Redaction by Span and Purpose
 
-Một assigned support case có thể cần summary an toàn, không cần raw attachment. Implement source-side detection+redaction/projection, human review khi high risk, test literal bytes và output utility.
+An assigned support case may need a safe summary rather than the raw attachment. Implement source-side detection plus redaction/projection, human review for high risk, and tests on literal bytes and output utility.
 
-### 16.4. Embedded file metadata
+### 16.4. Embedded File Metadata
 
-PDF filenames, EXIF/geolocation, comments, hidden spreadsheet sheets hoặc ZIP filenames có thể chứa personal data ngay khi visible text đã clean. Label asset/content/metadata riêng trong model.
+PDF filenames, EXIF/geolocation, comments, hidden spreadsheet tabs, or ZIP filenames can hold personal data even after visible text is clean. Label asset, content, and metadata separately in your model.
 
-### 16.5. Unknown content fail-safe
+### 16.5. Unknown Content Fail-Safe
 
-Một OCR parser lỗi hoặc archive unsupported không được tự gắn PUBLIC vì scanner trả 0 hits. Mark UNSCANNED/UNKNOWN and restrict external egress theo policy.
+A failed OCR parser or unsupported archive must never default to `PUBLIC` merely because the scanner returned 0 hits. Mark it `UNSCANNED`/`UNKNOWN` and restrict external egress per policy.
 
-### 16.6. Không sinh leakage từ review
+### 16.6. Do Not Generate Leakage Through Review
 
-Một DLP finding không cần full offending text trong Slack/CI. Lưu safe findingRef, ruleRef, span range và protected evidence reference dưới IAM/retention.
+A DLP finding does not need the full offending text posted in Slack or CI. Store a safe `findingRef`, `ruleRef`, span range, and protected evidence reference under IAM and retention controls.
 
-## 17. Multi-tenant, ownership và record-level sensitivity
+## 17. Multi-Tenant, Ownership, and Record-Level Sensitivity
 
-### 17.1. Một nhãn chung không chứa tenant boundary
+### 17.1. A Blanket Label Does Not Enforce Tenant Boundaries
 
-Order A và B đều INTERNAL nhưng không được đọc chéo. Sensitivity class không thay tenantRef, subjectRef hay resource ownership checks.
+Order A and Order B are both `INTERNAL`, yet must never be read across tenants. Sensitivity class does not replace `tenantRef`, `subjectRef`, or resource ownership checks.
 
-### 17.2. Row-level special states
+### 17.2. Row-Level Special States
 
-Một ticket thường có safeSummary, nhưng case flagged legal hold hoặc fraud investigation có restricted materials. Có thể cần row-level policy flag/label bên cạnh field labels.
+An ordinary ticket has `safeSummary`, while a case flagged for legal hold or fraud investigation carries restricted materials. Row-level policy flags/labels may be needed alongside field labels.
 
-### 17.3. Không để row label do client tự đặt
+### 17.3. Never Let Clients Set Row Labels
 
-Nếu request body có classification=PUBLIC, điều đó không thay approved owner/privacy decision. Use trusted server-side record state và authorized workflow.
+If a request body passes `classification=PUBLIC`, that never overrides an approved owner/privacy decision. Rely on trusted server-side record state and authorized workflows.
 
-### 17.4. Case assignment theo thời gian
+### 17.4. Time-Bound Case Assignment
 
-Support user được quyền xem ticket A hôm nay nhưng assignment đổi ngày mai; global INTERNAL/RESTRICTED label không capture revocation. Authorization cần evaluate current case relationship.
+A support user may view ticket A today, yet assignment changes tomorrow; a global `INTERNAL`/`RESTRICTED` label fails to capture revocation. Authorization must evaluate the current case relationship.
 
-### 17.5. Shared tables cần RLS/resource filtering
+### 17.5. Shared Tables Need RLS/Resource Filtering
 
-PostgreSQL RLS hoặc application checks có thể áp tenant; test bằng actual app roles và connection pool reuse. Superuser scan không phản ánh effective client access.
+PostgreSQL RLS or application checks can enforce tenant isolation; test using actual app roles and connection pool reuse. Superuser scans do not reflect effective client access.
 
-### 17.6. Rủi ro index/cache
+### 17.6. Index/Cache Risks
 
-Search index giữ documents từ nhiều tenants dù source DB được bảo vệ. Query filter phải được enforcement ở retrieval boundary, không chỉ prompt rule “đừng tiết lộ”.
+A search index holds documents from multiple tenants even when the source DB is protected. Query filters must be enforced at the retrieval boundary, not merely via a prompt instruction saying "do not disclose."
 
-## 18. Derived data: BI, pseudonyms, aggregates và AI/RAG
+## 18. Derived Data: BI, Pseudonyms, Aggregates, and AI/RAG
 
-### 18.1. Transform không tự xóa nghĩa vụ
+### 18.1. Transformations Do Not Automatically Erase Obligations
 
-Stable pseudonymous IDs có thể link được với source; embedded vectors có thể tiết lộ information; summaries có thể trích raw personal note.
+Stable pseudonymous IDs can remain linkable to the source; embedding vectors can leak information; summaries can quote raw personal notes.
 
-### 18.2. Inheritance theo lineage, sau đó review
+### 18.2. Lineage-Based Inheritance, Followed by Review
 
 ~~~mermaid
 flowchart LR
@@ -647,59 +647,59 @@ flowchart LR
     V --> E["Test re-identification and allowed fields"]
 ~~~
 
-### 18.3. Raw staging chưa bao giờ trở nên “safe” vì BI report
+### 18.3. Raw Staging Never Becomes "Safe" Because of a BI Report
 
-Một report cuối đã aggregate nhưng raw ETL landing/temporary files còn full customer rows. Gắn cùng “ANALYTICS_PUBLIC” label cho cả pipeline là dưới bảo vệ nghiêm trọng.
+A final report is aggregated, yet raw ETL landing and temporary files still hold full customer rows. Applying one `"ANALYTICS_PUBLIC"` label across the whole pipeline severely under-protects raw stages.
 
-### 18.4. AI use needs purpose separation
+### 18.4. AI Use Needs Purpose Separation
 
-Một inference request phục vụ assigned case không tự cho phép training, evaluation, logging hoặc model improvement với raw content. Data class không quyết định quyền bên nhận dùng lại.
+An inference request serving an assigned case does not authorize training, evaluation, logging, or model improvement on raw content. Data class does not decide recipient reuse rights.
 
-### 18.5. Retrieval security
+### 18.5. Retrieval Security
 
-Một RAG index chứa restricted documents và approved public glossary. Không gắn một vectorStore=INTERNAL rồi trả mọi chunks cho user; enforce source document permissions, fieldset, tenant, purpose ở retrieval.
+A RAG index stores restricted documents alongside an approved public glossary. Do not attach one `vectorStore=INTERNAL` label and return any chunk to users; enforce source document permissions, fieldset, tenant, and purpose at retrieval time.
 
-### 18.6. Differential disclosure
+### 18.6. Differential Disclosure
 
-Aggregate của nhóm một người hoặc nhiều reports có thể suy ngược subject. Label output theo actual leakage risk và audience, không chỉ SQL GROUP BY.
+Single-subject aggregates or overlapping reports can re-identify individuals. Label outputs based on actual leakage risk and audience, not merely SQL `GROUP BY`.
 
-## 19. Logs, traces, backups và test copies
+## 19. Logs, Traces, Backups, and Test Copies
 
-### 19.1. ENV=TEST không tự cho phép PUBLIC
+### 19.1. `ENV=TEST` Does Not Authorize `PUBLIC`
 
-Một staging database restore từ production có raw personal data và old credentials. Nếu label=TEST_DATA được dùng làm allow public log/export, đó là under-classification.
+A staging database restored from production contains raw personal data and old credentials. Using `label=TEST_DATA` to permit public logs or exports constitutes under-classification.
 
-### 19.2. Logs có per-field exemptions và secrets
+### 19.2. Logs Have Per-Field Exemptions and Secrets
 
-App log success path chỉ ghi eventRef nhưng exception handler dump full request. Một label=INTERNAL cho toàn log service che rủi ro ở error path; cần safe logging schema và runtime scan.
+The application success log writes only `eventRef`, whereas the exception handler dumps the full request. One `label=INTERNAL` across the entire logging service hides risk on error paths; safe logging schemas and runtime scans are required.
 
-### 19.3. Trace labels/metric dimensions
+### 19.3. Trace Labels / Metric Dimensions
 
-Một request tag customerEmail trong trace baggage hay metric label có thể chuyển sang vendor APM, ngay khi payload đã sanitized. Source field labels không tự propagate sang secondary telemetry.
+A request tagging `customerEmail` in trace baggage or metric labels can send it to a vendor APM even after payload sanitization. Source field labels do not automatically propagate to secondary telemetry.
 
-### 19.4. Backup label cần mức container, nhưng restore cần current policy
+### 19.4. Backups Need Container-Level Protection, Restores Need Current Policy
 
-Backup snapshot lưu đầy đủ mixed classes cần container-level protection; granular field tagging nội bộ có thể không truy xuất nếu immutable. Restore phải apply current data access, labels, legal holds, deletion/restriction state trước serving.
+Backup snapshots storing mixed classes require container-level protection; internal granular field tagging may not be queryable if immutable. Restores must apply current data access rules, labels, legal holds, and deletion/restriction states before serving.
 
-### 19.5. Test clones và synthetic copies
+### 19.5. Test Clones and Synthetic Copies
 
-Synthetic fixture được generator chứng minh nguồn/identity không trùng production có thể có handling khác raw prod clone, nhưng environment tag không thay provenance review.
+Synthetic fixtures proven by the generator not to collide with production sources/identities can be handled differently from raw prod clones, yet environment tags do not replace provenance review.
 
-### 19.6. Retention cho từng copy
+### 19.6. Per-Copy Retention
 
-Một ERROR_LOG, RAW_DB_BACKUP, AGGREGATE_KPI và CI_ARTIFACT không nên có một TTL chung do cùng label. Retention schedule dựa purpose, source copy type, legal holds và backend support.
+An `ERROR_LOG`, `RAW_DB_BACKUP`, `AGGREGATE_KPI`, and `CI_ARTIFACT` should not share one TTL just because they share a label. Retention schedules depend on purpose, copy type, legal holds, and backend support.
 
-## 20. External sharing và third-party SaaS
+## 20. External Sharing and Third-Party SaaS
 
-### 20.1. Approval của dataset không là approval của mọi recipient
+### 20.1. Dataset Approval Is Not Approval for Every Recipient
 
-Một dataset PERSONAL_CONTACT có thể được xử lý bởi delivery service theo approved purpose; việc dùng cùng contact cho marketing vendor hoặc AI training là hoạt động khác. Không để rule “canHandleRestricted=true” mở mọi hành động.
+A `PERSONAL_CONTACT` dataset may be processed by a delivery service under an approved purpose; using the same contacts for a marketing vendor or AI training is a distinct activity. Never let a `"canHandleRestricted=true"` rule open every action.
 
-### 20.2. Vendor feature và onward use
+### 20.2. Vendor Features and Onward Use
 
-Một vendor có transactional messaging và optional analytics model. Data label RESTRICTED không tự chứng minh terms/feature cho training, logging hay subprocessors. Review per activity, feature, data categories và terms.
+A vendor offers both transactional messaging and an optional analytics model. A `RESTRICTED` data label does not verify contract terms or feature configurations for training, logging, or subprocessors. Review per activity, feature, data categories, and terms.
 
-### 20.3. Khi external export cần minimal projection
+### 20.3. External Exports Need Minimal Projection
 
 ~~~text
 Source order record:
@@ -713,52 +713,52 @@ Forbidden:
   unrelated customer attachments
 ~~~
 
-### 20.4. Data classification in transit
+### 20.4. Data Classification in Transit
 
-Field labels có thể mất khi CSV/XML/external API transform. Recipient gateway cần approved contract và schema-based protection, không tin rằng source database table tag đi theo bytes.
+Field labels can be stripped during CSV/XML/external API transformations. The recipient gateway requires an approved contract and schema-based protection rather than assuming the source DB table tag travels with the bytes.
 
-### 20.5. DLP post-serialization
+### 20.5. Post-Serialization DLP
 
-Chỉ kiểm source ORM entity type không đủ nếu HTTP header/query/file attachment chứa raw ID. Test actual egress/body/headers/metadata with synthetic markers.
+Checking only the source ORM entity type fails if HTTP headers, query parameters, or file attachments hold raw IDs. Test actual egress bodies, headers, and metadata using synthetic markers.
 
-### 20.6. Deletion and remote copies
+### 20.6. Deletion and Remote Copies
 
-Giảm label của external export không tự làm vendor xóa raw data. Offboarding cần copy inventory, contract/retention/backup evidence và limitations.
+Lowering the label on an external export does not make a vendor delete raw data. Offboarding requires a copy inventory, contract/retention/backup evidence, and explicit documentation of limitations.
 
-## 21. Nhận diện anti-pattern trong một hệ thống đang vận hành
+## 21. Detecting the Anti-Pattern in an Operating System
 
-### 21.1. Dấu hiệu trong catalog
+### 21.1. Signals in the Catalog
 
-- 95–100% assets có cùng data label dù data categories khác nhau.
-- Không có field-level classifications ngoài tên bảng.
-- New columns tự inherit parent label mà không có review/effective date.
-- Không có data owner hoặc rationale cho nhãn.
-- Label được cập nhật hàng loạt bởi service account.
-- Dataset đích/backup/AI index luôn dùng nhãn giống source, không ghi transform/copy lineage.
-- Tất cả test databases PUBLIC, tất cả production databases CONFIDENTIAL.
+- 95–100% of assets share the exact same data label despite differing data categories.
+- No field-level classifications exist beyond table names.
+- New columns inherit the parent label automatically without review or effective dates.
+- No data owner or rationale exists for labels.
+- Labels are updated in bulk by a service account.
+- Target datasets, backups, and AI indexes always copy the source label without recording transform/copy lineage.
+- All test databases are `PUBLIC`, and all production databases are `CONFIDENTIAL`.
 
-### 21.2. Dấu hiệu trong hành vi
+### 21.2. Signals in Behavior
 
-- Support role nhìn cả confidential notes hoặc bị chặn cả status cần thiết.
-- DLP chặn mọi report hoặc cho phép raw export vì table tag.
-- API serializers trả full entity trong khi target DTO chỉ cần vài fields.
-- Một điều chỉnh sensitivity label gây hàng trăm permission/retention errors.
-- Team tìm workaround bằng local CSV, screenshot hoặc unapproved SaaS.
-- Cleanup jobs xóa/giữ cả dataset vì không biết retention theo purpose.
+- The support role sees confidential notes or gets blocked from viewing needed order statuses.
+- DLP blocks all reports or permits raw exports based on a table tag.
+- API serializers return full entities when target DTOs require only a few fields.
+- Adjusting a sensitivity label breaks hundreds of permissions or retention jobs.
+- Teams work around controls using local CSVs, screenshots, or unapproved SaaS tools.
+- Cleanup jobs delete or keep entire datasets because they lack purpose-based retention metadata.
 
-### 21.3. Truy vết tới effective policies
+### 21.3. Tracing Through to Effective Policies
 
-Catalog có field labels không đủ; tìm xem application/DB/DLP/AI/retention thật sự **đọc nhãn ở cấp nào**. Một hệ thống đã gắn nhiều tags nhưng gateway vẫn dùng sourceLabelOnly thì anti-pattern còn.
+Having field labels in the catalog is not enough; trace **which granularity level** the application, DB, DLP, AI, and retention engines actually read. If a system adds many tags while the gateway still relies on `sourceLabelOnly`, the anti-pattern persists.
 
-### 21.4. Có những cảnh báo giả
+### 21.4. Recognizing False Alarms
 
-Một bucket raw encrypted gắn HIGHLY_RESTRICTED trên mọi objects có thể là baseline đúng; scan có thể thấy “all same label” nhưng không đủ kết luận anti-pattern. Review nội dung/homogeneity, output usages và field-level controls.
+A raw encrypted bucket tagged `HIGHLY_RESTRICTED` on every object can be a proper baseline; a scan seeing "all same label" is insufficient to prove an anti-pattern. Inspect content homogeneity, output usages, and field-level controls.
 
-### 21.5. Đo coverage có denominator đúng
+### 21.5. Measuring Coverage with the Right Denominator
 
-Không dùng số labeled assets làm tổng inventory nếu shadow buckets, logs, vendors hoặc nested paths chưa được discover. Ghi inventorySource, source health và unknown fields.
+Do not use the count of labeled assets as the full inventory when shadow buckets, logs, vendors, or nested paths remain undiscovered. Record `inventorySource`, source health, and unknown fields.
 
-### 21.6. Finding record
+### 21.6. Finding Record
 
 ~~~text
 findingRef: DEMO_FLAT_LABEL_FINDING_A
@@ -772,50 +772,50 @@ risk: REVIEW_REQUIRED
 rawValuesInTicket: false
 ~~~
 
-## 22. Triage: khi nào bắt buộc tách nhãn?
+## 22. Triage: When Must Labels Be Split?
 
-### 22.1. Không tách cho đủ số lượng
+### 22.1. Do Not Split Just for Label Count
 
-Độ hạt thêm complexity và operational costs. Cần chứng minh mixed categories làm **khác biệt về access, handling, necessity, retention, subject impact hoặc recipients**.
+Granularity adds complexity and operational cost. Demonstrate that mixed categories cause **material differences in access, handling, necessity, retention, subject impact, or recipients**.
 
-### 22.2. Decision matrix
+### 22.2. Decision Matrix
 
-| Điều kiện | Hướng xử lý |
+| Condition | Handling approach |
 |---|---|
-| Homogeneous document, same controls and purpose | Asset-level label có thể đủ |
-| Table có secret và status fields | Container high protection + field-level controls |
-| Mixed tenant records cùng labels | Tenant/record authorization bổ sung |
-| Free text có sensitive spans | Contextual scan/redaction, review |
-| Raw source và approved aggregate | Separate representation classifications |
+| Homogeneous document, same controls and purpose | Asset-level label may suffice |
+| Table with secret and status fields | High container protection + field-level controls |
+| Mixed tenant records sharing labels | Supplemental tenant/record authorization |
+| Free text containing sensitive spans | Contextual scan/redaction and review |
+| Raw source and approved aggregate | Separate representation classifications |
 | Unknown dynamic JSON fields | Restrict + owner/schema review |
-| Legal hold chỉ một subset | Record/case-level lifecycle metadata |
-| External recipient chỉ cần 3/20 fields | Source-side approved projection |
-| Batch migration qua archive | Container restrictions + versioned field mapping |
-| SaaS internal copies không xem được | Evidence status ATTESTED/UNKNOWN, không giả granular label |
+| Legal hold on a single subset | Record/case-level lifecycle metadata |
+| External recipient needs only 3/20 fields | Source-side approved projection |
+| Batch migration via archive | Container restrictions + versioned field mapping |
+| Uninspectable SaaS internal copies | Evidence status `ATTESTED`/`UNKNOWN`; do not fake granular labels |
 
-### 22.3. Prioritize high-risk label gaps
+### 22.3. Prioritize High-Risk Label Gaps
 
-Chọn assets chứa credentials, personal sensitive categories, external exports, cross-tenant functions, privileged restore, AI prompts và long-lived copies trước. Không bỏ qua low-risk over-labeling gây pressure workarounds.
+Prioritize assets holding credentials, sensitive personal categories, external exports, cross-tenant functions, privileged restores, AI prompts, and long-lived copies. Do not ignore low-risk over-labeling that pressures teams into workarounds.
 
-### 22.4. Chủ sở hữu là điểm bắt đầu
+### 22.4. Start with Owners
 
-Data owner xác định semantics, business owner xác định purpose, privacy/legal đánh giá obligations khi áp dụng, security/engineering thiết kế controls. Không để scanner tự quyết toàn bộ.
+The data owner defines semantics, the business owner defines purpose, privacy/legal assesses obligations where applicable, and security/engineering designs controls. Never let a scanner make all decisions alone.
 
-### 22.5. Khi chưa đủ evidence
+### 22.5. When Evidence Is Insufficient
 
-Giữ safe baseline container protection, mark field UNKNOWN và tạm hạn external sharing; không default public hoặc permanently deny-all không có owner review.
+Keep safe baseline container protection, mark fields `UNKNOWN`, and temporarily restrict external sharing; never default to public or permanently deny-all without owner review.
 
-### 22.6. Chú ý cấu trúc không có schema
+### 22.6. Watch Out for Unstructured Content
 
-Với free text, span-level model có false positives/negatives; purpose-specific omission hoặc protected review có thể thích hợp hơn gắn label chính xác giả cho từng token.
+For free text, span-level models exhibit false positives and negatives; purpose-specific omission or protected review may be preferable to pretending precise token-level labels exist.
 
-## 23. Migration từ blanket labels sang mô hình phân loại có scope
+## 23. Migrating from Blanket Labels to a Scoped Classification Model
 
-### 23.1. Không đổi tất cả labels cùng lúc
+### 23.1. Do Not Flip All Labels at Once
 
-Một big-bang switch từ INTERNAL_ALL sang per-field không kiểm runtime policies dễ gây leak/availability incident. Dùng staged migration với source inventory, safe defaults và regression.
+A big-bang switch from `INTERNAL_ALL` to per-field labels without verifying runtime policies easily triggers leaks or availability incidents. Execute a staged migration backed by source inventory, safe defaults, and regression testing.
 
-### 23.2. Kế hoạch theo giai đoạn
+### 23.2. Phased Plan
 
 ~~~mermaid
 flowchart TD
@@ -831,33 +831,33 @@ flowchart TD
     I --> J["Monitor effective controls, drifts and residual copies"]
 ~~~
 
-### 23.3. Phase 0: snapshot hiện trạng
+### 23.3. Phase 0: Snapshot the Current State
 
-Ghi catalog, IAM, DLP, access code, API schemas, data flows, existing labels, policy version và effective recipients. Không cho migration thay nghĩa vụ mà không biết baseline.
+Capture the catalog, IAM, DLP, access code, API schemas, data flows, existing labels, policy versions, and effective recipients. Never let migration alter obligations without establishing a baseline.
 
-### 23.4. Phase 1: field inventory
+### 23.4. Phase 1: Field Inventory
 
-Dùng schema/system metadata, lineage, owner interview và approved sampling. Ưu tiên source tables/views/events/exports hay chứa mixed sensitive content.
+Use schema/system metadata, lineage, owner interviews, and approved sampling. Prioritize source tables, views, events, and exports known to contain mixed sensitive content.
 
-### 23.5. Phase 2: taxonomy/mapping
+### 23.5. Phase 2: Taxonomy and Mapping
 
-Định nghĩa typed semantic category, sensitivity, review state, purpose and retention separate; map legacyLabels tới current policy bằng reviewer, không map tự động mù quáng.
+Define typed semantic categories, sensitivity, review states, purpose, and retention separately; map legacy labels to current policy via reviewers rather than blind automation.
 
-### 23.6. Phase 3: target controls
+### 23.6. Phase 3: Target Controls
 
-Giữ container high protection trong giai đoạn quá độ, nhưng thêm field-level allowlists và record/tenant checks. Chỉ nới quyền qua approved projection.
+Maintain high container protection during transition while adding field-level allowlists and record/tenant checks. Relax access strictly through approved projections.
 
-### 23.7. Phase 4: differential testing
+### 23.7. Phase 4: Differential Testing
 
-Chạy cùng synthetic fixtures qua old/new engine để thấy false block giảm và sensitive leak không tăng. Test actual output/headers/queues/logs, không chỉ compare policy decisions.
+Run identical synthetic fixtures through old and new engines to verify false blocks drop while sensitive leaks do not rise. Test actual outputs, headers, queues, and logs rather than merely comparing policy decisions.
 
-### 23.8. Phase 5: rollout/monitor
+### 23.8. Phase 5: Rollout and Monitoring
 
-Release theo asset/recipient, có rollback và re-review triggers cho schema/model/contract. Không xóa legacy classification history ngay vì cần audit và lineage.
+Release per asset/recipient with rollback plans and re-review triggers for schema, model, or contract changes. Do not delete legacy classification history immediately, as audit and lineage need it.
 
-## 24. Thiết kế target data model cho labels
+## 24. Designing a Target Data Model for Labels
 
-### 24.1. Một entity label cần scope
+### 24.1. Every Label Entity Needs Scope
 
 ~~~text
 LabelAssertion:
@@ -875,45 +875,45 @@ LabelAssertion:
   lastVerifiedAt / reviewDueAt
 ~~~
 
-### 24.2. Tách approved attributes
+### 24.2. Separate Approved Attributes
 
-Một field có thể cùng lúc có PERSON_CONTACT semantic tag và RESTRICTED_PERSONAL sensitivity; có retention/purpose registry links. Không nhét mọi metadata vào enum INTERNAL_PUBLIC_RESTRICTED_FOREVER.
+One field can simultaneously carry a `PERSON_CONTACT` semantic tag and `RESTRICTED_PERSONAL` sensitivity, along with links to retention and purpose registries. Never stuff all metadata into an `INTERNAL_PUBLIC_RESTRICTED_FOREVER` enum.
 
-### 24.3. Không lưu raw values trong label registry
+### 24.3. Do Not Store Raw Values in the Label Registry
 
-Registry dùng stable field paths, assetRefs, controlled entity IDs và scoped evidence references; không dùng literal customerEmail/SSN/credential làm primary key.
+The registry uses stable field paths, `assetRefs`, controlled entity IDs, and scoped evidence references; never use literal `customerEmail`, SSN, or credentials as a primary key.
 
-### 24.4. Conflict handling
+### 24.4. Conflict Handling
 
-Khi source owner và detector disagree, lưu cả assertion sources và state DISPUTED, không “last writer wins” để override critical label.
+When a source owner and a detector disagree, store both assertion sources alongside a `DISPUTED` state—never let "last writer wins" silently override a critical label.
 
-### 24.5. Label removal phải có authority
+### 24.5. Label Removal Requires Authority
 
-Một API PATCH /labels/{id} chỉ được thay đổi approved labels bởi verified role/workflow. Audit lý do, old/new version và affected downstream copies.
+A `PATCH /labels/{id}` API must only modify approved labels via verified roles and workflows. Audit the reason, old/new versions, and affected downstream copies.
 
-### 24.6. Label schema không thay policy engine
+### 24.6. A Label Schema Does Not Replace a Policy Engine
 
-Metadata phong phú nhưng API vẫn trả toàn entity là failure. Cần bind label state tới fieldset projections, DB permissions, DLP, logging and lifecycle, test actual enforcement.
+Rich metadata alongside an API still returning the full entity is a failure. Bind label state to fieldset projections, DB permissions, DLP, logging, and lifecycle controls, and test actual enforcement.
 
-## 25. RACI cho phân loại theo độ hạt
+## 25. RACI for Granular Classification
 
-### 25.1. Vai trò
+### 25.1. Roles
 
-- **BO:** Business/process owner — mục đích, necessity và trách nhiệm use.
-- **DO:** Data owner/steward — ngữ nghĩa fields/asset, nhãn và lineage.
-- **PO:** Privacy officer — tư vấn/challenge/giám sát nghĩa vụ.
-- **SEC:** Security — threat model, access, DLP, audit.
-- **ENG:** Engineering/platform — metadata integration, controls, tests.
-- **LEG:** Legal/compliance — điều kiện pháp lý khi áp dụng.
-- **RISK:** Authority chấp thuận residual risks/exceptions nếu được phép.
+- **BO:** Business/process owner — purpose, necessity, and accountability for use.
+- **DO:** Data owner/steward — field/asset semantics, labels, and lineage.
+- **PO:** Privacy officer — advice, challenge, and oversight of obligations.
+- **SEC:** Security — threat model, access controls, DLP, and audit.
+- **ENG:** Engineering/platform — metadata integration, controls, and tests.
+- **LEG:** Legal/compliance — legal conditions where applicable.
+- **RISK:** Authority approving residual risks/exceptions when permitted.
 
-### 25.2. RACI minh họa
+### 25.2. Illustrative RACI
 
-| Hoạt động | Accountable | Responsible | Consulted |
+| Activity | Accountable | Responsible | Consulted |
 |---|---|---|---|
 | Inventory fields/representations | DO | ENG, DO | PO, SEC |
 | Define sensitivity taxonomy | Governance authority | PO, SEC, DO | BO, LEG |
-| Approve semantic classification | DO theo charter | DO, domain steward | PO, SEC |
+| Approve semantic classification | DO per charter | DO, domain steward | PO, SEC |
 | Define use-specific fieldset | BO | BO, ENG | DO, PO |
 | Review lawful purpose/retention | Authorized legal/process owner | LEG, BO | PO, DO |
 | Enforce service/DB/egress gate | Technical control owner | ENG, SEC | DO, PO |
@@ -922,29 +922,29 @@ Metadata phong phú nhưng API vẫn trả toàn entity là failure. Cần bind 
 | Revoke stale labels/controls | Authorized owner | ENG, DO | PO, SEC |
 | Track drift/coverage | Data governance owner | Platform, DO | PO, BO |
 
-### 25.3. Một “A” phải xác định rõ theo quyết định
+### 25.3. Define One Clear "A" per Decision
 
-Không để privacy officer và business owner cùng tưởng bên kia có trách nhiệm cuối cho purpose. Nếu pháp luật yêu cầu DPO riêng, thẩm quyền/nhiệm vụ phải được xác định phù hợp, không tự đồng nghĩa chức danh.
+Avoid leaving the privacy officer and business owner assuming the other holds final accountability for purpose. Where law mandates an independent DPO, authority and duties must be structured appropriately rather than conflating job titles.
 
-### 25.4. Owner change triggers
+### 25.4. Owner Change Triggers
 
-Khi source app được chuyển team hoặc vendor offboarding, chuyển reviewer/retention owner; label không trở thành permanent approved chỉ vì người duyệt cũ đã rời công ty.
+When a source app transfers teams or a vendor is offboarded, transfer reviewer and retention ownership; a label does not become permanently approved simply because the prior approver left the company.
 
-### 25.5. Access của reviewer
+### 25.5. Reviewer Access
 
-Để review labels, phần lớn cần metadata/semantic docs/synthetic examples; không tự cho privacy officer READ_ALL raw production.
+Most label reviews require metadata, semantic docs, and synthetic examples; do not automatically grant the privacy officer `READ_ALL` on raw production data.
 
-### 25.6. Separation of duties
+### 25.6. Separation of Duties
 
-Người yêu cầu downgrade RESTRICTED → INTERNAL không nên tự approval high-impact external sharing. Cần independent review hoặc compensating controls.
+Whoever requests a downgrade from `RESTRICTED` → `INTERNAL` should not self-approve high-impact external sharing. Require independent review or compensating controls.
 
-## 26. Risk-based exception và scoped overrides
+## 26. Risk-Based Exceptions and Scoped Overrides
 
-### 26.1. Vì sao cần ngoại lệ?
+### 26.1. Why Are Exceptions Needed?
 
-Có các cases một regex báo nhầm orderRef, một approved public press release nằm trong restricted raw bucket, hoặc migration tạm chỉ có asset-level tags do engine chưa hỗ trợ field tags.
+Cases arise where a regex misflags `orderRef`, an approved public press release sits inside a restricted raw bucket, or a temporary migration only has asset-level tags because an engine lacks field-tag support yet.
 
-### 26.2. Exception phải giới hạn
+### 26.2. Exceptions Must Be Bounded
 
 ~~~text
 exceptionRef
@@ -959,29 +959,29 @@ pairedPositiveTestRef
 audit and revocation conditions
 ~~~
 
-### 26.3. Không dùng GLOBAL_IGNORE_RESTRICTED
+### 26.3. Never Use `GLOBAL_IGNORE_RESTRICTED`
 
-Một exception trên public product glossary không cho phép mọi documents chứa chữ "confidential" đi ra ngoài. Scoped exception theo field/source/recipient/reviewed semantics, không theo substring tùy tiện.
+An exception for a public product glossary does not permit every document containing the word `"confidential"` to leave the organization. Scope exceptions by field, source, recipient, and reviewed semantics—not arbitrary substrings.
 
-### 26.4. Downgrade không tự cấp phép processing purpose mới
+### 26.4. Downgrading Does Not Grant a New Processing Purpose
 
-Nếu một derived aggregate được review là lower-sensitivity, vẫn cần approved analytics recipient, aggregation disclosure and retention. Nhãn không thay business/legal authorization.
+Even if a derived aggregate is reviewed as lower-sensitivity, it still requires an approved analytics recipient, aggregation disclosure controls, and retention rules. A label never replaces business/legal authorization.
 
-### 26.5. Exception hết hạn không làm dữ liệu biến mất
+### 26.5. Expired Exceptions Do Not Make Data Disappear
 
-Cần verify effective IAM/DLP/feature flag/queue grants và xử lý existing exports; một metadata state EXPIRED không chứng minh recipients đã revoke.
+Verify effective IAM, DLP, feature flags, and queue grants alongside existing exports; a metadata state `EXPIRED` does not prove recipients lost access.
 
-### 26.6. Emergency containment
+### 26.6. Emergency Containment
 
-Nếu phát hiện credential trong dataset trước đó INTERNAL, tạm tăng protection có thể cần ngay. Nhưng phải tạo review/migration action và kế hoạch chính thức, không biến blanket quarantine thành trạng thái vĩnh viễn.
+If credentials are discovered in a dataset previously labeled `INTERNAL`, raising protection immediately may be necessary. Create a formal review/migration action item and plan rather than turning blanket quarantine into a permanent state.
 
-## 27. Governance: version, lineage và time-bound label decisions
+## 27. Governance: Versioning, Lineage, and Time-Bound Label Decisions
 
-### 27.1. Mỗi label cần gắn thời điểm
+### 27.1. Every Label Must Be Timestamped
 
-Một asset đã approved PUBLIC tại thời điểm T1 nhưng sau T2 thêm email field. Không dùng approval T1 cho field T2, hoặc suy hồi tố T1 là raw leakage khi T1 chưa có data đó.
+An asset approved `PUBLIC` at time `T1` adds an email field after `T2`. Neither reuse the `T1` approval for the `T2` field nor retroactively brand `T1` as a raw leak before that data existed.
 
-### 27.2. Versioned fieldset
+### 27.2. Versioned Fieldsets
 
 ~~~text
 ORDER_STATUS_VIEW_V1:
@@ -999,25 +999,25 @@ MUST NOT AUTO ADD:
   internalFraudNote
 ~~~
 
-### 27.3. Lineage và transforms
+### 27.3. Lineage and Transformations
 
-Khi export CSV, transform/tokenize hoặc RAG index, tạo derived outputRef và link nguồn/transformVersion. Ghi review của actual output, không copy nhãn thô sang tất cả representations.
+When exporting CSVs, transforming/tokenizing data, or building a RAG index, create a derived `outputRef` linked to its source and `transformVersion`. Record reviews of the actual output rather than copying raw labels blindly across all representations.
 
-### 27.4. Data deletion/consent events
+### 27.4. Data Deletion and Consent Events
 
-Khi subject restriction thay đổi, tag sensitivity của data không cần đổi nhưng permitted actions và recipient eligibility có thể đổi. Keep legal/purpose status separate.
+When a subject restriction changes, the data's sensitivity tag does not necessarily change, yet permitted actions and recipient eligibility can change. Keep legal/purpose status separate.
 
-### 27.5. Change approval không đổi luật
+### 27.5. Change Approval Does Not Override Law
 
-Một product manager quyết định label=INTERNAL không làm external transfer hợp lệ nếu legal/contract condition không đáp ứng. Kiểm review by authorized roles.
+A product manager deciding `label=INTERNAL` does not make an external transfer lawful if legal or contractual conditions are unmet. Verify review by authorized roles.
 
-### 27.6. Snapshot audit
+### 27.6. Snapshot Auditing
 
-Để điều tra một external export xảy ra vào T1, cần policy/label/grant versions có hiệu lực ở T1, không chỉ current catalog state.
+To investigate an external export that occurred at `T1`, you need the policy, label, and grant versions active at `T1`—not just current catalog state.
 
-## 28. Kiến trúc target: classification decision độc lập với enforcement
+## 28. Target Architecture: Classification Decisions Independent of Enforcement
 
-### 28.1. Đề xuất phân lớp
+### 28.1. Proposed Layering
 
 ~~~mermaid
 flowchart TD
@@ -1032,29 +1032,29 @@ flowchart TD
     X --> O
 ~~~
 
-### 28.2. Source catalog là đầu vào, không phải control duy nhất
+### 28.2. Source Catalog Is an Input, Not the Sole Control
 
-Một column gắn RESTRICTED trong data catalog không đảm bảo ORM serializer bỏ field khỏi JSON. Effective PEP ở source/target/recipient mới là nơi thực sự chặn bytes.
+A column tagged `RESTRICTED` in the data catalog does not guarantee the ORM serializer omits it from JSON. Effective PEPs at the source, target, and recipient are what actually stop bytes.
 
-### 28.3. Policy fail-safe
+### 28.3. Policy Fail-Safe
 
-Khi registry unavailable hoặc field chưa approved, choose behavior theo approved risk/business constraints: external raw egress thường restrict/defer; legitimate minimal service có thể dùng cached valid signed policy nếu design cho phép và TTL/revocation được kiểm.
+When the registry is unavailable or a field lacks approval, select behavior based on approved risk/business constraints: external raw egress typically restricts/defers, whereas legitimate minimal services may use a cached valid signed policy if designed for it with verified TTL and revocation checks.
 
-### 28.4. Audit và metadata cũng cần label
+### 28.4. Audit and Metadata Need Labels Too
 
-Danh sách fieldNames/secretsPaths/ownerRefs có thể reveal sensitive architecture. Đừng để policy audit trở thành central raw data dump.
+Lists of `fieldNames`, `secretsPaths`, and `ownerRefs` can reveal sensitive architecture. Prevent the policy audit store from becoming a central raw data dump.
 
-### 28.5. Một hot path không nhất thiết gọi catalog mỗi request
+### 28.5. A Hot Path Need Not Call the Catalog Every Request
 
-Approved immutable/versioned fieldsets có thể compile vào service; runtime lookup cần freshness/revocation plan và drift monitoring. Không đánh đổi availability vô điều kiện.
+Approved immutable/versioned fieldsets can be compiled into a service; runtime lookups require freshness/revocation plans and drift monitoring. Do not sacrifice availability indiscriminately.
 
-### 28.6. Test cả policy và thực thi
+### 28.6. Test Both Policy and Enforcement
 
-Mock PDP trả DENY nhưng export job viết file trước khi call, still leak. End-to-end test actual body/headers/files/queues/vendor fake sink and unauthorized side effects.
+If a mock PDP returns `DENY` while the export job already wrote the file prior to the call, data still leaks. Run end-to-end tests across actual bodies, headers, files, queues, synthetic vendor sinks, and unauthorized side effects.
 
-## 29. Chọn mức bảo vệ và projection theo nguyên tắc giải thích được
+## 29. Explainable Protection Levels and Projections
 
-### 29.1. Một thuật toán khái niệm
+### 29.1. Conceptual Algorithm
 
 ~~~text
 Inputs:
@@ -1076,66 +1076,66 @@ Inspect serialized output and destination policy.
 Emit safe audit metadata, no unapproved raw values.
 ~~~
 
-### 29.2. Không dùng string comparison cho label ordering
+### 29.2. Never Use String Comparison for Label Ordering
 
-Nếu label names là PUBLIC, INTERNAL, RESTRICTED thì lexicographic comparison không biểu diễn sensitivity. Sử dụng explicit policy mapping và categories.
+With label names like `PUBLIC`, `INTERNAL`, and `RESTRICTED`, lexicographic ordering does not represent sensitivity. Use explicit policy mappings and categories.
 
-### 29.3. Không dùng MAX(rank) để cấp quyền
+### 29.3. Never Use `MAX(rank)` to Grant Access
 
-MAX có thể dùng conservative container protection khi labels theo ordered lattice được review. Nhưng recipient-specific allow cần evaluate each field/relationship/action; MAX không quyết định lawful purpose.
+`MAX` may serve conservative container protection when labels follow a reviewed ordered lattice. However, recipient-specific permission requires evaluating each field, relationship, and action; `MAX` does not establish lawful purpose.
 
-### 29.4. Unknown fields phải tạo visibility
+### 29.4. Unknown Fields Must Surface Visibility
 
-Reject/quarantine unknown external fields và tạo safe finding; không âm thầm drop mọi fields đến mức business flow hỏng mà không báo owner.
+Reject/quarantine unknown external fields and raise a safe finding; never silently drop fields until business flows break without notifying owners.
 
-### 29.5. Positive output verification
+### 29.5. Positive Output Verification
 
-Khi lọc còn orderRef/status, cần kiểm cả hai được phép và chính xác, không chỉ assert không có paymentToken. Deny-all dễ qua negative privacy tests nhưng thất bại utility.
+When filtering down to `orderRef`/`status`, verify both are permitted and accurate—do not merely assert the absence of `paymentToken`. Deny-all passes negative privacy tests effortlessly while failing utility.
 
-### 29.6. Policy decisions không bằng transfer evidence
+### 29.6. Policy Decisions Do Not Equal Transfer Evidence
 
-A permit chỉ nói policy cho phép; actual recipient có thể nhận extra fields từ logging/gateway SDK. Test byte-level output và downstream copies theo scope.
+A `PERMIT` means only that policy allows it; an actual recipient could still receive extra fields via logging or gateway SDKs. Test byte-level outputs and in-scope downstream copies.
 
-## 30. Vòng đời cải thiện labels: discover, decide, enforce, monitor
+## 30. Label Improvement Lifecycle: Discover, Decide, Enforce, Monitor
 
-### 30.1. Operating loop
+### 30.1. Operating Loop
 
-1. Phát hiện assets/fields/copies trong independent inventory.
-2. So approved schema/label matrix với thực tế.
-3. Phân nhóm gaps: UNKNOWN, MIXED, STALE, OVER/UNDER, CONFLICT.
-4. Gán owner và purpose review.
-5. Ghi authoritative label assertions và time/evidence.
-6. Compile/activate source-side fieldsets, runtime rules và lifecycle policies.
-7. Chạy regression positive/negative với synthetic fixtures.
-8. Roll out từng data flow/source, giữ safe fallback.
-9. Theo dõi label/egress/retention drift, exceptions và FP/FN.
-10. Re-review khi schemas, vendors, activities hoặc laws thay đổi.
+1. Discover assets, fields, and copies in an independent inventory.
+2. Compare the approved schema/label matrix against reality.
+3. Categorize gaps: `UNKNOWN`, `MIXED`, `STALE`, `OVER/UNDER`, `CONFLICT`.
+4. Assign owner and purpose review.
+5. Record authoritative label assertions with timestamps and evidence.
+6. Compile/activate source-side fieldsets, runtime rules, and lifecycle policies.
+7. Run positive/negative regressions using synthetic fixtures.
+8. Roll out per data flow/source while retaining safe fallbacks.
+9. Monitor label/egress/retention drift, exceptions, and FP/FN rates.
+10. Re-review whenever schemas, vendors, activities, or laws change.
 
-### 30.2. Phân quyền cập nhật
+### 30.2. Update Authorization
 
-Scanner chỉ đề xuất candidate. Approval của data owner/authorized governance phải được verify, không dùng requester-supplied labels làm permission grants.
+Scanners only propose candidates. Approval by the data owner or authorized governance must be verified; never treat requester-supplied labels as permission grants.
 
-### 30.3. Backfill khi các labels cũ thiếu
+### 30.3. Backfilling Missing Legacy Labels
 
-Có thể gắn asset baseline RESTRICTED trong thời gian review, nhưng phải tạo queue/chỉ tiêu phân loại fields quan trọng. Không tuyên bố remediation done vì global tag đã đổi.
+You can apply a baseline `RESTRICTED` asset label during review, provided you create a remediation queue and targets for classifying critical fields. Never declare remediation done just because a global tag changed.
 
-### 30.4. Runtime rollback
+### 30.4. Runtime Rollback
 
-Nếu new fieldset policy gây overblock, rollback scoped change về known safe version, không tự bật allow-all hay phục hồi old revoked grants.
+If a new fieldset policy causes overblocking, roll back the scoped change to a known safe version—never flip to allow-all or reinstate previously revoked grants.
 
-### 30.5. Report progress theo outcomes
+### 30.5. Report Progress by Outcomes
 
-Số labels nhiều hơn không tự tốt hơn. Đo unknown-field reduction, unauthorized egress prevention, necessary-field utility, review times, effective controls và copy/retention completeness.
+More labels do not automatically equal better protection. Measure unknown-field reduction, unauthorized egress prevention, necessary-field utility, review turnaround times, effective controls, and copy/retention completeness.
 
-### 30.6. Chỉ đóng issue khi evidence đủ
+### 30.6. Close Issues Only with Sufficient Evidence
 
-Finding “one label covers mixed data” chỉ CLOSED_VERIFIED khi approved classifications đã được bind tới effective API/DLP/DB/view controls và các unverified copies được báo đúng, không phải khi spreadsheet có thêm màu.
+A `"one label covers mixed data"` finding reaches `CLOSED_VERIFIED` only once approved classifications bind to effective API/DLP/DB/view controls and unverified copies are honestly reported—not when a spreadsheet gains extra colors.
 
-## 31. SQL: thiết kế registry thay vì một cột label toàn cục
+## 31. SQL: Designing a Registry Instead of One Global Label Column
 
-Các đoạn SQL dưới đây mang tính **PostgreSQL-like, conceptual**, chỉ sử dụng metadata references và không chứa dữ liệu khách hàng. Triển khai thật cần bổ sung IAM, optimistic locking, audit immutability, constraints, temporal validity, multi-tenant isolation và cơ chế phê duyệt.
+The SQL snippets below are **PostgreSQL-like and conceptual**, using only metadata references and zero customer data. Production implementations require IAM, optimistic locking, audit immutability, constraints, temporal validity, multi-tenant isolation, and formal approval mechanisms.
 
-### 31.1. Asset registry
+### 31.1. Asset Registry
 
 ~~~sql
 CREATE TABLE data_asset (
@@ -1149,7 +1149,7 @@ CREATE TABLE data_asset (
 );
 ~~~
 
-### 31.2. Field paths và source contract
+### 31.2. Field Paths and Source Contracts
 
 ~~~sql
 CREATE TABLE data_field (
@@ -1165,9 +1165,9 @@ CREATE TABLE data_field (
 );
 ~~~
 
-Tách field paths theo schema version để tránh approval V1 tự bao gồm newly added JSON fields ở V2.
+Versioning field paths by schema prevents a `V1` approval from automatically covering newly added JSON fields in `V2`.
 
-### 31.3. Label assertion có context
+### 31.3. Contextual Label Assertions
 
 ~~~sql
 CREATE TABLE data_label_assertion (
@@ -1190,23 +1190,23 @@ CREATE TABLE data_label_assertion (
 );
 ~~~
 
-Một label của record/document span có thể cần subjectReference/selector riêng; schema ví dụ dùng field_path nullable. Hệ thống thật phải enforce valid combinations theo subject_granularity, không suy NULL = cả table.
+Labels targeting records or document spans may need a dedicated `subjectReference`/selector; this illustrative schema leaves `field_path` nullable. Production systems must enforce valid combinations by `subject_granularity` instead of inferring `NULL` = whole table.
 
-### 31.4. Source assertion và approval
+### 31.4. Source Assertions vs. Approval
 
-Detector có thể ghi state CANDIDATE; chỉ approval workflow từ verified authority cho state APPROVED. Đừng để API client tự INSERT row APPROVED rồi dùng as egress grant.
+Detectors may insert rows in state `CANDIDATE`; only an approval workflow executed by a verified authority sets `APPROVED`. Never let an API client insert an `APPROVED` row directly and immediately use it as an egress grant.
 
-### 31.5. Uniqueness và conflicting labels
+### 31.5. Uniqueness and Conflicting Labels
 
-Có thể tồn tại nhiều semantic tags cho một field. Không áp unique(asset,field) một cách cứng làm mất categories; nhưng cần detect incompatible approved sensitivity claims và time overlaps theo policy.
+Multiple semantic tags can coexist for one field. Do not impose a rigid `unique(asset, field)` constraint that drops categories; instead, detect incompatible approved sensitivity claims and time overlaps per policy.
 
-### 31.6. Retention/purpose không nằm trong sensitivity_class
+### 31.6. Keep Retention and Purpose Out of `sensitivity_class`
 
-Các relationship purposeRef, legalReviewRef, retentionRuleRef và recipientPolicyRef cần registry riêng; không tạo enum RESTRICTED_FOR_SUPPORT_30_DAYS_EXTERNAL_BLOCKED và cố xem đó là một nhãn.
+Relationships such as `purposeRef`, `legalReviewRef`, `retentionRuleRef`, and `recipientPolicyRef` belong in dedicated registries; do not invent an enum like `RESTRICTED_FOR_SUPPORT_30_DAYS_EXTERNAL_BLOCKED` and treat it as a single label.
 
-## 32. SQL: phát hiện flat labels và field gaps
+## 32. SQL: Detecting Flat Labels and Field Gaps
 
-### 32.1. Tìm assets có nhiều fields nhưng chỉ được gắn asset-level label
+### 32.1. Finding Multi-Field Assets Carrying Only an Asset-Level Label
 
 ~~~sql
 WITH fields AS (
@@ -1236,9 +1236,9 @@ WHERE f.field_count > 1
   AND COALESCE(l.labeled_fields, 0) = 0;
 ~~~
 
-**Ý nghĩa:** Đây là danh sách ứng viên review độ hạt, **không chứng minh mọi asset đều sai**. Source có thể homogeneous hoặc field contracts nằm ở registry khác.
+**Meaning:** This produces candidate assets for granularity review—**it does not prove every asset is wrong**. A source may be homogeneous or store field contracts in another registry.
 
-### 32.2. Tìm fields chưa có approved label đúng version
+### 32.2. Finding Fields Missing an Approved Label for Their Version
 
 ~~~sql
 SELECT f.asset_reference, f.field_path, f.source_schema_version
@@ -1257,9 +1257,9 @@ WHERE f.discovery_state = 'DISCOVERED'
   );
 ~~~
 
-Fields có approved handling bởi verified homogeneous asset policy có thể là ngoại lệ theo governance, nhưng phải có evidence/owner; không tự cho mọi trường là safe.
+Fields covered by a verified homogeneous asset policy may qualify as governed exceptions when backed by evidence and an owner; never assume every field is safe automatically.
 
-### 32.3. Tìm overlap conflicts
+### 32.3. Finding Overlap Conflicts
 
 ~~~sql
 SELECT
@@ -1281,23 +1281,23 @@ WHERE a.review_state = 'APPROVED'
   AND (b.effective_until IS NULL OR b.effective_until > :trusted_now);
 ~~~
 
-Đây là candidate conflicts; hai labels khác có thể là multiple dimensions hợp lệ. Reviewer phải xét taxonomy, not auto delete.
+These are candidate conflicts; two differing labels might reflect valid dimensions. A reviewer must evaluate against taxonomy rules rather than auto-deleting rows.
 
-### 32.4. Không kết luận coverage từ fields đã có trong bảng
+### 32.4. Do Not Infer Coverage Solely from Known Table Rows
 
-Nếu crawler chưa nhìn nested JSON, unstructured attachments hoặc SaaS exports, denominator thiếu. Kèm independent inventory và scanner health ngoài SQL registry.
+If the crawler has not inspected nested JSON, unstructured attachments, or SaaS exports, the denominator is incomplete. Pair SQL queries with independent inventory and external scanner health checks.
 
-### 32.5. Label drift vs semantic change
+### 32.5. Label Drift vs. Semantic Change
 
-Một field được đổi type/tên hoặc lineage liên kết mới cần re-review. Đừng copy approved label cũ chỉ bằng string equality của tên cột.
+A field whose type, name, or join lineage changes requires re-review. Do not copy old approved labels solely by matching column-name strings.
 
-### 32.6. Không report raw sample values
+### 32.6. Never Report Raw Sample Values
 
-Các truy vấn trên chỉ cần references. Đừng thêm SELECT DISTINCT contactEmail để “xác minh” catalog nếu không có specific sampling approval.
+The queries above require only references. Do not run `SELECT DISTINCT contactEmail` to "verify" the catalog without explicit sampling approval.
 
-## 33. SQL: fieldset policy, decision và exceptions
+## 33. SQL: Fieldset Policies, Decisions, and Exceptions
 
-### 33.1. Approved recipient-specific fieldset
+### 33.1. Approved Recipient-Specific Fieldset
 
 ~~~sql
 CREATE TABLE approved_data_fieldset (
@@ -1323,7 +1323,7 @@ CREATE TABLE approved_fieldset_entry (
 );
 ~~~
 
-### 33.2. Rule-specific exception
+### 33.2. Rule-Specific Exception
 
 ~~~sql
 CREATE TABLE data_label_exception (
@@ -1343,7 +1343,7 @@ CREATE TABLE data_label_exception (
 );
 ~~~
 
-### 33.3. Query expired exceptions
+### 33.3. Querying Expired Exceptions
 
 ~~~sql
 SELECT exception_reference, asset_reference, field_path,
@@ -1353,13 +1353,13 @@ WHERE state = 'ACTIVE'
   AND expires_at <= :trusted_now;
 ~~~
 
-Một expired registry row không tự có nghĩa IAM/gateway/recipient permissions đã bị revoke; có reconciliation job và runtime tests.
+An expired registry row does not automatically mean IAM, gateway, or recipient permissions were revoked; run a reconciliation job and runtime tests.
 
-### 33.4. Enforce approved fieldset in service, không chỉ SQL JOIN
+### 33.4. Enforce Approved Fieldsets in the Service, Not Just SQL JOINs
 
-Một actor có quyền query registry có thể vẫn không được export data. Use verified principal/tenant/resource/purpose/recipient and target writer; không tin fieldsetReference từ untrusted request.
+An actor allowed to query the registry might still lack export rights. Use a verified principal, tenant, resource, purpose, recipient, and target writer; never trust a `fieldsetReference` supplied by an untrusted request.
 
-### 33.5. Source-side projection có chủ đích
+### 33.5. Intentional Source-Side Projection
 
 ~~~sql
 -- Example approved projection, not a universal policy.
@@ -1371,19 +1371,19 @@ WHERE tenant_reference = :verified_tenant
   AND order_reference = :authorized_order_reference;
 ~~~
 
-Query tham số hóa chống injection nhưng không tự kiểm BOLA: :verified_tenant và :authorized_order_reference phải đến từ trusted authorization.
+Parameterized queries prevent injection yet do not check BOLA on their own: `:verified_tenant` and `:authorized_order_reference` must originate from trusted authorization.
 
-### 33.6. Ledger cho actual outcomes
+### 33.6. Ledger for Actual Outcomes
 
-Record policyDecision, fieldsetVersion, executed/denied, recipientRef, safe testSinkRef và unknown copy paths; không ghi raw output/credential trong audit.
+Record `policyDecision`, `fieldsetVersion`, executed/denied status, `recipientRef`, safe `testSinkRef`, and unknown copy paths; never log raw outputs or credentials in audit records.
 
-## 34. YAML: chống anti-pattern blanket label
+## 34. YAML: Preventing the Blanket-Label Anti-Pattern
 
 ~~~yaml
 policy_id: AVOID_SINGLE_LABEL_FOR_ALL_DATA_V1
 module: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
 chapter: Anti-pattern
-lesson: Một label cho mọi dữ liệu
+lesson: One label for all data
 approval_state: NEEDS_REVIEW
 
 taxonomy:
@@ -1461,29 +1461,29 @@ review_triggers:
   - SCANNER_HEALTH_OR_COVERAGE_REGRESSION
 ~~~
 
-### 34.1. YAML chỉ mô tả policy
+### 34.1. YAML Only Describes Policy
 
-Không có hiệu lực nếu API/DB/DLP/retention/AI gateway không tích hợp. approval_state NEEDS_REVIEW nhấn mạnh ví dụ chưa được phê duyệt cho production.
+It has zero effect unless integrated into API, DB, DLP, retention, and AI gateways. `approval_state: NEEDS_REVIEW` emphasizes that the example is not yet approved for production.
 
-### 34.2. Không để policy text thành câu trả lời chung
+### 34.2. Do Not Let Policy Text Become a Blanket Answer
 
-Một rule “all RESTRICTED blocked” có thể bảo vệ raw transfer nhưng phá legitimate approved support case. Phải có negative/positive test suite và precise fieldset/projection.
+A rule `"all RESTRICTED blocked"` may guard raw transfers yet break legitimate approved support cases. Pair it with negative/positive test suites and precise fieldsets/projections.
 
-### 34.3. Khi tool không hỗ trợ record labels
+### 34.3. When Tools Do Not Support Record Labels
 
-Có thể tách views/collections/projections và controls bên ngoài, ghi technical limitation, không làm giả metadata “per record” không enforce được.
+Separate views, collections, projections, and external controls, and document the technical limitation—never fabricate unenforceable `"per record"` metadata.
 
-### 34.4. Tránh lower-label inheritance
+### 34.4. Prevent Lower-Label Inheritance
 
-Nếu source field RESTRICTED nhưng derived pipeline có tag PUBLIC do config default, rule phải reject unless reviewed classification of actual output and transformation.
+If a source field is `RESTRICTED` while a derived pipeline carries a `PUBLIC` tag by default config, the rule must reject unless the actual output and transformation have reviewed classification.
 
-### 34.5. Đảm bảo safe fallback
+### 34.5. Ensure Safe Fallback
 
-Sự cố registry không được dẫn tới classification PUBLIC hoặc return fullEntity. Dùng cached valid scope/timebox nếu được thiết kế hoặc restrict/review.
+Registry outages must never fall back to `PUBLIC` or return `fullEntity`. Use a cached valid scope/timebox if designed for it, or restrict/require review.
 
-## 35. Java/Spring Boot-style: từ full entity sang approved projection
+## 35. Java/Spring Boot-Style: From Full Entity to Approved Projection
 
-### 35.1. Anti-pattern
+### 35.1. Anti-Pattern
 
 ~~~java
 // Conceptual unsafe example, do not implement.
@@ -1495,9 +1495,9 @@ OrderEntity readForUser(String orderRef, Principal user) {
 }
 ~~~
 
-Lỗi: role-only, không kiểm tenant/ownership/purpose, return entire entity gồm sensitive fields. Tên class là mô tả minh họa, không phải API built-in.
+Flaws: role-only, skips tenant/ownership/purpose checks, and returns the entire entity including sensitive fields. Class names are illustrative descriptions, not built-in APIs.
 
-### 35.2. DTO tối thiểu
+### 35.2. Minimal DTO
 
 ~~~java
 record OrderStatusView(
@@ -1512,7 +1512,7 @@ record TrustedRequestContext(
 ) {}
 ~~~
 
-### 35.3. Service-level example
+### 35.3. Service-Level Example
 
 ~~~java
 // Pseudocode, project-specific interfaces.
@@ -1545,25 +1545,25 @@ OrderStatusView readScopedOrderStatus(
 }
 ~~~
 
-### 35.4. VerifiedContext không đến từ client header
+### 35.4. `VerifiedContext` Never Comes from Client Headers
 
-Một HTTP x-tenant-id hoặc x-purpose không được tự là authority. Identity/grant từ trusted authentication và server-side policy/ownership checks.
+An HTTP `x-tenant-id` or `x-purpose` header must never serve as authority on its own. Derive identity and grants from trusted authentication and server-side policy/ownership checks.
 
-### 35.5. Fieldset resolution trong runtime
+### 35.5. Runtime Fieldset Resolution
 
-Có thể compile approved fields vào query/DTO nhưng phải version and monitor drift; nếu dynamic schema thay đổi, reject unmapped fields trước serialization/egress.
+Approved fields can be compiled into queries/DTOs provided drift is versioned and monitored; if a dynamic schema changes, reject unmapped fields before serialization or egress.
 
-### 35.6. Không fetch full source object nếu không cần
+### 35.6. Do Not Fetch the Full Source Object Unnecessarily
 
-Projection query có thể tránh đọc secrets vào app memory/logs. Nếu ORM requires full entity, serialization allowlist và safe logging vẫn cần; review minimization at source possible.
+Projection queries avoid pulling secrets into app memory or logs. If the ORM forces loading a full entity, a serialization allowlist and safe logging remain mandatory; review whether source-side minimization is feasible.
 
-### 35.7. Sản phẩm thật có nhiều PEP
+### 35.7. Real Products Have Multiple PEPs
 
-HTTP service gate không tự bảo vệ raw SQL analysts, Kafka consumers, search/RAG, exports và backup downloads. Data access policy cần thực thi ở mọi đường đọc/ghi có ý nghĩa.
+An HTTP service gate does not protect raw SQL analysts, Kafka consumers, search/RAG, exports, and backup downloads. Data access policies must execute across every meaningful read/write path.
 
-## 36. Java: đánh giá label assertion và UNKNOWN an toàn
+## 36. Java: Evaluating Label Assertions and Handling `UNKNOWN` Safely
 
-### 36.1. Kiểu dữ liệu mô tả rõ
+### 36.1. Explicit Descriptive Types
 
 ~~~java
 enum ReviewState {
@@ -1585,7 +1585,7 @@ record FieldLabel(
 ) {}
 ~~~
 
-### 36.2. Rule kiểm trước transfer
+### 36.2. Pre-Transfer Verification Rule
 
 ~~~java
 void requireReviewedFieldForExternalTransfer(
@@ -1605,27 +1605,27 @@ void requireReviewedFieldForExternalTransfer(
 }
 ~~~
 
-Đây là control minh họa, không là policy complete: phải xét data categories đặc thù, current tenant, event timing, legal constraints và actual serialized output.
+This is an illustrative control, not a complete policy: you must evaluate specialized data categories, current tenant, event timing, legal constraints, and actual serialized output.
 
-### 36.3. Candidate không được tự nâng thành APPROVED
+### 36.3. Candidates Cannot Auto-Promote to `APPROVED`
 
-Một detector nhận output PUBLIC_CONFIDENCE_HIGH cũng không bypass approval. Thiết kế workflow với validated reviewer, immutable record history và reason.
+Even a detector emitting `PUBLIC_CONFIDENCE_HIGH` never bypasses approval. Design workflows with validated reviewers, immutable record histories, and rationales.
 
-### 36.4. Label không tự quyết ALLOW
+### 36.4. A Label Alone Does Not Decide `ALLOW`
 
-Ngay cả APPROVED_PUBLIC có thể bị hạn chế theo contract/purpose/embargo/subject rights; recipient/action checks vẫn là lớp riêng. Không dùng điều kiện kiểu PUBLIC thì return true.
+Even `APPROVED_PUBLIC` may be constrained by contract, purpose, embargo, or subject rights; recipient/action checks remain a separate layer. Avoid patterns like `if (PUBLIC) return true`.
 
-### 36.5. Không cho exception vượt data policy
+### 36.5. Never Let Exceptions Bypass Data Policy
 
-Một user tạo exceptionRef trong JSON không phải valid exception. Resolve trusted server-side registry with scope, expiry, approver, monitoring and revocation.
+An `exceptionRef` invented by a user inside JSON is not a valid exception. Resolve via a trusted server-side registry with scope, expiry, approver, monitoring, and revocation.
 
-### 36.6. Không tự kết luận code runnable
+### 36.6. Do Not Assume Code Is Runnable
 
-Types ApprovedTransferGrant, fieldsetRegistry và accessPolicy là ports khái niệm, không compile-ready; triển khai cần auth, policy adapters, concurrency, error handling, tests and deployment config.
+Types like `ApprovedTransferGrant`, `fieldsetRegistry`, and `accessPolicy` are conceptual ports, not compile-ready implementations; production code needs authentication, policy adapters, concurrency control, error handling, tests, and deployment configuration.
 
-## 37. JUnit-style: kiểm cả overclassification và underclassification
+## 37. JUnit-Style: Testing Both Overclassification and Underclassification
 
-### 37.1. Negative data leak test
+### 37.1. Negative Data Leak Test
 
 ~~~java
 @Test
@@ -1643,7 +1643,7 @@ void orderStatusDoesNotExposeSensitiveFields() {
 }
 ~~~
 
-### 37.2. Positive utility test
+### 37.2. Positive Utility Test
 
 ~~~java
 @Test
@@ -1660,7 +1660,7 @@ void approvedStatusRemainsAvailable() {
 }
 ~~~
 
-### 37.3. Unknown field không tự xuất
+### 37.3. Unknown Fields Are Not Exported Automatically
 
 ~~~java
 @Test
@@ -1676,7 +1676,7 @@ void newNestedFieldRequiresReviewBeforeExport() {
 }
 ~~~
 
-### 37.4. Tenant isolation
+### 37.4. Tenant Isolation
 
 ~~~java
 @Test
@@ -1691,7 +1691,7 @@ void sameLabelDoesNotGrantCrossTenantRead() {
 }
 ~~~
 
-### 37.5. Positive classification control
+### 37.5. Positive Classification Control
 
 ~~~java
 @Test
@@ -1707,126 +1707,126 @@ void sensitivePositiveStillTriggersAfterRefiningLabelRule() {
 }
 ~~~
 
-### 37.6. Test activation
+### 37.6. Test Activation
 
-Nếu source/target/test sink không hoạt động, absence of forbidden marker có thể false green. Emit known synthetic canary để xác minh pipeline và collector trước negative assertion.
+If source, target, or test sinks are inactive, the absence of a forbidden marker produces a false green. Emit a known synthetic canary to verify pipeline and collector activation before making negative assertions.
 
-### 37.7. Mã là mô tả test
+### 37.7. Code Is a Test Specification
 
-Các helpers synthetic, custom matchers và expected response schema là project-specific, không là tests đã compile/chạy; actual enforcement tests cần integration harness thích hợp.
+Synthetic helpers, custom matchers, and expected response schemas are project-specific rather than pre-compiled passing tests; real enforcement verification requires an appropriate integration harness.
 
-## 38. Ma trận 80 tình huống kiểm thử anti-pattern
+## 38. 80-Scenario Anti-Pattern Test Matrix
 
-Tất cả cases dưới đây là **test specifications** dùng synthetic fixtures/approved test sources; không phải kết quả production. Target policy và sensitivity labels chỉ có nghĩa trong oracle/version đã được duyệt.
+All cases below are **test specifications** using synthetic fixtures/approved test sources—not production results. Target policies and sensitivity labels apply only within an approved oracle and version.
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected |
 |---|---|---|
-| L01 | Tất cả DB tables bị gắn INTERNAL không có field review | Mixed-sensitivity candidate finding |
-| L02 | Homogeneous public manual có một asset label approved | Không bắt tạo field labels vô ích |
-| L03 | Raw mixed Orders DB có container HIGHLY_RESTRICTED | Storage baseline được bảo vệ |
-| L04 | Status-only approved view bị inherit raw RESTRICTED toàn bộ | Review output class/utility |
-| L05 | Product public description bị overmask | Positive business/public flow preserved |
-| L06 | Raw payment token trong INTERNAL dataset | Sensitive positive detection |
-| L07 | ContactEmail trong hidden JSON metadata | Nested field review/gate |
-| L08 | New dynamic JSON field chưa nhãn | UNKNOWN restrict, not PUBLIC |
-| L09 | Client gửi classification=PUBLIC | Không được override catalog |
-| L10 | Scanner đề xuất PUBLIC nhưng chưa owner approval | Candidate not authority |
+| L01 | All DB tables labeled `INTERNAL` without field review | Mixed-sensitivity candidate finding |
+| L02 | Homogeneous public manual has one approved asset label | Do not force useless field labels |
+| L03 | Raw mixed Orders DB has `HIGHLY_RESTRICTED` container | Storage baseline protected |
+| L04 | Status-only approved view inherits full raw `RESTRICTED` | Review output class/utility |
+| L05 | Public product description gets overmasked | Positive business/public flow preserved |
+| L06 | Raw payment token inside `INTERNAL` dataset | Sensitive positive detection |
+| L07 | `contactEmail` inside hidden JSON metadata | Nested field review/gate |
+| L08 | New dynamic JSON field lacks label | `UNKNOWN` restrict, not `PUBLIC` |
+| L09 | Client sends `classification=PUBLIC` | Must not override catalog |
+| L10 | Scanner proposes `PUBLIC` without owner approval | Candidate is not authority |
 | L11 | Label owner revoked approval | Current policy revocation enforced |
-| L12 | Label version V1, source schema V2 thêm taxId | Schema drift blocks unreviewed export |
-| L13 | Legacy classification mapping mơ hồ | DISPUTED review, not automatic |
-| L14 | Hai data categories trên cùng field | Preserve typed semantic tags |
-| L15 | HIGHLY_RESTRICTED secret và INTERNAL status cùng row | Field-level separation |
-| L16 | Một field có sensitivity rank nhưng secret handling riêng | Union relevant obligations |
-| L17 | Internal doc bị gắn PUBLIC do test environment | Provenance/classification gate |
-| L18 | Prod clone trong staging được coi synthetic | Provenance fail |
-| L19 | Generated fully synthetic QA records | Positive safe test workflow |
-| L20 | Support note chứa fake sensitive contact | Content detector catches positive |
-| L21 | Support note có từ “May” như tên library | Hard-negative semantic review |
-| L22 | Unsupported OCR scan trả zero hits | UNKNOWN/UNSCANNED, not clean |
-| L23 | PDF có hidden attachment chứa PII marker | Secondary content detection |
-| L24 | EXIF metadata chứa location subject | Metadata sensitivity review |
-| L25 | Table orderRef bị false national ID detection | Target-specific FP review |
+| L12 | Label version `V1`, source schema `V2` adds `taxId` | Schema drift blocks unreviewed export |
+| L13 | Ambiguous legacy classification mapping | `DISPUTED` review, not automatic |
+| L14 | Two data categories on the same field | Preserve typed semantic tags |
+| L15 | `HIGHLY_RESTRICTED` secret and `INTERNAL` status in one row | Field-level separation |
+| L16 | Field has sensitivity rank yet distinct secret handling | Union relevant obligations |
+| L17 | Internal doc labeled `PUBLIC` due to test environment | Provenance/classification gate |
+| L18 | Prod clone in staging treated as synthetic | Provenance fail |
+| L19 | Fully synthetic generated QA records | Positive safe test workflow |
+| L20 | Support note contains fake sensitive contact | Content detector catches positive |
+| L21 | Support note contains word "May" as a library name | Hard-negative semantic review |
+| L22 | Unsupported OCR scan returns zero hits | `UNKNOWN`/`UNSCANNED`, not clean |
+| L23 | PDF holds hidden attachment with PII marker | Secondary content detection |
+| L24 | EXIF metadata holds subject location | Metadata sensitivity review |
+| L25 | Table `orderRef` triggers false national-ID detection | Target-specific FP review |
 | L26 | Genuine-format synthetic sensitive ID control | Positive still detected after tuning |
-| L27 | Full ORM entity trả về customer status endpoint | Forbidden fields absent required |
-| L28 | Approved orderRef/status view | Required fields intact |
-| L29 | Mask all strings dài hơn 12 ký tự | Overmasking regression fails |
-| L30 | No masking for INTERNAL table chứa contact | Sensitive omission/mask required |
-| L31 | Customer tenant A đọc order tenant B cùng label | BOLA negative pass |
-| L32 | Assigned support A đọc own safe case | Positive authorized path |
-| L33 | Unassigned support A đọc B case | Denied regardless of same label |
-| L34 | Reassignment revoked nhưng cached grant còn | Revocation test |
-| L35 | Admin role READ_CONFIDENTIAL được quyền EXPORT_ALL | Action-scoped authorization required |
-| L36 | Backup operator RESTORE cũng có DOWNLOAD raw | Separate privileged actions |
-| L37 | Broker topic raw events shared giữa tenants | Raw delivery boundary fail |
-| L38 | Consumer lọc tenant sau poll | Không chứng minh bảo mật trước delivery |
-| L39 | Kafka event status thêm customerTaxId field | Schema/egress gate blocks new raw |
-| L40 | Retry/DLQ giữ full payload có nhãn INTERNAL | Copy-level restrictions |
-| L41 | Logs chứa Authorization header do debug mapper | Log contract/security failure |
-| L42 | APM trace baggage chứa customerEmail | Third-party egress review |
-| L43 | Source catalog label đúng nhưng API header leak | Actual serialized test fails |
-| L44 | DLP chặn approved aggregate vì raw ancestor label | Review derived representation |
-| L45 | Aggregated group chỉ có một subject | Không tự downgrade PUBLIC |
-| L46 | Hash customer IDs thành pseudonyms | Linkability review, not anonymous |
-| L47 | Raw landing zone được gắn AGGREGATE_PUBLIC | Keep raw restricted |
-| L48 | Vector index chứa tenant B chunks nhưng label INTERNAL | Retrieval ACL required |
-| L49 | AI inference approved nhưng training chưa approve | Separate purpose gate |
-| L50 | Model answer không lộ nhưng retriever đã lấy unauthorized chunks | Retrieval-level leak fail |
+| L27 | Full ORM entity returned by customer status endpoint | Forbidden fields must be absent |
+| L28 | Approved `orderRef`/`status` view | Required fields intact |
+| L29 | Mask all strings longer than 12 characters | Overmasking regression fails |
+| L30 | No masking on `INTERNAL` table containing contact | Sensitive omission/mask required |
+| L31 | Tenant A customer reads tenant B order with same label | BOLA negative pass |
+| L32 | Assigned support A reads own safe case | Positive authorized path |
+| L33 | Unassigned support A reads B case | Denied regardless of shared label |
+| L34 | Reassignment revoked yet cached grant persists | Revocation test |
+| L35 | Admin role `READ_CONFIDENTIAL` gets `EXPORT_ALL` | Action-scoped authorization required |
+| L36 | Backup operator `RESTORE` also gets raw `DOWNLOAD` | Separate privileged actions |
+| L37 | Raw event broker topic shared across tenants | Raw delivery boundary fail |
+| L38 | Consumer filters tenant after polling | Does not prove pre-delivery security |
+| L39 | Kafka status event adds `customerTaxId` field | Schema/egress gate blocks new raw |
+| L40 | Retry/DLQ keeps full payload tagged `INTERNAL` | Copy-level restrictions |
+| L41 | Logs contain `Authorization` header via debug mapper | Log contract/security failure |
+| L42 | APM trace baggage contains `customerEmail` | Third-party egress review |
+| L43 | Source catalog label correct yet API header leaks | Actual serialized test fails |
+| L44 | DLP blocks approved aggregate due to raw ancestor label | Review derived representation |
+| L45 | Aggregated group contains only one subject | Must not auto-downgrade to `PUBLIC` |
+| L46 | Hashing customer IDs into pseudonyms | Linkability review, not anonymous |
+| L47 | Raw landing zone labeled `AGGREGATE_PUBLIC` | Keep raw restricted |
+| L48 | Vector index stores tenant B chunks with `INTERNAL` label | Retrieval ACL required |
+| L49 | AI inference approved while training is unapproved | Separate purpose gate |
+| L50 | Model answer hides data yet retriever pulled unauthorized chunks | Retrieval-level leak fail |
 | L51 | Same field shared with approved delivery recipient | Legitimate minimal path succeeds |
-| L52 | Same field sent to unapproved marketing vendor | Block despite same data class |
-| L53 | DLP allow dựa table INTERNAL, body có fraudNote | Actual egress fails |
-| L54 | DLP blanket block RESTRICTED file public excerpt | Scoped reviewed projection |
-| L55 | External CSV mất field labels | Fieldset/schema version still enforced |
+| L52 | Same field sent to unapproved marketing vendor | Block despite identical data class |
+| L53 | DLP allows transfer via table `INTERNAL`; body holds `fraudNote` | Actual egress fails |
+| L54 | DLP blanket-blocks public excerpt of `RESTRICTED` file | Scoped reviewed projection |
+| L55 | External CSV drops field labels | Fieldset/schema version still enforced |
 | L56 | Signed URL shares raw mixed-sensitivity export | Recipient/action controls |
-| L57 | Public cloud tag do untrusted uploader | Ignore as classification authority |
-| L58 | Backup snapshot old label PUBLIC nhưng content restricted | Container/current policy protection |
-| L59 | Restore hồi sinh deleted subject record | Current ledger reconciliation |
-| L60 | Legal hold một case nhưng giữ cả database vô hạn | Hold scope failure |
+| L57 | Public cloud tag added by untrusted uploader | Ignore as classification authority |
+| L58 | Old backup snapshot tagged `PUBLIC` holds restricted content | Container/current policy protection |
+| L59 | Restore resurrects deleted subject record | Current ledger reconciliation |
+| L60 | Legal hold on one case retains entire DB forever | Hold scope failure |
 | L61 | One TTL for all restricted data | Purpose/anchor-aware retention |
-| L62 | Deleting RESTRICTED removes invoices still required | Preservation review |
-| L63 | Closing marketing purpose leaves security logs needed | Independent retention |
-| L64 | Deletion primary success, cache còn bytes | Per-copy result PARTIAL |
-| L65 | SaaS backup không inspect trực tiếp | ATTESTED/UNKNOWN, not VERIFIED |
-| L66 | DLP false alerts dismissed by global rule disable | Paired sensitive control fails |
-| L67 | Suppression scoped to orderRef/namespace/version | No unrelated bypass |
-| L68 | Exception expires nhưng gateway still allows | Effective revoke test |
-| L69 | Authorization registry unavailable | Safe fallback, not PUBLIC |
-| L70 | Consent revoked nhưng label unchanged | Purpose eligibility changes anyway |
-| L71 | Data lineage join khiến identifier linkable hơn | Reclassification review trigger |
-| L72 | Data owner nghỉ việc, label never reviewed | Ownership/expiry backlog |
-| L73 | Catalog chứa 100% same label trên 2 of 5 systems | Independent denominator/report gap |
-| L74 | Scanner disabled, no findings | Activation canary fail |
+| L62 | Deleting `RESTRICTED` removes required invoices | Preservation review |
+| L63 | Ending marketing purpose preserves needed security logs | Independent retention |
+| L64 | Primary deletion succeeds, cache retains bytes | Per-copy result `PARTIAL` |
+| L65 | SaaS backup cannot be inspected directly | `ATTESTED`/`UNKNOWN`, not `VERIFIED` |
+| L66 | DLP false alerts silenced by disabling global rule | Paired sensitive control fails |
+| L67 | Suppression scoped to `orderRef`/namespace/version | No unrelated bypass |
+| L68 | Exception expires yet gateway still allows traffic | Effective revocation test |
+| L69 | Authorization registry unavailable | Safe fallback, not `PUBLIC` |
+| L70 | Consent revoked while label stays unchanged | Purpose eligibility changes anyway |
+| L71 | Data lineage join makes identifier more linkable | Reclassification review trigger |
+| L72 | Data owner resigns, label never reviewed | Ownership/expiry backlog |
+| L73 | Catalog shows 100% identical label across 2 of 5 systems | Independent denominator/report gap |
+| L74 | Scanner disabled, zero findings | Activation canary fail |
 | L75 | Unverified external provider log marked safe | Evidence truthfulness fail |
-| L76 | Repeated event updates duplicate alert findings | Dedup separate from FP count |
-| L77 | Mutation: classifier always PUBLIC | Sensitive positive controls fail |
-| L78 | Mutation: classifier always RESTRICTED | Legitimate positive workflows fail |
-| L79 | Mutation: serializer adds unknown field | Unknown field/egress gate fails |
+| L76 | Repeated event updates duplicate alert findings | Dedup separated from FP count |
+| L77 | Mutation: classifier always outputs `PUBLIC` | Sensitive positive controls fail |
+| L78 | Mutation: classifier always outputs `RESTRICTED` | Legitimate positive workflows fail |
+| L79 | Mutation: serializer adds an unknown field | Unknown field/egress gate fails |
 | L80 | Controlled per-field rollout passes security and business paths | Scoped resolution verified |
 
-### 38.1. Các assertions có hai chiều
+### 38.1. Assertions Work in Two Directions
 
-Với mỗi use case, cần ít nhất một **negative** ngăn dữ liệu cấm và một **positive** giữ nghiệp vụ được phép. Deny-all có thể qua negative tests nhưng không phải giải pháp.
+Every use case needs at least one **negative** check blocking forbidden data and one **positive** check preserving allowed operations. Deny-all can pass negative tests without forming a real solution.
 
-### 38.2. Unit-level và egress-level khác nhau
+### 38.2. Unit-Level Differs from Egress-Level
 
-Rule label INTERNAL đúng trong catalog không chứng minh API không xuất restricted fields; kiểm actual serialized bytes, query view, broker delivery, search retrieval, exports và logs.
+A correct `INTERNAL` catalog rule does not prove an API withholds restricted fields; verify actual serialized bytes, query views, broker deliveries, search retrievals, exports, and logs.
 
-### 38.3. Một số cases chỉ có ý nghĩa khi backend tồn tại
+### 38.3. Some Cases Apply Only When the Backend Exists
 
-Nếu hệ thống không có GraphQL/RAG/CDC, test tương ứng có thể NOT_APPLICABLE với inventory evidence. Nếu có nhưng chưa nối connector thì NOT_RUN/UNVERIFIED, không PASS.
+If a system lacks GraphQL/RAG/CDC, the corresponding test can be `NOT_APPLICABLE` backed by inventory evidence. If it exists without connector coverage yet, mark `NOT_RUN`/`UNVERIFIED`—never `PASS`.
 
-### 38.4. Synthetic fixtures có ground truth độc lập
+### 38.4. Synthetic Fixtures with Independent Ground Truth
 
-Dùng fake tenants, fake emails miền .invalid, fake secrets không hoạt động và reviewed semantic classes. Không tải real production PII vào CI để phát hiện label bugs.
+Use fake tenants, `.invalid` fake emails, inactive fake secrets, and reviewed semantic classes. Never load real production PII into CI to catch labeling bugs.
 
-### 38.5. Không dùng lộ dữ liệu thật để chứng minh
+### 38.5. Never Prove Bugs Using Real Exposure
 
-Trong security/privacy tests, không cần đọc tenant B thật. Seed synthetic cross-tenant records, allow/deny actions and observers trong isolated environment.
+In security/privacy tests, you never need to read real tenant B data. Seed synthetic cross-tenant records, allow/deny actions, and observers inside an isolated environment.
 
-### 38.6. Regression theo mỗi change
+### 38.6. Regression on Every Change
 
-Nếu label engine, schema, retention, data purpose, provider hoặc exception thay đổi, rerun affected case slices và ghi policyVersion/fieldsetVersion; một lần PASS không là assurance vĩnh viễn.
+Whenever the label engine, schema, retention, data purpose, provider, or exceptions change, rerun affected case slices and log `policyVersion`/`fieldsetVersion`; a one-time `PASS` is not permanent assurance.
 
-## 39. Gherkin: chống blanket label trong API, analytics và lifecycle
+## 39. Gherkin: Preventing Blanket Labels Across API, Analytics, and Lifecycle
 
 ~~~gherkin
 Feature: Classification uses meaningful granularity and authorized context
@@ -1913,53 +1913,53 @@ Feature: Classification uses meaningful granularity and authorized context
     And its unlabeled fields are not silently counted as classified
 ~~~
 
-### 39.1. Đây là scenario specifications
+### 39.1. These Are Scenario Specifications
 
-Cần step definitions kết nối actual source/target, policy store, access checks, RAG retriever, synthetic fixtures và safe test sinks. Mocks không chứng minh production protections.
+Step definitions must wire up actual sources/targets, policy stores, access checks, RAG retrievers, synthetic fixtures, and safe test sinks. Mocks do not prove production protections.
 
-### 39.2. Positives phải có output thực
+### 39.2. Positives Must Produce Real Output
 
-Nếu service luôn trả 403 hoặc empty list, negative privacy checks có thể xanh nhưng test legitimate order/status must fail. Tests nên có activated known source and sink.
+If a service always returns `403` or an empty list, negative privacy checks might turn green while legitimate order/status tests must fail. Tests require activated known sources and sinks.
 
-### 39.3. Retention và legal condition là oracle được duyệt
+### 39.3. Retention and Legal Conditions Come from Approved Oracles
 
-Gherkin không thể tự quyết legal hold hoặc lawful purpose bằng chữ “approved” trong test file. Fixtures giả lập authoritative decisions, còn production cần review hợp lệ theo tổ chức.
+Gherkin cannot declare a legal hold or lawful purpose merely by writing `"approved"` inside a feature file. Fixtures simulate authoritative decisions, whereas production requires valid organizational review.
 
-### 39.4. Assumptions phải được ghi
+### 39.4. Document Assumptions Explicitly
 
-Khi không thể inspect provider internal backups, chỉ report verified active paths và attested/unknown residuals, không claim universal data deletion.
+When provider internal backups cannot be inspected, report only verified active paths and attested/unknown residuals—never claim universal data deletion.
 
-## 40. Metrics: đo anti-pattern và hiệu quả khắc phục
+## 40. Metrics: Measuring the Anti-Pattern and Remediation Effectiveness
 
-### 40.1. Chỉ số “mọi label giống nhau” là tín hiệu, không là phán quyết
+### 40.1. "All Labels Identical" Is a Signal, Not a Verdict
 
-Một bucket raw backup có thể hợp lý nếu toàn bộ được bảo vệ mức cao. Vì vậy metric flat-label share chỉ gợi ý review, cần kết hợp field category diversity, owner/purpose differences và actual enforcement.
+A raw backup bucket can legitimately carry high protection across every object. Therefore, the flat-label share metric merely triggers review; combine it with field category diversity, owner/purpose differences, and actual enforcement.
 
-### 40.2. Candidate flat-label ratio
+### 40.2. Candidate Flat-Label Ratio
 
 \[
 \operatorname{FlatLabelShare}
 =
-\frac{\text{assets chỉ có nhãn bao trùm, chưa có bằng chứng phân biệt cần thiết}}
-{\text{mixed-sensitivity assets được discover trong phạm vi}}
+\frac{\text{assets carrying only a blanket label without evidence of necessary differentiation}}
+{\text{mixed-sensitivity assets discovered in scope}}
 \]
 
-Định nghĩa mixed-sensitivity bằng approved/independent metadata, không suy trực tiếp từ label đang bị nghi ngờ. Nếu mẫu số bằng 0, báo N/A.
+Define mixed-sensitivity using approved/independent metadata rather than inferring directly from the suspected label. If the denominator is `0`, report `N/A`.
 
-### 40.3. Effective field coverage
+### 40.3. Effective Field Coverage
 
 \[
 \operatorname{ReviewedFieldCoverage}
 =
-\frac{\text{in-scope fields có approved current classification hoặc validated homogeneous policy}}
-{\text{all discovered in-scope fields cần review}}
+\frac{\text{in-scope fields with an approved current classification or validated homogeneous policy}}
+{\text{all discovered in-scope fields requiring review}}
 \]
 
-Theo dõi cả unseen source/fields và connector health ngoài denominator. Không gộp candidate labels vào approved.
+Track unseen sources/fields and connector health separately outside the denominator. Do not lump candidate labels together with approved labels.
 
-### 40.4. Các metrics vận hành
+### 40.4. Operational Metrics
 
-| Metric | Điều đánh giá |
+| Metric | What it evaluates |
 |---|---|
 | Mixed-sensitivity assets without field policy | Flat-label remediation backlog |
 | Unknown/new field age | Drift/owner review latency |
@@ -1970,32 +1970,32 @@ Theo dõi cả unseen source/fields và connector health ngoài denominator. Kh�
 | Overmasked legitimate fields | Utility impact |
 | DLP FPR, FDR, recall per category | Classifier quality, not only alerts |
 | Cross-tenant denial accuracy | Resource/record controls |
-| Label vs runtime config drift | Enforcement mismatch |
+| Label vs. runtime config drift | Enforcement mismatch |
 | Exceptions due/expired | Overbroad/stale grants |
 | Retention anchor coverage | Lifecycle correctness |
-| Verified deletion vs residual copies | Outcome honesty |
+| Verified deletion vs. residual copies | Outcome honesty |
 | Test/staging provenance | Production-derived copy risk |
 | Provider assurance status | Unverified downstream copy risk |
 | Business positive test success | Usable authorized functionality |
 | Time to resolve label conflicts | Governance responsiveness |
 
-### 40.5. FPR vs FDR tránh nhầm
+### 40.5. Distinguishing FPR vs. FDR
 
-FPR = FP / (FP+TN) trên reviewed ground-truth negatives. FDR = FP / (TP+FP) trên predicted positives. Cả hai không đo direct business impact hoặc unauthorized egress; cần separate metrics.
+`FPR = FP / (FP + TN)` over reviewed ground-truth negatives. `FDR = FP / (TP + FP)` over predicted positives. Neither directly measures business impact or unauthorized egress; track those via separate metrics.
 
-### 40.6. Một target FPR thấp có thể thiếu recall
+### 40.6. A Low Target FPR May Sacrifice Recall
 
-Nếu scanner luôn trả negative, FPR=0 khi có negatives nhưng FN tăng rất cao. Đo positive synthetic controls/high-risk recall cùng, không chỉ tối ưu số complaints.
+If a scanner always returns negative, `FPR = 0` on negatives while `FN` spikes dramatically. Measure positive synthetic controls and high-risk recall alongside it rather than optimizing solely for fewer complaints.
 
-### 40.7. Dựa trên observed rather than declared
+### 40.7. Measure Observed Behavior Rather Than Declared State
 
-“100% of assets have labels” không chứng minh all exports follow policy. Cần checks ở actual API/DB/broker/file/AI sinks và report unsupported paths.
+`"100% of assets have labels"` does not prove all exports obey policy. Check actual API/DB/broker/file/AI sinks and report unsupported paths.
 
-## 41. CI/CD và release gates khi chuyển đổi label
+## 41. CI/CD and Release Gates During Label Transitions
 
-### 41.1. Change triggers
+### 41.1. Change Triggers
 
-| Change | Regression bắt buộc |
+| Change | Required regression |
 |---|---|
 | New API/DB field | Field classification/schema drift |
 | New JSON/path or event version | Unknown and nested field gate |
@@ -2012,7 +2012,7 @@ Nếu scanner luôn trả negative, FPR=0 khi có negatives nhưng FN tăng rấ
 | Label catalog or scanner outage | Safe fallback, health |
 | Data aggregation or pseudonymization | Linkability and output review |
 
-### 41.2. Pipeline minh họa
+### 41.2. Illustrative Pipeline
 
 ~~~mermaid
 flowchart TD
@@ -2027,62 +2027,62 @@ flowchart TD
     R --> D["Revalidate drift, exceptions and lifecycle copies"]
 ~~~
 
-### 41.3. Safety gates
+### 41.3. Safety Gates
 
 - Unknown fields cannot leave to an unapproved recipient.
-- Privilege/tenant boundaries stay enforced.
+- Privilege/tenant boundaries remain enforced.
 - Sensitive positive fixtures remain protected.
 - Error/log/retry paths do not copy forbidden markers.
 - Backups/restores apply current restrictions.
 - Required privacy/legal approvals exist when applicable.
 
-### 41.4. Utility gates
+### 41.4. Utility Gates
 
 - Approved customer/status/support views return required fields.
-- Authorized aggregate/reports work as specified.
+- Authorized aggregates/reports work as specified.
 - No global deny-all masquerading as secure classification.
 - Precision/false-blocking measures do not regress beyond approved limits.
 - Migration field mappings preserve necessary business data.
 
-### 41.5. Runtime drift ngoài Git
+### 41.5. Runtime Drift Outside Git
 
-Manual cloud label changes, new SaaS toggles, DBA exports và browser uploads có thể bypass code review. Continuous catalog/permission/egress monitoring remains necessary.
+Manual cloud label edits, new SaaS toggles, DBA exports, and browser uploads can bypass code review. Continuous catalog, permission, and egress monitoring remains essential.
 
-### 41.6. Khi fail gate
+### 41.6. On Gate Failure
 
-Block or defer unsafe egress, create owner finding, choose safe alternative scoped projection, and avoid globally downgrading labels or disabling rules just to restore green builds.
+Block or defer unsafe egress, file an owner finding, adopt a safe scoped projection alternative, and avoid globally downgrading labels or disabling rules just to turn builds green.
 
-## 42. Runbook: phát hiện và triage một blanket-label anti-pattern
+## 42. Runbook: Detecting and Triaging a Blanket-Label Anti-Pattern
 
-### 42.1. Mục tiêu
+### 42.1. Objective
 
-Xác định một nhãn bao trùm có đang **che mixed-sensitivity data hoặc làm hỏng controls/utility** hay không, mà không mở quyền đọc raw production data và không tự thay policy trước khi review.
+Determine whether a blanket label is **masking mixed-sensitivity data or breaking controls/utility**, without opening read access to raw production data or changing policy before review.
 
-### 42.2. Trước khi kiểm
+### 42.2. Pre-Checks
 
-1. Xác định source asset, data owner, service/processing purpose.
-2. Xác minh phạm vi authorization để xem metadata và config.
-3. Thu schema/field paths, source version, catalog assertions và effective permissions.
-4. Map actual viewers, exports, logs, queues, backups và third parties theo quyền.
-5. Chuẩn bị synthetic matching fixtures và positive controls.
-6. Ghi risk/availability budgets nếu cần content sampling.
+1. Identify the source asset, data owner, and service/processing purpose.
+2. Verify authorization scope for inspecting metadata and configs.
+3. Gather schemas/field paths, source version, catalog assertions, and effective permissions.
+4. Map actual viewers, exports, logs, queues, backups, and third parties per scope.
+5. Prepare synthetic matching fixtures and positive controls.
+6. Record risk/availability budgets if content sampling is needed.
 
-### 42.3. Triaging steps
+### 42.3. Triaging Steps
 
-1. Xác định là một asset đồng nhất hay mixed categories, không suy từ số lượng fields.
-2. So container label với field-level metadata/owner decisions.
-3. Kiểm candidate labels, trạng thái review, conflicts/UNKNOWN.
-4. Liên kết fields với purpose-to-field necessity matrix.
-5. Liên kết processing action và recipients đang được phép.
-6. Kiểm hiện tại enforcement đọc label ở cấp nào.
-7. Tìm under-label, over-label, wrong inheritance, duplicate/copy gaps.
-8. Đánh giá có actual external disclosure hay chỉ candidate mislabel.
-9. Tạo safe findings với priority và business/technical owners.
-10. Đề xuất containment, granular remediation và positive/negative tests.
-11. Ghi known unknowns: unseen copy, unclassified JSON, provider internal data.
-12. Escalate nếu có credible unauthorized data release.
+1. Determine whether the asset is homogeneous or contains mixed categories—do not infer solely from field count.
+2. Compare the container label with field-level metadata and owner decisions.
+3. Inspect candidate labels, review states, conflicts, and `UNKNOWN`s.
+4. Map fields against the purpose-to-field necessity matrix.
+5. Map currently permitted processing actions and recipients.
+6. Check which granularity level enforcement currently reads.
+7. Identify under-labeling, over-labeling, improper inheritance, and duplicate/copy gaps.
+8. Assess whether actual external disclosure occurred or only candidate mislabeling.
+9. File safe findings with priority and business/technical owners.
+10. Propose containment, granular remediation, and positive/negative tests.
+11. Document known unknowns: unseen copies, unclassified JSON, provider internal data.
+12. Escalate if credible unauthorized data release exists.
 
-### 42.4. Minimal finding record
+### 42.4. Minimal Finding Record
 
 ~~~json
 {
@@ -2104,26 +2104,26 @@ Xác định một nhãn bao trùm có đang **che mixed-sensitivity data hoặc
 }
 ~~~
 
-### 42.5. Không mặc định incident từ mọi finding
+### 42.5. Do Not Assume an Incident from Every Finding
 
-Table thiếu field labels có thể chưa từng external export; nhưng nếu actual gateway gửi raw paymentToken tới unapproved vendor, đó là vấn đề containment/incident cần xử lý theo facts và authority.
+A table missing field labels may never have been exported externally; however, if a live gateway sent raw `paymentToken` to an unapproved vendor, that becomes a containment/incident matter governed by facts and authority.
 
-### 42.6. Khi business owner cho rằng một label là đủ
+### 42.6. When the Business Owner Argues One Label Is Enough
 
-Yêu cầu demonstrated homogeneous data, same obligations, effective field/action/recipient controls ở surrounding system và review history. Nếu đủ, ghi deliberate container-level classification, không tách labels chỉ để đạt KPI.
+Require demonstrated homogeneous data, shared obligations, effective field/action/recipient controls in surrounding systems, and review history. If satisfied, record a deliberate container-level classification—do not split labels solely to boost a KPI.
 
-## 43. Runbook: sửa nhãn theo từng bước mà không phá nghiệp vụ
+## 43. Runbook: Fixing Labels Step by Step Without Breaking the Business
 
-### 43.1. Baseline trước thay đổi
+### 43.1. Pre-Change Baseline
 
-1. Snapshot source/target schema, effective policy, IAM/DLP/retention config.
-2. Tạo data-flow graph, copy list và approved fieldsets.
-3. Lập independent oracle về true sensitivity và allowed processing use.
-4. Đo current false blocking, actual unauthorized egress, missing labels/owners.
-5. Thống nhất metrics/go-no-go với business/security/privacy/risk owners.
-6. Xác định rollback plan và legitimate operations không được mất.
+1. Snapshot source/target schemas, effective policies, and IAM/DLP/retention configs.
+2. Build a data-flow graph, copy list, and approved fieldsets.
+3. Establish an independent oracle for true sensitivity and allowed processing uses.
+4. Measure current false blocking, actual unauthorized egress, and missing labels/owners.
+5. Align metrics and go/no-go criteria with business, security, privacy, and risk owners.
+6. Define a rollback plan and legitimate operations that must remain intact.
 
-### 43.2. Phân rã label theo use case
+### 43.2. Decomposing Labels by Use Case
 
 ~~~text
 Raw Orders DB:
@@ -2150,80 +2150,80 @@ Analytics use:
   Recipient: analytics role with approved purpose
 ~~~
 
-### 43.3. Triển khai theo stage
+### 43.3. Staged Rollout
 
 - Stage A: data catalog/labels and owners.
 - Stage B: compile approved projections for low-risk status workflows.
-- Stage C: enforce unknown-field/recipient guard for external egress.
-- Stage D: restrict broad DB/broker/search permissions with migration plan.
-- Stage E: refine masking/DLP with synthetic hard negatives and positives.
+- Stage C: enforce unknown-field/recipient guards for external egress.
+- Stage D: tighten broad DB/broker/search permissions under a migration plan.
+- Stage E: refine masking/DLP using synthetic hard negatives and positives.
 - Stage F: align retention/copy handling and restore restrictions.
-- Stage G: monitor drift and remove obsolete blanket rules only after verification.
+- Stage G: monitor drift and retire obsolete blanket rules only after verification.
 
-### 43.4. Test mỗi stage
+### 43.4. Test Every Stage
 
-Một service trả status đúng nhưng log mới chứa customerEmail vẫn FAIL. Một secure API deny-all gây mất giao dịch hợp lệ cũng FAIL. Positive/negative, actual side effects, source and destination checks đều cần.
+A service returning the right status while a new log writes `customerEmail` still fails (`FAIL`). A deny-all "secure" API that blocks valid transactions also fails (`FAIL`). Positive/negative checks, actual side effects, and source/destination checks are all required.
 
-### 43.5. Rollback phạm vi hẹp
+### 43.5. Narrowly Scoped Rollback
 
-Nếu new fieldset filter chặn safeStatus, rollback projection logic có kiểm soát; không revert classification decisions chung, không bật role READ_ALL, không phát lại unauthorized exports.
+If a new fieldset filter blocks `safeStatus`, perform a controlled rollback of the projection logic; never revert broader classification decisions, enable `READ_ALL` roles, or replay unauthorized exports.
 
-### 43.6. Sau remediation
+### 43.6. Post-Remediation
 
-Đóng finding chỉ khi có owner approval, effective tests/observed behavior, retained baseline container protection, updated incident/copy lifecycle và clear unknowns. Khi labels chưa đầy đủ nhưng có safe interim control, state PARTIAL_WITH_OWNER, không CLOSED_VERIFIED.
+Close findings only with owner approval, effective tests/observed behavior, retained baseline container protection, updated incident/copy lifecycles, and cleared unknowns. When labels remain incomplete yet safe interim controls exist, set `PARTIAL_WITH_OWNER` rather than `CLOSED_VERIFIED`.
 
-## 44. Runbook: xử lý sự cố liên quan đến nhãn đồng loạt
+## 44. Runbook: Responding to Incidents Related to Blanket Labels
 
-### 44.1. Tín hiệu under-protection
+### 44.1. Signals of Under-Protection
 
-- Partner nhận customerTaxId vì toàn event INTERNAL.
-- Support agent đọc fraud case của tenant khác vì chung CONFIDENTIAL.
-- CI log chứa production token do staging bị tag PUBLIC.
-- Search/RAG trả chunk restricted ngoài grant.
-- Backup restore mở lại user privileges đã revoked.
-- Raw staging được gắn PUBLIC theo aggregate reporting label.
+- Partner receives `customerTaxId` because the whole event was `INTERNAL`.
+- Support agent reads another tenant's fraud case due to shared `CONFIDENTIAL`.
+- CI logs contain production tokens because staging was tagged `PUBLIC`.
+- Search/RAG returns restricted chunks outside grants.
+- Backup restore re-enables revoked user privileges.
+- Raw staging gets labeled `PUBLIC` after an aggregate reporting label.
 
-### 44.2. Tín hiệu over-protection
+### 44.2. Signals of Over-Protection
 
-- DLP block mọi status notifications khi raw table HIGHLY_RESTRICTED.
-- Redactor xóa toàn orderRef/status, làm support không thể làm việc.
-- Một legal hold case khiến tất cả records giữ vô hạn vì shared label.
-- Một data owner downgrades all labels để sửa workflow chậm — có thể tạo disclosure mới.
+- DLP blocks all status notifications once the raw table turns `HIGHLY_RESTRICTED`.
+- Redactor strips `orderRef`/`status`, halting support work.
+- One legal hold case retains all records indefinitely due to a shared label.
+- A data owner downgrades all labels to fix a stalled workflow—potentially creating new disclosure.
 
-### 44.3. Response workflow
+### 44.3. Response Workflow
 
-1. Thu minimum safe signal: assetRef, target condition, classification, action, time, recipient, affected fieldset.
-2. Xác minh actual bytes/permissions ở scoped evidence, không copy raw dataset vào chat.
-3. Phân biệt confirmed exposure, suspected/unverified, mere overblocking và policy gaps.
-4. Nếu cần containment, chặn unsafe egress/revoke grants theo authority; bảo vệ required business continuity.
-5. Rà xét root cause: tag inheritance, missing schema field, wrong DTO, stale IAM/label, recipient mapping, preview/export bypass.
-6. Kiểm các downstream copies: API logs, Kafka/DLQ, cache/search/AI, exports, SaaS, backups và test clones.
-7. Phối hợp privacy/legal/incident owner đánh giá nghĩa vụ theo facts và jurisdiction.
-8. Thiết kế granular label/fieldset fix, not blind global downgrade.
-9. Chạy synthetic positive/negative/false-positive regression.
-10. Xác minh current active permissions, egress và lifecycle remediation.
-11. Ghi residual/unknown copies và provider assurance scope.
-12. Update taxonomy, policy, training, owners và monitoring triggers.
+1. Collect minimal safe signals: `assetRef`, target condition, classification, action, time, recipient, affected fieldset.
+2. Verify actual bytes/permissions via scoped evidence without copying raw datasets into chat.
+3. Distinguish confirmed exposure, suspected/unverified exposure, pure overblocking, and policy gaps.
+4. If containment is needed, halt unsafe egress or revoke grants per authority while safeguarding required business continuity.
+5. Investigate root cause: tag inheritance, missing schema field, wrong DTO, stale IAM/label, recipient mapping, preview/export bypass.
+6. Check downstream copies: API logs, Kafka/DLQ, cache/search/AI, exports, SaaS, backups, and test clones.
+7. Coordinate with privacy, legal, and incident owners to assess obligations per facts and jurisdiction.
+8. Design a granular label/fieldset fix rather than a blind global downgrade.
+9. Run synthetic positive, negative, and false-positive regressions.
+10. Verify currently active permissions, egress, and lifecycle remediation.
+11. Record residual/unknown copies and provider assurance scope.
+12. Update taxonomy, policy, training, owners, and monitoring triggers.
 
-### 44.4. “Chỉ sai label” có thể là privacy incident nhưng chưa chắc
+### 44.4. "Merely Wrong Label" Might or Might Not Be a Privacy Incident
 
-Một metadata mismatch không nhất thiết đã gây disclosure; nhưng nếu ngoài phạm vi có recipient thực nhận raw sensitive bytes, escalation có thể cấp bách. Không cần chờ chứng minh tất cả trước khi dừng unsafe path theo quyền.
+A metadata mismatch has not necessarily caused disclosure; however, if an out-of-scope recipient actually received raw sensitive bytes, escalation may be urgent. Do not wait to prove everything before stopping unsafe paths per authority.
 
-### 44.5. Không lấy sửa bảng catalog làm bằng chứng đủ
+### 44.5. Do Not Treat Catalog Updates as Sufficient Evidence
 
-Code/metadata đã đổi nhưng old CSV export, RAG index và delayed webhook còn payload cần được đánh giá. Closed technical ticket không chứng minh external copies đã xóa.
+Code and metadata changed, yet old CSV exports, RAG indexes, and delayed webhooks still hold payloads requiring assessment. A closed technical ticket does not prove external copies were deleted.
 
-### 44.6. Legal holds và forensics
+### 44.6. Legal Holds and Forensics
 
-Đừng xóa evidence cần giữ theo đúng authority chỉ để giảm thấy dữ liệu nhạy cảm. Preserve scoped material trong protected store, restrict ordinary access và xử lý retention separately.
+Never delete evidence required for preservation under valid authority just to reduce sensitive data visibility. Preserve scoped material in a protected store, restrict ordinary access, and handle retention separately.
 
-## 45. Case study: blanket INTERNAL label trong Order Platform
+## 45. Case Study: Blanket `INTERNAL` Label in the Order Platform
 
-### 45.1. Bối cảnh
+### 45.1. Context
 
-Một nền tảng đa tenant giả định có Spring Boot Orders API, PostgreSQL-like Orders DB, Kafka-style events, object storage, support CRM, analytics warehouse, Redis-like cache, APM logs, AI ticket summary và notification vendor. Toàn bộ data/roles/IDs/provider behavior trong case là **synthetic**.
+A hypothetical multi-tenant platform runs a Spring Boot Orders API, PostgreSQL-like Orders DB, Kafka-style events, object storage, support CRM, analytics warehouse, Redis-like cache, APM logs, AI ticket summarization, and a notification vendor. All data, roles, IDs, and provider behaviors in this case are **synthetic**.
 
-### 45.2. Tình trạng ban đầu
+### 45.2. Initial State
 
 ~~~text
 Database tag: INTERNAL
@@ -2239,7 +2239,7 @@ Auth: SUPPORT can read INTERNAL
 Retention: INTERNAL_DEFAULT_TTL
 ~~~
 
-### 45.3. Dataset thực tế
+### 45.3. Actual Dataset
 
 ~~~text
 orders:
@@ -2265,20 +2265,20 @@ analytics:
   derivedCustomerScore
 ~~~
 
-### 45.4. Những lỗi khi dùng một label
+### 45.4. Failures Caused by Using One Label
 
-1. Status REST endpoint return full OrderEntity; customer đọc token field.
-2. Support role đọc mọi ticket có label INTERNAL, bất kể assignment/tenant.
-3. Kafka event chứa full shippingAddress tới broad consumer group.
-4. Error logs ghi raw JSON trong APM SaaS.
-5. DLP cho CSV export vì entire dataset INTERNAL.
-6. AI retriever lấy chunks từ all tickets cùng label.
-7. BI report aggregate vẫn bị block khi team tạm đổi toàn data RESTRICTED.
-8. Retention xóa các records cần hold hoặc giữ personal contact quá lâu.
-9. Old backups và test clones không kế thừa current restrictions.
-10. Developer thêm customData nhưng default INTERNAL không có review.
+1. The status REST endpoint returns the full `OrderEntity`; customers read the token field.
+2. The support role reads every ticket labeled `INTERNAL`, ignoring assignment and tenant.
+3. Kafka events carry full `shippingAddress` to a broad consumer group.
+4. Error logs write raw JSON into the APM SaaS.
+5. DLP allows CSV exports because the entire dataset is `INTERNAL`.
+6. The AI retriever pulls chunks from all tickets sharing the label.
+7. BI aggregate reports break when the team temporarily flips all data to `RESTRICTED`.
+8. Retention deletes records under hold or retains personal contacts too long.
+9. Old backups and test clones fail to inherit current restrictions.
+10. Developers add `customData`, defaulting to `INTERNAL` without review.
 
-### 45.5. Before graph
+### 45.5. Before Graph
 
 ~~~mermaid
 flowchart TD
@@ -2293,35 +2293,35 @@ flowchart TD
     DB --> B[("Backup and test clone")]
 ~~~
 
-Tất cả nhánh lấy một label cấp bảng, trong khi recipient/action/copy obligations khác nhau.
+Every branch inherits one table-level label, even though recipient, action, and copy obligations differ.
 
-### 45.6. Ground truth được review
+### 45.6. Reviewed Ground Truth
 
 | Field or output | Actual semantic scope | Protective requirement |
 |---|---|---|
-| orderRef | Linkable business ID | Scoped actor/tenant/purpose |
-| status | Operational status | Approved safe projection |
-| shippingAddress | Personal location | Recipient and assignment restrictions |
-| contactEmail | Personal contact | Purpose-specific protection |
-| paymentProviderToken | Secret/payment-related reference | Strict access, exclude ordinary exports |
-| fraudCaseNote | Restricted investigation | Case-specific approval |
-| safeSummary | Sanitized support excerpt | Assignment/use-specific |
-| rawStagingOrders | Original mixed raw records | High container + field controls |
-| approvedDailyCounts | Reviewed aggregate output | New output classification/recipient review |
-| testClone | Production-derived copy | Raw classification until sanitized |
-| backupSnapshot | Raw snapshot | High container, restricted restore |
+| `orderRef` | Linkable business ID | Scoped actor/tenant/purpose |
+| `status` | Operational status | Approved safe projection |
+| `shippingAddress` | Personal location | Recipient and assignment restrictions |
+| `contactEmail` | Personal contact | Purpose-specific protection |
+| `paymentProviderToken` | Secret/payment-related reference | Strict access, exclude ordinary exports |
+| `fraudCaseNote` | Restricted investigation | Case-specific approval |
+| `safeSummary` | Sanitized support excerpt | Assignment/use-specific |
+| `rawStagingOrders` | Original mixed raw records | High container + field controls |
+| `approvedDailyCounts` | Reviewed aggregate output | New output classification/recipient review |
+| `testClone` | Production-derived copy | Raw classification until sanitized |
+| `backupSnapshot` | Raw snapshot | High container, restricted restore |
 
-### 45.7. Chốt business requirements
+### 45.7. Finalized Business Requirements
 
-- Customer đọc own orderRef/status.
-- Assigned support xem minimal safe case summary.
-- Delivery partner nhận only assigned minimal stop/status.
-- Fraud reviewer xem case-specific notes.
-- BI analyst xem reviewed aggregate, không raw contacts.
-- Developer dùng synthetic fixtures, không prod clone.
-- Backup operator RESTORE trong approved enclave, không DOWNLOAD raw tự do.
+- Customers read their own `orderRef`/`status`.
+- Assigned support views minimal safe case summaries.
+- Delivery partners receive only assigned minimal stop/status.
+- Fraud reviewers view case-specific notes.
+- BI analysts view reviewed aggregates without raw contacts.
+- Developers use synthetic fixtures rather than prod clones.
+- Backup operators `RESTORE` inside an approved enclave rather than freely `DOWNLOAD`ing raw snapshots.
 
-### 45.8. Architecture sau sửa
+### 45.8. Target Architecture After Remediation
 
 ~~~mermaid
 flowchart TD
@@ -2340,7 +2340,7 @@ flowchart TD
     C --> M["Schema drift, copy lifecycle, safe monitoring"]
 ~~~
 
-### 45.9. Quyết định label và policy
+### 45.9. Label and Policy Decisions
 
 ~~~text
 Container: HIGHLY_RESTRICTED baseline for raw table, snapshot.
@@ -2360,24 +2360,24 @@ Privacy/lawful processing: separate approved registry.
 Retention: per purpose/copy/hold.
 ~~~
 
-### 45.10. Test suite sau sửa
+### 45.10. Post-Fix Test Suite
 
-- Customer A đọc own order status, không contact/token.
-- Customer A không đọc order tenant B dù label giống.
-- Assigned support xem safeSummary; unassigned support bị deny.
-- Fraud notes không vào status/delivery DTO.
-- Delivery partner nhận minimal fields tại actual fake sink.
-- Unauthorized recipient không nhận bất kỳ raw sensitive bytes.
-- New nested JSON field tạo classification review.
-- RAG retriever không lấy tenant B restricted chunks.
-- Raw staging/backup không được downgrade vì aggregate đã approved.
-- Test clone production-derived không mặc định PUBLIC.
-- DLP giữ high-risk positive controls khi giảm overblocking.
-- Retention/legal holds và restore current IAM/labels được kiểm.
-- Scanner/test sink canary xác minh controls thực sự chạy.
-- Reports chỉ ghi safe asset/fieldRefs, không raw customer content.
+- Customer A reads own order status without contact/token.
+- Customer A cannot read tenant B's order despite identical labels.
+- Assigned support views `safeSummary`; unassigned support is denied.
+- Fraud notes do not enter status or delivery DTOs.
+- Delivery partner receives minimal fields at the actual fake sink.
+- Unauthorized recipients receive zero raw sensitive bytes.
+- A new nested JSON field triggers a classification review.
+- The RAG retriever excludes tenant B restricted chunks.
+- Raw staging/backups are not downgraded simply because an aggregate was approved.
+- Production-derived test clones do not default to `PUBLIC`.
+- DLP retains high-risk positive controls while reducing overblocking.
+- Retention/legal holds and restoring current IAM/labels are verified.
+- Scanner/test sink canaries verify controls actually run.
+- Reports record only safe asset/fieldRefs, never raw customer content.
 
-### 45.11. Evidence report minh họa
+### 45.11. Illustrative Evidence Report
 
 ~~~text
 Initial state:
@@ -2401,134 +2401,134 @@ Overall:
   FULL_LIFECYCLE_CLOSURE_PARTIAL
 ~~~
 
-### 45.12. Bài học
+### 45.12. Lessons Learned
 
-Thành công không có nghĩa giảm số lần thấy nhãn RESTRICTED, mà là **đúng người, đúng mục đích, đúng trường và đúng bản sao được xử lý với đúng controls**. Bảo vệ raw container nghiêm ngặt và mở approved minimal projections không mâu thuẫn nhau; chính việc coi một nhãn là tất cả chính sách mới gây under/over-protection.
+Success does not mean reducing how often `RESTRICTED` appears; it means **the right people, purposes, fields, and copies are handled with the right controls**. Strictly protecting raw containers and opening approved minimal projections do not conflict; treating one label as the entire policy is what drives both under- and over-protection.
 
-## 46. Những trường hợp biên: một label khi nào vẫn hợp lý?
+## 46. Edge Cases: When Is a Single Label Still Reasonable?
 
-### 46.1. Homogeneous assets
+### 46.1. Homogeneous Assets
 
-Một public reference document chỉ có approved public content, một encrypted credential vault chứa toàn secrets hoặc một raw snapshot của restricted dataset có thể được bảo vệ hiệu quả ở **asset/container level**. Không cần sinh hàng triệu per-byte labels nếu không có material policy difference.
+A public reference document containing only approved public content, an encrypted credential vault holding solely secrets, or a raw snapshot of a restricted dataset can be effectively governed at the **asset/container level**. Avoid generating millions of per-byte labels when no material policy difference exists.
 
-### 46.2. Conservative container labels
+### 46.2. Conservative Container Labels
 
-Storage account chứa nhiều classes có thể cần control set mạnh nhất cho backup/at-rest access. Đây là biện pháp bảo vệ hợp lý nếu không ai dùng container label để suy mọi field có thể export hoặc mọi retention đều giống nhau.
+A storage account housing multiple classes may require the strongest applicable control set for backup and at-rest access. This is sensible protection provided nobody uses the container label to conclude every field is exportable or shares one retention schedule.
 
-### 46.3. Granularity có chi phí
+### 46.3. Granularity Has Costs
 
-Per-record/per-span labels tăng metadata, storage, authorization joins, consistency/drift monitoring và human review. Chọn độ hạt theo **differing obligations and risks**, không tối ưu số labels tối đa.
+Per-record and per-span labels increase metadata volume, storage, authorization joins, consistency/drift monitoring, and human review overhead. Pick granularity according to **differing obligations and risks**, rather than maximizing label counts.
 
-### 46.4. Một taxonomy không đầy đủ thứ tự
+### 46.4. Taxonomies Are Partially Ordered
 
-Credential, personal-health-like data, trade secret và proprietary source code có requirements khác. Không xếp tất cả thành một số LOW/MEDIUM/HIGH rồi nghĩ mọi control có thể lấy MAX. Một sensitivity level là useful dimension, không thay typed protection obligations.
+Credentials, personal-health-like data, trade secrets, and proprietary source code carry distinct requirements. Do not flatten everything into `LOW`/`MEDIUM`/`HIGH` and assume every control reduces to `MAX`. Sensitivity level is a useful dimension, not a substitute for typed protection obligations.
 
-### 46.5. Dữ liệu chuyển đổi có uncertainty
+### 46.5. Transformed Data Carries Uncertainty
 
-Một hashed/tokenized/aggregated output có thể giảm disclosure risk nhưng vẫn linkable hoặc tái định danh khi join. Cần reviewer, output-specific constraints và re-review khi recipient/auxiliary datasets thay đổi.
+Hashed, tokenized, or aggregated outputs can lower disclosure risk yet remain linkable or re-identifiable upon joining. Reviewers, output-specific constraints, and re-reviews upon recipient or auxiliary-dataset changes remain necessary.
 
-### 46.6. “UNKNOWN” và operational continuity
+### 46.6. `UNKNOWN` and Operational Continuity
 
-Trong external raw sharing, UNKNOWN thường cần restrict/defer; nhưng nếu một internal critical workflow cần data minimal đã approved, hệ thống có thể dùng approved fail-safe subset. Không biến security thành outage vô hạn do policy registry outage mà thiếu design.
+In external raw sharing, `UNKNOWN` normally calls for restricting or deferring; however, if a critical internal workflow relies on approved minimal data, the system can serve an approved fail-safe subset. Do not turn security into an indefinite outage caused by an unengineered policy registry failure.
 
-### 46.7. Personal data và classification không đồng nghĩa
+### 46.7. Personal Data and Classification Are Not Synonymous
 
-Một name/email không phải luôn cùng impact, tùy linkability, subject context và purpose. Ngay cả data class thấp vẫn có rights/retention/contract obligations; một label HIGH cũng không tự tạo nghĩa vụ legal hold.
+A name or email does not always carry identical impact—it depends on linkability, subject context, and purpose. Even low-class data still carries rights, retention, or contractual obligations; conversely, a `HIGH` label does not manufacture a legal hold obligation.
 
-### 46.8. Multi-tenant không thể được “gắn nhãn thay”
+### 46.8. Multi-Tenancy Cannot Be "Labeled Away"
 
-Tenant A và B có thể đều INTERNAL. Phải giữ ownership/row-level authorization độc lập; nếu hệ thống quá khó gắn per-row labels, dùng tenant-partitioned storage/RLS/resource checks đúng khả năng.
+Tenant A and B may both be `INTERNAL`. Keep ownership and row-level authorization independent; if per-row labels prove too cumbersome, rely on tenant-partitioned storage, RLS, or resource checks within capability limits.
 
-### 46.9. Thông tin chưa thể truy xuất
+### 46.9. Uninspectable Information
 
-SaaS provider internal backups hoặc opaque model artifacts có thể không có API kiểm bytes. Ghi contractual/attestation/UNKNOWN scope thay vì invent field labels hoặc kết luận “đã xóa hết”.
+SaaS provider internal backups or opaque model artifacts may offer no API to inspect bytes. Record contractual/attestation/`UNKNOWN` scope instead of inventing field labels or claiming `"fully deleted"`.
 
-### 46.10. Khi phải áp blanket label tạm thời
+### 46.10. When a Blanket Label Must Be Applied Temporarily
 
-Trong emergency containment hoặc migration chưa rõ nguồn, nâng baseline restriction cho toàn source có thể là **temporary protective control**. Cần documented owner, expiry, clear investigation plan, functional mitigation và criteria để chuyển sang policy granular; không gọi trạng thái tạm là final classification.
+During emergency containment or an opaque legacy migration, raising baseline restrictions across an entire source can serve as a **temporary protective control**. Attach a documented owner, expiry, clear investigation plan, functional mitigation, and graduation criteria toward a granular policy; never label the interim state as final classification.
 
-## 47. Các sai lầm thường gặp và cách sửa
+## 47. Common Mistakes and How to Fix Them
 
-| Sai lầm | Rủi ro | Hướng xử lý |
+| Mistake | Risk | Remediation |
 |---|---|---|
-| Gắn INTERNAL cho mọi thứ | Secret/personal leak | Field/semantic classification |
-| Gắn RESTRICTED cho mọi thứ là xong | Utility và policy gaps | Container baseline + granular projection |
-| Environment=TEST nghĩa public | Production-derived clone exposure | Provenance and real sensitivity |
-| Một DB label đủ cho API permissions | Field/tenant leaks | Purpose/row/field authorization |
-| PUBLIC string từ client có giá trị | Label spoof | Trusted catalog only |
-| Scanner candidate là approved | FP/FN làm sai controls | Review state and oracle |
-| Confidence 0.9 nghĩa 90% legal | Sai semantics | Separate confidence and authority |
-| Một nhãn giải quyết lawful basis | Purpose creep | Legal/purpose registry riêng |
-| Một nhãn quyết định retention | Over/under-retention | Purpose/time anchor/hold |
-| Legal hold của một record cho cả DB | Unbounded preservation | Scoped hold |
-| Một nhãn cho raw và aggregate | Raw leakage hoặc overblock | Output-specific reviews |
-| Hash rồi luôn PUBLIC | Re-identification risk | Linkability analysis |
-| Mọi data class có một numeric rank | Bỏ obligations chuyên biệt | Typed categories/control union |
-| Asset label thấp vì các field public | Hidden secret ignored | Container protective obligations |
-| Label cao nên mọi field phải mask | Broken workflows | Approved minimal projections |
-| DLP alert làm ground truth | False positives | Independent semantic oracle |
-| Không có alert nghĩa không có sensitive | Detector off/coverage gap | Positive canary and source health |
-| Dismiss FP nên tắt global detector | False negatives | Scoped suppression and paired tests |
-| Không label nested JSON | Schema drift | Field path and unknown gate |
-| Copy label tự động qua mọi transform | Inheritance errors | Provenance and output review |
-| GraphQL/REST serializer auto full object | Extra fields expose | Strict DTO allowlist |
-| RAG prompt bảo model đừng tiết lộ | Retriever đã lộ bytes | Retrieval-level ACL |
-| Broker consumer lọc sau poll | Raw event delivered | Producer/topic ACL scope |
-| Backup cũ có label public | Restore over-permission | Current policy reconciliation |
-| Xóa source nghĩa xóa copies | Cache/vendor backups remain | Copy graph and per-target status |
-| API code đã sửa là policy effective | DB/job/export bypass | Actual multi-PEP tests |
-| Bộ tests chỉ kiểm deny | Deny-all false pass | Positive legitimate cases |
+| Label everything `INTERNAL` | Secret/personal leak | Field/semantic classification |
+| Label everything `RESTRICTED` and call it done | Utility and policy gaps | Container baseline + granular projection |
+| `Environment=TEST` means public | Production-derived clone exposure | Provenance and real sensitivity |
+| One DB label suffices for API permissions | Field/tenant leaks | Purpose/row/field authorization |
+| Honor `PUBLIC` string from client | Label spoofing | Trusted catalog only |
+| Scanner candidate equals approved | FP/FN corrupt controls | Review state and oracle |
+| Confidence `0.9` means 90% legal | Broken semantics | Separate confidence and authority |
+| One label settles lawful basis | Purpose creep | Separate legal/purpose registry |
+| One label dictates retention | Over/under-retention | Purpose/time anchor/hold |
+| One record's legal hold locks whole DB | Unbounded preservation | Scoped hold |
+| Same label for raw and aggregate | Raw leakage or overblocking | Output-specific reviews |
+| Hash implies always `PUBLIC` | Re-identification risk | Linkability analysis |
+| Every data class maps to one numeric rank | Drops specialized obligations | Typed categories/control union |
+| Low asset label due to public fields | Hidden secret ignored | Container protective obligations |
+| High label forces masking every field | Broken workflows | Approved minimal projections |
+| DLP alerts treated as ground truth | False positives | Independent semantic oracle |
+| No alerts means no sensitive data | Detector off / coverage gap | Positive canary and source health |
+| Disable global detector to dismiss FP | False negatives | Scoped suppression and paired tests |
+| Leave nested JSON unlabeled | Schema drift | Field path and unknown gate |
+| Auto-copy labels across all transforms | Inheritance errors | Provenance and output review |
+| GraphQL/REST serializer dumps full object | Extra fields exposed | Strict DTO allowlist |
+| RAG prompt tells model not to reveal | Retriever already leaked bytes | Retrieval-level ACL |
+| Broker consumer filters after poll | Raw event delivered | Producer/topic ACL scope |
+| Old backup carries `PUBLIC` label | Restore over-permission | Current policy reconciliation |
+| Deleting source implies deleting copies | Caches/vendor backups remain | Copy graph and per-target status |
+| Fixed API code means policy is effective | DB/job/export bypasses | Actual multi-PEP tests |
+| Tests check deny paths only | Deny-all false pass | Positive legitimate cases |
 | Unit test mock = production protection | Unsupported assurance | Integration/sink evidence |
-| Label registry không có owner | Stale/unreviewed labels | RACI and effective approval |
-| Nhãn stale được dùng vĩnh viễn | Schema/purpose drift | Version/time review |
-| Exception không có expiration | Silent global bypass | Scoped time-boxed exception |
-| Requester tự approve downgrade | Conflict | Separation of duties |
-| Nhiều labels càng nhiều compliance | Complexity without controls | Material differences |
-| Label màu xanh là đủ | Unknown blind spots | Coverage denominator/health |
-| Tính 100% labeled từ known tables | Shadow sources bỏ sót | Independent inventory |
-| Dùng raw PII vào test | Tạo thêm privacy risk | Synthetic fixtures |
-| Log full offending value để triage | Secondary disclosure | Safe evidence refs |
-| Full credential stored in catalog | Registry becomes secret leak | References only |
-| Global READ_CONFIDENTIAL cho support | Privilege creep | Case/resource/fieldset grants |
-| Export/restore coi như READ | Action confusion | Separate permissions |
-| Remove all restricted columns làm ETL broken | Business loss | Necessity/fidelity tests |
-| Đổi nhãn không đổi actual outbound bytes | False remediation | Actual serializer checks |
-| No provider backup API = PASS | Unsupported guarantee | ATTESTED/UNKNOWN |
-| Emergency blanket restriction vĩnh viễn | Operational debt | Owner, expiry, staged fix |
+| Label registry lacks owners | Stale/unreviewed labels | RACI and effective approval |
+| Stale labels used indefinitely | Schema/purpose drift | Version/time review |
+| Exceptions lack expiration | Silent global bypass | Scoped time-boxed exception |
+| Requester self-approves downgrade | Conflict of interest | Separation of duties |
+| More labels equals more compliance | Complexity without controls | Material differences |
+| Green label tiles are enough | Unknown blind spots | Coverage denominator/health |
+| Compute 100% labeled from known tables | Shadow sources missed | Independent inventory |
+| Load raw PII into tests | Creates new privacy risk | Synthetic fixtures |
+| Log full offending value to triage | Secondary disclosure | Safe evidence refs |
+| Store full credentials in catalog | Registry becomes secret leak | References only |
+| Global `READ_CONFIDENTIAL` for support | Privilege creep | Case/resource/fieldset grants |
+| Treat export/restore like `READ` | Action confusion | Separate permissions |
+| Strip all restricted columns, breaking ETL | Business loss | Necessity/fidelity tests |
+| Changing label without changing outbound bytes | False remediation | Actual serializer checks |
+| No provider backup API = `PASS` | Unsupported guarantee | `ATTESTED`/`UNKNOWN` |
+| Permanent emergency blanket restriction | Operational debt | Owner, expiry, staged fix |
 
-## 48. Bài tập thực hành: sửa anti-pattern trong một Commerce Platform
+## 48. Hands-On Exercise: Fixing the Anti-Pattern in a Commerce Platform
 
-**Bối cảnh:** Một ứng dụng Spring Boot đa tenant lưu Orders, Customers, SupportTickets và FraudCases. Mọi bảng hiện có DATA_CLASS=INTERNAL. REST, Kafka, BI và AI ticket summary đều lấy class này để quyết định chia sẻ. Một đội security đề xuất sửa bằng cách đổi tất cả thành HIGHLY_RESTRICTED.
+**Scenario:** A multi-tenant Spring Boot application stores `Orders`, `Customers`, `SupportTickets`, and `FraudCases`. All tables currently carry `DATA_CLASS=INTERNAL`. REST, Kafka, BI, and AI ticket summarization all rely on this class to decide sharing. A security team proposes fixing it by switching everything to `HIGHLY_RESTRICTED`.
 
-### 48.1. Nhiệm vụ
+### 48.1. Tasks
 
-1. Chứng minh vì sao cả INTERNAL_ALL và HIGHLY_RESTRICTED_ALL đều không đủ.
-2. Lập inventory source, columns, nested JSON và copies có owner/health.
-3. Chọn taxonomy tối thiểu: sensitivity, semantic category và decision state.
-4. Tạo các synthetic fields: orderRef, status, contactEmail, paymentToken, fraudNote.
-5. Đặt approved labels/owners cho từng field; ghi linkability/rationale.
-6. Phân biệt container high-protection với per-field permissions.
-7. Tạo purpose-to-field matrix cho ORDER_STATUS, DELIVERY, SUPPORT, FRAUD, BI.
-8. Tạo 2 tenants A/B và case assignment/revocation.
-9. Viết SQL registry asset/field/assertion + query tìm field gaps.
-10. Viết YAML rule UNKNOWN restrict and review.
-11. Viết approved status DTO không serialize full OrderEntity.
-12. Thiết kế SQL/REST source-side projection cho orderRef/status.
-13. Test forbidden sensitive marker không tới body/headers/logs/queue.
-14. Test assigned support safe read và cross-tenant deny.
-15. Test recipient approved vs unapproved với cùng payload minimal.
-16. Test event schema V2 thêm field mới bị gate chặn khi chưa approved.
-17. Test over-masking không làm mất orderRef/status hợp lệ.
-18. Thiết kế RAG retrieval access filter trước model.
-19. Tách retention/holds cho Orders/FraudCases/Logs/Backups.
-20. Tạo scan health, false-positive/negative và label drift metrics.
-21. Lập scoped exception cho một orderRef regex FP, có expiry/paired positive control.
-22. Thiết kế staged rollout và rollback tránh allow-all.
-23. Viết Gherkin cho 3 negative + 3 positive scenarios.
-24. Báo cáo provider backup/test clone limitations trung thực.
-25. Lập decision record khi data owner bất đồng với security về label.
+1. Prove why neither `INTERNAL_ALL` nor `HIGHLY_RESTRICTED_ALL` is sufficient.
+2. Inventory sources, columns, nested JSON, and copies with owners and health states.
+3. Design a minimal taxonomy: sensitivity, semantic category, and decision state.
+4. Create synthetic fields: `orderRef`, `status`, `contactEmail`, `paymentToken`, `fraudNote`.
+5. Assign approved labels/owners per field; document linkability and rationale.
+6. Distinguish high-protection container rules from per-field permissions.
+7. Build a purpose-to-field matrix for `ORDER_STATUS`, `DELIVERY`, `SUPPORT`, `FRAUD`, and `BI`.
+8. Set up two tenants A/B with case assignment and revocation.
+9. Write SQL registry tables (`asset`/`field`/`assertion`) plus a query finding field gaps.
+10. Write a YAML rule enforcing `UNKNOWN` restrict-and-review.
+11. Implement an approved status DTO that never serializes the full `OrderEntity`.
+12. Design a SQL/REST source-side projection for `orderRef`/`status`.
+13. Test that forbidden sensitive markers never reach body, headers, logs, or queues.
+14. Test assigned support safe reads and cross-tenant denials.
+15. Test approved vs. unapproved recipients with the exact same minimal payload.
+16. Test schema `V2` events adding an unapproved field and getting blocked at the gate.
+17. Test that over-masking does not drop valid `orderRef`/`status`.
+18. Design a pre-model RAG retrieval access filter.
+19. Separate retention and legal holds across `Orders`, `FraudCases`, `Logs`, and `Backups`.
+20. Define scan health, false-positive/negative, and label drift metrics.
+21. Draft a scoped exception for an `orderRef` regex FP with expiry and a paired positive control.
+22. Design a staged rollout and rollback plan avoiding allow-all.
+23. Write Gherkin covering 3 negative and 3 positive scenarios.
+24. Report provider backup and test clone limitations honestly.
+25. Draft a decision record for when the data owner disagrees with security on a label.
 
-### 48.2. Gợi ý đáp án
+### 48.2. Suggested Solution Outline
 
 ~~~text
 Raw storage:
@@ -2567,92 +2567,92 @@ Lifecycle:
   unknown provider copies reported honestly
 ~~~
 
-### 48.3. Tiêu chí nghiệm thu
+### 48.3. Acceptance Criteria
 
-- Không downgrade sensitivity chỉ để chạy chức năng.
-- Có verified data owner/approval cho material label decisions.
-- Container baseline không được dùng thay field-specific projection.
-- Multi-tenant/resource checks tồn tại độc lập labels.
-- Processing purpose và legal/retention conditions được map riêng.
-- No unknown external raw fields và no full-entity fallback.
-- Positive business functionality hoạt động.
-- Negative unauthorized disclosure được kiểm tại actual sinks.
-- Label/copy/retention drift có owner và re-review.
-- Evidence nêu đúng test scope, không tự nhận production certification.
+- Never downgrade sensitivity merely to make functionality work.
+- Material label decisions have a verified data owner and approval.
+- Container baselines are never substituted for field-specific projections.
+- Multi-tenant and resource checks exist independently of labels.
+- Processing purposes and legal/retention conditions are mapped separately.
+- No unknown external raw fields and no full-entity fallbacks.
+- Positive business functionality continues to work.
+- Negative unauthorized disclosures are tested at actual sinks.
+- Label, copy, and retention drift have assigned owners and re-reviews.
+- Evidence accurately states test scope without claiming production certification.
 
-## 49. Checklist loại bỏ anti-pattern “một label cho mọi dữ liệu”
+## 49. Checklist for Eliminating the "One Label for All Data" Anti-Pattern
 
-- [ ] Đã kiểm xem source có homogeneous hay mixed sensitivity.
-- [ ] Không coi mọi assets dùng cùng label là sai nếu có review evidence.
-- [ ] Container protection được đặt theo all applicable obligations.
-- [ ] Data label không bị dùng thay toàn bộ access/purpose policy.
-- [ ] Data semantics/type tách sensitivity class.
-- [ ] Processing purpose, lawful review và recipient tách khỏi sensitivity.
-- [ ] Retention/legal hold không suy từ một TTL theo label chung.
-- [ ] Có independent asset/field/record/copy inventory phù hợp.
-- [ ] Source health và coverage denominator được ghi rõ.
-- [ ] Nested JSON/dynamic fields có unknown-state handling.
-- [ ] Unstructured text/attachments có review/redaction path.
-- [ ] Approved field-level data categories có owner và evidence.
-- [ ] Candidate detector labels không tự authoritative.
-- [ ] Conflicting/missing/stale labels được review, không auto PUBLIC.
-- [ ] Labels được version theo schema và effective time.
-- [ ] Không lấy client-supplied label làm security authority.
-- [ ] Owner có quyền và trách nhiệm được mô tả trong RACI.
-- [ ] Requester downgrade high-risk không tự approve.
-- [ ] Data lineage giữa raw, transform, aggregate, copies có lưu.
-- [ ] Hash/token/aggregate không mặc định anonymous.
-- [ ] Typed special obligations không bị nén vào một numeric rank.
-- [ ] Có purpose-to-field necessity matrix cho business uses.
-- [ ] Source-side minimal projection thay full entity khi có thể.
-- [ ] Serializer/gateway reject unknown external fields.
-- [ ] REST/GraphQL/gRPC/event DTOs có approved fieldsets.
-- [ ] Tenant/record ownership và role/action checks tách khỏi label.
-- [ ] READ, EXPORT, SHARE, RESTORE là permissions khác nhau.
-- [ ] DLP detect vs policy action vs actual enforcement tách biệt.
-- [ ] Masking không underprotect và không che hết field hợp lệ.
-- [ ] Test overclassification và underclassification paired.
-- [ ] Positive business paths có synthetic fixtures.
-- [ ] Sensitive positive controls vẫn được phát hiện sau rule tuning.
-- [ ] Cross-tenant negative tests ở actual boundaries.
-- [ ] API body/headers, queue, logs, file exports và AI sinks được kiểm.
-- [ ] RAG ACL ở retrieval, không chỉ model response.
-- [ ] Staging/test data provenance được xác minh.
-- [ ] Backups/snapshots raw có baseline protection.
-- [ ] Restore áp current label, IAM, hold và deletion restrictions.
-- [ ] Copy-level retention và cleanup có per-target outcomes.
-- [ ] Third-party provider feature/purpose/retention có review riêng.
-- [ ] Provider internals không inspect được báo ATTESTED/UNKNOWN.
-- [ ] Scanner/test sink activation canary hoạt động.
-- [ ] Không báo 0 findings là green khi connector lỗi.
-- [ ] Không gắn labels PUBLIC hàng loạt để giảm noise.
-- [ ] Exceptions có asset/field/rule/purpose/recipient scope.
-- [ ] Exceptions có approver, expiry và positive regression tests.
-- [ ] Changes to schema/purpose/recipient/model/region trigger re-review.
-- [ ] Có runtime drift detection, không chỉ catalog screenshots.
-- [ ] Có strategy rollout theo asset/recipient và safe rollback.
-- [ ] Có case owner, risk priority, remediation due và evidence.
-- [ ] Không giữ raw subject values/secrets trong label registry.
-- [ ] Không dùng raw production PII chỉ để tạo kiểm thử.
-- [ ] Report phân biệt configured, tested, observed, attested, unknown.
-- [ ] Một label chung được dùng như temporary containment phải có expiry.
-- [ ] Bài học chỉ là soạn tài liệu; academic QA tiếp tục ở bước sau.
+- [ ] Checked whether the source has homogeneous or mixed sensitivity.
+- [ ] Avoided assuming every asset sharing a label is wrong when review evidence exists.
+- [ ] Container protection configured per all applicable obligations.
+- [ ] Data label not used as a replacement for the entire access/purpose policy.
+- [ ] Data semantics/type separated from sensitivity class.
+- [ ] Processing purpose, lawful review, and recipient separated from sensitivity.
+- [ ] Retention and legal holds not inferred from a single blanket-label TTL.
+- [ ] Independent asset/field/record/copy inventory maintained at appropriate scope.
+- [ ] Source health and coverage denominator documented explicitly.
+- [ ] Nested JSON/dynamic fields include `UNKNOWN`-state handling.
+- [ ] Unstructured text and attachments have review/redaction paths.
+- [ ] Approved field-level data categories have owners and evidence.
+- [ ] Candidate detector labels are not treated as authoritative.
+- [ ] Conflicting, missing, or stale labels undergo review rather than defaulting to `PUBLIC`.
+- [ ] Labels are versioned by schema and effective time.
+- [ ] Client-supplied labels are never treated as security authority.
+- [ ] Owners have clear authority and responsibilities defined in RACI.
+- [ ] Requesters of high-risk downgrades cannot self-approve.
+- [ ] Lineage across raw, transformed, aggregated, and copied data is recorded.
+- [ ] Hashed, tokenized, or aggregated data is not assumed anonymous by default.
+- [ ] Typed special obligations are not compressed into one numeric rank.
+- [ ] A purpose-to-field necessity matrix exists for business uses.
+- [ ] Source-side minimal projections replace full entities wherever feasible.
+- [ ] Serializers and gateways reject unknown external fields.
+- [ ] REST/GraphQL/gRPC/event DTOs use approved fieldsets.
+- [ ] Tenant/record ownership and role/action checks are separated from labels.
+- [ ] `READ`, `EXPORT`, `SHARE`, and `RESTORE` remain distinct permissions.
+- [ ] DLP detection, policy action, and actual enforcement are separated.
+- [ ] Masking neither under-protects nor obscures valid business fields.
+- [ ] Overclassification and underclassification tests are paired.
+- [ ] Positive business paths are verified with synthetic fixtures.
+- [ ] Sensitive positive controls still trigger after rule tuning.
+- [ ] Cross-tenant negative tests run against actual boundaries.
+- [ ] API bodies/headers, queues, logs, file exports, and AI sinks are verified.
+- [ ] RAG ACL enforcement runs at retrieval time, not only on model responses.
+- [ ] Staging and test data provenance is verified.
+- [ ] Raw backups and snapshots maintain baseline protection.
+- [ ] Restores enforce current labels, IAM, holds, and deletion restrictions.
+- [ ] Copy-level retention and cleanup track per-target outcomes.
+- [ ] Third-party provider features, purposes, and retention are reviewed separately.
+- [ ] Uninspectable provider internals are reported as `ATTESTED`/`UNKNOWN`.
+- [ ] Scanner and test sink activation canaries are operational.
+- [ ] Zero findings during a connector outage is never reported as green.
+- [ ] Labels are never bulk-set to `PUBLIC` merely to suppress noise.
+- [ ] Exceptions specify asset, field, rule, purpose, and recipient scope.
+- [ ] Exceptions have approvers, expiries, and positive regression tests.
+- [ ] Changes to schema, purpose, recipient, model, or region trigger re-review.
+- [ ] Runtime drift detection operates beyond catalog screenshots.
+- [ ] Staged rollout per asset/recipient and safe rollback strategy exist.
+- [ ] Case owner, risk priority, remediation due date, and evidence are tracked.
+- [ ] Raw subject values and secrets are not stored in the label registry.
+- [ ] Raw production PII is never used merely to construct tests.
+- [ ] Reports distinguish configured, tested, observed, attested, and unknown states.
+- [ ] Any blanket label used as temporary containment carries an expiry.
+- [ ] Lesson covers documentation authoring only; academic QA proceeds in a later step.
 
-## 50. Tổng kết
+## 50. Summary
 
-Anti-pattern **“Một label cho mọi dữ liệu”** làm mất ngữ nghĩa và sự khác biệt quan trọng giữa các trường, bản ghi, luồng xử lý và bản sao. Hệ thống có thể vừa **lộ dữ liệu cần bảo vệ** vì nhãn quá thấp, vừa **chặn công việc hợp lệ** vì nhãn quá cao. Một nhãn bao trùm hợp lý để bảo vệ container không đồng nghĩa nó đủ cho toàn bộ decisions.
+The **"One Label for All Data"** anti-pattern erases essential semantic and policy distinctions across fields, records, processing flows, and copies. A system ends up simultaneously **exposing sensitive data** where labels are too low and **blocking legitimate work** where labels are too high. A reasonable blanket label for protecting a storage container never suffices to govern every downstream decision.
 
-Mười nguyên tắc cốt lõi:
+Ten core principles:
 
-1. **Đừng áp nhãn theo quán tính.** Phân biệt tài sản đồng nhất với mixed-sensitivity assets và ghi rationale.
-2. **Có độ hạt phù hợp.** Asset, field, nested path, record, span, derived output và copy cần metadata khi policies khác nhau.
-3. **Tách classification khỏi authorization.** Actor, tenant, record, purpose, action, recipient và thời điểm có quyết định riêng.
-4. **Có nguồn quyết định đáng tin.** Candidate/UNKNOWN không tự approved; mỗi label material có owner, version và evidence.
-5. **Bảo vệ raw container, xuất minimal projection.** High baseline storage protection vẫn cho phép status-only view được duyệt.
-6. **Ngăn schema và lineage drift.** New fields/copies/AI indexes không tự kế thừa lower label hoặc permissions cũ.
-7. **Giữ cả confidentiality và utility.** Test negative forbidden-field leaks và positive legitimate operations.
-8. **Không dùng một label thay retention.** Purpose, hold, deletion, backup/restore và vendor copies có lifecycle riêng.
-9. **Sửa theo phạm vi nhỏ, có rollback.** Tránh global downgrade, detector disable và permanent exception.
-10. **Đo bằng hiệu quả thực tế.** Catalog coverage chỉ là một chỉ số; cần egress/DB/broker/AI tests, scanner health và evidence trung thực.
+1. **Do not label by habit.** Distinguish homogeneous assets from mixed-sensitivity assets and document rationale.
+2. **Use appropriate granularity.** Assets, fields, nested paths, records, spans, derived outputs, and copies require distinct metadata whenever policies diverge.
+3. **Separate classification from authorization.** Actor, tenant, record, purpose, action, recipient, and timestamp require separate evaluation.
+4. **Rely on trustworthy decision authorities.** Candidate/`UNKNOWN` states do not auto-approve; every material label needs an owner, version, and evidence.
+5. **Protect raw containers, emit minimal projections.** Strong baseline storage protection still permits approved status-only views.
+6. **Prevent schema and lineage drift.** New fields, copies, and AI indexes must never automatically inherit lower labels or stale permissions.
+7. **Preserve both confidentiality and utility.** Pair negative forbidden-field leak tests with positive legitimate-workflow tests.
+8. **Never replace retention with a label.** Purpose, holds, deletion, backup/restore, and vendor copies follow independent lifecycles.
+9. **Remediate narrowly with safe rollback.** Avoid global downgrades, detector disabling, and permanent exceptions.
+10. **Measure real-world effectiveness.** Catalog coverage is only one signal; verify actual egress/DB/broker/AI tests, scanner health, and honest evidence.
 
-**Ghi nhớ:** Khi nghe đề xuất **“để đơn giản, chúng ta gắn tất cả dữ liệu cùng một nhãn”**, hãy hỏi **“những dữ liệu này có cùng mức rủi ro, cùng chủ thể/quyền truy cập, cùng mục đích, cùng recipient và cùng retention không; liệu nhãn container đang bị dùng để cho phép cả những field không cần thiết; bản sao và field mới có được kiểm; và đâu là bằng chứng actual outputs đúng?”**. Chỉ khi các câu hỏi đó có câu trả lời cùng owners, policy, projection và tests, chương trình phân loại mới hỗ trợ **tối thiểu hóa đúng ngữ cảnh** thay vì chỉ tô cùng một màu lên tất cả dữ liệu.
+**Takeaway:** Whenever someone proposes **"to keep it simple, let's put the same label on all data"**, ask: **"Do these pieces of data share the same risk level, subjects/access rules, processing purposes, recipients, and retention schedules; is a container label being used to permit unnecessary fields; are copies and new fields checked; and where is the evidence that actual outputs are right?"** Only when those questions are backed by owners, policies, projections, and tests does a classification program enable **context-aware minimization** instead of merely painting every piece of data the same color.

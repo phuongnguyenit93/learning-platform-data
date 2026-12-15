@@ -1,200 +1,200 @@
 # MFA bypass eligibility
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-**MFA bypass eligibility** là việc xác định một yêu cầu có đủ điều kiện được xử lý bằng ngoại lệ đối với luồng MFA thông thường hay không. Quyết định này phải trả lời đồng thời: người yêu cầu đã cung cấp bằng chứng gì, tài khoản và hành động có được phép dùng ngoại lệ không, quyền tạm thời gồm những gì, và ngoại lệ kết thúc bằng cách nào.
+**MFA bypass eligibility** is determining whether a request qualifies to be handled via an exception to the normal MFA flow. This decision must simultaneously answer: what evidence the requester provided, whether the account and action are permitted to use an exception, what the temporary permissions consist of, and how the exception terminates.
 
-Trong chương **MFA Recovery** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, bài học tập trung vào cổng quyết định trước khi cấp quyền khôi phục hoặc truy cập tạm thời. Bối cảnh là người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực; mục tiêu là lấy lại quyền truy cập qua đánh giá rủi ro, token dùng một lần, xác minh danh tính, chống lạm dụng và kiểm soát session mà vẫn giảm nguy cơ chiếm đoạt tài khoản.
+In the **MFA Recovery** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, this lesson focuses on the decision gate prior to granting recovery authority or temporary access. The context is a user losing a password, MFA, passkey, or authentication device; the goal is to restore access via risk assessment, single-use tokens, identity verification, abuse prevention, and session control while minimizing account takeover risk.
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt dùng phương thức dự phòng hợp lệ, ngoại lệ MFA có giới hạn và vô hiệu hóa MFA.
-- Xây dựng tiêu chí đủ điều kiện theo tài khoản, bằng chứng, hành động và trạng thái bảo mật.
-- Thiết kế quyết định có lý do, phạm vi, thời hạn, điều kiện phê duyệt và khả năng thu hồi.
-- Ngăn helpdesk, token recovery hoặc session tạm thời trở thành đường đăng nhập yếu thường trực.
+- Distinguish using a valid backup method, a bounded MFA exception, and disabling MFA.
+- Construct eligibility criteria by account, evidence, action, and security state.
+- Design decisions with rationale, scope, duration, approval conditions, and revocation capability.
+- Prevent helpdesk, recovery tokens, or temporary sessions from becoming a permanent weak sign-in path.
 
-Các trạng thái, thời hạn, hạn mức và mẫu chính sách trong bài là thiết kế minh họa của một dịch vụ giả định. Chúng không phải quy tắc mặc định của mọi sản phẩm và không tự chứng minh một hệ thống đáp ứng NIST hay một mức bảo đảm xác thực cụ thể.
+The states, durations, limits, and policy templates in this lesson are illustrative designs of a hypothetical service. They are not default rules for every product and do not by themselves prove a system satisfies NIST or a specific authentication assurance level.
 
-## 1. Xác định đúng điều đang được xin phép
+## 1. Identify Precisely What Is Being Requested
 
-### 1.1. Không gom mọi trường hợp vào một nút “bỏ qua MFA”
+### 1.1. Do Not Lump Every Case Into One "Skip MFA" Button
 
-| Trường hợp | Bản chất | Cách xử lý phù hợp |
+| Case | Nature | Appropriate Handling |
 | --- | --- | --- |
-| Người dùng dùng khóa bảo mật dự phòng đã đăng ký và đáp ứng chính sách | Một đường xác thực hợp lệ khác | Tiếp tục xác thực thông thường, không cần tạo ngoại lệ |
-| Người dùng dùng một cơ chế dự phòng được chính sách chấp nhận | Mức bảo đảm phụ thuộc cơ chế và tổ hợp bằng chứng thực tế | Đánh giá đúng cơ chế, không mặc nhiên coi mọi recovery code là cùng một loại |
-| Người dùng không hoàn thành được MFA hiện tại nhưng đủ bằng chứng để đăng ký lại | Khôi phục phương thức xác thực | Cấp quyền recovery hẹp, kiểm soát việc gắn phương thức mới |
-| Người dùng xin truy cập một chức năng trong lúc khôi phục | Ngoại lệ truy cập tạm thời | Đánh giá riêng chức năng, thời hạn và rủi ro còn lại |
-| Nhân viên hỗ trợ tắt MFA trên tài khoản để người dùng tự đăng nhập | Thay đổi lâu dài chính sách bảo vệ tài khoản | Không dùng làm lối xử lý mặc định cho yêu cầu recovery |
-| Tổ chức phải vận hành khi hạ tầng xác thực gặp sự cố | Vấn đề liên tục dịch vụ hoặc truy cập khẩn cấp | Dùng quy trình sự cố đã thiết kế trước, tách khỏi recovery cá nhân |
+| User uses a registered backup security key meeting policy | Another valid authentication path | Continue normal authentication, no exception needed |
+| User uses a policy-accepted backup mechanism | Assurance depends on actual mechanism and evidence combination | Evaluate the exact mechanism; do not assume all recovery codes are the same type |
+| User cannot complete current MFA but has sufficient evidence to re-enroll | Recovering authentication method | Grant narrow recovery authority, control binding of new method |
+| User requests access to a feature while recovering | Temporary access exception | Evaluate feature, expiration, and residual risk separately |
+| Support staff turns off MFA on account so user can sign in | Long-term change to account protection policy | Do not use as default handling for recovery requests |
+| Organization must operate during authentication infrastructure outage | Service continuity or emergency access issue | Use pre-designed incident procedure, separate from individual recovery |
 
-Ví dụ, mật khẩu kết hợp một bí mật dự phòng đã được cấp và kiểm tra đúng cách có thể thuộc cơ chế xác thực được chính sách cho phép. Không thể kết luận có hay không có MFA chỉ bằng việc giao diện hiển thị hai màn hình. Một authenticator đa yếu tố cũng có thể đáp ứng nhiều yếu tố trong một luồng tương tác.
+For example, a password combined with a properly issued and verified backup secret may belong to a policy-permitted authentication mechanism. Whether MFA exists cannot be concluded merely by the UI displaying two screens. A multi-factor authenticator can also satisfy multiple factors in a single interaction flow.
 
-NIST phân loại AAL theo độ mạnh của giao dịch xác thực. AAL2 yêu cầu bằng chứng kiểm soát hai yếu tố phân biệt; AAL3 bổ sung các yêu cầu chặt hơn, gồm cơ chế chống phishing và khóa xác thực không thể xuất. Sự phê duyệt của nhân viên không tự thay thế các yêu cầu kỹ thuật của một mức AAL. [NIST SP 800-63B-4 — Introduction](https://pages.nist.gov/800-63-4/sp800-63b/introduction/)
+NIST classifies AAL by the strength of the authentication transaction. AAL2 requires proof of control of two distinct factors; AAL3 adds stricter requirements, including phishing resistance and non-exportable authentication keys. Staff approval does not substitute for the technical requirements of an AAL. [NIST SP 800-63B-4 — Introduction](https://pages.nist.gov/800-63-4/sp800-63b/introduction/)
 
-### 1.2. Ba quyền cần đánh giá riêng
+### 1.2. Three Permissions to Evaluate Separately
 
-Trong thiết kế ứng dụng, nên tách ba câu hỏi:
+In application design, three questions should be separated:
 
-1. Người này có đủ điều kiện **đi vào quy trình recovery** không?
-2. Quy trình đã đủ căn cứ để **gắn phương thức xác thực thay thế** chưa?
-3. Người này có được **thực hiện hành động nghiệp vụ** trước khi khôi phục đầy đủ không?
+1. Is this person eligible to **enter the recovery workflow**?
+2. Does the workflow have sufficient basis to **bind a replacement authenticator**?
+3. Is this person permitted to **perform a business action** prior to full recovery?
 
-Một quyết định cho phép bước 1 không tự cho phép bước 2 hoặc 3. Tương tự, quyền đăng ký TOTP mới không tự bao gồm quyền đổi email chính, tạo API key hoặc cấp quyền quản trị.
+A decision permitting step 1 does not automatically permit step 2 or 3. Similarly, authority to enroll a new TOTP does not automatically include authority to change the primary email, create API keys, or grant administrative privileges.
 
-Một tên quyền như `MFA_BYPASS` quá rộng nếu được hiểu là bỏ mọi kiểm tra MFA trên toàn hệ thống. Thay vào đó, quyết định cần chỉ rõ mục đích, chẳng hạn `REENROLL_AUTHENTICATOR`, và tập hành động được phép trong thời gian có hiệu lực.
+A permission name like `MFA_BYPASS` is overly broad if interpreted as skipping all MFA checks system-wide. Instead, the decision must specify the purpose, such as `REENROLL_AUTHENTICATOR`, and the set of actions permitted during its validity period.
 
-## 2. Eligibility là một tập điều kiện bắt buộc
+## 2. Eligibility Is a Set of Mandatory Conditions
 
-Một mô hình khái niệm có thể viết như sau:
+A conceptual model can be written as follows:
 
 ~~~text
-Đủ điều kiện cấp ngoại lệ =
-    chính sách cho phép đúng trường hợp
-  AND không có điều kiện chặn bắt buộc
-  AND bằng chứng đạt yêu cầu cho hành động
-  AND bối cảnh hiện tại được chấp nhận
-  AND hoàn tất các phê duyệt cần thiết
-  AND có thể thực thi giới hạn và thu hồi ngoại lệ
+Eligible for exception =
+    policy permits this exact case
+  AND no mandatory blocking condition
+  AND evidence meets requirements for action
+  AND current context is acceptable
+  AND required approvals completed
+  AND exception limits and revocation can be enforced
 ~~~
 
-Đây là phép hội các cổng kiểm soát, không phải công thức cộng điểm. Mười tín hiệu thuận lợi không bù được một điều kiện bắt buộc đang thất bại. Chẳng hạn, IP quen thuộc không thể bù cho việc tài khoản đang bị đình chỉ, và người quản lý đồng ý không thể bù cho việc chưa xác minh người nhận token.
+This is a conjunction of control gates, not an additive scoring formula. Ten favorable signals cannot offset one failing mandatory condition. For example, a familiar IP cannot offset the account being suspended, and a manager's agreement cannot offset failing to verify the token recipient.
 
-### 2.1. Những chiều phải có trong quyết định
+### 2.1. Dimensions That Must Be in the Decision
 
-| Chiều đánh giá | Dữ liệu cần biết | Câu hỏi phải trả lời |
+| Evaluation Dimension | Data Needed | Question to Answer |
 | --- | --- | --- |
-| Chính sách | Tenant, ứng dụng, loại tài khoản, hành động, policy version | Loại ngoại lệ này có được phép trong phạm vi đang xét không? |
-| Trạng thái tài khoản | Active, disabled, security hold, sự cố đang mở | Có được phép khôi phục bằng đường này không? |
-| Bằng chứng | Kết quả kiểm tra credential còn lại, recovery code, quy trình định danh | Bằng chứng nào đã được server xác minh và đủ cho quyền nào? |
-| Bối cảnh | Độ mới của bằng chứng, biến động bảo mật, tín hiệu thiết bị và nguồn yêu cầu | Có dấu hiệu bị lừa đảo, chiếm session hoặc thay đổi gần đây không? |
-| Quyền hạn | Vai trò hiện tại, tài nguyên đích, tác động của hành động | Ngoại lệ có mở ra quyền vượt mức chấp nhận không? |
-| Phê duyệt | Người duyệt, thẩm quyền, tính độc lập, thời hạn | Đã có đầy đủ phê duyệt đúng quy trình chưa? |
-| Thực thi | Scope, audience, TTL, trạng thái grant, session, khả năng thu hồi | Hệ thống có thực sự giữ được các giới hạn đã hứa không? |
+| Policy | Tenant, app, account class, action, policy version | Is this type of exception permitted in the scope under consideration? |
+| Account state | Active, disabled, security hold, open incident | Is recovery permitted via this path? |
+| Evidence | Remaining credential checks, recovery code, identity workflow | What evidence was server-verified and sufficient for which authority? |
+| Context | Evidence freshness, security churn, device signals, request source | Are there signs of phishing, session hijacking, or recent changes? |
+| Privileges | Current role, target resource, action impact | Would the exception open privileges beyond acceptable bounds? |
+| Approvals | Approver, authority, independence, deadline | Have all required approvals been obtained properly? |
+| Enforcement | Scope, audience, TTL, grant state, session, revocation capability | Can the system actually uphold the promised limits? |
 
-Lý do “mất điện thoại”, “đang đi công tác” hoặc “cần làm gấp” giúp chọn quy trình hỗ trợ. Những lời khai này không phải bằng chứng đủ để cấp quyền.
+Reasons like "lost phone", "traveling for work", or "urgent task" help select the support workflow. Those claims are not sufficient evidence to grant authority.
 
-### 2.2. Có yếu tố dự phòng chưa chắc phải dùng ngoại lệ
+### 2.2. Having a Backup Factor Does Not Necessarily Require an Exception
 
-Trước khi đánh giá bypass, dịch vụ có thể đề nghị những phương thức đã đăng ký khác. Nếu người dùng hoàn thành xác thực đáp ứng chính sách, chuyển về đường đăng nhập thông thường.
+Before evaluating a bypass, the service may offer other registered methods. If the user completes authentication meeting policy, transition back to the normal sign-in path.
 
-Tuy nhiên, chỉ thấy một credential trong cơ sở dữ liệu không chứng minh người dùng còn sử dụng được nó. Không thiết kế vòng lặp buộc người mất cả hai thiết bị liên tục chọn một authenticator đã mất. Lời khai “không dùng được” cho phép xem xét đường recovery; quyền thực hiện recovery vẫn cần bằng chứng riêng.
+However, merely seeing a credential in the database does not prove the user can still use it. Do not design a loop forcing someone who lost both devices to repeatedly select a lost authenticator. A declaration of "unusable" permits considering a recovery path; authority to execute recovery still requires separate evidence.
 
-### 2.3. Thiếu dữ liệu phải tạo kết quả chưa đủ điều kiện
+### 2.3. Missing Data Must Produce an Ineligible Result
 
-Nếu không lấy được trạng thái security hold, phiên bản tài khoản hoặc kết quả kiểm tra bằng chứng, hệ thống không nên biến sự cố đó thành quyết định cho phép. Có thể trả kết quả cần thử lại hoặc đánh giá bổ sung, đồng thời giữ nguyên các đường xác thực bình thường còn hoạt động.
+If security hold status, account version, or evidence verification results cannot be retrieved, the system must not turn that failure into an allow decision. It can return a result requiring retry or further review, while keeping still-working normal authentication paths intact.
 
-Không đồng nhất “chưa đủ dữ liệu để cấp ngoại lệ” với “tài khoản chắc chắn bị tấn công”. Hai kết luận này có cách truyền đạt và xử lý khác nhau.
+Do not equate "insufficient data to grant exception" with "account is definitely under attack". Those two conclusions have different communications and handling.
 
-## 3. Chất lượng và tính độc lập của bằng chứng
+## 3. Evidence Quality and Independence
 
-### 3.1. Bằng chứng nào có thể được xem xét?
+### 3.1. What Evidence Can Be Considered?
 
-| Loại thông tin | Giá trị có thể có | Giới hạn cần hiểu |
+| Information Type | Potential Value | Limitations to Understand |
 | --- | --- | --- |
-| Authenticator khác đã đăng ký và được xác minh thành công | Có thể đủ cho xác thực thông thường hoặc quản lý factor, tùy chính sách | Phải xét loại authenticator, độ mới và yêu cầu chống phishing |
-| Recovery code đã cấp trước đó | Có thể tham gia một cơ chế phục hồi đã thiết kế | Phải xác minh, giới hạn thử, kiểm soát sử dụng lại và tổ hợp bằng chứng |
-| Quy trình tái xác minh danh tính | Có thể phục hồi mối liên kết với danh tính đã được thiết lập | Cần căn cứ định danh cũ đủ tin cậy và quy trình phù hợp |
-| Recovery contact đã thiết lập từ trước | Có thể tham gia quy trình khôi phục được chính sách chấp nhận | Không đồng nghĩa với bất kỳ đồng nghiệp nào xác nhận qua tin nhắn |
-| Email hoặc số điện thoại đã xác minh từ trước | Chứng minh kiểm soát một kênh trong điều kiện nhất định | Có thể cùng bị mất hoặc bị chiếm đoạt với factor đang mất |
-| Session còn hoạt động | Hỗ trợ xác định bối cảnh và điều hướng | Session có thể bị đánh cắp; không đủ để tự thay MFA |
-| Thiết bị được quản lý hoặc khóa thiết bị được chứng minh bằng mật mã | Một tín hiệu kiểm soát thiết bị có chất lượng xác định | Không đồng nhất với cookie, fingerprint hoặc tên máy do client gửi |
-| Họ tên, ngày sinh, mã nhân viên, tên quản lý | Hỗ trợ tìm hồ sơ | Thường không phải bí mật; không đủ để chứng minh quyền sở hữu |
+| Another registered and successfully verified authenticator | May suffice for normal auth or factor management, per policy | Must consider authenticator type, freshness, and phishing-resistance requirements |
+| Previously issued recovery code | Can participate in a designed recovery mechanism | Must verify, rate-limit attempts, control reuse, and combine evidence |
+| Identity re-verification workflow | Can restore link to an established identity | Requires sufficiently trustworthy prior identity basis and proper workflow |
+| Pre-established recovery contact | Can participate in a policy-accepted recovery flow | Not synonymous with any coworker confirming over chat |
+| Pre-verified email or phone number | Proves control of a channel under certain conditions | May be lost or hijacked alongside the lost factor |
+| Active session | Supports context identification and navigation | Session may be stolen; insufficient by itself to change MFA |
+| Managed device or cryptographically proven device key | A device-control signal of defined quality | Not equivalent to cookies, fingerprints, or client-sent machine names |
+| Full name, DOB, employee ID, manager name | Aids record lookup | Often non-secret; insufficient to prove ownership |
 
-Đối với thay đổi factor, OWASP khuyến nghị xác thực lại bằng phương thức đã đăng ký, không chỉ dựa vào session hiện tại, và kết hợp kiểm tra rủi ro cùng thông báo cho người dùng. Khi không còn phương thức như vậy, cần một đường recovery riêng đủ căn cứ. [OWASP — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors)
+For changing factors, OWASP recommends re-authenticating with a registered method rather than relying solely on the current session, combined with risk checks and user notification. When no such method remains, a separate adequately grounded recovery path is needed. [OWASP — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors)
 
-### 3.2. Đếm nguồn tin cậy, không đếm số màn hình
+### 3.2. Count Trust Roots, Not Screens
 
-Giả sử người dùng mất quyền kiểm soát tài khoản email nền tảng, và cùng tài khoản đó lưu cả mật khẩu, passkey lẫn bản chụp recovery code. Ba mục xuất hiện khác nhau trong giao diện nhưng có thể cùng nằm trong một miền bị chiếm đoạt.
+Suppose a user loses control of their underlying email account, and that same account stores passwords, passkeys, and a photo of recovery codes. Three items appear separately in the UI yet reside in the same compromised domain.
 
-Tương tự:
+Similarly:
 
-- Mật khẩu vừa được reset bằng email và mã recovery tiếp tục gửi vào email đó không tự tạo thành hai bằng chứng độc lập.
-- Hai mã được gửi vào cùng một hộp thư không trở thành hai phương thức recovery khác nhau chỉ vì có hai giá trị.
-- Quản lý xác nhận “tôi biết nhân viên này” chưa chứng minh người đang nhận token là nhân viên đó.
-- Ảnh chụp authenticator hoặc giấy tờ không tự chứng minh người gửi đang kiểm soát factor đã gắn với tài khoản.
+- A password just reset via email and a recovery code sent to that same email do not form two independent pieces of evidence.
+- Two codes sent to the same mailbox do not become two distinct recovery methods merely because there are two values.
+- A manager confirming "I know this employee" does not prove the person receiving the token is that employee.
+- Photos of an authenticator or ID document do not by themselves prove the sender controls the factor bound to the account.
 
-Chính sách cần ghi rõ sự kết hợp nào được chấp nhận, cách chứng minh mỗi thành phần và giả định phụ thuộc giữa chúng. Không dùng bộ đếm `evidenceCount >= 2` thay cho việc đánh giá tổ hợp bằng chứng.
+Policy must specify which combinations are accepted, how each component is proven, and dependency assumptions between them. Do not use a counter `evidenceCount >= 2` in place of evaluating evidence combinations.
 
-### 3.3. Phân biệt recovery theo NIST với ngoại lệ tùy ý
+### 3.3. Distinguishing NIST Recovery from Arbitrary Exceptions
 
-Với tài khoản có mức xác thực tối đa AAL2, NIST nêu ba đường recovery: hai recovery code từ các phương thức khác nhau; một recovery code kết hợp authenticator đơn yếu tố đã gắn với tài khoản; hoặc tái xác minh danh tính nếu tài khoản đã được định danh. Recovery cũng phải tạo thông báo. [NIST SP 800-63B-4 — Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery)
+For accounts with a maximum assurance level of AAL2, NIST lists three recovery paths: two recovery codes from different methods; one recovery code combined with a single-factor authenticator bound to the account; or identity re-proofing if the account was proofed. Recovery must also generate notifications. [NIST SP 800-63B-4 — Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b/events/#recovery)
 
-Các yêu cầu đó không đồng nghĩa “bất kỳ mật khẩu cộng email nào cũng đủ” và không tự tạo quyền truy cập nghiệp vụ đầy đủ. Nếu áp dụng một tiêu chuẩn, hệ thống phải triển khai đầy đủ các yêu cầu liên quan, không chỉ chép một tổ hợp bằng chứng vào danh sách điều kiện.
+Those requirements do not mean "any password plus email suffices" and do not automatically create full business access. If applying a standard, the system must implement all relevant requirements, rather than merely copying an evidence combination into a condition list.
 
-Đặc biệt, với tài khoản chưa từng có mối liên kết danh tính được kiểm chứng, không thể tự coi việc gửi giấy tờ mới là tái xác minh một danh tính cũ. Cần có căn cứ nối người yêu cầu với đúng tài khoản; nếu thiếu căn cứ, có thể chưa đủ điều kiện phục hồi.
+In particular, for an account never bound to a verified identity, submitting a new ID document cannot automatically be treated as re-verifying an old identity. There must be a basis linking the requester to the right account; if lacking, it may not be eligible for recovery.
 
-## 4. Điều kiện chặn và điều kiện cần đánh giá thêm
+## 4. Blocking Conditions and Conditions Requiring Further Review
 
-### 4.1. Các trường hợp không cấp ngoại lệ trực tiếp
+### 4.1. Cases Where Direct Exception Is Not Granted
 
-Trong một chính sách minh họa, các điều kiện sau chặn việc cấp bypass trực tiếp:
+In an illustrative policy, the following conditions block granting a direct bypass:
 
-- Tài khoản bị vô hiệu hóa do quyết định quản trị hoặc không còn quyền truy cập tài nguyên.
-- Có security hold đang hiệu lực hoặc dấu hiệu chiếm đoạt cần quy trình xử lý sự cố.
-- Chính sách của tài nguyên không cho phép loại ngoại lệ đang xin.
-- Người yêu cầu chỉ biết mật khẩu hoặc thông tin cá nhân, chưa có đủ bằng chứng theo đường recovery.
-- Địa chỉ nhận token là địa chỉ mới do người yêu cầu cung cấp, chưa có căn cứ liên kết đáng tin cậy.
-- Người thao tác không có quyền cấp ngoại lệ cho tài khoản hoặc tenant đích.
-- Phê duyệt bắt buộc còn thiếu, hết hạn hoặc người yêu cầu tự phê duyệt.
-- Token hoặc bằng chứng đã dùng, bị thu hồi hoặc không thuộc đúng yêu cầu.
-- Dịch vụ đích không thể thực thi scope và thời hạn của session ngoại lệ.
+- Account is disabled by administrative decision or no longer has resource access.
+- An active security hold or compromise indicator requires incident response.
+- The resource's policy does not permit the requested exception type.
+- Requester only knows password or personal info, lacking sufficient recovery-path evidence.
+- Token destination is a new address provided by the requester without reliable binding basis.
+- Operator lacks authority to grant exceptions for the target account or tenant.
+- Mandatory approval is missing, expired, or self-approved by the requester.
+- Token or evidence is already used, revoked, or belongs to a different request.
+- Target service cannot enforce the scope and expiration of the exception session.
 
-“Chặn bypass trực tiếp” không nhất thiết là từ chối mọi hỗ trợ. Hệ thống có thể chuyển sang quy trình xác minh khác, bộ phận xử lý sự cố hoặc người có thẩm quyền theo chính sách.
+"Blocking direct bypass" does not necessarily mean refusing all assistance. The system can route to another verification workflow, incident response, or an authorized person per policy.
 
-### 4.2. Các dấu hiệu cần tăng mức kiểm tra
+### 4.2. Signals Requiring Increased Scrutiny
 
-Một số dấu hiệu không đủ để kết luận có tấn công, nhưng cần được đưa vào quyết định:
+Some signals do not suffice to conclude an attack, yet must factor into the decision:
 
-| Dấu hiệu | Cách xử lý có thể áp dụng |
+| Signal | Applicable Handling |
 | --- | --- |
-| Nguồn truy cập hoặc thiết bị mới | Yêu cầu thêm bằng chứng phù hợp, không chỉ tăng số câu hỏi cá nhân |
-| Vừa thay kênh recovery hoặc reset mật khẩu | Đánh giá nguồn gốc thay đổi, không coi kênh mới là bằng chứng đã ổn định |
-| Nhiều yêu cầu bypass trong thời gian ngắn | Hạn mức và đánh giá nguyên nhân, ngăn cấp nối tiếp thành ngoại lệ vĩnh viễn |
-| Vừa được nâng quyền quản trị | Áp dụng chính sách theo quyền hiện tại, không dùng phân loại tài khoản cũ |
-| Có nhiều lần từ chối push hoặc thử MFA bất thường | Xem xét khả năng mật khẩu đã bị lộ hoặc MFA fatigue |
-| Kênh liên hệ và factor cùng nằm trên thiết bị mất | Tìm tổ hợp bằng chứng không dựa hoàn toàn vào thiết bị đó |
-| Người yêu cầu gây áp lực thời gian hoặc muốn đổi kênh liên hệ | Giữ nguyên quy trình kiểm tra, xác minh qua nguồn đã thiết lập |
+| New access source or device | Require appropriate additional evidence, not just more personal questions |
+| Recent recovery channel change or password reset | Evaluate origin of change; do not treat new channel as settled evidence |
+| Multiple bypass requests in a short time | Rate-limit and investigate root cause; prevent chaining into permanent exceptions |
+| Recent privilege escalation | Apply policy for current privileges, not stale account classification |
+| Multiple push rejections or unusual MFA attempts | Consider possible password compromise or MFA fatigue |
+| Contact channel and factor reside on the same lost device | Find evidence combination not relying entirely on that device |
+| Requester applies time pressure or wants to switch contact channel | Maintain verification procedure; verify via pre-established sources |
 
-Không công bố chi tiết ngưỡng phát hiện và mọi mã lý do nội bộ trên màn hình công khai. Người dùng vẫn cần biết bước tiếp theo có thể thực hiện, nhưng không cần nhận một bản đồ giúp né kiểm soát.
+Do not publish detection threshold details or all internal reason codes on public screens. Users still need to know possible next steps, without receiving a roadmap to evade controls.
 
-## 5. Phân biệt các kết quả quyết định
+## 5. Distinguishing Decision Outcomes
 
-Một trường boolean `eligible=true` không đủ diễn đạt quyền thực tế. Nên trả về một tập kết quả có nghĩa rõ ràng:
+A boolean `eligible=true` field is insufficient to express actual authority. Return a set of outcomes with clear semantics:
 
-| Kết quả minh họa | Ý nghĩa | Quyền được cấp |
+| Illustrative Outcome | Meaning | Granted Authority |
 | --- | --- | --- |
-| `ROUTE_NORMAL_AUTH` | Đã có đường xác thực thông thường đáp ứng yêu cầu | Theo chính sách đăng nhập thông thường |
-| `REQUIRE_MORE_EVIDENCE` | Có thể tiếp tục quy trình nhưng chưa đủ bằng chứng | Chỉ nộp hoặc xác minh bằng chứng theo quyền hẹp |
-| `REQUIRE_APPROVAL` | Bằng chứng và chính sách cho phép xem xét, còn thiếu phê duyệt | Chưa phát grant sử dụng được |
-| `ALLOW_RECOVERY_ONLY` | Đủ điều kiện cho các bước khôi phục được chỉ định | Chỉ các endpoint recovery được phép |
-| `ALLOW_RESTRICTED_ACCESS` | Có ngoại lệ nghiệp vụ riêng được phê duyệt | Chỉ tài nguyên và hành động cụ thể trong thời hạn |
-| `DENY_EXCEPTION` | Không cấp ngoại lệ này | Không phát grant; có thể chỉ dẫn đường hỗ trợ khác |
+| `ROUTE_NORMAL_AUTH` | A normal authentication path meeting requirements exists | Per normal sign-in policy |
+| `REQUIRE_MORE_EVIDENCE` | Can continue workflow yet insufficient evidence | Only submit or verify evidence within narrow scope |
+| `REQUIRE_APPROVAL` | Evidence and policy allow review; approval missing | No usable grant issued yet |
+| `ALLOW_RECOVERY_ONLY` | Eligible for designated recovery steps | Only permitted recovery endpoints |
+| `ALLOW_RESTRICTED_ACCESS` | Separate approved business exception exists | Only specific resources and actions within deadline |
+| `DENY_EXCEPTION` | Exception not granted | No grant issued; may direct to another support path |
 
-Ví dụ, người dùng đủ điều kiện đăng ký lại TOTP có thể nhận `ALLOW_RECOVERY_ONLY`. Nếu cũng xin xuất toàn bộ dữ liệu, yêu cầu thứ hai phải có quyết định riêng; không suy ra từ quyết định thứ nhất.
+For example, a user eligible to re-enroll TOTP may receive `ALLOW_RECOVERY_ONLY`. If they also request exporting all data, the second request requires a separate decision; it is not inferred from the first.
 
-Trạng thái `REQUIRE_APPROVAL` không phải “đã được cấp quyền nhưng tạm ẩn nút”. Token chỉ được phát sau khi các điều kiện phát hành đã hoàn tất và được kiểm tra lại.
+`REQUIRE_APPROVAL` is not "authorized with the button temporarily hidden". Tokens are only issued after issuance conditions are complete and re-checked.
 
-## 6. Mẫu chính sách đủ cụ thể để thực thi
+## 6. Policy Templates Concrete Enough to Enforce
 
-### 6.1. Tách chính sách theo loại tài khoản và hành động
+### 6.1. Separating Policy by Account Class and Action
 
-Một dịch vụ có thể bắt đầu bằng ma trận minh họa dưới đây. Mọi tổ hợp vẫn phải qua các điều kiện chặn ở phần trước.
+A service can start with the illustrative matrix below. Every combination must still pass the blocking conditions in the previous section.
 
-| Tài khoản và yêu cầu | Bằng chứng tối thiểu trong ví dụ | Quyết định dự kiến |
+| Account and Request | Minimum Evidence in Example | Expected Decision |
 | --- | --- | --- |
-| Người dùng thường mất TOTP, đã xác thực bằng phương thức khác đủ mạnh cho hành động | Sự kiện xác thực mới, hợp lệ, đáp ứng chính sách quản lý factor | Dùng đường quản lý factor thông thường |
-| Người dùng thường không còn MFA, có recovery code và credential còn lại phù hợp | Tổ hợp bằng chứng được đường recovery chấp nhận | Cho recovery với quyền đăng ký lại, chưa cấp mọi quyền nghiệp vụ |
-| Người dùng chỉ có mật khẩu và thiết bị có cookie cũ | Chưa đạt yêu cầu phục hồi | Yêu cầu thêm bằng chứng |
-| Người dùng có bằng chứng recovery hợp lệ, muốn đổi cả email lẫn MFA | Chưa có quyền thay email trong quyết định hiện tại | Giữ recovery hẹp; đánh giá đổi email riêng |
-| Tài khoản quản trị mất mọi authenticator | Quy trình phục hồi tài khoản đặc quyền, bằng chứng phù hợp và phê duyệt độc lập bắt buộc | Chuyển đường đặc quyền, không tự cấp bypass từ helpdesk thông thường |
-| Tài khoản đang bị security hold | Dù có mã recovery, cần giải quyết hold theo quy trình sự cố | Không cấp bypass trực tiếp |
-| Người dùng xin tạm truy cập một chức năng đã được phép ngoại lệ | Bằng chứng đạt yêu cầu, tài nguyên chấp nhận ngoại lệ, có phê duyệt cần thiết | Cấp quyền đúng chức năng, không mở session đầy đủ |
-| Tài khoản dịch vụ hoặc tác vụ tự động | Không thuộc đường recovery cho người dùng cá nhân | Chuyển quy trình quản lý credential của workload |
+| Standard user lost TOTP, authenticated with another method strong enough for action | Fresh, valid authentication event meeting factor management policy | Use normal factor management path |
+| Standard user has no MFA left, has recovery code and suitable remaining credential | Evidence combination accepted by recovery path | Allow recovery with re-enrollment rights, not full business rights |
+| User only has password and device with old cookie | Does not meet recovery requirements | Require more evidence |
+| User has valid recovery evidence, wants to change both email and MFA | No authority to change email in current decision | Keep recovery narrow; evaluate email change separately |
+| Admin account lost all authenticators | Privileged account recovery workflow, strong evidence, and mandatory independent approval | Route to privileged path; do not self-issue bypass from standard helpdesk |
+| Account under security hold | Even with recovery code, hold must be resolved via incident workflow | Do not grant direct bypass |
+| User requests temporary access to an exception-eligible feature | Sufficient evidence, resource accepts exception, needed approval obtained | Grant exact feature access, do not open full session |
+| Service account or automated job | Not covered by human user recovery path | Route to workload credential management workflow |
 
-Không phân loại chỉ bằng tên đăng nhập. Phải lấy vai trò, tenant, trạng thái và quyền hiện tại từ nguồn có thẩm quyền. Một tài khoản vừa được nâng quyền không được tiếp tục hưởng ngoại lệ dành cho người dùng thường chỉ vì kết quả đánh giá trước đó còn trong cache.
+Do not classify solely by username. Fetch current role, tenant, status, and privileges from authoritative sources. An account just elevated in privilege must not continue enjoying an exception meant for standard users merely because a prior evaluation result remains cached.
 
-### 6.2. Ví dụ cấu hình nội bộ
+### 6.2. Internal Configuration Example
 
 ~~~yaml
 policyId: mfa-recovery-standard-user
@@ -230,92 +230,92 @@ completion:
   requireFreshLoginForBusinessAccess: true
 ~~~
 
-`STANDARD_ACCOUNT_RECOVERY_V3` phải là một chính sách có định nghĩa về tổ hợp bằng chứng, độ mới, nguồn kiểm tra và điều kiện không chấp nhận. Nó không phải chuỗi tùy ý mà client có thể đưa vào request để tự chọn mức kiểm tra dễ hơn.
+`STANDARD_ACCOUNT_RECOVERY_V3` must be a defined policy specifying evidence combinations, freshness, verification sources, and disqualifying conditions. It is not an arbitrary string a client can pass in a request to choose an easier verification level.
 
-Các giá trị 300 và 900 giây ở đây lần lượt là cửa sổ đổi grant và thời hạn tuyệt đối của recovery session sau khi đổi thành công. Hết cửa sổ đổi grant thì không thể tạo session mới từ grant đó; session đã được tạo có thời hạn riêng theo quyết định. Nếu nghiệp vụ yêu cầu mọi truy cập dừng tại một mốc chung, cả hai phải bị chặn bởi `exceptionEndsAt` do server xác định.
+The values 300 and 900 seconds here are respectively the grant exchange window and the absolute lifetime of the recovery session after successful exchange. Once the grant exchange window expires, no new session can be created from that grant; an already-created session has its own lifetime per the decision. If business rules require all access to cease at a common point, both must be capped by a server-determined `exceptionEndsAt`.
 
-Nếu có thời gian chờ dài hơn TTL, lưu trạng thái chờ ở server và chỉ phát grant sau khi thời gian chờ đã đủ, bằng chứng vẫn còn giá trị và điều kiện hiện tại được kiểm tra lại. Không tự gia hạn token ngắn hạn suốt thời gian chờ.
+If there is a waiting period longer than the TTL, store the pending state on the server and only issue the grant after the waiting period elapses, the evidence remains valid, and current conditions are re-checked. Do not automatically renew short-lived tokens throughout the waiting period.
 
-### 6.3. Nội dung quyết định
+### 6.3. Decision Contents
 
-Một quyết định cấp quyền cần chứa hoặc tham chiếu tới:
+An authorization decision needs to contain or reference:
 
-- Account ID và tenant ID đã xác định ở server.
-- Recovery request ID, mục đích, audience và các action được phép.
-- Loại kết quả, mã lý do nội bộ, policy version và phiên bản bảo mật tài khoản.
-- Các bằng chứng đã xác minh, thời điểm kiểm tra, nguồn kiểm tra và hạn sử dụng.
-- Phê duyệt liên quan, người duyệt, vai trò tại thời điểm duyệt và thời điểm hết hạn.
-- Cửa sổ phát hành, TTL, số lần đổi grant và giới hạn session.
-- Điều kiện thu hồi, yêu cầu sau recovery và đường xử lý khi một điều kiện không còn đúng.
+- Server-determined account ID and tenant ID.
+- Recovery request ID, purpose, audience, and allowed actions.
+- Outcome type, internal reason code, policy version, and account security version.
+- Verified evidence, verification timestamp, verification source, and expiration.
+- Relevant approvals, approvers, roles at approval time, and expiration.
+- Issuance window, TTL, grant exchange count, and session limits.
+- Revocation conditions, post-recovery requirements, and handling when a condition ceases to hold.
 
-Không trả toàn bộ dữ liệu này cho người chưa được xác thực. Bản ghi quyết định dùng để thực thi và kiểm toán; thông báo cho người dùng chỉ cần nêu trạng thái cùng bước tiếp theo phù hợp.
+Do not return all of this data to an unauthenticated party. Decision records are for enforcement and audit; user notifications only need to state status and appropriate next steps.
 
-## 7. Phê duyệt thủ công và đường truy cập khẩn cấp
+## 7. Manual Approval and Emergency Access Paths
 
-### 7.1. Phê duyệt không thay thế bằng chứng
+### 7.1. Approval Does Not Replace Evidence
 
-Trong một tổ chức, người quản lý có thể xác nhận nhu cầu nghiệp vụ hoặc quan hệ lao động. Bộ phận hỗ trợ có thể xác minh bằng chứng theo quy trình. Người chịu trách nhiệm an ninh có thể quyết định phạm vi ngoại lệ được phép. Những vai trò này trả lời các câu hỏi khác nhau.
+In an organization, a manager can confirm business need or employment relationship. Support can verify evidence per procedure. Security officers can decide the permitted exception scope. These roles answer different questions.
 
-Một quy trình tốt cần chỉ rõ:
+A sound workflow must specify:
 
-1. Ai kiểm tra người yêu cầu và bằng chứng?
-2. Ai có thẩm quyền cho loại tài khoản và phạm vi này?
-3. Khi nào phải có người thứ hai độc lập?
-4. Ai nhận thông báo và có thể thu hồi ngoại lệ?
-5. Bằng chứng, scope hoặc quyền thay đổi thì phải duyệt lại thế nào?
+1. Who checks the requester and evidence?
+2. Who holds authority for this account class and scope?
+3. When is an independent second person required?
+4. Who receives alerts and can revoke the exception?
+5. If evidence, scope, or privileges change, how must it be re-approved?
 
-Với đường yêu cầu hai người, không chấp nhận cùng một người dùng hai vai trò để tự phê duyệt. Approval phải gắn với request, account, purpose, scope và nội dung bằng chứng đã xét. Nếu scope chuyển từ đăng ký lại factor sang tạo API key, approval cũ không còn bao phủ yêu cầu mới.
+For two-person requirements, do not accept the same person acting in two roles to self-approve. Approvals must bind to the request, account, purpose, scope, and reviewed evidence content. If scope shifts from re-enrolling a factor to creating an API key, the old approval no longer covers the new request.
 
-Nhân viên hỗ trợ nên dùng console có luồng cấp grant được kiểm soát, thay vì sửa trực tiếp trường `mfaEnabled=false` trong cơ sở dữ liệu. Mọi quyền hỗ trợ cũng cần được bảo vệ tương xứng với khả năng ảnh hưởng nhiều tài khoản.
+Support staff should use a console with a controlled grant-issuance flow, rather than directly editing `mfaEnabled=false` in the database. All support privileges must also be protected commensurately with their ability to affect many accounts.
 
-### 7.2. Tài khoản đặc quyền
+### 7.2. Privileged Accounts
 
-Tài khoản quản trị có thể thay đổi chính sách, cấp quyền cho người khác hoặc tạo credential dài hạn. Vì vậy, một ngoại lệ nhỏ tại cổng MFA có thể trở thành khả năng kiểm soát cả hệ thống.
+Administrator accounts can change policy, grant permissions to others, or create long-lived credentials. Thus, a small exception at the MFA gate can become control over the entire system.
 
-Đường phục hồi đặc quyền cần được thiết kế riêng theo rủi ro. Ví dụ, yêu cầu bằng chứng độc lập mạnh hơn, người duyệt có thẩm quyền riêng và môi trường truy cập phù hợp. Nếu các điều kiện chưa đạt, không cấp session quản trị chỉ vì người yêu cầu nói đang có sự cố.
+Privileged recovery paths must be designed specifically for risk. For example, requiring stronger independent evidence, approvers with distinct authority, and appropriate access environments. If conditions are not met, do not issue an admin session merely because the requester says there is an incident.
 
-Việc tạm bỏ vai trò quản trị cũng chưa đủ nếu session, token hoặc grant cũ còn mang quyền đó. Phải đồng bộ kiểm soát quyền thực tế ở các tài nguyên liên quan.
+Temporarily stripping an admin role is also insufficient if old sessions, tokens, or grants still carry that privilege. Effective privilege controls must be synchronized across related resources.
 
-### 7.3. Sự cố hạ tầng MFA khác với mất factor cá nhân
+### 7.3. MFA Infrastructure Outages Differ from Personal Factor Loss
 
-Nếu nhà cung cấp MFA ngừng hoạt động, nhiều người dùng hợp lệ có thể cùng không đăng nhập được. Tự động tắt MFA cho toàn bộ tenant tạo ra một thay đổi bảo mật rộng hơn rất nhiều so với một yêu cầu recovery.
+If an MFA provider goes down, many legitimate users may simultaneously fail to sign in. Automatically disabling MFA for an entire tenant creates a far broader security change than an individual recovery request.
 
-Tổ chức nên chuẩn bị trước phương thức dự phòng đáp ứng chính sách hoặc đường truy cập khẩn cấp được quản lý riêng, có người sở hữu, phạm vi, thời hạn và giám sát. Một tài khoản khẩn cấp, nếu được sử dụng, phải theo thiết kế đó; nó không chứng minh nhân viên bất kỳ đủ điều kiện bypass trên tài khoản cá nhân.
+Organizations should pre-prepare policy-compliant backup methods or separately managed emergency access paths with owners, scope, expiration, and monitoring. An emergency account, if used, must follow that design; it does not prove an arbitrary employee is eligible to bypass MFA on a personal account.
 
-Mức khẩn cấp có thể thay đổi ưu tiên xử lý và người có thẩm quyền. Nó không biến bằng chứng chưa xác minh thành bằng chứng hợp lệ.
+Urgency can change processing priority and who holds authority. It does not turn unverified evidence into valid evidence.
 
-## 8. Luồng quyết định tại backend
+## 8. Decision Flow at the Backend
 
-### 8.1. Sơ đồ xử lý
+### 8.1. Processing Flowchart
 
 ~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu recovery hoặc ngoại lệ] --> B[Xác định account, tenant và purpose]
-    B --> C{Đã hoàn thành xác thực thường phù hợp?}
-    C -->|Có| D[Đi theo đường thông thường]
-    C -->|Chưa| E[Nạp chính sách và trạng thái có thẩm quyền]
-    E --> F{Có điều kiện chặn?}
-    F -->|Có| G[Không cấp ngoại lệ trực tiếp]
-    F -->|Không| H[Kiểm tra bằng chứng và bối cảnh]
-    H --> I{Đủ bằng chứng cho hành động?}
-    I -->|Chưa| J[Yêu cầu thêm bằng chứng hoặc hướng hỗ trợ]
-    I -->|Đủ| K{Phê duyệt và điều kiện chờ đã đạt?}
-    K -->|Chưa| L[Giữ trạng thái chờ, chưa phát grant]
-    K -->|Đạt| M[Kiểm tra lại trạng thái hiện tại]
-    M --> N{Có thể thực thi giới hạn?}
-    N -->|Không| G
-    N -->|Có| O[Phát grant hẹp và ghi audit]
-    O --> P[Đổi grant một lần sang session giới hạn]
-    P --> Q[Đăng ký và xác nhận factor thay thế]
-    Q --> R[Đánh giá hoàn tất recovery]
-    R --> S[Thu hồi ngoại lệ, yêu cầu đăng nhập mới]
+    A[Receive recovery or exception request] --> B[Identify account, tenant, and purpose]
+    B --> C{Completed suitable normal authentication?}
+    C -->|Yes| D[Take normal path]
+    C -->|No| E[Load policy and authoritative state]
+    E --> F{Any blocking condition?}
+    F -->|Yes| G[Do not grant direct exception]
+    F -->|No| H[Check evidence and context]
+    H --> I{Sufficient evidence for action?}
+    I -->|No| J[Require more evidence or support path]
+    I -->|Yes| K{Approvals and waiting conditions met?}
+    K -->|No| L[Hold pending state, do not issue grant]
+    K -->|Met| M[Re-check current state]
+    M --> N{Can limits be enforced?}
+    N -->|No| G
+    N -->|Yes| O[Issue narrow grant and write audit]
+    O --> P[Exchange grant once for restricted session]
+    P --> Q[Enroll and confirm replacement factor]
+    Q --> R[Evaluate recovery completion]
+    R --> S[Revoke exception, require fresh sign-in]
 ~~~
 
-Đường truy cập nghiệp vụ tạm thời cần một quyết định riêng với scope tài nguyên riêng. Không thêm quyền nghiệp vụ vào session recovery chỉ vì người dùng đã qua một phần sơ đồ.
+Temporary business access paths need a separate decision with a separate resource scope. Do not add business privileges to a recovery session merely because the user progressed partway through the flowchart.
 
-### 8.2. Mã giả kiểm tra và cấp grant
+### 8.2. Pseudocode for Checking and Issuing Grants
 
-Đoạn Java dưới đây minh họa cấu trúc điều phối, không phải mã hoàn chỉnh để triển khai mật mã, kiểm tra WebAuthn hoặc tích hợp nhà cung cấp danh tính.
+The Java snippet below illustrates orchestration structure, not complete code for cryptography, WebAuthn verification, or identity provider integration.
 
 ~~~java
 Decision issueRecoveryGrant(VerifiedRecoveryContext context) {
@@ -362,42 +362,42 @@ Decision issueRecoveryGrant(VerifiedRecoveryContext context) {
 }
 ~~~
 
-`VerifiedRecoveryContext` là context mà backend đã xác minh, không phải DTO ánh xạ trực tiếp từ JSON của client. Các thuộc tính như vai trò, kết quả bằng chứng, security hold, trạng thái phê duyệt và scope phải xuất phát từ server hoặc nguồn tin cậy được xác thực.
+`VerifiedRecoveryContext` is a backend-verified context, not a DTO mapped directly from client JSON. Attributes like role, evidence results, security hold, approval status, and scope must originate from the server or authenticated trusted sources.
 
-Mẫu mã trả `allowRecoveryOnly` nên chỉ dùng cho purpose recovery tương ứng. Một endpoint cấp ngoại lệ nghiệp vụ phải có chính sách và kết quả riêng; không tái sử dụng hàm rồi âm thầm mở rộng scope.
+The code pattern returning `allowRecoveryOnly` should only be used for the corresponding recovery purpose. An endpoint granting business exceptions must have its own policy and outcome; do not reuse the function and silently expand scope.
 
-`requireSnapshotVersionsStillCurrent` thể hiện yêu cầu chống quyết định dựa vào trạng thái cũ. Trong hệ thống nhiều dịch vụ, một giao dịch cơ sở dữ liệu cục bộ không khóa được mọi nguồn bên ngoài. Cần bản ghi phiên bản, hiệu lực bằng chứng và cơ chế vô hiệu hóa quyết định khi dữ kiện quan trọng thay đổi; không chỉ gọi một API rủi ro rồi coi kết quả hợp lệ vô thời hạn.
+`requireSnapshotVersionsStillCurrent` expresses the requirement against making decisions on stale state. In multi-service systems, a local database transaction cannot lock every external source. Versions, evidence validity, and invalidation mechanisms when critical facts change are required; do not merely call a risk API once and treat the result as valid indefinitely.
 
-Việc phát grant phải ngăn hai request đồng thời tạo nhiều ngoại lệ ngoài hạn mức. Có thể ràng buộc duy nhất theo account, purpose và trạng thái còn hiệu lực, đồng thời quản lý trạng thái request trong giao dịch. Retry sau khi đã cấp phải trả trạng thái hiện tại theo context hợp lệ hoặc dùng quy trình cấp lại có thu hồi rõ ràng, không sinh thêm token không kiểm soát.
+Grant issuance must prevent two concurrent requests from creating multiple exceptions beyond quota. Unique constraints per account, purpose, and active status can be used alongside transactional request state management. Retries after issuance must return the current state for a valid context or use a reissuance flow with explicit revocation, without spawning uncontrolled extra tokens.
 
-### 8.3. Kiểm tra lại khi đổi grant
+### 8.3. Re-Checking When Exchanging the Grant
 
-Quyết định tại thời điểm duyệt chưa đủ cho thời điểm sử dụng. Ví dụ, sau khi được duyệt, tài khoản có thể bị đặt security hold hoặc người duyệt có thể thu hồi approval.
+A decision at approval time is not enough at usage time. For example, after approval, the account may be placed on security hold or the approver may revoke approval.
 
-Khi đổi grant thành session, backend phải kiểm tra:
+When exchanging the grant for a session, the backend must verify:
 
-- Grant đúng account, tenant, purpose, audience và recovery request.
-- Grant chưa hết hạn, chưa bị thu hồi và chưa được tiêu thụ.
-- Quyết định, bằng chứng và approval còn hiệu lực theo chính sách.
-- Phiên bản bảo mật và chính sách vẫn tương thích; thay đổi không tương thích buộc đánh giá lại.
-- Không xuất hiện điều kiện chặn mới.
-- Context nhận session thuộc đúng luồng đã được bảo vệ.
+- The grant matches the right account, tenant, purpose, audience, and recovery request.
+- The grant is unexpired, unrevoked, and unconsumed.
+- The decision, evidence, and approval remain valid under policy.
+- Security version and policy remain compatible; incompatible changes force re-evaluation.
+- No new blocking conditions have appeared.
+- The context receiving the session belongs to the protected flow.
 
-Tiêu thụ grant và tạo session giới hạn cần là một thao tác nguyên tử trong phạm vi hệ thống quản lý chúng. Nếu thành phần phát token nằm ngoài giao dịch, phải có giao thức phát hành bảo đảm một lần sử dụng và khả năng xử lý lỗi, thay vì giả định hai thao tác rời rạc không thể bị lặp.
+Consuming the grant and creating the restricted session must be an atomic operation within the system managing them. If the token-issuing component sits outside the transaction, a protocol guaranteeing single use and failure handling is required, rather than assuming two separate operations cannot be repeated.
 
-## 9. Token và session phải giữ nguyên ý nghĩa ngoại lệ
+## 9. Tokens and Sessions Must Preserve Exception Semantics
 
-### 9.1. Token dùng một lần không tự là session an toàn
+### 9.1. A Single-Use Token Is Not Automatically a Safe Session
 
-Ví dụ, grant opaque có thể được tạo bằng 32 byte ngẫu nhiên mật mã, lưu digest hoặc HMAC ở server và chỉ đổi một lần qua kết nối được bảo vệ. Không đưa token vào log, analytics hoặc tài nguyên bên thứ ba.
+For example, an opaque grant can be generated with 32 cryptographic random bytes, stored as a digest or HMAC on the server, and exchanged only once over a protected connection. Do not put tokens into logs, analytics, or third-party resources.
 
-Nếu token được gửi qua email, phải xét chất lượng kênh đó trong chính sách bằng chứng. Một token mạnh về entropy vẫn không bảo vệ được khỏi người đang kiểm soát hộp thư nhận token. Cũng không gửi grant tới số điện thoại mới chỉ vì người yêu cầu nói đã mất số cũ.
+If the token is sent via email, the quality of that channel must be accounted for in the evidence policy. A high-entropy token still does not protect against someone controlling the receiving mailbox. Also do not send a grant to a new phone number merely because the requester says they lost the old one.
 
-Với cookie, cần các thuộc tính bảo vệ thích hợp và chống CSRF. Với liên kết, cần kiểm soát referrer và tránh việc tải tài nguyên ngoài làm rò token. Những biện pháp vận chuyển này bổ sung cho eligibility; chúng không sửa được một quyết định cấp sai người.
+For cookies, apply appropriate protective attributes and CSRF defenses. For links, control referrers and avoid loading external resources that leak tokens. These transport measures complement eligibility; they do not fix a decision issued to the wrong person.
 
-### 9.2. Không biến “đã duyệt” thành “đã hoàn tất MFA”
+### 9.2. Do Not Turn "Approved" Into "MFA Completed"
 
-Không dùng logic:
+Do not use logic like:
 
 ~~~text
 if bypassApproved:
@@ -405,15 +405,15 @@ if bypassApproved:
     issueNormalRefreshToken()
 ~~~
 
-Logic này xóa mất khác biệt giữa một ngoại lệ đã được phê duyệt và một sự kiện xác thực đáp ứng yêu cầu thông thường. Downstream có thể tin nhầm rằng session đủ quyền cho mọi hành động cần MFA.
+This logic erases the difference between an approved exception and an authentication event meeting normal requirements. Downstream services may mistakenly trust that the session has authority for every action requiring MFA.
 
-RFC 8176 định nghĩa `amr` để mô tả các phương thức đã được sử dụng; giá trị `mfa` biểu thị xác thực đa yếu tố. `acr` mô tả lớp ngữ cảnh được đáp ứng, không phải danh sách phương thức. Không tự gắn các claim này chỉ vì helpdesk đã duyệt bypass. [RFC 8176 — Authentication Method Reference Values](https://www.rfc-editor.org/rfc/rfc8176.html)
+RFC 8176 defines `amr` to describe the authentication methods used; the value `mfa` indicates multi-factor authentication. `acr` describes the context class satisfied, not a list of methods. Do not attach these claims merely because helpdesk approved a bypass. [RFC 8176 — Authentication Method Reference Values](https://www.rfc-editor.org/rfc/rfc8176.html)
 
-Nếu hệ thống dùng federation, RP phải xác minh token/assertion từ issuer tin cậy và diễn giải assurance theo hợp đồng với IdP. Không đọc một claim do client tự gửi hoặc suy ra mức chống phishing chỉ từ một cờ chung chung.
+If using federation, the RP must verify tokens/assertions from a trusted issuer and interpret assurance per the contract with the IdP. Do not read a client-supplied claim or infer phishing resistance solely from a generic flag.
 
-### 9.3. Biểu diễn quyền giới hạn rõ ràng
+### 9.3. Explicitly Represent Restricted Authority
 
-Trong trạng thái session nội bộ, có thể lưu:
+In internal session state, store:
 
 ~~~json
 {
@@ -430,147 +430,147 @@ Trong trạng thái session nội bộ, có thể lưu:
 }
 ~~~
 
-Đây là mô hình dữ liệu nội bộ, không phải tập claim chuẩn bắt buộc của OAuth hoặc OpenID Connect. Trong hệ thống thật cần thêm định danh tài khoản, tenant, thời điểm phát hành, thời điểm hết hạn và cơ chế kiểm tra tính toàn vẹn phù hợp.
+This is an internal data model, not a mandatory standard claim set of OAuth or OpenID Connect. In a real system, include account identifier, tenant, issuance timestamp, expiration timestamp, and appropriate integrity verification.
 
-Resource server phải kiểm tra các giới hạn cần thiết trên từng request. Ẩn nút không chặn việc gọi API trực tiếp. Một gateway cho phép recovery cũng không đủ nếu API phía sau chỉ nhìn vai trò tài khoản rồi cho xuất dữ liệu.
+Resource servers must enforce necessary restrictions on every request. Hiding buttons does not stop direct API calls. A gateway permitting recovery is also insufficient if backend APIs only inspect the account role and allow data export.
 
-Không phát refresh token thông thường, không cho session recovery tạo API key hoặc đổi sang token có scope rộng hơn. Nếu một thành phần không hiểu loại session giới hạn, không chuyển session ngoại lệ tới thành phần đó.
+Do not issue regular refresh tokens, do not let recovery sessions create API keys, or exchange for tokens with broader scopes. If a component does not understand the restricted session type, do not forward exception sessions to that component.
 
-### 9.4. Thu hồi và kết thúc thời hạn
+### 9.4. Revocation and Expiration
 
-Ngoại lệ phải có đường thu hồi khi:
+An exception must have a revocation path when:
 
-- Người dùng đã hoàn tất recovery.
-- Request bị hủy, bằng chứng bị phủ nhận hoặc approval bị thu hồi.
-- Tài khoản chuyển trạng thái bảo mật hoặc thay đổi quyền làm quyết định cũ không còn phù hợp.
-- Grant, session hoặc cửa sổ ngoại lệ hết thời hạn.
+- The user has completed recovery.
+- The request is cancelled, evidence is repudiated, or approval is revoked.
+- The account changes security state or privileges rendering the old decision unsuitable.
+- The grant, session, or exception window expires.
 
-Token hết hạn không tự bảo đảm mọi session phát sinh trước đó đã bị chấm dứt. Nếu dùng JWT chỉ kiểm tra chữ ký và `exp`, việc thu hồi tức thời cần thêm trạng thái thu hồi, introspection hoặc cơ chế phiên bản được API thực sự kiểm tra. Cần xác định độ trễ thu hồi chấp nhận được và cách xử lý khi nguồn trạng thái không khả dụng.
+Token expiration does not automatically guarantee all sessions spawned earlier have terminated. If using JWTs checked only for signature and `exp`, immediate revocation requires revocation state, introspection, or a version mechanism actually checked by APIs. Acceptable revocation latency and handling when the state source is unavailable must be defined.
 
-Giới hạn quan trọng cần áp dụng cho cả account hoặc luồng cấp session liên quan. Nếu chỉ gắn giới hạn vào session recovery, người dùng có thể đăng nhập lại bằng factor mới và vô tình nhận session vượt quá các điều kiện còn hiệu lực.
+Critical limits must apply to the account or related session-issuance flows as well. If limits are attached only to the recovery session, the user might sign in again with the new factor and inadvertently obtain a session bypassing remaining active conditions.
 
-## 10. Chống lạm dụng quy trình eligibility
+## 10. Abuse Prevention for the Eligibility Process
 
-### 10.1. Không để yêu cầu chưa xác minh thay đổi tài khoản
+### 10.1. Do Not Let Unverified Requests Alter Accounts
 
-Một endpoint bắt đầu recovery công khai không nên tiết lộ tài khoản có tồn tại, đang có bao nhiêu factor hay có được bypass hay không. Có thể trả thông điệp trung tính và chỉ mở thêm thông tin sau khi đạt điều kiện xác minh phù hợp.
+A public recovery initiation endpoint should not disclose whether an account exists, how many factors it has, or whether a bypass is allowed. Return a neutral message and reveal more details only after meeting appropriate verification conditions.
 
-Không vô hiệu hóa factor, thu hồi mọi session hoặc bật security hold tự động chỉ vì có người nhập đúng email. Những thay đổi có tác động cần căn cứ bảo mật tương ứng; nếu không, kẻ tấn công có thể dùng luồng recovery để gây từ chối dịch vụ.
+Do not disable factors, revoke all sessions, or enable a security hold automatically merely because someone entered a valid email. Impactful changes require corresponding security basis; otherwise, attackers can use recovery flows to cause denial of service.
 
-Giới hạn yêu cầu theo nhiều chiều như account, tenant, nguồn truy cập và tổng mức sử dụng. Kiểm soát cả việc gửi thông báo, cấp token và số ngoại lệ đang hoạt động, thay vì chỉ đếm số lần nhập mã sai.
+Rate-limit requests across multiple dimensions such as account, tenant, access source, and overall usage. Control notification sending, token issuance, and active exception counts, rather than only counting wrong code entries.
 
-### 10.2. Không cho gia hạn nối tiếp thành truy cập lâu dài
+### 10.2. Prevent Chained Renewals from Becoming Long-Term Access
 
-Một ngoại lệ 15 phút được cấp lại liên tục vẫn có thể trở thành một cơ chế đăng nhập thường trực. Vì vậy, eligibility phải xem xét lịch sử ngoại lệ còn hiệu lực và gần đây:
+A 15-minute exception repeatedly reissued can still become a permanent sign-in mechanism. Therefore, eligibility must inspect active and recent exception history:
 
-- Yêu cầu cấp lại có nguyên nhân gì, bằng chứng nào vẫn còn giá trị?
-- Ngoại lệ cũ đã bị thu hồi hay còn sử dụng được?
-- Người dùng có thực sự tiến tới khôi phục factor không?
-- Có cần nâng cấp hỗ trợ hoặc điều tra thay vì tiếp tục cấp cùng loại quyền?
+- Why is reissuance requested, and what evidence remains valid?
+- Was the old exception revoked or is it still usable?
+- Is the user genuinely progressing toward factor recovery?
+- Should this escalate to support or investigation instead of continuing to issue the same authority?
 
-Không tự gia hạn chỉ vì session tạm thời có hoạt động. Chính hoạt động đó có thể do người đã chiếm grant thực hiện. Hạn mức cần kèm đường hỗ trợ phù hợp để người gặp lỗi kỹ thuật thực tế không bị bỏ rơi.
+Do not auto-renew merely because the temporary session shows activity. That very activity could be performed by someone who hijacked the grant. Rate limits need an accompanying support path so users facing genuine technical errors are not stranded.
 
-### 10.3. Bảo vệ kênh helpdesk
+### 10.3. Protecting the Helpdesk Channel
 
-Nhân viên hỗ trợ cần xác minh account qua nguồn chính thức, tránh chọn hồ sơ chỉ dựa vào tên hiển thị trùng nhau. Các yêu cầu đổi người nhận token, bỏ bước xác minh, chuyển sang kênh liên hệ mới hoặc nhờ một người khác nhận hộ phải được đánh giá theo chính sách.
+Support staff must verify accounts via official sources, avoiding selecting records solely by matching display names. Requests to change token recipients, skip verification steps, switch to new contact channels, or have someone else receive on their behalf must be evaluated under policy.
 
-Không yêu cầu người dùng đọc mật khẩu, seed TOTP, private key hoặc mã dự phòng cho nhân viên như một thủ tục hỗ trợ mặc định. Nếu cần xác minh code, để người dùng nhập qua giao diện bảo mật do dịch vụ kiểm soát và chỉ đưa kết quả xác minh cần thiết cho người xử lý.
+Do not require users to read passwords, TOTP seeds, private keys, or backup codes to staff as a default support procedure. If code verification is needed, have the user enter it through a service-controlled secure interface and show only the necessary verification outcome to the agent.
 
-Một cuộc gọi từ người tự xưng lãnh đạo không tạo quyền vượt quy trình. Sự quen thuộc trong giọng nói, thông tin tổ chức hoặc nội dung trao đổi trước đó có thể bị giả mạo hoặc thu thập.
+A phone call from someone claiming to be an executive does not grant authority to bypass procedures. Voice familiarity, organizational details, or prior correspondence can be spoofed or gathered.
 
-### 10.4. Thông báo và audit
+### 10.4. Notifications and Audit
 
-Thông báo nên được gửi ở các mốc phù hợp: ngoại lệ được cấp, phương thức xác thực được thay đổi và recovery hoàn tất. Dùng các kênh đã được thiết lập trước yêu cầu khi có thể, thay vì chỉ thông báo tới địa chỉ vừa nhập trong luồng recovery.
+Notifications should be sent at appropriate milestones: exception granted, authenticator changed, and recovery completed. Use channels established prior to the request when possible, rather than notifying only an address newly entered in the recovery flow.
 
-Một liên kết báo cáo “không phải tôi” cần có quyền hẹp. Không để chỉ cần đọc email là có thể quản trị toàn bộ tài khoản, đổi người nhận token hoặc xóa mọi factor.
+A "Not me" reporting link must have narrow authority. Reading an email must not suffice to administer the entire account, change token recipients, or delete all factors.
 
-Audit cần đủ để giải thích:
+Audit logs must be sufficient to explain:
 
-| Nhóm dữ liệu | Nội dung cần ghi |
+| Data Group | Content to Record |
 | --- | --- |
-| Đối tượng | Account, tenant, ứng dụng và tài nguyên đích |
-| Quyết định | Kết quả, purpose, scope, lý do nội bộ và policy version |
-| Bằng chứng | Tham chiếu bằng chứng đã xác minh, nguồn, thời điểm và hạn hiệu lực |
-| Phê duyệt | Người duyệt, thẩm quyền, phạm vi và thời điểm |
-| Vòng đời | Phát grant, đổi grant, tạo session, hoàn tất, hết hạn và thu hồi |
-| Tác động | Factor được thêm hoặc thu hồi, phiên bản bảo mật, session bị ảnh hưởng |
+| Subject | Account, tenant, application, and target resource |
+| Decision | Outcome, purpose, scope, internal reason, and policy version |
+| Evidence | Verified evidence references, source, timestamp, and validity period |
+| Approval | Approver, authority, scope, and timestamp |
+| Lifecycle | Grant issuance, grant exchange, session creation, completion, expiration, and revocation |
+| Impact | Added or revoked factors, security version, affected sessions |
 
-Không ghi raw token, recovery code, seed TOTP hoặc toàn bộ giấy tờ vào log vận hành. Nếu cần lưu hồ sơ xác minh, dùng kho và chính sách truy cập phù hợp, với thời gian lưu được xác định.
+Do not log raw tokens, recovery codes, TOTP seeds, or full identity documents in operational logs. If verification records must be kept, use appropriate storage and access policies with defined retention periods.
 
-## 11. Ví dụ sản phẩm: Temporary Access Pass
+## 11. Product Example: Temporary Access Pass
 
-Microsoft Entra ID cung cấp Temporary Access Pass, một passcode có thời hạn, có thể cấu hình dùng một lần hoặc nhiều lần để hỗ trợ thiết lập phương thức xác thực và recovery. Chính sách quy định đối tượng được dùng; việc phát TAP không tự thực hiện xác minh danh tính người nhận. [Microsoft Learn — Configure Temporary Access Pass](https://learn.microsoft.com/en-us/entra/identity/authentication/howto-authentication-temporary-access-pass)
+Microsoft Entra ID provides Temporary Access Pass, a time-limited passcode configurable for single or multiple uses to support setting up authentication methods and recovery. Policy governs who may use it; issuing a TAP does not by itself verify the recipient's identity. [Microsoft Learn — Configure Temporary Access Pass](https://learn.microsoft.com/en-us/entra/identity/authentication/howto-authentication-temporary-access-pass)
 
-Bài học thiết kế là phải phân biệt khả năng của sản phẩm với chính sách đủ điều kiện của tổ chức. Có API tạo passcode không có nghĩa bất kỳ người liên hệ helpdesk nào cũng được nhận passcode.
+The design takeaway is distinguishing product capability from organizational eligibility policy. Having an API to create a passcode does not mean anyone contacting helpdesk may receive one.
 
-TAP cũng không nên được giả định tự có đúng scope `RECOVERY_ONLY` trong mẫu ứng dụng ở bài này. Quyền truy cập thực tế phụ thuộc các chính sách và thành phần tích hợp. Tài liệu Microsoft lưu ý hết hạn TAP không tự thu hồi hồi tố mọi session đã thiết lập; thời lượng truy cập còn cần các kiểm soát session phù hợp. [Microsoft Learn — TAP expiration](https://learn.microsoft.com/en-us/entra/identity/authentication/howto-authentication-temporary-access-pass#expiration)
+TAP should also not be assumed to automatically carry the exact `RECOVERY_ONLY` scope from the application pattern in this lesson. Actual access depends on policies and integrated components. Microsoft documentation notes that TAP expiration does not retroactively revoke established sessions; access duration still requires appropriate session controls. [Microsoft Learn — TAP expiration](https://learn.microsoft.com/en-us/entra/identity/authentication/howto-authentication-temporary-access-pass#expiration)
 
-Do đó, khi tích hợp một cơ chế có sẵn, phải xác minh đầy đủ các điểm: ai được cấp, ai được dùng, thời hạn, số lần sử dụng, quyền sau khi đăng nhập, hành vi thu hồi và cách đăng ký factor thay thế. Không suy luận rằng mọi mã tạm đều tương đương một grant hẹp do ứng dụng tự thiết kế.
+Therefore, when integrating an existing mechanism, thoroughly verify: who can issue, who can use, expiration, usage count, post-sign-in privileges, revocation behavior, and how replacement factors are registered. Do not infer that every temporary code equals an application-designed narrow grant.
 
-## 12. Hoàn tất recovery và quay về xác thực thông thường
+## 12. Completing Recovery and Returning to Normal Authentication
 
-Một ngoại lệ cần có tiêu chí hoàn tất rõ ràng:
+An exception needs clear completion criteria:
 
-1. Factor mới được gắn vào đúng account qua recovery context đã được cấp quyền.
-2. Người dùng chứng minh có thể sử dụng factor mới bằng ceremony phù hợp.
-3. Các điều kiện chờ, phê duyệt hoặc security review còn lại được giải quyết.
-4. Factor bị mất hoặc bị nghi lộ được thu hồi theo phạm vi sự cố.
-5. Recovery grant và session tạm thời bị tiêu thụ hoặc thu hồi.
-6. Người dùng đăng nhập mới bằng cơ chế đáp ứng yêu cầu cho truy cập nghiệp vụ.
+1. The new factor is bound to the right account via the authorized recovery context.
+2. The user proves they can use the new factor via an appropriate ceremony.
+3. Remaining waiting conditions, approvals, or security reviews are resolved.
+4. Lost or suspected-compromised factors are revoked per incident scope.
+5. The recovery grant and temporary session are consumed or revoked.
+6. The user performs a fresh sign-in via a mechanism meeting requirements for business access.
 
-Việc chứng minh sử dụng được factor mới chỉ chứng minh quyền kiểm soát factor đó. Nếu kẻ tấn công đã được cấp nhầm quyền enrollment, họ cũng có thể thêm TOTP hoặc passkey hợp lệ. Vì vậy, không dùng factor vừa tạo để thay thế hồi tố bằng chứng đã thiếu ở cổng eligibility.
+Proving usability of the new factor only proves control of that factor. If an attacker was mistakenly granted enrollment authority, they too can add a valid TOTP or passkey. Therefore, do not use a newly created factor to retroactively substitute for evidence missing at the eligibility gate.
 
-Khi cấp session thông thường sau recovery, phải xét các hạn chế cấp account còn hiệu lực. Không tự bỏ thời gian chờ chỉ vì factor mới đã hoạt động.
+When issuing a normal session post-recovery, account-level restrictions still in effect must be evaluated. Do not drop waiting periods merely because the new factor works.
 
-Đối với TOTP, không cần và không nên đưa seed cũ cho người dùng hoặc helpdesk để “phục hồi”. Có thể đăng ký một seed mới qua đường đã được cấp quyền rồi thu hồi seed cũ theo chính sách. Với passkey, RP đăng ký public key mới; RP không khôi phục private key cũ từ bản ghi public key.
+For TOTP, you do not need and should not give the old seed to the user or helpdesk to "restore". A new seed can be enrolled via an authorized path and the old seed revoked per policy. For passkeys, the RP registers a new public key; the RP does not restore an old private key from a public key record.
 
-Việc hoàn tất cần được ghi nhận nhất quán với thay đổi factor và trạng thái bảo mật. Nếu gửi thông báo lỗi sau khi giao dịch đã commit, hệ thống phải retry thông báo qua cơ chế bền vững; không để giao diện hiểu rằng factor chưa đổi rồi cấp thêm một ngoại lệ ngoài dự kiến.
+Completion must be recorded consistently with factor changes and security state. If sending a notification fails after the transaction commits, the system must retry notifications via a durable mechanism; do not let the UI infer the factor did not change and issue an unintended extra exception.
 
-## 13. Các tình huống áp dụng tiêu chí
+## 13. Scenarios Applying Criteria
 
-### 13.1. Mất điện thoại nhưng có phương án recovery đã chuẩn bị
+### 13.1. Lost Phone with Pre-Prepared Recovery Plan
 
-Lan biết mật khẩu và có recovery code đã cấp trước đó, lưu tách khỏi điện thoại. Dịch vụ xác minh cả hai theo một đường recovery được chính sách chấp nhận, kiểm tra tài khoản không bị hold và đối tượng không thuộc nhóm đặc quyền.
+Lan knows her password and has a previously issued recovery code stored separately from her phone. The service verifies both via a policy-accepted recovery path, checks the account has no hold, and confirms the subject is not privileged.
 
-Kết quả có thể là `ALLOW_RECOVERY_ONLY`: Lan được đăng ký và xác nhận factor mới trong session ngắn hạn. Lan chưa được đổi email hoặc tạo API key bằng session đó. Sau khi hoàn tất các điều kiện, ngoại lệ kết thúc và Lan đăng nhập mới.
+The outcome can be `ALLOW_RECOVERY_ONLY`: Lan may enroll and confirm a new factor in a short-lived session. Lan cannot yet change her email or create API keys using that session. Once conditions complete, the exception ends and Lan signs in fresh.
 
-Điểm quyết định nằm ở tổ hợp bằng chứng và quyền được cấp, không phải lời khai “điện thoại bị mất”.
+The decision point lies in the evidence combination and granted authority, not the declaration "phone was lost".
 
-### 13.2. Biết mật khẩu, có cookie cũ nhưng không có bằng chứng phù hợp
+### 13.2. Knows Password, Has Old Cookie, Lacks Sufficient Evidence
 
-Minh nhập đúng mật khẩu, dùng một trình duyệt có cookie cũ và gửi đúng mã nhân viên. Minh yêu cầu bỏ MFA để đăng nhập ngay.
+Minh enters the right password, uses a browser with an old cookie, and submits the right employee ID. Minh asks to skip MFA to sign in immediately.
 
-Các dữ kiện này chưa đủ cho chính sách recovery của dịch vụ. Kết quả là `REQUIRE_MORE_EVIDENCE`, không phải tự cộng điểm thiết bị quen thuộc rồi cho phép. Nếu còn session sử dụng được, session đó có thể xem hướng dẫn hoặc trạng thái phù hợp, nhưng không tự được quyền thay MFA.
+These facts do not satisfy the service's recovery policy. The outcome is `REQUIRE_MORE_EVIDENCE`, rather than summing familiar-device points and allowing access. If a usable session exists, that session may view guidance or appropriate status, yet does not automatically gain authority to change MFA.
 
-Nếu có dấu hiệu session bị chiếm đoạt, việc xử lý phải chuyển sang quy trình bảo mật tương ứng. Không dùng bypass để giải quyết một nghi vấn xâm nhập chưa được đánh giá.
+If there are signs of session hijacking, handling must move to the corresponding security workflow. Do not use bypass to resolve an unassessed intrusion suspicion.
 
-### 13.3. Tài khoản quản trị xin ngoại lệ do công việc khẩn cấp
+### 13.3. Admin Account Requests Exception for Urgent Work
 
-Hà là quản trị viên, mất khóa bảo mật và cần thay đổi cấu hình gấp. Quản lý của Hà xác nhận nhu cầu công việc qua một kênh nội bộ.
+Ha is an administrator, lost his security key, and needs to change configuration urgently. Ha's manager confirms the business need over an internal channel.
 
-Xác nhận này chứng minh có nhu cầu nghiệp vụ trong phạm vi người quản lý biết; nó chưa chứng minh người đang nhận token là Hà và chưa đáp ứng chính sách phục hồi đặc quyền. Helpdesk thông thường không được phát session quản trị chỉ từ xác nhận đó.
+This confirmation proves a business need within what the manager knows; it does not prove the person receiving the token is Ha and does not satisfy privileged recovery policy. Standard helpdesk must not issue an admin session solely on that confirmation.
 
-Yêu cầu được chuyển sang đường phục hồi đặc quyền hoặc đường xử lý sự cố đã thiết kế trước. Nếu tổ chức có cơ chế truy cập khẩn cấp riêng, việc sử dụng cơ chế đó tuân theo chính sách riêng, không làm tài khoản của Hà tự đủ điều kiện bypass.
+The request is routed to the pre-designed privileged recovery or incident response path. If the organization has a separate emergency access mechanism, using that mechanism follows its own policy and does not make Ha's account automatically eligible for bypass.
 
-### 13.4. Đã được duyệt nhưng tài khoản xuất hiện security hold
+### 13.4. Approved Yet Account Receives a Security Hold
 
-Một request đã được phê duyệt và còn trong TTL. Trước khi người dùng đổi grant, hệ thống phát hiện sự cố và đặt security hold.
+A request was approved and is within its TTL. Before the user exchanges the grant, the system detects an incident and places a security hold.
 
-Kiểm tra tại thời điểm sử dụng phải từ chối đổi grant theo điều kiện mới. Nếu hệ thống chỉ kiểm tra chữ ký và hạn token mà không xét trạng thái hiện tại, approval cũ sẽ vượt qua một quyết định bảo mật mới.
+Checking at usage time must reject the grant exchange under the new conditions. If the system only checked token signature and expiration without checking current state, the old approval would override a newer security decision.
 
-Tình huống này cho thấy eligibility là quyết định có hiệu lực trong điều kiện xác định, không phải một giấy phép không thể thu hồi.
+This scenario shows eligibility is a decision valid under specified conditions, not an irrevocable license.
 
-## 14. Những bất biến cần giữ
+## 14. Invariants to Maintain
 
-- Không có ngoại lệ được cấp chỉ từ lý do khẩn cấp, thông tin cá nhân hoặc mật khẩu đúng.
-- Quyền recovery và quyền nghiệp vụ được đánh giá riêng; scope không tự mở rộng.
-- Điều kiện chặn bắt buộc có ưu tiên hơn tín hiệu rủi ro thuận lợi.
-- Bằng chứng và approval phải thuộc đúng account, tenant, request và mục đích.
-- Quyết định được kiểm tra lại khi phát grant, đổi grant và thực hiện hành động có tác động.
-- Token dùng một lần không tự cấp refresh token hoặc session đầy đủ.
-- Trạng thái ngoại lệ không được ghi giả thành sự kiện MFA đã hoàn tất.
-- Factor mới không tự chứng minh người đã xin recovery là chủ tài khoản trước đó.
-- Mọi ngoại lệ đều có thời hạn, điều kiện kết thúc, đường thu hồi và audit.
-- Khi không thể thực thi giới hạn hoặc chưa có đủ bằng chứng, hệ thống chưa cấp ngoại lệ đó.
+- No exception is granted solely from urgency, personal info, or a correct password.
+- Recovery authority and business privileges are evaluated separately; scope never expands implicitly.
+- Mandatory blocking conditions take precedence over favorable risk signals.
+- Evidence and approvals must belong to the exact account, tenant, request, and purpose.
+- Decisions are re-checked at grant issuance, grant exchange, and impactful actions.
+- Single-use tokens do not automatically issue refresh tokens or full sessions.
+- Exception states must not be falsely recorded as completed MFA events.
+- A new factor does not retroactively prove the recovery requester was the prior account owner.
+- Every exception has an expiration, termination condition, revocation path, and audit trail.
+- When limits cannot be enforced or evidence is insufficient, the system does not grant that exception.
 
-MFA bypass eligibility an toàn là quyết định về một quyền cụ thể trong một khoảng thời gian cụ thể, dựa trên bằng chứng đã xác minh và các điều kiện có thể kiểm tra lại. Thiết kế tốt giữ được sự liên tục của quá trình phục hồi mà không biến ngoại lệ thành một đường chiếm đoạt tài khoản.
+Safe MFA bypass eligibility is a decision about a specific authority for a specific duration, grounded in verified evidence and re-checkable conditions. Good design preserves recovery continuity without turning exceptions into an account takeover path.

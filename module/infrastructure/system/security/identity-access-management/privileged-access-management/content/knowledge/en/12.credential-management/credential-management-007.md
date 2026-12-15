@@ -1,139 +1,139 @@
-# Credential dependency trong quản lý credential đặc quyền
+# Credential Dependency in Privileged Credential Management
 
-## 1. Credential dependency là gì?
+## 1. What Is Credential Dependency?
 
-**Credential dependency** là quan hệ phụ thuộc liên quan tới việc cấp, lưu trữ, phân phối, sử dụng, thay đổi hoặc thu hồi một credential.
+**Credential dependency** is a dependency relationship related to issuing, storing, distributing, using, changing, or revoking a credential.
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), một credential hiếm khi tồn tại độc lập. Mật khẩu của tài khoản dịch vụ có thể được ba instance ứng dụng sử dụng, được một công cụ triển khai đưa vào cấu hình, được vault lưu theo phiên bản và được một connector thay tại hệ thống đích.
+In Privileged Access Management (PAM), a credential rarely exists in isolation. A service account password may be used by three application instances, injected into configurations by a deployment tool, stored by version in a vault, and rotated at the target system by a connector.
 
-Ví dụ:
+For example:
 
 ~~~text
-Tài khoản cơ sở dữ liệu
-  → có credential đang được đích chấp nhận.
+Database account
+  → has a credential currently accepted by the target.
 
-Ứng dụng, job đối soát và công cụ backup
-  → cần credential đó để làm việc.
+Application, reconciliation job, and backup tool
+  → need that credential to operate.
 
-Vault và pipeline triển khai
-  → tham gia lưu hoặc phân phối credential.
+Vault and deployment pipeline
+  → participate in storing or distributing the credential.
 
-Connector rotation
-  → cần quyền và đường kết nối để thay credential.
+Rotation connector
+  → needs permissions and connectivity to change the credential.
 ~~~
 
-Nếu chỉ đổi mật khẩu rồi xác nhận đăng nhập từ một máy kiểm tra, tổ chức có thể bỏ sót các consumer khác. Một job chạy vào cuối tháng hoặc một môi trường dự phòng có thể chỉ phát hiện lỗi rất lâu sau lần thay đổi.
+If you only change the password and verify login from a test machine, the organization may miss other consumers. A month-end job or standby environment may discover the failure long after the change.
 
-Mục tiêu quản lý dependency là biết **ai phụ thuộc vào credential nào, qua cơ chế nào, tại thời điểm nào và bằng chứng nào xác nhận trạng thái đó**. Đây là nền tảng cho rotation, thu hồi, least privilege, phục hồi và kiểm toán.
+The goal of managing dependencies is knowing **who depends on which credential, through which mechanism, at what time, and what evidence confirms that state**. This forms the foundation for rotation, revocation, least privilege, recovery, and auditing.
 
-## 2. Phân biệt tài khoản, credential, phiên bản và consumer
+## 2. Distinguishing Accounts, Credentials, Versions, and Consumers
 
-| Đối tượng | Ý nghĩa | Ví dụ logic |
+| Object | Meaning | Logical example |
 |---|---|---|
-| Danh tính hoặc tài khoản | Chủ thể được hệ thống đích nhận diện | Tài khoản dịch vụ thanh toán |
-| Credential | Phương tiện chứng minh danh tính | Mật khẩu, khóa hoặc token |
-| Phiên bản credential | Một lần phát hành hoặc thay đổi cụ thể | Credential version 12 |
-| Đối tượng quản lý trong vault | Bản ghi lưu hoặc tham chiếu credential | Secret object của dịch vụ |
-| Secret reference | Cách consumer tìm đối tượng hoặc phiên bản | Tham chiếu tới secret đang được quản lý |
-| Consumer | Thành phần dùng credential hoặc reference | Instance, job, agent hoặc công cụ backup |
-| Nguồn xác thực | Nơi quyết định credential có được chấp nhận | Directory, cơ sở dữ liệu hoặc issuer |
-| Bộ phân phối | Thành phần đưa credential tới consumer | Agent, broker, pipeline hoặc cơ chế mount |
-| Tác vụ vòng đời | Thành phần tạo, đổi, kiểm tra hoặc thu hồi | Rotation connector hoặc revoke job |
+| Identity or account | Principal recognized by the target system | Payment service account |
+| Credential | Means of proving identity | Password, key, or token |
+| Credential version | A specific issuance or change | Credential version 12 |
+| Managed object in vault | Record storing or referencing the credential | Service's secret object |
+| Secret reference | How a consumer locates the object or version | Reference to the managed secret |
+| Consumer | Component using the credential or reference | Instance, job, agent, or backup tool |
+| Authentication source | Where credential acceptance is decided | Directory, database, or issuer |
+| Distributor | Component delivering the credential to consumers | Agent, broker, pipeline, or mount mechanism |
+| Lifecycle task | Component creating, changing, checking, or revoking | Rotation connector or revoke job |
 
-Một tài khoản có thể có nhiều credential. Một credential có thể được nhiều consumer dùng. Một consumer cũng có thể cần nhiều credential để hoàn thành công việc.
+One account can have multiple credentials. One credential can be used by multiple consumers. One consumer can also require multiple credentials to complete its work.
 
-Không đồng nhất số secret object với số credential độc lập. Hai đối tượng vault có thể cùng đại diện một tài khoản tập trung hoặc chứa bản sao của cùng một credential nền.
+Do not equate the number of secret objects with the number of independent credentials. Two vault objects may represent the same centralized account or hold copies of the same underlying credential.
 
-Cũng cần tách **reference đã cập nhật** khỏi **credential tiến trình đang dùng**. Consumer có thể đọc reference một lần khi khởi động, giữ bản sao trong bộ nhớ hoặc tiếp tục dùng kết nối đã xác thực từ trước.
+Also distinguish an **updated reference** from the **credential a process is actively using**. A consumer may read a reference once at startup, hold a copy in memory, or continue using previously authenticated connections.
 
-## 3. Các loại dependency cần quản lý
+## 3. Types of Dependencies to Manage
 
-### 3.1. Dependency sử dụng
+### 3.1. Usage Dependency
 
-Consumer cần credential để xác thực tới một tài nguyên. Đây là quan hệ trực tiếp dễ thấy nhất.
+A consumer needs the credential to authenticate to a resource. This is the most visible direct relationship.
 
-Ví dụ, một worker dùng tài khoản cơ sở dữ liệu để ghi kết quả xử lý.
+For example, a worker uses a database account to write processing results.
 
-### 3.2. Dependency lấy và phân phối credential
+### 3.2. Retrieval and Distribution Dependency
 
-Consumer cần một danh tính khác để gọi vault, broker hoặc agent. Pipeline có thể cần quyền đọc secret để đưa vào một môi trường chạy.
+A consumer needs another identity to call the vault, broker, or agent. A pipeline may need secret-reading permission to inject values into a runtime environment.
 
-Nếu danh tính lấy secret bị lỗi, credential tại đích có thể vẫn đúng nhưng ứng dụng không lấy được. Đây là lỗi khác với đích từ chối mật khẩu.
+If the retrieval identity fails, the target credential may still be valid yet the application cannot fetch it. This is a different failure from the target rejecting the password.
 
-### 3.3. Dependency thay đổi và phục hồi
+### 3.3. Change and Recovery Dependency
 
-Connector cần quyền đổi credential hoặc một tài khoản reconcile để phục hồi khi mất đồng bộ.
+A connector needs permission to change credentials or a reconciliation account to recover from desynchronization.
 
-Credential của connector, tài khoản reconcile và đường kết nối cũng cần owner, vòng đời cùng giới hạn quyền. Chúng không nằm ngoài PAM chỉ vì phục vụ hệ thống quản lý credential.
+Connector credentials, reconciliation accounts, and connectivity paths also require owners, lifecycles, and privilege limits. They are not exempt from PAM merely because they serve the credential management system.
 
-### 3.4. Dependency cấu hình và trạng thái mong muốn
+### 3.4. Configuration and Desired-State Dependency
 
-Một công cụ triển khai hoặc controller có thể duy trì cấu hình chứa secret reference. Nếu nguồn này còn giữ reference cũ, lần triển khai sau có thể đưa consumer trở lại trạng thái lỗi.
+A deployment tool or controller may maintain configurations containing secret references. If that source still holds an old reference, the next deployment can revert the consumer back to a broken state.
 
-Cấu hình đang chạy đúng chưa chứng minh cấu hình mong muốn đã đúng.
+A healthy running configuration does not prove the desired-state configuration is correct.
 
-### 3.5. Dependency trust và phiên
+### 3.5. Trust and Session Dependency
 
-Consumer có thể cần trust chain, host key hoặc thông tin xác minh máy chủ để kết nối an toàn. Đây là dependency liên quan, nhưng không phải mọi đối tượng trust đều là credential đăng nhập.
+A consumer may need a trust chain, host key, or server verification data to connect securely. This is a related dependency, though not every trust object is a login credential.
 
-Phiên hoặc connection pool lại có vòng đời khác: chúng có thể tiếp tục hoạt động sau khi credential đã đổi. Dependency phiên cần được ghi rõ để đánh giá thu hồi và kiểm tra sau rotation.
+Sessions or connection pools have a distinct lifecycle: they can continue operating after a credential has changed. Session dependencies must be documented to assess revocation and post-rotation verification.
 
-| Loại quan hệ | Câu hỏi cần trả lời |
+| Relationship type | Question to answer |
 |---|---|
-| Sử dụng credential | Thành phần nào xác thực bằng credential này? |
-| Đọc secret reference | Consumer lấy thông tin từ đâu? |
-| Cache phiên bản | Tiến trình đang giữ bản nào và đến khi nào? |
-| Phân phối | Thành phần nào cập nhật cho consumer? |
-| Rotation hoặc reconcile | Ai có quyền thay credential tại nguồn? |
-| Quản lý cấu hình | Nguồn nào có thể ghi đè reference hoặc bản sao? |
-| Trust | Consumer xác minh đích dựa vào đâu? |
-| Phiên | Xác thực cũ có thể tiếp tục tồn tại bao lâu? |
+| Credential usage | Which components authenticate using this credential? |
+| Reading secret reference | Where does the consumer fetch information from? |
+| Version caching | Which version is the process holding and until when? |
+| Distribution | Which component updates the consumer? |
+| Rotation or reconciliation | Who has permission to change the credential at the source? |
+| Configuration management | Which source can overwrite references or copies? |
+| Trust | What does the consumer rely on to verify the target? |
+| Session | How long can old authentications persist? |
 
-## 4. Biểu diễn dependency bằng đồ thị
+## 4. Representing Dependencies as a Graph
 
-Một đồ thị có thể dùng các node cho tài khoản, credential, reference, consumer và thành phần quản lý; các cạnh có loại quan hệ rõ.
+A graph can use nodes for accounts, credentials, references, consumers, and management components, with labeled relationship edges.
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng production"] -->|Đọc reference| R["Secret reference"]
-    J["Job đối soát"] -->|Đọc hoặc nhận credential| R
-    B["Công cụ backup"] -->|Có bản sao theo cơ chế riêng| V["Phiên bản credential"]
-    R -->|Trỏ tới| V
-    V -->|Được chấp nhận cho| I["Tài khoản tại nguồn xác thực"]
-    A -->|Xác thực để làm việc| T["Tài nguyên đích"]
-    J -->|Xác thực để làm việc| T
-    C["Connector rotation"] -->|Thay tại nguồn| I
-    C -->|Cập nhật đối tượng quản lý| R
-    P["Pipeline triển khai"] -->|Duy trì cấu hình lấy secret| A
-    O["Owner dịch vụ"] -.->|Chịu trách nhiệm| A
-    O -.->|Chịu trách nhiệm| J
+    A["Production application"] -->|Reads reference| R["Secret reference"]
+    J["Reconciliation job"] -->|Reads or receives credential| R
+    B["Backup tool"] -->|Has copy via separate mechanism| V["Credential version"]
+    R -->|Points to| V
+    V -->|Accepted for| I["Account at authentication source"]
+    A -->|Authenticates to work| T["Target resource"]
+    J -->|Authenticates to work| T
+    C["Rotation connector"] -->|Changes at source| I
+    C -->|Updates managed object| R
+    P["Deployment pipeline"] -->|Maintains secret-fetching config| A
+    O["Service owner"] -.->|Accountable for| A
+    O -.->|Accountable for| J
 ~~~
 
-Chiều mũi tên biểu diễn quan hệ được ghi nhãn, không phải thứ tự rotation. Muốn lập kế hoạch thay đổi cần hiểu cơ chế của từng cạnh, không chỉ chạy theo chiều hình vẽ.
+Arrow directions represent the labeled relationships, not rotation order. Planning changes requires understanding the mechanism of each edge, not blindly following diagram arrows.
 
-### 4.1. Định danh ổn định
+### 4.1. Stable Identifiers
 
-Nên dùng định danh có nguồn quản lý cho tài khoản, credential object, workload và target. Tên hiển thị, IP hoặc đường dẫn có thể đổi hoặc được cấp lại.
+Use identifiers from authoritative management sources for accounts, credential objects, workloads, and targets. Display names, IPs, or paths can change or be reassigned.
 
-Với tài khoản tập trung phục vụ nhiều đích, cần giữ liên kết tới nguồn danh tính thật sự. Không mô hình hóa thành nhiều mật khẩu local độc lập chỉ vì có nhiều endpoint.
+For centralized accounts serving multiple targets, preserve the link to the true identity source. Do not model them as multiple independent local passwords merely because multiple endpoints exist.
 
-### 4.2. Phân biệt dependency đã xác nhận và mới nghi ngờ
+### 4.2. Distinguishing Confirmed from Suspected Dependencies
 
-Một chuỗi cấu hình có tên tài khoản là bằng chứng gợi ý, chưa chắc là consumer đang sử dụng.
+A configuration string containing an account name is suggestive evidence, not proof that a consumer is actively using it.
 
-Ngược lại, không có đăng nhập gần đây chưa chứng minh consumer đã hết nhu cầu. Nó có thể là job ít chạy hoặc môi trường dự phòng.
+Conversely, having no recent logins does not prove a consumer no longer needs it. It may be an infrequent job or standby environment.
 
-Mỗi quan hệ nên có trạng thái bằng chứng, phạm vi quan sát và thời điểm xác minh thay vì một nhãn “đã biết” vĩnh viễn.
+Each relationship should carry evidence status, observation scope, and verification timestamp rather than a permanent `"known"` label.
 
-### 4.3. Không lưu secret để nhận diện quan hệ
+### 4.3. Do Not Store Secrets to Identify Relationships
 
-Dùng credential ID, version ID và tham chiếu có kiểm soát. Không dùng giá trị mật khẩu làm khóa của đồ thị hoặc nhãn metric.
+Use credential IDs, version IDs, and controlled references. Never use password values as graph keys or metric labels.
 
-Cũng không xuất hash đơn giản của mật khẩu vào danh mục để so sánh bản sao. Với secret có không gian đoán nhỏ, dữ liệu đó có thể hỗ trợ tấn công ngoại tuyến. Việc đối chiếu vật liệu secret, nếu thật sự cần, phải dùng cơ chế được thiết kế và bảo vệ phù hợp.
+Also do not export simple password hashes into catalogs to compare copies. For low-entropy secrets, that data can assist offline attacks. Comparing secret material, if genuinely required, must use a specially designed and protected mechanism.
 
-## 5. Hồ sơ dependency tối thiểu
+## 5. Minimum Dependency Record
 
-Một cấu trúc logic minh họa:
+An illustrative logical structure:
 
 ~~~yaml
 credential_dependency:
@@ -165,304 +165,304 @@ credential_dependency:
     completeness_state: bounded-by-recorded-discovery-scope
 ~~~
 
-Đây không phải cấu hình của sản phẩm cụ thể. Những giá trị như refresh_behavior hoặc update_method chỉ là mô tả đã được xác minh trong tình huống, không tự tạo ra khả năng tương ứng cho ứng dụng.
+This is not product-specific configuration. Values like `refresh_behavior` or `update_method` are descriptions verified in the scenario; they do not magically grant those capabilities to the application.
 
-Hồ sơ thực tế cần bổ sung:
+Real records should add:
 
-- Môi trường và các instance hoặc nhóm triển khai liên quan.
-- Điểm lấy secret và quyền của danh tính lấy secret.
-- Phiên bản hoặc bằng chứng quan sát phiên bản.
-- Cache, connection pool và cách tạo xác thực mới.
-- Lịch hoạt động, kể cả consumer ít chạy.
-- Phụ thuộc dự phòng hoặc khôi phục.
-- Tiêu chí thành công, điều kiện dừng và trách nhiệm xử lý lỗi.
-- Thời điểm xác minh từng quan hệ.
+- Environment and relevant instances or deployment groups.
+- Secret retrieval point and permissions of the retrieving identity.
+- Version or version-observation evidence.
+- Caches, connection pools, and how new authentications are created.
+- Activity schedule, including infrequent consumers.
+- Standby or recovery dependencies.
+- Success criteria, halt conditions, and error-handling responsibilities.
+- Verification timestamp for each relationship.
 
-Không dùng unknown bằng một giá trị như cache_ttl=0. Không biết thời gian cache khác hoàn toàn với đã xác minh rằng không cache.
+Do not represent unknown with a value like `cache_ttl=0`. Not knowing cache duration is completely different from having verified that no caching occurs.
 
-## 6. Phát hiện và xác minh dependency
+## 6. Discovering and Verifying Dependencies
 
-### 6.1. Kết hợp nhiều loại bằng chứng
+### 6.1. Combining Multiple Evidence Sources
 
-Có thể xem xét những nguồn phù hợp với phạm vi được phép trong một hoạt động triển khai thực tế:
+Consider sources fitting the authorized scope of a practical deployment:
 
-| Nguồn bằng chứng | Có thể cho biết | Giới hạn |
+| Evidence source | What it can show | Limits |
 |---|---|---|
-| Danh mục dịch vụ và owner | Nhu cầu, trách nhiệm, môi trường | Có thể chưa cập nhật |
-| Cấu hình và template triển khai | Reference hoặc bản sao được phân phối | Chưa chứng minh tiến trình hiện tại đang dùng |
-| Cấu hình job theo lịch | Consumer ít chạy | Có thể tồn tại job không còn hoạt động |
-| Log truy cập vault hoặc broker | Ai đã lấy secret | Một lần lấy có thể phục vụ nhiều lần dùng |
-| Log xác thực tại đích | Chủ thể, nguồn và thời điểm dùng | Tài khoản dùng chung có thể khó phân biệt consumer |
-| Agent hoặc trạng thái runtime | Phiên bản và cách refresh theo khả năng | Phạm vi quan sát có thể không đầy đủ |
-| Hồ sơ backup và phục hồi | Consumer hoặc bản sao dự phòng | Không phải lúc nào cũng đang chạy để quan sát |
+| Service and owner catalogs | Business need, accountability, environment | May be outdated |
+| Configs and deployment templates | Distributed references or copies | Does not prove running processes use them |
+| Scheduled job configs | Infrequent consumers | Inactive jobs may still exist |
+| Vault or broker access logs | Who fetched the secret | One fetch may serve multiple uses |
+| Target authentication logs | Principal, source, and usage timestamp | Shared accounts can obscure individual consumers |
+| Agents or runtime state | Version and refresh behavior per capabilities | Observation scope may be incomplete |
+| Backup and recovery records | Standby consumers or copies | Not always running to observe |
 
-Không cần thu thập giá trị secret để chứng minh mọi quan hệ. Cần ưu tiên metadata và tham chiếu có thể liên kết.
+There is no need to collect secret values to prove relationships. Prefer correlatable metadata and references.
 
-### 6.2. Xác minh với owner và đường chạy thật
+### 6.2. Verifying with Owners and Real Execution Paths
 
-Cần làm rõ consumer có cần credential ở lúc khởi động, từng request, khi mở kết nối mới hay khi thực hiện một loại job.
+Clarify whether consumers need the credential at startup, per request, when opening new connections, or when running a specific job type.
 
-Một dịch vụ đang khỏe có thể chỉ đang dùng connection pool cũ. Cần chọn cách kiểm tra xác thực mới phù hợp, không gây gián đoạn ngoài phạm vi.
+A healthy service may simply be riding an old connection pool. Choose appropriate new-authentication tests that do not cause out-of-scope disruption.
 
-### 6.3. Ghi phạm vi discovery
+### 6.3. Recording Discovery Scope
 
-Một báo cáo nên nói đã quan sát những môi trường, nhóm workload, khoảng thời gian và loại đường chạy nào.
+A report should state which environments, workload groups, timeframes, and execution paths were observed.
 
-“Không tìm thấy consumer khác trong phạm vi đã kiểm tra” là tuyên bố khác với “không còn consumer khác ở bất kỳ đâu”.
+"No other consumers found within the inspected scope" is a different claim from "no other consumers exist anywhere."
 
-Nếu còn vùng chưa xác minh, cần ghi owner, ảnh hưởng và cách xử lý. Không xóa phần chưa biết để làm tỷ lệ hoàn thành đẹp hơn.
+If unverified regions remain, record the owner, impact, and handling plan. Do not delete unknowns just to make completion rates look nicer.
 
-## 7. Đánh giá ảnh hưởng và least privilege
+## 7. Impact Assessment and Least Privilege
 
-### 7.1. Blast radius không chỉ là số consumer
+### 7.1. Blast Radius Is Not Just Consumer Count
 
-Ảnh hưởng phụ thuộc:
+Impact depends on:
 
-- Quyền hiệu lực của tài khoản.
-- Giá trị và độ nhạy cảm của tài nguyên.
-- Số môi trường hoặc đích dùng chung credential.
-- Khả năng chuyển sang quyền khác hoặc tạo thay đổi bền vững.
-- Thời gian credential còn hiệu lực.
-- Những bên có thể đọc hoặc phân phối secret.
-- Khả năng thu hồi mà không làm mất dịch vụ thiết yếu.
-- Chất lượng bằng chứng và phần chưa biết.
+- Effective privileges of the account.
+- Value and sensitivity of resources.
+- Number of environments or targets sharing the credential.
+- Ability to pivot to other privileges or make persistent changes.
+- Remaining valid lifetime of the credential.
+- Parties able to read or distribute the secret.
+- Ability to revoke without disrupting essential services.
+- Evidence quality and unknown portions.
 
-Một credential chỉ có một consumer nhưng có quyền quản trị toàn bộ hạ tầng vẫn có ảnh hưởng lớn.
+A credential with only one consumer that holds infrastructure-wide administrative privileges still carries massive impact.
 
-### 7.2. Dependency cho thấy cơ hội giảm chia sẻ
+### 7.2. Dependencies Reveal Opportunities to Reduce Sharing
 
-Nếu nhiều chức năng không liên quan cùng dùng một tài khoản, có thể cần đánh giá tách danh tính hoặc role theo nhu cầu.
+If unrelated functions share one account, evaluate splitting identities or roles based on need.
 
-Mục tiêu là giảm ảnh hưởng khi lộ credential hoặc khi một consumer lỗi. Việc tách phải đi cùng quản lý owner, quyền và vòng đời; tạo thêm tài khoản mà không quản lý có thể chỉ chuyển khó khăn sang nơi khác.
+The goal is reducing impact upon credential compromise or consumer failure. Splitting must accompany owner, privilege, and lifecycle management; creating extra unmanaged accounts can merely shift difficulty elsewhere.
 
-### 7.3. Tách quyền sử dụng khỏi quyền quản lý
+### 7.3. Separating Usage Rights from Management Rights
 
-Consumer cần xác thực tới đích không nhất thiết cần quyền đổi credential hoặc đọc secret của consumer khác.
+A consumer needing to authenticate to a target does not necessarily need rights to change credentials or read another consumer's secrets.
 
-Người xử lý dependency có thể cần quyền JIT cho một tác vụ bảo trì, nhưng không cần giữ quyền quản trị rộng thường trực. Giới hạn JEA phải được thực thi bởi role, endpoint hoặc cơ chế phù hợp tại lớp liên quan.
+Someone handling dependencies may need JIT privileges for a maintenance task, without holding standing broad administrative rights. JEA limits must be enforced by roles, endpoints, or appropriate mechanisms at the relevant layer.
 
-## 8. Chuỗi phụ thuộc và vòng bootstrap
+## 8. Dependency Chains and Bootstrap Cycles
 
-### 8.1. Một consumer có thể cần nhiều bước xác thực
-
-~~~text
-Workload cần credential cơ sở dữ liệu.
-  → phải gọi broker.
-  → broker phải xác minh danh tính workload.
-  → broker hoặc vault phải dùng được khóa và policy cần thiết.
-  → connector có thể cần danh tính khác để tạo credential tại đích.
-~~~
-
-Nếu chỉ lập bản đồ consumer tới mật khẩu cuối cùng, tổ chức có thể bỏ sót các điều kiện để lấy hoặc phục hồi credential.
-
-### 8.2. Vòng phụ thuộc có thể làm mất khả năng phục hồi
-
-Ví dụ logic:
+### 8.1. A Consumer May Require Multiple Authentication Steps
 
 ~~~text
-Vault cần một tài khoản directory để thực hiện một chức năng.
-Credential của tài khoản đó chỉ có trong vault.
-Đường lấy credential phục hồi lại cần chức năng directory đang lỗi.
+Workload needs database credential.
+  → must call broker.
+  → broker must verify workload identity.
+  → broker or vault must use required keys and policies.
+  → connector may need another identity to create target credentials.
 ~~~
 
-Không phải mọi mũi tên tạo vòng đều là lỗi giống nhau. Cần phân biệt đường sử dụng thường ngày, quản trị, khởi động và phục hồi.
+Mapping consumers only to the final password can miss preconditions required to retrieve or recover the credential.
 
-Nhưng nếu một vòng không có điểm bắt đầu khả dụng trong tình huống cần khôi phục, hệ thống có thể không tự phục hồi được.
+### 8.2. Dependency Cycles Can Break Recovery
 
-### 8.3. Thiết kế điểm khởi đầu và đường phục hồi
-
-Có thể cần cơ chế danh tính workload từ nền tảng, credential bootstrap có giới hạn hoặc quy trình khẩn cấp độc lập theo kiến trúc.
-
-Cần xác định:
-
-- Bằng chứng danh tính ban đầu đến từ đâu.
-- Vật liệu hoặc quyền nào cần trước khi vault hoạt động.
-- Ai có quyền tiếp cận trong tình huống khẩn cấp.
-- Điểm hỏng nào mà đường phục hồi phải độc lập.
-- Cách quản lý vòng đời sau sử dụng.
-
-Không xử lý vòng bootstrap bằng cách đặt một mật khẩu quản trị rộng, không có owner và không rotation vào cấu hình cố định.
-
-### 8.4. Đồ thị giúp phát hiện nhưng không tự quyết định thứ tự
-
-Phân tích chu trình hoặc các nhóm quan hệ liên thông có thể giúp tìm điểm cần điều tra. Tuy nhiên, không thể dùng một phép sắp xếp đồ thị đơn giản làm runbook cho mọi trường hợp.
-
-Loại cạnh, khả năng dùng đồng thời credential, trạng thái phiên và hành vi consumer quyết định bước thực thi. Một dependency trust có thể cần thứ tự khác dependency mật khẩu.
-
-## 9. Chuẩn bị thay đổi dựa trên dependency
-
-Trước khi rotation hoặc thu hồi, cần có một kế hoạch đủ cụ thể:
-
-1. Xác định credential và nguồn xác thực thật sự.
-2. Liệt kê consumer đã xác nhận cùng vùng chưa xác minh.
-3. Kiểm tra quyền, owner và actor có thể ghi cùng đối tượng.
-4. Xác định khả năng của đích: nhiều credential đồng thời hay chỉ một.
-5. Xác định cách refresh, thay thế hoặc tái kết nối từng consumer.
-6. Chuẩn bị đường phục hồi phù hợp.
-7. Chọn tiêu chí kiểm tra xác thực mới và tác vụ đại diện.
-8. Xác định điều kiện ngừng, reconcile hoặc chuyển phương án.
-9. Gắn công việc cập nhật consumer với người chịu trách nhiệm.
-10. Chuẩn bị bằng chứng theo từng bước.
-
-Một kế hoạch “đổi secret rồi báo các đội cập nhật” chưa đủ khi thứ tự có thể làm dịch vụ ngừng hoạt động.
-
-### 9.1. Kiểm soát actor ghi đồng thời
-
-Các actor có thể gồm scheduler rotation, pipeline, controller, người quản trị và cơ chế refresh tự động.
-
-Cần kiểm soát theo đúng phạm vi credential hoặc tài khoản liên quan. Nếu một scheduler vẫn chạy trong lúc đội khác cập nhật consumer, credential có thể bị đổi thêm lần nữa.
-
-Không tạm dừng toàn bộ quản lý credential ngoài phạm vi chỉ để đơn giản hóa một thay đổi. Nếu dừng tác vụ có liên quan tới thu hồi quyền hoặc lease, cần giữ trách nhiệm theo dõi phần đó.
-
-### 9.2. Baseline phải có thời điểm
-
-Baseline có thể ghi reference, phiên bản và trạng thái quan sát của các consumer mà không chứa secret rõ.
-
-Trước khi thực thi, kiểm tra có thay đổi nào làm baseline không còn đúng. Một bản đồ được xác nhận nhiều tháng trước chưa tự đủ cơ sở cho lần rotation hiện tại.
-
-## 10. Rotation khi đích hỗ trợ nhiều credential đồng thời
-
-### 10.1. Điều kiện phải được xác minh
-
-Khả năng dùng song song có thể đến từ nhiều khóa, nhiều token hoặc cơ chế khác của nền tảng. Không mặc định mọi tài khoản hỗ trợ hai mật khẩu cùng lúc.
-
-Cần biết:
-
-- Credential mới đại diện cùng tài khoản hay tài khoản khác.
-- Quyền của credential mới có đúng phạm vi không.
-- Có giới hạn số credential hoặc thời gian chồng lấn không.
-- Cách nhận diện consumer đã chuyển.
-- Cách thu hồi credential cũ.
-- Cách xử lý phiên đã được credential cũ tạo ra.
-
-### 10.2. Luồng chuyển đổi tham chiếu
+Logical example:
 
 ~~~text
-Chuẩn bị credential mới
-  → kích hoạt và xác minh tại đúng nguồn
-  → lưu hoặc công bố qua cơ chế phân phối được phép
-  → chuyển từng consumer
-  → kiểm tra xác thực mới và chức năng đại diện
-  → xử lý consumer ít chạy và dự phòng
-  → thu hồi credential cũ theo điều kiện
-  → xác minh trạng thái cuối.
+Vault needs a directory account to perform a function.
+That account's credential exists only in the vault.
+The path to retrieve recovery credentials requires the broken directory function.
 ~~~
 
-Đây là thứ tự logic cho một mô hình có thể chồng lấn. Trình tự cụ thể còn phụ thuộc cơ chế phát hành và phân phối.
+Not every cycle in arrows is the same error. Distinguish daily usage, administration, startup, and recovery paths.
 
-### 10.3. Giới hạn khoảng chồng lấn
+However, if a cycle lacks a usable starting point during recovery scenarios, the system may fail to self-recover.
 
-Giữ credential cũ vô thời hạn để tránh lỗi làm mất ý nghĩa của rotation.
+### 8.3. Designing Starting Points and Recovery Paths
 
-Cần có mốc, owner, điều kiện chuyển cấp và cách xử lý consumer chưa cập nhật. Nếu phải kéo dài, quyết định cần thể hiện rủi ro còn lại và phạm vi được cho phép.
+Platform workload identity mechanisms, scoped bootstrap credentials, or architecturally independent emergency procedures may be needed.
 
-### 10.4. Tách tài khoản không phải lúc nào cũng tương đương thêm credential
+Define:
 
-Một phương án tạo tài khoản mới để chuyển đổi có thể thay đổi owner, quyền, quota, hành vi ứng dụng hoặc chính sách tại đích.
+- Where initial identity assertions come from.
+- Which material or privileges are required before the vault operates.
+- Who has access during emergency situations.
+- Which failure points the recovery path must be independent of.
+- How lifecycle is managed after use.
 
-Cần xác minh đầy đủ rồi xử lý tài khoản cũ. Không coi việc tạo một tài khoản thứ hai tự động giải quyết mọi dependency.
+Do not solve bootstrap cycles by placing a broad, ownerless, unrotated admin password in static configuration.
 
-## 11. Rotation khi đích chỉ hỗ trợ một credential
+### 8.4. Graphs Help Detect Issues but Do Not Dictate Ordering Alone
 
-### 11.1. Có một khoảng chuyển tiếp cần được thiết kế
+Cycle analysis or connected-component grouping helps pinpoint areas needing investigation. However, a simple topological sort cannot serve as a universal runbook.
 
-Nếu thay mật khẩu tại đích làm mật khẩu cũ mất hiệu lực ngay cho lần xác thực mới, vault và consumer có thể chưa cập nhật đồng thời.
+Edge types, concurrent credential support, session state, and consumer behavior determine execution steps. A trust dependency may require a different order than a password dependency.
 
-Không có một thứ tự đơn giản luôn bảo đảm không gián đoạn:
+## 9. Preparing Changes Based on Dependencies
+
+Before rotation or revocation, prepare a concrete plan:
+
+1. Identify the credential and actual authentication source.
+2. List confirmed consumers alongside unverified areas.
+3. Check permissions, owners, and actors able to write to the same object.
+4. Determine target capability: multiple concurrent credentials or only one.
+5. Define how each consumer refreshes, replaces, or reconnects.
+6. Prepare appropriate recovery paths.
+7. Select criteria to test new authentication and representative tasks.
+8. Define halt, reconciliation, or fallback conditions.
+9. Assign consumer-update tasks to accountable owners.
+10. Prepare step-by-step evidence.
+
+A plan saying "change the secret then tell teams to update" is insufficient when ordering can cause service outages.
+
+### 9.1. Controlling Concurrent Writers
+
+Actors may include rotation schedulers, pipelines, controllers, administrators, and auto-refresh mechanisms.
+
+Control within the exact scope of the affected credential or account. If a scheduler keeps running while another team updates consumers, the credential may be changed yet again.
+
+Do not pause all credential management out of scope just to simplify one change. If pausing tasks related to privilege or lease revocation, maintain accountability for tracking that portion.
+
+### 9.2. Baselines Must Be Timestamped
+
+Baselines can record references, versions, and observed consumer states without containing plaintext secrets.
+
+Before execution, verify no changes invalidated the baseline. A map confirmed months ago is not sufficient basis for a current rotation.
+
+## 10. Rotation When the Target Supports Multiple Concurrent Credentials
+
+### 10.1. Conditions Must Be Verified
+
+Parallel usage may come from multiple keys, multiple tokens, or other platform mechanisms. Do not assume every account supports two passwords simultaneously.
+
+Know:
+
+- Whether the new credential represents the same account or a different account.
+- Whether the new credential's permissions match scope.
+- Whether limits exist on credential count or overlap duration.
+- How to identify which consumers have switched.
+- How to revoke the old credential.
+- How to handle sessions created by the old credential.
+
+### 10.2. Reference Cutover Flow
 
 ~~~text
-Đổi đích trước:
-  Consumer còn giữ credential cũ có thể lỗi.
-
-Cập nhật consumer trước:
-  Credential mới có thể chưa được đích chấp nhận.
+Prepare new credential
+  → activate and verify at authoritative source
+  → store or publish via authorized distribution mechanism
+  → migrate each consumer
+  → verify new authentication and representative functions
+  → handle infrequent and standby consumers
+  → revoke old credential per conditions
+  → verify final state.
 ~~~
 
-Cần phương án phối hợp theo khả năng ứng dụng, như giới hạn việc nhận tác vụ mới, cập nhật theo cửa sổ thay đổi, refresh có điều khiển hoặc chuyển sang một mô hình xác thực khác đã được kiểm chứng.
+This is a logical sequence for an overlap-capable model. Exact ordering also depends on issuing and distribution mechanisms.
 
-Không tuyên bố zero downtime nếu chưa có cơ chế và bằng chứng phù hợp.
+### 10.3. Limiting the Overlap Window
 
-### 11.2. Trình tự có checkpoint
+Keeping the old credential indefinitely to avoid errors defeats the purpose of rotation.
 
-Một mô hình có thể gồm:
+Set milestones, owners, escalation conditions, and handling for un-updated consumers. If extension is required, the decision must reflect residual risk and approved scope.
 
-1. Chuẩn bị và xác minh dữ liệu phạm vi.
-2. Giữ trạng thái vận hành phù hợp cho consumer.
-3. Áp dụng thay đổi tại nguồn xác thực.
-4. Cập nhật đối tượng quản lý và reference theo thiết kế.
-5. Thực hiện refresh hoặc chuyển consumer.
-6. Kiểm tra kết nối mới.
-7. Kiểm tra tác vụ đại diện.
-8. Xác minh các consumer còn lại và cấu hình mong muốn.
-9. Khôi phục nhịp vận hành theo tiêu chí.
+### 10.4. Splitting Accounts Is Not Always Equivalent to Adding Credentials
 
-Mỗi bước cần ghi điều gì đã xác minh và điều gì có thể vẫn đang chạy. Các thao tác không phải một giao dịch nguyên tử xuyên hệ thống.
+Creating a second account for cutover can change owners, permissions, quotas, application behavior, or target policies.
 
-### 11.3. Không để kết nối cũ che lỗi
+Verify thoroughly before retiring the old account. Do not assume creating a second account automatically resolves all dependencies.
 
-Trong lúc chuyển đổi, các kết nối đã xác thực có thể tiếp tục xử lý bình thường. Dashboard sức khỏe có thể vẫn xanh trong khi mọi kết nối mới đều thất bại.
+## 11. Rotation When the Target Supports Only One Credential
 
-Tiêu chí cần có xác thực mới hoặc bằng chứng tương đương theo nền tảng, cùng cách quan sát ở từng nhóm consumer.
+### 11.1. A Transition Window Must Be Designed
 
-Không khởi động lại hàng loạt chỉ để tạo kết nối mới nếu việc đó làm tăng ảnh hưởng ngoài kế hoạch.
+If changing the password at the target immediately invalidates the old password for new logins, the vault and consumers may not update simultaneously.
 
-## 12. Refresh, cache và vòng đời kết nối
+No single simple order guarantees zero disruption:
 
-### 12.1. Các mô hình cập nhật khác nhau
+~~~text
+Change target first:
+  Consumers still holding the old credential may fail.
 
-| Hành vi consumer | Ảnh hưởng khi credential đổi | Điều cần kiểm tra |
+Update consumers first:
+  The new credential may not yet be accepted by the target.
+~~~
+
+Coordinate according to application capabilities, such as throttling new work intake, updating during change windows, controlled refreshes, or moving to another verified authentication model.
+
+Do not claim zero downtime without supporting mechanisms and evidence.
+
+### 11.2. Checkpointed Sequence
+
+A model may include:
+
+1. Prepare and verify scope data.
+2. Put consumers into an appropriate operational state.
+3. Apply change at the authentication source.
+4. Update managed objects and references per design.
+5. Refresh or switch consumers.
+6. Test new connections.
+7. Test representative tasks.
+8. Verify remaining consumers and desired-state configs.
+9. Restore normal operational cadence per criteria.
+
+Each step must record what was verified and what may still be running. Operations are not a single cross-system atomic transaction.
+
+### 11.3. Do Not Let Old Connections Mask Failures
+
+During cutover, already authenticated connections may continue processing normally. Health dashboards may stay green while all new connections fail.
+
+Criteria must include fresh authentication or platform-equivalent proof, along with visibility per consumer group.
+
+Do not mass-restart solely to force new connections if doing so expands unplanned impact.
+
+## 12. Refresh, Caching, and Connection Lifecycles
+
+### 12.1. Different Update Models
+
+| Consumer behavior | Impact when credential changes | What to verify |
 |---|---|---|
-| Đọc một lần khi khởi động | Tiến trình có thể giữ bản cũ | Cách thay thế hoặc khởi động lại có phối hợp |
-| Refresh theo lịch | Có khoảng trễ cập nhật | Giới hạn thời gian và xử lý refresh lỗi |
-| Đọc khi mở kết nối mới | Kết nối mới có thể nhận bản mới | Cơ chế cache bên dưới và quyền đọc |
-| Agent phân phối | Phụ thuộc agent và đường cập nhật | Phiên bản đã bàn giao và consumer đã dùng |
-| Mount hoặc tệp được cập nhật | Nội dung có thể đổi nhưng ứng dụng chưa đọc lại | Hành vi reload thật sự |
-| Token hoặc credential động | Có vòng đời từng lần cấp | TTL tại đích, renew, revoke và phiên |
+| Read once at startup | Running processes may keep old value | Coordinated replacement or restart method |
+| Scheduled refresh | Update latency exists | Time bounds and refresh-failure handling |
+| Read on new connection | New connections may receive new version | Underlying cache mechanisms and read permissions |
+| Agent distribution | Depends on agent and update path | Version delivered versus version used by consumer |
+| Updated mount or file | File content may change without app re-reading | Actual reload behavior |
+| Dynamic token or credential | Per-issuance lifecycle | Target TTL, renewal, revocation, and sessions |
 
-Không suy ra refresh đã xảy ra chỉ vì secret object hoặc nội dung tệp đã đổi.
+Do not infer a refresh occurred merely because a secret object or file content changed.
 
-### 12.2. Cache có thể nằm ở nhiều lớp
+### 12.2. Caching Can Exist at Multiple Layers
 
-Một lượt cập nhật có thể đi qua vault, agent, thư viện, ứng dụng và connection pool.
+An update may traverse vaults, agents, libraries, applications, and connection pools.
 
-Cần biết lớp nào lưu dữ liệu gì, giới hạn và cách làm mất hiệu lực. Một cache TTL ở agent chưa chứng minh ứng dụng không giữ credential lâu hơn.
+Know which layer stores what data, its bounds, and how to invalidate it. An agent cache TTL does not prove the application is not holding the credential longer.
 
-Nếu dữ liệu không biết, ghi unknown và xác minh. Không lấy cấu hình mong muốn thay cho bằng chứng hành vi.
+If data is unknown, record `unknown` and verify. Do not treat desired configuration as proof of runtime behavior.
 
-### 12.3. Job ít chạy cần kế hoạch riêng
+### 12.3. Infrequent Jobs Need Dedicated Plans
 
-Một job hàng tháng có thể chưa có cơ hội xác thực bằng credential mới trong thời gian theo dõi thông thường.
+A monthly job may not get an opportunity to authenticate with the new credential during normal monitoring windows.
 
-Có thể cần một đường kiểm tra được phép đại diện cho lúc chạy, hoặc giữ công việc xác minh theo lịch với owner và biện pháp kiểm soát rõ. Không tự chạy đầy đủ một tác vụ nghiệp vụ có tác động chỉ để thử mật khẩu.
+An authorized representative test path may be needed at change time, or keep a scheduled verification task with clear owner and controls. Never run a full impactful business job solely to test a password.
 
-### 12.4. Môi trường dự phòng vẫn là dependency
+### 12.4. Standby Environments Remain Dependencies
 
-Một site dự phòng, pipeline phục hồi hoặc bản cấu hình khởi động lạnh có thể chứa reference hoặc bản sao cũ.
+A standby site, recovery pipeline, or cold-boot config may hold old references or copies.
 
-Nếu không cập nhật, sự cố chỉ xuất hiện khi chuyển dự phòng, đúng lúc khả năng xử lý đã hạn chế. Kế hoạch phải chỉ rõ những đường này có được kiểm tra không.
+If un-updated, failures surface only during failover, precisely when operational capacity is constrained. Plans must state clearly whether these paths were checked.
 
-## 13. Theo dõi trạng thái theo từng consumer
+## 13. Tracking Status per Consumer
 
-### 13.1. Không dùng một trạng thái tổng để che khác biệt
+### 13.1. Do Not Use One Summary Status to Hide Differences
 
-Có thể theo dõi các mốc:
+You can track milestones:
 
 ~~~text
-Quan hệ được phát hiện.
-Owner và nhu cầu được xác nhận.
-Cách cập nhật được xác minh.
-Reference hoặc dữ liệu phân phối đã cập nhật.
-Tiến trình đã nhận hoặc refresh.
-Xác thực mới đã được kiểm tra.
-Tác vụ đại diện đạt tiêu chí.
-Phần truy cập cũ đã được xử lý trong phạm vi.
+Relationship discovered.
+Owner and need confirmed.
+Update method verified.
+Reference or distribution data updated.
+Process received or refreshed.
+New authentication tested.
+Representative task meets criteria.
+Old access handled within scope.
 ~~~
 
-Các mốc là những bằng chứng khác nhau. Một số mô hình không cần tất cả các bước hoặc có thứ tự khác, nhưng không nên gộp chúng thành một ô “updated”.
+Milestones represent distinct pieces of evidence. Some models skip steps or alter ordering, yet they should not collapse into a single `"updated"` checkbox.
 
-### 13.2. Phân biệt phiên bản mong muốn và quan sát được
+### 13.2. Distinguishing Desired vs. Observed Versions
 
-Ví dụ:
+Example:
 
 ~~~text
 Consumer: payment-worker-group
@@ -472,115 +472,115 @@ Observed new-authentication evidence: pending
 Existing connections: still-active
 ~~~
 
-Bản ghi này chưa đủ để nói consumer đã dùng credential mới thành công. Nó cho biết phần nào cần xác minh tiếp.
+This record is not yet enough to state the consumer successfully uses the new credential. It indicates what needs verification next.
 
-### 13.3. Tổng hợp phải giữ phạm vi
+### 13.3. Aggregations Must Preserve Scope
 
-“Đã xác minh mọi consumer trong danh sách” chưa chứng minh discovery đã tìm đủ mọi consumer.
+"Verified every consumer on the list" does not prove discovery found every consumer.
 
-Báo cáo nên tách:
+Reports should separate:
 
-- Tiến độ của tập quan hệ đã biết.
-- Chất lượng và độ mới của bằng chứng.
-- Vùng chưa được kiểm tra.
-- Ngoại lệ hoặc dependency chưa có owner.
+- Progress across the known relationship set.
+- Evidence quality and freshness.
+- Uninspected areas.
+- Exceptions or unowned dependencies.
 
-Không dùng một tỷ lệ duy nhất để thay thế cả bốn nhóm thông tin.
+Do not use a single percentage to replace all four information groups.
 
-## 14. Lỗi từng phần, timeout và phục hồi
+## 14. Partial Failures, Timeouts, and Recovery
 
-### 14.1. Phân loại lỗi theo lớp
+### 14.1. Classifying Errors by Layer
 
-| Quan sát | Nguyên nhân có thể cần kiểm tra |
+| Observation | Potential causes to check |
 |---|---|
-| Không gọi được vault | Mạng, trust, danh tính lấy secret hoặc quyền API |
-| Vault trả được dữ liệu nhưng đích từ chối | Sai phiên bản, sai tài khoản, nguồn xác thực hoặc trạng thái đích |
-| Một instance thành công, instance khác lỗi | Cache, cấu hình, phiên bản hoặc môi trường khác nhau |
-| Ứng dụng đang chạy nhưng restart lỗi | Kết nối cũ che lỗi bootstrap hoặc credential mới |
-| Job theo lịch thất bại sau rotation nhiều ngày | Dependency ít chạy hoặc bản sao chưa cập nhật |
-| Cấu hình đúng rồi lại sai sau deploy | Nguồn cấu hình mong muốn hoặc controller ghi đè |
+| Cannot call vault | Network, trust, secret-fetching identity, or API permissions |
+| Vault returns data, target rejects | Wrong version, wrong account, authentication source, or target state |
+| One instance succeeds, another fails | Differing caches, configs, versions, or environments |
+| Running app works, restart fails | Old connections masked bootstrap or new-credential errors |
+| Scheduled job fails days after rotation | Infrequent dependency or un-updated copy |
+| Config fixed, then breaks after deploy | Desired-state source or controller overwrote it |
 
-Không reset credential chỉ từ một lỗi kết nối chưa được phân loại. Lỗi xác minh máy chủ không nên được “khắc phục” bằng bỏ kiểm tra trust.
+Do not reset credentials based solely on an unclassified connection error. Server verification errors should not be "fixed" by disabling trust checks.
 
-### 14.2. Timeout không chứng minh chưa thay đổi
+### 14.2. Timeout Does Not Prove Non-Change
 
-Nguồn xác thực có thể đã áp dụng credential mới nhưng connector chưa nhận phản hồi. Vault hoặc consumer có thể đang ở các phiên bản khác nhau.
+The authentication source may have applied the new credential while the connector missed the response. The vault or consumers may sit on different versions.
 
-Cần dừng retry thiếu kiểm soát, giữ request reference và đối soát trước khi thực hiện thay đổi tiếp.
+Halt uncontrolled retries, retain the request reference, and reconcile before making further changes.
 
-Trạng thái unknown là dữ liệu vận hành cần xử lý, không phải một giá trị để tự động đổi thành success.
+An `unknown` state is operational data requiring handling, not a value to auto-convert into success.
 
-### 14.3. Chọn rollback hoặc roll forward theo trạng thái
+### 14.3. Choosing Rollback vs. Roll Forward by State
 
-Nếu đích và vault đã đúng, consumer chưa cập nhật, hoàn tất chuyển consumer có thể phù hợp hơn đặt lại credential cũ.
+If the target and vault match yet a consumer has not updated, completing consumer migration may be better than resetting back to the old credential.
 
-Nếu credential cũ nghi lộ, tái sử dụng nó để phục hồi có thể khôi phục cả đường xâm nhập.
+If the old credential is suspected of compromise, reusing it to recover may restore an intrusion path.
 
-Phương án cần xét consumer đã chuyển, khả năng dùng song song, nguồn cấu hình mong muốn và đường phục hồi. Khôi phục snapshot vault cũ không tự rollback credential tại đích.
+Choices must consider migrated consumers, parallel support, desired-state sources, and recovery paths. Restoring an old vault snapshot does not automatically roll back the target credential.
 
-### 14.4. Kết thúc phục hồi
+### 14.4. Closing Recovery
 
-Cần xác minh credential hợp lệ, consumer hoạt động theo tiêu chí, quyền đúng, tác vụ không còn ghi chồng và cấu hình không đưa bản cũ trở lại.
+Verify the credential is valid, consumers meet operational criteria, permissions are right, tasks are no longer overwriting each other, and configs will not reintroduce old versions.
 
-Nếu còn consumer chưa xác minh, giữ owner và trạng thái xử lý. Không đóng chỉ vì một endpoint đã hoạt động lại.
+If unverified consumers remain, keep an owner and active handling status. Do not close merely because one endpoint came back online.
 
-## 15. Dependency trong thu hồi và ứng phó sự cố
+## 15. Dependencies in Revocation and Incident Response
 
-### 15.1. Dependency quyết định phạm vi xử lý
+### 15.1. Dependencies Determine Response Scope
 
-Khi một credential nghi lộ, cần biết những đích và consumer nào có thể bị ảnh hưởng. Phạm vi không chỉ gồm nơi secret được lưu mà còn gồm nơi nó có thể được dùng.
+When a credential is suspected compromised, know which targets and consumers may be affected. Scope includes not only where the secret is stored, but also where it can be used.
 
-Một tài khoản dùng chung cho ứng dụng, backup và quản trị tương tác làm việc thu hồi khó hơn. Bản đồ dependency giúp chọn biện pháp và phối hợp dịch vụ, nhưng không nên trở thành lý do để giữ credential nghi lộ hoạt động không có giới hạn.
+An account shared across apps, backups, and interactive admin makes revocation harder. Dependency maps aid response selection and service coordination, yet must never justify keeping a compromised credential active indefinitely.
 
-### 15.2. Tách các lớp hành động
+### 15.2. Separating Action Layers
 
-| Lớp | Ví dụ xử lý | Giới hạn cần kiểm tra |
+| Layer | Handling example | Limits to verify |
 |---|---|---|
-| Danh tính lấy secret | Chặn workload hoặc principal gọi vault | Bản sao đã lấy có thể còn dùng |
-| Policy phân phối | Ngừng cấp mới hoặc renew | Không tự thay credential tại đích |
-| Credential tại nguồn | Rotation, vô hiệu hóa hoặc thu hồi | Khả năng thực thi phụ thuộc loại credential |
-| Consumer | Chuyển sang danh tính hoặc credential phù hợp | Có thể cần refresh hoặc thay kết nối |
-| Grant | Gỡ role hoặc quyền tạm | Quyền gián tiếp có thể còn |
-| Phiên | Kết thúc kết nối liên quan | Có thể có phiên ngoài đường quan sát |
-| Thay đổi bền vững | Kiểm tra tài khoản, khóa hoặc cấu hình phát sinh | Thu hồi ban đầu không tự đảo ngược mọi hoạt động |
+| Secret-fetching identity | Block workload or principal from calling vault | Already fetched copies may still work |
+| Distribution policy | Stop new issuance or renewals | Does not change credential at target |
+| Credential at source | Rotate, disable, or revoke | Enforceability depends on credential type |
+| Consumer | Migrate to appropriate identity or credential | May require refresh or connection replacement |
+| Grant | Remove temporary roles or privileges | Indirect privileges may persist |
+| Session | Terminate related connections | Out-of-band sessions may exist |
+| Persistent changes | Inspect newly created accounts, keys, or configs | Initial revocation does not reverse all activity |
 
-Cần liên kết các hành động với định danh và thời điểm. Một cờ revoked trên vault chưa chứng minh đích đã ngừng chấp nhận credential.
+Correlate actions with identifiers and timestamps. A `revoked` flag in the vault does not prove the target stopped accepting the credential.
 
-### 15.3. Xử lý consumer không rõ hoặc ngoài kiểm soát
+### 15.3. Handling Unknown or Uncontrolled Consumers
 
-Nếu không biết ai giữ bản sao, cần đánh giá dựa trên phạm vi credential có thể sử dụng và bằng chứng hiện có.
+If it is unknown who holds copies, assess based on where the credential can be used and existing evidence.
 
-Có thể cần thu hẹp quyền, thay credential, hạn chế đường truy cập hoặc chuyển sang cơ chế khác theo quyết định xử lý. Những thay đổi này phải xét ảnh hưởng dịch vụ và khả năng phục hồi.
+Narrowing privileges, changing credentials, restricting access paths, or switching mechanisms may be needed per response decisions. These changes must weigh service impact and recovery capability.
 
-Không biến trạng thái “chưa biết consumer nào còn dùng” thành kết luận “credential không thể thu hồi”. Đó là một phần rủi ro và công việc cần được quản trị.
+Do not turn "unknown which consumers still use it" into "the credential cannot be revoked." That is a risk and work item that must be governed.
 
-### 15.4. Bản đồ phải được cập nhật sau sự cố
+### 15.4. Maps Must Be Updated Post-Incident
 
-Consumer bị loại bỏ, đường cấp bị chặn hoặc credential được tách thành nhiều danh tính cần được phản ánh trong danh mục.
+Removed consumers, blocked issuance paths, or credentials split into distinct identities must be reflected in the catalog.
 
-Giữ lịch sử để biết dependency nào tồn tại tại thời điểm sự cố. Chỉ lưu trạng thái hiện tại có thể làm mất khả năng giải thích quá khứ.
+Retain history so you know which dependencies existed at the time of an incident. Storing only current state loses the ability to explain the past.
 
-## 16. Audit và bằng chứng theo dependency
+## 16. Auditing and Evidence by Dependency
 
-### 16.1. Chuỗi bằng chứng
+### 16.1. Evidence Chain
 
 ~~~text
-Credential và nguồn xác thực
-  → quan hệ consumer đã xác nhận
-  → kế hoạch thay đổi theo phạm vi
-  → thay đổi tại nguồn
-  → phiên bản quản lý hoặc phân phối
-  → consumer nhận và dùng
-  → xác thực mới
-  → chức năng đại diện
-  → thu hồi phần cũ và trạng thái cuối.
+Credential and authentication source
+  → confirmed consumer relationships
+  → scoped change plan
+  → change at source
+  → managed or distributed version
+  → consumer receipt and usage
+  → fresh authentication
+  → representative functionality
+  → old-material revocation and final state.
 ~~~
 
-Không phải mọi triển khai có cùng nguồn log. Điều cần có là khả năng giải thích từng tuyên bố trong phạm vi bằng chứng thực tế.
+Not every deployment has the same log sources. What is needed is the ability to explain each claim within the bounds of real evidence.
 
-### 16.2. Sự kiện xác minh consumer
+### 16.2. Consumer Verification Event
 
-Một ví dụ logic:
+A logical example:
 
 ~~~json
 {
@@ -597,203 +597,203 @@ Một ví dụ logic:
 }
 ~~~
 
-Ví dụ không chứa giá trị secret và không phải một kết quả thực tế. Hệ thống cần ghi thời điểm, chủ thể hoặc thành phần kiểm tra và giới hạn của phương pháp.
+The example contains no secret values and is not a real execution result. Systems must record timestamps, executing principals or components, and method limitations.
 
-Nếu không quan sát trực tiếp phiên bản credential được consumer dùng, không nên ghi chắc chắn version-13 chỉ từ giả định. Cần mô tả phương pháp suy ra hoặc giữ trạng thái chưa xác minh.
+If the credential version used by the consumer is not directly observed, do not assert `version-13` with certainty by assumption. Document the inference method or retain an unverified state.
 
-### 16.3. Bằng chứng cấu hình khác bằng chứng sử dụng
+### 16.3. Configuration Evidence Differs from Usage Evidence
 
-- Một reference trong template chứng minh cấu hình mong muốn được ghi nhận.
-- Một agent báo nhận phiên bản chứng minh một bước phân phối.
-- Một tiến trình refresh thành công chứng minh hành động của tiến trình trong phạm vi quan sát.
-- Một lần xác thực mới và tác vụ đại diện cung cấp bằng chứng sử dụng tại đích.
+- A reference in a template proves desired configuration was recorded.
+- An agent reporting version receipt proves one distribution step.
+- A successful process refresh proves process action within observation scope.
+- A fresh authentication and representative task provide usage evidence at the target.
 
-Không dùng các mức này thay thế nhau.
+Do not use these levels interchangeably.
 
-### 16.4. Bảo vệ danh mục dependency
+### 16.4. Protecting the Dependency Catalog
 
-Đồ thị có thể tiết lộ cấu trúc hệ thống, tài khoản đặc quyền và điểm phụ thuộc. Cần kiểm soát quyền xem, sửa, xuất và giữ lịch sử thay đổi.
+The graph can reveal system architecture, privileged accounts, and dependency points. Control permissions to view, edit, export, and preserve change history.
 
-Người sửa quan hệ không được tùy ý đánh dấu một consumer đã loại bỏ để né điều kiện rotation. Các thay đổi quan trọng cần owner và bằng chứng phù hợp.
+Editors must not arbitrarily mark a consumer removed to bypass rotation conditions. Significant changes need owners and appropriate evidence.
 
-## 17. Tình huống xuyên suốt: một credential có năm nhóm consumer
+## 17. End-to-End Scenario: One Credential with Five Consumer Groups
 
-### 17.1. Bối cảnh
+### 17.1. Context
 
-Một dịch vụ dùng tài khoản kỹ thuật trên cơ sở dữ liệu production. Đội vận hành muốn rotation credential và đưa mọi consumer về cơ chế phân phối được quản lý.
+A service uses a technical account on a production database. Operations wants to rotate the credential and migrate all consumers to a managed distribution mechanism.
 
-Sau discovery, có năm nhóm:
+After discovery, five groups exist:
 
-| Consumer | Cách lấy hiện tại | Hành vi quan trọng |
+| Consumer | Current retrieval method | Critical behavior |
 |---|---|---|
-| API gồm nhiều instance | Reference được đọc khi khởi động | Tiến trình cũ không tự refresh |
-| Worker xử lý nền | Agent phân phối | Thư viện kết nối có thể cache |
-| Job đối soát theo lịch | Đọc reference lúc bắt đầu job | Chưa hoạt động trong giờ triển khai |
-| Công cụ backup | Bản sao theo cấu hình riêng | Cần cập nhật tích hợp và quyền |
-| Môi trường dự phòng | Template triển khai | Có thể mang reference cũ khi khởi động lạnh |
+| Multi-instance API | Reference read at startup | Old processes do not auto-refresh |
+| Background worker | Distributed by agent | Connection library may cache |
+| Scheduled reconciliation job | Reads reference at job start | Inactive during deployment hours |
+| Backup tool | Separate config copy | Requires integration and permission update |
+| Standby environment | Deployment template | May carry old reference on cold start |
 
-Các consumer và định danh là giả định của tình huống.
+Consumers and identifiers are hypothetical to the scenario.
 
-### 17.2. Phát hiện vấn đề ngoài trạng thái runtime
+### 17.2. Spotting Issues Beyond Runtime State
 
-API đang truy cập bình thường, nhưng điều đó chưa chứng minh dùng được credential mới. Worker có agent cập nhật, nhưng chưa biết thư viện đã làm mất cache chưa.
+The API is running normally, yet that does not prove it can use the new credential. The worker's agent updated, yet it is unknown whether the library invalidated its cache.
 
-Job theo lịch và môi trường dự phòng không tạo đăng nhập gần đây. Nếu chỉ dùng log giờ cao điểm, chúng có thể bị bỏ sót.
+The scheduled job and standby environment generated no recent logins. Relying solely on peak-hour logs would miss them.
 
-Công cụ backup có một bản sao riêng. Rotation ở vault không tự cập nhật bản sao đó.
+The backup tool holds a separate copy. Rotating in the vault does not automatically update that copy.
 
-### 17.3. Lập kế hoạch
+### 17.3. Planning
 
-Giả sử nguồn xác thực trong tình huống chỉ hỗ trợ một credential cho tài khoản này. Đội triển khai không hứa chuyển đổi không gián đoạn nếu chưa có cơ chế bảo đảm.
+Assume the authentication source in this scenario supports only one credential for this account. The deployment team does not promise zero-disruption cutover without a supporting guarantee.
 
-Kế hoạch xác định:
+The plan defines:
 
-1. Phạm vi từng nhóm consumer và owner.
-2. Cách kiểm soát tác vụ mới trong khoảng thay đổi.
-3. Thứ tự cập nhật tại nguồn, vault và cơ chế phân phối.
-4. Cách thay thế instance API.
-5. Cách refresh và tạo kết nối mới cho worker.
-6. Đường kiểm tra được phép cho job và backup.
-7. Việc cập nhật template dự phòng.
-8. Điều kiện đối soát hoặc phục hồi khi có lỗi.
+1. Scope of each consumer group and owner.
+2. How new tasks are controlled during the change window.
+3. Update order at source, vault, and distribution mechanism.
+4. How API instances are replaced.
+5. How workers refresh and establish new connections.
+6. Authorized test paths for the job and backup tool.
+7. Updating standby templates.
+8. Conditions for reconciliation or recovery upon failure.
 
-Công cụ triển khai được cập nhật ở nguồn cấu hình mong muốn để không khôi phục reference cũ trong lần deploy sau.
+Deployment tools are updated at the desired-state configuration source so subsequent deployments do not restore the old reference.
 
-### 17.4. Theo dõi kết quả từng phần
+### 17.4. Tracking Partial Outcomes
 
-Sau rotation, API và worker đạt kiểm tra xác thực mới. Backup đã cập nhật reference nhưng chưa hoàn tất kiểm tra đường chạy. Job đối soát chưa có bằng chứng phù hợp.
+After rotation, the API and worker pass fresh-authentication checks. Backup updated its reference but has not completed execution-path verification. The reconciliation job lacks adequate evidence.
 
-Báo cáo đúng là:
+Accurate reporting is:
 
 ~~~text
-API: xác minh trong phạm vi instance đã ghi.
-Worker: xác minh đường kết nối mới theo phương pháp đã ghi.
-Backup: phân phối cập nhật; kiểm chứng sử dụng còn chờ.
-Job đối soát: chưa hoàn tất kiểm chứng đường chạy.
-Dự phòng: template đã cập nhật; trạng thái bootstrap cần kiểm tra theo kế hoạch.
+API: verified within recorded instance scope.
+Worker: verified new connection path per documented method.
+Backup: distribution updated; usage verification pending.
+Reconciliation job: execution-path verification incomplete.
+Standby: template updated; bootstrap state requires scheduled check.
 ~~~
 
-Không báo toàn bộ rotation đã hoàn tất dependency chỉ vì ứng dụng chính đang khỏe.
+Do not report the entire rotation as dependency-complete solely because the main application is healthy.
 
-### 17.5. Nếu job thất bại vào hôm sau
+### 17.5. If the Job Fails the Next Day
 
-Cần kiểm tra job thực sự lấy reference nào, quyền đọc, phiên bản phân phối, cache và nguồn xác thực.
+Inspect which reference the job actually fetched, read permissions, distributed version, caches, and authentication source.
 
-Nếu phát hiện pipeline của job còn inject một bản sao cũ, sửa đúng nguồn đó và kiểm chứng theo phạm vi. Không reset credential chung về bản cũ khi các consumer khác đã chuyển mà chưa đánh giá ảnh hưởng.
+If the job's pipeline is found still injecting an old copy, fix that exact source and verify within scope. Do not reset the shared credential back to the old value once other consumers have migrated without assessing impact.
 
-Sự kiện cũng cho thấy cần cập nhật bản đồ và phương pháp discovery. Một lỗi muộn có thể là dấu hiệu thiếu dependency, không chỉ là lỗi riêng của job.
+The incident also indicates the map and discovery method need updating. A delayed failure can signal a missing dependency, not merely a bug isolated to the job.
 
-## 18. Tiêu chí nghiệm thu và chỉ số quản trị
+## 18. Acceptance Criteria and Governance Metrics
 
-### 18.1. Nghiệm thu theo từng tuyên bố
+### 18.1. Acceptance by Claim
 
-| Tuyên bố | Bằng chứng cần có |
+| Claim | Required evidence |
 |---|---|
-| Đã kiểm kê phạm vi | Danh sách nguồn, môi trường, loại đường chạy và giới hạn |
-| Consumer còn nhu cầu | Xác nhận owner và bằng chứng phù hợp |
-| Đã cập nhật reference | Trạng thái tại đúng nguồn cấu hình hoặc phân phối |
-| Tiến trình đã nhận thay đổi | Bằng chứng từ runtime hoặc cơ chế cập nhật |
-| Credential mới dùng được | Xác thực mới tại đúng nguồn theo phương pháp được phép |
-| Consumer hoạt động | Tác vụ đại diện đạt tiêu chí |
-| Credential cũ đã được xử lý | Trạng thái tại nguồn xác thực và phần phiên liên quan |
-| Cấu hình không quay về cũ | Nguồn cấu hình mong muốn đã được cập nhật và kiểm tra |
-| Đường phục hồi còn dùng được | Bằng chứng theo các tình huống đã xác định |
+| Scope inventoried | List of sources, environments, execution path types, and limits |
+| Consumer still has need | Owner confirmation and appropriate evidence |
+| Reference updated | Status at the right configuration or distribution source |
+| Process received change | Evidence from runtime or update mechanism |
+| New credential works | Fresh authentication at the right source via authorized method |
+| Consumer operates | Representative task meets criteria |
+| Old credential handled | Status at authentication source and related sessions |
+| Config does not revert to old | Desired-state config source updated and verified |
+| Recovery path remains usable | Evidence across defined scenarios |
 
-Không yêu cầu chứng minh bằng thử sai hàng loạt credential cũ nếu cách đó có thể khóa tài khoản hoặc gây tác động. Cần chọn phương pháp phù hợp khả năng nền tảng.
+Do not demand proving via brute-forcing old credentials if doing so could lock accounts or cause impact. Choose methods matching platform capabilities.
 
-### 18.2. Các điều kiện còn mở
+### 18.2. Open Conditions
 
-Nếu có consumer ít chạy chưa được kiểm tra, có thể cần giữ một công việc xác minh riêng với owner, thời hạn và biện pháp kiểm soát.
+If infrequent consumers remain untested, you may need a separate verification item with an owner, deadline, and controls.
 
-Trạng thái tổng cần nói rõ phần đã đạt và phần chưa đạt. Ngoại lệ không nên bị ẩn trong một nhãn success chung.
+Overall status must state clearly what passed and what has not. Exceptions must not be hidden inside a generic `success` label.
 
-### 18.3. Chỉ số hữu ích
+### 18.3. Useful Metrics
 
-- Credential có owner, nguồn xác thực và phạm vi quyền rõ.
-- Consumer có owner và cách cập nhật đã xác minh.
-- Quan hệ đã cũ hoặc chưa có bằng chứng.
-- Rotation có đủ kiểm chứng consumer theo phạm vi.
-- Thời gian từ thay đổi nguồn tới xác thực mới của từng nhóm consumer.
-- Lỗi dependency xuất hiện sau rotation.
-- Bản sao hoặc reference ngoài cơ chế được quản lý.
-- Vòng bootstrap chưa có đường phục hồi rõ.
-- Credential dùng chung cho nhiều chức năng hoặc môi trường.
-- Consumer đã loại bỏ nhưng vẫn còn quyền hoặc secret reference.
+- Credentials with clear owner, authentication source, and privilege scope.
+- Consumers with verified owners and update methods.
+- Stale or un-evidenced relationships.
+- Rotations with sufficient per-consumer verification within scope.
+- Time from source change to fresh authentication per consumer group.
+- Dependency failures appearing post-rotation.
+- Copies or references outside managed mechanisms.
+- Bootstrap cycles lacking clear recovery paths.
+- Credentials shared across multiple functions or environments.
+- Retired consumers still retaining permissions or secret references.
 
-Mẫu số của chỉ số phải rõ. Tỷ lệ cập nhật trong tập consumer đã biết không chứng minh tỷ lệ bao phủ toàn bộ consumer thực tế nếu discovery chưa đầy đủ.
+Metric denominators must be explicit. Update rate across known consumers does not prove coverage across all real consumers if discovery is incomplete.
 
-## 19. Duy trì dependency trong vòng đời hệ thống
+## 19. Maintaining Dependencies Across the System Lifecycle
 
-### 19.1. Khi thêm consumer mới
+### 19.1. When Adding a New Consumer
 
-Consumer mới cần được đăng ký với owner, nhu cầu, quyền, cách lấy secret và cách cập nhật. Không chờ tới lần rotation lỗi mới bổ sung vào danh mục.
+New consumers must be registered with owner, business need, permissions, secret-retrieval method, and update method. Do not wait for a failed rotation to add them to the catalog.
 
-Nếu consumer mới dùng credential chung, cần đánh giá ảnh hưởng tới blast radius và khả năng thu hồi. Có thể cần danh tính riêng thay vì mở rộng chia sẻ.
+If a new consumer uses a shared credential, assess impact on blast radius and revocation capability. A separate identity may be warranted rather than expanding sharing.
 
-### 19.2. Khi thay đổi kiến trúc
+### 19.2. When Changing Architecture
 
-Di chuyển môi trường, thay agent, đổi connection library hoặc chuyển sang broker có thể làm hành vi refresh khác trước.
+Migrating environments, replacing agents, swapping connection libraries, or moving to a broker can alter refresh behavior.
 
-Một quan hệ vẫn có cùng tên nhưng cơ chế đã đổi cần được xác minh lại. Không giữ bằng chứng cũ như thể mọi điều kiện vẫn giữ nguyên.
+A relationship keeping the same name whose underlying mechanism changed must be re-verified. Do not preserve old evidence as if all conditions remained unchanged.
 
-### 19.3. Khi đổi owner hoặc loại bỏ dịch vụ
+### 19.3. When Changing Owners or Retiring a Service
 
-Cần chuyển trách nhiệm, rà soát quyền và xác định những consumer nào thực sự còn hoạt động.
+Transfer accountability, review permissions, and determine which consumers actually remain active.
 
-Khi offboard, phải xử lý tài khoản, credential, reference, bản sao, job, grant và các đường dự phòng trong phạm vi. Xóa tên dịch vụ khỏi danh mục không tự làm các dependency mất hiệu lực.
+When offboarding, handle accounts, credentials, references, copies, jobs, grants, and standby paths within scope. Deleting a service name from a catalog does not invalidate its dependencies.
 
-### 19.4. Phát hiện drift
+### 19.4. Detecting Drift
 
-Drift có thể là một consumer mới không đăng ký, pipeline đưa bản sao secret trở lại, role bị mở rộng hoặc cơ chế refresh bị tắt.
+Drift may be an unregistered new consumer, a pipeline reintroducing a secret copy, expanded roles, or disabled refresh mechanisms.
 
-Cần so sánh trạng thái mong muốn với bằng chứng vận hành, phân loại khác biệt và cập nhật có trách nhiệm. Không tự xóa mọi đối tượng chưa biết mà chưa hiểu ảnh hưởng.
+Compare desired state with operational evidence, classify discrepancies, and update responsibly. Do not blindly delete unknown objects without understanding impact.
 
-## 20. Lỗi thường gặp và bài tập áp dụng
+## 20. Common Pitfalls and Applied Exercise
 
-### 20.1. Lỗi thường gặp
+### 20.1. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Remediation |
 |---|---|---|
-| Một secret object được coi là một credential độc lập | Bỏ sót chia sẻ cùng tài khoản nền | Liên kết tới nguồn danh tính và credential thực tế |
-| Chỉ ghi ứng dụng chính | Bỏ job, backup và dự phòng | Discovery nhiều nguồn và ghi rõ phạm vi |
-| Reference đổi là coi consumer đã dùng mới | Cache hoặc tiến trình cũ tiếp tục dùng bản trước | Xác minh runtime và xác thực mới |
-| Dịch vụ đang khỏe là coi rotation đạt | Kết nối cũ che lỗi | Kiểm tra đường xác thực mới phù hợp |
-| Không có log gần đây là coi hết dependency | Bỏ sót consumer ít chạy | Xác minh lịch, owner và đường phục hồi |
-| Mặc định đích cho dùng hai credential | Kế hoạch chuyển đổi không thực hiện được | Kiểm tra khả năng thật của nguồn |
-| Chỉ sửa runtime, bỏ template | Lần deploy sau tái tạo lỗi | Cập nhật nguồn cấu hình mong muốn |
-| Retry rotation sau timeout mà không đối soát | Tăng số trạng thái lệch | Giữ request reference và xác minh trước khi thử lại |
-| Dùng lại credential nghi lộ để rollback | Khôi phục đường xâm nhập | Chọn trạng thái phục hồi theo rủi ro và bằng chứng |
-| Xóa vault object để dọn lỗi | Mất tham chiếu và khả năng phục hồi | Xử lý dependency trước khi loại bỏ |
-| Đổi credential là coi mọi phiên kết thúc | Truy cập cũ có thể còn | Quản lý phiên và grant riêng |
-| Dùng secret hoặc hash đơn giản làm ID | Tạo thêm đường lộ dữ liệu | Dùng định danh và metadata có kiểm soát |
-| Một tỷ lệ completion che mọi vùng chưa biết | Báo cáo quá mức bằng chứng | Tách tiến độ, độ mới, phạm vi và ngoại lệ |
+| Treating one secret object as one independent credential | Misses sharing of the same underlying account | Link to actual identity source and credential |
+| Recording only the primary application | Misses jobs, backups, and standby | Multi-source discovery and explicit scope |
+| Assuming reference change means consumer uses new secret | Caches or old processes keep using prior version | Verify runtime and fresh authentication |
+| Assuming healthy service means rotation succeeded | Old connections mask errors | Test appropriate fresh authentication path |
+| Assuming no recent logs means no dependency | Misses infrequent consumers | Verify schedules, owners, and recovery paths |
+| Assuming target supports two credentials | Cutover plan cannot execute | Check actual source capabilities |
+| Fixing runtime only, skipping templates | Next deploy reintroduces failure | Update desired-state configuration source |
+| Retrying rotation after timeout without reconciling | Increases state divergence | Retain request reference and verify before retry |
+| Reusing suspected compromised credential for rollback | Restores intrusion path | Choose recovery state based on risk and evidence |
+| Deleting vault object to clear errors | Loses references and recovery capability | Handle dependencies before removal |
+| Assuming credential change ends all sessions | Old access may remain | Manage sessions and grants separately |
+| Using secrets or simple hashes as IDs | Creates additional data leak paths | Use controlled identifiers and metadata |
+| Letting one completion percentage hide unknowns | Overstates evidence | Separate progress, freshness, scope, and exceptions |
 
-### 20.2. Bài tập
+### 20.2. Exercise
 
-Một đội quản lý tài khoản kỹ thuật được dùng bởi hai ứng dụng, một job cuối tháng và một site dự phòng. Vault đã đổi credential thành công. Hai ứng dụng vẫn chạy, nên đội muốn đóng thay đổi. Job không có log trong tuần này; template dự phòng chưa được kiểm tra. Một ứng dụng chỉ đọc secret lúc khởi động, ứng dụng còn lại dùng connection pool dài hạn.
+A team manages a technical account used by two applications, a month-end job, and a standby site. The vault rotated the credential successfully. Both applications are still running, so the team wants to close the change. The job has no logs this week; the standby template has not been checked. One application reads the secret only at startup, while the other uses a long-lived connection pool.
 
-Hãy phân tích:
+Analyze:
 
-1. Vì sao trạng thái đang chạy chưa đủ chứng minh hai ứng dụng đã dùng credential mới?
-2. Cần biết thêm gì về job và site dự phòng?
-3. Những trạng thái nào cần tách trong báo cáo?
-4. Cần kiểm soát nguồn cấu hình nào để lỗi không quay lại?
-5. Nếu credential cũ bị nghi lộ, kế hoạch thu hồi cần xem những lớp nào?
-6. Những bằng chứng nào đủ để đóng từng phần trong phạm vi?
+1. Why is running status insufficient to prove both applications use the new credential?
+2. What else must be known about the job and standby site?
+3. Which statuses should be separated in the report?
+4. Which configuration sources must be controlled so the error does not return?
+5. If the old credential is suspected of compromise, which layers must the revocation plan examine?
+6. What evidence is sufficient to close each part within scope?
 
-Hướng phân tích:
+Analysis guide:
 
-- Tiến trình hoặc kết nối cũ có thể tiếp tục dù lần xác thực mới sẽ lỗi.
-- Cần owner, lịch chạy, cách lấy secret, refresh và đường bootstrap của các consumer ít hoạt động.
-- Phân biệt cập nhật reference, phân phối, runtime, xác thực mới, chức năng và xử lý truy cập cũ.
-- Pipeline, template, controller hoặc nguồn cấu hình có thể đưa reference cũ trở lại.
-- Cần xử lý quyền lấy secret, credential tại nguồn, consumer, grant, phiên và thay đổi bền vững liên quan.
-- Tiêu chí đóng phải gắn với bằng chứng từng consumer và giữ rõ phần chưa xác minh.
+- Old processes or connections can continue even if new authentications will fail.
+- You need owners, schedules, secret-retrieval methods, refresh behavior, and bootstrap paths for low-activity consumers.
+- Separate reference updates, distribution, runtime receipt, fresh authentication, functionality, and old-access handling.
+- Pipelines, templates, controllers, or config sources can reintroduce old references.
+- Address secret-retrieval permissions, credential at source, consumers, grants, sessions, and related persistent changes.
+- Closure criteria must tie to per-consumer evidence and keep unverified items explicit.
 
-## 21. Các điểm cần nắm
+## 21. Key Takeaways
 
-Credential dependency là mạng quan hệ giữa danh tính, credential, cơ chế phân phối, consumer và các tác vụ vòng đời. Quản lý dependency giúp rotation và thu hồi dựa trên phạm vi thực tế thay vì một danh sách secret đơn thuần.
+Credential dependency is the web of relationships linking identities, credentials, distribution mechanisms, consumers, and lifecycle tasks. Managing dependencies enables rotation and revocation based on actual scope rather than a bare list of secrets.
 
-Đã đổi credential, đã cập nhật reference, tiến trình đã nhận và xác thực mới thành công là các kết quả khác nhau. Mỗi kết quả cần bằng chứng phù hợp.
+Credential changed, reference updated, process received, and fresh authentication succeeded are distinct outcomes. Each outcome requires corresponding evidence.
 
-Khi đánh giá một thay đổi, hãy lần theo credential từ nguồn xác thực qua vault, cấu hình, cache, consumer, phiên và đường phục hồi. Luôn nêu rõ phạm vi đã xác minh, phần chưa biết và người chịu trách nhiệm cho bước tiếp theo.
+When evaluating a change, trace the credential from the authentication source through the vault, configs, caches, consumers, sessions, and recovery paths. Always state the verified scope, unknowns, and who owns the next step.

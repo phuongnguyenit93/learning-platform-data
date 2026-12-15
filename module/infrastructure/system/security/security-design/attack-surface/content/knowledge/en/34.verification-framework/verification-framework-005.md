@@ -1,126 +1,126 @@
-# Non-standard port review (rà soát cổng không chuẩn)
+# Non-standard port review
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After completing this lesson, you can:
 
-- Giải thích cổng mạng, listener, transport protocol và lý do dịch vụ có thể sử dụng cổng khác mặc định.
-- Phân biệt cổng không chuẩn với dịch vụ không được phép hoặc cấu hình sai.
-- Kiểm kê listener TCP/UDP và đối chiếu cổng với process, container, service, endpoint và owner.
-- Xác định exposure qua host firewall, network firewall, NAT, load balancer, cloud security group và IPv6.
-- Đánh giá rủi ro của cổng không rõ mục đích, cổng quản trị, dịch vụ lỗi thời và giao thức không được bảo vệ.
-- Xây dựng quy trình xác minh, thu hẹp truy cập, kiểm thử và quản lý ngoại lệ an toàn.
+- Explain network ports, listeners, transport protocols, and why services may use non-default ports.
+- Distinguish non-standard ports from unauthorized services or misconfigurations.
+- Inventory TCP/UDP listeners and map ports to processes, containers, services, endpoints, and owners.
+- Determine exposure across host firewalls, network firewalls, NAT, load balancers, cloud security groups, and IPv6.
+- Assess risks of unclear-purpose ports, administrative ports, legacy services, and unprotected protocols.
+- Build a safe workflow for verification, access narrowing, testing, and exception management.
 
-## 1. Non-standard port review là gì?
+## 1. What is non-standard port review?
 
-Một dịch vụ mạng thường lắng nghe trên một cổng được biết đến rộng rãi, chẳng hạn HTTPS thường dùng TCP 443 hoặc SSH thường dùng TCP 22. Tuy nhiên, ứng dụng có thể được cấu hình chạy trên cổng khác vì yêu cầu triển khai, nhiều instance trên cùng host, reverse proxy, môi trường thử nghiệm, tương thích hoặc thiết kế của nhà cung cấp.
+A network service typically listens on a well-known port—for example, HTTPS usually uses TCP 443 or SSH usually uses TCP 22. However, applications may be configured to run on different ports due to deployment constraints, multiple instances on the same host, reverse proxies, testing environments, compatibility, or vendor design.
 
-**Non-standard port review** là quá trình kiểm kê và đánh giá các cổng đang được sử dụng khác với cổng mặc định hoặc khác với baseline đã phê duyệt. Mục tiêu không phải tự động coi cổng lạ là độc hại, mà xác định:
+**Non-standard port review** is the process of inventorying and evaluating ports in use that differ from default ports or differ from the approved baseline. The goal is not to automatically treat unfamiliar ports as malicious, but to determine:
 
-- Cổng và transport protocol nào đang lắng nghe?
-- Process, service, container hoặc workload nào sở hữu listener?
-- Ai có thể kết nối từ đâu và qua đường mạng nào?
-- Dịch vụ có mục đích nghiệp vụ, owner và cấu hình bảo mật hợp lệ không?
-- Cổng có vô tình công khai giao diện quản trị, debug, database hoặc dịch vụ lỗi thời không?
-- Có thể đóng, giới hạn, thay thế hoặc giám sát cổng đó như thế nào?
+- Which port and transport protocol are listening?
+- Which process, service, container, or workload owns the listener?
+- Who can connect, from where, and over which network path?
+- Does the service have a valid business purpose, owner, and security configuration?
+- Does the port accidentally expose administrative, debug, database, or legacy services?
+- How can that port be closed, restricted, replaced, or monitored?
 
-Trong module SECURITY_SECURITY_DESIGN_ATTACK_SURFACE, cổng không chuẩn cần được nối với inventory tài sản, điểm vào, luồng dữ liệu, ranh giới tin cậy và attack path. Một cổng không có trong tài liệu nhưng vẫn truy cập được có thể là điểm vào bị bỏ sót; một cổng khác mặc định nhưng được kiểm soát chặt chẽ có thể là cấu hình hợp lệ.
+Within the SECURITY_SECURITY_DESIGN_ATTACK_SURFACE module, non-standard ports must connect to the asset inventory, entry points, data flows, trust boundaries, and attack paths. An undocumented yet reachable port may be an overlooked entry point; a non-default port under strict controls may be a valid configuration.
 
-## 2. Cổng mạng và transport protocol
+## 2. Network ports and transport protocols
 
-Cổng (port) là số định danh logic giúp hệ điều hành phân phối lưu lượng tới socket hoặc ứng dụng. TCP và UDP có không gian cổng riêng; cùng một số cổng TCP và UDP có thể phục vụ hai dịch vụ khác nhau.
+A port is a logical identifier helping the operating system route traffic to a socket or application. TCP and UDP have separate port spaces; the same TCP and UDP port numbers can serve two different services.
 
-### 2.1 Các dải cổng
+### 2.1 Port ranges
 
-Theo cách phân loại phổ biến của IANA:
+Under the common IANA classification:
 
-| Dải | Tên | Ý nghĩa |
+| Range | Name | Meaning |
 |---|---|---|
-| 0–1023 | System / well-known ports | Các cổng thường gắn với dịch vụ phổ biến và có quy ước rộng rãi. |
-| 1024–49151 | User / registered ports | Cổng được đăng ký hoặc thường dùng bởi ứng dụng và sản phẩm. |
-| 49152–65535 | Dynamic / private ports | Thường được dùng cho kết nối động hoặc ephemeral port; cách chọn thực tế phụ thuộc hệ điều hành. |
+| 0–1023 | System / well-known ports | Ports commonly tied to popular services with widespread conventions. |
+| 1024–49151 | User / registered ports | Ports registered or commonly used by applications and products. |
+| 49152–65535 | Dynamic / private ports | Commonly used for dynamic connections or ephemeral ports; actual selection depends on the OS. |
 
-Việc một số cổng nằm trong dải registered không chứng minh ứng dụng đang chạy là dịch vụ được đăng ký tương ứng. Tương tự, dịch vụ có thể chạy trên cổng khác với quy ước phổ biến. Luôn xác minh process, giao thức và mục đích thực tế thay vì suy luận chỉ từ số cổng.
+A port number falling in the registered range does not prove the running application is the correspondingly registered service. Likewise, a service can run on a port differing from popular convention. Always verify the actual process, protocol, and purpose rather than inferring solely from the port number.
 
-### 2.2 TCP, UDP và các transport khác
+### 2.2 TCP, UDP, and other transports
 
-- **TCP:** có thiết lập kết nối và trạng thái phiên; nhiều dịch vụ ứng dụng và quản trị sử dụng TCP.
-- **UDP:** không thiết lập kết nối theo cách TCP; thường dùng cho DNS, NTP, streaming, discovery và một số giao thức truyền tải hiện đại.
-- **QUIC:** chạy trên UDP và thường được dùng cho HTTP/3; chỉ kiểm tra TCP có thể bỏ sót endpoint QUIC.
-- **SCTP hoặc transport khác:** có thể xuất hiện trong môi trường chuyên biệt; cần nhận diện theo kiến trúc thực tế.
+- **TCP:** connection-oriented with session state; many application and administrative services use TCP.
+- **UDP:** connectionless compared to TCP; commonly used for DNS, NTP, streaming, discovery, and several modern transport protocols.
+- **QUIC:** runs over UDP and is commonly used for HTTP/3; checking TCP alone can miss QUIC endpoints.
+- **SCTP or other transports:** may appear in specialized environments; identify according to actual architecture.
 
-Một dịch vụ có thể mở cùng số cổng trên TCP và UDP, hoặc có listener IPv4 nhưng không có listener IPv6. Inventory phải ghi rõ protocol, address family, bind address và trạng thái listener.
+A service may open the same port number on both TCP and UDP, or have an IPv4 listener without an IPv6 listener. The inventory must record protocol, address family, bind address, and listener state.
 
-## 3. Cổng không chuẩn không đồng nghĩa với cổng trái phép
+## 3. Non-standard ports do not equal unauthorized ports
 
-Các tình huống hợp lệ:
+Legitimate scenarios:
 
-- Nhiều instance của cùng ứng dụng chạy trên các cổng khác nhau phía sau reverse proxy.
-- API hoặc admin console dùng cổng riêng trong mạng nội bộ.
-- Service mesh, sidecar, metrics endpoint hoặc health check dùng cổng chuyên dụng.
-- Ứng dụng legacy hoặc sản phẩm của vendor có cổng cấu hình riêng.
-- Môi trường staging cần tách biệt với production.
-- Load balancer hoặc container platform ánh xạ cổng ngoài sang cổng trong khác nhau.
+- Multiple instances of the same application running on different ports behind a reverse proxy.
+- APIs or admin consoles using dedicated ports on internal networks.
+- Service meshes, sidecars, metrics endpoints, or health checks using dedicated ports.
+- Legacy applications or vendor products with custom-configured ports.
+- Staging environments needing separation from production.
+- Load balancers or container platforms mapping external ports to different internal ports.
 
-Các tình huống đáng nghi:
+Suspicious scenarios:
 
-- Listener không có owner hoặc không có tài liệu.
-- Cổng quản trị, database, debug hoặc metrics bị mở ra mạng không phù hợp.
-- Dịch vụ không còn được sử dụng nhưng process vẫn chạy.
-- Firewall rule quá rộng hoặc cổng được công khai do thay đổi tạm thời.
-- Dịch vụ dùng giao thức không mã hóa hoặc xác thực yếu.
-- Cổng mới xuất hiện sau deployment mà không có change record.
-- Cổng nội bộ có thể truy cập từ Internet, partner hoặc workload không liên quan.
+- Listeners without owners or documentation.
+- Administrative, database, debug, or metrics ports exposed to inappropriate networks.
+- Services no longer in use while the process keeps running.
+- Overly broad firewall rules or ports left public due to temporary changes.
+- Services using unencrypted protocols or weak authentication.
+- New ports appearing after deployment without a change record.
+- Internal ports reachable from the Internet, partners, or unrelated workloads.
 
-Đánh giá phải dựa trên mục đích, exposure, quyền và bằng chứng. Không đóng cổng chỉ vì số cổng không phổ biến; thay đổi vội vàng có thể làm gián đoạn dịch vụ hoặc phá vỡ dependency.
+Assessment must rely on purpose, exposure, permissions, and evidence. Do not close a port solely because the port number is uncommon; hasty changes can disrupt services or break dependencies.
 
-## 4. Vì sao cần rà soát cổng không chuẩn?
+## 4. Why review non-standard ports?
 
-### 4.1 Tăng điểm vào và khả năng bị dò tìm
+### 4.1 Increased entry points and discoverability
 
-Mỗi listener có thể tạo thêm một điểm tiếp nhận kết nối. Nếu không được quản lý, listener có thể không được vá, giám sát hoặc đưa vào kiểm thử bảo mật.
+Every listener can create an additional connection reception point. If unmanaged, listeners may go unpatched, unmonitored, or excluded from security testing.
 
-### 4.2 Dịch vụ nhạy cảm bị công khai
+### 4.2 Sensitive services exposed
 
-Database, cache, message broker, admin console, metrics hoặc remote management có thể được cấu hình trên cổng không mặc định. Nếu firewall chỉ chặn một số cổng phổ biến, dịch vụ trên cổng khác có thể bị bỏ sót.
+Databases, caches, message brokers, admin consoles, metrics, or remote management can be configured on non-default ports. If firewalls block only a handful of common ports, services on other ports can be missed.
 
-### 4.3 Kiểm soát mạng không nhất quán
+### 4.3 Inconsistent network controls
 
-Rule có thể chỉ bao phủ IPv4, TCP hoặc một load balancer. Dịch vụ vẫn có thể tiếp cận qua IPv6, UDP, host port, NAT, VPN, bastion hoặc interface phụ.
+Rules might cover only IPv4, TCP, or a single load balancer. A service may still be reachable via IPv6, UDP, host ports, NAT, VPN, bastions, or secondary interfaces.
 
-### 4.4 Bỏ sót trong giám sát và ứng phó
+### 4.4 Blind spots in monitoring and response
 
-SOC hoặc công cụ monitoring có thể chỉ theo dõi cổng chuẩn. Một listener mới trên cổng khác có thể không được phân loại, làm giảm khả năng phát hiện và điều tra.
+SOCs or monitoring tools may track only standard ports. A new listener on a different port may go unclassified, reducing detection and investigation capability.
 
-### 4.5 Khó quản lý vòng đời
+### 4.5 Difficult lifecycle management
 
-Cổng tạm thời có thể tồn tại sau migration, thử nghiệm hoặc troubleshooting. Khi owner thay đổi, dịch vụ có thể không còn người chịu trách nhiệm và trở thành technical debt.
+Temporary ports may linger after migrations, experiments, or troubleshooting. When owners change, services can lose accountability and become technical debt.
 
-## 5. Kiểm kê listener và service mapping
+## 5. Inventorying listeners and service mapping
 
-Rà soát bắt đầu từ trạng thái thực tế trên host và nền tảng, không chỉ từ tài liệu firewall.
+Review begins with the actual state on hosts and platforms, not just firewall documentation.
 
-### 5.1 Các trường cần thu thập
+### 5.1 Fields to collect
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Asset ID | Host, VM, node, container, pod, appliance hoặc cloud resource. |
-| Address family | IPv4, IPv6 hoặc socket nội bộ. |
-| Bind address | Loopback, private interface, public interface hoặc wildcard. |
-| Transport | TCP, UDP, QUIC hoặc transport khác. |
-| Port | Số cổng local và cổng được công bố bên ngoài nếu có. |
-| Process/service | Tên process, PID, service unit, image hoặc workload. |
-| Protocol/application | HTTP, HTTPS, SSH, database protocol, custom protocol hoặc chưa rõ. |
-| Owner | Technical owner và business owner. |
-| Purpose | Mục đích, consumer và dependency. |
-| Exposure | Local, internal, partner, management hoặc public. |
-| Controls | Firewall, security group, authentication, TLS, monitoring và rate limit. |
-| Evidence | Thời điểm quan sát, nguồn dữ liệu, command/API result và change record. |
-| Decision | Keep, restrict, migrate, monitor hoặc remove. |
+| Asset ID | Host, VM, node, container, pod, appliance, or cloud resource. |
+| Address family | IPv4, IPv6, or internal socket. |
+| Bind address | Loopback, private interface, public interface, or wildcard. |
+| Transport | TCP, UDP, QUIC, or other transport. |
+| Port | Local port number and externally exposed port if applicable. |
+| Process/service | Process name, PID, service unit, image, or workload. |
+| Protocol/application | HTTP, HTTPS, SSH, database protocol, custom protocol, or unknown. |
+| Owner | Technical owner and business owner. |
+| Purpose | Purpose, consumers, and dependencies. |
+| Exposure | Local, internal, partner, management, or public. |
+| Controls | Firewall, security group, authentication, TLS, monitoring, and rate limits. |
+| Evidence | Observation timestamp, data source, command/API result, and change record. |
+| Decision | Keep, restrict, migrate, monitor, or remove. |
 
-### 5.2 Xác định process sở hữu cổng
+### 5.2 Identifying the process owning a port
 
-Trên Linux, các công cụ read-only thường dùng để xem socket và process:
+On Linux, read-only tools commonly used to inspect sockets and processes:
 
 ~~~bash
 ss -lntup
@@ -128,7 +128,7 @@ ss -lnup
 lsof -nP -i
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-NetTCPConnection -State Listen
@@ -136,31 +136,31 @@ Get-NetUDPEndpoint
 Get-Process -Id <PID>
 ~~~
 
-Các lệnh này cần quyền phù hợp để hiển thị đầy đủ process. Kết quả có thể thay đổi theo thời điểm và namespace. Với container hoặc Kubernetes, cần đối chiếu host socket, container port, pod port, Service, Ingress và node port; một listener trong container không nhất thiết được công bố ra ngoài.
+These commands require appropriate privileges to display full process details. Results may vary by point in time and namespace. For containers or Kubernetes, cross-reference host sockets, container ports, pod ports, Services, Ingresses, and node ports; a listener inside a container is not necessarily exposed externally.
 
-### 5.3 Xác định dịch vụ từ nhiều bằng chứng
+### 5.3 Identifying services from multiple pieces of evidence
 
-Không nên nhận diện dịch vụ chỉ bằng số cổng hoặc banner. Kết hợp:
+Do not identify a service solely by port number or banner. Combine:
 
-- Process executable, command line, service manager và package.
-- Container image, pod metadata, deployment manifest và owner label.
-- Application configuration, service catalog và IaC.
-- Protocol handshake hoặc phản hồi dịch vụ trong giới hạn an toàn.
-- Firewall log, flow log, load balancer listener và network telemetry.
-- Consumer, dependency và change record.
+- Process executable, command line, service manager, and package.
+- Container image, pod metadata, deployment manifest, and owner labels.
+- Application configuration, service catalog, and IaC.
+- Protocol handshake or service response within safe limits.
+- Firewall logs, flow logs, load balancer listeners, and network telemetry.
+- Consumers, dependencies, and change records.
 
-Nếu không xác định được service, đánh dấu unknown và điều tra owner. Không gửi payload tùy ý hoặc thực hiện fingerprint mạnh trên production chỉ để nhận diện.
+If a service cannot be identified, mark it unknown and investigate the owner. Do not send arbitrary payloads or perform aggressive fingerprinting on production solely for identification.
 
-## 6. Xác định đường tiếp cận và exposure
+## 6. Determining reachability paths and exposure
 
-Một listener chỉ có thể bị tiếp cận qua những đường mạng cho phép. Cần theo dõi từ nguồn tới đích qua các lớp:
+A listener can only be reached through permitted network paths. Trace from source to destination across layers:
 
-1. DNS hoặc service discovery công bố hostname.
-2. Public IP, private IP, IPv6 hoặc địa chỉ nội bộ.
-3. Internet gateway, NAT, VPN, peering hoặc transit route.
-4. Firewall, security group, network ACL và host firewall.
-5. Load balancer, reverse proxy, ingress hoặc API gateway.
-6. Node, host, container, pod và process listener.
+1. DNS or service discovery publishing the hostname.
+2. Public IP, private IP, IPv6, or internal address.
+3. Internet gateway, NAT, VPN, peering, or transit route.
+4. Firewall, security group, network ACL, and host firewall.
+5. Load balancer, reverse proxy, ingress, or API gateway.
+6. Node, host, container, pod, and process listener.
 
 ~~~mermaid
 flowchart LR
@@ -173,130 +173,130 @@ flowchart LR
     H --> E
 ~~~
 
-Sơ đồ minh họa các lớp cần kiểm tra. Một rule ở edge không đủ nếu host firewall, IPv6 hoặc đường nội bộ vẫn cho phép kết nối ngoài dự kiến.
+The diagram illustrates the layers to check. A rule at the edge is insufficient if host firewalls, IPv6, or internal paths still allow unintended connections.
 
-### 6.1 Bind address và wildcard listener
+### 6.1 Bind addresses and wildcard listeners
 
-- Listener trên loopback thường chỉ nhận kết nối cục bộ, nhưng vẫn cần xem proxy hoặc local process nào có thể gọi.
-- Listener trên private interface chỉ giới hạn theo interface; cần xác minh routing và firewall.
-- Listener trên public interface có thể nhận kết nối từ Internet nếu đường mạng cho phép.
-- Bind vào wildcard address có thể lắng nghe trên nhiều interface; kiểm tra cả IPv4 và IPv6.
+- Listeners on loopback generally accept only local connections, though proxies or local processes able to call them still require review.
+- Listeners on private interfaces restrict by interface; routing and firewalls still require verification.
+- Listeners on public interfaces can accept Internet connections if network paths allow.
+- Binding to wildcard addresses can listen across multiple interfaces; check both IPv4 and IPv6.
 
-Không kết luận listener an toàn chỉ vì địa chỉ hiển thị là private. Một mạng nội bộ rộng hoặc kết nối VPN/peering có thể cho phép nhiều chủ thể tiếp cận.
+Do not conclude a listener is safe simply because the displayed address is private. A broad internal network or VPN/peering links may allow many actors to reach it.
 
-### 6.2 NAT, port mapping và load balancer
+### 6.2 NAT, port mapping, and load balancers
 
-Cổng public có thể được ánh xạ sang cổng khác ở backend. Ví dụ, load balancer nhận TCP 443 rồi chuyển tới cổng ứng dụng 8443. Cần ghi cả frontend port, backend port, protocol, health check, source range và policy.
+A public port can be mapped to a different backend port. For example, a load balancer accepts TCP 443 and forwards to application port 8443. Record frontend port, backend port, protocol, health checks, source ranges, and policies.
 
-Port forwarding trên router, firewall hoặc container runtime có thể công bố dịch vụ mà host inventory không thể hiện đầy đủ. Đối chiếu cấu hình NAT và listener thực tế để tránh bỏ sót đường truy cập.
+Port forwarding on routers, firewalls, or container runtimes can expose services not fully reflected in host inventories. Cross-reference NAT configurations with actual listeners to avoid missed access paths.
 
-### 6.3 IPv4, IPv6 và UDP
+### 6.3 IPv4, IPv6, and UDP
 
-Kiểm tra cả hai address family và transport cần thiết. Một policy chỉ áp dụng IPv4 có thể để hở listener IPv6; một scan chỉ TCP có thể bỏ sót UDP hoặc QUIC. Không giả định các rule IPv4 tự động tương đương với IPv6.
+Check both required address families and transports. A policy applied only to IPv4 may leave an IPv6 listener open; a TCP-only scan may miss UDP or QUIC. Do not assume IPv4 rules automatically equate to IPv6 rules.
 
-## 7. Đánh giá mức độ cần thiết và rủi ro
+## 7. Assessing necessity and risk
 
-Với mỗi cổng không chuẩn, đặt câu hỏi:
+For each non-standard port, ask:
 
-- Dịch vụ có mục đích nghiệp vụ rõ ràng không?
-- Owner có xác nhận và còn chịu trách nhiệm không?
-- Có consumer thực tế hay chỉ là cấu hình tồn dư?
-- Có thể bind vào loopback hoặc private interface thay vì wildcard/public không?
-- Nguồn kết nối có được giới hạn theo subnet, identity hoặc workload không?
-- Có authentication mạnh và authorization phù hợp không?
-- Kênh truyền có mã hóa và xác minh chứng thư khi cần không?
-- Dịch vụ, runtime và thư viện có được cập nhật không?
-- Log và alert có bao phủ listener cùng hành vi truy cập không?
-- Có phương án thay thế an toàn hơn hoặc cổng chuẩn qua gateway không?
+- Does the service have a clear business purpose?
+- Has the owner confirmed and retained accountability?
+- Are there active consumers or is it a leftover configuration?
+- Can it bind to loopback or a private interface instead of wildcard/public?
+- Are connection sources restricted by subnet, identity, or workload?
+- Are strong authentication and proper authorization enforced?
+- Is the transport encrypted with certificate verification where needed?
+- Are the service, runtime, and libraries patched?
+- Do logs and alerts cover the listener and access behavior?
+- Is there a safer alternative or a standard port via a gateway?
 
-### Ma trận quyết định tham khảo
+### Reference decision matrix
 
-| Tình trạng | Hướng xử lý |
+| Condition | Handling direction |
 |---|---|
-| Có owner, mục đích và consumer; kiểm soát tốt | Giữ, ghi baseline và giám sát thay đổi. |
-| Có nhu cầu nhưng exposure quá rộng | Thu hẹp bind address, source range, route hoặc identity. |
-| Dịch vụ hợp lệ nhưng giao thức/cấu hình yếu | Nâng cấp, thêm TLS/authentication hoặc chuyển qua gateway. |
-| Không rõ owner hoặc mục đích | Đưa vào hàng đợi xác minh, tăng giám sát và đặt hạn xử lý. |
-| Không còn dependency và được owner xác nhận | Lập kế hoạch tắt listener, gỡ rule và xác minh sau thay đổi. |
-| Có dấu hiệu public exposure ngoài dự kiến | Ưu tiên containment theo quy trình được phê duyệt và giữ bằng chứng. |
+| Owner, purpose, and consumers exist; controls are strong | Keep, record baseline, and monitor changes. |
+| Valid need exists, but exposure is too broad | Narrow bind address, source range, routes, or identity. |
+| Valid service, but protocol/configuration is weak | Upgrade, add TLS/authentication, or front with a gateway. |
+| Unclear owner or purpose | Place in verification queue, increase monitoring, and set remediation deadline. |
+| No remaining dependencies and owner-confirmed | Plan listener shutdown, rule removal, and post-change verification. |
+| Signs of unintended public exposure | Prioritize containment per approved process and preserve evidence. |
 
-## 8. Rà soát theo môi trường
+## 8. Reviewing by environment
 
-### 8.1 Máy chủ và hệ điều hành
+### 8.1 Hosts and operating systems
 
-- Đối chiếu listener với service manager, package và process.
-- Kiểm tra service tự khởi động, scheduled task và daemon phụ.
-- Xác minh host firewall cùng bind address.
-- Gỡ dịch vụ không dùng theo change process; không chỉ dừng process tạm thời nếu service sẽ tự khởi động lại.
-- Kiểm tra socket do ứng dụng tự tạo và cổng do agent/monitoring mở.
+- Reconcile listeners with service managers, packages, and processes.
+- Check autostart services, scheduled tasks, and auxiliary daemons.
+- Verify host firewalls alongside bind addresses.
+- Remove unused services via the change process; do not merely stop processes temporarily if services will auto-restart.
+- Check application-created sockets and ports opened by agents/monitoring.
 
 ### 8.2 Cloud
 
-- Kiểm tra security group, network ACL, route table, load balancer và public IP.
-- Đối chiếu cổng frontend/backend, target group, health check và listener rule.
-- Kiểm tra IPv6, internet gateway, NAT gateway và peering.
-- Rà soát cloud-managed service, database endpoint, cache và control plane.
-- Xác minh thay đổi bằng cloud audit log và IaC; phát hiện rule mở thủ công ngoài source of truth.
+- Check security groups, network ACLs, route tables, load balancers, and public IPs.
+- Reconcile frontend/backend ports, target groups, health checks, and listener rules.
+- Check IPv6, internet gateways, NAT gateways, and peering.
+- Review cloud-managed services, database endpoints, caches, and control planes.
+- Verify changes using cloud audit logs and IaC; detect rules opened manually outside the source of truth.
 
-### 8.3 Container và Kubernetes
+### 8.3 Containers and Kubernetes
 
-- Phân biệt containerPort, hostPort, NodePort, Service port và targetPort.
-- Kiểm tra Ingress/Gateway, LoadBalancer Service và host networking.
-- Xác minh NetworkPolicy và service mesh authorization.
-- Kiểm tra debug port, metrics port, admin endpoint và sidecar listener.
-- Đối chiếu manifest với runtime; cấu hình khai báo có thể khác trạng thái đang chạy.
+- Distinguish containerPort, hostPort, NodePort, Service port, and targetPort.
+- Check Ingress/Gateway, LoadBalancer Services, and host networking.
+- Verify NetworkPolicies and service mesh authorization.
+- Check debug ports, metrics ports, admin endpoints, and sidecar listeners.
+- Reconcile manifests with runtime; declared configurations may differ from running state.
 
-### 8.4 Thiết bị mạng và hệ thống quản trị
+### 8.4 Network appliances and management systems
 
-- Rà soát SSH, HTTPS management, SNMP, API quản trị và console.
-- Chỉ cho phép từ management network, bastion hoặc identity được phê duyệt.
-- Tắt giao diện quản trị không cần thiết và giới hạn giao thức yếu.
-- Ghi audit thay đổi cấu hình và phiên quản trị.
-- Không để management listener dùng chung phạm vi truy cập với user network nếu không có lý do.
+- Review SSH, HTTPS management, SNMP, management APIs, and consoles.
+- Allow access only from management networks, bastions, or approved identities.
+- Disable unneeded management interfaces and restrict weak protocols.
+- Audit configuration changes and administrative sessions.
+- Do not share management listener access scope with user networks without justification.
 
-### 8.5 Ứng dụng và dịch vụ dữ liệu
+### 8.5 Applications and data services
 
-- Xác định cổng của API, database, cache, broker, search engine và metrics.
-- Kiểm tra authentication, TLS, role và network allowlist.
-- Giới hạn listener tới consumer cần thiết.
-- Tách cổng quản trị, replication, metrics và application traffic khi kiến trúc hỗ trợ.
-- Không công khai giao diện quản trị hoặc giao thức dữ liệu chỉ để thuận tiện debug.
+- Identify ports for APIs, databases, caches, brokers, search engines, and metrics.
+- Check authentication, TLS, roles, and network allowlists.
+- Restrict listeners to required consumers.
+- Separate management, replication, metrics, and application traffic when architecture supports it.
+- Do not expose administrative interfaces or data protocols merely for debugging convenience.
 
-## 9. Cổng quản trị và dịch vụ nhạy cảm
+## 9. Administrative ports and sensitive services
 
-Một số dịch vụ có thể xuất hiện trên cổng không chuẩn nhưng vẫn mang quyền cao hoặc dữ liệu nhạy cảm. Đặc biệt chú ý:
+Some services may run on non-standard ports yet carry high privileges or sensitive data. Pay special attention to:
 
-- Remote administration và remote shell.
-- Database listener và management console.
-- Cache hoặc message broker không có authentication.
-- Metrics, tracing, profiling và debug endpoint.
-- Container runtime, orchestration API và control plane.
-- Backup, replication và storage management.
-- Service discovery, configuration server và secret-related endpoint.
+- Remote administration and remote shells.
+- Database listeners and management consoles.
+- Unauthenticated caches or message brokers.
+- Metrics, tracing, profiling, and debug endpoints.
+- Container runtimes, orchestration APIs, and control planes.
+- Backup, replication, and storage management.
+- Service discovery, configuration servers, and secret-related endpoints.
 
-Không dựa vào việc đổi cổng để bảo vệ dịch vụ. Security by obscurity không thay thế authentication, authorization, encryption, segmentation và logging. Nếu dịch vụ cần truy cập quản trị, hãy giới hạn nguồn và principal; nếu không cần, tắt listener.
+Do not rely on changing ports to protect a service. Security by obscurity does not replace authentication, authorization, encryption, segmentation, and logging. If a service requires administrative access, restrict sources and principals; if unneeded, shut down the listener.
 
-## 10. Kiểm tra an toàn và có phạm vi
+## 10. Safe, scoped testing
 
-### 10.1 Xác minh từ cấu hình
+### 10.1 Verifying from configurations
 
-Ưu tiên nguồn ít tác động: process list, socket inventory, IaC, firewall rule, cloud API, container manifest, service catalog và audit log. Các nguồn này giúp xác định cổng mà không cần tạo nhiều kết nối chủ động.
+Prefer low-impact sources: process lists, socket inventories, IaC, firewall rules, cloud APIs, container manifests, service catalogs, and audit logs. These sources identify ports without generating large volumes of active connections.
 
-### 10.2 Kiểm tra reachability
+### 10.2 Reachability testing
 
-Nếu được phê duyệt, kiểm tra từ các điểm đại diện trong scope:
+If authorized, test from representative in-scope vantage points:
 
-- Nguồn hợp lệ có thể kết nối tới cổng cần thiết.
-- Nguồn không được phép bị từ chối.
-- Kết quả đúng với IPv4/IPv6 và TCP/UDP được công bố.
-- Load balancer và backend có cùng policy mong muốn.
-- Kết quả có thể đối chiếu với firewall/flow log.
+- Legitimate sources can connect to required ports.
+- Unauthorized sources are denied.
+- Results match published IPv4/IPv6 and TCP/UDP specs.
+- Load balancers and backends enforce the intended policy consistently.
+- Results can be correlated with firewall/flow logs.
 
-Scan chủ động cần giới hạn host, port, tốc độ, thời gian và phương pháp. Không quét dải địa chỉ rộng hoặc tài sản bên thứ ba chỉ vì chúng nằm gần mục tiêu.
+Active scans must restrict hosts, ports, rates, timing, and methods. Do not scan broad address ranges or third-party assets simply because they sit near the target.
 
-### 10.3 Ví dụ lệnh kiểm tra có kiểm soát
+### 10.3 Example controlled check commands
 
-Các lệnh sau chỉ minh họa kiểm tra read-only trên máy hoặc phạm vi do tổ chức quản lý:
+The following commands only illustrate read-only checks on organization-managed machines or scopes:
 
 ~~~bash
 ss -lntup
@@ -308,131 +308,131 @@ Get-NetTCPConnection -State Listen
 Get-NetUDPEndpoint
 ~~~
 
-Nếu cần network scan, phải có phê duyệt riêng cho đúng target và cửa sổ kiểm thử. Ghi lại scope, rate limit và kết quả; không dùng scan như bằng chứng duy nhất để xác định owner hoặc mục đích dịch vụ.
+If network scanning is needed, obtain separate approval for exact targets and test windows. Record scope, rate limits, and results; do not use scans as sole proof to establish service owners or purposes.
 
-## 11. Ví dụ thực tế: ứng dụng nội bộ trên cổng 8443
+## 11. Practical example: internal application on port 8443
 
-Một ứng dụng quản trị chạy trên TCP 8443. Inventory chỉ ghi nhận HTTPS 443 ở load balancer, nhưng host scan nội bộ phát hiện listener 8443 trên wildcard address.
+An administrative application runs on TCP 8443. The inventory lists only HTTPS 443 at the load balancer, yet an internal host scan detects a listener on 8443 bound to the wildcard address.
 
-Quy trình rà soát:
+Review workflow:
 
-1. Xác định PID, process, service unit và owner của listener.
-2. Đối chiếu cấu hình load balancer: 443 có chuyển tới 8443 hay không.
-3. Xác định listener 8443 có thể truy cập từ user subnet, VPN, partner hoặc Internet không.
-4. Xác minh ứng dụng có authentication, authorization và TLS phù hợp không.
-5. Xác định consumer hợp lệ và dependency; hỏi owner về lý do bind wildcard.
-6. Nếu chỉ load balancer cần truy cập, thu hẹp bind address hoặc host firewall tới nguồn đó.
-7. Kiểm tra truy cập hợp lệ qua 443 vẫn hoạt động và truy cập trực tiếp từ nguồn không được phép bị từ chối.
-8. Cập nhật service catalog, IaC, firewall baseline và monitoring.
+1. Identify PID, process, service unit, and owner of the listener.
+2. Check load balancer configuration: whether 443 forwards to 8443.
+3. Determine whether listener 8443 is reachable from user subnets, VPN, partners, or the Internet.
+4. Verify the application enforces appropriate authentication, authorization, and TLS.
+5. Identify legitimate consumers and dependencies; ask the owner why it binds to wildcard.
+6. If only the load balancer needs access, narrow the bind address or host firewall to that source.
+7. Verify legitimate access via 443 still works and direct access from unauthorized sources is denied.
+8. Update service catalog, IaC, firewall baseline, and monitoring.
 
-Không tắt listener ngay khi chưa xác minh backend dependency. Mục tiêu là giảm khả năng tiếp cận trực tiếp, không làm hỏng luồng phục vụ hợp lệ.
+Do not shut down the listener before verifying backend dependencies. The goal is to eliminate direct reachability, not break legitimate serving flows.
 
-## 12. Ví dụ thực tế: phát hiện cổng UDP ngoài baseline
+## 12. Practical example: discovering an out-of-baseline UDP port
 
-Một node có UDP listener mà không xuất hiện trong tài liệu. Kết quả kiểm tra TCP trước đó không phát hiện dịch vụ này.
+A node has a UDP listener absent from documentation. Previous TCP checks missed this service.
 
-- Xác định process hoặc container sở hữu socket.
-- Kiểm tra protocol, cấu hình và consumer dự kiến.
-- Đối chiếu flow log, firewall và network policy.
-- Xác định listener bind trên IPv4, IPv6 hay cả hai.
-- Kiểm tra dịch vụ có phải discovery, telemetry hoặc giao thức ứng dụng hợp lệ không.
-- Nếu không có nhu cầu, xác nhận owner và dependency trước khi tắt.
-- Nếu hợp lệ, cập nhật inventory và giới hạn nguồn truy cập.
+- Identify the process or container owning the socket.
+- Inspect the protocol, configuration, and expected consumers.
+- Cross-check flow logs, firewalls, and network policies.
+- Determine whether the listener binds on IPv4, IPv6, or both.
+- Check whether the service is valid discovery, telemetry, or an application protocol.
+- If unneeded, confirm owners and dependencies before shutting down.
+- If legitimate, update the inventory and restrict access sources.
 
-Không gửi datagram tùy ý hoặc payload không rõ tác động để nhận diện dịch vụ trên production. Ưu tiên cấu hình và telemetry; chỉ thực hiện protocol probe có kiểm soát khi được cho phép.
+Do not send arbitrary datagrams or payloads of unknown impact to identify services in production. Prefer configuration and telemetry; run controlled protocol probes only when permitted.
 
-## 13. Quản lý thay đổi và drift
+## 13. Change management and drift
 
-Non-standard port review không phải hoạt động một lần. Listener có thể xuất hiện sau deploy, cài package, thay đổi container image, mở rule cloud hoặc troubleshooting.
+Non-standard port review is not a one-time activity. Listeners can appear after deployments, package installations, container image updates, cloud rule openings, or troubleshooting.
 
-Đưa kiểm soát vào vòng đời:
+Embed controls into the lifecycle:
 
-- Yêu cầu khai báo port/protocol, owner, purpose và consumer trong service catalog hoặc deployment manifest.
-- Kiểm tra IaC và policy trước khi tạo listener hoặc mở rule.
-- Review thay đổi firewall, security group, load balancer, ingress và port mapping.
-- Phát hiện listener mới hoặc listener thay đổi bind address.
-- Cảnh báo cổng public mới, cổng quản trị từ nguồn bất thường và dịch vụ không có owner.
-- Định kỳ xác nhận ngoại lệ, consumer và ngày hết hạn.
-- Khi decommission, gỡ listener, port mapping, firewall rule, DNS và monitoring exception liên quan.
+- Require declaring port/protocol, owner, purpose, and consumers in the service catalog or deployment manifest.
+- Check IaC and policies before creating listeners or opening rules.
+- Review changes to firewalls, security groups, load balancers, ingresses, and port mappings.
+- Detect new listeners or listeners changing bind addresses.
+- Alert on new public ports, administrative ports from unusual sources, and ownerless services.
+- Periodically re-confirm exceptions, consumers, and expiration dates.
+- When decommissioning, remove related listeners, port mappings, firewall rules, DNS, and monitoring exceptions.
 
-Một thay đổi được allowlist vẫn cần được ghi audit. Không tắt cảnh báo chỉ vì một pipeline hoặc team thường xuyên mở cổng; credential hoặc automation có thể bị lạm dụng.
+An allowlisted change still requires audit logging. Do not suppress alerts merely because a pipeline or team frequently opens ports; credentials or automation can be abused.
 
-## 14. Bằng chứng và báo cáo review
+## 14. Evidence and review reporting
 
-Mỗi kết luận nên có:
+Each conclusion should include:
 
-- Asset ID, hostname, environment và owner.
-- Local port, externally exposed port, transport và address family.
-- Bind address, process/service, protocol và thời điểm quan sát.
-- Source/destination zone, firewall rule, NAT hoặc load balancer mapping.
-- Consumer, business purpose và dependency.
-- Authentication, encryption, authorization và logging controls.
-- Bằng chứng từ cấu hình, API, flow log hoặc kiểm tra reachability.
-- Quyết định keep/restrict/migrate/remove và lý do.
-- Owner hành động, thời hạn và tiêu chí xác minh.
+- Asset ID, hostname, environment, and owner.
+- Local port, externally exposed port, transport, and address family.
+- Bind address, process/service, protocol, and observation timestamp.
+- Source/destination zones, firewall rules, NAT, or load balancer mappings.
+- Consumers, business purpose, and dependencies.
+- Authentication, encryption, authorization, and logging controls.
+- Evidence from configurations, APIs, flow logs, or reachability checks.
+- Decision to keep/restrict/migrate/remove and rationale.
+- Action owner, deadline, and verification criteria.
 
-Tránh lưu credential, payload nhạy cảm hoặc dữ liệu ứng dụng không cần thiết. Nếu không xác định được dịch vụ, ghi trạng thái unknown và mức tin cậy thay vì đoán tên service.
+Avoid storing credentials, sensitive payloads, or unnecessary application data. If a service cannot be identified, record status unknown and confidence level rather than guessing the service name.
 
-## 15. Kiểm thử và xác minh sau thay đổi
+## 15. Testing and post-change verification
 
-| Ca kiểm thử | Mục tiêu | Kết quả mong đợi |
+| Test case | Objective | Expected result |
 |---|---|---|
-| Listener inventory | Xác nhận process và cổng đang lắng nghe. | Khớp service catalog hoặc có finding cần xác minh. |
-| IPv4/IPv6 | Kiểm tra cả hai address family. | Không có listener hoặc đường truy cập ngoài baseline. |
-| TCP/UDP | Xác minh đúng transport. | Chỉ transport cần thiết được công bố. |
-| Source restriction | Kiểm tra từ vùng được phép và không được phép. | Positive path hoạt động; negative path bị từ chối. |
-| NAT/LB mapping | Đối chiếu frontend và backend port. | Mapping đúng, không có backend bypass ngoài dự kiến. |
-| Container exposure | Kiểm tra hostPort, NodePort, Ingress và Service. | Chỉ endpoint cần thiết được công bố. |
-| Authentication/TLS | Xác minh kiểm soát dịch vụ. | Kết nối phải xác thực và bảo vệ theo baseline. |
-| Drift detection | Thêm listener hoặc rule test trong môi trường kiểm thử. | Hệ thống phát hiện, gán owner và tạo cảnh báo. |
-| Decommission | Tắt dịch vụ theo change plan. | Listener, mapping và rule dư thừa được gỡ; dependency hợp lệ vẫn chạy. |
+| Listener inventory | Confirm active processes and listening ports. | Matches service catalog or yields findings to verify. |
+| IPv4/IPv6 | Check both address families. | No listeners or access paths outside baseline. |
+| TCP/UDP | Verify intended transports. | Only required transports are exposed. |
+| Source restriction | Test from permitted and unpermitted zones. | Positive path works; negative path is denied. |
+| NAT/LB mapping | Reconcile frontend and backend ports. | Accurate mapping with no unintended backend bypass. |
+| Container exposure | Inspect hostPort, NodePort, Ingress, and Service. | Only needed endpoints are exposed. |
+| Authentication/TLS | Verify service controls. | Connections authenticate and enforce baseline protection. |
+| Drift detection | Add a test listener or rule in a test environment. | System detects, assigns owner, and generates an alert. |
+| Decommission | Shut down service per change plan. | Redundant listeners, mappings, and rules are removed; valid dependencies keep running. |
 
-Kiểm thử sau thay đổi phải bao gồm cả positive và negative case. Việc cổng không còn phản hồi từ một nguồn không chứng minh listener đã bị tắt; xác minh cả host state và các đường mạng liên quan.
+Post-change testing must include both positive and negative cases. A port ceasing to respond from one source does not prove the listener was disabled; verify both host state and related network paths.
 
-## 16. Sai lầm thường gặp
+## 16. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách cải thiện |
+| Mistake | Why it is dangerous | How to improve |
 |---|---|---|
-| Coi mọi cổng không chuẩn là độc hại | Có thể làm gián đoạn ứng dụng hợp lệ. | Xác minh owner, purpose và dependency trước khi thay đổi. |
-| Coi đổi cổng là biện pháp bảo mật | Dịch vụ vẫn có thể bị phát hiện và khai thác. | Dùng authentication, authorization, TLS và segmentation. |
-| Chỉ scan TCP/IPv4 | Bỏ sót UDP, QUIC hoặc IPv6. | Kiểm kê transport và address family đầy đủ. |
-| Chỉ xem firewall rule | Không biết process thực tế và đường NAT/LB. | Đối chiếu host listener, cloud config, mapping và flow log. |
-| Chỉ xem host listener | Có thể bỏ sót public mapping hoặc service mesh. | Kiểm tra toàn bộ đường từ source tới backend. |
-| Dựa vào banner để gán service | Banner có thể sai, bị ẩn hoặc giả mạo. | Kết hợp process, config, owner và protocol evidence. |
-| Đóng cổng không kiểm tra dependency | Có thể làm hỏng backup, monitoring hoặc tích hợp. | Xác minh consumer và thử nghiệm theo change plan. |
-| Bỏ qua ngoại lệ tạm thời | Cổng mở có thể tồn tại vô thời hạn. | Gắn owner, expiry, review và drift alert. |
+| Treating every non-standard port as malicious | May disrupt legitimate applications. | Verify owner, purpose, and dependencies before making changes. |
+| Treating port changes as a security measure | Services can still be discovered and exploited. | Use authentication, authorization, TLS, and segmentation. |
+| Scanning only TCP/IPv4 | Misses UDP, QUIC, or IPv6. | Inventory all transports and address families completely. |
+| Checking only firewall rules | Misses actual processes and NAT/LB paths. | Cross-check host listeners, cloud configs, mappings, and flow logs. |
+| Checking only host listeners | May miss public mappings or service meshes. | Trace the full path from source to backend. |
+| Relying on banners to assign services | Banners can be wrong, hidden, or spoofed. | Combine process, config, owner, and protocol evidence. |
+| Closing ports without checking dependencies | May break backups, monitoring, or integrations. | Verify consumers and test per change plan. |
+| Neglecting temporary exceptions | Open ports can persist indefinitely. | Attach owner, expiry, review, and drift alerts. |
 
-## 17. Checklist non-standard port review
+## 17. Non-standard port review checklist
 
-- [ ] Đã kiểm kê listener TCP/UDP và address family trên tài sản trong scope.
-- [ ] Đã xác định bind address, process, service, container và owner.
-- [ ] Đã đối chiếu cổng local với frontend/backend port, NAT và load balancer.
-- [ ] Đã kiểm tra IPv4, IPv6, UDP, QUIC và các đường mạng liên quan khi áp dụng.
-- [ ] Mỗi cổng có business purpose, consumer và dependency được xác nhận.
-- [ ] Cổng quản trị, database, debug, metrics và control plane được bảo vệ riêng.
-- [ ] Source range, identity, authentication, TLS và authorization phù hợp.
-- [ ] Không có listener hoặc port mapping không rõ owner bị công khai ngoài dự kiến.
-- [ ] Thay đổi được ghi trong IaC/service catalog và có audit.
-- [ ] Ngoại lệ có approver, owner, scope và ngày hết hạn.
-- [ ] Đã kiểm thử positive/negative reachability và xác minh host state.
-- [ ] Listener/rule dư thừa được decommission có kiểm chứng.
+- [ ] TCP/UDP listeners and address families are inventoried on in-scope assets.
+- [ ] Bind addresses, processes, services, containers, and owners are identified.
+- [ ] Local ports are reconciled with frontend/backend ports, NAT, and load balancers.
+- [ ] IPv4, IPv6, UDP, QUIC, and relevant network paths are checked where applicable.
+- [ ] Each port has a confirmed business purpose, consumers, and dependencies.
+- [ ] Administrative, database, debug, metrics, and control plane ports are separately protected.
+- [ ] Source ranges, identities, authentication, TLS, and authorization are appropriate.
+- [ ] No ownerless listeners or port mappings are unintentionally exposed publicly.
+- [ ] Changes are recorded in IaC/service catalog and audited.
+- [ ] Exceptions have approvers, owners, scope, and expiration dates.
+- [ ] Positive/negative reachability tests are executed and host states verified.
+- [ ] Redundant listeners/rules are decommissioned with verification.
 
-## 18. Tự kiểm tra
+## 18. Self-check
 
-**Tình huống 1:** Một ứng dụng nội bộ dùng TCP 8443 thay vì 443. Có thể kết luận đây là rủi ro cao và đóng cổng ngay không?
+**Scenario 1:** An internal application uses TCP 8443 instead of 443. Can you conclude this is high risk and close the port immediately?
 
-**Gợi ý trả lời:** Không. Cần xác định service, owner, consumer, mapping, exposure, authentication và TLS. Nếu cổng chỉ phục vụ backend hợp lệ, có thể giữ nhưng giới hạn nguồn và ghi baseline. Nếu không có nhu cầu, lên kế hoạch decommission sau khi kiểm tra dependency.
+**Suggested answer:** No. Determine the service, owner, consumers, mapping, exposure, authentication, and TLS. If the port serves only valid backends, keep it while restricting sources and recording the baseline. If unneeded, plan decommissioning after checking dependencies.
 
-**Tình huống 2:** Firewall chỉ cho phép TCP 443 từ Internet. Có thể kết luận không có dịch vụ public nào khác không?
+**Scenario 2:** The firewall permits only TCP 443 from the Internet. Can you conclude no other public services exist?
 
-**Gợi ý trả lời:** Chưa. Cần kiểm tra UDP, IPv6, NAT, load balancer, host firewall, cloud security group và các interface khác. Rule ở một lớp không chứng minh toàn bộ đường truy cập đã được đóng.
+**Suggested answer:** Not yet. Check UDP, IPv6, NAT, load balancers, host firewalls, cloud security groups, and other interfaces. A rule at one layer does not prove all access paths are closed.
 
-**Tình huống 3:** Một UDP listener không có trong inventory. Bước đầu tiên nên là gì?
+**Scenario 3:** A UDP listener is absent from the inventory. What should the first step be?
 
-**Gợi ý trả lời:** Xác định process/container và owner bằng nguồn read-only, đối chiếu cấu hình cùng flow log, sau đó xác định purpose và consumer. Không gửi payload tùy ý hoặc tắt dịch vụ trước khi hiểu dependency và phạm vi.
+**Suggested answer:** Identify the owning process/container and owner using read-only sources, cross-check configurations and flow logs, then determine purpose and consumers. Do not send arbitrary payloads or shut down the service before understanding dependencies and scope.
 
-**Bài tập áp dụng:** Chọn một máy chủ hoặc namespace thử nghiệm do tổ chức quản lý. Thu thập listener TCP/UDP, xác định process, bind address, IPv4/IPv6, owner và consumer. Đối chiếu host firewall với network/cloud policy và port mapping. Chọn một cổng không chuẩn, lập quyết định keep/restrict/remove, thiết kế positive/negative test, tiêu chí dừng và bằng chứng cần lưu. Chỉ thực hiện trong phạm vi được phép.
+**Applied exercise:** Select an organization-managed test host or namespace. Collect TCP/UDP listeners, identifying processes, bind addresses, IPv4/IPv6, owners, and consumers. Reconcile host firewalls with network/cloud policies and port mappings. Pick one non-standard port, formulate a keep/restrict/remove decision, design positive/negative tests, stop criteria, and evidence to save. Execute only within authorized scope.
 
-## Kết luận
+## Conclusion
 
-Non-standard port review giúp phát hiện listener và đường truy cập không được phản ánh đầy đủ trong baseline. Cần xác minh số cổng cùng transport, process, bind address, owner, consumer và toàn bộ đường mạng qua firewall, NAT, load balancer, cloud và container. Cổng khác mặc định không tự động là nguy hiểm, nhưng cổng không rõ mục đích hoặc bị công khai sai có thể trở thành điểm vào bị bỏ sót. Quyết định giữ, giới hạn hay loại bỏ phải dựa trên bằng chứng, dependency, kiểm thử có phạm vi và giám sát drift liên tục.
+Non-standard port review uncovers listeners and access paths not fully reflected in baselines. Verify port numbers alongside transports, processes, bind addresses, owners, consumers, and full network paths through firewalls, NAT, load balancers, cloud, and containers. Non-default ports are not inherently dangerous, but ports with unclear purpose or improper public exposure can become overlooked entry points. Decisions to keep, restrict, or remove must rely on evidence, dependencies, scoped testing, and continuous drift monitoring.

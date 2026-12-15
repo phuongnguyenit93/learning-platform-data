@@ -1,152 +1,152 @@
-# Thời hạn của challenge xác minh tăng cường (Step up challenge timeout)
+# Step-Up Challenge Timeout
 
-## 1. Timeout quyết định khi nào một phản hồi còn được chấp nhận
+## 1. Timeout Determines When a Response Is Still Accepted
 
-Trong chương **Step Up Verification** của module khôi phục tài khoản, challenge là một yêu cầu xác minh cụ thể mà backend phát hành để người dùng chứng minh quyền kiểm soát một phương tiện hoặc cung cấp bằng chứng phù hợp. Challenge có thể yêu cầu nhập mã được gửi đến kênh đã đăng ký, thực hiện xác thực bằng passkey còn dùng được, hoặc hoàn tất một bước trong phương án recovery.
+In the **Step Up Verification** chapter of the account recovery module, a challenge is a specific verification request issued by the backend for the user to prove control over an authenticator or supply appropriate evidence. A challenge may require entering a code sent to a registered channel, authenticating with a still-usable passkey, or completing a step in a recovery option.
 
-**Challenge timeout** là giới hạn thời gian backend cho phép hoàn tất challenge đó. Sau giới hạn này, phản hồi phải bị từ chối dù mã hoặc chữ ký vẫn đúng về mặt tính toán.
+**Challenge timeout** is the time limit within which the backend allows that challenge to be completed. After this limit, responses must be rejected even if the code or signature is still mathematically valid.
 
-Ví dụ, Lan mất điện thoại TOTP nhưng còn khóa bảo mật dự phòng. Ứng dụng phát challenge cho khóa dự phòng lúc 09:00, hết hạn lúc 09:03. Lan mở hộp thoại rồi chuyển sang việc khác. Đến 09:08, trình duyệt mới gửi assertion về. Một chữ ký hợp lệ không đủ để biến challenge đã hết hạn thành challenge còn hiệu lực.
+For example, Lan loses her TOTP phone but still has a backup security key. The application issues a challenge for the backup key at 09:00, expiring at 09:03. Lan opens the prompt and gets distracted by something else. At 09:08, the browser finally submits the assertion. A valid signature is not enough to turn an expired challenge into an active challenge.
 
-Thiết kế timeout nhằm hạn chế thời gian khai thác challenge bị lộ, giảm khả năng dùng lại phản hồi cũ và buộc việc cấp quyền dựa trên bằng chứng còn phù hợp. Timeout phải đi cùng kiểm tra đúng tài khoản, đúng giao dịch, đúng thao tác và sử dụng một lần; một thời hạn ngắn không tự thay thế các kiểm tra đó.
+Timeout design aims to limit the exploitation window of an exposed challenge, reduce reuse of stale responses, and force authorization decisions to rest on still-relevant evidence. Timeout must accompany checks for the right account, right transaction, right operation, and single-use enforcement; a short lifetime does not replace those checks.
 
-Sau bài này, người học có thể thiết kế thời hạn ở từng lớp, xử lý resend và phản hồi đến muộn, xác định thời điểm chấp nhận ở backend, và duy trì quyền giới hạn khi recovery chưa hoàn tất.
+After this lesson, learners can design lifetimes at each layer, handle resends and late responses, define the acceptance timestamp on the backend, and maintain restricted permissions while recovery remains incomplete.
 
-## 2. Tách các loại thời hạn
+## 2. Separating Types of Lifetimes
 
-Không nên dùng một biến timeout chung cho mọi thứ trong luồng recovery.
+Do not use a single shared timeout variable for everything in the recovery flow.
 
-| Loại thời hạn | Đối tượng được giới hạn | Khi hết hạn |
+| Lifetime Type | Bounded Object | When Expired |
 | --- | --- | --- |
-| Thời hạn challenge | Một yêu cầu xác minh đã phát hành | Không nhận thêm phản hồi cho challenge đó |
-| Cửa sổ hợp lệ của mã | Mã gửi ngoài băng, bước thời gian TOTP hoặc token cụ thể | Không nhận mã ngoài điều kiện của cơ chế đó |
-| Độ mới của bằng chứng | Khoảng thời gian được phép sử dụng kết quả đã xác minh | Cần xác minh lại nếu thao tác yêu cầu bằng chứng mới hơn |
-| Thời hạn grant step-up | Quyền ngắn hạn cho một thao tác sau xác minh | Không thực hiện thao tác bằng grant đó |
-| Thời hạn phiên recovery | Quyền truy cập phiên giới hạn đang xử lý | Cần khôi phục phiên theo cơ chế được thiết kế |
-| Thời hạn giao dịch recovery | Toàn bộ hồ sơ xử lý của một yêu cầu | Đóng yêu cầu hoặc chuyển sang quy trình tiếp tục được kiểm soát |
-| Thời gian chờ gửi lại | Tần suất phát hoặc gửi challenge | Chỉ quyết định lúc nào được xin gửi lại |
-| Thời gian chờ bảo vệ | Khoảng trì hoãn trước thay đổi nhạy cảm | Vẫn cần đáp ứng các điều kiện bằng chứng và quyền |
+| Challenge lifetime | A single issued verification request | Accept no further responses for that challenge |
+| Code validity window | Out-of-band code, TOTP time-step, or specific token | Accept no code outside that mechanism's conditions |
+| Evidence freshness | Window during which a verified result may be used | Must re-verify if an operation requires fresher evidence |
+| Step-up grant lifetime | Short-lived permission for an operation post-verification | Do not execute the operation using that grant |
+| Recovery session lifetime | Access rights of the active restricted session | Must recover the session via a designed mechanism |
+| Recovery transaction lifetime | Entire processing record of one request | Close the request or move to a controlled continuation process |
+| Resend cooldown | Frequency of issuing or sending challenges | Governs only when a resend may be requested |
+| Protection waiting period | Delay before a sensitive change | Still requires satisfying evidence and authorization conditions |
 
-Phiên có thể hết hạn trước giao dịch; giao dịch còn tồn tại không cho phép bất kỳ trình duyệt nào tự nối lại. Việc tiếp tục cần một cơ chế chứng minh quyền truy cập giao dịch.
+A session can expire before the transaction; an existing transaction does not permit any arbitrary browser to reconnect automatically. Continuation requires a mechanism proving access to the transaction.
 
-Một kết quả đã được backend chấp nhận đúng hạn có thể được sử dụng sau khi challenge gốc hết hạn nếu độ mới của bằng chứng và grant vẫn đáp ứng policy. Ngược lại, giữ trình duyệt mở không giúp một challenge chưa hoàn tất kéo dài thời gian hiệu lực.
+A result already accepted by the backend on time can be used after the original challenge expires if evidence freshness and the grant still satisfy policy. Conversely, keeping a browser tab open does not extend the validity of an incomplete challenge.
 
-OWASP yêu cầu thực thi thời hạn phiên ở phía server; bộ đếm phía client không thể quyết định hiệu lực bảo mật. Xem [OWASP: Session Expiration](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-expiration).
+OWASP requires enforcing session expiration on the server side; client-side timers cannot govern security validity. See [OWASP: Session Expiration](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#session-expiration).
 
-## 3. Định nghĩa mốc thời gian trước khi chọn con số
+## 3. Defining Timestamps Before Picking Numbers
 
-Một policy timeout cần trả lời ít nhất bốn câu hỏi:
+A timeout policy must answer at least four questions:
 
-1. Đồng hồ bắt đầu chạy khi nào?
-2. Điều kiện nào tạo deadline hiệu lực?
-3. Thời điểm nào được xem là đã chấp nhận phản hồi?
-4. Sau khi chấp nhận, bằng chứng được dùng đến lúc nào và cho việc gì?
+1. When does the clock start ticking?
+2. What conditions form the effective deadline?
+3. What moment counts as accepting the response?
+4. After acceptance, until when and for what may the evidence be used?
 
-### 3.1. Điểm bắt đầu
+### 3.1. Starting Point
 
-Trong mô hình của bài, challenge bắt đầu có hiệu lực khi backend lưu thành công bản ghi phát hành. Không lấy thời điểm người dùng nhìn thấy giao diện, thời điểm SMS được mở hoặc một timestamp do client khai báo làm điểm bắt đầu.
+In this lesson's model, a challenge becomes active when the backend successfully persists the issuance record. Never use the moment the user views the UI, the moment an SMS is opened, or a client-reported timestamp as the starting point.
 
-Nếu challenge được đưa vào hàng đợi gửi SMS, thời gian nằm trong hàng đợi vẫn tiêu tốn thời hạn đã cấp. Một delivery receipt không tự làm dịch chuyển expiresAt. Nếu thời hạn còn quá ít, hệ thống có thể không gửi mã cũ và đề nghị người dùng tạo challenge mới theo giới hạn hiện có.
+If a challenge sits in an SMS sending queue, queue time still consumes the granted lifetime. A delivery receipt does not shift expiresAt forward. If too little lifetime remains, the system may skip sending the old code and prompt the user to create a new challenge within existing limits.
 
-Một hệ thống có thể chọn tạo challenge muộn hơn, gần lúc gửi thực tế, nhưng phải xác định rõ trạng thái trước phát hành và tính thời hạn từ mốc backend có thể kiểm soát. Không được vô tình tạo một mã có hiệu lực vô hạn chỉ vì chưa nhận được thông báo giao hàng.
+A system may choose to create the challenge later, closer to actual sending, but must define pre-issuance state clearly and compute lifetime from a backend-controllable anchor. Never accidentally create an infinitely valid code merely because a delivery notification has not arrived.
 
-### 3.2. Deadline hiệu lực
+### 3.2. Effective Deadline
 
-Với challenge chưa hoàn tất, deadline hiệu lực có thể được tính như sau:
+For an incomplete challenge, the effective deadline can be computed as:
 
 ~~~text
 effectiveDeadline = min(
     challenge.expiresAt,
     recoveryTransaction.expiresAt,
-    deadlineBắtBuộcCủaPhươngThức
+    mandatoryMethodDeadline
 )
 
-còn_hạn = decisionTime < effectiveDeadline
-hết_hạn = decisionTime >= effectiveDeadline
+valid = decisionTime < effectiveDeadline
+expired = decisionTime >= effectiveDeadline
 ~~~
 
-Nếu phương thức không có một deadline riêng, bỏ thành phần đó. Việc phiên recovery còn được phép hoạt động được kiểm tra đồng thời, bao gồm cả idle timeout nếu có.
+If a method has no separate deadline, omit that term. Whether the recovery session remains permitted is checked simultaneously, including any idle timeout.
 
-Độ chính xác cần nhất quán: nếu backend so sánh tới mili giây, các lớp lưu trữ và API không nên âm thầm làm tròn theo cách gia hạn thêm. Trường hợp đúng bằng deadline phải có kết quả xác định; bài này chọn từ chối tại mốc bằng.
+Precision must be consistent: if the backend compares down to milliseconds, storage layers and APIs must not silently round in ways that grant extra time. Exact equality with the deadline must have a deterministic outcome; this lesson chooses rejection at equality.
 
-### 3.3. Thời điểm chấp nhận
+### 3.3. Acceptance Timestamp
 
-Mô hình của bài chọn **thời điểm cập nhật nguyên tử challenge từ ISSUED sang CONSUMED sau khi đã kiểm chứng phản hồi** làm thời điểm chấp nhận. Tại điểm đó, backend kiểm tra lại thời hạn và các ràng buộc đang có hiệu lực.
+This lesson's model chooses **the moment of atomically updating the challenge from ISSUED to CONSUMED after verifying the response** as the acceptance timestamp. At that point, the backend re-checks the lifetime and active bindings.
 
-Các mốc sau không đủ để thay thế:
+The following moments are insufficient substitutes:
 
-- Người dùng bấm nút trước deadline.
-- Trình duyệt ghi một timestamp trước deadline.
-- API gateway nhận request trước deadline.
-- Một worker bắt đầu kiểm tra chữ ký trước deadline.
-- Một request đã đọc trạng thái ISSUED trước khi chờ khóa dữ liệu.
+- User clicks the button before the deadline.
+- Browser records a timestamp before the deadline.
+- API gateway receives the request before the deadline.
+- A worker begins checking the signature before the deadline.
+- A request already read ISSUED state before waiting for a data lock.
 
-Ví dụ, API nhận request lúc 09:02:59 nhưng tới 09:03:02 mới hoàn tất kiểm chứng và có thể tiêu thụ challenge hết hạn lúc 09:03:00. Theo policy này, kết quả là hết hạn.
+For example, the API receives a request at 09:02:59, but finishes verification and can consume the challenge (which expired at 09:03:00) only at 09:03:02. Under this policy, the outcome is expired.
 
-Đây là lựa chọn policy minh họa nhằm có ranh giới rõ ràng. Nếu sản phẩm dùng một quy tắc khác về thời điểm tiếp nhận, quy tắc đó cần được đặc tả và giới hạn việc xử lý tiếp theo; không thể chỉ tin timestamp từ client.
+This is an illustrative policy choice to establish a clear boundary. If a product uses a different acceptance-time rule, that rule must be specified and bounded for subsequent processing; never trust client timestamps alone.
 
-### 3.4. Thời điểm chấp nhận và thời điểm commit
+### 3.4. Acceptance Timestamp vs. Commit Timestamp
 
-Một transaction có thể tiêu thụ challenge ngay trước deadline rồi commit ngay sau đó. Theo định nghĩa trên, điều kiện thời gian được xét tại phép chuyển trạng thái nguyên tử, và chỉ có hiệu lực nếu transaction commit thành công.
+A transaction may consume the challenge right before the deadline and commit immediately afterward. By the definition above, the time condition is evaluated at the atomic state transition, and takes effect only if the transaction commits successfully.
 
-Không nên mô tả quy tắc đó thành “mọi commit đều xảy ra trước deadline”. Nếu cần ràng buộc thao tác nhạy cảm ở bước sau, phải kiểm tra grant và các điều kiện của thao tác tại bước sau. Các transaction cũng cần ngắn và có giới hạn thời gian xử lý để tránh giữ quyết định ở trạng thái chưa commit quá lâu.
+Do not describe that rule as "every commit occurs before the deadline." If subsequent sensitive operations must be constrained, verify the grant and operation conditions at the subsequent step. Transactions must also be short and bounded in processing time to avoid holding an uncommitted decision open too long.
 
-## 4. Chọn thời hạn theo cơ chế xác minh
+## 4. Choosing Lifetimes by Verification Mechanism
 
-Các con số trong bảng sau là **cấu hình giả định để minh họa**, không phải giá trị mặc định hay khuyến nghị chung cho mọi sản phẩm.
+The numbers in the table below are **hypothetical configurations for illustration**, not defaults or universal recommendations for every product.
 
-| Thành phần trong ứng dụng giả định | Giá trị minh họa | Cách hiểu |
+| Component in Hypothetical App | Illustrative Value | Interpretation |
 | --- | --- | --- |
-| Challenge passkey | 3 phút | Backend không chấp nhận assertion sau deadline |
-| Challenge mã ngoài băng | 5 phút | Phải đáp ứng cả giới hạn của phương thức và policy áp dụng |
-| Grant thay một authenticator | 2 phút | Chỉ dùng cho thao tác đã được duyệt |
-| Độ mới của bằng chứng dùng cho grant | 5 phút | Tính từ thời điểm xác minh thực tế |
-| Giao dịch recovery tự phục vụ | 30 phút | Resend không tự khởi động lại khoảng này |
-| Khoảng chờ gửi lại | 30 giây | Không làm mã hiện tại sống lâu hơn |
+| Passkey challenge | 3 minutes | Backend accepts no assertion after the deadline |
+| Out-of-band code challenge | 5 minutes | Must satisfy both method limits and applicable policy |
+| Grant to replace an authenticator | 2 minutes | Used solely for the approved operation |
+| Freshness of evidence used for grant | 5 minutes | Measured from actual verification timestamp |
+| Self-service recovery transaction | 30 minutes | Resending does not automatically restart this window |
+| Resend cooldown | 30 seconds | Does not make the current code live longer |
 
-Cần lựa chọn dựa trên tác động của thao tác, đặc điểm kênh gửi, thời gian thao tác thực tế, nhu cầu tiếp cận và quy định kỹ thuật áp dụng. Không chọn thời hạn dài chỉ để che độ trễ bất thường của nhà cung cấp.
+Choices must reflect operation impact, delivery channel traits, real user interaction time, accessibility needs, and applicable technical standards. Never pick long lifetimes merely to mask abnormal provider latency.
 
-### 4.1. Mã xác thực ngoài băng
+### 4.1. Out-of-Band Authentication Codes
 
-Đối với xác thực ngoài băng thuộc phạm vi NIST SP 800-63B-4, việc xác thực phải hoàn tất trong mười phút; một secret chỉ được chấp nhận một lần. Phát sinh secret mới không được đặt lại bộ đếm xác thực thất bại. Xem [NIST: Out-of-Band Devices](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#ooba).
+For out-of-band authentication within the scope of NIST SP 800-63B-4, authentication must complete within ten minutes; a secret may be accepted only once. Generating a new secret must not reset the failed authentication counter. See [NIST: Out-of-Band Devices](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#ooba).
 
-Mười phút ở đây là giới hạn của cơ chế được nêu, không phải lý do để mọi challenge đều sống mười phút. Policy có thể chọn thời hạn ngắn hơn và vẫn cần giới hạn thử mã.
+Ten minutes here is the ceiling for the stated mechanism, not a reason for every challenge to live ten minutes. Policy may pick shorter lifetimes and still needs code-guessing limits.
 
 ### 4.2. TOTP
 
-TOTP có cửa sổ kiểm tra dựa vào bước thời gian của authenticator. Thời hạn của giao dịch step-up là một lớp khác. Trong mô hình của bài, backend chỉ chấp nhận khi **cả cửa sổ mã lẫn challenge step-up đều hợp lệ**.
+TOTP has a verification window based on the authenticator's time-step. The lifetime of the step-up transaction is a separate layer. In this lesson's model, the backend accepts only when **both the code window and the step-up challenge are valid**.
 
-Không tăng cửa sổ TOTP thành vài phút chỉ vì luồng recovery cho người dùng vài phút thao tác. Nếu người dùng không kịp nhập mã đang hiện, họ dùng mã phù hợp ở thời điểm tiếp theo trong challenge còn hạn; backend vẫn áp dụng quy tắc chống dùng lại của phương thức.
+Do not widen the TOTP window to several minutes just because the recovery flow gives the user several minutes to act. If the user misses entering the current code in time, they use the appropriate code at the next interval while the challenge remains valid; the backend still enforces the method's replay-protection rules.
 
-### 4.3. Passkey và WebAuthn
+### 4.3. Passkeys and WebAuthn
 
-Thuộc tính timeout của WebAuthn là gợi ý thời gian chờ cho client và có thể bị client điều chỉnh. Nó không thay thế deadline backend. Relying Party phải kiểm tra challenge trong phản hồi khớp challenge đã phát hành. Xem [W3C WebAuthn Level 3: Request Options](https://www.w3.org/TR/webauthn-3/#dictionary-assertion-options) và [Cryptographic Challenges](https://www.w3.org/TR/webauthn-3/#sctn-cryptographic-challenges).
+WebAuthn's timeout property is a wait hint for the client and can be adjusted by the client. It does not replace the backend deadline. The Relying Party must verify that the challenge in the response matches the issued challenge. See [W3C WebAuthn Level 3: Request Options](https://www.w3.org/TR/webauthn-3/#dictionary-assertion-options) and [Cryptographic Challenges](https://www.w3.org/TR/webauthn-3/#sctn-cryptographic-challenges).
 
-Vì vậy, một hộp thoại xác thực còn mở không có nghĩa challenge ở backend còn sống. Một lỗi hủy hoặc lỗi chờ của hộp thoại cũng không tự chứng minh backend đã chuyển challenge sang EXPIRED; client cần lấy trạng thái hoặc tạo lại theo luồng được phép.
+Therefore, an open authentication prompt does not mean the backend challenge is still alive. A prompt cancellation or timeout error also does not prove the backend transitioned the challenge to EXPIRED; the client must fetch status or recreate per permitted flow.
 
-### 4.4. Recovery code và link email
+### 4.4. Recovery Codes and Email Links
 
-Không gộp mọi mã được gửi qua email hoặc SMS vào cùng một nhóm “OTP step-up”. NIST quy định riêng issued recovery code: tối đa mười phút nếu gửi bằng tin nhắn hoặc thoại và tối đa hai mươi bốn giờ nếu gửi đến email, trong phạm vi mục tương ứng. Xem [NIST: Issued Recovery Codes](https://pages.nist.gov/800-63-4/sp800-63b/events/#issued-recovery-codes).
+Do not lump every code sent over email or SMS into one "step-up OTP" bucket. NIST specifies separately for issued recovery codes: maximum ten minutes if sent by SMS or voice and maximum twenty-four hours if sent to email, within the scope of the corresponding section. See [NIST: Issued Recovery Codes](https://pages.nist.gov/800-63-4/sp800-63b/events/#issued-recovery-codes).
 
-Đó là giới hạn tối đa cho loại mã được mô tả, không phải thời hạn mà mọi link email phải sử dụng. Mã recovery đã lưu từ trước cũng không tự có thời hạn vài phút như một challenge vừa phát hành. Khi người dùng trình mã đó trong giao dịch step-up, giao dịch và quyền được cấp vẫn có thời hạn riêng.
+That is a maximum bound for the described code type, not a lifetime every email link should use. Previously saved recovery codes also do not automatically have a multi-minute lifetime like a freshly issued challenge. When a user presents such a code in a step-up transaction, the transaction and issued grants still have their own lifetimes.
 
-OWASP yêu cầu token đặt lại mật khẩu có thời hạn phù hợp và chỉ dùng một lần. Xem [OWASP: Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP requires password reset tokens to have an appropriate lifetime and single-use enforcement. See [OWASP: Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Một link còn hạn không đồng nghĩa người dùng được thay mọi yếu tố bảo mật: policy recovery vẫn phải quyết định bằng chứng đó có đủ cho thao tác đang yêu cầu hay không.
+An unexpired link does not mean the user is allowed to change every security factor: recovery policy must still decide whether that evidence suffices for the requested operation.
 
-## 5. Vòng đời challenge: hết hạn không phụ thuộc tác vụ dọn rác
+## 5. Challenge Lifecycle: Expiration Independent of Cleanup Jobs
 
-Một mô hình trạng thái đơn giản:
+A simple state model:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> ISSUED: Backend phát hành
-    ISSUED --> ISSUED: Phản hồi sai, còn ngân sách thử
-    ISSUED --> CONSUMED: Phản hồi đúng và được chấp nhận đúng hạn
-    ISSUED --> EXPIRED: Đã tới deadline
-    ISSUED --> SUPERSEDED: Challenge mới thay thế
-    ISSUED --> CANCELLED: Người dùng hoặc policy hủy
-    ISSUED --> ATTEMPT_LIMIT_REACHED: Hết ngân sách thử
+    [*] --> ISSUED: Backend issues
+    ISSUED --> ISSUED: Wrong response, attempt budget remains
+    ISSUED --> CONSUMED: Valid response accepted on time
+    ISSUED --> EXPIRED: Deadline reached
+    ISSUED --> SUPERSEDED: Replaced by new challenge
+    ISSUED --> CANCELLED: Cancelled by user or policy
+    ISSUED --> ATTEMPT_LIMIT_REACHED: Attempt budget exhausted
     CONSUMED --> [*]
     EXPIRED --> [*]
     SUPERSEDED --> [*]
@@ -154,15 +154,15 @@ stateDiagram-v2
     ATTEMPT_LIMIT_REACHED --> [*]
 ~~~
 
-Các trạng thái kết thúc không được chuyển về ISSUED. Nếu cần thử lại, tạo challenge mới theo policy.
+Terminal states must not transition back to ISSUED. If retrying is needed, create a new challenge per policy.
 
-Backend phải suy ra việc hết hạn từ deadline ngay trong đường kiểm tra. Một bản ghi vẫn ghi ISSUED trong cơ sở dữ liệu sau deadline là bản ghi **đã hết hiệu lực**, dù tác vụ nền chưa kịp cập nhật nhãn EXPIRED.
+The backend must derive expiration from the deadline directly on the verification path. A record still marked ISSUED in the database past its deadline is **already invalid**, even if a background job has not yet updated its label to EXPIRED.
 
-Tương tự, TTL của cache hoặc lịch xóa bản ghi chỉ phục vụ lưu trữ. Không để sự chậm trễ của tác vụ xóa trở thành khoảng thời gian được chấp nhận thêm.
+Similarly, cache TTLs or record deletion schedules serve storage management only. Never let deletion job delays become extra acceptance time.
 
-### 5.1. Dữ liệu tối thiểu
+### 5.1. Minimal Data
 
-Ví dụ bản ghi backend:
+Example backend record:
 
 ~~~json
 {
@@ -183,87 +183,87 @@ Ví dụ bản ghi backend:
 }
 ~~~
 
-Bản ghi cần thêm dữ liệu riêng theo phương thức, như nonce WebAuthn hoặc bộ kiểm chứng secret. Không lưu OTP ngắn bằng một hash nhanh rồi cho rằng đã tránh được đoán ngoại tuyến; lựa chọn cách lưu phải xét entropy thấp và mô hình lộ dữ liệu. Không ghi secret hay phản hồi xác thực nguyên văn vào log.
+The record needs additional method-specific data, such as a WebAuthn nonce or a secret verifier. Never store short OTPs using a fast hash and assume offline guessing is prevented; storage choices must account for low entropy and data exposure models. Never log plaintext secrets or authentication responses.
 
-generation giúp nhận biết challenge nào đang được dùng trong một luồng gửi lại. Khi tạo challenge mới với nonce mới, kết quả kiểm chứng dựa trên thế hệ cũ không thể tự chuyển sang thế hệ mới.
+generation helps identify which challenge is active in a resend flow. When creating a new challenge with a new nonce, verification results based on an old generation cannot automatically transfer to the new generation.
 
-accountSecurityVersion là một cách biểu diễn trạng thái bảo mật liên quan. Nếu có thay đổi khiến challenge không còn đáng tin, policy có thể vô hiệu hóa nó dù chưa tới deadline.
+accountSecurityVersion is one way to represent relevant security state. If a change renders the challenge untrustworthy, policy can invalidate it even before its deadline.
 
-### 5.2. Thời hạn tuyệt đối và giới hạn thử
+### 5.2. Absolute Expiration and Attempt Limits
 
-Trong mô hình này, expiresAt được cố định lúc phát hành. Nhập sai, tải lại trang và gọi API xem trạng thái không đẩy deadline về sau.
+In this model, expiresAt is fixed at issuance. Wrong entries, page reloads, and status API calls do not push the deadline later.
 
-Giới hạn thử là một điều kiện độc lập:
+Attempt limits are an independent condition:
 
 ~~~text
-có_thể_chấp_nhận =
+acceptable =
     state == ISSUED
-    AND đúng_phạm_vi
-    AND đúng_thế_hệ
-    AND phản_hồi_được_kiểm_chứng
-    AND còn_ngân_sách_thử
+    AND right_scope
+    AND right_generation
+    AND verified_response
+    AND attempt_budget_remains
     AND decisionTime < effectiveDeadline
-    AND trạng_thái_tài_khoản_và_recovery_còn_cho_phép
+    AND account_and_recovery_state_still_permit
 ~~~
 
-Đặt timeout ngắn nhưng không giới hạn thử vẫn cho phép thử hàng loạt trong cửa sổ ngắn. Đặt giới hạn thử theo từng challenge nhưng cho tạo challenge vô hạn lại chuyển cuộc tấn công sang bước phát hành.
+Setting a short timeout without attempt limits still permits rapid bulk guessing within a short window. Setting attempt limits per challenge while allowing unlimited challenge creation shifts the attack to the issuance step.
 
-## 6. Resend và tạo challenge mới phải có quy tắc rõ ràng
+## 6. Resend and New Challenge Creation Must Have Clear Rules
 
-“Gửi lại” có thể mang hai nghĩa khác nhau.
+"Resend" can carry two different meanings.
 
-| Cách xử lý | Điều gì xảy ra? | Quy tắc thời hạn |
+| Handling | What Happens? | Expiration Rule |
 | --- | --- | --- |
-| Gửi lại cùng challenge, cùng secret | Chỉ có lần giao thông điệp mới | Giữ nguyên deadline và ngân sách thử |
-| Phát hành challenge mới | Tạo nonce hoặc secret mới, có generation mới | Deadline mới bị giới hạn bởi giao dịch và policy phát hành |
-| Đổi phương thức xác minh | Tạo challenge cho phương thức khác được policy chấp nhận | Không tự hạ yêu cầu bằng chứng; vẫn giữ các giới hạn chung |
+| Resend same challenge, same secret | Only a new message delivery attempt occurs | Preserves original deadline and attempt budget |
+| Issue new challenge | Creates new nonce or secret, with new generation | New deadline bounded by transaction and issuance policy |
+| Switch verification method | Creates challenge for another policy-accepted method | Never auto-downgrades evidence requirement; preserves aggregate limits |
 
-Bài này chọn policy **mỗi phạm vi xác minh chỉ có một challenge hiện hành**. Khi phát hành challenge thay thế, challenge trước được đánh dấu SUPERSEDED trong cùng transaction với việc tạo challenge mới.
+This lesson chooses the policy **at most one active challenge per verification scope**. When issuing a replacement challenge, the prior challenge is marked SUPERSEDED in the same transaction as creating the new challenge.
 
-Phạm vi ở đây gồm tài khoản, giao dịch recovery và mục đích. Nếu ứng dụng cố ý cho nhiều challenge song song, cần một mô hình chấp nhận riêng và vẫn bảo đảm không cấp quyền lặp lại ngoài ý muốn.
+Scope here includes account, recovery transaction, and purpose. If an application intentionally allows multiple concurrent challenges, it needs a dedicated acceptance model while still preventing unintended repeated grant issuance.
 
-### 6.1. Không khởi động lại mọi đồng hồ
+### 6.1. Do Not Reset All Clocks
 
-Giả sử giao dịch hết hạn lúc 09:30. Người dùng xin challenge mới lúc 09:29 và thời hạn thông thường là năm phút. Deadline hiệu lực của challenge mới không vượt 09:30.
+Suppose the transaction expires at 09:30. The user requests a new challenge at 09:29 and the normal lifetime is five minutes. The effective deadline of the new challenge must not exceed 09:30.
 
-Nếu khoảng còn lại không đủ để thao tác hợp lý, hệ thống có thể hướng dẫn bắt đầu lại hoặc tiếp tục giao dịch qua cơ chế được thiết kế. Không tự cộng thêm ba mươi phút chỉ vì vừa gửi một mã.
+If the remaining time is insufficient for reasonable action, the system may guide restarting or continuing the transaction through a designed mechanism. Never automatically add thirty minutes just because a code was sent.
 
-Bộ đếm thử sai theo tài khoản hoặc authenticator, giới hạn phát hành, khoảng chờ gửi lại và ngân sách của giao dịch phải được quản lý ngoài vòng đời của một challenge đơn lẻ. Tạo challenge mới không có nghĩa người dùng nhận lại một ngân sách thử không giới hạn.
+Failed-attempt counters per account or authenticator, issuance limits, resend cooldowns, and transaction budgets must be managed beyond the lifecycle of a single challenge. Creating a new challenge does not mean the user receives an unlimited attempt budget again.
 
-### 6.2. SMS hoặc email đến sai thứ tự
+### 6.2. SMS or Email Arriving Out of Order
 
-Challenge A được phát trước, challenge B được phát sau, nhưng thông điệp A đến muộn hơn. Backend vẫn dựa vào trạng thái và generation, không dựa vào thứ tự hiển thị trong hộp thư.
+Challenge A is issued first and challenge B is issued second, yet message A arrives later. The backend still relies on state and generation, not display order in the inbox.
 
-Giao diện nên giải thích rằng việc xin mã mới có thể làm mã trước mất hiệu lực. Thông điệp có thể có thời điểm phát hành hoặc nhãn yêu cầu không chứa bí mật để người dùng dễ phân biệt.
+The UI should explain that requesting a new code may invalidate the previous code. Messages can include an issuance timestamp or a non-secret request label so users can easily distinguish them.
 
-Với mã ngắn, chỉ đánh dấu A là SUPERSEDED chưa bảo đảm mã cũ không tình cờ trùng mã B. Thiết kế có thể tránh tái sử dụng giá trị trong tập challenge gần đây còn liên quan và chỉ kiểm tra mã với challenge hiện hành. Không thử một mã nhập vào trên mọi challenge cũ để “tìm mã nào còn đúng”.
+With short codes, merely marking A as SUPERSEDED does not guarantee the old code cannot coincidentally match B. Designs can avoid reusing values across recent relevant challenges and check codes only against the active challenge. Never try an entered code against every old challenge to "find whichever one is still right."
 
-### 6.3. Gửi lại không được trở thành cách chiếm quyền giao dịch
+### 6.3. Resending Must Not Become a Way to Hijack Transactions
 
-Quyền xin resend cần gắn với phiên recovery hoặc một cơ chế tiếp tục được xác minh. Người ngoài chỉ biết accountId không được thay challenge của một giao dịch đã có chủ thể đang xác minh.
+Permission to request a resend must be bound to the recovery session or a verified continuation mechanism. Outsiders who merely know accountId must not replace the challenge of a transaction already tied to an active verifying subject.
 
-Ở bước tiếp nhận recovery công khai, có thể phản hồi chung và áp dụng hạn mức gửi để tránh lộ tài khoản. Không dùng yêu cầu công khai đó để tự hủy các challenge đang hoạt động của người dùng hợp lệ.
+At public recovery intake, generic responses and send rate limits can help avoid account enumeration. Do not use those public requests to automatically cancel active challenges of the legitimate user.
 
-## 7. Backend phải kiểm tra hạn sau khi có thể quyết định thật sự
+## 7. Backend Must Check Expiration Only When It Can Truly Decide
 
-Đoạn mã sau là mã giả theo phong cách Java để minh họa hợp đồng xử lý. Nó chưa phải một ứng dụng hoàn chỉnh và không thay thế verifier của từng phương thức.
+The snippet below is Java-style pseudocode illustrating the processing contract. It is not a complete application and does not replace method-specific verifiers.
 
 ~~~java
 public VerificationResult verify(
         RecoveryPrincipal principal,
         VerifyChallengeCommand command) {
 
-    // Kho chung quản lý ngân sách; không chỉ dùng bộ đếm trong JVM.
+    // Shared store manages budget; do not use an in-JVM counter alone.
     attemptBudget.requireAndReserve(principal, command.challengeId());
 
     var snapshot = challenges.requireBoundSnapshot(
             principal, command.challengeId());
 
-    // Kiểm chứng mật mã ngoài transaction giữ khóa.
+    // Cryptographic verification outside lock-holding transaction.
     var checkedProof = verifier.verify(snapshot, command.response());
 
     return transaction.required(() -> {
-        // Quy tắc khóa nhất quán cho verify, resend và hủy.
+        // Consistent locking order across verify, resend, and cancel.
         var flow = recoveries.lock(principal.recoveryTransactionId());
         var challenge = challenges.lock(snapshot.id());
 
@@ -281,8 +281,8 @@ public VerificationResult verify(
                 flow.expiresAt(),
                 methodDeadline(challenge, checkedProof));
 
-        // Đây là thời gian hiện tại của nguồn đồng hồ quyết định,
-        // được đọc sát phép chuyển trạng thái, sau khi đã chờ khóa.
+        // Current time from the decision clock source,
+        // read right at state transition, after acquiring locks.
         var decisionTime = decisionClock.instant();
 
         if (!decisionTime.isBefore(deadline)) {
@@ -300,65 +300,65 @@ public VerificationResult verify(
         var evidence = evidenceStore.appendAccepted(
                 principal, challenge, checkedProof, decisionTime);
 
-        // Chưa phải quyền thay authenticator hoặc phiên đăng nhập đầy đủ.
+        // Not yet permission to replace authenticator or a full login session.
         return VerificationResult.accepted(evidence.id());
     });
 }
 ~~~
 
-Các hợp đồng quan trọng trong ví dụ:
+Important contracts in the example:
 
-- requireUnchangedChallengeIdentity đối chiếu cả nonce hoặc generation và dữ liệu bất biến mà verifier đã dùng; không chỉ so sánh challengeId.
-- checkedProof do verifier tin cậy tạo, không phải boolean do client gửi. Kết quả phải khớp challenge hiện tại và các yêu cầu giao thức. Với TOTP, methodDeadline hoặc validFor phải xét cửa sổ mã tại decisionTime, không chỉ lúc bắt đầu kiểm chứng. earliest bỏ qua thành phần không áp dụng cho phương thức.
-- decisionClock đại diện nguồn thời gian dùng cho quyết định được tuần tự hóa. Nếu dùng thời gian của cơ sở dữ liệu, cần hiểu hàm thời gian đang trả về thời gian hiện tại hay một mốc cố định từ đầu transaction.
-- Khoảng từ decisionTime đến consume phải ngắn, không có gọi mạng hoặc công việc chậm. Với cập nhật có điều kiện, có thể đánh giá trạng thái và deadline ngay trong phép cập nhật nguyên tử.
-- MarkExpired rồi trả kết quả bình thường cho phép transaction lưu trạng thái hết hạn. Nếu ném exception làm rollback, nhãn EXPIRED có thể không được lưu; tuy vậy kiểm tra deadline vẫn phải bảo đảm từ chối lần sau.
-- Nhánh sai mã cập nhật ngân sách có hiệu lực sau commit. Cần tránh vô tình rollback bộ đếm thử sai khi chuyển kết quả thành lỗi HTTP.
-- Chỉ trả kết quả ACCEPTED sau commit thành công. Rollback không được để lại evidence có hiệu lực ở một kho khác.
+- requireUnchangedChallengeIdentity checks both nonce or generation and immutable data used by the verifier; not merely comparing challengeId.
+- checkedProof is created by a trusted verifier, not a boolean sent by the client. The result must match the current challenge and protocol requirements. For TOTP, methodDeadline or validFor must evaluate the code window at decisionTime, not only at verification start. earliest omits components not applicable to the method.
+- decisionClock represents the time source used for serialized decisions. If using database time, understand whether the time function returns current wall time or a fixed timestamp from transaction start.
+- The interval from decisionTime to consume must be short, with no network calls or slow work. With conditional updates, state and deadline can be evaluated right inside the atomic update.
+- Calling markExpired and returning normally lets the transaction persist the expired state. If throwing an exception triggers rollback, the EXPIRED label may not persist; nevertheless, deadline checks must still ensure subsequent rejection.
+- The invalid-code branch updates budgets that must persist past commit. Avoid accidentally rolling back the failed-attempt counter when mapping the result to an HTTP error.
+- Return ACCEPTED only after commit succeeds. Rollback must not leave valid evidence behind in another store.
 
-requirePrincipalStillActive bao gồm kiểm tra hiệu lực phiên recovery và các giới hạn phù hợp. Nếu idle timeout được gia hạn bằng polling, cần xác định polling có thật sự là hoạt động của người dùng hay không; không nên để một tab nền giữ phiên nhạy cảm sống mãi.
+requirePrincipalStillActive includes checking recovery session validity and appropriate limits. If idle timeout is extended by polling, determine whether polling reflects genuine user activity; do not let a background tab keep a sensitive session alive forever.
 
-Mã giả tạo một evidence, chưa trực tiếp cấp mọi quyền. Một policy riêng phải đánh giá tổ hợp bằng chứng để cấp grant cho đúng thao tác. Bằng chứng đúng hạn nhưng không đủ yêu cầu recovery vẫn không được dùng để thay MFA hoặc thêm passkey mới.
+The pseudocode creates evidence, without directly granting all permissions. A separate policy must evaluate the evidence combination to grant the exact operation. Timely evidence that still falls short of recovery requirements must not be used to replace MFA or add a new passkey.
 
-## 8. Xử lý đồng thời, hàng đợi và sai lệch đồng hồ
+## 8. Concurrency, Queues, and Clock Skew
 
-### 8.1. Hai phản hồi đúng cùng đến
+### 8.1. Two Valid Responses Arrive Together
 
-Hai request có thể cùng vượt qua kiểm tra mật mã. Chỉ một request được chuyển challenge từ ISSUED sang CONSUMED. Request còn lại không được tạo thêm evidence độc lập hoặc một grant mới.
+Two requests may both pass cryptographic verification. Only one request may transition the challenge from ISSUED to CONSUMED. The other request must not create extra independent evidence or a new grant.
 
-Một mutex trong một JVM không bảo vệ các instance khác. Có thể dùng transaction khóa bản ghi hoặc compare-and-set tại kho dữ liệu chung, với điều kiện cập nhật bao gồm trạng thái và thời hạn.
+A mutex inside one JVM does not protect other instances. Use row-locking transactions or compare-and-set in a shared datastore, with update conditions covering both state and expiration.
 
-Nếu retry do mất phản hồi mạng, hệ thống có thể trả lại tham chiếu kết quả đã commit cho đúng chủ thể và cùng request idempotent. Đây là đọc lại kết quả, không phải chấp nhận lại challenge và không làm mới verifiedAt.
+If retrying due to a lost network response, the system may return the committed result reference to the right subject for the same idempotent request. This is re-reading the result, not re-accepting the challenge and not refreshing verifiedAt.
 
-### 8.2. Resend cạnh tranh với verify
+### 8.2. Resend Racing with Verify
 
-Verify và resend phải dùng cùng quy tắc tuần tự hóa:
+Verify and resend must use the same serialization rules:
 
-- Verify được chấp nhận trước: challenge đã tiêu thụ; resend xử lý theo trạng thái đã hoàn thành.
-- Resend thay thế trước: phản hồi của generation cũ bị từ chối.
-- Giao dịch bị hủy trước: cả verify lẫn resend không được cấp quyền mới.
+- Verify accepted first: challenge is already consumed; resend handles per completed state.
+- Resend supersedes first: response for the old generation is rejected.
+- Transaction cancelled first: neither verify nor resend may grant new authority.
 
-Không cho một request đọc challenge A, kiểm chứng xong rồi tiêu thụ challenge B chỉ vì B có cùng mục đích.
+Never let a request read challenge A, finish verification, and then consume challenge B simply because B shares the same purpose.
 
-### 8.3. Thời gian giữa các node
+### 8.3. Time Across Nodes
 
-Nếu node phát hành nhanh hơn đồng hồ quyết định hoặc node kiểm tra chậm hơn, thời hạn thực tế có thể lệch. Thiết kế cần chọn nguồn thời gian rõ ràng, đồng bộ các hệ thống liên quan và giám sát độ lệch.
+If an issuing node runs ahead of the decision clock or a verifying node runs behind, actual lifetimes can skew. Designs must pick an explicit time source, synchronize relevant systems, and monitor drift.
 
-Trong mô hình tập trung, kho quyết định dùng một nguồn thời gian chung cho phát hành và tiêu thụ. Nếu phát hành ở nhiều node, phải quản lý sai lệch có giới hạn thay vì âm thầm cộng thêm thời gian “dự phòng” ở mọi lớp.
+In a centralized model, the decision store uses one shared time source for issuance and consumption. If issuing across multiple nodes, manage bounded skew rather than silently adding "buffer" time at every layer.
 
-Đồng hồ monotonic phù hợp để đo độ trễ trong một tiến trình; giá trị đó không thể mang nguyên sang tiến trình khác làm deadline tuyệt đối. Các deadline lưu trữ cần biểu diễn thống nhất, chẳng hạn UTC, và không phụ thuộc múi giờ hiển thị.
+Monotonic clocks suit measuring latency within one process; those values cannot be transferred as-is to another process as absolute deadlines. Stored deadlines must be represented uniformly, such as UTC, independent of display timezones.
 
-Nếu phát hiện sai lệch nghiêm trọng, hệ thống cần có cách dừng hoặc hạn chế việc cấp quyền mới theo policy sự cố. Không tiếp tục chấp nhận challenge cũ chỉ vì dịch vụ đồng bộ thời gian đang lỗi.
+If severe clock skew is detected, the system needs a way to halt or restrict new permission issuance per incident policy. Do not keep accepting old challenges merely because the time synchronization service is failing.
 
-### 8.4. Worker chậm không được giữ quyền chấp nhận trước
+### 8.4. Slow Workers Must Not Pre-Hold Acceptance Authority
 
-Nếu request phải xếp hàng trước khi kiểm chứng, thời gian trong hàng đợi vẫn được tính. Một timestamp “đã nhận” của queue không bảo đảm phản hồi đã được kiểm chứng khi còn hạn.
+If requests must queue before verification, queue wait time still counts. A queue "received" timestamp does not guarantee the response was verified while valid.
 
-Khi backlog tăng, có thể từ chối sớm các request chắc chắn không còn thời gian xử lý, giảm tải hoặc cải thiện năng lực xử lý. Không tự thay đổi expiresAt của các challenge đã phát hành để giải quyết backlog.
+When backlog grows, reject early requests that clearly lack remaining processing time, shed load, or scale processing capacity. Never alter expiresAt of already issued challenges to cope with backlog.
 
-## 9. Giao diện đếm ngược hỗ trợ người dùng, backend quyết định hiệu lực
+## 9. UI Countdown Assists the User; Backend Decides Validity
 
-Một API phát hành challenge có thể trả về:
+A challenge issuance API can return:
 
 ~~~json
 {
@@ -371,60 +371,60 @@ Một API phát hành challenge có thể trả về:
 }
 ~~~
 
-Client dùng thông tin đó để hiển thị khoảng còn lại và thời điểm có thể xin gửi lại. Nếu thiết bị lệch giờ, có thể ước lượng chênh lệch bằng serverTime rồi dùng bộ đếm elapsed trong lúc trang hoạt động. Kết quả này chỉ hỗ trợ hiển thị; backend vẫn kiểm tra bằng thời gian của mình.
+The client uses this information to display remaining time and when a resend may be requested. If the device clock is skewed, estimate offset using serverTime and run an elapsed timer while the page is active. This calculation supports display only; the backend still checks using its own clock.
 
-Khi tab được mở lại sau sleep, mất mạng hoặc chạy nền lâu, nên lấy trạng thái mới. Không tiếp tục tin một setInterval đã bị trình duyệt tạm dừng.
+When a tab wakes from sleep, recovers from network loss, or returns from long backgrounding, fetch fresh status. Stop trusting a setInterval that the browser paused.
 
-Một cách thể hiện rõ ràng:
+Clear phrasing:
 
-> Yêu cầu xác minh còn khoảng 2 phút. Nếu hết hạn, bạn có thể tạo yêu cầu mới. Việc tạo yêu cầu mới có thể làm mã trước mất hiệu lực.
+> Verification request has about 2 minutes remaining. If it expires, you can create a new request. Creating a new request may invalidate the previous code.
 
-Không cần đọc từng giây bằng trình đọc màn hình. Có thể thông báo ở các mốc có ý nghĩa, cho phép nhập và dán mã thuận tiện, giữ hướng dẫn rõ ràng, và hỗ trợ phương thức khác khi policy cho phép.
+Screen readers do not need every single second announced. Announce at meaningful milestones, support convenient typing and pasting of codes, keep instructions clear, and support alternative methods when policy allows.
 
-Nhu cầu tiếp cận nên được cân nhắc khi thiết kế thời hạn và cách bắt đầu lại. Khi cần thêm thời gian, một lựa chọn là phát hành challenge mới với nonce mới, trong phạm vi các giới hạn hiện có. Không cho client tự gia hạn nonce cũ bằng một nút “thêm thời gian” không được backend kiểm soát.
+Accessibility needs should be considered when designing lifetimes and restart flows. When more time is needed, one option is issuing a new challenge with a new nonce within existing limits. Never let the client extend an old nonce via a "more time" button uncontrolled by the backend.
 
-### 9.1. Mã lỗi nghiệp vụ
+### 9.1. Business Error Codes
 
-Với một phiên recovery đã được xác minh quyền truy cập, backend có thể phân biệt:
+For a recovery session with verified access, the backend can distinguish:
 
-| Kết quả | Ý nghĩa | Hành động giao diện |
+| Outcome | Meaning | UI Action |
 | --- | --- | --- |
-| CHALLENGE_EXPIRED | Đã tới deadline | Hướng dẫn tạo challenge mới nếu còn được phép |
-| CHALLENGE_SUPERSEDED | Có challenge thay thế | Đồng bộ về yêu cầu hiện hành |
-| CHALLENGE_ALREADY_CONSUMED | Đã hoàn tất | Lấy kết quả đã lưu nếu đúng chủ thể |
-| INVALID_RESPONSE | Phản hồi không đúng | Cho thử lại nếu ngân sách còn |
-| ATTEMPT_LIMIT_REACHED | Không còn được thử theo policy | Hiển thị hướng dẫn tiếp theo phù hợp |
-| RECOVERY_SESSION_EXPIRED | Phiên giới hạn hết hiệu lực | Thực hiện cơ chế tiếp tục hoặc bắt đầu lại |
-| RECOVERY_TRANSACTION_EXPIRED | Hồ sơ yêu cầu đã đóng do thời hạn | Bắt đầu giao dịch mới hoặc theo nhánh hỗ trợ được thiết kế |
+| CHALLENGE_EXPIRED | Deadline reached | Guide creating a new challenge if still allowed |
+| CHALLENGE_SUPERSEDED | Replaced by another challenge | Sync to the active request |
+| CHALLENGE_ALREADY_CONSUMED | Already completed | Fetch stored result if right subject |
+| INVALID_RESPONSE | Incorrect response | Allow retry if budget remains |
+| ATTEMPT_LIMIT_REACHED | No further attempts allowed per policy | Display appropriate next guidance |
+| RECOVERY_SESSION_EXPIRED | Restricted session no longer valid | Perform continuation mechanism or start over |
+| RECOVERY_TRANSACTION_EXPIRED | Request record closed due to time limit | Start a new transaction or follow designed support branch |
 
-Ở endpoint công khai chưa chứng minh quyền truy cập, không nên tiết lộ tài khoản nào đang có challenge hoặc đang bị hạn chế. Mức chi tiết của lỗi phụ thuộc vào ngữ cảnh được phép biết, không phải ai gửi challengeId cũng được xem trạng thái nội bộ.
+On public endpoints without verified access, do not disclose which accounts have active challenges or are throttled. Error detail depends on what the context is permitted to know; not everyone submitting a challengeId may inspect internal state.
 
-Nếu client đếm về 0 nhưng server vừa chấp nhận phản hồi, giao diện cần hiển thị kết quả đã được server xác nhận. Nếu server từ chối dù màn hình còn một giây, hướng dẫn người dùng tạo lại thay vì báo rằng họ đã nhập sai mật khẩu hay bị chiếm tài khoản.
+If the client counts down to 0 while the server just accepted the response, the UI must show the server-confirmed outcome. If the server rejects even though the screen showed one second left, guide the user to recreate rather than telling them they entered the wrong password or their account was hijacked.
 
-## 10. Timeout phải giữ recovery ở trạng thái an toàn
+## 10. Timeout Must Keep Recovery in a Safe State
 
-Hết hạn challenge chỉ có nghĩa không được nhận thêm phản hồi cho challenge đó. Nó không tự chứng minh gian lận và không tự cho phép các thay đổi khác.
+Challenge expiration means only that no further responses are accepted for that challenge. It does not by itself prove fraud and does not automatically authorize other changes.
 
-Trong luồng khôi phục tài khoản:
+In an account recovery flow:
 
-- Không xóa MFA cũ chỉ vì người dùng mở form thay MFA rồi để timeout.
-- Không liên kết passkey mới nếu quyền cấp cho thao tác đã hết hạn trước khi được sử dụng.
-- Không cấp phiên đăng nhập đầy đủ từ phiên recovery khi còn thiếu quyết định cấp quyền.
-- Không đổi email hoặc số recovery như một cách “giúp người dùng vượt timeout”.
-- Không khóa vĩnh viễn toàn bộ tài khoản chỉ vì một challenge đã hết hạn.
-- Không tự hồi sinh grant cũ khi tạo challenge mới.
+- Never remove old MFA merely because the user opened the MFA-change form and let it time out.
+- Never bind a new passkey if the operation grant expired before use.
+- Never issue a full login session from a recovery session when an authorization decision is missing.
+- Never change recovery email or phone number as a way to "help the user get past a timeout."
+- Never permanently lock an entire account solely because one challenge expired.
+- Never automatically resurrect an old grant when creating a new challenge.
 
-Nếu đang chuẩn bị authenticator thay thế, dữ liệu tạm như secret TOTP cần có vòng đời và quyền truy cập riêng. Khi giao dịch bị hủy hoặc đóng, dữ liệu chưa được liên kết phải bị vô hiệu hóa và dọn theo chính sách lưu trữ. Tác vụ dọn chậm không được làm dữ liệu tạm trở thành authenticator hoạt động.
+When preparing a replacement authenticator, temporary data such as a TOTP secret needs its own lifecycle and access controls. When a transaction is cancelled or closed, unlinked data must be invalidated and purged per retention policy. Slow cleanup jobs must never allow temporary data to become an active authenticator.
 
-Khi hệ thống mất kết nối đến kho quyết định, không dựa vào cache trạng thái cũ để cấp quyền mới. Giao diện có thể báo chưa thể xác minh và cho thử lại; việc retry vẫn phải tuân theo deadline và không tiêu thụ thêm quyền ngoài ý muốn.
+When the system loses connectivity to the decision store, do not rely on stale cached state to grant new permissions. The UI can report inability to verify and allow retrying; retries must still obey deadlines and avoid consuming unintended extra authority.
 
-Nếu phản hồi đã được chấp nhận và commit nhưng HTTP response bị mất, lấy lại trạng thái giao dịch qua phiên hợp lệ. Không yêu cầu backend chấp nhận challenge lần thứ hai để sửa lỗi trải nghiệm.
+If a response was accepted and committed but the HTTP response was lost, recover transaction state via a valid session. Do not ask the backend to accept the challenge a second time to fix a UX glitch.
 
-## 11. Bằng chứng và grant sau khi challenge đã hoàn tất
+## 11. Evidence and Grants After Challenge Completion
 
-Giả sử challenge passkey hết hạn lúc 09:03:00 và backend đã chấp nhận phản hồi lúc 09:02:50. Policy giả định cho phép dùng bằng chứng trong năm phút và grant thay MFA trong hai phút.
+Suppose a passkey challenge expires at 09:03:00 and the backend accepted the response at 09:02:50. Hypothetical policy allows using evidence for five minutes and an MFA-replacement grant for two minutes.
 
-Thời hạn grant có thể được tính:
+Grant expiration can be computed as:
 
 ~~~text
 evidenceFreshUntil = verifiedAt + evidenceFreshness
@@ -433,65 +433,65 @@ grantExpiresAt = min(
     grantIssuedAt + grantLifetime,
     evidenceFreshUntil,
     recoveryTransaction.expiresAt,
-    các_deadline_bắt_buộc_khác
+    other_mandatory_deadlines
 )
 ~~~
 
-Nếu grant được phát hành lúc 09:02:55 và không có giới hạn khác ngắn hơn, grant hết hạn lúc 09:04:55. Challenge hết hạn lúc 09:03:00 không làm mất hiệu lực một kết quả đã được chấp nhận trước đó; grant chịu các điều kiện và deadline riêng.
+If the grant is issued at 09:02:55 and no shorter limit applies, the grant expires at 09:04:55. The challenge expiring at 09:03:00 does not invalidate a result already accepted earlier; the grant is governed by its own conditions and deadlines.
 
-Ngược lại, nếu người dùng chỉ có một assertion chưa được backend chấp nhận lúc 09:03:00, không thể dùng việc grant có thời hạn hai phút để biện minh cho việc nhận assertion muộn.
+Conversely, if the user only holds an assertion not yet accepted by the backend at 09:03:00, a two-minute grant lifetime cannot be used to justify accepting a late assertion.
 
-| Thời điểm | Sự kiện | Kết quả theo policy giả định |
+| Timestamp | Event | Result Under Hypothetical Policy |
 | --- | --- | --- |
-| 09:00:00 | Phát challenge, hạn 09:03:00 | Chưa có bằng chứng được chấp nhận |
-| 09:02:50 | Backend kiểm chứng và tiêu thụ challenge | Ghi evidence với verifiedAt thực tế |
-| 09:02:55 | Policy cấp grant, hạn 09:04:55 | Chỉ cấp đúng thao tác được duyệt |
-| 09:03:10 | Gửi lại assertion của challenge đã tiêu thụ | Không tạo evidence mới |
-| 09:04:54 | Sử dụng grant, các điều kiện khác vẫn đạt | Có thể chấp nhận thao tác theo ranh giới đã định |
-| 09:04:55 | Bắt đầu dùng grant ở đúng deadline | Từ chối vì đã hết hạn |
+| 09:00:00 | Issue challenge, expires 09:03:00 | No accepted evidence yet |
+| 09:02:50 | Backend verifies and consumes challenge | Records evidence with actual verifiedAt |
+| 09:02:55 | Policy issues grant, expires 09:04:55 | Authorizes only the exact approved operation |
+| 09:03:10 | Resubmit assertion of consumed challenge | Creates no new evidence |
+| 09:04:54 | Use grant, other conditions still pass | Operation may be accepted within defined boundaries |
+| 09:04:55 | Attempt to use grant right at deadline | Rejected as expired |
 
-Việc grant còn hạn chưa đủ nếu tài khoản vừa bị đánh dấu compromise, authenticator nguồn đã bị thu hồi hoặc trạng thái recovery đã đổi. Deadline là một điều kiện cần trong một quyết định cấp quyền đầy đủ.
+An unexpired grant is still insufficient if the account was just flagged for compromise, the source authenticator was revoked, or recovery state changed. The deadline is one necessary condition within a complete authorization decision.
 
-Không dùng refresh access token để thay verifiedAt. Không dùng polling để tạo grant mới lặp lại từ một bằng chứng đã quá cũ. Nếu challenge mới được tạo nhưng chưa hoàn tất, nó cũng không làm mới bằng chứng trước đó.
+Never use access token refreshes to alter verifiedAt. Never use polling to repeatedly mint fresh grants from stale evidence. Creating a new uncompleted challenge also does not refresh earlier evidence.
 
-Với mã recovery đã lưu, phải phân biệt trạng thái “mã đã tiêu thụ” với evidence mà backend đã tạo từ việc tiêu thụ đó. Tạo lại challenge không làm mã đã dùng trở về chưa dùng. Nếu evidence được phép dùng tiếp trong cùng giao dịch, quyền đó cần phạm vi và thời hạn rõ ràng.
+For saved recovery codes, distinguish "code consumed" state from the evidence the backend created from that consumption. Recreating a challenge does not return a used code to unused. If that evidence may be reused within the same transaction, that permission needs explicit scope and expiration.
 
-## 12. Quan sát vận hành để điều chỉnh đúng vấn đề
+## 12. Operational Observability to Tune the Right Bottleneck
 
-Không thể chọn timeout tốt chỉ bằng một con số áp dụng cho mọi người dùng. Cần quan sát thời gian ở từng giai đoạn, có phân biệt phương thức xác minh và loại luồng recovery.
+Good timeouts cannot be picked with a single number for all users. Observe timing at each stage, broken down by verification method and recovery flow type.
 
-| Chỉ số | Vấn đề có thể nhận ra |
+| Metric | Issue It Can Reveal |
 | --- | --- |
-| Thời gian từ phát hành tới gửi ra nhà cung cấp | Backlog hoặc worker gửi chậm |
-| Thời gian từ phát hành tới phản hồi của người dùng | Cửa sổ thao tác có phù hợp không |
-| Thời gian kiểm chứng và thời gian chờ khóa | Backend làm phản hồi đúng trở thành hết hạn |
-| Tỷ lệ EXPIRED theo phương thức | Kênh cụ thể bị chậm hoặc UX khó hoàn tất |
-| Tỷ lệ SUPERSEDED và resend | Mã đến sai thứ tự hoặc người dùng khó phân biệt |
-| Số lần thử và số challenge trên một giao dịch | Dấu hiệu đoán mã hoặc reset ngân sách |
-| Sai lệch đồng hồ giữa các thành phần | Deadline có thể không được áp dụng nhất quán |
-| ACCEPTED nhưng client không thấy kết quả | Mất response hoặc retry chưa được xử lý tốt |
+| Time from issuance to provider dispatch | Backlog or slow delivery workers |
+| Time from issuance to user response | Whether the interaction window is suitable |
+| Verification duration and lock wait time | Backend turning valid responses into expired ones |
+| EXPIRED rate by method | Specific channel is slow or UX is hard to complete |
+| SUPERSEDED and resend rates | Out-of-order codes or users struggling to distinguish them |
+| Attempts and challenges per transaction | Signs of code guessing or budget resetting |
+| Clock skew between components | Deadlines may not be enforced consistently |
+| ACCEPTED but client missed result | Dropped responses or poorly handled retries |
 
-Có thể lưu các mốc issuedAt, expiresAt, decisionTime và mã lý do để giải thích một quyết định. Log dùng tham chiếu nội bộ phù hợp để tương quan sự kiện, không chứa OTP, token tiếp tục phiên, mã recovery, raw assertion hoặc secret TOTP.
+Store issuedAt, expiresAt, decisionTime, and reason codes to explain a decision. Logs use appropriate internal references to correlate events, omitting OTPs, session-continuation tokens, recovery codes, raw assertions, or TOTP secrets.
 
-Nếu phần lớn timeout đến từ hàng đợi gửi thông điệp, cải thiện hàng đợi và nhà cung cấp có thể phù hợp hơn việc tăng tuổi thọ mã. Nếu người dùng gặp khó vì thao tác qua nhiều thiết bị, cải thiện chỉ dẫn và khả năng bắt đầu lại có thể giảm lỗi.
+If most timeouts stem from message delivery queues, improving queues and providers may fit better than extending code lifetimes. If users struggle due to cross-device steps, improving guidance and restartability can reduce errors.
 
-Khi thay đổi policy thời hạn, nên lưu policyVersion và deadline đã phát hành vào bản ghi. Không tự kéo dài tất cả challenge đang tồn tại bằng cách đổi một biến cấu hình toàn cục. Nếu cần vô hiệu hóa sớm do sự cố, dùng một quyết định hủy hoặc thu hồi rõ ràng và có thể truy vết.
+When changing timeout policies, store policyVersion and the issued deadline on records. Never extend all existing challenges by changing a global config variable. If early invalidation is needed due to an incident, use an explicit, traceable cancellation or revocation decision.
 
-## 13. Những ranh giới cần hiểu đúng
+## 13. Boundaries to Understand Clearly
 
-| Tình huống | Cách xử lý trong mô hình bài học |
+| Scenario | Handling in the Lesson Model |
 | --- | --- |
-| Phản hồi được kiểm chứng đúng tại deadline | Từ chối theo quy tắc decisionTime < deadline |
-| Request vào gateway trước hạn nhưng chờ xử lý đến sau hạn | Không chấp nhận chỉ dựa vào thời điểm gateway nhận |
-| Kho dữ liệu chưa xóa bản ghi quá hạn | Vẫn từ chối nhờ kiểm tra deadline |
-| Trình duyệt bị chỉnh giờ | Không thay đổi quyết định ở backend |
-| Challenge còn hạn nhưng giao dịch recovery đã hết hạn | Từ chối vì deadline hiệu lực đã tới |
-| Challenge mới được tạo sau nhiều lần thử sai | Giữ ngân sách và hạn mức chung theo policy |
-| Hai request đúng cùng lúc | Một lần tiêu thụ; không tạo hai lần cấp quyền |
-| Challenge cũ bị thay trong lúc đang kiểm chứng | Kết quả cũ không được dùng cho generation mới |
-| Challenge đã hoàn tất rồi mới tới deadline | Evidence và grant tiếp tục theo điều kiện riêng |
-| Response của lần thành công bị mất | Đọc lại kết quả đã commit trong đúng phạm vi |
-| Thiết bị hoặc kênh được báo mất trước khi dùng grant | Kiểm tra trạng thái mới, không chỉ nhìn thời hạn |
-| Người dùng không hoàn tất được challenge còn lại | Chọn nhánh recovery đủ điều kiện, không tự bỏ yếu tố |
+| Response verified exactly at deadline | Reject per rule decisionTime < deadline |
+| Request reached gateway before deadline but waited until after | Do not accept based solely on gateway arrival time |
+| Datastore has not purged expired record yet | Still reject via deadline check |
+| Browser clock was altered | Does not alter backend decision |
+| Challenge unexpired but recovery transaction expired | Reject because effective deadline has arrived |
+| New challenge created after many wrong attempts | Retain overall budgets and limits per policy |
+| Two valid requests simultaneously | One consumption; never create two authorizations |
+| Old challenge superseded during verification | Old result cannot apply to the new generation |
+| Challenge completed before deadline arrives | Evidence and grant continue under their own conditions |
+| Response of successful attempt lost | Re-read committed result within exact scope |
+| Device or channel reported lost before using grant | Check current state, not just expiration |
+| User cannot complete remaining challenge | Choose an eligible recovery branch; never drop factors automatically |
 
-Timeout hiệu quả khi hệ thống có thể chỉ ra rõ **challenge nào**, **thuộc giao dịch nào**, **được chấp nhận lúc nào**, và **quyền nào còn hiệu lực sau đó**. Trong khôi phục tài khoản, sự rõ ràng này giúp người dùng bắt đầu lại an toàn mà không biến phản hồi đến muộn, resend hoặc lỗi session thành một đường chiếm đoạt tài khoản.
+Timeouts are effective when the system can state clearly **which challenge**, **for which transaction**, **when it was accepted**, and **which permissions remain valid afterward**. In account recovery, this clarity lets users restart safely without turning late responses, resends, or session glitches into an account takeover vector.

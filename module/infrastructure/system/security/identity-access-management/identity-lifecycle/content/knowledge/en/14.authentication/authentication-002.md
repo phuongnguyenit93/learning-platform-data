@@ -1,178 +1,178 @@
-# Credential trong Authentication: bằng chứng xác thực và quản lý vòng đời an toàn
+# Credentials in Authentication: Authentication Evidence and Secure Lifecycle Management
 
-Một tài khoản IAM có thể được tạo từ hồ sơ nhân sự, liên kết với đúng nhân viên và được cấp đúng quyền. Nhưng để sử dụng tài khoản, người dùng hoặc ứng dụng phải **chứng minh mình đang kiểm soát danh tính được khai báo**. Bằng chứng và cơ chế dùng để chứng minh điều đó được gọi là **credential** (thông tin xác thực). Credential có thể là mật khẩu, khóa mật mã, passkey, chứng chỉ, API key hoặc token, tùy chủ thể và giao thức.
+An IAM account can be created from an HR record, linked to the right employee, and granted the right permissions. Yet to use the account, the user or application must **prove control over the declared identity**. The evidence and mechanism used to prove this are called a **credential**. A credential can be a password, cryptographic key, passkey, certificate, API key, or token, depending on the subject and protocol.
 
-Credential nằm ở trung tâm của **Authentication (xác thực)** nhưng có vòng đời khác với hồ sơ danh tính, tài khoản và quyền truy cập. Một nhân viên nghỉ việc có thể đã bị khóa SSO nhưng vẫn sở hữu Personal Access Token (PAT) còn hoạt động ở ứng dụng bên ngoài. Ngược lại, thay đổi mật khẩu không nhất thiết làm những phiên truy cập đã phát hành hết hiệu lực. Vì vậy, IAM cần quản lý credential từ **đăng ký, phát hành, bảo vệ, sử dụng, thay thế, khôi phục đến thu hồi**.
+Credentials sit at the core of **Authentication**, yet follow a different lifecycle than identity records, accounts, and entitlements. A departing employee may already have SSO locked yet still hold an active Personal Access Token (PAT) in an external application. Conversely, changing a password does not necessarily invalidate already-issued access sessions. Therefore, IAM must manage credentials from **enrollment, issuance, protection, usage, replacement, and recovery through revocation**.
 
-Bài học thuộc chương **Authentication** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, nghiên cứu quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**: xác minh, tạo tài khoản, cấp và rà soát quyền đến thu hồi khi thay đổi vai trò. Nội dung liên kết **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và cách giảm quyền truy cập tồn dư.
+This lesson belongs to the **Authentication** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, covering identity lifecycle management under **Joiner–Mover–Leaver (JML)**: verification, account creation, access provisioning and review, through revocation upon role changes. Content connects **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and reducing residual access.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **credential**, **authenticator**, **identity**, **account**, **authentication factor**, **session** và **entitlement**.
-- Giải thích cách các loại credential chứng minh quyền kiểm soát danh tính, cùng rủi ro lộ lọt hoặc bị giả mạo.
-- So sánh password, OTP, push, passkey/WebAuthn, chứng chỉ và credential cho máy ở mức thiết kế IAM.
-- Mô tả cách phát hành, ràng buộc, thay thế, khôi phục và thu hồi credential theo các sự kiện Joiner–Mover–Leaver.
-- Thiết kế nguyên tắc lưu trữ bí mật, MFA, chống phishing, xử lý phiên/token còn sống và lưu bằng chứng kiểm toán.
+- Distinguish **credential**, **authenticator**, **identity**, **account**, **authentication factor**, **session**, and **entitlement**.
+- Explain how different credential types prove control over an identity, along with exposure or spoofing risks.
+- Compare passwords, OTPs, push, passkeys/WebAuthn, certificates, and machine credentials at the IAM design level.
+- Describe how credentials are issued, bound, replaced, recovered, and revoked across Joiner–Mover–Leaver events.
+- Design principles for secret storage, MFA, phishing resistance, handling still-live sessions/tokens, and retaining audit evidence.
 
-## 1. Credential là gì?
+## 1. What is a Credential?
 
-Trong xác thực, **credential** là đối tượng hoặc thông tin được một bên sử dụng để cung cấp bằng chứng về quyền kiểm soát một danh tính hoặc để tham gia giao thức xác thực. Ý nghĩa chính xác có thể khác theo giao thức: có hệ thống dùng thuật ngữ credential cho khóa bí mật, có hệ thống dùng cho cặp khóa, chứng chỉ hoặc một đối tượng được đăng ký với nhà cung cấp danh tính.
+In authentication, a **credential** is an object or piece of information used by a party to provide evidence of control over an identity or to participate in an authentication protocol. The exact meaning varies by protocol: some systems use the term credential for a secret key, while others use it for a key pair, certificate, or an object registered with an identity provider.
 
-Để hiểu rõ, hãy tách ba vai trò:
+To be clear, separate three roles:
 
-1. **Claimant**: người dùng hoặc workload đang tuyên bố mình là một danh tính.
-2. **Verifier**: thành phần kiểm tra bằng chứng xác thực, thường ở IdP hoặc dịch vụ xác thực.
-3. **Authenticator**: phương tiện mà claimant kiểm soát để tạo hoặc cung cấp bằng chứng, chẳng hạn khóa bảo mật, ứng dụng tạo OTP hoặc thiết bị giữ private key.
+1. **Claimant**: the user or workload claiming to be an identity.
+2. **Verifier**: the component checking the authentication evidence, typically at the IdP or authentication service.
+3. **Authenticator**: the means controlled by the claimant to generate or present evidence, such as a security key, OTP generator app, or device holding a private key.
 
-Ví dụ, nhân viên Lan dùng một passkey để đăng nhập. Trình xác thực trên thiết bị giữ **private key** và tạo chữ ký cho thử thách do dịch vụ phát. Máy chủ có **public key** đã đăng ký để kiểm tra chữ ký. Dịch vụ không cần biết private key và không xác thực Lan chỉ vì email của Lan xuất hiện trên màn hình.
+For example, employee Lan uses a passkey to log in. The authenticator on her device holds the **private key** and signs a challenge issued by the service. The server has the registered **public key** to verify the signature. The service does not need to know the private key and does not authenticate Lan merely because her email appears on screen.
 
-**Có credential hợp lệ không có nghĩa được phép truy cập mọi tài nguyên.** Sau bước xác thực, hệ thống vẫn phải kiểm tra trạng thái tài khoản, vai trò, thuộc tính, chính sách và quyền ở tài nguyên đích.
+**Having a valid credential does not mean being permitted to access every resource.** After authentication, the system still must verify account status, roles, attributes, policies, and target resource permissions.
 
-### Những thuật ngữ không nên đánh đồng
+### Terms not to conflate
 
-| Thuật ngữ | Câu hỏi trả lời | Ví dụ |
+| Term | Question Answered | Example |
 | --- | --- | --- |
-| **Identity / subject** | Ai là chủ thể? | \`subjectId=person-1042\`. |
-| **Account** | Chủ thể có đối tượng truy cập nào trong hệ thống? | Tài khoản IdP hoặc tài khoản SaaS. |
-| **Authenticator** | Phương tiện nào tạo bằng chứng xác thực? | Security key, điện thoại giữ passkey, ứng dụng TOTP. |
-| **Credential** | Thông tin/khóa/chứng chỉ nào được dùng trong giao thức? | Mật khẩu, khóa riêng, API key, chứng chỉ client. |
-| **Authentication** | Bằng chứng có chứng minh quyền kiểm soát danh tính được khai báo không? | Kiểm tra mật khẩu và yếu tố thứ hai; kiểm tra chữ ký WebAuthn. |
-| **Authorization** | Chủ thể đã xác thực được phép làm gì? | Cho phép đọc báo cáo theo role hoặc thuộc tính. |
-| **Session / access token** | Trạng thái hoặc vật mang quyền sử dụng sau một lần xác thực/cấp phép? | Cookie phiên, OAuth access token. |
-| **Entitlement** | Quyền được cấp là gì? | Quyền xem báo cáo, thành viên nhóm quản trị. |
+| **Identity / subject** | Who is the subject? | `subjectId=person-1042`. |
+| **Account** | Which access object does the subject have in a system? | IdP account or SaaS account. |
+| **Authenticator** | Which means generates authentication evidence? | Security key, phone holding passkey, TOTP app. |
+| **Credential** | Which information/key/certificate is used in the protocol? | Password, private key, API key, client certificate. |
+| **Authentication** | Does the evidence prove control over the declared identity? | Checking password and second factor; verifying WebAuthn signature. |
+| **Authorization** | What is the authenticated subject allowed to do? | Allowed to read a report based on role or attributes. |
+| **Session / access token** | State or bearer object used after an authentication/grant? | Session cookie, OAuth access token. |
+| **Entitlement** | What permission is granted? | Report view permission, admin group membership. |
 
-Một **session cookie** hay access token là credential mang tính **bearer** khi chỉ cần trình ra là có thể sử dụng; nhưng việc cấp nó thường xảy ra *sau* một quá trình xác thực. Vì vậy cần quản lý cả credential dùng để đăng nhập **và** các token/phiên có thể tiếp tục truy cập sau đăng nhập.
+A **session cookie** or access token acts as a **bearer** credential when merely presenting it grants use; however, its issuance usually happens *after* an authentication flow. Therefore, both login credentials **and** tokens/sessions that allow continued post-login access must be managed.
 
-## 2. Các yếu tố xác thực và loại credential
+## 2. Authentication Factors and Credential Types
 
-Các yếu tố xác thực thường được mô tả theo:
+Authentication factors are commonly described as:
 
-- **Something you know**: thông tin cần ghi nhớ, chẳng hạn mật khẩu hoặc PIN.
-- **Something you have**: vật hoặc thiết bị nắm giữ khóa/chứng cứ, như security key, ứng dụng xác thực hoặc thiết bị giữ passkey.
-- **Something you are**: đặc điểm sinh trắc dùng để xác minh người sử dụng thiết bị, như vân tay hoặc khuôn mặt.
+- **Something you know**: information to remember, such as a password or PIN.
+- **Something you have**: an object or device holding keys/evidence, such as a security key, authenticator app, or device holding a passkey.
+- **Something you are**: biometric characteristics used to verify the person using a device, such as a fingerprint or face.
 
-**MFA (Multi-Factor Authentication)** yêu cầu bằng chứng từ những yếu tố độc lập thích hợp theo chính sách. Hai mật khẩu khác nhau không tự trở thành MFA chỉ vì phải nhập hai lần. Mã TOTP thường là yếu tố sở hữu, nhưng nếu seed bị đánh cắp và sao chép, kẻ tấn công có thể tạo mã như người dùng.
+**MFA (Multi-Factor Authentication)** requires evidence from appropriate independent factors per policy. Two different passwords do not automatically become MFA simply because they must be entered twice. A TOTP code is typically a possession factor, but if the seed is stolen and cloned, an attacker can generate codes just like the user.
 
-### So sánh các phương thức thường gặp
+### Comparison of common methods
 
-| Phương thức | Cách chứng minh | Điểm mạnh | Rủi ro và lưu ý |
+| Method | How It Proves | Strengths | Risks and Notes |
 | --- | --- | --- | --- |
-| **Mật khẩu** | Chứng minh biết một bí mật dùng chung. | Phổ biến, dễ triển khai trong nhiều hệ thống. | Phishing, reuse, credential stuffing, dò đoán và lộ verifier. |
-| **TOTP** | Mã một lần tính từ seed bí mật và thời gian. | Dùng được khi thiết bị không có kết nối Internet. | Seed có thể sao chép; mã có thể bị phishing theo thời gian thực; cần bảo vệ đồng hồ và seed. |
-| **SMS/voice OTP** | Mã gửi qua số điện thoại. | Dễ tiếp cận. | SIM swap, chuyển hướng, lộ qua mạng viễn thông hoặc phishing; thường kém an toàn hơn phương thức chống phishing. |
-| **Push approval** | Người dùng xác nhận một thử thách trên ứng dụng. | Thuận tiện; có thể bổ sung thông tin ngữ cảnh, number matching. | Fatigue/bombing và phê duyệt nhầm; tùy thiết kế có thể vẫn bị phishing. |
-| **Passkey/WebAuthn** | Authenticator dùng private key ký thử thách gắn với relying party/origin. | Chống phishing theo cơ chế ràng buộc miền, không chia sẻ bí mật cho website. | Cần xử lý mất thiết bị, đồng bộ/khôi phục passkey và chính sách thiết bị phù hợp. |
-| **Chứng chỉ client / mTLS** | Chứng minh sở hữu private key gắn với chứng chỉ. | Phù hợp máy, ứng dụng hoặc người dùng trong môi trường quản lý. | Vòng đời PKI, private key, hết hạn, trust và cơ chế thu hồi phải được kiểm soát. |
-| **API key/PAT** | Trình một chuỗi bí mật hoặc token cho API. | Phổ biến với tích hợp và công cụ tự động. | Dễ bị sao chép/lộ, scope quá rộng, khó quản lý owner và hết hạn. |
-| **Workload identity token** | Credential phát theo danh tính và ngữ cảnh workload. | Có thể giảm bí mật dài hạn, tăng khả năng xoay vòng tự động. | Phải kiểm soát issuer, audience, trust, thời gian sống và quyền workload. |
+| **Password** | Proves knowledge of a shared secret. | Ubiquitous, easy to deploy in many systems. | Phishing, reuse, credential stuffing, guessing, and verifier leaks. |
+| **TOTP** | One-time code computed from secret seed and time. | Works when the device lacks Internet connectivity. | Seed can be cloned; codes can be phished in real time; requires clock and seed protection. |
+| **SMS/voice OTP** | Code sent to a phone number. | Accessible. | SIM swap, call/SMS forwarding, telecom interception, or phishing; generally weaker than phishing-resistant methods. |
+| **Push approval** | User confirms a challenge in an app. | Convenient; can include context info and number matching. | Fatigue/bombing and accidental approval; depending on design, can still be phished. |
+| **Passkey/WebAuthn** | Authenticator signs challenge bound to relying party/origin using private key. | Phishing-resistant via domain binding; no secret shared with websites. | Requires handling device loss, passkey sync/recovery, and appropriate device policies. |
+| **Client certificate / mTLS** | Proves possession of private key bound to a certificate. | Suited for machines, apps, or users in managed environments. | PKI lifecycle, private keys, expiration, trust, and revocation must be controlled. |
+| **API key/PAT** | Presents a secret string or token to an API. | Common for integrations and automation tools. | Easy to copy/leak, overly broad scopes, hard to track ownership and expiration. |
+| **Workload identity token** | Credential issued based on workload identity and context. | Reduces long-lived secrets, enables automated rotation. | Must control issuer, audience, trust, lifetime, and workload permissions. |
 
-**Sinh trắc học không nhất thiết là credential được gửi tới máy chủ.** Trong nhiều triển khai passkey, Face ID/vân tay chỉ mở khóa việc sử dụng private key **cục bộ trên thiết bị**; máy chủ nhận chữ ký mật mã, không nhận mẫu vân tay/khuôn mặt. Sự phân biệt này quan trọng cho cả bảo mật và quyền riêng tư.
+**Biometrics are not necessarily the credential sent to the server.** In many passkey deployments, Face ID/fingerprint only unlocks usage of the private key **locally on the device**; the server receives a cryptographic signature, not fingerprint/face templates. This distinction matters for both security and privacy.
 
-## 3. Credential được dùng để xác thực như thế nào?
+## 3. How Are Credentials Used to Authenticate?
 
-### 3.1. Đăng nhập bằng mật khẩu
+### 3.1. Password login
 
-Luồng đơn giản:
+Simplified flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant C as Ứng dụng / trình duyệt
+    participant U as User
+    participant C as App / browser
     participant I as IdP / verifier
-    U->>C: Cung cấp danh tính và mật khẩu
-    C->>I: Gửi dữ liệu xác thực qua kênh bảo vệ
-    I->>I: Kiểm tra với password verifier được lưu an toàn
-    alt Hợp lệ và chính sách yêu cầu MFA
-        I-->>C: Yêu cầu yếu tố bổ sung
-        C->>I: Phản hồi thử thách MFA
+    U->>C: Provide identity and password
+    C->>I: Send authentication data over protected channel
+    I->>I: Check against securely stored password verifier
+    alt Valid and policy requires MFA
+        I-->>C: Request additional factor
+        C->>I: Respond to MFA challenge
     end
-    I-->>C: Kết quả xác thực hoặc từ chối
+    I-->>C: Authentication result or denial
 ~~~
 
-Máy chủ **không nên lưu mật khẩu dạng rõ** để so sánh trực tiếp. Hệ thống được thiết kế để lưu **password verifier** bằng thuật toán băm mật khẩu chậm, có salt riêng và tham số chi phí phù hợp, ví dụ Argon2id hoặc cơ chế được tiêu chuẩn và nền tảng hiện hành khuyến nghị. Mật khẩu cũng không nên bị ghi vào access log, APM trace, message queue hoặc bản sao debug.
+The server **should not store plaintext passwords** for direct comparison. Systems are designed to store a **password verifier** using a slow password hashing algorithm with per-password salt and proper cost parameters, such as Argon2id or mechanisms recommended by current standards and platforms. Passwords must also never be written to access logs, APM traces, message queues, or debug dumps.
 
-Các biện pháp bổ sung: chặn mật khẩu phổ biến/đã lộ theo chính sách, rate limiting, phát hiện đăng nhập bất thường, MFA thích hợp, kênh TLS và quy trình khôi phục an toàn. Không nên chỉ dựa vào việc bắt đổi mật khẩu định kỳ như một biện pháp bảo vệ, đặc biệt khi không có bằng chứng bị lộ hoặc chính sách rủi ro tương ứng.
+Additional measures: blocking common/breached passwords per policy, rate limiting, anomalous login detection, appropriate MFA, TLS channels, and secure recovery flows. Do not rely solely on forced periodic password rotation as a protection measure, especially without evidence of compromise or corresponding risk policy.
 
-### 3.2. Đăng nhập bằng passkey/WebAuthn
+### 3.2. Passkey/WebAuthn login
 
-WebAuthn sử dụng **mật mã khóa công khai**, không yêu cầu website nhận private key.
+WebAuthn uses **public-key cryptography** and does not require websites to receive private keys.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser / client
     participant A as Authenticator
     participant I as IdP / relying party
-    I-->>B: Challenge + RP ID + tùy chọn
-    B->>A: Yêu cầu xác thực cho RP
-    A->>U: Xác minh hiện diện / người dùng nếu chính sách yêu cầu
-    A->>A: Ký challenge và dữ liệu được ràng buộc
-    A-->>B: Assertion + credential ID + chữ ký
-    B->>I: Gửi kết quả WebAuthn
-    I->>I: Kiểm RP/origin, challenge, chữ ký, chính sách
-    I-->>B: Xác thực thành công hoặc từ chối
+    I-->>B: Challenge + RP ID + options
+    B->>A: Request authentication for RP
+    A->>U: Verify presence / user verification if policy requires
+    A->>A: Sign challenge and bound data
+    A-->>B: Assertion + credential ID + signature
+    B->>I: Send WebAuthn result
+    I->>I: Verify RP/origin, challenge, signature, policy
+    I-->>B: Authentication success or denial
 ~~~
 
-Đặc điểm quan trọng:
+Key characteristics:
 
-1. Khi **đăng ký**, authenticator tạo hoặc dùng cặp khóa thích hợp; relying party lưu **public key** và metadata cần thiết.
-2. Khi **xác thực**, relying party phát thử thách mới; authenticator ký dữ liệu có ràng buộc với RP/origin, giúp chống việc nhập credential vào website phishing.
-3. Nếu chính sách yêu cầu **user verification**, authenticator kiểm tra PIN/sinh trắc hoặc cơ chế cục bộ tương đương trước khi dùng khóa.
-4. Có **passkey gắn thiết bị** và **passkey được đồng bộ** bởi nhà cung cấp hệ sinh thái; chính sách rủi ro phải xem xét cơ chế đồng bộ, khôi phục và quản lý thiết bị.
-5. Khi mất thiết bị, hệ thống cần quy trình phục hồi hoặc thêm authenticator khác với mức xác minh phù hợp; **đường recovery yếu có thể làm suy yếu xác thực mạnh**.
+1. Upon **registration**, the authenticator generates or uses an appropriate key pair; the relying party stores the **public key** and needed metadata.
+2. Upon **authentication**, the relying party issues a fresh challenge; the authenticator signs data bound to the RP/origin, defending against entering credentials on phishing sites.
+3. If policy requires **user verification**, the authenticator verifies a PIN/biometric or equivalent local check before using the key.
+4. There are **device-bound passkeys** and **synced passkeys** managed by ecosystem providers; risk policies must evaluate sync mechanisms, recovery, and device management.
+5. When a device is lost, the system needs a recovery flow or ability to add another authenticator with appropriate verification; **a weak recovery path undermines strong authentication**.
 
-Passkey thường có khả năng chống phishing tốt hơn mật khẩu + mã OTP nhập tay. Tuy nhiên, không phải mọi deployment passkey đều đáp ứng cùng một yêu cầu quản trị: khóa được đồng bộ, thiết bị do công ty quản lý, user verification và thủ tục recovery phải được đánh giá theo chính sách.
+Passkeys typically offer stronger phishing resistance than passwords + manually typed OTP codes. However, not every passkey deployment meets identical governance requirements: synced keys, corporate-managed devices, user verification, and recovery procedures must all be evaluated against policy.
 
-## 4. Vòng đời của một credential
+## 4. Lifecycle of a Credential
 
-Credential không tồn tại mãi ở trạng thái “được cấp”. Nó có chuỗi chuyển trạng thái và các sự kiện cần kiểm soát.
+A credential does not remain permanently in an "issued" state. It goes through state transitions and controlled events.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PENDING: Yêu cầu đăng ký
-    PENDING --> ACTIVE: Xác minh và đăng ký thành công
-    ACTIVE --> SUSPENDED: Nghi ngờ rủi ro / tạm ngưng
-    SUSPENDED --> ACTIVE: Xác minh lại + phê duyệt
-    ACTIVE --> REPLACED: Rotation / thay thiết bị
-    ACTIVE --> REVOKED: Leaver / mất quyền / lộ bí mật
-    SUSPENDED --> REVOKED: Xác nhận phải thu hồi
-    REPLACED --> REVOKED: Vô hiệu credential cũ
-    ACTIVE --> EXPIRED: Đến hạn
+    [*] --> PENDING: Enrollment request
+    PENDING --> ACTIVE: Verified and enrolled successfully
+    ACTIVE --> SUSPENDED: Suspected risk / temporary hold
+    SUSPENDED --> ACTIVE: Re-verified + approved
+    ACTIVE --> REPLACED: Rotation / device replacement
+    ACTIVE --> REVOKED: Leaver / lost access / secret exposed
+    SUSPENDED --> REVOKED: Confirmed revocation required
+    REPLACED --> REVOKED: Invalidate old credential
+    ACTIVE --> EXPIRED: Reached expiration
     EXPIRED --> [*]
     REVOKED --> [*]
 ~~~
 
-Các trạng thái và chuyển đổi là **mô hình minh họa**; sản phẩm cụ thể có thể dùng tên khác. Mỗi lần kích hoạt lại phải dựa trên **điều kiện xác minh và chính sách hiện tại**, tránh một sự kiện cũ tự mở lại credential đã thu hồi.
+These states and transitions are an **illustrative model**; specific products may use different names. Every reactivation must be based on **current verification conditions and policy**, preventing an old event from automatically re-enabling a revoked credential.
 
-### Quy trình theo pha
+### Phase-by-phase workflow
 
-| Pha | Hoạt động | Điểm kiểm soát |
+| Phase | Activity | Control Point |
 | --- | --- | --- |
-| **Enrollment** | Xác minh danh tính và mối liên kết tài khoản; xác định phương thức sẽ đăng ký. | Chặn gắn credential của người A vào danh tính người B. |
-| **Issuance / registration** | Tạo hoặc đăng ký credential; ràng buộc với subject/account và issuer. | Chủ thể được xác minh, phương thức phát hành bảo vệ khỏi chiếm đoạt. |
-| **Activation** | Cho phép credential tham gia xác thực theo ngày/điều kiện. | Chờ Start date, trạng thái HRIS và phê duyệt cần thiết. |
-| **Use** | Kiểm tra challenge, chữ ký, secret hoặc token; thiết lập session nếu hợp lệ. | Rate limiting, chống replay, chính sách MFA/reauthentication. |
-| **Maintenance** | Rà soát, cập nhật metadata, thêm authenticator dự phòng, rotate khi cần. | Phát hiện key cũ, thiết bị không còn sở hữu, owner đã đổi. |
-| **Recovery / replacement** | Thay password/passkey/thiết bị hoặc khôi phục sau mất credential. | Xác minh đủ mạnh, hạn chế social engineering và giữ audit trail. |
-| **Suspension / revocation** | Khóa hoặc vô hiệu hóa credential do rủi ro, Mover, Leaver. | Xác minh trên IdP và các API/ứng dụng có đường truy cập riêng. |
-| **Disposal** | Hủy bí mật, xóa bản sao còn hoạt động, giữ metadata audit theo lịch. | Không lưu credential dùng được chỉ để phục vụ điều tra. |
+| **Enrollment** | Verify identity and account association; determine method to enroll. | Prevent binding person A's credential to person B's identity. |
+| **Issuance / registration** | Create or register credential; bind to subject/account and issuer. | Verified subject; issuance channel protected against hijacking. |
+| **Activation** | Allow credential to participate in authentication per date/conditions. | Wait for Start date, HRIS status, and required approvals. |
+| **Use** | Verify challenge, signature, secret, or token; establish session if valid. | Rate limiting, replay protection, MFA/reauthentication policy. |
+| **Maintenance** | Review, update metadata, add backup authenticator, rotate when needed. | Detect stale keys, unowned devices, changed owners. |
+| **Recovery / replacement** | Replace password/passkey/device or recover after credential loss. | Sufficiently strong verification, mitigate social engineering, maintain audit trail. |
+| **Suspension / revocation** | Lock or disable credential due to risk, Mover, Leaver. | Verify at IdP and APIs/applications with separate access paths. |
+| **Disposal** | Destroy secrets, remove active copies, retain audit metadata per schedule. | Never retain usable credentials solely for investigations. |
 
-**Ghi nhớ:** mất quyền sử dụng **một credential** chưa chắc đã khóa **mọi credential** cùng tài khoản; ngược lại, khóa tài khoản **không phải lúc nào** làm mọi phiên/token cũ dừng tức thì. IAM phải xác định rõ phạm vi hiệu lực của từng thao tác.
+**Remember:** losing the ability to use **one credential** does not necessarily lock **all credentials** on the same account; conversely, locking an account **does not always** stop all existing sessions/tokens immediately. IAM must explicitly define the scope of effect for each operation.
 
-## 5. Ràng buộc credential với đúng danh tính và tài khoản
+## 5. Binding Credentials to the Right Identity and Account
 
-Trước khi đăng ký một credential, IAM cần có chuỗi liên kết tin cậy:
+Before registering a credential, IAM needs a trusted chain of linkage:
 
 ~~~text
-HRIS / nguồn có thẩm quyền
-    -> Hồ sơ con người hoặc workload được xác minh
-    -> subjectId ổn định
-    -> Tài khoản IdP / ứng dụng được gắn với subjectId
-    -> Authenticator / credential được đăng ký cho đúng tài khoản
-    -> Chính sách xác thực và quyền hiện hành
+HRIS / authoritative source
+    -> Verified human or workload record
+    -> Stable subjectId
+    -> IdP / application account bound to subjectId
+    -> Authenticator / credential registered to the right account
+    -> Current authentication policy and permissions
 ~~~
 
-Ví dụ dữ liệu quản lý **metadata** của một credential, không chứa bí mật:
+Example management **metadata** for a credential, containing no secrets:
 
 ~~~json
 {
@@ -189,125 +189,125 @@ Ví dụ dữ liệu quản lý **metadata** của một credential, không ch�
 }
 ~~~
 
-Đây là **schema quản trị minh họa**, không phải chuẩn chung cho mọi IdP. Với WebAuthn, lưu thêm thông tin đăng ký như credential ID và public key theo giao thức; metadata về authenticator, khả năng user verification hoặc trạng thái thiết bị chỉ dùng khi thực sự được hệ thống cung cấp và cần thiết.
+This is an **illustrative governance schema**, not a universal standard across IdPs. With WebAuthn, store additional registration info such as credential ID and public key per protocol; metadata about the authenticator, user verification capability, or device posture should only be relied upon when genuinely provided and needed.
 
-Không dùng **họ tên hoặc email** làm khóa duy nhất liên kết credential. Email có thể bị đổi hoặc tái cấp; cần dùng ID ổn định, có namespace của issuer. Với tài khoản OIDC, ứng dụng thường nhận diện người dùng từ **cặp \`iss\` + \`sub\`**, không suy luận \`sub\` là ID chung giữa mọi nhà cung cấp danh tính.
+Do not use **full name or email** as the sole unique key binding credentials. Emails can change or be reassigned; use a stable ID scoped by the issuer's namespace. For OIDC accounts, applications typically identify users via the **`iss` + `sub` pair**, rather than assuming `sub` is a global ID across all identity providers.
 
-### Một người nhiều credential là bình thường
+### One person having multiple credentials is normal
 
-Một Employee có thể đăng ký nhiều passkey trên thiết bị khác nhau, sử dụng MFA dự phòng và có tài khoản quản trị tách biệt. Mỗi credential cần được quản lý riêng về thiết bị/đích đăng ký, lần sử dụng, thời hạn hoặc trạng thái. Khi thay thiết bị, không xóa nhầm các credential vẫn được phép; khi Leaver, phải xử lý **toàn bộ credential và tài khoản liên quan**, kể cả tài khoản quản trị phụ.
+An Employee may enroll multiple passkeys on different devices, use a backup MFA method, and hold a separate administrative account. Each credential must be managed individually regarding registered device/target, usage, expiration, or status. When replacing a device, do not accidentally delete still-authorized credentials; upon Leaver, handle **all related credentials and accounts**, including secondary administrative accounts.
 
-## 6. Đăng ký credential an toàn cho Joiner
+## 6. Secure Credential Enrollment for Joiners
 
-Khi HRIS xác nhận nhân viên mới, IAM có thể chuẩn bị danh tính và tài khoản trước Start date nhưng không nhất thiết cho đăng nhập ngay. **Credential enrollment** là bước dễ bị tấn công nếu người lạ có thể nhận link kích hoạt hoặc đăng ký authenticator thay nhân viên.
+When the HRIS confirms a new employee, IAM can prepare the identity and account before the Start date without necessarily permitting immediate login. **Credential enrollment** is vulnerable to attack if an outsider can intercept an activation link or register an authenticator on the employee's behalf.
 
-Một luồng Joiner tham khảo:
+Reference Joiner flow:
 
-1. **Xác minh thông tin nguồn:** HRIS cung cấp đúng ID nhân sự, trạng thái quan hệ, Start date, người quản lý và nguồn có thẩm quyền.
-2. **Giải quyết danh tính:** đối chiếu với person/engagement hiện có, tránh trùng tên, tái tuyển dụng bị gắn nhầm hoặc tài khoản cũ được cấp lại.
-3. **Tạo tài khoản IdP ở trạng thái phù hợp:** có thể pre-provision và chờ tới ngày có hiệu lực; quyền preboarding, nếu có, cần giới hạn rõ.
-4. **Xác minh người đăng ký:** sử dụng kênh đã kiểm chứng và bước identity proofing phù hợp mức rủi ro trước khi cho gắn authenticator.
-5. **Đăng ký phương thức chính và dự phòng:** ưu tiên phương thức chống phishing cho quyền nhạy cảm khi có khả năng; thiết lập chính sách số lượng/loại authenticator dự phòng.
-6. **Kích hoạt đúng thời điểm:** kiểm tra lại trạng thái HRIS, quy tắc MFA, chính sách điều kiện truy cập và các phê duyệt.
-7. **Truy vết:** ghi sự kiện tạo tài khoản, credential đăng ký, người/hệ thống thực hiện, trạng thái xác minh và kết quả tại IdP.
+1. **Verify source data:** HRIS provides accurate employee ID, relationship status, Start date, manager, and authoritative source.
+2. **Resolve identity:** match against existing person/engagement records, avoiding name collisions, mislinked rehires, or recycled old accounts.
+3. **Create IdP account in appropriate state:** can pre-provision and wait until effective date; preboarding access, if any, must be strictly scoped.
+4. **Verify registrant:** use a verified channel and risk-appropriate identity proofing before allowing authenticator binding.
+5. **Enroll primary and backup methods:** prioritize phishing-resistant methods for sensitive privileges where capable; establish policies for backup authenticator count/types.
+6. **Activate at the right time:** re-verify HRIS status, MFA rules, conditional access policies, and approvals.
+7. **Traceability:** record account creation, registered credentials, actor/system, verification state, and IdP outcome.
 
-### Tránh một số đường tấn công khi enrollment
+### Avoiding enrollment attack paths
 
-| Rủi ro | Ví dụ | Kiểm soát |
+| Risk | Example | Control |
 | --- | --- | --- |
-| **Link kích hoạt bị chuyển tiếp** | Người khác nhận email hướng dẫn đăng ký credential. | Kênh giao nhận đã xác minh, link sống ngắn, có ràng buộc người nhận và bước kiểm tra bổ sung. |
-| **Gắn nhầm tài khoản** | Hai nhân viên cùng họ tên được cấp chung tài khoản. | Đối sánh bằng ID nguồn ổn định; trường hợp mơ hồ kiểm tra thủ công. |
-| **Đăng ký authenticator lạ** | Attacker đã đăng nhập một phiên cũ và thêm passkey của mình. | Yêu cầu xác thực gần đây/step-up, thông báo và giám sát thao tác thêm authenticator. |
-| **Mật khẩu ban đầu bị lộ** | Mật khẩu tạm gửi qua nhiều kênh hoặc còn hiệu lực lâu. | Cấp phát qua quy trình bảo vệ, hạn chế thời gian/sử dụng, buộc thiết lập credential do người dùng kiểm soát. |
-| **MFA mạnh nhưng recovery yếu** | Helpdesk đổi authenticator chỉ qua cuộc gọi không đủ kiểm chứng. | Quy trình khôi phục có xác minh nhiều tín hiệu, phê duyệt và kiểm toán theo rủi ro. |
+| **Forwarded activation link** | Someone else receives the credential enrollment email. | Verified delivery channel, short-lived link, recipient binding, and additional verification step. |
+| **Bound to wrong account** | Two employees with the same name are provisioned the same account. | Correlate using stable source IDs; manual review for ambiguous matches. |
+| **Rogue authenticator enrollment** | Attacker logs into an old session and adds their own passkey. | Require recent authentication/step-up, notify, and monitor authenticator addition events. |
+| **Initial password leaked** | Temporary password sent over multiple channels or valid for too long. | Deliver via protected process, restrict time/usage, force setup of user-controlled credential. |
+| **Strong MFA but weak recovery** | Helpdesk resets authenticator over a phone call without sufficient verification. | Recovery flow with multi-signal verification, approval, and risk-based auditing. |
 
-## 7. Credential trong Mover: thay đổi vai trò và mức rủi ro
+## 7. Credentials in Mover: Role and Risk-Level Changes
 
-**Mover** xảy ra khi một người đổi bộ phận, vị trí, người quản lý, trách nhiệm hoặc loại quan hệ với tổ chức. Credential cá nhân không nhất thiết phải thay mỗi khi đổi manager. Tuy nhiên, IAM phải đánh giá lại **quyền và yêu cầu xác thực** gắn với công việc mới.
+A **Mover** event occurs when a person changes department, position, manager, responsibilities, or relationship type with the organization. Personal credentials do not necessarily need replacement every time a manager changes. However, IAM must re-evaluate **permissions and authentication requirements** tied to the new job.
 
-Ví dụ kỹ sư Lan chuyển từ nhóm vận hành production sang nhóm kiểm thử:
+For example, engineer Lan transfers from production operations to QA testing:
 
-- Tài khoản IdP chính và passkey cá nhân có thể tiếp tục được dùng nếu quan hệ lao động và thiết bị còn hợp lệ.
-- Quyền production và PAT dùng cho triển khai cũ phải được rà soát/thu hồi theo chính sách.
-- Quyền vào môi trường kiểm thử được cấp sau phê duyệt; quyền nhạy cảm có thể yêu cầu step-up authentication.
-- Tài khoản quản trị, service account và secret Lan từng quản lý phải được kiểm tra riêng; một key dùng chung có thể cần rotate.
-- Các phiên/token mang quyền cũ cần được đánh giá khả năng tiếp tục sử dụng trong thời gian chưa hết hạn.
+- Her primary IdP account and personal passkey may continue to be used if employment and device remain valid.
+- Production permissions and PATs used for old deployments must be reviewed/revoked per policy.
+- Access to QA environments is granted after approval; sensitive permissions may require step-up authentication.
+- Admin accounts, service accounts, and secrets Lan previously managed must be inspected separately; shared keys may need rotation.
+- Sessions/tokens holding old permissions must be evaluated for potential continued use before expiration.
 
-### Phân biệt thay đổi thông tin và tăng cường xác thực
+### Distinguishing metadata updates from authentication strengthening
 
-| Sự kiện Mover | Tác động hợp lý |
+| Mover Event | Reasonable Impact |
 | --- | --- |
-| Đổi manager nhưng giữ vai trò và thiết bị. | Cập nhật tuyến phê duyệt; credential chính có thể giữ, miễn còn hợp lệ. |
-| Được cấp quyền quản trị sản xuất. | Có thể yêu cầu authenticator chống phishing, step-up hoặc tài khoản/phiên đặc quyền tách biệt. |
-| Rời nhóm có quyền API nhạy cảm. | Thu hồi PAT/API key và quyền trực tiếp liên quan vai trò cũ. |
-| Chuyển từ Contractor sang Employee. | Xác minh quan hệ mới, đánh giá lại credential/tài khoản và cấp quyền từ nguồn mới; không tự phục hồi quyền cũ. |
-| Thiết bị bị mất hoặc không còn tuân thủ chính sách. | Vô hiệu credential liên quan, khôi phục/đăng ký lại có xác minh. |
+| Manager change while keeping role and device. | Update approval routing; primary credential may remain if still valid. |
+| Granted production administrative privileges. | May require phishing-resistant authenticator, step-up, or separate privileged account/session. |
+| Leaves a team with sensitive API access. | Revoke PATs/API keys and direct permissions tied to the old role. |
+| Converts from Contractor to Employee. | Verify new relationship, re-evaluate credentials/accounts, and provision from the new source; do not auto-restore old permissions. |
+| Device lost or no longer policy-compliant. | Invalidate related credential, recover/re-enroll with verification. |
 
-**Không nên xoay mọi mật khẩu một cách máy móc chỉ vì đổi phòng ban**, nhưng cần thu hồi nhanh credential đã mất chủ thể hợp lệ, bí mật từng được chia sẻ ngoài phạm vi hoặc quyền mà vai trò mới không còn yêu cầu.
+**Do not mechanically rotate every password solely for a department transfer**, yet promptly revoke credentials that lack a valid principal, secrets previously shared outside scope, or access no longer needed by the new role.
 
-## 8. Credential trong Leaver: ngăn mọi đường xác thực còn hiệu lực
+## 8. Credentials in Leaver: Blocking Every Valid Authentication Path
 
-Khi Employee/Contractor rời tổ chức, **Leaver lifecycle** phải kết thúc quyền truy cập dựa trên thời điểm nguồn có thẩm quyền xác nhận. Tác vụ không chỉ là đặt \`disabled=true\` trong IdP.
+When an Employee/Contractor leaves the organization, the **Leaver lifecycle** must terminate access based on the timestamp confirmed by the authoritative source. The task goes far beyond setting `disabled=true` in the IdP.
 
-### Các bước cần phối hợp
+### Steps to coordinate
 
-1. **Nhận sự kiện Leaver đáng tin cậy** từ HRIS/hợp đồng, kèm subject ID, engagement ID và thời điểm hiệu lực.
-2. **Khóa đăng nhập IdP/Directory** theo chính sách; đánh dấu quan hệ không còn hợp lệ để ngăn cấp credential mới.
-3. **Vô hiệu hoặc thu hồi authenticator/credential cá nhân** theo cơ chế IdP và ứng dụng, bao gồm passkey, password verifier, chứng chỉ hoặc thiết bị xác thực được quản lý trong phạm vi.
-4. **Thu hồi phiên và refresh token** khi được hỗ trợ; đánh giá OAuth access token, cookie ứng dụng và token tự chứa đã phát hành còn sống.
-5. **Dùng SCIM/API hoặc phương thức quản trị riêng** để disable tài khoản đích và thu hồi PAT, API key, khóa cloud, token của ứng dụng không liên kết đầy đủ với IdP.
-6. **Xử lý tài khoản quản trị phụ, ủy quyền và credential dùng chung**, gồm bí mật Leaver từng biết hoặc có thể sao chép.
-7. **Chuyển owner service account/workload** hoặc ngừng dịch vụ theo chính sách, xoay credential cần thiết mà không làm ngắt hệ thống hợp lệ ngoài kế hoạch.
-8. **Đọc lại trạng thái và đối soát** trên từng hệ thống; ghi nhận đường truy cập còn hiệu lực và ngoại lệ chưa khép kín.
+1. **Receive trusted Leaver event** from HRIS/contract source, including subject ID, engagement ID, and effective timestamp.
+2. **Lock IdP/Directory login** per policy; mark the relationship invalid to block issuing new credentials.
+3. **Disable or revoke personal authenticators/credentials** per IdP and application mechanisms, including passkeys, password verifiers, certificates, or managed authentication devices in scope.
+4. **Revoke sessions and refresh tokens** where supported; evaluate issued OAuth access tokens, application cookies, and self-contained tokens still alive.
+5. **Use SCIM/API or dedicated admin mechanisms** to disable target accounts and revoke PATs, API keys, cloud keys, and tokens in applications not fully tied to the IdP.
+6. **Handle secondary admin accounts, delegations, and shared credentials**, including secrets the Leaver knew or could have copied.
+7. **Transfer service account/workload ownership** or decommission services per policy, rotating needed credentials without causing unplanned outages to legitimate systems.
+8. **Read back status and reconcile** across each system; record remaining access paths and unclosed exceptions.
 
-### Vì sao khóa SSO chưa đủ?
+### Why is locking SSO insufficient?
 
-SSO giúp các ứng dụng dựa vào quá trình xác thực tại **IdP**, nhưng ứng dụng có thể:
+SSO enables applications to rely on authentication at the **IdP**, yet an application may:
 
-- Có tài khoản đăng nhập cục bộ, không dùng SSO.
-- Giữ phiên ứng dụng hoặc cookie đã phát hành.
-- Chấp nhận API key/PAT được cấp độc lập.
-- Chấp nhận JWT còn trong hạn mà không kiểm tra trạng thái revocation tại thời điểm gọi.
-- Dùng certificate, SSH key hoặc credential máy gắn với quyền không được quản lý bởi IdP.
+- Have local login accounts bypassing SSO.
+- Retain issued application sessions or cookies.
+- Accept independently issued API keys/PATs.
+- Accept unexpired JWTs without checking revocation status at call time.
+- Use certificates, SSH keys, or machine credentials bound to permissions not managed by the IdP.
 
-**SCIM chủ yếu giúp cấp phát và quản lý User/Group**, không phải giao thức tổng quát thu hồi mọi passkey, API key, refresh token hoặc session. Vì vậy cần ma trận **hệ thống đích × loại credential/phiên × phương pháp thu hồi × kết quả xác minh**.
+**SCIM primarily handles provisioning and managing Users/Groups**, and is not a universal protocol for revoking every passkey, API key, refresh token, or session. Therefore, maintain a matrix of **target system × credential/session type × revocation method × verification result**.
 
-### Token và phiên còn hoạt động
+### Still-active tokens and sessions
 
-| Đối tượng | Vấn đề | Kiểm soát có thể dùng |
+| Object | Problem | Available Controls |
 | --- | --- | --- |
-| **IdP session** | Phiên đăng nhập tập trung còn trong hạn. | Thu hồi phiên/session theo tính năng IdP. |
-| **Application session** | Ứng dụng duy trì cookie riêng. | Hủy session ở ứng dụng, thay policy hoặc yêu cầu xác thực lại. |
-| **Refresh token** | Có thể xin access token mới. | Thu hồi grant/token family theo cơ chế authorization server. |
-| **Opaque access token** | Resource server hỏi trạng thái token. | Introspection hoặc kiểm tra trạng thái hiện tại, xử lý cache. |
-| **Self-contained JWT access token** | Có thể được chấp nhận tới \`exp\` nếu chỉ kiểm chữ ký và hạn. | Token TTL ngắn, denylist, kiểm quyền trực tuyến hoặc token version khi hỗ trợ. |
-| **PAT/API key** | Provider riêng vẫn có thể chấp nhận. | Thu hồi trực tiếp ở provider, kiểm tra API đích và log. |
+| **IdP session** | Central login session still within lifetime. | Revoke session per IdP capabilities. |
+| **Application session** | App maintains its own cookie. | Destroy session at the app, change policy, or require re-authentication. |
+| **Refresh token** | Can request new access tokens. | Revoke grant/token family per authorization server mechanism. |
+| **Opaque access token** | Resource server queries token status. | Introspection or current status check, handling cache. |
+| **Self-contained JWT access token** | May be accepted until `exp` if only signature and expiry are checked. | Short token TTL, denylist, online permission check, or token version where supported. |
+| **PAT/API key** | Separate provider may still accept it. | Revoke directly at provider, verify target API and logs. |
 
-Không tuyên bố “đã thu hồi toàn bộ quyền ngay lập tức” khi một resource server chưa hỗ trợ vô hiệu token đã phát hành trước hạn. Cần nêu rõ **cửa sổ truy cập tồn dư có thể xảy ra** và biện pháp giảm rủi ro.
+Never claim "all access revoked immediately" when a resource server does not support invalidating issued tokens prior to expiry. Clearly state the **possible residual access window** and risk-mitigation measures.
 
-## 9. Credential của tài khoản dịch vụ và workload
+## 9. Service Account and Workload Credentials
 
-Không phải credential nào cũng do con người trực tiếp sử dụng. **Service account**, application identity, CI/CD job, máy chủ và workload có thể giữ private key, client secret, API key hoặc credential ngắn hạn để truy cập máy với máy.
+Not all credentials are used directly by humans. **Service accounts**, application identities, CI/CD jobs, servers, and workloads may hold private keys, client secrets, API keys, or short-lived credentials for machine-to-machine access.
 
-### Phân biệt principal và owner
+### Distinguishing principal and owner
 
-- **Principal kỹ thuật**: tài khoản hoặc workload mà API thực sự xác thực.
-- **Owner**: nhóm hoặc người chịu trách nhiệm cho mục đích, scope, bí mật và vòng đời credential.
-- **Operator**: con người/hệ thống triển khai hay sử dụng dịch vụ, có thể khác owner.
+- **Technical principal**: the account or workload that the API actually authenticates.
+- **Owner**: the team or person responsible for the purpose, scope, secrets, and credential lifecycle.
+- **Operator**: the person/system deploying or using the service, who may differ from the owner.
 
-Ví dụ một pipeline sử dụng \`service-principal-deploy-prod\`, owner là đội Platform. Khi developer từng tạo secret nghỉ việc, principal có thể vẫn cần tồn tại; tổ chức phải chuyển trách nhiệm nếu cần, đánh giá rủi ro việc secret đã biết, rotate và kiểm chứng pipeline tiếp tục chạy với quyền tối thiểu.
+For example, a pipeline uses `service-principal-deploy-prod`, owned by the Platform team. When the developer who originally created the secret leaves, the principal may still need to exist; the organization must transfer responsibility if needed, assess exposure of known secrets, rotate them, and verify the pipeline continues running with least privilege.
 
-### Nguyên tắc quản lý credential máy
+### Principles for managing machine credentials
 
-1. **Ưu tiên danh tính workload và credential ngắn hạn** khi có hỗ trợ, tránh API key không hết hạn lưu rải rác trong file cấu hình.
-2. **Không để bí mật trong source code, log hoặc image/container**; quản lý trong secrets manager phù hợp và kiểm soát truy cập.
-3. **Định nghĩa issuer, owner, workload, environment và scope** cho mỗi credential; giới hạn quyền theo tài nguyên cần thiết.
-4. **Xoay bí mật có kiểm soát** khi lộ, mất owner, đổi trust hoặc theo vòng đời quy định; kiểm tra dịch vụ dùng credential mới rồi thu hồi credential cũ.
-5. **Ràng buộc danh tính kỹ thuật với workload thực tế**: hạn chế client/role bị giả danh bởi job hoặc môi trường khác.
-6. **Theo dõi chứng chỉ và khóa**: ngày hết hạn, người phát hành, key protection, revoke/renewal và khả năng hệ thống đích thực sự kiểm tra thu hồi.
-7. **Decommission**: khi dịch vụ ngừng hoạt động, thu hồi credential và quyền tại API/resource server, giữ audit metadata theo lịch hợp lệ.
+1. **Prefer workload identities and short-lived credentials** where supported, avoiding non-expiring API keys scattered across config files.
+2. **Keep secrets out of source code, logs, and container images**; manage them in an appropriate secrets manager with access controls.
+3. **Define issuer, owner, workload, environment, and scope** for each credential; limit permissions to needed resources.
+4. **Rotate secrets systematically** upon exposure, owner loss, trust changes, or scheduled lifecycle; verify services use the new credential before revoking the old one.
+5. **Bind technical identity to the actual workload**: prevent impersonation of a client/role by another job or environment.
+6. **Track certificates and keys**: expiration dates, issuers, key protection, revocation/renewal, and whether target systems actually check revocation.
+7. **Decommission**: when a service shuts down, revoke credentials and permissions at APIs/resource servers, retaining audit metadata per lawful retention schedules.
 
-### Ví dụ metadata của workload
+### Example workload metadata
 
 ~~~json
 {
@@ -325,63 +325,63 @@ Ví dụ một pipeline sử dụng \`service-principal-deploy-prod\`, owner là
 }
 ~~~
 
-Các giá trị chỉ minh họa, không phải mặc định an toàn cho mọi hệ thống. Giá trị **900 giây** là ví dụ TTL, cần chọn theo khả năng kỹ thuật, hiệu năng và đánh giá rủi ro thực tế.
+Values are illustrative only, not safe defaults for every system. The **900 seconds** value is an example TTL, which should be chosen based on technical capabilities, performance, and actual risk assessment.
 
-## 10. Credential, IdP, SSO, SCIM và quyền truy cập
+## 10. Credentials, IdP, SSO, SCIM, and Access Permissions
 
 ~~~mermaid
 flowchart TD
-    HR["HRIS / nguồn có thẩm quyền<br/>JML + trạng thái quan hệ"] --> IGA["IAM / IGA<br/>Điều phối vòng đời"]
-    IGA -->|"Tạo/disable tài khoản"| IDP["IdP / verifier<br/>Đăng ký credential, MFA, xác thực"]
-    U["Người dùng / workload<br/>Authenticator, private key, token"] -->|"Chứng minh quyền kiểm soát"| IDP
-    IDP -->|"SSO: OIDC/SAML"| APP["Ứng dụng"]
+    HR["HRIS / authoritative source<br/>JML + relationship status"] --> IGA["IAM / IGA<br/>Lifecycle orchestration"]
+    IGA -->|"Create/disable account"| IDP["IdP / verifier<br/>Credential enrollment, MFA, authentication"]
+    U["User / workload<br/>Authenticator, private key, token"] -->|"Prove control"| IDP
+    IDP -->|"SSO: OIDC/SAML"| APP["Application"]
     IGA -->|"SCIM / API provisioning"| APP
-    APP -->|"Quyết định quyền"| POLICY["RBAC / ABAC<br/>Policy + entitlements"]
-    IGA -->|"Revoke/rotate credential theo provider"| API["API / secrets / cloud provider"]
-    IDP --> AUD["Audit và đối soát"]
+    APP -->|"Access decision"| POLICY["RBAC / ABAC<br/>Policy + entitlements"]
+    IGA -->|"Revoke/rotate credential per provider"| API["API / secrets / cloud provider"]
+    IDP --> AUD["Audit and reconciliation"]
     APP --> AUD
     API --> AUD
     POLICY --> AUD
 ~~~
 
-**Phân tách trách nhiệm**:
+**Separation of responsibilities**:
 
-- **HRIS/hệ thống hợp đồng**: xác nhận chủ thể có quan hệ hợp lệ và thời điểm thay đổi.
-- **IAM/IGA**: điều phối đăng ký, cấp tài khoản, đánh giá quyền và thu hồi theo vòng đời.
-- **IdP/verifier**: đăng ký phương thức xác thực, kiểm chứng bằng chứng và có thể phát hành phiên hoặc token cho ứng dụng.
-- **SSO/OIDC/SAML**: chuyển kết quả xác thực tin cậy tới ứng dụng; không tự quyết định tất cả entitlement nghiệp vụ.
-- **SCIM**: cấp phát/cập nhật/disable User và Group ở ứng dụng hỗ trợ; không đồng nghĩa thu hồi mọi token hoặc API credential độc lập.
-- **RBAC/ABAC**: ra quyết định quyền dựa trên vai trò, thuộc tính chủ thể, tài nguyên và bối cảnh; có thể yêu cầu phương thức xác thực mạnh hơn cho hành động nhạy cảm.
-- **Audit/reconciliation**: truy lại sự kiện nguồn, credential đăng ký/thu hồi, phiên, chính sách và kết quả tại hệ thống đích.
+- **HRIS/contract system**: confirms whether a subject has a valid relationship and effective change dates.
+- **IAM/IGA**: orchestrates enrollment, account provisioning, access review, and lifecycle revocation.
+- **IdP/verifier**: enrolls authentication methods, verifies evidence, and may issue sessions or tokens to applications.
+- **SSO/OIDC/SAML**: conveys trusted authentication results to applications; does not by itself decide all business entitlements.
+- **SCIM**: provisions/updates/disables Users and Groups in supported applications; does not equate to revoking every token or independent API credential.
+- **RBAC/ABAC**: makes access decisions based on roles, subject attributes, resource, and context; can require stronger authentication for sensitive actions.
+- **Audit/reconciliation**: traces source events, enrolled/revoked credentials, sessions, policies, and target-system outcomes.
 
-**Authentication và authorization là hai kiểm soát bổ sung.** Có passkey hợp lệ chứng minh quyền kiểm soát tài khoản tại bước xác thực; muốn đọc dữ liệu nhạy cảm vẫn cần role/attribute được phép. Ngược lại, role đã bị thu hồi phải khiến API từ chối truy cập dù phiên hoặc token cũ vẫn tồn tại, nếu kiến trúc ứng dụng hỗ trợ kiểm tra quyền hiện tại.
+**Authentication and authorization are complementary controls.** Having a valid passkey proves account control at login; reading sensitive data still requires an authorized role/attribute. Conversely, a revoked role must cause the API to deny access even if an old session or token still exists, provided the application architecture supports checking current permissions.
 
-## 11. Lưu trữ và bảo vệ credential
+## 11. Storing and Protecting Credentials
 
-### 11.1. Mật khẩu và bí mật dùng chung
+### 11.1. Passwords and shared secrets
 
-Đối với mật khẩu người dùng:
+For user passwords:
 
-- Chỉ gửi qua kênh bảo vệ và không hiển thị/log lại mật khẩu.
-- Lưu **password verifier** bằng phương pháp băm mật khẩu có salt và tham số chi phí thích hợp; bảo vệ cơ sở dữ liệu xác thực và khóa bổ sung nếu có.
-- Ngăn dò đoán và credential stuffing bằng rate limit, phát hiện rủi ro, chính sách mật khẩu phù hợp và MFA.
-- Hỗ trợ thay/khôi phục mật khẩu bằng quy trình xác minh an toàn, không gửi lại mật khẩu gốc.
+- Transmit only over protected channels and never display/log passwords.
+- Store **password verifiers** using salted password hashing with appropriate cost parameters; protect the authentication database and additional pepper/keys if used.
+- Defend against guessing and credential stuffing via rate limiting, risk detection, suitable password policies, and MFA.
+- Support password change/recovery through secure verification flows, never sending back the original password.
 
-Đối với API key, refresh token, client secret, private key:
+For API keys, refresh tokens, client secrets, and private keys:
 
-- Lưu trong secrets manager hoặc kho bảo vệ thích hợp; giới hạn người/workload có thể đọc.
-- Phân quyền theo môi trường và ứng dụng; tách nhiệm vụ phát hành, sử dụng và thu hồi khi cần.
-- Tránh truyền bí mật qua ticket, chat, email hay tham số URL có thể xuất hiện trong log.
-- Ưu tiên khóa được bảo vệ bằng phần cứng hoặc cơ chế do nền tảng quản lý khi mức rủi ro yêu cầu.
-- Có chính sách rotation/revocation, đo thời hạn sống và theo dõi key bị dùng sau khi đã mất hiệu lực.
+- Store in an appropriate secrets manager or protected vault; restrict which humans/workloads can read them.
+- Scope access by environment and application; separate issuance, usage, and revocation duties where needed.
+- Avoid transmitting secrets via tickets, chat, email, or URL parameters that can appear in logs.
+- Prefer hardware-backed keys or platform-managed mechanisms when risk levels require.
+- Maintain rotation/revocation policies, measure lifetimes, and monitor for usage of invalidated keys.
 
-**Không lưu tất cả loại credential giống mật khẩu.** Mật khẩu có thể được kiểm tra bằng verifier băm; một số key/token cần được dịch vụ dùng để gọi API, nên yêu cầu hệ thống quản lý bí mật hoặc cơ chế ký/đối chiếu phù hợp. Public key của WebAuthn là dữ liệu để xác minh chữ ký, không phải bí mật cần được “băm mật khẩu”.
+**Do not store all credential types like passwords.** Passwords can be verified via a hashed verifier; some keys/tokens must be used by a service to call APIs, requiring a secrets manager or suitable signing/matching mechanism. A WebAuthn public key is data for signature verification, not a secret needing "password hashing."
 
-### 11.2. Chống lộ trong log và telemetry
+### 11.2. Preventing leakage in logs and telemetry
 
-Không ghi password, OTP, recovery code, private key, API key, bearer token, refresh token, cookie phiên hoặc toàn bộ assertion chứa dữ liệu nhạy cảm vào log/trace. Hệ thống có thể lưu **credential ID, loại, issuer, principal, thời điểm, kết quả, mã lý do và tham chiếu bằng chứng** nếu cần cho kiểm toán.
+Never write passwords, OTPs, recovery codes, private keys, API keys, bearer tokens, refresh tokens, session cookies, or full assertions containing sensitive data into logs/traces. Systems may store **credential ID, type, issuer, principal, timestamp, outcome, reason code, and evidence reference** as needed for auditing.
 
-Một ví dụ record an toàn:
+Example of a safe record:
 
 ~~~json
 {
@@ -398,118 +398,118 @@ Một ví dụ record an toàn:
 }
 ~~~
 
-Không cần giữ raw credential để giải trình sự kiện đăng ký hoặc thu hồi.
+Keeping raw credentials is unnecessary to account for enrollment or revocation events.
 
-## 12. Khôi phục credential: điểm có thể làm suy yếu toàn bộ MFA
+## 12. Credential Recovery: The Link That Can Undermine All MFA
 
-Một phương thức chống phishing tốt vẫn có thể bị vượt qua nếu attacker gọi helpdesk và giả mạo người dùng để đăng ký thiết bị khác. **Account recovery** phải được quản trị như một luồng xác thực nhạy cảm, không như thao tác hành chính đơn giản.
+A strong phishing-resistant method can still be bypassed if an attacker calls the helpdesk and impersonates a user to register another device. **Account recovery** must be governed as a sensitive authentication flow, not a simple administrative task.
 
-### Các bước quản trị recovery
+### Recovery governance steps
 
-1. Xác nhận chủ thể và tình trạng quan hệ hiện tại từ nguồn tin cậy; **không khôi phục tài khoản Leaver** do yêu cầu cá nhân.
-2. Kiểm tra mức rủi ro, quyền đang có, các lần recovery gần đây và dấu hiệu chiếm đoạt.
-3. Thực hiện identity proofing phù hợp; không chỉ tin email/số điện thoại được cung cấp trong yêu cầu nếu có thể đã bị chiếm.
-4. Thu hồi hoặc tạm ngưng authenticator bị mất/lộ theo chính sách.
-5. Đăng ký authenticator mới qua kênh tin cậy, kiểm soát step-up và hoạt động rủi ro cao trong thời gian chuyển tiếp.
-6. Thông báo cho chủ tài khoản qua kênh đã xác minh, lưu audit trail và cảnh báo thao tác bất thường.
+1. Confirm the subject and current relationship status from an authoritative source; **never recover a Leaver account** on personal request.
+2. Check risk level, held privileges, recent recovery attempts, and compromise indicators.
+3. Perform appropriate identity proofing; do not blindly trust an email/phone number supplied in the request if it may be compromised.
+4. Revoke or suspend lost/compromised authenticators per policy.
+5. Enroll the new authenticator via a trusted channel, controlling step-up and high-risk activities during the transition period.
+6. Notify the account owner via a verified channel, retain an audit trail, and alert on anomalous operations.
 
-Ví dụ: người dùng bị mất điện thoại có passkey. Recovery có thể dựa vào khóa bảo mật dự phòng, tài khoản đồng bộ có cơ chế khôi phục đáng tin cậy hoặc quy trình xác minh của tổ chức. **Không có một cách khôi phục duy nhất phù hợp mọi loại passkey**, đặc biệt giữa thiết bị cá nhân và thiết bị doanh nghiệp quản lý.
+Example: a user loses a phone holding a passkey. Recovery may rely on a backup security key, a synced account with trustworthy recovery mechanisms, or the organization's verification process. **There is no single recovery path suited to all passkey types**, especially between personal devices and corporate-managed devices.
 
-### Các nguy cơ cần theo dõi
+### Risks to monitor
 
-| Tình huống | Rủi ro |
+| Scenario | Risk |
 | --- | --- |
-| Helpdesk đặt lại MFA chỉ sau khi nghe tên nhân viên và ngày sinh. | Thông tin dễ thu thập, nguy cơ social engineering. |
-| Người dùng đã nghỉ việc gửi yêu cầu khôi phục tài khoản cũ. | Truy cập trái phép sau Leaver. |
-| Authenticator mới được thêm từ một phiên cũ đã bị chiếm. | Kẻ tấn công giành quyền đăng nhập bền vững. |
-| Passkey bị mất nhưng không có phương thức phục hồi đã kiểm chứng. | Khó phục hồi hoạt động; dễ tạo ngoại lệ kém an toàn. |
-| Recovery code được gửi qua email không bảo vệ hoặc lưu trong log. | Mất tính bí mật của kênh phục hồi. |
+| Helpdesk resets MFA after merely hearing employee name and date of birth. | Easily gathered info, high social engineering risk. |
+| Former employee submits a recovery request for their old account. | Unauthorized post-Leaver access. |
+| New authenticator added from an old compromised session. | Attacker gains persistent login access. |
+| Passkey lost without a verified backup method. | Operational recovery friction; leads to insecure exceptions. |
+| Recovery codes sent via unprotected email or stored in logs. | Loss of recovery channel confidentiality. |
 
-## 13. Các lỗi triển khai phổ biến
+## 13. Common Implementation Mistakes
 
-| Lỗi | Hệ quả | Biện pháp |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Gắn credential chỉ dựa vào email. | Email đổi/tái cấp có thể dẫn tới gắn sai danh tính. | ID ổn định, source mapping và xác minh người đăng ký. |
-| Coi hai mã OTP là MFA mạnh. | Các yếu tố có thể không độc lập và cùng bị phishing. | Hiểu đúng yếu tố, ưu tiên authenticator chống phishing khi phù hợp. |
-| Cho phép đăng ký MFA mới từ phiên rủi ro mà không xác minh lại. | Attacker thêm authenticator của mình. | Reauthentication/step-up, thông báo và giám sát. |
-| Lưu mật khẩu rõ hoặc băm nhanh không có chính sách phù hợp. | Tăng hậu quả khi database lộ. | Password hashing có salt, tham số chi phí và kiểm soát nguồn. |
-| Thay mật khẩu nhưng giữ tất cả refresh token/phiên cũ. | Phiên bị đánh cắp có thể vẫn hoạt động. | Quy tắc thu hồi phiên/token theo loại sự kiện và khả năng IdP. |
-| Disable IdP nhưng không xử lý PAT/API key SaaS. | Người nghỉ tiếp tục gọi API. | Inventory theo provider, revoke và kiểm tra kết quả API đích. |
-| Xoay client secret và tưởng token cũ đã vô hiệu. | Access token còn sống tới khi hết hạn hoặc được chặn theo cơ chế khác. | Đánh giá token TTL, resource server, grant và cache. |
-| Dùng PAT nhân viên cho job production lâu dài. | Gián đoạn khi Leaver hoặc giữ key quá hạn. | Chuyển sang workload identity/service principal có owner. |
-| Credential thiếu owner hoặc hết hạn không được theo dõi. | Key mồ côi, truy cập tồn dư và sự cố gián đoạn. | Inventory, cảnh báo, rotation và trách nhiệm quản trị. |
-| Kết luận revoke hoàn tất chỉ từ HTTP success. | Provider hoặc API đích có thể chưa ngừng chấp nhận. | Đối soát trạng thái, giới hạn hiệu lực và kiểm tra đường truy cập. |
-| Sao chép bí mật vào ticket để điều tra. | Bí mật bị lộ rộng hơn. | Chỉ ghi credential ID, kết quả, metadata và tham chiếu an toàn. |
+| Binding credentials based solely on email. | Email changes/reassignments can bind to the wrong identity. | Stable IDs, source mapping, and registrant verification. |
+| Treating two OTP codes as strong MFA. | Factors may lack independence and both be phished. | Understand factors properly; prefer phishing-resistant authenticators where appropriate. |
+| Allowing new MFA enrollment from a risky session without re-verification. | Attacker adds their own authenticator. | Reauthentication/step-up, notifications, and monitoring. |
+| Storing plaintext passwords or fast hashes without proper policy. | Amplifies impact of database breaches. | Salted password hashing with cost factors and source controls. |
+| Changing password while keeping all old refresh tokens/sessions. | Stolen sessions can continue operating. | Session/token revocation rules by event type and IdP capabilities. |
+| Disabling IdP without handling SaaS PATs/API keys. | Departing user continues calling APIs. | Per-provider inventory, revocation, and target API verification. |
+| Rotating client secret and assuming old tokens are invalidated. | Access tokens remain valid until expiry or separate blocking. | Evaluate token TTL, resource servers, grants, and caches. |
+| Using an employee's PAT for long-running production jobs. | Outage upon Leaver or over-aged keys. | Migrate to owned workload identities/service principals. |
+| Credentials lacking owners or untracked expirations. | Orphaned keys, residual access, and outage incidents. | Inventory, alerting, rotation, and governance ownership. |
+| Concluding revocation succeeded solely from HTTP success. | Target provider or API may not have stopped accepting it. | Status reconciliation, lifetime bounds, and access path testing. |
+| Pasting secrets into tickets for investigation. | Wider exposure of the secret. | Record only credential IDs, outcomes, metadata, and safe references. |
 
-## 14. Ví dụ thực tế: nhân viên đã nghỉ vẫn gọi được API
+## 14. Real-World Example: Departed Employee Still Calling an API
 
-**Bối cảnh:** Huy là kỹ sư vận hành, có passkey đăng nhập IdP, tài khoản quản trị cloud và PAT dùng trong script báo cáo. Huy nghỉ việc lúc 17:00 ngày 30/11. Tài khoản IdP bị khóa, nhưng lúc 17:20 hệ thống API ghi một lệnh thành công qua PAT của Huy.
+**Context:** Huy is an operations engineer with a passkey for IdP login, a cloud admin account, and a PAT used in a reporting script. Huy leaves at 17:00 on Nov 30. His IdP account is locked, yet at 17:20 the API system logs a successful call using Huy's PAT.
 
-| Mốc giả định | Bằng chứng | Cách hiểu |
+| Simulated Timestamp | Evidence | Interpretation |
 | --- | --- | --- |
-| **16:45** | HRIS/IGA ghi nhận Leaver có hiệu lực 17:00. | Có căn cứ khởi động xử lý đúng hạn. |
-| **17:00** | IdP disable tài khoản và ngăn đăng nhập mới. | Kiểm soát đường xác thực tập trung. |
-| **17:02** | IGA yêu cầu thu hồi phiên IdP và các quyền quản trị được quản lý. | Đang xử lý, cần kiểm tra kết quả ở từng provider. |
-| **17:20** | API gateway ghi nhận request thành công từ credential ID PAT cũ. | Có đường truy cập API còn tồn tại ngoài kiểm soát ban đầu. |
-| **17:24** | Owner ứng dụng xác định PAT, phạm vi quyền và workload đang giữ nó. | Có đủ căn cứ xử lý credential và tác động dịch vụ. |
-| **17:27** | PAT bị revoke tại issuer, trạng thái được xác minh ở API đích. | Có bằng chứng thu hồi trong phạm vi kiểm tra. |
-| **Sau xử lý** | Script báo cáo được chuyển sang service principal với owner/TTL phù hợp. | Giảm nguy cơ lặp lại phụ thuộc credential cá nhân. |
+| **16:45** | HRIS/IGA records Leaver effective 17:00. | Basis to initiate timely processing. |
+| **17:00** | IdP disables account and blocks new logins. | Controls the central authentication path. |
+| **17:02** | IGA requests revocation of IdP sessions and managed admin privileges. | In progress; outcomes must be verified at each provider. |
+| **17:20** | API gateway logs a successful request from old PAT credential ID. | An API access path persists outside initial control. |
+| **17:24** | App owner identifies the PAT, permission scope, and workload holding it. | Sufficient basis to handle credential and service impact. |
+| **17:27** | PAT is revoked at issuer; status verified at target API. | Revocation evidence exists within verified scope. |
+| **Post-incident** | Reporting script migrated to a service principal with proper owner/TTL. | Reduces recurrence of personal credential dependency. |
 
-### Cách xử lý
+### How to handle
 
-1. Bắt đầu từ log API với **credential ID hoặc tham chiếu an toàn**, xác định issuer, principal, thời điểm và API bị truy cập.
-2. Đối chiếu tới \`subjectId\` và sự kiện Leaver; kiểm tra có key cá nhân, key dùng chung hoặc key máy bị ảnh hưởng.
-3. Thu hồi credential ở issuer, rà soát role/scope, khóa các đường truy cập còn lại theo chính sách.
-4. Xem có access token, phiên, cache hoặc ứng dụng khác còn sử dụng credential được cấp từ cùng grant hay không.
-5. Chuyển tác vụ hợp lệ sang principal không phụ thuộc vào người nghỉ; giới hạn scope và kiểm tra hoạt động.
-6. Ghi đầy đủ sự kiện, xác minh kết quả, lỗi chưa khép kín và nguyên nhân inventory bỏ sót PAT.
+1. Start from the API log using the **credential ID or safe reference**, identifying issuer, principal, timestamp, and accessed API.
+2. Correlate to `subjectId` and the Leaver event; check whether personal, shared, or machine keys are affected.
+3. Revoke the credential at the issuer, review roles/scopes, and lock remaining access paths per policy.
+4. Check whether other access tokens, sessions, caches, or apps still use credentials issued from the same grant.
+5. Migrate legitimate tasks to a principal independent of the departed user; restrict scope and test operation.
+6. Fully record the event, verified outcome, unclosed gaps, and why inventory missed the PAT.
 
-**Kết luận nghiệp vụ của ví dụ:** việc IdP có sự kiện “đăng nhập bị khóa” chưa chứng minh các API đã ngừng chấp nhận credential độc lập. Luồng Leaver phải kết nối **tài khoản, authenticator, phiên, token, API credential và quyền thực tế**.
+**Business takeaway of the example:** an IdP event showing "login locked" does not prove APIs have stopped accepting independent credentials. Leaver workflows must connect **accounts, authenticators, sessions, tokens, API credentials, and effective permissions**.
 
-## 15. Đo lường và kiểm toán vòng đời credential
+## 15. Measuring and Auditing the Credential Lifecycle
 
-Các chỉ số nên phản ánh cả độ bao phủ và kết quả, không chỉ số lệnh đã gửi:
+Metrics should reflect both coverage and outcomes, not merely commands dispatched:
 
-| Chỉ số | Cách đo gợi ý | Mục tiêu |
+| Metric | Suggested Measurement | Goal |
 | --- | --- | --- |
-| **Tỷ lệ credential có owner/principal hợp lệ** | Credential đang hoạt động được nối tới subject/workload và owner rõ ràng ÷ tổng credential kiểm kê. | Phát hiện credential mồ côi. |
-| **Tỷ lệ nhân viên có phương thức MFA phù hợp chính sách** | Tài khoản Employee có authenticator đáp ứng yêu cầu ÷ tài khoản cần áp dụng. | Giảm rủi ro chiếm tài khoản. |
-| **Tỷ lệ đăng nhập đặc quyền dùng phương thức chống phishing** | Lượt đăng nhập đặc quyền đáp ứng chính sách tương ứng ÷ tổng lượt trong phạm vi. | Tăng bảo vệ đường truy cập nhạy cảm. |
-| **Tỷ lệ enrollment/recovery có bằng chứng xác minh** | Hoạt động đăng ký/khôi phục có nguồn, người thực hiện, chính sách và kết quả ÷ tổng hoạt động. | Giảm đăng ký giả mạo. |
-| **Độ trễ thu hồi credential khi Leaver** | Từ thời điểm quan hệ hết hiệu lực đến khi xác minh credential không còn được chấp nhận tại hệ thống đích. | Đo truy cập tồn dư. |
-| **Credential của Leaver vẫn hoạt động** | Key/token/credential của chủ thể terminated còn được chấp nhận sau thời điểm phải thu hồi. | Phát hiện bỏ sót provider hoặc token cũ. |
-| **Tỷ lệ service credential có TTL/rotation phù hợp** | Credential máy đáp ứng chính sách vòng đời ÷ credential máy thuộc phạm vi. | Giảm bí mật dài hạn. |
-| **Tỷ lệ tác vụ revoke được xác minh** | Tác vụ có bằng chứng ở issuer/API/resource server phù hợp ÷ tổng tác vụ đến hạn. | Phân biệt đã yêu cầu và đã hoàn tất. |
-| **Tỷ lệ ngoại lệ quá hạn** | Tác vụ đăng ký, revoke, recovery hoặc decommission chưa giải quyết đúng hạn ÷ tổng tác vụ cần xử lý. | Giảm nợ bảo mật. |
+| **Share of credentials with valid owner/principal** | Active credentials linked to a clear subject/workload and owner ÷ total inventoried credentials. | Detect orphaned credentials. |
+| **Share of employees with policy-compliant MFA** | Employee accounts with compliant authenticators ÷ in-scope accounts. | Reduce account takeover risk. |
+| **Share of privileged logins using phishing-resistant methods** | Compliant privileged logins ÷ total logins in scope. | Strengthen protection of sensitive access paths. |
+| **Share of enrollments/recoveries with verification evidence** | Enrollment/recovery actions with source, actor, policy, and outcome ÷ total actions. | Reduce fraudulent enrollments. |
+| **Leaver credential revocation latency** | Time from relationship end until verification that credential is no longer accepted at target systems. | Measure residual access. |
+| **Still-active Leaver credentials** | Keys/tokens/credentials of terminated subjects still accepted after mandatory revocation time. | Detect missed providers or stale tokens. |
+| **Share of service credentials with compliant TTL/rotation** | Machine credentials meeting lifecycle policy ÷ in-scope machine credentials. | Reduce long-lived secrets. |
+| **Share of verified revocations** | Tasks with evidence at the appropriate issuer/API/resource server ÷ total due tasks. | Distinguish requested from completed. |
+| **Overdue exception rate** | Overdue enrollment, revocation, recovery, or decommission tasks ÷ total tasks due. | Reduce security debt. |
 
-**Không có tỷ lệ “100% đã thu hồi” có ý nghĩa nếu một nhóm SaaS/API key nằm ngoài inventory**. Báo cáo cần nêu rõ phạm vi provider, cách kiểm chứng, thời hạn token, khả năng cache và các ngoại lệ chưa xác nhận.
+**A "100% revoked" figure is meaningless if a group of SaaS apps or API keys sits outside inventory.** Reports must clearly state provider scope, verification method, token lifetimes, caching behavior, and unconfirmed exceptions.
 
-### Bằng chứng audit cần có
+### Required audit evidence
 
-Đối với sự kiện credential quan trọng, lưu:
+For major credential events, retain:
 
-- **Nguồn:** sự kiện HRIS/JML hoặc yêu cầu truy cập, ID chủ thể và tài khoản.
-- **Quyết định:** chính sách xác thực, vai trò phê duyệt, lý do đăng ký/thay/thu hồi.
-- **Thao tác:** credential ID, issuer, loại, actor thực hiện và thời điểm.
-- **Kết quả:** phản hồi IdP/provider và kết quả xác minh trên ứng dụng/API đích.
-- **Ngoại lệ:** những provider chưa thể kiểm tra, owner, thời hạn xử lý và kết quả đóng.
+- **Source:** HRIS/JML event or access request, subject ID, and account.
+- **Decision:** authentication policy, approving role, reason for enrollment/replacement/revocation.
+- **Action:** credential ID, issuer, type, executing actor, and timestamp.
+- **Outcome:** IdP/provider response and verification result at target apps/APIs.
+- **Exceptions:** providers not yet verifiable, owner, remediation deadline, and closure outcome.
 
-Giữ log theo thời hạn và quyền truy cập được phê duyệt; bảo vệ tính toàn vẹn, che dữ liệu cá nhân nhạy cảm và tuyệt đối không lưu raw secret vào dấu vết kiểm toán.
+Retain logs per approved retention schedules and access controls; protect integrity, mask sensitive personal data, and never store raw secrets in audit trails.
 
-## 16. Checklist tự đánh giá
+## 16. Self-Assessment Checklist
 
-1. Phân biệt rõ **identity, account, credential, authenticator, session/token và entitlement** chưa?
-2. Mỗi credential có liên kết đúng subject/account, issuer, owner và trạng thái vòng đời không?
-3. Enrollment có kiểm chứng đúng người và ngăn attacker đăng ký authenticator của mình không?
-4. Đã xác định phương thức nào chống phishing, loại nào chỉ là OTP/push và mức bảo vệ cần cho quyền đặc quyền chưa?
-5. Mật khẩu, private key, token và API key có được lưu bằng cơ chế phù hợp, tránh xuất hiện trong log/source code không?
-6. Quy trình reset/recovery có mức xác minh tương xứng với credential ban đầu và có audit trail không?
-7. Mover có đánh giá thay đổi quyền, mức xác thực, PAT/key và tài khoản quản trị ngoài IdP không?
-8. Leaver có ngăn phát credential mới, thu hồi credential, phiên/refresh token và xử lý các ứng dụng không dùng SSO không?
-9. Hiểu rõ SCIM có thể disable User nhưng **không tự thu hồi mọi API key hoặc token** của ứng dụng chưa?
-10. Với JWT/access token còn sống, đã biết resource server kiểm tra trạng thái và giới hạn revocation như thế nào chưa?
-11. Tài khoản dịch vụ/workload có principal và owner riêng, credential ngắn hạn/rotation, kế hoạch chuyển giao và decommission không?
-12. Có kiểm tra trạng thái thực tế ở IdP, provider và API đích trước khi đánh dấu thu hồi hoàn tất không?
-13. Có chỉ số và cảnh báo cho credential mồ côi, đăng ký MFA bất thường, key quá hạn và quyền tồn dư không?
+1. Have you clearly distinguished **identity, account, credential, authenticator, session/token, and entitlement**?
+2. Is every credential bound to the right subject/account, issuer, owner, and lifecycle status?
+3. Does enrollment verify the right person and block attackers from registering their own authenticators?
+4. Have you identified which methods are phishing-resistant vs. OTP/push only, and the protection level required for privileged access?
+5. Are passwords, private keys, tokens, and API keys stored via appropriate mechanisms, avoiding logs/source code?
+6. Do reset/recovery workflows enforce verification commensurate with the original credential and keep an audit trail?
+7. Does Mover evaluate changes to permissions, assurance requirements, PATs/keys, and admin accounts outside the IdP?
+8. Does Leaver block new credential issuance, revoke credentials, sessions/refresh tokens, and address non-SSO apps?
+9. Do you recognize that SCIM can disable a User yet **does not automatically revoke every application API key or token**?
+10. For still-live JWTs/access tokens, do you know how the resource server checks status and revocation limits?
+11. Do service accounts/workloads have separate principals and owners, short-lived credentials/rotation, handover plans, and decommissioning?
+12. Do you verify actual state at the IdP, providers, and target APIs before marking revocation complete?
+13. Are there metrics and alerts for orphaned credentials, anomalous MFA enrollments, overdue keys, and residual access?
 
-**Ghi nhớ:** Credential là **bằng chứng kiểm soát danh tính trong quá trình xác thực**, nhưng **quyền được truy cập** còn phụ thuộc tài khoản, trạng thái vòng đời và chính sách authorization. Một thiết kế IAM tốt đăng ký credential cho **đúng chủ thể**, bảo vệ và kiểm chứng theo phương thức phù hợp, hỗ trợ thay/khôi phục an toàn, đồng thời thu hồi **credential, token, phiên và quyền liên quan** khi Joiner–Mover–Leaver yêu cầu. Chỉ khi kết quả ở hệ thống đích được xác minh, tổ chức mới có cơ sở giảm và giải trình được quyền truy cập tồn dư.
+**Remember:** A credential is **evidence of identity control during authentication**, whereas **authorized access** still depends on account, lifecycle status, and authorization policies. A sound IAM design enrolls credentials for the **right subject**, protects and verifies them via appropriate methods, supports secure replacement/recovery, and revokes **related credentials, tokens, sessions, and permissions** when Joiner–Mover–Leaver demands. Only when target-system outcomes are verified can an organization meaningfully reduce and account for residual access.

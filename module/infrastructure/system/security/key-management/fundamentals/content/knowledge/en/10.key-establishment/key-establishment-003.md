@@ -1,159 +1,159 @@
-# Key transport — Thiết lập khóa bằng chuyển giao khóa
+# Key Transport — Key Establishment via Key Transfer
 
-> **Chương:** Key establishment  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — tìm hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán để thiết kế hệ thống bảo vệ khóa an toàn.
+> **Chapter:** Key establishment  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — explores the cryptographic key lifecycle from generation, provisioning, storage, usage, rotation, through revocation and destruction; connects symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing to design secure key protection systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **key establishment** và **key transport**, nhận biết khi nào một bên chọn/sinh khóa rồi bảo vệ để bên nhận phục hồi cùng khóa.
-2. Phân biệt **key transport**, **key agreement**, **KEM (Key Encapsulation Mechanism)** và **envelope encryption**, tránh coi các thuật ngữ là đồng nghĩa.
-3. Mô tả một luồng chuyển giao DEK bằng **RSA-OAEP** và một luồng **AES Key Wrap (AES-KW/KWP)** với KEK đã được chia sẻ hoặc quản lý.
-4. Hiểu vì sao phải **xác thực khóa công khai của người nhận**, kiểm tra key usage, tham số mật mã, metadata và quyền truy cập trước khi chuyển khóa.
-5. Sử dụng API **Java JCA** để minh họa RSA-OAEP với SHA-256, MGF1-SHA-256, sau đó giải bọc khóa trong ranh giới được cấp quyền.
-6. Thiết kế key transport qua **KMS/HSM** kết hợp **DEK, KEK, envelope encryption, IAM, audit và backup/DR**.
-7. Lập kế hoạch **rotation, rewrap, re-encrypt, thu hồi và hủy khóa**, đồng thời đánh giá hậu quả nếu private key/KEK hoặc DEK bị lộ.
-8. Nhận diện lỗi phổ biến: **RSA/PKCS#1 v1.5 encryption**, dùng RSA trực tiếp cho file lớn, key substitution, decryption oracle, thiếu sender authentication, replay và thiếu quản lý khóa lịch sử.
+1. Explain **key establishment** and **key transport**, recognizing when one side chooses/generates a key and protects it so the recipient can recover the same key.
+2. Distinguish **key transport**, **key agreement**, **KEM (Key Encapsulation Mechanism)**, and **envelope encryption**, avoiding treating the terms as synonymous.
+3. Describe a DEK transport flow using **RSA-OAEP** and an **AES Key Wrap (AES-KW/KWP)** flow with a pre-shared or managed KEK.
+4. Understand why you must **authenticate the recipient's public key**, verify key usage, cryptographic parameters, metadata, and access permissions before transferring keys.
+5. Use **Java JCA** APIs to demonstrate RSA-OAEP with SHA-256 and MGF1-SHA-256, then unwrap the key within an authorized boundary.
+6. Design key transport via **KMS/HSM** combining **DEK, KEK, envelope encryption, IAM, audit, and backup/DR**.
+7. Plan **rotation, rewrap, re-encrypt, revocation, and key destruction**, and assess consequences if a private key/KEK or DEK is compromised.
+8. Identify common pitfalls: **RSA/PKCS#1 v1.5 encryption**, using RSA directly for large files, key substitution, decryption oracles, missing sender authentication, replay, and missing historical key management.
 
-## 2. Key transport nằm ở đâu trong key establishment?
+## 2. Where does key transport sit in key establishment?
 
-**Key establishment** là quá trình giúp hai hoặc nhiều bên có được vật liệu khóa chung để sử dụng trong những hoạt động mật mã tiếp theo. Trong thiết kế hệ thống, có hai cách tiếp cận thường được phân biệt:
+**Key establishment** is the process that enables two or more parties to obtain shared keying material for subsequent cryptographic operations. In system design, two approaches are commonly distinguished:
 
-- **Key transport:** một bên tạo/chọn vật liệu khóa rồi **bảo vệ và chuyển** để bên nhận có thể phục hồi vật liệu đó.
-- **Key agreement:** hai hoặc nhiều bên tham gia tính toán để tạo bí mật chung từ đóng góp mật mã tương ứng, thay vì đơn giản gửi một DEK đã tạo sẵn.
+- **Key transport:** one party generates/chooses keying material and **protects and transfers** it so the recipient can recover that material.
+- **Key agreement:** two or more parties participate in computation to produce a shared secret from their respective cryptographic contributions, rather than simply sending a pre-generated DEK.
 
-Một hệ thống có thể dùng cả hai trong cùng một kiến trúc: ECDH để thiết lập một KEK tạm thời, rồi dùng KEK đó bọc một DEK; hoặc dùng public key của người nhận để chuyển DEK phục vụ mã hóa file.
+A system may use both in the same architecture: ECDH to establish an ephemeral KEK and then using that KEK to wrap a DEK; or using the recipient's public key to transport a DEK for file encryption.
 
-### 2.1. Ví dụ đơn giản
+### 2.1. Simple example
 
-Giả sử dịch vụ **Billing** sinh một DEK ngẫu nhiên 256 bit để mã hóa file hóa đơn. Dịch vụ **Archive** cần đọc file đó, nhưng không được nhận DEK qua email, log hoặc API plaintext không được bảo vệ.
+Suppose the **Billing** service generates a random 256-bit DEK to encrypt an invoice file. The **Archive** service needs to read that file, but must not receive the DEK via email, logs, or unprotected plaintext APIs.
 
-Billing có thể:
+Billing can:
 
-1. Lấy **khóa công khai đáng tin cậy** của Archive.
-2. Sinh DEK bằng CSPRNG/KMS phù hợp.
-3. Mã hóa file bằng **AES-GCM** sử dụng DEK.
-4. Dùng **RSA-OAEP** với public key Archive để **bảo vệ byte DEK**.
-5. Lưu/gửi ciphertext file cùng bản DEK đã được bảo vệ, key reference và metadata.
-6. Archive dùng private key tương ứng để phục hồi DEK, rồi giải mã file khi người gọi có quyền.
+1. Obtain Archive's **trusted public key**.
+2. Generate a DEK using an appropriate CSPRNG/KMS.
+3. Encrypt the file with **AES-GCM** using the DEK.
+4. Use **RSA-OAEP** with Archive's public key to **protect the DEK bytes**.
+5. Store/send the file ciphertext alongside the protected DEK, key reference, and metadata.
+6. Archive uses its corresponding private key to recover the DEK, then decrypts the file when the caller is authorized.
 
-Đây là một ví dụ về **key transport bằng mã hóa khóa công khai** kết hợp **envelope encryption**.
+This is an example of **key transport via public-key encryption** combined with **envelope encryption**.
 
-### 2.2. Bên nào chọn khóa?
+### 2.2. Who chooses the key?
 
-Trong mô hình key transport cơ bản, **bên gửi** tạo hoặc chọn khóa được chuyển. Điều này có hệ quả bảo mật quan trọng:
+In the basic key transport model, the **sender** generates or chooses the transferred key. This has important security consequences:
 
-- Sender **biết DEK ở thời điểm tạo/chuyển**, nên Recipient không thể suy ra rằng chỉ mình Recipient từng biết DEK.
-- Nếu Sender là bên không tin cậy, Recipient phải đánh giá **nguồn gốc, mục đích, độ mạnh và cách sử dụng** của DEK.
-- Việc Recipient giải bọc thành công **không chứng minh Sender được cấp quyền**; bất cứ ai biết public key Recipient cũng có thể tạo một gói mã hóa cho khóa đó.
-- Nếu cần cả hai bên cùng đóng góp vào việc hình thành bí mật, có thể cần **key agreement** hoặc giao thức thiết lập khóa có xác thực và key confirmation thích hợp.
+- The Sender **knows the DEK at generation/transfer time**, so the Recipient cannot infer that only the Recipient ever knew the DEK.
+- If the Sender is untrusted, the Recipient must evaluate the **origin, purpose, strength, and usage** of the DEK.
+- Successful unwrapping by the Recipient **does not prove the Sender was authorized**; anyone knowing the Recipient's public key can create an encrypted package for that key.
+- If both parties must contribute to forming the secret, **key agreement** or a key establishment protocol with proper authentication and key confirmation may be needed.
 
-### 2.3. Sơ đồ tổng quát
+### 2.3. General diagram
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant S as Sender
     participant R as Recipient
-    Note over S,R: Public key / KEK và quyền sử dụng được thiết lập an toàn từ trước
-    S->>S: Sinh khóa K bằng CSPRNG hoặc KMS
-    S->>S: Wrap/encrypt K bằng cơ chế key transport đã phê duyệt
-    S-->>R: Wrapped K + key reference + thuật toán/metadata
-    R->>R: Kiểm tra định dạng, nguồn khóa, quyền và tham số
-    R->>R: Unwrap/decrypt để phục hồi K
-    Note over S,R: Hai bên có K để thực hiện tác vụ mật mã đã được cấp quyền
+    Note over S,R: Public key / KEK and usage permissions are securely established beforehand
+    S->>S: Generate key K via CSPRNG or KMS
+    S->>S: Wrap/encrypt K with an approved key transport mechanism
+    S-->>R: Wrapped K + key reference + algorithm/metadata
+    R->>R: Validate format, key origin, permissions, and parameters
+    R->>R: Unwrap/decrypt to recover K
+    Note over S,R: Both parties hold K to perform authorized cryptographic operations
 ```
 
-**Cảnh báo:** sơ đồ chỉ minh họa chuyển giao vật liệu khóa. Nó **không** tự mô tả xác thực Sender, chứng thư PKI, chống phát lại, quyền truy cập object hay cơ chế lưu giữ khóa.
+**Warning:** the diagram only illustrates keying material transfer. It does **not** by itself describe Sender authentication, PKI certificates, replay resistance, object access permissions, or key retention mechanisms.
 
-## 3. Phân biệt key transport, key agreement, KEM và key wrapping
+## 3. Distinguishing key transport, key agreement, KEM, and key wrapping
 
-| Khái niệm | Cơ chế chính | Ví dụ | Điều không nên nhầm |
+| Concept | Core mechanism | Examples | What not to confuse |
 | --- | --- | --- | --- |
-| **Key transport** | Một bên lựa chọn/sinh keying material rồi chuyển được bảo vệ cho bên khác | Sender mã hóa DEK bằng RSA-OAEP cho Recipient | Không tự xác thực Sender hoặc tạo forward secrecy |
-| **Key agreement** | Các bên đóng góp thông tin để tính bí mật chung | Authenticated (EC)DHE trong giao thức phù hợp | Không phải chỉ gửi DEK plaintext qua TLS |
-| **KEM** | Encapsulate/decapsulate để hai phía có chung một secret theo đặc tả | DHKEM trong HPKE, RSA-KEM trong những cấu trúc khác | Không đồng nhất mọi KEM với RSA-OAEP mã hóa DEK trực tiếp |
-| **Key wrapping** | Bảo vệ một khóa bằng một key-wrapping key (KEK) hoặc cơ chế tương đương | AES-KW, AES-KWP, KMS WrapKey | Là **cơ chế bảo vệ vật liệu khóa**, có thể được dùng trong key transport |
-| **Envelope encryption** | Mã hóa dữ liệu bằng DEK và bảo vệ DEK bằng KEK/public key | AES-GCM(file) + RSA-OAEP(DEK) | Là **kiến trúc sử dụng khóa**, không phải một thuật toán riêng |
-| **Key confirmation** | Chứng minh một bên thực sự nắm được bí mật đã thiết lập theo giao thức | MAC trên transcript/context đã ràng buộc | Không mặc nhiên có chỉ vì ciphertext giải mã thành công |
+| **Key transport** | One party selects/generates keying material and transfers it under protection to another | Sender encrypts DEK with RSA-OAEP for Recipient | Does not automatically authenticate Sender or provide forward secrecy |
+| **Key agreement** | Parties contribute information to compute a shared secret | Authenticated (EC)DHE in an appropriate protocol | Not simply sending a plaintext DEK over TLS |
+| **KEM** | Encapsulate/decapsulate so two sides share a secret per specification | DHKEM in HPKE, RSA-KEM in other constructions | Do not equate every KEM with RSA-OAEP encrypting a DEK directly |
+| **Key wrapping** | Protecting a key with a key-wrapping key (KEK) or equivalent mechanism | AES-KW, AES-KWP, KMS WrapKey | Is a **keying material protection mechanism**, usable inside key transport |
+| **Envelope encryption** | Encrypting data with a DEK and protecting the DEK with a KEK/public key | AES-GCM(file) + RSA-OAEP(DEK) | Is a **key usage architecture**, not a standalone algorithm |
+| **Key confirmation** | Proving one side actually possesses the established secret per protocol | MAC over bound transcript/context | Not implicitly present merely because ciphertext decrypted cleanly |
 
-### 3.1. KEM có phải key transport không?
+### 3.1. Is a KEM key transport?
 
-**KEM** là một primitive/khung xây dựng mà bên encapsulate tạo dữ liệu `enc` để bên decapsulate, dùng private key, thu được cùng bí mật chung. Trong những hệ thống và chuẩn nhất định, KEM có thể là thành phần của **key establishment** theo mô hình transport hoặc hybrid.
+A **KEM** is a primitive/framework in which the encapsulating side produces `enc` so the decapsulating side, using a private key, obtains the same shared secret. In specific systems and standards, a KEM can be part of **key establishment** in a transport or hybrid model.
 
-Điểm phải nhớ là:
+Points to remember:
 
-- **RSA-OAEP mã hóa DEK trực tiếp:** Sender đã có byte DEK rồi mã hóa chúng thành ciphertext RSA.
-- **KEM-based encryption:** Sender thực hiện encapsulation để hai phía có một shared secret, rồi **KDF** dẫn xuất keying material; một giao thức như HPKE còn sử dụng **AEAD** và key schedule chuẩn.
+- **RSA-OAEP encrypting a DEK directly:** Sender already has DEK bytes and encrypts them into an RSA ciphertext.
+- **KEM-based encryption:** Sender performs encapsulation so both sides obtain a shared secret, then a **KDF** derives keying material; a protocol like HPKE also uses **AEAD** and a standard key schedule.
 
-Không tự coi `enc` của HPKE là “RSA-encrypted DEK”, hoặc lấy một ciphertext RSA-OAEP đưa vào hàm decapsulation của DHKEM.
+Do not treat HPKE's `enc` as an "RSA-encrypted DEK," or pass an RSA-OAEP ciphertext into a DHKEM decapsulation function.
 
-### 3.2. Key transport khác key agreement ECDH
+### 3.2. Key transport vs. ECDH key agreement
 
-Với một giao thức ECDH có xác thực:
-
-```text
-Alice: private ephemeral a  ---> public A ----+
-                                             +--> shared secret --> KDF --> key
-Bob:   private ephemeral b  <--- public B ----+
-```
-
-Mỗi bên dùng private key riêng cùng public key của bên kia để tính bí mật. Nếu không xác thực các public key/transcript, ECDH vẫn có thể bị **man-in-the-middle**.
-
-Với RSA-OAEP key transport:
+With an authenticated ECDH protocol:
 
 ```text
-Sender: sinh DEK --> RSA-OAEP(pkR, DEK) --> wrapped DEK
-Recipient: RSA-OAEP-Decrypt(skR, wrapped DEK) --> cùng DEK
+Alice: ephemeral private a  ---> public A ----+
+                                              +--> shared secret --> KDF --> key
+Bob:   ephemeral private b  <--- public B ----+
 ```
 
-Sender chủ động chọn DEK; Recipient phục hồi nó. Hai kiểu thiết lập khóa có **mô hình tin cậy và tính chất an ninh khác nhau**.
+Each side uses its own private key and the other's public key to compute the secret. Without authenticating public keys/transcript, ECDH remains vulnerable to **man-in-the-middle**.
 
-## 4. Tại sao phải chuyển khóa thay vì gửi plaintext?
+With RSA-OAEP key transport:
 
-**DEK (Data Encryption Key)** có thể giải mã dữ liệu; vì vậy một DEK bị đọc trái phép thường nguy hiểm hơn việc chỉ bị lộ key reference hoặc ciphertext.
+```text
+Sender: generate DEK --> RSA-OAEP(pkR, DEK) --> wrapped DEK
+Recipient: RSA-OAEP-Decrypt(skR, wrapped DEK) --> same DEK
+```
 
-Những kênh **không an toàn** để giao DEK gồm:
+The Sender actively chooses the DEK; the Recipient recovers it. The two key establishment styles have **different trust models and security properties**.
 
-- Log ứng dụng, monitoring, tracing và lỗi exception.
-- Email/chat, file cấu hình và các ticket vận hành.
-- Query string hoặc JSON plaintext gửi qua kênh không được bảo vệ.
-- Database/object storage lưu raw DEK cạnh ciphertext.
-- Repository, container image, CI artifact hoặc biến môi trường có quyền đọc quá rộng.
+## 4. Why transport keys instead of sending plaintext?
 
-Key transport dùng cơ chế mật mã để **bảo vệ vật liệu khóa khi lưu/chuyển**, nhưng vẫn cần:
+A **DEK (Data Encryption Key)** can decrypt data; therefore unauthorized reading of a DEK is often more dangerous than exposing just a key reference or ciphertext.
 
-1. **Danh tính và quyền** của các bên tham gia.
-2. **Khóa công khai/KEK đáng tin cậy** đúng người nhận và đúng mục đích.
-3. **Thuật toán bảo vệ khóa** đúng chuẩn, không dùng padding yếu hoặc tự viết.
-4. **Lưu vết và metadata** đủ để giải bọc lại khóa theo phiên bản đúng.
-5. **Vòng đời** của cả khóa được chuyển và khóa dùng để bảo vệ nó.
+**Unsafe channels** for delivering DEKs include:
 
-Dữ liệu nhạy cảm đã được bảo vệ trong TLS **không đồng nghĩa** tất cả bước xử lý/log/backup sau khi nhận plaintext DEK đều an toàn. TLS giúp bảo vệ kênh truyền; key wrapping/envelope encryption còn giải quyết việc lưu giữ và phân quyền sử dụng khóa qua thời gian.
+- Application logs, monitoring, tracing, and exception errors.
+- Email/chat, configuration files, and operational tickets.
+- Query strings or plaintext JSON sent over unprotected channels.
+- Database/object storage holding raw DEKs next to ciphertexts.
+- Repositories, container images, CI artifacts, or overly broad environment variables.
 
-## 5. Key transport bằng RSA-OAEP
+Key transport uses cryptographic mechanisms to **protect keying material at rest/in transit**, yet still requires:
 
-**RSA-OAEP** là một cơ chế mã hóa khóa công khai được chuẩn hóa trong PKCS #1 / RFC 8017. Khi dùng để bảo vệ DEK ngắn, Sender mã hóa byte DEK bằng **RSA public key** của Recipient; Recipient giải mã bằng **RSA private key** tương ứng.
+1. **Identity and permissions** of participating parties.
+2. **Trusted public key/KEK** matching the right recipient and intended purpose.
+3. **Standardized key protection algorithm**, without weak padding or custom code.
+4. **Audit trail and metadata** sufficient to unwrap under the right version.
+5. **Lifecycle** management for both the transported key and the protecting key.
 
-Điểm quan trọng:
+Sensitive data protected by TLS **does not mean** all processing/logging/backup steps after receiving a plaintext DEK are safe. TLS protects the transit channel; key wrapping/envelope encryption also addresses storage and access control over time.
 
-- **Public key phải được xác thực**: RSA-OAEP mã hóa cho khóa được cung cấp, không tự khẳng định khóa ấy thuộc đúng Recipient.
-- **OAEP phải được cấu hình đầy đủ**, gồm digest, MGF/MGF digest và label khi profile có yêu cầu.
-- **RSA-OAEP không phải thuật toán mã hóa file lớn**. Nó xử lý thông điệp có độ dài giới hạn bởi modulus và digest.
-- **RSA-OAEP encryption không xác thực Sender**. Bất kỳ ai sở hữu public key đều có thể mã hóa một DEK để gửi Recipient.
-- **Không dùng private signing key RSA làm khóa giải mã** chỉ vì cả hai đều là RSA; phải tách mục đích/key usage theo policy.
+## 5. Key transport with RSA-OAEP
 
-### 5.1. Những dữ liệu nào đi qua RSA-OAEP?
+**RSA-OAEP** is a public-key encryption scheme standardized in PKCS #1 / RFC 8017. When used to protect a short DEK, the Sender encrypts the DEK bytes with the Recipient's **RSA public key**; the Recipient decrypts with the corresponding **RSA private key**.
 
-Ví dụ một hệ thống có:
+Key points:
 
-- DEK: 32 byte (AES-256).
-- RSA public key Recipient: 3072 bit, đúng identity/policy.
-- RSA-OAEP: SHA-256, MGF1-SHA-256, label theo profile.
-- Dữ liệu file: mã hóa riêng bằng AES-GCM.
+- **Public key must be authenticated:** RSA-OAEP encrypts for the provided key; it does not assert that the key belongs to the right Recipient.
+- **OAEP must be fully configured**, including digest, MGF/MGF digest, and label when required by the profile.
+- **RSA-OAEP is not an algorithm for encrypting large files.** It handles messages limited in length by modulus and digest.
+- **RSA-OAEP encryption does not authenticate the Sender.** Anyone possessing the public key can encrypt a DEK to send to the Recipient.
+- **Do not use an RSA private signing key as a decryption key** just because both are RSA; separate purposes/key usages per policy.
 
-Gói lưu có thể chứa:
+### 5.1. What data goes through RSA-OAEP?
+
+Suppose a system has:
+
+- DEK: 32 bytes (AES-256).
+- Recipient RSA public key: 3072 bits, valid identity/policy.
+- RSA-OAEP: SHA-256, MGF1-SHA-256, label per profile.
+- File data: encrypted separately with AES-GCM.
+
+The stored package may contain:
 
 ```text
 recipientKeyId
@@ -167,56 +167,56 @@ objectId
 formatVersion
 ```
 
-**Không lưu DEK plaintext trong gói này.** `wrappedDek` là ciphertext chứa **khóa**, còn `dataCiphertextAndTag` là ciphertext của **dữ liệu**.
+**Do not store plaintext DEK in this package.** `wrappedDek` is the ciphertext containing the **key**, while `dataCiphertextAndTag` is the ciphertext of the **data**.
 
-### 5.2. Giới hạn kích thước plaintext RSA-OAEP
+### 5.2. RSA-OAEP plaintext size limit
 
-Với RSAES-OAEP, nếu modulus dài `k` byte và hash có đầu ra `hLen` byte, giới hạn plaintext là:
+With RSAES-OAEP, if the modulus is `k` bytes long and the hash output is `hLen` bytes, the plaintext limit is:
 
 \[
 mLen \le k - 2hLen - 2
 \]
 
-Ví dụ RSA 2048-bit có `k = 256` byte; khi OAEP dùng SHA-256 có `hLen = 32` byte:
+For example, RSA 2048-bit has `k = 256` bytes; when OAEP uses SHA-256 (`hLen = 32` bytes):
 
 \[
-mLen \le 256 - 64 - 2 = 190\text{ byte}
+mLen \le 256 - 64 - 2 = 190\text{ bytes}
 \]
 
-Một DEK 32 byte phù hợp giới hạn này. Một file PDF hàng MB **không phù hợp** để mã hóa trực tiếp bằng RSA-OAEP.
+A 32-byte DEK fits within this limit. A multi-MB PDF file is **unsuitable** for direct RSA-OAEP encryption.
 
-Dùng **envelope encryption**: RSA-OAEP chỉ bảo vệ DEK, AES-GCM bảo vệ file.
+Use **envelope encryption**: RSA-OAEP protects only the DEK, while AES-GCM protects the file.
 
-### 5.3. OAEP digest và MGF digest không được để mơ hồ
+### 5.3. OAEP digest and MGF digest must not be ambiguous
 
-Đối với Java JCA, chuỗi transformation như:
+In Java JCA, a transformation string such as:
 
 ```java
 "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"
 ```
 
-không phải bằng chứng chắc chắn rằng **MGF1 digest cũng là SHA-256 trong mọi provider**. Một số môi trường/provider có default khác nhau.
+is not a guarantee that the **MGF1 digest is also SHA-256 across all providers**. Some environments/providers have different defaults.
 
-Khi profile yêu cầu OAEP SHA-256 **và** MGF1 SHA-256, phải cấu hình tường minh bằng **`OAEPParameterSpec`** thay vì tin mặc định. Tầng giao thức cần ghi nhận thuật toán và tham số được phép.
+When a profile requires OAEP SHA-256 **and** MGF1 SHA-256, configure it explicitly with **`OAEPParameterSpec`** rather than relying on defaults. The protocol layer must enforce approved algorithms and parameters.
 
-Tên `ECB` trong một số transformation string RSA/JCA là quy ước đặt tên API/provider; **không có nghĩa RSA-OAEP đang mã hóa file theo AES-ECB**.
+The `ECB` name in some RSA/JCA transformation strings is an API/provider naming convention; **it does not mean RSA-OAEP is encrypting files in AES-ECB mode**.
 
-### 5.4. OAEP label và định dạng dữ liệu
+### 5.4. OAEP label and data format
 
-RSA-OAEP có tham số **label** (`PSource` trong Java). Nhiều profile dùng label rỗng mặc định. Nếu hệ thống sử dụng một label có ý nghĩa, hai phía phải cấu hình **đúng byte label**; sai label sẽ làm giải mã thất bại.
+RSA-OAEP includes a **label** parameter (`PSource` in Java). Many profiles use an empty label by default. If a system uses a meaningful label, both sides must configure the **exact label bytes**; a mismatched label causes decryption to fail.
 
-Label có thể hỗ trợ phân tách mục đích sử dụng theo thiết kế, nhưng **không thay thế** xác thực Sender, identity Recipient, quyền đối tượng hoặc key reference. Không tự thay đổi label giữa phiên bản phần mềm mà không có format version/migration.
+A label can help separate usage purposes by design, yet it **does not replace** Sender authentication, Recipient identity, object authorization, or key references. Never change labels across software versions without format versioning/migration.
 
-## 6. Java JCA: minh họa RSA-OAEP chuyển một DEK AES
+## 6. Java JCA: demonstrating RSA-OAEP transporting an AES DEK
 
-Ví dụ sau dùng Java để:
+The following example uses Java to:
 
-1. Sinh một DEK AES-256 bằng `KeyGenerator` và `SecureRandom`.
-2. Bảo vệ DEK bằng RSA-OAEP SHA-256/MGF1-SHA-256.
-3. Giải bọc DEK bằng private key tương ứng.
-4. Kiểm tra kích thước DEK trước khi tạo `SecretKeySpec`.
+1. Generate an AES-256 DEK using `KeyGenerator` and `SecureRandom`.
+2. Protect the DEK using RSA-OAEP SHA-256/MGF1-SHA-256.
+3. Unwrap the DEK using the corresponding private key.
+4. Validate DEK length before constructing `SecretKeySpec`.
 
-**Giả định bảo mật:** public/private RSA key đã được tạo, phân phối và lưu giữ theo chính sách; caller đã qua authentication/authorization; public key được lấy từ **nguồn tin cậy**, không trực tiếp từ JSON do người lạ cung cấp. Mã chỉ minh họa **key transport**, không phải dịch vụ KMS/PKI hoàn chỉnh.
+**Security assumptions:** the public/private RSA key pair was generated, distributed, and stored per policy; the caller has passed authentication/authorization; the public key is retrieved from a **trusted source**, not directly from stranger-supplied JSON. The code demonstrates **key transport** only, not a complete KMS/PKI service.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -238,7 +238,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 public final class RsaOaepKeyTransport {
     private static final int AES_256_BYTES = 32;
-    private static final int MIN_RSA_BITS = 2048; // Mốc minh họa, do policy quyết định.
+    private static final int MIN_RSA_BITS = 2048; // Illustrative floor; determined by policy.
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -310,7 +310,7 @@ public final class RsaOaepKeyTransport {
             OAEP_SHA256
         );
 
-        // Chỉ trả DEK nếu RSA-OAEP giải mã/kiểm tra thành công.
+        // Only return the DEK if RSA-OAEP decryption/validation succeeds.
         byte[] candidate = cipher.doFinal(wrappedDek);
         try {
             if (candidate.length != AES_256_BYTES) {
@@ -324,136 +324,136 @@ public final class RsaOaepKeyTransport {
 }
 ```
 
-### 6.1. Vì sao ví dụ dùng `OAEPParameterSpec` tường minh?
+### 6.1. Why does the example use explicit `OAEPParameterSpec`?
 
-Hai phía phải thống nhất:
+Both sides must agree on:
 
-| Tham số | Giá trị minh họa | Ý nghĩa |
+| Parameter | Illustrative value | Meaning |
 | --- | --- | --- |
-| RSA encryption scheme | RSAES-OAEP | Mã hóa khóa ngắn với public key |
-| Main digest | SHA-256 | Hàm băm dùng trong OAEP |
-| Mask generation | MGF1 | Cơ chế sinh mặt nạ |
-| MGF1 digest | SHA-256 | Digest của MGF1 |
-| Label | Empty | Không dùng label tùy biến trong ví dụ |
-| DEK | 32 byte AES key | Đầu ra ứng dụng muốn chuyển |
-| Recipient key | RSA public/private pair | Đúng khóa/owner/key usage đã xác thực |
+| RSA encryption scheme | RSAES-OAEP | Encrypts short key with public key |
+| Main digest | SHA-256 | Hash function used in OAEP |
+| Mask generation | MGF1 | Mask generation function |
+| MGF1 digest | SHA-256 | Digest of MGF1 |
+| Label | Empty | No custom label used in example |
+| DEK | 32-byte AES key | Application output to transfer |
+| Recipient key | RSA public/private pair | Verified key/owner/key usage |
 
-Chỉ cần **một thành phần khác đi** cũng có thể khiến giải bọc thất bại; tệ hơn, fallback âm thầm sang thuật toán không thuộc policy có thể tạo rủi ro an toàn.
+Having **just one component differ** can cause unwrapping to fail; worse, silently falling back to a non-policy algorithm can introduce security risk.
 
-### 6.2. Những giới hạn không được bỏ qua
+### 6.2. Limitations that must not be overlooked
 
-- `dek.getEncoded()` chỉ hoạt động với khóa có **biểu diễn xuất được**. Nếu DEK nằm trong HSM/non-exportable, cần dùng **API wrap/unwrap của provider/KMS**, không cố trích byte khóa.
-- `SecretKeySpec` là khóa ứng dụng trong bộ nhớ, không phải bằng chứng DEK được bảo vệ bởi phần cứng. Việc xóa mảng byte `candidate` không bảo đảm JVM hoặc provider không còn các bản sao nội bộ.
-- `MIN_RSA_BITS` chỉ là ví dụ. Hệ thống thật phải chọn độ mạnh và thuật toán theo chính sách, thời hạn bảo vệ và yêu cầu tuân thủ.
-- `Cipher.doFinal(...)` có thể throw khi ciphertext sai. Không trả lỗi khác biệt chi tiết cho attacker nếu nó tạo điều kiện xây dựng **decryption oracle**.
-- Mã chưa mã hóa dữ liệu file, chưa lưu key ID/format version, chưa kiểm tra chứng thư, chưa có IAM, audit, replay protection, rate limit hay backup.
-- Không dùng `RSA/ECB/PKCS1Padding` làm đường dự phòng khi OAEP giải mã thất bại. RSAES-PKCS1-v1_5 encryption có lịch sử rủi ro padding oracle khi tích hợp sai.
-- Một số JCA provider/HSM không hỗ trợ transformation và tham số OAEP mong muốn; phải kiểm thử và xác minh trên môi trường production thay vì đổi tham số chỉ để “chạy được”.
+- `dek.getEncoded()` works only with keys having an **exportable representation**. If the DEK resides in an HSM/is non-exportable, use the **provider/KMS wrap/unwrap API** rather than attempting to extract key bytes.
+- `SecretKeySpec` is an in-memory application key, not proof that the DEK is hardware-protected. Clearing `candidate` does not guarantee the JVM or provider holds no internal copies.
+- `MIN_RSA_BITS` is illustrative only. Production systems must select key strength and algorithms according to policy, protection horizon, and compliance requirements.
+- `Cipher.doFinal(...)` can throw on invalid ciphertext. Never return detailed error differences to an attacker if doing so enables building a **decryption oracle**.
+- The code does not yet encrypt file data, store key ID/format version, verify certificates, or include IAM, audit, replay protection, rate limiting, or backups.
+- Never use `RSA/ECB/PKCS1Padding` as a fallback when OAEP decryption fails. RSAES-PKCS1-v1_5 encryption has a history of padding oracle risks when integrated improperly.
+- Some JCA providers/HSMs do not support the desired OAEP transformation and parameters; test and verify in production environments rather than changing parameters just to "make it work."
 
-### 6.3. Không tự thực hiện “RSA raw”
+### 6.3. Do not implement "raw RSA" yourself
 
-Không xây dựng key transport kiểu:
+Never build key transport like:
 
 ```text
 ciphertext = DEK^e mod n
 DEK = ciphertext^d mod n
 ```
 
-Đó là phép toán RSA thô, **không phải RSA-OAEP an toàn**. Việc encoding/padding, ngẫu nhiên hóa và kiểm tra lỗi phải do thư viện mật mã được thẩm định thực hiện.
+That is raw RSA math, **not secure RSA-OAEP**. Encoding/padding, randomization, and error validation must be performed by a vetted cryptographic library.
 
-## 7. Key transport bằng KEK đối xứng: AES Key Wrap
+## 7. Key transport via symmetric KEK: AES Key Wrap
 
-Không phải lúc nào Sender cũng dùng RSA. Nếu hai thành phần có quyền sử dụng cùng **KEK (Key-Encryption Key)** được thiết lập an toàn từ trước, có thể dùng một cơ chế **key wrapping** đã được chuẩn hóa để chuyển DEK.
+A Sender does not always use RSA. If two components are authorized to use the same securely pre-established **KEK (Key-Encryption Key)**, a standardized **key wrapping** mechanism can be used to transport the DEK.
 
 ### 7.1. AES-KW (RFC 3394)
 
-**AES Key Wrap (AES-KW)** là thuật toán sử dụng AES để bọc vật liệu khóa có độ dài phù hợp. RFC 3394 định nghĩa cách bọc các khóa theo những đơn vị **64 bit**, với ràng buộc kích thước đầu vào.
+**AES Key Wrap (AES-KW)** is an algorithm using AES to wrap keying material of suitable length. RFC 3394 defines wrapping keys in **64-bit** units, with input size constraints.
 
-Ví dụ:
+Example:
 
 ```text
-DEK-A (256 bit) --> AES-KW dưới KEK-X --> wrapped-DEK-A
-wrapped-DEK-A  --> AES-KW unwrap bằng KEK-X --> DEK-A
+DEK-A (256-bit) --> AES-KW under KEK-X --> wrapped-DEK-A
+wrapped-DEK-A   --> AES-KW unwrap with KEK-X --> DEK-A
 ```
 
-Một lợi ích của AES-KW là nó được thiết kế **để bảo vệ khóa**, với cơ chế kiểm tra tính toàn vẹn của wrapped output theo thuật toán. Tuy nhiên:
+One benefit of AES-KW is that it is designed **specifically to protect keys**, with an algorithmic integrity check on the wrapped output. However:
 
-- Cơ chế kiểm tra tích hợp **không phải chữ ký số hoặc xác thực danh tính Sender**.
-- Không được dùng một KEK làm chìa khóa chung cho mọi service/tenant không giới hạn.
-- Không tự tạo vòng lặp AES-ECB để “bọc key theo RFC 3394”.
-- Kích thước và định dạng input phải khớp yêu cầu thuật toán/thư viện.
+- The built-in integrity check **is not a digital signature or Sender identity authentication**.
+- Never use a single KEK as a master key shared across all services/tenants without bounds.
+- Never build a custom AES-ECB loop to "wrap keys per RFC 3394."
+- Input size and format must match algorithm/library requirements.
 
 ### 7.2. AES-KWP (RFC 5649)
 
-**AES Key Wrap with Padding (AES-KWP)** mở rộng cách bọc để hỗ trợ vật liệu đầu vào không đáp ứng trực tiếp yêu cầu độ dài của AES-KW, đồng thời lưu thông tin về độ dài dữ liệu.
+**AES Key Wrap with Padding (AES-KWP)** extends wrapping to support input material that does not directly meet AES-KW length requirements, while recording data length information.
 
-Cần phân biệt rõ **KW và KWP** khi ghi metadata:
+Clearly distinguish **KW and KWP** when recording metadata:
 
-| Cơ chế | Trường hợp sử dụng | Chú ý |
+| Mechanism | Use case | Notes |
 | --- | --- | --- |
-| AES-KW (RFC 3394) | Vật liệu khóa có độ dài hợp lệ, theo khối 64 bit và giới hạn của RFC | Không phải cơ chế mã hóa văn bản/file tùy ý |
-| AES-KWP (RFC 5649) | Vật liệu khóa độ dài không chia hết 64 bit hoặc có định dạng cần padding | Không tự ghép padding rồi coi là AES-KW |
-| AES-GCM bảo vệ key blob | Có thể dùng nếu thiết kế dùng AEAD đúng chuẩn | Quản lý nonce/tag/AAD theo key và giải pháp |
-| RSA-OAEP | Dùng public key Recipient để bảo vệ byte khóa ngắn | Đúng recipient key, SHA/MGF/label và giới hạn modulus |
+| AES-KW (RFC 3394) | Keying material of valid length, in 64-bit blocks within RFC limits | Not an arbitrary text/file encryption mechanism |
+| AES-KWP (RFC 5649) | Keying material not divisible by 64 bits or formatted requiring padding | Do not add ad-hoc padding and label it AES-KW |
+| AES-GCM protecting key blob | Usable if design applies standard AEAD properly | Manage nonce/tag/AAD per key and solution |
+| RSA-OAEP | Uses Recipient public key to protect short key bytes | Exact recipient key, SHA/MGF/label, and modulus limits |
 
-**Chọn cơ chế theo API và chuẩn hỗ trợ của KMS/HSM**, không theo chuỗi thuật toán nghe giống nhau.
+**Select the mechanism per supported KMS/HSM APIs and standards**, not by similar-sounding algorithm strings.
 
-### 7.3. Cần có KEK bằng cách nào?
+### 7.3. How is the KEK obtained?
 
-Một trong các cách:
+One of the following ways:
 
-- KEK được tạo/lưu trong **KMS/HSM**, hai bên có quyền sử dụng những thao tác wrap/unwrap phù hợp.
-- KEK đã được phân phối trước đó qua **kênh key establishment** được thiết kế và xác thực.
-- Một giao thức **key agreement/KEM** tạo shared secret rồi dẫn xuất KEK theo KDF chuẩn.
+- KEK generated/stored in **KMS/HSM**, with both sides authorized for appropriate wrap/unwrap operations.
+- KEK previously distributed over a properly designed and authenticated **key establishment channel**.
+- A **key agreement/KEM** protocol produces a shared secret from which a KEK is derived via a standard KDF.
 
-Trong mọi trường hợp, phải kiểm tra **who can use KEK** và **for what purpose**. Nếu cả Sender và Recipient đều có toàn quyền dùng cùng KEK, mỗi bên có thể bọc/giải bọc nhiều DEK; cần phân tích trust boundary, tenant isolation và quyền đối tượng.
+In all cases, verify **who can use the KEK** and **for what purpose**. If both Sender and Recipient have full permission to use the same KEK, either side can wrap/unwrap many DEKs; analyze trust boundaries, tenant isolation, and object permissions.
 
-## 8. Key transport trong envelope encryption
+## 8. Key transport in envelope encryption
 
-**Envelope encryption** tách vai trò khóa:
+**Envelope encryption** separates key roles:
 
-- **DEK:** mã hóa dữ liệu bằng thuật toán đối xứng, ví dụ AES-GCM.
-- **KEK hoặc recipient public key:** bảo vệ DEK.
-- **Wrapped DEK:** bản mã của DEK để lưu/chuyển.
-- **Metadata:** thuật toán, key ID, phiên bản, nonce/tag/AAD của dữ liệu và tham số bọc khóa.
-- **KMS/HSM:** nơi có thể quản lý KEK/private key, quyền sử dụng, audit và lifecycle.
+- **DEK:** encrypts data using a symmetric algorithm, e.g., AES-GCM.
+- **KEK or recipient public key:** protects the DEK.
+- **Wrapped DEK:** ciphertext of the DEK for storage/transfer.
+- **Metadata:** algorithms, key ID, version, data nonce/tag/AAD, and key-wrapping parameters.
+- **KMS/HSM:** where the KEK/private key, usage permissions, auditing, and lifecycle can be managed.
 
-### 8.1. Luồng lưu một file
+### 8.1. File write flow
 
 ```mermaid
 flowchart TD
-    A["File plaintext"] --> B["AES-GCM encrypt bằng DEK mới"]
-    R["CSPRNG / KMS tạo DEK"] --> B
-    R --> W["RSA-OAEP(pkR, DEK)<br/>hoặc KMS/AES-KW wrap DEK"]
-    B --> C["ciphertext file + nonce + tag"]
+    A["Plaintext file"] --> B["AES-GCM encrypt with new DEK"]
+    R["CSPRNG / KMS generates DEK"] --> B
+    R --> W["RSA-OAEP(pkR, DEK)<br/>or KMS/AES-KW wrap DEK"]
+    B --> C["file ciphertext + nonce + tag"]
     W --> D["wrapped DEK + key reference"]
     C --> S[("Storage")]
     D --> S
     M["format version, algorithms, AAD schema,<br/>tenant ID, object ID"] --> S
 ```
 
-Các bước:
+Steps:
 
-1. Xác thực và **kiểm tra quyền ghi file** của caller.
-2. Tạo một DEK đúng độ mạnh bằng CSPRNG/KMS.
-3. Mã hóa dữ liệu bằng **AEAD** với nonce đúng quy tắc và AAD có nguồn tin cậy.
-4. Bọc DEK bằng recipient public key hoặc KEK đúng quyền.
-5. Lưu atomically ciphertext, wrapped DEK, key reference và metadata.
-6. Không ghi DEK plaintext vào database/log; dọn buffer ứng dụng khi có thể.
+1. Authenticate and **check file write permissions** of the caller.
+2. Generate a DEK of approved strength via CSPRNG/KMS.
+3. Encrypt data using **AEAD** with compliant nonce rules and trusted-source AAD.
+4. Wrap DEK using authorized recipient public key or KEK.
+5. Atomically store ciphertext, wrapped DEK, key reference, and metadata.
+6. Never write plaintext DEK to database/logs; clear application buffers where feasible.
 
-### 8.2. Luồng đọc một file
+### 8.2. File read flow
 
-1. Xác thực người dùng/workload và kiểm tra **quyền đọc object**.
-2. Tải ciphertext, wrapped DEK, key ID, phiên bản và metadata.
-3. Đối chiếu thuật toán/key type với allowlist; lấy đúng key handle từ nguồn tin cậy.
-4. Gọi KMS/HSM hoặc RSA-OAEP/AES-KW để phục hồi DEK.
-5. Dùng DEK giải mã bằng AEAD và **kiểm tra authentication tag/AAD**.
-6. Chỉ trả plaintext nếu tất cả kiểm tra thành công.
-7. Giới hạn thời gian tồn tại DEK, không log nội dung nhạy cảm.
+1. Authenticate user/workload and check **object read permissions**.
+2. Load ciphertext, wrapped DEK, key ID, version, and metadata.
+3. Validate algorithm/key type against an allowlist; obtain the right key handle from a trusted source.
+4. Call KMS/HSM or RSA-OAEP/AES-KW to recover the DEK.
+5. Decrypt with DEK using AEAD and **verify the authentication tag/AAD**.
+6. Return plaintext only if all checks succeed.
+7. Limit DEK lifetime in memory and never log sensitive content.
 
-Nếu hệ thống đã có **KMS GenerateDataKey/Decrypt** tương ứng, nên ưu tiên khả năng được quản lý của dịch vụ thay vì tự export/import KEK hoặc private key trong ứng dụng.
+If the system already provides **KMS GenerateDataKey/Decrypt**, prefer managed service capabilities rather than exporting/importing KEKs or private keys into the application.
 
-### 8.3. Metadata ví dụ
+### 8.3. Example metadata
 
 ```json
 {
@@ -478,115 +478,115 @@ Nếu hệ thống đã có **KMS GenerateDataKey/Decrypt** tương ứng, nên 
 }
 ```
 
-Đây là **định dạng minh họa** để giải thích trách nhiệm metadata, không phải một chuẩn on-wire bắt buộc.
+This is an **illustrative format** to explain metadata responsibilities, not a mandatory on-wire standard.
 
-- `recipientKeyId` phải trỏ đến khóa mà Recipient thực sự có thể dùng để giải bọc.
-- Không tin key ID hoặc thuật toán do client tự khai báo để nạp khóa/algorithm ngoài chính sách.
-- `tenantId`, `objectId` giúp ràng buộc ngữ cảnh, nhưng **không thay authorization**.
-- Nếu metadata được dùng để xác định AAD hoặc khóa, cần kiểm soát nguồn gốc và tính toàn vẹn/nhất quán của nó. Không chỉ lưu nó dưới dạng JSON rồi tin mọi giá trị.
-- Muốn đổi encoding, hash hoặc label, cần **version hóa format** để giải mã lịch sử.
+- `recipientKeyId` must point to a key the Recipient can actually use to unwrap.
+- Do not trust client-supplied key IDs or algorithms to load out-of-policy keys/algorithms.
+- `tenantId`, `objectId` help bind context, yet **do not replace authorization**.
+- If metadata determines AAD or keys, control its origin and integrity/consistency. Do not just store it as JSON and trust every field.
+- Changing encoding, hash, or label requires **versioning the format** to decrypt historical data.
 
-## 9. Xác thực khóa công khai người nhận: bước không thể bỏ qua
+## 9. Authenticating the recipient's public key: a non-skippable step
 
-RSA-OAEP bảo vệ DEK cho **public key được cung cấp**. Nếu Sender mã hóa bằng public key của attacker, RSA-OAEP vẫn có thể hoạt động hoàn hảo về mặt mật mã — nhưng **chuyển DEK cho sai người**.
+RSA-OAEP protects the DEK for **the public key supplied**. If the Sender encrypts with an attacker's public key, RSA-OAEP still works cryptographically — yet **transports the DEK to the wrong party**.
 
-### 9.1. Tấn công thay thế public key
+### 9.1. Public key substitution attack
 
 ```mermaid
 sequenceDiagram
     participant S as Sender
     participant A as Attacker
     participant D as Key directory
-    participant R as Recipient thực
-    S->>D: Yêu cầu public key của Recipient
-    A-->>S: Thay thế bằng public key của Attacker
+    participant R as Real Recipient
+    S->>D: Request Recipient's public key
+    A-->>S: Substitute with Attacker's public key
     S->>S: RSA-OAEP(pkAttacker, DEK)
     S-->>A: Wrapped DEK
-    A->>A: Giải mã bằng skAttacker
-    Note over R: Không nhận được DEK được bảo vệ cho khóa của mình
+    A->>A: Decrypt using skAttacker
+    Note over R: Never receives DEK protected for their key
 ```
 
-Sơ đồ minh họa trường hợp kênh phân phối khóa **không được xác thực**. Việc dùng TLS đến một endpoint danh bạ khóa có thể là một phần giải pháp, nhưng cần đảm bảo danh bạ khóa và nội dung key record gắn đúng **identity, scope và phiên bản**.
+The diagram illustrates an **unauthenticated key distribution channel**. Using TLS to a key directory endpoint can be part of the solution, yet you must ensure the directory and key records bind the right **identity, scope, and version**.
 
-### 9.2. Cách kiểm tra recipient public key
+### 9.2. How to verify a recipient public key
 
-- Lấy public key từ **key directory đã xác thực**, chứng thư PKI tin cậy hoặc pinned fingerprint hợp lệ.
-- Kiểm tra **chủ thể/identity**, tenant, môi trường, mục đích sử dụng, phiên bản và trạng thái.
-- Với X.509, kiểm tra certificate path, trust anchor, thời hạn, name/policy và **KeyUsage** như `keyEncipherment` đối với profile RSA key transport khi áp dụng.
-- Kiểm tra **RSA modulus size**, key type và thuật toán/mục đích được phép.
-- Không trộn khóa ký số với khóa mã hóa chỉ vì chúng đều là RSA.
-- Không tự động fetch public key từ URL do payload/attacker đưa vào.
-- Có cơ chế phê duyệt và audit cho thao tác thay thế public key.
+- Fetch public keys from an **authenticated key directory**, trusted PKI certificate, or valid pinned fingerprint.
+- Verify **subject/identity**, tenant, environment, intended usage, version, and status.
+- For X.509, check certificate path, trust anchor, validity period, name/policy, and **KeyUsage** such as `keyEncipherment` for RSA key transport profiles where applicable.
+- Check **RSA modulus size**, key type, and permitted algorithms/purposes.
+- Never mix signing keys with encryption keys merely because both are RSA.
+- Never automatically fetch public keys from a URL inside a payload/attacker input.
+- Enforce approval and auditing for public key replacement operations.
 
-**Public key có thể công khai, nhưng tính xác thực của public key phải được bảo vệ.**
+**Public keys may be public, but the authenticity of the public key must be protected.**
 
-## 10. Ai xác thực Sender trong key transport?
+## 10. Who authenticates the Sender in key transport?
 
-Key transport bằng RSA-OAEP hoặc AES-KW **không mặc nhiên xác thực danh tính Sender**. Receiver có thể phục hồi DEK thành công mà vẫn không biết gói được gửi bởi workload hợp lệ nào.
+Key transport with RSA-OAEP or AES-KW **does not inherently authenticate the Sender's identity**. The Receiver can successfully recover a DEK without knowing which valid workload sent the package.
 
-Ví dụ: một endpoint chấp nhận “gói DEK mã hóa bằng RSA-OAEP” rồi tự động cấp quyền truy cập khi giải bọc được. Bất kỳ ai có public key Recipient đều có thể tạo một gói ciphertext hợp lệ để gửi. Điều này không chứng minh người gửi có quyền yêu cầu tác vụ đó.
+For example: an endpoint accepts an "RSA-OAEP encrypted DEK package" and automatically grants access whenever unwrapping succeeds. Anyone holding the Recipient's public key can craft a valid ciphertext package to send. That does not prove the sender is authorized to request the operation.
 
-### 10.1. Cần những lớp gì?
+### 10.1. What layers are needed?
 
-Tùy mô hình đe dọa:
+Depending on the threat model:
 
-- **mTLS/workload identity** giữa các dịch vụ và authorization tại endpoint.
-- **Chữ ký số** trên thông điệp/protocol transcript và metadata quan trọng khi cần xác minh nguồn gốc gói đã lưu/chuyển qua hàng đợi.
-- **MAC** bằng khóa được quản lý độc lập nếu mô hình symmetric trust cho phép.
-- **KMS IAM/grants** giới hạn ai có quyền wrap/unwrap bằng những khóa cụ thể.
-- **AAD và context binding** ở những cơ chế hỗ trợ để ràng buộc object/tenant/purpose.
-- **Replay/idempotency control** ở lớp nghiệp vụ.
+- **mTLS/workload identity** between services and endpoint authorization.
+- **Digital signature** over critical message/protocol transcript and metadata when verifying origin of packages stored/forwarded via queues.
+- **MAC** with an independently managed key if the symmetric trust model permits.
+- **KMS IAM/grants** restricting who can wrap/unwrap with specific keys.
+- **AAD and context binding** in supporting mechanisms to bind object/tenant/purpose.
+- **Replay/idempotency control** at the business layer.
 
-**Chữ ký số, MAC và mã hóa giải quyết các thuộc tính khác nhau.** Không thể coi “ciphertext đọc được” là bằng chứng ai đã gửi, hoặc “có chữ ký” là bằng chứng nội dung đã được giữ bí mật.
+**Digital signatures, MACs, and encryption solve different properties.** You cannot treat "readable ciphertext" as proof of who sent it, or "presence of a signature" as proof that the content was kept confidential.
 
-### 10.2. Tách key transport khỏi key confirmation
+### 10.2. Separating key transport from key confirmation
 
-Recipient giải mã RSA-OAEP thành công có thể biết ciphertext phù hợp với private key của mình. Tuy nhiên, Sender chưa chắc biết Recipient đã nhận và nắm DEK; không có **explicit key confirmation** nếu giao thức không thiết kế bước xác nhận.
+Successful RSA-OAEP decryption tells the Recipient the ciphertext matched its private key. However, the Sender does not necessarily know the Recipient received and holds the DEK; there is no **explicit key confirmation** unless the protocol defines a confirmation step.
 
-Nếu hệ thống cần bằng chứng hai phía đã sở hữu keying material và đồng ý cùng **session/context**, có thể thiết kế cơ chế **key confirmation có xác thực** bằng MAC/chữ ký trên transcript, định danh hai phía, suite và nonces theo giao thức đã được kiểm thử.
+If the system needs proof that both sides hold the keying material and agree on the same **session/context**, design an **authenticated key confirmation** mechanism using a MAC/signature over transcript, both party identities, suite, and nonces per a vetted protocol.
 
-**Không tự gửi lại DEK plaintext làm “xác nhận”**.
+**Never send back the plaintext DEK as "confirmation"**.
 
-## 11. Chống sửa đổi, decryption oracle và replay
+## 11. Anti-tampering, decryption oracles, and replay
 
-### 11.1. Vì sao phải fail closed?
+### 11.1. Why fail closed?
 
-Khi Recipient nhận wrapped key hỏng, sai thuật toán, sai key ID hoặc ciphertext không hợp lệ:
+When the Recipient receives a corrupted wrapped key, wrong algorithm, wrong key ID, or invalid ciphertext:
 
-- Từ chối thao tác, không thử tuần tự mọi khóa/scheme cho đến khi có kết quả.
-- Không trả thông tin chi tiết cho attacker như “padding byte thứ N sai” hoặc “đã qua bước OAEP nhưng DEK length sai”.
-- Ghi log nội bộ đủ phục vụ vận hành mà **không lưu raw key hoặc plaintext DEK**.
-- Giới hạn số request, nguồn gọi và quyền dùng private key/KEK.
+- Reject the operation; do not sequentially try every key/scheme until one works.
+- Never return detailed diagnostic differences to an attacker such as "padding byte N invalid" or "passed OAEP step but DEK length wrong."
+- Write internal logs sufficient for operations while **never logging raw keys or plaintext DEKs**.
+- Rate-limit requests, restrict callers, and limit private key/KEK access.
 
-Đặc biệt, **RSAES-PKCS1-v1_5 encryption** có lịch sử bị tấn công kiểu **Bleichenbacher padding oracle** khi hệ thống tiết lộ khác biệt kết quả giải mã. Với thiết kế mới, ưu tiên RSA-OAEP theo profile phù hợp và các API/protocol được thẩm định; nhưng **OAEP cũng cần xử lý lỗi an toàn và kiểm soát truy cập**.
+Notably, **RSAES-PKCS1-v1_5 encryption** has a history of **Bleichenbacher padding oracle** attacks when systems expose decryption result differences. For new designs, prefer RSA-OAEP per an appropriate profile and vetted APIs/protocols; still, **OAEP also needs safe error handling and access control**.
 
-### 11.2. AES-KW bảo vệ integrity không chống replay
+### 11.2. AES-KW integrity protection does not prevent replay
 
-Một wrapped DEK hợp lệ có thể bị gửi lại nguyên vẹn. Key wrapping có kiểm tra tính toàn vẹn vẫn **không tự phát hiện một gói hợp lệ cũ** được phát lại.
+A valid wrapped DEK can be re-sent intact. Key wrapping with integrity verification still **cannot detect an old valid package** being replayed.
 
-Ví dụ một job được phê duyệt lần đầu có thể bị xử lý lại nếu hệ thống không kiểm tra request ID, object version hoặc trạng thái hoàn thành.
+For instance, an initially approved job could be re-processed if the system fails to check request ID, object version, or completion state.
 
-Cần:
+Required:
 
-- Nonce/message ID **ở tầng nghiệp vụ**.
-- TTL hoặc thời hạn hợp lệ phù hợp.
-- **Idempotency key và trạng thái đã xử lý**.
-- Ràng buộc tới object ID, tenant ID, key reference và version khi cần.
-- Kiểm tra quyền cho **mỗi lần truy cập/giải bọc**, kể cả khi ciphertext cũ từng hợp lệ.
+- Nonce/message ID **at the business layer**.
+- Appropriate TTL or validity window.
+- **Idempotency key and processed state**.
+- Binding to object ID, tenant ID, key reference, and version when needed.
+- Permission check on **every access/unwrap**, even if an older ciphertext was once valid.
 
-### 11.3. Xác thực ciphertext file là bước riêng
+### 11.3. File ciphertext authentication is a separate step
 
-RSA-OAEP bảo vệ DEK, không phải authentication tag của file. Nếu file dùng AES-GCM, Receiver phải kiểm tra **tag và AAD của file** trước khi trả plaintext. Nếu dùng CBC/CTR thuần, hệ thống cần thêm thiết kế kiểm tra toàn vẹn phù hợp; không được suy luận RSA-OAEP của DEK đã bảo vệ được toàn bộ ciphertext file khỏi sửa đổi.
+RSA-OAEP protects the DEK, not the file's authentication tag. If the file uses AES-GCM, the Receiver must verify the **file's tag and AAD** before returning plaintext. If using raw CBC/CTR, the system needs an appropriate integrity design; never infer that RSA-OAEP on the DEK protects the entire file ciphertext from tampering.
 
-## 12. Key transport cho nhiều người nhận
+## 12. Key transport for multiple recipients
 
-Giả sử một file phải được đọc bởi:
+Suppose a file must be readable by:
 
 - **BillingService**;
 - **AuditService**;
 - **ArchiveService**.
 
-Một kiến trúc có thể mã hóa file **một lần** bằng DEK, sau đó tạo **ba bản wrapped DEK**, mỗi bản cho đúng người nhận:
+An architecture can encrypt the file **once** with a DEK, then create **three wrapped DEK copies**, one for each right recipient:
 
 ```text
                          +--> RSA-OAEP(pkBilling, DEK) --> wrappedDEK1
@@ -595,225 +595,225 @@ File --AES-GCM(DEK)-------+
                          +--> RSA-OAEP(pkArchive, DEK) --> wrappedDEK3
 ```
 
-Một object lưu ba mục `recipientKeyId + wrapAlgorithm + wrappedDEK` cùng ciphertext file.
+One object stores three `recipientKeyId + wrapAlgorithm + wrappedDEK` entries alongside the file ciphertext.
 
-### 12.1. Lợi ích
+### 12.1. Benefits
 
-- Không cần sao chép/mã hóa lại file cho từng recipient.
-- Mỗi người nhận dùng private key riêng để phục hồi cùng DEK.
-- Có thể thêm một recipient mới bằng cách wrap lại DEK **trong vùng tin cậy** mà không cần re-encrypt file.
-- Có thể phân quyền key handle/rotation riêng cho từng người nhận.
+- No need to duplicate/re-encrypt the file per recipient.
+- Each recipient uses its own private key to recover the same DEK.
+- A new recipient can be added by wrapping the DEK again **inside a trusted boundary** without re-encrypting the file.
+- Key handles/rotations can be authorized separately per recipient.
 
-### 12.2. Rủi ro và giới hạn thu hồi
+### 12.2. Risks and revocation limits
 
-Nếu một recipient đã giải bọc DEK, họ có thể đã giữ **DEK plaintext** hoặc bản sao file. Việc xóa riêng bản wrappedDEK của họ **không thể khiến họ quên khóa đã biết**.
+Once a recipient has unwrapped the DEK, they may already have retained the **plaintext DEK** or a copy of the file. Removing only their `wrappedDEK` entry **cannot make them forget a key they already learned**.
 
-Khi cần thu hồi quyền đọc phiên bản dữ liệu tương lai:
+When read access to future versions of data must be revoked:
 
-1. Đánh giá cần sinh **DEK mới** và mã hóa lại file hay không.
-2. Chỉ bọc DEK mới cho các recipient còn được cấp quyền.
-3. Thu hồi API/credential/quyền KMS của recipient đã bị loại.
-4. Kiểm soát các bản snapshot/backup và các bản sao file đã phân phối.
-5. Ghi audit và lý do thay đổi key recipients.
+1. Evaluate generating a **new DEK** and re-encrypting the file.
+2. Wrap the new DEK only for remaining authorized recipients.
+3. Revoke API/credentials/KMS permissions of the removed recipient.
+4. Control snapshots/backups and previously distributed file copies.
+5. Audit the change and rationale for modifying key recipients.
 
-**Đừng coi key transport là cơ chế DRM** có thể thu hồi những bản sao plaintext hoặc khóa đã trao trước đó.
+**Do not treat key transport as a DRM mechanism** capable of revoking previously delivered plaintext copies or keys.
 
 ### 12.3. Multi-tenant isolation
 
-Nếu dùng cùng KEK cho nhiều tenant, phải kiểm tra:
+If sharing a KEK across multiple tenants, check:
 
-- Workload tenant A có thể giải bọc wrapped DEK của tenant B không?
-- KMS có hỗ trợ context/grant/policy để giới hạn scope không?
-- Ứng dụng có xác định tenant từ **identity tin cậy** thay vì request body không?
-- Wrapped DEK và metadata có được ràng buộc với object/tenant để chống hoán đổi gói không?
-- Khi một tenant kết thúc hợp đồng, có thể thực hiện retention/erasure riêng không?
+- Can a tenant A workload unwrap a tenant B wrapped DEK?
+- Does KMS support context/grants/policies to restrict scope?
+- Does the application determine the tenant from a **trusted identity** rather than the request body?
+- Are wrapped DEKs and metadata bound to object/tenant to prevent package swapping?
+- When a tenant terminates its contract, can separate retention/erasure be performed?
 
-Không có một cấu trúc khóa chung phù hợp mọi hệ thống; phạm vi khóa phải dựa trên **data classification, blast radius, chi phí quản trị và yêu cầu pháp lý**.
+No single key structure fits all systems; key scope must be based on **data classification, blast radius, governance cost, and legal requirements**.
 
-## 13. KMS/HSM trong key transport
+## 13. KMS/HSM in key transport
 
-### 13.1. Vai trò KMS
+### 13.1. Role of KMS
 
-KMS có thể cung cấp API:
+KMS can provide APIs to:
 
-- Tạo DEK hoặc khóa cấp cao.
-- Wrap/unwrap, encrypt/decrypt key blob theo khả năng dịch vụ.
-- Quản lý quyền, key state, rotation, key version và audit.
-- Giới hạn workload được phép dùng khóa trong môi trường cụ thể.
-- Hỗ trợ backup/DR hoặc đa vùng theo khả năng được công bố của sản phẩm.
+- Generate DEKs or higher-level keys.
+- Wrap/unwrap, encrypt/decrypt key blobs per service capability.
+- Manage permissions, key state, rotation, key versions, and auditing.
+- Restrict which workloads can use keys in specific environments.
+- Support backup/DR or multi-region per documented product capabilities.
 
-**Không phải KMS nào cũng hỗ trợ RSA-OAEP hoặc AES-KW theo giao diện giống nhau.** Một API `Encrypt` bất đối xứng, một API `GenerateDataKey` và một API `WrapKey` có thể có quy tắc rất khác. Trước khi thiết kế, phải xem thuật toán, format ciphertext, metadata, grants, key material và khả năng export/import được hỗ trợ thực tế.
+**Not every KMS supports RSA-OAEP or AES-KW under identical interfaces.** An asymmetric `Encrypt` API, a `GenerateDataKey` API, and a `WrapKey` API can follow very different rules. Before designing, inspect actual supported algorithms, ciphertext formats, metadata, grants, key material handling, and export/import capabilities.
 
-### 13.2. Vai trò HSM
+### 13.2. Role of HSM
 
-HSM có thể giữ private key hoặc KEK trong ranh giới phần cứng và thực hiện phép **decrypt/unwrap** mà không cho ứng dụng xuất nguyên liệu khóa ở dạng rõ.
+An HSM can hold private keys or KEKs within a hardware boundary and execute **decrypt/unwrap** operations without letting applications export raw key material in plaintext.
 
-Nhưng cần phân biệt:
+Still, distinguish:
 
-- **Khóa được đánh dấu non-exportable:** không được xuất raw key material theo API/chính sách liên quan.
-- **Quyền dùng khóa:** workload vẫn có thể gọi Decrypt/Unwrap để làm lộ DEK nếu được cấp quyền quá rộng.
-- **Plaintext DEK đầu ra:** nhiều API có thể trả DEK về ứng dụng; cần kiểm soát memory, process, log và quyền caller.
-- **Khả năng khôi phục:** khóa không xuất được không có nghĩa không thể mất khả năng truy cập; cần đánh giá backup/replica/quorum/DR.
+- **Keys marked non-exportable:** raw key material cannot be exported via relevant APIs/policies.
+- **Key usage permissions:** a workload can still call Decrypt/Unwrap to expose DEKs if granted overly broad permissions.
+- **Plaintext DEK output:** many APIs return the DEK to the application; control memory, process, logs, and caller permissions.
+- **Recoverability:** non-exportable does not mean access cannot be lost; evaluate backup/replica/quorum/DR.
 
-HSM **không tự xác thực identity của mọi file được giải mã** hoặc kiểm tra authorization của từng hóa đơn nếu giao thức/ứng dụng không cung cấp ngữ cảnh tin cậy.
+An HSM **does not automatically authenticate the identity of every decrypted file** or authorize individual invoices unless the protocol/application provides trusted context.
 
-### 13.3. Phân tách nhiệm vụ
+### 13.3. Separation of duties
 
-| Vai trò | Nên được phép | Không nên mặc định có |
+| Role | Should be permitted | Should not have by default |
 | --- | --- | --- |
-| Key owner | Phê duyệt scope, thuật toán, lifecycle, thay quyền | Raw DEK hoặc quyền giải mã toàn bộ dữ liệu |
-| KMS/HSM admin | Cấu hình tài nguyên và policy theo quy trình | Quyền unwrap mọi dữ liệu nghiệp vụ |
-| Sender workload | Wrap DEK cho những recipient được duyệt | Thay key policy, export private key, hủy KEK |
-| Recipient workload | Unwrap DEK và đọc object hợp lệ | Giải bọc DEK của tenant/service khác |
-| Auditor/SOC | Đọc audit, cảnh báo và bằng chứng thay đổi | Quyền trích xuất key material |
-| Incident responder | Quyền khẩn cấp có kiểm soát và thời hạn | Đường break-glass không có log/hậu kiểm |
+| Key owner | Approve scope, algorithms, lifecycle, permission changes | Raw DEKs or permission to decrypt all business data |
+| KMS/HSM admin | Configure resources and policies per process | Permission to unwrap all business data |
+| Sender workload | Wrap DEKs for approved recipients | Alter key policies, export private keys, destroy KEKs |
+| Recipient workload | Unwrap DEKs and read valid objects | Unwrap DEKs of other tenants/services |
+| Auditor/SOC | Read audit logs, alerts, and change evidence | Permission to extract keying material |
+| Incident responder | Controlled, time-bound emergency permissions | Unlogged/unaudited break-glass paths |
 
-Phân quyền phải đi kèm **quy tắc thuật toán/key usage**, không chỉ với tên tài nguyên khóa. Ví dụ một khóa ký riêng không nên đồng thời là khóa cho RSA-OAEP key transport nếu thiết kế và policy không cho phép.
+Access control must pair with **algorithm/key-usage rules**, not just key resource names. For instance, a dedicated signing key should not simultaneously serve as an RSA-OAEP key transport key unless permitted by design and policy.
 
-## 14. Key transport và vòng đời khóa
+## 14. Key transport and key lifecycle
 
-**Key transport không kết thúc khi DEK đến được Recipient.** Cả DEK và khóa dùng để bảo vệ DEK đều có vòng đời riêng.
+**Key transport does not end when the DEK reaches the Recipient.** Both the DEK and the key protecting the DEK have their own lifecycles.
 
-| Giai đoạn | DEK được chuyển | KEK/private key người nhận |
+| Stage | Transported DEK | Recipient KEK/private key |
 | --- | --- | --- |
-| **Tạo** | Sinh ngẫu nhiên từ nguồn được duyệt, đúng key length | Tạo trong KMS/HSM hoặc provider tin cậy, đúng thuật toán/usage |
-| **Cấp phát** | Gắn DEK với object/tenant/scope cụ thể | Phân phối key reference/public key qua kênh tin cậy |
-| **Lưu trữ** | Chỉ giữ wrapped DEK khi có thể | Bảo vệ private key/KEK; không lưu plaintext trong app config |
-| **Sử dụng** | Mã hóa/giải mã trong phạm vi cần thiết | Wrap/unwrap theo IAM và key usage |
-| **Xoay vòng** | Thay DEK nếu cần, có thể re-encrypt dữ liệu | Thay KEK/key pair; rewrap DEK để di chuyển |
-| **Thu hồi** | Ngăn dùng DEK có nguy cơ nếu có thể | Disable/thu hồi quyền, rotate key, ngừng tin public key cũ |
-| **Khôi phục** | Wrapped DEK/metadata phải còn nguyên | Có khả năng giải bọc bản cũ trong DR theo retention |
-| **Hủy** | Mất khả năng giải mã dữ liệu phụ thuộc sau khi xử lý bản sao | Chỉ hủy khi không còn phụ thuộc hợp lệ |
+| **Creation** | Randomly generated from approved source, right key length | Created in KMS/HSM or trusted provider, right algorithm/usage |
+| **Provisioning** | Bound to specific object/tenant/scope | Key reference/public key distributed via trusted channel |
+| **Storage** | Keep wrapped DEK only where possible | Protect private key/KEK; never store plaintext in app config |
+| **Usage** | Encrypt/decrypt within necessary scope | Wrap/unwrap per IAM and key usage |
+| **Rotation** | Replace DEK if needed, optionally re-encrypt data | Replace KEK/key pair; rewrap DEKs to migrate |
+| **Revocation** | Prevent using compromised DEK where possible | Disable/revoke permissions, rotate key, stop trusting old public key |
+| **Recovery** | Wrapped DEK/metadata must remain intact | Able to unwrap old versions in DR per retention |
+| **Destruction** | Loses ability to decrypt dependent data after handling copies | Destroy only when no valid dependencies remain |
 
 ### 14.1. Cryptoperiod
 
-**Cryptoperiod** là khoảng sử dụng khóa cho hoạt động mật mã nhất định. Với khóa recipient/KEK:
+A **cryptoperiod** is the time span a key is authorized for specific cryptographic operations. For a recipient key/KEK:
 
-- Có thể **ngừng dùng để wrap DEK mới** khi hết thời gian được phép.
-- Có thể vẫn cần **unwrap DEK lịch sử** để đọc file cũ.
-- Có thể cần giữ khóa trong một ranh giới giới hạn chỉ phục vụ **backup/DR/retention**.
-- Thời điểm hủy hoàn toàn phụ thuộc vào việc mọi DEK/ciphertext còn cần đọc đã được di chuyển hay chưa.
+- Can **stop wrapping new DEKs** once its active window ends.
+- May still need to **unwrap historical DEKs** to read old files.
+- May need retention within a restricted boundary solely for **backup/DR/retention**.
+- Actual destruction timing depends on whether all DEKs/ciphertexts still needing reads have been migrated.
 
-Không tự áp dụng mốc “90 ngày” cho mọi cặp khóa/DEK. Phải căn cứ tiêu chuẩn, mức độ rủi ro, lượng dữ liệu, yêu cầu kinh doanh và khả năng rewrap/re-encrypt thực tế.
+Do not blindly apply "90 days" to every key pair/DEK. Base it on standards, risk level, data volume, business needs, and practical rewrap/re-encrypt feasibility.
 
-## 15. Rotation, rewrap và re-encrypt: ba thao tác khác nhau
+## 15. Rotation, rewrap, and re-encrypt: three distinct operations
 
-| Thao tác | Điều gì thay đổi? | Điều gì không tự thay đổi? |
+| Operation | What changes? | What does NOT change automatically? |
 | --- | --- | --- |
-| **Rotate KEK hoặc recipient key pair** | Khóa dùng để wrap/unwrap mới cho dữ liệu mới | Wrapped DEK lịch sử có thể vẫn cần khóa cũ |
-| **Rewrap DEK** | Cùng byte DEK được bọc lại dưới KEK/public key mới | **Không thay DEK và ciphertext file** |
-| **Replace DEK + re-encrypt** | Sinh DEK mới và mã hóa lại dữ liệu | Không tự sửa policy IAM hay thu hồi bản sao đã lộ |
-| **Disable key/thu hồi IAM** | Chặn một số quyền dùng khóa tiếp theo | Không xóa các DEK plaintext đã sao chép |
-| **Destroy key** | Hủy khả năng sử dụng khóa theo quy trình | Có thể làm mất quyền đọc backup còn phụ thuộc |
+| **Rotate KEK or recipient key pair** | Key used to wrap/unwrap new data | Historical wrapped DEKs may still require old key |
+| **Rewrap DEK** | Same DEK bytes re-wrapped under new KEK/public key | **Does not change DEK or file ciphertext** |
+| **Replace DEK + re-encrypt** | Generates new DEK and re-encrypts data | Does not fix IAM policies or revoke leaked copies |
+| **Disable key/revoke IAM** | Blocks further key usage permissions | Does not erase already-copied plaintext DEKs |
+| **Destroy key** | Destroys key usability per process | Can break ability to read dependent backups |
 
-### 15.1. Migration RSA recipient key v1 sang v2
+### 15.1. Migrating RSA recipient key v1 to v2
 
-Một runbook điển hình:
+A typical runbook:
 
-1. **Kiểm kê** object, wrapped DEK, key ID, algorithm/profile, backup và recipient.
-2. Tạo key pair **v2** trong ranh giới tin cậy; xác thực và công bố public key v2.
-3. Chuyển **luồng ghi mới** sang public key v2.
-4. Với object cũ, **unwrap bằng private key v1** trong môi trường được cấp quyền, rồi wrap cùng DEK bằng **public key v2**.
-5. Cập nhật wrapped DEK và key ID một cách **nguyên tử/idempotent**, không log plaintext DEK.
-6. Kiểm thử giải mã object cũ, mới và bản backup từ nhiều thời điểm.
-7. Giới hạn quyền dùng v1, sau đó hủy **chỉ khi** không còn phụ thuộc hợp lệ và có phê duyệt.
+1. **Inventory** objects, wrapped DEKs, key IDs, algorithms/profiles, backups, and recipients.
+2. Create key pair **v2** in a trusted boundary; authenticate and publish public key v2.
+3. Switch **new writes** to public key v2.
+4. For old objects, **unwrap with private key v1** in an authorized environment, then wrap the same DEK with **public key v2**.
+5. Update wrapped DEK and key ID **atomically/idempotently**, never logging plaintext DEK.
+6. Test decrypting old objects, new objects, and backups from multiple points in time.
+7. Restrict v1 permissions, then destroy **only when** no valid dependencies remain and approval is granted.
 
-Một số KMS quản lý key material/version bên trong cùng tài nguyên; **đừng giả định rotation tự rewrap hoặc re-encrypt tất cả dữ liệu**. Cơ chế thay đổi theo provider và loại khóa.
+Some KMS services manage key material/versions under the same resource; **do not assume rotation automatically rewraps or re-encrypts all data**. Behavior varies by provider and key type.
 
-### 15.2. Khi recipient private key bị lộ
+### 15.2. When the recipient private key is compromised
 
-Giả sử attacker lấy được `skR-v1` và đã sao chép nhiều `wrappedDek` lịch sử. Họ có thể giải bọc DEK cũ từ những ciphertext đã lưu.
+Suppose an attacker obtains `skR-v1` and has copied many historical `wrappedDek` values. They can unwrap old DEKs from those saved ciphertexts.
 
-**Chỉ rewrap cùng DEK dưới public key v2 không làm attacker quên DEK cũ**. Cần:
+**Merely rewrapping the same DEK under public key v2 does not make the attacker forget the old DEK**. You must:
 
-- Ngừng gửi khóa mới dưới public key v1 và thu hồi quyền dùng private key v1.
-- Đánh giá attacker có `wrappedDek`/ciphertext file nào trong tay.
-- Xác định phạm vi DEK có thể đã bị giải bọc.
-- Khi cần, **sinh DEK mới và re-encrypt dữ liệu**, quản lý bản sao/backup.
-- Điều tra log KMS, IAM và nguồn lộ private key; thông báo theo chính sách.
+- Stop sending new keys under public key v1 and revoke permissions for private key v1.
+- Assess which `wrappedDek`/file ciphertexts the attacker possesses.
+- Determine the scope of DEKs that may have been unwrapped.
+- When needed, **generate new DEKs and re-encrypt data**, managing copies/backups.
+- Investigate KMS, IAM logs, and the private key leak vector; notify per policy.
 
-### 15.3. Khi DEK bị lộ nhưng KEK vẫn an toàn
+### 15.3. When a DEK is compromised while the KEK remains safe
 
-Nếu plaintext DEK đã bị lộ (qua log, memory dump hoặc compromised workload), việc đổi KEK/private key **không làm dữ liệu đang dùng DEK đó an toàn trở lại**.
+If a plaintext DEK was leaked (via logs, memory dump, or compromised workload), rotating the KEK/private key **does not make data using that DEK secure again**.
 
-Phải đánh giá thay DEK, mã hóa lại dữ liệu, xóa các bản sao plaintext có thể kiểm soát và ngăn tái diễn đường lộ DEK.
+Evaluate replacing the DEK, re-encrypting the data, purging controllable plaintext copies, and preventing recurrence of the DEK leak path.
 
-## 16. Backup, DR và cryptographic erasure
+## 16. Backup, DR, and cryptographic erasure
 
-### 16.1. Backup ciphertext thôi chưa đủ
+### 16.1. Backing up ciphertexts alone is not enough
 
-Một bản backup chứa file ciphertext và wrapped DEK có thể **vô dụng** nếu private key/KEK dùng để mở bọc không còn tồn tại hoặc không khả dụng ở vùng khôi phục.
+A backup containing file ciphertexts and wrapped DEKs can be **useless** if the private key/KEK needed to unwrap no longer exists or is unavailable in the recovery region.
 
-Cần lưu được:
+You must preserve:
 
-- Ciphertext file, nonce/tag/AAD schema và version thuật toán.
-- Wrapped DEK và algorithm/key reference của key transport.
-- Bằng chứng key version/recipient identity và cấu hình trust.
-- Phương án **dùng khóa cũ trong DR** theo chính sách, không nhất thiết xuất raw private key.
-- Runbook, owner, IAM/quorum/break-glass và thời gian khôi phục được kiểm thử.
+- File ciphertext, nonce/tag/AAD schema, and algorithm version.
+- Wrapped DEK and key transport algorithm/key reference.
+- Key version/recipient identity evidence and trust configuration.
+- A policy-compliant plan for **using old keys in DR**, not necessarily exporting raw private keys.
+- Tested runbooks, owners, IAM/quorum/break-glass, and recovery time objectives.
 
-Một alias `archive-key` ở region B **không bảo đảm** nó chứa cùng key material với `archive-key` ở region A. Phải xác nhận tính tương thích của cơ chế bọc khóa/ciphertext trên hệ thống thực.
+An alias `archive-key` in region B **does not guarantee** it holds the same key material as `archive-key` in region A. Verify compatibility of key wrapping/ciphertext mechanisms on real systems.
 
-### 16.2. Cryptographic erasure không tự động toàn diện
+### 16.2. Cryptographic erasure is not automatically comprehensive
 
-Hủy private key/KEK có thể khiến những wrapped DEK chỉ phụ thuộc khóa đó không giải bọc được. Tuy nhiên, điều này chỉ đạt hiệu ứng mong muốn khi:
+Destroying a private key/KEK can render wrapped DEKs that depend solely on it unwrappable. However, this achieves the desired effect only when:
 
-1. Không còn bản sao private key/KEK hoặc cơ chế khôi phục có thể phục hồi khóa.
-2. Không còn DEK plaintext đã được lưu ở nơi khác.
-3. Không còn một wrapped DEK được bọc dưới KEK/recipient khác.
-4. Không còn plaintext file ở cache, backup, export hoặc endpoint khác.
-5. Retention và nghĩa vụ pháp lý đã cho phép hủy.
+1. No copy of the private key/KEK or recovery mechanism can restore the key.
+2. No plaintext DEK was stored elsewhere.
+3. No wrapped DEK exists wrapped under another KEK/recipient.
+4. No plaintext file remains in caches, backups, exports, or other endpoints.
+5. Retention and legal obligations permit destruction.
 
-**Schedule deletion** và **actual destruction** có thể là các trạng thái khác nhau trong KMS/HSM. Cần có bằng chứng xác nhận thay vì suy luận dữ liệu đã bị xóa ngay khi thao tác lên lịch thành công.
+**Schedule deletion** and **actual destruction** can be separate states in a KMS/HSM. Require verification evidence rather than assuming data is erased the moment a deletion schedule succeeds.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-| Sai lầm | Nguy cơ | Hướng xử lý |
+| Mistake | Risk | Remediation |
 | --- | --- | --- |
-| Gửi DEK plaintext qua log/email/ticket | Mọi người đọc được DEK có thể giải mã dữ liệu | Bọc DEK bằng chuẩn phù hợp, không log raw secret |
-| Mã hóa cả file bằng RSA-OAEP | Vượt giới hạn kích thước và kém phù hợp kiến trúc | Mã hóa file bằng AEAD, RSA-OAEP chỉ bọc DEK |
-| Dùng RSAES-PKCS1-v1_5 encryption cho thiết kế mới | Rủi ro padding oracle/protocol legacy | Ưu tiên RSA-OAEP hoặc cơ chế được phê duyệt |
-| Không xác thực public key Recipient | Mã hóa DEK cho public key do attacker thay | Key directory/chứng thư/pinning đáng tin |
-| Dùng khóa RSA ký số làm khóa key transport | Lẫn key usage và phạm vi rủi ro | Tách khóa theo mục đích và policy |
-| OAEP digest SHA-256 nhưng MGF1 digest default SHA-1 | Không khớp profile, interoperability sai | Khai báo tham số OAEP đầy đủ |
-| Nhận thuật toán từ request không qua allowlist | Downgrade hoặc confusion | Cấu hình suite theo policy và key type |
-| Thử tất cả key/scheme khi unwrap lỗi | Tăng bề mặt oracle và bỏ qua policy | Key ID tin cậy, fail closed, lỗi an toàn |
-| Cho rằng OAEP xác thực Sender | Chấp nhận gói từ bên không được phép | Chữ ký/mTLS/authorization theo mô hình đe dọa |
-| Cho rằng AES-KW chống replay | Gói hợp lệ cũ có thể được gửi lại | Message ID, version, trạng thái/idempotency |
-| Dùng một KEK cho mọi tenant | Blast radius khi lộ KEK/quyền unwrap | Key scope/IAM/encryption context phù hợp |
-| Dùng DEK như API token hoặc khóa ký | Trộn key usage, tăng rủi ro | Phân tách khóa và chức năng |
-| Lưu DEK plaintext cạnh ciphertext | Mã hóa at rest mất hiệu quả | Wrapped DEK, hạn chế memory/log |
-| Rewrap DEK sau khi chính DEK bị lộ | Attacker vẫn biết DEK cũ | Sinh DEK mới và re-encrypt |
-| Xóa private key cũ ngay khi rotate | Không mở được wrapped DEK trong backup | Inventory, migration, restore test |
-| Tin non-exportable loại bỏ nguy cơ lạm dụng | Workload có thể gọi unwrap oracle | Least privilege, rate limit, audit |
-| Không lưu key ID/format/thuật toán | Không giải mã được dữ liệu lịch sử | Metadata có version, kiểm tra tính nhất quán |
-| Coi TLS là đủ bảo vệ mọi bản sao DEK | Ứng dụng/storage vẫn có thể làm lộ DEK | Kết hợp bảo vệ kênh, wrap, IAM, vận hành khóa |
+| Sending plaintext DEK via logs/email/tickets | Anyone reading the DEK can decrypt data | Wrap DEK per standard, never log raw secrets |
+| Encrypting entire files with RSA-OAEP | Exceeds size limits and poor architectural fit | Encrypt files with AEAD, wrap only DEK with RSA-OAEP |
+| Using RSAES-PKCS1-v1_5 encryption for new designs | Padding oracle / legacy protocol risk | Prefer RSA-OAEP or approved mechanism |
+| Not authenticating Recipient public key | Encrypts DEK for attacker-substituted public key | Trusted key directory/certificate/pinning |
+| Using RSA signing key as key transport key | Mixes key usage and expands risk scope | Separate keys by purpose and policy |
+| OAEP digest SHA-256 yet MGF1 digest defaults to SHA-1 | Profile mismatch, broken interoperability | Declare full OAEP parameters explicitly |
+| Accepting algorithm from request without allowlist | Downgrade or confusion | Enforce suite per policy and key type |
+| Trying all keys/schemes when unwrapping fails | Increases oracle surface and bypasses policy | Trusted key ID, fail closed, safe errors |
+| Assuming OAEP authenticates Sender | Accepts packages from unauthorized parties | Signatures/mTLS/authorization per threat model |
+| Assuming AES-KW prevents replay | Valid old package can be replayed | Message ID, version, state/idempotency |
+| Using one KEK for all tenants | Blast radius on KEK/unwrap permission compromise | Proper key scope/IAM/encryption context |
+| Using DEK as API token or signing key | Mixed key usage, heightened risk | Separate keys and functions |
+| Storing plaintext DEK next to ciphertext | Negates at-rest encryption | Wrapped DEK, limit memory/logging |
+| Rewrapping DEK after the DEK itself leaked | Attacker still knows the old DEK | Generate new DEK and re-encrypt |
+| Deleting old private key immediately on rotation | Unable to unwrap wrapped DEKs in backups | Inventory, migration, restore testing |
+| Believing non-exportable eliminates abuse risk | Workload can call unwrap oracle | Least privilege, rate limiting, audit |
+| Omitting key ID/format/algorithm | Unable to decrypt historical data | Versioned metadata, consistency checks |
+| Assuming TLS alone protects all DEK copies | App/storage can still leak DEK | Combine channel protection, wrapping, IAM, key ops |
 
-## 18. Case study: chuyển DEK hóa đơn sang hệ thống lưu trữ
+## 18. Case study: transferring invoice DEKs to an archive system
 
-**Bối cảnh:** một nền tảng SaaS lưu hóa đơn đã được mã hóa. **BillingService** tạo hóa đơn, còn **ArchiveService** là bên nhận cần lưu và đọc lại trong thời gian dài.
+**Context:** a SaaS platform stores encrypted invoices. **BillingService** creates invoices, while **ArchiveService** is the recipient that needs to store and read them long-term.
 
-### 18.1. Yêu cầu an ninh
+### 18.1. Security requirements
 
-1. Kẻ lấy được object storage **không** tự giải mã được hóa đơn.
-2. BillingService phải xác minh đúng public key của ArchiveService.
-3. ArchiveService chỉ giải mã file thuộc tenant và nghiệp vụ được cấp quyền.
-4. Dữ liệu có thể đọc lại qua vòng đời thay khóa và backup/DR.
-5. Không dùng private key ArchiveService ở môi trường development/staging.
-6. Có audit khi tạo, bọc, giải bọc và thay quyền sử dụng khóa.
-7. Khi khóa bị lộ, có phương án khoanh vùng và mã hóa lại.
+1. An attacker obtaining object storage **cannot** decrypt invoices on their own.
+2. BillingService must verify ArchiveService's true public key.
+3. ArchiveService decrypts files only for authorized tenants and business operations.
+4. Data remains readable across key rotation lifecycles and backup/DR.
+5. ArchiveService's private key is never used in development/staging environments.
+6. Key creation, wrapping, unwrapping, and permission changes are audited.
+7. When a key is compromised, containment and re-encryption plans exist.
 
-### 18.2. Giải pháp
+### 18.2. Solution
 
-- **DEK:** mỗi file một khóa AES-256 ngẫu nhiên từ nguồn được phê duyệt.
-- **Data encryption:** AES-GCM, nonce theo quy tắc per-key, AAD gắn với tenant/file/version.
-- **Transport:** RSA-OAEP SHA-256/MGF1-SHA-256 bọc DEK cho public key ArchiveService đã xác thực.
-- **Recipient private key:** quản lý trong KMS/HSM nếu provider hỗ trợ đúng RSA-OAEP profile.
-- **Authentication:** BillingService xác thực workload, request được phân quyền; nếu gói đi qua storage/queue và cần nguồn gốc bền vững, có cơ chế chữ ký/chứng thực phù hợp.
-- **Storage:** chỉ lưu ciphertext, wrapped DEK, nonce/tag và metadata.
-- **Audit:** key ID, actor, thao tác, thời gian, kết quả và lý do phê duyệt, không log DEK.
+- **DEK:** one random AES-256 key per file from an approved source.
+- **Data encryption:** AES-GCM, per-key nonce rules, AAD bound to tenant/file/version.
+- **Transport:** RSA-OAEP SHA-256/MGF1-SHA-256 wrapping DEK for ArchiveService's authenticated public key.
+- **Recipient private key:** managed in KMS/HSM if provider supports the exact RSA-OAEP profile.
+- **Authentication:** BillingService authenticates workload, requests are authorized; if packages transit storage/queues and need durable origin proof, include an appropriate signature/attestation mechanism.
+- **Storage:** store only ciphertext, wrapped DEK, nonce/tag, and metadata.
+- **Audit:** key ID, actor, operation, timestamp, outcome, and approval reason; never log DEK.
 
-### 18.3. Pseudocode nghiệp vụ
+### 18.3. Business pseudocode
 
 ```text
 function archiveInvoice(request, plaintextInvoice):
@@ -865,116 +865,116 @@ function readArchivedInvoice(identity, invoiceId):
     return invoice
 ```
 
-Đây là **pseudocode mô tả kiến trúc**, không phải một bộ SDK có thể chạy nguyên trạng. Trong hệ thống thật cần xử lý concurrency, giới hạn kích thước, lỗi mật mã, timeout KMS/HSM, lưu dữ liệu nguyên tử, access logs, retry và khôi phục.
+This is **architectural pseudocode**, not a runnable SDK. In production systems, handle concurrency, size limits, cryptographic errors, KMS/HSM timeouts, atomic persistence, access logs, retries, and recovery.
 
-### 18.4. Hai sự cố minh họa
+### 18.4. Two illustrative incidents
 
-**Sự cố A — ArchiveService thay khóa RSA v1 sang v2.** BillingService chuyển sang public key mới cho hóa đơn mới. Các wrapped DEK lịch sử vẫn cần private key v1 hoặc quy trình rewrap được kiểm thử. Không được xóa v1 chỉ vì alias đã trỏ sang v2.
+**Incident A — ArchiveService rotates RSA key v1 to v2.** BillingService switches to the new public key for new invoices. Historical wrapped DEKs still require private key v1 or a tested rewrap process. Never delete v1 merely because an alias now points to v2.
 
-**Sự cố B — một workload bị chiếm quyền có thể gọi unwrap hàng loạt.** Private key non-exportable vẫn có thể bị lạm dụng qua API. Cần thu hồi quyền/credential, xem audit, xác định DEK/ciphertext đã truy cập, đánh giá thay DEK và re-encrypt theo phạm vi ảnh hưởng.
+**Incident B — a compromised workload calls unwrap in bulk.** A non-exportable private key can still be abused via API. Revoke permissions/credentials, inspect audits, identify accessed DEKs/ciphertexts, and evaluate DEK replacement and re-encryption across the affected scope.
 
-## 19. Checklist triển khai key transport
+## 19. Key transport implementation checklist
 
-| Hạng mục | Câu hỏi cần trả lời | Bằng chứng mong đợi |
+| Item | Question to answer | Expected evidence |
 | --- | --- | --- |
-| **Mục đích** | Chuyển DEK cho ai, thuộc object/tenant nào? | Data classification, key inventory |
-| **Cơ chế** | RSA-OAEP, AES-KW/KWP hay KMS-managed wrap? | Thuật toán và policy được phê duyệt |
-| **Recipient identity** | Public key/KEK có đúng chủ sở hữu? | Certificate/key directory/pinning |
-| **Tham số** | OAEP digest, MGF, label, key size có đúng? | Test vectors, provider config |
-| **Sender authorization** | Sender có quyền yêu cầu chuyển key không? | IAM/mTLS, signed request hoặc policy |
-| **Key generation** | DEK sinh từ CSPRNG/KMS phù hợp và đủ mạnh? | Key generation API/config |
-| **Data encryption** | File dùng AEAD và nonce/tag/AAD đúng quy tắc? | Mã hóa/giải mã và negative tests |
-| **Metadata** | Format, key ID, version, algorithm và context có đủ? | Định dạng version hóa và readback |
-| **KMS/HSM** | Khóa có cần non-exportable và API hỗ trợ không? | HSM/KMS specification, policy |
-| **Least privilege** | Workload có thể unwrap dữ liệu ngoài scope không? | IAM/key grants/tenant tests |
-| **Error handling** | Sai ciphertext có fail closed, không oracle/fallback? | Negative tests, rate limit |
-| **Replay** | Gói hợp lệ cũ có được xử lý lại trái phép không? | Idempotency/message-state tests |
-| **Rotation** | Có rewrap/re-encrypt theo đúng nguy cơ không? | Runbook, inventory, migration tests |
-| **DR/backup** | Backup còn cần key nào, đã thử restore chưa? | Restore evidence |
-| **Audit** | Ghi ai dùng khóa, key ID và kết quả mà không lộ secret? | Log review và alert rules |
-| **Incident** | Khi private key/KEK/DEK lộ, có kế hoạch ứng phó? | Diễn tập, key revocation workflow |
+| **Purpose** | Who receives the DEK, for which object/tenant? | Data classification, key inventory |
+| **Mechanism** | RSA-OAEP, AES-KW/KWP, or KMS-managed wrap? | Approved algorithm and policy |
+| **Recipient identity** | Does the public key/KEK belong to the right owner? | Certificate/key directory/pinning |
+| **Parameters** | Are OAEP digest, MGF, label, key size exact? | Test vectors, provider config |
+| **Sender authorization** | Is Sender permitted to request key transfer? | IAM/mTLS, signed request or policy |
+| **Key generation** | Is DEK generated from approved CSPRNG/KMS with sufficient strength? | Key generation API/config |
+| **Data encryption** | Does the file use AEAD with compliant nonce/tag/AAD? | Encrypt/decrypt and negative tests |
+| **Metadata** | Are format, key ID, version, algorithm, and context complete? | Versioned format and readback |
+| **KMS/HSM** | Must keys be non-exportable and are APIs supported? | HSM/KMS specification, policy |
+| **Least privilege** | Can workloads unwrap out-of-scope data? | IAM/key grants/tenant tests |
+| **Error handling** | Does bad ciphertext fail closed without oracle/fallback? | Negative tests, rate limits |
+| **Replay** | Can valid old packages be reprocessed unlawfully? | Idempotency/message-state tests |
+| **Rotation** | Are rewrap/re-encrypt matched to the actual threat? | Runbook, inventory, migration tests |
+| **DR/backup** | Which keys do backups still need; has restore been tested? | Restore evidence |
+| **Audit** | Logs who used keys, key ID, outcome without leaking secrets? | Log review and alert rules |
+| **Incident** | If private key/KEK/DEK leaks, is there a response plan? | Drills, key revocation workflow |
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-check exercises
 
-**Câu 1.** BillingService tạo một DEK 32 byte rồi mã hóa nó bằng RSA-OAEP public key của ArchiveService. Đây là key agreement hay key transport?
+**Question 1.** BillingService creates a 32-byte DEK and encrypts it with ArchiveService's RSA-OAEP public key. Is this key agreement or key transport?
 
-**Gợi ý:** Là **key transport**: BillingService chọn DEK trước rồi bảo vệ nó để ArchiveService có thể phục hồi. Hai bên không cùng đóng góp để tính ra DEK đó như một giao thức ECDH.
+**Hint:** It is **key transport**: BillingService selects the DEK first and protects it so ArchiveService can recover it. Both sides do not jointly contribute to compute that DEK as in an ECDH protocol.
 
-**Câu 2.** Có thể dùng RSA-OAEP trực tiếp mã hóa file 10 MB không?
+**Question 2.** Can RSA-OAEP directly encrypt a 10 MB file?
 
-**Gợi ý:** Không phù hợp. RSA-OAEP có giới hạn mLen theo modulus và digest; dùng AEAD như AES-GCM để mã hóa file, RSA-OAEP chỉ bọc DEK.
+**Hint:** Unsuitable. RSA-OAEP has an `mLen` limit set by modulus and digest; use AEAD like AES-GCM to encrypt the file, and RSA-OAEP only to wrap the DEK.
 
-**Câu 3.** Một public key lấy từ body HTTP request có đúng định dạng RSA-3072. Điều đó đủ chứng minh nó thuộc đúng ArchiveService không?
+**Question 3.** A public key parsed from an HTTP request body is validly formatted as RSA-3072. Does that suffice to prove it belongs to ArchiveService?
 
-**Gợi ý:** Không. Phải xác thực identity của public key qua directory, chứng thư hoặc pinning đáng tin, kiểm tra key usage, scope và trạng thái.
+**Hint:** No. You must authenticate the public key's identity via trusted directory, certificate, or pinning, and check key usage, scope, and status.
 
-**Câu 4.** Trong Java, transformation ghi `OAEPWithSHA-256AndMGF1Padding`. Có thể chắc chắn MGF1 digest là SHA-256 trên mọi provider không?
+**Question 4.** In Java, a transformation states `OAEPWithSHA-256AndMGF1Padding`. Can you be certain the MGF1 digest is SHA-256 on every provider?
 
-**Gợi ý:** Không. Cần cấu hình tường minh `OAEPParameterSpec` với SHA-256, MGF1-SHA-256, label đã thống nhất và kiểm thử provider.
+**Hint:** No. Explicitly configure `OAEPParameterSpec` with SHA-256, MGF1-SHA-256, agreed label, and test the provider.
 
-**Câu 5.** RSA 2048-bit với OAEP SHA-256 cho phép mã hóa plaintext tối đa bao nhiêu byte?
+**Question 5.** How many plaintext bytes maximum can RSA 2048-bit with OAEP SHA-256 encrypt?
 
-**Gợi ý:** `k = 256`, `hLen = 32`, nên giới hạn là `256 - 2×32 - 2 = 190 byte`.
+**Hint:** `k = 256`, `hLen = 32`, so the limit is `256 - 2×32 - 2 = 190 bytes`.
 
-**Câu 6.** Nếu Recipient giải bọc RSA-OAEP DEK thành công, có chứng minh gói do Sender có quyền ký hoặc quản trị tạo ra không?
+**Question 6.** If the Recipient successfully unwraps an RSA-OAEP DEK, does that prove the package was created by a Sender with signing or admin privileges?
 
-**Gợi ý:** Không. Public key có thể được sử dụng bởi bất kỳ ai; cần xác thực/authorization Sender và, nếu yêu cầu, chữ ký số hoặc giao thức tương ứng.
+**Hint:** No. Anyone can use the public key; Sender authentication/authorization and, if required, digital signatures or an appropriate protocol are needed.
 
-**Câu 7.** Một hệ thống dùng AES-KW để bọc DEK. Bản wrapped DEK được gửi lại nguyên vẹn sau một tháng. AES-KW có tự từ chối không?
+**Question 7.** A system uses AES-KW to wrap a DEK. The wrapped DEK is re-sent intact a month later. Does AES-KW reject it automatically?
 
-**Gợi ý:** Không tự chống replay. Cần message ID, version, trạng thái đã xử lý, TTL/authorization ở lớp ứng dụng.
+**Hint:** It does not prevent replay automatically. Application-layer message IDs, versions, processed state, and TTL/authorization are needed.
 
-**Câu 8.** KEK đã được xoay từ v1 sang v2, nhưng 20.000 object vẫn lưu wrapped DEK bằng v1. Có thể hủy KEK v1 không?
+**Question 8.** The KEK was rotated from v1 to v2, yet 20,000 objects still store v1-wrapped DEKs. Can KEK v1 be destroyed?
 
-**Gợi ý:** Chưa. Phải kiểm kê phụ thuộc, rewrap khi cần, kiểm thử đọc lại dữ liệu và restore backup trước khi hủy.
+**Hint:** Not yet. Inventory dependencies, rewrap as needed, test reading data and restoring backups before destruction.
 
-**Câu 9.** Một attacker lấy được plaintext DEK hôm qua. Hôm nay đội vận hành chỉ rewrap cùng DEK dưới KEK mới. Dữ liệu hôm qua đã an toàn trở lại chưa?
+**Question 9.** An attacker stole a plaintext DEK yesterday. Today operations only rewraps the same DEK under a new KEK. Is yesterday's data secure again?
 
-**Gợi ý:** Chưa. Rewrap không đổi DEK; cần đánh giá sinh DEK mới, re-encrypt và xử lý dữ liệu/bản sao có nguy cơ.
+**Hint:** No. Rewrapping does not change the DEK; evaluate generating a new DEK, re-encrypting, and handling exposed data/copies.
 
-**Câu 10.** Ba recipient có ba bản RSA-OAEP-wrapped DEK cho cùng một file. Xóa bản wrapped của Recipient A có bảo đảm A không thể đọc file nữa không?
+**Question 10.** Three recipients hold three RSA-OAEP-wrapped DEKs for the same file. Deleting Recipient A's wrapped entry guarantees A can no longer read the file?
 
-**Gợi ý:** Không. A có thể đã phục hồi/giữ DEK và plaintext trước đó. Cần đánh giá thay DEK và tái mã hóa/điều chỉnh phân phối nếu yêu cầu thu hồi mạnh.
+**Hint:** No. A may already have recovered/retained the DEK and plaintext earlier. Evaluate rotating the DEK and re-encrypting/adjusting distribution if strong revocation is required.
 
-**Câu 11.** Public key của Recipient được tin cậy, nhưng private key của họ nằm trong HSM. Vì sao vẫn cần IAM/rate limit và kiểm toán?
+**Question 11.** The Recipient's public key is trusted, and their private key lives in an HSM. Why are IAM/rate limits and auditing still necessary?
 
-**Gợi ý:** Workload có quyền gọi HSM/KMS Decrypt có thể lạm dụng API unwrap để nhận DEK, dù private key không xuất được.
+**Hint:** A workload authorized to call HSM/KMS Decrypt can abuse the unwrap API to obtain DEKs even though the private key is non-exportable.
 
-**Câu 12.** Một bản backup chứa ciphertext và wrapped DEK nhưng private key recipient đã bị hủy. Có thể khôi phục được dữ liệu không?
+**Question 12.** A backup contains ciphertext and wrapped DEK, yet the recipient's private key was destroyed. Can the data be recovered?
 
-**Gợi ý:** Có thể không, nếu không có bản sao/đường khôi phục khóa đúng. Backup phải được kiểm thử cùng khả năng sử dụng key material lịch sử.
+**Hint:** Possibly not, unless a proper key copy/recovery path exists. Backups must be tested together with access to historical keying material.
 
-**Câu 13.** Tại sao đổi từ RSA key transport sang ECDH key agreement không thể chỉ thay tên thuật toán trong metadata?
+**Question 13.** Why can't switching from RSA key transport to ECDH key agreement be done merely by changing the algorithm name in metadata?
 
-**Gợi ý:** Hai cơ chế thiết lập bí mật khác nhau về thông điệp, đóng góp của mỗi bên, KDF, xác thực và key confirmation. Cần thay giao thức, định dạng và cách xử lý khóa, không chỉ đổi nhãn.
+**Hint:** The two secret-establishment mechanisms differ in messages, each party's contributions, KDF, authentication, and key confirmation. You must change protocol, format, and key handling, not just a label.
 
-**Câu 14.** Hệ thống truyền DEK qua TLS rồi lưu DEK plaintext vào database cạnh ciphertext. Key transport đã giải quyết vấn đề bảo mật dữ liệu at rest chưa?
+**Question 14.** The system transmits the DEK over TLS and then stores the plaintext DEK in the database next to the ciphertext. Has key transport solved data-at-rest security?
 
-**Gợi ý:** Chưa. TLS bảo vệ kênh truyền, nhưng lưu plaintext DEK cạnh ciphertext làm mất ý nghĩa bảo vệ ở tầng storage. Cần key wrapping/envelope encryption và phân tách quyền.
+**Hint:** No. TLS protects the transit channel, but storing plaintext DEKs beside ciphertexts defeats storage-layer protection. Key wrapping/envelope encryption and duty separation are required.
 
-## 21. Ghi nhớ
+## 21. Remember
 
-1. **Key transport là cách thiết lập khóa trong đó một bên tạo/chọn vật liệu khóa rồi chuyển nó dưới dạng được bảo vệ**. Nó khác với key agreement, nơi các bên cùng đóng góp để tính bí mật chung.
-2. **RSA-OAEP phù hợp để bảo vệ DEK ngắn**, không phải để mã hóa file lớn. Cấu hình digest, MGF1 digest, label và key usage phải đúng profile; không fallback sang RSAES-PKCS1-v1_5.
-3. **AES-KW/AES-KWP là cơ chế bọc khóa bằng KEK đối xứng**. Chúng yêu cầu quản lý KEK, phạm vi sử dụng và format chính xác; không tự chống replay hoặc chứng minh Sender.
-4. **Envelope encryption tách DEK và KEK/recipient key:** AEAD mã hóa dữ liệu, key transport bảo vệ DEK. Luôn lưu nonce/tag/AAD, wrapped DEK và metadata có version.
-5. **Public key phải được xác thực và Sender phải được phân quyền.** Giải bọc thành công không tự chứng minh danh tính người gửi hoặc quyền thao tác.
-6. **KMS/HSM bảo vệ vật liệu khóa nhưng không thay thế IAM, audit hay business authorization.** Quyền Decrypt/Unwrap có thể bị lạm dụng dù private key non-exportable.
-7. **Rotation, rewrap và re-encrypt là ba thao tác khác nhau**. Rewrap không xử lý được DEK đã bị lộ; hủy key cũ trước khi kiểm tra backup có thể gây mất dữ liệu.
-8. **Key transport là một phần của vòng đời khóa**: tạo, cấp phát, lưu trữ, sử dụng, xoay, thu hồi, backup/DR và hủy phải được thiết kế như một quy trình có kiểm toán.
+1. **Key transport is a key establishment method where one side generates/selects keying material and transfers it in protected form**. It differs from key agreement, where parties jointly contribute to compute a shared secret.
+2. **RSA-OAEP is suited for protecting short DEKs**, not encrypting large files. Digest, MGF1 digest, label, and key usage configurations must match the profile; never fall back to RSAES-PKCS1-v1_5.
+3. **AES-KW/AES-KWP are mechanisms for wrapping keys using a symmetric KEK**. They require proper KEK management, usage scope, and exact formatting; they do not automatically prevent replay or prove Sender identity.
+4. **Envelope encryption separates DEKs and KEKs/recipient keys:** AEAD encrypts data, key transport protects the DEK. Always store nonce/tag/AAD, wrapped DEK, and versioned metadata.
+5. **Public keys must be authenticated and Senders must be authorized.** Successful unwrapping does not prove sender identity or operational authorization.
+6. **KMS/HSM protects keying material yet does not replace IAM, auditing, or business authorization.** Decrypt/Unwrap permissions can be abused even if private keys are non-exportable.
+7. **Rotation, rewrap, and re-encrypt are three distinct operations**. Rewrapping does not remediate a compromised DEK; destroying old keys before checking backups can cause data loss.
+8. **Key transport is part of the key lifecycle**: generation, provisioning, storage, usage, rotation, revocation, backup/DR, and destruction must be designed as an auditable process.
 
-### Tài liệu tham khảo
+### References
 
-- **NIST SP 800-56B:** các kỹ thuật thiết lập khóa dựa trên RSA, gồm những cấu trúc key establishment và yêu cầu bảo mật liên quan.
-- **NIST SP 800-56A:** các cơ chế key establishment sử dụng mật mã logarithm rời rạc, hỗ trợ phân biệt key agreement với RSA-based thiết lập khóa.
-- **NIST SP 800-57 Part 1:** vai trò khóa, cryptoperiod, key usage, vòng đời và quản trị khóa.
-- **RFC 8017 — PKCS #1:** đặc tả RSAES-OAEP, tham số và giới hạn thông điệp RSA.
-- **RFC 3394 — Advanced Encryption Standard (AES) Key Wrap Algorithm:** cấu trúc AES-KW.
-- **RFC 5649 — AES Key Wrap with Padding Algorithm:** cơ chế AES-KWP.
-- **RFC 9180 — Hybrid Public Key Encryption (HPKE):** một cấu trúc dùng KEM, KDF và AEAD để mã hóa cho recipient public key.
-- **NIST SP 800-38D:** quy tắc AES-GCM, nonce/IV và authentication tag.
-- **OWASP Key Management Cheat Sheet:** nguyên tắc quản lý, phân quyền, lưu trữ và sử dụng khóa.
-- **OWASP Cryptographic Storage Cheat Sheet:** khuyến nghị về mã hóa dữ liệu và cách chọn cơ chế mật mã phù hợp.
-- **Java Cryptography Architecture (JCA) và Java Cryptography Extension (JCE):** `Cipher`, `OAEPParameterSpec`, `KeyGenerator` và provider behavior.
+- **NIST SP 800-56B:** RSA-based key establishment techniques, including key establishment constructions and related security requirements.
+- **NIST SP 800-56A:** key establishment schemes using discrete-logarithm cryptography, helping distinguish key agreement from RSA-based key establishment.
+- **NIST SP 800-57 Part 1:** key roles, cryptoperiods, key usage, lifecycle, and key governance.
+- **RFC 8017 — PKCS #1:** RSAES-OAEP specification, parameters, and RSA message limits.
+- **RFC 3394 — Advanced Encryption Standard (AES) Key Wrap Algorithm:** AES-KW construction.
+- **RFC 5649 — AES Key Wrap with Padding Algorithm:** AES-KWP mechanism.
+- **RFC 9180 — Hybrid Public Key Encryption (HPKE):** a construction using KEM, KDF, and AEAD to encrypt for a recipient public key.
+- **NIST SP 800-38D:** AES-GCM rules, nonce/IV, and authentication tag.
+- **OWASP Key Management Cheat Sheet:** principles for key management, access control, storage, and usage.
+- **OWASP Cryptographic Storage Cheat Sheet:** recommendations for data encryption and selecting appropriate cryptographic mechanisms.
+- **Java Cryptography Architecture (JCA) and Java Cryptography Extension (JCE):** `Cipher`, `OAEPParameterSpec`, `KeyGenerator`, and provider behavior.
 
-Khi triển khai thực tế, cần kiểm tra phiên bản tiêu chuẩn, tài liệu của provider KMS/HSM và chính sách mật mã đang áp dụng. Bài cung cấp khung kỹ thuật và ví dụ; kiểm tra QA chuyên môn và tương thích sản phẩm được thực hiện ở giai đoạn kế tiếp.
+In real implementations, verify standard versions, KMS/HSM provider documentation, and applicable cryptographic policies. This lesson provides the technical framework and examples; specialized QA review and product compatibility testing follow in the next phase.

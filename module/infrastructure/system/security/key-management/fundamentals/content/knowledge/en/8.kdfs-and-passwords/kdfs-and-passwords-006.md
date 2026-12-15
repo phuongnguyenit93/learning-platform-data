@@ -1,26 +1,26 @@
-# Password salt: vì sao mỗi mật khẩu cần một salt riêng?
+# Password salt: why does every password need its own salt?
 
-> **Chương:** KDF và mật khẩu  
+> **Chapter:** KDFs and Passwords  
 > **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS
 
-Khi lưu mật khẩu, hệ thống không nên lưu plaintext hay một giá trị có thể giải mã ngược thành mật khẩu. Cách tiếp cận phổ biến là lưu **password verifier** được tạo bằng hàm băm mật khẩu chuyên dụng (*password hashing function*) với **salt** và tham số chi phí. **Password salt** là một giá trị, thường được tạo ngẫu nhiên, đưa vào quá trình băm mật khẩu để mỗi lần tạo verifier có ngữ cảnh riêng. Hai tài khoản đặt **cùng một mật khẩu** nên có **hai salt khác nhau**, từ đó có hai verifier khác nhau.
+When storing passwords, systems should never store plaintext or any value reversible back to the password. The standard approach is storing a **password verifier** produced by a dedicated *password hashing function* with a **salt** and cost parameters. A **password salt** is a value—usually generated randomly—supplied to password hashing so each verifier creation has its own unique context. Two accounts with **the exact same password** should have **two different salts**, yielding two distinct verifiers.
 
-Salt thường **không phải secret** và có thể lưu ngay cạnh password verifier. Giá trị của salt nằm ở khả năng ngăn tái sử dụng hàng loạt kết quả băm được tính trước và khiến kẻ tấn công phải xử lý từng salt, chứ không nằm ở việc giấu salt.
+Salt is usually **not secret** and can be stored right alongside the password verifier. The value of salt lies in preventing mass reuse of precomputed hash results and forcing attackers to handle each salt individually, rather than keeping the salt hidden.
 
-Trong phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, cần phân biệt password salt với **khóa đối xứng, private key, HMAC key và KEK/DEK**. Khóa mật mã đòi hỏi vòng đời tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi, hủy; salt không có quyền ký/giải mã để cấp cho ứng dụng, nhưng việc quản lý đúng salt, verifier và secret tùy chọn như **pepper** vẫn là một phần của hệ thống xác thực an toàn.
+Within **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, distinguish password salt from **symmetric keys, private keys, HMAC keys, and KEKs/DEKs**. Cryptographic keys require lifecycles covering generation, provisioning, storage, usage, rotation, revocation, and destruction; a salt carries no signing or decryption privilege to grant to applications, yet properly managing salts, verifiers, and optional secrets like **pepper** remains essential to secure authentication.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích password salt bảo vệ điều gì và **không bảo vệ điều gì** khi bảng mật khẩu bị đánh cắp.
-- Phân biệt **salt**, **pepper**, **password**, **password verifier**, **nonce/IV** và **salt của HKDF**.
-- Thiết kế cấu trúc lưu **thuật toán, phiên bản, tham số, salt và hash**, hỗ trợ nâng cấp theo thời gian.
-- Hiểu khác biệt giữa **SHA-256 nhanh** và **Argon2id/scrypt/bcrypt/PBKDF2** dùng cho mật khẩu.
-- Minh họa việc sinh salt, tạo và xác minh verifier bằng **Java 17/PBKDF2**.
-- Lập quy trình thay đổi tham số, migrate mật khẩu cũ và xử lý lộ cơ sở dữ liệu hoặc pepper.
+- Explain what password salt protects against and **what it does not protect against** when a password table is stolen.
+- Distinguish **salt**, **pepper**, **password**, **password verifier**, **nonce/IV**, and **HKDF salt**.
+- Design a storage structure holding **algorithm, version, parameters, salt, and hash** to support upgrades over time.
+- Understand the difference between fast **SHA-256** and **Argon2id/scrypt/bcrypt/PBKDF2** for passwords.
+- Demonstrate generating salts and creating/verifying verifiers using **Java 17/PBKDF2**.
+- Establish processes for parameter changes, legacy password migration, and responding to database or pepper leaks.
 
-## 1. Bài toán ban đầu: cùng mật khẩu cho cùng một hash
+## 1. The original problem: identical passwords produce identical hashes
 
-Hàm băm mật mã như SHA-256 là **hàm xác định**: cùng byte đầu vào luôn tạo cùng digest. Nếu lưu hash trực tiếp:
+Cryptographic hash functions like SHA-256 are **deterministic**: identical input bytes always yield the same digest. If stored directly:
 
 ```text
 user_a: password = "Spring2026!"
@@ -32,13 +32,13 @@ database:
   user_b -> H
 ```
 
-Nếu kẻ tấn công đánh cắp bảng này, họ có thể nhìn thấy các tài khoản có cùng hash, thử danh sách mật khẩu phổ biến và đối chiếu một kết quả với **nhiều người dùng**. Với hàm băm nhanh, việc thử lượng lớn ứng viên ngoại tuyến trở nên rẻ. Việc SHA-256 có tính kháng tìm ảnh ngược (*preimage resistance*) vẫn **không khiến mật khẩu dễ đoán trở nên khó đoán**.
+If an attacker steals this table, they can spot accounts sharing the same hash, test a list of common passwords, and match one calculation against **many users**. With a fast hash function, testing massive candidate lists offline is cheap. SHA-256's *preimage resistance* still **does not make an easily guessable password hard to guess**.
 
-Khi thêm salt khác nhau cho từng credential:
+When adding a distinct salt per credential:
 
 ```text
 salt_a = random(16 bytes)
-salt_b = random(16 bytes) // khác salt_a với xác suất rất cao
+salt_b = random(16 bytes) // differs from salt_a with overwhelming probability
 
 verifier_a = PasswordKDF("Spring2026!", salt_a, params)
 verifier_b = PasswordKDF("Spring2026!", salt_b, params)
@@ -48,69 +48,69 @@ database:
   user_b -> {salt_b, params, verifier_b}
 ```
 
-Lúc này, hai tài khoản đặt cùng mật khẩu thường có **verifier khác nhau**. Khi attacker muốn kiểm tra ứng viên `"Spring2026!"`, họ phải chạy KDF với **salt tương ứng của mỗi bản ghi**.
+Now, two accounts using the same password normally have **different verifiers**. When an attacker wants to test the candidate `"Spring2026!"`, they must run the KDF with **each record's specific salt**.
 
-**Giới hạn quan trọng:** salt không tạo thêm entropy cho mật khẩu, không ngăn kẻ tấn công đoán một mật khẩu yếu theo từng tài khoản và không làm mỗi phép thử đơn lẻ chậm hơn. **Hàm password hashing có chi phí phù hợp** mới làm phép thử tốn thời gian/bộ nhớ; salt ngăn việc tái sử dụng kết quả thử cho hàng loạt salt khác nhau.
+**Critical limitation:** salt does not add entropy to a password, does not prevent an attacker from guessing a weak password per account, and does not slow down each individual guess. Only a **costly password hashing function** makes each guess expensive in time/memory; salt prevents reusing test results across many different salts.
 
-## 2. Cách salt tham gia vào password hashing
+## 2. How salt participates in password hashing
 
-Ký hiệu đơn giản:
+Simple notation:
 
 \[
 V = \operatorname{PasswordKDF}(P,S,\theta)
 \]
 
-Trong đó:
+Where:
 
-| Thành phần | Ý nghĩa | Cần bảo vệ thế nào? |
+| Component | Meaning | How should it be protected? |
 |---|---|---|
-| \(P\) | Mật khẩu do người dùng cung cấp | **Bí mật**, tránh lưu plaintext và log |
-| \(S\) | Salt riêng cho credential | Thường **không bí mật**; cần lưu nguyên vẹn |
-| \(\theta\) | Tham số: phiên bản, bộ nhớ, số vòng, mức song song, độ dài đầu ra | Thường công khai, phải kiểm soát giá trị hợp lệ |
-| \(V\) | Password verifier / hash đã dẫn xuất | Cần kiểm soát truy cập, chống đọc/sửa trái phép |
+| \(P\) | User-supplied password | **Secret**; avoid storing plaintext or logging |
+| \(S\) | Per-credential salt | Usually **not secret**; must be stored intact |
+| \(\theta\) | Parameters: version, memory, iterations, parallelism, output length | Usually public; valid values must be enforced |
+| \(V\) | Derived password verifier / hash | Needs access control against unauthorized reading or modification |
 
-Khi đăng nhập, ứng dụng đọc **salt + tham số** đã lưu, áp dụng cùng hàm lên mật khẩu người dùng vừa nhập, rồi so sánh kết quả với verifier.
+At login, the application reads the stored **salt + parameters**, applies the same function to the newly entered password, and compares the result against the verifier.
 
 ```mermaid
 flowchart TD
-    REGISTER["Đăng ký / đổi mật khẩu"] --> RANDOM["Sinh salt riêng bằng CSPRNG"]
-    REGISTER --> PASS["Nhận mật khẩu an toàn"]
-    RANDOM --> KDF["Password hashing: Argon2id / thuật toán phù hợp"]
+    REGISTER["Registration / password change"] --> RANDOM["Generate unique salt via CSPRNG"]
+    REGISTER --> PASS["Receive password securely"]
+    RANDOM --> KDF["Password hashing: Argon2id / approved algorithm"]
     PASS --> KDF
-    CONFIG["Tham số chi phí, phiên bản"] --> KDF
-    KDF --> DB["Lưu algorithm + params + salt + verifier"]
-    LOGIN["Đăng nhập: password candidate"] --> VERIFY["Chạy lại KDF với salt/params đã lưu"]
+    CONFIG["Cost parameters, version"] --> KDF
+    KDF --> DB["Store algorithm + params + salt + verifier"]
+    LOGIN["Login: candidate password"] --> VERIFY["Re-run KDF with stored salt/params"]
     DB --> VERIFY
-    VERIFY --> DECISION{"Verifier khớp?"}
-    DECISION -->|"Có"| AUTH["Tiếp tục quy trình xác thực và cấp phiên"]
-    DECISION -->|"Không"| DENY["Từ chối, áp dụng chống đoán mật khẩu"]
+    VERIFY --> DECISION{"Verifier matches?"}
+    DECISION -->|"Yes"| AUTH["Continue authentication and issue session"]
+    DECISION -->|"No"| DENY["Reject, apply anti-guessing controls"]
 ```
 
-### 2.1. Vì sao salt phải đi cùng verifier?
+### 2.1. Why must salt accompany the verifier?
 
-Salt cần dùng lại **đúng giá trị** để kiểm tra mật khẩu đã đăng ký. Nếu quên salt, ứng dụng thường **không thể tái tạo verifier** từ mật khẩu nhập vào. Salt phải được giữ cùng dữ liệu định danh thuật toán/tham số để quá trình xác minh và nâng cấp còn hoạt động sau khi restart, backup hoặc chuyển nhà cung cấp.
+The **exact same salt value** must be reused to check a registered password. If the salt is lost, the application normally **cannot reconstruct the verifier** from an entered password. Salt must be kept alongside algorithm/parameter identifiers so verification and upgrades continue working across restarts, backups, and provider changes.
 
-Salt bị lộ không tự tạo sự cố như lộ mật khẩu hoặc lộ private key. Ngược lại, nếu attacker có **salt và verifier**, họ vẫn có thể thực hiện **offline password guessing**; đó là lý do cần KDF chuyên dụng và mật khẩu đủ mạnh.
+Salt exposure alone does not constitute an incident like password or private key compromise. Conversely, if an attacker obtains **both salt and verifier**, they can still run **offline password guessing**; that is why dedicated KDFs and strong passwords remain necessary.
 
-## 3. Những đặc tính cần có của password salt
+## 3. Essential properties of a password salt
 
-### 3.1. Duy nhất cho mỗi credential
+### 3.1. Unique per credential
 
-Ưu tiên **salt mới cho từng lần tạo verifier**: khi người dùng đăng ký, đổi mật khẩu hoặc hệ thống rehash một credential. Hai bản ghi không nên cố ý dùng cùng salt, kể cả khi cùng người dùng dùng lại mật khẩu. Salt được tạo ngẫu nhiên đủ dài sẽ gần như luôn khác nhau mà không cần truy vấn toàn bộ cơ sở dữ liệu.
+Prefer a **fresh salt every time a verifier is created**: when a user registers, changes their password, or the system rehashes a credential. Two records should never intentionally share a salt, even if the same user reuses a password. A sufficiently long random salt will virtually never collide without querying the entire database.
 
-**Độ dài thường dùng:** **16 byte (128 bit)** ngẫu nhiên là lựa chọn thực tế tốt cho password salt trong nhiều thư viện password hashing. Có định dạng hoặc thuật toán có yêu cầu riêng; luôn tuân theo API/đặc tả cụ thể. Không tùy tiện cắt xuống vài byte chỉ để tiết kiệm dung lượng.
+**Common length:** **16 random bytes (128 bits)** is a sound practical choice for password salts in many password hashing libraries. Some formats or algorithms specify their own requirements; always follow the specific API or standard. Never truncate salts to a few bytes just to save storage.
 
-Với \(q\) salt 128 bit được lấy độc lập, đều từ CSPRNG, xác suất có ít nhất một va chạm gần đúng theo bài toán sinh nhật là:
+With \(q\) independent, uniform 128-bit salts from a CSPRNG, the birthday-bound probability of at least one collision is approximately:
 
 \[
 p_{\mathrm{collision}}\approx\frac{q(q-1)}{2^{129}}.
 \]
 
-Ngay cả với một triệu salt, xác suất va chạm ngẫu nhiên theo mô hình này cực nhỏ. Đây **không phải cam kết tuyệt đối**: dùng RNG không an toàn, state bị lặp do snapshot hoặc chủ động cấp cùng salt sẽ phá giả định.
+Even with a million salts, random collision probability under this model is vanishingly small. This is **not an absolute guarantee**: a flawed RNG, repeated VM snapshot state, or deliberately assigning the same salt breaks the assumption.
 
-### 3.2. Sinh từ nguồn ngẫu nhiên mật mã
+### 3.2. Generated from a cryptographic random source
 
-Trong Java, sử dụng `java.security.SecureRandom`:
+In Java, use `java.security.SecureRandom`:
 
 ```java
 import java.security.SecureRandom;
@@ -120,106 +120,106 @@ byte[] salt = new byte[16];
 secureRandom.nextBytes(salt);
 ```
 
-Không dùng `java.util.Random`, thời gian hiện tại, tên đăng nhập hoặc số thứ tự người dùng để thay thế CSPRNG. **Tính bí mật/khó đoán của salt không phải yêu cầu cốt lõi như nonce challenge**, nhưng chọn CSPRNG giúp salt phân bố tốt, giảm trùng lặp và tránh những mẫu có cấu trúc do lỗi thiết kế.
+Do not use `java.util.Random`, current timestamps, usernames, or sequential user IDs in place of a CSPRNG. **Secrecy/unpredictability of salt is not the core requirement the way it is for a nonce challenge**, yet using a CSPRNG ensures good distribution, prevents duplicates, and avoids structured patterns from design mistakes.
 
-### 3.3. Có thể công khai, nhưng phải bảo toàn nguyên vẹn
+### 3.3. Can be public, but integrity must be preserved
 
-Salt thường được lưu ngay trong chuỗi verifier hoặc cột cơ sở dữ liệu. Không cần mã hóa salt chỉ để “giữ bí mật” nó; hệ thống vẫn phải bảo vệ **toàn bộ cơ sở dữ liệu** khỏi truy cập/sửa trái phép.
+Salt is normally stored right inside the verifier string or a database column. You do not need to encrypt salt just to "keep it secret"; the system still must protect the **entire database** from unauthorized reads and writes.
 
-Attacker có quyền **ghi đè salt và verifier** có thể thay verifier của một tài khoản bằng giá trị họ tự tính cho mật khẩu họ chọn. Đây là sự cố **toàn vẹn dữ liệu xác thực**, không phải bằng chứng rằng salt vốn cần giấu.
+An attacker able to **overwrite salts and verifiers** can replace an account's verifier with a value computed for a password of their choosing. That is an **authentication data integrity** compromise, not evidence that salt needed hiding.
 
-### 3.4. Salt không có thời hạn sống độc lập
+### 3.4. Salt has no independent expiration lifetime
 
-Salt gắn với một verifier cụ thể trong suốt đời sống verifier đó. Không có yêu cầu “xoay salt mỗi 30 ngày” như xoay một secret key. Muốn đổi salt, ứng dụng cần **tính lại password verifier bằng mật khẩu thực** hoặc thực hiện quy trình reset/migration được thiết kế đúng.
+Salt is bound to a specific verifier throughout that verifier's life. There is no requirement to "rotate salt every 30 days" the way you rotate a secret key. To change a salt, the application must **recompute the password verifier using the real password** or execute a properly designed reset/migration flow.
 
-**Chỉ thay salt trong database mà giữ nguyên hash** sẽ khiến mật khẩu hợp lệ không thể xác minh. Giữ một salt cũ trong backup có thể cần để xác minh dữ liệu backup, nhưng backup chứa verifier vẫn phải chịu chính sách bảo mật/retention nghiêm ngặt.
+**Simply replacing the salt in the database while keeping the old hash** prevents valid passwords from verifying. Retaining an old salt in backups can be necessary for verifying backed-up state, though verifier backups remain subject to strict security and retention policies.
 
-## 4. Salt chống lại những kiểu tấn công nào?
+## 4. Which attacks does salt defend against?
 
-### 4.1. Precomputation và rainbow table
+### 4.1. Precomputation and rainbow tables
 
-Kẻ tấn công có thể chuẩn bị sẵn bảng hash cho những mật khẩu phổ biến trước khi đánh cắp database. Nếu mọi người dùng lưu `SHA-256(password)`, cùng một bảng có thể dùng đối chiếu cho rất nhiều tài khoản.
+Attackers can precompute hash tables for common passwords before stealing a database. If every user stores `SHA-256(password)`, one table checks many accounts simultaneously.
 
-Với salt riêng, đầu vào password hashing khác nhau giữa các bản ghi. Một bảng kết quả tính trước cho salt của người A không áp dụng trực tiếp cho salt của người B. Việc chuẩn bị bảng cho mọi salt 128 bit có thể có là bất khả thi về mặt thực tế.
+With unique salts, password hashing inputs differ across records. A precomputed table built for User A's salt cannot be reused directly for User B's salt. Precomputing tables across every possible 128-bit salt is practically infeasible.
 
-**Salt làm mất lợi thế dùng chung bảng tiền tính toán; password KDF làm mỗi phép thử tốn chi phí.** Hai cơ chế bổ trợ nhau.
+**Salt eliminates shared precomputation; a password KDF makes each trial costly.** The two work together.
 
-### 4.2. Làm khó suy luận “hai người dùng cùng mật khẩu”
+### 4.2. Making "two users share a password" harder to spot
 
-Không có salt, hai tài khoản đặt cùng mật khẩu có cùng hash theo cùng thuật toán. Với salt khác nhau, hai verifier thường khác nhau nên **không thể suy ra ngay chỉ bằng so sánh chuỗi hash**.
+Without salt, two accounts choosing the same password under the same algorithm produce identical hashes. With distinct salts, the two verifiers normally differ, so **sharing cannot be inferred merely by comparing hash strings**.
 
-Tuy vậy, nếu attacker thử được một mật khẩu yếu trên cả hai salt, họ vẫn có thể xác định cả hai dùng mật khẩu đó. Salt không thay thế quy định mật khẩu mạnh, MFA hoặc kiểm soát mật khẩu bị lộ.
+Nevertheless, if an attacker tests a weak password against both salts, they can still discover both accounts use that password. Salt does not replace strong password rules, MFA, or breached-password checks.
 
-### 4.3. Salt không ngăn tấn công offline vào một tài khoản
+### 4.3. Salt does not stop offline attacks on a single account
 
-Sau khi lấy được `{salt, verifier, params}` của một người dùng, attacker có thể thử `PasswordKDF(candidate, salt, params)` với từng candidate rồi so sánh. Điều ngăn việc thử nhanh là **chi phí KDF và entropy của mật khẩu**, không phải việc giấu salt.
+Once an attacker has `{salt, verifier, params}` for a user, they can test `PasswordKDF(candidate, salt, params)` candidate by candidate and compare. What stops rapid testing is **KDF cost and password entropy**, not hiding the salt.
 
-### 4.4. Salt không ngăn online guessing
+### 4.4. Salt does not stop online guessing
 
-Ngay cả một hệ thống có Argon2id và salt tốt vẫn có thể bị **credential stuffing** hoặc thử mật khẩu qua trang đăng nhập. Cần rate limit, chống tự động hóa phù hợp, phát hiện bất thường, MFA và quản lý phiên. Đừng nhầm bảo vệ database bị đánh cắp với bảo vệ endpoint đăng nhập đang hoạt động.
+Even a system using Argon2id and proper salts remains exposed to **credential stuffing** or password guessing through the login page. You need rate limiting, appropriate automation defenses, anomaly detection, MFA, and session management. Never confuse protecting a stolen database with protecting a live login endpoint.
 
-## 5. Phân biệt salt, pepper, nonce, IV và key
+## 5. Distinguishing salt, pepper, nonce, IV, and key
 
-| Khái niệm | Có giữ bí mật không? | Vai trò | Vòng đời / nơi lưu |
+| Concept | Kept secret? | Role | Lifecycle / storage location |
 |---|---|---|---|
-| **Password salt** | Không | Làm riêng quá trình tạo verifier cho mỗi credential | Lưu cùng verifier; thay khi rehash/reset |
-| **Pepper** (tùy chọn) | **Có** | Secret bổ sung để chống việc attacker chỉ lấy được database verifier | Lưu tách database trong secrets manager/KMS/HSM phù hợp; có phiên bản và kế hoạch rotation |
-| **Mật khẩu** | **Có** | Dữ liệu do người dùng biết để xác thực | Không lưu plaintext; chỉ xử lý trong lúc đăng ký/xác minh |
-| **Password verifier** | Không phải key nhưng nhạy cảm | Giá trị để so sánh khi xác thực | Bảo vệ DB khỏi đọc, ghi và sao chép |
-| **Nonce/IV AES-GCM** | Thường không | Phân biệt lần mã hóa dưới cùng key; nonce phải không lặp theo quy tắc | Lưu cùng ciphertext/tag |
-| **Salt HKDF** | Thường không | Tham số ở bước Extract khi dẫn xuất khóa từ input key material | Theo giao thức/KDF, không bắt buộc mỗi mật khẩu một salt |
-| **HMAC key / KEK / DEK** | **Có** | Khóa để tạo MAC, wrap hoặc mã hóa/giải mã dữ liệu | Quản lý mục đích, quyền, rotation, thu hồi/hủy |
+| **Password salt** | No | Makes verifier derivation unique per credential | Stored alongside verifier; changed on rehash/reset |
+| **Pepper** (optional) | **Yes** | Additional secret defending against DB-only verifier dumps | Stored outside DB in a secrets manager/KMS/HSM; has versioning and rotation plan |
+| **Password** | **Yes** | User-known secret for authentication | Never stored in plaintext; handled transiently during registration/verification |
+| **Password verifier** | Not a key, yet sensitive | Value compared during authentication | Protect DB from unauthorized reading, writing, and copying |
+| **AES-GCM nonce/IV** | Usually no | Distinguishes encryptions under the same key; must not repeat per rules | Stored with ciphertext/tag |
+| **HKDF salt** | Usually no | Extract-step parameter when deriving keys from input key material | Per protocol/KDF; not strictly unique per password |
+| **HMAC key / KEK / DEK** | **Yes** | Keys to compute MACs, wrap keys, or encrypt/decrypt data | Managed purpose, permissions, rotation, revocation/destruction |
 
-### 5.1. Salt khác pepper như thế nào?
+### 5.1. How does salt differ from pepper?
 
-Salt được **công khai và khác nhau theo bản ghi**. Pepper là **secret** bổ sung, thường có phạm vi nhiều credential, được giữ **ngoài database password verifier**. Một thiết kế có thể dùng pepper ở một bước HMAC được xác định rõ của quy trình password hashing; cách áp dụng phải dựa trên thư viện/thiết kế được kiểm chứng.
+Salt is **public and distinct per record**. Pepper is an additional **secret**, typically scoped across many credentials and kept **outside the password verifier database**. A design may incorporate pepper in a well-defined HMAC step within the password hashing flow; its application must rely on vetted libraries and designs.
 
-Pepper có thể làm attacker chỉ sở hữu **database dump** khó xác minh các ứng viên nếu chưa có pepper. Nhưng nó cũng làm tăng phụ thuộc vận hành: khi pepper bị lộ phải đánh giá người dùng liên quan; khi pepper bị mất, một số thiết kế **không thể xác minh mật khẩu cũ**. Vì vậy phải có chính sách backup/phiên bản/rotation và migration.
+Pepper makes it harder for an attacker holding **only a database dump** to verify password candidates without the pepper. However, it adds operational dependencies: when pepper leaks, affected users must be evaluated; when pepper is lost, some designs **cannot verify existing passwords**. Thus, backup, versioning, rotation, and migration policies are essential.
 
-**Không hard-code pepper** trong source hay cùng database, không coi salt là pepper và không biến một “salt toàn hệ thống” thành secret duy nhất thay thế salt riêng của từng người dùng.
+**Never hard-code pepper** in source code or alongside the database, never treat salt as pepper, and never turn a "system-wide salt" into a single secret replacing per-user salts.
 
-### 5.2. Salt của password KDF khác salt của HKDF
+### 5.2. Password KDF salt vs. HKDF salt
 
-Trong password hashing, salt riêng của từng credential giúp tách các verifier và chống bảng tiền tính toán. Trong **HKDF**, salt thường được dùng cho bước **Extract** từ input key material vốn có entropy; quy tắc chọn salt dựa trên **giao thức và key schedule**, không giống hệt quy tắc mỗi tài khoản một salt.
+In password hashing, per-credential salts separate verifiers and defeat precomputed tables. In **HKDF**, salt typically feeds the **Extract** step on high-entropy input keying material; salt selection rules follow the **protocol and key schedule**, not identically the per-account rule of password hashing.
 
-**HKDF không phải password hashing mặc định.** HKDF được thiết kế để dẫn xuất key từ vật liệu đầu vào thích hợp, không cung cấp chi phí bộ nhớ/thời gian chuyên dụng để làm chậm việc đoán mật khẩu ngoại tuyến.
+**HKDF is not a default password hashing mechanism.** HKDF is built to derive keys from suitable input material, not to impose dedicated memory/time cost to slow offline password guessing.
 
-### 5.3. Salt không phải IV/nonce
+### 5.3. Salt is not an IV/nonce
 
-Với **AES-GCM**, không được tái sử dụng cặp **(key, nonce)** cho các lần mã hóa cần nonce duy nhất. Salt của Argon2id/PBKDF2 lại phục vụ mục tiêu **tách biệt verifier theo credential**. Không lấy một salt cố định rồi dùng làm nonce cho mọi bản mã dưới cùng DEK, và không suy ra có thể dùng lại nonce AES-GCM chỉ vì salt vốn được công bố.
+With **AES-GCM**, never reuse a **(key, nonce)** pair across encryptions requiring unique nonces. Argon2id/PBKDF2 salts instead separate verifiers across credentials. Never pick a fixed salt as a nonce for every ciphertext under the same DEK, and never assume AES-GCM nonces can be reused simply because salts are public.
 
-## 6. Chọn password hashing function đúng mục đích
+## 6. Choosing the right password hashing function
 
-**SHA-256, SHA-512 và SHA-3** là các hàm băm mật mã có mục tiêu an ninh quan trọng, nhưng chạy tương đối nhanh. Khi lưu mật khẩu do con người đặt, chạy nhanh lại tạo lợi thế cho attacker đoán hàng loạt ứng viên nếu database bị lộ. Thay vì `SHA-256(password || salt)`, nên dùng **password hashing function với chi phí được điều chỉnh**.
+**SHA-256, SHA-512, and SHA-3** are cryptographic hashes serving critical security goals, yet they run relatively fast. When storing human-chosen passwords, speed favors attackers guessing large candidate sets if a database leaks. Instead of `SHA-256(password || salt)`, use a **cost-tunable password hashing function**.
 
-| Lựa chọn | Đặc tính | Khi xem xét sử dụng |
+| Option | Characteristics | When to consider |
 |---|---|---|
-| **Argon2id** | Password hashing hiện đại, **memory-hard**; có tham số bộ nhớ \(m\), số vòng \(t\), độ song song \(p\) | Thường là ưu tiên cho hệ thống mới nếu thư viện và vận hành hỗ trợ |
-| **scrypt** | KDF dựa trên yêu cầu bộ nhớ và tính toán; tham số \(N,r,p\) | Phương án phù hợp trong một số hệ sinh thái |
-| **bcrypt** | Password hashing có hệ số chi phí, phổ biến trong hệ thống cũ | Có thể cần duy trì; phải hiểu giới hạn input/encoding và kế hoạch nâng cấp |
-| **PBKDF2-HMAC-SHA-256** | Lặp HMAC với số vòng; hỗ trợ rộng trong Java/JCA | Phù hợp khi có yêu cầu tương thích hoặc chính sách cụ thể; **không memory-hard** |
-| **SHA-256(password + salt)** | Hash nhanh, không có cấu hình memory-hard/cost như các KDF trên | **Không chọn làm password verifier cho hệ thống mới** |
+| **Argon2id** | Modern **memory-hard** password hashing; tunable memory \(m\), passes \(t\), parallelism \(p\) | Usually preferred for new systems if libraries and operations support it |
+| **scrypt** | KDF based on memory and compute demands; parameters \(N,r,p\) | Suitable option in certain ecosystems |
+| **bcrypt** | Cost-factor password hashing, common in legacy systems | May need maintenance; note input/encoding limits and upgrade plans |
+| **PBKDF2-HMAC-SHA-256** | Iterated HMAC; broad support in Java/JCA | Suitable for compatibility or specific compliance rules; **not memory-hard** |
+| **SHA-256(password + salt)** | Fast hash without memory-hard/cost controls like the KDFs above | **Do not choose as password verifier for new systems** |
 
-**Tham số phải được hiệu chỉnh bằng đo đạc trên hạ tầng của hệ thống**, dựa vào khả năng chịu tải, độ trễ đăng nhập, chính sách, thư viện và bối cảnh an ninh. Chọn cost quá thấp khiến brute force dễ hơn; cost quá cao có thể gây DoS nếu attacker kích hoạt nhiều phép xác minh đồng thời. Có thể nâng tham số theo thời gian bằng rehash lúc đăng nhập thành công.
+**Parameters must be tuned via benchmarks on target infrastructure**, weighing load capacity, login latency, policy, libraries, and threat context. Setting cost too low eases brute force; setting cost too high risks DoS if attackers trigger many simultaneous verifications. Parameters can be raised over time via rehashing on successful login.
 
-### 6.1. Vì sao salt không thay thế cost?
+### 6.1. Why doesn't salt replace cost?
 
-Một salt 128 bit công khai không bắt attacker thử \(2^{128}\) salt, vì họ đã **biết salt** trong verifier. Họ chỉ cần thử **mật khẩu**:
+A public 128-bit salt does not force an attacker to try \(2^{128}\) salts, because they already **know the salt** in the verifier. They only test **passwords**:
 
 \[
 \operatorname{PasswordKDF}(P_{\mathrm{guess}}, S_{\mathrm{known}},\theta)
  \stackrel{?}{=} V_{\mathrm{stored}}.
 \]
 
-Chi phí thực tế của mỗi phép thử phụ thuộc vào **KDF và tham số**; số lượng ứng viên phụ thuộc vào **entropy của mật khẩu**. Nói “salt 128 bit cộng với mật khẩu 40 bit tạo an toàn 168 bit” là sai.
+Actual per-guess cost depends on the **KDF and parameters**; candidate count depends on **password entropy**. Saying "a 128-bit salt plus a 40-bit password gives 168-bit security" is false.
 
-### 6.2. Password reset token khác mật khẩu do con người chọn
+### 6.2. Password reset tokens differ from human-chosen passwords
 
-Một reset token được sinh ngẫu nhiên từ CSPRNG với đủ entropy (ví dụ 128 bit hoặc hơn) có mô hình đe dọa khác một mật khẩu yếu. Tùy kiến trúc, lưu **digest của token ngẫu nhiên có entropy cao** để đối chiếu có thể hợp lý khi kết hợp TTL, chỉ dùng một lần và kiểm soát truy cập. Không từ ví dụ token mà suy ra SHA-256 thuần là đủ cho **mật khẩu do người dùng tự chọn**.
+A reset token randomly generated from a CSPRNG with sufficient entropy (e.g., 128 bits or more) has a different threat model from a weak password. Depending on architecture, storing a **digest of a high-entropy random token** for comparison can be reasonable when combined with short TTL, single-use enforcement, and access controls. Never extrapolate from token digests that plain SHA-256 suffices for **user-chosen passwords**.
 
-## 7. Định dạng lưu verifier: cần nhiều hơn một chuỗi hash
+## 7. Verifier storage format: needing more than just a hash string
 
-Để xác minh ổn định và nâng cấp thuật toán, hệ thống cần lưu đủ thông tin:
+To verify reliably and upgrade algorithms, systems must persist sufficient metadata:
 
 ```text
 CredentialRecord {
@@ -234,69 +234,69 @@ CredentialRecord {
 }
 ```
 
-Nhiều thư viện Argon2 cung cấp **chuỗi mã hóa theo định dạng PHC** chứa thuật toán, phiên bản, tham số, salt và verifier trong cùng một trường, ví dụ mô tả:
+Many Argon2 libraries output a **PHC-encoded string** embedding algorithm, version, parameters, salt, and verifier in a single field, illustrated as:
 
 ```text
 $argon2id$v=19$m=<memory>,t=<iterations>,p=<parallelism>$<salt>$<hash>
 ```
 
-Đây là **mẫu cấu trúc**, không phải chuỗi verifier thực tế để đăng nhập. Phải dùng parser/encoder của thư viện chuyên dụng thay vì tự suy đoán encoding. Với scrypt/bcrypt/PBKDF2, định dạng và thông số cũng cần được ghi rõ.
+This is a **structural template**, not an actual login verifier. Always use a dedicated library's parser/encoder rather than guessing encodings. With scrypt/bcrypt/PBKDF2, format and parameters must also be recorded explicitly.
 
-**Không được chỉ lưu tên thuật toán hiện tại trong source.** Khi thay thuật toán hoặc nâng tham số, các bản ghi cũ có thể cần tiếp tục xác minh cho đến lúc được migrate. Giữ **version + params + salt** giúp chọn đúng hàm để kiểm tra mà không buộc người dùng đổi mật khẩu ngay lập tức.
+**Never hard-code only the current algorithm name in source code.** When switching algorithms or raising parameters, older records may still need verification until migrated. Keeping **version + params + salt** enables selecting the right verification path without forcing immediate password resets for everyone.
 
-### 7.1. Những lưu ý về integrity của metadata
+### 7.1. Metadata integrity considerations
 
-Các trường cost và algorithm được đọc từ database có thể bị sửa nếu attacker có quyền ghi. Verifier phải **giới hạn giá trị hợp lệ**: không chấp nhận chi phí cực lớn gây tốn tài nguyên, cũng không tự động hạ cấp xuống thuật toán yếu chỉ vì dữ liệu đầu vào yêu cầu.
+Cost and algorithm fields read from a database could be altered if an attacker gains write access. Verifiers must **enforce valid value bounds**: reject huge costs that exhaust resources, and never silently downgrade to weak algorithms just because stored input asks for it.
 
-Đảm bảo database credential chỉ được sửa qua quy trình có quyền, kiểm toán thao tác đổi mật khẩu, cấu hình hash và reset. Salt không bí mật nhưng **không được cho nguồn chưa tin thay đổi tùy ý**.
+Ensure credential tables are modified only through authorized flows, and audit password changes, hash config updates, and resets. Salt is non-secret, yet **must not be arbitrarily modifiable by untrusted sources**.
 
-## 8. Luồng đăng ký, đăng nhập và nâng cấp password verifier
+## 8. Registration, login, and password verifier upgrade flows
 
-### 8.1. Đăng ký hoặc đổi mật khẩu
+### 8.1. Registration or password change
 
-Một quy trình cơ bản:
+A basic flow:
 
-1. Nhận mật khẩu qua kênh được bảo vệ; áp dụng chính sách mật khẩu và kiểm tra mật khẩu bị lộ theo nhu cầu.
-2. Sinh **salt mới bằng CSPRNG**, độc lập với user ID, email và salt của các tài khoản khác.
-3. Chạy password hashing với **thuật toán và tham số được server lựa chọn**, không để client tùy ý hạ chi phí.
-4. Lưu algorithm/version/params/salt/verifier bằng thao tác nhất quán; không lưu password plaintext.
-5. Loại bỏ bản sao plaintext password khi có thể, không đưa mật khẩu hoặc verifier vào log, trace và exception.
+1. Receive password over a protected channel; enforce password policy and breached-password checks as needed.
+2. Generate a **fresh salt via CSPRNG**, independent of user ID, email, and other accounts' salts.
+3. Run password hashing with **server-selected algorithm and parameters**, never allowing clients to lower cost.
+4. Persist algorithm/version/params/salt/verifier consistently; never store plaintext passwords.
+5. Clear plaintext password copies where possible; never log passwords, verifiers, traces, or exceptions containing them.
 
-Trong hệ thống có pepper, thuật toán tạo verifier phải kết hợp pepper theo thiết kế được kiểm chứng và ghi nhận **pepper version** để hỗ trợ chuyển đổi. Pepper không thay thế salt riêng.
+In systems using pepper, verifier creation must incorporate pepper per a vetted design and record the **pepper version** to support rotation. Pepper does not replace per-record salts.
 
-### 8.2. Đăng nhập
+### 8.2. Login
 
-1. Xác định credential record theo danh tính người dùng.
-2. Lấy **algorithm, params, salt và verifier** từ kho có kiểm soát.
-3. Kiểm tra metadata hợp lệ, không cho cấu hình đầu vào buộc server tính toán ngoài giới hạn.
-4. Chạy KDF trên **mật khẩu người dùng vừa nhập** với đúng salt/params đã lưu.
-5. So sánh verifier theo phương pháp phù hợp, trả kết quả đăng nhập qua API an toàn, kết hợp rate limit/MFA khi cần.
-6. Nếu đúng mật khẩu nhưng scheme hoặc cost đã cũ, **tạo salt mới và rehash bằng scheme hiện tại**, cập nhật record nhất quán.
+1. Locate the credential record for the user identity.
+2. Load **algorithm, params, salt, and verifier** from a controlled store.
+3. Validate metadata bounds so stored config cannot force unbounded server computation.
+4. Run the KDF on the **newly submitted password** using the stored salt and parameters.
+5. Compare verifiers appropriately, return login result through a safe API, and pair with rate limiting/MFA as required.
+6. If the password matches but the scheme or cost is outdated, **generate a fresh salt and rehash with the current scheme**, updating the record consistently.
 
-**Không sinh salt mới cho mỗi lần đăng nhập trước khi kiểm tra**, vì như vậy kết quả sẽ không khớp verifier đã lưu. Salt mới chỉ dùng khi tạo **một verifier mới**.
+**Never generate a fresh salt at login before verifying**, as doing so will not match the stored verifier. Fresh salts are created only when producing **a new verifier**.
 
-### 8.3. Ví dụ rehash sau đăng nhập thành công
+### 8.3. Example of rehashing after successful login
 
 ```mermaid
 flowchart TD
-    LOGIN["Người dùng đăng nhập"] --> FETCH["Lấy verifier cũ: alg, params, salt, hash"]
-    FETCH --> VERIFY["Chạy KDF cũ với password vừa nhập"]
-    VERIFY --> MATCH{"Password đúng?"}
-    MATCH -->|"Không"| FAIL["Từ chối, chống đoán mật khẩu"]
-    MATCH -->|"Có"| COST{"Algorithm/cost cần nâng cấp?"}
-    COST -->|"Không"| SUCCESS["Hoàn thành xác thực"]
-    COST -->|"Có"| NEWHASH["Sinh salt mới; hash bằng scheme hiện tại"]
-    NEWHASH --> SAVE["Cập nhật có điều kiện/transaction"]
+    LOGIN["User logs in"] --> FETCH["Fetch old verifier: alg, params, salt, hash"]
+    FETCH --> VERIFY["Run legacy KDF with submitted password"]
+    VERIFY --> MATCH{"Password matches?"}
+    MATCH -->|"No"| FAIL["Reject, enforce anti-guessing"]
+    MATCH -->|"Yes"| COST{"Algorithm/cost needs upgrade?"}
+    COST -->|"No"| SUCCESS["Complete authentication"]
+    COST -->|"Yes"| NEWHASH["Generate fresh salt; hash with current scheme"]
+    NEWHASH --> SAVE["Conditional/transactional update"]
     SAVE --> SUCCESS
 ```
 
-Nếu hệ thống có nhiều request đăng nhập đồng thời, nên cập nhật verifier bằng **compare-and-swap** hoặc giao dịch có kiểm soát để không ghi đè một lần đổi mật khẩu vừa xảy ra. Kết quả rehash thất bại do xung đột phiên bản không nên biến thành thao tác ghi đè bản mới.
+If concurrent logins are possible, update verifiers using **compare-and-swap** or controlled transactions so an upgrade cannot overwrite a concurrent password change. A failed rehash due to a version conflict must never overwrite newer credentials.
 
-## 9. Java 17: minh họa salt ngẫu nhiên và PBKDF2-HMAC-SHA-256
+## 9. Java 17: demonstrating random salts and PBKDF2-HMAC-SHA-256
 
-**Argon2id** thường là lựa chọn đáng cân nhắc cho dịch vụ mới, nhưng Java 17 JCA không tích hợp Argon2id như một thuật toán chuẩn có thể mặc định gọi từ `SecretKeyFactory`. Ví dụ Java bên dưới dùng **PBKDF2WithHmacSHA256** được JCA hỗ trợ rộng để minh họa trực tiếp việc **tạo salt, ghi tham số, xác minh và so sánh verifier**.
+**Argon2id** is often preferred for new services, yet Java 17 JCA does not include Argon2id as a standard built-in algorithm via `SecretKeyFactory`. The Java example below uses widely supported **PBKDF2WithHmacSHA256** to directly demonstrate **salt generation, parameter persistence, verification, and verifier comparison**.
 
-Trong code, số vòng PBKDF2 là **tham số minh họa**. Dự án thật cần đặt thuật toán và cost theo chính sách được cập nhật, đo hiệu năng trên hạ tầng của mình và cân nhắc thư viện Argon2id được duy trì tốt.
+In the code, the PBKDF2 iteration count is an **illustrative parameter**. Production projects must set algorithms and costs per current policy, benchmark on target hardware, and consider a well-maintained Argon2id library.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -314,7 +314,7 @@ public final class PasswordSaltDemo {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final int SALT_BYTES = 16;
     private static final int DERIVED_BITS = 256;
-    private static final int ITERATIONS = 310_000; // Chỉ là ví dụ.
+    private static final int ITERATIONS = 310_000; // Illustrative only.
     private static final int MIN_ACCEPTED_ITERATIONS = 100_000;
     private static final int MAX_ACCEPTED_ITERATIONS = 2_000_000;
 
@@ -336,12 +336,12 @@ public final class PasswordSaltDemo {
     public static String createVerifier(char[] password)
             throws GeneralSecurityException {
         byte[] salt = new byte[SALT_BYTES];
-        RANDOM.nextBytes(salt); // Salt riêng mỗi lần tạo verifier.
+        RANDOM.nextBytes(salt); // Fresh salt per verifier creation.
 
         byte[] hash = derive(password, salt, ITERATIONS);
         Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
 
-        // Format có thuật toán, version, cost, salt và hash.
+        // Format holds algorithm, version, cost, salt, and hash.
         String encoded = String.join("$",
                 FORMAT,
                 VERSION,
@@ -391,21 +391,21 @@ public final class PasswordSaltDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // Chuỗi literal chỉ dùng trong demo, không hard-code
-        // mật khẩu thực của người dùng vào source.
+        // String literal for demo only; never hard-code real
+        // user passwords in source code.
         char[] password = "Demo-Password-2026!".toCharArray();
         char[] wrong = "wrong-password".toCharArray();
         try {
             String record1 = createVerifier(password);
             String record2 = createVerifier(password);
 
-            System.out.println("Dung password: " + verify(password, record1));
-            System.out.println("Sai password: " + verify(wrong, record1));
-            System.out.println("Hai record khac nhau: "
+            System.out.println("Right password: " + verify(password, record1));
+            System.out.println("Wrong password: " + verify(wrong, record1));
+            System.out.println("Two records differ: "
                     + !record1.equals(record2));
 
-            // Không in record, salt, password hoặc hash
-            // vào log production.
+            // Never print records, salts, passwords, or hashes
+            // to production logs.
         } finally {
             Arrays.fill(password, '\0');
             Arrays.fill(wrong, '\0');
@@ -414,116 +414,116 @@ public final class PasswordSaltDemo {
 }
 ```
 
-Kết quả mong đợi là hai bản ghi có salt khác nhau nên verifier đầy đủ khác nhau; mật khẩu đúng được chấp nhận và mật khẩu sai bị từ chối. **Hai lần sinh salt ngẫu nhiên vẫn có xác suất trùng cực nhỏ**, nên ví dụ không phải chứng minh toán học về tính duy nhất tuyệt đối.
+Expected behavior: the two records have different salts so their full verifiers differ; the correct password is accepted and the wrong password is rejected. **Two random salt generations still carry an extremely tiny collision chance**, so this example is not a mathematical proof of absolute uniqueness.
 
-### 9.1. Những điểm code đã thực hiện
+### 9.1. What the code demonstrates
 
-- Dùng `SecureRandom` cho salt mới và giữ nguyên salt khi verify.
-- Lưu **algorithm, format version, iteration count, salt và verifier** để xác minh được sau khi restart.
-- Giới hạn iteration count khi đọc record để không thực thi một giá trị tùy ý quá lớn; dùng `MessageDigest.isEqual` cho hai mảng verifier.
-- Không in secret trong luồng xử lý thông thường; có cố gắng xóa những buffer tạm thời do ứng dụng trực tiếp nắm giữ.
+- Uses `SecureRandom` for fresh salts and reuses the stored salt during verification.
+- Persists **algorithm, format version, iteration count, salt, and verifier** so verification works across restarts.
+- Bounds the iteration count when reading records to prevent executing arbitrarily huge work; uses `MessageDigest.isEqual` to compare verifier arrays.
+- Avoids printing secrets in normal execution; makes best-effort wipes of temporary buffers directly owned by the application.
 
-### 9.2. Giới hạn cần xử lý trước khi đưa vào production
+### 9.2. Limitations to address before production
 
-1. **PBKDF2 không memory-hard.** Nếu hệ thống dùng được Argon2id, nên đánh giá lựa chọn đó theo thư viện và chính sách hiện hành.
-2. Giá trị `310_000` chỉ minh họa. **Không dùng như một khuyến nghị bất biến**; tham số thực tế phải được đo và cập nhật cho phiên bản thuật toán/hạ tầng, đồng thời kiểm soát tổng số phép tính song song.
-3. `PBEKeySpec` và `SecretKeyFactory` có thể sao chép mật khẩu/vật liệu vào bộ nhớ Java/provider. `Arrays.fill` hoặc `clearPassword` chỉ xóa buffer tương ứng; **không thể bảo đảm zeroization toàn bộ JVM**.
-4. Chương trình chưa có DB transaction, logging an toàn, rate limit, MFA, account recovery, reset, phân quyền thay password, kiểm tra mật khẩu bị lộ hoặc pepper.
-5. Mật khẩu Unicode cần **quy ước encoding/normalization nhất quán** giữa phiên bản hệ thống và provider. Không tùy tiện trim, đổi chữ hoa/thường hoặc chuẩn hóa lại mật khẩu đã lưu nếu không có kế hoạch migration tương thích.
-6. Format tự thiết kế ở đây phục vụ giảng dạy. Trong hệ thống thật, nên sử dụng **encoder/parser của thư viện password hashing chuyên dụng** và cơ chế xác minh phù hợp cho cả định dạng hiện tại lẫn định dạng cũ đã được chấp nhận.
-7. Chỉ chứng minh việc **verify một candidate**. Đăng nhập thật phải trả lỗi phù hợp, tránh user enumeration, thực hiện kiểm soát tốc độ/khối lượng và không tự tạo session trước khi mọi bước xác thực hoàn thành.
+1. **PBKDF2 is not memory-hard.** If your system can use Argon2id, evaluate that option against current libraries and policies.
+2. `310_000` is illustrative only. **Never treat it as an immutable recommendation**; tune parameters via benchmarking for your algorithm/infrastructure while capping total concurrent hashes.
+3. `PBEKeySpec` and `SecretKeyFactory` may copy passwords/material in Java/provider memory. `Arrays.fill` and `clearPassword` only clear their respective buffers; **they cannot guarantee full JVM zeroization**.
+4. The snippet lacks DB transactions, safe logging, rate limiting, MFA, account recovery, resets, password-change authorization, breached-password checks, and pepper.
+5. Unicode passwords require a **consistent encoding/normalization convention** across system versions and providers. Never silently trim, change case, or alter normalization on existing passwords without a compatible migration plan.
+6. The custom format here is educational. In production, use a **dedicated password hashing library's encoder/parser** and support verification for both current and approved legacy formats.
+7. Only demonstrates **verifying one candidate**. Real login flows must return safe errors, avoid user enumeration, enforce rate/volume controls, and never create a session before all auth steps finish.
 
-## 10. Salt và pepper liên hệ với secrets management, KMS/HSM
+## 10. How salt and pepper relate to secrets management and KMS/HSM
 
-**Salt không phải khóa mật mã bí mật**. Vì vậy KMS/HSM không cần giữ salt để ngăn người ngoài đọc. Nếu mỗi lần đăng nhập phải gọi KMS chỉ để lấy một salt công khai thì kiến trúc đang bổ sung độ trễ mà không giải quyết đúng bài toán.
+**Salt is not a secret cryptographic key.** Thus KMS/HSM does not need to store salts to hide them from reads. Calling KMS on every login merely to fetch a public salt adds latency while solving the wrong problem.
 
-**Pepper** lại là một secret dùng chung theo phạm vi thiết kế, nên cần mô hình quản lý rõ ràng. Một thiết kế có thể:
+**Pepper**, by contrast, is a shared secret within its design scope and requires explicit management. A design might:
 
-- Lưu pepper trong **secrets manager** và phân phối cho dịch vụ xác thực theo workload identity, giới hạn quyền đọc.
-- Giữ pepper dưới dạng **HMAC key trong KMS/HSM có hỗ trợ GenerateMac/VerifyMac** để dịch vụ không cần tải raw key ra ngoài, nếu giao thức password verification được xây dựng phù hợp.
-- Gắn **pepper version**, lưu quy trình khôi phục, theo dõi rotation và chỉ cho danh tính xác thực đúng phạm vi dùng pepper.
+- Store pepper in a **secrets manager** and distribute it to the authentication service via workload identity with restricted read access.
+- Hold pepper as an **HMAC key in a KMS/HSM supporting GenerateMac/VerifyMac** so raw key bytes never leave the boundary, if the verification protocol is designed accordingly.
+- Attach a **pepper version**, maintain recovery procedures, track rotation, and allow only authorized authentication identities to use pepper.
 
-Khi dùng KMS/HSM cho pepper, cần hiểu **quyền dùng khóa không giống quyền đọc khóa**. Một workload bị chiếm mà có quyền gọi `GenerateMac` theo phạm vi rộng vẫn có thể lạm dụng phép toán, dù key không export được. Cần IAM, rate limit, kiểm toán và bảo vệ lớp ứng dụng.
+When using KMS/HSM for pepper, remember **permission to use a key is not the same as permission to read it**. A compromised workload authorized to call `GenerateMac` broadly can still abuse the operation even though the key is non-exportable. IAM, rate limits, auditing, and application hardening remain necessary.
 
-### 10.1. Không dùng password verifier như key mã hóa dữ liệu
+### 10.1. Never use a password verifier as a data encryption key
 
-Password verifier chỉ được dùng để **kiểm tra mật khẩu** theo scheme xác thực. Đừng lấy hash mật khẩu đã lưu rồi sử dụng trực tiếp như **AES DEK**, **HMAC key** hoặc **KEK** cho dữ liệu khác: điều này tạo phụ thuộc và mở rộng phạm vi sự cố.
+A password verifier must only be used to **check passwords** within the authentication scheme. Never take a stored password hash and use it directly as an **AES DEK**, **HMAC key**, or **KEK** for other data: this couples domains and widens incident blast radius.
 
-Nếu thực sự cần mã hóa bằng khóa dẫn xuất từ mật khẩu người dùng (ví dụ bảo vệ vault mà chỉ người dùng mở được), đó là một thiết kế **password-based encryption** riêng: cần KDF phù hợp, salt, AEAD với nonce/tag, ràng buộc metadata và chính sách khôi phục. Không được đồng nhất nó với việc lưu password verifier để đăng nhập.
+If you truly need encryption under a key derived from a user's password (e.g., protecting a vault only the user can open), that is a separate **password-based encryption** design: requiring an appropriate KDF, salt, AEAD with nonce/tag, metadata binding, and a recovery policy. Never conflate it with storing login password verifiers.
 
-### 10.2. Envelope encryption khác password hashing
+### 10.2. Envelope encryption differs from password hashing
 
-Trong **envelope encryption**, **DEK** mã hóa dữ liệu, **KEK** bảo vệ DEK và KMS/HSM có thể quản lý KEK. Dữ liệu được mã hóa cần lưu ciphertext, nonce, tag, wrapped DEK và key metadata để giải mã về sau.
+In **envelope encryption**, a **DEK** encrypts data, a **KEK** protects the DEK, and KMS/HSM may manage the KEK. Encrypted data stores ciphertext, nonce, tag, wrapped DEK, and key metadata for future decryption.
 
-Trong **password hashing**, đầu ra verifier được thiết kế để **kiểm tra một mật khẩu đã nhập**. Hệ thống không có thao tác “decrypt password hash” để lấy lại mật khẩu. Khi người dùng quên mật khẩu, quy trình đúng là **reset credential** theo xác thực danh tính phù hợp.
+In **password hashing**, the verifier output is designed to **verify a submitted password**. There is no "decrypt password hash" operation to retrieve the password. When a user forgets their password, the right flow is a **credential reset** after appropriate identity verification.
 
 ```mermaid
 flowchart LR
-    PASS["Password do người dùng nhập"] --> KDF["Password KDF + salt riêng"]
-    SALT["Salt công khai"] --> KDF
-    KDF --> VER["Verifier trong credential DB"]
-    DATA["Dữ liệu cần giữ bí mật"] --> ENC["AEAD Encrypt bằng DEK"]
-    DEK["DEK bí mật"] --> ENC
-    KEK["KEK trong KMS/HSM"] --> WRAP["Wrap DEK"]
+    PASS["User-entered password"] --> KDF["Password KDF + unique salt"]
+    SALT["Public salt"] --> KDF
+    KDF --> VER["Verifier in credential DB"]
+    DATA["Confidential data"] --> ENC["AEAD Encrypt with DEK"]
+    DEK["Secret DEK"] --> ENC
+    KEK["KEK in KMS/HSM"] --> WRAP["Wrap DEK"]
     DEK --> WRAP
     WRAP --> STORE["Wrapped DEK + ciphertext + nonce/tag"]
     ENC --> STORE
 ```
 
-## 11. Vòng đời của salt, verifier và pepper
+## 11. Lifecycle of salt, verifier, and pepper
 
-| Giai đoạn | Salt và verifier | Pepper (nếu có) |
+| Stage | Salt and verifier | Pepper (if present) |
 |---|---|---|
-| **Tạo** | Sinh salt CSPRNG cho mỗi credential, tính verifier bằng KDF theo policy | Sinh hoặc nhập secret bằng cơ chế an toàn; gắn phạm vi, owner |
-| **Cấp phát** | Không cấp quyền dùng salt như một key; ứng dụng xác thực đọc record theo quyền DB | Chỉ workload xác thực được đọc hoặc gọi phép toán qua KMS/HSM |
-| **Lưu trữ** | Lưu algorithm, params, salt và verifier; bảo vệ tính toàn vẹn/cấp quyền DB | Tách khỏi credential DB, không ghi log/source/config công khai |
-| **Sử dụng** | Lấy salt đã lưu, dẫn xuất lại verifier từ mật khẩu nhập, so sánh phù hợp | Tích hợp vào bước xác minh đúng thiết kế và phiên bản |
-| **Nâng cấp / rotation** | Tạo **salt mới khi rehash**, nâng algorithm/cost sau xác thực thành công hoặc reset | Chuyển phiên bản pepper, xử lý bản ghi cũ cần pepper cũ |
-| **Thu hồi** | Vô hiệu hóa credential hoặc buộc reset mật khẩu; salt không có quyền để revoke riêng | Rút quyền dùng pepper/thu hồi phiên và đổi pepper khi nghi compromise |
-| **Hủy** | Xóa credential record theo chính sách retention và backup | Hủy pepper cũ chỉ sau khi hết nhu cầu xác minh/migration |
+| **Creation** | Generate CSPRNG salt per credential, compute verifier via policy KDF | Generate or import secret securely; assign scope and owner |
+| **Provisioning** | Do not grant salt permissions like a key; auth app reads records via DB permissions | Only auth workloads may read or invoke operations via KMS/HSM |
+| **Storage** | Store algorithm, params, salt, and verifier; protect DB integrity/permissions | Separate from credential DB; never log or put in public source/config |
+| **Usage** | Fetch stored salt, re-derive verifier from entered password, compare safely | Incorporate into verification step per approved design and version |
+| **Upgrade / rotation** | Generate **fresh salt on rehash**, upgrade algorithm/cost after valid auth or reset | Transition pepper version, handle legacy records needing old pepper |
+| **Revocation** | Disable credential or force password reset; salt has no separate revocation privilege | Revoke pepper usage/sessions and rotate pepper on suspected compromise |
+| **Destruction** | Delete credential records per retention and backup policy | Destroy old pepper only after verification/migration needs end |
 
-### 11.1. Khi nào cần thay salt?
+### 11.1. When must salt be changed?
 
-**Khi tạo verifier mới**: đăng ký, đổi mật khẩu, reset mật khẩu hoặc rehash nâng thuật toán/tham số. Không cần thay salt định kỳ **chỉ vì salt đã được biết công khai**. Nếu một database bị lộ, điều cần làm là điều tra khả năng mật khẩu bị đoán, đánh giá chất lượng KDF và mức rủi ro, xử lý credential bị ảnh hưởng; chỉ tạo salt mới mà không thay verifier không có tác dụng.
+**Whenever creating a new verifier**: registration, password change, password reset, or rehashing to upgrade algorithm/parameters. You do not need periodic salt rotation **simply because salt is public**. If a database leaks, investigate potential password guessing, evaluate KDF strength and risk, and handle affected credentials; swapping salts without recomputing verifiers accomplishes nothing.
 
-### 11.2. Nếu mất salt thì sao?
+### 11.2. What if salt is lost?
 
-Ứng dụng không tái tạo được verifier chính xác nếu mất salt của bản ghi, trừ khi có backup hoặc cách khôi phục được thiết kế hợp lệ. Không nên dùng salt mới và mong hash cũ tự khớp. Nếu không thể phục hồi thông tin cần xác minh, tài khoản có thể cần **reset mật khẩu** theo quy trình xác minh danh tính.
+The application cannot accurately reproduce the verifier if a record's salt is lost, unless valid backups or recovery exist. Never apply a fresh salt and expect the old hash to match. If verification data cannot be recovered, the account may require a **password reset** via identity verification.
 
-### 11.3. Rotation pepper cần chuẩn bị gì?
+### 11.3. What does pepper rotation require?
 
-Một pepper có thể dùng chung cho nhiều credential; thay nó **không đơn giản như tạo một salt mới** nếu hệ thống không giữ plaintext password. Cần cân nhắc:
+One pepper may span many credentials; rotating it is **not as simple as generating a new salt** when the system lacks plaintext passwords. Consider:
 
-1. Duy trì các phiên bản pepper được phép trong thời gian chuyển đổi **theo chính sách rủi ro**.
-2. Khi người dùng đăng nhập thành công bằng thông tin cũ, **rehash bằng salt mới và pepper version mới** trong một transaction có kiểm soát.
-3. Với tài khoản không đăng nhập lại, có cơ chế yêu cầu reset hoặc kế hoạch khác được phê duyệt.
-4. Nếu pepper cũ bị compromise, **không giữ nó được chấp nhận vô hạn** chỉ để tránh gián đoạn. Đánh giá phạm vi database/verifier có thể đã lộ và có thể cần buộc reset.
+1. Keeping approved pepper versions active during a transition window **per risk policy**.
+2. Upon successful user login with old credentials, **rehashing with a fresh salt and the new pepper version** in a controlled transaction.
+3. Having a reset requirement or approved plan for accounts that never log back in.
+4. If an old pepper is compromised, **never keep accepting it indefinitely** merely to avoid disruption. Assess DB/verifier exposure and enforce resets as needed.
 
-Một số thiết kế thêm pepper **sau** password KDF có thể chuyển đổi một phần dữ liệu khi còn đầu ra KDF nội bộ được bảo vệ, nhưng phải đánh giá kỹ mô hình bảo mật và quy trình migration cụ thể. Không khẳng định mọi pepper rotation đều thực hiện được mà không có mật khẩu người dùng.
+Some designs applying pepper **after** the password KDF can migrate some data if protected intermediate KDF outputs remain, yet this demands careful threat modeling and migration review. Never claim every pepper rotation works without user passwords.
 
-## 12. Migration từ hash cũ không có salt
+## 12. Migrating from unsalted legacy hashes
 
-Giả sử legacy database lưu `SHA-256(password)` hoặc một hàm password hashing có cost yếu. Bạn không có plaintext password của người dùng để chuyển toàn bộ record sang Argon2id ngay lập tức.
+Suppose a legacy database stored `SHA-256(password)` or a weak-cost password hash. You lack plaintext passwords to convert all records to Argon2id immediately.
 
-Quy trình migrate thường là:
+A common migration flow:
 
-1. **Đánh dấu scheme/version cũ** để xác minh đúng khi người dùng đăng nhập; giới hạn thời gian duy trì cơ chế cũ.
-2. **Xác minh bằng scheme cũ** trong một luồng có rate limit và xử lý lỗi thích hợp.
-3. Nếu đăng nhập thành công, dùng **mật khẩu vừa nhập**, tạo salt mới và verifier bằng scheme hiện tại.
-4. **Cập nhật có điều kiện** record, tránh ghi đè thay đổi mật khẩu mới xảy ra đồng thời.
-5. Với người dùng không đăng nhập trong khoảng thời gian quy định, thực hiện **reset password** hoặc chính sách vô hiệu hóa credential cũ.
+1. **Tag the legacy scheme/version** to verify accurately on login; set a sunset window for keeping the legacy mechanism.
+2. **Verify via the legacy scheme** inside a rate-limited flow with proper error handling.
+3. On successful login, take the **newly submitted password**, generate a fresh salt, and compute a verifier using the current scheme.
+4. **Conditionally update** the record to avoid overwriting concurrent password changes.
+5. For users who do not log in within the window, execute a **password reset** or disable legacy credentials per policy.
 
-**Không lấy hash cũ làm “password mới” để chạy Argon2id rồi cho rằng đã đạt mức bảo mật của Argon2id trên mật khẩu gốc.** Nếu attacker đã có hash cũ, giá trị đó có thể trở thành bí mật đầu vào dễ bị lợi dụng hoặc việc thử mật khẩu cũ vẫn không được giải quyết như mong muốn; cần phân tích giao thức cụ thể. Cách ưu tiên là dùng mật khẩu thật trong lần đăng nhập hợp lệ hoặc buộc reset.
+**Do not treat the legacy hash as a "new password" and wrap it in Argon2id while claiming Argon2id-level security for the original password.** If an attacker already holds the legacy hash, that value itself becomes a usable input secret or leaves weak-password cracking unresolved; analyze the exact protocol carefully. The preferred path is rehashing the real password upon valid login or forcing a reset.
 
-### 12.1. Ví dụ trạng thái record trước và sau
+### 12.1. Example record state before and after
 
 ```text
-Trước migration:
+Before migration:
   algorithm = "sha256-legacy"
   salt = absent
   verifier = legacyDigest
 
-Sau khi xác minh thành công bằng password vừa nhập:
+After successful verification with submitted password:
   algorithm = "argon2id"
   parameters = currentPolicy
   salt = CSPRNG.random(16 bytes)
@@ -531,135 +531,135 @@ Sau khi xác minh thành công bằng password vừa nhập:
   migratedAt = timestamp
 ```
 
-Việc record được nâng cấp không có nghĩa mật khẩu yếu bỗng trở nên mạnh. Nếu người dùng vẫn đặt một mật khẩu phổ biến, attacker có đủ tài nguyên vẫn có thể đoán. Khi xử lý sự cố, nên kết hợp kiểm tra mật khẩu bị lộ và yêu cầu đổi mật khẩu theo mức độ rủi ro.
+Upgrading the record does not suddenly make a weak password strong. If a user still has a common password, well-resourced attackers may still guess it. During incident response, combine breached-password checks with risk-based password change requirements.
 
-## 13. Hệ thống nhiều node, nhiều database và backup
+## 13. Multi-node, multi-database, and backup systems
 
-Salt là dữ liệu **gắn với credential**, vì vậy ứng dụng chạy trên nhiều instance phải đọc **cùng một salt đã lưu** khi xác minh một người dùng. Nó không nên phát sinh salt mới theo mỗi request hay mỗi node.
+Salt is **bound to the credential**, so applications running across multiple instances must read the **exact same stored salt** when verifying a user. It must never be regenerated per request or per node.
 
-### 13.1. Các node đăng ký người dùng
+### 13.1. User registration across nodes
 
-Mỗi instance có thể gọi CSPRNG để sinh salt riêng cho **credential mới**. Không cần một “salt allocator toàn hệ thống” nếu nguồn ngẫu nhiên tốt và chiều dài salt thích hợp. Tuy nhiên:
+Each instance can call a CSPRNG to generate unique salts for **new credentials**. No "cluster-wide salt allocator" is needed given a sound RNG and adequate salt length. However:
 
-- Đảm bảo mỗi phiên bản ứng dụng dùng **thuật toán/format tương thích** và cùng chính sách xác minh, hoặc có kế hoạch chuyển đổi rõ ràng.
-- Tách quy trình **tạo credential mới** khỏi quy trình **đọc và xác minh credential đã tồn tại**.
-- Không cache password plaintext/verifier không cần thiết; giới hạn quyền truy cập và lifetime của dữ liệu nhạy cảm.
-- Khi hai request cùng đổi mật khẩu cho một tài khoản, dùng transaction/versioning để tránh ghi đè không chủ ý.
+- Ensure every application version uses **compatible algorithms/formats** and verification policies, or has a clear transition plan.
+- Separate **new credential creation** from **reading and verifying existing credentials**.
+- Avoid unnecessary caching of plaintext passwords or verifiers; limit access and lifetime of sensitive data.
+- When two concurrent requests change an account's password, use transactions/versioning to avoid unintended overwrites.
 
-### 13.2. Sao lưu và phục hồi
+### 13.2. Backups and restores
 
-Backup cần giữ nguyên **salt + verifier + algorithm/version + params** để dữ liệu xác thực còn kiểm tra được. Khác với AES-GCM, salt không phải nonce phải duy nhất theo **mỗi lần đăng nhập**; dùng lại salt lưu trữ **để verify cùng verifier** là hành vi cần thiết.
+Backups must preserve **salt + verifier + algorithm/version + params** so authentication records remain verifiable. Unlike AES-GCM nonces, salts do not have to be unique **per login attempt**; reusing the stored salt **to verify the same verifier** is required behavior.
 
-Khi restore database, chú ý:
+When restoring a database, note:
 
-- Backup chứa verifier vẫn hỗ trợ **offline guessing** nếu bị đánh cắp, kể cả salt hoàn toàn ngẫu nhiên.
-- Restore credential record cũ có thể **khôi phục mật khẩu đã từng bị đổi hoặc reset** nếu ứng dụng không phối hợp trạng thái xác thực và phiên bản.
-- Nếu pepper được lưu tách trong KMS/HSM, bản backup verifier có thể phụ thuộc vào **pepper version cũ**; cần chính sách giữ khóa/khôi phục thích hợp.
-- Cần kiểm toán việc restore, quản lý retention và bảo vệ backup khỏi đọc/ghi trái phép.
+- Verifier backups still enable **offline guessing** if stolen, even with fully random salts.
+- Restoring an older credential record can **reinstate an old password that was previously changed or reset** unless auth state and versions are coordinated.
+- If pepper lives separately in KMS/HSM, backed-up verifiers may depend on **older pepper versions**; maintain appropriate key retention/recovery policies.
+- Audit restores, manage retention, and protect backups from unauthorized reads/writes.
 
-### 13.3. Di chuyển nền tảng hoặc thư viện
+### 13.3. Migrating platforms or libraries
 
-Các thư viện password hashing có thể khác nhau ở cách xử lý Unicode/encoding, định dạng salt, độ dài output hoặc phiên bản thuật toán. Khi di chuyển từ một ngôn ngữ/framework sang Java:
+Password hashing libraries can differ in Unicode/encoding handling, salt formatting, output length, or algorithm version. When migrating from another language/framework to Java:
 
-1. Định nghĩa rõ **byte representation** của password và salt theo định dạng hiện có.
-2. Dùng thư viện hỗ trợ **đúng scheme và version** đã lưu.
-3. Kiểm tra bằng những **test vector không nhạy cảm** cho Unicode, độ dài, ký tự đặc biệt và phiên bản cũ.
-4. Không tự silently normalize/trim mật khẩu, vì có thể khiến người dùng hợp lệ không đăng nhập được hoặc đổi ý nghĩa password.
-5. Sau khi xác minh thành công, rehash sang scheme mới khi chính sách yêu cầu.
+1. Explicitly define the **byte representation** of passwords and salts under the existing format.
+2. Select a library supporting the **exact stored scheme and version**.
+3. Verify against **non-sensitive test vectors** covering Unicode, lengths, special characters, and legacy versions.
+4. Never silently normalize or trim passwords, which can lock out valid users or alter password semantics.
+5. After successful verification, rehash into the new scheme when policy requires.
 
-## 14. Tình huống sự cố: database password verifier bị lộ
+## 14. Incident scenario: password verifier database exposed
 
-Giả sử một bản backup chứa tài khoản và verifier Argon2id đã bị truy cập trái phép. Mỗi người dùng có salt ngẫu nhiên 16 byte và tham số được lưu kèm.
+Suppose a backup containing accounts and Argon2id verifiers was accessed without authorization. Each user has a 16-byte random salt and stored parameters.
 
-**Điều salt vẫn giúp ích:** attacker không thể dùng một bảng hash tính trước cho một salt cố định để so sánh trực tiếp với hàng nghìn tài khoản; cùng mật khẩu giữa hai người dùng không tự hiện ra như hai digest giống nhau.
+**What salt still helps with:** attackers cannot apply one precomputed hash table built for a single constant salt against thousands of accounts; identical passwords across two users do not immediately appear as identical digests.
 
-**Điều salt không ngăn được:** attacker có thể lấy từng salt và verifier, tự chạy Argon2id offline để thử các mật khẩu phổ biến. Mức độ rủi ro phụ thuộc vào chi phí KDF, độ mạnh mật khẩu, số lượng tài khoản, tài nguyên của attacker và các lớp bảo vệ bổ sung như pepper chưa bị lộ.
+**What salt does NOT prevent:** attackers can take each salt and verifier and run Argon2id offline to test common passwords. Risk depends on KDF cost, password strength, account count, attacker resources, and uncompromised additional layers such as pepper.
 
-### 14.1. Các bước xử lý
+### 14.1. Response steps
 
-1. **Ngăn tiếp diễn và giữ chứng cứ:** cô lập đường truy cập backup/DB, rút credential bị chiếm, xác định thời gian và phạm vi bị đọc; giữ log đúng chính sách.
-2. **Đánh giá dữ liệu:** xác định những record bị lộ, thuật toán/cost, salt được cấp ra sao, có verifier cũ yếu không, có pepper trong bản dump không.
-3. **Đánh giá nguy cơ xác thực:** phân loại tài khoản rủi ro, mật khẩu yếu/hệ thống legacy, MFA và phiên hiện tại. Không khẳng định “đã salted nên không có nguy cơ”.
-4. **Thực hiện biện pháp trên credential:** buộc reset hoặc revoke session/token khi mức độ sự cố yêu cầu; tăng bảo vệ đăng nhập và xử lý password reuse giữa dịch vụ theo chính sách.
-5. **Nâng cấp scheme:** chuyển hash yếu sang thuật toán/cost thích hợp bằng đăng nhập hợp lệ hoặc reset; sinh salt mới cho mỗi verifier được tạo.
-6. **Rà soát root cause:** quyền đọc DB/backup, quản lý secrets, audit, dữ liệu trong log và chính sách lưu giữ; kiểm tra quyền sửa credential record.
+1. **Contain and preserve evidence:** isolate backup/DB access paths, revoke compromised credentials, determine exposure timeframe and scope; preserve logs per policy.
+2. **Assess exposed data:** identify compromised records, algorithms/costs, how salts were generated, whether weak legacy hashes exist, and whether pepper appeared in the dump.
+3. **Evaluate auth risk:** triage high-risk accounts, weak/legacy passwords, MFA coverage, and active sessions. Never claim "it's salted so there's no risk."
+4. **Act on credentials:** force resets or revoke sessions/tokens as incident severity dictates; tighten login defenses and address cross-service password reuse per policy.
+5. **Upgrade schemes:** transition weak hashes to appropriate algorithms/costs via valid login or reset; generate a fresh salt for every new verifier.
+6. **Review root cause:** DB/backup read permissions, secrets management, auditing, data in logs, retention policies, and write permissions on credential records.
 
-Nếu **chỉ có salt bị công bố** nhưng verifier và password vẫn được bảo vệ, không nhất thiết phải buộc toàn bộ người dùng đổi mật khẩu chỉ vì salt không còn bí mật. Nhưng nếu **verifier đã lộ**, phải xử lý theo quy trình ứng phó lộ thông tin xác thực.
+If **only salts were exposed** while verifiers and passwords remained secure, forcing global password resets is not strictly required merely because salts are no longer private. Once **verifiers are exposed**, follow credential-breach response procedures.
 
-### 14.2. Nếu pepper cũng bị lộ thì sao?
+### 14.2. What if pepper is also exposed?
 
-Khi attacker có cả database và pepper, lợi ích thêm của pepper có thể mất. Nếu pepper chỉ tồn tại trong HSM không xuất được nhưng attacker chiếm một workload có quyền tạo/kiểm tra MAC, vẫn phải đánh giá khả năng **lạm dụng phép toán**, không chỉ khả năng đọc byte pepper.
+When an attacker holds both the database and pepper, the extra barrier provided by pepper is lost. If pepper lived only inside an non-exportable HSM yet an attacker compromised a workload authorized to compute/verify MACs, you must still evaluate **operation abuse**, not merely reading raw pepper bytes.
 
-Đổi pepper cần cùng lúc kiểm soát danh tính được phép dùng, vòng đời phiên bản cũ và cách cập nhật verifier. Chỉ tạo một pepper mới trong kho mà **không cập nhật logic xác minh** có thể khiến người dùng không đăng nhập được.
+Rotating pepper requires simultaneously managing authorized identities, legacy version lifecycles, and verifier updates. Simply generating a new pepper in the store **without updating verification logic** can lock users out of logging in.
 
-## 15. Các anti-pattern phổ biến
+## 15. Common anti-patterns
 
-| Cách làm sai | Vấn đề | Cách làm phù hợp |
+| Anti-pattern | Problem | Proper practice |
 |---|---|---|
-| Dùng `SHA-256(password)` không salt | Cùng mật khẩu cho cùng digest; dễ thử offline trên nhiều tài khoản | Password hashing chuyên dụng + salt riêng |
-| Dùng `SHA-256(salt || password)` và xem là đủ | Salt có tác dụng nhưng SHA-256 vẫn quá nhanh để lưu mật khẩu | Argon2id/scrypt/bcrypt/PBKDF2 với cost thích hợp |
-| Một **salt cố định toàn hệ thống** | Không tách verifier riêng giữa người dùng | Salt random mới cho mỗi credential |
-| Salt bằng username/email hoặc timestamp | Dễ trùng/có cấu trúc, thiếu phân phối tốt | Salt riêng từ CSPRNG |
-| Chỉ lưu hash, bỏ salt/algorithm/cost | Không thể verify chính xác hoặc migrate | Lưu metadata cùng verifier theo format được chuẩn hóa |
-| Sinh salt mới trước mỗi lần login | Verifier được tính ra khác với bản đã lưu | Dùng salt đã lưu khi verify; chỉ sinh mới lúc rehash |
-| Giấu salt trong HSM như khóa bí mật | Tăng phức tạp nhưng không thay đổi bản chất salt | Lưu salt cạnh verifier; bảo vệ pepper nếu dùng |
-| Dùng salt 128 bit để tuyên bố mật khẩu yếu “thành 128 bit” | Salt công khai không tăng entropy mật khẩu | Khuyến khích mật khẩu mạnh, KDF có cost và MFA |
-| Đổi salt trực tiếp trong DB mà giữ verifier | Người dùng hợp lệ không đăng nhập được | Rehash từ mật khẩu vừa nhập hoặc reset |
-| Tạo pepper rồi lưu cùng bảng verifier | Khi DB lộ, attacker có cả pepper | Lưu pepper ngoài DB, cấp quyền tối thiểu |
-| Đặt cost tùy ý theo input/database mà không giới hạn | Có thể gây DoS hoặc downgrade | Xác minh algorithm/params theo policy có giới hạn |
-| Di chuyển bằng cách lấy legacy hash làm mật khẩu mới | Không khôi phục entropy và có thể giữ nguyên nguy cơ từ hash cũ | Rehash từ mật khẩu hợp lệ sau login hoặc reset |
-| Log password, pepper, reset token hoặc toàn bộ verifier | Biến log thành nguồn lộ credential | Log kết quả/metadata không nhạy cảm, giới hạn quyền xem |
-| Chỉ tin vào password hash, bỏ kiểm soát online guessing | Login endpoint vẫn dễ bị thử mật khẩu | Rate limit, chống bot/credential stuffing, MFA khi phù hợp |
+| Using unsalted `SHA-256(password)` | Same password gives same digest; easy offline attacks across accounts | Dedicated password hashing + unique salt |
+| Using `SHA-256(salt || password)` and calling it sufficient | Salt helps, yet SHA-256 remains far too fast for passwords | Argon2id/scrypt/bcrypt/PBKDF2 with adequate cost |
+| A **system-wide fixed salt** | Fails to separate verifiers across users | Fresh random salt per credential |
+| Salting with username/email or timestamp | Collision-prone/structured, poor distribution | Unique salt from CSPRNG |
+| Storing only the hash, dropping salt/algorithm/cost | Impossible to verify accurately or migrate | Persist metadata alongside verifier in a standard format |
+| Generating a fresh salt before each login check | Computed verifier differs from stored record | Use stored salt during verify; generate fresh salt only on rehash |
+| Hiding salt inside an HSM like a secret key | Adds complexity without changing salt's nature | Store salt next to verifier; protect pepper if used |
+| Using a 128-bit salt to claim a weak password is "128-bit strong" | Public salt does not add password entropy | Enforce strong passwords, costly KDFs, and MFA |
+| Changing salt directly in DB while keeping old verifier | Legitimate users cannot log in | Rehash from submitted password or reset |
+| Creating pepper and storing it in the verifier table | If DB leaks, attacker gets pepper too | Store pepper outside DB under least privilege |
+| Accepting arbitrary unbounded cost from inputs/DB | Enables DoS or downgrades | Validate algorithm/params against bounded policy |
+| Migrating by hashing legacy hashes as new passwords | Adds no entropy and may retain legacy hash weaknesses | Rehash from real password after login or reset |
+| Logging passwords, peppers, reset tokens, or full verifiers | Turns logs into credential leaks | Log outcomes/non-sensitive metadata, restrict log access |
+| Relying solely on password hashes, skipping online controls | Login endpoint remains exposed to guessing | Rate limiting, bot/credential-stuffing defenses, MFA where fit |
 
-## 16. Checklist triển khai password salt
+## 16. Password salt implementation checklist
 
-1. **Thuật toán:** dùng password hashing chuyên dụng; Argon2id có phù hợp với thư viện/chính sách/hạ tầng không? Nếu PBKDF2, cost được đo và cập nhật chưa?
-2. **Nguồn salt:** mỗi credential mới có salt được sinh từ CSPRNG với chiều dài theo chuẩn (thường 16 byte hoặc hơn) không?
-3. **Uniqueness:** có tránh salt dùng chung/cố định, kể cả khi hai tài khoản chọn cùng password không?
-4. **Định dạng lưu:** có algorithm, version, params, salt, verifier (và pepper version nếu có) không?
-5. **Verify:** có lấy lại **salt cũ** để xác minh thay vì tạo mới, kiểm tra format/cost và so sánh verifier phù hợp không?
-6. **Password handling:** có tránh log plaintext, giới hạn lifetime trong memory, bảo vệ request và không trim/normalize ngoài đặc tả không?
-7. **Migration:** có thể rehash sau login thành công, đổi salt mỗi lần rehash, dùng transaction/cas và xử lý legacy records không?
-8. **Pepper:** nếu có, pepper nằm ngoài DB, có quyền/backup/rotation/audit và kế hoạch khi bị lộ hoặc mất không?
-9. **KMS/HSM:** có đang dùng đúng để bảo vệ **secret key** thay vì đưa salt công khai qua KMS vô ích không?
-10. **Bảo vệ DB/backup:** đã có quyền tối thiểu, encryption at rest, kiểm toán đọc/ghi, retention và khôi phục nhất quán chưa?
-11. **Đăng nhập:** đã có kiểm soát online guessing, MFA và cơ chế reset/session revoke theo rủi ro chưa?
-12. **Sự cố:** có kế hoạch xử lý khi dump verifier bị lộ, hash scheme yếu, cost quá thấp hoặc pepper bị compromise không?
+1. **Algorithm:** using dedicated password hashing; does Argon2id fit libraries, policies, and infrastructure? If PBKDF2, is cost benchmarked and current?
+2. **Salt source:** does every new credential get a CSPRNG salt of standard length (typically 16 bytes or more)?
+3. **Uniqueness:** avoiding shared/fixed salts, even when two accounts pick the same password?
+4. **Storage format:** persisting algorithm, version, params, salt, verifier (and pepper version if used)?
+5. **Verify:** retrieving the **stored salt** to verify rather than generating a new one, validating format/cost, and safely comparing verifiers?
+6. **Password handling:** avoiding plaintext logs, bounding memory lifetime, protecting requests, and not trimming/normalizing outside specification?
+7. **Migration:** rehashing after successful login, rotating salt on every rehash, using transactions/CAS, and handling legacy records?
+8. **Pepper:** if used, kept outside DB with permissions/backups/rotation/audit and loss/compromise plans?
+9. **KMS/HSM:** properly protecting **secret keys** rather than needlessly routing public salts through KMS?
+10. **DB/backup protection:** least privilege, encryption at rest, read/write auditing, retention, and consistent restore testing?
+11. **Login:** online guessing controls, MFA, and risk-based reset/session revocation in place?
+12. **Incidents:** plan ready for verifier dump leaks, weak legacy schemes, low costs, or pepper compromise?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**1. Salt có cần giữ bí mật như private key, pepper hoặc HMAC key không?**  
-Không. Salt thường công khai và lưu cùng verifier. Nó phải được sinh/giữ đúng và đảm bảo tính toàn vẹn, nhưng **không có quyền mật mã** như một secret key.
+**1. Must salt be kept secret like a private key, pepper, or HMAC key?**  
+No. Salt is usually public and stored with the verifier. It must be generated/persisted accurately with integrity protection, yet **carries no cryptographic privilege** like a secret key.
 
-**2. Hai tài khoản dùng cùng mật khẩu và salt khác nhau có được cùng verifier không?**  
-Thông thường không, nếu KDF hoạt động đúng; có khả năng va chạm về lý thuyết nhưng cực thấp với tham số phù hợp. Việc khác salt làm kết quả dẫn xuất khác nhau, không đổi bản thân mật khẩu.
+**2. Can two accounts with the same password and different salts produce the same verifier?**  
+Normally no, if the KDF works properly; a theoretical collision exists at negligible probability with proper parameters. Different salts yield different outputs without altering the password itself.
 
-**3. Salt 128 bit có khiến mật khẩu PIN 4 chữ số đạt độ mạnh 128 bit không?**  
-Không. Attacker biết salt, chỉ phải thử tối đa 10.000 PIN qua KDF của bản ghi. Cost và cơ chế giới hạn truy cập giúp tăng chi phí, nhưng salt không tăng entropy của PIN.
+**3. Does a 128-bit salt give a 4-digit PIN 128-bit strength?**  
+No. An attacker knows the salt and only needs to try at most 10,000 PINs through that record's KDF. KDF cost and access rate limits raise difficulty, yet salt adds zero entropy to the PIN.
 
-**4. Tại sao Argon2id thường được ưu tiên hơn SHA-256(password + salt)?**  
-Argon2id là password hashing có cost tính toán và bộ nhớ cấu hình được để làm phép thử offline đắt hơn. SHA-256 nhanh, nên salt thôi chưa đủ để bảo vệ password ít entropy.
+**4. Why is Argon2id usually preferred over `SHA-256(password + salt)`?**  
+Argon2id is password hashing with tunable compute and memory costs to make offline guessing expensive. SHA-256 is fast, so salt alone cannot protect low-entropy passwords.
 
-**5. Khi đăng nhập, có tạo salt mới để tăng bảo mật không?**  
-Không. Phải dùng salt của verifier hiện tại. Sau khi xác minh mật khẩu thành công, có thể sinh salt mới để tạo **verifier mới** nếu rehash/nâng thuật toán.
+**5. At login, should you generate a fresh salt for extra security?**  
+No. You must use the current verifier's stored salt. Once the password verifies successfully, generate a fresh salt when creating a **new verifier** during rehashing or algorithm upgrades.
 
-**6. Nếu attacker lấy được bảng salt và verifier, salt có còn tác dụng không?**  
-Có, salt vẫn hạn chế việc tái sử dụng các bảng hash tính trước và làm các verifier độc lập hơn. Tuy nhiên attacker vẫn có thể đoán mật khẩu **offline theo từng bản ghi**.
+**6. If an attacker steals the salt and verifier table, does salt still help?**  
+Yes—salt still defeats shared precomputed hash tables and keeps verifiers independent. However, attackers can still guess passwords **offline record by record**.
 
-**7. Có nên dùng chung một salt cho toàn bộ người dùng nhưng giấu trong vault không?**  
-Không. Đó là cách biến salt thành một secret dùng chung, không thay thế salt riêng. Nếu cần secret bổ sung hãy thiết kế **pepper** đúng cách, vẫn sinh salt random riêng cho từng credential.
+**7. Should you share one salt across all users while hiding it in a vault?**  
+No. That turns salt into a shared secret rather than per-record salting. If you need an extra secret, design **pepper** properly while still generating unique random salts per credential.
 
-**8. Khi đổi pepper, có thể chỉ cập nhật pepper trong KMS và giữ nguyên verifier không?**  
-Không thể mặc định. Cách tính verifier phụ thuộc vào pepper theo thiết kế; việc đổi pepper phải đi kèm migration hoặc reset phù hợp, cùng chiến lược phiên bản cũ.
+**8. When rotating pepper, can you simply update the pepper in KMS and leave verifiers untouched?**  
+Not by default. Verifier calculation depends on the pepper per design; rotating pepper must be paired with an appropriate migration or reset flow alongside legacy version handling.
 
-**9. Có thể “giải mã” password hash để lấy lại mật khẩu cho người dùng không?**  
-Không. Password hashing là cơ chế tạo verifier một chiều. Khi người dùng không còn mật khẩu, thực hiện **reset** sau xác minh danh tính, không cố giải mã hash.
+**9. Can you "decrypt" a password hash to recover a user's password?**  
+No. Password hashing is a one-way verifier mechanism. When users lose passwords, execute a **reset** after identity verification rather than trying to decrypt hashes.
 
-**10. Salt trong password hashing có giống nonce AES-GCM không?**  
-Không. Salt tách verifier của các credential. Nonce AES-GCM là tham số cho lần mã hóa và **không được lặp dưới cùng khóa** theo yêu cầu chế độ mã hóa; hai đối tượng có mục đích/vòng đời khác nhau.
+**10. Is password hashing salt the same as an AES-GCM nonce?**  
+No. Salt separates credential verifiers. An AES-GCM nonce is a per-encryption parameter that **must not repeat under the same key** per cipher rules; the two serve distinct purposes and lifecycles.
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-**Password salt là giá trị thường công khai, được sinh mới và khác nhau cho từng credential**, kết hợp với mật khẩu trong một **password hashing function** thích hợp. Salt giúp chống bảng hash tính trước và che việc các tài khoản dùng cùng mật khẩu khi chỉ so sánh verifier; **salt không tăng entropy mật khẩu, không thay thế chi phí KDF, không chống online guessing và không phải secret key**.
+**A password salt is a typically public value, freshly generated and distinct per credential**, combined with a password inside an appropriate **password hashing function**. Salt defeats precomputed hash tables and hides identical passwords when merely comparing verifiers; **salt does not increase password entropy, does not replace KDF cost, does not stop online guessing, and is not a secret key**.
 
-Thiết kế an toàn phải **sinh salt bằng CSPRNG, lưu salt cùng thuật toán/phiên bản/tham số và verifier, xác minh bằng đúng salt đã lưu, tạo salt mới khi rehash, đồng thời bảo vệ database và endpoint đăng nhập**. Nếu dùng **pepper**, phải quản lý nó như secret có quyền truy cập, kiểm toán, rotation và kế hoạch khôi phục với secrets manager hoặc KMS/HSM phù hợp. Phân biệt đúng salt, pepper, HMAC key, KEK/DEK và nonce giúp kết nối password hashing với vòng đời quản lý khóa mà không đánh đồng các vai trò mật mã khác nhau.
+A secure design must **generate salts via CSPRNG, store salt with algorithm/version/parameters and verifier, verify using the stored salt, generate a fresh salt on rehash, and protect both the database and login endpoint**. If using **pepper**, manage it as a secret with access control, auditing, rotation, and recovery plans via a suitable secrets manager or KMS/HSM. Accurately distinguishing salt, pepper, HMAC keys, KEKs/DEKs, and nonces connects password hashing to the key management lifecycle without conflating distinct cryptographic roles.

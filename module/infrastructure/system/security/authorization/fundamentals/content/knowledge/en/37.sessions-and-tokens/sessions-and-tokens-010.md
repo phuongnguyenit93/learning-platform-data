@@ -1,19 +1,19 @@
-# Không tin claim chưa xác minh
+# Do not trust unverified claims
 
-Một request có thể mang theo JWT, session cookie, header hoặc tham số chứa những thông tin như `sub` (người dùng), `role` (vai trò), `scope` (phạm vi), `tenant_id` (đơn vị thuê) và `exp` (hạn sử dụng). Những giá trị này thường được gọi là **claim**: lời khẳng định về một chủ thể hoặc một phiên. Claim chỉ trở thành dữ liệu đầu vào đáng tin cho hệ thống sau khi server xác minh đúng nguồn phát hành, tính toàn vẹn, mục đích sử dụng và trạng thái hiệu lực của nó.
+A request may carry a JWT, session cookie, header, or parameter containing information such as `sub` (user), `role` (role), `scope` (scope), `tenant_id` (tenant), and `exp` (expiration). These values are commonly called **claims**: assertions about a subject or a session. A claim becomes trusted input for the system only after the server properly verifies its issuer, integrity, intended use, and validity state.
 
-Trong phân quyền, phải phân biệt hai bước:
+In authorization, two steps must be distinguished:
 
-- **Xác thực token/session:** Request có thực sự đại diện cho chủ thể được khai báo hay không?
-- **Quyết định cấp quyền:** Chủ thể đã xác thực có được thực hiện **hành động cụ thể** trên **tài nguyên cụ thể**, trong **tenant và ngữ cảnh hiện tại** hay không?
+- **Token/session authentication:** Does the request genuinely represent the declared subject?
+- **Authorization decision:** Is the authenticated subject permitted to perform the **specific action** on the **specific resource**, within the **current tenant and context**?
 
-Một JWT có chữ ký hợp lệ vẫn có thể chứa vai trò đã bị thu hồi, thuộc về tenant khác hoặc chỉ dành cho một API khác. Vì vậy, **giải mã claim không phải xác minh claim; xác minh claim cũng không tự động đồng nghĩa với cấp quyền**.
+A JWT with a valid signature can still contain a revoked role, belong to another tenant, or be intended for a different API. Therefore, **decoding claims is not verifying claims; verifying claims does not automatically equate to granting authorization**.
 
-## 1. Hiểu ranh giới tin cậy của claim
+## 1. Understanding claim trust boundaries
 
-JWT thường có ba phần dạng `header.payload.signature`, ngăn cách bằng dấu chấm. Phần payload được mã hóa Base64URL để truyền tải; **Base64URL không phải mã hóa bí mật và cũng không chứng minh tính xác thực**. Bất kỳ ai nhận token đều có thể đọc payload và tự tạo chuỗi payload mới. Chỉ kiểm tra chữ ký theo một chính sách khóa và thuật toán đáng tin mới phát hiện được việc sửa dữ liệu đã ký.
+A JWT typically has three parts formatted as `header.payload.signature`, separated by dots. The payload is Base64URL-encoded for transport; **Base64URL is not confidential encryption and does not prove authenticity**. Anyone receiving the token can read the payload and construct a new payload string. Only verifying the signature under a trusted key and algorithm policy detects tampering with signed data.
 
-Ví dụ một payload trông có vẻ hợp lệ:
+Example of an apparently valid payload:
 
 ~~~json
 {
@@ -26,33 +26,33 @@ Ví dụ một payload trông có vẻ hợp lệ:
 }
 ~~~
 
-Chỉ nhìn JSON trên **không thể** kết luận người gọi là quản trị viên. Cần biết token có được nhà phát hành mà API tin cậy ký hay không, có dành cho API này không, còn hiệu lực không, và vai trò/tenant có còn phù hợp với chính sách truy cập hiện hành không.
+Looking at the JSON above **cannot** establish that the caller is an administrator. You must know whether the token was signed by an issuer the API trusts, is meant for this API, remains valid, and whether the role/tenant still aligns with current access policy.
 
-| Nguồn dữ liệu | Mức độ tin cậy ban đầu | Cách sử dụng an toàn |
+| Data source | Initial trust level | Safe usage |
 | --- | --- | --- |
-| Body, query, header `X-User-Id`, `X-Role`, `X-Tenant-Id` | Do client kiểm soát | Chỉ coi là yêu cầu hoặc tham số tra cứu; xác minh trên server |
-| Payload JWT được *decode* nhưng chưa kiểm chữ ký | Không đáng tin | Chỉ dùng cho chẩn đoán hạn chế; không dùng để xác thực hay phân quyền |
-| Claim từ access token đã xác minh đầy đủ | Đã xác nhận nguồn phát hành, tính toàn vẹn và điều kiện token | Có thể dùng làm danh tính/phạm vi đầu vào đúng theo hợp đồng với issuer |
-| Vai trò, membership, trạng thái tài khoản/tài nguyên từ kho dữ liệu có kiểm soát | Đáng tin theo độ mới và tính nhất quán của nguồn | Dùng để đánh giá chính sách RBAC, ABAC, quyền cấp đối tượng và tenant |
-| Session ID tra cứu thành công trong kho phiên server | Xác thực được phiên theo chính sách hệ thống | Lấy danh tính từ phiên đã kiểm tra, rồi đánh giá quyền hiện hành |
+| Body, query, `X-User-Id`, `X-Role`, `X-Tenant-Id` headers | Client-controlled | Treat strictly as a request or lookup parameter; verify on server |
+| *Decoded* JWT payload without signature verification | Untrusted | Limited diagnostics only; never use for authentication or authorization |
+| Claims from a fully verified access token | Confirmed issuer, integrity, and token constraints | May serve as identity/scope inputs strictly per issuer contract |
+| Roles, memberships, account/resource status from controlled data store | Trusted per source freshness and consistency | Use to evaluate RBAC, ABAC, object-level, and tenant policies |
+| Session ID successfully looked up in server session store | Session authenticated per system policy | Derive identity from verified session, then evaluate current permissions |
 
-**Nguyên tắc nguồn gốc:** Client được phép *nêu* `tenant_id` hay `resource_id` muốn truy cập; client không được tự *chứng nhận* rằng mình thuộc tenant đó hoặc sở hữu tài nguyên đó.
+**Origin principle:** Clients are allowed to *state* which `tenant_id` or `resource_id` they wish to access; clients are never allowed to *certify* that they belong to that tenant or own that resource.
 
-## 2. Tình huống lỗi: tin vào payload hoặc header do client gửi
+## 2. Failure scenario: trusting client-sent payloads or headers
 
-Giả sử API đọc báo cáo dùng đoạn code sau:
+Suppose a report-reading API uses this code:
 
 ~~~ts
-// SAI: JWT decode chỉ đọc payload, không xác minh chữ ký.
+// WRONG: JWT decode only reads payload without verifying signature.
 const payload = decodeJwt(accessToken);
 if (payload.role === "admin") {
   return exportReport(request.params.reportId);
 }
 ~~~
 
-Kẻ tấn công có thể sửa payload để đặt `role = "admin"` và chuyển token mới đến server. Nếu hệ thống chỉ decode, giá trị sửa sẽ được tin như dữ liệu xác thực.
+An attacker can edit the payload to set `role = "admin"` and send the modified token to the server. If the system only decodes, the tampered value is trusted as authentic data.
 
-Một biến thể khác không cần JWT:
+Another variant needs no JWT at all:
 
 ~~~http
 GET /tenants/tenant-b/reports/report-99
@@ -61,48 +61,48 @@ X-Role: admin
 X-Tenant-Id: tenant-b
 ~~~
 
-Các header đó có thể được client tự điền. Ngay cả khi request đi qua gateway, backend chỉ được tin thông tin định danh từ gateway nếu có **ranh giới tin cậy được thực thi**: backend không nhận trực tiếp header giả mạo từ bên ngoài, gateway loại bỏ header do client tự đặt trước khi thêm danh tính và kênh nội bộ được xác thực/bảo vệ. Nếu không có các bảo đảm ấy, backend phải tự kiểm token và quyền.
+Those headers can be filled in by the client itself. Even when requests pass through a gateway, backends may trust identity info from the gateway only when an **enforced trust boundary** exists: the backend accepts no spoofed external headers directly, the gateway strips client-supplied headers before injecting identity, and the internal channel is authenticated/protected. Without those guarantees, the backend must verify tokens and permissions itself.
 
-Một tình huống khó nhận ra hơn: JWT thật, còn hạn, chữ ký hợp lệ, có `role: "manager"`. Sau khi token phát hành, quản trị viên đã thu hồi vai trò hoặc xóa membership tenant. Nếu API coi claim cũ là quyền có hiệu lực vĩnh viễn, người dùng vẫn đọc được dữ liệu không còn được phép truy cập.
+A subtler scenario: a real, unexpired JWT with a valid signature containing `role: "manager"`. After token issuance, an administrator revoked the role or removed tenant membership. If the API treats old claims as permanently valid permissions, the user can still read data they are no longer permitted to access.
 
-## 3. Chuỗi kiểm tra từ request đến quyết định cấp quyền
+## 3. Verification chain from request to authorization decision
 
 ~~~mermaid
 flowchart TD
-    A["Request: Bearer token / session cookie"] --> B["Trích xuất credential<br/>đầu vào chưa đáng tin"]
-    B --> C{"Token hoặc phiên<br/>được xác minh?"}
-    C -->|Không| D["401 Unauthorized"]
-    C -->|Có| E["Principal được xác thực<br/>issuer + subject + phiên"]
-    E --> F["Tra membership, vai trò hiện hành<br/>và tài nguyên theo tenant"]
-    F --> G{"Policy cho phép<br/>action trên resource?"}
-    G -->|Không| H["403 Forbidden<br/>hoặc 404 theo chính sách"]
-    G -->|Có| I["Thực hiện thao tác"]
+    A["Request: Bearer token / session cookie"] --> B["Extract credentials<br/>untrusted input"]
+    B --> C{"Token or session<br/>verified?"}
+    C -->|No| D["401 Unauthorized"]
+    C -->|Yes| E["Authenticated principal<br/>issuer + subject + session"]
+    E --> F["Look up current membership, roles<br/>and resource by tenant"]
+    F --> G{"Policy allows<br/>action on resource?"}
+    G -->|No| H["403 Forbidden<br/>or 404 per policy"]
+    G -->|Yes| I["Execute operation"]
 ~~~
 
-Ba câu hỏi phải được trả lời theo thứ tự:
+Three questions must be answered in order:
 
-1. **Ai bảo đảm claim này?** Chữ ký JWT hoặc session server có hợp lệ và thuộc nguồn được tin cậy hay không?
-2. **Claim có phù hợp request này?** Issuer, audience, loại token, thời gian hiệu lực và các ràng buộc khác có đúng với API không?
-3. **Chủ thể hiện được làm gì?** Có membership đang hoạt động, role/scope đúng, tài nguyên thuộc đúng tenant, và các điều kiện ABAC như người sở hữu, trạng thái tài liệu, thời gian hay quy trình phê duyệt có được thỏa mãn không?
+1. **Who vouches for this claim?** Is the JWT signature or server session valid and from a trusted source?
+2. **Does the claim fit this request?** Do issuer, audience, token type, validity window, and other constraints match this API?
+3. **What is the subject currently allowed to do?** Is there an active membership, right role/scope, resource in the right tenant, and are ABAC conditions like owner, document status, time, or approval workflow satisfied?
 
-Hai câu đầu tạo *authenticated principal* (danh tính đã xác thực). Câu thứ ba mới tạo *authorization decision* (quyết định cấp quyền).
+The first two questions produce an *authenticated principal*. Only the third produces an *authorization decision*.
 
-## 4. Kiểm tra access token JWT trên server
+## 4. Verifying JWT access tokens on the server
 
-Server phải dùng thư viện xác minh JWT được duy trì và cấu hình theo hợp đồng với identity provider/authorization server. Một quy trình hợp lý gồm:
+The server must use a maintained JWT verification library configured per its contract with the identity provider/authorization server. A sound procedure includes:
 
-1. **Lấy token từ nguồn quy định.** Với API dùng Bearer token, phân tích header `Authorization: Bearer ...` chặt chẽ; không âm thầm lấy credential từ vị trí khác khi ứng dụng không hỗ trợ. Không ghi token nguyên văn vào log.
-2. **Xác định issuer và tập khóa tin cậy từ cấu hình server.** Chỉ chấp nhận nhà phát hành đã được phê duyệt. JWKS endpoint phải cấu hình hoặc discovery từ issuer được kiểm soát; không tải khóa từ `jku`/`x5u` do header token tự chỉ định.
-3. **Xác minh chữ ký bằng thuật toán được cho phép.** Ghim danh sách thuật toán tương thích với issuer (ví dụ `RS256`); từ chối `alg: none` và thuật toán ngoài danh sách. `kid` chỉ hỗ trợ chọn *khóa trong nguồn đã tin*, không tự biến một nguồn khóa mới thành đáng tin.
-4. **Kiểm tra các claim chuẩn.** `iss` phải đúng issuer; `aud` phải bao gồm API nhận token; `exp` bắt buộc theo profile và chưa hết hạn; `nbf` (nếu có) chưa nằm trong tương lai vượt ngưỡng cho phép; `iat` và tuổi token được kiểm khi profile yêu cầu. Dung sai lệch đồng hồ chỉ nên nhỏ và có lý do.
-5. **Kiểm tra loại token và ràng buộc ứng dụng.** Phân biệt *access token* với *ID token* và *refresh token*. Nếu profile dùng `typ: at+jwt`, kiểm tra đúng giá trị này. Kiểm thêm client/subject, scope, tenant hoặc token binding khi thiết kế yêu cầu.
-6. **Kiểm tra tình trạng phiên/quyền khi cần.** Chữ ký không tự phản ánh việc logout, thu hồi token, khóa tài khoản, xóa tenant membership hoặc thay đổi role sau lúc phát hành. Dùng thời hạn access token ngắn kết hợp kiểm trạng thái server, phiên bản quyền, danh sách thu hồi `jti` hoặc introspection phù hợp với rủi ro.
+1. **Extract the token from the designated source.** For Bearer token APIs, parse the `Authorization: Bearer ...` header strictly; do not silently fall back to credentials from other locations unless supported. Never log raw tokens.
+2. **Pin issuer and trusted key set in server configuration.** Accept only approved issuers. The JWKS endpoint must be configured or discovered from a controlled issuer; never fetch keys from `jku`/`x5u` URLs self-specified by the token header.
+3. **Verify signature with an allowed algorithm.** Pin algorithms compatible with the issuer (e.g., `RS256`); reject `alg: none` and unlisted algorithms. `kid` only selects a *key within the trusted source*; it never makes a new key source trustworthy.
+4. **Validate standard claims.** `iss` must match the issuer; `aud` must include the receiving API; `exp` is mandatory per profile and unexpired; `nbf` (if present) is not in the future beyond tolerance; `iat` and token age are checked when required by profile. Clock skew tolerance should be small and justified.
+5. **Check token type and application constraints.** Distinguish *access tokens* from *ID tokens* and *refresh tokens*. If the profile uses `typ: at+jwt`, verify that exact value. Also check client/subject, scope, tenant, or token binding when required by design.
+6. **Check session/permission status when needed.** Signatures do not automatically reflect logout, token revocation, account lockout, tenant membership removal, or role changes after issuance. Combine short access token lifetimes with server status checks, permission versions, `jti` denylists, or introspection matching the risk.
 
-Một token do đúng issuer ký nhưng có `aud` dành cho dịch vụ khác vẫn phải bị từ chối. Tương tự, **ID token dùng để cho client biết người dùng đã đăng nhập**, không được dùng như access token để gọi API, trừ khi giao thức/thiết kế cụ thể xác định rõ một cơ chế riêng tương đương.
+A token signed by the right issuer but carrying an `aud` intended for another service must still be rejected. Likewise, **ID tokens inform the client that a user logged in**, and must not be used as access tokens to call APIs unless a specific protocol/design explicitly defines an equivalent mechanism.
 
-### Ví dụ TypeScript: tạo principal từ JWT đã kiểm tra
+### TypeScript example: constructing a principal from a verified JWT
 
-Ví dụ sau giả định authorization server phát hành **JWT access token theo profile có `typ: at+jwt`**, ký bằng `RS256`, bắt buộc có `sub` và `exp`. Địa chỉ issuer, JWKS và audience là cấu hình server minh họa; triển khai thực tế phải lấy giá trị đáng tin từ môi trường vận hành.
+The example below assumes the authorization server issues **JWT access tokens under a profile with `typ: at+jwt`**, signed with `RS256`, requiring `sub` and `exp`. Issuer, JWKS, and audience URLs are illustrative server config; real deployments must load trusted values from the operational environment.
 
 ~~~ts
 import { createRemoteJWKSet, jwtVerify } from "jose";
@@ -127,8 +127,8 @@ export async function authenticateAccessToken(
   const match = /^Bearer\s+(\S+)$/i.exec(authorization ?? "");
   if (!match) throw new UnauthenticatedError("Missing Bearer token");
 
-  // jwtVerify xác minh chữ ký cùng iss, aud, exp/nbf khi có.
-  // Chỉ chấp nhận key thuộc JWKS đã cấu hình và thuật toán RS256.
+  // jwtVerify verifies signature along with iss, aud, and exp/nbf if present.
+  // Accepts only keys from configured JWKS and the RS256 algorithm.
   const { payload, protectedHeader } = await jwtVerify(match[1], JWKS, {
     issuer: ISSUER,
     audience: AUDIENCE,
@@ -155,20 +155,20 @@ export async function authenticateAccessToken(
 }
 ~~~
 
-Điểm cần hiểu trong ví dụ:
+Points to understand in the example:
 
-- Hàm `jwtVerify` là chốt xác thực; việc đọc payload trước đó bằng `decodeJwt` hoặc tự tách chuỗi là **không đủ**. Nếu chữ ký, issuer, audience, thuật toán hoặc các điều kiện thời gian đã có trong JWT không đạt, thư viện ném lỗi.
-- `exp` được kiểm tra thời gian khi có; code còn **bắt buộc** claim này phải tồn tại theo profile. Kiểm tra `typ` dựa trên hợp đồng token mà ví dụ giả định; một issuer không sử dụng profile đó cần cấu hình kiểm tra loại token tương ứng, không tùy tiện bỏ qua việc phân biệt ID/access token.
-- Lỗi xác minh được xử lý ở tầng HTTP thành **401** với thông báo an toàn; không trả JWT, chi tiết chữ ký hay thông tin nội bộ ra client. Khả năng truy cập JWKS cần được quản lý bằng cache, xoay khóa và chính sách fail closed.
-- `Principal` chỉ chứa danh tính đã xác thực. Code cố ý **chưa** gán quyền quản trị hay tenant từ payload. Nếu có nhiều issuer, phải định danh chủ thể bằng cặp `(iss, sub)` phù hợp, vì `sub` có thể trùng giữa các issuer.
+- `jwtVerify` is the authentication gate; reading the payload beforehand with `decodeJwt` or splitting strings is **insufficient**. If signature, issuer, audience, algorithm, or JWT time constraints fail, the library throws.
+- `exp` is validated for time when present; the code also **mandates** that this claim exist per profile. Checking `typ` reflects the token contract assumed by the example; an issuer not using that profile must configure the corresponding token-type check rather than arbitrarily skipping ID/access token differentiation.
+- Verification errors map at the HTTP layer to **401** with a safe message; never return the JWT, signature details, or internal info to the client. JWKS availability must be managed via caching, key rotation, and fail-closed policies.
+- `Principal` holds only the verified identity. The code deliberately **does not** assign admin or tenant privileges from the payload. When multiple issuers exist, identify subjects by the `(iss, sub)` pair, as `sub` values can collide across issuers.
 
-### Từ principal đến quyền trên tài nguyên
+### From principal to resource permissions
 
-Giả sử người dùng muốn đọc `report-99` trong `tenant-b`. Tenant lấy từ URL vẫn là đầu vào do client chọn. Server phải kiểm tra người dùng có membership hiệu lực trong tenant ấy, báo cáo đúng thuộc tenant ấy, và chính sách cho phép đọc.
+Suppose the user wants to read `report-99` in `tenant-b`. The tenant taken from the URL remains client-chosen input. The server must check that the user holds active membership in that tenant, the report genuinely belongs to that tenant, and policy permits reading.
 
 ~~~ts
-// Giả mã tầng service: memberships, reports, policy là các
-// service/repository nội bộ đã được triển khai và kiểm soát truy cập.
+// Service-layer pseudocode: memberships, reports, and policy are internal
+// implemented and access-controlled services/repositories.
 async function canReadReport(
   principal: Principal,
   requestedTenantId: string,
@@ -196,74 +196,74 @@ async function canReadReport(
 }
 ~~~
 
-Thực tế, các truy vấn và thao tác đọc/ghi phải luôn được **ràng buộc tenant ở server**. Việc giao diện đã ẩn nút hoặc access token mang `tenant_id` không thay thế kiểm tra cấp đối tượng. Một người có thể là admin của `tenant-a` nhưng hoàn toàn không có quyền với `tenant-b`. Khi quyền yêu cầu tính tức thời, đọc membership/policy từ nguồn hiện hành hoặc dùng cache có giới hạn và cơ chế vô hiệu hóa phù hợp. Với tác vụ ghi có cạnh tranh, cần đánh giá quyền gần thời điểm cập nhật và bảo đảm điều kiện tenant được áp dụng ngay tại truy vấn cập nhật.
+In practice, queries and read/write operations must always be **tenant-scoped on the server**. Hiding UI buttons or carrying `tenant_id` in an access token never replaces object-level checks. Someone may be an admin of `tenant-a` yet have zero permissions in `tenant-b`. When immediacy is required, read membership/policy from current sources or use bounded caches with proper invalidation. For concurrent writes, evaluate permissions close to update time and enforce tenant conditions right inside the update query.
 
-## 5. JWT hợp lệ nhưng claim vẫn chưa đủ để cấp quyền
+## 5. Valid JWT yet claims are still insufficient to grant authorization
 
-Có ít nhất bốn mức độ đúng khác nhau:
+There are at least four distinct levels of correctness:
 
-| Tình huống | Kết luận |
+| Scenario | Conclusion |
 | --- | --- |
-| Payload tự khai `role: admin`, chữ ký sai | Từ chối xác thực: không có principal đáng tin |
-| Chữ ký đúng nhưng `aud` dành cho API khác, token đã hết hạn hoặc sai issuer | Từ chối xác thực: token không hợp lệ cho request hiện tại |
-| Token hợp lệ có `role: manager` nhưng role đã bị thu hồi | Chỉ biết issuer từng khẳng định role; phải áp dụng chính sách độ mới/thu hồi trước khi cấp quyền |
-| Token và membership hợp lệ nhưng báo cáo thuộc tenant khác | Từ chối phân quyền trên tài nguyên cụ thể |
-| Token, membership, tài nguyên và điều kiện policy đều hợp lệ | Cho phép đúng hành động được yêu cầu |
+| Payload self-declares `role: admin`, invalid signature | Reject authentication: no trusted principal |
+| Valid signature, but `aud` meant for another API, expired, or wrong issuer | Reject authentication: token invalid for current request |
+| Valid token carries `role: manager` yet role was revoked | Only shows issuer once asserted the role; must enforce freshness/revocation policy before granting permissions |
+| Valid token and membership, yet report belongs to another tenant | Reject authorization on specific resource |
+| Token, membership, resource, and policy conditions all valid | Allow exact requested action |
 
-**RBAC** dùng vai trò đã được hệ thống công nhận (ví dụ `reviewer`, `admin`); **ABAC** bổ sung thuộc tính như trạng thái tài liệu, bộ phận, người sở hữu hay thời điểm. Quyền cấp đối tượng kiểm tra quan hệ giữa chủ thể và bản ghi. Cả ba phải được đánh giá trong **tenant và ngữ cảnh hiện tại**. Nếu role/scope trong token được ứng dụng chấp nhận như nguồn quyền, cần một hợp đồng rõ ràng về người phát hành, quyền nào token đại diện, độ trễ thu hồi và thời gian sống tối đa; không mặc định mọi claim đã ký là quyền đủ để truy cập mọi tài nguyên.
+**RBAC** uses system-recognized roles (such as `reviewer`, `admin`); **ABAC** adds attributes like document status, department, owner, or time. Object-level permissions verify the relationship between subject and record. All three must be evaluated within the **current tenant and context**. If roles/scopes inside a token are accepted as a permission source, an explicit contract is needed defining the issuer, which permissions the token represents, revocation latency, and max lifetime; never assume every signed claim suffices to access every resource.
 
-Kể cả token hoàn toàn hợp lệ cũng có thể bị đánh cắp. Việc xác minh chữ ký không chứng minh người gửi request đang nắm giữ thiết bị của người dùng; Bearer token được dùng bởi bất kỳ bên nào sở hữu nó. HTTPS, bảo vệ kho token, TTL hợp lý, thu hồi và cơ chế ràng buộc người nắm giữ token khi cần là các lớp bảo vệ bổ sung.
+Even a completely valid token can be stolen. Verifying a signature does not prove the sender possesses the user's device; a Bearer token works for whoever holds it. HTTPS, secure token storage, sensible TTLs, revocation, and holder-binding mechanisms when needed serve as additional layers of defense.
 
-## 6. Session cookie và opaque token cũng theo nguyên tắc này
+## 6. Session cookies and opaque tokens follow the same principle
 
-Không phải credential nào cũng là JWT:
+Not every credential is a JWT:
 
-- **Server-side session:** Cookie thường chứa session ID ngẫu nhiên. Server tra cứu session ID trong kho phiên, kiểm tra hạn, thu hồi, trạng thái người dùng và các điều kiện cần thiết. Không coi ID tự gửi hoặc cookie JSON chưa xác thực là bằng chứng quyền.
-- **Signed/encrypted cookie:** Nếu cookie mang dữ liệu trạng thái, server phải xác thực MAC/chữ ký hoặc cơ chế mã hóa có xác thực, kiểm thời hạn và chính sách xoay khóa. Mã hóa đơn thuần không thay thế yêu cầu xác thực tính toàn vẹn. Giá trị trạng thái có thể cũ dù chữ ký hợp lệ.
-- **Opaque access token:** API không đọc claim từ chuỗi token. API xác minh qua authorization server/introspection endpoint đáng tin, hoặc session/token store nội bộ; kiểm tra `active`, issuer/client/audience/scope và thời hạn theo giao thức. Kết quả introspection vẫn cần đi qua quyết định quyền trên tài nguyên.
+- **Server-side session:** Cookies typically hold a random session ID. The server looks up the session ID in the session store, checking expiry, revocation, user status, and required conditions. Never treat client-chosen IDs or unauthenticated JSON cookies as proof of permission.
+- **Signed/encrypted cookie:** If a cookie carries state data, the server must verify MAC/signatures or authenticated encryption, expiration, and key rotation policies. Encryption alone does not replace integrity verification. State values can also be stale despite valid signatures.
+- **Opaque access token:** The API does not read claims from the token string. It verifies via a trusted authorization server/introspection endpoint or internal session/token store; checking `active`, issuer/client/audience/scope, and expiration per protocol. Introspection outcomes must still pass through resource-level authorization decisions.
 
-Với ứng dụng dùng cookie trình duyệt, còn phải thiết lập `Secure`, `HttpOnly`, `SameSite` phù hợp và phòng chống CSRF cho request thay đổi trạng thái. Các thuộc tính cookie giúp giảm rủi ro ở trình duyệt nhưng **không thay thế** xác minh phiên và phân quyền server-side.
+For browser cookie apps, also set appropriate `Secure`, `HttpOnly`, `SameSite`, and CSRF protections on state-changing requests. Cookie attributes mitigate browser risks, **not** replace server-side session verification and authorization.
 
-## 7. Lỗi triển khai thường gặp và cách sửa
+## 7. Common implementation flaws and fixes
 
-| Sai lầm | Rủi ro | Cách sửa |
+| Mistake | Risk | Fix |
 | --- | --- | --- |
-| `JSON.parse` payload JWT rồi đọc `isAdmin` | Client tự sửa claim | Bắt buộc xác minh JWT trước khi tạo principal |
-| Chỉ kiểm chữ ký, bỏ `iss`/`aud`/loại token | Dùng token từ nguồn khác hoặc nhầm ID token thành access token | Cấu hình issuer, audience, algorithm và profile token cố định |
-| Chấp nhận `alg` hoặc URL JWKS do token đề xuất | Nhầm thuật toán hoặc lấy khóa không đáng tin | Danh sách thuật toán và nguồn khóa nằm trong cấu hình server |
-| Dùng `tenant_id` từ URL/header làm bằng chứng membership | Truy cập chéo tenant (IDOR/BOLA) | Kiểm membership và truy vấn tài nguyên theo tenant |
-| Coi vai trò trong JWT là luôn hiện hành | Tiếp tục có quyền sau thu hồi | Chính sách TTL, kiểm quyền hiện hành, introspection/revocation hoặc version phù hợp |
-| Chỉ khóa nút trên frontend | Gọi API trực tiếp vượt quyền | Kiểm policy ở server trên mọi đường truy cập |
-| Gateway thêm `X-User` nhưng backend vẫn nhận header từ Internet | Giả mạo danh tính trong header | Chặn truy cập trực tiếp, loại header client, bảo vệ kênh gateway-backend |
-| Khi JWKS hoặc kho phiên lỗi thì bỏ qua xác minh | Fail open và vượt kiểm soát | Từ chối request hoặc trả lỗi tạm thời, giám sát sự cố |
-| Ghi access token/refresh token vào log | Rò rỉ credential có thể tái sử dụng | Ghi mã lỗi, request ID và metadata an toàn, không ghi token thô |
+| `JSON.parse` JWT payload and read `isAdmin` | Client can tamper with claims | Require full JWT verification before building principal |
+| Checking signature only, skipping `iss`/`aud`/token type | Token from another source or ID token mistaken for access token | Configure fixed issuer, audience, algorithm, and token profile |
+| Accepting `alg` or JWKS URL proposed by token | Algorithm confusion or untrusted key injection | Keep algorithm allowlists and key sources in server config |
+| Using `tenant_id` from URL/header as proof of membership | Cross-tenant access (IDOR/BOLA) | Check membership and query resources scoped by tenant |
+| Treating roles in JWT as always current | Access persists after revocation | Appropriate TTLs, current permission lookups, introspection/revocation, or versions |
+| Only disabling buttons on frontend | Direct API calls bypass controls | Enforce server-side policies across all access paths |
+| Gateway adds `X-User` while backend still accepts external headers | Identity spoofing in headers | Block direct access, strip client headers, secure gateway-backend channel |
+| Skipping verification when JWKS or session store fails | Fail open and control bypass | Reject requests or return transient errors; monitor incidents |
+| Logging access tokens or refresh tokens | Credential leakage enabling reuse | Log error codes, request IDs, and safe metadata; never raw tokens |
 
-## 8. Kiểm thử: hãy cố tình đưa claim sai
+## 8. Testing: intentionally send bad claims
 
-Các tình huống dưới đây là test bắt buộc cho một endpoint yêu cầu đăng nhập và phân quyền theo tenant:
+The scenarios below are mandatory tests for an endpoint requiring login and tenant-scoped authorization:
 
-| Ca thử | Kết quả mong đợi |
+| Test case | Expected outcome |
 | --- | --- |
-| Không có token, token bị sửa payload, token sai chữ ký hoặc `alg: none` | **401** |
-| Token hết hạn, chưa đến `nbf`, sai issuer hoặc sai audience | **401** |
-| ID token/refresh token được gửi vào endpoint chỉ chấp nhận access token | **401** |
-| Access token hợp lệ nhưng chủ thể đã bị vô hiệu hóa, phiên/token bị thu hồi theo chính sách | Từ chối; thường **401** tùy hợp đồng xác thực |
-| Token hợp lệ, user không còn membership tenant | **403** hoặc **404** theo chính sách chống lộ thông tin |
-| User là admin của tenant A nhưng gọi báo cáo tenant B | **403/404**, không trả dữ liệu B |
-| User có quyền đọc báo cáo nhưng gọi hành động xóa | **403** |
-| Client tự thêm `X-Role: admin` hoặc đổi `tenant_id` | Không thay đổi kết quả kiểm tra server |
-| User có membership, tài nguyên cùng tenant và policy cho phép hành động | Thành công, đúng phạm vi dữ liệu |
+| Missing token, tampered payload, bad signature, or `alg: none` | **401** |
+| Expired token, before `nbf`, wrong issuer, or wrong audience | **401** |
+| ID token/refresh token sent to an access-token-only endpoint | **401** |
+| Valid access token but subject disabled or session/token revoked per policy | Rejected; typically **401** per authentication contract |
+| Valid token, user lacks tenant membership | **403** or **404** per non-disclosure policy |
+| User is admin of tenant A but requests tenant B report | **403/404**, no B data returned |
+| User has report read permission but calls delete action | **403** |
+| Client injects `X-Role: admin` or alters `tenant_id` | Does not alter server check outcomes |
+| User has membership, same-tenant resource, and policy allows action | Succeeds within proper data scope |
 
-Cần kiểm cả HTTP endpoint, job nền, GraphQL resolver, export, search và các đường truy cập đến cùng một tài nguyên. Đặc biệt kiểm trường hợp role/tenant thay đổi giữa hai request, cache quyền chưa hết hạn, khóa ký xoay vòng, cũng như hệ thống không truy cập được issuer/JWKS. Giá trị trả về không được làm lộ tài nguyên xuyên tenant, kể cả thông qua thông báo lỗi chi tiết.
+Test across HTTP endpoints, background jobs, GraphQL resolvers, exports, search, and alternative paths to the same resource. Specifically test role/tenant changes between two requests, warm permission caches, signing key rotation, and unreachable issuer/JWKS scenarios. Returned payloads must never leak cross-tenant resources, even through verbose error messages.
 
-## 9. Bài tập áp dụng
+## 9. Practice exercise
 
-**Tình huống:** Token có chữ ký hợp lệ, `sub = user-42`, `role = editor`, `tenant_id = tenant-a`, `exp` còn hiệu lực. Client gọi `PATCH /tenants/tenant-b/documents/doc-7` và gửi thêm `X-Role: admin`. Trong cơ sở dữ liệu, `user-42` chỉ là editor của tenant A; `doc-7` thuộc tenant B.
+**Scenario:** A token has a valid signature, `sub = user-42`, `role = editor`, `tenant_id = tenant-a`, and an unexpired `exp`. The client calls `PATCH /tenants/tenant-b/documents/doc-7` and also sends `X-Role: admin`. In the database, `user-42` is only an editor in tenant A; `doc-7` belongs to tenant B.
 
-1. Server có được lấy `X-Role` để cho phép cập nhật không?
-2. Việc token hợp lệ có đủ để cập nhật `doc-7` không?
-3. Tối thiểu server phải kiểm tra những dữ liệu nào?
+1. Can the server read `X-Role` to permit the update?
+2. Is having a valid token enough to update `doc-7`?
+3. At a minimum, which data must the server verify?
 
-**Đáp án gợi ý:** (1) Không, header do client tự đặt không chứng minh vai trò. (2) Không, token chỉ giúp xác thực danh tính và những claim thuộc hợp đồng issuer. (3) Xác minh credential, xác định principal; kiểm tra membership của principal trong tenant B; truy vấn tài liệu theo `id + tenant B`; kiểm quyền `document:update` và các điều kiện ABAC hiện hành. Do thiếu membership tenant B, request phải bị từ chối trước khi cập nhật.
+**Suggested answers:** (1) No, client-supplied headers do not prove roles. (2) No, the token only helps authenticate identity and claims covered by the issuer contract. (3) Verify the credential and identify the principal; check the principal's membership in tenant B; query the document by `id + tenant B`; verify `document:update` permission and current ABAC conditions. Due to missing tenant B membership, the request must be rejected prior to updating.
 
-**Quy tắc dùng khi review code:** Mọi đường đi từ `claim` đến `allow` phải trả lời được: *claim đến từ nguồn nào, đã được xác minh ra sao, phù hợp với API nào, còn mới đến đâu, và policy nào xác nhận quyền trên đúng tài nguyên/tenant?* Nếu còn mắt xích chưa được chứng minh, chưa được cấp quyền.
+**Code review rule of thumb:** Every path from `claim` to `allow` must answer: *where did the claim come from, how was it verified, which API is it meant for, how fresh is it, and which policy confirms permission on the exact resource/tenant?* If any link remains unproven, do not grant access.

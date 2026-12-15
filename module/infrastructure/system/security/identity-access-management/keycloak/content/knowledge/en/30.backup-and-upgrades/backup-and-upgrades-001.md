@@ -1,400 +1,400 @@
-# Dữ liệu cần sao lưu ngoài realm export
+# Data to Back Up Beyond Realm Export
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Một file realm export có thể chứa nhiều cấu hình danh tính, nhưng không phải bản sao phục hồi đầy đủ của hệ thống Keycloak. Nếu database mất, registry không còn image cũ, kho bí mật không truy cập được hoặc private key TLS không còn, có file JSON chưa chắc giúp dịch vụ đăng nhập hoạt động lại đúng và an toàn.
+A realm export file may contain many identity configurations, but it is not a complete recovery copy of a Keycloak system. If the database is lost, the registry no longer holds the old image, the secret store is inaccessible, or the TLS private key is gone, having a JSON file does not guarantee that the login service can resume operating correctly and securely.
 
-Bài mở đầu chương **Sao lưu và nâng cấp** giúp bạn:
+This opening lesson of the **Backup and Upgrades** chapter helps you:
 
-- Phân biệt realm export, backup database và bộ tài sản phục hồi hệ thống.
-- Kiểm kê dữ liệu, khóa, bí mật, cấu hình và artifact ngoài export.
-- Xây dựng một backup set có phiên bản và các phụ thuộc nhất quán.
-- Bảo vệ bản sao như tài sản an ninh có giá trị cao.
-- Định nghĩa điều kiện restore thành công và thử các luồng quan trọng.
-- Xử lý nguy cơ phục hồi lại quyền, phiên hoặc credential đã bị thu hồi.
+- Distinguish between a realm export, a database backup, and a system recovery asset set.
+- Inventory data, keys, secrets, configurations, and artifacts outside the export.
+- Build a versioned backup set with consistent dependencies.
+- Protect backups as high-value security assets.
+- Define conditions for a successful restore and test critical flows.
+- Address the risk of resurrecting revoked permissions, sessions, or credentials.
 
-Ví dụ sử dụng Keycloak làm nền tảng danh tính tập trung cho nhiều ứng dụng OIDC/SAML, có LDAP, SMTP và IdP ngoài. Nội dung áp dụng cho hạ tầng bảo mật chung, độc lập ngôn ngữ/framework ứng dụng. Cách backup cụ thể phải theo release, database và topology được tổ chức chọn.
+Examples use Keycloak as a centralized identity platform for multiple OIDC/SAML applications, with LDAP, SMTP, and external IdPs. The content applies to general security infrastructure, independent of application languages/frameworks. Specific backup methods must follow the release, database, and topology chosen by the organization.
 
-## 1. Realm export giải quyết phần nào?
+## 1. What Does a Realm Export Cover?
 
-### 1.1. Export là biểu diễn dữ liệu theo một cơ chế
+### 1.1. An Export Is a Data Representation Under a Specific Mechanism
 
-Keycloak có export/import qua CLI và một số chức năng qua Admin Console. Phạm vi, dữ liệu nhạy cảm và điều kiện nhất quán không giống nhau. Không nên gọi mọi file tải từ giao diện là “backup toàn bộ realm”.
+Keycloak provides export/import via the CLI and certain capabilities through the Admin Console. Their scope, sensitive data handling, and consistency conditions differ. Not every file downloaded from the UI should be called a "full realm backup."
 
-Hướng dẫn hiện hành nêu CLI export không bao gồm user/admin events, persisted sessions, workflow state và revoked tokens. Tính nhất quán của export không được bảo đảm nếu các node tiếp tục thay đổi dữ liệu; tài liệu yêu cầu quy trình dừng phù hợp trước CLI export. Xem [Keycloak: Importing and exporting realms](https://www.keycloak.org/server/importExport).
+Current documentation states that CLI export does not include user/admin events, persisted sessions, workflow state, and revoked tokens. Export consistency is not guaranteed if nodes continue modifying data; the documentation requires an appropriate shutdown procedure before running a CLI export. See [Keycloak: Importing and exporting realms](https://www.keycloak.org/server/importExport).
 
-Một export bỏ qua user theo tùy chọn càng không thể được dùng như bản sao danh tính đầy đủ. Partial export ở giao diện có phạm vi khác và có thể che giá trị nhạy cảm; chuỗi đã che không phải credential để khôi phục.
+An export that optionally omits users is even less suitable as a complete identity backup. A partial export in the UI has a different scope and may mask sensitive values; masked strings are not credentials that can be restored.
 
-### 1.2. Không suy từ tên file
+### 1.2. Do Not Infer from Filename
 
-Để biết artifact có gì, ghi:
+To know what an artifact contains, record:
 
 ```text
-Cơ chế tạo: CLI / Admin Console / công cụ khác
-Release và tùy chọn
-Realm/phạm vi được chọn
-Có/không dữ liệu người dùng theo quy trình
-Điều kiện nhất quán lúc tạo
-Những dữ liệu không được cơ chế bao phủ
-Cách bảo vệ và cách thử import
+Creation mechanism: CLI / Admin Console / other tool
+Release and options
+Selected realm/scope
+Whether user data is included per procedure
+Consistency conditions at creation time
+Data not covered by the mechanism
+Protection method and import test procedure
 ```
 
-Một file lớn hoặc có tên `full-backup.json` không chứng minh đầy đủ. Cũng không được mặc định file export là đã an toàn để đưa vào Git vì một số trường trên UI hiển thị dấu che.
+A large file or one named `full-backup.json` does not prove completeness. Nor should an export file be assumed safe to commit to Git just because some fields appear masked in the UI.
 
-### 1.3. Vai trò đúng của export
+### 1.3. The Right Role for Exports
 
-Export có thể hữu ích cho migration, dựng cấu hình hoặc một số kịch bản phục hồi trong phạm vi đã kiểm chứng. Nó nên được đặt cạnh backup/database/configuration strategy, không thay toàn bộ các phần đó.
+Exports can be useful for migration, configuration provisioning, or certain recovery scenarios within a verified scope. They should be placed alongside a backup/database/configuration strategy, not replace all of those parts.
 
-Nếu tổ chức chọn một quy trình export/import cho mục tiêu cụ thể, phải chấp nhận và thử những giới hạn của mục tiêu đó, không giữ nguyên lời hứa bảo toàn mọi phiên và lịch sử như một bản restore đầy đủ.
+If an organization selects an export/import procedure for a specific goal, it must accept and test the limitations of that goal rather than keeping the promise of preserving all sessions and history like a full restore.
 
-## 2. Bộ phục hồi cần ba nhóm tài sản
+## 2. A Recovery Set Requires Three Asset Groups
 
 ```mermaid
 flowchart LR
-    D[Dữ liệu bền và trạng thái cần giữ] --> R[Hệ thống khôi phục được]
-    A[Artifact và cấu hình tương thích] --> R
-    K[Khóa, bí mật và quyền truy cập phụ thuộc] --> R
-    R --> V[Kiểm chứng đăng nhập, token, quyền và tích hợp]
+    D[Durable data and required state] --> R[Recoverable system]
+    A[Compatible artifacts and configuration] --> R
+    K[Keys, secrets, and dependent access rights] --> R
+    R --> V[Verify login, tokens, permissions, and integrations]
 ```
 
-Cần biết cả **giá trị** lẫn **khả năng truy cập giá trị**. Có một tham chiếu Vault mà không có quyền đọc không đủ; có backup đã mã hóa mà mất khóa giải mã cũng không đủ.
+You need both the **values** and the **ability to access those values**. Having a Vault reference without read permissions is insufficient; having an encrypted backup without the decryption key is also insufficient.
 
-Một số tài sản có thể tái tạo từ nguồn được quản lý thay vì sao chép file nguyên trạng. Điều kiện là nguồn đó tồn tại, có thể truy cập khi sự cố xảy ra và việc tái tạo đã được đo trong RTO.
+Some assets can be regenerated from a managed source rather than copied as raw files. The condition is that the source exists, is accessible during an incident, and regeneration time has been measured within RTO.
 
-## 3. Database: nền tảng của trạng thái bền
+## 3. Database: The Foundation of Durable State
 
-### 3.1. Phạm vi cần kiểm kê
+### 3.1. Scope to Inventory
 
-Database có thể chứa dữ liệu người dùng, client, role, group, realm, cấu hình, credential/khóa theo provider, các trạng thái phiên và dữ liệu khác theo phiên bản/tính năng. Events chỉ có trong nguồn tương ứng khi thực sự được cấu hình lưu; listener bên ngoài có kho riêng.
+The database may contain users, clients, roles, groups, realms, configurations, provider-managed credentials/keys, session states, and other data depending on the version/features. Events exist in the corresponding store only if actually configured to persist; external listeners have their own storage.
 
-Không chọn vài bảng nhìn có vẻ quan trọng rồi dump riêng mà coi là backup hỗ trợ. Quan hệ schema, metadata migration và tính nhất quán transaction cần được giữ bằng phương pháp của database được chọn.
+Do not pick a few tables that look important and dump them separately as a supported backup. Schema relationships, migration metadata, and transaction consistency must be preserved using the chosen database's supported method.
 
-Hướng dẫn nâng cấp yêu cầu backup database theo tài liệu của hệ quản trị; xem [Keycloak Upgrading Guide](https://www.keycloak.org/docs/latest/upgrading/).
+The upgrade guide requires backing up the database according to the DBMS documentation; see [Keycloak Upgrading Guide](https://www.keycloak.org/docs/latest/upgrading/).
 
-### 3.2. Backup database nhất quán khác copy thư mục
+### 3.2. Consistent Database Backup Differs from Directory Copy
 
-Dùng cơ chế backup/snapshot/PITR được database hoặc dịch vụ managed hỗ trợ. Xác định:
+Use a backup/snapshot/PITR mechanism supported by the database or managed service. Determine:
 
-- Backup có nhất quán transaction không?
-- Điểm thời gian nào có thể khôi phục?
-- Cần full backup, incremental hoặc log chain nào?
-- Dữ liệu/schema, quyền, cấu hình và khóa mã hóa nào nằm ngoài artifact?
-- Restore cần phiên bản engine hoặc điều kiện tương thích nào?
+- Is the backup transactionally consistent?
+- Which points in time can be recovered?
+- Which full backups, incrementals, or log chains are required?
+- Which data/schemas, permissions, configurations, and encryption keys lie outside the artifact?
+- Which engine version or compatibility conditions does restore require?
 
-Không copy trực tiếp file database đang hoạt động bằng công cụ file thông thường rồi giả định nó nhất quán. Không coi snapshot của một volume là đủ nếu phương pháp database cần phối hợp/log bổ sung.
+Do not directly copy live database files with ordinary file utilities and assume consistency. Do not treat a single volume snapshot as sufficient if the database method requires coordination or additional logs.
 
-### 3.3. Không áp quy tắc CLI export cho mọi loại backup
+### 3.3. Do Not Apply CLI Export Rules to Every Backup Type
 
-Yêu cầu dừng các node để bảo đảm CLI export không đồng nghĩa mọi backup database đều bắt buộc phải tắt Keycloak. Database có thể có phương pháp backup online nhất quán được hỗ trợ.
+The requirement to stop nodes for a consistent CLI export does not mean every database backup requires shutting down Keycloak. Databases may have supported consistent online backup methods.
 
-Chọn theo tài liệu engine/dịch vụ và thử restore. Nếu dùng cửa sổ dừng để đạt một điểm nhất quán cho kế hoạch cụ thể, ghi rõ phạm vi dừng và cách khởi động lại.
+Choose according to engine/service documentation and test the restore. If a shutdown window is used to reach a consistent point for a specific plan, document the shutdown scope and restart procedure.
 
-### 3.4. Replica không thay backup
+### 3.4. Replicas Do Not Replace Backups
 
-Replica hỗ trợ một số mục tiêu sẵn sàng, nhưng xóa nhầm hoặc dữ liệu hỏng về logic có thể được sao chép. Backup/PITR giải quyết khả năng quay lại một trạng thái đã biết.
+Replicas support certain availability goals, but accidental deletions or logical corruption can be replicated. Backups/PITR address the ability to return to a known good state.
 
-Database HA cũng không thay kiểm soát quyền xóa backup. Nếu cùng một credential có thể sửa production và xóa mọi bản sao, phạm vi phục hồi có thể bị mất cùng một sự cố.
+Database HA also does not replace backup deletion access controls. If the same credential can modify production and delete all backups, recovery capability can be lost in a single incident.
 
-## 4. Session và trạng thái không được export bao phủ
+## 4. Sessions and State Not Covered by Export
 
-### 4.1. Phân biệt dữ liệu bền và dữ liệu tạm
+### 4.1. Distinguish Durable State from Ephemeral State
 
-Tùy release và chế độ, user/client/offline session cùng các trạng thái khác có thể được lưu ở database hoặc một cơ chế state tương ứng. Những dữ liệu chỉ ở bộ nhớ không tự có mặt trong database backup.
+Depending on the release and mode, user/client/offline sessions and other states may be stored in the database or a corresponding state mechanism. Data held only in memory is not automatically present in a database backup.
 
-Ghi rõ:
+Document clearly:
 
-| Trạng thái | Câu hỏi phục hồi |
+| State | Recovery Question |
 |---|---|
-| Phiên SSO/user/client lưu bền | Backup có bao phủ và phù hợp policy sau restore không? |
-| Offline access | Grant và dữ liệu phía client/nguồn ngoài còn khớp không? |
-| Authentication flow đang dở | Có chấp nhận người dùng phải bắt đầu lại không? |
-| Login failure/replay/revocation state | Nằm ở đâu trong release/topology, restore có thể làm cũ trạng thái nào? |
-| Workflow/extension state | Có nguồn dữ liệu ngoài hoặc store riêng không? |
+| Persisted SSO/user/client sessions | Does the backup cover them and do they align with post-restore policy? |
+| Offline access | Do grants and client/external source data still match? |
+| In-progress authentication flows | Is it acceptable for users to restart them? |
+| Login failure/replay/revocation state | Where does it reside in this release/topology, and which states could a restore make stale? |
+| Workflow/extension state | Is there an external data source or separate store? |
 
-Không đưa ra lời hứa “mọi người vẫn đăng nhập như cũ” chỉ dựa vào việc user record còn. Cũng không cố chụp mọi bộ nhớ cache như một phương pháp chung nếu kiến trúc không hỗ trợ phục hồi chúng theo cách đó.
+Do not promise "everyone stays logged in as before" based solely on user records remaining intact. Nor should you attempt to snapshot arbitrary caches as a general method if the architecture does not support restoring them that way.
 
-### 4.2. Phục hồi trạng thái cũ có tác động an ninh
+### 4.2. Restoring Old State Has Security Implications
 
-Một backup trước lúc thu hồi quyền có thể chứa role hoặc grant cũ. Một session đã bị kết thúc sau thời điểm backup có thể xuất hiện lại trong trạng thái được khôi phục nếu cơ chế đó được backup bao phủ.
+A backup taken before a permission revocation may still contain the old role or grant. A session terminated after the backup point may reappear in the restored state if that mechanism is covered by the backup.
 
-Cần kế hoạch đối chiếu những thay đổi an ninh sau điểm restore: khóa bị lộ, credential đã xoay, quyền đã thu hồi, tài khoản bị vô hiệu hóa và yêu cầu riêng tư đã xử lý.
+Plan to reconcile security changes made after the restore point: compromised keys, rotated credentials, revoked permissions, disabled accounts, and processed privacy requests.
 
-Đăng xuất ở Keycloak không tự làm mọi API xác minh JWT cục bộ bỏ token cũ ngay. Khi cần rút quyền khẩn cấp sau restore, phải phối hợp nơi thực sự chấp nhận token theo thiết kế, không chỉ thay trạng thái database.
+Logging out in Keycloak does not automatically cause every API that verifies JWTs locally to reject old tokens immediately. When emergency access revocation is needed after a restore, coordinate at the components that actually accept tokens by design, not just by changing database state.
 
-## 5. Artifact và cấu hình server ngoài database
+## 5. Server Artifacts and Configuration Outside the Database
 
-### 5.1. Giữ phiên bản có thể tái tạo
+### 5.1. Keep Reproducible Versions
 
-Bộ phục hồi cần biết:
+The recovery set must specify:
 
-- Bản phân phối và release Keycloak.
-- Image digest hoặc artifact checksum được phê duyệt.
-- Build options và feature flags.
-- Các thành phần tùy chỉnh đã đóng gói.
-- Phiên bản Operator/CRD nếu dùng.
-- Môi trường nền và điều kiện tương thích cần thiết.
+- Keycloak distribution and release.
+- Approved image digest or artifact checksum.
+- Build options and feature flags.
+- Packaged custom components.
+- Operator/CRD version if used.
+- Underlying runtime environment and required compatibility conditions.
 
-Không chỉ lưu một tag `latest` hoặc đường tải bên ngoài không có kế hoạch duy trì. Nếu registry gốc không khả dụng trong sự cố, phải biết artifact còn ở đâu và ai có quyền lấy.
+Do not store only a `latest` tag or an external download URL without a maintenance plan. If the original registry is unavailable during an incident, you must know where the artifact still resides and who has permission to retrieve it.
 
-### 5.2. Cấu hình có hiệu lực đến từ nhiều nguồn
+### 5.2. Effective Configuration Comes from Multiple Sources
 
-Tệp `keycloak.conf` chưa chắc là nguồn duy nhất. CLI, environment, nguồn bí mật và cấu hình do nền tảng sinh có thể ghi đè. Xem [Keycloak: Configuring Keycloak](https://www.keycloak.org/server/configuration).
+The `keycloak.conf` file may not be the only source. CLI arguments, environment variables, secret sources, and platform-generated configurations can override it. See [Keycloak: Configuring Keycloak](https://www.keycloak.org/server/configuration).
 
-Sao lưu hoặc tái tạo được:
+Ensure these can be backed up or regenerated:
 
-| Thành phần | Ví dụ |
+| Component | Examples |
 |---|---|
-| File/config được quản lý | Database host, hostname, TLS paths, logging |
-| Runtime arguments | Những tham số triển khai thực tế |
-| Environment không nhạy cảm | Giá trị theo môi trường và mapping |
-| Secret references | Tên/alias/version và cách phân giải |
-| Build metadata | Engine/tính năng và artifact tương ứng |
-| Chính sách vận hành | Queue, pool, cache và cấu hình topology được hỗ trợ |
+| Managed files/configs | Database host, hostname, TLS paths, logging |
+| Runtime arguments | Actual deployment parameters |
+| Non-sensitive environment | Per-environment values and mappings |
+| Secret references | Name/alias/version and resolution method |
+| Build metadata | Engine/features and corresponding artifact |
+| Operational policies | Supported queue, pool, cache, and topology settings |
 
-Không dump mọi environment có secret vào một file “backup cấu hình” đọc rộng. Tách giá trị bí mật khỏi metadata của backup set.
+Do not dump all environment variables containing secrets into a broadly readable "config backup" file. Separate secret values from backup set metadata.
 
-### 5.3. Theme và provider/extension
+### 5.3. Themes and Providers/Extensions
 
-Theme, template email, tài nguyên giao diện và provider tùy chỉnh có thể ảnh hưởng đăng nhập/MFA/federation. Một database restore không tự cung cấp các file hoặc image chứa chúng.
+Themes, email templates, UI assets, and custom providers can affect login, MFA, and federation. A database restore does not automatically supply the files or images containing them.
 
-Giữ source/artifact được quản lý, checksum, dependency và hướng dẫn build/deploy tương ứng. Việc có source không bảo đảm build được ngay khi dependency bên ngoài không còn; tùy RTO, cần giữ artifact đã được phê duyệt.
+Retain managed source/artifacts, checksums, dependencies, and corresponding build/deploy instructions. Having source code does not guarantee an immediate build if external dependencies disappear; depending on RTO, keep approved prebuilt artifacts.
 
-Không tự sao chép một provider cũ sang release mới rồi coi là phục hồi tương thích. Phải theo đường nâng cấp và kiểm thử chức năng thực tế.
+Do not blindly copy an old provider onto a new release and assume compatible recovery. Follow the upgrade path and run real functional tests.
 
-## 6. Khóa, chứng thư và kho bí mật
+## 6. Keys, Certificates, and Secret Stores
 
-### 6.1. Khóa ký realm
+### 6.1. Realm Signing Keys
 
-Xác định vật liệu khóa nằm trong database, file provider, kho ngoài hay thiết bị quản lý khóa. Không mặc định export nào cũng chứa đầy đủ private key hoặc mọi tham chiếu cần thiết.
+Determine whether key material resides in the database, a file provider, an external store, or a key management device. Do not assume any export contains all private keys or every required reference.
 
-Nếu nguồn khóa ở ngoài, cần kế hoạch phục hồi **khả năng sử dụng khóa** theo cơ chế của nguồn đó. Với khóa không được phép export, không tìm cách xuất trái chính sách; dựa vào backup/HA/recovery được nhà cung cấp hỗ trợ và quyền được ủy quyền.
+If keys are stored externally, plan to restore **the ability to use the keys** via that source's mechanism. For non-exportable keys, do not attempt to extract them against policy; rely on provider-supported backup/HA/recovery and authorized permissions.
 
-Khôi phục realm nhưng mất khóa phù hợp có thể ảnh hưởng xác minh/đăng nhập, token/cookie hoặc trust đã cấu hình. Thay khóa bằng một cặp mới là một quyết định xoay/khôi phục tin cậy, không phải cách thay file tương đương không có tác động.
+Restoring a realm while losing the appropriate keys can break verification/login, tokens/cookies, or established trusts. Replacing a key with a new pair is a trust rotation/recovery decision, not a zero-impact file swap.
 
-### 6.2. TLS server, client và trust material
+### 6.2. Server TLS, Client TLS, and Trust Material
 
-Cần có hoặc tái cấp được:
+Must retain or be able to reissue:
 
-- Chứng thư/private key tại proxy hoặc listener Keycloak.
-- Chứng thư/private key client cho mTLS nếu có.
-- CA/truststore phù hợp database, LDAP, IdP hoặc peer.
-- Cấu hình hostname/SAN và vị trí kết thúc TLS.
-- Cơ chế cấp mới, thời hạn và quyền truy cập CA/kho khóa.
+- Certificates/private keys at the proxy or Keycloak listener.
+- Client certificates/private keys for mTLS if applicable.
+- CA/truststores matching the database, LDAP, IdPs, or peers.
+- Hostname/SAN configuration and TLS termination point.
+- Renewal mechanism, validity period, and CA/keystore access permissions.
 
-Chứng thư công khai có thể tái cấp trong một số thiết kế, nhưng quá trình đó cần nằm trong RTO và được thử. Không giả định private key cũ còn an toàn nếu sự cố có khả năng xâm phạm.
+Public certificates can be reissued in some designs, but that process must fit within RTO and be tested. Do not assume old private keys remain safe if an incident involves potential compromise.
 
-### 6.3. Mật khẩu và client secret ngoài realm export
+### 6.3. Passwords and Client Secrets Outside Realm Export
 
-Ví dụ các credential cần kiểm kê:
+Examples of credentials to inventory:
 
-| Credential | Nguồn cần đối chiếu khi restore |
+| Credential | Source to Reconcile on Restore |
 |---|---|
-| Database account | Database và kho cấp credential hiện hành |
-| LDAP bind | Directory account và quyền thực tế |
-| SMTP | Dịch vụ mail/tài khoản gửi |
-| OIDC IdP client secret | Bản đăng ký client tại IdP ngoài |
-| Secret cho extension | Hệ thống đích và provider tương ứng |
-| Registry/backup access | IAM và kho artifact/backup |
+| Database account | Database and current credential issuer/store |
+| LDAP bind | Directory account and actual permissions |
+| SMTP | Mail service / sending account |
+| OIDC IdP client secret | Client registration at the external IdP |
+| Extension secrets | Target system and corresponding provider |
+| Registry/backup access | IAM and artifact/backup repositories |
 
-Một tham chiếu `${vault...}` trong cấu hình không phải bản sao giá trị. Một Secret Kubernetes được khôi phục từ tuần trước có thể chứa credential đã bị nguồn thu hồi hôm qua.
+A `${vault...}` reference in configuration is not a backup of the value. A Kubernetes Secret restored from last week may contain a credential that the source revoked yesterday.
 
-Không lưu vô hạn mọi phiên bản bí mật chỉ để tiện rollback. Xác định những version cần giữ theo mục tiêu, bảo vệ chúng và không tự hồi sinh credential đã bị lộ/thu hồi.
+Do not retain every secret version indefinitely just for convenient rollback. Define which versions to retain based on objectives, protect them, and never automatically resurrect compromised/revoked credentials.
 
-### 6.4. Tránh vòng phụ thuộc khi khôi phục
+### 6.4. Avoid Circular Dependencies During Recovery
 
-Nếu người vận hành phải đăng nhập qua chính Keycloak đang hỏng mới lấy được backup hoặc secret, quy trình có vòng phụ thuộc. Nếu khóa giải mã backup chỉ nằm trong cluster đã mất, có thể không giải mã được bản sao.
+If operators must log in through the broken Keycloak itself to retrieve backups or secrets, the procedure has a circular dependency. If the backup decryption key resides only inside the lost cluster, the backup cannot be decrypted.
 
-Thiết kế quyền khẩn cấp, nguồn khóa và đường truy cập độc lập phù hợp, được giới hạn và kiểm toán. Thử trong diễn tập thay vì chỉ ghi “liên hệ admin”.
+Design appropriate independent emergency permissions, key sources, and access paths that are scoped and audited. Test them in drills instead of merely writing "contact admin."
 
-## 7. Hạ tầng và các nguồn dữ liệu bên ngoài
+## 7. Infrastructure and External Data Sources
 
-### 7.1. Những gì cần tái tạo được
+### 7.1. What Must Be Reproducible
 
 ```text
-DNS và hostname công khai/private
-Load balancer, ingress, proxy routes và TLS mode
-NetworkPolicy/firewall/egress và đường quản trị
-Namespace, service account, RBAC và secret distribution
-Resources, replicas, placement, health checks và drain
-Database endpoint, HA/failover và backup policy
-Monitoring, alert routing và kênh audit
+DNS and public/private hostnames
+Load balancer, ingress, proxy routes, and TLS mode
+NetworkPolicy/firewall/egress and administrative paths
+Namespaces, service accounts, RBAC, and secret distribution
+Resources, replicas, placement, health checks, and drain behavior
+Database endpoint, HA/failover, and backup policy
+Monitoring, alert routing, and audit channels
 ```
 
-Nếu hạ tầng đã được quản lý bằng mã, giữ revision, backend state/lock và quyền truy cập nguồn. Repository còn nhưng state hoặc credential triển khai mất có thể khiến thời gian phục hồi tăng đáng kể.
+If infrastructure is managed as code, retain revisions, backend state/locks, and source access permissions. Having the repository while losing deployment state or credentials can significantly increase recovery time.
 
-Với Kubernetes Operator, lưu CR/CRD/version và các tài nguyên bên ngoài do quy trình sở hữu. Không coi có Operator là đã có backup database tự động hoặc đã sao lưu mọi Secret.
+With the Kubernetes Operator, retain CRs/CRDs/versions and external resources owned by the workflow. Do not assume having an Operator automatically means database backups exist or every Secret is backed up.
 
-### 7.2. LDAP/IdP ngoài không nằm trọn trong Keycloak
+### 7.2. External LDAP/IdPs Do Not Live Wholly Inside Keycloak
 
-Keycloak có thể giữ cấu hình và bản biểu diễn local, nhưng tài khoản nguồn, credential nguồn, mapper hoặc trạng thái ở IdP/LDAP thuộc hệ thống khác.
+Keycloak may hold configurations and local representations, but source accounts, source credentials, mappers, or states at an IdP/LDAP belong to another system.
 
-Cần phối hợp backup/recovery và thứ tự phục hồi theo thẩm quyền từng bên. Không dùng database Keycloak để ghi đè toàn bộ directory, cũng không giả định tài khoản nguồn có thể được tái tạo đầy đủ từ bản local.
+Coordinate backups/recovery and recovery order according to each party's authority. Do not use the Keycloak database to overwrite an entire directory, and do not assume source accounts can be fully reconstructed from local copies.
 
-### 7.3. Ứng dụng và log/SIEM
+### 7.3. Applications and Logs/SIEM
 
-Portal/API có thể giữ session, hồ sơ nghiệp vụ, client credential và bản sao claim. SIEM/event listener có dữ liệu riêng. Database backup Keycloak không bao phủ chúng.
+Portals/APIs may hold sessions, business profiles, client credentials, and claim copies. SIEMs/event listeners have their own data. Keycloak database backups do not cover them.
 
-Xác định cần khôi phục đồng bộ ở mức nào để tránh mapping subject/tenant hoặc trust bị lệch. Không khôi phục một hệ thống danh tính cũ rồi mở traffic mà chưa đánh giá ứng dụng đang giữ trạng thái mới hơn.
+Determine how tightly synchronized recovery must be to avoid mismatched subject/tenant mappings or broken trust. Do not restore an old identity system and open traffic without evaluating applications that hold newer state.
 
-## 8. Tạo backup set có tính nhất quán
+## 8. Creating a Consistent Backup Set
 
-### 8.1. Manifest metadata, không chứa secret thật
+### 8.1. Metadata Manifest Without Real Secrets
 
-Ví dụ mô tả ý định, không phải schema công cụ backup:
+Example illustrating intent, not a specific backup tool schema:
 
 ```yaml
 backupSetId: learning-identity-set-042
 keycloak:
-  release: "<release-da-pin>"
-  imageDigestRef: "<artifact-da-phe-duyet>"
-  configurationRevision: "<revision-cau-hinh>"
-  realmExportRef: "<export-neu-co>"
+  release: "<pinned-release>"
+  imageDigestRef: "<approved-artifact>"
+  configurationRevision: "<configuration-revision>"
+  realmExportRef: "<export-if-any>"
 database:
-  engineVersionRef: "<phien-ban-da-kiem-chung>"
-  recoverablePointRef: "<diem-phuc-hoi-hoac-log-chain>"
-  backupArtifactRef: "<tham-chieu-ban-sao>"
+  engineVersionRef: "<verified-version>"
+  recoverablePointRef: "<recovery-point-or-log-chain>"
+  backupArtifactRef: "<backup-artifact-reference>"
 externalDependencies:
-  secretVersionInventoryRef: "<metadata-duoc-bao-ve>"
-  keyProviderRecoveryRef: "<ke-hoach-khoi-phuc-khoa>"
-  infrastructureRevision: "<revision-ha-tang>"
+  secretVersionInventoryRef: "<protected-metadata>"
+  keyProviderRecoveryRef: "<key-recovery-plan>"
+  infrastructureRevision: "<infrastructure-revision>"
 validation:
-  lastRestoreDrillRef: "<bao-cao-dien-tap>"
+  lastRestoreDrillRef: "<drill-report>"
 ```
 
-Chỉ lưu tham chiếu/metadata an toàn phù hợp quyền đọc. Vị trí backup, account hoặc topology cũng có thể nhạy cảm và cần giới hạn người xem.
+Store only safe references/metadata appropriate for read permissions. Backup locations, accounts, or topology details can also be sensitive and require restricted viewing.
 
-### 8.2. Không cần mọi nguồn cùng timestamp, nhưng phải giải thích được quan hệ
+### 8.2. Sources Do Not Need Identical Timestamps, but Relationships Must Be Explainable
 
-Database, cấu hình và secret có thể có vòng đời khác nhau. Điều cần chứng minh là bộ khôi phục tương thích và đủ để hoạt động đúng ở điểm phục hồi đã chọn.
+Databases, configurations, and secrets can have different lifecycles. What must be proven is that the recovery set is compatible and sufficient to operate properly at the chosen recovery point.
 
-Ví dụ:
+Example:
 
-1. Backup DB lúc 10:00 ghi nhận cấu hình IdP/client của thời điểm đó.
-2. IdP ngoài xoay credential lúc 10:10 và thu hồi cũ.
-3. Mất hệ thống lúc 10:20.
+1. A DB backup at 10:00 captures the IdP/client configuration at that point.
+2. The external IdP rotates the client secret at 10:10 and revokes the old one.
+3. System outage occurs at 10:20.
 
-Khôi phục DB 10:00 không làm credential cũ có hiệu lực trở lại ở IdP. Quy trình phải cấp secret hiện hành/được tạo mới đúng bản đăng ký và xác minh, không chỉ chép lại mọi file cũ.
+Restoring the 10:00 DB does not make the old credential valid again at the IdP. The procedure must supply the current/newly issued secret matching the registration and verify it, rather than blindly restoring all old files.
 
-### 8.3. Điểm có thể phục hồi khác giờ job hoàn tất
+### 8.3. Recoverable Point Differs from Job Completion Time
 
-Một job hoàn tất lúc 11:55 có thể tạo artifact cho điểm dữ liệu 11:30. RPO cần dựa vào điểm phục hồi hiệu lực và độ liên tục log chain, không chỉ nhìn thời gian file mới được ghi.
+A job finishing at 11:55 might produce an artifact representing data as of 11:30. RPO must be based on the effective recovery point and log chain continuity, not just the timestamp when a new file was written.
 
-RTO phải bao gồm lấy quyền/khóa, tải artifact, restore, dựng hạ tầng, cấp secret, kiểm tra và mở traffic. Thời gian restore DB riêng chưa phải thời gian dịch vụ danh tính trở lại đúng chức năng.
+RTO must include acquiring permissions/keys, downloading artifacts, restoring, provisioning infrastructure, supplying secrets, testing, and opening traffic. Database restore time alone is not the time until the identity service functions properly again.
 
-## 9. Bảo vệ backup như nguồn quyền truy cập lớn
+## 9. Protecting Backups as High-Privilege Access Sources
 
-### 9.1. Bí mật và dữ liệu cá nhân
+### 9.1. Secrets and Personal Data
 
-Backup có thể chứa dữ liệu xác thực, khóa, role, liên kết danh tính và thông tin cá nhân. Cấp quyền đọc backup có thể trao khả năng tiếp cận dữ liệu vượt xa một màn hình Admin Console đã che.
+Backups may contain authentication data, keys, roles, identity links, and personal information. Granting read access to backups can expose data far beyond a masked Admin Console screen.
 
-Cần mã hóa phù hợp, quyền tối thiểu, audit, retention và tiêu hủy bản tạm. Bảo vệ cả metadata và khóa giải mã. Không đặt bản duy nhất ở cùng failure domain với production rồi gọi là phương án disaster recovery.
+Apply appropriate encryption, least privilege, auditing, retention, and disposal of temporary copies. Protect both metadata and decryption keys. Do not place the sole copy in the same failure domain as production and call it a disaster recovery plan.
 
-### 9.2. Chống mất hoặc sửa mọi bản sao cùng lúc
+### 9.2. Prevent Simultaneous Loss or Modification of All Copies
 
-Đánh giá tách quyền ghi/xóa backup khỏi quyền vận hành thường ngày. Có thể dùng cơ chế chống sửa/xóa, bản sao độc lập hoặc chính sách tương đương theo yêu cầu; chọn và thử theo hệ thống lưu trữ thực tế.
+Evaluate separating backup write/delete permissions from routine operational permissions. Use immutability/append-only protections, independent copies, or equivalent controls per requirements; select and test according to the actual storage system.
 
-Checksum giúp phát hiện thay đổi/lỗi truyền trong phạm vi của nó. Một checksum nằm cạnh artifact và ai cũng có thể sửa không tự chứng minh nguồn đáng tin. Giữ nguồn metadata hoặc xác thực artifact phù hợp mô hình đe dọa.
+Checksums detect tampering/transmission errors within their scope. A checksum stored alongside the artifact that anyone can modify does not prove a trustworthy source. Maintain metadata sources or artifact authentication suited to the threat model.
 
-### 9.3. Backup trong diễn tập không phải dữ liệu staging thông thường
+### 9.3. Backups in Drills Are Not Ordinary Staging Data
 
-Khôi phục production vào nơi có quyền rộng có thể làm lộ credential và dữ liệu thật, kể cả sau đó mới xóa bớt. Môi trường diễn tập cần cách ly, kiểm soát người truy cập và ngăn gọi hệ thống thật ngoài ý định.
+Restoring production into a broadly accessible environment can expose real credentials and data, even if cleaned up afterward. Drill environments require isolation, access control, and safeguards against unintended calls to real systems.
 
-Tắt/định tuyến email thử, kiểm soát egress và phân biệt issuer/hostname trong diễn tập. Không vô tình gửi email reset hoặc ghi LDAP production từ bản restore dùng để kiểm tra.
+Disable/reroute test emails, restrict egress, and distinguish issuers/hostnames during drills. Never accidentally send password reset emails or write to production LDAP from a restore used for testing.
 
-## 10. Restore drill: chứng minh bằng chức năng và quyền
+## 10. Restore Drill: Proving Functionality and Permissions
 
-### 10.1. Trước khi mở dịch vụ
+### 10.1. Before Opening the Service
 
-1. Chọn backup set và xác nhận tính toàn vẹn/khả năng giải mã.
-2. Dựng môi trường/DB tương thích theo runbook.
-3. Cấp artifact, cấu hình và phụ thuộc bí mật đúng phạm vi.
-4. Kiểm tra schema/version và mọi nguồn state liên quan.
-5. Đối chiếu quyết định an ninh/riêng tư xảy ra sau điểm backup.
-6. Thử luồng và quyền trước khi chuyển traffic theo quy trình.
+1. Select the backup set and confirm integrity/decryption capability.
+2. Provision a compatible environment/DB per the runbook.
+3. Supply artifacts, configurations, and secret dependencies within scope.
+4. Check schema/version and all related state sources.
+5. Reconcile security/privacy decisions made after the backup point.
+6. Test flows and permissions before shifting traffic per procedure.
 
-Không lấy việc process start hoặc health xanh làm tiêu chí duy nhất.
+Do not rely on process startup or green health checks as the sole criterion.
 
-### 10.2. Ma trận kiểm chứng
+### 10.2. Verification Matrix
 
-| Phép thử | Điều cần chứng minh |
+| Test | What Must Be Proven |
 |---|---|
-| Truy cập endpoint | DNS/proxy/TLS/hostname đúng, không dùng đường yếu |
-| Login local | Credential và flow đại diện hoạt động |
-| MFA/khôi phục nếu dùng | Phương thức và dữ liệu cần thiết được phục hồi đúng |
-| OIDC token/refresh | Client, secret, issuer, audience và session policy phù hợp |
-| SAML nếu dùng | Metadata, key/trust và tương quan giao thức đúng |
-| Role/group/tenant | Quyền đúng, truy cập chéo tenant bị từ chối |
-| LDAP/IdP ngoài | Mapping/link/credential khớp nguồn hiện hành |
-| SMTP | Chỉ gửi tới đích thử trong diễn tập, flow hoạt động |
-| Session/offline access | Hành vi đúng mục tiêu chấp nhận, không hứa bảo toàn ngoài phạm vi |
-| Logs/events | Nguồn có trong kế hoạch truy cập được theo policy |
-| Node mới/failover | Cấu hình và secret không phụ thuộc một node cũ |
-| Quyền đã thu hồi/tài khoản đã xử lý | Không được hồi sinh ngoài ý định sau restore |
+| Endpoint access | DNS/proxy/TLS/hostname are correct; no weak path used |
+| Local login | Credentials and representative flows work |
+| MFA/recovery if used | Required methods and data are properly restored |
+| OIDC token/refresh | Client, secret, issuer, audience, and session policy match |
+| SAML if used | Metadata, keys/trust, and protocol correlation are correct |
+| Role/group/tenant | Permissions are accurate; cross-tenant access is denied |
+| External LDAP/IdP | Mappings/links/credentials match the current source |
+| SMTP | Sends only to test targets in drills; flows work |
+| Session/offline access | Behavior matches accepted goals; no promises beyond scope |
+| Logs/events | Planned sources are accessible per policy |
+| New node/failover | Configuration and secrets do not depend on one old node |
+| Revoked permissions / processed accounts | Not unintentionally resurrected after restore |
 
-Dùng tài khoản thử đã chuẩn bị, không ghi token/OTP/private key vào báo cáo. Với dữ liệu thật trong diễn tập, quy trình truy cập phải đúng phạm vi và được bảo vệ.
+Use prepared test accounts, and do not record tokens/OTPs/private keys in reports. When real data is used in a drill, access procedures must be properly scoped and protected.
 
-### 10.3. Đo và cải thiện runbook
+### 10.3. Measure and Improve the Runbook
 
-Ghi thời gian từng giai đoạn, điểm cần người can thiệp, phụ thuộc không có sẵn và lỗi. Cập nhật RTO/RPO từ kết quả, không chỉ giữ mục tiêu dự kiến.
+Record duration per phase, manual intervention points, unavailable dependencies, and errors. Update RTO/RPO from observed results rather than keeping only target estimates.
 
-Thử lại khi thay database, Keycloak release, provider, nguồn secret hoặc kiến trúc backup. Một restore drill cũ không bao phủ tự động mọi thay đổi sau đó.
+Retest whenever the database, Keycloak release, providers, secret sources, or backup architecture change. An old restore drill does not automatically cover subsequent changes.
 
-## 11. Sao lưu trước nâng cấp và phương án quay lại
+## 11. Pre-Upgrade Backups and Rollback Plans
 
-### 11.1. Giữ cả installation và database tương thích
+### 11.1. Keep Both Installation and Database Compatible
 
-Hướng dẫn nâng cấp yêu cầu giữ installation/configuration/themes và backup database. Schema sau nâng cấp có thể không còn tương thích với server cũ; Keycloak không cung cấp rollback schema chung để chỉ đổi image là quay lại được. Xem [Keycloak Upgrading Guide](https://www.keycloak.org/docs/latest/upgrading/).
+The upgrade guide requires preserving installation/configuration/themes and backing up the database. Post-upgrade schemas may no longer be compatible with the old server; Keycloak does not provide a generic schema rollback where swapping the image back suffices. See [Keycloak Upgrading Guide](https://www.keycloak.org/docs/latest/upgrading/).
 
-Vì vậy, phương án rollback cần xét artifact, cấu hình, dữ liệu và secret cùng nhau. Chỉ cho phép rolling update khi đường phiên bản cụ thể được hỗ trợ.
+Therefore, a rollback plan must consider artifacts, configuration, data, and secrets together. Allow rolling updates only when the specific version path is supported.
 
-### 11.2. Quay lại điểm cũ có thể mất thay đổi mới
+### 11.2. Returning to an Old Point Can Lose New Changes
 
-Backup trước nâng cấp không chứa những thay đổi sau đó. Chúng có thể là người dùng mới, password vừa đổi, role vừa thu hồi hoặc credential ngoài vừa xoay.
+Pre-upgrade backups do not contain changes made afterward. These may include new users, changed passwords, revoked roles, or rotated external credentials.
 
-Khi chọn restore, cần đánh giá tác động mất dữ liệu và an ninh, phối hợp hệ thống ngoài và đối chiếu thay đổi quan trọng. Đừng tự nhập lại các thay đổi nhạy cảm bằng dữ liệu không được xác minh.
+When choosing to restore, assess data loss and security impacts, coordinate with external systems, and reconcile critical changes. Do not re-enter sensitive changes from unverified data.
 
-### 11.3. Không mở lại vật liệu đã bị lộ
+### 11.3. Never Reopen Compromised Material
 
-Nếu nguyên nhân sự cố là private key hoặc credential bị lộ, backup chứa giá trị đó không làm nó an toàn trở lại. Tạo vật liệu mới, rút tin cậy/thu hồi ở nơi cần thiết và cập nhật các bên nhận theo kế hoạch.
+If an incident was caused by a leaked private key or credential, a backup containing that value does not make it safe again. Generate new material, revoke trust/credentials where needed, and update relying parties per plan.
 
-Nếu restore vì sự cố xâm nhập, lựa chọn điểm sạch, artifact và quyền truy cập phải là một phần của ứng cứu. Không chỉ phục hồi dịch vụ nhanh rồi để nguyên đường xâm nhập.
+If restoring due to an intrusion, selecting a clean point, clean artifacts, and clean access rights must be part of incident response. Do not merely bring the service back quickly while leaving the intrusion path open.
 
-## 12. Bài tập áp dụng
+## 12. Applied Exercise
 
-Một nhóm lưu realm JSON hằng ngày và database snapshot hằng tuần. Khi mất cluster, họ phát hiện:
+A team saves a daily realm JSON and a weekly database snapshot. When the cluster is lost, they discover:
 
-- JSON là partial export từ Admin Console.
-- Registry không còn image chứa theme/provider tùy chỉnh.
-- Realm dùng Vault reference nhưng quyền lấy secret không được dựng lại.
-- TLS private key nằm trong một Secret cluster đã mất.
-- Database snapshot được chụp trước khi một tài khoản quản trị bị thu hồi quyền.
-- IdP ngoài đã đổi client secret sau snapshot.
+- The JSON is a partial export from the Admin Console.
+- The registry no longer has the image containing custom themes/providers.
+- The realm uses Vault references, but secret-reading permissions were not rebuilt.
+- The TLS private key was inside a lost cluster Secret.
+- The database snapshot was taken before an admin account had its privileges revoked.
+- An external IdP rotated its client secret after the snapshot.
 
-**Yêu cầu:** xác định những tài sản thiếu và kế hoạch phục hồi cần bổ sung.
+**Task:** Identify the missing assets and the recovery plan additions needed.
 
-**Hướng phân tích:**
+**Analysis Guide:**
 
-1. Xác định phạm vi JSON, không dùng partial export thay bản backup đầy đủ. Database snapshot cần được kiểm tra tính nhất quán/restoreability.
-2. Giữ artifact tùy chỉnh hoặc nguồn có khả năng build trong RTO, cùng release/digest/build metadata.
-3. Khôi phục nguồn secret, workload identity/RBAC và resolver/mapping, không chỉ chuỗi tham chiếu.
-4. Khôi phục hoặc tái cấp TLS với private key/hostname đúng theo chính sách, thử bắt tay mới.
-5. Đối chiếu quyền đã thu hồi trước khi mở truy cập, cùng những session/token có tác động theo kiến trúc.
-6. Cấp credential IdP hiện hành/được tạo mới phù hợp, không dùng lại secret đã bị nguồn thu hồi.
-7. Diễn tập login, MFA, token, quyền tenant, federation và node mới; đo toàn bộ thời gian tới lúc dịch vụ đúng chức năng.
+1. Determine the scope of the JSON and do not use a partial export instead of a full backup. The database snapshot must be checked for consistency/restorability.
+2. Retain custom artifacts or source buildable within RTO, along with release/digest/build metadata.
+3. Restore the secret source, workload identity/RBAC, and resolver/mappings—not just reference strings.
+4. Restore or reissue TLS with the proper private key/hostname per policy, and test fresh handshakes.
+5. Reconcile revoked permissions before opening access, along with affected sessions/tokens per architecture.
+6. Supply current/newly generated IdP credentials matching registration; do not reuse a secret revoked by the source.
+7. Drill login, MFA, tokens, tenant permissions, federation, and new nodes; measure total time until the service functions properly.
 
-Mẫu inventory tối thiểu:
+Minimum inventory template:
 
 ```text
-Dữ liệu hoặc tài sản:
-Nguồn sở hữu và nơi lưu:
-Cơ chế backup/tái tạo được hỗ trợ:
-Artifact/version/điểm phục hồi:
-Khóa/quyền/secret phụ thuộc:
-Điều kiện nhất quán và giới hạn:
-Retention, mã hóa và quyền xóa/đọc:
-Cách restore và thứ tự phụ thuộc:
-Tiêu chí kiểm chứng chức năng/an ninh:
-Lần diễn tập gần nhất, thời gian và chủ sở hữu:
+Data or asset:
+Owner and storage location:
+Supported backup/regeneration mechanism:
+Artifact/version/recovery point:
+Dependent keys/permissions/secrets:
+Consistency conditions and limitations:
+Retention, encryption, and delete/read permissions:
+Restore method and dependency order:
+Functional/security verification criteria:
+Last drill date, duration, and owner:
 ```
 
-Bộ sao lưu đủ dùng phải khôi phục được **trạng thái**, **phần mềm/cấu hình** và **quan hệ tin cậy** của hệ thống danh tính. Realm export là một artifact hữu ích trong bộ đó; tính đầy đủ chỉ được chứng minh khi các phụ thuộc ngoài nó cũng có nguồn phục hồi và một restore drill đạt mục tiêu đã định.
+An adequate backup set must restore the **state**, **software/configuration**, and **trust relationships** of the identity system. A realm export is a useful artifact in that set; completeness is only proven when dependencies outside it also have recovery sources and a restore drill meets defined targets.

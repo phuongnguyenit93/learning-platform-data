@@ -1,74 +1,74 @@
-# Production deployment approval
+# Production Deployment Approval
 
-## 1. Vì sao phê duyệt triển khai là một bài toán PAM?
+## 1. Why Is Deployment Approval a PAM Problem?
 
-Production deployment approval là quyết định cho phép một thay đổi cụ thể được triển khai vào môi trường sản xuất trong một phạm vi và khoảng thời gian xác định. Quyết định này cần gắn với nội dung thay đổi, đối tượng triển khai và danh tính thực hiện; một nút “Approve” đứng riêng không đủ để mô tả quyền đã cấp.
+Production deployment approval is the decision permitting a specific change to be deployed into the production environment within a defined scope and time window. This decision must be bound to the change contents, the deployment object, and the executing identity; a standalone "Approve" button is insufficient to describe the privilege granted.
 
-Trong CI/CD, pipeline có thể tạo workload, thay cấu hình mạng, cập nhật dịch vụ, chạy migration hoặc thay đổi quyền của ứng dụng. Vì vậy, pipeline triển khai là một đường truy cập đặc quyền, dù người phê duyệt không trực tiếp đăng nhập máy chủ. PAM phải kiểm soát đường truy cập đó từ lúc có yêu cầu đến khi credential, phiên và quyền tạm thời được thu hồi.
+In CI/CD, pipelines can create workloads, modify network configurations, update services, run migrations, or alter application permissions. Therefore, a deployment pipeline is a privileged access path, even when the approver does not log directly into servers. PAM must control that access path from request time until credentials, sessions, and temporary privileges are revoked.
 
-Ví dụ, một đội muốn đưa image của dịch vụ thanh toán vào production. Điều cần cho phép không phải là “pipeline được làm quản trị viên trong 30 phút”, mà là:
+For example, a team wants to deploy a payment service image into production. What needs to be permitted is not "the pipeline gets to be administrator for 30 minutes," but rather:
 
-> Cho phép danh tính triển khai của pipeline đã xác minh cập nhật đúng dịch vụ thanh toán, tại đúng môi trường và vùng triển khai, bằng đúng artifact đã được phê duyệt, trong cửa sổ hiệu lực; không cho phép sửa chính sách IAM hoặc đọc secret không liên quan.
+> Permit the verified pipeline deployment identity to update specifically the payment service, in the exact environment and deployment region, using the exact approved artifact, within the validity window; forbid modifying IAM policies or reading unrelated secrets.
 
-Bài học này sử dụng PAM theo nghĩa kiểm soát đặc quyền của cả con người và danh tính máy. Mục tiêu là kết nối quyết định phê duyệt với least privilege, quyền vừa đủ và đúng lúc, quản lý credential, giám sát thực thi và bằng chứng có thể đối chiếu.
+This lesson uses PAM in the sense of controlling privileges for both human and machine identities. The objective is to connect the approval decision with least privilege, just-in-time and just-enough access, credential management, execution monitoring, and reconcilable evidence.
 
-## 2. Phân biệt các quyết định dễ bị gộp chung
+## 2. Distinguishing Decisions Commonly Lumped Together
 
-Một lần triển khai thường có nhiều quyết định khác nhau. Tách rõ chúng giúp tránh việc một tín hiệu hợp lệ bị sử dụng như giấy phép cho mọi hành động.
+A deployment often involves several distinct decisions. Separating them prevents a valid signal from being used as a blanket license for every action.
 
-| Quyết định | Câu hỏi cần trả lời | Không tự động cho phép |
+| Decision | Question to Answer | Does Not Automatically Permit |
 | --- | --- | --- |
-| Review mã nguồn | Thay đổi trong mã có được chấp nhận không? | Đưa mọi artifact từ nhánh đó vào production |
-| Chấp nhận artifact | Artifact có nguồn gốc, kiểm thử và kết quả kiểm tra phù hợp không? | Triển khai vào mọi môi trường |
-| Phê duyệt thay đổi | Có chấp nhận tác động kinh doanh và vận hành của thay đổi không? | Cấp quyền hạ tầng ngoài kế hoạch |
-| Phê duyệt triển khai | Có cho phép đúng lần triển khai này trong điều kiện đã nêu không? | Tái sử dụng quyết định cho lần chạy khác |
-| Cấp quyền PAM | Danh tính nào được thực hiện hành động nào, trên tài nguyên nào, trong bao lâu? | Bỏ qua điều kiện phê duyệt hoặc kiểm tra artifact |
-| Xác nhận kết quả | Hệ thống có đạt trạng thái mong muốn sau triển khai không? | Khẳng định mọi credential đã được thu hồi |
+| Source code review | Are the changes in code acceptable? | Moving every artifact from that branch into production |
+| Artifact acceptance | Does the artifact have suitable provenance, tests, and check results? | Deploying into every environment |
+| Change approval | Are the business and operational impacts of the change acceptable? | Granting unplanned infrastructure privileges |
+| Deployment approval | Is this exact deployment permitted under the stated conditions? | Reusing the decision for another run |
+| PAM grant | Which identity may perform which action, on which resource, for how long? | Bypassing approval conditions or artifact checks |
+| Outcome verification | Did the system reach the desired state after deployment? | Confirming that all credentials have been revoked |
 
-Một tổ chức có thể kết hợp một số quyết định trong cùng quy trình, nhưng cần giữ được ý nghĩa và bằng chứng của từng quyết định. Review pull request hôm qua không đồng nghĩa người review đã đồng ý chạy migration vào production tối nay.
+An organization may combine some decisions within the same workflow, yet must preserve the meaning and evidence of each decision. Reviewing a pull request yesterday does not mean the reviewer agreed to run a migration in production tonight.
 
-Phê duyệt cũng không bảo đảm bản phát hành không có lỗi. Nó xác nhận người có thẩm quyền chấp nhận một thay đổi đã được định nghĩa với các điều kiện cụ thể. Kiểm thử, giới hạn quyền và cơ chế phục hồi vẫn cần hoạt động độc lập.
+Approval also does not guarantee a release is bug-free. It confirms that an authorized party accepts a defined change under specific conditions. Testing, privilege constraints, and recovery mechanisms must still operate independently.
 
-## 3. Xác định đối tượng được phê duyệt
+## 3. Defining the Object Being Approved
 
-### 3.1. Phê duyệt một deployment intent
+### 3.1. Approving a Deployment Intent
 
-Deployment intent là mô tả có cấu trúc về điều dự định làm. Tên gọi này không bắt buộc; điều quan trọng là các bên cùng tham chiếu một đối tượng bất biến.
+A deployment intent is a structured description of what is intended to be done. This specific name is not mandatory; what matters is that all parties reference the same immutable object.
 
-Một intent nên thể hiện tối thiểu:
+An intent should express at minimum:
 
-- ID yêu cầu và ID lần triển khai.
-- Dịch vụ, môi trường, tenant hoặc tài khoản hạ tầng và vùng triển khai.
-- Artifact được định danh bằng digest hoặc một định danh bất biến tương đương.
-- Commit và thông tin lần build để phục vụ truy vết nguồn gốc.
-- Phiên bản quy trình triển khai, cấu hình và kế hoạch áp dụng.
-- Danh tính pipeline cùng loại quyền cần cấp.
-- Những hành động được phép, các hành động bị loại trừ và thời hạn.
-- Điều kiện tiên quyết, tiêu chí dừng và phương án phục hồi.
+- Request ID and deployment ID.
+- Service, environment, tenant or infrastructure account, and deployment region.
+- Artifact identified by digest or an equivalent immutable identifier.
+- Commit and build details for provenance traceability.
+- Deployment workflow version, configuration, and application plan.
+- Pipeline identity along with the type of privilege to be granted.
+- Permitted actions, excluded actions, and duration.
+- Preconditions, stop criteria, and recovery plan.
 
-Nếu cấu hình runtime hoặc tập lệnh migration được phát hành tách khỏi image, chỉ khóa digest của image là chưa đủ. Cần khóa các đầu vào có thể thay đổi hành vi triển khai: phiên bản cấu hình, digest script, tham chiếu secret ở dạng không tiết lộ giá trị, tham số có ý nghĩa và kế hoạch thay đổi quyền nếu có.
+If runtime configuration or migration scripts are released separately from the image, locking only the image digest is insufficient. Inputs capable of altering deployment behavior must be locked: configuration version, script digest, non-revealing secret references, significant parameters, and privilege change plans if any.
 
-Không đưa giá trị secret vào intent. Chỉ ghi định danh, phiên bản hoặc dấu vết cần thiết để xác minh đúng nguồn secret theo chính sách của hệ thống.
+Do not place secret values inside the intent. Record only the identifier, version, or fingerprint needed to verify the exact secret source according to system policy.
 
-### 3.2. Vì sao tên nhánh và image tag chưa đủ?
+### 3.2. Why Branch Names and Image Tags Are Not Enough
 
-Tên nhánh mô tả một dòng phát triển, không cố định một nội dung duy nhất theo thời gian. Một image tag cũng có thể được trỏ sang artifact khác tùy cách quản lý registry.
+A branch name describes a line of development, not a single fixed content over time. An image tag can also be repointed to a different artifact depending on registry management.
 
-Nếu người duyệt chấp nhận tag `release-candidate`, rồi tag đó đổi trước khi triển khai, thực thi có thể dùng artifact chưa được xem xét. Đây là khoảng cách giữa thời điểm kiểm tra và thời điểm sử dụng.
+If an approver accepts the `release-candidate` tag, and that tag changes before deployment, execution may use an unreviewed artifact. This is the gap between time of check and time of use.
 
-Một cơ chế ràng buộc phù hợp cần:
+An appropriate binding mechanism must:
 
-1. Chốt artifact bất biến trước khi xin duyệt.
-2. Hiển thị định danh đó trong yêu cầu.
-3. Gắn quyết định duyệt với toàn bộ intent đã chốt.
-4. Kiểm tra lại intent và artifact tại điểm thực thi.
-5. Yêu cầu quyết định mới khi nội dung hoặc phạm vi có ý nghĩa thay đổi.
+1. Lock an immutable artifact before requesting approval.
+2. Display that identifier in the request.
+3. Bind the approval decision to the entire locked intent.
+4. Re-verify the intent and artifact at the point of execution.
+5. Require a new decision when contents or scope change meaningfully.
 
-Có thể dùng digest của bản biểu diễn intent đã chuẩn hóa để phát hiện thay đổi. Tuy nhiên, digest chỉ chứng minh tính nhất quán khi nơi tính, nơi lưu và nơi xác minh đều được bảo vệ. Kẻ có thể sửa cả nội dung lẫn “digest tin cậy” vẫn có thể thay thế yêu cầu.
+A digest of a canonicalized representation of the intent can be used to detect tampering. However, a digest only proves consistency if where it is computed, stored, and verified are all protected. Someone who can alter both the content and the "trusted digest" can still substitute the request.
 
-### 3.3. Ví dụ một intent để thảo luận thiết kế
+### 3.3. Example Intent for Design Discussion
 
-Đây là YAML minh họa dữ liệu, không phải cấu hình chạy trực tiếp của một sản phẩm CI/CD hay PAM:
+This is illustrative YAML data, not a live runnable configuration for a CI/CD or PAM product:
 
 ```yaml
 deployment:
@@ -81,13 +81,13 @@ deployment:
     region: region-a
     namespace: payments
   artifact:
-    digest: "<digest-bat-bien-cua-artifact>"
+    digest: "<immutable-artifact-digest>"
     buildId: build-4812
-    sourceCommit: "<commit-da-xac-minh>"
+    sourceCommit: "<verified-commit>"
     provenanceEvidenceId: provenance-4812
   execution:
-    workflowRevision: "<phien-ban-quy-trinh-da-chot>"
-    configurationDigest: "<digest-cau-hinh>"
+    workflowRevision: "<locked-workflow-revision>"
+    configurationDigest: "<configuration-digest>"
     migrationDigest: null
     workloadIdentity: deploy-payments-prod
     actions:
@@ -99,162 +99,162 @@ deployment:
       - create-unrelated-workload
   approval:
     policyVersion: prod-change-v4
-    intentDigest: "<digest-cua-intent-da-chuan-hoa>"
+    intentDigest: "<canonical-intent-digest>"
     requestedWindow:
       notBefore: "2026-12-02T02:00:00Z"
       notAfter: "2026-12-02T02:30:00Z"
   recovery:
-    approvedArtifactDigest: "<digest-ban-truoc>"
+    approvedArtifactDigest: "<previous-version-digest>"
     procedureRevision: rollback-payments-v3
     databaseRollbackIncluded: false
 ```
 
-Các mục `forbiddenActions` giúp người đọc hiểu phạm vi nhưng không tự tạo ra chính sách cưỡng chế. Hệ thống cấp quyền và nền tảng đích phải thực thi giới hạn tương ứng. Nếu role thực tế vẫn có quyền quản trị toàn tài khoản, một danh sách cấm trong YAML không làm giảm đặc quyền.
+The `forbiddenActions` entries help readers understand scope, but do not by themselves create an enforcement policy. The granting system and target platform must enforce corresponding restrictions. If the actual role still holds full account administrative rights, a forbidden list in YAML does not reduce privilege.
 
-## 4. Phân tách trách nhiệm và thẩm quyền
+## 4. Separation of Duties and Authority
 
-### 4.1. Các vai trò trong một lần triển khai
+### 4.1. Roles in a Deployment
 
-| Vai trò | Trách nhiệm chính | Giới hạn cần có |
+| Role | Primary Responsibility | Required Constraints |
 | --- | --- | --- |
-| Người yêu cầu | Chuẩn bị thay đổi, intent, kết quả kiểm thử và phương án phục hồi | Không tự phê duyệt ngoài ngoại lệ đã quy định |
-| Người phê duyệt | Đánh giá tác động và điều kiện chấp nhận | Chỉ duyệt trong phạm vi được giao |
-| Bộ máy chính sách | Kiểm tra điều kiện, tính hợp lệ của quyết định và quan hệ vai trò | Không nhận kết quả “đã duyệt” từ đầu vào không tin cậy |
-| Dịch vụ PAM hoặc broker | Cấp quyền tạm cho danh tính thực thi đã xác minh | Không cấp rộng hơn intent và chính sách đích |
-| Pipeline triển khai | Thực hiện hành động được cấp phép | Không tự thay intent hoặc tự mở rộng quyền |
-| Người vận hành giám sát | Quan sát rollout, quyết định dừng hoặc kích hoạt phục hồi theo quyền | Không dùng cơ chế dừng để lấy thêm quyền quản trị |
-| Người kiểm tra bằng chứng | Đối chiếu yêu cầu, quyết định, quyền cấp và kết quả | Không phụ thuộc hoàn toàn vào log do pipeline tự ghi |
+| Requester | Prepare the change, intent, test results, and recovery plan | Cannot self-approve outside defined exceptions |
+| Approver | Assess impact and acceptance conditions | Approve only within assigned scope |
+| Policy engine | Check conditions, decision validity, and role relationships | Must not accept an "approved" result from untrusted input |
+| PAM service or broker | Grant temporary privilege to verified execution identity | Must not grant broader access than intent and target policy |
+| Deployment pipeline | Perform permitted actions | Cannot alter intent or self-escalate privileges |
+| Monitoring operator | Observe rollout, decide to halt or trigger recovery per authority | Cannot use halt mechanisms to acquire extra admin privileges |
+| Evidence reviewer | Reconcile request, decision, privilege grant, and outcome | Must not rely solely on logs self-recorded by the pipeline |
 
-Một người có thể đảm nhiệm nhiều vai trò trong đội nhỏ, nhưng quan hệ xung đột cần được thể hiện và xử lý bằng chính sách. Với thay đổi có rủi ro cao, có thể yêu cầu người duyệt độc lập hoặc nhiều nhóm thẩm quyền. Không có một số lượng người duyệt phù hợp cho mọi trường hợp.
+One person may hold multiple roles in a small team, yet conflicting relationships must be expressed and handled through policy. For high-risk changes, independent approvers or multiple authority groups may be required. There is no single number of approvers suitable for every case.
 
-### 4.2. Kiểm soát tự phê duyệt phải dựa trên danh tính
+### 4.2. Self-Approval Controls Must Be Identity-Based
 
-Chặn cùng một tài khoản bấm hai nút là chưa đủ nếu một người có nhiều tài khoản hoặc có thể điều khiển bot phê duyệt. Cần đối chiếu người yêu cầu, tác giả thay đổi, danh tính người duyệt và cơ chế ủy quyền ở mức mà hệ thống quản lý danh tính hỗ trợ.
+Blocking the same account from clicking two buttons is insufficient if one person holds multiple accounts or can control an approval bot. Requesters, change authors, approver identities, and delegation mechanisms must be cross-checked at the level supported by the identity management system.
 
-Đồng thời, không nên coi mọi lần commit của một người trong kho mã là xung đột tuyệt đối. Quy tắc phải xác định rõ quan hệ nào làm mất tính độc lập: tác giả thay đổi đang xét, người khởi tạo yêu cầu, người có thể sửa bằng chứng hoặc người kiểm soát danh tính bot được dùng để duyệt.
+At the same time, not every past commit by a person in the repository should be treated as an absolute conflict. Rules must clearly define which relationships break independence: author of the change under consideration, requester, someone able to modify evidence, or someone controlling a bot identity used for approval.
 
-Các thay đổi có thể phá hỏng chính cơ chế phê duyệt cũng cần được bảo vệ riêng, chẳng hạn:
+Changes capable of undermining the approval mechanism itself also require separate protection, such as:
 
-- Sửa danh sách người duyệt hoặc mapping nhóm thẩm quyền.
-- Sửa workflow production hoặc thành phần broker.
-- Sửa điều kiện cấp token, trust policy và role triển khai.
-- Tắt audit hoặc thay đổi chính sách lưu bằng chứng.
+- Modifying the approver list or authority group mappings.
+- Modifying the production workflow or broker components.
+- Modifying token issuance conditions, trust policies, and deployment roles.
+- Disabling audit or altering evidence retention policies.
 
-Nếu người yêu cầu có thể sửa workflow để bỏ gate rồi chạy bằng credential production có sẵn, cơ chế phê duyệt chỉ mang tính giao diện.
+If a requester can edit the workflow to remove the gate and run with pre-existing production credentials, the approval mechanism is merely cosmetic.
 
-### 4.3. Quyền duyệt cũng là một đặc quyền
+### 4.3. Approval Privilege Is Also a Privilege
 
-Quyền phê duyệt production cần được kiểm kê, có chủ sở hữu và được rà soát. Tài khoản người duyệt cần được bảo vệ phù hợp, đặc biệt khi quyết định duyệt dẫn đến cấp quyền production.
+Production approval rights must be inventoried, assigned an owner, and periodically reviewed. Approver accounts require appropriate protection, especially when an approval decision leads directly to granting production privilege.
 
-Khi nhân sự chuyển đội hoặc rời tổ chức, phải thu hồi cả quyền triển khai và quyền duyệt. Một nhóm phê duyệt còn thành viên cũ có thể mở lại đường vào production dù credential triển khai đã được luân chuyển.
+When personnel change teams or leave the organization, both deployment permissions and approval rights must be revoked. An approval group still containing former members can reopen a path into production even if deployment credentials have been rotated.
 
-## 5. Luồng kiểm soát từ yêu cầu đến thu hồi quyền
+## 5. Control Flow from Request to Privilege Revocation
 
-### 5.1. Trạng thái và chuyển tiếp
+### 5.1. States and Transitions
 
 ```mermaid
 flowchart TD
-    A["Chốt deployment intent"] --> B["Kiểm tra điều kiện và bằng chứng"]
-    B --> C["Chờ quyết định phê duyệt"]
-    C --> D["Đã duyệt, chưa cấp quyền"]
-    D --> E["Xác minh lại intent, danh tính và thời hạn"]
-    E --> F["Cấp quyền tạm cho phiên triển khai"]
-    F --> G["Thực thi và giám sát rollout"]
-    G --> H["Đóng phiên, thu hồi quyền, đối chiếu bằng chứng"]
-    C --> X["Từ chối hoặc hết hạn"]
+    A["Lock deployment intent"] --> B["Verify conditions and evidence"]
+    B --> C["Await approval decision"]
+    C --> D["Approved, privilege not yet granted"]
+    D --> E["Re-verify intent, identity, and validity window"]
+    E --> F["Grant temporary privilege for deployment session"]
+    F --> G["Execute and monitor rollout"]
+    G --> H["Close session, revoke privilege, reconcile evidence"]
+    C --> X["Rejected or expired"]
     D --> X
     E --> X
-    G --> Y["Dừng hoặc phục hồi theo quyền phù hợp"]
+    G --> Y["Halt or recover under appropriate privilege"]
     Y --> H
 ```
 
-Mỗi chuyển tiếp phải có điều kiện rõ ràng. “Đã duyệt” chưa phải “đang có quyền”. Có thể xin duyệt trước cửa sổ bảo trì, nhưng credential chỉ được cấp gần thời điểm thực thi sau khi kiểm tra lại mọi điều kiện.
+Every transition must have clear conditions. "Approved" is not yet "holding privilege." Approval may be requested ahead of a maintenance window, but credentials are only issued near execution time after re-checking all preconditions.
 
-### 5.2. Trước khi phê duyệt
+### 5.2. Before Approval
 
-Người yêu cầu cung cấp đủ thông tin để người duyệt hiểu thay đổi và hậu quả:
+The requester provides sufficient information for the approver to understand the change and consequences:
 
-- Artifact và nguồn gốc build đã được xác minh theo cơ chế của tổ chức.
-- Kết quả kiểm thử và kiểm tra bảo mật gắn với đúng artifact.
-- Phạm vi tài nguyên, ảnh hưởng dự kiến và thời gian thực hiện.
-- Thay đổi cấu hình, schema dữ liệu hoặc quyền ứng dụng.
-- Tiêu chí thành công, điều kiện dừng và phương án phục hồi.
-- Quyền cần cấp cho pipeline, thời hạn và cách kết thúc quyền.
+- Artifact and build provenance verified under organizational mechanisms.
+- Test and security check results bound to that exact artifact.
+- Resource scope, expected impact, and execution window.
+- Configuration, data schema, or application permission changes.
+- Success criteria, stop conditions, and recovery plan.
+- Privileges required by the pipeline, duration, and termination method.
 
-Bằng chứng thiếu hoặc không khớp artifact là trạng thái cần xử lý, không phải một cảnh báo mà pipeline tự bỏ qua. Chính sách có thể cho phép ngoại lệ, nhưng ngoại lệ phải có thẩm quyền, phạm vi và bằng chứng riêng.
+Missing or artifact-mismatched evidence is a state requiring resolution, not a warning the pipeline ignores automatically. Policy may allow exceptions, but exceptions must have separate authority, scope, and evidence.
 
-### 5.3. Tại thời điểm cấp quyền
+### 5.3. At Time of Grant
 
-Broker hoặc điểm cưỡng chế cần kiểm tra lại:
+The broker or enforcement point must re-check:
 
-1. Intent hiện tại đúng phiên bản đã được duyệt.
-2. Quyết định còn hiệu lực, chưa bị hủy và có đủ thẩm quyền.
-3. Danh tính workload, lần chạy và môi trường khớp yêu cầu.
-4. Các điều kiện kiểm tra bắt buộc vẫn hợp lệ theo chính sách.
-5. Không có xung đột triển khai hoặc khóa tài nguyên bị mất.
-6. Quyền dự định cấp nằm trong phạm vi cho phép.
+1. The current intent matches the exact approved version.
+2. The decision is still valid, unrevoked, and holds sufficient authority.
+3. Workload identity, run, and environment match the request.
+4. Required verification conditions remain valid per policy.
+5. No deployment conflict or lost resource lock exists.
+6. The privilege to be granted falls within permitted scope.
 
-Nếu không thể xác minh điều kiện bắt buộc, triển khai thông thường phải bị chặn. Khi dịch vụ phê duyệt hoặc audit gặp lỗi, không tự chuyển sang credential quản trị dự phòng được nhúng trong pipeline.
+If required conditions cannot be verified, standard deployment must be blocked. When the approval or audit service fails, do not automatically fail over to backup administrative credentials embedded in the pipeline.
 
-Việc kiểm tra quyền hiện hành của người duyệt cũng cần có quy tắc. Chẳng hạn, nếu người duyệt bị thu hồi thẩm quyền trước lúc cấp quyền, hệ thống có thể yêu cầu duyệt lại. Không nên để một quyết định cũ tự động vượt qua một lệnh thu hồi khẩn cấp.
+Checking the approver's current standing also requires rules. For instance, if an approver's authority is revoked prior to grant time, the system may require re-approval. A prior decision should not automatically bypass an emergency revocation order.
 
-### 5.4. Sau khi thực thi
+### 5.4. After Execution
 
-Pipeline cần báo kết quả có cấu trúc, bao gồm artifact thực tế, tài nguyên đã tác động, kết quả health check, hành động phục hồi và trạng thái quyền tạm.
+The pipeline must report structured results, including the actual artifact, affected resources, health check outcomes, recovery actions, and temporary privilege status.
 
-Một lần chạy thất bại vẫn phải đi qua bước kết thúc phiên và thu hồi quyền. Trạng thái “job canceled” trong CI không chứng minh token đã mất hiệu lực hoặc tiến trình con trên runner đã dừng.
+A failed run must still pass through session closure and privilege revocation. A "job canceled" status in CI does not prove that tokens have been invalidated or child processes on the runner have stopped.
 
-Nếu không xác minh được thu hồi quyền, phải ghi nhận riêng và chuyển xử lý vận hành. Không đổi kết quả này thành thành công chỉ vì dịch vụ ứng dụng đã hoạt động ổn định.
+If privilege revocation cannot be verified, record this separately and escalate for operational handling. Do not change this result to success simply because the application service is running stably.
 
-## 6. Cấp quyền JIT/JEA cho pipeline
+## 6. Granting JIT/JEA Privileges to Pipelines
 
-### 6.1. Quyết định duyệt không nên trở thành secret
+### 6.1. Approval Decisions Should Not Become Secrets
 
-Người duyệt không cần sao chép password production hoặc token cá nhân vào CI để “mở khóa” triển khai. Quyết định duyệt là dữ liệu ủy quyền; credential thực thi được cấp riêng cho danh tính pipeline đã xác minh.
+Approvers should not have to copy production passwords or personal tokens into CI to "unlock" a deployment. An approval decision is authorization data; execution credentials are issued separately to the verified pipeline identity.
 
-Khi nền tảng hỗ trợ, có thể dùng danh tính workload và trao đổi token ngắn hạn để nhận quyền cần thiết. Điểm tin cậy phải kiểm tra các thuộc tính liên quan như nguồn phát hành danh tính, đối tượng nhận token, kho mã, môi trường, workflow và lần chạy. Chỉ kiểm tra tên repository thường chưa diễn đạt đủ phạm vi tin cậy.
+Where supported by the platform, workload identity and short-lived token exchange can be used to obtain required privileges. The trust anchor must validate relevant attributes such as identity issuer, token audience, repository, environment, workflow, and run. Checking only repository name usually does not express sufficient trust scope.
 
-Nếu phải dùng vault cung cấp credential, việc lấy secret cũng phải gắn với quyết định, danh tính và thời hạn. Không lưu credential production lâu dài trên runner hoặc dùng cùng secret cho mọi dịch vụ.
+If a vault must supply credentials, secret retrieval must also be bound to the decision, identity, and lifetime. Do not store long-lived production credentials on runners or use the same secret for every service.
 
-### 6.2. Thiết kế quyền theo hành động thực tế
+### 6.2. Designing Privileges Around Actual Actions
 
-JIT giới hạn thời gian tồn tại của quyền. JEA giới hạn tập hành động được thực hiện. Cần cả hai: một token quản trị toàn hệ thống có thời hạn ngắn vẫn có thể gây tác động rất lớn trong thời gian đó.
+JIT limits how long a privilege exists. JEA limits the set of actions that can be performed. Both are needed: a system-wide administrative token with a short lifetime can still cause massive impact during that window.
 
-Ví dụ với một dịch vụ đã tồn tại:
+Example for an existing service:
 
-| Nhu cầu | Phạm vi quyền phù hợp để xem xét | Quyền không nên phát sinh mặc định |
+| Need | Suitable Privilege Scope to Consider | Privileges That Should Not Arise by Default |
 | --- | --- | --- |
-| Cập nhật bản chạy | Tài nguyên workload đã chỉ định | Tạo tài nguyên tùy ý trong mọi namespace |
-| Kiểm tra rollout | Trạng thái và sự kiện liên quan | Đọc toàn bộ secret của môi trường |
-| Ghi nhận kết quả | Đích bằng chứng của lần triển khai | Sửa hoặc xóa bằng chứng đã hoàn tất |
-| Áp dụng migration | Danh tính và schema được phê duyệt riêng | Quyền quản trị toàn bộ hệ quản trị dữ liệu |
-| Phục hồi artifact | Artifact và thủ tục phục hồi đã cho phép | Thực thi script tùy ý dưới danh nghĩa rollback |
+| Update running version | Designated workload resource | Creating arbitrary resources across all namespaces |
+| Check rollout | Relevant status and events | Reading all environment secrets |
+| Record outcome | Evidence target for that deployment | Modifying or deleting completed evidence |
+| Apply migration | Separately approved identity and schema | Administrative rights over the entire DBMS |
+| Restore artifact | Permitted artifact and recovery procedure | Executing arbitrary scripts under the name of rollback |
 
-Không phải nền tảng nào cũng cho ràng buộc quyền đến digest artifact ngay tại lớp IAM. Khi đó cần kết hợp lớp IAM với điểm cưỡng chế triển khai hoặc admission policy phù hợp. Phải chỉ rõ ràng buộc nào được nền tảng đích cưỡng chế, ràng buộc nào do broker thực hiện và giới hạn còn lại là gì.
+Not every platform allows binding privileges down to an artifact digest directly at the IAM layer. In such cases, combine the IAM layer with a deployment enforcement point or appropriate admission policy. It must be explicit which constraints are enforced by the target platform, which by the broker, and what limitations remain.
 
-### 6.3. Ba đồng hồ cần quản lý
+### 6.3. Three Clocks to Manage
 
-Có ít nhất ba thời hạn khác nhau:
+There are at least three distinct timeouts:
 
-- Thời hạn quyết định phê duyệt: đến khi nào có thể bắt đầu một hành động đã duyệt.
-- Thời hạn quyền hoặc credential: quyền đã cấp tồn tại bao lâu.
-- Giới hạn thời gian thực thi: một rollout được phép chạy trong bao lâu.
+- Approval decision expiration: until when an approved action may start.
+- Privilege or credential lifetime: how long the granted privilege persists.
+- Execution time limit: how long a rollout is allowed to run.
 
-Phê duyệt hết hạn không nhất thiết tự làm token đã cấp mất hiệu lực. Ngược lại, token hết hạn giữa rollout có thể khiến hệ thống dở dang. Thiết kế cần xác định cách xử lý cả hai tình huống.
+Approval expiration does not necessarily invalidate an already-issued token automatically. Conversely, a token expiring mid-rollout can leave the system in a half-deployed state. Design must specify how to handle both situations.
 
-Gia hạn credential không được là thao tác vô hạn của pipeline. Mỗi lần gia hạn phải kiểm tra lại phiên, intent và điều kiện áp dụng. Với rollout dài hơn dự kiến, có thể cần phê duyệt mới hoặc chuyển sang thủ tục phục hồi đã xác định.
+Credential renewal must not be an unbounded operation by the pipeline. Each renewal must re-validate the session, intent, and applicable conditions. For rollouts running longer than expected, a new approval or transition to a defined recovery procedure may be needed.
 
-Thu hồi token đang tồn tại phụ thuộc cơ chế của nền tảng. Nếu không thể vô hiệu hóa ngay, cần dựa thêm vào thời hạn ngắn, điểm cưỡng chế có thể chặn phiên, khóa danh tính hoặc biện pháp cô lập phù hợp; không hứa hẹn thu hồi tức thời khi hạ tầng không hỗ trợ.
+Revoking existing tokens depends on platform mechanisms. If immediate invalidation is not possible, rely additionally on short lifetimes, enforcement points capable of blocking sessions, identity locking, or appropriate isolation measures; do not promise instant revocation when infrastructure does not support it.
 
-## 7. Cưỡng chế ở ranh giới tin cậy
+## 7. Enforcing at the Trust Boundary
 
-### 7.1. Không tin cờ “approved” do pipeline tự gửi
+### 7.1. Do Not Trust an "Approved" Flag Self-Sent by the Pipeline
 
-Một tham số `approved=true` hoặc file do job trước tạo có thể hữu ích cho điều phối, nhưng không phải bằng chứng ủy quyền nếu job đó có thể bị sửa bởi người yêu cầu.
+A parameter `approved=true` or a file generated by an earlier job may help orchestration, yet is not authorization evidence if that job can be modified by the requester.
 
-Dịch vụ cấp quyền nên xác minh quyết định qua nguồn tin cậy hoặc một assertion được bảo vệ phù hợp. Kênh xác minh cần chống giả mạo và ràng buộc assertion với đúng intent, người nhận, thời hạn và phiên thực thi.
+The granting service should verify decisions via an authoritative source or an appropriately protected assertion. The verification channel must resist tampering and bind the assertion to the exact intent, recipient, expiration, and execution session.
 
-Ví dụ logic dưới đây là mã giả mô tả thứ tự kiểm tra; không phải một policy engine hoàn chỉnh:
+The logic example below is pseudocode illustrating check ordering; it is not a complete policy engine:
 
 ```text
 authorizeDeployment(request, workloadAssertion):
@@ -281,224 +281,224 @@ authorizeDeployment(request, workloadAssertion):
     )
 ```
 
-Trong triển khai thật, kiểm tra và chuyển trạng thái phải được thiết kế để xử lý đồng thời. Không dùng mô hình “đọc thấy chưa sử dụng, rồi đánh dấu sau” nếu hai yêu cầu có thể cùng vượt qua.
+In real implementations, checks and state transitions must be designed to handle concurrency. Do not use a "read as unused, then mark later" pattern where two concurrent requests could both slip through.
 
-### 7.2. Chống phát lại và xử lý retry
+### 7.2. Replay Protection and Retry Handling
 
-Một quyết định có thể được giới hạn cho một lần triển khai hoặc cho một kế hoạch nhiều bước đã định nghĩa trước. Cần chọn rõ mô hình đó.
+A decision may be restricted to a single deployment or to a pre-defined multi-step plan. That model must be chosen explicitly.
 
-Nếu chính sách chỉ cho phép một lần dùng, thao tác nhận quyền thực thi cần có tính nguyên tử hoặc cơ chế tương đương để ngăn hai run cùng sử dụng. ID phiên, ID lần chạy và khóa idempotency giúp phân biệt retry hợp lệ với một lần triển khai mới.
+If policy permits only single use, acquiring execution right must be atomic or use an equivalent mechanism to prevent two runs from consuming it simultaneously. Session IDs, run IDs, and idempotency keys distinguish valid retries from a new deployment.
 
-Retry sau lỗi mạng không nên tự tạo thêm một phiên quyền không được quản lý. Broker cần có thể trả lại trạng thái của phiên đã tạo hoặc từ chối yêu cầu không khớp, thay vì cấp credential mới cho mỗi lần gọi lại.
+Retries after network errors should not automatically spawn an unmanaged privilege session. The broker should be able to return the status of an already-created session or reject mismatched requests, rather than issuing new credentials on every retry call.
 
-Không ghi token thực tế vào khóa idempotency hoặc log. Khi cần cấp lại credential cho cùng phiên, phải kiểm soát số lần, thời hạn và danh tính nhận.
+Do not record actual tokens in idempotency keys or logs. When credentials must be reissued for the same session, control the retry count, lifetime, and receiving identity.
 
-### 7.3. Bảo vệ runner và nguồn mã không tin cậy
+### 7.3. Protecting Runners and Untrusted Code Sources
 
-Nếu mã từ pull request chưa được tin cậy có thể chạy trên runner chứa credential production, gate phê duyệt về sau không khắc phục được việc secret đã bị lộ từ trước.
+If code from an untrusted pull request can run on a runner holding production credentials, a later approval gate cannot undo prior secret exposure.
 
-Một thiết kế phù hợp nên tách quá trình kiểm thử mã chưa tin cậy khỏi môi trường được phép triển khai production. Runner triển khai cần có vòng đời, quyền hệ điều hành, kết nối mạng và cơ chế dọn trạng thái phù hợp.
+A proper design separates untrusted code testing from environments permitted to deploy to production. Deployment runners require appropriate lifecycles, OS permissions, network connectivity, and state cleanup mechanisms.
 
-Không cho job xử lý mã chưa được duyệt quyền sửa dữ liệu mà job production sẽ tin cậy, chẳng hạn file đánh dấu phê duyệt, script triển khai tải từ vị trí có thể ghi hoặc cache chứa công cụ thực thi.
+Do not give jobs processing unapproved code write access to data that production jobs will trust, such as approval marker files, deployment scripts fetched from writable locations, or caches containing execution tools.
 
-Artifact bất biến cũng không bảo vệ được một pipeline tùy ý chạy mã khác trước hoặc sau khi áp dụng artifact. Cần kiểm soát cả quy trình thực thi và các thành phần mà nó tải.
+An immutable artifact also cannot protect an arbitrary pipeline that executes other code before or after applying the artifact. Both the execution workflow and the components it loads must be controlled.
 
-## 8. Thay đổi sau phê duyệt và triển khai đồng thời
+## 8. Post-Approval Changes and Concurrent Deployments
 
-### 8.1. Khi nào cần duyệt lại?
+### 8.1. When Is Re-Approval Required?
 
-Những thay đổi sau thường làm thay đổi đối tượng hoặc rủi ro đã được chấp nhận:
+The following changes typically alter the accepted object or risk:
 
-- Đổi artifact, cấu hình có ảnh hưởng hoặc script migration.
-- Đổi môi trường, tài khoản, tenant, namespace hoặc vùng triển khai.
-- Mở rộng quyền của danh tính thực thi.
-- Đổi workflow sang phiên bản có hành vi khác.
-- Vượt cửa sổ thời gian hoặc điều kiện vận hành cho phép.
-- Thay đổi bằng chứng bắt buộc từ đạt sang không đạt.
+- Changing the artifact, impactful configuration, or migration scripts.
+- Changing environment, account, tenant, namespace, or deployment region.
+- Expanding permissions of the execution identity.
+- Switching the workflow to a version with different behavior.
+- Exceeding the permitted time window or operational conditions.
+- Required evidence changing from pass to fail.
 
-Không phải mọi thay đổi mô tả đều cần duyệt lại. Sửa lỗi chính tả trong ghi chú có thể không đổi ý nghĩa intent nếu mô hình dữ liệu đã tách rõ trường mô tả và trường quyết định hành vi. Quy tắc này cần được định nghĩa trước; pipeline không được tự quyết rằng một thay đổi phạm vi là “chỉ sửa metadata”.
+Not every descriptive edit requires re-approval. Fixing a typo in notes might not alter intent meaning if the data model clearly separates descriptive fields from behavior-governing fields. This rule must be predefined; the pipeline cannot self-decide that a scope change is "just a metadata edit."
 
-Khi intent bị thay đổi có ý nghĩa, tạo phiên bản mới và liên kết với phiên bản trước. Giữ lịch sử quyết định cũ, đồng thời làm rõ quyết định đó không cấp phép cho phiên bản mới.
+When an intent changes meaningfully, create a new version linked to the prior version. Preserve the history of the old decision while making clear that it does not authorize the new version.
 
-### 8.2. Tại sao cần kiểm soát đồng thời?
+### 8.2. Why Concurrency Control Is Necessary
 
-Hai bản phát hành có thể đều được duyệt hợp lệ nhưng không nên áp dụng đồng thời lên cùng một dịch vụ. Chúng có thể ghi đè cấu hình, chạy migration lệch thứ tự hoặc khiến phương án rollback của bản sau dựa trên baseline đã thay đổi.
+Two releases may both be validly approved yet should not be applied concurrently to the same service. They may overwrite configurations, run migrations out of order, or cause the latter's rollback plan to rely on an altered baseline.
 
-Quy trình cần xác định đơn vị khóa, chẳng hạn dịch vụ và môi trường, hoặc tài nguyên dữ liệu dùng chung. Không nên khóa toàn bộ production nếu chỉ cần ngăn xung đột của một nhóm tài nguyên.
+The workflow must define the locking unit, such as service and environment, or shared data resources. Avoid locking all of production when only a specific group of resources requires conflict prevention.
 
-Sau khi lấy khóa, phải kiểm tra baseline còn phù hợp. Nếu một thay đổi khác đã làm trạng thái đích khác với kế hoạch được duyệt, cần đánh giá lại thay vì tiếp tục chỉ vì quyết định vẫn chưa hết hạn.
+After acquiring the lock, verify that the baseline remains valid. If another change has altered the target state from the approved plan, re-evaluate rather than proceeding simply because the decision has not expired.
 
-Nếu mất khóa trong lúc triển khai, pipeline không nên tiếp tục ghi tùy ý. Cần có cơ chế để điểm ghi từ chối chủ sở hữu phiên cũ, hoặc bảo đảm tương đương rằng chỉ phiên đang giữ quyền thực thi hợp lệ mới được thay đổi trạng thái.
+If the lock is lost mid-deployment, the pipeline should not continue writing arbitrarily. There must be a mechanism for the write point to reject stale session holders, or equivalent assurance that only the session holding valid execution right can mutate state.
 
-## 9. Rollback, migration và triển khai khẩn cấp
+## 9. Rollback, Migration, and Emergency Deployment
 
-### 9.1. Rollback là một hành động có đặc quyền
+### 9.1. Rollback Is a Privileged Action
 
-Đưa hệ thống về artifact cũ cũng là thay đổi production. Phải xác định rollback nào đã được chấp nhận cùng yêu cầu ban đầu và trường hợp nào cần quyết định mới.
+Reverting the system to an older artifact is also a production change. Define which rollbacks were accepted alongside the original request and which cases require a new decision.
 
-Một phương án phục hồi được duyệt trước có thể chỉ rõ artifact đích, thủ tục, phạm vi, điều kiện kích hoạt và thời hạn. Phạm vi này không nên cho phép tải một script bất kỳ rồi gọi đó là rollback.
+A pre-approved recovery plan may specify the target artifact, procedure, scope, trigger conditions, and time limit. This scope should not allow fetching an arbitrary script and calling it a rollback.
 
-Phục hồi phiên bản ứng dụng không đồng nghĩa phục hồi dữ liệu. Một migration đã xóa hoặc biến đổi dữ liệu có thể không đảo ngược an toàn bằng cách đưa image cũ trở lại. Với thay đổi dữ liệu, cần thể hiện riêng khả năng tương thích, quyền migration, tiêu chí dừng và phương án phục hồi dữ liệu.
+Restoring an application version does not equal restoring data. A migration that deleted or transformed data may not be safely reversible by deploying the old image back. For data changes, separately specify compatibility, migration privileges, stop criteria, and data recovery plans.
 
-### 9.2. Triển khai dở dang
+### 9.2. Partial Deployment
 
-Nếu một phần workload đã cập nhật rồi phiên quyền hết hạn, kết quả là trạng thái hỗn hợp. Hệ thống nên ghi rõ phần đã làm, phần chưa làm và hành động tiếp theo được phép.
+If part of a workload updates and then the privilege session expires, the result is a mixed state. The system should clearly record what was completed, what remains undone, and permitted next actions.
 
-Không tự cấp quyền quản trị rộng hơn để “chạy cho xong”. Có thể tiếp tục bằng một phiên được tái xác minh nếu chính sách cho phép, hoặc kích hoạt phục hồi nằm trong phạm vi đã duyệt. Khi chưa đủ thẩm quyền, giữ trạng thái dừng an toàn theo thiết kế và chuyển điều phối sự cố.
+Do not self-grant broader administrative privileges to "finish the job." Execution may resume with a re-verified session if policy allows, or trigger recovery within approved scope. When authority is insufficient, hold in a designed safe-stop state and escalate to incident coordination.
 
-### 9.3. Break-glass có điều kiện
+### 9.3. Conditional Break-Glass
 
-Trong sự cố nghiêm trọng, quy trình khẩn cấp có thể rút ngắn một số bước thông thường. Tuy nhiên, phải có một đường quyền được định nghĩa trước:
+During severe incidents, an emergency process may shorten certain routine steps. However, a pre-defined privilege path must exist:
 
-1. Xác định sự cố và lý do dùng quyền khẩn cấp.
-2. Xác minh người kích hoạt cùng phạm vi quyền được ủy nhiệm.
-3. Cấp quyền tạm đủ để thực hiện hành động cụ thể.
-4. Ghi nhận và thông báo theo chính sách sự cố.
-5. Theo dõi thực thi, kết thúc phiên và thu hồi quyền.
-6. Thực hiện kiểm tra sau sự cố cùng các hành động khắc phục.
+1. Identify the incident and reason for emergency privilege use.
+2. Verify the activator along with their delegated scope of authority.
+3. Grant temporary privilege sufficient only to perform the specific action.
+4. Record and notify according to incident policy.
+5. Monitor execution, close the session, and revoke privilege.
+6. Conduct post-incident review along with remediation actions.
 
-Nếu nền tảng phê duyệt chính bị gián đoạn, cơ chế khẩn cấp phải có cách xác minh và lưu bằng chứng phù hợp với tình huống đó. Không nên thiết kế một tài khoản dùng chung có password vĩnh viễn nằm trong biến CI rồi coi đó là phương án liên tục hoạt động.
+If the primary approval platform is unavailable, the emergency mechanism must have verification and evidence storage suitable for that failure mode. Do not design a shared account with a permanent password in CI variables and treat it as a continuously operating fallback.
 
-Kiểm tra sau sự cố bổ sung trách nhiệm giải trình; nó không biến mọi hành động không được ủy quyền thành hợp lệ sau khi đã xảy ra.
+Post-incident review adds accountability; it does not retroactively make unauthorized actions valid after they occurred.
 
-## 10. Bằng chứng triển khai và giám sát
+## 10. Deployment Evidence and Monitoring
 
-### 10.1. Chuỗi bằng chứng cần đối chiếu được
+### 10.1. Reconcilable Evidence Chain
 
-Người kiểm tra cần trả lời được bốn câu hỏi: ai chấp nhận, chấp nhận điều gì, ai thực thi và thực tế đã làm gì.
+Reviewers must be able to answer four questions: who approved, what was approved, who executed, and what was actually done.
 
-| Nhóm bằng chứng | Nội dung nên lưu | Nguồn đối chiếu |
+| Evidence Group | Content to Store | Reconciliation Source |
 | --- | --- | --- |
-| Yêu cầu | Intent, phiên bản, digest, phạm vi và lý do | Hệ thống quản lý yêu cầu hoặc intent store |
-| Quyết định | Danh tính người duyệt, thời điểm, kết quả, chính sách và điều kiện | Dịch vụ phê duyệt |
-| Cấp quyền | Danh tính workload, ID phiên, role, scope, thời hạn, kết quả cấp | Broker, PAM hoặc nền tảng IAM |
-| Thực thi | Run ID, workflow revision, artifact thực tế, hành động và tài nguyên | CI/CD và audit nền tảng đích |
-| Kết quả | Trạng thái rollout, health check, dừng hoặc phục hồi | Nền tảng triển khai và giám sát |
-| Kết thúc quyền | Thu hồi phiên, xóa credential tạm hoặc kết quả kiểm tra hiệu lực | PAM, broker và hệ thống đích |
+| Request | Intent, version, digest, scope, and rationale | Request management system or intent store |
+| Decision | Approver identity, timestamp, outcome, policy, and conditions | Approval service |
+| Privilege grant | Workload identity, session ID, role, scope, duration, grant outcome | Broker, PAM, or IAM platform |
+| Execution | Run ID, workflow revision, actual artifact, actions, and resources | CI/CD and target platform audit |
+| Outcome | Rollout status, health checks, halt or recovery | Deployment and monitoring platform |
+| Privilege termination | Session revocation, temp credential deletion, or validity check results | PAM, broker, and target system |
 
-Dùng các ID tương quan ổn định giữa những nguồn này. Chỉ ghép bằng một tên job dễ bị đổi hoặc một khoảng thời gian gần nhau sẽ làm việc điều tra khó tin cậy hơn.
+Use stable correlation IDs across these sources. Matching solely by a mutable job name or approximate timestamps makes investigation unreliable.
 
-Bằng chứng nên được gửi đến nơi mà danh tính triển khai không có quyền sửa hoặc xóa lịch sử đã hoàn tất. Thời gian lưu, người được đọc và cách bảo vệ tính toàn vẹn phải phù hợp yêu cầu của tổ chức.
+Evidence should be sent somewhere the deployment identity cannot modify or delete completed history. Retention periods, read access, and integrity protections must align with organizational requirements.
 
-Không ghi password, bearer token, private key, toàn bộ biến môi trường hay giá trị secret vào log. Khi lưu nội dung plan, cần kiểm tra plan có thể chứa dữ liệu nhạy cảm và áp dụng cơ chế giảm lộ phù hợp.
+Do not log passwords, bearer tokens, private keys, full environment variables, or secret values. When storing plan outputs, check whether plans may contain sensitive data and apply appropriate redaction mechanisms.
 
-### 10.2. Tín hiệu cần chú ý
+### 10.2. Signals to Watch
 
-Các tín hiệu có giá trị vận hành gồm:
+Operationally valuable signals include:
 
-- Yêu cầu cấp quyền không có quyết định hợp lệ.
-- Artifact thực thi khác artifact được duyệt.
-- Pipeline đề nghị quyền rộng hơn intent.
-- Quyết định được tái sử dụng ngoài phiên hoặc cửa sổ cho phép.
-- Tăng đột biến số lần từ chối, retry cấp quyền hoặc break-glass.
-- Phiên triển khai còn hoạt động sau khi job đã kết thúc.
-- Khoảng trống bằng chứng giữa CI, PAM và audit đích.
-- Thay đổi chính sách người duyệt gần thời điểm cấp quyền production.
+- Privilege requests without a valid decision.
+- Executed artifact differing from approved artifact.
+- Pipeline requesting broader privileges than the intent.
+- Decision reused outside permitted session or time window.
+- Sudden spikes in denials, privilege request retries, or break-glass usage.
+- Deployment session remaining active after job completion.
+- Evidence gaps between CI, PAM, and target audit logs.
+- Approver policy changes close to production privilege grants.
 
-Không chỉ theo dõi số lần “Approve”. Một dashboard có tỷ lệ phê duyệt cao không chứng minh đặc quyền đã được kiểm soát.
+Do not track only "Approve" counts. A dashboard showing high approval rates does not prove privilege is controlled.
 
-Các chỉ số như thời gian chờ duyệt, số phiên quyền còn tồn tại và tỷ lệ intent phải sửa lại có thể giúp cải tiến quy trình. Không dùng thời gian chờ làm mục tiêu duy nhất, vì điều đó có thể khuyến khích người duyệt chấp nhận yêu cầu mà không đọc.
+Metrics such as approval wait time, number of lingering privilege sessions, and rate of intent revisions can help improve processes. Do not treat wait time as the sole target, as that may encourage approvers to click approve without reading.
 
-## 11. Ví dụ xuyên suốt: triển khai dịch vụ thanh toán
+## 11. End-to-End Example: Deploying the Payment Service
 
-Giả sử đội phát triển chuẩn bị bản phát hành mới của `payments-api`. Bản này thay logic xử lý nhưng không đổi schema dữ liệu.
+Suppose the development team prepares a new release of `payments-api`. This release changes processing logic without changing the data schema.
 
-### Bước 1: Chuẩn bị artifact và intent
+### Step 1: Prepare Artifact and Intent
 
-Pipeline build tạo một artifact được định danh bất biến. Hệ thống lưu bằng chứng nguồn gốc, kết quả kiểm thử và cấu hình production được chọn. Người yêu cầu tạo intent cho một môi trường và vùng triển khai cụ thể.
+The build pipeline produces an immutably identified artifact. The system stores provenance evidence, test results, and the selected production configuration. The requester creates an intent for a specific environment and deployment region.
 
-Role đề nghị chỉ cho cập nhật workload đã tồn tại và đọc trạng thái rollout. Intent không yêu cầu quyền đọc secret ứng dụng, sửa IAM hoặc quản trị tài khoản hạ tầng.
+The proposed role permits only updating the existing workload and reading rollout status. The intent does not request permission to read application secrets, modify IAM, or administer infrastructure accounts.
 
-### Bước 2: Người có thẩm quyền duyệt
+### Step 2: Authorized Approver Approves
 
-Người duyệt thấy đúng artifact, phạm vi tác động, cửa sổ triển khai và artifact phục hồi. Quyết định gắn với phiên bản intent, danh tính người duyệt và phiên bản chính sách đang áp dụng.
+The approver sees the exact artifact, impact scope, deployment window, and recovery artifact. The decision binds to the intent version, approver identity, and active policy version.
 
-Nếu người yêu cầu thay cấu hình sau đó, intent có phiên bản mới và cần xử lý lại theo quy tắc duyệt. Không tái sử dụng quyết định cũ chỉ vì commit ứng dụng không đổi.
+If the requester subsequently changes configuration, the intent gets a new version and must go through approval rules again. Do not reuse the old decision merely because the application commit did not change.
 
-### Bước 3: Cấp quyền lúc bắt đầu triển khai
+### Step 3: Grant Privilege at Deployment Start
 
-Job production chứng minh danh tính workload. Broker kiểm tra quyết định, cửa sổ thời gian, lần chạy, phạm vi và quyền thực thi độc quyền.
+The production job proves its workload identity. The broker verifies the decision, time window, run, scope, and exclusive execution right.
 
-Broker tạo phiên quyền ngắn hạn cho đúng role. Token không được in ra console hoặc chuyển cho người duyệt. Runner chỉ nhận credential theo kênh được bảo vệ phù hợp với nền tảng.
+The broker creates a short-lived privilege session for the exact role. The token is not printed to console or passed to the approver. The runner only receives credentials over a protected channel appropriate to the platform.
 
-### Bước 4: Thực thi có kiểm soát
+### Step 4: Controlled Execution
 
-Pipeline áp dụng đúng artifact và theo dõi rollout theo kế hoạch. Audit đích ghi nhận danh tính phiên cùng tài nguyên đã sửa.
+The pipeline applies the exact artifact and monitors the rollout per plan. Target audit logs record the session identity along with modified resources.
 
-Nếu health check không đạt, pipeline dừng việc mở rộng rollout. Nó chỉ phục hồi theo artifact và thủ tục đã được cho phép; không tự chạy một script sửa dữ liệu nằm ngoài intent.
+If health checks fail, the pipeline halts rollout expansion. It recovers only using the permitted artifact and procedure; it does not spontaneously run a data-fixing script outside the intent.
 
-### Bước 5: Kết thúc
+### Step 5: Closure
 
-Sau thành công hoặc phục hồi, hệ thống đóng phiên quyền và xác minh trạng thái credential. Báo cáo liên kết intent, quyết định, run, phiên PAM, artifact thực tế và kết quả.
+After success or recovery, the system closes the privilege session and verifies credential status. The report links intent, decision, run, PAM session, actual artifact, and outcome.
 
-Một kết quả hoàn chỉnh cần phân biệt được “dịch vụ khỏe” với “quyền tạm đã kết thúc”. Nếu phần thứ hai chưa xác minh được, vẫn cần xử lý dù bản phát hành không có lỗi.
+A complete outcome must distinguish between "service healthy" and "temporary privilege terminated." If the second part cannot be verified, follow-up action is still required even if the release itself is error-free.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Pitfalls
 
-| Lỗi | Vì sao không đạt mục tiêu | Hướng thiết kế phù hợp hơn |
+| Pitfall | Why It Fails the Goal | Better Design Direction |
 | --- | --- | --- |
-| Duyệt một tag có thể đổi | Đối tượng chạy có thể khác đối tượng đã xem | Ràng buộc artifact bất biến và kiểm tra tại lúc áp dụng |
-| Duyệt xong mới build lại | Artifact mới chưa chắc là artifact đã có bằng chứng | Build một lần, xác minh và promote artifact đã chốt |
-| Gate nằm trong workflow mà người yêu cầu tự sửa được | Có thể bỏ gate hoặc giả kết quả | Bảo vệ workflow và cưỡng chế tại điểm cấp quyền hoặc điểm đích |
-| Token production luôn nằm trên runner | Quyền tồn tại trước và ngoài lần duyệt | Cấp quyền theo phiên gần lúc thực thi |
-| Dùng tài khoản cá nhân để deploy | Khó tách người duyệt với danh tính máy; khó quản lý vòng đời | Dùng workload identity và phiên đặc quyền có liên kết |
-| Một role admin dùng cho mọi môi trường | Phạm vi tác động vượt nhu cầu | Tách role, target và thời hạn theo intent |
-| Cho phép retry không giới hạn | Có thể tái sử dụng quyết định hoặc tạo phiên quyền ngoài kiểm soát | Xác định phiên, idempotency và giới hạn retry |
-| Hủy job nhưng không kết thúc quyền | Credential hoặc tiến trình vẫn có thể hoạt động | Quản lý vòng đời quyền độc lập với trạng thái job |
-| Rollback được phép chạy mọi lệnh | Đường phục hồi trở thành đường cấp quyền tùy ý | Định nghĩa hành động phục hồi và phạm vi từ trước |
-| Chỉ lưu log CI | Người kiểm soát pipeline có thể kiểm soát toàn bộ bằng chứng | Đối chiếu nguồn phê duyệt, PAM và audit đích |
+| Approving a mutable tag | Running object may differ from reviewed object | Bind immutable artifact and verify at apply time |
+| Rebuilding after approval | New artifact is not guaranteed to match evidenced artifact | Build once, verify, and promote locked artifact |
+| Gate inside a workflow editable by requester | Gate can be removed or result forged | Protect workflow and enforce at grant point or target |
+| Production token always present on runner | Privilege exists before and outside approval | Grant session-scoped privilege near execution time |
+| Using personal accounts to deploy | Hard to separate approver from machine identity; poor lifecycle | Use workload identity and correlated privileged sessions |
+| One admin role for all environments | Blast radius exceeds need | Separate roles, targets, and lifetimes per intent |
+| Allowing unlimited retries | Can reuse decisions or spawn unmanaged privilege sessions | Define sessions, idempotency, and retry limits |
+| Canceling job without ending privilege | Credentials or processes may remain active | Manage privilege lifecycle independently of job state |
+| Rollback allowed to run any command | Recovery path becomes an arbitrary privilege path | Predefine recovery actions and scope |
+| Storing only CI logs | Pipeline controller could control all evidence | Reconcile approval source, PAM, and target audit |
 
-Một lỗi khác là yêu cầu phê duyệt thủ công cho mọi thao tác nhưng bỏ qua chất lượng thông tin. Khi yêu cầu thiếu phạm vi hoặc không thể phân biệt thay đổi rủi ro cao, người duyệt dễ trở thành người bấm nút theo thói quen.
+Another pitfall is requiring manual approval for every action while neglecting information quality. When requests lack scope or fail to distinguish high-risk changes, approvers easily become rubber-stampers clicking out of habit.
 
-Chính sách có thể tự động chấp nhận một số loại thay đổi đã định nghĩa rõ, nếu tổ chức cho phép và có bằng chứng phù hợp. Khi đó vẫn phải xác định ai ban hành chính sách, điều kiện áp dụng, phạm vi quyền và cách ghi lại quyết định máy. “Tự động” không có nghĩa bỏ bước ủy quyền.
+Policy may auto-approve certain well-defined change categories if permitted by the organization and backed by appropriate evidence. Even then, who issues the policy, applicable conditions, privilege scope, and how machine decisions are recorded must be defined. "Automated" does not mean skipping authorization.
 
-## 13. Tình huống thực hành tư duy
+## 13. Thought-Exercise Scenarios
 
-### Tình huống 1: Đã duyệt nhưng hết cửa sổ
+### Scenario 1: Approved, but Window Expired
 
-Một yêu cầu được duyệt từ 02:00 đến 02:30 UTC, nhưng job chờ runner đến 02:35 mới bắt đầu xin quyền.
+A request is approved for 02:00 to 02:30 UTC, yet the job queues for a runner and only starts requesting privilege at 02:35.
 
-Kết quả mong đợi: broker từ chối cấp quyền theo quyết định đã hết thời gian bắt đầu. Đội phải dùng cửa sổ và quyết định mới theo chính sách; không chỉnh lại timestamp trong pipeline.
+Expected outcome: the broker denies privilege under the expired start window. The team must obtain a new window and decision per policy; do not alter timestamps in the pipeline.
 
-Nếu quyền đã được cấp lúc 02:25 và rollout tiếp tục qua 02:30, cách xử lý phụ thuộc quy tắc thời hạn phiên được xác định trước. Không suy diễn rằng hết cửa sổ bắt đầu thì mọi quyền chắc chắn tự biến mất.
+If privilege was granted at 02:25 and rollout continues past 02:30, handling depends on predefined session lifetime rules. Do not assume that expiration of the start window automatically makes all privileges vanish.
 
-### Tình huống 2: Cùng yêu cầu, hai lần chạy
+### Scenario 2: Same Request, Two Runs
 
-Do lỗi mạng, hệ thống gửi hai yêu cầu bắt đầu cho cùng intent. Một yêu cầu đã tạo phiên, yêu cầu còn lại đến trước khi bên gọi nhận phản hồi.
+Due to a network glitch, the system submits two start requests for the same intent. One request creates a session; the second arrives before the caller receives the response.
 
-Kết quả mong đợi: cơ chế nhận quyền thực thi ngăn tạo hai lần triển khai độc lập. Retry có định danh phù hợp trả về trạng thái nhất quán hoặc bị từ chối có giải thích. Không tạo hai token quản trị mới để “bảo đảm job chạy”.
+Expected outcome: the execution-right acquisition mechanism prevents creating two independent deployments. A retry with an appropriate identifier returns consistent status or is rejected with an explanation. Do not issue two new admin tokens "to make sure the job runs."
 
-### Tình huống 3: Người duyệt bị thu hồi quyền
+### Scenario 3: Approver Has Privileges Revoked
 
-Một quyết định đã được tạo, nhưng trước lúc triển khai, tài khoản người duyệt bị vô hiệu hóa trong quá trình xử lý nghi ngờ xâm nhập.
+A decision has been made, but before deployment, the approver's account is disabled during an investigation into suspected compromise.
 
-Kết quả mong đợi: điểm cấp quyền xử lý quyết định theo chính sách thu hồi hiện hành, có thể yêu cầu duyệt mới. Không coi chữ ký hoặc bản ghi cũ là lý do bỏ qua một lệnh hủy quyết định đã được xác thực.
+Expected outcome: the granting point handles the decision under active revocation policy, potentially requiring re-approval. Do not treat an old signature or record as a reason to ignore an authenticated revocation order.
 
-### Tình huống 4: CI báo thành công nhưng artifact không khớp
+### Scenario 4: CI Reports Success, but Artifact Mismatches
 
-Log CI cho biết triển khai hoàn tất, trong khi nền tảng đích ghi nhận digest khác intent.
+CI logs state deployment completed, while the target platform records a digest differing from the intent.
 
-Kết quả mong đợi: coi đây là sai lệch cần điều tra và xử lý theo quy trình, không chốt chỉ từ trạng thái màu xanh của job. Đối chiếu tag, resolver artifact, workflow revision và audit đích để tìm điểm thay thế.
+Expected outcome: treat this as a discrepancy requiring investigation and procedural handling, not finalized solely from a green job status. Cross-check tags, artifact resolvers, workflow revisions, and target audits to find the substitution point.
 
-### Tình huống 5: Thu hồi quyền thất bại
+### Scenario 5: Privilege Revocation Fails
 
-Ứng dụng đã ổn định, nhưng broker không xác nhận được phiên tạm đã kết thúc.
+The application is stable, yet the broker cannot confirm that the temporary session has terminated.
 
-Kết quả mong đợi: ghi rõ trạng thái quyền chưa được xác minh, cảnh báo đầu mối vận hành và thực hiện biện pháp kết thúc hoặc cô lập phù hợp. Không ghi token vào báo cáo để nhờ người khác thử.
+Expected outcome: record explicitly that privilege status is unverified, alert operational contacts, and apply appropriate termination or isolation measures. Do not write the token into a report asking someone else to test it.
 
-## 14. Tự kiểm tra mức độ hiểu
+## 14. Self-Assessment Questions
 
-Sau bài học, người học nên giải thích được:
+After this lesson, learners should be able to explain:
 
-1. Vì sao review mã nguồn chưa đủ để cấp quyền triển khai production?
-2. Những trường nào khiến một quyết định duyệt gắn với đúng artifact và phạm vi?
-3. Cơ chế nào ngăn người yêu cầu tự bỏ gate trong workflow?
-4. Quyền của người duyệt và quyền của pipeline khác nhau thế nào?
-5. Tại sao phải kiểm tra lại quyết định ngay trước khi cấp quyền?
-6. JIT và JEA bổ sung cho nhau ở điểm nào?
-7. Hệ thống phân biệt retry của cùng phiên với một lần dùng lại quyết định ra sao?
-8. Khi nào thay đổi intent cần được duyệt lại?
-9. Vì sao rollback và migration cần được mô tả riêng?
-10. Bằng chứng nào chứng minh quyền tạm đã kết thúc sau khi job dừng?
+1. Why is source code review insufficient to grant production deployment privileges?
+2. Which fields bind an approval decision to the exact artifact and scope?
+3. What mechanisms prevent a requester from bypassing gates in a workflow?
+4. How do an approver's privileges differ from a pipeline's privileges?
+5. Why must the decision be re-verified immediately before granting privilege?
+6. How do JIT and JEA complement each other?
+7. How does a system distinguish a retry of the same session from reusing a decision?
+8. When does a change to an intent require re-approval?
+9. Why must rollbacks and migrations be described separately?
+10. What evidence proves temporary privileges ended after a job stopped?
 
-Production deployment approval có ý nghĩa khi quyết định của người hoặc chính sách được chuyển thành một phiên quyền có phạm vi cụ thể, được thực thi đúng đối tượng và được kết thúc có bằng chứng. Trong PAM, quản lý nút duyệt chỉ là một phần; toàn bộ đường đi từ thẩm quyền đến hành động production mới là phạm vi cần kiểm soát.
+Production deployment approval is meaningful when human or policy decisions translate into a scoped privilege session, enforced against the exact object, and closed with verifiable evidence. In PAM, managing the approve button is only one piece; the entire path from authority to production action is the scope that must be controlled.

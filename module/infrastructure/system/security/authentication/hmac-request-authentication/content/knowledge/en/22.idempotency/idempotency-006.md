@@ -1,27 +1,27 @@
-# Response cache trong Idempotency của HTTP request authentication bằng HMAC
+# Response Cache in Idempotency for HMAC HTTP Request Authentication
 
-**Response cache** trong cơ chế **idempotency** là nơi lưu **kết quả đã được xác định** của một thao tác có side effect, rồi trả lại kết quả ấy khi client retry **cùng một ý định nghiệp vụ** bằng cùng `Idempotency-Key`. Đây không đơn thuần là cache để tăng tốc như HTTP GET cache: response cache phải gắn với **khóa nghiệp vụ, fingerprint request, trạng thái xử lý và kết quả đã commit**, đồng thời ngăn cùng một tác vụ được thực hiện hai lần khi các retry đến đồng thời.
+A **response cache** in **idempotency** is a store holding the **determined outcome** of a side-effecting operation and returning that outcome when a client retries the **same business intent** with the same `Idempotency-Key`. This is not simply a performance cache like an HTTP GET cache: a response cache must bind to the **business key, request fingerprint, processing state, and committed outcome**, while preventing the same task from running twice when retries arrive concurrently.
 
-Bài thuộc chương **Idempotency**, module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. Phạm vi module là xác thực HTTP request bằng **HMAC với shared secret** và canonical request có method, URI, signed headers/body; thực hành xác minh chữ ký, timestamp/nonce chống replay, key rotation, kiểm thử proxy/gateway và phân biệt authentication với authorization. Bài **Response cache** kết hợp các cơ chế ấy với một mục tiêu khác: **retry có an toàn khi mất response, hết thời gian chờ hoặc mạng đứt mà vẫn không tạo side effect lặp?**
+This lesson belongs to the **Idempotency** chapter of the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module. The module scope covers HTTP request authentication using **HMAC with a shared secret** and a canonical request containing method, URI, signed headers/body; practicing signature verification, timestamp/nonce anti-replay, key rotation, proxy/gateway testing, and distinguishing authentication from authorization. The **Response cache** lesson combines those mechanisms around one goal: **how can retries remain safe when responses are lost, requests time out, or networks drop, without producing duplicate side effects?**
 
-**Nguyên lý:** Với mỗi lần retry, client vẫn tạo **timestamp mới, nonce mới và HMAC signature mới**, nhưng giữ nguyên **Idempotency-Key** và **ý định nghiệp vụ**. Server phải **xác minh HMAC, freshness, nonce và quyền ở mỗi request**, rồi mới truy xuất response cache theo một key đã scope đúng. Không bỏ qua HMAC chỉ vì tìm thấy idempotency key trong cache.
+**Principle:** On every retry, the client still generates a **fresh timestamp, fresh nonce, and fresh HMAC signature**, while keeping the **`Idempotency-Key`** and **business intent** unchanged. The server must **verify HMAC, freshness, nonce, and permissions on every request** before accessing the response cache under a properly scoped key. Never bypass HMAC merely because an idempotency key is found in the cache.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **response cache idempotency** khác HTTP cache, nonce store và business idempotency record thế nào.
-2. Thiết kế cache key theo **audience + authenticated client + tenant + operation + Idempotency-Key**, không scope tùy tiện theo nonce hoặc key ID.
-3. Tính **request fingerprint ổn định** từ method, raw target, content type, body digest và dữ liệu nghiệp vụ có ý nghĩa; **không** đưa nonce/timestamp/chữ ký thay đổi giữa các retry vào fingerprint.
-4. Thiết kế state machine `IN_PROGRESS`, `COMPLETED` và `UNKNOWN/RECONCILIATION`; phân biệt cache hit cùng fingerprint và key collision khác payload.
-5. Bảo đảm **atomic reservation** và **persistence kết quả** với transaction/unique constraint; hiểu giới hạn khi gọi dịch vụ ngoài DB.
-6. Quy định trạng thái HTTP, status/body/headers nào có thể replay, TTL retention và xử lý timeout hoặc lỗi 5xx.
-7. Thực hành Java 17 với HMAC-SHA256, timestamp/nonce, `ConcurrentHashMap.computeIfAbsent`, concurrency test, retry dùng key cũ/nonce mới, key rotation và kiểm tra quyền.
-8. Kiểm thử gateway, dữ liệu nhạy cảm, cache poisoning, double execution, ambiguous commit và expiry.
+1. Explain how an **idempotency response cache** differs from an HTTP cache, nonce store, and business idempotency record.
+2. Design cache keys by **audience + authenticated client + tenant + operation + Idempotency-Key**, never scoping arbitrarily by nonce or key ID.
+3. Compute a **stable request fingerprint** from method, raw target, content type, body digest, and meaningful business inputs; **exclude** attempt-varying nonces/timestamps/signatures.
+4. Design the `IN_PROGRESS`, `COMPLETED`, and `UNKNOWN/RECONCILIATION` state machine; distinguish a same-fingerprint cache hit from a differing-payload key collision.
+5. Guarantee **atomic reservation** and **result persistence** with transactions/unique constraints; understand limitations when calling out-of-DB services.
+6. Specify HTTP statuses, which statuses/bodies/headers may be replayed, retention TTLs, and handling of timeouts or 5xx errors.
+7. Practice Java 17 with HMAC-SHA256, timestamp/nonce, `ConcurrentHashMap.computeIfAbsent`, concurrency tests, old-key/fresh-nonce retries, key rotation, and authorization checks.
+8. Test gateways, sensitive data handling, cache poisoning, double execution, ambiguous commits, and expiry.
 
-## 2. Vấn đề thực tế: server đã tạo giao dịch nhưng client không nhận được response
+## 2. Real-World Problem: Server Created the Transaction, Client Never Got the Response
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ~~~http
 POST /v1/payments?currency=VND HTTP/1.1
@@ -39,9 +39,9 @@ X-Signature: <base64-hmac-sha256-full-tag>
 {"orderId":"order-123","amount":50000}
 ~~~
 
-Các giá trị trong `<...>` là placeholder; request thật phải có giá trị cụ thể và HMAC được tính đúng từ canonical request.
+Values inside `<...>` are placeholders; real requests must contain concrete values with HMAC computed properly over the canonical request.
 
-Trình tự sự cố:
+Incident sequence:
 
 ~~~mermaid
 sequenceDiagram
@@ -50,48 +50,48 @@ sequenceDiagram
     participant D as Idempotency + business DB
     C->>V: Request A: idem=K, nonce=N1, ts=T1, HMAC=S1
     V->>V: HMAC/freshness/nonce/authz PASS
-    V->>D: Atomic reserve K; tạo payment P; persist response
+    V->>D: Atomic reserve K; create payment P; persist response
     D-->>V: HTTP 201, paymentId=P
-    Note over V,C: Response bị mất trên mạng
+    Note over V,C: Response lost on network
     C->>V: Request B: idem=K, nonce=N2, ts=T2, HMAC=S2
-    V->>V: Xác thực request B độc lập
+    V->>V: Authenticate request B independently
     V->>D: Lookup K + stable fingerprint
     D-->>V: Completed: HTTP 201, paymentId=P
-    V-->>C: Trả lại kết quả P, không tạo payment mới
+    V-->>C: Return result P, do not create new payment
 ~~~
 
-**Bài toán không phải là “HMAC sai”**: cả A và B đều có thể ký đúng. Nonce `N2` khác `N1` nên replay detector có thể chấp nhận B. Nếu backend không có idempotency, A và B có thể tạo **hai giao dịch khác nhau**, mặc dù client chỉ có một ý định đặt lệnh thanh toán.
+**The issue is not "invalid HMAC"**: both A and B can be validly signed. Nonce `N2` differs from `N1`, so the replay detector will accept B. Without idempotency on the backend, A and B can create **two distinct transactions**, even though the client had only one payment intent.
 
-| Cơ chế | Khóa/đối tượng | Mục đích |
+| Mechanism | Key / object | Purpose |
 | --- | --- | --- |
-| HMAC verification | Shared secret + canonical request bytes | Xác thực request và các trường đã ký. |
-| Nonce replay guard | `(audience, clientId, nonce)` | Ngăn **cùng nonce** được dùng lại trong freshness window. |
-| **Idempotency response cache** | `(audience, clientId, tenant, operation, idemKey)` | Nhận ra **cùng ý định nghiệp vụ** dù nonce/HMAC mới và trả lại kết quả đã xử lý. |
-| Business uniqueness | Order ID, payment reference hoặc mã định danh giao dịch | Bảo vệ bất biến nghiệp vụ lâu dài, ngay cả sau khi cache hết TTL. |
-| Authorization | Identity + tenant + operation + resource | Quyết định ai được xem/khởi tạo thao tác và **xem response đã lưu**. |
+| HMAC verification | Shared secret + canonical request bytes | Authenticates the request and covered fields. |
+| Nonce replay guard | `(audience, clientId, nonce)` | Prevents **the exact same nonce** from being reused within the freshness window. |
+| **Idempotency response cache** | `(audience, clientId, tenant, operation, idemKey)` | Recognizes the **same business intent** despite a new nonce/HMAC and returns the processed outcome. |
+| Business uniqueness | Order ID, payment reference, or transaction identifier | Protects long-term business invariants, even after cache TTL expires. |
+| Authorization | Identity + tenant + operation + resource | Decides who may view/initiate the operation and **view the stored response**. |
 
-### 2.1. Điều gì xảy ra nếu retry cùng nonce?
+### 2.1. What Happens If Retrying with the Same Nonce?
 
-Retry **nguyên request** với `nonce=N1` sẽ bị nonce store từ chối dù signature và idempotency key đều đúng. Đây là hành vi mong muốn để chống replay. Muốn retry một ý định hợp lệ sau timeout, client **ký một request mới với nonce/timestamp mới**, giữ `Idempotency-Key=K` và cùng input nghiệp vụ.
+Retrying the **verbatim request** with `nonce=N1` will be rejected by the nonce store even if both signature and idempotency key are valid. That is the intended anti-replay behavior. To retry a valid intent after a timeout, the client **signs a new request with a fresh nonce/timestamp**, keeping `Idempotency-Key=K` and the same business inputs.
 
-### 2.2. Cache hit không cho phép bỏ qua authentication
+### 2.2. A Cache Hit Never Allows Skipping Authentication
 
-Không được viết:
+Never write:
 
 ~~~text
 if (cache.contains(idempotencyKey)) {
-    return cache.get(idempotencyKey);  // SAI: chưa HMAC/authorization.
+    return cache.get(idempotencyKey);  // WRONG: no HMAC/authorization yet.
 }
 verifyHmac(request);
 ~~~
 
-Một attacker không có shared secret có thể đoán/đọc được key hoặc cố lặp lại key và lấy response. Thứ tự đúng là **strict parse → verify HMAC → timestamp/nonce → authorization → idempotency lookup**. Tùy kiến trúc, có thể kiểm tra sơ bộ format/giới hạn tài nguyên trước HMAC, nhưng không được cấp response chứa dữ liệu nhạy cảm khi identity và quyền chưa được xác thực.
+An attacker without the shared secret could guess or read a key, replay it, and harvest the response. The right order is **strict parse → verify HMAC → timestamp/nonce → authorization → idempotency lookup**. Depending on architecture, lightweight format/resource-limit checks may run before HMAC, but you must never return a sensitive response before identity and permissions are verified.
 
-## 3. Idempotency-Key và cache namespace
+## 3. Idempotency-Key and Cache Namespace
 
-### 3.1. Idempotency-Key phải có trong canonical request
+### 3.1. Idempotency-Key Must Be in the Canonical Request
 
-Contract ví dụ dùng một `Idempotency-Key` duy nhất, 16 byte ngẫu nhiên mã hóa thành **32 ký tự hex chữ thường**.
+The example contract uses a single `Idempotency-Key` of 16 random bytes encoded as **32 lowercase hex characters**.
 
 ~~~java
 import java.security.SecureRandom;
@@ -102,13 +102,13 @@ new SecureRandom().nextBytes(random);
 String idempotencyKey = HexFormat.of().formatHex(random);
 ~~~
 
-Client tạo key **một lần cho một ý định nghiệp vụ**, lưu nó đủ lâu để retry, và **không** tạo key mới chỉ vì lần gửi trước bị timeout. Với ý định nghiệp vụ mới, tạo key mới. Sử dụng CSPRNG và định dạng đúng contract giúp giảm va chạm ngoài ý muốn và nguy cơ đoán key.
+The client creates the key **once per business intent**, persists it long enough to cover retries, and **never** generates a new key simply because the previous send timed out. For a new business intent, create a new key. Using a CSPRNG and matching the contract format reduces accidental collisions and key guessing.
 
-**Idempotency-Key phải được HMAC ký.** Nếu header này nằm ngoài canonical, attacker/proxy có thể thay key của request hợp lệ mà không làm sai tag, khiến backend tạo thao tác mới hoặc truy xuất sai response.
+**Idempotency-Key must be HMAC-signed.** If this header sits outside the canonical input, an attacker or proxy can change the key on a valid request without breaking the tag, causing the backend to create a new operation or read the wrong response.
 
-### 3.2. Phạm vi khóa chống cross-client/cross-tenant
+### 3.2. Key Scoping Against Cross-Client and Cross-Tenant Leakage
 
-Cache key minh họa:
+Illustrative cache key:
 
 ~~~text
 cacheKey = encodeTuple(
@@ -120,7 +120,7 @@ cacheKey = encodeTuple(
 )
 ~~~
 
-Trong ví dụ:
+In the example:
 
 ~~~text
 audience       = payments-api
@@ -130,32 +130,32 @@ operationId    = POST:/v1/payments
 idempotencyKey = 9af0cb1496474a91b351072e9d7c2eae
 ~~~
 
-| Thành phần | Vì sao nên có? |
+| Component | Why include it? |
 | --- | --- |
-| Audience | Không chia sẻ response giữa các dịch vụ không cùng trust domain. |
-| Authenticated client ID | Khóa cùng text từ hai client không nên làm lộ/đụng kết quả. |
-| Tenant ID được authorize | Client có nhiều tenant không được đọc response tenant khác do trùng key. |
-| Operation ID | Tránh dùng kết quả tạo payment để trả cho thao tác hoàn tiền/job khác. |
-| Idempotency-Key | Nhận dạng một ý định cụ thể của client trong namespace đó. |
+| Audience | Prevents sharing responses across services in different trust domains. |
+| Authenticated client ID | Identical key strings from two clients must not collide or leak outcomes. |
+| Authorized tenant ID | A client with multiple tenants must not read another tenant's response via colliding keys. |
+| Operation ID | Prevents returning a create-payment response for a refund or different job. |
+| Idempotency-Key | Identifies one specific client intent within that namespace. |
 
-**Không đưa timestamp, nonce hoặc HMAC tag vào cache key**: chúng **phải thay đổi** ở retry, khiến cache miss và vô hiệu hóa idempotency. **Không mặc định đưa key ID vào cache key**: khi rotate từ key cũ sang key mới, một ý định đang retry vẫn phải nhận **cùng kết quả**, nếu client và scope không đổi.
+**Do not include timestamp, nonce, or HMAC tag in the cache key**: they **must change** on retry, which would cause cache misses and break idempotency. **Do not include key ID in the cache key by default**: when rotating from an old key to a new key, an in-flight retry must still receive **the same result** if client and scope are unchanged.
 
-Giá trị `clientId`/`tenantId` do HTTP client khai **chưa đáng tin** trước khi HMAC và authorization được kiểm tra. Không dùng chúng để tiết lộ response trước bước ấy.
+Client-asserted `clientId`/`tenantId` values are **untrusted** before HMAC and authorization pass. Never use them to disclose responses prior to those checks.
 
-### 3.3. Encoding tuple và hash lưu trữ
+### 3.3. Tuple Encoding and Storage Key Hashing
 
-Nếu store key là chuỗi `audience + ":" + client + ":" + tenant + ":" + key`, một thành phần có dấu `:` có thể gây nhập nhằng. Hãy validate alphabet hoặc dùng **length-prefix serialization**; có thể hash tuple byte chính tắc bằng SHA-256 để giữ key cố định.
+If a store key is concatenated as `audience + ":" + client + ":" + tenant + ":" + key`, a colon inside any component introduces ambiguity. Validate alphabets or use **length-prefixed serialization**; you may hash the canonical tuple bytes with SHA-256 to keep storage keys fixed-size.
 
 ~~~text
 scopeBytes = encodeLengthPrefixed(audience, client, tenant, operation, idemKey)
 storageKey = "idem:v1:" + lowerHex(SHA256(scopeBytes))
 ~~~
 
-Hash cache key **không thay thế** authentication/authorization; nó giúp lưu trữ có key đồng nhất và tránh ký tự đặc biệt. Phải giữ version của encoding để các replica có cùng cách tạo key.
+Hashing the cache key **does not replace** authentication/authorization; it merely gives storage uniform keys free of special characters. Version the encoding so all replicas derive identical keys.
 
-## 4. Request fingerprint: cùng key nhưng khác nội dung phải bị từ chối
+## 4. Request Fingerprint: Same Key with Different Content Must Be Rejected
 
-Idempotency key được dùng lại **chưa đủ** để biết đây là cùng ý định. Ví dụ:
+A reused idempotency key **is not enough** to prove the intent matches. Example:
 
 ~~~http
 Idempotency-Key: 9af0cb1496474a91b351072e9d7c2eae
@@ -163,7 +163,7 @@ Idempotency-Key: 9af0cb1496474a91b351072e9d7c2eae
 {"orderId":"order-123","amount":50000}
 ~~~
 
-Sau đó client (hoặc bug) gửi:
+Later the client (or a bug) sends:
 
 ~~~http
 Idempotency-Key: 9af0cb1496474a91b351072e9d7c2eae
@@ -171,13 +171,13 @@ Idempotency-Key: 9af0cb1496474a91b351072e9d7c2eae
 {"orderId":"order-123","amount":90000}
 ~~~
 
-Nếu cache chỉ nhìn key và trả về 201 của lần đầu, client có thể **hiểu nhầm** giao dịch amount 90000 đã được xử lý. Nếu backend nhìn thấy key và tiếp tục thực thi body mới, lại vi phạm idempotency.
+If the cache inspects only the key and returns the initial 201, the client might **mistakenly believe** the 90000 transaction was processed. If the backend sees the key and runs the new body anyway, idempotency is violated.
 
-**Quy tắc:** cùng idempotency key + **cùng fingerprint** → kết quả cũ hoặc IN_PROGRESS; cùng key + **fingerprint khác** → reject **key reuse conflict** (ví dụ HTTP 409). Không ghi đè fingerprint gốc và không thực thi body thứ hai.
+**Rule:** same idempotency key + **same fingerprint** → old result or `IN_PROGRESS`; same key + **different fingerprint** → reject as **key reuse conflict** (e.g., HTTP 409). Never overwrite the original fingerprint and never execute the second body.
 
-### 4.1. Fingerprint bao gồm dữ liệu gì?
+### 4.1. What Data Belongs in the Fingerprint?
 
-Fingerprint phiên bản `IDEMPOTENCY-FINGERPRINT-V1` được server tính từ **request sau khi đã xác thực**, ví dụ:
+Fingerprint version `IDEMPOTENCY-FINGERPRINT-V1` is computed by the server from the **authenticated request**, e.g.:
 
 ~~~text
 IDEMPOTENCY-FINGERPRINT-V1
@@ -189,61 +189,61 @@ content-type:application/json
 body-sha256:<lowerhex-SHA256(bodyBytes)>
 ~~~
 
-Sau đó:
+Then:
 
 ~~~text
 fingerprint = lowerHex(SHA256(UTF8(fingerprintInput)))
 ~~~
 
-Vì trong ví dụ `bodyBytes` là JSON serialized chính xác và **không được server canonicalize JSON**, hai JSON byte khác nhau (kể cả thay thứ tự key/whitespace) có fingerprint khác nhau. Đây là lựa chọn **conservative**: có thể reject hai JSON tương đương về nghĩa; đổi lại tránh vô tình xem hai payload khác byte là một. Nếu cần so sánh theo ngữ nghĩa, phải có **schema canonicalization và business identity contract** rõ ràng, không tự trim/normalize tùy ý.
+Because `bodyBytes` in the example is the exact serialized JSON **without server-side JSON canonicalization**, two byte-different JSON documents (even differing only in key order or whitespace) yield different fingerprints. This choice is **conservative**: it may reject two semantically identical JSONs, in exchange for preventing accidental merging of byte-different payloads. If semantic comparison is required, define an explicit **schema canonicalization and business identity contract** rather than trimming/normalizing arbitrarily.
 
-| Nên nằm trong fingerprint/namespace | Không nên đưa vào stable fingerprint |
+| Include in fingerprint/namespace | Exclude from stable fingerprint |
 | --- | --- |
-| Method/effective action đã được ký | Signed timestamp mới của retry |
-| Raw URI/query hoặc operation/route canonical ổn định | Nonce mới của retry |
-| Tenant, audience, client scope | Giá trị HMAC signature của retry |
-| Content-Type/Content-Encoding theo contract | Key ID của request retry nếu không đổi quyền |
-| SHA-256 của body bytes thực nhận; business parameters | Header tracing/request ID không liên quan ngữ nghĩa |
-| Version của schema/representation | Giá trị header proxy do bên không tin cậy chèn |
+| Signed method / effective action | Fresh signed timestamp of retry |
+| Raw URI/query or stable canonical operation/route | Fresh nonce of retry |
+| Tenant, audience, client scope | Retry HMAC signature value |
+| Content-Type / Content-Encoding per contract | Retry Key ID if permissions stay unchanged |
+| SHA-256 of exact received body bytes; business params | Tracing/request ID headers unrelated to semantics |
+| Schema/representation version | Proxy headers injected by untrusted hops |
 
-Idempotency key bản thân nằm trong **cache namespace**, nên không cần lặp trong fingerprint; nếu có, phải luôn dùng **chính giá trị đã được HMAC ký**. Với API có semantic header khác như currency, region, target account, chúng phải được ràng buộc trong canonical/fingerprint.
+The idempotency key itself is already in the **cache namespace**, so it need not be repeated in the fingerprint; if included, always use the **exact HMAC-signed value**. For APIs with other semantic headers like currency, region, or target account, bind them in the canonical request and fingerprint.
 
-### 4.2. Fingerprint là digest, không phải HMAC authorization
+### 4.2. The Fingerprint Is a Digest, Not HMAC Authorization
 
-SHA-256 fingerprint giúp phát hiện input khác nhau, **không phải secret** và không thay thế HMAC request. Collision resistance của SHA-256 khiến hash phù hợp cho fingerprint, nhưng an toàn thực tế còn đòi **đúng tập field**; một hash không bao gồm `amount` hoặc `destinationAccount` dù rất khó collision vẫn không bảo vệ hai trường đó.
+A SHA-256 fingerprint detects input differences; it is **not a secret** and does not replace request HMAC. SHA-256 collision resistance suits fingerprinting, yet real safety also requires covering the **right set of fields**; a hash omitting `amount` or `destinationAccount` leaves those fields unprotected regardless of collision resistance.
 
-## 5. State machine response cache
+## 5. Response Cache State Machine
 
-Không thể chỉ lưu map `idempotencyKey -> responseBody`. Trong thực tế, request B có thể đến **khi A vẫn đang xử lý**.
+You cannot simply store an `idempotencyKey -> responseBody` map. In practice, request B can arrive **while A is still processing**.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> ABSENT
     ABSENT --> IN_PROGRESS: Atomic reserve(key,fingerprint)
     IN_PROGRESS --> COMPLETED: Business commit + response persisted
-    IN_PROGRESS --> UNKNOWN: Crash/timeout sau khi có thể đã side effect
-    IN_PROGRESS --> FAILED_RETRYABLE: Chứng minh chưa có side effect (theo policy)
-    FAILED_RETRYABLE --> IN_PROGRESS: Retry có kiểm soát
+    IN_PROGRESS --> UNKNOWN: Crash/timeout after possible side effect
+    IN_PROGRESS --> FAILED_RETRYABLE: Proven no side effect yet (per policy)
+    FAILED_RETRYABLE --> IN_PROGRESS: Controlled retry
     UNKNOWN --> COMPLETED: Reconcile business outcome
-    UNKNOWN --> REQUIRES_REVIEW: Không xác định được kết quả
-    COMPLETED --> EXPIRED: Hết retention được công bố
+    UNKNOWN --> REQUIRES_REVIEW: Unable to determine outcome
+    COMPLETED --> EXPIRED: Published retention elapsed
     EXPIRED --> [*]
 ~~~
 
-Trạng thái minh họa:
+Illustrative states:
 
-| State | Ý nghĩa | Hành vi retry cùng key/fingerprint |
+| State | Meaning | Retry behavior with same key/fingerprint |
 | --- | --- | --- |
-| **ABSENT** | Chưa có idempotency record trong retention | Có thể atomic reserve và xử lý mới. |
-| **IN_PROGRESS** | Một worker đang sở hữu xử lý | Không tạo side effect thứ hai; có thể trả `202 Processing`/`409 In progress` hoặc đợi có giới hạn. |
-| **COMPLETED** | Kết quả đã commit và response replayable đã persist | Trả lại status/body/vetted headers đã lưu; không chạy business lần nữa. |
-| **UNKNOWN** | Không biết side effect có hoàn thành không | **Không tự chạy lại**; reconcile qua business reference/idempotent downstream. |
-| **FAILED_RETRYABLE** | Chắc chắn chưa có side effect và policy cho phép retry | Cho retry có kiểm soát/atomic takeover. |
-| **EXPIRED** | Record hết hạn lưu theo contract | Có thể bị coi là ý định mới nếu không có business uniqueness lâu dài. |
+| **ABSENT** | No idempotency record within retention | Can atomically reserve and execute anew. |
+| **`IN_PROGRESS`** | A worker currently owns processing | Do not spawn a second side effect; may return `202 Processing`/`409 In progress` or wait boundedly. |
+| **`COMPLETED`** | Outcome committed and replayable response persisted | Return saved status/body/vetted headers; do not run business logic again. |
+| **`UNKNOWN`** | Uncertain whether side effect completed | **Do not auto-rerun**; reconcile via business reference / idempotent downstream. |
+| **`FAILED_RETRYABLE`** | Proven no side effect occurred and policy allows retry | Allow controlled retry / atomic takeover. |
+| **`EXPIRED`** | Record expired per contract retention | May be treated as a new intent absent long-lived business uniqueness. |
 
-**State phải được cập nhật atomically cùng các bất biến cần bảo vệ.** Một record `COMPLETED` chỉ được phát hành khi kết quả nghiệp vụ đã được ghi bền vững theo transaction policy. Nếu chỉ update cache response **trước** khi commit payment, retry có thể nhận “đã thanh toán” trong khi payment rollback.
+**State must be updated atomically with the invariants being protected.** A `COMPLETED` record must only be published once the business outcome is durably persisted per transaction policy. Updating the response cache **before** committing the payment can cause retries to receive "paid" even when the payment rolls back.
 
-### 5.1. Concurrent first requests: chỉ một owner
+### 5.1. Concurrent First Requests: Only One Owner
 
 ~~~mermaid
 sequenceDiagram
@@ -251,34 +251,34 @@ sequenceDiagram
     participant B as Request B (nonce N2)
     participant I as Idempotency store
     participant P as Payment processor
-    par Cùng Idempotency-Key=K
+    par Same Idempotency-Key=K
         A->>I: Reserve-if-absent K, fingerprint F
     and
         B->>I: Reserve-if-absent K, fingerprint F
     end
-    I-->>A: Ví dụ CREATED / owner
+    I-->>A: e.g. CREATED / owner
     I-->>B: EXISTING / IN_PROGRESS
     A->>P: Execute payment once
-    B-->>B: Không thực thi payment
-    P-->>A: Payment P đã commit
+    B-->>B: Do not execute payment
+    P-->>A: Payment P committed
     A->>I: Save COMPLETED + status/body
     I-->>A: Persisted
-    Note over A,B: Retry sau có thể nhận response đã lưu
+    Note over A,B: Subsequent retries receive saved response
 ~~~
 
-Kết quả A/B có thể đảo chiều; bất biến là **tối đa một owner xử lý một key/fingerprint** trong cùng namespace khi store bình thường. Nếu request đến với **fingerprint khác**, phải trả conflict ngay cả khi record đầu đang IN_PROGRESS.
+A and B could swap roles; the invariant is **at most one owner processes a given key/fingerprint** within the same namespace under normal store operation. If a request arrives with a **different fingerprint**, return conflict even while the first record is `IN_PROGRESS`.
 
-### 5.2. Response cache phải bền vững đến đâu?
+### 5.2. How Durable Must the Response Cache Be?
 
-Nếu payment đã commit nhưng cache response ghi trên một Redis không bền vững, failover có thể làm **mất record COMPLETED**; retry `Idempotency-Key=K` trông như request mới và có thể tạo payment trùng. Do đó **cache đóng vai trò bảo đảm nghiệp vụ**, không chỉ optimization.
+If a payment commits while the response cache lives on non-durable Redis, a failover can **lose the `COMPLETED` record**; a retry of `Idempotency-Key=K` then looks like a brand-new request and can create a duplicate payment. Thus **the cache acts as a business-integrity store**, not merely an optimization.
 
-Các phương án mạnh hơn gồm SQL transaction ghi payment và idempotency outcome chung DB, unique constraint business ID, durable downstream idempotency key, outbox hoặc quy trình reconciliation. Không có phép thuật “exactly once” tự xuất hiện từ một `ConcurrentHashMap` hoặc cache `SET NX`.
+Stronger options include SQL transactions committing payment and idempotency outcome in the same DB, unique constraints on business IDs, durable downstream idempotency keys, outboxes, or reconciliation processes. No "exactly once" magic emerges from a `ConcurrentHashMap` or cache `SET NX` alone.
 
-## 6. Thiết kế response được cache và replay
+## 6. Designing Cached and Replayed Responses
 
-### 6.1. Lưu kết quả nào?
+### 6.1. What Outcome Should Be Stored?
 
-Với một response thành công:
+For a successful response:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -288,98 +288,98 @@ Location: /v1/payments/pay-000001
 {"paymentId":"pay-000001","status":"CREATED"}
 ~~~
 
-Record nên chứa **status HTTP, response body đã ổn định và các response metadata được whitelist**; có thể thay vì lưu toàn bộ JSON thì lưu **business outcome ID** và dựng response từ nguồn bền vững khi retry. Quyết định nào cũng phải giữ ổn định thông tin caller được hứa trong contract.
+The record should store the **HTTP status, stabilized response body, and whitelisted response metadata**; alternatively, instead of storing full JSON, store the **business outcome ID** and reconstruct the response from durable source-of-truth state on retry. Either choice must keep all contract-promised information consistent for the caller.
 
-**Không** sao chép bừa toàn bộ HTTP response headers vào cache:
+**Do not** blindly copy all HTTP response headers into the cache:
 
-- `Date`, `Server`, `Connection`, `Transfer-Encoding`, `Content-Length` và các hop-specific/transport metadata nên được hệ thống HTTP tạo lại hoặc tính đúng từ body thực gửi.
-- `Set-Cookie`, bearer token, response HMAC nonce, session headers hoặc các credential có thể gây **session leakage** nếu replay nguyên trạng.
-- Các header biểu diễn `Content-Encoding`, `ETag`, `Vary` cần policy nhất quán với body representation được trả lại.
-- `Location` hoặc resource ID có thể được lưu nếu nó là kết quả bất biến đã commit và caller vẫn có quyền nhìn thấy.
+- `Date`, `Server`, `Connection`, `Transfer-Encoding`, `Content-Length`, and hop-specific/transport metadata should be regenerated by the HTTP stack or computed from the actual body sent.
+- `Set-Cookie`, bearer tokens, response HMAC nonces, session headers, or credentials can cause **session leakage** if replayed verbatim.
+- Representation headers (`Content-Encoding`, `ETag`, `Vary`) need policies consistent with the returned body representation.
+- `Location` or resource IDs may be stored if they are immutable committed outcomes and the caller remains authorized to see them.
 
-**Cache response nhạy cảm phải scope đúng tenant và xác minh authorization trên mọi lần đọc**, có mã hóa at rest/kiểm soát RBAC/log theo chính sách dữ liệu. Không để một client đoán idempotency key của client khác và lấy JSON chứa payment/account.
+**Sensitive cached responses must be tenant-scoped and re-authorized on every read**, with encryption at rest, RBAC controls, and policy-compliant logging. Never let one client guess another client's idempotency key and retrieve JSON containing payments or account details.
 
-### 6.2. Response ở trạng thái IN_PROGRESS
+### 6.2. Responses in the `IN_PROGRESS` State
 
-Hai lựa chọn ví dụ:
+Two illustrative options:
 
 ~~~http
 HTTP/1.1 202 Accepted
 Content-Type: application/json
 Retry-After: 2
 
-{"status":"PROCESSING","message":"Retry với cùng Idempotency-Key"}
+{"status":"PROCESSING","message":"Retry with same Idempotency-Key"}
 ~~~
 
-hoặc một lỗi conflict riêng (`409`) cho trạng thái in progress. Hợp đồng phải phân biệt **409 do key dùng với fingerprint khác** và trạng thái “request cũ đang xử lý”; không để client hiểu 202 là **payment đã commit**. `Retry-After` là một gợi ý, không phải deadline bảo đảm.
+or a dedicated conflict error (`409`) for in-progress state. The contract must distinguish **409 due to key reuse with a different fingerprint** from "prior request still processing"; never let clients mistake `202` for **payment committed**. `Retry-After` is a hint, not a guaranteed deadline.
 
-Khi retry, client cần **nonce/timestamp/signature mới**; không gửi lại cùng chữ ký/nonce và kỳ vọng response cache trả về.
+When retrying, the client needs a **fresh nonce/timestamp/signature**; never resend the exact same signature/nonce expecting the response cache to answer.
 
-### 6.3. Có nên cache HTTP 4xx và 5xx không?
+### 6.3. Should HTTP 4xx and 5xx Be Cached?
 
-Không có một chính sách mặc định đúng cho mọi API:
+There is no single default policy valid for all APIs:
 
-| Kết quả | Gợi ý policy |
+| Outcome | Policy guidance |
 | --- | --- |
-| 201/200 sau commit | Có thể lưu response bền vững và replay giống kết quả lần đầu. |
-| 202 đã chấp nhận một job lâu dài | Lưu **job ID/trạng thái bền vững**, cho retry biết cùng job; không tạo job thứ hai. |
-| 400 validation trước side effect | Có thể không reserve hoặc lưu lỗi deterministic ngắn hạn; quy định rõ trong contract. |
-| 401/403 của retry | **Không trả cached business response** khi request hiện tại chưa authenticated/authorized. |
-| 409 cùng key khác fingerprint | Conflict; không ghi đè record gốc. |
-| 429 rate limit | Không tự coi là business outcome đã commit; tách rate policy khỏi outcome cache. |
-| 500 trước side effect chắc chắn | Có thể cho retry có kiểm soát sau xác minh không có side effect. |
-| Timeout/500 sau side effect có thể xảy ra | **UNKNOWN**, reconcile; không tự chạy lại chỉ vì 500. |
+| `201`/`200` after commit | Can persist response durably and replay identically to the initial outcome. |
+| `202` accepting a long-running job | Persist **durable job ID/status** so retries point to the same job without creating a second one. |
+| `400` validation before side effect | May avoid reserving or cache deterministic errors short-term; specify clearly in contract. |
+| `401`/`403` on retry | **Never return cached business response** when the current request is unauthenticated/unauthorized. |
+| `409` same key, different fingerprint | Conflict; do not overwrite the original record. |
+| `429` rate limit | Do not treat as a committed business outcome; keep rate policy separate from outcome cache. |
+| `500` definitely before side effect | May permit controlled retry after verifying no side effect occurred. |
+| Timeout/`500` after possible side effect | **`UNKNOWN`**, reconcile; never automatically rerun just because status was `500`. |
 
-Một số API cố tình cache cả response 500 như một phần contract. Nếu chọn cách ấy, phải đánh giá trường hợp thực tế **side effect đã/ chưa xảy ra**, TTL và cách client biết kết quả; đừng tự đoán rằng 5xx luôn nghĩa là chưa commit.
+Some APIs intentionally cache `500` responses as part of their contract. If adopting that approach, assess whether **side effects did or did not occur**, TTL, and how clients discover the real outcome; never assume `5xx` always means uncommitted.
 
-## 7. Retry đã ký HMAC và response cache: thứ tự bảo mật
+## 7. HMAC-Signed Retries and Response Cache: Security Ordering
 
 ~~~mermaid
 flowchart TD
-    A["Request mới hoặc retry tại trusted ingress"] --> B["Strict HTTP parse: method, URI, headers/body, duplicate"]
-    B --> C["Decode HMAC signature; chọn key theo client/key ID"]
+    A["New request or retry at trusted ingress"] --> B["Strict HTTP parse: method, URI, headers/body, duplicates"]
+    B --> C["Decode HMAC signature; select key by client/key ID"]
     C --> D["Recompute canonical: method/URI/headers/body + idem key"]
-    D --> E{"Full HMAC tag hợp lệ? Key active?"}
-    E -->|Không| X["401 / authentication reject"]
-    E -->|Có| F{"Timestamp fresh và nonce atomic claim?"}
-    F -->|Không| X
-    F -->|Có| G{"Authorization hiện tại cho tenant/action/resource?"}
-    G -->|Không| Y["403 / deny, không trả cached body"]
-    G -->|Có| H["Tạo stable fingerprint và scoped cache key"]
+    D --> E{"Full HMAC tag valid? Key active?"}
+    E -->|No| X["401 / authentication reject"]
+    E -->|Yes| F{"Timestamp fresh and nonce atomically claimed?"}
+    F -->|No| X
+    F -->|Yes| G{"Current authorization for tenant/action/resource?"}
+    G -->|No| Y["403 / deny, do not return cached body"]
+    G -->|Yes| H["Build stable fingerprint and scoped cache key"]
     H --> I{"Atomic lookup/reserve state?"}
-    I -->|Key có fingerprint khác| J["409 key reuse conflict"]
-    I -->|COMPLETED cùng fingerprint| K["Replay cached outcome, không side effect"]
-    I -->|IN_PROGRESS cùng fingerprint| L["202 Processing / bounded wait"]
-    I -->|NEW reservation| M["Thực thi một lần + persist outcome"]
-    M --> N["COMPLETED: trả original outcome"]
-    I -->|UNKNOWN| O["Reconcile, không tự execute lần nữa"]
+    I -->|Key has different fingerprint| J["409 key reuse conflict"]
+    I -->|COMPLETED same fingerprint| K["Replay cached outcome, no side effect"]
+    I -->|IN_PROGRESS same fingerprint| L["202 Processing / bounded wait"]
+    I -->|NEW reservation| M["Execute once + persist outcome"]
+    M --> N["COMPLETED: return original outcome"]
+    I -->|UNKNOWN| O["Reconcile, do not auto-execute again"]
 ~~~
 
-**Lưu ý:** Pipeline có thể đổi thứ tự kiểm tra không có side effect để giảm CPU (như validation format hoặc kiểm tra timestamp trước HMAC), nhưng **đọc/trả response cache nhạy cảm phải sau authn/authz**, và không được xử lý nghiệp vụ trước khi nonce và idempotency reservation đã được bảo vệ.
+**Note:** A pipeline can reorder side-effect-free checks to save CPU (such as format validation or timestamp checks before HMAC), yet **reading/returning sensitive cached responses must come after authn/authz**, and business logic must never run before nonce and idempotency reservations are secured.
 
-### 7.1. Tại sao nonce và idempotency key có TTL khác nhau?
+### 7.1. Why Do Nonces and Idempotency Keys Have Different TTLs?
 
-Với timestamp policy minh họa `pastWindow = 300 giây`, `futureTolerance = 60 giây` và safety margin `10 giây`, nonce store phải lưu nonce đủ khoảng **370 giây** từ lần claim sớm nhất, hoặc tới `signedTimestamp + 300 + margin`. Đây là cửa sổ **xác thực/chống replay**.
+Under an illustrative timestamp policy of `pastWindow = 300 seconds`, `futureTolerance = 60 seconds`, and safety margin `10 seconds`, the nonce store must retain nonces for about **370 seconds** from earliest claim, or until `signedTimestamp + 300 + margin`. That is the **authentication / anti-replay** window.
 
-Idempotency record có thể cần giữ **24 giờ** hoặc nhiều ngày tùy SLA retry và trách nhiệm pháp lý/nghiệp vụ. Đây là cửa sổ **ý định nghiệp vụ**, không phải cửa sổ của HMAC. Nếu cache record hết hạn nhưng business transaction vẫn tồn tại, **business unique ID** có thể tiếp tục bảo đảm không tạo kết quả trùng.
+An idempotency record may need **24 hours** or multiple days depending on retry SLAs and legal/business obligations. That is the **business intent** window, not the HMAC window. If the cache record expires while the business transaction remains, a **business unique ID** can still prevent duplicate creation.
 
 ~~~text
-nonceRetention ~= 300 + 60 + 10 = 370 seconds (ví dụ)
-idempotencyRetention = 24 hours (ví dụ, phải công bố)
-businessUniqueness   = theo miền nghiệp vụ (có thể dài hơn rất nhiều)
+nonceRetention ~= 300 + 60 + 10 = 370 seconds (example)
+idempotencyRetention = 24 hours (example, must be published)
+businessUniqueness   = domain-driven (often much longer)
 ~~~
 
-Không đặt TTL idempotency theo nonce TTL rồi chấp nhận retry sau 10 phút tạo payment mới, nếu contract hứa an toàn retry nhiều giờ.
+Never set idempotency TTL equal to nonce TTL and then allow a retry 10 minutes later to create a second payment when the contract promised multi-hour retry safety.
 
-### 7.2. HMAC key rotation khi retry
+### 7.2. HMAC Key Rotation Across Retries
 
-Giả sử request A ký bằng `key-2026-11`, còn B retry sau rotation bằng `key-2026-12`. Cả hai phải được xác minh **đúng key record** của từng request; nếu key cũ đã revoke, request cũ không tự được “miễn” vì từng tồn tại cache entry. Khi B hợp lệ và cùng idempotency key/fingerprint, backend nên **trả lại outcome cũ**.
+Suppose request A is signed with `key-2026-11`, and retry B after rotation is signed with `key-2026-12`. Both must be verified against **each request's exact key record**; if the old key was revoked, requests using it are not "exempted" just because a cache entry exists. When B is valid and shares the same idempotency key/fingerprint, the backend should **return the old outcome**.
 
-Không đưa key ID vào response cache namespace nếu không có lý do nghiệp vụ rất cụ thể: thay key sẽ tạo cache miss và có nguy cơ thực thi hai lần.
+Do not put key ID into the response cache namespace without a very specific business reason: switching keys would cause a cache miss and risk double execution.
 
-## 8. SQL transaction và unique constraint để lưu response bền vững
+## 8. SQL Transactions and Unique Constraints for Durable Response Storage
 
-Một schema minh họa dùng PostgreSQL:
+An illustrative PostgreSQL schema:
 
 ~~~sql
 CREATE TABLE idempotency_responses (
@@ -407,7 +407,7 @@ CREATE TABLE idempotency_responses (
 );
 ~~~
 
-Unique primary key bảo đảm các transaction cùng scope/key không thể tạo **hai reservation cùng tồn tại**. Một bước reserve ví dụ:
+The unique primary key ensures concurrent transactions with the same scope/key cannot create **two coexisting reservations**. An example reservation step:
 
 ~~~sql
 INSERT INTO idempotency_responses (
@@ -418,62 +418,62 @@ ON CONFLICT DO NOTHING
 RETURNING idempotency_key;
 ~~~
 
-**Một row được trả:** mình sở hữu reservation mới, có thể xử lý theo state machine. **Không row:** record đã tồn tại; đọc nó, xác minh fingerprint tương ứng, rồi quyết định `COMPLETED`/`IN_PROGRESS`/`UNKNOWN`. **Không** làm `SELECT` rồi `INSERT` thiếu unique constraint. Với transaction chưa commit, DB có thể đợi conflict resolution; phải thiết kế timeout và rollback cẩn thận.
+**One row returned:** this caller owns the new reservation and may proceed per the state machine. **Zero rows:** record already exists; read it, check whether the fingerprint matches, and decide `COMPLETED`/`IN_PROGRESS`/`UNKNOWN`. **Never** do `SELECT` then `INSERT` without a unique constraint. With uncommitted concurrent transactions, the DB may wait for conflict resolution; design timeouts and rollbacks carefully.
 
-### 8.1. Khi business effect ở cùng một database
+### 8.1. When the Business Effect Lives in the Same Database
 
-Cách dễ suy luận nhất là giữ **business write và completed outcome** trong **một DB transaction**, với khóa uniqueness đủ mạnh:
+The easiest model to reason about keeps the **business write and completed outcome** inside **one DB transaction**, backed by strong uniqueness keys:
 
 ~~~text
 BEGIN TRANSACTION
-  1) INSERT idempotency reservation có unique constraint
-  2) Nếu không phải owner: không chạy business; trả existing sau transaction
-  3) Insert/update payment và ledger với business invariant/unique ID
+  1) INSERT idempotency reservation with unique constraint
+  2) If not owner: do not execute business; return existing after transaction
+  3) Insert/update payment and ledger with business invariant/unique ID
   4) Update idempotency record:
        state=COMPLETED,
        response_status=201,
-       response_body=outcome đã chốt,
+       response_body=finalized outcome,
        resource_id=payment ID
 COMMIT
-Trả response CHỈ sau commit thành công.
+Return response ONLY after commit succeeds.
 ~~~
 
-Nếu transaction rollback trước commit, cả payment và response record rollback cùng nhau. Nếu commit thành công nhưng HTTP response mất, retry tra record COMPLETED và trả lại **cùng payment**.
+If the transaction rolls back before commit, both the payment and response record roll back together. If the commit succeeds yet the HTTP response is lost, retries look up the `COMPLETED` record and return the **exact same payment**.
 
-Không giữ DB transaction mở xuyên một HTTP call đến payment gateway không nằm trong DB rồi kỳ vọng ACID bao phủ gateway. Khi có **external side effect**, cần state machine durable, **outbox**, downstream idempotency key và reconciliation.
+Never hold a DB transaction open across an HTTP call to an out-of-DB payment gateway expecting ACID to cover the gateway. For **external side effects**, use a durable state machine, **outbox**, downstream idempotency keys, and reconciliation.
 
-### 8.2. Khi external payment provider gặp timeout
+### 8.2. When an External Payment Provider Times Out
 
-Ví dụ:
+Example:
 
 ~~~text
-1) Persist reservation IN_PROGRESS cho K
-2) Gửi payment API với downstreamIdempotencyKey = K_scoped
-3) Provider có thể đã tạo payment P
-4) Network timeout: caller không nhận provider response
-5) Đánh dấu UNKNOWN, không phát lệnh payment thứ hai tùy tiện
-6) Query provider bằng stable business reference/K_scoped
-7) Reconcile P rồi persist COMPLETED + response
-8) Retry của client chỉ xem trạng thái, không execute duplicate
+1) Persist IN_PROGRESS reservation for K
+2) Call payment API with downstreamIdempotencyKey = K_scoped
+3) Provider may have created payment P
+4) Network timeout: caller misses provider response
+5) Mark UNKNOWN, do not arbitrarily send a second payment command
+6) Query provider by stable business reference/K_scoped
+7) Reconcile P and persist COMPLETED + response
+8) Client retries only inspect state, never re-executing duplicates
 ~~~
 
-Nếu provider không hỗ trợ idempotency/tra cứu kết quả, **không thể hứa exactly-once side effect** chỉ bằng response cache ở application layer. Phải nêu rõ giới hạn và quy trình xử lý UNKNOWN/manual reconciliation.
+If the provider does not support idempotency or outcome lookup, **you cannot promise exactly-once side effects** from an application-layer response cache alone. Document the limitation and define `UNKNOWN`/manual reconciliation workflows.
 
-## 9. Java 17: mô phỏng signed retry và response cache
+## 9. Java 17: Simulating Signed Retries and Response Cache
 
-Chương trình Java 17 dưới đây có thể đặt trong **một file `IdempotencyResponseCacheExample.java`**. Nó trình bày signer, HMAC verifier và một **in-memory response cache mô phỏng**:
+The Java 17 program below fits in **a single file `IdempotencyResponseCacheExample.java`**. It demonstrates a signer, HMAC verifier, and a **simulated in-memory response cache**:
 
-- Client gửi request tạo payment bằng `Idempotency-Key=K`, nonce ngẫu nhiên và signed timestamp.
-- Verifier kiểm tra signature Base64 chuẩn padded, HMAC-SHA256 full 32 byte, body digest và key policy; claim nonce.
-- Authorization được đánh giá cho **mỗi request** trước khi đọc response cache.
-- Cache sử dụng `ConcurrentHashMap.computeIfAbsent` để tạo **một owner**; request khác cùng fingerprint đang xử lý nhận 202, đã hoàn thành nhận 201 cached; payload khác cùng key nhận 409.
-- Test retry nonce/timestamp mới, retry qua key rotation, tampering, concurrent requests và chặn response tenant không đủ quyền.
+- Client sends a payment-creation request with `Idempotency-Key=K`, random nonce, and signed timestamp.
+- Verifier checks standard padded Base64 signature, full 32-byte HMAC-SHA256, body digest, and key policy; claims the nonce.
+- Authorization is evaluated on **every request** before reading the response cache.
+- Cache uses `ConcurrentHashMap.computeIfAbsent` to elect **one owner**; other same-fingerprint requests receive `202` while processing or cached `201` once completed; differing payloads on the same key receive `409`.
+- Tests fresh-nonce/fresh-timestamp retries, retries across key rotation, tampering, concurrent requests, and blocking responses for unauthorized tenants.
 
-**Lưu ý:** đây là **unit-test illustration**, không phải triển khai payment production. Map trong JVM không bền vững/TTL/distributed transaction; state `IN_PROGRESS` có thể tồn tại vô hạn khi JVM crash hay worker lỗi; muốn an toàn thật cần database, durability, reconciliation và middleware HTTP đáng tin.
+**Note:** this is a **unit-test illustration**, not a production payment implementation. A map inside a JVM lacks durability, TTLs, and distributed transactions; `IN_PROGRESS` could linger indefinitely on JVM crash or worker error; real safety requires a database, durability, reconciliation, and trustworthy HTTP middleware.
 
-### 9.1. Signing contract của ví dụ
+### 9.1. Signing Contract for the Example
 
-Canonical request được tạo bằng cách nối **LF 0x0A**, UTF-8, không có LF cuối:
+The canonical request is built by joining with **LF 0x0A**, UTF-8, no trailing LF:
 
 ~~~text
 HMAC-IDEMPOTENCY-RESPONSE-V1
@@ -490,9 +490,9 @@ content-type:application/json
 x-content-sha256:<64-lowercase-hex>
 ~~~
 
-`X-Signature` không nằm trong canonical vì nó là kết quả HMAC của canonical. Dấu thời gian và nonce **phải thay đổi khi retry**, còn `idempotency-key` và business input **giữ nguyên**. Server tra key theo client ID + key ID nhưng chỉ công nhận identity **sau** HMAC đúng và key policy đạt.
+`X-Signature` is excluded from canonical text because it is the HMAC output over that text. Timestamp and nonce **must change on retry**, while `idempotency-key` and business inputs **stay unchanged**. The server looks up the key by client ID + key ID, yet accepts the identity **only after** HMAC passes and key policy is satisfied.
 
-### 9.2. Mã nguồn minh họa hoàn chỉnh
+### 9.2. Complete Illustrative Source Code
 
 ~~~java
 import java.net.URI;
@@ -545,7 +545,7 @@ public final class IdempotencyResponseCacheExample {
         Instant activeFrom, Instant expiresAt, boolean revoked
     ) {}
 
-    // Response là dữ liệu nghiệp vụ ổn định; không giữ raw auth headers.
+    // Result holds stable business data; do not retain raw auth headers.
     record Result(int status, String contentType, String body,
                   boolean fromCache) {}
 
@@ -554,20 +554,20 @@ public final class IdempotencyResponseCacheExample {
 
     static final class Entry {
         final String fingerprint;
-        volatile Result completed;  // Null = đang xử lý hoặc không rõ outcome.
+        volatile Result completed;  // Null = processing or unknown outcome.
 
         Entry(String fingerprint) {
             this.fingerprint = fingerprint;
         }
     }
 
-    // Demo một JVM: không TTL, không durable, không dùng cho cluster.
+    // Single-JVM demo: no TTL, not durable, not cluster-safe.
     static final class ResponseCache {
         final ConcurrentHashMap<CacheKey, Entry> entries =
             new ConcurrentHashMap<>();
     }
 
-    // Demo một JVM: production phải dùng atomic shared nonce store + TTL.
+    // Single-JVM demo: production needs atomic shared nonce store + TTL.
     static final class NonceStore {
         private final Set<String> used =
             ConcurrentHashMap.newKeySet();
@@ -676,7 +676,7 @@ public final class IdempotencyResponseCacheExample {
     static Request sign(String tenant, String keyId,
             byte[] secret, String idemKey, byte[] body, Clock clock)
             throws GeneralSecurityException {
-        String nonce = randomHex16(); // MỖI retry tạo nonce mới.
+        String nonce = randomHex16(); // EVERY retry gets a fresh nonce.
         String timestamp =
             Long.toString(clock.instant().getEpochSecond());
         String hash = sha256Hex(body);
@@ -733,11 +733,11 @@ public final class IdempotencyResponseCacheExample {
             !MessageDigest.isEqual(expected, supplied)) {
             return false;
         }
-        // Chỉ claim nonce sau HMAC. Idem cache KHÔNG nằm trước bước này.
+        // Only claim nonce after HMAC. Idem cache is NEVER before this step.
         return nonceStore.claim(AUDIENCE, r.clientId(), r.nonce());
     }
 
-    // Stable fingerprint: KHÔNG bao gồm nonce, timestamp, signature/key ID.
+    // Stable fingerprint: EXCLUDES nonce, timestamp, signature/key ID.
     static String fingerprint(Request r)
             throws GeneralSecurityException {
         String input = String.join("\n",
@@ -759,7 +759,7 @@ public final class IdempotencyResponseCacheExample {
                 "{\"error\":\"UNAUTHENTICATED\"}", false);
         }
 
-        // Mô phỏng authorization hiện tại. Trong thực tế tra ACL/tenant.
+        // Simulate current authorization. In practice, query ACL/tenant.
         if (!TENANT.equals(r.tenantId())) {
             return new Result(403, "application/json",
                 "{\"error\":\"FORBIDDEN\"}", false);
@@ -790,8 +790,8 @@ public final class IdempotencyResponseCacheExample {
                 "{\"status\":\"PROCESSING\"}", false);
         }
 
-        // Mô phỏng side effect CHỈ cho owner của idempotency key.
-        // Trong production cần DB transaction/outbox/durable outcome.
+        // Simulate side effect ONLY for the owner of the idempotency key.
+        // Production needs DB transactions/outbox/durable outcome.
         int paymentNumber = businessExecutions.incrementAndGet();
         String response = "{\"paymentId\":\"pay-" +
             paymentNumber + "\",\"status\":\"CREATED\"}";
@@ -861,7 +861,7 @@ public final class IdempotencyResponseCacheExample {
             .header("X-Content-SHA256", first.bodyHash())
             .header("X-Signature", first.signature())
             .POST(HttpRequest.BodyPublishers.ofByteArray(first.body()))
-            .build(); // Không gửi request ra mạng.
+            .build(); // Does not send over the network.
         require(METHOD.equals(sample.method()),
             "HTTP method mismatch");
 
@@ -870,13 +870,13 @@ public final class IdempotencyResponseCacheExample {
         require(created.status() == 201 && executions.get() == 1,
             "First request must create exactly one payment");
 
-        // Gửi lại nguyên request: nonce vẫn cũ, reject dù cache đã có.
+        // Resend verbatim request: old nonce rejected even though cached.
         Result replay = handle(first, keyring, clock,
             nonceStore, cache, executions);
         require(replay.status() == 401 && executions.get() == 1,
             "Exact nonce replay must be rejected before cache lookup");
 
-        // Retry hợp lệ: idem key/body không đổi, timestamp/nonce/HMAC mới.
+        // Valid retry: same idem key/body, fresh timestamp/nonce/HMAC.
         Clock later = Clock.offset(clock, Duration.ofSeconds(1));
         Request retry = sign(
             TENANT, OLD_KEY, oldSecret, idemKey, body, later);
@@ -887,7 +887,7 @@ public final class IdempotencyResponseCacheExample {
                 executions.get() == 1,
             "Retry must replay original response without side effect");
 
-        // Rotation: key mới, nonce mới nhưng idem key vẫn trỏ kết quả cũ.
+        // Rotation: new key, fresh nonce, idem key still maps to old result.
         Request rotated = sign(
             TENANT, NEW_KEY, newSecret, idemKey, body, later);
         Result rotatedResult = handle(rotated, keyring, later,
@@ -896,7 +896,7 @@ public final class IdempotencyResponseCacheExample {
                 rotatedResult.fromCache() && executions.get() == 1,
             "Rotation must not produce duplicate business action");
 
-        // Cùng key nhưng body khác, HMAC mới hợp lệ -> 409.
+        // Same key with different body, valid new HMAC -> 409.
         byte[] changedBody =
             "{\"orderId\":\"order-123\",\"amount\":90000}"
                 .getBytes(StandardCharsets.UTF_8);
@@ -907,7 +907,7 @@ public final class IdempotencyResponseCacheExample {
         require(conflict.status() == 409 && executions.get() == 1,
             "Same key with different fingerprint must conflict");
 
-        // Không cho phép request tenant khác lấy cached response.
+        // Forbid another tenant's request from reading cached response.
         Request otherTenant = sign("shop-02", NEW_KEY, newSecret,
             idemKey, body, later);
         Result forbidden = handle(otherTenant, keyring, later,
@@ -917,7 +917,7 @@ public final class IdempotencyResponseCacheExample {
                 executions.get() == 1,
             "Current authorization must precede response lookup");
 
-        // Body giả mạo nhưng giữ HMAC cũ: reject trước khi đốt nonce.
+        // Tampered body with old HMAC: reject before burning nonce.
         Request unclaimed = sign(
             TENANT, OLD_KEY, oldSecret, randomHex16(), body, clock);
         byte[] tampered = unclaimed.body().clone();
@@ -931,7 +931,7 @@ public final class IdempotencyResponseCacheExample {
                 executions.get() == 2,
             "Invalid MAC must not burn nonce");
 
-        // Cùng idem key, body; 12 request HMAC/nonce khác nhau đồng thời.
+        // Same idem key and body; 12 concurrent requests with distinct HMAC/nonce.
         String contestedKey = randomHex16();
         ResponseCache contestedCache = new ResponseCache();
         NonceStore contestedNonces = new NonceStore();
@@ -966,7 +966,7 @@ public final class IdempotencyResponseCacheExample {
             pool.shutdownNow();
         }
 
-        // Sau race, một retry mới sẽ trả lại đúng result của owner.
+        // After the race, a fresh retry returns the owner's exact result.
         Request afterRace = sign(
             TENANT, NEW_KEY, newSecret, contestedKey, body, later);
         Result stable = handle(afterRace, keyring, later,
@@ -981,9 +981,9 @@ public final class IdempotencyResponseCacheExample {
 }
 ~~~
 
-### 9.3. Vì sao `computeIfAbsent` quan trọng trong ví dụ?
+### 9.3. Why Is `computeIfAbsent` Important in the Example?
 
-Trong `ResponseCache`:
+In `ResponseCache`:
 
 ~~~java
 Entry entry = cache.entries.computeIfAbsent(key, k -> {
@@ -992,68 +992,68 @@ Entry entry = cache.entries.computeIfAbsent(key, k -> {
 });
 ~~~
 
-`computeIfAbsent` bảo đảm **tạo một record cho cùng CacheKey một cách nguyên tử trong một ConcurrentHashMap**. Lời gọi thắng có `owner=true` và thực thi business once; các lời gọi còn lại không được execute, chỉ kiểm tra fingerprint và xem trạng thái. Nếu record đã `COMPLETED` trả response cũ; nếu chưa thì trả `202 Processing`. Với fingerprint khác, phải trả `409` ngay cả khi request mới được ký HMAC đúng.
+`computeIfAbsent` guarantees **creating one record for the same `CacheKey` atomically within a `ConcurrentHashMap`**. The winning call gets `owner=true` and executes business logic once; remaining calls must not execute, and only inspect the fingerprint and state. If the record is already `COMPLETED`, return the old response; if not yet, return `202 Processing`. With a different fingerprint, return `409` even if the new request is validly HMAC-signed.
 
-**Không kết luận ví dụ này là exactly-once production**: khi process chết sau `businessExecutions.incrementAndGet()` nhưng trước `entry.completed=...`, response cache mất kết quả và side effect thực tế không chắc chắn. Trong production cần DB transaction/outbox/unique constraint và xử lý UNKNOWN; `ConcurrentHashMap` chỉ phù hợp minh họa atomic reservation **trong một JVM**.
+**Do not conclude this example provides production exactly-once**: if the process dies after `businessExecutions.incrementAndGet()` and before `entry.completed=...`, the response cache loses the outcome while the actual side effect is uncertain. Production requires DB transactions/outbox/unique constraints and `UNKNOWN` handling; `ConcurrentHashMap` is only suitable for illustrating atomic reservation **within one JVM**.
 
-### 9.4. Vì sao không dùng HMAC signature làm fingerprint?
+### 9.4. Why Not Use the HMAC Signature as the Fingerprint?
 
-Trong retry, `nonce` và `timestamp` mới làm **canonical request bytes và HMAC tag thay đổi**, dù body nghiệp vụ giống hệt. Nếu cache fingerprint là SHA-256 của toàn bộ signed canonical (bao gồm nonce/timestamp), mọi retry đều gây mismatch. Hàm `fingerprint` cố tình chỉ dùng **method, raw target, audience, tenant, content type và body SHA-256**; cache key đã chứa client/operation/idempotency key. Đây là một fingerprint **của ý định nghiệp vụ**, không phải của wire request.
+On retry, the fresh `nonce` and `timestamp` cause **canonical request bytes and the HMAC tag to change**, even though the business body is identical. If the cache fingerprint were SHA-256 of the entire signed canonical request (including nonce/timestamp), every retry would mismatch. The `fingerprint` function deliberately uses only **method, raw target, audience, tenant, content type, and body SHA-256**; the cache key already holds client/operation/idempotency key. This is a fingerprint **of the business intent**, not of the wire request.
 
-### 9.5. Giới hạn phải bổ sung trong production
+### 9.5. Limitations That Must Be Addressed in Production
 
-- `Request` là record test đã parse; server thật phải lấy **raw method/path/query, header value, body bytes** từ trusted ingress và reject duplicate/security header ambiguity, CR/LF injection, content framing sai.
-- `NonceStore` là một Set cục bộ **không TTL**, không chia sẻ giữa replica; cần shared atomic nonce store có retention bao phủ timestamp window, và xử lý fail-closed khi store lỗi.
-- `ResponseCache` là map cục bộ **không TTL và không durable**. Nhiều pod sẽ tạo nhiều payment nếu không có authoritative reservation chung. Dùng DB/conditional write có uniqueness và transaction.
-- `Result` chỉ lưu `status`, `contentType` và `body`; production phải lưu hoặc dựng đúng các response header đã whitelist; không replay `Set-Cookie`, auth token, transport metadata và credential.
-- Hàm authorization cố định `TENANT` chỉ mang tính minh họa, không thay RBAC/ACL, tenant lookup, amount limit, resource permission và chính sách key/route.
-- Chương trình không gọi payment provider, không thể hiện `UNKNOWN`/reconciliation; đó là phần khó bắt buộc cho external side effects.
-- Với một retry đã hết TTL idempotency, server có thể coi key là mới; cần công bố window và dùng business uniqueness lâu hơn nếu nghiệp vụ yêu cầu.
+- `Request` is a pre-parsed test record; real servers must extract **raw method/path/query, header values, and body bytes** from trusted ingress and reject duplicate/security-header ambiguity, CR/LF injection, and invalid content framing.
+- `NonceStore` is a local `Set` **without TTL**, not shared across replicas; production needs a shared atomic nonce store with retention covering the timestamp window and failing closed on store errors.
+- `ResponseCache` is a local map **with no TTL and no durability**. Multiple pods would create multiple payments without a shared authoritative reservation. Use a DB/conditional write with uniqueness and transactions.
+- `Result` stores only `status`, `contentType`, and `body`; production must store or rebuild whitelisted response headers; never replay `Set-Cookie`, auth tokens, transport metadata, or credentials.
+- The hardcoded `TENANT` authorization check is illustrative only, not a replacement for RBAC/ACL, tenant lookups, amount limits, resource permissions, and key/route policies.
+- The program does not call a payment provider and does not exercise `UNKNOWN`/reconciliation; that is essential for external side effects.
+- For a retry arriving after the idempotency TTL expires, the server may treat the key as new; publish the window and enforce longer-lived business uniqueness if required by the domain.
 
-## 10. Tình huống failure và cách chọn response
+## 10. Failure Scenarios and Choosing Responses
 
-### 10.1. Client timeout trước khi nhận kết quả
+### 10.1. Client Times Out Before Receiving the Result
 
-**Kịch bản:** server xử lý xong, response mất trên mạng. Client không được coi timeout là “thao tác chưa thực hiện”. Nó retry với **cùng Idempotency-Key**, **nonce/timestamp mới**, **signed body giống cũ**. Server authn/authz lại, rồi cache hit `COMPLETED` trả kết quả gốc.
+**Scenario:** the server finished processing, and the response dropped on the network. The client must not treat a timeout as "unexecuted." It retries with the **same Idempotency-Key**, **fresh nonce/timestamp**, and the **same signed body**. The server re-authenticates/re-authorizes, hits `COMPLETED` in the cache, and returns the original outcome.
 
-### 10.2. Hai request cùng key đến đồng thời
+### 10.2. Two Requests with the Same Key Arrive Concurrently
 
-**Kịch bản:** client gửi lại khi request đầu còn trong hàng đợi. Atomic reservation định một owner duy nhất; bên còn lại nhận `202` (hoặc trạng thái in-progress được contract quy định) thay vì chạy payment. Sau khi owner commit, retry mới nhận original outcome.
+**Scenario:** the client resends while the first request is still queued. Atomic reservation elects one owner; the other receives `202` (or whatever in-progress state the contract specifies) instead of running the payment. After the owner commits, subsequent retries receive the original outcome.
 
-### 10.3. Response cache đã ghi nhưng business rollback
+### 10.3. Response Cache Written While Business Transaction Rolls Back
 
-**Lỗ hổng:** response `COMPLETED` được persist trước khi DB commit. Client retry nhận `201 Created` dù không có resource thật. **Giải pháp:** persist business state và response trong cùng transaction, hoặc chỉ publish `COMPLETED` sau khi downstream outcome được xác nhận và lưu bền vững; xử lý `UNKNOWN` khi không thể biết.
+**Vulnerability:** a `COMPLETED` response was persisted before the DB committed. Client retries receive `201 Created` even though no real resource exists. **Fix:** persist business state and response inside the same transaction, or publish `COMPLETED` only after downstream outcomes are confirmed and durably stored; handle `UNKNOWN` when unknowable.
 
-### 10.4. Business commit nhưng cache bị xóa/mất
+### 10.4. Business Committed While Cache Record Was Evicted or Lost
 
-**Lỗ hổng:** Redis evict một idempotency record trước TTL, failover mất write, hoặc cleanup sai thời hạn. Retry `K` trông như first request, có nguy cơ side effect lần hai. **Giải pháp:** durability phù hợp, business unique reference, downstream idempotency key, reconciliation; không coi một cache tạm với LRU là nguồn chân lý.
+**Vulnerability:** Redis evicts an idempotency record before TTL, a failover loses a write, or cleanup runs prematurely. A retry of `K` looks like a first request, risking a second side effect. **Fix:** proper durability, unique business references, downstream idempotency keys, and reconciliation; never treat an ephemeral LRU cache as the source of truth.
 
-### 10.5. Client reuse key với payload mới
+### 10.5. Client Reuses a Key with a New Payload
 
-**Hành vi:** ký request hợp lệ với `amount=90000` và key từng dùng cho `amount=50000`. Server trả **409 key fingerprint mismatch**, không trả cached response cũ làm như số tiền mới đã xử lý, cũng không tạo giao dịch mới.
+**Behavior:** validly signs a request with `amount=90000` using a key previously used for `amount=50000`. Server returns **409 key fingerprint mismatch**, neither returning the old cached response as if the new amount succeeded nor creating a new transaction.
 
-### 10.6. Key rotation hoặc quyền bị thu hồi
+### 10.6. Key Rotation or Revoked Permissions
 
-Nếu request retry dùng key mới vẫn active, cùng identity/tenant/operation/key/fingerprint thì có thể nhận cached response sau authentication/authorization. Nếu secret key đã revoke, hoặc client mất quyền với tenant/resource, **không tiết lộ response cũ** chỉ vì cache hit trước đó. Việc cache có sẵn **không** tạo quyền truy cập mới.
+If a retry uses a still-active new key for the same identity/tenant/operation/key/fingerprint, it can receive the cached response after authentication/authorization. If the secret key was revoked, or the client lost permissions on the tenant/resource, **never expose the old response** merely because a cache hit occurred earlier. An existing cache entry **never** grants fresh access rights.
 
-## 11. Proxy/gateway, HTTP semantics và cache poisoning
+## 11. Proxies/Gateways, HTTP Semantics, and Cache Poisoning
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
-    participant P as Proxy không tin cậy
+    participant P as Untrusted proxy
     participant G as Trusted gateway
     participant N as Shared nonce guard
     participant I as Durable idempotency store
     participant B as Business DB
     C->>P: POST + signed Idempotency-Key, nonce, timestamp, body
-    P->>G: Có thể retry/forward/rewrite
+    P->>G: May retry/forward/rewrite
     G->>G: Strict parse + HMAC + freshness + authz
     G->>N: Atomic nonce claim
     alt Nonce duplicate
         N-->>G: Replay
         G-->>C: Reject
-    else Nonce mới
+    else Fresh nonce
         G->>I: Scope + fingerprint + atomic reserve/lookup
         alt Completed and same fingerprint
             I-->>G: Stored response
@@ -1072,122 +1072,122 @@ sequenceDiagram
     end
 ~~~
 
-| Tình huống | Nguy cơ | Thiết kế an toàn |
+| Scenario | Risk | Safe design |
 | --- | --- | --- |
-| CDN cache POST response theo URL | Lộ cached response giữa client/tenant | Không dùng generic shared CDN cache làm idempotency authority; `Cache-Control: no-store` theo policy. |
-| Gateway bỏ qua HMAC vì Idempotency-Key đã có | Attacker đoán key đọc response | HMAC và authz lại mỗi retry. |
-| Proxy thay Idempotency-Key | Cùng signed body có thể bị xem là ý định mới | Bắt buộc ký idempotency key trong canonical. |
-| Proxy biến đổi body/query | Fingerprint/cache mismatch hoặc business sai | Verify raw request tại trusted boundary, thống nhất canonical với router. |
-| Gateway và backend đều chạy idempotency ở hai store khác nhau | Hai owner độc lập, duplicate execution | Xác định **một authoritative reservation** hoặc giao thức phối hợp rõ. |
-| HTTP/2 chuyển sang HTTP/1.1 | Header name/order/URI representation thay đổi | Parse signed method, raw target, headers và body nhất quán. |
-| Duplicate `Idempotency-Key` hoặc `X-Signature` | Các hop chọn value khác nhau | Reject duplicate trước khi gộp. |
-| Cache lưu `Set-Cookie` hoặc session token | Retry có thể nhận credential không hợp lệ/sai user | Whitelist response metadata; không replay credentials tùy tiện. |
-| Response được gzip ở gateway | Cached body/headers và Content-Length không nhất quán | Lưu representation rõ ràng, để HTTP layer sinh transport headers phù hợp. |
-| Backend xử lý operation khác method đã ký | Response cache ràng buộc sai action | Xác định effective method/path và kiểm tra trước routing. |
+| CDN caches POST response by URL | Leaks cached responses across clients/tenants | Never use a generic shared CDN cache as idempotency authority; `Cache-Control: no-store` per policy. |
+| Gateway skips HMAC because Idempotency-Key exists | Attacker guesses key and reads responses | Re-run HMAC and authz on every retry. |
+| Proxy alters Idempotency-Key | Same signed body may be treated as a new intent | Require signing the idempotency key in canonical input. |
+| Proxy transforms body/query | Fingerprint/cache mismatch or wrong business execution | Verify raw request at trusted boundary; align canonicalization with router. |
+| Gateway and backend both run separate idempotency stores | Two independent owners, duplicate execution | Establish **one authoritative reservation** or clear coordination protocol. |
+| HTTP/2 converted to HTTP/1.1 | Header name/order/URI representation changes | Parse signed method, raw target, headers, and body consistently. |
+| Duplicate `Idempotency-Key` or `X-Signature` | Different hops choose different values | Reject duplicates before coalescing. |
+| Cache stores `Set-Cookie` or session tokens | Retries may receive invalid/wrong-user credentials | Whitelist response metadata; never replay credentials arbitrarily. |
+| Response gzipped at gateway | Cached body/headers and Content-Length diverge | Store explicit representation; let HTTP layer generate transport headers. |
+| Backend handles different operation than signed method | Response cache bound to wrong action | Resolve effective method/path and validate before routing. |
 
-**Response cache này không phải cache công khai của trình duyệt hay CDN.** Nó là **bản ghi kết quả idempotency ở phía server**, được scope theo identity và phải được bảo vệ bằng authorization như chính business resource.
+**This response cache is not a public browser or CDN cache.** It is a **server-side idempotency outcome record**, scoped by identity and protected by authorization just like the underlying business resource.
 
-## 12. TTL, retention, bảo mật dữ liệu và vận hành
+## 12. TTL, Retention, Data Security, and Operations
 
-### 12.1. TTL và điều kiện xóa
+### 12.1. TTL and Deletion Conditions
 
-Ví dụ policy `Idempotency-Key` có hiệu lực **24 giờ kể từ lần reserve đầu**, nhưng đây chỉ là ví dụ, cần công bố rõ cho client. Khi hết hạn:
+An example policy makes `Idempotency-Key` valid for **24 hours from first reservation**, though this is only an example and must be clearly published to clients. Upon expiration:
 
-- Nếu business key/resource vẫn có unique constraint, request mới cùng ý định có thể tiếp tục bị ngăn duplicate theo logic nghiệp vụ.
-- Nếu chỉ dựa response cache, **không thể hứa** rằng request retry sau TTL sẽ không gây tác dụng phụ lặp.
-- Không xóa record `IN_PROGRESS` hoặc `UNKNOWN` chỉ vì vượt một TTL cố định mà **không reconcile**, nếu side effect trước đó vẫn có thể xảy ra.
-- Cleanup cần bảo đảm không tạo race: vừa xóa entry cũ vừa nhận một retry không được tạo hai owner cho cùng một outcome cần còn unique.
+- If the business key/resource still carries a unique constraint, new requests with the same intent may still be blocked from duplicating under business logic.
+- If relying solely on the response cache, **you cannot promise** that retries after TTL will not duplicate side effects.
+- Never delete `IN_PROGRESS` or `UNKNOWN` records merely because a fixed TTL elapsed **without reconciling**, if the prior side effect might still happen or have happened.
+- Cleanup must avoid races: deleting an expired entry simultaneously with an incoming retry must not create two owners for an outcome required to stay unique.
 
-### 12.2. Dung lượng và lưu trữ an toàn
+### 12.2. Capacity and Secure Storage
 
-Ước lượng thô nếu hệ thống có \(R\) ý định mới/giây và giữ \(T\) giây:
+Rough estimate if the system sees \(R\) new intents/second and retains them for \(T\) seconds:
 
 \[
 N \approx R \times T
 \]
 
-Với 100 ý định mới/giây và 24 giờ (86.400 giây), trung bình có thể cần lưu **8.640.000 idempotency records** trong steady state, chưa kể kích thước response, index, replication, mã hóa, backup và burst.
+At 100 new intents/second and 24 hours (86,400 seconds), steady state averages **8,640,000 idempotency records**, before accounting for response sizes, indexes, replication, encryption, backups, and bursts.
 
-**Không lưu full request body hoặc credentials nếu chỉ cần fingerprint/outcome ID.** Nếu phải lưu response JSON nhạy cảm, phân quyền truy cập store, mã hóa dữ liệu ở trạng thái nghỉ, giới hạn retention, kiểm tra audit và không log raw HMAC signature, shared secret, bearer token hay thông tin thanh toán nhạy cảm.
+**Do not store full request bodies or credentials when only a fingerprint and outcome ID are needed.** If storing sensitive response JSON, restrict store access, encrypt data at rest, limit retention, enable audit trails, and never log raw HMAC signatures, shared secrets, bearer tokens, or sensitive payment info.
 
-### 12.3. Monitoring và SLO
+### 12.3. Monitoring and SLOs
 
-Theo dõi:
+Track:
 
-- Cache **NEW/IN_PROGRESS/COMPLETED/CONFLICT/UNKNOWN** theo operation và tenant.
-- Tỉ lệ retry/new nonce, cache hit, fingerprint mismatch, retention expiry, số record stuck IN_PROGRESS.
-- DB unique conflict, lock wait, transaction rollback, failover/replication lag, failed/ambiguous commit.
-- Business duplicate reference, downstream idempotency hit, reconcile backlog, side-effect discrepancy.
-- Nonce claim conflict/TTL, HMAC failure, authorization denial và hành vi retry sau clock skew.
-- Latency p95/p99, error budget, kích thước response và quyền truy cập dữ liệu nhạy cảm.
+- Cache **`NEW`/`IN_PROGRESS`/`COMPLETED`/`CONFLICT`/`UNKNOWN`** rates by operation and tenant.
+- Retry / fresh-nonce ratio, cache hit rate, fingerprint mismatches, retention expirations, and count of stuck `IN_PROGRESS` records.
+- DB unique conflicts, lock waits, transaction rollbacks, failovers/replication lag, and failed/ambiguous commits.
+- Business duplicate references, downstream idempotency hits, reconciliation backlog, and side-effect discrepancies.
+- Nonce claim conflicts/TTLs, HMAC failures, authorization denials, and retry spikes due to clock skew.
+- p95/p99 latency, error budgets, response sizes, and access to sensitive data.
 
-Các metric phục vụ vận hành, **không thay** unit/integration tests về atomic reservation và durable business outcome.
+Metrics support operations; they **do not replace** unit/integration tests for atomic reservation and durable business outcomes.
 
-## 13. Ma trận kiểm thử Response cache
+## 13. Response Cache Testing Matrix
 
-Các trường hợp dưới đây dành cho hợp đồng HMAC-IDEMPOTENCY-RESPONSE-V1. Với test ở cụm thật, dùng store authoritative/DB transaction; ví dụ Java chỉ kiểm tra cơ chế trong một JVM.
+The cases below target the `HMAC-IDEMPOTENCY-RESPONSE-V1` contract. In cluster testing, use an authoritative store/DB transaction; the Java example checks mechanics within one JVM only.
 
-| Ca kiểm thử | Thao tác | Kết quả mong đợi |
+| Test case | Action | Expected result |
 | --- | --- | --- |
-| First request | HMAC đúng, nonce mới, idempotency key chưa có | Reserve một owner, thực thi một lần, lưu `COMPLETED`, trả 201. |
-| Retry hợp lệ | Cùng key/fingerprint, nonce/timestamp mới, HMAC mới | Authn/authz/nonce PASS, trả cached 201 và body gốc, không chạy lần hai. |
-| Replay nguyên request | Giữ nonce/timestamp/signature cũ | Nonce store reject; **không** bypass nhờ cache hit. |
-| Retry sau key rotation | Cùng idempotency key và body, key ID/secret mới active | HMAC mới PASS, cùng cached outcome. |
-| Key cũ revoked | Retry được ký bằng key đã thu hồi | 401/deny authn, không trả cached response. |
-| Tenant không còn quyền | Retry cùng key dưới client mất quyền | 403, **không trả** cached body. |
-| Cross-tenant same text key | Client/tenant khác dùng cùng key string | Cache namespace tách biệt; authz vẫn bắt buộc. |
-| Cross-operation same key | `POST /payments` và `POST /refunds` | Không trộn cached response giữa operations. |
-| Key reuse với body khác | Giữ key, đổi `amount` rồi ký HMAC mới | 409 fingerprint conflict, không side effect mới. |
-| Key reuse với target khác | Giữ key, đổi route/query được ký | Scope/fingerprint khác theo contract; không trả kết quả sai action. |
-| Body representation khác nhưng JSON tương đương | Thay whitespace/key order, giữ key | Với fingerprint raw body hash, **409** theo contract ví dụ. |
-| Hai request cùng key đồng thời | Nonce khác, same fingerprint, cùng authoritative store | Một owner; request khác Processing/cached, **một** side effect. |
-| Hai request cùng key/body khác đồng thời | Fingerprint A khác B | Một reservation; request còn lại nhận conflict, không xử lý payload thứ hai. |
-| Owner chưa xong | Retry khi record `IN_PROGRESS` | 202/409 processing theo contract, không chạy duplicate. |
-| Owner hoàn tất | Retry sau khi `COMPLETED` commit | Trả exact stable response theo policy. |
-| Owner crash trước side effect | Có chứng cứ chắc chắn không commit | Cho controlled retry/takeover sau xác minh; không tự chạy do lock timeout. |
-| Owner crash sau side effect | DB/external provider có thể đã commit | `UNKNOWN`, reconcile; không tự execute lại. |
-| Cache completed trước business commit | Forced rollback business | Test phải phát hiện “phantom success”; sửa transaction boundary. |
-| Business commit nhưng HTTP response mất | Client retry sau timeout | Replay kết quả từ durable outcome, cùng payment ID. |
-| Response store failover mất record | Durable outcome không còn ở cache | Test nhận diện khả năng duplicate; business unique/downstream idempotency bảo vệ. |
-| Idempotency TTL hết | Retry sau published retention | Kết quả do contract/business uniqueness quyết định; không hứa cache hit vĩnh viễn. |
-| Nonce TTL hết nhưng idempotency còn | Client retry HMAC mới | Cache vẫn còn `COMPLETED` nếu trong retention; hai TTL độc lập. |
-| HMAC header tampered | Sửa body/signature/key | Reject trước cache lookup; không làm lộ outcome. |
-| Duplicate `Idempotency-Key` | Hai field line, case-insensitive | Reject tại trusted ingress. |
-| Cached response chứa token/cookie | Retry với user/session khác | Không replay credentials; kiểm tra whitelist và authz. |
-| Concurrent multi-replica | Hai pod nhận cùng key | Unique reservation trên shared store, tối đa một owner. |
-| Multi-region active-active | Hai region có idempotency store độc lập | Test phát hiện double execution; cần strong coordination/routing. |
-| Downstream timeout/unknown | Provider có thể đã tạo payment | Không mù quáng gọi lại; reconcile bằng stable business reference. |
+| First request | Valid HMAC, fresh nonce, absent idempotency key | Reserves one owner, executes once, persists `COMPLETED`, returns 201. |
+| Valid retry | Same key/fingerprint, fresh nonce/timestamp, fresh HMAC | Authn/authz/nonce PASS, returns cached 201 and original body, no second execution. |
+| Exact request replay | Keeps old nonce/timestamp/signature | Nonce store rejects; **no** bypass via cache hit. |
+| Retry after key rotation | Same idempotency key and body, new active key ID/secret | New HMAC PASS, same cached outcome. |
+| Revoked old key | Retry signed with revoked key | `401`/authn deny, cached response not returned. |
+| Tenant lost permissions | Retry same key under client lacking permission | `403`, **do not return** cached body. |
+| Cross-tenant same key string | Different client/tenant uses identical key string | Separate cache namespaces; authz still mandatory. |
+| Cross-operation same key | `POST /payments` vs `POST /refunds` | Cached responses never mixed across operations. |
+| Key reuse with altered body | Keep key, change `amount`, re-sign valid HMAC | `409` fingerprint conflict, no new side effect. |
+| Key reuse with altered target | Keep key, change signed route/query | Scope/fingerprint differs per contract; never returns wrong-action result. |
+| Different body representation, equivalent JSON | Change whitespace/key order, keep key | Under raw body hash fingerprint, **`409`** per example contract. |
+| Two concurrent requests, same key | Different nonces, same fingerprint, shared authoritative store | One owner; other gets Processing/cached, **one** side effect. |
+| Two concurrent requests, same key, different bodies | Fingerprint A differs from B | One reservation; other gets conflict, second payload unexecuted. |
+| Owner unfinished | Retry while record is `IN_PROGRESS` | `202`/`409` processing per contract, no duplicate execution. |
+| Owner finished | Retry after `COMPLETED` committed | Returns exact stable response per policy. |
+| Owner crashes before side effect | Solid proof no commit occurred | Controlled retry/takeover after verification; not blindly rerun on lock timeout. |
+| Owner crashes after side effect | DB/external provider may have committed | `UNKNOWN`, reconcile; never auto-re-execute. |
+| Cache completed before business commit | Forced business rollback | Test catches "phantom success"; fix transaction boundary. |
+| Business commits, HTTP response lost | Client retries after timeout | Replays result from durable outcome, same payment ID. |
+| Response store failover loses record | Durable outcome missing from cache | Test detects duplicate risk; business uniqueness/downstream idempotency protects. |
+| Idempotency TTL expires | Retry after published retention | Outcome determined by contract/business uniqueness; never promise eternal cache hits. |
+| Nonce TTL expires while idempotency remains | Client retries with fresh HMAC | Cache still holds `COMPLETED` within retention; the two TTLs are independent. |
+| Tampered HMAC header | Modify body/signature/key | Reject before cache lookup; never leak outcome. |
+| Duplicate `Idempotency-Key` | Two field lines, case-insensitive | Reject at trusted ingress. |
+| Cached response holds token/cookie | Retry under another user/session | Never replay credentials; enforce whitelist and authz. |
+| Concurrent multi-replica | Two pods receive same key | Unique reservation on shared store, at most one owner. |
+| Multi-region active-active | Two regions have independent idempotency stores | Test catches double execution; requires strong coordination/routing. |
+| Downstream timeout/unknown | Provider may have created payment | Do not blindly call again; reconcile via stable business reference. |
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao **nonce store** không tự ngăn hai request có nonce khác nhau nhưng cùng `Idempotency-Key` tạo hai payment?
-2. Retry hợp lệ nên tạo **nonce/HMAC mới** hay gửi lại nguyên request? Server phải xử lý khác nhau thế nào?
-3. Những trường nào nên và không nên xuất hiện trong **stable request fingerprint**?
-4. Cùng idempotency key nhưng body khác thì nên trả cached 201, tạo payment thứ hai hay 409?
-5. Cache entry `IN_PROGRESS` và `UNKNOWN` khác nhau thế nào; vì sao không tự xóa và execute lại sau timeout?
-6. Vì sao một Redis atomic reserve vẫn chưa bảo đảm exactly-once khi failover mất record hoặc payment provider là dịch vụ ngoài?
-7. Có nên trả response đã cache trước khi xác minh HMAC và quyền tenant của retry không? Vì sao?
-8. Nếu TTL idempotency chỉ 370 giây giống nonce TTL, hệ thống có thể mắc lỗi nghiệp vụ gì khi retry sau 15 phút?
-9. Những response headers nào nguy hiểm khi sao chép nguyên vào cache?
-10. Vì sao key rotation không nên khiến một ý định retry tạo cache key mới?
+1. Why does a **nonce store** not by itself prevent two requests with different nonces and the same `Idempotency-Key` from creating two payments?
+2. Should a valid retry create a **fresh nonce/HMAC** or resend the exact request? How must the server treat them differently?
+3. Which fields should and should not appear in a **stable request fingerprint**?
+4. When receiving the same idempotency key with a different body, should you return cached 201, create a second payment, or return 409?
+5. How do `IN_PROGRESS` and `UNKNOWN` cache entries differ, and why must you not auto-delete and re-execute after a timeout?
+6. Why does a Redis atomic reserve still not guarantee exactly-once if a failover loses records or the payment provider is an external service?
+7. Should a cached response ever be returned before verifying the retry's HMAC and tenant permissions? Why?
+8. If idempotency TTL is only 370 seconds just like the nonce TTL, what business bug can happen on a retry 15 minutes later?
+9. Which response headers are dangerous to copy verbatim into the cache?
+10. Why should key rotation not cause a retried intent to produce a new cache key?
 
-## 14. Checklist thiết kế và triển khai
+## 14. Design and Implementation Checklist
 
-- [ ] Chốt `Idempotency-Key` format, entropy, phạm vi và **thời hạn retry** trong API contract; client tạo một key cho một ý định, reuse khi retry.
-- [ ] **Ký Idempotency-Key trong canonical request**, cùng method, raw URI/query, signed headers/body digest và timestamp/nonce.
-- [ ] Mỗi retry dùng **timestamp mới, nonce mới, HMAC mới**; nonces vẫn được atomic claim theo replay policy.
-- [ ] Strict parse HTTP và từ chối duplicate `Idempotency-Key`/`X-Signature`/`X-Nonce`/security headers; bảo vệ trust boundary gateway/backend.
-- [ ] Không đọc/trả cached response trước **HMAC verification, timestamp freshness, nonce claim và authorization hiện tại**.
-- [ ] Cache key scope theo **audience, authenticated client, authorized tenant, operation và Idempotency-Key**; không scope theo nonce/timestamp/key ID tùy tiện.
-- [ ] Tính fingerprint từ các **input nghiệp vụ đã xác thực**; không dùng raw HMAC signature hoặc nonce/timestamp làm fingerprint.
-- [ ] Cùng key khác fingerprint → **409 conflict**; không overwrite outcome cũ và không tạo side effect thứ hai.
-- [ ] Atomic reserve có unique constraint/conditional write ở authoritative store; một owner duy nhất khi các retry đến đồng thời.
-- [ ] Lưu và diễn giải rõ `IN_PROGRESS`, `COMPLETED`, `UNKNOWN`; retry IN_PROGRESS không execute; UNKNOWN phải reconcile.
-- [ ] Kết quả business và `COMPLETED` cần **durable atomic persistence** nếu cùng DB; external side effects cần outbox, downstream idempotency/reconciliation.
-- [ ] Chỉ replay **status/body và metadata được whitelist**, không sao chép token, `Set-Cookie`, hop-by-hop headers hay credential.
-- [ ] Kiểm tra lại quyền tenant/resource khi retry, kể cả khi cache đã có kết quả hợp lệ.
-- [ ] Nonce TTL tính từ freshness window; idempotency TTL tính từ **SLA retry nghiệp vụ** (ví dụ 24 giờ), business uniqueness có thể dài hơn.
-- [ ] Không dùng generic browser/CDN cache thay nguồn idempotency authoritative, không để proxy rewrite signed key/payload sau verify.
-- [ ] Kiểm thử concurrent retry nhiều replica, different payload, key rotation, TTL/eviction, rollback, crash after side effect, ambiguous timeout, response leakage và authorization denied.
+- [ ] Lock down `Idempotency-Key` format, entropy, scope, and **retry window** in the API contract; clients create one key per intent and reuse it on retries.
+- [ ] **Sign `Idempotency-Key` in the canonical request**, alongside method, raw URI/query, signed headers/body digest, and timestamp/nonce.
+- [ ] Every retry uses a **fresh timestamp, fresh nonce, and fresh HMAC**; nonces are still atomically claimed per replay policy.
+- [ ] Strictly parse HTTP and reject duplicate `Idempotency-Key`/`X-Signature`/`X-Nonce`/security headers; protect the gateway/backend trust boundary.
+- [ ] Never read/return cached responses before **HMAC verification, timestamp freshness, nonce claim, and current authorization**.
+- [ ] Scope cache keys by **audience, authenticated client, authorized tenant, operation, and `Idempotency-Key`**; never scope arbitrarily by nonce/timestamp/key ID.
+- [ ] Compute fingerprints from **verified business inputs**; never use raw HMAC signatures or nonces/timestamps as fingerprints.
+- [ ] Same key with a different fingerprint → **409 conflict**; never overwrite old outcomes or create a second side effect.
+- [ ] Atomic reservation uses a unique constraint / conditional write in an authoritative store; a single owner on concurrent retries.
+- [ ] Persist and clearly handle `IN_PROGRESS`, `COMPLETED`, `UNKNOWN`; `IN_PROGRESS` retries do not execute; `UNKNOWN` must reconcile.
+- [ ] Business outcome and `COMPLETED` need **durable atomic persistence** when in the same DB; external side effects need outbox, downstream idempotency/reconciliation.
+- [ ] Replay only **status/body and whitelisted metadata**; never copy tokens, `Set-Cookie`, hop-by-hop headers, or credentials.
+- [ ] Re-check tenant/resource permissions on retries, even when the cache already holds a valid outcome.
+- [ ] Compute nonce TTL from freshness window; compute idempotency TTL from **business retry SLA** (e.g. 24 hours); business uniqueness may live longer.
+- [ ] Never use generic browser/CDN caches as the authoritative idempotency source; never let proxies rewrite signed keys/payloads after verification.
+- [ ] Test multi-replica concurrent retries, altered payloads, key rotation, TTL/eviction, rollbacks, crashes after side effects, ambiguous timeouts, response leakage, and authorization denials.
 
-**Kết luận:** **Response cache cho idempotency** là một **bản ghi kết quả có phạm vi, fingerprint, trạng thái và độ bền phù hợp**, dùng để trả lại kết quả của **cùng một ý định nghiệp vụ** mà không thực thi side effect thêm lần nữa. Nó chỉ an toàn khi mọi retry vẫn được HMAC xác thực, timestamp/nonce kiểm tra độc lập, quyền hiện tại được xác minh và thao tác reserve/commit kết quả có tính nguyên tử. **Nonce chống phát lại cùng request; response cache/idempotency chống lặp cùng ý định nghiệp vụ.** Hai lớp bảo vệ này bổ sung nhau, không thay thế nhau.
+**Conclusion:** An **idempotency response cache** is a **scoped, fingerprinted, stateful, and durable outcome record** used to return the result of **the same business intent** without executing side effects again. It is safe only when every retry is still HMAC-authenticated, timestamp/nonce are checked independently, current permissions are verified, and reserving/committing outcomes is atomic. **Nonces block replay of the same request; idempotency/response caches block repetition of the same business intent.** These two protection layers complement each other and never replace each other.

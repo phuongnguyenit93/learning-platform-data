@@ -1,239 +1,239 @@
-# Thuật ngữ nền tảng cần nắm
+# Foundational Terminology to Master
 
-**Chương:** Định hướng quyền riêng tư  
-**Phạm vi:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư xuyên suốt vòng đời dữ liệu cá nhân.
+**Chapter:** Privacy Orientation  
+**Scope:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle.
 
-Quyền riêng tư không chỉ liên quan đến việc giữ bí mật mật khẩu hay ngăn kẻ tấn công đọc dữ liệu. Một hệ thống vẫn có thể được bảo mật tốt nhưng xâm phạm quyền riêng tư nếu thu thập quá nhiều thông tin, dùng dữ liệu ngoài mục đích đã thông báo hoặc giữ dữ liệu lâu hơn mức cần thiết. Để thiết kế và vận hành hệ thống có trách nhiệm, trước hết cần thống nhất cách hiểu các thuật ngữ cơ bản.
+Privacy is not merely about keeping passwords secret or stopping attackers from reading data. A system can be well secured yet still violate privacy if it collects excessive information, uses data outside disclosed purposes, or keeps data longer than necessary. To design and operate systems responsibly, teams must first align on basic terminology.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **dữ liệu cá nhân**, **dữ liệu nhạy cảm**, **dữ liệu đã giả danh**, **dữ liệu đã ẩn danh** và **dữ liệu tổng hợp**.
-- Xác định ai là **chủ thể dữ liệu**, ai quyết định mục đích xử lý và ai chỉ xử lý dữ liệu theo chỉ dẫn.
-- Giải thích **mục đích xử lý**, **căn cứ xử lý**, **sự đồng ý**, **thông báo quyền riêng tư** và các **quyền của chủ thể dữ liệu**.
-- Dùng các khái niệm **Privacy by Design**, **Privacy by Default**, **giảm thiểu dữ liệu**, **thời hạn lưu giữ**, **xóa dữ liệu** và **đánh giá tác động quyền riêng tư** vào một tình huống thực tế.
+- Distinguish **personal data**, **sensitive data**, **pseudonymized data**, **anonymized data**, and **aggregated data**.
+- Identify who is a **data subject**, who decides processing purposes, and who merely processes data on instruction.
+- Explain **processing purpose**, **processing basis**, **consent**, **privacy notice**, and **data subject rights**.
+- Apply **Privacy by Design**, **Privacy by Default**, **data minimization**, **retention period**, **data deletion**, and **privacy impact assessment** to real-world scenarios.
 
-> **Lưu ý về pháp lý:** Tên gọi, phân loại dữ liệu, quyền và nghĩa vụ cụ thể có thể khác nhau giữa các hệ thống pháp luật và từng bối cảnh xử lý. Các định nghĩa dưới đây cung cấp nền tảng để nhận diện và đặt câu hỏi đúng; khi triển khai thực tế phải đối chiếu quy định áp dụng, chính sách tổ chức và thỏa thuận với các bên liên quan.
+> **Legal note:** Exact terms, data classifications, rights, and obligations can differ across legal systems and processing contexts. The definitions below provide a foundation for recognizing issues and asking the right questions; in real deployments, verify against applicable regulations, organizational policies, and stakeholder agreements.
 
-## 1. Dữ liệu nào liên quan đến một con người?
+## 1. Which Data Relates to a Person?
 
-Hãy hình dung một nền tảng học trực tuyến lưu email đăng nhập, tiến độ học, kết quả bài kiểm tra, địa chỉ IP và lịch sử thao tác. Không phải trường dữ liệu nào cũng chứa họ tên, nhưng nhiều trường vẫn có thể gắn với một người cụ thể khi kết hợp với các nguồn khác.
+Imagine an online learning platform storing login email, learning progress, quiz scores, IP addresses, and action history. Not every field contains a full name, yet many fields can still link to a specific person when combined with other sources.
 
-| Thuật ngữ | Ý nghĩa cốt lõi | Ví dụ và điểm cần phân biệt |
+| Term | Core meaning | Examples and points of distinction |
 |---|---|---|
-| **Dữ liệu (data)** | Thông tin được ghi nhận ở dạng số, văn bản, hình ảnh, âm thanh hoặc dạng khác. | Tên khóa học, số lượt xem, email, điểm kiểm tra đều là dữ liệu; không phải tất cả đều là dữ liệu cá nhân. |
-| **Dữ liệu cá nhân (personal data)** | Thông tin về một cá nhân đã được xác định hoặc có thể được xác định bằng các phương tiện hợp lý, trực tiếp hay gián tiếp. | Email cá nhân, mã học viên có bảng ánh xạ, vị trí gắn với tài khoản, lịch sử học gắn với người dùng. |
-| **Định danh trực tiếp** | Thông tin có khả năng chỉ ra một cá nhân mà không cần nhiều thông tin bổ sung. | Họ tên kết hợp thông tin liên hệ, số giấy tờ định danh, email gắn với cá nhân. |
-| **Định danh gián tiếp** | Thông tin có thể liên kết với một người qua dữ liệu phụ trợ hoặc sự kết hợp của nhiều dấu hiệu. | Mã thiết bị, cookie, địa chỉ IP, chuỗi sự kiện học tập có thể truy về tài khoản. |
-| **Dữ liệu cá nhân nhạy cảm** | Nhóm dữ liệu mà việc xử lý có thể gây ảnh hưởng đáng kể đến quyền và lợi ích của cá nhân; phạm vi cụ thể tùy quy định. | Dữ liệu sức khỏe, sinh trắc học dùng để nhận dạng, vị trí chính xác hoặc thông tin tài chính có thể cần bảo vệ tăng cường tùy trường hợp. |
-| **Chủ thể dữ liệu (data subject)** | Cá nhân mà dữ liệu cá nhân đang được xử lý nói đến. | Học viên, giảng viên hoặc nhân viên có thông tin trên nền tảng. |
-| **Thuộc tính / trường dữ liệu (data field)** | Một đơn vị thông tin cụ thể trong bản ghi. | email, course_id, completion_rate, last_login_at; phải đánh giá tính cá nhân theo ngữ cảnh liên kết. |
-| **Dữ liệu suy luận (inferred data)** | Kết luận, đánh giá hoặc dự đoán rút ra từ dữ liệu sẵn có. | Nhãn “có nguy cơ bỏ học” suy ra từ tần suất đăng nhập; nếu gắn với học viên, đây vẫn có thể là dữ liệu cá nhân. |
-| **Hồ sơ hóa (profiling)** | Dùng xử lý dữ liệu để phân tích hoặc dự đoán đặc điểm, sở thích, hành vi hay khả năng của cá nhân. | Xếp hạng mức độ tương tác để cá nhân hóa gợi ý nội dung. |
-| **Dữ liệu tổng hợp (aggregated data)** | Dữ liệu được gộp thành các thống kê của nhiều bản ghi. | “70% học viên đã hoàn tất bài 1”; vẫn cần xem có thể suy ra thông tin cá nhân khi nhóm quá nhỏ hay không. |
+| **Data** | Information recorded as numbers, text, images, audio, or other forms. | Course name, view count, email, and quiz score are all data; not all of them are personal data. |
+| **Personal data** | Information relating to an identified individual or one identifiable by reasonable means, directly or indirectly. | Personal email, mapped learner ID, account-linked location, user-tied learning history. |
+| **Direct identifier** | Information capable of pointing to an individual without much additional data. | Full name paired with contact details, national ID number, personalized email. |
+| **Indirect identifier** | Information linkable to a person via auxiliary data or combining multiple signals. | Device ID, cookie, IP address, learning event sequence traceable to an account. |
+| **Sensitive personal data** | Data categories whose processing may significantly affect individual rights and interests; exact scope varies by law. | Health data, biometrics used for identification, precise location, or financial info may need heightened safeguards depending on the case. |
+| **Data subject** | The individual to whom the personal data being processed pertains. | Learners, instructors, or employees whose info resides on the platform. |
+| **Data attribute / field** | A specific unit of information in a record. | email, course_id, completion_rate, last_login_at; personal nature must be judged in linking context. |
+| **Inferred data** | Conclusions, assessments, or predictions derived from existing data. | A "dropout risk" label inferred from login frequency; when tied to a learner, this can still be personal data. |
+| **Profiling** | Using data processing to analyze or predict an individual's traits, preferences, behavior, or capabilities. | Ranking engagement levels to personalize content recommendations. |
+| **Aggregated data** | Data combined into group statistics across multiple records. | "70% of learners completed Lesson 1"; still verify whether individuals can be deduced if groups are too small. |
 
-**Nguyên tắc nhận diện:** đừng chỉ nhìn một cột riêng lẻ. Một mã ngẫu nhiên có thể không tiết lộ tên ngay lập tức, nhưng nếu hệ thống có bảng ánh xạ mã đó với tài khoản, bản ghi vẫn liên quan đến cá nhân. Ngược lại, một thống kê tổng hợp đủ rộng, không thể liên kết hợp lý trở lại từng người, có thể nằm ngoài phạm vi dữ liệu cá nhân theo quy định tương ứng.
+**Identification rule:** never judge a column in isolation. A random code might not reveal a name right away, yet if the system keeps a mapping table connecting that code to an account, the record still relates to an individual. Conversely, broad aggregated statistics that cannot reasonably link back to individuals may fall outside personal data scope under corresponding rules.
 
-### Dữ liệu cá nhân không đồng nghĩa dữ liệu bí mật
+### Personal Data Does Not Mean Secret Data
 
-Một thông tin đã xuất hiện công khai, chẳng hạn tên người viết bài trên trang cộng đồng, vẫn có thể là dữ liệu cá nhân. **Công khai** mô tả khả năng tiếp cận; **cá nhân** mô tả mối liên hệ với một con người. Việc công khai không tự động cho phép sao chép, ghép nối hay sử dụng cho mọi mục đích.
+Information already appearing publicly, such as an author's name on a community forum, can still be personal data. **Public** describes accessibility; **personal** describes connection to a human being. Public visibility does not automatically permit copying, combining, or reusing for arbitrary purposes.
 
-Đặc biệt thận trọng khi xử lý thông tin trẻ em và nhóm dễ bị tổn thương: cần xem điều kiện đồng ý hoặc đại diện, ngôn ngữ thông báo, mục đích sử dụng và mức bảo vệ phù hợp với luật áp dụng.
+Exercise special care when processing information about children and vulnerable groups: check consent or representative conditions, notice language, intended uses, and safeguards appropriate to applicable law.
 
-## 2. Quyền riêng tư, bảo mật và quản trị dữ liệu khác nhau thế nào?
+## 2. How Do Privacy, Security, and Data Governance Differ?
 
-| Khái niệm | Câu hỏi trọng tâm | Ví dụ |
+| Concept | Central question | Example |
 |---|---|---|
-| **Quyền riêng tư (privacy)** | Có nên thu thập, sử dụng, chia sẻ thông tin này không, vì mục đích gì và người liên quan có những lựa chọn, quyền gì? | Có cần thu ngày sinh để gợi ý một khóa học hay không? |
-| **Bảo vệ dữ liệu cá nhân (data protection)** | Những nguyên tắc, nghĩa vụ và biện pháp nào bảo vệ dữ liệu cá nhân trong quá trình xử lý? | Đặt căn cứ xử lý, quyền truy cập, thời hạn lưu, quy trình tiếp nhận yêu cầu xóa. |
-| **An toàn, bảo mật thông tin (information security)** | Làm sao bảo vệ tính bí mật, toàn vẹn và khả dụng của thông tin, hệ thống? | Mã hóa, xác thực đa yếu tố, giám sát truy cập, sao lưu phục hồi. |
-| **Quản trị dữ liệu (data governance)** | Ai sở hữu trách nhiệm, xác định tiêu chuẩn, chất lượng, nguồn gốc và vòng đời dữ liệu? | Danh mục dữ liệu, người chịu trách nhiệm, quy tắc phân loại và chính sách lưu giữ. |
+| **Privacy** | Should this info be collected, used, or shared, for what purpose, and what choices and rights do affected people have? | Do we need date of birth just to recommend a course? |
+| **Personal data protection** | Which principles, duties, and measures safeguard personal data during processing? | Establishing processing bases, access rights, retention limits, and deletion request workflows. |
+| **Information security** | How do we protect confidentiality, integrity, and availability of information and systems? | Encryption, multi-factor authentication, access monitoring, backup recovery. |
+| **Data governance** | Who owns accountability and defines data standards, quality, lineage, and lifecycle? | Data catalogs, accountable owners, classification rules, and retention policies. |
 
-Các lĩnh vực này hỗ trợ nhau, nhưng giải quyết các câu hỏi khác nhau. Ví dụ, một tập dữ liệu được mã hóa và phân quyền chặt chẽ vẫn có thể vi phạm nguyên tắc giảm thiểu nếu thu thập những thông tin không cần cho mục đích đã công bố.
+These domains reinforce each other yet answer distinct questions. For instance, a tightly encrypted and access-restricted dataset can still violate minimization if it collects details unnecessary for its stated purpose.
 
-## 3. Ai có trách nhiệm với việc xử lý dữ liệu?
+## 3. Who Is Accountable for Data Processing?
 
-**Xử lý dữ liệu cá nhân (processing)** là khái niệm rộng: thu thập, ghi nhận, tổ chức, lưu trữ, truy xuất, sử dụng, phân tích, chia sẻ, sửa đổi, hạn chế xử lý, xóa hoặc hủy đều có thể là hoạt động xử lý. Không cần có giao dịch mua bán dữ liệu mới được xem là xử lý.
+**Personal data processing** is a broad concept: collecting, recording, organizing, storing, retrieving, using, analyzing, sharing, modifying, restricting, erasing, or destroying can all constitute processing. No commercial sale of data is needed for an activity to count as processing.
 
-| Thuật ngữ | Vai trò / trách nhiệm cơ bản | Tình huống minh họa |
+| Term | Core role / responsibility | Illustrative scenario |
 |---|---|---|
-| **Bên kiểm soát dữ liệu (controller)** | Quyết định **vì sao** và những cách thức thiết yếu **như thế nào** dữ liệu cá nhân được xử lý. | Đơn vị vận hành nền tảng quyết định thu tiến độ học để theo dõi hoàn thành khóa học. |
-| **Bên xử lý dữ liệu (processor)** | Xử lý dữ liệu nhân danh bên kiểm soát, theo phạm vi và chỉ dẫn được giao. | Nhà cung cấp hạ tầng lưu trữ bản ghi học tập theo hợp đồng và chỉ dẫn. |
-| **Đồng kiểm soát (joint controllers)** | Hai hay nhiều bên cùng quyết định mục đích và phương thức xử lý theo một cơ chế pháp lý có áp dụng. | Hai đơn vị cùng thiết kế chương trình phân tích học viên và cùng quyết định dữ liệu được dùng. |
-| **Bên nhận dữ liệu (recipient)** | Cá nhân hoặc tổ chức được tiết lộ hay chuyển dữ liệu đến; chưa đủ thông tin để tự kết luận họ là controller hay processor. | Đơn vị gửi thông báo được nhận địa chỉ email để thực hiện dịch vụ. |
-| **Bên thứ ba (third party)** | Bên khác với các chủ thể chính trong quan hệ xử lý, theo định nghĩa của luật hoặc thỏa thuận liên quan. | Một mạng quảng cáo độc lập nhận dữ liệu người học để tự xác định mục đích quảng cáo. |
-| **Người được ủy quyền / nhân sự nội bộ** | Người truy cập hoặc xử lý dữ liệu trong phạm vi nhiệm vụ đã cấp. | Nhân viên hỗ trợ được xem thông tin tài khoản cần thiết để xử lý yêu cầu. |
-| **Đầu mối bảo vệ dữ liệu / DPO** | Người hoặc bộ phận hỗ trợ tư vấn, giám sát tuân thủ và phối hợp các yêu cầu bảo vệ dữ liệu, tùy cơ chế áp dụng. | Đầu mối được liên hệ khi phát sinh yêu cầu thực hiện quyền hay đánh giá rủi ro. |
+| **Data controller** | Decides **why** and the essential **how** personal data is processed. | The platform operator decides to collect learning progress to track course completion. |
+| **Data processor** | Processes data on behalf of the controller, within assigned scope and instructions. | A cloud infrastructure provider storing learning records under contract and instruction. |
+| **Joint controllers** | Two or more parties jointly decide purposes and means of processing under an applicable legal mechanism. | Two institutions co-design a learner analytics program and jointly decide which data is used. |
+| **Data recipient** | Person or organization to whom data is disclosed or transferred; insufficient info alone to conclude controller vs. processor status. | A notification vendor receiving email addresses to deliver messages. |
+| **Third party** | A party distinct from primary actors in a processing relationship, per applicable law or agreement. | An independent ad network receiving learner data to define its own advertising purposes. |
+| **Authorized user / internal staff** | Individuals accessing or processing data within assigned duties. | Support agents allowed to view account details necessary to resolve tickets. |
+| **Data protection contact / DPO** | Person or team advising on and monitoring compliance and coordinating data protection requests, per applicable mechanisms. | Point of contact engaged for rights requests or risk assessments. |
 
-**Cách phân biệt controller và processor:** hỏi “ai quyết định mục đích xử lý?” trước, rồi hỏi “ai thực hiện theo chỉ dẫn của ai?”. Cùng một nhà cung cấp có thể là processor đối với dữ liệu lưu trữ hộ khách hàng nhưng là controller đối với dữ liệu riêng họ dùng để quản lý tài khoản và thanh toán. Tên gọi trong hợp đồng cần phản ánh hoạt động thực tế; không đủ để chỉ tự gắn nhãn cho vai trò.
+**How to distinguish controller and processor:** ask "who decides the purpose of processing?" first, then "who executes whose instructions?" The same vendor can act as a processor for customer-hosted data while acting as a controller for its own account and billing data. Contract labels must match actual operations; merely attaching a role title is insufficient.
 
-### Khi chia sẻ dữ liệu cho đối tác
+### When Sharing Data with Partners
 
-**Chia sẻ (sharing/disclosure)** là làm cho bên khác có thể tiếp cận dữ liệu. **Chuyển giao (transfer)** nhấn mạnh việc chuyển dữ liệu hoặc quyền kiểm soát/khả năng tiếp cận trong một quan hệ cụ thể. **Chuyển dữ liệu xuyên biên giới (cross-border transfer)** phát sinh khi việc chuyển hay truy cập dữ liệu có yếu tố lãnh thổ khác nhau theo pháp luật áp dụng.
+**Sharing / disclosure** makes data accessible to another party. **Transfer** emphasizes moving data or control/access within a specific relationship. **Cross-border transfer** arises when data movement or access crosses territorial boundaries under applicable law.
 
-Trước khi chia sẻ, cần xác định bên nhận, mục đích, nhóm dữ liệu, vai trò, căn cứ xử lý, biện pháp bảo vệ, quyền của chủ thể dữ liệu và quy định về chuyển giao nếu có. Việc thuê dịch vụ đám mây không làm mất trách nhiệm quản trị dữ liệu của đơn vị quyết định mục đích.
+Before sharing, determine recipient, purpose, data categories, role, processing basis, safeguards, data subject rights, and transfer rules if any. Using cloud services does not absolve the purpose-deciding entity of data governance accountability.
 
-## 4. Vì sao xử lý: mục đích, căn cứ và sự đồng ý
+## 4. Why Process: Purpose, Basis, and Consent
 
-Đây là nhóm thuật ngữ thường bị nhầm lẫn nhất khi thiết kế sản phẩm.
+This terminology group causes the most confusion during product design.
 
-| Thuật ngữ | Cần hiểu chính xác |
+| Term | Accurate understanding |
 |---|---|
-| **Mục đích xử lý (purpose)** | Kết quả cụ thể, có thể giải thích được, mà tổ chức muốn đạt được bằng việc xử lý. “Cải thiện trải nghiệm” thường quá rộng nếu không làm rõ hoạt động thực tế. |
-| **Giới hạn mục đích (purpose limitation)** | Thu thập cho mục đích xác định và đánh giá lại trước khi dùng cho mục đích mới, không tương thích. |
-| **Căn cứ xử lý / căn cứ pháp lý (lawful basis)** | Điều kiện theo quy định áp dụng cho phép xử lý dữ liệu trong hoàn cảnh cụ thể; không mặc nhiên là sự đồng ý trong mọi tình huống. |
-| **Sự đồng ý (consent)** | Biểu thị ý chí chấp thuận việc xử lý cụ thể của chủ thể dữ liệu, đáp ứng các yêu cầu về tính tự nguyện, rõ ràng, được thông tin và hình thức theo luật áp dụng. |
-| **Rút lại sự đồng ý (withdrawal)** | Khả năng chấm dứt việc xử lý dựa trên sự đồng ý cho tương lai, theo cơ chế và giới hạn pháp luật. Việc rút lại thường không tự động làm hoạt động đã hợp pháp trước đó thành trái phép. |
-| **Thông báo quyền riêng tư (privacy notice)** | Thông tin dễ tiếp cận cho biết ai xử lý, thu gì, để làm gì, chia sẻ với ai, lưu bao lâu và cá nhân có quyền, kênh liên hệ nào. |
-| **Minh bạch (transparency)** | Trình bày hoạt động xử lý đúng thực tế, dễ hiểu, đúng thời điểm và phù hợp với đối tượng nhận thông tin. |
-| **Lựa chọn tham gia / từ chối (opt-in / opt-out)** | Cơ chế thể hiện lựa chọn; giá trị pháp lý phụ thuộc mục đích, loại dữ liệu và luật áp dụng. Không phải mọi lựa chọn từ chối đều thay thế được yêu cầu đồng ý trước. |
+| **Processing purpose** | A specific, explainable outcome the organization seeks via processing. "Improve experience" is usually too broad without clarifying actual activities. |
+| **Purpose limitation** | Collecting for specified purposes and re-evaluating before reusing for new, incompatible purposes. |
+| **Processing basis / lawful basis** | Condition under applicable rules authorizing processing in concrete circumstances; not automatically consent in every situation. |
+| **Consent** | A data subject's indication of agreement to specific processing, meeting voluntariness, clarity, informed, and formal requirements under applicable law. |
+| **Withdrawal of consent** | Ability to stop consent-based processing prospectively, subject to legal mechanisms and limits. Withdrawal usually does not retroactively invalidate prior lawful processing. |
+| **Privacy notice** | Accessible info stating who processes, what is collected, why, with whom shared, how long kept, and what rights and contact channels individuals have. |
+| **Transparency** | Presenting actual processing clearly, intelligibly, timely, and suitably for the audience. |
+| **Opt-in / opt-out** | Choice mechanisms; legal validity depends on purpose, data type, and applicable law. Not every opt-out substitutes for prior consent requirements. |
 
-Ví dụ, nền tảng học cần email để tạo và quản lý tài khoản; đồng thời muốn gửi bản tin giới thiệu khóa học. Hai hoạt động có **mục đích khác nhau**, nên phải đánh giá **căn cứ xử lý và cách thông báo** cho từng hoạt động. Không nên gộp quyền nhận bản tin vào điều kiện bắt buộc để sử dụng chức năng học nếu không có cơ sở phù hợp.
+For instance, a learning platform needs email to create and manage accounts; it also wants to send course promotion newsletters. Those two activities have **different purposes**, so **processing basis and notice presentation** must be assessed separately for each. Never bundle newsletter signup into a mandatory condition for using learning features without valid justification.
 
-Một lời mời đồng ý cho bản tin, nếu sử dụng cơ chế đồng ý, có thể trình bày theo hướng:
+A consent prompt for a newsletter, if relying on consent, might read:
 
-> Tôi đồng ý nhận email giới thiệu khóa học mới. Tôi có thể dừng nhận các email này qua liên kết hủy đăng ký trong thư hoặc cài đặt tài khoản.
+> I agree to receive emails introducing new courses. I can stop receiving these emails anytime via the unsubscribe link or account settings.
 
-Câu này cần đi kèm danh tính bên gửi và thông tin xử lý thích hợp; nó không thay thế thông báo quyền riêng tư đầy đủ. Tránh ô đánh dấu được chọn sẵn, lựa chọn mơ hồ hoặc cách từ chối khó hơn đáng kể so với chấp thuận khi quy định yêu cầu sự đồng ý thực chất.
+This wording must accompany sender identity and appropriate processing details; it does not replace a full privacy notice. Avoid pre-checked boxes, ambiguous options, or refusal paths noticeably harder than acceptance when meaningful consent is required.
 
-**Phân biệt ba câu hỏi:** “Xử lý để làm gì?” là **mục đích**; “được phép dựa trên cơ sở nào?” là **căn cứ**; “người dùng đã được giải thích những gì?” là **minh bạch**. Có thông báo không đồng nghĩa đã có sự đồng ý hợp lệ; có sự đồng ý không đồng nghĩa được xử lý vô hạn định.
+**Distinguish three questions:** "Why process?" is **purpose**; "On what authority is it allowed?" is **basis**; "What was explained to users?" is **transparency**. Providing notice does not equate to obtaining valid consent; having consent does not authorize unlimited processing.
 
-## 5. Vòng đời dữ liệu cá nhân và các nguyên tắc đi kèm
+## 5. The Personal Data Lifecycle and Accompanying Principles
 
-Quyền riêng tư phải được xem xét **trước khi thu thập** và trong mọi lần sử dụng hoặc thay đổi hệ thống, không chỉ khi dữ liệu sắp bị xóa.
+Privacy must be considered **before collection** and across every use or system change, not only right before deletion.
 
 ~~~mermaid
 flowchart LR
-    A["Xác định mục đích và căn cứ"] --> B["Thu thập tối thiểu"]
-    B --> C["Sử dụng có kiểm soát"]
-    C --> D["Chia sẻ khi phù hợp"]
-    C --> E["Lưu giữ và bảo vệ"]
+    A["Define purpose and basis"] --> B["Minimal collection"]
+    B --> C["Controlled usage"]
+    C --> D["Share when appropriate"]
+    C --> E["Retain and protect"]
     D --> E
-    E --> F["Rà soát thời hạn"]
-    F --> G["Xóa / hủy / ẩn danh phù hợp"]
-    F -->|"Còn lý do hợp lệ"| E
+    E --> F["Review duration"]
+    F --> G["Delete / destroy / anonymize appropriately"]
+    F -->|"Valid grounds remain"| E
 ~~~
 
-| Giai đoạn | Thuật ngữ và câu hỏi nên đặt | Ví dụ trên nền tảng học |
+| Stage | Terms and questions to ask | Learning platform example |
 |---|---|---|
-| **Thiết kế** | **Privacy by Design**: đưa yêu cầu quyền riêng tư vào quyết định sản phẩm, mô hình dữ liệu, API và kiến trúc ngay từ đầu. | Xem có thể gợi ý khóa học bằng tiến độ học thay vì thu thêm ngày sinh, vị trí chính xác. |
-| **Thiết lập mặc định** | **Privacy by Default**: với mỗi mục đích, mặc định giới hạn dữ liệu, quyền truy cập, thời gian lưu và phạm vi chia sẻ theo mức cần thiết. | Hồ sơ học viên không tự động công khai lịch sử học cho toàn bộ lớp. |
-| **Thu thập** | **Giảm thiểu dữ liệu (data minimization)**: chỉ lấy những trường thích hợp, liên quan và cần thiết cho mục đích xác định. | Tính tiến độ cần mã bài và trạng thái hoàn thành, thường không cần số giấy tờ định danh. |
-| **Sử dụng** | **Giới hạn mục đích** và **độ chính xác (accuracy)**: xử lý trong phạm vi phù hợp, sửa dữ liệu sai khi cần. | Không tự chuyển dữ liệu hỗ trợ kỹ thuật sang chiến dịch quảng cáo. |
-| **Truy cập / chia sẻ** | **Quyền truy cập tối thiểu (least privilege)** và **cần biết (need to know)**: chỉ đúng người, đúng dữ liệu, đúng nhiệm vụ. | Người hỗ trợ kỹ thuật không mặc nhiên được xem điểm chi tiết của mọi học viên. |
-| **Lưu giữ** | **Thời hạn lưu giữ (retention period)** và **giới hạn lưu trữ (storage limitation)**: xác định thời gian và lý do giữ dữ liệu. | Lập thời hạn cho nhật ký kỹ thuật khác với thời hạn lưu kết quả học tập. |
-| **Kết thúc** | **Xóa / hủy (deletion / destruction)** hoặc **ẩn danh (anonymization)** nếu phù hợp: ngừng giữ dữ liệu có thể nhận diện khi không còn căn cứ hoặc nhu cầu hợp lệ. | Xóa dữ liệu cá nhân theo yêu cầu hợp lệ và xử lý bản sao, hệ thống phụ trợ, bản sao lưu theo chính sách. |
+| **Design** | **Privacy by Design**: build privacy requirements into product decisions, data models, APIs, and architecture from the start. | Check if recommendations can use learning progress instead of collecting birth date or precise location. |
+| **Defaults** | **Privacy by Default**: for each purpose, restrict data, access, duration, and sharing scope by default to what is necessary. | Learner profiles do not automatically publish study histories to the whole class. |
+| **Collection** | **Data minimization**: capture only fields adequate, relevant, and necessary for the specified purpose. | Tracking progress needs lesson ID and status, typically not national ID numbers. |
+| **Use** | **Purpose limitation** and **accuracy**: process within appropriate scope; correct erroneous data when needed. | Do not automatically route technical support data into ad campaigns. |
+| **Access / sharing** | **Least privilege** and **need to know**: right person, right data, right task only. | Tech support agents do not automatically view detailed quiz grades for all learners. |
+| **Retention** | **Retention period** and **storage limitation**: define duration and justification for keeping data. | Set different retention limits for technical logs vs. learning records. |
+| **Termination** | **Deletion / destruction** or **anonymization** when suitable: stop holding identifiable data once valid grounds or needs end. | Delete personal data upon valid request and address replicas, secondary systems, and backups per policy. |
 
-### Giữ dữ liệu bao lâu?
+### How Long Should Data Be Kept?
 
-**Chính sách lưu giữ (retention policy)** đặt nguyên tắc và thời hạn cho từng loại dữ liệu, gắn với mục đích, nghĩa vụ hợp lệ và khả năng đáp ứng yêu cầu của cá nhân. **Lịch lưu giữ (retention schedule)** chuyển nguyên tắc đó thành bảng thực thi: loại bản ghi, chủ sở hữu, mốc tính thời hạn, thời điểm rà soát, phương pháp xóa hoặc lưu trữ theo quy định.
+A **retention policy** sets principles and durations per data category, tied to purposes, valid duties, and ability to meet individual requests. A **retention schedule** turns that policy into an operational table: record type, owner, duration trigger, review point, and deletion or archival method per rules.
 
-Không nên dùng một thời hạn chung cho mọi trường dữ liệu. Nhật ký chống lạm dụng, tiến độ học, hồ sơ thanh toán và danh sách nhận bản tin có mục đích và điều kiện lưu khác nhau. Khi xóa trên cơ sở dữ liệu chính, cần xem thêm dữ liệu trong bộ nhớ đệm, bản xuất, kho phân tích, dịch vụ đối tác và cơ chế hết hạn của bản sao lưu. **Xóa khỏi giao diện** không đủ để khẳng định mọi bản sao đã được loại bỏ.
+Avoid applying one generic retention period to all fields. Anti-abuse logs, learning progress, billing records, and newsletter lists have different purposes and storage conditions. When deleting from the primary database, inspect caches, exports, analytics warehouses, partner services, and backup expiration cycles. **Removing from the UI** is insufficient to claim all copies are gone.
 
-## 6. Giả danh, ẩn danh, mã hóa: giống nhau ở đâu, khác nhau ở đâu?
+## 6. Pseudonymization, Anonymization, Encryption: Similarities and Differences
 
-Các kỹ thuật này thường được dùng để giảm rủi ro, nhưng tác dụng và mức độ bảo vệ khác nhau.
+These techniques reduce risk, yet their effects and protection levels differ.
 
-| Kỹ thuật / trạng thái | Đặc điểm | Điều không nên suy diễn |
+| Technique / state | Characteristics | What not to assume |
 |---|---|---|
-| **Giả danh (pseudonymization)** | Thay hoặc tách dấu hiệu định danh; cần thông tin bổ sung để gắn trở lại người cụ thể, ví dụ bảng ánh xạ user_id và danh tính được giữ riêng. | Dữ liệu đã giả danh vẫn thường là dữ liệu cá nhân đối với bên có khả năng liên kết hợp lý. |
-| **Ẩn danh (anonymization)** | Xử lý để không còn khả năng nhận diện một cá nhân bằng phương tiện có thể được sử dụng một cách hợp lý, xét cả dữ liệu và bối cảnh. | Chỉ xóa cột tên hoặc email chưa đủ để gọi là ẩn danh; phải xem nguy cơ tái nhận diện. |
-| **Mã hóa (encryption)** | Biến dữ liệu thành dạng không đọc được nếu không có khóa giải mã phù hợp, giúp bảo vệ tính bí mật. | Bên có khóa vẫn giải mã được; mã hóa không tự chuyển dữ liệu cá nhân thành dữ liệu ẩn danh. |
-| **Băm (hashing)** | Tạo giá trị đại diện từ đầu vào theo thuật toán; thường một chiều theo thiết kế. | Băm email hoặc số định danh không tự bảo đảm ẩn danh vì có thể đoán hoặc đối chiếu lại giá trị gốc. |
-| **Tổng hợp (aggregation)** | Kết hợp dữ liệu thành số liệu nhóm, tỷ lệ hoặc thống kê. | Nhóm quá nhỏ, nhiều chiều lọc hoặc có nguồn đối chiếu có thể làm lộ thông tin về từng cá nhân. |
-| **Che / ẩn trường (masking)** | Giới hạn phần thông tin hiển thị, ví dụ h***@example.com. | Bản gốc có thể vẫn tồn tại trong hệ thống và phải được quản lý như dữ liệu cá nhân. |
+| **Pseudonymization** | Replaces or separates identifiers; needs extra info to re-attach to a specific person, e.g., a separate mapping table of user_id to identity. | Pseudonymized data generally remains personal data to parties reasonably able to re-link it. |
+| **Anonymization** | Processed so an individual is no longer identifiable by means reasonably likely to be used, considering both data and context. | Simply dropping name or email columns is insufficient to call data anonymous; assess re-identification risk. |
+| **Encryption** | Transforms data into unreadable ciphertext without the proper decryption key, protecting confidentiality. | Parties holding the key can decrypt; encryption does not convert personal data into anonymous data. |
+| **Hashing** | Produces a digest from input via an algorithm; typically one-way by design. | Hashing emails or IDs does not guarantee anonymity because original values can be guessed or matched. |
+| **Aggregation** | Combines records into group totals, ratios, or statistics. | Small groups, many filter dimensions, or auxiliary datasets can reveal info about individuals. |
+| **Masking** | Hides portions of displayed values, e.g., h***@example.com. | Original values may still exist in storage and must be governed as personal data. |
 
-**Ví dụ:** Dịch vụ gợi ý khóa học nhận mã học viên ngẫu nhiên và lịch sử hoàn thành bài. Nếu máy chủ khác vẫn giữ bảng nối mã với tài khoản, đó là **giả danh**. Nếu chỉ xuất báo cáo “số lượt hoàn thành theo khóa”, cần kiểm tra kích thước nhóm, khả năng lọc và nguồn dữ liệu phụ trợ trước khi kết luận báo cáo đã **ẩn danh**. Dữ liệu giả danh, dữ liệu mã hóa và dữ liệu tổng hợp đều có thể còn thuộc phạm vi quản lý dữ liệu cá nhân.
+**Example:** A course recommendation service receives random learner codes and lesson completion history. If another server still keeps the mapping linking codes to accounts, that is **pseudonymization**. If only outputting "completion counts per course," check cohort size, filtering capabilities, and auxiliary sources before concluding the report is **anonymous**. Pseudonymized, encrypted, and aggregated data can all still fall within personal data governance scope.
 
-## 7. Quyền của chủ thể dữ liệu và cách phản hồi
+## 7. Data Subject Rights and How to Respond
 
-**Quyền của chủ thể dữ liệu (data subject rights)** là các quyền cá nhân có thể thực hiện đối với hoạt động xử lý dữ liệu về mình. Loại quyền, điều kiện thực hiện, ngoại lệ và thời hạn phản hồi phụ thuộc quy định áp dụng.
+**Data subject rights** are rights individuals can exercise regarding processing of data about them. Specific rights, exercise conditions, exceptions, and response deadlines depend on applicable rules.
 
-| Quyền thường gặp | Ý nghĩa thực tế | Ví dụ cần hỗ trợ |
+| Common right | Practical meaning | Example to support |
 |---|---|---|
-| **Được biết / được thông tin** | Biết hoạt động xử lý, chủ thể xử lý và thông tin liên quan theo yêu cầu pháp luật. | Xem thông báo quyền riêng tư trước hoặc tại thời điểm thu thập. |
-| **Truy cập (access)** | Yêu cầu biết hoặc nhận thông tin cá nhân đang được xử lý theo phạm vi được phép. | Học viên muốn xem dữ liệu tiến độ đang được lưu về tài khoản mình. |
-| **Chỉnh sửa (rectification)** | Yêu cầu sửa thông tin sai hoặc cập nhật thông tin chưa chính xác. | Điều chỉnh email liên hệ hoặc thông tin hồ sơ bị sai. |
-| **Xóa (erasure / deletion)** | Yêu cầu loại bỏ dữ liệu khi đủ điều kiện; có thể có ngoại lệ hoặc nghĩa vụ lưu giữ hợp pháp. | Đề nghị xóa tài khoản và dữ liệu không còn căn cứ phải giữ. |
-| **Rút lại đồng ý** | Rút lựa chọn đã đưa ra đối với hoạt động dựa trên đồng ý. | Dừng nhận email tiếp thị từng chủ động đăng ký. |
-| **Phản đối / hạn chế xử lý** | Phản đối một số hoạt động hoặc yêu cầu tạm hạn chế xử lý trong trường hợp luật cho phép. | Yêu cầu xem lại cách dùng dữ liệu để tạo hồ sơ phục vụ tiếp thị. |
-| **Di chuyển dữ liệu (portability)** | Nhận hoặc chuyển dữ liệu theo phạm vi và định dạng được pháp luật quy định. | Xuất dữ liệu phù hợp để chuyển sang dịch vụ khác nếu điều kiện áp dụng được đáp ứng. |
+| **Right to be informed** | Know processing activities, processors, and legally required info. | View privacy notice prior to or at collection time. |
+| **Access** | Request confirmation or copies of personal data processed within permitted scope. | Learner wants to view progress data stored on their account. |
+| **Rectification** | Request correction of inaccurate info or updating incomplete info. | Update wrong contact email or profile details. |
+| **Erasure / deletion** | Request removal of data when conditions are met; legal exceptions or retention duties may apply. | Request closing account and erasing data lacking retention grounds. |
+| **Withdraw consent** | Revoke prior choice for consent-based activities. | Stop receiving promotional emails previously opted into. |
+| **Object / restrict processing** | Object to certain activities or request temporary processing restriction where permitted by law. | Request reviewing use of data for marketing profiling. |
+| **Data portability** | Receive or transfer data within legally prescribed scope and format. | Export eligible data to move to another service when conditions apply. |
 
-**DSAR / DSR (Data Subject Access Request / Data Subject Request)** thường chỉ yêu cầu truy cập hoặc rộng hơn là yêu cầu thực hiện quyền của cá nhân. Khi tiếp nhận, cần có đầu mối rõ ràng, xác minh danh tính tương xứng để tránh tiết lộ sai người, xác định phạm vi dữ liệu, xem điều kiện/ngoại lệ, phối hợp các hệ thống và đối tác, phản hồi trong thời hạn áp dụng, lưu vết việc xử lý yêu cầu một cách phù hợp.
+**DSAR / DSR (Data Subject Access Request / Data Subject Request)** typically denotes access requests or broader individual rights requests. Upon intake, ensure a clear contact point, proportionate verification to avoid disclosing to the wrong person, scope identification, condition/exception review, coordination across systems and vendors, timely response per applicable rules, and appropriate audit logging of request handling.
 
-Không nên hứa “xóa mọi thứ ngay lập tức” nếu có bản ghi phải giữ theo nghĩa vụ hợp lệ, tranh chấp hoặc cơ chế sao lưu chưa tới chu kỳ xóa. Cần giải thích chính xác phạm vi xử lý và thời điểm dự kiến theo chính sách được áp dụng.
+Never promise "everything deleted instantaneously" if records must remain for valid obligations, disputes, or unexpired backup cycles. Explain exact processing scope and expected timing under applicable policy.
 
-## 8. Kiểm soát, rủi ro và tài liệu quản trị
+## 8. Controls, Risks, and Governance Documentation
 
-| Thuật ngữ | Dùng để làm gì? | Câu hỏi thực hành |
+| Term | What is it used for? | Practical question |
 |---|---|---|
-| **Kiểm kê dữ liệu (data inventory)** | Ghi nhận các nhóm dữ liệu, nơi lưu, ai dùng, mục đích, luồng đi và thời hạn. | Có bản sao email ở kho phân tích, công cụ hỗ trợ và nhà cung cấp nào? |
-| **Sơ đồ luồng dữ liệu (data flow mapping)** | Mô tả dữ liệu đi từ nguồn qua các hệ thống và bên nhận nào. | Dữ liệu học tập từ ứng dụng sang API, kho dữ liệu và đối tác ra sao? |
-| **Hồ sơ hoạt động xử lý (RoPA — Record of Processing Activities)** | Ghi nhận hoạt động xử lý và thông tin quản trị liên quan theo phạm vi yêu cầu. | Với tính năng gợi ý, ai phụ trách, xử lý dữ liệu nào, nhằm mục đích gì, lưu ở đâu? |
-| **Đánh giá tác động quyền riêng tư (PIA)** | Nhận diện tác động của sáng kiến đối với cá nhân, xác định lựa chọn thiết kế và biện pháp giảm thiểu. | Tính năng mới có tạo hồ sơ hoặc suy luận nhạy cảm về học viên không? |
-| **Đánh giá tác động bảo vệ dữ liệu (DPIA)** | Một dạng đánh giá có cấu trúc, có thể là nghĩa vụ pháp lý đối với hoạt động có rủi ro cao theo luật áp dụng. | Nếu dùng nhận diện khuôn mặt để giám sát thi, có cần DPIA và điều kiện bổ sung không? |
-| **Rủi ro quyền riêng tư (privacy risk)** | Khả năng và mức độ tác hại đối với cá nhân từ cách xử lý dữ liệu. | Hồ sơ hóa sai có thể khiến học viên bị phân loại thiếu công bằng? |
-| **Sự cố bảo mật (security incident)** | Sự kiện đe dọa hoặc làm ảnh hưởng đến an toàn hệ thống hay thông tin. | Tài khoản quản trị bị chiếm quyền hoặc cấu hình truy cập sai. |
-| **Vi phạm dữ liệu cá nhân (personal data breach)** | Sự cố an toàn liên quan đến việc phá hủy, mất, thay đổi, tiết lộ hoặc truy cập trái phép dữ liệu cá nhân theo định nghĩa áp dụng. | Kho lưu trữ công khai nhầm khiến hồ sơ học viên bị lộ. |
-| **Thỏa thuận xử lý dữ liệu (DPA — Data Processing Agreement)** | Quy định phạm vi chỉ dẫn, trách nhiệm, biện pháp bảo vệ và hỗ trợ giữa các bên xử lý. | Hợp đồng với nhà cung cấp công cụ email cần giới hạn dữ liệu và mục đích nào? |
-| **Biện pháp kỹ thuật và tổ chức (TOMs)** | Các biện pháp như phân quyền, mã hóa, kiểm toán, đào tạo, kiểm soát nhà cung cấp, quy trình xóa. | Ai được truy cập dữ liệu, truy cập có được ghi nhận và rà soát không? |
+| **Data inventory** | Catalogs data categories, storage locations, users, purposes, flows, and retention limits. | Which analytics stores, support tools, and vendors hold copies of emails? |
+| **Data flow mapping** | Depicts how data travels from sources through systems and recipients. | How does learning data move from app to API, datastore, and partners? |
+| **Record of Processing Activities (RoPA)** | Records processing activities and related governance info within required scope. | For recommendations, who owns it, what data is processed, why, and where is it stored? |
+| **Privacy Impact Assessment (PIA)** | Identifies initiative impacts on individuals, clarifies design choices and mitigations. | Does the new feature build profiles or sensitive inferences about learners? |
+| **Data Protection Impact Assessment (DPIA)** | A structured assessment that may be legally mandated for high-risk processing under applicable law. | If using facial recognition for exam proctoring, are a DPIA and extra conditions needed? |
+| **Privacy risk** | Likelihood and severity of harm to individuals resulting from data processing practices. | Could flawed profiling unfairly misclassify learners? |
+| **Security incident** | Event threatening or compromising system or information security. | Compromised admin account or misconfigured access rules. |
+| **Personal data breach** | Security incident involving accidental or unlawful destruction, loss, alteration, disclosure, or unauthorized access to personal data per applicable definition. | Misconfigured public bucket exposing learner profiles. |
+| **Data Processing Agreement (DPA)** | Establishes instruction scope, responsibilities, safeguards, and support duties between processing parties. | Which data and purpose limits must the email tool vendor contract include? |
+| **Technical and Organizational Measures (TOMs)** | Measures like access controls, encryption, audits, training, vendor checks, and deletion workflows. | Who can access data, and is access logged and reviewed? |
 
-**Rủi ro quyền riêng tư không chỉ là bị hack.** Một sản phẩm tự động công khai điểm số học viên cho cả lớp có thể gây tác hại dù máy chủ không bị xâm nhập. Tương tự, dùng lịch sử học để suy ra đặc điểm cá nhân và gửi cho bên quảng cáo có thể là vấn đề về mục đích, minh bạch và quyền của chủ thể dữ liệu, kể cả khi đường truyền đã mã hóa.
+**Privacy risks are not only hacks.** A product that automatically exposes student grades to the entire class causes harm even without server intrusion. Likewise, using learning history to infer personal traits and sending them to advertisers raises purpose, transparency, and subject-rights issues even if transit is encrypted.
 
-Khi xảy ra sự cố liên quan đến dữ liệu cá nhân, cần đánh giá phạm vi dữ liệu, số lượng và nhóm người có thể bị ảnh hưởng, khả năng gây thiệt hại, biện pháp khắc phục, nghĩa vụ thông báo và thời hạn theo luật áp dụng. Không nên đồng nhất mọi sự cố kỹ thuật với một vi phạm dữ liệu đã được xác nhận, cũng không nên bỏ qua sự cố quyền riêng tư chỉ vì không phát hiện tấn công bên ngoài.
+When an incident involving personal data occurs, evaluate data scope, affected headcount and groups, harm potential, remediation steps, notification obligations, and statutory deadlines. Never equate every technical glitch with a confirmed data breach, nor dismiss a privacy incident simply because no external attack occurred.
 
-## 9. Tình huống áp dụng: gợi ý khóa học trên nền tảng học tập
+## 9. Applied Scenario: Course Recommendations on a Learning Platform
 
-**Yêu cầu sản phẩm:** “Hiển thị khóa học tiếp theo phù hợp với tiến độ học gần đây”. Nhóm phát triển đề xuất thu toàn bộ thông tin hồ sơ, ngày sinh, vị trí chính xác, lịch sử duyệt web, điểm số, tiến độ và địa chỉ email.
+**Product requirement:** "Display next courses matching recent learning progress." The development team proposes collecting full profile info, date of birth, precise location, web browsing history, grades, progress, and email address.
 
-Bắt đầu bằng cách chuyển yêu cầu thành các quyết định có thể kiểm chứng:
+Start by turning the requirement into verifiable decisions:
 
-| Vấn đề cần quyết định | Cách áp dụng thuật ngữ |
+| Decision area | How to apply terminology |
 |---|---|
-| **Mục đích** | Gợi ý khóa học dựa trên tiến độ và khóa học đã hoàn tất; mô tả riêng nếu dùng thông tin cho tiếp thị. |
-| **Dữ liệu tối thiểu** | Thử nghiệm với mã học viên, danh sách khóa đã học và trạng thái hoàn thành; chưa có lý do rõ ràng để thu vị trí chính xác hay lịch sử duyệt web bên ngoài. |
-| **Căn cứ và minh bạch** | Xác định căn cứ xử lý phù hợp; giải thích dữ liệu nào được dùng để tạo gợi ý và có lựa chọn gì nếu luật hoặc sản phẩm yêu cầu. |
-| **Kiểm soát truy cập** | Hệ thống gợi ý chỉ nhận trường cần thiết, tách mã định danh và hạn chế truy cập vào thông tin liên hệ. |
-| **Chia sẻ và nhà cung cấp** | Kiểm kê dịch vụ dùng để huấn luyện hoặc vận hành bộ gợi ý; xác định vai trò, chỉ dẫn, luồng dữ liệu, hợp đồng và vị trí xử lý. |
-| **Lưu giữ / xóa** | Thiết lập thời hạn cho dữ liệu sự kiện và hồ sơ gợi ý; quy định cách phản hồi yêu cầu xóa/hạn chế xử lý hợp lệ và xử lý các bản sao. |
-| **Rủi ro và đánh giá tác động** | Xem rủi ro suy luận sai, phân loại bất lợi, tái nhận diện, sử dụng lệch mục đích. Nâng mức đánh giá nếu mở rộng sang theo dõi nhạy cảm hoặc quyết định có ảnh hưởng lớn. |
+| **Purpose** | Recommend courses based on progress and completed courses; document separately if used for marketing. |
+| **Data minimization** | Test with learner ID, completed course list, and completion status; no clear basis for precise location or external browsing history. |
+| **Basis and transparency** | Identify appropriate processing basis; explain which data drives recommendations and what choices exist if required by law or product. |
+| **Access control** | Recommendation engine receives only needed fields, isolates identifiers, and restricts access to contact info. |
+| **Sharing and vendors** | Inventory services training or running recommendations; define roles, instructions, flows, contracts, and processing locations. |
+| **Retention / deletion** | Set retention limits for event data and recommendation profiles; define how valid erasure/restriction requests and replicas are handled. |
+| **Risks and impact assessment** | Assess wrong inferences, adverse profiling, re-identification, purpose drift. Escalate assessment depth if expanding to sensitive tracking or high-impact decisions. |
 
-Một luồng dữ liệu tối giản có thể được hình dung như sau:
+A minimal data flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng học: mã học viên, khóa đã học, tiến độ"] --> B["Dịch vụ gợi ý: xử lý đúng mục đích"]
-    B --> C["Ứng dụng: danh sách khóa đề xuất"]
-    A --> D["Danh mục dữ liệu và quy tắc lưu giữ"]
-    B --> E["Kiểm soát truy cập, ghi nhận và rà soát"]
-    D --> F["Hết thời hạn / yêu cầu hợp lệ: xóa hoặc xử lý phù hợp"]
+    A["Learning app: learner ID, completed courses, progress"] --> B["Recommendation service: purpose-bound processing"]
+    B --> C["App: recommended course list"]
+    A --> D["Data catalog and retention rules"]
+    B --> E["Access control, logging, and reviews"]
+    D --> F["Expiration / valid request: delete or handle appropriately"]
 ~~~
 
-Nếu sau đó bổ sung **theo dõi khuôn mặt khi làm bài**, đây là một quyết định mới chứ không chỉ thêm một trường dữ liệu. Nhóm cần xác định tính cần thiết, lựa chọn ít xâm phạm hơn, mức độ nhạy cảm, căn cứ xử lý, thông báo, biện pháp bảo vệ và việc thực hiện PIA/DPIA khi phù hợp hoặc bắt buộc. “Dữ liệu hữu ích cho mô hình” không tự động có nghĩa là “dữ liệu được phép và cần thiết phải thu”.
+If **facial monitoring during exams** is proposed later, that is a new decision rather than adding one extra column. Teams must evaluate necessity, less intrusive alternatives, sensitivity, processing basis, notice, safeguards, and whether a PIA/DPIA is appropriate or mandatory. "Useful data for the model" does not automatically mean "permitted and necessary data to collect."
 
-## 10. Những nhầm lẫn cần tránh
+## 10. Misconceptions to Avoid
 
-1. **“Không có tên người thì không phải dữ liệu cá nhân.”** Sai: mã tài khoản, vị trí, địa chỉ IP và dấu hiệu hành vi có thể xác định gián tiếp một người.
-2. **“Dữ liệu công khai muốn dùng sao cũng được.”** Sai: vẫn phải xem mục đích, căn cứ, quyền và quy định áp dụng.
-3. **“Mã hóa hoặc băm là đã ẩn danh.”** Sai: dữ liệu vẫn có thể giải mã, liên kết, đoán lại hoặc đối chiếu.
-4. **“Có checkbox đồng ý là xử lý gì cũng được.”** Sai: đồng ý cần đủ điều kiện, đúng mục đích, phạm vi và không thay thế các nghĩa vụ khác.
-5. **“Đăng chính sách quyền riêng tư tức là đã có sự đồng ý.”** Sai: thông báo và hành vi chấp thuận là hai khái niệm khác nhau.
-6. **“Thu trước để sau này có thể cần.”** Trái với tư duy giảm thiểu và giới hạn mục đích; phải xác định nhu cầu hợp lệ trước khi thu.
-7. **“Chỉ cần xóa tài khoản trên giao diện.”** Chưa đủ: phải xem dữ liệu ở hệ thống nghiệp vụ, kho phân tích, nhà cung cấp, cache và bản sao lưu.
-8. **“Thuê đối tác xử lý là hết trách nhiệm.”** Sai: vai trò và trách nhiệm cần xác định theo thực tế xử lý cùng quy định, thỏa thuận áp dụng.
-9. **“Chỉ sự cố bị tấn công mới gây rủi ro quyền riêng tư.”** Sai: thu thập quá mức, công khai sai người hoặc sử dụng khác mục đích cũng có thể gây tác hại.
+1. **"Without a person's name, it is not personal data."** False: account IDs, location, IP addresses, and behavioral traces can indirectly identify someone.
+2. **"Public data can be used however we want."** False: purpose, basis, rights, and applicable regulations still apply.
+3. **"Encryption or hashing means anonymized."** False: data may still be decrypted, linked, guessed, or matched.
+4. **"Having a consent checkbox allows any processing."** False: consent must meet conditions, fit specific purposes and scope, and does not replace other duties.
+5. **"Posting a privacy policy means we have consent."** False: notice and affirmative acceptance are distinct concepts.
+6. **"Collect now in case we need it later."** Conflicts with minimization and purpose limitation; define valid needs before collecting.
+7. **"Deleting the account in the UI is enough."** Insufficient: verify operational systems, analytics stores, vendors, caches, and backups.
+8. **"Hiring a processor ends our responsibility."** False: roles and duties depend on actual processing alongside applicable rules and agreements.
+9. **"Only cyberattacks create privacy risks."** False: over-collection, exposing to wrong audiences, or off-purpose use can also cause harm.
 
-## 11. Bộ câu hỏi khi bắt đầu một tính năng có dữ liệu cá nhân
+## 11. Starter Checklist for Features Using Personal Data
 
-Trước khi thêm trường dữ liệu, sự kiện theo dõi, báo cáo hay tích hợp đối tác, hãy trả lời lần lượt:
+Before adding data fields, tracking events, reports, or partner integrations, answer in sequence:
 
-1. **Ai** là chủ thể dữ liệu và ai quyết định mục đích, phương thức xử lý?
-2. **Tại sao** cần xử lý; mục đích có cụ thể, phù hợp và có căn cứ xử lý không?
-3. **Dữ liệu nào** thực sự cần thiết; có thể giảm số trường, độ chính xác hoặc thời gian lưu không?
-4. **Người liên quan biết gì** về hoạt động này; thông báo và cơ chế lựa chọn có rõ ràng không?
-5. **Dữ liệu đi đâu**; ai truy cập, ai nhận, có đối tác hoặc luồng xuyên biên giới nào?
-6. **Giữ đến khi nào**; cách sửa, xóa, ẩn danh, xử lý bản sao và đáp ứng yêu cầu hợp lệ là gì?
-7. **Có thể gây hại gì** nếu dữ liệu bị lộ, suy luận sai, tái nhận diện hoặc dùng lệch mục đích; có cần PIA/DPIA không?
+1. **Who** are the data subjects and who decides processing purposes and means?
+2. **Why** process; is the purpose concrete, appropriate, and backed by a processing basis?
+3. **Which data** is genuinely needed; can field count, granularity, or retention time be reduced?
+4. **What do affected people know** about this activity; are notices and choice mechanisms clear?
+5. **Where does data go**; who accesses it, who receives it, and are there partners or cross-border flows?
+6. **Until when is it kept**; how are corrections, deletions, anonymization, replicas, and valid requests handled?
+7. **What harms could arise** if data is exposed, misinferred, re-identified, or used out of purpose; is a PIA/DPIA needed?
 
-Nếu chưa trả lời được một câu hỏi, hãy ghi nhận đó là điểm cần làm rõ trong thiết kế. Đây là cách biến “bảo vệ quyền riêng tư” từ khẩu hiệu thành quyết định cụ thể cho toàn bộ vòng đời dữ liệu.
+If any question lacks an answer, log it as a design clarification point. This turns "privacy protection" from a slogan into concrete decisions across the entire data lifecycle.
 
-**Ghi nhớ:** Dữ liệu cá nhân được xác định theo **khả năng liên kết với con người**, quyền riêng tư được bảo vệ bằng **mục đích, giới hạn và trách nhiệm rõ ràng**, còn biện pháp bảo mật giúp thực thi những quyết định đó. Privacy by Design và Privacy by Default bắt đầu từ lúc lựa chọn có thu thập dữ liệu hay không, chứ không đợi đến cuối quy trình mới bổ sung nút “xóa”.
+**Key takeaway:** Personal data is defined by **linkability to human beings**, privacy is protected through **clear purposes, boundaries, and accountability**, and security controls enforce those decisions. Privacy by Design and Privacy by Default start at the moment you choose whether to collect data at all, rather than tacking on a "Delete" button at the end of the pipeline.

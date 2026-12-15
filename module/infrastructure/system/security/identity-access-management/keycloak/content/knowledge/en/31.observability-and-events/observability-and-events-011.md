@@ -1,223 +1,223 @@
-# Dashboard, người nhận cảnh báo và quy trình phản ứng
+# Dashboards, Alert Recipients, and Incident Response Workflows
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Một dashboard có thể phát hiện lỗi rõ ràng nhưng người trực không biết ai chịu trách nhiệm. Một cảnh báo có thể tới đúng kênh nhưng không ai nhận xử lý. Một thay đổi có thể làm biểu đồ xanh trở lại trong khi người dùng một tenant vẫn không đăng nhập được. Quan sát hệ thống chỉ trở thành năng lực vận hành khi nối được **tín hiệu → người chịu trách nhiệm → hành động → kiểm chứng phục hồi**.
+A dashboard can spot an outage clearly while on-call engineers do not know who owns it. An alert can reach the right channel yet nobody picks it up. A change can turn graphs green again while one tenant's users still cannot log in. System observability only becomes operational capability when connecting **signal → accountable owner → action → recovery verification**.
 
-Với Keycloak, ảnh hưởng trải trên nhiều lớp: xác thực local, MFA, federation, OIDC/SAML, token/refresh, phiên và phân quyền. Vì vậy, quy trình phản ứng cần thể hiện phạm vi danh tính thực tế, thay vì coi mọi sự cố là một pod không khỏe.
+With Keycloak, impact spans multiple layers: local authentication, MFA, federation, OIDC/SAML, tokens/refresh, sessions, and authorization. Response workflows must therefore reflect actual identity scope rather than treating every incident as an unhealthy pod.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Tổ chức dashboard theo ảnh hưởng dịch vụ và đường điều tra.
-- Xác định chủ sở hữu, người nhận đầu tiên và cơ chế chuyển cấp.
-- Phân biệt cảnh báo firing, thông báo được gửi, acknowledgement và sự cố đã xử lý.
-- Thiết kế grouping, routing, silence và inhibition có giới hạn.
-- Viết runbook với bằng chứng đầu vào, hành động và điều kiện dừng.
-- Diễn tập từ lỗi giả lập đến thông báo, phối hợp và xác nhận phục hồi.
+- Organize dashboards around service impact and investigation paths.
+- Define owners, first responders, and escalation mechanisms.
+- Distinguish firing alerts, delivered notifications, acknowledgements, and resolved incidents.
+- Design bounded grouping, routing, silences, and inhibitions.
+- Write runbooks with input evidence, actions, and stop criteria.
+- Run drills from simulated faults through notification, coordination, and recovery verification.
 
-Nội dung thuộc chương **Quan sát và sự kiện**, áp dụng cho Keycloak làm nền tảng danh tính tập trung với realm, client, người dùng, role/group, OIDC/SAML, MFA, federation, phiên và nhiều tenant. Nội dung độc lập ngôn ngữ/framework ứng dụng, không phụ thuộc Java hay Spring.
+This content belongs to the **Observability and Events** chapter, applying to Keycloak as a centralized identity platform with realms, clients, users, roles/groups, OIDC/SAML, MFA, federation, sessions, and multiple tenants. Content is independent of application language/framework, not tied to Java or Spring.
 
-## 1. Xây dựng một vòng phản ứng khép kín
+## 1. Building a Closed-Loop Response Cycle
 
 ```mermaid
 flowchart LR
-    S[Tín hiệu có chất lượng] --> D[Dashboard và detector]
-    D --> R[Routing tới người chịu trách nhiệm]
-    R --> A[Nhận xử lý và phân loại]
-    A --> I[Điều tra và chọn hành động]
-    I --> V[Kiểm chứng chức năng và quyền]
-    V --> L[Theo dõi, đóng và cải thiện]
+    S[Quality signals] --> D[Dashboards and detectors]
+    D --> R[Routing to accountable owners]
+    R --> A[Acknowledge and triage]
+    A --> I[Investigate and choose action]
+    I --> V[Verify function and permissions]
+    V --> L[Monitor, close, and improve]
     L --> S
 ```
 
-Mỗi mũi tên có thể bị đứt: metric không còn được thu, route không khớp nhãn, receiver hỏng, lịch trực sai hoặc runbook cần đăng nhập qua chính Keycloak đang lỗi.
+Every arrow can break: metrics stop being scraped, routes fail to match labels, receivers break, on-call schedules are wrong, or runbooks require logging in through the very Keycloak instance that is down.
 
-Do đó, cần kiểm tra cả khả năng quan sát lẫn khả năng con người phản ứng. “Rule đang firing” chỉ chứng minh một điều kiện đã được đánh giá là đúng trong hệ thống rule; nó không chứng minh người trực đã biết và đang xử lý.
+Therefore, verify both observability capability and human response capability. “Rule is firing” only proves a condition evaluated true in the rules engine; it does not prove on-call staff saw it and are acting.
 
-### 1.1. Các trạng thái cần tách riêng
+### 1.1. States to Keep Separate
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| Có triệu chứng | Dịch vụ hoặc dữ liệu quan sát cho thấy bất thường |
-| Alert firing | Điều kiện rule đạt theo logic và cửa sổ đã đặt |
-| Notification được gửi | Hệ thống chuyển thông báo đã thực hiện bước gửi |
-| Người nhận đã nhận xử lý | Có người xác nhận trách nhiệm và bước tiếp theo |
-| Đã giảm ảnh hưởng | Một phần hoặc toàn bộ người dùng được phục hồi chức năng |
-| Đã giải quyết | Đạt tiêu chí phục hồi và xử lý phần an ninh/dữ liệu liên quan |
-| Đã đóng hồ sơ | Timeline, quyết định, bằng chứng và việc theo sau đã được ghi |
+| Symptom present | Service or observed data shows an anomaly |
+| Alert firing | Rule condition met per configured logic and window |
+| Notification sent | Notification delivery system executed send step |
+| Responder acknowledged | Someone confirmed ownership and next steps |
+| Impact mitigated | Partial or full functionality restored for users |
+| Resolved | Recovery criteria met and related security/data tasks handled |
+| Incident closed | Timeline, decisions, evidence, and follow-ups documented |
 
-Một alert resolved không tự chứng minh incident resolved. Query có thể hết dữ liệu hoặc người dùng đã bỏ cuộc nên traffic giảm.
+An alert resolving does not automatically prove the incident is resolved. A query may simply lose data, or users may give up and drop traffic.
 
-## 2. Bắt đầu từ các dịch vụ danh tính phải giữ
+## 2. Start from Identity Services That Must Be Protected
 
-### 2.1. Inventory luồng và chủ sở hữu
+### 2.1. Flow and Owner Inventory
 
-Trước khi chọn panel, ghi những luồng mà tổ chức cam kết vận hành:
+Before picking panels, list the flows the organization commits to operate:
 
-| Luồng | Phạm vi cần biết | Chủ sở hữu cần xác định |
+| Flow | Scope to know | Owner to designate |
 |---|---|---|
-| Login local và MFA | Realm, client, policy và nhóm người dùng | IAM/nền tảng danh tính |
-| OIDC authorization/token/refresh | Client, loại flow, session policy | IAM và chủ ứng dụng |
-| SAML login/logout | SP/IdP, metadata và trust | IAM và chủ tích hợp |
-| Federation/broker | LDAP/IdP, mapping và liên kết tài khoản | IAM và chủ nguồn danh tính |
-| Quản trị/provisioning | API/automation và quyền được giao | IAM và chủ automation |
-| Phiên/failover | Topology, database/cache và mục tiêu gián đoạn | Nền tảng cùng các chủ hạ tầng |
+| Local login and MFA | Realms, clients, policies, user groups | IAM/identity platform |
+| OIDC authorization/token/refresh | Clients, flow types, session policies | IAM and application owners |
+| SAML login/logout | SP/IdP, metadata, and trust | IAM and integration owners |
+| Federation/broker | LDAP/IdPs, mappings, account linking | IAM and identity-source owners |
+| Admin/provisioning | APIs/automation and granted permissions | IAM and automation owners |
+| Sessions/failover | Topology, database/cache, downtime targets | Platform and infrastructure owners |
 
-Không cần mọi khách hàng nhìn cùng một dashboard. Nhưng người chịu trách nhiệm toàn nền tảng phải hiểu những nhóm luồng nào chưa được tín hiệu hiện tại bao phủ.
+Not every customer needs to see the exact same dashboard. Yet platform owners must know which flow groups lack coverage from current signals.
 
-### 2.2. Tách ảnh hưởng và nguyên nhân
+### 2.2. Separate Impact from Cause
 
-Ví dụ, “login hợp lệ qua IdP A thất bại ở realm R” là ảnh hưởng. “TLS tới IdP A lỗi” là một giả thuyết hoặc nguyên nhân đã xác minh. “CPU thấp” là dữ liệu bối cảnh, không phủ định ảnh hưởng đó.
+For example, “valid logins via IdP A failing in realm R” is an impact. “TLS error to IdP A” is a hypothesis or confirmed cause. “Low CPU” is context data, not refutation of that impact.
 
-Keycloak có tài liệu về Service Level Indicators và hướng dẫn dùng metrics khi mục tiêu dịch vụ không đạt; xem [Monitoring performance with Service Level Indicators](https://www.keycloak.org/observability/keycloak-service-level-indicators) và [Troubleshooting using metrics](https://www.keycloak.org/observability/metrics-for-troubleshooting).
+Keycloak provides documentation on Service Level Indicators and guides on using metrics when service targets are missed; see [Monitoring performance with Service Level Indicators](https://www.keycloak.org/observability/keycloak-service-level-indicators) and [Troubleshooting using metrics](https://www.keycloak.org/observability/metrics-for-troubleshooting).
 
-Khi chọn chỉ số, đặt tên theo điều nó thực sự đo. Tỷ lệ HTTP 5xx khác tỷ lệ login lỗi; thời gian xử lý HTTP tại server khác thời gian hoàn tất một lần đăng nhập gồm redirect và MFA.
+When picking indicators, name them after what they actually measure. HTTP 5xx ratio differs from login failure ratio; server HTTP processing time differs from completing an entire login including redirects and MFA.
 
-## 3. Thiết kế dashboard theo đường điều tra
+## 3. Designing Dashboards Along the Investigation Path
 
-### 3.1. Lớp tổng quan: người dùng đang chịu ảnh hưởng gì?
+### 3.1. Overview Layer: What Impact Are Users Experiencing?
 
-Màn hình đầu tiên nên giúp người trực trả lời nhanh:
+The landing screen should help on-call engineers quickly answer:
 
-- Môi trường/cluster và khoảng thời gian đang xem là gì?
-- Dữ liệu còn mới và đủ target không?
-- Luồng hợp lệ đại diện có thành công không?
-- Lỗi/latency tập trung ở realm, client, IdP hay node nào theo dữ liệu có sẵn?
-- Có thay đổi triển khai, cấu hình, secret hoặc chứng thư gần đó không?
+- Which environment/cluster and time range are currently viewed?
+- Is data fresh and are all targets present?
+- Are representative valid flows succeeding?
+- Are errors/latency concentrated in a specific realm, client, IdP, or node per available data?
+- Were there recent deployments, config changes, secret rotations, or cert changes?
 
-Không đặt hàng trăm panel kỹ thuật có cùng độ ưu tiên ở màn hình đầu. Người trực cần thấy phạm vi ảnh hưởng trước khi tìm từng tài nguyên.
+Do not pack hundreds of equal-priority technical panels onto the opening screen. Responders need impact scope before drilling into individual resources.
 
-### 3.2. Lớp phân tích: tải, độ trễ, lỗi và phụ thuộc
+### 3.2. Analysis Layer: Load, Latency, Errors, and Dependencies
 
-| Nhóm panel | Nội dung gợi ý | Câu hỏi tiếp theo |
+| Panel group | Suggested contents | Next question |
 |---|---|---|
-| Chất lượng dữ liệu | Target đang thu, độ mới mẫu, lỗi ingest/parser | Có thể tin kết luận hiện tại không? |
-| Trải nghiệm/luồng | Probe đại diện và kết quả theo flow được cam kết | Nhóm người dùng nào bị ảnh hưởng? |
-| Tải | HTTP RPS, active requests, login/refresh rate | Tải đổi hay thời gian giữ công việc tăng? |
-| Độ trễ | Phân bố theo route/flow, tỷ lệ dưới ngưỡng | Nhóm chậm tập trung ở đâu? |
-| Lỗi | HTTP status và error events theo phạm vi | Từ chối đúng hay lỗi của luồng hợp lệ? |
-| Phụ thuộc | Database, cache, LDAP/IdP, network liên quan | Chỗ nào cần bằng chứng sâu hơn? |
-| Năng lực và thay đổi | CPU/memory/limits/restart, deploy markers | Có tương quan với thay đổi nào? |
+| Data quality | Scraped targets, sample freshness, ingest/parser errors | Can current conclusions be trusted? |
+| Experience/flows | Representative probes and outcomes per committed flows | Which user group is affected? |
+| Load | HTTP RPS, active requests, login/refresh rates | Did load shift or did work hold time rise? |
+| Latency | Distribution by route/flow, ratio under threshold | Where are slow requests concentrated? |
+| Errors | HTTP statuses and error events by scope | Legitimate rejections or broken valid flows? |
+| Dependencies | Database, cache, LDAP/IdP, related network | Where is deeper evidence needed? |
+| Capacity and changes | CPU/memory/limits/restarts, deploy markers | Any correlation with changes? |
 
-Keycloak cung cấp dashboard mẫu và hướng dẫn trực quan hóa hoạt động trong [Visualizing activities in dashboards](https://www.keycloak.org/observability/grafana-dashboards). Xem chúng như điểm bắt đầu; cần đối chiếu release, metric, nhãn, topology và nguồn dữ liệu thật của tổ chức.
+Keycloak provides sample dashboards and activity visualization guides in [Visualizing activities in dashboards](https://www.keycloak.org/observability/grafana-dashboards). Treat them as starting points; align them with your organization's release, metrics, labels, topology, and actual data sources.
 
-### 3.3. Lớp chi tiết: liên kết tới bằng chứng
+### 3.3. Detail Layer: Links to Evidence
 
-Từ panel, cung cấp đường tới truy vấn events/logs/traces hoặc tài liệu cấu hình liên quan với cùng cửa sổ thời gian và phạm vi. Người trực không nên phải nhập lại mọi bộ lọc khi chuyển công cụ.
+From panels, provide links to queries for events/logs/traces or relevant configuration docs preserving the same time window and scope. Responders should not have to re-enter every filter when switching tools.
 
-Liên kết không được chứa access token, client secret hoặc dữ liệu cá nhân không cần thiết. Các nguồn chi tiết vẫn phải kiểm tra quyền; quyền xem một biểu đồ tổng hợp không tự cho phép đọc representation của admin events.
+Links must never carry access tokens, client secrets, or unnecessary personal data. Detailed sources must still enforce permissions; permission to view an aggregated chart does not grant permission to read admin event representations.
 
-Nếu dashboard theo tenant, bộ lọc tenant không thay cho kiểm soát truy cập tại nguồn. Cần ngăn người xem đổi biến URL/query để nhìn dữ liệu ngoài phạm vi được giao.
+For tenant-scoped dashboards, tenant filters do not replace source access controls. Prevent viewers from editing URL/query variables to inspect out-of-scope data.
 
-### 3.4. Định nghĩa cho mỗi panel
+### 3.4. Definition for Every Panel
 
-Mỗi panel quan trọng nên có mô tả ngắn:
+Each key panel should include a short description:
 
 ```text
-Mục đích và luồng được đo
-Nguồn, tên metric/event và đơn vị
-Bộ lọc, nhãn và cửa sổ
-Cách tổng hợp nhiều instance
-Ý nghĩa của 0, không có traffic và không đủ dữ liệu
-Giới hạn của phép đo
-Liên kết tới runbook/chủ sở hữu
+Purpose and measured flow
+Source, metric/event name, and unit
+Filters, labels, and window
+Multi-instance aggregation method
+Meaning of 0, no traffic, and insufficient data
+Measurement limitations
+Link to runbook/owner
 ```
 
-Không dùng màu xanh làm mặc định cho query rỗng. Một panel không có dữ liệu cần thể hiện trạng thái khác với có dữ liệu và không có lỗi.
+Do not default empty queries to green. A panel without data must look distinct from having data with zero errors.
 
-### 3.5. Health là tín hiệu instance, không phải toàn bộ trải nghiệm
+### 3.5. Health Is an Instance Signal, Not Full User Experience
 
-Keycloak phân biệt startup, liveness và readiness ở các health endpoint. Readiness hỗ trợ quyết định instance có nhận request, liveness phục vụ kiểm tra tiến trình hoạt động; xem [Tracking instance status with health checks](https://www.keycloak.org/observability/health).
+Keycloak distinguishes startup, liveness, and readiness across health endpoints. Readiness supports deciding whether an instance receives requests; liveness supports checking process health; see [Tracking instance status with health checks](https://www.keycloak.org/observability/health).
 
-Không dùng readiness thất bại như một lệnh restart toàn cluster bất kể nguyên nhân. Nếu phụ thuộc chung đang lỗi, restart có thể không khôi phục nó và còn làm tăng gián đoạn.
+Never treat failed readiness as a command to restart the whole cluster regardless of cause. If a shared dependency is down, restarts will not restore it and will worsen disruption.
 
-Health xanh cũng không thay phép thử OIDC/SAML, MFA hoặc tenant cụ thể. Một client sai redirect hay một IdP lỗi có thể không làm tất cả health checks chuyển trạng thái.
+Green health checks also do not replace OIDC/SAML, MFA, or tenant-specific tests. A misconfigured client redirect or broken IdP may never flip health checks.
 
-## 4. Xác định người nhận và người chịu trách nhiệm
+## 4. Defining Recipients and Accountable Owners
 
-### 4.1. Có một đầu mối cho mỗi sự cố
+### 4.1. One Coordinator per Incident
 
-Một sự cố có thể cần nhiều nhóm, nhưng phải có người đang chịu trách nhiệm điều phối. Tránh trạng thái mỗi người nghĩ một nhóm khác đã nhận.
+An incident may require multiple teams, yet someone must own coordination. Avoid situations where everyone assumes another team picked it up.
 
-Ma trận minh họa:
+Illustrative matrix:
 
-| Nhóm triệu chứng | Đầu mối nhận ban đầu | Nhóm phối hợp |
+| Symptom group | Initial recipient owner | Coordinating teams |
 |---|---|---|
-| Đăng nhập/token lỗi diện rộng | Trực nền tảng danh tính | Hạ tầng, database, chủ ứng dụng |
-| Một client lỗi sau deploy | Đầu mối danh tính hoặc ứng dụng theo thỏa thuận | Chủ client và IAM |
-| IdP/LDAP riêng lỗi | Đầu mối IAM | Chủ nguồn danh tính và mạng |
-| Phân quyền/tenant isolation bất thường | Đầu mối an ninh/IAM được giao | Chủ ứng dụng và vận hành |
-| Brute force/replay nghi ngờ | Nhóm an ninh theo phạm vi | IAM, proxy/WAF, chủ client |
-| Thu thập/cảnh báo hỏng | Chủ nền tảng quan sát | IAM và hạ tầng |
+| Widespread login/token failures | Identity platform on-call | Infrastructure, database, application owners |
+| Single client fails after deploy | Identity or app lead per agreement | Client owners and IAM |
+| Specific IdP/LDAP fails | IAM lead | Identity-source owners and networking |
+| Anomalous authorization/tenant isolation | Designated security/IAM lead | Application owners and operations |
+| Suspected brute force/replay | Scoped security team | IAM, proxy/WAF, client owners |
+| Broken collection/alerting | Observability platform owner | IAM and infrastructure |
 
-Bảng không ấn định cơ cấu tổ chức dùng chung. Điều cần có là chủ sở hữu cụ thể, cách liên hệ được kiểm chứng và người dự phòng.
+The table does not mandate a universal org chart. What matters is named owners, verified contact paths, and backups.
 
-### 4.2. Người nhận đầu tiên cần làm gì?
+### 4.2. What Must the First Responder Do?
 
-Người nhận không nhất thiết tự giải quyết mọi dependency. Họ cần:
+The recipient does not necessarily fix every dependency alone. They must:
 
-1. Xác nhận đã nhận và đang chịu trách nhiệm ban đầu.
-2. Xác minh dữ liệu, mức ảnh hưởng và phạm vi.
-3. Chọn phân loại và chuyển cấp phù hợp.
-4. Ghi bước tiếp theo và thời điểm cập nhật.
-5. Giữ điều phối đến khi người khác nhận bàn giao rõ ràng.
+1. Acknowledge receipt and initial ownership.
+2. Verify data quality, impact severity, and scope.
+3. Classify and escalate appropriately.
+4. Record next steps and next update time.
+5. Maintain coordination until another person explicitly accepts handoff.
 
-Forward thông báo vào một kênh khác chưa phải bàn giao. Cần có xác nhận từ người/nhóm nhận trách nhiệm.
+Forwarding a notification into another channel is not handoff. Explicit confirmation from the receiving person/team is required.
 
-### 4.3. Lịch trực, kênh dự phòng và phụ thuộc đăng nhập
+### 4.3. On-Call Rotations, Backup Channels, and Login Dependencies
 
-Kiểm tra lịch trực, múi giờ, thay ca và ngày nghỉ theo thực tế tổ chức. Một địa chỉ nhóm vẫn tồn tại không chứng minh có người theo dõi ngoài giờ.
+Verify schedules, timezones, shift swaps, and holidays against organizational reality. An active group address does not prove someone monitors it after hours.
 
-Cần đường truy cập thông tin/điều phối khi chính Keycloak lỗi. Nếu dashboard, tài liệu runbook và hệ thống gọi người trực đều chỉ đăng nhập qua realm đang hỏng, quy trình có vòng phụ thuộc.
+Maintain an access path for coordination/docs when Keycloak itself is failing. If dashboards, runbooks, and paging systems all authenticate exclusively through the broken realm, the workflow has a circular dependency.
 
-Chuẩn bị phương án truy cập khẩn cấp độc lập theo chính sách, được giới hạn và kiểm toán. Không giải quyết sự cố bằng cách mở đường quản trị yếu tạm thời mà chưa có thiết kế.
+Prepare independent emergency access per policy, bounded and audited. Do not resolve incidents by opening temporary weak admin doors without proper design.
 
-## 5. Mức độ cảnh báo và chuyển cấp
+## 5. Alert Severity and Escalation
 
-### 5.1. Phân loại theo ảnh hưởng và độ khẩn cấp
+### 5.1. Classify by Impact and Urgency
 
-| Mức minh họa | Điều kiện tổ chức có thể dùng | Kỳ vọng hành động |
+| Illustrative level | Conditions an organization might use | Action expectation |
 |---|---|---|
-| Khẩn cấp | Luồng danh tính quan trọng lỗi rộng, rủi ro quyền nghiêm trọng hoặc nguy cơ xâm phạm cần xử lý ngay | Gọi trực và điều phối incident |
-| Cần xử lý sớm | Một phần client/tenant lỗi kéo dài hoặc năng lực gần giới hạn với ảnh hưởng rõ | Nhận xử lý theo thời hạn đã cam kết |
-| Theo dõi/cải thiện | Xu hướng hoặc vấn đề chưa đòi hành động tức thời | Tạo việc có chủ sở hữu và thời hạn phù hợp |
+| Critical / Urgent | Critical identity flows broadly down, severe permission risk, or active compromise requiring immediate action | Page on-call and coordinate incident |
+| Act soon | Subset of clients/tenants failing persistently or capacity near limits with clear impact | Pick up within committed SLA |
+| Monitor / Improve | Trends or issues not demanding immediate intervention | Create tracked work with owner and due date |
 
-Tên P1/P2, critical/warning hoặc thời hạn cụ thể phải theo quy ước nội bộ. Không gắn mức khẩn cấp cho mọi login failure; cũng không hạ mức một lỗi quyền truy cập nghiêm trọng chỉ vì ít người dùng bị ảnh hưởng.
+Specific labels like P1/P2, critical/warning, or response SLAs must follow internal conventions. Do not mark every login failure critical; equally, do not downgrade a severe authorization breach simply because few users were affected.
 
-### 5.2. Chuyển cấp có điều kiện rõ
+### 5.2. Escalate on Explicit Conditions
 
-Ví dụ điều kiện cần ghi trong runbook:
+Example conditions to document in runbooks:
 
 ```text
-Không có ai acknowledge trong mục tiêu đã đặt
-Phạm vi client/tenant bị ảnh hưởng mở rộng
-Không có giả thuyết có thể kiểm chứng sau khoảng điều tra đã giới hạn
-Gặp giới hạn quyền hoặc cần chủ dependency can thiệp
-Có dấu hiệu xâm phạm hoặc truy cập chéo tenant
-Sắp hết thời gian còn lại để phục hồi theo phương án đã chuẩn bị
+Nobody acknowledged within target time
+Affected client/tenant scope expands
+No testable hypothesis after bounded triage time
+Privilege boundary hit or dependency owner intervention needed
+Signs of compromise or cross-tenant access appear
+Remaining recovery budget running low per prepared plan
 ```
 
-Thời hạn nên được tổ chức chốt và diễn tập. Khi chuyển cấp, gửi phạm vi, bằng chứng đã có và việc cần hỗ trợ, thay vì chỉ gửi lại một ảnh màn hình.
+Timelines should be agreed and drilled. When escalating, pass scope, evidence gathered, and specific help needed rather than forwarding a lone screenshot.
 
-### 5.3. Không đánh đồng nhắc lại với escalation
+### 5.3. Do Not Equate Repeats with Escalation
 
-Một công cụ gửi lại cùng thông báo sau một giờ chỉ nhắc lại, không tự biết người trực đã nhận hay cần gọi cấp khác. Cơ chế acknowledgement và escalation có thể nằm ở hệ thống incident/on-call hoặc quy trình tổ chức riêng.
+A tool resending the same notification after an hour merely repeats; it does not know whether anyone took ownership or whether another tier needs paging. Acknowledgement and escalation may live in a dedicated incident/on-call system or separate organizational process.
 
-Phải kiểm chứng tích hợp thực tế. Không coi receiver tồn tại trong file cấu hình là bằng chứng có cơ chế gọi người dự phòng.
+Verify actual integration end-to-end. A receiver existing in a config file is not proof that backup paging works.
 
-## 6. Routing và giảm nhiễu có kiểm soát
+## 6. Routing and Controlled Noise Reduction
 
-### 6.1. Nhãn ổn định để routing
+### 6.1. Stable Labels for Routing
 
-Có thể dùng các nhãn như service, environment, cluster, realm, category, severity và team. Chọn giá trị từ cấu hình có kiểm soát, tránh dùng trực tiếp chuỗi không tin cậy từ request làm nhãn điều phối.
+Labels such as `service`, `environment`, `cluster`, `realm`, `category`, `severity`, and `team` work well. Pick values from controlled configs rather than inserting untrusted request strings into routing labels.
 
-Đặt giá trị biến động như số lỗi hiện tại hoặc mô tả dài vào nội dung thông báo, không làm khóa nhận diện alert thay đổi ở mỗi lần đánh giá. Không dùng user/session/token làm label cảnh báo.
+Put volatile values like current error counts or long descriptions in notification bodies, not in alert identity keys that change on every evaluation. Never put users/sessions/tokens into alert labels.
 
-Alertmanager cung cấp grouping, deduplication, routing, silence và inhibition; xem [Alertmanager concepts](https://prometheus.io/docs/alerting/latest/alertmanager/). Những cơ chế này xử lý thông báo; vẫn cần quy trình con người và kiểm chứng phục hồi.
+Alertmanager provides grouping, deduplication, routing, silences, and inhibition; see [Alertmanager concepts](https://prometheus.io/docs/alerting/latest/alertmanager/). These mechanisms manage notifications; human procedures and recovery verification remain essential.
 
-### 6.2. Ví dụ cây route
+### 6.2. Example Routing Tree
 
-Đoạn dưới minh họa phần routing, không phải cấu hình hoàn chỉnh. Các receiver chỉ là tên logic và phải được khai báo, nối với kênh thật, bảo vệ credential và thử ở môi trường phù hợp trước khi sử dụng.
+The snippet below illustrates routing only, not a complete configuration. Receivers are logical names that must be declared, wired to real channels, secured with credentials, and tested in an appropriate environment before use.
 
 ```yaml
 route:
@@ -244,208 +244,208 @@ route:
         - 'severity="warning"'
 ```
 
-Ý định của ví dụ: cảnh báo security được gửi tới đầu mối an ninh rồi tiếp tục xét các route kế tiếp; cảnh báo critical của Keycloak có thể đồng thời tới đầu mối danh tính. Cảnh báo không khớp nhánh con vẫn cần receiver fallback được theo dõi.
+Example intent: security alerts route to security on-call and continue evaluating subsequent routes; critical Keycloak alerts can simultaneously page identity on-call. Unmatched alerts still need a monitored fallback receiver.
 
-Trong Alertmanager, route con mặc định dừng xét các nhánh cùng cấp sau khi khớp, trừ khi dùng `continue`. Các khoảng group/repeat điều khiển gom và gửi thông báo, không phải thời hạn acknowledgement của con người. Xem [Alertmanager configuration](https://prometheus.io/docs/alerting/latest/configuration/).
+In Alertmanager, child routes stop evaluating sibling branches after a match unless `continue` is set. Group/repeat intervals control notification batching and reminders, not human acknowledgement deadlines. See [Alertmanager configuration](https://prometheus.io/docs/alerting/latest/configuration/).
 
-Các thời gian và nhãn trong ví dụ phải được thay theo mục tiêu nội bộ; nó chưa cài lịch trực, escalation hay kiểm tra kênh nhận.
+Durations and labels in the example must match internal targets; it does not set on-call schedules, escalation, or receiver verification.
 
-### 6.3. Grouping, inhibition và silence khác nhau
+### 6.3. Grouping, Inhibition, and Silences Differ
 
-| Cơ chế | Mục đích | Giới hạn cần nhớ |
+| Mechanism | Purpose | Limitation to remember |
 |---|---|---|
-| Grouping | Gom các alert liên quan vào thông báo dễ xử lý | Không gom quá rộng làm mất client/tenant bị ảnh hưởng |
-| Deduplication | Giảm gửi lặp cho cùng alert theo hệ thống triển khai | Phải kiểm tra nhãn/nguồn có ổn định không |
-| Inhibition | Giảm thông báo phụ khi một alert điều kiện khác đang firing | Không che rủi ro an ninh độc lập chỉ vì có incident khả dụng |
-| Silence | Tạm ngừng thông báo theo phạm vi và thời gian | Không giải quyết nguyên nhân và không phải xóa dữ liệu |
+| Grouping | Bundle related alerts into actionable messages | Do not group too broadly and hide affected clients/tenants |
+| Deduplication | Reduce duplicate sends per deployment | Verify labels/sources are stable |
+| Inhibition | Suppress secondary notices while a prerequisite alert fires | Never mask independent security risks due to an availability incident |
+| Silence | Temporarily mute notices by scope and time | Does not fix root cause or delete underlying data |
 
-Đặt silence có chủ sở hữu, lý do, matcher và hạn. Không silence toàn nền tảng lâu dài vì một rule bị ồn. Khi bảo trì, giữ tín hiệu cần thiết để biết ngoài phạm vi dự kiến có xảy ra vấn đề khác không.
+Give silences owners, reasons, matchers, and expirations. Never silence an entire platform long-term because one rule is noisy. During maintenance, preserve signals needed to spot unexpected breakage outside planned scope.
 
-## 7. Nội dung thông báo phải giúp bước đầu tiên
+## 7. Notification Content Must Aid the First Step
 
-### 7.1. Mẫu thông báo
-
-```text
-Dịch vụ: Keycloak / nền tảng danh tính
-Mức độ và trạng thái: <theo-quy-uoc>
-Phạm vi: <environment, cluster, realm, client/IdP neu co>
-Quan sát: <chi-so/luong-that-bai va cua-so>
-Bắt đầu quan sát: <timestamp va timezone>
-Ảnh hưởng đã xác nhận: <pham-vi-da-biet>
-Chưa xác định: <diem-con-thieu-bang-chung>
-Chủ sở hữu ban đầu: <nhom-truc>
-Dashboard/Runbook: <tham-chieu-co-kiem-soat-truy-cap>
-Bước đầu: <xac-minh-du-lieu-va-luong-dai-dien>
-```
-
-Không ghi “100% người dùng bị ảnh hưởng” khi mới biết một probe thất bại. Nêu điều đã đo và phạm vi được bao phủ.
-
-### 7.2. Giới hạn dữ liệu nhạy cảm
-
-Kênh nhận cảnh báo thường có phạm vi người đọc rộng hơn kho audit. Không đưa access/refresh token, OTP, secret, private key hoặc payload representation vào thông báo.
-
-Username, IP và user ID cũng có thể nhạy cảm. Dùng tham chiếu tới nguồn điều tra có quyền đọc phù hợp khi cần chi tiết; không công khai dữ liệu cá nhân để tạo thuận tiện trong incident.
-
-Một ảnh dashboard có bộ lọc tenant hoặc tên client nội bộ cũng cần được chia sẻ theo phạm vi đúng.
-
-## 8. Runbook cho nền tảng danh tính
-
-### 8.1. Cấu trúc tối thiểu
-
-Runbook cần gắn với một nhóm triệu chứng và có các phần:
-
-1. Mục tiêu, phạm vi và điều kiện bắt đầu.
-2. Nguồn dữ liệu cần kiểm tra và giới hạn của chúng.
-3. Quyền/truy cập cần có, chủ sở hữu và cách chuyển cấp.
-4. Các bước phân loại, giả thuyết và phép kiểm chứng.
-5. Hành động giảm ảnh hưởng cùng điều kiện dừng/quay lại.
-6. Tiêu chí phục hồi và theo dõi sau thay đổi.
-7. Bằng chứng cần giữ và việc cập nhật hồ sơ.
-
-“Restart Keycloak” không phải runbook đầy đủ. Một bước có tác động cần nêu tại sao phù hợp, node/phạm vi nào, điều kiện phụ thuộc và dấu hiệu thành công/thất bại.
-
-### 8.2. Những kiểm tra đầu thường dùng
-
-| Câu hỏi | Nguồn cần xem |
-|---|---|
-| Dữ liệu còn đủ và mới? | Target inventory, scrape/ingest, parser và thời gian |
-| Luồng nào bị ảnh hưởng? | Probe, HTTP/user events, phản ánh đã xác minh |
-| Riêng client/tenant hay rộng? | Bộ lọc có dữ liệu thật và inventory tích hợp |
-| Có thay đổi gần đây? | Deploy/config revision, admin events, secret/cert lifecycle |
-| Dependency có chậm/lỗi? | Database/cache, LDAP/IdP, network/TLS/DNS |
-| Có dấu hiệu an ninh? | Lockout, thay quyền, replay/nguồn bất thường và audit liên quan |
-
-Các kiểm tra chỉ đọc thường giúp giảm bất định trước khi can thiệp. Không thay đổi nhiều cấu hình cùng lúc mà không biết thay đổi nào đã tác động.
-
-### 8.3. Giới hạn hành động cần ghi rõ
-
-Những phản ứng sau cần căn cứ và phạm vi phù hợp:
-
-- Tăng replica hoặc DB pool khi dependency đang quá tải.
-- Kéo dài timeout/session chỉ để giảm refresh failures.
-- Tắt MFA, rotation, TLS hoặc kiểm tra giao thức để flow chạy lại.
-- Cấp quyền quản trị rộng khi automation bị từ chối.
-- Xóa event/lockout như một cách làm biểu đồ sạch.
-- Đổi lại image sau khi database đã migration mà chưa có phương án dữ liệu tương thích.
-
-Runbook cần hướng dẫn kiểm chứng nguyên nhân và chọn hành động được hỗ trợ. Tính khẩn cấp không làm các thay đổi này tự trở thành phù hợp.
-
-## 9. Quy trình phản ứng trong một incident
-
-### 9.1. Nhận và định phạm vi
-
-Người trực xác nhận nhận xử lý, ghi thời gian và kiểm tra chất lượng dữ liệu. Xác định realm/client/IdP/luồng bị ảnh hưởng, mức độ và những gì chưa rõ.
-
-Tạo một nơi lưu timeline/quyết định theo quy trình tổ chức. Ghi nguồn và timezone nhất quán để đối chiếu giữa metrics, events và hệ thống ngoài.
-
-### 9.2. Điều tra bằng giả thuyết có thể kiểm chứng
-
-Ví dụ: “IdP A lỗi sau rotation secret” cần được kiểm tra bằng thời điểm thay đổi, lỗi ở bước liên quan và registration/credential hiện hành. Việc hai sự kiện gần nhau chỉ tạo giả thuyết, chưa chứng minh nhân quả.
-
-Phân công một người điều phối và các người thực hiện phần việc cụ thể. Tránh nhiều người cùng thay một client hoặc cùng retry migration mà không biết nhau.
-
-### 9.3. Giảm ảnh hưởng và quản lý quyết định
-
-Trước mỗi hành động có tác động, ghi:
+### 7.1. Notification Template
 
 ```text
-Giả thuyết hoặc mục đích
-Phạm vi tài nguyên/người dùng
-Người thực hiện và căn cứ quyền
-Thay đổi cụ thể
-Tín hiệu cần quan sát sau thay đổi
-Điều kiện dừng/quay lại
-Thời gian còn lại và phụ thuộc
+Service: Keycloak / identity platform
+Severity and status: <per-convention>
+Scope: <environment, cluster, realm, client/IdP if any>
+Observation: <failing-metric/flow and window>
+Observed since: <timestamp and timezone>
+Confirmed impact: <known-scope>
+Undetermined: <missing-evidence-points>
+Initial owner: <on-call-team>
+Dashboard/Runbook: <access-controlled-references>
+First step: <verify-data-and-representative-flow>
 ```
 
-Nếu có dấu hiệu xâm nhập, kết hợp quy trình ứng cứu, bảo toàn bằng chứng và xử lý quyền/khóa phù hợp. Không chỉ khôi phục tốc độ login rồi bỏ qua việc truy cập trái phép có thể còn tồn tại.
+Never state “100% of users affected” when only one probe failed. State what was measured and its coverage.
 
-### 9.4. Cập nhật người liên quan
+### 7.2. Restrict Sensitive Data
 
-Cập nhật ngắn gồm ảnh hưởng đã xác nhận, tiến độ, hành động đang thực hiện và thời điểm cập nhật tiếp theo theo thỏa thuận. Khi chưa rõ nguyên nhân, nói rõ chưa xác nhận thay vì nêu một dependency như thủ phạm chắc chắn.
+Alert channels usually have broader readership than audit stores. Never put access/refresh tokens, OTPs, secrets, private keys, or representation payloads into notifications.
 
-Không để người điều tra phải liên tục trả lời các câu hỏi trùng lặp ở nhiều kênh. Cơ chế điều phối nên giúp chuyên gia tập trung vào việc được giao.
+Usernames, IPs, and user IDs can also be sensitive. Link to access-controlled investigative sources when details are needed; do not broadcast personal data for incident convenience.
 
-### 9.5. Xác minh phục hồi
+Dashboard screenshots showing tenant filters or internal client names also require appropriate sharing boundaries.
 
-| Khu vực | Điều cần xác minh nếu thuộc phạm vi |
+## 8. Runbooks for Identity Platforms
+
+### 8.1. Minimum Structure
+
+Runbooks should map to a symptom group and include:
+
+1. Objective, scope, and entry conditions.
+2. Data sources to check and their limitations.
+3. Required permissions/access, owners, and escalation path.
+4. Triage steps, hypotheses, and verification tests.
+5. Mitigation actions with stop/rollback conditions.
+6. Recovery criteria and post-change monitoring.
+7. Evidence to preserve and record updates.
+
+“Restart Keycloak” is not a complete runbook. Impactful steps must specify why they apply, which nodes/scope, preconditions, and pass/fail indicators.
+
+### 8.2. Common Initial Checks
+
+| Question | Sources to inspect |
 |---|---|
-| Thu thập | Metrics/events/probes vẫn có dữ liệu hợp lệ |
-| Chức năng | Login, MFA, token/refresh, OIDC/SAML hoặc broker đại diện đạt |
-| Quyền | Truy cập hợp lệ được phép, quyền thiếu và chéo tenant bị từ chối |
-| Phụ thuộc | Độ trễ/lỗi trở lại mức chấp nhận, không chỉ health tạm xanh |
-| Client | Retry storm dừng, storage/session/trust không còn lệch |
-| Thay đổi | Không để lại bảo vệ bị tắt hoặc quyền khẩn cấp quá phạm vi |
-| Dữ liệu/an ninh | Những tác động phát sinh đã được xử lý hoặc có việc theo sau rõ |
+| Is data complete and fresh? | Target inventory, scrape/ingest, parsers, timestamps |
+| Which flows are affected? | Probes, HTTP/user events, verified reports |
+| Isolated to a client/tenant or broad? | Filters backed by real data and integration inventory |
+| Any recent changes? | Deploy/config revisions, admin events, secret/cert lifecycle |
+| Are dependencies slow/failing? | Database/cache, LDAP/IdP, network/TLS/DNS |
+| Any security indicators? | Lockouts, permission changes, anomalous replay/sources, related audits |
 
-Cần khoảng quan sát sau thay đổi phù hợp với chu kỳ xảy ra lỗi. Một refresh failure theo chu kỳ dài có thể chưa được kiểm chứng chỉ bằng một lần login ngay sau sửa.
+Read-only checks reduce uncertainty before intervening. Never change multiple settings simultaneously without knowing which one had effect.
 
-## 10. Ví dụ: lỗi broker sau thay đổi credential
+### 8.3. Document Prohibited or Bounded Actions Explicitly
 
-Một nền tảng có ba realm. Lúc 09:00 có đợt xoay credential của IdP A. Lúc 09:05, cảnh báo báo lỗi broker tăng ở realm workforce, trong khi HTTP tổng thể và hai realm còn lại khá ổn định.
+The following reactions require proper justification and scope:
 
-| Bước | Quyết định có căn cứ |
+- Adding replicas or enlarging DB pools while dependencies are overloaded.
+- Stretching timeouts/sessions merely to cut refresh failure counts.
+- Disabling MFA, rotation, TLS, or protocol checks to get flows passing again.
+- Granting broad admin rights when automation gets denied.
+- Deleting events/lockouts just to clean up charts.
+- Rolling back images after database migrations without a compatible data plan.
+
+Runbooks should guide verifying causes and choosing supported actions. Urgency does not make unsafe shortcuts appropriate.
+
+## 9. Incident Response Workflow
+
+### 9.1. Acknowledge and Scope
+
+On-call confirms ownership, notes timestamps, and checks data quality. Identify affected realms/clients/IdPs/flows, severity, and unknowns.
+
+Open a timeline/decision log per organizational workflow. Record sources and consistent timezones when comparing metrics, events, and external systems.
+
+### 9.2. Investigate with Testable Hypotheses
+
+For example, “IdP A failing after secret rotation” must be tested via change timestamp, errors at the relevant step, and current registration/credentials. Two nearby events form a hypothesis, not proof of causality.
+
+Designate a coordinator and task executors. Avoid multiple responders editing the same client or retrying migrations unaware of each other.
+
+### 9.3. Mitigate Impact and Govern Decisions
+
+Before each impactful action, record:
+
+```text
+Hypothesis or intent
+Resource/user scope
+Executor and authorization basis
+Specific change
+Signals to watch post-change
+Stop/rollback criteria
+Remaining time budget and dependencies
+```
+
+If compromise indicators appear, engage security incident response, preserve evidence, and handle permissions/keys accordingly. Do not merely restore login speed while leaving unauthorized access active.
+
+### 9.4. Stakeholder Updates
+
+Brief updates cover confirmed impact, progress, active steps, and next agreed update time. When cause remains unknown, state it is unconfirmed rather than blaming a dependency prematurely.
+
+Shield investigators from answering duplicate questions across multiple channels. Coordination roles should let specialists focus on assigned tasks.
+
+### 9.5. Verify Recovery
+
+| Area | Checks if in scope |
 |---|---|
-| Nhận | Trực IAM acknowledge, ghi phạm vi workforce/IdP A |
-| Xác minh | Kiểm tra đủ target, event theo bước và luồng thử qua IdP A |
-| Phân loại | Tạm xác nhận ảnh hưởng broker, chưa gọi là toàn Keycloak ngừng hoạt động |
-| Phối hợp | Gọi chủ IdP và chủ quy trình rotation cùng xem registration/tham chiếu secret |
-| Điều tra | Đối chiếu admin events/revision và lỗi ở bước lấy token |
-| Xử lý | Cập nhật đúng credential/tham chiếu hiện hành theo quy trình |
-| Kiểm chứng | Broker login, first login nếu liên quan, MFA/trust và các client bị ảnh hưởng |
-| Theo dõi | Xác nhận dữ liệu còn đủ, không có lỗi quay lại theo chu kỳ |
+| Collection | Metrics/events/probes continue delivering valid data |
+| Functionality | Representative login, MFA, token/refresh, OIDC/SAML, or broker passes |
+| Authorization | Legitimate access succeeds; insufficient and cross-tenant access are denied |
+| Dependencies | Latency/errors return to acceptable levels, not just momentary green health |
+| Clients | Retry storms stopped; storage/session/trust drift resolved |
+| Changes | No disabled protections or overly broad emergency grants remain |
+| Data/security | Resulting impacts addressed or tracked with clear follow-ups |
 
-Nếu credential cũ đã bị thu hồi, chép nó từ backup về không phải giải pháp. Nếu group cảnh báo quá rộng, hai realm khỏe có thể làm mean/tỷ lệ chung che phạm vi workforce; dashboard cần cho phép thu hẹp theo dữ liệu thực sự có.
+Allow an observation period matching failure cadence after changes. A long-cycle refresh failure may not be fully verified by a single immediate login right after a fix.
 
-Sau incident, kiểm tra vì sao rollout credential chưa được xác minh đầy đủ, dashboard/route nào giúp hoặc làm chậm điều tra và việc theo sau thuộc về ai.
+## 10. Example: Broker Failure After Credential Change
 
-## 11. Diễn tập cả con người lẫn công cụ
+A platform has three realms. At 09:00, IdP A's credentials rotate. At 09:05, alerts report rising broker errors in the workforce realm, while overall HTTP and the other two realms stay steady.
 
-### 11.1. Các tình huống cần thử
-
-| Tình huống thử được kiểm soát | Điều cần chứng minh |
+| Step | Grounded decision |
 |---|---|
-| Một route/client hợp lệ lỗi | Dashboard và alert định phạm vi đúng |
-| Một IdP thử lỗi | Người nhận đúng và chủ dependency được phối hợp |
-| Một node mất scrape | Không hiểu nhầm thành hết tải/lỗi |
-| Nhiều alert cùng nguyên nhân | Grouping giảm nhiễu nhưng vẫn xem được thành phần ảnh hưởng |
-| Cảnh báo có dấu hiệu security cùng lỗi khả dụng | Không bị inhibition che mất đường ứng cứu |
-| Người trực chính không nhận | Cơ chế chuyển cấp thật sự gọi được người dự phòng |
-| Keycloak/SSO bị gián đoạn | Vẫn truy cập runbook và điều phối theo phương án chuẩn bị |
-| Receiver hoặc tích hợp thông báo lỗi | Có phát hiện và đường dự phòng phù hợp |
-| Phục hồi và thay ca | Bàn giao rõ người sở hữu, trạng thái và việc còn mở |
+| Acknowledge | IAM on-call acknowledges, logs scope as workforce/IdP A |
+| Verify | Checks all targets present, per-step events, and synthetic flow via IdP A |
+| Classify | Confirms scoped broker impact; does not declare full Keycloak outage |
+| Coordinate | Engages IdP owner and rotation owner to inspect registration/secret references |
+| Investigate | Cross-checks admin events/revisions and token-retrieval step errors |
+| Remediate | Updates current credential/reference per procedure |
+| Verify | Tests broker login, first login if applicable, MFA/trust, and affected clients |
+| Monitor | Confirms complete data and no recurring periodic errors |
 
-Diễn tập dùng môi trường/danh tính/kênh thử được phép và tránh tác động người dùng thật. Mục tiêu là kiểm chứng vòng phản ứng, không chỉ làm rule chuyển firing.
+If the old credential was revoked, restoring it from backups is not a solution. If alert grouping is too broad, two healthy realms can skew shared averages/ratios and hide workforce impact; dashboards must allow narrowing down based on actual data.
 
-### 11.2. Đo những thời gian có ý nghĩa
+Post-incident, examine why credential rollout lacked sufficient verification, which dashboards/routes helped or slowed triage, and who owns follow-up actions.
 
-Có thể theo dõi thời gian từ triệu chứng tới phát hiện, tới người nhận acknowledge, tới giảm ảnh hưởng và tới xác minh phục hồi. Định nghĩa điểm bắt đầu/kết thúc nhất quán.
+## 11. Drilling Both People and Tooling
 
-Thời gian gửi một webhook thành công khác thời gian một người nhận trách nhiệm. Thời gian alert resolved khác thời gian hoàn tất xử lý quyền hoặc dữ liệu.
+### 11.1. Scenarios to Exercise
 
-Ghi cả alert thiếu runbook, không có owner, sai route, nhiễu hoặc cần quyền mà người trực không có. Những điểm này cần được sửa như các lỗi vận hành cụ thể.
+| Controlled test scenario | What to prove |
+|---|---|
+| Valid route/client fails | Dashboard and alert isolate scope accurately |
+| Test IdP fails | Right recipient pages and dependency owner coordinates |
+| One node loses scraping | Not misread as zero load or zero errors |
+| Multiple alerts from one cause | Grouping reduces noise while still showing affected components |
+| Security alert alongside availability failure | Inhibition does not hide security response paths |
+| Primary on-call fails to acknowledge | Escalation actually reaches backup responder |
+| Keycloak/SSO disrupted | Runbooks and coordination remain accessible per plan |
+| Receiver or notification integration fails | Failure is detected with appropriate fallback path |
+| Recovery and shift handoff | Clear handoff of owner, status, and open items |
 
-### 11.3. Quản lý phiên bản và kiểm tra lại
+Drills use permitted test environments/identities/channels and avoid hitting real users. The goal is testing the full response loop, not merely turning a rule to firing.
 
-Dashboard, rule, route, danh sách owner và runbook cần có revision, chủ sở hữu và quá trình xem xét phù hợp. Khi thay release Keycloak, topology, feature, client hoặc nhóm vận hành, đánh giá những phần bị ảnh hưởng.
+### 11.2. Measure Meaningful Timings
 
-Không đổi ngưỡng trong incident rồi quên lý do. Ghi thay đổi tạm thời, thời hạn xem lại và tiêu chí giữ/bỏ sau khi có dữ liệu ổn định.
+Track time from symptom to detection, to responder acknowledgement, to mitigation, and to verified recovery. Define start/end markers consistently.
 
-## 12. Bài tập áp dụng
+Webhook delivery time differs from a human taking ownership. Alert resolution time differs from completing permission or data remediation.
 
-Bạn nhận một hệ thống có dashboard nhiều panel nhưng không có mô tả đơn vị; mọi alert gửi vào một nhóm chat; một silence toàn realm đã tồn tại lâu; runbook chỉ ghi restart; dashboard và tài liệu chỉ đăng nhập qua chính realm đó.
+Log alerts missing runbooks, lacking owners, misrouted, noisy, or requiring permissions responders lacked. Fix these as concrete operational defects.
 
-**Yêu cầu:** đề xuất bộ thay đổi để có vòng phản ứng hoàn chỉnh.
+### 11.3. Versioning and Re-Verification
 
-**Hướng phân tích:**
+Dashboards, rules, routes, owner lists, and runbooks need revisions, owners, and review workflows. Whenever Keycloak releases, topologies, features, clients, or teams change, review affected pieces.
 
-1. Xác định luồng danh tính quan trọng, chủ sở hữu và khoảng trống quan sát.
-2. Tổ chức màn hình ảnh hưởng, lớp phân tích và liên kết tới bằng chứng được bảo vệ.
-3. Ghi đơn vị, cửa sổ, bộ lọc, cách tổng hợp và trạng thái không đủ dữ liệu cho panel chính.
-4. Xác định receiver đầu tiên, lịch trực/dự phòng, acknowledgement và chuyển cấp.
-5. Thay silence rộng bằng xử lý nguyên nhân/rule và phạm vi tạm thời có hạn khi cần.
-6. Viết runbook có kiểm tra dữ liệu, phân loại, hành động có căn cứ và tiêu chí phục hồi.
-7. Chuẩn bị truy cập điều phối khi SSO lỗi theo chính sách, rồi diễn tập.
-8. Kiểm chứng từ tín hiệu đến người nhận, hành động và luồng đăng nhập/phân quyền sau phục hồi.
+Never tune thresholds during an incident and forget why. Record temporary adjustments, review dates, and criteria to keep or revert once data stabilizes.
 
-Kết quả bàn giao cần gồm sơ đồ dashboard, ma trận người nhận/chủ sở hữu, logic routing và một runbook đã diễn tập. Những tài sản này phải giúp một người trực khác hiểu tình trạng, nhận trách nhiệm và kiểm chứng dịch vụ danh tính đã trở lại đúng chức năng, ngay cả khi người thiết kế ban đầu không có mặt.
+## 12. Practice Exercise
+
+You inherit a system whose dashboard has many panels lacking unit descriptions; all alerts go to one chat room; a realm-wide silence has persisted long-term; runbooks say only “restart”; and dashboards and docs authenticate solely through that same realm.
+
+**Task:** propose a set of changes to establish a complete response loop.
+
+**Analysis guide:**
+
+1. Inventory critical identity flows, owners, and observability gaps.
+2. Structure impact screens, analysis layers, and links to protected evidence.
+3. Document units, windows, filters, aggregation methods, and insufficient-data states for key panels.
+4. Define initial receivers, primary/backup rotations, acknowledgement, and escalation.
+5. Replace broad silences with root-cause/rule fixes and time-bounded narrow silences when needed.
+6. Write runbooks with data checks, triage, grounded actions, and recovery criteria.
+7. Establish policy-compliant emergency coordination access when SSO fails, then drill it.
+8. Verify end-to-end from signal to responder, action, and post-recovery login/authorization flows.
+
+Deliverables should include a dashboard map, owner/recipient matrix, routing logic, and a drilled runbook. These assets must enable another responder to understand status, take ownership, and verify the identity service returned to proper function—even when the original author is unavailable.

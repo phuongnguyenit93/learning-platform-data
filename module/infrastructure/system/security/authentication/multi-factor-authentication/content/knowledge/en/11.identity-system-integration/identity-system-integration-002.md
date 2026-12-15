@@ -1,109 +1,109 @@
-# Truyền và kiểm tra ngữ cảnh xác thực qua OIDC và SAML
+# Passing and Verifying Authentication Context via OIDC and SAML
 
-## 1. Vấn đề: SSO thành công không có nghĩa đã đạt MFA yêu cầu
+## 1. The Problem: Successful SSO Does Not Mean Required MFA Was Met
 
-Một ứng dụng quản trị yêu cầu người dùng **xác thực đa yếu tố (MFA) chống phishing** trước khi thay đổi quyền truy cập. Ứng dụng sử dụng một hệ thống định danh tập trung để đăng nhập một lần (*Single Sign-On – SSO*).
+An administrative application requires users to perform **phishing-resistant multi-factor authentication (MFA)** before modifying access permissions. The application uses a centralized identity system for Single Sign-On (*SSO*).
 
-Có hai người cùng nhận được thông báo “đăng nhập thành công” từ nhà cung cấp định danh:
+Two users both receive a “login successful” response from the identity provider:
 
-- Người A xác thực bằng passkey có xác minh người dùng và ràng buộc với dịch vụ.
-- Người B dùng mật khẩu và mã TOTP có thể bị phishing trong thời gian thực.
+- User A authenticates with a passkey that enforces user verification and service binding.
+- User B uses a password and a TOTP code that can be phished in real time.
 
-Nếu ứng dụng chỉ kiểm tra “có token hợp lệ” rồi cho cả hai thực hiện thao tác quản trị, yêu cầu **chống phishing** đã không được thực thi ở phía ứng dụng. Ngược lại, nếu ứng dụng biết **ngữ cảnh xác thực thực tế** và từ chối bằng chứng không đáp ứng chính sách, hệ thống có thể triển khai nhiều phương thức đăng nhập mà vẫn kiểm soát quyền đúng.
+If the application only checks “is there a valid token?” and allows both to perform administrative actions, the **phishing-resistant** requirement has not been enforced on the application side. Conversely, if the application inspects the **actual authentication context** and rejects evidence that fails policy, the system can support multiple login methods while still enforcing access control accurately.
 
-**OIDC (OpenID Connect)** và **SAML 2.0** có cơ chế truyền thông tin về *khi nào* và *theo ngữ cảnh nào* người dùng được xác thực. Tuy nhiên, chúng **không tự chứng nhận** mọi token/assertion là MFA mạnh. Bên nhận phải kiểm tra thông tin đó theo một **hợp đồng tin cậy** với bên phát hành.
+**OIDC (OpenID Connect)** and **SAML 2.0** provide mechanisms to convey *when* and *under what context* a user was authenticated. However, they **do not automatically certify** every token or assertion as strong MFA. The receiving party must verify that information under a **trust contract** with the issuer.
 
-Bài thuộc chương **Tích hợp hệ thống định danh** của kiến thức bảo mật xác thực đa yếu tố (MFA) tổng quát, không gắn với hệ điều hành, ngôn ngữ lập trình hoặc một nhà cung cấp danh tính cụ thể.
+This lesson belongs to the **Identity System Integration** chapter of general multi-factor authentication (MFA) security knowledge, independent of operating system, programming language, or any specific identity provider.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Phân biệt IdP, RP/SP, chứng cứ xác thực, token, assertion và ngữ cảnh xác thực.
-2. Giải thích các trường OIDC `acr`, `amr`, `auth_time`; cách yêu cầu và kiểm tra chúng.
-3. Hiểu SAML `AuthnStatement`, `AuthnContextClassRef`, `RequestedAuthnContext`, `AuthnInstant` và `ForceAuthn`.
-4. Xây dựng quy tắc ánh xạ ngữ cảnh sang chính sách MFA, **AAL**, chống phishing và thời gian xác thực lại.
-5. Phân biệt kiểm tra **tính hợp lệ của token/assertion** với kiểm tra **mức bảo đảm thực tế**.
-6. Nhận diện nguy cơ hạ mức xác thực, tin sai claim, dùng lại phiên SSO cũ và lỗi liên kết danh tính.
-7. Lập ma trận kiểm thử ngữ cảnh và xử lý lỗi an toàn.
+1. Distinguish between IdP, RP/SP, authentication evidence, tokens, assertions, and authentication context.
+2. Explain the OIDC claims `acr`, `amr`, and `auth_time`, as well as how to request and validate them.
+3. Understand SAML `AuthnStatement`, `AuthnContextClassRef`, `RequestedAuthnContext`, `AuthnInstant`, and `ForceAuthn`.
+4. Build rules mapping authentication context to MFA policy, **AAL**, phishing resistance, and reauthentication windows.
+5. Distinguish **token/assertion validity** checks from **actual assurance level** checks.
+6. Identify risks of assurance downgrade, misinterpreting claims, reusing stale SSO sessions, and identity linking flaws.
+7. Build a context testing matrix and safe error-handling procedures.
 
-> **Nguyên tắc cốt lõi:** một **ID Token** hay **SAML Assertion** được ký hợp lệ xác nhận rằng bên phát hành đáng tin đã đưa ra một số khẳng định. Ứng dụng phải xác minh đúng các khẳng định cần thiết cho **tài nguyên và thao tác** đang yêu cầu, không chỉ xác nhận chữ ký.
+> **Core principle:** a validly signed **ID Token** or **SAML Assertion** confirms that a trusted issuer made certain statements. The application must verify the exact statements required for the requested **resource and operation**, not merely verify the signature.
 
-## 2. Ai phát hành, ai tin và ai quyết định quyền?
+## 2. Who Issues, Who Trusts, and Who Decides Access?
 
-| Vai trò | OIDC | SAML 2.0 | Trách nhiệm |
+| Role | OIDC | SAML 2.0 | Responsibility |
 | --- | --- | --- | --- |
-| **Người dùng (end user)** | End user | Subject | Thực hiện xác thực theo yêu cầu. |
-| **Nhà cung cấp định danh** | OpenID Provider (OP) | Identity Provider (IdP) | Xác thực người dùng và phát hành kết quả định danh/ngữ cảnh. |
-| **Ứng dụng dựa vào định danh** | Relying Party (RP) / OIDC Client | Service Provider (SP) | Kiểm tra token/assertion và áp chính sách truy cập. |
-| **Thành phần phục vụ tài nguyên** | API/resource server (nếu có OAuth) | SP hoặc dịch vụ phía sau | Kiểm tra quyền, token/phiên và yêu cầu bảo đảm. |
-| **Authenticator** | TOTP, passkey, khóa FIDO2, thẻ PKI, v.v. | Tương tự | Cung cấp bằng chứng xác thực tại IdP/OP theo cơ chế thực tế. |
+| **User (end user)** | End user | Subject | Performs authentication as requested. |
+| **Identity provider** | OpenID Provider (OP) | Identity Provider (IdP) | Authenticates the user and issues identity/context results. |
+| **Relying application** | Relying Party (RP) / OIDC Client | Service Provider (SP) | Verifies tokens/assertions and enforces access policy. |
+| **Resource-serving component** | API/resource server (when using OAuth) | SP or backend service | Verifies permissions, tokens/sessions, and assurance requirements. |
+| **Authenticator** | TOTP, passkey, FIDO2 key, PKI card, etc. | Similar | Provides authentication evidence at the IdP/OP via the actual mechanism. |
 
-Sơ đồ nguyên lý:
+Conceptual flow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant RP as Ứng dụng RP / SP
+    participant U as User
+    participant RP as Application RP / SP
     participant IdP as OP / IdP
-    U->>RP: Yêu cầu thao tác cần xác thực mạnh
-    RP->>IdP: Yêu cầu ngữ cảnh / mức xác thực mong muốn
-    IdP->>U: Thực hiện hoặc tái sử dụng xác thực theo chính sách
-    U-->>IdP: Cung cấp bằng chứng được yêu cầu
-    IdP-->>RP: Kết quả đã ký, kèm ngữ cảnh nếu có
-    RP->>RP: Kiểm tra chữ ký, phiên, danh tính, thời gian và ngữ cảnh
-    alt Đạt đầy đủ chính sách
-        RP-->>U: Cấp quyền cho thao tác tương ứng
-    else Thiếu hoặc không đạt
-        RP-->>U: Từ chối / yêu cầu xác thực bổ sung
+    U->>RP: Request action requiring strong authentication
+    RP->>IdP: Request desired authentication context / level
+    IdP->>U: Perform or reuse authentication per policy
+    U-->>IdP: Supply requested evidence
+    IdP-->>RP: Signed result, with context if provided
+    RP->>RP: Verify signature, session, identity, timestamp, and context
+    alt Fully meets policy
+        RP-->>U: Grant permission for the corresponding operation
+    else Missing or insufficient
+        RP-->>U: Deny / require step-up authentication
     end
 ```
 
-Có hai kiểm tra không được nhập thành một:
+Two checks must never be collapsed into one:
 
-- **Token/assertion validity:** đúng nhà phát hành, chữ ký, đối tượng nhận, thời hạn, ràng buộc yêu cầu và chống replay.
-- **Authentication assurance authorization:** ngữ cảnh và mức bảo đảm thực tế có phù hợp **hành động hiện tại** không?
+- **Token/assertion validity:** correct issuer, signature, audience, expiration, request binding, and replay protection.
+- **Authentication assurance authorization:** do the actual context and assurance level satisfy the **current action**?
 
-Một token hợp lệ nhưng biểu thị **chỉ đăng nhập bằng mật khẩu** vẫn có thể **không đủ** để thay khóa truy cập quản trị.
+A valid token indicating **password-only login** can still be **insufficient** to rotate administrative access keys.
 
-## 3. Ngữ cảnh xác thực là gì?
+## 3. What Is Authentication Context?
 
-**Ngữ cảnh xác thực (*authentication context*)** diễn tả điều kiện hoặc lớp quy trình mà nhà cung cấp danh tính đã dùng để xác thực người dùng. Nó có thể liên quan phương thức, yếu tố, độ mạnh, thiết bị, thời điểm và profile chính sách đã thỏa.
+**Authentication context** describes the conditions or process class that the identity provider used to authenticate the user. It may relate to the method, factors, strength, device, timestamp, and satisfied policy profile.
 
-Đừng nhầm các khái niệm:
+Do not confuse these concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Authentication method** | Cơ chế nào đã được dùng? | Mật khẩu, OTP, WebAuthn, thẻ PKI. |
-| **Authentication context/class** | Một **lớp bảo đảm** được IdP/OP công bố theo quy ước. | “Đã qua policy chống phishing của tổ chức”. |
-| **Authentication time** | Thời điểm người dùng thực sự được xác thực. | Cách đây 2 phút, không phải lúc token mới được phát hành. |
-| **Authenticator assurance** | Thuộc tính kỹ thuật của phương tiện và quy trình xác minh. | Một hay nhiều yếu tố, yêu cầu user verification, bảo vệ khóa. |
-| **Session assurance** | Những bằng chứng được công nhận cho một phiên hiện tại. | Phiên mức thấp cần step-up trước hành động nhạy cảm. |
-| **Authorization** | Người dùng có quyền làm hành động gì? | Được xem hồ sơ nhưng không được thay vai trò quản trị. |
+| **Authentication method** | Which mechanism was used? | Password, OTP, WebAuthn, PKI smart card. |
+| **Authentication context/class** | An **assurance class** declared by the IdP/OP by convention. | “Satisfied the organization's phishing-resistant policy”. |
+| **Authentication time** | When the user actually authenticated. | 2 minutes ago, not when a new token was issued. |
+| **Authenticator assurance** | Technical properties of the authenticator and verification process. | Single vs. multi-factor, user verification requirement, key protection. |
+| **Session assurance** | Evidence recognized for the current session. | A low-level session requiring step-up before a sensitive action. |
+| **Authorization** | What actions is the user allowed to perform? | Allowed to view profiles, not allowed to change admin roles. |
 
-**AAL** là khái niệm mức bảo đảm xác thực trong NIST SP 800-63B. Nó không đồng nghĩa một tên method như `otp` hay `mfa`. Hơn nữa, một tài nguyên có thể yêu cầu **cả mức AAL lẫn thuộc tính chống phishing, điều kiện thiết bị và tính mới của phiên**.
+**AAL** is the Authentication Assurance Level concept in NIST SP 800-63B. It is not synonymous with a method name like `otp` or `mfa`. Furthermore, a resource may require **both an AAL level and phishing-resistance properties, device conditions, and session freshness**.
 
-### 3.1. Hợp đồng giữa IdP và ứng dụng là bắt buộc
+### 3.1. A contract between the IdP and the application is mandatory
 
-Một claim hay URN mang tên “high assurance” chỉ có ý nghĩa khi RP biết:
+A claim or URN named “high assurance” only has meaning when the RP knows:
 
-1. **Ai** phát hành và có được tin cậy cho loại khẳng định đó không?
-2. Giá trị có **định nghĩa chính xác** hay không?
-3. Nhà cung cấp thực sự kiểm tra những bằng chứng/thiết bị nào để trả về giá trị?
-4. Giá trị có đúng với **sự kiện xác thực hiện tại**, không chỉ từng được đăng ký hoặc xác thực trước đó?
-5. Phía ứng dụng cần ứng xử thế nào khi giá trị bị thiếu, không hiểu hoặc không đạt?
+1. **Who** issued it and whether they are trusted for that type of assertion?
+2. Does the value have an **exact definition**?
+3. What evidence/devices does the provider actually check before returning that value?
+4. Does the value apply to the **current authentication event**, rather than merely having been enrolled or verified earlier?
+5. How should the application behave when the value is missing, unrecognized, or insufficient?
 
-Ví dụ tổ chức có thể quy ước một giá trị `urn:example:auth:phishing-resistant` chỉ được IdP phát khi chứng minh đăng nhập bằng phương thức mật mã ràng buộc verifier và xác minh người dùng theo chính sách. Chuỗi URN này **chỉ là ví dụ tự định nghĩa**, không phải tiêu chuẩn đảm bảo được mọi IdP hiểu giống nhau.
+For example, an organization might agree that `urn:example:auth:phishing-resistant` is only issued by the IdP when login is proven via a verifier-bound cryptographic method with user verification per policy. This URN string is **only a self-defined example**, not a universal standard that all IdPs interpret identically.
 
-## 4. OIDC: ba claim `acr`, `amr` và `auth_time`
+## 4. OIDC: The Three Claims `acr`, `amr`, and `auth_time`
 
-Trong OIDC, OP có thể đưa thông tin xác thực vào **ID Token**. Ba claim đặc biệt quan trọng:
+In OIDC, the OP can include authentication information in the **ID Token**. Three claims are especially important:
 
-| Claim | Kiểu | Ý nghĩa | Sai lầm thường gặp |
+| Claim | Type | Meaning | Common Mistake |
 | --- | --- | --- | --- |
-| `acr` | Chuỗi (*string*) | Tên **authentication context class** mà OP tuyên bố đã thỏa. | Tự coi mọi giá trị `acr` là AAL chuẩn hoặc chống phishing. |
-| `amr` | Mảng chuỗi (*array of strings*) | Các **authentication methods references** OP công bố đã dùng. | Thấy `"mfa"` rồi tự suy ra loại authenticator, phishing resistance hoặc AAL3. |
-| `auth_time` | Số nguyên Unix time (giây) | Thời điểm xác thực người dùng cuối cùng theo ngữ nghĩa OIDC. | Dùng `iat` của token thay cho lúc người dùng xác thực thực sự. |
+| `acr` | String | Name of the **authentication context class** the OP claims was satisfied. | Assuming every `acr` value implies standard AAL or phishing resistance. |
+| `amr` | Array of strings | **Authentication methods references** the OP declares were used. | Seeing `"mfa"` and inferring authenticator type, phishing resistance, or AAL3. |
+| `auth_time` | Unix timestamp integer (seconds) | Time of the last user authentication per OIDC semantics. | Using the token's `iat` instead of when the user actually authenticated. |
 
-Ví dụ **payload ID Token minh họa**, không dùng trong production:
+**Illustrative ID Token payload example**, not for production use:
 
 ```json
 {
@@ -118,66 +118,66 @@ Ví dụ **payload ID Token minh họa**, không dùng trong production:
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `iss`, `sub`, `aud`, `exp`, `iat` là các claim quan trọng phục vụ kiểm tra ID Token và chủ thể.
-- `auth_time` sớm hơn `iat` 60 giây trong ví dụ: token mới được cấp **không đồng nghĩa** người dùng vừa thực hiện xác thực.
-- `acr` là **khẳng định của OP theo quy ước**; RP phải hiểu ý nghĩa và tin cậy chính sách phát hành.
-- `amr` giúp mô tả phương thức; các giá trị như `hwk`, `pin` có ý nghĩa qua hồ sơ/registry áp dụng, nhưng **không được tự cộng chuỗi để kết luận đạt AAL**.
+- `iss`, `sub`, `aud`, `exp`, `iat` are essential claims for validating the ID Token and subject.
+- `auth_time` is 60 seconds earlier than `iat` in the example: a newly issued token **does not mean** the user just authenticated.
+- `acr` is a **contractual claim from the OP**; the RP must understand its meaning and trust the issuance policy.
+- `amr` helps describe methods; values such as `hwk` or `pin` have meaning via applicable profiles/registries, but **you must not add strings together to conclude an AAL level was met**.
 
-**Lưu ý:** `acr` và `amr` là claim tùy chọn trong OIDC Core theo ngữ cảnh hỗ trợ; `auth_time` được yêu cầu trong một số tình huống, chẳng hạn khi yêu cầu `max_age`. Khi thiếu claim cần thiết cho chính sách, ứng dụng phải **yêu cầu xác thực bổ sung hoặc từ chối**; không tự điền “MFA thành công”.
+**Note:** `acr` and `amr` are optional claims in OIDC Core depending on supported context; `auth_time` is required in certain cases, such as when `max_age` is requested. When a policy-required claim is missing, the application must **require additional authentication or deny access**; never fill in “MFA succeeded” by default.
 
-### 4.1. `acr` – lớp ngữ cảnh, không phải giấy chứng nhận tự động
+### 4.1. `acr` – context class, not an automatic certificate
 
-Ví dụ một OP công bố:
+For example, an OP declares:
 
-- `urn:example:auth:password`: chỉ mật khẩu.
-- `urn:example:auth:mfa-otp`: mật khẩu + OTP theo policy nội bộ.
-- `urn:example:auth:phishing-resistant`: phương thức mật mã chống phishing theo policy nội bộ.
+- `urn:example:auth:password`: password only.
+- `urn:example:auth:mfa-otp`: password + OTP under internal policy.
+- `urn:example:auth:phishing-resistant`: phishing-resistant cryptographic method under internal policy.
 
-Đây là **các giá trị mô phỏng**. RP không thể suy luận tính bảo đảm từ chuỗi ký tự “phishing-resistant” nếu IdP không có chính sách kiểm tra nguồn và kiểm toán tương ứng.
+These are **illustrative values**. An RP cannot infer assurance from the literal substring “phishing-resistant” if the IdP lacks corresponding source checks and auditing policies.
 
-Hai OP có thể định nghĩa giá trị khác nhau. Nếu dùng nhiều IdP, ứng dụng phải **ánh xạ chính xác theo từng issuer và thỏa thuận federation**, không gộp mọi `acr` trông giống nhau thành một mức.
+Two OPs can define values differently. When using multiple IdPs, the application must **map accurately per issuer and federation agreement**, rather than merging all similar-looking `acr` values into one tier.
 
-### 4.2. `amr` – phương thức đã dùng, không phải bảo đảm hoàn chỉnh
+### 4.2. `amr` – methods used, not complete assurance
 
-OIDC có thể đưa mảng `amr` như `["pwd", "otp"]` hoặc `["hwk", "pin"]` khi OP hỗ trợ. Những giá trị này chỉ là **chỉ dấu phương thức** do OP phát hành.
+OIDC can include an `amr` array such as `["pwd", "otp"]` or `["hwk", "pin"]` when supported by the OP. These values are only **method indicators** issued by the OP.
 
-- `pwd` biểu diễn xác thực bằng mật khẩu, không xác nhận chất lượng mật khẩu hay khả năng chống phishing.
-- `otp` cho biết dạng OTP, không khẳng định nó là TOTP, SMS hay có cơ chế ràng buộc website.
-- `mfa` nói về tính đa yếu tố theo cách OP biểu diễn, nhưng không tự là bằng chứng **phishing resistance**.
-- `hwk` hoặc `pin` không đủ tự chứng minh **khóa được bảo vệ phần cứng đến cấp độ nào**, PIN được áp dụng khi nào và verifier đã nhận tín hiệu xác minh người dùng phù hợp chưa.
+- `pwd` represents password authentication, without confirming password quality or phishing resistance.
+- `otp` indicates an OTP form, without confirming whether it is TOTP, SMS, or website-bound.
+- `mfa` indicates multi-factor according to the OP's representation, but is not itself proof of **phishing resistance**.
+- `hwk` or `pin` alone do not prove **what level of hardware protection the key has**, when the PIN was applied, or whether the verifier received proper user verification signals.
 
-Registry và ví dụ trong **RFC 8176** giúp chuẩn hóa tên `amr`, song **hợp đồng ngữ nghĩa và cấu hình OP** vẫn cần được kiểm tra cho từng triển khai.
+The registry and examples in **RFC 8176** help standardize `amr` names, yet **semantic contracts and OP configuration** still must be verified per deployment.
 
-### 4.3. `auth_time` – tránh nhầm token mới với đăng nhập mới
+### 4.3. `auth_time` – avoid confusing a new token with a new login
 
-Một phiên SSO có thể kéo dài vài giờ. OP có thể cấp ID Token mới mà **không yêu cầu người dùng nhập lại yếu tố xác thực**. Khi đó `iat` của token thay đổi, nhưng `auth_time` có thể vẫn biểu thị lần xác thực trước đó.
+An SSO session can last for hours. The OP may issue a new ID Token **without requiring the user to re-enter authentication factors**. In that case, the token's `iat` changes, while `auth_time` may still reflect the earlier authentication.
 
-Nếu thao tác yêu cầu xác thực trong vòng 5 phút:
+If an operation requires authentication within 5 minutes:
 
 \[
-t_{\mathrm{now}}-\mathrm{auth\_time}\leq 300\ \mathrm{giây}
+t_{\mathrm{now}}-\mathrm{auth\_time}\leq 300\ \mathrm{seconds}
 \]
 
-RP nên đối chiếu `auth_time` với thời gian tin cậy, có chính sách clock skew hợp lý, và không dùng `iat` thay thế. Nếu claim thiếu/không hợp lệ cho thao tác này, phải yêu cầu xác thực lại hoặc từ chối.
+The RP should compare `auth_time` against trusted time with a reasonable clock skew policy, and never use `iat` as a substitute. If the claim is missing or invalid for this operation, it must require reauthentication or deny access.
 
-Con số 300 giây là **ví dụ chính sách**, không phải thời hạn mặc định do OIDC hoặc NIST áp dụng cho tất cả tài nguyên.
+The 300-second figure is a **policy example**, not a universal default timeout mandated by OIDC or NIST for all resources.
 
-## 5. OIDC: yêu cầu ngữ cảnh như thế nào?
+## 5. OIDC: How to Request Context?
 
-OIDC định nghĩa các tham số để RP **đề nghị** OP thực hiện ngữ cảnh và độ mới thích hợp:
+OIDC defines parameters for the RP to **request** appropriate context and freshness from the OP:
 
-| Cơ chế | RP yêu cầu gì? | Cần kiểm tra sau phản hồi |
+| Mechanism | What Does the RP Request? | What to Verify in the Response |
 | --- | --- | --- |
-| `acr_values` | Danh sách giá trị `acr` mong muốn, theo thứ tự ưu tiên. | `acr` thực tế có đạt chính sách không. |
-| `claims` | Yêu cầu claim cụ thể (có thể đánh dấu `essential`, giới hạn `values`). | OP có thực sự trả đủ claim và đúng giá trị không. |
-| `max_age` | Giới hạn độ cũ của xác thực người dùng tính bằng giây. | `auth_time` có mặt và đủ mới không. |
-| `prompt=login` | Đề nghị OP xác thực lại người dùng. | Ngữ cảnh và `auth_time` thực tế, không chỉ việc có màn hình login. |
-| `nonce` | Giá trị ràng buộc kết quả OIDC với yêu cầu khi dùng theo flow/nhu cầu bảo mật. | Claim `nonce` khớp với giá trị của giao dịch tương ứng khi được yêu cầu. |
-| `state` | Liên kết callback với giao dịch RP để chống CSRF/nhầm luồng. | `state` trả về khớp phiên giao dịch đã khởi tạo. |
+| `acr_values` | List of desired `acr` values, in order of preference. | Whether the actual `acr` meets policy. |
+| `claims` | Request specific claims (can mark `essential` or restrict `values`). | Whether the OP actually returned the required claims and matching values. |
+| `max_age` | Maximum allowable age of user authentication in seconds. | Whether `auth_time` is present and sufficiently fresh. |
+| `prompt=login` | Ask the OP to reauthenticate the user. | Actual context and `auth_time`, not just that a login screen appeared. |
+| `nonce` | Value binding the OIDC result to the request per flow/security needs. | `nonce` claim matches the value from the corresponding transaction when required. |
+| `state` | Ties the callback to the RP transaction to prevent CSRF/flow mix-ups. | Returned `state` matches the initiated transaction session. |
 
-Ví dụ minh họa một yêu cầu qua **Authorization Code Flow** với PKCE:
+Illustrative example of a request via **Authorization Code Flow** with PKCE:
 
 ```text
 GET https://id.example.test/authorize?
@@ -185,21 +185,21 @@ GET https://id.example.test/authorize?
     &client_id=portal-client
     &redirect_uri=https%3A%2F%2Fportal.example.test%2Fcallback
     &scope=openid
-    &state=<gia-tri-ngau-nhien-gan-voi-giao-dich>
-    &nonce=<gia-tri-ngau-nhien-gan-voi-giao-dich>
-    &code_challenge=<gia-tri-PKCE>
+    &state=<random-value-bound-to-transaction>
+    &nonce=<random-value-bound-to-transaction>
+    &code_challenge=<PKCE-value>
     &code_challenge_method=S256
     &max_age=300
     &acr_values=urn%3Aexample%3Aauth%3Aphishing-resistant
 ```
 
-Đây chỉ là **biểu diễn dễ đọc**: các ký tự trong URL thật phải được mã hóa đúng; các placeholder không phải giá trị có thể dùng. `state`, `nonce` và PKCE phải được tạo, lưu, liên kết và kiểm tra theo flow được triển khai.
+This is only a **human-readable representation**: characters in real URLs must be properly encoded, and placeholders are not usable values. `state`, `nonce`, and PKCE must be generated, stored, bound, and verified according to the implemented flow.
 
-**Quan trọng:** `acr_values` không tự biến một yêu cầu thành bảo đảm rằng OP sẽ trả đúng giá trị. Trong OIDC Core nó là **yêu cầu/giá trị mong muốn**; RP phải kiểm tra `acr` của ID Token trả về theo chính sách. Nếu OP không đáp ứng lớp yêu cầu, **không được cấp quyền cao chỉ vì tham số từng xuất hiện trong request**.
+**Important:** `acr_values` does not turn a request into a guarantee that the OP will return that value. In OIDC Core it is a **voluntary request/preferred value**; the RP must check the returned ID Token's `acr` against policy. If the OP does not satisfy the requested class, **do not grant high privileges merely because the parameter was sent in the request**.
 
-### 5.1. `claims` và yêu cầu `acr` thiết yếu
+### 5.1. `claims` and essential `acr` requests
 
-Một RP hỗ trợ cơ chế `claims` có thể yêu cầu:
+An RP supporting the `claims` parameter can request:
 
 ```json
 {
@@ -215,35 +215,35 @@ Một RP hỗ trợ cơ chế `claims` có thể yêu cầu:
 }
 ```
 
-Vẫn cần kiểm tra OP có hỗ trợ parameter này và có thực thi đúng; **lời đề nghị không thay thế xác minh kết quả**. Không phải mọi OP hỗ trợ giống nhau `acr_values`, `claims`, `max_age` hoặc hồ sơ tùy biến.
+You still must verify that the OP supports this parameter and enforces it properly; **a request is no substitute for verifying the result**. Not all OPs identically support `acr_values`, `claims`, `max_age`, or custom profiles.
 
-### 5.2. Step-up trong OIDC
+### 5.2. Step-up in OIDC
 
-Khi người dùng chuyển từ xem báo cáo sang sửa quyền quản trị:
+When a user moves from viewing reports to editing admin permissions:
 
-1. RP xác định thao tác mới cần **phishing-resistant MFA** và xác thực mới trong khoảng thời gian yêu cầu.
-2. RP gửi yêu cầu xác thực mới tới OP với `acr_values`/`claims` và `max_age` hoặc điều kiện tương đương được hỗ trợ.
-3. OP xác thực lại hoặc nâng mức theo policy.
-4. RP xác minh **ID Token mới** và các claim `acr`, `auth_time`.
-5. Chỉ khi đạt chính sách, RP cấp quyền cho thao tác. Nếu không, **từ chối hoặc tiếp tục ở mức quyền thấp**, không tự hạ yêu cầu.
+1. The RP determines the new action requires **phishing-resistant MFA** and fresh authentication within the required window.
+2. The RP sends a new authentication request to the OP with `acr_values`/`claims` and `max_age` or equivalent supported parameters.
+3. The OP reauthenticates or steps up per policy.
+4. The RP verifies the **new ID Token** and the `acr` and `auth_time` claims.
+5. Only when policy is met does the RP grant permission for the operation. Otherwise, it **denies or continues at the lower privilege level**, never silently downgrading requirements.
 
-**`prompt=login` không đồng nghĩa “bắt buộc MFA chống phishing”.** Nó yêu cầu giao diện/hoạt động xác thực lại, còn **loại bằng chứng được dùng** cần được thể hiện và kiểm tra qua policy/ngữ cảnh.
+**`prompt=login` does not mean “require phishing-resistant MFA”.** It requests a reauthentication prompt/event, whereas **the type of evidence used** must be represented and verified via policy/context.
 
-## 6. SAML 2.0: ngữ cảnh nằm ở đâu?
+## 6. SAML 2.0: Where Does Context Live?
 
-Trong SAML 2.0 Web Browser SSO, IdP có thể trả về **SAML Response** chứa một **Assertion**. Bên trong assertion, `AuthnStatement` mô tả một sự kiện xác thực của chủ thể, bao gồm thời điểm và ngữ cảnh:
+In SAML 2.0 Web Browser SSO, the IdP can return a **SAML Response** containing an **Assertion**. Inside the assertion, `AuthnStatement` describes an authentication event for the subject, including timestamp and context:
 
-| Thành phần SAML | Vai trò |
+| SAML Element | Role |
 | --- | --- |
-| `AuthnStatement` | Tuyên bố rằng chủ thể đã được xác thực và mô tả sự kiện đó. |
-| `AuthnInstant` | Thời điểm sự kiện xác thực diễn ra. |
-| `AuthnContext` | Mô tả lớp hoặc khai báo ngữ cảnh xác thực. |
-| `AuthnContextClassRef` | URI định danh lớp ngữ cảnh được IdP khẳng định. |
-| `AuthnContextDeclRef` | Tham chiếu tới một khai báo ngữ cảnh chi tiết theo profile/hợp đồng. |
-| `SessionIndex` | Định danh phiên của IdP phục vụ quản lý phiên/logout khi triển khai. |
-| `SessionNotOnOrAfter` | Thời điểm giới hạn phiên theo khai báo; không tự là bảo đảm phiên RP đã kết thúc. |
+| `AuthnStatement` | Statement asserting that the subject was authenticated and describing that event. |
+| `AuthnInstant` | Timestamp when the authentication event occurred. |
+| `AuthnContext` | Describes the authentication context class or declaration. |
+| `AuthnContextClassRef` | URI identifying the context class asserted by the IdP. |
+| `AuthnContextDeclRef` | Reference to a detailed context declaration per profile/contract. |
+| `SessionIndex` | IdP session identifier used for session management/logout when implemented. |
+| `SessionNotOnOrAfter` | Declared session upper time bound; does not itself guarantee RP session termination. |
 
-Ví dụ **đoạn con minh họa trong assertion**:
+**Illustrative snippet inside an assertion**:
 
 ```xml
 <saml:AuthnStatement
@@ -257,32 +257,32 @@ Ví dụ **đoạn con minh họa trong assertion**:
 </saml:AuthnStatement>
 ```
 
-Đây **không phải SAML Assertion hoàn chỉnh hoặc đã ký**; chỉ minh họa vị trí của ngữ cảnh. Giá trị URI `urn:example:auth:phishing-resistant` là ví dụ tự định nghĩa, không được coi là chuẩn có bảo đảm mặc định.
+This is **not a complete or signed SAML Assertion**; it only illustrates where context appears. The URI value `urn:example:auth:phishing-resistant` is a self-defined example and must not be treated as a standard carrying default assurance.
 
-Giống `acr` trong OIDC, `AuthnContextClassRef` không được chứng minh mạnh chỉ bởi tên gọi. SP phải có **hợp đồng với IdP** về ý nghĩa URI, cách thực thi MFA và điều kiện nào dẫn đến khẳng định đó.
+Like `acr` in OIDC, `AuthnContextClassRef` is not proven strong merely by its name. The SP must have a **contract with the IdP** defining the URI's meaning, how MFA is enforced, and what conditions produce that assertion.
 
-### 6.1. SAML có tương đương `amr` của OIDC không?
+### 6.1. Does SAML have an equivalent to OIDC `amr`?
 
-SAML `AuthnContext` có thể truyền **lớp hoặc khai báo ngữ cảnh**. Nhưng nó không có một trường chuẩn phổ quát hoàn toàn tương đương mảng `amr` của OIDC để mọi IdP tự liệt kê các phương thức theo cùng registry.
+SAML `AuthnContext` can convey a **context class or declaration**. However, it lacks a universal standard field directly equivalent to OIDC's `amr` array for every IdP to list methods from a shared registry.
 
-Một IdP có thể đưa thêm thuộc tính SAML hoặc profile federation đặc thù để mô tả phương thức. SP chỉ được dựa vào những thuộc tính đó khi:
+An IdP may include additional SAML attributes or federation-specific profiles to describe methods. The SP may rely on those attributes only when:
 
-- Giá trị và cấu trúc đã được định nghĩa/thoả thuận.
-- Giá trị nằm trong assertion đã được kiểm tra đầy đủ.
-- Bên phát hành được tin cậy để đưa ra khẳng định.
-- Quy trình IdP thực sự áp đặt điều kiện tương ứng.
+- The values and structure are defined/agreed upon.
+- The values reside inside a fully verified assertion.
+- The issuer is trusted to make that assertion.
+- The IdP workflow genuinely enforces the corresponding conditions.
 
-Không tự dựng bảng “SAML AuthnContext = OIDC amr” theo tên chuỗi.
+Never build a naive “SAML AuthnContext = OIDC amr” table based on string names.
 
-### 6.2. Ví dụ lớp được tiêu chuẩn hóa không có nghĩa đã đạt MFA
+### 6.2. Standardized class examples do not imply MFA was achieved
 
-SAML định nghĩa nhiều lớp ngữ cảnh như `PasswordProtectedTransport`. Một lớp cho biết **cơ chế hoặc điều kiện xác thực trong phạm vi định nghĩa**, không mặc nhiên khẳng định có hai yếu tố hay chống phishing. Nếu SP yêu cầu MFA mà chỉ nhìn thấy `PasswordProtectedTransport`, SP phải đối chiếu với chính sách rõ ràng; không tự cộng “mật khẩu + TLS = MFA”.
+SAML defines several context classes such as `PasswordProtectedTransport`. A class indicates **the authentication mechanism or condition within its definition**, not automatically two factors or phishing resistance. If an SP requires MFA and only sees `PasswordProtectedTransport`, the SP must check against explicit policy; never add “password + TLS = MFA”.
 
-Trong một số liên kết học thuật/federation, profile như **REFEDS MFA Profile** định nghĩa giá trị `https://refeds.org/profile/mfa`. Ý nghĩa và điều kiện dùng thuộc về **profile áp dụng**, không đồng nghĩa mọi lần có giá trị đó đều chống phishing hoặc đạt một AAL nhất định.
+In some academic/federation ecosystems, profiles such as the **REFEDS MFA Profile** define the value `https://refeds.org/profile/mfa`. Its meaning and usage conditions belong to the **applicable profile**, and seeing that value does not mean every instance is phishing-resistant or meets a specific AAL.
 
-## 7. SAML: SP yêu cầu mức/ngữ cảnh như thế nào?
+## 7. SAML: How Does the SP Request Level/Context?
 
-Trong SAML, SP có thể gửi `AuthnRequest` với `RequestedAuthnContext` để đề nghị lớp ngữ cảnh mong muốn. Một ví dụ khái niệm:
+In SAML, the SP can send an `AuthnRequest` with `RequestedAuthnContext` to express the desired context class. A conceptual example:
 
 ```xml
 <samlp:AuthnRequest
@@ -298,351 +298,351 @@ Trong SAML, SP có thể gửi `AuthnRequest` với `RequestedAuthnContext` đ�
 </samlp:AuthnRequest>
 ```
 
-Đoạn XML này **không phải yêu cầu SAML hoàn chỉnh**: thiếu các thông tin cần thiết như issuer, destination, binding/signature theo profile triển khai. Nó chỉ thể hiện **cách diễn đạt mong muốn**:
+This XML snippet is **not a complete SAML request**: it omits required elements such as issuer, destination, and binding/signature per the deployment profile. It only shows **how intent is expressed**:
 
-- `RequestedAuthnContext`: lớp ngữ cảnh SP yêu cầu.
-- `Comparison="exact"`: đề nghị lớp theo cách so sánh chính xác.
-- `ForceAuthn="true"`: yêu cầu IdP xác thực người dùng trực tiếp, thay vì chỉ dựa vào một ngữ cảnh phiên xác thực trước đó, theo ngữ nghĩa SAML.
+- `RequestedAuthnContext`: the context class requested by the SP.
+- `Comparison="exact"`: requests exact class matching.
+- `ForceAuthn="true"`: asks the IdP to authenticate the user directly rather than relying solely on a prior authentication session context, per SAML semantics.
 
-### 7.1. `Comparison` không tạo thứ bậc bảo đảm toàn cầu
+### 7.1. `Comparison` does not create a global assurance hierarchy
 
-SAML hỗ trợ các kiểu so sánh như `exact`, `minimum`, `maximum`, `better` trong `RequestedAuthnContext`. Nhưng **“mạnh hơn” không phải thứ tự được xác định toàn cầu** cho mọi lớp và mọi IdP. Nếu dùng so sánh khác `exact`, hai bên phải thống nhất cách đánh giá và quan hệ giữa các lớp.
+SAML supports comparison types such as `exact`, `minimum`, `maximum`, and `better` in `RequestedAuthnContext`. However, **“stronger” is not a globally defined ordering** across all classes and all IdPs. If a comparison other than `exact` is used, both parties must agree on evaluation rules and relationships between classes.
 
-Với thao tác buộc dùng phương thức chống phishing cụ thể, **so khớp chính sách một cách tường minh** thường dễ kiểm toán hơn so với giả định rằng mọi URI dài hơn hoặc chứa từ “strong” đều cao hơn.
+For operations requiring specific phishing-resistant methods, **explicit policy matching** is usually easier to audit than assuming any longer URI or one containing the word “strong” ranks higher.
 
-### 7.2. `ForceAuthn` không tự yêu cầu loại yếu tố nào
+### 7.2. `ForceAuthn` does not specify which factor type to use
 
-`ForceAuthn="true"` nhằm tác động việc xác thực lại; nó **không tự định nghĩa** yêu cầu phải dùng FIDO2, TOTP hay đạt AAL3. Nếu IdP xác thực lại chỉ bằng mật khẩu, SP vẫn phải từ chối thao tác vốn yêu cầu MFA chống phishing.
+`ForceAuthn="true"` influences reauthentication; it **does not define** a requirement to use FIDO2, TOTP, or achieve AAL3. If the IdP reauthenticates with a password only, the SP must still reject operations requiring phishing-resistant MFA.
 
-Tương tự, thuộc tính `IsPassive` liên quan khả năng xác thực **không tương tác với người dùng**; không dùng nó để thay thế kiểm tra bảo đảm. Một yêu cầu vừa cần tương tác nâng mức vừa ép chế độ thụ động có thể không thực hiện được trong một số tình huống.
+Similarly, the `IsPassive` attribute relates to authenticating **without user interaction**; do not use it as a substitute for assurance checks. A request that simultaneously needs interactive step-up and forces passive mode may fail in certain scenarios.
 
-### 7.3. SP luôn kiểm tra **ngữ cảnh được trả**, không chỉ request
+### 7.3. The SP always verifies the **returned context**, not just the request
 
-Quy trình đúng:
+The proper workflow:
 
-1. SP phát `AuthnRequest` có `ID` duy nhất, destination, issuer và ngữ cảnh được yêu cầu.
-2. IdP xác thực theo chính sách và phát SAML Response/Assertion.
-3. SP xác minh chữ ký, cấu trúc, đối tượng nhận, ràng buộc request và thời hạn.
-4. SP lấy **`AuthnContextClassRef`/`AuthnInstant` từ assertion đã xác minh**.
-5. SP so ngữ cảnh thực tế với chính sách thao tác.
-6. Nếu không đạt, SP từ chối hoặc yêu cầu luồng xác thực phù hợp; không cấp quyền cao.
+1. SP issues an `AuthnRequest` with a unique `ID`, destination, issuer, and requested context.
+2. IdP authenticates per policy and issues a SAML Response/Assertion.
+3. SP verifies the signature, structure, audience, request binding, and expiration.
+4. SP extracts **`AuthnContextClassRef`/`AuthnInstant` from the verified assertion**.
+5. SP compares the actual context against the operation policy.
+6. If requirements are not met, the SP denies or triggers an appropriate flow; never grant high privileges.
 
-Không được chỉ đọc `RequestedAuthnContext` từ **request của chính SP** rồi ghi nhận người dùng đã đạt lớp đó.
+Never read `RequestedAuthnContext` from the **SP's own request** and treat the user as having satisfied that class.
 
-## 8. Đối chiếu OIDC với SAML theo cùng một yêu cầu
+## 8. Comparing OIDC and SAML for the Same Requirement
 
-| Mục đích | OIDC | SAML 2.0 | Cần kiểm tra |
+| Purpose | OIDC | SAML 2.0 | What to Verify |
 | --- | --- | --- | --- |
-| **Xin ngữ cảnh** | `acr_values` hoặc claim `acr` trong `claims`. | `RequestedAuthnContext` trong `AuthnRequest`. | IdP/OP thực sự hỗ trợ và tuân theo profile. |
-| **Ngữ cảnh đạt được** | Claim `acr` trong ID Token. | `AuthnContextClassRef` hoặc cơ chế tương đương đã thống nhất trong `AuthnStatement`. | Giá trị trả có được IdP/OP tin cậy khẳng định và thỏa policy không. |
-| **Phương thức đã dùng** | Claim `amr` khi có, có thể dựa vào RFC 8176. | Thông tin trong `AuthnContext`/profile/thuộc tính bổ sung, nếu triển khai. | Không suy luận thuộc tính MFA hoặc chống phishing chỉ từ nhãn chung. |
-| **Thời điểm xác thực** | `auth_time`. | `AuthnInstant`. | Còn đủ mới đối với thao tác không. |
-| **Đề nghị xác thực lại** | `max_age`, `prompt=login`. | `ForceAuthn` và chính sách liên quan. | Có xác thực thực tế mới và đúng phương thức không. |
-| **Ràng buộc request-response** | `state`, `nonce` khi yêu cầu và Authorization Code Flow/PKCE. | `InResponseTo`, request ID, recipient/destination và binding profile. | Không bị nhầm luồng/CSRF/replay. |
-| **Kiểm tra bên phát hành** | `iss`, chữ ký ID Token, khóa tin cậy OP. | Issuer, chữ ký SAML và metadata/key tin cậy IdP. | Không tin issuer tùy ý từ request. |
-| **Kiểm tra bên nhận** | `aud`, `azp` khi áp dụng, client ID. | `AudienceRestriction`, `Recipient`, `Destination` và SP entity ID. | Khẳng định/token có dành cho RP/SP này không. |
-| **Tuổi phiên** | `auth_time`, policy phiên tại RP. | `AuthnInstant`, `SessionIndex`/`SessionNotOnOrAfter` và policy SP. | Token mới không nhất thiết là xác thực mới; phiên SP có vòng đời riêng. |
+| **Request context** | `acr_values` or `acr` claim inside `claims`. | `RequestedAuthnContext` in `AuthnRequest`. | Whether the IdP/OP actually supports and honors the profile. |
+| **Achieved context** | `acr` claim in the ID Token. | `AuthnContextClassRef` or agreed equivalent in `AuthnStatement`. | Whether the returned value is asserted by a trusted IdP/OP and satisfies policy. |
+| **Methods used** | `amr` claim when present, potentially referencing RFC 8176. | Information in `AuthnContext`/profile/additional attributes, if deployed. | Do not infer MFA properties or phishing resistance from generic labels alone. |
+| **Authentication timestamp** | `auth_time`. | `AuthnInstant`. | Whether it is fresh enough for the operation. |
+| **Request reauthentication** | `max_age`, `prompt=login`. | `ForceAuthn` and related policies. | Whether actual authentication is fresh and used the right method. |
+| **Request-response binding** | `state`, `nonce` when required, and Authorization Code Flow/PKCE. | `InResponseTo`, request ID, recipient/destination, and binding profile. | No flow mix-up/CSRF/replay. |
+| **Issuer verification** | `iss`, ID Token signature, trusted OP keys. | Issuer, SAML signature, and trusted IdP metadata/keys. | Do not trust arbitrary issuers from requests. |
+| **Recipient verification** | `aud`, `azp` where applicable, client ID. | `AudienceRestriction`, `Recipient`, `Destination`, and SP entity ID. | Whether the assertion/token is intended for this RP/SP. |
+| **Session age** | `auth_time`, RP session policy. | `AuthnInstant`, `SessionIndex`/`SessionNotOnOrAfter`, and SP policy. | A new token is not necessarily a new authentication; SP sessions have their own lifecycle. |
 
-**Kết luận từ bảng:** hai giao thức có cách thể hiện khác nhau nhưng cùng yêu cầu **tin đúng issuer, kiểm tra kết quả thực tế và không tự hạ mức bảo đảm**. Dữ liệu ngữ cảnh chỉ đáng tin sau khi toàn bộ token/assertion đi qua quy trình xác minh an toàn.
+**Takeaway from the table:** both protocols represent context differently, yet both require **trusting the right issuer, checking actual outcomes, and never silently downgrading assurance**. Context data is only trustworthy after the entire token/assertion passes secure validation.
 
-## 9. Xác minh ID Token OIDC trước khi đọc ngữ cảnh
+## 9. Verifying an OIDC ID Token Before Reading Context
 
-Một RP dùng OIDC cần kiểm tra nhiều thuộc tính trước khi dựa vào `acr`, `amr` hoặc `auth_time`.
+An OIDC RP must validate several properties before relying on `acr`, `amr`, or `auth_time`.
 
-### 9.1. Tính toàn vẹn và ràng buộc chủ thể
+### 9.1. Integrity and subject binding
 
-- Xác minh **chữ ký** bằng thuật toán được chấp nhận và khóa được lấy từ cấu hình/metadata tin cậy của **issuer chính xác**; không tin URL khóa hoặc thuật toán do token tự quảng cáo mà không kiểm soát.
-- Kiểm tra `iss` đúng OP đã cấu hình; không chấp nhận một token của OP khác chỉ vì chữ ký hợp lệ.
-- Kiểm tra `aud` bao gồm **client ID của RP**; xử lý `azp` và các yêu cầu liên quan khi áp dụng.
-- Kiểm tra `exp`, `iat` và các thời điểm khác theo profile/clock skew hợp lý.
-- Kiểm tra `nonce` nếu flow/yêu cầu dùng nó, đồng thời đối chiếu `state` trên callback với giao dịch đã tạo.
-- Dùng Authorization Code Flow với **PKCE**, xác minh `redirect_uri` và các ràng buộc chống nhầm luồng; không cấp phiên chỉ từ dữ liệu front-channel chưa được xác minh.
-- Liên kết định danh người dùng bằng **cặp (`iss`, `sub`)** hoặc mô hình ánh xạ được phê duyệt; không coi email hiển thị là định danh bất biến toàn cục.
+- Verify the **signature** using an allowed algorithm and keys fetched from trusted configuration/metadata of the **exact issuer**; do not blindly trust key URLs or algorithms advertised inside the token itself without control.
+- Check that `iss` matches the configured OP; do not accept a token from another OP solely because its signature is valid.
+- Check that `aud` includes the **RP's client ID**; handle `azp` and related requirements where applicable.
+- Check `exp`, `iat`, and other timestamps per profile and reasonable clock skew.
+- Verify `nonce` if the flow/requirements use it, and match `state` on the callback against the initiated transaction.
+- Use Authorization Code Flow with **PKCE**, verifying `redirect_uri` and flow mix-up protections; do not establish sessions solely from unverified front-channel data.
+- Link user identity via the **`(iss, sub)` pair** or an approved mapping model; do not treat display email as a globally immutable identifier.
 
-Sau khi kiểm tra token hợp lệ, **mới** đọc và ánh xạ ngữ cảnh xác thực. Đọc `acr` từ một JWT chưa được xác minh chữ ký hoặc issuer có thể cho phép đối tượng tự đặt giá trị “MFA cao”.
+Only after verifying token validity should you **read and map authentication context**. Reading `acr` from a JWT whose signature or issuer has not been verified could let an attacker self-assert “high MFA”.
 
-### 9.2. Một ID Token không phải access token
+### 9.2. An ID Token is not an access token
 
-- **ID Token** của OIDC cung cấp khẳng định danh tính cho RP.
-- **Access token** dùng để truy cập tài nguyên/API theo cơ chế OAuth và quy tắc riêng.
-- **Refresh token** giúp xin token mới khi được cho phép.
+- OIDC **ID Tokens** deliver identity assertions to the RP.
+- **Access tokens** authorize access to resources/APIs under OAuth mechanisms and separate rules.
+- **Refresh tokens** allow obtaining new tokens when permitted.
 
-API không nên mặc định dùng **ID Token như access token**. Resource server phải kiểm tra access token theo issuer, audience, scope, chính sách và profile áp dụng. Nếu API đòi bằng chứng MFA mạnh, cần **mô hình truyền ngữ cảnh và thực thi policy được thiết kế cho API đó**; không suy ra từ việc người dùng từng đăng nhập ở UI.
+APIs must not default to accepting **ID Tokens as access tokens**. Resource servers must validate access tokens for issuer, audience, scope, policy, and applicable profile. If an API requires strong MFA evidence, it needs an **assurance propagation and policy enforcement model designed for that API**, rather than inferring it from the user having logged into a UI.
 
-### 9.3. Nếu IdP không trả `acr` hoặc `auth_time`?
+### 9.3. What if the IdP does not return `acr` or `auth_time`?
 
-Không tự điền giá trị mặc định “đã MFA”. Ví dụ một ứng dụng quản trị cần:
+Never fill in a default value of “MFA completed”. For example, an administrative application needs:
 
-- `acr` thuộc tập đã được định nghĩa là **chống phishing** và đáng tin cho issuer này.
-- `auth_time` tồn tại, không quá cũ so với yêu cầu.
-- Bằng chứng đã được xác minh ở một ID Token dành cho RP hiện tại.
+- `acr` belonging to a set defined as **phishing-resistant** and trusted for this issuer.
+- `auth_time` present and not older than the policy window.
+- Evidence verified in an ID Token intended for the current RP.
 
-Nếu OP chỉ trả `amr=["mfa"]` mà không có `acr` hoặc bằng chứng được quy ước cụ thể, RP có thể **không đủ dữ liệu** để xác nhận phishing resistance. Đường xử lý là **yêu cầu tăng mức**, chọn OP hỗ trợ hoặc từ chối thao tác; không lén hạ yêu cầu.
+If the OP only returns `amr=["mfa"]` without `acr` or specific contractual evidence, the RP may **lack sufficient data** to confirm phishing resistance. The proper path is to **request step-up**, select a compliant OP, or deny the operation—never silently lower the requirement.
 
-## 10. Xác minh SAML Assertion trước khi tin `AuthnContext`
+## 10. Verifying a SAML Assertion Before Trusting `AuthnContext`
 
-Với SAML, các bước kiểm tra phụ thuộc binding/profile, nhưng một SP cần đặc biệt chú ý:
+With SAML, validation steps depend on binding/profile, but an SP must pay close attention to:
 
-1. **Chữ ký và cấu trúc:** kiểm tra chữ ký XML theo khóa IdP tin cậy, thuật toán được cho phép, đảm bảo **đúng assertion/response đang được xử lý** là đối tượng thực sự đã được ký; chống XML signature wrapping.
-2. **Issuer và metadata:** chỉ tin IdP được cấu hình cho kết nối này; quản lý khóa ký/rotation an toàn.
-3. **Audience:** `AudienceRestriction` phải phù hợp SP entity ID được phép.
-4. **Đích và người nhận:** `Destination`, `Recipient` và ACS endpoint phải khớp binding/URL được cấu hình.
-5. **Đối chiếu yêu cầu:** kiểm tra `InResponseTo` với `AuthnRequest` đang chờ khi flow cần, cùng điều kiện `SubjectConfirmationData`.
-6. **Thời gian:** `NotBefore`, `NotOnOrAfter`, `AuthnInstant` và điều kiện phiên theo chính sách, với clock skew được quản lý.
-7. **Chống replay:** không chấp nhận lại assertion/request ID đã dùng; lưu trạng thái đủ thời gian theo quy tắc giao thức.
-8. **Chủ thể và quyền:** kiểm tra `NameID`/định danh theo profile đã thống nhất, ánh xạ tài khoản an toàn rồi phân quyền riêng.
-9. **Ngữ cảnh:** chỉ lấy `AuthnContext` thuộc **assertion đã xác minh**, so với yêu cầu tài nguyên và độ mới.
+1. **Signature and structure:** verify the XML signature against trusted IdP keys and allowed algorithms, ensuring **the exact assertion/response being processed** is the object that was actually signed; protect against XML signature wrapping.
+2. **Issuer and metadata:** trust only the IdP configured for this connection; manage signing keys and rotation securely.
+3. **Audience:** `AudienceRestriction` must match the allowed SP entity ID.
+4. **Destination and recipient:** `Destination`, `Recipient`, and the ACS endpoint must match the configured binding/URL.
+5. **Request correlation:** verify `InResponseTo` against a pending `AuthnRequest` when required by the flow, along with `SubjectConfirmationData` conditions.
+6. **Time validity:** `NotBefore`, `NotOnOrAfter`, `AuthnInstant`, and session conditions per policy, with controlled clock skew.
+7. **Replay protection:** reject previously used assertion/request IDs; retain state long enough per protocol rules.
+8. **Subject and permissions:** validate `NameID`/identifiers per agreed profile, map safely to the account, and then authorize separately.
+9. **Context:** extract `AuthnContext` solely from the **verified assertion**, and evaluate against resource requirements and freshness.
 
-### 10.1. XML signature wrapping và sai vùng dữ liệu tin cậy
+### 10.1. XML signature wrapping and mismatched trusted regions
 
-Một lỗi nghiêm trọng là thư viện xác minh chữ ký của **một phần XML hợp lệ**, nhưng logic ứng dụng lại đọc subject/ngữ cảnh từ **một phần XML khác không được ký**.
+A critical vulnerability occurs when a library verifies the signature of **one valid XML subtree**, while application logic reads the subject/context from **a different unsigned XML subtree**.
 
-Do đó:
+Therefore:
 
-- Dùng thư viện SAML được duy trì, kiểm tra cấu hình xác minh signature, schema và reference URI.
-- Không tự viết parser lấy `AuthnContextClassRef` qua một XPath tùy ý trên toàn document trước khi xác minh.
-- Đảm bảo phần dữ liệu dùng để cấp phiên/chính sách chính là phần đã được xác thực và ràng buộc.
-- Không chấp nhận “assertion hợp lệ” nhưng mục tiêu audience/recipient không khớp SP.
+- Use a well-maintained SAML library and verify its signature, schema, and reference URI validation configuration.
+- Never write a custom parser that queries `AuthnContextClassRef` with an arbitrary XPath across the entire document prior to verification.
+- Ensure the data section used to create sessions/decisions is the exact section authenticated and bound.
+- Do not accept a “valid assertion” whose audience/recipient target does not match the SP.
 
-### 10.2. Assertion hợp lệ nhưng quyền truy cập không hợp lệ
+### 10.2. Valid assertion, invalid access grant
 
-Ví dụ một assertion được ký bởi IdP đúng và có `AuthnContextClassRef` biểu thị MFA, nhưng:
+For example, an assertion is properly signed by the right IdP and includes an `AuthnContextClassRef` indicating MFA, yet:
 
-- SP này không phải audience đích;
-- Assertion đã hết thời hạn;
-- `InResponseTo` không khớp lần login;
-- Chủ thể được ánh xạ nhầm sang tài khoản quản trị;
-- Ngữ cảnh chỉ là MFA OTP trong khi thao tác cần chống phishing.
+- This SP is not the target audience;
+- The assertion has expired;
+- `InResponseTo` does not match the login attempt;
+- The subject is mapped to the wrong admin account;
+- The context only represents OTP MFA while the operation requires phishing resistance.
 
-**Bất kỳ điều kiện không đạt nào cũng có thể buộc SP từ chối.** Chữ ký đúng là **điều kiện cần**, không phải điều kiện đủ.
+**Any failing condition can require the SP to deny access.** A valid signature is a **necessary condition**, not a sufficient one.
 
-## 11. Ánh xạ ngữ cảnh OIDC/SAML sang chính sách nội bộ
+## 11. Mapping OIDC/SAML Context to Internal Policy
 
-Một ứng dụng có thể nhận đăng nhập qua nhiều IdP, trong đó có cả OIDC lẫn SAML. Cách an toàn là **chuẩn hóa ngữ cảnh đã xác minh** thành một số thuộc tính nội bộ có ý nghĩa rõ, thay vì để mỗi màn hình quản trị so sánh tùy tiện những chuỗi claim.
+An application may accept logins from multiple IdPs, using both OIDC and SAML. A safe approach is to **normalize verified context** into well-defined internal attributes instead of letting every admin screen compare arbitrary claim strings.
 
-Ví dụ một mô hình nội bộ:
+Example internal model:
 
-| Thuộc tính nội bộ | Nguồn có thể sử dụng | Định nghĩa phải rõ |
+| Internal Attribute | Possible Sources | Must Be Clearly Defined |
 | --- | --- | --- |
-| `issuer_id` | OIDC `iss`; SAML issuer đã tin cậy. | Nhà cung cấp nào phát hành khẳng định. |
-| `subject_id` | OIDC `sub` cùng `iss`; SAML NameID/thuộc tính đã ánh xạ. | Danh tính ổn định và duy nhất trong phạm vi đã thiết kế. |
-| `assurance_class` | OIDC `acr` hoặc SAML `AuthnContextClassRef`. | Lớp chính sách đã được xác minh của issuer này. |
-| `method_evidence` | OIDC `amr` hoặc dữ liệu SAML được quy ước. | Chỉ cung cấp thông tin mà issuer thực sự có thể khẳng định. |
-| `authn_instant` | OIDC `auth_time`; SAML `AuthnInstant`. | Thời điểm sự kiện xác thực được chấp nhận. |
-| `phishing_resistant` | Kết quả ánh xạ từ **profile ngữ cảnh được tin**, không từ chuỗi bất kỳ. | Có hay không thuộc tính chống phishing theo chính sách đã kiểm chứng. |
-| `device_assurance` | Claim/attribute đã ký thuộc profile cụ thể, nếu có. | Loại thiết bị, quản lý endpoint, bảo vệ khóa, khi chính sách yêu cầu. |
+| `issuer_id` | OIDC `iss`; trusted SAML issuer. | Which provider issued the assertion. |
+| `subject_id` | OIDC `sub` with `iss`; mapped SAML NameID/attribute. | Stable, unique identity within the designed scope. |
+| `assurance_class` | OIDC `acr` or SAML `AuthnContextClassRef`. | Verified policy class for this issuer. |
+| `method_evidence` | OIDC `amr` or agreed SAML data. | Only conveys what the issuer can genuinely assert. |
+| `authn_instant` | OIDC `auth_time`; SAML `AuthnInstant`. | Timestamp of the accepted authentication event. |
+| `phishing_resistant` | Derived from a **trusted context profile**, never from arbitrary strings. | Whether phishing resistance holds per verified policy. |
+| `device_assurance` | Signed claim/attribute belonging to a specific profile, if any. | Device type, endpoint management, key protection, when required by policy. |
 
-Ví dụ **ma trận ánh xạ do tổ chức định nghĩa**, chỉ minh họa:
+**Illustrative organization-defined mapping matrix** only:
 
-| Nguồn đáng tin | Giá trị ngữ cảnh đã thỏa thuận | Cách hiểu sau khi kiểm chứng | Được dùng cho |
+| Trusted Source | Agreed Context Value | Interpretation After Verification | Allowed For |
 | --- | --- | --- | --- |
-| IdP-A (OIDC) | `urn:example:a:mfa-otp` | MFA theo policy A; **không khẳng định chống phishing**. | Đọc thông tin nội bộ đủ điều kiện. |
-| IdP-A (OIDC) | `urn:example:a:prf-uv` | MFA mật mã chống phishing, đã xác minh người dùng theo policy A. | Thao tác quản trị khi còn đủ mới. |
-| IdP-B (SAML) | `urn:example:b:prf-managed` | Chống phishing và thiết bị quản lý theo profile B đã kiểm toán. | Thao tác quản trị theo policy tương ứng. |
-| IdP-B (SAML) | `urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport` | Một lớp ngữ cảnh SAML cụ thể; **không tự đánh dấu MFA**. | Chỉ các thao tác được policy chấp nhận. |
-| IdP lạ hoặc claim không được ánh xạ | `anything` | Không có đủ bằng chứng về assurance. | **Không cấp quyền cao**. |
+| IdP-A (OIDC) | `urn:example:a:mfa-otp` | MFA per policy A; **does not assert phishing resistance**. | Eligible internal information viewing. |
+| IdP-A (OIDC) | `urn:example:a:prf-uv` | Phishing-resistant cryptographic MFA with user verification per policy A. | Admin actions while still sufficiently fresh. |
+| IdP-B (SAML) | `urn:example:b:prf-managed` | Phishing-resistant and managed device per audited profile B. | Admin actions per corresponding policy. |
+| IdP-B (SAML) | `urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport` | A specific SAML context class; **does not automatically mark MFA**. | Only operations accepted by policy. |
+| Unknown IdP or unmapped claim | `anything` | Insufficient assurance evidence. | **Do not grant high privileges**. |
 
-Các URI `urn:example:a:*` và `urn:example:b:*` là **giá trị tự tạo để minh họa**, không phải profile sẵn có của một nhà cung cấp. Ma trận production phải có phiên bản cấu hình, chủ sở hữu, tài liệu quy tắc OP/IdP và bằng chứng vận hành.
+The URIs `urn:example:a:*` and `urn:example:b:*` are **fabricated illustrative values**, not built-in vendor profiles. A production matrix must have versioned configuration, an owner, documented OP/IdP rules, and operational evidence.
 
-### 11.1. Không suy từ `amr` thành `acr` bằng một phép cộng cơ học
+### 11.1. Do not compute `acr` from `amr` by naive addition
 
-Ví dụ `["pwd","otp"]` có thể cho biết xác thực đa yếu tố theo diễn giải của issuer. Nhưng nó không tự cho biết OTP đi qua SMS hay authenticator độc lập, có thể bị relay hay không, và bên phát hành kiểm tra thiết bị thế nào.
+For example, `["pwd","otp"]` may indicate multi-factor authentication as interpreted by the issuer. However, it does not state whether the OTP traveled via SMS or an independent authenticator, whether it can be relayed, or how the issuer checks the device.
 
-Vì vậy không thiết kế:
+Therefore, never design rules like:
 
 ```text
-nếu amr chứa "mfa" → phishing_resistant = true
-nếu AuthnContext URI chứa "strong" → AAL3
-nếu iat vừa được tạo → người dùng vừa xác thực lại
+if amr contains "mfa" -> phishing_resistant = true
+if AuthnContext URI contains "strong" -> AAL3
+if iat was just generated -> user just reauthenticated
 ```
 
-Đây là **những suy luận sai**. Thuộc tính mạnh phải đến từ **ngữ nghĩa profile có kiểm chứng**, không từ substring hoặc từ token có thời gian phát hành mới.
+These are **false inferences**. Strong properties must come from **verified profile semantics**, not substrings or newly issued token timestamps.
 
-### 11.2. Mỗi issuer có một miền tin cậy riêng
+### 11.2. Each issuer has its own trust domain
 
-Cùng một giá trị `acr` có thể được dùng với ngữ nghĩa khác giữa hai hệ thống. Không được để token của issuer B đi qua quy tắc “issuer A phát `mfa-high`” chỉ vì claim giống nhau.
+The same `acr` value can carry different meanings across two systems. Never allow a token from issuer B to match a rule saying “issuer A issues `mfa-high`” simply because the claim string looks identical.
 
-Mỗi kết nối federation cần biết rõ:
+Each federation connection must clearly specify:
 
-- Issuer/entity ID và khóa tin cậy.
-- Loại claim/attribute được phép dùng để quyết định assurance.
-- Nghĩa chính xác của từng giá trị và chính sách IdP cam kết thực thi.
-- Cơ chế phát hiện thiếu claim, thay đổi cấu hình, thu hồi phiên hoặc drift của policy.
-- Nhóm ứng dụng/tài nguyên nào có thể chấp nhận khẳng định từ issuer đó.
+- Issuer/entity ID and trusted keys.
+- Which claims/attributes are allowed for assurance decisions.
+- Exact meaning of each value and the policy the IdP commits to enforcing.
+- Mechanisms to detect missing claims, configuration changes, session revocations, or policy drift.
+- Which groups of applications/resources may accept assertions from that issuer.
 
-## 12. Ví dụ thực tế: ứng dụng quản trị có hai mức truy cập
+## 12. Practical Example: Admin Application with Two Access Tiers
 
-Giả sử ứng dụng `portal.example.test` có:
+Assume `portal.example.test` has:
 
-1. **Trang báo cáo:** cho phép đăng nhập MFA theo chính sách nội bộ.
-2. **Trang đổi quyền quản trị:** bắt buộc **MFA chống phishing** và xác thực trong vòng **5 phút**.
+1. **Reports page:** allows MFA login per internal policy.
+2. **Admin role change page:** requires **phishing-resistant MFA** and authentication within **5 minutes**.
 
-Một người đăng nhập qua OIDC bằng mật khẩu + TOTP rồi mở trang báo cáo. OP trả `acr=urn:example:a:mfa-otp`, `auth_time` cách đây 20 phút.
+A user signs in via OIDC with password + TOTP and opens the reports page. The OP returns `acr=urn:example:a:mfa-otp`, with `auth_time` 20 minutes ago.
 
-**Đối với trang báo cáo:** nếu lớp ngữ cảnh này được phép và mọi kiểm tra token/phiên khác đều đạt, RP có thể cấp quyền xem.
+**For the reports page:** if this context class is permitted and all other token/session checks pass, the RP can grant view access.
 
-**Đối với trang đổi quyền:** RP phải từ chối hoặc thực hiện **step-up**. Nó gửi yêu cầu OIDC mới để xin lớp `urn:example:a:prf-uv` và xác thực đủ mới. Chỉ khi token trả về thực sự có `acr` tương ứng và `auth_time` không quá 5 phút mới được tiếp tục.
+**For the role change page:** the RP must deny or trigger **step-up**. It sends a new OIDC request asking for `urn:example:a:prf-uv` and sufficiently fresh authentication. Only if the returned token genuinely contains that matching `acr` and an `auth_time` within 5 minutes may the action proceed.
 
-Nếu một khách hàng khác dùng SAML, SP có thể gửi `AuthnRequest` với `RequestedAuthnContext` yêu cầu profile tương đương và `ForceAuthn` khi cần xác thực lại. Sau đó SP **phải kiểm tra** `AuthnContextClassRef` và `AuthnInstant` trong assertion đã xác minh.
+If another customer uses SAML, the SP can send an `AuthnRequest` with `RequestedAuthnContext` requesting the equivalent profile and `ForceAuthn` when reauthentication is needed. Afterward, the SP **must verify** `AuthnContextClassRef` and `AuthnInstant` in the verified assertion.
 
-### 12.1. Quy tắc quyết định chung
+### 12.1. General decision rules
 
 ```text
-TÀI NGUYÊN: /admin/change-roles
+RESOURCE: /admin/change-roles
 POLICY:
   required_phishing_resistant = true
   max_auth_age_seconds = 300
   allowed_issuers = [IdP-A, IdP-B]
   require_active_account = true
 
-KHI NHẬN KẾT QUẢ OIDC/SAML:
-  xác minh chữ ký, issuer, audience, request-binding, thời gian, replay
-  ánh xạ subject sang đúng tài khoản và kiểm tra quyền
-  lấy ngữ cảnh và authn_instant từ kết quả đã xác minh
+ON RECEIVING OIDC/SAML RESULT:
+  verify signature, issuer, audience, request-binding, timestamps, replay
+  map subject to exact account and check authorization
+  extract context and authn_instant from verified result
 
-  nếu thiếu giá trị bắt buộc hoặc issuer không có mapping tin cậy:
-      không cho vào /admin/change-roles
+  if required values missing or issuer lacks trusted mapping:
+      deny entry to /admin/change-roles
 
-  nếu ngữ cảnh không chứng minh phishing resistance theo mapping:
-      yêu cầu step-up hoặc từ chối
+  if context does not prove phishing resistance per mapping:
+      require step-up or deny
 
-  nếu authn_instant quá cũ theo chính sách:
-      yêu cầu xác thực lại hoặc từ chối
+  if authn_instant is too old per policy:
+      require reauthentication or deny
 
-  nếu tất cả điều kiện đạt:
-      cấp quyền thao tác và ghi lại bằng chứng/nguồn quyết định an toàn
+  if all conditions pass:
+      grant permission and log decision evidence/source securely
 ```
 
-Không ghi nguyên ID Token, SAML Assertion hoặc session cookie vào log; chỉ lưu tham chiếu giao dịch, issuer, lớp ngữ cảnh đã quyết định, thời gian và kết quả với quyền truy cập thích hợp.
+Do not log raw ID Tokens, SAML Assertions, or session cookies; only log transaction references, issuer, resolved context class, timestamps, and outcomes with appropriate access controls.
 
-### 12.2. Nếu IdP nói “không hỗ trợ ngữ cảnh yêu cầu” thì sao?
+### 12.2. What if the IdP says “requested context not supported”?
 
-Ứng dụng không nên tự đổi yêu cầu thành “bất kỳ MFA nào cũng được”. Có thể:
+The application must not convert the requirement into “any MFA will do”. Instead, it can:
 
-- Chặn thao tác và giải thích cần phương thức phù hợp.
-- Hướng dẫn người dùng chọn IdP/credential được tổ chức phê duyệt.
-- Cho truy cập chức năng ít nhạy cảm hơn nếu phiên hiện tại đủ mức.
-- Chuyển tới bộ phận hỗ trợ để xử lý enrollment hoặc chính sách, không tự thêm đường bỏ MFA.
+- Block the operation and explain that an approved method is required.
+- Guide the user to select an organization-approved IdP/credential.
+- Allow access to less sensitive functions if the current session meets their tier.
+- Route to support to handle enrollment or policy issues, without adding an MFA bypass path.
 
-**Không khẳng định thành công** dựa vào việc hệ thống từng gửi `acr_values` hoặc `RequestedAuthnContext`: chính **giá trị phản hồi đã xác minh** mới quyết định.
+**Never declare success** based on having sent `acr_values` or `RequestedAuthnContext`: only the **verified response value** governs the decision.
 
-## 13. Các tình huống hạ mức bảo đảm và nhầm ngữ cảnh
+## 13. Assurance Downgrade and Context Confusion Scenarios
 
-| Tình huống | Sai lầm | Hậu quả | Kiểm soát |
+| Scenario | Mistake | Consequence | Control |
 | --- | --- | --- | --- |
-| **Yêu cầu mạnh, chấp nhận yếu** | RP gửi `acr_values` rồi không đọc `acr` trả về. | Cho vào chức năng đặc quyền bằng phương thức yếu. | Kiểm tra ngữ cảnh thực tế trước khi cấp quyền. |
-| **Tin `amr="mfa"` quá mức** | Suy rằng MFA bất kỳ đều chống phishing. | OTP có thể relay vẫn mở tác vụ chống phishing bắt buộc. | Chỉ chấp nhận profile có ngữ nghĩa được thỏa thuận. |
-| **Nhầm `iat` với `auth_time`** | Token mới được xem là xác thực mới. | SSO cũ vượt yêu cầu xác thực lại. | Kiểm tra sự kiện xác thực thực tế và freshness. |
-| **SAML `ForceAuthn` nhưng không check response** | Cho rằng có cờ ForceAuthn là chắc đã đạt MFA. | IdP có thể xác thực lại bằng phương thức không phù hợp. | So `AuthnContextClassRef` và `AuthnInstant`. |
-| **Ngữ cảnh bị thiếu** | Giá trị rỗng được mặc định thành `high`. | Tăng quyền ngoài chính sách. | Thiếu/ngữ nghĩa chưa biết → không cấp quyền cao. |
-| **Trust nhiều issuer sai** | Tin `acr` giống nhau giữa IdP khác chính sách. | Đường federation yếu được coi mạnh. | Mapping theo từng issuer và hợp đồng kỹ thuật. |
-| **Token/assertion dành cho RP khác** | Không kiểm tra audience/recipient. | Token substitution / confused deputy. | Kiểm tra đối tượng nhận và request binding. |
-| **SAML XML signature wrapping** | Kiểm tra chữ ký một node, đọc ngữ cảnh ở node khác. | Claim chưa ký có thể quyết định quyền. | Parser và thư viện SAML an toàn; dùng đúng node đã ký. |
-| **Phiên SP còn sống sau thay đổi IdP** | Cho rằng logout/thu hồi ở IdP tự hủy mọi cookie RP. | Phiên cũ còn truy cập. | Chính sách session/reauthentication, logout đồng bộ khi hỗ trợ. |
-| **Email dùng làm identity key duy nhất** | Gộp tài khoản khi email trùng/thay đổi giữa issuer. | Nhầm danh tính và quyền. | Ánh xạ `iss+sub` hoặc định danh được quản trị chặt. |
-| **Phương thức dự phòng yếu** | OP cho đổi sang SMS nhưng vẫn trả cùng lớp ngữ cảnh mạnh. | Downgrade kín đáo. | IdP phải phát đúng ngữ cảnh thực tế; RP test từng nhánh. |
+| **Request strong, accept weak** | RP sends `acr_values` and ignores returned `acr`. | Grants privileged functions via weak method. | Verify actual context before granting access. |
+| **Over-trusting `amr="mfa"`** | Assuming any MFA is phishing-resistant. | Relayable OTP unlocks phishing-resistant tasks. | Accept only profiles with agreed semantics. |
+| **Confusing `iat` with `auth_time`** | Newly issued token treated as fresh authentication. | Stale SSO bypasses reauthentication requirements. | Check actual authentication event and freshness. |
+| **SAML `ForceAuthn` without checking response** | Assuming ForceAuthn flag guarantees MFA. | IdP may reauthenticate with an unsuitable method. | Verify `AuthnContextClassRef` and `AuthnInstant`. |
+| **Missing context** | Empty value defaults to `high`. | Unauthorized privilege escalation. | Missing/unknown semantics -> never grant high privilege. |
+| **Cross-issuer trust error** | Trusting identical `acr` strings across IdPs with different policies. | Weak federation path treated as strong. | Per-issuer mapping and technical contracts. |
+| **Token/assertion meant for another RP** | Skipping audience/recipient checks. | Token substitution / confused deputy. | Verify recipient and request binding. |
+| **SAML XML signature wrapping** | Signature checked on one node, context read from another. | Unsigned claims dictate access. | Secure SAML parser/library; use only the signed node. |
+| **SP session survives IdP changes** | Assuming IdP logout/revocation auto-destroys all RP cookies. | Stale session retains access. | Session/reauthentication policies, synchronized logout when supported. |
+| **Email used as sole identity key** | Merging accounts when emails match/change across issuers. | Identity and privilege mix-up. | Bind via `iss+sub` or strictly governed identifiers. |
+| **Weak fallback method** | OP allows fallback to SMS while still emitting the strong context class. | Silent downgrade. | IdP must emit accurate actual context; RP tests every branch. |
 
-### 13.1. IdP được tin cậy nhưng vẫn có thể phát sai ngữ cảnh
+### 13.1. Trusted IdPs can still emit incorrect context
 
-Chữ ký hợp lệ chỉ chứng minh **đúng IdP đã phát hành**. Nếu cấu hình IdP sai—ví dụ bất kỳ lần đăng nhập TOTP nào cũng gắn `acr=phishing-resistant`—RP có thể bị lừa theo **lỗi vận hành ở phía liên kết**.
+A valid signature only proves **the right IdP issued it**. If the IdP is misconfigured—for example, tagging every TOTP login with `acr=phishing-resistant`—the RP can be misled by an **operational error on the federation side**.
 
-Để giảm rủi ro, cần:
+To reduce risk, maintain:
 
-- Tài liệu profile rõ ràng và người chịu trách nhiệm.
-- Kiểm thử từ đầu đến cuối với từng phương thức thực tế.
-- Giám sát thay đổi policy IdP.
-- Cơ chế báo lỗi liên kết và phương án từ chối khi claim không đáng tin.
-- Đánh giá sự cố liên quan những phiên/token đã cấp với ngữ cảnh sai.
+- Clear profile documentation and designated owners.
+- End-to-end testing with every real authentication method.
+- Monitoring for IdP policy changes.
+- Federation error reporting and rejection mechanisms when claims become untrustworthy.
+- Incident review for sessions/tokens already issued with incorrect context.
 
-Một RP không tự quan sát toàn bộ thao tác của authenticator bên IdP; nó **phụ thuộc vào khẳng định có bảo đảm và kiểm toán của IdP** trong quan hệ federation.
+An RP cannot directly observe every authenticator action inside the IdP; it **relies on assured assertions and IdP auditing** within the federation relationship.
 
-## 14. Đồng hồ, tuổi phiên, logout và thu hồi
+## 14. Clocks, Session Age, Logout, and Revocation
 
-Ngữ cảnh xác thực thường gắn với **thời điểm**. Cần phân biệt:
+Authentication context is usually tied to **time**. Distinguish between:
 
-- **Lúc xác thực người dùng:** OIDC `auth_time` hoặc SAML `AuthnInstant`.
-- **Lúc token/assertion được phát hành:** OIDC `iat`, SAML `IssueInstant`.
-- **Lúc token/assertion hết hạn:** `exp` hoặc `NotOnOrAfter` phù hợp.
-- **Lúc phiên RP/SP kết thúc:** do ứng dụng quản lý, không mặc định trùng thời điểm token hết hạn.
-- **Lúc phương tiện hoặc phiên bị thu hồi:** sự kiện bảo mật riêng, có thể sau lần xác thực hợp lệ.
+- **When the user authenticated:** OIDC `auth_time` or SAML `AuthnInstant`.
+- **When the token/assertion was issued:** OIDC `iat`, SAML `IssueInstant`.
+- **When the token/assertion expires:** `exp` or `NotOnOrAfter` as applicable.
+- **When the RP/SP session ends:** managed by the application, not automatically identical to token expiration.
+- **When the authenticator or session is revoked:** a separate security event that may happen after a valid login.
 
-### 14.1. Vì sao xác thực mạnh trước đây không đủ mãi?
+### 14.1. Why past strong authentication does not last forever
 
-Một người đăng nhập bằng passkey chống phishing lúc 08:00, làm việc đến 16:00 và mở trang đổi quyền quản trị. Ứng dụng yêu cầu xác thực lại trong vòng 5 phút. Nếu OP mới cấp ID Token lúc 15:59 nhưng `auth_time` vẫn là 08:00, yêu cầu **chưa đạt freshness**, dù `acr` vẫn biểu thị phương thức từng dùng.
+A user logs in with a phishing-resistant passkey at 08:00, works until 16:00, and opens the admin role-change page. The application requires reauthentication within 5 minutes. Even if the OP issues a new ID Token at 15:59, if `auth_time` remains 08:00, **freshness is not met**, even though `acr` still reflects the method used earlier.
 
-Ứng dụng cần yêu cầu **sự kiện xác thực mới** với ngữ cảnh phù hợp, kiểm tra `auth_time` hoặc `AuthnInstant` sau phản hồi, và không tự tăng quyền chỉ vì token được refresh.
+The application must request a **new authentication event** with the right context, verify `auth_time` or `AuthnInstant` in the response, and never elevate permissions just because a token was refreshed.
 
-### 14.2. Logout không thay thế thu hồi credential
+### 14.2. Logout does not replace credential revocation
 
-Thu hồi passkey, khóa FIDO2 hoặc thẻ thông minh ở IdP thường ngăn **lần đăng nhập mới bằng credential đó**. Nó không tự đảm bảo **mọi RP đã hủy phiên cũ**. Ngược lại, logout một phiên RP không nhất thiết làm các phiên SSO/ứng dụng khác chấm dứt.
+Revoking a passkey, FIDO2 key, or smart card at the IdP generally blocks **new logins using that credential**. It does not automatically ensure **all RPs have terminated existing sessions**. Conversely, logging out of one RP session does not necessarily terminate other SSO/application sessions.
 
-Cần có chính sách phân biệt:
+Policy must distinguish:
 
-- **Revoke authenticator:** không nhận credential cho xác thực mới.
-- **Revoke IdP session:** vô hiệu khả năng tiếp tục SSO của phiên đó.
-- **Revoke RP/SP session:** từ chối cookie hoặc phiên ứng dụng đã cấp.
-- **Revoke token/grant:** ngăn tiếp tục sử dụng hoặc lấy token mới trong phạm vi kiến trúc hỗ trợ.
-- **Reauthentication:** yêu cầu bằng chứng mới khi cần nâng mức hoặc làm mới assurance.
+- **Revoke authenticator:** reject the credential for new authentications.
+- **Revoke IdP session:** disable that session's ability to continue SSO.
+- **Revoke RP/SP session:** invalidate already-issued application cookies or sessions.
+- **Revoke token/grant:** prevent continued use or obtaining new tokens within architectural limits.
+- **Reauthentication:** require fresh evidence when elevating assurance or refreshing freshness.
 
-Các cơ chế logout/thu hồi thay đổi theo sản phẩm và giao thức; không nên suy luận rằng việc có `SessionIndex` hay access token ngắn hạn tự giải quyết mọi đường truy cập.
+Logout/revocation mechanisms vary across products and protocols; do not assume having a `SessionIndex` or short-lived access token automatically resolves all access paths.
 
-## 15. Lỗi tích hợp thường gặp và cách chẩn đoán
+## 15. Common Integration Bugs and Diagnostics
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Root Causes to Check | Resolution |
 | --- | --- | --- |
-| OIDC token hợp lệ nhưng admin bị từ chối | `acr` thiếu/sai profile, `auth_time` quá cũ, issuer không được phép. | Đối chiếu chính sách RP, mapping và cách OP phát claim; không tắt validation. |
-| `acr_values` đã gửi nhưng `acr` khác | OP không hỗ trợ hoặc không thực thi lớp yêu cầu. | Kiểm tra cấu hình OP, `claims`/policy, từ chối quyền cao nếu không đạt. |
-| `amr` chỉ có `mfa` | Không đủ thông tin xác nhận chống phishing. | Yêu cầu profile assurance đáng tin; không phỏng đoán từ tên phương thức. |
-| OIDC step-up vẫn dùng phiên cũ | Chỉ cấp token mới, không xác thực lại. | Yêu cầu `max_age`/reauthentication và kiểm tra `auth_time`. |
-| SAML `ForceAuthn` nhưng RP vẫn từ chối | Assertion có `AuthnContext` không đáp ứng hoặc `AuthnInstant` không đủ mới. | Kiểm tra IdP áp chính sách thực tế, xử lý mismatch rõ. |
-| SAML `AuthnContextClassRef` thiếu | IdP/profile không phát ngữ cảnh cần thiết. | Cấu hình federation đúng profile; không gán giá trị ngầm. |
-| Assertion hợp lệ ở môi trường A nhưng không ở B | Sai audience, recipient, ACS URL, metadata hoặc thời gian. | Sửa cấu hình tin cậy/destination; không bỏ các kiểm tra. |
-| Token của IdP khác được chấp nhận nhầm | Mapping theo email hoặc không kiểm tra issuer. | Ràng buộc danh tính/assurance theo issuer + subject. |
-| Bị logout IdP nhưng SP vẫn truy cập được | Phiên SP riêng chưa bị thu hồi. | Xác định cơ chế logout/session revocation ở ứng dụng. |
-| Một RP cấp quyền cao dù IdP chỉ dùng mật khẩu | RP không kiểm tra ngữ cảnh hoặc OP phát giá trị sai. | Rà soát cả cấu hình phát hành IdP và quyết định RP. |
+| Valid OIDC token, yet admin access denied | Missing/wrong `acr` profile, stale `auth_time`, disallowed issuer. | Check RP policy, mapping, and how the OP emits claims; never disable validation. |
+| `acr_values` sent, but returned `acr` differs | OP does not support or enforce the requested class. | Check OP config, `claims`/policy; deny high privilege if unmet. |
+| `amr` only contains `mfa` | Insufficient data to confirm phishing resistance. | Require a trusted assurance profile; do not guess from method names. |
+| OIDC step-up still uses old session | Only a new token was issued without reauthentication. | Request `max_age`/reauthentication and verify `auth_time`. |
+| SAML `ForceAuthn` sent, yet RP still denies | Assertion has non-compliant `AuthnContext` or stale `AuthnInstant`. | Verify IdP enforces actual policy; handle mismatches explicitly. |
+| SAML `AuthnContextClassRef` missing | IdP/profile does not emit the required context. | Configure federation with the right profile; do not assign implicit values. |
+| Assertion valid in environment A, fails in B | Mismatched audience, recipient, ACS URL, metadata, or clock. | Fix trust/destination config; never remove checks. |
+| Token from another IdP wrongly accepted | Mapping by email or missing issuer validation. | Bind identity and assurance per issuer + subject. |
+| Logged out of IdP, yet SP remains accessible | Separate SP session was not revoked. | Establish application logout/session revocation mechanisms. |
+| An RP grants high privilege even though IdP used password only | RP skips context check or OP emits wrong value. | Audit both IdP issuance config and RP decision logic. |
 
-**Không chữa lỗi bằng cách tắt kiểm tra chữ ký, audience, `auth_time` hoặc `AuthnContext`**. Điều đó có thể biến lỗi tích hợp thành đường vượt bảo mật. Nếu IdP/OP hiện không cung cấp thuộc tính cần thiết, hành động đúng là **không cho truy cập mức yêu cầu đó** và triển khai profile tương thích.
+**Never fix bugs by disabling signature, audience, `auth_time`, or `AuthnContext` checks.** Doing so turns an integration error into a security bypass. If the IdP/OP cannot currently supply the required attributes, the proper action is to **deny that privilege tier** and deploy a compatible profile.
 
-## 16. Ma trận kiểm thử OIDC và SAML
+## 16. OIDC and SAML Testing Matrix
 
-Kiểm thử bằng **tài khoản và IdP giả lập hoặc môi trường được phép**. Với mỗi yêu cầu, ghi rõ **ngữ cảnh RP/SP mong muốn**, **ngữ cảnh IdP/OP thực tế trả về** và **quyết định cấp quyền**. Không dùng token của người thật hoặc tắt kiểm tra chữ ký để “cho bài test qua”.
+Test using **mock/test accounts and mock IdPs or authorized environments**. For each case, record **expected RP/SP context**, **actual context returned by IdP/OP**, and **authorization decision**. Never use real users' tokens or disable signature checks to “make tests pass”.
 
-| Kịch bản | Dữ liệu/thao tác thử | Kết quả bắt buộc |
+| Scenario | Test Input / Action | Mandatory Result |
 | --- | --- | --- |
-| **OIDC đúng lớp và đủ mới** | ID Token được xác minh, `acr` thuộc policy cho phép, `auth_time` đủ mới. | Cấp quyền tương ứng nếu các điều kiện khác đều đạt. |
-| **OIDC thiếu `acr`** | OP không trả claim ngữ cảnh. | Không cấp thao tác buộc có lớp xác thực xác định. |
-| **OIDC `acr` không đạt** | Đã gửi `acr_values` mạnh nhưng token chỉ báo ngữ cảnh mật khẩu/OTP. | Từ chối hoặc step-up, không mặc định OP đã làm theo request. |
-| **OIDC chỉ có `amr=["mfa"]`** | Không có profile chống phishing được xác minh. | Không tự công nhận thuộc tính chống phishing. |
-| **OIDC token mới, xác thực cũ** | `iat` mới, `auth_time` vượt ngưỡng. | Từ chối thao tác cần xác thực mới; yêu cầu reauthentication. |
-| **OIDC issuer giả** | Token của OP không được cấu hình hoặc không khớp `iss`. | Từ chối bất kể claim `acr` đẹp thế nào. |
-| **OIDC sai audience** | ID Token phát cho client khác. | Từ chối token. |
-| **OIDC sai state/nonce** | Callback không khớp giao dịch hoặc nonce không khớp khi áp dụng. | Từ chối và ghi nhận sự kiện bảo mật. |
-| **OIDC sai chữ ký/thuật toán** | Token bị sửa hoặc thuật toán không nằm trong allowlist. | Từ chối; không chấp nhận “alg none” tùy tiện. |
-| **OIDC đổi IdP** | Hai issuer trả cùng chuỗi `acr` nhưng profile khác nhau. | Dùng mapping theo từng issuer; không chia sẻ bảo đảm mặc định. |
-| **SAML đúng ngữ cảnh** | Assertion từ IdP tin cậy, đúng audience và `AuthnContextClassRef`. | Cấp quyền khi ngữ cảnh/thời gian/quyền đều đạt. |
-| **SAML request mạnh, assertion yếu** | `RequestedAuthnContext` mạnh nhưng `AuthnContext` trả về không phù hợp. | Không cấp quyền cao. |
-| **SAML ForceAuthn không nâng phương thức** | Đã yêu cầu xác thực lại nhưng nhận ngữ cảnh không đủ mạnh. | Từ chối/step-up; không coi ForceAuthn là bằng chứng MFA. |
-| **SAML sai `InResponseTo`** | Assertion không khớp yêu cầu đang chờ. | Từ chối theo profile đã chọn và chống replay. |
-| **SAML audience/recipient sai** | Assertion dành cho SP khác hoặc endpoint khác. | Từ chối. |
-| **SAML hết hạn/phát lại** | `NotOnOrAfter` đã qua hoặc cùng assertion ID được sử dụng lại. | Từ chối; không dùng lại assertion. |
-| **SAML XML signature wrapping** | Một đoạn hợp lệ được ký nhưng ứng dụng đọc ngữ cảnh từ đoạn khác. | Chỉ nhận nội dung của assertion được xác minh đúng; từ chối cấu trúc bất thường. |
-| **Phiên SSO cũ** | IdP tạo token mới không có sự kiện xác thực mới. | Không dùng thời gian phát hành token để vượt yêu cầu freshness. |
-| **MFA fallback yếu** | Người dùng chọn SMS/TOTP ở cổng vốn cần phishing-resistant MFA. | Phiên không được đánh dấu đạt lớp mạnh nếu bằng chứng không thỏa. |
-| **Lỗi IdP/thiếu mapping** | OP/IdP không gửi claim hoặc đưa giá trị không hiểu. | Không fail-open; chỉ cho quyền thấp nếu chính sách đó thực sự được đáp ứng. |
+| **OIDC right class and fresh** | Verified ID Token, `acr` in allowed policy, `auth_time` sufficiently fresh. | Grant corresponding permission if all other conditions pass. |
+| **OIDC missing `acr`** | OP omits the context claim. | Do not allow operations requiring a specific authentication class. |
+| **OIDC insufficient `acr`** | Strong `acr_values` sent, but token reports password/OTP context. | Deny or step-up; never assume OP followed the request. |
+| **OIDC only `amr=["mfa"]`** | No verified phishing-resistant profile. | Do not automatically recognize phishing-resistant status. |
+| **OIDC new token, old auth** | Fresh `iat`, `auth_time` exceeds threshold. | Deny operation requiring fresh auth; require reauthentication. |
+| **OIDC forged/untrusted issuer** | Token from unconfigured OP or mismatched `iss`. | Reject regardless of how appealing `acr` looks. |
+| **OIDC wrong audience** | ID Token issued for a different client. | Reject token. |
+| **OIDC wrong state/nonce** | Callback mismatches transaction or nonce mismatches when applicable. | Reject and log security event. |
+| **OIDC invalid signature/algorithm** | Tampered token or algorithm outside allowlist. | Reject; never arbitrarily accept `"alg": "none"`. |
+| **OIDC IdP switch** | Two issuers return the same `acr` string under different profiles. | Apply per-issuer mapping; do not share default assurance. |
+| **SAML right context** | Assertion from trusted IdP, valid audience and `AuthnContextClassRef`. | Grant access when context/time/permissions pass. |
+| **SAML strong request, weak assertion** | Strong `RequestedAuthnContext`, weak returned `AuthnContext`. | Do not grant high privilege. |
+| **SAML ForceAuthn fails to elevate method** | Reauthentication requested, insufficient context returned. | Deny/step-up; do not treat ForceAuthn as proof of MFA. |
+| **SAML mismatched `InResponseTo`** | Assertion does not match a pending request. | Reject per chosen profile and replay protection. |
+| **SAML wrong audience/recipient** | Assertion meant for another SP or endpoint. | Reject. |
+| **SAML expired/replayed** | `NotOnOrAfter` passed or same assertion ID reused. | Reject; do not reuse assertion. |
+| **SAML XML signature wrapping** | One valid subtree signed, application reads context from another. | Accept content only from properly verified assertion; reject malformed structures. |
+| **Stale SSO session** | IdP mints a new token without a new authentication event. | Do not use token issuance time to satisfy freshness requirements. |
+| **Weak MFA fallback** | User selects SMS/TOTP on a portal requiring phishing-resistant MFA. | Session must not be marked as meeting the strong class if evidence falls short. |
+| **IdP error / unmapped value** | OP/IdP omits claims or sends unrecognized values. | Do not fail open; allow low privilege only if that policy is genuinely met. |
 
-### 16.1. Kiểm thử cả bên phát hành và bên nhận
+### 16.1. Test both the issuer and the receiver
 
-**Bên IdP/OP:** với từng phương thức đăng nhập thực tế, xác nhận **đúng ngữ cảnh** được đưa vào token/assertion và đúng thời điểm. Kiểm tra tình huống sử dụng phiên cũ, fallback, recovery và tài khoản có nhiều authenticator.
+**On the IdP/OP side:** for every real login method, confirm the **exact context** is placed into the token/assertion with the right timestamp. Test stale sessions, fallbacks, recovery, and accounts with multiple authenticators.
 
-**Bên RP/SP:** xác nhận chỉ những giá trị **đã được kiểm chứng và ánh xạ rõ** mới cấp quyền. Kiểm thử thiếu claim, sai issuer, sai audience, sai thời gian và assertion/token bị sửa.
+**On the RP/SP side:** confirm only **verified and explicitly mapped** values grant access. Test missing claims, wrong issuers, wrong audiences, skewed/stale timestamps, and tampered assertions/tokens.
 
-**Trong luồng end-to-end:** đảm bảo khi người dùng muốn mở tài nguyên mạnh, RP/SP thực sự **yêu cầu và kiểm tra** phương thức phù hợp; không chỉ thử đăng nhập bình thường.
+**In end-to-end flows:** ensure that when a user attempts to open a high-assurance resource, the RP/SP genuinely **requests and verifies** the appropriate method, rather than merely testing normal login.
 
-## 17. Ba tình huống ra quyết định và bài tập
+## 17. Three Decision Scenarios and Exercises
 
-### Tình huống A – Có `amr` nhưng không có `acr` đáng tin
+### Scenario A – `amr` present without a trusted `acr`
 
-Một ứng dụng nhận ID Token có:
+An application receives an ID Token containing:
 
 ```json
 {
@@ -652,81 +652,81 @@ Một ứng dụng nhận ID Token có:
 }
 ```
 
-Giả sử những claim cần thiết khác của ID Token đầy đủ và hợp lệ, ứng dụng đang yêu cầu **phishing-resistant MFA**.
+Assume all other required ID Token claims are complete and valid, and the application requires **phishing-resistant MFA**.
 
-**Câu hỏi:** có được cấp quyền chỉ vì có `"mfa"` không? Cần thêm dữ liệu gì? Nếu OP không phát `acr` đáng tin, ứng dụng nên làm gì?
+**Questions:** should permission be granted merely because `"mfa"` is present? What additional data is needed? If the OP does not emit a trusted `acr`, what should the application do?
 
-**Gợi ý:** `amr` mô tả phương thức nhưng không tự chứng nhận chống phishing. Cần một profile ngữ cảnh có ngữ nghĩa thỏa thuận hoặc cách kiểm chứng tương đương, và từ chối/step-up khi thiếu bằng chứng.
+**Hint:** `amr` describes methods but does not certify phishing resistance. You need a context profile with agreed semantics or equivalent verification, and must deny or step-up when evidence is missing.
 
-### Tình huống B – `ForceAuthn` không đủ
+### Scenario B – `ForceAuthn` is not enough
 
-Một SP gửi `AuthnRequest ForceAuthn="true"` và yêu cầu ngữ cảnh tổ chức định nghĩa là `urn:example:auth:prf`. IdP cho người dùng nhập lại mật khẩu rồi trả `AuthnContextClassRef` chỉ thể hiện mật khẩu.
+An SP sends `AuthnRequest ForceAuthn="true"` and requests an organization-defined context `urn:example:auth:prf`. The IdP prompts the user to re-enter their password and returns an `AuthnContextClassRef` indicating password only.
 
-**Câu hỏi:** người dùng vừa xác thực lại có đủ chưa? SP phải kiểm tra trường nào? Có nên coi `ForceAuthn` là đảm bảo luôn đạt ngữ cảnh yêu cầu?
+**Questions:** is having just reauthenticated sufficient? Which fields must the SP inspect? Should `ForceAuthn` be treated as guaranteeing the requested context was achieved?
 
-**Gợi ý:** freshness và mức bảo đảm là hai điều kiện **độc lập**. Cần kiểm tra `AuthnInstant` và `AuthnContext` thực tế; không cấp quyền nếu thiếu một trong các điều kiện bắt buộc.
+**Hint:** freshness and assurance level are two **independent** conditions. Both `AuthnInstant` and actual `AuthnContext` must be verified; do not grant permission if either mandatory condition fails.
 
-### Tình huống C – Hai IdP dùng cùng tên context
+### Scenario C – Two IdPs using the same context name
 
-IdP-A chỉ phát giá trị `urn:example:high` khi người dùng dùng authenticator mật mã chống phishing. IdP-B phát cùng giá trị khi người dùng dùng mật khẩu + SMS OTP.
+IdP-A only emits `urn:example:high` when the user uses a phishing-resistant cryptographic authenticator. IdP-B emits the same value when the user uses password + SMS OTP.
 
-**Câu hỏi:** RP có thể lưu một mapping chung cho cả hai không? Nên thiết kế key ánh xạ thế nào? Khi phát hiện IdP-B có ngữ nghĩa yếu hơn, cần kiểm tra các phiên cũ ra sao?
+**Questions:** can the RP store one shared mapping for both? How should the mapping key be designed? Upon discovering IdP-B has weaker semantics, how should existing sessions be reviewed?
 
-**Gợi ý:** mapping theo **(issuer, context value)** và hợp đồng chính sách; nếu có sự cố phát hành sai, cần đánh giá các phiên và quyền đã cấp.
+**Hint:** map by **(issuer, context value)** and policy contract; if mis-issuance occurred, audit existing sessions and granted privileges.
 
-### Bài tập thiết kế: một policy, hai giao thức
+### Design exercise: one policy, two protocols
 
-Thiết kế một ứng dụng quản trị giả định có yêu cầu:
+Design a hypothetical administrative application with these requirements:
 
-- Chỉ nhận đăng nhập từ hai issuer đã được phê duyệt.
-- Trước khi đổi quyền, người dùng phải xác thực **chống phishing** trong vòng **5 phút**.
-- Một phiên ở mức thấp được phép đọc tin tức nội bộ, **không** được đổi quyền.
-- Thiếu ngữ cảnh hoặc ngữ cảnh không hiểu phải được từ chối cho thao tác cao.
+- Accept logins only from two approved issuers.
+- Before changing permissions, the user must have **phishing-resistant** authentication within **5 minutes**.
+- A low-assurance session may read internal news, **not** change permissions.
+- Missing or unrecognized context must be denied for high-privilege operations.
 
-Hãy viết:
+Write out:
 
-1. Bảng ánh xạ tối thiểu cho OIDC `acr` và SAML `AuthnContextClassRef`.
-2. Yêu cầu OIDC `acr_values`/`max_age` và SAML `RequestedAuthnContext`/`ForceAuthn`.
-3. Kiểm tra kết quả bắt buộc sau khi nhận ID Token/Assertion.
-4. Các bước xử lý khi IdP không thể đáp ứng.
-5. Năm tình huống test âm tính: thiếu claim, sai issuer, quá cũ, lớp không đủ, assertion/token bị phát lại.
+1. A minimal mapping table for OIDC `acr` and SAML `AuthnContextClassRef`.
+2. OIDC `acr_values`/`max_age` and SAML `RequestedAuthnContext`/`ForceAuthn` requests.
+3. Mandatory checks upon receiving the ID Token/Assertion.
+4. Handling steps when the IdP cannot satisfy the request.
+5. Five negative test cases: missing claim, wrong issuer, too old, insufficient class, replayed assertion/token.
 
-**Không dùng token, chứng thư ký riêng, cookie phiên hoặc credential tài khoản thật** trong bài tập.
+**Never use real tokens, private signing certificates, session cookies, or real account credentials** in exercises.
 
-## 18. Checklist thiết kế và nghiệm thu tích hợp định danh
+## 18. Identity Integration Design and Acceptance Checklist
 
-- [ ] Có **hợp đồng tin cậy theo từng issuer/IdP** cho ý nghĩa của `acr`, `amr`, `AuthnContext` và các claim/attribute phụ trợ.
-- [ ] Quy định rõ tài nguyên/tác vụ nào cần **AAL, phishing resistance và freshness**; không đánh đồng các thuộc tính.
-- [ ] RP xác minh OIDC ID Token đầy đủ: chữ ký/thuật toán, `iss`, `aud`, thời gian, `state`/`nonce` và flow phù hợp.
-- [ ] SP xác minh SAML: chữ ký đúng phần dữ liệu, issuer, audience, destination, recipient, `InResponseTo`, thời hạn và replay.
-- [ ] Ngữ cảnh được đọc từ **kết quả đã xác minh**, không phải từ tham số request hoặc dữ liệu client tự gửi.
-- [ ] OIDC RP kiểm tra `acr` thực tế sau `acr_values`/`claims`; không xem yêu cầu là bằng chứng.
-- [ ] SAML SP kiểm tra `AuthnContextClassRef` thực tế sau `RequestedAuthnContext`.
-- [ ] `auth_time` và `AuthnInstant` được dùng cho thời gian xác thực; không lấy `iat`/`IssueInstant` thay thế.
-- [ ] `prompt=login` hoặc `ForceAuthn` không tự được coi là bằng chứng dùng đúng phương thức MFA.
-- [ ] Giá trị thiếu/không hiểu/sai issuer **không mặc định là bảo đảm cao**.
-- [ ] Không suy ra phishing resistance từ `amr=["mfa"]` hoặc chuỗi context có tên “strong”.
-- [ ] Ánh xạ định danh ổn định theo issuer/subject, không chỉ email dễ thay đổi.
-- [ ] Bên phát hành được kiểm thử với **mọi phương thức thực tế**, gồm fallback và recovery.
-- [ ] Phiên RP/SP, refresh token và logout/thu hồi được quản lý theo chính sách riêng.
-- [ ] Có kiểm thử step-up trên hành động nhạy cảm; không cấp quyền mạnh từ phiên mức thấp.
-- [ ] Có giám sát lỗi claim/mapping và thay đổi policy IdP, nhưng **không ghi token/assertion nguyên văn vào log**.
-- [ ] Có tài liệu phương án từ chối/hỗ trợ người dùng khi IdP không đáp ứng yêu cầu.
+- [ ] A **per-issuer/IdP trust contract** exists defining `acr`, `amr`, `AuthnContext`, and supporting claims/attributes.
+- [ ] Clearly specified which resources/operations require **AAL, phishing resistance, and freshness** without conflating these properties.
+- [ ] RP fully validates OIDC ID Tokens: signature/algorithm, `iss`, `aud`, timestamps, `state`/`nonce`, and appropriate flow.
+- [ ] SP validates SAML: signature over the exact data subtree, issuer, audience, destination, recipient, `InResponseTo`, expiration, and replay.
+- [ ] Context is read from the **verified result**, never from request parameters or client-supplied data.
+- [ ] OIDC RP checks actual `acr` after sending `acr_values`/`claims`; does not treat the request as proof.
+- [ ] SAML SP checks actual `AuthnContextClassRef` after sending `RequestedAuthnContext`.
+- [ ] `auth_time` and `AuthnInstant` are used for authentication timestamps; `iat`/`IssueInstant` are not substituted.
+- [ ] `prompt=login` or `ForceAuthn` is not treated as proof of using the right MFA method.
+- [ ] Missing/unrecognized/wrong-issuer values **do not default to high assurance**.
+- [ ] Phishing resistance is never inferred from `amr=["mfa"]` or context strings containing “strong”.
+- [ ] Identity mapping is stable per issuer/subject, not solely mutable email addresses.
+- [ ] The issuing side is tested across **all real methods**, including fallbacks and recovery.
+- [ ] RP/SP sessions, refresh tokens, and logout/revocation are managed under dedicated policies.
+- [ ] Step-up is tested on sensitive actions; high privileges are never granted from low-assurance sessions.
+- [ ] Claim/mapping errors and IdP policy changes are monitored **without logging raw tokens/assertions**.
+- [ ] Rejection/user-support procedures are documented when the IdP cannot meet requirements.
 
-## 19. Tài liệu tham khảo và kết luận
+## 19. References and Conclusion
 
-Tài liệu tiêu chuẩn để đối chiếu khi triển khai:
+Standard references to consult during implementation:
 
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID Token, `acr`, `amr`, `auth_time`, `acr_values`, `claims`, `max_age`, `prompt` và quy trình xác minh.
-- [IETF RFC 8176 – Authentication Method Reference Values](https://datatracker.ietf.org/doc/html/rfc8176): registry và ý nghĩa của các giá trị `amr` thường dùng.
-- [OASIS – SAML 2.0 Core](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf): `AuthnStatement`, `AuthnContext`, `RequestedAuthnContext`, `ForceAuthn`, `AuthnInstant` và assertion conditions.
-- [OASIS – SAML 2.0 Profiles](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf): quy trình Web Browser SSO, yêu cầu SP/IdP và xử lý khẳng định.
-- [OASIS – SAML 2.0 Bindings](https://docs.oasis-open.org/security/saml/v2.0/saml-bindings-2.0-os.pdf): cách vận chuyển SAML request/response và các ràng buộc giao thức.
-- [REFEDS MFA Profile](https://refeds.org/profile/mfa): ví dụ profile federation quy ước lớp MFA theo ngữ nghĩa có kiểm soát.
-- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): mức AAL, thuộc tính phương thức, tính chống phishing và thời gian xác thực lại.
-- [NIST SP 800-63C-4 – Federation and Assertions](https://pages.nist.gov/800-63-4/sp800-63c.html): nguyên tắc liên kết định danh, khẳng định và bảo vệ kết quả xác thực trong federation.
-- [IETF RFC 9700 – OAuth 2.0 Security Best Current Practice](https://datatracker.ietf.org/doc/html/rfc9700): nguyên tắc an toàn OAuth liên quan code flow, token và ranh giới tin cậy.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID Token, `acr`, `amr`, `auth_time`, `acr_values`, `claims`, `max_age`, `prompt`, and validation steps.
+- [IETF RFC 8176 – Authentication Method Reference Values](https://datatracker.ietf.org/doc/html/rfc8176): registry and meanings of common `amr` values.
+- [OASIS – SAML 2.0 Core](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf): `AuthnStatement`, `AuthnContext`, `RequestedAuthnContext`, `ForceAuthn`, `AuthnInstant`, and assertion conditions.
+- [OASIS – SAML 2.0 Profiles](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf): Web Browser SSO flows, SP/IdP requirements, and assertion handling.
+- [OASIS – SAML 2.0 Bindings](https://docs.oasis-open.org/security/saml/v2.0/saml-bindings-2.0-os.pdf): SAML request/response transport and protocol bindings.
+- [REFEDS MFA Profile](https://refeds.org/profile/mfa): example federation profile standardizing an MFA class under controlled semantics.
+- [NIST SP 800-63B-4 – Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): AAL tiers, method properties, phishing resistance, and reauthentication windows.
+- [NIST SP 800-63C-4 – Federation and Assertions](https://pages.nist.gov/800-63-4/sp800-63c.html): principles for identity linking, assertions, and protecting authentication outcomes in federation.
+- [IETF RFC 9700 – OAuth 2.0 Security Best Current Practice](https://datatracker.ietf.org/doc/html/rfc9700): OAuth security principles covering code flow, tokens, and trust boundaries.
 
-**Kết luận:** OIDC và SAML đều có phương tiện để **truyền ngữ cảnh xác thực** từ IdP/OP đến RP/SP, nhưng chúng không tự quyết định một phiên đã đạt MFA mạnh. Ứng dụng phải **xác minh kết quả được ký**, hiểu chính xác ý nghĩa từng giá trị theo issuer, kiểm tra **lớp xác thực và độ mới**, rồi mới cấp quyền theo yêu cầu của tài nguyên.
+**Conclusion:** both OIDC and SAML provide mechanisms to **convey authentication context** from the IdP/OP to the RP/SP, yet neither automatically determines that a session achieved strong MFA. Applications must **verify the signed result**, understand the exact per-issuer meaning of every value, check **the authentication class and freshness**, and only then authorize access according to resource requirements.
 
-Điểm quyết định là **ngữ cảnh đã thực sự được xác minh**, không phải mức mạnh mà ứng dụng từng yêu cầu hoặc tên phương thức xuất hiện trong token. Khi thiếu bằng chứng hoặc IdP không đáp ứng yêu cầu, cách an toàn là **từ chối quyền cao hoặc yêu cầu step-up**, chứ không hạ chính sách một cách âm thầm.
+The decisive factor is the **context that was actually verified**, not the strength the application originally requested or method names appearing inside a token. When evidence is missing or the IdP cannot meet requirements, the safe behavior is to **deny high privilege or require step-up**, never to quietly downgrade policy.

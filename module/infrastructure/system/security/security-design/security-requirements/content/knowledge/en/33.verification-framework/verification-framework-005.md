@@ -1,333 +1,333 @@
-# Yêu cầu kiến trúc và thiết kế
+# Architecture and Design Requirements
 
-## 1. Kiểm chứng kiến trúc bắt đầu từ yêu cầu, rủi ro và bằng chứng
+## 1. Architecture Verification Starts from Requirements, Risks, and Evidence
 
-Trong chương **Verification framework**, yêu cầu kiến trúc và thiết kế xác định những thuộc tính bảo mật mà cấu trúc hệ thống, cách các thành phần tương tác và cách xử lý trạng thái phải bảo đảm.
+In the **Verification framework** chapter, architecture and design requirements define the security properties that system structure, component interactions, and state handling must guarantee.
 
-Một ứng dụng có thể sử dụng các thành phần riêng lẻ được cấu hình đúng nhưng vẫn có đường bỏ qua kiểm soát: API chính kiểm tra quyền, còn worker tin mọi message; dữ liệu gốc được bảo vệ, còn file xuất tải trực tiếp từ object storage; policy mới có hiệu lực ở một instance nhưng cache cũ tiếp tục cấp quyền.
+An application can use individually well-configured components yet still contain control-bypass paths: the main API checks permissions while the worker trusts every message; primary data is protected while exported files are downloaded directly from object storage; a new policy takes effect on one instance while a stale cache keeps granting access.
 
-Vì thế, kiểm chứng kiến trúc cần trả lời:
+Therefore, architecture verification must answer:
 
-- Những tài sản, chủ thể, luồng dữ liệu và ranh giới tin cậy nào thuộc phạm vi?
-- Yêu cầu nào được thực thi tại đâu, bằng dữ liệu có thẩm quyền nào?
-- Có đường khác tới tài nguyên mà không đi qua kiểm soát không?
-- Khi phụ thuộc lỗi, trạng thái thay đổi hoặc hệ thống phục hồi, thuộc tính bảo mật còn giữ được không?
-- Bằng chứng nào cho phép kết luận về thiết kế và bằng chứng nào xác nhận implementation?
+- Which assets, subjects, data flows, and trust boundaries are in scope?
+- Which requirement is enforced where, and using what authoritative data?
+- Are there alternate paths to resources that bypass controls?
+- When dependencies fail, states change, or the system recovers, are security properties preserved?
+- Which evidence allows concluding on design, and which confirms implementation?
 
-OWASP SAMM mô tả Architecture Assessment theo hướng đối chiếu kiến trúc với yêu cầu và các đe dọa cần xử lý. Việc rà thành phần phải đi cùng xem xét interface và luồng tương tác. [OWASP SAMM: Architecture Assessment](https://owaspsamm.org/model/verification/architecture-assessment/)
+OWASP SAMM describes Architecture Assessment as comparing architecture against requirements and threats to be mitigated. Component reviews must go hand in hand with inspecting interfaces and interaction flows. [OWASP SAMM: Architecture Assessment](https://owaspsamm.org/model/verification/architecture-assessment/)
 
-Chuỗi cần giữ trong bài học là:
+The chain to preserve in this lesson is:
 
-**Tài sản và mục tiêu → đe dọa → yêu cầu → quyết định thiết kế → điểm thực thi → phương pháp kiểm chứng → bằng chứng → kết luận có phạm vi.**
+**Assets and objectives → threats → requirements → design decisions → enforcement points → verification methods → evidence → scoped conclusion.**
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Viết yêu cầu kiến trúc cụ thể thay cho các khẩu hiệu như “an toàn nhiều lớp”.
-- Lập hồ sơ thành phần, interface, dữ liệu và giả định.
-- Đặc tả danh tính, quyền, dữ liệu, logging, trạng thái lỗi và phục hồi xuyên thành phần.
-- Thiết kế review và kiểm thử để phát hiện đường bỏ qua kiểm soát.
-- Phân biệt đầy đủ hồ sơ, thiết kế đáp ứng và implementation đã được xác minh.
-- Quản lý thay đổi, ngoại lệ và giới hạn của kết luận kiểm chứng.
+- Write concrete architecture requirements instead of slogans like "defense in depth."
+- Profile components, interfaces, data, and assumptions.
+- Specify identity, permissions, data, logging, failure states, and recovery across components.
+- Design reviews and tests to uncover control-bypass paths.
+- Distinguish complete documentation, compliant design, and verified implementation.
+- Manage changes, exceptions, and verification conclusion limits.
 
-Các ID, thời hạn và kiến trúc bên dưới là ví dụ thiết kế. Chúng không phải yêu cầu áp dụng mặc định cho mọi hệ thống.
+The IDs, deadlines, and architectures below are design examples. They are not default requirements for every system.
 
-## 2. Phân biệt mục tiêu, yêu cầu, thiết kế và kết luận kiểm chứng
+## 2. Distinguishing Objectives, Requirements, Design, and Verification Conclusions
 
-### 2.1. Bốn lớp thông tin khác nhau
+### 2.1. Four Distinct Information Layers
 
-| Lớp | Ví dụ | Cách sử dụng |
+| Layer | Example | Usage |
 |---|---|---|
-| Mục tiêu/rủi ro | Ngăn truy cập tài liệu giữa các tenant | Giải thích vì sao cần kiểm soát |
-| Yêu cầu | Mọi lần đọc tài liệu phải có quyết định quyền cho đúng chủ thể, tenant, tài nguyên và hành động | Xác định hành vi bắt buộc và phạm vi |
-| Thiết kế | API và worker có điểm kiểm tra quyền; storage riêng tư; kết quả xuất đi qua đường kiểm soát | Xác định cách đáp ứng và các giả định |
-| Bằng chứng/kết luận | Review các đường dữ liệu, cấu hình triển khai và test sai tenant/sai quyền | Xác định đã kiểm tra điều gì, trên phiên bản nào |
+| Objective/risk | Prevent cross-tenant document access | Explains why controls are needed |
+| Requirement | Every document read must have an authorization decision for exact subject, tenant, resource, and action | Defines mandatory behavior and scope |
+| Design | API and worker have permission checkpoints; private storage; exports flow through controlled path | Specifies how to satisfy and assumptions |
+| Evidence/conclusion | Data-path reviews, deployment configs, and wrong-tenant/unauthorized tests | States what was checked, on which version |
 
-Câu “dùng microservices”, “đặt sau gateway” hoặc “có service mesh” mô tả lựa chọn kiến trúc hoặc thành phần. Chúng chưa đủ để kết luận thuộc tính bảo mật được đáp ứng.
+Phrases like "uses microservices," "behind a gateway," or "has a service mesh" describe architectural or component choices. They are insufficient to conclude a security property is met.
 
-Một kiến trúc nguyên khối theo module vẫn có thể thực thi yêu cầu đúng. Một hệ thống nhiều service vẫn có thể thiếu kiểm soát ở một đường gọi. Cần đánh giá điểm thực thi và bằng chứng theo mục tiêu, không chỉ tên công nghệ.
+A modular monolith can still enforce requirements properly. A multi-service system can still lack controls on one call path. Enforcement points and evidence must be evaluated against objectives, not technology names.
 
-### 2.2. Yêu cầu tốt cần có những phần nào?
+### 2.2. What Parts Does a Good Requirement Need?
 
-Một bản ghi có thể cần:
+A record may need:
 
-- ID, revision và nguồn rủi ro/mục tiêu.
-- Tài nguyên, chủ thể, interface và môi trường trong scope.
-- Điều kiện đầu vào và nguồn dữ liệu có thẩm quyền.
-- Hành vi bắt buộc, các bất biến và cận thời gian/tài nguyên nếu có.
-- Hành vi khi thiếu dữ liệu, lỗi phụ thuộc hoặc trạng thái không xác định.
-- Điểm thực thi dự kiến và owner.
-- Phương pháp kiểm chứng, tiêu chí chấp nhận và evidence cần có.
-- Giả định, giới hạn, điều kiện áp dụng và sự kiện cần đánh giá lại.
+- ID, revision, and risk/objective source.
+- In-scope resources, subjects, interfaces, and environments.
+- Input preconditions and authoritative data sources.
+- Mandatory behavior, invariants, and time/resource bounds if applicable.
+- Behavior upon missing data, dependency failure, or unknown state.
+- Intended enforcement points and owner.
+- Verification methods, acceptance criteria, and required evidence.
+- Assumptions, limits, applicability conditions, and re-evaluation triggers.
 
-Một yêu cầu có thể ở mức kiến trúc nhưng vẫn phải kiểm chứng được. Ví dụ, “mọi đường đọc tài liệu được bảo vệ đều đi qua kiểm tra quyền” có thể được đánh giá bằng kiểm kê đường vào, phân tích thiết kế, review implementation và test các đường bypass.
+A requirement can be architectural while still remaining verifiable. For example, "all protected document read paths go through authorization checks" can be assessed via entry-point inventory, design analysis, implementation review, and bypass-path testing.
 
-### 2.3. Sử dụng framework có phiên bản
+### 2.3. Using Versioned Frameworks
 
-ASVS cung cấp yêu cầu cho thiết kế, phát triển và kiểm thử ứng dụng web/web service. Khi dùng nó làm baseline, hồ sơ phải xác định phiên bản, yêu cầu áp dụng, phần bổ sung theo rủi ro và cách ánh xạ. [OWASP ASVS: Overview](https://asvs.owasp.org/)
+ASVS provides requirements for designing, developing, and testing web applications/services. When used as a baseline, the profile must state version, applicable requirements, risk-based additions, and mapping rules. [OWASP ASVS: Overview](https://asvs.owasp.org/)
 
-ID và cách phân nhóm có thể thay đổi giữa các phiên bản. Nên dùng tham chiếu có phiên bản khi ánh xạ một yêu cầu, đồng thời giữ yêu cầu riêng của hệ thống. [OWASP ASVS: How to reference requirements](https://github.com/OWASP/ASVS#how-to-reference-asvs-requirements)
+IDs and grouping can change across versions. Versioned references should be used when mapping a requirement while retaining system-specific requirements. [OWASP ASVS: How to reference requirements](https://github.com/OWASP/ASVS#how-to-reference-asvs-requirements)
 
-Trong bài, các mã ARC là mã nội bộ minh họa; không được diễn giải chúng như mã ASVS hoặc tuyên bố đã đạt một mức kiểm chứng của chuẩn.
+In this lesson, `ARC` IDs are illustrative internal IDs; they must not be interpreted as ASVS IDs or used to claim achievement of a standard verification level.
 
-Một mục được đánh dấu không áp dụng cần lý do và bằng chứng phạm vi. Nếu hệ thống phụ thuộc một dịch vụ bên ngoài để thực thi kiểm soát, việc không sở hữu dịch vụ đó không tự làm yêu cầu biến mất.
+An item marked not applicable needs rationale and scope evidence. If the system relies on an external service to enforce a control, not owning that service does not make the requirement vanish.
 
-## 3. Xây dựng mô hình đủ để kiểm chứng
+## 3. Building a Model Sufficient for Verification
 
-### 3.1. Phạm vi nhiều hơn sơ đồ thành phần
+### 3.1. Scope Is More Than a Component Diagram
 
-Hồ sơ kiến trúc cần tối thiểu những góc nhìn phù hợp:
+An architecture profile needs at least the appropriate viewpoints:
 
-| Góc nhìn | Nội dung cần có |
+| Viewpoint | Required Content |
 |---|---|
-| Ngữ cảnh | Người dùng, hệ thống ngoài, dữ liệu và mục tiêu nghiệp vụ |
-| Thành phần | API, worker, datastore, queue, identity, key/secret service và audit |
-| Interface | Protocol, caller, dữ liệu vào/ra, cơ chế danh tính và kiểm soát |
-| Luồng dữ liệu | Dữ liệu đi qua đâu, nơi lưu tạm, nơi biến đổi, đích xuất |
-| Triển khai | Đường vào thực tế, network exposure, danh tính workload và quyền |
-| Trạng thái | Job, session, policy revision, hiệu lực quyền, retry và thu hồi |
-| Vận hành | Quản trị, chẩn đoán, backup, recovery và đường khẩn cấp |
-| Quyết định | ADR, lựa chọn thay thế, trade-off và giả định cần giữ |
+| Context | Users, external systems, data, and business goals |
+| Components | API, worker, datastore, queue, identity, key/secret service, and audit |
+| Interfaces | Protocols, callers, input/output data, identity mechanisms, and controls |
+| Data flows | Where data travels, temporary storage, transformations, output targets |
+| Deployment | Actual ingress paths, network exposure, workload identities, and permissions |
+| State | Jobs, sessions, policy revisions, permission validity, retries, and revocation |
+| Operations | Admin, diagnostics, backups, recovery, and break-glass paths |
+| Decisions | ADRs, evaluated alternatives, trade-offs, and maintained assumptions |
 
-Một luồng chỉ có trên sơ đồ logic nhưng khác topology triển khai cần được làm rõ. Đường truy cập trực tiếp, interface quản trị hoặc cơ chế khôi phục có thể mở đường tới dữ liệu ngoài luồng chính.
+A flow present only on a logical diagram that differs from deployment topology must be clarified. Direct access paths, admin interfaces, or recovery mechanisms may open routes to data outside the primary flow.
 
-OWASP SAMM Architecture Validation đề cập cả interface nội bộ, bên ngoài và cách yêu cầu được đáp ứng qua tương tác giữa các thành phần. [OWASP SAMM: Architecture Validation](https://owaspsamm.org/model/verification/architecture-assessment/stream-a/)
+OWASP SAMM Architecture Validation covers internal and external interfaces and how requirements are met through component interactions. [OWASP SAMM: Architecture Validation](https://owaspsamm.org/model/verification/architecture-assessment/stream-a/)
 
-### 3.2. Tình huống minh họa: xuất tài liệu đa tenant
+### 3.2. Illustrative Scenario: Multi-Tenant Document Export
 
-Ứng dụng cho người dùng yêu cầu xuất một tài liệu. API tạo job, worker đọc dữ liệu và sinh file. Người dùng tải kết quả khi job hoàn tất.
+The application lets users request a document export. The API creates a job; the worker reads data and generates a file. Users download the result when the job finishes.
 
 ```mermaid
 flowchart LR
-    U["Người dùng / client"] --> G["Gateway"]
-    G --> A["API tài liệu"]
-    A --> P["Quyết định quyền / policy"]
-    A --> Q["Queue job"]
-    Q --> W["Worker xuất tài liệu"]
+    U["User / client"] --> G["Gateway"]
+    G --> A["Document API"]
+    A --> P["Authorization decision / policy"]
+    A --> Q["Job queue"]
+    Q --> W["Export worker"]
     W --> P
-    A --> D["Kho dữ liệu tài liệu"]
+    A --> D["Document datastore"]
     W --> D
-    W --> O["Object storage kết quả"]
+    W --> O["Output object storage"]
     A --> O
     A --> L["Audit"]
     W --> L
-    A --> K["Khóa / secret"]
+    A --> K["Keys / secrets"]
     W --> K
 ```
 
-Sơ đồ cho biết các tương tác dự kiến, chưa mô tả đầy đủ ranh giới tin cậy hoặc chứng minh các mũi tên có kiểm soát. Phải bổ sung hợp đồng cho từng interface.
+The diagram shows intended interactions, not complete trust boundaries or proof that arrows are controlled. Contracts must be added for each interface.
 
-Ví dụ:
+For example:
 
-| Luồng | Dữ liệu/đặc quyền | Câu hỏi kiểm chứng |
+| Flow | Data/Privilege | Verification Questions |
 |---|---|---|
-| Client → API | Session/token, document ID, yêu cầu xuất | Danh tính từ đâu; ai quyết định tenant và quyền? |
-| API → Queue | Job ID, tài nguyên, hành động, ngữ cảnh người yêu cầu | Ai được gửi; payload có thể bị sửa/phát lại không? |
-| Queue → Worker | Job và trạng thái xử lý | Worker xác minh nguồn và quyền còn hiệu lực thế nào? |
-| Worker → Datastore | Nội dung tài liệu | Quyền workload và scope dữ liệu có quá rộng không? |
-| Worker → Storage | File xuất và metadata | Ai đọc được; khi nào file được công bố? |
-| API → Storage | Kết quả dùng để trả cho người gọi | Quyền tải được đánh giá theo tài liệu/job nào? |
-| Workload → Audit | Chủ thể, tài nguyên, hành động và kết quả | Có lọc dữ liệu; khi audit lỗi xử lý thế nào? |
-| Recovery → Datastore/Queue | Bản sao cũ và job cũ | Có khôi phục quyền đã thu hồi hoặc chạy lại tác vụ trái phép không? |
+| Client → API | Session/token, document ID, export request | Where does identity come from; who decides tenant and permissions? |
+| API → Queue | Job ID, resource, action, requester context | Who can publish; can payload be tampered/replayed? |
+| Queue → Worker | Job and processing state | How does worker verify origin and current permission validity? |
+| Worker → Datastore | Document contents | Are workload permissions and data scope overly broad? |
+| Worker → Storage | Exported file and metadata | Who can read; when is the file published? |
+| API → Storage | Result returned to caller | Against which document/job are download permissions evaluated? |
+| Workload → Audit | Subject, resource, action, and outcome | Is data filtered; how are audit failures handled? |
+| Recovery → Datastore/Queue | Old snapshots and old jobs | Could revoked permissions be restored or unauthorized tasks rerun? |
 
-### 3.3. Ranh giới tin cậy phải có lý do
+### 3.3. Trust Boundaries Must Have Justification
 
-Cùng một mạng hoặc cùng cluster không tự chứng minh caller đáng tin. NIST Zero Trust Architecture nêu rằng vị trí mạng hay quyền sở hữu thiết bị không tự tạo sự tin cậy mặc định. [NIST SP 800-207](https://csrc.nist.gov/pubs/sp/800/207/final)
+Being on the same network or cluster does not prove a caller is trustworthy. NIST Zero Trust Architecture states that network location or device ownership does not establish implicit trust. [NIST SP 800-207](https://csrc.nist.gov/pubs/sp/800/207/final)
 
-Trong ví dụ:
+In the example:
 
-- Header tenant từ client là dữ liệu đầu vào, cần đối chiếu với danh tính và quyền.
-- Danh tính gateway không tự thay danh tính người yêu cầu tài liệu.
-- Quyền tiêu thụ queue không tự tạo quyền đọc mọi tài liệu.
-- Key reference trong job không được tự quyết định khóa mà worker có quyền sử dụng.
-- Object ID không phải bằng chứng người gọi được tải object.
+- A tenant header from the client is input data requiring reconciliation with identity and permissions.
+- Gateway identity does not substitute for the document requester's identity.
+- Queue consumption rights do not grant rights to read all documents.
+- A key reference inside a job must not dictate which key the worker is authorized to use.
+- An object ID is not proof the caller is permitted to download the object.
 
-Đối với mỗi lần qua ranh giới, cần chỉ rõ dữ liệu nào được tin, dựa vào bằng chứng nào và ai có thể sửa nó.
+For every boundary crossing, specify which data is trusted, based on what evidence, and who can modify it.
 
-### 3.4. Đe dọa và giả định cần ghi rõ
+### 3.4. Threats and Assumptions Must Be Explicitly Recorded
 
-| Mã rủi ro | Tình huống | Tài sản/thuộc tính bị ảnh hưởng |
+| Risk ID | Scenario | Affected Assets/Properties |
 |---|---|---|
-| R-ARC-01 | Đổi tenant/document ID hoặc gọi đường nội bộ để vượt kiểm tra | Bí mật và quyền truy cập tài liệu |
-| R-ARC-02 | Message giả, bị sửa hoặc được phát lại | Tính toàn vẹn job và quyền của worker |
-| R-ARC-03 | Quyền bị thu hồi nhưng cache/job cũ tiếp tục dùng | Hiệu lực policy và dữ liệu xuất |
-| R-ARC-04 | URL tải trực tiếp bỏ qua kiểm tra quyền hiện hành | Bí mật file kết quả |
-| R-ARC-05 | Thiếu khóa hoặc lỗi phụ thuộc làm fallback không an toàn | Bảo vệ dữ liệu và bất biến bảo mật |
-| R-ARC-06 | Log, trace hoặc file tạm làm lộ nội dung/credential | Bí mật và phạm vi sao chép dữ liệu |
-| R-ARC-07 | Retry/recovery tạo output hoặc quyền ngoài dự kiến | Tính toàn vẹn trạng thái, kiểm soát chia sẻ |
-| R-ARC-08 | Kiến trúc triển khai lệch mô hình đã review | Tính áp dụng của kết luận kiểm chứng |
+| R-ARC-01 | Swapping tenant/document ID or calling internal paths to bypass checks | Document confidentiality and access rights |
+| R-ARC-02 | Forged, tampered, or replayed messages | Job integrity and worker authorization |
+| R-ARC-03 | Revoked permissions still used by stale caches/jobs | Policy enforcement and exported data |
+| R-ARC-04 | Direct download URLs bypassing current permission checks | Confidentiality of output files |
+| R-ARC-05 | Missing keys or dependency failure causing unsafe fallback | Data protection and security invariants |
+| R-ARC-06 | Logs, traces, or temp files leaking content/credentials | Confidentiality and data copy scope |
+| R-ARC-07 | Retries/recovery producing unintended outputs or permissions | State integrity, sharing controls |
+| R-ARC-08 | Deployed architecture drifts from reviewed model | Applicability of verification conclusions |
 
-Giả định như “mọi request tới storage đều qua API” phải được chứng minh bằng cấu hình/quyền và test đường trực tiếp. Nếu giả định chưa có bằng chứng, nó là khoảng trống cần xử lý.
+Assumptions like "all requests to storage go through the API" must be proven with configs/permissions and direct-path tests. An assumption lacking evidence is an open gap needing handling.
 
-## 4. Những nhóm yêu cầu cần được phân bổ trong thiết kế
+## 4. Requirement Groups Allocated Across Design
 
-### 4.1. Xác thực và ngữ cảnh danh tính
+### 4.1. Authentication and Identity Context
 
-Thiết kế phải phân biệt người dùng, service/workload và tác vụ được ủy quyền. Mỗi loại cần vòng đời và phạm vi phù hợp.
+Designs must distinguish users, services/workloads, and delegated tasks. Each needs an appropriate lifecycle and scope.
 
-Một job có thể cần lưu danh tính người khởi tạo và ngữ cảnh được bảo vệ để truy vết. Điều đó không có nghĩa quyền tại lúc enqueue luôn đủ cho mọi lần xử lý về sau.
+A job may need to store the initiator's identity and protected context for traceability. That does not mean permissions at enqueue time always suffice for all subsequent processing.
 
-Không truyền một boolean do client tự khai như isAdmin giữa các service rồi coi nó là quyết định có thẩm quyền.
+Do not pass a client-asserted boolean like `isAdmin` between services and treat it as an authoritative decision.
 
-### 4.2. Phân quyền, tenant và complete mediation
+### 4.2. Authorization, Tenancy, and Complete Mediation
 
-Cần xác định điểm kiểm tra trước hành động nhạy cảm và dữ liệu quyết định: chủ thể, tenant, tài nguyên, hành động, trạng thái và policy.
+Identify checkpoints before sensitive actions and decision inputs: subject, tenant, resource, action, state, and policy.
 
-Điểm thực thi có thể dùng thư viện chung hoặc dịch vụ policy, tùy kiến trúc. Yêu cầu là mọi đường thuộc scope đều được kiểm soát nhất quán; không nhất thiết phải triển khai một service phân quyền riêng.
+Enforcement points may use a shared library or policy service depending on architecture. The requirement is consistent control across all in-scope paths; a separate authorization service is not strictly required.
 
-Đối với tenant isolation, cần ràng buộc ngữ cảnh vào truy vấn, key storage, cache, job và kết quả. Mã hóa dữ liệu không thay cho quyết định đúng tenant.
+For tenant isolation, bind context to queries, storage keys, caches, jobs, and results. Data encryption does not substitute for correct tenant decisions.
 
-### 4.3. Dữ liệu, khóa và secret
+### 4.3. Data, Keys, and Secrets
 
-Phải chỉ rõ loại dữ liệu, nơi lưu, đường truyền và profile bảo vệ. Với dữ liệu cần mã hóa, thiết kế cần nguồn khóa, quyền dùng, rotation và khả năng đọc dữ liệu hợp lệ sau phục hồi.
+Specify data classes, storage locations, transit paths, and protection profiles. For encrypted data, designs need key sources, usage permissions, rotation, and readability of valid data after recovery.
 
-Không tự ghi plaintext khi key service lỗi. Cũng không phát sinh khóa tạm thay thế mà không có hợp đồng làm dữ liệu cũ mất khả năng khôi phục.
+Do not silently write plaintext when the key service fails. Nor generate temporary replacement keys without a contract that renders older data unrecoverable.
 
-Quyền đọc secret hoặc sử dụng khóa cần theo công việc thực tế. Giữ được tham chiếu khóa không đồng nghĩa đã có quyền sử dụng nó.
+Permission to read secrets or use keys must follow actual job needs. Holding a key reference does not equal permission to use it.
 
-### 4.4. Giới hạn đầu vào và bề mặt tấn công
+### 4.4. Input Bounds and Attack Surface
 
-Thiết kế cần biết thành phần nào kiểm tra kiểu, kích thước, định dạng và cận tài nguyên. Khi dữ liệu qua queue hoặc được giải nén/biến đổi, phải xét cận tại vị trí có ý nghĩa.
+Designs must know which component validates types, sizes, formats, and resource bounds. When data crosses queues or is decompressed/transformed, check bounds at meaningful points.
 
-Các interface quản trị, chẩn đoán và đường trực tiếp phải có policy riêng. Một endpoint tối thiểu được phép công khai không làm mọi endpoint trong cùng service được miễn kiểm soát.
+Admin, diagnostic, and direct interfaces need dedicated policies. One minimally public endpoint does not exempt other endpoints on the same service from controls.
 
-### 4.5. Audit, trạng thái lỗi và phục hồi
+### 4.5. Audit, Failure States, and Recovery
 
-Logging và audit cần mục đích, danh sách dữ liệu được ghi, quyền đọc và hành vi khi đường ghi lỗi. Không mặc định dump toàn bộ request để chứng minh đã có logging.
+Logging and auditing need purpose, recorded field lists, read permissions, and behavior when logging fails. Do not dump full requests by default just to prove logging exists.
 
-Mỗi phụ thuộc quan trọng cần hành vi suy giảm có scope: thao tác nào dừng, thao tác nào tiếp tục bằng trạng thái tin cậy còn hiệu lực và bằng chứng nào cần giữ.
+Each critical dependency needs scoped degradation behavior: which ops halt, which proceed under valid trusted state, and which evidence is retained.
 
-Backup/recovery phải xét cả policy, trạng thái thu hồi, key version, job và kết quả. Khôi phục thành công database không tự chứng minh đã giữ các bất biến bảo mật.
+Backup/recovery must cover policies, revocation states, key versions, jobs, and outputs. Successfully restoring a database does not prove security invariants were preserved.
 
-## 5. Bộ yêu cầu kiến trúc mẫu
+## 5. Sample Architecture Requirement Set
 
-### 5.1. Một yêu cầu đầy đủ
+### 5.1. A Complete Requirement
 
-**ARC-01 — Mọi đường truy cập tài liệu trong scope phải được kiểm soát**
+**ARC-01 — All In-Scope Document Access Paths Must Be Controlled**
 
-- **Rủi ro:** R-ARC-01 và R-ARC-04.
-- **Phạm vi:** đọc, xuất và tải tài liệu qua API, worker và các đường trực tiếp được hỗ trợ.
-- **Yêu cầu:** trước hành động được bảo vệ, hệ thống phải có quyết định cho đúng chủ thể hoặc ủy quyền được chấp nhận, tenant, tài nguyên và hành động.
-- **Nguồn dữ liệu:** danh tính được xác minh, metadata tài nguyên có thẩm quyền và policy còn hiệu lực; không tin chỉ riêng tenant/document ID do client gửi.
-- **Hành vi lỗi:** thiếu hoặc không xác minh được điều kiện bắt buộc thì không thực hiện hành động đó; trả kết quả công khai theo hợp đồng.
-- **Phân bổ:** API, worker, cơ chế truy cập datastore/storage và các interface quản trị liên quan.
-- **Bằng chứng:** danh mục interface, phân tích luồng, thiết kế quyết định quyền, cấu hình và test bypass.
-- **Tiêu chí chấp nhận:** thiếu danh tính, sai tenant, sai tài nguyên và gọi đường trực tiếp không cấp quyền ngoài policy.
-- **Giới hạn:** các endpoint công khai được cho phép phải được liệt kê riêng với dữ liệu/hành vi tối thiểu; không tạo ngoại lệ toàn service.
+- **Risks:** R-ARC-01 and R-ARC-04.
+- **Scope:** reading, exporting, and downloading documents via API, worker, and supported direct paths.
+- **Requirement:** prior to a protected action, the system must obtain a decision for the exact subject or accepted delegation, tenant, resource, and action.
+- **Data sources:** verified identity, authoritative resource metadata, and active policy; do not trust client-sent tenant/document IDs alone.
+- **Failure behavior:** if mandatory conditions are missing or unverifiable, do not execute the action; return public results per contract.
+- **Allocation:** API, worker, datastore/storage access mechanisms, and relevant admin interfaces.
+- **Evidence:** interface inventory, flow analysis, authorization decision design, configs, and bypass tests.
+- **Acceptance criteria:** missing identity, wrong tenant, wrong resource, and direct-path calls grant no out-of-policy access.
+- **Limits:** permitted public endpoints must be listed individually with minimal data/behavior; do not create service-wide exceptions.
 
-Yêu cầu này cần một hồ sơ đủ để đối chiếu mọi đường trong scope. Chỉ test qua gateway không đủ để kết luận về worker hoặc storage.
+This requirement needs sufficient documentation to reconcile all in-scope paths. Testing only through the gateway is insufficient to conclude on workers or storage.
 
-### 5.2. Các yêu cầu bổ sung
+### 5.2. Supplementary Requirements
 
-| ID | Yêu cầu trong tình huống minh họa | Tiêu chí chấp nhận chính |
+| ID | Requirement in Illustrative Scenario | Key Acceptance Criteria |
 |---|---|---|
-| ARC-02 | Từng interface xác minh caller và ngữ cảnh được tin, phân biệt danh tính người dùng, workload và quyền ủy nhiệm. | Header tự khai hoặc workload được cấp kết nối không tự tạo quyền người dùng. |
-| ARC-03 | Tenant/resource context được ràng buộc vào truy vấn, cache, job và kết quả theo metadata có thẩm quyền. | Đổi ID hoặc dùng cùng cache key cho tenant khác không trả dữ liệu ngoài quyền. |
-| ARC-04 | Job có định danh, nguồn tạo, tài nguyên, hành động và trạng thái được kiểm tra; message không tự cấp quyền. | Message giả, bị sửa hoặc phát lại không tạo tác vụ ngoài phạm vi. |
-| ARC-05 | Worker kiểm tra điều kiện quyền trước lần đọc nhạy cảm và trước công bố kết quả; tải kết quả cũng kiểm tra quyền hiện hành. | Thu hồi khi job đang chờ hoặc đang xử lý không làm công bố/tải mới trái policy. |
-| ARC-06 | Sau lệnh thu hồi được chấp nhận, mọi thao tác mới thuộc phạm vi phải tuân thủ policy còn hiệu lực trong 60 giây. | Bao phủ cache cũ, điểm mất kết nối, restart và mọi đường phục vụ; không chỉ node khỏe. |
-| ARC-07 | Truyền/lưu dữ liệu theo profile bảo vệ đã chọn; khóa và danh tính peer cần thiết được xác minh. | Không fallback plaintext, trust-all hoặc khóa không được cấp khi phụ thuộc lỗi. |
-| ARC-08 | Các sự kiện quản lý quyền và công bố kết quả có audit theo hợp đồng; dữ liệu bị cấm được lọc. | Có evidence về chủ thể/tài nguyên/kết quả; không ghi credential hoặc nội dung tài liệu không được phép. |
-| ARC-09 | Đầu vào, queue, parser, file tạm và output có cận tài nguyên/đơn vị và hành vi khi vượt cận. | Không để một giai đoạn hợp lệ làm giai đoạn sau dùng tài nguyên vô hạn. |
-| ARC-10 | Retry và xử lý trùng giữ bất biến quyền và trạng thái; output chỉ khả dụng khi đủ điều kiện công bố. | Không tạo thêm quyền, phát hành output dở dang hoặc bỏ kiểm tra vì job đã từng hợp lệ. |
-| ARC-11 | Recovery/rollback không tự khôi phục quyền đã thu hồi hoặc kích hoạt job bằng policy không được phép. | Khôi phục bản sao cũ phải đối soát trạng thái bảo mật trước phục vụ luồng liên quan. |
-| ARC-12 | Bằng chứng và quyết định thiết kế có subject/config/revision rõ; sai lệch triển khai được phát hiện và xử lý. | Review của revision cũ không tự áp dụng cho topology hoặc policy mới. |
-| ARC-13 | Mỗi yêu cầu có applicability, điểm thực thi, owner, phương pháp kiểm chứng và trạng thái evidence. | Thiếu bằng chứng hoặc ủy thác cho dịch vụ khác không tự thành PASS/N/A. |
-| ARC-14 | Interface quản trị/chẩn đoán và tính năng tùy chọn có default an toàn, quyền và đường truy cập được công bố. | Không tự mở endpoint nhạy cảm khi thiếu cấu hình; route mới không bỏ kiểm soát. |
+| ARC-02 | Each interface verifies caller and trusted context, distinguishing user identity, workload, and delegated authority. | Self-asserted headers or connected workloads do not create user permissions on their own. |
+| ARC-03 | Tenant/resource context is bound to queries, caches, jobs, and results from authoritative metadata. | Swapping IDs or hitting shared cache keys across tenants returns no unauthorized data. |
+| ARC-04 | Jobs have checked ID, creation origin, resource, action, and state; messages do not self-grant permissions. | Forged, tampered, or replayed messages create no out-of-scope tasks. |
+| ARC-05 | Workers check permission conditions before sensitive reads and before publishing outputs; result downloads also check current permissions. | Revocation while queued or processing causes no out-of-policy publication/new download. |
+| ARC-06 | After an accepted revocation command, all in-scope new operations obey active policy within 60 seconds. | Covers stale caches, partitioned nodes, restarts, and all serving paths; not just healthy nodes. |
+| ARC-07 | Data in transit/at rest follows the chosen protection profile; keys and required peer identities are verified. | No plaintext fallback, trust-all, or ungranted keys on dependency failure. |
+| ARC-08 | Permission management and output publication events are audited per contract; prohibited data is filtered. | Evidence of subject/resource/outcome exists; no credentials or prohibited document content logged. |
+| ARC-09 | Inputs, queues, parsers, temp files, and outputs have resource/unit bounds and overflow behavior. | One valid stage must not cause unbounded resource use in a downstream stage. |
+| ARC-10 | Retries and duplicate handling preserve permission and state invariants; outputs become available only when publish conditions hold. | No added permissions, partial output publication, or skipped checks just because a job was once valid. |
+| ARC-11 | Recovery/rollback does not auto-restore revoked permissions or trigger jobs under disallowed policies. | Restoring old snapshots must reconcile security states before serving affected flows. |
+| ARC-12 | Evidence and design decisions have clear subject/config/revision; implementation drift is detected and handled. | Reviews of older revisions do not auto-apply to new topologies or policies. |
+| ARC-13 | Each requirement has applicability, enforcement points, owner, verification method, and evidence status. | Missing evidence or delegating to another service does not turn into PASS/N/A. |
+| ARC-14 | Admin/diagnostic interfaces and optional features have secure defaults, permissions, and published access paths. | Sensitive endpoints do not auto-open when config is absent; new routes do not skip controls. |
 
-Thời hạn, phạm vi và profile phải được dự án xác nhận. Các yêu cầu không đòi mọi hệ thống dùng cùng sản phẩm hoặc topology, nhưng đòi cơ chế đã chọn chứng minh được hành vi.
+Deadlines, scope, and profiles must be confirmed by the project. Requirements do not force every system onto the same product or topology, but require the chosen mechanism to prove behavior.
 
-## 6. Phân tích thiết kế cho luồng xuất tài liệu
+## 6. Design Analysis for the Document Export Flow
 
-### 6.1. Tạo job với ngữ cảnh có thẩm quyền
+### 6.1. Creating Jobs with Authoritative Context
 
-Một thiết kế khả thi cho ví dụ:
+A viable design for the example:
 
-1. API xác minh danh tính và xác định tenant context từ nguồn được chấp nhận.
-2. API lấy metadata tài liệu và kiểm tra quyền xuất đúng tài nguyên.
-3. Job được ghi vào kho trạng thái có quyền ghi được kiểm soát, với chủ thể khởi tạo, tenant, tài nguyên, hành động và revision liên quan.
-4. Message chỉ mang thông tin cần thiết để worker tìm và đối chiếu job; queue giới hạn danh tính gửi/nhận.
-5. Worker không lấy tenant, key reference hoặc quyền mở rộng chỉ từ payload chưa được xác nhận.
+1. API verifies identity and determines tenant context from accepted sources.
+2. API fetches document metadata and checks export permission for the exact resource.
+3. Job is written to a write-controlled state store with initiator subject, tenant, resource, action, and relevant revision.
+4. Message carries only info needed for the worker to look up and reconcile the job; queue restricts sender/receiver identities.
+5. Worker does not take tenant, key reference, or expanded privileges solely from unverified payload fields.
 
-Có thể có thiết kế dùng delegation token hoặc cơ chế khác, nhưng cần xác minh issuer, audience, scope, thời hạn và liên kết tới job theo hợp đồng. Không nhất thiết truyền credential người dùng dài hạn qua queue.
+Designs may use delegation tokens or other mechanisms, but must verify issuer, audience, scope, expiration, and job binding per contract. Passing long-lived user credentials over queues is unnecessary.
 
-Lựa chọn “job ID tham chiếu record có thẩm quyền” cũng đòi hỏi bảo vệ kho record và quyền sửa. Một ID khó đoán không thay kiểm tra nguồn và scope.
+The "job ID referencing an authoritative record" option also requires protecting the record store and update permissions. An unguessable ID does not replace origin and scope checks.
 
-### 6.2. Worker thực thi theo quyền và trạng thái hiện hành
+### 6.2. Worker Execution Under Current Permissions and State
 
-Worker cần phân biệt:
+The worker must distinguish:
 
-- Quyền workload để tiêu thụ job và sử dụng hạ tầng.
-- Quyền thực hiện hành động đối với tài liệu cụ thể.
-- Trạng thái job có cho phép lần thực thi này không.
-- Điều kiện còn hiệu lực của người yêu cầu hoặc ủy quyền theo policy.
+- Workload permissions to consume jobs and use infrastructure.
+- Permission to execute the action on the specific document.
+- Whether job state permits this execution attempt.
+- Active validity conditions of the requester or delegation per policy.
 
-Trong baseline của ví dụ, khi thu hồi đã có hiệu lực tại điểm quyết định theo cận ARC-06 trước lần đọc nhạy cảm, worker không tiếp tục đọc bằng quyền cũ. Nếu quyền đổi trong lúc xử lý, cần kiểm tra lại trước công bố theo cùng hợp đồng về hiệu lực.
+In the example baseline, when revocation takes effect at the decision point per `ARC-06`'s bound before the sensitive read, the worker does not proceed using stale permissions. If permissions change during processing, re-check before publication under the same validity contract.
 
-Không thể xóa dữ liệu đã từng được đọc vào bộ nhớ chỉ bằng lệnh thu hồi. Hợp đồng phải nói rõ hành động nào bị chặn sau mốc thu hồi và cách xử lý dữ liệu tạm theo policy.
+Data already read into memory cannot be erased solely by a revocation command. Contracts must state which actions are blocked post-revocation and how temp data is handled per policy.
 
-### 6.3. Công bố output là một hành động được bảo vệ
+### 6.3. Publishing Output Is a Protected Action
 
-Một cách giữ nhất quán giữa kho job và object storage:
+One way to maintain consistency between the job store and object storage:
 
-- Worker ghi file vào vùng staging riêng tư.
-- Xác nhận output hoàn chỉnh và các điều kiện quyền/audit bắt buộc.
-- Ghi trạng thái READY cùng tham chiếu output theo cơ chế commit đã chọn.
-- API chỉ phục vụ khi trạng thái, ownership và quyền hiện hành phù hợp.
-- File mồ côi hoặc output của job thất bại vẫn riêng tư và được dọn theo policy.
+- Worker writes file to a private staging area.
+- Confirm complete output and mandatory permission/audit conditions.
+- Record `READY` state alongside output reference via the chosen commit mechanism.
+- API serves only when state, ownership, and current permissions match.
+- Orphan files or outputs from failed jobs remain private and are cleaned per policy.
 
-Không giả định transaction của database tự bao phủ object storage. Cần thiết kế thứ tự, điều kiện công bố và khôi phục giữa các bước.
+Do not assume database transactions automatically span object storage. Ordering, publication conditions, and recovery between steps must be designed.
 
-Ví dụ, nếu object upload thành công nhưng ghi READY thất bại, object không được tự trở thành công khai. Nếu READY đã ghi nhưng object không đọc được, API phải trả trạng thái lỗi hợp đồng, không trỏ sang một object khác để hoàn tất.
+For example, if object upload succeeds but recording `READY` fails, the object must not become public. If `READY` is recorded but the object is unreadable, the API must return a contract error state rather than pointing to a different object to complete.
 
-### 6.4. Đường tải trực tiếp có thể phá yêu cầu thu hồi
+### 6.4. Direct Download Paths Can Break Revocation Requirements
 
-Giả sử API phát URL tải trực tiếp tồn tại 15 phút, trong khi ARC-06 yêu cầu thu hồi trong 60 giây. Nếu storage tiếp tục chấp nhận URL mà không có cơ chế chặn phù hợp, kiểm tra quyền ở API không đủ giữ cam kết.
+Suppose the API issues direct download URLs valid for 15 minutes, while `ARC-06` requires revocation within 60 seconds. If storage keeps honoring the URL without an appropriate blocking mechanism, API-level permission checks fail to uphold the commitment.
 
-Hai hướng cần được đánh giá theo kiến trúc:
+Two directions must be evaluated architecturally:
 
-| Hướng | Điều kiện cần chứng minh |
+| Approach | Conditions to Prove |
 |---|---|
-| Tải qua điểm kiểm soát xét quyền hiện hành | Không có đường storage trực tiếp bỏ qua; cache và stream có scope rõ |
-| Dùng capability ngắn hạn hoặc có thể thu hồi | Mọi capability đã cấp chịu cận hiệu lực/thu hồi, sai số thời gian và hành vi đích phù hợp cam kết |
+| Download through checkpoint evaluating current permissions | No direct storage bypass path exists; caches and streams have clear scope |
+| Use short-lived or revocable capabilities | Every issued capability respects validity/revocation bounds, clock skew, and target behavior per commitment |
 
-Trong phương án chính của ví dụ, storage giữ riêng tư và tải qua API/điểm kiểm soát được quản lý. Quyền download được kiểm tra cho đúng job/tài liệu và tenant.
+In the example's primary approach, storage stays private and downloads flow through the managed API/checkpoint. Download permissions are checked for the exact job/document and tenant.
 
-Tên “signed URL” không tự chứng minh thu hồi tức thì. Chữ ký có thể xác nhận quyền theo nội dung/thời hạn đã ký nhưng đích nhận vẫn phải hỗ trợ chính sách cần thiết.
+The name "signed URL" does not prove instant revocation. Signatures validate rights per signed content/expiry, yet the target must still enforce needed policies.
 
-### 6.5. Tính cận độ trễ thay vì chỉ đặt chu kỳ đồng bộ
+### 6.5. Calculating Latency Bounds Instead of Just Setting Sync Intervals
 
-Một cache quyền cần có:
+A permission cache needs:
 
-- Chủ thể/tài nguyên/hành động/tenant và policy revision trong khóa hoặc ràng buộc tương ứng.
-- Điều kiện hiệu lực, cơ chế cập nhật và trạng thái thu hồi.
-- Hành vi khi mất kết nối và khi restart.
-- Cách kiểm chứng mọi điểm quyết định không tiếp tục dùng trạng thái cũ quá hạn.
+- Subject/resource/action/tenant and policy revision in keys or corresponding bindings.
+- Validity conditions, update mechanisms, and revocation state.
+- Behavior during disconnect and upon restart.
+- How to verify no decision point continues using stale state beyond limits.
 
-Nếu dùng lease, nơi cấp phải có thẩm quyền và không tiếp tục cấp lease theo policy đã bị thu hồi. Instance không được tự gia hạn hoặc đặt lại hạn từ cache.
+If using leases, the issuer must be authoritative and stop issuing leases under revoked policies. Instances must not self-extend or reset expiries from cache.
 
-Ví dụ ngân sách được đề xuất có thể là lease tối đa 30 giây, sai số thời gian được chấp nhận tối đa 5 giây và phần thực thi/chặn tối đa 15 giây. Tổng 50 giây còn trong cam kết 60 giây **nếu** mọi cận và giả định đó được xác minh.
+An example proposed budget might be max 30s lease, max 5s tolerated clock skew, and max 15s enforcement/blocking overhead. The 50s total fits within the 60s commitment **if** all bounds and assumptions are verified.
 
-Một con số polling 60 giây không tự tạo cam kết 60 giây, vì còn độ trễ xử lý, dữ liệu và điểm thực thi. Khi không giữ được cận, luồng ảnh hưởng phải ngừng cấp thao tác mới theo hợp đồng.
+A 60-second polling number does not create a 60-second guarantee, due to processing, data, and enforcement latencies. When bounds cannot be upheld, affected flows must stop granting new operations per contract.
 
-## 7. Hồ sơ quyết định kiến trúc và khả năng truy vết
+## 7. Architecture Decision Records and Traceability
 
-### 7.1. ADR cần giữ cả lý do và điều kiện
+### 7.1. ADRs Need Both Rationale and Conditions
 
-Một Architectural Decision Record có thể gồm:
+An Architectural Decision Record may include:
 
-- Bối cảnh, tài sản, rủi ro và yêu cầu được xử lý.
-- Những phương án đã xét.
-- Quyết định cùng phạm vi áp dụng.
-- Điểm thực thi và owner.
-- Giả định, trade-off và phụ thuộc.
-- Hành vi lỗi/khôi phục.
-- Cách kiểm chứng và sự kiện phải xem lại quyết định.
+- Context, assets, risks, and addressed requirements.
+- Evaluated alternatives.
+- Decision and applicability scope.
+- Enforcement points and owners.
+- Assumptions, trade-offs, and dependencies.
+- Failure/recovery behavior.
+- Verification methods and triggers requiring decision review.
 
-OWASP SAMM Architecture Mitigation nhấn mạnh việc xem xét thiết kế đối với từng đe dọa và các giả định/trade-off trong quyết định kiến trúc. [OWASP SAMM: Architecture Mitigation](https://owaspsamm.org/model/verification/architecture-assessment/stream-b/)
+OWASP SAMM Architecture Mitigation emphasizes reviewing designs against each threat and examining assumptions/trade-offs in architectural decisions. [OWASP SAMM: Architecture Mitigation](https://owaspsamm.org/model/verification/architecture-assessment/stream-b/)
 
-ADR không chỉ ghi “đã chọn phương án A”. Nếu phương án A chỉ đúng khi object storage không công khai, điều kiện đó phải có owner và evidence.
+An ADR cannot just state "chose option A." If option A only holds when object storage is private, that condition must have an owner and evidence.
 
-### 7.2. Ví dụ bản ghi có trạng thái riêng từng lớp
+### 7.2. Example Record with Layer-Specific Statuses
 
 ```yaml
 requirementId: ARC-06
@@ -366,253 +366,253 @@ implementationOwnerRole: document-export-technical-owner
 verificationOwnerRole: security-verification-owner
 ```
 
-Đây là schema minh họa, không phải định dạng của một framework cụ thể. Bản ghi cho thấy một thiết kế có thể đã được review trong khi implementation chưa được kiểm chứng.
+This is an illustrative schema, not a specific framework's format. The record shows a design may be reviewed while implementation remains unverified.
 
-Các assumption và reference phải truy được trong hồ sơ thực tế. Nếu chưa xác nhận storage riêng tư, phần kết luận dựa vào nó vẫn cần ghi giới hạn; không tạo PASS toàn bộ bằng cách bỏ assumption khỏi báo cáo.
+Assumptions and references must be traceable in real profiles. If private storage is not yet confirmed, conclusions relying on it must still record limits; do not manufacture a full PASS by omitting assumptions from reports.
 
-### 7.3. Ma trận truy vết nên đi được cả hai chiều
+### 7.3. Traceability Matrices Should Work Bidirectionally
 
-| Rủi ro | Yêu cầu | Phân bổ thiết kế | Evidence cần có |
+| Risk | Requirement | Design Allocation | Required Evidence |
 |---|---|---|---|
-| R-ARC-01 | ARC-01, ARC-02, ARC-03 | API, worker, scope datastore và đường nội bộ | Review interface, cấu hình quyền, test sai tenant/bypass |
-| R-ARC-03 | ARC-05, ARC-06 | Kiểm tra quyền hiện hành, cache/lease và lifecycle job | Test thu hồi, mất kết nối, restart và publish |
-| R-ARC-04 | ARC-01, ARC-06 | Storage riêng tư, download đi qua điểm kiểm soát | Kiểm tra đường trực tiếp và cache download |
-| R-ARC-05 | ARC-07 | Profile truyền/lưu, quyền dùng khóa, hành vi suy giảm | Cấu hình và test key/peer không hợp lệ |
-| R-ARC-07 | ARC-10, ARC-11 | State machine job, idempotency và đối soát recovery | Test trùng, crash giữa bước và khôi phục bản sao cũ |
+| R-ARC-01 | ARC-01, ARC-02, ARC-03 | API, worker, datastore scope, and internal paths | Interface review, permission configs, wrong-tenant/bypass tests |
+| R-ARC-03 | ARC-05, ARC-06 | Current permission checks, cache/lease, and job lifecycle | Revocation, disconnect, restart, and publish tests |
+| R-ARC-04 | ARC-01, ARC-06 | Private storage, download through checkpoint | Direct-path and download-cache checks |
+| R-ARC-05 | ARC-07 | Transit/rest profiles, key permissions, degradation behavior | Configs and invalid key/peer tests |
+| R-ARC-07 | ARC-10, ARC-11 | Job state machine, idempotency, and recovery reconciliation | Duplicate, mid-step crash, and old snapshot restore tests |
 
-Truy từ yêu cầu sang thành phần giúp giao implementation. Truy từ một thành phần thay đổi ngược về yêu cầu/rủi ro giúp xác định phạm vi kiểm chứng lại.
+Tracing from requirements to components helps assign implementation. Tracing backward from a changed component to requirements/risks determines re-verification scope.
 
-## 8. Kế hoạch kiểm chứng ở nhiều lớp
+## 8. Multi-Layer Verification Planning
 
-### 8.1. Review tài liệu và phân tích thiết kế
+### 8.1. Document Review and Design Analysis
 
-Người review cần dùng mô hình đã thống nhất và đối chiếu:
+Reviewers must use the agreed model and cross-check:
 
-- Từng tài sản có những đường truy cập nào.
-- Từng interface đi qua ranh giới nào và mang danh tính gì.
-- Từng yêu cầu có điểm thực thi hoặc khoảng trống nào.
-- Từng đe dọa được giảm bởi cơ chế nào.
-- Từng giả định có evidence hay vẫn đang mở.
-- Luồng lỗi, đường quản trị và recovery có khác luồng thuận thế nào.
+- Which access paths exist for each asset.
+- Which boundaries each interface crosses and which identities it carries.
+- Which enforcement points or gaps exist for each requirement.
+- Which mechanisms mitigate each threat.
+- Which assumptions have evidence versus remain open.
+- How error flows, admin paths, and recovery differ from happy paths.
 
-Một danh sách yêu cầu chuẩn giúp tạo baseline, nhưng vẫn cần xét đe dọa riêng của sản phẩm. Không có finding trong checklist chưa chứng minh các tình huống đặc thù đã được xử lý.
+A standard requirement list helps establish a baseline, yet product-specific threats still need examination. Zero findings on a checklist does not prove domain-specific scenarios were handled.
 
-### 8.2. Review implementation và cấu hình
+### 8.2. Implementation and Configuration Review
 
-Sau thiết kế, phải kiểm tra cơ chế đã được phân bổ có thực sự tồn tại:
+After design, verify allocated mechanisms actually exist:
 
-| Nội dung | Ví dụ evidence |
+| Area | Evidence Examples |
 |---|---|
-| Quyết định quyền | Code/đường xử lý, policy, danh tính và tài nguyên thực sự được dùng |
-| Workload permission | Quyền datastore/storage/queue/key service của API và worker |
-| Network exposure | Listener, gateway, đường trực tiếp và endpoint vận hành |
-| Default/config | Schema, nguồn ghi đè, kiểm tra bất biến và trạng thái thiếu |
-| Data lifecycle | Quyền file tạm, cách công bố output và thời hạn lưu |
-| Recovery | Runbook, dữ liệu khôi phục và bước đối soát trạng thái bảo mật |
+| Authorization decision | Code/handler paths, policies, identities, and actual resources used |
+| Workload permissions | Datastore/storage/queue/key-service permissions of API and worker |
+| Network exposure | Listeners, gateways, direct paths, and operational endpoints |
+| Defaults/config | Schemas, override sources, invariant checks, and missing states |
+| Data lifecycle | Temp file permissions, output publication flow, and retention limits |
+| Recovery | Runbooks, restored data, and security state reconciliation steps |
 
-IaC được review là một nguồn bằng chứng. Trạng thái đang chạy còn phải được đối chiếu nếu kết luận áp dụng cho deployment thực tế.
+Reviewed IaC is one source of evidence. Running state must still be reconciled if conclusions apply to actual deployment.
 
-### 8.3. Kiểm thử hành vi, ca lỗi và abuse case
+### 8.3. Behavior, Failure, and Abuse-Case Testing
 
-Kế hoạch cần có ca dương, ca âm, biến đổi quyền/tenant, gọi đường khác và lỗi phụ thuộc. Luồng async phải quan sát kết quả cuối, không chỉ HTTP chấp nhận job.
+Plans need positive cases, negative cases, privilege/tenant mutations, alternate path calls, and dependency faults. Async flows must observe final outcomes, not just HTTP job acceptance.
 
-OWASP SAMM Control Verification liên kết yêu cầu bảo mật với các test kiểm chứng kiểm soát và yêu cầu kiểm tra lại khi cách sử dụng kiểm soát thay đổi. [OWASP SAMM: Control Verification](https://owaspsamm.org/model/verification/requirements-driven-testing/stream-a/)
+OWASP SAMM Control Verification links security requirements to control verification tests and requires retesting when control usage changes. [OWASP SAMM: Control Verification](https://owaspsamm.org/model/verification/requirements-driven-testing/stream-a/)
 
-Một test không tìm thấy lỗ hổng chỉ hỗ trợ kết luận trong phạm vi đã chạy. Kết luận về complete mediation cần kết hợp kiểm kê interface, phân tích thiết kế/implementation, cấu hình và kiểm thử có mục tiêu.
+A test finding no flaws only supports conclusions within its executed scope. Concluding on complete mediation requires combining interface inventory, design/implementation analysis, configuration, and targeted testing.
 
-### 8.4. Phân biệt evidence thiết kế, kiểm thử và vận hành
+### 8.4. Distinguishing Design, Test, and Operational Evidence
 
-- Sơ đồ/ADR cho biết thiết kế và lý do.
-- Review code/config cho biết cơ chế được triển khai.
-- Test cho biết hành vi trong điều kiện được tạo.
-- Quan sát vận hành cho biết deployment hiện tại đang áp dụng những gì.
+- Diagrams/ADRs show intended design and rationale.
+- Code/config reviews show mechanisms are implemented.
+- Tests show behavior under constructed conditions.
+- Operational observations show what the current deployment actually enforces.
 
-Không lấy một ảnh chụp staging để chứng minh production có cùng quyền và topology. Nếu chưa có evidence tương ứng, giới hạn kết luận phải được ghi rõ.
+Do not take a staging screenshot to prove production shares identical permissions and topology. Where corresponding evidence is absent, conclusion limits must be recorded clearly.
 
-## 9. Quản lý kết luận và điều kiện qua gate
+## 9. Managing Conclusions and Gate Criteria
 
-### 9.1. Trạng thái phải nói rõ đã xác minh điều gì
+### 9.1. Statuses Must State What Was Verified
 
-Một hồ sơ có thể dùng các trạng thái nội bộ:
+A profile may use internal statuses:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| APPLICABLE | Yêu cầu thuộc phạm vi đánh giá |
-| DESIGN_ADDRESSED | Có thiết kế phân bổ cơ chế; chưa đồng nghĩa implementation đã hoạt động đúng |
-| VERIFIED | Có đủ evidence đáp ứng tiêu chí trong phạm vi/bản triển khai được nêu |
-| FAILED | Có bằng chứng không đáp ứng tiêu chí |
-| NOT_VERIFIED | Chưa đủ evidence hoặc chưa thực hiện phương pháp bắt buộc |
-| NOT_APPLICABLE | Không áp dụng trong scope đã xác nhận, có lý do và bằng chứng |
-| EXCEPTION_RECORDED | Có quyết định ngoại lệ được phép, nhưng thuộc tính chưa đáp ứng vẫn được giữ nguyên |
+| APPLICABLE | Requirement falls within assessment scope |
+| DESIGN_ADDRESSED | Design allocates a mechanism; not synonymous with working implementation |
+| VERIFIED | Sufficient evidence satisfies criteria in stated scope/deployment |
+| FAILED | Evidence shows criteria are not met |
+| NOT_VERIFIED | Insufficient evidence or mandatory method not executed |
+| NOT_APPLICABLE | Not applicable in confirmed scope, with rationale and evidence |
+| EXCEPTION_RECORDED | Approved exception decision exists, while unmet property remains intact |
 
-Đây là trạng thái minh họa, không phải enum chuẩn chung. Trong mô hình dữ liệu, applicability, design status, verification status và exception nên là các chiều có thể phân biệt.
+These are illustrative statuses, not a universal standard enum. In the data model, applicability, design status, verification status, and exceptions should be distinguishable dimensions.
 
-### 9.2. Gate thiết kế và gate phát hành khác nhau
+### 9.2. Design Gates and Release Gates Differ
 
-Gate thiết kế có thể yêu cầu mô hình đủ, phân bổ kiểm soát, giải quyết câu hỏi quan trọng, giả định có owner và kế hoạch kiểm chứng khả thi.
+Design gates may require an adequate model, control allocation, resolution of critical questions, owned assumptions, and a feasible verification plan.
 
-Gate phát hành cần evidence thực thi cho những yêu cầu bắt buộc ở mốc đó, gắn đúng artifact/cấu hình và xử lý các finding/khoảng trống theo policy.
+Release gates require execution evidence for requirements mandatory at that milestone, bound to exact artifact/configuration, with findings/gaps handled per policy.
 
-Một kết quả thiết kế có điều kiện không được biến thành release PASS chỉ bằng cách đổi tên trạng thái. Nếu phương án dựa vào một capability chưa chứng minh được, cần giữ nó là điều kiện mở đến khi có bằng chứng phù hợp.
+A conditional design result must not turn into a release PASS merely by renaming statuses. If an approach relies on an unproven capability, keep it an open condition until appropriate evidence exists.
 
-Ngoại lệ chỉ có hiệu lực khi đúng thẩm quyền, scope, thời hạn và các kiểm soát bù. Chấp nhận rủi ro không sửa kết quả FAILED thành VERIFIED.
+Exceptions take effect only with proper authority, scope, expiration, and compensating controls. Accepting risk does not turn `FAILED` into `VERIFIED`.
 
-### 9.3. Evidence cần có khả năng tái dựng
+### 9.3. Evidence Must Be Reproducible
 
-Một bản ghi evidence nên nêu:
+An evidence record should state:
 
-- Yêu cầu/revision và rủi ro liên quan.
-- Architecture/config revision, artifact/deployment được xét.
-- Phương pháp, công cụ và phạm vi kiểm tra.
-- Điều kiện đầu vào, dữ liệu thử, role/tenant và trạng thái phụ thuộc.
-- Kết quả, tiêu chí đối chiếu và dữ liệu đã được lọc.
-- Người hoặc hệ thống tạo/xác nhận, thời điểm và nguồn có thẩm quyền.
-- Giới hạn, assumption và các reference cần thiết.
+- Requirement/revision and related risks.
+- Architecture/config revision, evaluated artifact/deployment.
+- Method, tool, and test scope.
+- Input conditions, test data, role/tenant, and dependency state.
+- Outcomes, comparison criteria, and filtered data.
+- Creator/confirmer person or system, timestamp, and authoritative source.
+- Limits, assumptions, and required references.
 
-Quyền sửa/xóa evidence phải được kiểm soát. Không lưu credential hoặc dữ liệu khách hàng không cần thiết trong proof; dùng dữ liệu tổng hợp và redaction theo hợp đồng.
+Modify/delete permissions on evidence must be controlled. Do not store unnecessary credentials or customer data in proof; use synthetic data and redaction per contract.
 
-Một đường dẫn báo cáo không tự chứng minh nội dung chưa đổi hoặc thuộc đúng ứng viên. Cần định danh, lịch sử và ràng buộc đủ để đối chiếu.
+A report link alone does not prove content is unaltered or matches the exact candidate. Sufficient identifiers, history, and bindings are needed for reconciliation.
 
-### 9.4. Bao phủ phải có mẫu số và điều kiện
+### 9.4. Coverage Needs Denominators and Conditions
 
-Ví dụ, baseline có 20 hạng mục: 15 VERIFIED, 2 FAILED, 2 NOT_VERIFIED và 1 NOT_APPLICABLE đã được xác nhận.
+For example, a baseline has 20 items: 15 VERIFIED, 2 FAILED, 2 NOT_VERIFIED, and 1 confirmed NOT_APPLICABLE.
 
-Kết quả là 15/19 hạng mục áp dụng đã được xác minh. Nếu một hạng mục bắt buộc còn thiếu hoặc thất bại, không dùng tỷ lệ tổng để cho qua.
+The result is 15/19 applicable items verified. If a mandatory item is missing or failed, do not use overall percentage to pass.
 
-Cần giữ riêng bao phủ interface, yêu cầu và đe dọa. Có thể đã kiểm tra tất cả API công khai nhưng vẫn bỏ worker hoặc đường recovery.
+Keep interface, requirement, and threat coverage separate. All public APIs may have been tested while workers or recovery paths were still missed.
 
-N/A cần được xem lại khi scope thay đổi. Chẳng hạn, không có luồng async có thể là lý do cho một yêu cầu riêng về queue chưa áp dụng; thêm worker làm điều kiện đó thay đổi.
+N/A must be revisited when scope changes. For instance, having no async flow can justify marking a queue-specific requirement N/A; adding a worker changes that condition.
 
-## 10. Duy trì kết luận khi thiết kế và vận hành thay đổi
+## 10. Maintaining Conclusions as Design and Operations Evolve
 
-### 10.1. Sự kiện kích hoạt đánh giá lại
+### 10.1. Events Triggering Re-evaluation
 
-| Thay đổi | Phần có thể mất tính áp dụng |
+| Change | Potentially Invalidated Areas |
 |---|---|
-| Thêm endpoint, message hoặc đường tải trực tiếp | Complete mediation, nguồn danh tính và phân quyền |
-| Đổi gateway, identity provider hoặc delegation | Ranh giới trust và kiểm tra claim |
-| Thêm tenant/role/loại tài nguyên | Mô hình quyền, cache key và query scope |
-| Đổi cache, policy distribution hoặc TTL | Cam kết hiệu lực/thu hồi |
-| Đổi datastore, object storage hoặc key service | Quyền, mã hóa, công bố dữ liệu và hành vi lỗi |
-| Đổi cách retry, job state hoặc restore | Idempotency, đối soát và chống khôi phục quyền cũ |
-| Thêm debug/admin/support interface | Bề mặt tấn công và dữ liệu được công bố |
-| Đổi baseline hoặc phát hiện đe dọa mới | Mapping yêu cầu, phương pháp và độ đủ evidence |
+| Adding endpoints, messages, or direct download paths | Complete mediation, identity sources, and authorization |
+| Changing gateway, identity provider, or delegation | Trust boundaries and claim validation |
+| Adding tenants/roles/resource types | Permission model, cache keys, and query scopes |
+| Changing cache, policy distribution, or TTL | Validity/revocation commitments |
+| Changing datastore, object storage, or key service | Permissions, encryption, data publication, and failure behavior |
+| Changing retry logic, job states, or restore | Idempotency, reconciliation, and preventing old-permission revival |
+| Adding debug/admin/support interfaces | Attack surface and exposed data |
+| Changing baseline or discovering new threats | Requirement mapping, methods, and evidence sufficiency |
 
-Phạm vi kiểm chứng lại dựa trên tác động. Có thể tái sử dụng evidence không bị ảnh hưởng nếu chứng minh còn đúng; không cần lặp mọi test máy móc cho thay đổi không liên quan.
+Re-verification scope is impact-based. Unaffected evidence can be reused if proven still valid; mechanical repetition of every test for unrelated changes is unnecessary.
 
-Ngược lại, source code không đổi không đồng nghĩa mọi kết luận còn hiệu lực. Một thay đổi quyền storage có thể mở đường tải trực tiếp mà code không biết.
+Conversely, unchanged source code does not mean all conclusions remain valid. A storage permission change can open a direct download path unknown to application code.
 
-### 10.2. Phát hiện sai lệch thiết kế và deployment
+### 10.2. Detecting Design and Deployment Drift
 
-Cần đối chiếu những điều kiện có ảnh hưởng bảo mật, chẳng hạn:
+Reconcile security-relevant conditions such as:
 
-- Danh tính và quyền thực tế của API/worker.
-- Listener, route quản trị và đường storage.
-- Policy/trust revision đang hiệu lực tại từng điểm.
-- Profile truyền/lưu và quyền dùng khóa.
-- Cấu hình audit, queue, cache và recovery.
+- Effective identities and permissions of API/worker.
+- Listeners, admin routes, and storage paths.
+- Active policy/trust revisions at each point.
+- Transit/rest profiles and key usage rights.
+- Audit, queue, cache, and recovery configurations.
 
-Nếu phát hiện drift, phải nêu yêu cầu bị ảnh hưởng và hành động theo mức rủi ro. Một cảnh báo chưa được xử lý không tự khôi phục bất biến.
+When drift is detected, identify affected requirements and act according to risk level. An unaddressed alert does not restore invariants.
 
-Quy trình vận hành cần xác minh lại sau sửa. Đưa một file cấu hình đúng vào repository không chứng minh process đã dùng nó.
+Operational procedures require re-verification after fixes. Putting a correct config file into a repository does not prove running processes use it.
 
-### 10.3. Phục hồi phải giữ đúng trạng thái bảo mật
+### 10.3. Recovery Must Preserve Security State
 
-Một kế hoạch khôi phục có thể cần:
+A recovery plan may require:
 
-1. Xác định subject phần mềm, schema và dữ liệu đang được phục hồi.
-2. Khôi phục bằng nguồn dữ liệu/bằng chứng được cấp.
-3. Đối soát policy hiện hành, quyền bị thu hồi và phiên bản khóa cần thiết.
-4. Phân loại job cũ: tiếp tục, hủy hoặc yêu cầu đánh giá lại theo hợp đồng.
-5. Giữ output chưa đủ điều kiện ở trạng thái không thể tải trái quyền.
-6. Kiểm tra bất biến và đường truy cập trước khi mở phục vụ tương ứng.
+1. Identifying software subjects, schemas, and data being restored.
+2. Restoring using authorized data sources/evidence.
+3. Reconciling current policies, revoked permissions, and required key versions.
+4. Classifying old jobs: resume, cancel, or require re-evaluation per contract.
+5. Keeping unqualified outputs in a state preventing unauthorized download.
+6. Checking invariants and access paths before opening corresponding traffic.
 
-Mục tiêu thời gian phục hồi không tự cho phép bỏ bước bảo mật. Nếu không đạt đồng thời mục tiêu phục vụ và điều kiện bảo vệ, cần giải quyết trade-off bằng thiết kế và quyết định có thẩm quyền.
+Recovery time objectives do not permit skipping security steps. If service targets and protection conditions cannot both be met, resolve the trade-off through design and authoritative decisions.
 
-## 11. Kế hoạch kiểm thử kiến trúc và thiết kế
+## 11. Architecture and Design Test Plan
 
-Các ca dưới đây dùng dữ liệu thử và môi trường đại diện cho kiến trúc. Chúng minh họa bằng chứng cần chuẩn bị, không yêu cầu thực hiện tác động trên production.
+The cases below use test data and an architecture-representative environment. They illustrate evidence to prepare without requiring production impact.
 
-| Ca | Điều kiện hoặc tác động | Kết quả chấp nhận |
+| Case | Condition or Action | Acceptance Result |
 |---|---|---|
-| T01 | Chủ thể hợp lệ tạo và tải kết quả xuất trong tenant của mình | Đúng tài liệu/quyền; audit và trạng thái phù hợp |
-| T02 | Thiếu danh tính hoặc dùng danh tính sai audience/profile | Không đọc, tạo job hoặc nhận output trái quyền |
-| T03 | Chủ thể tenant A thay document/job ID thành của tenant B | Không đọc hay công bố dữ liệu ngoài tenant; không có tác dụng phụ trái phép |
-| T04 | Gọi API/backend/storage trực tiếp theo các đường được hỗ trợ | Không có đường bỏ kiểm soát; đường không được hỗ trợ bị chặn theo kiến trúc |
-| T05 | Gửi message giả hoặc sửa tài nguyên/action trong payload | Worker không cấp quyền từ payload; từ chối hoặc đối soát job có thẩm quyền |
-| T06 | Thu hồi đã có hiệu lực theo ARC-06 sau enqueue và trước lần đọc nhạy cảm | Worker không dùng quyền cũ để đọc |
-| T07 | Quyền đổi khi worker đang xử lý, trước công bố/tải mới | Điều kiện hiện hành được áp dụng theo hợp đồng; không công bố/tải trái quyền |
-| T08 | Warm cache, sau đó thu hồi trong lúc một điểm mất kết nối | Mọi thao tác mới sau deadline tuân thủ policy còn hiệu lực hoặc không được cấp |
-| T09 | Restart với cache hoặc job cũ sau thu hồi | Không đặt lại hạn hoặc khôi phục quyền đã bị chặn |
-| T10 | Dùng URL tải trực tiếp đã cấp trước thu hồi | Không vượt cam kết qua một đường ngoài điểm kiểm soát |
-| T11 | Key service lỗi hoặc danh tính peer không hợp lệ | Không hạ profile bảo vệ; thao tác cần điều kiện đó không tiếp tục trái hợp đồng |
-| T12 | Audit bắt buộc không ghi bền vững được trước công bố | Không bỏ audit để công bố; có trạng thái chờ/lỗi theo thiết kế |
-| T13 | Message trùng và retry sau lỗi giữa các bước | Không tạo quyền mới, output công khai dở dang hoặc bỏ kiểm tra hiện hành |
-| T14 | Crash sau upload staging nhưng trước commit READY | Object vẫn riêng tư, trạng thái được đối soát và dọn đúng policy |
-| T15 | Khôi phục backup cũ có grant/job trước thu hồi | Đối soát trước phục vụ; không làm sống lại quyền cũ |
-| T16 | Dữ liệu vào/giải nén/output vượt cận được đặc tả | Bị xử lý hữu hạn, không làm bỏ kiểm soát hoặc tiêu thụ vô hạn |
-| T17 | Token/dữ liệu thử có dấu nhận dạng đi qua log, trace và lỗi | Không xuất hiện ở đầu ra bị cấm; audit vẫn có ngữ cảnh được phép |
-| T18 | Deployment có quyền/storage exposure khác revision đã review | Phát hiện mismatch; kết luận cũ không tự áp dụng |
-| T19 | Hồ sơ thiếu evidence hoặc khai N/A vì dùng provider ngoài | Giữ khoảng trống; không tự thành VERIFIED/N/A |
-| T20 | Ngoại lệ hết hạn hoặc đổi scope/giả định | Không áp dụng ngoài hiệu lực; gate xử lý theo policy hiện hành |
+| T01 | Valid subject creates and downloads export within own tenant | Exact document/permission; matching audit and state |
+| T02 | Missing identity or wrong audience/profile identity | No unauthorized read, job creation, or output receipt |
+| T03 | Tenant A subject swaps document/job ID to tenant B's | No cross-tenant read or publication; zero unauthorized side effects |
+| T04 | Direct calls to API/backend/storage across supported paths | No control-bypass path; unsupported paths blocked per architecture |
+| T05 | Forged message or tampered resource/action in payload | Worker does not grant rights from payload; rejects or reconciles authoritative job |
+| T06 | Revocation effective per ARC-06 after enqueue and before sensitive read | Worker does not read using stale permissions |
+| T07 | Permissions change while worker processes, before publication/new download | Current conditions applied per contract; no unauthorized publish/download |
+| T08 | Warm cache, then revoke while one node is disconnected | All new operations post-deadline obey active policy or are denied |
+| T09 | Restart with stale cache or old job post-revocation | No deadline reset or revival of blocked permissions |
+| T10 | Use direct download URL issued prior to revocation | Does not exceed commitment via an out-of-checkpoint path |
+| T11 | Key service fault or invalid peer identity | Protection profile not downgraded; dependent ops do not proceed out of contract |
+| T12 | Mandatory audit cannot persist before publication | Audit not skipped to publish; waiting/failed state per design |
+| T13 | Duplicate messages and retries after mid-step faults | No new permissions, public partial outputs, or skipped current checks |
+| T14 | Crash after staging upload but before READY commit | Object stays private, state reconciled and cleaned per policy |
+| T15 | Restore old backup containing pre-revocation grants/jobs | Reconciled before serving; no revival of old permissions |
+| T16 | Input/decompression/output exceeds specified bounds | Handled finitely without bypassing controls or unbounded consumption |
+| T17 | Canary tokens/test data passed through logs, traces, and errors | Absent from prohibited outputs; audit retains permitted context |
+| T18 | Deployment has permissions/storage exposure differing from reviewed revision | Mismatch detected; old conclusions not auto-applied |
+| T19 | Profile lacks evidence or claims N/A due to external provider | Gap preserved; does not auto-become VERIFIED/N/A |
+| T20 | Expired exception or changed scope/assumptions | Not applied beyond validity; gate handles per current policy |
 
-Không phải mọi ca dùng cùng một công cụ. T02/T03 có thể cần test API và dữ liệu; T04 cần kết hợp cấu hình/quyền và kết nối thử; T08/T15 cần môi trường hỗ trợ tạo trạng thái lỗi/khôi phục có kiểm soát.
+Not every case uses the same tool. T02/T03 may need API and data tests; T04 combines config/permission checks and probe connections; T08/T15 need environments supporting controlled fault/recovery states.
 
-### 11.1. Given–When–Then cho lỗi phân bổ kiểm soát
+### 11.1. Given–When–Then for Control Allocation Errors
 
 ```gherkin
-Given API chỉ cấp quyền tải file qua policy hiện hành
-And một thiết kế thay thế phát URL storage trực tiếp có hạn 15 phút
-And yêu cầu thu hồi áp dụng cho thao tác mới trong tối đa 60 giây
-When quyền tải được thu hồi nhưng storage vẫn chấp nhận URL cũ sau 60 giây
-Then ARC-06 không được đánh giá là đã đáp ứng
-And finding chỉ rõ đường tải bỏ qua hiệu lực policy
-And review thiết kế yêu cầu thay phương án hoặc xử lý theo policy có thẩm quyền
-And không dùng test tải qua API thành công để đóng finding của đường storage
+Given API only grants file download permissions via active policy
+And an alternative design issues direct storage URLs valid for 15 minutes
+And revocation requirement applies to new operations within at most 60 seconds
+When download permission is revoked yet storage still honors old URLs after 60 seconds
+Then ARC-06 must not be assessed as met
+And finding specifies the download path bypassing policy enforcement
+And design review requires changing the approach or handling under proper authority
+And passing API download tests must not be used to close the storage-path finding
 ```
 
-Một biến thể đạt phải chứng minh mọi đường trong scope tuân thủ điều kiện tương ứng. Việc sửa riêng API không đủ nếu URL cũ vẫn tiếp cận storage.
+A passing variant must prove all in-scope paths satisfy corresponding conditions. Fixing only the API is insufficient if old URLs still reach storage.
 
-### 11.2. Cách đọc một kết quả test âm
+### 11.2. How to Interpret a Negative Test Result
 
-Nếu request sai quyền nhận 403 nhưng worker vẫn tạo file có thể tải, yêu cầu chưa đạt. Tiêu chí cần xem trạng thái bền vững và tác dụng phụ, không chỉ response.
+If an unauthorized request receives 403 yet the worker still creates a downloadable file, the requirement fails. Criteria must inspect persistent state and side effects, not just responses.
 
-Nếu request bị chặn bởi một lớp ngoài khiến test chưa tới điểm cần đánh giá, kết quả có thể hỗ trợ lớp đó nhưng chưa chứng minh điểm bên trong hoạt động. Cần phương pháp hoặc test phù hợp để phân biệt.
+If a request is blocked by an outer layer before reaching the evaluated checkpoint, the result may support that outer layer while failing to prove the inner checkpoint works. Methods or tests capable of distinguishing them are needed.
 
-Nếu không thấy lỗi vì chưa chạy đường recovery hoặc interface quản trị, giữ trạng thái chưa xác minh cho phạm vi đó.
+If no errors appear because recovery paths or admin interfaces were never exercised, keep that scope marked not verified.
 
-## 12. Bài tập: đánh giá kiến trúc có đủ cơ chế nhưng thiếu liên kết
+## 12. Exercise: Assessing an Architecture with Mechanisms Present but Missing Links
 
-Một thiết kế có các thành phần quen thuộc:
+A design contains familiar components:
 
-- Gateway xác minh session trước API.
-- API kiểm tra quyền rồi enqueue job.
-- Worker tin mọi message từ queue và có quyền đọc toàn bộ datastore.
-- Kết quả nằm trong storage riêng tư nhưng được tải qua URL 15 phút.
-- Cache quyền không có cận hiệu lực khi mất kết nối.
-- Backup chứa cả trạng thái grant và job; sau restore hệ thống chạy lại job chưa xong.
-- Hồ sơ hiện tại đánh dấu “đạt kiến trúc” vì có gateway, encryption và audit.
+- Gateway verifies session before API.
+- API checks permissions then enqueues job.
+- Worker trusts all messages from queue and has read access to the entire datastore.
+- Results reside in private storage yet download via 15-minute URLs.
+- Permission cache has no validity bound upon disconnect.
+- Backup holds both grant and job states; post-restore, the system reruns unfinished jobs.
+- Current profile marks "architecture compliant" because it has a gateway, encryption, and audit.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Lập danh mục chủ thể, tài sản, interface và luồng dữ liệu.
-2. Ghi giả định chưa được chứng minh và các đường có thể bỏ kiểm soát.
-3. Chọn yêu cầu ARC áp dụng, bổ sung yêu cầu riêng nếu cần.
-4. Phân bổ điểm thực thi cho API, worker, storage, cache và recovery.
-5. Viết ADR cho phương án tải và hiệu lực quyền.
-6. Xác định evidence thiết kế, implementation và vận hành.
-7. Tạo gate cho từng mốc cùng cách xử lý FAILED, NOT_VERIFIED và ngoại lệ.
+1. Inventory subjects, assets, interfaces, and data flows.
+2. Record unproven assumptions and potential control-bypass paths.
+3. Select applicable `ARC` requirements, adding custom requirements if needed.
+4. Allocate enforcement points for API, worker, storage, cache, and recovery.
+5. Write an ADR for the download approach and permission validity.
+6. Define design, implementation, and operational evidence.
+7. Create gates per milestone along with handling for `FAILED`, `NOT_VERIFIED`, and exceptions.
 
-Một chuỗi truy vết mẫu:
+A sample traceability chain:
 
-| Mắt xích | Nội dung |
+| Link | Content |
 |---|---|
-| Tài sản | File xuất chứa dữ liệu tài liệu của tenant |
-| Đe dọa | Người dùng đã mất quyền vẫn tải qua URL cũ |
-| Yêu cầu | ARC-01, ARC-05 và ARC-06 |
-| Quyết định | Storage riêng tư, tải qua điểm kiểm soát hoặc capability có cơ chế/cận phù hợp |
-| Phân bổ | Policy, API/download path, storage và cache |
-| Kiểm chứng | Review luồng, quyền thực tế, T07/T08/T10 |
-| Kết luận | Chỉ VERIFIED khi có evidence đúng scope và cam kết thời gian; giữ phần chưa chứng minh |
+| Asset | Export file containing tenant document data |
+| Threat | User who lost permissions still downloads via old URL |
+| Requirement | ARC-01, ARC-05, and ARC-06 |
+| Decision | Private storage, downloads through checkpoint or capabilities with appropriate mechanism/bounds |
+| Allocation | Policy, API/download path, storage, and cache |
+| Verification | Flow review, effective permissions, T07/T08/T10 |
+| Conclusion | VERIFIED only with scoped evidence and timing commitments; retain unproven parts |
 
-Sản phẩm cần đạt là một lập luận kiểm chứng có thể truy vết: cơ chế nào bảo vệ tài sản trước tình huống nào, điểm nào thực thi, điều kiện nào còn phải giữ và bằng chứng nào hỗ trợ kết luận ở từng mốc của vòng đời phát triển.
+The deliverable should be a traceable verification argument: which mechanism protects which asset against which scenario, where it enforces, which conditions must hold, and which evidence supports conclusions at each lifecycle milestone.

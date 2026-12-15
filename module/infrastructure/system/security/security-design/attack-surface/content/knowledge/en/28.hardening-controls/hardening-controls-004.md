@@ -1,78 +1,78 @@
-# Network segmentation
+# Network Segmentation
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, bài học này thuộc chương **Hardening controls**. Bài học hướng dẫn cách chia hạ tầng mạng thành các vùng có mục đích và mức độ nhạy cảm khác nhau, sau đó giới hạn luồng kết nối giữa các vùng theo nhu cầu thực tế. Network segmentation giúp giảm khả năng di chuyển ngang, giới hạn phạm vi ảnh hưởng khi một máy hoặc workload bị xâm nhập và bảo vệ các tài sản quan trọng như database, hệ thống danh tính và control plane.
+In the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, this lesson belongs to the **Hardening controls** chapter. It guides how to divide network infrastructure into zones with distinct purposes and sensitivity levels, and then restrict connection flows between zones based on actual business needs. Network segmentation reduces lateral movement, limits the blast radius when a host or workload is compromised, and protects critical assets such as databases, identity systems, and control planes.
 
-## 1. Network segmentation là gì?
+## 1. What Is Network Segmentation?
 
-**Network segmentation** là cách chia mạng thành các vùng hoặc miền kết nối riêng, áp dụng chính sách kiểm soát giữa chúng. Một vùng có thể được xác định bằng subnet, VLAN, VRF, security group, network policy, firewall zone hoặc ranh giới logic của nền tảng cloud.
+**Network segmentation** is the practice of dividing a network into separate zones or connectivity domains and enforcing control policies between them. A zone can be defined by subnets, VLANs, VRFs, security groups, network policies, firewall zones, or logical boundaries in a cloud platform.
 
-Segmentation tạo ra các ranh giới kiểm soát cho lưu lượng:
+Segmentation establishes control boundaries for traffic:
 
-- **North-south:** lưu lượng đi từ bên ngoài vào hệ thống hoặc từ hệ thống ra ngoài.
-- **East-west:** lưu lượng giữa các hệ thống, service hoặc workload bên trong môi trường.
-- **Management:** lưu lượng quản trị hạ tầng, thiết bị, cluster và control plane.
-- **Data access:** lưu lượng đến database, object storage, message broker và kho dữ liệu nhạy cảm.
+- **North-south:** traffic entering the system from outside or leaving the system to external destinations.
+- **East-west:** traffic between systems, services, or workloads inside the environment.
+- **Management:** administrative traffic for infrastructure, devices, clusters, and control planes.
+- **Data access:** traffic to databases, object storage, message brokers, and sensitive data stores.
 
-Một mạng phẳng (flat network) cho phép nhiều thiết bị hoặc workload kết nối rộng rãi với nhau. Khi một máy bị xâm nhập, kẻ tấn công có thể dò tìm và thử truy cập nhiều hệ thống khác. Segmentation thu hẹp các đường kết nối có thể dùng, khiến việc di chuyển ngang khó hơn và giới hạn phạm vi sự cố.
+A flat network allows many devices or workloads to connect broadly with one another. When one host is compromised, an attacker can scan and attempt to access many other systems. Segmentation narrows available connection paths, making lateral movement harder and containing incident scope.
 
-Segmentation không tự xác thực người dùng hoặc workload. Nó kiểm soát khả năng kết nối ở lớp mạng; ứng dụng và dịch vụ vẫn phải xác minh danh tính, quyền trên tài nguyên và dữ liệu ở lớp phù hợp.
+Segmentation does not authenticate users or workloads on its own. It controls connectivity at the network layer; applications and services must still verify identity, resource permissions, and data access at the appropriate layers.
 
-## 2. Mục tiêu và nguyên tắc thiết kế
+## 2. Design Goals and Principles
 
-Một thiết kế segmentation tốt cần đạt các mục tiêu sau:
+A sound segmentation design should achieve the following goals:
 
-1. Chỉ cho phép các luồng có mục đích nghiệp vụ rõ ràng.
-2. Tách tài sản theo độ nhạy cảm, vai trò, chủ sở hữu và mức độ phơi bày.
-3. Giới hạn kết nối từ vùng ít tin cậy đến vùng quan trọng.
-4. Giảm khả năng một credential hoặc workload bị xâm nhập có thể tiếp cận toàn bộ mạng.
-5. Dễ kiểm tra, theo dõi, thay đổi và thu hồi rule khi kiến trúc thay đổi.
+1. Allow only flows with a clear business purpose.
+2. Separate assets by sensitivity, role, owner, and exposure level.
+3. Restrict connections from lower-trust zones to critical zones.
+4. Reduce the chance that a compromised credential or workload can reach the entire network.
+5. Make rules easy to inspect, monitor, modify, and revoke as the architecture evolves.
 
-Các nguyên tắc cơ bản:
+Core principles:
 
-- **Default deny:** từ chối lưu lượng không có rule cho phép rõ ràng.
-- **Least connectivity:** chỉ mở nguồn, đích, giao thức và cổng cần thiết.
-- **Separation of duties:** tách quyền quản trị mạng khỏi quyền vận hành ứng dụng khi phù hợp.
-- **Defense in depth:** kết hợp segmentation với identity, authorization, endpoint protection và logging.
-- **Explicit ownership:** mỗi vùng và rule có chủ sở hữu, mục đích và thời hạn rà soát.
-- **Fail safely:** khi policy không thể xác minh hoặc thành phần kiểm soát lỗi, hành vi phải theo thiết kế an toàn đã được phê duyệt.
+- **Default deny:** reject traffic lacking an explicit allow rule.
+- **Least connectivity:** open only required sources, destinations, protocols, and ports.
+- **Separation of duties:** separate network administration privileges from application operations where appropriate.
+- **Defense in depth:** combine segmentation with identity, authorization, endpoint protection, and logging.
+- **Explicit ownership:** every zone and rule has an owner, purpose, and review expiration.
+- **Fail safely:** when policies cannot be verified or enforcement components fail, behavior must follow an approved safe design.
 
-Không nên chia vùng chỉ để tạo nhiều subnet. Mỗi ranh giới cần có mục tiêu bảo vệ và policy thực sự được thực thi.
+Do not segment solely to create many subnets. Every boundary must have a protective objective and an actively enforced policy.
 
-## 3. Xác định vùng mạng theo tài sản và mức độ tin cậy
+## 3. Defining Network Zones by Asset and Trust Level
 
-Bắt đầu bằng việc kiểm kê workload, dữ liệu, người dùng, dịch vụ dùng chung và luồng kết nối. Nhóm tài sản theo chức năng và mức độ nhạy cảm. Mô hình tham khảo:
+Start by inventorying workloads, data, users, shared services, and connection flows. Group assets by function and sensitivity. Reference model:
 
-| Vùng | Thành phần thường gặp | Mục tiêu kiểm soát |
+| Zone | Typical Components | Control Objective |
 |---|---|---|
-| Internet / Untrusted | Người dùng Internet, đối tác chưa xác minh | Không cho truy cập trực tiếp tài sản nội bộ |
-| Edge / DMZ | WAF, reverse proxy, public load balancer, API gateway | Chỉ nhận và chuyển tiếp lưu lượng công khai đã định nghĩa |
-| Application | Web service, API, worker | Cho phép luồng giữa các service theo quan hệ nghiệp vụ |
-| Data | Database, cache, object storage, data warehouse | Chỉ workload cần thiết được truy cập dữ liệu |
-| Management | Bastion, admin console, orchestration API, network controller | Truy cập quản trị riêng, xác thực mạnh và audit |
-| Build / CI | Runner, registry, artifact repository, signing service | Tách pipeline khỏi production và bảo vệ credential build |
-| Partner / Integration | VPN hoặc private link với đối tác | Giới hạn subnet, endpoint và dữ liệu trao đổi |
+| Internet / Untrusted | Internet users, unverified partners | Prevent direct access to internal assets |
+| Edge / DMZ | WAF, reverse proxy, public load balancer, API gateway | Accept and forward only defined public traffic |
+| Application | Web services, APIs, workers | Permit inter-service flows based on business relationships |
+| Data | Databases, caches, object storage, data warehouses | Allow data access only from required workloads |
+| Management | Bastion, admin consoles, orchestration APIs, network controllers | Dedicated admin access, strong authentication, and auditing |
+| Build / CI | Runners, registries, artifact repositories, signing services | Isolate pipelines from production and protect build credentials |
+| Partner / Integration | VPN or private link with partners | Restrict subnets, endpoints, and exchanged data |
 
-Ranh giới cần phản ánh cả mức độ tin cậy lẫn quyền kiểm soát. Hai service cùng chạy trong một cluster vẫn có thể cần tách policy nếu một service nhận dữ liệu công khai còn service kia xử lý bí mật. Ngược lại, không nhất thiết tạo một subnet riêng cho mọi service nếu policy có thể được thực thi chính xác ở lớp workload.
+Boundaries should reflect both trust levels and control permissions. Two services running in the same cluster may still require separate policies if one handles public data while the other processes secrets. Conversely, creating a separate subnet for every service is unnecessary if policies can be accurately enforced at the workload layer.
 
-## 4. Lập bản đồ luồng và ma trận kết nối
+## 4. Mapping Flows and Connectivity Matrices
 
-Trước khi tạo rule, lập sơ đồ luồng hợp lệ. Ghi lại nguồn, đích, protocol, port, danh tính workload, mục đích và chủ sở hữu. Dùng log kết nối, service discovery, tài liệu kiến trúc và trao đổi với owner để xác nhận luồng thực sự cần thiết.
+Before writing rules, map out legitimate flows. Document source, destination, protocol, port, workload identity, purpose, and owner. Use connection logs, service discovery, architecture documentation, and discussions with owners to verify flows that are genuinely required.
 
-Ví dụ ma trận kết nối:
+Example connectivity matrix:
 
-| Nguồn | Đích | Luồng cần thiết | Quyết định |
+| Source | Destination | Required Flow | Decision |
 |---|---|---|---|
 | Internet | Edge load balancer | HTTPS 443 | Allow |
 | Edge load balancer | Public API | HTTPS 8443 | Allow |
-| Public API | Database | TCP 5432 | Chỉ qua service identity và rule riêng |
-| Worker | Message broker | Broker port | Allow theo workload cần thiết |
-| Internet | Database | Không có mục đích | Deny |
-| Developer workstation | Production database | Không có truy cập trực tiếp thường xuyên | Deny; dùng quy trình quản trị được duyệt |
-| Build runner | Production control plane | Chỉ pipeline phát hành được phê duyệt | Allow có điều kiện, audit và quyền giới hạn |
+| Public API | Database | TCP 5432 | Only via service identity and dedicated rule |
+| Worker | Message broker | Broker port | Allow per required workload |
+| Internet | Database | No purpose | Deny |
+| Developer workstation | Production database | No regular direct access | Deny; use approved admin workflow |
+| Build runner | Production control plane | Approved release pipelines only | Conditional allow, audited, and restricted privileges |
 
-Không suy đoán rằng hai service cần kết nối chỉ vì chúng nằm cùng subnet hoặc cùng team. Với luồng chưa rõ mục đích, xác định owner và thời hạn điều tra trước khi cấp quyền dài hạn.
+Do not assume two services need connectivity just because they share a subnet or team. For flows with unclear purposes, assign an owner and investigation deadline before granting long-term access.
 
-## 5. Kiến trúc phân đoạn tham khảo
+## 5. Reference Segmentation Architecture
 
 ```mermaid
 flowchart TB
@@ -103,88 +103,88 @@ flowchart TB
     C -->|Approved management flow| A
 ```
 
-Sơ đồ minh họa nguyên tắc: lưu lượng từ Internet đi vào edge; ứng dụng chỉ kết nối đến service và kho dữ liệu cần thiết; quản trị đi qua vùng management. Database và object storage không được mở trực tiếp cho Internet.
+The diagram illustrates the principle: Internet traffic enters at the edge; applications connect only to necessary services and data stores; administration goes through the management zone. Databases and object storage are never exposed directly to the Internet.
 
-Trong thực tế, có thể triển khai bằng VLAN và firewall trong trung tâm dữ liệu, subnet và security group trong cloud, hoặc namespace và NetworkPolicy trong Kubernetes. Nhiều môi trường kết hợp các lớp này để kiểm soát từ mạng đến workload.
+In practice, this can be implemented using VLANs and firewalls in data centers, subnets and security groups in the cloud, or namespaces and NetworkPolicies in Kubernetes. Many environments combine these layers to enforce controls from the network down to the workload.
 
-## 6. Các cơ chế triển khai segmentation
+## 6. Segmentation Implementation Mechanisms
 
-### VLAN, subnet và VRF
+### VLANs, subnets, and VRFs
 
-VLAN chia miền broadcast ở lớp liên kết dữ liệu; subnet chia phạm vi địa chỉ IP; VRF tách bảng định tuyến. Các cơ chế này giúp tổ chức topology và giảm kết nối trực tiếp, nhưng cần firewall hoặc policy định tuyến để kiểm soát lưu lượng đi qua ranh giới. Chỉ tạo VLAN mà không giới hạn routing không đủ để bảo vệ vùng.
+VLANs divide broadcast domains at the data-link layer; subnets partition IP address ranges; VRFs separate routing tables. These mechanisms organize topology and reduce direct connectivity, but require firewalls or routing policies to control traffic crossing boundaries. Creating VLANs without restricting routing is insufficient to protect zones.
 
-### Firewall và security group
+### Firewalls and security groups
 
-Firewall stateful có thể kiểm soát kết nối theo nguồn, đích, protocol, port và trạng thái phiên. Security group trong cloud thường gắn với interface hoặc workload, cho phép rule theo địa chỉ hoặc nhóm tài nguyên. Network ACL thường áp dụng ở cấp subnet và có thể không stateful tùy nền tảng. Cần hiểu đúng semantics của nền tảng, thứ tự rule và chiều lưu lượng.
+Stateful firewalls control connections by source, destination, protocol, port, and session state. Cloud security groups typically attach to interfaces or workloads, allowing rules by address or resource group. Network ACLs typically apply at the subnet level and may be stateless depending on the platform. Understand platform semantics, rule ordering, and traffic direction thoroughly.
 
-### Host firewall và workload policy
+### Host firewalls and workload policies
 
-Host firewall giới hạn kết nối ngay trên máy. Kubernetes NetworkPolicy có thể giới hạn ingress/egress giữa pod theo namespace, label, port và selector khi CNI hỗ trợ. Policy cần được kiểm thử với cách nền tảng thực thi DNS, service routing, host network và traffic từ node.
+Host firewalls restrict connections directly on the machine. Kubernetes NetworkPolicies can limit ingress/egress between pods by namespace, label, port, and selector when supported by the CNI. Policies must be tested against how the platform implements DNS, service routing, host networking, and traffic originating from nodes.
 
-### Microsegmentation và service identity
+### Microsegmentation and service identity
 
-Microsegmentation áp dụng kiểm soát chi tiết giữa workload hoặc nhóm workload thay vì chỉ chia mạng lớn. Có thể kết hợp policy theo danh tính service, nhãn workload và ngữ cảnh. Service mesh hỗ trợ mTLS và policy ở lớp service, nhưng không thay thế kiểm soát routing và egress ở hạ tầng.
+Microsegmentation applies granular controls between workloads or workload groups rather than only dividing large networks. It can combine policies based on service identity, workload labels, and context. Service meshes support mTLS and service-layer policies, though they do not replace infrastructure-level routing and egress controls.
 
-## 7. Bảo vệ lưu lượng east-west
+## 7. Protecting East-West Traffic
 
-Sau khi một endpoint công khai bị khai thác, kẻ tấn công thường tìm các service nội bộ, credential hoặc kho dữ liệu để mở rộng quyền. East-west segmentation giới hạn đường đi này.
+After a public endpoint is exploited, attackers typically search for internal services, credentials, or data stores to escalate access. East-west segmentation limits these paths.
 
-Các bước thực hiện:
+Implementation steps:
 
-1. Xác định các service có thể giao tiếp và lý do nghiệp vụ.
-2. Tạo rule cho từng luồng cần thiết, tránh cho phép toàn subnet nếu chỉ một workload cần truy cập.
-3. Tách database, broker, cache và control plane khỏi vùng ứng dụng có mức phơi bày cao.
-4. Giới hạn quyền quản trị, remote shell và giao thức điều khiển giữa các máy.
-5. Dùng service identity hoặc workload identity để gắn kết nối với một principal xác định.
-6. Theo dõi kết nối bị từ chối và lưu lượng mới để phát hiện phụ thuộc chưa được ghi nhận.
+1. Identify which services may communicate and the business justification.
+2. Create rules per required flow, avoiding opening entire subnets when only one workload needs access.
+3. Isolate databases, brokers, caches, and control planes from highly exposed application zones.
+4. Restrict administrative access, remote shells, and control protocols between hosts.
+5. Use service or workload identities to bind connections to a verified principal.
+6. Monitor denied connections and new traffic to detect undocumented dependencies.
 
-Không mở rộng rule chỉ vì một kết nối bị từ chối. Trước hết xác định service owner, mục đích và dữ liệu đi qua. Nếu luồng hợp lệ, cấp rule nhỏ nhất và ghi lại lý do.
+Do not broaden rules simply because a connection was denied. First identify the service owner, purpose, and transmitted data. If the flow is legitimate, grant the narrowest rule and document the reason.
 
-## 8. Tách biệt môi trường và vùng quản trị
+## 8. Environment Isolation and Management Zones
 
-Dev, test, staging và production cần ranh giới rõ ràng. Không dùng chung subnet, credential hoặc đường quản trị rộng nếu điều đó cho phép môi trường ít tin cậy truy cập production. Pipeline phát hành chỉ nên có quyền truy cập control plane trong khoảng thời gian và phạm vi cần thiết.
+Dev, test, staging, and production require clear boundaries. Do not share subnets, credentials, or broad administrative paths if doing so allows lower-trust environments to access production. Release pipelines should have access to the control plane only for the required duration and scope.
 
-Vùng quản trị nên có:
+The management zone should have:
 
-- Điểm truy cập tập trung qua ZTNA, VPN hoặc bastion.
-- MFA và danh tính cá nhân, không dùng tài khoản dùng chung.
-- Quyền tạm thời hoặc just-in-time access cho thao tác nhạy cảm.
-- Audit phiên quản trị và thay đổi network policy.
-- Tách biệt lưu lượng quản trị khỏi lưu lượng ứng dụng thông thường.
-- Quy trình thu hồi quyền khi nhân sự hoặc nhà thầu kết thúc nhiệm vụ.
+- Centralized access points via ZTNA, VPN, or bastions.
+- MFA and individual identities, with no shared accounts.
+- Temporary or just-in-time access for sensitive operations.
+- Auditing of admin sessions and network policy changes.
+- Separation of administrative traffic from normal application traffic.
+- Offboarding processes to revoke access when personnel or contractors finish engagements.
 
-Đối với đối tác, dùng private link hoặc VPN nếu phù hợp, nhưng chỉ route đến subnet và endpoint cần thiết. Không nối toàn bộ mạng đối tác với mạng nội bộ nếu nghiệp vụ chỉ cần một API.
+For partners, use private links or VPNs where appropriate, routing only to required subnets and endpoints. Do not connect an entire partner network to the internal network if the business requires only a single API.
 
-## 9. Kiểm soát DNS, shared services và đường vòng
+## 9. Controlling DNS, Shared Services, and Bypass Paths
 
-DNS, NTP, identity provider, logging, update service và artifact registry là shared services mà nhiều vùng cần sử dụng. Hãy định nghĩa rõ vùng nào được truy cập, port nào cần thiết và cách xác thực. Nếu shared service có quyền rộng hoặc bị xâm nhập, nó có thể trở thành đường vượt qua nhiều ranh giới.
+DNS, NTP, identity providers, logging, update services, and artifact registries are shared services used across multiple zones. Clearly define which zones may access them, which ports are needed, and how authentication works. If a shared service holds broad permissions or is compromised, it can become a pivot point bypassing multiple boundaries.
 
-Kiểm tra các đường vòng có thể phá vỡ segmentation:
+Check for bypass paths that could defeat segmentation:
 
-- Máy chủ có nhiều interface nằm trong nhiều vùng và có thể forward traffic.
-- Route peering, transit gateway hoặc VPN mở rộng hơn mục đích.
-- NAT hoặc proxy cho phép workload truy cập vùng bị cấm.
-- IPv6 có route hoặc policy khác IPv4.
-- Host network, privileged pod hoặc node port bỏ qua policy dự kiến.
-- Shared account hoặc credential cho phép truy cập nhiều zone.
-- DNS rebinding hoặc SSRF khiến workload gọi đến địa chỉ nội bộ.
+- Multi-homed hosts residing in multiple zones capable of forwarding traffic.
+- Peering routes, transit gateways, or VPNs broader than intended.
+- NATs or proxies allowing workloads to reach prohibited zones.
+- IPv6 having different routes or policies than IPv4.
+- Host networks, privileged pods, or node ports bypassing expected policies.
+- Shared accounts or credentials permitting access across multiple zones.
+- DNS rebinding or SSRF causing workloads to call internal addresses.
 
-Segmentation phải được đánh giá trên đường đi thực tế, bao gồm route, DNS, NAT, proxy và interface của workload, không chỉ trên một bảng firewall.
+Segmentation must be evaluated across actual network paths—including routes, DNS, NAT, proxies, and workload interfaces—not merely a single firewall table.
 
-## 10. Ví dụ: phân đoạn ứng dụng thương mại điện tử
+## 10. Example: Segmenting an E-Commerce Application
 
-Một ứng dụng có public web, API, worker xử lý đơn, database, Redis cache, message broker và trang quản trị. Thiết kế ban đầu cho phép mọi workload trong VPC kết nối lẫn nhau.
+An application includes a public web frontend, API, order worker, database, Redis cache, message broker, and admin portal. The initial design allows all workloads in the VPC to connect to each other.
 
-Thiết kế phân đoạn lại:
+Redesigned segmentation:
 
-1. Edge zone chỉ nhận HTTPS từ Internet và chuyển đến public API.
-2. Application zone chứa API và worker; API chỉ gọi service nội bộ cần thiết.
-3. Data zone chứa database, Redis và broker; chỉ workload có nhiệm vụ tương ứng được kết nối.
-4. Management zone chứa bastion và control plane; truy cập qua MFA và audit.
-5. Build zone không được truy cập database production; pipeline chỉ được cấp quyền deploy cần thiết.
-6. Egress của worker chỉ đến broker, storage và dịch vụ ngoài đã phê duyệt.
+1. Edge zone accepts only HTTPS from the Internet and forwards to the public API.
+2. Application zone hosts the API and worker; the API calls only required internal services.
+3. Data zone hosts the database, Redis, and broker; only workloads with corresponding responsibilities can connect.
+4. Management zone hosts the bastion and control plane; accessed via MFA and audited.
+5. Build zone cannot access the production database; pipelines receive only necessary deployment permissions.
+6. Worker egress is restricted to the broker, storage, and approved external services.
 
-Ví dụ policy khái niệm:
+Conceptual policy example:
 
 ```text
 ALLOW edge -> public-api : TCP/8443
@@ -201,54 +201,54 @@ DENY unapproved-workload -> management-api
 DENY all-other-unmatched-flows
 ```
 
-Danh sách này chỉ minh họa cách mô tả policy. Trong hệ thống thật, xác định chính xác nguồn/đích, danh tính, port, chiều trả lời và yêu cầu nghiệp vụ. Không sao chép nguyên mẫu vào môi trường production.
+This list only illustrates how to express policies. In real systems, specify exact sources/destinations, identities, ports, return traffic, and business requirements. Never copy templates directly into production.
 
-## 11. Triển khai, vận hành và quản lý thay đổi
+## 11. Deployment, Operations, and Change Management
 
-Segmentation cần được triển khai theo từng giai đoạn để tránh làm gián đoạn luồng hợp lệ:
+Segmentation should be rolled out in phases to avoid disrupting legitimate flows:
 
-1. Thu thập flow log và baseline trong một khoảng thời gian phù hợp với chu kỳ nghiệp vụ.
-2. Xác định owner và xác nhận luồng cần giữ.
-3. Tạo policy ở chế độ quan sát hoặc staging khi nền tảng hỗ trợ.
-4. Áp dụng từng nhóm rule, theo dõi từ chối, latency và lỗi ứng dụng.
-5. Loại bỏ rule tạm sau khi xác nhận policy mới hoạt động.
-6. Ghi nhận ngoại lệ với owner, lý do, phạm vi và ngày hết hạn.
-7. Rà soát lại khi service, subnet, identity hoặc kiến trúc thay đổi.
+1. Collect flow logs and establish a baseline over a period matching business cycles.
+2. Identify owners and confirm flows to retain.
+3. Create policies in observation mode or staging when supported by the platform.
+4. Apply groups of rules incrementally, monitoring denies, latency, and application errors.
+5. Remove temporary rules after confirming new policies work.
+6. Document exceptions with owner, reason, scope, and expiration date.
+7. Re-evaluate when services, subnets, identities, or architectures change.
 
-Quản lý network policy bằng Infrastructure as Code hoặc policy-as-code để review, versioning và rollback. Phát hiện cấu hình drift giữa policy mong muốn và thực tế. Tránh chỉnh sửa thủ công trên một instance mà không cập nhật nguồn cấu hình vì rule có thể bị ghi đè ở lần deploy tiếp theo.
+Manage network policies using Infrastructure as Code or policy-as-code for review, versioning, and rollback. Detect configuration drift between desired and actual policies. Avoid manual edits on a single instance without updating the configuration source, as rules may be overwritten on the next deploy.
 
-## 12. Kiểm thử và giám sát segmentation
+## 12. Testing and Monitoring Segmentation
 
-Kiểm thử từ từng vùng và từng loại principal. Các tình huống cần có:
+Test from each zone and each principal type. Scenarios should include:
 
-1. Kết nối từ Internet đến database, cache, broker và management endpoint phải bị từ chối.
-2. Workload không thuộc allowlist thử truy cập service nội bộ; policy phải chặn.
-3. Service được phép truy cập đúng port nhưng thử port khác; kết nối không được cấp ngoài phạm vi.
-4. Credential của workload A được dùng từ workload B; identity policy phải phát hiện hoặc từ chối.
-5. Thử đường đi qua NAT, proxy, peering, IPv6 và host network để tìm bypass.
-6. Thay đổi label, namespace hoặc security group; policy phải giữ đúng phạm vi mong muốn.
-7. Mô phỏng một workload bị xâm nhập và đo các vùng, service cùng tài sản mà nó có thể tiếp cận.
-8. Thu hồi một luồng không còn cần thiết; xác nhận kết nối mới bị chặn mà không ảnh hưởng luồng khác.
-9. Kiểm tra logging để xác định source, destination, port, principal và policy decision.
-10. Thử thay đổi IaC tạo rule quá rộng; pipeline phải phát hiện hoặc yêu cầu phê duyệt.
+1. Connections from the Internet to databases, caches, brokers, and management endpoints must be denied.
+2. Workloads outside the allowlist attempt to reach internal services; policies must block them.
+3. Authorized services attempt an unauthorized port on a permitted host; connections must not be granted out of scope.
+4. Workload A's credentials are used from workload B; identity policies must detect or deny this.
+5. Test paths through NAT, proxies, peering, IPv6, and host networks to find bypasses.
+6. Modify labels, namespaces, or security groups; policies must maintain intended scope.
+7. Simulate a compromised workload and measure which zones, services, and assets it can reach.
+8. Revoke an obsolete flow; confirm new connections are blocked without impacting other flows.
+9. Check logs to confirm source, destination, port, principal, and policy decision are captured.
+10. Attempt an IaC change creating an overly broad rule; the pipeline must detect or require approval.
 
-Theo dõi số lượng luồng được phép, luồng bị từ chối, rule quá rộng, ngoại lệ quá hạn, thay đổi policy, kết nối cross-zone bất thường và số workload có thể tiếp cận vùng dữ liệu. Kết hợp firewall log, flow log, service mesh telemetry, cloud audit và inventory để điều tra.
+Track counts of allowed flows, denied flows, overly broad rules, overdue exceptions, policy changes, anomalous cross-zone connections, and workloads able to reach the data zone. Combine firewall logs, flow logs, service mesh telemetry, cloud audits, and inventories for investigation.
 
-## 13. Checklist network segmentation
+## 13. Network Segmentation Checklist
 
-- [ ] Vùng mạng được xác định theo tài sản, chủ sở hữu, chức năng và mức độ nhạy cảm.
-- [ ] Có sơ đồ luồng và ma trận source/destination/protocol/port.
-- [ ] Policy mặc định từ chối và chỉ cho phép luồng có mục đích rõ ràng.
-- [ ] Edge, application, data, management và build zone được tách phù hợp.
-- [ ] East-west traffic được giới hạn theo workload và service identity.
-- [ ] Database, cache, broker và control plane không bị mở rộng không cần thiết.
-- [ ] DNS, NAT, proxy, peering, IPv6 và host network không tạo đường vòng.
-- [ ] Dev/test/staging được tách khỏi production theo yêu cầu rủi ro.
-- [ ] Rule có owner, lý do, thời hạn và quy trình thu hồi.
-- [ ] Policy được quản lý bằng IaC/policy-as-code và có kiểm soát drift.
-- [ ] Kiểm thử từ nhiều vùng xác nhận policy thực tế.
-- [ ] Log và metric đủ để phát hiện di chuyển ngang và điều tra sự cố.
+- [ ] Network zones are defined by asset, owner, function, and sensitivity.
+- [ ] Flow diagrams and source/destination/protocol/port matrices exist.
+- [ ] Policies deny by default and allow only flows with clear business purposes.
+- [ ] Edge, application, data, management, and build zones are appropriately separated.
+- [ ] East-west traffic is restricted by workload and service identity.
+- [ ] Databases, caches, brokers, and control planes are not unnecessarily exposed.
+- [ ] DNS, NAT, proxies, peering, IPv6, and host networks do not create bypass paths.
+- [ ] Dev/test/staging are isolated from production per risk requirements.
+- [ ] Rules have an owner, reason, expiration, and revocation process.
+- [ ] Policies are managed via IaC/policy-as-code with drift controls.
+- [ ] Multi-zone testing verifies actual enforced policies.
+- [ ] Logs and metrics are sufficient to detect lateral movement and investigate incidents.
 
-## Kết luận
+## Conclusion
 
-Network segmentation giảm khả năng di chuyển ngang bằng cách giới hạn các đường kết nối giữa vùng và workload. Thiết kế bắt đầu từ tài sản và luồng nghiệp vụ, sau đó áp dụng default deny, quyền kết nối nhỏ nhất, kiểm soát east-west và vùng quản trị riêng. Kết hợp policy mạng với danh tính workload, audit, kiểm thử và quản lý cấu hình giúp duy trì ranh giới khi hạ tầng thay đổi.
+Network segmentation reduces lateral movement by restricting connection paths between zones and workloads. Design begins with assets and business flows, then applies default deny, least connectivity, east-west controls, and dedicated management zones. Combining network policies with workload identities, auditing, testing, and configuration management preserves boundaries as infrastructure evolves.

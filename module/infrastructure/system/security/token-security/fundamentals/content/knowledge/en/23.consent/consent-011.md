@@ -1,97 +1,97 @@
-# Bảo vệ UI consent khỏi giả mạo
+# Protecting the Consent UI Against Spoofing
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Consent** của học phần **Token Security Fundamentals**, **UI consent** là nơi người dùng quyết định có cho một OAuth Client sử dụng những quyền truy cập tài nguyên được mô tả hay không. Trong **Authorization Code + PKCE** hoặc quá trình xác minh **Device Authorization Grant**, giao diện này thường do **Authorization Server (AS)** hoặc **OpenID Provider (OP)** kiểm soát. Đây là điểm nhạy cảm: một lần bấm “Cho phép” có thể khiến AS phát hành authorization grant, rồi phát **access token** và đôi khi **refresh token** cho Client.
+In the **Consent** chapter of the **Token Security Fundamentals** module, the **consent UI** is where users decide whether to allow an OAuth Client to exercise described resource-access permissions. In **Authorization Code + PKCE** or **Device Authorization Grant** verification, this interface is typically controlled by the **Authorization Server (AS)** or **OpenID Provider (OP)**. It is a sensitive point: a single click on "Allow" can cause the AS to issue an authorization grant, then issue an **access token** and sometimes a **refresh token** to the Client.
 
-**Bảo vệ UI consent khỏi giả mạo** không chỉ là thiết kế nút bấm đẹp hoặc đưa HTTPS vào đường dẫn. Cần chống ít nhất ba nhóm rủi ro: **trang giả mạo AS** lấy mật khẩu/mã; **Client độc hại tận dụng trang AS thật** để lừa người dùng cấp quyền; và **giao diện hoặc request consent bị can thiệp** khiến AS cấp quyền khác điều người dùng đã thấy.
+**Protecting the consent UI against spoofing** is more than designing nice buttons or putting HTTPS in the URL. You must counter at least three risk categories: **spoofed AS pages** harvesting passwords/codes; **malicious Clients exploiting the genuine AS page** to trick users into granting rights; and **tampered consent UI or requests** causing the AS to issue permissions different from what the user saw.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện **phishing, consent phishing, client impersonation, clickjacking, XSS, CSRF và transaction tampering** trong màn hình xin quyền.
-2. Phân biệt **nguồn gốc giao diện (origin)**, **danh tính Client**, **scope/resource được hiển thị** và **authorization grant thực tế**.
-3. Thiết kế màn hình AS minh bạch về ứng dụng, nhà phát hành, tài khoản, tenant, API, mục đích, thời hạn và quyền truy cập ngoại tuyến.
-4. Ràng buộc quyết định “Cho phép/Từ chối” với **authorization transaction đã được AS xác minh**, thay vì tin các field do browser gửi lại.
-5. Áp dụng **CSP `frame-ancestors`, chống clickjacking, form CSRF protection, session cookie, origin checks, HTML escaping và logging redaction** đúng vai trò.
-6. Hiểu các biện pháp bổ sung ở **redirect URI, OAuth `state`, PKCE, PAR, JAR, mobile callback và device-code confirmation** mà không coi chúng là vật thay thế consent.
-7. Lập ma trận kiểm thử và kế hoạch xử lý sự cố khi người dùng đã cấp quyền cho một Client giả mạo.
+1. Identify **phishing, consent phishing, client impersonation, clickjacking, XSS, CSRF, and transaction tampering** on permission screens.
+2. Distinguish **UI origin**, **Client identity**, **displayed scopes/resources**, and the **actual authorization grant**.
+3. Design transparent AS screens showing app, publisher, account, tenant, API, purpose, duration, and offline access.
+4. Bind "Allow/Deny" decisions to an **AS-verified authorization transaction**, rather than trusting browser-submitted fields.
+5. Apply **CSP `frame-ancestors`, clickjacking defense, form CSRF protection, session cookies, origin checks, HTML escaping, and logging redaction** in their proper roles.
+6. Understand supporting controls across **redirect URIs, OAuth `state`, PKCE, PAR, JAR, mobile callbacks, and device-code confirmation** without mistaking them for consent replacements.
+7. Build a test matrix and incident response plan when users have already granted access to a spoofed Client.
 
-## 1. Consent UI là một ranh giới tin cậy
+## 1. The Consent UI Is a Trust Boundary
 
-Giả sử **Spend Insights** muốn xem đơn hàng của người dùng trên **Orders API**:
+Suppose **Spend Insights** wants to view a user's orders on the **Orders API**:
 
 ~~~text
 Authorization Server: https://auth.example.test
 Client ID:            spend-insights-web
-Tên hiển thị:         Spend Insights
-User:                user-123
-Tenant:              tenant-a
-Resource:            orders-api
-Requested scope:     orders:read
-Redirect URI:        https://app.example.test/oauth/callback
+Display name:         Spend Insights
+User:                 user-123
+Tenant:               tenant-a
+Resource:             orders-api
+Requested scope:      orders:read
+Redirect URI:         https://app.example.test/oauth/callback
 ~~~
 
-Nếu AS hiển thị:
+If the AS displays:
 
-> “Spend Insights muốn xem các đơn hàng mà tài khoản của bạn được phép truy cập.”
+> "Spend Insights wants to view the orders your account is permitted to access."
 
-và user chấp thuận, **quyết định được ghi phải áp dụng cho đúng client, user, tenant, resource và scope đó**. Một Client khác không được hưởng consent, và không được cấp quyền `orders:write` chỉ vì form POST bị sửa.
+and the user approves, **the recorded decision must apply exclusively to that exact client, user, tenant, resource, and scope**. Another Client must not inherit that consent, and `orders:write` must never be granted just because the form POST was altered.
 
-### Bốn điều kiện để một quyết định consent đáng tin
+### Four Conditions for a Trustworthy Consent Decision
 
-| Điều kiện | Câu hỏi | Nếu thiếu |
+| Condition | Question | If Missing |
 |---|---|---|
-| **Nguồn gốc UI đáng tin** | User có thực sự tương tác với giao diện do AS hợp lệ kiểm soát không? | Trang giả mạo có thể lấy mật khẩu, mã MFA hoặc đánh lừa người dùng. |
-| **Thông tin được hiển thị chính xác** | Client, mục đích, account, resource và scope có phản ánh request đã xác minh không? | Người dùng có thể chấp thuận quyền khác với điều mình nghĩ. |
-| **Tương tác không bị cưỡng ép/can thiệp** | UI có bị clickjacking, XSS, CSRF hoặc nội dung không tin cậy tác động không? | Quyết định có thể bị tạo hoặc thay đổi mà user không chủ ý. |
-| **Grant gắn đúng transaction/policy** | AS có lưu đúng sự chấp thuận cho đúng ngữ cảnh và giới hạn quyền không? | Một lần bấm đúng có thể bị dùng để phát code/token sai. |
+| **Trusted UI origin** | Is the user genuinely interacting with an interface controlled by the legitimate AS? | A spoofed page can steal passwords, MFA codes, or deceive the user. |
+| **Accurate displayed information** | Do client, purpose, account, resource, and scopes reflect the verified request? | The user may approve permissions different from what they believe. |
+| **Unforced/untampered interaction** | Is the UI free from clickjacking, XSS, CSRF, or untrusted content? | Decisions may be forged or altered unintentionally. |
+| **Grant bound to exact transaction/policy** | Does the AS record the exact approval for the exact context and enforce limits? | A valid click might be abused to issue wrong codes/tokens. |
 
-**Login thành công không đồng nghĩa user consent**, và **consent thành công không thay thế authorization tại Resource Server**. Sau khi AS cấp access token, API vẫn phải xác minh issuer, audience, scope, trạng thái token và quyền trên đối tượng cụ thể.
+**A successful login does not equal user consent**, and **successful consent does not replace authorization at the Resource Server**. Once the AS issues an access token, the API still must verify issuer, audience, scope, token state, and permissions on the specific object.
 
-### Hai loại giả mạo dễ bị đánh đồng
+### Two Kinds of Spoofing Easily Conflated
 
-1. **Fake AS page:** attacker dựng website có giao diện như `auth.example.test` để chiếm thông tin hoặc dụ người dùng bấm một thao tác không thuộc AS.
-2. **Malicious Client + real AS consent:** attacker đăng ký một Client dưới tên/logo giống ứng dụng uy tín, đưa nạn nhân tới **AS thật**, rồi xin quyền nhạy cảm. AS có thể phát token **hợp lệ cho Client của attacker** nếu chính sách đăng ký và consent yếu.
+1. **Fake AS page:** attacker builds a site mimicking `auth.example.test` to steal credentials or trick users into clicking something outside the AS.
+2. **Malicious Client + real AS consent:** attacker registers a Client using a name/logo mimicking a reputable app, sends victims to the **genuine AS**, and asks for sensitive scopes. The AS may issue **valid tokens to the attacker's Client** if registration and consent policies are weak.
 
-Đối phó loại thứ hai **không chỉ bằng “hãy kiểm tra trang đăng nhập HTTPS”**. Nạn nhân có thể đang ở **đúng domain AS** mà vẫn đang cấp quyền cho một ứng dụng độc hại.
+Defending against the second type **cannot rely solely on "check for HTTPS on the login page"**. Victims can be on the **genuine AS domain** while still handing permissions to a malicious app.
 
-## 2. Mô hình đe dọa: kẻ tấn công kiểm soát được phần nào?
+## 2. Threat Model: What Parts Can an Attacker Control?
 
-| Bên/ranh giới | Dữ liệu attacker có thể kiểm soát | Hậu quả nếu AS hoặc user tin nhầm |
+| Party / Boundary | Data an Attacker May Control | Consequence If AS or User Misplaces Trust |
 |---|---|---|
-| **Client registration độc hại** | App name, logo, website, privacy URL, redirect URI được xin đăng ký. | Giả danh thương hiệu, khiến người dùng cấp quyền cho Client sai. |
-| **Authorization request** | `client_id`, `scope`, `redirect_uri`, `resource` và tham số khác tùy chính sách. | Xin scope rộng, lừa chuyển hướng hoặc trộn giao dịch. |
-| **Website khác origin** | HTML/iframe, link, nút phủ trong trang attacker. | Clickjacking hoặc phishing dẫn đến AS thật. |
-| **Browser bị chèn nội dung** | Script độc hại khi có XSS, extension độc hại, nội dung bên thứ ba. | Sửa UI, đọc dữ liệu được phép truy cập, kích hoạt thao tác trong phiên. |
-| **Form POST từ browser** | Các field do user agent gửi có thể bị thay. | Nâng scope, đổi client, đổi tenant nếu server tin form. |
-| **Redirect/callback** | Dữ liệu query, callback đã bị cấy hoặc URI sai nếu cấu hình yếu. | Lộ code, nhận nhầm giao dịch OAuth. |
-| **Thiết bị khác của attacker** | Device flow được tạo sẵn, `user_code` và `device_code` của chính attacker. | Dụ user chấp thuận để attacker nhận token. |
-| **Log/telemetry/support** | Bản ghi có thể phơi URL, mã, token hoặc thông tin grant. | Token/code bị đánh cắp hoặc thông tin nhạy cảm bị lộ. |
+| **Malicious client registration** | App name, logo, website, privacy URL, requested redirect URIs. | Brand impersonation, tricking users into approving the wrong Client. |
+| **Authorization request** | `client_id`, `scope`, `redirect_uri`, `resource`, and other params per policy. | Overbroad scope requests, redirect tricks, or mixed transactions. |
+| **Cross-origin website** | HTML/iframes, links, overlaid buttons on attacker pages. | Clickjacking or phishing leading into the genuine AS. |
+| **Browser content injection** | Malicious scripts via XSS, malicious extensions, third-party embeds. | Alters UI, reads accessible data, triggers in-session actions. |
+| **Browser form POST** | Any fields sent by the user agent can be tampered with. | Scope escalation, client swap, tenant swap if server trusts form. |
+| **Redirect/callback** | Query data, injected callbacks, or bad URIs if misconfigured. | Code leakage, accepting wrong OAuth transactions. |
+| **Attacker's separate device** | Pre-initiated device flows, attacker's own `user_code` and `device_code`. | Tricks user into approving so the attacker receives tokens. |
+| **Logs/telemetry/support** | Records that may expose URLs, codes, tokens, or grant details. | Token/code theft or sensitive data exposure. |
 
-Không phải attacker luôn có thể sửa mọi thành phần cùng lúc. Thiết kế an toàn cần xác định **ranh giới tin cậy riêng**: AS được kiểm soát, Client metadata phải được xét duyệt, browser/form không phải nguồn quyết định grant, và RS không tự tin token chỉ vì đã thấy consent.
+Attackers cannot always modify every piece simultaneously. Secure design establishes **clear trust boundaries**: the AS is controlled, Client metadata undergoes review, browsers/forms are never grant authorities, and the RS never trusts tokens solely because consent occurred.
 
-### Phân biệt mục tiêu tấn công
+### Distinguishing Attack Vectors
 
 ~~~mermaid
 flowchart TD
-    A["Attacker muốn lạm dụng quyền OAuth"] --> B{"Kênh tấn công"}
+    A["Attacker wants to abuse OAuth permissions"] --> B{"Attack channel"}
     B --> C["Fake login/consent origin"]
-    B --> D["Client giả danh trên AS thật"]
-    B --> E["UI bị phủ/chèn script/CSRF"]
-    B --> F["Consent transaction bị sửa"]
-    C --> G["Đánh cắp credential hoặc dẫn sang cấp quyền sai"]
-    D --> H["Token hợp lệ được cấp cho client độc hại"]
-    E --> I["User vô tình phê duyệt hoặc UI bị thay"]
-    F --> J["Grant khác request đã hiển thị"]
-    G --> K["Dữ liệu hoặc quyền user bị lạm dụng"]
+    B --> D["Impersonating client on real AS"]
+    B --> E["Overlaid/script-injected/CSRF UI"]
+    B --> F["Tampered consent transaction"]
+    C --> G["Steals credentials or misdirects approval"]
+    D --> H["Valid tokens issued to malicious client"]
+    E --> I["User unknowingly approves or UI altered"]
+    F --> J["Grant differs from displayed request"]
+    G --> K["User data or permissions abused"]
     H --> K
     I --> K
     J --> K
 ~~~
 
-## 3. Vị trí consent UI trong Authorization Code + PKCE
+## 3. Where Consent UI Sits in Authorization Code + PKCE
 
-Màn hình consent thường xuất hiện khi user đã đến AS qua authorization request hợp lệ và **policy yêu cầu quyết định**. Không phải mọi login OIDC đều bắt hiển thị lại consent; có thể có grant đã được duyệt, first-party policy hoặc admin approval. Tuy vậy, AS vẫn phải đưa ra quyết định authorization đúng.
+The consent screen typically appears when the user reaches the AS via a valid authorization request and **policy requires a decision**. Not every OIDC login forces re-displaying consent; prior approved grants, first-party policies, or admin approvals may apply. Regardless, the AS still must make the right authorization decision.
 
 ~~~mermaid
 sequenceDiagram
@@ -100,52 +100,52 @@ sequenceDiagram
     participant C as OAuth Client/BFF
     participant AS as Authorization Server
     participant RS as Orders API
-    U->>B: Chọn kết nối Spend Insights
-    B->>C: Bắt đầu OAuth
-    C->>C: Tạo state, PKCE verifier/challenge
-    C-->>B: Redirect tới AS /authorize
+    U->>B: Choose to connect Spend Insights
+    B->>C: Start OAuth
+    C->>C: Generate state, PKCE verifier/challenge
+    C-->>B: Redirect to AS /authorize
     B->>AS: client_id, redirect_uri, scope, resource, state, challenge
     AS->>AS: Verify client, redirect, user session, tenant/resource policy
-    AS-->>U: Consent UI của AS nếu cần
-    alt User từ chối
-        U->>AS: Chọn Từ chối
-        AS-->>B: OAuth error access_denied tới redirect hợp lệ
+    AS-->>U: AS Consent UI if needed
+    alt User denies
+        U->>AS: Select Deny
+        AS-->>B: OAuth error access_denied to valid redirect
         B->>C: error + state
-        C-->>B: Không kết nối, không nhận quyền
-    else User chấp thuận quyền được phép
-        U->>AS: Chọn Cho phép
-        AS->>AS: Ràng buộc consent với transaction và grant
+        C-->>B: Do not connect, grant no rights
+    else User approves permitted rights
+        U->>AS: Select Allow
+        AS->>AS: Bind consent to transaction and grant
         AS-->>B: Authorization code + state
         B->>C: Callback
         C->>C: Verify state/session/issuer binding
-        C->>AS: POST /token với code + PKCE verifier + client auth nếu cần
-        AS-->>C: Access token đúng resource/scope
-        C->>RS: Bearer token cho Orders
-        RS->>RS: Verify token và quyền owner/tenant
-        RS-->>C: Chỉ dữ liệu được phép
+        C->>AS: POST /token with code + PKCE verifier + client auth if needed
+        AS-->>C: Access token for exact resource/scope
+        C->>RS: Bearer token to Orders
+        RS->>RS: Verify token and owner/tenant rights
+        RS-->>C: Only permitted data
     end
 ~~~
 
-### Điểm phải xác định rõ
+### Key Boundaries to Pin Down
 
-- **Client** tạo đề nghị scope, nhưng **không quyết định** scope được cấp.
-- **AS** sở hữu trang consent và **ghi nhận quyết định sau khi kiểm tra chính sách**.
-- **Authorization code** là giá trị ngắn hạn, một lần, ràng buộc Client/redirect/PKCE, không phải access token.
-- **PKCE** bảo vệ code exchange, không chống một Client giả mạo thương hiệu được user chấp thuận.
-- **`state`** bảo vệ liên kết callback với lượt khởi tạo tại Client; CSRF của form consent ở AS là một lớp khác.
-- **RS** không thấy UI consent; RS chỉ nhận token và dữ liệu ngữ cảnh đã được xác minh.
+- **Client** proposes scopes, yet **never decides** granted scopes.
+- **AS** owns the consent page and **records decisions after policy checks**.
+- **Authorization code** is short-lived, single-use, bound to Client/redirect/PKCE, never an access token.
+- **PKCE** protects code exchange, not against a brand-spoofing Client approved by the user.
+- **`state`** protects tying callbacks back to Client initiation; CSRF on the AS consent form is a separate layer.
+- **RS** never sees the consent UI; the RS receives only tokens and verified context.
 
-## 4. Bảo vệ origin: trang consent thật phải thuộc AS đáng tin
+## 4. Protecting the Origin: Real Consent Pages Must Belong to a Trusted AS
 
-**Origin** của trình duyệt là bộ ba **scheme + hostname + port**. Một trang ở `https://auth.example.test` và trang `https://auth-example.test` là **hai origin khác nhau**, dù màu sắc và tên hiển thị gần như giống nhau.
+A browser **origin** is the tuple **scheme + hostname + port**. A page at `https://auth.example.test` and one at `https://auth-example.test` are **two different origins**, even if colors and branding look nearly identical.
 
-### Các kiểu địa chỉ dễ đánh lừa
+### Deceptive Address Patterns
 
 ~~~text
-AS hợp lệ:
+Legitimate AS:
     https://auth.example.test/consent
 
-Địa chỉ đáng ngờ:
+Suspicious addresses:
     http://auth.example.test/consent
     https://auth.example.test.attacker.invalid/consent
     https://auth-example.test/consent
@@ -153,31 +153,31 @@ AS hợp lệ:
     https://attacker.invalid/redirect?next=https://auth.example.test
 ~~~
 
-Tất cả host trong bảng là ví dụ. Domain/subdomain gần giống, ký tự Unicode đồng hình (*homograph*), tên thương hiệu trong đường dẫn, icon ổ khóa hoặc logo đẹp **không chứng minh** website thuộc AS được tổ chức chấp thuận.
+All hosts listed are examples. Lookalike domains/subdomains, Unicode homographs, brand names inside paths, padlock icons, or polished logos **never prove** a site belongs to the organization's approved AS.
 
-### Tổ chức vận hành AS nên làm gì?
+### What Should AS Operators Do?
 
-1. Dùng **domain AS rõ ràng và ổn định**, công bố trong tài liệu/onboarding chính thức.
-2. Dùng **HTTPS/TLS được xác minh**; không redirect giao diện consent sang HTTP plaintext.
-3. Thiết lập **HSTS** theo chiến lược domain để giảm downgrade sang HTTP; HSTS **không ngăn một domain giả có HTTPS riêng**.
-4. Giảm số host có thể đăng nhập/consent; tránh nhiều domain không nhất quán gây khó phân biệt.
-5. Không đưa user tới đường dẫn consent nhận **arbitrary redirect destination** từ query.
-6. Dùng chính sách URL/branding và kênh thông báo **ngoài trang đang nghi giả** để người dùng xác minh.
-7. Khi thay đổi domain AS, triển khai kế hoạch migration/trust update được phê duyệt; không để một Client tự chọn website consent mới.
+1. Use a **clear, stable AS domain**, published in official documentation and onboarding.
+2. Enforce **verified HTTPS/TLS**; never redirect consent UI to plaintext HTTP.
+3. Configure **HSTS** per domain strategy to prevent HTTP downgrades; HSTS **does not stop a fake domain with its own HTTPS certificate**.
+4. Minimize the number of login/consent hosts; avoid inconsistent domains that make verification difficult.
+5. Never send users to consent paths accepting an **arbitrary redirect destination** from query strings.
+6. Provide clear URL/branding policies and out-of-band verification channels **outside the suspected page**.
+7. When migrating AS domains, run an approved trust-migration plan; never let a Client pick a new consent website.
 
-### User nên kiểm tra điều gì?
+### What Should Users Check?
 
-User nên bắt đầu từ tính năng mình **tự khởi tạo**, xem domain AS trong trình duyệt hệ điều hành khi có thể và đọc **tên Client/quyền**. Không nhập mật khẩu, OTP, mã khôi phục hoặc `user_code` theo liên kết bất ngờ từ email/chat/call center. Tuy nhiên, user không thể là lớp bảo vệ duy nhất: hệ thống phải chặn các request/Client không hợp lệ **ngay cả khi user bị lừa**.
+Users should start flows they **actively initiated**, verify the AS domain in the OS browser address bar when possible, and read the **Client name and permissions**. Never enter passwords, OTPs, recovery codes, or `user_code` values from unexpected links in emails, chats, or phone calls. Still, users cannot be the sole defense: systems must block invalid requests/Clients **even when users are deceived**.
 
-## 5. Chặn Client giả danh bằng metadata và registration policy
+## 5. Blocking Client Impersonation via Metadata and Registration Policy
 
-**Consent phishing trên AS thật** thường bắt đầu trước khi user thấy trang consent: attacker cố đưa Client có tên/logo/website giống ứng dụng đáng tin vào hệ thống.
+**Consent phishing on a real AS** often starts before the user ever sees the consent screen: the attacker gets a Client registered with a name/logo/website resembling a trusted app.
 
-### Tại sao `client_id` chưa đủ?
+### Why `client_id` Alone Is Insufficient
 
-`client_id` xác định một đăng ký OAuth, nhưng không phải người dùng nào cũng hiểu chuỗi như `app-8f21`. AS thường hiển thị **tên ứng dụng, publisher, logo, website và mô tả scope**. Nếu các thuộc tính này đến từ đầu vào không được kiểm duyệt, attacker có thể dựng UI “Ứng dụng ngân hàng chính thức muốn truy cập…” dù thực tế không có chứng cứ xác minh.
+`client_id` identifies an OAuth registration, yet few users understand strings like `app-8f21`. The AS usually displays **app name, publisher, logo, website, and scope descriptions**. If those attributes derive from unvetted input, attackers can present UI reading "Official Banking App wants access..." without any verification proof.
 
-### Metadata minh họa
+### Illustrative Metadata
 
 ~~~json
 {
@@ -192,28 +192,28 @@ User nên bắt đầu từ tính năng mình **tự khởi tạo**, xem domain 
 }
 ~~~
 
-**Đây là metadata do ví dụ tự định nghĩa**, không phải toàn bộ schema chuẩn: `allowed_scopes` và `publisher_status` chỉ minh họa chính sách nội bộ của AS, không phải trường bắt buộc trong OAuth Dynamic Client Registration. **Không tự hiện nhãn “Đã xác minh”** chỉ vì client đã gửi chuỗi `publisher_status`.
+**This metadata is example-defined**, not a full standard schema: `allowed_scopes` and `publisher_status` illustrate internal AS policies rather than mandatory OAuth Dynamic Client Registration fields. **Never show a "Verified" badge** just because the client passed a `publisher_status` string.
 
-### Kiểm soát metadata
+### Metadata Controls
 
-| Đối tượng | Kịch bản lạm dụng | Kiểm soát |
+| Attribute | Abuse Scenario | Control |
 |---|---|---|
-| **`client_name`** | Tên giống ứng dụng khác, ký tự đồng hình, tên “IT Support”. | Chống đăng ký tên gây nhầm lẫn, xác minh publisher đối với app nhạy cảm. |
-| **`logo_uri`** | Logo giả, URL nội bộ gây SSRF, SVG/script không tin cậy. | Proxy ảnh/kiểm tra nguồn an toàn, sanitize, content type và giới hạn kích thước. |
-| **`client_uri`/`policy_uri`** | Link dẫn đến phishing website. | URL validation, hiển thị domain rõ, kiểm duyệt theo chính sách. |
-| **`redirect_uri`** | Chuyển authorization code sang host attacker. | Đăng ký/so khớp chính xác theo OAuth profile, chặn open redirect. |
-| **Publisher badge** | Attacker tự khai “verified”. | Badge chỉ do AS xác minh và cấp, tách khỏi self-declared metadata. |
-| **Client category** | App ít tin cậy xin scope rủi ro cao. | Review/risk-based policy, admin approval hoặc từ chối. |
+| **`client_name`** | Lookalike names, homographs, names like "IT Support". | Prevent confusing name registrations; verify publishers for sensitive apps. |
+| **`logo_uri`** | Spoofed logos, internal URLs causing SSRF, untrusted SVGs/scripts. | Image proxy/safe origin checks, sanitization, content-type and size limits. |
+| **`client_uri`/`policy_uri`** | Links leading to phishing sites. | URL validation, clear domain display, policy-based review. |
+| **`redirect_uri`** | Diverts authorization codes to attacker hosts. | Exact registration matching per OAuth profile; block open redirects. |
+| **Publisher badge** | Attacker self-declares "verified". | Badges issued exclusively by AS verification, separated from self-declared metadata. |
+| **Client category** | Low-trust app asks for high-risk scopes. | Review/risk-based policy, admin approval, or rejection. |
 
-**Client registration là ranh giới bảo mật**, không chỉ là bước tạo cấu hình. Việc AS chấp nhận một Client chưa biết không có nghĩa user phải tin Client ấy. Một số hệ thống cần phân biệt first-party, ứng dụng đối tác đã được xác minh và ứng dụng bên thứ ba chưa xác minh.
+**Client registration is a security boundary**, not just a config step. The AS accepting an unknown Client does not mean users should trust it. Systems should separate first-party apps, verified partner apps, and unverified third-party apps.
 
-### Tránh “logo là bằng chứng”
+### Avoid Treating "Logos as Proof"
 
-Logo, favicon, màu chủ đạo hoặc tên có từ “official” **không là chứng cứ độc lập**. Khi hiển thị ứng dụng, AS nên cung cấp định danh/publisher có thể xác minh; nếu chưa xác minh, nói rõ tình trạng thay vì trang trí bằng biểu tượng đáng tin giả.
+Logos, favicons, brand colors, or names containing "official" **are not independent evidence**. When displaying apps, the AS should expose verifiable publisher/identity details; when unverified, state that status plainly instead of dressing it up with misleading trust icons.
 
-## 6. Hiển thị scope và resource đúng quyền được xin
+## 6. Displaying Exact Requested Scopes and Resources
 
-Không để mô tả scope đến từ tham số tùy ý kiểu:
+Never pull scope descriptions from arbitrary parameters like:
 
 ~~~text
 GET /consent?client_name=Trusted Bank
@@ -221,49 +221,49 @@ GET /consent?client_name=Trusted Bank
     &actual_scope=payments:refund
 ~~~
 
-Nếu backend tin các text đã được browser/Client gửi để dựng trang hoặc ghi grant, user có thể thấy “Chỉ đọc” nhưng token thực tế có `payments:refund`.
+If the backend trusts browser/Client-sent text to build the screen or record the grant, the user sees "Read only" while the actual token carries `payments:refund`.
 
-### Bảng hiển thị theo hợp đồng quyền
+### Permission-Contract Display Table
 
-| Scope/resource | Mô tả cho người dùng | Mức rủi ro ví dụ |
+| Scope/Resource | User-Facing Description | Example Risk |
 |---|---|---|
-| `orders:read` / Orders API | Xem các đơn hàng mà bạn được phép đọc. | Có thể chứa thông tin cá nhân. |
-| `orders:write` / Orders API | Tạo/chỉnh sửa đơn theo quyền tài khoản. | Có thể thay đổi dữ liệu. |
-| `payments:refund` / Billing API | Yêu cầu hoàn tiền theo chính sách. | Nhạy cảm, cần phê duyệt mạnh. |
-| `reports:export` / Reports API | Xuất dữ liệu báo cáo được cấp quyền. | Nguy cơ đưa dữ liệu ra ngoài. |
-| `offline_access` theo OIDC | Cho ứng dụng duy trì quyền truy cập khi bạn không trực tiếp dùng ứng dụng. | Quyền dài hạn; phụ thuộc profile và refresh token policy. |
+| `orders:read` / Orders API | View orders you are permitted to read. | May contain personal data. |
+| `orders:write` / Orders API | Create/edit orders per account permissions. | May modify data. |
+| `payments:refund` / Billing API | Request refunds per policy. | Sensitive; requires strong approval. |
+| `reports:export` / Reports API | Export authorized report data. | Risk of exfiltrating data externally. |
+| `offline_access` per OIDC | Lets app keep access when you are not directly using it. | Long-lived rights; subject to profile and refresh-token policy. |
 
-Mô tả trên chỉ minh họa; **tên scope không tự định nghĩa toàn bộ quyền**. AS/RS phải có mapping đáng tin từ **scope + resource + policy** đến hành động thực tế. Không đưa một scope tên `read` của API A sang nghĩa quyền đọc của API B.
+Descriptions above are illustrative; **scope names do not define full permissions**. AS/RS need trusted mappings from **scope + resource + policy** to real actions. Never carry API A's `read` meaning over to API B.
 
-### Consent UI nên hiện những ngữ cảnh nào?
+### What Context Should Consent UI Show?
 
 ~~~text
-Ứng dụng yêu cầu: Spend Insights
-Nhà phát hành:    Publisher đã được AS xác minh theo trạng thái thực tế
-Tài khoản:        user-123
-Tổ chức:          tenant-a
-Tài nguyên:       Orders API
+Requesting application: Spend Insights
+Publisher:              Verified by AS per actual status
+Account:                user-123
+Organization:           tenant-a
+Resource:               Orders API
 
-Ứng dụng muốn:
-  ✓ Xem các đơn hàng mà bạn được phép đọc  (orders:read)
+Application wants to:
+  ✓ View orders you are permitted to read  (orders:read)
 
-Không cho phép:
-  ✗ Chỉnh sửa hoặc xóa đơn
-  ✗ Hoàn tiền
+Not permitted:
+  ✗ Edit or delete orders
+  ✗ Issue refunds
 
-Thời gian/duy trì truy cập:
-  Theo grant và chính sách được hiển thị riêng khi cần.
+Access duration/persistence:
+  Per grant and policy disclosed separately where needed.
 
-Bạn có thể quản lý ứng dụng đã kết nối tại cài đặt tài khoản.
+You can manage connected apps in account settings.
 
-[Từ chối]               [Cho phép đọc đơn hàng]
+[Deny]                  [Allow reading orders]
 ~~~
 
-Đây là bản nháp nội dung UI; không khẳng định publisher ví dụ đã được xác minh trong một AS có thật.
+This is draft UI copy; it does not assert the example publisher is verified in any real AS.
 
-### Tránh dùng consent để bỏ qua chính sách
+### Prevent Using Consent to Bypass Policy
 
-Giả sử:
+Suppose:
 
 ~~~text
 Client requested scopes = {orders:read, orders:write, payments:refund}
@@ -276,63 +276,63 @@ Maximum granted scope:
   orders:read
 ~~~
 
-AS phải **từ chối hoặc cấp scope hẹp hơn theo policy/profile**; không cấp quyền vượt registration, entitlement hoặc quyết định user. Nếu hệ thống không hỗ trợ partial consent, không tạo checkbox giả mà thực tế vẫn cấp toàn bộ scope.
+The AS must **deny or issue narrower scopes per policy/profile**; never issue beyond registration, entitlement, or user decision. If the system does not support partial consent, never render fake checkboxes while silently granting all scopes anyway.
 
-## 7. Chống HTML injection và XSS trên trang consent
+## 7. Defending Consent Pages Against HTML Injection and XSS
 
-Trang consent đôi khi hiển thị metadata của Client: tên, mô tả, domain, đường dẫn privacy hoặc logo. Những dữ liệu này **không phải mã HTML đáng tin**.
+Consent pages often render Client metadata: name, description, domain, privacy link, or logo. This data **is untrusted HTML**.
 
-### Ví dụ tấn công
+### Attack Example
 
 ~~~html
-<!-- ANTI-PATTERN: client_name do Client tự khai bị chèn như HTML. -->
+<!-- ANTI-PATTERN: client-declared client_name inserted as raw HTML. -->
 <div class="client-name">
   <img src=x onerror="/* attacker-controlled JavaScript */">
 </div>
 ~~~
 
-Nếu template server hoặc frontend gắn chuỗi không tin cậy vào `innerHTML`, script có thể chạy **trong origin của AS** nếu CSP/sanitization thất bại. Một XSS trong trang consent có thể sửa text scope, kích hoạt form, thao túng DOM hoặc đọc dữ liệu mà script trong origin được phép tiếp cận.
+If server templates or frontend code insert untrusted strings via `innerHTML`, scripts can execute **inside the AS origin** if CSP/sanitization fails. XSS on a consent page can rewrite scope copy, submit forms, manipulate the DOM, or read any data accessible within the origin.
 
-### Cách giảm nguy cơ
+### Mitigations
 
-1. **HTML-escape theo ngữ cảnh** mọi chuỗi từ Client registry, request, user profile và external metadata.
-2. Ưu tiên **text node/`textContent`** thay vì `innerHTML` cho tên/mô tả.
-3. Không đưa raw Client-provided Markdown/HTML vào consent page; nếu sản phẩm bắt buộc rich text, dùng sanitizer được bảo trì và allowlist rất hẹp.
-4. Dùng **Content Security Policy (CSP)** hạn chế script, frame, base URI và form action; CSP là lớp phòng thủ bổ sung, không thay escaping.
-5. Tránh inline event handlers và script từ domain không tin cậy.
-6. Giới hạn/sanitize `logo_uri`, loại nội dung nguy hiểm, kích thước và các URL không được phép; cân nhắc image proxy an toàn.
-7. Chống **stored XSS** từ Client metadata đã đăng ký trước đó và **reflected XSS** từ query params.
-8. Kiểm thử các trường hợp ký tự đặc biệt, HTML entities, Unicode, nested tags và tình huống DOM update sau API fetch.
+1. **Context-appropriate HTML-escaping** for all strings from Client registries, requests, user profiles, and external metadata.
+2. Prefer **text nodes/`textContent`** over `innerHTML` for names/descriptions.
+3. Never render raw Client-supplied Markdown/HTML on consent pages; if rich text is strictly required, use a maintained sanitizer with a tight allowlist.
+4. Enforce a **Content Security Policy (CSP)** restricting scripts, frames, base URIs, and form actions; CSP is defense in depth, not a replacement for escaping.
+5. Avoid inline event handlers and scripts from untrusted domains.
+6. Restrict/sanitize `logo_uri`, blocking dangerous content types, oversized files, and disallowed URLs; consider a safe image proxy.
+7. Defend against both **stored XSS** from registered Client metadata and **reflected XSS** from query parameters.
+8. Test edge cases: special characters, HTML entities, Unicode, nested tags, and DOM updates after API fetches.
 
-### Render text thay vì HTML
+### Render Text Instead of HTML
 
 ~~~javascript
-// Ví dụ frontend thuần; clientInfo đến từ backend AS đã xác minh.
+// Pure frontend example; clientInfo comes from verified AS backend.
 const nameNode = document.querySelector("#client-name");
 nameNode.textContent = clientInfo.displayName;
 
-// Tránh:
+// Avoid:
 // nameNode.innerHTML = clientInfo.displayName;
 ~~~
 
-**Không có đoạn JavaScript này là hệ thống tự đủ an toàn**; backend vẫn phải kiểm soát nguồn metadata và quyền, và trang cần CSP, CSRF, session management. Một extension độc hại hoặc trình duyệt bị chiếm có thể nằm ngoài mô hình bảo vệ web thông thường.
+**This JavaScript snippet alone does not secure the system**; backends still must control metadata sources and permissions, and pages require CSP, CSRF, and session management. Malicious browser extensions or compromised browsers sit outside normal web defense models.
 
-## 8. Chống clickjacking bằng chính sách frame
+## 8. Defending Against Clickjacking with Frame Policies
 
-**Clickjacking** xảy ra khi attacker nhúng trang consent AS vào iframe/khung hoặc phủ lớp giao diện khiến user **tưởng mình bấm một nút vô hại**, nhưng click thực tế rơi vào “Cho phép” ở trang AS.
+**Clickjacking** occurs when an attacker embeds the AS consent page inside an iframe/frame or overlays UI elements so users **think they are clicking a harmless button**, while their click actually hits "Allow" on the AS page.
 
-### Kịch bản
+### Scenario
 
 ~~~text
 https://promo.attacker.invalid
-  └── Nội dung giả: "Bấm để nhận ưu đãi"
-      └── iframe consent thật từ https://auth.example.test
-          (trong suốt/đè lệch vị trí)
+  └── Fake content: "Click to claim reward"
+      └── Real consent iframe from https://auth.example.test
+          (transparent/misaligned)
 
-User click -> có thể trúng nút Allow của AS.
+User clicks -> may hit AS Allow button.
 ~~~
 
-### Header nên xem xét cho UI consent
+### Headers to Consider for Consent UI
 
 ~~~http
 HTTP/1.1 200 OK
@@ -343,31 +343,31 @@ Referrer-Policy: no-referrer
 X-Content-Type-Options: nosniff
 ~~~
 
-**Ví dụ policy cần điều chỉnh theo tài nguyên/JavaScript thật**: khi dùng script nonce, ảnh qua CDN tin cậy hoặc tài nguyên khác, CSP phải được thiết kế và kiểm thử. `frame-ancestors 'none'` chặn trang consent **bị nhúng bởi origin khác**, còn `X-Frame-Options: DENY` hỗ trợ các client cũ hơn; không phải tất cả browser xử lý hai cơ chế giống nhau.
+**Tune example policies to real assets/JavaScript**: when using script nonces, trusted CDN images, or other assets, design and test CSP carefully. `frame-ancestors 'none'` blocks the consent page from **being framed by other origins**, while `X-Frame-Options: DENY` covers legacy clients; not all browsers handle both identically.
 
-### Những sai lầm thường gặp
+### Common Mistakes
 
-- `frame-src 'none'` **không thay** `frame-ancestors 'none'`: thuộc tính thứ nhất kiểm soát frame **do trang của ta tải**, thuộc tính thứ hai kiểm soát **ai được nhúng trang của ta**.
-- CSS `pointer-events`, thêm một lớp overlay hoặc JavaScript frame-busting **không là thay thế đáng tin** cho header chống iframe.
-- Chặn iframe không thay **CSRF protection**: trang attacker vẫn có thể thử gửi request cross-site nếu backend thiếu bảo vệ.
-- `SameSite` cookie giúp giảm một số luồng cross-site, nhưng không tự chứng minh user đã chủ động nhấn “Cho phép”.
+- `frame-src 'none'` **does not replace** `frame-ancestors 'none'`: the first restricts frames **loaded by our page**, whereas the second restricts **who may embed our page**.
+- CSS `pointer-events`, extra overlay divs, or JavaScript frame-busting **are not reliable substitutes** for anti-framing headers.
+- Blocking iframes does not replace **CSRF protection**: attacker pages can still attempt cross-site requests if backend defenses are absent.
+- `SameSite` cookies mitigate some cross-site flows, yet do not prove the user intentionally clicked "Allow".
 
-### Nếu sản phẩm cần nhúng consent vào iframe?
+### What If the Product Needs Consent Embedded in an Iframe?
 
-Mặc định nên **không nhúng** trang consent/login nhạy cảm. Nếu một luồng nhúng là yêu cầu bắt buộc, cần **đánh giá threat model**, allowlist frame ancestor cụ thể, bảo vệ message channel, kiểm soát origin và tương tác user. Không dùng `frame-ancestors *` hoặc bỏ header chỉ để một portal bất kỳ hoạt động.
+By default, **do not embed** sensitive consent/login pages. If embedding is a hard business requirement, perform a **threat model review**, allowlist exact frame ancestors, protect message channels, verify origins, and guard user interaction. Never set `frame-ancestors *` or strip headers just to make an arbitrary portal work.
 
-## 9. CSRF tại form consent khác `state` ở OAuth Client
+## 9. CSRF on Consent Forms Differs from OAuth Client `state`
 
-Hai lớp thường bị nhầm:
+Two layers commonly confused:
 
-| Lớp | Ranh giới | Mục tiêu |
+| Layer | Boundary | Goal |
 |---|---|---|
-| **`state` ở Client** | Authorization request của Client ↔ callback của AS. | Gắn callback với giao dịch đang chờ; chống các dạng OAuth login CSRF/response injection. |
-| **CSRF protection của trang AS** | Browser có session AS ↔ hành động POST “Allow/Deny”. | Chặn website bên ngoài kích hoạt quyết định consent trái ý trong phiên AS. |
+| **`state` at Client** | Client authorization request ↔ AS callback. | Ties callback to pending transaction; mitigates OAuth login CSRF/response injection. |
+| **AS page CSRF protection** | Browser with AS session ↔ "Allow/Deny" POST action. | Blocks external websites from triggering unintended consent decisions inside the AS session. |
 
-**Client kiểm tra `state` không cứu được một AS đã bị CSRF ở form Allow.** Ngược lại, form AS có CSRF token đúng không thay việc Client kiểm tra state và PKCE khi nhận authorization code.
+**Client `state` checks cannot save an AS vulnerable to CSRF on its Allow form.** Conversely, an AS form with valid CSRF tokens does not replace the Client checking `state` and PKCE upon receiving an authorization code.
 
-### Anti-pattern
+### Anti-Pattern
 
 ~~~http
 GET /consent/approve?client_id=spend-insights-web&scope=orders%3Aread HTTP/1.1
@@ -375,9 +375,9 @@ Host: auth.example.test
 Cookie: as_session=<SESSION>
 ~~~
 
-Nếu một request GET làm thay đổi grant, attacker có thể dụ browser tải URL bằng link/image/prefetch hoặc thủ thuật tương tự. **Không dùng GET để tạo quyết định đồng ý**.
+If a GET request mutates grants, attackers can trick browsers into loading that URL via links/images/prefetching or similar tricks. **Never use GET to record approval decisions.**
 
-### Mô hình an toàn hơn
+### Safer Pattern
 
 ~~~http
 POST /consent/decision HTTP/1.1
@@ -389,25 +389,25 @@ Cookie: as_session=<SESSION_COOKIE>
 transaction_id=<OPAQUE_TRANSACTION_REFERENCE>&csrf_token=<CSRF_TOKEN_BOUND_TO_AS_SESSION>&decision=approve
 ~~~
 
-Mẫu HTTP chỉ minh họa. CSRF token, cookie, transaction reference **không phải user-provided proof độc lập**: backend phải so chúng với session/server state tin cậy. Origin/Referer validation phù hợp có thể bổ sung nhưng không luôn đủ/thay CSRF token trong mọi browser/profile. **SameSite cookie** cũng chỉ là một lớp.
+Illustrative HTTP sample. CSRF tokens, cookies, and transaction references **are not independent user-provided proofs**: the backend must validate them against trusted server-side session/state. Origin/Referer validation can complement yet does not always suffice/replace CSRF tokens across all browsers/profiles. **SameSite cookies** are likewise only one layer.
 
-### Các điều kiện khi xử lý POST
+### Conditions When Processing the POST
 
-1. Session AS đã xác thực user đủ mức yêu cầu.
-2. **CSRF token hợp lệ** theo cơ chế AS đã cấu hình; kiểm tra Origin/Sec-Fetch-* nếu dùng theo policy.
-3. Transaction reference tồn tại, còn hạn, chưa xử lý và thuộc **đúng phiên/user**.
-4. Client, redirect URI, resource, tenant, requested scopes lấy từ **transaction đã xác minh**, không được tùy ý thay bởi form.
-5. Decision chỉ là **approve/deny** hoặc lựa chọn scope được phép, không là “grant admin”.
-6. Ghi quyết định **atomically**; ngăn dùng lại giao dịch để mở rộng grant.
+1. AS session has authenticated the user at the required level.
+2. **Valid CSRF token** per configured AS mechanism; check Origin/`Sec-Fetch-*` if enforced by policy.
+3. Transaction reference exists, is unexpired, unprocessed, and belongs to the **exact session/user**.
+4. Client, redirect URI, resource, tenant, and requested scopes come from the **verified transaction**, never arbitrarily altered by the form.
+5. Decision is strictly **approve/deny** or valid scope subset selection, never "grant admin".
+6. Persist decision **atomically**; prevent replaying transactions to expand grants.
 
-## 10. Ràng buộc giao diện với authorization transaction phía AS
+## 10. Binding the UI to the AS-Side Authorization Transaction
 
-Lỗ hổng nguy hiểm là UI hiển thị dữ liệu một giao dịch nhưng endpoint ghi grant lại tin tham số gửi từ browser hoặc Client. Ví dụ user thấy `orders:read` nhưng form có thể bị sửa thành `payments:refund`.
+A dangerous vulnerability arises when the UI shows details for one transaction yet the grant-writing endpoint trusts parameters posted by the browser or Client. For example, the user sees `orders:read` while the form gets modified to `payments:refund`.
 
-### Mô hình transaction đáng tin
+### Trusted Transaction Model
 
 ~~~yaml
-# Schema minh họa nội bộ, không phải định dạng chuẩn OAuth.
+# Internal illustrative schema, not an OAuth standard format.
 transaction_id: t-opaque-random
 status: pending
 expires_at: short_expiry
@@ -425,50 +425,50 @@ validated_policy_version: v18
 consent_ui_version: v6
 ~~~
 
-Giá trị `transaction_id` được dùng tra cứu trạng thái đáng tin; **không cần truyền toàn bộ nội dung và quyền vào browser**. Nếu dùng token giao dịch stateless, phải bảo vệ toàn vẹn/chống replay, TTL và ràng buộc session với khóa được quản lý an toàn.
+`transaction_id` looks up trusted state; **there is no need to push all contents and permissions into browser storage**. If using stateless transaction tokens, enforce integrity protection, anti-replay, TTLs, and session binding with securely managed keys.
 
-### Luồng xử lý đúng
+### Correct Processing Flow
 
 ~~~mermaid
 flowchart TD
-    A["/authorize request"] --> B["AS xác minh client + redirect + scope + policy"]
-    B --> C["Lưu authorization transaction tin cậy"]
-    C --> D["Render consent từ metadata/policy đã xác minh"]
-    D --> E["Browser gửi quyết định + CSRF + transaction reference"]
-    E --> F{"Session/CSRF/transaction còn hợp lệ?"}
-    F -- Không --> X["Từ chối, không cấp grant"]
-    F -- Có --> G["AS re-check client, tenant, resource, scope và lựa chọn"]
-    G --> H{"Quyền có hợp lệ?"}
-    H -- Không --> X
-    H -- Có --> I["Atomically mark approved/denied"]
+    A["/authorize request"] --> B["AS verifies client + redirect + scope + policy"]
+    B --> C["Store trusted authorization transaction"]
+    C --> D["Render consent from verified metadata/policy"]
+    D --> E["Browser submits decision + CSRF + transaction reference"]
+    E --> F{"Session/CSRF/transaction still valid?"}
+    F -- No --> X["Reject, grant nothing"]
+    F -- Yes --> G["AS rechecks client, tenant, resource, scope, and selection"]
+    G --> H{"Permissions valid?"}
+    H -- No --> X
+    H -- Yes --> I["Atomically mark approved/denied"]
     I --> J{"approved?"}
-    J -- Không --> K["OAuth access_denied nếu redirect hợp lệ"]
-    J -- Có --> L["Phát authorization code bound to grant/PKCE/client"]
+    J -- No --> K["OAuth access_denied if redirect valid"]
+    J -- Yes --> L["Issue authorization code bound to grant/PKCE/client"]
 ~~~
 
-### Nếu người dùng mở nhiều tab
+### When the User Opens Multiple Tabs
 
 ~~~text
 Tab A: transaction TA, scope orders:read
 Tab B: transaction TB, scope reports:export
 
-Không được:
-  dùng cùng một biến global "currentConsentTransaction"
-  rồi lấy scope của TB khi user bấm Allow trên tab A.
+Never:
+  keep one global variable "currentConsentTransaction"
+  and read TB's scopes when the user clicks Allow on tab A.
 
-Phải:
-  mỗi form trỏ transaction riêng
-  mỗi transaction gắn đúng session/user/client/tenant
-  bảo vệ TTL, concurrency và one-time decision
+Must:
+  each form targets its own transaction
+  each transaction binds to the exact session/user/client/tenant
+  enforce TTL, concurrency, and one-time decision
 ~~~
 
-### Scope có thể đổi giữa lúc hiển thị và bấm
+### Scopes May Change Between Display and Click
 
-Nếu tenant admin chặn Client hoặc thu hồi entitlement sau khi AS render consent nhưng trước khi user bấm Allow, AS cần **kiểm tra lại policy tại thời điểm quyết định** hoặc dùng versioned policy với quy tắc xử lý thay đổi rõ ràng. Không coi màn hình cũ là bằng chứng quyền hiện hành.
+If a tenant admin bans a Client or revokes an entitlement after the AS rendered consent yet before the user clicked Allow, the AS must **re-evaluate policy at decision time** or enforce versioned policies with explicit change-handling rules. Never treat a stale rendered screen as proof of current rights.
 
-## 11. Không tin các tham số form để cấp grant
+## 11. Never Trust Form Parameters to Grant Permissions
 
-### Một request bị sửa
+### A Tampered Request
 
 ~~~http
 POST /consent/decision HTTP/1.1
@@ -479,9 +479,9 @@ Cookie: as_session=<SESSION_COOKIE>
 transaction_id=t-opaque-random&csrf_token=<TOKEN>&decision=approve&client_id=attacker-client&scope=orders%3Aread%20payments%3Arefund&tenant_id=tenant-b
 ~~~
 
-Ngay cả khi `csrf_token` hợp lệ, **Client ID, scope, tenant do browser gửi không có quyền thay transaction gốc**. AS nên bỏ qua/từ chối các field ngoài hợp đồng và **chỉ cấp quyền được xác định từ transaction + policy hiện hành + lựa chọn consent hợp lệ**.
+Even with a valid `csrf_token`, **browser-sent Client IDs, scopes, and tenants have zero authority to alter the original transaction**. The AS should ignore/reject out-of-contract fields and **issue only permissions computed from the transaction + current policy + valid consent choice**.
 
-### Mã giả cho Authorization Server
+### Authorization Server Pseudocode
 
 ~~~text
 handleConsentDecision(request, asSession):
@@ -517,7 +517,7 @@ handleConsentDecision(request, asSession):
     if request.decision != "approve":
         reject
 
-    # Chỉ cho chọn scope thuộc transaction đã xác minh.
+    # Only allow selecting scopes belonging to the verified transaction.
     approvedScopes = validateSelectedScopes(request.selectedScopes)
     if not approvedScopes subsetOf tx.requestedScopes:
         reject
@@ -540,13 +540,13 @@ handleConsentDecision(request, asSession):
     )
 ~~~
 
-Đây là **pseudocode**, không phải Authorization Server hoàn chỉnh. Việc ghi grant, đánh dấu transaction và phát authorization code phải có **semantics nguyên tử/khôi phục lỗi phù hợp** để không tạo grant lệch trạng thái khi một bước lỗi. Nếu hệ thống chỉ có kiểu consent **all-or-nothing**, `approvedScopes` phải được lấy từ toàn bộ phạm vi hợp lệ đã cho phép hoặc từ chối rõ ràng, không tự giả định browser đã chọn subset.
+This is **pseudocode**, not a complete Authorization Server. Saving the grant, marking the transaction, and issuing the authorization code need **atomic/rollback semantics** so failures never leave grants in an inconsistent state. If the system supports only **all-or-nothing** consent, `approvedScopes` must come from the full valid permitted set or fail explicitly rather than letting browsers pick subsets.
 
-## 12. Redirect URI và callback: đừng để “trang thật” đưa code sai nơi
+## 12. Redirect URIs and Callbacks: Never Let a "Real Page" Send Codes Elsewhere
 
-AS sau consent thường **redirect browser** tới Client kèm authorization code hoặc lỗi OAuth. Nếu redirect URI sai, code có thể lọt vào site attacker dù UI consent ở AS hoàn toàn thật.
+After consent, the AS usually **redirects the browser** to the Client carrying an authorization code or OAuth error. If the redirect URI is wrong, codes can leak to an attacker site even when the AS consent UI is 100% genuine.
 
-### Anti-pattern: redirect tùy ý
+### Anti-Pattern: Arbitrary Redirect
 
 ~~~text
 /authorize?client_id=shop-web
@@ -554,179 +554,179 @@ AS sau consent thường **redirect browser** tới Client kèm authorization co
           &scope=orders:read
 ~~~
 
-Nếu AS không so khớp redirect URI với registration theo quy tắc profile, attacker có thể nhận code. **Chính sách xác minh redirect URI phải chạy trước khi AS phát response**, kể cả response lỗi.
+If the AS fails to match `redirect_uri` against registration per profile rules, attackers capture codes. **Redirect URI validation must run before the AS returns any response**, including error responses.
 
-### Các lớp phòng vệ
+### Defensive Layers
 
-1. Client đăng ký **redirect URI chính xác** theo chính sách OAuth/profile; giới hạn wildcard/open redirect.
-2. AS xác minh `client_id`, `redirect_uri`, `response_type` và grant trước khi xem xét phát code.
-3. Nếu Client/redirect URI **không hợp lệ hoặc không đáng tin**, AS **không redirect authorization response tới URL đó**.
-4. Client kiểm tra `state`, session/transaction và issuer (theo profile/RFC 9207 nếu dùng) tại callback.
-5. Authorization Code + **PKCE S256** và code binding giúp giảm code interception/substitution.
-6. Không để callback `/oauth/callback?next=<untrusted-url>` trở thành open redirect khiến code hoặc session bị tiết lộ.
-7. Hạn chế `Referrer-Policy` và logging URL mang code; không đưa code/token vào analytics.
+1. Clients register **exact redirect URIs** per OAuth/profile policy; avoid wildcards and open redirects.
+2. AS validates `client_id`, `redirect_uri`, `response_type`, and grant before considering code issuance.
+3. If the Client or redirect URI is **invalid or untrusted**, the AS **never redirects authorization responses to that URL**.
+4. Clients verify `state`, session/transaction, and issuer (per profile/RFC 9207 where used) on callbacks.
+5. Authorization Code + **PKCE S256** and code binding mitigate code interception/substitution.
+6. Never let `/oauth/callback?next=<untrusted-url>` act as an open redirect leaking codes or sessions.
+7. Tighten `Referrer-Policy` and avoid logging code-bearing URLs; keep codes/tokens out of analytics.
 
-### Những gì PKCE không giải quyết
+### What PKCE Does Not Solve
 
-PKCE có thể khiến người chỉ đánh cắp authorization code **khó đổi code thành token** nếu không có verifier. Nhưng PKCE **không xác thực nội dung UI consent**, không kiểm duyệt nhà phát hành Client và không chứng minh người dùng đã hiểu scope. Vì vậy vẫn cần Client registration policy và giao diện đáng tin.
+PKCE makes it hard for someone who merely stole an authorization code **to exchange it for tokens** without the verifier. Yet PKCE **does not validate consent UI content**, vet Client publishers, or prove users understood scopes. Registration policies and trustworthy UIs remain essential.
 
-## 13. PAR và JAR: bảo vệ authorization request nhưng không thay consent
+## 13. PAR and JAR: Protecting Authorization Requests Without Replacing Consent
 
-Trong môi trường yêu cầu độ toàn vẹn mạnh hơn, AS và Client có thể hỗ trợ:
+In environments requiring stronger request integrity, AS and Client can support:
 
-- **Pushed Authorization Requests (PAR, RFC 9126):** Client đẩy authorization request qua back channel đã bảo vệ tới AS và nhận `request_uri` tham chiếu, giảm việc mang nhiều tham số nhạy cảm qua browser.
-- **JWT-Secured Authorization Request (JAR, RFC 9101):** Authorization request được đóng thành Request Object JWT, có thể được ký để bảo vệ tính toàn vẹn và nguồn request theo profile/registration.
+- **Pushed Authorization Requests (PAR, RFC 9126):** the Client pushes the authorization request over a protected back channel to the AS and receives a `request_uri` reference, minimizing sensitive parameters traveling through the browser.
+- **JWT-Secured Authorization Request (JAR, RFC 9101):** the authorization request is wrapped into a Request Object JWT, optionally signed to protect integrity and source authenticity per profile/registration.
 
-### Sơ đồ khái niệm PAR
+### Conceptual PAR Diagram
 
 ~~~mermaid
 sequenceDiagram
     participant C as OAuth Client
     participant AS as Authorization Server
     participant B as Browser
-    C->>AS: POST PAR: client + scope/resource/redirect và auth nếu bắt buộc
+    C->>AS: POST PAR: client + scope/resource/redirect and auth if required
     AS->>AS: Verify request/registration/policy
-    AS-->>C: request_uri do AS phát + expires_in
+    AS-->>C: AS-issued request_uri + expires_in
     C-->>B: Redirect /authorize?client_id=...&request_uri=...
-    B->>AS: Mở authorization endpoint
-    AS->>AS: Resolve request_uri tới request đã lưu
-    AS-->>B: Xác thực user/consent theo request đáng tin
+    B->>AS: Open authorization endpoint
+    AS->>AS: Resolve request_uri to stored request
+    AS-->>B: Authenticate user/consent per trusted request
 ~~~
 
-**PAR/JAR giúp giảm sửa tham số và một số dạng injection**, nhưng không tự chứng minh Client đáng tin. Một Client độc hại có thể tạo **PAR/JAR hợp lệ cho chính nó** và vẫn lừa người dùng qua tên/logo hoặc scope quá rộng nếu AS bỏ registration policy.
+**PAR/JAR reduce parameter tampering and certain injections**, yet do not prove a Client is trustworthy. A malicious Client can produce **valid PAR/JAR requests for itself** and still deceive users via misleading names/logos or overbroad scopes if the AS neglects registration policies.
 
-### Khi dùng PAR/JAR cần nhớ
+### Remember When Using PAR/JAR
 
-| Kiểm soát | Tại sao vẫn cần? |
+| Control | Why Still Required? |
 |---|---|
-| Client registration và redirect validation | Request Object hợp lệ chưa bảo đảm redirect URI được phép. |
-| AS/tenant scope policy | Client có thể ký yêu cầu vượt allowed scopes. |
-| Consent UI từ dữ liệu đã xác minh | Browser không được tự thay quyền được hiển thị. |
-| Form CSRF và transaction binding | Ký authorization request không bảo vệ mọi POST “Allow”. |
-| PKCE và callback state | Các rủi ro code exchange/response substitution còn riêng. |
-| RS authorization | Một token phát từ request có integrity vẫn phải đúng audience/object quyền. |
+| Client registration and redirect validation | A valid Request Object does not make an arbitrary redirect URI permissible. |
+| AS/tenant scope policy | Clients can sign requests asking beyond allowed scopes. |
+| Consent UI built from verified data | Browsers must not alter displayed permissions. |
+| Form CSRF and transaction binding | Signing an authorization request does not protect every "Allow" POST. |
+| PKCE and callback state | Code exchange and response substitution risks remain separate. |
+| RS authorization | Tokens issued from integrity-protected requests still need valid audiences/object rights. |
 
-## 14. Bảo vệ trang consent trên mobile và native app
+## 14. Protecting Consent Pages on Mobile and Native Apps
 
-Ứng dụng mobile đôi khi mở màn hình đăng nhập/consent trong **in-app WebView** do chính ứng dụng điều khiển. Nếu WebView cho phép app đọc nội dung trang hoặc chèn script, user khó kiểm chứng đang ở AS thật và credential có thể bị thu thập.
+Mobile apps sometimes open login/consent screens inside an **in-app WebView** controlled by the app itself. If the WebView lets the app inspect page contents or inject scripts, users cannot verify they are on the real AS and credentials can be harvested.
 
-### Hướng thực hành
+### Best Practices
 
-- Với native OAuth Client, dùng **external user-agent/system browser** theo **RFC 8252** và profile liên quan, không dựng form password/consent riêng trong app để thay AS.
-- Dùng **Authorization Code + PKCE** cho public native Client; client secret nhúng trong binary không là bí mật đáng tin.
-- Kiểm tra redirect URI/app links/universal links theo cơ chế nền tảng; tránh custom scheme dễ bị app khác chiếm nếu cấu hình yếu.
-- Nếu dùng browser tab do nền tảng cung cấp, không cho Client sửa nội dung consent hoặc giả thanh địa chỉ.
-- Thận trọng với các modal giả website, link deep link từ email/chat và các popup phủ lên browser.
-- Sau callback, kiểm tra `state`, issuer/transaction và ID/access token theo đúng profile.
+- For native OAuth Clients, use an **external user-agent/system browser** per **RFC 8252** and applicable profiles, never building custom in-app password/consent screens substituting for the AS.
+- Use **Authorization Code + PKCE** for public native Clients; embedded client secrets inside binaries are not confidential.
+- Validate redirect URIs/app links/universal links per platform rules; avoid weak custom schemes easily hijacked by other apps.
+- When using OS-provided browser tabs, prevent Clients from modifying consent content or spoofing the address bar.
+- Beware fake website modals, email/chat deep links, and screen overlays covering browsers.
+- Post-callback, verify `state`, issuer/transaction, and ID/access tokens per profile.
 
-### UI giả bằng native overlay
+### Fake UI via Native Overlays
 
-Attacker có thể tạo **màn hình native có giao diện giống consent của AS** mà thực tế không tải website AS, khiến user nhập mật khẩu/OTP hoặc bấm “Approve” trong app độc hại. AS nên **không yêu cầu user cấp quyền bằng thao tác tại giao diện do Client tự vẽ rồi coi là consent đáng tin**.
+Attackers can draw a **native screen mimicking the AS consent UI** without ever loading the AS website, tricking users into typing passwords/OTPs or tapping "Approve" inside a malicious app. The AS must **never treat actions on a Client-drawn UI as trusted user consent**.
 
-Không thể phòng mọi thiết bị đã bị root/malware/overlay permission abuse chỉ bằng mã web; cần kết hợp nền tảng, quản lý thiết bị, thông báo rủi ro và khả năng thu hồi token.
+Web code alone cannot defend against rooted devices, malware, or overlay-permission abuse; combine platform controls, device management, risk alerts, and token revocation capabilities.
 
-## 15. Device authorization: QR và mã hợp lệ vẫn có thể bị lừa
+## 15. Device Authorization: QR Codes and Valid User Codes Can Still Be Phished
 
-Trong **OAuth Device Authorization Grant (RFC 8628)**, TV/thiết bị hạn chế nhập liệu hiển thị **`user_code`** và `verification_uri`; người dùng vào AS bằng điện thoại/laptop để xác minh và consent.
+In the **OAuth Device Authorization Grant (RFC 8628)**, input-constrained TVs/devices display a **`user_code`** and `verification_uri`; users open the AS on their phone/laptop to authenticate and consent.
 
 ~~~text
 TV:
-  Mở https://auth.example.test/activate
-  Nhập mã ABCD-EFGH
+  Open https://auth.example.test/activate
+  Enter code ABCD-EFGH
 
-Điện thoại:
-  Mở trang AS thật, nhập/xác nhận mã
-  Đọc Client/thiết bị/resource/scope rồi chọn Allow/Deny
+Phone:
+  Open genuine AS page, enter/confirm code
+  Review Client/device/resource/scope then select Allow/Deny
 ~~~
 
-### Kịch bản device-code phishing
+### Device-Code Phishing Scenario
 
-1. Attacker tạo device authorization request cho **thiết bị của attacker**.
-2. AS trả `user_code` và `device_code` cho attacker.
-3. Attacker gửi `user_code` cho nạn nhân và giả làm hỗ trợ kỹ thuật: “Hãy đăng nhập website này và nhập mã để bảo vệ tài khoản”.
-4. Nạn nhân vào **AS thật**, đăng nhập, nhập mã và chấp thuận scope.
-5. Attacker **poll token endpoint bằng device code của mình**, có thể nhận access token hợp lệ.
+1. Attacker initiates a device authorization request for the **attacker's device**.
+2. AS returns `user_code` and `device_code` to the attacker.
+3. Attacker sends `user_code` to the victim posing as tech support: "Sign in at this website and enter the code to secure your account."
+4. Victim opens the **genuine AS**, logs in, enters the code, and approves scopes.
+5. Attacker **polls the token endpoint using their device code** and receives valid access tokens.
 
-**Website AS thật và mã có thật không bảo đảm đây là thiết bị của nạn nhân.** Biện pháp quan trọng là người dùng **chỉ phê duyệt transaction mình chủ động khởi tạo**, AS hiển thị Client và phạm vi rõ ràng, có xác nhận mã/thiết bị và chống brute force.
+**A genuine AS website and real code do not prove the device belongs to the victim.** Key defenses: users must **approve only transactions they actively initiated**, the AS clearly displays Client and scope details, confirms device/code identity, and enforces brute-force protections.
 
-### QR / `verification_uri_complete`
+### QR Codes / `verification_uri_complete`
 
-QR có thể chứa URL đầy đủ với `user_code`, giúp bớt nhập liệu; tuy nhiên:
+QR codes can encode the full URL including `user_code`, reducing typing; however:
 
-- AS nên có bước **đối chiếu/khẳng định mã và thiết bị** phù hợp, không biến việc scan QR thành đồng ý tự động.
-- Không đưa **`device_code`** (credential cho polling) vào QR hoặc màn hình công khai.
-- Không tin tên thiết bị do Client tự gửi là **bằng chứng định danh thiết bị mạnh**.
-- Hạn chế user-code guessing, TTL, rate limit và xử lý `authorization_pending`/`slow_down`/`access_denied`/`expired_token` theo RFC 8628.
-- Với TV dùng chung, phải mô tả quyền offline/refresh token và có cách unlink/revoke trên account.
+- The AS should enforce an explicit **code and device confirmation step**, never turning QR scanning into automatic consent.
+- Never put **`device_code`** (the polling credential) inside QR codes or public displays.
+- Never treat Client-supplied device names as **strong device identity proof**.
+- Rate-limit user-code guessing, enforce TTLs, and handle `authorization_pending`/`slow_down`/`access_denied`/`expired_token` per RFC 8628.
+- For shared TVs, disclose offline/refresh permissions and provide account-level unlink/revocation paths.
 
-## 16. Consent đối với ứng dụng nội bộ và admin approval
+## 16. Consent for Internal Apps and Admin Approval
 
-Không phải mọi user có thể tự cấp mọi scope cho mọi Client. Với môi trường nhiều tenant:
+Not every user can self-grant every scope to every Client. In multi-tenant environments:
 
-| Trường hợp | Điều kiện quyết định |
+| Scenario | Decision Criteria |
 |---|---|
-| **First-party app** đã được tổ chức kiểm soát | AS có thể có policy không hiện consent lại; vẫn kiểm tra grant/resource/quyền. |
-| **Third-party app** xin quyền đọc dữ liệu cá nhân | Cần thông tin Client rõ và user consent nếu policy yêu cầu. |
-| **App chưa xác minh** xin scope nhạy cảm | Có thể cần review hoặc bị chặn trước khi user thấy màn hình. |
-| **Admin consent tenant A** | Admin phải thực sự có quyền phê duyệt **tenant A**; không tác động mặc định tenant B. |
-| **Quyền tài chính/quản trị rủi ro cao** | Có thể đòi step-up authentication/MFA và phê duyệt riêng. |
-| **Grant đã thu hồi hoặc scope vừa mở rộng** | Không tự tái sử dụng consent cũ. |
+| **First-party app** governed by the organization | AS may hold policy skipping repeat consent; still checks grants/resources/rights. |
+| **Third-party app** asking for personal data | Needs clear Client info and user consent if policy requires. |
+| **Unverified app** requesting sensitive scopes | May require review or be blocked before users ever see a screen. |
+| **Tenant A admin consent** | Admin must actually hold approval authority in **tenant A**; never affects tenant B by default. |
+| **High-risk financial/admin rights** | May require step-up authentication/MFA and separate approval. |
+| **Revoked grant or expanded scopes** | Never silently reuse old consent. |
 
-### Đừng dùng danh hiệu “admin” để lừa user
+### Never Let an "Admin" Title Trick Users
 
-Một Client có tên `Tenant Admin Security Update` không được AS tự coi là hệ thống quản trị. Identity/role của publisher và quyền phê duyệt phải được quản lý **ngoài self-declared client name**.
+A Client named `Tenant Admin Security Update` must never be treated as an administrative tool by the AS. Publisher identity/roles and approval authority must be managed **outside self-declared client names**.
 
-### Consent không phải quy trình phê duyệt toàn năng
+### Consent Is Not an Almighty Approval Button
 
-User consent là một điều kiện trong policy, **không thay**:
+User consent is one policy condition, **not replacing**:
 
 - Client registration/verification.
 - Tenant/organization policy.
-- Quyền user trên dữ liệu.
-- Phê duyệt admin khi bắt buộc.
-- Kiểm tra ràng buộc issuer, audience, scope và token tại RS.
+- User permissions on data.
+- Mandatory admin approval when required.
+- Issuer, audience, scope, and token checks at the RS.
 
-Một người dùng có role admin cũng không thể bằng một cú bấm biến Client được đăng ký `orders:read` thành ứng dụng có `payments:refund`.
+Even a user with an admin role cannot turn a Client registered for `orders:read` into one holding `payments:refund` with a single click.
 
-## 17. Thiết kế trải nghiệm khó bị lừa mà vẫn dễ dùng
+## 17. Designing UX That Is Hard to Deceive Yet Easy to Use
 
-Bảo mật UX không có nghĩa nhét một trang dài khó đọc rồi yêu cầu người dùng bấm cho xong. Cần ưu tiên **thông tin quyết định** và tránh các mẫu giao diện khiến quyền nhạy cảm bị che giấu.
+Security UX does not mean dumping an unreadable wall of text and pushing users to click through. Prioritize **decision-relevant information** and eliminate interface patterns that conceal sensitive rights.
 
-### Những nguyên tắc UX
+### UX Principles
 
-1. **Danh tính thật:** tên ứng dụng rõ, publisher đã được kiểm tra theo trạng thái thực; phân biệt app chưa xác minh.
-2. **Đúng tài khoản và tenant:** hiển thị account đang đăng nhập; user có thể chọn lại nếu nhầm.
-3. **Quyền bằng động từ dễ hiểu:** xem, chỉnh sửa, xóa, xuất, hoàn tiền; không chỉ chuỗi scope.
-4. **Hiển thị resource/API hoặc nhóm dữ liệu:** “Đơn hàng” khác “Thanh toán”.
-5. **Quyền nhạy cảm nổi bật:** làm rõ hành động ảnh hưởng tài chính, xuất dữ liệu, quản trị hoặc duy trì truy cập lâu dài.
-6. **Từ chối có thể tìm thấy:** không giấu nút Deny, không đe dọa user sẽ mất tài khoản nếu từ chối quyền không bắt buộc.
-7. **Không mặc định tick quyền rộng:** chỉ cấp quyền user thực sự chấp thuận trong hệ thống hỗ trợ granular consent.
-8. **Incremental consent:** xin thêm quyền đúng lúc feature cần, cho biết quyền **mới** khác quyền đã cấp thế nào.
-9. **Giải thích cách thu hồi:** đường dẫn quản lý ứng dụng đã kết nối, phiên thiết bị và quyền offline.
-10. **Accessibility:** nhãn nút rõ cho screen reader, focus order hợp lý, tương phản đủ, không dựa duy nhất vào màu hoặc animation.
-11. **Không tạo click fatigue:** xin consent lặp đi lặp lại thiếu lý do làm user mất cảnh giác.
-12. **Không tự chấp thuận bằng im lặng:** hết timeout, đóng tab hoặc lỗi network không được thành “approve”.
+1. **Authentic identity:** clear app name, publisher vetted per actual status; distinguish unverified apps.
+2. **Exact account and tenant:** display currently signed-in account; let users switch if wrong.
+3. **Plain action verbs:** view, edit, delete, export, refund; never bare scope strings alone.
+4. **Show resource/API or data group:** "Orders" differs from "Payments".
+5. **Highlight sensitive permissions:** call out financial actions, data exports, administration, or long-lived access.
+6. **Discoverable Deny:** never hide the Deny button or threaten users with losing their account for declining optional scopes.
+7. **Never pre-tick broad permissions:** grant only what the user actively approved in granular consent systems.
+8. **Incremental consent:** ask for more rights right when features need them, highlighting how **new** permissions differ from existing grants.
+9. **Explain revocation:** link to connected-app management, device sessions, and offline permissions.
+10. **Accessibility:** clear button labels for screen readers, logical focus order, sufficient contrast, never relying solely on color or animation.
+11. **Prevent click fatigue:** nagging repeatedly for consent without good reason numbs user vigilance.
+12. **Never approve silently:** timeouts, closed tabs, or network errors must never resolve to "approve".
 
-### Mẫu tốt và mẫu nguy hiểm
+### Good vs. Dangerous Patterns
 
-| Tình huống | Mẫu nguy hiểm | Mẫu tốt |
+| Situation | Dangerous Pattern | Good Pattern |
 |---|---|---|
-| Xin quyền đọc và hoàn tiền | “Ứng dụng muốn cải thiện trải nghiệm”. | Nêu riêng **đọc đơn** và **hoàn tiền**. |
-| User từ chối | Nút Deny nhỏ/ẩn, hiển thị đe dọa. | Nút rõ, xử lý từ chối như kết quả bình thường. |
-| App chưa xác minh | Tự gắn biểu tượng verified do Client khai. | Thông báo trạng thái kiểm tra thực tế. |
-| Xin thêm scope | Hiện lại danh sách dài không nêu thay đổi. | Chỉ rõ **quyền vừa được yêu cầu bổ sung**. |
-| Refresh/offline access | “Ghi nhớ đăng nhập” nhưng không mô tả token dài hạn. | Giải thích ứng dụng còn truy cập khi user không có mặt, thời hạn/revoke. |
-| Kết nối thiết bị mới | Auto-approve sau khi scan QR. | Xác nhận ứng dụng/mã/thiết bị, consent khi cần. |
+| Requesting read and refund rights | "App wants to improve your experience." | Separately list **view orders** and **process refunds**. |
+| User declines | Tiny/hidden Deny button, threatening copy. | Clear button, treating denial as a normal outcome. |
+| Unverified app | Slaps a verified icon from Client claims. | Discloses actual verification status. |
+| Requesting extra scope | Re-lists huge screen without noting changes. | Clearly calls out **newly requested permissions**. |
+| Refresh/offline access | "Remember sign-in" without mentioning long-lived tokens. | Explains continued access while absent, duration/revocation. |
+| Pairing a new device | Auto-approves after QR scan. | Confirms app/code/device, prompts consent as needed. |
 
-### Consent có phải là “đồng ý pháp lý” không?
+### Is Consent "Legal Consent"?
 
-OAuth consent là quyết định **ủy quyền kỹ thuật**, không tự đảm bảo đã đáp ứng mọi yêu cầu pháp lý về xử lý dữ liệu cá nhân. Một hệ thống phải đánh giá riêng quyền riêng tư, mục đích sử dụng, lưu trữ, xóa dữ liệu và nghĩa vụ pháp lý theo bối cảnh.
+OAuth consent is a **technical authorization** decision, not automatically fulfilling all legal requirements around personal data processing. Systems must independently assess privacy, processing purposes, storage, erasure, and legal obligations in context.
 
-## 18. Security headers, cookie và session cho trang consent
+## 18. Security Headers, Cookies, and Sessions for Consent Pages
 
-Một màn hình consent an toàn cần các lớp triển khai ở web server/browser ngoài điều kiện OAuth.
+A secure consent screen requires web-server/browser-layer defenses alongside OAuth rules.
 
-### Header minh họa có thể dùng
+### Illustrative Usable Headers
 
 ~~~http
 HTTP/1.1 200 OK
@@ -739,27 +739,27 @@ Referrer-Policy: no-referrer
 Strict-Transport-Security: max-age=31536000
 ~~~
 
-Đây là một **điểm khởi đầu minh họa**, cần điều chỉnh theo static assets/CDN và luồng của AS. `Strict-Transport-Security` phải được cấu hình cẩn trọng ở đúng HTTPS host, kèm đánh giá preload/subdomain nếu định sử dụng. Một số nội dung như nonce-based CSP cần tạo nonce **mới cho từng response**.
+This is an **illustrative starting point**; adapt it for static assets/CDNs and AS flows. `Strict-Transport-Security` must be carefully configured on genuine HTTPS hosts, evaluating preload/subdomains before enabling. Mechanisms like nonce-based CSP require a **fresh nonce per response**.
 
-### Cookie session của AS
+### AS Session Cookie
 
 ~~~http
 Set-Cookie: as_session=<OPAQUE_SESSION_ID>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-- **Secure:** browser chỉ gửi cookie qua kênh an toàn thích hợp.
-- **HttpOnly:** giảm khả năng JavaScript đọc cookie; không ngăn XSS thực hiện request trong phiên.
-- **SameSite:** giảm một số tình huống cross-site request; chọn `Lax`/`Strict` phù hợp với luồng redirect OAuth, không thay CSRF token.
-- **Session ID rotation:** sau login/step-up phù hợp để giảm session fixation.
-- **Session expiration:** consent transaction và session không được sống vô thời hạn.
+- **Secure:** browser sends cookies only over protected channels.
+- **HttpOnly:** prevents JavaScript from reading cookies; does not stop XSS from making in-session requests.
+- **SameSite:** reduces certain cross-site requests; pick `Lax`/`Strict` compatible with OAuth redirects—never a replacement for CSRF tokens.
+- **Session ID rotation:** rotate after login/step-up to mitigate session fixation.
+- **Session expiration:** consent transactions and sessions must not live indefinitely.
 
-### Chống cache và rò rỉ tham số
+### Preventing Caching and Parameter Leakage
 
-Trang consent có thể hiển thị tên account, tenant, Client và request scopes. `Cache-Control: no-store` giúp giảm lưu nội dung nhạy cảm trong browser/proxy cache. `Referrer-Policy: no-referrer` giảm lộ URL khi user theo link; tuy nhiên **không thay** việc tránh đưa token/code/credential vào URL hoặc external resources.
+Consent pages may display account names, tenants, Clients, and requested scopes. `Cache-Control: no-store` curbs caching sensitive screens in browsers/proxies. `Referrer-Policy: no-referrer` reduces URL leaks when following links, yet **never replaces** keeping tokens/codes/credentials out of URLs and external assets.
 
-## 19. Spring Security: bảo vệ UI consent ở tầng web
+## 19. Spring Security: Protecting Consent UI at the Web Layer
 
-Một Authorization Server có thể dùng Spring Security để đặt **CSRF và security headers** cho endpoint trang consent. Đoạn sau là **minh họa cấu hình web security**, không tự triển khai toàn bộ OAuth 2.0 Authorization Server hay quyết định grant.
+An Authorization Server can use Spring Security to configure **CSRF and security headers** for consent endpoints. The snippet below illustrates **web security configuration** and does not implement a full OAuth 2.0 Authorization Server or grant logic.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -776,7 +776,7 @@ class ConsentPageSecurity {
             .securityMatcher("/consent/**")
             .authorizeHttpRequests(auth -> auth
                 .anyRequest().authenticated())
-            // Giữ CSRF protection cho POST quyết định consent.
+            // Keep CSRF protection active for consent decision POSTs.
             .csrf(csrf -> {})
             .headers(headers -> headers
                 .contentSecurityPolicy(csp -> csp.policyDirectives(
@@ -794,37 +794,37 @@ class ConsentPageSecurity {
 }
 ~~~
 
-**Cảnh báo về phạm vi cấu hình:** `.securityMatcher("/consent/**")` chỉ bảo vệ các URL khớp pattern và filter chain tương ứng, **không tự bảo vệ mọi URL login/authorize/token endpoint**. Một AS thật cần security filter chains phù hợp cho các endpoint khác, session management, cookie settings, form rendering, CSRF token repository và transaction integrity.
+**Configuration scope warning:** `.securityMatcher("/consent/**")` protects only matching URLs in this filter chain; **it does not protect login/authorize/token endpoints**. A real AS needs fitting security filter chains for all endpoints, session management, cookie settings, form rendering, CSRF token repositories, and transaction integrity.
 
-### Có cần disable CSRF cho OAuth không?
+### Should CSRF Be Disabled for OAuth?
 
-Không tùy tiện dùng:
+Never blindly write:
 
 ~~~java
-// ANTI-PATTERN: không tắt toàn bộ CSRF chỉ vì đây là OAuth.
+// ANTI-PATTERN: never disable CSRF globally just because it is OAuth.
 // http.csrf(csrf -> csrf.disable());
 ~~~
 
-Token endpoint (machine-to-machine) và browser form consent có **threat model khác nhau**; một AS có thể có cấu hình CSRF khác cho từng endpoint theo framework, nhưng **POST chấp thuận của browser** cần bảo vệ tương ứng. Phải xác minh form nhận CSRF token và security chain thực sự áp dụng.
+Machine-to-machine token endpoints and browser consent forms have **different threat models**; an AS configures CSRF differently per endpoint under the framework, yet **browser approval POSTs** require full protection. Verify forms carry CSRF tokens and the security chain actually applies.
 
-### Controller xử lý lựa chọn
+### Controller Handling the Selection
 
-Không dùng:
+Never write:
 
 ~~~java
 // ANTI-PATTERN
 // @PostMapping("/consent/approve")
 // String approve(@RequestParam String clientId,
 //                @RequestParam String scope) {
-//     saveGrant(currentUser(), clientId, scope); // Sai: tin form.
+//     saveGrant(currentUser(), clientId, scope); // Wrong: trusts form.
 // }
 ~~~
 
-Controller nên chỉ nhận **transaction reference** và lựa chọn; service phía AS lấy **client/redirect/scope/resource/user/tenant từ transaction đáng tin** rồi revalidate policy và ghi grant atomically. Không nên coi client ID/tenant trên form là nguồn danh tính.
+The controller should accept only the **transaction reference** and choice; AS services retrieve **client/redirect/scope/resource/user/tenant from the trusted transaction**, re-validate policy, and persist grants atomically. Never treat form-submitted client IDs/tenants as identity sources.
 
-## 20. Java: policy check trên transaction đã xác minh
+## 20. Java: Policy Checks on a Verified Transaction
 
-Đoạn Java sau minh họa phần **quyết định được phép ghi** sau khi framework đã xử lý session/CSRF và AS đã tải transaction tin cậy. Nó **không thay framework Authorization Server**, không giải quyết persistence/atomicity hay toàn bộ OAuth error handling.
+The Java snippet below illustrates the **grant-eligibility check** after the framework handles session/CSRF and the AS loads the trusted transaction. It **does not replace an Authorization Server framework**, persistence/atomicity, or full OAuth error handling.
 
 ~~~java
 import java.util.Collections;
@@ -887,18 +887,18 @@ final class ConsentDecisionPolicy {
 }
 ~~~
 
-### Diễn giải
+### Explanation
 
-Điều kiện đủ ở trên **chỉ là một phần của policy**:
+These sufficient conditions **are only one part of policy**:
 
-- `VerifiedConsentTransaction` phải do AS lấy từ **store đáng tin** và kiểm tra hết hạn, session binding, CSRF, redirect URI, PKCE challenge, issuer và tình trạng đã xử lý trước khi gọi logic này.
-- `CurrentConsentPolicy` phải được tính từ **client registry/tenant/user entitlement**, không từ body do Client gửi.
-- `selectedScopes` chỉ là lựa chọn được user gửi; nếu không hỗ trợ partial consent, AS phải áp dụng contract all-or-nothing.
-- Trả tập rỗng biểu thị **không có approval hợp lệ** trong ví dụ, không phải lời mời phát token không scope.
-- Việc **lưu grant, tiêu thụ transaction và phát authorization code** cần thiết kế nhất quán/atomic ở tầng AS.
-- Quyền đọc một order cụ thể vẫn do RS kiểm tra trên **owner/tenant/status của dữ liệu thật**.
+- `VerifiedConsentTransaction` must be loaded by the AS from a **trusted store** after checking expiration, session binding, CSRF, redirect URI, PKCE challenge, issuer, and pending status.
+- `CurrentConsentPolicy` must derive from **client registry/tenant/user entitlements**, never a Client-sent body.
+- `selectedScopes` is the user-submitted choice; if partial consent is unsupported, the AS must enforce an all-or-nothing contract.
+- Returning an empty set signals **no valid approval** here, never an invitation to mint scopeless tokens.
+- **Saving the grant, consuming the transaction, and issuing the authorization code** must be consistent/atomic at the AS layer.
+- Permission to read a specific order still belongs to RS checks on **data owner/tenant/status**.
 
-### Ví dụ policy cho dữ liệu tại Resource Server
+### Example Data Policy at the Resource Server
 
 ~~~text
 Trusted access token:
@@ -913,49 +913,49 @@ Requested order:
   owner = user-999
   tenant = tenant-b
 
-=> DENY nếu thiếu quyền cross-tenant/owner override hợp lệ,
-   dù người dùng đã bấm Allow và JWT có chữ ký đúng.
+=> DENY unless valid cross-tenant/owner override exists,
+   even if user clicked Allow and JWT signature is valid.
 ~~~
 
-## 21. Quyền offline, thu hồi consent và xử lý khi đã bị lừa
+## 21. Offline Permissions, Revoking Consent, and Handling Deception
 
-### Vì sao refresh token là điểm cần nói rõ trên UI?
+### Why Refresh Tokens Must Be Clearly Disclosed on UI
 
-Một app chỉ đọc dữ liệu trong một phiên ngắn khác với app có thể tiếp tục truy cập khi user không còn ở trước màn hình. Với **OIDC `offline_access`** khi được hỗ trợ, Client có thể xin khả năng truy cập ngoại tuyến; **AS không bắt buộc cấp refresh token chỉ vì Client xin scope đó**.
+An app reading data only within one short session differs sharply from one continuing access when the user leaves the screen. With **OIDC `offline_access`** where supported, Clients can ask for offline capability; **the AS is not obliged to issue a refresh token just because the Client requested it**.
 
-Nếu hệ thống cho phép truy cập dài hạn, UI phải diễn giải mục đích, khả năng rút quyền và điều kiện phù hợp. Refresh token:
+Where long-lived access is allowed, the UI must explain purpose, revocation options, and applicable conditions. Refresh tokens:
 
-- Chỉ dùng tại **AS token endpoint**, không trình cho RS.
-- Phải được lưu trữ an toàn; với public Client cần rotation/sender-constraining theo BCP/profile phù hợp.
-- Không cấp thêm scope ngoài grant và policy đã phê duyệt.
-- Cần được thu hồi khi grant/device bị revoke theo cơ chế hệ thống.
+- Are used strictly at the **AS token endpoint**, never presented to the RS.
+- Must be stored securely; public Clients require rotation/sender constraints per BCP/profile.
+- Never grant scopes beyond approved grants and policies.
+- Must be revoked when grants/devices are revoked per system mechanisms.
 
-### User đã chấp thuận một Client giả mạo: làm gì?
+### A User Approved a Spoofed Client: What to Do?
 
-1. Cho user **ngắt kết nối ứng dụng đã cấp quyền**, xác định đúng Client registration, scope, resource, tenant và thời điểm.
-2. AS vô hiệu **grant/refresh token** liên quan và xem xét thu hồi access token đã cấp.
-3. Nếu Client độc hại, **chặn/khóa registration** và kiểm tra các grant của người dùng khác bị ảnh hưởng.
-4. Xem log AS **token issuance**, API access, data export và hoạt động nhạy cảm; không log raw token/secret vào báo cáo.
-5. Đánh giá **JWT access token còn hạn**: nếu RS chỉ verify chữ ký/`exp` offline, việc revoke grant ở AS **không tự làm token cũ vô hiệu tức thời**.
-6. Sử dụng introspection/denylist/policy state, TTL ngắn hoặc cơ chế RS nhận thông báo thu hồi theo kiến trúc và mức rủi ro.
-7. Thông báo user bằng kênh chính thức, sửa quy trình client verification/UI và bổ sung cảnh báo.
+1. Let the user **disconnect the authorized app**, identifying the exact Client registration, scopes, resources, tenant, and timestamp.
+2. AS invalidates related **grants/refresh tokens** and evaluates revoking issued access tokens.
+3. For malicious Clients, **suspend/block registration** and inspect other users' affected grants.
+4. Inspect AS logs for **token issuance**, API calls, data exports, and sensitive activity; keep raw tokens/secrets out of incident reports.
+5. Assess **unexpired JWT access tokens**: if the RS validates signature/`exp` offline, revoking grants at the AS **does not immediately invalidate old tokens**.
+6. Apply introspection/denylists/policy state, short TTLs, or RS revocation notifications matched to architecture and risk.
+7. Notify users via official channels, patch client verification/UI workflows, and add alerts.
 
-### Phân biệt các hành động
+### Distinguishing Actions
 
-| Hành động | Điều có thể thay đổi | Không được tự suy |
+| Action | What Changes | What Must Not Be Assumed |
 |---|---|---|
-| **Đóng tab consent** | Kết thúc tương tác đang xem. | Không phải approve; không tự thu hồi grant trước đó. |
-| **Bấm Deny** | Từ chối authorization transaction hiện tại. | Không nhất thiết xóa consent cũ khác. |
-| **Logout RP** | Kết thúc session phía Client. | Không tự thu hồi access/refresh token ở AS. |
-| **Logout OP/AS** | Kết thúc phiên xác thực phía OP. | Không mặc định hủy grant mọi Client. |
-| **Revoke/disconnect Client** | Thu hồi grant/refresh token theo chính sách. | Không tự invalidate mọi JWT đã phát nếu RS verify offline. |
-| **Block Client registration** | Chặn giao dịch/issuance mới của Client theo policy. | Không tự xóa dữ liệu Client đã tải về trước đó. |
+| **Close consent tab** | Ends current viewed interaction. | Not approval; does not automatically revoke prior grants. |
+| **Click Deny** | Rejects current authorization transaction. | Does not necessarily erase other old consents. |
+| **RP Logout** | Ends Client-side session. | Does not automatically revoke access/refresh tokens at AS. |
+| **OP/AS Logout** | Ends OP authentication session. | Does not by default revoke all Clients' grants. |
+| **Revoke/disconnect Client** | Revokes grants/refresh tokens per policy. | Does not automatically invalidate issued JWTs if RS validates offline. |
+| **Block Client registration** | Blocks new transactions/issuance for Client per policy. | Does not erase data the Client previously downloaded. |
 
-## 22. Audit, telemetry và phát hiện giả mạo
+## 22. Audits, Telemetry, and Detecting Spoofing
 
-Một hệ thống không thể chỉ dựa vào user tự báo cáo. AS nên có telemetry giúp tìm **request scope bất thường, app giả danh, tỉ lệ approve/deny và nhiều giao dịch bị lỗi**.
+Systems cannot rely solely on user reports. The AS needs telemetry spotting **anomalous scope asks, lookalike apps, approve/deny ratios, and high failure counts**.
 
-### Sự kiện an toàn để ghi nhận
+### Safe Security Event to Record
 
 ~~~json
 {
@@ -973,21 +973,21 @@ Một hệ thống không thể chỉ dựa vào user tự báo cáo. AS nên c�
 }
 ~~~
 
-Mẫu audit không bắt buộc chứa đầy đủ user identifier, scope values hoặc device metadata; mức dữ liệu ghi phải phù hợp chính sách quyền riêng tư. Nếu cần ghi `sub`, tenant hoặc các thuộc tính nhận dạng phục vụ điều tra, phải kiểm soát quyền truy cập và thời hạn lưu.
+Audit templates need not carry full user identifiers, raw scope values, or device metadata; logged detail must align with privacy policy. When recording `sub`, tenant, or identifying attributes for investigations, enforce access control and retention limits.
 
-### Tín hiệu đáng theo dõi
+### Signals Worth Watching
 
-- Nhiều Client có tên/logo **gần giống** cùng một ứng dụng đã được xác minh.
-- Client vừa đăng ký đột ngột xin `payments:refund`, `reports:export` hoặc `offline_access` ở số lượng lớn.
-- Tỉ lệ **consent approval** tăng bất thường sau chiến dịch email/tin nhắn.
-- Người dùng báo nhận link/mã device khi họ **không chủ động kết nối**.
-- Nhiều authorization request có `redirect_uri` sai, `state` không khớp, Client metadata bị thay nhanh.
-- Thất bại CSRF, frame violation/CSP reporting, XSS attempts, form post không thuộc transaction.
-- API nhận nhiều access token của Client mới với scope nhạy cảm hoặc các yêu cầu dữ liệu vượt tenant.
+- Multiple Clients using names/logos **closely resembling** a verified app.
+- Newly registered Clients suddenly requesting `payments:refund`, `reports:export`, or `offline_access` at scale.
+- Unexplained spikes in **consent approvals** following email/messaging campaigns.
+- Users reporting receiving pairing links/device codes they **did not initiate**.
+- Surges in authorization requests with bad `redirect_uri`, mismatched `state`, or rapid Client metadata edits.
+- CSRF failures, frame/CSP violations, XSS attempts, or out-of-transaction form posts.
+- APIs seeing bursts of access tokens from new Clients with sensitive scopes or cross-tenant data queries.
 
-### Tránh biến audit thành nguồn lộ token
+### Avoid Turning Audits into Token Leaks
 
-Không log:
+Never log:
 
 ~~~text
 Authorization: Bearer <ACCESS_TOKEN>
@@ -999,132 +999,132 @@ Cookie: as_session=<SESSION>
 CSRF raw token / PKCE raw verifier
 ~~~
 
-Chỉ log trạng thái kiểm tra, mã lỗi, fingerprint/version **không dùng để xác thực**, client ID, policy decision và correlation ID theo nhu cầu.
+Log validation status, error codes, **non-credential** fingerprints/versions, client IDs, policy decisions, and correlation IDs as needed.
 
-## 23. Ma trận kiểm thử bảo vệ UI consent
+## 23. Test Matrix for Protecting the Consent UI Against Spoofing
 
-Giả sử AS đáng tin là `https://auth.example.test`, Client `spend-insights-web` được đăng ký xin `orders:read` cho `orders-api` trong tenant A, user `user-123` chưa consent cho Client mới.
+Assume trusted AS `https://auth.example.test`, Client `spend-insights-web` registered for `orders:read` on `orders-api` in tenant A, and `user-123` has not yet consented to the new Client.
 
-| Trường hợp | Kỳ vọng | Mục tiêu kiểm tra |
+| Case | Expectation | Test Goal |
 |---|---|---|
-| Client hợp lệ, resource/scope đúng, session user đúng | AS có thể hiển thị consent đã xác minh. | Luồng cơ bản. |
-| Client ID không tồn tại | AS từ chối; không render app “đã xác minh”. | Registration trust. |
-| Client disabled vẫn gửi authorization request | AS không cấp quyền. | Registration lifecycle. |
-| App mới đặt tên giống ứng dụng tài chính đã xác minh | Review/block hoặc hiển thị trạng thái chưa xác minh theo policy. | Client impersonation. |
-| Client tự gửi publisher_status=verified | AS không hiển thị badge nếu không tự xác minh. | Metadata trust. |
-| Logo URI trỏ IP metadata/internal | Không fetch tùy ý, có chống SSRF. | Image metadata safety. |
-| Client name chứa HTML/script | UI escape/sanitize; không thực thi script. | Stored/reflected XSS. |
-| Trang attacker đặt consent trong iframe | Browser chặn bằng `frame-ancestors`/XFO đúng policy. | Clickjacking defense. |
-| CSP chỉ có `frame-src` mà thiếu `frame-ancestors` | Test phát hiện thiếu bảo vệ chống nhúng. | Phân biệt CSP directives. |
-| Form Allow được gửi bằng GET | Không thay đổi grant; hệ thống phải sửa thiết kế. | Safe HTTP semantics. |
-| POST consent thiếu CSRF token hợp lệ | AS từ chối. | CSRF defense. |
-| POST có CSRF đúng nhưng transaction không thuộc session user | AS từ chối. | Transaction/user binding. |
-| Form POST đổi client ID sang attacker-client | Không đổi client của transaction. | Không tin field browser. |
-| Form POST thêm scope `payments:refund` | Không cấp quyền được cấy vào. | Scope integrity. |
-| Form POST đổi tenant A thành tenant B | Không đổi tenant/grant; từ chối nếu mâu thuẫn. | Tenant isolation. |
-| User đang xem consent thì tenant admin cấm app | Không cấp grant trái policy mới. | Revalidate current policy. |
-| User bấm Deny | Trả `access_denied` nếu callback hợp lệ; không cấp grant mới. | Denial respected. |
-| User đóng tab/timeout mà không bấm | Không tự approve. | No implicit consent. |
-| Submit Allow hai lần đồng thời | Một quyết định hợp lệ; không phát thêm grant/code ngoài policy. | Atomicity/replay. |
-| Hai tab với scope khác nhau | Mỗi tab dùng đúng transaction. | Multi-tab isolation. |
-| Client redirect URI chưa đăng ký | AS không phát response tới URI đó. | Code leakage prevention. |
-| Callback Client nhận `state` sai | Client từ chối response. | OAuth response binding. |
-| Authorization code từ giao dịch khác + PKCE verifier sai | AS từ chối đổi code. | Code injection prevention. |
-| Client có PAR/JAR hợp lệ nhưng xin scope ngoài policy | AS không cấp scope bị cấm. | Request integrity khác authorization. |
-| User dùng app trong native WebView thu password | Đánh giá fail theo mô hình native OAuth được áp dụng. | Browser trust boundary. |
-| Device flow mã từ người lạ, user chưa khởi tạo | UX/hướng dẫn và policy phải chống consent phishing. | User-initiated pairing. |
-| QR `verification_uri_complete` dẫn đến consent không đối chiếu mã | Test đánh giá rủi ro remote phishing. | Device confirmation. |
-| UI ghi “chỉ đọc” nhưng AS grant cả write | Test thất bại. | UI-to-grant consistency. |
-| OIDC `prompt=none` khi bắt buộc consent mới | Trả lỗi phù hợp, không tự approve. | No-UI không bypass. |
-| Consent cũ của tenant A dùng tại tenant B | Không tái sử dụng vô điều kiện. | Grant context binding. |
-| User đã revoke grant, Client dùng refresh token cũ | AS từ chối refresh theo trạng thái. | Revocation. |
-| JWT access token còn hạn sau revoke, RS chỉ verify offline | Xác nhận giới hạn revocation; không tuyên bố chặn ngay. | Token lifecycle realism. |
-| Access token `aud=billing-api` gửi Orders | Orders từ chối. | Audience check. |
-| Access token `scope=orders:read` nhưng order khác tenant | Orders từ chối. | Object-level authorization. |
-| BFF bật CSRF cho consent nhưng tắt ở toàn bộ app | Kiểm thử phát hiện endpoint/cookie khác còn rủi ro. | Security chain coverage. |
-| Trang consent tải script từ CDN không được kiểm soát | CSP/asset security test phát hiện và giới hạn. | Supply-chain/XSS risk. |
-| Logs chứa raw code/token/session cookie | Test thất bại; redaction trước telemetry. | Secret leakage prevention. |
-| AS nhận hàng loạt Client tên tương tự | Rate limit/review/cảnh báo theo chính sách. | Detect impersonation patterns. |
+| Valid Client, resource/scope, user session | AS displays verified consent. | Baseline flow. |
+| Nonexistent Client ID | AS rejects; never renders "verified" app. | Registration trust. |
+| Disabled Client sends authorization request | AS grants nothing. | Registration lifecycle. |
+| New app mimics verified financial app name | Reviewed/blocked or marked unverified per policy. | Client impersonation. |
+| Client sends `publisher_status=verified` | AS hides badge without independent verification. | Metadata trust. |
+| Logo URI points to metadata/internal IP | Never fetches blindly; SSRF prevented. | Image metadata safety. |
+| Client name contains HTML/script | UI escapes/sanitizes; no script execution. | Stored/reflected XSS. |
+| Attacker page frames consent in iframe | Browser blocks via `frame-ancestors`/XFO per policy. | Clickjacking defense. |
+| CSP sets `frame-src` yet omits `frame-ancestors` | Test detects missing anti-framing protection. | Distinguish CSP directives. |
+| Allow form sent via GET | Mutates no grant; design must fail. | Safe HTTP semantics. |
+| Consent POST missing valid CSRF token | AS rejects. | CSRF defense. |
+| POST has valid CSRF yet transaction belongs to another session user | AS rejects. | Transaction/user binding. |
+| Form POST swaps client ID to `attacker-client` | Transaction client remains unchanged. | Distrust browser fields. |
+| Form POST injects `payments:refund` scope | Injected permission never granted. | Scope integrity. |
+| Form POST swaps tenant A to tenant B | Tenant/grant unchanged; rejects conflict. | Tenant isolation. |
+| Tenant admin bans app while user views consent | Never grants violating new policy. | Revalidate current policy. |
+| User clicks Deny | Returns `access_denied` if callback valid; issues no grant. | Denial respected. |
+| User closes tab/times out without clicking | Never auto-approves. | No implicit consent. |
+| Simultaneous double Allow submit | One valid decision; never mints extra grants/codes violating policy. | Atomicity/replay. |
+| Two tabs with different scopes | Each tab sticks to its own transaction. | Multi-tab isolation. |
+| Unregistered Client redirect URI | AS sends no response to that URI. | Code leakage prevention. |
+| Client callback gets wrong `state` | Client rejects response. | OAuth response binding. |
+| Authorization code from another tx + bad PKCE verifier | AS rejects code exchange. | Code injection prevention. |
+| Client uses valid PAR/JAR yet asks disallowed scopes | AS withholds forbidden scopes. | Request integrity ≠ authorization. |
+| User runs app inside native WebView harvesting passwords | Fails assessment under native OAuth model. | Browser trust boundary. |
+| Device flow code from stranger without user initiation | UX/guidance and policies block consent phishing. | User-initiated pairing. |
+| QR `verification_uri_complete` goes to consent without code confirmation | Test evaluates remote phishing risk. | Device confirmation. |
+| UI says "read only" yet AS grants write | Test fails. | UI-to-grant consistency. |
+| OIDC `prompt=none` when fresh consent required | Returns fitting error, never auto-approves. | No-UI never bypasses. |
+| Tenant A old consent applied to tenant B | No unconditional reuse. | Grant context binding. |
+| User revoked grant, Client sends old refresh token | AS rejects refresh per state. | Revocation. |
+| Unexpired JWT access token post-revoke, RS checks offline | Documents revocation limit; never claims instant block. | Token lifecycle realism. |
+| Access token `aud=billing-api` sent to Orders | Orders rejects. | Audience check. |
+| Access token `scope=orders:read` yet order in another tenant | Orders rejects. | Object-level authorization. |
+| BFF enables CSRF on consent yet disables across rest of app | Test spots remaining endpoint/cookie exposure. | Security chain coverage. |
+| Consent page loads script from uncontrolled CDN | CSP/asset security test flags and restricts. | Supply-chain/XSS risk. |
+| Logs hold raw codes/tokens/session cookies | Test fails; redact prior to telemetry. | Secret leakage prevention. |
+| AS receives burst of lookalike Client names | Rate-limit/review/alert triggers per policy. | Detect impersonation patterns. |
 
-**Kiểm thử cần liên kết kết quả của UI với grant/token thực sự tại AS và dữ liệu tại RS.** Một ảnh chụp trang consent “trông đúng” không chứng minh callback hợp lệ, policy đúng hoặc bearer token không bị phát lại.
+**Tests must tie UI outcomes to actual AS grants/tokens and RS data enforcement.** A screenshot showing a "nice-looking" consent page proves neither valid callbacks, sound policies, nor replay-safe bearer tokens.
 
-## 24. Tình huống tự luyện
+## 24. Self-Practice Scenarios
 
-**Tình huống A — Website có HTTPS và logo đúng.** User nhận link tới một trang có biểu tượng khóa và logo AS, nhưng host là `auth-example.test`. Có được xem là AS hợp lệ không?
+**Scenario A — Website has HTTPS and exact logo.** User clicks a link to a page with a padlock icon and AS logo, yet the host is `auth-example.test`. May it be treated as the valid AS?
 
-**Giải thích:** Không thể suy ra từ HTTPS/logo. TLS bảo vệ kết nối tới **host đang truy cập**, không chứng minh host đó là AS được tổ chức tin cậy. Cần domain đúng đã được công bố/kiểm chứng.
+**Explanation:** Never infer from HTTPS/logos. TLS secures the connection to **the contacted host**, not proving that host is the organization's trusted AS. Verify the exact published domain.
 
-**Tình huống B — Trang AS thật nhưng Client giả danh.** User vào đúng `auth.example.test` và thấy Client “Official HR Security” xin quyền xuất báo cáo. Vì sao vẫn nguy hiểm?
+**Scenario B — Genuine AS page yet spoofed Client.** User lands on real `auth.example.test` and sees Client "Official HR Security" asking to export reports. Why is this still dangerous?
 
-**Giải thích:** Client có thể do attacker đăng ký, dùng tên/biểu tượng giả. AS phải kiểm tra registration, publisher verification và scope policy; user cần biết **ai nhận quyền**, không chỉ website xác thực user.
+**Explanation:** Attackers can register Clients with spoofed names/icons. The AS must enforce registration, publisher verification, and scope policies; users need to know **who receives access**, not just which domain authenticated them.
 
-**Tình huống C — Form bị sửa.** Trang hiển thị `orders:read`, nhưng browser POST thêm `payments:refund`. Nếu CSRF token hợp lệ, AS có thể cấp không?
+**Scenario C — Tampered form.** Page displays `orders:read`, yet the browser POSTs `payments:refund`. With a valid CSRF token, can the AS grant it?
 
-**Giải thích:** Không. CSRF chỉ là một điều kiện. AS phải đối chiếu approved scope với **transaction gốc và policy hiện hành**, không tin dữ liệu browser.
+**Explanation:** No. CSRF is only one check. The AS must match approved scopes against the **original transaction and current policy**, distrusting browser inputs.
 
-**Tình huống D — Iframe hợp lệ?** Portal đối tác muốn nhúng trang consent vào iframe và yêu cầu AS bỏ `frame-ancestors`. Có nên đồng ý ngay?
+**Scenario D — Legitimate iframe?** A partner portal wants to embed the consent page inside an iframe and asks the AS to drop `frame-ancestors`. Should you immediately agree?
 
-**Giải thích:** Không. Clickjacking có thể khiến user bấm Allow ngoài ý muốn. Mặc định chặn framing; ngoại lệ cần phân tích threat model và allowlist nguồn nhúng với biện pháp bổ sung.
+**Explanation:** No. Clickjacking can trick users into unintended Allow clicks. Block framing by default; any exception needs threat modeling, tight source allowlisting, and compensating controls.
 
-**Tình huống E — `state` đã đủ CSRF?** BFF dùng `state` đúng ở callback, nhưng endpoint `POST /consent/decision` của AS không kiểm tra CSRF/session binding. Có an toàn không?
+**Scenario E — Is `state` enough for CSRF?** A BFF verifies `state` on callbacks, yet the AS's `POST /consent/decision` endpoint skips CSRF/session binding checks. Is this safe?
 
-**Giải thích:** Không. `state` ở Client bảo vệ callback; AS vẫn cần bảo vệ hành động consent trong phiên user.
+**Explanation:** No. Client `state` protects callbacks; the AS still must protect consent actions within the user's session.
 
-**Tình huống F — PAR/JAR có nghĩa ứng dụng đáng tin?** Client độc hại gửi Request Object JAR được ký đúng khóa của chính nó. AS có thể bỏ kiểm tra scope và hiển thị “trusted app” không?
+**Scenario F — Does PAR/JAR mean an app is trustworthy?** A malicious Client sends a JAR Request Object validly signed with its own key. Can the AS skip scope checks and show "trusted app"?
 
-**Giải thích:** Không. Request integrity chỉ chứng minh request không bị sửa/nguồn theo đăng ký, không tự phê duyệt publisher, resource hoặc quyền.
+**Explanation:** No. Request integrity proves only that parameters came unaltered from the registered source, never vetting the publisher, resource, or permissions.
 
-**Tình huống G — User từ chối.** Một Client nhận `access_denied` và thử lại âm thầm với Client Credentials grant của service có quyền rộng để xem đơn user. Điều gì sai?
+**Scenario G — User denies.** A Client receives `access_denied` and silently retries using a service's broad Client Credentials grant to read the user's orders. What is wrong?
 
-**Giải thích:** Đây là bypass mô hình authorization và nguy cơ confused deputy. User đã từ chối cấp delegated grant; service token không tự cho phép tiết lộ dữ liệu cho user/Client đó.
+**Explanation:** This bypasses authorization boundaries and creates a confused deputy vulnerability. The user withheld delegated grants; service tokens do not authorize exposing data to that user/Client.
 
-**Tình huống H — XSS qua tên ứng dụng.** Client name chứa `<img onerror=...>` rồi backend render trực tiếp. Nếu browser chạy script, tác động là gì?
+**Scenario H — XSS via app name.** Client name contains `<img onerror=...>` and the backend renders it unescaped. If the browser runs the script, what happens?
 
-**Giải thích:** Script chạy trong origin AS có thể thay nội dung hoặc thao túng form theo quyền của session. Cần escaping/sanitization, CSP, kiểm soát metadata và giảm quyền script.
+**Explanation:** Scripts running in the AS origin can rewrite content or submit forms using session privileges. Enforce escaping/sanitization, CSP, metadata controls, and minimal scripting.
 
-**Tình huống I — Hai tab consent.** User mở một tab cho `orders:read`, tab khác cho `reports:export`. AS lưu một biến toàn cục `currentConsent` rồi cấp quyền của tab thứ hai khi user approve tab thứ nhất. Cần sửa?
+**Scenario I — Two consent tabs.** User opens one tab for `orders:read` and another for `reports:export`. The AS stores one global `currentConsent` variable and grants the second tab's scopes when the user approves the first tab. How to fix?
 
-**Giải thích:** Mỗi transaction phải có ID/trạng thái riêng gắn session, client, scope và TTL. Không dùng global state hay chọn transaction mới nhất tùy tiện.
+**Explanation:** Each transaction must hold its own ID/state bound to session, client, scope, and TTL. Never use global state or pick the latest transaction arbitrarily.
 
-**Tình huống J — Device flow từ cuộc gọi giả.** Người lạ gửi mã `ABCD-EFGH` và yêu cầu user mở AS thật. User chưa ghép nối TV. Có nhập không?
+**Scenario J — Device flow from unsolicited phone call.** A stranger sends code `ABCD-EFGH` asking the user to open the genuine AS. The user isn't pairing a TV. Should they enter it?
 
-**Giải thích:** Không. Mã có thể thuộc flow của attacker; nhập và consent có thể cấp token cho thiết bị attacker. Chỉ phê duyệt giao dịch tự khởi tạo và đối chiếu mã trên thiết bị thật.
+**Explanation:** No. That code may belong to an attacker's flow; entering and consenting hands tokens to the attacker's device. Approve only self-initiated transactions matching codes on real devices.
 
-**Tình huống K — Consent đã revoke, token còn hạn.** User disconnect Client nhưng access token JWT còn 10 phút; RS chỉ verify signature/`exp`. Token có thể dùng tiếp không?
+**Scenario K — Revoked consent, unexpired token.** User disconnects a Client while a JWT access token has 10 minutes left; RS checks only signature/`exp`. Can the token still work?
 
-**Giải thích:** Có thể. AS revoke grant không tự xóa bản sao JWT offline. Cần TTL, RS state/introspection/denylist hoặc cơ chế thu hồi phù hợp.
+**Explanation:** Possibly. Revoking the grant at the AS does not delete offline JWT copies. Enforce short TTLs, RS state/introspection/denylists, or appropriate revocation mechanisms.
 
-**Tình huống L — Đã consent scope nhưng order sai chủ.** Token có `aud=orders-api` và `scope=orders:read`, nhưng người dùng đọc order của tenant khác. RS có phải trả dữ liệu vì user đã bấm Allow?
+**Scenario L — Consented scope yet wrong order owner.** Token carries `aud=orders-api` and `scope=orders:read`, yet the user reads another tenant's order. Must the RS serve data because Allow was clicked?
 
-**Giải thích:** Không. Consent giới hạn quyền Client đề nghị, RS vẫn kiểm tra owner/tenant trên bản ghi. Một scope hợp lệ không tương đương object authorization.
+**Explanation:** No. Consent bounds what the Client asked for; the RS still enforces owner/tenant checks on records. A valid scope never equates to object authorization.
 
-## Checklist bảo vệ UI consent khỏi giả mạo
+## Checklist for Protecting Consent UI Against Spoofing
 
-1. **Nguồn gốc AS rõ:** trusted issuer và HTTPS domain cố định, bảo vệ TLS/HSTS theo bối cảnh; không tin trang giả vì logo hoặc ổ khóa.
-2. **Client registration đáng tin:** xem xét tên/logo/publisher/redirect URI, chống homograph/app impersonation và scope nhạy cảm.
-3. **Không tin metadata tự khai:** badge verified chỉ do AS cấp; scope labels dựa trên hợp đồng AS/RS; sanitize external URLs/images.
-4. **Render UI từ transaction đáng tin:** client, subject, tenant, resource, scopes, issuer/redirect/PKCE context đã được AS xác minh.
-5. **Hiển thị quyền thật:** hành động đọc/ghi/xóa/xuất, quyền offline và resource, khác biệt giữa scope cũ và scope xin thêm.
-6. **Cung cấp Deny rõ ràng:** không dark pattern, không im lặng tự approve; hỗ trợ accessibility và quyền rút consent.
-7. **Chặn XSS/HTML injection:** context-appropriate escaping, textContent, sanitization khi cần, CSP và hạn chế third-party scripts.
-8. **Chặn clickjacking:** `frame-ancestors 'none'` hoặc allowlist kiểm soát, X-Frame-Options phù hợp; không dùng `frame-src` làm thay thế.
-9. **Bảo vệ form Allow/Deny:** POST + CSRF/session binding/Origin checks theo policy, không thay đổi grant bằng GET.
-10. **Ràng buộc transaction một lần:** user, tenant, client, redirect, resource, requested/approved scope, TTL, anti-replay/atomicity.
-11. **Không nâng quyền từ form:** AS revalidate policy; chỉ cấp subset hợp lệ hoặc từ chối đúng profile; không tin `client_id`, `scope`, `tenant_id` browser gửi lại.
-12. **Bảo vệ OAuth response:** registered redirect URI, state/issuer binding, Authorization Code + PKCE, không redirect lỗi/code tới URI chưa xác minh.
-13. **Dùng PAR/JAR khi phù hợp:** giảm authorization request tampering, nhưng vẫn phải kiểm tra Client và consent.
-14. **Native/device flow đúng chuẩn:** system browser + PKCE cho native; xác nhận user code/thiết bị/Client trên AS với device grant.
-15. **Admin/tenant policy:** chỉ người có thẩm quyền phê duyệt scope phù hợp; không dùng tên app “admin” làm trust signal.
-16. **Bảo vệ token sau grant:** đúng access/refresh/ID token, TTL, scope/audience, bảo vệ lưu trữ, thu hồi và sender binding khi cần.
-17. **RS vẫn kiểm tra dữ liệu:** issuer, chữ ký/introspection, audience, token type, scope và owner/tenant/object.
-18. **Audit và incident:** theo dõi client impersonation, consent anomalies, CSRF/XSS/frame violations; redaction code/token/secret.
-19. **Kiểm thử negative paths:** fake origin, malicious metadata, iframe, CSRF, tampered scope, multi-tab, redirect injection, device phishing, revoke và BOLA.
+1. **Clear AS origin:** trusted issuer and fixed HTTPS domain, protected by TLS/HSTS per context; distrust fake pages despite logos or padlocks.
+2. **Trusted client registration:** review names/logos/publishers/redirect URIs, blocking homographs/app impersonation and sensitive scopes.
+3. **Distrust self-declared metadata:** verified badges issued strictly by AS; scope labels from AS/RS contracts; sanitize external URLs/images.
+4. **Render UI from trusted transaction:** client, subject, tenant, resource, scopes, and issuer/redirect/PKCE context already verified by AS.
+5. **Display real permissions:** read/write/delete/export, offline rights, and resources, distinguishing old scopes from newly requested ones.
+6. **Provide clear Deny:** zero dark patterns, zero silent auto-approval; support accessibility and consent withdrawal.
+7. **Block XSS/HTML injection:** context-appropriate escaping, `textContent`, sanitization when needed, CSP, and restricting third-party scripts.
+8. **Block clickjacking:** `frame-ancestors 'none'` or tightly controlled allowlists, appropriate X-Frame-Options; never substitute `frame-src`.
+9. **Protect Allow/Deny forms:** POST + CSRF/session binding/Origin checks per policy; never mutate grants via GET.
+10. **Bind single-use transactions:** user, tenant, client, redirect, resource, requested/approved scopes, TTL, anti-replay/atomicity.
+11. **No elevation from forms:** AS re-validates policy; issues only valid subsets or rejects per profile; distrusts browser-sent `client_id`, `scope`, `tenant_id`.
+12. **Protect OAuth responses:** registered redirect URIs, state/issuer binding, Authorization Code + PKCE; never redirect errors/codes to unverified URIs.
+13. **Use PAR/JAR where fitting:** reduces authorization request tampering while still enforcing Client and consent checks.
+14. **Standards-compliant native/device flows:** system browsers + PKCE for native; AS confirmation of user code/device/Client for device grants.
+15. **Admin/tenant policies:** only authorized principals approve matching scopes; never treat "admin" in an app name as a trust signal.
+16. **Protect tokens post-grant:** proper access/refresh/ID token separation, TTLs, scopes/audiences, secure storage, revocation, and sender binding where needed.
+17. **RS still enforces data access:** issuer, signature/introspection, audience, token type, scope, and owner/tenant/object checks.
+18. **Audits and incidents:** monitor client impersonation, consent anomalies, CSRF/XSS/frame violations; redact codes/tokens/secrets.
+19. **Test negative paths:** fake origins, malicious metadata, iframes, CSRF, tampered scopes, multi-tab, redirect injection, device phishing, revocation, and BOLA.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Màn hình consent chỉ đáng tin khi nguồn gốc UI, danh tính Client, nội dung quyền và giao dịch cấp grant đều được kiểm soát.** Có hai bẫy lớn: **website AS giả** có thể đánh lừa user, và **Client giả danh trên AS thật** có thể nhận token hợp lệ nếu registration/consent policy yếu. AS cần trình bày **đúng Client, account/tenant, resource, scope, quyền dài hạn**, chặn clickjacking/XSS/CSRF, gắn form approval với **authorization transaction đã xác minh** và không nâng scope từ tham số browser. Redirect URI, `state`, PKCE, PAR/JAR, device-code confirmation giúp bảo vệ những đoạn giao thức riêng nhưng **không thay sự chấp thuận có ý thức và policy tại AS**. Sau consent, **access token vẫn phải đúng issuer/audience/scope và Resource Server vẫn phải phân quyền trên từng đối tượng**; thu hồi consent/grant cũng cần gắn với vòng đời refresh/access token và các biện pháp chống replay.
+**A consent screen is trustworthy only when UI origin, Client identity, permission copy, and grant transactions are all controlled.** Two major traps exist: **spoofed AS websites** can deceive users, and **impersonating Clients on the genuine AS** can receive valid tokens if registration/consent policies are weak. The AS must present **accurate Client, account/tenant, resource, scopes, and long-lived access**, block clickjacking/XSS/CSRF, bind approval forms to **verified authorization transactions**, and ignore browser-supplied scope escalations. Redirect URIs, `state`, PKCE, PAR/JAR, and device-code confirmation secure specific protocol links, yet **never replace informed approval and AS policies**. Post-consent, **access tokens still require exact issuer/audience/scope and Resource Servers still enforce object-level authorization**; revoking consent/grants must tie into refresh/access token lifecycles and replay defenses.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749)
 - [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636)
@@ -1138,7 +1138,7 @@ Giả sử AS đáng tin là `https://auth.example.test`, Client `spend-insights
 - [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009)
 - [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662)
 - [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750)
-- [OpenID Connect Core 1.0 — Consent, prompt và offline_access](https://openid.net/specs/openid-connect-core-1_0.html)
+- [OpenID Connect Core 1.0 — Consent, prompt and offline_access](https://openid.net/specs/openid-connect-core-1_0.html)
 - [OWASP — OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html)
 - [OWASP — Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
 - [OWASP — Clickjacking Defense Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Clickjacking_Defense_Cheat_Sheet.html)

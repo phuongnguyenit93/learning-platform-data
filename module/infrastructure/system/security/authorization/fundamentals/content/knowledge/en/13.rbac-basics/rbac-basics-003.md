@@ -1,56 +1,56 @@
-# User gắn với role: quan hệ User–Role Assignment trong RBAC
+# Binding Users to Roles: The User–Role Assignment Relationship in RBAC
 
-Một ứng dụng quản lý dự án có hai người dùng: Lan thuộc nhóm biên tập, Minh phụ trách duyệt tài liệu. Lan cần tạo và chỉnh sửa bản nháp; Minh cần phê duyệt trước khi xuất bản. Thay vì lưu hàng chục quyền riêng lẻ vào từng tài khoản, hệ thống định nghĩa role `editor` và `approver`, gắn chúng với những permission tương ứng, rồi **gán role cho đúng user**.
+A project management application has two users: Lan belongs to the editorial team, and Minh is responsible for reviewing documents. Lan needs to create and edit drafts; Minh needs to approve before publication. Instead of storing dozens of individual permissions on each account, the system defines `editor` and `approver` roles, binds them to the appropriate permissions, and **assigns roles to the right users**.
 
-Đó là ý tưởng trung tâm của **Role-Based Access Control (RBAC)**. Một user có thể được gán nhiều role; một role có thể được gán cho nhiều user. Tuy vậy, “user có role” chỉ là **một phần** của quyết định authorization: trong hệ thống nhiều tenant, còn phải kiểm tra role thuộc tenant nào, đang có hiệu lực không, action nào nằm trong role và object cụ thể có cho phép thao tác không.
+That is the central idea of **Role-Based Access Control (RBAC)**. One user can be assigned multiple roles; one role can be assigned to multiple users. Still, "user has role" is only **one part** of an authorization decision: in a multi-tenant system, you must also check which tenant the role belongs to, whether it is currently active, which actions are in the role, and whether the specific object permits the operation.
 
-Bài thuộc chương **RBAC nền tảng** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Chúng ta liên hệ mô hình **subject – action – resource – context**, phân biệt authentication với authorization, thực thi tại server, kiểm soát role theo tenant, kết hợp RBAC/ABAC và object-level authorization, cùng audit và kiểm thử các lỗ hổng truy cập.
+This lesson belongs to the **RBAC Fundamentals** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. We connect the **subject – action – resource – context** model, distinguish authentication from authorization, enforce checks on the server, scope roles by tenant, combine RBAC/ABAC and object-level authorization, and cover auditing and testing for access vulnerabilities.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **user**, **role**, **permission**, **user–role assignment (UA)** và **permission–role assignment (PA)**.
-- Biểu diễn quan hệ nhiều-nhiều giữa user và role bằng bảng nối; phân biệt role **được gán**, **còn hiệu lực**, **được kích hoạt trong session** và **quyền hiệu lực**.
-- Thiết kế gán role theo **tenant principal**, không làm lẫn role của tenant A sang tenant B.
-- Xác định những kiểm tra server cần thực hiện khi gán/thu hồi role, ngăn tự nâng quyền và lạm dụng API quản trị.
-- Tránh coi RBAC là đủ cho mọi resource: kết hợp điều kiện owner, ACL, trạng thái, tenant và ABAC khi cần.
-- Xây dựng schema SQL, pseudocode TypeScript và ma trận kiểm thử để chứng minh việc gắn role và thực thi permission đúng.
+- Explain **user**, **role**, **permission**, **user–role assignment (UA)**, and **permission–role assignment (PA)**.
+- Represent the many-to-many relationship between users and roles with a join table; distinguish **assigned**, **active/eligible**, **session-activated** roles, and **effective permissions**.
+- Design role assignments around a **tenant principal**, without bleeding roles from tenant A into tenant B.
+- Identify server-side checks required when assigning or revoking roles, preventing self-escalation and abuse of administrative APIs.
+- Avoid treating RBAC as sufficient for every resource: combine owner conditions, ACLs, state, tenancy, and ABAC when needed.
+- Build a SQL schema, TypeScript pseudocode, and a test matrix demonstrating proper role binding and permission enforcement.
 
-## 2. Phân biệt user, principal, role và permission
+## 2. Distinguishing User, Principal, Role, and Permission
 
-Một quyết định authorization cần biết **ai yêu cầu**, **đang muốn làm gì**, **trên tài nguyên nào** và **trong ngữ cảnh nào**. RBAC tổ chức các quyền thành role, từ đó giảm số lượng quan hệ cần quản lý.
+An authorization decision needs to know **who is requesting**, **what they want to do**, **on which resource**, and **in what context**. RBAC organizes permissions into roles, reducing the number of relationships that must be managed.
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **User / account** | Tài khoản người dùng nào? | `user-17` đại diện cho Lan |
-| **Principal** | Danh tính bảo mật nào đang thực hiện request? | `tp-A-17` là principal của Lan trong tenant A |
-| **Role** | Nhóm trách nhiệm nghiệp vụ/quyền nào được gán? | `editor`, `approver`, `viewer` |
-| **Permission** | Cho phép yêu cầu hành động nào trên loại/phạm vi tài nguyên nào? | `document:read`, `document:update` |
-| **Assignment** | Ai được gán role nào, trong phạm vi nào? | `(tp-A-17, editor, tenant-A)` |
-| **Session active roles** | Trong phiên hiện tại chủ thể kích hoạt role nào? | `{editor}` là tập con các role được gán |
-| **Authorization decision** | Request này có được thực thi không? | Lan có thể sửa `doc-A-1` khi các điều kiện đều hợp lệ |
+| **User / account** | Which user account is it? | `user-17` representing Lan |
+| **Principal** | Which security identity is making the request? | `tp-A-17` is Lan's principal in tenant A |
+| **Role** | Which business responsibility/permission group is assigned? | `editor`, `approver`, `viewer` |
+| **Permission** | Which action is allowed on which resource type/scope? | `document:read`, `document:update` |
+| **Assignment** | Who is assigned which role, and in what scope? | `(tp-A-17, editor, tenant-A)` |
+| **Session active roles** | Which roles does the subject activate in the current session? | `{editor}` as a subset of assigned roles |
+| **Authorization decision** | Should this request execute? | Lan may edit `doc-A-1` when all conditions are valid |
 
-**Authentication** kiểm tra credential và xác lập identity; nó không tự cấp role. Ví dụ token hợp lệ cho `user-17` chỉ chứng minh danh tính đã được xác thực theo hợp đồng. Hệ thống vẫn phải tìm tenant principal đang hoạt động và quyền gắn với principal đó.
+**Authentication** verifies credentials and establishes identity; it does not grant roles by itself. For example, a valid token for `user-17` only proves the identity has been authenticated per contract. The system must still resolve the active tenant principal and the permissions attached to that principal.
 
-**Role không phải principal.** User là đối tượng được gán role; role biểu diễn trách nhiệm/nhóm permission. Cũng không nên dùng email như role hoặc như khóa duy nhất xác định user giữa các Identity Provider.
+**A role is not a principal.** A user is the target assigned a role; a role represents a responsibility or permission group. You should also avoid using an email address as a role or as a sole unique key identifying users across Identity Providers.
 
-### Một ví dụ nhỏ
+### A Quick Example
 
-| User | Role được gán | Các permission từ role |
+| User | Assigned Roles | Permissions from Roles |
 | --- | --- | --- |
 | Lan | `editor` | `document:read`, `document:create`, `document:update` |
 | Minh | `approver` | `document:read`, `document:approve` |
 | Hoa | `viewer`, `exporter` | `document:read`, `document:export` |
 
-Hoa có **hai role**. Hai role cùng cấp `document:read` cũng không có nghĩa user được “gấp đôi quyền”; permission hiệu lực thường được tính như một tập không trùng. Tuy nhiên, các quy tắc hạn chế như không được tự phê duyệt tài liệu hoặc không được xuất dữ liệu mật vẫn phải được kiểm tra độc lập.
+Hoa has **two roles**. Two roles both granting `document:read` does not give the user "double permissions"; effective permissions are generally computed as a deduplicated set. However, restrictive rules such as no self-approval or no exporting confidential data must still be checked independently.
 
-## 3. Hai quan hệ cốt lõi: User–Role và Role–Permission
+## 3. Two Core Relationships: User–Role and Role–Permission
 
-Mô hình RBAC nền tảng dùng hai quan hệ:
+The foundational RBAC model uses two relationships:
 
-- **UA (User Assignment):** quan hệ gán user/principal vào role.
-- **PA (Permission Assignment):** quan hệ gán permission vào role.
+- **UA (User Assignment):** the relation assigning users/principals to roles.
+- **PA (Permission Assignment):** the relation assigning permissions to roles.
 
 ```mermaid
 flowchart LR
@@ -66,16 +66,16 @@ flowchart LR
     A -->|"PA"| P4["document:approve"]
 ```
 
-Hình trên thể hiện **quan hệ nhiều-nhiều** ở cả hai phía:
+The diagram illustrates **many-to-many relationships** on both sides:
 
-1. Một user có thể có nhiều role, ví dụ `viewer` và `exporter`.
-2. Một role có thể gắn với nhiều user, ví dụ mọi editor trong một project.
-3. Một role có thể có nhiều permission.
-4. Một permission có thể được gắn cho nhiều role, ví dụ `document:read` vừa nằm trong `viewer` vừa trong `editor`.
+1. One user can hold multiple roles, e.g., `viewer` and `exporter`.
+2. One role can be bound to multiple users, e.g., every editor in a project.
+3. One role can hold multiple permissions.
+4. One permission can be bound to multiple roles, e.g., `document:read` is in both `viewer` and `editor`.
 
-### Biểu diễn theo tập hợp
+### Set Representation
 
-Cho:
+Given:
 
 ```text
 U = {Lan, Minh, Hoa}
@@ -87,87 +87,87 @@ UA ⊆ U × R
 PA ⊆ P × R
 ```
 
-Trong ứng dụng multi-tenant, ta mở rộng định danh membership:
+In a multi-tenant application, we extend membership identifiers:
 
 ```text
 UA_tenant ⊆ TenantPrincipals × Roles
 
-Một assignment:
+An assignment:
   tenant = tenant-A
   principal = tp-A-17
   role = editor-A
 ```
 
-Một công thức khái quát cho **candidate permissions** của principal:
+A general formula for a principal's **candidate permissions**:
 
 ```text
 AssignedRoles(principal, tenant) =
-  { role | role assignment active cho principal trong tenant }
+  { role | active role assignment for principal in tenant }
 
 RolePermissions(role) =
-  { permission | role định nghĩa permission đó }
+  { permission | role defines that permission }
 
 CandidatePermissions(principal, tenant) =
   UNION(RolePermissions(role))
-  với mỗi role thuộc AssignedRoles(principal, tenant)
+  for each role in AssignedRoles(principal, tenant)
 ```
 
-**Candidate permissions chưa phải quyết định cuối cùng.** Trên mỗi request, PEP/PDP còn phải kiểm tra đúng action, tenant, object, state, các điều kiện ABAC, permission đang hoạt động, các rule hạn chế và nghĩa vụ bắt buộc.
+**Candidate permissions are not yet the final decision.** On every request, the PEP/PDP must still verify the exact action, tenant, object, state, ABAC conditions, active permissions, restrictive rules, and required obligations.
 
-## 4. Vì sao không gắn trực tiếp mọi permission vào user?
+## 4. Why Not Bind Every Permission Directly to Users?
 
-Giả sử hệ thống có 300 editor và mỗi editor cần 15 permission. Nếu cấp trực tiếp, đội quản trị có thể phải duy trì hàng nghìn quan hệ user–permission. RBAC tạo một nơi định nghĩa role `editor` và chỉ cần liên kết các principal đủ điều kiện với role đó.
+Suppose a system has 300 editors and each editor needs 15 permissions. If granted directly, administrators would have to maintain thousands of user–permission relationships. RBAC creates one place to define the `editor` role and only needs to associate eligible principals with that role.
 
-| Gắn permission trực tiếp | Gắn role rồi role chứa permission |
+| Direct Permission Binding | Role Binding with Role-Bound Permissions |
 | --- | --- |
-| Dễ tạo danh sách quyền không nhất quán giữa các user cùng công việc | Tập quyền chung được định nghĩa ở role |
-| Khó xử lý joiner/mover/leaver nếu có nhiều quyền rải rác | Có thể gán, thay hoặc thu hồi role theo chức năng |
-| Dễ bỏ sót quyền khi đổi nhiệm vụ | Có thể rà soát role assignment theo chức danh |
-| Đôi khi phù hợp ngoại lệ object rất cụ thể | Phù hợp với những trách nhiệm nghiệp vụ lặp lại |
+| Easily creates inconsistent permission lists across users doing the same job | Shared permission set is defined on the role |
+| Hard to handle joiners/movers/leavers when permissions are scattered | Roles can be assigned, swapped, or revoked by function |
+| Easy to leave stale permissions when duties change | Role assignments can be reviewed by function |
+| Sometimes fits very specific object exceptions | Fits recurring business responsibilities |
 
-RBAC vẫn có chi phí quản trị:
+RBAC still carries administrative overhead:
 
-- Role quá rộng làm tăng đặc quyền; ví dụ `analyst` vô tình được thêm `billing:delete`.
-- Quá nhiều role nhỏ có thể tạo **role explosion**, khó hiểu và khó review.
-- Một số quyền có điều kiện owner, trạng thái, classification hoặc tenant; chỉ RBAC không diễn tả hết.
-- Thay đổi permission của một role có thể tác động **tất cả user đang gắn role đó**.
+- Overly broad roles inflate privileges; e.g., `analyst` accidentally receives `billing:delete`.
+- Too many narrow roles can cause **role explosion**, making the system hard to understand and review.
+- Some permissions depend on owner, state, classification, or tenant; RBAC alone cannot express them all.
+- Changing permissions on a role can affect **all users bound to that role**.
 
-Vì thế nên xây role theo **trách nhiệm có ý nghĩa**, áp dụng least privilege và phối hợp với ABAC/object-level policy khi cần, thay vì tạo role mới cho mọi tài liệu riêng lẻ.
+Therefore, design roles around **meaningful responsibilities**, apply least privilege, and combine with ABAC/object-level policies when needed rather than creating a new role for every individual document.
 
-## 5. Gán role không đồng nghĩa role đang có hiệu lực
+## 5. Assigning a Role Does Not Mean the Role Is Currently Effective
 
-Cần tách bốn trạng thái dễ bị nhầm:
+Four easily confused states should be separated:
 
-| Lớp | Ý nghĩa | Ví dụ |
+| Layer | Meaning | Example |
 | --- | --- | --- |
-| **Assigned** | Có một quan hệ gán role được ghi nhận | Lan từng được gắn `editor` |
-| **Eligible/current** | Assignment còn hiệu lực về trạng thái, thời gian, tenant và account | Assignment `ACTIVE`, chưa hết hạn, membership active |
-| **Activated** | Nếu ứng dụng có cơ chế session role activation, role được chọn sử dụng trong phiên | Lan kích hoạt `editor` nhưng không kích hoạt `billing_admin` |
-| **Effective permission** | Quyền được policy cho phép ở thời điểm/action/resource cụ thể | Lan được sửa tài liệu mình sở hữu đang `DRAFT` |
+| **Assigned** | A role assignment relationship is recorded | Lan was assigned `editor` |
+| **Eligible/current** | The assignment is currently valid in status, time window, tenant, and account | `ACTIVE` assignment, unexpired, active membership |
+| **Activated** | If the app supports session role activation, the role chosen for use in the session | Lan activates `editor` without activating `billing_admin` |
+| **Effective permission** | Permission allowed by policy for the specific time/action/resource | Lan may edit a `DRAFT` document she owns |
 
-Trong mô hình RBAC có session, người dùng có thể **kích hoạt một tập con** của các role được gán. Không phải framework nào cũng triển khai explicit role activation; có hệ thống dùng tất cả role còn hiệu lực trong phiên. Khi hỗ trợ activation, phải bảo đảm:
+In session-based RBAC models, users can **activate a subset** of their assigned roles. Not every framework implements explicit role activation; some systems use all currently valid roles in the session. When activation is supported, enforce:
 
 ```text
 ActiveRoles(session) ⊆ AssignedRoles(principal)
 ```
 
-Client có thể đề nghị kích hoạt role, nhưng server phải xác minh role đã được cấp và đủ điều kiện; không nhận `activeRole=admin` rồi coi user là admin.
+The client may request activating a role, but the server must verify the role was granted and is eligible; never accept `activeRole=admin` and treat the user as admin.
 
-### Tư cách account và membership
+### Account and Membership Standing
 
-Assignment `ACTIVE` không có giá trị nếu:
+An `ACTIVE` assignment has no effect if:
 
-- User/account đã bị `DISABLED`.
-- Tenant principal đã bị `SUSPENDED` hoặc `REVOKED`.
-- Role đã bị vô hiệu hóa.
-- Assignment có thời hạn đã hết hiệu lực.
-- Context yêu cầu điều kiện mạnh hơn (ví dụ step-up authentication cho action nhạy cảm).
+- The user/account is `DISABLED`.
+- The tenant principal is `SUSPENDED` or `REVOKED`.
+- The role itself has been disabled.
+- A time-bound assignment has expired.
+- The context requires stronger conditions (e.g., step-up authentication for sensitive actions).
 
-Thời hạn và điều kiện động thường là **mở rộng ngoài RBAC lõi** hoặc kết hợp ABAC. Cần nêu rõ điều kiện nào thuộc mô hình RBAC cơ bản, điều kiện nào là policy bổ sung.
+Expiration and dynamic conditions are typically **extensions outside core RBAC** or ABAC combinations. Clearly state which conditions belong to the basic RBAC model and which are supplemental policy.
 
-## 6. Gắn role theo tenant: cùng user, nhiều phạm vi
+## 6. Tenant-Scoped Role Assignment: Same User, Multiple Scopes
 
-Một tài khoản có thể tham gia nhiều tổ chức. Ví dụ:
+One account may participate in multiple organizations. Example:
 
 ```text
 Account: user-17 (Lan)
@@ -181,39 +181,39 @@ Tenant B:
   role assignments: [viewer]
 ```
 
-Khi Lan gọi:
+When Lan calls:
 
 ```http
 PATCH /api/tenants/tenant-B/documents/doc-B-9
 Authorization: Bearer <valid-access-token>
 ```
 
-Server phải dùng **principal và role của tenant B**, không lấy `editor` của A. Tenant trong URL là **phạm vi được yêu cầu**, không phải bằng chứng membership. Việc role có tên giống nhau ở hai tenant cũng không khiến role assignment liên thông.
+The server must use **tenant B's principal and roles**, not `editor` from A. The tenant in the URL is the **requested scope**, not proof of membership. Having the same role name in two tenants does not bridge role assignments across them.
 
-### Các ranh giới cần bảo vệ
+### Boundaries to Protect
 
-1. **Authentication:** xác minh identity từ token/session; không suy role từ một `userId` trong body.
-2. **Tenant principal lookup:** kiểm tra account/principal có tư cách thành viên hoạt động ở tenant đích.
-3. **Role assignment lookup:** chỉ lấy assignment thuộc đúng `tenantId` và đúng principal.
-4. **Resource lookup:** tài liệu phải thuộc đúng tenant, có ACL/owner phù hợp.
-5. **Authorization:** action phải nằm trong permission hiệu lực và thỏa các ràng buộc.
-6. **Enforcement:** kiểm tra ở server, không chỉ ẩn nút trên frontend.
+1. **Authentication:** verify identity from token/session; do not infer roles from a `userId` in the body.
+2. **Tenant principal lookup:** verify the account/principal has active membership in the target tenant.
+3. **Role assignment lookup:** fetch only assignments belonging to the exact `tenantId` and principal.
+4. **Resource lookup:** the document must belong to the right tenant with matching ACL/owner.
+5. **Authorization:** the action must be in effective permissions and satisfy constraints.
+6. **Enforcement:** check on the server, not merely hiding buttons on the frontend.
 
-**Không được dùng “role cao nhất mà user sở hữu ở bất kỳ tenant nào”.** Đây là lỗi cross-tenant privilege escalation rất nguy hiểm.
+**Never use "the highest role the user holds in any tenant."** That is a very dangerous cross-tenant privilege escalation bug.
 
-## 7. Ví dụ nghiệp vụ: Role giải quyết phần nào, policy giải quyết phần nào?
+## 7. Business Example: What Roles Solve vs. What Policy Solves
 
-Giả sử ứng dụng có các role:
+Suppose the application has these roles:
 
-| Role trong tenant A | Permission được cấp | Giới hạn bổ sung |
+| Role in Tenant A | Granted Permissions | Additional Restrictions |
 | --- | --- | --- |
-| `viewer` | `document:read` | Không xem object private ngoài ACL |
-| `editor` | `document:read`, `document:create`, `document:update` | Chỉ sửa bản nháp được sở hữu/chia sẻ quyền sửa |
-| `approver` | `document:read`, `document:approve` | Không tự phê duyệt tài liệu mình tạo |
-| `exporter` | `document:export` | Chỉ export project và field được phép |
-| `tenant_admin` | `member:invite`, `role:assign_limited` | Không tự gán role quyền hệ thống hoặc vượt phạm vi grantable |
+| `viewer` | `document:read` | Cannot view private objects outside ACL |
+| `editor` | `document:read`, `document:create`, `document:update` | May edit only owned drafts or drafts shared with edit permission |
+| `approver` | `document:read`, `document:approve` | Cannot self-approve documents they created |
+| `exporter` | `document:export` | May export only permitted projects and fields |
+| `tenant_admin` | `member:invite`, `role:assign_limited` | Cannot self-assign system roles or exceed grantable scope |
 
-Lan là `editor`, đồng thời tham gia project A1. Lan muốn sửa `doc-A1-5`:
+Lan is an `editor` and also participates in project A1. Lan wants to edit `doc-A1-5`:
 
 ```text
 subject:
@@ -228,27 +228,27 @@ resource:
   owner = user-17, state = DRAFT
 
 context:
-  membership active, policy version, request authentication
+  active membership, policy version, request authentication
 
-Decision = PERMIT chỉ khi:
-  role cho phép action document:update;
-  tenant của principal và resource khớp;
-  project/object ACL hoặc owner cho phép;
-  document đang ở state cho phép sửa;
-  không có explicit deny/obligation cản trở.
+Decision = PERMIT only when:
+  the role permits action document:update;
+  principal and resource tenants match;
+  project/object ACL or owner permits it;
+  document is in an editable state;
+  no explicit deny/obligation blocks it.
 ```
 
-Với cùng role, nếu tài liệu `PUBLISHED` hoặc thuộc tenant B, kết quả có thể là **DENY**. Không nên viết policy “editor được sửa mọi tài liệu” trừ khi đó thực sự là yêu cầu nghiệp vụ đã được thẩm định.
+With the same role, if the document is `PUBLISHED` or belongs to tenant B, the outcome may be **DENY**. Never write a policy saying "editors can edit every document" unless that is genuinely a vetted business requirement.
 
-### RBAC không thay object-level authorization
+### RBAC Does Not Replace Object-Level Authorization
 
 ```ts
-// SAI: chỉ dựa vào role, không kiểm đúng tài liệu và tenant.
+// WRONG: relies only on role without checking the right document and tenant.
 if (principal.roles.includes("editor")) {
   await documents.update(req.params.documentId, req.body);
 }
 
-// ĐÚNG HƯỚNG: role chỉ là một điều kiện của phép kiểm đầy đủ.
+// RIGHT DIRECTION: role is only one condition of the full check.
 const permit =
   principal.tenantId === document.tenantId &&
   effectivePermissions.has("document:update") &&
@@ -257,14 +257,14 @@ const permit =
 if (!permit) throw new ForbiddenError();
 ```
 
-Hàm `policy.canEditSpecificDocument` là hợp đồng minh họa, cần thực sự kiểm owner, ACL, state, classification và các ràng buộc liên quan. Chỉ dùng role làm tín hiệu UI hoặc mở route là không đủ để chống IDOR/BOLA.
+`policy.canEditSpecificDocument` is an illustrative contract that must actually verify owner, ACL, state, classification, and related constraints. Using roles merely as a UI signal or route gate is insufficient to prevent IDOR/BOLA.
 
-## 8. Thiết kế schema SQL cho User–Role Assignment
+## 8. Designing a SQL Schema for User–Role Assignment
 
-Một schema có thể dùng bảng `tenant_principals` để đại diện cho user trong tenant và một bảng nối `role_assignments`. Ví dụ PostgreSQL:
+A schema may use a `tenant_principals` table to represent a user inside a tenant and a `role_assignments` join table. PostgreSQL example:
 
 ```sql
--- Giả định accounts và tenants đã tồn tại trong hệ thống.
+-- Assumes accounts and tenants already exist in the system.
 CREATE TABLE tenant_principals (
     id UUID PRIMARY KEY,
     tenant_id UUID NOT NULL,
@@ -318,17 +318,17 @@ CREATE TABLE role_assignments (
 );
 ```
 
-**Đây là mô hình minh họa:** các ràng buộc `FOREIGN KEY` và `UNIQUE` giúp chống assignment trỏ nhầm tenant, nhưng chưa thay PEP/PDP. Cần thêm khóa tới bảng `accounts`/`tenants`, index phù hợp, history/audit, dữ liệu trạng thái account và quy tắc thay đổi role cho ứng dụng thực.
+**This is an illustrative model:** `FOREIGN KEY` and `UNIQUE` constraints help prevent assignments from pointing across tenants, but do not replace PEP/PDP. A real application also needs foreign keys to `accounts`/`tenants`, appropriate indexes, history/audit, account status data, and role modification rules.
 
-Trong thiết kế này, `UNIQUE (tenant_id, principal_id, role_id)` duy trì **một bản ghi trạng thái hiện hành** cho từng cặp principal–role; lịch sử gán/thu hồi nên lưu ở **bảng audit bất biến**. Nếu cần nhiều chu kỳ assignment riêng biệt, hãy mô hình hóa lịch sử/interval thay vì xóa constraint một cách tùy tiện.
+In this design, `UNIQUE (tenant_id, principal_id, role_id)` maintains **one current-state record** per principal–role pair; grant/revocation history should be stored in an **immutable audit table**. If multiple distinct assignment cycles are needed, model history/intervals rather than arbitrarily dropping the constraint.
 
-### Vì sao role nên có ID và code riêng?
+### Why Should a Role Have Both an ID and a Code?
 
-Tên hiển thị như “Người biên tập” có thể đổi theo ngôn ngữ. `code="editor"` là định danh logic dùng trong policy; `id` phân biệt role tại tenant cụ thể. Tên `editor` trong A không tự tương đương role `editor` trong B nếu định nghĩa permission khác. Khi hỗ trợ template role toàn hệ thống, phải có cách ánh xạ/phiên bản rõ ràng chứ không bỏ qua tenant binding.
+A display name like "Editor" can change by locale. `code="editor"` is a logical identifier used in policy; `id` distinguishes the role inside a specific tenant. The name `editor` in A is not automatically equivalent to `editor` in B if their permission definitions differ. When supporting system-wide role templates, maintain explicit mapping/versioning rather than bypassing tenant binding.
 
-## 9. Truy vấn role và permission đúng phạm vi
+## 9. Querying Roles and Permissions in the Right Scope
 
-Đầu tiên, tìm **những role đang hiệu lực** của tenant principal:
+First, find the **currently valid roles** of the tenant principal:
 
 ```sql
 SELECT DISTINCT
@@ -350,9 +350,9 @@ WHERE tp.tenant_id = :tenant_id
   AND r.status = 'ACTIVE';
 ```
 
-Lưu ý: truy vấn trên giả định `tenant_principal_id` đã được **resolve từ identity đã xác thực**. Không được cho client gửi ID principal bất kỳ rồi tin mọi role trả về là của họ.
+Note: this query assumes `tenant_principal_id` was **resolved from an authenticated identity**. Never allow a client to send an arbitrary principal ID and trust the returned roles as theirs.
 
-### Truy vấn candidate permissions
+### Querying Candidate Permissions
 
 ```sql
 SELECT DISTINCT
@@ -376,13 +376,13 @@ WHERE tp.tenant_id = :tenant_id
   AND r.status = 'ACTIVE';
 ```
 
-Kết quả là tập permission ứng viên theo RBAC ở thời điểm truy vấn. **Không được coi đây là danh sách mọi object user được truy cập**. Ví dụ `document:read` có trong candidate permissions không nói `doc-private-9` được xem; PEP vẫn phải đánh giá ACL/object scope.
+The result is the set of RBAC candidate permissions at query time. **Do not treat this as a list of all objects the user can access.** For example, having `document:read` in candidate permissions does not mean `doc-private-9` is readable; the PEP must still evaluate ACL/object scope.
 
-Nếu dùng role inheritance (senior role kế thừa permission của junior role), truy vấn cần mở rộng role hierarchy đúng ngữ nghĩa, kiểm tra vòng lặp/cấu hình và review các quyền hiệu lực mới. Bài này tập trung vào **user gắn với role** trực tiếp, chưa mặc định mọi hệ thống có role hierarchy.
+If role inheritance is used (senior roles inherit junior roles' permissions), the query must expand the role hierarchy with proper semantics, check for cycles/misconfigurations, and review new effective permissions. This lesson focuses on **direct user-to-role binding** and does not assume every system has a role hierarchy.
 
-## 10. Gán role phải là action có phân quyền riêng
+## 10. Role Assignment Must Be a Separately Authorized Action
 
-Một API quản trị có thể là:
+An administrative API might look like:
 
 ```http
 POST /api/tenants/tenant-A/members/tp-A-17/role-assignments
@@ -391,22 +391,22 @@ Content-Type: application/json
 
 {
   "roleCode": "editor",
-  "reason": "Tham gia nhóm biên tập project A1"
+  "reason": "Joined project A1 editorial team"
 }
 ```
 
-**Không phải cứ có role admin là được gán bất kỳ role nào.** Tối thiểu kiểm tra:
+**Having an admin role does not grant authority to assign every role.** At a minimum, verify:
 
-1. Actor xác thực và có principal active ở tenant A.
-2. Actor được phép thực hiện **`role:assign`** hoặc action quản trị tương đương trên tenant/target.
-3. Role muốn gán thuộc **danh sách actor được phép cấp** (*grantable roles*); không gán role đặc quyền cao hơn qua API giới hạn.
-4. Target principal thuộc **đúng tenant A**, đang có trạng thái cho phép gán.
-5. Không tự gán role nguy hiểm hoặc vi phạm **separation of duties** theo policy.
-6. Role tồn tại, active và phù hợp phạm vi nghiệp vụ.
-7. Nếu cần approval, ticket hoặc thời hạn, không bỏ qua workflow.
-8. Việc ghi assignment, audit và sự kiện thay đổi entitlement phải nhất quán.
+1. The actor is authenticated and has an active principal in tenant A.
+2. The actor is permitted to perform **`role:assign`** or an equivalent management action on the tenant/target.
+3. The role to be assigned belongs to the **actor's grantable roles**; never assign higher-privileged roles via a restricted API.
+4. The target principal belongs to the **exact tenant A** and is in an assignable status.
+5. No self-assignment of dangerous roles or **separation of duties** violations under policy.
+6. The role exists, is active, and fits the business scope.
+7. If approval, a ticket, or an expiration is required, do not skip the workflow.
+8. Writing the assignment, audit log, and entitlement-change event must remain consistent.
 
-### Ví dụ leo thang đặc quyền qua API
+### Privilege Escalation via API Example
 
 ```http
 POST /api/tenants/A/members/me/role-assignments
@@ -414,13 +414,13 @@ POST /api/tenants/A/members/me/role-assignments
 {"roleCode": "tenant_admin"}
 ```
 
-Nếu backend chỉ kiểm “caller có đăng nhập” rồi insert assignment, mọi user có thể tự trở thành admin. **Đây là lỗ hổng authorization ở chức năng gán role**, dù việc kiểm `tenant_admin` ở các endpoint khác có thể chính xác.
+If the backend checks only "is the caller logged in?" and inserts the assignment, any user can make themselves an admin. **This is an authorization vulnerability in the role assignment feature**, even if `tenant_admin` checks on all other endpoints are accurate.
 
-Không cho user tự đặt `grantedBy` hoặc `tenantId` trong body để giả là quản trị viên. Những giá trị này phải xuất phát từ request principal đã được xác thực và dữ liệu server đã kiểm chứng.
+Never let users specify `grantedBy` or `tenantId` in the request body to impersonate an administrator. Those values must come from the authenticated request principal and server-verified data.
 
-## 11. TypeScript: xử lý role assignment an toàn
+## 11. TypeScript: Handling Role Assignments Safely
 
-Ví dụ dùng service/repository giả lập; hàm kiểm quyền và transaction cần được hiện thực trong ứng dụng thực:
+The example uses mocked services/repositories; permission checks and transactions must be implemented in a real application:
 
 ```ts
 type AssignRoleInput = {
@@ -435,7 +435,7 @@ async function assignTenantRole(req: Request, res: Response) {
   const input: AssignRoleInput = validateAssignRoleInput(req.body);
 
   const result = await db.transaction(async tx => {
-    // Từ session/token đã xác thực, không lấy principal của actor từ body.
+    // From verified session/token, never take actor's principal from body.
     const grantingPrincipal = await tx.principals.findActiveByActor({
       tenantId,
       actorId: actor.id
@@ -453,7 +453,7 @@ async function assignTenantRole(req: Request, res: Response) {
     if (!target || !role) throw new NotFoundError();
     if (target.status !== "ACTIVE") throw new ForbiddenError();
 
-    // Hai kiểm tra độc lập: có quyền quản trị action, và được cấp role này.
+    // Two independent checks: authority for the admin action, and eligibility to grant this role.
     const canAssign = await policy.can(grantingPrincipal, "role:assign", {
       tenantId,
       targetPrincipalId: target.id,
@@ -467,7 +467,7 @@ async function assignTenantRole(req: Request, res: Response) {
     });
     if (!canAssign || !grantable) throw new ForbiddenError();
 
-    // SoD: không tự nâng quyền và tránh kết hợp role xung đột.
+    // SoD: prohibit self-escalation and conflicting role combinations.
     await separationOfDuties.assertAssignmentAllowed({
       grantingPrincipal,
       target,
@@ -487,7 +487,7 @@ async function assignTenantRole(req: Request, res: Response) {
       tenantId, principalId: target.id
     });
 
-    // Audit/outbox nằm trong transaction, không gửi event fire-and-forget.
+    // Audit/outbox inside the transaction; avoid fire-and-forget events.
     await tx.auditEvents.insert({
       eventType: "role_assigned",
       actorId: actor.id,
@@ -509,57 +509,57 @@ async function assignTenantRole(req: Request, res: Response) {
 }
 ```
 
-**Các điểm cần hiện thực cẩn thận:**
+**Points requiring careful implementation:**
 
-- `policy.can` và `roleGrants.canGrant` phải được đánh giá từ **quyền hiện hành** của actor, không tin vai trò tự khai; bản thân `role:assign` không cấp quyền gán mọi role.
-- `assertAssignmentAllowed` phải xử lý SoD theo role hiện có và việc nhiều request gán role chạy đồng thời. Chỉ đọc role rồi ghi mà không khóa/serializable phù hợp có thể tạo vi phạm.
-- `activateIdempotently` nên xử lý trường hợp assignment đã active hoặc bị thu hồi trước đó theo policy; unique constraint giúp tránh duplicate nhưng chưa giải quyết mọi race condition.
-- Việc increment entitlement version trong ví dụ diễn ra kể cả assignment không đổi. Một triển khai tối ưu chỉ tăng version và ghi audit thay đổi khi trạng thái entitlement **thực sự** thay đổi, hoặc ghi riêng event nỗ lực idempotent.
-- Một role có quyền nhạy cảm có thể cần approval nhiều người hoặc MFA; PEP không được bỏ qua obligation bắt buộc.
-- Event trong outbox cần một dispatcher retry bền vững để invalidation cache và đồng bộ hệ thống ngoài, không giả định transaction database bao gồm queue.
+- `policy.can` and `roleGrants.canGrant` must be evaluated against the actor's **current entitlements**, not self-declared roles; `role:assign` alone does not grant authority to assign every role.
+- `assertAssignmentAllowed` must enforce SoD against existing roles and concurrent role assignment requests. Simply reading roles and then writing without appropriate locking/serializable isolation can create a violation.
+- `activateIdempotently` should handle already-active or previously revoked assignments per policy; a unique constraint avoids duplicates but does not resolve every race condition.
+- Incrementing entitlement version in the example occurs even if the assignment did not change. An optimized implementation increments the version and logs a change audit only when entitlement state **actually** changes, or logs idempotent no-op attempts separately.
+- Roles with sensitive permissions may require multi-party approval or MFA; the PEP must not skip required obligations.
+- Events in the outbox require a durable retrying dispatcher to invalidate caches and sync external systems; do not assume a database transaction includes the message queue.
 
-Code trên là **mẫu ý tưởng**, không phải thư viện hoàn chỉnh. Đặc biệt cần thêm kiểm soát chống CSRF nếu endpoint dùng cookie session, chống replay và rate limit phù hợp.
+The code above is a **conceptual template**, not a complete library. In particular, add CSRF protection if the endpoint uses cookie sessions, replay protection, and appropriate rate limiting.
 
-## 12. Thu hồi role và cập nhật quyền hiệu lực
+## 12. Revoking Roles and Updating Effective Permissions
 
-Gán role là bước đầu; lifecycle còn cần **thu hồi**, **hết hạn**, **sửa định nghĩa role** và **xem xét định kỳ**.
+Assigning a role is the first step; the lifecycle also requires **revocation**, **expiration**, **role definition updates**, and **periodic review**.
 
-Ví dụ:
+Example:
 
 ```http
 DELETE /api/tenants/tenant-A/members/tp-A-17/role-assignments/editor
 Authorization: Bearer <authorized-manager-token>
 ```
 
-Quy trình thu hồi:
+Revocation workflow:
 
-1. Xác thực actor; resolve principal trong tenant.
-2. Kiểm tra action `role:revoke` trên target và role cụ thể.
-3. Kiểm tra ràng buộc: không tự thu hồi role cuối cần để giữ vận hành nếu policy có quy trình đặc biệt, không xóa role hệ thống trái thẩm quyền.
-4. Cập nhật assignment có điều kiện trong transaction; ghi người thu hồi, lý do, thời điểm.
-5. Tăng entitlement version, phát sự kiện invalidation, xử lý session/token/cache theo cam kết.
-6. Xác minh quyền hiệu lực không còn được cấp qua **role hoặc nguồn khác** nếu mục tiêu là thu hồi một action cụ thể.
+1. Authenticate the actor; resolve the principal within the tenant.
+2. Check the `role:revoke` action on the target and specific role.
+3. Check constraints: do not self-revoke the last operational role if policy requires a special procedure, and do not delete system roles without authority.
+4. Conditionally update the assignment in a transaction; record revoker, reason, and timestamp.
+5. Increment the entitlement version, emit invalidation events, and handle sessions/tokens/caches per contract.
+6. Verify the effective permission is no longer granted via **another role or source** if the goal is to revoke a specific action.
 
-### Thu hồi một role chưa chắc thu hồi được permission
+### Revoking One Role Does Not Always Revoke a Permission
 
-Hoa có cả `viewer` và `editor`, hai role đều chứa `document:read`. Nếu xóa `viewer`, Hoa vẫn có thể đọc qua `editor`. Nếu mục tiêu là “Hoa không được xem tài liệu project A1”, chỉ xóa một role có thể chưa đủ: cần review toàn bộ assignment, ACL, group, ABAC và resource scope liên quan.
+Hoa holds both `viewer` and `editor`, and both roles contain `document:read`. If `viewer` is removed, Hoa can still read via `editor`. If the goal is "Hoa must no longer view project A1 documents," removing one role may be insufficient: review all related assignments, ACLs, groups, ABAC rules, and resource scopes.
 
-**Không được sửa toàn bộ định nghĩa role chung để thu hồi quyền của riêng một user** nếu thay đổi đó sẽ ảnh hưởng hàng trăm người khác. Hãy chọn giữa thu hồi assignment, thay đổi scope/grant đối tượng hoặc điều chỉnh policy theo đúng mục tiêu.
+**Never modify a shared role definition to revoke one user's permissions** if that change would affect hundreds of other users. Choose between revoking the assignment, changing the object scope/grant, or adjusting the targeted policy.
 
-### Role và token/caching
+### Roles and Tokens/Caching
 
-Token có claim `roles=["editor"]` được phát lúc 09:00 có thể còn hạn sau khi quản trị viên thu hồi role lúc 09:02. Nếu PEP chỉ tin claim cũ đến khi token hết hạn, thời điểm thu hồi có hiệu lực bị trì hoãn. Có thể dùng:
+A token containing `roles=["editor"]` issued at 09:00 may still be valid after an administrator revokes the role at 09:02. If the PEP trusts stale claims until token expiry, revocation enforcement is delayed. Mitigations include:
 
-- Tra cứu role/membership hiện hành trong store đáng tin.
-- Entitlement version/epoch và cơ chế kiểm tra, invalidation cache.
-- Short-lived token và chiến lược revoke/session invalidation theo yêu cầu.
-- Đánh giá lại quyền tại thời điểm job nền chạy hoặc tải artifact nhạy cảm.
+- Looking up current roles/memberships in a trusted store.
+- Using entitlement version/epoch with verification and cache invalidation.
+- Short-lived tokens and appropriate revocation/session invalidation strategies.
+- Re-evaluating permissions when background jobs execute or sensitive artifacts are downloaded.
 
-Không có một kỹ thuật phù hợp cho mọi hệ thống. Cần xác định **SLA hiệu lực thu hồi** và kiểm thử bằng request thực tế sau khi gỡ role.
+No single technique fits every system. Define a **revocation effectiveness SLA** and test with real requests after removing a role.
 
-## 13. User có nhiều role: phép hợp, xung đột và SoD
+## 13. Users with Multiple Roles: Union, Conflicts, and SoD
 
-Trong RBAC thuần túy không có hạn chế thêm, quyền ứng viên của user nhiều role thường được lấy bằng **hợp (union)** của permission từng role. Ví dụ:
+In pure RBAC without extra restrictions, candidate permissions for a multi-role user are typically obtained via the **union** of each role's permissions. Example:
 
 ```text
 Roles(Hoa) = {viewer, exporter}
@@ -570,66 +570,66 @@ CandidatePermissions(Hoa) =
   {document:read, document:export}
 ```
 
-Tuy nhiên, phép hợp đơn giản có thể nguy hiểm khi hai role có quyền xung đột. Ví dụ người **tạo lệnh thanh toán** không được tự mình **duyệt lệnh thanh toán**:
+However, simple union can be dangerous when two roles carry conflicting permissions. For example, someone who **creates a payment order** must not **approve that payment order** themselves:
 
-| Hạn chế SoD | Ví dụ | Cách thực thi |
+| SoD Constraint | Example | Enforcement |
 | --- | --- | --- |
-| **Static SoD** | Không được đồng thời giữ `payment_creator` và `payment_approver` | Kiểm tra ngay lúc gán role |
-| **Dynamic SoD** | User có thể giữ cả hai role nhưng không kích hoạt đồng thời trong cùng phiên/hoạt động | Kiểm tra tại activation hoặc khi action |
-| **Object-level SoD** | Approver không được duyệt chứng từ do chính họ tạo | Kiểm tra `resource.createdBy != subject.id` trong mỗi request |
+| **Static SoD** | Cannot simultaneously hold `payment_creator` and `payment_approver` | Checked when assigning roles |
+| **Dynamic SoD** | User may hold both roles but cannot activate both in the same session/activity | Checked at activation or at action time |
+| **Object-level SoD** | Approver cannot approve a document they created | Checked via `resource.createdBy != subject.id` on every request |
 
-Trong mô hình RBAC chuẩn, static/dynamic separation of duty là các ràng buộc của RBAC nâng cao; điều kiện tác giả chứng từ là ràng buộc nghiệp vụ theo object/context, cần enforcement riêng.
+In standard RBAC, static/dynamic separation of duty are advanced RBAC constraints; the document-author rule is a business constraint on the object/context requiring separate enforcement.
 
-### Hai request đồng thời
+### Two Concurrent Requests
 
-Giả sử hai quản trị viên cùng lúc gán `payment_creator` và `payment_approver` cho Lan. Mỗi request đọc rằng role xung đột chưa tồn tại rồi cả hai insert thành công. Kết quả vi phạm static SoD dù từng handler đã “kiểm tra”.
+Suppose two administrators simultaneously assign `payment_creator` and `payment_approver` to Lan. Each request reads that the conflicting role does not yet exist and both insert successfully. The result violates static SoD even though each handler "checked."
 
-Để ngăn race condition, có thể dùng transaction serialization, lock theo principal, constraint chuyên biệt hoặc một service cấp role bảo đảm nguyên tử. **SoD không an toàn nếu chỉ là một `SELECT` rồi `INSERT` không có cơ chế đồng thời phù hợp.**
+To prevent race conditions, use transaction serialization, per-principal locking, specialized constraints, or an atomic role-granting service. **SoD is unsafe if implemented as a `SELECT` followed by an `INSERT` without proper concurrency control.**
 
-## 14. Quyền quản trị role cũng cần policy RBAC/ABAC
+## 14. Role Administration Also Needs RBAC/ABAC Policies
 
-Một số team tạo role `tenant_admin` rồi cho role này thay đổi mọi assignment trong tenant. Cách đó có thể vượt nhu cầu:
+Some teams create a `tenant_admin` role and let it modify every assignment in the tenant. That may exceed operational need:
 
-- Admin hỗ trợ có thể chỉ được gán `viewer` và `editor`.
-- Security admin có thể xử lý `approver` nhưng cần review độc lập để tự cấp role.
-- Owner project A1 chỉ được quản lý member/quyền trong A1, không chỉnh role toàn tenant.
-- Không ai ở tenant A được thay role thuộc tenant B.
+- Support admins may only be permitted to assign `viewer` and `editor`.
+- Security admins may handle `approver` but require independent review to self-assign roles.
+- Project A1 owners may only manage members/permissions within A1, not edit tenant-wide roles.
+- Nobody in tenant A may modify roles belonging to tenant B.
 
-Có thể xây **grantable role matrix**:
+You can build a **grantable role matrix**:
 
-| Vai trò người gán | Role được cấp trong cùng tenant | Điều kiện |
+| Assigner Role | Grantable Roles in Same Tenant | Conditions |
 | --- | --- | --- |
-| `team_lead` | `viewer`, `editor` | Chỉ project mình quản lý |
-| `tenant_admin` | `viewer`, `editor`, `exporter` | Có quy trình phê duyệt cho exporter nếu cần |
-| `security_admin` | Các role nhạy cảm theo policy | Ghi audit, MFA/approval/SoD |
-| `viewer` | Không role nào | Không có quyền quản trị |
+| `team_lead` | `viewer`, `editor` | Only projects they manage |
+| `tenant_admin` | `viewer`, `editor`, `exporter` | Approval workflow for exporter if needed |
+| `security_admin` | Sensitive roles per policy | Audit log, MFA/approval/SoD |
+| `viewer` | None | No administrative privileges |
 
-Bảng trên là **chính sách minh họa**, không phải quyền mặc định của mọi ứng dụng. Cần xác định `actor–action–targetPrincipal–targetRole–tenant–resourceScope–context` trong quyết định gán role.
+This table is an **illustrative policy**, not a default permission set for every application. Specify `actor–action–targetPrincipal–targetRole–tenant–resourceScope–context` in role-assignment decisions.
 
-### Không tạo đường bypass qua hàng loạt
+### Do Not Leave a Bulk Bypass Path
 
-Nếu hệ thống có API `POST /members/bulk-assign-roles`, import CSV hoặc đồng bộ HR, chúng cũng phải kiểm tra scope và grantable roles; không chỉ bảo vệ endpoint gán một role. Service sync có identity và quyền tối thiểu riêng, còn dữ liệu từ hệ thống ngoài cần được xác minh.
+If the system exposes `POST /members/bulk-assign-roles`, CSV import, or HR sync, those paths must also verify scope and grantable roles; never protect only the single-role assignment endpoint. Sync services must have their own least-privileged identity, and data from external systems must be validated.
 
-## 15. Role trong session và thực thi tại server
+## 15. Roles in Sessions and Server-Side Enforcement
 
-Sau khi xác định principal và role, request vẫn phải được kiểm tra trong đường thực thi:
+After resolving the principal and roles, requests must still be verified in the execution path:
 
 ```mermaid
 flowchart TD
-    A["HTTP request"] --> B["Authentication: identity hợp lệ"]
-    B --> C["Resolve tenant principal active"]
-    C --> D["Tải role assignment hiện hành và role activation nếu có"]
-    D --> E["Tính candidate permissions"]
-    E --> F["Tải resource đúng tenant + thuộc tính object/context"]
-    F --> G{"PDP/PEP: đủ permission và policy?"}
-    G -- "Không" --> X["DENY; không có tác dụng phụ"]
-    G -- "Có" --> H{"Obligation + version/state còn đúng?"}
-    H -- "Không" --> X
-    H -- "Có" --> I["Thực thi có điều kiện tại server"]
-    I --> J["Audit và response"]
+    A["HTTP request"] --> B["Authentication: valid identity"]
+    B --> C["Resolve active tenant principal"]
+    C --> D["Load current role assignments and role activation if any"]
+    D --> E["Compute candidate permissions"]
+    E --> F["Load resource in right tenant + object/context attributes"]
+    F --> G{"PDP/PEP: sufficient permission & policy?"}
+    G -- "No" --> X["DENY; no side effects"]
+    G -- "Yes" --> H{"Obligations + version/state still valid?"}
+    H -- "No" --> X
+    H -- "Yes" --> I["Conditional server-side execution"]
+    I --> J["Audit and response"]
 ```
 
-Một ví dụ service kiểm tra quyền:
+An example permission-checking service:
 
 ```ts
 async function updateDocument(req: Request, res: Response) {
@@ -655,7 +655,7 @@ async function updateDocument(req: Request, res: Response) {
   const document = await documents.findOne({ tenantId, documentId });
   if (!document) throw new NotFoundError();
 
-  // Chính sách theo object/ABAC được kiểm tra riêng, cùng RBAC.
+  // Object/ABAC policy is checked separately, alongside RBAC.
   const allowed = await policy.can(principal, "document:update", document);
   if (!allowed) throw new ForbiddenError();
 
@@ -678,17 +678,17 @@ async function updateDocument(req: Request, res: Response) {
 }
 ```
 
-Đoạn mã là minh họa. Triển khai thật phải:
+This snippet is illustrative. A real implementation must:
 
-- Bảo đảm `policy.can` bao phủ owner/ACL và các điều kiện business; **không chỉ dựa vào quyền action**.
-- Với state, owner, role hoặc grant có thể thay đổi trong lúc xử lý, dùng transaction/conditional update và chiến lược tái kiểm tra để chống **TOCTOU**. `expectedVersion`/`expectedState` một mình chưa bảo đảm membership vẫn hợp lệ.
-- Thực thi obligations bắt buộc trước khi trả dữ liệu/commit theo hợp đồng.
-- Xử lý PDP timeout, dữ liệu role store lỗi hoặc response sai bằng **fail closed**, không mặc định Allow.
-- Dùng cùng quy tắc cho API list, search, export, download, GraphQL, worker và task nền.
+- Ensure `policy.can` covers owner/ACL and business conditions; **do not rely solely on action permission**.
+- When state, owner, role, or grants can change during processing, use transactions/conditional updates and a re-check strategy against **TOCTOU**. `expectedVersion`/`expectedState` alone does not guarantee membership is still valid.
+- Enforce mandatory obligations before returning data or committing per contract.
+- Handle PDP timeouts, corrupted role store data, or invalid responses by **failing closed**, never defaulting to Allow.
+- Apply the same rules to list, search, export, download, GraphQL, workers, and background tasks.
 
-## 16. Đánh giá và kiểm toán việc gán role
+## 16. Reviewing and Auditing Role Assignments
 
-Đội bảo mật cần biết **ai đã cấp role, cho ai, trong tenant nào, vì sao, lúc nào, role chứa những permission nào và khi nào bị thu hồi**. Một event minh họa:
+Security teams need to know **who granted which role, to whom, in which tenant, why, when, which permissions the role held, and when it was revoked**. Illustrative event:
 
 ```json
 {
@@ -705,135 +705,135 @@ async function updateDocument(req: Request, res: Response) {
 }
 ```
 
-Audit nên có các loại sự kiện:
+Audit logs should include these event types:
 
-| Sự kiện | Dùng để làm gì? |
+| Event | Purpose |
 | --- | --- |
-| `role_assignment_requested` | Theo dõi yêu cầu gán và người khởi tạo |
-| `role_assignment_approved` | Chứng minh đã qua quy trình phê duyệt |
-| `role_assignment_activated` | Ghi thời điểm quyền thực sự được cấp |
-| `role_assignment_revoked` | Ghi ai thu hồi và nguyên nhân |
-| `role_permissions_changed` | Phát hiện thay đổi quyền ảnh hưởng toàn bộ người có role |
-| `role_assignment_denied` | Phát hiện thử tự nâng quyền hoặc vượt tenant |
-| `entitlements_reconciled` | Theo dõi đồng bộ/invalidation và kiểm tra quyền hiệu lực |
+| `role_assignment_requested` | Track grant requests and initiators |
+| `role_assignment_approved` | Prove approval workflow completion |
+| `role_assignment_activated` | Record when access was actually granted |
+| `role_assignment_revoked` | Record who revoked and why |
+| `role_permissions_changed` | Detect permission edits affecting all role holders |
+| `role_assignment_denied` | Detect self-escalation or cross-tenant attempts |
+| `entitlements_reconciled` | Track sync/invalidation and verify effective privileges |
 
-Không log raw access token, cookie, mật khẩu, dữ liệu riêng tư hoặc toàn bộ nội dung tài liệu trong event. Audit phải có quyền truy cập riêng, giữ tính toàn vẹn và thời hạn lưu phù hợp. Nếu ghi audit là nghĩa vụ bắt buộc, phải thiết kế outbox/transaction để không thầm bỏ qua khi storage lỗi.
+Never log raw access tokens, cookies, passwords, private data, or full document contents in events. Audit logs must have restricted read access, integrity protection, and proper retention. If audit logging is a mandatory obligation, design an outbox/transaction so failures are not silently dropped when storage errors occur.
 
-### Review role theo vòng đời người dùng
+### Reviewing Roles Across the User Lifecycle
 
-Các mốc quan trọng:
+Key milestones:
 
-1. **Joiner:** tạo principal/membership và gán role tối thiểu theo nhiệm vụ đã phê duyệt.
-2. **Mover:** khi chuyển nhóm, gỡ role cũ trước hoặc đồng thời với việc cấp role mới theo policy.
-3. **Leaver:** vô hiệu hóa principal/membership và thu hồi credential/grant theo yêu cầu.
-4. **Periodic review:** reviewer xác nhận role vẫn cần, có phạm vi phù hợp và không tạo tổ hợp SoD xung đột.
-5. **Role definition change:** khi thêm `document:export` vào `editor`, xem xét **tất cả editor đang có** vì quyền hiệu lực của họ tăng lên.
+1. **Joiner:** create principal/membership and assign least-privileged roles for approved duties.
+2. **Mover:** when changing teams, remove old roles before or simultaneously with granting new ones per policy.
+3. **Leaver:** disable principal/membership and revoke credentials/grants as required.
+4. **Periodic review:** reviewers confirm roles are still needed, properly scoped, and create no SoD conflicts.
+5. **Role definition change:** when adding `document:export` to `editor`, review **all existing editors** because their effective privileges expand.
 
-**Role assignment không phải một chứng chỉ được giữ mãi.** Quyền phải được review, cập nhật và thu hồi theo thay đổi nghiệp vụ.
+**A role assignment is not a permanent certificate.** Privileges must be reviewed, updated, and revoked as business needs change.
 
-## 17. Những lỗ hổng thường gặp khi gắn user với role
+## 17. Common Vulnerabilities When Binding Users to Roles
 
-| Lỗ hổng | Tình huống | Cách phòng ngừa |
+| Vulnerability | Scenario | Prevention |
 | --- | --- | --- |
-| **Mass assignment** | Client gửi `roles=["admin"]` khi cập nhật profile | Không cho trường role trong endpoint profile tự phục vụ; API gán quyền riêng |
-| **BFLA / thiếu quyền quản trị** | Viewer gọi trực tiếp API gán role | Server kiểm `role:assign` và grantable roles |
-| **Self privilege escalation** | User gán `tenant_admin` cho chính mình | SoD/self-grant policy, approval độc lập |
-| **Cross-tenant assignment** | Admin A gán role cho principal B | Tenant-bound lookup, composite FK, PEP |
-| **Stale JWT roles** | Role bị thu hồi nhưng token vẫn mang role cũ | Entitlement freshness, invalidation, expiry |
-| **Role name confusion** | `admin` ở tenant A bị dùng ở tenant B | Role có ID/tenant riêng, không lấy role toàn cục |
-| **Object-level bypass** | Có `editor` nên sửa tài liệu private của user khác | ACL/owner/state check bên cạnh RBAC |
-| **SoD violation** | Một user được gán đồng thời creator/approver | Static/dynamic SoD, concurrency control |
-| **Overprivileged template** | `viewer` vô tình chứa `role:assign` sau cập nhật policy | Review PA và kiểm thử role definitions |
-| **Role explosion** | Một role được tạo cho mỗi tài liệu, khó audit | Role theo chức năng, ACL/ABAC cho ngoại lệ |
-| **Implicit admin fallback** | Không tìm thấy role thì gán `admin` để request chạy | Deny by default; lỗi cấu hình cần xử lý |
-| **Inherited permission leak** | Gỡ một role nhưng quyền còn qua role khác | Verify effective permissions và provenance |
-| **Confused deputy** | Worker có role cao thay user quyền thấp | Tách initiator/executor, delegated scope |
-| **Unprotected bulk sync** | Import role assignment bỏ qua validation | Chính sách nhất quán cho mọi đường ghi |
-| **TOCTOU** | Vai trò thay đổi giữa quyết định và commit | Transaction/conditional enforcement theo yêu cầu |
-| **Unauthorized role disclosure** | User đọc danh sách role của người khác | Bảo vệ các endpoint list/audit/role assignment |
+| **Mass assignment** | Client sends `roles=["admin"]` when updating profile | Exclude role fields from self-service profile endpoints; dedicated role API |
+| **BFLA / missing admin authorization** | Viewer calls the role assignment API directly | Server verifies `role:assign` and grantable roles |
+| **Self privilege escalation** | User assigns `tenant_admin` to themselves | SoD/self-grant policy, independent approval |
+| **Cross-tenant assignment** | Admin A assigns a role to principal B | Tenant-bound lookup, composite FK, PEP |
+| **Stale JWT roles** | Role is revoked yet token still carries old role | Entitlement freshness, invalidation, expiry |
+| **Role name confusion** | `admin` in tenant A used in tenant B | Tenant-scoped role IDs, no global role lookup |
+| **Object-level bypass** | Holding `editor` allows editing someone else's private doc | ACL/owner/state checks alongside RBAC |
+| **SoD violation** | Same user assigned both creator and approver | Static/dynamic SoD, concurrency control |
+| **Overprivileged template** | `viewer` accidentally contains `role:assign` after policy update | PA review and role definition testing |
+| **Role explosion** | One role created per document, hard to audit | Function-based roles, ACL/ABAC for exceptions |
+| **Implicit admin fallback** | Missing role defaults to `admin` so request succeeds | Deny by default; handle configuration errors properly |
+| **Inherited permission leak** | Removing one role leaves permission active via another role | Verify effective permissions and provenance |
+| **Confused deputy** | High-privilege worker acts on behalf of low-privilege user | Separate initiator/executor, delegated scope |
+| **Unprotected bulk sync** | CSV/role import skips validation | Consistent policy across all write paths |
+| **TOCTOU** | Role changes between decision and commit | Transaction/conditional enforcement as required |
+| **Unauthorized role disclosure** | User reads another user's role list | Protect list/audit/role-assignment endpoints |
 
-**Điểm quan trọng:** nhiều lỗi RBAC không nằm trong công thức UA/PA, mà ở **API quản lý assignment**, **nguồn identity**, **phạm vi tenant**, **kiểm tra object** hoặc **độ mới dữ liệu quyền**.
+**Key point:** many RBAC flaws do not lie in the UA/PA formula, but in **assignment management APIs**, **identity sources**, **tenant scope**, **object checks**, or **entitlement freshness**.
 
-## 18. Ma trận kiểm thử User–Role Assignment
+## 18. User–Role Assignment Testing Matrix
 
-Thiết lập:
+Setup:
 
-- Tenant A: Lan có `editor`, Minh có `viewer`, Hoa có `viewer` và `exporter`, quản trị viên An có `role:assign_limited`.
-- Tenant B: Lan chỉ có `viewer`; user B khác không thuộc A.
-- Trong A có `doc-A-draft` do Lan sở hữu và `doc-A-private` do Minh sở hữu; B có `doc-B-1`.
-- Role `tenant_admin` không nằm trong danh sách An được gán nếu chính sách chỉ cho gán `viewer/editor`.
+- Tenant A: Lan has `editor`, Minh has `viewer`, Hoa has `viewer` and `exporter`, administrator An has `role:assign_limited`.
+- Tenant B: Lan has only `viewer`; another user B does not belong to A.
+- In A there is `doc-A-draft` owned by Lan and `doc-A-private` owned by Minh; B has `doc-B-1`.
+- Role `tenant_admin` is not in An's grantable list if policy allows assigning only `viewer/editor`.
 
-| Ca kiểm thử | Điều kiện | Kỳ vọng |
+| Test Case | Condition | Expected |
 | --- | --- | --- |
-| Gán role hợp lệ | An gán `editor` cho member A theo grantable roles | Assignment active; audit, version và invalidation chính xác |
-| Một user nhiều role | Hoa có `viewer + exporter` | Candidate permission là hợp; không trùng/nhân đôi quyền |
-| Một role nhiều user | Lan và user khác cùng có `editor` | Hai assignment độc lập, PA dùng chung |
-| Trùng assignment | Gán lại cùng role cho cùng principal | Idempotent hoặc lỗi có kiểm soát; không tạo hai quyền |
-| User chưa xác thực | Gọi API gán role không có credential | `401`, không ghi assignment |
-| Viewer gán role | Minh gọi trực tiếp `role:assign` | Từ chối, không tạo assignment |
-| Admin tự nâng quyền | An gán `tenant_admin` cho chính mình | Từ chối theo self-grant/grantable policy |
-| Gán role ngoài grantable | An gán `security_admin` | Từ chối dù An có `role:assign_limited` |
-| Role không tồn tại | Gán code role giả | Không tự tạo role admin; response phù hợp |
-| Target ngoài tenant | An thay principal ID thành user tenant B | Không gán, không lộ metadata B |
-| Role ngoài tenant | An dùng role ID thuộc tenant B | Không gán quyền sai tenant |
-| Membership bị suspended | Gán role cho principal tạm khóa | Không kích hoạt quyền trái chính sách |
-| Account disabled | User token còn hạn, account đã disable | Không nhận principal có quyền |
-| Role disabled | Assignment còn active nhưng role tắt | Không tạo permission hiệu lực |
-| Assignment expired | `valid_until` đã qua | Không tính role trong permission hiện hành |
-| Role activation giả | Client chọn `activeRole=admin` chưa được gán | Không kích hoạt admin |
-| Object sai owner | Lan sửa tài liệu private của Minh | Từ chối dù có `editor` |
-| State không hợp lệ | Lan sửa tài liệu `PUBLISHED` | Từ chối dù có `document:update` trong role |
-| Tenant switching | Lan gọi update tenant B | Chỉ dùng role B, không dùng `editor` của A |
-| Thu hồi role | Xóa `editor` của Lan | Request mới không còn quyền sửa theo SLA thu hồi |
-| Quyền còn qua role khác | Gỡ `viewer` của Hoa nhưng giữ `editor` giả định | Quyền đọc còn; báo cáo phản ánh provenance |
-| SoD đồng thời | Hai request cùng gán role xung đột | Không tồn tại trạng thái vi phạm SoD |
-| Thay PA của role | Thêm `document:export` vào `viewer` | Kiểm thử phát hiện thay đổi quyền hàng loạt; phải có review |
-| Cache cross-tenant | Có cache admin A, request tenant B | Không tái sử dụng role A |
-| PDP/role store lỗi | Không thể xác minh assignment | Fail closed; không mặc định Permit |
-| Bulk assignment | Import CSV chứa role/admin ngoài scope | Từ chối các mục trái quyền, không bỏ qua policy |
-| Audit | Gán, thu hồi, từ chối, thay role definition | Có actor/target/tenant/role/event đúng và không chứa token |
+| Valid role assignment | An assigns `editor` to member A within grantable roles | Active assignment; accurate audit, version, and invalidation |
+| Single user, multiple roles | Hoa has `viewer + exporter` | Candidate permissions are unioned; no duplicate/multiplied rights |
+| Single role, multiple users | Lan and another user both have `editor` | Two independent assignments, shared PA |
+| Duplicate assignment | Re-assign same role to same principal | Idempotent or controlled error; no duplicate privilege |
+| Unauthenticated user | Calls role assignment API without credentials | `401`, no assignment written |
+| Viewer assigns role | Minh calls `role:assign` directly | Denied, no assignment created |
+| Admin self-escalation | An assigns `tenant_admin` to themselves | Denied per self-grant/grantable policy |
+| Assign non-grantable role | An assigns `security_admin` | Denied even though An has `role:assign_limited` |
+| Non-existent role | Assigns fake role code | Does not auto-create admin role; appropriate error response |
+| Target outside tenant | An replaces principal ID with tenant B user | Not assigned, no tenant B metadata leaked |
+| Role outside tenant | An uses role ID belonging to tenant B | No cross-tenant role granted |
+| Suspended membership | Assign role to suspended principal | Must not activate unauthorized privileges |
+| Disabled account | User token still valid, account disabled | Principal receives no privileges |
+| Disabled role | Assignment active yet role disabled | Produces no effective permissions |
+| Expired assignment | `valid_until` has passed | Role excluded from current permissions |
+| Spoofed role activation | Client picks unassigned `activeRole=admin` | Admin not activated |
+| Object wrong owner | Lan edits Minh's private doc | Denied despite holding `editor` |
+| Invalid state | Lan edits `PUBLISHED` doc | Denied despite `document:update` in role |
+| Tenant switching | Lan calls update in tenant B | Uses only B roles, not `editor` from A |
+| Role revocation | Remove `editor` from Lan | New requests lose edit rights within revocation SLA |
+| Permission retained via another role | Remove Hoa's `viewer` while keeping hypothetical `editor` | Read remains; provenance report reflects source |
+| Concurrent SoD | Two requests assign conflicting roles simultaneously | No state violating SoD exists |
+| Role PA modification | Add `document:export` to `viewer` | Tests catch bulk permission change; requires review |
+| Cross-tenant cache | Cached admin in A, request in tenant B | Must not reuse tenant A role |
+| PDP/role store failure | Unable to verify assignments | Fail closed; never default to Permit |
+| Bulk assignment | CSV import contains out-of-scope role/admin | Rejects unauthorized entries, never bypasses policy |
+| Audit | Assign, revoke, deny, edit role definition | Accurate actor/target/tenant/role/event and no tokens |
 
-### Bất biến có thể kiểm thử tự động
+### Automated Test Invariants
 
 ```text
 Invariant 1:
   AssignedRole(user, role, tenant-A)
-  không kéo theo AssignedRole(user, role, tenant-B).
+  does not imply AssignedRole(user, role, tenant-B).
 
 Invariant 2:
-  User/tenantPrincipal không active
-  => không có role hiệu lực trong tenant ấy.
+  Inactive user/tenantPrincipal
+  => zero effective roles in that tenant.
 
 Invariant 3:
-  Permission không thuộc các role active
-  => không thể ALLOW chỉ dựa trên RBAC.
+  Permission not in active roles
+  => cannot ALLOW solely via RBAC.
 
 Invariant 4:
-  Có permission ở role nhưng object/tenant/context trái policy
-  => request vẫn DENY.
+  Role has permission, yet object/tenant/context violates policy
+  => request still DENYs.
 
 Invariant 5:
-  Actor không có quyền cấp role đang yêu cầu
-  => số assignment active không tăng vì request đó.
+  Actor lacks authority to grant requested role
+  => active assignment count does not increase from that request.
 ```
 
-Đừng chỉ kiểm HTTP `200`/`403`: cần assert cả **bảng assignment, tập permission hiệu lực, dữ liệu tài nguyên, event outbox, cache và audit**. Một API trả `403` sau khi đã insert assignment là vẫn có lỗ hổng. Cũng nên kiểm tra worker, GraphQL resolver, endpoint bulk/import và các đường sync từ bên ngoài.
+Do not check only HTTP `200`/`403`: assert against **assignment tables, effective permission sets, resource records, outbox events, caches, and audit logs**. An API returning `403` after inserting an assignment is still vulnerable. Also test workers, GraphQL resolvers, bulk/import endpoints, and external sync paths.
 
-## 19. Checklist thiết kế User gắn với role
+## 19. User–Role Binding Design Checklist
 
-- Có phân biệt user/account, principal, tenant principal, role và permission không?
-- Quan hệ **UA** và **PA** được thiết kế nhiều-nhiều với ràng buộc khóa rõ ràng chưa?
-- Assignment, role và principal có cùng tenant, status và thời hạn hợp lệ không?
-- User có nhiều role thì quyền được hợp đúng, role activation chỉ là tập con assignment không?
-- Role được đặt tên theo trách nhiệm nghiệp vụ, không quá rộng và không tạo role explosion không?
-- API gán/thu hồi role có PEP ở server và kiểm **grantable roles**, self-grant, SoD, target scope không?
-- Role ID và tenant ID được lấy từ dữ liệu đáng tin, không dựa vào body tự khai không?
-- Thay permission của role có được review vì ảnh hưởng nhiều user cùng lúc không?
-- Quyền RBAC có được kết hợp với owner/ACL, tenant và ABAC/state tại mỗi request cần bảo vệ không?
-- Thu hồi role có xử lý token/session/cache/worker theo yêu cầu hiệu lực không?
-- Ghi DB và audit/outbox có transaction hoặc cơ chế bền vững và chống race condition không?
-- Đã kiểm thử IDOR, cross-tenant, privilege escalation, SoD, stale role và đường quản trị bulk chưa?
+- [ ] Are user/account, principal, tenant principal, role, and permission clearly distinguished?
+- [ ] Are **UA** and **PA** modeled as many-to-many with clear key constraints?
+- [ ] Do assignment, role, and principal share the same tenant, valid status, and valid time window?
+- [ ] When a user holds multiple roles, are permissions properly unioned, and is role activation strictly a subset of assignments?
+- [ ] Are roles named by business responsibility, not overly broad, and free of role explosion?
+- [ ] Do role assign/revoke APIs enforce a server-side PEP checking **grantable roles**, self-grant, SoD, and target scope?
+- [ ] Are role IDs and tenant IDs sourced from trusted data rather than unverified request bodies?
+- [ ] Are role permission edits reviewed because they affect multiple users simultaneously?
+- [ ] Are RBAC permissions combined with owner/ACL, tenant, and ABAC/state checks on every protected request?
+- [ ] Does role revocation handle tokens/sessions/caches/workers within the required effectiveness window?
+- [ ] Do DB writes and audit/outbox updates use transactions or durable mechanisms resistant to race conditions?
+- [ ] Have IDOR, cross-tenant, privilege escalation, SoD, stale roles, and bulk admin paths been tested?
 
-## Tổng kết
+## Summary
 
-**User gắn với role** là mắt xích đầu tiên của RBAC: quan hệ **User–Role Assignment (UA)** xác định principal nào mang role, còn **Permission–Role Assignment (PA)** xác định role bao gồm những permission gì. Một user có thể có nhiều role; một role có thể được dùng bởi nhiều user. Để áp dụng trong hệ thống thực, assignment phải gắn đúng **tenant principal**, còn hiệu lực và được quản lý bằng quy trình cấp/thu hồi có kiểm soát. Cuối cùng, việc user có role không thay thế authorization theo **subject – action – resource – context**: PEP vẫn phải kiểm **tenant, object, ABAC và policy** ngay tại server. Kết hợp đúng UA/PA, least privilege, SoD, quản lý vòng đời, audit và kiểm thử sẽ tạo nền tảng RBAC dễ quản trị mà không vô tình mở rộng đặc quyền.
+**Binding users to roles** is the first link in RBAC: the **User–Role Assignment (UA)** relation identifies which principal holds which role, while **Permission–Role Assignment (PA)** defines which permissions each role contains. One user can hold multiple roles; one role can be used by multiple users. In real systems, assignments must bind to the right **tenant principal**, remain valid, and be governed by controlled grant/revocation workflows. Finally, holding a role does not replace authorization over **subject – action – resource – context**: the PEP must still enforce **tenant, object, ABAC, and policy** checks on the server. Combining proper UA/PA, least privilege, SoD, lifecycle management, auditing, and testing establishes an RBAC foundation that stays manageable without inadvertently expanding privileges.

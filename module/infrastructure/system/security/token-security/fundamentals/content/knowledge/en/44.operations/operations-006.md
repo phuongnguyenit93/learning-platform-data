@@ -1,113 +1,113 @@
-# Disable user hoặc tenant
+# Disabling a User or Tenant
 
-## 1. Disable là thao tác vận hành quyền truy cập
+## 1. Disabling as an Access Operations Action
 
-Trong hệ thống dùng OAuth 2.0/OIDC, **disable user** hoặc **disable tenant** là thao tác quản trị để ngăn một danh tính hoặc một tổ chức tiếp tục sử dụng dịch vụ. OAuth 2.0 không định nghĩa endpoint chuẩn mang tên “disable user” hay “disable tenant”; nền tảng phải triển khai quy trình quản trị, đồng bộ trạng thái và thu hồi credential phù hợp.
+In OAuth 2.0/OIDC systems, **disabling a user** or **disabling a tenant** is an administrative action to prevent an identity or an organization from continuing to use the service. OAuth 2.0 does not define standard endpoints named "disable user" or "disable tenant"; the platform must implement appropriate administrative workflows, state synchronization, and credential revocation.
 
-Disable cần xử lý nhiều lớp:
+Disabling must handle multiple layers:
 
-- **Identity:** tài khoản người dùng hoặc service principal không còn được phép xác thực.
-- **Membership:** quan hệ giữa user và tenant có thể bị vô hiệu trong phạm vi một tenant.
-- **Tenant:** toàn bộ tổ chức bị tạm ngưng, thành viên không còn được truy cập tài nguyên tenant.
-- **Session/grant:** phiên đăng nhập và quyền cấp phát token liên quan phải bị kết thúc theo policy.
-- **Token:** refresh token, access token và token exchange liên quan cần được xử lý theo khả năng của AS/RS.
-- **Workload và dữ liệu vận hành:** job nền, API key, cache, message consumer, webhook và tích hợp tenant-scoped phải nhận trạng thái mới.
+- **Identity:** the user account or service principal is no longer permitted to authenticate.
+- **Membership:** the relationship between a user and a tenant can be disabled within the scope of a single tenant.
+- **Tenant:** the entire organization is suspended, and members can no longer access tenant resources.
+- **Session/grant:** login sessions and associated token-issuance grants must be terminated per policy.
+- **Token:** refresh tokens, access tokens, and related token exchanges must be handled according to AS/RS capabilities.
+- **Workloads and operational data:** background jobs, API keys, caches, message consumers, webhooks, and tenant-scoped integrations must receive the new state.
 
-**Disable không đồng nghĩa xóa dữ liệu.** Tenant có thể bị tạm ngưng để xử lý vi phạm, chờ thanh toán hoặc điều tra sự cố nhưng vẫn cần giữ dữ liệu theo chính sách lưu trữ. User bị disable cũng có thể cần giữ audit history và quan hệ sở hữu dữ liệu.
+**Disabling does not mean deleting data.** A tenant may be suspended for policy violations, pending payment, or incident investigation while still needing to preserve data under retention policies. A disabled user may also need to retain audit history and data ownership relationships.
 
-Mục tiêu là mọi request mới được quyết định dựa trên trạng thái hiện hành, credential cũ không tiếp tục cấp quyền ngoài policy, và việc khôi phục không làm sống lại session/token đã bị vô hiệu.
+The goal is for every new request to be decided based on current state, for old credentials to stop granting access outside policy, and for reactivation not to resurrect invalidated sessions or tokens.
 
-## 2. Phân biệt disable user, membership và tenant
+## 2. Distinguishing Disable User, Membership, and Tenant
 
-Một user có thể là thành viên của nhiều tenant. Cần xác định đúng phạm vi trước khi thao tác.
+A user can belong to multiple tenants. Identify the exact scope before acting.
 
-| Trạng thái | Phạm vi ảnh hưởng | Ví dụ |
+| State | Impact Scope | Example |
 |---|---|---|
-| Disable global user | Tài khoản người dùng trên toàn nền tảng | Nhân viên nghỉ việc hoặc tài khoản bị xâm nhập |
-| Disable tenant membership | Chỉ quan hệ user–tenant | Người dùng rời Acme nhưng vẫn là thành viên Northwind |
-| Disable tenant | Toàn bộ truy cập và hoạt động của một tenant | Tạm ngưng tổ chức Acme |
-| Disable service principal | Workload/client cụ thể | Vô hiệu integration client bị lộ credential |
-| Revoke session/grant | Một hoặc nhiều phiên/ủy quyền | Logout thiết bị hiện tại hoặc thu hồi toàn bộ phiên |
+| Disable global user | User account across the entire platform | Employee departure or compromised account |
+| Disable tenant membership | Only the user–tenant relationship | User leaves Acme while remaining a member of Northwind |
+| Disable tenant | All access and activity of a tenant | Suspending the Acme organization |
+| Disable service principal | Specific workload/client | Disabling an integration client with leaked credentials |
+| Revoke session/grant | One or more sessions/authorizations | Logging out the current device or revoking all sessions |
 
-Ví dụ, `user-204` là thành viên của `acme` và `northwind`. Nếu chỉ membership Acme bị disable, token dành cho Acme phải bị từ chối; quyền truy cập Northwind có thể tiếp tục nếu tài khoản và membership Northwind vẫn active. Không đặt global user thành disabled khi ý định chỉ là gỡ quyền ở một tenant.
+For example, `user-204` is a member of both `acme` and `northwind`. If only the Acme membership is disabled, tokens targeting Acme must be rejected; Northwind access can continue if the global user account and Northwind membership remain active. Never mark the global user disabled when the intent is only to remove access from one tenant.
 
-### Mô hình trạng thái
+### State Model
 
-| Đối tượng | Trạng thái ví dụ | Ý nghĩa |
+| Entity | Example States | Meaning |
 |---|---|---|
-| User | `ACTIVE` / `DISABLED` | Tài khoản có được đăng nhập hay không |
-| Membership | `ACTIVE` / `SUSPENDED` / `REVOKED` | User có được truy cập tenant cụ thể không |
-| Tenant | `ACTIVE` / `SUSPENDED` / `CLOSED` | Tenant có được sử dụng dịch vụ không |
-| Service principal | `ACTIVE` / `DISABLED` | Workload có được xin token không |
-| Session/grant | `ACTIVE` / `REVOKED` / `EXPIRED` | Phiên hoặc grant có còn hiệu lực không |
+| User | `ACTIVE` / `DISABLED` | Whether the account can log in |
+| Membership | `ACTIVE` / `SUSPENDED` / `REVOKED` | Whether the user can access a specific tenant |
+| Tenant | `ACTIVE` / `SUSPENDED` / `CLOSED` | Whether the tenant can use the service |
+| Service principal | `ACTIVE` / `DISABLED` | Whether the workload can request tokens |
+| Session/grant | `ACTIVE` / `REVOKED` / `EXPIRED` | Whether the session or grant remains valid |
 
-`SUSPENDED` thường là tạm dừng và có thể khôi phục; `CLOSED` có thể là trạng thái kết thúc theo quy trình nghiệp vụ. Mỗi trạng thái nên có policy riêng cho token, dữ liệu và khôi phục.
+`SUSPENDED` is typically temporary and reversible; `CLOSED` may be a terminal state per business workflows. Each state should define separate policies for tokens, data, and recovery.
 
-## 3. Quyết định trước khi disable
+## 3. Decisions Before Disabling
 
-Trước khi thực hiện, hệ thống cần xác định:
+Before executing, the system must determine:
 
-1. **Đối tượng:** user toàn cục, membership, tenant hay service principal?
-2. **Phạm vi:** một phiên, mọi phiên, một tenant hay toàn bộ tenant?
-3. **Lý do:** yêu cầu quản trị, nghỉ việc, nghi ngờ credential bị lộ, vi phạm policy hay tenant tạm ngưng?
-4. **Hiệu lực:** chặn ngay, theo thời điểm đã lên lịch hay sau approval?
-5. **Token policy:** revoke refresh token/grant nào; access token được chặn tức thì hay theo propagation SLA?
-6. **Tác động vận hành:** dừng job, webhook, scheduled task, API integration và message consumer nào?
-7. **Khôi phục:** ai được enable lại, cần phê duyệt nào và có yêu cầu xác thực lại không?
+1. **Target:** global user, membership, tenant, or service principal?
+2. **Scope:** one session, all sessions, one tenant, or all tenants?
+3. **Reason:** admin request, offboarding, suspected credential compromise, policy violation, or tenant suspension?
+4. **Effective timing:** block immediately, at a scheduled time, or after approval?
+5. **Token policy:** which refresh tokens/grants to revoke; are access tokens blocked immediately or within a propagation SLA?
+6. **Operational impact:** which jobs, webhooks, scheduled tasks, API integrations, and message consumers must stop?
+7. **Recovery:** who can re-enable, what approvals are needed, and is re-authentication required?
 
-Với tài khoản nghi bị xâm nhập, ưu tiên chặn xác thực và xin token mới, thu hồi session/grant liên quan, đồng thời đánh giá access token đã phát hành. Với tenant tạm ngưng vì lý do thương mại, có thể có policy riêng cho đọc, export, thanh toán hoặc hỗ trợ; không suy đoán mọi endpoint đều có cùng hành vi.
+For suspected account compromise, prioritize blocking authentication and new token requests, revoking related sessions/grants, and assessing issued access tokens. For commercially suspended tenants, separate policies may govern reading, exporting, billing, or support; do not assume every endpoint shares identical behavior.
 
-| Yêu cầu | Thao tác phù hợp | Kiểm tra bắt buộc |
+| Requirement | Appropriate Action | Mandatory Verification |
 |---|---|---|
-| User rời một tổ chức | Disable membership | Membership tenant khác không bị ảnh hưởng |
-| User nghỉ việc hoàn toàn | Disable global user | Tất cả session/grant và membership theo policy |
-| Tenant vi phạm điều khoản | Suspend tenant | Không còn request, job hoặc service integration truy cập tenant |
-| Secret integration bị lộ | Disable service principal/credential | Client không xin token mới; token cũ được xử lý |
-| Một thiết bị bị mất | Revoke session/device grant | Session thiết bị khác vẫn hoạt động nếu policy là current-session |
+| User leaves one organization | Disable membership | Other tenant memberships remain unaffected |
+| User leaves completely | Disable global user | All sessions/grants and memberships per policy |
+| Tenant violates terms | Suspend tenant | No remaining requests, jobs, or service integrations access the tenant |
+| Integration secret leaked | Disable service principal/credential | Client cannot obtain new tokens; old tokens handled |
+| One device lost | Revoke session/device grant | Other device sessions keep working if policy is current-session |
 
-## 4. Ảnh hưởng tới OAuth 2.0/OIDC token lifecycle
+## 4. Impact on OAuth 2.0/OIDC Token Lifecycle
 
-Disable identity hoặc tenant không tự động làm mọi token đã phát hành biến mất. Cần tách ba hành vi:
+Disabling an identity or tenant does not automatically make all issued tokens disappear. Separate three behaviors:
 
-- **Chặn phát hành mới:** AS không cho user/client disabled đăng nhập, đổi authorization code, refresh token hoặc exchange token.
-- **Thu hồi credential có trạng thái:** AS revoke refresh token, token family, grant hoặc session liên quan.
-- **Từ chối access token đang tồn tại:** RS cần nhận biết trạng thái disabled/revoked hoặc chờ token hết hạn nếu token được xác minh offline.
+- **Block new issuance:** AS prevents disabled users/clients from logging in, exchanging authorization codes, refreshing tokens, or exchanging tokens.
+- **Revoke stateful credentials:** AS revokes refresh tokens, token families, grants, or related sessions.
+- **Reject existing access tokens:** RS must recognize the disabled/revoked state or wait for expiration if tokens are verified offline.
 
-### Token endpoint phải kiểm tra trạng thái hiện tại
+### Token Endpoint Must Check Current State
 
-| Grant/flow | Kiểm tra khi phát hành |
+| Grant/Flow | Checks at Issuance Time |
 |---|---|
-| Authorization Code + PKCE | User active, tenant/membership active, client và redirect hợp lệ tại lúc authorize và lúc đổi code |
-| Refresh Token | User, grant/session, membership, tenant và client vẫn được phép; refresh token chưa bị revoke/rotate |
-| Client Credentials | Service principal/client active, tenant active nếu client gắn tenant, scope/resource được cấp |
-| Token Exchange | Subject token còn hợp lệ; actor/client được phép exchange; subject, tenant và resource đích còn active |
-| OIDC login | OP xác thực user và áp dụng trạng thái tài khoản, session và policy |
+| Authorization Code + PKCE | User active, tenant/membership active, client and redirect valid at both authorization and code exchange |
+| Refresh Token | User, grant/session, membership, tenant, and client still authorized; refresh token unrevoked/unrotated |
+| Client Credentials | Service principal/client active, tenant active if client is tenant-bound, granted scopes/resources |
+| Token Exchange | Subject token still valid; actor/client allowed to exchange; target subject, tenant, and resource active |
+| OIDC login | OP authenticates user and enforces account, session, and policy status |
 
-Không chỉ kiểm tra trạng thái tại login. Authorization code được cấp trước khi user bị disable nhưng chưa đổi thành token phải bị từ chối nếu policy yêu cầu tài khoản active tại thời điểm token issuance.
+Do not check status only at login. An authorization code issued before a user was disabled but not yet exchanged must be rejected if policy requires the account to be active at token issuance time.
 
-### JWT offline và opaque token
+### Offline JWT vs. Opaque Tokens
 
-| Loại access token | Sau khi disable/revoke | Kiểm thử vận hành |
+| Access Token Type | After Disable/Revoke | Operational Testing |
 |---|---|---|
-| Opaque + introspection | AS có thể trả `active=false`; RS phải tôn trọng trạng thái và cache policy | Revoke, introspect lại, gọi RS và đo propagation |
-| JWT xác minh offline | Có thể vẫn được chấp nhận đến `exp` nếu RS không kiểm tra trạng thái tập trung | Xác định TTL, denylist/version check hoặc SLA |
-| JWT có status/version check | RS có thể từ chối khi user/session/tenant version thay đổi | Kiểm tra cache invalidation và consistency |
-| Sender-constrained token | Giảm nguy cơ token bị dùng từ nơi khác nhưng không tự vô hiệu khi user/tenant bị disable | Kiểm tra status/revocation bên cạnh mTLS/DPoP |
+| Opaque + introspection | AS can return `active=false`; RS must honor status and cache policy | Revoke, re-introspect, call RS, and measure propagation |
+| Offline-verified JWT | May remain accepted until `exp` if RS does not check centralized state | Define TTL, denylist/version checks, or SLA |
+| JWT with status/version check | RS can reject when user/session/tenant version changes | Verify cache invalidation and consistency |
+| Sender-constrained token | Reduces token misuse elsewhere but does not auto-invalidate when user/tenant is disabled | Check status/revocation alongside mTLS/DPoP |
 
-Nếu RS chỉ xác minh chữ ký, issuer, audience và thời hạn JWT, việc AS disable user không tự làm thay đổi JWT đã ký. Cần thiết kế thêm một hoặc nhiều cơ chế:
+If an RS only verifies JWT signature, issuer, audience, and expiration, disabling a user at the AS does not alter an already-signed JWT. One or more additional mechanisms are required:
 
-- Access token TTL ngắn để giới hạn thời gian còn lại.
-- Denylist theo `jti` hoặc token fingerprint.
-- Session/user/tenant authorization version được kiểm tra tại RS.
-- Introspection hoặc token status endpoint cho API nhạy cảm.
-- Sự kiện disable/revoke được truyền tới gateway, RS và cache.
-- Policy kiểm tra tenant/user state tại mỗi request hoặc tại các điểm kiểm soát phù hợp.
+- Short access token TTLs to bound remaining lifetime.
+- Denylist by `jti` or token fingerprint.
+- Session/user/tenant authorization version checked at RS.
+- Introspection or token status endpoint for sensitive APIs.
+- Disable/revoke events propagated to gateways, RS, and caches.
+- Policies checking tenant/user state on every request or at appropriate checkpoints.
 
-Không tuyên bố “disable tức thì” nếu kiến trúc chỉ dùng JWT offline và chưa có trạng thái kiểm tra bổ sung.
+Never claim "instant disable" if the architecture relies solely on offline JWTs without supplemental state checks.
 
-## 5. Luồng disable user
+## 5. User Disable Flow
 
-Giả sử quản trị viên disable `user-204` trên toàn nền tảng vì tài khoản có dấu hiệu bị chiếm quyền.
+Suppose an administrator disables `user-204` platform-wide due to suspected account takeover.
 
 ```mermaid
 sequenceDiagram
@@ -119,80 +119,80 @@ sequenceDiagram
     participant RS as Resource Servers
 
     A->>M: Disable user-204 + reason
-    M->>M: Xác thực admin và quyền quản trị
-    M->>DB: Đổi status DISABLED, tăng authz_version
-    M->>DB: Ghi audit và outbox event
-    M-->>A: Accepted / Completed theo contract
+    M->>M: Authenticate admin and authorization
+    M->>DB: Set status DISABLED, increment authz_version
+    M->>DB: Write audit and outbox event
+    M-->>A: Accepted / Completed per contract
     E->>AS: UserDisabled event
     AS->>AS: Revoke sessions, grants, refresh token families
     E->>RS: UserDisabled event
-    RS->>RS: Invalidate cache / denylist / cập nhật version
-    RS-->>E: Ack xử lý
+    RS->>RS: Invalidate cache / denylist / update version
+    RS-->>E: Processing Ack
 ```
 
-Một quy trình điển hình:
+A typical workflow:
 
-1. Xác thực admin và quyền disable user; yêu cầu lý do/ticket nếu policy cần.
-2. Cập nhật user state sang `DISABLED` bằng transaction.
-3. Tăng `authz_version` hoặc session version để token cũ có thể bị nhận diện.
-4. Ghi audit event và transactional outbox cùng transaction với thay đổi trạng thái.
-5. Chặn login, authorization code exchange, refresh và token exchange mới cho user.
-6. Revoke session, refresh token và grant liên quan theo phạm vi đã chọn.
-7. Phát event đến RS, gateway, cache, job runner và dịch vụ giữ user context.
-8. Xác minh token/session cũ bị từ chối theo SLA; kiểm tra user không thể đăng nhập lại.
-9. Giữ dữ liệu và audit theo retention policy; không xóa dữ liệu chỉ vì tài khoản bị disable.
+1. Authenticate the admin and verify user-disable authorization; require reason/ticket if policy mandates.
+2. Update user state to `DISABLED` within a transaction.
+3. Increment `authz_version` or session version so old tokens can be detected.
+4. Write the audit event and transactional outbox entry in the same transaction as the state change.
+5. Block new logins, authorization code exchanges, refreshes, and token exchanges for the user.
+6. Revoke sessions, refresh tokens, and related grants according to the chosen scope.
+7. Emit events to RS, gateways, caches, job runners, and services holding user context.
+8. Verify old tokens/sessions are rejected within SLA; confirm the user cannot log back in.
+9. Retain data and audit trails per retention policy; do not delete data merely because an account was disabled.
 
-Nếu API xử lý bất đồng bộ, response `202 Accepted` chỉ có nghĩa yêu cầu đã được tiếp nhận. Chỉ báo hoàn tất khi các bước bắt buộc đã được xác nhận hoặc operation status thể hiện rõ phần còn pending.
+If the API processes asynchronously, a `202 Accepted` response only means the request was accepted. Report completion only once mandatory steps are confirmed or operation status clearly reflects pending work.
 
-## 6. Luồng disable một membership
+## 6. Single Membership Disable Flow
 
-Với user có nhiều tenant, disable membership cần giữ phạm vi hẹp.
+For multi-tenant users, disabling membership must keep scope narrow.
 
-Giả sử `user-204` bị gỡ khỏi `acme` nhưng vẫn được phép truy cập `northwind`:
+Suppose `user-204` is removed from `acme` while retaining access to `northwind`:
 
-- Cập nhật membership `(user-204, acme)` thành `REVOKED` hoặc `SUSPENDED`.
-- Tăng membership authorization version của Acme.
-- Chặn token mới có tenant context Acme; refresh/token exchange cho Acme cũng bị từ chối.
-- Thu hồi grant/session có phạm vi Acme theo policy.
-- RS kiểm tra membership và tenant context; token cũ của Acme bị từ chối theo SLA.
-- Token/session của Northwind tiếp tục hoạt động nếu user và membership Northwind còn active.
+- Update membership `(user-204, acme)` to `REVOKED` or `SUSPENDED`.
+- Increment Acme's membership authorization version.
+- Block new tokens carrying the Acme tenant context; reject refreshes/token exchanges for Acme as well.
+- Revoke Acme-scoped grants/sessions per policy.
+- RS validates membership and tenant context; old Acme tokens are rejected within SLA.
+- Northwind tokens/sessions continue working if the user and Northwind membership remain active.
 
-Không chỉ đổi role trên UI hoặc xóa user khỏi danh sách tenant mà không cập nhật authorization state ở AS/RS. Quyền phải được kiểm tra tại server, không dựa vào dữ liệu giao diện.
+Do not merely change roles in the UI or remove the user from a tenant list without updating authorization state at AS/RS. Permissions must be enforced server-side, never relying on UI data.
 
-## 7. Luồng suspend tenant
+## 7. Tenant Suspend Flow
 
-Disable tenant thường có phạm vi rộng hơn disable user. Tenant có thể có nhiều user, service principal, integration client, API key, scheduled job và dữ liệu đang xử lý.
+Disabling a tenant typically has a broader scope than disabling a user. A tenant may have many users, service principals, integration clients, API keys, scheduled jobs, and in-flight data.
 
-Quy trình cần:
+The procedure must:
 
-1. Xác thực platform admin hoặc workflow quản trị được ủy quyền; ghi lý do, thời điểm và phạm vi.
-2. Đổi tenant state sang `SUSPENDED` và tăng `tenant_authz_version`.
-3. Chặn đăng nhập vào tenant, xin token mới, refresh token và token exchange có tenant context thuộc tenant.
-4. Vô hiệu service principal, API key và integration credential tenant-scoped theo policy.
-5. Revoke session/grant/token family thuộc tenant; không ảnh hưởng tenant khác.
-6. Phát tenant-disabled event tới API, gateway, cache, queue consumer, scheduler và downstream.
-7. Dừng job mới; xử lý job đang chạy theo chính sách an toàn và idempotent.
-8. Chặn truy cập dữ liệu, file, search index, report, webhook và export của tenant.
-9. Xác minh mọi đường truy cập trực tiếp và gián tiếp đã bị chặn.
-10. Giữ dữ liệu, billing/audit record và khả năng export/retention nếu chính sách cho phép.
+1. Authenticate the platform admin or authorized governance workflow; record reason, timestamp, and scope.
+2. Transition tenant state to `SUSPENDED` and increment `tenant_authz_version`.
+3. Block logins into the tenant, new token requests, refresh tokens, and token exchanges with that tenant's context.
+4. Disable tenant-scoped service principals, API keys, and integration credentials per policy.
+5. Revoke sessions/grants/token families belonging to the tenant; leave other tenants unaffected.
+6. Emit tenant-disabled events to APIs, gateways, caches, queue consumers, schedulers, and downstream services.
+7. Stop new jobs; handle in-flight jobs safely and idempotently per policy.
+8. Block access to tenant data, files, search indexes, reports, webhooks, and exports.
+9. Verify all direct and indirect access paths are blocked.
+10. Preserve data, billing/audit records, and export/retention capabilities if policy allows.
 
-### Tenant-wide disable không chỉ là khóa đăng nhập
+### Tenant-Wide Disable Is More Than Locking Login
 
-Tenant có thể tiếp tục phát sinh truy cập từ service-to-service hoặc background job ngay cả khi user không đăng nhập được. Vì vậy, phải kiểm tra:
+A tenant can continue generating access via service-to-service calls or background jobs even when users cannot log in. Therefore, check:
 
-- Client Credentials của service principal tenant.
-- Refresh token và token exchange có tenant context.
-- Access token còn hạn tại API downstream.
-- Job đã xếp lịch hoặc message đã nằm trong queue.
-- Webhook callback và integration bên ngoài.
-- Cache, signed download URL và file access.
-- Tác vụ hỗ trợ hoặc platform operator đang truy cập tenant.
+- Client Credentials for tenant service principals.
+- Refresh tokens and token exchanges carrying tenant context.
+- Unexpired access tokens at downstream APIs.
+- Already-scheduled jobs or messages already sitting in queues.
+- Webhook callbacks and external integrations.
+- Caches, signed download URLs, and file access.
+- Support tasks or platform operators currently accessing the tenant.
 
-Signed URL đã cấp trước đó có thể còn hiệu lực đến khi hết hạn nếu storage không kiểm tra tenant state. Nếu disable phải có hiệu lực ngay, cần short TTL, proxy authorization hoặc cơ chế thu hồi/denylist phù hợp cho đường truy cập đó.
+Previously issued signed URLs may remain valid until expiration if storage does not check tenant state. If disabling must take immediate effect, use short TTLs, proxy authorization, or appropriate revocation/denylist controls for those access paths.
 
-## 8. Ví dụ API quản trị và idempotency
+## 8. Administrative API Examples and Idempotency
 
-Một API quản trị có thể nhận yêu cầu như sau:
+An administrative API may accept requests like:
 
 ```http
 POST /admin/users/user-204:disable HTTP/1.1
@@ -207,7 +207,7 @@ Content-Type: application/json
 }
 ```
 
-Ví dụ request tenant suspension:
+Example tenant suspension request:
 
 ```http
 POST /admin/tenants/acme:suspend HTTP/1.1
@@ -222,22 +222,22 @@ Content-Type: application/json
 }
 ```
 
-Đây là API minh họa, không phải endpoint OAuth chuẩn. Hệ thống cần xác thực platform admin, kiểm tra quyền theo resource/tenant, validate lý do và ticket, rồi thực hiện state transition.
+These are illustrative APIs, not standard OAuth endpoints. The system must authenticate the platform admin, check resource/tenant authorization, validate reason and ticket, and then perform the state transition.
 
-Idempotency key giúp retry sau timeout không tạo nhiều tác vụ disable hoặc audit event sai lệch. Key cần được scope theo actor/tenant/operation và liên kết với fingerprint request. Cùng key nhưng payload khác phải bị từ chối.
+Idempotency keys prevent retries after timeouts from creating duplicate disable tasks or skewed audit events. Keys must be scoped by actor/tenant/operation and bound to a request fingerprint. Same key with a different payload must be rejected.
 
-| Response | Ý nghĩa | Điều cần kiểm tra |
+| Response | Meaning | What to Verify |
 |---|---|---|
-| `200 OK` / `204 No Content` | Thao tác đồng bộ đã hoàn tất theo contract | Trạng thái và các bước đồng bộ bắt buộc đã đạt |
-| `202 Accepted` | Yêu cầu được tiếp nhận, xử lý bất đồng bộ | Có operation ID, trạng thái pending/failed/completed |
-| `403 Forbidden` | Admin không đủ quyền | Không có trạng thái nào bị thay đổi |
-| `404 Not Found` | User/tenant không tồn tại hoặc được che theo policy | Không tiết lộ tài nguyên ngoài phạm vi |
-| `409 Conflict` | State transition hoặc idempotency conflict | Không ghi đè trạng thái mới hơn |
-| `5xx` | Lỗi xử lý | Transaction/outbox không để trạng thái nửa vời không thể phục hồi |
+| `200 OK` / `204 No Content` | Synchronous operation finished per contract | State and mandatory sync steps achieved |
+| `202 Accepted` | Request accepted for asynchronous processing | Has operation ID, pending/failed/completed states |
+| `403 Forbidden` | Admin lacks sufficient permissions | No state was modified |
+| `404 Not Found` | User/tenant missing or masked per policy | Does not leak out-of-scope resources |
+| `409 Conflict` | State transition or idempotency conflict | Does not overwrite newer state |
+| `5xx` | Processing error | Transaction/outbox leaves no unrecoverable partial state |
 
-## 9. Kiểm tra tại Resource Server
+## 9. Checks at the Resource Server
 
-Mỗi RS cần xác minh access token trước, sau đó kiểm tra trạng thái identity/tenant nếu policy yêu cầu. Mô hình kiểm tra:
+Each RS must verify the access token first, then validate identity/tenant state if policy requires. Validation model:
 
 ```text
 validate_access_token(token):
@@ -262,11 +262,11 @@ validate_access_token(token):
     require(resource_policy_allows_action(token, request))
 ```
 
-Đây là pseudo-code. Hệ thống có thể tối ưu bằng cache hoặc token version, nhưng cache phải có TTL/invalidation phù hợp với disable SLA. Không bỏ kiểm tra trạng thái chỉ vì JWT có chữ ký hợp lệ.
+This is pseudocode. Systems can optimize with caches or token versions, provided caches have TTLs/invalidations matching the disable SLA. Never skip state checks merely because a JWT has a valid signature.
 
-### Ví dụ Spring Security: kiểm tra authorization version
+### Spring Security Example: Checking Authorization Version
 
-Một cách tiếp cận là đưa version vào token và so sánh với version hiện tại trong state store/cache:
+One approach embeds a version in the token and compares it against the current version in a state store/cache:
 
 ```java
 @Component
@@ -287,13 +287,13 @@ public class AuthorizationVersionService {
 }
 ```
 
-Trong Resource Server, tích hợp kiểm tra này bằng custom authorization manager, request authorization component hoặc validator phù hợp. Nếu gọi database trực tiếp cho mỗi request thì tăng latency và phụ thuộc availability; production thường dùng cache phân tán với invalidation/version update và TTL giới hạn.
+In a Resource Server, integrate this check using a custom authorization manager, request authorization component, or appropriate validator. Calling the database directly on every request increases latency and availability coupling; production setups usually employ a distributed cache with invalidation/version updates and bounded TTLs.
 
-Đối với tenant, cần so sánh thêm tenant version và membership version. User có thể active toàn cục nhưng membership Acme đã bị revoke. Không dùng một global user version để thay thế mọi kiểm tra membership.
+For tenants, also compare tenant version and membership version. A user may be globally active while their Acme membership has been revoked. Never use a single global user version to replace membership checks.
 
-## 10. Event propagation và xử lý nhất quán
+## 10. Event Propagation and Consistent Processing
 
-Disable thường cần cập nhật nhiều dịch vụ. Event user có thể chứa:
+Disabling often requires updating multiple services. A user event may contain:
 
 ```json
 {
@@ -307,7 +307,7 @@ Disable thường cần cập nhật nhiều dịch vụ. Event user có thể c
 }
 ```
 
-Event tenant:
+Tenant event:
 
 ```json
 {
@@ -320,157 +320,157 @@ Event tenant:
 }
 ```
 
-Đây là payload minh họa. Không đưa raw access token, refresh token, password hoặc dữ liệu cá nhân không cần thiết vào event. Consumer phải xác minh nguồn phát và xử lý event idempotent.
+These are illustrative payloads. Never put raw access tokens, refresh tokens, passwords, or unnecessary personal data into events. Consumers must verify the event source and process events idempotently.
 
-### Transactional outbox
+### Transactional Outbox
 
-Nếu cập nhật trạng thái trong database thành công nhưng publish event thất bại, RS có thể tiếp tục chấp nhận token. Transactional outbox giúp ghi state change và event trong cùng transaction; publisher gửi event sau đó và retry đến khi được xác nhận.
+If updating database state succeeds but publishing the event fails, RS may continue accepting tokens. Transactional outbox writes both the state change and event in the same database transaction; a publisher dispatches the event afterward and retries until acknowledged.
 
-Consumer nên:
+Consumers should:
 
-- Deduplicate theo `eventId`.
-- Chấp nhận event lặp mà không làm sai trạng thái.
-- Xử lý event đến sai thứ tự bằng version/sequence; không áp trạng thái cũ đè trạng thái mới.
-- Cập nhật cache hoặc denylist một cách atomic.
-- Retry lỗi tạm thời và đưa message không xử lý được vào dead-letter queue có giám sát.
-- Không coi event publish thành công là tất cả RS đã xử lý xong; cần ack/telemetry hoặc operation status nếu SLA yêu cầu xác nhận.
+- Deduplicate by `eventId`.
+- Tolerate duplicate events without corrupting state.
+- Handle out-of-order events using versions/sequences; never let an older event overwrite newer state.
+- Update caches or denylists atomically.
+- Retry transient failures and route unprocessable messages to a monitored dead-letter queue.
+- Avoid treating event publish success as confirmation that all RS instances finished processing; track acks/telemetry or operation status when SLA requires confirmation.
 
-### Race giữa disable và cấp token
+### Race Between Disable and Token Issuance
 
-Có thể xảy ra tình huống:
+This scenario can occur:
 
-1. Token endpoint đọc user là ACTIVE.
-2. Admin disable user.
-3. Token endpoint hoàn tất phát hành access/refresh token dựa trên trạng thái cũ.
+1. Token endpoint reads user as `ACTIVE`.
+2. Admin disables user.
+3. Token endpoint completes issuing access/refresh tokens based on the stale read.
 
-Để giảm race, cần đồng bộ state transition với việc phát token: kiểm tra version/trạng thái sát thời điểm commit, dùng optimistic locking/transaction phù hợp hoặc cơ chế authorization state có tính nhất quán đủ mạnh. Sau khi disable commit, mọi token issuance mới phải bị từ chối. Nếu token vừa được phát hành trong race window, event/version check phải khiến RS từ chối theo SLA.
+To reduce races, synchronize state transitions with token issuance: re-check version/status near commit time, use optimistic locking/appropriate transactions, or rely on an authorization state store with sufficiently strong consistency. Once disable commits, all new token issuance must be rejected. If a token slipped out during the race window, events/version checks must cause RS to reject it within SLA.
 
-## 11. Enable lại user hoặc tenant
+## 11. Re-enabling a User or Tenant
 
-Enable lại là một state transition mới, không phải khôi phục nguyên trạng credential cũ.
+Re-enabling is a fresh state transition, not restoring old credentials as they were.
 
-Khi enable user:
+When enabling a user:
 
-- Xác minh người có thẩm quyền và lý do khôi phục.
-- Kiểm tra credential, MFA, recovery factor và nguy cơ compromise đã được xử lý.
-- Giữ refresh token/session cũ ở trạng thái revoked.
-- Tăng authorization/session version nếu cần để token cũ không trở lại hợp lệ.
-- Yêu cầu đăng nhập lại và cấp token mới theo policy.
-- Khôi phục membership riêng biệt; user active toàn cục không tự động active mọi membership đã revoke.
+- Verify the authorizing principal and recovery reason.
+- Confirm credentials, MFA, recovery factors, and compromise risks have been resolved.
+- Keep old refresh tokens/sessions in the revoked state.
+- Increment authorization/session versions if needed so old tokens do not regain validity.
+- Require fresh login and issue new tokens per policy.
+- Restore memberships separately; a globally active user must not automatically reactivate revoked memberships.
 
-Khi enable tenant:
+When enabling a tenant:
 
-- Xác minh điều kiện khôi phục, billing/legal/security hold và phê duyệt.
-- Kiểm tra service principal, API key, webhook, integration và scheduled job trước khi bật.
-- Không khôi phục credential đã bị revoke chỉ vì tenant được active lại.
-- Kiểm tra tenant config, quota, data access, cache và consumer.
-- Chỉ bật từng tích hợp khi credential mới và quyền đã được xác minh.
-- Theo dõi request bất thường sau khi mở lại.
+- Verify recovery conditions, billing/legal/security holds, and approvals.
+- Audit service principals, API keys, webhooks, integrations, and scheduled jobs before enabling.
+- Do not restore revoked credentials simply because the tenant returned to active status.
+- Verify tenant config, quotas, data access, caches, and consumers.
+- Re-enable integrations incrementally only after fresh credentials and permissions are verified.
+- Monitor for anomalous requests after reopening.
 
-**Không tái sử dụng token cũ sau enable.** Nếu token có version cũ hoặc session/grant đã revoke thì vẫn phải bị từ chối. Client thực hiện authentication/authorization flow mới để nhận credential mới.
+**Never reuse old tokens after enabling.** If a token carries an old version or its session/grant was revoked, it must remain rejected. Clients perform a fresh authentication/authorization flow to obtain new credentials.
 
-## 12. Audit, cảnh báo và quy trình ứng phó
+## 12. Auditing, Alerting, and Response Procedures
 
-Một sự kiện disable cần lưu:
+A disable event should record:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Actor admin/client | Ai yêu cầu disable |
-| Target type/ID | User, membership, tenant hoặc service principal |
-| Scope | GLOBAL, TENANT hoặc SESSION |
-| Reason/ticket | Lý do và liên kết incident/change |
-| Previous/new state | Trạng thái trước và sau |
-| Authorization version | Version trước/sau để đối chiếu |
-| Requested/effective time | Thời điểm yêu cầu và thời điểm có hiệu lực |
-| Operation ID | Theo dõi xử lý bất đồng bộ |
-| Consumer acknowledgements | Dịch vụ đã nhận và áp dụng event |
-| Result/failure | Thành công, pending hoặc lỗi |
+| Actor admin/client | Who requested the disable |
+| Target type/ID | User, membership, tenant, or service principal |
+| Scope | `GLOBAL`, `TENANT`, or `SESSION` |
+| Reason/ticket | Rationale and incident/change link |
+| Previous/new state | Before and after states |
+| Authorization version | Before/after versions for reconciliation |
+| Requested/effective time | Request timestamp and effective timestamp |
+| Operation ID | Tracking asynchronous processing |
+| Consumer acknowledgements | Services that received and applied the event |
+| Result/failure | Success, pending, or error |
 
-Không ghi raw token, refresh token, session cookie, private key hoặc credential vào audit. Có thể lưu token `jti`, grant/session ID hoặc fingerprint đã chuẩn hóa nếu cần điều tra.
+Never log raw tokens, refresh tokens, session cookies, private keys, or credentials in audit records. Token `jti`, grant/session IDs, or normalized fingerprints may be stored if needed for investigation.
 
-Cảnh báo nên phát khi:
+Alerts should fire when:
 
-- User/tenant bị disable nhưng RS vẫn chấp nhận request sau propagation deadline.
-- Refresh token của user/tenant disabled vẫn cấp được access token mới.
-- Service principal disabled tiếp tục gọi API.
-- Event consumer bị lag hoặc dead-letter tăng.
-- Cache invalidation thất bại.
-- Có nhiều lần enable/disable bất thường.
-- Tenant bị suspend nhưng background job hoặc webhook vẫn tạo side effect.
+- A user/tenant is disabled, yet RS still accepts requests past the propagation deadline.
+- A disabled user/tenant's refresh token still obtains new access tokens.
+- A disabled service principal continues calling APIs.
+- Event consumers lag or dead-letter counts rise.
+- Cache invalidation fails.
+- Unusual repeated enable/disable toggles occur.
+- A suspended tenant's background jobs or webhooks still produce side effects.
 
-Trong incident, giữ bằng chứng an toàn, xác định phạm vi ảnh hưởng, thu hồi credential, kiểm tra token cũ và audit downstream. Không xóa log hoặc dữ liệu liên quan trước khi hoàn thành điều tra và retention review.
+During an incident, preserve evidence safely, determine impact scope, revoke credentials, check old tokens, and audit downstream systems. Never delete logs or related data before completing investigation and retention review.
 
-## 13. Ma trận kiểm thử disable/enable
+## 13. Disable/Enable Test Matrix
 
-Giả sử user `user-204` thuộc tenant Acme và Northwind; service principal `billing-sync-acme` thuộc Acme.
+Assume user `user-204` belongs to tenants Acme and Northwind; service principal `billing-sync-acme` belongs to Acme.
 
-| Test case | Thao tác | Kết quả mong đợi |
+| Test Case | Action | Expected Result |
 |---|---|---|
-| Disable global user | Disable `user-204` | Login và token issuance mới bị từ chối |
-| Existing refresh token | Refresh sau khi user disabled | Bị từ chối |
-| Existing JWT offline | Gọi RS bằng token trước disable | Bị từ chối theo denylist/version hoặc đúng TTL/SLA |
-| Existing opaque token | Introspect sau disable/revoke | `active=false` sau propagation SLA |
-| Pending authorization code | Đổi code sau disable | Bị từ chối nếu user không còn active |
-| Token exchange | Exchange subject token của user disabled | AS từ chối |
-| Disable Acme membership | User gọi API Acme | Bị từ chối |
-| Disable Acme membership | User gọi API Northwind | Vẫn hoạt động nếu global user và membership Northwind active |
-| Suspend Acme tenant | User Acme gọi API | Bị từ chối |
-| Suspend Acme tenant | Client Billing Sync của Acme xin token | Bị từ chối |
-| Suspend Acme tenant | Job/queue event của Acme | Không tạo side effect mới; xử lý theo suspend policy |
-| Other tenant | User Northwind gọi API Northwind | Không bị ảnh hưởng bởi việc suspend Acme |
-| Duplicate disable | Gửi lại cùng idempotency key | Trả cùng operation/result, không tạo state transition sai |
-| Concurrent disable/refresh | Disable và refresh cùng lúc | Không phát hành token có hiệu lực sau khi disable commit |
-| Out-of-order event | Event version cũ đến sau event mới | Không ghi đè trạng thái mới |
-| Consumer unavailable | RS chưa nhận event | Operation phản ánh pending; SLA/alert hoạt động |
-| Re-enable user | Enable sau disable | Token/session cũ vẫn bị từ chối; phải cấp token mới |
-| Re-enable tenant | Enable tenant | Chỉ tích hợp/credential đã được xác minh mới hoạt động |
-| Audit | Disable hoặc enable | Ghi actor, target, scope, reason và kết quả; không có raw token |
+| Disable global user | Disable `user-204` | Logins and new token issuance are rejected |
+| Existing refresh token | Refresh after user disabled | Rejected |
+| Existing offline JWT | Call RS with pre-disable token | Rejected via denylist/version or within TTL/SLA |
+| Existing opaque token | Introspect after disable/revoke | `active=false` within propagation SLA |
+| Pending authorization code | Exchange code after disable | Rejected if user is no longer active |
+| Token exchange | Exchange subject token of disabled user | AS rejects |
+| Disable Acme membership | User calls Acme API | Rejected |
+| Disable Acme membership | User calls Northwind API | Continues working if global user and Northwind membership are active |
+| Suspend Acme tenant | Acme user calls API | Rejected |
+| Suspend Acme tenant | Acme's Billing Sync client requests token | Rejected |
+| Suspend Acme tenant | Acme job/queue event | Creates no new side effects; handled per suspend policy |
+| Other tenant | Northwind user calls Northwind API | Unaffected by Acme suspension |
+| Duplicate disable | Resend same idempotency key | Returns same operation/result without erroneous state transition |
+| Concurrent disable/refresh | Disable and refresh simultaneously | No valid token issued after disable commits |
+| Out-of-order event | Older version event arrives after newer event | Does not overwrite newer state |
+| Consumer unavailable | RS has not received event | Operation reflects pending; SLA/alert activates |
+| Re-enable user | Enable after disable | Old tokens/sessions remain rejected; new tokens required |
+| Re-enable tenant | Enable tenant | Only verified integrations/credentials operate |
+| Audit | Disable or enable | Logs actor, target, scope, reason, and outcome; no raw tokens |
 
-Test phải kiểm tra login, token endpoint, Resource Server, cache, job nền và integration client. Chỉ kiểm tra cột status trong database không chứng minh quyền truy cập đã bị chặn.
+Tests must cover login, token endpoint, Resource Server, caches, background jobs, and integration clients. Checking only a database status column does not prove access has been blocked.
 
-## 14. Lỗi vận hành thường gặp
+## 14. Common Operational Pitfalls
 
-| Lỗi | Hệ quả | Cách kiểm soát |
+| Pitfall | Consequence | Control |
 |---|---|---|
-| Chỉ disable user trong UI | API và token endpoint vẫn chấp nhận token | Cập nhật trạng thái server-side và truyền tới AS/RS |
-| Chỉ chặn login, không chặn refresh | User vẫn xin access token mới | Kiểm tra trạng thái ở refresh grant |
-| Nghĩ revoke refresh token làm access JWT hết hiệu lực ngay | RS offline có thể tiếp tục chấp nhận JWT | Denylist/version/introspection hoặc TTL phù hợp |
-| Disable user toàn cục khi chỉ cần revoke membership | Ảnh hưởng tenant khác | Tách user state và membership state |
-| Suspend tenant nhưng bỏ sót service principal | Integration tiếp tục truy cập | Kiểm tra client credentials và workload |
-| Publish event trước khi transaction state commit | Consumer thấy trạng thái chưa tồn tại hoặc sai thứ tự | Transactional outbox và version |
-| Event cũ ghi đè state mới | Tenant/user bị mở lại hoặc disable sai | Sequence/version và state transition guard |
-| Cache TTL quá dài | Token cũ được chấp nhận quá lâu | Invalidation và stale acceptance SLA |
-| Enable lại nhưng phục hồi token cũ | Credential bị lộ trước đó hoạt động trở lại | Giữ revoke state, tăng version và yêu cầu cấp token mới |
-| Trả 200 trước khi disable hoàn tất nhưng không thể hiện pending | Admin hiểu nhầm đã chặn toàn hệ thống | Dùng operation status và acknowledgements |
-| Không dừng job/webhook | Dữ liệu tiếp tục thay đổi sau suspend | Quản lý workload và side effect theo tenant |
-| Xóa dữ liệu ngay khi disable | Mất khả năng audit/khôi phục và vi phạm retention | Tách suspension khỏi deletion lifecycle |
+| Disabling user only in UI | APIs and token endpoint still accept tokens | Update server-side state and propagate to AS/RS |
+| Blocking only login, not refresh | Users still mint new access tokens | Check status on refresh grants |
+| Thinking revoking refresh tokens instantly invalidates access JWTs | Offline RS keeps accepting JWTs | Denylist/version/introspection or appropriate TTLs |
+| Globally disabling user when only membership revocation is needed | Impacts other tenants | Separate user state and membership state |
+| Suspending tenant while missing service principals | Integrations keep accessing tenant | Check client credentials and workloads |
+| Publishing event before state transaction commits | Consumers see nonexistent or out-of-order state | Transactional outbox and versioning |
+| Old event overwrites newer state | Tenant/user wrongly re-enabled or disabled | Sequence/version and state transition guards |
+| Cache TTL too long | Old tokens accepted for too long | Invalidation and stale acceptance SLA |
+| Re-enabling and restoring old tokens | Previously leaked credentials work again | Keep revoked state, bump version, require fresh tokens |
+| Returning 200 before disable finishes without showing pending | Admins falsely assume system-wide block | Use operation status and acknowledgements |
+| Failing to stop jobs/webhooks | Data keeps mutating after suspension | Manage workloads and side effects per tenant |
+| Deleting data immediately upon disable | Loses audit/recovery capability and violates retention | Separate suspension from deletion lifecycle |
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- Xác định rõ disable global user, membership, tenant hay service principal.
-- State transition được kiểm soát bằng quyền admin, lý do và audit.
-- Login, authorization code exchange, refresh và token exchange đều kiểm tra trạng thái hiện hành.
-- Client Credentials kiểm tra service principal và tenant state.
-- Refresh token, grant và session liên quan được revoke theo phạm vi.
-- Có chính sách cụ thể cho access token JWT offline và opaque/introspection.
-- RS có version check, denylist, introspection hoặc TTL phù hợp với disable SLA.
-- Tenant state được kiểm tra ở API và các luồng service-to-service.
-- Cache, file, queue, webhook, scheduler và background job giữ tenant/user context.
-- Transactional outbox, event version và consumer idempotency bảo đảm propagation.
-- Có race test giữa disable, refresh, token issuance và event processing.
-- Enable lại không khôi phục token/session/credential đã revoke.
-- Audit không chứa raw token hoặc secret; có cảnh báo khi propagation vượt SLA.
-- Có ma trận kiểm thử global user, membership, tenant, service principal và tenant khác.
+- Clearly distinguish disabling global user, membership, tenant, or service principal.
+- State transitions governed by admin permissions, reason, and audit logging.
+- Login, authorization code exchange, refresh, and token exchange all verify current state.
+- Client Credentials validates service principal and tenant state.
+- Related refresh tokens, grants, and sessions are revoked within scope.
+- Explicit policies exist for offline JWTs and opaque/introspected access tokens.
+- RS uses version checks, denylists, introspection, or TTLs aligned with disable SLA.
+- Tenant state is enforced across APIs and service-to-service flows.
+- Caches, files, queues, webhooks, schedulers, and background jobs carry tenant/user context.
+- Transactional outbox, event versioning, and consumer idempotency ensure propagation.
+- Race tests cover disable, refresh, token issuance, and event processing.
+- Re-enabling does not restore revoked tokens, sessions, or credentials.
+- Audits omit raw tokens and secrets; alerts fire when propagation exceeds SLA.
+- Test matrix covers global user, membership, tenant, service principal, and cross-tenant isolation.
 
-## Tài liệu chuẩn để tra cứu
+## Standards References
 
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi access token và refresh token, cùng hành vi liên quan đến authorization grant.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): kiểm tra trạng thái token tại Resource Server.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): token endpoint, refresh token và client credentials.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ refresh token, rotation và xử lý rủi ro OAuth.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile và xác minh JWT access token.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): kiểm tra subject/actor và phát hành token theo resource đích.
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): nguyên tắc kiểm tra quyền và deny-by-default.
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): xác minh JWT tại Resource Server.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revoking access and refresh tokens, and associated authorization grant behavior.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): checking token state at Resource Servers.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): token endpoint, refresh tokens, and client credentials.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting refresh tokens, rotation, and OAuth risk mitigation.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile and validation.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): validating subject/actor and issuing tokens for target resources.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): authorization check principles and deny-by-default.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JWT validation at Resource Servers.
 
-**Ghi nhớ:** Disable là state transition của identity, membership, tenant hoặc workload. Muốn chặn truy cập thực sự, hệ thống phải ngăn token mới được phát hành, revoke grant/session phù hợp, làm cho Resource Server nhận biết trạng thái mới và kiểm soát cả các luồng nền. Enable lại phải cấp credential mới theo policy, không làm sống lại token đã bị vô hiệu.
+**Remember:** Disabling is a state transition of an identity, membership, tenant, or workload. To truly block access, the system must prevent new token issuance, revoke appropriate grants/sessions, notify Resource Servers of the updated state, and control background workflows. Re-enabling must issue fresh credentials per policy without resurrecting invalidated tokens.

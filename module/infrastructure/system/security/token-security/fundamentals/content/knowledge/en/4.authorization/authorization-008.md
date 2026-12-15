@@ -1,32 +1,32 @@
-# Authorization theo thời điểm hoặc context
+# Time- and Context-Based Authorization
 
-Trong hệ thống dùng **access token** để gọi API, một token hợp lệ không có nghĩa là mọi thao tác mà token từng được cấp đều được phép thực hiện **tại thời điểm hiện tại**. Một nhân viên có scope phê duyệt vẫn có thể chỉ được phê duyệt trong ca trực; một khóa API được phép hoạt động từ ngày mai; một yêu cầu sửa cấu hình chỉ được thực hiện từ thiết bị đáp ứng chính sách bảo mật; hoặc một lệnh chuyển tiền phải được xác thực mạnh lại vì giao dịch có rủi ro cao.
+In systems using **access tokens** to call APIs, a valid token does not mean every operation ever granted to that token is permitted **at the current moment**. An employee with an approval scope may still only be allowed to approve during their shift; an API key may become active starting tomorrow; a configuration change may only be allowed from a device complying with security policy; or a money transfer may require fresh strong authentication because the transaction carries high risk.
 
-**Authorization theo thời điểm hoặc context** là việc quyết định quyền truy cập bằng cách kết hợp danh tính, quyền đã được cấp với **thời gian**, **trạng thái tài nguyên** và **ngữ cảnh của yêu cầu** tại lúc thực thi. Đây là phần mở rộng cần thiết cho mô hình phân quyền chỉ xét role hoặc scope tĩnh, đặc biệt trong OAuth 2.0/OpenID Connect (OIDC), JWT và opaque token.
+**Time- or context-based authorization** means deciding access by combining identity and granted permissions with **time**, **resource state**, and **request context** at execution time. This is a necessary extension beyond authorization models checking only static roles or scopes, especially in OAuth 2.0/OpenID Connect (OIDC), JWTs, and opaque tokens.
 
-## 1. Từ quyền tĩnh đến quyền theo thời điểm và ngữ cảnh
+## 1. From Static Permissions to Time- and Context-Based Permissions
 
-Xét dịch vụ `payment-api` cho phép người dùng phê duyệt lệnh thanh toán. Người dùng có access token với scope `payments:approve`, token được phát hành bởi authorization server đáng tin cậy, còn hạn và dành cho đúng API. Tuy nhiên, thao tác chỉ hợp lệ nếu:
+Consider a `payment-api` service allowing users to approve payment orders. A user has an access token with scope `payments:approve`, issued by a trusted authorization server, unexpired, and intended for the right API. Yet the operation is valid only if:
 
-1. Người dùng thuộc đúng **đơn vị/tenant** sở hữu lệnh thanh toán.
-2. Lệnh vẫn ở trạng thái `PENDING`, thuộc hạn mức người dùng được phê duyệt.
-3. Thời điểm thực hiện nằm trong **cửa sổ phê duyệt** đã quy định.
-4. Nếu số tiền vượt ngưỡng, có bằng chứng **xác thực gần đây và đủ mạnh** theo chính sách.
-5. Thiết bị hoặc kết nối đáp ứng các điều kiện được tổ chức tin cậy, nếu nghiệp vụ yêu cầu.
+1. The user belongs to the exact **unit/tenant** owning the payment order.
+2. The order is still in `PENDING` status and within the user's approval limit.
+3. The execution timestamp falls within the designated **approval window**.
+4. If the amount exceeds a threshold, there is proof of **recent and sufficiently strong authentication** per policy.
+5. The device or connection satisfies conditions trusted by the organization, if business rules require it.
 
-Nếu chỉ kiểm tra chữ ký JWT và `scope`, API sẽ bỏ qua các điều kiện có thể thay đổi theo giờ hoặc theo từng giao dịch. Vì thế, cần phân biệt:
+Checking only the JWT signature and `scope` ignores conditions that can change hour by hour or per transaction. Therefore, distinguish:
 
-| Cơ chế | Câu hỏi trả lời | Ví dụ | Giới hạn |
+| Mechanism | Question Answered | Example | Limitation |
 | --- | --- | --- | --- |
-| **RBAC** (Role-Based Access Control) | Chủ thể mang vai trò nào? | `FINANCE_APPROVER` | Vai trò không nói người đó đang trực ca hay có quyền với giao dịch cụ thể |
-| **Scope OAuth 2.0** | Client/token được cấp phạm vi truy cập nào? | `payments:approve` | Scope không tự kiểm tra số tiền, owner, giờ hay trạng thái giao dịch |
-| **ABAC** (Attribute-Based Access Control) | Thuộc tính chủ thể, tài nguyên, hành động và môi trường có thỏa policy? | Đúng tenant, hạn mức và khung giờ | Cần nguồn thuộc tính đáng tin cậy và đánh giá kịp thời |
-| **Context-aware authorization** | Điều kiện hiện tại của yêu cầu có cho phép? | Thiết bị được quản lý, xác thực gần đây, rủi ro thấp | Ngữ cảnh động có thể thiếu, cũ hoặc bị giả mạo |
-| **Time-based authorization** | Quyền có hiệu lực tại thời điểm nào? | Từ 09:00 đến 17:00 các ngày làm việc | Cần múi giờ, mốc thời gian và nguồn giờ chuẩn |
+| **RBAC** (Role-Based Access Control) | Which role does the subject hold? | `FINANCE_APPROVER` | A role does not tell whether the person is on shift or authorized for a specific transaction |
+| **OAuth 2.0 Scope** | Which access scope was granted to the client/token? | `payments:approve` | Scope does not check amount, owner, time of day, or transaction state |
+| **ABAC** (Attribute-Based Access Control) | Do attributes of subject, resource, action, and environment satisfy policy? | Matching tenant, limit, and time window | Requires trusted attribute sources and timely evaluation |
+| **Context-aware authorization** | Do current conditions of the request permit it? | Managed device, recent auth, low risk | Dynamic context can be missing, stale, or spoofed |
+| **Time-based authorization** | At which times is the permission effective? | 09:00 to 17:00 on business days | Requires time zone, timestamps, and an authoritative clock |
 
-RBAC, scope, ABAC và context không loại trừ nhau. Một chính sách thực tế thường kết hợp tất cả; **mặc định từ chối** khi điều kiện bắt buộc không được đáp ứng hoặc không xác minh được.
+RBAC, scope, ABAC, and context are not mutually exclusive. A practical policy typically combines them all; **defaulting to deny** when a mandatory condition is unmet or unverifiable.
 
-Có thể biểu diễn quyết định bằng một công thức:
+The decision can be expressed as a formula:
 
 ```text
 allow(subject, action, resource, environment, now)
@@ -39,21 +39,21 @@ allow(subject, action, resource, environment, now)
     AND required_trusted_context_is_satisfied
 ```
 
-Trong đó `environment` là tập dữ liệu đáng tin tại thời điểm đánh giá, ví dụ kết quả chứng thực thiết bị, trạng thái ca trực hoặc mức rủi ro giao dịch. Từng điều kiện phải xác định được **nguồn dữ liệu**, **đơn vị chịu trách nhiệm kiểm tra** và **cách xử lý khi dữ liệu không sẵn có**.
+Here `environment` is the set of trusted data at evaluation time, such as device attestation results, shift status, or transaction risk level. Each condition must identify its **data source**, the **component responsible for checking it**, and **behavior when data is unavailable**.
 
-## 2. Ranh giới tin cậy giữa client, authorization server và resource server
+## 2. Trust Boundaries Among Client, Authorization Server, and Resource Server
 
-Trong OAuth 2.0, ba vai trò liên quan đến quyết định truy cập:
+In OAuth 2.0, three roles participate in access decisions:
 
-| Thành phần | Trách nhiệm | Không được mặc định |
+| Component | Responsibility | Must Never Be Assumed |
 | --- | --- | --- |
-| **Client** | Xin access token theo luồng được phép, lưu và trình token khi gọi API | Không được tự nâng quyền bằng cách gửi `role=admin`, `shift=active` hay đồng hồ do client khai |
-| **Authorization server (AS)** | Xác thực client theo loại client; cấp token với issuer, audience, scope, thời hạn; quản lý gia hạn/thu hồi | Không nhất thiết biết trạng thái nghiệp vụ mới nhất của mọi tài nguyên |
-| **Resource server (RS)** | Xác minh token và **đánh giá authorization cho hành động trên tài nguyên cụ thể** | Không coi token hợp lệ hoặc scope đúng là quyết định cho phép cuối cùng |
+| **Client** | Obtain access tokens via permitted flows, store and present them when calling APIs | Cannot escalate privileges by sending `role=admin`, `shift=active`, or a client-asserted clock |
+| **Authorization server (AS)** | Authenticate clients per client type; issue tokens with issuer, audience, scope, lifetime; manage renewal/revocation | Does not necessarily know the latest business state of every resource |
+| **Resource server (RS)** | Verify tokens and **evaluate authorization for the action on the specific resource** | Never treat a valid token or matching scope as the final allow decision |
 
-Ví dụ: AS đã cấp token cho nhân viên lúc 08:55, còn hạn tới 09:55. Đến 09:10, người này bị rút quyền phê duyệt hoặc đổi ca trực. Nếu RS chỉ dựa vào claim cũ trong JWT, nó có thể không biết quyền đã thay đổi. RS cần cơ chế phản ánh thay đổi phù hợp: tra cứu quyền hiện hành, introspection, denylist, token sống ngắn hoặc kết hợp các cách đó.
+Example: the AS issued a token to an employee at 08:55, valid until 09:55. At 09:10, their approval permission is revoked or their shift changes. If the RS relies only on old claims inside the JWT, it may not know entitlements changed. The RS needs mechanisms to reflect changes appropriately: live entitlement lookups, introspection, denylists, short-lived tokens, or a combination.
 
-Access token dạng **JWT** cho phép RS thường xác minh chữ ký và claim mà không gọi AS trong mỗi request. Access token dạng **opaque** có thể được kiểm tra qua token introspection. Cả hai vẫn cần áp dụng **policy theo thời gian và context ở phía tin cậy**. Hình thức token không thay thế bước phân quyền nghiệp vụ.
+**JWT** access tokens usually allow the RS to verify signature and claims without calling the AS on every request. **Opaque** access tokens can be verified via token introspection. Both still require enforcing **time- and context-based policies on the trusted side**. Token format never replaces business authorization.
 
 ```mermaid
 sequenceDiagram
@@ -63,102 +63,102 @@ sequenceDiagram
     participant P as Policy/Attribute Service
     participant DB as Resource Database
     C->>RS: POST /payments/42/approve + access token
-    RS->>RS: Kiểm tra JWT hoặc chuẩn bị introspection
-    opt Opaque token / xác minh trạng thái từ AS
-        RS->>AS: Introspection qua kênh được bảo vệ
+    RS->>RS: Verify JWT or prepare introspection
+    opt Opaque token / verify state from AS
+        RS->>AS: Introspection over protected channel
         AS-->>RS: active, scope, audience, subject...
     end
-    RS->>DB: Đọc giao dịch, tenant, trạng thái hiện tại
-    DB-->>RS: Dữ liệu tài nguyên
-    RS->>P: Đánh giá subject, action, resource, now, trusted context
-    P-->>RS: Allow / Deny + lý do/mốc hiệu lực
-    alt Được phép và trạng thái vẫn hợp lệ khi cập nhật
-        RS->>DB: Phê duyệt trong transaction
-        DB-->>RS: Đã cập nhật
+    RS->>DB: Read transaction, tenant, current state
+    DB-->>RS: Resource data
+    RS->>P: Evaluate subject, action, resource, now, trusted context
+    P-->>RS: Allow / Deny + reason/validity bound
+    alt Permitted and state still valid on update
+        RS->>DB: Approve within transaction
+        DB-->>RS: Updated
         RS-->>C: 200 OK
-    else Không đáp ứng policy
-        RS-->>C: 403 Forbidden hoặc mã lỗi phù hợp
+    else Fails policy
+        RS-->>C: 403 Forbidden or appropriate error code
     end
 ```
 
-Policy engine có thể nằm ngay trong RS hoặc là dịch vụ riêng. Nếu tách thành **Policy Decision Point (PDP)** và **Policy Enforcement Point (PEP)**, PEP phải gọi/áp dụng kết quả PDP đúng lúc, đồng thời bảo vệ đường truyền và dữ liệu ngữ cảnh. PDP trả về `allow` không làm cho yêu cầu phía client trở thành nguồn tin cậy.
+The policy engine may live directly inside the RS or be a separate service. If split into **Policy Decision Point (PDP)** and **Policy Enforcement Point (PEP)**, the PEP must invoke/enforce PDP outcomes at the right time while protecting transport and context data. A PDP returning `allow` does not turn client-supplied inputs into trusted sources.
 
-## 3. Phân biệt thời gian sống của token với thời gian được phép hành động
+## 3. Distinguishing Token Lifetime From Permitted Action Time
 
-Cần tách **thời hạn kỹ thuật của token** khỏi **cửa sổ thời gian nghiệp vụ**.
+Separate **technical token lifetime** from **business time windows**.
 
-| Giá trị/thông tin | Ý nghĩa | Bên kiểm tra |
+| Value / Info | Meaning | Verifier |
 | --- | --- | --- |
-| `iat` (JWT) | Thời điểm token được phát hành | RS/validator theo profile token; không chứng minh quyền đang còn hiệu lực |
-| `nbf` (JWT) | Token chưa được chấp nhận trước thời điểm này | RS xác minh trước khi tin token |
-| `exp` (JWT) | Token không được chấp nhận tại hoặc sau thời điểm hết hạn | RS xác minh trước khi xử lý request |
-| `auth_time` (OIDC) | Thời điểm người dùng được xác thực tại OpenID Provider | RP xác minh trong ID token; API chỉ dùng khi có ngữ cảnh xác thực được chuyển đến bằng cơ chế tin cậy |
-| `valid_from`, `valid_until` của chính sách | Khoảng thời gian **quyền nghiệp vụ** có hiệu lực | RS/PDP từ kho chính sách có thẩm quyền |
-| Ca trực, lịch bảo trì, hạn chốt giao dịch | Điều kiện lịch nghiệp vụ, thường theo múi giờ xác định | RS/PDP với dữ liệu lịch đang có hiệu lực |
+| `iat` (JWT) | Timestamp when token was issued | RS/validator per token profile; does not prove permissions remain valid |
+| `nbf` (JWT) | Token must not be accepted before this timestamp | RS verifies before trusting token |
+| `exp` (JWT) | Token must not be accepted at or after expiration | RS verifies before processing request |
+| `auth_time` (OIDC) | Timestamp when user authenticated at OpenID Provider | RP verifies in ID token; API only uses it when auth context is conveyed via a trusted mechanism |
+| Policy `valid_from`, `valid_until` | Time interval when **business permissions** are active | RS/PDP from authoritative policy store |
+| Shifts, maintenance windows, transaction cutoffs | Business calendar rules, usually in a specific time zone | RS/PDP using active schedule data |
 
-Giả sử token có `nbf=08:00` và `exp=18:00`, nhưng chính sách chỉ cho phê duyệt trong **09:00–17:00**. Token vẫn hợp lệ lúc 17:30, song hành động phê duyệt **không được phép**. Ngược lại, một lịch cho phép phê duyệt tới 17:00 không giúp token hết hạn lúc 16:00 có hiệu lực trở lại.
+Suppose a token has `nbf=08:00` and `exp=18:00`, while policy only allows approvals during **09:00–17:00**. The token is still valid at 17:30, yet the approval action **is not permitted**. Conversely, a schedule permitting approvals until 17:00 does not make a token that expired at 16:00 valid again.
 
-Với khoảng thời gian nghiệp vụ, cách quy ước phổ biến là **[bắt đầu, kết thúc)**:
+For business time intervals, the standard convention is **[start, end)**:
 
 ```text
 allowed_at(now) = (now >= valid_from) AND (now < valid_until)
 
-Ví dụ:
+Example:
 valid_from  = 2026-11-23T09:00:00+07:00
 valid_until = 2026-11-23T17:00:00+07:00
 
 08:59:59 -> Deny
-09:00:00 -> có thể Allow nếu mọi điều kiện khác đạt
-16:59:59 -> có thể Allow
+09:00:00 -> May Allow if all other conditions pass
+16:59:59 -> May Allow
 17:00:00 -> Deny
 ```
 
-Quy tắc này tránh hai lịch liên tiếp cùng bao gồm chính xác mốc kết thúc/bắt đầu. Nếu dữ liệu lưu trong database, nên chuẩn hóa các **mốc tuyệt đối thành `Instant`/UTC**, còn múi giờ gắn với các **quy tắc lịch địa phương**.
+This rule prevents two consecutive schedules from both including the exact boundary timestamp. When storing timestamps in a database, normalize **absolute instants to `Instant`/UTC**, while attaching explicit time zones to **local calendar rules**.
 
-### 3.1. Đồng hồ của ai đáng tin?
+### 3.1. Whose Clock Is Trusted?
 
-**Không dùng giờ do trình duyệt hoặc mobile gửi lên** làm nguồn quyết định cuối cùng. Người dùng có thể chỉnh đồng hồ thiết bị hoặc thay giá trị trong request. RS/PDP dùng đồng hồ phía server được vận hành và đồng bộ đáng tin; trong hệ thống phân tán cần theo dõi độ lệch đồng hồ giữa các node.
+**Never use the clock sent by a browser or mobile app** as the final decision source. Users can alter device clocks or tamper with request values. The RS/PDP must use a properly operated and synchronized server-side clock; in distributed systems, monitor clock skew across nodes.
 
-Không dùng đơn thuần `new Date()` phía client để xác định «đang trong giờ làm». Frontend có thể hiển thị thông tin hỗ trợ người dùng, nhưng backend phải **tính lại điều kiện** khi xử lý.
+Do not rely merely on client-side `new Date()` to determine "during working hours". Frontends can display helper cues to users, but the backend must **recompute the condition** during processing.
 
-**Múi giờ và DST (Daylight Saving Time)** cũng quan trọng. Quy tắc «09:00–17:00 ngày làm việc tại Hà Nội» cần `ZoneId` rõ ràng, ví dụ `Asia/Ho_Chi_Minh`; quy tắc ở nơi có DST cần xác định cách xử lý giờ không tồn tại hoặc lặp lại khi đồng hồ chuyển mùa. Không cộng cố định 24 giờ để suy ra «cùng giờ địa phương ngày mai» ở vùng có DST.
+**Time zones and DST (Daylight Saving Time)** also matter. A rule like "09:00–17:00 business days in Hanoi" requires an explicit `ZoneId`, such as `Asia/Ho_Chi_Minh`; rules in regions observing DST must define how nonexistent or ambiguous times during clock transitions are handled. Never blindly add a fixed 24 hours to infer "same local time tomorrow" in DST regions.
 
-### 3.2. Độ mới của thông tin xác thực
+### 3.2. Freshness of Authentication
 
-Một thao tác có rủi ro cao có thể yêu cầu người dùng **xác thực lại trong vòng 5 phút**. Trong OIDC, RP có thể yêu cầu `max_age=300` ở authorization request, rồi kiểm tra `auth_time` trong **ID token đã xác minh**. `iat` của ID token mới không thay cho `auth_time`: OP có thể phát hành ID token mới dựa trên phiên SSO cũ.
+A high-risk operation may require the user to have **re-authenticated within 5 minutes**. In OIDC, the RP can pass `max_age=300` in the authorization request and then check `auth_time` inside the **verified ID token**. A fresh ID token's `iat` does not substitute for `auth_time`: the OP can mint a new ID token from an older SSO session.
 
-Khi API cần thông tin xác thực gần đây, phải có cơ chế đã thống nhất để **đưa kết quả xác thực đáng tin** tới authorization ở RS, chẳng hạn claim access token theo profile của AS, introspection hoặc một quyết định từ backend tin cậy. **Không lấy ID token của client làm access token**, cũng không tin `auth_time` hoặc `mfa=true` trong header/JSON client tự khai.
+When an API needs recent authentication info, there must be an agreed-upon mechanism to **convey trusted authentication evidence** to RS authorization, such as profile-defined access token claims, introspection, or a trusted backend decision. **Never accept the client's ID token as an access token**, and never trust `auth_time` or `mfa=true` self-asserted in client headers/JSON.
 
-## 4. Những loại context thường ảnh hưởng đến authorization
+## 4. Types of Context Commonly Affecting Authorization
 
-Context là dữ liệu mô tả hoàn cảnh của một request. Độ tin cậy của mỗi thuộc tính quan trọng không kém giá trị của nó.
+Context is data describing the circumstances of a request. The trustworthiness of each attribute matters as much as its value.
 
-| Loại context | Ví dụ | Nguồn nên tin cậy | Rủi ro thiết kế |
+| Context Type | Example | Trusted Source | Design Risk |
 | --- | --- | --- | --- |
-| **Chủ thể (subject)** | User/service principal, tenant, nhóm, hạn mức | AS đã xác minh và/hoặc hệ thống quản lý quyền hiện hành | Claim cũ, nhầm người dùng với client service |
-| **Tài nguyên (resource)** | Owner, tenant, trạng thái, nhãn nhạy cảm, số tiền | Database/service làm chủ tài nguyên | Chỉ tin ID/owner do client gửi; lỗi IDOR/BOLA |
-| **Thời gian (time)** | Giờ làm việc, thời hạn ủy quyền, lịch trực, ngày chốt | Đồng hồ server và lịch có thẩm quyền | Sai múi giờ, cache quá hạn, lẫn `iat` với quyền |
-| **Xác thực (authentication)** | `auth_time`, lớp assurance `acr`, kết quả step-up | OP/AS và phiên backend được bảo vệ | Tin client khai MFA, tự suy diễn bảo đảm từ tên `amr` |
-| **Thiết bị (device posture)** | Thiết bị được quản lý, chứng thực khóa, tuân thủ cấu hình | Hệ thống MDM/attestation có xác minh và chống phát lại | Tin user-agent, localStorage hoặc cờ `trustedDevice=true` |
-| **Mạng/vị trí** | Kết nối qua kênh tin cậy, dải IP doanh nghiệp | Mạng hạ tầng/gateway tin cậy và cấu hình proxy chuẩn | Tin `X-Forwarded-For` từ Internet hoặc GPS tự khai |
-| **Rủi ro giao dịch** | Giao dịch vượt hạn mức, đối tượng nhận mới | Fraud/risk engine và dữ liệu giao dịch thật | Dùng điểm rủi ro đã hết hạn hoặc có thể bị client thay đổi |
-| **Mối quan hệ** | Trưởng nhóm của owner, người được ủy quyền | Nguồn HR/ACL/relationship graph có thẩm quyền | Quan hệ đã bị thu hồi nhưng cache chưa cập nhật |
+| **Subject** | User/service principal, tenant, groups, limits | Verified AS and/or current entitlement system | Stale claims, confusing user with client service |
+| **Resource** | Owner, tenant, state, sensitivity label, amount | Resource-owning database/service | Trusting only client-sent ID/owner; IDOR/BOLA |
+| **Time** | Business hours, delegation expiry, shift schedule, cutoff date | Server clock and authoritative calendar | Wrong time zone, stale cache, confusing `iat` with entitlement |
+| **Authentication** | `auth_time`, assurance class `acr`, step-up outcome | OP/AS and protected backend session | Trusting client-claimed MFA, inferring assurance solely from `amr` strings |
+| **Device posture** | Managed device, key attestation, config compliance | MDM/attestation system with verification and replay protection | Trusting user-agent, localStorage, or `trustedDevice=true` flag |
+| **Network/location** | Connection via trusted channel, corporate IP range | Trusted network infrastructure/gateway and proper proxy setup | Trusting internet-supplied `X-Forwarded-For` or self-reported GPS |
+| **Transaction risk** | Exceeds threshold, new recipient | Fraud/risk engine and real transaction data | Using expired or client-modifiable risk scores |
+| **Relationships** | Team lead of owner, delegated representative | Authoritative HR/ACL/relationship graph | Revoked relationship still sitting in un-invalidated cache |
 
-Context do client cung cấp vẫn có thể được **sử dụng như dữ liệu đầu vào không đáng tin**, chẳng hạn vị trí người dùng khai để tính gợi ý. Tuy nhiên, nếu một thuộc tính quyết định cấp quyền, cần có cơ chế xác minh nguồn và tính mới phù hợp với mức rủi ro. Có thể quy định `device_posture` chỉ hợp lệ khi kết quả attestation được ký, gắn với thiết bị/yêu cầu và chưa hết hạn.
+Client-provided context can still be **used as untrusted input**, such as a user-supplied location for computing suggestions. However, if an attribute governs access permission, source verification and freshness commensurate with risk are mandatory. For instance, policy can specify that `device_posture` is valid only when an attestation result is signed, bound to the device/request, and unexpired.
 
-Một chính sách tốt ghi rõ **bên nào có quyền phát biểu sự thật về một thuộc tính**. Ví dụ, user agent không chứng minh thiết bị được quản lý; header `X-Forwarded-For` chỉ đáng tin khi do proxy nằm trong trust boundary đã cấu hình ghi đè và đường truy cập trực tiếp vào RS bị kiểm soát.
+A good policy explicitly states **who is authoritative for stating truth about each attribute**. For example, a user agent does not prove a managed device; `X-Forwarded-For` is trustworthy only when overwritten by a proxy inside a configured trust boundary with direct access to the RS blocked.
 
-## 5. Thiết kế một policy theo thời điểm và context
+## 5. Designing a Time- and Context-Based Policy
 
-Giả sử chức năng phê duyệt chi phí có các quy tắc:
+Suppose an expense approval feature has these rules:
 
-- Người gọi cần access token từ `https://auth.example.test`, dành cho `payments-api`, có scope `payments:approve`.
-- Người phê duyệt phải là người có quyền với tenant của giao dịch, không được tự phê duyệt yêu cầu do mình tạo và chưa vượt hạn mức.
-- Giao dịch ở trạng thái `PENDING`.
-- Chỉ cho phép từ 09:00 đến trước 17:00, từ thứ Hai đến thứ Sáu theo `Asia/Ho_Chi_Minh`, ngoài ngày nghỉ công ty.
-- Với số tiền trên 100 triệu VND, cần assurance đã thỏa thuận với OP và kết quả xác thực không quá 300 giây.
+- Caller needs an access token from `https://auth.example.test`, intended for `payments-api`, with scope `payments:approve`.
+- Approver must be authorized in the transaction's tenant, cannot self-approve their own request, and must stay within their approval limit.
+- Transaction must be in `PENDING` status.
+- Only allowed from 09:00 to before 17:00, Monday through Friday in `Asia/Ho_Chi_Minh`, excluding company holidays.
+- For amounts above 100 million VND, require the assurance agreed upon with the OP and authentication no older than 300 seconds.
 
-Có thể biểu diễn yêu cầu bằng policy minh họa, **không phải cấu hình của một framework cụ thể**:
+These requirements can be expressed in an illustrative policy, **not a specific framework's configuration format**:
 
 ```yaml
 action: payments.approve
@@ -184,41 +184,41 @@ step_up:
 on_missing_required_context: DENY
 ```
 
-Tách cấu hình chính sách khỏi code có thể giúp kiểm toán và cập nhật, nhưng vẫn cần **version, chủ sở hữu policy, quy trình phê duyệt thay đổi và cơ chế phân phối nhất quán**. Một thay đổi nhầm giờ hoặc nhầm giới hạn có thể ảnh hưởng tới toàn hệ thống; không nên để client gửi policy tùy ý.
+Separating policy configuration from code can aid auditing and updates, yet still requires **versioning, policy ownership, change-approval workflows, and consistent distribution**. A mistaken hour or threshold change affects the entire system; never let clients submit arbitrary policies.
 
-### 5.1. Thứ tự xử lý ở resource server
+### 5.1. Processing Order at the Resource Server
 
-Một request thành công đi qua các lớp điều kiện sau:
+A successful request passes through these condition layers:
 
-1. **Xác thực token**: lấy bearer token từ kênh được bảo vệ; xác minh issuer, audience, chữ ký/khóa JWT hoặc introspection, `exp`/`nbf`, loại token và ràng buộc mTLS/DPoP nếu áp dụng.
-2. **Kiểm tra phạm vi cơ bản**: token phải có scope thích hợp với API/hành động. Scope là điều kiện cần, chưa đủ.
-3. **Lấy dữ liệu tài nguyên thực**: truy vấn bản ghi và chủ sở hữu/tenant/trạng thái theo ID yêu cầu; không lấy thuộc tính phân quyền từ JSON client.
-4. **Lấy context đáng tin**: giờ server, lịch ca trực, hạn mức, trạng thái quyền hiện hành, assurance/step-up nếu nghiệp vụ yêu cầu.
-5. **Đánh giá policy**: kết hợp tất cả điều kiện; không có bằng chứng bắt buộc thì từ chối an toàn.
-6. **Thực hiện hành động có kiểm soát**: với thao tác thay đổi dữ liệu, xử lý thay đổi trạng thái cạnh tranh trong transaction hoặc bằng cập nhật có điều kiện, tránh cho phép trên dữ liệu đã lỗi thời.
-7. **Ghi audit có chọn lọc**: lưu quyết định, lý do, resource, thời điểm, phiên bản policy; không ghi nguyên bearer/refresh/ID token.
+1. **Authenticate token**: extract bearer token from a protected channel; verify issuer, audience, JWT signature/key or introspection, `exp`/`nbf`, token type, and mTLS/DPoP bindings if applicable.
+2. **Basic scope check**: token must hold scopes appropriate for the API/action. Scope is necessary, not sufficient.
+3. **Fetch actual resource data**: query the record and owner/tenant/state by requested ID; never take authorization attributes from client JSON.
+4. **Fetch trusted context**: server clock, shift schedule, limits, current entitlement status, assurance/step-up if business rules require.
+5. **Evaluate policy**: combine all conditions; fail closed whenever mandatory evidence is missing.
+6. **Execute controlled action**: for state-mutating operations, handle concurrent state transitions inside a transaction or conditional update, preventing authorization over stale data.
+7. **Selective audit logging**: record decision, reason, resource, timestamp, policy version; never log raw bearer/refresh/ID tokens.
 
-Thứ tự có thể tối ưu để tránh truy vấn không cần thiết, nhưng **không được bỏ qua** các điều kiện cần thiết khi request được thực hiện.
+Ordering can be optimized to avoid unnecessary queries, yet **required conditions must never be skipped** when the request executes.
 
-## 6. Ví dụ Java: kiểm soát khung giờ, tenant và trạng thái
+## 6. Java Example: Enforcing Time Window, Tenant, and State
 
-Giả sử resource server dùng thư viện bảo mật đã xác minh access token và trả về đối tượng `VerifiedAccessToken`. Đoạn code dưới đây là **pseudocode gần cú pháp Java** để minh họa luồng quyết định; các lớp `VerifiedAccessToken`, `Payment` và `Response` chỉ là interface/đối tượng giả định.
+Assume the resource server uses a security library that verifies the access token and returns a `VerifiedAccessToken` object. The code below is **Java-like pseudocode** illustrating the decision flow; classes `VerifiedAccessToken`, `Payment`, and `Response` are hypothetical interfaces/objects.
 
 ```java
 Response approvePayment(String bearerToken, String paymentId) {
-    // Phải là access token đúng issuer/audience, còn hạn và đúng
-    // các ràng buộc sender-constrained nếu token sử dụng mTLS/DPoP.
+    // Must be an access token with right issuer/audience, unexpired, and matching
+    // sender-constrained bindings if the token uses mTLS/DPoP.
     VerifiedAccessToken token = tokenVerifier.verify(
         bearerToken,
         "https://auth.example.test",
         "payments-api"
     );
     if (!token.hasScope("payments:approve")) {
-        return forbidden("Thiếu scope");
+        return forbidden("Missing scope");
     }
 
-    // Đọc và khóa tài nguyên trong transaction, không tin client
-    // tự gửi tenantId, ownerId, amount hay status.
+    // Read and lock the resource in a transaction; never trust client-sent
+    // tenantId, ownerId, amount, or status.
     return transaction.run(() -> {
         Payment payment = paymentRepository.lockById(paymentId);
         if (payment == null) {
@@ -226,17 +226,17 @@ Response approvePayment(String bearerToken, String paymentId) {
         }
 
         if (!token.tenantId().equals(payment.tenantId())) {
-            return forbidden("Sai tenant");
+            return forbidden("Wrong tenant");
         }
         if (!accessPolicy.isCurrentApprover(token.subject(), payment)) {
-            return forbidden("Không có quyền phê duyệt");
+            return forbidden("No approval permission");
         }
         if (payment.requesterId().equals(token.subject())
                 || !payment.status().equals("PENDING")) {
-            return forbidden("Không thỏa điều kiện giao dịch");
+            return forbidden("Transaction conditions not met");
         }
 
-        // Clock được inject từ server; tuyệt đối không dùng clientTime.
+        // Clock is server-injected; never use clientTime.
         Instant now = clock.instant();
         ZoneId businessZone = ZoneId.of("Asia/Ho_Chi_Minh");
         ZonedDateTime local = now.atZone(businessZone);
@@ -250,18 +250,18 @@ Response approvePayment(String bearerToken, String paymentId) {
                 && localTime.isBefore(LocalTime.of(17, 0));
 
         if (!workingDay || !workingHours) {
-            return forbidden("Ngoài khung giờ phê duyệt");
+            return forbidden("Outside approval window");
         }
 
         if (!approvalLimits.canApprove(token.subject(), payment.amount())) {
-            return forbidden("Vượt hạn mức");
+            return forbidden("Exceeds approval limit");
         }
 
         if (payment.amount().compareTo(new BigDecimal("100000000")) > 0
                 && !assurancePolicy.isSatisfied(
                     token.subject(), payment.id(), now,
                     "urn:example:assurance:strong", Duration.ofMinutes(5))) {
-            return stepUpRequired(); // Theo giao thức/UX đã tích hợp
+            return stepUpRequired(); // Per integrated protocol/UX
         }
 
         payment.approve(token.subject(), now);
@@ -271,25 +271,25 @@ Response approvePayment(String bearerToken, String paymentId) {
 }
 ```
 
-Điểm cần chú ý:
+Key points to note:
 
-- `tokenVerifier.verify` phải dùng thư viện và cấu hình chuẩn; hàm minh họa không định nghĩa cách tự giải mã JWT. RS phải phân biệt **401** khi chưa xác thực/token không hợp lệ và **403** khi đã xác thực nhưng không đủ quyền; việc che giấu tài nguyên bằng 404 là một chính sách riêng.
-- `companyCalendar`, `accessPolicy` và `approvalLimits` cần nguồn dữ liệu có thẩm quyền. `assurancePolicy` nhận bằng chứng step-up từ **luồng server đáng tin**, không phải cờ do trình duyệt gửi.
-- Transaction cùng thao tác khóa/cập nhật trạng thái giúp ngăn hai người phê duyệt cùng bản ghi cũ. Trong thực tế vẫn phải xác định thời điểm hiệu lực của quyết định và cách xử lý giao dịch kéo dài qua mốc 17:00.
-- Nếu chính sách yêu cầu «phải còn trong khung giờ **tại lúc ghi nhận kết quả**», phải đặt kiểm tra thời gian đủ gần bước ghi có hiệu lực (hoặc thực thi ràng buộc phía database) và định nghĩa rõ cách xử lý giao dịch chờ lâu. Một kiểm tra lúc vào API không đảm bảo bước commit diễn ra trước giờ đóng.
-- Ví dụ giả định token đại diện cho người dùng. Token `client_credentials` thường đại diện cho client/dịch vụ; phải có policy riêng thay vì coi `sub` luôn là mã người dùng.
+- `tokenVerifier.verify` must use standard libraries and configuration; the illustration does not define manual JWT parsing. The RS must distinguish **401** when unauthenticated/invalid token from **403** when authenticated but lacking permission; hiding resources with 404 is a separate policy decision.
+- `companyCalendar`, `accessPolicy`, and `approvalLimits` require authoritative data sources. `assurancePolicy` receives step-up evidence from a **trusted server-side flow**, not a browser-submitted flag.
+- Transactions with locking/status updates prevent two approvers from acting on the same stale record. In practice, define the effective decision timestamp and how transactions spanning across 17:00 are handled.
+- If policy requires "must still be within the time window **at commit time**", place the time check close enough to the effective write (or enforce constraints at the database layer) and define behavior for long-queued transactions. A check upon API entry does not ensure commit finishes before closing time.
+- The example assumes the token represents a user. `client_credentials` tokens typically represent clients/services; apply dedicated policies instead of assuming `sub` is always a user ID.
 
-### 6.1. Tại sao chỉ dựa vào thời gian trong JWT là chưa đủ?
+### 6.1. Why Relying Solely on JWT Timestamps Is Not Enough
 
-Giả sử AS phát hành JWT với `exp` lúc 18:00. Nếu ca trực của nhân viên kết thúc sớm vào 15:00, dữ liệu trong token có thể không phản ánh thay đổi đó. Kiểm tra `exp` thành công chỉ bảo đảm token **chưa hết hạn**, không chứng minh nhân viên đang trực hoặc còn được giao quyền.
+Suppose the AS issues a JWT with `exp` at 18:00. If an employee's shift ends early at 15:00, data inside the token may not reflect that change. Passing the `exp` check only proves the token **has not expired**; it does not prove the employee is still on shift or still holds the assignment.
 
-Ngược lại, nếu policy cho phép từ 09:00 nhưng token có `nbf` là 10:00, token **chưa được sử dụng** trong khoảng 09:00–10:00 dù ca trực đã bắt đầu. Điều kiện token và điều kiện nghiệp vụ luôn được áp dụng đồng thời.
+Conversely, if policy allows from 09:00 while the token has `nbf` of 10:00, the token **cannot be used yet** between 09:00 and 10:00 even though the shift has started. Token constraints and business constraints always apply simultaneously.
 
-## 7. Context thay đổi nhanh: cache, thu hồi và đồng bộ chính sách
+## 7. Fast-Changing Context: Caching, Revocation, and Policy Synchronization
 
-Context theo thời gian là **dữ liệu sống**. Nếu RS cache một quyết định `allow` từ lúc 16:59:50 trong 5 phút thì có thể cho phép sau 17:00, trái với policy.
+Time-based context is **live data**. If the RS caches an `allow` decision from 16:59:50 for 5 minutes, it could allow requests past 17:00, violating policy.
 
-Đối với quyết định có thể cache, thời gian tồn tại của cache không được vượt quá **thời điểm điều kiện sắp đổi**, chẳng hạn:
+For cacheable decisions, cache lifetime must not exceed **when a condition is about to change**, for example:
 
 ```text
 decision_cache_ttl <= min(
@@ -300,123 +300,123 @@ decision_cache_ttl <= min(
 )
 ```
 
-Đây là giới hạn minh họa; nếu quyền có thể bị rút đột ngột, còn cần **invalidation**, tra cứu quyền hiện hành hoặc không cache quyết định đối với hành động rủi ro cao. Khóa cache phải bao gồm những đầu vào thực sự ảnh hưởng đến kết quả: principal, tenant, action, resource, trạng thái/phiên bản policy và các context liên quan. **Không cache `allow` chỉ theo token hoặc chỉ theo URL** khi dữ liệu mỗi giao dịch khác nhau.
+This is an illustrative bound; if rights can be abruptly revoked, **invalidation**, live entitlement lookups, or skipping decision caching for high-risk actions is also needed. Cache keys must include all inputs affecting the outcome: principal, tenant, action, resource, policy state/version, and relevant context. **Never cache `allow` keyed solely on token or URL** when per-transaction data varies.
 
-Phân biệt các cơ chế:
+Distinguish the mechanisms:
 
-| Cơ chế | Có thể giúp gì? | Không tự giải quyết điều gì? |
+| Mechanism | What Can It Help With? | What Does It Not Solve by Itself? |
 | --- | --- | --- |
-| **JWT access token sống ngắn** | Giảm khoảng thời gian chấp nhận claim cũ | Quyền có thể bị rút trước `exp`; không biết trạng thái tài nguyên |
-| **Opaque token + introspection** | RS có thể hỏi AS về trạng thái hoạt động của token | AS không nhất thiết biết lịch nghiệp vụ hay owner giao dịch |
-| **Revocation/denylist** | Chặn token cụ thể bị lộ hoặc không còn được phép | Không thay cho kiểm tra tenant, số tiền và ca trực |
-| **Policy/attribute service** | Cung cấp quyền, lịch, trạng thái hiện hành | Chất lượng phụ thuộc nguồn dữ liệu, TTL và xử lý sự cố |
-| **Versioning và event invalidation** | Giảm thời gian sử dụng policy/attribute cũ | Không đảm bảo tức thì nếu event bị chậm hoặc mất |
+| **Short-lived JWT access token** | Shrinks window accepting stale claims | Rights can be revoked before `exp`; unaware of resource state |
+| **Opaque token + introspection** | RS can query AS for token's active status | AS does not necessarily know business schedules or transaction owners |
+| **Revocation/denylist** | Blocks specific compromised or disallowed tokens | Does not replace tenant, amount, and shift checks |
+| **Policy/attribute service** | Supplies current entitlements, schedules, state | Quality depends on data sources, TTL, and outage handling |
+| **Versioning and event invalidation** | Shortens lifetime of stale policy/attribute data | Not guaranteed instantaneous if events are delayed or dropped |
 
-Khi một nguồn context bắt buộc không sẵn sàng, hệ thống cần chính sách lỗi rõ: với thao tác nhạy cảm, **không biến timeout thành `allow`**. Có thể trả lỗi tạm thời khi hệ thống không đủ dữ liệu để kết luận thay vì đánh đồng «thiếu dữ liệu» với «người dùng không có quyền». Dù chọn phản hồi HTTP nào, quyết định thực thi vẫn phải từ chối an toàn.
+When a mandatory context source is unavailable, the system needs an explicit failure policy: for sensitive operations, **never turn timeouts into `allow`**. Return a temporary failure when data is insufficient to decide rather than conflating "missing data" with "user lacks permission". Regardless of HTTP status choice, execution must fail closed.
 
-## 8. TOCTOU: thời điểm kiểm tra khác thời điểm thực thi
+## 8. TOCTOU: Time of Check Differs From Time of Use
 
-**TOCTOU** (*Time-of-check to time-of-use*) là lỗi khi điều kiện được kiểm tra ở thời điểm A, nhưng thay đổi trước lúc thao tác ở thời điểm B.
+**TOCTOU** (*Time-of-check to time-of-use*) occurs when a condition is checked at time A, yet changes before the operation executes at time B.
 
-Ví dụ:
+Example:
 
 ```text
-16:59:59.900  RS kiểm tra "đang trong giờ phê duyệt" -> Allow
-17:00:00.020  Transaction bị trì hoãn, cuối ca đã đến
-17:00:00.300  RS ghi "APPROVED" dù policy yêu cầu trước 17:00
+16:59:59.900  RS checks "within approval hours" -> Allow
+17:00:00.020  Transaction delayed; shift ends
+17:00:00.300  RS writes "APPROVED" even though policy requires before 17:00
 ```
 
-Trước khi xử lý, phải quy định **mốc thời gian nào là mốc quyết định có hiệu lực**: nhận request, bắt đầu giao dịch, thực hiện thay đổi trạng thái hay commit. Các hệ thống tài chính và quản trị thường cần kiểm tra gần điểm thực hiện có hiệu lực và ghi lại thời điểm đó vào audit.
+Before processing, specify **which timestamp is the effective decision point**: request receipt, transaction start, state transition, or commit. Financial and governance systems often need checks close to the effective execution point and record that timestamp in audits.
 
-Cách giảm rủi ro:
+Mitigations:
 
-1. Với trạng thái tài nguyên cạnh tranh, sử dụng **transaction, row lock, optimistic locking** hoặc cập nhật có điều kiện (`WHERE status = 'PENDING' AND version = ?`).
-2. Với thời gian, đánh giá sát điểm commit theo quy định nghiệp vụ; cân nhắc kiểm soát thời gian ở cùng tầng phát sinh thay đổi hoặc đưa thời điểm quyết định vào transaction.
-3. Nếu policy hoặc thông tin ca trực có thể đổi trong lúc giao dịch, quy định cách kiểm tra lại/khóa phiên bản hoặc từ chối yêu cầu đang chờ quá lâu.
-4. Với thao tác bất đồng bộ, **không dùng kết quả `allow` từ lúc enqueue như quyền vĩnh viễn**. Worker cần có khả năng đánh giá lại policy/authorization khi xử lý, hoặc sử dụng một ủy quyền có giới hạn và ràng buộc cụ thể theo thiết kế.
+1. For concurrent resource states, use **transactions, row locks, optimistic locking**, or conditional updates (`WHERE status = 'PENDING' AND version = ?`).
+2. For time checks, evaluate close to commit per business rules; consider enforcing time checks in the same layer making the mutation or capturing the decision timestamp inside the transaction.
+3. If policies or shift info can change mid-transaction, specify re-validation/version pinning or rejecting requests stalled too long.
+4. For asynchronous operations, **never treat an `allow` decision at enqueue time as permanent permission**. Workers must re-evaluate policy/authorization when executing, or use a narrowly scoped, time-bound delegation per design.
 
-Một điểm kiểm tra đúng ở API gateway chưa đủ nếu backend xử lý hàng đợi sau nhiều giờ. Cần xác định ranh giới giữa **được phép yêu cầu** và **được phép thực hiện**.
+An accurate check at an API gateway is insufficient if a backend processes a queue hours later. Clearly separate **permitted to request** from **permitted to execute**.
 
-## 9. Context và step-up authentication
+## 9. Context and Step-Up Authentication
 
-**Step-up authentication** thường xuất hiện khi quyền phụ thuộc độ nhạy cảm và mức bảo đảm xác thực của giao dịch. Ví dụ:
+**Step-up authentication** typically appears when permissions depend on transaction sensitivity and authentication assurance level. Example:
 
-- Xem lịch sử thanh toán: scope `payments:read` và quyền trên tài khoản là đủ.
-- Phê duyệt dưới 100 triệu VND: ngoài quyền cơ bản, yêu cầu đúng ca trực.
-- Phê duyệt trên 100 triệu VND: ngoài các điều kiện trên, yêu cầu xác thực mạnh và **mới** trong 5 phút.
+- View payment history: scope `payments:read` and account rights suffice.
+- Approve under 100 million VND: in addition to base rights, requires matching shift.
+- Approve over 100 million VND: in addition to the above, requires strong authentication **fresh** within 5 minutes.
 
-Trong OIDC, OP có thể phát hành ID token có:
+In OIDC, the OP can issue an ID token containing:
 
-- `auth_time`: người dùng được xác thực khi nào;
-- `acr`: lớp ngữ cảnh xác thực theo hợp đồng OP–client;
-- `amr`: các phương thức xác thực được ghi nhận.
+- `auth_time`: when the user authenticated;
+- `acr`: Authentication Context Class Reference per OP–client contract;
+- `amr`: Authentication Methods References recorded.
 
-Ứng dụng có thể yêu cầu `max_age`, `acr_values` trong luồng OIDC rồi **kiểm tra kết quả thực sự**; gửi yêu cầu ACR không có nghĩa OP chắc chắn đã đáp ứng. `acr` và `amr` cần được hiểu theo hợp đồng với OP, không suy diễn «mạnh» chỉ từ tên chuỗi.
+Applications can request `max_age`, `acr_values` in the OIDC flow and then **verify the actual outcome**; requesting an ACR does not guarantee the OP satisfied it. `acr` and `amr` must be interpreted per OP contract, never assuming "strong" solely from string names.
 
-Để dùng assurance vào quyền API, client và AS/RS phải có cơ chế liên kết bằng chứng đã xác minh với đúng người dùng, client, phiên và hành động; ví dụ access token theo profile chứa context đáng tin hoặc phản hồi introspection được xác minh. Không gửi trực tiếp ID token của RP cho RS để thay thế access token.
+To use assurance in API authorization, client and AS/RS must have a mechanism binding verified evidence to the exact user, client, session, and action; such as profile-defined access token claims carrying trusted context or verified introspection responses. Never send the RP's ID token directly to the RS in place of an access token.
 
-Nếu RS quyết định mức token hiện tại chưa đủ, một hệ thống được tích hợp phù hợp có thể trả **step-up challenge** theo giao thức hỗ trợ (ví dụ RFC 9470), thay vì tự tạo một header tin cậy do client đặt. Sau step-up, RS vẫn phải kiểm tra **scope, audience, tenant, trạng thái tài nguyên và cửa sổ thời gian**; xác thực mạnh không tự cấp quyền nghiệp vụ.
+If the RS decides the current token level is insufficient, an appropriately integrated system can return a **step-up challenge** per supported protocol (e.g., RFC 9470), rather than inventing a trusted client-set header. After step-up, the RS must still verify **scope, audience, tenant, resource state, and time window**; strong authentication does not by itself grant business permissions.
 
-## 10. Phòng chống lạm dụng context và token
+## 10. Preventing Context and Token Abuse
 
-| Lỗi | Hệ quả | Biện pháp |
+| Flaw | Consequence | Mitigation |
 | --- | --- | --- |
-| Tin `now`, `timezone` do frontend gửi | Client vượt giờ cấm bằng cách đổi request | Lấy thời gian từ server; quy tắc giờ theo cấu hình nghiệp vụ |
-| Tin `tenantId`, `ownerId` từ body | Đọc/sửa tài nguyên tenant khác (BOLA/IDOR) | Đọc thuộc tính tài nguyên thật và so với principal đã xác minh |
-| Coi `exp` chưa hết hạn là đủ quyền | Tiếp tục cho phép sau khi lịch/role đổi | Kiểm tra policy động và cơ chế thu hồi/đồng bộ quyền |
-| Cache `allow` quá lâu | Quyết định cũ tồn tại sau giờ đóng hoặc thu hồi | TTL theo mốc policy, invalidation, không cache thao tác nhạy cảm |
-| Dùng `iat` để chứng minh MFA vừa xong | Token mới nhưng xác thực có thể cũ | Dùng `auth_time` từ ngữ cảnh OIDC đã xác minh |
-| Tin `X-Forwarded-For` hoặc GPS do client khai | Giả vị trí/dải mạng được phép | Thiết lập trust boundary với proxy, nguồn định vị và attestation phù hợp |
-| Tin `amr=["pwd","otp"]` là đủ mọi mức bảo đảm | Phương thức có thể không đáp ứng chính sách rủi ro | Thỏa thuận nghĩa `acr`/assurance; xác minh kết quả step-up |
-| Dùng ID token hoặc access token sai `aud` | Token dành cho hệ thống khác bị sử dụng sai | Kiểm tra loại token, issuer, audience ở từng RS |
-| Bearer token bị đánh cắp và dùng lại trước `exp` | Kẻ tấn công lạm dụng quyền đang có | HTTPS, token sống ngắn, bảo vệ lưu trữ, thu hồi và sender-constrained token khi cần |
-| Xét policy trước khi xử lý bất đồng bộ nhiều giờ | Dữ liệu/thời gian thay đổi trước lúc thực thi | Đánh giá lại tại thời điểm thực hiện hoặc giới hạn ủy quyền cụ thể |
-| Không ghi lý do từ chối | Khó phát hiện policy sai hoặc truy cập bất thường | Audit quyết định, mốc giờ, nguồn context, policy version; không ghi raw token |
+| Trusting frontend-sent `now`, `timezone` | Client bypasses restricted hours by editing request | Use server time; apply business-configured time zone rules |
+| Trusting `tenantId`, `ownerId` from body | Read/edit another tenant's resources (BOLA/IDOR) | Read actual resource attributes and compare to verified principal |
+| Treating unexpired `exp` as sufficient permission | Continues allowing after schedule/role change | Dynamic policy evaluation and revocation/sync mechanisms |
+| Caching `allow` too long | Stale decisions outlive closing time or revocation | Bound TTL to policy boundaries, invalidation, skip cache on sensitive ops |
+| Using `iat` to prove recent MFA | Fresh token yet underlying authentication may be old | Use `auth_time` from verified OIDC context |
+| Trusting client-asserted `X-Forwarded-For` or GPS | Spoofs permitted location/network range | Establish proxy trust boundaries, authoritative location, and attestation |
+| Assuming `amr=["pwd","otp"]` meets every assurance level | Methods may not satisfy risk policy | Agree on `acr`/assurance meanings; verify step-up result |
+| Using ID token or wrong-`aud` access token | Token meant for another system misused | Verify token type, issuer, audience at each RS |
+| Stolen bearer token replayed before `exp` | Attacker abuses active permissions | HTTPS, short-lived tokens, storage protection, revocation, sender-constrained tokens as needed |
+| Checking policy hours before async execution | Data/time changes before execution | Re-evaluate at execution time or constrain delegation specifically |
+| Not logging denial reasons | Hard to spot broken policies or anomalous access | Audit decision, timestamp, context source, policy version; never log raw tokens |
 
-Token dạng **bearer** có thể bị sử dụng bởi bất kỳ ai nắm giữ nó trong phạm vi các điều kiện chấp nhận. Với rủi ro cao, có thể cân nhắc **DPoP hoặc mTLS** để ràng buộc token với khóa của bên sử dụng và chống một số trường hợp token bị phát lại. Tuy nhiên, các cơ chế này **không thay thế** việc kiểm tra context, scope và quyền trên tài nguyên.
+**Bearer** tokens can be used by anyone holding them within accepted conditions. For high risk, consider **DPoP or mTLS** to bind tokens to the user's key and defeat basic token replay. However, these mechanisms **do not replace** context, scope, and resource permission checks.
 
-## 11. Thiết kế kiểm thử cho authorization theo thời gian
+## 11. Designing Tests for Time-Based Authorization
 
-Kiểm thử nên bao quát **điểm biên thời gian, nguồn context và thay đổi đồng thời**, không chỉ happy path.
+Tests should cover **time boundaries, context sources, and concurrent changes**, not merely happy paths.
 
-| Trường hợp kiểm thử | Đầu vào/giả định | Kết quả kỳ vọng |
+| Test Case | Input / Assumption | Expected Outcome |
 | --- | --- | --- |
-| Bắt đầu ca | 09:00:00, ngày làm việc, mọi điều kiện khác đạt | Allow |
-| Ngay trước ca | 08:59:59.999 | Deny |
-| Ngay trước kết thúc | 16:59:59.999 | Allow nếu điều kiện khác đạt |
-| Đúng giờ kết thúc | 17:00:00 | Deny |
-| Cuối tuần/ngày nghỉ | 10:00 thứ Bảy hoặc ngày nghỉ đã cấu hình | Deny |
-| Token hết hạn | `now >= exp` dù trong ca | 401 hoặc lỗi token không hợp lệ theo giao thức |
-| Token chưa tới `nbf` | `now < nbf` dù trong ca | Từ chối token |
-| Quyền bị rút giữa ca | Token còn hạn nhưng quyền hiện hành đã bị thu hồi | Deny theo chính sách cập nhật |
-| Sai tenant | Scope đúng, giao dịch thuộc tenant khác | Deny |
-| Đối tượng đổi trạng thái | Giao dịch không còn `PENDING` | Deny |
-| Context quan trọng bị thiếu | Service kiểm tra ca trực không phản hồi | Không thực thi; lỗi an toàn đã định nghĩa |
-| Chỉ có bằng chứng xác thực cũ | ACR đủ nhưng `auth_time` quá ngưỡng | Yêu cầu step-up hoặc deny |
-| Client sửa giờ/địa chỉ IP | Payload chứa `now` giả và `X-Forwarded-For` tự khai | Quyết định không thay đổi vì đầu vào không đáng tin |
-| Cache qua ranh giới giờ | `allow` cache lúc 16:59:59, request lúc 17:00 | Deny |
-| Race hai yêu cầu | Cùng phê duyệt một giao dịch `PENDING` | Tối đa một lần chuyển trạng thái hợp lệ |
-| Xử lý queue bị trì hoãn | Job enqueue trong ca, chạy sau giờ đóng | Theo policy tại thời điểm thực thi, không tự động allow |
-| Múi giờ khác nhau | Server đặt UTC, nghiệp vụ dùng `Asia/Ho_Chi_Minh` | Kết quả nhất quán theo múi giờ nghiệp vụ |
+| Shift start | 09:00:00, business day, all other conditions met | Allow |
+| Just before shift | 08:59:59.999 | Deny |
+| Just before end | 16:59:59.999 | Allow if other conditions pass |
+| Exact end time | 17:00:00 | Deny |
+| Weekend / holiday | 10:00 Saturday or configured holiday | Deny |
+| Expired token | `now >= exp` even during shift | 401 or invalid token error per protocol |
+| Token before `nbf` | `now < nbf` even during shift | Reject token |
+| Permission revoked mid-shift | Unexpired token, yet current entitlement revoked | Deny per updated policy |
+| Wrong tenant | Right scope, transaction belongs to another tenant | Deny |
+| Object changed state | Transaction no longer `PENDING` | Deny |
+| Critical context missing | Shift-checking service unresponsive | Do not execute; defined safe error |
+| Only stale auth evidence | Sufficient ACR, yet `auth_time` past threshold | Require step-up or deny |
+| Client spoofs time/IP | Payload contains fake `now` and self-asserted `X-Forwarded-For` | Decision unchanged because input is untrusted |
+| Cache across time boundary | `allow` cached at 16:59:59, request at 17:00 | Deny |
+| Concurrent request race | Two simultaneous approvals on one `PENDING` transaction | At most one valid state transition |
+| Delayed queue processing | Job enqueued during shift, executes after closing | Evaluated per policy at execution time, not auto-allowed |
+| Differing time zones | Server in UTC, business uses `Asia/Ho_Chi_Minh` | Consistent results in business time zone |
 
-Trong test, nên **inject `Clock` cố định** để kiểm tra chính xác mốc biên; không phụ thuộc thời gian thực rồi `sleep`. Kiểm tra thêm thời điểm DST tại vùng có đổi giờ, thời hạn ủy quyền qua nửa đêm, chính sách theo ngày lễ, clock skew và độ trễ khi thay đổi policy. Với các hành động quan trọng, log kiểm toán phải đủ dữ liệu để giải thích *vì sao* `allow`/`deny` ở thời điểm đó.
+In tests, **inject a fixed `Clock`** to verify exact boundaries; never rely on wall-clock time and `sleep`. Also test DST transitions in regions with clock shifts, delegations spanning midnight, holiday rules, clock skew, and policy update propagation latency. For critical actions, audit logs must contain enough data to explain *why* `allow`/`deny` happened at that timestamp.
 
-## 12. Checklist áp dụng trong hệ thống token bảo mật
+## 12. Checklist for Applying in Token Security Systems
 
-Trước khi đưa authorization theo thời gian hoặc context vào production, hãy xác nhận:
+Before deploying time- or context-based authorization to production, confirm:
 
-1. **Định nghĩa policy:** Subject, action, resource, môi trường và từng điều kiện phải rõ, có thứ tự ưu tiên hoặc phương pháp kết hợp minh bạch.
-2. **Xác minh token:** RS kiểm tra đúng issuer, audience, thời hạn, loại token, scope và ràng buộc sender nếu có; không nhận ID token làm access token.
-3. **Nguồn context:** Mỗi thuộc tính có nguồn có thẩm quyền, độ mới và phương án xử lý khi thiếu dữ liệu. Không tin giờ, quyền hoặc posture do client tự khai.
-4. **Múi giờ:** Quy định `ZoneId`, ranh giới khoảng thời gian, ngày nghỉ và các trường hợp lịch qua đêm/DST; dùng đồng hồ server.
-5. **Quyền trên tài nguyên:** Luôn kiểm tra owner, tenant, hạn mức và trạng thái hiện tại bên cạnh scope.
-6. **Độ mới của xác thực:** Với thao tác rủi ro, có chính sách assurance và `auth_time` từ nguồn OIDC tin cậy; phân biệt thời điểm token phát hành.
-7. **Thu hồi/cập nhật:** Nêu rõ mức trễ chấp nhận được khi role, ca trực hoặc policy đổi; giới hạn TTL cache theo thời điểm điều kiện hết hiệu lực.
-8. **Chống race và replay:** Kiểm soát TOCTOU, cập nhật đồng thời, chống dùng lại token/giao dịch theo rủi ro; xét lại quyền khi chạy job bất đồng bộ.
-9. **Audit và kiểm thử:** Ghi quyết định cùng thời điểm, policy version và lý do; kiểm thử biên thời gian, tenant, context thiếu và các trường hợp thu hồi.
+1. **Policy definition:** Subject, action, resource, environment, and each condition are explicit, with transparent precedence or combining rules.
+2. **Token verification:** RS validates issuer, audience, expiration, token type, scope, and sender bindings if any; never accepts ID tokens as access tokens.
+3. **Context sources:** Each attribute has an authoritative source, freshness requirement, and missing-data handling plan. Never trust client-asserted time, permissions, or posture.
+4. **Time zones:** Specify `ZoneId`, interval bounds, holidays, and overnight/DST calendar rules; use server clock.
+5. **Resource permissions:** Always verify owner, tenant, limits, and current state alongside scope.
+6. **Authentication freshness:** For high-risk actions, enforce assurance and `auth_time` policies from trusted OIDC sources; distinguish token issuance time.
+7. **Revocation/updates:** Define acceptable latency when roles, shifts, or policies change; cap cache TTL to when conditions expire.
+8. **Race and replay prevention:** Control TOCTOU, concurrent updates, token/transaction replay per risk; re-evaluate rights when running async jobs.
+9. **Auditing and testing:** Log decisions with timestamps, policy versions, and reasons; test time boundaries, tenants, missing context, and revocation scenarios.
 
-## Tổng kết
+## Summary
 
-**Authorization theo thời điểm hoặc context** yêu cầu resource server (hoặc policy engine đáng tin) đánh giá quyền **khi thực hiện hành động**, dựa trên token hợp lệ **và** các thuộc tính hiện hành của chủ thể, tài nguyên, thời gian và môi trường. Claim `exp`/`nbf` giới hạn thời hạn sử dụng token; chúng không thay thế khung giờ nghiệp vụ, trạng thái tài nguyên hoặc chính sách thu hồi. Để có quyết định đúng trong OAuth 2.0/OIDC, cần xác minh issuer/audience/scope, sử dụng nguồn context có thẩm quyền, xử lý cache và TOCTOU, và kết hợp step-up authentication khi cần nhưng không nhầm xác thực mạnh với quyền thực hiện hành động.
+**Time- or context-based authorization** requires the resource server (or trusted policy engine) to evaluate permissions **when the action executes**, based on a valid token **and** current attributes of the subject, resource, time, and environment. Claims `exp`/`nbf` bound token usability lifetime; they do not replace business time windows, resource state, or revocation policies. Making sound decisions in OAuth 2.0/OIDC requires verifying issuer/audience/scope, using authoritative context sources, handling caching and TOCTOU, and combining step-up authentication when needed without confusing strong authentication with permission to act.
 
-**Tài liệu tìm hiểu thêm:** RFC 6749 (OAuth 2.0), RFC 6750 (Bearer Token Usage), RFC 7662 (Token Introspection), RFC 7009 (Token Revocation), RFC 8725 (JWT Best Current Practices), RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens), RFC 9700 (OAuth 2.0 Security Best Current Practice), RFC 9470 (OAuth 2.0 Step Up Authentication Challenge Protocol), OpenID Connect Core và NIST SP 800-162 (Guide to Attribute Based Access Control).
+**Further Reading:** RFC 6749 (OAuth 2.0), RFC 6750 (Bearer Token Usage), RFC 7662 (Token Introspection), RFC 7009 (Token Revocation), RFC 8725 (JWT Best Current Practices), RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens), RFC 9700 (OAuth 2.0 Security Best Current Practice), RFC 9470 (OAuth 2.0 Step Up Authentication Challenge Protocol), OpenID Connect Core, and NIST SP 800-162 (Guide to Attribute Based Access Control).

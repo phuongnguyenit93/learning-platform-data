@@ -1,21 +1,21 @@
-# Đổi token cho audience khác
+# Exchanging Tokens for a Different Audience
 
-Trong kiến trúc nhiều service, một client có thể nhận access token để gọi `order-api` nhưng sau đó cần gọi `payments-api` hoặc `inventory-api`. Chuyển nguyên token ban đầu sang API khác có thể vi phạm audience: token được phát hành cho một resource server không tự động hợp lệ ở resource server khác. **Token exchange** giải quyết tình huống này bằng cách yêu cầu Authorization Server (AS) xác minh token/ngữ cảnh đầu vào và phát hành một token mới dành cho đích sử dụng được cho phép.
+In a multi-service architecture, a client may receive an access token to call `order-api` and later need to call `payments-api` or `inventory-api`. Forwarding the original token as-is to another API can violate audience restrictions: a token issued for one resource server is not automatically valid at another resource server. **Token exchange** solves this scenario by requesting that the Authorization Server (AS) verify the input token/context and issue a new token for the permitted target usage.
 
-Bài **Đổi token cho audience khác** thuộc chương **Token exchange** của mô-đun **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung gắn với mô hình tin cậy và vòng đời token: phân biệt JWT, opaque token, access token, refresh token; hiểu claims, scope, audience; xác minh, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại trong OAuth 2.0/OIDC.
+The lesson **Exchanging Tokens for a Different Audience** belongs to the **Token exchange** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Its content connects to trust models and token lifecycles: distinguishing JWT, opaque token, access token, and refresh token; understanding claims, scope, and audience; and verification, storage, revocation, and preventing stolen or replayed tokens in OAuth 2.0/OIDC.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao token dành cho API A không thể tự động dùng gọi API B.
-- Mô tả grant Token Exchange trong **RFC 8693**, bao gồm `subject_token`, `actor_token`, `audience`, `resource` và `scope`.
-- Phân biệt **impersonation** và **delegation**, nhận diện chủ thể và tác nhân trong chuỗi gọi service.
-- Thiết kế chính sách cấp token mới theo audience và quyền tối thiểu.
-- Xác minh token đích, xử lý token hết hạn/bị thu hồi và kiểm soát việc exchange nhiều hop.
-- Tránh các lỗi như tin audience do client tự chọn, tự sửa JWT, đổi token thành quyền rộng hơn hoặc dùng ID/refresh token sai mục đích.
+- Explain why a token intended for API A cannot automatically be used to call API B.
+- Describe the Token Exchange grant in **RFC 8693**, including `subject_token`, `actor_token`, `audience`, `resource`, and `scope`.
+- Distinguish **impersonation** and **delegation**, identifying the subject and actor across a service call chain.
+- Design issuance policies for new tokens based on audience and least privilege.
+- Verify target tokens, handle expired/revoked tokens, and control multi-hop exchange.
+- Avoid mistakes such as trusting a client-chosen audience, modifying a JWT yourself, exchanging a token for broader permissions, or misusing ID/refresh tokens.
 
-## 1. Vì sao phải đổi token khi audience khác?
+## 1. Why must tokens be exchanged when the audience differs?
 
-Giả sử người dùng đăng nhập và nhận access token `T1` để gọi `order-api`:
+Suppose a user logs in and receives access token `T1` to call `order-api`:
 
 ```json
 {
@@ -27,7 +27,7 @@ Giả sử người dùng đăng nhập và nhận access token `T1` để gọi
 }
 ```
 
-Sau khi xử lý đơn hàng, `order-api` cần yêu cầu `payments-api` tạo giao dịch. Dù chữ ký `T1` hợp lệ, `payments-api` phải kiểm tra audience của chính nó. Vì `aud` chỉ chứa `order-api`, token không được chấp nhận để gọi `payments-api`.
+After processing the order, `order-api` needs to ask `payments-api` to create a transaction. Even if the signature of `T1` is valid, `payments-api` must check its own audience. Because `aud` only contains `order-api`, the token is not accepted to call `payments-api`.
 
 ```mermaid
 sequenceDiagram
@@ -37,66 +37,66 @@ sequenceDiagram
     participant A as Authorization Server
     participant P as payments-api
     C->>O: Request + T1 (aud=order-api)
-    Note over O: T1 hợp lệ cho order-api
-    O->>P: Không được relay T1 như token của payments-api
-    P-->>O: Từ chối nếu aud không chứa payments-api
+    Note over O: T1 is valid for order-api
+    O->>P: Must not relay T1 as a token for payments-api
+    P-->>O: Rejects if aud does not contain payments-api
     O->>A: Token Exchange: subject_token=T1, audience=payments-api
-    Note over A: Xác minh T1, client/actor và policy exchange
+    Note over A: Verify T1, client/actor, and exchange policy
     A-->>O: T2 (aud=payments-api, scope=payments:charge)
     O->>P: POST /charges + Bearer T2
-    Note over P: Xác minh T2 và quyền với giao dịch
-    P-->>O: Kết quả hoặc từ chối
+    Note over P: Verify T2 and authorization for the transaction
+    P-->>O: Result or rejection
 ```
 
-**Token exchange không phải thao tác sửa claim `aud` trong JWT.** AS xác minh token đầu vào, kiểm tra client được phép đổi token cho resource đích hay không, rồi phát hành một token mới theo policy. Token mới có thể có audience, scope, lifetime, định dạng và thông tin actor/subject phù hợp với downstream.
+**Token exchange is not the operation of editing the `aud` claim inside a JWT.** The AS verifies the input token, checks whether the client is permitted to exchange the token for the target resource, and then issues a new token according to policy. The new token can have an audience, scope, lifetime, format, and actor/subject information appropriate for downstream.
 
-Nếu `order-api` tự giải mã JWT, thay `aud` từ `order-api` thành `payments-api` rồi ký bằng một khóa bất kỳ, `payments-api` phải từ chối vì chữ ký không thuộc issuer tin cậy. Ngay cả khi service có khóa ký riêng, việc tự phát hành token không được AS ủy quyền vẫn không tạo thành OAuth Token Exchange.
+If `order-api` decodes the JWT itself, changes `aud` from `order-api` to `payments-api`, and signs it with an arbitrary key, `payments-api` must reject it because the signature does not belong to a trusted issuer. Even if a service has its own signing key, self-issuing a token not authorized by the AS still does not constitute OAuth Token Exchange.
 
-## 2. Audience, resource và scope là ba yếu tố khác nhau
+## 2. Audience, resource, and scope are three distinct factors
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| **Audience (`aud`)** | Resource server được phép nhận token | `payments-api` |
-| **Resource (`resource`)** | Định danh URI của tài nguyên đích trong yêu cầu OAuth | `https://api.example.com/payments` |
-| **Scope (`scope`)** | Hành động/phạm vi quyền token mới được cấp | `payments:charge` |
+| **Audience (`aud`)** | Resource server permitted to receive the token | `payments-api` |
+| **Resource (`resource`)** | URI identifier of the target resource in the OAuth request | `https://api.example.com/payments` |
+| **Scope (`scope`)** | Actions/permission boundaries granted to the new token | `payments:charge` |
 
-Audience trả lời **token dành cho ai**; scope trả lời **token được cấp quyền gì**. Một token có `aud=payments-api` nhưng chỉ `payments:read` vẫn không được dùng để tạo charge. Một token có `payments:charge` nhưng audience chỉ là `order-api` cũng không được `payments-api` chấp nhận.
+Audience answers **who the token is intended for**; scope answers **what permissions the token is granted**. A token with `aud=payments-api` but only `payments:read` still cannot be used to create a charge. A token with `payments:charge` whose audience is only `order-api` is also not accepted by `payments-api`.
 
-`aud` trong access token là claim được resource server kiểm tra. Tham số `audience` trong Token Exchange là yêu cầu về bên nhận token mới; AS phải đối chiếu yêu cầu đó với chính sách. `resource` theo RFC 8707 có thể xác định URI của resource server. Không phải AS nào cũng hỗ trợ cùng một tập tham số; phải theo tài liệu và cấu hình của AS.
+`aud` in an access token is a claim checked by the resource server. The `audience` parameter in Token Exchange is a request for the recipient of the new token; the AS must evaluate that request against policy. `resource` per RFC 8707 can identify the URI of the resource server. Not every AS supports the same set of parameters; you must follow the AS documentation and configuration.
 
-Ví dụ ma trận quyền:
+Example permission matrix:
 
-| Token | Audience | Scope | API được nhận |
+| Token | Audience | Scope | Accepted by API |
 |---|---|---|---|
 | `T1` | `order-api` | `orders:read` | `order-api` |
 | `T2` | `payments-api` | `payments:charge` | `payments-api` |
 | `T3` | `inventory-api` | `inventory:reserve` | `inventory-api` |
 
-Token có nhiều audience có thể được phát hành nếu AS cho phép, nhưng làm rộng phạm vi sử dụng khi token bị lộ. Khi các API có ranh giới tin cậy và quyền khác nhau, token riêng theo audience thường dễ giới hạn rủi ro hơn.
+A token with multiple audiences can be issued if the AS allows it, but it widens the blast radius if the token is leaked. When APIs have different trust boundaries and permissions, separate per-audience tokens are usually easier to bound in risk.
 
-## 3. OAuth 2.0 Token Exchange theo RFC 8693
+## 3. OAuth 2.0 Token Exchange per RFC 8693
 
-**OAuth 2.0 Token Exchange** được định nghĩa trong RFC 8693. Nó cho phép một client trình token đầu vào và yêu cầu AS phát hành token mới với ngữ cảnh sử dụng khác theo policy. Grant type có giá trị:
+**OAuth 2.0 Token Exchange** is defined in RFC 8693. It allows a client to present an input token and ask the AS to issue a new token with a different usage context according to policy. The grant type value is:
 
 ```text
 urn:ietf:params:oauth:grant-type:token-exchange
 ```
 
-Các tham số chính:
+Key parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `grant_type` | Chỉ định Token Exchange grant |
-| `subject_token` | Token đại diện cho chủ thể mà quyền truy cập gắn với |
-| `subject_token_type` | Kiểu token của `subject_token` |
-| `actor_token` | Token đại diện cho tác nhân đang hành động thay mặt subject, nếu luồng dùng actor token |
-| `actor_token_type` | Kiểu token của `actor_token` |
-| `requested_token_type` | Kiểu token client mong AS phát hành, ví dụ access token |
-| `audience` | Một hoặc nhiều định danh audience đích được yêu cầu |
-| `resource` | URI của resource đích được yêu cầu |
-| `scope` | Scope mong muốn của token mới |
+| `grant_type` | Specifies the Token Exchange grant |
+| `subject_token` | Token representing the subject to which access rights are attached |
+| `subject_token_type` | Token type of `subject_token` |
+| `actor_token` | Token representing the actor acting on behalf of the subject, if the flow uses an actor token |
+| `actor_token_type` | Token type of `actor_token` |
+| `requested_token_type` | Token type the client wants the AS to issue, e.g., access token |
+| `audience` | One or more requested target audience identifiers |
+| `resource` | Requested URI of the target resource |
+| `scope` | Desired scope of the new token |
 
-Các token type phổ biến được định danh bằng URN, ví dụ:
+Common token types are identified by URNs, for example:
 
 ```text
 urn:ietf:params:oauth:token-type:access_token
@@ -105,16 +105,16 @@ urn:ietf:params:oauth:token-type:id_token
 urn:ietf:params:oauth:token-type:jwt
 ```
 
-Không phải mọi AS hỗ trợ mọi token type hoặc mọi loại subject/actor token. Trong API resource server thông thường, client thường yêu cầu **access token**; không mặc định yêu cầu refresh token hay ID token.
+Not every AS supports every token type or every kind of subject/actor token. In typical resource server APIs, clients usually request an **access token**; they do not request a refresh token or ID token by default.
 
-### 3.1. Subject token và actor token
+### 3.1. Subject token and actor token
 
-Hai tham số có vai trò khác nhau:
+The two parameters play different roles:
 
-- **Subject token** đại diện cho chủ thể mà quyền truy cập liên quan tới, ví dụ người dùng `user-42`.
-- **Actor token** đại diện cho ứng dụng/service đang thực hiện hành động thay mặt subject, ví dụ `order-api`.
+- **Subject token** represents the subject to whom the access rights pertain, for example user `user-42`.
+- **Actor token** represents the application/service performing the action on behalf of the subject, for example `order-api`.
 
-Ví dụ người dùng yêu cầu tạo đơn. `order-api` xử lý và gọi `payments-api` theo quyền được ủy quyền. Token mới có thể mang ngữ cảnh subject là người dùng và actor là service, nếu AS và token profile hỗ trợ mô hình đó:
+For example, a user requests creating an order. `order-api` processes it and calls `payments-api` under delegated authority. The new token can carry a context where the subject is the user and the actor is the service, if the AS and token profile support that model:
 
 ```text
 subject = user-42
@@ -123,22 +123,22 @@ target  = payments-api
 action  = payments:charge
 ```
 
-Actor token là tham số tùy chọn trong RFC 8693. Việc có cần gửi hay không phụ thuộc policy của AS và mô hình delegation. Client gọi token endpoint vẫn phải **xác thực chính mình**; AS cần phân biệt client đang xin đổi token với subject và actor được mô tả trong request.
+`actor_token` is an optional parameter in RFC 8693. Whether it needs to be sent depends on AS policy and the delegation model. The client calling the token endpoint must still **authenticate itself**; the AS needs to distinguish the client requesting the exchange from the subject and actor described in the request.
 
-### 3.2. Impersonation và delegation
+### 3.2. Impersonation and delegation
 
-| Mô hình | Chủ thể hành động | Ý nghĩa |
+| Model | Acting principal | Meaning |
 |---|---|---|
-| **Impersonation** | Service được phép hành động như subject | Downstream có thể nhìn thấy subject mà không giữ đầy đủ thông tin actor, tùy token profile |
-| **Delegation** | Service hành động thay mặt subject, actor vẫn được biểu diễn | Downstream có thể phân biệt ai là chủ thể và service nào thực hiện |
+| **Impersonation** | Service is permitted to act as the subject | Downstream may see the subject without retaining full actor information, depending on the token profile |
+| **Delegation** | Service acts on behalf of the subject, and the actor remains represented | Downstream can distinguish who the subject is and which service is performing the call |
 
-Trong thực tế, cách thể hiện cụ thể phụ thuộc AS và token profile. JWT có thể dùng claim `act` để biểu diễn actor theo profile tương ứng; không tự suy luận rằng claim này luôn có trong mọi access token. Nếu cần audit, chính sách nên giữ được cả subject, actor, client và ngữ cảnh ủy quyền có thể xác minh.
+In practice, the concrete representation depends on the AS and token profile. A JWT can use the `act` claim to represent the actor according to the corresponding profile; do not assume this claim is always present in every access token. If auditing is required, the policy should preserve the subject, actor, client, and verifiable authorization context.
 
-**Không tự thêm `sub=user-42` vào token client credentials** rồi coi đó là delegation. Việc đại diện người dùng phải được AS chấp thuận từ subject token/authorization context hợp lệ và policy tương ứng.
+**Do not manually add `sub=user-42` to a client credentials token** and treat that as delegation. Acting on behalf of a user must be approved by the AS from a valid subject token/authorization context and the corresponding policy.
 
-## 4. Gửi yêu cầu Token Exchange
+## 4. Sending a Token Exchange request
 
-Giả sử `order-api` đã xác thực với AS và được phép exchange subject token `T1` thành access token dành cho `payments-api`. Ví dụ request dạng form:
+Suppose `order-api` has authenticated with the AS and is permitted to exchange subject token `T1` into an access token for `payments-api`. Example form-encoded request:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -149,20 +149,20 @@ Authorization: Basic <client-authentication>
 grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=<T1>&subject_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&audience=payments-api&scope=payments%3Acharge
 ```
 
-Đây là ví dụ minh họa; client authentication có thể dùng `private_key_jwt`, mTLS hoặc cơ chế khác theo đăng ký tại AS. Không đưa token thật vào shell history, tài liệu, log hay ví dụ chia sẻ. Một số AS dùng `resource` URI theo RFC 8707 thay hoặc bổ sung `audience`; chỉ gửi các tham số được AS hỗ trợ.
+This is an illustrative example; client authentication can use `private_key_jwt`, mTLS, or another mechanism registered with the AS. Do not put real tokens into shell history, documentation, logs, or shared examples. Some AS implementations use a `resource` URI per RFC 8707 instead of or in addition to `audience`; only send parameters supported by the AS.
 
-AS cần xác minh ít nhất:
+The AS needs to verify at least:
 
-1. Client đã xác thực và được phép sử dụng grant Token Exchange.
-2. `subject_token` có nguồn tin cậy, đúng loại, còn hiệu lực và được phép dùng trong exchange.
-3. Nếu có `actor_token`, token actor hợp lệ và quan hệ actor-subject được policy chấp nhận.
-4. Client/actor có quyền yêu cầu audience/resource đích hay không.
-5. Scope yêu cầu có nằm trong tập quyền có thể cấp cho subject/actor/client và resource đích không.
-6. Token mới có lifetime, loại token và ràng buộc bảo mật phù hợp.
+1. The client is authenticated and permitted to use the Token Exchange grant.
+2. `subject_token` comes from a trusted source, has the right type, is still valid, and is allowed to be used in exchange.
+3. If `actor_token` is present, the actor token is valid and the actor-subject relationship is accepted by policy.
+4. Whether the client/actor has permission to request the target audience/resource.
+5. Whether the requested scope falls within the set of permissions grantable to the subject/actor/client and target resource.
+6. The new token has an appropriate lifetime, token type, and security bindings.
 
-### 4.1. Phản hồi từ AS
+### 4.1. Response from the AS
 
-Ví dụ phản hồi thành công:
+Example successful response:
 
 ```json
 {
@@ -174,9 +174,9 @@ Ví dụ phản hồi thành công:
 }
 ```
 
-Các trường cho biết AS đã phát hành token mới, kiểu token, token type và thời hạn còn lại tính bằng giây. Response thực tế có thể có thêm trường theo AS; client phải đọc kết quả theo hợp đồng, không giả định scope trả về luôn giống scope yêu cầu. Nếu scope thực cấp hẹp hơn, client phải sử dụng đúng scope đã cấp hoặc từ chối luồng nếu nghiệp vụ đòi quyền rộng hơn.
+The fields indicate that the AS issued a new token, the issued token type, the token type, and the remaining lifetime in seconds. Actual responses may include additional AS-specific fields; the client must read the result per the contract and must not assume the returned scope always matches the requested scope. If the actually granted scope is narrower, the client must use the granted scope accurately or reject the flow if the business operation requires broader permissions.
 
-Ví dụ claims của `T2` nếu AS phát hành JWT:
+Example claims of `T2` if the AS issues a JWT:
 
 ```json
 {
@@ -193,11 +193,11 @@ Ví dụ claims của `T2` nếu AS phát hành JWT:
 }
 ```
 
-Đây là payload minh họa cho một profile có biểu diễn actor. Cấu trúc claim actor cụ thể phải tuân theo AS/token profile; không được tự thêm claim `act` vào token hoặc xem payload chưa xác minh là sự thật. Nếu AS phát hành opaque token, resource server cần introspection hoặc cơ chế xác minh được AS hỗ trợ thay vì tự giải mã.
+This is an illustrative payload for a profile that represents the actor. The concrete actor claim structure must follow the AS/token profile; do not insert an `act` claim yourself or treat an unverified payload as truth. If the AS issues an opaque token, the resource server needs introspection or a verification mechanism supported by the AS instead of decoding it directly.
 
-### 4.2. Dùng token mới gọi API đích
+### 4.2. Using the new token to call the target API
 
-Sau khi nhận `T2`, `order-api` gọi:
+After receiving `T2`, `order-api` calls:
 
 ```http
 POST /charges HTTP/1.1
@@ -208,36 +208,36 @@ Content-Type: application/json
 {"orderId":"ord-123","amount":250000,"currency":"VND"}
 ```
 
-`payments-api` vẫn phải xác minh issuer, audience `payments-api`, thời hạn, loại access token, scope `payments:charge` và các ràng buộc actor/subject cần thiết. Sau đó backend kiểm tra đơn hàng, merchant, tenant, số tiền, trạng thái và idempotency. Việc AS đã exchange thành công không thay thế authorization tại resource server.
+`payments-api` must still verify the issuer, audience `payments-api`, expiration, access token type, scope `payments:charge`, and required actor/subject constraints. The backend then checks the order, merchant, tenant, amount, status, and idempotency. A successful AS exchange does not replace authorization at the resource server.
 
-## 5. Scope và quyền trong token mới
+## 5. Scope and permissions in the new token
 
-Token exchange không phải cơ chế tăng quyền mặc định. AS có thể cấp token mới với scope hẹp hơn hoặc khác theo policy, nhưng client không thể yêu cầu tùy ý để nhận mọi quyền.
+Token exchange is not a default privilege-escalation mechanism. The AS can issue a new token with a narrower or different scope per policy, but the client cannot arbitrarily request and receive any permission.
 
-Ví dụ:
+Examples:
 
-| Subject token | Yêu cầu exchange | Kết quả hợp lệ theo policy |
+| Subject token | Exchange request | Valid outcome per policy |
 |---|---|---|
-| `T1` có `orders:read`, `aud=order-api` | `aud=payments-api`, `scope=payments:charge` | Có thể bị từ chối nếu subject không có quyền thanh toán |
-| `T1` đại diện user đã được cấp quyền thanh toán | `aud=payments-api`, `scope=payments:charge` | AS có thể cấp scope tương ứng nếu client/actor được phép |
-| `T1` có quyền đọc profile | `aud=payments-api`, `scope=payments:refund` | Từ chối vì không có cơ sở ủy quyền refund |
-| `T1` đã hết hạn hoặc thu hồi | Bất kỳ audience/scope nào | Từ chối exchange |
+| `T1` has `orders:read`, `aud=order-api` | `aud=payments-api`, `scope=payments:charge` | May be rejected if the subject lacks payment permission |
+| `T1` represents a user granted payment permission | `aud=payments-api`, `scope=payments:charge` | AS may grant the corresponding scope if the client/actor is permitted |
+| `T1` only has profile read permission | `aud=payments-api`, `scope=payments:refund` | Rejected because there is no authorization basis for refund |
+| `T1` is expired or revoked | Any audience/scope | Exchange rejected |
 
-Một chính sách bảo thủ có thể yêu cầu:
+A conservative policy may require:
 
-- Scope của token đích nằm trong **giao của quyền subject, quyền actor/client, quyền resource và policy AS**.
-- Quyền nhạy cảm như `payments:refund` cần phê duyệt hoặc workflow riêng, không được suy ra từ `payments:charge`.
-- Token mới không có scope rộng hơn chỉ vì client yêu cầu `scope=admin`.
-- Audience chỉ được chọn trong allowlist hoặc tập resource được policy cho phép; không chấp nhận host/resource tùy ý.
-- Thời hạn token mới không vượt các giới hạn về subject/session/ủy quyền và policy AS.
+- The target token's scope lies within the **intersection of subject permissions, actor/client permissions, resource permissions, and AS policy**.
+- Sensitive permissions such as `payments:refund` require separate approval or workflow and must not be inferred from `payments:charge`.
+- The new token does not receive a broader scope merely because the client requested `scope=admin`.
+- The audience may only be chosen from an allowlist or set of policy-permitted resources; arbitrary hosts/resources are not accepted.
+- The new token's lifetime does not exceed limits on the subject/session/delegation and AS policy.
 
-Không phải hệ thống nào cũng định nghĩa scope theo tập con toán học đơn giản; một số quyền phụ thuộc role, tenant, amount hoặc resource. Khi đó AS cần policy engine phù hợp, và backend vẫn kiểm tra thuộc tính nghiệp vụ cụ thể.
+Not every system defines scopes as simple mathematical subsets; some permissions depend on role, tenant, amount, or resource. In those cases, the AS needs an appropriate policy engine, and the backend still checks specific business attributes.
 
-## 6. Token exchange trong chuỗi service-to-service
+## 6. Token exchange in a service-to-service chain
 
-### 6.1. Đổi token khi một service gọi API khác
+### 6.1. Exchanging tokens when one service calls another API
 
-Luồng cơ bản:
+Basic flow:
 
 ```mermaid
 sequenceDiagram
@@ -253,15 +253,15 @@ sequenceDiagram
     I-->>O: Reservation result
 ```
 
-Ở đây `order-api` có thể đang hành động theo user hoặc theo service identity. AS phải biết mô hình nào đang dùng:
+Here `order-api` may be acting on behalf of a user or under a service identity. The AS must know which model is being used:
 
-- Nếu là **user delegation**, subject token phải đại diện cho user và actor/client được xác minh.
-- Nếu là **machine-to-machine**, client có thể exchange token service theo quyền được cấp hoặc lấy token bằng Client Credentials cho resource đích. Không cần giả tạo user subject.
-- Nếu downstream chỉ cần xác thực `order-api` mà không cần token gốc, có thể cân nhắc service credential riêng hoặc trusted identity context; không bắt buộc exchange cho mọi hop.
+- If it is **user delegation**, the subject token must represent the user and the actor/client is verified.
+- If it is **machine-to-machine**, the client can exchange a service token according to granted permissions or obtain a token via Client Credentials for the target resource. There is no need to fabricate a user subject.
+- If downstream only needs to authenticate `order-api` without needing the original token, a dedicated service credential or trusted identity context can be considered; exchanging on every hop is not mandatory.
 
-### 6.2. Exchange nhiều hop và chuỗi actor
+### 6.2. Multi-hop exchange and actor chains
 
-Ví dụ `order-api` đổi token cho `inventory-api`; sau đó `inventory-api` cần gọi `warehouse-api`. Có thể xuất hiện chuỗi:
+For example, `order-api` exchanges a token for `inventory-api`; then `inventory-api` needs to call `warehouse-api`. A chain may appear:
 
 ```text
 user-42
@@ -270,55 +270,55 @@ user-42
           -> warehouse-api
 ```
 
-Mỗi lần đổi token cần xác định subject, actor hiện tại, resource đích, scope và policy cho phép. Không mặc định token T2 có thể đổi tiếp thành T3 chỉ vì T2 hợp lệ. AS cần quyết định delegation có được tiếp tục, actor nào được thêm, chuỗi actor được giữ ra sao và giới hạn số hop nếu cần.
+Each exchange must identify the subject, current actor, target resource, scope, and permitting policy. Do not assume token `T2` can automatically be exchanged further into `T3` just because `T2` is valid. The AS needs to decide whether delegation can continue, which actor is added, how the actor chain is preserved, and limit the hop count if needed.
 
-Giữ actor context giúp audit thấy service nào thực hiện hành động thay mặt subject. Nếu một token exchange bỏ mất actor chain, downstream có thể chỉ thấy subject và khó truy nguyên. Nếu lưu quá nhiều thông tin actor hoặc claims không cần thiết, token lại tăng dữ liệu và rủi ro riêng tư; chỉ giữ ngữ cảnh cần thiết theo policy.
+Preserving actor context helps audits show which service performed an action on behalf of the subject. If a token exchange drops the actor chain, downstream may only see the subject and struggle to trace accountability. Conversely, storing too much actor data or unnecessary claims bloats the token and increases privacy risk; retain only the context needed by policy.
 
-### 6.3. Impersonation và delegation trong thực tế
+### 6.3. Impersonation and delegation in practice
 
-**Impersonation** thường khiến downstream xử lý request như subject đang trực tiếp gọi. Nó phù hợp một số kiến trúc nhưng giảm khả năng phân biệt actor nếu không có ngữ cảnh bổ sung.
+**Impersonation** often causes downstream to process the request as if the subject were calling directly. It fits certain architectures but reduces the ability to distinguish the actor without supplementary context.
 
-**Delegation** giữ thông tin service hành động thay mặt subject. Downstream có thể áp dụng policy như “user được thanh toán, nhưng chỉ order-api được phép khởi tạo thao tác trong workflow này”. Đây thường là lựa chọn rõ ràng hơn cho audit và kiểm soát nhiều service, nếu AS và resource server hỗ trợ.
+**Delegation** preserves information about the service acting on behalf of the subject. Downstream can enforce policies such as "the user is allowed to pay, but only `order-api` is permitted to initiate the operation in this workflow." This is usually the clearer choice for auditing and multi-service control, if supported by the AS and resource servers.
 
-Không dùng delegation để bỏ qua sự chấp thuận cần thiết của người dùng. AS phải xác định client/actor có quyền thực hiện hành động thay mặt subject hay không và scope nào được phép.
+Do not use delegation to bypass required user consent. The AS must determine whether the client/actor has permission to perform the action on behalf of the subject and which scopes are allowed.
 
-## 7. JWT, opaque token và token type khi exchange
+## 7. JWT, opaque token, and token type during exchange
 
-Token đầu vào và token đầu ra không bắt buộc có cùng định dạng:
+The input token and output token do not have to share the same format:
 
-| Đầu vào | Đầu ra | Cách xử lý |
+| Input | Output | Handling |
 |---|---|---|
-| JWT access token | JWT access token | AS xác minh JWT đầu vào và ký token đích; resource server đích xác minh JWT mới |
-| JWT access token | Opaque access token | AS tạo reference token; resource server introspect |
-| Opaque access token | JWT access token | AS introspect/tra cứu trạng thái đầu vào, sau đó phát JWT đích |
-| Opaque access token | Opaque access token | AS xác minh token đầu vào và phát reference token mới |
+| JWT access token | JWT access token | AS verifies the input JWT and signs the target token; target resource server verifies the new JWT |
+| JWT access token | Opaque access token | AS creates a reference token; resource server introspects it |
+| Opaque access token | JWT access token | AS introspects/looks up the input state, then issues the target JWT |
+| Opaque access token | Opaque access token | AS verifies the input token and issues a new reference token |
 
-**JWT** thường cho phép resource server xác minh chữ ký và claims offline bằng JWKS; cần kiểm tra issuer, audience, expiry, thuật toán, loại token và scope. **Opaque token** không có claims có thể tự tin cậy bằng giải mã; resource server thường dùng introspection hoặc cơ chế AS cung cấp.
+**JWT** generally allows resource servers to verify the signature and claims offline using JWKS; issuer, audience, expiry, algorithm, token type, and scope must be checked. **Opaque tokens** do not expose self-trusted claims via decoding; resource servers typically use introspection or a mechanism provided by the AS.
 
-Token exchange phải phân biệt **token type** đầu vào với mục đích token:
+Token exchange must distinguish the input **token type** from the token's purpose:
 
-- **Access token** là chứng cứ gọi resource server.
-- **Refresh token** dùng với AS để lấy access token mới, không được relay tới API nghiệp vụ. Nếu AS cho phép dùng một loại token cụ thể làm subject token trong exchange, phải tuân theo policy và đặc tả; không coi refresh token là access token.
-- **ID token** xác nhận sự kiện đăng nhập cho client OIDC; không dùng thay access token để gọi API. AS chỉ chấp nhận ID token làm input nếu profile/chính sách exchange cho phép rõ ràng.
+- **Access token** is a credential for calling a resource server.
+- **Refresh token** is used with the AS to obtain a new access token and must not be relayed to business APIs. If the AS allows a specific token type to be used as the subject token in exchange, policy and specification rules must be followed; never treat a refresh token as an access token.
+- **ID token** confirms a login event for an OIDC client; do not use it in place of an access token to call APIs. The AS only accepts an ID token as input if the exchange profile/policy explicitly allows it.
 
-Không chỉ dựa vào định dạng JWT để nhận diện access token: ID token cũng thường là JWT nhưng audience và mục đích khác. Hãy xác minh đúng token profile và loại token.
+Do not rely solely on JWT formatting to identify an access token: an ID token is also typically a JWT, but its audience and purpose differ. Verify the exact token profile and token type.
 
-## 8. Lifetime, cache và thu hồi của token đã exchange
+## 8. Lifetime, caching, and revocation of exchanged tokens
 
-Token đích `T2` có lifetime riêng. Một số AS phát hành T2 ngắn hơn subject token; có AS áp dụng giới hạn theo phiên/ủy quyền nguồn. Client phải dùng `expires_in`/`exp` của token mới và policy AS, không copy `exp` từ T1.
+Target token `T2` has its own lifetime. Some AS implementations issue `T2` shorter-lived than the subject token; some enforce limits based on the source session/grant. The client must use `expires_in`/`exp` of the new token and AS policy rather than copying `exp` from `T1`.
 
-Ví dụ:
+Example:
 
-| Token | Audience | Thời hạn minh họa | Ý nghĩa |
+| Token | Audience | Illustrative lifetime | Meaning |
 |---|---|---:|---|
-| `T1` | `order-api` | 15 phút | Token đầu vào |
-| `T2` | `payments-api` | 5 phút | Token dành cho downstream |
+| `T1` | `order-api` | 15 minutes | Input token |
+| `T2` | `payments-api` | 5 minutes | Downstream token |
 
-Việc T2 ngắn hơn T1 giảm cửa sổ lạm dụng nếu T2 bị lộ, nhưng không bảo đảm T2 tự mất hiệu lực ngay khi T1 bị thu hồi. Tác động thu hồi phụ thuộc AS, token format và cơ chế resource server kiểm tra.
+Making `T2` shorter-lived than `T1` reduces the window of abuse if `T2` is leaked, but does not guarantee `T2` is immediately invalidated when `T1` is revoked. Revocation impact depends on the AS, token format, and the resource server's verification mechanism.
 
-### Cache token exchange
+### Caching exchanged tokens
 
-Có thể cache token mới để giảm tải AS, nhưng cache key phải gắn với ngữ cảnh quyền:
+The new token can be cached to reduce load on the AS, but the cache key must be bound to the authorization context:
 
 ```text
 exchange_cache_key =
@@ -331,62 +331,62 @@ exchange_cache_key =
     + authorization_context_version
 ```
 
-Token cache không được chia sẻ giữa user, actor, tenant, audience hoặc scope khác nhau. TTL phải kết thúc trước `exp` của T2 và không vượt chính sách cache/thu hồi. Không gia hạn sliding TTL chỉ vì cache hit. Với token có sender constraint, cache phải gắn đúng key/certificate của workload và proof phải được tạo/xác minh theo request.
+Cached tokens must not be shared across different users, actors, tenants, audiences, or scopes. TTL must end before `T2`'s `exp` and must not exceed cache/revocation policy. Do not extend sliding TTL solely on cache hits. For sender-constrained tokens, the cache must bind to the workload's exact key/certificate, and proofs must be generated/verified per request.
 
-### Thu hồi và token nguồn
+### Revocation and the source token
 
-Khi T1 bị thu hồi sau khi T2 đã được phát hành, không được mặc định T2 tự động bị thu hồi. Có thể cần:
+When `T1` is revoked after `T2` has been issued, do not assume `T2` is automatically revoked. You may need:
 
-- Access token T2 thời hạn ngắn.
-- AS quản lý quan hệ token nguồn → token đổi và có thể thu hồi/đánh dấu trạng thái liên quan.
-- Introspection hoặc denylist/check trạng thái cho API nhạy cảm.
-- Sự kiện logout/disable user/client được truyền tới hệ thống quản lý session/token.
-- Quy tắc không tiếp tục exchange từ subject/actor token đã hết hạn hoặc bị thu hồi.
+- Short-lived access token `T2`.
+- The AS tracking source-token → exchanged-token relationships and revoking/marking related states.
+- Introspection or a denylist/status check for sensitive APIs.
+- Logout/user-disable/client-disable events propagated to session/token management systems.
+- A rule disallowing further exchanges from expired or revoked subject/actor tokens.
 
-JWT đã ký và được xác minh offline có thể còn được chấp nhận tới `exp` nếu resource server không kiểm tra trạng thái. Opaque T2 qua introspection có thể phản ánh thu hồi sớm hơn, nhưng cache `active=true` cũng tạo cửa sổ stale. Cần đặt mục tiêu **revocation latency** và đo thực tế.
+A signed JWT verified offline may still be accepted until `exp` if the resource server does not check status. An opaque `T2` checked via introspection can reflect revocation sooner, though caching `active=true` also creates a stale window. Set a **revocation latency** target and measure it in practice.
 
-## 9. Bảo vệ endpoint Token Exchange
+## 9. Protecting the Token Exchange endpoint
 
-Token endpoint là điểm nhạy cảm vì có khả năng phát hành chứng cứ truy cập mới. Cần kiểm soát:
+The token endpoint is sensitive because it can mint new access credentials. Controls required:
 
-1. **Client authentication:** chỉ client đã đăng ký mới gọi exchange; dùng phương thức mạnh và bảo vệ private key/secret.
-2. **Subject token validation:** xác minh issuer, chữ ký hoặc introspection, expiry, token type, audience/authorization context và trạng thái thu hồi.
-3. **Actor validation:** nếu có actor token, xác minh actor, client binding và quan hệ được phép với subject.
-4. **Audience/resource allowlist:** chỉ cho đổi tới resource server được policy cho phép; không nhận URL đích tùy ý khiến AS trở thành token minting oracle.
-5. **Scope restriction:** chỉ cấp scope AS cho phép dựa trên subject, actor, client và resource; không cấp quyền lớn hơn chỉ vì client yêu cầu.
-6. **Lifetime:** giới hạn `exp`, thời gian session và thời hạn delegation; token mới không được sống vượt policy.
-7. **Replay protection:** kiểm soát assertion/actor token nếu chúng có thể bị phát lại; dùng nonce/`jti`/thời hạn ngắn theo profile khi thích hợp.
-8. **Transport and storage:** HTTPS, không ghi token vào log, bảo vệ token cache và secret store.
-9. **Abuse controls:** rate limit, phát hiện exchange bất thường, giới hạn chuỗi delegation và theo dõi lượng token được phát.
-10. **Audit:** ghi client/actor/subject (đã giảm dữ liệu), audience, scope được cấp, kết quả và correlation ID; không log token nguyên văn.
+1. **Client authentication:** only registered clients can call exchange; use strong methods and protect private keys/secrets.
+2. **Subject token validation:** verify issuer, signature or introspection, expiry, token type, audience/authorization context, and revocation status.
+3. **Actor validation:** if an actor token is present, verify the actor, client binding, and permitted relationship with the subject.
+4. **Audience/resource allowlist:** only allow exchanges to policy-permitted resource servers; do not accept arbitrary target URLs that turn the AS into a token minting oracle.
+5. **Scope restriction:** only issue scopes permitted by the AS based on subject, actor, client, and resource; never grant broader permissions simply because the client asked.
+6. **Lifetime:** bound `exp`, session duration, and delegation duration; the new token must not outlive policy limits.
+7. **Replay protection:** control assertions/actor tokens if they can be replayed; use nonce/`jti`/short lifetimes per profile when appropriate.
+8. **Transport and storage:** HTTPS, do not write tokens to logs, and protect token caches and secret stores.
+9. **Abuse controls:** rate limiting, anomalous exchange detection, delegation chain limits, and tracking token issuance volume.
+10. **Audit:** record client/actor/subject (minimized), audience, granted scope, outcome, and correlation ID; never log raw tokens.
 
-Không cho phép mọi service có quyền exchange mọi subject token. **Quyền gọi token endpoint** và **quyền exchange một subject sang resource cụ thể** là hai điều kiện cần kiểm soát.
+Do not allow every service to exchange every subject token. **Permission to call the token endpoint** and **permission to exchange a subject for a specific resource** are two separate conditions that must both be controlled.
 
-## 10. Lỗi thường gặp và phản hồi phù hợp
+## 10. Common mistakes and appropriate responses
 
-| Tình huống | Nguy cơ | Xử lý |
+| Scenario | Risk | Remediation |
 |---|---|---|
-| Relay T1 sang API có audience khác | Token dùng sai resource server | Từ chối; exchange hoặc lấy token đúng audience |
-| Client tự chọn audience bất kỳ | AS cấp token như một token minting oracle | Allowlist/policy audience/resource theo client, subject và actor |
-| Scope yêu cầu rộng hơn quyền subject | Nâng quyền khi exchange | AS chỉ cấp quyền policy cho phép; trả scope thực cấp |
-| Không xác thực client gọi token endpoint | Bất kỳ bên nào cũng có thể thử đổi token | Bắt buộc client authentication và authorization |
-| Không kiểm tra subject token expiry/revocation | Token cũ đổi ra token mới | AS xác minh token nguồn trước khi exchange |
-| Tin actor token do caller tự khai | Giả mạo service hành động thay mặt user | Xác minh actor token và quan hệ actor-subject |
-| Nhầm impersonation với delegation | Mất audit actor hoặc cấp quyền sai | Quy định rõ semantics và claims |
-| Dùng ID token gọi API | Token sai mục đích/audience | Dùng access token đích |
-| Dùng refresh token như Bearer token | Lộ credential làm mới | Refresh token chỉ với AS; tuân thủ policy exchange nếu dùng làm input |
-| Tự sửa JWT `aud` rồi ký lại | Token không do AS phát hành | Dùng RFC 8693/flow được AS hỗ trợ |
-| Cache T2 chỉ theo subject | Dùng token nhầm actor/scope/audience | Cache key gồm subject fingerprint, actor, client, resource và scope |
-| T2 vẫn sống sau khi T1 bị thu hồi | Quyền tiếp tục tồn tại | TTL ngắn, revocation propagation hoặc introspection |
-| Exchange nhiều hop không giới hạn | Delegation lan rộng, khó truy vết | Policy cho từng hop, giới hạn actor chain và scope |
-| Ghi T1/T2 vào log hoặc trace | Token bị đánh cắp/replay | Redaction, fingerprint an toàn và audit metadata |
-| Token DPoP/mTLS relay thiếu proof | Mất sender constraint | Kiểm tra proof đúng profile/hop hoặc exchange sang token phù hợp |
+| Relaying `T1` to an API with a different audience | Token used at the wrong resource server | Reject; exchange or obtain a token with the right audience |
+| Client freely chooses an arbitrary audience | AS mints tokens like a token minting oracle | Allowlist/policy for audience/resource per client, subject, and actor |
+| Requested scope broader than subject permissions | Privilege escalation during exchange | AS only grants policy-permitted permissions; return actually granted scope |
+| Not authenticating the client calling the token endpoint | Any party can attempt token exchange | Enforce client authentication and authorization |
+| Not checking subject token expiry/revocation | Old tokens exchanged into new tokens | AS verifies the source token before exchange |
+| Trusting a caller-asserted actor token | Spoofing a service acting on behalf of a user | Verify the actor token and actor-subject relationship |
+| Confusing impersonation with delegation | Loss of actor audit or misgranted permissions | Explicitly define semantics and claims |
+| Using an ID token to call APIs | Wrong token purpose/audience | Use a targeted access token |
+| Using a refresh token as a Bearer token | Exposure of refresh credential | Refresh tokens are only for the AS; follow exchange policy if used as input |
+| Editing JWT `aud` and re-signing yourself | Token not issued by the AS | Use RFC 8693 or an AS-supported flow |
+| Caching `T2` only by subject | Using a token with the wrong actor/scope/audience | Cache key includes subject fingerprint, actor, client, resource, and scope |
+| `T2` stays alive after `T1` is revoked | Permissions persist after revocation | Short TTL, revocation propagation, or introspection |
+| Unbounded multi-hop exchange | Sprawling delegation, hard to trace | Per-hop policy, limit actor chain and scope |
+| Writing `T1`/`T2` into logs or traces | Token theft/replay | Redaction, safe fingerprints, and audit metadata |
+| Relaying DPoP/mTLS tokens without proof | Loss of sender constraint | Verify proof per profile/hop or exchange for an appropriate token |
 
-Lỗi token đầu vào không hợp lệ thường dẫn tới từ chối xác thực tại token endpoint; client không được thử đổi token bằng cách bỏ qua validation. Nếu client không được phép exchange cho audience/scope cụ thể, AS phải từ chối theo chính sách và không tiết lộ quá nhiều chi tiết nhạy cảm.
+Invalid input token errors generally result in authentication rejection at the token endpoint; clients must not try to exchange tokens by bypassing validation. If a client is not permitted to exchange for a specific audience/scope, the AS must deny per policy without leaking overly sensitive details.
 
-## 11. Ví dụ policy minh họa
+## 11. Illustrative policy example
 
-Một AS có thể áp dụng policy khái niệm:
+An AS may apply a conceptual policy:
 
 ```yaml
 tokenExchange:
@@ -414,33 +414,33 @@ tokenExchange:
       allowActorToken: false
 ```
 
-Đây là cấu hình giả lập, không phải schema chuẩn RFC 8693. AS phải còn kiểm tra subject token, actor, tenant, grant và quyền của người dùng; allowlist trên không tự chứng minh mọi user đều được thanh toán. Token đích chỉ được cấp khi tất cả điều kiện liên quan cùng đạt.
+This is a mock configuration, not an RFC 8693 standard schema. The AS must also check the subject token, actor, tenant, grant, and user permissions; the allowlist above does not by itself prove every user is authorized to pay. The target token is only issued when all relevant conditions hold simultaneously.
 
-## 12. Kịch bản kiểm thử
+## 12. Test scenarios
 
-| Ca kiểm thử | Đầu vào | Kết quả mong đợi |
+| Test case | Input | Expected result |
 |---|---|---|
-| Exchange đúng | T1 hợp lệ, client được phép, audience payments-api, scope payments:charge | AS cấp T2 đúng audience/scope |
-| Subject token hết hạn | T1 quá `exp` | AS từ chối |
-| Subject token sai issuer | Token từ AS không tin cậy | AS từ chối |
-| Subject token sai loại | Gửi ID token trong khi policy chỉ nhận access token | AS từ chối |
-| Client không được exchange | Client chưa được cấp quyền grant | AS từ chối |
-| Audience ngoài allowlist | Yêu cầu `admin-api` | AS từ chối |
-| Scope vượt quyền | Subject chỉ có read nhưng yêu cầu refund | AS không cấp quyền refund |
-| Actor token không hợp lệ | Actor sai issuer/hết hạn hoặc không liên hệ được subject | AS từ chối |
-| Actor không được phép | order-api cố dùng actor identity của refund-worker | AS từ chối |
-| API nhận T1 sai audience | `payments-api` nhận token chỉ dành cho `order-api` | Resource server từ chối |
-| API nhận T2 hợp lệ | T2 đúng audience, scope, expiry | Qua xác thực; backend vẫn kiểm tra tài nguyên |
-| T1 bị thu hồi sau exchange | T2 còn hạn | Hành vi theo revocation policy; không mặc định T2 tự mất hiệu lực |
-| Token cache khác scope | T2 charge được cache rồi request refund | Không trả nhầm token; refund bị từ chối |
-| Token exchange replay | Cùng assertion/actor token bị phát lại trái policy | Phát hiện/từ chối theo cơ chế bảo vệ |
-| AS outage | Không thể xác minh T1 hoặc cấp T2 | Không tự phát token; fail closed |
-| DPoP/mTLS proof sai | Token đích bị gửi thiếu proof hoặc proof khác key | Resource server từ chối |
-| Exchange nhiều hop | T2 tiếp tục đổi sang API thứ ba | Chỉ thành công nếu AS policy cho phép actor chain và scope |
+| Valid exchange | Valid `T1`, permitted client, audience `payments-api`, scope `payments:charge` | AS issues `T2` with correct audience/scope |
+| Expired subject token | `T1` past `exp` | AS rejects |
+| Wrong subject token issuer | Token from an untrusted AS | AS rejects |
+| Wrong subject token type | Sending an ID token when policy only accepts access tokens | AS rejects |
+| Client not permitted to exchange | Client not granted the exchange grant | AS rejects |
+| Audience outside allowlist | Requesting `admin-api` | AS rejects |
+| Scope exceeds permissions | Subject only has read but requests refund | AS does not grant refund permission |
+| Invalid actor token | Actor from wrong issuer/expired or unrelated to subject | AS rejects |
+| Unauthorized actor | `order-api` attempts to use `refund-worker`'s actor identity | AS rejects |
+| API receives `T1` with wrong audience | `payments-api` receives a token intended only for `order-api` | Resource server rejects |
+| API receives valid `T2` | `T2` has valid audience, scope, expiry | Passes authentication; backend still checks resource permissions |
+| `T1` revoked after exchange | `T2` still within expiry | Behavior follows revocation policy; do not assume `T2` automatically invalidates |
+| Token cache with different scope | Charge `T2` cached, then refund requested | Wrong token is not returned; refund is rejected |
+| Token exchange replay | Same assertion/actor token replayed against policy | Detected/rejected by protection mechanism |
+| AS outage | Unable to verify `T1` or issue `T2` | Do not self-issue tokens; fail closed |
+| Wrong DPoP/mTLS proof | Target token sent without proof or with a different key's proof | Resource server rejects |
+| Multi-hop exchange | `T2` further exchanged for a third API | Succeeds only if AS policy permits the actor chain and scope |
 
-### Bài tập suy luận
+### Reasoning exercise
 
-`order-api` nhận T1 từ client:
+`order-api` receives `T1` from a client:
 
 ```json
 {
@@ -452,42 +452,42 @@ tokenExchange:
 }
 ```
 
-`order-api` cần gọi `payments-api` để thu tiền. AS chỉ cho phép `order-api` exchange token khi subject được cấp quyền thanh toán và actor `order-api` được ủy quyền. Token mới được yêu cầu với `audience=payments-api` và `scope=payments:charge`.
+`order-api` needs to call `payments-api` to collect payment. The AS only allows `order-api` to exchange tokens when the subject is granted payment permissions and actor `order-api` is delegated. A new token is requested with `audience=payments-api` and `scope=payments:charge`.
 
-**Câu hỏi 1:** Có thể relay T1 sang `payments-api` không?
+**Question 1:** Can `T1` be relayed to `payments-api`?
 
-**Đáp:** Không. `aud` của T1 chỉ có `order-api`; `payments-api` phải từ chối.
+**Answer:** No. `T1`'s `aud` only contains `order-api`; `payments-api` must reject it.
 
-**Câu hỏi 2:** Chỉ cần thêm `payments:charge` vào tham số `scope` là AS phải cấp T2?
+**Question 2:** Is simply adding `payments:charge` to the `scope` parameter enough to require the AS to issue `T2`?
 
-**Đáp:** Không. Scope yêu cầu chỉ là yêu cầu; AS xác minh subject, actor, client, resource và policy. Nếu user không được phép thanh toán hoặc actor không được delegation, AS phải từ chối.
+**Answer:** No. The requested scope is only a request; the AS verifies the subject, actor, client, resource, and policy. If the user is not authorized to pay or the actor is not delegated, the AS must reject.
 
-**Câu hỏi 3:** T2 đã cấp rồi, T1 bị thu hồi thì T2 có tự hết hiệu lực?
+**Question 3:** Once `T2` is issued, if `T1` is revoked, does `T2` automatically become invalid?
 
-**Đáp:** Không thể mặc định. Tác động phụ thuộc AS có liên kết token nguồn và token đổi để thu hồi, T2 là JWT hay opaque, và resource server có kiểm tra trạng thái thu hồi không. Phải có lifetime/revocation strategy được xác định.
+**Answer:** You cannot assume so. The effect depends on whether the AS links source and exchanged tokens for revocation, whether `T2` is JWT or opaque, and whether the resource server checks revocation status. A defined lifetime/revocation strategy is required.
 
-**Câu hỏi 4:** `payments-api` nhận T2 có scope đúng thì có thể thu tiền bất kỳ đơn nào?
+**Question 4:** Once `payments-api` receives `T2` with the right scope, can it charge any order?
 
-**Đáp:** Không. Backend vẫn kiểm tra tenant, order, merchant, amount, trạng thái giao dịch và idempotency.
+**Answer:** No. The backend still checks tenant, order, merchant, amount, transaction state, and idempotency.
 
-## 13. Checklist thiết kế và vận hành
+## 13. Design and operations checklist
 
-- **Xác định lý do exchange:** token đầu vào không dành cho downstream, cần audience khác hoặc cần giảm quyền cho một hop.
-- **Xác định subject và actor:** ai là người/chủ thể được đại diện, service nào thực hiện hành động; phân biệt impersonation với delegation.
-- **Xác thực client:** chỉ client đã đăng ký và được cấp quyền mới gọi Token Exchange grant.
-- **Kiểm tra token nguồn:** issuer, loại token, chữ ký/introspection, audience hiện tại, expiry và trạng thái thu hồi.
-- **Giới hạn resource/audience:** chỉ cho resource server nằm trong policy; không nhận URI tùy ý.
-- **Thu hẹp scope:** scope token mới được AS cấp theo quyền subject + actor + client + resource, không theo yêu cầu đơn phương.
-- **Giới hạn lifetime:** T2 có thời hạn rõ, phù hợp phiên/ủy quyền và chính sách; không copy expiry của T1 một cách mù quáng.
-- **Giữ actor context:** khi cần audit/delegation, downstream có thể xác định service nào hành động thay mặt subject.
-- **Xác minh token đích:** resource server kiểm tra issuer, audience, scope, expiry, type, sender constraint và quyền tài nguyên.
-- **Quản lý cache/thu hồi:** cache key tách subject/actor/audience/scope; TTL trước expiry; có phương án khi T1 hoặc client bị thu hồi.
-- **Bảo vệ bí mật:** HTTPS, client credential an toàn, không log token; rate limit token endpoint và phát hiện exchange bất thường.
-- **Kiểm thử chuỗi nhiều hop:** sai audience, scope vượt quyền, actor giả mạo, replay, token hết hạn, AS outage và revocation.
+- **Identify the reason for exchange:** the input token is not intended for downstream, needs a different audience, or needs downscoping for a hop.
+- **Identify subject and actor:** who is the represented user/principal, which service performs the action; distinguish impersonation from delegation.
+- **Authenticate the client:** only registered and authorized clients may call the Token Exchange grant.
+- **Validate the source token:** issuer, token type, signature/introspection, current audience, expiry, and revocation status.
+- **Restrict resource/audience:** only allow resource servers in policy; do not accept arbitrary URIs.
+- **Downscope permissions:** the new token's scope is issued by the AS based on subject + actor + client + resource permissions, not a unilateral request.
+- **Bound lifetime:** `T2` has a clear lifetime appropriate to the session/delegation and policy; do not blindly copy `T1`'s expiry.
+- **Preserve actor context:** when needed for audit/delegation, downstream can identify which service acted on behalf of the subject.
+- **Verify the target token:** the resource server checks issuer, audience, scope, expiry, type, sender constraint, and resource permissions.
+- **Manage cache/revocation:** cache key separates subject/actor/audience/scope; TTL before expiry; have a plan when `T1` or the client is revoked.
+- **Protect secrets:** HTTPS, secure client credentials, do not log tokens; rate limit the token endpoint and detect anomalous exchanges.
+- **Test multi-hop chains:** wrong audience, over-privileged scope, spoofed actor, replay, expired token, AS outage, and revocation.
 
-**Nguyên tắc cốt lõi:** *Token Exchange chuyển một ngữ cảnh ủy quyền đã được xác minh thành token mới cho resource đích theo chính sách của AS.* Nó giúp tách audience và thu hẹp quyền qua nhiều service, nhưng chỉ an toàn khi subject, actor, client, audience, scope, lifetime và quyền trên tài nguyên đều được kiểm soát.
+**Core principle:** *Token Exchange transforms a verified authorization context into a new token for a target resource according to AS policy.* It helps separate audiences and narrow permissions across services, but is only secure when subject, actor, client, audience, scope, lifetime, and resource-level permissions are all controlled.
 
-### Tiêu chuẩn tham khảo
+### Reference standards
 
 - [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749)
 - [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750)

@@ -1,64 +1,64 @@
 # Expression injection surface
 
-Nhiều ứng dụng cho phép cấu hình công thức, điều kiện, quy tắc nghiệp vụ, biểu thức lọc hoặc nội dung template để thay đổi hành vi mà không cần phát hành mã mới. Các tính năng này thường dùng một expression language hoặc engine để phân tích và tính toán biểu thức. Nếu dữ liệu do người dùng hoặc tenant kiểm soát được đưa thẳng vào engine với quyền quá rộng, một biểu thức được dự định chỉ để tính toán có thể truy cập thuộc tính nhạy cảm, gọi phương thức ngoài dự kiến, thay đổi luồng xử lý hoặc thực hiện hành động vượt quá mục đích ban đầu.
+Many applications allow configuring formulas, conditions, business rules, filter expressions, or template content to alter behavior without releasing new code. These features often use an expression language or engine to parse and evaluate expressions. If user- or tenant-controlled data is passed directly into the engine with overly broad permissions, an expression intended only for calculation can access sensitive properties, invoke unintended methods, alter execution flow, or perform actions beyond its original purpose.
 
-**Expression injection** xảy ra khi dữ liệu không tin cậy được xử lý như một phần của biểu thức có thể thực thi, hoặc được ghép vào biểu thức mà không có ranh giới an toàn giữa dữ liệu và cú pháp. Tùy engine và ngữ cảnh, tác động có thể gồm đọc dữ liệu ngoài phạm vi, vượt qua điều kiện nghiệp vụ, gọi chức năng không được phép, truy cập tài nguyên hệ thống hoặc thực thi mã.
+**Expression injection** occurs when untrusted data is processed as part of an executable expression, or concatenated into an expression without a safe boundary between data and syntax. Depending on the engine and context, impacts can include out-of-scope data reads, bypassing business conditions, invoking unauthorized functions, accessing system resources, or code execution.
 
-**Expression injection surface** là tập hợp các điểm tiếp nhận, lưu trữ, biên dịch, đánh giá hoặc thực thi biểu thức trong ứng dụng và các dịch vụ liên quan. Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, kiểm kê bề mặt này giúp xác định biểu thức đến từ đâu, engine nào xử lý, context nào được cung cấp, quyền nào có thể được sử dụng và kết quả được áp dụng vào quyết định hoặc hành động nào.
+The **expression injection surface** is the set of points that receive, store, compile, evaluate, or execute expressions across the application and related services. In module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, inventorying this surface helps determine where expressions originate, which engine processes them, what context is provided, which permissions can be exercised, and which decisions or actions consume the result.
 
-## 1. Expression language là gì?
+## 1. What is an expression language?
 
-Expression language là ngôn ngữ có cú pháp để mô tả giá trị, phép tính, điều kiện, truy cập thuộc tính hoặc lời gọi trong một môi trường xác định. Engine thường phân tích biểu thức thành cấu trúc nội bộ rồi đánh giá cấu trúc đó với một context chứa dữ liệu và các đối tượng được phép truy cập.
+An expression language is a language with syntax for describing values, calculations, conditions, property access, or invocations within a defined environment. The engine typically parses an expression into an internal structure and evaluates it against a context containing permitted data and objects.
 
-Các ví dụ sử dụng hợp lệ:
+Legitimate use cases:
 
-- Công thức tính chiết khấu hoặc thuế.
-- Điều kiện xác định một đơn hàng có đủ điều kiện chuyển trạng thái không.
-- Quy tắc định tuyến ticket theo loại yêu cầu.
-- Biểu thức lọc bản ghi trong một báo cáo.
-- Chính sách quyết định một thao tác có được phép hay không.
-- Biểu thức trong template để hiển thị một trường dữ liệu.
-- Quy tắc workflow để chọn bước tiếp theo.
+- Formulas for calculating discounts or taxes.
+- Conditions determining whether an order qualifies for a status transition.
+- Routing rules for tickets based on request type.
+- Filter expressions for records in a report.
+- Policies deciding whether an operation is permitted.
+- Expressions in templates to render a data field.
+- Workflow rules selecting the next step.
 
-Một số engine và hệ sinh thái thường gặp:
+Common engines and ecosystems:
 
-| Engine/nhóm | Ngữ cảnh sử dụng | Điểm cần kiểm soát |
+| Engine/family | Usage context | What to control |
 |---|---|---|
-| Java Expression Language (EL) | Template, ứng dụng Java và truy cập bean/property | Bean được công khai, property resolver và method invocation |
-| Spring Expression Language (SpEL) | Cấu hình, rule, annotation và logic ứng dụng Spring | Evaluation context, type access, constructor, method và bean resolver |
-| OGNL | Binding, framework web và truy cập object graph | Member access, static access và đối tượng được đưa vào context |
-| MVEL | Rule engine, công thức và biểu thức trong ứng dụng Java | Import, class access, method invocation và quyền của runtime |
-| JEXL | Công thức, điều kiện và rule cấu hình | Permissions, namespaces, functions và context variables |
-| JavaScript expression/runtime | Rule, automation hoặc logic tùy chỉnh | Global objects, built-ins, host APIs và sandbox boundary |
-| Template expression | Template engine dùng biểu thức để truy cập dữ liệu hoặc điều khiển hiển thị | Template trust, object exposure và output encoding |
-| Policy/rule DSL | Authorization, routing, workflow và quyết định nghiệp vụ | Ngữ nghĩa policy, quyền dữ liệu và khả năng gọi chức năng |
+| Java Expression Language (EL) | Templates, Java applications, and bean/property access | Exposed beans, property resolvers, and method invocation |
+| Spring Expression Language (SpEL) | Configuration, rules, annotations, and Spring app logic | Evaluation context, type access, constructors, methods, and bean resolvers |
+| OGNL | Data binding, web frameworks, and object graph access | Member access, static access, and objects placed in context |
+| MVEL | Rule engines, formulas, and expressions in Java apps | Imports, class access, method invocation, and runtime privileges |
+| JEXL | Formulas, conditions, and configurable rules | Permissions, namespaces, functions, and context variables |
+| JavaScript expression/runtime | Rules, automation, or custom logic | Global objects, built-ins, host APIs, and sandbox boundaries |
+| Template expressions | Template engines using expressions to access data or control rendering | Template trust, object exposure, and output encoding |
+| Policy/rule DSL | Authorization, routing, workflows, and business decisions | Policy semantics, data permissions, and function-call capabilities |
 
-Không phải mọi expression language đều có cùng khả năng. Một engine có thể chỉ hỗ trợ số học và so sánh; engine khác có thể cho phép gọi phương thức, truy cập class hoặc tương tác với môi trường host. Đánh giá phải dựa trên cấu hình và API thực tế của engine, không chỉ dựa vào tên công nghệ.
+Not all expression languages share the same capabilities. One engine may support only arithmetic and comparisons; another may allow method calls, class access, or interaction with the host environment. Assessment must be based on the engine's actual configuration and APIs rather than its technology name alone.
 
-## 2. Expression injection xảy ra như thế nào?
+## 2. How does expression injection occur?
 
-Rủi ro xuất hiện khi ứng dụng trộn dữ liệu với cú pháp biểu thức hoặc trao cho biểu thức không tin cậy một context quá rộng.
+Risk arises when an application mixes data with expression syntax or grants an untrusted expression an overly broad context.
 
-Một luồng điển hình:
+A typical flow:
 
-1. Người dùng, tenant hoặc hệ thống khác cung cấp một công thức hay điều kiện.
-2. Ứng dụng lưu hoặc chuyển tiếp giá trị đó.
-3. Một thành phần phân tích hoặc đánh giá biểu thức.
-4. Engine nhận context chứa dữ liệu, object, function hoặc service.
-5. Kết quả được dùng để quyết định quyền, thay đổi trạng thái, truy vấn dữ liệu hoặc gọi hành động.
+1. A user, tenant, or external system supplies a formula or condition.
+2. The application stores or forwards that value.
+3. A component parses or evaluates the expression.
+4. The engine receives a context containing data, objects, functions, or services.
+5. The result is used to make authorization decisions, change state, query data, or trigger actions.
 
-Nếu dữ liệu không tin cậy có thể điều khiển cú pháp và engine có khả năng vượt quá phép tính dự kiến, ranh giới giữa cấu hình và mã thực thi bị suy yếu.
+If untrusted data can control syntax and the engine can exceed the intended computation, the boundary between configuration and executable code is weakened.
 
-### Ví dụ thiết kế không an toàn
+### Example unsafe design
 
 ~~~~text
 condition = request.parameter("condition")
 result = expressionEngine.evaluate(condition, applicationContext)
 ~~~~
 
-Trong ví dụ này, request parameter trở thành biểu thức được đánh giá trực tiếp và context được truyền vào có thể chứa nhiều đối tượng của ứng dụng. Rủi ro phụ thuộc khả năng của engine và nội dung context.
+In this example, a request parameter becomes a directly evaluated expression and the passed context may contain numerous application objects. Risk depends on engine capabilities and context contents.
 
-### Thiết kế an toàn hơn
+### Safer design
 
 ~~~~text
 ruleId = request.parameter("rule")
@@ -71,155 +71,155 @@ context = buildMinimalRuleContext(currentUser, allowedRecord)
 result = restrictedRuleEngine.evaluate(rule.compiledDefinition, context)
 ~~~~
 
-Ví dụ thứ hai chọn một rule đã được quản lý, tạo context tối thiểu và dùng engine giới hạn. Đây vẫn cần xác minh quyền trên rule, phiên bản, dữ liệu và kết quả trước khi thực hiện hành động.
+The second example selects a managed rule, builds a minimal context, and uses a restricted engine. It still requires verifying permissions on the rule, version, data, and outcome before executing an action.
 
-## 3. Phân biệt expression injection với các lỗi injection khác
+## 3. Distinguishing expression injection from other injection flaws
 
-Các loại injection có thể cùng xuất hiện trong một luồng nhưng khác nhau ở ngôn ngữ và nơi dữ liệu được diễn giải.
+Different injection types can appear within the same flow but differ in language and where data is interpreted.
 
-| Loại lỗi | Ngữ cảnh diễn giải | Ví dụ điểm tiếp nhận |
+| Flaw type | Interpretation context | Example entry point |
 |---|---|---|
-| SQL injection | Cú pháp truy vấn SQL | Bộ lọc, tìm kiếm, truy vấn database |
-| Command injection | Cú pháp shell hoặc lệnh hệ điều hành | Tên tệp, tham số gọi công cụ |
-| Template injection | Cú pháp template được render | Nội dung template hoặc trường template |
-| Expression injection | Cú pháp expression language hoặc rule engine | Công thức, điều kiện, policy, biểu thức động |
-| LDAP injection | Cú pháp filter hoặc truy vấn LDAP | Tìm kiếm directory |
-| XPath injection | Cú pháp XPath | Truy vấn XML |
-| Deserialization issue | Cấu trúc object được giải mã | Payload serialized từ nguồn không tin cậy |
+| SQL injection | SQL query syntax | Filters, searches, database queries |
+| Command injection | Shell or OS command syntax | Filenames, tool invocation parameters |
+| Template injection | Rendered template syntax | Template content or template fields |
+| Expression injection | Expression language or rule engine syntax | Formulas, conditions, policies, dynamic expressions |
+| LDAP injection | LDAP filter or query syntax | Directory lookups |
+| XPath injection | XPath syntax | XML queries |
+| Deserialization issue | Decoded object structure | Serialized payloads from untrusted sources |
 
-Template injection và expression injection có thể chồng lấn. Một template engine có thể dùng expression language để truy cập biến hoặc gọi phương thức. Khi đó, cần phân tích cả quyền của template engine và quyền của expression evaluator. Không nên gộp mọi lỗi template thành expression injection hoặc mặc định rằng mọi expression engine đều có khả năng thực thi lệnh hệ điều hành.
+Template injection and expression injection can overlap. A template engine may use an expression language to access variables or invoke methods. In such cases, analyze both the template engine's privileges and the expression evaluator's privileges. Do not lump every template flaw under expression injection or assume every expression engine can execute OS commands.
 
-## 4. Nguồn dữ liệu có thể điều khiển biểu thức
+## 4. Data sources that can control expressions
 
-Khi lập bản đồ attack surface, hãy tìm tất cả nguồn có thể cung cấp hoặc thay đổi biểu thức:
+When mapping the attack surface, look for all sources capable of supplying or modifying expressions:
 
-- Form tạo công thức, rule hoặc điều kiện trong giao diện quản trị.
-- API nhận filter, formula, query expression hoặc policy definition.
-- Cấu hình do tenant tự quản lý trong sản phẩm SaaS.
-- Template email, báo cáo, PDF hoặc trang nội dung.
-- File import chứa công thức hoặc biểu thức.
-- Bản ghi trong database được tạo từ trước hoặc được đồng bộ từ hệ thống khác.
-- Webhook, message queue hoặc sự kiện tích hợp.
-- Cấu hình workflow và automation.
-- Feature flag, biến môi trường hoặc cấu hình triển khai.
-- Biểu thức được tạo bởi một dịch vụ khác rồi chuyển sang engine nội bộ.
+- Forms for creating formulas, rules, or conditions in admin interfaces.
+- APIs accepting filters, formulas, query expressions, or policy definitions.
+- Tenant-managed configurations in SaaS products.
+- Email, report, PDF, or content page templates.
+- Imported files containing formulas or expressions.
+- Database records created previously or synchronized from external systems.
+- Webhooks, message queues, or integration events.
+- Workflow and automation configurations.
+- Feature flags, environment variables, or deployment configurations.
+- Expressions generated by another service and forwarded to an internal engine.
 
-Không chỉ dữ liệu gửi trực tiếp trong request mới là nguồn không tin cậy. Một biểu thức đã lưu trong database vẫn có thể không đáng tin nếu người tạo không có quyền định nghĩa logic thực thi hoặc nếu dữ liệu được nhập từ đối tác mà chưa qua kiểm duyệt.
+Data submitted directly in a request is not the only untrusted source. An expression stored in a database can still be untrusted if its author lacked authority to define executable logic or if the data was imported from a partner without vetting.
 
-### Đánh giá mức tin cậy
+### Assessing trust levels
 
-| Nguồn | Câu hỏi cần xác minh |
+| Source | Questions to verify |
 |---|---|
-| Mã nguồn do nhóm phát triển kiểm soát | Có được review, kiểm thử và phát hành theo quy trình không? |
-| Cấu hình do quản trị viên nội bộ tạo | Vai trò nào được phép sửa và có phê duyệt không? |
-| Cấu hình do tenant tạo | Có cách ly tenant và giới hạn engine không? |
-| Nội dung do người dùng cuối nhập | Có được xem là dữ liệu thuần hay bị đánh giá như biểu thức? |
-| Dữ liệu từ đối tác | Nguồn gửi có được xác thực, schema và phiên bản có được kiểm tra không? |
-| Dữ liệu nhập từ tệp | Có được kiểm tra, phê duyệt và gắn nguồn gốc không? |
+| Source code controlled by the engineering team | Is it reviewed, tested, and released through standard pipelines? |
+| Configuration created by internal administrators | Which roles may edit it, and is approval required? |
+| Configuration created by tenants | Are tenant isolation and engine restrictions enforced? |
+| Content entered by end users | Is it treated strictly as data or evaluated as an expression? |
+| Data from partners | Is the sender authenticated, and are schema and version verified? |
+| Data imported from files | Is it validated, approved, and tagged with provenance? |
 
-Trust level cần được ghi rõ. Không nên nâng mức tin cậy của một biểu thức chỉ vì nó đã được lưu vào database hoặc được một dịch vụ nội bộ chuyển tiếp.
+Trust levels must be explicitly documented. Do not elevate an expression's trust level simply because it was stored in a database or forwarded by an internal service.
 
-## 5. Sink và engine cần kiểm kê
+## 5. Sinks and engines to inventory
 
-Sink là nơi dữ liệu được phân tích hoặc đánh giá như biểu thức. Các điểm thường gặp:
+A sink is where data is parsed or evaluated as an expression. Common points include:
 
-- API evaluate hoặc compile của expression engine.
-- Template renderer và template compiler.
-- Rule engine dùng để quyết định nghiệp vụ.
-- Authorization policy engine.
-- Workflow/automation engine.
-- Công cụ tạo báo cáo hoặc truy vấn động.
-- Bộ lọc dữ liệu cho dashboard.
-- Hệ thống định tuyến, phân loại hoặc phân công ticket.
-- Script adapter hoặc runtime cho plugin.
-- Dịch vụ chuyển đổi công thức thành truy vấn hoặc hành động.
+- Expression engine `evaluate` or `compile` APIs.
+- Template renderers and template compilers.
+- Rule engines used for business decisions.
+- Authorization policy engines.
+- Workflow/automation engines.
+- Dynamic report or query builders.
+- Dashboard data filters.
+- Ticket routing, classification, or assignment systems.
+- Script adapters or runtimes for plugins.
+- Services translating formulas into queries or actions.
 
-Với mỗi sink, ghi nhận:
+For each sink, record:
 
-- Tên engine, phiên bản và cấu hình.
-- Cú pháp được hỗ trợ và khả năng thực thi.
-- Nguồn biểu thức và quy trình phê duyệt.
-- Context variables và object được cung cấp.
-- Function, namespace, bean hoặc host API được mở.
-- Quyền của process/runtime đang đánh giá.
-- Dữ liệu có thể đọc hoặc thay đổi.
-- Timeout, memory, recursion và giới hạn số lần đánh giá.
-- Cách lưu kết quả, log, cache và xử lý lỗi.
+- Engine name, version, and configuration.
+- Supported syntax and execution capabilities.
+- Expression source and approval workflow.
+- Context variables and exposed objects.
+- Exposed functions, namespaces, beans, or host APIs.
+- Privileges of the evaluating process/runtime.
+- Data that can be read or modified.
+- Timeouts, memory, recursion, and evaluation count limits.
+- How results are stored, logged, cached, and how errors are handled.
 
-Một engine có thể được dùng ở nhiều tính năng với context khác nhau. Vì vậy, không nên chỉ kiểm kê một lần ở cấp thư viện; cần liên kết từng cách sử dụng với endpoint, service và quyền thực tế.
+A single engine may be used across multiple features with different contexts. Therefore, do not inventory only at the library level; link each usage to its endpoint, service, and effective permissions.
 
-## 6. Context và object exposure
+## 6. Context and object exposure
 
-Nhiều expression engine đánh giá biểu thức trong một context chứa biến, object, function hoặc dịch vụ. Context quyết định biểu thức có thể quan sát và tác động tới phần nào của ứng dụng.
+Many expression engines evaluate expressions within a context containing variables, objects, functions, or services. The context dictates what the expression can observe and affect within the application.
 
-Ví dụ context quá rộng có thể chứa:
+Examples of overly broad context contents include:
 
-- Application container hoặc dependency injection container.
-- Service có quyền ghi database.
-- User object chứa thông tin xác thực hoặc thuộc tính nội bộ.
-- Request/response object.
-- File, network hoặc process utility.
-- Class loader, reflection API hoặc object có thể truy cập class.
-- Bean quản trị hoặc service có quyền rộng.
+- Application container or dependency injection container.
+- Services with database write privileges.
+- User objects containing credentials or internal attributes.
+- Request/response objects.
+- File, network, or process utilities.
+- Class loaders, reflection APIs, or objects providing class access.
+- Administrative beans or broadly privileged services.
 
-Nếu biểu thức chỉ cần tính giá trị giảm giá từ số tiền và nhóm khách hàng, không có lý do để đưa toàn bộ application context vào engine.
+If an expression only needs to calculate a discount from an order total and customer tier, there is no reason to pass the entire application context into the engine.
 
-### Context tối thiểu
+### Minimal context
 
-Thiết kế context theo allowlist:
+Design contexts using allowlists:
 
-- Chỉ đưa primitive, immutable value hoặc DTO chỉ đọc.
-- Chỉ cung cấp thuộc tính nghiệp vụ cần thiết.
-- Không đưa request, response, session, application context hoặc service quản trị vào rule context.
-- Không công khai reflection, class loading, file, network hoặc process APIs.
-- Không cho biểu thức sửa object gốc hoặc gọi setter.
-- Phân tách context theo tenant và theo từng operation.
-- Giới hạn thời gian sống của context; không tái sử dụng dữ liệu nhạy cảm giữa các request.
+- Pass only primitives, immutable values, or read-only DTOs.
+- Provide only required business attributes.
+- Never place request, response, session, application context, or admin services into a rule context.
+- Do not expose reflection, class loading, file, network, or process APIs.
+- Prevent expressions from mutating original objects or calling setters.
+- Isolate contexts per tenant and per operation.
+- Limit context lifetime; do not reuse sensitive data across requests.
 
-Một context tối thiểu làm giảm cả khả năng đọc dữ liệu ngoài ý muốn và khả năng thay đổi trạng thái. Tuy nhiên, vẫn cần kiểm tra quyền trên từng record và tenant trước khi đưa dữ liệu vào context.
+A minimal context reduces both unintended data reads and state mutations. However, you must still verify permissions on each record and tenant before placing data into the context.
 
-## 7. Truy cập thuộc tính, method và class
+## 7. Property, method, and class access
 
-Khả năng truy cập property có vẻ vô hại nhưng có thể mở rộng thành đường đi tới object khác. Nếu engine hỗ trợ method invocation, static method, constructor, reflection hoặc class resolution, biểu thức có thể có quyền lớn hơn nhu cầu.
+Property access may appear harmless yet open paths to other objects. If an engine supports method invocation, static methods, constructors, reflection, or class resolution, an expression may wield capabilities far beyond requirements.
 
-Các khả năng cần kiểm tra:
+Capabilities to check:
 
-- Truy cập field/property công khai hoặc kế thừa.
-- Gọi getter có side effect hoặc trả về object nhạy cảm.
-- Gọi method làm thay đổi dữ liệu.
-- Truy cập static member hoặc class.
-- Tạo object mới bằng constructor.
-- Truy cập bean, namespace hoặc function được đăng ký.
-- Duyệt object graph qua nhiều quan hệ.
-- Sử dụng reflection hoặc class loader.
+- Accessing public or inherited fields/properties.
+- Invoking getters with side effects or returning sensitive objects.
+- Invoking methods that mutate data.
+- Accessing static members or classes.
+- Instantiating new objects via constructors.
+- Accessing registered beans, namespaces, or functions.
+- Traversing object graphs across multiple relationships.
+- Using reflection or class loaders.
 
-Biện pháp:
+Measures:
 
-- Tắt method invocation nếu use case chỉ cần phép tính và so sánh.
-- Chỉ công khai getter trên DTO đã thiết kế cho biểu thức.
-- Không đưa bean/service tùy ý vào context.
-- Giới hạn class, constructor, namespace và function bằng allowlist.
-- Tắt reflection, class loading và truy cập static nếu engine cho phép.
-- Dùng property accessor hoặc resolver tùy chỉnh để chỉ cho phép các trường đã duyệt.
-- Kiểm tra side effect và bảo đảm rule không thể gọi hành động thay đổi trạng thái ngoài mục đích.
+- Disable method invocation if the use case only requires arithmetic and comparisons.
+- Expose getters only on DTOs designed specifically for expressions.
+- Never place arbitrary beans/services into the context.
+- Restrict classes, constructors, namespaces, and functions via allowlists.
+- Disable reflection, class loading, and static access where the engine permits.
+- Use custom property accessors or resolvers to allow only approved fields.
+- Check for side effects and ensure rules cannot invoke state-changing actions outside their intent.
 
-Không nên cố tạo một blacklist dài các tên method nguy hiểm. API mới hoặc method được kế thừa có thể mở ra đường truy cập chưa được liệt kê. Allowlist các thao tác và kiểu dữ liệu được phép thường dễ kiểm soát hơn.
+Do not attempt to maintain a long denylist of dangerous method names. New APIs or inherited methods can expose unlisted access paths. Allowlisting permitted operations and data types is much easier to control.
 
-## 8. Thiết kế DSL và rule an toàn
+## 8. Designing safe DSLs and rules
 
-Nếu người dùng cần cấu hình logic, hãy cân nhắc một DSL có phạm vi nhỏ thay vì cho phép nhập biểu thức của ngôn ngữ lập trình tổng quát.
+If users need to configure logic, consider a narrowly scoped DSL instead of allowing general-purpose programming expressions.
 
-Một DSL có thể chỉ hỗ trợ:
+A DSL might support only:
 
-- Giá trị số, chuỗi, boolean và ngày tháng.
-- Phép toán số học giới hạn.
-- So sánh bằng, khác, lớn hơn và nhỏ hơn.
-- Toán tử logic AND, OR và NOT.
-- Truy cập các trường được khai báo rõ.
-- Hàm thuần đã được đăng ký, không có side effect.
-- Nhóm điều kiện có giới hạn độ sâu.
+- Numeric, string, boolean, and date literals.
+- Bounded arithmetic operations.
+- Equality, inequality, greater-than, and less-than comparisons.
+- Logical `AND`, `OR`, and `NOT` operators.
+- Access to explicitly declared fields.
+- Registered pure functions with no side effects.
+- Condition groups with bounded nesting depth.
 
-Ví dụ rule JSON khai báo điều kiện giảm giá:
+Example JSON rule declaring a discount condition:
 
 ~~~~json
 {
@@ -238,309 +238,309 @@ Ví dụ rule JSON khai báo điều kiện giảm giá:
 }
 ~~~~
 
-Trong mô hình này, người dùng chọn field, operator và action từ danh sách cho phép. Server kiểm tra schema, kiểu dữ liệu, quyền tạo rule và mức giảm giá tối đa trước khi lưu. Action được ánh xạ tới handler cố định phía server; rule không thể tự gọi method hoặc truy cập hệ thống.
+In this model, users select fields, operators, and actions from permitted lists. The server validates schema, data types, rule creation permissions, and maximum discount limits before saving. Actions map to fixed server-side handlers; rules cannot invoke methods directly or access system resources.
 
-### Kiểm tra AST
+### AST inspection
 
-Nếu vẫn cần expression language, có thể parse thành Abstract Syntax Tree (AST) rồi kiểm tra trước khi đánh giá:
+If an expression language is still required, parse it into an Abstract Syntax Tree (AST) and inspect it prior to evaluation:
 
-1. Chỉ cho phép các node cần thiết như literal, identifier đã khai báo, toán tử và function đã duyệt.
-2. Từ chối node truy cập class, constructor, reflection, assignment hoặc method invocation ngoài allowlist.
-3. Kiểm tra kiểu dữ liệu và chuyển đổi kiểu rõ ràng.
-4. Giới hạn số node, độ sâu và kích thước biểu thức.
-5. Biên dịch thành dạng bất biến đã được phê duyệt.
-6. Đánh giá trong context tối thiểu và runtime có giới hạn.
+1. Allow only necessary nodes such as literals, declared identifiers, operators, and approved functions.
+2. Reject nodes accessing classes, constructors, reflection, assignments, or unapproved method invocations.
+3. Enforce type checking and explicit type conversions.
+4. Limit node count, depth, and expression size.
+5. Compile into an immutable approved representation.
+6. Evaluate inside a minimal context and bounded runtime.
 
-AST validation phải dựa trên parser chính thức của engine và phiên bản được hỗ trợ. Không kiểm tra cú pháp bằng regex rồi cho rằng đã loại bỏ mọi biểu thức nguy hiểm.
+AST validation must rely on the engine's official parser for a supported version. Never validate syntax using regexes and assume all dangerous expressions are blocked.
 
-## 9. Sandbox và cô lập runtime
+## 9. Sandboxing and runtime isolation
 
-Sandbox là lớp hạn chế khả năng của biểu thức trong lúc đánh giá. Mục tiêu là bảo đảm lỗi trong rule hoặc giới hạn của engine không cho phép truy cập tài nguyên ngoài phạm vi.
+Sandboxing restricts an expression's capabilities during evaluation. The objective is to ensure bugs in rules or engine limitations cannot expose out-of-scope resources.
 
-Các lớp kiểm soát:
+Control layers:
 
-- Evaluation context chỉ chứa dữ liệu được phép.
-- Property resolver và method resolver giới hạn theo allowlist.
-- Không cung cấp class resolver, constructor, reflection hoặc host object nếu không cần.
-- Không đăng ký function có side effect hoặc quyền rộng.
-- Chạy với identity riêng và quyền hệ điều hành tối thiểu.
-- Giới hạn CPU, memory, thời gian, số bước và recursion.
-- Hạn chế filesystem, network và process access ở tầng runtime/container.
-- Tách worker xử lý rule khỏi ứng dụng chính nếu mức rủi ro yêu cầu.
-- Dùng engine/phiên bản được hỗ trợ và cập nhật bản vá.
-- Dừng hoặc cô lập evaluation vượt giới hạn.
+- Evaluation context contains only permitted data.
+- Property and method resolvers restricted by allowlists.
+- Omit class resolvers, constructors, reflection, and host objects unless required.
+- Do not register functions with side effects or broad privileges.
+- Run under a dedicated identity with minimal OS permissions.
+- Limit CPU, memory, execution time, step counts, and recursion.
+- Restrict filesystem, network, and process access at the runtime/container layer.
+- Separate rule-evaluation workers from the main application if risk warrants it.
+- Use supported engine versions and apply security patches.
+- Terminate or isolate evaluations that exceed limits.
 
-Không nên xem sandbox của một thư viện là ranh giới bảo mật duy nhất. Khả năng sandbox có thể thay đổi theo phiên bản, cấu hình hoặc API được mở. Với biểu thức do tenant không tin cậy cung cấp, cần đánh giá khả năng cô lập process/container và giới hạn tài nguyên ở cấp hệ điều hành hoặc nền tảng.
+Do not treat a library's built-in sandbox as the sole security boundary. Sandbox guarantees can vary across versions, configurations, or exposed APIs. For expressions supplied by untrusted tenants, evaluate process/container isolation and OS/platform resource limits.
 
-## 10. Biên dịch, cache và vòng đời biểu thức
+## 10. Compilation, caching, and expression lifecycle
 
-Nhiều engine có thể parse hoặc compile biểu thức rồi cache để tái sử dụng. Điều này giúp hiệu năng nhưng cần kiểm soát nguồn gốc và phiên bản.
+Many engines parse or compile expressions and cache them for reuse. This improves performance but requires controlling provenance and versioning.
 
-Các câu hỏi:
+Questions to verify:
 
-- Biểu thức được compile khi tạo, khi lưu hay mỗi lần request?
-- Ai có quyền tạo và sửa biểu thức đã compile?
-- Cache key có bao gồm tenant, phiên bản rule và cấu hình engine không?
-- Rule đã bị thu hồi có thể tiếp tục được thực thi từ cache không?
-- Thay đổi context hoặc schema có làm biểu thức cũ sai ngữ nghĩa không?
-- Có thể phân biệt phiên bản đã phê duyệt với bản nháp không?
-- Có audit trail cho người sửa, người duyệt và thời điểm phát hành không?
+- Is the expression compiled on creation, on save, or per request?
+- Who is authorized to create and modify compiled expressions?
+- Does the cache key include tenant, rule version, and engine configuration?
+- Can a revoked rule continue executing from cache?
+- Do context or schema changes invalidate the semantics of older expressions?
+- Can approved versions be distinguished from drafts?
+- Is there an audit trail of author, approver, and release timestamp?
 
-Nên gắn ID, version, owner, trạng thái và hash nội dung cho rule đã phê duyệt. Khi thay đổi rule, tạo phiên bản mới, review và phát hành theo quy trình; không ghi đè âm thầm biểu thức đang chạy.
+Assign ID, version, owner, status, and content hash to approved rules. When updating a rule, create a new version, review, and release via workflow; never silently overwrite an active expression.
 
-Cache phải cách ly tenant và scope. Không dùng cùng cache entry cho biểu thức của tenant khác nếu context, function hoặc quyền có thể khác nhau. Khi thu hồi rule, cần vô hiệu hóa cache và các bản biên dịch đang được worker giữ.
+Caches must isolate tenants and scopes. Never share cache entries across tenants if contexts, functions, or permissions can differ. Upon rule revocation, invalidate caches and compiled artifacts held by workers.
 
-## 11. Expression injection trong authorization và policy engine
+## 11. Expression injection in authorization and policy engines
 
-Biểu thức có thể được dùng để quyết định ai được phép thực hiện hành động. Đây là trường hợp có tác động trực tiếp tới kiểm soát truy cập.
+Expressions may be used to decide who is allowed to perform an action. These cases directly impact access control.
 
-Ví dụ, một policy engine có thể nhận điều kiện dựa trên role, tenant, resource owner và trạng thái workflow. Nếu người có quyền chỉnh sửa policy có thể thay đổi điều kiện, họ có thể vô tình hoặc cố ý mở quyền truy cập rộng hơn dự định.
+For example, a policy engine might accept conditions based on role, tenant, resource owner, and workflow state. If someone with policy-editing privileges alters the condition, they could accidentally or intentionally grant overly broad access.
 
-Các nguyên tắc:
+Principles:
 
-- Tách người tạo policy, người review và người phê duyệt khi tác động cao.
-- Không để policy tự cấp quyền chỉnh sửa chính policy đó nếu không có kiểm soát độc lập.
-- Dùng deny-by-default khi không có rule phù hợp hoặc evaluation thất bại.
-- Không bỏ qua kiểm tra authorization khi engine lỗi, timeout hoặc trả kết quả không xác định.
-- Kiểm tra tenant, resource owner và scope từ context được server xác minh.
-- Ghi phiên bản policy và quyết định cho audit.
-- Có kiểm thử regression cho quyền trước khi phát hành policy.
-- Hỗ trợ rollback về phiên bản đã biết là an toàn.
+- Separate policy authors, reviewers, and approvers for high-impact policies.
+- Do not let a policy grant permission to edit itself without independent controls.
+- Default to deny when no rule matches or evaluation fails.
+- Never bypass authorization checks when the engine errors, times out, or returns an indeterminate result.
+- Derive tenant, resource owner, and scope from server-verified context.
+- Log policy versions and decisions for auditability.
+- Run permission regression tests before publishing policies.
+- Support rollback to a known-safe version.
 
-Với authorization, kết quả lỗi hoặc không xác định không nên được hiểu thành allow. Hành vi khi engine không khả dụng phải được xác định rõ theo mức độ rủi ro của thao tác.
+For authorization, an error or indeterminate outcome must never be interpreted as `allow`. Behavior when the engine is unavailable must be explicitly defined according to the operation's risk level.
 
-## 12. Biểu thức trong template và nội dung động
+## 12. Expressions in templates and dynamic content
 
-Template engine thường hỗ trợ placeholder, điều kiện, vòng lặp và expression để truy cập dữ liệu. Nếu người dùng có thể sửa template hoặc nội dung template được tạo từ dữ liệu không tin cậy, cần phân biệt rõ template đáng tin với giá trị dữ liệu.
+Template engines typically support placeholders, conditionals, loops, and expressions to access data. If users can edit templates or template content is built from untrusted data, clearly separate trusted templates from data values.
 
-Biện pháp:
+Measures:
 
-- Không render template do người dùng cuối cung cấp bằng engine có quyền truy cập ứng dụng đầy đủ.
-- Dùng template được quản lý, review và version hóa.
-- Đưa dữ liệu qua biến riêng thay vì nối dữ liệu vào chuỗi template.
-- Dùng auto-escaping và output encoding phù hợp với HTML, attribute, URL, JavaScript hoặc CSS context.
-- Không tắt escaping chỉ để làm nội dung hiển thị thuận tiện.
-- Chỉ cung cấp các biến/DTO cần thiết cho template.
-- Tắt method invocation và host APIs nếu không cần.
-- Tách rendering worker và giới hạn tài nguyên khi xử lý template không hoàn toàn tin cậy.
+- Do not render end-user-supplied templates using an engine with full application access.
+- Use managed, reviewed, and versioned templates.
+- Pass data via dedicated variables rather than concatenating data into template strings.
+- Use auto-escaping and output encoding matched to HTML, attribute, URL, JavaScript, or CSS contexts.
+- Never disable escaping merely for display convenience.
+- Provide only required variables/DTOs to the template.
+- Disable method invocation and host APIs if unneeded.
+- Isolate rendering workers and limit resources when processing untrusted templates.
 
-Output encoding ngăn dữ liệu hiển thị trở thành cú pháp ở ngữ cảnh đầu ra, nhưng không ngăn một expression engine đánh giá chính chuỗi đó như biểu thức trước khi render. Cần bảo vệ cả bước evaluation và bước xuất kết quả.
+Output encoding stops displayed data from becoming syntax in the output context, but does not prevent an expression engine from evaluating that same string as an expression prior to rendering. Protect both the evaluation step and the output step.
 
-## 13. Giới hạn tài nguyên và biểu thức gây quá tải
+## 13. Resource limits and resource-exhausting expressions
 
-Một biểu thức không cần thực thi mã hệ thống vẫn có thể gây cạn tài nguyên. Ví dụ, biểu thức có thể tạo phép tính lặp, duyệt collection lớn, gọi function tốn kém, tạo cấu trúc lồng sâu hoặc kích hoạt regex có thời gian xử lý tăng mạnh.
+An expression does not need system code execution to exhaust resources. For example, it can trigger iterative calculations, scan large collections, call expensive functions, build deeply nested structures, or trigger slow regex evaluation.
 
-Các giới hạn cần cân nhắc:
+Limits to consider:
 
-- Kích thước chuỗi biểu thức và số node AST.
-- Độ sâu ngoặc, nhóm điều kiện và object traversal.
-- Số lần gọi function hoặc số bước evaluation.
-- Thời gian CPU và wall-clock timeout.
-- Bộ nhớ, số object và kích thước kết quả.
-- Số phần tử collection được duyệt.
-- Độ phức tạp và thời gian của regex.
-- Số rule được đánh giá trên một request.
-- Số evaluation đồng thời theo user/tenant.
-- Hàng đợi và giới hạn worker.
+- Expression string length and AST node count.
+- Parenthesis nesting, condition grouping, and object traversal depth.
+- Function invocation counts and evaluation step counts.
+- CPU time and wall-clock timeouts.
+- Memory, object counts, and result size.
+- Number of collection elements traversed.
+- Regex complexity and execution time.
+- Number of rules evaluated per request.
+- Concurrent evaluations per user/tenant.
+- Queue and worker limits.
 
-Không chỉ dựa vào timeout của HTTP request. Một evaluation có thể tiếp tục chạy trong worker sau khi client ngắt kết nối. Cần cơ chế cancellation, giới hạn thời gian ở runtime và thu hồi tài nguyên khi task bị hủy.
+Do not rely solely on HTTP request timeouts. An evaluation may keep running inside a worker after the client disconnects. Implement cancellation, runtime timeouts, and resource reclamation when tasks are aborted.
 
-## 14. Lỗi, logging và dữ liệu nhạy cảm
+## 14. Errors, logging, and sensitive data
 
-Lỗi parse hoặc evaluation có thể chứa tên class, property, method, đường dẫn hoặc cấu trúc nội bộ. Không trả stack trace hoặc thông tin chi tiết của runtime cho client.
+Parse or evaluation errors can disclose class names, properties, methods, paths, or internal structures. Never return stack traces or runtime internals to clients.
 
-Log nên ghi:
+Logs should capture:
 
-- Rule ID và version.
-- Engine và phiên bản.
-- Caller, tenant và endpoint.
-- Thời gian bắt đầu/kết thúc và resource usage.
-- Kết quả allow/deny hoặc success/failure ở mức cần thiết.
-- Loại lỗi parse, validation, timeout hoặc sandbox violation.
-- Approval/change ID và correlation ID.
+- Rule ID and version.
+- Engine and version.
+- Caller, tenant, and endpoint.
+- Start/end timestamps and resource usage.
+- Allow/deny or success/failure outcome at an appropriate level.
+- Categorized parse, validation, timeout, or sandbox violation errors.
+- Approval/change ID and correlation ID.
 
-Không ghi toàn bộ biểu thức nếu nó có thể chứa dữ liệu cá nhân, secret hoặc logic nghiệp vụ nhạy cảm. Có thể ghi hash, ID và phần thông tin đã được lọc để truy vết. Log cần được bảo vệ khỏi sửa/xóa và chỉ cấp quyền cho nhóm có nhu cầu.
+Do not log entire expressions if they may contain personal data, secrets, or sensitive business logic. Record hashes, IDs, and filtered details for traceability. Protect logs from tampering and restrict access on a need-to-know basis.
 
-Không nên trả lỗi chi tiết như “không tìm thấy class nội bộ X” hoặc “method Y không được phép” cho người dùng cuối nếu điều đó giúp khám phá cấu trúc ứng dụng. Trả thông báo chung và dùng correlation ID để đội vận hành tra cứu.
+Avoid returning detailed messages such as "internal class X not found" or "method Y not allowed" to end users if they aid application discovery. Return generic messages and use correlation IDs for operational lookup.
 
-## 15. Kiểm kê expression injection surface
+## 15. Inventorying the expression injection surface
 
-Một bản ghi inventory nên nối được nguồn dữ liệu, engine, context, quyền và hành động downstream.
+An inventory record should connect data sources, engines, contexts, privileges, and downstream actions.
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 |---|---|
-| Surface ID | Mã định danh ổn định |
-| Application/service | Dịch vụ sở hữu |
-| Entry point | Endpoint, form, import, template editor hoặc configuration API |
-| Expression purpose | Công thức, rule, filter, template hay policy |
-| Source/trust level | Người dùng, tenant, admin, partner hoặc mã được review |
-| Engine/version | Tên engine, phiên bản và cấu hình |
-| Parser/evaluator | Thành phần compile và evaluate |
-| Context | Biến, DTO, object, function và namespace được cung cấp |
-| Capabilities | Property, method, class, file, network hoặc host API được mở |
-| Runtime identity | Danh tính và quyền của process/worker |
-| Downstream effect | Quyết định, truy vấn, cập nhật hoặc hành động được điều khiển |
-| Limits | Timeout, memory, AST size, recursion và concurrency |
-| Approval/lifecycle | Owner, reviewer, version, trạng thái và thời hạn |
-| Logging/monitoring | Audit event, metric và cảnh báo |
-| Evidence | Cấu hình, test, nguồn và thời điểm xác minh |
+| Surface ID | Stable identifier |
+| Application/service | Owning service |
+| Entry point | Endpoint, form, import, template editor, or configuration API |
+| Expression purpose | Formula, rule, filter, template, or policy |
+| Source/trust level | User, tenant, admin, partner, or reviewed code |
+| Engine/version | Engine name, version, and configuration |
+| Parser/evaluator | Compiling and evaluating component |
+| Context | Variables, DTOs, objects, functions, and namespaces provided |
+| Capabilities | Exposed properties, methods, classes, file, network, or host APIs |
+| Runtime identity | Identity and privileges of the process/worker |
+| Downstream effect | Controlled decisions, queries, updates, or actions |
+| Limits | Timeout, memory, AST size, recursion, and concurrency |
+| Approval/lifecycle | Owner, reviewer, version, state, and expiration |
+| Logging/monitoring | Audit events, metrics, and alerts |
+| Evidence | Configuration, tests, source, and verification timestamp |
 
-### Nguồn khám phá
+### Discovery sources
 
-- API specification và route configuration.
-- Mã nguồn gọi các hàm evaluate, compile, parse hoặc render.
-- Cấu hình expression engine và dependency injection.
-- Template catalog, workflow definition và rule repository.
-- Cấu hình tenant và giao diện quản trị.
-- Log evaluation, audit trail và danh sách function đã đăng ký.
-- IAM/runtime identity của worker.
-- Build manifest và dependency inventory.
+- API specifications and route configurations.
+- Source code calling `evaluate`, `compile`, `parse`, or `render` functions.
+- Expression engine and dependency injection configurations.
+- Template catalogs, workflow definitions, and rule repositories.
+- Tenant configurations and admin interfaces.
+- Evaluation logs, audit trails, and registered function lists.
+- Worker IAM/runtime identities.
+- Build manifests and dependency inventories.
 
-Khi tìm trong mã nguồn, tập trung vào nơi dữ liệu đi vào parser/evaluator và nơi kết quả điều khiển hành động. Chỉ tìm tên thư viện không đủ vì một dependency có thể được dùng an toàn ở chỗ này và không an toàn ở chỗ khác.
+When searching source code, focus on where data enters parsers/evaluators and where results drive actions. Searching library names alone is insufficient because one dependency may be used safely in one place and unsafely in another.
 
-## 16. Quy trình rà soát có kiểm soát
+## 16. Controlled review process
 
-Chỉ đánh giá hệ thống, tenant, rule và môi trường nằm trong phạm vi được phê duyệt. Ưu tiên kiểm tra cấu hình, unit test và staging; không đưa biểu thức có tác động vào production hoặc môi trường của bên thứ ba ngoài phạm vi.
+Assess only systems, tenants, rules, and environments within approved scope. Prefer checking configurations, unit tests, and staging; never introduce impactful expressions into production or out-of-scope third-party environments.
 
-Các bước:
+Steps:
 
-1. Liệt kê entry point nhận hoặc sửa biểu thức.
-2. Xác định engine, phiên bản, cấu hình và khả năng được bật.
-3. Theo dõi nguồn dữ liệu tới parser/evaluator và các sink downstream.
-4. Xem context variables, object, bean, function, namespace và resolver.
-5. Xác minh biểu thức có thể truy cập class, method, reflection hoặc tài nguyên hệ thống không.
-6. Kiểm tra authorization trên rule, tenant, record và hành động được kích hoạt.
-7. Kiểm tra AST validation, type checking, allowlist và sandbox policy.
-8. Xác minh timeout, memory, recursion, collection size và concurrency limits.
-9. Kiểm tra cache, versioning, approval, rollback và thu hồi rule.
-10. Đối chiếu log, alert và hành vi khi evaluation lỗi hoặc timeout.
-11. Ghi bằng chứng, giới hạn và owner cho từng phát hiện.
+1. List entry points accepting or modifying expressions.
+2. Identify the engine, version, configuration, and enabled capabilities.
+3. Trace data sources to parsers/evaluators and downstream sinks.
+4. Inspect context variables, objects, beans, functions, namespaces, and resolvers.
+5. Verify whether expressions can access classes, methods, reflection, or system resources.
+6. Check authorization on rules, tenants, records, and triggered actions.
+7. Verify AST validation, type checking, allowlists, and sandbox policies.
+8. Verify timeouts, memory, recursion, collection size, and concurrency limits.
+9. Check caching, versioning, approval, rollback, and rule revocation.
+10. Reconcile logs, alerts, and behavior when evaluation errors or times out.
+11. Record evidence, limits, and owners for each finding.
 
-### Kiểm tra an toàn
+### Safe verification checks
 
-- Biểu thức hợp lệ trong DSL được phép cho kết quả như mong đợi.
-- Identifier hoặc field ngoài allowlist bị từ chối.
-- Method, class, namespace hoặc function không được phép không thể truy cập.
-- Tenant không thể đọc dữ liệu hoặc rule của tenant khác.
-- Rule không thể thay đổi dữ liệu gốc nếu chỉ được cấp quyền tính toán.
-- Biểu thức vượt giới hạn kích thước, độ sâu hoặc thời gian bị dừng.
-- Evaluation lỗi không biến thành quyết định allow.
-- Rule đã bị thu hồi không còn được lấy từ cache hoặc worker.
-- Template output được encode đúng context.
-- Log không tiết lộ biểu thức nhạy cảm, stack trace hoặc secret.
+- Valid expressions within the permitted DSL produce expected results.
+- Identifiers or fields outside the allowlist are rejected.
+- Disallowed methods, classes, namespaces, or functions cannot be accessed.
+- Tenants cannot read another tenant's data or rules.
+- Rules granted only calculation rights cannot mutate source data.
+- Expressions exceeding size, depth, or time limits are terminated.
+- Evaluation errors never fail open into an `allow` decision.
+- Revoked rules are no longer served from caches or workers.
+- Template outputs are encoded for the target context.
+- Logs do not leak sensitive expressions, stack traces, or secrets.
 
-Không cần thử gọi API hệ điều hành hoặc truy cập tài nguyên thật để xác minh sandbox. Có thể kiểm tra cấu hình resolver, unit test với object giả lập và test harness cô lập để xác nhận khả năng bị chặn.
+You do not need to attempt OS API calls or access real resources to verify a sandbox. Inspect resolver configs, unit tests with mock objects, and isolated test harnesses to confirm blocking behavior.
 
-## 17. Lỗi thiết kế thường gặp và biện pháp giảm thiểu
+## 17. Common design flaws and mitigations
 
-| Tình huống | Rủi ro | Biện pháp |
+| Situation | Risk | Mitigation |
 |---|---|---|
-| Đánh giá trực tiếp expression từ request | Caller điều khiển cú pháp được thực thi | Dùng DSL, rule catalog hoặc validation AST |
-| Truyền toàn bộ application context | Biểu thức có thể tiếp cận service và dữ liệu rộng | Context tối thiểu, DTO chỉ đọc |
-| Cho phép method/class access không giới hạn | Có thể gọi chức năng ngoài mục đích | Allowlist property, function và class |
-| Tenant tự sửa authorization policy không review | Có thể mở quyền truy cập vượt phạm vi | Approval, separation of duties và regression test |
-| Dùng blacklist method | Bỏ sót API mới hoặc đường truy cập kế thừa | Allowlist capabilities và kiểm soát AST |
-| Template không tin cậy chạy với host APIs | Có thể truy cập dữ liệu hoặc chức năng ứng dụng | Template tin cậy, sandbox và context hẹp |
-| Không có timeout hoặc giới hạn recursion | Biểu thức gây cạn tài nguyên | CPU/memory/time limits và cancellation |
-| Cache rule dùng chung giữa tenant | Rule hoặc context bị trộn lẫn | Cache key theo tenant, rule version và scope |
-| Evaluation lỗi được hiểu là allow | Bỏ qua kiểm soát truy cập | Deny-by-default và xử lý lỗi rõ |
-| Rule sửa không có audit trail | Khó truy nguyên thay đổi và rollback | Version, owner, reviewer và immutable audit |
-| Lưu biểu thức như cấu hình đáng tin | Dữ liệu nhập từ nguồn khác được thực thi | Gắn provenance và trust level |
-| Chỉ kiểm tra input bằng regex | Parser có thể diễn giải cú pháp khác dự kiến | Parser chính thức, AST validation và type checking |
+| Evaluating expressions directly from requests | Caller controls executed syntax | Use a DSL, rule catalog, or AST validation |
+| Passing the entire application context | Expressions can reach services and broad data | Minimal context, read-only DTOs |
+| Allowing unrestricted method/class access | Unintended functions can be invoked | Allowlist properties, functions, and classes |
+| Tenants editing authorization policies unreviewed | Access can be expanded beyond scope | Approvals, separation of duties, and regression tests |
+| Using method denylists | Misses new APIs or inherited paths | Allowlist capabilities and enforce AST controls |
+| Untrusted templates running with host APIs | Application data or functions exposed | Trusted templates, sandboxes, and narrow contexts |
+| Missing timeouts or recursion limits | Expressions exhaust resources | CPU/memory/time limits and cancellation |
+| Rule cache shared across tenants | Rules or contexts mix | Cache keys scoped by tenant, rule version, and scope |
+| Evaluation errors treated as `allow` | Access controls bypassed | Deny-by-default and explicit error handling |
+| Rule edits lacking audit trails | Hard to trace changes and roll back | Versioning, owners, reviewers, and immutable audits |
+| Storing expressions as trusted config | Imported data executed unexpectedly | Attach provenance and trust level |
+| Validating input with regex only | Parser may interpret syntax differently | Official parser, AST validation, and type checking |
 
-## 18. Ưu tiên rủi ro
+## 18. Risk prioritization
 
-Mức độ ưu tiên phụ thuộc vào ai có thể sửa biểu thức, khả năng của engine, context và quyền runtime, cũng như tác động của kết quả.
+Priority depends on who can modify expressions, engine capabilities, context and runtime privileges, and the impact of the result.
 
-| Tình huống | Nhận định | Hướng ưu tiên |
+| Situation | Assessment | Prioritization direction |
 |---|---|---|
-| Người dùng cuối nhập công thức số học với context chỉ có số | Rủi ro thấp hơn nếu engine thật sự giới hạn phép toán | Xác minh DSL, type checking và resource limits |
-| Tenant quản trị rule với object chứa thông tin người dùng khác | Có nguy cơ đọc chéo tenant hoặc dữ liệu nhạy cảm | Tách context, kiểm tra object authorization và sandbox |
-| Rule engine có thể gọi service ghi database | Biểu thức có thể tạo side effect ngoài mục đích | Tách evaluation khỏi action handler và giới hạn function |
-| Policy engine điều khiển authorization | Sai rule có thể cấp quyền vượt mức | Review độc lập, deny-by-default, regression test và rollback |
-| Template do người dùng cung cấp chạy với quyền ứng dụng | Có nguy cơ truy cập object hoặc chức năng host | Tách template trust, sandbox và render worker |
-| Engine không có timeout hoặc giới hạn AST | Có thể cạn CPU/memory | Giới hạn runtime và concurrency |
-| Rule cache không cách ly tenant/version | Có thể dùng nhầm rule hoặc context | Cache key theo tenant, version và policy scope |
+| End users enter arithmetic formulas with numeric-only context | Lower risk if the engine genuinely restricts operations | Verify DSL, type checking, and resource limits |
+| Tenant administers rules with objects containing other users' info | Risk of cross-tenant reads or sensitive data exposure | Isolate context, enforce object authorization, and sandbox |
+| Rule engine can invoke database-writing services | Expressions can cause unintended side effects | Separate evaluation from action handlers and restrict functions |
+| Policy engine controls authorization | Flawed rules can grant excessive access | Independent review, deny-by-default, regression tests, and rollback |
+| User-supplied templates run with app privileges | Risk of accessing host objects or functions | Separate template trust, sandbox, and render workers |
+| Engine lacks timeouts or AST limits | CPU/memory exhaustion possible | Enforce runtime and concurrency limits |
+| Rule cache lacks tenant/version isolation | Wrong rule or context may be applied | Scope cache keys by tenant, version, and policy scope |
 
-Một biểu thức có thể chỉ trả về boolean nhưng vẫn có tác động lớn nếu boolean đó điều khiển quyền, thanh toán hoặc triển khai. Cần đánh giá downstream effect chứ không chỉ xem giá trị trả về.
+An expression returning only a boolean can still have severe impact if that boolean controls permissions, payments, or deployments. Evaluate downstream effects rather than looking only at the return type.
 
-## 19. Quản lý thay đổi và vòng đời rule
+## 19. Change management and rule lifecycle
 
-Rule và biểu thức là một dạng cấu hình có khả năng điều khiển hành vi. Chúng cần quy trình quản lý tương tự thay đổi mã ở những trường hợp có tác động cao.
+Rules and expressions are configuration capable of controlling behavior. High-impact cases require governance similar to code changes.
 
-Vòng đời đề xuất:
+Proposed lifecycle:
 
-| Giai đoạn | Việc cần làm |
+| Stage | Activities |
 |---|---|
-| Tạo | Chọn DSL/engine, khai báo mục đích, owner và phạm vi |
-| Kiểm tra | Parse, type check, AST allowlist và resource limit |
-| Review | Xem logic, quyền dữ liệu, side effect và tác động downstream |
-| Phê duyệt | Người có thẩm quyền xác nhận; tách người tạo và người duyệt khi cần |
-| Phát hành | Gắn version, trạng thái và cấu hình runtime |
-| Giám sát | Theo dõi evaluation, lỗi, timeout và thay đổi kết quả |
-| Điều chỉnh | Tạo version mới và kiểm tra regression |
-| Thu hồi | Disable rule, purge cache và dừng worker dùng version cũ |
+| Create | Choose DSL/engine; declare purpose, owner, and scope |
+| Validate | Parse, type-check, apply AST allowlists and resource limits |
+| Review | Check logic, data permissions, side effects, and downstream impact |
+| Approve | Authorized sign-off; separate author and approver when needed |
+| Release | Assign version, status, and runtime configuration |
+| Monitor | Track evaluations, errors, timeouts, and outcome shifts |
+| Adjust | Create a new version and run regression checks |
+| Revoke | Disable rule, purge caches, and stop workers using old versions |
 
-Không cho phép sửa trực tiếp rule production mà không có audit trail. Với policy authorization, rule tài chính hoặc automation có thể thay đổi trạng thái quan trọng, cần phê duyệt độc lập và phương án rollback đã thử.
+Do not permit direct edits to production rules without an audit trail. Authorization policies, financial rules, or automations altering critical state require independent approval and tested rollback plans.
 
-## 20. Ví dụ áp dụng: rule tính chiết khấu theo tenant
+## 20. Applied example: per-tenant discount rules
 
-Một nền tảng bán hàng cho phép mỗi tenant định nghĩa điều kiện khuyến mãi. Ban đầu, hệ thống nhận một chuỗi expression từ API quản trị và đánh giá bằng engine có context chứa toàn bộ application services.
+A commerce platform allows each tenant to define promotion conditions. Initially, the system accepts an expression string via an admin API and evaluates it in an engine whose context contains all application services.
 
-Khi lập inventory, nhóm xác định:
+During inventorying, the team identifies:
 
-| Thành phần | Hiện trạng | Kiểm soát được thiết kế |
+| Component | Current state | Designed control |
 |---|---|---|
-| Entry point | API quản trị khuyến mãi | Chỉ role được cấp quyền tạo rule |
-| Source | Biểu thức do tenant nhập | DSL có schema và version |
-| Engine | Expression evaluator | Chỉ phép so sánh và toán tử số học cần thiết |
-| Context | Application context rộng | DTO chỉ đọc gồm tier, order total và currency |
-| Action | Kết quả có thể gọi handler khuyến mãi | Map tới action cố định, kiểm tra mức giảm tối đa |
-| Runtime | Worker dùng identity ứng dụng | Identity riêng, quyền chỉ đọc dữ liệu cần thiết |
-| Limits | Chưa có giới hạn độ sâu | Giới hạn AST, timeout và concurrency |
-| Governance | Rule sửa trực tiếp | Draft, review, approve và publish theo version |
+| Entry point | Promotion admin API | Only authorized roles may create rules |
+| Source | Tenant-entered expression | Schema-backed, versioned DSL |
+| Engine | Expression evaluator | Only needed comparison and arithmetic operators |
+| Context | Broad application context | Read-only DTO containing tier, order total, and currency |
+| Action | Result can invoke promotion handler | Map to fixed actions; enforce maximum discount caps |
+| Runtime | Worker using app identity | Dedicated identity with read-only access to required data |
+| Limits | No depth limits | AST limits, timeouts, and concurrency caps |
+| Governance | Rules edited directly | Draft, review, approve, and versioned publish |
 
-Nhóm thay biểu thức tự do bằng cấu trúc rule có field/operator/value. Server kiểm tra field nằm trong allowlist, kiểu dữ liệu đúng và mức giảm giá nằm trong chính sách. Engine chỉ đánh giá trên DTO đã chuẩn bị; handler thực hiện hành động sau khi kiểm tra quyền và trạng thái đơn hàng.
+The team replaces free-form expressions with a field/operator/value rule structure. The server checks that fields are allowlisted, data types match, and discounts stay within policy. The engine evaluates only against the prepared DTO; handlers execute actions after checking permissions and order state.
 
-Kiểm thử trong staging dùng hai tenant và dữ liệu giả lập. Nhóm xác minh tenant A không thể đọc dữ liệu hoặc rule của tenant B, field ngoài allowlist bị từ chối, rule vượt giới hạn bị dừng và lỗi evaluation không tạo khuyến mãi. Khi rule được cập nhật, cache cũ được vô hiệu hóa và audit ghi lại người tạo, reviewer, version và thời điểm phát hành.
+Staging tests use two tenants and mock data. The team verifies tenant A cannot read tenant B's data or rules, out-of-allowlist fields are rejected, rules exceeding limits are stopped, and evaluation errors never apply promotions. Upon rule updates, stale caches are invalidated and audits record author, reviewer, version, and release time.
 
-Ví dụ cho thấy kiểm soát cần bao phủ cả biểu thức, context, runtime và hành động được kích hoạt. Chỉ lọc ký tự đầu vào sẽ không đủ nếu engine vẫn được cấp quyền rộng.
+This example demonstrates that controls must cover the expression, context, runtime, and triggered actions together. Filtering input characters alone is insufficient if the engine retains broad privileges.
 
-## 21. Chỉ số theo dõi
+## 21. Tracking metrics
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số expression entry point và engine theo service.
-- Tỷ lệ engine có owner, phiên bản được hỗ trợ và cấu hình đã review.
-- Tỷ lệ rule có provenance, version và người phê duyệt.
-- Số lần evaluation bị từ chối do AST, type hoặc allowlist.
-- Số timeout, memory limit và sandbox violation.
-- Số rule có quyền hoặc context vượt chuẩn.
-- Số policy authorization thay đổi và rollback.
-- Tỷ lệ rule hết hạn hoặc không còn owner.
-- Thời gian thu hồi rule tới khi cache và worker không còn sử dụng.
-- Số lỗi evaluation được xử lý theo deny-by-default.
+- Number of expression entry points and engines per service.
+- Percentage of engines with owners, supported versions, and reviewed configurations.
+- Percentage of rules with provenance, version, and approver.
+- Count of evaluations rejected due to AST, type, or allowlist checks.
+- Count of timeouts, memory limits, and sandbox violations.
+- Count of rules with non-standard permissions or contexts.
+- Count of authorization policy changes and rollbacks.
+- Percentage of expired or unowned rules.
+- Time from rule revocation until caches and workers stop using it.
+- Count of evaluation errors handled via deny-by-default.
 
-Định nghĩa mẫu số và phạm vi rõ ràng. Không dùng số lượng rule bị từ chối làm chỉ số thành công duy nhất; tỷ lệ cao có thể do tấn công, nhưng cũng có thể do DSL khó dùng hoặc cấu hình sai.
+Define clear denominators and scope. Do not treat high rule rejection counts as the sole success indicator; elevated counts may indicate attacks, but could also reflect an unusable DSL or misconfiguration.
 
-## 22. Danh sách tự kiểm tra
+## 22. Self-check list
 
-Trước khi coi expression injection surface đã được quản lý, hãy kiểm tra:
+Before considering the expression injection surface managed, verify:
 
-1. Đã liệt kê mọi nơi nhận, lưu, compile hoặc evaluate biểu thức chưa?
-2. Mỗi nguồn có trust level, owner và quy trình phê duyệt rõ ràng không?
-3. Engine, phiên bản, parser và khả năng thực thi đã được xác định chưa?
-4. Context chỉ chứa dữ liệu và object tối thiểu cần thiết không?
-5. Method, class, reflection, constructor, namespace và host API có bị giới hạn không?
-6. Có DSL hoặc AST allowlist thay cho expression tổng quát khi phù hợp không?
-7. Type checking và validation được thực hiện bằng parser chính thức không?
-8. Runtime có timeout, memory, recursion, AST size và concurrency limits không?
-9. Worker có identity, filesystem và network permission tối thiểu không?
-10. Rule authorization có review độc lập, deny-by-default và rollback không?
-11. Cache có cách ly tenant, rule version và policy scope không?
-12. Template có trust boundary, context hẹp và output encoding đúng không?
-13. Log có đủ audit nhưng không lộ biểu thức, dữ liệu hoặc secret nhạy cảm không?
-14. Kiểm thử có phạm vi, dữ liệu giả lập và bằng chứng phù hợp không?
-15. Thay đổi, thu hồi và hết hạn rule có được đồng bộ tới cache và worker không?
+1. Have all places receiving, storing, compiling, or evaluating expressions been listed?
+2. Does every source have a clear trust level, owner, and approval process?
+3. Are the engine, version, parser, and execution capabilities identified?
+4. Does the context contain only minimal required data and objects?
+5. Are methods, classes, reflection, constructors, namespaces, and host APIs restricted?
+6. Is a DSL or AST allowlist used instead of general-purpose expressions where appropriate?
+7. Are type checking and validation performed using the official parser?
+8. Does the runtime enforce timeouts, memory, recursion, AST size, and concurrency limits?
+9. Do workers run with minimal identity, filesystem, and network privileges?
+10. Do authorization rules have independent review, deny-by-default, and rollback?
+11. Do caches isolate tenants, rule versions, and policy scopes?
+12. Do templates have trust boundaries, narrow contexts, and proper output encoding?
+13. Do logs provide sufficient auditability without exposing sensitive expressions, data, or secrets?
+14. Do tests have approved scope, mock data, and adequate evidence?
+15. Are rule changes, revocations, and expirations synchronized to caches and workers?
 
-Nếu chưa thể trả lời, hãy ghi rõ nguồn biểu thức, engine, context, runtime identity, hành động downstream và người chịu trách nhiệm. Một expression injection inventory hữu ích phải cho biết ai có thể cung cấp logic, logic được đánh giá với quyền nào, dữ liệu nào có thể bị truy cập và cách hệ thống ngăn một biểu thức vượt quá mục đích đã được phê duyệt.
+If any answer is missing, document the expression source, engine, context, runtime identity, downstream actions, and responsible owner. A useful expression injection inventory must show who can supply logic, under what privileges it is evaluated, what data can be accessed, and how the system prevents an expression from exceeding its approved purpose.

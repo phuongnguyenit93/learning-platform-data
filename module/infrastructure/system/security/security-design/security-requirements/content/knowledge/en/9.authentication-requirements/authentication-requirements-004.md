@@ -1,144 +1,144 @@
-# Mật khẩu và passphrase
+# Passwords and passphrases
 
-## 1. Mục tiêu của yêu cầu về mật khẩu
+## 1. Objective of password requirements
 
-Trong chương **Yêu cầu xác thực**, mật khẩu cần được xem như một bí mật dùng để chứng minh quyền kiểm soát tài khoản. Đặc tả tốt phải trả lời được: người dùng được tạo bí mật nào, hệ thống xử lý và bảo vệ bí mật đó ra sao, kẻ tấn công được thử bao nhiêu lần, và điều gì xảy ra khi bí mật bị lộ.
+In the **Authentication requirements** chapter, a password should be treated as a secret used to prove control over an account. A good specification must answer: which secrets users are allowed to create, how the system processes and protects those secrets, how many attempts an attacker can make, and what happens when a secret is compromised.
 
-Sau bài này, người học có thể chuyển những mục tiêu như “khó chiếm tài khoản” hoặc “không lộ mật khẩu khi mất cơ sở dữ liệu” thành yêu cầu có phạm vi, chủ sở hữu và bằng chứng kiểm thử. Phạm vi bao gồm việc tạo, xác minh, lưu trữ, thay đổi và vô hiệu hóa mật khẩu; các yêu cầu về logging và phục hồi được liên kết vào cùng vòng đời.
+After this lesson, learners can translate goals like "make accounts hard to take over" or "prevent password exposure if the database is lost" into requirements with scope, owners, and test evidence. Scope encompasses creation, verification, storage, modification, and invalidation of passwords; logging and recovery requirements are linked into the same lifecycle.
 
-**Mật khẩu** là chuỗi bí mật mà người dùng nhập hoặc trình quản lý mật khẩu cung cấp. **Passphrase** là dạng mật khẩu thường gồm nhiều từ, giúp nhập và ghi nhớ chuỗi dài. Máy chủ vẫn nhận một chuỗi và xác minh theo hợp đồng xử lý đã công bố; không cần một thuật toán lưu trữ riêng chỉ vì chuỗi có nhiều từ.
+A **password** is a secret string entered by a user or supplied by a password manager. A **passphrase** is a type of password typically composed of multiple words, making long strings easier to type and remember. The server still receives a string and verifies it according to the published processing contract; no separate storage algorithm is needed simply because the string contains multiple words.
 
-Độ dài không tự chứng minh độ khó đoán. Một câu hát quen thuộc, tên doanh nghiệp kèm năm, hoặc một mẫu lặp có thể dài nhưng dễ nằm trong tập đoán của đối phương. Passphrase hữu ích khi cách chọn các từ tạo ra đủ tính khó đoán, đồng thời hệ thống hỗ trợ nhập đầy đủ chuỗi đó.
+Length alone does not prove unpredictability. A familiar song lyric, company name with a year, or repetitive pattern can be long yet easily fall within an adversary's guessing set. A passphrase is useful when the word-selection method provides sufficient unpredictability and the system supports entering the full string.
 
-Mật khẩu và passphrase đều thuộc yếu tố **điều người dùng biết**. Nhập thêm một câu bí mật không tạo ra yếu tố xác thực độc lập. Hệ thống có thể cần thêm MFA, tức xác thực đa yếu tố, và yêu cầu chống phishing phù hợp với rủi ro.
+Both passwords and passphrases belong to the **something the user knows** factor. Entering an additional security question does not create an independent authentication factor. The system may still require MFA (multi-factor authentication) and phishing-resistant requirements appropriate to risk.
 
-## 2. Bắt đầu bằng rủi ro, không bắt đầu bằng biểu thức chính quy
+## 2. Start with risks, not regular expressions
 
-Giả sử cần đặc tả một cổng học tập có tài khoản học viên và tài khoản quản trị. Học viên có thể dùng mật khẩu; quản trị bắt buộc dùng MFA và không được bỏ bước MFA sau khi xác minh đúng mật khẩu.
+Suppose we need to specify a learning portal with student accounts and administrator accounts. Students may use passwords; administrators are required to use MFA and must never skip the MFA step after verifying a correct password.
 
-Các mã rủi ro sau là ví dụ do nhóm thiết kế đặt cho tình huống này:
+The following risk IDs are examples defined by the design team for this scenario:
 
-| Mã | Tình huống đe dọa | Tác động cần giảm | Nhóm yêu cầu liên quan |
+| ID | Threat scenario | Impact to reduce | Related requirement group |
 | --- | --- | --- | --- |
-| R-PW-01 | Đoán nhiều mật khẩu cho một tài khoản | Chiếm tài khoản qua giao diện đăng nhập | Độ dài, danh sách chặn, giới hạn thử |
-| R-PW-02 | Thử mật khẩu phổ biến trên nhiều tài khoản | Chiếm hàng loạt tài khoản dù mỗi tài khoản chỉ có ít lần sai | Phát hiện theo nhiều tài khoản, MFA |
-| R-PW-03 | Thử lại cặp định danh và mật khẩu đã lộ từ dịch vụ khác | Lợi dụng việc dùng lại bí mật | Danh sách chặn, mật khẩu riêng cho từng dịch vụ, MFA |
-| R-PW-04 | Đánh cắp bảng thông tin xác thực hoặc bản sao lưu | Đoán mật khẩu ngoại tuyến | Hàm dẫn xuất dành cho mật khẩu, salt, quản lý bản sao lưu |
-| R-PW-05 | Lấy lại tài khoản qua luồng quên mật khẩu yếu | Đi vòng qua chính sách đăng nhập | Bằng chứng phục hồi, token, thu hồi phiên |
-| R-PW-06 | Gửi đầu vào rất lớn hoặc nhiều phép băm đồng thời | Cạn CPU, RAM hoặc hàng đợi xác thực | Giới hạn đầu vào, số tác vụ đồng thời và hành vi quá tải |
-| R-PW-07 | Mật khẩu xuất hiện trong telemetry hoặc công cụ hỗ trợ | Rò rỉ bí mật qua hệ thống vận hành | Kiểm soát log, trace, analytics và quyền truy cập |
+| R-PW-01 | Guessing many passwords for one account | Account takeover via sign-in interface | Length, blocklist, attempt limits |
+| R-PW-02 | Trying common passwords across many accounts | Mass account takeover despite few failures per account | Multi-account detection, MFA |
+| R-PW-03 | Replaying identifier/password pairs leaked from other services | Exploiting secret reuse | Blocklist, unique per-service passwords, MFA |
+| R-PW-04 | Stealing the credential table or backups | Offline password guessing | Password-specific derivation function, salt, backup management |
+| R-PW-05 | Taking over accounts via a weak forgot-password flow | Bypassing sign-in policy | Recovery evidence, tokens, session revocation |
+| R-PW-06 | Sending huge inputs or many concurrent hashes | Exhausting CPU, RAM, or authentication queues | Input limits, concurrency caps, and overload behavior |
+| R-PW-07 | Passwords appearing in telemetry or support tools | Secret leakage via operational systems | Controls on logs, traces, analytics, and access rights |
 
-Ba kiểu tấn công đầu thường được gọi lần lượt là password guessing, password spraying và credential stuffing. Chúng cần các tín hiệu phát hiện khác nhau; giới hạn theo một địa chỉ IP không bao phủ được mọi trường hợp phân tán. [OWASP Credential Stuffing Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html)
+The first three attack styles are commonly called password guessing, password spraying, and credential stuffing, respectively. They require different detection signals; throttling by a single IP address does not cover distributed cases. [OWASP Credential Stuffing Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html)
 
-Yêu cầu “tài khoản phải có mật khẩu mạnh” không cho biết đội phát triển cần làm gì để xử lý từng rủi ro. Cần tách thành các điều kiện có thể quan sát, chẳng hạn:
+A requirement stating "accounts must have strong passwords" does not tell developers what to do for each risk. It must be broken down into observable conditions, such as:
 
-> SR-PW-01: Dịch vụ xác thực phải từ chối mật khẩu mới ngắn hơn 15 mã điểm Unicode sau bước chuẩn hóa đã định nghĩa. Quy tắc áp dụng đồng nhất tại đăng ký, đổi mật khẩu và đặt lại mật khẩu, kể cả khi gọi API trực tiếp.
+> SR-PW-01: The authentication service must reject new passwords shorter than 15 Unicode code points after the defined normalization step. The rule applies uniformly at registration, password change, and password reset, including direct API calls.
 
-Yêu cầu này chỉ giải quyết một phần rủi ro. Nó chưa thay thế yêu cầu lưu trữ, chống tự động hóa hoặc phục hồi.
+This requirement addresses only part of the risk. It does not replace storage, anti-automation, or recovery requirements.
 
-## 3. Xác định chính sách và phạm vi áp dụng
+## 3. Defining policy and applicability scope
 
-NIST SP 800-63B-4 quy định tối thiểu 15 ký tự khi mật khẩu là yếu tố duy nhất; trường hợp chỉ dùng trong MFA có thể cho phép từ 8 ký tự. Tài liệu khuyến nghị hỗ trợ độ dài tối đa ít nhất 64 ký tự. Khi viện dẫn, cần ghi đúng phiên bản và phân biệt quy định bắt buộc với khuyến nghị. [NIST SP 800-63B-4, mục Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
+NIST SP 800-63B-4 specifies a minimum of 15 characters when a password is the sole factor; when used only within MFA, a minimum of 8 characters may be permitted. The document recommends supporting a maximum length of at least 64 characters. When citing standards, record the exact version and distinguish mandatory rules from recommendations. [NIST SP 800-63B-4, Password Verifiers section](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
 
-Trong tình huống cổng học tập, nhóm chọn chính sách mẫu dưới đây. Các ngưỡng 128 ký tự, thời gian chờ và ngân sách hiệu năng trong bài là **quyết định minh họa của hệ thống**, không phải tập yêu cầu mặc định cho mọi sản phẩm hay tuyên bố tuân thủ toàn bộ NIST.
+In the learning portal scenario, the team selects the sample policy below. Thresholds such as 128 characters, wait durations, and performance budgets in this lesson are **illustrative system decisions**, not a default requirement set for every product or a claim of full NIST compliance.
 
-| Thuộc tính | Quyết định cho tình huống mẫu | Điều kiện nghiệm thu |
+| Attribute | Decision for sample scenario | Acceptance condition |
 | --- | --- | --- |
-| Đối tượng | Tài khoản con người có mật khẩu do dịch vụ quản lý | Danh mục luồng xác thực xác định được nơi nào dùng chính sách |
-| Độ dài mới | Từ 15 đến 128 mã điểm Unicode sau NFC | 14 bị từ chối; 15 và 128 đi tiếp nếu đạt các điều kiện khác; 129 bị từ chối |
-| Loại ký tự | Hỗ trợ chữ Unicode, chữ số, dấu câu và khoảng trắng; không bắt buộc phối hợp các nhóm ký tự | Passphrase tiếng Việt và mật khẩu do trình quản lý sinh được xử lý đầy đủ |
-| Phạm vi đầu vào | API chỉ nhận chuỗi Unicode hợp lệ; từ chối U+0000, CR và LF trong trường mật khẩu | Từ chối rõ ràng; không xóa ký tự để biến đầu vào thành chuỗi khác |
-| Đầu vào thô | Trường mật khẩu sau giải mã JSON có tối đa 4.096 byte UTF-8 trước NFC | Vượt giới hạn bị từ chối trước tác vụ KDF; không cắt chuỗi |
-| Dùng lại bí mật đã biết | Mật khẩu mới phải qua danh sách chặn tại máy chủ | API không tạo được credential nếu kết quả kiểm tra là bị chặn |
-| Thời điểm thay đổi | Không ép đổi chỉ vì qua một số ngày cố định; xử lý riêng khi có bằng chứng lộ | Bộ kiểm thử có kịch bản hết thời gian và kịch bản credential bị đánh dấu lộ |
-| Hỗ trợ công cụ | Cho phép dán và tự điền từ trình quản lý mật khẩu | Dán và tự điền không làm đổi giá trị bí mật |
-| Tài khoản quản trị | Vẫn dùng tối thiểu 15 ký tự và bắt buộc MFA | Đúng mật khẩu nhưng thiếu yếu tố tiếp theo không được cấp phiên quản trị |
+| Target | Human accounts with service-managed passwords | Flow inventory identifies where the policy applies |
+| New length | 15 to 128 Unicode code points after NFC | 14 rejected; 15 and 128 proceed if other conditions pass; 129 rejected |
+| Character types | Support Unicode letters, digits, punctuation, and spaces; no mandatory character-class mixing | Vietnamese passphrases and manager-generated passwords are processed completely |
+| Input domain | API accepts only valid Unicode strings; rejects U+0000, CR, and LF in the password field | Explicitly rejected; do not strip characters to turn input into another string |
+| Raw input | Password field after JSON decoding is at most 4,096 UTF-8 bytes before NFC | Exceeding limit rejected before KDF work; no string truncation |
+| Reuse of known secrets | New passwords must pass server-side blocklist check | API fails to create credential if check result is blocked |
+| Rotation timing | Do not force rotation solely after a fixed number of days; handle separately upon evidence of exposure | Test suite includes time-elapsed and credential-marked-exposed scenarios |
+| Tool support | Allow pasting and autofill from password managers | Pasting and autofill do not alter the secret value |
+| Admin accounts | Still enforce 15-character minimum and mandatory MFA | Correct password missing the next factor does not yield an admin session |
 
-Các ngoại lệ ký tự điều khiển trong bảng là hợp đồng đầu vào của ví dụ, cần có lý do tương thích cụ thể. Không được mở rộng thành việc cấm dấu tiếng Việt, khoảng trắng hoặc dấu câu chỉ vì bộ kiểm tra hiện có khó xử lý.
+The control-character exceptions in the table represent this example's input contract and need specific compatibility justifications. They must never be expanded to forbid Vietnamese diacritics, spaces, or punctuation simply because existing validators handle them poorly.
 
-Nhóm chọn cùng một ngưỡng 15 cho học viên và quản trị để giảm số nhánh chính sách. Nếu một thiết kế khác hạ ngưỡng chỉ cho tài khoản có MFA, yêu cầu phải giải quyết cả việc tắt MFA, mất yếu tố thứ hai và đăng nhập qua đường dự phòng. Một mật khẩu ngắn không được tiếp tục dùng như yếu tố duy nhất sau khi điều kiện bảo vệ ban đầu đã mất.
+The team picked the same 15-character threshold for both students and admins to reduce policy branches. If another design lowers the threshold only for MFA-enabled accounts, requirements must also cover disabling MFA, losing the second factor, and signing in via fallback paths. A short password must not continue being used as the sole factor once the initial protective condition is gone.
 
-NIST cũng yêu cầu kiểm tra toàn bộ mật khẩu, không áp đặt quy tắc phối hợp nhóm ký tự, và không đổi định kỳ nếu không có bằng chứng bị xâm phạm. [NIST SP 800-63B-4, mục Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
+NIST also requires checking the entire password, avoiding mandatory character-composition rules, and not forcing periodic rotation without evidence of compromise. [NIST SP 800-63B-4, Password Verifiers section](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
 
-## 4. Đặc tả chuỗi đầu vào: ký tự, byte và Unicode
+## 4. Specifying input strings: characters, bytes, and Unicode
 
-Một yêu cầu “tối đa 128 ký tự” vẫn mơ hồ nếu các thành phần đếm khác nhau. Byte UTF-8, mã điểm Unicode và ký tự mà mắt nhìn thấy không luôn có quan hệ một-một. Một emoji có thể gồm nhiều mã điểm; chữ có dấu có thể có dạng dựng sẵn hoặc dạng ký tự cơ sở kết hợp dấu.
+A requirement saying "maximum 128 characters" remains ambiguous if components count differently. UTF-8 bytes, Unicode code points, and visually perceived characters do not always have a one-to-one mapping. One emoji can consist of multiple code points; accented letters can exist in precomposed form or base character plus combining marks.
 
-Trong chính sách mẫu, hợp đồng xử lý cho credential mới là:
+In the sample policy, the processing contract for new credentials is:
 
-1. Giới hạn kích thước request tại cổng vào; sau giải mã JSON, kiểm tra giới hạn 4.096 byte của trường mật khẩu và tính hợp lệ của chuỗi.
-2. Từ chối đúng các mã điểm bị cấm đã công bố.
-3. Chuẩn hóa NFC, tức đưa các biểu diễn Unicode tương đương về dạng tổ hợp chuẩn.
-4. Đếm mã điểm của kết quả NFC; kiểm tra khoảng 15–128 khi thiết lập mật khẩu mới.
-5. Đối chiếu danh sách chặn trên giá trị chuẩn hóa khi thiết lập mật khẩu mới.
-6. Mã hóa kết quả chuẩn hóa thành UTF-8 và đưa toàn bộ byte vào hàm dẫn xuất mật khẩu.
+1. Limit request size at the ingress; after JSON decoding, verify the 4,096-byte limit on the password field and string validity.
+2. Reject the exact published prohibited code points.
+3. Apply NFC normalization, converting canonically equivalent Unicode representations into composed form.
+4. Count code points of the NFC output; verify the 15–128 range when setting a new password.
+5. Check the normalized value against the blocklist when setting a new password.
+6. Encode the normalized result as UTF-8 and pass all bytes into the password derivation function.
 
-NIST khuyến nghị NFC trước bước băm và quy định cách đếm theo mã điểm khi hỗ trợ Unicode. Phải cố định cách xử lý giữa các luồng, thay vì trông chờ mỗi thư viện tự chọn. [NIST SP 800-63B-4, mục Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
+NIST recommends NFC prior to hashing and specifies counting by code points when supporting Unicode. Handling must be pinned across flows rather than relying on each library's defaults. [NIST SP 800-63B-4, Password Verifiers section](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
 
-Ba quy tắc bổ sung giúp hợp đồng không làm biến đổi bí mật ngoài dự kiến:
+Three additional rules prevent the contract from altering secrets unexpectedly:
 
-- Không tự bỏ khoảng trắng đầu/cuối, gộp nhiều khoảng trắng hoặc đổi chữ hoa thành chữ thường. NFC không phải thao tác bỏ dấu hay chuyển chữ hoa/thường.
-- Không cắt phần vượt giới hạn. Giao diện, API, bộ chuyển đổi dữ liệu và thư viện xác minh đều phải xử lý nhất quán.
-- Lưu phiên bản hợp đồng xử lý cùng bản ghi credential. Khi xác minh credential cũ, sử dụng đúng phiên bản đã tạo bản ghi đó.
+- Do not trim leading/trailing spaces, collapse multiple spaces, or fold case. NFC does not strip diacritics or change letter case.
+- Do not truncate values beyond the limit. UI, APIs, data mappers, and verification libraries must all behave consistently.
+- Store the processing contract version alongside the credential record. When verifying an old credential, use the exact version that created that record.
 
-Ví dụ kiểm thử Unicode có thể dùng hai chuỗi biểu diễn chữ “é”: U+00E9 và cặp U+0065 U+0301, đặt trong cùng một phần còn lại đủ độ dài. Với phiên bản chọn NFC, hai đầu vào này dẫn tới cùng chuỗi chuẩn hóa. Ngược lại, một chuỗi có thêm khoảng trắng cuối phải khác chuỗi không có khoảng trắng đó.
+A Unicode test example can use two representations of the letter "é": U+00E9 and the pair U+0065 U+0301, embedded within an identical remainder of sufficient length. Under the NFC-enabled contract, both inputs yield the same normalized string. Conversely, a string with a trailing space must differ from one without it.
 
-Không áp dụng một cách máy móc toàn bộ chính sách tạo mật khẩu mới vào đăng nhập credential cũ. Ví dụ, tăng độ dài tối thiểu không được âm thầm khiến mọi mật khẩu cũ không đăng nhập được. Giới hạn an toàn đầu vào vẫn cần thiết, nhưng phải tương thích các credential còn hiệu lực hoặc có kế hoạch chuyển đổi rõ ràng.
+Do not mechanically apply every new-password policy rule to sign-in for old credentials. For instance, raising the minimum length must not silently lock out all existing passwords. Safe input limits remain necessary, but must accommodate valid existing credentials or include a clear migration plan.
 
-Đặc biệt, khả năng nhận 128 mã điểm ở giao diện chưa chứng minh thư viện băm xử lý đủ dữ liệu. Nhiều triển khai bcrypt có giới hạn 72 byte; một mật khẩu Unicode có thể chạm giới hạn byte sớm hơn dự tính. Cần kiểm tra thư viện đang dùng và có thiết kế chuyển đổi, không tự ghép một lớp băm trước để che lỗi cắt ngắn. [OWASP Password Storage, phần bcrypt](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#bcrypt)
+In particular, accepting 128 code points in the UI does not prove the hashing library processes all the data. Many bcrypt implementations have a 72-byte limit; a Unicode password can hit that byte limit sooner than expected. Verify the library in use and plan migrations properly rather than slapping a pre-hash layer on top to mask truncation bugs. [OWASP Password Storage, bcrypt section](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#bcrypt)
 
-## 5. Passphrase và kiểm tra mật khẩu dễ đoán
+## 5. Passphrases and checking for guessable passwords
 
-### 5.1. Đánh giá cách sinh, không chỉ đánh giá vẻ ngoài
+### 5.1. Evaluating generation method, not just appearance
 
-Một passphrase do người dùng tự chọn từ câu quen thuộc không có cùng đặc tính với các từ được chọn ngẫu nhiên, độc lập. Mẫu ví dụ đã công khai trong tài liệu cũng không còn là lựa chọn riêng tư.
+A passphrase chosen by a user from a familiar phrase does not share the properties of words drawn randomly and independently. Sample phrases already published in documentation are also no longer private choices.
 
-Nếu một bộ sinh chọn độc lập và đồng đều k từ trong tập N từ, số kết quả có thể là N mũ k. Lượng thông tin của quá trình sinh khi đó là:
+If a generator selects *k* words independently and uniformly from a dictionary of *N* words, the number of possible outcomes is *N* to the power of *k*. The information entropy of that generation process is then:
 
 ~~~text
 H = log2(N^k) = k × log2(N)
 ~~~
 
-Chẳng hạn, với N = 7.776 và k = 5, kết quả xấp xỉ 64,6 bit, **chỉ trong giả định sinh ngẫu nhiên nêu trên**. Không được gán con số đó cho một câu năm từ do người dùng tự nghĩ ra; cũng không suy ra một thời gian bẻ khóa cố định nếu chưa biết chi phí thử, năng lực đối phương và khả năng lộ bí mật.
+For instance, with N = 7,776 and k = 5, the result is approximately 64.6 bits, **strictly under the random-generation assumption above**. Do not ascribe that figure to a five-word phrase invented by a user; likewise, do not deduce a fixed cracking time without knowing guessing cost, adversary capability, and secret exposure risk.
 
-Yêu cầu khả dụng nên cho phép cả passphrase lẫn mật khẩu ngẫu nhiên từ trình quản lý. Không ép tất cả người dùng sang một mẫu câu dễ đoán như “ba từ + năm hiện tại”.
+Usability requirements should allow both passphrases and random passwords from managers. Do not force all users into a predictable pattern like "three words + current year."
 
-### 5.2. Danh sách chặn là một phụ thuộc có vòng đời
+### 5.2. The blocklist is a dependency with a lifecycle
 
-Trong ví dụ, SR-PW-03 yêu cầu máy chủ từ chối mật khẩu mới trùng toàn bộ một mục trong tập mật khẩu phổ biến, đã lộ hoặc dễ dự đoán theo ngữ cảnh dịch vụ. Không cấm mọi passphrase chỉ vì chứa một từ thông dụng.
+In the example, SR-PW-03 requires the server to reject new passwords matching an entire entry in a set of common, leaked, or service-predictable passwords. Do not ban all passphrases merely because they contain one common word.
 
-Đặc tả của tập chặn cần nêu:
+The blocklist specification must state:
 
-| Nội dung | Quyết định minh họa |
+| Item | Illustrative decision |
 | --- | --- |
-| Nơi kiểm tra | Máy chủ, tại đăng ký, đổi và đặt lại mật khẩu |
-| Cách so khớp | So khớp toàn bộ giá trị sau NFC; có test vector cho định dạng tập chặn |
-| Ngữ cảnh riêng | Có bộ vector cho tên dịch vụ và các mẫu mặc định mà dự án đã nhận diện |
-| Phiên bản | Mỗi bản phát hành tập chặn có ID, thời điểm và nguồn được duyệt |
-| Tính sẵn sàng | Tải bản đã xác thực vào bộ nhớ hoặc kho cục bộ; không phụ thuộc gọi Internet cho mỗi lần đăng nhập |
-| Khi không có bản hợp lệ | Tạm từ chối thiết lập mật khẩu mới, trả lỗi dịch vụ có thể thử lại; không tự cho qua |
-| Mục tiêu cập nhật | Trong vòng 24 giờ từ khi nguồn được duyệt phát hành dữ liệu mà hệ thống sử dụng |
-| Quyền riêng tư | Không gửi mật khẩu nguyên văn hoặc định danh kèm bí mật ra bên ngoài |
+| Check location | Server-side, at registration, password change, and password reset |
+| Matching method | Exact match after NFC normalization; includes test vectors for blocklist format |
+| Custom context | Includes vectors for service name and project-identified default patterns |
+| Versioning | Each blocklist release has an ID, timestamp, and approved source |
+| Availability | Load verified dataset into memory or local store; do not depend on internet calls per sign-in |
+| When valid copy unavailable | Temporarily reject setting new passwords with a retryable service error; do not silently skip |
+| Update target | Within 24 hours of an approved source publishing data used by the system |
+| Privacy | Never send plaintext passwords or identifiers with secrets externally |
 
-Ngưỡng 24 giờ là mục tiêu vận hành giả định. Nếu dùng một giao thức tra cứu bên ngoài, phải đặc tả dữ liệu được tiết lộ và đánh giá quyền riêng tư; không coi việc không gửi nguyên văn là bảo đảm không tiết lộ thông tin.
+The 24-hour threshold is an assumed operational target. If an external lookup protocol is used, specify what data is disclosed and assess privacy; never treat not sending plaintext as a guarantee of zero information disclosure.
 
-Thước đo độ mạnh ở giao diện chỉ là phản hồi hỗ trợ. Máy chủ vẫn là nơi quyết định chấp nhận. Giao diện nên giải thích cách chọn bí mật dài, riêng cho dịch vụ và hỗ trợ tự điền; không chặn thao tác dán. [OWASP Authentication, phần Password Managers](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#password-managers)
+Client-side strength meters are merely advisory feedback. The server remains the decision-maker for acceptance. The UI should explain how to choose long, service-unique secrets and support autofill; never block pasting. [OWASP Authentication, Password Managers section](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#password-managers)
 
-Danh sách chặn khi tạo mới không phát hiện được mọi lần tái sử dụng mật khẩu. Một yêu cầu riêng phải xử lý credential đang dùng nếu sau đó có bằng chứng lộ; không dùng sự cố dịch vụ tra cứu làm lý do vô hiệu hóa toàn bộ đăng nhập.
+Checking a blocklist at creation time does not catch every subsequent password reuse. A separate requirement must handle active credentials if evidence of compromise later emerges; never use a lookup service outage to disable all sign-ins.
 
-## 6. Chuyển mục tiêu bảo vệ dữ liệu thành yêu cầu lưu trữ
+## 6. Translating data protection goals into storage requirements
 
-### 6.1. Định nghĩa đúng dữ liệu cần bảo vệ
+### 6.1. Defining the right data to protect
 
-Máy chủ cần lưu một giá trị dùng để **xác minh** bí mật, không cần khôi phục lại mật khẩu gốc. Bản ghi xác minh vẫn là dữ liệu nhạy cảm vì đối phương có thể dùng nó để thử đoán ngoại tuyến.
+The server needs to store a value used to **verify** the secret without needing to recover the original password. The verification record remains sensitive data because an adversary can use it for offline guessing.
 
-Sử dụng hàm băm/dẫn xuất thiết kế cho mật khẩu và salt riêng cho từng bản ghi. SHA-256 đơn thuần, mã hóa Base64 hoặc mã hóa đối xứng để lấy lại mật khẩu không đáp ứng mục tiêu lưu trữ xác minh này. Salt không phải bí mật dùng chung; pepper, nếu có, là bí mật bổ sung phải được quản lý tách khỏi kho credential. [OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+Use a password-specific hashing/derivation function and a unique salt per record. Plain SHA-256, Base64 encoding, or symmetric encryption to retrieve passwords do not satisfy this verification storage goal. A salt is not a shared secret; a pepper, if used, is an additional secret that must be managed separately from the credential store. [OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
 
-Ví dụ lựa chọn cho hệ thống mới là Argon2id. Các tham số bộ nhớ, số lượt và mức song song điều khiển chi phí tính toán; việc chọn tham số phải gắn với môi trường chạy. [RFC 9106, phần Inputs và Parameter Choice](https://datatracker.ietf.org/doc/html/rfc9106)
+An example choice for new systems is Argon2id. Memory, iteration, and parallelism parameters control computational cost; parameter selection must tie to the runtime environment. [RFC 9106, Inputs and Parameter Choice sections](https://datatracker.ietf.org/doc/html/rfc9106)
 
-### 6.2. Hồ sơ lưu trữ mẫu có thể kiểm chứng
+### 6.2. Verifiable sample storage profile
 
-Cấu hình dưới đây là một **ứng viên để đo hiệu năng và thẩm định**, chưa phải kết quả benchmark:
+The configuration below is a **candidate for benchmarking and validation**, not a benchmark result:
 
 ~~~yaml
 credentialProfile:
@@ -152,186 +152,186 @@ credentialProfile:
   outputBytes: 32
 ~~~
 
-SR-PW-04 của tình huống mẫu bao gồm các nghĩa vụ:
+SR-PW-04 in the sample scenario includes these obligations:
 
-- Credential mới dùng đúng hồ sơ đã được phê duyệt; salt 16 byte được sinh bằng nguồn ngẫu nhiên mật mã cho mỗi lần tạo.
-- Bản ghi lưu thuật toán, phiên bản, tham số, salt và kết quả xác minh theo định dạng thư viện hỗ trợ; không lưu mật khẩu gốc.
-- Lời gọi xác minh dùng API thư viện đã được đánh giá, không tự so sánh từng ký tự rồi trả sớm theo tiền tố.
-- Quyền đọc kho credential chỉ cấp cho thành phần cần xác minh và tác vụ vận hành được phê duyệt. Bản sao lưu có kiểm soát truy cập và bảo vệ tương ứng.
-- Khi chọn dùng pepper, bản ghi chỉ tham chiếu phiên bản khóa; yêu cầu phải nêu nơi giữ khóa, quyền dùng, xử lý khi mất khóa và phương án thay khóa.
+- New credentials use the approved profile; a 16-byte salt is generated from a cryptographic random source for each creation.
+- Records store algorithm, version, parameters, salt, and verification output in a library-supported format; plaintext passwords are never stored.
+- Verification calls use an evaluated library API, not custom character-by-character comparison returning early on prefix mismatch.
+- Read permissions on the credential store are granted only to components needing verification and approved operational jobs. Backups have corresponding access controls and protection.
+- When choosing to use a pepper, records reference only the key version; requirements must state key storage location, usage permissions, handling if lost, and key rotation strategy.
 
-Hai tài khoản dùng cùng mật khẩu phải tạo ra bản ghi khác nhau do salt khác nhau. Điều này ngăn việc dùng chung một phép tính cho các bản ghi theo cách đơn giản, nhưng không biến mật khẩu dễ đoán thành mật khẩu khó đoán.
+Two accounts using the same password must produce different records due to different salts. This prevents sharing a single computation across records trivially, though it does not turn a guessable password into an unpredictable one.
 
-### 6.3. Liên kết bảo mật với tính sẵn sàng
+### 6.3. Linking security with availability
 
-Ngân sách mẫu yêu cầu đo p95 cho phép xác minh không quá 400 ms ở tải 10 yêu cầu/giây trên máy 4 vCPU, 8 GiB RAM với cùng phiên bản thư viện triển khai. Báo cáo cần nêu thêm CPU, RAM thực tế, độ dài hàng đợi và tỷ lệ lỗi. Chưa có số đo thì chưa được tuyên bố đạt.
+The sample budget requires measuring p95 verification latency of at most 400 ms at 10 requests/second on a 4 vCPU, 8 GiB RAM host running the exact deployment library version. The report must also note actual CPU, RAM, queue depth, and error rate. Without measurements, passing must not be claimed.
 
-Với hồ sơ trên, 16 phép tính đồng thời cần khoảng 1 GiB chỉ cho vùng nhớ Argon2, chưa gồm runtime và bộ đệm. Vì vậy, kiến trúc mẫu giới hạn 8 tác vụ KDF đồng thời trên mỗi instance và hàng đợi tối đa 32 yêu cầu; phần vượt trả lỗi quá tải được kiểm soát, không tạo tác vụ vô hạn. Các con số cần được xác nhận lại trên môi trường triển khai.
+With the profile above, 16 concurrent computations consume roughly 1 GiB just for Argon2 memory regions, excluding runtime and buffers. Hence, the sample architecture caps KDF tasks at 8 concurrent per instance and queues at most 32 requests; excess requests return a controlled overload error rather than spawning unbounded tasks. Numbers must be re-validated on the deployment environment.
 
-Không tự giảm tham số băm khi tải tăng. Nếu ứng viên không đạt ngân sách, nhóm cần điều chỉnh năng lực, mô hình tải hoặc ra quyết định bảo mật mới có bằng chứng. Rate limit phải hoạt động trước tác vụ tốn kém.
+Never automatically lower hash parameters when load rises. If the candidate fails the budget, the team must adjust capacity, load modeling, or issue a new evidence-backed security decision. Rate limiting must trigger before expensive work.
 
-### 6.4. Nâng cấp credential cũ
+### 6.4. Upgrading legacy credentials
 
-Bản ghi chứa phiên bản giúp hệ thống biết lúc nào cần rehash. Sau khi xác minh thành công bằng hồ sơ cũ được phép, dịch vụ có thể tạo lại bản ghi bằng hồ sơ mới và salt mới. Không thể nâng cấp đúng hàm dẫn xuất cho toàn bộ người dùng chỉ từ các kết quả băm cũ; người không đăng nhập cần một chính sách thời hạn chuyển đổi hoặc đặt lại.
+Versioned records tell the system when to rehash. Upon successful verification using an allowed legacy profile, the service can regenerate the record with the new profile and a fresh salt. It is impossible to properly upgrade derivation functions for all users solely from old hash outputs; users who do not sign in need a migration deadline or reset policy.
 
-Rehash tham số không được tự đổi quy tắc diễn giải đầu vào. Nếu muốn chuyển từ hợp đồng cũ sang NFC, cần xử lý như thay đổi ngữ nghĩa credential và thiết kế chuyển đổi riêng.
+Rehashing parameters must not alter input interpretation rules. Migrating from a legacy contract to NFC must be handled as a credential semantics change with a dedicated migration design.
 
-Cập nhật phải có điều kiện theo phiên bản bản ghi hoặc cơ chế tương đương. Một rehash chạy chậm không được ghi đè mật khẩu mà người dùng vừa đổi ở luồng khác.
+Updates must be conditional on record version or equivalent mechanism. A slow rehash must never overwrite a password the user just changed in another flow.
 
-## 7. Đặc tả chống đoán thử trực tuyến
+## 7. Specifying online guessing defenses
 
-SR-PW-05 trong tình huống mẫu quy định:
+SR-PW-05 in the sample scenario specifies:
 
-1. Dịch vụ đếm thất bại theo tài khoản trong cửa sổ trượt 15 phút, dùng trạng thái chia sẻ giữa các instance.
-2. Khi có thất bại thứ năm trong cửa sổ, tài khoản bước vào thời gian hạn chế 60 giây. Các yêu cầu mới trong thời gian này không chạy KDF.
-3. Yêu cầu bị chặn không được tính thành một lần xác minh sai mới và không kéo dài mốc hết hạn.
-4. Hết thời gian hạn chế, cho phép thử lại; một lần xác minh sai mới khi số thất bại trong cửa sổ vẫn từ năm trở lên kích hoạt thêm 60 giây.
-5. Khi hoàn tất xác thực thành công, bao gồm yếu tố bắt buộc tiếp theo nếu có, xóa bộ đếm thất bại của luồng tương ứng. Không xóa chỉ vì bước mật khẩu đúng trong khi MFA vẫn thất bại.
-6. Kho bộ đếm lỗi thì đăng nhập bằng mật khẩu chuyển sang trạng thái tạm không khả dụng với lỗi chung; không tự bỏ giới hạn. Phiên đang hợp lệ tuân theo chính sách phiên riêng.
+1. The service counts failures per account within a 15-minute sliding window using state shared across instances.
+2. Upon the fifth failure within the window, the account enters a 60-second throttling period. New requests during this period do not execute KDF.
+3. Blocked requests must not count as new failed verifications and must not extend the expiration timestamp.
+4. Once the throttling period ends, retries are allowed; a new failed verification while the window still holds five or more failures triggers another 60 seconds.
+5. Upon complete authentication success, including any required subsequent factors, clear the failure counter for the corresponding flow. Do not clear it merely because the password step succeeded while MFA still failed.
+6. If the counter store fails, password sign-in enters a temporarily unavailable state with a generic error; never silently drop limits. Active valid sessions follow separate session policies.
 
-Cần tính cả yêu cầu đang chạy đồng thời: bước cấp quyền thực hiện phép xác minh phải nguyên tử và giới hạn số phép thử đang xử lý cho cùng tài khoản. Nếu chỉ tăng bộ đếm sau khi KDF trả về, hàng trăm yêu cầu có thể vượt cổng kiểm tra cùng lúc.
+Concurrent requests must be accounted for: granting permission to run a verification must be atomic, capping in-flight attempts for the same account. Incrementing the counter only after KDF returns lets hundreds of requests bypass the gate simultaneously.
 
-Quy tắc trên chỉ là một lớp của ví dụ. Bộ phát hiện spraying còn cần nhìn nhiều tài khoản theo nguồn hoặc chiến dịch, trong khi stuffing có thể dùng nhiều IP. Dấu vân tay thiết bị hay CAPTCHA là tín hiệu hỗ trợ, không phải bằng chứng sở hữu tài khoản và không được thay thế yếu tố xác thực bắt buộc.
+The rules above are just one layer of the example. Spraying detection also needs to watch multiple accounts per source or campaign, while stuffing may span many IPs. Device fingerprints or CAPTCHAs are supporting signals, not proof of account ownership, and must not replace mandatory authentication factors.
 
-Giới hạn theo tài khoản cũng tạo rủi ro từ chối dịch vụ có chủ đích. Thiết kế cần đo tỷ lệ người dùng hợp lệ bị ảnh hưởng, cảnh báo tấn công và có lối phục hồi đủ độ tin cậy. Không biến nút “mở khóa” thành cách đặt lại bộ đếm vô điều kiện cho đối phương.
+Per-account throttling also introduces intentional denial-of-service risk. Design must measure legitimate user impact, alert on attacks, and provide a sufficiently trustworthy recovery path. Never turn an "unlock" button into an unconditional counter reset for adversaries.
 
-SR-PW-06 yêu cầu thông báo đăng nhập sai không tiết lộ “tài khoản tồn tại nhưng mật khẩu sai”. Kiểm tra cả nội dung, mã HTTP và nhánh xử lý thời gian. Tài khoản không tồn tại phải có cách xử lý so sánh được, có giới hạn chi phí; không tạo một tác vụ băm giả không giới hạn để che giấu sự tồn tại. [OWASP Authentication, phần Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages)
+SR-PW-06 requires failed sign-in messages not to disclose "account exists but password is wrong." Inspect message body, HTTP status, and timing branches. Non-existent accounts must have comparable handling with bounded cost; do not run unbounded dummy hashes to mask existence. [OWASP Authentication, Authentication and Error Messages section](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages)
 
-Không ghi yêu cầu “thời gian trả về phải bằng nhau tuyệt đối” trên mạng. Thay vào đó, cố định hành vi nghiệp vụ và thiết kế phép kiểm tra thống kê trong môi trường có kiểm soát để tìm nhánh trả sớm hoặc tín hiệu phân biệt có thể khai thác.
+Do not write requirements demanding "strictly equal response times" over a network. Instead, standardize business logic behavior and design statistical checks in a controlled environment to spot early-return branches or exploitable distinguishing signals.
 
-## 8. Đổi mật khẩu và phục hồi là cùng một biên bảo mật
+## 8. Password changes and recovery share the same security perimeter
 
-Một chính sách tạo mật khẩu tốt có thể bị vô hiệu nếu nhân viên hỗ trợ đọc được mật khẩu hoặc nếu luồng đặt lại cấp luôn phiên quản trị chỉ từ một email.
+A good password creation policy can be nullified if support staff can read passwords or if the reset flow issues an admin session directly from a single email.
 
-Hướng dẫn phục hồi của OWASP nhấn mạnh token ngẫu nhiên, dùng một lần, có hạn, phản hồi nhất quán và tránh tự đăng nhập sau khi đặt lại. Các mục tiêu này cần được cụ thể hóa theo rủi ro từng hệ thống. [OWASP Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP recovery guidance emphasizes random, single-use, time-limited tokens, consistent responses, and avoiding auto-login after reset. These objectives must be concretized according to each system's risks. [OWASP Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-SR-PW-07 của tình huống mẫu đặt các điều kiện sau:
+SR-PW-07 of the sample scenario sets these conditions:
 
-| Thao tác | Điều kiện trước khi thay đổi | Kết quả và giới hạn mẫu |
+| Action | Preconditions before change | Sample outcome and limits |
 | --- | --- | --- |
-| Đổi khi còn biết mật khẩu | Có phiên hợp lệ, xác minh lại mật khẩu hiện tại; tài khoản quản trị hoàn tất MFA | Mật khẩu mới qua cùng chính sách; bản ghi cũ hết hiệu lực ngay khi commit |
-| Gửi yêu cầu đặt lại | Nhận định danh nhưng không xác nhận công khai tài khoản tồn tại | Trả cùng phản hồi; tối đa 3 thư mỗi tài khoản trong cửa sổ trượt 1 giờ, có kiểm soát theo nguồn |
-| Dùng liên kết đặt lại | Token ngẫu nhiên 32 byte, lưu giá trị băm phía máy chủ, hết hạn sau 15 phút | Token gắn đúng tài khoản và mục đích; tiêu thụ một lần bằng thao tác nguyên tử |
-| Hoàn tất đặt lại | Token hợp lệ và mật khẩu mới đạt chính sách | Không tự đăng nhập; các token đặt lại còn lại bị vô hiệu; người dùng quay lại luồng xác thực đầy đủ |
-| Xử lý phiên cũ | Đổi hoặc đặt lại mật khẩu đã commit thành công | Phiên và refresh token phát hành trước thời điểm đổi bị thu hồi trong tối đa 60 giây |
-| Phục hồi quản trị | Có bằng chứng phục hồi đáp ứng chính sách quản trị | Đặt lại mật khẩu không xóa hoặc bỏ qua MFA; mất MFA cần quy trình riêng |
+| Change while password is known | Valid session, re-verify current password; admin accounts complete MFA | New password passes same policy; old record invalidated immediately on commit |
+| Request a reset | Accept identifier without publicly confirming account existence | Return identical response; max 3 emails per account per 1-hour sliding window, with source controls |
+| Use reset link | 32-byte random token, hash stored server-side, expires after 15 minutes | Token bound to right account and purpose; single-use atomic consumption |
+| Complete reset | Valid token and new password meets policy | No auto-login; remaining reset tokens invalidated; user returns to full authentication flow |
+| Handle old sessions | Password change or reset committed successfully | Sessions and refresh tokens issued before the change are revoked within at most 60 seconds |
+| Admin recovery | Recovery evidence meets administrative policy | Password reset does not remove or bypass MFA; lost MFA requires a separate workflow |
 
-Token đặt lại là bí mật ngẫu nhiên có entropy cao, không phải mật khẩu do người dùng chọn. Việc lưu băm token bằng cơ chế phù hợp không có nghĩa là SHA-256 đơn thuần trở thành lựa chọn đúng để lưu mật khẩu người dùng.
+Reset tokens are high-entropy random secrets, not user-chosen passwords. Storing token hashes via an appropriate mechanism does not make plain SHA-256 right for storing user passwords.
 
-Yêu cầu thu hồi phiên phải xét kiến trúc thực tế. Nếu access token được xác minh hoàn toàn độc lập và sống lâu, việc xóa refresh token chưa đáp ứng mốc 60 giây. Cần cơ chế kiểm tra phiên bản credential, danh sách thu hồi, kiểm tra trạng thái hoặc thời hạn token phù hợp; phải kiểm thử qua từng dịch vụ tiêu thụ token.
+Session revocation requirements must account for actual architecture. If access tokens are verified completely independently and live long, deleting refresh tokens does not meet the 60-second mark. Credential version checks, revocation lists, status introspection, or appropriate token lifetimes are needed; this must be tested across every token-consuming service.
 
-Đổi mật khẩu cần chống CSRF nếu dựa trên cookie. Cập nhật credential và tiêu thụ token phải nhất quán: nếu giao dịch lỗi, không để token được dùng lại sau một lần đổi đã thành công, hoặc tạo trạng thái tài khoản không thể phục hồi.
+Password changes need CSRF protection if cookie-based. Credential updates and token consumption must be consistent: if a transaction fails, do not allow tokens to be reused after a successful change or leave the account in an unrecoverable state.
 
-Khi có bằng chứng tài khoản bị chiếm, phạm vi ứng phó còn gồm phiên đang hoạt động, phương thức MFA và thông tin phục hồi đã bị sửa. Mật khẩu mới không tự loại bỏ mọi đường truy cập của đối phương.
+When there is evidence an account was compromised, response scope also covers active sessions, MFA methods, and altered recovery details. A new password alone does not remove all adversary access paths.
 
-## 9. Liên kết yêu cầu với kiến trúc và logging
+## 9. Linking requirements to architecture and logging
 
-Một phân công trách nhiệm mẫu:
+A sample allocation of responsibilities:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / trình quản lý mật khẩu"] -->|"TLS"| G["Cổng vào: kích thước, nguồn"]
-    G --> A["Dịch vụ xác thực"]
-    A --> R["Trạng thái giới hạn thử dùng chung"]
-    A --> V["Hợp đồng chuỗi và thư viện KDF"]
-    A --> B["Tập chặn cho mật khẩu mới"]
-    V --> D["Kho bản ghi credential"]
-    A --> M["MFA và quản lý phiên"]
-    A --> E["Sự kiện bảo mật đã loại bí mật"]
+    U["User / password manager"] -->|"TLS"| G["Ingress: size, source"]
+    G --> A["Authentication service"]
+    A --> R["Shared attempt-limit state"]
+    A --> V["String contract & KDF library"]
+    A --> B["Blocklist for new passwords"]
+    V --> D["Credential record store"]
+    A --> M["MFA & session management"]
+    A --> E["Secret-redacted security events"]
 ~~~
 
-Sơ đồ là ranh giới trách nhiệm, không quy định bắt buộc phải tách thành từng microservice. Yêu cầu truyền tin phải bao phủ những đoạn thực sự mang bí mật, kể cả từ điểm kết thúc TLS đến dịch vụ xác thực. Không đặt mật khẩu trong URL hoặc chuyển qua hàng đợi nghiệp vụ.
+The diagram shows responsibility boundaries, not a mandate to split into separate microservices. Transport requirements must cover every segment actually carrying secrets, including from TLS termination to the authentication service. Never put passwords in URLs or pass them through business queues.
 
-Nếu dùng nhà cung cấp định danh, ứng dụng cần nêu yêu cầu nào được ủy thác và bằng chứng cấu hình hoặc hợp đồng nào xác nhận việc thực thi. Ứng dụng không thu thêm một mật khẩu cục bộ chỉ để có đủ trường dữ liệu. Tài khoản dự phòng còn dùng mật khẩu cục bộ phải được kiểm kê riêng.
+If using an identity provider, the application must state which requirements are delegated and which configuration or contractual evidence confirms enforcement. The application must not collect an extra local password merely to fill database fields. Fallback accounts still using local passwords must be inventoried separately.
 
-SR-PW-08 quy định ghi sự kiện như tạo credential, đổi, đặt lại, hạn chế thử, lỗi phụ thuộc và nâng cấp hồ sơ. Mỗi sự kiện có thời gian, loại sự kiện, kết quả, ID tương tác và phiên bản chính sách khi cần. Chỉ dùng định danh nội bộ hoặc dữ liệu đã giảm thiểu theo mục đích vận hành.
+SR-PW-08 requires logging events such as credential creation, change, reset, attempt throttling, dependency failures, and profile upgrades. Each event includes timestamp, event type, outcome, interaction ID, and policy version where needed. Use only internal identifiers or minimized data per operational purpose.
 
-Mật khẩu, kết quả băm xác minh, pepper, token đặt lại, cookie và token truy cập không được xuất hiện trong log, trace, analytics, bản ghi phiên hỗ trợ hoặc nội dung thư thông báo. Kiểm soát cần bao phủ đường lỗi và chế độ debug. [OWASP Logging, phần Data to Exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
+Passwords, verification hashes, peppers, reset tokens, cookies, and access tokens must never appear in logs, traces, analytics, support session recordings, or notification emails. Controls must cover error paths and debug modes. [OWASP Logging, Data to Exclude section](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
 
-Không “ẩn danh” mật khẩu trong telemetry bằng cách băm nhanh rồi lưu. Cách đó vẫn tạo dữ liệu để đối phương đoán bí mật. Dùng sự kiện kết quả thay cho giá trị bí mật.
+Do not "anonymize" passwords in telemetry by fast-hashing and storing them. That still creates data enabling adversaries to guess secrets. Emit outcome events instead of secret values.
 
-Các số đo vận hành mẫu gồm tỷ lệ đăng nhập sai, số tài khoản bị thử theo chiến dịch, số yêu cầu bị hạn chế, p95 KDF, độ dài hàng đợi, tỷ lệ rehash và tỷ lệ đặt lại thất bại. Quyền đọc và thời gian giữ dữ liệu cần có mục đích rõ; không đưa email hoặc giá trị mật khẩu thành nhãn metric.
+Sample operational metrics include failed sign-in rates, accounts targeted per campaign, throttled requests, KDF p95 latency, queue depth, rehash rates, and failed reset rates. Read permissions and data retention need clear purposes; never use emails or password values as metric labels.
 
-## 10. Viết một yêu cầu hoàn chỉnh và truy vết được
+## 10. Writing complete, traceable requirements
 
-Mỗi yêu cầu nên có ID ổn định, phạm vi, hành vi bắt buộc, điều kiện kích hoạt, cách xử lý lỗi, nguồn hoặc lý do, chủ sở hữu và tiêu chí nghiệm thu. Không gộp mọi vấn đề vào một câu dài khiến mỗi đội hiểu một cách.
+Each requirement should have a stable ID, scope, required behavior, trigger condition, error handling, source or rationale, owner, and acceptance criteria. Do not cram everything into one long sentence that each team interprets differently.
 
-Ví dụ đặc tả SR-PW-04:
+Specification example for SR-PW-04:
 
-| Trường | Nội dung mẫu |
+| Field | Sample content |
 | --- | --- |
 | ID | SR-PW-04 |
-| Mục tiêu | Tăng chi phí đoán ngoại tuyến nếu kho credential bị lộ |
-| Rủi ro | R-PW-04 |
-| Phạm vi | Credential mật khẩu cục bộ được tạo hoặc nâng cấp sau khi hồ sơ được phê duyệt |
-| Nghĩa vụ | Dùng hồ sơ Argon2id đã duyệt; salt riêng từ nguồn ngẫu nhiên mật mã; lưu phiên bản và tham số; không lưu mật khẩu gốc |
-| Điểm thực thi | Dịch vụ xác thực, thư viện KDF, kho credential và đường sao lưu |
-| Phụ thuộc | Nguồn ngẫu nhiên, phiên bản thư viện, cấu hình năng lực máy chủ |
-| Chủ sở hữu | Nhóm định danh triển khai; nhóm an toàn thông tin phê duyệt hồ sơ; nhóm vận hành theo dõi năng lực |
-| Hành vi lỗi | Không tạo credential khi hàm dẫn xuất hoặc nguồn ngẫu nhiên lỗi; không chuyển sang thuật toán yếu hơn |
-| Bằng chứng | Cấu hình được duyệt, báo cáo hiệu năng, kiểm tra bản ghi, kiểm thử lỗi và cạnh tranh cập nhật |
-| Giới hạn bảo vệ | Không ngăn phishing, thiết bị người dùng bị chiếm hoặc kẻ tấn công điều khiển dịch vụ đang chạy |
-| Ngoại lệ | Có người chịu trách nhiệm rủi ro, biện pháp bù, ngày hết hạn và kế hoạch thay thế |
+| Objective | Increase offline guessing cost if credential store is exposed |
+| Risk | R-PW-04 |
+| Scope | Local password credentials created or upgraded after profile approval |
+| Obligation | Use approved Argon2id profile; unique cryptographic random salt; store version and parameters; never store plaintext |
+| Enforcement point | Authentication service, KDF library, credential store, and backup path |
+| Dependencies | Random source, library version, server capacity config |
+| Owners | Identity team implements; InfoSec approves profile; Ops monitors capacity |
+| Failure behavior | Do not create credential if derivation function or RNG fails; never downgrade to a weaker algorithm |
+| Evidence | Approved config, performance report, record inspection, failure and concurrent update tests |
+| Protection limits | Does not prevent phishing, compromised user devices, or attackers controlling running service |
+| Exceptions | Must have risk owner, compensating controls, expiration date, and replacement plan |
 
-Ma trận truy vết cho ví dụ:
+Traceability matrix for the example:
 
-| Yêu cầu | Rủi ro chính | Thành phần | Bằng chứng nghiệm thu |
+| Requirement | Primary risk | Component | Acceptance evidence |
 | --- | --- | --- | --- |
-| SR-PW-01: độ dài và phạm vi | R-PW-01 | API tạo/đổi/đặt lại | Vector 14, 15, 128, 129 mã điểm qua mọi luồng |
-| SR-PW-02: hợp đồng chuỗi | R-PW-04, R-PW-06 | Bộ chuẩn hóa, thư viện xác minh | Vector Unicode, khoảng trắng và phần đuôi dài |
-| SR-PW-03: danh sách chặn | R-PW-01, R-PW-03 | Chính sách máy chủ, dữ liệu chặn | Bản dữ liệu có phiên bản, trường hợp bị chặn, kiểm thử mất dữ liệu |
-| SR-PW-04: lưu trữ và nâng cấp | R-PW-04, R-PW-06 | KDF, kho credential, tài nguyên | Bản ghi, benchmark và kiểm thử rehash cạnh tranh |
-| SR-PW-05: giới hạn thử | R-PW-01, R-PW-02 | Trạng thái chia sẻ, bộ điều phối | Kiểm thử nhiều instance và yêu cầu đồng thời |
-| SR-PW-06: phản hồi đăng nhập | R-PW-01 | API và giao diện | So sánh nội dung, HTTP và nhánh thời gian |
-| SR-PW-07: thay đổi/phục hồi | R-PW-05 | Token, kho credential, phiên | Token dùng một lần, thu hồi phiên, MFA còn hiệu lực |
-| SR-PW-08: telemetry | R-PW-07 | Gateway, ứng dụng, APM, log | Dữ liệu tổng hợp đủ điều tra, không có bí mật thử nghiệm |
+| SR-PW-01: length and domain | R-PW-01 | Create/change/reset APIs | 14, 15, 128, 129 code-point vectors across all flows |
+| SR-PW-02: string contract | R-PW-04, R-PW-06 | Normalizer, verification library | Unicode, whitespace, and long-tail vectors |
+| SR-PW-03: blocklist | R-PW-01, R-PW-03 | Server policy, blocklist data | Versioned dataset, blocked cases, missing-data tests |
+| SR-PW-04: storage & upgrade | R-PW-04, R-PW-06 | KDF, credential store, resources | Records, benchmarks, and concurrent rehash tests |
+| SR-PW-05: attempt limits | R-PW-01, R-PW-02 | Shared state, coordinator | Multi-instance and concurrent request tests |
+| SR-PW-06: sign-in response | R-PW-01 | API and UI | Content, HTTP, and timing-branch comparisons |
+| SR-PW-07: change/recovery | R-PW-05 | Tokens, credential store, sessions | Single-use tokens, session revocation, MFA preserved |
+| SR-PW-08: telemetry | R-PW-07 | Gateway, app, APM, logs | Sufficient investigation aggregates, zero test secrets |
 
-Bảng này giúp lần theo cả hai chiều: từ rủi ro đến nơi thực thi, và từ một ca kiểm thử đến mục tiêu cần bảo vệ. Một yêu cầu viện dẫn tiêu chuẩn vẫn phải chỉ ra bằng chứng của hệ thống; câu “theo NIST/OWASP” không tự tạo tiêu chí nghiệm thu.
+This table enables bidirectional tracing: from risks to enforcement points, and from a test case back to the protection goal. A requirement citing a standard must still point to system evidence; saying "per NIST/OWASP" does not create acceptance criteria on its own.
 
-## 11. Thiết kế bằng chứng kiểm thử theo hành vi quan sát được
+## 11. Designing test evidence around observable behavior
 
-Các ca dưới đây là **kế hoạch nghiệm thu của tình huống mẫu**, không phải kết quả kiểm thử đã thực hiện.
+The cases below form the **acceptance plan for the sample scenario**, not executed test results.
 
-| Ca | Dữ liệu hoặc thao tác | Kết quả mong đợi |
+| Case | Data or operation | Expected result |
 | --- | --- | --- |
-| AT-PW-01 | Gọi API trực tiếp để đăng ký, đổi và đặt lại với các độ dài biên | Cùng chính sách máy chủ; không thể vượt qua bằng bỏ JavaScript |
-| AT-PW-02 | Dùng hai biểu diễn Unicode tương đương theo NFC | Xác minh được theo hợp đồng phiên bản mới; đếm trên chuỗi sau NFC |
-| AT-PW-03 | Thêm hoặc bỏ khoảng trắng đầu/cuối, đổi hoa/thường | Bí mật thay đổi; không có trim hoặc đổi hoa/thường ngầm |
-| AT-PW-04 | Hai chuỗi hợp lệ có cùng 72 byte đầu nhưng khác phần sau | Mật khẩu sai phần đuôi bị từ chối; không có cắt ngắn ở thư viện |
-| AT-PW-05 | Gửi chuỗi quá 128 mã điểm hoặc quá giới hạn byte thô | Từ chối nguyên vẹn; không cắt để chấp nhận; không chạy KDF cho đầu vào vượt cổng an toàn |
-| AT-PW-06 | Gửi mật khẩu thuộc tập chặn qua từng API tạo mới | Không lưu credential; phản hồi cho phép người dùng chọn lại mà không lộ dữ liệu nội bộ |
-| AT-PW-07 | Cố tạo credential khi không có tập chặn hợp lệ | Trả lỗi dịch vụ có thể thử lại; không âm thầm bỏ kiểm tra |
-| AT-PW-08 | Tạo hai tài khoản với cùng mật khẩu, kiểm tra bản ghi qua quyền thử nghiệm | Salt và kết quả khác nhau; có đủ phiên bản và tham số; không có nguyên văn |
-| AT-PW-09 | Thử sai từ nhiều instance, xen kẽ nhiều nguồn và đồng thời | Ngưỡng tổng hợp theo tài khoản vẫn có hiệu lực; yêu cầu bị chặn không kéo dài thời gian hạn chế |
-| AT-PW-10 | Cho kho bộ đếm mất kết nối | Đăng nhập mới nhận lỗi chung; không có nhánh bỏ rate limit |
-| AT-PW-11 | Gửi hai yêu cầu đặt lại đồng thời với cùng token | Chỉ một lần đổi commit thành công; lần còn lại không thay credential |
-| AT-PW-12 | Dùng token hết hạn hoặc token cấp trước một lần đặt lại thành công | Bị từ chối, không tạo phiên hoặc sửa credential |
-| AT-PW-13 | Dùng phiên và refresh token cũ qua từng dịch vụ sau đổi mật khẩu | Bị thu hồi trong giới hạn 60 giây của chính sách mẫu |
-| AT-PW-14 | Đặt lại mật khẩu quản trị rồi bỏ qua MFA | Không cấp quyền quản trị |
-| AT-PW-15 | Cho rehash cũ hoàn tất sau một lần đổi mật khẩu mới | Bản ghi mới không bị ghi đè; mật khẩu cũ vẫn vô hiệu |
-| AT-PW-16 | Chạy tải mục tiêu với hồ sơ KDF và cấu hình máy đã nêu | Có số đo p95, RAM, CPU, hàng đợi; không đổi tham số bảo mật để đạt số đẹp |
-| AT-PW-17 | Gây lỗi xác minh và đặt lại bằng bí mật đánh dấu tổng hợp | Không tìm thấy bí mật hoặc token thử trong log, trace, analytics và thư |
-| AT-PW-18 | Tài khoản có mật khẩu cũ dưới ngưỡng mới nhưng chưa đến hạn chuyển đổi | Xử lý đúng chính sách chuyển đổi đã duyệt; không tự thay nghĩa bí mật |
+| AT-PW-01 | Call APIs directly for registration, change, and reset with boundary lengths | Same server policy; cannot bypass by stripping JavaScript |
+| AT-PW-02 | Submit two NFC-equivalent Unicode representations | Verified under new contract version; length counted post-NFC |
+| AT-PW-03 | Add or remove leading/trailing spaces, change case | Secret differs; no silent trimming or case folding |
+| AT-PW-04 | Two valid strings sharing first 72 bytes but differing afterward | Wrong-tail password rejected; no library truncation |
+| AT-PW-05 | Send string over 128 code points or raw byte limit | Rejected intact; never truncated to pass; KDF skipped for inputs exceeding safety gate |
+| AT-PW-06 | Submit blocklisted password across each creation API | Credential not saved; response lets user choose again without leaking internal data |
+| AT-PW-07 | Attempt credential creation without a valid blocklist | Return retryable service error; do not silently skip check |
+| AT-PW-08 | Create two accounts with identical passwords, inspect records with test privileges | Different salts and outputs; full version and parameters present; no plaintext |
+| AT-PW-09 | Fail attempts across multiple instances, varied sources, and concurrently | Aggregated per-account threshold holds; blocked requests do not extend throttle period |
+| AT-PW-10 | Disconnect the counter store | New sign-ins get generic error; no rate-limit bypass branch |
+| AT-PW-11 | Send two concurrent reset requests with the same token | Only one commit succeeds; the other does not alter the credential |
+| AT-PW-12 | Use expired token or token issued prior to a successful reset | Rejected, creating no session or modifying credentials |
+| AT-PW-13 | Use old sessions and refresh tokens across services after password change | Revoked within the sample policy's 60-second limit |
+| AT-PW-14 | Reset admin password and skip MFA | Admin rights not granted |
+| AT-PW-15 | Let an old rehash finish after a new password change | New record not overwritten; old password remains invalid |
+| AT-PW-16 | Run target load with stated KDF profile and hardware specs | Collect p95, RAM, CPU, queue metrics; never alter security parameters for better numbers |
+| AT-PW-17 | Trigger verification failures and resets with tagged synthetic secrets | No test secrets or tokens found in logs, traces, analytics, or emails |
+| AT-PW-18 | Account holds legacy password below new threshold before migration deadline | Handled per approved migration policy; secret semantics unaltered |
 
-Với ca rò rỉ telemetry, chỉ dùng dữ liệu tổng hợp trong môi trường thử. Kiểm tra cấu hình thu thập và đường lỗi quan trọng vì một lần tìm kiếm không thấy bí mật chưa chứng minh mọi đường chạy đều an toàn.
+For telemetry leakage cases, use only synthetic data in test environments. Inspecting collection configs and error paths is crucial because a single search showing no secrets does not prove every execution path is safe.
 
-Với ca bảo vệ chi phí đoán ngoại tuyến, không dùng việc “chưa bẻ được trong một lần thử” làm bằng chứng duy nhất. Cần kiểm tra thuật toán, tham số, nguồn salt, ranh giới truy cập và hồ sơ đánh giá rủi ro.
+For offline guessing protection cases, do not use "uncracked in one try" as sole evidence. Inspect algorithm, parameters, salt source, access boundaries, and risk assessment records.
 
-## 12. Duy trì yêu cầu trong vòng đời phát triển
+## 12. Maintaining requirements across the development lifecycle
 
-Ở giai đoạn phân tích, nhóm xác định loại tài khoản, dữ liệu cần bảo vệ, mô hình đe dọa và các mức xác thực. Ở giai đoạn kiến trúc, nhóm chỉ rõ nơi xử lý bí mật, nơi giữ credential, quyền truy cập và phụ thuộc có thể gây mất khả dụng.
+During analysis, the team identifies account types, protected data, threat models, and authentication levels. During architecture, the team specifies where secrets are handled, where credentials reside, access permissions, and availability-impacting dependencies.
 
-Khi triển khai, cấu hình chính sách phải có phiên bản và được thực thi tại máy chủ. Khi nghiệm thu, liên kết từng yêu cầu với bằng chứng thay vì chỉ kiểm tra màn hình đăng nhập. Khi vận hành, theo dõi tấn công, lỗi phụ thuộc và tác động lên người dùng hợp lệ.
+During implementation, policy configs must be versioned and server-enforced. During acceptance, tie each requirement to evidence rather than testing only the sign-in screen. During operations, monitor attacks, dependency errors, and legitimate-user impact.
 
-Những thay đổi sau cần đánh giá lại yêu cầu liên quan:
+The following changes require re-evaluating related requirements:
 
-- Thêm ứng dụng di động hoặc API có cách đếm chuỗi khác.
-- Đổi nhà cung cấp định danh hoặc mở thêm lối đăng nhập dự phòng.
-- Tăng tham số KDF, đổi thư viện hoặc đổi hợp đồng Unicode.
-- Thay thời hạn access token làm thay đổi khả năng thu hồi phiên.
-- Phát hiện lộ credential, tập chặn mới hoặc chiến dịch spraying.
-- Tăng tải khiến hàng đợi xác thực chạm giới hạn tài nguyên.
+- Adding mobile apps or APIs with different string-counting logic.
+- Switching identity providers or opening fallback sign-in paths.
+- Increasing KDF parameters, changing libraries, or altering the Unicode contract.
+- Changing access token lifetimes in ways affecting session revocation.
+- Detecting credential leaks, new blocklists, or spraying campaigns.
+- Load growth pushing authentication queues toward resource limits.
 
-Ngoại lệ cho hệ thống cũ phải có phạm vi, chủ sở hữu, thời hạn và biện pháp bù. Ví dụ, một tập tài khoản chưa chuyển khỏi thư viện cũ có thể cần luồng đặt lại bắt buộc trước hạn đã duyệt; không được âm thầm áp dụng giới hạn cắt ngắn cho mọi mật khẩu mới.
+Legacy exceptions must have scope, owner, expiration date, and compensating controls. For instance, accounts not yet migrated off an old library might need a forced reset flow before an approved deadline; never silently apply truncating limits to all new passwords.
 
-Một bộ yêu cầu hoàn chỉnh cho mật khẩu và passphrase cần chứng minh được cả ba mặt: người dùng có thể tạo và dùng bí mật khó đoán, hệ thống giảm khả năng bí mật bị lộ hoặc bị thử hàng loạt, và có thể khôi phục quyền kiểm soát khi xảy ra sự cố. Giá trị của đặc tả nằm ở mối liên kết giữa rủi ro, hành vi bắt buộc, thành phần chịu trách nhiệm và bằng chứng kiểm chứng.
+A complete requirement set for passwords and passphrases must prove all three aspects: users can create and use unpredictable secrets, the system reduces secret exposure and mass guessing, and control can be restored when incidents occur. The value of specification lies in the linkage among risks, mandatory behaviors, responsible components, and verifiable evidence.

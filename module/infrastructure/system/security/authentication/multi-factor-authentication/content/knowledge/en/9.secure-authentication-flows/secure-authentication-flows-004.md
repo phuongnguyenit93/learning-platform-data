@@ -1,629 +1,629 @@
-# Giới hạn tần suất, khóa tạm thời và chống lạm dụng luồng MFA
+# Rate Limiting, Temporary Lockouts, and Anti-Abuse for MFA Flows
 
-## 1. Vì sao MFA vẫn cần giới hạn tần suất?
+## 1. Why Does MFA Still Need Rate Limiting?
 
-Xác thực đa yếu tố (Multi-Factor Authentication — **MFA**) bổ sung những bằng chứng xác thực thuộc các loại yếu tố khác nhau. Ví dụ, người dùng có thể đăng nhập bằng mật khẩu rồi xác nhận quyền kiểm soát ứng dụng tạo mã TOTP, hoặc dùng một authenticator mật mã yêu cầu PIN/sinh trắc cục bộ.
+Multi-Factor Authentication (**MFA**) adds authentication evidence across different factor categories. For instance, a user might log in with a password and then prove control of a TOTP authenticator app, or use a cryptographic authenticator requiring a local PIN/biometric.
 
-MFA giảm rủi ro do **chỉ một yếu tố bị lộ**, nhưng không làm cho các điểm xác minh trở nên miễn nhiễm với lạm dụng:
+MFA reduces the risk of **a single compromised factor**, yet it does not make verification endpoints immune to abuse:
 
-- Một đối tượng liên tục **đoán mã OTP ngắn** trong khoảng mã còn hiệu lực.
-- Nhiều yêu cầu **gửi lại mã SMS/email** làm người dùng bị làm phiền hoặc khiến dịch vụ phát sinh chi phí.
-- Các yêu cầu **push approval** được gửi dồn dập với hy vọng người dùng nhấn chấp thuận nhầm (*MFA fatigue/push bombing*).
-- Những lần nhập sai cố ý khiến tài khoản hợp lệ bị **khóa liên tục**, tạo từ chối dịch vụ (Denial of Service — DoS).
-- Một mã hoặc recovery code đã sử dụng bị **phát lại**, hoặc nhiều request cùng dùng mã trước khi trạng thái được ghi nhận.
-- Luồng thêm authenticator, gỡ yếu tố hoặc khôi phục tài khoản bị gọi liên tục để tìm **đường vòng có mức xác thực thấp hơn**.
+- Someone repeatedly **guesses short OTP codes** while codes remain valid.
+- High volumes of **SMS/email code resend** requests harass users or incur service costs.
+- Flooded **push approval** requests try to wear down the user into tapping approve by mistake (*MFA fatigue/push bombing*).
+- Deliberate wrong guesses cause legitimate accounts to stay **continuously locked**, creating Denial of Service (DoS).
+- Already-used codes or recovery codes get **replayed**, or concurrent requests reuse a code before state is recorded.
+- Flows to add authenticators, remove factors, or recover accounts are hammered to find a **weaker assurance bypass**.
 
-Vì vậy, thiết kế an toàn cần **rate limiting**, **throttling/backoff**, **temporary lockout**, chống phát lại, quan sát bất thường và quy trình phục hồi có kiểm soát. Những cơ chế này phải hạn chế kẻ lạm dụng **mà không cho phép người khác dễ dàng khóa tài khoản của người dùng hợp lệ**.
+Therefore, secure design needs **rate limiting**, **throttling/backoff**, **temporary lockout**, anti-replay, anomaly monitoring, and controlled recovery procedures. These controls must constrain abusers **without letting third parties easily lock out legitimate users' accounts**.
 
-Bài thuộc chương **Thiết kế luồng xác thực an toàn** của module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, nhằm **hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan**. Nội dung bàn về **an ninh xác thực tổng quát**, không phụ thuộc ngôn ngữ lập trình, hệ điều hành, nhà cung cấp hay framework.
+This lesson belongs to the **Secure Authentication Flow Design** chapter of the `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` module, aiming to **understand the nature of multi-factor authentication and related factors**. It covers **general authentication security**, independent of programming language, operating system, vendor, or framework.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt đoán OTP, replay, flooding, MFA fatigue và DoS bằng khóa tài khoản.
-2. Thiết kế giới hạn theo **challenge, authenticator, tài khoản, nguồn yêu cầu và thao tác**.
-3. Giải thích cách chọn cửa sổ giới hạn, thời gian chờ tăng dần và khóa tạm thời có thể khôi phục.
-4. Thiết kế bộ đếm **nguyên tử, dùng chung nhiều máy chủ**, ngăn cả đua trạng thái và chia nhỏ lưu lượng để vượt hạn mức.
-5. Chọn kiểm soát theo loại phương thức: TOTP, HOTP, SMS/email OTP, push, WebAuthn/FIDO2 và recovery codes.
-6. Xử lý báo lỗi, ghi log, cảnh báo, bảo vệ quyền riêng tư và sự cố dịch vụ.
-7. Kiểm thử giới hạn bằng tài khoản lab mà không gây gián đoạn hệ thống thực.
+1. Distinguish OTP guessing, replay, flooding, MFA fatigue, and account-lockout DoS.
+2. Design limits scoped by **challenge, authenticator, account, request source, and operation**.
+3. Explain how to choose rate windows, progressive backoff delays, and recoverable temporary lockouts.
+4. Design **atomic counters shared across multiple servers**, preventing both state races and traffic splitting to bypass quotas.
+5. Choose method-specific controls for TOTP, HOTP, SMS/email OTP, push, WebAuthn/FIDO2, and recovery codes.
+6. Handle error messages, logging, alerting, privacy protection, and service incidents.
+7. Test limits using lab accounts without disrupting production systems.
 
-> **Nguyên tắc:** Giới hạn tần suất bảo vệ **quá trình xác minh và phát hành thử thách**; khóa tạm thời là **một biện pháp phản ứng**; còn MFA vẫn phải được xác minh đúng bằng chứng. Không được dùng tín hiệu IP, CAPTCHA hoặc “thiết bị quen” để thay yếu tố xác thực bắt buộc.
+> **Principle:** Rate limiting protects the **verification and challenge-issuance process**; temporary lockout is a **reactive measure**; MFA must still verify valid evidence. Never use IP signals, CAPTCHA, or "recognized device" as a substitute for a mandatory authentication factor.
 
-## 2. Phân loại rủi ro trước khi chọn giới hạn
+## 2. Classify Risks Before Choosing Limits
 
-| Kiểu lạm dụng | Hành vi quan sát | Tác động | Cơ chế phòng vệ chính |
+| Abuse Type | Observed Behavior | Impact | Primary Defense |
 | --- | --- | --- | --- |
-| **Online OTP guessing** | Nhiều mã sai thử với cùng tài khoản/đợt xác minh | Tăng cơ hội đoán được mã còn hạn | Giới hạn số lần sai, hết hạn, khóa challenge/factor |
-| **Password spraying/credential stuffing** | Thử đăng nhập trên nhiều tài khoản hoặc với thông tin lộ | Xâm nhập yếu tố đầu tiên, rồi gây tải tại MFA | Kiểm soát lớp đăng nhập đầu, giám sát theo nguồn và tập tài khoản |
-| **Replay** | Dùng lại mã/challenge đã xác minh thành công | Một bằng chứng được chấp nhận nhiều lần | Tiêu thụ một lần bằng trạng thái nguyên tử |
-| **MFA fatigue** | Liên tiếp gửi yêu cầu phê duyệt push | Người dùng chấp thuận nhầm | Hạn chế push, xác nhận có ngữ cảnh, number matching, phương thức chống phishing |
-| **OTP delivery flooding** | Liên tục yêu cầu gửi lại SMS/email hoặc gọi thoại | Quấy rối, tốn phí, tăng nguy cơ lừa đảo | Giới hạn phát hành và gửi lại; một challenge có hiệu lực rõ ràng |
-| **Lockout abuse / DoS** | Cố tình nhập sai để khóa tài khoản người khác | Người dùng thật không thể đăng nhập | Khóa có phạm vi/hạn dùng hợp lý, đánh giá nguồn và hỗ trợ phục hồi |
-| **Enrollment/recovery abuse** | Liên tục thêm yếu tố, thử recovery code hoặc xin reset | Chiếm quyền dài hạn hoặc vượt MFA chính | Step-up, giới hạn riêng, kiểm tra quyền, thông báo và audit |
-| **Resource exhaustion** | Tạo nhiều yêu cầu chưa hoàn tất và giữ tài nguyên | Quá tải verifier/IdP, SMS gateway, hàng đợi | Quota, timeout, giới hạn pending, chống tự động hóa ở biên |
+| **Online OTP guessing** | Many wrong codes tried against the same account/attempt | Increases chance of guessing a live code | Failed-attempt limits, expiration, challenge/factor lock |
+| **Password spraying/credential stuffing** | Login attempts across many accounts or with leaked credentials | Breaches first factor, then loads MFA | First-factor login controls, per-source and account-set monitoring |
+| **Replay** | Reusing an already-verified code/challenge | One proof accepted multiple times | Single-use consumption via atomic state |
+| **MFA fatigue** | Repeatedly triggering push approval prompts | User approves accidentally | Push limits, contextual confirmation, number matching, phishing-resistant methods |
+| **OTP delivery flooding** | Repeatedly requesting SMS/email or voice resends | Harassment, cost, increased social-engineering risk | Issuance and resend limits; clear single active challenge |
+| **Lockout abuse / DoS** | Intentionally submitting wrong guesses to lock someone's account | Legitimate user cannot log in | Scoped/time-bounded locks, source evaluation, and recovery support |
+| **Enrollment/recovery abuse** | Repeatedly adding factors, guessing recovery codes, or requesting resets | Persistent takeover or bypassing primary MFA | Step-up, separate limits, permission checks, notifications, and audit |
+| **Resource exhaustion** | Creating many incomplete requests and holding resources | Overloads verifier/IdP, SMS gateway, queues | Quotas, timeouts, pending caps, edge anti-automation |
 
-### 2.1. Giới hạn không thay thế bảo đảm xác thực
+### 2.1. Limits Do Not Replace Authentication Assurance
 
-Ba thuộc tính cần phân biệt:
+Three properties must be distinguished:
 
-- **Rate limiting:** hạn chế số yêu cầu hoặc số lần thử trong một khoảng thời gian.
-- **Replay resistance:** không chấp nhận một bằng chứng đã được dùng ở ngữ cảnh không được phép.
-- **Phishing resistance:** bằng chứng được ràng buộc với dịch vụ/ngữ cảnh để trang giả khó chuyển tiếp sử dụng.
+- **Rate limiting:** capping requests or attempts within a time period.
+- **Replay resistance:** rejecting evidence reused in an unauthorized context.
+- **Phishing resistance:** evidence bound to the service/context so fake sites struggle to relay it.
 
-Một OTP có thời hạn 30 giây nhưng verifier chấp nhận cùng mã hai lần vẫn có thể bị **replay**. Một OTP chỉ được dùng một lần vẫn có thể bị **relay thời gian thực** qua trang giả. Giới hạn số lần thử không giải quyết hoàn toàn hai vấn đề này; cần cơ chế phù hợp với từng thuộc tính.
+An OTP with a 30-second lifetime can still be **replayed** if the verifier accepts the same code twice. A single-use OTP can still be **relayed in real time** via a phishing proxy. Attempt limits alone do not fully solve either issue; each property needs its own mechanism.
 
-### 2.2. Đâu là “một lần thử”?
+### 2.2. What Counts as "One Attempt"?
 
-Tùy luồng, hệ thống cần đếm **đúng sự kiện**:
+Depending on the flow, the system must count the **right events**:
 
-- Một lần gửi OTP **sai** đến verifier khác một lần **yêu cầu phát mã mới**.
-- Một lần gửi push khác một lần người dùng **chấp thuận/từ chối** push.
-- Một OTP đã dùng được gửi lại khác một OTP sai chưa từng hợp lệ.
-- Một challenge có nhiều request cạnh tranh không được khiến mỗi instance được “tặng” một hạn mức mới.
+- Submitting an **invalid OTP** to the verifier differs from **requesting a new code**.
+- Sending a push notification differs from the user **approving/denying** a push.
+- Resubmitting an already-used OTP differs from submitting a never-valid wrong OTP.
+- Concurrent requests for one challenge must not let each instance grant a fresh quota.
 
-Nên có định danh chuẩn cho `account_id`, `authenticator_id`, `challenge_id`, `operation`, `session_id` (nếu cần) để có thể phân biệt và ghép các sự kiện đúng phạm vi.
+Standardize identifiers for `account_id`, `authenticator_id`, `challenge_id`, `operation`, and `session_id` (where needed) to distinguish and correlate events at the proper scope.
 
-## 3. Vì sao OTP ngắn cần giới hạn xác minh?
+## 3. Why Do Short OTPs Require Verification Limits?
 
-Giả sử mã gồm **sáu chữ số ngẫu nhiên phân bố đều**, có tối đa \(10^6\) giá trị. Nếu kẻ tấn công được thử \(q\) giá trị khác nhau trong cùng một lượt xác minh, xác suất đoán đúng tối đa theo mô hình đơn giản là:
+Suppose a code consists of **six uniformly random digits**, giving at most \(10^6\) values. If an attacker can try \(q\) distinct values within one verification attempt, the maximum guessing probability in the simple model is:
 
 \[
-P(\text{đoán đúng}) \approx \frac{q}{10^6}
+P(\text{guess}) \approx \frac{q}{10^6}
 \]
 
-Ví dụ, năm lần thử tương ứng tối đa khoảng **0,0005%** cho một mã ngẫu nhiên lý tưởng. Con số chỉ minh họa **một challenge độc lập**, không phải xác suất xâm nhập toàn bộ tài khoản. Thực tế còn phụ thuộc cửa sổ TOTP, số mã được verifier chấp nhận, số authenticator, số challenge có thể phát, số tài khoản bị nhắm tới và cách attacker phân bổ thử nghiệm.
+For example, five guesses correspond to at most roughly **0.0005%** for an ideal random code. That number illustrates **one isolated challenge**, not overall account compromise probability. In practice it also depends on the TOTP window, accepted codes per verifier, number of authenticators, issuable challenges, targeted accounts, and how the attacker distributes attempts.
 
-Do đó:
+Therefore:
 
-1. Không cho thử không giới hạn chỉ vì mã “tự hết hạn”.
-2. Không reset toàn bộ ngân sách đoán thử mỗi khi yêu cầu gửi lại mã.
-3. Hạn chế đồng thời **số mã được phát** và **số lần có thể kiểm tra**.
-4. Hết hạn/tiêu thụ mã không thay thế bộ đếm thất bại theo authenticator/tài khoản.
-5. Với mã entropy thấp, phải có **giới hạn ở verifier**, không chỉ dựa vào trình duyệt.
+1. Never allow unlimited guesses simply because a code "expires on its own."
+2. Never reset the entire guessing budget every time a resend is requested.
+3. Constrain both **codes issued** and **verification attempts**.
+4. Code expiration/consumption does not replace failure counters per authenticator/account.
+5. For low-entropy codes, enforce **limits at the verifier**, not solely in the browser.
 
-NIST SP 800-63B-4 có các yêu cầu về **rate limiting** cho authenticator có đầu ra/bí mật xác thực ngắn và các cơ chế giới hạn thử. Khi triển khai, phải đối chiếu ngưỡng và quy tắc đúng **loại authenticator, AAL và phiên bản chuẩn**. Các con số ví dụ trong bài **không phải mức bắt buộc của NIST**.
+NIST SP 800-63B-4 specifies **rate limiting** requirements for authenticators with short outputs/activation secrets and throttling mechanisms. When implementing, verify exact thresholds and rules against the **authenticator type, AAL, and standard version**. Illustrative numbers in this lesson are **not mandatory NIST thresholds**.
 
-## 4. Giới hạn nhiều tầng: không chỉ theo IP hoặc tài khoản
+## 4. Multi-Layer Limits: Not Just by IP or Account
 
-Một chính sách chỉ chặn IP dễ ảnh hưởng người dùng cùng NAT/VPN và có thể bị phân tán qua nhiều địa chỉ. Một chính sách chỉ chặn tài khoản lại tạo điều kiện cho kẻ khác **khóa tài khoản nạn nhân**. Cần giới hạn theo nhiều phạm vi, mỗi phạm vi bảo vệ một rủi ro.
+An IP-only block easily disrupts users sharing NAT/VPN and can be bypassed across multiple addresses. An account-only block gives outsiders an easy way to **lock out victim accounts**. Limits are needed across multiple scopes, each protecting against a different risk.
 
-| Phạm vi | Khóa giới hạn logic | Bảo vệ chủ yếu | Lưu ý |
+| Scope | Logical Limit Key | Primary Protection | Notes |
 | --- | --- | --- | --- |
-| **Challenge / login attempt** | `challenge_id` hoặc yêu cầu đang chờ | Không đoán nhiều mã cho một thử thách | Không để tạo challenge mới cấp lại vô hạn ngân sách |
-| **Authenticator** | `account_id + authenticator_id` | Giới hạn thử liên tục trên cùng yếu tố | Theo dõi qua nhiều lần phát mã; hỗ trợ factor-specific lock |
-| **Tài khoản** | `account_id + operation` | Chống thử phân tán qua nhiều IP/thiết bị | Tránh khóa vĩnh viễn chỉ do lưu lượng của kẻ khác |
-| **Nguồn yêu cầu** | IP, dải mạng hoặc tín hiệu thiết bị phù hợp | Giảm tự động hóa và flooding từ một nguồn | IP chia sẻ, VPN và IPv6 cần chính sách công bằng |
-| **Kênh gửi mã** | `destination + purpose` với dữ liệu được bảo vệ | Giới hạn SMS/email/voice flooding và chi phí | Không lộ số/email đích trong khóa hoặc log |
-| **Tài nguyên/hành động** | Thao tác đăng nhập, step-up, reset, enrollment... | Không dùng ngân sách của luồng này cho luồng khác | Có giới hạn riêng cho recovery và thay yếu tố |
-| **Toàn hệ thống** | Tenant, service, SMS gateway, queue | Chống quá tải cơ sở hạ tầng | Không được tạo một điểm nghẽn làm sập mọi đăng nhập |
+| **Challenge / login attempt** | `challenge_id` or pending request | Prevents guessing many codes on one challenge | Never let new challenge creation grant unlimited budget |
+| **Authenticator** | `account_id + authenticator_id` | Caps repeated guessing against the same factor | Tracks across multiple code issuances; supports factor-specific lock |
+| **Account** | `account_id + operation` | Blocks distributed guessing across many IPs/devices | Avoid permanent lockout caused solely by third-party traffic |
+| **Request source** | IP, network prefix, or appropriate device signal | Reduces automation and single-source flooding | Shared IPs, VPNs, and IPv6 need fair policies |
+| **Delivery channel** | `destination + purpose` with protected data | Caps SMS/email/voice flooding and cost | Never expose target phone/email in keys or logs |
+| **Resource/operation** | Login, step-up, reset, enrollment... | Keeps one flow's budget separate from another's | Separate limits for recovery and factor replacement |
+| **System-wide** | Tenant, service, SMS gateway, queue | Prevents infrastructure overload | Never create a bottleneck that takes down all logins |
 
-### 4.1. Kết hợp giới hạn như thế nào?
+### 4.1. How to Combine Limits?
 
-Một yêu cầu chỉ được xử lý khi **tất cả giới hạn liên quan** đều cho phép. Chẳng hạn, một request xác minh OTP có thể phải thỏa:
+A request is processed only when **all relevant limits** allow it. For example, an OTP verification request might require:
 
 ```text
 allowed =
-    challenge_budget_còn
-    AND authenticator_budget_còn
-    AND account_budget_còn
-    AND source_budget_còn
-    AND challenge_chưa_hết_hạn
-    AND phương_thức_chưa_bị_tạm_khóa
+    challenge_budget_remaining
+    AND authenticator_budget_remaining
+    AND account_budget_remaining
+    AND source_budget_remaining
+    AND challenge_unexpired
+    AND method_not_temporarily_locked
 ```
 
-Đây là mô hình logic, **không phải phép cộng các ngân sách**. Nếu account bị giới hạn nhưng request chuyển IP thì vẫn bị giới hạn. Nếu một IP dùng chung quá tải, các tài khoản hợp lệ khác cần được hỗ trợ bằng cơ chế điều tiết theo rủi ro, không mặc định khóa tài khoản.
+This is a logical conjunction, **not summing budgets together**. If the account is throttled, switching IPs still leaves the request throttled. If a shared IP overloads, other legitimate accounts should be accommodated via risk-adaptive throttling rather than locking accounts by default.
 
-### 4.2. Không dựa vào địa chỉ nhập từ client
+### 4.2. Never Rely on Client-Supplied Addresses
 
-IP được lấy từ kênh/kết nối hoặc header đã được **proxy đáng tin xác thực theo cấu hình**, không từ bất kỳ chuỗi địa chỉ nào do client tự khai. Device fingerprint, User-Agent, geolocation và cookie “thiết bị quen” là **tín hiệu rủi ro**, không tự là yếu tố sở hữu.
+Obtain IP addresses from the transport connection or headers **validated by a trusted proxy per configuration**, never from arbitrary client-supplied address strings. Device fingerprints, User-Agent, geolocation, and "remembered device" cookies are **risk signals**, not possession factors.
 
-Giới hạn theo nguồn cần thiết, nhưng **ngân sách tài khoản/authenticator** mới giúp ngăn việc phân tán nhiều nguồn để thử cùng một mục tiêu.
+Source limits are necessary, yet **account/authenticator budgets** are what stop distributed attacks from trying the same target across many sources.
 
-## 5. Chọn cửa sổ giới hạn và hình thức phản ứng
+## 5. Choosing Rate Windows and Response Actions
 
-| Cơ chế | Cách hiểu | Khi hữu ích | Điểm cần cân nhắc |
+| Mechanism | Concept | Useful When | Trade-offs |
 | --- | --- | --- | --- |
-| **Fixed window** | Đếm trong các khối thời gian cố định | Đơn giản, rẻ | Dễ có đợt dồn sát ranh giới hai cửa sổ |
-| **Sliding window** | Đếm trong khoảng nhìn ngược tính từ hiện tại | Hạn chế dồn đợt quanh ranh giới | Tốn lưu trữ/tính toán hơn |
-| **Token bucket** | Có lượng token được bổ sung dần | Cho phép burst nhỏ nhưng giữ trung bình | Cần cấu hình dung lượng và tốc độ hợp lý |
-| **Progressive delay / backoff** | Thời gian đợi tăng theo thất bại | Giảm lợi ích của thử liên tiếp | Tăng độ trễ cho người dùng thật, cần trần |
-| **Temporary lockout** | Tạm chặn một loại xác minh hoặc tài khoản | Dừng chuỗi thử bất thường | Có thể bị lạm dụng để DoS |
-| **Manual review / restricted recovery** | Quy trình xác minh bổ sung | Trường hợp rủi ro cao hoặc mất yếu tố | Chi phí hỗ trợ; phải chống social engineering |
+| **Fixed window** | Counts inside fixed time blocks | Simple, cheap | Bursts can cluster at window boundaries |
+| **Sliding window** | Counts in a look-back window from now | Smooths boundary bursts | Higher state/compute cost |
+| **Token bucket** | Tokens refill gradually | Allows small bursts while capping average rate | Needs careful capacity and refill tuning |
+| **Progressive delay / backoff** | Wait time grows with failures | Reduces value of rapid sequential tries | Adds latency for real users; needs a cap |
+| **Temporary lockout** | Temporarily blocks one verification type or account | Halts abnormal guessing bursts | Can be abused for DoS |
+| **Manual review / restricted recovery** | Supplemental verification workflow | High-risk cases or lost factors | Support cost; must resist social engineering |
 
-**Nhiều giới hạn phục vụ mục đích khác nhau:** token bucket phù hợp hạn chế tải ở biên, còn việc **đếm sai liên tục theo authenticator** thường cần trạng thái riêng. Một cơ chế hạn chế trung bình không đương nhiên đủ bảo vệ OTP entropy thấp nếu nó vẫn cho phép quá nhiều lần thử trong một khoảng mã còn hạn.
+**Different limits serve different goals:** token buckets suit edge traffic shaping, while **tracking consecutive failures per authenticator** usually needs dedicated state. An average rate limiter does not automatically protect a low-entropy OTP if it still allows too many guesses while one code remains valid.
 
-### 5.1. Tránh các khóa cứng thiếu ngữ cảnh
+### 5.1. Avoid Context-Blind Hard Locks
 
-Khóa toàn bộ tài khoản sau một vài request sai có thể vô tình cho attacker một “nút từ chối dịch vụ”: chỉ cần biết tên tài khoản là có thể liên tục khiến người dùng thật bị khóa.
+Locking an entire account after a few bad requests can inadvertently hand attackers a "denial-of-service button": knowing just a username lets them keep real users locked out.
 
-Các lựa chọn giảm tác động:
+Mitigations:
 
-- Khóa **challenge** hoặc **authenticator** trước khi khóa toàn bộ tài khoản, nếu threat model và policy cho phép.
-- Tách **giới hạn truy cập từ nguồn đáng ngờ** với trạng thái đăng nhập hợp lệ đã có.
-- Giới hạn thời gian khóa, có **thời hạn tự hết** và đường xác minh lại an toàn.
-- Không tự động mở khóa bằng một mật khẩu duy nhất nếu điều đó làm yếu mức bảo đảm MFA.
-- Đối với tài khoản có nguy cơ bị chiếm thực sự, có thể cần chặn rộng hơn kèm quy trình điều tra và hỗ trợ.
+- Lock the **challenge** or **authenticator** before locking the entire account, where threat model and policy allow.
+- Separate **throttling suspicious sources** from already-valid logged-in sessions.
+- Bound lock duration with **automatic expiration** and a secure re-verification path.
+- Never auto-unlock using a password alone if doing so weakens MFA assurance.
+- For accounts facing genuine takeover risk, broader blocking plus investigation and support may be needed.
 
-**Không có một ngưỡng “khóa sau N lần” tối ưu cho mọi hệ thống.** Cần chọn theo entropy, tỷ lệ truy cập hợp lệ, mức rủi ro, chi phí khóa nhầm và yêu cầu tiêu chuẩn áp dụng.
+**There is no universal "lock after N attempts" threshold.** Choose based on entropy, legitimate traffic patterns, risk level, false-lockout cost, and applicable standards.
 
-## 6. Trạng thái thử thách và trạng thái khóa tạm
+## 6. Challenge States and Temporary Lock States
 
-Một request MFA không nên chỉ có hai giá trị `valid/invalid`. Nó có vòng đời cần theo dõi:
+An MFA request should not have merely `valid/invalid`. It has a lifecycle to track:
 
 ```mermaid
 flowchart TD
-    A["ISSUED: challenge được tạo"] --> B{"Yêu cầu xác minh"}
-    B -->|Đúng, còn hạn, chưa dùng| C["CONSUMED: thành công đúng một lần"]
-    B -->|Sai, còn ngân sách| D["FAILED_ATTEMPT: tăng bộ đếm"]
+    A["ISSUED: challenge created"] --> B{"Verification request"}
+    B -->|Valid, unexpired, unused| C["CONSUMED: succeeded once"]
+    B -->|Wrong, budget left| D["FAILED_ATTEMPT: increment counter"]
     D --> B
-    B -->|Hết ngân sách| E["THROTTLED / TEMP_LOCK"]
-    E -->|Hết cooldown và đạt policy| F["Có thể tạo challenge mới"]
+    B -->|Budget exhausted| E["THROTTLED / TEMP_LOCK"]
+    E -->|Cooldown elapsed and policy met| F["May issue new challenge"]
     F --> A
-    A -->|Hết hạn| G["EXPIRED"]
-    A -->|Thu hồi/thay thế| H["REVOKED"]
-    B -->|Hết hạn hoặc đã dùng| I["REJECT"]
+    A -->|Expired| G["EXPIRED"]
+    A -->|Revoked/replaced| H["REVOKED"]
+    B -->|Expired or used| I["REJECT"]
 ```
 
-Đây là sơ đồ **trạng thái khái niệm**: thực tế khóa tạm của **authenticator hoặc tài khoản** có thể tồn tại **độc lập với challenge**, không tự biến mất khi challenge hết hạn. Người dùng tạo challenge mới cũng không được làm mất bộ đếm sai chung.
+This is a **conceptual state diagram**: in practice, temporary locks on an **authenticator or account** can exist **independently of the challenge**, not vanishing when the challenge expires. Creating a new challenge must also never clear shared failure counters.
 
-### 6.1. Khóa gì, trong bao lâu và mở bằng cách nào?
+### 6.1. What Gets Locked, for How Long, and How Does It Unlock?
 
-| Loại khóa | Đối tượng | Điều kiện mở khóa hợp lý |
+| Lock Type | Target | Reasonable Unlock Condition |
 | --- | --- | --- |
-| **Khóa challenge** | Mã/xác minh cụ thể | Challenge hết hạn; yêu cầu mới phải qua ngân sách cấp trên |
-| **Cooldown gửi OTP/push** | Kênh gửi hoặc factor | Hết thời gian chờ; quota dài hạn vẫn được tính |
-| **Tạm khóa authenticator** | Một phương thức đã ràng buộc | Hết cooldown hoặc quy trình xác minh hợp lệ theo policy |
-| **Tạm hạn chế thao tác nhạy cảm** | Ví dụ đổi MFA, recovery | Reauthentication/step-up hoặc phê duyệt |
-| **Khóa tài khoản** | Toàn bộ đăng nhập/tài nguyên | Quy tắc rõ, có thời hạn hoặc hỗ trợ xác minh chủ thể |
+| **Challenge lock** | Specific code/verification | Challenge expires; new request must pass higher-level budgets |
+| **OTP/push send cooldown** | Delivery channel or factor | Wait time elapses; long-term quotas still apply |
+| **Temporary authenticator lock** | One bound method | Cooldown expires or valid policy verification |
+| **Temporary sensitive-action restriction** | E.g., MFA changes, recovery | Reauthentication/step-up or approval |
+| **Account lock** | Full login/resources | Clear rules, bounded duration, or verified subject support |
 
-Nếu một phương thức bị khóa, không được mặc định cho phép chuyển sang **phương thức yếu hơn** chỉ vì muốn tránh gián đoạn. Nếu có authenticator dự phòng đã đăng ký, chính sách cần xác định việc dùng phương thức đó trong cooldown có được chấp nhận và ở mức assurance nào.
+If one method is locked, never silently allow falling back to a **weaker method** just to avoid friction. If a registered backup authenticator exists, policy must specify whether using it during cooldown is permitted and at what assurance level.
 
-### 6.2. Hết hạn khóa không đồng nghĩa xóa mọi lịch sử
+### 6.2. Lock Expiration Does Not Mean Wiping All History
 
-Hết cooldown có thể **cho phép thử lại trong ngân sách mới**, nhưng không nên xóa sạch lịch sử lạm dụng dài hạn. Có thể dùng nhiều cửa sổ (ngắn và dài), bộ đếm thất bại liên tục và tín hiệu gian lận. Việc “unlock” phải rõ ràng, có kiểm toán và không tạo vòng vô hạn để kẻ tấn công cứ hết năm phút lại đoán tiếp không giới hạn.
+Cooldown expiration may **allow retrying under a fresh budget**, but should not erase long-term abuse history. Multi-window tracking (short and long), consecutive failure counters, and fraud signals can be used. Any "unlock" must be explicit, audited, and not create an endless loop where attackers guess every five minutes forever.
 
-## 7. Kiểm soát riêng cho TOTP, HOTP và mã dùng một lần
+## 7. Specific Controls for TOTP, HOTP, and One-Time Codes
 
-### 7.1. TOTP: thời gian thay đổi nhưng ngân sách thử phải bền
+### 7.1. TOTP: Time Changes, Yet Verification Budget Must Persist
 
-TOTP được tạo từ **bí mật đã ràng buộc** và thời gian. Mã có thể thay đổi theo bước thời gian; verifier đôi khi cho sai lệch đồng hồ hạn chế. Vì vậy:
+TOTP derives from a **bound secret** and time. Codes rotate per time step; verifiers sometimes tolerate bounded clock drift. Therefore:
 
-1. **Giới hạn số mã sai** theo authenticator/tài khoản qua các bước thời gian.
-2. Cửa sổ cho phép càng rộng thì càng nhiều mã có thể phù hợp; cần cân bằng đồng bộ đồng hồ và rủi ro đoán thử.
-3. Một OTP đã được chấp nhận **không được chấp nhận lại trong khoảng hiệu lực liên quan**.
-4. Trạng thái tiêu thụ và bộ đếm sai phải nhất quán giữa các verifier.
-5. Nếu mã sai vì lệch đồng hồ, cần xử lý đồng bộ thời gian/UX, không nới cửa sổ tùy tiện.
+1. **Limit wrong code attempts** per authenticator/account across time steps.
+2. Wider tolerance windows admit more valid candidate codes; balance clock sync against guessing risk.
+3. An already-accepted OTP **must not be accepted again within its relevant validity window**.
+4. Consumption state and failure counters must be consistent across verifiers.
+5. If failures stem from clock skew, fix time synchronization/UX rather than widening the window arbitrarily.
 
-**Reset ngân sách thất bại mỗi 30 giây** chỉ vì TOTP hiển thị mã mới là một thiết kế dễ bị lạm dụng. Cần có giới hạn dài hơn theo factor/account.
+**Resetting the failure budget every 30 seconds** simply because TOTP displays a new code is an exploitable flaw. Longer-lived factor/account limits are required.
 
-### 7.2. HOTP: giới hạn thử và bảo vệ bộ đếm
+### 7.2. HOTP: Attempt Limits and Counter Protection
 
-HOTP dựa trên **counter**; verifier có thể cần một khoảng look-ahead hạn chế để xử lý thiết bị đã tạo mã nhưng chưa dùng. Nếu người dùng hoặc attacker nhập sai liên tục:
+HOTP relies on a **counter**; the verifier may allow a bounded look-ahead window for tokens incremented without being submitted. If a user or attacker submits wrong codes repeatedly:
 
-- Đếm sai và áp khóa theo authenticator.
-- Không cho tìm kiếm vô hạn trong không gian counter.
-- Chỉ tiến bộ đếm khi một mã hợp lệ được **tiêu thụ nguyên tử**.
-- Có quy trình resynchronization được xác minh; không mặc định quay counter về trước hoặc bỏ kiểm tra để “sửa lỗi”.
+- Count failures and apply per-authenticator locks.
+- Never allow unbounded searching across the counter space.
+- Advance the counter only when a valid code is **consumed atomically**.
+- Provide a verified resynchronization process; never roll the counter backward or skip checks to "fix bugs."
 
-Một request bị chặn bởi rate limiter **không được làm thay đổi counter xác thực thành công** của HOTP.
+A request blocked by a rate limiter **must never alter HOTP's successful verification counter**.
 
-### 7.3. Mã SMS/email phát theo yêu cầu
+### 7.3. Server-Issued SMS/Email Codes
 
-Loại này cần **hai hệ giới hạn riêng**:
+This category needs **two separate limit systems**:
 
-- **Issuance/delivery budget:** có được tạo/gửi mã mới không? Giới hạn theo tài khoản, kênh đích, thao tác và nguồn; tránh flooding/cost abuse.
-- **Verification budget:** có được thử nhập mã không? Giới hạn theo challenge/factor/tài khoản và trạng thái mã đã dùng.
+- **Issuance/delivery budget:** may a new code be generated/sent? Limit per account, destination channel, operation, and source to prevent flooding/cost abuse.
+- **Verification budget:** may a code be checked? Limit per challenge/factor/account and consumed code state.
 
-Ví dụ một nút “Gửi lại” không được cho phép kẻ khác gửi 200 tin nhắn chỉ bằng cách tạo 200 challenge mới. Có thể tái sử dụng cùng một challenge trong khoảng phù hợp hoặc thay mã theo policy, nhưng phải quản lý **mã nào còn hợp lệ**, trạng thái các mã cũ và ngân sách dùng chung.
+For instance, a "Resend" button must not let someone trigger 200 SMS messages by creating 200 new challenges. You may reuse the same challenge within an appropriate window or rotate codes per policy, but must track **which codes remain valid**, old code status, and shared budgets.
 
-Đối với SMS/PSTN, còn cần xem rủi ro **SIM swap, chuyển số, chiếm kênh nhận**; chỉ thêm rate limiting không làm SMS thành phương thức chống phishing.
+For SMS/PSTN, also weigh **SIM swap, number porting, and channel hijacking** risks; adding rate limiting alone does not make SMS phishing-resistant.
 
-### 7.4. Recovery codes
+### 7.4. Recovery Codes
 
-Recovery code là phương thức dự phòng giá trị cao. Các kiểm soát cần có:
+Recovery codes are high-value fallbacks. Required controls:
 
-- Sinh đủ ngẫu nhiên, lưu bằng cách bảo vệ thích hợp.
-- **Mỗi mã chỉ tiêu thụ một lần**, kể cả khi hai request đến đồng thời.
-- Hạn chế đoán thử **theo tài khoản và luồng recovery**, không chỉ theo IP.
-- Không cho tạo lại bộ mã hoặc reset trạng thái đã dùng mà thiếu reauthentication/recovery tương xứng.
-- Ghi audit và thông báo khi mã được sử dụng, nhưng không log chính mã.
+- Sufficiently random generation, stored with appropriate protection.
+- **Each code consumed only once**, even under concurrent requests.
+- Rate-limit guessing **per account and recovery flow**, not only per IP.
+- Disallow regenerating code sets or resetting used state without commensurate reauthentication/recovery.
+- Log audits and send notifications on use without logging the code itself.
 
-Recovery **không nên trở thành đường mở khóa tự động chỉ cần một mật khẩu** sau khi attacker cố ý làm khóa authenticator chính.
+Recovery **must never become an automatic unlock triggered by a password alone** after an attacker intentionally locks out the primary authenticator.
 
-## 8. Chống MFA fatigue và push bombing
+## 8. Preventing MFA Fatigue and Push Bombing
 
-Trong push MFA, một yêu cầu phê duyệt được gửi tới ứng dụng hoặc thiết bị đã đăng ký. Đối tượng có mật khẩu bị lộ có thể liên tục khởi tạo đăng nhập để tạo nhiều thông báo, hy vọng người dùng bấm **Approve** do mệt mỏi, nhầm lẫn hoặc muốn dừng thông báo.
+In push MFA, an approval prompt goes to a registered app or device. An adversary holding a leaked password can repeatedly initiate logins to flood notifications, hoping the user taps **Approve** out of fatigue, confusion, or wanting the prompts to stop.
 
 ```mermaid
 flowchart LR
-    A["Nhiều yêu cầu đăng nhập"] --> B["Verifier / push service"]
-    B --> C["Thiết bị người dùng nhận thông báo"]
-    C --> D{"Người dùng thật sự yêu cầu?"}
-    D -- "Không" --> E["Từ chối / báo đáng ngờ"]
-    D -- "Có" --> F["Kiểm tra ngữ cảnh và hoàn tất xác thực"]
-    B --> G["Quota gửi, giới hạn pending, cảnh báo lạm dụng"]
-    G --> H["Chặn spam trước khi đến thiết bị"]
+    A["Repeated login attempts"] --> B["Verifier / push service"]
+    B --> C["User device receives prompts"]
+    C --> D{"Did user actually initiate?"}
+    D -- "No" --> E["Deny / report suspicious"]
+    D -- "Yes" --> F["Verify context and complete auth"]
+    B --> G["Send quotas, pending cap, abuse alerts"]
+    G --> H["Block spam before reaching device"]
 ```
 
-### 8.1. Biện pháp phòng vệ phù hợp
+### 8.1. Effective Defenses
 
-1. **Giới hạn số lần gửi** theo tài khoản/factor và số yêu cầu pending; không phát vô hạn chỉ vì mật khẩu đúng.
-2. **Hết hạn ngắn, hủy yêu cầu cũ** theo policy; phản hồi tới yêu cầu cũ không được áp vào lần đăng nhập mới.
-3. **Number matching** hoặc xác nhận ngữ cảnh giúp giảm bấm nhầm; người dùng cần thấy yêu cầu mình đang thực hiện và lý do.
-4. **Hiển thị thông tin rõ:** tên ứng dụng, loại hành động và ngữ cảnh an toàn khi phù hợp, tránh đưa thông tin nhạy cảm lên màn hình khóa.
-5. **Nút báo “Không phải tôi”** dễ tìm, gắn với giám sát/ứng phó.
-6. **Theo dõi hàng loạt từ chối/timeouts**, giảm lưu lượng và khuyến nghị kiểm tra yếu tố đầu tiên.
-7. Với tài khoản nhạy cảm, **ưu tiên phishing-resistant authentication** như WebAuthn/FIDO2 khi phù hợp, thay vì xem push approval đơn giản là phương thức tốt nhất.
+1. **Limit send count** per account/factor and pending request cap; never issue endlessly just because the password was right.
+2. **Short expirations, cancel stale requests** per policy; responses to old prompts must not apply to new logins.
+3. **Number matching** or contextual confirmation helps reduce accidental taps; users must see what they are initiating and why.
+4. **Clear context display:** app name, action type, and safe context where appropriate, avoiding exposing sensitive details on lock screens.
+5. **Accessible "Not me" reporting** tied to monitoring/incident response.
+6. **Monitor bursts of denials/timeouts**, throttle traffic, and prompt checking the first factor.
+7. For sensitive accounts, **prefer phishing-resistant authentication** such as WebAuthn/FIDO2 where appropriate, rather than treating simple push approval as optimal.
 
-**Number matching không tự làm push trở thành phishing-resistant MFA.** Nó giúp chống phê duyệt nhầm, nhưng còn phụ thuộc việc bằng chứng xác thực có ràng buộc mật mã với dịch vụ và ngữ cảnh hay không.
+**Number matching does not automatically turn push into phishing-resistant MFA.** It helps counter accidental approvals, yet phishing resistance depends on whether authentication evidence cryptographically binds to the service and context.
 
-### 8.2. Đừng khóa người dùng chỉ vì họ nhấn “Từ chối”
+### 8.2. Do Not Lock Users Out Simply Because They Tap "Deny"
 
-Một loạt phản hồi `Deny` có thể là người dùng đang chống tấn công đúng cách. Cần ưu tiên **chặn nguồn yêu cầu, khóa chuỗi challenge, tăng bảo vệ tài khoản và thông báo nguy cơ**, thay vì trừng phạt chủ tài khoản bằng khóa vĩnh viễn. Tín hiệu này cần được xử lý theo threat model và chính sách ứng phó, không coi mọi từ chối là lỗi của người dùng.
+A burst of `Deny` responses may mean the user is rightly defending against an attack. Prioritize **blocking the request source, locking challenge creation, tightening account protection, and alerting to risk**, rather than punishing the account owner with permanent lockout. Treat this signal per the threat model and incident policy, not as user error.
 
-## 9. WebAuthn/FIDO2: ít bị đoán mã nhưng vẫn cần chống lạm dụng luồng
+## 9. WebAuthn/FIDO2: Harder to Guess Codes, Yet Flows Still Need Anti-Abuse
 
-WebAuthn xác minh **chữ ký mật mã** của credential private key trên dữ liệu có challenge/RP ID/origin thích hợp, không dựa vào việc đoán một OTP sáu chữ số. Vì thế, các giới hạn thử **đoán OTP** không áp dụng trực tiếp cho chứng minh sở hữu khóa public-key.
+WebAuthn verifies a **cryptographic signature** from a credential private key over data containing challenge/RP ID/origin, rather than guessing a 6-digit OTP. Hence **OTP guessing** limits do not directly map onto proving public-key possession.
 
-Tuy nhiên, dịch vụ vẫn phải phòng chống:
+Still, the service must defend against:
 
-- Tạo quá nhiều **registration/authentication challenges** không được hoàn tất.
-- Spam yêu cầu chạm khóa hoặc xác minh cục bộ; tạo tải hoặc làm phiền người dùng.
-- Thử nhiều credential IDs hoặc request sai định dạng gây tiêu hao tài nguyên.
-- Lạm dụng **thêm/xóa authenticator**, recovery hoặc bước chuyển phương thức.
-- Lạm dụng cơ chế **user verification**: PIN được kiểm tra cục bộ bởi authenticator có chính sách giới hạn thử riêng; website không nên thu PIN cục bộ qua biểu mẫu rồi tự so khớp như mã tài khoản.
+- Creating excessive uncompleted **registration/authentication challenges**.
+- Spamming key-touch or local-verification prompts, creating load or user annoyance.
+- Trying many credential IDs or malformed requests to exhaust resources.
+- Abusing **authenticator add/remove**, recovery, or method-switching flows.
+- Misusing **user verification**: PINs are checked locally by the authenticator with its own retry limits; websites should not collect local PINs in HTML forms and compare them like account passwords.
 
-Các kiểm soát:
+Controls:
 
-1. Quota/challenge lifetime và giới hạn số yêu cầu đang chờ theo account/session.
-2. Kiểm tra chữ ký, challenge mới, origin, RP ID, user presence/user verification theo policy.
-3. Tiêu thụ challenge **một lần** khi được chấp nhận, kể cả khi requests đồng thời.
-4. Kiểm soát tài nguyên, input size, timeout và logs mà không làm lộ credential.
-5. Enrollment/recovery chỉ được thực hiện sau khi xác minh quyền thay đổi với mức bảo đảm phù hợp.
+1. Challenge lifetime/quotas and pending request caps per account/session.
+2. Verify signature, fresh challenge, origin, RP ID, user presence/user verification per policy.
+3. Consume each challenge **once** upon acceptance, even under concurrent requests.
+4. Bound resources, input sizes, timeouts, and logs without leaking credentials.
+5. Enrollment/recovery runs only after verifying authority to modify at an appropriate assurance level.
 
-**Giới hạn tần suất không thay thế xác minh giao thức.** Một assertion có chữ ký đúng nhưng dùng challenge cũ, sai origin hoặc thiếu UV bắt buộc vẫn phải bị từ chối.
+**Rate limiting does not replace protocol verification.** An assertion with a valid signature using an old challenge, wrong origin, or missing required UV must still be rejected.
 
-## 10. Bộ đếm nguyên tử khi có nhiều request và nhiều máy chủ
+## 10. Atomic Counters Under Multiple Requests and Multiple Servers
 
-Một thiết kế sai có thể là:
+A flawed design might look like:
 
 ```text
-nếu failed_attempts < limit:
-    kiểm_tra_mã()
-    nếu sai: failed_attempts = failed_attempts + 1
+if failed_attempts < limit:
+    check_code()
+    if wrong: failed_attempts = failed_attempts + 1
 ```
 
-Giả sử hai request cùng đọc `failed_attempts = 4` với `limit = 5`. Nếu kiểm tra và cập nhật rời rạc, cả hai có thể được **thử OTP**, trong khi bộ đếm cuối chỉ tăng một lần hoặc tăng sau khi quyền đã được cấp. Đây là **race condition / TOCTOU**.
+Suppose two requests both read `failed_attempts = 4` with `limit = 5`. If checking and updating are separate, both can **attempt an OTP**, while the final counter increments only once or increments after privileges were already granted. This is a **race condition / TOCTOU**.
 
-### 10.1. Cần bảo vệ hai trạng thái, không chỉ một
+### 10.1. Protect Two States, Not Just One
 
-- **Attempt budget:** có được thử ở thời điểm hiện tại hay không, và một lần thử đã được tính chưa.
-- **Consume state:** OTP/challenge đúng có **chưa từng được chấp nhận** không.
+- **Attempt budget:** whether trying right now is allowed, and whether one attempt has already been charged.
+- **Consume state:** whether a valid OTP/challenge has **never been accepted before**.
 
-Hai trạng thái này phải được thực thi bằng cơ chế đủ nhất quán trên **mọi verifier có thể chấp nhận cùng bằng chứng**.
+Both states must be enforced via sufficiently consistent mechanisms across **every verifier capable of accepting the same evidence**.
 
 ```mermaid
 sequenceDiagram
     participant A as Request A
     participant B as Request B
-    participant S as Nguồn trạng thái có thẩm quyền
-    A->>S: Đăng ký một lần thử có điều kiện
-    B->>S: Đăng ký một lần thử có điều kiện
-    S-->>A: Được thử / tính vào budget
-    S-->>B: Được thử hoặc bị chặn theo quota
-    A->>S: Nếu mã đúng, thử tiêu thụ nguyên tử
-    B->>S: Nếu mã đúng, thử tiêu thụ nguyên tử
-    S-->>A: Một request thắng quyền tiêu thụ
-    S-->>B: Request còn lại không được chấp nhận lại
+    participant S as Authoritative State Source
+    A->>S: Conditionally reserve one attempt
+    B->>S: Conditionally reserve one attempt
+    S-->>A: Permitted / charged to budget
+    S-->>B: Permitted or blocked by quota
+    A->>S: If code valid, attempt atomic consume
+    B->>S: If code valid, attempt atomic consume
+    S-->>A: One request wins consumption right
+    S-->>B: Remaining request not re-accepted
 ```
 
-### 10.2. Giả mã thiết kế
+### 10.2. Design Pseudocode
 
 ```text
 function verify_mfa(account, factor, challenge, submitted_proof):
-    require tài_khoản_và_yêu_cầu_hợp_lệ
+    require valid_account_and_request
 
-    # Phối hợp attempt counters theo challenge/factor/account.
+    # Coordinate attempt counters across challenge/factor/account.
     allowed = reserve_attempt_atomically(
         account_id, factor_id, challenge_id, source_context, operation
     )
     if not allowed:
-        return phản_hồi_bị_giới_hạn_không_lộ_bí_mật
+        return non_disclosing_throttled_response
 
-    # Chỉ kiểm tra bằng chứng cho challenge còn hiệu lực.
+    # Only verify proof for a live challenge.
     match = verify_proof_under_policy(submitted_proof, factor, challenge)
     if not match:
         record_failure_and_evaluate_cooldown_atomically()
-        return phản_hồi_thất_bại_phù_hợp
+        return appropriate_failure_response
 
-    # Một bằng chứng hợp lệ không được cấp hai lần thành công.
+    # Valid proof must not grant success twice.
     won = consume_challenge_or_otp_atomically(
         account_id, factor_id, challenge_id, submitted_proof
     )
     if not won:
-        return phản_hồi_không_cấp_quyền
+        return non_granting_response
 
     record_mfa_completed_for_this_login_attempt()
     if all_required_factors_satisfied():
         create_session_after_state_committed()
 ```
 
-Đây là **giả mã kiến trúc**, không phải mã dùng thẳng trong production. Chi tiết quan trọng:
+This is **architectural pseudocode**, not copy-paste production code. Key details:
 
-- `reserve_attempt_atomically` phải **tính cả request sai** và không cho quá hạn mức khi có cạnh tranh. Tránh chỉ tăng counter **sau khi** xử lý phép thử.
-- `record_failure...` chỉ xử lý trạng thái chính sách/cooldown ngoài ngân sách đã dự trữ; tránh **đếm hai lần** cùng một request.
-- Điều kiện **OTP hợp lệ, chưa dùng, còn hạn** và thao tác tiêu thụ phải có **một quyết định nguyên tử**. Phép `verify_proof_under_policy` chạy ngoài transaction chỉ là kiểm tra sơ bộ nếu backend còn kiểm tra đầy đủ điều kiện khi commit.
-- Nếu cập nhật trạng thái MFA cho login attempt nằm ở kho khác, phải thiết kế commit/retry an toàn; **không trả thành công và cấp phiên trước khi trạng thái xác thực có thẩm quyền được xác nhận**.
-- Nếu mạng lỗi **sau commit**, retry của cùng request cần phục hồi trạng thái đã ràng buộc an toàn hoặc yêu cầu bằng chứng mới; **không mở lại mã đã tiêu thụ** để tiện retry.
+- `reserve_attempt_atomically` must **account for bad requests** and prevent exceeding quotas under contention. Avoid incrementing counters only **after** processing the attempt.
+- `record_failure...` only updates cooldown/policy state beyond the reserved attempt budget; avoid **double-counting** the same request.
+- Checking **OTP valid, unused, unexpired** and consuming it must form **one atomic decision**. Running `verify_proof_under_policy` outside the transaction is only a preliminary check if the backend re-verifies all conditions at commit time.
+- If updating MFA state for the login attempt lives in a separate store, design safe commit/retry handling; **never return success and issue a session before authoritative authentication state is confirmed**.
+- If the network fails **after commit**, retrying the same request should safely recover the bound state or require fresh proof; **never reopen a consumed code** for retry convenience.
 
-### 10.3. Giao dịch, CAS và kho đếm phân tán
+### 10.3. Transactions, CAS, and Distributed Counter Stores
 
-| Cơ chế | Có thể giúp gì? | Điều kiện phải kiểm tra |
+| Mechanism | How Does It Help? | Conditions to Verify |
 | --- | --- | --- |
-| **Transaction + row lock** | Kiểm tra ngân sách và chuyển trạng thái theo một thứ tự nhất quán | Phạm vi khóa đúng account/factor; giao dịch ngắn và commit trước cấp quyền |
-| **Conditional update / compare-and-set (CAS)** | Chỉ một request thắng khi state còn thỏa điều kiện | Hệ dữ liệu có ngữ nghĩa ghi nguyên tử; kiểm tra kết quả |
-| **Unique constraint/conditional insert** | Ngăn cùng challenge/OTP được tiêu thụ hai lần | Tất cả luồng phải dùng cùng ràng buộc trước khi cấp quyền |
-| **Atomic counters trong key-value store** | Hạn chế request nhanh tại biên hoặc ở cấp account/factor | TTL, cửa sổ, nhất quán và độ bền khi failover |
-| **Queue/serialization theo authenticator** | Giảm cạnh tranh trong một số kiến trúc | Không bỏ qua request từ đường khác; phải chống mất trạng thái |
+| **Transaction + row lock** | Checks budget and transitions state in consistent order | Lock scope covers account/factor; short transactions committed before granting access |
+| **Conditional update / compare-and-set (CAS)** | Only one request wins while state satisfies conditions | Store provides atomic write semantics; inspect update result |
+| **Unique constraint/conditional insert** | Prevents same challenge/OTP from being consumed twice | All paths enforce the same constraint before granting access |
+| **Atomic counters in key-value store** | Fast edge or account/factor request limiting | TTL, windows, consistency, and durability on failover |
+| **Per-authenticator queue/serialization** | Reduces contention in certain architectures | No bypass routes around queue; protect against state loss |
 
-Một mutex **trong một process** không đủ khi có nhiều instances. Cache/replica có replication trễ có thể khiến hai region cùng xem mã là “chưa dùng”. **Atomic ở một node không đồng nghĩa bền vững sau failover**; kiến trúc active-active phải có nguồn quyết định nhất quán hoặc cơ chế điều phối thích hợp.
+An **in-process mutex** is insufficient across multiple instances. Replication lag in caches/replicas can let two regions both view a code as "unused." **Single-node atomicity does not imply durability across failovers**; active-active architectures need an authoritative decision source or suitable coordination.
 
-### 10.4. Đồng hồ, cửa sổ và giới hạn tài nguyên
+### 10.4. Clocks, Windows, and Resource Limits
 
-Cửa sổ thời gian dùng cho counter cần có **quy tắc thời gian nhất quán**; không tin timestamp do client tự gửi để mở lại quota. Quản lý TTL, cleanup, thay đổi đồng hồ, clock skew và khởi động lại dịch vụ. Một lỗi reset in-memory counters hoặc thiếu dữ liệu limiter không được tự biến thành **“cho qua mọi request”**.
+Time windows used for counters need **consistent time rules**; never trust client-supplied timestamps to reopen quotas. Manage TTLs, cleanup, clock jumps, clock skew, and service restarts. An in-memory counter reset or missing limiter data must never turn into **"let every request pass."**
 
-## 11. Chọn chính sách khóa tạm: một ví dụ có thể kiểm thử
+## 11. Selecting Temporary Lockout Policy: A Testable Example
 
-Bảng dưới đây là **chính sách lab minh họa**, **không phải giá trị mặc định nên áp dụng ngay trong production**, không phải ngưỡng chuẩn NIST. Đơn vị thời gian và số lần cần được hiệu chỉnh bằng threat model, lượng truy cập hợp lệ, entropy mã, SLA, khả năng phục hồi và tiêu chuẩn áp dụng.
+The table below is an **illustrative lab policy**, **not default production values**, nor mandatory NIST thresholds. Durations and counts must be tuned by threat model, legitimate traffic, code entropy, SLA, recoverability, and applicable standards.
 
-| Đối tượng/thao tác | Quy tắc ví dụ trong lab | Phản ứng |
+| Target / Operation | Example Lab Rule | Response |
 | --- | --- | --- |
-| **OTP challenge** | Tối đa **5 lần thử** trong thời hạn challenge **5 phút** | Sau lần vượt ngân sách: đóng challenge |
-| **TOTP/HOTP authenticator** | Tối đa **10 lần thử sai / 15 phút** trên factor | Cooldown factor **5 phút**; lịch sử dài hạn tiếp tục được lưu |
-| **Tài khoản trên luồng MFA** | Tối đa **15 lần sai / 30 phút**, gộp các challenges | Tăng kiểm soát/step-up hoặc hạn chế theo policy |
-| **Yêu cầu gửi mã SMS/email** | Một lần gửi lại mỗi **60 giây**, tối đa **5 lần/giờ** trên account+destination | Không gửi mới; thông báo thời gian thử lại |
-| **Push MFA** | Tối đa **3 yêu cầu/10 phút**; tối đa **1 pending** cho cùng login attempt | Ngưng phát thêm, hủy/giới hạn yêu cầu cũ |
-| **Recovery code** | Ngân sách thử riêng, rất nhỏ cho luồng recovery | Hạn chế recovery, tăng xác minh/phê duyệt |
-| **Nguồn có lưu lượng bất thường** | Token bucket/giới hạn theo nguồn và tenant | Delay/429/chặn có thời hạn, bảo vệ người dùng cùng mạng |
+| **OTP challenge** | Max **5 attempts** within **5-minute** challenge TTL | Upon budget exhaustion: close challenge |
+| **TOTP/HOTP authenticator** | Max **10 failed attempts / 15 min** per factor | **5-minute** factor cooldown; long-term history retained |
+| **Account on MFA flow** | Max **15 failures / 30 min**, summed across challenges | Escalate controls/step-up or restrict per policy |
+| **SMS/email send requests** | One resend every **60 s**, max **5/hour** per account+destination | Stop sending; display retry wait time |
+| **Push MFA** | Max **3 requests/10 min**; max **1 pending** per login attempt | Halt further sends, cancel/limit old requests |
+| **Recovery codes** | Separate, very small attempt budget for recovery flow | Restrict recovery, escalate verification/approval |
+| **Sources with abnormal traffic** | Token bucket/limits per source and tenant | Delay/429/time-bounded block, protecting shared-network users |
 
-**Cách dùng bảng:** khi tài khoản đã tiêu hết ngân sách chung, việc đổi IP hay tạo challenge mới **không được reset** ngân sách đó. Khi nguồn dùng chung vượt hạn mức, không vì thế chuyển tất cả chủ tài khoản sang trạng thái “MFA bị vô hiệu”. Các ngưỡng lab cần được kiểm thử ở biên, khi đồng thời, lúc failover và khi người dùng hợp lệ mất mạng.
+**How to apply the table:** once an account exhausts its shared budget, changing IPs or creating a new challenge **must not reset** that budget. When a shared source hits its limit, do not flip all account owners into an "MFA disabled" state. Lab thresholds should be tested at boundaries, under concurrency, during failover, and when legitimate users drop offline.
 
-### 11.1. Chính sách khóa tăng dần
+### 11.1. Progressive Lock Policies
 
-Ví dụ sau một đợt vi phạm, factor bị cooldown ngắn; nếu lặp lại liên tục trong khoảng dài, thời gian chờ hoặc kiểm tra hỗ trợ có thể tăng. Nhưng cần có **trần hợp lý**, nhật ký lý do và đường khôi phục an toàn. Không nên tăng mãi tới khóa vĩnh viễn chỉ vì bất kỳ ai có username đều gửi request sai.
+For instance, after one violation burst a factor enters a short cooldown; if repeated over a longer horizon, wait times or support checks can escalate. Keep a **reasonable cap**, audit logs of reasons, and safe recovery paths. Never escalate indefinitely to permanent lockout just because anyone knowing a username sends bad requests.
 
-Chọn **thời hạn/ngưỡng theo risk tier** cũng không được vượt yêu cầu bảo vệ tối thiểu: risk thấp không biến năm chữ số thành OTP có entropy cao, và IP quen không tự là yếu tố sở hữu.
+Choosing **tier-based limits/lifetimes** must never undercut minimum protection floors: low risk does not turn five digits into high-entropy OTP, nor does a familiar IP become a possession factor.
 
-## 12. Phản hồi lỗi và trải nghiệm người dùng an toàn
+## 12. Error Responses and Safe User Experience
 
-Limiter tốt nhưng giao diện gây hiểu nhầm có thể khiến người dùng nhấn liên tục hoặc nhờ hỗ trợ bỏ MFA.
+A solid limiter paired with misleading UI can drive users to click repeatedly or call support to disable MFA.
 
-### 12.1. Thông báo nên làm gì?
+### 12.1. What Should Messages Do?
 
-- Cho biết **đang có giới hạn tạm thời**, gợi ý thử lại sau khoảng phù hợp hoặc chọn kênh hỗ trợ an toàn.
-- Không tiết lộ OTP đúng/sai theo cách tạo **oracle** giúp đoán mã; không xác nhận account tồn tại cho người chưa được phép.
-- Không hiển thị seed, OTP còn hiệu lực, recovery code, session token, số điện thoại/email đầy đủ.
-- Tránh trả thông tin chi tiết “factor bị khóa, password đã đúng” cho đối tượng chưa được xác thực ở ngữ cảnh cho phép.
-- Phân biệt **không gửi được mã**, **mã đã hết hạn**, **không đủ hạn mức**, **phiên không đủ mức bảo đảm** ở nội bộ; thông báo công khai có thể tổng quát hơn.
+- Indicate a **temporary limit is active**, suggest retrying after an appropriate interval or choosing a safe support channel.
+- Never reveal OTP validity in ways creating a **guessing oracle**; never confirm account existence to unauthorized callers.
+- Never display seeds, active OTPs, recovery codes, session tokens, or full phone numbers/emails.
+- Avoid returning details like "factor locked, password was correct" to unauthenticated callers outside permitted contexts.
+- Internally distinguish **delivery failure**, **expired code**, **quota exhausted**, and **insufficient session assurance**; public messages can stay more generic.
 
-HTTP `429 Too Many Requests` và header `Retry-After` có thể dùng cho API khi phù hợp (theo RFC 6585), nhưng **không được coi status code là biện pháp bảo vệ**. Quan trọng là backend thực sự từ chối việc xác minh hoặc phát hành vượt quota. Thông tin thời gian thử lại cần nhất quán với chính sách và tránh lộ dữ liệu nhạy cảm.
+HTTP `429 Too Many Requests` and the `Retry-After` header can be used for APIs where appropriate (per RFC 6585), but **never treat status codes as the enforcement mechanism**. What matters is that the backend genuinely refuses verification or issuance beyond quota. Retry timing hints must align with policy and avoid leaking sensitive info.
 
-### 12.2. Retry hợp lệ và request đã thành công nhưng mất phản hồi
+### 12.2. Legitimate Retries and Lost Responses After Success
 
-Một người dùng có thể gửi lại request do timeout, ngay cả khi OTP trước đó đã được **tiêu thụ và commit**. Không mở lại OTP chỉ để trả thành công lần hai. Có thể:
+A user may retry a request due to a timeout even after the previous OTP was **consumed and committed**. Never reopen the OTP merely to return success a second time. You can:
 
-- Cho client tra cứu **trạng thái của đúng login attempt đã ràng buộc**, không tiết lộ session cho người chỉ biết OTP.
-- Khôi phục phản hồi theo cơ chế idempotency được bảo vệ.
-- Hoặc yêu cầu OTP mới sau khi xác định trạng thái và áp chính sách quota.
+- Let the client query the **status of that exact bound login attempt**, without exposing sessions to callers who only know an OTP.
+- Recover the response via a protected idempotency mechanism.
+- Or require a fresh OTP after checking status and applying quota rules.
 
-**Idempotent retry** khác **cho OTP cũ được dùng để tạo một phiên mới**; hai điều không được đánh đồng.
+**Idempotent retry** is different from **letting an old OTP create a new session**; never conflate the two.
 
-## 13. Đăng ký, đổi yếu tố và recovery cũng phải có hạn mức
+## 13. Enrollment, Factor Changes, and Recovery Need Quotas Too
 
-Đôi khi luồng đăng nhập chính có rate limit tốt, nhưng kẻ lạm dụng chuyển sang:
+Sometimes primary login is well rate-limited, so abusers shift to:
 
-- **Đăng ký authenticator mới** liên tục để làm đầy tập credential.
-- Tạo nhiều **QR provisioning TOTP** khiến seed cũ/mới bị lẫn hoặc lưu trữ quá tải.
-- Yêu cầu **gửi mã đổi số điện thoại** liên tục tới nạn nhân.
-- Thử đoán **recovery codes** hoặc các câu trả lời yếu.
-- Gọi **reset MFA/help desk** liên tiếp để tìm một nhân viên chấp thuận.
-- Tạo nhiều **challenge/WebAuthn registration** không hoàn tất nhằm tiêu hao tài nguyên.
+- Repeatedly **enrolling new authenticators** to fill credential slots.
+- Generating many **TOTP QR provisioning secrets**, causing old/new seed confusion or storage bloat.
+- Repeatedly requesting **phone-number-change codes** sent to a victim.
+- Guessing **recovery codes** or weak answers.
+- Contacting **MFA reset/help desk** repeatedly hoping an agent approves.
+- Spawning uncompleted **WebAuthn registration challenges** to exhaust resources.
 
-Kiểm soát theo nguyên tắc:
+Principle-based controls:
 
-1. **Thao tác nhạy cảm cần reauthentication/step-up** phù hợp, không chỉ cookie phiên còn hạn.
-2. Đặt **quota riêng** cho enrollment, delete, replacement và recovery; liên kết với account/actor/request.
-3. Mỗi enrollment request có **hạn dùng, binding và trạng thái PENDING**, không cho credential chưa xác minh thành ACTIVE.
-4. Một request đã tiêu thụ/hết hạn không được mở lại để đăng ký thêm yếu tố.
-5. Kiểm soát quyền help desk và số lần can thiệp; phê duyệt bổ sung cho tài khoản đặc quyền.
-6. Thông báo thay đổi yếu tố qua kênh tin cậy, không chỉ kênh vừa được thay.
-7. Recovery không tự cấp đầy đủ quyền trước khi hoàn thành gắn lại phương thức xác thực theo chính sách.
+1. **Sensitive changes need commensurate reauthentication/step-up**, not just an unexpired session cookie.
+2. Apply **separate quotas** for enrollment, deletion, replacement, and recovery, bound to account/actor/request.
+3. Each enrollment request has an **expiry, binding, and PENDING state**, preventing unverified credentials from becoming ACTIVE.
+4. A consumed/expired request cannot be reopened to enroll additional factors.
+5. Control help-desk privileges and intervention counts; require extra approval for privileged accounts.
+6. Notify factor changes over a previously trusted channel, not solely the newly changed one.
+7. Recovery never grants full privileges before completing factor re-binding per policy.
 
-**Không để khóa tạm do thử OTP sai trở thành cái cớ tự động tắt MFA.** Khi người dùng mất authenticator thật, cần phục hồi theo quy trình đã phê duyệt, có khả năng xác minh chính chủ thể.
+**Never let temporary lockouts from failed OTP guesses become an excuse to auto-disable MFA.** When users genuinely lose authenticators, recover via approved workflows capable of verifying the true subject.
 
-## 14. Đăng nhập, step-up và phiên sau xác thực
+## 14. Login, Step-Up, and Post-Authentication Sessions
 
-Giới hạn tần suất chỉ bảo vệ các **điểm yêu cầu/xác minh**. Sau khi MFA thành công, hệ thống thường cấp session cookie hoặc access/refresh tokens. Một token phiên bị đánh cắp có thể bị sử dụng mà **không cần thử OTP lại**.
+Rate limiting only protects **request/verification endpoints**. After MFA succeeds, systems typically issue session cookies or access/refresh tokens. A stolen session token can be used **without retrying OTP**.
 
-Do đó cần:
+Therefore:
 
-- **Tạo phiên sau khi mọi yếu tố được verifier xác minh** và trạng thái hoàn thành đã commit.
-- Giới hạn tuổi phiên, idle timeout, quyền truy cập và khả năng thu hồi.
-- Tái tạo session identifier khi xác thực thành công hoặc nâng quyền để giảm session fixation.
-- Yêu cầu **reauthentication/step-up** cho thay MFA, cấp quyền quản trị hoặc hành động nhạy cảm.
-- Xem xét các tín hiệu rủi ro mới, không suy “IP quen” bảo đảm phiên không bị đánh cắp.
-- Áp chính sách tại **backend/API**, không chỉ tại màn hình web; mobile/SSO/legacy endpoints không được cấp quyền tương đương qua luồng yếu hơn.
+- **Create sessions only after all factors are verified by the verifier** and completion state is committed.
+- Enforce session lifetime, idle timeout, access privileges, and revocation capability.
+- Regenerate session identifiers upon successful authentication or privilege elevation to mitigate session fixation.
+- Require **reauthentication/step-up** for MFA changes, admin privilege grants, or sensitive actions.
+- Evaluate fresh risk signals; never assume a "familiar IP" guarantees the session is unstolen.
+- Enforce policy at **backend/API** layers, not solely web screens; mobile/SSO/legacy endpoints must not grant equivalent access through weaker paths.
 
-Một phiên đã đạt MFA, còn hạn và đáp ứng chính sách có thể được tiếp tục sử dụng mà **không phải nhập lại OTP ở mọi request**. Đây là quản trị phiên, không phải thiếu rate limiting. Ngược lại, **trạng thái “tài khoản bật MFA” không có nghĩa phiên đang dùng đã vượt MFA**.
+A valid, unexpired, policy-compliant MFA session can continue to be used **without re-entering OTP on every request**. That is session management, not missing rate limiting. Conversely, **"account has MFA enabled" does not mean the active session passed MFA**.
 
-## 15. Giám sát, phát hiện và phản ứng sự cố
+## 15. Monitoring, Detection, and Incident Response
 
-### 15.1. Những sự kiện cần đo
+### 15.1. Events to Measure
 
-| Tín hiệu | Có thể gợi ý | Hành động |
+| Signal | What It May Suggest | Action |
 | --- | --- | --- |
-| Nhiều OTP sai cho cùng factor trong thời gian ngắn | Đoán mã hoặc lỗi thiết bị/người dùng | Kiểm tra phân bố, factor budget và tình trạng đồng hồ |
-| Tăng mạnh yêu cầu gửi SMS/email | Flooding, spam, tăng phí | Kiểm tra delivery quota/destination và nguồn |
-| Nhiều push bị từ chối hoặc hết hạn | MFA fatigue, người dùng không chủ động đăng nhập | Hạn chế push, thông báo chủ tài khoản, kiểm tra yếu tố đầu |
-| Số tài khoản bị tạm khóa tăng đột ngột | Lockout DoS hoặc chính sách quá khắt khe | Phân tích nguồn, tỷ lệ false positive, mở khóa hợp lệ |
-| Mã đã tiêu thụ được gửi lại nhiều lần | Retry hợp lệ hoặc replay | Phân loại theo request/session/source mà không log mã |
-| Một OTP được chấp nhận nhiều lần | **Lỗi bảo đảm single-use** | Khoanh vùng ngay, thu hồi phiên trái phép và sửa atomicity |
-| Tỷ lệ `429` tăng sau một đợt triển khai | Config limit sai, traffic tăng hoặc tấn công | So sánh baseline, nguồn và ảnh hưởng người dùng |
-| Enrollment/recovery bị gọi liên tục | Tìm đường vòng MFA | Hạn chế, step-up, audit help desk và cảnh báo |
+| Many wrong OTPs for same factor in short span | Code guessing or device/user error | Check distribution, factor budget, and clock status |
+| Spike in SMS/email send requests | Flooding, spam, cost spike | Check delivery quotas/destinations and sources |
+| Many denied or expired pushes | MFA fatigue, user did not initiate logins | Throttle push, notify account owner, check first factor |
+| Sudden spike in temporarily locked accounts | Lockout DoS or overly strict policy | Analyze sources, false-positive rate, restore legitimate users |
+| Consumed code resubmitted repeatedly | Legitimate retry or replay | Classify by request/session/source without logging codes |
+| One OTP accepted multiple times | **Single-use enforcement failure** | Isolate immediately, revoke unauthorized sessions, fix atomicity |
+| Spike in `429` after a deployment | Misconfigured limit, traffic growth, or attack | Compare baseline, sources, and user impact |
+| Enrollment/recovery called repeatedly | Searching for MFA bypass | Throttle, enforce step-up, audit help desk, and alert |
 
-Tín hiệu không phải kết luận. Nhiều lần nhập sai có thể do **đồng hồ TOTP lệch**, app khó dùng hoặc mất mạng. Điều tra cần xem **bối cảnh**, không chỉ tự động khóa tài khoản.
+Signals are not conclusions. Repeated failures can stem from **TOTP clock drift**, awkward UX, or dropped connectivity. Investigation needs **context**, not blind auto-locking.
 
-### 15.2. Log thế nào để hữu ích mà không lộ bí mật?
+### 15.2. How to Log Usefully Without Leaking Secrets?
 
-Ghi những trường như:
+Record fields such as:
 
-- Mã sự kiện, thời điểm, loại thao tác (`verify`, `send`, `push`, `recovery`).
-- Định danh tài khoản/challenge/factor được **giảm dữ liệu hoặc pseudonymize** theo chính sách.
-- Kết quả phân loại: `allowed`, `invalid`, `expired`, `consumed`, `throttled`, `temporarily_locked`, `recovered`.
-- Rule ID và phiên bản policy, phạm vi hạn mức bị chạm, retry-after (nếu phù hợp).
-- Chỉ báo nguồn/rủi ro cần thiết và thời hạn lưu.
+- Event ID, timestamp, operation type (`verify`, `send`, `push`, `recovery`).
+- Account/challenge/factor identifiers **minimized or pseudonymized** per policy.
+- Classified outcome: `allowed`, `invalid`, `expired`, `consumed`, `throttled`, `temporarily_locked`, `recovered`.
+- Rule ID and policy version, triggered limit scope, retry-after (if applicable).
+- Necessary source/risk indicators and retention period.
 
-**Không log:** mã OTP ở dạng rõ, QR TOTP/seed, private key, PIN, recovery code, session cookie hoặc access/refresh token. Nếu cần liên kết sự kiện, dùng request ID hoặc tag được bảo vệ thay vì lưu bí mật trong message, URL hay key chứa dữ liệu nhạy cảm.
+**Do not log:** plaintext OTPs, TOTP QRs/seeds, private keys, PINs, recovery codes, session cookies, or access/refresh tokens. When correlating events, use request IDs or protected tags rather than embedding secrets in messages, URLs, or sensitive keys.
 
-### 15.3. Quy trình khi có dấu hiệu lạm dụng
+### 15.3. Procedure When Abuse Indicators Appear
 
-1. **Xác nhận phạm vi**: yếu tố nào, tài khoản nào, luồng nào, có thất bại hệ thống hay không.
-2. **Hạn chế nguồn gây hại** theo policy, tránh chặn nhầm hàng loạt người dùng chung mạng.
-3. **Bảo vệ chủ tài khoản**: thông báo, hướng dẫn không chấp thuận push lạ, cung cấp kênh hỗ trợ an toàn.
-4. **Đánh giá quyền đã cấp**: có OTP/phiên nào thành công bất thường? Có cần thu hồi session/tokens?
-5. **Kiểm tra điểm yếu**: replay, atomic counters, policy ở API/SSO/recovery, config fail-open.
-6. **Khắc phục và kiểm thử hồi quy**, cập nhật ngưỡng theo số liệu và bảo đảm.
-7. **Theo dõi hậu sự cố**, báo cáo theo nghĩa vụ/quy trình của tổ chức nếu có.
+1. **Confirm scope:** which factors, accounts, or flows are affected, and whether a system failure occurred.
+2. **Constrain harmful sources** per policy, avoiding broad blocks on legitimate shared-network users.
+3. **Protect account owners:** notify, instruct not to approve unknown pushes, provide safe support channels.
+4. **Assess granted access:** did any anomalous OTP/session succeed? Do sessions/tokens need revocation?
+5. **Inspect weak points:** replay, atomic counters, API/SSO/recovery policies, fail-open configs.
+6. **Remediate and regression-test**, updating thresholds based on telemetry and assurance needs.
+7. **Follow up post-incident**, reporting per organizational obligations/processes if applicable.
 
-## 16. Ma trận kiểm thử phòng thủ
+## 16. Defensive Test Matrix
 
-Chỉ chạy trong **lab/staging hoặc trên tài khoản thử nghiệm được ủy quyền**, với lưu lượng thấp có kiểm soát và giới hạn rõ để không làm gián đoạn dịch vụ hoặc phát sinh chi phí SMS. Không kiểm thử bằng cách spam tài khoản hay thiết bị của người khác.
+Run only in **lab/staging or authorized test accounts**, with low controlled traffic and strict bounds so as not to disrupt services or incur SMS costs. Never test by spamming real users' accounts or devices.
 
-| Mã | Ca kiểm thử | Kết quả mong đợi |
+| ID | Test Case | Expected Outcome |
 | --- | --- | --- |
-| **L1** | Nhập sai tới ngưỡng giới hạn của một challenge | Challenge ngừng chấp nhận thử vượt quota |
-| **L2** | Tạo challenge mới sau khi chạm giới hạn factor | Ngân sách factor/tài khoản **không reset** |
-| **L3** | Đổi IP hoặc client trong lab cùng một tài khoản | Giới hạn account/factor vẫn có hiệu lực |
-| **L4** | Nhiều tài khoản hợp lệ chung một IP/NAT | Có bảo vệ hạ tầng nhưng không khóa mọi tài khoản vô lý |
-| **L5** | Đưa thử sai vào hai instances gần đồng thời | Bộ đếm nguyên tử, không cho vượt budget |
-| **L6** | Thử lại OTP đã xác minh thành công | Không có lần xác minh thành công độc lập thứ hai |
-| **L7** | TOTP chuyển sang time step mới | Giới hạn dài hạn theo authenticator vẫn giữ |
-| **L8** | HOTP sai và counter ở ranh giới | Không tiến counter do request bị hạn chế; đồng bộ đúng |
-| **L9** | TOTP lệch đồng hồ trong mức cho phép | Hành vi chấp nhận/từ chối đúng policy, không mở cửa sổ vô hạn |
-| **D1** | Nhấn “gửi lại OTP” liên tiếp | Delivery cooldown/quota ngăn flooding |
-| **D2** | Nhiều pending push cho cùng lần đăng nhập | Hạn chế, hủy/hết hạn đúng cách, không nhân số thông báo |
-| **D3** | Người dùng chọn từ chối push không do mình khởi tạo | Có cảnh báo/kiểm soát, không tự khóa vĩnh viễn vì hành vi an toàn |
-| **K1** | Tạm khóa factor theo policy | Có TTL, giải thích và mở lại theo quy trình; không bỏ MFA |
-| **K2** | Người khác cố ý tạo sai để gây lockout trên tài khoản lab | Phát hiện/giảm DoS, có cách khôi phục đủ bảo đảm |
-| **K3** | Phát mã OTP trong khi factor đang cooldown | Không vượt khóa bằng resend hoặc thay purpose |
-| **F1** | Counter store không truy cập được | Fail-safe; không cho thử không giới hạn hoặc cấp quyền ngoài policy |
-| **F2** | Kho lưu failover/restart trong lab | Quy tắc an toàn không mất trạng thái đã được xác nhận |
-| **F3** | Commit OTP thành công nhưng response tới client thất lạc | Retry không tạo thêm lần chấp nhận/phiên trái phép |
-| **R1** | Recovery code test đã dùng được gửi lại | Bị từ chối theo single-use |
-| **R2** | Thêm/xóa authenticator qua API khi thiếu step-up | Backend từ chối hoặc yêu cầu xác thực phù hợp |
-| **S1** | Đã vượt MFA nhưng phiên bị thu hồi | Session/token bị từ chối theo policy |
-| **S2** | Risk engine đánh giá thấp, nhưng thao tác đòi mức xác thực cao | Vẫn phải đạt assurance floor, không dùng risk thấp làm yếu tố |
+| **L1** | Submit wrong codes up to one challenge's threshold | Challenge stops accepting attempts beyond quota |
+| **L2** | Create new challenge after hitting factor limit | Factor/account budget **does not reset** |
+| **L3** | Rotate IP or client in lab for the same account | Account/factor limits remain in force |
+| **L4** | Multiple legitimate accounts behind one IP/NAT | Infrastructure protected without unreasonably locking all accounts |
+| **L5** | Submit wrong attempts to two instances nearly concurrently | Atomic counters prevent exceeding budget |
+| **L6** | Replay an already-verified OTP | No second independent successful verification |
+| **L7** | TOTP rolls over to a new time step | Long-term per-authenticator limit persists |
+| **L8** | Wrong HOTP and boundary counter behavior | Rate-limited requests never advance counter; sync works properly |
+| **L9** | TOTP clock drift within allowed tolerance | Acceptance/rejection matches policy, window not unbounded |
+| **D1** | Tap "resend OTP" repeatedly | Delivery cooldown/quota blocks flooding |
+| **D2** | Multiple pending pushes for same login attempt | Restricted, properly canceled/expired, no prompt multiplication |
+| **D3** | User denies uninitiated push | Alert/control triggered, not permanently locked for safe behavior |
+| **K1** | Factor temporarily locked per policy | Has TTL, clear explanation, and procedural unlock; MFA not bypassed |
+| **K2** | Third party deliberately triggers failures for lockout on lab account | DoS detected/mitigated, sufficiently assured recovery available |
+| **K3** | Request OTP issuance while factor is in cooldown | Cannot bypass lock via resend or switching purpose |
+| **F1** | Counter store unreachable | Fail-safe; never allow unlimited attempts or policy-violating access |
+| **F2** | Store failover/restart in lab | Safety rules retain already-confirmed state |
+| **F3** | OTP commit succeeds yet response to client drops | Retry creates no extra acceptance/unauthorized session |
+| **R1** | Resubmit used test recovery code | Rejected per single-use |
+| **R2** | Add/remove authenticator via API without step-up | Backend denies or requires appropriate authentication |
+| **S1** | MFA passed yet session revoked | Session/token rejected per policy |
+| **S2** | Risk engine scores low, yet operation requires high auth level | Must still meet assurance floor; low risk is not a factor |
 
-### 16.1. Cách kiểm chứng PASS
+### 16.1. How to Verify PASS
 
-Không chỉ xem response `429` hoặc thông báo “Thử lại sau”. Với các ca cạnh tranh/cấp quyền, cần đối chiếu:
+Do not look solely at `429` responses or "Try again later" banners. For contention/authorization cases, check:
 
-1. **Số request thực tế được xử lý**, số bị chặn, số xác minh thành công.
-2. **Bộ đếm/cooldown có thẩm quyền** của challenge, factor và account.
-3. **Trạng thái tiêu thụ OTP** và số phiên/quyền được cấp sau thử nghiệm.
-4. **Hành vi ở nhiều instances** và khi mất kết nối tới store.
-5. **Nhật ký kiểm toán**, không có secrets hoặc thông tin cá nhân thừa.
+1. **Actual requests processed**, blocked, and verified successfully.
+2. **Authoritative counters/cooldowns** for challenge, factor, and account.
+3. **OTP consumption state** and count of sessions/privileges issued post-test.
+4. **Multi-instance behavior** and store-disconnection behavior.
+5. **Audit logs**, free of secrets or excess personal data.
 
-Một request trả lỗi sau khi **đã cấp phiên** không phải PASS; một request trả thành công nhưng không commit trạng thái single-use cũng không phải PASS.
+A request returning an error after **already issuing a session** is not a PASS; a request returning success without committing single-use state is not a PASS either.
 
-## 17. Bài tập tình huống
+## 17. Scenario Exercises
 
-### Bài tập 1 — OTP thay đổi nên có được reset hạn mức?
+### Exercise 1 — OTP Changes, Should Quota Reset?
 
-Hệ thống TOTP chỉ cho thử một lần mỗi bước thời gian nhưng không lưu thất bại qua các bước. Hãy chỉ ra rủi ro đoán thử kéo dài và đề xuất ngân sách theo factor/account kèm cửa sổ dài hơn.
+A TOTP system allows one attempt per time step without persisting failures across steps. Identify the extended guessing risk and propose a per-factor/account budget with a longer window.
 
-### Bài tập 2 — Hai request cùng tới hạn mức
+### Exercise 2 — Two Requests Hit the Limit Together
 
-Bộ đếm của factor là bốn lần sai, giới hạn năm. Hai requests cùng đọc trạng thái, đều được xác minh, rồi cùng tăng bộ đếm. Hãy giải thích TOCTOU và chọn một giải pháp atomic reservation/CAS/transaction.
+A factor's counter is four failures out of a limit of five. Two requests read state concurrently, both get verified, and both increment the counter. Explain the TOCTOU flaw and select an atomic reservation/CAS/transaction solution.
 
-### Bài tập 3 — Cố ý khóa tài khoản người khác
+### Exercise 3 — Deliberately Locking Another User's Account
 
-Một tài khoản bị khóa một giờ sau ba lần nhập OTP sai, trong khi đối tượng không được phép chỉ cần biết tên đăng nhập để tạo các lần sai đó. Đánh giá DoS và thiết kế phản ứng khác giúp bảo vệ MFA mà người dùng hợp lệ vẫn có đường khôi phục.
+An account locks for one hour after three wrong OTPs, while an unauthorized party needs only the username to trigger those failures. Evaluate the DoS risk and design an alternative response that protects MFA while preserving recovery for legitimate users.
 
-### Bài tập 4 — Push fatigue
+### Exercise 4 — Push Fatigue
 
-Một tài khoản liên tục nhận thông báo đăng nhập lạ sau khi mật khẩu bị lộ. Thiết kế giới hạn gửi push, cách hiển thị ngữ cảnh, number matching, nút từ chối và xử lý phía verifier. Vì sao number matching không tự đồng nghĩa chống phishing?
+An account keeps receiving unfamiliar login prompts after its password leaked. Design push send limits, context display, number matching, deny button, and verifier-side handling. Why does number matching not automatically equal phishing resistance?
 
-### Bài tập 5 — SMS flooding
+### Exercise 5 — SMS Flooding
 
-Nút “Resend code” không có cooldown; một người không được phép có thể yêu cầu mã gửi tới số của nạn nhân liên tục. Thiết kế hai hạn mức **phát hành** và **xác minh**, cùng cách chống account enumeration và kiểm soát chi phí.
+The "Resend code" button lacks a cooldown; an unauthorized user can continuously trigger codes to a victim's phone. Design separate **issuance** and **verification** budgets, plus anti-account-enumeration and cost controls.
 
-### Bài tập 6 — Recovery là đường vòng
+### Exercise 6 — Recovery as a Bypass
 
-MFA chính bị cooldown, nhưng trang khôi phục cho reset tất cả yếu tố khi nhập một mật khẩu và trả lời câu hỏi dễ tra cứu. Hãy xác định điều kiện bảo đảm bị phá và cách đưa recovery về quy trình được bảo vệ riêng.
+Primary MFA is in cooldown, yet the recovery page lets anyone reset all factors using a password and easily looked-up questions. Identify which assurance conditions are broken and how to bring recovery under a separately protected workflow.
 
-### Bài tập 7 — Hai vùng địa lý
+### Exercise 7 — Two Geographic Regions
 
-Hai region nhận cùng OTP và có bộ đếm/`consumed` đồng bộ chậm. Cả hai trả thành công. Hãy mô tả lỗi nhất quán và chọn nguồn quyết định/conditional update đủ mạnh; giải thích đánh đổi độ trễ hoặc khả năng sẵn sàng.
+Two regions receive the same OTP and replicate counters/`consumed` state lazily. Both return success. Describe the consistency bug and pick a sufficiently strong decision source/conditional update; explain latency or availability trade-offs.
 
-### Bài tập 8 — Hỗ trợ người dùng hợp lệ
+### Exercise 8 — Supporting Legitimate Users
 
-Một nhóm người dùng trên mạng di động chia sẻ địa chỉ IP bị chặn bởi giới hạn toàn cục. Hãy đề xuất phân tầng hạn mức, phương thức xác thực dự phòng đủ mạnh, cách giảm false positive và bộ chỉ số vận hành.
+A group of users on a mobile network sharing an IP gets blocked by a global limit. Propose tiered limits, sufficiently strong backup methods, false-positive reduction, and operational metrics.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Rate limiting, replay resistance và phishing resistance khác nhau thế nào?
-2. Vì sao OTP entropy thấp không thể dựa vào hết hạn mà bỏ giới hạn thử?
-3. Những phạm vi nào nên có hạn mức độc lập trong luồng MFA?
-4. Vì sao chỉ chặn IP hoặc chỉ khóa account đều có hạn chế?
-5. Cooldown, temporary lockout và disable MFA khác nhau ra sao?
-6. Khi tạo challenge mới, ngân sách factor có nên mặc nhiên được reset không?
-7. Tại sao counter phải được cập nhật nguyên tử khi nhiều request cùng tới?
-8. Push number matching giúp gì và không bảo đảm điều gì?
-9. Vì sao WebAuthn vẫn cần quota/chống lạm dụng dù không dùng OTP ngắn?
-10. Khi limiter store lỗi, hệ thống có được cho qua mọi request không?
-11. Thông tin nào phải loại khỏi logs MFA?
-12. Tại sao recovery và enrollment cũng cần throttling và step-up?
+1. How do rate limiting, replay resistance, and phishing resistance differ?
+2. Why can low-entropy OTPs not rely on expiration alone without attempt limits?
+3. Which independent scopes should have quotas in an MFA flow?
+4. Why are IP-only blocking and account-only locking both flawed?
+5. How do cooldown, temporary lockout, and disabling MFA differ?
+6. Should creating a new challenge automatically reset the factor budget?
+7. Why must counters update atomically when concurrent requests arrive?
+8. What does push number matching help with, and what does it fail to guarantee?
+9. Why does WebAuthn still need quotas/anti-abuse despite not using short OTPs?
+10. When the limiter store fails, may the system let all requests pass?
+11. What information must be excluded from MFA logs?
+12. Why do recovery and enrollment also require throttling and step-up?
 
-## 18. Gợi ý đáp án và tiêu chí tự chấm
+## 18. Suggested Answers and Self-Grading Criteria
 
-**Bài 1:** TOTP thay mã theo thời gian nhưng attacker có thể thử nhiều bước liên tục; ngân sách per-factor/account phải tồn tại qua các mã mới, kết hợp cửa sổ ngắn/dài và single-use.
+**Exercise 1:** TOTP rotates over time yet attackers can keep trying across steps; per-factor/account budgets must persist across new codes, combining short/long windows and single-use.
 
-**Bài 2:** Hai request đều thấy ngân sách còn một lượt trước khi bên kia cập nhật. Cần **reserve attempt atomically** và đồng bộ trạng thái tiêu thụ. Thực hiện trong transaction hoặc bằng CAS/conditional write đúng ngữ nghĩa và kiểm tra kết quả commit.
+**Exercise 2:** Both requests see one remaining attempt before the other updates. Must **reserve attempt atomically** and synchronize consumption state. Execute inside a transaction or via proper CAS/conditional writes and verify commit outcomes.
 
-**Bài 3:** Một người ngoài có thể gây DoS bằng những request sai; không nên khóa toàn bộ tài khoản lâu vô hạn chỉ từ tín hiệu một nguồn. Có thể khóa challenge/factor có thời hạn, giới hạn theo nguồn và account, giám sát, và có quy trình khôi phục không hạ assurance.
+**Exercise 3:** Outsiders can cause DoS with wrong requests; avoid indefinite full-account locks from a single signal. Temporarily lock the challenge/factor, limit per source and account, monitor, and provide recovery without lowering assurance.
 
-**Bài 4:** Giới hạn phát push, không tích lũy nhiều pending prompts, hiển thị ngữ cảnh, number matching và báo đăng nhập lạ. Number matching giảm phê duyệt nhầm nhưng **không tự cung cấp ràng buộc mật mã với RP/origin**.
+**Exercise 4:** Cap push sends, prevent accumulating multiple pending prompts, display context, number matching, and suspicious-login reporting. Number matching reduces accidental approvals but **does not provide cryptographic binding to RP/origin**.
 
-**Bài 5:** Cần ngân sách riêng cho **gửi mã** (account/destination/purpose/source) và **thử mã** (challenge/factor/account); thông điệp ra ngoài không nên tiết lộ có tài khoản hay không. Không phát mã mới vô hạn để né bộ đếm.
+**Exercise 5:** Separate budgets for **sending codes** (account/destination/purpose/source) and **trying codes** (challenge/factor/account); external messages must not leak account existence. Never issue unlimited new codes to evade counters.
 
-**Bài 6:** Recovery quá yếu cho phép thay yếu tố mà không chứng minh quyền phù hợp. Phải có recovery được phê duyệt, giới hạn thử và thẩm quyền, audit/thông báo, không dùng một câu hỏi dễ biết làm đường vượt MFA.
+**Exercise 6:** Weak recovery lets factors be replaced without proving proper authority. Require approved recovery, attempt limits and authority checks, audit/notifications, never using easily guessed questions as an MFA bypass.
 
-**Bài 7:** Eventual consistency cho phép cả hai region cùng coi mã chưa dùng. Cần một điểm quyết định nhất quán hoặc cơ chế điều phối đủ mạnh trước khi cấp thành công; không đợi “đồng bộ sau login”.
+**Exercise 7:** Eventual consistency lets both regions treat the code as unused. Need a consistent decision point or sufficiently strong coordination before granting success; never wait for "post-login sync."
 
-**Bài 8:** Tách per-account/factor quotas khỏi giới hạn IP, cân nhắc NAT/VPN và rủi ro thực tế, có xác thực dự phòng đủ mạnh. Đo tỷ lệ khóa nhầm, số lần hoàn thành step-up, tỷ lệ lỗi và chi phí hỗ trợ.
+**Exercise 8:** Decouple per-account/factor quotas from IP limits, account for NAT/VPN and real risk, provide strong backup authentication. Measure false lockout rates, step-up completion rates, error rates, and support costs.
 
-**Một bài làm đạt yêu cầu** phải nêu rõ **đối tượng bị giới hạn**, **thời hạn và điều kiện khóa/mở**, **nguồn trạng thái có thẩm quyền**, **bằng chứng xác thực không được thay thế**, **cơ chế kiểm thử đồng thời** và **cách giảm DoS/false positive**. Chỉ viết “chặn IP sau vài lần sai” là chưa đủ.
+**A passing solution** must clearly specify **what is limited**, **lock/unlock duration and conditions**, **authoritative state source**, **authentication evidence not being replaced**, **concurrency testing**, and **DoS/false-positive mitigation**. Simply writing "block IP after a few failures" is insufficient.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Giới hạn tần suất trong MFA không chỉ là thêm một bộ đếm vào biểu mẫu OTP. Một thiết kế tốt cần **nhiều ngân sách phối hợp** theo challenge, authenticator, tài khoản, nguồn và loại thao tác; phân biệt **xác minh mã** với **phát hành/gửi mã**; kiểm soát **push fatigue** và bảo vệ cả **enrollment/recovery**.
+Rate limiting in MFA is not just putting a counter on an OTP form. Sound design needs **coordinated budgets** across challenge, authenticator, account, source, and operation type; separates **code verification** from **code issuance/delivery**; mitigates **push fatigue**; and protects **enrollment/recovery**.
 
-**Khóa tạm thời** giúp chặn chuỗi thử sai nhưng phải có phạm vi, thời hạn và đường khôi phục rõ ràng để không tạo công cụ DoS chống lại người dùng hợp lệ. Trong môi trường nhiều máy chủ, ngân sách thử và trạng thái tiêu thụ OTP cần **nguyên tử, nhất quán và fail-safe**; không cấp phiên trước khi hoàn tất kiểm tra và commit trạng thái có thẩm quyền.
+**Temporary lockouts** stop guessing streaks yet must carry clear scopes, durations, and recovery paths so they do not become a DoS tool against legitimate users. In multi-server environments, attempt budgets and OTP consumption state must be **atomic, consistent, and fail-safe**; never issue a session before completing checks and committing authoritative state.
 
-Cuối cùng, bảo vệ MFA là một phần của **toàn bộ vòng đời xác thực**: chống đoán thử, replay, phishing, flooding, lạm dụng recovery, chiếm phiên và khóa nhầm. Mục tiêu là tăng độ khó tấn công mà vẫn bảo đảm người dùng hợp lệ có thể tiếp tục sử dụng tài khoản **không cần hạ mức bảo mật**.
+Ultimately, MFA protection is part of the **full authentication lifecycle**: guarding against guessing, replay, phishing, flooding, recovery abuse, session hijacking, and false lockouts. The goal is raising attacker cost while ensuring legitimate users keep account access **without lowering security assurance**.
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): yêu cầu authenticator, rate limiting, OTP, bảo vệ phiên và quản lý yếu tố.
-- [NIST SP 800-63B-4 — Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): kiểm soát thử sai cho phương thức xác thực, OTP và activation secrets.
-- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): mức bảo đảm và xác thực lại.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): login throttling, account lockout và phòng chống lạm dụng.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA fatigue, lựa chọn authenticator, phục hồi và bảo vệ vòng đời.
-- [OWASP — Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html): giới hạn đa tầng, đánh giá bot, bảo vệ trước nguồn phân tán.
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): kiểm soát reset và chống gửi mã hàng loạt.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): vòng đời phiên và thu hồi.
-- [RFC 6238 — TOTP](https://www.rfc-editor.org/rfc/rfc6238): mã một lần theo thời gian và chống sử dụng lại.
-- [RFC 4226 — HOTP](https://www.rfc-editor.org/rfc/rfc4226): mã một lần theo counter, giới hạn thử và resynchronization.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): mã trạng thái `429 Too Many Requests`.
-- [W3C — Web Authentication Level 2](https://www.w3.org/TR/webauthn-2/): challenge, origin, RP ID, assertion và UP/UV trong xác thực khóa công khai.
+- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authenticator requirements, rate limiting, OTPs, session protection, and factor management.
+- [NIST SP 800-63B-4 — Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): throttling controls for authenticators, OTPs, and activation secrets.
+- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): assurance levels and reauthentication.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): login throttling, account lockout, and anti-abuse.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA fatigue, authenticator selection, recovery, and lifecycle protection.
+- [OWASP — Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html): multi-layer limits, bot assessment, defending against distributed sources.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): reset controls and preventing mass code sends.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session lifecycle and revocation.
+- [RFC 6238 — TOTP](https://www.rfc-editor.org/rfc/rfc6238): time-based one-time passwords and anti-reuse.
+- [RFC 4226 — HOTP](https://www.rfc-editor.org/rfc/rfc4226): counter-based one-time passwords, attempt limits, and resynchronization.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): the `429 Too Many Requests` status code.
+- [W3C — Web Authentication Level 2](https://www.w3.org/TR/webauthn-2/): challenge, origin, RP ID, assertion, and UP/UV in public-key authentication.

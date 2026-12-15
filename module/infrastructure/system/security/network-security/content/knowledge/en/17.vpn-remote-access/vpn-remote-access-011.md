@@ -1,51 +1,51 @@
-# Theo dõi phiên VPN và phát hiện bất thường trong truy cập từ xa
+# Monitoring VPN sessions and detecting anomalies in remote access
 
-## 1. Vì sao phải giám sát phiên VPN?
+## 1. Why monitor VPN sessions?
 
-**Virtual Private Network (VPN)** tạo một đường kết nối được bảo vệ bằng cơ chế mật mã phù hợp giữa thiết bị/người dùng từ xa và hạ tầng mạng hoặc giữa các mạng. Với **remote-access VPN**, người dùng có thể truy cập dịch vụ làm việc khi ở ngoài văn phòng; điều này kéo ranh giới truy cập từ mạng nội bộ ra nhiều điểm cuối và môi trường kết nối khác nhau.
+A **Virtual Private Network (VPN)** builds a cryptographically protected connection path between remote users/devices and network infrastructure or between networks. With **remote-access VPN**, users access work services outside the office, extending the access perimeter across diverse endpoints and network environments.
 
-**Theo dõi phiên VPN** là hoạt động thu thập, đối chiếu và đánh giá **vòng đời kết nối**, **danh tính**, **điều kiện xác thực**, **địa chỉ và tài nguyên được cấp**, **quyền truy cập** cùng **hành vi lưu lượng** trong thời gian một phiên tồn tại. **Phát hiện bất thường** là nhận ra những sự kiện hoặc chuỗi hành vi không phù hợp với chính sách, đường cơ sở (baseline) hay kịch bản đe dọa đã xác định để điều tra và phản ứng đúng mức.
+**VPN session monitoring** is the practice of collecting, correlating, and evaluating **connection lifecycles**, **identities**, **authentication conditions**, **assigned addresses and resources**, **permissions**, and **traffic behavior** throughout a session's lifetime. **Anomaly detection** identifies events or behavioral sequences deviating from policy, baselines, or defined threat scenarios for proportional investigation and response.
 
-Chủ đề thuộc chương **VPN và truy cập từ xa** của học phần **SECURITY_NETWORK_SECURITY**. Nó liên kết với phân đoạn mạng, firewall, IDS/IPS, xác thực kết nối, bảo vệ DNS và giám sát hạ tầng/cloud: VPN cho phép đi vào một số tài nguyên, nhưng **không tự bảo đảm tất cả hành động sau khi thiết lập tunnel là hợp lệ**.
+This topic sits in the **VPN and remote access** chapter of the **SECURITY_NETWORK_SECURITY** module. It ties into network segmentation, firewalls, IDS/IPS, connection authentication, DNS protection, and cloud/infrastructure monitoring: VPN grants entry to selected resources, yet **never guarantees all post-tunnel actions are legitimate**.
 
-**Ví dụ:** một tài khoản thường đăng nhập VPN từ thiết bị được quản trị vào giờ làm việc. Trong một buổi tối, hệ thống nhận hàng loạt yêu cầu đăng nhập bị từ chối từ nhiều IP, sau đó có một phiên thành công từ thiết bị chưa từng thấy và kết nối tới máy chủ quản trị. Từng sự kiện riêng lẻ chưa chứng minh có tấn công; kết hợp **lịch sử xác thực, thiết bị, rủi ro phiên và truy cập nội bộ** mới tạo được tín hiệu điều tra có ý nghĩa.
+**Example:** an account usually signs into VPN from a managed laptop during business hours. One evening, systems see a burst of rejected login attempts across several IPs, followed by a successful session from an unseen device reaching a management server. No single event proves an attack; correlating **auth history, device state, session risk, and internal access** builds an actionable investigative signal.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả vòng đời phiên VPN từ xác thực, thiết lập tunnel, cấp địa chỉ/chính sách đến gia hạn, ngắt kết nối và thu hồi quyền.
-2. Chọn dữ liệu giám sát từ **VPN gateway, IdP/MFA, RADIUS/AAA, endpoint, firewall, DNS, IDS/IPS và SIEM**.
-3. Xây dựng sơ đồ tương quan **người dùng – thiết bị – phiên – IP ngoài – IP trong tunnel – thời điểm – ứng dụng đích**.
-4. Phân biệt bất thường thực sự với roaming, CGNAT, thay đổi IP, reconnect hoặc chuyển ca hợp lệ.
-5. Viết những điều kiện phát hiện khái niệm cho password spraying, MFA abuse, phiên song song bất thường, truy cập lệch baseline và lưu lượng dữ liệu khác thường.
-6. Thiết kế cảnh báo, triage, ngăn chặn và khôi phục có bằng chứng, đồng thời bảo vệ dữ liệu cá nhân trong log.
+1. Describe a VPN session's lifecycle from authentication, tunnel setup, and IP/policy assignment to renewal, disconnect, and revocation.
+2. Select monitoring telemetry from **VPN gateways, IdP/MFA, RADIUS/AAA, endpoints, firewalls, DNS, IDS/IPS, and SIEM**.
+3. Build a correlation model linking **user – device – session – outer IP – inner tunnel IP – timestamp – target application**.
+4. Distinguish genuine anomalies from valid roaming, CGNAT, IP shifts, reconnects, or shift rotations.
+5. Formulate conceptual detection conditions for password spraying, MFA abuse, anomalous concurrent sessions, off-baseline access, and unusual traffic volumes.
+6. Design evidence-backed alerting, triage, containment, and recovery while protecting personal data in logs.
 
-## 2. Threat model: VPN tạo ra những ranh giới nào?
+## 2. Threat model: what boundaries does VPN create?
 
-### 2.1. Các thành phần cần bảo vệ
+### 2.1. Components requiring protection
 
-| Thành phần | Tài sản hoặc chức năng | Rủi ro khi thiếu giám sát |
-| --- | --- | --- |
-| Tài khoản/IdP | Nhận diện người dùng, nhóm và trạng thái đăng nhập | Credential theft, password spray, MFA abuse |
-| Thiết bị đầu cuối | Laptop, điện thoại, máy cá nhân hoặc thiết bị được quản trị | Endpoint bị chiếm quyền rồi dùng tunnel hợp lệ |
-| VPN gateway/concentrator | Điểm kết thúc tunnel, chính sách và năng lực kết nối | Session hijacking, cấu hình sai, cạn tài nguyên |
-| AAA/RADIUS hoặc hệ thống tương đương | Xác thực/authorization/accounting | Mất dấu vết ai đăng nhập và phiên kết thúc lúc nào |
-| Pool địa chỉ tunnel | Gán IP/IPv6 prefix cho phiên | Không thể ánh xạ luồng mạng tới phiên đúng thời điểm |
-| Firewall/segmentation | Kiểm soát VPN → vùng nội bộ | Một phiên vượt phạm vi quyền, lateral movement |
-| DNS và ứng dụng | Phân giải tên, truy cập và hành vi nghiệp vụ | DNS bất thường, lạm dụng dịch vụ nhạy cảm |
-| Logging/SIEM | Thu thập, chuẩn hóa, tương quan và cảnh báo | Không phát hiện kịp hoặc tạo quá nhiều false positive |
+| Component | Asset or function | Risk without monitoring |
+|---|---|---|
+| Accounts/IdP | Identifies users, groups, and login status | Credential theft, password spray, MFA abuse |
+| Endpoint devices | Laptops, phones, personal or corporate-managed machines | Compromised endpoint riding a legitimate tunnel |
+| VPN gateway/concentrator | Tunnel termination, policies, connection capacity | Session hijacking, misconfiguration, resource exhaustion |
+| AAA/RADIUS or equivalent | Authentication/authorization/accounting | Loss of audit trail on who logged in and when sessions ended |
+| Tunnel address pools | Assigns session IPs/IPv6 prefixes | Inability to attribute network flows accurately over time |
+| Firewall/segmentation | Enforces VPN → internal zone limits | Over-privileged session, lateral movement |
+| DNS and applications | Name resolution, access, business actions | Suspicious DNS, abuse of sensitive services |
+| Logging/SIEM | Ingestion, normalization, correlation, alerting | Missed intrusions or overwhelming false positives |
 
-### 2.2. Mô hình trust boundary
+### 2.2. Trust boundary model
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng từ xa / endpoint] --> WAN[Internet / mạng không tin cậy]
+    U[Remote user / endpoint] --> WAN[Internet / untrusted network]
     WAN --> V[VPN gateway]
     V --> ID[IdP / MFA / AAA]
-    V --> FW[Firewall / policy giữa VPN và nội bộ]
-    FW --> APPS[Ứng dụng được cấp quyền]
-    FW -. Chặn mặc định .-> MGMT[Vùng quản trị hoặc dữ liệu nhạy cảm]
+    V --> FW[Firewall / policy between VPN & internal]
+    FW --> APPS[Authorized applications]
+    FW -. Default block .-> MGMT[Management or sensitive data zones]
     U -. Endpoint telemetry .-> SOC[SIEM / SOC]
     V -. Session logs .-> SOC
     ID -. Authentication logs .-> SOC
@@ -53,141 +53,141 @@ flowchart LR
     APPS -. App audit .-> SOC
 ~~~
 
-Sơ đồ là kiến trúc chức năng. Thực tế IdP có thể được gọi **trước, trong hoặc khi tái đánh giá** một phiên; dữ liệu VPN có thể được tunnel về trung tâm hoặc cấp quyền ứng dụng theo mô hình khác. Điều quan trọng là hiểu **đường dữ liệu thực tế**: một hệ thống giám sát ngoài Internet chỉ thấy phần tunnel được mã hóa, không nhất thiết nhìn thấy các kết nối ứng dụng ở bên trong.
+This is a functional architecture. In practice, the IdP may be invoked **before, during, or upon re-evaluation** of a session; VPN traffic may tunnel centrally or use per-app brokers. What matters is tracking the **actual data path**: Internet-facing monitors see only encrypted tunnel outer traffic, not inner application connections.
 
-**Nguyên tắc:** xác thực thành công không làm máy trở thành đáng tin vĩnh viễn. Phân quyền VPN phải giới hạn tài nguyên cần thiết, và theo dõi phải tiếp tục **trong suốt thời gian phiên còn hiệu lực**, kể cả khi tài khoản đã đăng nhập bằng MFA.
+**Principle:** successful authentication never makes a machine permanently trustworthy. VPN authorization must scope resources tightly, and monitoring must continue **throughout the session's active lifetime**, even after MFA.
 
-## 3. Vòng đời một phiên VPN cần quan sát
+## 3. Lifecycle of a VPN session to observe
 
-Một kết nối truy cập từ xa có thể tạo ra nhiều sự kiện tách biệt: bắt đầu phiên transport, xác thực danh tính, xác thực yếu tố thứ hai, thiết lập security association hoặc tunnel, nhận địa chỉ/tuyến, truy cập tài nguyên, gia hạn khóa, reconnect, idle timeout, logout hoặc mất liên lạc.
+A remote access connection emits distinct events: transport attempt, identity authentication, second-factor check, SA or tunnel establishment, address/route assignment, resource access, key renewal, reconnect, idle timeout, logout, or connection drop.
 
 ~~~mermaid
 sequenceDiagram
     participant C as VPN client
     participant G as VPN gateway
     participant I as IdP / MFA / AAA
-    participant F as Firewall / ứng dụng
+    participant F as Firewall / application
     participant S as SIEM
-    C->>G: Yêu cầu kết nối
-    G->>I: Xác thực / kiểm tra chính sách
-    I-->>G: Thành công hoặc từ chối
-    G-->>S: Auth event (nếu có)
-    opt Được phép
-        G-->>C: Tunnel / địa chỉ / route / DNS theo profile
+    C->>G: Connection request
+    G->>I: Authenticate / check policy
+    I-->>G: Success or deny
+    G-->>S: Auth event (if emitted)
+    opt Permitted
+        G-->>C: Tunnel / IP / routes / DNS per profile
         G-->>S: Session established + session ID
-        C->>G: Lưu lượng đã bảo vệ qua tunnel
-        G->>F: Lưu lượng đã xử lý theo policy
+        C->>G: Protected traffic over tunnel
+        G->>F: Traffic processed per policy
         F-->>S: Flow / application audit
         G-->>S: Interim counters / rekey / reconnect
-        C->>G: Disconnect hoặc mất liên lạc
+        C->>G: Disconnect or connection lost
         G-->>S: Session closed / timeout + counters
     end
 ~~~
 
-### 3.1. Phân biệt trạng thái với nhãn log của sản phẩm
+### 3.1. Distinguish logical states from vendor log labels
 
-| Trạng thái logic | Ví dụ thông tin cần thu | Cách diễn giải |
-| --- | --- | --- |
-| **CONNECT_ATTEMPT** | Timestamp, nguồn, gateway, client type | Có thử kết nối; chưa chứng minh đã xác thực |
-| **AUTH_FAILED** | Account, reason category, IdP/correlation ID | Đăng nhập bị từ chối; có thể do sai mật khẩu, chính sách hoặc MFA |
-| **AUTH_SUCCESS** | Account, auth method, MFA result, device context | Danh tính được xác thực trong bước tương ứng; tunnel có thể chưa sẵn sàng |
-| **TUNNEL_ESTABLISHED** | Session ID, external IP, assigned tunnel IP, VPN profile | Client đã có một kết nối/tunnel theo cách sản phẩm định nghĩa |
-| **SESSION_ACTIVE** | Last seen, byte counters, route/policy, health | Phiên đang được gateway theo dõi; chưa bảo đảm thiết bị đang tương tác với ứng dụng |
-| **REKEY/REAUTH** | Security association/credentials, thời gian | Khóa hoặc trạng thái được làm mới; không luôn là một phiên người dùng mới |
-| **RECONNECT/ROAM** | Old/new source, device ID, connection ID | Có thể do đổi Wi-Fi/4G, NAT, VPN client hoặc sự cố mạng |
-| **SESSION_TERMINATED** | Stop reason, duration, bytes, logout/timeout | Phiên đã đóng theo nguồn ghi nhận; log có thể đến trễ |
-| **ACCESS_DENIED** | User/session, destination, policy ID, action | Tài nguyên nội bộ bị từ chối; cần đối chiếu bối cảnh |
+| Logical state | Example fields to collect | Interpretation |
+|---|---|---|
+| **CONNECT_ATTEMPT** | Timestamp, source, gateway, client type | Attempt observed; does not prove authentication |
+| **AUTH_FAILED** | Account, reason category, IdP/correlation ID | Sign-in rejected; may be bad password, policy, or MFA |
+| **AUTH_SUCCESS** | Account, auth method, MFA result, device context | Identity verified at this step; tunnel may not yet exist |
+| **TUNNEL_ESTABLISHED** | Session ID, external IP, assigned tunnel IP, VPN profile | Client holds a connection/tunnel per product semantics |
+| **SESSION_ACTIVE** | Last seen, byte counters, routes/policy, health | Session active at gateway; does not prove active app usage |
+| **REKEY/REAUTH** | Security association/credentials, timestamp | Keys or state refreshed; not always a new user login |
+| **RECONNECT/ROAM** | Old/new source, device ID, connection ID | Often Wi-Fi/4G switch, NAT shift, client, or link glitch |
+| **SESSION_TERMINATED** | Stop reason, duration, bytes, logout/timeout | Session closed per source; log may arrive delayed |
+| **ACCESS_DENIED** | User/session, destination, policy ID, action | Internal target blocked; correlate surrounding context |
 
-Các tên trạng thái viết hoa chỉ là **mô hình chuẩn hóa trong bài học**, không phải bộ event chuẩn dùng chung của mọi giải pháp VPN.
+Uppercase state names are **normalized lesson models**, not universal event names across all VPN vendors.
 
-### 3.2. Không đồng nhất phiên với socket hoặc security association
+### 3.2. Never equate sessions with sockets or security associations
 
-- **User session:** khoảng thời gian người dùng/thiết bị được gateway xem là có quyền truy cập.
-- **Transport connection:** TCP, UDP hoặc kết nối đến gateway có thể được tạo lại khi đường mạng thay đổi.
-- **IKE Security Association / CHILD_SA:** với IPsec/IKEv2, các trạng thái và lần rekey có vòng đời riêng; **một CHILD_SA mới không mặc nhiên là một người dùng đăng nhập mới**.
-- **TLS-based VPN:** có thể có TLS session/connection, application session, token và tunnel logic không trùng nhau hoàn toàn.
-- **WireGuard-style tunnels:** peer/khóa, thời điểm handshake và bộ đếm truyền/nhận **không tự cung cấp phiên đăng nhập gắn username/MFA**. Nếu giải pháp dùng WireGuard cho remote access, cần tích hợp control plane/IdP hoặc hệ thống audit phù hợp để tạo quan hệ với danh tính.
+- **User session:** duration the gateway considers the user/device authorized.
+- **Transport connection:** TCP, UDP, or gateway connections rebuilt across network shifts.
+- **IKE Security Association / CHILD_SA:** in IPsec/IKEv2, state and rekeys follow independent lifecycles; **a new CHILD_SA does not automatically mean a fresh user login**.
+- **TLS-based VPN:** TLS connections, app sessions, tokens, and logical tunnels may not match 1-to-1.
+- **WireGuard-style tunnels:** peers/keys, handshake times, and byte counters **do not inherently carry username/MFA sessions**. Remote-access WireGuard needs a control plane/IdP or audit integration to link keys to identities.
 
-Vì vậy trước khi dựng dashboard, phải chọn **đơn vị đang đếm**: user session, tunnel, IKE SA, endpoint peer, transport connection hay lần xác thực. Cộng các loại này vào một chỉ số “active VPN users” sẽ gây báo cáo sai.
+Before building dashboards, define the **counting unit**: user session, tunnel, IKE SA, peer endpoint, transport socket, or auth event. Summing mismatched units under "active VPN users" skews reporting.
 
-### 3.3. Sự kiện nào có thể thiếu?
+### 3.3. Which events can go missing?
 
-Trong trường hợp client mất điện, mất kết nối Internet hoặc gateway reboot, log **logout/stop** không phải lúc nào cũng được gửi đúng lúc. Cần dựa vào idle/session timeout, session table, RADIUS Accounting-Stop nếu thực sự có, hoặc quá trình đối chiếu định kỳ để xác định trạng thái sau cùng.
+When clients lose power, drop Internet, or gateways reboot, **logout/stop** logs may not emit cleanly. Rely on idle/session timeouts, session tables, RADIUS Accounting-Stop if actually sent, or periodic reconciliation to establish final state.
 
-Một sự kiện **START** không có STOP lập tức không chứng minh tài khoản đang bị chiếm, và hai event START có thể thuộc một lần reconnect hợp lệ. Cần correlation ID, event time, trạng thái hiện tại và thời gian chờ trước khi báo bất thường.
+A **START** lacking an immediate STOP does not prove account takeover, and two STARTs can represent a normal reconnect. Require correlation IDs, event timestamps, live state, and waiting windows before alerting.
 
-## 4. Nguồn dữ liệu để theo dõi phiên
+## 4. Data sources for session tracking
 
 ### 4.1. VPN gateway/concentrator
 
-Nguồn quan trọng nhất để biết tunnel được **cho phép** và **được gán quyền gì**. Tùy sản phẩm có thể ghi:
+Primary source confirming the tunnel was **permitted** and **what rights were assigned**. Depending on product, logs may hold:
 
-- Username/account ID, realm/tenant, nhóm quyền, profile và kết quả authorization.
+- Username/account ID, realm/tenant, permission groups, profile, and authorization verdict.
 - Session ID, tunnel ID, peer ID, client version, gateway/cluster node.
-- IP ngoài tunnel (source public IP), port, ASN/geo-IP nếu được enrichment.
-- IP hoặc prefix được cấp bên trong tunnel, IPv4/IPv6, DNS, routes, split/full tunnel.
-- Connected/disconnected/reauth/rekey/reconnect event và nguyên nhân đóng.
-- Thời gian bắt đầu, kết thúc, idle time, byte/packet vào–ra và số lần reconnect.
-- Thông tin posture, compliance hay chứng chỉ máy nếu gateway thực sự hỗ trợ.
+- Outer tunnel IP (public source IP), port, enriched ASN/geo-IP.
+- Inner assigned IP/prefix, IPv4/IPv6, DNS, routes, split/full tunnel.
+- Connect/disconnect/reauth/rekey/reconnect events and close reasons.
+- Start/end timestamps, idle time, inbound/outbound bytes/packets, reconnect counts.
+- Device posture, compliance, or machine cert details if supported.
 
-**Không giả định** mọi giao thức hoặc vendor ghi đủ các trường. Nhiều giá trị chỉ tồn tại trong hệ thống IdP/endpoint hoặc API điều khiển khác.
+**Never assume** every protocol or vendor logs every field. Many attributes reside solely in IdP/endpoint systems or control-plane APIs.
 
 ### 4.2. IdP, MFA, RADIUS/AAA
 
-| Nguồn | Dữ liệu có thể có | Giới hạn cần hiểu |
-| --- | --- | --- |
-| **Identity provider (IdP)** | Account ID, sign-in result, conditional access, session token, device/risk signal | Không chứng minh tunnel đã được thiết lập hoặc traffic nội bộ đã đi qua |
-| **MFA service** | Challenge, approve/deny, phương pháp, request ID | MFA thành công không tự loại trừ phishing hoặc lạm dụng phiên đã cấp |
-| **RADIUS authentication** | Access-Request/Accept/Reject, NAS, account, policy | Không mặc định có thông tin traffic sau đăng nhập |
-| **RADIUS accounting** | Start, Interim-Update, Stop, session ID, counters tùy thiết bị | Có thể mất hoặc trễ bản tin Stop/Interim; cần kiểm tra cấu hình thực tế |
-| **Certificate/PKI service** | Trạng thái cert, identity mapping, expiry/revocation | Cert hợp lệ không chứng minh endpoint không nhiễm mã độc |
+| Source | Available data | Limitations to understand |
+|---|---|---|
+| **Identity provider (IdP)** | Account ID, sign-in verdict, conditional access, tokens, device/risk signals | Does not prove tunnel setup or internal traffic traversal |
+| **MFA service** | Challenge, approve/deny, method, request ID | Passing MFA does not rule out phishing or stolen sessions |
+| **RADIUS authentication** | Access-Request/Accept/Reject, NAS, account, policy | Lacks post-login traffic details by default |
+| **RADIUS accounting** | Start, Interim-Update, Stop, session ID, counters per device | Stop/Interim packets can drop or lag; verify real config |
+| **Certificate/PKI service** | Cert status, identity mapping, expiry/revocation | Valid cert does not prove endpoint is malware-free |
 
-Theo **RFC 2866**, RADIUS Accounting hỗ trợ các sự kiện như **Accounting-Start, Accounting-Stop** và thông tin thống kê tùy NAS/client; khả năng có **interim updates** và các attribute cụ thể còn phụ thuộc triển khai. Không dùng accounting event thay thế việc đánh giá quyền truy cập ứng dụng.
+Per **RFC 2866**, RADIUS Accounting supports **Accounting-Start, Accounting-Stop**, and stats depending on NAS/client; **interim updates** and specific attributes vary by deployment. Never substitute accounting records for application authorization checks.
 
-### 4.3. Firewall, DNS, proxy và ứng dụng nội bộ
+### 4.3. Firewalls, DNS, proxies, and internal applications
 
-Khi VPN gateway đã giải mã và chuyển tiếp lưu lượng nội bộ, các điểm khác có thể quan sát:
+Once the VPN gateway decrypts and forwards internal traffic, downstream points observe:
 
-- Firewall/ISFW: session/flow, IP nguồn tunnel, đích, port, rule, allow/deny và lượng dữ liệu.
-- DNS resolver: truy vấn tên miền, client tunnel IP, policy DNS và thời điểm.
-- Proxy/SWG/WAF: request HTTP(S), route, policy, web category nếu có thể quan sát đúng phạm vi.
-- Ứng dụng: principal được xác thực, hành động nghiệp vụ, object/dữ liệu truy cập và request ID.
-- IDS/IPS/NDR: phát hiện thăm dò, lateral movement và mẫu lưu lượng bất thường khi đặt đúng vị trí.
+- Firewall/ISFW: sessions/flows, tunnel source IP, destination, port, rule, allow/deny, byte counts.
+- DNS resolver: domain queries, client tunnel IP, DNS policy, timestamps.
+- Proxy/SWG/WAF: HTTP(S) requests, paths, policies, web categories within visibility scope.
+- Applications: authenticated principal, business action, accessed object/data, request ID.
+- IDS/IPS/NDR: probing, lateral movement, anomalous traffic patterns when placed properly.
 
-**Dữ liệu bị mã hóa:** sensor ngoài tunnel thường chỉ thấy địa chỉ gateway, metadata kết nối VPN, thời gian và lượng byte; nó không đương nhiên đọc được truy vấn nội bộ. Đối với TLS bên trong tunnel, sensor sau gateway cũng có thể **không thấy nội dung ứng dụng** nếu không ở điểm được phép giải mã; ứng dụng/WAF/proxy phù hợp mới có ngữ cảnh tương ứng.
+**Encrypted data:** outside-tunnel sensors see only gateway IPs, VPN metadata, timing, and byte counts; they cannot read inner queries. Post-gateway sensors also **cannot read inner TLS payloads** unless positioned at an authorized decryption point; target apps/WAFs/proxies hold that context.
 
-### 4.4. Endpoint/EDR và quản lý thiết bị
+### 4.4. Endpoint/EDR and device management
 
-Thông tin endpoint giúp phân biệt tài khoản bị lộ với hoạt động hợp lệ:
+Endpoint telemetry separates compromised accounts from normal user changes:
 
-- Device ID do hệ thống quản lý cấp, chứng chỉ và trạng thái quản trị.
-- OS, VPN client version, thời điểm boot, thay đổi mạng và reconnect.
-- Posture/compliance theo tiêu chí được quản lý, tình trạng EDR và cảnh báo malware.
-- Process/network telemetry liên quan tới kết nối, trong phạm vi thu thập được phép.
-- Dấu hiệu thiết bị mới, cert thay đổi hoặc trình duyệt/token bị chiếm đoạt.
+- Authoritative Device ID, certificate, and management status.
+- OS, VPN client version, boot times, network switches, reconnects.
+- Managed posture/compliance, EDR health, malware detections.
+- Process/network telemetry tied to the connection within authorized collection bounds.
+- Signs of new devices, swapped certs, or hijacked browsers/tokens.
 
-Không tự tin vào một trường **device_name** do client gửi: định danh cần có nguồn xác thực/tin cậy. Với thiết bị BYOD, khả năng thu thập có thể bị hạn chế về kỹ thuật, chính sách và quyền riêng tư.
+Never trust a client-supplied **device_name** string; identities need verified sources. On BYOD, telemetry may be constrained by tech, policy, and privacy.
 
-## 5. Thiết kế bản ghi phiên và tương quan nhiều nguồn
+## 5. Designing session records and multi-source correlation
 
-### 5.1. Mô hình dữ liệu chuẩn hóa
+### 5.1. Normalized data model
 
-Một session record hữu ích nên có:
+A useful session record tracks:
 
-| Nhóm trường | Trường cần lưu nếu có | Mục đích |
-| --- | --- | --- |
-| Định danh | **user_id, device_id, session_id, gateway_id** | Gắn sự kiện với đúng phiên và thiết bị |
-| Thời gian | **event_time_utc, received_time_utc**, start/end/last_seen | Sắp thứ tự theo thời điểm gốc và theo lúc log tới |
-| Kết nối | **external_ip, external_port, tunnel_ip, tunnel_ipv6**, gateway endpoint | Tra nguồn ngoài và lưu lượng nội bộ |
-| Xác thực | auth_result, auth_method, MFA result, IdP correlation ID | Kiểm tra chất lượng xác thực và đường điều kiện truy cập |
-| Chính sách | VPN profile, group, route set, allowed segment, policy version | Biết tài nguyên nào được phép truy cập |
-| Hoạt động | bytes_in/out, packet counters, active/idle seconds, disconnect reason | Đánh giá hành vi phiên và lưu lượng |
-| Nguồn/độ tin cậy | log_source, collector, parser version, identity confidence | Biết dữ liệu nào quan sát được và giới hạn |
-| Điều tra | alert_id, ticket, triage verdict, context | Liên kết sự kiện với quá trình phản ứng |
+| Field group | Fields to capture if available | Purpose |
+|---|---|---|
+| Identity | **user_id, device_id, session_id, gateway_id** | Bind events to exact session and device |
+| Timestamps | **event_time_utc, received_time_utc**, start/end/last_seen | Order by origin time and ingestion time |
+| Connectivity | **external_ip, external_port, tunnel_ip, tunnel_ipv6**, gateway endpoint | Trace external sources and internal flows |
+| Authentication | auth_result, auth_method, MFA result, IdP correlation ID | Audit auth quality and conditional access path |
+| Policy | VPN profile, group, route set, allowed segment, policy version | Know which resources were reachable |
+| Activity | bytes_in/out, packet counters, active/idle seconds, disconnect reason | Assess session behavior and volume |
+| Source/confidence | log_source, collector, parser version, identity confidence | Understand observability and gaps |
+| Investigation | alert_id, ticket, triage verdict, context | Link events to response workflow |
 
-Không nên dùng IP ngoài làm **session ID**. Một địa chỉ công cộng có thể đại diện nhiều người qua CGNAT, văn phòng hoặc proxy; IP cũng thay đổi khi roaming. IP tunnel cũng có thể được cấp lại cho người khác sau khi phiên cũ kết thúc.
+Never use external IP as **session ID**. One public IP can hide many users behind CGNAT, offices, or proxies, and shifts during roaming. Tunnel IPs also rotate across users once sessions close.
 
-### 5.2. Ví dụ bản ghi phiên đã làm sạch
+### 5.2. Sanitized session record example
 
 ~~~json
 {
@@ -207,34 +207,34 @@ Không nên dùng IP ngoài làm **session ID**. Một địa chỉ công cộng
 }
 ~~~
 
-Đây là **JSON minh họa**, không phải schema chuẩn của nhà sản xuất hoặc bản ghi người dùng thật. IP **198.51.100.0/24**, **192.0.2.0/24** và **203.0.113.0/24** là dải dành cho tài liệu theo RFC 5737. Chỉ sử dụng dữ liệu giả hoặc đã được xử lý theo quyền truy cập.
+This is **illustrative JSON**, not a vendor standard schema or real user data. **198.51.100.0/24**, **192.0.2.0/24**, and **203.0.113.0/24** are RFC 5737 documentation blocks. Use only synthetic or authorized sanitized datasets.
 
-### 5.3. Tương quan IP tunnel theo thời gian
+### 5.3. Correlating tunnel IPs across time
 
-Giả sử gateway cấp **192.0.2.105** cho user A từ 09:00 đến 10:00, sau đó cấp lại cho user B từ 10:30 đến 11:30. Một firewall log lúc 10:45 ghi IP nguồn 192.0.2.105.
+Suppose a gateway assigns **192.0.2.105** to user A from 09:00 to 10:00, then reassigns it to user B from 10:30 to 11:30. A firewall log at 10:45 shows source `192.0.2.105`.
 
-**Kết luận đúng:** không thể gán log này cho user A chỉ vì từng thấy A dùng địa chỉ đó. Phải tra **dải thời gian hiệu lực của phiên**, đồng bộ đồng hồ và đối chiếu session/gateway. Nếu log đến trễ, dùng **event time** thay vì mặc định dùng thời điểm collector nhận được log.
+**Accurate conclusion:** never blame user A merely for having held that IP earlier. Check **valid session time windows**, synced clocks, and session/gateway context. When logs arrive late, correlate on **event time**, not collector receipt time.
 
-Quy tắc tương quan khái niệm:
+Conceptual correlation logic:
 
 ~~~text
 flow.src_ip == vpn_session.tunnel_ip
-AND flow.event_time nằm trong khoảng session.start_time .. session.end_time
+AND flow.event_time within session.start_time .. session.end_time
 AND flow.network_zone == VPN_REMOTE_ACCESS
-AND route/gateway context tương thích
+AND compatible route/gateway context
 ~~~
 
-Khi thiếu end_time, cần một trạng thái phiên được gateway xác minh hoặc quy tắc timeout được **ghi chú là ước lượng**, không tự coi phiên kéo dài vô hạn. Một số thiết kế có thể cấp trùng tunnel IP ở các gateway/VRF khác nhau; phải bao gồm **network context** thay vì so IP toàn cục.
+When `end_time` is missing, require gateway-verified live state or an **explicitly flagged estimated timeout**, never assuming endless sessions. Multi-gateway/multi-VRF setups can reuse identical tunnel IPs concurrently; include **network context** rather than matching IPs globally.
 
-### 5.4. Đồng bộ thời gian và tính toàn vẹn
+### 5.4. Time synchronization and integrity
 
-SIEM cần đồng bộ timestamp giữa gateway, IdP, MFA, firewall, DNS và endpoint; lý tưởng ghi UTC cùng timezone/offset rõ ràng. Hãy theo dõi **log ingestion delay**, clock skew, trùng event, thiếu sequence và lỗi parser.
+SIEM needs synchronized timestamps across gateways, IdP, MFA, firewalls, DNS, and endpoints—ideally UTC with explicit offset. Monitor **log ingestion delay**, clock skew, duplicate events, sequence gaps, and parser errors.
 
-Log an ninh cần được chuyển qua kênh bảo vệ phù hợp, hạn chế quyền chỉnh sửa/xóa, kiểm soát thời gian lưu và có quy trình điều tra thay đổi cấu hình. Không lưu plaintext mật khẩu, mã OTP, private key, session cookie hoặc token thật trong log.
+Ship security logs over protected channels, restrict edits/deletions, enforce retention, and audit configuration changes. Never log plaintext passwords, OTPs, private keys, session cookies, or live tokens.
 
-## 6. Kiến trúc thu thập và cảnh báo
+## 6. Collection and alerting architecture
 
-Một nền tảng quan sát phiên VPN thường cần ít nhất ba khả năng: **thu thập đầy đủ**, **chuẩn hóa và liên kết đúng**, **đưa ra cảnh báo có ngữ cảnh và hành động được kiểm soát**.
+A VPN observability pipeline needs at least three capabilities: **complete collection**, **accurate normalization and correlation**, and **contextualized alerting with controlled actions**.
 
 ~~~mermaid
 flowchart TD
@@ -244,199 +244,199 @@ flowchart TD
     N[Firewall / DNS / IDS / App] --> P
     P --> Q[Normalize + quality checks]
     Q --> C[Correlation: user, device, session, IP, time]
-    C --> B[Baseline / detection rules]
-    B --> A[Alert + evidence]
+    C --> B[Baselines / detection rules]
+    B --> A[Alerts + evidence]
     A --> SOC[SOC triage]
-    SOC --> R[Response có phê duyệt]
-    SOC --> T[Feedback: tune và regression tests]
+    SOC --> R[Approved response]
+    SOC --> T[Feedback: tune and regression tests]
     T --> B
 ~~~
 
-### 6.1. Những nguyên tắc kỹ thuật
+### 6.1. Engineering principles
 
-1. **Không chỉ lưu sự kiện đăng nhập:** cần thời điểm phiên thành lập, truy cập vùng nội bộ, hoạt động trong phiên và lý do đóng phiên khi dữ liệu có thể thu.
-2. **Không gom mọi nguồn theo IP:** ưu tiên session ID và user/device ID đã xác thực; bổ sung gateway/VRF/time khi đối chiếu tunnel IP.
-3. **Không dùng địa chỉ geo-IP như nguồn sự thật tuyệt đối:** mạng di động, VPN của ISP, CGNAT và tuyến đường ISP có thể khiến địa lý không chính xác.
-4. **Phân biệt thời gian sự kiện và thời gian ingest:** log có thể đến trễ hoặc không đúng thứ tự.
-5. **Ghi phiên bản rule và policy:** để điều tra một alert quá khứ, cần biết lúc đó policy VPN/MFA/firewall nào đang hiệu lực.
-6. **Đánh giá độ tin cậy của bằng chứng:** một cột “unknown” hoặc “not available” có ý nghĩa khác với “mfa_result=false”.
+1. **Log more than logins:** capture session creation, internal zone access, in-session activity, and close reasons where available.
+2. **Never join everything purely by IP:** prefer session IDs and verified user/device IDs; pair tunnel IPs with gateway/VRF/time.
+3. **Never treat geo-IP as ground truth:** cellular carriers, commercial VPNs, corporate proxies, CGNAT, and ISP routing skew geolocation.
+4. **Separate event time from ingest time:** logs arrive delayed or out of order.
+5. **Log rule and policy versions:** historic triage needs to know which VPN/MFA/firewall policy applied then.
+6. **Track evidence confidence:** `unknown` or `not available` means something very different from `mfa_result=false`.
 
-### 6.2. Pipeline mất log cũng là một rủi ro
+### 6.2. Missing log pipelines are themselves a risk
 
-Một hệ thống không có alert có thể do **không có hành vi đáng ngờ**, nhưng cũng có thể do gateway không gửi log, collector ngừng chạy, field mapping bị lỗi hoặc SIEM bỏ event vì quá tải.
+Zero alerts may mean **benign activity**, or it may mean a silent gateway, crashed collector, broken parser mapping, or overwhelmed SIEM dropping events.
 
-Theo dõi sức khỏe pipeline bằng các chỉ số:
+Track pipeline health metrics:
 
-- Thời gian từ event tới lúc có thể tìm kiếm trong SIEM.
-- Số event theo nguồn/gateway và tỷ lệ parser error.
-- Collector queue, lỗi kết nối, duplicate và dropped events.
-- Độ phủ của các VPN node/site, không chỉ một gateway.
-- Sự xuất hiện của event thử nghiệm/heartbeat được phép hoặc bản ghi vận hành có ý nghĩa.
-- Khả năng lưu vết thời điểm gateway/reconnect bị lỗi và log đã bị thiếu.
+- Latency from event creation to SIEM searchability.
+- Event counts per source/gateway and parser error rates.
+- Collector queues, connection errors, duplicates, and drops.
+- Coverage across all VPN nodes/sites, not just one primary gateway.
+- Presence of authorized test/heartbeat events or meaningful operational baselines.
+- Auditability of gateway/reconnect glitches and telemetry gaps.
 
-Đừng đánh đồng **sensor health** với chất lượng detector: đủ log chưa chắc rule phát hiện đúng, và rule tốt cũng vô ích khi dữ liệu không tới.
+Do not confuse **sensor health** with detector quality: full logs do not guarantee good rules, and good rules are useless without incoming data.
 
-## 7. Xây dựng baseline phiên VPN
+## 7. Building VPN session baselines
 
-**Baseline** mô tả hoạt động thường thấy hoặc được phép để phát hiện những thay đổi đáng xem xét. Nó có thể dựa trên ngưỡng cố định, thống kê theo nhóm, lịch sử riêng từng người dùng hoặc kết hợp tín hiệu rủi ro.
+A **baseline** describes normal or permitted behavior to highlight meaningful shifts. It can combine static thresholds, peer-group stats, individual user history, and risk signals.
 
-### 7.1. Đặc trưng nên quan sát
+### 7.1. Features to observe
 
-| Nhóm đặc trưng | Ví dụ baseline | Cần cân nhắc |
-| --- | --- | --- |
-| Lịch | Thời gian đăng nhập theo ngày/ca | Người dùng trực đêm, đi công tác và sự kiện khẩn |
-| Thiết bị | Danh sách device ID được quản trị/chứng chỉ hợp lệ | Laptop thay mới, thiết bị BYOD được phép |
-| Nguồn mạng | ASN/quốc gia/loại kết nối thường thấy | Roaming, CGNAT, proxy công ty, geo-IP sai |
-| Tần suất | Số lần login fail/success, reconnect mỗi giờ | Chập chờn Wi-Fi, ứng dụng VPN tự reconnect |
-| Đồng thời | Số phiên đang hoạt động mỗi user/device | Một người dùng laptop và điện thoại được phép |
-| Thời lượng | Phân bố session duration và idle time | Always-on VPN so với phiên mở thủ công |
-| Lưu lượng | Byte vào/ra, đích, cổng, khối lượng theo phiên | Backup, họp video, tải bản phát hành, công việc theo mùa |
-| Quyền | Nhóm tài nguyên thường truy cập | Chuyển vai trò, hỗ trợ khẩn cấp, chính sách thay đổi |
-| DNS | Resolver, nhóm tên miền nội bộ, số truy vấn | Split DNS, DoH/DoT, thay đổi ứng dụng |
-| Hành vi thiết bị | Trạng thái MDM/EDR/posture | Thiếu telemetry không mặc định là thiết bị độc hại |
+| Feature group | Baseline example | Caveats to weigh |
+|---|---|---|
+| Schedule | Login hours by day/shift | On-call staff, business travel, emergencies |
+| Devices | Managed device IDs / valid certs | Laptop replacements, approved BYOD |
+| Network source | Typical ASN/country/connection type | Roaming, CGNAT, corporate proxies, geo-IP drift |
+| Frequency | Failed/successful logins, reconnects per hour | Flaky Wi-Fi, VPN client auto-reconnect loops |
+| Concurrency | Active sessions per user/device | Permitted laptop + phone dual usage |
+| Duration | Session duration and idle distributions | Always-on VPN vs. manual sessions |
+| Traffic | Bytes in/out, destinations, ports, per-session volume | Backups, video calls, release downloads, seasonal work |
+| Permissions | Typically accessed resource groups | Role changes, emergency support, policy shifts |
+| DNS | Resolvers, internal domain groups, query volume | Split DNS, DoH/DoT, app changes |
+| Device behavior | MDM/EDR/posture state | Missing telemetry is not automatically malicious |
 
-### 7.2. Baseline cá nhân và baseline theo nhóm
+### 7.2. Individual vs. peer-group baselines
 
-Nếu mỗi nhân viên có ít lịch sử đăng nhập, baseline cá nhân có thể không đủ dữ liệu. Có thể so sánh theo **nhóm vai trò** (helpdesk, kế toán, kỹ sư on-call) và theo **VPN profile** nhưng cần tránh “bình thường hóa” những hành vi nguy hiểm chỉ vì nhiều người cùng thực hiện.
+When individual history is sparse, compare against **peer role groups** (helpdesk, accounting, on-call engineers) and **VPN profiles**, careful not to normalize risky practices merely because many users do them.
 
-Ngưỡng thường cần **chu kỳ giờ/ngày/tuần** và nhãn của các chiến dịch hợp lệ. Ví dụ job backup cuối tuần có thể tạo byte counters cao; nếu chỉ so với giờ làm việc thông thường, hệ thống dễ sinh nhiều false positive.
+Thresholds often require **hourly/daily/weekly seasonality** and labels for scheduled jobs. Weekend backups create high byte counters; comparing them against standard office hours triggers false positives.
 
-### 7.3. Baseline không phải allowlist vô điều kiện
+### 7.3. Baselines are not unconditional allowlists
 
-Đừng cho phép một nguồn luôn vượt qua kiểm tra chỉ vì nó “xuất hiện thường xuyên”. Một endpoint quản trị có thể bị xâm phạm và tiếp tục hoạt động đều đặn. Nên sử dụng baseline để **ưu tiên điều tra**, kết hợp chính sách bắt buộc (MFA, quyền truy cập, thiết bị hợp lệ), thay vì dùng baseline để phủ định mọi tín hiệu khác.
+Never exempt a source from inspection just because it "appears often." Compromised managed endpoints can operate steadily. Use baselines to **prioritize triage** alongside mandatory policies (MFA, access bounds, valid devices), rather than letting baselines override security signals.
 
-## 8. Các nhóm bất thường cần phát hiện
+## 8. Anomaly categories to detect
 
-### 8.1. Nhiều lần xác thực thất bại
+### 8.1. Multiple authentication failures
 
-**Dấu hiệu:** một tài khoản có nhiều lần đăng nhập thất bại trong khoảng ngắn, đặc biệt khi có nhiều vị trí nguồn, thử liên tục sau khóa tài khoản hoặc xuất hiện sự kiện MFA liên quan.
+**Indicators:** bursts of failed logins on one account over a short window, especially from multiple source locations, retries past lockout, or related MFA failures.
 
-**Nguyên nhân hợp lệ có thể có:** người dùng quên mật khẩu, client đang lưu mật khẩu cũ, hệ thống đổi chính sách hoặc IdP gặp sự cố.
+**Legitimate causes:** forgotten passwords, cached stale credentials in clients, policy changes, or IdP glitches.
 
-**Dữ liệu cần:** account, source IP/ASN, thiết bị, error category, user agent/client type, timestamp, IP thay đổi và số lần thành công tiếp theo.
+**Required data:** account, source IP/ASN, device, error category, user agent/client type, timestamp, IP shifts, and subsequent successes.
 
-**Cách cảnh báo:** kết hợp threshold và yếu tố bối cảnh; không mặc định “5 lần fail” luôn là tấn công trong mọi môi trường.
+**Alerting:** combine thresholds with context; never assume "5 failures" always means attack across every environment.
 
-### 8.2. Password spraying theo nhiều tài khoản
+### 8.2. Multi-account password spraying
 
-**Dấu hiệu:** cùng một nguồn hoặc tập nguồn liên quan có các lượt thất bại trên **nhiều tài khoản**, trong khi mỗi tài khoản có thể chỉ bị thử một vài lần. Đây là mẫu hình khác với brute force tập trung vào một user.
+**Indicators:** one source or related source cluster failing across **many distinct accounts**, with few attempts per account—distinct from single-target brute force.
 
-**Điểm khó:** nhiều người sau cùng một IP doanh nghiệp/CGNAT có thể đồng loạt lỗi khi IdP hoặc máy chủ xác thực gặp vấn đề. Cần xét số tài khoản khác nhau, error category, phân phối thời gian, trạng thái IdP và tương quan nhiều nguồn.
+**Challenge:** many staff sharing a corporate IP/CGNAT fail simultaneously during IdP or auth-server outages. Check distinct account counts, error codes, timing distributions, IdP health, and multi-source correlation.
 
-### 8.3. MFA fatigue và yêu cầu yếu tố thứ hai bất thường
+### 8.3. MFA fatigue and anomalous second-factor prompts
 
-**Dấu hiệu:** hàng loạt thông báo MFA, nhiều yêu cầu bị từ chối/hết hạn, sau đó có một yêu cầu được chấp nhận trong hoàn cảnh bất thường; hoặc có lần xác thực thành công nhưng thiết bị, nguồn mạng và phiên không khớp lịch sử.
+**Indicators:** bursts of MFA prompts, repeated denials/timeouts followed by an approval under odd context; or successful auth where device, network, and session mismatch history.
 
-Không nên suy ra mọi lần bấm “Approve” đều chứng minh người dùng có chủ ý cho phép đăng nhập. Kỹ thuật **MFA fatigue**, lừa đảo thời gian thực và chiếm session token có thể làm thay đổi bối cảnh. Khi có khả năng, xem xét phương thức xác thực **chống phishing** và ràng buộc thiết bị/phiên theo hệ thống IdP hỗ trợ.
+Never assume every "Approve" tap reflects genuine user intent. **MFA fatigue**, real-time phishing, and session token theft alter context. Adopt **phishing-resistant** methods and device/session binding where supported.
 
-### 8.4. Đăng nhập từ vị trí/ASN bất thường
+### 8.4. Logins from unusual locations/ASNs
 
-**Dấu hiệu:** user có một phiên thành công từ ASN/quốc gia chưa từng thấy, thiết bị không quản trị hoặc mạng được đánh giá rủi ro cao.
+**Indicators:** successful session from an unseen ASN/country, unmanaged device, or high-risk network.
 
-**Không nên dựa riêng vào quốc gia/IP reputation:** geo-IP là suy luận, dịch vụ VPN thương mại, proxy doanh nghiệp, mạng di động và ISP có thể thay đổi điểm thoát. Một số người có lịch đi công tác hoặc truy cập từ hạ tầng cloud được phê duyệt.
+**Do not rely on country/IP reputation alone:** geo-IP is heuristic; commercial VPNs, corporate proxies, cellular networks, and ISPs shift exit points. Staff travel or work from approved cloud hosts.
 
-Một bất thường địa lý mạnh hơn khi **kèm thiết bị lạ, MFA không mong đợi, thay đổi profile truy cập và hành vi sau đăng nhập**.
+Geographic anomalies carry far more weight when paired with **unfamiliar devices, unexpected MFA, profile shifts, and post-login actions**.
 
 ### 8.5. Impossible travel
 
-**Impossible travel** thường dùng khoảng cách giữa những lần đăng nhập để phát hiện trường hợp một người có vẻ xuất hiện ở hai địa điểm xa nhau trong một thời gian quá ngắn.
+**Impossible travel** compares distance between login locations to flag one user appearing in distant places within an implausibly short span.
 
 ~~~text
-Event A: user-lab-07, 09:00 UTC, nguồn định vị gần thành phố X
-Event B: user-lab-07, 09:15 UTC, nguồn định vị gần thành phố Y
-Distance X–Y: rất lớn so với khả năng di chuyển thực tế
+Event A: user-lab-07, 09:00 UTC, source geolocated near City X
+Event B: user-lab-07, 09:15 UTC, source geolocated near City Y
+Distance X–Y: far beyond realistic physical travel
 ~~~
 
-Đây là **tín hiệu rủi ro**, không phải bằng chứng tự đủ: IP có thể đổi theo proxy, địa chỉ CGNAT, đường ra của ISP, mạng di động, VPN lồng hoặc geo-IP sai. Cần xác minh **sự kiện là login tương tác hay refresh token tự động**, thiết bị và các phiên hiện hữu trước khi coi là account compromise.
+This is a **risk indicator**, not self-sufficient proof: IPs shift across proxies, CGNAT, ISP egresses, cellular links, nested VPNs, or inaccurate geo-IP databases. Verify whether events are **interactive logins vs. background token refreshes**, device IDs, and existing sessions before declaring compromise.
 
-### 8.6. Phiên song song hoặc trùng danh tính
+### 8.6. Concurrent or overlapping sessions
 
-**Dấu hiệu:** nhiều VPN user session đồng thời từ các thiết bị khác nhau, một phiên được mở từ thiết bị quản trị và một phiên khác từ client chưa từng thấy, hoặc chính sách chỉ cho một phiên nhưng hệ thống ghi nhiều kết nối thành công.
+**Indicators:** simultaneous user VPN sessions from different devices, one session on a managed device alongside an unseen client, or policy allowing one session yet logs showing multiple active links.
 
-**False positive phổ biến:** reconnect tạo session ID mới trước khi session cũ timeout, thay gateway HA, một người dùng cả laptop lẫn điện thoại, hoặc gateway đếm nhiều tunnel/SA dưới một user session.
+**Common false positives:** fast reconnect creating a new session ID before the old one times out, HA gateway switches, approved laptop + phone usage, or gateways counting multiple tunnels/SAs under one user session.
 
-Hãy tính **overlap thực** theo event time và **logical user session**; không chỉ đếm số record Start trong 10 phút.
+Calculate **true overlap** by event timestamps and **logical user sessions**, not raw `Start` record counts in 10 minutes.
 
-### 8.7. Thời lượng phiên và idle time khác thường
+### 8.7. Unusual session duration and idle time
 
-Một phiên kéo dài bất thường có thể đáng chú ý nếu tài khoản đó thông thường chỉ sử dụng VPN trong vài giờ, hoặc được ghi “active” dù không có lưu lượng tương tác. Nhưng **always-on VPN** và thiết bị làm việc từ xa cả ngày có thể tạo phiên lâu hoàn toàn hợp lệ.
+Unusually long sessions warrant attention if the account normally works brief shifts or reads "active" with zero interactive traffic. Conversely, **always-on VPN** and full-day remote laptops create legitimately long sessions.
 
-Kiểm tra các yếu tố: session timeout, idle timeout, gateway heartbeat, last activity và chính sách reauthentication. Dựa vào trường **duration** một mình để coi phiên dài là tấn công rất dễ tạo nhiễu.
+Inspect session timeouts, idle timeouts, gateway heartbeats, last activity, and reauthentication policies. Flagging duration alone as an attack creates heavy noise.
 
-### 8.8. Nhiều reconnect, thay IP hoặc thay gateway
+### 8.8. Frequent reconnects, IP changes, or gateway hops
 
-Đổi Wi-Fi sang 4G/5G, chuyển vùng, NAT mapping thay đổi hoặc tunnel bị rớt có thể làm tăng reconnect. Một kẻ xấu cũng có thể liên tục mở lại phiên để thử né chính sách hoặc kiểm tra trạng thái gateway.
+Wi-Fi to 4G/5G handoffs, roaming, NAT mapping shifts, or link drops trigger reconnects. Attackers might also repeatedly reopen sessions to probe controls or evade limits.
 
-**Dữ liệu cần:** device ID, outer source, gateway node, reason code, VPN client version, link quality và khoảng thời gian. Phân nhóm theo **nguyên nhân kỹ thuật** trước khi kết luận bất thường an ninh.
+**Required data:** device ID, outer source, gateway node, reason codes, VPN client version, link quality, and intervals. Group by **technical failure reason** before escalating as security anomalies.
 
-### 8.9. Thiết bị chưa quản trị hoặc posture giảm
+### 8.9. Unmanaged devices or degraded posture
 
-Nếu profile chỉ cho thiết bị đã đăng ký, một phiên được ghi nhận từ thiết bị **không có chứng chỉ/MDM/EDR theo yêu cầu** là tín hiệu nghiêm trọng. Tuy nhiên, thiếu dữ liệu posture vì mất kết nối với MDM khác với một kết luận thiết bị đã bị chiếm.
+When profiles mandate enrolled machines, sessions from devices **lacking required certs/MDM/EDR** are high-severity signals. Still, missing posture from an MDM outage differs from confirmed device compromise.
 
-**Hành động phù hợp:** xác minh danh tính thiết bị, chính sách cập nhật, trạng thái cert và kết quả conditional access. Với trường hợp đáng ngờ, có thể yêu cầu xác thực lại hoặc giới hạn quyền theo cơ chế được phê duyệt.
+**Appropriate response:** verify device identity, update status, cert validity, and conditional access verdict. For suspicious sessions, force reauthentication or restrict privileges per approved mechanisms.
 
-### 8.10. Truy cập nội bộ ngoài mô hình quyền
+### 8.10. Internal access outside role profile
 
-**Dấu hiệu:** sau khi VPN thành công, một tài khoản chỉ dùng ứng dụng kế toán lại cố kết nối qua SSH/RDP đến vùng máy chủ quản trị, hoặc một profile chỉ có quyền web bắt đầu dò nhiều cổng.
+**Indicators:** post-VPN, an accounting-only user attempts SSH/RDP into admin servers, or a web-only profile scans multiple ports.
 
-**Dữ liệu cần:** assigned tunnel IP, session ID, user/group, firewall allow/deny, source/destination zone, port, lịch công việc và quyền được cấp.
+**Required data:** assigned tunnel IP, session ID, user/group, firewall allow/deny, source/dest zones, ports, work schedules, and granted permissions.
 
-Một số kết nối bị từ chối có thể đến từ phần mềm discovery, VPN client hoặc lỗi DNS. Nhưng chuỗi hành vi vượt quyền đặc biệt đáng chú ý khi **có thiết bị lạ hoặc các sự kiện xác thực đáng ngờ** ngay trước đó.
+Occasional denied probes come from discovery software, VPN clients, or DNS glitches. Yet out-of-profile access spikes strongly in priority when preceded by **unfamiliar devices or suspicious auth events**.
 
-### 8.11. Dung lượng hoặc hướng truyền dữ liệu bất thường
+### 8.11. Anomalous data volume or direction
 
-**Dấu hiệu:** bytes out/in tăng mạnh so với vai trò, phiên có nhiều kết nối đến vùng nhạy cảm hoặc lượng dữ liệu truyền vào/ra không phù hợp thói quen.
+**Indicators:** bytes out/in surge well above role baselines, sessions contact numerous sensitive zones, or transfer patterns break norms.
 
-**Điểm cần cẩn trọng:** cách gateway đặt tên **bytes_in/bytes_out** có thể tính theo hướng nhìn của **client** hoặc **gateway**. Trước khi gọi một spike là exfiltration, phải xác nhận hướng đếm, nơi giải mã, dữ liệu từ ứng dụng và những công việc hợp lệ như backup, cài đặt phần mềm hoặc xuất báo cáo.
+**Caution:** gateway naming of **bytes_in/bytes_out** varies by **client** vs. **gateway** vantage point. Before labeling a spike exfiltration, verify counter direction, decryption boundaries, app logs, and benign tasks like backups, software updates, or report exports.
 
-Một bộ đếm byte cao **không tự chứng minh có đánh cắp dữ liệu**. Kết hợp log ứng dụng/file access, dữ liệu xuất ra và tài khoản có quyền truy cập.
+High byte counters **do not prove data theft**. Pair with app/file-access logs, exported data sensitivity, and user entitlements.
 
-### 8.12. DNS bất thường và dấu hiệu truy cập tên miền
+### 8.12. Anomalous DNS and domain access signs
 
-Khi DNS đi qua resolver được giám sát, có thể phát hiện tên miền mới, thay đổi tần suất, truy vấn thất bại bất thường hoặc cố truy cập domain thuộc vùng không được phép.
+When DNS flows through monitored resolvers, detections can spot novel domains, query spikes, failure bursts, or queries toward forbidden zones.
 
-**Giới hạn:** với **split tunneling**, DNS trên Internet hoặc các luồng ngoài route VPN có thể đi trực tiếp qua mạng người dùng. Client dùng **DoH/DoT** cũng có thể không hiện trong DNS log truyền thống. Không kết luận “không thấy DNS event” nghĩa là client không truy vấn.
+**Limitations:** under **split tunneling**, Internet DNS and out-of-tunnel flows leave directly. Clients using **DoH/DoT** may skip classic DNS logs. Never conclude "no DNS logged means the client made no queries."
 
-### 8.13. Đăng nhập thành công sau chuỗi thất bại
+### 8.13. Success following a burst of failures
 
-Một trong những kịch bản có giá trị là nhiều failure rồi một success **cùng tài khoản**, đặc biệt khi thiết bị và source ASN khác baseline, sau đó có truy cập hệ thống nhạy cảm. Đây là quy tắc tương quan đa tầng mạnh hơn việc chỉ xem một event success bất thường.
+One high-value pattern is repeated failures followed by a success on **the same account**, especially from an unusual device/ASN leading into sensitive systems. Multi-layer correlation beats alerting on isolated logins.
 
-Tuy vậy, user gõ nhầm mật khẩu vài lần rồi đăng nhập đúng cũng tạo mẫu này. Cần xét **số lượng, phân bố, nguồn, MFA, device và quyền truy cập sau đó**.
+Still, users mistyping passwords a few times produce similar traces. Evaluate **count, timing, source, MFA, device, and subsequent access**.
 
-### 8.14. Hoạt động trong lúc tài khoản đã bị thu hồi
+### 8.14. Activity while the account is revoked
 
-Nếu tài khoản bị vô hiệu hóa hoặc phiên bị thu hồi ở IdP nhưng gateway vẫn báo tunnel active, cần kiểm tra **cách hệ thống đồng bộ authorization, thời hạn session/token và cơ chế disconnect**. Một số VPN chỉ kiểm tra danh tính tại lúc đăng nhập rồi cho phiên tồn tại đến timeout nếu không có kết nối điều khiển thu hồi.
+If an account is disabled or a session revoked in IdP while the gateway keeps the tunnel alive, inspect **how authorization sync, session/token lifetimes, and disconnect triggers work**. Some VPNs check identity only at login and keep sessions alive until timeout unless explicitly disconnected.
 
-Đây có thể là **khoảng trống chính sách**, không tự là tấn công. Hãy thiết kế quy trình revoke/terminate chính xác với từng sản phẩm và thử kết quả trên lab.
+This may represent a **policy gap** rather than an active attack. Design accurate product-specific revoke/terminate flows and verify them in the lab.
 
-## 9. Ma trận use case phát hiện bất thường
+## 9. Anomaly detection use-case matrix
 
-| Use case | Tín hiệu tối thiểu | Tín hiệu bổ sung tăng độ tin cậy | Đối tượng hành động |
-| --- | --- | --- | --- |
-| Brute force một tài khoản | Nhiều auth failure cùng user trong cửa sổ | ASN/source khác thường; thành công sau fail | SOC / IdP protection |
-| Password spraying | Nhiều user khác nhau bị fail từ nguồn/tập nguồn | Mẫu thời gian/credential error tương tự | IdP/SOC |
-| MFA fatigue | Nhiều challenge bị deny/timeout rồi approve | Device mới, sign-in risk cao, user xác nhận không yêu cầu | IdP/SOC |
-| Impossible travel | Hai login nguồn địa lý xa gần nhau | Device mismatch, token context, geo-IP confidence | Analyst triage |
-| Simultaneous sessions | Hai user sessions overlap trái policy | Device ID khác, không phải failover/reconnect | VPN admin / SOC |
-| Unmanaged device | Session success với posture không hợp lệ | Cert/MDM thiếu, quyền được cấp vượt policy | IAM/NAC/VPN |
-| Lateral movement | Nhiều deny tới vùng MGMT hoặc nhiều cổng nội bộ | Endpoint alert, ứng dụng không thuộc profile | Network SOC |
-| Dữ liệu bất thường | Byte counters/flow tăng lớn so baseline | App export logs, data classification, thời gian | SOC/Data owner |
-| Suspicious DNS | Truy vấn tên miền/loại truy vấn khác thường | Endpoint/IDS context, policy DNS | DNS/SOC |
-| Revocation failure | User disabled nhưng tunnel active | Session còn truy cập tài nguyên | IAM/VPN owner |
-| VPN gateway outage | Nhiều reconnect/drop gần nhau | Node health, ISP/WAN events | Network operations |
+| Use case | Minimum signals | Enriching signals boosting confidence | Action owners |
+|---|---|---|---|
+| Single-account brute force | Many auth failures on one user in window | Unusual ASN/source; success after failures | SOC / IdP protection |
+| Password spraying | Failures across many users from source/cluster | Similar timing/credential errors | IdP/SOC |
+| MFA fatigue | Repeated denied/timed-out prompts then approve | New device, high sign-in risk, user denies prompt | IdP/SOC |
+| Impossible travel | Distant geo logins close in time | Device mismatch, token context, geo-IP confidence | Analyst triage |
+| Simultaneous sessions | Overlapping user sessions violating policy | Different device IDs, non-failover/reconnect | VPN admin / SOC |
+| Unmanaged device | Successful session with invalid posture | Missing cert/MDM, out-of-policy granted scope | IAM/NAC/VPN |
+| Lateral movement | Multiple denies to MGMT or broad internal port scans | Endpoint alert, out-of-profile apps | Network SOC |
+| Anomalous data volume | Large byte/flow spike over baseline | App export logs, data classification, timing | SOC/Data owner |
+| Suspicious DNS | Unusual domain queries or query types | Endpoint/IDS context, DNS policy | DNS/SOC |
+| Revocation failure | Disabled user still has active tunnel | Session still reaches resources | IAM/VPN owner |
+| VPN gateway outage | Clustered reconnects/drops | Node health, ISP/WAN events | Network operations |
 
-**Tách an ninh khỏi sự cố vận hành:** một đợt reconnect hàng loạt do gateway failover có thể rất bất thường về thống kê nhưng nên tạo **incident về availability**, không hàng nghìn cảnh báo nghi compromise.
+**Separate security from operational outages:** mass reconnects during gateway failover are statistically abnormal yet belong in an **availability incident**, not thousands of compromise alerts.
 
-## 10. Thiết kế rule phát hiện có ngữ cảnh
+## 10. Designing context-aware detection rules
 
-### 10.1. Ví dụ: Nhiều thất bại và một lần thành công
+### 10.1. Example: multiple failures followed by a success
 
-Giả mã dưới đây mô tả ý định một phép phát hiện, **không phải câu lệnh của SIEM cụ thể**:
+The pseudocode below illustrates detection intent, **not query syntax for any specific SIEM**:
 
 ~~~text
 for each (user_id):
-    failures = AUTH_FAILED events trong 10 phút
-    successes = AUTH_SUCCESS events trong cùng cửa sổ và ngay sau đó
+    failures = AUTH_FAILED events within 10 minutes
+    successes = AUTH_SUCCESS events in the same window and immediately after
 
     if count(failures) >= 8 and count(successes) >= 1:
         alert(
@@ -452,78 +452,78 @@ for each (user_id):
         )
 ~~~
 
-**Ngưỡng 8 lần/10 phút chỉ là ví dụ trong phòng lab**, không phải chuẩn áp dụng cho mọi tổ chức. Rule thực tế phải xử lý event trễ, duplicate, mật khẩu cũ được client thử lại và dấu hiệu IdP outage.
+**8 attempts / 10 minutes is a lab example**, not a universal production threshold. Real rules must account for delayed logs, duplicates, cached client retries, and IdP outages.
 
-### 10.2. Ví dụ: Password spraying
+### 10.2. Example: password spraying
 
 ~~~text
-group AUTH_FAILED by source_group trong 15 phút
-where source_group có thể là IP hoặc tập nguồn được liên kết bằng bằng chứng
+group AUTH_FAILED by source_group within 15 minutes
+where source_group is an IP or evidence-linked source set
 
 if count_distinct(user_id) >= 10
    and count(events) >= 12:
     alert candidate_password_spray
 
-enrich: CGNAT/proxy classification, IdP error code,
-        failed_auth_methods, account types, previous success
+enrich: CGNAT/proxy classification, IdP error codes,
+        failed_auth_methods, account types, prior successes
 ~~~
 
-Ngưỡng là **ví dụ**. Một địa chỉ NAT chứa hàng trăm nhân viên có thể tạo nhiều lỗi đăng nhập khi chính sách IdP thay đổi. Ngược lại, nguồn phân tán có thể không bị phát hiện bằng một khóa IP đơn lẻ; cần các trường bối cảnh phù hợp và bảo vệ danh tính.
+Thresholds are **illustrative**. One NAT IP holding hundreds of staff can emit many failures during IdP policy changes. Conversely, distributed spraying evades single-IP grouping; incorporate contextual fields while respecting identity protection.
 
-### 10.3. Ví dụ: Truy cập trái profile sau đăng nhập bất thường
+### 10.3. Example: out-of-profile access after suspicious login
 
 ~~~text
-Step A: tìm VPN_SESSION_ESTABLISHED với:
-        device_posture không hợp lệ
-        OR device_id mới so với user
-        OR sign_in_risk được IdP đánh giá cao
+Step A: find VPN_SESSION_ESTABLISHED with:
+        invalid device_posture
+        OR new device_id for user
+        OR high IdP sign_in_risk
 
-Step B: ánh xạ tunnel_ip + session time + gateway/context
-        tới firewall / application logs
+Step B: join tunnel_ip + session time + gateway/context
+        to firewall / application logs
 
-Step C: phát hiện truy cập MGMT, RDP/SSH hoặc
-        dữ liệu nhạy cảm ngoài quyền đã được duyệt
+Step C: detect access to MGMT, RDP/SSH, or
+        sensitive data outside approved scope
 
-Alert nếu có bằng chứng A và C trong cùng logical session.
+Alert when evidence from A and C appears in the same logical session.
 ~~~
 
-Điều kiện **thiết bị mới** không tự đủ kết luận xâm nhập; có thể là laptop thay thế. Thay vì tự động block mọi trường hợp, triage cần xem bằng chứng, mức nhạy cảm tài nguyên và thiết bị được phê duyệt.
+A **new device** alone does not prove intrusion; it may be a replacement laptop. Rather than auto-blocking everything, triage weighs evidence, asset sensitivity, and approved devices.
 
-### 10.4. Ví dụ: Phiên chồng lấn
+### 10.4. Example: overlapping sessions
 
 ~~~text
 for sessions with same user_id:
     compute overlap between logical session start/end
-    if overlapping sessions trên hai device_id khác nhau
-       and policy chỉ cho phép một thiết bị:
+    if overlapping sessions across two different device_ids
+       and policy permits only one device:
         alert "CONCURRENT_SESSION_POLICY_VIOLATION"
 
-exclude only verified reconnect / gateway HA transitions
+exclude only verified reconnects / gateway HA transitions
 retain evidence of exclusion reason and duration
 ~~~
 
-Không gom phiên theo **IP public khác nhau** rồi cho rằng thiết bị chắc chắn khác: một điện thoại có thể đổi kết nối mạng, hoặc một client dùng nhiều outer endpoint. Phải dùng device/session identity có thể kiểm chứng.
+Never assume **different public IPs** mean different devices: phones switch carriers and clients change outer endpoints. Require verifiable device/session identities.
 
-### 10.5. Chọn mức cảnh báo và ưu tiên
+### 10.5. Selecting alert severity and priority
 
-| Mức ưu tiên minh họa | Bối cảnh | Phản ứng đề xuất |
-| --- | --- | --- |
-| **Thông tin** | Reconnect tăng theo sự kiện gateway failover đã xác minh | Theo dõi availability, không gửi nhiều alert bảo mật trùng |
-| **Thấp / trung bình** | Đăng nhập từ ASN mới trên thiết bị hợp lệ, MFA bình thường | Enrich và xem lịch di chuyển/thay đổi |
-| **Trung bình / cao** | Nhiều lần fail, success từ thiết bị lạ, MFA bất thường | Điều tra nhanh, xác minh chủ tài khoản |
-| **Cao** | Session của tài khoản bị thu hồi vẫn truy cập vùng nhạy cảm | Kích hoạt quy trình chặn/thu hồi được phê duyệt |
-| **Nghiêm trọng** | Đăng nhập nghi chiếm đoạt + hành vi trái quyền + dấu vết endpoint/ứng dụng | Điều phối incident response và bảo toàn bằng chứng |
+| Illustrative priority | Context | Suggested response |
+|---|---|---|
+| **Informational** | Reconnect spike matching verified gateway failover | Track availability; avoid duplicate security alerts |
+| **Low / Medium** | Login from new ASN on valid device, normal MFA | Enrich and check travel/change schedules |
+| **Medium / High** | Failure bursts, success from unseen device, odd MFA | Rapid triage; verify with account owner |
+| **High** | Revoked account session still reaching sensitive zones | Execute approved block/revocation playbook |
+| **Critical** | Suspected takeover + out-of-role access + endpoint/app traces | Coordinate incident response and preserve evidence |
 
-Các mức chỉ là **gợi ý thiết kế**, phải căn cứ thang severity của tổ chức. Rule nên tạo **một incident có các bằng chứng liên quan**, tránh alert storm cho mỗi packet hoặc mỗi reconnect thuộc cùng một chuỗi.
+Levels are **design examples**; align with organizational severity scales. Generate **one consolidated incident with linked evidence**, avoiding alert storms per packet or reconnect.
 
-## 11. Precision, false positive, false negative và coverage
+## 11. Precision, false positives, false negatives, and coverage
 
-Các cảnh báo VPN thường chứa tín hiệu yếu hoặc không đầy đủ. Cần đánh giá quality trên các sự kiện đã có nhãn:
+VPN alerts often carry noisy or incomplete signals. Evaluate rule quality against labeled events:
 
-- **True positive (TP):** phát hiện đúng trường hợp bất thường thuộc use case đã định nghĩa.
-- **False positive (FP):** cảnh báo khi hành vi thực tế được xác minh là hợp lệ theo use case.
-- **False negative (FN):** hành vi cần phát hiện có xảy ra, nhưng detector không báo.
-- **True negative (TN):** mẫu được xác minh là bình thường và detector không báo.
+- **True positive (TP):** accurately flags genuine anomaly matching the defined use case.
+- **False positive (FP):** alerts on behavior verified legitimate under the use case.
+- **False negative (FN):** target anomaly occurred yet detector stayed silent.
+- **True negative (TN):** normal traffic verified benign with no alert.
 
 ~~~text
 Precision = TP / (TP + FP)
@@ -532,79 +532,79 @@ FPR       = FP / (FP + TN)
 FNR       = FN / (TP + FN)
 ~~~
 
-**Không thể tính FNR production chính xác chỉ từ số alert:** các trường hợp bị bỏ sót không hiện trên dashboard và cần kiểm thử có nhãn, incident review hoặc phương pháp lấy mẫu phù hợp.
+**True production FNR cannot be calculated purely from alert counts:** missed incidents do not appear on dashboards and require labeled tests, incident reviews, or structured sampling.
 
-### 11.1. False positive thường gặp
+### 11.1. Common false positives
 
-| Tín hiệu gây báo nhầm | Tình huống hợp lệ | Hướng giảm nhiễu |
-| --- | --- | --- |
-| Impossible travel | Corporate proxy / cloud egress / mạng di động | Xác minh device, IdP token context và chất lượng geo-IP |
-| Concurrent sessions | Client reconnect hoặc gateway HA | Gộp logical session và khoảng overlap |
-| Nhiều auth failure | User đổi mật khẩu, client lưu credential cũ | Phân tích error code, source và IdP outage |
-| Nhiều bytes truyền | Backup, job đồng bộ, update hệ điều hành | Baseline theo nhóm ứng dụng, session và lịch thay đổi |
-| Đăng nhập ngoài giờ | On-call, nhân viên làm ca, đi công tác | Role/schedule context và bằng chứng chuyển lịch |
-| Device mới | Laptop thay máy hoặc thiết bị được cấp phép | MDM enrollment, owner, chứng chỉ và change record |
+| Noisy signal | Legitimate scenario | Noise-reduction approach |
+|---|---|---|
+| Impossible travel | Corporate proxy / cloud egress / cellular roaming | Verify device, IdP token context, geo-IP confidence |
+| Concurrent sessions | Client reconnect or gateway HA | Merge logical sessions and check real overlap |
+| Multiple auth failures | User changed password; client retries cached secret | Analyze error codes, source, and IdP outages |
+| High byte transfers | Backups, sync jobs, OS updates | Baseline by app group, session, and change schedules |
+| After-hours login | On-call, shift workers, travel | Role/schedule context and shift records |
+| New device | Replacement laptop or newly provisioned gear | MDM enrollment, owner, certs, change records |
 
-### 11.2. False negative thường gặp
+### 11.2. Common false negatives
 
-- Gateway không ghi hoặc không chuyển event về collector.
-- Chỉ theo dõi login mà không xem **lưu lượng/tài nguyên trong phiên**.
-- Tunnel split-tunnel khiến traffic ngoài phạm vi VPN không được nhìn thấy.
-- Attacker dùng **account/device có thật** và hoạt động gần baseline.
-- Rule chỉ nhóm theo một IP và bỏ lỡ password spray phân tán.
-- Mapping tunnel IP không tính thời gian nên gắn sai phiên.
-- Sensor đặt bên ngoài phần mã hóa không nhìn được nội dung ứng dụng.
-- Suppression/allowlist quá rộng hoặc rule bị vô hiệu hóa sau khi tăng false positive.
+- Gateways failing to log or forward events to collectors.
+- Monitoring logins only without **in-session traffic/resource tracking**.
+- Split-tunnel hiding out-of-VPN client traffic.
+- Attackers abusing **genuine accounts/devices** within normal baseline patterns.
+- Rules grouping solely by single IP missing distributed password sprays.
+- Time-agnostic tunnel IP mapping attributing flows to wrong sessions.
+- Sensors sitting outside encryption blind to application traffic.
+- Overly broad suppressions/allowlists or disabled rules after FP spikes.
 
-**Coverage** phải được báo riêng cho VPN gateway/site, loại client, IPv4/IPv6, split/full tunnel, IdP/MFA và ứng dụng nhạy cảm. Không có một rule nào đủ phát hiện mọi hành vi xấu nếu thiếu điểm quan sát.
+Report **coverage** separately by VPN gateway/site, client type, IPv4/IPv6, split/full tunnel, IdP/MFA, and sensitive apps. No single rule catches everything if observation points are missing.
 
-## 12. Split tunneling, full tunneling và giới hạn quan sát
+## 12. Split tunneling, full tunneling, and visibility limits
 
 ### 12.1. Full tunnel
 
-Với **full-tunnel VPN**, thiết bị được định tuyến phần lớn hoặc toàn bộ lưu lượng IP qua VPN gateway theo chính sách. Điều này có thể tập trung kiểm soát egress, DNS và quan sát ở hạ tầng doanh nghiệp, nhưng cũng làm tăng tải gateway/băng thông và không mặc nhiên cung cấp nội dung HTTP đang mã hóa.
+Under **full-tunnel VPN**, devices route most or all IP traffic through the VPN gateway per policy. This centralizes egress control, DNS, and corporate visibility, though increasing gateway/bandwidth load and still leaving inner HTTPS encrypted.
 
-**Không suy ra** full tunnel luôn thực sự bao phủ mọi traffic nếu client có các interface, cấu hình ứng dụng hoặc ngoại lệ đường đi. Cần kiểm tra route table, DNS và policy hiệu lực trên thiết bị.
+**Do not assume** full tunnel truly captures all traffic if endpoints retain alternate interfaces, app configs, or path exceptions. Inspect live device route tables, DNS, and active policies.
 
 ### 12.2. Split tunnel
 
-Với **split tunneling**, chỉ một số prefix hoặc ứng dụng đi qua VPN, lưu lượng Internet khác có thể đi trực tiếp từ client. Khi đó:
+Under **split tunneling**, only selected prefixes or apps cross the VPN while other Internet traffic exits directly from the client. Consequently:
 
-- VPN gateway có thể chỉ thấy **luồng vào ứng dụng/vùng nội bộ**.
-- DNS có thể được chia theo tên miền hoặc resolver, khiến một số truy vấn không qua hạ tầng doanh nghiệp.
-- Một hành vi tải dữ liệu ra Internet trực tiếp từ endpoint có thể không xuất hiện trong log gateway.
-- Điều tra phải kết hợp endpoint/EDR, secure web gateway hoặc log khác nếu tổ chức có quyền thu thập.
+- The VPN gateway may see **only flows into internal apps/zones**.
+- DNS may split by domain/resolver, leaving certain queries off corporate resolvers.
+- Direct Internet data exfiltration from endpoints may never hit gateway logs.
+- Investigations must incorporate endpoint/EDR, secure web gateway, or other authorized telemetry.
 
-Không kết luận split tunnel “luôn nguy hiểm” hoặc full tunnel “luôn an toàn”. Cần quyết định dựa trên use case, thiết bị, network exposure, hiệu năng, chính sách DNS, threat model và các điểm kiểm soát khác.
+Avoid labeling split tunnel "always dangerous" or full tunnel "always safe." Decide by use case, devices, network exposure, performance, DNS policy, threat model, and compensating controls.
 
-### 12.3. IPv6 và DNS có thể tạo đường bỏ sót
+### 12.3. IPv6 and DNS can create blind spots
 
-Một thiết kế chỉ route IPv4 vào VPN nhưng vẫn cho IPv6 trực tiếp có thể tạo khoảng trống so với kỳ vọng. Trong dual-stack, kiểm tra:
+Routing only IPv4 into VPN while allowing direct IPv6 creates gaps vs. expectations. On dual-stack, check:
 
-1. IPv4/IPv6 route table và interface hiện hữu.
-2. Resolver DNS theo ứng dụng/domain, DoH/DoT nếu dùng.
-3. Firewall cho IPv4 và IPv6 của nguồn VPN.
-4. Policy đối với lưu lượng nội bộ không đi qua gateway tập trung.
-5. Cách telemetry ghi nhận tunnel IPv4, IPv6 và các luồng được cấp quyền.
+1. Active IPv4/IPv6 route tables and interfaces.
+2. Per-app/domain DNS resolvers, including DoH/DoT.
+3. IPv4 and IPv6 firewalls for VPN sources.
+4. Policies for local traffic bypassing the central gateway.
+5. How telemetry captures tunnel IPv4, IPv6, and permitted flows.
 
-**DNS leak** hoặc traffic ngoài VPN không thể được kết luận chỉ từ một lần không thấy query ở resolver nội bộ; cần thu thập bằng chứng từ endpoint/route và giải pháp thực thi tương ứng.
+**DNS leaks** or off-VPN traffic cannot be concluded solely from missing queries on internal resolvers; collect endpoint/routing and enforcement evidence.
 
-## 13. Triage: Điều tra một cảnh báo VPN theo bằng chứng
+## 13. Triage: evidence-based investigation of a VPN alert
 
-### 13.1. Quy trình ưu tiên
+### 13.1. Prioritized workflow
 
-1. **Xác minh nguồn và thời điểm:** rule ID, severity, gateway, log source, timestamp, thứ tự các sự kiện và tình trạng log pipeline.
-2. **Xác minh danh tính:** user ID, nhóm quyền, IdP event, MFA result, authentication method và risk signals.
-3. **Xác minh thiết bị:** device ID, posture, chứng chỉ/MDM, OS và các thay đổi gần đây.
-4. **Xác minh session:** logical session ID, external IP/ASN, tunnel IP, gateway/VRF, thời gian bắt đầu/kết thúc, reconnect và policy version.
-5. **Xác minh hành vi trong phiên:** các đích nội bộ, firewall allow/deny, DNS, ứng dụng, EDR và lượng dữ liệu.
-6. **Đối chiếu bối cảnh hợp lệ:** lịch công tác/ca trực, ticket thay máy, đổi mật khẩu, gateway failover, change window hoặc kiểm thử đã phê duyệt.
-7. **Phân loại và quyết định:** true positive, false positive, chưa xác định hoặc sự cố khả dụng; nêu bằng chứng và phần chưa biết.
-8. **Phản ứng tương xứng:** theo runbook và quyền được cấp, có rollback, phối hợp với user/owner và bảo toàn dữ liệu điều tra.
+1. **Verify source and timing:** rule ID, severity, gateway, log source, timestamps, event ordering, and pipeline health.
+2. **Verify identity:** user ID, groups, IdP events, MFA verdict, auth method, and risk signals.
+3. **Verify device:** device ID, posture, certs/MDM, OS, and recent changes.
+4. **Verify session:** logical session ID, external IP/ASN, tunnel IP, gateway/VRF, start/end times, reconnects, and policy version.
+5. **Verify in-session actions:** internal targets, firewall allow/deny, DNS, apps, EDR, and data volumes.
+6. **Check benign context:** travel/on-call schedules, device swap tickets, password changes, gateway failovers, change windows, or authorized tests.
+7. **Classify and decide:** true positive, false positive, undetermined, or operational incident; state confirmed facts and unknowns.
+8. **Respond proportionally:** follow runbook and authority, keep rollback, coordinate with user/owner, and preserve evidence.
 
-### 13.2. Ví dụ điều tra
+### 13.2. Investigation example
 
-Một alert ban đầu ghi:
+An initial alert logs:
 
 ~~~text
 09:00  AUTH_FAILED    user-lab-07  source=198.51.100.45
@@ -615,175 +615,175 @@ Một alert ban đầu ghi:
 09:08  FIREWALL_DENY  tunnel_ip=192.0.2.105 dst_zone=MGMT tcp/22
 ~~~
 
-Các sự kiện và địa chỉ ở đây **hoàn toàn giả lập**. Chuỗi này đủ để **ưu tiên điều tra**, nhưng chưa đủ chứng minh một tài khoản đã bị chiếm. Cần xác nhận liệu user vừa đổi laptop, có yêu cầu MFA hợp lệ hay không, IP tunnel thuộc đúng phiên nào, và dịch vụ quản trị có thuộc công việc được phê duyệt không.
+All events and addresses are **purely synthetic**. This chain warrants **priority triage**, yet does not prove compromise on its own. Confirm whether the user just replaced a laptop, whether valid MFA occurred, which exact session held that tunnel IP, and whether management access matched approved work.
 
-### 13.3. Nhãn kết luận và mức độ tin cậy
+### 13.3. Verdict labels and confidence
 
-| Nhãn | Khi nào dùng | Ví dụ bằng chứng cần |
-| --- | --- | --- |
-| **Confirmed suspicious / TP** | Hoạt động đúng use case nguy hiểm và được xác minh | User phủ nhận đăng nhập, endpoint compromise, truy cập trái phép đã xác nhận |
-| **Benign / FP** | Hoạt động hợp lệ đã được kiểm chứng | Ticket thay thiết bị, failover, ca trực hợp lệ, app tạo retry |
-| **Undetermined** | Chưa có đủ bằng chứng kết luận | Thiếu IdP/endpoint log, IP chưa ánh xạ chắc với phiên |
-| **Operational incident** | Sự kiện thực nhưng chủ yếu là lỗi khả dụng/cấu hình | Gateway HA loop, IdP outage hoặc chính sách deploy lỗi |
+| Label | When to use | Example evidence needed |
+|---|---|---|
+| **Confirmed suspicious / TP** | Matches verified threat scenario | User denies login, confirmed endpoint compromise, verified unauthorized access |
+| **Benign / FP** | Verified legitimate activity | Device-swap ticket, failover, valid shift, app retry loop |
+| **Undetermined** | Insufficient evidence to conclude | Missing IdP/endpoint logs, unverified IP-to-session binding |
+| **Operational incident** | Real event stemming from availability/config fault | Gateway HA loop, IdP outage, bad policy deploy |
 
-Đừng ép toàn bộ sự kiện **Undetermined** thành FP để làm dashboard trông ít báo sai. Cần ghi rõ độ phủ dữ liệu và công việc xác minh tiếp theo.
+Never force **Undetermined** events into FP just to make dashboards look cleaner. Document data gaps and follow-up verification.
 
-## 14. Phản ứng sự cố và hạn chế tác động
+## 14. Incident response and minimizing blast radius
 
-**Mục tiêu:** ngăn hành vi không được phép mà **không vô tình ngắt toàn bộ truy cập từ xa** hoặc xóa bằng chứng khi chưa có kế hoạch.
+**Objective:** halt unauthorized activity **without accidentally severing all remote access** or destroying forensic evidence unplanned.
 
-### 14.1. Các hành động theo mức tin cậy
+### 14.1. Actions scaled to confidence
 
-| Mức bằng chứng | Hành động có thể phù hợp | Điều cần xác minh |
-| --- | --- | --- |
-| Chỉ có một yếu tố bất thường yếu | Enrich, mở case, theo dõi hoặc yêu cầu xác minh mềm | Lịch công tác, IP/geo, thiết bị, chính sách |
-| Nhiều lần fail/MFA abuse rõ rệt | Bảo vệ đăng nhập, xác minh user, tăng giám sát | Có bị IdP outage hoặc retry loop không? |
-| Phiên có rủi ro cao, vi phạm policy | Thu hẹp quyền, yêu cầu reauthentication/MFA hoặc revoke session theo runbook | Hệ thống nào thật sự thực thi và khi nào hết quyền? |
-| Có bằng chứng tài khoản bị chiếm | Vô hiệu hóa/đặt lại thông tin xác thực, revoke token/phiên, điều tra endpoint | Còn token, cert hoặc tunnel khác sống không? |
-| Có dấu hiệu dữ liệu bị truy cập trái phép | Bảo toàn log, phối hợp IR/data owner, kiểm tra scope ứng dụng | Dữ liệu nào được đọc, lúc nào, chủ thể nào? |
-| Gateway/IdP lỗi diện rộng | Xử lý availability, failover/rollback theo kế hoạch | Không nhầm lỗi hệ thống với tấn công quy mô lớn |
+| Evidence level | Potential action | What to confirm |
+|---|---|---|
+| Single weak anomaly | Enrich, open case, monitor, or soft-verify | Travel calendar, IP/geo, device, policy |
+| Clear auth failures / MFA abuse | Protect login, verify with user, boost monitoring | Any IdP outage or retry loop? |
+| High-risk, policy-violating session | Narrow rights, force reauth/MFA, or revoke session per runbook | Which system enforces it and when does access drop? |
+| Evidence of account takeover | Disable/reset credentials, revoke tokens/sessions, investigate endpoint | Do any other tokens, certs, or tunnels remain alive? |
+| Signs of unauthorized data access | Preserve logs, engage IR/data owners, audit app scope | Which data was read, when, and by which actor? |
+| Widespread gateway/IdP failure | Handle availability, failover/rollback per plan | Do not mistake system faults for mass attacks |
 
-**Thu hồi tài khoản ở IdP không luôn tự ngắt mọi tunnel đang hoạt động.** Tùy sản phẩm, phải gọi chức năng disconnect session trên gateway, revoke token/credentials hoặc thay đổi policy với cơ chế đẩy hiệu lực. Cần kiểm tra xác nhận thực tế: **phiên đã đóng, không tạo được phiên mới và đường truy cập nội bộ đã bị chặn**.
+**Disabling an account in IdP does not always close active tunnels.** Depending on product, invoke gateway session disconnect, revoke tokens/credentials, or push updated policies. Verify operationally: **session closed, new logins rejected, and internal paths blocked**.
 
-### 14.2. Bảo toàn bằng chứng
+### 14.2. Evidence preservation
 
-Trước khi thay đổi nếu điều kiện an toàn cho phép:
+Before making changes when safety allows:
 
-- Ghi lại user/device/session/gateway IDs và các timestamp theo UTC.
-- Lưu trữ các event liên quan từ VPN, IdP/MFA, firewall, ứng dụng và endpoint theo quyền được cấp.
-- Giữ phiên bản rule, trạng thái policy, thông tin cấp phát tunnel IP, route và phạm vi log.
-- Giới hạn truy cập bằng chứng, tránh sao chép bí mật chưa cần thiết.
-- Ghi rõ ai ra quyết định và hành động thực hiện theo ticket/incident.
+- Record user/device/session/gateway IDs and UTC timestamps.
+- Archive relevant VPN, IdP/MFA, firewall, application, and endpoint events per authority.
+- Snapshot rule versions, policy state, tunnel IP allocations, routes, and log scopes.
+- Restrict evidence access and avoid copying unneeded secrets.
+- Record decision-makers and actions under tickets/incidents.
 
-Khi đang có nguy cơ cấp bách, tổ chức có thể cần **ngăn chặn ngay** theo playbook. Dù vậy, hãy bảo đảm hành động và bằng chứng được ghi nhận phù hợp, không tự ý xoá log hoặc thay đổi cấu hình ngoài phạm vi phê duyệt.
+Under urgent threats, teams may **contain immediately** per playbook. Even then, document actions and evidence properly—never delete logs or make unauthorized config edits.
 
-### 14.3. Sau sự cố
+### 14.3. Post-incident
 
-Sau khi ổn định:
+Once stabilized:
 
-1. Xác minh nguyên nhân: credential theft, MFA abuse, endpoint compromise, cấu hình VPN hay lỗi rule.
-2. Kiểm tra các phiên khác của cùng user, device và các tài khoản liên quan trong giới hạn điều tra.
-3. Rà soát quyền VPN, group membership và phân đoạn truy cập.
-4. Điều chỉnh rule phát hiện, giữ bài kiểm thử hồi quy cho tình huống đã xảy ra.
-5. Phân biệt chỉ số **time to detect, time to triage và time to contain** để xác định điểm chậm.
-6. Cập nhật runbook và tài liệu hỗ trợ người dùng, tránh tái diễn lỗi vận hành.
+1. Confirm root cause: credential theft, MFA abuse, endpoint compromise, VPN misconfig, or rule bug.
+2. Check other sessions for the same user, device, and related accounts within investigative scope.
+3. Audit VPN permissions, group memberships, and segmentation.
+4. Tune detection rules and preserve regression tests for the incident pattern.
+5. Measure **time to detect, time to triage, and time to contain** to find bottlenecks.
+6. Update runbooks and user guidance to prevent operational recurrence.
 
-## 15. Triển khai theo dõi VPN theo từng bước
+## 15. Step-by-step rollout for VPN monitoring
 
-### Bước 1 — Xác định use case và phạm vi
+### Step 1 — Define use cases and scope
 
-Ghi rõ loại remote-access VPN, gateway/site, giao thức đang sử dụng, IdP/MFA, nhóm tài khoản, các VPN profile và tài nguyên nội bộ có độ nhạy cao. Chọn use case cần ưu tiên theo threat model, ví dụ chiếm đoạt tài khoản và truy cập trái quyền.
+Document remote-access VPN types, gateways/sites, protocols, IdP/MFA, account tiers, VPN profiles, and high-sensitivity internal assets. Prioritize use cases by threat model, such as account takeover and unauthorized access.
 
-### Bước 2 — Kiểm kê nguồn log
+### Step 2 — Inventory log sources
 
-Đối chiếu **khả năng ghi log thực tế** của gateway, IdP, RADIUS/AAA, firewall/ISFW, DNS, endpoint/EDR và ứng dụng. Xác định dữ liệu nào **không có** trong từng hệ thống để tránh viết detector không thể triển khai.
+Audit **actual logging capabilities** of gateways, IdP, RADIUS/AAA, firewalls/ISFW, DNS, endpoints/EDR, and apps. Identify **missing fields** per system so unbuildable detectors aren't promised.
 
-### Bước 3 — Chuẩn hóa session ID và thời gian
+### Step 3 — Standardize session IDs and timestamps
 
-Thiết kế mapping user–device–session–tunnel IP, phân biệt outer IP và address trong tunnel, ghi timezone/UTC, trạng thái reconnection và phiên bản cấu hình. Thử với **IP tunnel được tái sử dụng** và **cùng user trên hai thiết bị**.
+Design user–device–session–tunnel IP mappings separating outer vs. inner addresses, recording UTC/timezones, reconnect states, and policy versions. Test against **tunnel IP reuse** and **same user across two devices**.
 
-### Bước 4 — Xây baseline có phân nhóm
+### Step 4 — Build grouped baselines
 
-Theo vai trò, profile, gateway/site, nhóm ứng dụng, giờ/ca và môi trường mạng. Đánh dấu các hoạt động được phép có thể gây nhiễu như on-call, thay máy, reset mật khẩu, migration và backup.
+Group by role, profile, gateway/site, app group, hour/shift, and network environment. Tag noisy legitimate tasks like on-call work, device swaps, password resets, migrations, and backups.
 
-### Bước 5 — Tạo detection rule theo độ ưu tiên
+### Step 5 — Deploy prioritized detection rules
 
-Bắt đầu với use case có giá trị và nhiều bằng chứng: login failures kèm success lạ, MFA bất thường, phiên truy cập ngoài quyền, user disabled nhưng tunnel còn hoạt động. Mỗi rule có owner, dữ liệu đầu vào, logic, ngưỡng, suppression giới hạn và điều kiện nâng severity.
+Start with high-signal multi-evidence rules: failure bursts plus unfamiliar success, anomalous MFA, out-of-role access, disabled user with live tunnel. Give each rule an owner, inputs, logic, thresholds, bounded suppression, and severity triggers.
 
-### Bước 6 — Chạy ở chế độ quan sát
+### Step 6 — Run in observation mode
 
-Theo dõi số alert, thời gian triage, TP/FP/undetermined và độ thiếu dữ liệu. Đối chiếu các bản ghi với user/team được phép, tránh phản ứng tự động từ một yếu tố yếu như geo-IP.
+Monitor alert volume, triage duration, TP/FP/undetermined ratios, and missing telemetry. Validate alerts with authorized teams; avoid auto-blocking on weak indicators like geo-IP.
 
-### Bước 7 — Kiểm thử hồi quy và rollout
+### Step 7 — Regression test and roll out
 
-Thử các kịch bản có nhãn ở lab/staging (failed login theo ngưỡng nhỏ, reconnect, token revoke, client roaming, tunnel IP reuse, session overlap, deny tới MGMT). Bật hành động chặn tự động chỉ với trường hợp đủ chắc chắn, có playbook và rollback.
+Test labeled scenarios in lab/staging (small auth failure bursts, reconnects, token revocation, client roaming, tunnel IP reuse, overlapping sessions, MGMT denies). Enable automated blocking only for high-confidence cases with playbooks and rollbacks.
 
-### Bước 8 — Vận hành liên tục
+### Step 8 — Continuous operations
 
-Theo dõi log coverage, gateway health, IdP status, parser failures, sự thay đổi profile/policy, số incident và feedback của analyst. Định kỳ kiểm tra rule bị tắt, suppression quá rộng, tài khoản không còn sử dụng, thiết bị không compliant và session còn treo.
+Track log coverage, gateway health, IdP status, parser errors, profile/policy edits, incident counts, and analyst feedback. Periodically audit disabled rules, overly wide suppressions, dormant accounts, non-compliant devices, and orphaned sessions.
 
-## 16. Chỉ số vận hành và chất lượng phát hiện
+## 16. Operational and detection quality metrics
 
-| Chỉ số | Ý nghĩa | Lưu ý khi diễn giải |
-| --- | --- | --- |
-| Login success/failure theo user/gateway | Nhận biết lỗi và bất thường xác thực | Tỷ lệ fail tăng có thể do IdP outage |
-| Số logical active sessions | Ước lượng số phiên người dùng thực sự | Không đếm SA/transport connection như user |
-| Tỷ lệ session có device ID đáng tin | Độ phủ tương quan thiết bị | BYOD hoặc vendor có thể không cung cấp |
-| Session start/end completeness | Chất lượng vòng đời | Stop event có thể mất/trễ |
-| Failed MFA / denied challenges | Giám sát quy trình xác thực mạnh | Người dùng nhấn từ chối có thể do prompt không mong muốn |
-| Unique sources / unusual ASN | Theo dõi mạng nguồn | CGNAT/geo-IP và roaming tạo sai lệch |
-| VPN → MGMT/DATA deny | Xác minh segmentation và tìm vượt quyền | Deny không tự chứng minh tấn công |
-| Bytes/session và destinations/session | Phát hiện hoạt động lệch baseline | Cần xác định hướng byte, split tunnel và nghiệp vụ |
-| Log delivery latency / drop rate | Độ tin cậy của telemetry | Không có alert có thể là lỗi thu thập |
-| Alert TP/FP/undetermined | Tính hữu ích với SOC | Chỉ so sánh khi nhãn và phương pháp xác minh ổn định |
-| MTTD / time to triage / containment | Hiệu quả vận hành sự cố | Phải định nghĩa điểm bắt đầu/kết thúc rõ |
-| Policy/session revocation success | Khả năng thực thi thu hồi quyền | Không chỉ đếm lệnh revoke; kiểm tra tunnel và truy cập thực tế |
+| Metric | Meaning | Interpretation notes |
+|---|---|---|
+| Login success/failure by user/gateway | Tracks auth errors and anomalies | Failure spikes may stem from IdP outages |
+| Count of logical active sessions | Estimates real concurrent user sessions | Never count SAs/transport sockets as users |
+| Share of sessions with trusted device ID | Device correlation coverage | BYOD or vendors may omit device IDs |
+| Session start/end completeness | Lifecycle logging health | Stop events can drop or lag |
+| Failed MFA / denied challenges | Monitors strong authentication flow | Denials can reflect unsolicited prompts |
+| Unique sources / unusual ASNs | Tracks network origins | CGNAT/geo-IP and roaming introduce skew |
+| VPN → MGMT/DATA denies | Verifies segmentation and spots over-reach | Denies alone do not prove attacks |
+| Bytes/session and destinations/session | Spots off-baseline activity | Verify byte direction, split tunnel, and business task |
+| Log delivery latency / drop rate | Telemetry trustworthiness | Silence may reflect collection failure |
+| Alert TP/FP/undetermined | SOC signal usefulness | Comparable only under stable labeling/verification |
+| MTTD / time to triage / containment | Incident response efficiency | Define start/end timestamps consistently |
+| Policy/session revocation success | Actual enforcement effectiveness | Never count API calls alone; verify tunnel and app blocks |
 
-### 16.1. Hai con số dễ gây hiểu nhầm
+### 16.1. Two easily misunderstood numbers
 
-**Số lượt đăng nhập thành công** không phải số người đang kết nối: một user có thể login nhiều lần vì reconnect hoặc trên nhiều thiết bị. Tương tự, **số IP khác nhau** không phải số thiết bị: CGNAT gộp nhiều người vào một địa chỉ, và cùng một thiết bị có thể dùng nhiều IP nguồn theo thời gian.
+**Successful logins** do not equal active connected users: one person can log in multiple times via reconnects or multiple devices. Likewise, **distinct IPs** do not equal distinct devices: CGNAT packs many users onto one IP, and one device uses multiple source IPs over time.
 
-### 16.2. Privacy và data minimization
+### 16.2. Privacy and data minimization
 
-Log VPN chứa thông tin có thể liên quan tới người dùng: thời điểm đăng nhập, IP nguồn, thiết bị, nhóm quyền, hostname hoặc tên miền truy vấn. Do đó cần:
+VPN logs carry user-linked data: login times, source IPs, devices, permission groups, hostnames, or queried domains. Therefore:
 
-- Chỉ thu thập dữ liệu phục vụ mục tiêu an ninh/vận hành đã xác định.
-- Giới hạn người có quyền xem và tìm kiếm lịch sử phiên; ghi audit việc truy cập log.
-- Đặt retention và chính sách xóa dựa trên nghĩa vụ pháp lý và chính sách tổ chức.
-- Tránh ghi token/session cookie, OTP, private key, password hoặc payload ứng dụng không cần thiết.
-- Ẩn danh/pseudonymize trong dashboard tổng hợp khi phù hợp mà vẫn giữ khả năng điều tra có kiểm soát.
-- Có quy trình truy cập và chia sẻ bằng chứng sự cố an toàn.
+- Collect only data serving defined security/operational goals.
+- Restrict who can query session histories; audit log access.
+- Set retention and deletion policies matching legal and organizational rules.
+- Never log tokens/session cookies, OTPs, private keys, passwords, or unneeded app payloads.
+- Pseudonymize/anonymize summary dashboards where feasible while preserving controlled investigative drill-down.
+- Securely govern incident evidence access and sharing.
 
-Không đánh đổi quyền riêng tư lấy việc lưu toàn bộ nội dung hoạt động của khách hoặc nhân viên một cách không có mục đích và quyền hạn rõ ràng.
+Never trade away privacy by indiscriminately archiving all guest or employee browsing content without explicit purpose and authorization.
 
-## 17. Bài thực hành trong lab: Quan sát phiên và tương quan log
+## 17. Lab exercise: observing sessions and correlating logs
 
-**Môi trường:** một VPN gateway hoặc simulator được phép dùng, hai user giả lập, hai thiết bị lab, một ứng dụng web và một endpoint MGMT mô phỏng. Tạo dữ liệu kiểm thử không chứa bí mật, không thử đăng nhập trái phép hoặc dò quét hệ thống thật.
+**Environment:** one authorized VPN gateway or simulator, two synthetic users, two lab devices, one web app, and one simulated MGMT endpoint. Generate test data containing no secrets; never attempt unauthorized logins or scan live systems.
 
-### 17.1. Kịch bản kiểm thử
+### 17.1. Test scenarios
 
-| Bài thử | Kết quả mong đợi |
-| --- | --- |
-| Một lần đăng nhập hợp lệ với MFA | Có event xác thực và session established với đúng user/device |
-| Một lần nhập sai thông tin đăng nhập | Có failure đúng mã nguyên nhân, không tạo tunnel hợp lệ |
-| Một đợt fail nhỏ rồi success | Detector nhận diện chuỗi theo ngưỡng lab, không gửi nhiều alert trùng |
-| Client đổi Wi-Fi sang mạng di động | Reconnect được ghi, không báo compromise chỉ dựa trên IP đổi |
-| Hai thiết bị dùng cùng user | Nhận diện đúng logical sessions và chính sách đồng thời |
-| Gửi yêu cầu tới MGMT không được phép | Firewall ghi deny và SIEM ánh xạ đúng session tại thời điểm đó |
-| Tunnel IP được cấp lại cho user khác | Flow ở phiên sau không bị gán nhầm cho user trước |
-| User bị revoke | Tunnel hiện tại bị đóng/giới hạn đúng cách theo sản phẩm, không tạo được session mới |
-| Dùng split tunnel | Xác định traffic nào đi trong và ngoài tunnel |
-| Log collector ngừng trong lab | Health alert xuất hiện, không bị hiểu là “không có bất thường” |
+| Test case | Expected result |
+|---|---|
+| Valid login with MFA | Auth event and `session_established` with exact user/device |
+| Invalid credentials entered | Failure with exact reason code; no valid tunnel created |
+| Small failure burst then success | Detector catches sequence per lab threshold without duplicate alerts |
+| Client switches Wi-Fi to cellular | Reconnect logged; does not flag compromise on IP change alone |
+| Two devices using same user | Accurately distinguishes logical sessions and concurrency policy |
+| Request sent to unauthorized MGMT | Firewall logs deny; SIEM maps to exact active session |
+| Tunnel IP reassigned to another user | Later flows never attributed to prior user |
+| User revoked | Existing tunnel closes/restricts per product; new sessions blocked |
+| Split tunnel enabled | Identifies which traffic enters vs. bypasses tunnel |
+| Log collector stopped in lab | Health alert fires rather than showing "zero anomalies" |
 
-### 17.2. Quan sát đường đi ở Windows và Linux
+### 17.2. Path inspection on Windows and Linux
 
-Các lệnh sau chủ yếu **chỉ đọc** trên endpoint có quyền quản trị:
+These commands are primarily **read-only** on an authorized admin endpoint:
 
 ~~~powershell
-# Windows: xem interface, IP/gateway và bảng định tuyến.
+# Windows: view interfaces, IPs/gateways, and routing table.
 Get-NetIPConfiguration
 Get-NetRoute | Sort-Object DestinationPrefix
 
-# Xem VPN profile trong Windows nếu profile được quản lý bởi cơ chế này.
-# Không phải mọi sản phẩm SSL/IPsec VPN đều xuất hiện ở đây.
+# View Windows VPN profiles if managed by this mechanism.
+# Not all SSL/IPsec VPN clients appear here.
 Get-VpnConnection
 ~~~
 
 ~~~bash
-# Linux: xem interface và route IPv4/IPv6.
+# Linux: view interfaces and IPv4/IPv6 routes.
 ip -br address
 ip -4 route
 ip -6 route
 
-# Nếu NetworkManager quản lý VPN, xem connection đang hoạt động.
+# If NetworkManager manages VPN, inspect active connections.
 nmcli connection show --active
 ~~~
 
-Các lệnh không chứng minh session được IdP cấp quyền như thế nào hay mọi packet đều đi qua tunnel. Cần đối chiếu log của VPN gateway, policy, route thực tế và các luồng kiểm tra được phê duyệt.
+These commands do not prove how the IdP authorized the session or that every packet enters the tunnel. Cross-check VPN gateway logs, policies, live routes, and approved test flows.
 
-### 17.3. Bộ log JSON Lines giả lập
+### 17.3. Synthetic JSON Lines log dataset
 
-Giả sử lab chuẩn bị file **vpn-lab-events.jsonl** với một JSON object trên mỗi dòng:
+Suppose the lab prepares **vpn-lab-events.jsonl** with one JSON object per line:
 
 ~~~json
 {"ts":"2026-11-28T09:00:00Z","event":"auth_failed","user":"user-lab-07","src":"198.51.100.45"}
@@ -793,110 +793,110 @@ Giả sử lab chuẩn bị file **vpn-lab-events.jsonl** với một JSON objec
 {"ts":"2026-11-28T10:30:00Z","event":"session_started","user":"user-lab-08","session":"lab-s-106","tunnel_ip":"192.0.2.105"}
 ~~~
 
-Đây là **dữ liệu giả lập** để dạy cách đọc và đối chiếu. Nó không phải log thật từ nhà cung cấp VPN. Một số thao tác phân tích an toàn khi file đã có sẵn:
+This is **synthetic data** to practice reading and correlation, not real vendor VPN logs. Safe analysis examples once the file is present:
 
 ~~~bash
-# Với jq, lọc những sự kiện có loại session_started.
+# Using jq, filter session_started events.
 jq 'select(.event == "session_started") |
     {ts, user, session, tunnel_ip}' vpn-lab-events.jsonl
 
-# Đếm các event auth_failed theo username (không phải TP/FP).
+# Count auth_failed events by username (not TP/FP).
 jq -r 'select(.event == "auth_failed") | .user' vpn-lab-events.jsonl |
   sort | uniq -c | sort -nr
 ~~~
 
-Kết quả count chỉ nói số event có trong file. **Không phải bằng chứng brute force**, không tự xác nhận số người dùng thật hay kết luận bảo mật. Muốn tính TP/FP phải có ground truth từ bài thử hoặc quá trình điều tra.
+Counts reflect only events in the file—**not brute-force proof**, real user counts, or security verdicts. Computing TP/FP requires ground truth from controlled tests or investigations.
 
-### 17.4. Phân tích bài toán tunnel IP reuse
+### 17.4. Analyzing the tunnel IP reuse problem
 
-Với file giả lập:
+From the synthetic file:
 
-- 09:05–09:15: IP **192.0.2.105** thuộc session **lab-s-105**, user **user-lab-07**.
-- Từ 10:30: IP **192.0.2.105** có thể thuộc session **lab-s-106**, user **user-lab-08**.
+- 09:05–09:15: IP **192.0.2.105** belonged to session **lab-s-105**, user **user-lab-07**.
+- From 10:30 onward: IP **192.0.2.105** belongs to session **lab-s-106**, user **user-lab-08**.
 
-Một firewall flow lúc **10:40** không được gán cho user-lab-07 chỉ vì từng thấy IP đó vào buổi sáng. Tương quan cần dùng **thời gian hiệu lực, gateway/zone và session**, không lookup IP hiện tại.
+A firewall flow at **10:40** must never be attributed to `user-lab-07` just because they held that IP in the morning. Correlation requires **validity intervals, gateway/zone context, and session IDs**, never a naive current-IP lookup.
 
-### 17.5. Tiêu chí nghiệm thu
+### 17.5. Acceptance criteria
 
-1. Session start/end và IdP events có thể đối chiếu trong phạm vi thời gian xác định.
-2. Các route và tunnel IP/IPv6 được cấp đúng profile.
-3. Alert xác thực thất bại không bị nhầm với sự cố IdP.
-4. Roaming/reconnect và session overlap được nhận diện đúng loại.
-5. Firewall deny từ một VPN user được ánh xạ tới đúng session và user.
-6. Split/full tunnel và đường DNS được xác minh với những dữ liệu thực sự quan sát được.
-7. Hành động revoke được xác nhận ở **gateway và ứng dụng/đường truy cập**, không chỉ trên giao diện IdP.
-8. Log không chứa credential hoặc thông tin nhạy cảm vượt nhu cầu kiểm thử.
+1. Session start/end and IdP events correlate within defined clock skew bounds.
+2. Routes and tunnel IPv4/IPv6 addresses match assigned profiles.
+3. Auth-failure alerts are not confused with IdP outages.
+4. Roaming/reconnects and session overlaps are classified accurately.
+5. Firewall denies from VPN users map to the right point-in-time session and user.
+6. Split/full tunnel and DNS paths are verified against observed data.
+7. Revocation is confirmed at the **gateway and application/access path**, not only the IdP UI.
+8. Logs omit credentials and sensitive data beyond test needs.
 
-## 18. Tình huống tổng hợp: Phiên VPN hợp lệ nhưng hoạt động đáng ngờ
+## 18. Comprehensive scenario: valid VPN session with suspicious activity
 
-**Bối cảnh:** user **user-lab-07** là nhân viên kế toán, thường sử dụng VPN trong giờ làm việc trên laptop quản trị. Một ngày lab ghi các sự kiện giả định:
+**Context:** **user-lab-07** is an accountant normally using VPN during work hours on a managed laptop. One lab day records these hypothetical events:
 
-| Thời điểm UTC | Sự kiện | Dữ kiện |
-| --- | --- | --- |
-| 08:55 | AUTH_SUCCESS | Thiết bị đã quản trị, MFA hợp lệ |
-| 09:00 | SESSION_STARTED | Tunnel IP 192.0.2.105; profile accounting |
-| 09:20 | SESSION_ENDED | Người dùng ngắt VPN |
-| 10:05 | AUTH_FAILED nhiều lần | Một số nguồn IP lạ |
-| 10:08 | MFA_DENIED | Có yêu cầu MFA không được chấp nhận |
-| 10:10 | AUTH_SUCCESS | Thiết bị chưa từng thấy, nguồn ASN lạ |
-| 10:11 | SESSION_STARTED | Một gateway khác, tunnel IP 192.0.2.145 |
-| 10:13 | FIREWALL_DENY | Thử kết nối vùng MGMT qua SSH |
-| 10:17 | APP_ACCESS | Có truy cập ứng dụng tài chính được phép |
-| 10:25 | BYTES_OUT tăng | Theo cách đo của gateway trong ví dụ |
+| Time UTC | Event | Details |
+|---|---|---|
+| 08:55 | AUTH_SUCCESS | Managed device, valid MFA |
+| 09:00 | SESSION_STARTED | Tunnel IP 192.0.2.105; accounting profile |
+| 09:20 | SESSION_ENDED | User disconnects VPN |
+| 10:05 | Multiple AUTH_FAILED | Several unfamiliar source IPs |
+| 10:08 | MFA_DENIED | Unapproved MFA challenge |
+| 10:10 | AUTH_SUCCESS | Unseen device, unfamiliar ASN |
+| 10:11 | SESSION_STARTED | Different gateway, tunnel IP 192.0.2.145 |
+| 10:13 | FIREWALL_DENY | Attempted SSH to MGMT zone |
+| 10:17 | APP_ACCESS | Permitted access to finance app |
+| 10:25 | BYTES_OUT spike | Per gateway measurement in example |
 
-### 18.1. Câu hỏi phân tích
+### 18.1. Analytical questions
 
-1. Sự kiện nào chỉ phản ánh **xác thực**, sự kiện nào chứng minh **tunnel đã được thiết lập**?
-2. Tại sao AUTH_SUCCESS trên thiết bị mới chưa đủ kết luận tài khoản bị xâm phạm?
-3. Sự kết hợp nào khiến cảnh báo 10:10 cần ưu tiên hơn một login từ ASN lạ đơn lẻ?
-4. Nếu hệ thống báo **impossible travel**, cần xác minh gì trước khi đưa ra kết luận?
-5. Làm sao nối FIREWALL_DENY lúc 10:13 với **đúng session** khi tunnel IP có thể được tái sử dụng?
-6. Firewall deny đến MGMT đã chứng minh **lateral movement thành công** chưa?
-7. BYTES_OUT tăng đã chứng minh **exfiltration** chưa, và vì sao?
-8. Nếu người dùng xác nhận không thực hiện MFA lúc 10:08, SOC cần làm gì tiếp?
-9. Nếu IdP vô hiệu hóa account nhưng VPN gateway còn phiên active, vấn đề kiến trúc nào cần kiểm tra?
-10. Những log nào có thể bị thiếu nếu VPN đang dùng split tunneling?
+1. Which events show **authentication** only, and which prove a **tunnel was established**?
+2. Why is `AUTH_SUCCESS` on a new device insufficient on its own to conclude compromise?
+3. What combination makes the 10:10 alert higher priority than an isolated login from an unfamiliar ASN?
+4. If the system flags **impossible travel**, what must be checked before concluding?
+5. How do you link the 10:13 `FIREWALL_DENY` to the **exact session** when tunnel IPs are reused?
+6. Does a firewall deny to MGMT prove **successful lateral movement**?
+7. Does rising `BYTES_OUT` prove **exfiltration**, and why or why not?
+8. If the user confirms they did not initiate the 10:08 MFA prompt, what should SOC do next?
+9. If IdP disables the account yet the VPN gateway keeps an active session, which architectural gap needs inspection?
+10. Which logs might be missing if the VPN uses split tunneling?
 
-### 18.2. Gợi ý giải
+### 18.2. Suggested answers
 
-**(1)** AUTH_SUCCESS xác thực ở một bước; SESSION_STARTED ghi tunnel được tạo theo semantics của gateway. **(2)** Có thể là máy mới cấp hoặc thay thế; cần xác minh chủ sở hữu, MDM, MFA và bối cảnh. **(3)** Failures + MFA denied + success từ thiết bị lạ + truy cập trái quyền tạo chuỗi tín hiệu liên quan. **(4)** Geo-IP, thời gian, proxy/CGNAT, device ID, token context và session cũ. **(5)** Dùng session ID/gateway/zone và time-range mapping của tunnel IP. **(6)** Không; deny chỉ cho biết một kết nối bị chặn theo policy. **(7)** Không; phải xác định hướng byte và dữ liệu ứng dụng thực. **(8)** Xác minh account compromise theo runbook, bảo vệ xác thực và xem xét thu hồi phiên/quyền với phê duyệt. **(9)** Khả năng đẩy revocation, reauthentication và timeout của gateway. **(10)** Internet/DNS traffic đi trực tiếp từ endpoint có thể không xuất hiện tại VPN gateway.
+**(1)** `AUTH_SUCCESS` verifies one auth step; `SESSION_STARTED` records tunnel establishment per gateway semantics. **(2)** Could be a newly issued or replacement laptop; verify owner, MDM, MFA, and context. **(3)** Failures + MFA denied + unseen device success + out-of-role access form a linked signal chain. **(4)** Geo-IP accuracy, timing, proxy/CGNAT, device ID, token context, and prior sessions. **(5)** Use session ID/gateway/zone and time-bounded tunnel IP mapping. **(6)** No; deny indicates a policy block. **(7)** No; confirm byte direction and actual app data. **(8)** Verify account compromise per runbook, secure authentication, and revoke sessions/permissions with approval. **(9)** Gateway revocation push, reauthentication, and timeout mechanics. **(10)** Direct endpoint Internet/DNS traffic may never appear at the VPN gateway.
 
-## 19. Những hiểu lầm thường gặp
+## 19. Common misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
-| --- | --- |
-| “VPN được mã hóa thì không cần giám sát nữa.” | Vẫn cần quan sát xác thực, phiên, cấp quyền và hành vi sau giải mã ở điểm phù hợp. |
-| “Auth success là đã có tunnel và quyền truy cập mọi mạng nội bộ.” | Xác thực, thiết lập tunnel và authorization là các giai đoạn khác nhau. |
-| “Một RADIUS Start không có Stop nghĩa là attacker giữ phiên.” | Stop có thể bị mất/trễ; cần session table và timeout. |
-| “Số IKE CHILD_SA bằng số người dùng VPN.” | SA/rekey không luôn tương đương logical user session. |
-| “WireGuard handshake là người dùng đã MFA thành công.” | Peer handshake không tự là chứng cứ định danh/MFA; phụ thuộc hệ thống điều khiển. |
-| “Public IP thay đổi nghĩa là account đã bị chiếm.” | Roaming, CGNAT và proxy thường làm IP biến động. |
-| “Một quốc gia lạ trong geo-IP đủ để block chắc chắn.” | Geo-IP có sai số; cần kiểm tra thiết bị, nguồn và ngữ cảnh. |
-| “Hai phiên cùng user chắc chắn là gian lận.” | Có thể là reconnect hoặc nhiều thiết bị hợp lệ theo policy. |
-| “Không thấy DNS trong log VPN nghĩa là client không phân giải tên.” | Split tunnel, resolver khác hoặc DNS mã hóa có thể tạo điểm mù. |
-| “VPN gateway thấy mọi nội dung HTTPS.” | Tunnel kết thúc không tự giải mã TLS của ứng dụng bên trong. |
-| “Một flow bị deny chứng minh có tấn công.” | Deny có thể do policy, discovery hoặc lỗi client; phải triage. |
-| “Nhiều bytes out là đánh cắp dữ liệu.” | Cần xác minh hướng byte, hoạt động nghiệp vụ và application logs. |
-| “Vô hiệu hóa account luôn ngắt ngay phiên VPN.” | Phụ thuộc revocation, token, timeout và cơ chế disconnect của gateway. |
-| “Không có alert nghĩa là không có bất thường.” | Có thể thiếu log, sensor coverage hoặc rule phát hiện. |
-| “Chỉ cần xem IP tunnel hiện tại để truy vết sự kiện cũ.” | IP được tái sử dụng; phải đối chiếu khoảng thời gian và ngữ cảnh mạng. |
+| Misconception | Accurate understanding |
+|---|---|
+| "VPN is encrypted, so monitoring isn't needed." | Still need to observe auth, sessions, authorization, and post-decryption behavior at proper points. |
+| "Auth success means tunnel up and access to all internal networks." | Authentication, tunnel setup, and authorization are distinct stages. |
+| "RADIUS Start without Stop means an attacker kept the session." | Stop packets can drop/lag; check session tables and timeouts. |
+| "IKE CHILD_SA count equals VPN user count." | SAs/rekeys do not always correspond 1-to-1 with logical user sessions. |
+| "WireGuard handshake means user passed MFA." | Peer handshakes are not user identity/MFA proof; depends on control plane. |
+| "Public IP changed means account compromised." | Roaming, CGNAT, and proxies regularly shift public IPs. |
+| "An unfamiliar geo-IP country justifies an automatic hard block." | Geo-IP carries error; verify device, source, and context. |
+| "Two sessions for one user are definitely fraud." | May be a fast reconnect or policy-permitted multi-device usage. |
+| "No DNS in VPN logs means the client made no queries." | Split tunnel, alternate resolvers, or encrypted DNS create blind spots. |
+| "VPN gateway sees all HTTPS contents." | Terminating the VPN tunnel does not decrypt inner application TLS. |
+| "A denied flow proves an attack." | Denies can come from policy, discovery noise, or client bugs; triage first. |
+| "High bytes out equals data exfiltration." | Verify byte direction, business tasks, and application logs. |
+| "Disabling an account always drops active VPN sessions instantly." | Depends on revocation, tokens, timeouts, and gateway disconnect mechanics. |
+| "Zero alerts means zero anomalies." | May reflect missing logs, broken sensors, or missing detection rules. |
+| "Checking current tunnel IP suffices to trace old events." | IPs are reused; correlate exact time windows and network context. |
 
-## 20. Tổng kết
+## 20. Summary
 
-**Theo dõi phiên VPN** phải đi xa hơn việc đếm đăng nhập thành công. Một quy trình tốt liên kết **người dùng, thiết bị, nguồn kết nối, kết quả IdP/MFA, session/tunnel ID, IP được cấp, VPN policy, tài nguyên nội bộ đã truy cập và thời điểm phiên thay đổi/kết thúc**. Đó là cơ sở để phân biệt sự cố vận hành với hành vi đáng ngờ và xác định được những trường hợp cần phản ứng.
+**VPN session monitoring** must go beyond counting successful logins. A sound workflow links **user, device, connection source, IdP/MFA verdict, session/tunnel ID, assigned IP, VPN policy, accessed internal resources, and session changes/termination**. That foundation separates operational glitches from suspicious behavior and identifies cases needing response.
 
-Các use case có giá trị gồm **password spraying, MFA abuse, thiết bị mới không phù hợp policy, impossible travel có ngữ cảnh, session chồng lấn ngoài quyền, truy cập vượt phân đoạn và biến động dữ liệu bất thường**. Mỗi tín hiệu có thể bị ảnh hưởng bởi roaming, split tunneling, CGNAT, DNS mã hóa và log trễ; không được tự kết luận từ một trường dữ liệu duy nhất.
+High-value use cases include **password spraying, MFA abuse, non-compliant new devices, contextualized impossible travel, out-of-policy overlapping sessions, cross-segment probing, and anomalous data swings**. Every signal can be skewed by roaming, split tunneling, CGNAT, encrypted DNS, and delayed logs; never draw conclusions from a single field alone.
 
-Trong **SECURITY_NETWORK_SECURITY**, giám sát VPN là lớp kết nối **xác thực từ xa với firewall, phân đoạn, IDS/IPS, DNS, bảo mật endpoint và điều tra sự cố**. Thành công được đo bằng **độ phủ log, chất lượng tương quan, tỷ lệ cảnh báo có ích, khả năng thu hồi phiên thực sự và tác động tới người dùng hợp lệ**, với quyền riêng tư và quản trị thay đổi được bảo vệ.
+Within **SECURITY_NETWORK_SECURITY**, VPN monitoring connects **remote authentication with firewalls, segmentation, IDS/IPS, DNS, endpoint security, and incident investigation**. Success is measured by **log coverage, correlation accuracy, useful alert precision, genuine session revocation capability, and minimal disruption to legitimate users**, under protected privacy and change governance.
 
-### Tài liệu tham khảo
+### References
 
-- **NIST SP 800-46 Rev. 2 — Guide to Enterprise Telework, Remote Access, and Bring Your Own Device (BYOD) Security:** rủi ro truy cập từ xa và bảo vệ thiết bị.
-- **NIST SP 800-207 — Zero Trust Architecture:** nguyên tắc kiểm soát theo ngữ cảnh, tài nguyên và phiên.
-- **NIST SP 800-61 — Computer Security Incident Handling Guide:** cơ sở xây dựng quy trình phản ứng và điều tra sự cố.
-- **RFC 7296 — Internet Key Exchange Protocol Version 2 (IKEv2):** vòng đời IKE SA/CHILD_SA và bảo mật kết nối.
-- **RFC 4301 — Security Architecture for the Internet Protocol:** các khái niệm IPsec và security associations.
-- **RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3:** bảo vệ transport trong các giao thức sử dụng TLS.
-- **RFC 2866 — RADIUS Accounting:** sự kiện accounting và các bản ghi phiên liên quan.
-- **RFC 5737 — IPv4 Address Blocks Reserved for Documentation:** các dải IP minh họa trong bài.
-- **MITRE ATT&CK — Enterprise Matrix:** khung mô tả hành vi đối thủ để thiết kế use case phát hiện; không đồng nghĩa tự động có coverage.
+- **NIST SP 800-46 Rev. 2 — Guide to Enterprise Telework, Remote Access, and Bring Your Own Device (BYOD) Security:** remote access risks and device protection.
+- **NIST SP 800-207 — Zero Trust Architecture:** context-, resource-, and session-driven control principles.
+- **NIST SP 800-61 — Computer Security Incident Handling Guide:** foundation for incident response and investigative workflows.
+- **RFC 7296 — Internet Key Exchange Protocol Version 2 (IKEv2):** IKE SA/CHILD_SA lifecycle and connection security.
+- **RFC 4301 — Security Architecture for the Internet Protocol:** IPsec concepts and security associations.
+- **RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3:** transport protection in TLS-based protocols.
+- **RFC 2866 — RADIUS Accounting:** accounting events and related session records.
+- **RFC 5737 — IPv4 Address Blocks Reserved for Documentation:** illustrative IP ranges used in this lesson.
+- **MITRE ATT&CK — Enterprise Matrix:** adversary behavior framework for detection design; never implies automatic coverage.

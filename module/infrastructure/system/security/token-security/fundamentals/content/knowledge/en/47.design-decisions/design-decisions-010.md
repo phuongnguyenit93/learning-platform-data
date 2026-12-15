@@ -1,50 +1,50 @@
-# Chọn gateway enforcement hay service enforcement
+# Choosing gateway enforcement vs. service enforcement
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and objectives
 
-Trong một hệ thống API, access token có thể đi qua API gateway rồi tới nhiều service phía sau. Câu hỏi thiết kế là lớp nào chịu trách nhiệm xác minh token và thực thi quyền truy cập: gateway, từng service, hay kết hợp cả hai. Quyết định này ảnh hưởng trực tiếp tới ranh giới tin cậy, khả năng truy cập trực tiếp vào service, độ trễ, tính nhất quán của policy và mức độ thiệt hại khi một thành phần bị xâm nhập.
+In an API system, access tokens can pass through an API gateway before reaching multiple backend services. The design question is which layer is responsible for verifying tokens and enforcing access permissions: the gateway, each individual service, or a combination of both. This decision directly impacts trust boundaries, direct access to services, latency, policy consistency, and blast radius when a component is compromised.
 
-**Gateway enforcement** đặt một phần hoặc phần lớn việc xác thực và phân quyền tại gateway trước khi request đi vào backend. **Service enforcement** yêu cầu từng service tự xác minh token và quyết định quyền đối với tài nguyên mà service sở hữu. Trong thực tế, hệ thống thường cần nhiều điểm thực thi (Policy Enforcement Point — PEP), còn chính sách có thể được quản lý tập trung hoặc phân phối từ Policy Decision Point (PDP).
+**Gateway enforcement** places some or most authentication and authorization checks at the gateway before requests enter the backend. **Service enforcement** requires each service to verify tokens itself and make permission decisions for the resources it owns. In practice, systems often need multiple enforcement points (Policy Enforcement Point — PEP), while policies can be managed centrally or distributed from a Policy Decision Point (PDP).
 
-Trong nền tảng **Security Token Security Fundamentals**, quyết định này phải xét đồng thời JWT, opaque token, access token, refresh token, OAuth 2.0/OIDC, issuer, audience, scope, tenant context, thu hồi và phòng chống replay. Không thể quyết định chỉ dựa vào việc gateway có thể decode JWT hay service có thể nhận header người dùng. Cần xác định rõ thành phần nào được tin, API nào có thể bị gọi trực tiếp, và quyền nào chỉ service mới có đủ dữ liệu để quyết định.
+Within **Security Token Security Fundamentals**, this decision must consider JWTs, opaque tokens, access tokens, refresh tokens, OAuth 2.0/OIDC, issuers, audiences, scopes, tenant contexts, revocation, and replay prevention together. You cannot decide merely based on whether the gateway can decode a JWT or whether a service can read user headers. You must clearly determine which components are trusted, which APIs might be called directly, and which permissions only the service has enough data to decide.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt authentication, authorization, PEP và PDP.
-- So sánh mô hình gateway enforcement, service enforcement và hybrid enforcement.
-- Xác định threat model khi request đi qua gateway tới service.
-- Thiết kế việc chuyển tiếp access token, identity context và audience đúng cách.
-- Chọn nơi thực thi coarse-grained policy và fine-grained business policy.
-- Đưa ra quyết định kiến trúc dựa trên rủi ro, latency, khả năng vận hành và ownership.
-- Viết decision record cùng ma trận kiểm thử cho mô hình được chọn.
+- Distinguish authentication, authorization, PEP, and PDP.
+- Compare gateway enforcement, service enforcement, and hybrid enforcement models.
+- Identify the threat model when requests pass through a gateway to services.
+- Properly design forwarding of access tokens, identity contexts, and audiences.
+- Choose where to enforce coarse-grained policies and fine-grained business policies.
+- Make architectural decisions based on risk, latency, operability, and ownership.
+- Write a decision record along with a test matrix for the chosen model.
 
-## 2. Các khái niệm cần thống nhất
+## 2. Concepts to align on
 
-### 2.1. Authentication và authorization
+### 2.1. Authentication and authorization
 
-**Authentication** xác định caller là ai hoặc token được phát hành bởi issuer nào. Với JWT, resource server có thể xác minh chữ ký và claims. Với opaque token, resource server thường hỏi authorization server qua introspection hoặc dùng cơ chế trạng thái tương đương.
+**Authentication** determines who the caller is or which issuer issued the token. With JWTs, the resource server can verify the signature and claims. With opaque tokens, the resource server usually queries the authorization server via introspection or uses an equivalent state mechanism.
 
-**Authorization** quyết định caller có được thực hiện hành động trên tài nguyên cụ thể hay không. Một token hợp lệ không có nghĩa mọi request đều được phép. Quyết định có thể phụ thuộc scope, role, tenant, ownership, trạng thái tài nguyên, quan hệ giữa các đối tượng và policy nghiệp vụ.
+**Authorization** decides whether the caller is permitted to perform an action on a specific resource. A valid token does not mean every request is permitted. The decision can depend on scope, role, tenant, ownership, resource state, relationships between objects, and business policies.
 
-Ví dụ: token hợp lệ có scope `documents:read` chứng minh caller được cấp quyền đọc một loại tài nguyên. Service Documents vẫn cần kiểm tra tài liệu thuộc tenant nào, người dùng có quyền truy cập tài liệu đó không và tài liệu có đang ở trạng thái cho phép đọc không.
+For example: a valid token with scope `documents:read` proves the caller was granted permission to read a category of resources. The Documents Service still needs to check which tenant the document belongs to, whether the user has access to that specific document, and whether the document is in a readable state.
 
-### 2.2. PEP và PDP
+### 2.2. PEP and PDP
 
-- **Policy Enforcement Point (PEP):** thành phần chặn request, thu thập context cần thiết và thực thi quyết định allow/deny. Gateway và service đều có thể là PEP.
-- **Policy Decision Point (PDP):** thành phần đánh giá policy dựa trên subject, action, resource và environment rồi trả quyết định. PDP có thể là policy engine trung tâm hoặc logic nằm trong service.
-- **Policy Administration Point (PAP):** nơi quản trị, phê duyệt và phân phối policy nếu kiến trúc có tách vai trò này.
+- **Policy Enforcement Point (PEP):** the component that intercepts requests, gathers necessary context, and enforces the allow/deny decision. Both gateways and services can act as PEPs.
+- **Policy Decision Point (PDP):** the component that evaluates policies based on subject, action, resource, and environment, and returns a decision. The PDP can be a central policy engine or logic embedded inside the service.
+- **Policy Administration Point (PAP):** where policies are administered, approved, and distributed if the architecture separates this role.
 
-Không bắt buộc phải có một PDP từ xa. Điều quan trọng là xác định nơi policy được định nghĩa, nơi quyết định được tính và nơi request bị chặn. Nếu gateway và service có hai bộ policy khác nhau, cần quy định rõ policy nào có thẩm quyền cho từng loại quyết định.
+A remote PDP is not mandatory. What matters is identifying where policies are defined, where decisions are computed, and where requests are blocked. If the gateway and service maintain two different policy sets, clearly specify which policy holds authority for each type of decision.
 
-### 2.3. Gateway và service
+### 2.3. Gateway and service
 
-**API gateway** là điểm vào API thường xử lý routing, TLS termination, rate limiting, WAF, request normalization, authentication và một phần authorization. Gateway có thể phục vụ nhiều nhóm API và nhiều backend.
+**API gateway** is the API entry point typically handling routing, TLS termination, rate limiting, WAF, request normalization, authentication, and partial authorization. A gateway can serve multiple API groups and multiple backends.
 
-**Service** là thành phần sở hữu nghiệp vụ và dữ liệu. Service hiểu cấu trúc tài nguyên, tenant, trạng thái đối tượng và các quy tắc nghiệp vụ chi tiết. Service có thể được gọi từ gateway, message consumer, batch job, service khác hoặc luồng nội bộ.
+**Service** is the component that owns business logic and data. The service understands resource structure, tenants, object states, and detailed business rules. Services can be called from gateways, message consumers, batch jobs, other services, or internal flows.
 
-## 3. Ranh giới tin cậy và câu hỏi trước khi chọn
+## 3. Trust boundaries and questions before choosing
 
-Trước khi quyết định, hãy vẽ đường đi thực tế của request và xác định tất cả đường vào service:
+Before deciding, map the actual request paths and identify every entry point to the service:
 
 ```mermaid
 flowchart LR
@@ -58,24 +58,24 @@ flowchart LR
     S2 --> D2[(Documents Data)]
 ```
 
-Hãy trả lời các câu hỏi:
+Answer these questions:
 
-1. Service có thể truy cập từ Internet, mạng nội bộ, service mesh, job hoặc consumer nào?
-2. Có thể bỏ qua gateway bằng DNS nội bộ, load balancer, port service, debug endpoint hoặc đường quản trị không?
-3. Ai sở hữu dữ liệu và policy nghiệp vụ của từng service?
-4. Token có audience dành cho gateway, backend service hay cả hai?
-5. Gateway có đủ dữ liệu để quyết định quyền trên từng object và tenant không?
-6. Service có thể được gọi bởi workload không có browser/user token không?
-7. Khi issuer, JWKS hoặc introspection endpoint lỗi, mỗi lớp sẽ xử lý thế nào?
-8. Có yêu cầu audit chỉ ra service nào đã chấp nhận hoặc từ chối hành động không?
+1. Can the service be accessed from the Internet, internal networks, service mesh, jobs, or consumers?
+2. Can the gateway be bypassed via internal DNS, load balancers, service ports, debug endpoints, or admin paths?
+3. Who owns each service's data and business policies?
+4. Is the token's audience intended for the gateway, backend services, or both?
+5. Does the gateway possess sufficient data to decide permissions per object and tenant?
+6. Can the service be called by workloads that lack a browser/user token?
+7. When the issuer, JWKS, or introspection endpoint fails, how will each layer behave?
+8. Is there an audit requirement identifying which service allowed or denied an action?
 
-Nếu chưa xác định được các đường vào service, chưa thể kết luận gateway là ranh giới thực thi duy nhất. Một service chỉ được bảo vệ bởi gateway khi mọi đường tới service thực sự đi qua gateway và backend không thể bị gọi bằng một đường khác ngoài dự kiến.
+If all entry paths to a service have not been identified, you cannot conclude the gateway is the sole enforcement boundary. A service is only protected by a gateway when all paths to the service truly go through the gateway and the backend cannot be called via an unintended path.
 
-## 4. Mô hình A — Gateway enforcement
+## 4. Model A — Gateway enforcement
 
-Trong mô hình này, gateway xác minh access token và thực thi các policy dùng chung trước khi chuyển request tới backend. Service có thể nhận request đã được gateway xác thực và dùng identity context đã được thiết lập theo một giao thức nội bộ đáng tin cậy.
+In this model, the gateway verifies access tokens and enforces shared policies before forwarding requests to backends. Services can receive gateway-authenticated requests and consume established identity context over a trusted internal protocol.
 
-### 4.1. Luồng xử lý
+### 4.1. Processing flow
 
 ```mermaid
 sequenceDiagram
@@ -85,50 +85,50 @@ sequenceDiagram
     participant A as Authorization Server
     participant S as Backend Service
     C->>G: API request + access token
-    G->>G: Parse và validate token
-    opt Opaque token hoặc cần kiểm tra trạng thái
-        G->>A: Introspection / trạng thái token
+    G->>G: Parse and validate token
+    opt Opaque token or state check needed
+        G->>A: Introspection / token status
         A-->>G: active + metadata
     end
-    G->>G: Kiểm tra issuer, audience, expiry, scope và route policy
-    alt Không hợp lệ / không đủ quyền
-        G-->>C: 401 hoặc 403
-    else Được phép qua gateway
+    G->>G: Check issuer, audience, expiry, scope, and route policy
+    alt Invalid / insufficient permissions
+        G-->>C: 401 or 403
+    else Permitted past gateway
         G->>S: Forward request + trusted identity context
-        S->>S: Thực thi nghiệp vụ
+        S->>S: Execute business logic
         S-->>G: Response
         G-->>C: Response
     end
 ```
 
-Gateway có thể xác minh chữ ký JWT, `iss`, `aud`, `exp`, `nbf`, token type và scope; hoặc gọi introspection với opaque token. Sau đó gateway kiểm tra policy ở mức route, API product, client, nhóm quyền hoặc quota.
+The gateway can verify JWT signatures, `iss`, `aud`, `exp`, `nbf`, token type, and scope; or call introspection for opaque tokens. The gateway then enforces policies at the route, API product, client, permission group, or quota level.
 
-### 4.2. Ưu điểm
+### 4.2. Advantages
 
-- Một điểm cấu hình chung cho TLS, authentication, rate limiting và các policy coarse-grained.
-- Giảm việc lặp lại cấu hình issuer, JWKS, introspection và thuật toán ở nhiều service.
-- Có thể từ chối request sớm trước khi backend tiêu tốn tài nguyên.
-- Dễ áp dụng chính sách thống nhất cho API public và partner.
-- Có một nơi tập trung để đo tỷ lệ token invalid, request bị chặn và traffic theo client.
+- Single common configuration point for TLS, authentication, rate limiting, and coarse-grained policies.
+- Reduces duplication of issuer, JWKS, introspection, and algorithm configuration across many services.
+- Can reject requests early before backends consume resources.
+- Easy to enforce uniform policies for public and partner APIs.
+- Provides a central place to measure invalid token rates, blocked requests, and traffic per client.
 
-### 4.3. Giới hạn và rủi ro
+### 4.3. Limitations and risks
 
-- Gateway có thể trở thành điểm lỗi tập trung và điểm có quyền quá rộng.
-- Nếu service có thể bị gọi trực tiếp, attacker có thể bypass policy ở gateway.
-- Gateway thường không sở hữu đầy đủ thông tin để kiểm tra object-level authorization, tenant membership hoặc trạng thái nghiệp vụ.
-- Nếu backend tin header như `X-User`, `X-Role` hoặc `X-Tenant` mà không xác thực nguồn gửi, client có thể giả mạo identity context.
-- Policy ở gateway có thể không bao phủ message consumer, scheduled job, internal RPC hoặc service-to-service call.
-- Gateway có thể tạo cảm giác token đã được xác minh toàn diện dù mới chỉ kiểm tra route-level scope.
+- The gateway can become a central point of failure and an overly privileged component.
+- If a service can be called directly, an attacker can bypass gateway policies.
+- Gateways typically lack complete information to check object-level authorization, tenant membership, or business state.
+- If backends trust headers like `X-User`, `X-Role`, or `X-Tenant` without authenticating the sender, clients can spoof identity context.
+- Gateway policies may not cover message consumers, scheduled jobs, internal RPCs, or service-to-service calls.
+- Gateways can create a false sense that tokens are fully verified even when only route-level scopes were checked.
 
-### 4.4. Khi nào phù hợp?
+### 4.4. When is it suitable?
 
-Gateway enforcement phù hợp khi cần kiểm soát thống nhất tại edge, backend thực sự chỉ nhận traffic từ gateway, các quyết định chủ yếu là coarse-grained và service vẫn kiểm soát nghiệp vụ cốt lõi. Mô hình gateway-only chỉ nên dùng khi đã chứng minh mọi đường vào backend đều được bảo vệ, identity context được xác thực và rủi ro bypass có thể chấp nhận.
+Gateway enforcement fits when uniform edge controls are needed, backends genuinely accept traffic only from the gateway, decisions are primarily coarse-grained, and services still govern core business logic. A gateway-only model should only be used when it is proven that all backend entry paths are protected, identity context is authenticated, and bypass risks are acceptable.
 
-## 5. Mô hình B — Service enforcement
+## 5. Model B — Service enforcement
 
-Trong mô hình này, mỗi service đóng vai trò resource server/PEP và tự xác minh token hoặc identity assertion được cấp cho service. Gateway có thể vẫn thực hiện routing, WAF và rate limiting, nhưng service không dựa hoàn toàn vào việc gateway đã xác thực request.
+In this model, each service acts as a resource server/PEP and independently verifies tokens or identity assertions issued for it. The gateway may still handle routing, WAF, and rate limiting, but the service does not rely solely on the gateway having authenticated the request.
 
-### 5.1. Luồng xử lý
+### 5.1. Processing flow
 
 ```mermaid
 sequenceDiagram
@@ -139,48 +139,48 @@ sequenceDiagram
     participant A as Authorization Server
     C->>G: API request + access token
     G->>G: Routing, TLS, rate limit
-    G->>S: Forward token theo audience/policy
-    S->>S: Validate signature hoặc token profile
+    G->>S: Forward token per audience/policy
+    S->>S: Validate signature or token profile
     opt Opaque token
         S->>A: Introspection
         A-->>S: active + metadata
     end
-    S->>S: Validate claims và authorization nghiệp vụ
+    S->>S: Validate claims and business authorization
     alt Deny
-        S-->>G: 401 hoặc 403
+        S-->>G: 401 or 403
         G-->>C: Error response
     else Allow
-        S->>S: Thực hiện nghiệp vụ
+        S->>S: Execute business logic
         S-->>G: Response
         G-->>C: Response
     end
 ```
 
-Mỗi service cấu hình trust riêng: issuer được phép, audience của service, thuật toán, JWKS/introspection, clock skew, token type, scope và policy nghiệp vụ. Service kiểm tra quyền trên tài nguyên trước khi thực hiện side effect.
+Each service configures its own trust: allowed issuers, the service's audience, algorithms, JWKS/introspection, clock skew, token type, scope, and business policies. The service checks resource permissions before executing side effects.
 
-### 5.2. Ưu điểm
+### 5.2. Advantages
 
-- Service tự bảo vệ dữ liệu và nghiệp vụ ngay tại nơi sở hữu chúng.
-- Có thể áp dụng object-level, tenant-level và relationship-based authorization.
-- Các đường gọi nội bộ, message consumer hoặc direct service call có thể dùng cùng policy nếu identity context được truyền đúng.
-- Giảm phụ thuộc vào gateway như một điểm tin cậy duy nhất.
-- Service có thể yêu cầu audience và scope chuyên biệt, giới hạn token bị dùng nhầm giữa API.
+- Services protect data and business logic right where they are owned.
+- Supports object-level, tenant-level, and relationship-based authorization.
+- Internal calls, message consumers, or direct service calls can apply the same policies if identity context is properly propagated.
+- Reduces dependence on the gateway as a single point of trust.
+- Services can require dedicated audiences and scopes, limiting token misuse across APIs.
 
-### 5.3. Giới hạn và rủi ro
+### 5.3. Limitations and risks
 
-- Cấu hình issuer, JWKS, introspection, key cache và token validator có thể bị lặp lại.
-- Các service có thể triển khai policy không đồng nhất hoặc dùng phiên bản thư viện khác nhau.
-- Tăng chi phí CPU/network, đặc biệt khi nhiều service cùng introspect một opaque token.
-- Việc thay đổi trust policy, thuật toán hoặc issuer có thể cần rollout trên nhiều service.
-- Nếu mỗi service tự tạo cách parse/validate token, dễ xuất hiện lỗi bảo mật khác nhau.
+- Configuration of issuers, JWKS, introspection, key caches, and token validators can be duplicated.
+- Services may implement inconsistent policies or run different library versions.
+- Increases CPU/network cost, especially when multiple services introspect the same opaque token.
+- Changing trust policies, algorithms, or issuers may require rolling out across many services.
+- If each service writes its own token parsing/validation logic, inconsistent security bugs easily emerge.
 
-### 5.4. Khi nào phù hợp?
+### 5.4. When is it suitable?
 
-Service enforcement phù hợp khi backend có thể được gọi từ nhiều đường, mỗi service sở hữu policy nghiệp vụ riêng, dữ liệu có độ nhạy cao hoặc hệ thống theo kiến trúc zero trust. Mô hình này đặc biệt quan trọng với API nội bộ có object-level authorization và service-to-service call.
+Service enforcement fits when backends can be invoked through multiple channels, each service owns distinct business policies, data is highly sensitive, or the system follows a zero-trust architecture. This model is especially critical for internal APIs with object-level authorization and service-to-service calls.
 
-## 6. Mô hình C — Hybrid enforcement
+## 6. Model C — Hybrid enforcement
 
-Hybrid đặt kiểm soát ở cả gateway và service. Gateway thực thi các policy chung ở edge; service tiếp tục xác minh token/identity và thực thi quyền nghiệp vụ trên tài nguyên.
+Hybrid places controls at both the gateway and services. The gateway enforces common policies at the edge; services continue verifying tokens/identity and enforcing business permissions on resources.
 
 ```mermaid
 flowchart TD
@@ -193,162 +193,162 @@ flowchart TD
     G --> C
 ```
 
-### 6.1. Phân công trách nhiệm
+### 6.1. Division of responsibilities
 
-| Kiểm soát | Gateway | Service |
+| Control | Gateway | Service |
 | --- | --- | --- |
-| TLS termination, WAF, request size | Chủ yếu | Có thể yêu cầu mTLS từ gateway tới backend. |
-| Xác minh access token ở edge | Thường có | Vẫn xác minh token hoặc trust assertion phù hợp. |
-| Issuer/audience/token type | Kiểm tra token dùng ở edge | Kiểm tra audience và profile dành cho service. |
-| Rate limit theo client/IP/API | Chủ yếu | Có thể thêm quota nghiệp vụ. |
-| Route-level scope | Có thể từ chối sớm | Kiểm tra lại quyền thực sự cần cho hành động. |
-| Object-level authorization | Không nên là nơi duy nhất | Chủ yếu do service sở hữu tài nguyên thực thi. |
-| Tenant isolation | Có thể kiểm tra tenant claim cơ bản | Xác minh tenant membership và tài nguyên thuộc tenant. |
-| Service-to-service identity | Kiểm tra ingress | Xác minh workload identity hoặc token dành cho service. |
-| Audit quyết định nghiệp vụ | Log edge decision | Ghi quyết định trên tài nguyên và side effect. |
+| TLS termination, WAF, request size | Primary | May require mTLS from gateway to backend. |
+| Edge access token verification | Common | Still verifies matching token or trust assertion. |
+| Issuer/audience/token type | Checks token used at edge | Checks audience and profile intended for the service. |
+| Rate limiting by client/IP/API | Primary | Can add business quotas. |
+| Route-level scope | Can reject early | Re-checks exact permissions needed for the action. |
+| Object-level authorization | Should not be sole enforcer | Primarily enforced by the service owning the resource. |
+| Tenant isolation | Can check basic tenant claim | Verifies tenant membership and that resource belongs to tenant. |
+| Service-to-service identity | Checks ingress | Verifies workload identity or service-targeted token. |
+| Auditing business decisions | Logs edge decisions | Records decisions on resources and side effects. |
 
-### 6.2. Vì sao hybrid thường là lựa chọn mặc định tốt?
+### 6.2. Why is hybrid usually a strong default?
 
-Gateway giảm traffic không hợp lệ và chuẩn hóa các kiểm soát chung. Service vẫn là lớp có thẩm quyền cuối cùng đối với dữ liệu và hành động mà nó sở hữu. Khi gateway bị cấu hình sai hoặc có một đường gọi nội bộ khác, service vẫn có thể từ chối token không hợp lệ hoặc hành động không được phép.
+The gateway filters out invalid traffic and standardizes common controls. The service remains the final authority over the data and actions it owns. When the gateway is misconfigured or an alternate internal call path exists, the service can still reject invalid tokens or unauthorized actions.
 
-Hybrid không có nghĩa là sao chép toàn bộ policy ở hai nơi. Cần phân ranh rõ: gateway xử lý coarse-grained controls; service xử lý fine-grained authorization. Nếu cả hai cùng quyết định một quyền nghiệp vụ nhưng dùng dữ liệu khác nhau, kết quả có thể mâu thuẫn và khó điều tra.
+Hybrid does not mean duplicating every policy in two places. Draw a clean boundary: the gateway handles coarse-grained controls; the service handles fine-grained authorization. If both decide the same business permission using different data, outcomes can conflict and become hard to debug.
 
-## 7. Thiết kế token và identity context khi chuyển tiếp
+## 7. Designing tokens and identity context when forwarding
 
-Đây là phần thường bị bỏ sót khi chọn enforcement. Gateway xác minh token xong không có nghĩa có thể gửi mọi dữ liệu nhận dạng tùy ý tới backend.
+This is frequently overlooked when choosing enforcement. The gateway verifying a token does not mean it can send arbitrary identity data downstream.
 
-### 7.1. Chuyển tiếp access token gốc
+### 7.1. Forwarding the original access token
 
-Chỉ forward access token gốc khi token được phát hành cho audience phù hợp với service nhận. Nếu token có `aud` chỉ dành cho gateway, backend service không nên chấp nhận token đó như token dành cho mình. Nếu nhiều service cùng chấp nhận một audience quá rộng, việc token bị lộ ở một service có thể mở rộng phạm vi truy cập.
+Only forward the original access token when the token was issued for an audience matching the receiving service. If the token's `aud` is only for the gateway, backend services should not accept it as a token meant for them. If multiple services accept an overly broad audience, token exposure at one service widens the accessible surface.
 
-Quy tắc:
+Rules:
 
-- Không forward ID token hoặc refresh token tới resource server.
-- Không forward bearer token tới service không nằm trong intended audience/resource.
-- Không biến token của client thành credential service-to-service mà không có ràng buộc phù hợp.
-- Dùng TLS, và cân nhắc mTLS giữa gateway và backend.
-- Service vẫn kiểm tra `iss`, `aud`, expiry, token type, chữ ký và scope theo policy của mình.
+- Never forward ID tokens or refresh tokens to resource servers.
+- Never forward bearer tokens to services outside the intended audience/resource.
+- Never turn a client token into a service-to-service credential without proper bindings.
+- Use TLS, and consider mTLS between the gateway and backends.
+- Services still check `iss`, `aud`, expiry, token type, signature, and scope per their policies.
 
 ### 7.2. Token exchange / on-behalf-of
 
-Khi gateway hoặc backend cần gọi service khác với quyền đại diện người dùng, cân nhắc OAuth 2.0 Token Exchange (RFC 8693) hoặc cơ chế delegation tương đương. Authorization server có thể cấp token mới với audience/resource và scope giới hạn cho downstream service.
+When a gateway or backend needs to call another service with user-delegated permissions, consider OAuth 2.0 Token Exchange (RFC 8693) or an equivalent delegation mechanism. The authorization server can mint a new token with audience/resource and scope restricted to the downstream service.
 
-Ví dụ:
+Example:
 
 ```text
 Client access token (aud = api-gateway)
              |
              v
-Gateway xác minh token và xác định cần gọi Documents API
+Gateway verifies token and determines Documents API call is needed
              |
              v
-Token exchange / delegation tại Authorization Server
+Token exchange / delegation at Authorization Server
              |
              v
 Downstream token (aud = documents-api, scope = documents:read)
              |
              v
-Documents Service xác minh token và kiểm tra quyền trên document
+Documents Service verifies token and checks document permissions
 ```
 
-Token exchange không tự động cấp thêm quyền. AS phải áp dụng delegation policy, giới hạn audience/scope và giữ quan hệ actor/subject theo profile được dùng. Service cần hiểu token đại diện user hay workload, và không được nhầm `act`/actor context với subject của người dùng.
+Token exchange does not automatically grant additional permissions. The AS must enforce delegation policies, limit audience/scope, and preserve actor/subject relationships per the profile used. Services must understand whether a token represents a user or a workload, and must not confuse `act`/actor context with the user subject.
 
-### 7.3. Forward identity context qua header
+### 7.3. Forwarding identity context via headers
 
-Một số hệ thống gateway forward `X-Authenticated-User`, `X-User-Id`, `X-Roles` hoặc `X-Tenant-Id`. Đây là dữ liệu có thể bị giả mạo nếu service nhận trực tiếp request từ client hoặc từ workload không được tin.
+Some gateway architectures forward `X-Authenticated-User`, `X-User-Id`, `X-Roles`, or `X-Tenant-Id`. This data can be spoofed if a service receives requests directly from clients or untrusted workloads.
 
-Nếu dùng identity header:
+If using identity headers:
 
-1. Gateway phải xóa mọi header cùng tên do client gửi trước khi tạo giá trị nội bộ.
-2. Backend chỉ nhận request qua gateway hoặc kênh có xác thực workload như mTLS/service identity.
-3. Network policy/firewall/service mesh phải ngăn đường bypass không được phép.
-4. Service phải xác minh danh tính gateway hoặc chữ ký của assertion/context theo thiết kế.
-5. Header chỉ mang dữ liệu cần thiết; không chuyển toàn bộ JWT claims mặc định.
-6. Tenant và resource authorization vẫn được service kiểm tra bằng dữ liệu có thẩm quyền.
+1. The gateway must strip any same-named headers sent by the client before generating internal values.
+2. Backends only accept requests through the gateway or channels with workload authentication such as mTLS/service identity.
+3. Network policies/firewalls/service meshes must block unauthorized bypass paths.
+4. Services must verify the gateway's identity or the signature of the assertion/context by design.
+5. Headers carry only necessary data; do not pass all JWT claims by default.
+6. Tenant and resource authorization are still checked by the service against authoritative data.
 
-Không dùng một header thông thường như `X-User-Role: admin` làm bằng chứng quyền nếu nguồn gửi chưa được xác thực. Nếu identity context được ký, cần quản lý key, audience, expiry, replay protection và rotation tương tự một assertion bảo mật khác.
+Never use a plain header like `X-User-Role: admin` as proof of authorization if the sender is unauthenticated. If identity context is signed, you must manage keys, audiences, expiry, replay protection, and rotation just like any other security assertion.
 
-## 8. JWT, opaque token và nơi thực hiện validation
+## 8. JWT, opaque tokens, and where validation happens
 
-### 8.1. JWT access token
+### 8.1. JWT access tokens
 
-Gateway hoặc service xác minh JWT cần kiểm tra tối thiểu:
+A gateway or service verifying JWTs must check at minimum:
 
-- Chữ ký bằng key thuộc issuer tin cậy và thuật toán nằm trong allowlist.
-- `iss` khớp issuer đã cấu hình.
-- `aud` bao gồm resource server đang xử lý request.
-- `exp` chưa hết hạn và `nbf` đã có hiệu lực; clock skew có giới hạn.
-- Token type/profile phù hợp với access token API.
-- Scope/role và các claim cần thiết cho authorization.
+- Signature using a key from a trusted issuer and an allowlisted algorithm.
+- `iss` matches configured issuer.
+- `aud` includes the resource server handling the request.
+- `exp` is unexpired and `nbf` is effective; clock skew is bounded.
+- Token type/profile matches API access tokens.
+- Scope/roles and claims required for authorization.
 
-Decode JWT không phải validate JWT. Không cấp authentication chỉ vì parse được header/payload. Không tải `jku` hoặc `x5u` tùy ý từ token để tạo trust mới.
+Decoding a JWT is not validating a JWT. Never grant authentication merely because headers/payload parse cleanly. Never fetch arbitrary `jku` or `x5u` URLs from a token to establish new trust.
 
-### 8.2. Opaque access token
+### 8.2. Opaque access tokens
 
-Opaque token thường cần introspection. Nếu gateway gọi introspection và service cũng gọi, một request có thể tạo nhiều round trip tới AS. Có thể tối ưu bằng cache an toàn, nhưng TTL phải phù hợp expiry và revocation SLA.
+Opaque tokens usually require introspection. If both the gateway and services call introspection, one request can trigger multiple round trips to the AS. This can be optimized with safe caching, provided TTL stays within expiry and revocation SLAs.
 
-Các lựa chọn:
+Options:
 
-- Gateway introspect rồi service cũng introspect: bảo vệ độc lập tốt hơn nhưng tăng tải/latency.
-- Gateway introspect, service nhận một assertion nội bộ có chữ ký và audience dành cho service: giảm introspection lặp lại nhưng tăng trách nhiệm quản lý trust assertion.
-- Service introspect trực tiếp: service có quyền truy cập AS và tự quyết định token state.
+- Gateway introspects and services also introspect: stronger independent defense, higher load/latency.
+- Gateway introspects, and services receive a signed internal assertion with service-specific audience: avoids repeated introspection while adding trust assertion management responsibilities.
+- Services introspect directly: services have access to the AS and decide token state themselves.
 
-Cache không được biến lỗi introspection thành `active=true`. Khi AS không khả dụng, quyết định phải tuân theo fail-closed policy đã xác định; ngoại lệ dùng cache chỉ được phép trong giới hạn rõ ràng và có thể kiểm toán.
+Caching must never turn an introspection error into `active=true`. When the AS is unavailable, decisions must follow the defined fail-closed policy; cache exceptions are permitted only within explicit, auditable bounds.
 
-### 8.3. Revocation và key rotation
+### 8.3. Revocation and key rotation
 
-Với JWT tự xác minh, resource server có thể không biết token đã bị revoke trước `exp` nếu không có denylist, introspection, session version hoặc cơ chế tương đương. Gateway kiểm tra revocation không bảo vệ backend nếu backend chấp nhận token độc lập mà không có trạng thái cập nhật.
+With self-verified JWTs, resource servers may not know a token was revoked before `exp` without a denylist, introspection, session version, or equivalent mechanism. The gateway checking revocation does not protect a backend if the backend accepts tokens independently without updated state.
 
-Với opaque token, introspection thường cho phép nhận biết trạng thái active tại AS. Nếu cache ở nhiều lớp, cần đo và kiểm soát thời gian propagation. Khi JWKS key rotation, cả gateway lẫn service phải cập nhật key set theo overlap policy; không giả định một lớp cập nhật là lớp kia cũng cập nhật.
+With opaque tokens, introspection usually reflects active state at the AS. When caching across multiple layers, measure and control propagation latency. During JWKS key rotation, both the gateway and services must update key sets under the overlap policy; do not assume one layer updating means the other layer updated too.
 
-## 9. Coarse-grained và fine-grained authorization
+## 9. Coarse-grained vs. fine-grained authorization
 
-Một cách phân chia trách nhiệm hữu ích:
+A useful division of responsibilities:
 
-| Quyết định | Ví dụ | Nơi phù hợp |
+| Decision | Example | Suitable place |
 | --- | --- | --- |
-| Edge/client admission | Client đã đăng ký? Token có hợp lệ? API product có được dùng? | Gateway và/hoặc service. |
-| Route-level permission | Token có scope `orders:read` để gọi route đọc đơn hàng? | Gateway có thể từ chối sớm; service vẫn kiểm tra action cụ thể. |
-| Object-level permission | User A có được đọc document 123? | Service sở hữu document. |
-| Tenant isolation | Document có thuộc tenant trong context đã xác minh? | Service/data access layer. |
-| State transition | Đơn hàng đã giao có được hủy? | Service nghiệp vụ. |
-| Delegation | Service A có được gọi Service B thay mặt user? | Authorization server/token exchange và service nhận token. |
-| Workload permission | Batch worker có quyền chạy job? | Service xác minh workload identity hoặc service token. |
+| Edge/client admission | Is client registered? Is token valid? Is API product permitted? | Gateway and/or service. |
+| Route-level permission | Does token have scope `orders:read` to call order-read routes? | Gateway can reject early; service still checks the specific action. |
+| Object-level permission | May User A read document 123? | Service owning the document. |
+| Tenant isolation | Does document belong to the verified context's tenant? | Service/data access layer. |
+| State transition | Can a shipped order be canceled? | Business service. |
+| Delegation | May Service A call Service B on behalf of the user? | Authorization server/token exchange and receiving service. |
+| Workload permission | Is the batch worker allowed to run the job? | Service verifying workload identity or service token. |
 
-Nếu gateway truy vấn database nghiệp vụ để quyết định object ownership, gateway đang hấp thụ logic và coupling của service. Điều này thường làm policy khó duy trì và tạo nguy cơ sai lệch dữ liệu. Hãy để service sở hữu quyết định phụ thuộc dữ liệu nội bộ.
+If the gateway queries business databases to decide object ownership, the gateway is absorbing service logic and coupling. This usually makes policies hard to maintain and risks data inconsistency. Let services own decisions that depend on internal data.
 
-## 10. Ma trận quyết định
+## 10. Decision matrix
 
-Đánh giá các yếu tố dưới đây cho từng API domain, không nhất thiết chọn một mô hình duy nhất cho toàn hệ thống.
+Evaluate these factors per API domain; you do not have to pick a single model across the entire system.
 
-| Tiêu chí | Gateway enforcement | Service enforcement | Hybrid |
+| Criterion | Gateway enforcement | Service enforcement | Hybrid |
 | --- | --- | --- | --- |
-| Một điểm vào được kiểm soát tuyệt đối | Phù hợp | Không bắt buộc | Phù hợp |
-| Service có đường gọi trực tiếp/nội bộ | Rủi ro nếu không có kiểm soát khác | Phù hợp | Phù hợp |
-| Quyền phụ thuộc object/tenant/business state | Gateway khó đủ context | Phù hợp | Phù hợp nhất khi gateway lọc sớm, service quyết định cuối. |
-| Nhiều service và nhiều issuer | Dễ tập trung cấu hình | Cần chuẩn hóa thư viện/policy | Tập trung trust chung, service giữ audience/policy riêng. |
-| Opaque token introspection latency | Một lần ở gateway | Mỗi service có thể gọi riêng | Cần cache/assertion/delegation để tránh round trip thừa. |
-| Service-to-service và background jobs | Gateway không bao phủ tự nhiên | Phù hợp | Phù hợp với identity cho từng workload. |
-| Tính độc lập khi gateway lỗi/cấu hình sai | Backend có thể thiếu lớp bảo vệ | Service vẫn có thể tự bảo vệ | Service giữ enforcement cốt lõi. |
-| Độ phức tạp policy | Ít điểm thực thi hơn nhưng gateway dễ phình nghiệp vụ. | Nhiều điểm triển khai cần governance. | Cần ranh giới trách nhiệm rõ. |
+| Strictly controlled single entry point | Suitable | Not required | Suitable |
+| Service has direct/internal call paths | Risky without other controls | Suitable | Suitable |
+| Permissions depend on object/tenant/business state | Gateway lacks sufficient context | Suitable | Best fit when gateway filters early and service makes final decision. |
+| Many services and many issuers | Easy to centralize config | Requires standardizing libraries/policies | Centralize shared trust; services keep dedicated audiences/policies. |
+| Opaque token introspection latency | Once at gateway | Each service may call separately | Requires cache/assertion/delegation to avoid redundant round trips. |
+| Service-to-service and background jobs | Not naturally covered by gateway | Suitable | Suitable with per-workload identities. |
+| Independence when gateway fails/misconfigured | Backend may lack defense layer | Service can still defend itself | Service retains core enforcement. |
+| Policy complexity | Fewer enforcement points, though gateway risks business bloat. | Many deployment points requiring governance. | Requires clear responsibility boundaries. |
 
-### 10.1. Chọn theo mức rủi ro
+### 10.1. Choosing by risk level
 
-**Gateway-only** có thể cân nhắc cho API đơn giản, dữ liệu ít nhạy cảm, không có đường bypass và không có quyết định object-level. Phải có bằng chứng network isolation, header sanitization và cơ chế identity propagation đáng tin.
+**Gateway-only** can be considered for simple APIs, low-sensitivity data, zero bypass paths, and no object-level decisions. Must have proof of network isolation, header sanitization, and reliable identity propagation.
 
-**Service-only** có thể phù hợp với service nội bộ được gọi qua nhiều kênh, có resource server middleware chuẩn hóa và gateway không phải ranh giới bảo mật chính. Gateway vẫn nên xử lý edge controls như WAF/rate limit khi cần.
+**Service-only** can suit internal services called through multiple channels, with standardized resource server middleware, where the gateway is not the primary security boundary. The gateway should still handle edge controls like WAF/rate limiting when needed.
 
-**Hybrid** thường phù hợp với nền tảng API có nhiều service, nhiều loại caller và dữ liệu nghiệp vụ cần bảo vệ. Gateway thực thi policy chung; service xác minh token/audience và quyết định quyền cuối cùng trên tài nguyên.
+**Hybrid** usually fits API platforms with multiple services, diverse caller types, and business data needing protection. The gateway enforces shared policies; services verify tokens/audiences and make final resource permission decisions.
 
-### 10.2. Ví dụ bảng chấm điểm
+### 10.2. Example scoring rubric
 
-Nhóm kiến trúc có thể chấm mỗi tiêu chí từ 1 đến 5 theo trọng số của tổ chức. Ví dụ: mức độ nhạy cảm dữ liệu 25%, khả năng bypass 20%, nhu cầu object/tenant authorization 20%, số loại caller 15%, latency/chi phí introspection 10%, năng lực vận hành policy 10%. Điểm số không thay thế threat modeling; một tiêu chí rủi ro nghiêm trọng có thể loại bỏ gateway-only dù tổng điểm cao.
+The architecture team can score each criterion from 1 to 5 according to organizational weights. For example: data sensitivity 25%, bypass likelihood 20%, object/tenant authorization needs 20%, caller diversity 15%, introspection latency/cost 10%, policy operational capacity 10%. Scores do not replace threat modeling; a single critical risk criterion can disqualify gateway-only despite a high total score.
 
-## 11. Ví dụ triển khai với Spring Security
+## 11. Implementation example with Spring Security
 
-### 11.1. Service tự xác minh JWT
+### 11.1. Service verifying JWT itself
 
-Một resource server Spring Security có thể cấu hình issuer và audience để xác minh token tại service. Ví dụ minh họa cấu hình, cần điều chỉnh theo phiên bản Spring Security và profile token của hệ thống:
+A Spring Security resource server can configure issuer and audience to verify tokens at the service. Illustrative configuration example, to be adjusted for your Spring Security version and token profile:
 
 ```java
 @Bean
@@ -371,75 +371,75 @@ JwtDecoder jwtDecoder() {
 }
 ```
 
-Đoạn code chỉ minh họa issuer/audience validation. Cấu hình thực tế còn cần allowlist thuật toán/key type, token type/profile, scope mapping, clock skew và policy phù hợp. Không dùng decoder mặc định mà không xác minh audience nếu API yêu cầu audience riêng.
+This snippet illustrates only issuer/audience validation. Real configurations also need algorithm/key-type allowlists, token type/profile checks, scope mapping, clock skew, and matching policies. Never use a default decoder without audience verification if the API requires a dedicated audience.
 
-### 11.2. Gateway lọc scope ở route
+### 11.2. Gateway filtering scope on routes
 
-Gateway có thể kiểm tra scope để từ chối sớm request không phù hợp. Tuy nhiên, scope ở gateway không thay thế việc service kiểm tra quyền trên object. Ví dụ, `documents:read` chỉ cho biết token được cấp quyền đọc tài liệu nói chung; service vẫn phải xác minh document ID và tenant.
+The gateway can check scopes to reject unsuitable requests early. However, scope checks at the gateway do not replace the service checking permissions on objects. For example, `documents:read` only indicates the token was granted general document-reading permission; the service must still verify document ID and tenant.
 
-### 11.3. Service dùng opaque token
+### 11.3. Service using opaque tokens
 
-Với Spring Security Resource Server Opaque Token, service có thể cấu hình introspection URI và client credentials để xác minh token. Secret introspection phải được lưu trong secret manager và service chỉ được cấp quyền introspect theo policy. Nếu gateway cũng introspect, đánh giá chi phí và consistency trước khi bật cache ở nhiều lớp.
+With Spring Security Resource Server Opaque Token, the service can configure an introspection URI and client credentials to verify tokens. Introspection secrets must be stored in a secret manager, and the service should only be granted introspection permissions per policy. If the gateway also introspects, evaluate cost and consistency before enabling multi-layer caching.
 
-Không dùng `@WithMockUser` hoặc mock `JwtDecoder` để tuyên bố đã kiểm thử chữ ký JWT/introspection thật. Các helper đó hữu ích cho authorization rule, nhưng cần integration test đi qua filter chain với token/AS test thực để xác minh ranh giới bảo mật.
+Never use `@WithMockUser` or mock `JwtDecoder` to claim real JWT signature/introspection verification was tested. Those helpers are useful for testing authorization rules, yet integration tests passing through the filter chain with real test tokens/AS are needed to verify security boundaries.
 
-## 12. Vận hành và tính sẵn sàng
+## 12. Operations and availability
 
-### 12.1. Latency và cache
+### 12.1. Latency and caching
 
-Nếu cả gateway và service cùng introspect opaque token, latency có thể tăng theo số lớp. Có thể cân nhắc:
+If both the gateway and services introspect opaque tokens, latency can multiply with the number of layers. Consider:
 
-- Cache introspection ở một lớp có thẩm quyền và cấp identity assertion có thời hạn ngắn cho downstream.
-- Token exchange để cấp audience/scope riêng cho service.
-- Giới hạn concurrency, timeout và connection pool.
-- Cache TTL không vượt expiry và revocation SLA.
-- Đo riêng remote introspection latency, cache hit/miss và end-to-end request latency.
+- Caching introspection at an authoritative layer and issuing short-lived identity assertions downstream.
+- Token exchange to issue service-specific audiences/scopes.
+- Limiting concurrency, timeouts, and connection pools.
+- Keeping cache TTL within expiry and revocation SLAs.
+- Measuring remote introspection latency, cache hit/miss rates, and end-to-end request latency separately.
 
-Không chia sẻ cache active vô hạn giữa service vì điều đó có thể làm chậm phát hiện token bị thu hồi. Nếu dùng shared cache, kiểm soát quyền truy cập, keying, TTL, tenant separation và invalidation.
+Never share unbounded active caches across services because doing so delays detection of revoked tokens. If using a shared cache, control access permissions, keying, TTL, tenant separation, and invalidation.
 
-### 12.2. Fail-closed và dependency outage
+### 12.2. Fail-closed and dependency outages
 
-Khi JWKS hoặc introspection endpoint lỗi, gateway và service cần policy nhất quán. Không được biến timeout thành authentication success. Một số hệ thống có thể tiếp tục dùng public key đã cache còn trong hạn để xác minh JWT; điều đó khác với bỏ qua chữ ký. Với opaque token, nếu không có kết quả active đáng tin cậy, mặc định từ chối request hoặc áp dụng cache policy hữu hạn đã được phê duyệt.
+When JWKS or introspection endpoints fail, the gateway and services need consistent policies. Never turn timeouts into authentication success. Some systems can continue using validly cached public keys to verify JWTs; that differs from skipping signatures. For opaque tokens, without a reliable active result, default to rejecting requests or applying a bounded, approved cache policy.
 
 ### 12.3. Policy drift
 
-Khi policy nằm ở gateway và service, quản lý phiên bản và ownership:
+When policies live at both the gateway and services, manage versioning and ownership:
 
-- Có schema chung cho issuer, audience, scope và claim mapping.
-- Có thư viện hoặc middleware được duy trì để tránh mỗi service tự viết validator.
-- Có policy test dùng chung và contract test giữa gateway-service.
-- Theo dõi phiên bản policy và key set đang hoạt động.
-- Thay đổi policy theo rollout có quan sát, có khả năng rollback an toàn.
+- Maintain a shared schema for issuer, audience, scope, and claim mappings.
+- Maintain a shared library or middleware so services do not roll their own validators.
+- Maintain shared policy tests and gateway-service contract tests.
+- Monitor active policy versions and key sets.
+- Roll out policy changes observably with safe rollback capability.
 
-## 13. Những anti-pattern cần tránh
+## 13. Anti-patterns to avoid
 
-- **Gateway xác minh một lần rồi backend tin mọi header:** header có thể bị giả mạo nếu có đường bypass hoặc gateway không xóa header do client gửi.
-- **Chỉ kiểm tra JWT có parse được:** parse không xác minh chữ ký, issuer, audience hoặc expiry.
-- **Một audience cho mọi API:** token bị lộ ở service này có thể dùng ở service khác.
-- **Forward refresh token xuống backend:** refresh token chỉ nên tới authorization server/token endpoint theo giao thức.
-- **Dùng ID token gọi API:** ID token dành cho OIDC client, không thay access token.
-- **Gateway quyết định object ownership:** gateway thường không sở hữu dữ liệu và policy của object.
-- **Service mở cổng nội bộ nhưng không xác thực caller:** mạng nội bộ không tự động là trust boundary.
-- **Mỗi service tự cấu hình thuật toán tùy ý:** dễ tạo khác biệt và lỗ hổng algorithm confusion.
-- **Cache active vô hạn:** token bị revoke vẫn có thể được chấp nhận.
-- **Dùng mock authentication để chứng minh token validation:** test không đi qua bước mật mã hoặc introspection thực.
-- **Gateway và service cùng áp dụng policy khác nhau mà không có ownership:** gây kết quả không nhất quán và khó điều tra.
+- **Gateway verifies once and backend trusts all headers:** headers can be spoofed if bypass paths exist or the gateway fails to strip client-sent headers.
+- **Checking only whether JWT parses:** parsing does not verify signature, issuer, audience, or expiry.
+- **One audience for all APIs:** tokens leaked at one service can be used at another.
+- **Forwarding refresh tokens to backends:** refresh tokens should only go to the authorization server/token endpoint per protocol.
+- **Using ID tokens to call APIs:** ID tokens are for OIDC clients, not substitutes for access tokens.
+- **Gateway deciding object ownership:** gateways usually do not own object data and policies.
+- **Services opening internal ports without caller authentication:** an internal network is not automatically a trust boundary.
+- **Each service configuring arbitrary algorithms:** creates inconsistency and algorithm confusion vulnerabilities.
+- **Unbounded active caching:** revoked tokens can remain accepted.
+- **Using mock authentication to prove token validation:** tests bypass actual cryptographic or introspection steps.
+- **Gateway and services applying conflicting policies without ownership:** produces inconsistent outcomes and difficult troubleshooting.
 
-## 14. Quy trình ra quyết định kiến trúc
+## 14. Architecture decision workflow
 
-Một decision record nên ghi lại:
+A decision record should document:
 
-1. **Context:** sơ đồ request path, caller, service, data owner và các đường bypass có thể có.
-2. **Security requirements:** loại token, issuer, audience, scope, revocation SLA, tenant/object policy và audit.
-3. **Options:** gateway-only, service-only, hybrid; nêu rõ PEP/PDP ở đâu.
-4. **Threat analysis:** token theft, replay, forged headers, direct service access, confused deputy và issuer/JWKS outage.
-5. **Decision:** mô hình được chọn cho từng API domain và lý do.
-6. **Consequences:** latency, chi phí, ownership, policy drift, vận hành và migration.
-7. **Controls:** network isolation, mTLS, token exchange, audience, cache, key rotation và logging.
-8. **Validation:** integration test, penetration test, bypass test, negative authorization test và DR test.
-9. **Review trigger:** khi thêm caller mới, mở service direct access, đổi issuer, thêm tenant model hoặc thay đổi token profile.
+1. **Context:** request path diagram, callers, services, data owners, and potential bypass paths.
+2. **Security requirements:** token types, issuers, audiences, scopes, revocation SLA, tenant/object policies, and auditing.
+3. **Options:** gateway-only, service-only, hybrid; state clearly where PEP/PDP reside.
+4. **Threat analysis:** token theft, replay, forged headers, direct service access, confused deputy, and issuer/JWKS outages.
+5. **Decision:** chosen model per API domain and rationale.
+6. **Consequences:** latency, cost, ownership, policy drift, operations, and migration.
+7. **Controls:** network isolation, mTLS, token exchange, audience, caching, key rotation, and logging.
+8. **Validation:** integration tests, penetration tests, bypass tests, negative authorization tests, and DR tests.
+9. **Review triggers:** adding new callers, opening direct service access, changing issuers, adding tenant models, or changing token profiles.
 
-Ví dụ quyết định:
+Decision example:
 
 ```text
 Decision: Hybrid enforcement
@@ -460,64 +460,64 @@ Delegation:
   on behalf of a user.
 ```
 
-## 15. Ma trận kiểm thử kiến trúc
+## 15. Architecture test matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected result |
 | --- | --- | --- |
-| ENF-01 | Token hợp lệ gọi API qua gateway. | Gateway và service chấp nhận theo policy tương ứng. |
-| ENF-02 | Token sai chữ ký. | Bị từ chối tại lớp xác minh; không chạy nghiệp vụ. |
-| ENF-03 | Issuer không tin cậy. | Request bị từ chối. |
-| ENF-04 | Audience chỉ dành cho gateway nhưng gọi service trực tiếp. | Service từ chối. |
-| ENF-05 | Token thiếu scope route. | Gateway có thể từ chối sớm; service cũng không cho phép hành động. |
-| ENF-06 | Token có scope chung nhưng user không sở hữu object. | Service từ chối object-level authorization. |
-| ENF-07 | Tenant header do client tự gửi khác tenant claim/context. | Gateway xóa header giả; service xác minh tenant theo nguồn tin cậy và từ chối truy cập chéo. |
-| ENF-08 | Gọi service qua IP/port nội bộ bỏ qua gateway. | Network policy chặn hoặc service tự xác minh token/identity và từ chối nếu không hợp lệ. |
-| ENF-09 | Gửi `X-User-Role: admin` trực tiếp tới service. | Header giả không tạo authentication/authorization. |
-| ENF-10 | Gateway đã xác minh token nhưng backend nhận header bị sửa. | Service xác minh nguồn context hoặc token; request bị từ chối. |
-| ENF-11 | ID token được gửi tới API. | Resource server từ chối nếu không phải access token phù hợp. |
-| ENF-12 | Refresh token được forward tới backend API. | Thiết kế chặn; refresh token chỉ tới token endpoint. |
-| ENF-13 | Opaque token inactive. | Introspection result false dẫn tới từ chối. |
-| ENF-14 | Introspection timeout. | Không fail-open; áp dụng policy cache/fail-closed rõ ràng. |
-| ENF-15 | Token bị revoke khi cache active còn tồn tại. | Phát hiện trong giới hạn revocation SLA. |
-| ENF-16 | JWKS key rotation. | Gateway và service đều xác minh được token trong overlap; key cũ retire đúng thời điểm. |
-| ENF-17 | Service A gọi Service B thay mặt user. | Dùng token/audience/delegation phù hợp; Service B kiểm tra actor và subject. |
-| ENF-18 | Background job gọi service. | Xác minh workload identity/service token; không giả lập user tùy tiện. |
-| ENF-19 | Gateway outage hoặc bypass path xuất hiện. | Service vẫn giữ enforcement cốt lõi theo kiến trúc đã chọn. |
-| ENF-20 | Policy version khác nhau giữa gateway và service. | Contract/policy test phát hiện drift; quyết định cuối vẫn theo owner đã định. |
-| ENF-21 | Mock user trong unit test. | Không được tính là bằng chứng xác minh chữ ký/introspection thật. |
-| ENF-22 | Audit sensitive action. | Có record quyết định tại service, không lưu raw token. |
+| ENF-01 | Valid token calls API through gateway. | Gateway and service accept per respective policies. |
+| ENF-02 | Token with invalid signature. | Rejected at verification layer; business logic does not run. |
+| ENF-03 | Untrusted issuer. | Request rejected. |
+| ENF-04 | Gateway-only audience token calling service directly. | Service rejects. |
+| ENF-05 | Token missing route scope. | Gateway can reject early; service also disallows the action. |
+| ENF-06 | Token has general scope, but user does not own object. | Service denies object-level authorization. |
+| ENF-07 | Client-supplied tenant header differs from tenant claim/context. | Gateway strips forged header; service verifies tenant from trusted source and denies cross-tenant access. |
+| ENF-08 | Calling service via internal IP/port bypassing gateway. | Network policy blocks or service verifies token/identity itself and denies if invalid. |
+| ENF-09 | Sending `X-User-Role: admin` directly to service. | Forged header creates neither authentication nor authorization. |
+| ENF-10 | Gateway verified token, but backend receives tampered header. | Service verifies context source or token; request rejected. |
+| ENF-11 | ID token sent to API. | Resource server rejects if not an appropriate access token. |
+| ENF-12 | Refresh token forwarded to backend API. | Design blocks; refresh tokens go only to token endpoint. |
+| ENF-13 | Inactive opaque token. | False introspection result leads to rejection. |
+| ENF-14 | Introspection timeout. | Do not fail open; apply explicit cache/fail-closed policy. |
+| ENF-15 | Token revoked while active cache still exists. | Detected within revocation SLA bounds. |
+| ENF-16 | JWKS key rotation. | Both gateway and service verify tokens during overlap; old key retires on schedule. |
+| ENF-17 | Service A calls Service B on behalf of user. | Uses appropriate token/audience/delegation; Service B checks actor and subject. |
+| ENF-18 | Background job calls service. | Verifies workload identity/service token; never spoofs arbitrary users. |
+| ENF-19 | Gateway outage or bypass path emerges. | Service retains core enforcement per chosen architecture. |
+| ENF-20 | Policy versions differ between gateway and service. | Contract/policy tests detect drift; final decision follows designated owner. |
+| ENF-21 | Mock user in unit test. | Not counted as proof of real signature/introspection verification. |
+| ENF-22 | Auditing sensitive actions. | Decision recorded at service without storing raw tokens. |
 
-Kiểm thử bypass cần chạy từ mạng và identity tương đương attacker thực tế: public ingress, private subnet, service mesh, node port, debug port và workload nội bộ. Chỉ kiểm tra routing trên gateway không chứng minh service không thể bị gọi trực tiếp.
+Bypass tests must run from networks and identities equivalent to real attackers: public ingress, private subnets, service mesh, node ports, debug ports, and internal workloads. Testing routing at the gateway alone does not prove services cannot be called directly.
 
-## 16. Checklist trước khi chốt quyết định
+## 16. Pre-finalization checklist
 
-- [ ] Đã liệt kê mọi caller và đường truy cập tới service.
-- [ ] Đã xác định PEP, PDP và policy owner cho từng quyết định.
-- [ ] Gateway kiểm tra token/route policy phù hợp với nhiệm vụ edge.
-- [ ] Service bảo vệ dữ liệu và business action mà nó sở hữu.
-- [ ] `iss`, `aud`, `exp`, `nbf`, token type và thuật toán được xác minh đúng.
-- [ ] Access token chỉ được forward tới audience phù hợp; ID/refresh token không bị dùng thay access token.
-- [ ] Identity header do client gửi bị loại bỏ; gateway-to-service channel được xác thực.
-- [ ] Object-level và tenant-level authorization được thực hiện tại nơi có dữ liệu có thẩm quyền.
-- [ ] Service-to-service và background workload có identity riêng.
-- [ ] Cache, introspection, revocation và key rotation có SLA rõ ràng.
-- [ ] Có fail-closed policy khi issuer/JWKS/introspection gặp sự cố.
-- [ ] Có integration test và bypass test cho cả đường public lẫn internal.
-- [ ] Có audit ở service cho hành động nhạy cảm mà không ghi raw token.
-- [ ] Có owner và quy trình quản lý policy drift.
+- [ ] Enumerated all callers and access paths to services.
+- [ ] Identified PEP, PDP, and policy owner for each decision.
+- [ ] Gateway enforces token/route policies suited to edge duties.
+- [ ] Services protect the data and business actions they own.
+- [ ] `iss`, `aud`, `exp`, `nbf`, token type, and algorithms are properly verified.
+- [ ] Access tokens are forwarded only to matching audiences; ID/refresh tokens are not used as access tokens.
+- [ ] Client-supplied identity headers are stripped; gateway-to-service channels are authenticated.
+- [ ] Object-level and tenant-level authorization execute where authoritative data resides.
+- [ ] Service-to-service and background workloads have dedicated identities.
+- [ ] Caching, introspection, revocation, and key rotation have clear SLAs.
+- [ ] Fail-closed policies exist when issuer/JWKS/introspection experiences incidents.
+- [ ] Integration tests and bypass tests cover both public and internal paths.
+- [ ] Service-level auditing captures sensitive actions without logging raw tokens.
+- [ ] An owner and process exist to manage policy drift.
 
-**Ghi nhớ:** Gateway là nơi phù hợp để chuẩn hóa và chặn sớm các kiểm soát ở edge. Service là nơi có đủ ngữ cảnh để bảo vệ dữ liệu, tenant và hành động nghiệp vụ. Chọn gateway-only chỉ khi mọi đường vào backend thực sự bị khóa và identity context được bảo vệ; với hệ thống nhiều service hoặc có quyền trên từng object, hybrid enforcement thường tạo ranh giới tin cậy rõ hơn.
+**Takeaway:** The gateway is the right place to standardize and reject early at the edge. Services are the right place with sufficient context to protect data, tenants, and business actions. Choose gateway-only only when all backend entry paths are truly locked down and identity context is protected; for multi-service systems or object-level permissions, hybrid enforcement usually establishes clearer trust boundaries.
 
-## Tài liệu đối chiếu
+## Reference documents
 
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách gửi và xử lý bearer access token.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và registered claims.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh JWT, thuật toán, issuer và audience an toàn.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): kiểm tra trạng thái opaque token.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): delegation và cấp token cho audience/resource khác.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): thực hành bảo mật OAuth 2.0 hiện hành.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): nguyên tắc không mặc định tin cậy theo vị trí mạng.
-- [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): rủi ro authorization trên từng object.
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): xác minh JWT tại resource server.
-- [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): introspection opaque token trong Spring Security.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): how to pass and handle bearer access tokens.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and registered claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): secure JWT, algorithm, issuer, and audience verification.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): checking opaque token status.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): delegation and issuing tokens for other audiences/resources.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): current OAuth 2.0 security practices.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): principle of never implicitly trusting based on network location.
+- [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): per-object authorization risks.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): verifying JWTs at resource servers.
+- [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): opaque token introspection in Spring Security.

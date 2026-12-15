@@ -1,65 +1,65 @@
-# DPoP và token ràng buộc bên gửi theo hồ sơ hỗ trợ
+# DPoP and Sender-Constrained Tokens by Support Profile
 
-Một bearer access token thường có thể được sử dụng bởi bên đang nắm giữ nó, trong phạm vi quyền và thời hạn của token. Nếu token bị ghi vào log hoặc bị lấy từ một thành phần trung gian, kẻ tấn công có thể thử dùng lại token mà không cần biết mật khẩu người dùng.
+A bearer access token can normally be used by whichever party holds it, within the token's permission scope and lifetime. If a token is written to logs or extracted from an intermediary component, an attacker can attempt to replay it without knowing the user's password.
 
-**DPoP — Demonstrating Proof of Possession** bổ sung ràng buộc giữa token và một khóa do client kiểm soát. Khi gửi token, client còn phải tạo bằng chứng được ký bằng khóa riêng tương ứng. Mục tiêu là làm cho việc chỉ lấy được token chưa đủ để sử dụng token ở tài nguyên được bảo vệ.
+**DPoP — Demonstrating Proof of Possession** adds a binding between the token and a key controlled by the client. When presenting the token, the client must also generate a proof signed with the corresponding private key. The goal is to ensure that merely obtaining the token is not enough to use it at protected resources.
 
-Để có hiệu quả, DPoP phải được hỗ trợ và kiểm tra trên cả đường phát hành lẫn đường sử dụng token. Một công tắc trong Keycloak không tự thêm kiểm tra DPoP vào mọi API của tổ chức.
+To be effective, DPoP must be supported and verified on both the token issuance path and the token consumption path. A toggle in Keycloak does not automatically add DPoP verification to every API in an organization.
 
-## 1. Sender-constrained token là gì?
+## 1. What Is a Sender-Constrained Token?
 
-**Token ràng buộc bên gửi** là token có điều kiện sử dụng gắn với một bằng chứng bổ sung mà bên trình token phải cung cấp. DPoP thực hiện ràng buộc ở lớp ứng dụng bằng một cặp khóa bất đối xứng và proof cho yêu cầu HTTP.
+A **sender-constrained token** is a token whose usage condition is tied to additional proof that the presenter must supply. DPoP implements this binding at the application layer using an asymmetric key pair and a proof per HTTP request.
 
-So sánh về mặt thiết kế:
+Design comparison:
 
-| Mô hình | Bên gọi trình gì? | Nếu chỉ token bị lấy |
+| Model | What does the caller present? | If only the token is stolen |
 |---|---|---|
-| Bearer token | Token | Có thể bị sử dụng lại nếu các điều kiện khác vẫn hợp lệ |
-| DPoP-bound token | Token và proof ký bằng khóa tương ứng | Không đủ để tạo proof hợp lệ nếu không dùng được khóa riêng |
-| Token ràng buộc chứng chỉ theo một hồ sơ mTLS | Token và ngữ cảnh chứng chỉ client được xác minh | Cần đáp ứng ràng buộc chứng chỉ theo hồ sơ |
+| Bearer token | Token | Can be replayed if other conditions remain valid |
+| DPoP-bound token | Token and a proof signed with the matching key | Insufficient to forge a valid proof without access to the private key |
+| Certificate-bound token under an mTLS profile | Token and verified client certificate context | Must satisfy the profile's certificate binding |
 
-Các mô hình này có yêu cầu triển khai khác nhau. Không dùng cụm từ “token đã được ký” để thay cho “token đã được ràng buộc bên gửi”: chữ ký của issuer trên token và proof của client là hai lớp riêng.
+These models have different deployment requirements. Do not use the phrase "signed token" in place of "sender-constrained token": the issuer's signature on the token and the client's proof are two separate layers.
 
-### 1.1. Hai cặp khóa có vai trò khác nhau
+### 1.1. Two Key Pairs Have Different Roles
 
 ```text
-Khóa ký của issuer:
-  Keycloak ký token → API xác minh token đến từ issuer tin cậy.
+Issuer signing key:
+  Keycloak signs the token → API verifies the token comes from a trusted issuer.
 
-Khóa DPoP của client:
-  Client ký proof → bên nhận xác minh client trình token dùng được khóa đã ràng buộc.
+Client DPoP key:
+  Client signs the proof → recipient verifies the token presenter can use the bound key.
 ```
 
-Không chuyển khóa riêng của client cho Keycloak hoặc API. Dữ liệu công khai đủ để kiểm tra chữ ký proof và so sánh với ràng buộc trong token.
+Never transmit the client's private key to Keycloak or an API. Public key material is sufficient to verify the proof signature and compare against the binding in the token.
 
-## 2. Xác định đúng phiên bản và hồ sơ được hỗ trợ
+## 2. Identifying the Exact Supported Version and Profile
 
-DPoP là một khả năng có phạm vi hỗ trợ cụ thể theo phiên bản Keycloak, client, thư viện và resource server. Trước triển khai, cần lập ma trận:
+DPoP is a capability with specific support boundaries depending on Keycloak version, client, libraries, and resource servers. Before deployment, build a matrix:
 
-| Thành phần | Điều phải xác nhận |
+| Component | What must be confirmed |
 |---|---|
-| Keycloak | Trạng thái hỗ trợ, cấu hình bắt buộc/tùy chọn, loại client và luồng |
-| Client | Tạo/giữ khóa, ký proof, xử lý nonce, refresh và mất khóa |
-| API hoặc gateway | Kiểm tra access token, proof, ràng buộc khóa và chống replay |
-| Proxy | Giữ header cần thiết, diễn giải URL công khai đúng và không ghi dữ liệu nhạy cảm |
-| Hệ thống vận hành | Đồng bộ thời gian, trạng thái chống replay, giám sát và khôi phục |
-| Hồ sơ giao thức | Những yêu cầu bổ sung được tổ chức thực sự áp dụng |
+| Keycloak | Support status, required/optional configuration, client types, and flows |
+| Client | Key generation/storage, proof signing, nonce handling, refresh, and key loss |
+| API or gateway | Access token check, proof check, key binding, and replay protection |
+| Proxy | Preserves required headers, interprets public URL correctly, and avoids logging sensitive data |
+| Operations system | Clock synchronization, replay-protection state, monitoring, and recovery |
+| Protocol profile | Additional requirements actually enforced by the organization |
 
-Keycloak công bố DPoP được hỗ trợ chính thức từ 26.4, sau giai đoạn preview. Tài liệu phát hành cũng nêu khả năng bắt buộc DPoP ở client và các tùy chọn liên quan ràng buộc refresh token hoặc yêu cầu `dpop_jkt`. Phải đối chiếu đúng bản triển khai thay vì áp dụng nguyên cấu hình từ một bản khác. [Công bố hỗ trợ DPoP của Keycloak](https://www.keycloak.org/2025/10/dpop-support-26-4).
+Keycloak announced official DPoP support starting in 26.4, following a preview phase. Release documentation also notes the option to require DPoP at the client level and options related to refresh token binding or requiring `dpop_jkt`. Always verify against your exact deployment version rather than copying configuration verbatim from another release. [Keycloak DPoP Support Announcement](https://www.keycloak.org/2025/10/dpop-support-26-4).
 
-Một hồ sơ như FAPI có thể bao gồm nhiều yêu cầu ngoài DPoP. Bật DPoP không tự chứng minh toàn bộ client, API và quy trình đã đáp ứng hồ sơ đó. Cần kiểm tra danh sách yêu cầu của hồ sơ cùng phạm vi hỗ trợ sản phẩm thực tế.
+A profile such as FAPI may include many requirements beyond DPoP. Enabling DPoP alone does not prove the entire client, API, and workflow satisfy that profile. Check the profile's requirement list alongside actual product support scope.
 
-## 3. Luồng cấp và sử dụng token
+## 3. Token Issuance and Usage Flow
 
-### 3.1. Client chuẩn bị khóa
+### 3.1. Client Prepares Keys
 
-Client tạo hoặc sử dụng cặp khóa theo chính sách, giữ khóa riêng trong phạm vi được bảo vệ và dùng khóa công khai trong proof. Cách lưu khóa phụ thuộc loại ứng dụng, thiết bị và khả năng nền tảng.
+The client generates or uses a key pair per policy, stores the private key in a protected scope, and places the public key in proofs. How keys are stored depends on application type, device, and platform capabilities.
 
-Một cặp khóa dùng cho một ứng dụng không nên được sao chép tùy tiện sang mọi instance hoặc mọi người dùng chỉ để thuận tiện. Phạm vi chia sẻ khóa quyết định phạm vi ảnh hưởng khi khóa bị dùng sai.
+A key pair used for one application should not be copied arbitrarily across every instance or user just for convenience. The scope of key sharing determines the blast radius if the key is misused.
 
-### 3.2. Client yêu cầu token với proof
+### 3.2. Client Requests a Token with a Proof
 
-Hình dạng minh họa của yêu cầu:
+Illustrative request shape:
 
 ```http
 POST /realms/business/protocol/openid-connect/token HTTP/1.1
@@ -70,11 +70,11 @@ DPoP: <PROOF_FOR_THIS_TOKEN_REQUEST>
 <FORM_PARAMETERS_FOR_THE_SUPPORTED_GRANT>
 ```
 
-Proof phục vụ yêu cầu hiện tại, được tạo theo giao thức. Các tham số grant và phương thức xác thực client vẫn phải đáp ứng cấu hình riêng của luồng.
+The proof serves the current request and is generated per protocol. Grant parameters and client authentication methods must still satisfy the flow's own configuration.
 
-### 3.3. Token mang thông tin ràng buộc
+### 3.3. Token Carries Binding Information
 
-Với JWT access token theo cơ chế DPoP, ràng buộc khóa được biểu diễn qua `cnf.jkt`. Đây là dấu vân tay JWK của khóa DPoP, không phải khóa riêng.
+For DPoP-bound JWT access tokens, key binding is represented via `cnf.jkt`. This is the JWK thumbprint of the DPoP key, not the private key.
 
 ```json
 {
@@ -86,9 +86,9 @@ Với JWT access token theo cơ chế DPoP, ràng buộc khóa được biểu d
 }
 ```
 
-Đây chỉ là một phần payload minh họa. Không dựa vào việc đọc được `cnf` để tin token; API vẫn phải xác minh token và nguồn phát hành. Loại token được phản hồi ở token endpoint cũng phải được client xử lý đúng hợp đồng, không suy từ một trường tùy ý trong payload.
+This is only an illustrative partial payload. Do not trust a token merely by reading `cnf`; the API must still verify the token and its issuer. The token type returned by the token endpoint must also be handled by the client per contract, not guessed from an arbitrary payload field.
 
-### 3.4. Client gọi API bằng token và proof mới
+### 3.4. Client Calls the API with Token and a Fresh Proof
 
 ```http
 GET /inventory/summary HTTP/1.1
@@ -97,229 +97,229 @@ Authorization: DPoP <BOUND_ACCESS_TOKEN>
 DPoP: <NEW_PROOF_FOR_THIS_RESOURCE_REQUEST>
 ```
 
-Tài liệu Keycloak mô tả scheme `DPoP` cho token được ràng buộc và proof trong header riêng. Cấu hình **Require DPoP bound tokens** quyết định việc bắt buộc ở client theo khả năng hiện hành; nếu chỉ cho phép tùy chọn, phải kiểm tra trường hợp client không gửi proof để tránh hiểu nhầm rằng mọi token đã được ràng buộc. [Hướng dẫn DPoP của Keycloak](https://www.keycloak.org/securing-apps/dpop).
+Keycloak documentation describes the `DPoP` scheme for bound tokens and proofs in a separate header. The **Require DPoP bound tokens** setting controls enforcement on the client under current capabilities; if left optional, test the case where the client omits the proof so you do not mistakenly assume every token is bound. [Keycloak DPoP Guide](https://www.keycloak.org/securing-apps/dpop).
 
-## 4. Proof chứa gì và không chứa gì?
+## 4. What Does a Proof Contain and Not Contain?
 
-DPoP proof là JWT được client ký. Các trường chính gồm:
+A DPoP proof is a client-signed JWT. Key fields include:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `typ=dpop+jwt` | Phân biệt loại proof |
-| `alg` | Thuật toán chữ ký bất đối xứng được chấp nhận |
-| `jwk` | Khóa công khai để kiểm tra proof |
-| `jti` | Định danh proof, phục vụ chống sử dụng lại |
-| `htm` | Phương thức HTTP |
-| `htu` | URI đích, không gồm query và fragment |
-| `iat` | Thời điểm tạo proof |
-| `ath` | Hash access token khi proof được dùng tại tài nguyên |
-| `nonce` | Giá trị máy chủ yêu cầu trong ngữ cảnh có nonce |
+| `typ=dpop+jwt` | Identifies the proof type |
+| `alg` | Accepted asymmetric signature algorithm |
+| `jwk` | Public key used to verify the proof |
+| `jti` | Proof identifier, used for replay protection |
+| `htm` | HTTP method |
+| `htu` | Target URI, excluding query and fragment |
+| `iat` | Proof creation timestamp |
+| `ath` | Access token hash when the proof is used at a resource |
+| `nonce` | Server-requested value in a nonce-enabled context |
 
-Định nghĩa và các điều kiện xác minh thuộc [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449.html).
+Definitions and verification rules belong to [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449.html).
 
-### 4.1. Proof khác access token
+### 4.1. Proof Differs from Access Token
 
-Access token do issuer phát hành, thể hiện quyền theo hợp đồng. Proof do client tạo, thể hiện sự sở hữu khóa trong một yêu cầu cụ thể.
+The access token is issued by the authorization server and expresses permissions per contract. The proof is generated by the client and demonstrates possession of the key for a specific request.
 
-API phải xác minh cả hai rồi nối chúng bằng ràng buộc khóa và hash token phù hợp. Chấp nhận mọi proof có chữ ký tự xác minh được là chưa đủ: kẻ tấn công cũng có thể tạo một cặp khóa riêng của mình.
+The API must verify both and link them via the key binding and matching token hash. Accepting any proof whose signature self-verifies is insufficient: an attacker could also generate their own key pair.
 
-### 4.2. DPoP không ký toàn bộ yêu cầu nghiệp vụ
+### 4.2. DPoP Does Not Sign the Entire Business Request
 
-Không suy ra rằng một proof tự bảo vệ mọi byte của body, query hoặc mọi header. Chính sách toàn vẹn dữ liệu nghiệp vụ cần được đánh giá riêng theo những thành phần thật sự được ký và giao thức đang dùng.
+Do not assume a proof automatically protects every byte of the body, query string, or headers. Business data integrity policies must be evaluated separately based on what is actually signed and the protocols in use.
 
-Ví dụ, một API chuyển tiền vẫn cần xác thực dữ liệu, quyền đối với tài khoản, giới hạn giao dịch và cơ chế chống thực hiện lặp ở lớp nghiệp vụ. Có proof đúng không tự chứng minh nội dung giao dịch là điều người dùng đã chấp thuận.
+For example, a money-transfer API still needs input validation, account authorization, transaction limits, and idempotency at the business layer. Having a valid proof does not by itself prove the user approved the transaction details.
 
-### 4.3. Thumbprint phải được tính theo đúng chuẩn
+### 4.3. Thumbprints Must Be Computed Strictly per Specification
 
-Không băm tùy tiện chuỗi JSON của khóa công khai rồi coi đó là `jkt`. Cách tuần tự hóa JSON có thể khác nhau dù khóa giống nhau. Dùng thư viện triển khai đúng quy tắc JWK thumbprint và kiểm tra tương thích qua các thành phần.
+Do not hash an arbitrary JSON string of the public key and treat it as `jkt`. JSON serialization can differ even for the same key. Use a library that implements the JWK thumbprint specification and test interoperability across components.
 
-Tương tự, `ath` phải được tính từ đúng access token theo quy tắc giao thức; không băm token đã giải mã, đã rút gọn hoặc thêm khoảng trắng.
+Similarly, `ath` must be computed from the exact access token per protocol rules; do not hash a decoded, truncated, or whitespace-altered token.
 
-## 5. Những kiểm tra tại resource server
+## 5. Checks at the Resource Server
 
-Một API hỗ trợ DPoP cần hai nhóm kiểm tra.
+A DPoP-capable API requires two groups of checks.
 
-### 5.1. Nhóm kiểm tra token
+### 5.1. Token Verification Group
 
-- Issuer thuộc tập tin cậy và token được xác minh đúng cơ chế.
-- Thuật toán, nguồn khóa và thời gian hiệu lực đáp ứng chính sách.
-- Audience phù hợp với API.
-- Scope/role cho phép thao tác.
-- Tenant, quyền sở hữu và các điều kiện tài nguyên được thỏa mãn.
-- Có ràng buộc phù hợp nếu endpoint yêu cầu sender-constrained token.
+- Issuer belongs to the trusted set and the token is verified via the proper mechanism.
+- Algorithm, key source, and validity timestamps satisfy policy.
+- Audience matches the API.
+- Scopes/roles permit the operation.
+- Tenant, ownership, and resource conditions are met.
+- Appropriate binding is present if the endpoint requires sender-constrained tokens.
 
-### 5.2. Nhóm kiểm tra proof và liên kết
+### 5.2. Proof and Binding Verification Group
 
-- Proof có định dạng, loại và thuật toán được chấp nhận.
-- Chữ ký proof hợp lệ, không đưa khóa riêng trong dữ liệu công khai.
-- Phương thức và URI tương ứng với yêu cầu hiện tại theo quy tắc chuẩn hóa phù hợp.
-- Thời gian và nonce nếu được yêu cầu đáp ứng chính sách.
-- Trạng thái chống replay xử lý đúng việc dùng lại proof.
-- Khóa của proof khớp ràng buộc của token và proof gắn với đúng access token.
+- Proof has an accepted format, type, and algorithm.
+- Proof signature is valid, with no private key included in public key material.
+- HTTP method and URI match the current request per appropriate normalization rules.
+- Timestamp and nonce (when required) comply with policy.
+- Replay-protection state properly handles proof reuse.
+- Proof key matches the token binding and the proof is bound to the exact access token.
 
-Danh sách trên là các nhóm cần triển khai và kiểm chứng, không thay thế thuật toán kiểm tra đầy đủ của chuẩn. Nên sử dụng thành phần đã hỗ trợ DPoP thay vì tự ghép vài thao tác giải mã JWT.
+This list summarizes what must be implemented and verified, and does not replace the full verification algorithm in the specification. Prefer components with built-in DPoP support rather than piecing together ad-hoc JWT decoding.
 
-### 5.3. Introspection không tự làm thay phần kiểm tra proof tại API
+### 5.3. Introspection Does Not Replace Proof Verification at the API
 
-Ngay cả khi API dùng introspection để lấy trạng thái token, vẫn phải biết thành phần nào kiểm tra proof của yêu cầu đến API và ràng buộc bên gửi. Đừng suy ra rằng “token active” đồng nghĩa người đang trình token đã chứng minh khóa.
+Even if an API uses introspection to obtain token status, you must still know which component verifies the incoming request's proof and sender binding. Do not infer that "token active" means the presenter has proven key possession.
 
-Nếu gateway thực hiện kiểm tra thay API, phải bảo vệ đường nội bộ, ngăn truy cập vòng qua gateway và truyền ngữ cảnh bằng một hợp đồng tin cậy rõ ràng. Không chỉ thêm một header tự khai báo rằng DPoP đã đạt.
+If a gateway performs verification on behalf of an API, secure internal paths, block bypassing the gateway, and pass context under an explicit trust contract. Do not simply inject a self-asserted header claiming DPoP passed.
 
-## 6. URL, reverse proxy và HTTP method
+## 6. URLs, Reverse Proxies, and HTTP Methods
 
-DPoP ràng buộc proof với ngữ cảnh yêu cầu nên các khác biệt URL có thể tạo lỗi:
+DPoP binds the proof to request context, so URL discrepancies can cause failures:
 
 ```text
-Client ký cho:
+Client signs for:
   https://api.example.test/inventory/summary
 
-Backend tự nhìn thấy:
+Backend sees locally:
   http://internal-service:8080/inventory/summary
 ```
 
-Nếu thành phần xác minh dùng sai URL cần so sánh, proof hợp lệ từ client có thể bị từ chối. Ngược lại, tin header chuyển tiếp từ nguồn không được kiểm soát có thể làm suy yếu việc xác minh.
+If the verifying component compares against the wrong URL, valid client proofs may be rejected. Conversely, trusting forwarded headers from untrusted sources can weaken verification.
 
-Cần chốt nơi kiểm tra, cách xác định URL công khai, proxy nào được tin cậy và quy tắc chuẩn hóa. Kiểm tra đường đi thật qua TLS termination, ingress và gateway, không chỉ gọi trực tiếp dịch vụ nội bộ.
+Lock down where verification happens, how the public URL is determined, which proxies are trusted, and normalization rules. Test the real path through TLS termination, ingress, and gateway—not just direct calls to the internal service.
 
-Không xử lý lỗi bằng cách bỏ kiểm tra URI hoặc phương thức. Đặc biệt, việc dùng proof của một endpoint cho endpoint khác phải bị chặn theo thiết kế.
+Never fix errors by disabling URI or method verification. In particular, using a proof generated for one endpoint on another endpoint must be blocked by design.
 
-Client phải tạo proof mới cho lần gửi phù hợp. Khi có redirect hoặc retry, thư viện cần hiểu endpoint đích và yêu cầu hiện tại; không tái sử dụng nguyên proof như một header tĩnh.
+The client must create a fresh proof per outbound attempt as appropriate. On redirects or retries, the library must know the target endpoint and current request; do not reuse the same proof like a static header.
 
-## 7. Chống replay trong hệ thống nhiều node
+## 7. Replay Protection in Multi-Node Systems
 
-### 7.1. Một proof có chữ ký hợp lệ vẫn có thể bị phát lại
+### 7.1. A Validly Signed Proof Can Still Be Replayed
 
-Chữ ký chứng minh dữ liệu được ký bởi khóa tương ứng; nó không tự chứng minh proof chưa từng được dùng. Cần kết hợp định danh proof, thời gian, nonce khi áp dụng và cơ chế phát hiện lặp phù hợp.
+A signature proves the data was signed by the matching key; it does not prove the proof has never been used before. Combine proof identifier, timestamp, nonce where applicable, and an appropriate duplicate-detection mechanism.
 
-Trong cụm nhiều node, phải kiểm tra điều gì xảy ra khi cùng proof đến hai node khác nhau. Một cơ chế chỉ nhớ trạng thái trong bộ nhớ riêng từng node có thể không đạt mục tiêu chống replay của toàn dịch vụ nếu không có thiết kế bổ sung tương ứng.
+In a multi-node cluster, test what happens when the same proof arrives at two different nodes. Tracking state only in each node's local memory may fail service-wide replay protection without an appropriate shared design.
 
-Các quyết định vận hành gồm:
+Operational decisions include:
 
-- Phạm vi khóa tra cứu trạng thái chống replay.
-- Thời gian giữ trạng thái so với cửa sổ chấp nhận proof.
-- Tính nhất quán giữa các node và vùng triển khai.
-- Hành vi khi kho trạng thái lỗi hoặc đầy.
-- Giới hạn để dữ liệu chống replay không bị dùng gây cạn tài nguyên.
+- Key scope for looking up replay-protection state.
+- State retention duration relative to the proof acceptance window.
+- Consistency across nodes and deployment regions.
+- Behavior when the state store fails or fills up.
+- Bounds so replay-protection data cannot be abused to exhaust resources.
 
-Không mặc định Keycloak quản lý trạng thái chống replay cho API độc lập. Keycloak bảo vệ những yêu cầu mà nó xử lý; API hoặc gateway cần bảo vệ yêu cầu tài nguyên của chính mình.
+Do not assume Keycloak manages replay-protection state for standalone APIs. Keycloak protects requests it handles; APIs or gateways must protect their own resource requests.
 
-### 7.2. Đồng hồ phải được vận hành
+### 7.2. Clocks Must Be Operated Properly
 
-Nếu đồng hồ client hoặc máy chủ sai, proof có thể bị coi là quá cũ hoặc nằm trong tương lai. Dung sai quá rộng có thể mở thêm cơ hội dùng lại; dung sai quá hẹp có thể gây lỗi cho client hợp lệ.
+If client or server clocks drift, proofs may be judged too old or in the future. Overly wide tolerance widens the replay window; overly narrow tolerance breaks legitimate clients.
 
-Chọn cửa sổ theo chuẩn và chính sách, vận hành đồng bộ thời gian và theo dõi lỗi thời gian riêng. Không sửa hàng loạt lỗi bằng cách vô hiệu hóa kiểm tra thời điểm.
+Select a window per specification and policy, operate time synchronization, and monitor clock errors separately. Do not fix widespread errors by disabling timestamp checks.
 
-## 8. Nonce, retry và thao tác không được thực hiện hai lần
+## 8. Nonces, Retries, and Non-Idempotent Operations
 
-Máy chủ có thể yêu cầu nonce để tăng ràng buộc về độ mới của proof. Client cần đọc cơ chế challenge, tạo proof mới với nonce thích hợp và xử lý lại theo giao thức được hỗ trợ.
+A server may require a nonce to tighten proof freshness guarantees. The client must read challenge mechanisms, mint a new proof with the appropriate nonce, and retry per supported protocol.
 
-Không coi nonce DPoP là cùng giá trị với `nonce` của một yêu cầu OIDC hoặc `state` bảo vệ luồng trình duyệt. Chúng có mục đích và phạm vi khác nhau. Nonce từ authorization server cũng không mặc nhiên dùng thay nonce của resource server.
+Do not confuse a DPoP nonce with an OIDC request `nonce` or browser-flow `state`. They serve different purposes and scopes. Nor is an authorization server nonce automatically interchangeable with a resource server nonce.
 
-Chính sách chấp nhận nonce có thể khác nhau giữa các thành phần; không tự giả định mỗi nonce luôn dùng một lần hoặc sống vô thời hạn. Kiểm chứng vòng đời thực tế và giới hạn retry để tránh vòng lặp.
+Nonce acceptance policies may vary across components; do not assume every nonce is single-use or lives indefinitely. Verify actual lifecycle behavior and bound retries to prevent loops.
 
-Với thao tác có tác động như tạo đơn hoặc chuyển tiền, retry HTTP cần phối hợp cơ chế chống thực hiện lặp ở lớp nghiệp vụ. Proof mới cho lần gửi lại không có nghĩa một yêu cầu đã được xử lý trước đó nên được thực hiện lần nữa.
+For state-changing operations such as order creation or funds transfer, HTTP retries must coordinate with business-layer idempotency. A fresh proof on retry does not mean a previously processed request should execute a second time.
 
-## 9. Quản lý khóa theo vòng đời ứng dụng
+## 9. Key Management Across the Application Lifecycle
 
-### 9.1. Bảo vệ khóa riêng
+### 9.1. Protecting the Private Key
 
-Tùy nền tảng, có thể dùng cơ chế lưu khóa của hệ điều hành, thiết bị hoặc khả năng khóa không cho xuất. Mục tiêu là giảm khả năng lấy khóa và giới hạn nơi có thể sử dụng nó.
+Depending on the platform, use OS/device key storage or non-exportable key capabilities. The goal is to reduce key extraction risk and limit where the key can be used.
 
-Tuy nhiên, khóa không cho xuất không bảo đảm mã độc trong cùng ngữ cảnh không thể yêu cầu ký. DPoP giảm một số dạng sử dụng lại token; nó không loại bỏ nhu cầu chống XSS, bảo vệ thiết bị, thư viện và quyền chạy mã.
+However, a non-exportable key does not guarantee malicious code in the same execution context cannot invoke signing. DPoP mitigates certain token-reuse attacks; it does not eliminate the need for XSS defenses, device security, dependency hygiene, and code-execution controls.
 
-Không đặt khóa riêng DPoP trong cùng log, tệp cấu hình chia sẻ hoặc kho artifact với token. Nếu cả token và khả năng ký cùng bị chiếm, ràng buộc không còn tạo ra lớp bảo vệ như dự kiến.
+Do not store DPoP private keys in the same logs, shared configuration files, or artifact stores as tokens. If both the token and the signing capability are compromised together, the binding no longer provides the intended layer of defense.
 
-### 9.2. Mất hoặc thay khóa
+### 9.2. Key Loss or Rotation
 
-Nếu client mất khóa riêng, token đã ràng buộc với khóa đó có thể không còn dùng được. Kế hoạch cần xác định khi nào đăng nhập lại, cấp token mới hoặc thực hiện quy trình khôi phục được hỗ trợ.
+If a client loses its private key, tokens bound to that key may become unusable. Plans should define when to re-authenticate, issue fresh tokens, or follow supported recovery flows.
 
-Không biến mất khóa thành một lý do để API chấp nhận token dưới dạng Bearer. Đó là hạ mức bảo vệ đúng lúc điều kiện chứng minh sở hữu không còn đáp ứng.
+Never turn key loss into a reason for an API to accept the token as Bearer. That downgrades security at the exact moment proof of possession is no longer met.
 
-Khi luân chuyển khóa, kiểm tra token/refresh token đang gắn với khóa nào, thời gian chuyển tiếp và cách kết thúc trạng thái cũ. Không giả định có thể đổi sang một khóa mới trong bất kỳ yêu cầu refresh nào mà không theo cơ chế hỗ trợ.
+During key rotation, check which tokens/refresh tokens are tied to which key, transition windows, and how old state is retired. Do not assume any refresh request can swap to a new key outside supported mechanisms.
 
-### 9.3. Refresh token cần kiểm tra theo loại client và hồ sơ
+### 9.3. Refresh Tokens Must Be Checked by Client Type and Profile
 
-Không suy ra mọi refresh token đều có cùng kiểu ràng buộc trong mọi cấu hình. Đặt câu hỏi cụ thể: loại client nào, tùy chọn nào, refresh yêu cầu proof của khóa nào và điều gì xảy ra nếu không gửi hoặc gửi sai khóa?
+Do not assume all refresh tokens have the same binding across all configurations. Ask specifically: which client type, which option, which key's proof is required on refresh, and what happens if no proof or the wrong key is sent?
 
-Có thể tồn tại cấu hình tập trung vào bảo vệ refresh token nhưng access token vẫn được sử dụng theo mô hình Bearer. Khi đó, không được mô tả API là đã có sender-constrained access token chỉ vì một phần luồng dùng DPoP.
+Configurations can exist that focus on protecting refresh tokens while access tokens remain Bearer. In that case, do not describe the API as having sender-constrained access tokens simply because part of the flow uses DPoP.
 
-## 10. API gọi tiếp API và token exchange
+## 10. API-to-API Calls and Token Exchange
 
-Một token ràng buộc với khóa của ứng dụng ban đầu có thể được API đầu tiên xác minh, nhưng API đó không có khóa riêng của ứng dụng để tạo proof mới cho một API khác.
+A token bound to the original application's key can be verified by the first API, but that API lacks the application's private key to generate a new proof for a downstream API.
 
-Đây là ràng buộc quan trọng trong thiết kế chuỗi dịch vụ. Không chia sẻ khóa riêng của client xuống mọi backend để tiếp tục truyền token.
+This is a critical constraint in service-chain design. Do not distribute the client's private key to downstream backends just to keep forwarding tokens.
 
-Nếu cần gọi tiếp, hãy chọn mô hình ủy quyền được hỗ trợ và có giới hạn: token exchange với điều kiện phù hợp, danh tính dịch vụ riêng cho tác vụ đúng bản chất hoặc một hồ sơ delegation rõ ràng. Phải phân biệt hành động thay mặt người dùng với hành động do dịch vụ tự thực hiện.
+If downstream calls are needed, choose a supported, bounded authorization model: token exchange under appropriate conditions, a dedicated service identity where semantically accurate, or an explicit delegation profile. Actions on behalf of a user must be distinguished from actions performed by a service on its own.
 
-Tài liệu DPoP của Keycloak đặt điều kiện riêng cho Standard Token Exchange với subject token được ràng buộc, bao gồm quan hệ client và proof khớp khóa. Không mặc định một backend bất kỳ được đổi token DPoP nhận từ client khác. [DPoP với Standard Token Exchange](https://www.keycloak.org/securing-apps/dpop).
+Keycloak's DPoP documentation sets specific conditions for Standard Token Exchange with a bound subject token, including client relationships and key-matching proofs. Do not assume an arbitrary backend can exchange a DPoP token received from another client. [DPoP with Standard Token Exchange](https://www.keycloak.org/securing-apps/dpop).
 
-## 11. Những điều DPoP không thay thế
+## 11. What DPoP Does Not Replace
 
-| Kiểm soát | Vì sao vẫn cần? |
+| Control | Why is it still required? |
 |---|---|
-| TLS | Bảo vệ truyền tải và ngữ cảnh máy chủ; DPoP không thay kênh bảo mật |
-| PKCE và bảo vệ luồng OIDC | Bảo vệ các giai đoạn và ràng buộc riêng của authorization code flow |
-| Client authentication khi được yêu cầu | Chứng minh danh tính client theo hợp đồng; proof sở hữu khóa không tự thay mọi phương thức |
-| Kiểm tra issuer/audience | Xác định nguồn tin cậy và đích sử dụng token |
-| Phân quyền tài nguyên | Token đúng khóa chưa cho phép mọi thao tác hoặc tenant |
-| Bảo vệ trình duyệt/thiết bị | Mã độc có thể dùng khả năng ký hoặc thao tác trong phiên hợp lệ |
-| Không ghi token/khóa | Giảm bề mặt lộ dữ liệu và phục vụ mô hình phòng vệ nhiều lớp |
-| Chống thực hiện lặp nghiệp vụ | Một proof mới không tự chứng minh thao tác nghiệp vụ chưa diễn ra |
+| TLS | Protects transport and server authenticity; DPoP does not replace a secure channel |
+| PKCE and OIDC flow protections | Protects stages and bindings specific to the authorization code flow |
+| Client authentication when required | Proves client identity per contract; key possession proof does not replace every method |
+| Issuer/audience checks | Establishes trusted origin and intended token target |
+| Resource authorization | A token with the right key does not authorize all operations or tenants |
+| Browser/device protection | Malware can abuse signing capability or act within a valid session |
+| Not logging tokens/keys | Reduces data exposure surface and supports defense in depth |
+| Business idempotency | A new proof does not prove a business operation has not already occurred |
 
-DPoP cũng không tự biến một client thành confidential client. Loại client và khả năng giữ bí mật vẫn phải được phân tích theo nền tảng triển khai.
+DPoP also does not turn a public client into a confidential client. Client type and secret-holding capability must still be analyzed per deployment platform.
 
-## 12. Ma trận kiểm thử tối thiểu
+## 12. Minimum Test Matrix
 
-| Ca | Tình huống | Kỳ vọng theo hồ sơ yêu cầu DPoP |
+| Case | Scenario | Expected per DPoP-required profile |
 |---|---|---|
-| D01 | Luồng hợp lệ với token và proof đúng | Truy cập đúng quyền thành công |
-| D02 | Chỉ có bound token, thiếu proof | Từ chối |
-| D03 | Proof ký bằng khóa khác | Từ chối |
-| D04 | Proof hỏng chữ ký hoặc thuật toán không được phép | Từ chối |
-| D05 | Method hoặc URI không phù hợp | Từ chối |
-| D06 | Proof quá cũ hoặc ngoài cửa sổ cho phép | Từ chối theo chính sách |
-| D07 | Phát lại cùng proof, gồm gửi đến node khác | Bị xử lý đúng cơ chế chống replay đã đặt |
-| D08 | Proof gắn với access token khác | Từ chối |
-| D09 | Nonce thiếu/sai/hết điều kiện chấp nhận | Challenge hoặc từ chối theo giao thức; không hạ xuống Bearer |
-| D10 | Bound token được trình như Bearer | Không bỏ qua ràng buộc |
-| D11 | Token/proof đúng nhưng sai audience hoặc quyền | Từ chối |
-| D12 | Đúng quyền chung nhưng sai tenant/tài nguyên | Từ chối |
-| D13 | Refresh bằng khóa đúng, sai và không có proof | Hành vi khớp chính xác cấu hình refresh |
-| D14 | Mất khóa hoặc đổi khóa | Có đường phục hồi phù hợp, không bypass |
-| D15 | Đi qua proxy, TLS termination và URL công khai | Xác minh URI đúng, không tin header giả |
-| D16 | Kho chống replay hoặc đồng hồ gặp lỗi | Cảnh báo và hành vi theo chính sách đã thiết kế |
-| D17 | Retry thao tác có tác động | Không thực hiện nghiệp vụ lặp ngoài chủ đích |
+| D01 | Valid flow with matching token and proof | Authorized access succeeds |
+| D02 | Bound token only, missing proof | Rejected |
+| D03 | Proof signed with a different key | Rejected |
+| D04 | Corrupted proof signature or disallowed algorithm | Rejected |
+| D05 | Mismatched HTTP method or URI | Rejected |
+| D06 | Proof too old or outside allowed window | Rejected per policy |
+| D07 | Replaying the same proof, including to a different node | Handled properly by configured replay protection |
+| D08 | Proof bound to a different access token | Rejected |
+| D09 | Nonce missing/wrong/expired acceptance condition | Challenged or rejected per protocol; never downgraded to Bearer |
+| D10 | Bound token presented as Bearer | Binding is not bypassed |
+| D11 | Valid token/proof but wrong audience or permission | Rejected |
+| D12 | Right general permission but wrong tenant/resource | Rejected |
+| D13 | Refresh with matching key, wrong key, and no proof | Behavior matches refresh configuration exactly |
+| D14 | Key loss or rotation | Proper recovery path exists, no bypass |
+| D15 | Traversal through proxy, TLS termination, and public URL | Verifies public URI accurately, does not trust spoofed headers |
+| D16 | Replay store or clock failure | Alerting and behavior follow designed policy |
+| D17 | Retrying a state-changing operation | Does not execute business operation multiple times unintentionally |
 
-Các ca phải được chạy trên đúng phiên bản client, Keycloak và resource server. Một bài kiểm tra token endpoint đạt không chứng minh API đã kiểm tra DPoP.
+Test cases must run against the exact client, Keycloak, and resource server versions. Passing a token endpoint test does not prove APIs verify DPoP.
 
-## 13. Triển khai theo giai đoạn và quan sát an toàn
+## 13. Phased Rollout and Safe Observability
 
-Một lộ trình có thể gồm:
+A rollout path may include:
 
-1. Lập ma trận hỗ trợ và chốt hồ sơ bắt buộc.
-2. Thử nghiệm trên client/API đại diện, gồm trường hợp từ chối.
-3. Kiểm tra URL, nonce, replay và refresh qua topology thực tế.
-4. Chuẩn bị quản lý khóa, hỗ trợ mất khóa và telemetry.
-5. Chuyển một nhóm client có kiểm soát; theo dõi lỗi theo bước.
-6. Bật yêu cầu bắt buộc tại những ranh giới đã sẵn sàng.
-7. Loại bỏ đường chuyển tiếp cho phép hạ mức khi hết thời hạn.
+1. Build the support matrix and finalize the required profile.
+2. Pilot on representative clients/APIs, including rejection cases.
+3. Verify URL, nonce, replay, and refresh behavior across the real topology.
+4. Prepare key management, key-loss support, and telemetry.
+5. Migrate a controlled group of clients; monitor errors step by step.
+6. Enable strict enforcement at ready boundaries.
+7. Remove transition paths allowing downgrade once deadlines expire.
 
-Không bật tùy chọn rồi mặc định tất cả client đã chuyển đổi. Trong giai đoạn chồng lấp, phải biết endpoint hoặc client nào còn nhận Bearer và vì sao.
+Do not enable an optional setting and assume all clients have migrated. During overlap periods, know which endpoints or clients still accept Bearer and why.
 
-Telemetry nên ghi loại lỗi chuẩn hóa như proof thiếu, khóa không khớp, URI/method sai, quá hạn hoặc replay theo khả năng thành phần. Ghi phiên bản, client, realm và correlation ID độc lập phù hợp; không ghi access token, proof JWT, cookie hoặc khóa riêng.
+Telemetry should record normalized error categories such as missing proof, key mismatch, invalid URI/method, expired, or replay per component capability. Log version, client, realm, and an independent correlation ID appropriately; never log access tokens, proof JWTs, cookies, or private keys.
 
-Proof không phải credential có vòng đời giống access token, nhưng vẫn là dữ liệu giao thức nhạy cảm và có thể hỗ trợ replay trong cửa sổ chấp nhận. Tránh ghi nguyên proof chỉ để chẩn đoán.
+A proof does not have the same lifetime as an access token, yet it remains sensitive protocol data and can enable replay within the acceptance window. Avoid logging raw proofs merely for diagnostics.
 
-## 14. Tiêu chí quyết định sẵn sàng
+## 14. Readiness Decision Criteria
 
-- Phiên bản và hồ sơ hỗ trợ được ghi rõ cho mọi thành phần.
-- Token và proof được kiểm tra liên kết tại tài nguyên được bảo vệ.
-- Không có đường chấp nhận bound token mà bỏ qua bằng chứng sở hữu.
-- URI công khai, proxy và đồng hồ được kiểm chứng.
-- Chống replay hoạt động trong phạm vi cụm và topology đã cam kết.
-- Refresh, mất khóa, luân chuyển và đăng nhập lại có quy trình được thử.
-- API vẫn kiểm tra audience, quyền và tenant.
-- Log và artifact không chứa token, proof hoặc khóa riêng.
-- Các giới hạn như XSS, thiết bị bị chiếm và phần chưa tự động hóa được công khai.
+- Supported versions and profiles are documented for every component.
+- Token and proof binding are verified at protected resources.
+- No path accepts a bound token while skipping proof of possession.
+- Public URIs, proxies, and clocks are verified.
+- Replay protection operates across the committed cluster and topology scope.
+- Refresh, key loss, rotation, and re-authentication procedures are tested.
+- APIs continue checking audience, permissions, and tenant.
+- Logs and artifacts contain no tokens, proofs, or private keys.
+- Limitations such as XSS, compromised devices, and unautomated areas are openly documented.
 
-DPoP bổ sung một câu hỏi mà bearer token thông thường không tự trả lời: bên đang trình token có dùng được khóa đã ràng buộc với token không? Câu trả lời chỉ có giá trị khi cả client, Keycloak và resource server thực hiện đúng phần việc của mình trong một hồ sơ đã được kiểm chứng.
+DPoP adds a check that ordinary bearer tokens cannot answer on their own: can the party presenting the token use the key bound to it? That answer is only valuable when the client, Keycloak, and resource server each execute their part under a verified profile.

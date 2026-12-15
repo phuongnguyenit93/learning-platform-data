@@ -1,287 +1,287 @@
-# Khôi phục kết nối theo thứ tự an toàn
+# Safe Ordered Connectivity Recovery
 
-## 1. Vì sao thứ tự khôi phục quan trọng?
+## 1. Why Does Recovery Order Matter?
 
-Khi một sự cố mạng đã được khoanh vùng, mục tiêu tiếp theo là đưa người dùng và dịch vụ trở lại hoạt động. Tuy nhiên, **khôi phục kết nối không đồng nghĩa với bật lại toàn bộ cổng mạng, tuyến định tuyến, VPN và quy tắc firewall**. Nếu điểm xâm nhập, tài khoản bị chiếm quyền hoặc thiết bị bị nhiễm mã độc vẫn còn, việc mở kết nối quá sớm có thể khiến kẻ tấn công tiếp tục di chuyển ngang, đánh cắp dữ liệu hoặc tái lây nhiễm.
+Once a network incident has been contained, the next goal is to bring users and services back into operation. However, **restoring connectivity does not mean turning all network ports, routes, VPNs, and firewall rules back on**. If the entry point, compromised accounts, or malware-infected devices remain present, reopening connections too early can allow the attacker to continue lateral movement, exfiltrate data, or re-infect the environment.
 
-Trong ứng phó sự cố mạng, **khôi phục theo thứ tự an toàn** là quá trình mở lại từng đường kết nối và từng nhóm dịch vụ theo quan hệ phụ thuộc, sau khi đáp ứng các điều kiện bảo mật, rồi kiểm chứng trước khi mở rộng phạm vi. Cách tiếp cận này áp dụng cho sự cố tại mạng văn phòng, trung tâm dữ liệu, kết nối chi nhánh, hạ tầng đám mây, VPN, hệ thống DNS và các vùng mạng được phân đoạn.
+In network incident response, **safe ordered recovery** is the process of reopening each connection path and service group according to dependency relationships, after meeting security conditions, and verifying before expanding scope. This approach applies to incidents in office networks, data centers, branch connections, cloud infrastructure, VPNs, DNS systems, and segmented network zones.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **containment** (cô lập/kiềm chế sự cố), **eradication** (loại bỏ nguyên nhân và dấu vết xâm nhập) và **recovery** (khôi phục có kiểm soát).
-- Xây dựng thứ tự khôi phục dựa trên **phụ thuộc dịch vụ, mức độ tin cậy và phạm vi ảnh hưởng**, thay vì chỉ dựa trên thiết bị nào bật lên trước.
-- Đặt tiêu chí **go/no-go** tại từng cổng kiểm soát, kiểm chứng cả tính sẵn sàng lẫn tính an toàn.
-- Thực hiện mở lại kết nối từng đợt, theo dõi dấu hiệu bất thường và quay lui khi kiểm chứng thất bại.
+- Distinguish **containment** (isolating/restraining the incident), **eradication** (removing the cause and traces of compromise), and **recovery** (controlled restoration).
+- Build a recovery sequence based on **service dependencies, trust level, and blast radius**, rather than simply on which device powers up first.
+- Set **go/no-go** criteria at each control gate, verifying both availability and security.
+- Reopen connectivity in waves, monitor for anomalous indicators, and roll back if verification fails.
 
-> **Nguyên tắc cốt lõi:** Chỉ khôi phục đường kết nối mà ta hiểu rõ nguồn, đích, mục đích, chủ sở hữu, biện pháp bảo vệ và phương pháp xác nhận. Mỗi lần mở lại kết nối đều là một thay đổi bảo mật cần được ghi nhận.
+> **Core principle:** Only restore a connection path whose source, destination, purpose, owner, protective controls, and verification method are clearly understood. Every reconnection is a security change that must be recorded.
 
-## 2. Điều kiện cần có trước khi khôi phục
+## 2. Prerequisites Before Recovery
 
-**Không chuyển từ cô lập sang khôi phục chỉ vì lưu lượng đã giảm hoặc hệ thống đã truy cập được.** Người chỉ huy ứng phó sự cố (Incident Commander, IC) cần phối hợp với nhóm an ninh, mạng, hệ thống và chủ dịch vụ để xác nhận mức độ kiểm soát.
+**Do not move from containment to recovery merely because traffic has dropped or systems are reachable.** The Incident Commander (IC) must coordinate with security, network, systems, and service owners to confirm the level of control.
 
-| Điều kiện | Cần xác minh | Nếu chưa đạt |
+| Condition | What Must Be Verified | If Not Met |
 | --- | --- | --- |
-| Phạm vi sự cố | Các tài sản, tài khoản, VLAN/VRF, subnet, đường VPN và dịch vụ bị ảnh hưởng đã được nhận diện ở mức đủ để triển khai an toàn | Tiếp tục cô lập vùng chưa rõ; không mở kết nối đại trà |
-| Nguyên nhân xâm nhập | Cửa vào ban đầu đã được chặn, lỗ hổng liên quan đã xử lý hoặc có biện pháp bù trừ được phê duyệt | Chưa mở lại đường khai thác tương ứng |
-| Độ tin cậy của tài sản | Thiết bị sẽ được kết nối đã được kiểm tra, làm sạch hoặc dựng lại từ bản chuẩn đáng tin cậy | Giữ trong mạng cách ly/quarantine |
-| Danh tính và bí mật | Tài khoản, khóa API, mật khẩu quản trị, chứng thư, khóa VPN bị nghi lộ đã được xử lý và cấp lại khi cần | Chặn phiên và thông tin xác thực cũ |
-| Chứng cứ và nhật ký | Bằng chứng cần thiết đã được bảo toàn; nguồn log/telemetry và dấu thời gian hoạt động | Bảo toàn và khôi phục khả năng quan sát trước |
-| Bản khôi phục | Cấu hình, ảnh hệ thống, bản sao lưu và dữ liệu đã được kiểm tra tính toàn vẹn và thời điểm tạo | Không khôi phục từ bản nghi đã bị sửa đổi |
-| Kế hoạch vận hành | Có người phê duyệt, người thực hiện, người giám sát, mức ưu tiên, tiêu chí thành công và phương án rollback | Hoàn thiện kế hoạch trước thay đổi |
+| Incident scope | Affected assets, accounts, VLANs/VRFs, subnets, VPN tunnels, and services have been identified sufficiently to proceed safely | Continue isolating unclear areas; do not reopen connectivity broadly |
+| Cause of compromise | The initial entry vector has been blocked; related vulnerabilities are remediated or have approved compensating controls | Do not reopen the corresponding exploitation path |
+| Asset trustworthiness | Devices to be connected have been inspected, cleaned, or rebuilt from a trusted golden image | Keep in an isolated/quarantine network |
+| Identities and secrets | Suspected compromised accounts, API keys, administrative passwords, certificates, and VPN keys have been handled and reissued as needed | Block old sessions and credentials |
+| Evidence and logs | Required evidence has been preserved; log/telemetry sources and timestamps are operational | Preserve and restore observability first |
+| Recovery artifacts | Configurations, system images, backups, and data have been verified for integrity and creation time | Do not restore from backups suspected of tampering |
+| Operational plan | Approver, executor, monitor, priority levels, success criteria, and rollback plan are in place | Finalize the plan before making changes |
 
-**RTO** (Recovery Time Objective) cho biết thời gian gián đoạn tối đa chấp nhận được; **RPO** (Recovery Point Objective) cho biết mức mất dữ liệu tối đa chấp nhận được. Hai mục tiêu này giúp ưu tiên dịch vụ kinh doanh, nhưng **không thay thế điều kiện an toàn**. Nếu không đạt điều kiện khôi phục, nhóm ứng phó phải ghi nhận rủi ro và trình người có thẩm quyền quyết định phương án phù hợp.
+**RTO** (Recovery Time Objective) specifies the maximum acceptable downtime; **RPO** (Recovery Point Objective) specifies the maximum acceptable data loss. These two objectives help prioritize business services, but **do not override security conditions**. If recovery conditions are not met, the response team must document the risk and escalate to the appropriate authority to decide on the proper course of action.
 
-Thông tin đầu vào tối thiểu của một kế hoạch khôi phục gồm sơ đồ kết nối hiện tại và mong muốn, danh sách các vùng tin cậy, ma trận nguồn–đích–cổng được phép, chuỗi phụ thuộc ứng dụng, danh sách tài sản sạch, điểm khôi phục dữ liệu, người phụ trách và kênh liên lạc ngoài hệ thống đang gặp sự cố.
+Minimum inputs for a recovery plan include current and target connectivity diagrams, a list of trust zones, an allowed source–destination–port matrix, the application dependency chain, the list of clean assets, data recovery points, assigned owners, and out-of-band communication channels outside the affected systems.
 
-## 3. Xây dựng thứ tự từ quan hệ phụ thuộc
+## 3. Building the Order from Dependencies
 
-Đừng dùng một thứ tự cố định cho mọi tổ chức. Ví dụ, dịch vụ xác thực có thể cần DNS và đồng bộ thời gian, trong khi hệ thống DNS được quản lý thông qua tài khoản thuộc dịch vụ xác thực. Khi xuất hiện phụ thuộc vòng, phải chuẩn bị một **đường quản trị độc lập** (out-of-band), tài khoản khẩn cấp được kiểm soát và một tập dịch vụ nền tảng tối thiểu để phá vòng phụ thuộc.
+Do not apply a single rigid sequence across every organization. For example, an authentication service may require DNS and time synchronization, while the DNS system itself is administered using accounts belonging to that authentication service. When circular dependencies arise, an **out-of-band** management path, controlled emergency accounts, and a minimal set of foundational services must be prepared to break the dependency cycle.
 
-Sơ đồ tham khảo:
+Reference diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Quyết định khôi phục và bảo toàn chứng cứ"] --> B["Quản trị độc lập + giám sát"]
-    B --> C["Lõi mạng và phân đoạn an toàn"]
-    C --> D["Dịch vụ nền tảng: NTP, DNS, PKI, định danh, DHCP"]
-    D --> E["Dữ liệu và ứng dụng nội bộ sạch"]
-    E --> F["Kết nối biên/đối tác/VPN được giới hạn"]
-    F --> G["Mở rộng người dùng theo đợt"]
-    G --> H["Giám sát ổn định và bàn giao"]
-    C -. "Duy trì ACL, route, giám sát" .-> F
-    B -. "Quan sát ở mọi giai đoạn" .-> H
+    A["Recovery decision and evidence preservation"] --> B["Out-of-band management + monitoring"]
+    B --> C["Network core and safe segmentation"]
+    C --> D["Foundational services: NTP, DNS, PKI, identity, DHCP"]
+    D --> E["Clean internal data and applications"]
+    E --> F["Restricted perimeter/partner/VPN connections"]
+    F --> G["Phased user expansion"]
+    G --> H["Stability monitoring and handover"]
+    C -. "Maintain ACLs, routes, monitoring" .-> F
+    B -. "Observe at every stage" .-> H
 ~~~
 
-Đây là **thứ tự logic**; một tổ chức có thể đảo vị trí hai nhóm dịch vụ độc lập sau khi phân tích phụ thuộc. Tuy nhiên, **không bỏ qua kiểm soát phân đoạn, xác thực và quan sát** chỉ để rút ngắn thời gian khôi phục.
+This is a **logical order**; an organization may swap two independent service groups after analyzing dependencies. However, **never skip segmentation, authentication, or observability controls** just to shorten recovery time.
 
-| Giai đoạn | Phạm vi kết nối | Điều kiện qua cổng kiểm soát |
+| Stage | Connectivity Scope | Gate Criteria |
 | --- | --- | --- |
-| G0 — Cho phép khôi phục | Chưa mở rộng kết nối | Có đánh giá rủi ro, chủ sở hữu, chứng cứ, tài sản sạch và kế hoạch rollback |
-| G1 — Kênh quản trị và quan sát | Mạng quản trị độc lập, log, SIEM/NDR/IDS, truy cập cứu hộ | Chỉ quản trị viên được xác thực truy cập; đồng bộ thời gian và log đến nơi lưu trữ tin cậy |
-| G2 — Lõi mạng được phân đoạn | Liên kết vật lý, L2/L3, định tuyến, firewall, VRF/VLAN cần thiết | Tuyến và chính sách đúng thiết kế; đường giữa các vùng chưa được phép vẫn bị chặn |
-| G3 — Nền tảng thiết yếu | DNS, NTP, PKI, dịch vụ định danh, DHCP, kho cấu hình | Dịch vụ nền tảng đúng nguồn, đúng danh tính; chỉ các luồng phụ thuộc bắt buộc hoạt động |
-| G4 — Dữ liệu và ứng dụng nội bộ | Cơ sở dữ liệu, hàng đợi, API, ứng dụng được làm sạch | Kiểm tra chức năng, dữ liệu, quyền truy cập và log ứng dụng đạt yêu cầu |
-| G5 — Kết nối qua biên | Reverse proxy, Internet ingress/egress, kết nối đối tác, VPN/ZTNA | Kiểm soát danh tính, MFA, giới hạn đích và chính sách biên được kiểm chứng |
-| G6 — Người dùng theo đợt | Nhóm pilot, các subnet/chi nhánh và thiết bị đầu cuối | Thiết bị đạt kiểm tra sức khỏe; không có cảnh báo tái xâm nhập chưa xử lý |
-| G7 — Ổn định và kết thúc | Hoạt động sản xuất ở phạm vi được phê duyệt | SLI ổn định, nhật ký đầy đủ, ca trực tiếp nhận và có kế hoạch theo dõi hậu sự cố |
+| G0 — Authorize recovery | No connectivity expansion yet | Risk assessment, owner, evidence, clean assets, and rollback plan in place |
+| G1 — Management and observability channels | Out-of-band management network, logs, SIEM/NDR/IDS, break-glass access | Only authenticated administrators have access; time sync and logs reach trusted storage |
+| G2 — Segmented network core | Required physical links, L2/L3, routing, firewalls, VRFs/VLANs | Routes and policies match design; paths between unauthorized zones remain blocked |
+| G3 — Essential foundations | DNS, NTP, PKI, identity services, DHCP, configuration stores | Foundational services have valid sources and identities; only mandatory dependency flows operate |
+| G4 — Internal data and applications | Cleaned databases, queues, APIs, applications | Functional, data, access-control, and application-log checks pass |
+| G5 — Perimeter connectivity | Reverse proxies, Internet ingress/egress, partner links, VPN/ZTNA | Identity controls, MFA, destination restrictions, and perimeter policies verified |
+| G6 — Phased users | Pilot group, subnets/branches, and endpoints | Devices pass health checks; no unresolved re-compromise alerts |
+| G7 — Stabilization and closure | Production operations within approved scope | Stable SLIs, complete logs, on-call handover complete, post-incident monitoring plan active |
 
-### G0 — Chốt quyền và phạm vi khôi phục
+### G0 — Finalize Authorization and Recovery Scope
 
-Lập danh sách **được phép mở** và **tiếp tục cách ly**. Nêu rõ tài sản nào đã được điều tra, hệ thống nào phải dựng lại và kết nối nào sẽ bị chặn cho đến khi có chứng cứ bổ sung. Ghi lại cấu hình hiện hành và trạng thái các chính sách firewall/ACL trước mọi thay đổi. Ước lượng tác động tới người dùng, khả năng mất dữ liệu, cửa sổ thay đổi và người quyết định quay lui.
+Establish a list of what is **authorized to reopen** and what **remains quarantined**. Explicitly state which assets have been investigated, which systems must be rebuilt, and which connections stay blocked until further evidence is available. Record current configurations and firewall/ACL policy states before any changes. Estimate user impact, potential data loss, the change window, and who holds rollback authority.
 
-**Gate G0:** IC hoặc người được ủy quyền chấp thuận kế hoạch; an ninh xác nhận mức độ kiểm soát; chủ dịch vụ chấp nhận trình tự và tiêu chí dừng.
+**Gate G0:** The IC or delegated authority approves the plan; security confirms the level of control; the service owner accepts the sequence and stop criteria.
 
-### G1 — Khôi phục kênh quản trị và khả năng quan sát
+### G1 — Restore Management Channels and Observability
 
-Ưu tiên đường **out-of-band** hoặc mạng quản trị tách biệt, máy quản trị sạch, xác thực mạnh, nguyên tắc quyền tối thiểu và ghi log tập trung. Kiểm tra khả năng liên lạc tới hệ thống giám sát, nơi lưu bằng chứng, nguồn thời gian tin cậy và kênh phối hợp sự cố. Nếu cần sử dụng tài khoản khẩn cấp, phải hạn chế người sử dụng, ghi nhận đầy đủ và thu hồi sau tình huống.
+Prioritize an **out-of-band** path or dedicated management network, clean jump/admin hosts, strong authentication, least privilege, and centralized logging. Verify reachability to monitoring systems, evidence repositories, trusted time sources, and incident coordination channels. If emergency/break-glass accounts are needed, restrict who may use them, log usage thoroughly, and revoke them after the situation resolves.
 
-Không mở quyền quản trị từ toàn Internet hoặc dùng lại thông tin xác thực bị nghi lộ. Để tránh điểm mù, xác nhận log từ firewall, VPN, DNS, định danh và thiết bị mạng có thể thu nhận **trước** khi tăng lưu lượng sản xuất.
+Do not open management access from the entire Internet or reuse credentials suspected of exposure. To avoid blind spots, confirm that logs from firewalls, VPN, DNS, identity providers, and network devices can be ingested **before** ramping up production traffic.
 
-**Gate G1:** Quản trị qua kênh tin cậy thành công; sự kiện kiểm thử xuất hiện tại nơi giám sát với thời gian chính xác; các đường quản trị ngoài phạm vi vẫn bị chặn.
+**Gate G1:** Administration succeeds over the trusted channel; test events appear in monitoring with accurate timestamps; out-of-scope management paths remain blocked.
 
-### G2 — Lõi kết nối, định tuyến và phân đoạn
+### G2 — Core Connectivity, Routing, and Segmentation
 
-Khôi phục từng liên kết vật lý, VLAN/VRF, mạng overlay/underlay và tuyến động hoặc tĩnh theo thiết kế đã rà soát. Kiểm tra trạng thái link, lỗi giao diện, bảng MAC/ARP/ND, định tuyến hai chiều, kiểm soát chống loop và các đường dự phòng. Với firewall, đảm bảo các chính sách **deny by default** còn hiệu lực và chỉ khôi phục các luồng thực sự cần. Giám sát việc thay đổi đường đi có thể vô tình đưa lưu lượng qua vùng kém tin cậy hoặc vượt hệ thống kiểm soát.
+Restore each physical link, VLAN/VRF, overlay/underlay network, and dynamic or static route according to the reviewed design. Check link state, interface errors, MAC/ARP/ND tables, bidirectional routing, loop-prevention controls, and redundant paths. On firewalls, ensure **deny by default** policies remain in effect and restore only genuinely required flows. Monitor route changes that could inadvertently carry traffic through lower-trust zones or bypass inspection controls.
 
-Nên xác minh theo cặp **nguồn → đích** và cả chiều trả lời, bởi một phiên kết nối có thể thất bại do route bất đối xứng, NAT, security group, ACL hoặc bộ lọc trên host. Không xóa hàng loạt rule, mở toàn bộ east–west traffic hoặc cho phép mọi cổng để “thử cho nhanh”.
+Verify by **source → destination** pairs including the return path, because a session may fail due to asymmetric routing, NAT, security groups, ACLs, or host-based filters. Do not bulk-delete rules, open all east–west traffic, or allow all ports "to test faster."
 
-**Gate G2:** Đường đi hợp lệ thông suốt; những đường không được cho phép vẫn không thông; không có loop, route leak, flapping, thay đổi bất thường trong firewall hay IDS.
+**Gate G2:** Valid paths pass cleanly; unauthorized paths remain unreachable; no loops, route leaks, flapping, or anomalous changes appear in firewalls or IDS.
 
-### G3 — Dịch vụ nền tảng và chuỗi tin cậy
+### G3 — Foundational Services and Trust Chains
 
-Khôi phục các dịch vụ có nhiều phụ thuộc phía trên, theo thứ tự phù hợp kiến trúc thực tế:
+Restore services that upper layers heavily depend on, in an order suited to the actual architecture:
 
-1. **Thời gian/NTP:** bảo đảm đồng hồ của thiết bị, hệ thống giám sát, máy chủ và dịch vụ xác thực đủ đồng bộ để kiểm tra chứng thư và đối chiếu sự kiện.
-2. **DNS:** xác minh DNS nội bộ, bản ghi thiết yếu, phân giải thuận/ngược khi cần, DNSSEC hoặc quy tắc bảo vệ DNS đang dùng. Đề phòng bản ghi bị đầu độc hoặc cấu hình chuyển tiếp bị sửa.
-3. **PKI và quản lý khóa:** xác nhận chứng thư, chain of trust, hiệu lực, vòng đời khóa, CRL/OCSP nếu được sử dụng. Thay các khóa và chứng thư có nguy cơ lộ.
-4. **Định danh và phân quyền:** kiểm tra IdP/AD/LDAP, MFA, nhóm quyền, tài khoản dịch vụ, token phiên và quyền truy cập khẩn cấp; thu hồi các phiên/tài khoản đã bị chiếm.
-5. **DHCP, bí mật và kho cấu hình:** chỉ mở cho mạng và máy sạch có nhu cầu; kiểm tra máy cấp phát, địa chỉ, gateway, DNS được cấp và tính toàn vẹn cấu hình.
+1. **Time/NTP:** ensure clocks on network devices, monitoring systems, servers, and authentication services are sufficiently synchronized to validate certificates and correlate events.
+2. **DNS:** verify internal DNS, essential records, forward/reverse resolution where needed, and active DNSSEC or DNS protection rules. Guard against poisoned records or tampered forwarding configurations.
+3. **PKI and key management:** confirm certificates, chains of trust, validity periods, key lifecycles, and CRL/OCSP if used. Rotate keys and certificates at risk of exposure.
+4. **Identity and authorization:** check IdP/AD/LDAP, MFA, permission groups, service accounts, session tokens, and break-glass access; revoke compromised sessions/accounts.
+5. **DHCP, secrets, and configuration stores:** open only to clean networks and hosts that need them; verify issuing servers, leased addresses, gateways, assigned DNS servers, and configuration integrity.
 
-Một dịch vụ có thể phụ thuộc ngược lại dịch vụ khác. Khi đó dùng cấu hình cứu hộ đã phê duyệt hoặc thành phần nền tảng tối thiểu, rồi quay về kiến trúc bình thường và kiểm chứng lại. Không “chữa” lỗi DNS bằng cách vô hiệu hóa kiểm tra chứng thư hay bỏ MFA.
+One service may depend back on another. In that case, use an approved rescue configuration or minimal foundational components, then return to normal architecture and re-verify. Never "fix" DNS errors by disabling certificate validation or bypassing MFA.
 
-**Gate G3:** Phân giải tên, thời gian, chứng thư và đăng nhập của tài khoản thử nghiệm hợp lệ; người dùng/thiết bị không đủ điều kiện vẫn bị từ chối.
+**Gate G3:** Name resolution, time, certificates, and logins work for valid test accounts; ineligible users/devices remain denied.
 
-### G4 — Khôi phục dịch vụ nội bộ theo ưu tiên kinh doanh
+### G4 — Restore Internal Services by Business Priority
 
-Với ứng dụng có cơ sở dữ liệu, cache và hàng đợi, xác định thứ tự bật thành phần theo **tài liệu phụ thuộc**: lưu trữ dữ liệu đã kiểm tra → dịch vụ backend → API → giao diện hoặc tác vụ nền. Kiểm tra bản sao lưu không chứa cấu hình, tài khoản hay mã độc của giai đoạn bị xâm nhập; rà soát đồng bộ và khả năng nhất quán dữ liệu trước khi nhận ghi mới.
+For applications with databases, caches, and message queues, determine startup order from **dependency documentation**: verified data stores → backend services → APIs → frontends or background jobs. Verify backups do not contain configurations, accounts, or malware from the compromise window; inspect data synchronization and consistency before accepting new writes.
 
-Mở quy tắc firewall theo luồng tối thiểu. Ví dụ: nhóm ứng dụng chỉ cần kết nối TCP tới một endpoint cơ sở dữ liệu xác định, không cần quyền truy cập toàn bộ subnet dữ liệu. Sau khi chức năng chạy được, kiểm tra cả **ủy quyền**: một người dùng hợp lệ vẫn không được đọc dữ liệu của người khác.
+Open firewall rules strictly on minimal required flows. For example, the application tier only needs TCP connectivity to a specific database endpoint, not access to the entire data subnet. Once functionality works, also verify **authorization**: an authenticated legitimate user must still be unable to read another user's data.
 
-**Gate G4:** Các giao dịch nghiệp vụ mẫu thành công; giới hạn quyền và log đúng; không có luồng bất thường tới máy bị cách ly hoặc địa chỉ không được phép.
+**Gate G4:** Sample business transactions succeed; permission boundaries and logs are accurate; no anomalous flows go toward quarantined hosts or unauthorized addresses.
 
-### G5 — Kiểm soát biên, kết nối đối tác và truy cập từ xa
+### G5 — Perimeter Controls, Partner Links, and Remote Access
 
-Chỉ mở các dịch vụ hướng Internet sau khi hoàn tất kiểm tra ứng dụng, định danh, WAF/reverse proxy, rule NAT, security group, egress filtering và giám sát. Với VPN hoặc Zero Trust Network Access (ZTNA), yêu cầu xác thực mạnh, đánh giá tư thế thiết bị và quyền truy cập theo ứng dụng, phiên và người dùng; tránh khôi phục mô hình “vào VPN là thấy toàn bộ LAN”.
+Only open Internet-facing services after completing checks on the application, identity layer, WAF/reverse proxy, NAT rules, security groups, egress filtering, and monitoring. For VPN or Zero Trust Network Access (ZTNA), require strong authentication, device posture checks, and per-application, per-session, and per-user access scoping; avoid restoring a "connect to VPN and see the entire LAN" model.
 
-Với kết nối đối tác, xác minh cả chính sách hai phía và giới hạn nguồn/đích đã thỏa thuận. Nếu cắt chuyển DNS hoặc chứng thư, kiểm tra bản ghi, TTL, cache và đường trở về; chuẩn bị khả năng khôi phục cấu hình cũ nếu có thể quay lui an toàn.
+For partner links, verify policies on both sides and agreed source/destination restrictions. If cutting over DNS or certificates, check records, TTLs, caches, and return paths; prepare to restore the prior configuration only if rolling back remains safe.
 
-**Gate G5:** Chỉ endpoint được công bố hoạt động; truy cập không xác thực hoặc không đúng quyền bị chặn; luồng ra Internet tuân thủ chính sách.
+**Gate G5:** Only published endpoints are active; unauthenticated or unauthorized access is blocked; Internet egress complies with policy.
 
-### G6 — Mở rộng theo vòng và khôi phục người dùng
+### G6 — Phased Ring Expansion and User Recovery
 
-Khôi phục bằng một **nhóm pilot nhỏ** gồm các thiết bị đã kiểm tra, sau đó tăng phạm vi theo bộ phận, subnet, chi nhánh hoặc tỷ lệ lưu lượng. Có thể dùng các vòng 5% → 25% → 100% làm ví dụ lập kế hoạch, nhưng tỷ lệ và thời gian quan sát phải tùy năng lực giám sát và mức rủi ro. Trong mỗi vòng, xác nhận xác thực, DNS, truy cập ứng dụng, độ trễ, tỷ lệ lỗi và tín hiệu IDS/EDR/NDR trước khi mở rộng.
+Recover starting with a **small pilot group** of vetted devices, then expand by department, subnet, branch, or traffic percentage. Rings like 5% → 25% → 100% can serve as a planning example, though exact percentages and observation windows must match monitoring capacity and risk level. In each ring, verify authentication, DNS, application access, latency, error rates, and IDS/EDR/NDR signals before expanding further.
 
-Giữ thiết bị chưa sạch ở mạng quarantine với tập đích hỗ trợ khắc phục riêng. Mở kết nối diện rộng chỉ sau khi có bằng chứng pilot thành công; tránh dỡ bỏ cách ly hàng loạt bằng một lệnh.
+Keep uncleaned devices in a quarantine network with a dedicated destination allowlist for remediation tools. Open broad connectivity only after evidence shows the pilot succeeded; avoid lifting quarantine in bulk with a single command.
 
-**Gate G6:** Người dùng pilot thực hiện được nghiệp vụ đã chọn, không xuất hiện dấu hiệu tấn công lặp lại hoặc truy cập trái phép, các chỉ số ổn định trong cửa sổ giám sát đã định.
+**Gate G6:** Pilot users can execute selected business workflows, no signs of repeat attack or unauthorized access appear, and metrics stay stable during the defined observation window.
 
-### G7 — Ổn định, đối soát và bàn giao
+### G7 — Stabilization, Reconciliation, and Handover
 
-Theo dõi trong một khoảng thời gian phù hợp với đặc tính sự cố và chu kỳ sử dụng thực tế, kể cả các tác vụ định kỳ và ca làm việc khác. Kiểm tra không còn cấu hình cứu hộ, rule tạm hoặc quyền đặc biệt quá hạn. Chuyển quyền giám sát cho nhóm vận hành với dashboard, danh sách cảnh báo, ngưỡng và đầu mối xử lý cụ thể.
+Monitor over a period suited to the incident's characteristics and real usage cycles, including scheduled jobs and shift handoffs. Verify no rescue configurations, temporary rules, or expired elevated privileges remain active. Hand monitoring over to operations with specific dashboards, alert lists, thresholds, and escalation contacts.
 
-**Gate G7:** Chủ dịch vụ xác nhận đáp ứng SLO/SLI đã chọn; nhóm an ninh xác nhận không còn cảnh báo nghiêm trọng chưa được giải thích trong phạm vi theo dõi; nhật ký thay đổi và kế hoạch hành động sau sự cố được lưu.
+**Gate G7:** The service owner confirms selected SLOs/SLIs are met; security confirms no unexplained high-severity alerts remain within the monitoring scope; the change log and post-incident action plan are archived.
 
-## 4. Kiểm chứng cả kết nối lẫn an toàn
+## 4. Verifying Both Connectivity and Security
 
-Một kết quả **ping thành công không chứng minh dịch vụ đã hồi phục**, và một lần HTTP 200 không chứng minh đường truy cập an toàn. Kiểm thử phải đi từ kết nối mạng đến danh tính, quyền và chức năng nghiệp vụ.
+A **successful ping does not prove a service has recovered**, and an HTTP 200 response does not prove an access path is secure. Testing must progress from network connectivity up through identity, authorization, and business functionality.
 
-| Lớp/khía cạnh | Câu hỏi kiểm chứng | Bằng chứng điển hình |
+| Layer / Aspect | Verification Question | Typical Evidence |
 | --- | --- | --- |
-| L1/L2 | Interface ổn định? VLAN, trunk, MAC học đúng? Có loop hoặc lỗi giao diện? | Interface counters, trạng thái STP, bảng MAC |
-| L3 | Route/VRF, next hop, ARP/ND đúng? Đường đi hai chiều có nhất quán? | Bảng route, traceroute theo nguồn đã chọn, flow logs |
-| L4 | Đúng TCP/UDP port được phép? Timeout do ACL, firewall, NAT hay host? | Kết quả kết nối, firewall logs, state table |
-| Dịch vụ nền tảng | DNS trả bản ghi tin cậy? Đồng hồ đúng? Chứng thư hợp lệ? | Kết quả DNS, NTP offset, kiểm tra TLS |
-| L7/nghiệp vụ | API và thao tác người dùng có chạy được? Tỷ lệ lỗi và độ trễ đạt mục tiêu? | Synthetic transaction, HTTP status, APM |
-| Xác thực/ủy quyền | Người đúng quyền truy cập được; người sai quyền bị từ chối? | Login test, access log, kiểm tra policy |
-| An ninh | Có kết nối tới IOC, lưu lượng di chuyển ngang, egress lạ, phiên VPN bất thường? | IDS/IPS, EDR/NDR, DNS logs, SIEM correlation |
+| L1/L2 | Are interfaces stable? Are VLANs, trunks, and MAC learning correct? Any loops or interface errors? | Interface counters, STP state, MAC tables |
+| L3 | Are routes/VRFs, next hops, and ARP/ND correct? Is the bidirectional path consistent? | Routing tables, source-specific traceroute, flow logs |
+| L4 | Are only approved TCP/UDP ports reachable? Are timeouts caused by ACL, firewall, NAT, or host? | Connection test results, firewall logs, state tables |
+| Foundational services | Does DNS return trusted records? Is clock accurate? Are certificates valid? | DNS query results, NTP offset, TLS checks |
+| L7 / business logic | Do APIs and user operations work? Do error rates and latency meet targets? | Synthetic transactions, HTTP status codes, APM |
+| Authentication / authorization | Can properly authorized users access resources while unauthorized users are denied? | Login tests, access logs, policy checks |
+| Security | Are there connections to IOCs, lateral movement traffic, unusual egress, or anomalous VPN sessions? | IDS/IPS, EDR/NDR, DNS logs, SIEM correlation |
 
-Một số lệnh **quan sát** trên máy Linux đã được cấp quyền, có thể thay bằng công cụ tương đương trong môi trường khác:
+Some **observation-only** commands on an authorized Linux host (substituting equivalent tools in other environments):
 
 ~~~bash
-# Trạng thái interface và địa chỉ.
+# Interface status and IP addresses.
 ip -br link
 ip -br address
 
-# Tuyến thực tế tới một đích nội bộ đã được phê duyệt.
+# Actual route to an approved internal destination.
 ip route get 10.20.30.20
 
-# Dịch vụ đang lắng nghe TCP trên máy kiểm tra.
+# Services listening on TCP on the test host.
 ss -lnt
 
-# Phân giải bản ghi từ DNS nội bộ tin cậy.
+# Resolve record from trusted internal DNS.
 dig @10.20.10.53 app.corp.example A +time=2 +tries=1
 
-# Kiểm tra ứng dụng qua HTTPS, giới hạn thời gian kết nối.
+# Check application over HTTPS with bounded connection time.
 curl --silent --show-error --output /dev/null \
   --write-out 'HTTP %{http_code} in %{time_total}s\n' \
   --connect-timeout 3 --max-time 8 https://app.corp.example/health
 ~~~
 
-Các địa chỉ **10.20.0.0/16** và tên miền **corp.example** chỉ là dữ liệu minh họa; cần thay bằng đích thật đã được phê duyệt. Kết quả kiểm thử phải được so với **baseline** trước sự cố hoặc tiêu chí được thống nhất. Nếu cần bắt gói để làm rõ lỗi, hạn chế giao diện, bộ lọc và thời lượng, bảo vệ dữ liệu nhạy cảm trong bản ghi và tuân thủ quy trình lưu chứng cứ.
+The addresses **10.20.0.0/16** and domain **corp.example** are illustrative only; replace them with real approved targets. Test results must be compared against a pre-incident **baseline** or agreed criteria. If packet capture is needed to diagnose failures, restrict interfaces, filters, and duration, protect sensitive data in captures, and follow evidence-handling procedures.
 
-### Ma trận truy cập phải đạt cả kiểm thử dương và âm
+### The Access Matrix Must Pass Both Positive and Negative Tests
 
-Ví dụ chính sách kết nối sau khôi phục:
+Example post-recovery connectivity policy:
 
-| Nguồn | Đích | Mục đích | Kết quả mong đợi |
+| Source | Destination | Purpose | Expected Result |
 | --- | --- | --- | --- |
-| VLAN ứng dụng sạch | DNS nội bộ, cổng 53 theo chính sách | Phân giải tên | **Allow**, có log theo quy định |
-| VLAN ứng dụng sạch | API nội bộ, TCP 443 | Gọi dịch vụ | **Allow**, TLS hợp lệ |
-| VLAN ứng dụng sạch | Cơ sở dữ liệu, cổng được chỉ định | Kết nối ứng dụng có xác thực | **Allow** cho đúng host/service identity |
-| VLAN người dùng | Cơ sở dữ liệu trực tiếp | Không có nhu cầu nghiệp vụ | **Deny**, có thể điều tra từ log |
-| Thiết bị quarantine | VLAN sản xuất | Ngăn tái xâm nhập | **Deny** |
-| Tài khoản VPN bị thu hồi | Dịch vụ nội bộ | Chặn phiên nguy cơ | **Deny**, phiên cũ bị vô hiệu hóa |
+| Clean application VLAN | Internal DNS, port 53 per policy | Name resolution | **Allow**, logged per policy |
+| Clean application VLAN | Internal API, TCP 443 | Service calls | **Allow**, valid TLS |
+| Clean application VLAN | Database, designated port | Authenticated application connection | **Allow** for exact host/service identity |
+| User VLAN | Direct database access | No business need | **Deny**, verifiable in logs |
+| Quarantined device | Production VLAN | Prevent re-compromise | **Deny** |
+| Revoked VPN account | Internal services | Block risky sessions | **Deny**, prior sessions invalidated |
 
-Thử nghiệm âm (đường **phải bị chặn**) đặc biệt quan trọng: một hệ thống có thể “hết lỗi mạng” chính vì firewall vô tình cho phép quá rộng.
+Negative tests (paths that **must be blocked**) are especially critical: a system may appear to "stop having network errors" precisely because a firewall was accidentally opened too broadly.
 
-## 5. Quy tắc dừng và quay lui (rollback)
+## 5. Stop Criteria and Rollback Rules
 
-Trước khi mở mỗi nhóm kết nối, lưu lại phiên bản cấu hình đang áp dụng và phiên bản đã biết là an toàn; xác định người có quyền dừng, thao tác quay lui có thể thực hiện và bằng chứng cần giữ. Nếu thay đổi liên quan nhiều thành phần như firewall, BGP, DNS và load balancer, thứ tự rollback phải xét phụ thuộc tương ứng.
+Before opening each connectivity group, save the active configuration version and a known-safe version; identify who holds stop authority, what rollback actions are executable, and what evidence must be preserved. If changes span multiple components such as firewall, BGP, DNS, and load balancers, the rollback order must account for their respective dependencies.
 
-Ví dụ về điều kiện **no-go/rollback**:
+Examples of **no-go/rollback** conditions:
 
-| Tín hiệu | Phản ứng ưu tiên |
+| Signal | Priority Response |
 | --- | --- |
-| IDS/NDR/EDR xuất hiện lại IOC hoặc hành vi di chuyển ngang có độ tin cậy cao | Dừng vòng triển khai; cô lập nhóm mới mở; kích hoạt điều tra |
-| Có truy cập trái phép tới vùng dữ liệu hoặc luồng egress ngoài chính sách | Khôi phục rule/segment chặn; bảo toàn flow logs |
-| DNS trả bản ghi sai hoặc chứng thư/định danh không hợp lệ | Rút dịch vụ liên quan khỏi lưu lượng; sửa chuỗi tin cậy trước khi mở lại |
-| Route leak, loop, flap, rớt gói hoặc lỗi dịch vụ vượt ngưỡng đã định | Dừng mở rộng; quay về cấu hình mạng ổn định đã xác minh |
-| Không còn thu nhận được log hoặc không xác định được tác động | Dừng tăng phạm vi; phục hồi telemetry rồi đánh giá lại |
+| IDS/NDR/EDR re-detects IOCs or high-confidence lateral movement | Halt rollout ring; isolate newly opened group; trigger investigation |
+| Unauthorized access to data zones or out-of-policy egress flows | Restore blocking rules/segments; preserve flow logs |
+| DNS returns incorrect records or invalid certificates/identities | Pull affected services out of traffic; repair trust chain before reopening |
+| Route leak, loop, flap, packet loss, or service errors exceed defined threshold | Halt expansion; revert to verified stable network configuration |
+| Logs stop ingesting or impact can no longer be determined | Halt scope expansion; restore telemetry before re-evaluating |
 
-**Quay lui an toàn** không nhất thiết là bật lại toàn bộ trạng thái trước sự cố: chính trạng thái cũ có thể chứa lỗ hổng. Có thể quay về cấu hình **đã cô lập và kiểm chứng**, giảm lưu lượng, rút route, vô hiệu một phiên hoặc chuyển endpoint sang mạng cách ly. Chỉ khôi phục tiếp sau khi nguyên nhân của lần thất bại đã được xác định và tiêu chí kiểm chứng được cập nhật.
+**Safe rollback** does not necessarily mean reverting to the exact pre-incident state: that old state may itself contain the vulnerability. It can mean reverting to an **isolated, verified** configuration, throttling traffic, withdrawing routes, invalidating sessions, or moving endpoints back to quarantine. Only resume recovery once the root cause of the failure has been identified and verification criteria updated.
 
-Một mẫu tiêu chí cho mỗi vòng:
+A criteria template for each ring:
 
 ~~~text
-Change: Mở kết nối [nguồn] -> [đích] : [giao thức/cổng]
-Lý do nghiệp vụ: [...]
-Chủ dịch vụ / người phê duyệt / người thao tác: [...]
-Điều kiện trước thay đổi: tài sản sạch, rule hiện tại, bản sao cấu hình, log
-Kiểm thử dương: hành động hợp lệ phải thành công
-Kiểm thử âm: hành động không được phép phải bị chặn
-Quan sát: độ trễ, tỷ lệ lỗi, flow logs, IDS/EDR/NDR, xác thực
-Ngưỡng dừng: [...]     Cửa sổ quan sát: [...]
-Rollback: đưa [route/rule/endpoint] về trạng thái an toàn [...]
-Bằng chứng và thời điểm kết luận: [...]
+Change: Open connectivity [source] -> [destination] : [protocol/port]
+Business justification: [...]
+Service owner / approver / operator: [...]
+Pre-change prerequisites: clean assets, current rules, config backup, logging
+Positive test: legitimate action must succeed
+Negative test: unauthorized action must be blocked
+Observation: latency, error rate, flow logs, IDS/EDR/NDR, authentication
+Stop threshold: [...]     Observation window: [...]
+Rollback: return [route/rule/endpoint] to safe state [...]
+Evidence and sign-off timestamp: [...]
 ~~~
 
-Các ngưỡng như **tỷ lệ lỗi dưới 1% trong 20 phút** hoặc **không có cảnh báo mức nghiêm trọng cao chưa xử lý** chỉ là ví dụ; không phải ngưỡng mặc định cho mọi hệ thống. Cần xác định ngưỡng dựa trên đặc điểm tải, baseline, SLO và năng lực phát hiện của tổ chức.
+Thresholds such as **error rate below 1% for 20 minutes** or **zero unresolved high-severity alerts** are examples only; they are not default thresholds for all systems. Thresholds must be chosen based on load profile, baseline, SLOs, and the organization's detection capability.
 
-## 6. Tình huống thực hành: khôi phục sau khi VPN bị lạm dụng
+## 6. Practical Scenario: Recovering After VPN Abuse
 
-**Bối cảnh.** SOC phát hiện một tài khoản VPN bị chiếm quyền truy cập tới nhiều máy chủ nội bộ qua SMB. Nhóm ứng phó đã ngắt các phiên liên quan, cách ly các máy có dấu hiệu bị ảnh hưởng và chặn kết nối SMB giữa các vùng không có nhu cầu. Một ứng dụng nội bộ cần được phục hồi cho bộ phận vận hành.
+**Context.** The SOC detects a compromised VPN account accessing multiple internal servers over SMB. The response team terminated related sessions, quarantined hosts showing signs of compromise, and blocked SMB connections between zones that do not require them. An internal application must be restored for operations staff.
 
-**Mục tiêu.** Cho phép người dùng đã xác thực truy cập ứng dụng qua HTTPS, giữ khả năng quan sát và không tái mở đường di chuyển ngang.
+**Objective.** Allow authenticated users to access the application over HTTPS while maintaining observability and preventing lateral-movement paths from reopening.
 
-| Bước | Thao tác trong phạm vi được phê duyệt | Bằng chứng để chuyển tiếp |
+| Step | Actions Within Approved Scope | Evidence to Proceed |
 | --- | --- | --- |
-| 1. Chuẩn bị | Kiểm tra danh sách máy bị ảnh hưởng, bảo toàn log VPN/firewall/IdP; thu hồi tài khoản/phiên nghi lộ; xác nhận ứng dụng và backend sạch | Chủ sự cố duyệt G0; tài khoản nguy cơ không còn đăng nhập được |
-| 2. Quản trị | Kết nối qua mạng quản trị riêng, kiểm tra log và thời gian của hệ thống giám sát | Sự kiện kiểm thử hiển thị đúng trong SIEM |
-| 3. Phân đoạn | Khôi phục route từ VLAN ứng dụng tới đúng backend; giữ ACL chặn SMB ngoài các luồng cần thiết | API cần thiết thông; kết nối SMB trái phép vẫn bị chặn |
-| 4. Nền tảng | Kiểm tra DNS, chứng thư TLS, IdP và MFA cho tài khoản thử nghiệm | DNS đúng; TLS hợp lệ; người không đủ quyền bị từ chối |
-| 5. Ứng dụng | Mở đường HTTPS từ một nhóm người dùng pilot tới ứng dụng sạch; chạy thao tác nghiệp vụ mẫu | Giao dịch thành công, không phát sinh egress hoặc hành vi bất thường |
-| 6. Từ xa | Khôi phục truy cập từ xa theo danh tính, trạng thái thiết bị và phạm vi ứng dụng; chưa cho phép truy cập LAN rộng | VPN/ZTNA chỉ tới ứng dụng cho phép; tài khoản cũ bị chặn |
-| 7. Mở rộng | Thêm từng nhóm người dùng và theo dõi flow, lỗi ứng dụng, thông báo EDR/NDR | Mỗi vòng đạt ngưỡng; SOC và chủ dịch vụ đồng ý tiếp tục |
+| 1. Preparation | Review affected host list; preserve VPN/firewall/IdP logs; revoke suspected compromised account/sessions; confirm app and backend are clean | Incident lead approves G0; at-risk account can no longer log in |
+| 2. Management | Connect over dedicated management network; verify monitoring logs and clock sync | Test events appear accurately in SIEM |
+| 3. Segmentation | Restore route from app VLAN strictly to required backend; keep ACL blocking SMB outside required flows | Required API reachable; unauthorized SMB connections remain blocked |
+| 4. Foundation | Verify DNS, TLS certificates, IdP, and MFA for test accounts | DNS accurate; TLS valid; under-privileged users denied |
+| 5. Application | Open HTTPS path from a pilot user group to the clean app; run sample business operations | Transactions succeed with no anomalous egress or behavior |
+| 6. Remote access | Restore remote access scoped by identity, device posture, and application scope; do not allow broad LAN access | VPN/ZTNA reaches only approved app; old account blocked |
+| 7. Expansion | Add user groups incrementally while monitoring flows, app errors, and EDR/NDR alerts | Each ring meets thresholds; SOC and service owner agree to continue |
 
-Giả sử ở bước 5, NDR phát hiện một máy trong nhóm pilot cố kết nối tới nhiều host qua SMB. Nhóm vận hành **dừng mở rộng**, cách ly máy đó, đối chiếu log và kiểm tra lại sức khỏe các thiết bị khác. Sau khi phân tích và làm sạch, nhóm chạy lại các kiểm thử dương/âm rồi mới xét mở vòng tiếp theo. Đây là cách duy trì tính sẵn sàng từng phần mà không làm mất kiểm soát sự cố.
+Suppose at Step 5, NDR detects one host in the pilot group attempting SMB connections to multiple hosts. The operations team **halts expansion**, quarantines that host, correlates logs, and re-checks the health of other devices. After analysis and cleaning, the team re-runs both positive and negative tests before considering the next ring. This preserves partial availability without losing control of the incident.
 
-**Một điểm cần phân biệt:** Nếu sự cố bắt nguồn từ cấu hình sai thông thường, chưa có dấu hiệu xâm nhập, bước xử lý có thể đơn giản hơn; tuy vậy vẫn cần xác nhận nguyên nhân, phạm vi và rollback. Nếu có khả năng kẻ tấn công còn duy trì quyền truy cập, không coi phục hồi connectivity là bằng chứng sự cố đã kết thúc.
+**Key distinction:** If an incident originated from ordinary misconfiguration with no indicators of compromise, steps may be simpler; even so, cause, scope, and rollback still require confirmation. If there is any chance an attacker retains access, never treat restored connectivity as proof that the incident is over.
 
-## 7. Playbook triển khai ngắn gọn
+## 7. Concise Execution Playbook
 
 ~~~text
 INPUT:
-    danh sách tài sản và vùng mạng
-    sơ đồ phụ thuộc, RTO/RPO, ma trận kết nối được phép
-    bằng chứng điều tra, trạng thái sạch, baseline và chính sách
+    asset inventory and network zones
+    dependency map, RTO/RPO, allowed connectivity matrix
+    investigation evidence, clean status, baseline, and policies
 
-FOR mỗi giai đoạn theo sơ đồ phụ thuộc:
-    1. Xác nhận điều kiện bảo mật và người phê duyệt.
-    2. Chốt chính xác nguồn, đích, port, danh tính và quy mô mở.
-    3. Lưu cấu hình, nhật ký và kế hoạch rollback.
-    4. Áp dụng thay đổi nhỏ, có kiểm soát và ghi thời điểm.
-    5. Kiểm thử dương, kiểm thử âm, kiểm thử nghiệp vụ.
-    6. Quan sát telemetry và đối chiếu ngưỡng.
-    7. IF thất bại hoặc có dấu hiệu tái xâm nhập:
-           dừng triển khai, quay về trạng thái an toàn,
-           bảo toàn chứng cứ, điều tra và đánh giá lại.
+FOR each stage in the dependency map:
+    1. Confirm security prerequisites and approver.
+    2. Lock down exact source, destination, port, identity, and rollout scope.
+    3. Save configuration, logs, and rollback plan.
+    4. Apply small, controlled change and record timestamp.
+    5. Run positive tests, negative tests, and business functional tests.
+    6. Observe telemetry and compare against thresholds.
+    7. IF failure or re-compromise indicators occur:
+           halt rollout, revert to safe state,
+           preserve evidence, investigate, and re-evaluate.
        ELSE:
-           ghi nhận PASS và mới mở giai đoạn tiếp theo.
+           record PASS and proceed to the next stage.
 
 OUTPUT:
-    trạng thái từng dịch vụ/vùng, bằng chứng kiểm chứng,
-    nhật ký thay đổi, rủi ro tồn dư, người chịu trách nhiệm.
+    status of each service/zone, verification evidence,
+    change log, residual risks, accountable owners.
 ~~~
 
-Khi bàn giao, cần trả lời được các câu hỏi: **Ai** đã phê duyệt? **Kết nối nào** được mở lại và vì sao? **Thiết bị nào** còn bị cách ly? **Kiểm thử nào** chứng minh hệ thống hoạt động và chính sách vẫn đúng? **Tín hiệu nào** sẽ buộc dừng hoặc tái cô lập? Những câu trả lời này giúp ca trực sau tiếp tục xử lý mà không phải suy đoán.
+At handover, be able to answer: **Who** approved it? **Which connections** were reopened and why? **Which devices** remain quarantined? **Which tests** prove the system works and policy holds? **Which signals** trigger a stop or re-containment? These answers let the next shift continue without guessing.
 
-## 8. Lỗi thường gặp và cách tránh
+## 8. Common Mistakes and How to Avoid Them
 
-- **Mở hết VLAN, VPN hoặc firewall rule cùng lúc:** khó khoanh vùng lỗi và có thể tái mở đường tấn công. Hãy khôi phục từng luồng theo phụ thuộc, kiểm tra chính sách âm.
-- **Dựa hoàn toàn vào ping hoặc HTTP 200:** không phát hiện sai quyền, sai DNS, luồng rò rỉ dữ liệu hoặc chức năng nghiệp vụ lỗi. Hãy kiểm thử theo nhiều lớp, gồm xác thực và ủy quyền.
-- **Khôi phục bản sao lưu chưa kiểm tra:** có thể đưa trở lại tài khoản, cấu hình độc hại hoặc dữ liệu hỏng. Hãy xác minh nguồn, thời điểm, tính toàn vẹn và thực hiện phục hồi có giám sát.
-- **Bỏ qua đồng bộ thời gian và DNS:** làm lỗi chứng thư, đăng nhập và sai lệch dòng thời gian điều tra. Hãy xác nhận các dịch vụ nền tảng trước khi cho ứng dụng nhận tải.
-- **Dỡ bỏ cách ly khi EDR báo “healthy” một lần:** trạng thái thiết bị có thể chưa phản ánh toàn bộ nguyên nhân sự cố. Kết hợp kiểm tra hiện trạng, dấu vết điều tra và xác nhận từ nhóm an ninh.
-- **Không có điểm dừng:** khi xuất hiện bất thường, nhóm vận hành không biết ai quyết định hay quay về cấu hình nào. Gắn mọi vòng khôi phục với chủ sở hữu, ngưỡng và rollback rõ ràng.
+- **Reopening all VLANs, VPNs, or firewall rules at once:** makes faults hard to isolate and can reopen attack paths. Restore one flow at a time by dependency and run negative policy checks.
+- **Relying solely on ping or HTTP 200:** misses broken authorization, DNS mismatches, data-leak paths, or faulty business logic. Test across multiple layers, including authentication and authorization.
+- **Restoring unvetted backups:** can reintroduce malicious accounts, tampered configs, or corrupted data. Verify backup origin, timestamp, and integrity, and restore under supervision.
+- **Skipping time synchronization and DNS checks:** breaks certificates, logins, and investigation timelines. Validate foundational services before routing production load to applications.
+- **Lifting quarantine after a single "healthy" EDR report:** device status may not reflect the full incident cause. Combine live inspection, forensic traces, and security-team sign-off.
+- **Having no stop trigger:** when anomalies appear, operations doesn't know who decides or which configuration to revert to. Bind every recovery ring to clear owners, thresholds, and rollback plans.
 
-## 9. Tự kiểm tra kiến thức
+## 9. Knowledge Check
 
-1. Vì sao cần khôi phục kênh quản trị tin cậy và telemetry trước khi mở lại nhiều luồng sản xuất?
-2. Nếu ứng dụng cần DNS, NTP và IdP, nhưng IdP lại cần DNS, bạn sẽ xác định chuỗi phụ thuộc và phương án khôi phục tối thiểu ra sao?
-3. Hãy nêu một phép kiểm thử **được phép** và một phép kiểm thử **phải bị chặn** khi mở kết nối từ VLAN người dùng đến ứng dụng.
-4. Khi VPN đã kết nối thành công nhưng máy khách chưa truy cập được ứng dụng, cần kiểm tra những lớp nào trước khi thay firewall rule?
-5. Nếu hệ thống hoạt động ổn nhưng mất log firewall ngay sau khi mở rộng 25% người dùng, nên chuyển ngay sang 100% hay kích hoạt tiêu chí dừng? Vì sao?
+1. Why must trusted management channels and telemetry be restored before reopening broad production traffic flows?
+2. If an application needs DNS, NTP, and IdP, while IdP also depends on DNS, how do you determine the dependency chain and minimal recovery path?
+3. State one **allowed** test and one **must-be-blocked** test when opening connectivity from a user VLAN to an application.
+4. When VPN connects successfully but clients still cannot reach the application, which layers should be checked before modifying firewall rules?
+5. If the system runs smoothly but firewall logs drop off right after expanding to 25% of users, should you proceed immediately to 100% or trigger the stop criteria? Why?
 
-**Gợi ý trả lời:** (1) Để có quyền quản trị tin cậy, theo dõi kết quả thay đổi và phát hiện tái xâm nhập; (2) dựng đường quản trị/tập dịch vụ nền tảng độc lập, giải quyết vòng phụ thuộc rồi kiểm chứng lại; (3) cho người hợp lệ qua HTTPS, chặn truy cập cơ sở dữ liệu trực tiếp; (4) kiểm tra endpoint, DNS, route, NAT, TCP, TLS, danh tính và ứng dụng; (5) dừng tăng phạm vi cho đến khi phục hồi quan sát vì không đủ bằng chứng khôi phục an toàn.
+**Answer hints:** (1) To retain trusted admin control, monitor change outcomes, and detect re-compromise; (2) stand up an out-of-band management path / minimal foundational services, break the dependency cycle, then re-verify; (3) allow authorized user over HTTPS, block direct database access; (4) check endpoint, DNS, routes, NAT, TCP, TLS, identity, and application; (5) halt expansion until observability is restored, because there is insufficient evidence of safe recovery.
 
-**Ghi nhớ:** Kết nối được phục hồi theo thứ tự an toàn khi **nền tảng tin cậy → mạng phân đoạn → dịch vụ phụ thuộc → kết nối biên → người dùng** đều được đưa vào hoạt động theo từng cổng kiểm soát, với khả năng quan sát và quay lui xuyên suốt. Thứ tự chi tiết phụ thuộc kiến trúc; yêu cầu chứng minh **đúng chức năng, đúng quyền và không tái mở đường xâm nhập** luôn được giữ nguyên.
+**Takeaway:** Connectivity is restored in a safe order when **trusted foundations → segmented network → dependent services → perimeter connections → users** are brought online gate by gate, with continuous observability and rollback readiness throughout. Specific ordering varies by architecture; the requirement to prove **correct functionality, proper authorization, and no reopened entry paths** stays constant.

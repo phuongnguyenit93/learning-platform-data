@@ -1,459 +1,459 @@
-# Tài sản hạ tầng
+# Infrastructure Assets
 
-## 1. Mục tiêu và phạm vi bài học
+## 1. Lesson Objectives and Scope
 
-Tài sản hạ tầng là những thành phần cung cấp năng lực tính toán, lưu trữ, kết nối, quản trị và vận hành mà hệ thống cần để hoạt động. Ví dụ gồm máy chủ, máy ảo, cụm container, mạng, dịch vụ phân giải tên, hệ thống quản lý khóa, kho bản sao lưu và các mặt phẳng quản trị tương ứng.
+Infrastructure assets are components providing compute, storage, connectivity, administration, and operational capabilities that a system needs to function. Examples include servers, virtual machines, container clusters, networks, name-resolution services, key management systems, backup stores, and corresponding control planes.
 
-Trong chương **Phân loại tài sản** của module yêu cầu bảo mật, mục tiêu không dừng ở việc kể tên thiết bị. Kết quả cần trả lời được:
+In the **Asset Classification** chapter of the security requirements module, the goal goes beyond naming devices. Results must answer:
 
-- Thành phần nào đang nâng đỡ chức năng nghiệp vụ và dữ liệu quan trọng?
-- Mất bí mật, bị sửa đổi trái phép hoặc ngừng hoạt động sẽ gây tác động gì?
-- Ai chịu trách nhiệm, ai có quyền thay đổi và phạm vi ảnh hưởng của quyền đó tới đâu?
-- Từ các đặc điểm trên, cần đặt yêu cầu bảo mật nào và kiểm chứng bằng cách nào?
+- Which components support critical business functions and data?
+- What impact results from loss of confidentiality, unauthorized modification, or outage?
+- Who is accountable, who has permission to make changes, and what is the blast radius of those permissions?
+- From those characteristics, which security requirements must be set and how are they verified?
 
-Bài học tập trung vào cách biến mô tả tài sản hạ tầng thành đầu vào cho đặc tả xác thực, phân quyền, bảo vệ dữ liệu, ghi nhật ký và phục hồi. Các giá trị thời gian, chu kỳ kiểm tra và ngưỡng kỹ thuật trong ví dụ là **giả định của tình huống minh họa**, cần được chủ sở hữu nghiệp vụ và vận hành xác nhận trước khi áp dụng.
+This lesson focuses on turning infrastructure asset descriptions into inputs for specifying authentication, authorization, data protection, logging, and recovery. Timeframes, check intervals, and technical thresholds in examples are **illustrative scenario assumptions** that must be confirmed by business and operations owners prior to adoption.
 
-Sau bài học, bạn có thể lập hồ sơ tài sản hạ tầng, phân loại theo tác động và phạm vi ảnh hưởng, liên kết với mô hình đe dọa, rồi viết yêu cầu có chủ thể, điều kiện, kết quả và tiêu chí kiểm thử rõ ràng.
+After this lesson, you can create infrastructure asset profiles, classify by impact and blast radius, link to threat models, and write requirements with clear subjects, conditions, outcomes, and test criteria.
 
-## 2. Nhận diện đúng tài sản hạ tầng
+## 2. Properly Identifying Infrastructure Assets
 
-### 2.1. Không giới hạn ở phần cứng
+### 2.1. Not Limited to Hardware
 
-Một máy chủ vật lý là tài sản hạ tầng, nhưng một cấu hình định tuyến, vùng DNS hay tài khoản quản trị đám mây cũng có thể quyết định an toàn của toàn hệ thống. Chỉ kiểm kê máy chủ sẽ bỏ sót nhiều điểm có quyền kiểm soát lớn.
+A physical server is an infrastructure asset, yet a routing configuration, DNS zone, or cloud admin account can also govern the security of the entire system. Inventorying only servers misses many points holding major control authority.
 
-| Nhóm | Ví dụ tài sản | Câu hỏi bảo mật cần đặt |
-| --- | --- | --- |
-| Tính toán | Máy chủ, máy ảo, node container, môi trường thực thi hàm | Ai có thể chạy mã, thay đổi ảnh máy hoặc truy cập hệ điều hành? |
-| Mạng và kết nối | Router, firewall, mạng ảo, load balancer, VPN | Ai có thể mở đường truy cập hoặc đổi điểm đến của lưu lượng? |
-| Phân giải tên và điểm vào | Vùng DNS, tài khoản quản lý tên miền, reverse proxy | Ai có thể chuyển hướng người dùng hoặc làm gián đoạn truy cập? |
-| Lưu trữ | Volume, object storage, lớp lưu trữ cho cơ sở dữ liệu | Ai có thể đọc, sửa, xóa dữ liệu hoặc đổi chính sách truy cập? |
-| Danh tính và quản trị | Tenant, tài khoản quản trị, nhà cung cấp danh tính dùng cho vận hành | Quyền nào kiểm soát nhiều hệ thống và cơ chế thu hồi quyền ra sao? |
-| Khóa và bí mật vận hành | Dịch vụ quản lý khóa, kho bí mật, dịch vụ cấp chứng thư | Ai có thể lấy bí mật, đổi chính sách khóa hoặc phá vỡ khả năng giải mã? |
-| Triển khai | Kho ảnh container, runner xây dựng, bộ điều phối triển khai | Ai có thể đưa mã hoặc cấu hình vào môi trường sản xuất? |
-| Quan sát và bằng chứng | Bộ thu log, kho log, hệ thống cảnh báo, đồng bộ thời gian | Ai có thể làm mất dấu vết hoặc khiến cảnh báo không đến nơi? |
-| Phục hồi | Kho backup, snapshot, bản sao cấu hình, môi trường khôi phục | Sau khi tài khoản vận hành bị chiếm, còn đường phục hồi nào? |
-| Hạ tầng vật lý | Tủ máy, nguồn điện, thiết bị mạng, hệ thống kiểm soát ra vào | Ai có thể tiếp cận, ngắt nguồn hoặc can thiệp trực tiếp? |
+| Category | Example Assets | Security Questions to Ask |
+|---|---|---|
+| Compute | Physical servers, VMs, container nodes, function runtimes | Who can run code, swap machine images, or access the OS? |
+| Network and connectivity | Routers, firewalls, virtual networks, load balancers, VPNs | Who can open access paths or redirect traffic destinations? |
+| Name resolution and ingress | DNS zones, domain management accounts, reverse proxies | Who can redirect users or disrupt access? |
+| Storage | Volumes, object storage, database storage layers | Who can read, modify, delete data, or alter access policies? |
+| Identity and governance | Tenants, admin accounts, identity providers used for operations | Which permissions control multiple systems and how are they revoked? |
+| Operational keys and secrets | Key management services, secret stores, certificate-issuance services | Who can retrieve secrets, edit key policies, or break decryption capability? |
+| Deployment | Container image registries, build runners, deployment orchestrators | Who can introduce code or configurations into production? |
+| Observability and evidence | Log collectors, log stores, alerting systems, time sync | Who can erase trails or prevent alerts from arriving? |
+| Recovery | Backup stores, snapshots, config copies, recovery environments | After an operations account is compromised, what recovery paths remain? |
+| Physical infrastructure | Racks, power, network gear, physical access controls | Who can physically approach, cut power, or directly tamper? |
 
-Một tài sản có thể thuộc nhiều nhóm. Ví dụ, dịch vụ quản lý khóa vừa hỗ trợ bảo mật dữ liệu, vừa là phụ thuộc của khởi động ứng dụng và phục hồi bản sao lưu.
+One asset can belong to multiple categories. For example, a key management service supports data security while also being a dependency for application startup and backup restoration.
 
-### 2.2. Phân biệt tài sản, dữ liệu và cách triển khai
+### 2.2. Distinguishing Assets, Data, and Deployment Mechanics
 
-Ba góc nhìn sau có liên hệ nhưng không thay thế nhau:
+These three perspectives relate without replacing one another:
 
-- **Tài sản hạ tầng:** cụm cơ sở dữ liệu được quản lý.
-- **Tài sản thông tin:** hồ sơ học viên và kết quả học tập nằm trong cụm đó.
-- **Cấu hình và quyền điều khiển:** chính sách truy cập, kết nối mạng, khóa mã hóa, tài khoản quản trị cụm.
+- **Infrastructure asset:** managed database cluster.
+- **Information asset:** learner profiles and academic records stored inside that cluster.
+- **Configuration and control permissions:** access policies, network connectivity, encryption keys, cluster admin accounts.
 
-Dữ liệu nhạy cảm khiến hạ tầng lưu trữ cần được bảo vệ tương xứng. Ngược lại, một hệ thống không lưu dữ liệu nhạy cảm vẫn có thể rất quan trọng vì nó điều khiển triển khai hoặc định tuyến lưu lượng.
+Sensitive data requires commensurate protection of underlying storage infrastructure. Conversely, a system storing no sensitive data can still be critical because it governs deployments or routes traffic.
 
-Ví dụ, DNS công khai chủ yếu cung cấp thông tin công khai. Tuy nhiên, quyền sửa bản ghi của miền đăng nhập có yêu cầu cao về tính toàn vẹn vì việc đổi điểm đến có thể ảnh hưởng toàn bộ người dùng.
+For example, public DNS mainly serves public information. However, permission to edit records for the sign-in domain has high integrity requirements because altering destinations can affect all users.
 
-### 2.3. Chọn mức chi tiết vừa đủ
+### 2.3. Choosing Just-Enough Granularity
 
-Không nhất thiết tạo một hồ sơ đánh giá thủ công cho từng container tồn tại vài phút. Có thể dùng:
+There is no need to create a manual assessment record for every container living a few minutes. You can use:
 
-- Hồ sơ cho dịch vụ logic, chẳng hạn “cụm xử lý bài tập sản xuất”.
-- Hồ sơ cho nhóm tài nguyên cùng mục đích và chính sách, chẳng hạn “nhóm node chạy tác vụ học viên”.
-- Danh sách thực thể đang chạy để theo dõi từng máy, node hoặc container cụ thể.
+- Profiles for logical services, such as "production assignment processing cluster."
+- Profiles for resource groups sharing purpose and policy, such as "node pool running learner tasks."
+- Running-instance inventories to track specific hosts, nodes, or containers.
 
-Cần tách hồ sơ khi các thành phần có chủ sở hữu, mức tác động, ranh giới tin cậy hoặc quyền quản trị khác nhau. Một runner có quyền triển khai sản xuất phải được phân biệt với runner chỉ chạy kiểm thử trên mã không tin cậy.
+Separate profiles when components differ in owners, impact levels, trust boundaries, or administrative permissions. A runner authorized to deploy to production must be distinguished from a runner only executing tests on untrusted code.
 
-## 3. Đặt tài sản trong bối cảnh nghiệp vụ và kiến trúc
+## 3. Placing Assets in Business and Architectural Context
 
-Tên tài nguyên không cho biết đầy đủ giá trị cần bảo vệ. Bắt đầu từ một chức năng nghiệp vụ, sau đó lần theo các phụ thuộc:
+A resource name alone does not convey the full value needing protection. Start from a business function and trace its dependencies:
 
-> Học viên nộp bài → API nhận bài → kho lưu bài → hàng đợi → cụm chấm bài → cơ sở dữ liệu kết quả.
+> Learner submits assignment → submission API → submission store → queue → grading cluster → results database.
 
-Ngoài luồng xử lý trực tiếp, cần ghi nhận các phụ thuộc hỗ trợ:
+Beyond the direct processing flow, record supporting dependencies:
 
-- DNS giúp người dùng và dịch vụ tìm đúng điểm đến.
-- Dịch vụ danh tính xác thực người dùng và người vận hành.
-- Kho bí mật và quản lý khóa hỗ trợ truy cập dữ liệu.
-- Hệ thống triển khai quyết định phiên bản ứng dụng đang chạy.
-- Log và cảnh báo giúp phát hiện, điều tra sự cố.
-- Backup và cấu hình khôi phục hỗ trợ phục hồi sau mất mát.
+- DNS helps users and services reach the right destination.
+- Identity services authenticate users and operators.
+- Secret stores and key management support data access.
+- Deployment systems determine which application version runs.
+- Logs and alerts enable incident detection and investigation.
+- Backups and recovery configs support restoration after loss.
 
-Một sơ đồ đơn giản có thể biểu diễn cả luồng sử dụng và đường quản trị:
+A simple diagram can represent both usage flows and administrative paths:
 
 ```mermaid
 flowchart LR
-    U[Học viên] --> E[Điểm vào và DNS]
-    E --> A[API nộp bài]
-    A --> S[Kho bài nộp]
-    A --> Q[Hàng đợi]
-    Q --> G[Cụm chấm bài]
-    G --> D[Cơ sở dữ liệu kết quả]
-    O[Người vận hành] --> I[Dịch vụ danh tính quản trị]
-    I --> C[Mặt phẳng quản trị]
+    U[Learner] --> E[Ingress and DNS]
+    E --> A[Submission API]
+    A --> S[Submission store]
+    A --> Q[Queue]
+    Q --> G[Grading cluster]
+    G --> D[Results database]
+    O[Operator] --> I[Admin identity service]
+    I --> C[Control plane]
     C --> A
     C --> S
     C --> G
     C --> D
-    A --> L[Kho log]
+    A --> L[Log store]
     G --> L
-    D --> B[Kho backup]
-    K[Dịch vụ quản lý khóa] -. hỗ trợ mã hóa .-> S
-    K -. hỗ trợ giải mã .-> B
+    D --> B[Backup store]
+    K[Key management service] -. supports encryption .-> S
+    K -. supports decryption .-> B
 ```
 
-Sơ đồ này là bản đồ phụ thuộc, chưa phải mô hình triển khai chi tiết. Khi đánh giá thực tế, cần bổ sung môi trường, ranh giới mạng, tài khoản quản trị và các quan hệ tin cậy cụ thể.
+This diagram is a dependency map, not a detailed deployment model. For real assessments, add environments, network boundaries, admin accounts, and specific trust relationships.
 
-Một thành phần hỏng có thể làm nhiều dịch vụ ngừng hoạt động cùng lúc. Vì vậy, không chỉ hỏi “tài sản phục vụ ai” mà còn hỏi “những dịch vụ nào cùng phụ thuộc vào tài sản này”.
+A single component failure can halt multiple services simultaneously. Therefore, ask not only "whom does this asset serve" but also "which services jointly depend on this asset."
 
-## 4. Hồ sơ tài sản tối thiểu
+## 4. Minimum Asset Profile
 
-Một danh mục hữu ích phải hỗ trợ quyết định bảo mật. Danh sách tên máy và địa chỉ IP đơn thuần thường chưa đủ.
+A useful inventory must support security decisions. Lists of hostnames and IP addresses alone usually fall short.
 
-| Trường | Nội dung cần ghi | Giá trị sử dụng |
-| --- | --- | --- |
-| Định danh ổn định | Mã tài sản logic, tên dịch vụ, định danh tài nguyên | Liên kết yêu cầu, thay đổi và bằng chứng kiểm thử |
-| Chức năng nghiệp vụ | Chức năng hoặc quy trình được hỗ trợ | Giải thích tác động khi tài sản gặp sự cố |
-| Chủ sở hữu | Bên chịu trách nhiệm về mục đích và mức tác động | Phê duyệt phân loại và chấp nhận rủi ro còn lại |
-| Đơn vị vận hành | Nhóm thực hiện cấu hình, giám sát, phục hồi | Xác định nơi thực thi và cung cấp bằng chứng |
-| Môi trường | Phát triển, kiểm thử, sản xuất; tài khoản hoặc tenant | Tránh áp dụng nhầm chính sách |
-| Loại và vòng đời | Máy ảo, dịch vụ quản lý, nhóm tài nguyên tạm thời | Chọn cách phát hiện và cập nhật danh mục |
-| Dữ liệu liên quan | Nhóm dữ liệu xử lý, lưu trữ hoặc có thể truy cập | Suy ra nhu cầu bảo mật dữ liệu |
-| Bề mặt tiếp xúc | Internet, nội bộ, đối tác, đường quản trị | Xác định đường tiếp cận và ranh giới tin cậy |
-| Quyền điều khiển | Vai trò quản trị, danh tính dịch vụ, quyền triển khai | Đánh giá khả năng leo thang và phạm vi ảnh hưởng |
-| Phụ thuộc | Mạng, DNS, khóa, danh tính, nguồn điện, dịch vụ khác | Nhận diện điểm lỗi chung và thứ tự phục hồi |
-| Phân loại | Tác động tới bí mật, toàn vẹn, sẵn sàng; phạm vi ảnh hưởng | Chọn yêu cầu và độ mạnh của kiểm soát |
-| Phục hồi | Mục tiêu phục hồi, nguồn khôi phục, phụ thuộc cần có | Thiết kế và kiểm thử phục hồi |
-| Bằng chứng và cập nhật | Nguồn phát hiện, ngày rà soát, liên kết cấu hình | Chứng minh danh mục còn phản ánh hiện trạng |
+| Field | Content to Record | Operational Value |
+|---|---|---|
+| Stable identifier | Logical asset ID, service name, resource ID | Links requirements, changes, and test evidence |
+| Business function | Supported feature or workflow | Explains impact if the asset suffers an incident |
+| Owner | Party accountable for purpose and impact level | Approves classification and accepts residual risks |
+| Operations unit | Team executing configuration, monitoring, recovery | Identifies where controls are enforced and evidence provided |
+| Environment | Development, testing, production; account or tenant | Avoids applying policies to wrong scope |
+| Type and lifecycle | VM, managed service, ephemeral resource group | Determines discovery and inventory-update methods |
+| Related data | Data categories processed, stored, or reachable | Derives data-security needs |
+| Exposure surface | Internet, internal, partner, admin paths | Identifies access paths and trust boundaries |
+| Control permissions | Admin roles, service identities, deployment rights | Evaluates escalation potential and blast radius |
+| Dependencies | Network, DNS, keys, identity, power, other services | Identifies common points of failure and recovery order |
+| Classification | Impact on confidentiality, integrity, availability; blast radius | Selects requirements and control strength |
+| Recovery | Recovery objectives, restore sources, required dependencies | Designs and tests recovery |
+| Evidence and updates | Discovery source, review date, config links | Proves inventory still reflects current state |
 
-Chủ sở hữu không nhất thiết là người có tài khoản quản trị. Ví dụ, nhóm sản phẩm chịu trách nhiệm tác động nghiệp vụ, còn nhóm nền tảng vận hành cụm lưu trữ.
+Owners are not necessarily those holding administrative accounts. For instance, the product team owns business impact while the platform team operates the storage cluster.
 
-Với dịch vụ do nhà cung cấp quản lý, cần ghi rõ phần trách nhiệm thuộc nhà cung cấp và phần cấu hình thuộc tổ chức. Không mặc định nhà cung cấp chịu trách nhiệm cho phân quyền dữ liệu, chính sách mạng, thời hạn lưu hoặc việc thử phục hồi nếu chưa xác định trong phạm vi dịch vụ.
+For vendor-managed services, clearly record which responsibilities belong to the vendor and which configurations belong to the organization. Never assume the vendor owns data authorization, network policies, retention, or recovery testing unless confirmed within service scope.
 
-## 5. Phân loại theo nhiều chiều
+## 5. Multi-Dimensional Classification
 
-### 5.1. Tác động tới bí mật, toàn vẹn và sẵn sàng
+### 5.1. Impact on Confidentiality, Integrity, and Availability
 
-Ba thuộc tính thường dùng để phân tích là:
+Three commonly used analysis attributes are:
 
-- **Bí mật:** hậu quả nếu nội dung, cấu hình hoặc quyền truy cập bị lộ.
-- **Toàn vẹn:** hậu quả nếu tài nguyên, cấu hình hoặc kết quả xử lý bị thay đổi trái phép.
-- **Sẵn sàng:** hậu quả nếu tài nguyên không thể phục vụ trong một khoảng thời gian xác định.
+- **Confidentiality:** consequences if content, configuration, or access permissions are disclosed.
+- **Integrity:** consequences if resources, configurations, or processing outcomes are modified without authorization.
+- **Availability:** consequences if resources cannot serve within a specified timeframe.
 
-Có thể bắt đầu với thang định tính như sau, rồi hiệu chỉnh theo bối cảnh tổ chức:
+You can start with a qualitative scale like this and calibrate to organizational context:
 
-| Mức tác động | Cách hiểu minh họa |
-| --- | --- |
-| Thấp | Ảnh hưởng cục bộ, có cách thay thế đơn giản, không làm lộ hoặc sai lệch thông tin quan trọng |
-| Trung bình | Gián đoạn một nhóm người dùng hoặc quy trình, cần can thiệp để khôi phục |
-| Cao | Ảnh hưởng diện rộng, lộ dữ liệu nhạy cảm, sai kết quả nghiệp vụ hoặc vượt giới hạn chịu gián đoạn đã được xác nhận |
+| Impact Level | Illustrative Interpretation |
+|---|---|
+| Low | Local impact, simple workarounds exist, no exposure or corruption of critical information |
+| Medium | Disrupts a user group or process, requires intervention to restore |
+| High | Broad impact, sensitive data disclosure, wrong business outcomes, or exceeds confirmed disruption tolerance |
 
-Không dùng các mô tả này để gán mức tự động. “Gián đoạn một giờ” có thể ít tác động vào cuối tuần nhưng rất nghiêm trọng trong thời điểm kết thúc kỳ thi.
+Do not use these descriptions to assign levels automatically. A "one-hour outage" may carry minor impact on a weekend yet be severe at the close of an exam period.
 
-Mỗi kết luận nên có lý do cụ thể. Ví dụ:
+Every conclusion should have concrete rationale. For example:
 
-> Toàn vẹn cao: thay đổi trái phép trong kho ảnh container có thể đưa mã không được phê duyệt vào dịch vụ chấm bài sản xuất.
+> High integrity: unauthorized changes in the container registry could introduce unapproved code into the production grading service.
 
-### 5.2. Độ nhạy dữ liệu và quyền truy cập gián tiếp
+### 5.2. Data Sensitivity and Indirect Access Permissions
 
-Không chỉ kiểm tra dữ liệu đang nằm trên tài sản. Cần xét dữ liệu mà tài sản có khả năng tiếp cận bằng quyền sẵn có.
+Do not inspect only data currently residing on an asset. Examine data the asset can reach via its existing permissions.
 
-Một máy chạy tác vụ không lưu hồ sơ học viên lâu dài nhưng có token đọc toàn bộ kho bài nộp vẫn có tác động bí mật cao. Một runner không lưu dữ liệu sản xuất nhưng có quyền cập nhật ứng dụng sản xuất vẫn có tác động toàn vẹn cao.
+A task worker storing no long-term learner profiles yet holding a token able to read the entire submission store still carries high confidentiality impact. A runner storing no production data yet holding permission to update production applications still carries high integrity impact.
 
-Không đưa giá trị bí mật thực vào danh mục tài sản. Danh mục chỉ cần tham chiếu đến kho bí mật, loại quyền và phạm vi sử dụng; bản thân danh mục cũng cần phân quyền phù hợp vì có thể tiết lộ cấu trúc hệ thống.
+Do not place real secret values into asset inventories. Inventories need only reference the secret store, permission type, and usage scope; the inventory itself also needs appropriate access controls since it can expose system structure.
 
-### 5.3. Phạm vi ảnh hưởng và quyền kiểm soát
+### 5.3. Blast Radius and Control Permissions
 
-Phạm vi ảnh hưởng là tập hợp tài sản, dữ liệu và chức năng có thể bị tác động khi một thành phần hoặc danh tính bị chiếm quyền.
+Blast radius is the set of assets, data, and functions that can be affected if a component or identity is compromised.
 
-Các dấu hiệu cần xem xét kỹ gồm:
+Indicators needing close examination include:
 
-- Một tài khoản có thể sửa chính sách nhiều môi trường.
-- Một hệ thống danh tính phục vụ cả ứng dụng và quản trị.
-- Một pipeline có thể triển khai đến nhiều dịch vụ sản xuất.
-- Một khóa được dùng cho nhiều kho dữ liệu và bản sao lưu.
-- Một dịch vụ mạng hoặc DNS phục vụ nhiều miền nghiệp vụ.
-- Một tài khoản có thể xóa cả dữ liệu đang chạy và bản sao dùng để phục hồi.
+- One account able to edit policies across multiple environments.
+- One identity system serving both application users and administrators.
+- One pipeline able to deploy to multiple production services.
+- One key shared across multiple data stores and backups.
+- One network or DNS service serving multiple business domains.
+- One account able to delete both active data and backups used for recovery.
 
-Phạm vi ảnh hưởng lớn là lý do để cân nhắc phân tách quyền, giới hạn phạm vi và tạo đường phục hồi độc lập.
+Large blast radius justifies considering permission separation, scope restriction, and independent recovery paths.
 
-### 5.4. Bề mặt tiếp xúc và mức quan trọng là hai yếu tố khác nhau
+### 5.4. Exposure Surface and Criticality Are Distinct Factors
 
-Tài sản có thể tiếp cận từ Internet thường có nhiều cơ hội bị tấn công hơn. Tuy nhiên, tài sản chỉ truy cập nội bộ vẫn có thể bị tác động qua tài khoản bị chiếm, máy quản trị bị xâm nhập hoặc chuỗi triển khai bị can thiệp.
+Internet-accessible assets typically face more attack opportunities. However, internal-only assets can still be impacted via compromised accounts, breached admin workstations, or tampered deployment chains.
 
-Cần ghi riêng:
+Record separately:
 
-- **Mức tác động:** hậu quả nếu tài sản bị xâm phạm.
-- **Mức tiếp xúc:** các đường tiếp cận và điều kiện cần để khai thác.
-- **Rủi ro:** kết quả đánh giá một kịch bản đe dọa, gồm hậu quả và khả năng xảy ra trong bối cảnh kiểm soát hiện có.
+- **Impact level:** consequences if the asset is compromised.
+- **Exposure:** access paths and conditions required for exploitation.
+- **Risk:** result of evaluating a threat scenario, combining consequence and likelihood given existing controls.
 
-Phân loại tài sản không thay thế đánh giá rủi ro. Hai tài sản cùng mức tác động có thể cần ưu tiên xử lý khác nhau vì kịch bản tấn công và kiểm soát hiện tại khác nhau.
+Asset classification does not replace risk assessment. Two assets with equal impact may require different remediation priorities because their attack scenarios and current controls differ.
 
-### 5.5. Khả năng thay thế và phục hồi
+### 5.5. Replaceability and Recoverability
 
-Đánh giá khả năng phục hồi phải xét cả trạng thái cần khôi phục và các phụ thuộc:
+Recoverability assessment must examine both target state to restore and dependencies:
 
-- Có thể dựng lại tài nguyên từ cấu hình đã kiểm soát phiên bản hay không?
-- Dữ liệu nào không thể tái tạo?
-- Bản sao lưu có nằm ngoài phạm vi xóa của tài khoản vận hành thông thường không?
-- Khi dịch vụ danh tính chính không hoạt động, còn cách truy cập phục hồi được kiểm soát không?
-- Có khôi phục được khóa, bí mật và quyền truy cập cần thiết không?
-- Nguồn lực đích có đủ dung lượng, hạn mức và kết nối không?
+- Can the resource be rebuilt from version-controlled configuration?
+- Which data cannot be regenerated?
+- Are backups outside deletion permissions of routine operational accounts?
+- When primary identity services fail, does a controlled recovery access path exist?
+- Can required keys, secrets, and access permissions be restored?
+- Do target resources have sufficient capacity, quotas, and connectivity?
 
-**RPO** là mục tiêu về khoảng dữ liệu có thể mất, thường biểu diễn bằng độ dài thời gian trước sự cố. **RTO** là mục tiêu về thời gian khôi phục dịch vụ sau gián đoạn theo mốc bắt đầu và kết thúc đã thống nhất.
+**RPO** is the target for acceptable data-loss window, commonly expressed as a time span prior to an incident. **RTO** is the target time to restore service after disruption per agreed start and end checkpoints.
 
-Có backup không đồng nghĩa đã đạt RPO hoặc RTO. Cần phục hồi thử, kiểm tra dữ liệu và đo thời gian theo phạm vi dịch vụ thực tế.
+Having backups does not mean RPO or RTO is met. Test restores, inspect data, and measure timings against real service scope.
 
-## 6. Cách phân loại có thể lặp lại
+## 6. A Repeatable Classification Process
 
-Một quy trình phù hợp cho nhóm phát triển và vận hành gồm các bước:
+A process suited for development and operations teams consists of:
 
-1. **Chọn chức năng nghiệp vụ và môi trường.** Xác định phạm vi đang xét, chẳng hạn chức năng nộp bài trong môi trường sản xuất.
-2. **Liệt kê tài sản và phụ thuộc.** Bao gồm đường xử lý, đường quản trị, dịch vụ triển khai, quan sát và phục hồi.
-3. **Chỉ định chủ sở hữu và đơn vị vận hành.** Tài sản chưa rõ trách nhiệm cần được xử lý như một khoảng trống quản trị.
-4. **Xác định dữ liệu và quyền.** Ghi cả dữ liệu lưu trữ trực tiếp và khả năng truy cập gián tiếp.
-5. **Đánh giá tác động theo từng thuộc tính.** Ghi lý do, phạm vi người dùng và thời điểm nhạy cảm.
-6. **Ghi mức tiếp xúc, quyền điều khiển và phụ thuộc chung.** Nhận diện nơi một sự cố có thể lan sang nhiều thành phần.
-7. **Liên kết kịch bản đe dọa.** Xác định hành động trái phép, đường tiếp cận và hậu quả.
-8. **Đặc tả yêu cầu và bằng chứng.** Mỗi yêu cầu cần phạm vi, điều kiện kiểm thử, kết quả mong đợi và người chịu trách nhiệm.
-9. **Xác nhận và cập nhật.** Chủ sở hữu xác nhận phân loại; nhóm triển khai cập nhật sau thay đổi có liên quan.
+1. **Select business function and environment.** Define the scope under review, e.g., assignment submission in production.
+2. **List assets and dependencies.** Include processing paths, admin paths, deployment services, observability, and recovery.
+3. **Assign owner and operations unit.** Assets lacking clear accountability must be treated as governance gaps.
+4. **Identify data and permissions.** Record both directly stored data and indirect access capabilities.
+5. **Assess impact per attribute.** Document rationale, user scope, and sensitive timing windows.
+6. **Record exposure, control permissions, and shared dependencies.** Identify where an incident can propagate across components.
+7. **Link threat scenarios.** Define unauthorized actions, access paths, and consequences.
+8. **Specify requirements and evidence.** Each requirement needs scope, test conditions, expected outcomes, and accountable owner.
+9. **Confirm and update.** Owners confirm classification; implementation teams update upon relevant changes.
 
-Nếu chưa đủ thông tin, ghi rõ điều chưa biết, người xử lý và thời điểm cần xác minh. Không tự coi “chưa thấy dữ liệu nhạy cảm” là bằng chứng để xếp mức thấp.
+If information is insufficient, clearly record what is unknown, who will resolve it, and when verification is due. Never treat "no sensitive data observed yet" as evidence to assign a low level.
 
-## 7. Ví dụ: hạ tầng của nền tảng học tập
+## 7. Example: Learning Platform Infrastructure
 
-### 7.1. Bối cảnh
+### 7.1. Context
 
-Một nền tảng cho phép học viên đăng nhập, nộp bài và xem kết quả. Mã bài nộp được thực thi trong môi trường chấm bài. Tổ chức giả định:
+A platform lets learners sign in, submit assignments, and view results. Submitted code executes in a grading environment. Hypothetical organizational assumptions:
 
-- Kết quả học tập cần được bảo vệ khỏi thay đổi trái phép.
-- Bài nộp không được công khai cho người không có quyền.
-- Mã do học viên nộp được xem là đầu vào không tin cậy.
-- Dịch vụ nộp bài phải phục hồi trong vòng 60 phút sau khi công bố sự cố.
-- Khoảng dữ liệu bài nộp có thể mất không vượt quá 15 phút trước sự cố.
-- Các mục tiêu trên áp dụng trong phạm vi tình huống kiểm thử đã được tổ chức xác định.
+- Academic results must be protected from unauthorized modification.
+- Submissions must not be exposed to unauthorized parties.
+- Learner-submitted code is treated as untrusted input.
+- The submission service must recover within 60 minutes after incident declaration.
+- Acceptable submission data loss must not exceed 15 minutes prior to the incident.
+- The targets above apply within the scope of test scenarios defined by the organization.
 
-Hai mục tiêu phục hồi cuối cần đi kèm cách đo và các kịch bản sự cố được bao phủ; chúng không tự chứng minh hệ thống đáp ứng với mọi dạng thảm họa.
+The last two recovery targets must accompany measurement methods and covered incident scenarios; they do not prove the system handles every conceivable disaster.
 
-### 7.2. Hồ sơ phân loại rút gọn
+### 7.2. Concise Classification Profile
 
-Bảng dưới dùng T = thấp, TB = trung bình, C = cao. Mức ghi trong bảng là kết luận của ví dụ, không phải nhãn mặc định cho mọi hệ thống cùng loại.
+The table below uses L = low, M = medium, H = high. Levels shown are conclusions for this example, not default labels for every system of the same kind.
 
-| Mã | Tài sản | Bí mật | Toàn vẹn | Sẵn sàng | Lý do chính |
-| --- | --- | --- | --- | --- | --- |
-| AST-INF-01 | Tenant và danh tính quản trị sản xuất | C | C | C | Có thể thay đổi quyền, mạng và tài nguyên của nhiều dịch vụ |
-| AST-INF-02 | Kho ảnh và bộ điều phối triển khai | C | C | C | Chứa quyền triển khai; bị sửa có thể phát hành mã trái phép |
-| AST-INF-03 | Cụm chấm bài | C | C | C | Thực thi mã không tin cậy, truy cập bài nộp và tạo kết quả |
-| AST-INF-04 | Kho bài nộp | C | C | C | Lưu nội dung riêng tư và dữ liệu cần cho chấm bài |
-| AST-INF-05 | Kho log an ninh | C | C | TB | Có thông tin vận hành; bằng chứng bị sửa làm giảm khả năng điều tra |
-| AST-INF-06 | Kho backup và dịch vụ khóa liên quan | C | C | C | Cần cho phục hồi; lộ hoặc mất khóa có thể làm mất giá trị bản sao |
-| AST-INF-07 | Vùng DNS cho cổng học tập | T | C | C | Bản ghi công khai nhưng quyền sửa có thể chuyển hướng hoặc ngắt truy cập |
+| ID | Asset | Confidentiality | Integrity | Availability | Primary Rationale |
+|---|---|---|---|---|---|
+| AST-INF-01 | Production tenant and admin identities | H | H | H | Can alter permissions, networks, and resources across multiple services |
+| AST-INF-02 | Image registry and deployment orchestrator | H | H | H | Holds deployment authority; tampering can release unauthorized code |
+| AST-INF-03 | Grading cluster | H | H | H | Executes untrusted code, accesses submissions, and produces results |
+| AST-INF-04 | Submission store | H | H | H | Stores private content and data required for grading |
+| AST-INF-05 | Security log store | H | H | M | Holds operational details; altered evidence impairs investigation |
+| AST-INF-06 | Backup store and related key service | H | H | H | Needed for recovery; key leak or loss destroys copy value |
+| AST-INF-07 | DNS zone for learning portal | L | H | H | Public records, yet edit permissions can redirect or disrupt access |
 
-Những kết luận đáng chú ý:
+Key takeaways:
 
-- DNS có mức bí mật thấp nhưng không vì thế được coi là tài sản ít quan trọng.
-- Cụm chấm bài cần phân tích quyền riêng vì thực thi mã từ học viên.
-- Kho backup phải được xem cùng khóa và danh tính phục hồi.
-- Kho log có thể cần mức sẵn sàng khác với dịch vụ nộp bài, nhưng phải quy định rõ khả năng đệm, cảnh báo mất log và xử lý khi vượt giới hạn.
+- DNS has low confidentiality yet must not be treated as low importance.
+- Grading clusters need separate permission analysis because they execute learner code.
+- Backup stores must be examined alongside keys and recovery identities.
+- Log stores may need a different availability level from submission services, yet buffering, lost-log alerting, and overflow behavior must be clearly specified.
 
-## 8. Chuyển phân loại thành kịch bản đe dọa
+## 8. Turning Classification into Threat Scenarios
 
-Một mô tả đe dọa hữu ích nên có dạng:
+A useful threat description should take the form:
 
-> Tác nhân thực hiện hành động trái phép qua một đường tiếp cận, tác động đến tài sản và gây hậu quả xác định.
+> An actor performs an unauthorized action via an access path, affecting an asset and causing a defined consequence.
 
-Ví dụ:
+Examples:
 
-| Mã rủi ro | Kịch bản | Tài sản liên quan | Hệ quả cần ngăn ngừa hoặc giới hạn |
-| --- | --- | --- | --- |
-| R-INF-01 | Tài khoản vận hành bị chiếm và được dùng để đổi quyền sản xuất | AST-INF-01 | Mở rộng truy cập, sửa hoặc xóa nhiều tài nguyên |
-| R-INF-02 | Mã bài nộp truy cập thông tin xác thực hoặc mạng quản trị của môi trường chạy | AST-INF-03 | Thoát khỏi phạm vi chấm bài, tác động dịch vụ khác |
-| R-INF-03 | Quyền cấu hình kho bài nộp bị dùng để cấp quyền công khai | AST-INF-04 | Lộ hàng loạt bài nộp |
-| R-INF-04 | Tài khoản quản trị bị chiếm và xóa cả dữ liệu lẫn bản sao phục hồi | AST-INF-04, AST-INF-06 | Không còn nguồn khôi phục đáng tin cậy |
-| R-INF-05 | Đối tượng có quyền triển khai thay ảnh chạy bằng phiên bản chưa được phê duyệt | AST-INF-02, AST-INF-03 | Chạy mã trái phép và làm sai kết quả |
-| R-INF-06 | Kẻ tấn công sửa hoặc ngừng gửi nhật ký sau khi thay đổi quyền | AST-INF-01, AST-INF-05 | Mất bằng chứng và trì hoãn phát hiện |
+| Risk ID | Scenario | Related Assets | Consequence to Prevent or Limit |
+|---|---|---|---|
+| R-INF-01 | Compromised operator account used to alter production permissions | AST-INF-01 | Expanded access, altering or deleting multiple resources |
+| R-INF-02 | Submitted code accesses runtime credentials or management network | AST-INF-03 | Escaping grading boundary, impacting other services |
+| R-INF-03 | Submission-store config privileges used to grant public access | AST-INF-04 | Bulk exposure of submissions |
+| R-INF-04 | Compromised admin account deletes both active data and recovery copies | AST-INF-04, AST-INF-06 | No trustworthy restore source remains |
+| R-INF-05 | Principal with deployment rights swaps running image with unapproved version | AST-INF-02, AST-INF-03 | Running unauthorized code and falsifying results |
+| R-INF-06 | Attacker modifies or stops log forwarding after altering permissions | AST-INF-01, AST-INF-05 | Loss of evidence and delayed detection |
 
-Phân loại cho biết hậu quả cần quan tâm. Kịch bản đe dọa làm rõ điều gì có thể xảy ra. Yêu cầu bảo mật xác định hành vi và điều kiện hệ thống phải bảo đảm.
+Classification indicates consequences to care about. Threat scenarios clarify what could happen. Security requirements define behaviors and conditions the system must enforce.
 
-## 9. Đặc tả yêu cầu bảo mật có thể kiểm chứng
+## 9. Specifying Verifiable Security Requirements
 
-### 9.1. Mẫu viết yêu cầu
+### 9.1. Requirement Writing Template
 
-Có thể dùng mẫu sau:
+Use the following template:
 
-> Với [tài sản và môi trường], [chủ thể hoặc thành phần] phải [hành vi hoặc giới hạn] khi [điều kiện], đạt [ngưỡng hoặc kết quả đo được]. Kiểm chứng bằng [phương pháp] và lưu [bằng chứng].
+> For [asset and environment], [subject or component] must [behavior or constraint] when [condition], achieving [measurable threshold or outcome]. Verify via [method] and retain [evidence].
 
-Một yêu cầu còn nên có mã, lý do, rủi ro liên quan, đơn vị thực hiện và người chấp nhận kết quả.
+A requirement should also include an ID, rationale, related risks, implementing unit, and result acceptor.
 
-Câu “hạ tầng phải an toàn và có backup” chưa đủ rõ vì không xác định quyền nào bị giới hạn, dữ liệu nào được phục hồi hay điều kiện đạt.
+Saying "infrastructure must be secure and backed up" is insufficiently clear because it fails to state which permissions are restricted, which data is restored, or pass criteria.
 
-### 9.2. Các yêu cầu cho tình huống minh họa
+### 9.2. Requirements for the Illustrative Scenario
 
-**SEC-INF-01 — Xác thực và phân quyền quản trị**
+**SEC-INF-01 — Administrative Authentication and Authorization**
 
-Đối với AST-INF-01 trong môi trường sản xuất, truy cập quản trị tương tác phải dùng danh tính cá nhân và xác thực đa yếu tố. Quyền nâng cao phải có phạm vi, thời hạn và dấu vết phê duyệt; thời hạn tối đa trong ví dụ là 60 phút. Tài khoản vận hành thường ngày không được dùng để chỉnh sửa chính sách bảo vệ kho backup.
+For AST-INF-01 in production, interactive administrative access must use individual identities and multi-factor authentication. Elevated privileges must have scope, lifetime, and an approval trail; the maximum lifetime in this example is 60 minutes. Routine operational accounts must not edit backup-store protection policies.
 
-- Rủi ro liên quan: R-INF-01, R-INF-04.
-- Kiểm chứng: thử truy cập bằng tài khoản không có vai trò, phiên chưa hoàn thành xác thực bắt buộc và quyền đã hết hạn; tất cả phải bị từ chối.
-- Bằng chứng: kết quả kiểm thử, chính sách cấp quyền và sự kiện cấp, sử dụng, thu hồi quyền.
-- Danh tính máy phải có yêu cầu riêng về cấp phát, phạm vi và thu hồi; không dùng MFA tương tác làm tiêu chí cho tiến trình tự động.
-- Tài khoản khẩn cấp phải có phạm vi được xác định, cách bảo quản thông tin xác thực, cảnh báo khi sử dụng và kiểm tra sau sử dụng.
+- Related risks: R-INF-01, R-INF-04.
+- Verification: attempt access with an account lacking the role, a session missing required auth factors, and expired privileges; all must be denied.
+- Evidence: test results, permission-grant policy, and grant, usage, and revocation events.
+- Machine identities require separate specifications for issuance, scope, and revocation; do not apply interactive MFA as a criterion for automated processes.
+- Emergency accounts must have defined scope, credential custody, usage alerts, and post-use review.
 
-**SEC-INF-02 — Giới hạn môi trường thực thi bài nộp**
+**SEC-INF-02 — Constraining the Submission Execution Environment**
 
-Đối với AST-INF-03, tác vụ chấm bài không được chứa thông tin xác thực quản trị cụm hoặc danh tính có quyền triển khai sản xuất. Mạng của tác vụ chỉ cho phép các đích đã được phê duyệt cho công việc chấm bài; endpoint quản trị và endpoint cung cấp thông tin xác thực của nền tảng phải bị chặn nếu tác vụ không có nhu cầu được phê duyệt.
+For AST-INF-03, grading tasks must not hold cluster-admin credentials or identities with production deployment rights. Task networking must permit only destinations approved for grading work; platform management endpoints and credential-metadata endpoints must be blocked unless the task has an approved need.
 
-- Rủi ro liên quan: R-INF-02.
-- Kiểm chứng: từ đúng ngữ cảnh chạy bài nộp, thử gọi API quản trị, truy cập endpoint thông tin xác thực của nền tảng và kết nối đến đích ngoài danh sách cho phép; yêu cầu truy cập phải thất bại.
-- Kiểm tra đường đi hợp lệ: tác vụ vẫn lấy được bài đã được giao và ghi được kết quả qua giao diện được cấp quyền.
-- Bằng chứng: chính sách mạng, ánh xạ danh tính tác vụ và kết quả thử cả truy cập được phép lẫn bị cấm.
-- Phạm vi kiểm thử này chứng minh các giới hạn đã nêu; cần đánh giá thêm cơ chế cách ly thực thi khi mô hình đe dọa bao gồm khả năng vượt ranh giới của môi trường chạy.
+- Related risks: R-INF-02.
+- Verification: from within the exact submission-execution context, attempt calling management APIs, reaching platform credential endpoints, and connecting to unlisted destinations; access requests must fail.
+- Positive path check: tasks can still fetch assigned submissions and write results through authorized interfaces.
+- Evidence: network policy, task-identity mapping, and test results for both permitted and prohibited access.
+- This test scope proves the stated constraints; additionally evaluate execution-isolation mechanisms when the threat model includes escaping runtime boundaries.
 
-**SEC-INF-03 — Bảo vệ kho bài nộp**
+**SEC-INF-03 — Protecting the Submission Store**
 
-Đối với AST-INF-04, truy cập ẩn danh và cấp quyền công khai ở cấp kho hoặc đối tượng phải bị ngăn bởi chính sách quản trị. Danh tính xử lý chỉ được truy cập phạm vi bài nộp cần cho công việc. Dữ liệu phải được mã hóa khi lưu và khi truyền trên các đường truy cập đã xác định; quyền sử dụng khóa phải được quản lý theo vai trò.
+For AST-INF-04, anonymous access and public permissions at the store or object level must be prevented by governance policies. Processing identities may access only the submission scope required for their tasks. Data must be encrypted at rest and in transit across defined access paths; key-usage permissions must be role-governed.
 
-- Rủi ro liên quan: R-INF-03 và truy cập vượt phạm vi.
-- Kiểm chứng: truy cập không xác thực, truy cập bài của nhóm ngoài phạm vi và thao tác đổi chính sách thành công khai đều phải bị từ chối.
-- Kiểm tra riêng trạng thái mã hóa, cấu hình đường truyền và quyền dùng khóa; không suy ra “phân quyền đúng” chỉ từ việc đã bật mã hóa.
-- Bằng chứng: cấu hình thực tế, kết quả kiểm thử quyền và sự kiện truy cập bị từ chối.
+- Related risks: R-INF-03 and out-of-scope access.
+- Verification: unauthenticated access, accessing another group's submissions, and changing policy to public must all be rejected.
+- Verify encryption status, transport config, and key-usage permissions separately; never infer "proper authorization" solely from enabling encryption.
+- Evidence: effective configuration, permission test results, and denied-access events.
 
-**SEC-INF-04 — Thu thập và bảo vệ nhật ký quản trị**
+**SEC-INF-04 — Collecting and Protecting Administrative Logs**
 
-Các thao tác thay đổi quyền, chính sách mạng, cấu hình kho bài nộp và chính sách backup của các tài sản trong phạm vi phải phát sinh sự kiện chứa danh tính thực hiện, thời điểm, tài sản đích, hành động và kết quả. Trường dữ liệu trước/sau thay đổi phải được lọc để không ghi giá trị bí mật.
+Operations modifying permissions, network policies, submission-store configs, and backup policies for in-scope assets must emit events containing acting identity, timestamp, target asset, action, and outcome. Before/after change fields must be filtered to exclude secret values.
 
-Trong ví dụ, sự kiện phải có mặt tại kho log trung tâm trong 5 phút. Nhóm thực hiện thay đổi không được sửa hoặc xóa log đã thu thập. Mất luồng log phải tạo cảnh báo trong 10 phút, bằng tín hiệu kiểm tra luồng hoặc cơ chế tương đương.
+In the example, events must arrive in the central log store within 5 minutes. Teams making changes must not edit or delete collected logs. Loss of log streams must alert within 10 minutes via stream-check signals or an equivalent mechanism.
 
-- Rủi ro liên quan: R-INF-06.
-- Kiểm chứng: thực hiện một thay đổi được phép và một thay đổi bị từ chối; đối chiếu hai sự kiện trong kho trung tâm và đo độ trễ.
-- Thử dừng chuyển tiếp log trong môi trường kiểm thử để xác nhận cảnh báo vẫn đến được nơi tiếp nhận.
-- Bằng chứng: sự kiện mẫu đã che dữ liệu nhạy cảm, kết quả đo, chính sách truy cập kho log và bản ghi cảnh báo.
-- Thời hạn lưu, đồng bộ thời gian, dung lượng đệm và xử lý khi kho log không nhận dữ liệu phải được đặc tả theo nhu cầu vận hành.
+- Related risks: R-INF-06.
+- Verification: perform one permitted change and one denied change; reconcile both events in the central store and measure latency.
+- Test halting log forwarding in a test environment to confirm alerts still reach the receiver.
+- Evidence: sample events with sensitive data masked, timing measurements, log-store access policies, and alert records.
+- Retention, time sync, buffer capacity, and handling when the log store refuses data must be specified per operational need.
 
-**SEC-INF-05 — Khả năng phục hồi bài nộp**
+**SEC-INF-05 — Submission Recoverability**
 
-Đối với dịch vụ nộp bài sử dụng AST-INF-04 và AST-INF-06, phương án phục hồi phải đạt RPO không quá 15 phút và RTO không quá 60 phút trong kịch bản kiểm thử đã thống nhất. RTO trong ví dụ được đo từ lúc công bố sự cố đến khi chức năng nộp và đọc lại bài hoạt động đạt tiêu chí chấp nhận trên môi trường phục hồi.
+For the submission service using AST-INF-04 and AST-INF-06, the recovery plan must achieve at most 15-minute RPO and 60-minute RTO in the agreed test scenario. RTO in the example is measured from incident declaration until submission and read-back functions meet acceptance criteria in the recovery environment.
 
-Bản sao dùng để đáp ứng mục tiêu này phải nằm ngoài quyền sửa hoặc xóa của danh tính vận hành sản xuất thường ngày. Các biện pháp bảo vệ bản sao và khóa phải bao phủ thời gian giữ bản sao theo thiết kế.
+Copies used to meet this goal must lie outside edit or delete permissions of routine production operational identities. Protection measures for copies and keys must span the designed copy-retention period.
 
-- Rủi ro liên quan: R-INF-04.
-- Kiểm chứng: thử xóa hoặc vô hiệu hóa nguồn phục hồi bằng danh tính vận hành thông thường; thao tác phải bị từ chối.
-- Thực hiện diễn tập với dữ liệu tổng hợp có mốc thời gian để xác định điểm dữ liệu khôi phục gần nhất và đo khoảng mất dữ liệu.
-- Khởi động dịch vụ trên môi trường phục hồi, kiểm tra bài nộp, quyền đọc và khả năng nộp mới; không chỉ kiểm tra tệp backup tồn tại.
-- Bằng chứng: biên bản diễn tập, mốc thời gian, kiểm tra tính toàn vẹn, kết quả thử quyền, khả năng truy cập khóa và danh sách phụ thuộc đã khôi phục.
+- Related risks: R-INF-04.
+- Verification: attempt deleting or disabling recovery sources with routine operational identities; operations must be rejected.
+- Execute drills with timestamped synthetic data to determine the newest recoverable data point and measure the data-loss interval.
+- Start the service in the recovery environment and verify submissions, read permissions, and new-submission ability; do not merely verify backup files exist.
+- Evidence: drill logs, timestamps, integrity checks, permission test results, key accessibility, and list of restored dependencies.
 
-**SEC-INF-06 — Kiểm soát thay đổi triển khai**
+**SEC-INF-06 — Deployment Change Controls**
 
-Đối với AST-INF-02, môi trường sản xuất chỉ được nhận bản triển khai gắn với phiên bản hiện vật đã định danh và có bằng chứng phê duyệt theo quy trình. Danh tính dùng để chạy mã bài nộp không được sửa kho hiện vật, cấu hình triển khai hoặc chính sách phê duyệt.
+For AST-INF-02, production may accept only deployments bound to an identified artifact version with documented procedural approval evidence. Identities used to execute submitted code must not edit the artifact registry, deployment configs, or approval policies.
 
-- Rủi ro liên quan: R-INF-05.
-- Kiểm chứng: thử triển khai hiện vật chưa được phê duyệt và thử sửa cấu hình triển khai bằng danh tính tác vụ; cả hai phải bị từ chối.
-- Xác nhận phiên bản đang chạy khớp phiên bản đã được phê duyệt và lưu sự kiện triển khai.
-- Bằng chứng: định danh hiện vật, quyết định phê duyệt, cấu hình kiểm soát và kết quả triển khai.
+- Related risks: R-INF-05.
+- Verification: attempt deploying an unapproved artifact and editing deployment config using the task identity; both must be denied.
+- Confirm the running version matches the approved version and record deployment events.
+- Evidence: artifact identifier, approval decisions, control configurations, and deployment results.
 
-Các yêu cầu trên minh họa cách viết, chưa bao phủ mọi rủi ro của nền tảng học tập. Yêu cầu bổ sung phải xuất phát từ tài sản, phụ thuộc và kịch bản đe dọa thực tế.
+These requirements illustrate phrasing; they do not cover every risk of a learning platform. Additional requirements must stem from real assets, dependencies, and threat scenarios.
 
-## 10. Tạo liên kết giữa tài sản, kiến trúc và kiểm thử
+## 10. Linking Assets, Architecture, and Tests
 
-Mỗi yêu cầu nên truy ngược được lý do tồn tại và truy xuôi được nơi thực hiện cùng bằng chứng xác nhận.
+Every requirement should trace backward to its rationale and forward to enforcement points and verification evidence.
 
-| Tài sản | Rủi ro | Yêu cầu | Điểm thực hiện trong kiến trúc | Kiểm chứng chính |
-| --- | --- | --- | --- | --- |
-| AST-INF-01 | R-INF-01 | SEC-INF-01 | Dịch vụ danh tính, bộ cấp quyền quản trị | Truy cập thiếu điều kiện hoặc hết hạn bị từ chối |
-| AST-INF-03 | R-INF-02 | SEC-INF-02 | Cấu hình tác vụ, danh tính dịch vụ, chính sách mạng | Thử đường truy cập bị cấm và luồng nghiệp vụ hợp lệ |
-| AST-INF-04 | R-INF-03 | SEC-INF-03 | Chính sách kho, quyền đối tượng, cấu hình mã hóa | Truy cập ẩn danh và thay đổi công khai bị từ chối |
-| AST-INF-01, AST-INF-05 | R-INF-06 | SEC-INF-04 | Nguồn audit, bộ chuyển tiếp, kho log, cảnh báo | Đo độ trễ, thử ngừng gửi log và thử sửa log |
-| AST-INF-04, AST-INF-06 | R-INF-04 | SEC-INF-05 | Sao lưu, khóa, quyền phục hồi, môi trường đích | Diễn tập phục hồi đầu cuối và đo RPO/RTO |
-| AST-INF-02, AST-INF-03 | R-INF-05 | SEC-INF-06 | Kho hiện vật, luồng phê duyệt, bộ triển khai | Hiện vật chưa phê duyệt không được chạy ở sản xuất |
+| Asset | Risk | Requirement | Architectural Enforcement Point | Primary Verification |
+|---|---|---|---|---|
+| AST-INF-01 | R-INF-01 | SEC-INF-01 | Identity service, admin privilege granter | Access lacking conditions or expired is rejected |
+| AST-INF-03 | R-INF-02 | SEC-INF-02 | Task configuration, service identity, network policy | Test prohibited access paths and valid business flows |
+| AST-INF-04 | R-INF-03 | SEC-INF-03 | Store policies, object permissions, encryption config | Anonymous access and public-policy edits are rejected |
+| AST-INF-01, AST-INF-05 | R-INF-06 | SEC-INF-04 | Audit sources, forwarder, log store, alerting | Measure latency, test halting log sends, and test log tampering |
+| AST-INF-04, AST-INF-06 | R-INF-04 | SEC-INF-05 | Backups, keys, recovery rights, target environment | End-to-end recovery drill and RPO/RTO measurement |
+| AST-INF-02, AST-INF-03 | R-INF-05 | SEC-INF-06 | Artifact registry, approval flow, deployer | Unapproved artifacts cannot run in production |
 
-Một yêu cầu có thể cần nhiều bằng chứng:
+One requirement may need multiple types of evidence:
 
-- **Kiểm tra thiết kế:** kiến trúc có cơ chế đáp ứng yêu cầu hay chưa.
-- **Kiểm tra cấu hình thực tế:** cơ chế có được bật và giới hạn đúng phạm vi không.
-- **Kiểm thử hành vi:** thao tác được phép có thành công và thao tác bị cấm có thất bại không.
-- **Diễn tập vận hành:** khi thành phần lỗi, nhóm vận hành có phát hiện và phục hồi trong giới hạn đã đặt không.
+- **Design check:** whether architecture has mechanisms to meet the requirement.
+- **Effective configuration check:** whether mechanisms are enabled and properly scoped.
+- **Behavioral test:** whether permitted actions succeed and prohibited actions fail.
+- **Operational drill:** when components fail, whether operations detect and recover within set bounds.
 
-Chỉ đọc cấu hình khai báo chưa đủ chứng minh trạng thái đang chạy giống cấu hình đó. Chỉ kiểm tra luồng thành công cũng chưa đủ chứng minh quyền truy cập đã bị giới hạn đúng.
+Reading declared configs alone does not prove running state matches those configs. Testing only happy paths also does not prove access permissions are properly constrained.
 
-## 11. Phân loại trong vòng đời phát triển
+## 11. Classification Across the Development Lifecycle
 
-### 11.1. Khi thiết kế
+### 11.1. During Design
 
-Nhóm thiết kế cần xác định sớm tài sản có quyền kiểm soát lớn và phụ thuộc dùng chung. Kết quả có thể dẫn đến quyết định tách môi trường, tách vai trò quản trị, tạo kho phục hồi độc lập hoặc giới hạn mạng cho mã không tin cậy.
+Design teams must identify high-control assets and shared dependencies early. Results may drive decisions to separate environments, separate admin roles, create independent recovery stores, or restrict networks for untrusted code.
 
-Yêu cầu nên được đặt trước khi lựa chọn dịch vụ nếu đặc điểm của dịch vụ ảnh hưởng trực tiếp đến khả năng đáp ứng, chẳng hạn khả năng tách quyền xóa bản sao hoặc xuất nhật ký quản trị.
+Requirements should be set before choosing services if service characteristics directly impact compliance—for example, separating copy-deletion permissions or exporting admin logs.
 
-### 11.2. Khi xây dựng và triển khai
+### 11.2. During Build and Deployment
 
-Các định danh và nhãn tài nguyên có thể hỗ trợ liên kết với danh mục: mã dịch vụ, môi trường, chủ sở hữu và hồ sơ phân loại. Thẻ gắn trên tài nguyên chỉ là dữ liệu nhận diện; nó không tự thực thi chính sách.
+Resource identifiers and tags can support linking to inventories: service ID, environment, owner, and classification record. Tags attached to resources are merely identifying metadata; they do not enforce policies themselves.
 
-Với hạ tầng được khai báo bằng mã, thay đổi về mạng, quyền hoặc lưu trữ cần được đối chiếu với yêu cầu liên quan. Đồng thời phải kiểm tra sai lệch giữa khai báo và trạng thái đang vận hành.
+For infrastructure-as-code, changes to networking, permissions, or storage must be reconciled against relevant requirements. Also check for drift between declarations and running states.
 
-Đối với tài nguyên tạm thời, mẫu cấu hình và danh tính gốc cần được kiểm soát, còn các thực thể phát sinh cần được phát hiện đủ nhanh để không tạo khoảng trống trong danh mục.
+For ephemeral resources, configuration templates and root identities must be controlled, while spawned instances must be discovered rapidly enough to avoid inventory blind spots.
 
-### 11.3. Khi vận hành
+### 11.3. During Operations
 
-Rà soát phân loại khi có những thay đổi như:
+Review classification upon changes such as:
 
-- Bổ sung loại dữ liệu nhạy cảm.
-- Chuyển tài nguyên từ nội bộ sang tiếp xúc Internet.
-- Cấp thêm quyền quản trị hoặc quyền truy cập dữ liệu.
-- Dùng chung tài sản cho nhiều dịch vụ hơn.
-- Thay đổi nhà cung cấp, vùng triển khai hoặc mô hình vận hành.
-- Thay đổi mục tiêu nghiệp vụ hoặc giới hạn chịu gián đoạn.
-- Phát hiện sự cố cho thấy phạm vi ảnh hưởng lớn hơn dự kiến.
+- Adding sensitive data types.
+- Moving resources from internal-only to Internet-exposed.
+- Granting additional admin or data-access permissions.
+- Sharing an asset across more services.
+- Changing vendors, deployment regions, or operating models.
+- Changing business goals or disruption tolerances.
+- Incident discoveries showing larger blast radius than expected.
 
-Chu kỳ rà soát định kỳ cần được tổ chức xác định, nhưng không thay thế việc cập nhật sau thay đổi có tác động.
+Periodic review cycles must be defined by the organization, yet never substitute for updating after impactful changes.
 
-### 11.4. Khi ngừng sử dụng
+### 11.4. On Decommissioning
 
-Tài sản ngừng phục vụ vẫn có thể để lại dữ liệu, snapshot, khóa, danh tính dịch vụ, bản ghi DNS và quyền truy cập.
+Retired assets can still leave behind data, snapshots, keys, service identities, DNS records, and access permissions.
 
-Yêu cầu ngừng sử dụng cần nêu rõ:
+Decommissioning requirements must specify:
 
-- Dữ liệu nào phải giữ theo chính sách và dữ liệu nào phải xóa.
-- Quyền, token, chứng thư và kết nối nào phải thu hồi.
-- Bản ghi DNS hoặc điểm vào nào phải gỡ để tránh trỏ đến tài nguyên không còn thuộc quyền kiểm soát.
-- Bản sao nào còn tồn tại, ai quản lý và khi nào được xóa.
-- Bằng chứng nào xác nhận hoàn tất.
+- Which data must be retained per policy and which must be deleted.
+- Which permissions, tokens, certificates, and connections must be revoked.
+- Which DNS records or entry points must be removed to avoid pointing to uncontrolled resources.
+- Which copies still exist, who manages them, and when they are deleted.
+- Which evidence confirms completion.
 
-Không đóng hồ sơ chỉ vì máy chủ chính đã bị xóa.
+Do not close records merely because the primary server was deleted.
 
-## 12. Các sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Vì sao gây thiếu sót | Cách khắc phục |
-| --- | --- | --- |
-| Chỉ kiểm kê máy chủ | Bỏ sót danh tính, DNS, pipeline, khóa và bản sao | Theo cả đường dữ liệu, quản trị, triển khai và phục hồi |
-| Xếp mức theo giá mua hoặc cấu hình máy | Giá thiết bị không phản ánh hậu quả nghiệp vụ | Dùng tác động, dữ liệu, quyền điều khiển và phụ thuộc |
-| Coi tài sản nội bộ là ít rủi ro | Bỏ qua tài khoản bị chiếm và tấn công từ thành phần khác | Ghi rõ ranh giới tin cậy và đường tiếp cận |
-| Gán một mức chung mà không nêu lý do | Không thấy khác biệt giữa bí mật, toàn vẹn và sẵn sàng | Ghi từng chiều và giải thích hậu quả |
-| Coi dịch vụ được quản lý là đã bảo mật đầy đủ | Bỏ sót phần cấu hình và quyền thuộc tổ chức | Xác định trách nhiệm theo từng cơ chế |
-| Dùng cùng quyền cho sản xuất và backup | Một sự cố có thể phá cả hệ thống lẫn nguồn phục hồi | Tách phạm vi quyền và thử thao tác phá hủy |
-| Chỉ chứng minh “backup thành công” | Chưa biết dữ liệu có dùng được và phục hồi có đủ nhanh không | Diễn tập phục hồi dịch vụ, kiểm tra dữ liệu, đo RPO/RTO |
-| Viết “bật logging” | Không rõ sự kiện, độ trễ, quyền sửa và cảnh báo mất log | Đặc tả nội dung, luồng thu thập và cách kiểm chứng |
-| Để danh mục lỗi thời | Yêu cầu có thể gắn với tài nguyên đã đổi hoặc không còn tồn tại | Đối chiếu nguồn phát hiện và cập nhật theo thay đổi |
-| Tự hạ mức khi thiếu thông tin | Biến điều chưa biết thành kết luận an toàn | Ghi khoảng trống và giao trách nhiệm xác minh |
+| Mistake | Why It Causes Gaps | Remedy |
+|---|---|---|
+| Inventorying only servers | Misses identities, DNS, pipelines, keys, and copies | Trace data, admin, deployment, and recovery paths |
+| Ranking by purchase price or hardware specs | Device cost does not reflect business impact | Use impact, data, control permissions, and dependencies |
+| Treating internal assets as low risk | Ignores compromised accounts and lateral attacks from other components | Document trust boundaries and access paths |
+| Assigning one generic level without rationale | Hides differences across confidentiality, integrity, and availability | Record each dimension and explain consequences |
+| Assuming managed services are already fully secured | Misses organization-owned configurations and permissions | Define responsibilities per mechanism |
+| Using same permissions for production and backups | One incident can destroy both system and recovery source | Separate permission scopes and test destructive actions |
+| Proving only "backup succeeded" | Unknown whether data is usable and recovery is fast enough | Drill service recovery, inspect data, measure RPO/RTO |
+| Writing "enable logging" | Unclear events, latency, edit permissions, and lost-log alerts | Specify content, collection flow, and verification |
+| Letting inventories go stale | Requirements may bind to altered or defunct resources | Reconcile discovery sources and update on change |
+| Downgrading levels when information is missing | Turns unknowns into safe conclusions | Record gaps and assign verification ownership |
 
-## 13. Bài tập tự thực hành
+## 13. Self-Practice Exercise
 
-Bạn quản lý một dịch vụ nhận tệp bài tập gồm API, kho tệp, dịch vụ quét tệp, DNS, pipeline triển khai, kho log và backup. Dịch vụ quét tệp do nhóm khác vận hành nhưng có quyền đọc tệp đầu vào.
+You manage an assignment submission service comprising an API, file store, file-scanning service, DNS, deployment pipeline, log store, and backups. The file-scanning service is operated by another team yet holds read permissions on input files.
 
-Thực hiện lần lượt:
+Perform step by step:
 
-1. Lập danh mục tài sản logic, chỉ rõ chủ sở hữu, môi trường và đơn vị vận hành.
-2. Vẽ quan hệ phụ thuộc, tách luồng xử lý tệp khỏi luồng quản trị và triển khai.
-3. Phân loại bí mật, toàn vẹn, sẵn sàng cho từng tài sản; mỗi mức phải có lý do.
-4. Tìm một tài sản ít nhạy về dữ liệu nhưng có quyền điều khiển lớn.
-5. Viết ba kịch bản đe dọa: truy cập tệp trái phép, sửa cấu hình triển khai và phá nguồn phục hồi.
-6. Viết ít nhất một yêu cầu về xác thực hoặc phân quyền, một yêu cầu về log và một yêu cầu về phục hồi.
-7. Với mỗi yêu cầu, xác định phép thử, kết quả đạt, bằng chứng và người xác nhận.
-8. Mô tả một thay đổi khiến bạn phải phân loại lại tài sản.
+1. Create a logical asset inventory specifying owners, environments, and operational units.
+2. Draw dependency relationships, separating file-processing flows from admin and deployment flows.
+3. Classify confidentiality, integrity, and availability for each asset; every level must carry rationale.
+4. Identify one asset low in data sensitivity yet high in control authority.
+5. Write three threat scenarios: unauthorized file access, tampering with deployment config, and destroying recovery sources.
+6. Write at least one authentication/authorization requirement, one logging requirement, and one recovery requirement.
+7. For each requirement, define the test, pass criteria, evidence, and acceptor.
+8. Describe one change that would require re-classifying assets.
 
-Tự kiểm tra kết quả bằng các câu hỏi:
+Self-check your results with these questions:
 
-- Người khác có thể hiểu mức tác động mà không cần hỏi lại tên tài nguyên có nghĩa gì không?
-- Có tài sản nào đã biết nhưng chưa có người chịu trách nhiệm không?
-- Có quyền gián tiếp nào bị bỏ qua vì tài nguyên không lưu dữ liệu lâu dài không?
-- Phép thử có kiểm tra hành vi bị cấm bên cạnh hành vi hợp lệ không?
-- Phương án phục hồi có phụ thuộc vào đúng tài khoản hoặc khóa có thể bị mất trong sự cố không?
-- Các ngưỡng đã được nghiệp vụ xác nhận hay chỉ là giả định cần làm rõ?
+- Can someone else understand impact levels without asking what a resource name means?
+- Are there known assets lacking an accountable owner?
+- Were any indirect permissions overlooked because a resource does not persist data long-term?
+- Do tests verify prohibited behaviors alongside valid behaviors?
+- Does the recovery plan depend on the very accounts or keys that could be lost in an incident?
+- Have thresholds been confirmed by the business or are they assumptions needing clarification?
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key Takeaways
 
-Tài sản hạ tầng bao gồm cả năng lực phục vụ lẫn quyền điều khiển hệ thống. Danh tính, DNS, kho khóa, pipeline, log và backup cần được nhận diện cùng tài nguyên tính toán, mạng và lưu trữ.
+Infrastructure assets encompass both serving capacity and system control authority. Identities, DNS, key vaults, pipelines, logs, and backups must be identified alongside compute, network, and storage resources.
 
-Phân loại tốt mô tả hậu quả, dữ liệu liên quan, phạm vi ảnh hưởng và phụ thuộc bằng lý do cụ thể. Từ đó, nhóm phát triển và vận hành có thể viết yêu cầu bảo mật đo được, gắn yêu cầu với kiến trúc và lưu bằng chứng kiểm thử. Danh mục và phân loại cần tiếp tục phản ánh hiện trạng khi hệ thống thay đổi.
+Good classification describes consequences, related data, blast radius, and dependencies with concrete rationale. From there, development and operations teams can write measurable security requirements, tie them to architecture, and retain test evidence. Inventories and classifications must keep reflecting reality as the system evolves.

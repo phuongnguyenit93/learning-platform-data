@@ -1,222 +1,222 @@
 # Online guessing
 
-## 1. Online guessing là gì?
+## 1. What is online guessing?
 
-**Online guessing (đoán credential trực tuyến)** là kiểu tấn công trong đó attacker gửi nhiều lần thử xác thực tới dịch vụ đang hoạt động, với mục tiêu tìm được password, PIN, OTP hoặc một bí mật đăng nhập hợp lệ. Khác với việc đoán offline trên bản sao database bị đánh cắp, online guessing tương tác trực tiếp với endpoint đăng nhập và phải đối mặt với các kiểm soát như rate limit, MFA, phát hiện bot và giám sát rủi ro.
+**Online guessing** is an attack type in which an attacker sends multiple authentication attempts to a live service with the goal of finding a valid password, PIN, OTP, or login secret. Unlike offline guessing against a stolen database copy, online guessing interacts directly with the login endpoint and must confront controls such as rate limits, MFA, bot detection, and risk monitoring.
 
-Ví dụ: một cổng doanh nghiệp cho phép đăng nhập bằng email và password. Attacker thử hàng nghìn mật khẩu phổ biến cho một tài khoản, hoặc thử một mật khẩu phổ biến trên hàng nghìn tài khoản. Nếu không có kiểm soát phù hợp, attacker có thể tìm được tài khoản dùng mật khẩu yếu hoặc gây quá tải cho hệ thống xác thực.
+Example: an enterprise portal permits login with email and password. An attacker tries thousands of common passwords against one account, or tries one common password across thousands of accounts. Without proper controls, the attacker can find accounts with weak passwords or overload the authentication system.
 
-Online guessing không chỉ là gửi nhiều request từ một IP. Attacker có thể phân tán request qua nhiều địa chỉ mạng, thiết bị, proxy hoặc tài khoản; thay đổi tốc độ và user agent; hoặc kết hợp mật khẩu bị rò rỉ với các mẫu đoán phổ biến. Vì vậy, phòng thủ cần kết hợp nhiều tín hiệu và đặt giới hạn ở nhiều cấp.
+Online guessing is not merely sending many requests from one IP. Attackers can distribute requests across many network addresses, devices, proxies, or accounts; vary pacing and user agents; or combine leaked passwords with common guessing patterns. Therefore, defense must combine multiple signals and place limits at multiple levels.
 
-Trong module `SECURITY_AUTHENTICATION_FUNDAMENTALS`, online guessing là một mối đe dọa trực tiếp tới password, MFA và account recovery. Mục tiêu của phòng thủ là làm cho việc đoán trực tuyến khó mở rộng, phát hiện hành vi bất thường, hạn chế tác động lên người dùng hợp lệ và không tạo ra một đường vòng yếu hơn qua OTP hoặc recovery.
+In the `SECURITY_AUTHENTICATION_FUNDAMENTALS` module, online guessing is a direct threat to passwords, MFA, and account recovery. The defensive goal is to make online guessing difficult to scale, detect anomalous behavior, limit impact on legitimate users, and avoid creating a weaker bypass via OTP or recovery.
 
-## 2. Phân biệt các kiểu tấn công đoán credential
+## 2. Distinguishing credential guessing attack types
 
-Các thuật ngữ thường bị dùng lẫn nhau, nhưng chiến thuật và tín hiệu phòng thủ khác nhau:
+Terms are often used interchangeably, yet tactics and defensive signals differ:
 
-| Kiểu tấn công | Cách thực hiện | Tín hiệu thường thấy |
+| Attack type | How it is carried out | Typical signals |
 | --- | --- | --- |
-| **Brute-force guessing** | Thử nhiều password khác nhau cho một tài khoản hoặc một tập nhỏ tài khoản. | Nhiều lần thất bại tập trung vào một principal hoặc một endpoint. |
-| **Password spraying** | Thử một vài password phổ biến trên nhiều tài khoản để tránh ngưỡng khóa theo từng tài khoản. | Một password hoặc một nhóm nhỏ password được thử trên nhiều principal. |
-| **Credential stuffing** | Dùng cặp username/password đã bị lộ từ dịch vụ khác để đăng nhập nơi khác. | Nhiều cặp credential, tỷ lệ thất bại cao, thiết bị/IP phân tán và một số lần thành công bất thường. |
-| **Dictionary attack** | Dùng danh sách từ hoặc password phổ biến để đoán. | Các mẫu password có tính phổ biến hoặc biến thể dễ dự đoán. |
-| **PIN/OTP guessing** | Thử mã số ngắn hoặc mã dùng một lần trong cửa sổ hiệu lực. | Nhiều lần thử trong cùng challenge hoặc nhiều challenge liên tiếp. |
+| **Brute-force guessing** | Tries many different passwords for one account or a small set of accounts. | Many failures concentrated on a single principal or endpoint. |
+| **Password spraying** | Tries a few common passwords across many accounts to avoid per-account lockout thresholds. | One password or small group of passwords tested across many principals. |
+| **Credential stuffing** | Uses username/password pairs leaked from other services to log in elsewhere. | Many credential pairs, high failure rates, distributed devices/IPs, and some anomalous successes. |
+| **Dictionary attack** | Uses wordlists or common passwords to guess. | Password patterns exhibiting popularity or predictable mutations. |
+| **PIN/OTP guessing** | Tries short numeric codes or one-time codes within their validity window. | Multiple attempts within the same challenge or across consecutive challenges. |
 
-Credential stuffing dùng thông tin xác thực đã có từ trước; password spraying và brute force chủ yếu thử đoán bí mật. Trong thực tế, attacker có thể phối hợp nhiều kiểu trong cùng chiến dịch.
+Credential stuffing uses pre-existing credentials; password spraying and brute force primarily attempt to guess secrets. In practice, attackers may combine multiple types within one campaign.
 
-### 2.1. Online guessing và offline guessing
+### 2.1. Online guessing vs. offline guessing
 
-**Online guessing** gửi thử nghiệm qua dịch vụ xác thực. Server có thể đếm lần thử, giới hạn tốc độ, yêu cầu MFA hoặc từ chối nguồn có rủi ro.
+**Online guessing** sends trials through the live authentication service. The server can count attempts, limit velocity, require MFA, or reject risky sources.
 
-**Offline guessing** xảy ra khi attacker có được password hash hoặc verifier và thử đoán trên máy của họ. Rate limit ở login endpoint không ngăn được việc đoán offline. Biện pháp chính cho offline guessing là password hashing chậm có salt riêng, cấu hình cost phù hợp, bảo vệ database và secret pepper nếu kiến trúc sử dụng.
+**Offline guessing** occurs when an attacker obtains password hashes or verifiers and tests guesses on their own machines. Login-endpoint rate limits cannot stop offline guessing. The primary defenses against offline guessing are slow password hashing with unique salts, properly tuned cost parameters, database protection, and a secret pepper if used by the architecture.
 
-Không nên nhầm hai lớp phòng thủ: rate limiting bảo vệ endpoint trực tuyến; Argon2id, scrypt hoặc bcrypt được cấu hình phù hợp giúp làm chậm việc kiểm tra password khi verifier bị lộ.
+Do not confuse these two defense layers: rate limiting protects live online endpoints; properly configured Argon2id, scrypt, or bcrypt slows down password checks when verifiers are exposed.
 
-## 3. Mô hình đe dọa và mục tiêu phòng thủ
+## 3. Threat model and defense goals
 
-Attacker có thể:
+An attacker may:
 
-- Biết email, username hoặc mã nhân viên của nạn nhân.
-- Có danh sách password phổ biến, password đã lộ hoặc biến thể từ dữ liệu cá nhân.
-- Gửi request từ nhiều IP, ASN, proxy, thiết bị hoặc browser profile.
-- Phân phối tốc độ thử để tránh ngưỡng đơn giản.
-- Dò xem tài khoản có tồn tại, bị khóa hay có bật MFA không.
-- Chuyển sang endpoint OTP, password reset, recovery hoặc API đăng nhập khác khi login chính bị giới hạn.
-- Dùng thông tin lỗi, thời gian phản hồi và trạng thái HTTP để suy ra kết quả.
+- Know the victim's email, username, or employee ID.
+- Possess lists of common passwords, leaked passwords, or variants from personal data.
+- Send requests from many IPs, ASNs, proxies, devices, or browser profiles.
+- Pace attempt rates to stay beneath simple thresholds.
+- Probe whether an account exists, is locked, or has MFA enabled.
+- Pivot to OTP, password reset, recovery, or alternative login APIs when primary login is throttled.
+- Use error messages, response times, and HTTP statuses to infer outcomes.
 
-Phòng thủ cần đạt các mục tiêu:
+Defenses must achieve these goals:
 
-1. Giới hạn số lần đoán có thể thực hiện đối với một principal và toàn hệ thống.
-2. Nhận diện chiến dịch phân tán như password spraying và credential stuffing.
-3. Không để attacker khóa tài khoản nạn nhân một cách dễ dàng.
-4. Giảm khả năng đoán thành công bằng MFA, passkey và kiểm tra password bị lộ.
-5. Không tiết lộ tài khoản có tồn tại hoặc factor nào đã đăng ký.
-6. Bảo vệ các endpoint phụ trợ có thể dùng để vượt qua login policy.
-7. Giữ trải nghiệm đăng nhập hợp lệ và có quy trình khôi phục khi người dùng bị giới hạn nhầm.
+1. Limit how many guesses can be made against a single principal and system-wide.
+2. Identify distributed campaigns such as password spraying and credential stuffing.
+3. Prevent attackers from easily locking out victim accounts.
+4. Reduce guess success likelihood with MFA, passkeys, and breached-password screening.
+5. Avoid revealing whether accounts exist or which factors are enrolled.
+6. Protect auxiliary endpoints that could bypass login policies.
+7. Preserve legitimate login experience and provide recovery processes when users are mistakenly limited.
 
-Không có một kiểm soát đơn lẻ nào đủ để chống mọi biến thể. Một IP blocklist có thể chặn một nguồn cụ thể nhưng không giải quyết được botnet; lockout cứng có thể ngăn đoán nhưng tạo điều kiện denial of service; CAPTCHA có thể tăng chi phí tự động hóa nhưng không thay thế xác minh credential.
+No single control stops all variants. An IP blocklist can block a specific source but fails against botnets; hard lockouts stop guessing but enable denial of service; CAPTCHA raises automation costs but does not replace credential verification.
 
-## 4. Những nơi cần bảo vệ
+## 4. Surfaces that need protection
 
-Rate limit chỉ ở form đăng nhập là chưa đủ. Attacker có thể thử một endpoint khác hoặc gọi trực tiếp API:
+Rate limiting only the login form is not enough. Attackers can probe other endpoints or call APIs directly:
 
-| Endpoint/flow | Rủi ro |
+| Endpoint/flow | Risk |
 | --- | --- |
-| Password login | Brute force, spraying, stuffing và account enumeration. |
-| MFA challenge/TOTP | Đoán mã ngắn, replay hoặc thử lại nhiều challenge. |
-| Push approval | MFA fatigue và gửi nhiều prompt gây nhầm lẫn. |
-| Password reset | Dò tài khoản, lạm dụng gửi email/SMS và chiếm recovery channel. |
-| Account recovery | Đoán recovery code hoặc khai thác quy trình hỗ trợ yếu. |
-| Passkey fallback | Attacker ép người dùng chuyển sang phương thức yếu hơn. |
-| API/token endpoint | Thử credential hoặc client secret qua giao thức khác. |
-| Enrollment endpoint | Thêm factor của attacker sau khi vượt qua bước xác thực yếu. |
+| Password login | Brute force, spraying, stuffing, and account enumeration. |
+| MFA challenge/TOTP | Guessing short codes, replay, or retrying across multiple challenges. |
+| Push approval | MFA fatigue and flooding confusing prompts. |
+| Password reset | Account probing, email/SMS sending abuse, and recovery channel hijacking. |
+| Account recovery | Guessing recovery codes or exploiting weak support workflows. |
+| Passkey fallback | Attackers forcing users onto weaker methods. |
+| API/token endpoint | Testing credentials or client secrets via other protocols. |
+| Enrollment endpoint | Adding attacker-controlled factors after bypassing a weak auth step. |
 
-Các endpoint có thể chia sẻ cùng một risk engine hoặc quota policy. Nếu login endpoint giới hạn nhưng password reset và MFA endpoint không giới hạn, attacker có thể chuyển tải tấn công sang các đường đó.
+Endpoints can share a unified risk engine or quota policy. If the login endpoint is limited while password reset and MFA endpoints are unlimited, attackers can shift their attack load onto those paths.
 
-## 5. Rate limiting nhiều chiều
+## 5. Multi-dimensional rate limiting
 
-**Rate limiting** giới hạn số lần thử trong một khoảng thời gian. Với online guessing, nên kết hợp nhiều chiều thay vì chỉ giới hạn theo IP:
+**Rate limiting** restricts the number of attempts within a time interval. For online guessing, combine multiple dimensions rather than limiting solely by IP:
 
-- **Per account/principal:** tổng số lần thất bại hoặc challenge trong một cửa sổ.
-- **Per source IP/network:** giới hạn tốc độ từ một nguồn hoặc một dải mạng.
-- **Per device/session:** nhận diện việc một thiết bị thử nhiều tài khoản.
-- **Per tenant/client:** bảo vệ một tổ chức hoặc ứng dụng khỏi bị một chiến dịch làm cạn tài nguyên.
-- **Global service limit:** bảo vệ hệ thống xác thực và dependency khỏi quá tải.
-- **Per challenge/factor:** giới hạn thử OTP, recovery code hoặc challenge cụ thể.
+- **Per account/principal:** total failures or challenges within a window.
+- **Per source IP/network:** limit velocity from a single source or network range.
+- **Per device/session:** identify one device probing many accounts.
+- **Per tenant/client:** protect an organization or application from resource exhaustion by a campaign.
+- **Global service limit:** protect authentication systems and dependencies from overload.
+- **Per challenge/factor:** limit attempts on specific OTPs, recovery codes, or challenges.
 
-Mỗi chiều giải quyết một mẫu tấn công. Per-account limit giúp chống brute force tập trung; per-source limit giảm tốc độ từ một nguồn; per-device và cross-account signals giúp phát hiện spraying; global limit bảo vệ dịch vụ trước lưu lượng bất thường.
+Each dimension counters a specific attack pattern. Per-account limits counter focused brute force; per-source limits slow down a single source; per-device and cross-account signals detect spraying; global limits protect the service against anomalous traffic spikes.
 
-### 5.1. Cửa sổ và thuật toán giới hạn
+### 5.1. Windows and limiting algorithms
 
-Một số cách triển khai:
+Common approaches:
 
-| Cách | Đặc điểm | Lưu ý |
+| Approach | Characteristics | Notes |
 | --- | --- | --- |
-| Fixed window | Đếm số request trong từng khoảng cố định. | Đơn giản nhưng có thể tạo burst ở ranh giới hai cửa sổ. |
-| Sliding window | Tính số request trong khoảng thời gian trượt. | Phản ánh tốc độ tốt hơn nhưng cần lưu/ước lượng trạng thái. |
-| Token bucket | Request tiêu thụ token; token được bổ sung theo tốc độ. | Cho phép burst có giới hạn và kiểm soát tốc độ trung bình. |
-| Leaky bucket | Xử lý request theo tốc độ ổn định. | Hữu ích để làm phẳng tải, cần quyết định request bị xếp hàng hay từ chối. |
+| Fixed window | Counts requests in fixed intervals. | Simple but can permit bursts at window boundaries. |
+| Sliding window | Counts requests over a rolling interval. | Reflects velocity better but requires storing/estimating state. |
+| Token bucket | Requests consume tokens; tokens refill at a steady rate. | Allows bounded bursts while controlling average rate. |
+| Leaky bucket | Processes requests at a steady rate. | Useful for smoothing load; requires deciding whether to queue or reject. |
 
-Chọn thuật toán theo yêu cầu latency, quy mô và khả năng vận hành. Với endpoint xác thực, việc từ chối nhanh khi vượt ngưỡng thường phù hợp hơn xếp hàng lâu khiến attacker giữ tài nguyên.
+Choose algorithms based on latency requirements, scale, and operability. For authentication endpoints, failing fast when thresholds are exceeded is usually better than long queuing that lets attackers tie up resources.
 
-### 5.2. Khóa hoặc băm định danh principal
+### 5.2. Keying or hashing principal identifiers
 
-Để đếm theo tài khoản trước khi biết username có hợp lệ hay không, hệ thống có thể chuẩn hóa account identifier rồi tạo khóa đếm bằng HMAC với secret phía server. Nhờ vậy, kho rate-limit không cần lưu email/username thô.
+To count per account before knowing whether a username is valid, the system can normalize the account identifier and derive a counting key using an HMAC with a server-side secret. That way, the rate-limit store does not need to hold raw emails/usernames.
 
-Không dùng giá trị do client gửi làm định danh đáng tin nếu nó có thể thay đổi cách chuẩn hóa. Cần nhất quán về Unicode normalization, chữ hoa/thường, alias và tenant scope theo quy tắc đăng nhập thực tế.
+Do not treat a client-supplied value as a trusted identifier if it can alter normalization. Ensure consistency in Unicode normalization, case handling, aliases, and tenant scope matching actual login rules.
 
-## 6. Tránh account lockout trở thành denial of service
+## 6. Avoiding account lockout becoming denial of service
 
-Khóa tài khoản sau một số lần nhập sai có thể làm giảm brute force, nhưng cũng cho phép attacker cố tình nhập sai nhiều lần để khóa tài khoản của người khác. Đây là một dạng denial of service.
+Locking an account after several wrong attempts can slow brute force, but it also allows attackers to intentionally enter wrong attempts to lock others' accounts. This is a form of denial of service.
 
-Các lựa chọn thay thế hoặc bổ sung:
+Alternatives or complements:
 
-- Throttling tăng dần theo số lần thất bại.
-- Cooldown ngắn, có giới hạn và tự hết hạn.
-- Giới hạn theo account kết hợp source/device/global signals.
-- Step-up hoặc CAPTCHA theo risk policy.
-- Yêu cầu phương thức phishing-resistant khi tín hiệu đủ mạnh.
-- Giữ tài khoản ở trạng thái đăng nhập bình thường nhưng tạm giới hạn hành động nhạy cảm khi có dấu hiệu rủi ro.
-- Cung cấp quy trình hỗ trợ khôi phục khi người dùng hợp lệ bị chặn nhầm.
+- Progressive throttling based on failure counts.
+- Short, bounded, self-expiring cooldowns.
+- Per-account limits combined with source/device/global signals.
+- Step-up or CAPTCHA per risk policy.
+- Requiring phishing-resistant methods when signals are strong enough.
+- Keeping accounts in normal login state while temporarily restricting sensitive actions when risk signals appear.
+- Providing verified recovery support flows when legitimate users are mistakenly blocked.
 
-Nếu cần khóa tài khoản vì rủi ro cao, phải có lý do, thời hạn, thông báo phù hợp và con đường mở khóa đã xác minh. Không nên dùng lockout vô thời hạn chỉ dựa trên số request từ một nguồn không đáng tin.
+If an account must be locked due to high risk, there must be a clear reason, duration, appropriate notification, and verified unlock path. Avoid indefinite lockouts driven solely by request counts from untrusted sources.
 
-### 6.1. Throttling tăng dần
+### 6.1. Progressive throttling
 
-Ví dụ chính sách khái niệm:
+Conceptual policy example:
 
 ~~~text
-Sau vài lần thất bại:
-  áp dụng cooldown ngắn cho principal
+After a few failures:
+  apply a short cooldown for the principal
 
-Nếu tiếp tục thất bại:
-  tăng thời gian chờ theo giới hạn tối đa
-  đánh giá nguồn, thiết bị và pattern cross-account
+If failures continue:
+  increase wait time up to a capped maximum
+  evaluate source, device, and cross-account patterns
 
-Nếu có tín hiệu rủi ro cao:
-  yêu cầu step-up hoặc chuyển review
+If high-risk signals appear:
+  require step-up or escalate to review
 
-Khi hết cooldown:
-  cho phép thử lại theo quota bình thường
+Once cooldown expires:
+  allow retries under normal quota
 ~~~
 
-Đây là ví dụ logic, không phải các ngưỡng cố định. Cần tránh tiết lộ chính xác quota nội bộ ra ngoài vì attacker có thể điều chỉnh tốc độ để nằm dưới ngưỡng.
+This is an example of logic, not fixed thresholds. Avoid exposing exact internal quotas externally, as attackers can pace themselves just beneath thresholds.
 
-## 7. Phát hiện password spraying và stuffing
+## 7. Detecting password spraying and stuffing
 
-Chỉ đếm số lần sai trên một tài khoản không đủ. Password spraying thường cố tình giữ số lần thử trên từng tài khoản thấp trong khi thử rất nhiều tài khoản.
+Counting failures on a single account is insufficient. Password spraying intentionally keeps attempts per account low while probing many accounts.
 
-Các tín hiệu có thể kết hợp:
+Signals to combine:
 
-- Một nguồn hoặc cụm nguồn thử nhiều principal trong thời gian ngắn.
-- Một password pattern xuất hiện trên nhiều tài khoản (không cần lưu password thô để phân tích).
-- Nhiều tài khoản thất bại nhưng có cùng đặc điểm thiết bị, automation hoặc network.
-- Tỷ lệ thất bại tăng bất thường so với baseline của tenant hoặc ứng dụng.
-- Một số lần đăng nhập thành công xen giữa số lượng lớn thất bại.
-- Nhiều request dùng user agent, TLS/client fingerprint hoặc hành vi browser giống nhau bất thường.
-- Thử đăng nhập trên nhiều tenant hoặc nhiều ứng dụng trong cùng một khoảng thời gian.
+- One source or source cluster probing many principals in a short time.
+- A password pattern appearing across many accounts (without storing raw passwords for analysis).
+- Many accounts failing while sharing device, automation, or network traits.
+- Failure rate spiking unusually above a tenant's or application's baseline.
+- Some successful logins interspersed among large failure volumes.
+- Many requests sharing unusually similar user agents, TLS/client fingerprints, or browser behaviors.
+- Login attempts spanning multiple tenants or applications in the same timeframe.
 
-Không nên coi một IP, ASN, user agent hoặc thiết bị là bằng chứng chắc chắn của tấn công. Mạng doanh nghiệp, NAT, VPN và thiết bị dùng chung có thể khiến nhiều người hợp lệ xuất hiện giống nhau. Risk engine cần kết hợp nhiều tín hiệu, có ngưỡng và đánh giá false positive.
+Do not treat a single IP, ASN, user agent, or device as definitive proof of attack. Corporate networks, NAT, VPNs, and shared devices can make many legitimate users appear identical. The risk engine must combine signals, apply thresholds, and evaluate false positives.
 
-### 7.1. Kiểm tra password bị lộ
+### 7.1. Checking for exposed passwords
 
-Khi người dùng đặt hoặc đổi password, hệ thống có thể kiểm tra password có nằm trong danh sách password phổ biến hoặc đã xuất hiện trong các vụ rò rỉ đã biết hay không. Mục tiêu là ngăn người dùng chọn một bí mật đã bị attacker biết.
+When users set or change passwords, the system can check whether the password appears on common password lists or in known breaches. The goal is to stop users from choosing secrets already known to attackers.
 
-Việc kiểm tra cần bảo vệ chính password:
+Checks must protect the password itself:
 
-- Không gửi password plaintext tới dịch vụ bên thứ ba tùy tiện.
-- Nếu dùng dịch vụ kiểm tra breach, đánh giá giao thức bảo vệ truy vấn, chính sách dữ liệu và nhà cung cấp.
-- Không log password hoặc hash có thể dùng để xác định password.
-- Không từ chối chỉ dựa trên một danh sách nhỏ hoặc lỗi thời; kết hợp password blocklist, độ dài và hướng dẫn chọn password.
+- Do not send plaintext passwords arbitrarily to third-party services.
+- When using a breach-check service, evaluate its query-protection protocol, data policy, and provider.
+- Do not log passwords or hashes capable of identifying passwords.
+- Do not reject based solely on a small or outdated list; combine blocklists, length, and password guidance.
 
-Kiểm tra password bị lộ khi đặt/đổi mật khẩu giúp giảm credential stuffing trong tương lai; nó không thay thế MFA, rate limiting hoặc phát hiện tấn công đang diễn ra.
+Checking breached passwords on set/change helps reduce future credential stuffing; it does not replace MFA, rate limiting, or detecting ongoing attacks.
 
-## 8. MFA và passkey làm giảm giá trị của password guessing
+## 8. MFA and passkeys reduce the value of password guessing
 
-MFA bổ sung yếu tố khác ngoài password, khiến password đúng chưa đủ để hoàn tất đăng nhập. Tuy nhiên, hiệu quả phụ thuộc loại factor:
+MFA adds an extra factor beyond passwords, making a correct password insufficient to complete login. However, effectiveness depends on factor type:
 
-- **TOTP:** thêm yếu tố possession nhưng mã có thể bị phishing/relay trong cửa sổ hiệu lực; cần giới hạn thử và chống replay.
-- **Push approval:** có thể bị MFA fatigue; hiển thị context, number matching hoặc biện pháp xác nhận rõ ràng.
-- **Security key/WebAuthn:** ràng buộc credential với RP ID/origin, giúp chống phishing tốt khi triển khai đúng.
-- **Passkey:** dùng public-key credential và user verification theo policy; không chia sẻ password để attacker thử lại trên nhiều dịch vụ.
+- **TOTP:** adds a possession factor, though codes can be phished/relayed within their validity window; requires attempt limits and replay protection.
+- **Push approval:** vulnerable to MFA fatigue; display context, number matching, or explicit confirmation controls.
+- **Security key/WebAuthn:** binds credentials to RP ID/origin, offering strong phishing resistance when properly implemented.
+- **Passkey:** uses public-key credentials and user verification per policy; shares no password for attackers to replay across services.
 
-MFA không được triển khai như một bước có thể bỏ qua dễ dàng. Nếu attacker chỉ cần chọn “Use another method” để quay về password-only, đường fallback trở thành mục tiêu chính.
+MFA must not be deployed as an easily bypassed step. If an attacker only has to click "Use another method" to drop back to password-only, the fallback path becomes the primary target.
 
-### 8.1. Bảo vệ endpoint OTP
+### 8.1. Protecting OTP endpoints
 
-OTP thường có không gian giá trị nhỏ hơn password. Vì vậy:
+OTPs typically have much smaller value spaces than passwords. Therefore:
 
-- Giới hạn số lần thử trên mỗi challenge và mỗi tài khoản.
-- Gắn OTP với đúng flow, purpose và thời hạn.
-- Tiêu thụ mã thành công một lần; không chấp nhận replay.
-- Tạo challenge mới theo policy và không cho attacker tạo vô hạn challenge để có thêm lượt thử.
-- Không tiết lộ mã đúng/sai theo cách giúp dò thông tin tài khoản.
-- Giới hạn việc gửi SMS/email để chống spam và chi phí phát sinh.
+- Limit attempt counts per challenge and per account.
+- Bind OTPs to the exact flow, purpose, and expiration.
+- Consume successful codes once; reject replays.
+- Issue new challenges per policy and prevent attackers from generating unlimited challenges for extra guesses.
+- Do not leak whether a code was right or wrong in ways that aid account probing.
+- Rate-limit SMS/email dispatches to prevent spam and cost abuse.
 
-### 8.2. Không bỏ qua passkey khi password thất bại
+### 8.2. Do not skip passkeys when password fails
 
-Nếu tài khoản đã đăng ký passkey, ứng dụng có thể cung cấp lựa chọn đăng nhập passkey theo policy. Nhưng không nên tiết lộ tài khoản có passkey hay không trước khi người dùng được xác minh ở mức phù hợp. Với tài khoản cần phishing-resistant authentication, không được âm thầm downgrade sang password-only chỉ vì passkey không khả dụng.
+If an account has a registered passkey, the application may offer passkey sign-in per policy. However, do not reveal whether an account has a passkey before the user is verified at an appropriate level. For accounts requiring phishing-resistant authentication, never silently downgrade to password-only merely because a passkey is unavailable.
 
-## 9. Chống account enumeration
+## 9. Preventing account enumeration
 
-Account enumeration xảy ra khi attacker phân biệt được tài khoản tồn tại, không tồn tại, bị khóa hoặc có factor nào dựa trên phản hồi của hệ thống.
+Account enumeration occurs when attackers can distinguish whether an account exists, does not exist, is locked, or has specific factors from system responses.
 
-Kiểm soát:
+Controls:
 
-- Dùng thông báo chung cho các trường hợp không thể xác thực trước khi xác minh danh tính.
-- Tránh khác biệt thời gian phản hồi quá rõ giữa tài khoản tồn tại và không tồn tại.
-- Không hiển thị “email này chưa đăng ký” ở endpoint nhạy cảm nếu điều đó tạo oracle.
-- Không tiết lộ số factor, recovery code còn lại hoặc trạng thái account lockout.
-- Áp dụng rate limit cả với account hint không tồn tại.
-- Giữ mã lý do chi tiết trong log nội bộ có kiểm soát.
+- Use generic messages for unauthenticated failures before verifying identity.
+- Avoid pronounced response time differences between existing and nonexistent accounts.
+- Do not display "this email is not registered" on sensitive endpoints if doing so creates an oracle.
+- Do not disclose factor counts, remaining recovery codes, or account lockout status.
+- Apply rate limits even for nonexistent account hints.
+- Keep detailed reason codes in access-controlled internal logs.
 
-Thông báo chung không có nghĩa là không được giúp người dùng. Sau khi xác minh qua kênh phù hợp, ứng dụng có thể hướng dẫn họ khôi phục tài khoản hoặc liên hệ quản trị viên.
+Generic messages do not mean refusing to help users. After verifying through an appropriate channel, the application can guide them through account recovery or contacting an administrator.
 
-## 10. Kiến trúc rate limit trong hệ thống phân tán
+## 10. Rate limiting architecture in distributed systems
 
-Nếu dịch vụ đăng nhập chạy trên nhiều instance, bộ đếm trong RAM của từng instance không bảo đảm giới hạn toàn hệ thống. Attacker có thể phân tán request để mỗi instance chỉ thấy một phần nhỏ.
+If the login service runs across multiple instances, in-memory counters on individual instances do not enforce system-wide limits. Attackers can spread requests so each instance sees only a small fraction.
 
-Một kiến trúc tham khảo:
+A reference architecture:
 
 ~~~mermaid
 flowchart TD
@@ -231,21 +231,21 @@ flowchart TD
     A --> L
 ~~~
 
-Các nguyên tắc triển khai:
+Implementation principles:
 
-- Dùng kho đếm dùng chung hoặc cơ chế quota phân tán có tính nhất quán phù hợp.
-- Cập nhật bộ đếm nguyên tử để tránh nhiều instance cùng cho phép vượt quota.
-- Đặt TTL cho counter để dữ liệu cũ tự hết hạn.
-- Dùng key namespace tách tenant, endpoint, principal và source.
-- Giới hạn kích thước input trước khi chuẩn hóa hoặc tính HMAC.
-- Có global circuit breaker để bảo vệ hệ thống khi dependency bị quá tải.
-- Theo dõi độ trễ và lỗi của rate-limit service; định nghĩa rõ hành vi khi dịch vụ này không khả dụng.
+- Use a shared counter store or distributed quota mechanism with appropriate consistency.
+- Update counters atomically so concurrent instances do not exceed quotas together.
+- Set TTLs on counters so stale data expires automatically.
+- Namespace keys to separate tenants, endpoints, principals, and sources.
+- Bound input sizes before normalizing or computing HMACs.
+- Include a global circuit breaker to protect the system when dependencies overload.
+- Monitor latency and errors of the rate-limit service; define explicit behavior when unavailable.
 
-Với login nhạy cảm, nếu rate-limit service lỗi, không nên mặc định bỏ qua mọi giới hạn. Có thể dùng quota bảo thủ tại edge hoặc tạm từ chối một số request cho tới khi trạng thái được phục hồi, tùy yêu cầu availability và threat model.
+For sensitive logins, if the rate-limit service fails, do not default to bypassing all limits. Conservative edge quotas or temporary rejection of some requests until state recovers can be used depending on availability requirements and threat model.
 
-## 11. Ví dụ pseudocode quyết định rate limit
+## 11. Rate limit decision pseudocode example
 
-Đoạn mã khái niệm:
+Conceptual snippet:
 
 ~~~ts
 async function evaluateLoginAttempt(input) {
@@ -273,94 +273,94 @@ async function evaluateLoginAttempt(input) {
 }
 ~~~
 
-Đây là pseudocode minh họa. Production cần tránh ghi account identifier thô vào telemetry, kiểm tra input và tenant, bảo vệ HMAC key, xử lý IP proxy chỉ từ header do edge tin cậy thiết lập, và bảo đảm bộ đếm được cập nhật nhất quán. Không tin `X-Forwarded-For` do client tự gửi nếu request không đi qua proxy tin cậy.
+This is illustrative pseudocode. Production must avoid logging raw account identifiers into telemetry, validate inputs and tenants, protect the HMAC key, extract proxy IPs strictly from headers set by trusted edges, and ensure consistent counter updates. Never trust client-sent `X-Forwarded-For` if requests do not traverse a trusted proxy.
 
-## 12. Giám sát và cảnh báo
+## 12. Monitoring and alerting
 
-Hệ thống nên theo dõi:
+Systems should track:
 
-- Tỷ lệ login thất bại/thành công theo thời gian, tenant, ứng dụng và phương thức.
-- Số principal bị thử từ một nguồn hoặc cụm nguồn.
-- Số nguồn thử một principal.
-- Pattern password spraying hoặc credential stuffing trên nhiều tài khoản.
-- Số lần OTP sai, challenge tạo mới và push bị từ chối.
-- Số lần throttling, cooldown, lockout và false positive.
-- Tỷ lệ login thành công bất thường sau một chuỗi thất bại.
-- Lưu lượng tăng ở password reset/recovery khi login chính bị chặn.
-- Lỗi, latency và saturation của rate-limit service.
+- Login failure/success rates over time, by tenant, application, and method.
+- Number of principals probed from a source or source cluster.
+- Number of sources probing one principal.
+- Password spraying or credential stuffing patterns across accounts.
+- Wrong OTP attempts, newly generated challenges, and denied pushes.
+- Throttling, cooldown, lockout, and false-positive counts.
+- Unusual login success rates following a failure sequence.
+- Traffic increases on password reset/recovery when primary login is blocked.
+- Errors, latency, and saturation of the rate-limit service.
 
-Alert nên phân biệt sự cố diện rộng với một người dùng nhập sai password vài lần. Có thể dùng baseline theo tenant, giờ làm việc và phương thức xác thực; tránh đặt ngưỡng quá nhạy khiến đội vận hành bị cảnh báo liên tục.
+Alerts must distinguish broad incidents from a user mistyping a password a few times. Baselines per tenant, business hours, and authentication method can help; avoid overly sensitive thresholds causing alert fatigue.
 
-Khi phát hiện chiến dịch, response có thể gồm tăng throttling, yêu cầu step-up, chặn nguồn có bằng chứng rõ, thu hồi session đáng ngờ, yêu cầu đổi password đã lộ và thông báo cho người dùng bị ảnh hưởng. Mọi hành động cần có phạm vi, thời hạn và cách rollback để giảm ảnh hưởng tới người dùng hợp lệ.
+When a campaign is detected, responses can include tightening throttling, requiring step-up, blocking sources with strong evidence, revoking suspicious sessions, requiring exposed password resets, and notifying affected users. Every action needs scope, duration, and rollback procedures to minimize impact on legitimate users.
 
-## 13. Trải nghiệm người dùng và xử lý false positive
+## 13. User experience and handling false positives
 
-Kiểm soát đoán credential có thể ảnh hưởng người dùng hợp lệ, đặc biệt khi nhiều nhân viên dùng chung NAT, người dùng đi công tác hoặc password manager tự điền password cũ.
+Credential guessing controls can impact legitimate users, especially when many employees share NAT, users travel, or password managers autofill old secrets.
 
-Trải nghiệm nên:
+User experience should:
 
-- Giải thích khi nào người dùng cần chờ và thời gian chờ ở mức phù hợp.
-- Không tiết lộ ngưỡng nội bộ hoặc tín hiệu risk cụ thể.
-- Cho phép thử lại sau cooldown mà không buộc tạo tài khoản mới.
-- Cung cấp phương thức khôi phục đã xác minh khi bị chặn nhầm.
-- Hỗ trợ người dùng có nhu cầu tiếp cận khác nhau; không phụ thuộc CAPTCHA thị giác duy nhất.
-- Không yêu cầu người dùng thay password liên tục nếu không có lý do; việc đổi quá thường xuyên có thể khiến họ chọn password dễ đoán.
-- Có kênh báo cáo nếu nhận được thông báo đăng nhập không phải do họ thực hiện.
+- Explain when users need to wait and keep wait times reasonable.
+- Avoid disclosing exact internal thresholds or specific risk signals.
+- Allow retries after cooldown without forcing account recreation.
+- Provide verified recovery methods when mistakenly blocked.
+- Support diverse accessibility needs; avoid relying solely on visual CAPTCHAs.
+- Avoid forcing constant password changes without reason; overly frequent rotation drives predictable passwords.
+- Provide a reporting channel if users receive login notifications they did not initiate.
 
-Không nên tự động khóa toàn bộ tenant chỉ vì một nguồn IP có nhiều lần thất bại; đó có thể là NAT lớn hoặc một chiến dịch tấn công đang dùng nguồn phân tán. Quyết định cần dựa trên nhiều tín hiệu và có giới hạn tác động.
+Never automatically lock an entire tenant simply because one IP source records many failures; it may be a large NAT or a distributed attack campaign. Decisions must combine multiple signals and cap blast radius.
 
-## 14. Các lỗi triển khai thường gặp
+## 14. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ rate limit theo IP | Attacker phân tán nguồn để vượt giới hạn. | Kết hợp principal, source, device, tenant và global quota. |
-| Chỉ đếm theo tài khoản | Password spraying giữ số lần thử mỗi tài khoản thấp. | Phân tích cross-account và pattern nguồn/password. |
-| Khóa cứng tài khoản sau vài lần sai | Attacker có thể gây denial of service cho nạn nhân. | Throttling tăng dần, cooldown và risk-based controls. |
-| Rate limit lưu trong RAM từng instance | Nhiều instance cho phép vượt quota tổng. | Dùng shared counter hoặc distributed quota. |
-| Không bảo vệ MFA/recovery endpoint | Attacker chuyển sang đường phụ yếu hơn. | Áp dụng quota và risk policy xuyên suốt auth flows. |
-| OTP không one-time | Mã đã dùng có thể replay. | Consume nguyên tử và gắn mã với challenge/purpose. |
-| Tin header IP do client tự gửi | Attacker giả mạo source để né hoặc gây block. | Chỉ dùng forwarding header từ proxy/edge tin cậy. |
-| Thông báo lỗi phân biệt account tồn tại | Account enumeration. | Phản hồi chung và audit nội bộ chi tiết. |
-| CAPTCHA được coi là biện pháp duy nhất | Bot nâng cấp hoặc dịch vụ giải CAPTCHA có thể vượt qua. | Dùng như tín hiệu bổ sung cùng rate limit, MFA và risk engine. |
-| Password breach check gửi plaintext tùy tiện | Tạo thêm nơi lộ password. | Dùng giao thức và nhà cung cấp đã đánh giá; không log secret. |
-| Fallback MFA cho phép password-only | Attacker downgrade khi factor mạnh bị chặn. | Enforce assurance policy phía server. |
-| Không theo dõi false positive | Người dùng hợp lệ bị chặn và tìm cách né kiểm soát. | Theo dõi, điều chỉnh quota và cung cấp recovery an toàn. |
+| Rate limiting only by IP | Attackers distribute sources to bypass limits. | Combine principal, source, device, tenant, and global quotas. |
+| Counting only per account | Password spraying keeps attempts per account low. | Analyze cross-account and source/password patterns. |
+| Hard-locking accounts after a few wrong attempts | Attackers can cause denial of service against victims. | Progressive throttling, cooldowns, and risk-based controls. |
+| Storing rate limits in per-instance RAM | Multiple instances allow exceeding aggregate quotas. | Use shared counters or distributed quotas. |
+| Leaving MFA/recovery endpoints unprotected | Attackers pivot to weaker secondary paths. | Enforce quotas and risk policies across all auth flows. |
+| Non-one-time OTPs | Used codes can be replayed. | Atomic consumption and binding to challenge/purpose. |
+| Trusting client-supplied IP headers | Attackers spoof sources to evade or trigger blocks. | Only use forwarding headers from trusted proxies/edges. |
+| Error messages distinguishing account existence | Account enumeration. | Generic responses and detailed internal audits. |
+| Treating CAPTCHA as the sole control | Upgraded bots or solver services can bypass it. | Use as an additional signal alongside rate limits, MFA, and a risk engine. |
+| Arbitrary plaintext password breach checks | Creates another password leak surface. | Use evaluated protocols and providers; never log secrets. |
+| MFA fallback allowing password-only | Attackers downgrade when strong factors are blocked. | Enforce assurance policy server-side. |
+| Not tracking false positives | Legitimate users get blocked and try to bypass controls. | Monitor, tune quotas, and provide safe recovery. |
 
-## 15. Ví dụ: phát hiện password spraying trên cổng nhân viên
+## 15. Example: detecting password spraying on an employee portal
 
-Một cổng nhân viên ghi nhận nhiều lần đăng nhập thất bại. Mỗi tài khoản chỉ có hai lần thử trong vài phút, nhưng cùng một nhóm nguồn đã thử hàng trăm tài khoản bằng một số ít password pattern.
+An employee portal records many failed logins. Each account sees only two attempts within a few minutes, yet the same group of sources probed hundreds of accounts using a small set of password patterns.
 
-**Cách xử lý:**
+**Handling approach:**
 
-1. Edge áp dụng quota theo source/network và global login traffic.
-2. Risk engine tổng hợp số principal được thử theo source/device cluster trong cửa sổ thời gian.
-3. Per-account throttling giới hạn thêm các lần thử trên từng principal.
-4. Hệ thống không khóa vĩnh viễn toàn bộ tài khoản chỉ dựa trên số lần sai.
-5. Tài khoản có tín hiệu đăng nhập bất thường được yêu cầu passkey/security key hoặc MFA theo policy.
-6. Các endpoint password reset, TOTP và recovery cũng được giám sát để tránh chuyển hướng tấn công.
-7. Security team nhận cảnh báo có context, xác định phạm vi, chặn nguồn có bằng chứng và kiểm tra các lần login thành công xen giữa.
-8. Người dùng bị ảnh hưởng nhận thông báo phù hợp và có thể báo cáo hoạt động không nhận biết.
+1. Edge enforces quotas by source/network and global login traffic.
+2. Risk engine aggregates distinct principals probed per source/device cluster within a time window.
+3. Per-account throttling further limits attempts on individual principals.
+4. The system does not permanently lock all accounts based solely on failure counts.
+5. Accounts with anomalous login signals are required to use passkeys/security keys or MFA per policy.
+6. Password reset, TOTP, and recovery endpoints are also monitored to prevent attack redirection.
+7. Security team receives a contextual alert, scopes the incident, blocks sources with evidence, and inspects interspersed successful logins.
+8. Affected users receive appropriate notifications and can report unrecognized activity.
 
-**Điểm cần nhớ:** số lần thử trên mỗi tài khoản thấp không có nghĩa hệ thống an toàn. Cần nhìn cả hành vi trên nhiều tài khoản và nhiều nguồn.
+**Key takeaway:** low attempts per account does not mean the system is safe. Behavior across multiple accounts and multiple sources must be observed together.
 
-## 16. Checklist phòng thủ online guessing
+## 16. Online guessing defense checklist
 
-Trước khi đưa login flow vào production, hãy kiểm tra:
+Before shipping a login flow to production, verify:
 
-1. Đã phân biệt brute force, password spraying, credential stuffing và offline guessing trong threat model chưa?
-2. Có rate limit theo principal, source, device/session, tenant, challenge và global service không?
-3. Counter có được cập nhật nguyên tử và chia sẻ giữa các instance không?
-4. Có kiểm soát lockout để tránh attacker khóa tài khoản nạn nhân không?
-5. Có phân tích cross-account và nhiều nguồn để phát hiện spraying/stuffing không?
-6. Password bị lộ/phổ biến có được chặn khi đặt hoặc đổi mật khẩu bằng quy trình bảo vệ dữ liệu phù hợp không?
-7. MFA, TOTP, push, passkey, password reset và recovery endpoint có quota/risk policy tương ứng không?
-8. OTP/recovery code có challenge binding, expiry, one-time use và chống replay không?
-9. Fallback có giữ nguyên assurance policy và không cho downgrade tùy tiện không?
-10. Phản hồi login có tránh account enumeration và timing oracle không?
-11. Proxy/IP headers có chỉ được tin từ edge/proxy đã cấu hình không?
-12. Rate-limit service lỗi có hành vi fail-safe được định nghĩa và giám sát không?
-13. Có dashboard/alert cho tỷ lệ thất bại, spraying, stuffing, throttling và false positive không?
-14. Có quy trình incident response, thông báo người dùng, revoke session và đổi credential bị lộ không?
-15. Có kiểm thử NAT dùng chung, bot phân tán, nhiều instance, cooldown, race condition, MFA fallback và recovery abuse không?
+1. Are brute force, password spraying, credential stuffing, and offline guessing distinguished in the threat model?
+2. Are rate limits in place per principal, source, device/session, tenant, challenge, and global service?
+3. Are counters updated atomically and shared across instances?
+4. Are lockout controls designed to prevent attackers from locking victim accounts?
+5. Is cross-account and multi-source analysis in place to detect spraying/stuffing?
+6. Are leaked/common passwords blocked on set or change using privacy-preserving processes?
+7. Do MFA, TOTP, push, passkey, password reset, and recovery endpoints have corresponding quota/risk policies?
+8. Do OTPs/recovery codes have challenge binding, expiry, one-time use, and replay protection?
+9. Do fallbacks preserve assurance policy and prevent arbitrary downgrades?
+10. Do login responses avoid account enumeration and timing oracles?
+11. Are proxy/IP headers trusted only from configured edges/proxies?
+12. Does a rate-limit service failure have defined and monitored fail-safe behavior?
+13. Are dashboards/alerts configured for failure rates, spraying, stuffing, throttling, and false positives?
+14. Are incident response, user notification, session revocation, and exposed-credential rotation workflows in place?
+15. Have shared NAT, distributed bots, multi-instance concurrency, cooldowns, race conditions, MFA fallback, and recovery abuse been tested?
 
-**Kết luận:** Online guessing là việc thử credential trực tiếp qua dịch vụ xác thực, gồm brute force, password spraying và credential stuffing. Phòng thủ cần rate limiting nhiều chiều, phát hiện hành vi trên nhiều tài khoản, throttling tăng dần, MFA/passkey, bảo vệ OTP và recovery, chống account enumeration và giám sát liên tục. Account lockout cứng hoặc chặn IP đơn lẻ không đủ và có thể gây gián đoạn cho người dùng hợp lệ. Hệ thống phải kết hợp kiểm soát ở edge, authentication service và các luồng phụ, đồng thời phân biệt rõ online guessing với offline password cracking.
+**Conclusion:** Online guessing is attempting credentials directly against a live authentication service, encompassing brute force, password spraying, and credential stuffing. Defense requires multi-dimensional rate limiting, cross-account behavioral detection, progressive throttling, MFA/passkeys, OTP and recovery protection, anti-enumeration, and continuous monitoring. Hard account lockouts or single-IP blocking are insufficient and can disrupt legitimate users. Systems must coordinate controls across edge, authentication services, and auxiliary flows while clearly distinguishing online guessing from offline password cracking.

@@ -1,62 +1,62 @@
-# Xác thực client bằng secret hoặc khóa theo cấu hình
+# Client Authentication with Configured Secrets or Keys
 
-Một service account chỉ nên được dùng bởi workload đã được cho phép. Trước khi cấp access token, Keycloak cần xác định client đang gọi và kiểm tra bằng chứng mà client trình ra. Bằng chứng đó có thể là shared secret, một JWT được ký bằng private key hoặc một cơ chế khác được cấu hình và hỗ trợ.
+A service account should only be used by authorized workloads. Before issuing an access token, Keycloak needs to identify the calling client and verify the evidence presented by the client. That evidence can be a shared secret, a JWT signed with a private key, or another configured and supported mechanism.
 
-Việc chọn phương thức không chỉ là thay một trường trong HTTP request. Keycloak, thư viện OAuth của workload, nơi giữ bí mật và quy trình luân chuyển phải cùng hiểu một hợp đồng xác thực.
+Choosing a method is not just changing one field in an HTTP request. Keycloak, the workload's OAuth library, secret storage, and rotation procedures must all agree on one authentication contract.
 
-Bài học giải thích các lựa chọn dùng secret hoặc khóa, cách đọc request tại token endpoint và những kiểm tra cần có khi vận hành service account. Nội dung áp dụng cho dịch vụ và tác vụ tự động nói chung, không phụ thuộc ngôn ngữ hay framework.
+This lesson explains the options for using secrets or keys, how requests are read at the token endpoint, and required checks when operating service accounts. The content applies to services and automated tasks in general, independent of language or framework.
 
-## 1. Tách xác thực client khỏi cấp quyền và cấp token
+## 1. Separating Client Authentication from Authorization and Token Issuance
 
-Trong một request client credentials, có ba câu hỏi khác nhau:
+In a client credentials request, there are three distinct questions:
 
-1. **Client là ai?** Được nhận diện bằng client ID và cấu hình đăng ký.
-2. **Client chứng minh danh tính như thế nào?** Bằng secret, chữ ký, chứng chỉ hoặc phương thức đã được cấu hình.
-3. **Client được làm gì?** Phụ thuộc grant được phép, service account, role, scope, audience và chính sách liên quan.
+1. **Who is the client?** Identified by its client ID and registration configuration.
+2. **How does the client prove its identity?** By secret, signature, certificate, or configured method.
+3. **What is the client allowed to do?** Depends on permitted grants, service account, roles, scopes, audience, and related policies.
 
-Có thể mô tả luồng như sau:
+The flow can be illustrated as follows:
 
 ```mermaid
 sequenceDiagram
     participant W as Workload
     participant K as Keycloak token endpoint
-    participant A as API đích
-    W->>K: client_credentials và bằng chứng xác thực client
-    K->>K: Kiểm tra danh tính, phương thức và credential
-    K->>K: Kiểm tra grant và quyền service account
-    K-->>W: Access token nếu hợp lệ
+    participant A as Target API
+    W->>K: client_credentials and client authentication proof
+    K->>K: Verify identity, method, and credentials
+    K->>K: Check grant and service account permissions
+    K-->>W: Access token if valid
     W->>A: Access token
-    A->>A: Xác minh token và thực thi quyền
+    A->>A: Verify token and enforce permissions
 ```
 
-Secret đúng không tự cấp role quản trị. Chữ ký client assertion đúng cũng không làm một grant đang bị cấm trở thành hợp lệ.
+A valid secret does not automatically grant administrative roles. A valid client assertion signature also does not make a forbidden grant permissible.
 
-Ngược lại, gán role cho service account không thay thế việc xác thực client ở token endpoint. Cần cấu hình cả danh tính workload lẫn quyền của nó.
+Conversely, assigning roles to a service account does not replace client authentication at the token endpoint. Both the workload identity and its permissions must be configured.
 
-## 2. Những phương thức cần phân biệt
+## 2. Methods to Distinguish
 
-| Phương thức | Bằng chứng phía client | Dữ liệu Keycloak cần để xác minh | Đặc điểm chính |
+| Method | Client-Side Proof | Data Keycloak Needs to Verify | Key Characteristics |
 |---|---|---|---|
-| `client_secret_basic` | Client ID và secret trong HTTP Basic | Shared secret của client | Phổ biến, cần bảo vệ cùng một bí mật ở hai phía |
-| `client_secret_post` | Client ID và secret trong form body | Shared secret của client | Cần sản phẩm cho phép; body vẫn có thể bị log |
-| `private_key_jwt` | JWT ký bằng private key của client | Public key hoặc JWKS tin cậy của client | Private key không được gửi trong request |
-| `client_secret_jwt` | JWT ký bằng shared secret | Shared secret và chính sách thuật toán | Vẫn là mô hình đối xứng, khác private key JWT |
-| Xác thực bằng chứng chỉ client khi được hỗ trợ | Bằng chứng sở hữu khóa trong kết nối hoặc cơ chế được cấu hình | Trust và quy tắc nhận diện chứng chỉ | Phụ thuộc thiết kế TLS, proxy và hỗ trợ thực tế |
+| `client_secret_basic` | Client ID and secret in HTTP Basic | Client's shared secret | Common; requires protecting the same secret on both sides |
+| `client_secret_post` | Client ID and secret in form body | Client's shared secret | Must be permitted by product; body may still be logged |
+| `private_key_jwt` | JWT signed by client's private key | Client's public key or trusted JWKS | Private key is never sent in the request |
+| `client_secret_jwt` | JWT signed with shared secret | Shared secret and algorithm policy | Still a symmetric model, unlike private key JWT |
+| Client certificate authentication when supported | Proof of key possession in connection or configured mechanism | Trust and certificate matching rules | Depends on TLS design, proxies, and actual support |
 
-Bảng mô tả các mô hình cần nhận biết, không thay thế danh sách khả năng của một phiên bản Keycloak cụ thể. Tên hiển thị authenticator trong giao diện có thể khác tên phương thức OAuth.
+The table describes models to recognize, not a replacement for the capability list of a specific Keycloak version. Authenticator display names in the UI may differ from OAuth method names.
 
-Trước khi triển khai, cần đối chiếu:
+Before deploying, cross-check:
 
-- Phương thức được Keycloak và chính sách client cho phép.
-- Thuật toán được hỗ trợ và chấp nhận.
-- Khả năng của thư viện hoặc sản phẩm gọi token endpoint.
-- Cách client được đăng ký và cách Keycloak lấy khóa xác minh.
+- Methods permitted by Keycloak and client policy.
+- Supported and accepted algorithms.
+- Capabilities of the library or product calling the token endpoint.
+- How the client is registered and how Keycloak retrieves verification keys.
 
-Thông tin discovery của máy chủ có thể giúp xác định khả năng chung, nhưng không chứng minh mọi client riêng lẻ được phép dùng mọi phương thức được công bố.
+Server discovery metadata can help identify general capabilities, but does not prove every individual client is allowed to use every advertised method.
 
-## 3. Dùng secret với HTTP Basic
+## 3. Using a Secret with HTTP Basic
 
-Một request khái niệm:
+A conceptual request:
 
 ```http
 POST /realms/workforce/protocol/openid-connect/token HTTP/1.1
@@ -67,34 +67,34 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials
 ```
 
-Client ID nhận diện đăng ký client. Secret là bí mật của client đó, không phải mật khẩu của một quản trị viên hoặc người dùng cuối.
+The Client ID identifies the client registration. The secret is that client's secret, not an administrator's or end user's password.
 
-### 3.1. Base64 không phải mã hóa bảo mật
+### 3.1. Base64 Is Not Cryptographic Encryption
 
-HTTP Basic dùng biểu diễn Base64 cho dữ liệu credential. Người quan sát được header có thể khôi phục nội dung; không có tính bí mật mật mã chỉ vì chuỗi trông khó đọc.
+HTTP Basic uses Base64 encoding for credential data. Anyone observing the header can recover its contents; there is no cryptographic confidentiality just because the string looks unreadable.
 
-Do đó:
+Therefore:
 
-- Dùng HTTPS và xác minh máy chủ.
-- Không ghi Authorization header vào log.
-- Không đưa credential vào URL.
-- Không dán header thật vào ticket hoặc ví dụ chia sẻ.
+- Use HTTPS and verify the server.
+- Do not log the Authorization header.
+- Do not place credentials in URLs.
+- Do not paste real headers into tickets or shared examples.
 
-### 3.2. Không tự ghép credential khi có ký tự đặc biệt
+### 3.2. Do Not Manually Concatenate Credentials When Special Characters Exist
 
-OAuth quy định cách biểu diễn client ID và secret cho phương thức này, bao gồm xử lý form encoding phù hợp trước khi tạo giá trị Basic. Những ký tự đặc biệt có thể khiến cách ghép thủ công không tương thích.
+OAuth specifies how client ID and secret are represented for this method, including appropriate form encoding before constructing the Basic value. Special characters can render manual concatenation incompatible.
 
-Nên dùng thư viện OAuth hoặc HTTP client có hỗ trợ phương thức cần dùng và kiểm thử với secret thực sự được nền tảng cấp. Không tự bỏ ký tự hoặc thay secret bằng một giá trị yếu hơn chỉ để tránh lỗi encoding.
+Use an OAuth or HTTP client library that supports the required method and test with actual platform-provisioned secrets. Do not strip characters or replace a secret with a weaker value just to avoid encoding errors.
 
-### 3.3. Giới hạn của shared secret
+### 3.3. Limitations of Shared Secrets
 
-Keycloak cần có thông tin cần thiết để kiểm tra cùng bí mật mà workload sử dụng. Nếu secret bị lộ, bên có nó có thể giả danh client trong phạm vi phương thức và chính sách đang cho phép.
+Keycloak must hold the information needed to check the same secret the workload uses. If the secret is exposed, whoever holds it can impersonate the client within the scope of active methods and policies.
 
-Secret riêng cho từng workload và môi trường giúp thu hồi độc lập. Dùng chung một secret cho nhiều tác vụ khiến khó biết ai đã gọi và buộc nhiều thành phần đổi cùng lúc khi có sự cố.
+Separate secrets per workload and environment enable independent revocation. Sharing one secret across multiple jobs makes it hard to tell who called and forces multiple components to rotate simultaneously during an incident.
 
-## 4. Dùng secret trong form body
+## 4. Using a Secret in the Form Body
 
-Khi cấu hình và chính sách cho phép `client_secret_post`, request có dạng khái niệm:
+When configuration and policy permit `client_secret_post`, the request takes the conceptual form:
 
 ```http
 POST /realms/workforce/protocol/openid-connect/token HTTP/1.1
@@ -104,42 +104,42 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&client_id=stock-report-job-prod&client_secret=<form-encoded-secret>
 ```
 
-Secret vẫn phải được bảo vệ bằng HTTPS và được form encode đúng cách. Đặt trong body không làm credential biến mất khỏi công cụ tracing, reverse proxy hoặc log ứng dụng nếu những thành phần đó ghi body.
+The secret must still be protected by HTTPS and properly form-encoded. Placing it in the body does not make credentials disappear from tracing tools, reverse proxies, or application logs if those components record bodies.
 
-Không đổi từ Basic sang POST chỉ vì một sản phẩm không chấp nhận request hiện tại mà chưa xác định phương thức đã đăng ký. Cần sửa đúng hợp đồng hai phía.
+Do not switch from Basic to POST simply because a product rejects the current request without verifying the registered method. Fix the contract on both sides properly.
 
-Một request cũng không nên đồng thời trình nhiều phương thức xác thực client, chẳng hạn vừa Authorization Basic vừa client assertion, để hy vọng máy chủ tự chọn cách phù hợp. Dùng một phương thức đã được thống nhất cho request đó.
+Nor should a single request present multiple client authentication methods simultaneously, such as both Authorization Basic and a client assertion, hoping the server picks the right one. Use the single agreed-upon method for that request.
 
-## 5. private_key_jwt: chứng minh sở hữu private key
+## 5. private_key_jwt: Proving Possession of a Private Key
 
-Với `private_key_jwt`, client tạo một JWT ngắn hạn và ký bằng private key. Keycloak xác minh chữ ký bằng public key đã được tin cho client.
+With `private_key_jwt`, the client builds a short-lived JWT and signs it with a private key. Keycloak verifies the signature using the public key trusted for that client.
 
 ```text
-Workload giữ private key
+Workload holds private key
        │
-       ├── ký client assertion
+       ├── signs client assertion
        │
        ▼
-Keycloak giữ hoặc lấy public key tin cậy
+Keycloak holds or fetches trusted public key
        │
-       └── xác minh client assertion trước khi cấp token
+       └── verifies client assertion before issuing token
 ```
 
-Private key không được gửi đến token endpoint. Bên quản trị thường cấu hình public key, chứng chỉ công khai hoặc một JWKS URL tin cậy theo khả năng của phiên bản và authenticator.
+The private key is not sent to the token endpoint. Administrators typically configure a public key, public certificate, or trusted JWKS URL depending on version and authenticator capabilities.
 
-Điều này giúp tách khóa dùng để ký khỏi dữ liệu xác minh được chia sẻ. Tuy nhiên, bảo mật vẫn phụ thuộc việc private key không bị sao chép hoặc dùng trái phép.
+This separates the signing key from the shared verification data. However, security still depends on preventing the private key from being copied or used without authorization.
 
-### 5.1. Client assertion không phải access token
+### 5.1. A Client Assertion Is Not an Access Token
 
-Client assertion là bằng chứng mà workload gửi **cho Keycloak** để xác thực chính client.
+A client assertion is proof that the workload sends **to Keycloak** to authenticate the client itself.
 
-Access token là kết quả **Keycloak cấp** để workload gọi API.
+An access token is the result **Keycloak issues** for the workload to call APIs.
 
-Hai JWT có thể trông giống nhau về hình thức nhưng khác issuer, audience, khóa ký và mục đích. Không gửi client assertion đến API thay access token, cũng không lấy access token cũ làm bằng chứng private key JWT cho token endpoint.
+The two JWTs may look structurally similar, yet they differ in issuer, audience, signing key, and purpose. Do not send a client assertion to an API instead of an access token, and do not pass an old access token as a private key JWT proof to the token endpoint.
 
-### 5.2. Những claim quan trọng
+### 5.2. Important Claims
 
-Ví dụ header và payload đã được thay dữ liệu:
+Redacted header and payload example:
 
 ```json
 {
@@ -160,22 +160,22 @@ Ví dụ header và payload đã được thay dữ liệu:
 }
 ```
 
-Ví dụ minh họa một assertion có khoảng thời gian ngắn; không phải JWT có thể dùng vì chưa có chữ ký và các giá trị không gắn với một lần gọi thật.
+The example illustrates a short-lived assertion; it is not a usable JWT because it has no signature and the values are not tied to an actual call.
 
-| Claim hoặc header | Điều cần xác nhận |
+| Claim or Header | What to Confirm |
 |---|---|
-| `iss` | Nhận diện client phát hành assertion theo quy tắc phương thức |
-| `sub` | Nhận diện client đang được xác thực |
-| `aud` | Nhận diện authorization server hoặc token endpoint theo giá trị Keycloak yêu cầu |
-| `exp` | Giới hạn thời gian assertion có thể được dùng |
-| `iat`, nếu dùng hoặc được yêu cầu | Thời điểm tạo để kiểm tra độ mới theo chính sách |
-| `jti` | Mã duy nhất phục vụ chống phát lại theo cơ chế máy chủ |
-| `alg` | Thuật toán được cấu hình và cho phép |
-| `kid` | Gợi ý chọn đúng khóa trong tập khóa đã tin cậy |
+| `iss` | Identifies the client issuing the assertion per method rules |
+| `sub` | Identifies the client being authenticated |
+| `aud` | Identifies the authorization server or token endpoint per Keycloak's required value |
+| `exp` | Limits how long the assertion can be used |
+| `iat`, if used or required | Issuance timestamp for freshness checks per policy |
+| `jti` | Unique identifier for replay protection per server mechanism |
+| `alg` | Configured and permitted algorithm |
+| `kid` | Hint to select the right key from the trusted key set |
 
-Không lấy audience của API đích làm audience cho client assertion chỉ vì access token sau đó sẽ được dùng ở API đó. Phải sử dụng giá trị mà token endpoint thực tế yêu cầu, bao gồm hostname và đường dẫn công khai phù hợp.
+Do not use the target API's audience as the client assertion's audience merely because the subsequent access token will be used at that API. Use the exact value required by the token endpoint, including the appropriate public hostname and path.
 
-### 5.3. Request sử dụng assertion
+### 5.3. Request Using an Assertion
 
 ```http
 POST /realms/workforce/protocol/openid-connect/token HTTP/1.1
@@ -185,204 +185,204 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&client_id=stock-report-job-prod&client_assertion_type=urn%3Aietf%3Aparams%3Aoauth%3Aclient-assertion-type%3Ajwt-bearer&client_assertion=<form-encoded-signed-jwt>
 ```
 
-Giá trị `client_assertion_type` xác định loại bằng chứng. Client assertion phải được ký và form encode bằng thư viện phù hợp.
+The `client_assertion_type` value identifies the proof type. The client assertion must be signed and form-encoded using an appropriate library.
 
-Không gửi private key, mật khẩu mở khóa private key hoặc nội dung secret store vào body. Keycloak chỉ cần bằng chứng và public key xác minh theo cấu hình.
+Do not send the private key, private key passphrase, or secret store contents in the body. Keycloak needs only the proof and the configured verification public key.
 
-## 6. Kiểm soát khóa và thuật toán của private_key_jwt
+## 6. Key and Algorithm Controls for private_key_jwt
 
-### 6.1. Public key phải thuộc đúng client
+### 6.1. Public Key Must Belong to the Right Client
 
-Một chữ ký hợp lệ bằng một khóa bất kỳ không đủ để xác thực `stock-report-job-prod`. Khóa đó phải được cấu hình tin cho client đang gọi.
+A valid signature with an arbitrary key is insufficient to authenticate `stock-report-job-prod`. That key must be configured as trusted for the calling client.
 
-`kid` chỉ giúp chọn khóa trong tập khóa được tin, không tự tạo nền tảng tin cậy. Tương tự, không cho phép JWT tùy ý chỉ ra một `jku` hoặc nguồn khóa ngoài rồi để máy chủ tự tin nguồn đó.
+`kid` only helps select a key from the trusted key set; it does not establish trust on its own. Likewise, do not let a JWT arbitrarily specify a `jku` or external key source and have the server trust that source automatically.
 
-Nếu dùng JWKS URL:
+If using a JWKS URL:
 
-- URL phải được quản trị và xác thực theo chính sách.
-- Dùng HTTPS và xác minh máy chủ.
-- Kiểm soát quyền thay cấu hình URL.
-- Hiểu cache, refresh, timeout và hành vi khi không tải được khóa.
-- Không để lỗi tải khóa dẫn đến bỏ kiểm tra chữ ký.
+- The URL must be governed and validated per policy.
+- Use HTTPS and verify the server.
+- Control permissions to modify the URL configuration.
+- Understand caching, refresh, timeouts, and behavior when keys fail to load.
+- Never allow key-loading failures to bypass signature verification.
 
-### 6.2. Thuật toán phải được chốt hai phía
+### 6.2. Algorithms Must Be Locked on Both Sides
 
-Phương thức bất đối xứng cần dùng thuật toán phù hợp loại khóa và chính sách của Keycloak. Không tự thay `alg` hoặc chấp nhận `none` để vượt qua lỗi tương thích.
+Asymmetric methods must use an algorithm matching the key type and Keycloak policy. Do not alter `alg` or accept `none` to work around compatibility errors.
 
-Cũng không diễn giải một JWT dùng shared secret như private key JWT chỉ vì nó có trường `alg`. Phương thức và loại khóa phải khớp cấu hình authenticator.
+Also, do not interpret a JWT using a shared secret as a private key JWT merely because it has an `alg` field. Method and key type must match the authenticator configuration.
 
-### 6.3. Chống replay cần được thực thi
+### 6.3. Replay Protection Must Be Enforced
 
-Client nên tạo assertion mới với `jti` duy nhất và thời hạn ngắn cho các lần gọi theo thiết kế. Nhưng `jti` có mặt không tự chống phát lại nếu bên nhận không kiểm tra nó.
+The client should generate a fresh assertion with a unique `jti` and short lifetime per call as designed. However, the presence of `jti` does not prevent replay if the recipient does not check it.
 
-Cần xác nhận chính sách thời gian, clock skew và chống replay của phiên bản thực tế, kể cả hành vi trong cụm. Retry một request bằng assertion cũ có thể bị từ chối nếu assertion đã được tiêu thụ; thư viện phải xử lý theo hợp đồng đã thống nhất.
+Verify the time, clock skew, and replay protection policies of the actual deployed version, including clustered behavior. Retrying a request with an old assertion may be rejected if the assertion has already been consumed; libraries must handle this per agreed contract.
 
-Không tạo một client assertion dùng hàng giờ hoặc dùng chung cho mọi instance chỉ để giảm thao tác ký. Khóa được giữ an toàn và assertion ngắn hạn giải quyết những phần khác nhau của rủi ro.
+Do not create a single client assertion lasting hours or shared across all instances just to reduce signing operations. Protecting keys and using short-lived assertions address different parts of the risk.
 
-## 7. client_secret_jwt vẫn là xác thực bằng bí mật chung
+## 7. client_secret_jwt Is Still Shared-Secret Authentication
 
-Một số triển khai hỗ trợ JWT được ký bằng shared secret, thường được gọi là `client_secret_jwt`.
+Some deployments support JWTs signed with a shared secret, commonly known as `client_secret_jwt`.
 
-Phương thức này khác gửi secret trực tiếp trong form, nhưng hai bên vẫn dựa vào cùng một bí mật đối xứng. Nó không có đặc tính phân tách private key và public key của `private_key_jwt`.
+This method differs from sending the secret directly in the form, yet both sides still rely on the same symmetric secret. It lacks the private/public key separation of `private_key_jwt`.
 
-Khi sử dụng, cần kiểm tra:
+When using it, verify:
 
-- Secret đủ mạnh cho thuật toán và được tạo theo cơ chế phù hợp.
-- Thuật toán HMAC được hai phía cho phép.
-- Claim, audience và thời hạn đúng quy tắc phương thức.
-- Chống replay và luân chuyển được hỗ trợ.
-- Không dùng nhầm public key hoặc chứng chỉ làm HMAC secret.
+- The secret is strong enough for the algorithm and generated appropriately.
+- The HMAC algorithm is allowed on both sides.
+- Claims, audience, and expiration conform to method rules.
+- Replay protection and rotation are supported.
+- Public keys or certificates are not mistakenly used as HMAC secrets.
 
-Không chọn phương thức chỉ vì tên có chữ “JWT” và suy ra nó mặc nhiên an toàn hơn mọi lựa chọn khác. Cần đánh giá mô hình giữ bí mật và khả năng vận hành.
+Do not choose a method solely because its name contains "JWT" and infer it is inherently safer than all other options. Evaluate the secret storage model and operational manageability.
 
-## 8. Chứng chỉ client và mTLS: một lựa chọn cần phân biệt
+## 8. Client Certificates and mTLS: An Option to Distinguish
 
-Khi phiên bản, hạ tầng và chính sách hỗ trợ, client có thể được xác thực bằng chứng chỉ theo cơ chế tương ứng. Thiết kế cần chỉ rõ nơi kết thúc TLS và cách Keycloak nhận diện client từ chứng chỉ.
+When supported by version, infrastructure, and policy, a client may be authenticated using certificates per the corresponding mechanism. The design must specify where TLS terminates and how Keycloak identifies the client from the certificate.
 
-Nếu TLS kết thúc tại proxy, không được tin một header chứng chỉ do mọi request bên ngoài tự gửi. Cần có chuỗi tin cậy và cơ chế truyền thông tin chỉ từ proxy được phép theo hướng dẫn nền tảng.
+If TLS terminates at a proxy, never trust a certificate header sent arbitrarily by external requests. A trust chain and a mechanism passing information exclusively from the authorized proxy per platform guidance are required.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- Dùng chứng chỉ để **xác thực client tại token endpoint**.
-- Ràng buộc access token với chứng chỉ hoặc khóa để **API yêu cầu bằng chứng sở hữu khi sử dụng token**.
+- Using a certificate to **authenticate the client at the token endpoint**.
+- Binding the access token to a certificate or key so **the API requires proof of possession when using the token**.
 
-Hai khả năng không tự động giống nhau. Tương tự, dùng `private_key_jwt` không mặc nhiên làm access token trở thành token bị ràng buộc với private key đó. Nếu access token vẫn là bearer token, bên có token có thể sử dụng nó trong các giới hạn áp dụng.
+The two capabilities are not automatically identical. Similarly, using `private_key_jwt` does not automatically make the issued access token bound to that private key. If the access token remains a bearer token, any party possessing it can use it within applicable limits.
 
-## 9. Ba hướng tin cậy dùng các bộ khóa khác nhau
+## 9. Three Trust Directions Use Different Key Sets
 
-Một hệ thống thường có nhiều khóa cùng tồn tại:
+A system typically has multiple keys coexisting:
 
-| Hướng | Ai giữ khóa bí mật? | Ai dùng dữ liệu công khai để xác minh? |
+| Direction | Who Holds the Secret Key? | Who Uses Public Data to Verify? |
 |---|---|---|
-| Workload xác thực bằng private_key_jwt | Workload | Keycloak |
-| Keycloak ký access token | Keycloak | API hoặc bên nhận token |
-| Kết nối HTTPS đến Keycloak | Máy chủ hoặc điểm kết thúc TLS phù hợp | Client HTTP theo cấu hình trust TLS |
+| Workload authenticates via private_key_jwt | Workload | Keycloak |
+| Keycloak signs access tokens | Keycloak | API or token recipient |
+| HTTPS connection to Keycloak | Server or appropriate TLS termination point | HTTP client per TLS trust configuration |
 
-Không lấy JWKS của realm dùng xác minh access token rồi xem đó là tập public key của mọi client workload. Không đưa private key ký token của Keycloak cho workload để nó “tự ký request”.
+Do not take the realm's JWKS used for verifying access tokens and treat it as the public key set for all workload clients. Do not give Keycloak's token-signing private key to a workload so it can "self-sign requests".
 
-Một khóa có thể được hệ thống cho phép dùng nhiều mục đích, nhưng dùng khóa riêng theo vai trò thường giúp giảm phạm vi ảnh hưởng và làm luân chuyển rõ ràng hơn.
+A key might technically be allowed for multiple purposes, but using separate keys per role reduces blast radius and makes rotation clearer.
 
-## 10. Quy trình cấu hình trong Keycloak
+## 10. Configuration Procedure in Keycloak
 
-### Bước 1: Chọn danh tính và môi trường
+### Step 1: Choose Identity and Environment
 
-Tạo hoặc chọn client riêng cho workload và môi trường phù hợp. Ghi rõ chủ sở hữu, mục đích, API đích và yêu cầu quyền.
+Create or select a dedicated client for the workload and appropriate environment. Record owner, purpose, target APIs, and permission requirements.
 
-Không dùng credential production cho máy phát triển hoặc tác vụ thử.
+Do not use production credentials on developer machines or test jobs.
 
-### Bước 2: Bật khả năng cần thiết
+### Step 2: Enable Required Capabilities
 
-Xác nhận client được cấu hình xác thực và được phép dùng service account cùng grant dự kiến. Tên và vị trí tùy chọn có thể khác theo phiên bản.
+Confirm the client has authentication configured and is permitted to use service accounts and the intended grant. Option names and locations may vary by version.
 
-Client authentication bật không tự chứng minh client credentials và quyền service account đã được thiết lập đúng.
+Enabling client authentication does not by itself prove client credentials and service account permissions are properly set up.
 
-### Bước 3: Chọn authenticator và dữ liệu xác minh
+### Step 3: Select Authenticator and Verification Data
 
-Với secret, dùng credential do quy trình được hỗ trợ tạo và lưu an toàn.
+For secrets, use credentials generated by a supported process and stored securely.
 
-Với private key JWT, đăng ký public key hoặc nguồn JWKS theo khả năng hỗ trợ, chốt thuật toán và kiểm tra nguồn khóa. Private key ở phía workload hoặc dịch vụ ký được phép, không được nhập nhầm vào trường public key.
+For private key JWT, register the public key or JWKS source per supported capabilities, lock the algorithm, and verify the key source. The private key stays on the workload or an authorized signing service, and must never be entered into the public key field.
 
-### Bước 4: Cấu hình thư viện bên gọi
+### Step 4: Configure the Caller Library
 
-Chọn đúng phương thức xác thực token endpoint. Kiểm tra URL công khai, client ID, encoding và các claim cần thiết.
+Select the right token endpoint authentication method. Check public URL, client ID, encoding, and required claims.
 
-Không cấu hình fallback âm thầm từ phương thức khóa sang secret ngoài chủ đích. Lỗi của một phương thức cần được quan sát và xử lý, không được che bằng credential khác không được quản trị rõ.
+Do not configure a silent fallback from a key method to a secret unintentionally. Failures in one method must be observed and fixed, not masked by another unmanaged credential.
 
-### Bước 5: Gán quyền tối thiểu
+### Step 5: Assign Least-Privilege Permissions
 
-Xác thực thành công chỉ mở đường đến bước cấp quyền. Kiểm tra role của service account, role scope, mapper và audience để token không rộng hơn nhiệm vụ.
+Successful authentication only opens the door to authorization. Check service account roles, role scopes, mappers, and audience so tokens are no broader than the task.
 
-### Bước 6: Thử thành công và thất bại
+### Step 6: Test Both Success and Failure
 
-Cấp token mới, gọi API đích và kiểm tra request thiếu hoặc sai bằng chứng bị từ chối. Không dừng ở việc HTTP token endpoint trả thành công.
+Issue a new token, call the target API, and verify requests with missing or invalid proof are rejected. Do not stop once the HTTP token endpoint returns success.
 
-## 11. Luân chuyển secret và khóa
+## 11. Rotating Secrets and Keys
 
-### 11.1. Với shared secret
+### 11.1. With Shared Secrets
 
-Lập danh sách mọi nơi đang dùng credential trước khi thay. Secret dùng chung hoặc được sao chép thủ công thường làm sót một instance.
+Inventory every location using the credential before changing it. Shared or manually copied secrets often leave a forgotten instance behind.
 
-Quy trình gồm:
+Procedure includes:
 
-1. Chuẩn bị cách phân phối secret mới qua hệ thống quản lý bí mật.
-2. Xác định Keycloak có hỗ trợ giai đoạn chồng lấn theo phiên bản và chính sách đang dùng hay không.
-3. Nếu không có chồng lấn, lên kế hoạch cửa sổ chuyển đổi và khả năng gián đoạn.
-4. Cập nhật workload, buộc một lần lấy token mới và quan sát mọi instance.
-5. Thu hồi khả năng dùng secret cũ và kiểm tra nó bị từ chối.
-6. Dọn bản sao cũ theo chính sách dữ liệu và ghi nhận mà không lưu giá trị secret.
+1. Prepare distribution of the new secret via the secret management system.
+2. Determine whether Keycloak supports an overlap window for old/new secrets under the current version and policy.
+3. If no overlap exists, schedule a cutover window and account for downtime.
+4. Update workloads, force a fresh token retrieval, and observe all instances.
+5. Revoke acceptance of the old secret and confirm it is rejected.
+6. Clean up old copies per data policy and record the event without storing the secret value.
 
-Không mặc định một client luôn có thể chấp nhận đồng thời hai secret. Hành vi luân chuyển phụ thuộc tính năng và cấu hình thực tế.
+Do not assume a client can always accept two secrets simultaneously. Rotation behavior depends on actual features and configuration.
 
-### 11.2. Với private_key_jwt
+### 11.2. With private_key_jwt
 
-Một kế hoạch rollover thường cần:
+A rollover plan typically needs:
 
-- Tạo key pair mới trong nơi giữ khóa được phép.
-- Công bố public key mới trước khi workload bắt đầu ký bằng nó nếu cơ chế hỗ trợ.
-- Dùng `kid` rõ ràng và không mơ hồ.
-- Xác nhận Keycloak đã có khóa mới qua cấu hình hoặc cache JWKS thực tế.
-- Chuyển workload sang khóa mới và thử một assertion mới.
-- Giữ hoặc thu hồi khóa cũ theo cửa sổ được duyệt rồi xác nhận trạng thái cuối.
+- Generate a new key pair in an authorized key store.
+- Publish the new public key before the workload starts signing with it, if supported by the mechanism.
+- Use clear and unambiguous `kid` values.
+- Confirm Keycloak has the new key via configuration or live JWKS cache.
+- Switch the workload to the new key and test a fresh assertion.
+- Retain or revoke the old key per approved window, then confirm final state.
 
-Thời gian chồng lấn cần xét assertion đang còn hiệu lực, clock skew và cơ chế cache. Không giữ public key cũ được tin vô hạn vì quên kết thúc rollover.
+Overlap windows must consider assertions currently in flight, clock skew, and caching behavior. Do not leave old public keys trusted indefinitely because rollover cleanup was forgotten.
 
-Nếu private key bị lộ, kế hoạch phải ưu tiên thu hồi khả năng giả danh và cập nhật trust. Không duy trì giai đoạn chồng lấn với khóa bị lộ chỉ vì đó là quy trình rollover thông thường.
+If a private key is exposed, the plan must prioritize revoking impersonation ability and updating trust. Do not maintain an overlap window with a compromised key merely because it is standard rollover procedure.
 
-### 11.3. Credential mới không sửa token đã cấp
+### 11.3. New Credentials Do Not Modify Issued Tokens
 
-Thay secret hoặc khóa xác thực client không tự thay chữ ký và nội dung những access token Keycloak đã cấp. Các API xác minh token cục bộ có thể tiếp tục chấp nhận token cũ đến khi hết hiệu lực theo chính sách.
+Changing a client secret or authentication key does not alter the signatures or contents of access tokens Keycloak has already issued. APIs verifying tokens locally may continue accepting old tokens until they expire per policy.
 
-Quy trình sự cố cần xét riêng việc ngăn cấp token mới và việc xử lý token, phiên hoặc cache đã tồn tại.
+Incident procedures must separately address blocking new token issuance and handling existing tokens, sessions, or caches.
 
-## 12. Chẩn đoán lỗi theo đúng lớp
+## 12. Diagnosing Failures at the Right Layer
 
-| Biểu hiện | Hướng kiểm tra |
+| Symptom | Where to Check |
 |---|---|
-| `invalid_client` hoặc xác thực client thất bại | Đúng realm/client, phương thức, secret hoặc public key, trạng thái client |
-| Credential đúng nhưng grant bị từ chối | Khả năng service account, grant được phép và chính sách client |
-| private_key_jwt bị từ chối sau đổi khóa | `kid`, public key thực tế, JWKS cache và thuật toán |
-| JWT signature đúng nhưng vẫn lỗi | `iss`, `sub`, `aud`, thời hạn, độ mới và chống replay |
-| Lỗi chỉ trên một instance workload | Secret hoặc private key cũ, cấu hình chưa cập nhật, đồng hồ khác nhau |
-| TLS thất bại | CA, hostname, chứng chỉ, proxy hoặc mTLS theo thiết kế |
-| Lấy token được nhưng API trả lỗi | Audience, role, issuer, thời hạn hoặc chính sách tài nguyên |
-| Lỗi sau retry cùng assertion | Assertion đã được dùng, hết hạn hoặc không đúng chính sách replay |
+| `invalid_client` or client authentication failure | Correct realm/client, method, secret or public key, client status |
+| Valid credentials yet grant rejected | Service account capability, allowed grants, and client policy |
+| private_key_jwt rejected after key change | `kid`, actual public key, JWKS cache, and algorithm |
+| Valid JWT signature yet still failing | `iss`, `sub`, `aud`, expiration, freshness, and replay protection |
+| Errors on only one workload instance | Stale secret or private key, un-updated config, clock drift |
+| TLS failure | CA, hostname, certificates, proxy, or mTLS per design |
+| Token obtained yet API returns error | Audience, roles, issuer, expiration, or resource policy |
+| Error after retrying same assertion | Assertion already consumed, expired, or violates replay policy |
 
-Mã lỗi cụ thể còn tùy phiên bản và chính sách phản hồi. Không dựa vào một chuỗi chung để khẳng định chắc chắn secret sai hoặc khóa sai.
+Exact error codes vary by version and response policy. Do not rely on a generic string to conclude with certainty whether a secret or key is wrong.
 
-Khi chẩn đoán JWT, giải mã payload chỉ giúp đọc dữ liệu. Cần xác minh chữ ký và chính sách bằng công cụ phù hợp trong môi trường được phép. Không tải assertion thật còn hiệu lực hoặc private key lên website kiểm tra công khai.
+When diagnosing JWTs, decoding the payload only reads data. Verify signatures and policies using proper tools in an authorized environment. Never upload live valid assertions or private keys to public inspection websites.
 
-## 13. Bộ kiểm thử cần có
+## 13. Required Test Suite
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Outcome |
 |---|---|
-| Đúng phương thức và credential | Được cấp token trong quyền cho phép |
-| Secret sai hoặc khóa không tin cậy | Bị từ chối |
-| Dùng phương thức chưa được phép cho client | Không tạo đường vòng xác thực |
-| private_key_jwt có audience sai | Bị từ chối theo chính sách |
-| Assertion hết hạn hoặc chưa hợp lệ ngoài dung sai | Bị từ chối |
-| Assertion của client A trình như client B | Bị từ chối |
-| Thuật toán không được phép | Bị từ chối |
-| Dùng lại assertion theo kịch bản chống replay | Bị xử lý đúng chính sách đã xác nhận |
-| Khóa hoặc secret mới sau rollover | Hoạt động trên mọi instance cần thiết |
-| Credential cũ sau khi thu hồi | Không lấy được token mới |
-| Token cấp được nhưng thiếu quyền ghi | API vẫn từ chối thao tác ghi |
+| Correct method and credentials | Token issued within permitted permissions |
+| Wrong secret or untrusted key | Rejected |
+| Using method not permitted for client | No authentication bypass created |
+| private_key_jwt with wrong audience | Rejected per policy |
+| Expired assertion or outside validity skew | Rejected |
+| Client A's assertion presented as Client B | Rejected |
+| Disallowed algorithm | Rejected |
+| Reusing an assertion per replay scenario | Handled per confirmed policy |
+| New key or secret after rollover | Works across all required instances |
+| Old credentials after revocation | Cannot obtain new tokens |
+| Token issued yet missing write permission | API still rejects write operations |
 
-Các kiểm thử sửa claim trong một JWT đã ký có thể chỉ làm chữ ký sai. Để kiểm tra audience hoặc thời gian độc lập, cần tạo assertion thử được ký đúng bằng khóa thử được phép và chỉ thay điều kiện đang kiểm tra.
+Tests that tamper with claims inside an already-signed JWT may only invalidate the signature. To test audience or timestamps independently, generate test assertions properly signed with an authorized test key and vary only the condition under test.
 
-Thực hiện trên môi trường và dữ liệu phù hợp; không dùng private key hoặc credential production trong bộ ví dụ chia sẻ.
+Execute in an appropriate environment with test data; never put production private keys or credentials in shared test suites.
 
-## 14. Bài tập lựa chọn và vận hành
+## 14. Selection and Operational Exercise
 
-Một tác vụ báo cáo hiện dùng shared secret được sao chép vào ba máy chủ. Tổ chức muốn chuyển sang private_key_jwt. Một nhóm đề xuất dùng khóa ký access token của realm để ký client assertion và đặt `aud` bằng tên Warehouse API. Họ cũng cho rằng sau khi đổi khóa, mọi access token cũ sẽ tự mất hiệu lực.
+A reporting job currently uses a shared secret copied onto three servers. The organization wants to migrate to `private_key_jwt`. One group proposes using the realm's access-token signing key to sign client assertions and setting `aud` to the Warehouse API's name. They also assume that after rotating the key, all old access tokens will automatically become invalid.
 
-Hãy đề xuất phương án với các nội dung:
+Propose a plan covering:
 
-1. Chỉ ra những nhầm lẫn về mục đích khóa, audience và vòng đời token.
-2. Xác định ai giữ private key và ai tin public key của client.
-3. Mô tả request client credentials dùng client assertion.
-4. Chốt những claim, thuật toán và chính sách replay cần kiểm tra.
-5. Lập kế hoạch chuyển đổi cho cả ba máy chủ, gồm JWKS hoặc cấu hình public key.
-6. Nêu các kiểm thử trước khi thu hồi secret cũ.
-7. Giải thích việc xác thực bằng khóa không thay thế gán role tối thiểu ở service account.
+1. Pointing out the misconceptions regarding key purpose, audience, and token lifecycle.
+2. Identifying who holds the private key and who trusts the client's public key.
+3. Describing the client credentials request using a client assertion.
+4. Locking down the claims, algorithm, and replay policy to verify.
+5. Planning the cutover across all three servers, including JWKS or public key configuration.
+6. Listing tests before revoking the old secret.
+7. Explaining why key-based authentication does not replace assigning least-privilege roles on the service account.
 
-Một thiết kế đạt yêu cầu phải làm rõ danh tính, bằng chứng xác thực, nơi giữ bí mật và cơ chế thu hồi. Phương thức chỉ có giá trị khi được hai phía cấu hình nhất quán và vận hành được trong cả luồng bình thường lẫn tình huống đổi credential hoặc sự cố.
+A satisfactory design must clarify identity, authentication proof, secret storage, and revocation mechanisms. A method is only valuable when configured consistently on both sides and operable in both normal flows and credential rotation or incident scenarios.

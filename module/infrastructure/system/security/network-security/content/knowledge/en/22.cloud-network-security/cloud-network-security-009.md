@@ -1,43 +1,43 @@
-# Private endpoint và private service access trong bảo mật mạng cloud
+# Private Endpoints and Private Service Access in Cloud Network Security
 
-Một doanh nghiệp chuyển ứng dụng quản lý đơn hàng lên cloud. Ứng dụng chạy trong mạng riêng, còn cơ sở dữ liệu, object storage và dịch vụ quản lý khóa là các dịch vụ được nhà cung cấp cloud vận hành. Đội triển khai muốn workload truy cập các dịch vụ đó **không cần đi qua Internet công khai**, đồng thời không mở cơ sở dữ liệu cho bất kỳ ai chỉ biết URL. Họ bật một tính năng có tên "private endpoint", thấy tên miền dịch vụ trả địa chỉ `10.x.x.x`, rồi kết luận hệ thống đã an toàn.
+An enterprise migrates its order-management application to the cloud. The application runs inside a private network, while its database, object storage, and key-management service are cloud-provider-managed services. The deployment team wants workloads to access those services **without traversing the public Internet**, and without opening the database to anyone who simply knows its URL. They enable a feature labeled "private endpoint", observe the service domain resolving to a `10.x.x.x` address, and conclude the system is secure.
 
-Kết luận đó chưa đủ. Một kết nối có IP riêng vẫn có thể dùng **credential bị lộ**, đi qua **subnet không đúng quyền**, dùng **DNS cấu hình sai**, hoặc tới dịch vụ vẫn giữ **public endpoint** hoạt động. Ngược lại, một đường tới địa chỉ public của dịch vụ cloud cũng không nhất thiết đi qua Internet mở theo cách nhiều người hình dung: một số nền tảng có cơ chế truy cập qua mạng của nhà cung cấp nhưng **không tạo private endpoint IP**.
+That conclusion is incomplete. A connection using a private IP can still use **compromised credentials**, originate from an **unauthorized subnet**, rely on **misconfigured DNS**, or reach a service whose **public endpoint** remains enabled. Conversely, a path to a cloud service's public IP does not always cross the open Internet the way many assume: several platforms support provider-backbone access mechanisms that **do not allocate a private endpoint IP**.
 
-**Private endpoint và private service access** là các mô hình cung cấp khả năng kết nối từ mạng tiêu thụ dịch vụ (consumer) đến dịch vụ cloud hoặc dịch vụ của bên cung cấp (producer), thông qua cơ chế mạng riêng/đường truyền do nhà cung cấp kiểm soát. Cần phân biệt **định tuyến, DNS, quyền mạng, IAM, mã hóa và quyền ứng dụng** khi đánh giá mức độ an toàn.
+**Private endpoints and private service access** are models enabling connectivity from a service consumer network to a cloud-managed or producer-hosted service via private/provider-controlled networking. Security assessments must distinguish **routing, DNS, network permissions, IAM, encryption, and application authorization**.
 
-Bài thuộc chương **Bảo mật mạng cloud** của module **SECURITY_NETWORK_SECURITY**. Nội dung liên hệ trực tiếp với phân đoạn VPC/VNet, firewall, VPN/Interconnect, IDS/IPS, TLS/PKI, bảo vệ DNS, network threat modeling và giám sát cloud.
+This lesson belongs to the **Cloud Network Security** chapter of the **SECURITY_NETWORK_SECURITY** module. It connects directly to VPC/VNet segmentation, firewalls, VPN/Interconnect, IDS/IPS, TLS/PKI, DNS protection, network threat modeling, and cloud monitoring.
 
-**Nguyên tắc cốt lõi:** **private connectivity không tự đồng nghĩa private authorization, end-to-end encryption hoặc public access đã bị tắt**. Ba điều đó phải được kiểm tra và thực thi độc lập.
+**Core principle:** **private connectivity does not imply private authorization, end-to-end encryption, or disabled public access**. Those three properties must be verified and enforced independently.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Phân biệt **private endpoint, private service access, service endpoint, gateway endpoint, private peering** và **Private Google Access** theo đúng ngữ cảnh.
-2. Vẽ đường đi consumer → private connectivity → managed service và xác định các **trust boundaries**.
-3. So sánh vai trò của **AWS PrivateLink, Azure Private Link/Private Endpoint, GCP Private Service Connect (PSC)** và **GCP Private Services Access (PSA)**.
-4. Thiết kế **DNS private**, route, security group/NSG/firewall, service policy, IAM và TLS cho một ứng dụng dùng dịch vụ cloud.
-5. Giải thích vì sao **không thể dựa vào một IP private hoặc một câu trả lời DNS** để chứng minh không có public exposure.
-6. Phân tích rủi ro từ public fallback, DNS split-horizon, peering không chuyển tiếp, mở sai IAM, endpoint approval và multi-tenant isolation.
-7. Đưa ra ma trận kiểm thử positive/negative, phương án quan sát, xử lý sự cố và quy trình thay đổi có rollback.
+1. Distinguish **private endpoint, private service access, service endpoint, gateway endpoint, private peering**, and **Private Google Access** in proper context.
+2. Map the path consumer → private connectivity → managed service and identify its **trust boundaries**.
+3. Compare the roles of **AWS PrivateLink, Azure Private Link / Private Endpoint, GCP Private Service Connect (PSC)**, and **GCP Private Services Access (PSA)**.
+4. Design **private DNS**, routing, security group/NSG/firewall rules, service policies, IAM, and TLS for applications consuming cloud services.
+5. Explain why **a private IP or a single DNS answer cannot prove** there is no public exposure.
+6. Analyze risks from public fallback, split-horizon DNS, non-transitive peering, overly broad IAM, endpoint approvals, and multi-tenant isolation.
+7. Build positive/negative test matrices, observability plans, troubleshooting workflows, and change procedures with rollback.
 
-## 2. Mô hình consumer và producer: các bên thực sự tin ai?
+## 2. Consumer and producer model: who actually trusts whom?
 
-**Consumer** là VPC/VNet, workload hoặc mạng doanh nghiệp muốn sử dụng dịch vụ. **Producer** là dịch vụ được truy cập: có thể là managed database, cloud service API, storage, service do nhóm khác quản trị, hoặc service được đối tác công bố.
+The **consumer** is the VPC/VNet, workload, or enterprise network wanting to use a service. The **producer** is the target service: a managed database, cloud service API, storage, an internal platform team's service, or a partner-published service.
 
 ~~~mermaid
 flowchart LR
-    subgraph CON["Consumer: vùng mạng ứng dụng"]
+    subgraph CON["Consumer: application network zone"]
         APP["Workload / app"]
         DNS["Private DNS / resolver"]
         POLICY["Subnet, firewall, identity"]
     end
-    subgraph PROVIDER["Nền tảng mạng cloud"]
+    subgraph PROVIDER["Cloud network fabric"]
         PE["Private endpoint / service access mechanism"]
         FABRIC["Provider network / connection control"]
     end
-    subgraph PROD["Producer: dịch vụ đích"]
+    subgraph PROD["Producer: target service"]
         SERVICE["Managed service / published API"]
         AUTH["Service IAM / DB auth / application AuthZ"]
     end
@@ -49,47 +49,47 @@ flowchart LR
     SERVICE --> AUTH
 ~~~
 
-Sơ đồ là **mô hình logic**, không phải tuyên bố rằng mọi loại private connectivity đều tạo một network interface giống nhau. Một số cơ chế dùng **IP riêng trong subnet consumer**, một số dùng **route tới prefix dịch vụ**, một số dựa vào **kết nối giữa các miền mạng**. Vì thế phải xem tài liệu và loại tài nguyên cụ thể thay vì chỉ tìm từ khóa "private".
+This diagram is a **logical model**, not a claim that every private connectivity option creates an identical network interface. Some mechanisms allocate a **private IP in a consumer subnet**, some use **routes to service prefixes**, and others bridge **network domains**. Always check specific documentation and resource types rather than relying on the keyword "private".
 
-### 2.1. Năm trust boundary tối thiểu
+### 2.1. Five minimum trust boundaries
 
-| Ranh giới | Câu hỏi an ninh | Ví dụ kiểm soát |
+| Boundary | Security question | Example controls |
 |---|---|---|
-| **Workload → VPC/VNet** | Pod/VM nào được khởi tạo kết nối? | Namespace/workload identity, host firewall, security group, network policy |
-| **VPC/VNet → endpoint** | Địa chỉ/port nào reachable? Có đường khác không? | Subnet, route, endpoint-level network policy, firewall, egress control |
-| **Consumer → producer** | Ai được tạo/duyệt kết nối? Service đích nào thực sự được công bố? | Endpoint connection approval, producer allowlist, service attachment, IAM |
-| **Connection → service API** | Danh tính nào được đọc/sửa dữ liệu? | IAM, DB login, OAuth, mTLS, object-level authorization |
-| **Operator → control plane** | Ai được tạo endpoint, đổi DNS, bật public access, sửa policy? | RBAC/IAM, change approval, IaC review, cloud audit logs |
+| **Workload → VPC/VNet** | Which Pod/VM may initiate connections? | Namespace/workload identity, host firewall, security group, network policy |
+| **VPC/VNet → endpoint** | Which IPs/ports are reachable? Do alternate paths exist? | Subnets, routes, endpoint-level network policies, firewalls, egress controls |
+| **Consumer → producer** | Who can create/approve connections? Which target service is actually published? | Endpoint connection approval, producer allowlists, service attachments, IAM |
+| **Connection → service API** | Which identity can read/modify data? | IAM, DB logins, OAuth, mTLS, object-level authorization |
+| **Operator → control plane** | Who can create endpoints, edit DNS, enable public access, or modify policies? | RBAC/IAM, change approvals, IaC reviews, cloud audit logs |
 
-Nhãn "private" chủ yếu mô tả một phần **đường kết nối**. Nó không loại bỏ nhu cầu kiểm tra **danh tính workload và quyền tài nguyên**.
+The label "private" mainly describes part of the **network path**. It never removes the need to verify **workload identity and resource permissions**.
 
-## 3. Bảng thuật ngữ đa nền tảng
+## 3. Cross-platform terminology matrix
 
-| Nền tảng và công nghệ | Cơ chế chính | Có tạo IP private tại phía consumer không? | Điểm dễ nhầm |
+| Platform & technology | Core mechanism | Creates private IP on consumer side? | Common confusion |
 |---|---|---|---|
-| **AWS PrivateLink — interface VPC endpoint** | Endpoint network interfaces trong subnet VPC kết nối đến dịch vụ được hỗ trợ | **Có**, IP private trên endpoint ENI | Khác VPC peering và khác gateway endpoint |
-| **AWS gateway VPC endpoint** | Route-table target để VPC truy cập dịch vụ được hỗ trợ như Amazon S3/DynamoDB | **Không phải** interface endpoint ENI | Dùng route table và service prefix list, không phải một NIC private cho mỗi dịch vụ |
-| **AWS Gateway Load Balancer endpoint** | Endpoint phục vụ luồng qua thiết bị/giải pháp xử lý lưu lượng theo kiến trúc hỗ trợ | Có endpoint ENI; mục đích khác interface service endpoint | Không coi là một phương thức truy cập mọi managed API |
-| **Azure Private Endpoint** | Private IP trong subnet VNet ánh xạ đến một tài nguyên hoặc subresource qua Azure Private Link | **Có** | Service endpoint của Azure là cơ chế khác |
-| **Azure Private Link Service** | Producer công bố dịch vụ của mình qua mô hình Private Link Service | Consumer có thể tạo Private Endpoint tới dịch vụ được công bố | Private Link Service phía producer không tự là Private Endpoint của consumer |
-| **Azure Virtual Network service endpoint** | Tích hợp nhận dạng subnet/VNet vào quyền truy cập của một số Azure service qua Azure backbone | **Không phải** Private Endpoint IP của dịch vụ | Service có thể vẫn có public-address endpoint |
-| **GCP Private Service Connect (PSC) endpoint** | Consumer dùng forwarding rule/private address để truy cập published service hoặc Google APIs được hỗ trợ | **Có**, địa chỉ nội bộ theo cấu hình endpoint | Không phải VPC Network Peering tổng quát |
-| **GCP Private Services Access (PSA)** | Kết nối private service networking bằng dải IP được cấp và VPC Network Peering tới mạng dịch vụ được quản lý | Không phải PSC endpoint riêng cho từng dịch vụ | Thường gặp ở Cloud SQL private IP và một số managed services |
-| **GCP Private Google Access** | VM không có external IP truy cập các Google APIs được hỗ trợ theo tuyến/điều kiện mạng của Google | Không cần tạo PSC endpoint cho từng API | Không đồng nghĩa PSA hay PSC |
+| **AWS PrivateLink — interface VPC endpoint** | Endpoint network interfaces in VPC subnets connecting to supported services | **Yes**, private IP on endpoint ENI | Differs from VPC peering and gateway endpoints |
+| **AWS gateway VPC endpoint** | Route-table target allowing a VPC to reach supported services like Amazon S3/DynamoDB | **Not** an interface endpoint ENI | Uses route tables and service prefix lists, not a private NIC per service |
+| **AWS Gateway Load Balancer endpoint** | Endpoint steering flows through supported traffic-inspection appliances | Has endpoint ENI; different purpose from service interface endpoints | Not a general method to access managed APIs |
+| **Azure Private Endpoint** | Private IP in a VNet subnet mapped to a resource or subresource via Azure Private Link | **Yes** | Azure service endpoints are a distinct mechanism |
+| **Azure Private Link Service** | Producer publishes its own service via the Private Link Service model | Consumers can create Private Endpoints to the published service | Producer-side Private Link Service is not the consumer's Private Endpoint |
+| **Azure Virtual Network service endpoint** | Integrates subnet/VNet identity into access rules of supported Azure services over Azure backbone | **Not** a Private Endpoint IP for the service | The service may still retain a public-address endpoint |
+| **GCP Private Service Connect (PSC) endpoint** | Consumer uses a forwarding rule / internal address to reach a published service or supported Google APIs | **Yes**, internal address per endpoint config | Not general VPC Network Peering |
+| **GCP Private Services Access (PSA)** | Private service networking via an allocated IP range and VPC Network Peering to Google-managed service networks | Not a per-service PSC endpoint | Commonly used for Cloud SQL private IP and select managed services |
+| **GCP Private Google Access** | VMs without external IPs reach supported Google APIs via Google routing/network conditions | No per-API PSC endpoint required | Not synonymous with PSA or PSC |
 
-**Định danh cloud-specific là thiết yếu.** Nếu một nhóm nói "bật private service access", hãy hỏi ngay **cloud nào, service nào, loại tài nguyên nào, đường DNS và route nào**.
+**Cloud-specific identification is essential.** When a team says "we turned on private service access", immediately ask **which cloud, which service, which resource type, which DNS path, and which route**.
 
-### 3.1. Ba câu hỏi trước khi chọn công nghệ
+### 3.1. Three questions before picking a technology
 
-1. **Dịch vụ đích hỗ trợ cơ chế nào?** Không phải mọi managed service đều hỗ trợ mọi loại endpoint.
-2. **Điểm cuối do ai quản lý?** Cloud vendor, một nhóm nội bộ, một tenant khác hay đối tác?
-3. **Mục tiêu là gì?** Loại bỏ public exposure, giới hạn egress, tránh IP overlap, kết nối hybrid, chia sẻ API đa tenant hay giảm bề mặt routing?
+1. **Which mechanisms does the target service support?** Not every managed service supports every endpoint type.
+2. **Who manages the endpoint?** The cloud vendor, an internal team, another tenant, or a partner?
+3. **What is the objective?** Eliminating public exposure, restricting egress, avoiding IP overlap, enabling hybrid access, sharing multi-tenant APIs, or shrinking routing surface?
 
-## 4. AWS: PrivateLink, interface endpoint và gateway endpoint
+## 4. AWS: PrivateLink, interface endpoints, and gateway endpoints
 
-### 4.1. Interface VPC endpoint
+### 4.1. Interface VPC endpoints
 
-**AWS PrivateLink** cho phép truy cập dịch vụ được hỗ trợ thông qua **interface VPC endpoint**. Endpoint có **network interface và địa chỉ private** trong các subnet/AZ được cấu hình, kèm các kiểm soát mạng/phê duyệt/chính sách phụ thuộc loại service.
+**AWS PrivateLink** enables access to supported services through an **interface VPC endpoint**. The endpoint provisions **network interfaces with private IPs** inside configured subnets/AZs, backed by network, approval, and policy controls depending on the service type.
 
 ~~~mermaid
 flowchart LR
@@ -100,62 +100,62 @@ flowchart LR
     end
     subgraph AWS["AWS provider network"]
         LINK["PrivateLink connection"]
-        SVC["AWS service hoặc endpoint service"]
+        SVC["AWS service or endpoint service"]
     end
     VM --> RES
     VM -->|"HTTPS / service protocol"| ENI
     ENI --> LINK --> SVC
 ~~~
 
-Lợi ích điển hình là workload có thể gọi **dịch vụ được hỗ trợ** mà không cần đường egress Internet truyền thống cho luồng này. Tuy nhiên:
+A typical benefit is allowing workloads to reach **supported services** without traditional Internet egress for that flow. However:
 
-- Endpoint phải ở subnet/AZ, VPC và region mà service hỗ trợ; topology và reachability có khác biệt tùy dịch vụ.
-- **Security group** gắn với interface endpoint ENI phải cho phép traffic cần thiết; workload side SG, NACL và host firewall vẫn quan trọng.
-- Nếu endpoint hỗ trợ **private DNS**, tên service tiêu chuẩn có thể được giải về địa chỉ endpoint private từ phạm vi resolver/VPC phù hợp; điều kiện bật private DNS và DNS support phải được kiểm tra.
-- **Endpoint policy** (nếu loại endpoint/service hỗ trợ) bổ sung điều kiện tài nguyên/hành động; nó **không tự thay** IAM identity policy, resource policy hay xác thực của service.
-- Khi dùng **endpoint service** được bên thứ ba công bố, phải kiểm tra service name/owner, connection acceptance và dữ liệu gửi tới producer nào.
-- Endpoint có thể phát sinh **chi phí theo thời gian hoạt động và lưu lượng**; xem bảng giá thực tế theo region/loại dịch vụ.
+- Endpoints must reside in subnets/AZs, VPCs, and regions supported by the service; topology and reachability vary by service.
+- **Security groups** attached to the interface endpoint ENI must permit necessary traffic; workload-side SGs, NACLs, and host firewalls still matter.
+- If the endpoint supports **private DNS**, standard service names can resolve to the private endpoint IP from matching VPC/resolver scopes; verify private DNS and VPC DNS support flags.
+- **Endpoint policies** (where supported by the endpoint/service) constrain resources/actions further, yet **do not replace** IAM identity policies, resource policies, or service authentication.
+- When consuming a third-party **endpoint service**, verify service name/owner, connection acceptance, and which producer receives the data.
+- Endpoints can incur **hourly and data-processing charges**; consult actual pricing by region and service type.
 
-### 4.2. Gateway VPC endpoint khác interface endpoint
+### 4.2. Gateway VPC endpoints differ from interface endpoints
 
-Với các dịch vụ được hỗ trợ như S3 và DynamoDB, **gateway endpoint** sử dụng **route table** trong VPC để định tuyến traffic tới dịch vụ qua cơ chế của AWS.
+For supported services such as S3 and DynamoDB, a **gateway endpoint** uses **route tables** inside the VPC to steer traffic to the service over AWS's routing mechanism.
 
 ~~~text
-Workload trong subnet gắn route table
-  -> DNS phân giải tên dịch vụ AWS
-  -> Route table có entry service prefix list -> gateway endpoint target
-  -> AWS service theo policy áp dụng
+Workload in subnet attached to route table
+  -> DNS resolves AWS service name
+  -> Route table matches service prefix list -> gateway endpoint target
+  -> AWS service evaluates applicable policies
 ~~~
 
-Những khác biệt quan trọng:
+Key differences:
 
-| Thuộc tính | Interface endpoint | Gateway endpoint |
+| Attribute | Interface endpoint | Gateway endpoint |
 |---|---|---|
-| Private ENI trong subnet | Có | Không theo mô hình interface endpoint |
-| Chọn đường chính | Gửi tới IP endpoint/private DNS, network controls | Route table gắn service prefix list/endpoint target |
-| Security group gắn endpoint | Có với endpoint ENI | Không gắn SG lên gateway endpoint |
-| DNS private override | Có ở những interface service hỗ trợ | Không vận hành như interface endpoint private DNS |
-| Truy cập hybrid | Có thể thiết kế qua VPN/Direct Connect và DNS/routing khi hỗ trợ | Gateway endpoint không phải đường endpoint xuyên VPN/peering từ mạng ngoài VPC |
-| Chính sách endpoint | Tùy loại service hỗ trợ | Dùng endpoint policy khi hỗ trợ |
+| Private ENI in subnet | Yes | No (not an interface-endpoint model) |
+| Primary path selection | Send to endpoint IP / private DNS, network controls | Route table entry for service prefix list / endpoint target |
+| Security group on endpoint | Yes, on endpoint ENI | No SG attached to gateway endpoint |
+| Private DNS override | Yes on supported interface services | Does not operate like interface private DNS |
+| Hybrid access | Can be designed via VPN/Direct Connect and DNS/routing where supported | Gateway endpoint is not an on-prem VPN/peering endpoint target outside the VPC |
+| Endpoint policy | Depends on supported service type | Uses endpoint policy where supported |
 
-**Không kết luận “muốn truy cập private S3 từ on-prem chỉ cần gateway endpoint”**: gateway endpoint phục vụ luồng từ các subnet trong VPC có route phù hợp, không tự mang lưu lượng từ on-premises qua VPN/Direct Connect tới gateway endpoint như một NIC đích. Kiến trúc hybrid phải chọn loại endpoint hoặc proxy/đường dịch vụ thích hợp.
+**Do not assume "to access S3 privately from on-prem, just add a gateway endpoint"**: gateway endpoints serve subnets inside that VPC with matching routes, and do not carry on-premises traffic across VPN/Direct Connect as a target NIC. Hybrid architectures require choosing an appropriate endpoint type, proxy, or service path.
 
-### 4.3. IAM vẫn là điều kiện độc lập
+### 4.3. IAM remains an independent requirement
 
-Ví dụ một EC2 instance có route tới S3 qua endpoint **chưa đồng nghĩa** role của instance được đọc mọi bucket. Phải kết hợp:
+For example, an EC2 instance having a route to S3 through an endpoint **does not mean** its instance role may read every bucket. Combine:
 
-- **Identity-based IAM policy** của principal gọi API.
-- **Bucket/resource policy** khi phù hợp, có thể ràng buộc nguồn kết nối bằng điều kiện endpoint/VPC được hỗ trợ.
-- **Endpoint policy** như một lớp hạn chế bổ sung ở những endpoint hỗ trợ.
-- Các điều kiện service khác: encryption, object ACL/ownership và audit theo kiến trúc.
+- **Identity-based IAM policies** on the calling principal.
+- **Bucket/resource policies** where appropriate, optionally restricting caller sources using supported VPC/endpoint conditions.
+- **Endpoint policies** as an extra constraint layer where supported.
+- Other service controls: encryption, object ACL/ownership, and auditing per architecture.
 
-Không dùng một điều kiện `aws:SourceVpce` ở resource policy mà chưa xem ảnh hưởng đến admin, console, automation, replication hoặc các đường truy cập hợp lệ khác. Resource policy sai có thể làm gián đoạn production; test canary và có đường khôi phục an toàn.
+Never add an `aws:SourceVpce` condition to a resource policy without evaluating impact on admins, console access, automation, replication, or other legitimate callers. A faulty resource policy can break production; canary test and keep recovery paths ready.
 
-## 5. Azure: Private Endpoint, Private Link Service và service endpoint
+## 5. Azure: Private Endpoint, Private Link Service, and service endpoints
 
 ### 5.1. Azure Private Endpoint
 
-**Azure Private Endpoint** là một network interface có **địa chỉ IP private trong VNet** để truy cập một tài nguyên/subresource hỗ trợ Azure Private Link, chẳng hạn một loại storage hoặc database service.
+An **Azure Private Endpoint** is a network interface holding a **private IP inside a VNet** for reaching an Azure Private Link-supported resource or subresource, such as a storage or database service.
 
 ~~~mermaid
 flowchart LR
@@ -170,46 +170,46 @@ flowchart LR
     APP --> PE --> LINK --> PAAS
 ~~~
 
-Các điểm cần hiểu:
+Points to understand:
 
-1. **Endpoint connection** có thể yêu cầu approval theo tài nguyên/đơn vị sở hữu/luồng cấp quyền. Không coi việc tạo NIC thành công là nhà cung cấp đã chấp nhận kết nối.
-2. Một tài nguyên có thể có **nhiều subresource/group ID** (ví dụ blob, file, dfs tùy dịch vụ). Endpoint cho một loại chưa tự bao phủ mọi endpoint dịch vụ liên quan.
-3. **Private DNS zone** được liên kết phù hợp với VNet/resolver giúp tên dịch vụ trả về private IP. Với Storage blob, mẫu private-link DNS zone thường có dạng `privatelink.blob.core.windows.net`; cần kiểm tra đúng loại dịch vụ và DNS theo tài liệu.
-4. **Public network access** của tài nguyên cần kiểm tra và hạn chế **riêng**. Tạo Private Endpoint không nhất thiết tự làm public endpoint không truy cập được.
-5. **NSG, UDR và private endpoint network policies** có khả năng/hành vi phụ thuộc cấu hình subnet và nền tảng; không khẳng định mọi NSG hoặc route mặc định đều tự áp lên Private Endpoint NIC.
-6. Azure RBAC, data-plane credential, storage access key/SAS hoặc database authentication vẫn cần được bảo vệ theo service.
+1. **Endpoint connections** may require approval depending on resource ownership and authorization flows. Creating the NIC does not mean the provider accepted the connection.
+2. One resource may expose **multiple subresources/group IDs** (e.g., blob, file, dfs depending on service). An endpoint for one subresource does not automatically cover related service endpoints.
+3. Properly linked **Private DNS zones** ensure service names resolve to private IPs. For Storage blob, the private-link DNS zone typically follows `privatelink.blob.core.windows.net`; verify exact service and DNS requirements against current docs.
+4. **Public network access** on the target resource must be checked and restricted **separately**. Creating a Private Endpoint does not automatically disable the public endpoint.
+5. **NSGs, UDRs, and private endpoint network policies** behave according to subnet settings and platform features; never assume default NSGs or routes automatically apply to a Private Endpoint NIC.
+6. Azure RBAC, data-plane credentials, storage access keys/SAS, or database authentication must still be secured per service.
 
-### 5.2. Service endpoint khác Private Endpoint
+### 5.2. Service endpoints differ from Private Endpoints
 
-**Azure Virtual Network service endpoint** hỗ trợ một số dịch vụ Azure và có thể cho phép resource firewall giới hạn quyền theo **subnet/VNet được cấu hình**, với traffic đi theo cơ chế mạng của Azure. Tuy nhiên service endpoint **không tạo IP private của PaaS resource trong consumer subnet** giống Private Endpoint.
+**Azure Virtual Network service endpoints** support select Azure services and let resource firewalls restrict access by **configured subnet/VNet**, carrying traffic across Azure's backbone. However, a service endpoint **does not place a private IP for the PaaS resource inside the consumer subnet** like a Private Endpoint does.
 
-| Tiêu chí | Azure service endpoint | Azure Private Endpoint |
+| Criterion | Azure service endpoint | Azure Private Endpoint |
 |---|---|---|
-| Endpoint của dịch vụ có private IP trong subnet consumer | Không theo mô hình Private Endpoint | Có |
-| Resource firewall có thể dùng subnet/VNet identity | Có với những service hỗ trợ | Dùng private connection và policy tương ứng |
-| DNS private-link zone là yếu tố trọng tâm | Không cùng mô hình | Thường rất quan trọng |
-| Truy cập từ on-prem qua private IP endpoint | Không tự đáp ứng yêu cầu đó | Có thể thiết kế qua VPN/ExpressRoute và DNS phù hợp |
-| Cần xét public network access | Có | **Có**, độc lập với việc tạo endpoint |
+| Service endpoint has private IP in consumer subnet | No (not a Private Endpoint model) | Yes |
+| Resource firewall can match subnet/VNet identity | Yes on supported services | Uses private connection and matching policies |
+| Private-link DNS zone is central | Not the same model | Typically critical |
+| Reachable from on-prem via private endpoint IP | Does not natively satisfy that need | Can be designed via VPN/ExpressRoute and proper DNS |
+| Must evaluate public network access | Yes | **Yes**, independently of endpoint creation |
 
-**Azure Private Link Service** lại là khả năng **producer công bố dịch vụ của mình** (thường phía sau kiến trúc load balancing được hỗ trợ) để consumer tạo Private Endpoint. Không gọi Private Link Service là cùng tài nguyên với Private Endpoint.
+**Azure Private Link Service** is the **producer capability for publishing its own service** (typically behind supported load balancing) so consumers can attach Private Endpoints. Do not confuse Private Link Service with Private Endpoint.
 
-### 5.3. Một lỗi điển hình: bật private DNS không đủ
+### 5.3. Typical mistake: enabling private DNS insufficiently
 
-Giả sử `orders-db.example.test` là tên ứng dụng tự đặt, CNAME tới FQDN được nhà cung cấp cloud công bố. Khi tạo Private Endpoint, nhà quản trị chỉ tạo private DNS record thủ công trong một VNet, quên link zone vào VNet khác và quên conditional forwarding từ on-prem.
+Suppose `orders-db.example.test` is a custom app alias CNAMEd to a cloud-managed FQDN. When creating the Private Endpoint, an admin creates a manual private DNS record in one VNet, forgets to link the zone to a second VNet, and omits conditional forwarding from on-prem.
 
-Kết quả:
+Result:
 
-- Workload trong VNet A có thể nhận private IP.
-- Workload trong VNet B vẫn phân giải sang public endpoint hoặc gặp NXDOMAIN tùy DNS path.
-- Máy từ on-prem có VPN nhưng hỏi public DNS, nhận câu trả lời không theo ý định.
+- Workloads in VNet A receive the private IP.
+- Workloads in VNet B still resolve the public endpoint or hit NXDOMAIN depending on DNS paths.
+- On-prem hosts over VPN query public DNS and receive unintended answers.
 
-**Cần kiểm tra kết quả từ từng mạng nguồn**, không chỉ chạy `nslookup` trên một máy ảo gần endpoint.
+**Verify DNS results from every source network**, rather than running `nslookup` from a single VM near the endpoint.
 
-## 6. GCP: Private Service Connect khác Private Services Access
+## 6. GCP: Private Service Connect vs. Private Services Access
 
 ### 6.1. Private Service Connect (PSC)
 
-**GCP Private Service Connect** cung cấp mô hình consumer kết nối riêng đến **service producer đã công bố** hoặc **Google APIs được hỗ trợ**, thường thông qua endpoint forwarding rule có địa chỉ IP internal tại consumer.
+**GCP Private Service Connect** lets consumers connect privately to **published producer services** or **supported Google APIs**, commonly via a forwarding rule holding an internal IP inside the consumer VPC.
 
 ~~~mermaid
 flowchart LR
@@ -219,26 +219,26 @@ flowchart LR
         CDNS["Private DNS mapping"]
     end
     subgraph PROD["Producer / Google APIs"]
-        ATTACH["Service attachment hoặc API bundle"]
+        ATTACH["Service attachment or API bundle"]
         APP["Published service"]
     end
     CLIENT --> CDNS
     CLIENT --> PSC --> ATTACH --> APP
 ~~~
 
-Một endpoint PSC cho service producer dùng **service attachment** và các điều kiện accept/reject/consumer permission tùy cấu hình producer. PSC cho **Google APIs** có target và DNS semantics khác; không coi mọi PSC endpoint đều đi tới một service attachment do đối tác tạo.
+A PSC endpoint to a producer service targets a **service attachment** governed by accept/reject/consumer permissions per producer config. PSC for **Google APIs** uses different targets and DNS semantics; never treat every PSC endpoint as connecting to a partner-built service attachment.
 
-Lưu ý:
+Notes:
 
-- PSC là **kết nối hướng dịch vụ**, không phải kết nối L3 mọi subnet như VPC Network Peering.
-- Producer có thể áp cơ chế chấp thuận consumer, giới hạn capacity/connection và policy được sản phẩm hỗ trợ.
-- Consumer kiểm soát private IP/DNS, mạng được phép gửi traffic và IAM của API nếu service yêu cầu.
-- Muốn kết nối từ on-prem hay mạng khác, phải đánh giá **reachability của endpoint theo cơ chế PSC, routing, hybrid network và DNS**; không suy PSC tự chuyển tiếp qua mọi peering.
-- Các biến thể PSC endpoint và PSC backend/published-service architecture khác nhau; không gộp mọi tính năng vào một cấu hình mặc định.
+- PSC is **service-oriented connectivity**, not blanket L3 subnet routing like VPC Network Peering.
+- Producers can enforce consumer approvals, connection/capacity limits, and product-supported policies.
+- Consumers control private IPs/DNS, permitted source networks, and API IAM where required.
+- Accessing from on-prem or peered networks requires evaluating **PSC endpoint reachability, routing, hybrid networking, and DNS**; never assume PSC automatically chains across all peerings.
+- PSC endpoint variants and PSC backend/published-service architectures differ; avoid lumping features into one default setup.
 
 ### 6.2. Private Services Access (PSA)
 
-**Private Services Access** là tên của mô hình dùng **private service networking connection**, liên quan **VPC Network Peering** tới mạng do dịch vụ Google quản lý, cùng **dải địa chỉ được dành trước** cho tài nguyên của managed service. Nó thường xuất hiện trong bài toán tạo **private IP cho Cloud SQL** và một số dịch vụ được hỗ trợ.
+**Private Services Access** refers to a model using a **private service networking connection**, involving **VPC Network Peering** to a Google-managed service network along with an **allocated IP range** for managed-service resources. It appears frequently when provisioning **private IPs for Cloud SQL** and certain managed services.
 
 ~~~mermaid
 flowchart LR
@@ -251,282 +251,282 @@ flowchart LR
         DB["Cloud SQL private IP / managed resource"]
     end
     VM --> PEER --> DB
-    RANGE -.->|"Cấp phát range cho service networking"| DB
+    RANGE -.->|"Allocates range for service networking"| DB
 ~~~
 
-Không thể tạo một Private Services Access connection rồi kỳ vọng nó tự hoạt động như **PSC forwarding rule đến bất kỳ API nào**. PSA có yêu cầu dải prefix, peering, service networking và **quy tắc định tuyến/non-transitivity của VPC Peering** cần được đánh giá theo từng managed service.
+Do not create a Private Services Access connection expecting it to behave like a **PSC forwarding rule for arbitrary APIs**. PSA brings allocated-prefix requirements, peering, service networking, and **VPC Peering routing / non-transitivity rules** that must be checked per managed service.
 
-### 6.3. Private Google Access (PGA) là mô hình thứ ba
+### 6.3. Private Google Access (PGA) is a third model
 
-**Private Google Access** cho phép một số workload (ví dụ VM không có external IP) truy cập **Google APIs/services được hỗ trợ** thông qua cơ chế mạng của Google khi subnet, DNS, route và firewall được cấu hình phù hợp.
+**Private Google Access** allows eligible workloads (e.g., VMs without external IPs) to reach **supported Google APIs/services** across Google's network when subnets, DNS, routes, and firewalls are properly configured.
 
-- PGA **không tạo PSC endpoint cho từng API**.
-- Có các phương án DNS/VIP cho Google APIs như `private.googleapis.com` hoặc `restricted.googleapis.com` tùy chính sách và yêu cầu dịch vụ; cần cấu hình đúng trên nền tảng và xác minh service support.
-- "Truy cập private" theo tên tính năng không có nghĩa tất cả FQDN đều phân giải ra **địa chỉ RFC1918**.
-- API IAM, service perimeter/organization policy (nếu có) và credential vẫn là kiểm soát độc lập.
+- PGA **does not create a per-API PSC endpoint**.
+- DNS/VIP options for Google APIs include `private.googleapis.com` or `restricted.googleapis.com` depending on policy and service requirements; configure appropriately and verify service support.
+- The "private access" feature name does not mean every FQDN resolves to an **RFC 1918 address**.
+- API IAM, service perimeters/organization policies (where used), and credentials remain independent controls.
 
-### 6.4. Bảng tránh nhầm các dịch vụ GCP
+### 6.4. Table to avoid confusing GCP services
 
-| Nhu cầu | Cơ chế nên đánh giá | Điều không nên suy |
+| Requirement | Mechanism to evaluate | Do not assume |
 |---|---|---|
-| VM private gọi Google API | Private Google Access hoặc PSC cho Google APIs theo thiết kế | "Có private IP VM là đủ; không cần DNS/route" |
-| Managed database có private IP qua service networking | Private Services Access khi dịch vụ dùng cơ chế này | "PSA là một PSC endpoint" |
-| Consumer cần published service của producer | Private Service Connect endpoint/service attachment | "Nó cho route toàn VPC producer" |
-| Kết nối toàn hai VPC ở layer 3 | Peering/VPN/Interconnect tùy nhu cầu | "PSC thay được mọi topology peering" |
-| Từ on-prem tới cloud managed service | Hybrid route + DNS + cơ chế service tương thích | "Chỉ cần bật private setting là on-prem tự tới được" |
+| Private VM calling Google APIs | Private Google Access or PSC for Google APIs per design | "A private VM IP suffices; no DNS/route needed" |
+| Managed DB with private IP via service networking | Private Services Access where the service uses it | "PSA is a PSC endpoint" |
+| Consumer needs a producer's published service | Private Service Connect endpoint / service attachment | "It routes to the entire producer VPC" |
+| Full L3 connectivity between two VPCs | Peering/VPN/Interconnect per need | "PSC replaces every peering topology" |
+| On-prem to cloud managed service | Hybrid route + DNS + compatible service mechanism | "Toggling private settings lets on-prem connect automatically" |
 
-## 7. So sánh AWS, Azure và GCP qua một kịch bản
+## 7. Comparing AWS, Azure, and GCP across one scenario
 
-**Bài toán:** API xử lý đơn hàng cần truy cập một managed service (storage/database) qua đường riêng, và ứng dụng không được phép dùng public endpoint của service đó.
+**Scenario:** An order-processing API needs private access to a managed service (storage/database), and the app must not use that service's public endpoint.
 
-| Mối quan tâm | AWS | Azure | GCP |
+| Concern | AWS | Azure | GCP |
 |---|---|---|---|
-| Chọn dịch vụ phù hợp | Interface endpoint/PrivateLink, gateway endpoint hoặc cơ chế khác theo service | Private Endpoint qua Azure Private Link nếu PaaS hỗ trợ | PSC endpoint hoặc PSA/PGA tùy service và access path |
-| Điểm kết nối ở consumer | ENI private cho interface; route-table target cho gateway | Private Endpoint NIC/private IP | PSC forwarding rule/private IP; PSA private service networking |
-| DNS | Private DNS/VPC resolver/Resolver rules tùy loại | Private DNS Zone, VNet links, conditional forwarders | Private Cloud DNS, PSC DNS, API DNS/PSA semantics |
-| Mạng và egress | Security groups, NACL, routes, policies | NSG/UDR/subnet PE network policies khi áp dụng, firewall | VPC firewall, routes, service attachment/peering policies |
-| Giới hạn public access | IAM/resource policy và trạng thái public endpoint của service | Public network access + firewall rules của tài nguyên | Public IP/authorized networks/service policy theo managed service |
-| Identity | IAM principal + service policy/credential | Entra/RBAC hoặc data-plane identity/credential theo dịch vụ | IAM/service account và service authentication |
-| Hybrid | VPN/Direct Connect + đúng endpoint/DNS route | VPN/ExpressRoute + private DNS/routing | Cloud VPN/Interconnect + connectivity/DNS theo PSC/PSA |
+| Choosing the mechanism | Interface endpoint/PrivateLink, gateway endpoint, or service-specific option | Private Endpoint via Azure Private Link if supported by PaaS | PSC endpoint or PSA/PGA depending on service and path |
+| Consumer attachment | Private ENI for interface; route-table target for gateway | Private Endpoint NIC / private IP | PSC forwarding rule / private IP; PSA private service networking |
+| DNS | Private DNS / VPC resolver / Resolver rules per type | Private DNS Zone, VNet links, conditional forwarders | Private Cloud DNS, PSC DNS, API DNS/PSA semantics |
+| Networking & egress | Security groups, NACLs, routes, policies | NSGs/UDRs/subnet PE network policies where applicable, firewalls | VPC firewalls, routes, service attachment/peering policies |
+| Restricting public access | IAM/resource policy and service public endpoint state | Public network access toggle + resource firewall rules | Public IP / authorized networks / service policy per managed service |
+| Identity | IAM principals + service policies/credentials | Entra/RBAC or data-plane identity/credentials per service | IAM / service accounts and service auth |
+| Hybrid | VPN / Direct Connect + proper endpoint/DNS routes | VPN / ExpressRoute + private DNS/routing | Cloud VPN / Interconnect + connectivity/DNS per PSC/PSA |
 
-**Không có công thức một-một** giữa các cột. Tính năng tương tự về mục tiêu **không bảo đảm giống nhau về DNS, billing, approval, region, AZ hoặc security enforcement**.
+**There is no one-to-one formula** across columns. Similar goals **do not guarantee identical DNS, billing, approval, region, AZ, or security enforcement behavior**.
 
-## 8. DNS là điều kiện sống còn của private endpoint
+## 8. DNS is critical for private endpoints
 
-### 8.1. Đường DNS mong muốn
+### 8.1. Intended DNS path
 
-Giả sử ứng dụng gọi `orders-db.example.test`; tên này được hệ thống quản lý DNS ánh xạ tới tên dịch vụ chính thức đã cấu hình private connectivity. Đường mong muốn:
+Suppose the application calls `orders-db.example.test`, mapped via managed DNS to the official service name configured for private connectivity. Intended flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant W as App trong private subnet
+    participant W as App in private subnet
     participant R as VPC/VNet resolver
     participant Z as Private DNS policy / zone
     participant E as Private endpoint / private service
     participant S as Managed service
-    W->>R: Resolve tên dịch vụ
-    R->>Z: Chọn view/zone theo nguồn và policy
-    Z-->>R: Private address/record được quản lý
-    R-->>W: DNS answer phù hợp
-    W->>E: Kết nối tới địa chỉ được cấp phép
-    E->>S: Luồng qua private connectivity
-    S-->>W: Kết quả theo identity/TLS/service policy
+    W->>R: Resolve service name
+    R->>Z: Select view/zone by source and policy
+    Z-->>R: Managed private address/record
+    R-->>W: Appropriate DNS answer
+    W->>E: Connect to permitted address
+    E->>S: Traffic over private connectivity
+    S-->>W: Result per identity/TLS/service policy
 ~~~
 
-Đây là **luồng ví dụ cho endpoint có private-IP DNS mapping**. Với AWS gateway endpoint hoặc GCP PSA/PGA, cơ chế định tuyến/DNS có thể khác; không bắt buộc mọi kết nối private phải trả về IP của một **endpoint NIC**.
+This illustrates an **endpoint with private-IP DNS mapping**. AWS gateway endpoints or GCP PSA/PGA differ in routing/DNS mechanics; not every private connection returns the IP of an **endpoint NIC**.
 
-### 8.2. Sai lầm phổ biến về private DNS
+### 8.2. Common private DNS mistakes
 
-| Tình huống | Triệu chứng | Rủi ro |
+| Situation | Symptom | Risk |
 |---|---|---|
-| Private DNS zone không được link đúng VPC/VNet | Một mạng dùng private IP, mạng khác thấy public IP/NXDOMAIN | Public fallback hoặc outage |
-| Resolver on-prem không forward đúng zone | VPN/ExpressRoute đã có nhưng FQDN không phân giải đúng | Người dùng thử truy cập public endpoint |
-| CNAME/subresource sai | Storage blob chạy, file/dfs chưa chạy | Thiếu route/private endpoint riêng cho subresource |
-| Overlapping private zone | Private record che mất các tên dịch vụ khác | NXDOMAIN hoặc sai đích ở cùng zone |
-| Hardcode private IP | Endpoint được tạo lại/đổi AZ/DR gây lỗi | Fragile failover và khó kiểm toán |
-| Client dùng DoH riêng / custom resolver | Không dùng split DNS của doanh nghiệp | Không thấy private records, rò tên hoặc đi ngoài policy |
-| Record TTL/cache cũ | Sau migration vẫn dùng public/private answer cũ | Kết nối nhầm tuyến và sự cố khó tái hiện |
-| DNS đúng nhưng firewall sai | Tên trả private IP nhưng TCP timeout | Ngộ nhận là DNS lỗi khi thực chất SG/NSG/route không cho phép |
+| Private DNS zone unlinked from VPC/VNet | One network sees private IP; another gets public IP/NXDOMAIN | Public fallback or outage |
+| On-prem resolver lacks zone forwarding | VPN/ExpressRoute is up, yet FQDN fails to resolve properly | Clients attempt public endpoint |
+| Wrong CNAME/subresource | Storage blob works while file/dfs fails | Missing dedicated route/private endpoint for subresource |
+| Overlapping private zone | Private zone shadows other service names | NXDOMAIN or misrouting within zone |
+| Hardcoded private IP | Endpoint recreation, AZ shift, or DR breaks callers | Fragile failover and poor auditability |
+| Client uses custom DoH / custom resolver | Bypasses corporate split DNS | Misses private records, leaks queries, skirts policy |
+| Stale record TTL/cache | Post-migration clients retain old public/private answers | Misrouted traffic and hard-to-reproduce bugs |
+| Correct DNS, broken firewall | Name resolves to private IP yet TCP times out | Misdiagnosed as DNS error when SG/NSG/route blocks it |
 
-**Đừng suy "DNS trả 10.x" là đủ chứng minh packet đến đúng producer.** IP đó có thể thuộc endpoint khác, một private load balancer, một dải overlap hoặc một dịch vụ chưa được phê duyệt. Cần liên hệ **resource ID, endpoint connection, route và service audit**.
+**Never treat "DNS returned `10.x`" as proof packets reach the right producer.** That IP could belong to a different endpoint, a private load balancer, an overlapping range, or an unapproved service. Correlate **resource IDs, endpoint connections, routes, and service audits**.
 
-### 8.3. Split-horizon DNS cho hybrid network
+### 8.3. Split-horizon DNS for hybrid networks
 
-Khi có on-prem và nhiều VPC/VNet:
+Across on-premises and multiple VPCs/VNets:
 
 ~~~mermaid
 flowchart TD
     ON["On-prem client"] --> FOR["On-prem resolver"]
-    FOR -->|"Conditional forward zone được phê duyệt"| CLOUD["Cloud inbound resolver / DNS forwarding"]
+    FOR -->|"Conditional forward approved zone"| CLOUD["Cloud inbound resolver / DNS forwarding"]
     CLOUD --> PZ["Private zone / service DNS"]
-    PZ --> IP["Private IP / đúng service path"]
+    PZ --> IP["Private IP / intended service path"]
     ON --> VPN["Site-to-site VPN / Direct Connect / ExpressRoute / Interconnect"]
     VPN --> IP
 ~~~
 
-DNS forwarding và **đường network** là hai mặt riêng:
+DNS forwarding and **network routing** are separate aspects:
 
-- Resolver phải **có quyền trả lời** tên private cho network nguồn.
-- Client phải **có route và firewall permission** đến endpoint IP hoặc mạng dịch vụ.
-- Dải địa chỉ on-prem và cloud không được chồng lấn ngoài kiến trúc NAT/VRF được thiết kế.
-- Nếu dùng outbound resolver forwarding, phải chặn DNS recursion loop và **không public hóa private zone**.
-- Khi dịch vụ có nhiều region/endpoint, policy DR và TTL cần được thử trước.
+- The resolver must be **authorized to return** private names to the source network.
+- The client must have **routes and firewall permissions** to reach the endpoint IP or service network.
+- On-prem and cloud CIDRs must not overlap outside designed NAT/VRF schemes.
+- Outbound forwarding must prevent DNS recursion loops and **never expose private zones publicly**.
+- Multi-region/multi-endpoint services require testing DR policies and TTL behavior upfront.
 
-## 9. Routing, peering và giới hạn non-transitivity
+## 9. Routing, peering, and non-transitivity limits
 
-Private endpoint không phải là một **router chung** nối VPC/VNet consumer với mọi mạng của producer. Cần xác minh:
+A private endpoint is not a **general router** connecting a consumer VPC/VNet to all producer networks. Verify:
 
-1. Endpoint có reachable từ **đúng nguồn**: same VPC, peered VPC, transit network, on-prem hoặc VPN client không?
-2. Route lookup và return path có hợp lệ không?
-3. Transit Gateway, VNet peering, hub-and-spoke, Cloud Router hoặc NCC có tham gia và được hỗ trợ không?
-4. Cơ chế endpoint có giới hạn **region, AZ, subnet hoặc account/project/subscription** nào?
-5. Security group/NSG/firewall có áp lên **endpoint IP** hay chỉ workload interface?
-6. Với peering, có **non-transitivity** làm mạng A không thể tự qua B tới mạng C không?
+1. Is the endpoint reachable from **every intended source**: same VPC, peered VPCs, transit networks, on-prem, or VPN clients?
+2. Are route lookups and return paths valid?
+3. Are Transit Gateway, VNet peering, hub-and-spoke, Cloud Router, or NCC involved and supported?
+4. Does the endpoint mechanism impose **region, AZ, subnet, or account/project/subscription** limits?
+5. Do SGs/NSGs/firewalls apply directly to the **endpoint IP** or only workload interfaces?
+6. With peering, does **non-transitivity** stop network A from reaching C via B?
 
-### 9.1. Peering là hai bên, không tự thành transit
+### 9.1. Peering is bilateral, not automatic transit
 
-VPC/VNet peering truyền thống thường không tự cho phép transitive routing. Ví dụ:
+Traditional VPC/VNet peering does not automatically allow transitive routing. For example:
 
 ~~~text
 On-prem -- VPN --> Network A -- Peering --> Service network B
 
-Không được tự kết luận:
-  "Có đường tới Network A" => "đi xuyên peering tới mọi địa chỉ B".
+Do not automatically conclude:
+  "Path exists to Network A" => "transits peering to all addresses in B".
 
-Phải xác minh:
-  - Cơ chế dịch vụ có hỗ trợ truy cập hybrid hay không?
-  - Route import/export, reserved range và return path?
-  - Policy service/network có cho phép network nguồn?
+Verify:
+  - Does the service mechanism support hybrid access?
+  - Route import/export, reserved ranges, and return paths?
+  - Do service/network policies allow the source network?
 ~~~
 
-Đặc biệt với **GCP Private Services Access**, các giới hạn VPC Network Peering, route advertisement và phạm vi managed service có ý nghĩa lớn. Với **PSC**, endpoint là kết nối dịch vụ, nên không thể dùng nó để vận chuyển tùy ý lưu lượng L3 từ consumer sang mọi subnet của producer.
+Especially with **GCP Private Services Access**, VPC Network Peering constraints, route advertisements, and managed-service boundaries matter heavily. With **PSC**, the endpoint binds to a specific service, so it cannot carry arbitrary L3 traffic from consumers across all producer subnets.
 
-### 9.2. IP overlap và nhiều tenant
+### 9.2. IP overlap and multi-tenancy
 
-Trong môi trường hybrid hoặc đa tenant, hai mạng có thể cùng dùng `10.0.0.0/16`. Một endpoint private trong một VPC/VNet không tự giải quyết sự chồng lấn địa chỉ:
+In hybrid or multi-tenant environments, two networks may reuse `10.0.0.0/16`. A private endpoint inside one VPC/VNet does not resolve address overlap automatically:
 
-- IPAM phải lưu **project/account/subscription, VPC/VNet, VRF và prefix**.
-- DNS phải trả địa chỉ **reachable từ đúng network**.
-- Đường đi có thể cần NAT, proxy/service endpoint hoặc renumbering, tùy architecture.
-- Audit phải gắn traffic với **tenant, workload identity, endpoint resource ID và thời gian**, không chỉ IP.
+- IPAM must track **project/account/subscription, VPC/VNet, VRF, and prefix**.
+- DNS must return addresses **reachable from each caller's network**.
+- Paths may require NAT, proxies/service endpoints, or renumbering depending on architecture.
+- Audits must tie traffic to **tenant, workload identity, endpoint resource ID, and timestamp**, never IP alone.
 
-## 10. Network controls và identity: bảo vệ theo nhiều lớp
+## 10. Network controls and identity: defense in depth
 
-### 10.1. Chọn nguồn được phép kết nối tới endpoint
+### 10.1. Selecting authorized callers to the endpoint
 
-| Lớp | Câu hỏi | Hướng kiểm soát |
+| Layer | Question | Control direction |
 |---|---|---|
-| **Workload identity** | Đây có phải đúng service account/role không? | IAM, workload identity, runtime hardening |
-| **Endpoint network reachability** | Chỉ subnet/workload nào tới được IP/cổng private? | SG/NSG/VPC firewall, subnet policy, firewall appliance |
-| **Producer acceptance** | Đúng consumer nào được kết nối? | Approval, service attachment/connection policy |
-| **Service API authorization** | Principal được thao tác tài nguyên nào? | IAM resource policy, DB roles, API authz |
-| **Encryption/authentication** | TLS có xác minh đúng peer hay không? | PKI, SAN/hostname validation, mTLS khi phù hợp |
-| **Egress restrictions** | Workload có thể bỏ private path và dùng Internet không? | Public access disable, egress firewall/proxy, DNS policy |
+| **Workload identity** | Is this the exact expected service account/role? | IAM, workload identity, runtime hardening |
+| **Endpoint network reachability** | Which subnets/workloads can reach the private IP/port? | SG/NSG/VPC firewall, subnet policies, firewall appliances |
+| **Producer acceptance** | Which consumers are permitted to connect? | Approval, service attachment / connection policy |
+| **Service API authorization** | Which resources may the principal act upon? | IAM resource policies, DB roles, API authZ |
+| **Encryption/authentication** | Does TLS verify the intended peer? | PKI, SAN/hostname validation, mTLS where fitting |
+| **Egress restrictions** | Can the workload bypass the private path via Internet? | Disabled public access, egress firewalls/proxies, DNS policies |
 
-**Một IAM allow không tạo route**; **một route đến private IP không cấp IAM allow**. Cả hai đều cần cho hoạt động được phép, nhưng thuộc những boundary khác nhau.
+**An IAM allow creates no network route**; **a route to a private IP grants no IAM allow**. Both are required for legitimate operation yet govern separate boundaries.
 
-### 10.2. Public network access phải được xử lý riêng
+### 10.2. Public network access must be addressed separately
 
-Một số PaaS resource cho phép đồng thời:
+Several PaaS resources permit simultaneously:
 
-- **Private endpoint/connection** cho nguồn trong mạng private.
-- **Public endpoint** hoặc quy tắc cho phép từ Internet/public source theo cấu hình.
+- **Private endpoints/connections** for private network callers.
+- **Public endpoints** or Internet-accessible firewall rules depending on config.
 
-Nếu mục tiêu yêu cầu **chỉ private**, cần tắt hoặc hạn chế public access **ngay tại service** nơi sản phẩm hỗ trợ, kết hợp firewall và IAM. Không chỉ đổi DNS từ public IP sang private IP rồi kết luận không ai gọi được public FQDN/IP.
+When **private-only** is required, disable or constrain public access **at the service itself** where supported, backed by firewalls and IAM. Switching DNS from a public IP to a private IP alone never blocks callers targeting the public FQDN/IP directly.
 
-### 10.3. TLS trên private connectivity vẫn quan trọng
+### 10.3. TLS over private connectivity still matters
 
-Đường private không thay **TLS peer authentication**, mã hóa dữ liệu in-transit và quyền truy cập:
+A private path does not replace **TLS peer authentication**, in-transit encryption, or access authorization:
 
-- Client phải xác minh **đúng FQDN/certificate SAN** theo PKI của managed service. Trỏ DNS tới private IP không đồng nghĩa nên bỏ hostname verification.
-- Không "fix" lỗi TLS bằng cách đặt `verify=false`, bỏ SNI hay chấp nhận mọi certificate.
-- Với managed database, kiểm tra server certificate và kết hợp database authentication/authorization.
-- Với private API do đối tác công bố, dùng mTLS hoặc application authentication khi thích hợp.
-- Edge/proxy nếu terminate TLS sẽ tạo **một trust boundary mới**; kiểm tra kết nối giữa các hop.
+- Clients must verify the **expected FQDN/certificate SAN** under the managed service's PKI. Pointing DNS to a private IP is never a reason to skip hostname validation.
+- Never "fix" TLS errors by setting `verify=false`, dropping SNI, or accepting arbitrary certificates.
+- For managed databases, validate server certificates alongside database authentication and authorization.
+- For partner-published private APIs, enforce mTLS or application authentication as appropriate.
+- Proxies/edge appliances terminating TLS introduce a **new trust boundary**; inspect inter-hop security.
 
-### 10.4. Chính sách deny-by-default có ngoại lệ rõ
+### 10.4. Deny-by-default policy with explicit exceptions
 
-Ví dụ logical access matrix:
+Illustrative logical access matrix:
 
-| Nguồn → đích | Quyền dự kiến |
+| Source → destination | Intended access |
 |---|---|
-| App subnet → private database endpoint | Cho phép port DB cụ thể, service identity được phê duyệt |
-| App subnet → object storage private service path | Cho phép API cần thiết, IAM hạn chế bucket/container |
-| Guest/BYOD → private database endpoint | Từ chối |
-| App subnet → public database endpoint | Từ chối khi yêu cầu private-only |
-| Admin role → endpoint management plane | Chỉ qua IAM/MFA/change approval |
-| Cross-tenant workload → endpoint tenant khác | Từ chối nếu không có quan hệ chia sẻ được phê duyệt |
-| CI/CD → create endpoint/DNS policy | Chỉ pipeline có quyền theo vai trò và audit |
+| App subnet → private database endpoint | Allow specific DB port for approved service identity |
+| App subnet → object storage private service path | Allow needed APIs; IAM scopes buckets/containers |
+| Guest/BYOD → private database endpoint | Deny |
+| App subnet → public database endpoint | Deny when private-only is mandated |
+| Admin role → endpoint management plane | Only via IAM/MFA/change approval |
+| Cross-tenant workload → another tenant's endpoint | Deny absent approved sharing relationship |
+| CI/CD → create endpoint/DNS policies | Scoped pipeline roles with auditing only |
 
-**Nguyên tắc quan sát:** test deny không được dựa duy nhất vào "timeout". Đích có thể không hoạt động; cần đối chiếu firewall decision, IAM deny hoặc cloud control-plane state.
+**Observation principle:** deny testing must never rely solely on "timeout". The target could simply be down; corroborate with firewall decisions, IAM denies, or control-plane state.
 
-## 11. Private endpoint không giải quyết mọi bài toán egress
+## 11. Private endpoints do not solve every egress problem
 
-### 11.1. NAT gateway còn cần không?
+### 11.1. Is a NAT gateway still needed?
 
-Nếu workload truy cập một tập dịch vụ cloud qua private endpoints, **những luồng đó** có thể không cần NAT/Internet egress. Nhưng workload còn có thể cần:
+If workloads call a set of cloud services via private endpoints, **those specific flows** may avoid NAT/Internet egress. However, workloads might still require:
 
-- Public software repositories và cập nhật OS/packages.
-- Public SaaS hoặc API đối tác không hỗ trợ private connectivity.
-- Identity endpoints, certificate revocation, telemetry hoặc service bootstrap được thiết kế khác.
-- Các service phụ trợ chưa có endpoint hoặc chưa có DNS/route phù hợp.
+- Public software repositories and OS/package updates.
+- Public SaaS or partner APIs lacking private connectivity.
+- Identity endpoints, certificate revocation checks, telemetry, or bootstrap services designed outside private paths.
+- Auxiliary services lacking endpoints or matching DNS/routes.
 
-Vì vậy không xóa NAT/egress mặc định chỉ vì đã tạo một endpoint. Trước khi bỏ, phải lập **dependency inventory và negative/positive tests**. Ngược lại, nếu muốn môi trường hoàn toàn không có Internet egress, phải kiểm soát các đường khác như public subnet, IPv6 internet gateway, proxy, transit routes và DNS.
+Never delete NAT/egress blindly just after deploying an endpoint. Build a **dependency inventory and positive/negative tests** first. Conversely, if an environment must have zero Internet egress, lock down all alternate paths including public subnets, IPv6 Internet gateways, proxies, transit routes, and DNS.
 
-### 11.2. Vùng riêng không thay Zero Trust
+### 11.2. Private zone does not replace Zero Trust
 
-Một endpoint private dùng chung cho toàn VPC có thể reachable từ nhiều workload. Nếu chỉ dựa IP nguồn hoặc một service account rộng, một workload bị chiếm quyền vẫn có thể gọi service. Các lớp bù trừ:
+A shared private endpoint across an entire VPC is reachable by many workloads. Relying solely on source IP or one broad service account lets any compromised workload access the service. Compensating layers:
 
-1. Identity ngắn hạn và secret management phù hợp.
-2. Service-specific IAM/resource policies hạn chế hành động và tài nguyên.
-3. Network microsegmentation, security groups hoặc workload network policy.
-4. Audit các lệnh đọc/sửa dữ liệu, object-level authorization khi cần.
-5. Giám sát egress bất thường và khởi tạo endpoint/connection trái phép.
+1. Short-lived credentials and proper secret management.
+2. Service-specific IAM/resource policies scoping actions and resources.
+3. Network microsegmentation, security groups, or workload network policies.
+4. Auditing data reads/writes and enforcing object-level authorization where needed.
+5. Monitoring anomalous egress and unauthorized endpoint/connection creation.
 
-## 12. Threat modeling: 18 tình huống rủi ro
+## 12. Threat modeling: 18 risk scenarios
 
-| ID | Rủi ro | Kịch bản | Kiểm soát phòng vệ |
+| ID | Risk | Scenario | Defensive controls |
 |---|---|---|---|
-| C01 | **Public endpoint vẫn bật** | App đi private nhưng attacker ngoài mạng gọi public resource | Tắt/giới hạn public access, public-path negative test |
-| C02 | **DNS public fallback** | Private zone không link, workload phân giải public IP | Private DNS/forwarding, endpoint-specific tests, egress deny |
-| C03 | **Sai endpoint/service owner** | Consumer kết nối tới producer/attachment giả hoặc không phê duyệt | Xác minh service ID, producer approval và IaC review |
-| C04 | **IAM quá rộng** | App role được đọc mọi bucket/DB dù route private | Least privilege, resource policy, IAM Access analysis |
-| C05 | **Endpoint policy không có tác dụng như kỳ vọng** | Tưởng policy thay IAM hoặc service không hỗ trợ | Xác minh loại endpoint/service và effective permissions |
-| C06 | **Port reachability quá rộng** | Mọi subnet đều tới được interface private | SG/NSG/firewall scoped source, workload identity |
-| C07 | **Peering/transit hiểu sai** | On-prem không tới private IP dù VPN kết nối | Route support, peering limits, return path |
-| C08 | **Overlap RFC1918** | Một IP private thuộc hai miền định tuyến | IPAM per VRF/VPC, NAT/renumber/proxy khi cần |
-| C09 | **Private DNS zone che tên hợp lệ** | NXDOMAIN hoặc answer sai do zone rộng | Review DNS scope, resolver tests theo nguồn |
-| C10 | **TLS verification bị bỏ** | Endpoint IP đúng nhưng peer certificate không được xác thực | Hostname/SAN/CA validation, mTLS khi phù hợp |
-| C11 | **Credential bị đánh cắp** | Attacker từ workload hợp lệ truy cập dữ liệu | IAM, secrets, rotation, audit và anomaly detection |
-| C12 | **Cross-tenant exposure** | Endpoint/connection hoặc policy dùng sai tenant | Producer approval, resource binding, app-level tenant AuthZ |
-| C13 | **Control-plane privilege escalation** | User có quyền tạo endpoint/đổi public network access tùy ý | Least-privilege IAM/RBAC, approval, cloud audit |
-| C14 | **Endpoint bị xóa/thay** | IP/DNS stale, phụ thuộc một region/AZ | IaC drift detection, DNS lifecycle, HA/DR tests |
-| C15 | **Không giám sát service data plane** | Chỉ xem DNS và endpoint state, bỏ qua API data access | Service audit, DB logs, network flow logs |
-| C16 | **Chồng sai hybrid DNS** | On-prem query vòng lặp hoặc truy vấn rò ra public resolver | Conditional forwarding, split DNS, resolver health |
-| C17 | **Chi phí hoặc quota bất ngờ** | Tạo endpoint ở quá nhiều subnet/AZ, traffic hairpin | Capacity/quotas, cost estimation, topology review |
-| C18 | **IPv6/đường thứ cấp bypass** | IPv4 dùng private endpoint nhưng client dùng public IPv6 hoặc proxy | Dual-stack routing/DNS/egress tests, endpoint capabilities |
+| C01 | **Public endpoint stays enabled** | App uses private path while external attacker hits public resource | Disable/restrict public access; run public-path negative tests |
+| C02 | **Public DNS fallback** | Private zone unlinked; workload resolves public IP | Private DNS/forwarding, endpoint tests, egress denies |
+| C03 | **Wrong endpoint/service owner** | Consumer binds to spoofed or unapproved producer/attachment | Verify service ID, producer approval, and IaC review |
+| C04 | **Overly broad IAM** | App role reads every bucket/DB despite private routing | Least privilege, resource policies, IAM Access analysis |
+| C05 | **Endpoint policy ineffective** | Assumed policy replaces IAM or service lacks support | Check endpoint/service support and effective permissions |
+| C06 | **Overly broad port reachability** | Every subnet can reach the private interface | Source-scoped SGs/NSGs/firewalls, workload identities |
+| C07 | **Misunderstood peering/transit** | On-prem cannot reach private IP despite VPN link | Verify route support, peering limits, return paths |
+| C08 | **RFC 1918 overlap** | One private IP exists in two routing domains | Per-VRF/VPC IPAM, NAT/renumber/proxy where needed |
+| C09 | **Private DNS zone shadows valid names** | NXDOMAIN or misresolution from oversized zone | Review DNS scope and run per-source resolver tests |
+| C10 | **TLS verification skipped** | Endpoint IP right yet peer cert goes unverified | Hostname/SAN/CA validation, mTLS where fitting |
+| C11 | **Stolen credentials** | Attacker accesses data from a legitimate workload | IAM, secret rotation, auditing, anomaly detection |
+| C12 | **Cross-tenant exposure** | Misbound endpoint/connection or policy across tenants | Producer approval, resource binding, app-level tenant AuthZ |
+| C13 | **Control-plane privilege escalation** | User freely creates endpoints or toggles public access | Least-privilege IAM/RBAC, approvals, cloud audit |
+| C14 | **Endpoint deleted/replaced** | Stale IP/DNS cache, single-region/AZ dependency | IaC drift detection, DNS lifecycle, HA/DR tests |
+| C15 | **Blind to service data plane** | Monitoring only DNS/endpoint state, ignoring API access | Service audits, DB logs, network flow logs |
+| C16 | **Misconfigured hybrid DNS** | On-prem query loops or leaks to public resolvers | Conditional forwarding, split DNS, resolver health |
+| C17 | **Unexpected cost or quota limits** | Endpoints placed in too many subnets/AZs, traffic hairpins | Capacity/quotas, cost forecasting, topology review |
+| C18 | **IPv6/secondary path bypass** | IPv4 hits private endpoint while client uses public IPv6/proxy | Dual-stack routing/DNS/egress tests, endpoint capability checks |
 
-### 12.1. Một chuỗi sự cố giả định
+### 12.1. Hypothetical incident sequence
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Workload trong private subnet
+    participant A as Workload in private subnet
     participant D as DNS resolver
     participant P as Public endpoint
     participant E as Private endpoint
     A->>D: Resolve DB FQDN
-    D-->>A: Public address vì zone chưa liên kết
-    Note over A: Egress firewall/NAT vẫn cho public access
-    A->>P: Kết nối theo public path
-    P-->>A: Service chấp nhận credential hợp lệ
-    Note over E: Private endpoint có tồn tại nhưng không được sử dụng
+    D-->>A: Public address because zone was unlinked
+    Note over A: Egress firewall/NAT still permits public access
+    A->>P: Connects via public path
+    P-->>A: Service accepts valid credentials
+    Note over E: Private endpoint exists yet sits unused
 ~~~
 
-**Bài học:** giao diện quản trị cloud hiển thị endpoint trạng thái "Available/Approved" **không chứng minh application traffic sử dụng nó**. Phải kiểm tra DNS và network path thật, đồng thời xác minh public path được đóng nếu yêu cầu.
+**Lesson:** a cloud console displaying an endpoint as "Available/Approved" **does not prove application traffic uses it**. Inspect live DNS answers and actual network paths, and verify public paths are closed if required.
 
-## 13. Thiết kế theo nguồn sự thật và Infrastructure as Code
+## 13. Designing from a source of truth and Infrastructure as Code
 
-### 13.1. Những thuộc tính nên lưu trong inventory
+### 13.1. Attributes to track in inventory
 
-| Thuộc tính | Ví dụ | Tác dụng |
+| Attribute | Example | Purpose |
 |---|---|---|
-| Cloud/provider | AWS / Azure / GCP | Tránh áp sai cơ chế endpoint |
-| Account/project/subscription | `prod-app` | Kiểm soát ownership và boundary |
-| VPC/VNet, subnet, AZ/region | `app-vpc`, `app-subnet-a` | Định tuyến và HA |
-| Consumer workload | `orders-api` | Scope của người gọi |
-| Producer service ID | Service resource ARN/ID/link | Xác minh đích thật |
-| Endpoint mechanism | Interface endpoint / Azure PE / PSC / PSA... | Chính sách phù hợp loại |
-| Private IP/DNS name/zone | `10.90.12.40`, zone nội bộ | Truy vấn, troubleshooting |
-| Routing/security | SG/NSG/firewall/VPC firewall/route owner | Quyền đường mạng |
-| AuthN/AuthZ | IAM role, DB principal, mTLS policy | Quyền tài nguyên |
-| Public access policy | Disabled hoặc exceptions đã duyệt | Không có đường ngoài dự kiến |
-| Approval/audit | Owner, change ticket, trạng thái connection | Truy vết control plane |
-| Cost/quota/DR | Endpoint count, traffic, region backup | Vận hành và phục hồi |
+| Cloud/provider | AWS / Azure / GCP | Avoid applying the wrong endpoint model |
+| Account/project/subscription | `prod-app` | Track ownership and boundaries |
+| VPC/VNet, subnet, AZ/region | `app-vpc`, `app-subnet-a` | Routing and HA |
+| Consumer workload | `orders-api` | Caller scope |
+| Producer service ID | Service ARN/ID/resource link | Verify authentic destination |
+| Endpoint mechanism | Interface endpoint / Azure PE / PSC / PSA... | Match controls to mechanism |
+| Private IP / DNS name / zone | `10.90.12.40`, internal zone | Queries and troubleshooting |
+| Routing/security | SG/NSG/firewall/route owner | Network permissions |
+| AuthN/AuthZ | IAM role, DB principal, mTLS policy | Resource permissions |
+| Public access policy | Disabled or approved exceptions | Prevent unintended exposure |
+| Approval/audit | Owner, change ticket, connection state | Control-plane traceability |
+| Cost/quota/DR | Endpoint count, traffic, backup region | Operations and recovery |
 
-### 13.2. Pseudo-policy để review, không phải file cloud thực thi
+### 13.2. Reviewable pseudo-policy, not an executable cloud manifest
 
 ~~~yaml
-# Đặc tả minh họa dùng để thảo luận thiết kế, không phải AWS/Azure/GCP schema.
+# Illustrative specification for design discussion, not an AWS/Azure/GCP schema.
 connection:
   workload: orders-api
   environment: production
@@ -564,131 +564,131 @@ connection:
     testFailoverAndRollback: true
 ~~~
 
-`approved-database-port`, `app-vpc` và các tên tài nguyên là **placeholder**. Không thể áp file này trực tiếp vào Terraform, AWS CloudFormation, Azure Bicep hoặc GCP Deployment Manager. Nó mô tả **những quyết định phải được chuyển thành resource và policy cụ thể**, có kiểm tra trạng thái.
+`approved-database-port`, `app-vpc`, and resource names are **placeholders**. This file cannot be fed directly to Terraform, AWS CloudFormation, Azure Bicep, or GCP Deployment Manager. It documents **decisions that must be translated into concrete resources and policies** with state verification.
 
-### 13.3. Pipeline thay đổi có kiểm soát
+### 13.3. Controlled change pipeline
 
 ~~~mermaid
 flowchart LR
-    REQ["Yêu cầu dịch vụ/private access"] --> REVIEW["Review service support, identity, cost, DNS, routing"]
+    REQ["Service/private access request"] --> REVIEW["Review service support, identity, cost, DNS, routing"]
     REVIEW --> APPROVE["Producer/owner approval"]
-    APPROVE --> IAC["IaC tạo endpoint, DNS, network policies"]
+    APPROVE --> IAC["IaC provisions endpoint, DNS, network policies"]
     IAC --> TEST["Positive + negative tests"]
-    TEST --> OBS["Audit/flow logs và service logs"]
+    TEST --> OBS["Audit/flow logs and service logs"]
     OBS --> DRIFT["Drift/rotation/DR review"]
 ~~~
 
-Trong nhiều cloud, **tạo endpoint** và **chấp nhận connection** là hai hành động độc lập. Một pipeline IaC không nên tuyên bố triển khai thành công chỉ vì resource được tạo nếu backend connection còn pending, DNS chưa phù hợp hoặc IAM deny mọi request hợp lệ.
+Across clouds, **creating an endpoint** and **approving a connection** are often independent steps. An IaC pipeline must not declare deployment successful merely because a resource was created if the backend connection stays pending, DNS mismatches, or IAM blocks valid calls.
 
-## 14. Vận hành: tính availability, cost và quotas
+## 14. Operations: availability, cost, and quotas
 
-### 14.1. High availability không tự có ở mọi endpoint
+### 14.1. High availability is not automatic on every endpoint
 
-Tùy loại dịch vụ/region, có thể cần endpoint ở **nhiều subnet/AZ**, private DNS hoặc cơ chế load balancing/failover riêng. Kiểm tra:
+Depending on service and region, endpoints may need **multiple subnets/AZs**, private DNS, or dedicated load balancing/failover designs. Verify:
 
-- Endpoint ENI/NIC/forwarding rule nằm ở region, AZ/subnet nào?
-- Khi một AZ lỗi, workload ở AZ khác còn tới được service qua đường mong muốn không?
-- Service producer có trạng thái healthy không, có giới hạn connection/consumer quota không?
-- Private DNS có trả đúng endpoint còn sẵn sàng hoặc có stale cache không?
-- Nếu failover cross-region, tên miền, chứng chỉ và IAM có thay đổi không?
+- In which region, AZ, and subnets do endpoint ENIs/NICs/forwarding rules live?
+- If one AZ fails, can workloads in surviving AZs still reach the service along intended paths?
+- Is the producer service healthy, and are connection/consumer quotas sufficient?
+- Does private DNS return surviving endpoints without stale caches?
+- During cross-region failover, do domain names, certificates, and IAM change?
 
-Một "endpoint available" là trạng thái của tài nguyên kết nối, **không chứng minh ứng dụng, database và IAM đều sẵn sàng**.
+"Endpoint available" reports link provisioning state—**not that the app, database, and IAM are all ready**.
 
-### 14.2. Chi phí cần đo
+### 14.2. Costs to measure
 
-Đối với những mô hình có tính phí, chi phí có thể phụ thuộc:
+In metered models, costs depend on:
 
-- Thời gian tồn tại endpoint/connection.
-- Dữ liệu qua endpoint theo chiều và loại dịch vụ.
-- Cross-zone/cross-region traffic và NAT/egress nếu vẫn còn.
-- DNS resolver endpoints/forwarding, hybrid VPN hoặc Interconnect.
-- Số lượng endpoint phục vụ nhiều subnet, region, project và tenant.
+- Endpoint/connection uptime.
+- Data volume processed per direction and service type.
+- Cross-zone/cross-region transfers and remaining NAT/egress usage.
+- DNS resolver endpoints/forwarding, hybrid VPN, or Interconnect.
+- Total endpoints across subnets, regions, projects, and tenants.
 
-Không dùng một mức giá cố định để suy ngân sách; billing model, quotas và khả năng miễn phí **thay đổi theo cloud, dịch vụ và region**. Cần đo thực tế, forecast peak và lưu owner/cost center.
+Never budget from a fixed rule-of-thumb price; billing models, quotas, and free tiers **vary by cloud, service, and region**. Measure actual usage, forecast peaks, and tag owners/cost centers.
 
-### 14.3. Telemetry đa lớp
+### 14.3. Multi-layer telemetry
 
-| Nguồn | Tín hiệu nên thu | Lý do |
+| Source | Signals to collect | Why |
 |---|---|---|
-| Cloud audit/control plane | Endpoint create/delete/update, connection approval, public access change | Phát hiện sửa quyền hoặc thay endpoint |
-| DNS resolver logs | Query source/network, qname, response/rcode, resolver path | Bắt public fallback hoặc NXDOMAIN |
-| VPC/VNet flow logs | Source/dest, port, action khi có, bytes | Xác minh traffic vào endpoint và network denies |
-| Firewall/NSG/SG-related data | Policy version, allow/deny evidence | Khoanh vùng network boundary |
-| Service audit logs | API principal, resource, operation, result | Xác minh quyền dữ liệu, không chỉ đường mạng |
-| TLS/application telemetry | Peer identity, handshake error, DB/API status, latency | Phân biệt PKI và ứng dụng |
-| Inventory/IaC | Endpoint IDs, private DNS zones, owners, quotas | Drift, tài nguyên thừa, sai tenant |
+| Cloud audit/control plane | Endpoint create/delete/update, connection approvals, public-access edits | Spot permission shifts or endpoint swaps |
+| DNS resolver logs | Query source/network, qname, response/rcode, resolver path | Catch public fallback or NXDOMAIN |
+| VPC/VNet flow logs | Source/dest, port, action where available, bytes | Verify endpoint traffic and network denies |
+| Firewall/NSG/SG data | Policy versions, allow/deny evidence | Pinpoint network boundaries |
+| Service audit logs | API principal, resource, operation, outcome | Verify data permissions beyond network path |
+| TLS/application telemetry | Peer identity, handshake errors, DB/API status, latency | Separate PKI issues from app faults |
+| Inventory/IaC | Endpoint IDs, private DNS zones, owners, quotas | Catch drift, orphan resources, wrong tenants |
 
-Flow logs có thể **không ghi mọi packet hoặc mọi quyết định endpoint** tùy dịch vụ và cấu hình sampling. Không yêu cầu một nguồn log chứng minh tất cả; phối hợp **cloud audit + DNS + network + service logs**.
+Flow logs may **omit individual packets or endpoint decisions** depending on service and sampling settings. Never expect one log source to prove everything; correlate **cloud audit + DNS + network + service logs**.
 
-## 15. Kiểm thử an toàn bằng các lệnh chỉ đọc
+## 15. Safe testing with read-only commands
 
-Chỉ thử trên workload/môi trường được ủy quyền. Ví dụ tên `orders-db.example.test` và IP private là giả định; các lệnh dưới đây **không thay DNS, route, firewall hay tài nguyên cloud**.
+Run tests only on authorized workloads/environments. Names like `orders-db.example.test` and private IPs are illustrative; the commands below **never alter DNS, routes, firewalls, or cloud resources**.
 
-### 15.1. Linux: DNS và kết quả route
+### 15.1. Linux: DNS and route output
 
 ~~~bash
-# Đọc DNS theo resolver mặc định nếu các tiện ích đã được cài đặt.
+# Query DNS using the system resolver if utilities are installed.
 getent ahostsv4 orders-db.example.test
 getent ahostsv6 orders-db.example.test
 
-# Kiểm tra địa chỉ và route đang có.
+# Inspect active addresses and routes.
 ip -br address
 ip -4 route show
 ip -6 route show
 
-# Nếu lab trả private IP 10.90.12.40, kiểm tra quyết định route tới IP đó.
+# If the lab returns private IP 10.90.12.40, inspect route selection to that IP.
 ip route get 10.90.12.40
 
-# Đọc resolver per-link khi hệ thống dùng systemd-resolved.
+# Inspect per-link resolver settings when using systemd-resolved.
 resolvectl status
 ~~~
 
-Lệnh `getent` tuân thủ name service configuration của hệ thống và có thể chịu ảnh hưởng của nhiều nguồn tên, không phải chỉ DNS. `ip route get` mô tả quyết định route của OS trong ngữ cảnh hiện tại, **không chứng minh packet đã thực sự tới managed service** hoặc service IAM đã cấp quyền.
+`getent` follows system name-service configuration and may consult multiple name sources besides DNS. `ip route get` describes the OS's routing decision in the current context, **not whether packets actually reach the managed service** or pass service IAM.
 
-### 15.2. Windows: DNS và route
+### 15.2. Windows: DNS and routes
 
 ~~~powershell
-# Xem địa chỉ, default gateway và DNS của endpoint.
+# View endpoint addresses, default gateways, and DNS servers.
 Get-NetIPConfiguration
 Get-DnsClientServerAddress
 
-# Đọc câu trả lời A/AAAA từ resolver được cấu hình.
+# Query A/AAAA answers from the configured resolver.
 Resolve-DnsName -Name "orders-db.example.test" -Type A
 Resolve-DnsName -Name "orders-db.example.test" -Type AAAA
 
-# Xem route hiện hành, chỉ đọc.
+# View active routes, read-only.
 Get-NetRoute | Select-Object DestinationPrefix, NextHop, InterfaceAlias, RouteMetric
 ~~~
 
-Trên máy có nhiều interface, VPN hoặc proxy, cần kiểm tra **đường đi của tiến trình ứng dụng thật**. Một câu trả lời DNS từ laptop quản trị không thay cho kiểm thử từ subnet/VM/pod tiêu thụ dịch vụ.
+On hosts with multiple interfaces, VPNs, or proxies, verify the **actual application process path**. Running a DNS query on an admin laptop cannot substitute for testing from the consuming subnet/VM/Pod.
 
-### 15.3. Đọc trạng thái endpoint trên cloud control plane
+### 15.3. Inspecting endpoint state on the cloud control plane
 
-Ví dụ lệnh quan sát **chỉ đọc** khi đã có quyền hợp lệ:
+Illustrative **read-only** observation commands once properly authorized:
 
 ~~~bash
-# AWS CLI: liệt kê các VPC endpoints trong account/region được chọn.
+# AWS CLI: list VPC endpoints in the selected account/region.
 aws ec2 describe-vpc-endpoints
 
-# Azure CLI: liệt kê Private Endpoints trong resource group được phép.
+# Azure CLI: list Private Endpoints in an authorized resource group.
 az network private-endpoint list --resource-group <RESOURCE_GROUP>
 
-# GCP CLI: liệt kê forwarding rules trong region (có thể gồm PSC).
+# GCP CLI: list forwarding rules in a region (may include PSC).
 gcloud compute forwarding-rules list --regions=<REGION>
 ~~~
 
-`<RESOURCE_GROUP>` và `<REGION>` là **placeholder**, phải được thay bằng tên thực. Kết quả lệnh có thể chứa **resource IDs, IP, service names, approval status** nhạy cảm; giới hạn chia sẻ và lưu log. Lệnh `gcloud compute forwarding-rules list` **không tự lọc chỉ PSC**; cần đối chiếu target/loại forwarding rule và service attachment trong dữ liệu thực.
+`<RESOURCE_GROUP>` and `<REGION>` are **placeholders** to replace with actual names. Output can expose sensitive **resource IDs, IPs, service names, and approval statuses**; restrict sharing and log access. `gcloud compute forwarding-rules list` **does not filter strictly to PSC**; inspect targets, forwarding-rule types, and service attachments in real output.
 
-Danh sách endpoint trên control plane **không chứng minh** DNS, network path hay service authentication đã hoạt động. Cần kết hợp kiểm thử ứng dụng và quyền.
+Control-plane endpoint listings **do not prove** DNS, network paths, or service authentication work. Combine them with application and permission checks.
 
 ### 15.4. TLS/peer validation
 
-Nếu dịch vụ private sử dụng TLS, hãy thử handshake bằng client chính thức hoặc thư viện thích hợp với service protocol, và bảo đảm client **xác minh đúng hostname/certificate**. Không kết nối thẳng tới private IP rồi tắt hostname verification để tránh SAN mismatch.
+When a private service uses TLS, test handshakes with official clients or protocol-appropriate libraries, verifying **strict hostname/certificate matching**. Never connect straight to a private IP with hostname verification disabled to hide SAN mismatches.
 
-Khi cần thử bằng một TLS lab riêng:
+To test against a dedicated lab TLS server:
 
 ~~~bash
-# Chỉ chạy với TLS server lab đã được cấp quyền và có CA hợp lệ.
+# Run only against an authorized lab TLS server with a valid CA.
 openssl s_client \
   -connect 127.0.0.1:8443 \
   -servername private-api.example.test \
@@ -698,176 +698,176 @@ openssl s_client \
   -brief
 ~~~
 
-Lệnh trên **không tự thử endpoint cloud thật** và không đo IAM. Với database managed service, cần dùng driver chính thức và kiểm tra TLS settings theo dịch vụ, không mặc định coi mọi service hoạt động như HTTPS trên cổng 443.
+This command **does not test real cloud endpoints** or evaluate IAM. For managed databases, use official drivers and check service-specific TLS settings rather than assuming every service behaves like HTTPS on port 443.
 
-## 16. Ma trận positive/negative tests cho private connectivity
+## 16. Positive/negative test matrix for private connectivity
 
-| ID | Nguồn/hoàn cảnh | Phép kiểm thử | Kết quả mong muốn |
+| ID | Source/context | Test action | Expected result |
 |---|---|---|---|
-| P01 | App subnet được phép | Resolve canonical service name | DNS trả record phù hợp private path đã thiết kế |
-| P02 | App subnet được phép | Kết nối đúng port tới private service | Connection và ứng dụng thành công với principal hợp lệ |
-| N01 | Workload không có service IAM | Cùng network/path nhưng gọi API | **IAM/DB authorization DENY** |
-| N02 | Guest/untrusted subnet | Kết nối private endpoint | **Network policy DENY** theo kiến trúc |
-| N03 | Public Internet source | Gọi public endpoint của private-only service | **Public network access DENY** khi mục tiêu yêu cầu |
-| P03 | DNS resolver khác đã được phê duyệt | Resolve FQDN từ VNet/VPC/site thứ hai | Đúng private answer và path nếu được phép |
-| N04 | Site không được cấp quyền | Resolve hoặc dùng endpoint private | Không tạo quyền truy cập trái phép; DNS có thể khác theo policy |
-| P04 | On-prem qua VPN/Interconnect được hỗ trợ | Private service access | Route, DNS và quyền đúng, return path hoạt động |
-| N05 | On-prem không có route hoặc không được phép | Thử tới private service | Bị ngăn theo policy, không public fallback |
-| N06 | Service endpoint/connection chờ approval | Thử dùng trước khi duyệt | Không được coi connection usable/approved |
-| P05 | Endpoint service khác AZ khi hỗ trợ | Failover theo thiết kế | Service vẫn reachable theo SLO mục tiêu |
-| N07 | Đổi DNS zone/link trong lab | Quan sát public fallback | Cảnh báo hoặc chặn, không lặng lẽ chuyển public path |
-| N08 | Endpoint đã bị xóa | App còn stale DNS cache | Fail có kiểm soát, không gửi dữ liệu sang địa chỉ sai |
-| N09 | IAM principal của tenant A | Gọi tài nguyên tenant B | Bị từ chối ở IAM/app |
-| P06 | Cloud audit | Tạo/duyệt endpoint qua luồng hợp lệ | Có owner, ticket, resource ID, log |
-| N10 | User không có IAM tạo endpoint | Thử thao tác IaC trong lab | Control-plane permission DENY |
-| P07 | TLS client hợp lệ | Kết nối managed service với đúng hostname | Certificate/peer validation PASS |
-| N11 | TLS endpoint trình chứng chỉ sai | Kết nối ứng dụng | Client từ chối, không bỏ hostname verify |
-| P08 | Storage/DB private path | Ghi nhận flow+API logs | Có correlation network/identity/service activity |
-| N12 | IPv6/public secondary path | Thử truy cập public service không được phép | Không bypass private-only policy |
-| N13 | Cross-tenant/cloud project | Dùng sai PSC attachment/Private Link resource | Connection/resource access bị từ chối |
-| P09 | DR hoặc region migration | Kiểm tra endpoint và DNS mới | Không mất AuthN/AuthZ và không lộ public path |
-| N14 | Direct endpoint IP không khớp hostname | Gọi mà bỏ qua tên dịch vụ | Không tắt TLS validation để ép hoạt động |
+| P01 | Authorized app subnet | Resolve canonical service name | DNS returns expected record on designed private path |
+| P02 | Authorized app subnet | Connect on right port to private service | Connection and app call succeed with valid principal |
+| N01 | Workload without service IAM | Call API over same network/path | **IAM/DB authorization DENY** |
+| N02 | Guest/untrusted subnet | Connect to private endpoint | **Network policy DENY** per architecture |
+| N03 | Public Internet source | Call public endpoint of private-only service | **Public network access DENY** when required |
+| P03 | Second approved DNS resolver | Resolve FQDN from second VNet/VPC/site | Right private answer and path if permitted |
+| N04 | Unauthorized site | Resolve or access private endpoint | No unauthorized access; DNS matches isolation policy |
+| P04 | On-prem via supported VPN/Interconnect | Private service access | Routes, DNS, permissions, and return paths work |
+| N05 | On-prem lacking route or permission | Attempt access to private service | Blocked per policy, no public fallback |
+| N06 | Endpoint/connection pending approval | Attempt use before approval | Connection unusable/unapproved |
+| P05 | Endpoint service across AZs when supported | Failover per design | Service stays reachable within target SLO |
+| N07 | Alter DNS zone/link in lab | Observe public fallback | Alerted or blocked, never fails over silently to public |
+| N08 | Endpoint deleted | App holds stale DNS cache | Fails safely without sending data to wrong destination |
+| N09 | Tenant A IAM principal | Call Tenant B resource | Denied at IAM/application layer |
+| P06 | Cloud audit | Provision/approve endpoint via valid flow | Owner, ticket, resource ID, and logs recorded |
+| N10 | User lacking IAM endpoint permissions | Attempt IaC deployment in lab | Control-plane permission DENY |
+| P07 | Valid TLS client | Connect to managed service with right hostname | Certificate/peer validation PASS |
+| N11 | Endpoint presents wrong TLS certificate | Application connects | Client rejects; hostname verify stays enabled |
+| P08 | Storage/DB private path | Capture flow + API logs | Correlated network/identity/service events |
+| N12 | IPv6 / secondary public path | Attempt access to unauthorized public service | Private-only policy not bypassed |
+| N13 | Cross-tenant / cross-project | Target wrong PSC attachment / Private Link resource | Connection/resource access denied |
+| P09 | DR or region migration | Test new endpoint and DNS | AuthN/AuthZ preserved and no public path exposed |
+| N14 | Direct endpoint IP mismatching hostname | Call bypassing service name | TLS validation never disabled to force success |
 
-### 16.1. Đọc kết quả cho đúng
+### 16.1. Interpreting results accurately
 
-- **DNS private PASS** không đồng nghĩa **service authorization PASS**.
-- **TCP port reachable** không chứng minh **TLS/DB identity** hợp lệ.
-- **TCP timeout** không đủ chứng minh firewall deny nếu service đang lỗi.
-- **Public IP không xuất hiện trong DNS answer** không chứng minh public endpoint đã tắt.
-- **Private Endpoint approved** không chứng minh client dùng endpoint đó.
-- **Cloud control-plane RBAC DENY** không thay data-plane IAM/DB authorization.
+- **Private DNS PASS** does not mean **service authorization PASS**.
+- **TCP port reachable** does not prove **TLS/DB identity** is valid.
+- **TCP timeout** does not prove firewall deny if the target service is down.
+- **Absence of public IP in DNS** does not prove the public endpoint is disabled.
+- **Private Endpoint approved** does not prove the client actually uses it.
+- **Cloud control-plane RBAC DENY** does not replace data-plane IAM/DB authorization.
 
-Mỗi test cần lưu **network source, time, endpoint resource ID, DNS answer, route/flow evidence, principal, service result và policy version** ở mức cần thiết, không để lộ secrets/token.
+Record **network source, timestamp, endpoint resource ID, DNS answer, route/flow evidence, principal, service result, and policy version** per test without leaking secrets/tokens.
 
-## 17. Chẩn đoán sự cố theo từng boundary
+## 17. Troubleshooting by boundary
 
-| Triệu chứng | Nguyên nhân thường gặp | Bằng chứng hữu ích |
+| Symptom | Common cause | Useful evidence |
 |---|---|---|
-| DNS trả public IP ngoài ý định | Private zone link/forwarder thiếu, resolver khác | QNAME, resolver path, private DNS zone và TTL |
-| NXDOMAIN với tên private | Private zone che tên nhưng record thiếu | Zone scope, record set, conditional forwarding |
-| DNS private đúng, TCP timeout | SG/NSG/firewall, route, endpoint approval, service listener | Flow logs, route, endpoint state, listener health |
-| TCP vào được, TLS validation lỗi | SNI/SAN/cert chain, IP-only connection | TLS library logs, certificate metadata |
-| TLS OK nhưng 403/permission denied | IAM/resource policy/DB role hoặc service identity | Service audit và principal context |
-| Một subnet/AZ chạy, subnet khác lỗi | Endpoint placement, SG, subnet policy, DNS/route | Source-specific traces, endpoint ENIs/NICs |
-| On-prem lỗi, cloud VM chạy | DNS conditional forwarding, hybrid route, peering limitation | On-prem DNS result, VPN/ExpressRoute path |
-| Chỉ một cloud project/tenant lỗi | Approval, IAM, endpoint binding khác | Resource IDs, connection status, audit |
-| Service vẫn public reachable | Public network access chưa disable, firewall exceptions | Resource public access config và negative test |
-| Workload bị gián đoạn sau rotation | Endpoint resource replaced, IP cache, service certificate đổi | IaC diff, DNS TTL, SLO, PKI logs |
-| Chi phí tăng đột biến | Endpoint count, data processing, cross-zone traffic | Billing + per-endpoint usage |
-| Private access bật nhưng workload vẫn dùng NAT | Route/DNS chưa trỏ private hoặc service không hỗ trợ | NAT flow, resolver logs, API endpoint target |
+| DNS returns unintended public IP | Missing private zone link/forwarder, different resolver | QNAME, resolver path, private DNS zone, TTL |
+| NXDOMAIN for private name | Private zone masks domain yet lacks record | Zone scope, record sets, conditional forwarding |
+| Private DNS works, TCP times out | SG/NSG/firewall, route, pending approval, listener state | Flow logs, routes, endpoint state, listener health |
+| TCP connects, TLS validation fails | SNI/SAN/cert chain mismatch, raw IP connection | TLS library logs, certificate metadata |
+| TLS OK yet 403 / permission denied | IAM/resource policy/DB role or service identity | Service audit and principal context |
+| One subnet/AZ works, another fails | Endpoint AZ placement, SG, subnet policy, DNS/routes | Source-specific traces, endpoint ENIs/NICs |
+| On-prem fails, cloud VM works | DNS conditional forwarding, hybrid routes, peering limits | On-prem DNS answers, VPN/ExpressRoute path |
+| One cloud project/tenant fails | Differing approvals, IAM, or endpoint bindings | Resource IDs, connection status, audits |
+| Service still publicly reachable | Public network access left on, firewall exceptions | Resource public access settings and negative tests |
+| Workload breaks after rotation | Endpoint replaced, stale IP cache, new service cert | IaC diff, DNS TTL, SLO, PKI logs |
+| Sudden cost spike | Endpoint count, data processing, cross-zone traffic | Billing + per-endpoint usage |
+| Private access enabled yet traffic uses NAT | Routes/DNS not steered privately or unsupported service | NAT flows, resolver logs, API target |
 
-### 17.1. Quy trình khoanh vùng nhanh
+### 17.1. Rapid isolation workflow
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng không gọi được managed service"] --> B{"Endpoint/connection đúng loại & approved?"}
-    B -->|"Không"| P["Kiểm tra loại service, producer ID, IAM/approval"]
-    B -->|"Có"| D{"DNS answer đúng theo source?"}
-    D -->|"Không"| Z["Private zone/link/forwarder/cache"]
-    D -->|"Có"| N{"Network route/flow tới đích đúng?"}
-    N -->|"Không"| R["Routes, subnet SG/NSG/firewall, hybrid reachability"]
-    N -->|"Có"| T{"TLS/peer validation PASS?"}
-    T -->|"Không"| C["Certificate/SAN/SNI/trust"]
-    T -->|"Có"| I["Kiểm tra service IAM/DB AuthZ, quota, app health"]
-    P --> END["Sửa có phê duyệt, regression và monitor"]
+    A["App cannot reach managed service"] --> B{"Is endpoint/connection right type & approved?"}
+    B -->|"No"| P["Check service type, producer ID, IAM/approval"]
+    B -->|"Yes"| D{"Does DNS answer match source?"}
+    D -->|"No"| Z["Private zones/links/forwarders/cache"]
+    D -->|"Yes"| N{"Are network routes/flows reaching destination?"}
+    N -->|"No"| R["Routes, subnet SGs/NSGs/firewalls, hybrid reachability"]
+    N -->|"Yes"| T{"Does TLS/peer validation PASS?"}
+    T -->|"No"| C["Certificate/SAN/SNI/trust store"]
+    T -->|"Yes"| I["Check service IAM/DB AuthZ, quotas, app health"]
+    P --> END["Fix with approval, regression test, and monitor"]
     Z --> END
     R --> END
     C --> END
     I --> END
 ~~~
 
-**Không sửa lỗi kết nối bằng cách bật public access, mở `0.0.0.0/0` hay đặt `verify=false`** mà chưa đánh giá rủi ro và xác định nguyên nhân. Những đường tắt này có thể biến sự cố availability thành sự cố bảo mật.
+**Never troubleshoot connectivity by enabling public access, opening `0.0.0.0/0`, or setting `verify=false`** without risk assessment and root-cause analysis. Such shortcuts turn an availability outage into a security incident.
 
-## 18. Quy trình triển khai private service access có thể kiểm toán
+## 18. Auditable private service access deployment workflow
 
-### Bước 1 — Xác định service và cơ chế hỗ trợ
+### Step 1 — Identify service and supported mechanisms
 
-Ghi service, phiên bản/tier/region, loại private connectivity hỗ trợ trên cloud đó, giới hạn availability/approval và ai quản lý producer. Không chọn "PrivateLink" cho mọi trường hợp chỉ vì tên quen thuộc.
+Document the service, tier/region, supported private connectivity types on that cloud, availability/approval limits, and producer owner. Never pick "PrivateLink" reflexively just for the name.
 
-### Bước 2 — Dựng data flow và threat model
+### Step 2 — Build data flows and threat model
 
-Vẽ workload, VPC/VNet, private endpoint hoặc peering, DNS, hybrid connectivity, firewall, IAM và backend. Đánh dấu **public endpoint** và mọi đường egress thay thế.
+Diagram workloads, VPCs/VNets, private endpoints or peering, DNS, hybrid connectivity, firewalls, IAM, and backends. Highlight the **public endpoint** and any alternate egress paths.
 
-### Bước 3 — Quy hoạch IP, DNS và routing
+### Step 3 — Plan IPs, DNS, and routing
 
-Kiểm tra IPAM, prefix overlap, reserved ranges (đặc biệt PSA khi áp dụng), VPC/VNet links, DNS forwarding, IPv4/IPv6, on-prem source và response route. Xác định phương án DR trước khi tạo DNS record tĩnh.
+Verify IPAM, prefix overlaps, reserved ranges (especially PSA where applicable), VPC/VNet links, DNS forwarding, IPv4/IPv6, on-prem sources, and return routes. Define DR handling before setting static DNS records.
 
-### Bước 4 — Tạo kết nối theo IaC và phê duyệt
+### Step 4 — Provision via IaC and approvals
 
-Tạo endpoint/connection dưới quyền tối thiểu; yêu cầu producer chấp nhận nếu service đòi approval. Đối chiếu resource IDs, target service attachment và endpoint policy, tránh phê duyệt nhầm producer.
+Create endpoints/connections under least privilege; complete producer acceptance when required. Verify resource IDs, target service attachments, and endpoint policies to avoid approving the wrong producer.
 
-### Bước 5 — Áp network restrictions, identity và TLS
+### Step 5 — Apply network restrictions, identity, and TLS
 
-Cho phép chỉ nguồn/cổng cần thiết, hạn chế public network access riêng, xác minh IAM/DB/application role và bật TLS peer verification. Cấu hình audit logging bảo vệ dữ liệu nhạy cảm.
+Allow only necessary sources and ports, restrict public network access separately, verify IAM/DB/app roles, and enforce TLS peer verification. Configure audit logging while protecting sensitive fields.
 
-### Bước 6 — Kiểm thử hai chiều
+### Step 6 — Run bidirectional tests
 
-Positive: workload và principal hợp lệ vào được service. Negative: subnet/tenant/principal không được phép bị từ chối; public endpoint không reachable nếu yêu cầu; không có DNS/NAT fallback; các mạng hybrid và IPv6 có kết quả đúng.
+Positive: authorized workloads and principals succeed. Negative: unauthorized subnets/tenants/principals are denied; public endpoints are unreachable if required; no DNS/NAT fallback occurs; hybrid networks and IPv6 match expectations.
 
-### Bước 7 — Canary rollout và rollback
+### Step 7 — Canary rollout and rollback
 
-Thử một workload hoặc subnet trước. Ghi baseline latency, error rate, API denied rate, DNS, flow logs và billing; xác định tiêu chí rollback. Nếu phải revert DNS/endpoint, tránh tạo đường public fallback trái chính sách.
+Test one workload or subnet first. Capture baseline latency, error rates, API denial rates, DNS, flow logs, and billing; define rollback triggers. If reverting DNS/endpoints, avoid accidentally falling back to an unauthorized public path.
 
-### Bước 8 — Giám sát drift và vòng đời tài nguyên
+### Step 8 — Monitor drift and resource lifecycle
 
-Theo dõi endpoint approvals, private DNS updates, route/SG/NSG/IAM changes, service public access state, chi phí/quota, certificate rotation và region DR. Xóa endpoint không còn dùng theo quy trình owner/retention.
+Monitor endpoint approvals, private DNS changes, route/SG/NSG/IAM edits, service public-access states, costs/quotas, certificate rotations, and regional DR. Decommission unused endpoints through owner/retention processes.
 
-## 19. Bài tập tình huống: Database đã có private endpoint mà vẫn truy cập công khai được
+## 19. Case study: Database has a private endpoint yet remains publicly accessible
 
-**Bối cảnh giả định:** Doanh nghiệp có API `orders-api` chạy trong private subnet `10.90.10.0/24` và một managed database. Họ đã tạo endpoint private có IP `10.90.12.40`. Workload trong subnet app kết nối DB thành công, nhưng bộ giám sát phát hiện database vẫn có public endpoint hoạt động. Một chi nhánh nối VPN cũng không truy cập được DB.
+**Hypothetical scenario:** An enterprise runs `orders-api` in private subnet `10.90.10.0/24` connecting to a managed database. They created a private endpoint at `10.90.12.40`. Workloads in the app subnet connect to the DB cleanly, yet monitoring discovers the database's public endpoint is still active. Meanwhile, a VPN-connected branch cannot reach the DB.
 
-| Quan sát | Câu hỏi cần đặt |
+| Observation | Questions to ask |
 |---|---|
-| Workload trong app subnet phân giải DB thành `10.90.12.40` | Chứng minh được đường/private service và identity nào? |
-| Chi nhánh hỏi DNS trả public IP | Conditional forwarding hoặc DNS private scope đã đúng chưa? |
-| DB public firewall vẫn cho một dải IP rộng | Có vi phạm yêu cầu private-only không? |
-| Một workload khác trong cùng VPC nhưng role không có DB quyền | Network reachability có đồng nghĩa được login DB? |
-| Private endpoint vừa được approve | Approval có chứng minh producer đúng và app traffic thực sự sử dụng nó? |
-| Thêm một service mới vào cloud | Có phải cùng cơ chế private endpoint không, hay cần loại khác? |
+| Workload in app subnet resolves DB to `10.90.12.40` | Which private path/service and identity are actually verified? |
+| Branch DNS query returns public IP | Are conditional forwarding and private DNS scopes configured properly? |
+| DB public firewall still allows a broad IP range | Does this violate the private-only requirement? |
+| Another workload in the same VPC lacks DB role permissions | Does network reachability mean it can log in to the DB? |
+| Private endpoint was just approved | Does approval prove the right producer and live app usage? |
+| Adding a new cloud service later | Does it use the same private endpoint type or a different mechanism? |
 
-### 19.1. Yêu cầu thiết kế
+### 19.1. Design requirements
 
-1. Vẽ ít nhất **năm trust boundaries** từ `orders-api` tới DB, ghi DNS, network route và service authentication.
-2. Phân biệt việc **DNS trả private IP**, **TCP reachability**, **TLS peer identity** và **DB authorization**.
-3. Đề xuất cách làm rõ và loại bỏ public endpoint không được phép **mà không làm hỏng automation hợp lệ**.
-4. Giải thích vì sao VPN nối được vào VPC/VNet nhưng chi nhánh chưa có private DNS/route tới managed service.
-5. Lập tối thiểu ba positive và ba negative tests, gồm public-path test và một IAM/DB deny test.
-6. Nếu chọn AWS, Azure hoặc GCP, xác định **đúng service mechanism** thay vì dùng tên chung "private access".
+1. Map at least **five trust boundaries** from `orders-api` to the DB, labeling DNS, network routes, and service auth.
+2. Distinguish **DNS returning a private IP**, **TCP reachability**, **TLS peer identity**, and **DB authorization**.
+3. Propose how to clarify and remove unauthorized public endpoints **without breaking legitimate automation**.
+4. Explain why a branch has VPN access into the VPC/VNet yet lacks private DNS/routes to the managed service.
+5. Design at least three positive and three negative tests, including a public-path test and an IAM/DB deny test.
+6. If targeting AWS, Azure, or GCP, specify the **exact service mechanism** instead of using generic "private access".
 
-### 19.2. Gợi ý đối chiếu
+### 19.2. Reference solution hints
 
-- **DNS/private IP** chỉ là dấu hiệu đường mong muốn. Phải đối chiếu **endpoint ID/target service, route/flow và service logs** để chứng minh traffic thực.
-- Endpoint được approved **không tự tắt public network access**; cần cập nhật service firewall/public access theo quy trình change và xem các principal hợp lệ từ CI/CD, admin, backup hoặc DR có bị ảnh hưởng không.
-- Chi nhánh cần **hybrid reachability, return path và private DNS forwarding**. Với GCP PSA và một số cơ chế peering, xem giới hạn non-transitive routing; với AWS gateway endpoint, không suy có thể dùng làm destination từ on-prem.
-- Identity vẫn độc lập: principal không có quyền DB không nên login được dù TCP port reachable và TLS hợp lệ.
-- Positive: workload hợp lệ kết nối DB, DNS nội bộ trả đúng, site hybrid được cấp quyền kết nối. Negative: principal không phép bị DB deny, nguồn Internet/public không vào DB, mạng tenant/guest không được phép không vào private endpoint.
-- Khi chọn công nghệ: AWS interface/gateway endpoint **tùy service**; Azure Private Endpoint khác service endpoint; GCP PSC khác PSA/PGA. Luôn xác minh service support và producer ownership.
+- **DNS/private IP** only suggests the intended path. Cross-check **endpoint ID/target service, routes/flows, and service logs** to confirm real traffic.
+- An approved endpoint **does not disable public network access** automatically; update service firewall/public access via change control while verifying impacts on legitimate CI/CD, admin, backup, or DR principals.
+- Branches need **hybrid reachability, return paths, and private DNS forwarding**. With GCP PSA or peering-based setups, account for non-transitive routing limits; with AWS gateway endpoints, do not expect on-prem to target them directly.
+- Identity remains independent: principals lacking DB grants should fail login even when TCP ports are reachable and TLS passes.
+- Positive: authorized workload connects to DB, internal DNS resolves accurately, authorized hybrid site connects. Negative: unauthorized principal denied by DB, public Internet blocked from DB, unauthorized tenant/guest subnet blocked from private endpoint.
+- Mechanism selection: AWS interface vs. gateway endpoints **depend on the service**; Azure Private Endpoint differs from service endpoint; GCP PSC differs from PSA and PGA. Always verify service support and producer ownership.
 
-## 20. Checklist private endpoint và private service access
+## 20. Private endpoint and private service access checklist
 
-- [ ] Đã xác định **cloud, service và loại cơ chế**: AWS interface/gateway endpoint, Azure Private Endpoint/service endpoint, GCP PSC/PSA/PGA.
-- [ ] Phân biệt consumer/producer, network permission, service IAM và application authorization.
-- [ ] Xác định rõ TLS endpoint, DNS FQDN, hostname validation và connection approval.
-- [ ] Kiểm kê account/project/subscription, VPC/VNet, subnet, region/AZ, tenant và resource owner.
-- [ ] Biết endpoint là IP NIC/forwarding rule, route-table target hay private service networking peering tùy công nghệ.
-- [ ] Có IPAM kiểm tra prefix overlap, allocated PSA ranges và các tuyến VPN/on-prem/cloud khác.
-- [ ] Private DNS/link/forwarding được thử từ **mọi nguồn được phép**, không chỉ từ một VM.
-- [ ] Không hardcode endpoint IP nếu DNS/lifecycle có thể thay đổi và service hỗ trợ FQDN chuẩn.
-- [ ] Không mặc định DNS private đồng nghĩa network path hoặc service identity đúng.
-- [ ] Endpoint connection approved đúng producer; service attachment/resource binding được kiểm tra.
-- [ ] Có SG/NSG/VPC firewall/subnet policies phù hợp đúng endpoint loại và đường dữ liệu thật.
-- [ ] Kiểm tra khả năng áp NSG/UDR cho Azure Private Endpoint theo subnet policies, không giả định tự hiệu lực.
-- [ ] Public network access của managed service được tắt/giới hạn riêng khi yêu cầu private-only.
-- [ ] Không để fallback qua public DNS/NAT/Internet egress trái chính sách khi private endpoint lỗi.
-- [ ] IAM/resource policy/DB roles/service account theo least privilege, không dựa duy nhất IP nguồn.
-- [ ] Không bỏ TLS hostname/certificate verification khi chuyển từ public IP sang private IP.
-- [ ] Đã xét hybrid connectivity, peering non-transitivity, return path và consumer reachability.
-- [ ] Đã kiểm thử IPv4/IPv6, dual-stack và các đường public/secondary khi sản phẩm hỗ trợ.
-- [ ] Positive tests cho workload hợp lệ và negative tests cho principal, subnet, tenant, Internet không phép.
-- [ ] Có audit control plane, DNS/flow logs, service API/DB logs và correlation theo resource IDs.
-- [ ] Đánh giá HA/DR, region/AZ, quotas, cost theo thời gian/lưu lượng và khả năng phục hồi.
-- [ ] Mọi endpoint, DNS, IAM, route và public access changes đi qua IaC/review/change ticket.
-- [ ] Đã có rollback không mở lại public path trái yêu cầu và kiểm tra sau failover.
-- [ ] Không kết luận bảo mật chỉ vì private endpoint hiển thị "Available", DNS trả RFC1918 hoặc TCP kết nối thành công.
+- [ ] **Cloud, service, and exact mechanism** identified: AWS interface/gateway endpoint, Azure Private Endpoint/service endpoint, GCP PSC/PSA/PGA.
+- [ ] Consumer/producer, network permissions, service IAM, and application authorization clearly separated.
+- [ ] TLS endpoints, DNS FQDNs, hostname validation, and connection approvals explicitly defined.
+- [ ] Accounts/projects/subscriptions, VPCs/VNets, subnets, regions/AZs, tenants, and resource owners inventoried.
+- [ ] Known whether the endpoint is an IP NIC/forwarding rule, route-table target, or private service networking peering.
+- [ ] IPAM checked for prefix overlaps, allocated PSA ranges, and VPN/on-prem/cloud routes.
+- [ ] Private DNS/links/forwarding tested from **every authorized source**, not just one VM.
+- [ ] Endpoint IPs not hardcoded where DNS/lifecycle can rotate and canonical FQDNs are supported.
+- [ ] Private DNS never equated with valid network paths or service identities.
+- [ ] Endpoint connections approved with the verified producer; service attachments/resource bindings checked.
+- [ ] SGs/NSGs/VPC firewalls/subnet policies match the endpoint mechanism and actual data path.
+- [ ] Azure Private Endpoint NSG/UDR behavior verified against subnet policies rather than assumed.
+- [ ] Managed service public network access disabled/restricted independently when private-only is mandated.
+- [ ] No unauthorized fallback via public DNS/NAT/Internet egress if the private endpoint fails.
+- [ ] IAM/resource policies/DB roles/service accounts follow least privilege, never trusting source IP alone.
+- [ ] TLS hostname/certificate validation retained when switching from public IPs to private IPs.
+- [ ] Hybrid connectivity, peering non-transitivity, return paths, and consumer reachability verified.
+- [ ] IPv4/IPv6, dual-stack, and secondary public paths tested where supported.
+- [ ] Positive tests cover authorized workloads; negative tests verify blocks on unauthorized principals, subnets, tenants, and Internet.
+- [ ] Control-plane audits, DNS/flow logs, and service API/DB logs correlated by resource IDs.
+- [ ] HA/DR, region/AZ placement, quotas, time/volume costs, and recovery tested.
+- [ ] All endpoint, DNS, IAM, route, and public-access edits flow through IaC, reviews, and change tickets.
+- [ ] Rollback plans avoid re-opening forbidden public paths and are validated post-failover.
+- [ ] Security is never declared solely because an endpoint reads "Available", DNS returns RFC 1918, or TCP connects.
 
-**Ghi nhớ:** **Private endpoint và private service access giúp thu hẹp hoặc định hướng đường kết nối tới dịch vụ cloud, không tự cấp quyền sử dụng dịch vụ đó.** Kiến trúc an toàn phải xác minh **đúng cơ chế từng cloud, đúng producer, DNS và routing từ từng nguồn, network policy, IAM/DB authorization, TLS peer identity, public exposure thực tế và khả năng quan sát/khôi phục**. Chỉ khi các lớp này cùng đáp ứng policy, "private" mới trở thành một đặc tính bảo mật có thể kiểm chứng thay vì chỉ là tên của một tài nguyên.
+**Key takeaway:** **Private endpoints and private service access narrow or steer network paths to cloud services; they do not grant permission to use those services.** Secure architecture verifies **each cloud's exact mechanism, the true producer, DNS and routing from every source, network policies, IAM/DB authorization, TLS peer identity, actual public exposure, and observability/recovery**. Only when all of those layers align with policy does "private" become a verifiable security property rather than just a resource name.

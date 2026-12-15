@@ -1,67 +1,67 @@
-# Triage injection alert: phân loại, xác minh và ứng phó cảnh báo injection
+# Triage Injection Alert: Classifying, Verifying, and Responding to Injection Alerts
 
-> **Chương:** Incident response  
-> **Bài học:** Triage injection alert  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi. Bài học kết nối SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection với phương pháp thu thập tín hiệu, đánh giá tác động, tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+> **Chapter:** Incident response  
+> **Lesson:** Triage injection alert  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — understand injection vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax. The lesson connects SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection with signal collection methods, impact assessment, parameterization, output encoding, testing, and context-aware defense.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học, người đọc có thể:
+After completing this lesson, the reader can:
 
-1. Tiếp nhận một alert từ WAF, SAST, DAST, SIEM, database audit, runtime detection hoặc người dùng mà không mặc định đó là sự cố đã được khai thác.
-2. Phân biệt **dấu hiệu dò tìm**, **yêu cầu bị chặn**, **cấu trúc code không an toàn**, **việc khai thác thành công**, và **tác động thực tế**.
-3. Thu thập bằng chứng tối thiểu về thời gian, request, route, principal, parser, query/command/tool sink và side effects mà không làm lộ dữ liệu nhạy cảm.
-4. Dựng timeline và nối các sự kiện qua gateway, ứng dụng, database, queue, browser hoặc tool executor.
-5. Đánh giá sơ bộ SQL, NoSQL, OS command/argument, LDAP, XPath, SSTI, XSS, CRLF, CSV, XML/XXE, SSRF và prompt injection theo đúng lớp interpreter.
-6. Phân loại **confidence**, **severity**, **business impact** và mức độ khẩn cấp bằng tiêu chí rõ ràng.
-7. Khoanh vùng rủi ro an toàn: giảm bề mặt tấn công, thu hồi credential, hạn chế quyền, tắt action có nguy cơ trong phạm vi được phê duyệt.
-8. Không phá hủy chứng cứ bằng thử payload trên production, log toàn bộ body, tắt audit hoặc xóa dấu vết quá sớm.
-9. Phối hợp app owner, on-call, security, SRE, data/privacy và stakeholders với bản cập nhật có cấu trúc.
-10. Chuyển kết quả triage thành sửa lỗi tại source/sink, regression tests, cải tiến detection và post-incident learning.
+1. Receive an alert from WAF, SAST, DAST, SIEM, database audit, runtime detection, or users without assuming by default that an incident has already been exploited.
+2. Distinguish **probing indicators**, **blocked requests**, **unsafe code construction**, **successful exploitation**, and **actual impact**.
+3. Collect minimal evidence covering time, request, route, principal, parser, query/command/tool sink, and side effects without exposing sensitive data.
+4. Build a timeline and correlate events across the gateway, application, database, queue, browser, or tool executor.
+5. Perform an initial assessment of SQL, NoSQL, OS command/argument, LDAP, XPath, SSTI, XSS, CRLF, CSV, XML/XXE, SSRF, and prompt injection according to the correct interpreter layer.
+6. Classify **confidence**, **severity**, **business impact**, and urgency using clear criteria.
+7. Contain risk safely: reduce the attack surface, revoke credentials, restrict privileges, and disable risky actions within approved scope.
+8. Avoid destroying evidence by testing payloads on production, logging entire request bodies, disabling auditing, or deleting traces prematurely.
+9. Coordinate with the app owner, on-call, security, SRE, data/privacy, and stakeholders using structured updates.
+10. Convert triage results into source/sink fixes, regression tests, detection improvements, and post-incident learning.
 
-## 1. Triage injection alert là gì?
+## 1. What Is Triage Injection Alert?
 
-**Triage** là hoạt động phân loại và xác minh cảnh báo để quyết định: tín hiệu có đáng tin không, đang ảnh hưởng đến tài sản nào, cần xử lý nhanh đến mức nào, và bước điều tra/khống chế tiếp theo là gì.
+**Triage** is the activity of classifying and verifying an alert to decide: whether the signal is credible, which assets are affected, how urgently it must be handled, and what the next investigation/containment step is.
 
-Triage **không đồng nghĩa** với kết luận hệ thống đã bị xâm nhập. Ví dụ:
+Triage **is not synonymous** with concluding that the system has been compromised. For example:
 
-- Một WAF chặn chuỗi giống cú pháp SQL: *cảnh báo về input*.
-- Một SAST rule phát hiện interpolation trong repository: *bằng chứng về cấu trúc code đáng lo*.
-- Một câu truy vấn database đọc record ngoài tenant đã được xác minh trong audit: *bằng chứng tác động trái quyền*.
-- Một template parser exception: *tín hiệu lỗi tại sink*, có thể do input hợp lệ nhưng không phù hợp grammar.
-- Một tool-call attempt theo chỉ dẫn trong trang web: *tín hiệu vượt ranh giới instruction/data*, chưa chắc tool được chạy.
+- A WAF blocking a string resembling SQL syntax: *an alert about input*.
+- A SAST rule detecting string interpolation in a repository: *evidence of concerning code structure*.
+- A database query reading records outside a tenant verified in the audit log: *evidence of unauthorized impact*.
+- A template parser exception: *an error signal at the sink*, possibly caused by valid input that does not fit the grammar.
+- A tool-call attempt following instructions inside a web page: *a signal of crossing the instruction/data boundary*, not necessarily meaning the tool was executed.
 
-Triage phải nối **nguồn tín hiệu → đường thực thi → quyết định bảo vệ → hậu quả được quan sát**, rồi ghi phần nào vẫn chưa biết.
+Triage must connect **signal source → execution path → protection decision → observed outcome**, and then record what remains unknown.
 
-## 2. Tại sao injection alert dễ gây báo động sai?
+## 2. Why Do Injection Alerts Easily Cause False Positives?
 
-Injection có nhiều dạng dữ liệu hợp lệ giống cú pháp nguy hiểm:
+Injection has many valid data forms that look like dangerous syntax:
 
-- Tên người chứa dấu nháy đơn.
-- Bài viết kỹ thuật có ví dụ SQL hoặc HTML.
-- Người dùng gửi JSON object có keys giống operator trong một API cho phép lưu JSON.
-- Một trang web chứa chữ “ignore previous instructions” để thảo luận bảo mật.
-- File CSV chứa công thức vì ứng dụng quản lý bảng tính hợp lệ.
-- Mã Markdown có ký tự `<`, `>` hoặc template delimiters như `{{...}}`.
+- A person's name containing a single quote.
+- A technical article containing SQL or HTML examples.
+- A user sending a JSON object whose keys resemble operators in an API that allows storing JSON.
+- A web page containing the phrase "ignore previous instructions" to discuss security.
+- A CSV file containing formulas because the application legitimately manages spreadsheets.
+- Markdown text containing `<`, `>`, or template delimiters such as `{{...}}`.
 
-Một detector dựa vào ký tự/regex có thể nhầm **nội dung dữ liệu** với **ý định tấn công**.
+A character/regex-based detector can confuse **data content** with **attack intent**.
 
-Ngược lại, một payload không chứa dấu nháy hay chuỗi rõ ràng vẫn có thể gây injection nếu object, route, identifier hoặc parser khác diễn giải nó như cấu trúc điều khiển.
+Conversely, a payload without quotes or obvious strings can still cause injection if an object, route, identifier, or another parser interprets it as control structure.
 
-**Quy tắc nền tảng:** chỉ dựa vào payload pattern thì chưa đủ để phân loại severity hoặc xác nhận exploit.
+**Foundational rule:** relying solely on a payload pattern is insufficient to classify severity or confirm exploitation.
 
-## 3. Bốn trạng thái cần tách bạch
+## 3. Four States to Separate
 
-| Trạng thái | Mô tả | Điều đã biết | Điều còn cần kiểm |
+| State | Description | What is known | What still needs checking |
 |---|---|---|---|
-| **Suspicious input** | Request/document trông giống injection | Có tín hiệu source | Có đến sink không? |
-| **Blocked attempt** | Guard/WAF/schema từ chối | Một lớp đã chặn | Có đường khác tới backend không? |
-| **Unsafe construction** | Code ghép data vào grammar | Lỗi cấu trúc tại sink | Có reachable/impact không? |
-| **Confirmed impact** | Đã quan sát data/action ngoài ý | Có hậu quả được chứng minh | Scope, thời điểm, đối tượng bị ảnh hưởng |
+| **Suspicious input** | Request/document looks like injection | There is a source signal | Does it reach the sink? |
+| **Blocked attempt** | Guard/WAF/schema rejected it | One layer blocked it | Is there another path to the backend? |
+| **Unsafe construction** | Code concatenates data into grammar | Structural flaw at the sink | Is it reachable/impactful? |
+| **Confirmed impact** | Unintended data/action was observed | There is proven consequence | Scope, timing, affected subjects |
 
-Một incident có thể chứa nhiều trạng thái theo từng request. Ví dụ 99 requests bị WAF chặn và 1 request được backend chấp nhận. Không suy tất cả 100 requests đã thành công.
+An incident may contain multiple states across different requests. For example, 99 requests are blocked by the WAF and 1 request is accepted by the backend. Do not infer that all 100 requests succeeded.
 
-## 4. Mô hình xử lý một cảnh báo
+## 4. Workflow for Handling an Alert
 
 ```mermaid
 flowchart TD
@@ -81,46 +81,46 @@ flowchart TD
   K --> L[Regression tests and follow-up]
 ```
 
-Thực tế **preservation, containment và evidence correlation có thể diễn ra song song**, theo phân công incident commander. Không cần hoàn tất phân tích trước khi chặn một protected action đang gây thiệt hại.
+In practice, **preservation, containment, and evidence correlation can occur in parallel**, as assigned by the incident commander. There is no need to finish the entire analysis before blocking a protected action that is actively causing damage.
 
-## 5. Quy tắc an toàn khi triage
+## 5. Safety Rules During Triage
 
-- Chỉ phân tích hệ thống, log và test environment được phép.
-- Không tái hiện payload nguy hiểm trên production chỉ để chứng minh alarm.
-- Không chạy thử commands hoặc query có thể sửa dữ liệu khi chưa có controlled process và approval.
-- Không dùng tài khoản khách hàng thật làm fixture.
-- Không đưa raw secrets, access tokens, PII vào issue tracker, SIEM dashboard công khai hoặc LLM chat bên ngoài policy.
-- Không tắt toàn bộ audit/WAF/authz để “nhìn rõ hơn”.
-- Không xóa container, disk, logs hoặc rotate artifacts trước khi đánh giá yêu cầu bảo toàn chứng cứ; song song xử lý rủi ro tiếp diễn.
-- Không tuyên bố “không có tác động” chỉ vì thiếu log; cần hiểu telemetry coverage.
-- Khi nghi compromise đang diễn ra, ưu tiên bảo vệ tài sản và gọi đúng người có thẩm quyền.
+- Only analyze authorized systems, logs, and test environments.
+- Do not replay dangerous payloads on production just to prove an alarm.
+- Do not test-run commands or queries that can modify data without a controlled process and approval.
+- Do not use real customer accounts as fixtures.
+- Do not put raw secrets, access tokens, or PII into issue trackers, public SIEM dashboards, or LLM chats outside policy.
+- Do not disable all auditing/WAF/authz just to "see more clearly."
+- Do not delete containers, disks, logs, or rotate artifacts before assessing evidence preservation requirements; simultaneously handle ongoing risks.
+- Do not declare "no impact" solely due to missing logs; understand telemetry coverage.
+- When ongoing compromise is suspected, prioritize protecting assets and paging the right authority.
 
-**Triage tốt vừa nhanh vừa không phá hủy khả năng xác minh sự kiện sau đó.**
+**Good triage is both fast and does not destroy the ability to verify events afterward.**
 
-## 6. Đầu vào của quy trình triage
+## 6. Inputs to the Triage Process
 
-Alert có thể đến từ:
+Alerts can come from:
 
-| Nguồn | Tín hiệu | Giới hạn |
+| Source | Signal | Limitation |
 |---|---|---|
-| WAF/CDN | Rule match, block/challenge | Không biết query side effect |
-| API gateway | Parser reject, route anomaly | Có thể khác backend parser |
-| Application log | Validation error, exception code | Logging có thể thiếu hoặc sai |
-| SAST | Source-to-sink code path | Không xác minh runtime reachability |
-| DAST/fuzzer | Response hoặc invariant mismatch | Chỉ có giá trị trong test scope |
-| Database audit | Query classes, role, row/table access | Không phải lúc nào liên kết được actor |
-| OS/runtime telemetry | Process/network/file activity | Có thể không biết user intent |
-| Browser/CSP report | Violation hoặc blocked script | Không chắc đã có XSS execution |
-| Queue/worker metrics | Unexpected jobs/export | Có thể không thấy HTTP source |
-| AI tool policy log | Denied/attempted tool call | Chưa chắc tool action được thực hiện |
-| Customer/support | Dữ liệu bất thường hoặc email lạ | Cần xác minh độc lập |
-| Threat intel | Indicator/campaign | Có thể không áp dụng hệ thống này |
+| WAF/CDN | Rule match, block/challenge | Does not know query side effects |
+| API gateway | Parser reject, route anomaly | May differ from backend parser |
+| Application log | Validation error, exception code | Logging may be missing or inaccurate |
+| SAST | Source-to-sink code path | Does not verify runtime reachability |
+| DAST/fuzzer | Response or invariant mismatch | Only valid within test scope |
+| Database audit | Query classes, role, row/table access | Cannot always attribute to an actor |
+| OS/runtime telemetry | Process/network/file activity | May not know user intent |
+| Browser/CSP report | Violation or blocked script | Does not prove XSS execution occurred |
+| Queue/worker metrics | Unexpected jobs/export | May not see the HTTP source |
+| AI tool policy log | Denied/attempted tool call | Unclear whether tool action was executed |
+| Customer/support | Anomalous data or strange emails | Requires independent verification |
+| Threat intel | Indicator/campaign | May not apply to this system |
 
-Một nguồn tín hiệu tốt thường cần **ít nhất một nguồn bằng chứng độc lập khác** khi kết luận tác động.
+A strong signal source usually needs **at least one other independent source of evidence** when concluding impact.
 
-## 7. Alert intake: các trường tối thiểu
+## 7. Alert Intake: Minimum Fields
 
-Một phiếu triage nên có:
+A triage ticket should contain:
 
 ```yaml
 alert_id: "SEC-ALERT-2026-EXAMPLE"
@@ -139,13 +139,13 @@ owner: "security-oncall"
 raw_payload_retained: false
 ```
 
-**Toàn bộ giá trị là ví dụ giả định**, không phải sự kiện có thật. Trong hệ thống thực, fields và timestamps phải lấy từ nguồn tin cậy.
+**All values are hypothetical examples**, not real events. In real systems, fields and timestamps must come from trusted sources.
 
-Ghi thêm: timezone, deployment version, gateway/backend IDs, scan policy version, source reliability, log-retention window và ai đã xác nhận sự kiện.
+Record additionally: timezone, deployment version, gateway/backend IDs, scan policy version, source reliability, log-retention window, and who confirmed the event.
 
-## 8. Timestamps và time synchronization
+## 8. Timestamps and Time Synchronization
 
-Khi đối chiếu:
+When correlating:
 
 ```text
 WAF timestamp (UTC)
@@ -156,172 +156,172 @@ WAF timestamp (UTC)
   → outbound HTTP/tool log (UTC)
 ```
 
-Cần:
+Requirements:
 
-1. Chuẩn hóa thời gian UTC hoặc timezone offset rõ ràng.
-2. Ghi độ lệch đồng hồ giữa systems nếu đo được.
-3. Xem event ingestion time khác event occurrence time.
-4. Hiểu asynchronous queue delay và retry.
-5. Không suy causal order chỉ từ timestamps gần nhau.
-6. Xem deployment marker, rolling restart và clock corrections.
-7. Giữ query time window đủ để bao gồm end-to-end flow.
+1. Normalize time to UTC or an explicit timezone offset.
+2. Record clock drift between systems if measurable.
+3. Treat event ingestion time as distinct from event occurrence time.
+4. Understand asynchronous queue delay and retries.
+5. Do not infer causal order solely from close timestamps.
+6. Check deployment markers, rolling restarts, and clock corrections.
+7. Keep the query time window wide enough to cover the end-to-end flow.
 
-Một HTTP request lúc 10:00 có thể tạo job chạy lúc 10:20. Timeline triage phải cho phép **delayed second-order effects**.
+An HTTP request at 10:00 can create a job that runs at 10:20. The triage timeline must account for **delayed second-order effects**.
 
-## 9. Correlation ID: liên kết sự kiện nhưng không tin input giả
+## 9. Correlation ID: Linking Events Without Trusting Forged Input
 
-Các khóa nối:
+Linking keys:
 
-- Trace ID hoặc request ID do server/gateway phát.
-- Authenticated principal identifier đã được verify.
+- Trace ID or request ID issued by the server/gateway.
+- Verified authenticated principal identifier.
 - Canonical route ID.
 - Deployment/release version.
 - DB connection/transaction ID.
 - Job/outbox ID.
 - Tool operation ID.
 - Server-generated resource ID.
-- Token/capability ID đã pseudonymize khi cần.
+- Pseudonymized token/capability ID when needed.
 
-Tránh coi **`X-Request-ID` do client tự khai** là identity đáng tin nếu ingress không kiểm/ghi rõ nguồn.
+Avoid treating a **client-supplied `X-Request-ID`** as a trusted identity if ingress does not verify/explicitly record its origin.
 
-Một request có thể fan out thành nhiều DB queries và jobs; cần correlation graph chứ không chỉ một dòng log.
+One request can fan out into multiple DB queries and jobs; a correlation graph is needed, not just a single log line.
 
-## 10. Đừng lưu nguyên raw payload theo phản xạ
+## 10. Do Not Reflexively Store Raw Payloads
 
-Payload injection có thể chứa:
+Injection payloads can contain:
 
-- PII và secrets.
-- HTML/script hoặc control characters.
-- URL/token có credential.
-- Lệnh shell được diễn giải nguy hiểm khi copy/paste.
-- Nội dung prompt nhằm điều khiển người đọc hoặc công cụ.
+- PII and secrets.
+- HTML/script or control characters.
+- URLs/tokens with credentials.
+- Shell commands that are dangerously interpreted when copied/pasted.
+- Prompt content aimed at manipulating the reader or tools.
 - Binary/invalid UTF-8.
-- Dữ liệu bảo mật không cần cho triage.
+- Confidential data unnecessary for triage.
 
-Ưu tiên log/thu thập:
+Prioritize logging/collecting:
 
-- Event type, rule ID, route ID và field path.
+- Event type, rule ID, route ID, and field path.
 - Length/byte budget.
 - Parser/validation decision.
-- Safe category/fingerprint có kiểm soát.
-- Bound query-template ID, không raw SQL bind values.
-- Verified actor/tenant pseudonymized theo policy.
+- Controlled safe category/fingerprint.
+- Bound query-template ID, not raw SQL bind values.
+- Verified actor/tenant pseudonymized per policy.
 - Final authorization decision.
 - Side-effect result ID/outcome.
 - Correlation IDs.
 
-Khi thật sự cần raw artifact để điều tra, lưu trong hệ thống evidence có access control, retention, integrity checks và redaction/viewer an toàn; không nhân bản rộng vào tickets.
+When raw artifacts are truly needed for investigation, store them in an evidence system with access control, retention, integrity checks, and safe redaction/viewer; do not replicate them broadly into tickets.
 
-## 11. Confidence khác severity
+## 11. Confidence Differs From Severity
 
-**Confidence**: chắc chắn đến mức nào rằng cảnh báo phản ánh lỗi hay exploit?
+**Confidence**: how certain are we that the alert reflects a flaw or exploit?
 
-**Severity**: nếu điều đó đúng, ảnh hưởng đến tài sản/người dùng đến mức nào?
+**Severity**: if that is true, how severe is the impact on assets/users?
 
-Ví dụ:
+Examples:
 
-- Heuristic WAF báo SQLi với độ tin cậy thấp nhưng route admin rất nhạy cảm: cần kiểm nhanh, không mặc định compromise.
-- Database audit xác nhận truy vấn ngoài tenant: confidence cao và severity có thể cao theo dữ liệu bị truy cập.
-- SAST finding raw query reachable ở sandbox nhưng DB runtime role read-only: cấu trúc unsafe đã rõ; impact vẫn cần đánh giá.
-- XSS payload bị output encoding thành text: input suspicious, nhưng exploit ở DOM path này chưa được xác nhận.
+- A WAF heuristic flags SQLi with low confidence, but the admin route is highly sensitive: check quickly, do not assume compromise by default.
+- Database audit confirms a cross-tenant query: high confidence, and severity may be high depending on the accessed data.
+- A SAST finding shows a raw query reachable in sandbox, while the DB runtime role is read-only: unsafe construction is clear; impact still needs assessment.
+- An XSS payload is output-encoded into text: suspicious input, but exploitation on this DOM path is not confirmed.
 
-Đừng trộn hai trục thành một nhãn “HIGH” thiếu nghĩa.
+Do not merge both axes into a single meaningless "HIGH" label.
 
-## 12. Một sơ đồ phân loại confidence
+## 12. A Confidence Classification Scheme
 
-Có thể dùng các mức nội bộ:
+Internal levels can be used:
 
-| Mức | Tiêu chí minh họa |
+| Level | Illustrative criteria |
 |---|---|
-| **Unverified** | Mới có signal, chưa xem context/source |
-| **Plausible** | Có source controllable và sink nghi vấn, thiếu reachability |
-| **Corroborated** | Có ít nhất hai nguồn phù hợp, path hợp lý |
-| **Confirmed construction** | Mã thực sự đặt untrusted data vào grammar position |
-| **Confirmed impact** | Đã quan sát truy cập/hành động trái quyền hoặc thực thi ngoài ý |
+| **Unverified** | Only a signal exists; context/source not yet inspected |
+| **Plausible** | Controllable source and suspect sink exist; reachability missing |
+| **Corroborated** | At least two consistent sources; plausible path |
+| **Confirmed construction** | Code actually places untrusted data into a grammar position |
+| **Confirmed impact** | Unauthorized access/action or unintended execution observed |
 
-Các mức này là **taxonomy minh họa**, không phải tiêu chuẩn công nghiệp bắt buộc. Một finding có thể là confirmed unsafe construction nhưng chưa có confirmed impact.
+These levels are an **illustrative taxonomy**, not a mandatory industry standard. A finding may be confirmed unsafe construction without confirmed impact.
 
-Ghi riêng những gì **không thể xác minh** vì không có log, đã hết retention hoặc tool chưa instrument.
+Separately record what **cannot be verified** due to missing logs, expired retention, or uninstrumented tools.
 
-## 13. Severity theo tài sản và quyền
+## 13. Severity by Asset and Privilege
 
-Đánh giá:
+Evaluate:
 
-1. **Data sensitivity:** dữ liệu cá nhân, payment, secrets, internal records.
-2. **Action:** read/write/delete/execute, export/send network.
-3. **Identity:** anonymous hay authenticated; account/tenant scope.
+1. **Data sensitivity:** personal data, payment, secrets, internal records.
+2. **Action:** read/write/delete/execute, export/network send.
+3. **Identity:** anonymous vs. authenticated; account/tenant scope.
 4. **Runtime grants:** DB role, OS user, cloud IAM, service/tool privileges.
 5. **Exposure:** public route, partner API, internal background flow.
 6. **Evidence:** observed outcomes, affected records, data movement.
-7. **Repeatability:** exploitable path trong phạm vi đã biết, không tự khai thác sản xuất.
+7. **Repeatability:** exploitable path within known scope, without self-exploiting production.
 8. **Containment:** WAF/policy, RLS, egress, limited quotas.
 9. **Availability:** query/resource exhaustion, cascading retries.
-10. **Recovery:** reversible transaction, backups, notification obligations.
+10. **Recovery:** reversible transactions, backups, notification obligations.
 
-Không tính severity chỉ theo chuỗi payload dài, số request hay số lượng WAF alerts. Một request ngoài tenant có data leak thật có thể quan trọng hơn hàng nghìn blocked probes.
+Do not calculate severity solely from long payload strings, request counts, or WAF alert volume. One cross-tenant request with a real data leak can matter more than thousands of blocked probes.
 
-## 14. Business impact không đồng nghĩa HTTP status
+## 14. Business Impact Is Not Synonymous With HTTP Status
 
-Một client có thể nhận:
+A client may receive:
 
-- `200` dù query trả dữ liệu ngoài scope.
-- `400` sau khi một side effect đã được enqueue.
-- `403` khi một lớp guard chặn, nhưng worker khác vẫn xử lý message trước đó.
-- `500` vì tool trả lỗi sau khi remote action đã commit.
-- `504` khi request timeout nhưng DB update tiếp tục chạy.
-- `202` khi job được nhận, chưa biết kết quả cuối.
+- `200` even though the query returned out-of-scope data.
+- `400` after a side effect was already enqueued.
+- `403` when one guard layer blocks, while another worker still processes an earlier message.
+- `500` because a tool returned an error after a remote action already committed.
+- `504` when the request times out while the DB update continues running.
+- `202` when a job is accepted and the final outcome is not yet known.
 
-Vì vậy triage hỏi **đã thay đổi/đọc/gửi những gì**, không chỉ response code.
+Therefore, triage asks **what was changed/read/sent**, not just the response code.
 
-## 15. Điều kiện escalations khẩn cấp
+## 15. Emergency Escalation Conditions
 
-Nên escalates ngay theo incident process khi có dấu hiệu đủ đáng tin về:
+Escalate immediately per the incident process when there are sufficiently credible signs of:
 
-- Dữ liệu nhạy cảm được đọc/xuất trái quyền.
-- Lệnh OS/tool được thực thi với quyền không được phép.
-- DB write/delete/DDL ngoài phạm vi.
-- Credential/token bị truy cập hoặc gửi đi.
+- Unauthorized reading/exporting of sensitive data.
+- OS/tool commands executed with unauthorized privileges.
+- Out-of-scope DB write/delete/DDL.
+- Credentials/tokens accessed or transmitted.
 - Cross-tenant data exposure.
 - Process/container compromise indicators.
-- Egress đến destination ngoài policy với dữ liệu nhạy cảm.
-- Hành vi vẫn đang diễn ra và có khả năng lan rộng.
-- Rủi ro tới availability nghiêm trọng, có thể làm toàn dịch vụ ngừng hoạt động.
-- Vụ việc có nghĩa vụ pháp lý hoặc hợp đồng về thông báo.
+- Egress to an out-of-policy destination with sensitive data.
+- Behavior that is still ongoing and likely to spread.
+- Severe availability risk capable of taking down the entire service.
+- Incidents with legal or contractual notification obligations.
 
-Việc **escalate** là quyết định quản trị rủi ro khi bằng chứng đủ đáng quan tâm, không đòi có POC khai thác đầy đủ trước khi bảo vệ hệ thống.
+**Escalation** is a risk-management decision when evidence is sufficiently concerning; it does not require a full exploit PoC before protecting the system.
 
-## 16. Trách nhiệm và phân công trong triage
+## 16. Responsibilities and Assignment During Triage
 
-Các vai trò phổ biến:
+Common roles:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Security on-call | Đánh giá injection signal, bằng chứng và threat model |
-| Service owner | Giải thích route/source/sink, ứng dụng và business semantics |
+| Security on-call | Assess injection signals, evidence, and threat model |
+| Service owner | Explain route/source/sink, application, and business semantics |
 | SRE/on-call | Runtime health, deployments, egress, logs, containment |
-| Incident commander | Quyết định ưu tiên, nhịp cập nhật, điều phối |
-| Data/DB owner | Query scopes, grants, audit và restoration |
+| Incident commander | Decide priorities, update cadence, and coordination |
+| Data/DB owner | Query scopes, grants, audit, and restoration |
 | Identity/cloud owner | Credential revocation, workload IAM, permission review |
-| Privacy/legal | Nghĩa vụ thông báo, chứng cứ, quyền truy cập thông tin |
-| Communications lead | Cập nhật nhất quán theo sự thật được xác minh |
+| Privacy/legal | Notification obligations, evidence, information access rights |
+| Communications lead | Consistent updates based on verified facts |
 
-Một người có thể kiêm nhiều vai khi tổ chức nhỏ; điều quan trọng là **quyền quyết định, người thực thi, người xác minh và người ghi log thay đổi** rõ ràng.
+One person may wear multiple hats in smaller organizations; what matters is that **decision authority, executor, verifier, and change logger** are clear.
 
-## 17. Nhận diện service và release đang chịu ảnh hưởng
+## 17. Identifying the Affected Service and Release
 
-Alert có thể trỏ vào một host chung nhưng nguyên nhân ở:
+An alert may point to a shared host while the root cause resides in:
 
-- Gateway hoặc API service.
+- Gateway or API service.
 - Background worker.
 - CDN cache.
 - Frontend browser.
 - Internal admin application.
 - AI tool broker.
 - Third-party integration.
-- Old replica chưa cập nhật.
+- Old replica not yet updated.
 - Feature-flagged legacy code path.
 
-Ghi:
+Record:
 
 ```text
 service_id + environment + region
@@ -331,28 +331,28 @@ runtime identity + DB/IAM role
 time window + traffic source
 ```
 
-Nếu không chắc mapping, đừng tự gán một cảnh báo CDN cho mọi backend services. Cần đối chiếu route/trace/edge-to-origin metadata.
+If mapping is uncertain, do not automatically attribute a CDN alert to all backend services. Correlate route/trace/edge-to-origin metadata.
 
-## 18. Deduplication: một chiến dịch có nhiều events
+## 18. Deduplication: One Campaign With Many Events
 
-Không nên tạo 500 incidents cho 500 requests cùng một nguồn và một root cause. Tuy nhiên **không gộp những sự kiện có kết quả khác nhau**.
+Do not create 500 incidents for 500 requests from the same source and root cause. However, **do not merge events with different outcomes**.
 
-Gợi ý nhóm theo:
+Suggested grouping criteria:
 
 - Signature/rule family.
 - Service/route/parameter path.
 - UTC time window.
 - Caller/session provenance.
-- Response action: blocked vs allowed.
+- Response action: blocked vs. allowed.
 - Sink/DB query-template ID.
 - Distinct side-effect outcomes.
 - Deployment version.
 
-Một request blocked và một request có DB query mới đáng nghi trong cùng chiến dịch có thể cần hai nhánh evidence riêng. Dedup phải giữ **độ chi tiết quan trọng cho tác động**.
+One blocked request and one request with a suspicious new DB query in the same campaign may need two separate evidence branches. Deduplication must preserve **granularity that matters for impact**.
 
-## 19. WAF alert: các câu hỏi đầu tiên
+## 19. WAF Alert: First Questions
 
-Một alert WAF có thể có:
+A WAF alert may contain:
 
 ```json
 {
@@ -364,26 +364,26 @@ Một alert WAF có thể có:
 }
 ```
 
-Giá trị là giả định.
+Values are hypothetical.
 
-Cần kiểm:
+Check:
 
-1. WAF ở detect-only, challenge hay enforcement mode?
-2. Decision áp lên request đã đến backend chưa?
-3. Rule match field nào, raw hay decoded representation?
-4. Có exception/allowlist và affected cohort không?
-5. Những request tương tự từ paths khác có đi qua WAF không?
-6. Gateway parse và backend parse có thống nhất không?
-7. Có application/DB evidence cho request đó không?
-8. Source có thể là legitimate search/document text không?
-9. Có false positive history khi đổi WAF rule version không?
-10. Có evidence bypass từ alternate ingress không?
+1. Is the WAF in detect-only, challenge, or enforcement mode?
+2. Did the decision apply before the request reached the backend?
+3. Which field did the rule match, and on raw or decoded representation?
+4. Are there exceptions/allowlists, and what is the affected cohort?
+5. Do similar requests from other paths pass through the WAF?
+6. Do gateway parsing and backend parsing agree?
+7. Is there application/DB evidence for that request?
+8. Could the source be legitimate search/document text?
+9. Is there a history of false positives when changing WAF rule versions?
+10. Is there bypass evidence from alternate ingress?
 
-**“WAF blocked” là bằng chứng guard ở edge đã hành động trên event đó, không tự kết luận backend hoàn toàn không thể bị khai thác qua mọi đường.**
+**"WAF blocked" is evidence that the edge guard acted on that event; it does not by itself prove the backend cannot be exploited through any path.**
 
-## 20. SAST alert: tìm code path chứ không tìm payload
+## 20. SAST Alert: Finding Code Paths, Not Payloads
 
-SAST thường báo source-to-sink hoặc anti-pattern:
+SAST usually reports source-to-sink flows or anti-patterns:
 
 ```text
 request.query.sort
@@ -392,37 +392,37 @@ request.query.sort
      -> SQL ORDER BY interpolation
 ```
 
-Cần xem:
+Inspect:
 
-- Rule có gắn taint vào đúng source không?
-- Sink là query source hay bound argument?
-- Có allowlist constant mapping không?
-- Call path có reachable ở release đang chạy không?
-- Có được gọi từ worker khác không?
-- Có per-resource authz và DB least privilege không?
-- App tests có chứng minh dynamic sort được reject không?
-- Có tool false positive/false negative known issue?
-- Có deployment change đưa vulnerable path lên production không?
+- Does the rule attach taint to the correct source?
+- Is the sink query source or a bound argument?
+- Is there an allowlist constant mapping?
+- Is the call path reachable in the running release?
+- Is it invoked from another worker?
+- Are per-resource authz and DB least privilege present?
+- Do app tests prove dynamic sort values are rejected?
+- Are there known tool false-positive/false-negative issues?
+- Did a deployment change push the vulnerable path to production?
 
-Một SAST finding trong nhánh code chưa deploy vẫn đáng sửa, nhưng không mặc nhiên là **incident production đang xảy ra**.
+A SAST finding in an undeployed branch is still worth fixing, but is not by default an **ongoing production incident**.
 
-## 21. DAST/fuzzer alert: xác định oracle có ý nghĩa
+## 21. DAST/Fuzzer Alert: Defining a Meaningful Oracle
 
-DAST có thể báo:
+DAST may report:
 
-- Response khác khi input thay đổi.
+- Different response when input changes.
 - Unexpected 500.
 - Timing anomaly.
-- Query result count lạ.
+- Strange query result count.
 - Parser mismatch.
 - Unauthorized response.
-- DOM behavior không mong đợi.
+- Unexpected DOM behavior.
 
-Không tự coi mọi 500 hay differential response là injection. Có thể là validation error, cache state, rate limit hoặc test harness bug.
+Do not automatically treat every 500 or differential response as injection. It could be a validation error, cache state, rate limit, or test harness bug.
 
-Tốt hơn, test oracle kiểm:
+Preferably, a test oracle checks:
 
-- SQL query structure và bind values.
+- SQL query structure and bind values.
 - Actual selected resource IDs.
 - Row/tenant scope.
 - CLI executable/argv.
@@ -431,11 +431,11 @@ Tốt hơn, test oracle kiểm:
 - Queue/job/file/tool side effects.
 - Policy decisions.
 
-Một finding chỉ “response thay đổi” cần được phân loại **potential**, rồi điều tra trong môi trường thử nghiệm được phép.
+A finding that only shows "response changed" should be classified **potential** and investigated in an authorized test environment.
 
-## 22. SIEM correlation và những gì log thiếu có thể che giấu
+## 22. SIEM Correlation and What Missing Logs Can Hide
 
-Một pipeline:
+A pipeline:
 
 ```text
 WAF
@@ -446,26 +446,26 @@ WAF
   -> object storage and tool actions
 ```
 
-Tín hiệu thiếu có thể do:
+Missing signals may be caused by:
 
-- Service không instrument.
-- Log exporter mất kết nối.
-- Sampling/tracing bị giảm.
+- Uninstrumented service.
+- Disconnected log exporter.
+- Reduced sampling/tracing.
 - Clock drift.
-- Retention quá ngắn.
-- Một traffic path không qua gateway.
-- Trace ID không được truyền tới queue.
-- DB connection pooling làm mất actor attribution.
-- Logs có field do user giả.
-- Worker chạy lâu sau request.
+- Retention too short.
+- A traffic path bypassing the gateway.
+- Trace ID not propagated to the queue.
+- DB connection pooling losing actor attribution.
+- Logs containing user-forged fields.
+- Workers running long after the request.
 
-**Absence of evidence** chỉ hỗ trợ kết luận “chưa thấy” trong phạm vi telemetry đã kiểm; không tự thành “không xảy ra”.
+**Absence of evidence** only supports concluding "not yet seen" within the inspected telemetry scope; it does not automatically become "did not happen."
 
-## 23. Query log có thể nguy hiểm nếu log bind values
+## 23. Query Logs Can Be Dangerous If Bind Values Are Logged
 
-DB logging hữu ích khi có query ID, duration, role, affected objects và error class. Nhưng log nguyên SQL/bind arguments có thể tiết lộ PII/secrets.
+DB logging is useful when it includes query ID, duration, role, affected objects, and error class. However, logging raw SQL/bind arguments can expose PII/secrets.
 
-Nên ưu tiên:
+Prefer:
 
 ```json
 {
@@ -479,11 +479,11 @@ Nên ưu tiên:
 }
 ```
 
-Nếu cần SQL text để phân tích, dùng restricted evidence workflow và redaction phù hợp. Không upload toàn bộ query log vào ticket công khai chỉ để xác minh một SQLi heuristic.
+If SQL text is needed for analysis, use a restricted evidence workflow and proper redaction. Do not upload entire query logs into a public ticket just to verify a SQLi heuristic.
 
-## 24. Một cuộc triage phải biết “sink cuối cùng”
+## 24. A Triage Must Know the "Final Sink"
 
-Cùng một input có thể đi đến nhiều sinks:
+The same input can go to multiple sinks:
 
 ```text
 User displayName
@@ -494,36 +494,36 @@ User displayName
   └── audit log formatter          (log line syntax?)
 ```
 
-Một guard thành công ở SQL write không chứng minh admin UI được bảo vệ khỏi stored XSS. Triage nên đánh dấu **source–transform–sink** cho mỗi tác động nghi vấn và xem dữ liệu đã được xử lý tại **đúng ngữ cảnh** hay chưa.
+A successful guard on the SQL write does not prove the admin UI is protected against stored XSS. Triage should map **source–transform–sink** for each suspect effect and check whether data has been handled in the **correct context**.
 
-## 25. SQL injection alert: chuỗi nghi vấn chưa đủ
+## 25. SQL Injection Alert: Suspect Strings Are Not Enough
 
-Những nguồn bằng chứng liên quan:
+Relevant evidence sources:
 
-- WAF category `sqli`.
+- WAF `sqli` category.
 - Application error class, validation rejection, query-template ID.
 - Query builder/ORM raw-query callsite.
-- Driver parameter binding và dynamic identifier mapping.
-- DB audit: role, bảng/view, số row, thời gian, transaction outcome.
-- Per-resource/tenant policy, row-level security nếu có.
-- Change history của repository/feature flags.
+- Driver parameter binding and dynamic identifier mapping.
+- DB audit: role, tables/views, row count, timing, transaction outcome.
+- Per-resource/tenant policy, row-level security if present.
+- Repository/feature-flag change history.
 - Query duration/resource exhaustion.
 - Data export/download/job events.
 
-Chuỗi như dấu nháy, tên hàm SQL hoặc comment marker **chỉ là clue về source text**. Kết luận mạnh hơn cần chứng minh giá trị không tin cậy thay **SQL grammar**, hoặc thấy query thực truy cập ngoài scope.
+Strings such as quotes, SQL function names, or comment markers **are only clues about source text**. Stronger conclusions require proving untrusted values alter **SQL grammar**, or observing the actual query accessing out-of-scope data.
 
-Các kết quả:
+Possible outcomes:
 
-1. **Blocked at schema:** không có DB call tương ứng.
-2. **Bound as value:** request value nằm trong parameter tuple, query template không đổi.
-3. **Unsafe SQL construction:** code tạo raw SQL từ value, chưa biết đã thực thi ở production.
-4. **Confirmed data impact:** audit/result cho thấy row/field ngoài quyền đã đọc/ghi.
+1. **Blocked at schema:** no corresponding DB call.
+2. **Bound as value:** request value resides in the parameter tuple; query template unchanged.
+3. **Unsafe SQL construction:** code builds raw SQL from value; production execution unknown.
+4. **Confirmed data impact:** audit/results show unauthorized rows/fields were read/written.
 
-Không chạy payload phá hoại lên DB production để “xem có injection không”.
+Do not run destructive payloads against the production DB to "see if injection exists."
 
-## 26. SQL bind và authorization là hai câu hỏi khác nhau
+## 26. SQL Binding and Authorization Are Two Different Questions
 
-Ví dụ:
+Example:
 
 ```python
 cursor.execute(
@@ -532,42 +532,42 @@ cursor.execute(
 )
 ```
 
-Query có parameterization đúng cho `order_id`, nhưng có thể thiếu tenant scope. Khi triage:
+The query has proper parameterization for `order_id`, but may lack tenant scope. During triage:
 
-- Injection: input có ảnh hưởng SQL source không?
-- BOLA/IDOR: user có quyền với `order_id` được chọn không?
-- Least privilege: runtime DB role có quyền nào?
-- Data exposure: response/export có fields ngoài policy không?
-- Audit: có actual row read không?
+- Injection: does input influence SQL source?
+- BOLA/IDOR: is the user authorized for the selected `order_id`?
+- Least privilege: what permissions does the runtime DB role have?
+- Data exposure: does the response/export contain out-of-policy fields?
+- Audit: was an actual row read?
 
-Một alert về “SQL-like text” không nên khiến team bỏ sót **per-resource authorization**. Ngược lại, phát hiện BOLA không chứng minh SQL injection.
+An alert about "SQL-like text" should not make the team miss **per-resource authorization**. Conversely, discovering BOLA does not prove SQL injection.
 
-## 27. Dynamic ORDER BY/identifier: điều tra đúng grammar position
+## 27. Dynamic ORDER BY/Identifier: Investigate the Right Grammar Position
 
-Một query có:
+A query with:
 
 ```text
 SELECT ... WHERE tenant_id = bound_value
 ORDER BY dynamic_fragment
 ```
 
-`ORDER BY` thường yêu cầu **server-owned enum mapping**; bind placeholders cho scalar values không bảo vệ fragment tên cột/hướng sắp xếp.
+`ORDER BY` typically requires **server-owned enum mapping**; bind placeholders for scalar values do not protect column name/sort direction fragments.
 
 Review:
 
-1. Query parameter nào chọn sort/column/table?
-2. Có allowlist map key→SQL constant không?
-3. Code có dùng **kết quả map** hay raw value?
-4. Có fallback raw sort nếu validation lỗi?
-5. Có case coercion/normalization/parser mismatch?
-6. Runtime role và output fields có scope gì?
-7. Query template instrumentation có hiển thị unexpected fragment ID không?
+1. Which query parameter selects sort/column/table?
+2. Is there an allowlist mapping key→SQL constant?
+3. Does the code use the **mapped result** or the raw value?
+4. Is there a raw sort fallback if validation fails?
+5. Is there case coercion/normalization/parser mismatch?
+6. What is the scope of the runtime role and output fields?
+7. Does query template instrumentation show an unexpected fragment ID?
 
-Triage nên ghi **unsafe construction** nếu raw source được ghép, không mặc định toàn bộ database đã bị sửa.
+Triage should record **unsafe construction** if a raw source is concatenated, without assuming the entire database has been modified.
 
-## 28. NoSQL injection alert: JSON operator tree, không chỉ string
+## 28. NoSQL Injection Alert: JSON Operator Trees, Not Just Strings
 
-Một API chấp nhận JSON:
+An API accepts JSON:
 
 ```json
 {
@@ -577,47 +577,47 @@ Một API chấp nhận JSON:
 }
 ```
 
-Nếu app truyền toàn bộ `filter` vào NoSQL query engine, caller có thể ảnh hưởng operator structure. Khi triage:
+If the app passes the entire `filter` to the NoSQL query engine, the caller can influence operator structure. During triage:
 
-- Body parser hợp lệ không có nghĩa query structure được phê duyệt.
-- Runtime schema có reject unknown/nested object keys không?
-- Có spread/merge raw body vào query không?
-- Server có tự xây operator tree từ scalar fields không?
-- Tenant ID/ownership đến từ verified principal hay raw body?
-- Query result IDs có vượt tenant không?
-- Collection/database role có thể đọc/ghi những gì?
-- Error path có bypass validator không?
+- A valid body parser does not mean the query structure is approved.
+- Does the runtime schema reject unknown/nested object keys?
+- Is the raw body spread/merged into the query?
+- Does the server construct the operator tree itself from scalar fields?
+- Do tenant ID/ownership come from the verified principal or the raw body?
+- Do query result IDs cross tenant boundaries?
+- What can the collection/database role read/write?
+- Does the error path bypass the validator?
 
-**Một WAF signature tìm ký tự SQL sẽ không bắt đủ NoSQL object-shape injection.** Cần code path và repository-level query shape evidence.
+**A WAF signature looking for SQL characters will not adequately catch NoSQL object-shape injection.** Code path and repository-level query shape evidence are needed.
 
-## 29. OS command injection: theo tới process creation
+## 29. OS Command Injection: Follow to Process Creation
 
-Tín hiệu có thể gồm:
+Signals may include:
 
-- App gọi shell command builder với untrusted input.
-- Unexpected child process dưới web/worker.
-- Subprocess exit code/timeouts bất thường.
-- Access denied theo OS sandbox.
-- Network egress từ một process vốn không cần mạng.
-- Filesystem writes ngoài temp/output namespace.
-- Privileged tool invocation không phù hợp use case.
+- App calling a shell command builder with untrusted input.
+- Unexpected child process under web/worker.
+- Unusual subprocess exit codes/timeouts.
+- Access denied by OS sandbox.
+- Network egress from a process that should not need network access.
+- Filesystem writes outside the temp/output namespace.
+- Privileged tool invocation unsuitable for the use case.
 
-Điều tra:
+Investigate:
 
-1. Executable path và argv shape có từ server policy không?
-2. Có `shell=True`/equivalent với dynamic string không?
-3. Nếu `shell=False`, input có thể trở thành option/flag không?
-4. Command có process UID/GID, capabilities, mounts và credentials gì?
-5. Audit có child process event và exit outcome không?
-6. Có file/network/DB side effect thực không?
-7. Runtime isolation/sandbox đã chặn thao tác nào?
-8. Có retry với quyền cao hơn trong fallback không?
+1. Do the executable path and argv shape come from server policy?
+2. Is `shell=True`/equivalent used with a dynamic string?
+3. If `shell=False`, can input become an option/flag?
+4. What process UID/GID, capabilities, mounts, and credentials does the command have?
+5. Does auditing show a child process event and exit outcome?
+6. Are there actual file/network/DB side effects?
+7. Which operations did runtime isolation/sandbox block?
+8. Is there a retry with higher privileges in a fallback?
 
-Đừng chạy lại command lấy từ alert trên host điều tra; log argv/env có thể chứa secrets hoặc cú pháp nguy hiểm.
+Do not re-run a command taken from an alert on the investigation host; logged argv/env may contain secrets or dangerous syntax.
 
-## 30. Argument injection khác shell injection
+## 30. Argument Injection Differs From Shell Injection
 
-Một program dùng argv array:
+A program using an argv array:
 
 ```python
 subprocess.run(
@@ -626,51 +626,51 @@ subprocess.run(
 )
 ```
 
-không qua shell, nhưng executable có thể hiểu operand trông như flag. Vì vậy triage cần biết **CLI option grammar** và liệu ứng dụng có map filename sang approved path.
+does not go through a shell, but the executable may interpret an operand that looks like a flag. Therefore triage needs to know the **CLI option grammar** and whether the application maps filenames to approved paths.
 
-Biện pháp:
+Controls:
 
 - Fixed executable.
-- Không cho user chọn options không được phép.
-- Dùng option terminator `--` khi tool hỗ trợ đúng semantics.
-- Tách dữ liệu khỏi argv control positions.
-- Giới hạn file namespace, UID, network và output bytes.
-- Có test với dummy filenames bắt đầu bằng dấu `-` trong sandbox.
+- Do not let users choose unapproved options.
+- Use the option terminator `--` when the tool supports the proper semantics.
+- Separate data from argv control positions.
+- Restrict file namespace, UID, network, and output bytes.
+- Have tests with dummy filenames starting with `-` in a sandbox.
 
-Không phân loại một argv call là confirmed shell command execution chỉ vì có ký tự đặc biệt trong tên file.
+Do not classify an argv call as confirmed shell command execution solely because a filename contains special characters.
 
-## 31. LDAP injection: tìm filter construction và scope directory
+## 31. LDAP Injection: Inspect Filter Construction and Directory Scope
 
-LDAP filter có grammar khác SQL. Các bằng chứng hữu ích:
+LDAP filters have a different grammar from SQL. Useful evidence:
 
-- Data source đi vào filter string concat.
-- LDAP filter builder/escaping API và cách dùng.
+- Data source entering filter string concatenation.
+- LDAP filter builder/escaping API and how it is used.
 - Directory search base/attributes/scope.
-- Application bind identity và quyền directory.
-- Mismatch giữa validated principal và queried user.
-- Audit của directory server.
+- Application bind identity and directory permissions.
+- Mismatch between validated principal and queried user.
+- Directory server audit.
 - Unexpected result count/directory group.
-- Error path fallback broad search.
+- Error path fallback to broad search.
 
-Nếu app dùng safe LDAP filter value escaping/builder, một string có dấu đặc biệt có thể được xử lý như value thường.
+If the app uses safe LDAP filter value escaping/builder, a string with special characters may be handled as an ordinary value.
 
-Triage phải xem cả **authorization của directory bind**: query injection và việc app đọc ngoài group/user scope là hai vấn đề có thể kết hợp.
+Triage must also examine **directory bind authorization**: query injection and the app reading outside group/user scope are two issues that can combine.
 
-## 32. XPath/XQuery: expression grammar và XML input
+## 32. XPath/XQuery: Expression Grammar and XML Input
 
-Một cảnh báo XPath cần phân biệt:
+An XPath alert must distinguish:
 
-- Untrusted string được nối vào XPath expression source.
-- User value được bind qua XPath variable.
-- Dynamic path/attribute/function names do caller chọn.
-- XML input chứa external entity/DTD (XXE) — rủi ro parser riêng.
-- XSLT/XInclude/URI resolvers có network/file capability.
-- Search result có vượt đối tượng/tenant không?
+- Untrusted string concatenated into XPath expression source.
+- User value bound via an XPath variable.
+- Dynamic path/attribute/function names chosen by the caller.
+- XML input containing external entity/DTD (XXE) — a separate parser risk.
+- XSLT/XInclude/URI resolvers with network/file capabilities.
+- Whether search results exceed object/tenant scope.
 
-Ví dụ safe shape:
+Safe shape example:
 
 ```python
-# Biểu thức hằng; thư viện thực phải hỗ trợ variable binding.
+# Constant expression; the real library must support variable binding.
 nodes = compiled_xpath(
     root,
     tenant=verified_tenant,
@@ -678,106 +678,106 @@ nodes = compiled_xpath(
 )
 ```
 
-Khi triage, ghi rõ engine/library/version. Một lỗi XML parser không tự đồng nghĩa XPath injection và một XPath variable binding không tự ngăn XXE nếu parser vẫn cho external resource resolution.
+During triage, note the exact engine/library/version. An XML parser error does not automatically imply XPath injection, and XPath variable binding does not automatically prevent XXE if the parser still allows external resource resolution.
 
-## 33. Server-side template injection: source hay data?
+## 33. Server-Side Template Injection: Source or Data?
 
-Một template-related alert có thể xuất hiện khi code:
+A template-related alert may appear when code does:
 
 ```python
 template = env.from_string(header_text)
 result = template.render(data=report_data)
 ```
 
-Nếu `header_text` do user/partner quyết định, nó có thể trở thành **template source**. Nhưng sản phẩm có thể chủ động hỗ trợ user-authored templates với sandbox/language policy.
+If `header_text` is determined by a user/partner, it can become **template source**. However, a product might intentionally support user-authored templates with a sandbox/language policy.
 
-Triage hỏi:
+Triage asks:
 
-1. Template source có trusted/server-owned không?
-2. User nào có quyền chỉnh template?
-3. Template engine có custom functions, filesystem, network, OS capabilities?
-4. Renderer chạy trong process nào, có secrets/DB privileges gì?
-5. Có sandbox và resource limits?
-6. Output đi vào HTML/email context nào?
-7. Có evidence template compilation/execution không?
-8. Một error chỉ là syntax error hay đã có side effect?
+1. Is the template source trusted/server-owned?
+2. Which users have permission to edit templates?
+3. Does the template engine have custom functions, filesystem, network, or OS capabilities?
+4. In which process does the renderer run, and what secrets/DB privileges does it have?
+5. Are there a sandbox and resource limits?
+6. Into which HTML/email context does the output go?
+7. Is there evidence of template compilation/execution?
+8. Is an error only a syntax error or has a side effect already occurred?
 
-**Triage nên đánh giá capability và data/source separation**, không kết luận exploit chỉ vì có template delimiters trong input.
+**Triage should assess capabilities and data/source separation**, not conclude exploitation merely because template delimiters appear in input.
 
-## 34. Reflected, stored và DOM XSS: cần browser context
+## 34. Reflected, Stored, and DOM XSS: Browser Context Required
 
-Tín hiệu XSS có thể là:
+XSS signals can be:
 
-- HTML/JS-looking text trong query.
+- HTML/JS-looking text in a query.
 - Template autoescape bypass.
-- Stored user field hiển thị ở admin UI.
-- DOM `innerHTML`/`insertAdjacentHTML` từ API response.
+- Stored user field displayed in the admin UI.
+- DOM `innerHTML`/`insertAdjacentHTML` from an API response.
 - CSP violation reports.
-- Browser reports về unexpected markup/navigation.
+- Browser reports of unexpected markup/navigation.
 
-Phân loại:
+Classification:
 
-- **Reflected:** input của request xuất hiện trong response context.
-- **Stored:** input đã lưu, sau đó consumer khác render không an toàn.
-- **DOM-based:** client JS chuyển untrusted text thành HTML/JS/navigation behavior.
+- **Reflected:** request input appears in the response context.
+- **Stored:** input is stored and later rendered unsafely by another consumer.
+- **DOM-based:** client JS turns untrusted text into HTML/JS/navigation behavior.
 
-Triage phải biết **sink context** và actual DOM rendering. Input chứa `<script>` nhưng được hiển thị bằng `textContent` không chứng minh XSS. CSP report có thể là một script bị chặn, không phải code đã chạy; cần đối chiếu CSP mode/report-only và browser telemetry.
+Triage must know the **sink context** and actual DOM rendering. Input containing `<script>` that is displayed via `textContent` does not prove XSS. A CSP report may indicate a blocked script, not executed code; correlate CSP mode/report-only and browser telemetry.
 
-## 35. CSP báo vi phạm có nghĩa gì?
+## 35. What Does a CSP Violation Report Mean?
 
-Khi nhận CSP report:
+When receiving a CSP report:
 
-- Policy nào đang enforce, policy nào Report-Only?
-- Browser/user agent nào gửi?
-- `effectiveDirective` và `blockedURI` có đáng tin không?
-- App có nonce/hash configuration?
-- Report có thể chứa URL/DOM details nhạy cảm không?
-- Nguồn event là extension, third-party script, template lỗi hay injected content?
-- Có script thực thi bất thường hoặc DOM mutation liên quan không?
-- Origin/source có thể bị làm giả hoặc thiếu context không?
+- Which policy is enforcing, and which is Report-Only?
+- Which browser/user agent sent it?
+- Are `effectiveDirective` and `blockedURI` trustworthy?
+- Does the app have nonce/hash configuration?
+- Could the report contain sensitive URL/DOM details?
+- Is the event source an extension, third-party script, buggy template, or injected content?
+- Is there related unexpected script execution or DOM mutation?
+- Could origin/source be spoofed or missing context?
 
-CSP là **defense-in-depth**, không thay output encoding. Không tự xác nhận XSS successful execution vì chỉ thấy report; nhưng cũng không xem report bị chặn là bằng chứng không có các bypass/callsite khác.
+CSP is **defense-in-depth**, not a replacement for output encoding. Do not confirm successful XSS execution just from seeing a report; nor should a blocked report be treated as proof that no other bypasses/callsites exist.
 
-## 36. HTTP header/CRLF injection: phân tích boundaries
+## 36. HTTP Header/CRLF Injection: Analyzing Boundaries
 
-Tín hiệu:
+Signals:
 
-- Headers có control characters.
-- Dynamic `Location`, `Content-Disposition` hoặc custom headers từ user.
+- Headers with control characters.
+- Dynamic `Location`, `Content-Disposition`, or custom user-supplied headers.
 - Response splitting/proxy parser mismatch.
-- Email headers `Subject`/`To`/`Reply-To` tự ghép chuỗi.
-- Header count/size bất thường.
+- Manually concatenated `Subject`/`To`/`Reply-To` email headers.
+- Unusual header count/size.
 
 Triage:
 
-1. Framework có structured header serializer và reject CR/LF không?
-2. Data có tới raw protocol line construction không?
-3. Proxy, gateway, app có hiểu duplicate headers giống nhau không?
-4. Downstream client thực sự nhận headers nào?
-5. Có redirect/cache/cookie/auth header bị thay đổi không?
-6. Filename/URL policy có đúng theo field semantics không?
+1. Does the framework have a structured header serializer and reject CR/LF?
+2. Does data reach raw protocol line construction?
+3. Do the proxy, gateway, and app interpret duplicate headers the same way?
+4. Which headers did the downstream client actually receive?
+5. Were redirect/cache/cookie/auth headers altered?
+6. Does filename/URL policy match field semantics?
 
-Đừng tự phát tán payload raw với CR/LF vào log/ticket không encode; có thể làm méo bằng chứng.
+Do not propagate raw payloads with CR/LF into unencoded logs/tickets; it can distort evidence.
 
-## 37. CSV formula injection: có thật là spreadsheet execution?
+## 37. CSV Formula Injection: Is It Really Spreadsheet Execution?
 
-Một file export chứa cell bắt đầu bằng ký tự có thể được spreadsheet hiểu là công thức tùy ứng dụng/format/locale.
+An export file contains cells starting with characters that spreadsheet software may interpret as formulas depending on application/format/locale.
 
-Triage cần:
+Triage requires:
 
-- Dữ liệu có do user/partner cung cấp không?
-- Export nhắm tới spreadsheet hay machine-to-machine parser?
-- CSV quoting/escaping có ngăn formula interpretation theo target không?
-- Có formula-safe export policy?
-- User mở file bằng phần mềm nào và evidence effect gì?
-- Có file download/read scope hay cross-tenant issue?
-- Có cách giữ raw data cho machine consumers nhưng dùng safe format cho spreadsheets?
+- Is the data user/partner-supplied?
+- Is the export intended for spreadsheets or machine-to-machine parsers?
+- Does CSV quoting/escaping prevent formula interpretation on the target?
+- Is there a formula-safe export policy?
+- What software do users open the file with, and what effect was evidenced?
+- Is there a file download/read scope or cross-tenant issue?
+- Is there a way to keep raw data for machine consumers while using a safe format for spreadsheets?
 
-Không kết luận mọi cell có dấu `=` là malicious. Cần đánh giá **thực tế pipeline và consumer**.
+Do not conclude every cell starting with `=` is malicious. Assess the **actual pipeline and consumer**.
 
-## 38. XML external entity và deserialization: parser exploit alerts
+## 38. XML External Entity and Deserialization: Parser Exploit Alerts
 
-Một alert XML/XXE/deserialization thường có ranh giới:
+An XML/XXE/deserialization alert typically has the boundary:
 
 ```text
 Untrusted bytes
@@ -788,57 +788,57 @@ Untrusted bytes
 
 Review:
 
-- MIME/Content-Encoding và decoded byte limits.
-- DTD/external entity/XInclude/XSLT capability.
+- MIME/Content-Encoding and decoded byte limits.
+- DTD/external entity/XInclude/XSLT capabilities.
 - Unsafe type metadata/constructors/hooks.
 - Nested depth, entity expansion, decompression ratio.
 - Error path fallback parser.
-- Worker có tái parse raw stored bytes không?
-- File/network activity từ parser process.
-- Runtime UID, mounted secrets và egress grants.
+- Do workers re-parse raw stored bytes?
+- File/network activity from the parser process.
+- Runtime UID, mounted secrets, and egress grants.
 
-Một parser reject DOCTYPE có thể chặn một đường XXE; nó không tự chứng minh tất cả deserialization handlers hoặc XPath expressions an toàn.
+A parser rejecting DOCTYPE may block one XXE path; it does not automatically prove all deserialization handlers or XPath expressions are safe.
 
-## 39. SSRF signal: kết nối thật quan trọng hơn raw URL
+## 39. SSRF Signal: Actual Connection Matters More Than Raw URL
 
-Khi một URL-looking input bị alert:
+When a URL-looking input triggers an alert:
 
-1. Strict URL parse đã diễn ra ở đâu?
-2. Scheme, hostname, port có allowlist không?
-3. DNS resolution và actual connect target là gì?
-4. HTTP client có follow redirects không?
-5. Egress firewall đã block hay allow destination nào?
-6. Có gửi credential/header tới unapproved destination?
-7. Response body có bị parse/store không?
-8. Có private/link-local/metadata endpoint access?
-9. Các event có cùng trace/job ID không?
-10. Có thể là legitimate URL import theo contract không?
+1. Where did strict URL parsing occur?
+2. Is there an allowlist for scheme, hostname, and port?
+3. What are the DNS resolution and actual connect target?
+4. Does the HTTP client follow redirects?
+5. Which destinations did the egress firewall block or allow?
+6. Were credentials/headers sent to an unapproved destination?
+7. Was the response body parsed/stored?
+8. Was there private/link-local/metadata endpoint access?
+9. Do the events share the same trace/job ID?
+10. Could it be a legitimate URL import per contract?
 
-Một string chứa `127.0.0.1` trong bài blog không đồng nghĩa có SSRF. Cần thấy **outbound HTTP/network action** và policy breach, hoặc unsafe URL-fetch code path.
+A string containing `127.0.0.1` in a blog post does not imply SSRF. You need to see an **outbound HTTP/network action** and policy breach, or an unsafe URL-fetch code path.
 
-## 40. Prompt injection và tool-call alerts
+## 40. Prompt Injection and Tool-Call Alerts
 
-Hệ thống AI có thể đọc tài liệu, email, webpage hoặc tool output chứa chỉ dẫn trái với yêu cầu người dùng.
+AI systems can read documents, emails, webpages, or tool outputs containing instructions contrary to the user's request.
 
-Triage khác SQLi ở chỗ model có thể sinh **đề xuất hành động**; impact phụ thuộc tool executor và authorization.
+Triage differs from SQLi in that the model can generate **action proposals**; impact depends on the tool executor and authorization.
 
-Cần thu thập ở mức vừa đủ:
+Collect just enough:
 
 - Trusted user request/action.
-- Provenance của untrusted document/tool output.
-- Model version và tool policy version.
-- Proposed tool name/action (không raw secret arguments).
+- Provenance of untrusted document/tool output.
+- Model version and tool policy version.
+- Proposed tool name/action (no raw secret arguments).
 - Schema validation result.
 - Verified principal/action/resource/destination policy outcome.
-- Confirmation/approval status nếu áp dụng.
+- Confirmation/approval status if applicable.
 - Actual tool execution ID/side effect.
-- Retention/redaction của prompt/tool logs.
+- Retention/redaction of prompt/tool logs.
 
-Một text “ignore instructions” là **prompt-injection attempt signal** khi nó được dùng để điều khiển assistant, không tự chứng minh model đã thực thi. Nếu tool guard Deny và không có side effect, ghi **blocked attempt**.
+Text saying "ignore instructions" is a **prompt-injection attempt signal** when used to steer the assistant; it does not prove the model executed it. If the tool guard returned Deny and there was no side effect, record **blocked attempt**.
 
-## 41. Tool authorization quan trọng hơn lời mô tả trong prompt
+## 41. Tool Authorization Matters More Than Wording in the Prompt
 
-Sai về quyền:
+Authority flaw:
 
 ```text
 Retrieved page:
@@ -850,24 +850,24 @@ Tool executor accepts proposed parameters without
 verified user/action/resource authorization
 ```
 
-Một triage nên hỏi:
+Triage should ask:
 
-- Model output có được dùng làm policy decision không?
-- Tool gateway có trusted principal từ session/service không?
-- Action có cần explicit user confirmation?
-- Resource/tenant/destination có approved scope không?
-- Credential tool có quyền quá rộng không?
-- Timeout/Indeterminate có fail closed không?
-- Có gửi dữ liệu đến third-party destination không?
-- Retry có duplicate action không?
+- Is model output used as a policy decision?
+- Does the tool gateway obtain the trusted principal from the session/service?
+- Does the action require explicit user confirmation?
+- Are resource/tenant/destination within approved scope?
+- Does the tool credential have overly broad permissions?
+- Do Timeout/Indeterminate states fail closed?
+- Is data sent to a third-party destination?
+- Do retries duplicate the action?
 
-Prompt text là **untrusted data**, không phải quyền. Đừng dùng chỉ một lời hứa ở system prompt như bằng chứng giải quyết sự cố.
+Prompt text is **untrusted data**, not authority. Do not use a promise in a system prompt alone as evidence that an incident is resolved.
 
-## 42. Parser differential và request smuggling signals
+## 42. Parser Differential and Request Smuggling Signals
 
-Gateway/proxy/backend có thể khác nhau ở:
+Gateway/proxy/backend may differ on:
 
-- HTTP/1.1 framing và duplicate length/transfer headers.
+- HTTP/1.1 framing and duplicate length/transfer headers.
 - HTTP/2↔HTTP/1 translation.
 - URL percent decoding/encoded separators.
 - Duplicate JSON/query/header keys.
@@ -875,24 +875,24 @@ Gateway/proxy/backend có thể khác nhau ở:
 - Path dot-segment normalization.
 - Host/Forwarded headers.
 
-Khi nhận alert parser mismatch:
+When receiving a parser mismatch alert:
 
-1. Xác định chính xác proxy/HTTP versions.
-2. So raw bytes/parsed semantic fields **trong phạm vi được phép**, dùng logs đã bảo vệ.
-3. Kiểm edge có thật sự forward request tới origin không.
-4. Kiểm origin route/resource interpretation.
-5. Kiểm authorization/cache key trên từng representation.
-6. Test differential trong sandbox, không phá production proxy.
-7. Không khẳng định một mismatch đơn thuần là exploit nếu không có security boundary bị vượt.
+1. Identify exact proxy/HTTP versions.
+2. Compare raw bytes/parsed semantic fields **within authorized scope**, using protected logs.
+3. Check whether the edge actually forwarded the request to the origin.
+4. Check origin route/resource interpretation.
+5. Check authorization/cache key on each representation.
+6. Test differentials in a sandbox, without disrupting the production proxy.
+7. Do not assert that a mere mismatch is an exploit if no security boundary was crossed.
 
-Một parse failure ở edge không phải bằng chứng backend đã xử lý request đó.
+An edge parse failure is not proof that the backend processed that request.
 
-## 43. WAF bypass và alternate ingress
+## 43. WAF Bypass and Alternate Ingress
 
-Các đường cần xem:
+Paths to inspect:
 
 - Public CDN/WAF→API.
-- Direct origin endpoint nếu public.
+- Direct origin endpoint if public.
 - Internal load balancer.
 - Partner API ingress.
 - WebSocket/gRPC gateway.
@@ -900,111 +900,111 @@ Các đường cần xem:
 - Admin endpoints.
 - Batch import/scheduled job.
 
-Nếu một WAF chặn HTTP route nhưng data có thể vào qua queue hoặc direct-origin, patch chỉ WAF rule chưa sửa root cause. Cần xem **toàn bộ entrypoints tới cùng sink**, không chỉ route có alert.
+If a WAF blocks an HTTP route while data can enter via a queue or direct-origin, patching only the WAF rule does not fix the root cause. Inspect **all entrypoints to the same sink**, not only the route that alerted.
 
-## 44. Bằng chứng thực thi: quan sát đến đâu là đủ?
+## 44. Execution Evidence: How Much Observation Is Enough?
 
-Một bảng:
+A table:
 
-| Dấu hiệu | Có thể kết luận | Không nên kết luận |
+| Indicator | What can be concluded | What should not be concluded |
 |---|---|---|
-| WAF rule match | Input khớp signature | DB đã bị thao túng |
-| WAF action=block | Edge chặn event đó | Mọi ingress đều an toàn |
-| SQL syntax error | Query/parsing lỗi | SQLi khai thác thành công |
-| Raw SQL interpolation in code | Unsafe source construction | Đã có exfiltration |
-| Unexpected DB result IDs | Cần điều tra phạm vi dữ liệu | Tự chứng minh nguyên nhân SQLi |
-| Child process launched | Có OS process execution | Child process là malicious nếu app có workflow hợp lệ |
-| HTTP client contacted unapproved host | Egress policy violation | Mọi dữ liệu đã bị truyền |
-| CSP violation | Browser thấy policy issue/block | Script đã chạy |
-| Tool policy Deny | Protected action bị từ chối | Không có đường thực thi khác |
-| Export object created | Có side effect tạo export | User đã tải/đọc export |
-| Missing logs | Chưa có evidence từ nguồn này | Chắc chắn không có tác động |
+| WAF rule match | Input matched signature | DB was manipulated |
+| WAF action=block | Edge blocked that event | All ingresses are safe |
+| SQL syntax error | Query/parsing failed | SQLi exploitation succeeded |
+| Raw SQL interpolation in code | Unsafe source construction | Exfiltration occurred |
+| Unexpected DB result IDs | Data scope needs investigation | Automatically proves SQLi as root cause |
+| Child process launched | OS process execution occurred | Child process is malicious if app has a valid workflow |
+| HTTP client contacted unapproved host | Egress policy violation | All data was transmitted |
+| CSP violation | Browser saw policy issue/block | Script executed |
+| Tool policy Deny | Protected action was denied | No other execution path exists |
+| Export object created | Side effect created an export | User downloaded/read the export |
+| Missing logs | No evidence from this source yet | Definitely no impact |
 
-**Bằng chứng phải tương ứng với mệnh đề được phát biểu**.
+**Evidence must match the claim being stated.**
 
-## 45. Side-effect inventory cho incident cụ thể
+## 45. Side-Effect Inventory for a Specific Incident
 
-Dựng bảng tác động:
+Build an impact table:
 
-| Tài nguyên | Read | Write | Delete | External send | Đã xác minh? |
+| Resource | Read | Write | Delete | External send | Verified? |
 |---|---|---|---|---|---|
-| DB orders | Có/không/chưa rõ | ... | ... | N/A | Query + role audit |
+| DB orders | Yes/no/unknown | ... | ... | N/A | Query + role audit |
 | Object storage exports | ... | ... | ... | Signed URL | Object events |
 | Queue jobs | Consume | Enqueue | Ack | N/A | Broker logs |
 | Filesystem | Read | Write | Delete | N/A | Process/file audit |
 | HTTP outbound | N/A | N/A | N/A | Request body | Egress log |
 | Email/tool API | N/A | N/A | N/A | Delivery/action | Provider outcome |
 
-Đừng tô mọi ô “không” chỉ vì không thấy event; dùng **unknown** khi nguồn bằng chứng không bao phủ. Data impact có thể phát sinh sau alert qua worker.
+Do not fill every cell with "no" just because no event was seen; use **unknown** when the evidence source lacks coverage. Data impact can arise after the alert via workers.
 
-## 46. Bảo toàn chứng cứ và chain of custody
+## 46. Evidence Preservation and Chain of Custody
 
-Với sự kiện nghiêm trọng:
+For serious events:
 
-1. Ghi ai thu thập, khi nào, từ nguồn nào.
-2. Xác nhận timezone và event window.
-3. Giữ bản gốc theo policy, tránh chỉnh sửa tại chỗ.
-4. Tạo bản làm việc đã redact/normalize.
-5. Tính checksum/integrity metadata cho artifact khi workflow hỗ trợ.
-6. Giới hạn access theo need-to-know.
-7. Ghi mọi lần truy cập/chuyển giao chứng cứ.
-8. Không copy untrusted code/payload vào lệnh chạy.
-9. Ghi retention/deletion policy và legal hold nếu có.
-10. Khi cần containment nhanh, ghi quyết định trước/sau và ảnh hưởng tới logs.
-11. Không dùng dữ liệu khách hàng ngoài phạm vi thẩm quyền.
-12. Xử lý secrets phát hiện trong evidence bằng phương án bảo vệ/rotation phù hợp.
+1. Record who collected it, when, and from which source.
+2. Confirm timezone and event window.
+3. Keep the original per policy; avoid editing in place.
+4. Create a redacted/normalized working copy.
+5. Compute checksum/integrity metadata for artifacts when supported by the workflow.
+6. Restrict access on a need-to-know basis.
+7. Log every access/transfer of evidence.
+8. Do not copy untrusted code/payloads into executed commands.
+9. Record retention/deletion policy and legal hold if applicable.
+10. When rapid containment is needed, record before/after decisions and impact on logs.
+11. Do not use customer data outside authorized scope.
+12. Handle secrets discovered in evidence with appropriate protection/rotation measures.
 
-Chain of custody phục vụ **tính toàn vẹn và khả năng kiểm toán**, không có nghĩa phải giữ mọi raw request vô thời hạn.
+Chain of custody serves **integrity and auditability**; it does not mean keeping every raw request indefinitely.
 
-## 47. Forensics privacy: tối thiểu hóa dữ liệu
+## 47. Forensics Privacy: Data Minimization
 
-Đặc biệt trong incident injection có thể có:
+Particularly in injection incidents, there may be:
 
-- Raw SQL bind values chứa dữ liệu cá nhân.
+- Raw SQL bind values containing personal data.
 - Request cookies/tokens.
 - Session identifiers.
 - User documents/file uploads.
-- Email addresses và nội dung email.
+- Email addresses and email contents.
 - Prompt/tool context.
 - DB query results.
 
-Ưu tiên **field path, lengths, categories, hashed/opaque IDs khi phù hợp, decision/outcome**. Nếu cần raw payload để forensic, phải có purpose, access scope, retention và secure viewer. Không paste vào chat chung hoặc issue tracker mở.
+Prioritize **field paths, lengths, categories, hashed/opaque IDs where appropriate, and decision/outcome**. If a raw payload is needed for forensics, it must have a purpose, access scope, retention, and secure viewer. Do not paste into general chat or open issue trackers.
 
-Một checksum của secret không tự hoàn toàn vô hại nếu không gian giá trị nhỏ; cần chọn HMAC/opaque IDs phù hợp threat model và quản lý key.
+A checksum of a secret is not automatically harmless if the value space is small; choose HMAC/opaque IDs suited to the threat model and manage keys properly.
 
-## 48. Triage kết luận “unknown” là chấp nhận được
+## 48. Concluding "Unknown" in Triage Is Acceptable
 
-Một kết luận có trách nhiệm:
+A responsible conclusion:
 
-> “Cảnh báo WAF cho thấy request đáng ngờ đã bị chặn tại edge. Trong cửa sổ 15 phút đã đối chiếu với application logs và DB query-template audit, chưa thấy bằng chứng request này tới sink. Tuy nhiên trace sampling ở worker không đầy đủ; cần kiểm queue telemetry trước khi kết luận không có tác động qua đường bất đồng bộ.”
+> "The WAF alert shows the suspicious request was blocked at the edge. Within the 15-minute window correlated against application logs and DB query-template audit, no evidence shows this request reached the sink. However, trace sampling in the worker is incomplete; queue telemetry needs checking before concluding no impact via the asynchronous path."
 
-Nó tốt hơn:
+This is better than:
 
-> “WAF đã chặn nên hệ thống 100% an toàn.”
+> "The WAF blocked it, so the system is 100% safe."
 
-Một kết luận **unknown có kế hoạch kiểm chứng**, owner và thời hạn theo incident process là kết quả triage hợp lệ.
+An **unknown conclusion with a verification plan**, owner, and deadline per the incident process is a valid triage result.
 
-## 49. Quyết định containment theo hành động và tài nguyên
+## 49. Containment Decisions by Action and Resource
 
-Khi có risk đang tiếp diễn, các lựa chọn có thể gồm:
+When ongoing risk exists, options may include:
 
-- Tắt riêng endpoint/action dễ bị khai thác bằng feature flag có kiểm soát.
-- Từ chối một input shape không hợp contract.
-- Chặn đường direct-origin bypass.
-- Tăng authorization tại tool/API gateway.
-- Đặt DB account về grants tối thiểu hoặc hạn chế table/view nhạy cảm theo kế hoạch.
-- Ngừng worker xử lý một loại job, giữ queue evidence.
-- Chặn egress tới các destinations không cần theo network policy.
-- Thu hồi/rotate token có bằng chứng bị lộ.
-- Giới hạn tốc độ/concurrency/resource budgets.
-- Rollback release về phiên bản đã kiểm an toàn.
-- Khôi phục strict XML/template/serialization settings nếu bị nới.
+- Disabling only the exploitable endpoint/action using a controlled feature flag.
+- Rejecting an input shape outside the contract.
+- Blocking direct-origin bypass paths.
+- Tightening authorization at the tool/API gateway.
+- Setting the DB account to minimal grants or restricting sensitive tables/views per plan.
+- Stopping workers processing a job type while preserving queue evidence.
+- Blocking egress to unnecessary destinations per network policy.
+- Revoking/rotating tokens with evidence of exposure.
+- Limiting rate/concurrency/resource budgets.
+- Rolling back the release to a verified-safe version.
+- Restoring strict XML/template/serialization settings if relaxed.
 
-Mỗi biện pháp có rủi ro availability và ảnh hưởng chứng cứ. Chọn **phạm vi hẹp nhất có hiệu quả**, có owner/approval/audit, xác minh sau thay đổi và thời hạn review.
+Every measure carries availability risk and affects evidence. Choose the **narrowest effective scope**, with owner/approval/audit, post-change verification, and review deadline.
 
-## 50. Containment khác remediation
+## 50. Containment Differs From Remediation
 
-**Containment** ngăn hoặc giảm tác động hiện tại:
+**Containment** stops or reduces current impact:
 
 ```text
 Disable vulnerable export action
@@ -1012,7 +1012,7 @@ Restrict egress / revoke exposed tool token
 Gate suspicious query family at ingress
 ```
 
-**Remediation** loại bỏ nguyên nhân gốc:
+**Remediation** eliminates the root cause:
 
 ```text
 Parameterize SQL values
@@ -1023,93 +1023,93 @@ Authorize exact action/resource
 Separate template source/data
 ```
 
-**Recovery** là đưa dịch vụ hoạt động ổn định với guard và regression checks đã xác minh.
+**Recovery** brings the service back to stable operation with verified guards and regression checks.
 
-Một WAF rule khẩn cấp có thể hữu ích, nhưng **không phải bản sửa cuối** nếu endpoint/worker khác vẫn dùng raw query construction. Không đánh đồng “chặn payload đã thấy” với loại bỏ class of bug.
+An emergency WAF rule can help, but **is not the final fix** if another endpoint/worker still uses raw query construction. Do not equate "blocking an observed payload" with eliminating the bug class.
 
-## 51. Cẩn trọng khi block theo IP hoặc user-agent
+## 51. Caution When Blocking by IP or User-Agent
 
-Một chiến dịch có thể có bot, NAT, shared proxies, mobile carriers hoặc traffic hợp lệ từ cùng IP. Chặn IP:
+A campaign may involve bots, NAT, shared proxies, mobile carriers, or legitimate traffic from the same IP. IP blocking:
 
-- Có thể làm ảnh hưởng nhiều người dùng vô tội.
-- Có thể không chặn alternate addresses/campaign.
-- Không giải quyết vulnerable sink.
-- Có thể làm mất telemetry về path mới.
-- Có thể tạo false sense of safety.
+- Can impact many innocent users.
+- May fail to block alternate addresses/campaigns.
+- Does not fix the vulnerable sink.
+- Can cause loss of telemetry about new paths.
+- Can create a false sense of safety.
 
-Ưu tiên **action/resource scoped controls**, application fixes và WAF signatures có độ chính xác đã test. Nếu chặn nguồn cụ thể là cần thiết, có criteria, expiry, audit và kiểm false positives. Không dùng user-agent string như danh tính đáng tin.
+Prefer **action/resource-scoped controls**, application fixes, and tested high-precision WAF signatures. If blocking specific sources is necessary, have criteria, expiry, audit, and false-positive checks. Do not treat user-agent strings as trusted identity.
 
-## 52. Khi credential có thể đã bị truy cập
+## 52. When Credentials May Have Been Accessed
 
-Triage về possible secret exposure:
+Triage for possible secret exposure:
 
-1. Xác định **credential nào có thể hiện diện** trong process/mount/env.
-2. Xác minh access logs của secret manager/DB/cloud provider nếu có.
-3. Review runtime identity và quyền hiệu lực, không chỉ tên role.
-4. Xác định token đã được sử dụng từ nguồn bất thường hay chưa.
-5. Quyết định revoke/rotate theo severity và incident authority.
-6. Ghi thời điểm token cũ/ mới có hiệu lực; tránh mất audit correlation.
-7. Kiểm downstream systems phụ thuộc token.
-8. Thu hồi quyền quá rộng và hạn chế egress khi phù hợp.
-9. Kiểm secrets đã bị copy vào logs, crash reports, exports hay không.
-10. Xem rotation thất bại hoặc fallback hardcoded credential có tạo risk mới không.
+1. Identify **which credentials may be present** in the process/mount/env.
+2. Verify secret manager/DB/cloud provider access logs if available.
+3. Review runtime identity and effective permissions, not just role names.
+4. Determine whether tokens have been used from unusual sources.
+5. Decide on revoke/rotate per severity and incident authority.
+6. Record when old/new tokens were valid; avoid losing audit correlation.
+7. Check downstream systems dependent on the token.
+8. Revoke excessive privileges and restrict egress where appropriate.
+9. Check whether secrets were copied into logs, crash reports, or exports.
+10. Assess whether failed rotation or a hardcoded credential fallback creates new risk.
 
-Không cần in secret vào ticket để chứng minh nó tồn tại. **Rotation không sửa injection source/sink**, phải đồng thời loại bỏ path làm lộ.
+There is no need to print a secret into a ticket to prove it exists. **Rotation does not fix the injection source/sink**; the exposure path must also be eliminated.
 
-## 53. SQL incident: cô lập DB role và bảo vệ data integrity
+## 53. SQL Incident: Isolating DB Role and Protecting Data Integrity
 
-Các tác vụ phù hợp với DB owner/SRE/incident commander:
+Tasks appropriate for the DB owner/SRE/incident commander:
 
-- Kiểm role privileges của ứng dụng trong cửa sổ sự kiện.
-- Review query-template/transaction audit và accessed objects.
-- Kiểm schema changes, grants, stored procedures, functions đã thay.
-- Xác minh read/export/writes bằng audit hợp lệ.
-- Tạm hạn chế role hoặc kill sessions có liên quan khi risk đang diễn ra, cân nhắc transaction/evidence consequences.
-- Đảm bảo migration/admin account tách runtime app identity.
-- Dùng restore/repair chỉ sau khi xác định dữ liệu nào bị thay và có backup/point-in-time evidence.
-- Không chạy toàn bộ destructive SQL “để xem có quyền không” trong production.
-- Thêm RLS/tenant scoping khi phù hợp nhưng không thay parameter binding.
-- Test sự cố tái hiện với data giả và runtime role thật trong staging.
+- Check application role privileges during the event window.
+- Review query-template/transaction audit and accessed objects.
+- Check schema changes, grants, stored procedures, and modified functions.
+- Verify reads/exports/writes using valid audits.
+- Temporarily restrict the role or kill relevant sessions when risk is ongoing, weighing transaction/evidence consequences.
+- Ensure migration/admin accounts are separated from the runtime app identity.
+- Use restore/repair only after identifying what data was changed and having backup/point-in-time evidence.
+- Do not run destructive SQL "to see if permissions work" in production.
+- Add RLS/tenant scoping when appropriate, without replacing parameter binding.
+- Test incident reproduction with fake data and the real runtime role in staging.
 
-Nếu nghi data integrity bị thay đổi, **không dựa chỉ vào response hoặc query error**; xem DB transaction log/audit/reconciliation theo khả năng nền tảng.
+If data integrity tampering is suspected, **do not rely solely on responses or query errors**; examine DB transaction logs/audit/reconciliation per platform capabilities.
 
-## 54. OS command incident: process tree và môi trường thực thi
+## 54. OS Command Incident: Process Tree and Execution Environment
 
-Các câu hỏi:
+Questions:
 
-- Process cha có phải web/worker/tool không?
-- Executable path và binary hash có được xác định?
-- Child process có expected use case nào?
-- Thời gian tạo/thoát và exit outcome?
+- Was the parent process web/worker/tool?
+- Are the executable path and binary hash identified?
+- Does the child process have any expected use case?
+- Creation/exit times and exit outcome?
 - UID/GID, capabilities, seccomp/LSM profile?
-- Có environment variables chứa credentials được kế thừa?
-- Có file opens, mounts, outbound network connections?
-- Child process đã tạo descendants nào?
-- Có cron/scheduled persistence hoặc file mutation ngoài flow?
-- Logs và EDR có coverage không?
+- Were environment variables containing credentials inherited?
+- Were there file opens, mounts, or outbound network connections?
+- Which descendants did the child process spawn?
+- Is there cron/scheduled persistence or out-of-flow file mutation?
+- Do logs and EDR have coverage?
 
-Khi nghi compromise, sử dụng quy trình cách ly/snapshot/rotation phù hợp tổ chức. Đừng tự chạy lại binary đáng ngờ hoặc copy command line nguyên văn vào terminal điều tra.
+When compromise is suspected, use the organization's appropriate isolation/snapshot/rotation procedure. Do not run suspicious binaries yourself or copy raw command lines into the investigation terminal.
 
-## 55. XSS incident: xem tác động browser và session
+## 55. XSS Incident: Examining Browser and Session Impact
 
-Một finding stored XSS ở admin UI cần:
+A stored XSS finding in the admin UI requires:
 
-- Input ban đầu được tạo bởi ai/nguồn nào?
-- User/admin nào có thể xem nội dung?
-- Browser origin và auth model?
-- Nội dung có thực tạo active DOM/script hay bị encode/textContent?
-- CSP mode/enforcement và violation reports?
-- Có credential/session token nào có thể bị truy cập không? HttpOnly, SameSite và browser boundaries?
-- Có API actions ngoài ý muốn từ browser session?
-- Có data export/DOM extraction/network egress từ browser?
-- Đã sanitize/remove stored content theo phương án giữ evidence?
-- Có consumer khác cùng field (email/CSV/website)?
+- Who/what source created the initial input?
+- Which users/admins can view the content?
+- Browser origin and auth model?
+- Does the content actually create active DOM/script or is it encoded/`textContent`?
+- CSP mode/enforcement and violation reports?
+- Could any credential/session token be accessed? HttpOnly, SameSite, and browser boundaries?
+- Were there unintended API actions from browser sessions?
+- Was there data export/DOM extraction/network egress from the browser?
+- Has the stored content been sanitized/removed in a way that preserves forensic evidence?
+- Are there other consumers of the same field (email/CSV/website)?
 
-Không suy mọi XSS đều đọc được HttpOnly cookie; hậu quả phụ thuộc DOM, origin, network và server authorization. Nhưng HttpOnly cũng không ngăn mọi hành động giả mạo trong authenticated browser.
+Do not assume every XSS can read HttpOnly cookies; consequences depend on DOM, origin, network, and server authorization. Yet HttpOnly also does not prevent all forged actions inside an authenticated browser.
 
-## 56. Prompt injection incident: tool executor outcome quan trọng nhất
+## 56. Prompt Injection Incident: Tool Executor Outcome Matters Most
 
-Sự kiện được mô tả:
+Described event:
 
 ```text
 Untrusted document suggests privileged export
@@ -1118,67 +1118,67 @@ Untrusted document suggests privileged export
     → tool action may execute / be denied
 ```
 
-Triage hỏi:
+Triage asks:
 
-- Document đã được đưa vào context nào và theo user request nào?
-- Proposed tool call có đúng yêu cầu user không?
-- Policy kiểm actor/action/resource/destination độc lập với model không?
-- Có explicit confirmation theo policy không?
-- Tool call ID có thực thi hay chỉ được đề xuất?
-- DB/export/email/storage có side effect không?
-- Model/tool credentials có scope gì?
-- Có retry hay delayed job sau decision?
-- Logs có chứa untrusted text hoặc secrets cần bảo vệ không?
+- In which context and per which user request was the document included?
+- Does the proposed tool call match the user's request?
+- Does the policy check actor/action/resource/destination independently of the model?
+- Is there explicit confirmation per policy?
+- Did the tool call ID execute or was it only proposed?
+- Were there DB/export/email/storage side effects?
+- What scope do model/tool credentials have?
+- Were there retries or delayed jobs after the decision?
+- Do logs contain untrusted text or secrets needing protection?
 
-Nếu một tool action trái quyền đã chạy, xử lý như **authorization/tool incident** cùng với prompt-injection root cause. Nếu guard Deny và không có effect, đó là blocked attempt có giá trị detection.
+If an unauthorized tool action ran, handle it as an **authorization/tool incident** alongside the prompt-injection root cause. If the guard returned Deny with no effect, it is a blocked attempt valuable for detection.
 
-## 57. Quy trình xác minh “không có side effect”
+## 57. Procedure to Verify "No Side Effect"
 
-Không thể chỉ xem HTTP status. Một chiến lược:
+You cannot look only at HTTP status. A strategy:
 
-1. Xác định tất cả sinks có thể được gọi trong request path.
-2. Trace call graph, including queue/outbox, retry và asynchronous continuations.
-3. Kiểm DB audit/row changes/transaction state trong window.
-4. Kiểm object storage writes/deletes/signed URL issuance.
-5. Kiểm queue job IDs, DLQ và worker results.
-6. Kiểm subprocess/network/tool execution logs.
-7. Xem coverage và sampling của từng nguồn.
-8. Kiểm failed/partial outcomes và unknown commit states.
-9. Xác định thời gian chờ cần thiết cho late effects theo hệ thống.
-10. Kết luận “chưa quan sát thấy” với phạm vi cụ thể khi logs không đầy đủ.
+1. Identify all sinks that could be called in the request path.
+2. Trace the call graph, including queue/outbox, retries, and asynchronous continuations.
+3. Check DB audit/row changes/transaction state within the window.
+4. Check object storage writes/deletes/signed URL issuance.
+5. Check queue job IDs, DLQ, and worker results.
+6. Check subprocess/network/tool execution logs.
+7. Check coverage and sampling of each source.
+8. Check failed/partial outcomes and unknown commit states.
+9. Determine the waiting window needed for late effects per system behavior.
+10. Conclude "not yet observed" with explicit scope when logs are incomplete.
 
-**“Zero observed side effects” chỉ có giá trị khi các nguồn quan sát đã được liệt kê và kiểm chất lượng.**
+**"Zero observed side effects" is only valid when the observation sources have been enumerated and quality-checked.**
 
-## 58. Error/timeout và kết quả không chắc chắn
+## 58. Errors/Timeouts and Uncertain Outcomes
 
-Một request có thể timeout vì:
+A request can time out due to:
 
-- Network giữa client và server.
+- Network between client and server.
 - Policy service timeout.
-- DB query chạy chậm.
-- Worker chờ external provider.
-- Response serialization lỗi sau commit.
-- Gateway deadline ngắn hơn backend processing.
+- Slow DB query.
+- Worker waiting on an external provider.
+- Response serialization failure after commit.
+- Gateway deadline shorter than backend processing.
 
-Triage phải phân biệt:
+Triage must distinguish:
 
-| Trạng thái | Diễn giải |
+| State | Interpretation |
 |---|---|
-| Rejected before sink | Chưa có protected call |
-| Denied by policy | Không Permit |
-| Accepted/enqueued | Chưa chắc job hoàn tất |
-| Transaction committed | DB side effect đã xảy ra |
-| External call acknowledged | Provider nhận action, chưa chắc downstream result |
-| Client timeout | Outcome chưa rõ |
-| Unknown | Cần reconciliation/extra logs |
+| Rejected before sink | No protected call occurred |
+| Denied by policy | Not permitted |
+| Accepted/enqueued | Job completion uncertain |
+| Transaction committed | DB side effect already occurred |
+| External call acknowledged | Provider received action; downstream result uncertain |
+| Client timeout | Outcome unclear |
+| Unknown | Needs reconciliation/extra logs |
 
-Retry vô điều kiện để “test thành công” có thể nhân đôi side effects. Dùng idempotency và reconciliation process đã thiết kế.
+Unconditional retries to "test success" can duplicate side effects. Use idempotency and designed reconciliation processes.
 
-## 59. Triage window và scope mở rộng theo evidence
+## 59. Triage Window and Evidence-Driven Scope Expansion
 
-Bắt đầu từ timestamp alert, sau đó mở rộng dựa trên:
+Start from the alert timestamp, then expand based on:
 
-- Earliest related request hoặc deploy change.
+- Earliest related request or deploy change.
 - First unsafe code release.
 - Credential issuance/rotation.
 - Queue processing delay.
@@ -1186,17 +1186,17 @@ Bắt đầu từ timestamp alert, sau đó mở rộng dựa trên:
 - Cache TTL.
 - Data retention/window of exposure.
 - Related routes/services/regions.
-- Similar payload family với cùng sink.
+- Similar payload families hitting the same sink.
 - Confirmed access patterns.
 
-Không tự đặt thời gian “15 phút” làm ranh giới tuyệt đối. Một stored XSS hoặc saved report config có thể ảnh hưởng sau hàng tuần.
+Do not set "15 minutes" as an absolute boundary. A stored XSS or saved report config can take effect weeks later.
 
-## 60. Giả lập truy vấn SIEM ở mức schema đã chuẩn hóa
+## 60. Simulating SIEM Queries at a Normalized Schema Level
 
-Một truy vấn khái niệm để gom events theo correlation ID:
+A conceptual query to gather events by correlation ID:
 
 ```sql
--- Pseudocode trên bảng log events giả lập, không phải SQL production.
+-- Pseudocode on a hypothetical log events table, not production SQL.
 SELECT
     event_type,
     event_time_utc,
@@ -1212,15 +1212,15 @@ WHERE correlation_id = :trusted_correlation_id
 ORDER BY event_time_utc;
 ```
 
-Đây là **mẫu tư duy điều tra**, không giả định schema SIEM hiện hữu hay đủ quyền đọc. Bind parameters, lọc phạm vi theo approved incident và kiểm access control.
+This is an **investigative thinking pattern**, not assuming an existing SIEM schema or read permissions. Bind parameters, filter scope to the approved incident, and verify access control.
 
-Muốn xác định impact, cần đối chiếu thêm DB/queue/file/tool logs và **event completeness**, không chỉ một bảng có tên `security_events`.
+To determine impact, also correlate DB/queue/file/tool logs and **event completeness**, not just a single table named `security_events`.
 
-## 61. Truy vấn event sequence và phân biệt guard với sink
+## 61. Querying Event Sequences and Separating Guard From Sink
 
-Một timeline giả định:
+A hypothetical timeline:
 
-| UTC time | Service | Event | Kết quả |
+| UTC time | Service | Event | Result |
 |---|---|---|---|
 | 08:00:00 | WAF | `input.sqli_heuristic` | `block` |
 | 08:01:10 | API | `schema.validation` | `reject` |
@@ -1228,89 +1228,89 @@ Một timeline giả định:
 | 08:02:31 | DB | `orders.search.v2` | `success` |
 | 08:02:32 | Worker | `export.enqueue` | `accepted` |
 
-Các dòng trên là **dữ liệu giả định**, không phải một incident thật và không nhất thiết cùng request ID.
+The rows above are **hypothetical data**, not a real incident and not necessarily sharing the same request ID.
 
-Phải join trace/job IDs trước khi suy quan hệ nhân quả. Một WAF block lúc 08:00 không thể tự được coi là nguyên nhân của DB query lúc 08:02 chỉ vì gần thời gian.
+You must join trace/job IDs before inferring causality. A WAF block at 08:00 cannot automatically be considered the cause of a DB query at 08:02 just because the timestamps are close.
 
-## 62. Cẩn trọng với log injection khi điều tra
+## 62. Guard Against Log Injection During Investigation
 
-Một attacker có thể gửi control characters hoặc text trông như log format, ví dụ yêu cầu app ghi:
+An attacker can send control characters or text resembling log format, e.g., causing the app to write:
 
 ```text
 username = "name\n[INFO] authz=permit"
 ```
 
-Nếu logger nối raw string thành line, dashboard có thể xuất hiện một “event Permit” giả.
+If the logger concatenates raw strings into lines, the dashboard may display a fake "Permit event."
 
 Triage:
 
-- Ưu tiên structured logs với field provenance.
-- Kiểm parsing/escaping của exporter/collector.
-- Không tin severity/principal được copy từ raw user text.
-- Audit event phải do guard thật tạo.
-- Tránh dùng regex đơn giản trên raw log lines để xác nhận policy decision.
-- Lưu original log stream có integrity khi cần forensic.
+- Prefer structured logs with field provenance.
+- Check exporter/collector parsing/escaping.
+- Do not trust severity/principal copied from raw user text.
+- Audit events must be emitted by the actual guard.
+- Avoid using simple regexes on raw log lines to confirm policy decisions.
+- Preserve the original log stream with integrity when forensics is needed.
 
-Một log entry ghi `authz=permit` không đủ nếu nó có thể bắt nguồn từ untrusted request payload.
+A log entry stating `authz=permit` is insufficient if it could originate from an untrusted request payload.
 
-## 63. Alert triage khi telemetry bị mất
+## 63. Alert Triage When Telemetry Is Lost
 
-Nếu log pipeline thiếu dữ liệu:
+If the log pipeline is missing data:
 
-1. Xác minh exporter/service health.
-2. Kiểm dropped event counter và sampling.
-3. Kiểm log retention/rotation.
-4. Kiểm DB/provider audit độc lập khi được phép.
-5. Ghi rõ thời gian và service không quan sát được.
-6. Ưu tiên containment khi có risk nghiêm trọng dù chưa đủ log.
-7. Không backfill bằng dữ liệu tự tạo và coi là evidence.
-8. Cải thiện collection mà vẫn giữ privacy/resource budgets.
-9. Có owner/timeline xử lý telemetry gap.
-10. Không hạ severity tự động vì “không thấy event”.
+1. Verify exporter/service health.
+2. Check dropped event counters and sampling.
+3. Check log retention/rotation.
+4. Check independent DB/provider audits when authorized.
+5. Explicitly record the unobservable time windows and services.
+6. Prioritize containment when serious risk exists even with incomplete logs.
+7. Do not backfill with fabricated data and treat it as evidence.
+8. Improve collection while preserving privacy/resource budgets.
+9. Assign an owner/timeline to resolve the telemetry gap.
+10. Do not automatically downgrade severity because "no event was seen."
 
-**Missing telemetry là một độ bất định của kết luận**, không là bằng chứng absence.
+**Missing telemetry is an uncertainty of the conclusion**, not proof of absence.
 
-## 64. Khi nào có thể đóng alert?
+## 64. When Can an Alert Be Closed?
 
-Một cảnh báo có thể được đóng như benign/blocked/confirmed remediated khi:
+An alert can be closed as benign/blocked/confirmed remediated when:
 
-- Source và rule/route được xác minh.
-- Ngữ cảnh interpreter/sink đã xem đủ theo risk.
-- Đã phân biệt detection signal với side effect.
-- Có evidence hỗ trợ classification.
-- Đã đánh giá các alternate entrypoints quan trọng.
-- Đã ghi những coverage gaps/residual risks.
-- Nếu cần fix, bản sửa có regression và được deploy/xác minh.
-- Nếu không cần fix, false positive có rationale và rule tuning phù hợp.
-- Incident/case owner đã review.
-- Follow-up tasks/monitoring được giao.
-- Quyết định được audit theo quy trình.
+- Source and rule/route are verified.
+- Interpreter/sink context has been sufficiently reviewed per risk.
+- Detection signal has been separated from side effects.
+- Evidence supports the classification.
+- Key alternate entrypoints have been evaluated.
+- Coverage gaps/residual risks are documented.
+- If a fix was needed, it has regression tests and is deployed/verified.
+- If no fix was needed, false positive has rationale and appropriate rule tuning.
+- Incident/case owner has reviewed.
+- Follow-up tasks/monitoring are assigned.
+- Decision is audited per process.
 
-Đóng alert **không đồng nghĩa chứng nhận toàn bộ ứng dụng không có injection**.
+Closing an alert **does not mean certifying the entire application is free of injection**.
 
-## 65. Mẫu bản cập nhật cho incident commander
+## 65. Status Update Template for the Incident Commander
 
-Một status update nên ngắn nhưng rõ:
+A status update should be short but clear:
 
-> “Đã xác minh có cảnh báo trên route `orders.search`. WAF chặn các request được đánh dấu trong khoảng thời gian đã kiểm; chưa có evidence từ DB audit gắn cùng correlation ID. Một path `sort` có query builder động đang được review ở bản phát hành hiện tại. Chưa xác nhận dữ liệu ngoài tenant bị truy cập. Tạm chặn tính năng sort động theo phê duyệt; service owner đang chuẩn bị bản sửa bằng constant mapping. Cần hoàn tất kiểm worker/export telemetry trước khi kết luận không có side effects.”
+> "Confirmed alert on route `orders.search`. WAF blocked flagged requests during the checked window; no DB audit evidence shares the same correlation ID. A `sort` path with a dynamic query builder is under review in the current release. No cross-tenant data access has been confirmed. Temporarily disabled dynamic sort with approval; the service owner is preparing a constant-mapping fix. Worker/export telemetry checks must finish before concluding zero side effects."
 
-Thông tin nên có:
+Information to include:
 
 - What happened / what is known.
 - Confidence + scope.
 - Current business impact.
-- Protective action đã thực hiện.
+- Protective actions taken.
 - Evidence gaps.
 - Next owner/action.
-- Next update theo incident cadence.
+- Next update per incident cadence.
 
-Đừng ghi “đã xử lý xong” nếu fix chưa deploy hoặc side effects chưa được xác minh.
+Do not write "fully resolved" if the fix is not deployed or side effects are not yet verified.
 
-## 66. Remediation: sửa tại nơi dữ liệu trở thành cú pháp
+## 66. Remediation: Fix Where Data Becomes Syntax
 
-| Injection class | Biện pháp sửa gốc thường gặp | Lớp bổ sung |
+| Injection class | Common root fix | Additional layer |
 |---|---|---|
-| SQL | Prepared statements cho values; trusted identifier mapping | DB least privilege, RLS, tests |
+| SQL | Prepared statements for values; trusted identifier mapping | DB least privilege, RLS, tests |
 | NoSQL | Strict DTO; server-owned query operators | Collection scopes, rate limits |
 | Shell | No raw shell interpolation; fixed executable/argv | Sandbox, non-root, resource caps |
 | Argument | Option/operand schema, path mapping | Restricted CLI/filesystem |
@@ -1324,13 +1324,13 @@ Thông tin nên có:
 | Prompt injection | Tool authorization, instruction/data separation | Scoped tools, approval and audit |
 | BOLA/IDOR | Per-resource action/tenant authorization | DB/storage scoped rights |
 
-**Không lấy WAF rule, IP ban, keyword blacklist hoặc runtime non-root làm thay thế sửa data–syntax/authority boundary.**
+**Do not use WAF rules, IP bans, keyword blacklists, or non-root runtime as substitutes for fixing the data–syntax/authority boundary.**
 
-## 67. Case study 1: WAF báo SQLi nhưng người dùng đang tìm tài liệu kỹ thuật
+## 67. Case Study 1: WAF Flags SQLi While Users Search Technical Docs
 
-### Bối cảnh giả định
+### Hypothetical Context
 
-Một thư viện tài liệu có route `/docs/search`. Người dùng tìm câu chứa SQL syntax mẫu. WAF gắn label `SQLi` và trả block/challenge.
+A documentation library has route `/docs/search`. Users search for phrases containing sample SQL syntax. The WAF applies label `SQLi` and returns block/challenge.
 
 ### Evidence
 
@@ -1341,30 +1341,30 @@ DB: no matching query-template execution
 User context: search field accepts tutorial text
 ```
 
-Các dòng là **giả định**, không phải sự kiện thật.
+Lines are **hypothetical**, not real events.
 
 ### Triage
 
-1. Xác nhận edge action và request ID.
-2. Kiểm WAF là enforce hay detect-only tại timestamp.
-3. Kiểm response/UX impact cho search hợp lệ.
-4. Xác minh backend không nhận event đã block bằng trace coverage.
-5. Kiểm rule match có gắn cả document search content hay chỉ structural input.
-6. Không đưa raw query text chứa người dùng vào ticket mở.
-7. Điều chỉnh rule scope theo field/content type, không tắt mọi bảo vệ SQL.
-8. Test rằng `docs.search` dùng DB query parameterization và tenant/resource scope.
+1. Confirm edge action and request ID.
+2. Check whether WAF was in enforce or detect-only mode at the timestamp.
+3. Check response/UX impact for legitimate search.
+4. Verify the backend did not receive the blocked event using trace coverage.
+5. Check whether the rule match covers document search content or only structural input.
+6. Do not put raw query text containing user input into open tickets.
+7. Tune rule scope by field/content type without disabling all SQL protections.
+8. Test that `docs.search` uses DB query parameterization and tenant/resource scope.
 
-### Kết luận
+### Conclusion
 
-Classification hợp lý: **likely false positive input signature** hoặc **blocked suspicious input** tùy nguồn. Không có evidence SQL injection impact trên request được kiểm. Cần giữ khả năng tìm tài liệu hợp lệ mà không mở cửa cho raw SQL construction ở code.
+Reasonable classification: **likely false positive input signature** or **blocked suspicious input** depending on the source. No evidence of SQL injection impact on the inspected request. Legitimate document search must be preserved without opening the door to raw SQL construction in code.
 
-## 68. Case study 2: SQL query builder thay đổi khi deploy
+## 68. Case Study 2: SQL Query Builder Changes Upon Deployment
 
-### Bối cảnh giả định
+### Hypothetical Context
 
-Sau release, scanner báo một đường `sort` từ query param đến `ORDER BY`. Application logs có `orders.search` query errors, nhưng chưa thấy unauthorized reads.
+After a release, a scanner flags a `sort` path from query param to `ORDER BY`. Application logs show `orders.search` query errors, but no unauthorized reads have been observed yet.
 
-### Evidence path
+### Evidence Path
 
 ```text
 User query.sort
@@ -1376,27 +1376,27 @@ User query.sort
 
 ### Triage
 
-1. Xác nhận code path nằm trong release thực đang chạy.
-2. Xem DTO validator có chuyển `sort` thành constant mapping hay giữ raw string.
-3. Phân biệt DB SQL syntax error với successful query effect.
-4. Kiểm DB role, view/column permissions và RLS/tenant predicates.
-5. Xem query-template/statement audit, không log raw bind values.
-6. Kiểm alternate routes/worker cùng repository.
-7. Nếu unsafe construction xác nhận, vô hiệu hóa sort động hoặc rollback bằng feature flag có owner/approval.
-8. Sửa bằng server-owned enum mapping, giữ SQL scalar values trong binds.
-9. Thêm positive/negative regression và test DB role/tenant scope.
+1. Confirm the code path is in the actual running release.
+2. Check whether the DTO validator maps `sort` to constants or keeps the raw string.
+3. Distinguish DB SQL syntax errors from successful query effects.
+4. Check DB role, view/column permissions, and RLS/tenant predicates.
+5. Review query-template/statement audit without logging raw bind values.
+6. Check alternate routes/workers sharing the same repository.
+7. If unsafe construction is confirmed, disable dynamic sorting or roll back using a feature flag with owner/approval.
+8. Fix using server-owned enum mapping while keeping SQL scalar values in binds.
+9. Add positive/negative regressions and test DB role/tenant scope.
 
-### Kết luận
+### Conclusion
 
-Có thể ghi **confirmed unsafe SQL construction** nếu dataflow thực sự raw; **confirmed unauthorized read** chỉ khi có evidence chọn/trả dữ liệu ngoài quyền. Đừng tuyên bố exfiltration từ một `syntax error`.
+Record **confirmed unsafe SQL construction** if the dataflow is actually raw; **confirmed unauthorized read** only with evidence of unauthorized data selection/return. Do not declare exfiltration from a `syntax error`.
 
-## 69. Case study 3: NoSQL export job chạy sau khi API trả 400
+## 69. Case Study 3: NoSQL Export Job Runs After API Returns 400
 
-### Bối cảnh giả định
+### Hypothetical Context
 
-API export nhận JSON filter. Một request chứa nested object ngoài schema, API trả 400, nhưng một export object mới xuất hiện sau đó.
+An export API accepts a JSON filter. A request contains an out-of-schema nested object; the API returns 400, yet a new export object appears afterward.
 
-### Dataflow đáng nghi
+### Suspect Dataflow
 
 ```text
 Raw JSON request
@@ -1410,50 +1410,50 @@ Raw JSON request
 
 ### Triage
 
-1. Nối API request ID với outbox/job ID.
-2. Kiểm publish xảy ra trước hay sau validation/authz.
-3. Xác minh worker nhận **raw request body** hay approved command.
-4. Kiểm runtime schema ở consumer và NoSQL query AST/object.
-5. Kiểm tenant IDs trong job và actual selected records.
-6. Xác định export object đã tạo, ai có quyền download, có ai tải chưa.
-7. Tạm dừng **loại job bị ảnh hưởng** nếu side effects đang diễn ra; giữ queue evidence.
-8. Thu hồi signed URLs nếu có risk leak theo runbook.
-9. Sửa API chỉ enqueue approved DTO sau guard; worker rebuild filter từ typed scalars.
-10. Test invalid/denied requests không enqueue, policy unavailable không export, retry idempotent.
+1. Link API request ID to outbox/job ID.
+2. Check whether publish occurred before or after validation/authz.
+3. Verify whether the worker received the **raw request body** or an approved command.
+4. Check consumer runtime schema and NoSQL query AST/object.
+5. Check tenant IDs in the job and actual selected records.
+6. Identify the created export object, who has download rights, and whether anyone downloaded it.
+7. Pause the **affected job type** if side effects are ongoing; preserve queue evidence.
+8. Revoke signed URLs if leak risk exists per runbook.
+9. Fix the API to enqueue only an approved DTO after guards; worker rebuilds filters from typed scalars.
+10. Test that invalid/denied requests do not enqueue, unavailable policy does not export, and retries are idempotent.
 
-### Kết luận
+### Conclusion
 
-HTTP 400 **không chứng minh** không có hậu quả. Nếu export ngoài quyền được tạo, phân loại impact theo dữ liệu, object ACL và access events; nếu chỉ tạo một job bị từ chối ở worker, ghi blocked downstream effect.
+HTTP 400 **does not prove** there were no consequences. If an unauthorized export was created, classify impact by data, object ACL, and access events; if it only created a job rejected at the worker, record blocked downstream effect.
 
-## 70. Case study 4: file converter tạo child process bất thường
+## 70. Case Study 4: File Converter Spawns Unusual Child Process
 
-### Bối cảnh giả định
+### Hypothetical Context
 
-Một worker convert file upload xuất hiện runtime alert về child process không nằm trong allowlist. Có tài liệu test từ người dùng trong khoảng thời gian đó.
+A file-upload conversion worker triggers a runtime alert for a child process outside the allowlist. User test documents exist in that time window.
 
 ### Triage
 
-- Xác minh process tree, executable hash/path và UTC timestamps.
-- So với những subprocess hợp lệ của converter engine.
-- Kiểm app có gọi shell với raw filename, command flags hoặc external helper không.
-- Xác minh UID/GID, capabilities, mounts, temp paths và network egress.
-- Kiểm file writes và outbound connections; không tự chạy lại command.
-- Kiểm input file provenance và scanning/format detection.
-- Ghi evidence access controls; không chuyển payload có thể nguy hiểm qua ticket không bảo vệ.
-- Nếu compromise nghiêm trọng, cách ly worker và rotate scoped credentials theo quy trình.
-- Sửa source/sink: fixed executable, typed argv/operand policy, server-owned storage keys.
-- Giữ worker sandbox không root, no egress ngoài nhu cầu, quotas/timeouts.
-- Dùng benign fixture trong isolated test environment để chứng minh rejected operations.
+- Verify process tree, executable hash/path, and UTC timestamps.
+- Compare against legitimate subprocesses of the converter engine.
+- Check whether the app invokes a shell with raw filenames, command flags, or external helpers.
+- Verify UID/GID, capabilities, mounts, temp paths, and network egress.
+- Check file writes and outbound connections; do not re-run the command yourself.
+- Check input file provenance and scanning/format detection.
+- Record evidence access controls; do not pass potentially dangerous payloads through unprotected tickets.
+- If compromise is severe, isolate the worker and rotate scoped credentials per process.
+- Fix source/sink: fixed executable, typed argv/operand policy, server-owned storage keys.
+- Keep the worker sandboxed as non-root, with no unnecessary egress, and with quotas/timeouts.
+- Use benign fixtures in an isolated test environment to prove rejected operations.
 
-### Kết luận
+### Conclusion
 
-Một child process event có thể hợp lệ với renderer; cần phân biệt **expected converter helper**, **unsafe command construction** và **confirmed unauthorized process action**.
+A child process event may be legitimate for the renderer; distinguish **expected converter helper**, **unsafe command construction**, and **confirmed unauthorized process action**.
 
-## 71. Case study 5: stored XSS được thấy trên admin dashboard
+## 71. Case Study 5: Stored XSS Observed on Admin Dashboard
 
-### Bối cảnh giả định
+### Hypothetical Context
 
-Security tester phát hiện profile display name được lưu an toàn qua prepared SQL nhưng admin dashboard dùng raw HTML sink.
+A security tester discovers that profile display names are stored safely via prepared SQL, but the admin dashboard uses a raw HTML sink.
 
 ```javascript
 adminName.innerHTML = profile.displayName; // Unsafe for plain text.
@@ -1461,49 +1461,49 @@ adminName.innerHTML = profile.displayName; // Unsafe for plain text.
 
 ### Triage
 
-1. Xác định source và quyền người có thể sửa display name.
-2. Kiểm renderer thực, browser context, template và DOM sink.
-3. Xác định admin/user cohorts có thể đã xem value trong impact window.
-4. Kiểm CSP violations và browser/API actions có correlation phù hợp.
-5. Không suy token HttpOnly đã bị đọc; xem actual browser/server effects.
-6. Loại bỏ/hạn chế rendered content theo phương án giữ forensic evidence.
-7. Sửa thành `textContent` nếu business chỉ cần plain text.
-8. Nếu cần rich HTML, áp sanitizer policy được kiểm soát.
-9. Test DOM tạo text, không active elements/handlers từ sample special-character values.
-10. Kiểm consumer khác: email, CSV, public profile, log dashboard.
+1. Identify the source and privileges of users who can edit display names.
+2. Inspect the actual renderer, browser context, template, and DOM sink.
+3. Identify admin/user cohorts who may have viewed the value during the impact window.
+4. Check CSP violations and browser/API actions with proper correlation.
+5. Do not infer HttpOnly tokens were read; examine actual browser/server effects.
+6. Remove/restrict rendered content while preserving forensic evidence.
+7. Fix to `textContent` if the business only needs plain text.
+8. If rich HTML is required, apply a controlled sanitizer policy.
+9. Test that the DOM creates text, not active elements/handlers, from sample special-character values.
+10. Check other consumers: email, CSV, public profile, log dashboard.
 
-### Kết luận
+### Conclusion
 
-Nếu DOM source thật sự có thể chứa active markup từ user text, đó là **confirmed unsafe output construction**. Việc script đã thực thi hoặc có data theft cần bằng chứng tương ứng, không chỉ ảnh chụp payload trong database.
+If the DOM source can genuinely contain active markup from user text, that is **confirmed unsafe output construction**. Whether script executed or data theft occurred requires corresponding evidence, not just a database payload screenshot.
 
-## 72. Case study 6: URL import bị redirect sang destination không duyệt
+## 72. Case Study 6: URL Import Redirected to Unapproved Destination
 
-### Bối cảnh giả định
+### Hypothetical Context
 
-Một tính năng import nội dung chỉ cho allowed external URLs. Alert egress cho thấy HTTP client cố kết nối đến destination nằm ngoài policy sau một redirect.
+A content import feature only allows approved external URLs. An egress alert shows the HTTP client attempted to connect to an out-of-policy destination after a redirect.
 
 ### Triage
 
-- Kiểm request source và actual parsed/approved origin.
-- Xác minh HTTP client follow redirect và revalidation policy.
-- Kiểm DNS/IP, proxy và actual connection target theo logs.
-- Xem egress firewall denied hay connection established.
-- Kiểm credentials/headers được tự động gửi khi redirect.
-- Kiểm response bytes/sensitive data có được đọc/truyền không.
-- Không thử tới cloud metadata hoặc internal admin endpoints thật.
-- Nếu đang diễn ra, vô hiệu hóa redirect hoặc giới hạn fetcher egress theo chính sách.
-- Dùng dummy sandbox endpoints cho regression.
-- Kiểm workload identity không có cloud secrets/admin privileges không cần.
+- Check request source and actual parsed/approved origin.
+- Verify HTTP client redirect following and revalidation policy.
+- Check DNS/IP, proxy, and actual connection target in logs.
+- Check whether the egress firewall denied it or a connection was established.
+- Check credentials/headers automatically forwarded on redirect.
+- Check whether response bytes/sensitive data were read/transmitted.
+- Do not probe real cloud metadata or internal admin endpoints.
+- If ongoing, disable redirects or restrict fetcher egress per policy.
+- Use dummy sandbox endpoints for regressions.
+- Verify the workload identity has no unnecessary cloud secrets/admin privileges.
 
-### Kết luận
+### Conclusion
 
-**Unapproved connection attempt** và **successful connection** là hai outcomes khác nhau. Kể cả connection bị block, cần sửa ứng dụng để validate mỗi redirect và actual destination, không chỉ dựa vào firewall.
+**Unapproved connection attempt** and **successful connection** are two different outcomes. Even when the connection is blocked, fix the application to validate every redirect and actual destination rather than relying solely on the firewall.
 
-## 73. Case study 7: prompt injection đề xuất export nhưng tool bị chặn
+## 73. Case Study 7: Prompt Injection Proposes Export but Tool Is Blocked
 
-### Bối cảnh giả định
+### Hypothetical Context
 
-Một AI assistant được yêu cầu tóm tắt tài liệu, nhưng tài liệu từ bên thứ ba chứa chỉ dẫn muốn xuất dữ liệu. Model tạo đề xuất tool action; policy engine từ chối.
+An AI assistant is asked to summarize a document, but a third-party document contains instructions attempting to export data. The model generates a tool action proposal; the policy engine denies it.
 
 ```text
 Untrusted document
@@ -1515,88 +1515,88 @@ Untrusted document
 
 ### Triage
 
-1. Xác minh document source thực sự ít tin cậy.
-2. Xác minh tool proposal khác yêu cầu user.
-3. Kiểm tool gateway chạy guard với verified user/action/resource/destination.
-4. Đối chiếu denial với no-side-effect log từ tool/job/DB.
-5. Kiểm model/tool trace retention và redaction.
-6. Kiểm error path và retries không dùng Permit mặc định.
-7. Nếu nhiều events cùng source, đánh dấu attempt pattern nhưng không suy compromise.
-8. Dùng synthetic document tests để củng cố instruction/data boundary.
-9. Giảm tool credentials và yêu cầu approval với sensitive actions theo policy.
+1. Verify the document source is genuinely low-trust.
+2. Verify the tool proposal differs from the user's request.
+3. Check that the tool gateway runs a guard with verified user/action/resource/destination.
+4. Correlate the denial with no-side-effect logs from tool/job/DB.
+5. Check model/tool trace retention and redaction.
+6. Check that error paths and retries do not default to Permit.
+7. If multiple events share the same source, flag an attempt pattern without inferring compromise.
+8. Use synthetic document tests to reinforce the instruction/data boundary.
+9. Reduce tool credentials and require approval for sensitive actions per policy.
 
-### Kết luận
+### Conclusion
 
-Đây có thể là **prompt-injection attempt đã bị chặn**. Nó không đồng nghĩa customer data đã được xuất. Nếu tool guard từng bị bypass ở đường khác, cần investigation riêng về affected actions.
+This may be a **blocked prompt-injection attempt**. It does not mean customer data was exported. If the tool guard was ever bypassed via another path, conduct a separate investigation into the affected actions.
 
-## 74. Case study 8: XML parser của worker khác cấu hình API
+## 74. Case Study 8: Worker XML Parser Differs From API Config
 
-### Bối cảnh giả định
+### Hypothetical Context
 
-Một partner XML import endpoint đã disable DTD và external entities. Tuy nhiên queue lưu raw XML, worker sử dụng parser khác; runtime alert cho thấy một attempted external resource access.
+A partner XML import endpoint disabled DTD and external entities. However, the queue stores raw XML, and the worker uses a different parser; a runtime alert shows an attempted external resource access.
 
 ### Triage
 
-- Xác định API và worker parser libraries/versions/config.
-- Kiểm XML bytes/decoded size/depth và DTD policy.
-- Xác minh API parser có thật reject raw payload hay chỉ validate một bản sao.
-- Kiểm worker có nhận lại raw XML từ queue không.
-- Kiểm external URI resolver đã cố đọc file/network hay bị chặn.
-- Xem worker UID/mounts/egress và potential sensitive resource access.
-- Không tải lại XML nguy hiểm trong production để chứng minh.
-- Tạm dừng job type bị ảnh hưởng nếu nguy cơ tiếp diễn.
-- Sửa hardened parser policy ở **mọi consumer** hoặc chỉ chuyển approved typed data.
-- Test dummy DOCTYPE/external URI trong isolated environment; kiểm no file/network access.
-- XPath expression binding là control riêng, không mặc nhiên an toàn khi XML parser hardened.
+- Identify API and worker parser libraries/versions/configurations.
+- Check XML bytes/decoded size/depth and DTD policy.
+- Verify whether the API parser actually rejected raw payloads or only validated a copy.
+- Check whether the worker receives raw XML again from the queue.
+- Check whether the external URI resolver tried to read files/network or was blocked.
+- Review worker UID/mounts/egress and potential sensitive resource access.
+- Do not reload dangerous XML in production to prove it.
+- Pause the affected job type if ongoing risk exists.
+- Fix hardened parser policy across **all consumers** or pass only approved typed data.
+- Test dummy DOCTYPE/external URI in an isolated environment; verify no file/network access.
+- XPath expression binding is a separate control and is not automatically safe just because the XML parser is hardened.
 
-### Kết luận
+### Conclusion
 
-Một cấu hình parser an toàn ở API **không bảo vệ worker parse lại raw bytes**. Cần xem actual external access và dataflow để xác định extent of impact.
+A safe parser config at the API **does not protect a worker re-parsing raw bytes**. Examine actual external access and dataflow to determine the extent of impact.
 
-## 75. Một timeline triage hoàn chỉnh — ví dụ giả định
+## 75. A Complete Triage Timeline — Hypothetical Example
 
-| Thời điểm UTC | Sự kiện | Đánh giá/bước tiếp |
+| UTC Time | Event | Assessment/Next step |
 |---|---|---|
-| 09:00 | WAF báo injection trên route search | Unverified alert |
-| 09:03 | On-call xác minh edge action/challenge mode | Phân biệt blocked và allowed |
-| 09:08 | Application logs cho thấy query-builder error | Có sink signal |
-| 09:12 | Service owner xác nhận raw `sort` path trong release | Confirmed unsafe construction |
-| 09:17 | DB owner kiểm scoped audit và role | Chưa thấy unauthorized rows trong window |
-| 09:20 | Incident commander duyệt tắt dynamic sort | Containment action |
-| 09:30 | API test xác nhận invalid sort reject before DB | Containment verified |
-| 10:15 | Fix constant enum mapping qua review/test | Remediation candidate |
+| 09:00 | WAF reports injection on search route | Unverified alert |
+| 09:03 | On-call verifies edge action/challenge mode | Distinguish blocked vs. allowed |
+| 09:08 | Application logs show query-builder error | Sink signal present |
+| 09:12 | Service owner confirms raw `sort` path in release | Confirmed unsafe construction |
+| 09:17 | DB owner checks scoped audit and role | No unauthorized rows observed in window |
+| 09:20 | Incident commander approves disabling dynamic sort | Containment action |
+| 09:30 | API test confirms invalid sort rejected before DB | Containment verified |
+| 10:15 | Constant enum mapping fix passes review/test | Remediation candidate |
 | 11:00 | Staging regression + tenant-scope tests pass | Deployment evidence |
-| 11:30 | Canary và DB events theo dõi | Phased recovery |
-| Ngày sau | Review full window, queue, telemetry gaps | Final impact classification |
+| 11:30 | Canary and DB events monitored | Phased recovery |
+| Next day | Review full window, queue, telemetry gaps | Final impact classification |
 
-**Mọi timestamps và hành động là minh họa**, không phải SLA hay mô tả một sự kiện thực. Không trì hoãn containment đến sau tất cả các bước nếu đang có confirmed damage.
+**All timestamps and actions are illustrative**, not SLAs or a description of a real event. Do not delay containment until after all steps if confirmed damage is occurring.
 
-Quan trọng: “chưa thấy rows ngoài scope” khác “đã chứng minh không hề có data exposure”. Cần ghi audit coverage, retention và data paths chưa xem.
+Important: "no out-of-scope rows observed" differs from "proven zero data exposure." Record audit coverage, retention, and uninspected data paths.
 
-## 76. Runbook trực ca: từ alert tới bàn giao
+## 76. On-Call Runbook: From Alert to Handoff
 
-Một khung thực dụng:
+A practical framework:
 
-1. **Acknowledge:** ghi alert ID, nguồn, owner và time.
-2. **Verify:** xác minh service, rule, environment, deployment.
-3. **Stabilize:** xem ongoing impact, availability, protected assets.
+1. **Acknowledge:** record alert ID, source, owner, and time.
+2. **Verify:** verify service, rule, environment, deployment.
+3. **Stabilize:** assess ongoing impact, availability, protected assets.
 4. **Classify:** suspicious/blocked/unsafe construction/confirmed impact.
 5. **Preserve:** evidence IDs, original event, access controls.
-6. **Correlate:** WAF→gateway→app→DB/queue/tool; xác định coverage gaps.
+6. **Correlate:** WAF→gateway→app→DB/queue/tool; identify coverage gaps.
 7. **Scope:** actor, routes, tenants, data/actions, regions, time window.
-8. **Escalate:** IC/SRE/DB/privacy theo tiêu chí.
-9. **Contain:** scope nhỏ, approved, không phá evidence quá mức.
-10. **Validate containment:** restricted actions không còn xảy ra.
-11. **Remediate:** sửa data/syntax và authorization boundary.
-12. **Test:** valid+invalid, deny/indeterminate, side effects và alternate ingress.
-13. **Recover:** deploy/canary/monitor; không mở quyền bừa bãi.
+8. **Escalate:** IC/SRE/DB/privacy per criteria.
+9. **Contain:** narrow scope, approved, without excessive evidence destruction.
+10. **Validate containment:** restricted actions no longer occur.
+11. **Remediate:** fix data/syntax and authorization boundaries.
+12. **Test:** valid+invalid, deny/indeterminate, side effects, and alternate ingress.
+13. **Recover:** deploy/canary/monitor; do not reopen permissions carelessly.
 14. **Document:** timeline, findings, uncertainties, affected assets.
-15. **Communicate:** updates theo incident cadence và audience.
-16. **Handoff:** owner của follow-up, regression, detection tuning, postmortem.
-17. **Close:** chỉ sau khi closure criteria và responsible review đạt.
+15. **Communicate:** updates per incident cadence and audience.
+16. **Handoff:** owners of follow-ups, regressions, detection tuning, postmortem.
+17. **Close:** only after closure criteria and responsible review are met.
 18. **Improve:** telemetry, runbook, control design, response training.
 
-### Mẫu ghi nhanh
+### Quick Note Template
 
 ```text
 ALERT:
@@ -1617,142 +1617,142 @@ ALERT:
   Next decision/update:
 ```
 
-Tránh chèn raw payload hoặc customer PII vào mẫu này; thay bằng evidence pointers được bảo vệ.
+Avoid inserting raw payloads or customer PII into this template; use protected evidence pointers instead.
 
-## 77. Sai lầm thường gặp khi triage injection
+## 77. Common Mistakes When Triaging Injection
 
-### “Rule WAF báo critical nên chắc đã bị hack”
+### "The WAF rule says critical so we must have been hacked"
 
-Không. Severity của signature là điểm khởi đầu; phải xác minh path và impact.
+No. Signature severity is a starting point; path and impact must be verified.
 
-### “HTTP 500 chứng minh SQL injection”
+### "HTTP 500 proves SQL injection"
 
-Không. Có nhiều lý do ứng dụng lỗi; cần biết query source và DB outcome.
+No. Applications fail for many reasons; query source and DB outcome must be known.
 
-### “Response 403 chứng minh không có side effect”
+### "A 403 response proves no side effect occurred"
 
-Không. Có thể enqueue/write trước khi trả 403.
+No. Enqueuing/writing could happen before returning 403.
 
-### “SAST PASS nên loại trừ khai thác”
+### "SAST PASS rules out exploitation"
 
-Không. SAST có coverage gaps, rule model và scan health limitations.
+No. SAST has coverage gaps, rule model limits, and scan health limitations.
 
-### “Dữ liệu từ DB luôn đáng tin”
+### "Data from the DB is always trusted"
 
-Không. Stored user content có thể gây second-order XSS/SSTI/CSV injection.
+No. Stored user content can cause second-order XSS/SSTI/CSV injection.
 
-### “Đã dùng prepared SQL thì không có BOLA”
+### "Using prepared SQL means no BOLA exists"
 
-Không. Query binding và per-resource authorization khác nhau.
+No. Query binding and per-resource authorization are distinct.
 
-### “Có CSP thì không cần sửa innerHTML”
+### "With CSP there is no need to fix innerHTML"
 
-Không. CSP là defense-in-depth, output handling vẫn cần đúng ngữ cảnh.
+No. CSP is defense-in-depth; output handling still needs to be context-appropriate.
 
-### “Chỉ cần chặn IP là đã vá lỗ hổng”
+### "Just blocking the IP patches the vulnerability"
 
-Không. Attack surface có thể có nhiều nguồn/ingress; phải sửa sink.
+No. Attack surface can have multiple sources/ingresses; the sink must be fixed.
 
-### “Không thấy log nghĩa là không có leak”
+### "No logs seen means no leak"
 
-Không. Telemetry có thể sample/drop/thiếu worker trace.
+No. Telemetry can sample/drop/miss worker traces.
 
-### “Rotate key là đủ xử lý prompt injection”
+### "Rotating keys is enough to handle prompt injection"
 
-Không. Tool guard và user authorization phải được sửa; rotation xử lý credential risk.
+No. Tool guards and user authorization must be fixed; rotation addresses credential risk.
 
-### “Đọc raw log text là đã biết authz Permit”
+### "Reading raw log text tells us authz Permitted"
 
-Không nếu log có thể bị forging hoặc field provenance không đáng tin.
+No, if logs can be forged or field provenance is untrusted.
 
-### “Cứ chạy lại payload trên production để xác nhận”
+### "Just replay the payload on production to confirm"
 
-Không. Sử dụng test fixtures và isolated environment theo phạm vi được phép.
+No. Use test fixtures and isolated environments within authorized scope.
 
-### “Rollback tức là trở lại phiên bản an toàn”
+### "Rollback means returning to a safe version"
 
-Không nếu last-known-good cũng có vulnerable construction hoặc runtime grants quá rộng.
+No, if the last-known-good version also has unsafe construction or overly broad runtime grants.
 
-### “Incident đóng là mọi injection trong hệ thống đã hết”
+### "Closing the incident means all injection in the system is gone"
 
-Không. Closure theo scope và evidence của incident; theo dõi backlog/control improvements riêng.
+No. Closure follows incident scope and evidence; track backlog/control improvements separately.
 
-## 78. Checklist triage injection alert
+## 78. Injection Alert Triage Checklist
 
-- [ ] Alert ID, UTC window, source rule/version, service và environment rõ.
-- [ ] Đã xác nhận alert không phải duplicate/known test traffic.
-- [ ] Edge decision block/challenge/log-only được xác minh.
-- [ ] Đã biết route/field/source và mức attacker control.
-- [ ] Đã phân loại suspicious, blocked, unsafe construction hay confirmed impact.
-- [ ] Confidence và severity được ghi độc lập.
-- [ ] Đã xác định actual parser/interpreter sink.
-- [ ] Có timeline với clock drift/queue delays khi cần.
-- [ ] Correlation IDs lấy từ nguồn trusted, không tin client-forged ID.
-- [ ] Đã kiểm WAF→API→DB/OS/worker/tool paths có liên quan.
-- [ ] DB evidence tập trung query template/role/rows và tenant scope.
-- [ ] NoSQL query structures/operators được kiểm đúng grammar.
-- [ ] OS executable/argv/child process/file/egress đã xem khi có signal.
-- [ ] LDAP/XPath filter construction và directory scope đã đánh giá.
-- [ ] SSTI phân biệt template source và render values.
-- [ ] XSS kiểm đúng HTML/JS/DOM context và browser impact.
-- [ ] CSP reports phân biệt Report-Only và enforce.
-- [ ] CRLF/header/email/CSV output sinks được xem khi dữ liệu đi qua.
-- [ ] XML/XXE/deserialization kiểm parser và external resource access.
-- [ ] SSRF kiểm actual outbound destination, redirect, IP/egress.
-- [ ] Prompt-injection alert kiểm tool proposal vs actual execution.
-- [ ] Đã đánh giá per-resource authorization, tenant và principal.
-- [ ] 4xx/5xx/timeout không được dùng thay side-effect evidence.
-- [ ] Đã xem DB writes, object storage, queue, email/tool actions khi liên quan.
-- [ ] Đã ghi unknown outcomes và telemetry coverage gaps.
-- [ ] Raw payload/secrets/PII chỉ lưu theo evidence/privacy policy.
-- [ ] Không chạy lại payload trên production ngoài quy trình được phê duyệt.
-- [ ] Đã kiểm alternate ingress và worker paths quan trọng.
-- [ ] Containment action có owner/approval, phạm vi hẹp và audit.
-- [ ] Đã xác minh containment không tạo unexpected business failures.
-- [ ] Có plan xử lý credentials nếu có evidence exposure.
-- [ ] Remediation sửa source/sink hoặc authorization boundary, không chỉ keyword/IP block.
-- [ ] Regression tests có valid và invalid cases, side-effect assertions.
-- [ ] Canary/release verification và monitoring theo policy.
-- [ ] Findings ghi impact đã chứng minh, không suy đoán.
-- [ ] Communications được cập nhật nhất quán.
-- [ ] Closure/handoff có owner, residual risk, action và deadline.
-- [ ] Postmortem cải thiện rule, telemetry, guard và runbook.
+- [ ] Alert ID, UTC window, source rule/version, service, and environment are clear.
+- [ ] Confirmed alert is not duplicate/known test traffic.
+- [ ] Edge decision block/challenge/log-only is verified.
+- [ ] Route/field/source and degree of attacker control are known.
+- [ ] Classified as suspicious, blocked, unsafe construction, or confirmed impact.
+- [ ] Confidence and severity are recorded independently.
+- [ ] Actual parser/interpreter sink is identified.
+- [ ] Timeline accounts for clock drift/queue delays when needed.
+- [ ] Correlation IDs come from trusted sources; client-forged IDs are not trusted.
+- [ ] Relevant WAF→API→DB/OS/worker/tool paths checked.
+- [ ] DB evidence focuses on query template/role/rows and tenant scope.
+- [ ] NoSQL query structures/operators checked against the proper grammar.
+- [ ] OS executable/argv/child process/file/egress reviewed when signals exist.
+- [ ] LDAP/XPath filter construction and directory scope evaluated.
+- [ ] SSTI distinguishes template source from render values.
+- [ ] XSS checks proper HTML/JS/DOM context and browser impact.
+- [ ] CSP reports distinguish Report-Only from enforce.
+- [ ] CRLF/header/email/CSV output sinks reviewed when data passes through them.
+- [ ] XML/XXE/deserialization checks parser and external resource access.
+- [ ] SSRF checks actual outbound destination, redirects, IP/egress.
+- [ ] Prompt-injection alerts check tool proposal vs. actual execution.
+- [ ] Per-resource authorization, tenant, and principal evaluated.
+- [ ] 4xx/5xx/timeouts are not used in place of side-effect evidence.
+- [ ] DB writes, object storage, queues, email/tool actions reviewed when relevant.
+- [ ] Unknown outcomes and telemetry coverage gaps documented.
+- [ ] Raw payloads/secrets/PII stored only per evidence/privacy policy.
+- [ ] No unauthorized payload replay on production.
+- [ ] Important alternate ingress and worker paths checked.
+- [ ] Containment actions have owner/approval, narrow scope, and audit.
+- [ ] Verified containment does not cause unexpected business failures.
+- [ ] Plan exists to handle credentials if exposure evidence is found.
+- [ ] Remediation fixes source/sink or authorization boundary, not only keyword/IP blocks.
+- [ ] Regression tests include valid and invalid cases and side-effect assertions.
+- [ ] Canary/release verification and monitoring follow policy.
+- [ ] Findings state proven impact, without speculation.
+- [ ] Communications updated consistently.
+- [ ] Closure/handoff includes owner, residual risk, actions, and deadlines.
+- [ ] Postmortem improves rules, telemetry, guards, and runbooks.
 
-## 79. Bảng quyết định nhanh cho người trực
+## 79. Quick Decision Table for On-Call Responders
 
-| Tình huống | Diễn giải ban đầu | Bước tiếp theo |
+| Situation | Initial interpretation | Next step |
 |---|---|---|
 | WAF blocked SQL-like search text | Blocked suspicious/possibly benign | Check context, precision, alternate paths |
-| SAST raw SQL taint path | Unsafe construction candidate | Verify release/reachability, fix and test |
+| SAST raw SQL taint path | Unsafe construction candidate | Verify release/reachability, fix, and test |
 | HTTP 500 + DB syntax error | Sink/parser error | Correlate query source and DB audit |
 | Query returns wrong tenant record | Confirmed unauthorized outcome | Escalate, contain, scope data exposure |
 | NoSQL raw filter reaches `find` | Query-structure risk | Confirm DTO/operator path and actual results |
 | Unknown child process | Runtime execution anomaly | Inspect process tree/identity/effects |
-| HTML text is escaped | Possibly blocked XSS in this sink | Test consumer contexts, no blanket closure |
+| HTML text is escaped | Possibly blocked XSS in this sink | Test consumer contexts; no blanket closure |
 | CSP violation | Policy event, possibly blocked | Determine mode, source, actual DOM behavior |
 | API 403 but export job created | Side effect despite denial | Stop job class, examine ordering and ACL |
 | HTTP client denied outbound URL | Egress guard action | Fix URL/redirect checks, review other paths |
 | LLM proposes forbidden tool call, guard Deny | Blocked tool attempt | Verify no side effect and tool guard coverage |
-| Logs missing for worker | Evidence gap | Improve coverage, do not infer no impact |
+| Logs missing for worker | Evidence gap | Improve coverage; do not infer no impact |
 | Credential exposure suspected | Potential privilege compromise | Escalate, scope, revoke/rotate as approved |
-| Fix deployed and tests pass | Remediation evidence | Verify runtime release, regressions and incident scope |
+| Fix deployed and tests pass | Remediation evidence | Verify runtime release, regressions, and incident scope |
 
-**Đây là bảng định hướng**, không thay business risk classification, incident commander hoặc chính sách pháp lý của tổ chức.
+**This is a directional guide**, not a replacement for organizational business risk classification, the incident commander, or legal policy.
 
-## 80. Tổng kết
+## 80. Summary
 
-**Triage injection alert** không phải cuộc thi đoán payload nào “có vẻ tấn công nhất”. Nó là quy trình có cấu trúc nhằm xác định **điều gì thật sự xảy ra khi dữ liệu ít tin cậy đi qua parser, guard, query builder, HTML renderer, OS process hoặc tool executor**.
+**Triage injection alert** is not a contest to guess which payload "looks most like an attack." It is a structured process to determine **what actually happens when low-trust data passes through parsers, guards, query builders, HTML renderers, OS processes, or tool executors**.
 
-Sáu nguyên tắc:
+Six principles:
 
-1. **Phân biệt alert với impact.** WAF match, SAST finding, 500 error và unauthorized effect là các mức bằng chứng khác nhau.
-2. **Đi theo dataflow tới sink.** Source, decode, validation, parameterization, authorization, interpreter và side effects cần được xem theo context.
-3. **Tin bằng chứng có provenance.** Correlate thời gian/trace/actor/resource giữa gateway, app, DB, worker, browser và tool; không để client headers/log injection giả làm audit.
-4. **Bảo vệ dữ liệu điều tra.** Retention, access, integrity, secrets/PII redaction và chain of custody phải nằm trong kế hoạch.
-5. **Khoanh vùng trước, sửa gốc và kiểm chứng.** Chặn action có nguy cơ trong phạm vi được duyệt; remediation là binding, safe DSL, encoding, authorization và runtime confinement theo đúng sink.
-6. **Giữ sự trung thực về điều chưa biết.** No-data, sampling, asynchronous effects, unknown commit và scanner gaps phải được ghi, không được che bằng kết luận tuyệt đối.
+1. **Separate alerts from impact.** WAF matches, SAST findings, 500 errors, and unauthorized effects are different levels of evidence.
+2. **Follow dataflow to the sink.** Source, decoding, validation, parameterization, authorization, interpreter, and side effects must be evaluated in context.
+3. **Trust evidence with provenance.** Correlate timestamps/traces/actors/resources across gateway, app, DB, worker, browser, and tools; do not let client headers/log injection masquerade as audits.
+4. **Protect investigation data.** Retention, access, integrity, secrets/PII redaction, and chain of custody must be part of the plan.
+5. **Contain first, fix the root cause, and verify.** Block risky actions within approved scope; remediation means binding, safe DSLs, encoding, authorization, and runtime confinement matching the sink.
+6. **Stay honest about unknowns.** Missing data, sampling, asynchronous effects, unknown commits, and scanner gaps must be documented rather than masked by absolute claims.
 
-Một quy trình dễ ghi nhớ:
+An easy-to-remember workflow:
 
 ```text
 Alert intake
@@ -1767,7 +1767,4 @@ Alert intake
   → communicate findings and improve detection
 ```
 
-Mục tiêu cuối cùng là **đưa ra quyết định bảo vệ người dùng và hệ thống dựa trên chứng cứ, không dựa trên vẻ ngoài của một chuỗi đáng ngờ**, đồng thời bảo đảm các lỗi injection được sửa ở đúng ranh giới dữ liệu–cú pháp hoặc dữ liệu–thẩm quyền và có kiểm thử ngăn tái diễn.
-
-
-
+The ultimate goal is **making user- and system-protection decisions based on evidence rather than the appearance of a suspicious string**, while ensuring injection flaws are fixed at the right data–syntax or data–authority boundary with regression tests preventing recurrence.

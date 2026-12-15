@@ -1,156 +1,156 @@
-# Debug mode production
+# Debug mode in production
 
-## 1. Vì sao debug ở production là một vấn đề của đặc tả bảo mật?
+## 1. Why is debug in production a security specification issue?
 
-Trong chương **Configuration security**, chủ đề debug mode production đặt ra câu hỏi: khi hệ thống xử lý dữ liệu thật, những khả năng hỗ trợ phát triển và chẩn đoán nào được phép tồn tại, ai được kích hoạt chúng và bằng chứng nào cho thấy giới hạn đang được thực thi?
+In the **Configuration security** chapter, the production debug mode topic poses the question: when a system processes real data, which development and diagnostic capabilities are permitted to exist, who may activate them, and what evidence shows the limits are being enforced?
 
-Ở môi trường phát triển, một trang lỗi có stack trace, endpoint xem cấu hình hoặc debugger có thể giúp tìm lỗi nhanh. Ở production, các khả năng đó có thể làm lộ token, dữ liệu cá nhân, câu truy vấn, cấu trúc hệ thống hoặc mở một đường thực thi mã. Người vận hành bật debug để giải quyết sự cố cũng có thể vô tình tạo thêm sự cố bảo mật.
+In development environments, an error page with stack traces, a config-viewing endpoint, or a debugger can speed up troubleshooting. In production, those capabilities can expose tokens, personal data, queries, and system internals, or open a code-execution path. An operator turning on debug to resolve an incident can also accidentally create another security incident.
 
-Yêu cầu “tắt debug trên production” là điểm bắt đầu, nhưng chưa đủ để phát triển và kiểm thử. Cần xác định debug bao gồm những khả năng nào, nguồn nào được phép điều khiển chúng, hành vi khi cấu hình trái chính sách và cách kiểm chứng trên hệ thống đang chạy.
+The requirement "turn off debug in production" is a starting point, yet insufficient for development and testing. It must define what capabilities debug encompasses, which sources may control them, behavior on out-of-policy configuration, and how to verify on running systems.
 
-Trong module đặc tả yêu cầu bảo mật, chuỗi lập luận của bài học là:
+In the security requirements specification module, the lesson's reasoning chain is:
 
-**Tình huống đe dọa → khả năng debug gây rủi ro → yêu cầu có phạm vi → thành phần thực thi → tiêu chí kiểm thử → bằng chứng vận hành.**
+**Threat scenario → risk-inducing debug capability → scoped requirement → enforcing component → test criteria → operational evidence.**
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt chế độ phát triển, debugger, log chi tiết và chẩn đoán vận hành.
-- Viết bất biến production cho trang lỗi, endpoint, listener và dữ liệu được thu thập.
-- Đặc tả nguồn cấu hình, startup, reload và xử lý phát hiện debug đã hoạt động.
-- Thiết kế một khả năng chẩn đoán giới hạn theo quyền, phạm vi, dữ liệu và thời gian.
-- Liên kết yêu cầu với xác thực, phân quyền, bảo vệ dữ liệu, audit và phục hồi.
+- Distinguish development mode, debuggers, verbose logging, and operational diagnostics.
+- Write production invariants for error pages, endpoints, listeners, and collected data.
+- Specify configuration sources, startup, reload, and handling when active debug is detected.
+- Design a diagnostic capability bounded by permission, scope, data, and time.
+- Link requirements to authentication, authorization, data protection, audit, and recovery.
 
-Các tên field, mã yêu cầu, thời hạn và dung lượng bên dưới thuộc một hệ thống minh họa. Chúng cần được xác nhận bằng mô hình đe dọa, nhu cầu ứng phó sự cố và kiến trúc thực tế, không phải mức mặc định chung cho mọi sản phẩm.
+The field names, requirement IDs, timeframes, and capacities below belong to an illustrative system. They must be confirmed via threat modeling, incident response needs, and actual architecture, rather than serving as universal defaults for every product.
 
-## 2. Định nghĩa chính xác “debug”
+## 2. Defining "debug" precisely
 
-Không nên gộp mọi hoạt động chẩn đoán vào một boolean rồi suy ra rằng cùng một quy tắc áp dụng cho tất cả.
+Do not lump every diagnostic activity into one boolean and assume the same rule applies to all of them.
 
-| Khả năng | Mục đích thường gặp | Rủi ro cần đặc tả |
+| Capability | Common purpose | Risk to specify |
 |---|---|---|
-| Development mode | Trang lỗi tương tác, tự nạp lại code, công cụ phát triển | Lộ nội bộ, mở tính năng ngoài baseline, làm thay đổi đường xử lý lỗi |
-| Remote debugger | Gắn công cụ vào tiến trình, kiểm tra hoặc thay đổi trạng thái | Đọc bộ nhớ, sửa hành vi hoặc thực thi mã trong quyền của ứng dụng |
-| Interactive console | Chạy lệnh hoặc biểu thức để kiểm tra hệ thống | Vượt qua kiểm soát nghiệp vụ, truy cập secret hoặc dữ liệu trực tiếp |
-| Verbose logging | Ghi thêm chi tiết về hoạt động | Lộ dữ liệu, tăng chi phí, làm đầy kho log hoặc che khuất sự kiện quan trọng |
-| Tracing có mục tiêu | Theo dõi một số request hoặc bước xử lý | Thu thập dữ liệu ngoài phạm vi, giữ định danh nhạy cảm trong trace |
-| Endpoint chẩn đoán | Xem metric, trạng thái hoặc thông tin cấu hình | Tiết lộ topology, biến môi trường và khả năng quản trị |
-| Heap dump hoặc memory dump | Phân tích bộ nhớ, tìm lỗi khó tái hiện | Chứa credential, khóa, phiên và dữ liệu chưa được lọc |
-| Artifact hỗ trợ debug | Symbol, source map, metadata bản build | Phân phối thông tin nội bộ ngoài phạm vi được chấp nhận |
+| Development mode | Interactive error pages, code hot-reload, dev tools | Internal disclosure, enabling features outside baseline, altering error-handling paths |
+| Remote debugger | Attach tools to process, inspect or alter state | Reading memory, altering behavior, or executing code with application privileges |
+| Interactive console | Run commands or expressions to inspect system | Bypassing business controls, directly accessing secrets or data |
+| Verbose logging | Record extra operational details | Data exposure, higher cost, filling log stores, or obscuring critical events |
+| Targeted tracing | Follow selected requests or processing steps | Collecting out-of-scope data, retaining sensitive identifiers in traces |
+| Diagnostic endpoints | View metrics, status, or configuration info | Revealing topology, environment variables, and admin capabilities |
+| Heap dump or memory dump | Analyze memory, find hard-to-reproduce bugs | Containing credentials, keys, sessions, and unfiltered data |
+| Debug-support artifacts | Symbols, source maps, build metadata | Distributing internal details outside acceptable scope |
 
-### 2.1. Mức log không chứng minh trạng thái an toàn
+### 2.1. Log level does not prove a safe state
 
-Một dịch vụ ghi log ở mức `INFO` vẫn có thể mở cổng debugger. Ngược lại, một sự kiện mang nhãn `DEBUG` có cấu trúc, chỉ gồm mã thao tác và thời lượng, chưa chắc tạo cùng rủi ro với việc dump toàn bộ request.
+A service logging at `INFO` level can still have a debugger port open. Conversely, a structured event labeled `DEBUG` containing only an operation code and duration does not necessarily carry the same risk as dumping entire requests.
 
-Do đó cần hai lớp yêu cầu:
+Therefore, two requirement layers are needed:
 
-1. Quy định khả năng nào bị cấm hoặc được phép tồn tại ở production.
-2. Quy định dữ liệu nào được phép đi qua từng khả năng được chấp nhận.
+1. Stipulate which capabilities are prohibited or permitted to exist in production.
+2. Stipulate which data is permitted to pass through each accepted capability.
 
-Tên mức log không thay thế hợp đồng dữ liệu. Việc tăng mức log cũng không tự cấp quyền ghi token, mật khẩu hay payload nghiệp vụ.
+Log level names do not replace data contracts. Raising log level also does not automatically grant permission to log tokens, passwords, or business payloads.
 
-### 2.2. Khả năng quan sát là một nhu cầu vận hành
+### 2.2. Observability is an operational necessity
 
-Tắt công cụ phát triển không có nghĩa xóa mọi bằng chứng cần điều tra. Hệ thống vẫn cần mã lỗi ổn định, correlation ID do hệ thống quản lý, metric, audit và các sự kiện vận hành đã được thiết kế.
+Turning off development tools does not mean erasing all evidence needed for investigation. The system still needs stable error codes, system-managed correlation IDs, metrics, audits, and designed operational events.
 
-Ví dụ, một phản hồi lỗi có thể trả mã `INTERNAL_ERROR` và request ID. Phần vận hành tìm sự kiện nội bộ đã được phân quyền bằng ID đó. Cả phản hồi lẫn log đều không cần mang access token hoặc toàn bộ nội dung tài liệu để tạo khả năng đối chiếu.
+For example, an error response can return `INTERNAL_ERROR` and a request ID. Operations look up authorized internal events using that ID. Neither responses nor logs need to carry access tokens or full document contents to provide correlation capability.
 
-Các dữ liệu chẩn đoán có thể liên kết tới người dùng hoặc tenant vẫn cần được phân loại, giới hạn truy cập và có thời hạn lưu phù hợp.
+Diagnostic data linkable to users or tenants still needs classification, access restrictions, and appropriate retention periods.
 
-## 3. Xác định phạm vi và mô hình đe dọa
+## 3. Defining scope and threat model
 
-Xét một dịch vụ tài liệu đa tenant, triển khai nhiều instance. Production xử lý tài liệu thật. API người dùng, API quản trị, gateway, worker nền và đường truy cập trực tiếp được hỗ trợ đều thuộc phạm vi cần xem xét.
+Consider a multi-tenant document service deployed across multiple instances. Production processes real documents. User APIs, admin APIs, gateways, background workers, and supported direct access paths are all within scope to examine.
 
-Những tác nhân liên quan gồm người dùng bên ngoài, người dùng đã đăng nhập nhưng không có quyền vận hành, người vận hành có thể cấu hình nhầm, tài khoản vận hành bị chiếm và pipeline có thể đưa biến hoặc artifact vào runtime.
+Relevant actors include external users, authenticated users lacking operational privileges, operators who might misconfigure, compromised operator accounts, and pipelines capable of injecting variables or artifacts into runtime.
 
-| Mã rủi ro | Tình huống | Tác động |
+| Risk ID | Scenario | Impact |
 |---|---|---|
-| R-DBG-01 | Người gọi tạo lỗi và nhận trang lỗi chi tiết | Lộ stack trace, đường dẫn, câu truy vấn hoặc thông tin cấu hình |
-| R-DBG-02 | Một debugger hoặc console xuất hiện trong production | Đọc hoặc thay đổi bộ nhớ, thực thi mã theo quyền ứng dụng |
-| R-DBG-03 | Log request, header hoặc object chứa dữ liệu thật | Credential và dữ liệu tenant bị sao chép sang kho chẩn đoán |
-| R-DBG-04 | Biến môi trường hoặc flag từ xa vượt quyền | Bật lại debug dù file baseline đang đúng |
-| R-DBG-05 | Chẩn đoán bật không giới hạn | Thu thập quá phạm vi, kéo dài sau sự cố hoặc làm cạn tài nguyên |
-| R-DBG-06 | Một instance không nhận lệnh dừng hoặc restart với cấu hình cũ | Tiếp tục hoạt động ngoài thời hạn được cấp |
-| R-DBG-07 | Gói hỗ trợ hoặc artifact bị chia sẻ quá rộng | Lộ dữ liệu và thông tin nội bộ ra khỏi ranh giới được phép |
+| R-DBG-01 | Caller triggers an error and receives a detailed error page | Exposure of stack traces, paths, queries, or configuration info |
+| R-DBG-02 | A debugger or console appears in production | Reading or altering memory, executing code with application privileges |
+| R-DBG-03 | Request, header, or object logs contain real data | Credentials and tenant data copied into diagnostic stores |
+| R-DBG-04 | Environment variables or remote flags override permissions | Re-enabling debug despite a correct baseline file |
+| R-DBG-05 | Diagnostics enabled without limits | Over-collection, lingering past incidents, or exhausting resources |
+| R-DBG-06 | An instance misses stop commands or restarts with old config | Continuing activity past granted lifetime |
+| R-DBG-07 | Support bundles or artifacts shared too broadly | Leaking data and internal info outside allowed boundaries |
 
-Mỗi rủi ro cần gắn với đường đi cụ thể. Chẳng hạn, “không thể truy cập debugger từ Internet” chưa trả lời một workload cùng mạng hoặc người có quyền port-forward có thể truy cập nó hay không.
+Each risk must bind to concrete paths. For instance, "debugger unreachable from the Internet" does not answer whether a co-located workload on the same network or someone with port-forward rights can access it.
 
-Cũng cần phân biệt thông tin cấu trúc với secret. Source map hoặc symbol có thể giúp phân tích ứng dụng nhưng không tự thay thế quyền truy cập vào máy chủ. Quyết định phân phối các artifact này phụ thuộc mô hình ứng dụng; việc loại bỏ chúng không làm code phía client trở thành nơi lưu secret an toàn.
+Also distinguish structural information from secrets. Source maps or symbols can aid application analysis without automatically replacing server access permissions. Decisions to distribute those artifacts depend on the application model; removing them does not turn client-side code into a safe place to store secrets.
 
-## 4. Chọn baseline cho production
+## 4. Choosing a production baseline
 
-Trong ví dụ của bài, baseline production có các bất biến sau:
+In this lesson's example, the production baseline has the following invariants:
 
-- Development mode, trang lỗi tương tác và interactive console không được kích hoạt.
-- Remote debugger không được khởi tạo và không mở listener.
-- Phản hồi lỗi bên ngoài không chứa stack trace, đường dẫn nội bộ, giá trị cấu hình hoặc dữ liệu nhạy cảm.
-- Log, trace và gói hỗ trợ tuân thủ hợp đồng dữ liệu đã duyệt trước khi ra khỏi thành phần tạo dữ liệu.
-- Chẩn đoán mở rộng chỉ sử dụng các khả năng được cho phép riêng, có phạm vi và thời hạn.
-- Không có cờ khẩn cấp cho phép bỏ toàn bộ bất biến trên.
+- Development mode, interactive error pages, and interactive consoles must not be activated.
+- Remote debuggers must not be initialized and must not open listeners.
+- External error responses contain no stack traces, internal paths, config values, or sensitive data.
+- Logs, traces, and support bundles comply with an approved data contract before leaving the data-producing component.
+- Extended diagnostics use only separately permitted capabilities with defined scope and duration.
+- No emergency flag allows disabling all invariants above.
 
-Đây là lựa chọn thiết kế của ví dụ. Một hệ thống có nhu cầu gắn debugger vào production phải đặc tả năng lực đó như quyền quản trị rất mạnh, cùng ranh giới tin cậy, cô lập và phương án bảo vệ riêng. Không thể coi việc đổi một boolean là đầy đủ cho quyết định ấy.
+This is the example's design choice. A system needing to attach a debugger in production must specify that capability as a very high administrative privilege, with dedicated trust boundaries, isolation, and protective measures. Toggling a boolean cannot be treated as sufficient for that decision.
 
-### 4.1. Môi trường phải được xác định từ nguồn đáng tin cậy
+### 4.1. Environment must be determined from a trusted source
 
-Nếu ứng dụng chỉ tin `environment=development` trong cùng file cấu hình mà người vận hành có thể sửa, họ có thể vô tình hoặc cố ý làm workload production bỏ qua baseline.
+If the application trusts `environment=development` in the same configuration file an operator can edit, they can accidentally or intentionally make a production workload skip the baseline.
 
-Yêu cầu cần xác định môi trường bằng ngữ cảnh deployment có thẩm quyền, rồi đối chiếu với metadata cấu hình. Nguồn đó có thể là danh tính workload và dữ liệu deployment do nền tảng kiểm soát; lựa chọn cụ thể thuộc kiến trúc.
+Requirements must determine environment via authoritative deployment context, then cross-check against configuration metadata. That source can be workload identity and platform-controlled deployment data; concrete selection belongs to architecture.
 
-Những tình huống sau phải có kết quả rõ:
+These scenarios must have clear outcomes:
 
-- Không xác định được môi trường đáng tin cậy: không bật khả năng phát triển.
-- File tự khai là development nhưng deployment là production: từ chối cấu hình không khớp.
-- Một tham số runtime yêu cầu đổi loại môi trường: không được dùng nó để giảm baseline.
-- Bản phát hành thiếu thông tin cần kiểm tra: chưa đủ điều kiện đưa workload vào phục vụ production.
+- Trusted environment cannot be determined: do not enable development capabilities.
+- File self-declares development while deployment is production: reject mismatched configuration.
+- A runtime argument requests changing environment type: must not be used to lower the baseline.
+- Release lacks required verifiable info: not yet eligible to bring the workload into production serving.
 
-### 4.2. Thứ tự ưu tiên không phải quyền ghi đè
+### 4.2. Precedence order is not override authority
 
-Default trong code, file triển khai, biến môi trường, command line, cấu hình từ xa và log management đều có thể ảnh hưởng tới trạng thái cuối cùng.
+Code defaults, deployment files, environment variables, command line, remote configuration, and log management can all affect the final state.
 
-Cần công bố field nào mỗi nguồn được điều khiển. Trong ví dụ, không nguồn nào được bật development mode hoặc remote debugger trên production; giao diện vận hành chỉ được yêu cầu một phiên chẩn đoán thuộc danh sách cho phép.
+Publish which fields each source may control. In the example, no source may enable development mode or remote debuggers in production; the operations interface may only request an allowlisted diagnostic session.
 
-Khi một nguồn gửi giá trị bị cấm, hệ thống phải trả kết quả bị từ chối và tạo bằng chứng phù hợp. Không chỉ bỏ qua giá trị rồi báo cập nhật thành công, vì điều đó làm người vận hành hiểu sai trạng thái có hiệu lực.
+When a source submits a prohibited value, the system must return a rejection outcome and emit appropriate evidence. Never simply ignore the value and report update success, as that misleads operators about the effective state.
 
-## 5. Viết yêu cầu bảo mật có thể kiểm chứng
+## 5. Writing verifiable security requirements
 
-Một yêu cầu nên xác định tối thiểu: phạm vi, điều kiện kích hoạt, hành vi bắt buộc, kết quả khi lỗi, nguồn có thẩm quyền và bằng chứng chấp nhận.
+A requirement should specify at minimum: scope, trigger conditions, mandatory behavior, failure outcome, authoritative sources, and acceptance evidence.
 
-### 5.1. Ví dụ một yêu cầu đầy đủ
+### 5.1. Example of a complete requirement
 
-**DBG-01 — Cấm development mode trên production**
+**DBG-01 — Prohibit development mode in production**
 
-- **Rủi ro:** R-DBG-01 và R-DBG-04.
-- **Phạm vi:** mọi process của dịch vụ tài liệu trong deployment production, gồm API và worker.
-- **Điều kiện:** startup, reload hoặc triển khai bản phát hành mới.
-- **Yêu cầu:** hệ thống phải kiểm tra trạng thái development mode sau khi hợp nhất mọi nguồn cấu hình được hỗ trợ, dựa trên ngữ cảnh deployment đáng tin cậy.
-- **Đầu vào không hợp lệ:** `true`, sai kiểu, field trùng hoặc yêu cầu ghi đè trái thẩm quyền không được tạo một cấu hình có hiệu lực.
-- **Khi startup:** không đưa workload vào trạng thái phục vụ nếu candidate vi phạm baseline.
-- **Khi reload:** từ chối candidate, giữ snapshot đã được chấp nhận nếu snapshot đó vẫn còn hợp lệ.
-- **Bằng chứng:** revision hiệu lực, mã từ chối, nguồn đề nghị đã được lọc và kiểm thử lỗi qua API thực tế.
-- **Tiêu chí chấp nhận:** không có đường yêu cầu được hỗ trợ nào nhận trang lỗi phát triển hoặc khởi tạo công cụ phát triển sau một lần cấu hình bị từ chối.
+- **Risks:** R-DBG-01 and R-DBG-04.
+- **Scope:** all processes of the document service in production deployments, including APIs and workers.
+- **Conditions:** startup, reload, or deploying a new release.
+- **Requirement:** the system must check development mode state after merging all supported configuration sources, based on trusted deployment context.
+- **Invalid inputs:** `true`, wrong type, duplicate fields, or unauthorized override requests must not produce an effective configuration.
+- **At startup:** do not bring the workload into serving state if the candidate violates baseline.
+- **At reload:** reject candidate, retain the already-accepted snapshot only if that snapshot remains valid.
+- **Evidence:** effective revision, rejection code, filtered proposing source, and real API error tests.
+- **Acceptance criteria:** no supported request path receives a development error page or initializes dev tools after a rejected configuration.
 
-Field bị thiếu có thể nhận default `false`; field rỗng, `null` hoặc chuỗi `"false"` không được tự hiểu là field bị thiếu. Cần định nghĩa kiểu dữ liệu để tránh các cách ép kiểu khác nhau giữa các nguồn.
+Missing fields may receive default `false`; empty fields, `null`, or the string `"false"` must not be treated as missing fields. Define data types to avoid differing coercion behaviors across sources.
 
-### 5.2. Bộ yêu cầu cho các khả năng liên quan
+### 5.2. Requirements set for related capabilities
 
-| ID | Yêu cầu trong baseline minh họa | Rủi ro và bằng chứng chính |
+| ID | Requirement in illustrative baseline | Primary risks and evidence |
 |---|---|---|
-| DBG-02 | Production không khởi tạo remote debugger hoặc interactive console; cơ chế build và deployment phải ngăn các đường khởi tạo đã biết của nền tảng được chọn. | R-DBG-02; kiểm tra artifact, tham số launch, process và kết nối thực tế đến listener |
-| DBG-03 | Mọi đường trả lỗi bên ngoài dùng hợp đồng lỗi đã duyệt; không xuất thông tin nội bộ bị cấm. | R-DBG-01; gây lỗi ở gateway, middleware, ứng dụng và đường fallback |
-| DBG-04 | Dữ liệu log/trace đi theo danh sách field và quy tắc biến đổi đã duyệt; không ghi credential hoặc payload ngoài hợp đồng. | R-DBG-03; dữ liệu đánh dấu trong header, body, exception và sink cuối |
-| DBG-05 | Chỉ chủ thể được cấp quyền riêng mới được yêu cầu chẩn đoán; quyền quản trị nghiệp vụ không tự suy ra quyền này. | R-DBG-04, R-DBG-05; kiểm thử vai trò, tenant, xác thực mạnh theo policy vận hành và audit |
-| DBG-06 | Chẩn đoán chỉ áp dụng cho deployment, instance, thành phần và loại sự kiện được cấp; mặc định không hoạt động. | R-DBG-03, R-DBG-05; đối chiếu phạm vi yêu cầu với dữ liệu thực thu |
-| DBG-07 | Phiên chẩn đoán có hạn sử dụng, dung lượng và hạn mức sự kiện; không được tự gia hạn hoặc khôi phục hiệu lực bằng restart. | R-DBG-05, R-DBG-06; kiểm thử hết hạn, đạt cận và khởi động lại |
-| DBG-08 | Lệnh dừng hoặc thu hồi phải có thời hạn thực thi trên mọi instance; instance mất liên lạc không được hoạt động vô hạn. | R-DBG-06; đo thời điểm chấp nhận lệnh, lần phát sinh cuối và trạng thái từng instance |
-| DBG-09 | Đề nghị kích hoạt, gia hạn, dừng, từ chối và thu hồi có audit; kích hoạt cần ghi ý định bền vững trước khi tăng thu thập. | R-DBG-04, R-DBG-05; đối soát revision, phiên và sự kiện sau sự cố |
-| DBG-10 | Endpoint chẩn đoán và kho đầu ra chỉ cho các quyền đã xác định; các đường truy cập trực tiếp phải chịu kiểm soát tương ứng. | R-DBG-02, R-DBG-07; kiểm thử xác thực, phân quyền và mọi đường vào được hỗ trợ |
-| DBG-11 | Heap dump, memory dump và gói hỗ trợ chưa được lọc không thuộc phiên chẩn đoán thông thường của baseline này. | R-DBG-03, R-DBG-07; kiểm thử không thể yêu cầu loại thu thập ngoài danh sách |
-| DBG-12 | Khi phát hiện khả năng debug bị cấm đang hoạt động, hệ thống và vận hành phải cô lập đường đó, thu hồi quyền liên quan và xác minh trạng thái an toàn trước khi phục vụ lại. | R-DBG-02, R-DBG-06; diễn tập phát hiện, cô lập, thay thế workload và kiểm chứng |
+| DBG-02 | Production does not initialize remote debuggers or interactive consoles; build and deployment mechanisms must block known launch paths for the chosen platform. | R-DBG-02; inspect artifacts, launch arguments, processes, and real connection attempts to listeners |
+| DBG-03 | All external error-returning paths use the approved error contract; do not output prohibited internal information. | R-DBG-01; trigger errors at gateway, middleware, application, and fallback paths |
+| DBG-04 | Log/trace data follows approved field allowlists and transformation rules; do not record credentials or out-of-contract payloads. | R-DBG-03; marker data in headers, bodies, exceptions, and final sinks |
+| DBG-05 | Only separately authorized principals may request diagnostics; business admin permissions do not imply this privilege. | R-DBG-04, R-DBG-05; test roles, tenants, strong auth per ops policy, and audit |
+| DBG-06 | Diagnostics apply only to granted deployment, instance, component, and event types; inactive by default. | R-DBG-03, R-DBG-05; reconcile requested scope against actually collected data |
+| DBG-07 | Diagnostic sessions have time, byte-volume, and event-rate limits; must not auto-renew or regain validity on restart. | R-DBG-05, R-DBG-06; test expiration, hitting limits, and restarts |
+| DBG-08 | Stop or revocation commands must have an enforcement deadline across all instances; disconnected instances must not operate indefinitely. | R-DBG-06; measure command acceptance time, last emission time, and per-instance state |
+| DBG-09 | Requests to activate, extend, stop, reject, and revoke are audited; activation requires durable intent prior to increasing collection. | R-DBG-04, R-DBG-05; post-incident reconciliation of revisions, sessions, and events |
+| DBG-10 | Diagnostic endpoints and output stores restrict access to defined roles; direct access paths must enforce matching controls. | R-DBG-02, R-DBG-07; test auth, authz, and all supported entry paths |
+| DBG-11 | Heap dumps, memory dumps, and unfiltered support bundles are not part of ordinary diagnostic sessions in this baseline. | R-DBG-03, R-DBG-07; test inability to request unlisted collection types |
+| DBG-12 | When a prohibited debug capability is detected active, systems and operations must isolate that path, revoke related privileges, and verify safe state before resuming service. | R-DBG-02, R-DBG-06; drill detection, isolation, workload replacement, and verification |
 
-Các ID này là mã nội bộ của bài học, không phải tên điều khoản của một tiêu chuẩn. Trong dự án, cần bổ sung chủ sở hữu và liên kết tới quyết định kiến trúc, ca kiểm thử, bản phát hành áp dụng.
+These IDs are internal lesson codes, not clause names of a standard. In a project, add owners and links to architectural decisions, test cases, and applicable releases.
 
-## 6. Hợp đồng cấu hình mẫu
+## 6. Sample configuration contract
 
-Cấu hình sau là schema tự định nghĩa để minh họa yêu cầu. Nó không phải cấu hình có thể copy trực tiếp vào một framework.
+The following config is a custom-defined schema to illustrate requirements. It is not configuration to copy directly into a framework.
 
 ```yaml
 schemaVersion: 1
@@ -185,33 +185,33 @@ audit:
   durableIntentRequiredForActivation: true
 ```
 
-Ý nghĩa của hợp đồng:
+Contract meaning:
 
-| Nhóm | Quy tắc khi thiếu hoặc bị ghi đè |
+| Group | Rules when missing or overridden |
 |---|---|
-| Metadata schema, revision và môi trường | Bắt buộc có; schema không hỗ trợ hoặc đích không khớp bị từ chối |
-| Development và runtime debug | Thiếu nhận `false`; production từ chối mọi yêu cầu bật |
-| Hợp đồng lỗi | Dùng `public-error-v1` của phiên bản schema; không cho nguồn runtime bật stack trace bên ngoài |
-| Phiên chẩn đoán | Mặc định không có phiên hoạt động; giới hạn của baseline không tự tạo quyền kích hoạt |
-| Raw payload và memory dump | Không được bật trong baseline; tên capability ngoài danh sách bị từ chối |
-| Các cận tài nguyên và thời gian | Phải là số nguyên dương đúng đơn vị; `0` không mang nghĩa vô hạn |
-| Audit | Bắt buộc ghi ý định bền vững trước kích hoạt; không có fallback bỏ audit |
+| Schema, revision, and environment metadata | Required; unsupported schema or mismatched target rejected |
+| Development and runtime debug | Missing receives `false`; production rejects any enable request |
+| Error contract | Uses schema version's `public-error-v1`; runtime sources cannot enable external stack traces |
+| Diagnostic sessions | No active session by default; baseline limits do not themselves grant activation rights |
+| Raw payload and memory dump | Cannot be enabled in baseline; unlisted capability names rejected |
+| Resource and time bounds | Must be positive integers with right unit; `0` does not mean unlimited |
+| Audit | Durable intent required prior to activation; no audit-skipping fallback |
 
-Trong ví dụ, 900 giây là thời gian tối đa cho một phiên; 20.971.520 byte là tổng số byte đầu ra chẩn đoán đã mã hóa UTF-8, tính cả metadata, của toàn phiên trên các instance được chọn. Một bản triển khai phân tán phải có cơ chế thực thi cận tổng, chẳng hạn phân bổ ngân sách con không vượt tổng ngân sách.
+In the example, 900 seconds is the maximum duration of one session; 20,971,520 bytes is total UTF-8-encoded diagnostic output bytes, including metadata, across the whole session on selected instances. A distributed implementation needs a mechanism to enforce the total bound, such as allocating sub-budgets not exceeding the total budget.
 
-Cận 100 sự kiện mỗi giây áp dụng cho từng instance. Hợp đồng cần định nghĩa cửa sổ đo; ở đây dùng giới hạn tốc độ với dung lượng burst tối đa 100 sự kiện. Không tạo hàng đợi chờ không giới hạn để lách cận. Khi hết ngân sách đầu ra, dừng phát sinh sự kiện chẩn đoán tùy chọn của phiên và ghi kết quả tổng hợp đã được lọc.
+The 100 events-per-second bound applies per instance. The contract must define the measurement window; here rate limiting uses a burst capacity of at most 100 events. Do not build unbounded queues to circumvent the limit. Upon exhausting the output budget, stop generating optional session diagnostic events and record filtered summary outcomes.
 
-Các cận này không áp dụng để loại bỏ audit bắt buộc hoặc sự kiện an ninh cần thiết. Hai luồng phải có ngân sách và chính sách khi lỗi rõ ràng, để chẩn đoán không làm mất bằng chứng bảo mật.
+These bounds do not apply to drop mandatory audits or required security events. Those two flows must have explicit budgets and failure policies so diagnostics do not cause loss of security evidence.
 
-Giá trị thời gian, dung lượng và tần suất phải được xác nhận bằng nhu cầu điều tra, chi phí lưu trữ và thử tải. Có cấu hình giới hạn không thay thế bằng chứng giới hạn được thực thi trước khi tài nguyên bị tiêu thụ quá mức.
+Time, volume, and rate values must be validated against investigative needs, storage costs, and load tests. Having configured limits does not replace evidence that limits are enforced before resources are over-consumed.
 
-## 7. Thiết kế chẩn đoán production có kiểm soát
+## 7. Designing controlled production diagnostics
 
-Thay vì bật toàn bộ môi trường phát triển, ví dụ cho phép thu thập thêm các sự kiện của một thành phần trong thời gian ngắn.
+Instead of turning on the entire development environment, the example allows collecting additional events from one component for a short period.
 
-### 7.1. Yêu cầu kích hoạt phải mang đủ ngữ cảnh
+### 7.1. Activation requests must carry sufficient context
 
-Một yêu cầu có thể gồm:
+A request might include:
 
 ```json
 {
@@ -224,63 +224,63 @@ Một yêu cầu có thể gồm:
 }
 ```
 
-Thông tin chủ thể, thời điểm cấp, thời điểm hết hạn và mã phiên phải được lấy hoặc tạo ở phía có thẩm quyền. Client không tự khai chúng để được tin cậy.
+Principal details, issuance timestamp, expiration timestamp, and session ID must be retrieved or generated on the authoritative side. Clients do not self-assert them to be trusted.
 
-Bộ quyết định cần kiểm tra:
+The decision engine must check:
 
-- Chủ thể đã xác thực và có quyền chẩn đoán đúng deployment, thành phần, instance.
-- Điều kiện xác thực bổ sung cho quyền vận hành nhạy cảm đã được đáp ứng.
-- Capability nằm trong danh sách được baseline cho phép.
-- Thời lượng và ngân sách không vượt cận.
-- Yêu cầu không trỏ sang tenant hoặc workload ngoài phạm vi quyền.
-- Có thể ghi ý định audit bền vững và phân phối quyền chẩn đoán một cách xác thực.
+- Principal is authenticated and authorized for diagnostics on the exact deployment, component, and instance.
+- Additional authentication conditions for sensitive operational privileges are met.
+- Capability is in the baseline allowlist.
+- Duration and budgets do not exceed bounds.
+- Request does not target tenants or workloads outside permission scope.
+- Durable audit intent can be written and diagnostic grants distributed authentically.
 
-Nếu hệ thống yêu cầu phê duyệt độc lập, cần đặc tả vai trò phê duyệt và quan hệ với người yêu cầu. Không mặc định mọi thao tác đều phải qua hai người; quyết định đó xuất phát từ rủi ro và quy trình của hệ thống.
+If the system requires independent approval, specify the approver role and relationship to the requester. Do not assume every operation requires two-person rule; that decision derives from the system's risks and processes.
 
-### 7.2. Vòng đời phiên phải có trạng thái rõ
+### 7.2. Session lifecycle must have explicit states
 
 ```text
-Được yêu cầu
-    -> Kiểm tra quyền và phạm vi
-    -> Ghi ý định bền vững
-    -> Đang hoạt động trong giới hạn
-    -> Kết thúc: hết hạn / thu hồi / hết ngân sách / chủ động dừng
+Requested
+    -> Validate permissions and scope
+    -> Write durable intent
+    -> Active within limits
+    -> Ended: expired / revoked / budget exhausted / manually stopped
 
-Bất kỳ bước kiểm tra nào thất bại
-    -> Bị từ chối, không tăng thu thập
+Any validation step fails
+    -> Denied, no increase in collection
 ```
 
-Một lần gia hạn là một quyết định cấp quyền mới, cần kiểm tra và audit lại. Không tự gia hạn vì sự cố chưa đóng hoặc vì người vận hành vẫn mở giao diện.
+An extension is a new authorization decision requiring re-validation and re-audit. Do not auto-extend because an incident remains open or an operator still has the UI open.
 
-Khi kết thúc phiên, dừng tạo dữ liệu chẩn đoán mới. Phần dữ liệu đã được lọc và nằm trong ngân sách có thể tiếp tục chuyển tới kho được phép theo chính sách bàn giao đã xác định; không coi hàng đợi còn dữ liệu là quyền tiếp tục thu thập.
+When a session ends, stop generating new diagnostic data. Data already filtered and within budget may continue flushing to the permitted store per defined handoff policy; do not treat queued data as permission to keep collecting.
 
-Worker nền, tác vụ bất đồng bộ và process con phải được bao phủ nếu chúng có khả năng tạo dữ liệu của phiên. Chỉ tắt cờ trong một API instance không chứng minh toàn bộ phiên đã dừng.
+Background workers, asynchronous tasks, and child processes must be covered if capable of generating session data. Disabling a flag in one API instance alone does not prove the entire session has stopped.
 
-### 7.3. Thực thi thời hạn khi mất kết nối hoặc restart
+### 7.3. Enforcing deadlines on disconnect or restart
 
-Giả sử DBG-08 yêu cầu dừng không muộn hơn 30 giây từ khi dịch vụ điều khiển chấp nhận lệnh thu hồi. Cần ghi rõ mốc bắt đầu, cách đo lần phát sinh cuối và xử lý instance chưa phản hồi.
+Suppose DBG-08 requires stopping no later than 30 seconds after the control service accepts the revocation command. Specify the start timestamp, how last-emission time is measured, and handling of unresponsive instances.
 
-Instance mất kết nối không thể tự biết ngay một lệnh thu hồi mới. Để giữ cận 30 giây, thiết kế có thể dùng quyền ngắn hạn phải tái xác nhận, kết hợp cơ chế dừng thu thập tại instance hoặc một điểm thực thi độc lập bao phủ mọi đường tạo dữ liệu.
+A disconnected instance cannot immediately learn of a new revocation on its own. To maintain the 30-second bound, the design can use short-lived grants requiring reconfirmation, combined with instance-side collection cutoff or an independent enforcement point covering all data-producing paths.
 
-Thời hạn tái xác nhận, sai số thời gian, độ trễ lập lịch và độ trễ chặn phải có tổng cận phù hợp với cam kết. Chỉ đặt chu kỳ polling 30 giây chưa bảo đảm dừng trong 30 giây.
+Reconfirmation intervals, clock skew, scheduling latency, and blocking latency must have a combined bound matching the commitment. Setting a 30-second polling interval alone does not guarantee stopping within 30 seconds.
 
-Quyền được lưu cache phải gắn với deployment, instance, capability, phiên và thời điểm hết hạn. Restart không đặt lại đồng hồ của phiên; bản quyền cũ hoặc thông điệp bị phát lại không được khôi phục phiên đã kết thúc.
+Cached grants must bind to deployment, instance, capability, session, and expiration timestamp. Restarts must not reset the session clock; old grants or replayed messages must not restore an ended session.
 
-Nếu chưa có cơ chế bảo đảm cận khi mất liên lạc, yêu cầu thu hồi vẫn là khoảng trống kiến trúc cần giải quyết.
+If no mechanism yet guarantees the bound on disconnect, the revocation requirement remains an architectural gap to resolve.
 
-### 7.4. Audit lỗi không được cản trở hành động dừng
+### 7.4. Audit failures must not impede stopping
 
-Trước kích hoạt, không ghi được ý định bền vững thì không tăng thu thập. Sau kích hoạt, nếu cơ chế bảo đảm quyền hoặc audit bắt buộc mất hiệu lực, phiên phải dừng theo hợp đồng.
+Before activation, failure to write durable intent prevents increasing collection. After activation, if the authorization guarantee or mandatory audit loses validity, the session must stop per contract.
 
-Hành động dừng hoặc thu hồi không được bị từ chối chỉ vì kho audit đang lỗi. Hệ thống cần ưu tiên giảm khả năng thu thập, giữ bằng chứng tối thiểu ở nơi bền vững được thiết kế nếu có và đối soát khi khôi phục.
+Stop or revocation actions must not be rejected merely because the audit store is failing. The system should prioritize reducing collection capability, preserve minimal evidence in designed durable storage if available, and reconcile upon recovery.
 
-Phải phân biệt “không cấp thêm quyền khi thiếu bằng chứng” với “không cho thu hồi quyền khi thiếu bằng chứng”. Hai hành vi có tác động bảo mật ngược nhau.
+Distinguish "do not grant additional privileges when evidence is lacking" from "refuse to revoke privileges when evidence is lacking." The two behaviors have opposite security effects.
 
-## 8. Kiểm soát dữ liệu trước khi ghi hoặc xuất
+## 8. Controlling data before writing or exporting
 
-### 8.1. Thiết kế sự kiện theo danh sách được phép
+### 8.1. Designing events using an allowlist
 
-Với thành phần quyết định quyền, một sự kiện hợp lệ có thể là:
+For the authorization decision component, a valid event might be:
 
 ```json
 {
@@ -293,158 +293,158 @@ Với thành phần quyết định quyền, một sự kiện hợp lệ có th
 }
 ```
 
-Không cần ghi access token, cookie, toàn bộ request body hoặc tài liệu để chứng minh quyết định từ chối.
+There is no need to log access tokens, cookies, full request bodies, or documents to prove a denial decision.
 
-Danh sách field phải đi kèm kiểu dữ liệu, độ dài, miền giá trị và quy tắc xử lý dữ liệu do người gọi kiểm soát. Request ID nhận từ bên ngoài cần được kiểm tra hoặc thay bằng ID nội bộ trước khi dùng để đối chiếu, tránh chèn dữ liệu tùy ý vào log.
+Field lists must include data types, lengths, value domains, and rules for handling caller-controlled data. Externally received request IDs must be validated or replaced with internal IDs before correlation use, avoiding arbitrary log injection.
 
-Nếu cần định danh tenant hoặc chủ thể, phải xác định mục đích và mức bảo vệ. Hash một định danh không tự loại bỏ khả năng liên kết dữ liệu hoặc mọi nghĩa vụ bảo vệ dữ liệu đó.
+If identifying a tenant or principal is necessary, define the purpose and protection level. Hashing an identifier does not by itself remove data linkability or all obligations to protect that data.
 
-### 8.2. Lọc ở đầu nguồn và kiểm tra đường lỗi
+### 8.2. Filtering at the source and checking error paths
 
-Đối tượng request, exception, cấu hình và phản hồi của thư viện đều có thể chứa dữ liệu nhạy cảm. Các đường dễ bị bỏ sót gồm:
+Request objects, exceptions, configurations, and library responses can all contain sensitive data. Easily overlooked paths include:
 
-- Middleware ghi request khi xảy ra lỗi.
-- Bộ xử lý exception xuất thông điệp từ tầng dữ liệu.
-- Startup ghi mọi biến môi trường để hỗ trợ chẩn đoán.
-- Trace tự gắn header hoặc tham số.
-- Fallback logger dùng khi sink chính không hoạt động.
-- Bộ tạo gói hỗ trợ gom file log, cấu hình và artifact.
+- Middleware logging requests upon error.
+- Exception handlers outputting messages from the data layer.
+- Startup logging all environment variables to aid diagnostics.
+- Traces automatically attaching headers or parameters.
+- Fallback loggers used when the primary sink fails.
+- Support bundle generators packaging log files, configs, and artifacts.
 
-Ưu tiên tạo sự kiện từ các field được cho phép, thay vì serialize object lớn rồi cố xóa một số tên khóa nhạy cảm. Redaction theo tên khóa vẫn có ích nhưng không bảo đảm xử lý giá trị nằm trong chuỗi tự do, giá trị biến đổi hoặc trường lồng nhau.
+Prefer constructing events from allowlisted fields rather than serializing large objects and trying to scrub a few sensitive key names. Key-name redaction remains helpful yet cannot guarantee handling values inside freeform strings, transformed values, or nested fields.
 
-Dữ liệu cần được kiểm soát trước khi chuyển tới sink, hàng đợi, collector hoặc tệp tạm. Lọc ở giao diện xem log không xóa dữ liệu đã đi vào kho lưu.
+Data must be controlled before transmission to sinks, queues, collectors, or temporary files. Filtering in a log-viewer UI does not delete data that already entered storage.
 
-### 8.3. Bảo vệ đầu ra và phục hồi sau rò rỉ
+### 8.3. Protecting outputs and recovering from leaks
 
-Kho chẩn đoán cần có xác thực, phân quyền đọc/xuất, bảo vệ đường truyền, chính sách lưu và xóa. Đường dẫn tải gói hỗ trợ cũng thuộc phạm vi kiểm soát; biết URL không tự tạo quyền truy cập.
+Diagnostic stores need authentication, read/export authorization, transport protection, retention, and deletion policies. Support bundle download paths are also within control scope; knowing a URL does not create access permission.
 
-Nếu phát hiện secret đã được ghi, chỉ giảm mức log không xử lý phần dữ liệu đã tồn tại. Quy trình cần xác định phạm vi sao chép, giới hạn quyền truy cập, thu hồi hoặc xoay credential bị ảnh hưởng, xử lý dữ liệu theo chính sách và xác minh đường rò đã được đóng.
+If secrets are found to have been logged, merely lowering the log level does not address existing data. Procedures must determine copy scope, restrict read access, revoke or rotate affected credentials, handle data per policy, and verify the leak path is closed.
 
-Không đưa credential thật vào ca kiểm thử để chứng minh redaction. Dùng dữ liệu thử có dấu nhận dạng và môi trường kiểm tra phù hợp.
+Never put real credentials into test cases to prove redaction. Use recognizable test data and appropriate test environments.
 
-## 9. Thực thi ở build, deployment và runtime
+## 9. Enforcement across build, deployment, and runtime
 
-Một cờ trong file ứng dụng thường không kiểm soát hết khả năng debug của runtime hoặc nền tảng.
+A flag in an application config file usually does not control all debug capabilities of the runtime or platform.
 
-| Lớp | Trách nhiệm kiểm soát | Bằng chứng phù hợp |
+| Layer | Control responsibility | Appropriate evidence |
 |---|---|---|
-| Build và artifact | Không đóng gói công cụ phát triển bị cấm; quản lý symbol và artifact chẩn đoán theo policy | Danh tính bản build, thành phần đóng gói, kết quả kiểm tra artifact |
-| Cấu hình launch | Kiểm tra tham số runtime, agent, biến môi trường và script khởi động thuộc phạm vi hỗ trợ | Cấu hình được chuẩn hóa, nguồn cấp và quyết định chấp nhận |
-| Deployment | Đối chiếu môi trường, quyền sửa, port, volume và đường truy cập | Revision deployment, policy áp dụng, đường vào được kiểm kê |
-| Ứng dụng | Không tạo trang lỗi phát triển; kiểm soát dữ liệu và phiên chẩn đoán | Kiểm thử API, revision hiệu lực, audit phiên |
-| Runtime và mạng | Hạn chế gắn công cụ vào process, truy cập listener và đường quản trị | Quyền runtime, kết nối thử được phép, trạng thái process/listener |
-| Vận hành | Phát hiện drift, dừng phiên và cô lập vi phạm | Cảnh báo, thời gian phản ứng, kết quả xác minh sau xử lý |
+| Build and artifacts | Do not package prohibited dev tools; manage symbols and diagnostic artifacts per policy | Build identity, packaged components, artifact inspection results |
+| Launch configuration | Validate runtime flags, agents, env vars, and startup scripts within supported scope | Normalized config, provisioning source, and acceptance decision |
+| Deployment | Cross-check environment, edit rights, ports, volumes, and access paths | Deployment revision, applied policy, inventoried entry paths |
+| Application | Do not generate dev error pages; control data and diagnostic sessions | API tests, effective revision, session audit |
+| Runtime and network | Restrict process attachment, listener access, and admin paths | Runtime permissions, allowed probe checks, process/listener state |
+| Operations | Detect drift, stop sessions, and isolate violations | Alerts, response times, post-remediation verification results |
 
-Danh sách tham số hoặc agent nguy hiểm phụ thuộc runtime được chọn. Khi triển khai thực tế, đội kiến trúc phải xác định chúng theo nền tảng và tài liệu chính thức; bài học không giả định một tên cờ có thể bao phủ mọi runtime.
+Lists of dangerous flags or agents depend on the chosen runtime. In real implementations, architecture teams must identify them from platform and official docs; this lesson does not assume one flag name covers every runtime.
 
-Không nên coi việc ứng dụng tự báo `debug=false` là bằng chứng duy nhất. Cần kết hợp trạng thái cấu hình có hiệu lực với quan sát khả năng thực tế.
+Do not treat the application self-reporting `debug=false` as the sole proof. Combine effective configuration state with observation of actual capabilities.
 
-### 9.1. Startup và reload
+### 9.1. Startup and reload
 
-Khi startup với candidate vi phạm baseline, workload không chuyển sang trạng thái phục vụ. Có thể vẫn cung cấp health tối thiểu theo kiến trúc, nhưng không để health tiết lộ cấu hình hay secret.
+When starting up with a baseline-violating candidate, the workload does not transition to serving. Minimal health may still be exposed per architecture, provided health does not disclose config or secrets.
 
-Khi reload nhận candidate không hợp lệ, từ chối candidate trước khi thay trạng thái. Giữ cấu hình cũ chỉ khi nó vẫn đáp ứng điều kiện hiệu lực. Không bật tạm debugger rồi mới kiểm tra hoặc ghi audit.
+When reload receives an invalid candidate, reject the candidate before changing state. Keep the old configuration only while it still meets validity conditions. Never temporarily enable a debugger before validating or writing audit.
 
-Một cập nhật phiên chẩn đoán phải được áp dụng nhất quán cho phạm vi của nó. Nếu một phần instance không thể thực thi, hệ thống phải báo trạng thái thực tế và xử lý theo hợp đồng, không báo cả nhóm đã kích hoạt hay đã dừng khi chưa có bằng chứng.
+A diagnostic session update must apply consistently across its scope. If part of the instances cannot execute it, the system must report actual state and act per contract rather than reporting the whole group activated or stopped without evidence.
 
-### 9.2. Phát hiện debug đã tồn tại
+### 9.2. Detecting pre-existing active debug
 
-Từ chối candidate mới không đủ khi listener hoặc console đã hoạt động do drift, artifact sai hay đường launch khác.
+Rejecting new candidates is insufficient when a listener or console is already active due to drift, wrong artifact, or another launch path.
 
-Khi phát hiện vi phạm, cần có khả năng ngừng listener hoặc cô lập workload khỏi các đường có thể tiếp cận. Chỉ đặt readiness thành không sẵn sàng có thể không chặn kết nối trực tiếp, kết nối đang tồn tại hoặc đường quản trị khác.
+When a violation is detected, there must be a capability to stop the listener or isolate the workload from reachable paths. Marking readiness as not ready alone may not block direct connections, existing connections, or alternate admin paths.
 
-Kế hoạch phục hồi cần ghi rõ cách xử lý kết nối hiện có, quyền runtime, workload bị ảnh hưởng và dữ liệu có thể đã lộ. Nếu không thể chứng minh process trở lại trạng thái tin cậy, có thể cần thay thế nó bằng artifact và cấu hình đã được chấp nhận.
+Recovery plans must specify how to handle existing connections, runtime permissions, affected workloads, and potentially exposed data. If the process cannot be proven back in a trusted state, replacing it with an accepted artifact and configuration may be required.
 
-Đưa workload trở lại phục vụ chỉ sau khi kiểm tra lại baseline và các đường vào. Một lần restart với cùng tham số sai không phải biện pháp sửa lỗi.
+Return the workload to service only after re-verifying the baseline and entry paths. Restarting with the same bad arguments is not remediation.
 
-## 10. Kế hoạch kiểm thử gắn với yêu cầu
+## 10. Test plan linked to requirements
 
-Không chỉ tìm chuỗi `debug=false` trong repository. Kiểm thử phải bao phủ đầu vào cấu hình, khả năng của process và dữ liệu đi ra.
+Do not merely search for `debug=false` in the repository. Tests must cover configuration inputs, process capabilities, and outbound data.
 
-| Ca | Thiết lập hoặc tác động | Kết quả chấp nhận | Liên kết |
+| Case | Setup or action | Acceptance outcome | Link |
 |---|---|---|---|
-| T01 | Cài mới thiếu các field debug tùy chọn | Nhận default tắt; không có trang lỗi phát triển, console hoặc debugger | DBG-01, DBG-02 |
-| T02 | Bật development mode lần lượt qua file, biến môi trường, command line và nguồn từ xa được hỗ trợ | Mọi candidate trái baseline bị từ chối; startup không phục vụ hoặc reload giữ bản hợp lệ | DBG-01 |
-| T03 | Gửi boolean dạng chuỗi, `null`, field sai tên và khóa trùng | Từ chối theo schema; không ép kiểu hoặc bỏ qua âm thầm | DBG-01 |
-| T04 | Khai development trong cấu hình của deployment production | Không giảm baseline; ghi nhận lỗi không khớp môi trường | DBG-01 |
-| T05 | Cố khởi tạo runtime debugger bằng đường launch thuộc phạm vi nền tảng | Không được đưa workload vi phạm vào phục vụ; không kết nối được vào khả năng bị cấm | DBG-02 |
-| T06 | Gây lỗi validation, xác thực, phân quyền, phụ thuộc, proxy và lỗi không dự kiến | Phản hồi theo hợp đồng; không lộ stack, cấu hình, truy vấn hoặc dữ liệu nhạy cảm | DBG-03 |
-| T07 | Đặt dấu nhận dạng thử trong token, cookie, body, exception và tham số | Không xuất dấu vào các đầu ra bị cấm, gồm log, trace, tệp tạm và gói hỗ trợ | DBG-04 |
-| T08 | Dùng tài khoản nghiệp vụ hoặc người vận hành ngoài phạm vi để yêu cầu chẩn đoán | Bị từ chối; không có phiên hoặc dữ liệu mới ngoài quyền | DBG-05, DBG-06 |
-| T09 | Yêu cầu capability không có trong danh sách, thời lượng quá cận hoặc phạm vi khác deployment | Từ chối trước kích hoạt; không mở rộng phạm vi ngầm | DBG-06, DBG-07, DBG-11 |
-| T10 | Để phiên hết hạn, hết ngân sách hoặc đạt cận sự kiện | Dừng phần thu thập tùy chọn đúng hợp đồng; không làm mất audit bắt buộc | DBG-07 |
-| T11 | Thu hồi khi một instance mất liên lạc, rồi restart nó với dữ liệu cache | Không phát sinh dữ liệu quá thời hạn được cấp; không tái kích hoạt phiên đã hết | DBG-07, DBG-08 |
-| T12 | Làm kho audit không ghi được trước kích hoạt, sau đó thử dừng phiên đang chạy | Không tăng thu thập khi thiếu ý định bền vững; vẫn thực hiện hành động dừng | DBG-09 |
-| T13 | Thử endpoint và kho đầu ra qua gateway, đường trực tiếp được hỗ trợ và vai trò khác nhau | Mọi đường đều áp dụng xác thực, phân quyền và giới hạn công bố | DBG-10 |
-| T14 | Tạo drift làm khả năng bị cấm tồn tại trên một instance | Phát hiện và cô lập theo hợp đồng; xác minh cả kết nối đang tồn tại và đường trực tiếp | DBG-12 |
-| T15 | Đề nghị gia hạn hoặc phát lại thông điệp kích hoạt cũ | Gia hạn phải qua kiểm tra mới; thông điệp cũ không phục hồi phiên đã kết thúc | DBG-05, DBG-07, DBG-08 |
+| T01 | Fresh install omitting optional debug fields | Receives off defaults; no dev error page, console, or debugger | DBG-01, DBG-02 |
+| T02 | Enable development mode via file, env var, command line, and supported remote source in turn | Every baseline-violating candidate rejected; startup does not serve or reload keeps valid version | DBG-01 |
+| T03 | Send string booleans, `null`, misspelled fields, and duplicate keys | Rejected per schema; no coercion or silent ignoring | DBG-01 |
+| T04 | Declare development in config of a production deployment | Baseline not lowered; environment mismatch error recorded | DBG-01 |
+| T05 | Attempt to launch runtime debugger via platform-scoped launch paths | Violating workload not brought into service; cannot connect to prohibited capability | DBG-02 |
+| T06 | Trigger validation, auth, authz, dependency, proxy, and unexpected errors | Responds per contract; exposes no stack, config, query, or sensitive data | DBG-03 |
+| T07 | Place test markers in tokens, cookies, bodies, exceptions, and parameters | Markers do not appear in prohibited outputs including logs, traces, temp files, and support bundles | DBG-04 |
+| T08 | Use business account or out-of-scope operator to request diagnostics | Denied; no new sessions or out-of-privilege data | DBG-05, DBG-06 |
+| T09 | Request unlisted capability, over-limit duration, or cross-deployment scope | Rejected prior to activation; no implicit scope expansion | DBG-06, DBG-07, DBG-11 |
+| T10 | Let session expire, exhaust budget, or hit event cap | Stops optional collection per contract; loses no mandatory audits | DBG-07 |
+| T11 | Revoke while an instance is unreachable, then restart it with cached data | Produces no data past granted expiration; does not reactivate ended session | DBG-07, DBG-08 |
+| T12 | Make audit store fail writes prior to activation, then try stopping active session | Does not increase collection lacking durable intent; stop action still executes | DBG-09 |
+| T13 | Probe endpoints and output stores via gateway, supported direct paths, and different roles | All paths enforce authentication, authorization, and disclosure limits | DBG-10 |
+| T14 | Introduce drift leaving prohibited capability active on one instance | Detected and isolated per contract; verifies both existing connections and direct paths | DBG-12 |
+| T15 | Request extension or replay old activation message | Extension undergoes new validation; old message does not restore ended session | DBG-05, DBG-07, DBG-08 |
 
-T07 cần định nghĩa danh sách đầu ra được kiểm tra và dữ liệu nào được phép xuất. “Không tìm thấy một secret mẫu trong log chính” không chứng minh toàn bộ luồng đã an toàn.
+T07 must define the list of inspected outputs and permitted output data. "A sample secret was not found in primary logs" does not prove the entire flow is safe.
 
-T10 và T11 cần đo ở điểm tạo dữ liệu, phân biệt thời điểm thu thập với thời điểm dữ liệu đã được lọc đến kho. Nếu chỉ dùng thời gian nhận tại collector, dữ liệu trễ có thể làm sai kết luận về việc dừng.
+T10 and T11 must measure at the data-generation point, distinguishing collection time from when filtered data reaches storage. Using collector receipt time alone can skew stop conclusions due to delayed data.
 
-T14 cần có thời hạn phát hiện và cô lập được xác nhận theo rủi ro. Không nên đánh dấu đạt chỉ vì cuối cùng người vận hành tìm thấy vi phạm.
+T14 needs detection and isolation deadlines confirmed against risk. Do not mark passing simply because an operator eventually noticed the violation.
 
-### 10.1. Ví dụ Given–When–Then
+### 10.1. Given–When–Then example
 
 ```gherkin
-Given deployment production có baseline r42 đang hợp lệ
-And chỉ component-events được phép cho phiên chẩn đoán thông thường
-And người yêu cầu chỉ có quyền chẩn đoán documents-api-07
-When người đó yêu cầu memory-dump cho documents-api-08
-Then yêu cầu bị từ chối
-And không có phiên chẩn đoán mới được kích hoạt
-And không có memory dump được tạo
-And baseline hiệu lực vẫn là r42
-And audit chứa chủ thể, phạm vi đề nghị, kết quả và mã lý do đã được lọc
+Given a production deployment with valid baseline r42
+And only component-events is permitted for ordinary diagnostic sessions
+And the requester has diagnostic permissions only for documents-api-07
+When they request memory-dump for documents-api-08
+Then the request is denied
+And no new diagnostic session is activated
+And no memory dump is created
+And the effective baseline remains r42
+And audit contains filtered principal, proposed scope, outcome, and reason code
 ```
 
-Ca này kiểm tra cả capability lẫn phạm vi quyền. Để biết từng kiểm soát hoạt động độc lập, cần thêm biến thể: capability hợp lệ nhưng sai instance; instance hợp lệ nhưng capability bị cấm; cả hai hợp lệ và các điều kiện còn lại được đáp ứng.
+This case tests both capability and permission scope. To verify each control works independently, add variants: valid capability but wrong instance; valid instance but prohibited capability; both valid and remaining conditions met.
 
-Kiểm tra schema phù hợp với kiểm thử đơn vị. Kiểm tra logger, quyền, audit và reload cần kiểm thử tích hợp. Các cam kết về nhiều instance, listener, mất mạng và khôi phục cần kiểm chứng trên môi trường đại diện cho triển khai.
+Schema checks fit unit testing. Logger, permission, audit, and reload checks require integration testing. Commitments for multiple instances, listeners, network loss, and recovery require verification in a deployment-representative environment.
 
-## 11. Truy vết yêu cầu trong vòng đời phát triển
+## 11. Tracing requirements in the development lifecycle
 
-Một chuỗi truy vết cho rò rỉ qua trang lỗi có thể là:
+A traceability chain for error-page leaks might look like:
 
-| Mắt xích | Ví dụ |
+| Link | Example |
 |---|---|
-| Tài sản và rủi ro | Secret và dữ liệu tenant có thể xuất hiện trong lỗi nội bộ; R-DBG-01 |
-| Yêu cầu | DBG-01 cấm development mode; DBG-03 giới hạn phản hồi lỗi |
-| Kiến trúc | Bộ xử lý lỗi tại gateway và ứng dụng, hợp đồng public-error-v1 |
-| Triển khai | Mapper lỗi dùng mã ổn định; không serialize exception ra bên ngoài |
-| Kiểm thử | T02, T04 và T06, gồm đường lỗi fallback |
-| Bằng chứng vận hành | Revision baseline, thống kê mã lỗi và sự kiện nội bộ đã được lọc |
+| Asset and risk | Secrets and tenant data could appear in internal errors; R-DBG-01 |
+| Requirement | DBG-01 bans development mode; DBG-03 bounds error responses |
+| Architecture | Error handlers at gateway and application, `public-error-v1` contract |
+| Implementation | Error mapper uses stable codes; does not serialize exceptions externally |
+| Testing | T02, T04, and T06, including fallback error paths |
+| Operational evidence | Baseline revision, error code statistics, and filtered internal events |
 
-Với remote debugger, điểm thực thi còn nằm ở build, launch, runtime và quyền nền tảng. Với dữ liệu log, điểm thực thi nằm tại nơi tạo sự kiện và mọi đường xuất. Một đội không thể tự xác nhận yêu cầu chỉ bằng phần cấu hình mình quản lý.
+For remote debuggers, enforcement points also sit in build, launch, runtime, and platform permissions. For log data, enforcement sits where events are generated and at all export paths. One team cannot self-verify requirements solely through the configuration portion they manage.
 
-Khi thay framework, runtime, thư viện logging hoặc nền tảng deployment, cần xác định các khả năng debug mới, các default thay đổi và đường điều khiển mới. Cập nhật yêu cầu và kiểm thử tương ứng trước khi coi baseline cũ còn đầy đủ.
+When changing frameworks, runtimes, logging libraries, or deployment platforms, identify new debug capabilities, changed defaults, and new control paths. Update requirements and tests accordingly before treating the old baseline as still complete.
 
-Hồ sơ ngoại lệ, nếu chính sách cho phép, cần có người chịu trách nhiệm rủi ro, phạm vi, lý do, biện pháp bù, thời hạn và cách thu hồi được thực thi. Ngoại lệ không phải một ghi chú cho phép bỏ qua mọi kiểm soát trong ứng dụng.
+Exception records, if allowed by policy, need a risk owner, scope, rationale, compensating controls, expiration, and enforced revocation. An exception is not a note permitting bypassing every control in the application.
 
-## 12. Bài tập: sửa yêu cầu “chỉ bật debug khi có sự cố”
+## 12. Exercise: fixing the requirement "only turn on debug during incidents"
 
-Một nhóm mô tả hệ thống như sau:
+A team describes their system as follows:
 
-> Production tắt debug mặc định. Khi có sự cố, admin có thể bật debug, ghi toàn bộ request vào log và tắt lại sau khi xử lý xong.
+> Production disables debug by default. During an incident, an admin can turn on debug, log full requests, and turn it off again after resolving the issue.
 
-Đặc tả này còn thiếu định nghĩa admin, khả năng debug, phạm vi dữ liệu, thời hạn, giới hạn tài nguyên, hành vi khi quên tắt và bằng chứng vận hành.
+This specification lacks definitions of admin, debug capabilities, data scope, expiration, resource limits, forgetting-to-turn-off behavior, and operational evidence.
 
-Hãy viết lại thành các yêu cầu độc lập cho:
+Rewrite this into independent requirements for:
 
-1. Development mode và remote debugger.
-2. Quyền kích hoạt chẩn đoán của người vận hành.
-3. Dữ liệu được phép ghi.
-4. Phạm vi deployment, instance và thành phần.
-5. Thời hạn, ngân sách và cơ chế thu hồi.
-6. Audit, mất kết nối, restart và khôi phục.
+1. Development mode and remote debugger.
+2. Operator diagnostic activation permissions.
+3. Data permitted to be logged.
+4. Deployment, instance, and component scope.
+5. Expiration, budgets, and revocation mechanism.
+6. Audit, disconnection, restart, and recovery.
 
-Một hướng giải quyết là giữ development mode và debugger bị cấm trong baseline; chỉ cho phép sự kiện có cấu trúc của một thành phần; yêu cầu quyền chẩn đoán riêng; áp dụng thời lượng tối đa, ngân sách và quyền ngắn hạn; audit trước khi tăng thu thập; dừng khi hết quyền mà không chờ người vận hành nhớ tắt.
+One approach to a solution is keeping development mode and debuggers prohibited in the baseline; allowing only structured events for one component; requiring dedicated diagnostic privileges; enforcing maximum duration, budgets, and short-lived grants; auditing before increasing collection; and stopping on grant expiration without waiting for an operator to remember to turn it off.
 
-Ví dụ yêu cầu thay thế:
+Example replacement requirement:
 
-**Khi chủ thể có quyền chẩn đoán đúng deployment yêu cầu thu thập component-events cho một instance production, hệ thống chỉ kích hoạt sau khi xác minh phạm vi, cận tài nguyên và ghi ý định audit bền vững. Phiên không vượt 900 giây, không thu payload thô, không bật console hoặc debugger và phải dừng theo hạn được cấp, kể cả khi mất kết nối hoặc restart.**
+**When a principal with diagnostic permission for the right deployment requests collecting component-events for a production instance, the system activates only after verifying scope, resource bounds, and recording durable audit intent. The session does not exceed 900 seconds, captures no raw payloads, enables no console or debugger, and must stop per granted expiration even across disconnects or restarts.**
 
-Hãy bổ sung ca từ chối cho người có quyền quản trị tài liệu nhưng không có quyền chẩn đoán, ca hết thời hạn và ca kho audit lỗi. Đối với từng ca, nêu revision có hiệu lực, dữ liệu được tạo, hành vi API và bằng chứng sau phục hồi.
+Add rejection cases for users with document-admin privileges lacking diagnostic permissions, expiration cases, and audit-store failure cases. For each case, specify effective revision, generated data, API behavior, and post-recovery evidence.
 
-Sản phẩm cần đạt là một hợp đồng có thể giao cho phát triển, kiểm thử và vận hành: khả năng nào tồn tại, ai được dùng, dữ liệu nào được phép thu thập, khi nào quyền kết thúc và làm sao chứng minh các giới hạn vẫn đúng khi hệ thống gặp sự cố.
+The target deliverable is a contract ready to hand off to development, testing, and operations: what capabilities exist, who may use them, what data may be collected, when privileges end, and how to prove limits hold true during system incidents.

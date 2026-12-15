@@ -1,160 +1,160 @@
-# Lộ trình học từ nguyên lý đến vận hành
+# Learning Roadmap: From Principles to Operations
 
-## 1. Đích đến của lộ trình
+## 1. Destination of the Roadmap
 
-**Password hashing** là kỹ thuật tạo một giá trị kiểm chứng một chiều từ mật khẩu để máy chủ có thể xác minh lần đăng nhập sau mà không cần giữ mật khẩu gốc. Đây là một lớp bảo vệ thiết yếu khi dữ liệu tài khoản bị rò rỉ, đặc biệt trước **tấn công dò đoán ngoại tuyến (offline guessing)**: kẻ tấn công có bản sao cơ sở dữ liệu và được thử rất nhiều mật khẩu trên phần cứng của chính họ.
+**Password hashing** is the technique of generating a one-way verification value from a password so a server can verify future logins without retaining the original password. It is an essential layer of defense when account data leaks, especially against **offline guessing attacks**: an attacker possesses a copy of the database and can test massive numbers of passwords on their own hardware.
 
-Trong phạm vi **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, người học sẽ đi từ mô hình đe dọa, phân biệt hashing với mã hóa, lựa chọn giữa Argon2id, bcrypt, scrypt và PBKDF2, đến xây dựng luồng đăng ký/đăng nhập, điều chỉnh chi phí tính toán, nâng cấp hash và vận hành an toàn. Mục đích cuối cùng là **giải thích được quyết định thiết kế, triển khai được luồng tối thiểu và biết cách kiểm chứng nó trong thực tế**.
+Within **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, learners progress from threat modeling, distinguishing hashing from encryption, and choosing among Argon2id, bcrypt, scrypt, and PBKDF2, to building registration/login flows, tuning computational costs, upgrading hashes, and operating safely. The ultimate goal is **to be able to explain design decisions, implement a minimal flow, and know how to verify it in practice**.
 
-Sau bài học, bạn cần làm được năm việc:
+After this lesson, you should be able to do five things:
 
-1. Giải thích vì sao không được lưu mật khẩu rõ, không nên dùng MD5/SHA-256 trực tiếp và vì sao một hàm băm nhanh không giải quyết được bài toán mật khẩu.
-2. Phân biệt **salt**, **pepper**, chi phí tính toán, tính chất *memory-hard* và dữ liệu cần lưu kèm bản hash.
-3. Chọn thuật toán phù hợp với ràng buộc hệ thống và đo chi phí xác minh trước khi đưa vào sản xuất.
-4. Thiết kế luồng đăng ký, xác minh, đổi mật khẩu, nâng cấp hash và khôi phục tài khoản mà không làm lộ bí mật.
-5. Giám sát và xử lý các tình huống vận hành: tăng tải đăng nhập, thay đổi cấu hình, dữ liệu hash cũ và nghi ngờ rò rỉ cơ sở dữ liệu.
+1. Explain why plaintext passwords must not be stored, why MD5/SHA-256 should not be used directly, and why fast hash functions fail to solve password storage.
+2. Distinguish **salt**, **pepper**, computational cost, *memory-hard* properties, and metadata stored alongside the hash.
+3. Choose an algorithm fitting system constraints and benchmark verification costs before moving to production.
+4. Design registration, verification, password change, hash upgrade, and account recovery flows without exposing secrets.
+5. Monitor and handle operational scenarios: login traffic spikes, configuration changes, legacy hash data, and suspected database breaches.
 
-### Bản đồ các chặng học
+### Map of learning stages
 
 ```mermaid
 flowchart TD
-    A["Chặng 1: Hiểu rủi ro và nguyên lý"] --> B["Chặng 2: So sánh thuật toán"]
-    B --> C["Chặng 3: Chọn tham số và benchmark"]
-    C --> D["Chặng 4: Đăng ký và xác minh"]
-    D --> E["Chặng 5: Nâng cấp hash"]
-    E --> F["Chặng 6: Bảo vệ luồng đăng nhập"]
-    F --> G["Chặng 7: Vận hành và ứng phó"]
+    A["Stage 1: Understand risks and principles"] --> B["Stage 2: Compare algorithms"]
+    B --> C["Stage 3: Choose parameters and benchmark"]
+    C --> D["Stage 4: Registration and verification"]
+    D --> E["Stage 5: Hash upgrades"]
+    E --> F["Stage 6: Protect login flow"]
+    F --> G["Stage 7: Operations and incident response"]
 ```
 
-| Chặng | Câu hỏi phải trả lời được | Sản phẩm thực hành |
+| Stage | Question you must be able to answer | Practical deliverable |
 | --- | --- | --- |
-| 1. Nguyên lý | Điều gì xảy ra nếu bảng người dùng bị sao chép? | Sơ đồ mối đe dọa và lựa chọn dữ liệu được phép lưu |
-| 2. Thuật toán | Khi nào chọn Argon2id, bcrypt, scrypt, PBKDF2? | Bảng quyết định có lý do |
-| 3. Điều chỉnh | Mỗi lần xác minh tiêu tốn bao nhiêu thời gian và bộ nhớ? | Kết quả đo nhiều mức tải |
-| 4. Tích hợp | Đăng ký và đăng nhập kiểm chứng mật khẩu như thế nào? | Luồng hash/verify và kiểm thử hành vi |
-| 5. Nâng cấp | Làm sao chuyển hash cũ sang cấu hình mới? | Kịch bản đăng nhập rồi *rehash* an toàn |
-| 6. Phòng vệ | Làm sao giảm nguy cơ đoán mật khẩu qua giao diện đăng nhập? | Chính sách giới hạn thử, thông báo lỗi và phiên |
-| 7. Vận hành | Phát hiện lỗi cấu hình và phản ứng khi có sự cố ra sao? | Checklist triển khai, theo dõi và ứng phó |
+| 1. Principles | What happens if the user table is copied? | Threat diagram and allowed-storage decisions |
+| 2. Algorithms | When to pick Argon2id, bcrypt, scrypt, or PBKDF2? | Decision table with rationale |
+| 3. Tuning | How much time and memory does each verification consume? | Benchmark results across load levels |
+| 4. Integration | How do registration and login verify passwords? | Hash/verify flow and behavioral tests |
+| 5. Upgrades | How to migrate old hashes to a new config? | Login-and-safe-*rehash* scenario |
+| 6. Defense | How to reduce password guessing risk via the login interface? | Throttling policy, error messaging, and sessions |
+| 7. Operations | How to detect misconfigurations and respond to incidents? | Deployment, monitoring, and response checklist |
 
-Các chặng có thứ tự phụ thuộc: **hiểu nguy cơ → chọn hàm phù hợp → đo được chi phí → tích hợp đúng → bảo trì và bảo vệ hệ thống**. Bạn có thể dùng một dịch vụ đăng nhập mẫu nhỏ xuyên suốt, thay vì xây bảy ứng dụng khác nhau.
+The stages follow a dependency chain: **understand threats → choose a suitable function → measure costs → integrate properly → maintain and protect the system**. You can use one small sample login service throughout rather than building seven separate apps.
 
-## 2. Chặng 1 — Hiểu nguyên lý từ góc nhìn kẻ tấn công
+## 2. Stage 1 — Understanding Principles from an Attacker's Perspective
 
-### 2.1. Hash mật khẩu không giống hash dữ liệu thông thường
+### 2.1. Password hashing is not like ordinary data hashing
 
-Giả sử người dùng đăng ký bằng mật khẩu `P`. Ba phương án lưu trữ dẫn đến ba mô hình rủi ro khác nhau:
+Suppose a user registers with password `P`. Three storage options yield three different risk models:
 
-| Cách lưu | Có lấy lại `P` từ dữ liệu lưu được không? | Khi cơ sở dữ liệu bị lộ |
+| Storage method | Can `P` be recovered from stored data? | When the database leaks |
 | --- | --- | --- |
-| Mật khẩu rõ | Có, đọc trực tiếp | Toàn bộ mật khẩu bị lộ ngay |
-| Mật khẩu được mã hóa đối xứng | Có, nếu có khóa giải mã | Nếu khóa cũng bị lộ, có thể giải mã hàng loạt |
-| Hash mật khẩu bằng KDF chuyên dụng | Không có phép giải mã trực tiếp | Kẻ tấn công phải **đoán từng mật khẩu và kiểm tra**; chi phí mỗi lần đoán được cố ý làm cao |
+| Plaintext password | Yes, read directly | All passwords are exposed immediately |
+| Symmetrically encrypted password | Yes, if the decryption key is available | If the key also leaks, bulk decryption is possible |
+| Password hashed with a dedicated KDF | No direct decryption operation | Attackers must **guess each password and test it**; each guess's cost is intentionally high |
 
-**Mã hóa (encryption)** được thiết kế để giải mã khi có khóa; **password hashing** được thiết kế để xác minh một bí mật mà không cần khôi phục bí mật đó. Hai kỹ thuật giải quyết hai nhu cầu khác nhau. Mã hóa dữ liệu khi lưu trữ vẫn hữu ích như một lớp phòng vệ chung, nhưng không thay thế cơ chế password hashing.
+**Encryption** is designed to decrypt when a key is present; **password hashing** is designed to verify a secret without recovering it. These two techniques address different needs. Encryption at rest remains useful as a general defense layer, yet does not replace password hashing.
 
-Hàm băm nhanh như SHA-256 có thể là công cụ phù hợp cho kiểm tra toàn vẹn, nhưng là lựa chọn yếu khi dùng **trực tiếp** cho mật khẩu: GPU/ASIC có thể thử số lượng rất lớn ứng viên. Lặp một số vòng SHA-256 tự thiết kế cũng không thay thế được một cơ chế password hashing đã được phân tích và duy trì bởi cộng đồng mật mã.
+Fast hash functions such as SHA-256 may be right for integrity checks, yet are a weak choice when used **directly** for passwords: GPUs/ASICs can test vast candidate volumes. Repeating a custom loop of SHA-256 rounds also cannot replace a password hashing mechanism analyzed and maintained by the cryptographic community.
 
-### 2.2. Phân biệt tấn công ngoại tuyến và trực tuyến
+### 2.2. Distinguishing offline and online attacks
 
-- **Ngoại tuyến:** kẻ tấn công lấy được chuỗi hash và tự thử ứng viên, không đi qua API đăng nhập. Giới hạn số lần thử hay CAPTCHA ở máy chủ **không** ngăn được kiểu tấn công này. Lựa chọn KDF, salt, chi phí tính toán và độ mạnh mật khẩu mới là các thành phần chính.
-- **Trực tuyến:** kẻ tấn công gọi API đăng nhập thật, có thể bị giới hạn theo tài khoản/IP/thiết bị, giám sát, thử thách bổ sung và MFA. KDF đắt tiền giúp tăng giá mỗi lần thử nhưng **không** thay thế được kiểm soát ở tầng ứng dụng.
+- **Offline:** an attacker obtains hash strings and tests candidates independently without going through the login API. Server-side attempt limits or CAPTCHA **do not** block this attack vector. KDF choice, salt, computational cost, and password strength are the primary factors.
+- **Online:** an attacker calls the real login API, which can be throttled by account/IP/device, monitored, challenged, and protected with MFA. An expensive KDF raises the cost of each attempt yet **does not** replace application-layer controls.
 
-Một mật khẩu phổ biến hoặc có trong danh sách rò rỉ vẫn có thể bị đoán ra, ngay cả khi dùng Argon2id đúng cách. Hashing làm tăng giá của cuộc tấn công; nó không biến mật khẩu yếu thành mật khẩu mạnh.
+A common password or one present in breach lists can still be guessed, even when Argon2id is used correctly. Hashing raises the price of an attack; it does not turn a weak password into a strong one.
 
-### 2.3. Salt, tham số và pepper đóng vai trò gì?
+### 2.3. What roles do salt, parameters, and pepper play?
 
-Một mô hình khái niệm:
+A conceptual model:
 
 ```text
-Khi đăng ký:
-  password --(KDF: algorithm, salt ngẫu nhiên, cost)--> encoded_hash
-  lưu encoded_hash trong bảng người dùng
+At registration:
+  password --(KDF: algorithm, random salt, cost)--> encoded_hash
+  store encoded_hash in the user table
 
-Khi đăng nhập:
-  lấy salt / algorithm / cost từ encoded_hash
-  kiểm chứng password nhập vào bằng thư viện KDF
-  thư viện trả về khớp / không khớp
+At login:
+  extract salt / algorithm / cost from encoded_hash
+  verify entered password via the KDF library
+  library returns match / mismatch
 ```
 
-**Salt** là chuỗi ngẫu nhiên riêng cho mỗi lần tạo hash, sinh bằng bộ tạo số ngẫu nhiên an toàn mật mã (CSPRNG). Salt **không cần giữ bí mật**; nó ngăn hai người dùng có cùng mật khẩu tạo ra cùng hash và làm giảm hiệu quả tính sẵn các bảng hash dùng chung. Mốc thực hành thông dụng là salt ngẫu nhiên **16 byte (128 bit)** khi thư viện cho cấu hình; ưu tiên để thư viện đáng tin cậy tự sinh và mã hóa salt.
+A **salt** is a random string unique to each hash generation, produced by a cryptographically secure random number generator (CSPRNG). Salt **does not need to be kept secret**; it stops two users with the same password from producing identical hashes and reduces the usefulness of precomputed shared tables. A common practical baseline is a random **16-byte (128-bit)** salt when configurable; prefer letting a trusted library generate and encode the salt automatically.
 
-**Cost** là tập tham số quyết định độ khó của một lần thử. Hàm *memory-hard* như Argon2id/scrypt còn buộc mỗi phép thử dùng bộ nhớ đáng kể, khiến việc tăng tốc song song ở phía kẻ tấn công tốn tài nguyên hơn. Chi phí cao cũng tiêu hao tài nguyên máy chủ, nên phải được đo.
+**Cost** is the parameter set governing the difficulty of one attempt. *Memory-hard* functions like Argon2id/scrypt also force each trial to allocate substantial memory, making parallel acceleration much more expensive for attackers. High cost consumes server resources too, so it must be measured.
 
-**Pepper** là bí mật bổ sung, dùng chung theo chính sách hệ thống và được giữ **ngoài cơ sở dữ liệu** (ví dụ trong kho quản lý bí mật hoặc HSM). Pepper có thể tăng độ khó khi chỉ lộ DB, nhưng làm phức tạp quản lý khóa, khôi phục và luân chuyển. Không nhầm pepper với salt, không đặt pepper ngay cạnh hash trong DB và không tự ghép pepper theo một cách thiếu thiết kế. Cơ chế hash chuẩn với salt/cost đúng vẫn là nền tảng.
+A **pepper** is an optional secret shared according to system policy and kept **outside the database** (e.g., in a secrets manager or HSM). A pepper can raise difficulty when only the DB leaks, yet complicates key management, recovery, and rotation. Do not confuse pepper with salt, never place a pepper right next to hashes in the DB, and never combine a pepper in an ad-hoc manner without proper design. Standard hashing with proper salt/cost remains the foundation.
 
-Một chuỗi lưu theo kiểu **PHC string** có thể trông như sau (các giá trị được rút gọn để minh họa):
+A **PHC-style** storage string may look like this (values abbreviated for illustration):
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-encoded>$<hash-encoded>
 ```
 
-Thông tin thuật toán, phiên bản, tham số và salt thường đã nằm trong chuỗi; ứng dụng không cần lưu mật khẩu rõ, cũng không cần tự phát minh cấu trúc lưu mới. Nếu dùng một định dạng khác theo thư viện, vẫn phải lưu đủ thông tin để kiểm tra hash cũ và nâng cấp sau này.
+Algorithm, version, parameters, and salt are normally already embedded in the string; the application neither needs to store plaintext nor invent a new storage layout. If another library-specific format is used, it must still retain sufficient metadata to verify legacy hashes and upgrade later.
 
-**Bài tập chặng 1:** Vẽ hai nhánh tấn công khi kẻ xấu (a) biết mật khẩu một tài khoản và (b) sao chép được bảng `users`. Gắn vào mỗi nhánh những lớp phòng vệ thực sự có tác dụng. Bạn đạt chặng này khi giải thích được vì sao rate limiting không giải quyết vấn đề ngoại tuyến, còn salt không làm mật khẩu yếu trở nên mạnh.
+**Stage 1 exercise:** Draw two attack branches when an adversary (a) knows one account's password and (b) copies the `users` table. Map effective defense layers to each branch. You master this stage when you can explain why rate limiting fails to solve offline threats, and why salts do not strengthen weak passwords.
 
-## 3. Chặng 2 — Chọn thuật toán có lý do
+## 3. Stage 2 — Choosing an Algorithm with Justification
 
-Không có một tham số chung dùng được cho mọi máy chủ; trước hết phải hiểu đặc tính của bốn họ thuật toán phổ biến.
+No single parameter set fits every server; first understand the characteristics of the four common algorithm families.
 
-| Thuật toán | Đặc điểm | Khi nào phù hợp | Điểm cần chú ý |
+| Algorithm | Characteristics | When suitable | Points of attention |
 | --- | --- | --- | --- |
-| **Argon2id** | KDF hiện đại, *memory-hard*; điều chỉnh bộ nhớ, số lượt và mức song song | Thường là lựa chọn ưu tiên cho **hệ thống mới** khi thư viện và hạ tầng hỗ trợ | Đo giới hạn RAM khi có nhiều xác minh đồng thời; dùng đúng biến thể **id** |
-| **bcrypt** | KDF lâu đời, chủ yếu điều chỉnh chi phí CPU theo hệ số `2^cost` | Duy trì hệ thống đã dùng bcrypt, hoặc khi ràng buộc thư viện chưa cho phép chuyển đổi ngay | Giới hạn đầu vào lịch sử **72 byte** ở nhiều bản triển khai; cần xử lý rõ hành vi với mật khẩu dài và Unicode |
-| **scrypt** | KDF *memory-hard* với các tham số `N`, `r`, `p` | Khi có thư viện tin cậy, chính sách hỗ trợ scrypt hoặc yêu cầu tương thích | Cấu hình khó đọc hơn; cần kiểm tra công thức sử dụng tài nguyên và hành vi triển khai |
-| **PBKDF2-HMAC** | KDF đã chuẩn hóa, lặp nhiều vòng tính HMAC, chủ yếu tốn CPU | Môi trường có yêu cầu tương thích hoặc tuân thủ, ví dụ triển khai mật mã theo chính sách FIPS | Không *memory-hard* như Argon2id/scrypt; số vòng phải theo chính sách cập nhật và benchmark thực tế |
+| **Argon2id** | Modern *memory-hard* KDF; tunes memory, passes, and parallelism | Usually the preferred choice for **new systems** when libraries and infrastructure support it | Measure RAM limits under concurrent verifications; use the **id** variant specifically |
+| **bcrypt** | Mature KDF, mainly tunes CPU cost by factor `2^cost` | Maintaining systems already on bcrypt, or when library constraints delay migration | Historic **72-byte** input limit in many implementations; clearly define behavior for long and Unicode passwords |
+| **scrypt** | *Memory-hard* KDF with parameters `N`, `r`, `p` | When trusted libraries, policy support, or compatibility call for scrypt | Configuration is less intuitive; check resource usage formulas and implementation behavior |
+| **PBKDF2-HMAC** | Standardized KDF, loops HMAC many times, primarily CPU-bound | Environments with compatibility or compliance requirements, such as FIPS cryptographic policies | Not *memory-hard* like Argon2id/scrypt; iteration counts must track current policy and real benchmarks |
 
-**Quy trình lựa chọn:**
+**Selection workflow:**
 
-1. Kiểm tra ràng buộc về chính sách, thư viện, phiên bản runtime và khả năng vận hành.
-2. Với dịch vụ mới không bị ràng buộc tương thích, bắt đầu đánh giá **Argon2id**; nếu không thể dùng, đánh giá scrypt hoặc lựa chọn phù hợp còn lại cùng lý do kỹ thuật.
-3. Với dữ liệu bcrypt/PBKDF2 đã tồn tại, giữ khả năng **xác minh hash cũ** trong giai đoạn chuyển đổi. Việc nâng cấp nên đi qua đăng nhập thành công hoặc đặt lại mật khẩu, không thể tính ngược mật khẩu gốc từ hash cũ.
-4. Ghi rõ thuật toán, thư viện, định dạng lưu, cấu hình dự kiến và cách nâng cấp. Tránh chỉ ghi “dùng hash an toàn” mà không có quyết định cụ thể.
+1. Check policy, library, runtime version, and operational constraints.
+2. For new services without compatibility constraints, start evaluating **Argon2id**; if unavailable, evaluate scrypt or another suitable choice with technical justification.
+3. With existing bcrypt/PBKDF2 data, retain the ability to **verify legacy hashes** during transition. Upgrades should occur via successful login or password reset; original passwords cannot be reversed from legacy hashes.
+4. Explicitly document the algorithm, library, storage format, target configuration, and upgrade plan. Avoid writing merely "use secure hashing" without concrete decisions.
 
-**Bài tập chặng 2:** Viết một bản ghi quyết định kỹ thuật cho hai bối cảnh: (a) API mới có thể cài Argon2id, (b) hệ thống cũ lưu bcrypt và yêu cầu đăng nhập liên tục. Với mỗi bối cảnh, nêu lựa chọn, rủi ro chính và kế hoạch đổi cấu hình trong tương lai.
+**Stage 2 exercise:** Write a technical decision record for two contexts: (a) a new API able to install Argon2id, (b) a legacy system storing bcrypt with continuous login traffic. For each context, state the choice, primary risks, and future reconfiguration plan.
 
-## 4. Chặng 3 — Điều chỉnh chi phí bằng số đo
+## 4. Stage 3 — Tuning Cost Through Measurement
 
-Độ an toàn của password hashing phụ thuộc lớn vào **cấu hình cost**. Mục tiêu là làm một lần đoán tốn tài nguyên đáng kể, đồng thời bảo đảm hệ thống xử lý được lượng đăng nhập hợp lệ và chống quá tải.
+Password hashing security relies heavily on **cost configuration**. The goal is making a single guess noticeably resource-intensive while ensuring the system handles legitimate login traffic and resists overload.
 
-### 4.1. Đọc đúng tham số
+### 4.1. Reading parameters accurately
 
-Với Argon2id:
+For Argon2id:
 
-- `m` hoặc `memory_cost`: lượng bộ nhớ của một tác vụ, thường tính bằng **KiB**.
-- `t` hoặc `time_cost`: số lượt xử lý.
-- `p` hoặc `parallelism`: mức song song nội bộ của một lần hash, khác với số request đăng nhập chạy đồng thời.
+- `m` or `memory_cost`: memory allocated per task, usually expressed in **KiB**.
+- `t` or `time_cost`: number of passes.
+- `p` or `parallelism`: internal parallelism of one hash computation, distinct from concurrent login requests.
 
-Ví dụ cấu hình thực hành `m=65536 KiB`, `t=3`, `p=1` tương đương yêu cầu khoảng **64 MiB bộ nhớ làm việc cho một phép tính**, cộng chi phí của runtime/thư viện. Đây là **điểm xuất phát để benchmark**, không phải mức cố định phù hợp mọi tổ chức.
+A practical example `m=65536 KiB`, `t=3`, `p=1` roughly requires **64 MiB of working memory per calculation**, plus runtime/library overhead. This is a **benchmarking starting point**, not a universal constant across all organizations.
 
-Với bcrypt, tăng hệ số cost thêm 1 thường làm khối lượng tính toán tăng xấp xỉ gấp đôi. Với scrypt, các tham số `N`, `r`, `p` cùng ảnh hưởng đến RAM và CPU. Với PBKDF2, số vòng `iterations` cần được đánh giá theo thuật toán HMAC, thư viện, chính sách bảo mật và năng lực máy chủ; đừng sao chép một con số không rõ thời điểm hoặc môi trường áp dụng.
+With bcrypt, incrementing the cost factor by 1 roughly doubles computational work. With scrypt, `N`, `r`, and `p` jointly impact RAM and CPU. With PBKDF2, `iterations` must be assessed against the HMAC algorithm, library, security policy, and server hardware; never copy a number without knowing when or where it applied.
 
-### 4.2. Benchmark đúng điều kiện tải
+### 4.2. Benchmarking under realistic load
 
-Thực hiện trong môi trường gần với production và ghi nhận **thời gian p50/p95/p99** cho `hash` và `verify`, mức dùng CPU, RAM, số request xác minh đồng thời, tác động lên các endpoint khác. So sánh ít nhất một cấu hình nhẹ hơn và một cấu hình nặng hơn trên cùng phần cứng.
+Run benchmarks in a production-like environment and record **p50/p95/p99 latencies** for `hash` and `verify`, CPU/RAM consumption, concurrent verification requests, and impact on other endpoints. Compare at least one lighter and one heavier configuration on identical hardware.
 
-Giả sử 100 xác minh Argon2id cùng chạy và mỗi phép tính dùng 64 MiB, phần bộ nhớ làm việc có thể lên đến:
+Suppose 100 Argon2id verifications run concurrently and each takes 64 MiB; working memory alone can reach:
 
 ```text
-100 × 64 MiB = 6.400 MiB ≈ 6,25 GiB
+100 × 64 MiB = 6,400 MiB ≈ 6.25 GiB
 ```
 
-Con số này **chưa bao gồm** bộ nhớ ứng dụng, hệ điều hành, database client và vùng nhớ phụ. Vì vậy việc tăng cost mà không giới hạn concurrency có thể làm dịch vụ cạn bộ nhớ hoặc bị khai thác để gây từ chối dịch vụ.
+This figure **excludes** application memory, OS, database clients, and auxiliary buffers. Thus, raising cost without bounding concurrency can starve the service of memory or invite denial-of-service exploitation.
 
-**Một quy trình đo hợp lý:** khởi tạo một số hash thử nghiệm bằng thư viện thực tế; xác minh với tải đơn lẻ và tải đồng thời; theo dõi thông lượng cùng tình trạng hết bộ nhớ; giới hạn số tác vụ KDF song song bằng hàng đợi/worker pool nếu cần; sau đó chọn cấu hình có mức chống dò đoán tốt nhất trong ngân sách tài nguyên được đo. Thực hiện lại khi đổi phần cứng, runtime hoặc cấu hình sản xuất.
+**A sound measurement process:** generate sample hashes using the real library; verify under single and concurrent loads; monitor throughput and out-of-memory conditions; bound parallel KDF tasks with a queue or worker pool if needed; then pick the strongest guessing resistance within the measured resource budget. Repeat when hardware, runtimes, or production settings change.
 
-**Bài tập chặng 3:** Tạo bảng đo có cột `algorithm`, `parameters`, `requests_concurrent`, `p95_ms`, `peak_memory_mib`, `error_rate` và `decision`. Giải thích quyết định cuối cùng bằng kết quả đo, không chỉ bằng câu “càng chậm càng an toàn”.
+**Stage 3 exercise:** Build a benchmark table with columns `algorithm`, `parameters`, `requests_concurrent`, `p95_ms`, `peak_memory_mib`, `error_rate`, and `decision`. Justify the final choice using measured numbers, not merely "slower is safer."
 
-## 5. Chặng 4 — Xây dựng luồng đăng ký và xác minh
+## 5. Stage 4 — Building Registration and Verification Flows
 
-### 5.1. Quy tắc dữ liệu
+### 5.1. Data rules
 
-Mật khẩu người dùng nhập chỉ nên tồn tại trong thời gian cần xử lý của request, truyền qua kết nối TLS và **không xuất hiện trong log, thông báo lỗi, URL, analytics hoặc message queue**. Trước khi hash, xử lý chuỗi theo chính sách mã hóa nhất quán; không âm thầm `trim()` khoảng trắng hoặc cắt mật khẩu dài. Đối với bcrypt, cần kiểm tra giới hạn **theo byte** của thư viện cụ thể, tránh trường hợp nhiều chuỗi khác nhau bị xem như cùng một mật khẩu do cắt ở 72 byte.
+User-entered passwords should exist only for the duration of request processing, travel over TLS, and **never appear in logs, error messages, URLs, analytics, or message queues**. Before hashing, handle strings under a consistent encoding policy; never silently `trim()` whitespace or truncate long passwords. For bcrypt, check the specific library's **byte-based** limit to prevent distinct strings from colliding as identical passwords due to 72-byte truncation.
 
-Database chỉ cần trường lưu **chuỗi hash đã mã hóa định dạng**, cùng thông tin người dùng. Chọn kiểu cột có dung lượng cho các định dạng hiện tại và trong tương lai (ví dụ `TEXT`), không tự tách salt nếu thư viện đã đưa salt vào chuỗi hash. Không dùng salt cố định cho tất cả người dùng.
+The database needs only a column holding the **formatted encoded hash string** alongside user attributes. Pick a column type sized for current and future formats (such as `TEXT`), and avoid splitting out salt if the library already embeds it in the hash string. Never share a single fixed salt across all users.
 
-### 5.2. Ví dụ Python với Argon2id
+### 5.2. Python example with Argon2id
 
-Ví dụ dưới đây minh họa **phần lõi password hashing**, sử dụng thư viện `argon2-cffi`. Nó chưa phải endpoint đăng nhập production: ứng dụng còn phải thêm kiểm soát tần suất, quản lý phiên, xử lý dữ liệu và quan sát vận hành.
+The example below illustrates the **core password hashing logic** using `argon2-cffi`. It is not yet a production login endpoint: an application still needs rate controls, session management, input validation, and operational observability.
 
 ```bash
 pip install argon2-cffi
@@ -169,10 +169,10 @@ from argon2.exceptions import (
 )
 from argon2.low_level import Type
 
-# Giá trị minh họa: phải benchmark trước khi áp dụng vào production.
+# Illustrative values: must benchmark before production deployment.
 hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB, tương đương 64 MiB
+    memory_cost=65536,  # KiB, equivalent to 64 MiB
     parallelism=1,
     hash_len=32,
     salt_len=16,
@@ -181,14 +181,14 @@ hasher = PasswordHasher(
 
 
 def hash_for_registration(password: str) -> str:
-    """Thư viện tự sinh salt ngẫu nhiên và trả chuỗi hash có metadata."""
+    """Library automatically generates random salt and returns hash string with metadata."""
     return hasher.hash(password)
 
 
 def verify_and_plan_upgrade(
     password: str, stored_hash: str
 ) -> tuple[bool, str | None]:
-    """Trả (đăng_nhập_hợp_lệ, hash_mới_nếu_cần_nâng_cấp)."""
+    """Return (login_valid, new_hash_if_upgrade_needed)."""
     try:
         hasher.verify(stored_hash, password)
     except (VerifyMismatchError, VerificationError, InvalidHashError):
@@ -199,147 +199,147 @@ def verify_and_plan_upgrade(
     return True, None
 ```
 
-Khi đăng ký, gọi `hash_for_registration(password)` và lưu giá trị trả về. Khi đăng nhập, đọc hash từ DB, gọi `verify_and_plan_upgrade(password, stored_hash)`; chỉ cấp phiên sau khi kết quả xác minh hợp lệ và các kiểm tra tài khoản khác đã đạt. Nếu có `hash_mới_nếu_cần_nâng_cấp`, dùng cập nhật có điều kiện để tránh ghi đè dữ liệu từ một request khác.
+At registration, call `hash_for_registration(password)` and store the returned value. At login, fetch the hash from the DB and call `verify_and_plan_upgrade(password, stored_hash)`; issue a session only after verification succeeds and other account checks pass. If `new_hash_if_upgrade_needed` is returned, perform a conditional update to prevent overwriting data from another request.
 
-Thư viện đáng tin cậy tự sinh salt, đọc tham số từ chuỗi hash và thực hiện so khớp thích hợp. Không nên tự viết thuật toán hash hoặc tự so sánh các digest bằng toán tử chuỗi thông thường.
+A trusted library generates salts, parses parameters from the hash string, and conducts proper matching. Never implement custom hash algorithms or compare digests with ordinary string equality operators.
 
-### 5.3. Các nhánh của luồng xác minh
+### 5.3. Verification flow branches
 
 ```mermaid
 flowchart TD
-    A["Nhận yêu cầu đăng nhập qua TLS"] --> B["Áp dụng giới hạn thử và kiểm tra trạng thái"]
-    B --> C["Tìm tài khoản"]
-    C --> D{"Tài khoản tồn tại?"}
-    D -- "Không" --> E["Thực hiện kiểm chứng giả lập có kiểm soát"]
-    E --> F["Trả lỗi thông tin đăng nhập chung"]
-    D -- "Có" --> G["Verify bằng thuật toán của hash đã lưu"]
-    G --> H{"Mật khẩu khớp?"}
-    H -- "Không" --> F
-    H -- "Có" --> I{"Hash cần nâng cấp?"}
-    I -- "Có" --> J["Hash lại và cập nhật có điều kiện"]
-    I -- "Không" --> K["Kiểm tra MFA / quy định truy cập"]
+    A["Receive login request over TLS"] --> B["Apply attempt limits and status checks"]
+    B --> C["Look up account"]
+    C --> D{"Account exists?"}
+    D -- "No" --> E["Run controlled dummy verification"]
+    E --> F["Return generic credential error"]
+    D -- "Yes" --> G["Verify using stored hash algorithm"]
+    G --> H{"Password matches?"}
+    H -- "No" --> F
+    H -- "Yes" --> I{"Hash needs upgrade?"}
+    I -- "Yes" --> J["Rehash and update conditionally"]
+    I -- "No" --> K["Check MFA / access rules"]
     J --> K
-    K --> L["Cấp phiên an toàn và ghi sự kiện tối thiểu"]
+    K --> L["Issue secure session and log minimal event"]
 ```
 
-Thực tế nên giảm khác biệt về thời gian và câu trả lời giữa “không tồn tại tài khoản” và “sai mật khẩu”. Một cách là xác minh với **hash giả được chuẩn bị sẵn** khi không tìm thấy tài khoản; đồng thời dùng thông báo lỗi chung. Đây là biện pháp giảm rò rỉ thông tin qua thời gian, không thay thế việc giới hạn số lần thử và không bảo đảm mọi đường dẫn chạy hoàn toàn cùng thời gian.
+In practice, minimize timing and response differences between "account does not exist" and "wrong password." One technique is verifying against a **pre-prepared dummy hash** when no account is found, while returning a generic error message. This reduces timing leaks, yet does not replace attempt throttling and does not guarantee identical execution times across all paths.
 
-Nếu hash lưu trữ hỏng, có định dạng lạ hoặc phiên bản không được hỗ trợ, **từ chối đăng nhập an toàn và ghi cảnh báo kỹ thuật không chứa bí mật**, thay vì tự động coi đó là tài khoản không cần mật khẩu hoặc rơi về thuật toán yếu.
+If a stored hash is corrupted, has an unrecognized format, or carries an unsupported version, **reject login safely and emit a secret-free technical warning**, rather than treating it as passwordless or silently falling back to a weak algorithm.
 
-**Bài tập chặng 4:** Viết kiểm thử xác nhận cùng một mật khẩu được hash hai lần cho ra chuỗi khác nhau nhưng đều xác minh thành công; mật khẩu sai bị từ chối; chuỗi có dấu tiếng Việt, emoji và khoảng trắng không bị biến đổi âm thầm; dữ liệu log không chứa mật khẩu. Thêm kiểm thử cho chuỗi hash bị sửa và tài khoản không tồn tại.
+**Stage 4 exercise:** Write tests confirming that hashing the same password twice yields distinct strings that both verify successfully; wrong passwords are rejected; strings with Vietnamese diacritics, emoji, and spaces are not silently altered; and logs contain no passwords. Add tests for tampered hash strings and nonexistent accounts.
 
-## 6. Chặng 5 — Nâng cấp hash và di trú từ hệ thống cũ
+## 6. Stage 5 — Upgrading Hashes and Migrating Legacy Systems
 
-Password hashing là cấu hình có vòng đời. Khi nâng cấp phần cứng hoặc chính sách, cấu hình từng được xem là đủ mạnh có thể cần thay đổi. Cách xử lý phụ thuộc vào việc hệ thống có biết **mật khẩu rõ tại thời điểm người dùng đăng nhập thành công** hay không.
+Password hashing configurations have a lifecycle. As hardware or policies advance, configurations once considered strong enough may need revision. Handling depends on whether the system sees the **plaintext password at the moment a user logs in successfully**.
 
-### 6.1. Rehash khi đăng nhập
+### 6.1. Rehashing on login
 
-1. Đọc hash cũ cùng thuật toán/tham số được nhận biết qua chuỗi lưu.
-2. Xác minh mật khẩu người dùng cung cấp bằng **đúng thuật toán của hash cũ**.
-3. Nếu xác minh thành công nhưng thuật toán/tham số chưa đạt chính sách hiện hành, tạo hash mới từ chính mật khẩu vừa nhập bằng cấu hình mới.
-4. Ghi hash mới theo kiểu cập nhật có điều kiện: `UPDATE ... WHERE user_id = ? AND password_hash = ?` để tránh ghi đè lần đổi mật khẩu hay đăng nhập đồng thời.
-5. Cấp phiên theo chính sách, ghi số liệu tổng hợp về tốc độ chuyển đổi và dần loại bỏ code xác minh legacy khi không còn phụ thuộc.
+1. Read the legacy hash and its algorithm/parameters identified via the stored string.
+2. Verify the user-supplied password using the **exact algorithm of the legacy hash**.
+3. If verification succeeds yet the algorithm/parameters fall short of current policy, create a new hash from the just-entered password using the new configuration.
+4. Write the new hash via a conditional update: `UPDATE ... WHERE user_id = ? AND password_hash = ?` to prevent overwriting concurrent password changes or logins.
+5. Issue a session per policy, record aggregate metrics on migration progress, and gradually remove legacy verification code once dependencies reach zero.
 
-Ví dụ chuyển từ bcrypt sang Argon2id: có thể giữ đường xác minh bcrypt cho các chuỗi có định dạng bcrypt trong một giai đoạn; sau khi đăng nhập hợp lệ thì tạo Argon2id mới. **Không thể “rehash hàng loạt” từ các chuỗi bcrypt cũ sang Argon2id mà không có mật khẩu rõ**. Tài khoản lâu không đăng nhập có thể cần luồng đặt lại mật khẩu có token ngắn hạn, dùng một lần.
+Example migration from bcrypt to Argon2id: retain the bcrypt verification path for bcrypt-formatted strings during a transition window; after a valid login, generate a new Argon2id hash. **You cannot "bulk rehash" old bcrypt strings into Argon2id without plaintext passwords.** Long-inactive accounts may require a password reset flow using short-lived, single-use tokens.
 
-Trong thời gian di trú, đặt giới hạn rõ cho thuật toán legacy và giám sát lượng tài khoản còn lại. Không cho phép client tự chọn thuật toán yếu hoặc cấu hình cost thấp khi đăng nhập. Nếu xác minh hash cũ dùng thư viện có giới hạn 72 byte, phải đánh giá ảnh hưởng thực tế trước khi thiết kế phương án chuyển đổi.
+During migration, set strict limits on legacy algorithms and monitor remaining account counts. Never allow clients to pick weak algorithms or low cost settings at login. If verifying legacy hashes uses a library with a 72-byte limit, evaluate real-world impact before finalizing migration.
 
-### 6.2. Đổi hoặc đặt lại mật khẩu
+### 6.2. Changing or resetting passwords
 
-Khi người dùng **đổi mật khẩu**, xác minh quyền truy cập theo chính sách rồi hash **mật khẩu mới** bằng cấu hình hiện hành; vô hiệu hóa các phiên liên quan nếu chính sách yêu cầu. Khi người dùng **quên mật khẩu**, sử dụng quy trình xác minh danh tính và token đặt lại có thời hạn, một lần dùng, chống thử đoán; không thể gửi lại mật khẩu gốc vì hệ thống không giữ nó.
+When users **change passwords**, verify authorization per policy and hash the **new password** with current settings; invalidate relevant sessions if policy requires. When users **forget passwords**, use identity verification and a time-limited, single-use, brute-force-resistant reset token; original passwords cannot be sent back because the system never retains them.
 
-Nếu sử dụng pepper và phải luân chuyển pepper, cần thiết kế phiên bản khóa, kế hoạch xác minh chuyển tiếp và quy trình reset cho tài khoản không thể tự nâng cấp. Không được luân chuyển bằng cách thay một biến cấu hình rồi bỏ mặc toàn bộ hash hiện có không thể xác minh.
+If a pepper is used and must be rotated, design key versioning, transitional verification, and reset workflows for accounts unable to upgrade automatically. Never rotate by swapping a configuration variable and leaving all existing hashes unverifiable.
 
-**Bài tập chặng 5:** Tạo dữ liệu minh họa với một hash cũ và một hash hiện hành. Chứng minh rằng đăng nhập thành công với hash cũ dẫn đến bản lưu mới, trong khi đăng nhập thất bại không làm thay đổi DB. Mô phỏng hai request đồng thời để chứng minh cập nhật có điều kiện không ghi đè một lần đổi mật khẩu mới hơn.
+**Stage 5 exercise:** Seed sample data with one legacy hash and one current hash. Prove that a successful login with the legacy hash writes an upgraded record, whereas a failed login leaves the DB untouched. Simulate two concurrent requests to prove conditional updates never overwrite a newer password change.
 
-## 7. Chặng 6 — Bảo vệ toàn bộ luồng đăng nhập
+## 7. Stage 6 — Protecting the Entire Login Flow
 
-Chỉ chọn KDF tốt vẫn chưa đủ. Những thành phần còn lại của xác thực cần cùng được thiết kế để chống đoán mật khẩu trực tuyến, lộ thông tin tài khoản và chiếm phiên.
+Choosing a strong KDF alone is insufficient. Remaining authentication components must work together to prevent online guessing, account enumeration, and session hijacking.
 
-| Lớp phòng vệ | Mục đích | Sai lầm thường gặp |
+| Defense layer | Purpose | Common mistake |
 | --- | --- | --- |
-| **TLS và bảo vệ bí mật đầu vào** | Giảm nguy cơ lộ mật khẩu khi truyền và trong hệ thống | Gửi mật khẩu trong URL, log request body hoặc sự kiện analytics |
-| **Rate limiting và kiểm soát lạm dụng** | Hạn chế các lần thử trực tuyến theo tài khoản, nguồn và tín hiệu rủi ro | Chỉ giới hạn IP; kẻ tấn công phân tán IP vẫn có thể thử |
-| **Kiểm soát tải KDF** | Giảm rủi ro CPU/RAM cạn kiệt khi lượng request tăng | Cho mỗi request tạo tác vụ Argon2id không giới hạn |
-| **Thông báo lỗi chung** | Hạn chế dò tìm tài khoản tồn tại | Trả “email chưa đăng ký” ở một nhánh và “sai mật khẩu” ở nhánh khác |
-| **MFA / passkeys khi phù hợp** | Giảm tác động nếu mật khẩu bị lộ | Coi password hashing là thay thế cho yếu tố xác thực bổ sung |
-| **Quản lý phiên an toàn** | Giảm chiếm phiên sau khi đăng nhập | Cookie thiếu `Secure`, `HttpOnly`, `SameSite` phù hợp hoặc không luân chuyển session ID |
-| **Chính sách mật khẩu** | Giảm xác suất chọn mật khẩu yếu | Ép thay đổi định kỳ không có lý do, hoặc cắt/biến đổi mật khẩu khiến người dùng khó dùng mật khẩu dài |
-| **Luồng reset và thay đổi thông tin** | Chống chiếm tài khoản qua đường vòng | Token reset không hết hạn, dùng lại được hoặc bị ghi log |
+| **TLS and input secret protection** | Reduce password exposure in transit and internally | Sending passwords in URLs, logging request bodies or analytics events |
+| **Rate limiting and abuse controls** | Throttle online attempts by account, source, and risk signals | Limiting by IP alone; attackers rotating IPs can keep guessing |
+| **KDF load controls** | Prevent CPU/RAM exhaustion during traffic spikes | Allowing every incoming request to spawn unbounded Argon2id tasks |
+| **Generic error messages** | Limit account discovery | Returning "email not registered" in one branch and "wrong password" in another |
+| **MFA / passkeys where appropriate** | Reduce blast radius if a password leaks | Treating password hashing as a substitute for additional auth factors |
+| **Secure session management** | Reduce post-login session hijacking | Missing `Secure`, `HttpOnly`, `SameSite` cookie flags or skipping session ID rotation |
+| **Password policies** | Lower likelihood of weak password selection | Forcing arbitrary periodic rotation, or truncating/transforming passwords so users cannot use long ones |
+| **Reset and credential change flows** | Stop account takeover through side doors | Reset tokens that never expire, remain reusable, or appear in logs |
 
-Khi thiết kế hạn chế đăng nhập, cần cân bằng giữa chống tấn công và khả năng truy cập của người dùng hợp lệ: việc khóa tài khoản vô thời hạn sau vài lần sai có thể bị lợi dụng để từ chối dịch vụ. Ưu tiên kiểm soát rủi ro theo nhiều tín hiệu, có thể áp dụng chậm dần, thử thách bổ sung và phục hồi hợp lý.
+When designing login throttling, balance attack prevention against legitimate access: locking accounts indefinitely after a few wrong tries can be abused for denial of service. Favor multi-signal risk controls that apply progressive delays, extra challenges, and sensible recovery.
 
-Một chi tiết dễ bị bỏ sót: **client-side hashing không thay thế server-side password hashing**. Nếu hash ở trình duyệt trở thành thông tin đăng nhập gửi cho máy chủ, giá trị đó có thể hoạt động như một mật khẩu thay thế khi bị đánh cắp. Máy chủ vẫn phải dùng giao thức xác thực và lưu trữ an toàn phù hợp.
+One easily overlooked detail: **client-side hashing does not replace server-side password hashing**. If a browser-computed hash becomes the credential submitted to the server, that value acts like a substitute password if stolen. The server must still enforce proper authentication protocols and secure storage.
 
-**Bài tập chặng 6:** Lập ma trận các trường hợp: đăng nhập sai liên tục, tài khoản không tồn tại, IP có nhiều tài khoản bị thử, tải đăng nhập tăng đột biến, reset token bị dùng lần thứ hai và phiên cũ sau đổi mật khẩu. Với mỗi trường hợp, ghi trạng thái trả về, hành vi kiểm soát, sự kiện được phép ghi log và lý do.
+**Stage 6 exercise:** Build a case matrix covering: repeated failed logins, nonexistent accounts, one IP probing many accounts, sudden login traffic surges, reusing a reset token a second time, and old sessions after a password change. For each case, document returned status, throttling behavior, permitted log events, and rationale.
 
-## 8. Chặng 7 — Triển khai, quan sát và ứng phó sự cố
+## 8. Stage 7 — Deployment, Observability, and Incident Response
 
-### 8.1. Trước khi triển khai
+### 8.1. Before deployment
 
-Kiểm tra cấu hình KDF đã được benchmark trên môi trường tương đồng production, cả dưới tải đồng thời và khi máy chủ ít tài nguyên. Khóa phiên bản thư viện được kiểm tra, duy trì quy trình cập nhật bản vá, lưu rõ thuật toán/format và xác nhận cơ chế phục hồi DB không làm sai lệch chuỗi hash.
+Verify the KDF config has been benchmarked in a production-equivalent environment under both concurrent load and constrained resources. Pin audited library versions, maintain patching processes, document algorithms/formats clearly, and confirm DB restore procedures do not alter hash strings.
 
-Tổ chức phát hành theo từng phần nhỏ nếu thay đổi thuật toán hoặc tăng cost đáng kể. Giám sát quá trình chuyển đổi, có quy trình rollback **code tương thích với hash đã tồn tại**. Không dùng rollback bằng cách ghi đè hash mới thành hash cũ: điều này có thể đòi hỏi mật khẩu rõ và vô tình làm suy yếu bảo vệ.
+Roll out gradually when switching algorithms or significantly increasing cost. Monitor migration progress and keep a rollback path where **code remains compatible with existing hashes**. Never roll back by overwriting new hashes with old hashes: doing so could require plaintext passwords and inadvertently weaken protection.
 
-### 8.2. Theo dõi tín hiệu vận hành
+### 8.2. Tracking operational signals
 
-Giữ các số liệu tổng hợp như `login_success_rate`, `login_failure_rate`, thời gian `password_verify_p95`, số tác vụ KDF đang chạy, đỉnh RAM, `rate_limit_triggered`, `legacy_hash_count`, `rehash_success_count` và số lỗi định dạng hash. Đặt cảnh báo cho biến động bất thường, suy giảm hiệu năng và lỗi xác minh tăng đột biến.
+Track aggregate metrics such as `login_success_rate`, `login_failure_rate`, `password_verify_p95` duration, active KDF tasks, peak RAM, `rate_limit_triggered`, `legacy_hash_count`, `rehash_success_count`, and hash format error counts. Set alerts for unusual swings, performance degradation, and verification error spikes.
 
-**Không ghi** mật khẩu, hash đầy đủ, salt/pepper bí mật, token đăng nhập hoặc reset token vào log. Hash dù không phải mật khẩu rõ vẫn là dữ liệu nhạy cảm: lộ hash có thể mở đường cho tấn công ngoại tuyến. Chỉ lưu mã lỗi, thời điểm, định danh sự kiện đã hạn chế khả năng nhận diện và chỉ số tổng hợp cần thiết.
+**Never log** passwords, full hashes, secret salts/peppers, login tokens, or reset tokens. Even though hashes are not plaintext passwords, they remain sensitive data: leaking hashes opens the door to offline attacks. Log only error codes, timestamps, minimally identifying event IDs, and necessary aggregate metrics.
 
-### 8.3. Nếu nghi ngờ cơ sở dữ liệu hash bị lộ
+### 8.3. If a hash database breach is suspected
 
-1. Kích hoạt quy trình ứng phó sự cố, cô lập và điều tra phạm vi truy cập trái phép.
-2. Xác định nhóm tài khoản, thuật toán và tham số bị ảnh hưởng; ưu tiên hash legacy/cost thấp và tài khoản đặc quyền.
-3. Thu hồi hoặc luân chuyển các bí mật **thực sự có nguy cơ bị lộ** (bao gồm pepper nếu có), theo kế hoạch bảo đảm đăng nhập/khôi phục.
-4. Xem xét buộc đặt lại mật khẩu, vô hiệu hóa phiên, tăng giám sát và thông báo theo chính sách/pháp luật áp dụng; không giả định dữ liệu hash là vô hại chỉ vì “không giải mã được”.
-5. Sau khi khống chế, nâng cấp tham số hoặc thuật toán và kiểm tra nguyên nhân gốc khiến dữ liệu bị truy cập.
+1. Activate incident response, isolate affected systems, and investigate the scope of unauthorized access.
+2. Identify impacted accounts, algorithms, and parameters; prioritize legacy/low-cost hashes and privileged accounts.
+3. Revoke or rotate secrets **genuinely at risk of exposure** (including peppers if used), following a plan that preserves login/recovery availability.
+4. Consider forced password resets, session invalidation, heightened monitoring, and notifications per applicable policy/law; never assume hash data is harmless merely because it is "not decryptable."
+5. After containment, upgrade parameters or algorithms and remediate the root cause of unauthorized data access.
 
-Quyết định ứng phó phải dựa trên thực tế dữ liệu bị lộ, độ mạnh cấu hình, dấu hiệu khai thác và yêu cầu tổ chức; không có một hành động duy nhất phù hợp mọi sự cố.
+Response decisions must reflect actual leaked data, configuration strength, signs of exploitation, and organizational obligations; no single action fits every incident.
 
-**Bài tập chặng 7:** Viết runbook một trang cho hai tình huống: (a) sau phát hành, thời gian verify tăng mạnh khiến API trễ; (b) phát hiện bản sao bảng hash bị tải về trái phép. Runbook cần có tín hiệu phát hiện, người xử lý, biện pháp giảm tác động, cách phục hồi và điều kiện đóng sự cố.
+**Stage 7 exercise:** Write a one-page runbook for two scenarios: (a) post-release verification latency spikes, slowing down APIs; (b) unauthorized download of the hash table copy is detected. The runbook must define detection signals, owners, mitigation actions, recovery steps, and incident closure criteria.
 
-## 9. Bài thực hành tổng hợp: Dịch vụ tài khoản mẫu
+## 9. Capstone Exercise: Sample Account Service
 
-Xây một dịch vụ nhỏ có `register`, `login`, `change-password` và `reset-password`. Dùng bảng `users(id, login_id, password_hash, ...)`; lưu toàn bộ chuỗi hash của thư viện. Luồng reset có thể mô phỏng bằng kho token có hạn dùng và trạng thái đã sử dụng, nhưng không hiển thị token trong log.
+Build a small service exposing `register`, `login`, `change-password`, and `reset-password`. Use a `users(id, login_id, password_hash, ...)` table; store the full hash string emitted by the library. The reset flow can be simulated with an expiring, single-use token store, keeping tokens out of logs.
 
-| Tình huống kiểm thử | Kết quả đạt yêu cầu |
+| Test scenario | Passing result |
 | --- | --- |
-| Hai tài khoản đăng ký cùng mật khẩu | Hai chuỗi hash khác nhau; cả hai xác minh đúng nhờ salt riêng |
-| Mật khẩu sai, tài khoản không tồn tại | Không tạo phiên; thông báo lỗi bên ngoài không tiết lộ sự tồn tại tài khoản |
-| Mật khẩu dài, Unicode, khoảng trắng | Không bị cắt hoặc biến đổi bất ngờ; hành vi đã có chính sách rõ |
-| Hash bị sửa/không nhận diện | Từ chối an toàn, có tín hiệu kỹ thuật, không ghi dữ liệu nhạy cảm |
-| Hash dùng tham số cũ | Đăng nhập đúng sẽ nâng cấp; đăng nhập sai không nâng cấp |
-| Hai request cập nhật hash cùng lúc | Chỉ cập nhật khi hash đang lưu vẫn là bản đã đọc |
-| Nhiều lần thử từ một tài khoản hoặc nguồn | Kiểm soát lạm dụng hoạt động mà không làm dịch vụ cạn tài nguyên |
-| Khôi phục mật khẩu | Token một lần, có thời hạn; mật khẩu mới dùng KDF hiện hành |
-| Đổi cost hoặc phiên bản thư viện | Có benchmark, khả năng xác minh hash cũ và kế hoạch rollout |
-| Mô phỏng sự cố rò rỉ DB | Có đánh giá mức ảnh hưởng, runbook và hành động khôi phục |
+| Two accounts registered with the same password | Two distinct hash strings; both verify cleanly via unique salts |
+| Wrong password, nonexistent account | No session created; external error message does not reveal account existence |
+| Long passwords, Unicode, spaces | Not truncated or unexpectedly altered; behavior matches explicit policy |
+| Tampered/unrecognized hash | Rejected safely, emits technical signal, logs no sensitive data |
+| Hash using old parameters | Successful login upgrades it; failed login does not |
+| Two concurrent hash-update requests | Updates only if stored hash still matches the version just read |
+| High-volume attempts per account or source | Abuse controls trigger without exhausting service resources |
+| Password recovery | Single-use, time-limited token; new password uses current KDF |
+| Cost or library version update | Has benchmarks, backward compatibility for old hashes, and a rollout plan |
+| Simulated DB breach | Includes impact assessment, runbook, and recovery actions |
 
-Để hoàn thành bài thực hành, nộp **sơ đồ dữ liệu + luồng đăng nhập**, **bản ghi lựa chọn thuật toán**, **bảng benchmark** và **bằng chứng kiểm thử** các tình huống trên. Một hệ thống chỉ “đăng nhập được” nhưng thiếu quyết định cost, thiếu đường nâng cấp hoặc không kiểm soát tải KDF vẫn chưa đạt mục tiêu vận hành.
+To complete the exercise, submit a **data diagram + login flow**, **algorithm selection record**, **benchmark table**, and **test evidence** for all scenarios above. A system that merely "lets users log in" without cost justification, an upgrade path, or KDF load controls has not yet met operational goals.
 
-## 10. Tự kiểm tra năng lực và các ngộ nhận cần tránh
+## 10. Competency Self-Check and Misconceptions to Avoid
 
-**Câu hỏi 1 — Vì sao hai người dùng có cùng mật khẩu không nên có cùng hash?** Vì salt ngẫu nhiên, riêng biệt khiến kết quả khác nhau, giảm hiệu quả phát hiện mật khẩu trùng và tính sẵn bảng dùng chung. Salt không cần bí mật.
+**Question 1 — Why shouldn't two users with the same password share the same hash?** Because unique random salts make outputs differ, hindering duplicate-password detection and shared precomputed table attacks. Salts do not need to be secret.
 
-**Câu hỏi 2 — Vì sao không dùng AES để “hash” mật khẩu?** AES là mã hóa có thể đảo ngược bằng khóa. Với lưu trữ xác thực mật khẩu, ta cần hàm kiểm chứng một chiều được thiết kế để làm chậm việc đoán mật khẩu.
+**Question 2 — Why not use AES to "hash" passwords?** AES is encryption reversible with a key. For authentication password storage, we need a one-way verifier built to slow down password guessing.
 
-**Câu hỏi 3 — Có cần tự sinh salt và lưu ở một cột khác?** Thường không: thư viện password hashing đáng tin cậy đã tự sinh salt và đóng gói metadata. Chỉ tự quản lý khi API/thư viện yêu cầu và có lý do cụ thể.
+**Question 3 — Should I generate salts manually and store them in a separate column?** Usually no: trusted password hashing libraries already generate salts and pack metadata automatically. Manage salts manually only when an API/library requires it for a concrete reason.
 
-**Câu hỏi 4 — Dùng Argon2id rồi có bỏ rate limiting được không?** Không. Argon2id chủ yếu làm tăng chi phí thử đoán ngoại tuyến; kẻ tấn công vẫn có thể tấn công API thật, đồng thời tạo tải CPU/RAM nếu không giới hạn.
+**Question 4 — Once using Argon2id, can we drop rate limiting?** No. Argon2id primarily raises offline guessing costs; attackers can still hammer the live API and create CPU/RAM load if unthrottled.
 
-**Câu hỏi 5 — Tăng cost càng cao càng tốt?** Không tuyệt đối. Cost lớn có thể gây trễ đăng nhập, giảm thông lượng hoặc cạn RAM; chọn tham số cần benchmark và ngân sách tài nguyên cụ thể.
+**Question 5 — Is raising cost as high as possible always better?** Not unconditionally. Excessive cost causes login latency, lowers throughput, or exhausts RAM; parameters need benchmarks and a defined resource budget.
 
-**Câu hỏi 6 — Chuyển bcrypt sang Argon2id bằng cách hash chuỗi bcrypt cũ được không?** Không phải cách di trú mật khẩu thông thường: giá trị đó chỉ bọc thêm một lớp hash, làm thay đổi cơ chế xác minh và có thể tạo bẫy tương thích. Cách chuẩn là xác minh mật khẩu do người dùng vừa cung cấp rồi tạo **Argon2id trực tiếp từ mật khẩu đó**, hoặc thực hiện reset có kiểm soát.
+**Question 6 — Can we migrate from bcrypt to Argon2id by hashing the old bcrypt strings?** That is not standard password migration: it merely wraps another hash layer, changing verification semantics and risking compatibility traps. The standard path is verifying the password just supplied by the user and computing **Argon2id directly from that password**, or executing a controlled reset.
 
-**Câu hỏi 7 — Nếu chưa dùng pepper có nghĩa là triển khai sai?** Không. Pepper là biện pháp bổ sung, đòi hỏi quản lý bí mật nghiêm túc. Salt riêng và KDF đúng với cost hợp lý vẫn là yêu cầu nền tảng.
+**Question 7 — Does not using a pepper mean the implementation is wrong?** No. Pepper is an optional defense requiring strict secret management. Unique salts and a proper KDF with reasonable cost remain the foundational requirements.
 
-**Câu hỏi 8 — Có thể hiển thị lại mật khẩu người dùng quên không?** Không. Hệ thống đúng không lưu mật khẩu để phục hồi; phải cung cấp quy trình đặt lại mật khẩu an toàn.
+**Question 8 — Can we display a forgotten password back to the user?** No. A properly built system does not store recoverable passwords; it must provide a secure password reset workflow.
 
-### Tài liệu tham khảo để tiếp tục
+### References to continue
 
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): định hướng lựa chọn thuật toán, tham số, salt và chiến lược nâng cấp theo thực hành bảo mật ứng dụng.
-- [RFC 9106 — Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications](https://www.rfc-editor.org/rfc/rfc9106): cơ chế và tham số Argon2, trong đó có Argon2id.
-- Tài liệu thư viện **đúng phiên bản đang sử dụng**: kiểm tra đơn vị bộ nhớ, kiểu dữ liệu đầu vào, xử lý lỗi, mã hóa salt và khả năng xác minh chuỗi hash cũ.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): guidance on selecting algorithms, parameters, salts, and upgrade strategies per application security practices.
+- [RFC 9106 — Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications](https://www.rfc-editor.org/rfc/rfc9106): Argon2 mechanics and parameters, including Argon2id.
+- Documentation for the **exact library version in use**: verify memory units, input data types, error handling, salt encoding, and legacy hash verification support.
 
-**Tiêu chí hoàn thành lộ trình:** Bạn không chỉ trình bày được vì sao cần Argon2id/bcrypt/scrypt/PBKDF2 và salt, mà còn **chứng minh bằng cấu hình, kết quả đo, kiểm thử và runbook** rằng dịch vụ có thể lưu, xác minh, nâng cấp và bảo vệ mật khẩu an toàn trong suốt vòng đời hoạt động.
+**Roadmap completion criterion:** You can not only explain why Argon2id/bcrypt/scrypt/PBKDF2 and salts are necessary, but also **prove through configuration, benchmarks, tests, and runbooks** that the service stores, verifies, upgrades, and protects passwords safely throughout its operational lifecycle.

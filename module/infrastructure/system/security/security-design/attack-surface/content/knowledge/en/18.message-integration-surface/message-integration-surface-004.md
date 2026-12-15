@@ -1,30 +1,30 @@
 # Topic
 
-Topic là một điểm định tuyến và lưu trữ logic trong hệ thống messaging theo mô hình publish/subscribe. Producer gửi message tới topic; broker tiếp nhận, lưu hoặc phân phối message; consumer đăng ký nhận message theo subscription hoặc consumer group. Topic giúp các dịch vụ trao đổi dữ liệu bất đồng bộ và giảm phụ thuộc trực tiếp, nhưng cũng tạo ra bề mặt tấn công mới: ai có thể publish, ai có thể subscribe, dữ liệu được giữ bao lâu, consumer nào có thể replay, message được xác thực ra sao và topic có bị chia sẻ sai giữa tenant hoặc môi trường hay không.
+A topic is a logical routing and storage point in a publish/subscribe messaging system. Producers send messages to a topic; the broker accepts, stores, or distributes messages; consumers register to receive messages via subscriptions or consumer groups. Topics help services exchange data asynchronously and reduce direct coupling, but they also introduce a new attack surface: who can publish, who can subscribe, how long data is retained, which consumers can replay, how messages are authenticated, and whether a topic is improperly shared across tenants or environments.
 
-**Topic** là tên hoặc tài nguyên logic đại diện cho một luồng message trong hệ thống pub/sub. Tùy nền tảng, topic có thể có partition, subscription, retention, compaction, schema, policy và ACL riêng. Trong một số broker, thuật ngữ topic có ý nghĩa khác; ví dụ RabbitMQ có topic exchange nhận routing key rồi định tuyến message tới queue, trong khi Kafka dùng topic làm log phân vùng được consumer đọc theo offset. Khi kiểm kê, cần ghi semantics thực tế của broker thay vì giả định mọi nền tảng vận hành giống nhau.
+A **topic** is a logical name or resource representing a message stream in a pub/sub system. Depending on the platform, a topic may have dedicated partitions, subscriptions, retention, compaction, schemas, policies, and ACLs. In some brokers, the term topic carries different semantics; for instance, RabbitMQ uses a topic exchange that accepts routing keys and routes messages to queues, whereas Kafka uses a topic as a partitioned log read by consumers by offset. When inventorying, record the broker's actual semantics rather than assuming all platforms operate identically.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, kiểm kê topic giúp xác định dữ liệu nào đi qua hệ thống messaging, producer và consumer nào có quyền, message được route tới đâu, subscription nào lưu hoặc phát lại dữ liệu và ai có thể thay đổi cấu hình. Mục tiêu là giữ đúng ranh giới dữ liệu, ngăn publish/subscribe trái phép, giảm nguy cơ giả mạo hoặc phát lại message và kiểm soát vòng đời của dữ liệu trên broker cùng các hệ thống tích hợp.
+Within the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, topic inventorying identifies what data traverses the messaging system, which producers and consumers hold permissions, where messages are routed, which subscriptions store or replay data, and who can modify configurations. The goal is to preserve data boundaries, prevent unauthorized publish/subscribe, reduce message spoofing or replay risks, and govern the data lifecycle across the broker and integrated systems.
 
-## 1. Topic nằm ở đâu trong kiến trúc messaging?
+## 1. Where does a topic sit in a messaging architecture?
 
-Một hệ thống messaging thường có producer, broker, topic, subscription hoặc consumer group và consumer. Có thể có nhiều broker node, partition, replication, schema registry, connector, stream processor và dead-letter topic.
+A messaging system typically includes producers, brokers, topics, subscriptions or consumer groups, and consumers. There may also be multiple broker nodes, partitions, replication, schema registries, connectors, stream processors, and dead-letter topics.
 
-Các thành phần thường gặp:
+Common components:
 
-- **Producer:** ứng dụng hoặc dịch vụ tạo và publish message.
-- **Broker:** tiếp nhận, xác thực, lưu trữ và phân phối message.
-- **Topic:** luồng message logic được producer ghi vào và consumer đọc theo policy.
-- **Partition:** phần chia của topic để tăng throughput và khả năng song song; trong một số nền tảng thứ tự chỉ được bảo đảm trong từng partition.
-- **Subscription:** cấu hình nhận message của một consumer hoặc nhóm consumer trong dịch vụ pub/sub.
-- **Consumer group:** nhóm consumer phối hợp đọc topic; cơ chế phân phối và offset phụ thuộc broker.
-- **Offset/cursor:** vị trí consumer đã đọc hoặc xác nhận trong luồng.
-- **Schema registry:** nơi quản lý schema và compatibility của message.
-- **Connector/bridge:** thành phần chuyển message giữa broker, database, cloud service hoặc hệ thống bên ngoài.
-- **Dead-letter topic/queue:** nơi chuyển message không thể xử lý sau các lần thử theo policy.
-- **Control plane:** API hoặc console để tạo topic, subscription, ACL, retention và cấu hình broker.
+- **Producer:** an application or service that creates and publishes messages.
+- **Broker:** receives, authenticates, stores, and distributes messages.
+- **Topic:** a logical message stream written to by producers and read by consumers per policy.
+- **Partition:** a division of a topic to increase throughput and parallelism; on some platforms, ordering is guaranteed only within each partition.
+- **Subscription:** the message-receiving configuration for a consumer or consumer group in a pub/sub service.
+- **Consumer group:** a group of consumers coordinating to read a topic; distribution and offset mechanics depend on the broker.
+- **Offset/cursor:** the position a consumer has read or acknowledged in the stream.
+- **Schema registry:** the service managing message schemas and compatibility.
+- **Connector/bridge:** a component moving messages between brokers, databases, cloud services, or external systems.
+- **Dead-letter topic/queue:** the destination for messages that cannot be processed after retries per policy.
+- **Control plane:** the API or console for creating topics, subscriptions, ACLs, retention, and broker configuration.
 
-### Luồng khái niệm
+### Conceptual flow
 
 ~~~~mermaid
 flowchart LR
@@ -47,46 +47,46 @@ flowchart LR
     class C,D data
 ~~~~
 
-Đây là sơ đồ khái niệm. Nền tảng thực tế có thể gộp broker và topic, dùng queue thay cho subscription, hoặc quản lý schema theo cách khác. Inventory cần ghi rõ đường đi của message, nơi lưu, nơi kiểm tra quyền và những hệ thống nhận bản sao.
+This is a conceptual diagram. Real platforms may combine brokers and topics, use queues instead of subscriptions, or manage schemas differently. The inventory must document the message path, storage locations, permission enforcement points, and systems receiving copies.
 
-## 2. Topic và queue: phân biệt để kiểm kê đúng
+## 2. Topic vs. queue: distinguishing them for accurate inventory
 
-Topic và queue đều là cấu trúc messaging nhưng semantics có thể khác:
+Topics and queues are both messaging constructs, yet their semantics can differ:
 
-| Mô hình | Cách phân phối phổ biến | Câu hỏi bảo mật |
+| Model | Common distribution behavior | Security questions |
 |---|---|---|
-| Pub/sub topic | Một message có thể được phân phối tới nhiều subscription | Ai được tạo subscription và nhận bản sao? |
-| Work queue | Message thường được một consumer trong nhóm xử lý | Ai có thể đọc, acknowledge, retry hoặc xóa message? |
-| Kafka-style topic | Message được ghi vào log có partition và consumer đọc theo offset | Ai có thể đọc từ offset cũ, thay đổi retention hoặc reset offset? |
-| RabbitMQ topic exchange | Exchange match routing key với binding pattern rồi định tuyến tới queue | Ai có thể publish vào exchange và tạo binding pattern rộng? |
-| Cloud Pub/Sub topic | Topic phân phối message tới các subscription được cấu hình | Ai có thể publish, subscribe, attach subscription hoặc export? |
+| Pub/sub topic | One message can be distributed to multiple subscriptions | Who can create subscriptions and receive copies? |
+| Work queue | A message is typically processed by one consumer in a group | Who can read, acknowledge, retry, or delete messages? |
+| Kafka-style topic | Messages are written to a partitioned log and consumers read by offset | Who can read from old offsets, alter retention, or reset offsets? |
+| RabbitMQ topic exchange | Exchange matches routing keys against binding patterns and routes to queues | Who can publish to the exchange and create broad binding patterns? |
+| Cloud Pub/Sub topic | Topic fans out messages to configured subscriptions | Who can publish, subscribe, attach subscriptions, or export? |
 
-Không nên chỉ dựa vào tên resource. Trong RabbitMQ, topic exchange không phải một log topic kiểu Kafka; dữ liệu được giữ ở queue đích theo queue policy. Với dịch vụ cloud, topic và subscription thường là hai tài nguyên IAM riêng. Sự khác biệt này ảnh hưởng trực tiếp tới retention, replay, quyền đọc và cách thu hồi dữ liệu.
+Do not rely solely on resource names. In RabbitMQ, a topic exchange is not a Kafka-style log topic; data is persisted in target queues according to queue policies. In cloud services, topics and subscriptions are often distinct IAM resources. This distinction directly affects retention, replay, read permissions, and data deletion.
 
-## 3. Topic là một trust boundary
+## 3. A topic as a trust boundary
 
-Topic thường kết nối nhiều ứng dụng không cùng vòng đời, owner hoặc mức tin cậy. Một producer có thể gửi message tới nhiều consumer mà không biết đầy đủ hệ thống nhận. Consumer có thể xử lý dữ liệu được tạo bởi một dịch vụ khác, hoặc một connector có thể chuyển message sang môi trường bên ngoài.
+Topics frequently connect applications that do not share lifecycles, owners, or trust levels. One producer can emit messages to many consumers without knowing every receiving system. A consumer might process data generated by another service, or a connector might forward messages to an external environment.
 
-Các rủi ro:
+Risks:
 
-- Producer không được phép publish vào topic nhạy cảm.
-- Consumer đăng ký subscription hoặc consumer group ngoài phạm vi.
-- Một topic dùng chung trộn dữ liệu nhiều tenant.
-- Consumer tin payload hoặc header mà không xác minh.
-- Message chứa credential, dữ liệu cá nhân hoặc thông tin nghiệp vụ vượt quá nhu cầu.
-- Retention hoặc replay khiến dữ liệu đã xóa ở database vẫn tồn tại trên broker.
-- Consumer group hoặc offset bị thay đổi làm message được xử lý lại.
-- Dead-letter topic trở thành nơi lưu dữ liệu nhạy cảm không được bảo vệ.
-- Connector hoặc bridge chuyển dữ liệu sang hệ thống không có cùng policy.
-- Admin có quyền thay đổi ACL, retention hoặc schema mà không có review.
+- Unauthorized producers publishing to sensitive topics.
+- Consumers registering out-of-scope subscriptions or consumer groups.
+- A shared topic mixing data across multiple tenants.
+- Consumers trusting payloads or headers without verification.
+- Messages containing credentials, personal data, or business details beyond necessity.
+- Retention or replay keeping data on the broker after it was deleted from the database.
+- Modified consumer groups or offsets causing messages to be reprocessed.
+- Dead-letter topics becoming unprotected stores of sensitive data.
+- Connectors or bridges transferring data to systems lacking equivalent policies.
+- Admins holding permissions to change ACLs, retention, or schemas without review.
 
-Topic phải được xem như một tài nguyên dữ liệu và một điểm vào của ứng dụng. Việc broker đã xác thực producer không đồng nghĩa consumer có thể tin mọi trường trong message; xác thực nguồn và xác minh nội dung là hai kiểm soát khác nhau.
+A topic must be treated as both a data asset and an application entry point. The fact that the broker authenticated a producer does not mean consumers can trust every field in a message; source authentication and content verification are distinct controls.
 
-## 4. Thiết kế tên topic và phân loại dữ liệu
+## 4. Topic naming design and data classification
 
-Tên topic nên giúp nhận biết domain, ứng dụng, môi trường, mức dữ liệu và mục đích mà không tiết lộ thông tin bí mật. Quy ước tên không thay thế ACL, nhưng giúp phát hiện nhầm lẫn và quản lý inventory.
+Topic names should convey domain, application, environment, data tier, and purpose without leaking secrets. Naming conventions do not replace ACLs, but they help catch mistakes and manage inventories.
 
-Ví dụ quy ước:
+Example convention:
 
 ~~~~text
 prod.billing.invoice-events.v1
@@ -94,689 +94,689 @@ staging.identity.audit-events.v2
 prod.catalog.product-updates.v3
 ~~~~
 
-Tên trên chỉ minh họa cấu trúc. Tránh đưa email, customer ID, token hoặc dữ liệu cá nhân vào tên topic.
+These names illustrate structure only. Avoid putting emails, customer IDs, tokens, or personal data in topic names.
 
-### Thông tin cần ghi cho mỗi topic
+### Information to record per topic
 
-- Domain hoặc bounded context sở hữu dữ liệu.
-- Môi trường: development, test, staging hay production.
+- Owning domain or bounded context.
+- Environment: development, test, staging, or production.
 - Data classification: public, internal, confidential, restricted.
-- Producer và consumer dự kiến.
-- Schema và version.
-- Retention, compaction hoặc expiry policy.
-- Subscription, consumer group và DLQ liên quan.
-- Tenant scope và quy tắc partition key.
-- Owner, mục đích và thời hạn nếu là topic tạm.
+- Intended producers and consumers.
+- Schema and version.
+- Retention, compaction, or expiry policy.
+- Associated subscriptions, consumer groups, and DLQs.
+- Tenant scope and partition key rules.
+- Owner, purpose, and expiration if it is a temporary topic.
 
-### Phân loại trước khi tạo topic
+### Classifying before creating a topic
 
-Xác định message có chứa dữ liệu cá nhân, thông tin thanh toán, credential, audit event, dữ liệu định danh, dữ liệu nội bộ hay nội dung công khai. Phân loại cả header, key, metadata, schema field và payload. Một message có thể không chứa dữ liệu nhạy cảm trong body nhưng lại để lộ tenant, user hoặc loại giao dịch qua key và header.
+Determine whether messages contain personal data, payment details, credentials, audit events, identity records, internal data, or public content. Classify headers, keys, metadata, schema fields, and payloads alike. A message might hold no sensitive data in its body yet reveal tenants, users, or transaction types via its key and headers.
 
-## 5. Quyền publish và subscribe
+## 5. Publish and subscribe permissions
 
-Hai hành động cốt lõi là publish/write và subscribe/read. Cần phân biệt quyền sử dụng dữ liệu với quyền quản trị tài nguyên.
+The two core actions are publish/write and subscribe/read. Separate data usage permissions from resource administration permissions.
 
 ### Producer
 
-Producer thường cần:
+A producer typically needs:
 
-- Kết nối tới broker hoặc endpoint được phép.
-- Xác thực bằng identity riêng.
-- Quyền publish vào đúng topic hoặc exchange.
-- Quyền sử dụng schema cần thiết nếu có schema registry.
-- Quyền tạo message theo quota và policy.
+- Connection access to approved brokers or endpoints.
+- Authentication with a dedicated identity.
+- Permission to publish to the exact topic or exchange.
+- Permission to use necessary schemas if a schema registry exists.
+- Permission to emit messages within quotas and policies.
 
-Producer thông thường không cần quyền tạo/xóa topic, thay retention, đọc message hoặc quản trị broker.
+Regular producers do not need permissions to create/delete topics, alter retention, read messages, or administer the broker.
 
 ### Consumer
 
-Consumer thường cần:
+A consumer typically needs:
 
-- Quyền đọc đúng topic hoặc subscription.
-- Quyền sử dụng consumer group/subscription tương ứng.
-- Quyền acknowledge hoặc commit offset theo semantics broker.
-- Quyền đọc schema cần thiết.
-- Quyền ghi vào DLQ hoặc retry destination nếu được thiết kế.
+- Read access to the exact topic or subscription.
+- Permission to use the corresponding consumer group/subscription.
+- Permission to acknowledge or commit offsets per broker semantics.
+- Permission to read necessary schemas.
+- Permission to write to DLQs or retry destinations if designed that way.
 
-Consumer không mặc nhiên cần quyền publish vào mọi topic hoặc thay đổi ACL.
+Consumers should not by default have permission to publish to all topics or alter ACLs.
 
-### Tách quyền theo nhiệm vụ
+### Separation of duties
 
-| Vai trò | Quyền tối thiểu dự kiến | Quyền cần tránh nếu không có nhu cầu |
+| Role | Expected minimum permissions | Permissions to avoid unless needed |
 |---|---|---|
-| Producer service | Write topic được chỉ định | Read toàn cluster, create/delete topic |
-| Consumer service | Read topic/subscription và group cần thiết | Write topic khác, alter retention |
-| Schema client | Read schema; đăng ký schema nếu được giao | Delete schema hoặc sửa policy toàn registry |
-| Connector | Read/write đúng nguồn và đích | Admin toàn broker và mọi topic |
-| Operator | Quản trị theo phạm vi được giao | Dùng identity ứng dụng có quyền admin |
-| Auditor | Đọc metadata, ACL và audit log | Đọc payload nhạy cảm nếu không cần |
+| Producer service | Write to designated topics | Cluster-wide read, create/delete topics |
+| Consumer service | Read required topics/subscriptions and groups | Write to other topics, alter retention |
+| Schema client | Read schemas; register schemas if delegated | Delete schemas or edit registry-wide policies |
+| Connector | Read/write exact sources and sinks | Cluster-wide broker and topic admin |
+| Operator | Administer within assigned scope | Using application identities with admin rights |
+| Auditor | Read metadata, ACLs, and audit logs | Reading sensitive payloads unless required |
 
-## 6. ACL theo broker và scope của quyền
+## 6. Broker-specific ACLs and permission scope
 
-Mỗi broker có mô hình authorization khác nhau. Inventory cần ghi cả principal, resource, operation, pattern và scope.
+Each broker has a distinct authorization model. Inventories must capture principal, resource, operation, pattern, and scope.
 
-### Kafka-style broker
+### Kafka-style brokers
 
-Các quyền thường gặp có thể gồm Read, Write, Describe, Create, Delete, Alter, AlterConfigs và các quyền quản trị cluster hoặc transactional ID. Consumer còn cần quyền trên consumer group; quyền topic Read riêng có thể chưa đủ để consumer hoạt động nếu group permission bị thiếu.
+Common permissions include Read, Write, Describe, Create, Delete, Alter, AlterConfigs, and cluster or transactional ID administration rights. Consumers also require permissions on the consumer group; topic Read permission alone may not allow a consumer to operate if group permission is missing.
 
-Điểm cần rà soát:
+Points to review:
 
-- ACL gắn cho topic cụ thể hay pattern rộng?
-- Principal có wildcard resource hoặc prefix match không?
-- Consumer group có scope theo ứng dụng không?
-- Ai có thể tạo topic hoặc thay cấu hình?
-- Ai có thể reset offset hoặc xóa topic?
-- Quyền transactional ID và idempotent producer có được giới hạn không?
-- Có ACL cho cluster resource hoặc delegation token quá rộng không?
+- Are ACLs bound to specific topics or broad patterns?
+- Do principals have wildcard resources or prefix matches?
+- Are consumer groups scoped per application?
+- Who can create topics or change configurations?
+- Who can reset offsets or delete topics?
+- Are transactional ID and idempotent producer permissions restricted?
+- Are there overly broad cluster resource or delegation token ACLs?
 
 ### RabbitMQ
 
-RabbitMQ thường dùng virtual host, user permissions và topic permissions. Permissions có thể phân biệt configure, write và read trên resource; topic permissions còn có thể giới hạn routing key hoặc binding key theo pattern.
+RabbitMQ typically uses virtual hosts, user permissions, and topic permissions. Permissions can distinguish configure, write, and read on resources; topic permissions can also constrain routing keys or binding keys by pattern.
 
-Điểm cần rà soát:
+Points to review:
 
-- User chỉ truy cập virtual host cần thiết.
-- Configure permission không cấp rộng cho producer thông thường.
-- Write permission giới hạn exchange cần publish.
-- Read permission giới hạn queue cần consume.
-- Topic permission không dùng pattern quá rộng.
-- Management plugin/API không mở cho ứng dụng thông thường.
-- Federation, shovel và plugin có quyền riêng được kiểm soát.
+- Users access only required virtual hosts.
+- Configure permission is not granted broadly to regular producers.
+- Write permission is limited to exchanges needed for publishing.
+- Read permission is limited to queues needed for consuming.
+- Topic permissions do not use overly broad patterns.
+- The management plugin/API is closed to regular applications.
+- Federation, shovel, and plugins run with dedicated, controlled permissions.
 
-### Cloud pub/sub service
+### Cloud pub/sub services
 
-IAM có thể tách quyền publish topic, consume subscription, attach subscription, create subscription, update policy và quản trị project. Kiểm tra cả policy ở topic, subscription, project và organization; quyền kế thừa từ cấp cao hơn có thể rộng hơn policy cục bộ.
+IAM may separate topic publish, subscription consume, attach subscription, create subscription, update policy, and project administration rights. Inspect policies at the topic, subscription, project, and organization levels; inherited permissions from higher tiers can be broader than local policies.
 
-Không giả định tên role hoặc operation giống nhau giữa các provider. Dùng permission model của dịch vụ cụ thể và xác minh effective access sau khi tính cả policy kế thừa.
+Do not assume role or operation names are identical across providers. Use the specific service's permission model and verify effective access after accounting for inherited policies.
 
-## 7. Wildcard, prefix và quyền subscription rộng
+## 7. Wildcards, prefixes, and broad subscription rights
 
-Wildcard và pattern tiện cho vận hành nhưng có thể vô tình mở quyền trên topic mới hoặc topic thuộc domain khác.
+Wildcards and patterns simplify operations, but they can inadvertently open permissions on newly created topics or topics in other domains.
 
-Các mẫu cần review:
+Patterns to review:
 
-- Quyền publish vào mọi topic trong cluster.
-- Quyền subscribe mọi topic theo prefix chung.
-- RabbitMQ topic permission dùng pattern khớp routing key quá rộng.
-- IAM role có thể consume mọi subscription trong project.
-- Group hoặc service identity dùng chung giữa nhiều môi trường.
-- Quyền create subscription cho phép tạo bản sao message mới ngoài inventory.
+- Publish permissions across all topics in a cluster.
+- Subscribe permissions for all topics matching a shared prefix.
+- RabbitMQ topic permissions using overly broad routing-key patterns.
+- IAM roles allowed to consume every subscription in a project.
+- Groups or service identities shared across environments.
+- Create-subscription rights allowing new message copies outside the inventory.
 
-### Biện pháp
+### Mitigations
 
-- Ưu tiên ACL theo topic hoặc subscription cụ thể.
-- Nếu dùng prefix, tách prefix theo ứng dụng, môi trường và domain.
-- Kiểm tra quyền hiệu lực đối với topic được tạo trong tương lai.
-- Hạn chế quyền tạo subscription và binding.
-- Không dùng cùng principal cho dev, staging và production.
-- Ghi nhận ngoại lệ wildcard với owner, lý do và expiry.
+- Prefer ACLs scoped to specific topics or subscriptions.
+- When using prefixes, separate prefixes by application, environment, and domain.
+- Evaluate effective permissions against future topics.
+- Restrict create-subscription and binding permissions.
+- Never share the same principal across dev, staging, and production.
+- Record wildcard exceptions with owners, rationale, and expiration dates.
 
-Quyền tạo subscription có thể quan trọng ngang quyền đọc subscription. Trong hệ thống pub/sub, một consumer được phép tạo subscription mới có thể tạo một bản sao message độc lập và kéo dài thời gian lưu dữ liệu.
+Create-subscription permission can be just as consequential as read-subscription permission. In pub/sub systems, a consumer permitted to create new subscriptions can spin up an independent copy of messages and extend data retention.
 
-## 8. Tenant isolation và partition key
+## 8. Tenant isolation and partition keys
 
-Một topic có thể chứa message của nhiều tenant để giảm chi phí hoặc đơn giản hóa vận hành. Khi đó, tenant isolation phải được thực thi xuyên suốt producer, broker, subscription, consumer và downstream storage.
+A single topic may carry messages for multiple tenants to reduce cost or simplify operations. In that case, tenant isolation must be enforced across the producer, broker, subscription, consumer, and downstream storage.
 
-Các rủi ro:
+Risks:
 
-- Producer gửi tenant ID tùy ý trong payload hoặc header.
-- Consumer đọc topic chung nhưng không lọc tenant đúng cách.
-- Partition key không chứa tenant context hoặc có thể bị giả mạo.
-- Consumer group dùng chung làm lộ dữ liệu qua log, cache hoặc xử lý lỗi.
-- Một tenant có thể tạo lượng message lớn làm ảnh hưởng tenant khác.
-- DLQ hoặc replay topic làm mất tenant boundary.
+- Producers sending arbitrary tenant IDs in payloads or headers.
+- Consumers reading a shared topic without properly filtering by tenant.
+- Partition keys lacking tenant context or being spoofable.
+- Shared consumer groups leaking data via logs, caches, or error handling.
+- One tenant generating massive message volumes affecting other tenants.
+- DLQs or replay topics losing tenant boundaries.
 
-### Kiểm soát
+### Controls
 
-- Xác định tenant từ identity đã xác thực ở producer hoặc gateway.
-- Không tin tenant ID do client gửi nếu chưa kiểm tra membership.
-- Chọn partition key phù hợp với ordering, throughput và tenant fairness.
-- Consumer xác minh tenant ownership trước khi xử lý hoặc ghi dữ liệu.
-- Dùng ACL theo topic/subscription khi cần isolation mạnh.
-- Tách topic hoặc broker cho tenant có yêu cầu dữ liệu, residency hoặc blast radius khác biệt.
-- Áp dụng quota theo tenant và giám sát skew/hot partition.
-- Giữ tenant context qua retry, DLQ, replay và connector.
+- Determine the tenant from the authenticated identity at the producer or gateway.
+- Do not trust client-supplied tenant IDs without checking membership.
+- Choose partition keys aligned with ordering, throughput, and tenant fairness.
+- Consumers verify tenant ownership prior to processing or writing data.
+- Use per-topic/subscription ACLs when strong isolation is required.
+- Separate topics or brokers for tenants with distinct data, residency, or blast-radius requirements.
+- Enforce per-tenant quotas and monitor skew/hot partitions.
+- Preserve tenant context across retries, DLQs, replays, and connectors.
 
-Partition key giúp quyết định phân phối message giữa partition; nó không phải cơ chế authorization. Dữ liệu có cùng partition key không tự động được bảo vệ khỏi consumer không được phép.
+A partition key governs message distribution across partitions; it is not an authorization mechanism. Data sharing a partition key is not automatically protected from unauthorized consumers.
 
-## 9. Message payload, header và nguồn dữ liệu không tin cậy
+## 9. Message payloads, headers, and untrusted data sources
 
-Broker chuyển tiếp message nhưng không nhất thiết hiểu nội dung hoặc xác nhận mọi trường là đúng. Consumer cần xử lý message như input từ một trust boundary, kể cả khi producer đã được xác thực.
+Brokers forward messages without necessarily understanding content or verifying every field's accuracy. Consumers must treat messages as input crossing a trust boundary, even when the producer was authenticated.
 
-Các thành phần message:
+Message components:
 
-- Key hoặc partition key.
+- Key or partition key.
 - Payload/body.
-- Headers hoặc attributes.
+- Headers or attributes.
 - Timestamp.
 - Schema ID/version.
-- Correlation ID và trace context.
-- Producer metadata hoặc identity context nếu broker hỗ trợ.
+- Correlation ID and trace context.
+- Producer metadata or identity context if supported by the broker.
 
-### Kiểm soát payload
+### Payload controls
 
-- Validate schema, type, length, range và required field.
-- Kiểm tra business invariant ở consumer.
-- Không thực thi command, expression hoặc template lấy từ payload.
-- Không dùng payload làm tên file, SQL fragment, shell argument hoặc URL đích mà thiếu validation.
-- Giới hạn kích thước message và độ sâu cấu trúc.
-- Xác định cách xử lý field lạ, field thiếu và version không hỗ trợ.
-- Encode dữ liệu đúng context khi ghi vào downstream system.
+- Validate schema, types, lengths, ranges, and required fields.
+- Enforce business invariants at the consumer.
+- Never execute commands, expressions, or templates sourced from payloads.
+- Do not use payloads as filenames, SQL fragments, shell arguments, or target URLs without validation.
+- Bound message size and structural depth.
+- Define handling for unknown fields, missing fields, and unsupported versions.
+- Encode data appropriately for context when writing to downstream systems.
 
-### Kiểm soát header
+### Header controls
 
-- Coi routing hint, tenant ID, role, source name và correlation metadata là dữ liệu không tin cậy trừ khi được xác minh.
-- Giới hạn số lượng, độ dài và charset của header.
-- Không đưa token hoặc secret vào header nếu không cần.
-- Không cho client điều khiển header nội bộ dùng để chọn privileged route.
-- Ghi nhận metadata cần thiết mà không log payload nhạy cảm.
+- Treat routing hints, tenant IDs, roles, source names, and correlation metadata as untrusted unless verified.
+- Limit header count, length, and character set.
+- Omit tokens or secrets from headers unless required.
+- Do not allow clients to control internal headers used to select privileged routes.
+- Record needed metadata without logging sensitive payloads.
 
-Authentication của kết nối broker xác định principal được phép publish. Nó không nhất thiết tạo chữ ký bất biến trên từng message để downstream chứng minh ai là người tạo. Nếu cần end-to-end provenance qua nhiều broker hoặc bridge, cân nhắc chữ ký message hoặc cơ chế integrity ở tầng ứng dụng.
+Broker connection authentication identifies the principal authorized to publish. It does not necessarily attach an immutable signature to each message proving origin downstream. When end-to-end provenance across multiple brokers or bridges is needed, consider message signing or application-layer integrity mechanisms.
 
-## 10. Schema registry và schema evolution
+## 10. Schema registries and schema evolution
 
-Schema giúp producer và consumer hiểu cấu trúc message. Schema registry có thể quản lý version, compatibility và schema ID. Tuy nhiên, schema hợp lệ không chứng minh dữ liệu đúng nghiệp vụ hoặc người gửi được phép thực hiện hành động.
+Schemas help producers and consumers agree on message structure. A schema registry can manage versions, compatibility, and schema IDs. However, a valid schema does not prove business correctness or sender authorization.
 
-Các điểm cần kiểm tra:
+Checks:
 
-- Ai được register, update, delete hoặc set compatibility policy?
-- Schema subject được đặt tên và phân tách theo topic ra sao?
-- Có thể đăng ký schema mới làm consumer cũ xử lý sai không?
-- Compatibility là backward, forward hay full theo policy?
-- Có schema field nhạy cảm hoặc field không còn được phép phát hành không?
-- Consumer có từ chối schema version không hỗ trợ không?
-- Schema registry endpoint có xác thực và TLS không?
-- Có audit cho thay đổi schema và compatibility policy không?
+- Who can register, update, delete, or set compatibility policies?
+- How are schema subjects named and separated per topic?
+- Can a newly registered schema break older consumers?
+- Is compatibility configured as backward, forward, or full per policy?
+- Are there sensitive schema fields or fields no longer allowed to be emitted?
+- Do consumers reject unsupported schema versions?
+- Do schema registry endpoints enforce authentication and TLS?
+- Are schema and compatibility policy changes audited?
 
-### Biện pháp
+### Mitigations
 
-- Chỉ producer owner hoặc pipeline được phê duyệt mới đăng ký schema.
-- Review thay đổi schema như thay đổi API contract.
-- Dùng compatibility policy phù hợp với rollout và replay.
-- Version hóa schema và lưu owner.
-- Không xóa schema đang được message cũ tham chiếu nếu chưa đánh giá.
-- Validate business rule ở consumer, không chỉ validate schema.
-- Kiểm soát dữ liệu nhạy cảm trong field, example và documentation.
+- Allow only producer owners or approved pipelines to register schemas.
+- Review schema changes like API contract changes.
+- Select compatibility policies aligned with rollouts and replays.
+- Version schemas and record owners.
+- Do not delete schemas referenced by old messages without assessment.
+- Validate business rules at the consumer, not just schemas.
+- Control sensitive data in fields, examples, and documentation.
 
-Schema evolution cần xét message tồn tại trong retention dài hạn. Consumer mới có thể phải đọc message cũ; consumer cũ có thể nhận message mới. Chính sách compatibility cần phù hợp cả hai chiều mà hệ thống hỗ trợ.
+Schema evolution must account for messages lingering in long-term retention. New consumers may need to read old messages; old consumers may receive new messages. Compatibility policies must cover both directions supported by the system.
 
-## 11. Retention, compaction và data lifecycle
+## 11. Retention, compaction, and data lifecycle
 
-Topic có thể giữ message theo thời gian, dung lượng, số lượng hoặc chính sách compaction. Dữ liệu đã được xử lý có thể vẫn còn trên broker, replica, snapshot, backup hoặc subscription độc lập.
+Topics can retain messages by time, size, count, or compaction policy. Processed data may persist on brokers, replicas, snapshots, backups, or independent subscriptions.
 
-Các khái niệm:
+Concepts:
 
-- **Retention by time:** giữ message trong khoảng thời gian cấu hình.
-- **Retention by size:** giữ tới khi đạt giới hạn dung lượng.
-- **Log compaction:** giữ bản ghi mới nhất theo key theo semantics của broker, không nhất thiết xóa mọi bản sao ngay lập tức.
-- **Message TTL/expiry:** hết hạn theo thời gian hoặc policy.
-- **Subscription retention:** thời gian message được giữ cho subscription chưa xử lý.
-- **Archive/export:** bản sao chuyển tới object storage hoặc hệ thống phân tích.
+- **Retention by time:** retains messages for a configured duration.
+- **Retention by size:** retains messages until a storage cap is reached.
+- **Log compaction:** retains the latest record per key per broker semantics; does not necessarily erase all prior copies immediately.
+- **Message TTL/expiry:** expires by age or policy.
+- **Subscription retention:** how long messages are held for unprocessed subscriptions.
+- **Archive/export:** copies moved to object storage or analytics systems.
 
-### Rủi ro
+### Risks
 
-- Dữ liệu cá nhân vẫn tồn tại sau khi user yêu cầu xóa.
-- Message cũ chứa credential hoặc dữ liệu nhạy cảm tiếp tục được replay.
-- Compaction bị hiểu nhầm là xóa ngay mọi bản cũ.
-- Subscription mới nhận được lịch sử message cũ ngoài dự kiến.
-- Retention dài hơn data policy hoặc hợp đồng.
-- Backup/replica giữ dữ liệu sau khi topic đã bị xóa.
+- Personal data persists after a user requests deletion.
+- Old messages containing credentials or sensitive data remain replayable.
+- Compaction is mistaken for immediate deletion of all prior versions.
+- New subscriptions unexpectedly receive historical messages.
+- Retention exceeds data policies or contractual terms.
+- Backups/replicas retain data after a topic is deleted.
 
-### Kiểm soát
+### Controls
 
-- Phân loại dữ liệu trước khi đặt retention.
-- Đặt retention theo mục đích và nghĩa vụ lưu trữ.
-- Không đưa secret dài hạn vào message.
-- Có quy trình xóa hoặc crypto-erasure phù hợp với kiến trúc.
-- Xác định mọi bản sao: partition replica, subscription, DLQ, archive và backup.
-- Kiểm thử hành vi compaction/expiry theo broker cụ thể.
-- Ghi nhận thời hạn, owner và cách xác minh dữ liệu đã hết vòng đời.
+- Classify data before configuring retention.
+- Set retention per purpose and storage obligations.
+- Avoid placing long-lived secrets in messages.
+- Establish deletion or crypto-erasure procedures fitting the architecture.
+- Identify all copies: partition replicas, subscriptions, DLQs, archives, and backups.
+- Test compaction/expiry behavior on the specific broker.
+- Document expirations, owners, and how end-of-lifecycle deletion is verified.
 
-Xóa topic không nhất thiết xóa ngay mọi bản sao trong backup hoặc archive. Data lifecycle cần mô tả cả thời gian tồn tại và quy trình xóa ở từng lớp.
+Deleting a topic does not necessarily purge every copy in backups or archives immediately. The data lifecycle must specify both retention windows and deletion procedures across every layer.
 
-## 12. Replay, offset và xử lý message nhiều lần
+## 12. Replay, offsets, and repeated message processing
 
-Replay là khả năng đọc lại message cũ. Trong Kafka-style broker, consumer có thể reset offset hoặc dùng group mới để đọc lại log trong phạm vi retention. Trong cloud pub/sub, subscription có thể hỗ trợ seek hoặc replay theo snapshot/time. Trong queue broker, message có thể được redeliver sau timeout hoặc negative acknowledgment.
+Replay is the ability to reread historical messages. In Kafka-style brokers, consumers can reset offsets or use a new consumer group to reread the log within retention. In cloud pub/sub, subscriptions may support seek or snapshot/time-based replay. In queue brokers, messages may be redelivered after timeouts or negative acknowledgements.
 
-Rủi ro:
+Risks:
 
-- Message cũ được xử lý lại sau khi quyền hoặc trạng thái nghiệp vụ đã thay đổi.
-- Replay tạo giao dịch trùng, gửi thông báo lặp hoặc cập nhật dữ liệu sai.
-- Người có quyền reset offset có thể kích hoạt xử lý hàng loạt.
-- Subscription mới có thể nhận lịch sử message chứa dữ liệu nhạy cảm.
-- Replay bypass kiểm tra đã áp dụng ở phiên bản consumer cũ.
+- Old messages are reprocessed after permissions or business state have changed.
+- Replays generate duplicate transactions, repeat notifications, or corrupt data.
+- Users authorized to reset offsets can trigger mass reprocessing.
+- New subscriptions can access historical messages containing sensitive data.
+- Replays bypass checks enforced in earlier consumer versions.
 
-### Kiểm soát
+### Controls
 
-- Giới hạn quyền reset offset, seek hoặc tạo subscription replay.
-- Gắn replay với change/incident ticket và phạm vi thời gian.
-- Consumer phải idempotent hoặc có deduplication cho thao tác không thể lặp.
-- Xác minh authorization và business state ở thời điểm xử lý.
-- Dùng replay topic hoặc môi trường kiểm thử khi cần thử logic.
-- Theo dõi tốc độ replay, lag và downstream side effect.
-- Ghi lại ai khởi tạo replay, topic, group/subscription và offset/time range.
+- Restrict offset reset, seek, or replay-subscription creation permissions.
+- Tie replays to change/incident tickets and bounded time windows.
+- Consumers must be idempotent or enforce deduplication for non-repeatable actions.
+- Verify authorization and business state at processing time.
+- Use replay topics or test environments when validating logic.
+- Monitor replay rate, lag, and downstream side effects.
+- Record who initiated the replay, topic, group/subscription, and offset/time range.
 
-Idempotency key cần được tạo và kiểm tra ở tầng ứng dụng theo business event. Broker delivery semantics như at-least-once hoặc exactly-once không tự bảo đảm mọi side effect ở database và hệ thống ngoài chỉ xảy ra một lần.
+Idempotency keys should be generated and checked at the application layer per business event. Broker delivery semantics like at-least-once or exactly-once do not automatically guarantee single execution of external database and service side effects.
 
-## 13. Consumer group, subscription và offset
+## 13. Consumer groups, subscriptions, and offsets
 
-Consumer group hoặc subscription là một ranh giới quan trọng vì nó xác định ai nhận message, cách phân phối và trạng thái đọc.
+A consumer group or subscription is a critical boundary because it determines who receives messages, how they are distributed, and read progress.
 
-Các câu hỏi:
+Questions:
 
-- Consumer group/subscription nào được phép đọc topic?
-- Group ID có được dùng chung giữa ứng dụng hoặc môi trường không?
-- Ai có thể tạo subscription mới?
-- Ai có thể thay đổi filter, retry policy hoặc ack deadline?
-- Ai có thể reset offset, seek hoặc xóa subscription?
-- Consumer có quyền commit offset cho group nào?
-- Subscription có lưu message độc lập sau khi consumer dừng không?
-- Có subscription không còn owner nhưng vẫn tích lũy dữ liệu không?
+- Which consumer groups/subscriptions are allowed to read the topic?
+- Are group IDs shared across applications or environments?
+- Who can create new subscriptions?
+- Who can change filters, retry policies, or ack deadlines?
+- Who can reset offsets, seek, or delete subscriptions?
+- For which groups can a consumer commit offsets?
+- Do subscriptions retain messages independently after consumers stop?
+- Are there ownerless subscriptions still accumulating data?
 
-### Biện pháp
+### Mitigations
 
-- Dùng group/subscription riêng theo ứng dụng và môi trường.
-- Giới hạn quyền đọc và quản trị group/subscription.
-- Đặt owner và lifecycle cho từng subscription.
-- Hạn chế quyền replay hoặc seek.
-- Theo dõi consumer lag, unacked message và subscription không hoạt động.
-- Xác định hành vi khi consumer mất kết nối hoặc xử lý quá thời hạn.
+- Use dedicated groups/subscriptions per application and environment.
+- Restrict read and administrative permissions on groups/subscriptions.
+- Assign owners and lifecycles to every subscription.
+- Limit replay or seek permissions.
+- Monitor consumer lag, unacked messages, and inactive subscriptions.
+- Define behavior when consumers disconnect or exceed processing deadlines.
 
-Một consumer group dùng chung có thể gây xung đột offset hoặc phân phối message ngoài dự kiến. Không dùng cùng group ID cho hai ứng dụng cần độc lập xử lý toàn bộ message nếu broker semantics chỉ phân phối mỗi message cho một consumer trong group.
+A shared consumer group can cause offset conflicts or unexpected message distribution. Never share a group ID between two applications that each need to process all messages independently if broker semantics deliver each message to only one consumer in the group.
 
-## 14. Ordering, partition và message routing
+## 14. Ordering, partitioning, and message routing
 
-Một số hệ thống chỉ bảo đảm thứ tự trong partition hoặc queue; các message ở partition khác có thể được xử lý song song và hoàn thành theo thứ tự khác. Partition key hoặc routing key ảnh hưởng nơi message được phân phối.
+Some systems guarantee ordering only within a partition or queue; messages in different partitions may be processed concurrently and finish out of order. Partition keys or routing keys dictate where messages go.
 
-Các rủi ro:
+Risks:
 
-- Partition key do client kiểm soát làm lệch tải hoặc tạo hot partition.
-- Consumer xử lý song song làm thay đổi thứ tự nghiệp vụ.
-- Routing key rộng khiến message tới nhiều queue ngoài dự kiến.
-- Binding pattern mới tạo thêm đường phân phối dữ liệu.
-- Retry làm message mới được xử lý trước message cũ.
+- Client-controlled partition keys skewing load or creating hot partitions.
+- Concurrent consumer processing altering business ordering.
+- Broad routing keys sending messages to unintended queues.
+- New binding patterns introducing extra data distribution paths.
+- Retries causing newer messages to be processed ahead of older ones.
 
-Biện pháp:
+Mitigations:
 
-- Chọn partition key từ thuộc tính nghiệp vụ đã xác thực.
-- Xác định phạm vi ordering cần thiết, ví dụ theo account hoặc aggregate.
-- Không giả định ordering toàn topic nếu broker không bảo đảm.
-- Kiểm soát routing key và binding pattern.
-- Dùng sequence/version hoặc state transition validation khi thứ tự quan trọng.
-- Giám sát partition skew, consumer lag và routing fan-out.
+- Choose partition keys from verified business attributes.
+- Define required ordering scope, such as per account or aggregate.
+- Do not assume topic-wide ordering unless guaranteed by the broker.
+- Control routing keys and binding patterns.
+- Use sequences/versions or state-transition validation when order matters.
+- Monitor partition skew, consumer lag, and routing fan-out.
 
-## 15. Retry, poison message và dead-letter topic
+## 15. Retries, poison messages, and dead-letter topics
 
-Message có thể thất bại do lỗi tạm thời, schema không tương thích, dependency unavailable hoặc dữ liệu không hợp lệ. Retry giúp xử lý lỗi tạm thời nhưng có thể tạo vòng lặp, tải tăng hoặc message được xử lý nhiều lần.
+Messages can fail due to transient errors, incompatible schemas, unavailable dependencies, or invalid data. Retries handle transient errors, but they can cause loops, increased load, or repeated processing.
 
-Dead-letter topic/queue lưu message không xử lý được sau số lần thử hoặc theo policy. Đây vẫn là dữ liệu nhạy cảm và có thể là nơi giữ payload độc hại.
+Dead-letter topics/queues store messages that cannot be processed after retry limits or per policy. They still hold sensitive data and may harbor malicious payloads.
 
-### Rủi ro
+### Risks
 
-- Retry vô hạn gây quá tải consumer và downstream.
-- Poison message lặp lại liên tục chiếm tài nguyên.
-- DLQ có ACL rộng hơn topic gốc.
-- Operator đọc DLQ có thể thấy dữ liệu vượt quá nhiệm vụ.
-- DLQ message được replay mà không qua validation mới.
-- Retry topic làm mất tenant context hoặc traceability.
-- Message bị lỗi có thể chứa payload lớn hoặc dữ liệu nhạy cảm.
+- Infinite retries overloading consumers and downstream services.
+- Repeating poison messages consuming resources.
+- DLQs carrying broader ACLs than the source topic.
+- Operators reading DLQs viewing data beyond their duties.
+- DLQ messages replayed without undergoing new validation.
+- Retry topics losing tenant context or traceability.
+- Failed messages containing large payloads or sensitive data.
 
-### Kiểm soát
+### Controls
 
-- Giới hạn retry count, backoff và thời gian tối đa.
-- Tách lỗi tạm thời khỏi lỗi vĩnh viễn/schema-invalid.
-- Giới hạn kích thước và retention của DLQ.
-- Dùng ACL riêng cho producer/consumer/operator DLQ.
-- Không ghi raw payload vào log lỗi.
-- Lưu failure reason và correlation ID tối thiểu.
-- Có quy trình review, sửa dữ liệu và replay được phê duyệt.
-- Xác minh DLQ cùng data classification và retention với topic nguồn.
+- Bound retry counts, backoff, and maximum duration.
+- Separate transient errors from permanent/schema-invalid errors.
+- Cap DLQ size and retention.
+- Enforce dedicated ACLs for DLQ producers/consumers/operators.
+- Never log raw payloads on errors.
+- Store minimal failure reasons and correlation IDs.
+- Maintain approved review, data-fix, and replay procedures.
+- Verify DLQs match the source topic's data classification and retention.
 
-DLQ không phải vùng lưu trữ ít nhạy cảm hơn. Message ở DLQ thường chứa cùng dữ liệu như message gốc, đôi khi kèm stack trace hoặc metadata chẩn đoán bổ sung.
+A DLQ is not a lower-sensitivity storage zone. Messages in a DLQ generally hold the same data as the original message, sometimes plus stack traces or extra diagnostic metadata.
 
-## 16. Message size, throughput và resource exhaustion
+## 16. Message size, throughput, and resource exhaustion
 
-Broker và consumer thường có giới hạn message size, request size, batch size, connection, partition, subscription và throughput. Cấu hình quá rộng hoặc không có quota có thể dẫn tới cạn memory, disk, CPU, network hoặc consumer worker.
+Brokers and consumers typically enforce limits on message size, request size, batch size, connections, partitions, subscriptions, and throughput. Overly generous settings or missing quotas can exhaust memory, disk, CPU, network, or consumer workers.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Maximum message size và batch size.
-- Producer request rate và byte rate.
-- Consumer concurrency và prefetch.
-- Số partition, subscription, group và connection.
-- Retention dung lượng và tốc độ tăng disk.
-- Retry rate, DLQ growth và unacked message.
-- Quota theo principal, tenant hoặc project.
-- Compression ratio và chi phí giải nén.
-- Backpressure, timeout và circuit breaker.
+- Maximum message size and batch size.
+- Producer request rate and byte rate.
+- Consumer concurrency and prefetch.
+- Partition, subscription, group, and connection counts.
+- Storage retention and disk growth rates.
+- Retry rates, DLQ growth, and unacked messages.
+- Quotas per principal, tenant, or project.
+- Compression ratios and decompression costs.
+- Backpressure, timeouts, and circuit breakers.
 
-Biện pháp:
+Mitigations:
 
-- Đặt giới hạn message size và batch theo nhu cầu.
-- Áp dụng quota theo producer/tenant.
-- Giới hạn connection và consumer concurrency.
-- Theo dõi disk watermark, memory, network và lag.
-- Có backpressure và bounded retry.
-- Không cho phép producer tự tạo vô hạn topic/subscription.
-- Kiểm thử tải trong môi trường riêng với ngưỡng rõ ràng.
+- Cap message and batch sizes per requirements.
+- Enforce per-producer/tenant quotas.
+- Bound connections and consumer concurrency.
+- Monitor disk watermarks, memory, network, and lag.
+- Implement backpressure and bounded retries.
+- Disallow producers from creating unlimited topics/subscriptions.
+- Conduct load tests in isolated environments with clear thresholds.
 
-Compression có thể giảm băng thông nhưng message có tỷ lệ nén bất thường vẫn có thể tiêu thụ nhiều tài nguyên khi giải nén. Cần giới hạn cả compressed size và expanded size nếu hệ thống hỗ trợ.
+Compression reduces bandwidth, but messages with extreme compression ratios can consume excessive resources upon decompression. Limit both compressed size and expanded size where supported.
 
-## 17. TLS, authentication và network boundary
+## 17. TLS, authentication, and network boundaries
 
-Broker thường tập trung nhiều luồng dữ liệu giữa các service. Bảo vệ kết nối cần bao phủ client-to-broker, broker-to-broker, replication, connector, schema registry và management endpoint.
+Brokers concentrate many inter-service data flows. Connection security must cover client-to-broker, broker-to-broker, replication, connectors, schema registries, and management endpoints.
 
 ### TLS
 
-- Dùng TLS cho kết nối qua mạng không tin cậy hoặc theo policy hệ thống.
-- Xác minh certificate và hostname; không tắt validation để khắc phục lỗi.
-- Quản lý rotation và expiry.
-- Dùng mTLS nếu cần xác thực client bằng certificate.
-- Bảo vệ private key và trust store.
-- Kiểm tra inter-broker, replication và connector traffic cũng được mã hóa.
+- Require TLS over untrusted networks or per system policy.
+- Verify certificates and hostnames; never disable validation to bypass errors.
+- Manage rotation and expiry.
+- Use mTLS if client certificate authentication is required.
+- Protect private keys and trust stores.
+- Ensure inter-broker, replication, and connector traffic are also encrypted.
 
 ### Authentication
 
-Các cơ chế có thể gồm SASL, SCRAM, OAuth/OIDC, client certificate, cloud IAM hoặc cơ chế identity riêng của provider. Chọn cơ chế hỗ trợ identity riêng theo workload và khả năng thu hồi.
+Mechanisms may include SASL, SCRAM, OAuth/OIDC, client certificates, cloud IAM, or provider-native identities. Choose mechanisms supporting per-workload identities and revocation.
 
 ### Network
 
-- Đặt broker trong private subnet hoặc network segment được kiểm soát.
-- Không expose broker listener ra Internet nếu không có kiến trúc và policy rõ.
-- Giới hạn source theo workload hoặc gateway.
-- Tách listener client, inter-broker, controller và management nếu nền tảng hỗ trợ.
-- Kiểm soát DNS, peering, VPN và private endpoint.
-- Hạn chế egress từ broker và connector.
-- Ghi flow log và phát hiện client source mới.
+- Place brokers in private subnets or controlled network segments.
+- Never expose broker listeners to the Internet without an explicit architecture and policy.
+- Restrict sources by workload or gateway.
+- Separate client, inter-broker, controller, and management listeners when supported.
+- Control DNS, peering, VPN, and private endpoints.
+- Restrict egress from brokers and connectors.
+- Capture flow logs and detect new client sources.
 
-Private network không thay thế authentication hoặc ACL. Workload trong cùng VPC/VNet vẫn có thể bị xâm nhập hoặc bị cấu hình sai.
+Private networks do not replace authentication or ACLs. Workloads inside the same VPC/VNet can still be compromised or misconfigured.
 
-## 18. Encryption at rest, key management và backup
+## 18. Encryption at rest, key management, and backups
 
-Message có thể chứa dữ liệu nhạy cảm trong log segment, queue storage, snapshot, replica hoặc backup. Encryption at rest giúp giảm rủi ro khi media hoặc snapshot bị truy cập trái phép, nhưng không bảo vệ khỏi principal được phép đọc dữ liệu ở tầng ứng dụng.
+Messages may hold sensitive data across log segments, queue storage, snapshots, replicas, or backups. Encryption at rest mitigates unauthorized media or snapshot access, but it does not stop principals authorized to read at the application layer.
 
-Kiểm tra:
+Check:
 
-- Broker có mã hóa disk/storage không?
-- Encryption key do provider quản lý hay customer-managed?
-- Ai có quyền dùng, rotate hoặc disable key?
-- Replica và inter-region copy có cùng mức bảo vệ không?
-- Snapshot/backup được lưu ở account hoặc project nào?
-- Có thể khôi phục backup mà không bỏ qua access policy không?
-- Key rotation ảnh hưởng consumer và broker ra sao?
+- Does the broker encrypt disks/storage?
+- Are encryption keys provider-managed or customer-managed?
+- Who can use, rotate, or disable keys?
+- Do replicas and inter-region copies receive equivalent protection?
+- In which accounts or projects are snapshots/backups stored?
+- Can backups be restored without bypassing access policies?
+- How does key rotation affect consumers and brokers?
 
-Nếu cần bảo vệ end-to-end khỏi broker operator hoặc intermediary, có thể mã hóa payload ở tầng ứng dụng. Khi đó cần quản lý key, rotation, recipient authorization, metadata leakage và khả năng tìm kiếm/processing trên ciphertext.
+When end-to-end protection against broker operators or intermediaries is required, payloads can be encrypted at the application layer. This necessitates key management, rotation, recipient authorization, metadata leakage assessment, and considerations for searching/processing ciphertext.
 
-## 19. Connector, bridge, mirror và integration account
+## 19. Connectors, bridges, mirrors, and integration accounts
 
-Connector mở rộng đường đi của message ra ngoài broker. Ví dụ connector có thể đọc topic rồi ghi vào database, object storage, data warehouse, search index hoặc một broker khác.
+Connectors extend a message's path beyond the broker. For instance, a connector can read a topic and write to a database, object storage, data warehouse, search index, or another broker.
 
-Rủi ro:
+Risks:
 
-- Connector có quyền đọc quá nhiều topic.
-- Sink ghi dữ liệu vào bucket hoặc database có policy yếu hơn.
-- Source connector đưa dữ liệu từ bên ngoài vào topic nội bộ mà thiếu validation.
-- Mirror/replication chuyển message sang region/account khác.
-- Secret connector được lưu trong config hoặc log.
-- Connector plugin hoặc transform code chạy với quyền rộng.
-- Retry/DLQ của connector tạo bản sao không được kiểm kê.
+- Connectors holding read permissions across too many topics.
+- Sinks writing data to buckets or databases with weaker policies.
+- Source connectors ingesting external data into internal topics without validation.
+- Mirrors/replication moving messages into different regions/accounts.
+- Connector secrets stored in configs or logs.
+- Connector plugins or transform code running with broad privileges.
+- Connector retries/DLQs creating uninventoried copies.
 
-Kiểm soát:
+Controls:
 
-- Identity riêng cho từng connector.
-- ACL giới hạn topic nguồn, topic đích và consumer group.
-- Credential lưu trong secret manager.
-- Egress allowlist và destination inventory.
-- Review plugin, transform và connector version.
-- Validate schema và data classification khi qua trust boundary.
-- Kiểm soát data residency và cross-account transfer.
-- Audit thay đổi connector config và secret reference.
-- Xác minh delete/retention policy ở destination.
+- Dedicated identity per connector.
+- ACLs restricting source topics, target topics, and consumer groups.
+- Credentials stored in secret managers.
+- Egress allowlists and destination inventories.
+- Reviews of plugins, transforms, and connector versions.
+- Schema and data classification validation when crossing trust boundaries.
+- Controls on data residency and cross-account transfers.
+- Auditing changes to connector configs and secret references.
+- Verification of deletion/retention policies at destinations.
 
-## 20. Control plane và quản trị topic
+## 20. Control plane and topic administration
 
-Người có quyền quản trị topic có thể thay đổi retention, partition, replication, schema association, ACL, subscription, routing hoặc xóa tài nguyên. Đây là quyền có thể ảnh hưởng cả tính bảo mật lẫn tính sẵn sàng.
+Users with topic administration rights can modify retention, partitions, replication, schema associations, ACLs, subscriptions, routing, or delete resources. These privileges impact both security and availability.
 
-Các quyền cần kiểm kê:
+Permissions to inventory:
 
-- Create/delete topic hoặc queue.
-- Alter partition, retention, compaction và config.
-- Tạo/xóa subscription hoặc consumer group.
-- Reset offset, seek hoặc replay.
-- Sửa ACL, IAM policy và broker user.
-- Đăng ký/xóa schema hoặc thay compatibility policy.
-- Quản lý connector, bridge, mirror và plugin.
-- Thay đổi listener, TLS, certificate hoặc network policy.
-- Đọc payload, export hoặc snapshot.
+- Create/delete topics or queues.
+- Alter partitions, retention, compaction, and configs.
+- Create/delete subscriptions or consumer groups.
+- Reset offsets, seek, or replay.
+- Modify ACLs, IAM policies, and broker users.
+- Register/delete schemas or change compatibility policies.
+- Manage connectors, bridges, mirrors, and plugins.
+- Modify listeners, TLS, certificates, or network policies.
+- Read payloads, export, or snapshot.
 
-### Kiểm soát
+### Controls
 
-- Tách quyền read-only, publish/consume và admin.
-- Dùng identity cá nhân hoặc service principal riêng.
-- Áp dụng least privilege và JIT cho thay đổi nhạy cảm.
-- Quản lý cấu hình bằng IaC/GitOps có review.
-- Tách người tạo và người phê duyệt khi tác động lớn.
-- Ghi audit trước/sau thay đổi.
-- Có baseline, drift detection và rollback.
-- Hạn chế console/management API khỏi mạng và principal không cần thiết.
+- Separate read-only, publish/consume, and admin permissions.
+- Use individual identities or dedicated service principals.
+- Enforce least privilege and JIT for sensitive changes.
+- Manage configuration via reviewed IaC/GitOps.
+- Separate creator and approver for high-impact changes.
+- Log before/after audit records.
+- Maintain baselines, drift detection, and rollbacks.
+- Restrict consoles/management APIs from unnecessary networks and principals.
 
-## 21. Logging, monitoring và phát hiện bất thường
+## 21. Logging, monitoring, and anomaly detection
 
-Broker telemetry cần cho biết ai kết nối, principal nào publish/consume, topic nào được sử dụng, consumer lag ra sao và cấu hình nào đã thay đổi. Không nên log raw message body nếu payload có thể chứa dữ liệu cá nhân hoặc credential.
+Broker telemetry should show who connects, which principals publish/consume, which topics are active, consumer lag, and configuration changes. Avoid logging raw message bodies if payloads may hold personal data or credentials.
 
-### Metadata nên ghi
+### Metadata to record
 
-- Timestamp, cluster, broker và environment.
-- Principal/client ID và source network.
-- Topic, partition, subscription hoặc consumer group.
-- Operation: publish, consume, create, alter, delete, replay hoặc admin.
-- Message count/bytes và status.
-- Schema ID/version nếu có.
-- Consumer lag, ack/nack, retry và DLQ count.
-- Retention, offset và configuration change.
-- Connector source/destination và identity.
-- Correlation ID hoặc trace ID đã được làm sạch.
+- Timestamp, cluster, broker, and environment.
+- Principal/client ID and source network.
+- Topic, partition, subscription, or consumer group.
+- Operation: publish, consume, create, alter, delete, replay, or admin.
+- Message count/bytes and status.
+- Schema ID/version if applicable.
+- Consumer lag, ack/nack, retry, and DLQ counts.
+- Retention, offset, and configuration changes.
+- Connector source/destination and identity.
+- Sanitized correlation ID or trace ID.
 
-### Cảnh báo
+### Alerts
 
-- Principal mới publish hoặc subscribe topic nhạy cảm.
-- Consumer group/subscription mới xuất hiện ngoài change window.
-- ACL, IAM policy hoặc wildcard pattern được mở rộng.
-- Retention tăng hoặc compaction bị tắt ngoài dự kiến.
-- Offset reset, replay hoặc export message bất thường.
-- DLQ growth, retry loop hoặc consumer lag tăng mạnh.
-- Producer tạo message size/rate bất thường.
-- Connector thêm destination hoặc bật egress mới.
-- Broker listener hoặc management endpoint trở nên public.
-- Schema compatibility policy hoặc schema field nhạy cảm thay đổi.
+- New principals publishing or subscribing to sensitive topics.
+- New consumer groups/subscriptions appearing outside change windows.
+- Expanded ACLs, IAM policies, or wildcard patterns.
+- Unexpected retention increases or disabled compaction.
+- Anomalous offset resets, replays, or message exports.
+- Sharp increases in DLQ growth, retry loops, or consumer lag.
+- Producers emitting unusual message sizes/rates.
+- Connectors adding destinations or enabling new egress.
+- Broker listeners or management endpoints becoming public.
+- Changes to schema compatibility policies or sensitive schema fields.
 
-Log nên ưu tiên metadata và access decision. Nếu cần sample payload để điều tra, phải dùng dữ liệu được phép, masking và retention ngắn.
+Prioritize metadata and access decisions in logs. If sample payloads are needed for investigation, use authorized data, masking, and short retention.
 
-## 22. Inventory cho topic và subscription
+## 22. Topic and subscription inventory
 
-Một inventory tốt phải nối topic với producer, consumer, quyền, dữ liệu và downstream integration.
+A sound inventory links topics to producers, consumers, permissions, data, and downstream integrations.
 
-| Trường | Nội dung cần ghi |
+| Field | Required information |
 |---|---|
-| Topic ID/name | Tên chính xác và broker resource ID |
-| Broker/cluster | Provider, cluster, region và environment |
-| Semantics | Log topic, pub/sub topic, exchange hoặc queue-backed routing |
-| Owner/domain | Nhóm chịu trách nhiệm và bounded context |
+| Topic ID/name | Exact name and broker resource ID |
+| Broker/cluster | Provider, cluster, region, and environment |
+| Semantics | Log topic, pub/sub topic, exchange, or queue-backed routing |
+| Owner/domain | Responsible team and bounded context |
 | Data classification | Public, internal, confidential, restricted |
-| Producer | Principal, service, version và source |
+| Producer | Principal, service, version, and source |
 | Consumer | Principal, application, group/subscription |
-| ACL/IAM | Publish, read, describe, create, alter, delete và admin scope |
-| Partition/routing | Partition count, key, routing key và ordering |
-| Schema | Registry, subject, version và compatibility |
-| Retention | Time, size, compaction, expiry và archive |
-| Replay | Offset/seek/snapshot policy và người được phép |
-| Retry/DLQ | Destination, retention, ACL và owner |
-| Tenant boundary | Tenant context, key và isolation mechanism |
-| Connector | Source/destination, identity và egress |
-| Encryption | TLS, at rest, key management và backup |
-| Quota | Message size/rate, connection, disk và subscription limits |
-| Monitoring | Audit, lag, retry, DLQ, alert và review date |
+| ACL/IAM | Publish, read, describe, create, alter, delete, and admin scope |
+| Partition/routing | Partition count, key, routing key, and ordering |
+| Schema | Registry, subject, version, and compatibility |
+| Retention | Time, size, compaction, expiry, and archive |
+| Replay | Offset/seek/snapshot policy and authorized actors |
+| Retry/DLQ | Destination, retention, ACL, and owner |
+| Tenant boundary | Tenant context, key, and isolation mechanism |
+| Connector | Source/destination, identity, and egress |
+| Encryption | TLS, at rest, key management, and backups |
+| Quota | Message size/rate, connection, disk, and subscription limits |
+| Monitoring | Audit, lag, retry, DLQ, alerts, and review date |
 
-### Nguồn khám phá
+### Discovery sources
 
-- Broker topic/queue/subscription inventory API.
-- ACL, IAM, principal và service account configuration.
-- Producer/consumer application configuration.
-- Schema registry và compatibility policy.
-- Connector, bridge, mirror và stream processor configuration.
-- Network listener, firewall, security group và flow log.
-- Retention, compaction, snapshot và backup configuration.
-- Consumer lag, offset, retry và DLQ telemetry.
-- IaC/GitOps repository và deployment audit.
-- Data catalog, service catalog và owner mapping.
+- Broker topic/queue/subscription inventory APIs.
+- ACL, IAM, principal, and service account configurations.
+- Producer/consumer application configurations.
+- Schema registries and compatibility policies.
+- Connector, bridge, mirror, and stream processor configurations.
+- Network listeners, firewalls, security groups, and flow logs.
+- Retention, compaction, snapshot, and backup configurations.
+- Consumer lag, offset, retry, and DLQ telemetry.
+- IaC/GitOps repositories and deployment audits.
+- Data catalogs, service catalogs, and owner mappings.
 
-Đối chiếu desired state, actual broker state và runtime traffic. Một topic có thể được tạo thủ công ngoài IaC; một consumer có thể dùng credential chia sẻ; một subscription không còn owner vẫn có thể lưu message.
+Reconcile desired state, actual broker state, and runtime traffic. A topic may have been created manually outside IaC; a consumer may be using shared credentials; an ownerless subscription may still be storing messages.
 
-## 23. Kiểm thử topic có kiểm soát
+## 23. Controlled topic testing
 
-Kiểm thử chỉ thực hiện trên cluster, topic, subscription, identity và môi trường được phê duyệt. Dùng message giả lập, tenant thử nghiệm và namespace riêng. Không publish dữ liệu nhạy cảm, reset offset production, xóa topic hoặc tạo tải lớn ngoài phạm vi.
+Execute tests only on approved clusters, topics, subscriptions, identities, and environments. Use synthetic messages, test tenants, and isolated namespaces. Never publish sensitive data, reset production offsets, delete topics, or generate out-of-scope load.
 
-Các bước xác minh:
+Verification steps:
 
-1. Đối chiếu topic, owner, classification và producer/consumer với inventory.
-2. Xác minh producer chỉ publish vào topic được cấp.
-3. Xác minh consumer chỉ đọc topic/subscription và group được phép.
-4. Kiểm tra principal không có quyền admin hoặc create subscription ngoài nhu cầu.
-5. Kiểm tra wildcard ACL, prefix pattern và policy kế thừa.
-6. Dùng hai tenant thử để xác minh message không bị trộn hoặc route sai.
-7. Gửi message schema hợp lệ và không hợp lệ trong môi trường test để xác minh validation.
-8. Xác minh payload/header không được tin cậy làm quyền hoặc route thay đổi.
-9. Kiểm tra TTL, retention, compaction và replay theo policy.
-10. Kiểm tra retry, DLQ và replay không bỏ qua validation/idempotency.
-11. Đối chiếu TLS, authentication, ACL, network source và connector destination.
-12. Kiểm tra audit, alert và quy trình thu hồi identity.
+1. Reconcile topic, owner, classification, and producers/consumers against the inventory.
+2. Verify producers publish only to granted topics.
+3. Verify consumers read only authorized topics/subscriptions and groups.
+4. Confirm principals lack unneeded admin or create-subscription rights.
+5. Inspect wildcard ACLs, prefix patterns, and inherited policies.
+6. Use two test tenants to confirm messages do not mix or misroute.
+7. Send schema-valid and schema-invalid messages in the test environment to verify validation.
+8. Confirm untrusted payloads/headers cannot alter privileges or routing.
+9. Check TTL, retention, compaction, and replay against policy.
+10. Verify retries, DLQs, and replays do not bypass validation/idempotency.
+11. Reconcile TLS, authentication, ACLs, network sources, and connector destinations.
+12. Test audits, alerts, and identity revocation procedures.
 
-### Tiêu chí hoàn tất
+### Completion criteria
 
-- Topic có owner, purpose và data classification.
-- Producer/consumer được xác định bằng identity riêng.
-- ACL và IAM giới hạn đúng resource, operation và scope.
-- Subscription/group, replay và offset được quản lý.
-- Tenant context và schema được xác minh.
-- Retention, DLQ, archive và backup có lifecycle rõ.
-- Connector chỉ chuyển dữ liệu tới destination được duyệt.
-- Broker endpoint và control plane được bảo vệ.
-- Audit đủ để truy nguyên publish, consume và thay đổi cấu hình.
+- Topics have owners, purposes, and data classifications.
+- Producers/consumers are identified via dedicated identities.
+- ACLs and IAM constrain exact resources, operations, and scopes.
+- Subscriptions/groups, replays, and offsets are governed.
+- Tenant context and schemas are verified.
+- Retention, DLQs, archives, and backups have clear lifecycles.
+- Connectors send data only to approved destinations.
+- Broker endpoints and control planes are protected.
+- Audits suffice to trace publishing, consuming, and configuration changes.
 
-## 24. Lỗi thiết kế thường gặp
+## 24. Common design flaws
 
-| Lỗi | Rủi ro | Biện pháp |
+| Flaw | Risk | Mitigation |
 |---|---|---|
-| Mọi service dùng chung broker credential | Một workload compromise ảnh hưởng nhiều topic | Identity riêng theo producer/consumer |
-| ACL wildcard trên toàn cluster | Đọc/ghi topic ngoài nhiệm vụ | ACL theo topic/group và scope cụ thể |
-| Topic dùng chung nhiều tenant không có enforcement | Rò rỉ dữ liệu chéo tenant | Tenant context được xác minh, ACL hoặc tách topic |
-| Consumer được phép tạo subscription tùy ý | Tạo bản sao message và kéo dài retention | Hạn chế create/attach subscription |
-| Retention quá dài hoặc không có owner | Dữ liệu nhạy cảm tồn tại ngoài mục đích | TTL/retention theo classification và review |
-| Replay/offset reset không audit | Xử lý lại sự kiện hoặc lộ dữ liệu cũ | JIT, approval và replay audit |
-| DLQ có quyền rộng và retention vô hạn | Payload lỗi trở thành kho dữ liệu nhạy cảm | ACL, retention và quy trình xử lý riêng |
-| Tin tenant ID hoặc routing key trong payload | Consumer xử lý sai tenant hoặc route | Xác minh context từ identity đáng tin |
-| Schema registry cho phép mọi producer xóa/sửa schema | Consumer không tương thích hoặc message sai | Tách read/register/admin và compatibility review |
-| Connector có quyền toàn broker | Dữ liệu bị xuất tới destination ngoài dự kiến | Identity riêng và source/destination allowlist |
-| Message size/rate không giới hạn | Cạn disk, memory hoặc worker | Quota, bounded retry và backpressure |
-| Xóa topic nhưng bỏ sót backup/subscription | Dữ liệu vẫn tồn tại | Inventory bản sao và data deletion workflow |
+| All services share one broker credential | One compromised workload impacts many topics | Dedicated identity per producer/consumer |
+| Cluster-wide wildcard ACLs | Reading/writing topics outside scope | Topic/group-scoped ACLs and explicit scopes |
+| Multi-tenant shared topics without enforcement | Cross-tenant data leakage | Verified tenant context, ACLs, or separate topics |
+| Consumers permitted to create arbitrary subscriptions | Duplicating messages and extending retention | Restrict create/attach subscription |
+| Overly long retention or ownerless topics | Sensitive data persists beyond purpose | Classification-aligned TTL/retention and reviews |
+| Unaudited replays/offset resets | Reprocessing events or exposing historical data | JIT, approvals, and replay audits |
+| Broad DLQ access and infinite retention | Failed payloads become sensitive data stores | Dedicated ACLs, retention, and handling workflows |
+| Trusting tenant IDs or routing keys in payloads | Consumers process wrong tenant or route | Verify context from trusted identity |
+| Schema registry lets any producer delete/edit schemas | Incompatible consumers or malformed messages | Separate read/register/admin and compatibility review |
+| Over-privileged cluster-wide connectors | Data exported to unintended destinations | Dedicated identity and source/destination allowlists |
+| Unbounded message size/rate | Exhausting disk, memory, or workers | Quotas, bounded retries, and backpressure |
+| Deleting topics while overlooking backups/subscriptions | Data persists | Copy inventory and data deletion workflows |
 
-## 25. Ưu tiên rủi ro
+## 25. Risk prioritization
 
-Đánh giá dựa trên độ nhạy cảm dữ liệu, khả năng publish/subscribe, scope ACL, retention và downstream effect.
+Assess based on data sensitivity, publish/subscribe reach, ACL scope, retention, and downstream effects.
 
-| Tình huống | Tác động tiềm tàng | Ưu tiên |
+| Scenario | Potential impact | Priority |
 |---|---|---|
-| Principal không xác thực hoặc public có thể đọc topic chứa dữ liệu restricted | Rò rỉ dữ liệu diện rộng | Rất cao |
-| Producer/consumer dùng chung identity admin | Một workload có thể kiểm soát nhiều topic | Rất cao |
-| Topic đa tenant không kiểm tra tenant context | Rò rỉ hoặc ghi sai dữ liệu giữa tổ chức | Cao |
-| Consumer có quyền replay/reset offset trên topic nhạy cảm | Xử lý lại sự kiện hoặc truy cập lịch sử | Cao |
-| Connector xuất dữ liệu sang account/region chưa duyệt | Vi phạm ranh giới dữ liệu và residency | Cao |
-| DLQ giữ payload nhạy cảm nhưng không có ACL/retention | Rò rỉ qua luồng lỗi | Cao |
-| Topic public event có schema, ACL và retention rõ | Phạm vi có thể chấp nhận theo thiết kế | Theo dõi |
-| Topic thử nghiệm không có owner nhưng không chứa dữ liệu thật | Rủi ro vận hành và drift | Rà soát, thu hồi |
+| Unauthenticated or public principal can read topic containing restricted data | Wide-scale data breach | Critical |
+| Producers/consumers share an admin identity | One workload can control multiple topics | Critical |
+| Multi-tenant topic lacks tenant context checks | Cross-organization data leak or corruption | High |
+| Consumers hold replay/offset-reset rights on sensitive topics | Event reprocessing or historical data access | High |
+| Connectors export data to unapproved accounts/regions | Violation of data boundaries and residency | High |
+| DLQ retains sensitive payloads without ACLs/retention | Leakage through error pipelines | High |
+| Public event topic with clear schema, ACLs, and retention | Acceptable scope per design | Monitor |
+| Ownerless test topic containing no real data | Operational risk and drift | Review, decommission |
 
-Không xếp hạng chỉ dựa trên tên topic hoặc số lượng consumer. Cần biết message chứa gì, ai có thể đọc/ghi, dữ liệu đi tới đâu và có thể được replay trong thời gian bao lâu.
+Do not rank solely by topic name or consumer count. Understand what messages contain, who can read/write, where data travels, and how long it remains replayable.
 
-## 26. Quản lý thay đổi và vòng đời topic
+## 26. Change management and topic lifecycle
 
-Topic thay đổi khi thêm producer/consumer, đổi schema, partition, retention, subscription, ACL hoặc connector. Mỗi thay đổi có thể mở rộng người nhận hoặc thời gian lưu dữ liệu.
+Topics evolve when adding producers/consumers or changing schemas, partitions, retention, subscriptions, ACLs, or connectors. Each change can expand recipients or retention duration.
 
-| Giai đoạn | Việc cần làm |
+| Stage | Required actions |
 |---|---|
-| Yêu cầu | Ghi purpose, owner, data class, producer, consumer và throughput |
-| Thiết kế | Chọn topic/partition, key, schema, ACL, retention và DLQ |
-| Review | Kiểm tra tenant isolation, replay, downstream destination và data lifecycle |
-| Triển khai | Tạo topic/subscription qua IaC hoặc control plane có audit |
-| Xác minh | Test publish/subscribe, ACL, schema, retention và routing |
-| Vận hành | Theo dõi lag, quota, retry, DLQ, retention và ACL drift |
-| Thay đổi | Version schema, review consumer compatibility và policy |
-| Thu hồi | Dừng producer/consumer, xóa subscription, xử lý bản sao và thu hồi credential |
+| Request | Record purpose, owner, data class, producers, consumers, and throughput |
+| Design | Select topic/partitions, keys, schema, ACLs, retention, and DLQ |
+| Review | Check tenant isolation, replay, downstream destinations, and data lifecycle |
+| Deploy | Provision topic/subscriptions via audited IaC or control plane |
+| Verify | Test publish/subscribe, ACLs, schema, retention, and routing |
+| Operate | Monitor lag, quotas, retries, DLQs, retention, and ACL drift |
+| Modify | Version schemas, review consumer compatibility and policies |
+| Retire | Stop producers/consumers, delete subscriptions, handle copies, and revoke credentials |
 
-Topic tạm thời cần owner và expiry. Trước khi xóa, xác định consumer phụ thuộc, message chưa xử lý, DLQ, archive, snapshot và yêu cầu lưu trữ. Việc xóa resource cần đi cùng quy trình data lifecycle và kiểm chứng các bản sao.
+Temporary topics require owners and expiration dates. Before deletion, identify dependent consumers, unprocessed messages, DLQs, archives, snapshots, and retention obligations. Resource deletion must accompany data lifecycle procedures and verification of copies.
 
-## 27. Ví dụ áp dụng: topic sự kiện hóa đơn
+## 27. Applied example: invoice events topic
 
-Một nền tảng thanh toán phát sự kiện hóa đơn tới billing service, notification service và data warehouse. Ban đầu, các service dùng chung một broker principal có quyền publish và consume nhiều topic. Message chứa tenant ID, customer email, invoice amount và một số metadata thanh toán.
+A payment platform emits invoice events to a billing service, notification service, and data warehouse. Initially, services shared one broker principal holding publish and consume permissions across multiple topics. Messages included tenant ID, customer email, invoice amount, and payment metadata.
 
-Nhóm rà soát phát hiện một consumer thử nghiệm có thể tạo subscription mới và đọc lịch sử message; DLQ cũng giữ payload không giới hạn. Một connector khác xuất toàn bộ topic sang môi trường analytics dùng chung.
+Reviewers found a test consumer could create new subscriptions and read message history; the DLQ also held payloads indefinitely. Another connector exported the entire topic to a shared analytics environment.
 
-Nhóm thiết kế lại:
+The team redesigned the architecture:
 
-| Thành phần | Thiết kế | Kiểm soát |
+| Component | Design | Controls |
 |---|---|---|
-| Topic | Topic riêng cho invoice events theo môi trường | Owner và data classification |
-| Producer | Billing API có identity riêng | Chỉ Write vào topic invoice |
-| Billing consumer | Identity riêng | Read topic và group billing |
-| Notification consumer | Subscription riêng | Chỉ nhận field cần thiết hoặc event đã lọc |
-| Analytics connector | Principal riêng | Chỉ đọc topic đã phê duyệt, destination được duyệt |
-| DLQ | DLQ riêng theo domain | ACL, retention và operator workflow |
-| Schema | Versioned schema và compatibility review | Tách quyền register và admin |
-| Tenant context | Được xác định từ authenticated request | Consumer xác minh tenant trước khi ghi |
-| Retention/replay | Theo mục đích nghiệp vụ | Replay có ticket, scope và audit |
+| Topic | Dedicated invoice-events topic per environment | Owner and data classification |
+| Producer | Billing API with dedicated identity | Write only to the invoice topic |
+| Billing consumer | Dedicated identity | Read topic and billing group |
+| Notification consumer | Dedicated subscription | Receives only required fields or filtered events |
+| Analytics connector | Dedicated principal | Reads only approved topic; approved destination |
+| DLQ | Domain-specific DLQ | ACLs, retention, and operator workflow |
+| Schema | Versioned schema and compatibility review | Separate register and admin permissions |
+| Tenant context | Derived from authenticated requests | Consumer verifies tenant before writing |
+| Retention/replay | Aligned with business purpose | Replay requires ticket, scope, and audit |
 
-Nhóm loại bỏ credential dùng chung, hạn chế quyền tạo subscription và chỉ cấp quyền replay cho operator theo JIT. Notification consumer nhận representation tối thiểu, không cần toàn bộ dữ liệu hóa đơn. Connector analytics chỉ xuất các field được phê duyệt và giữ đúng region/data policy.
+The team eliminated shared credentials, restricted subscription creation, and granted replay permissions to operators via JIT. The notification consumer receives a minimal representation without full invoice records. The analytics connector exports only approved fields while preserving region/data policies.
 
-Kiểm thử staging dùng hai tenant giả lập và message có schema version khác nhau. Nhóm xác minh consumer không được cấp quyền không thể subscribe, notification không nhận field không cần thiết, replay tạo audit event, DLQ không mở rộng quyền đọc và connector không thể đọc topic khác. Họ cũng kiểm tra retention và xóa subscription khi ứng dụng ngừng hoạt động.
+Staging tests used two simulated tenants and messages across different schema versions. The team verified unauthorized consumers could not subscribe, notifications did not receive extraneous fields, replays generated audit events, DLQs did not broaden read access, and connectors could not read other topics. They also verified retention and subscription deletion upon application retirement.
 
-Ví dụ cho thấy topic là điểm trung chuyển dữ liệu có nhiều bản sao và nhiều consumer. Bảo vệ topic cần kết hợp identity, ACL, schema, data minimization, retention, replay và kiểm soát destination.
+This example shows a topic is a data transit hub with multiple copies and consumers. Protecting topics requires combining identity, ACLs, schemas, data minimization, retention, replay governance, and destination controls.
 
-## 28. Chỉ số theo dõi
+## 28. Tracking metrics
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số topic, queue, subscription và consumer group theo cluster/environment.
-- Tỷ lệ topic có owner và data classification.
-- Số principal có quyền wildcard hoặc admin.
-- Số producer/consumer dùng credential chia sẻ.
-- Số subscription mới và subscription không còn owner.
-- Consumer lag, unacked message và offset reset/replay event.
-- Retention duration và dung lượng message theo classification.
-- DLQ volume, retry rate và thời gian xử lý message lỗi.
-- Message size, publish rate, connection và partition skew.
-- Số connector/destination mới và dữ liệu cross-account/region.
-- Số schema change, compatibility failure và ACL drift.
-- Thời gian thu hồi quyền khi service bị decommission.
+- Number of topics, queues, subscriptions, and consumer groups per cluster/environment.
+- Percentage of topics with owners and data classifications.
+- Number of principals holding wildcard or admin permissions.
+- Number of producers/consumers using shared credentials.
+- Number of new subscriptions and ownerless subscriptions.
+- Consumer lag, unacked messages, and offset-reset/replay events.
+- Retention duration and message volume by classification.
+- DLQ volume, retry rate, and failed-message resolution time.
+- Message size, publish rate, connections, and partition skew.
+- Number of new connectors/destinations and cross-account/region data flows.
+- Number of schema changes, compatibility failures, and ACL drift events.
+- Time to revoke permissions when a service is decommissioned.
 
-Định nghĩa rõ mẫu số và nguồn telemetry. Hit rate hoặc throughput cao không chứng minh topic an toàn; cần theo dõi cả quyền, dữ liệu, retention, replay và downstream flow.
+Clearly define denominators and telemetry sources. High hit rates or throughput do not prove a topic is secure; track permissions, data, retention, replays, and downstream flows alongside performance.
 
-## 29. Danh sách tự kiểm tra
+## 29. Self-check list
 
-Trước khi coi topic đã được quản lý, hãy kiểm tra:
+Before considering a topic governed, verify:
 
-1. Đã xác định broker, topic semantics, partition, subscription và consumer group chưa?
-2. Mỗi topic có owner, purpose, environment và data classification không?
-3. Producer và consumer có identity riêng và quyền đúng scope không?
-4. ACL/IAM có wildcard, prefix hoặc quyền create subscription quá rộng không?
-5. Tenant context và partition/routing key có được xác minh từ nguồn đáng tin không?
-6. Payload, header, schema version và business invariant có được validate không?
-7. Schema registry có authentication, compatibility policy và audit không?
-8. Retention, compaction, subscription retention, archive và backup có lifecycle rõ không?
-9. Replay, offset reset, seek và tạo subscription lịch sử có approval/audit không?
-10. Consumer có idempotency, deduplication và xử lý thứ tự phù hợp không?
-11. Retry, poison message và DLQ có giới hạn, ACL và retention riêng không?
-12. Message size, rate, quota, partition skew và backpressure có được kiểm soát không?
-13. TLS, authentication, network segmentation và encryption at rest có phù hợp không?
-14. Connector, bridge, mirror và downstream destination có owner và allowlist không?
-15. Control-plane change, audit log, alert và quy trình thu hồi có thể truy nguyên không?
+1. Are the broker, topic semantics, partitions, subscriptions, and consumer groups identified?
+2. Does each topic have an owner, purpose, environment, and data classification?
+3. Do producers and consumers use dedicated identities with properly scoped permissions?
+4. Do ACLs/IAM policies contain overly broad wildcards, prefixes, or create-subscription rights?
+5. Are tenant context and partition/routing keys verified from trusted sources?
+6. Are payloads, headers, schema versions, and business invariants validated?
+7. Does the schema registry enforce authentication, compatibility policies, and auditing?
+8. Do retention, compaction, subscription retention, archives, and backups have clear lifecycles?
+9. Do replays, offset resets, seeks, and historical subscription creations require approval/auditing?
+10. Do consumers enforce idempotency, deduplication, and appropriate ordering handling?
+11. Do retries, poison messages, and DLQs have limits, dedicated ACLs, and dedicated retention?
+12. Are message size, rate, quotas, partition skew, and backpressure controlled?
+13. Are TLS, authentication, network segmentation, and encryption at rest appropriate?
+14. Do connectors, bridges, mirrors, and downstream destinations have owners and allowlists?
+15. Are control-plane changes, audit logs, alerts, and revocation procedures traceable?
 
-Nếu chưa thể trả lời, hãy ghi rõ topic, broker, producer, consumer, data class, ACL, retention, replay path và người chịu trách nhiệm xác minh. Một topic inventory hữu ích phải cho biết ai có thể publish hoặc nhận message, message chứa dữ liệu gì, được giữ và phát lại trong bao lâu, đi tới hệ thống nào và cách thu hồi quyền cũng như dữ liệu khi integration kết thúc.
+If any cannot be answered, document the topic, broker, producers, consumers, data class, ACLs, retention, replay path, and owner responsible for verification. A useful topic inventory must tell you who can publish or receive messages, what data messages carry, how long they are retained and replayable, which systems receive them, and how permissions and data are revoked when integrations end.

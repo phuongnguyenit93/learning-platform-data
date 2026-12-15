@@ -1,83 +1,83 @@
-# Quyền truy cập dữ liệu
+# Right of Access to Data
 
-## 1. Quyền truy cập dữ liệu cá nhân là gì?
+## 1. What Is the Right of Access to Personal Data?
 
-**Quyền truy cập dữ liệu cá nhân (right of access)** là một quyền giúp cá nhân biết **tổ chức có đang xử lý dữ liệu cá nhân liên quan đến mình hay không**, hiểu những hoạt động xử lý đó và, trong phạm vi được pháp luật cho phép, **được tiếp cận dữ liệu cá nhân cùng các thông tin liên quan**.
+**The right of access to personal data** is a right that enables individuals to know **whether an organization is processing personal data concerning them**, understand those processing activities, and, within the scope permitted by law, **access that personal data along with related information**.
 
-Đây không phải quyền đòi mật khẩu của quản trị viên hay quyền đăng nhập trực tiếp vào cơ sở dữ liệu. Nó là cơ chế giúp người có dữ liệu nhìn thấy **dữ liệu về chính mình** và kiểm tra liệu việc xử lý có minh bạch, chính xác, đúng mục đích và có trách nhiệm hay không.
+This is not a right to demand an administrator's password or log directly into a database. It is a mechanism that allows data subjects to see **data about themselves** and check whether processing is transparent, accurate, purpose-aligned, and accountable.
 
-Trong chương **Quyền của chủ thể dữ liệu** của học phần **SECURITY_DATA_PROTECTION_PRIVACY**, bài học nối việc thực hiện quyền truy cập với toàn bộ vòng đời bảo vệ quyền riêng tư: xác định mục đích; tối thiểu hóa thu thập; thông báo minh bạch; Privacy by Design; quản lý bên nhận và chia sẻ; lưu giữ, xóa; các quyền liên quan; và đánh giá tác động quyền riêng tư.
+Within the **Data Subject Rights** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, this lesson connects exercising the right of access to the entire privacy protection lifecycle: purpose specification; collection minimization; transparent notice; Privacy by Design; recipient and sharing governance; retention and deletion; related rights; and privacy impact assessment.
 
-Ví dụ: Một người học hỏi nền tảng trực tuyến: “Hệ thống đang lưu những thông tin nào về tôi, lấy từ đâu, đã cung cấp cho ai và vì sao có điểm dự đoán tôi sắp bỏ học?”. Để trả lời, tổ chức có thể phải tìm không chỉ bảng tài khoản mà còn dữ liệu tiến độ, hồ sơ suy luận, nhật ký có liên quan, kho phân tích và những nơi xử lý bên ngoài, trong giới hạn quyền và ngoại lệ hợp lệ.
+Example: A learner asks an online platform: "What information does the system currently store about me, where did it come from, who was it provided to, and why is there a score predicting I am about to drop out?" To answer, the organization may need to search not only the account table but also progress data, inference profiles, relevant logs, analytics warehouses, and external processors, within lawful scope and valid exceptions.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **quyền truy cập dữ liệu** với quyền truy cập hệ thống, dữ liệu di chuyển, chỉnh sửa, xóa hoặc được giải thích quyết định.
-2. Nêu những thành phần thông tin thường có trong một yêu cầu truy cập, lấy **GDPR Điều 15** và **Điều 12** làm ví dụ pháp lý.
-3. Thiết kế quy trình **Data Subject Access Request (DSAR/SAR)** từ tiếp nhận đến trả kết quả và lưu chứng cứ.
-4. Xác minh người yêu cầu theo **mức tương xứng**, không đòi thêm dữ liệu cá nhân vô cớ.
-5. Khám phá dữ liệu qua nhiều nguồn: CSDL, SaaS, log, trace, email hỗ trợ, warehouse, dữ liệu suy luận và các bên xử lý.
-6. Lọc dữ liệu của người khác, bảo vệ bí mật hợp pháp và phân biệt ngoại lệ thật với lý do từ chối không phù hợp.
-7. Cung cấp thông tin **rõ, an toàn, đúng định dạng**, đồng thời quản lý thời hạn và bản sao.
-8. Đo chất lượng, kiểm thử và đánh giá rủi ro khi triển khai quyền truy cập ở quy mô lớn.
+1. Distinguish the **right of access to data** from system IT access, data portability, rectification, erasure, or decision explanation.
+2. State the information components typically included in an access request, using **GDPR Article 15** and **Article 12** as legal examples.
+3. Design a **Data Subject Access Request (DSAR/SAR)** workflow from intake to response delivery and evidence retention.
+4. Verify requesters **proportionately** without demanding excessive personal data without cause.
+5. Discover data across multiple sources: databases, SaaS, logs, traces, support emails, warehouses, inferred data, and processors.
+6. Filter out others' data, protect legitimate secrets, and distinguish genuine exceptions from invalid refusal reasons.
+7. Deliver information **clearly, securely, and in the right format**, while managing deadlines and copies.
+8. Measure quality, test, and assess risks when implementing the right of access at scale.
 
-> **Phạm vi pháp lý:** Nội dung về GDPR chỉ là ví dụ rõ cấu trúc. Pháp luật Việt Nam và các nước khác có quy định riêng về quyền được biết, quyền truy cập, phạm vi yêu cầu, cơ chế phản hồi và ngoại lệ. Khi vận hành thực tế cần xác minh **văn bản hiện hành, vai trò của tổ chức, loại dữ liệu, thời hạn, điều kiện và nghĩa vụ tại từng nơi áp dụng**. Không dùng thời hạn hoặc quy tắc GDPR như mặc định chung cho mọi quốc gia.
+> **Legal scope:** The GDPR content serves only as a structured example. Vietnamese law and other countries' laws have their own rules on the right to be informed, right of access, request scope, response mechanisms, and exceptions. In real operations, verify **current legislation, the organization's role, data types, deadlines, conditions, and obligations in each applicable jurisdiction**. Do not use GDPR deadlines or rules as a universal default across all countries.
 
-## 2. Ba câu hỏi mà quyền truy cập phải giúp trả lời
+## 2. Three Questions the Right of Access Must Help Answer
 
-Quyền truy cập thường có ba lớp:
+The right of access typically has three layers:
 
-- **Có xử lý không?** Tổ chức phải xác định có dữ liệu cá nhân liên quan đang được xử lý trong phạm vi yêu cầu và luật hay không.
-- **Xử lý thế nào?** Người dùng được cung cấp những thông tin theo nghĩa vụ, ví dụ mục đích, nhóm dữ liệu, bên nhận, nguồn, lưu giữ và quyền.
-- **Dữ liệu nào về tôi?** Khi luật quy định, cá nhân được truy cập hoặc nhận **bản sao dữ liệu cá nhân liên quan**, theo phạm vi và giới hạn.
+- **Is processing occurring?** The organization must determine whether relevant personal data is being processed within the scope of the request and applicable law.
+- **How is it processed?** Users receive required information, such as purposes, data categories, recipients, sources, retention, and rights.
+- **What data about me?** Where prescribed by law, the individual can access or receive **a copy of the relevant personal data**, subject to scope and limits.
 
-Ba lớp không thể thay thế nhau. Một câu trả lời “Chúng tôi có lưu email của bạn” có thể thiếu dữ liệu khác và thông tin về hoạt động xử lý. Một tài liệu chính sách chung cũng không nhất thiết đáp ứng yêu cầu truy cập dữ liệu **cụ thể** của một cá nhân.
+The three layers cannot replace one another. An answer saying "We store your email" may omit other data and processing details. A generic policy document also does not necessarily fulfill a request to access **specific** data of an individual.
 
-### 2.1. Từ góc nhìn của người dùng
+### 2.1. From the User's Perspective
 
-Ví dụ người học có thể muốn biết:
+For example, a learner may want to know:
 
-- Tên, email, số điện thoại hay thông tin liên hệ nào đang lưu?
-- Điểm học, tiến độ, lần đăng nhập, lịch sử hỗ trợ có còn tồn tại không?
-- Dữ liệu đến từ tôi, giảng viên, đối tác trường học hay hệ thống suy luận?
-- Có nhãn “nguy cơ bỏ học”, “ưu tiên hỗ trợ” hoặc phân khúc tiếp thị không?
-- Dữ liệu được chia sẻ cho tổ chức đào tạo, nhà cung cấp email hay nền tảng phân tích nào?
-- Dữ liệu lưu trong bao lâu và tôi có thể yêu cầu chỉnh sửa/xóa thế nào?
+- What name, email, phone number, or contact details are stored?
+- Do grades, progress, login timestamps, and support history still exist?
+- Did the data come from me, instructors, a school partner, or an inference system?
+- Are there labels like "dropout risk", "priority support", or marketing segments?
+- To which training organizations, email providers, or analytics platforms was data shared?
+- How long is data retained and how can I request rectification/erasure?
 
-### 2.2. Từ góc nhìn của tổ chức
+### 2.2. From the Organization's Perspective
 
-Tổ chức phải trả lời bằng **bằng chứng từ hệ thống**, không đoán từ những trường hiển thị trên trang hồ sơ. Một hệ thống có thể có dữ liệu cá nhân nhưng không hiện trên giao diện: ID tài khoản, sự kiện tương tác, dữ liệu suy luận, log và ghi chú hỗ trợ.
+The organization must answer using **evidence from systems**, not by guessing from fields displayed on a profile page. A system may hold personal data not shown in the UI: account IDs, interaction events, inferred data, logs, and support notes.
 
-## 3. GDPR Điều 15: quyền được xác nhận, truy cập và nhận thông tin
+## 3. GDPR Article 15: Right to Confirmation, Access, and Information
 
-Dưới **GDPR Điều 15(1)**, chủ thể dữ liệu có quyền nhận xác nhận từ controller về việc có hay không xử lý dữ liệu cá nhân liên quan tới họ; nếu có, họ có quyền truy cập dữ liệu cá nhân cùng những thông tin mà điều khoản liệt kê.
+Under **GDPR Article 15(1)**, the data subject has the right to obtain confirmation from the controller as to whether or not personal data concerning them is being processed; where that is the case, they have the right to access the personal data and the information listed in the article.
 
-Những hạng mục chính gồm:
+Key items include:
 
-| Nội dung theo GDPR Điều 15(1) | Cách giải thích cho người dùng | Nơi thường tra cứu |
+| Content under GDPR Article 15(1) | How to explain to users | Where typically looked up |
 | --- | --- | --- |
-| **Mục đích xử lý** | Vì sao sử dụng thông tin | Purpose register, ROPA/hoạt động xử lý |
-| **Nhóm dữ liệu cá nhân** | Ví dụ thông tin tài khoản, tiến độ, tương tác, dữ liệu suy luận | Data inventory, schema |
-| **Người nhận hoặc nhóm người nhận** | Ai đã hoặc sẽ được tiết lộ dữ liệu, đặc biệt các bên ở nước thứ ba/tổ chức quốc tế | Vendor register, export/share log |
-| **Thời hạn lưu hoặc tiêu chí xác định** | Dữ liệu sẽ tồn tại bao lâu hoặc dựa theo tiêu chí nào | Retention policy và cấu hình |
-| **Quyền yêu cầu chỉnh sửa, xóa, hạn chế hoặc phản đối xử lý** | Các quyền có thể thực hiện theo điều kiện | Quy trình xử lý quyền |
-| **Quyền khiếu nại tới cơ quan giám sát** | Nơi có thể khiếu nại phù hợp | Thông tin pháp lý |
-| **Nguồn dữ liệu, nếu không thu từ cá nhân** | Tổ chức đã nhận dữ liệu từ đâu, theo thông tin sẵn có | Import logs, hồ sơ đối tác |
-| **Sự tồn tại của quyết định tự động, gồm profiling theo phạm vi điều khoản** | Thông tin có ý nghĩa về logic, tầm quan trọng và hệ quả dự kiến | Hồ sơ mô hình, giải trình chức năng |
+| **Purposes of processing** | Why the information is used | Purpose register, ROPA/processing activities |
+| **Categories of personal data** | E.g., account info, progress, interactions, inferred data | Data inventory, schemas |
+| **Recipients or categories of recipients** | Who has received or will receive disclosure, especially in third countries/international organizations | Vendor register, export/share logs |
+| **Retention period or criteria to determine it** | How long data will exist or based on what criteria | Retention policy and configurations |
+| **Right to request rectification, erasure, restriction, or to object to processing** | Rights exercisable under conditions | Rights handling workflows |
+| **Right to lodge a complaint with a supervisory authority** | Where complaints can appropriately be lodged | Legal information |
+| **Source of data, if not collected from the individual** | Where the organization obtained the data, based on available info | Import logs, partner records |
+| **Existence of automated decision-making, including profiling within scope** | Meaningful information about the logic, significance, and envisaged consequences | Model documentation, feature explanations |
 
-Dưới **Điều 15(2)**, khi dữ liệu được chuyển tới nước thứ ba hoặc tổ chức quốc tế, có quyền nhận thông tin về **các biện pháp bảo vệ thích hợp theo Điều 46** nếu áp dụng.
+Under **Article 15(2)**, when personal data is transferred to a third country or international organization, there is a right to be informed of **the appropriate safeguards pursuant to Article 46** where applicable.
 
-**Điều 15(3)** quy định controller cung cấp **bản sao dữ liệu cá nhân đang được xử lý**. **Điều 15(4)** nêu quyền nhận bản sao không được ảnh hưởng bất lợi tới quyền và tự do của người khác.
+**Article 15(3)** states that the controller shall provide **a copy of the personal data undergoing processing**. **Article 15(4)** states that the right to obtain a copy shall not adversely affect the rights and freedoms of others.
 
-Các mục trên là những nhóm thông tin theo cấu trúc GDPR, không có nghĩa mọi hoạt động phải có AI, chuyển dữ liệu quốc tế hoặc cùng loại dữ liệu. Cần trả lời đúng điều đang diễn ra và giải thích nếu một phần không áp dụng.
+These items represent categories under the GDPR structure; they do not imply every activity involves AI, cross-border transfers, or the same data types. Answer accurately based on what is actually occurring and explain if a portion does not apply.
 
-### 3.1. Bản sao dữ liệu khác thông báo quyền riêng tư
+### 3.1. A Copy of Data Differs from a Privacy Notice
 
-Một privacy notice có thể nói “chúng tôi thu thông tin tiến độ để cung cấp khóa học”, còn phản hồi truy cập phải làm rõ **thông tin tiến độ về chính người yêu cầu** trong phạm vi áp dụng, không chỉ lặp lại câu chung đó.
+A privacy notice might state "we collect progress information to deliver courses", whereas an access response must clarify **the progress information about the requester themselves** within the applicable scope, rather than repeating that generic sentence.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -92,193 +92,193 @@ Ví dụ:
 }
 ~~~
 
-Dữ liệu trên là giả lập. Trong phản hồi thật, cần chọn định dạng người dùng hiểu được và bảo vệ thông tin của cá nhân khác có thể nằm chung trong dữ liệu.
+The data above is simulated. In a real response, choose a format understandable to the user and protect information of other individuals that may coexist in the data.
 
-### 3.2. Cung cấp thông tin về hoạt động xử lý và dữ liệu cụ thể
+### 3.2. Providing Both Processing Information and Specific Data
 
-Phản hồi tốt có hai phần rõ:
+A good response has two clear parts:
 
-1. **Thông tin chung nhưng cụ thể theo xử lý của cá nhân:** mục đích, bên nhận, thời hạn, quyền, nguồn và những điểm luật yêu cầu.
-2. **Dữ liệu cá nhân thực sự liên quan người yêu cầu:** thông tin được trích xuất, giải thích các trường, chú thích khi cần và phạm vi xử lý.
+1. **General yet individualized information on the person's processing:** purposes, recipients, retention, rights, sources, and legally required points.
+2. **Actual personal data concerning the requester:** extracted information, field explanations, annotations when needed, and processing scope.
 
-Chỉ đưa một file JSON lớn không có giải nghĩa có thể khiến người dùng không thể hiểu; chỉ viết một email tóm tắt mơ hồ lại có thể bỏ sót dữ liệu thuộc quyền truy cập.
+Handing over only a massive JSON file without explanations may prevent the user from understanding it; writing only a vague summary email may omit data subject to the right of access.
 
-## 4. Ranh giới: quyền truy cập không phải mọi loại quyền khác
+## 4. Boundaries: The Right of Access Is Not Every Other Right
 
-| Quyền/khái niệm | Mục đích chính | Điểm khác với quyền truy cập |
+| Right / Concept | Main purpose | Difference from right of access |
 | --- | --- | --- |
-| **Truy cập dữ liệu cá nhân** | Biết và tiếp cận dữ liệu liên quan cùng thông tin xử lý | Không tự cấp quyền sửa, xóa hay vận hành hệ thống |
-| **Chỉnh sửa/rectification** | Sửa thông tin sai hoặc hoàn thiện dữ liệu thiếu theo điều kiện | Truy cập có thể là bước giúp phát hiện sai |
-| **Xóa/erasure** | Yêu cầu xóa khi có điều kiện luật định | Truy cập không tự động xóa dữ liệu |
-| **Hạn chế xử lý** | Giới hạn những hoạt động xử lý theo điều kiện | Có thể đi kèm khi dữ liệu đang tranh chấp |
-| **Phản đối** | Phản đối một số xử lý có cơ sở/điều kiện liên quan | Không thay cho yêu cầu xem thông tin |
-| **Rút đồng ý** | Chấm dứt sự cho phép với xử lý dựa trên đồng ý | Không làm mất tính hợp pháp của hoạt động trước đó theo GDPR Điều 7(3) |
-| **Di chuyển dữ liệu (portability)** | Nhận và có thể truyền dữ liệu theo phạm vi Điều 20 GDPR | Có điều kiện riêng và tập dữ liệu riêng; không đồng nhất với Điều 15 |
-| **Giải thích quyết định** | Hiểu logic, tác động hoặc có quyền can thiệp trong bối cảnh nhất định | Có thể liên quan Điều 15 nhưng không mọi yêu cầu đều là yêu cầu thuật toán |
-| **Quyền truy cập hệ thống (IT access)** | Đăng nhập, truy vấn database, cấp quyền kỹ thuật | Không phải quyền đưa admin credentials cho chủ thể dữ liệu |
+| **Access to personal data** | Know and access relevant data along with processing details | Does not by itself grant rights to edit, delete, or operate systems |
+| **Rectification** | Fix wrong info or complete incomplete data under conditions | Access may be the step that reveals errors |
+| **Erasure** | Request deletion when statutory conditions are met | Access does not automatically delete data |
+| **Restriction of processing** | Limit processing activities under conditions | May accompany disputes over data accuracy |
+| **Objection** | Object to certain processing with relevant bases/conditions | Does not replace a request to view information |
+| **Withdrawal of consent** | End permission for consent-based processing | Does not affect lawfulness of prior processing under GDPR Article 7(3) |
+| **Data portability** | Receive and potentially transmit data within GDPR Article 20 scope | Has separate conditions and a distinct dataset; not identical to Article 15 |
+| **Decision explanation** | Understand logic, impact, or exercise human intervention rights in certain contexts | May relate to Article 15, though not every request is an algorithmic request |
+| **IT system access** | Log in, query databases, grant technical permissions | Not a right to hand admin credentials to data subjects |
 
-### 4.1. Access so với portability
+### 4.1. Access vs. Portability
 
-Theo GDPR Điều 20, dữ liệu di chuyển có điều kiện riêng như **dữ liệu do cá nhân cung cấp**, hoạt động dựa trên một số căn cứ được quy định và được thực hiện bằng phương tiện tự động. Quyền truy cập tại Điều 15 có phạm vi khác, bao gồm dữ liệu cá nhân liên quan đang được xử lý khi đáp ứng điều kiện.
+Under GDPR Article 20, data portability has specific conditions such as **data provided by the individual**, processing based on certain specified legal grounds, and carried out by automated means. The right of access under Article 15 has a different scope, covering relevant personal data undergoing processing when conditions are met.
 
-Do đó **không nên giới hạn DSAR chỉ còn các trường đủ điều kiện xuất qua tính năng “Tải dữ liệu của tôi”**. Công cụ tự phục vụ có thể rất hữu ích nhưng chưa chắc bao phủ mọi dữ liệu cần cung cấp theo yêu cầu truy cập.
+Therefore **do not limit DSARs solely to fields eligible for export via a "Download my data" feature**. Self-service tools can be very useful, yet may not cover all data required under an access request.
 
-### 4.2. Truy cập không mặc nhiên là toàn bộ tài liệu
+### 4.2. Access Does Not Automatically Mean Entire Raw Documents
 
-Một hồ sơ nội bộ có thể vừa chứa dữ liệu về người yêu cầu vừa chứa dữ liệu của người khác, bí mật thương mại hoặc nội dung không thuộc phạm vi quyền. Cần xem **phần dữ liệu cá nhân cần cung cấp**, cách giải thích đủ hiểu và những giới hạn hợp lệ, thay vì mặc định giao toàn bộ tài liệu hoặc từ chối trọn vẹn.
+An internal record may contain both data about the requester and data about others, trade secrets, or out-of-scope content. Evaluate **which personal data must be provided**, how to make explanations clear, and valid limitations, rather than defaulting to handing over the entire document or refusing outright.
 
-## 5. Ai có thể yêu cầu và theo kênh nào?
+## 5. Who Can Request and Through Which Channels?
 
-### 5.1. Yêu cầu từ chính người có dữ liệu
+### 5.1. Requests from the Data Subject Directly
 
-Người học có thể dùng cổng tài khoản, email riêng tư, kênh hỗ trợ hoặc phương thức khác được tổ chức công bố phù hợp. Không nên cho rằng chỉ yêu cầu có tiêu đề đúng “DSAR” mới cần xử lý. Câu “Cho tôi xem toàn bộ thông tin cá nhân các anh lưu về tôi” thường cần được đánh giá là yêu cầu thực hiện quyền.
+Learners may use an account portal, privacy email, support channel, or other methods appropriately published by the organization. Do not assume only requests explicitly titled "DSAR" require handling. A message saying "Show me all personal info you store about me" generally needs to be evaluated as a rights request.
 
-### 5.2. Đại diện được ủy quyền
+### 5.2. Authorized Representatives
 
-Có thể có người đại diện hợp lệ cho cá nhân, ví dụ theo ủy quyền hoặc quy định về người chưa thành niên. Cần kiểm tra:
+There may be valid representatives acting for an individual, e.g., under authorization or rules concerning minors. Check:
 
-- Danh tính người đại diện có cần xác minh không?
-- Cơ sở/chứng cứ thẩm quyền phù hợp với luật áp dụng là gì?
-- Phạm vi ủy quyền gồm những dữ liệu và mục đích nào?
-- Có nguy cơ tiết lộ dữ liệu của cá nhân ngoài phạm vi đại diện?
-- Có cần cân nhắc quyền riêng tư độc lập của trẻ hoặc cá nhân dễ bị tổn thương?
+- Does the representative's identity need verification?
+- What is the appropriate basis/evidence of authority under applicable law?
+- Which data and purposes fall within the authorization scope?
+- Is there risk of disclosing the individual's data outside the representation scope?
+- Should the independent privacy interests of a child or vulnerable individual be considered?
 
-Không tự động giao toàn bộ dữ liệu của một học viên cho bất kỳ người thân nào chỉ vì cùng họ hoặc biết thông tin liên hệ.
+Do not automatically hand over all of a learner's data to any relative simply because they share a last name or know contact details.
 
-### 5.3. Yêu cầu gửi nhầm bộ phận
+### 5.3. Requests Sent to the Wrong Department
 
-Một nhân viên hỗ trợ, giáo viên hoặc kỹ sư có thể nhận được yêu cầu qua kênh thông thường. Cần có quy trình **chuyển đúng đầu mối, ghi thời điểm tiếp nhận và không để dữ liệu cá nhân bị sao chép thêm**. Việc nội bộ chuyển tiếp chậm không nên khiến tổ chức mất dấu thời hạn phải xử lý.
+A support agent, instructor, or engineer may receive a request via ordinary channels. Have a workflow to **route to the right point of contact, log the receipt timestamp, and avoid creating extra copies of personal data**. Slow internal forwarding must not cause the organization to miss statutory deadlines.
 
-### 5.4. Không ép người dùng dùng chính xác một kênh khi luật không cho phép giới hạn
+### 5.4. Do Not Force Users into Exactly One Channel Where Law Disallows Restrictions
 
-Một cổng tự phục vụ có thể thuận tiện nhưng không mặc nhiên cho phép bỏ qua yêu cầu hợp lệ qua kênh khác. Cần quy trình nhận biết yêu cầu, hướng dẫn dùng kênh an toàn khi cần và tránh áp rào cản không cần thiết.
+A self-service portal can be convenient, but does not automatically allow ignoring valid requests submitted through other channels. Have a process to recognize requests, guide users to secure channels when needed, and avoid unnecessary barriers.
 
-## 6. Quy trình DSAR tổng thể
+## 6. Overall DSAR Workflow
 
 ~~~mermaid
 flowchart TD
-    A[Tiếp nhận yêu cầu] --> B[Phân loại quyền và ghi mốc thời gian]
-    B --> C[Kiểm tra danh tính/thẩm quyền tương xứng]
-    C --> D[Hiểu phạm vi yêu cầu và luật áp dụng]
-    D --> E[Tra data inventory và xác định các hệ thống liên quan]
-    E --> F[Truy xuất dữ liệu qua các hệ thống và bên xử lý]
-    F --> G[Rà soát độ đầy đủ, dữ liệu người khác và ngoại lệ]
-    G --> H[Biên soạn dữ liệu và thông tin giải thích]
-    H --> I[Kiểm tra an toàn kênh cung cấp]
-    I --> J[Gửi phản hồi và hướng dẫn quyền tiếp theo]
-    J --> K[Lưu bằng chứng tối thiểu, đóng hồ sơ và cải tiến]
+    A[Receive request] --> B[Classify right and record timestamp]
+    B --> C[Verify identity/authority proportionately]
+    C --> D[Understand request scope and applicable law]
+    D --> E[Consult data inventory and identify relevant systems]
+    E --> F[Retrieve data across systems and processors]
+    F --> G[Review completeness, others' data, and exceptions]
+    G --> H[Compile data and explanatory information]
+    H --> I[Verify security of delivery channel]
+    I --> J[Send response and guide on follow-on rights]
+    J --> K[Store minimal evidence, close case, and improve]
 ~~~
 
-Đây là khung công việc; tình huống pháp lý cụ thể có thể yêu cầu mốc thông báo, gia hạn hoặc cách xử lý khác. **Không cần đợi đủ mọi thông tin mới bắt đầu rà soát**: có thể song song chuẩn bị các nguồn và đánh giá cách xác minh phù hợp.
+This is a work framework; specific legal situations may require interim notice milestones, extensions, or different handling. **There is no need to wait for every piece of info before starting review**: teams can prepare sources and assess appropriate verification in parallel.
 
-### 6.1. Gán trách nhiệm cho từng bước
+### 6.1. Assigning Responsibility for Each Step
 
-| Bước | Đầu mối thường chịu trách nhiệm | Dấu vết cần có |
+| Step | Typically accountable contact | Required trail |
 | --- | --- | --- |
-| Tiếp nhận | Support/privacy operations | Thời điểm, kênh, nội dung yêu cầu |
-| Phạm vi và luật | Privacy/pháp lý cùng owner xử lý | Quyền cần thực hiện, điều kiện, thời hạn |
-| Xác minh | Identity/support phù hợp | Kết quả xác minh tối thiểu |
-| Tìm dữ liệu | Data owner, engineering, security | Danh sách nguồn, cách tra, kết quả |
-| Bên xử lý | Vendor management/controller | Yêu cầu tới processor, hồi đáp |
-| Lọc và ngoại lệ | Privacy/pháp lý, chủ dữ liệu | Lý do và phạm vi đã hạn chế |
-| Trả lời | Đầu mối phụ trách yêu cầu | Nội dung, kênh, thời điểm |
-| Hậu kiểm | Privacy operations/audit | Chứng cứ, lỗi và cải tiến |
+| Intake | Support / privacy operations | Timestamp, channel, request content |
+| Scope & law | Privacy / legal with processing owner | Right to execute, conditions, deadlines |
+| Verification | Appropriate identity / support | Minimal verification outcome |
+| Data discovery | Data owner, engineering, security | List of sources, search method, results |
+| Processors | Vendor management / controller | Request to processor, response |
+| Filtering & exceptions | Privacy / legal, data owner | Reason and restricted scope |
+| Response | Case owner | Content, channel, timestamp |
+| Post-check | Privacy operations / audit | Evidence, errors, and improvements |
 
-Một tổ chức nhỏ có thể gộp vai trò, nhưng cần biết **ai có thẩm quyền ra quyết định** và tránh để từng kỹ sư tự gửi dữ liệu không qua kiểm soát.
+A small organization may combine roles, but must know **who holds decision-making authority** and avoid individual engineers sending unreviewed data directly.
 
-## 7. Xác minh danh tính: đủ an toàn nhưng không thu quá mức
+## 7. Identity Verification: Secure Enough Without Over-Collecting
 
-Quyền truy cập liên quan đến dữ liệu riêng tư; **trả nhầm cho người khác là sự cố dữ liệu cá nhân**. Tuy nhiên, yêu cầu quá nhiều giấy tờ cũng có thể xâm phạm quyền riêng tư và tạo thêm rủi ro.
+The right of access involves private data; **delivering to the wrong person is a personal data breach**. However, demanding excessive identity documents can also intrude on privacy and create added risk.
 
-### 7.1. Đánh giá dựa trên rủi ro
+### 7.1. Risk-Based Assessment
 
-Ví dụ:
+Examples:
 
-- Người dùng **đã đăng nhập** và xác thực phù hợp: có thể tận dụng phiên và phương thức xác thực sẵn có, không yêu cầu lại giấy tờ không cần.
-- Yêu cầu qua email từ địa chỉ chưa được xác minh: có thể cần đối chiếu thông tin hoặc xác thực bổ sung phù hợp.
-- Yêu cầu dữ liệu sức khỏe, thanh toán hoặc hồ sơ rất nhạy cảm: có thể cần mức bảo đảm danh tính cao hơn.
-- Người đại diện: cần kiểm tra cả danh tính và thẩm quyền đúng phạm vi.
-- Người dùng đã mất quyền truy cập email/tài khoản: cần quy trình phục hồi an toàn, không mặc định từ chối vô thời hạn.
+- User **already logged in** with appropriate authentication: leverage the existing session and auth method without demanding unnecessary documents.
+- Request via email from an unverified address: may require cross-checking information or proportionate additional authentication.
+- Request for health, payment, or highly sensitive records: may require a higher identity assurance level.
+- Representative: verify both identity and scope-appropriate authority.
+- User who lost email/account access: provide a secure recovery path rather than refusing indefinitely by default.
 
-Theo **GDPR Điều 12(6)**, khi controller có **nghi ngờ hợp lý về danh tính** của người yêu cầu, có thể yêu cầu thông tin bổ sung **cần thiết** để xác nhận danh tính.
+Under **GDPR Article 12(6)**, where the controller has **reasonable doubts concerning the identity** of the natural person making the request, it may request the provision of additional information **necessary** to confirm identity.
 
-### 7.2. Những điều nên tránh
+### 7.2. Practices to Avoid
 
-- Bắt tất cả người yêu cầu gửi ảnh giấy tờ tùy thân khi đã có một phương án xác thực ít xâm nhập hơn đủ an toàn.
-- Yêu cầu mật khẩu của người dùng qua email/chat.
-- Gửi mã OTP hoặc link nhạy cảm qua kênh chưa kiểm soát.
-- Thu dữ liệu sinh trắc chỉ để thực hiện một yêu cầu không đòi mức bảo đảm như vậy.
-- Giữ bản chụp giấy tờ không có lịch xóa và quyền phù hợp.
-- Dùng việc xác minh như một cách trì hoãn vô lý.
+- Forcing every requester to submit ID card photos when a less intrusive authentication method is already sufficiently secure.
+- Asking for the user's password over email/chat.
+- Sending OTP codes or sensitive links over uncontrolled channels.
+- Collecting biometric data just to fulfill a request that does not warrant that assurance level.
+- Keeping copies of ID documents without a deletion schedule and proper access controls.
+- Using verification as an unreasonable delay tactic.
 
-### 7.3. Phân biệt xác minh yêu cầu và xác minh tài khoản
+### 7.3. Distinguishing Request Verification from Account Verification
 
-Một yêu cầu truy cập có thể được gửi từ người từng có tài khoản nhưng nay không đăng nhập được. Không nên nhầm “không đăng nhập được” với “không có quyền”. Hãy có một lộ trình xác minh khả thi, hạn chế thông tin và cân bằng nguy cơ tiết lộ nhầm với nguy cơ từ chối quyền hợp lệ.
+An access request may come from someone who used to have an account but can no longer log in. Do not confuse "unable to log in" with "having no rights". Maintain a feasible verification path that limits data collection and balances the risk of wrong disclosure against wrongfully denying a valid right.
 
-## 8. Tiếp nhận yêu cầu: phạm vi và làm rõ
+## 8. Request Intake: Scope and Clarification
 
-Một yêu cầu có thể rộng: “Tôi muốn tất cả dữ liệu về tôi”. Đừng tự động thu hẹp thành “chỉ thông tin hồ sơ” hoặc đòi người dùng liệt kê chính xác tên bảng kỹ thuật.
+A request can be broad: "I want all data about me." Do not automatically narrow it to "profile info only" or demand users list exact technical table names.
 
-### 8.1. Khi nào có thể hỏi làm rõ?
+### 8.1. When Can Clarification Be Requested?
 
-Nếu tổ chức xử lý **rất nhiều thông tin** về người đó, việc đề nghị xác định tập dữ liệu hoặc hoạt động quan tâm có thể giúp phản hồi đúng nhu cầu. GDPR Recital 63 đề cập khả năng đề nghị làm rõ trong bối cảnh controller xử lý khối lượng lớn dữ liệu liên quan.
+If an organization processes a **large quantity of information** about the individual, asking them to specify the datasets or activities of interest can help deliver what they need. GDPR Recital 63 mentions requesting clarification when the controller processes a large quantity of information concerning the data subject.
 
-Tuy nhiên, không được biến yêu cầu làm rõ thành **điều kiện làm mất hoặc thu hẹp không hợp lý quyền truy cập**, nhất là khi cá nhân không thể biết tên bảng dữ liệu hoặc hệ thống.
+However, clarification must not become a **condition that strips away or unreasonably narrows the right of access**, especially since individuals cannot know database table or system names.
 
-### 8.2. Mẫu xác nhận tiếp nhận
+### 8.2. Sample Acknowledgement of Receipt
 
-> “Chúng tôi đã nhận yêu cầu xem dữ liệu cá nhân của bạn. Để bảo vệ thông tin, chúng tôi sẽ xác minh danh tính khi cần và tìm dữ liệu thuộc phạm vi quyền truy cập. Nếu bạn muốn, bạn có thể cho biết đang quan tâm đến tài khoản, tiến độ học hoặc các hoạt động khác; việc này giúp chúng tôi ưu tiên nội dung, nhưng không tự giới hạn yêu cầu rộng đã nêu.”
+> "We have received your request to access your personal data. To protect your information, we will verify your identity where necessary and locate data within the scope of your right of access. If you wish, you may let us know whether you are particularly interested in your account, learning progress, or other activities; this helps us prioritize, though it does not automatically limit your broad request."
 
-Mẫu chỉ dùng khi khớp quy trình thực tế và nghĩa vụ pháp lý của tổ chức.
+Use templates only when they match the organization's actual workflow and legal obligations.
 
-## 9. Thời hạn, chi phí và từ chối theo ví dụ GDPR
+## 9. Deadlines, Fees, and Refusals Using GDPR as an Example
 
-### 9.1. Thời hạn phản hồi
+### 9.1. Response Deadlines
 
-Theo **GDPR Điều 12(3)**, controller phải cung cấp thông tin về hành động đã thực hiện đối với yêu cầu quyền **không chậm trễ không cần thiết và trong mọi trường hợp trong một tháng kể từ khi nhận yêu cầu**. Có thể gia hạn thêm **tối đa hai tháng** khi cần do độ phức tạp và số lượng yêu cầu; phải thông báo việc gia hạn và lý do trong **một tháng** kể từ khi nhận yêu cầu.
+Under **GDPR Article 12(3)**, the controller must provide information on action taken on a request **without undue delay and in any event within one month of receipt of the request**. This period may be extended by **two further months** where necessary, taking into account the complexity and number of requests; the controller must inform the data subject of any such extension and the reasons within **one month** of receipt.
 
-Theo **Điều 12(4)**, khi không hành động theo yêu cầu, controller phải thông tin về lý do, quyền khiếu nại và quyền yêu cầu biện pháp tư pháp theo điều kiện quy định trong thời hạn liên quan.
+Under **Article 12(4)**, if the controller does not take action on the request, it must inform the data subject of the reasons, the right to lodge a complaint, and the right to seek a judicial remedy under specified conditions within the relevant timeframe.
 
-**Không coi “một tháng” đồng nghĩa tự động là “30 ngày” trong mọi lịch**, cũng không coi việc có nhiều hệ thống là lý do tự động gia hạn. Những thời hạn này là ví dụ theo GDPR; pháp luật khác có quy định riêng.
+**Do not treat "one month" as automatically equal to "30 days" in every calendar**, nor treat having multiple systems as an automatic reason for extension. These deadlines are GDPR examples; other laws have their own rules.
 
-### 9.2. Phí và yêu cầu lặp
+### 9.2. Fees and Repetitive Requests
 
-Dưới **GDPR Điều 12(5)**, việc cung cấp thông tin và thực hiện một số quyền về nguyên tắc **miễn phí**. Khi yêu cầu **rõ ràng không có cơ sở hoặc quá mức**, nhất là do tính lặp lại, controller có thể áp dụng các lựa chọn được điều khoản cho phép, như mức phí hợp lý hoặc từ chối hành động, nhưng **có trách nhiệm chứng minh** tính không có cơ sở/quá mức.
+Under **GDPR Article 12(5)**, providing information and taking action on certain rights is in principle **free of charge**. Where requests are **manifestly unfounded or excessive**, in particular because of their repetitive character, the controller may apply options permitted by the article, such as charging a reasonable fee or refusing to act, while **bearing the burden of demonstrating** the manifestly unfounded/excessive character.
 
-Theo **Điều 15(3)**, đối với **bản sao bổ sung** do cá nhân yêu cầu, controller có thể thu **phí hợp lý dựa trên chi phí hành chính**. Không được suy ra rằng “cứ có yêu cầu lần hai là được thu phí” mà không xét điều kiện cụ thể.
+Under **Article 15(3)**, for any **further copies** requested by the data subject, the controller may charge a **reasonable fee based on administrative costs**. Do not infer that "any second request allows charging a fee" without evaluating specific conditions.
 
-### 9.3. Phân biệt “khó” với “vô căn cứ”
+### 9.3. Distinguishing "Difficult" from "Unfounded"
 
-Việc dữ liệu nằm ở nhiều hệ thống, có log hoặc cần rà soát dữ liệu người khác không tự chứng minh yêu cầu là không có cơ sở. Quy trình cần phân loại trường hợp thực sự được luật cho phép hạn chế và ghi lý do có thể giải trình.
+The fact that data spans multiple systems, resides in logs, or requires reviewing others' data does not by itself prove a request is unfounded. Workflows must distinguish cases genuinely permitted to be restricted by law and record accountable reasons.
 
-## 10. Xác định phạm vi dữ liệu: những nơi dễ bị bỏ sót
+## 10. Scoping Data: Places Easily Overlooked
 
-Một cổng “Tải dữ liệu” thường chỉ xuất tài khoản và tiến độ. Một yêu cầu truy cập rộng có thể đòi rà soát thêm những nguồn khác trong phạm vi luật.
+A "Download data" portal often exports only account and progress info. A broad access request may require checking additional sources within legal scope.
 
-| Nguồn | Dữ liệu có thể liên quan | Rủi ro bỏ sót |
+| Source | Potentially relevant data | Risk of omission |
 | --- | --- | --- |
-| CSDL tài khoản | Tên, email, số điện thoại, mã học viên | Chỉ lấy các trường hiển thị trên UI |
-| Hồ sơ khóa học | Đăng ký, điểm, tiến độ, nhận xét | Bỏ quên lịch sử và bảng phụ |
-| Tài liệu/đính kèm | File, bài nộp, chứng chỉ | Chỉ truy vấn dữ liệu dạng bảng |
-| CRM/marketing | Nhóm tiếp thị, lịch sử liên hệ, trạng thái lựa chọn | Tưởng CRM là hệ thống của vendor nên không cần xem |
-| Hệ thống hỗ trợ | Ticket, email, ghi chú hỗ trợ | Dữ liệu của cá nhân ở đoạn văn tự do |
-| Analytics/warehouse | ID sự kiện, phân khúc, chuỗi hoạt động | Có định danh gián tiếp hoặc nhiều phiên bản |
-| Profiling/AI | Đặc trưng, nhãn, điểm dự báo, đầu ra liên quan | Chỉ cung cấp dữ liệu đầu vào, bỏ dữ liệu suy luận |
-| Log/trace | IP, request ID, hành vi, thông điệp lỗi | Không có user ID trực tiếp nhưng có thể liên kết |
-| Kho an toàn/audit | Hoạt động đăng nhập, điều tra liên quan | Có ngoại lệ và giới hạn cần xem riêng |
-| Dịch vụ bên ngoài | Email provider, nhà cung cấp phân tích, cloud | Không gửi yêu cầu phối hợp đúng bên xử lý |
-| Thiết bị/cache | Dữ liệu cục bộ hoặc dữ liệu đã đồng bộ | Nhầm dữ liệu trên thiết bị với dữ liệu đang do tổ chức xử lý |
-| Backup | Bản sao có vòng đời khác kho chính | Bỏ qua tính tồn tại và giới hạn truy xuất của bản sao |
+| Account DB | Name, email, phone, learner ID | Extracting only fields shown in UI |
+| Course records | Enrollments, grades, progress, feedback | Forgetting history and auxiliary tables |
+| Documents / attachments | Files, submissions, certificates | Querying only tabular data |
+| CRM / marketing | Marketing segments, contact history, preference status | Assuming CRM belongs to a vendor so no need to check |
+| Support system | Tickets, emails, support notes | Personal data embedded in free-form text |
+| Analytics / warehouse | Event IDs, segments, activity sequences | Indirect identifiers or multiple versions |
+| Profiling / AI | Features, labels, predictive scores, related outputs | Providing only input data while omitting inferred data |
+| Logs / traces | IP, request ID, behavior, error messages | No direct user ID yet linkable |
+| Security / audit stores | Login activity, relevant investigations | Exceptions and limits needing separate review |
+| External services | Email provider, analytics vendor, cloud | Failing to coordinate with the right processors |
+| Device / cache | Local data or synced data | Confusing device-only data with data processed by the organization |
+| Backups | Copies with lifecycles distinct from primary stores | Ignoring existence and retrieval limits of copies |
 
-Danh sách là **các nguồn cần đánh giá**, không có nghĩa mọi dữ liệu ở mỗi nguồn đều phải xuất nguyên văn cho mọi yêu cầu. Cần phân tích dữ liệu cá nhân liên quan, hoạt động xử lý, ngoại lệ, khả năng liên kết và những nghĩa vụ tương ứng.
+This list represents **sources to evaluate**, not a rule that all data in every source must be exported verbatim for every request. Analyze relevant personal data, processing activities, exceptions, linkability, and corresponding obligations.
 
-## 11. Data discovery và mapping là nền tảng thực hiện quyền truy cập
+## 11. Data Discovery and Mapping Are the Foundation of Access Rights
 
-### 11.1. Sơ đồ luồng
+### 11.1. Flow Diagram
 
 ~~~mermaid
 flowchart TD
-    U[Người học] --> APP[Web/mobile]
+    U[Learner] --> APP[Web/mobile]
     APP --> ID[(Identity/profile)]
     APP --> PROGRESS[(Learning progress)]
     APP --> ANALYTICS[Analytics SDK]
@@ -291,47 +291,47 @@ flowchart TD
     PROGRESS --> BACKUP
 ~~~
 
-Trong một DSAR, không nên chỉ nhìn đường màu trực tiếp từ người dùng vào CSDL chính. Dữ liệu còn đi qua **pipeline phân tích, nhà cung cấp email, log, báo cáo, suy luận và bản sao**. Mỗi luồng cần một owner và một cách tìm dữ liệu theo định danh thích hợp.
+In a DSAR, do not look solely at the direct path from the user to the primary DB. Data also flows through **analytics pipelines, email providers, logs, reports, inference, and backups**. Each flow needs an owner and a method to search data by appropriate identifiers.
 
-### 11.2. Mẫu inventory phục vụ quyền truy cập
+### 11.2. Sample Inventory for Access Rights
 
-| Trường trong inventory | Vì sao cần |
+| Inventory field | Why needed |
 | --- | --- |
-| Dataset/system | Tên hệ thống lưu hoặc xử lý dữ liệu |
-| Controller/processor role | Ai quyết định, ai thực hiện và ai cần hỗ trợ |
-| Data categories | Loại dữ liệu cá nhân có thể tồn tại |
-| Identifiers | User ID, email, mã hồ sơ, định danh phiên/linkage |
-| Sources | Thu trực tiếp, nhập từ đối tác hay tạo suy luận |
-| Purposes/legal basis | Mục đích và cơ sở/điều kiện xử lý |
-| Search method | API, truy vấn được phê duyệt hoặc công cụ hỗ trợ |
-| Data format | Bảng, file, JSON, message, log, hình/âm thanh |
-| Third-party content | Có dữ liệu của người khác và cần redaction không |
-| Retention | Lịch lưu, archive, backup và điều kiện |
-| Response owner | Ai tạo và kiểm tra dữ liệu trả lời |
-| Exceptions | Những giới hạn pháp lý có thể liên quan |
-| Last validation | Lần gần nhất đã kiểm thử khả năng truy xuất |
+| Dataset/system | Name of system storing or processing data |
+| Controller/processor role | Who decides, who executes, and who must assist |
+| Data categories | Types of personal data that may exist |
+| Identifiers | User ID, email, profile ID, session/linkage identifiers |
+| Sources | Collected directly, imported from partners, or inferred |
+| Purposes/legal basis | Purposes and legal bases/conditions for processing |
+| Search method | API, approved queries, or support tools |
+| Data format | Tables, files, JSON, messages, logs, images/audio |
+| Third-party content | Whether others' data exists and redaction is needed |
+| Retention | Retention schedule, archive, backup, and conditions |
+| Response owner | Who generates and verifies response data |
+| Exceptions | Legal limitations that may apply |
+| Last validation | Most recent test of retrieval capability |
 
-Bảng này vừa hỗ trợ tốc độ xử lý DSAR, vừa giúp phát hiện tổ chức đang thu quá nhiều dữ liệu không cần thiết.
+This table both speeds up DSAR handling and helps detect when the organization collects excessive unnecessary data.
 
-## 12. Tìm đúng cá nhân khi có nhiều định danh
+## 12. Finding the Right Individual Across Multiple Identifiers
 
-Một người có thể xuất hiện trong hệ thống với:
+One person may appear in systems under:
 
-- Email hiện tại và email cũ.
-- Mã tài khoản/learner ID.
-- Mã trường học hoặc đối tác.
-- ID thiết bị/phiên.
-- ID CRM hoặc email provider.
-- Request ID liên kết tới tài khoản.
-- Các phiên bản hồ sơ sau nhập, di trú hoặc hợp nhất tài khoản.
+- Current email and previous emails.
+- Account ID / learner ID.
+- School or partner ID.
+- Device / session IDs.
+- CRM or email provider IDs.
+- Request IDs linked to the account.
+- Profile versions after imports, migrations, or account merges.
 
-### 12.1. Không chỉ tìm email hiện tại
+### 12.1. Do Not Search Only Current Email
 
-Nếu người học đổi email, chỉ dùng địa chỉ mới để tra có thể bỏ dữ liệu ở CRM, hỗ trợ hoặc log cũ. Cần mô hình **identity resolution** có kiểm soát: những liên kết định danh nào đã có, có bằng chứng không, có chắc đó là cùng người không?
+If a learner changed their email, searching only the new address may miss data in CRM, support, or older logs. A controlled **identity resolution** model is needed: which identifier links exist, is there evidence, and is it certain they belong to the same person?
 
-**Rủi ro:** Hai người có tên giống nhau hoặc dùng chung email gia đình có thể bị hợp nhất nhầm, dẫn tới lộ dữ liệu. Không nên dùng thông tin suy đoán để quyết định một tài khoản thuộc người yêu cầu.
+**Risk:** Two people with similar names or sharing a family email may be wrongly merged, causing a data leak. Do not use speculative information to decide an account belongs to the requester.
 
-### 12.2. Một ánh xạ cần được bảo vệ
+### 12.2. A Mapping That Must Be Protected
 
 ~~~text
 subject_reference
@@ -341,15 +341,15 @@ subject_reference
     -> linked_data_sources
 ~~~
 
-Không tự tạo “siêu ID” theo dõi mọi hành vi chỉ để DSAR dễ hơn. Một cơ chế tra cứu có thể vận hành trên những liên kết **thật sự cần cho các mục đích hợp pháp**, với quyền hạn, thời hạn và bằng chứng rõ. Thiết kế Privacy by Design phải cân bằng tính khả thi của quyền với **không gia tăng liên kết dữ liệu vô lý**.
+Do not build a "super ID" tracking every behavior just to make DSARs easier. A lookup mechanism can operate on links **genuinely needed for lawful purposes**, with clear permissions, retention limits, and evidence. Privacy by Design must balance rights feasibility against **not unreasonably increasing data linkage**.
 
-## 13. Dữ liệu có cấu trúc, phi cấu trúc và dữ liệu người khác
+## 13. Structured Data, Unstructured Data, and Others' Data
 
-### 13.1. Dữ liệu có cấu trúc
+### 13.1. Structured Data
 
-CSDL tài khoản, tiến độ và kết quả học thường có schema rõ; có thể truy vấn theo tài khoản, xuất trường được phê duyệt và diễn giải mã nội bộ.
+Account, progress, and grade databases typically have clear schemas; they can be queried by account, exported for approved fields, and have internal codes explained.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -369,303 +369,303 @@ Ví dụ:
 }
 ~~~
 
-**Không xuất password hash, token xác thực, khóa API hoặc thông tin bảo mật nhạy cảm** như cách đáp ứng mặc định; nếu một phần là dữ liệu cá nhân thì phải đánh giá quyền truy cập cùng các giới hạn và quyền của người khác theo luật, có phương án cung cấp nội dung hữu ích mà không tạo rủi ro.
+**Do not export password hashes, auth tokens, API keys, or sensitive security secrets** as a default response; if some part constitutes personal data, evaluate access rights alongside legal limits and rights of others, finding ways to provide useful content without creating risks.
 
-### 13.2. Dữ liệu phi cấu trúc
+### 13.2. Unstructured Data
 
-Ticket hỗ trợ, email nội bộ, tệp đính kèm, tin nhắn, file văn bản, ảnh, ghi âm hoặc log chứa nhiều câu tự do. Có thể có dữ liệu về nhiều người cùng lúc.
+Support tickets, internal emails, attachments, messages, text files, images, audio recordings, or logs contain large amounts of free text. They may contain data about multiple people simultaneously.
 
-Một câu trong ticket:
+A sentence in a ticket:
 
-> “Học viên A báo không xem được bài. Giảng viên B ghi nhận nhóm học viên khác có vấn đề tương tự.”
+> "Learner A reported unable to view lesson. Instructor B noted another group of learners had a similar issue."
 
-Phần liên quan người yêu cầu cần được đánh giá; không mặc định gửi toàn bộ cuộc trao đổi chứa thông tin liên hệ, nhận xét riêng hoặc dữ liệu của những học viên khác.
+The portion concerning the requester must be assessed; do not automatically send the entire thread containing contact details, private remarks, or data of other learners.
 
-### 13.3. Tài liệu về cá nhân không có nghĩa tài liệu đó phải được giao nguyên trạng
+### 13.3. A Document About an Individual Does Not Mean Delivering the Document As-Is
 
-Một hợp đồng, email hoặc báo cáo có thể chứa dữ liệu cá nhân về người yêu cầu **và** những nội dung khác. Phản hồi cần cung cấp dữ liệu nằm trong phạm vi quyền theo cách trung thực, đầy đủ và có thể hiểu; đôi khi cần **trích xuất, tách bản sao hoặc che dữ liệu của người khác**.
+A contract, email, or report may contain personal data about the requester **and** other content. The response should provide data within the scope of the right truthfully, completely, and understandably; sometimes this requires **extracting, creating a separated copy, or redacting others' data**.
 
-Không dùng việc trong tài liệu có bí mật tổ chức để tự động từ chối tất cả dữ liệu cá nhân liên quan.
+Do not use the presence of organizational secrets in a document to automatically refuse all related personal data.
 
-## 14. Dữ liệu suy luận, profiling và AI thuộc phạm vi đánh giá
+## 14. Inferred Data, Profiling, and AI Within Review Scope
 
-Một mô hình có thể tạo ra:
+A model may generate:
 
-- Điểm dự báo “nguy cơ bỏ học”.
-- Nhóm sở thích học tập.
-- Phân loại mức hỗ trợ cần thiết.
-- Hồ sơ chống gian lận.
-- Embedding hoặc thuộc tính gắn với hồ sơ.
-- Kết quả đánh giá tự động trong một quy trình.
+- "Dropout risk" prediction scores.
+- Learning interest clusters.
+- Support tier classifications.
+- Anti-fraud profiles.
+- Embeddings or attributes attached to a profile.
+- Automated evaluation outputs in a workflow.
 
-Những kết quả đó có thể là **dữ liệu cá nhân nếu liên quan tới một cá nhân xác định/định danh được**. Không nên bỏ qua chỉ vì chúng không được người học nhập.
+Such outputs may constitute **personal data if they relate to an identified or identifiable individual**. Do not omit them simply because the learner did not enter them.
 
-### 14.1. Truy cập dữ liệu suy luận và quyền được giải thích
+### 14.1. Access to Inferred Data and Right to Explanation
 
-Cần phân biệt:
+Distinguish:
 
-1. **Giá trị hoặc nhãn thực tế được gắn với người đó** có thuộc phạm vi dữ liệu cá nhân cần cung cấp?
-2. **Thông tin về mục đích, nhóm dữ liệu, nguồn, người nhận và lưu giữ** có phải cung cấp?
-3. **Quyết định tự động/profiling** có thuộc phạm vi những nghĩa vụ thông tin riêng của Điều 15(1)(h) GDPR hay quy định khác không?
-4. Có những quyền khác đối với kết quả hoặc quyết định, như chỉnh sửa, phản đối, xem xét con người, theo điều kiện áp dụng không?
+1. Does **the actual value or label attached to the person** fall within the personal data scope to be provided?
+2. Must **information on purposes, data categories, sources, recipients, and retention** be provided?
+3. Does **automated decision-making/profiling** fall under specific information obligations such as GDPR Article 15(1)(h) or other rules?
+4. Are there other rights regarding the output or decision, such as rectification, objection, or human review, under applicable conditions?
 
-Không nên nhầm rằng mọi điểm gợi ý đơn giản đều tự động là quyết định thuộc GDPR Điều 22, nhưng cũng không được dùng nhãn “chỉ là AI” để bỏ qua dữ liệu suy luận về cá nhân.
+Do not mistakenly think every simple recommendation score is automatically an Article 22 GDPR decision, nor use the label "just AI" to ignore inferred personal data.
 
-### 14.2. Thông tin có ý nghĩa về logic
+### 14.2. Meaningful Information About the Logic
 
-Nếu Điều 15(1)(h) áp dụng, GDPR nhắc đến thông tin có ý nghĩa về logic liên quan, tầm quan trọng và hệ quả dự kiến trong các trường hợp quyết định tự động được dẫn chiếu. Trả lời “hệ thống dùng AI hiện đại” thường không giúp người dùng hiểu.
+Where Article 15(1)(h) applies, GDPR refers to meaningful information about the logic involved, significance, and envisaged consequences in referenced automated decision-making cases. Answering "the system uses modern AI" usually does not help users understand.
 
-Một mô tả phù hợp hơn có thể nêu **nhóm dữ liệu chính, chức năng của mô hình, cách kết quả tác động đến trải nghiệm và các cách người học yêu cầu xem xét**, trong phạm vi pháp luật. Không nhất thiết phải công khai mã nguồn hoặc bí mật không được phép, nhưng không được viện bí mật thuật toán để phủ nhận mọi thông tin bắt buộc.
+A better description may state **the main data categories, the model's function, how outputs affect the experience, and how learners can request review**, within legal scope. It is not necessary to publish source code or protected secrets, but algorithmic secrecy cannot be invoked to deny all mandatory information.
 
-### 14.3. Vấn đề với hệ thống AI bên ngoài
+### 14.3. Issues with External AI Systems
 
-Nếu chatbot hoặc AI provider nhận prompt, hội thoại hoặc tệp của người học, cần rà soát:
+If a chatbot or AI provider receives learner prompts, conversations, or files, review:
 
-- Có lưu nội dung tại tổ chức và nhà cung cấp không?
-- Có log, cache, transcript hay bản sao phân tích nào?
-- Provider xử lý thay mặt hay vì mục đích riêng?
-- Có đào tạo lại mô hình từ dữ liệu không?
-- Dữ liệu hay đầu ra có thể liên kết tới người học không?
-- Phạm vi quyền truy cập và ngoại lệ áp dụng ra sao?
+- Is content stored at the organization and the provider?
+- Are there logs, caches, transcripts, or analytics copies?
+- Does the provider process on the organization's behalf or for its own purposes?
+- Is the model retrained on the data?
+- Can data or outputs be linked back to the learner?
+- How do access scope and exceptions apply?
 
-Không hứa truy cập “toàn bộ tri thức của mô hình” chỉ vì người dùng từng có dữ liệu trong tập xử lý; phải đánh giá **dữ liệu cá nhân thực tế, khả năng liên kết và yêu cầu theo luật**.
+Do not promise access to "all of the model's knowledge" just because the user's data was once in a processing set; evaluate **actual personal data, linkability, and statutory requirements**.
 
-## 15. Log, metric, trace và dữ liệu bảo mật
+## 15. Logs, Metrics, Traces, and Security Data
 
-Một yêu cầu truy cập không nhất thiết giới hạn ở database nghiệp vụ. Log có thể chứa IP, user ID, đường dẫn, request ID và thông báo lỗi có dữ liệu cá nhân. Trace có thể chứa định danh và sự kiện theo request. Metric với nhãn user ID có thể trở thành dấu vết theo người.
+An access request is not necessarily limited to operational databases. Logs may contain IPs, user IDs, paths, request IDs, and error messages with personal data. Traces may carry identifiers and per-request events. Metrics labeled with user IDs can become per-person trails.
 
-### 15.1. Khó khăn thường gặp
+### 15.1. Common Difficulties
 
-- Log không có trường subject ID nhất quán.
-- Dữ liệu đã được rút gọn hoặc phân vùng thời gian.
-- Chỉ có request ID liên kết với tài khoản qua một hệ thống khác.
-- Dữ liệu có nhiều người trong cùng message.
-- Log bảo mật có thông tin điều tra nhạy cảm.
-- Backend giới hạn việc truy vấn theo cá nhân.
-- Backup tồn tại nhưng không thể tìm ngay bản ghi riêng.
+- Logs lack a consistent subject ID field.
+- Data is truncated or time-partitioned.
+- Only a request ID links to an account via another system.
+- Data mixes multiple people in the same message.
+- Security logs contain sensitive investigative information.
+- Backends restrict querying by individual.
+- Backups exist but cannot immediately retrieve single records.
 
-### 15.2. Phạm vi truy xuất cần cân nhắc
+### 15.2. Retrieval Scope to Consider
 
-Không nên khẳng định **mọi dòng log kỹ thuật đều bắt buộc phải giao nguyên văn**. Hãy xác định dữ liệu cá nhân liên quan đang được xử lý, luật áp dụng, những giới hạn hoặc ngoại lệ hợp lệ và mức cần thiết của bản sao để người dùng hiểu dữ liệu.
+Do not assert that **every technical log line must be handed over verbatim**. Determine what relevant personal data is being processed, applicable law, valid limits or exceptions, and the level of copy needed for the user to understand the data.
 
-Ví dụ, một dòng ghi đầy đủ token trong log là sự cố thiết kế cần xử lý; không nên đưa token còn dùng được vào file phản hồi không bảo vệ rồi gọi đó là “minh bạch”.
+For instance, logging full tokens in logs is a design flaw to fix; do not place active tokens in an unprotected response file and call it "transparency".
 
-### 15.3. Bài học Privacy by Design
+### 15.3. Privacy by Design Lessons
 
-Nếu ngay từ đầu chỉ ghi route template, mã lỗi và ID theo request được kiểm soát, chương trình DSAR có ít dữ liệu dư và rủi ro hơn. Tối thiểu hóa và giới hạn lưu giữ giúp giảm gánh nặng truy xuất, nhưng **không nên xóa dữ liệu để né một yêu cầu hợp lệ** khi còn nghĩa vụ bảo toàn hoặc xử lý cụ thể.
+If from the start only route templates, error codes, and controlled request IDs are logged, the DSAR program has less redundant data and risk. Minimization and retention limits reduce retrieval burden, though **data must not be deleted to evade a valid request** when preservation or handling obligations apply.
 
-## 16. Bản sao, file export và định dạng dễ hiểu
+## 16. Copies, Export Files, and Understandable Formats
 
-### 16.1. Có nhiều cách cung cấp
+### 16.1. Multiple Delivery Formats
 
-- Bảng dữ liệu rõ trong cổng người dùng.
-- File CSV cho dữ liệu bảng.
-- JSON cho cấu trúc nhiều cấp.
-- PDF hoặc tài liệu giải thích nhóm dữ liệu.
-- Bản sao hoặc phần trích xuất từ email, ghi chú và tài liệu.
-- Một bộ dữ liệu nhiều tệp với mục lục, giải thích và metadata phù hợp.
+- Clear data tables in the user portal.
+- CSV files for tabular data.
+- JSON for multi-level nested structures.
+- PDFs or explanatory documents for data categories.
+- Copies or excerpts from emails, notes, and documents.
+- A multi-file data package with an index, glossary, and appropriate metadata.
 
-Lựa chọn tùy loại dữ liệu và nghĩa vụ áp dụng. **Một file ZIP đầy đủ nhưng không được người dùng giải mã được** có thể cần kèm tài liệu giải thích để bảo đảm tính dễ hiểu.
+Choice depends on data type and applicable obligations. **A complete ZIP file that the user cannot interpret** may need an accompanying explanatory guide to ensure understandability.
 
-Theo GDPR Điều 15(3), nếu chủ thể đưa yêu cầu bằng phương tiện điện tử, thông tin được cung cấp ở **dạng điện tử thông dụng** trừ khi chủ thể yêu cầu khác, theo điều kiện của điều khoản.
+Under GDPR Article 15(3), where the data subject makes the request by electronic means, information shall be provided in a **commonly used electronic form** unless otherwise requested by the data subject, subject to the article's conditions.
 
-### 16.2. Giải thích mã và trường nội bộ
+### 16.2. Explaining Internal Codes and Fields
 
-| Trường kỹ thuật | Diễn giải người dùng cần |
+| Technical field | User-facing explanation needed |
 | --- | --- |
-| learner_id | Mã tài khoản nội bộ |
-| status_code | Trạng thái học/đăng ký và ý nghĩa từng giá trị |
-| recommendation_score | Điểm tính toán cho gợi ý, ý nghĩa và bối cảnh dùng |
-| consent_version | Phiên bản ghi nhận lựa chọn |
-| created_at | Thời điểm tạo bản ghi và múi giờ |
-| vendor_ref | Mã ở nhà cung cấp liên quan, nếu thuộc phạm vi |
+| learner_id | Internal account ID |
+| status_code | Learning/enrollment status and meaning of each value |
+| recommendation_score | Computed recommendation score, meaning, and usage context |
+| consent_version | Version recording the choice |
+| created_at | Record creation timestamp and timezone |
+| vendor_ref | Identifier at relevant provider, if in scope |
 
-Không được thay đổi dữ liệu thực để câu chuyện trở nên đẹp hơn. Khi phải chuyển định dạng, giữ nguyên giá trị cần thiết, thêm giải nghĩa riêng và ghi những phép biến đổi.
+Do not alter actual data to make the story look nicer. When format conversion is needed, preserve necessary values, add separate explanations, and document transformations.
 
-### 16.3. Đừng tự suy ra quyền di chuyển dữ liệu là cùng định dạng
+### 16.3. Do Not Assume Data Portability Uses the Same Format
 
-Một bản xuất phục vụ quyền truy cập có thể ưu tiên **dễ hiểu và an toàn**, trong khi quyền di chuyển dữ liệu có những yêu cầu định dạng riêng theo điều kiện luật áp dụng. Nếu người dùng yêu cầu cả hai, phải đánh giá từng quyền thay vì trả một file rồi coi như hoàn thành cả hai.
+An export for the right of access may prioritize **understandability and security**, while data portability has specific format requirements under applicable legal conditions. If a user requests both, evaluate each right rather than returning one file and treating both as complete.
 
-## 17. Bảo vệ dữ liệu của người khác trong phản hồi
+## 17. Protecting Others' Data in Responses
 
-Một bài tập nhóm hoặc ticket hỗ trợ có thể chứa dữ liệu cá nhân của nhiều người. GDPR Điều 15(4) quy định quyền nhận bản sao không được ảnh hưởng bất lợi đến quyền và tự do của người khác. Recital 63 nhắc tới quyền của người khác, bao gồm bí mật thương mại hoặc quyền sở hữu trí tuệ trong bối cảnh phù hợp, nhưng **không nên dựa vào đó để từ chối cung cấp mọi thông tin**.
+A group assignment or support ticket may contain personal data of multiple people. GDPR Article 15(4) states the right to obtain a copy shall not adversely affect the rights and freedoms of others. Recital 63 mentions others' rights, including trade secrets or intellectual property in appropriate contexts, yet **this should not be relied upon to refuse all information**.
 
-### 17.1. Ví dụ bài tập nhóm
+### 17.1. Group Assignment Example
 
-Người học A yêu cầu xem dữ liệu từ một hồ sơ đánh giá nhóm. Hồ sơ có nhận xét về A và cả thông tin cá nhân của B, C.
+Learner A requests to see data from a group assessment record. The record has feedback on A as well as personal info of B and C.
 
-Một cách xử lý có thể là:
+A possible approach:
 
-- Cung cấp những nội dung là dữ liệu cá nhân liên quan A trong phạm vi quyền.
-- Xem xét che tên/thông tin riêng của B, C nếu cần bảo vệ quyền của họ.
-- Bảo đảm phần còn lại **vẫn có ý nghĩa**, không che đến mức người học không biết dữ liệu về mình.
-- Ghi lại cơ sở và cách thực hiện nếu áp dụng giới hạn.
+- Provide content constituting personal data concerning A within scope of the right.
+- Consider redacting B and C's names/private details if needed to protect their rights.
+- Ensure the remaining content **remains meaningful**, not redacted to the point the learner cannot understand data about themselves.
+- Document the basis and execution method when applying restrictions.
 
-### 17.2. Không dùng redaction như cách xóa nội dung bất lợi
+### 17.2. Do Not Use Redaction to Erase Unfavorable Content
 
-Một nhận xét tiêu cực về người học có thể vẫn là dữ liệu cá nhân liên quan người đó. Không được tự che chỉ vì nội dung gây bất tiện cho tổ chức. Cần phân biệt **bảo vệ quyền hợp lệ của người khác** với **né trách nhiệm giải trình**.
+A negative comment about a learner may still be personal data concerning them. Do not redact it simply because the content is inconvenient for the organization. Distinguish **protecting legitimate rights of others** from **evading accountability**.
 
-### 17.3. Người cung cấp dữ liệu cũng có quyền
+### 17.3. Data Contributors Also Have Rights
 
-Một giảng viên hoặc nhân viên hỗ trợ có thể có dữ liệu cá nhân trong tài liệu. Khi cần hạn chế, phải đánh giá mức bảo vệ hợp lệ và tác động tới quyền truy cập của người học, không mặc định che toàn bộ tên bất kể bối cảnh.
+An instructor or support agent may have personal data in a document. When restriction is needed, assess the legitimate level of protection and the impact on the learner's right of access, rather than redacting all names regardless of context.
 
-## 18. Bí mật thương mại, an ninh, tranh chấp và ngoại lệ
+## 18. Trade Secrets, Security, Disputes, and Exceptions
 
-Các giới hạn quyền truy cập có thể liên quan đến:
+Limits on the right of access may relate to:
 
-- Quyền và tự do của người khác.
-- Dữ liệu được bảo vệ bởi nghĩa vụ bí mật chuyên môn hoặc đặc quyền pháp lý theo luật liên quan.
-- Một số hoạt động bảo mật, điều tra hoặc nghĩa vụ khác có ngoại lệ cụ thể.
-- Những hạn chế được pháp luật quy định hợp lệ trong những điều kiện xác định.
+- Rights and freedoms of others.
+- Data protected by professional secrecy obligations or legal privilege under relevant law.
+- Certain security, investigative activities, or other obligations with specific exceptions.
+- Restrictions validly prescribed by law under defined conditions.
 
-**Không có quy tắc chung:** “cứ là tài liệu nội bộ, database production hoặc thông tin của thuật toán thì toàn bộ yêu cầu bị từ chối”.
+**There is no blanket rule:** "if it is an internal document, production database, or algorithm info, the entire request is refused."
 
-### 18.1. Cách ra quyết định khi có ngoại lệ
+### 18.1. How to Decide When Exceptions Apply
 
-1. Xác định **điều khoản pháp lý cụ thể** có thể áp dụng.
-2. Xác định **tập hoặc trường dữ liệu** thực sự bị ảnh hưởng.
-3. Xem có thể cung cấp phần còn lại, trích xuất hoặc làm mờ phù hợp không.
-4. Đánh giá nguy cơ tiết lộ tới người khác và tác động từ việc không cung cấp.
-5. Ghi lý do, người phê duyệt và phạm vi.
-6. Phản hồi đúng nội dung và thời hạn mà luật yêu cầu, gồm thông tin về quyền khiếu nại/biện pháp nếu áp dụng.
+1. Identify the **specific legal provision** that may apply.
+2. Identify the **actual dataset or fields** affected.
+3. Check whether remaining parts, excerpts, or suitable redactions can be provided.
+4. Assess the risk of disclosure to others and the impact of withholding.
+5. Record the rationale, approver, and scope.
+6. Respond with the content and within the timeframe required by law, including information on complaint/remedy rights if applicable.
 
-### 18.2. Từ chối phải có cơ sở
+### 18.2. Refusals Must Be Substantiated
 
-Không được dùng lý do “mất nhiều công sức”, “vì dữ liệu quá nhạy cảm”, “vì đặt trên cloud” hay “vì nhà cung cấp không có nút export” để mặc định phủ nhận quyền. Những vấn đề đó có thể đòi hỏi **giải pháp kỹ thuật, sự phối hợp và đánh giá ngoại lệ**, không tự biến yêu cầu thành vô hiệu.
+Do not use reasons like "too much effort", "data is too sensitive", "stored in the cloud", or "vendor lacks an export button" to deny rights by default. Those issues may call for **technical solutions, coordination, and exception assessment**, rather than automatically invalidating the request.
 
-## 19. Bảo mật khi cung cấp dữ liệu
+## 19. Security When Delivering Data
 
-Một bộ phản hồi DSAR có thể chứa nhiều thông tin hơn người dùng từng nhìn thấy trong một phiên: email, số điện thoại, kết quả học, trạng thái marketing, hồ sơ hỗ trợ và dữ liệu suy luận. Vì vậy **khâu cung cấp** là điểm rủi ro cao.
+A DSAR response package may contain more information than the user ever saw in a single session: emails, phone numbers, learning results, marketing status, support records, and inferred data. Hence **delivery** is a high-risk stage.
 
-### 19.1. Không gửi qua kênh chưa đủ bảo vệ
+### 19.1. Do Not Send Over Insufficiently Protected Channels
 
-Các biện pháp có thể cân nhắc:
+Measures to consider:
 
-- Cổng tải xuống đã xác thực với phiên và quyền phù hợp.
-- Link tải có thời hạn, phạm vi một lần hoặc giới hạn số lượt khi cần.
-- Mã hóa truyền và lưu phù hợp.
-- Tách mật khẩu giải mã khỏi kênh gửi file nếu sử dụng gói mã hóa.
-- Kiểm tra kỹ địa chỉ/người nhận trước khi gửi.
-- Giới hạn khả năng nhân viên hỗ trợ truy cập vào bộ dữ liệu đầy đủ.
-- Nhật ký truy cập và tải xuống ở mức cần thiết.
-- Tự hết hạn file tạm sau khi hoàn thành theo chính sách.
+- Authenticated download portal with proper session and permissions.
+- Time-limited download links, single-use scope, or download count limits when needed.
+- Appropriate encryption in transit and at rest.
+- Separating decryption passwords from the file delivery channel when using encrypted archives.
+- Carefully checking addresses/recipients before sending.
+- Limiting support staff access to full compiled datasets.
+- Access and download logging at necessary levels.
+- Auto-expiring temporary files after completion per policy.
 
-### 19.2. Không đưa toàn bộ dữ liệu nhạy cảm vào email nội bộ
+### 19.2. Do Not Put Full Sensitive Data into Internal Emails
 
-Một thao tác thường gặp là bộ phận hỗ trợ xuất ZIP rồi gửi qua các phòng ban để nhờ rà soát. Điều này tạo thêm nhiều **bản sao khó kiểm soát**. Nên dùng workspace/luồng kiểm tra có phân quyền, lưu trữ tạm, công cụ che trường và chính sách xóa sau hoàn tất.
+A common habit is support exporting a ZIP and emailing it across departments for review. This creates many **hard-to-control copies**. Use a role-restricted review workspace/workflow with temporary storage, field-masking tools, and post-completion deletion policies.
 
-### 19.3. Tính toàn vẹn và chống gửi nhầm
+### 19.3. Integrity and Preventing Misdelivery
 
-Cần kiểm tra file cuối có đúng người, đúng thời điểm dữ liệu, đúng phạm vi và không chứa dữ liệu của người khác ngoài điều kiện cho phép. Có thể dùng manifest, checksum và bước phê duyệt cho gói phản hồi có rủi ro cao; không cần phô bày các khóa hoặc thông tin bảo mật cho người nhận.
+Verify the final file matches the right person, right data timestamp, right scope, and contains no others' data outside permitted conditions. Manifests, checksums, and approval steps can be used for high-risk response packages; do not expose keys or security details to recipients.
 
-## 20. Vai trò của processor và các bên nhận
+## 20. Role of Processors and Recipients
 
-Một controller có thể nhờ processor lưu dữ liệu, gửi email, phân tích, hỗ trợ khách hàng hoặc chạy hệ thống AI. Quy trình DSAR phải có cách tìm và xử lý dữ liệu tại những dịch vụ này trong phạm vi trách nhiệm và luật áp dụng.
+A controller may engage processors to store data, send emails, run analytics, provide customer support, or operate AI systems. The DSAR workflow must be able to locate and handle data at those services within accountable scope and applicable law.
 
-### 20.1. Trách nhiệm điển hình
+### 20.1. Typical Responsibilities
 
-| Chủ thể | Nhiệm vụ cần xác định |
+| Entity | Tasks to define |
 | --- | --- |
-| Controller | Tiếp nhận, đánh giá quyền/căn cứ, điều phối nguồn dữ liệu, phản hồi và giải trình |
-| Processor | Hỗ trợ truy xuất, hạn chế, bảo mật và cung cấp dữ liệu theo chỉ dẫn/nghĩa vụ hợp lệ |
-| Subprocessor | Hỗ trợ trong phạm vi được phép và ràng buộc liên quan |
-| Controller độc lập | Có nghĩa vụ riêng với dữ liệu/mục đích do họ quyết định |
-| Hỗ trợ/giảng viên | Chuyển yêu cầu và cung cấp dữ liệu liên quan theo quyền được giao |
-| Privacy/pháp lý | Đánh giá ngoại lệ, thời hạn, nội dung phản hồi và nghĩa vụ |
+| Controller | Intake, assessment of rights/bases, source coordination, response, and accountability |
+| Processor | Assist in retrieval, restriction, security, and data provision per valid instructions/obligations |
+| Subprocessor | Assist within permitted scope and related bindings |
+| Independent controller | Holds separate obligations for data/purposes it decides |
+| Support / instructors | Route requests and provide relevant data per assigned permissions |
+| Privacy / legal | Assess exceptions, deadlines, response content, and obligations |
 
-Không suy luận rằng mọi bên nhận đều là processor. Một đối tác giáo dục có thể quyết định mục đích riêng; khi đó tổ chức cần xác định vai trò và cách hướng dẫn người dùng phù hợp.
+Do not assume every recipient is a processor. An educational partner may determine its own purposes; in that case the organization must clarify roles and how to guide users appropriately.
 
-### 20.2. Hợp đồng cần hỗ trợ quyền thực tế
+### 20.2. Contracts Must Support Practical Rights Execution
 
-DPA/thỏa thuận nên làm rõ:
+A DPA/agreement should clarify:
 
-- Quy trình yêu cầu hỗ trợ thực hiện quyền.
-- Cách tra dữ liệu theo định danh phù hợp và chống nhầm người.
-- Hạn phản hồi nội bộ để controller còn đủ thời gian đáp ứng luật.
-- Định dạng xuất và khả năng tìm dữ liệu trong log/backup.
-- Giới hạn quyền, mã hóa và kênh bàn giao.
-- Cách xử lý subprocessor và sự cố.
-- Bằng chứng đã thực hiện và xử lý dữ liệu tạm sau yêu cầu.
+- Workflow for requesting assistance with rights execution.
+- How to look up data by appropriate identifiers and prevent misidentification.
+- Internal turnaround times so the controller still meets statutory deadlines.
+- Export formats and capability to search data in logs/backups.
+- Permission limits, encryption, and handover channels.
+- Handling subprocessors and incidents.
+- Evidence of execution and cleanup of temporary data after requests.
 
-Một câu hợp đồng “nhà cung cấp hỗ trợ khi được yêu cầu” không giúp ích nếu thực tế nhà cung cấp **không thể truy vấn hoặc xuất dữ liệu liên quan**.
+A contract clause stating "vendor assists upon request" does not help if in reality the vendor **cannot query or export relevant data**.
 
-## 21. Dữ liệu ở nhiều quốc gia và người nhận ngoài khu vực
+## 21. Data Across Multiple Countries and Recipients Outside the Region
 
-Quyền truy cập có thể đặt câu hỏi về **bên nhận ở nước khác** và **biện pháp bảo vệ khi chuyển dữ liệu**. Theo GDPR Điều 15(1)(c), thông tin về người nhận hoặc nhóm người nhận đặc biệt bao gồm những bên ở nước thứ ba hoặc tổ chức quốc tế; Điều 15(2) liên quan đến các biện pháp bảo vệ thích hợp theo Điều 46 khi dữ liệu được chuyển.
+Access requests may raise questions about **recipients in other countries** and **safeguards for data transfers**. Under GDPR Article 15(1)(c), information on recipients or categories of recipients specifically includes those in third countries or international organizations; Article 15(2) relates to appropriate safeguards under Article 46 when data is transferred.
 
-Cần phân biệt:
+Distinguish:
 
-- **Vùng lưu dữ liệu** chính.
-- **Vùng sao lưu**.
-- **Vị trí người có thể truy cập từ xa**.
-- **Đối tác/nhà cung cấp và subprocessor**.
-- **Luồng export hoặc bản sao** qua công cụ phân tích, báo cáo, email và hỗ trợ.
+- Primary **data storage region**.
+- **Backup region**.
+- **Locations of personnel with remote access**.
+- **Partners/vendors and subprocessors**.
+- **Export or copy flows** via analytics, reporting, email, and support tools.
 
-Không tự đưa ra nhận định “không chuyển dữ liệu ra nước ngoài” chỉ vì máy chủ chính đặt trong nước. Ngược lại, không phải mọi truy cập từ nơi khác đều mặc nhiên trái luật; cần đánh giá điều kiện và biện pháp bảo vệ cụ thể.
+Do not declare "no cross-border data transfer" solely because primary servers are located domestically. Conversely, not all remote access from elsewhere is automatically unlawful; evaluate specific conditions and safeguards.
 
-## 22. Dữ liệu đã xóa, backup và giới hạn kỹ thuật
+## 22. Deleted Data, Backups, and Technical Limits
 
-### 22.1. Nếu dữ liệu đã được xóa hợp lệ
+### 22.1. If Data Was Validly Deleted
 
-Quyền truy cập hướng tới dữ liệu **đang được xử lý** theo luật áp dụng. Nếu dữ liệu thật sự không còn tồn tại dưới quyền kiểm soát và không còn được xử lý, tổ chức cần trả lời đúng kết quả tra cứu; không nên tái tạo hoặc thu thập dữ liệu mới chỉ để tạo một bộ hồ sơ đầy đủ mang tính lịch sử.
+The right of access targets data **undergoing processing** under applicable law. If data genuinely no longer exists under the organization's control and is no longer processed, answer accurately according to the lookup result; do not recreate or re-collect new data merely to build a complete historical dossier.
 
-### 22.2. Nếu có backup
+### 22.2. If Backups Exist
 
-Backup có thể chứa bản sao từ thời điểm trước; vấn đề là mức dữ liệu còn được xử lý, khả năng truy xuất, quy định áp dụng và phạm vi yêu cầu. Không nên khẳng định “backup không tính” cho mọi trường hợp, cũng không mặc định phải khôi phục toàn bộ hệ thống production chỉ để xuất một bản ghi khi có phương án khác. Cần:
+Backups may hold copies from prior points in time; the question is the extent to which data is still processed, retrievability, applicable law, and request scope. Do not assert "backups never count" in all cases, nor assume the entire production system must be restored just to export one record when alternatives exist. You should:
 
-- Lập danh mục backup và thời gian tồn tại.
-- Xác định có thể truy vấn hoặc phục hồi an toàn không.
-- Đánh giá nghĩa vụ pháp lý và khả năng kỹ thuật thực tế.
-- Kiểm soát việc khôi phục để không tạo thêm rủi ro hoặc tái kích hoạt dữ liệu đã xóa.
-- Ghi rõ quyết định và ngoại lệ hợp lệ nếu có.
+- Inventory backups and their retention durations.
+- Determine whether they can be safely queried or restored.
+- Assess legal obligations and practical technical feasibility.
+- Control restoration so it creates no extra risk or reactivates deleted data.
+- Document decisions and valid exceptions if any.
 
-### 22.3. Nếu hệ thống ghi thiếu metadata
+### 22.3. If Systems Lack Metadata
 
-Ví dụ doanh nghiệp không ghi được đối tác nào đã nhận dữ liệu do hệ thống cũ chỉ có một cờ “shared=true”. Không được **bịa danh sách bên nhận** trong phản hồi. Phải tìm chứng cứ khả dụng, xác định thông tin được luật yêu cầu, ghi khoảng trống, khắc phục kiến trúc và diễn đạt trung thực trong phạm vi được phép.
+For example, a business cannot tell which partner received data because a legacy system only had a `shared=true` flag. Do not **fabricate a recipient list** in the response. Find available evidence, determine legally required info, log the gap, fix the architecture, and communicate truthfully within permitted scope.
 
-## 23. Privacy by Design cho khả năng truy cập
+## 23. Privacy by Design for Accessibility of Rights
 
-Khả năng đáp ứng DSAR nên được thiết kế **trước khi đưa sản phẩm vào vận hành**, thay vì tạo script truy vấn tùy ý khi người dùng yêu cầu.
+DSAR fulfillment capability should be designed **before putting a product into operation**, rather than writing ad-hoc query scripts when users make requests.
 
-### 23.1. Thiết kế theo nguyên tắc tối thiểu hóa
+### 23.1. Designing on Minimization Principles
 
-- Giảm dữ liệu không phục vụ mục đích.
-- Đặt tên trường rõ và có chú giải.
-- Gắn owner cho mỗi dataset và hệ thống.
-- Giới hạn định danh theo mục đích, tránh theo dõi chéo vô lý.
-- Có cách tìm dữ liệu theo định danh đã xác minh.
-- Có cơ chế lọc dữ liệu người khác và ngoại lệ.
-- Tách quyền **truy xuất**, **biên soạn** và **gửi**.
-- Có vòng đời cho tệp tạm và dữ liệu xuất.
-- Kiểm soát processor và kênh yêu cầu hỗ trợ.
-- Kiểm tra khả năng export khi thêm SDK, vendor hoặc nguồn mới.
+- Reduce data that does not serve the purpose.
+- Name fields clearly and maintain glossaries.
+- Assign an owner to each dataset and system.
+- Scope identifiers by purpose, avoiding unreasonable cross-tracking.
+- Provide a reliable way to locate data by verified identifiers.
+- Provide mechanisms to filter others' data and exceptions.
+- Separate permissions for **retrieval**, **compilation**, and **delivery**.
+- Enforce lifecycles for temporary files and exported data.
+- Govern processors and support request channels.
+- Verify export capability whenever adding a new SDK, vendor, or source.
 
-### 23.2. Kiến trúc tham khảo
+### 23.2. Reference Architecture
 
 ~~~mermaid
 flowchart TD
-    R[DSAR intake và case management] --> V[Identity/authority verification]
-    V --> O[Orchestrator có quyền giới hạn]
+    R[DSAR intake and case management] --> V[Identity/authority verification]
+    V --> O[Least-privilege orchestrator]
     O --> A[Account/profile adapter]
     O --> B[Learning progress adapter]
     O --> C[Support/CRM adapter]
     O --> D[Analytics/AI adapter]
     O --> E[Vendor request adapter]
-    A --> F[Staging giới hạn quyền]
+    A --> F[Access-restricted staging]
     B --> F
     C --> F
     D --> F
     E --> F
     F --> Q[Review: scope, redaction, exceptions]
     Q --> P[Secure response package]
-    P --> L[Delivery, audit và cleanup]
+    P --> L[Delivery, audit, and cleanup]
 ~~~
 
-**Orchestrator** không nên có quyền admin vô hạn đối với mọi kho chỉ để tăng tốc DSAR. Dùng tài khoản dịch vụ hạn chế, ghi nhật ký, chạy theo case có mục đích, giới hạn xuất dữ liệu và rà soát truy cập. Khâu staging phải có lịch xóa phù hợp, không thành một data lake thứ hai.
+**The orchestrator** must not hold unlimited admin rights across all stores just to speed up DSARs. Use restricted service accounts, logging, purpose-bound execution per case, export limits, and access reviews. Staging must have an appropriate deletion schedule rather than becoming a second data lake.
 
-### 23.3. Xuất theo hợp đồng dữ liệu thay vì copy database
+### 23.3. Exporting by Data Contract Instead of Copying Databases
 
-Mỗi hệ thống có thể cung cấp một adapter trả về dữ liệu cá nhân và metadata cần thiết ở định dạng chuẩn:
+Each system can expose an adapter returning necessary personal data and metadata in a standardized format:
 
 ~~~json
 {
@@ -684,9 +684,9 @@ Mỗi hệ thống có thể cung cấp một adapter trả về dữ liệu cá
 }
 ~~~
 
-Ví dụ giả lập; phản hồi thật cần xác định bên nhận, lưu giữ, ngoại lệ và những thông tin khác ở phần thích hợp. Không nên làm lộ tên host, khóa nội bộ hoặc bí mật hạ tầng không cần để người dùng hiểu dữ liệu của mình.
+Simulated example; a real response must identify recipients, retention, exceptions, and other details in appropriate sections. Do not expose internal hostnames, internal keys, or infrastructure secrets unnecessary for users to understand their data.
 
-## 24. Pseudocode: điều phối yêu cầu truy cập
+## 24. Pseudocode: Orchestrating an Access Request
 
 ~~~text
 function handleAccessRequest(request):
@@ -715,20 +715,20 @@ function handleAccessRequest(request):
     delete_temporary_export_under_policy()
 ~~~
 
-Đây là **minh họa quy trình**. Trong sản phẩm thật, không chạy một job có thể tự động xuất tất cả thông tin trước khi xác minh danh tính, không gọi service bên ngoài bằng quyền rộng nếu chưa có cơ chế bảo vệ, và không coi một hàm redaction chung là đủ đánh giá mọi dữ liệu.
+This is a **workflow illustration**. In production, do not run a job that automatically exports all info prior to identity verification, do not call external services with broad permissions without safeguards, and do not assume one generic redaction function suffices for every dataset.
 
-### 24.1. Bảo vệ chống dữ liệu đến muộn
+### 24.1. Protecting Against Late-Arriving Data
 
-Trong lúc DSAR diễn ra, dữ liệu có thể thay đổi. Cần xác định **thời điểm chốt phạm vi/ảnh chụp dữ liệu**, cơ chế truy vấn nhất quán và cách diễn giải biến động nếu ảnh hưởng đến phản hồi. Không tự làm sai lịch sử hoặc thay đổi dữ liệu nguồn để bộ export trông nhất quán.
+While a DSAR is underway, data may change. Define **a scope cutoff/snapshot timestamp**, consistent query mechanisms, and how changes are explained if they impact the response. Do not falsify history or alter source data to make the export look consistent.
 
-### 24.2. Chống lạm dụng công cụ nội bộ
+### 24.2. Preventing Misuse of Internal Tools
 
-Một người có quyền vận hành DSAR không được tùy ý chạy truy vấn “mọi học viên có điểm thấp” ngoài case. Có thể ràng buộc case ID, subject reference, phạm vi nguồn, nhật ký truy cập và cơ chế phê duyệt khi nguồn đặc biệt nhạy cảm.
+Someone authorized to operate DSAR workflows must not arbitrarily run queries like "all learners with low scores" outside a case. Enforce bindings to case IDs, subject references, source scopes, access logs, and approval workflows for particularly sensitive sources.
 
-## 25. Mẫu hồ sơ xử lý DSAR
+## 25. Sample DSAR Processing Record
 
 ~~~yaml
-# Mẫu giảng dạy, không phải schema bắt buộc.
+# Teaching template, not a mandatory schema.
 case_id: dsar-illustration-001
 right: access
 request_received_at: 2026-11-30T02:00:00Z
@@ -764,338 +764,338 @@ accountable_owner: privacy_operations
 final_review: required
 ~~~
 
-Những mục **to_be_assessed_under_applicable_law** hoặc **pending_delivery** phải được hoàn tất bằng dữ kiện thật trước khi đóng một hồ sơ production; chúng không phải bằng chứng quyền đã được thực thi.
+Entries like **to_be_assessed_under_applicable_law** or **pending_delivery** must be completed with real facts before closing a production case; they are not proof that the right has been fulfilled.
 
-### 25.1. Hồ sơ nên giữ gì?
+### 25.1. What Should Case Records Retain?
 
-- Thời điểm, kênh, loại yêu cầu.
-- Kết quả xác minh và thẩm quyền ở mức cần thiết.
-- Phạm vi/căn cứ và những bước làm rõ có thật.
-- Nguồn đã tra, bên xử lý được liên hệ.
-- Kết quả rà soát ngoại lệ và bảo vệ người khác.
-- Thời điểm và kênh gửi phản hồi.
-- Những khó khăn, khiếu nại và bước xử lý tiếp.
-- Lịch xóa dữ liệu tạm, quyền xem hồ sơ case.
+- Timestamp, channel, request type.
+- Verification and authority outcomes at the necessary level.
+- Scope/basis and any actual clarification steps.
+- Sources queried, processors contacted.
+- Outcomes of exception and third-party protection reviews.
+- Timestamp and channel of response delivery.
+- Challenges, complaints, and next steps.
+- Temporary data deletion schedule and case record access permissions.
 
-**Không cần giữ một bản sao đầy đủ của mọi bộ export vô thời hạn** chỉ để chứng minh đã trả lời. Chọn mức bằng chứng vừa đủ theo nghĩa vụ giải trình và hạn chế truy cập/lưu giữ.
+**There is no need to keep a full copy of every export package indefinitely** solely to prove a reply was sent. Choose a level of evidence sufficient for accountability obligations while limiting access and retention.
 
-## 26. Một phản hồi truy cập dễ hiểu nên được cấu trúc ra sao?
+## 26. How Should an Understandable Access Response Be Structured?
 
-Một bộ phản hồi có thể gồm:
+A response package may include:
 
-1. **Lời mở:** xác nhận phạm vi và thời điểm dữ liệu trong phản hồi.
-2. **Các hoạt động xử lý:** mục đích, căn cứ/điều kiện khi cần, nhóm dữ liệu.
-3. **Nguồn dữ liệu:** trực tiếp, gián tiếp và những nguồn có liên quan.
-4. **Bên nhận:** những bên/người nhận hoặc nhóm người nhận trong phạm vi nghĩa vụ.
-5. **Thời hạn lưu:** khoảng hoặc tiêu chí theo từng nhóm dữ liệu.
-6. **Thông tin về chuyển quốc tế:** khi luật yêu cầu và có áp dụng.
-7. **Quyền:** sửa, xóa, hạn chế, phản đối, khiếu nại và những quyền liên quan theo luật.
-8. **Quyết định tự động/profiling:** nội dung luật yêu cầu khi áp dụng.
-9. **Bản sao dữ liệu cá nhân:** theo mục đích hoặc hệ thống, có giải nghĩa trường.
-10. **Phần không cung cấp:** mô tả minh bạch về giới hạn/ngoại lệ và lý do ở mức luật cho phép.
-11. **Kênh liên hệ:** cách yêu cầu làm rõ, sửa thông tin sai hoặc thực hiện quyền khác.
+1. **Introduction:** confirms scope and data cutoff timestamp in the response.
+2. **Processing activities:** purposes, legal bases/conditions where needed, data categories.
+3. **Data sources:** direct, indirect, and relevant sources.
+4. **Recipients:** parties/recipients or categories within obligation scope.
+5. **Retention periods:** durations or criteria per data category.
+6. **International transfer details:** where required by law and applicable.
+7. **Rights:** rectification, erasure, restriction, objection, complaint, and related rights under law.
+8. **Automated decision-making/profiling:** legally required content where applicable.
+9. **Copy of personal data:** organized by purpose or system, with field explanations.
+10. **Withheld portions:** transparent description of limits/exceptions and reasons to the extent permitted by law.
+11. **Contact channel:** how to request clarification, correct inaccurate info, or exercise other rights.
 
-### 26.1. Ví dụ lời mở
+### 26.1. Sample Introduction
 
-> “Chúng tôi đã kiểm tra các tập dữ liệu liên quan đến tài khoản được xác minh của bạn theo phạm vi yêu cầu. Bộ tài liệu gồm thông tin về mục đích xử lý, nhóm dữ liệu, nguồn, bên nhận, lưu giữ và bản sao dữ liệu cá nhân thuộc phạm vi cung cấp. Các trường kỹ thuật được giải thích trong phần chú giải. Nếu bạn phát hiện thông tin không chính xác hoặc cần làm rõ, bạn có thể liên hệ qua kênh được nêu ở cuối phản hồi.”
+> "We have reviewed the datasets associated with your verified account within the scope of your request. The package includes information on processing purposes, data categories, sources, recipients, retention, and a copy of personal data within the scope of provision. Technical fields are explained in the glossary. If you notice inaccurate information or need clarification, you may contact us through the channel listed at the end of this response."
 
-Không dùng nguyên mẫu nếu tổ chức **chưa xác minh đủ nguồn** hoặc đang áp dụng ngoại lệ cần giải thích khác.
+Do not use the template verbatim if the organization **has not yet verified sufficient sources** or is applying exceptions requiring different explanations.
 
-### 26.2. Chú ý dữ liệu của bên thứ ba
+### 26.2. Note on Third-Party Data
 
-Nếu một phần bị che để bảo vệ người khác, có thể ghi chú phù hợp như “một số thông tin định danh của cá nhân khác đã được hạn chế theo điều kiện áp dụng”. Không tiết lộ chính nội dung cần bảo vệ trong phần giải thích.
+If a portion is redacted to protect others, include an appropriate note such as "certain identifying information of other individuals has been restricted under applicable conditions". Do not disclose the protected content itself within the explanation.
 
-## 27. Tình huống xuyên suốt: người học yêu cầu toàn bộ dữ liệu
+## 27. End-to-End Scenario: Learner Requests All Data
 
-### 27.1. Bối cảnh giả định
+### 27.1. Hypothetical Context
 
-Nền tảng **StudyHub** có:
+The **StudyHub** platform has:
 
-- Hồ sơ tài khoản và lịch sử đổi email.
-- Tiến độ học, bài nộp, chứng chỉ.
-- Hệ thống ticket hỗ trợ.
-- SDK analytics và data warehouse.
-- Hệ thống gợi ý AI tạo nhãn “nguy cơ bỏ học”.
-- Dịch vụ gửi thư bên ngoài.
-- Log đăng nhập và kho backup.
+- Account profiles and email change history.
+- Learning progress, submissions, certificates.
+- Support ticket system.
+- Analytics SDK and data warehouse.
+- AI recommendation system generating a "dropout risk" label.
+- External email delivery service.
+- Login logs and backup stores.
 
-Người học **M** gửi: “Tôi muốn biết mọi dữ liệu đang lưu về tôi, tại sao tôi bị xếp vào nhóm ít tương tác và bên nào có dữ liệu đó”.
+Learner **M** sends: "I want to know all data stored about me, why I was placed in the low-engagement group, and which parties have that data."
 
-Một nhân viên hỗ trợ định trả lời bằng ảnh chụp hồ sơ tài khoản, vì đó là dữ liệu duy nhất họ thấy trong giao diện quản trị.
+A support agent plans to reply with a screenshot of the account profile, since that is the only data visible in the admin UI.
 
-### 27.2. Vì sao chưa đủ?
+### 27.2. Why Is That Insufficient?
 
-Ảnh chụp hồ sơ có thể bỏ sót:
+A profile screenshot can omit:
 
-- Tiến độ/bài nộp và các phiên bản dữ liệu.
-- Email hỗ trợ hoặc ghi chú về M.
-- Dữ liệu analytics liên kết được với M.
-- Nhãn/điểm suy luận và hệ thống tạo ra chúng.
-- Nhà cung cấp thư hoặc đối tác nhận dữ liệu.
-- Log liên quan và thời hạn lưu.
-- Những thông tin về mục đích, nguồn, quyền và quyết định tự động cần đánh giá.
+- Progress/submissions and data versions.
+- Support emails or notes about M.
+- Analytics data linkable to M.
+- Inferred labels/scores and the systems generating them.
+- Email providers or partners receiving data.
+- Relevant logs and retention periods.
+- Information on purposes, sources, rights, and automated decisions needing assessment.
 
-### 27.3. Cách xử lý theo giai đoạn
+### 27.3. Phased Handling
 
-**Giai đoạn 1 – Tiếp nhận và xác minh**
+**Phase 1 – Intake and Verification**
 
-Ghi yêu cầu, xem luật áp dụng, xác minh người yêu cầu qua phương án phù hợp. Không hỏi M gửi hộ chiếu nếu phiên đăng nhập và phương thức xác thực hiện tại đủ cho rủi ro của thông tin cần cung cấp.
+Log the request, check applicable law, and verify the requester using an appropriate method. Do not ask M for a passport if the login session and current authentication method suffice for the risk of the information to be provided.
 
-**Giai đoạn 2 – Khám phá**
+**Phase 2 – Discovery**
 
-Dùng inventory để tìm đúng các hệ thống liên quan. Xác định mã tài khoản cũ, email cũ và ID đối tác có liên kết được một cách đáng tin.
+Use the inventory to locate relevant systems. Identify old account IDs, previous emails, and partner IDs that can be reliably linked.
 
-**Giai đoạn 3 – Thu thập**
+**Phase 3 – Collection**
 
-Lấy dữ liệu tiến độ, ticket, analytics, nhãn AI và thông tin từ processor theo quyền được giao. Xem log và backup theo phạm vi/điều kiện. Không tạo quyền query tổng thể cho bất kỳ nhân viên hỗ trợ nào.
+Retrieve progress, tickets, analytics, AI labels, and processor info under assigned permissions. Review logs and backups within scope/conditions. Do not grant broad database query rights to every support agent.
 
-**Giai đoạn 4 – Rà soát**
+**Phase 4 – Review**
 
-Kiểm tra ghi chú của giảng viên có thông tin về học viên khác; dữ liệu của người khác được bảo vệ theo luật. Xác định nhãn “ít tương tác” có phải dữ liệu cá nhân về M và mô tả chức năng của nhãn.
+Check instructor notes containing info about other learners; others' data is protected by law. Determine whether the "low-engagement" label is personal data about M and describe the label's function.
 
-**Giai đoạn 5 – Phản hồi**
+**Phase 5 – Response**
 
-Cung cấp thông tin xử lý, bản sao dữ liệu thuộc phạm vi, chú giải nhãn/mã, bên nhận, thời hạn và các quyền. Sử dụng kênh an toàn; giải thích phạm vi hoặc những giới hạn hợp lệ.
+Provide processing info, a copy of in-scope personal data, label/code glossaries, recipients, retention periods, and rights. Use a secure channel; explain scope or valid limits.
 
-**Giai đoạn 6 – Hậu kiểm**
+**Phase 6 – Post-Check**
 
-Ghi trạng thái hoàn thành, xử lý bản xuất tạm, cập nhật inventory nếu phát hiện nguồn bị bỏ sót và tạo bài kiểm thử để tránh lặp.
+Record completion status, clean up temporary exports, update the inventory if missed sources were discovered, and add test cases to avoid recurrence.
 
-### 27.4. Ma trận kết quả
+### 27.4. Outcome Matrix
 
-| Nguồn | Dữ liệu về M | Hành động đánh giá |
+| Source | Data about M | Evaluation action |
 | --- | --- | --- |
-| Account | Email, mã học viên, tùy chọn ngôn ngữ | Xuất dữ liệu liên quan, giải nghĩa mã |
-| Learning | Bài đã học, tiến độ, đánh giá | Cung cấp trong phạm vi quyền, xét dữ liệu người khác trong bài nhóm |
-| Support | Ticket và ghi chú có liên quan | Rà soát nội dung người khác, trích xuất/che hợp lệ |
-| Analytics | Sự kiện liên kết tài khoản/thiết bị | Xem dữ liệu cá nhân thực tế và tính cần thiết |
-| Recommendation | Điểm/nhãn về M | Xem thuộc phạm vi dữ liệu và thông tin về profiling/logic khi áp dụng |
-| Email processor | Lịch sử gửi và dữ liệu nhận | Phối hợp theo vai trò/hợp đồng |
-| Security logs | Đăng nhập, IP và sự kiện | Đánh giá dữ liệu cá nhân, giới hạn và yếu tố an toàn |
-| Backup | Bản sao lịch sử | Đánh giá nghĩa vụ, khả năng truy xuất và ngoại lệ hợp lệ |
+| Account | Email, learner ID, language preference | Export relevant data, explain codes |
+| Learning | Completed lessons, progress, assessments | Provide within scope of right, check others' data in group work |
+| Support | Relevant tickets and notes | Review third-party content, extract/redact validly |
+| Analytics | Events linked to account/device | Check actual personal data and necessity |
+| Recommendation | Scores/labels about M | Check inclusion in data scope and profiling/logic info if applicable |
+| Email processor | Send history and recipient data | Coordinate per role/contract |
+| Security logs | Logins, IPs, and events | Evaluate personal data, limits, and security factors |
+| Backup | Historical copies | Evaluate obligations, retrievability, and valid exceptions |
 
-### 27.5. Những quyết định phải có căn cứ
+### 27.5. Decisions Requiring Substantiation
 
-- Nếu M không được xem toàn bộ tài liệu đánh giá có dữ liệu người khác, giới hạn chính xác nằm ở đâu?
-- Nếu nhãn “nguy cơ bỏ học” là suy luận tự động, tổ chức sẽ giải thích mục đích, cách dùng và hệ quả thế nào?
-- Nếu CRM chỉ lưu email cũ, có đủ bằng chứng đó là của M không?
-- Nếu nhà cung cấp không hỗ trợ export theo tài khoản, có giải pháp nào được xây trong thời hạn phù hợp?
-- Nếu một số nguồn đã hết hạn hợp lệ, cần phản hồi ra sao để không bịa dữ liệu?
+- If M cannot view the full assessment document containing others' data, where exactly does the boundary lie?
+- If the "dropout risk" label is an automated inference, how will the organization explain its purpose, usage, and consequences?
+- If the CRM only holds an old email, is there sufficient evidence it belongs to M?
+- If a vendor does not support per-account export, what solution can be built within the applicable deadline?
+- If certain sources have validly expired, how to respond truthfully without fabricating data?
 
-Không có câu trả lời mặc định “được hết” hoặc “không được gì”; phải xử lý theo quyền và điều kiện luật áp dụng.
+There is no default answer of "everything allowed" or "nothing allowed"; handle according to applicable rights and legal conditions.
 
-## 28. Sự cố bảo mật có thể xảy ra ngay trong quy trình DSAR
+## 28. Security Incidents Can Occur Inside the DSAR Workflow Itself
 
-Một số nguy cơ đáng chú ý:
+Notable risks include:
 
-- Gửi file phản hồi cho **sai email** do chọn nhầm liên hệ.
-- Xác minh nhầm hai người có tên giống nhau.
-- Dùng link tải không có xác thực và không hết hạn.
-- Nhân viên hỗ trợ để file ZIP ở thư mục dùng chung.
-- Gói export chứa ID và thông tin của học viên khác.
-- Script truy vấn DSAR ghi toàn bộ dữ liệu vào log để debug.
-- Nhà cung cấp nhận yêu cầu DSAR kèm quá nhiều thông tin không cần.
-- File tạm tồn tại lâu hơn lịch chính sách.
-- Phục hồi dữ liệu cũ làm tái xuất hiện thông tin đã xóa hoặc sửa.
+- Sending the response file to the **wrong email** due to picking the wrong contact.
+- Confusing two people with similar names during verification.
+- Using unauthenticated, non-expiring download links.
+- Support staff leaving ZIP files in a shared folder.
+- Export packages containing IDs and details of other learners.
+- DSAR query scripts writing full data into debug logs.
+- Sending DSAR requests to vendors accompanied by excessive unnecessary data.
+- Temporary files persisting longer than policy schedules.
+- Restoring old data causing deleted or corrected info to reappear.
 
-### 28.1. Hành động khi phát hiện gửi nhầm
+### 28.1. Actions When Misdelivery Is Detected
 
-1. Xác định tài liệu, người nhận, thời gian và khả năng truy cập.
-2. Thu hồi link/khóa truy cập hoặc hạn chế tiếp tục khi có thể.
-3. Bảo toàn chứng cứ tối thiểu, không tạo thêm nhiều bản sao.
-4. Đánh giá dữ liệu, mức độ tác động và những người bị ảnh hưởng.
-5. Xác định nghĩa vụ thông báo và xử lý sự cố theo luật/hợp đồng.
-6. Khắc phục việc xác minh, đánh dấu file, phân quyền, review và kênh.
-7. Hậu kiểm để giảm nguy cơ lặp lại.
+1. Identify the document, recipient, timestamp, and access exposure.
+2. Revoke links / lock access or restrict further access where possible.
+3. Preserve minimal evidence without creating additional copies.
+4. Assess the data, impact severity, and affected individuals.
+5. Determine notification obligations and incident handling per law/contracts.
+6. Remediate verification, file labeling, permissions, review, and channels.
+7. Conduct a post-mortem to reduce recurrence risk.
 
-Quy trình thực hiện quyền phải **bảo vệ người yêu cầu**, chứ không tạo một đường lộ dữ liệu mới.
+The rights execution workflow must **protect the requester**, not create a new data breach vector.
 
-## 29. Đánh giá tác động quyền riêng tư của hệ thống DSAR
+## 29. Privacy Impact Assessment of the DSAR System
 
-**PIA** hoặc **DPIA** có thể cần được sàng lọc khi thiết kế hệ thống quyền truy cập có quy mô lớn, tự động liên kết dữ liệu nhiều nguồn, có dữ liệu nhạy cảm, xử lý trẻ em hoặc tạo rủi ro đáng kể.
+A **PIA** or **DPIA** may need screening when designing an access-rights system that operates at large scale, automatically links data across many sources, handles sensitive data, processes children's data, or creates significant risk.
 
-### 29.1. Vì sao một hệ thống thực hiện quyền cũng có rủi ro?
+### 29.1. Why Does a Rights Fulfillment System Carry Risk?
 
-Hệ thống DSAR có thể được thiết kế như một công cụ tập trung dữ liệu từ hàng chục nguồn về một bộ hồ sơ cá nhân. Nó giúp thực hiện quyền nhưng cũng có thể tạo khả năng **theo dõi và tập hợp thông tin** vượt quá nhu cầu nếu không có giới hạn.
+A DSAR system may be built as a tool aggregating data from dozens of sources into one personal dossier. It enables rights execution yet can also create **surveillance and aggregation capabilities** exceeding need if left unconstrained.
 
-| Hoạt động | Rủi ro đối với cá nhân | Biện pháp giảm thiểu |
+| Activity | Risk to individuals | Mitigation measures |
 | --- | --- | --- |
-| Hợp nhất nhiều ID tự động | Gộp nhầm hồ sơ, lộ dữ liệu của người khác | Độ tin cậy liên kết, kiểm tra trường hợp mơ hồ |
-| Truy vấn tập trung không hạn chế | Nhân viên xem dữ liệu ngoài case | Least privilege, case ID, audit và review |
-| Lưu bộ export tập trung dài hạn | Tăng thiệt hại khi lộ dữ liệu | Tệp tạm có TTL, mã hóa, xóa theo lịch |
-| Xác minh bằng giấy tờ quá mức | Thu thêm dữ liệu định danh rất nhạy cảm | Xác minh tương xứng, không giữ bản sao thừa |
-| Export không redaction | Lộ dữ liệu người khác | Review và quy tắc che theo luật |
-| Trả kết quả qua link công khai | Truy cập trái phép dữ liệu cá nhân | Link có xác thực, hết hạn và kiểm tra người nhận |
-| Processor không có kiểm soát DSAR | Yêu cầu bị bỏ sót, dữ liệu bị chuyển nhiều nơi | Hợp đồng, API, vai trò và kênh an toàn |
-| Hệ thống tự động từ chối vì lỗi tìm kiếm | Người dùng bị cản quyền | Theo dõi lỗi, xem xét con người và giải trình |
+| Automated multi-ID merging | Wrongly merging profiles, leaking others' data | Linkage confidence thresholds, manual check on ambiguous cases |
+| Unrestricted centralized querying | Staff viewing data outside cases | Least privilege, case ID binding, audit, and review |
+| Long-term storage of central exports | Increased damage if data leaks | Temp files with TTL, encryption, scheduled deletion |
+| Excessive document verification | Collecting highly sensitive ID data | Proportionate verification, no redundant copies retained |
+| Unredacted exports | Leaking others' data | Review and legal redaction rules |
+| Delivering results via public links | Unauthorized access to personal data | Authenticated, expiring links with recipient checks |
+| Processors lacking DSAR controls | Missed requests, data scattered widely | Contracts, APIs, roles, and secure channels |
+| Automated rejection due to search errors | Users blocked from exercising rights | Error monitoring, human review, and accountability |
 
-PIA/DPIA không chỉ chấm điểm “cao/trung bình/thấp”: cần mô tả **mục đích, loại dữ liệu, hệ thống, người có quyền, rủi ro cho cá nhân, biện pháp, rủi ro còn lại và người phê duyệt** theo luật/quy trình.
+A PIA/DPIA is not merely scoring "high/medium/low": it must describe **purposes, data categories, systems, authorized persons, risks to individuals, safeguards, residual risk, and approvers** per law/process.
 
-## 30. Đo hiệu quả chương trình quyền truy cập
+## 30. Measuring Effectiveness of an Access Rights Program
 
-Nên đo cả **tuân thủ quy trình** và **chất lượng kết quả**, không chỉ đếm số ticket đóng.
+Measure both **workflow compliance** and **outcome quality**, not just closed ticket counts.
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| Tỷ lệ phản hồi đúng hạn | Có đáp ứng mốc luật/quy trình cho từng phạm vi không? |
-| Tỷ lệ xác minh thành công | Người hợp lệ có dễ thực hiện quyền nhưng vẫn an toàn? |
-| Độ bao phủ hệ thống | Các nguồn có dữ liệu cá nhân đã có adapter/quy trình tìm chưa? |
-| Số yêu cầu phát hiện thiếu nguồn | Inventory có bỏ quên vendor, log, warehouse hoặc AI không? |
-| Tỷ lệ gói cần sửa vì dữ liệu người khác | Bộ lọc/redaction có chính xác không? |
-| Tỷ lệ lỗi nhà cung cấp | Processor có hỗ trợ trong thời hạn phù hợp không? |
-| Mức hiểu của người nhận | Họ có hiểu trường, nhãn suy luận, nguồn và quyền không? |
-| Số sự cố gửi nhầm | Quy trình delivery có an toàn không? |
-| Thời gian tồn tại file tạm | Có dọn dẹp theo chính sách không? |
-| Yêu cầu lặp do trả lời chưa đủ | Có thể cải thiện giải nghĩa và cấu trúc phản hồi? |
+| On-time response rate | Are statutory/process milestones met for each scope? |
+| Verification success rate | Can valid requesters easily exercise rights while staying secure? |
+| System coverage | Do sources with personal data have adapters/search workflows? |
+| Requests uncovering missing sources | Did the inventory miss vendors, logs, warehouses, or AI? |
+| Packages needing correction for others' data | Are filters/redaction accurate? |
+| Vendor error rate | Do processors assist within appropriate timeframes? |
+| Recipient comprehension | Do users understand fields, inferred labels, sources, and rights? |
+| Misdelivery incidents | Is the delivery process secure? |
+| Temp file lifetime | Are temp files cleaned up per policy? |
+| Repeat requests due to incomplete answers | Can explanations and response structure be improved? |
 
-Không thu thêm hồ sơ hành vi nhạy cảm chỉ để đo các chỉ số này. Ưu tiên báo cáo **tổng hợp theo loại yêu cầu và hệ thống**, chỉ truy cập case cụ thể khi cần điều tra.
+Do not collect additional sensitive behavioral profiles solely to measure these metrics. Prefer **aggregated reporting by request type and system**, accessing specific cases only when investigation is required.
 
-## 31. Checklist triển khai và kiểm thử
+## 31. Implementation and Testing Checklist
 
-### A. Quy trình, quyền và luật
+### A. Workflows, Rights, and Law
 
-- [ ] Có kênh tiếp nhận yêu cầu rõ, dễ tìm và có owner.
-- [ ] Có quy trình nhận biết yêu cầu dù người dùng không viết đúng từ “DSAR”.
-- [ ] Đã xác định luật áp dụng, phạm vi quyền, thời hạn và ngoại lệ.
-- [ ] Xác minh danh tính/người đại diện theo mức tương xứng.
-- [ ] Có cơ chế yêu cầu làm rõ phù hợp, không tự thu hẹp quyền.
-- [ ] Có phương án xử lý yêu cầu lặp, từ chối hoặc phí theo điều kiện luật.
-- [ ] Có quy trình phản hồi nếu không tìm thấy dữ liệu hoặc áp dụng giới hạn.
+- [ ] Clear, easy-to-find intake channel with an assigned owner.
+- [ ] Process to recognize requests even when users do not use the exact term "DSAR".
+- [ ] Identified applicable law, scope of rights, deadlines, and exceptions.
+- [ ] Identity/representative verification proportionate to risk.
+- [ ] Mechanism for appropriate clarification requests without arbitrarily narrowing rights.
+- [ ] Handling procedures for repetitive requests, refusals, or fees under legal conditions.
+- [ ] Response workflow when no data is found or limitations apply.
 
-### B. Dữ liệu và bên nhận
+### B. Data and Recipients
 
-- [ ] Data inventory có owner, nhóm dữ liệu, mục đích, nguồn, bên nhận và retention.
-- [ ] Cơ chế tra cứu bao gồm email cũ/ID liên kết đáng tin khi cần.
-- [ ] CSDL, ticket, file, analytics, AI/profiling và log được đánh giá.
-- [ ] Có quy trình cho dữ liệu phi cấu trúc và dữ liệu người khác.
-- [ ] Processor/subprocessor và controller độc lập được phân vai phù hợp.
-- [ ] Xác định nơi lưu/truy cập xuyên biên giới và biện pháp liên quan khi áp dụng.
-- [ ] Có quy trình xem xét archive/backup theo luật và khả năng thực tế.
+- [ ] Data inventory includes owners, data categories, purposes, sources, recipients, and retention.
+- [ ] Lookup mechanisms include old emails / reliably linked IDs where needed.
+- [ ] Databases, tickets, files, analytics, AI/profiling, and logs assessed.
+- [ ] Workflows exist for unstructured data and others' data.
+- [ ] Processors/subprocessors and independent controllers have clear role assignments.
+- [ ] Cross-border storage/access locations and related safeguards identified where applicable.
+- [ ] Archive/backup review workflows align with law and practical feasibility.
 
-### C. Bảo vệ và phản hồi
+### C. Protection and Response
 
-- [ ] Người truy xuất chỉ có quyền tối thiểu theo case.
-- [ ] Không lưu tràn lan dữ liệu người dùng trong log của công cụ DSAR.
-- [ ] Gói phản hồi có phần giải thích và dữ liệu cá nhân thực tế phù hợp.
-- [ ] Các trường/mã khó hiểu có chú giải chính xác.
-- [ ] Đã rà soát quyền người khác, bí mật hợp lệ và ngoại lệ cụ thể.
-- [ ] Có kiểm tra người nhận, kênh bảo mật và thời hạn link.
-- [ ] Có thời hạn xóa file tạm và chứng cứ phản hồi tối thiểu.
-- [ ] Không hứa xóa/chỉnh sửa ngay chỉ vì người dùng đang yêu cầu truy cập.
+- [ ] Retrievers hold least-privilege permissions scoped per case.
+- [ ] User data is not dumped broadly into DSAR tool logs.
+- [ ] Response packages contain explanations and appropriate actual personal data.
+- [ ] Obscure fields/codes have accurate glossaries.
+- [ ] Reviewed rights of others, legitimate secrets, and specific exceptions.
+- [ ] Recipient checks, secure channels, and link expiration enforced.
+- [ ] Deletion deadlines set for temporary files and minimal response evidence.
+- [ ] Do not promise immediate deletion/rectification merely because a user requested access.
 
-### D. Duy trì và cải tiến
+### D. Maintenance and Improvement
 
-- [ ] Đã kiểm thử tình huống nhiều thiết bị, đổi email, người đại diện.
-- [ ] Đã kiểm thử hỗn hợp dữ liệu có cấu trúc và phi cấu trúc.
-- [ ] Đã kiểm thử vendor không phản hồi và nguồn không truy vấn được.
-- [ ] Đã kiểm thử trường hợp dữ liệu của hai người bị gộp nhầm.
-- [ ] Có quy trình đánh giá lại khi thêm SDK, AI, kho mới hoặc đổi retention.
-- [ ] Đã sàng lọc PIA/DPIA khi hệ thống tập hợp dữ liệu rủi ro cao.
-- [ ] Có đo độ đầy đủ, đúng hạn, an toàn và mức hiểu của người dùng.
+- [ ] Tested scenarios with multiple devices, email changes, and representatives.
+- [ ] Tested mixes of structured and unstructured data.
+- [ ] Tested unresponsive vendors and unqueryable sources.
+- [ ] Tested cases where two individuals' data was mistakenly merged.
+- [ ] Re-evaluation workflow when adding new SDKs, AI, stores, or changing retention.
+- [ ] Screened for PIA/DPIA when systems aggregate high-risk data.
+- [ ] Measured completeness, timeliness, security, and user comprehension.
 
-## 32. Những hiểu lầm thường gặp
+## 32. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Người dùng có quyền truy cập nên phải được quyền SQL vào database.” | Quyền truy cập dữ liệu cá nhân không phải quyền admin hệ thống. |
-| “Trang hồ sơ đã hiển thị hết dữ liệu.” | Có thể còn CRM, ticket, log, analytics, AI và bên xử lý. |
-| “Tải một file privacy policy là đủ.” | Quyền truy cập còn liên quan đến dữ liệu cá nhân cụ thể đang xử lý. |
-| “Dữ liệu suy luận không phải dữ liệu cá nhân vì không do người dùng nhập.” | Nhãn/điểm liên quan người xác định có thể là dữ liệu cá nhân. |
-| “Mọi raw log phải gửi toàn bộ nguyên văn.” | Phải xét dữ liệu cá nhân, phạm vi quyền, quyền người khác và ngoại lệ. |
-| “Trong tài liệu có dữ liệu người khác thì từ chối tất cả.” | Cần đánh giá cách cung cấp phần dữ liệu liên quan mà vẫn bảo vệ người khác. |
-| “Dữ liệu đặt ở nhà cung cấp nên controller không cần tìm.” | Phải xem vai trò/trách nhiệm, hợp đồng và luồng hỗ trợ thực hiện quyền. |
-| “Yêu cầu truy cập luôn bằng quyền di chuyển dữ liệu.” | Điều 15 và Điều 20 GDPR có phạm vi/điều kiện khác nhau. |
-| “Yêu cầu quá rộng thì người dùng phải tự biết tên bảng.” | Cần xử lý phạm vi hợp lý, làm rõ khi phù hợp mà không tạo rào cản vô lý. |
-| “Cứ có nghi ngờ thì đòi giấy tờ định danh cho mọi trường hợp.” | Xác minh dựa trên nghi ngờ hợp lý và mức cần thiết; không thu dữ liệu thừa. |
-| “Đã mã hóa hoặc pseudonymize là không còn dữ liệu cá nhân.” | Khả năng liên kết/nhận dạng phải xem theo bối cảnh. |
-| “Có yêu cầu lần hai là được thu phí.” | Phí/ngoại lệ phải đáp ứng điều kiện theo luật; GDPR có quy định riêng. |
-| “Backup luôn ngoài phạm vi quyền.” | Cần đánh giá nghĩa vụ, khả năng truy xuất và ngoại lệ hợp lệ. |
-| “Chỉ cần gửi ZIP qua email là đã xong.” | Cần đúng người, an toàn, đầy đủ và dễ hiểu. |
-| “Không tìm được dữ liệu nghĩa là không tồn tại.” | Cần kiểm tra hạn chế tìm kiếm và các nguồn chưa được lập bản đồ. |
-| “Quyền truy cập đồng nghĩa dữ liệu phải được xóa.” | Đây là quyền khác với yêu cầu xóa, có điều kiện riêng. |
-| “Thông tin nội bộ là bí mật nên khỏi cung cấp gì.” | Phải xem phạm vi dữ liệu cá nhân và những giới hạn luật định, không từ chối máy móc. |
-| “Có thể giữ file DSAR vĩnh viễn để chứng minh.” | Bộ export chứa nhiều dữ liệu cá nhân, cần giới hạn lưu giữ và quyền. |
+| "Users have a right of access so they must get SQL access to the database." | The right of access to personal data is not system admin access. |
+| "The profile page already displays all data." | CRM, tickets, logs, analytics, AI, and processors may also exist. |
+| "Downloading a privacy policy file is enough." | Access rights also cover specific personal data being processed. |
+| "Inferred data is not personal data because the user did not enter it." | Labels/scores linked to an identifiable person can be personal data. |
+| "All raw logs must be sent verbatim in full." | Must assess personal data, scope of right, rights of others, and exceptions. |
+| "If a document contains others' data, refuse everything." | Assess how to provide relevant data while still protecting others. |
+| "Data sits with a vendor so the controller need not look for it." | Assess roles/responsibilities, contracts, and rights-assistance flows. |
+| "An access request always equals data portability." | GDPR Article 15 and Article 20 have different scopes/conditions. |
+| "If a request is too broad, the user must know table names." | Handle reasonable scope, clarify appropriately without creating unreasonable barriers. |
+| "Whenever in doubt, demand ID documents in all cases." | Verification relies on reasonable doubt and necessity; do not collect excessive data. |
+| "Encrypted or pseudonymized data is no longer personal data." | Linkability/identifiability must be evaluated in context. |
+| "Any second request allows charging a fee." | Fees/exceptions must meet statutory conditions; GDPR sets specific rules. |
+| "Backups are always outside the scope of rights." | Assess obligations, retrievability, and valid exceptions. |
+| "Just emailing a ZIP file completes the task." | Must reach the right person, securely, completely, and understandably. |
+| "Not finding data means it does not exist." | Check search limitations and unmapped sources. |
+| "The right of access means data must be deleted." | This is distinct from an erasure request, with separate conditions. |
+| "Internal info is confidential so nothing needs to be provided." | Check personal data scope and statutory limits, do not refuse mechanically. |
+| "DSAR files can be kept forever as proof." | Exports hold substantial personal data; restrict retention and access. |
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-Check Questions
 
-**Câu 1.** Người học hỏi “Có dữ liệu nào về tôi?”, đội hỗ trợ gửi ảnh chụp trang hồ sơ. Có đủ chưa?
+**Question 1.** A learner asks "What data do you have about me?", and support sends a profile page screenshot. Is that sufficient?
 
-**Gợi ý:** Không mặc định. Cần xem các tập dữ liệu cá nhân khác, thông tin xử lý và phạm vi luật; trang hồ sơ chỉ là một nguồn.
+**Hint:** Not by default. Check other personal datasets, processing info, and legal scope; the profile page is just one source.
 
-**Câu 2.** Quyền truy cập khác gì quyền di chuyển dữ liệu?
+**Question 2.** How does the right of access differ from data portability?
 
-**Gợi ý:** Quyền truy cập gồm xác nhận xử lý, dữ liệu cá nhân và thông tin liên quan theo phạm vi Điều 15; portability Điều 20 có điều kiện và tập dữ liệu riêng.
+**Hint:** The right of access includes confirmation of processing, personal data, and related information under Article 15 scope; Article 20 portability has distinct conditions and datasets.
 
-**Câu 3.** GDPR Điều 15 quy định những loại thông tin nào ngoài bản sao dữ liệu?
+**Question 3.** What types of information does GDPR Article 15 specify beyond a copy of data?
 
-**Gợi ý:** Mục đích, nhóm dữ liệu, người nhận, retention, quyền khác, khiếu nại, nguồn dữ liệu và một số thông tin quyết định tự động khi áp dụng.
+**Hint:** Purposes, data categories, recipients, retention, other rights, complaints, data sources, and certain automated decision-making info where applicable.
 
-**Câu 4.** Người học yêu cầu truy cập qua một email chưa xác minh. Có nên gửi ngay toàn bộ kết quả tới email đó?
+**Question 4.** A learner requests access via an unverified email. Should the full results be sent to that email immediately?
 
-**Gợi ý:** Không. Cần xác minh danh tính thích hợp; rủi ro gửi nhầm có thể rất lớn. Nhưng cũng không yêu cầu giấy tờ thừa nếu có phương án an toàn hơn.
+**Hint:** No. Appropriate identity verification is needed; misdelivery risk can be severe. Yet do not demand excessive documents if a safer option exists.
 
-**Câu 5.** Một báo cáo đánh giá có dữ liệu của người học A và B. Có thể từ chối toàn bộ yêu cầu của A không?
+**Question 5.** An assessment report contains data of learners A and B. Can A's entire request be refused?
 
-**Gợi ý:** Không tự động. Xem phần dữ liệu liên quan A, khả năng trích xuất/che thông tin B, quyền người khác và ngoại lệ hợp lệ.
+**Hint:** Not automatically. Check data concerning A, feasibility of extracting/redacting B's info, rights of others, and valid exceptions.
 
-**Câu 6.** Theo GDPR Điều 12(3), thời hạn mặc định và điều kiện gia hạn là gì?
+**Question 6.** Under GDPR Article 12(3), what are the default deadline and extension conditions?
 
-**Gợi ý:** Không chậm trễ không cần thiết và trong một tháng từ khi nhận; có thể gia hạn tối đa hai tháng khi cần do phức tạp/số lượng, thông báo trong tháng đầu kèm lý do.
+**Hint:** Without undue delay and within one month of receipt; extendable by up to two months where necessary due to complexity/number, with notice and reasons given within the first month.
 
-**Câu 7.** Một điểm AI dự báo nguy cơ bỏ học có phải không cần xem khi DSAR vì nó “do máy tự tạo”?
+**Question 7.** Should an AI dropout risk score be ignored during a DSAR because it was "machine-generated"?
 
-**Gợi ý:** Không. Điểm suy luận liên quan cá nhân có thể là dữ liệu cá nhân và những nghĩa vụ về profiling/quyết định tự động có thể liên quan.
+**Hint:** No. Inferred scores relating to an individual can be personal data, and profiling/automated decision obligations may apply.
 
-**Câu 8.** Hệ thống có dữ liệu trong log nhưng không có user ID trực tiếp. Cần làm gì?
+**Question 8.** The system has data in logs without a direct user ID. What should be done?
 
-**Gợi ý:** Xem định danh liên kết được, data mapping, dữ liệu thực tế, quyền và ngoại lệ; không kết luận tự động rằng log không liên quan.
+**Hint:** Check linkable identifiers, data mapping, actual data, rights, and exceptions; do not automatically conclude logs are irrelevant.
 
-**Câu 9.** Có nên giữ toàn bộ file DSAR xuất ra trong nhiều năm để “làm bằng chứng”?
+**Question 9.** Should full exported DSAR files be kept for years "as evidence"?
 
-**Gợi ý:** Không mặc định. Chỉ lưu chứng cứ cần thiết với căn cứ, quyền và lịch lưu phù hợp; bộ export tạm cần được quản lý chặt.
+**Hint:** Not by default. Retain only necessary evidence with an appropriate legal basis, permissions, and retention schedule; temporary exports must be tightly managed.
 
-**Câu 10.** Nhà cung cấp nói không có nút export dữ liệu của người dùng. Controller có thể từ chối ngay không?
+**Question 10.** A vendor says it has no export button for user data. Can the controller refuse immediately?
 
-**Gợi ý:** Không tự động. Cần xem nghĩa vụ, hợp đồng, khả năng kỹ thuật, phương án thay thế và ngoại lệ thật; lỗ hổng nhà cung cấp là vấn đề cần khắc phục.
+**Hint:** Not automatically. Check obligations, contracts, technical capabilities, alternatives, and genuine exceptions; vendor gaps are issues to remediate.
 
-**Câu 11.** Nếu người học yêu cầu sửa một điểm sai trong bộ dữ liệu nhận được, đây chỉ còn là yêu cầu truy cập không?
+**Question 11.** If a learner requests fixing an error found in the received dataset, is this still only an access request?
 
-**Gợi ý:** Yêu cầu mới có thể liên quan quyền chỉnh sửa; cần quy trình phân loại và thực hiện quyền tương ứng theo luật.
+**Hint:** The new request may involve the right to rectification; have a workflow to classify and execute the corresponding right under law.
 
-**Câu 12.** Tại sao gửi file đúng email nhưng qua link công khai không hết hạn vẫn rủi ro?
+**Question 12.** Why is sending a file to the right email via a non-expiring public link still risky?
 
-**Gợi ý:** Link có thể bị chuyển tiếp hoặc lộ, cho phép truy cập trái phép. Cần kênh và quyền tải phù hợp với mức nhạy cảm.
+**Hint:** The link can be forwarded or leaked, enabling unauthorized access. Channel and download permissions must match sensitivity.
 
-## 34. Bài tập tình huống tổng hợp
+## 34. Comprehensive Case Study Exercise
 
-**Đề bài:** Nền tảng học trực tuyến **OpenStudy** có tài khoản, tiến độ, điểm bài tập, CRM, analytics, một mô hình dự báo rủi ro bỏ học, ticket hỗ trợ, log đăng nhập, email provider và kho backup. Người học A thay email hai lần, đã dùng hai thiết bị và từng học chung nhóm với người học B. A gửi:
+**Prompt:** The online learning platform **OpenStudy** has accounts, progress, assignment scores, CRM, analytics, a dropout risk prediction model, support tickets, login logs, an email provider, and backup stores. Learner A changed emails twice, used two devices, and previously did group work with learner B. A writes:
 
-> “Hãy cho tôi bản sao dữ liệu về tôi, giải thích vì sao hệ thống cho rằng tôi có nguy cơ bỏ học, các bên đã nhận dữ liệu của tôi và thời gian lưu giữ. Tôi cũng muốn biết thông tin về bạn học B có xuất hiện trong bài nhóm không.”
+> "Please give me a copy of my data, explain why the system considers me at risk of dropping out, which parties have received my data, and retention durations. I also want to know whether classmate B's information appears in the group assignment."
 
-Một nhân viên định chạy script nối email mới với mọi bảng rồi gửi ZIP qua một đường link tải công khai. Nhà cung cấp analytics nói chỉ xuất dữ liệu theo device ID; dữ liệu từ thiết bị cũ chưa được ánh xạ rõ.
+An employee plans to run a script joining the new email across all tables and send a ZIP via a public download link. The analytics vendor says it can only export by device ID; data from the old device is not clearly mapped.
 
-### Yêu cầu thực hiện
+### Tasks
 
-1. **Tiếp nhận:** xác định yêu cầu gồm những phần nào thuộc quyền truy cập và phần nào cần đánh giá quyền của người khác.
-2. **Pháp lý:** lấy GDPR Điều 12/15 làm ví dụ, nêu thông tin và thời hạn cần xem; đối chiếu luật áp dụng thực tế.
-3. **Xác minh:** thiết kế cách xác thực A và kiểm tra email cũ/mới mà không yêu cầu thừa dữ liệu.
-4. **Identity resolution:** xử lý hai thiết bị, hai email cũ và việc dễ nhầm người.
-5. **Inventory:** lập danh sách hệ thống nội bộ và bên nhận cần đánh giá.
-6. **Dữ liệu AI:** xem nhãn dự báo, nguồn, mục đích, tác động và thông tin về logic khi nghĩa vụ áp dụng.
-7. **Dữ liệu người khác:** quyết định cách bảo vệ B trong tài liệu nhóm mà vẫn thực hiện đúng quyền của A.
-8. **Log/backup:** nêu cách đánh giá phạm vi, tìm kiếm, giới hạn kỹ thuật và ngoại lệ hợp lệ.
-9. **Processor:** yêu cầu nhà cung cấp analytics/email hỗ trợ thế nào; xử lý nếu device ID chưa liên kết đủ chắc.
-10. **Cung cấp:** chọn kênh an toàn, định dạng có chú giải và bước kiểm tra người nhận.
-11. **Hậu kiểm:** quy định xử lý file tạm, bằng chứng, thời hạn và cải tiến các adapter.
-12. **Đánh giá tác động:** nêu ít nhất ba rủi ro nếu tập trung dữ liệu mọi hệ thống vào một công cụ DSAR.
-13. **Kiểm thử:** đề xuất các case gửi nhầm người, ID không khớp, dữ liệu B lẫn vào A, vendor không phản hồi, backup restore và gói dữ liệu thiếu AI.
+1. **Intake:** identify which parts of the request belong to the right of access and which require assessing others' rights.
+2. **Legal:** using GDPR Articles 12/15 as an example, state the required info and deadlines to review; cross-check actual applicable law.
+3. **Verification:** design a way to authenticate A and verify old/new emails without requesting excessive data.
+4. **Identity resolution:** handle two devices, two old emails, and the risk of misidentifying individuals.
+5. **Inventory:** list internal systems and recipients requiring assessment.
+6. **AI data:** examine the predictive label, sources, purposes, impact, and logic info where obligations apply.
+7. **Others' data:** decide how to protect B in the group document while fulfilling A's rights properly.
+8. **Logs/backups:** explain how to assess scope, search, technical limits, and valid exceptions.
+9. **Processors:** how to request assistance from analytics/email vendors; how to handle unreliably linked device IDs.
+10. **Delivery:** choose a secure channel, format with glossaries, and recipient check steps.
+11. **Post-check:** specify temporary file cleanup, evidence, retention, and adapter improvements.
+12. **Impact assessment:** list at least three risks of centralizing data from all systems into one DSAR tool.
+13. **Testing:** propose test cases for misdelivery, ID mismatch, B's data leaking into A's package, unresponsive vendor, backup restore, and package missing AI data.
 
-### Tiêu chí đạt
+### Passing Criteria
 
-Bài làm phải cho thấy **bản đồ dữ liệu đủ rộng nhưng giới hạn đúng cá nhân**, xác minh an toàn và tương xứng, xử lý dữ liệu suy luận và dữ liệu người khác có cơ sở, lập được phản hồi dễ hiểu, cung cấp qua kênh an toàn, phối hợp với các bên xử lý và có chứng cứ. Không giải bài bằng cách trao quyền truy vấn database trực tiếp cho người học hoặc bằng cách gửi toàn bộ file thô qua link công khai.
+The solution must demonstrate a **broad data map properly scoped to the individual**, secure and proportionate verification, grounded handling of inferred data and others' data, an understandable response, secure delivery, processor coordination, and evidence. Do not solve the exercise by granting direct database query access to the learner or sending raw files over a public link.
 
-## 35. Ghi nhớ
+## 35. Key Takeaways
 
-**Quyền truy cập dữ liệu cá nhân** giúp cá nhân biết dữ liệu nào về mình đang được xử lý và hiểu các hoạt động xử lý liên quan. Đây là quyền về **thông tin và dữ liệu cá nhân**, không phải quyền truy cập hạ tầng kỹ thuật.
+**The right of access to personal data** enables individuals to know what data about them is processed and understand related processing activities. It is a right concerning **information and personal data**, not technical infrastructure access.
 
-Một hệ thống thực hiện quyền hiệu quả cần kết hợp **căn cứ và thời hạn pháp lý, xác minh danh tính tương xứng, data inventory, khả năng truy tìm đa nguồn, phối hợp processor, bảo vệ dữ liệu người khác, phản hồi rõ ràng và cung cấp an toàn**. Privacy by Design giúp xây khả năng này ngay từ kiến trúc, giảm dữ liệu dư và kiểm soát bản sao tạm; đánh giá tác động và kiểm thử giúp tránh biến một quy trình thực hiện quyền thành nguồn rủi ro mới. Mục tiêu cuối cùng là **cho người dùng cái nhìn trung thực, hữu ích và an toàn về dữ liệu của chính mình, với trách nhiệm giải trình có thể kiểm chứng**.
+An effective rights-execution system combines **legal bases and deadlines, proportionate identity verification, data inventory, multi-source discovery, processor coordination, protection of others' data, clear responses, and secure delivery**. Privacy by Design builds this capability from the architecture up, reducing redundant data and controlling temporary copies; impact assessments and testing prevent turning a rights workflow into a new source of risk. The ultimate goal is to **give users a truthful, useful, and safe view of their own data, with verifiable accountability**.

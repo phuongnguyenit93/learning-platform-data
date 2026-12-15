@@ -1,38 +1,38 @@
-# HTTP và HTTPS: giao tiếp Web và bảo vệ dữ liệu trên mạng
+# HTTP and HTTPS: Web Communication and Protecting Network Data
 
-HTTP (Hypertext Transfer Protocol) là giao thức ứng dụng dùng để trao đổi yêu cầu và phản hồi giữa client (trình duyệt, ứng dụng di động, dịch vụ gọi API) với server. HTTPS là HTTP được truyền qua một kết nối có bảo vệ bằng TLS (Transport Layer Security). Hai giao thức xuất hiện trong gần như mọi hoạt động Web, API, đăng nhập và quản trị hệ thống. Đối với **an ninh mạng**, hiểu HTTP/HTTPS giúp phân tích lưu lượng, nhận diện nguy cơ nghe lén hoặc giả mạo máy chủ, thiết kế điểm kết thúc TLS và cấu hình lớp phòng vệ thích hợp.
+HTTP (Hypertext Transfer Protocol) is the application protocol used to exchange requests and responses between clients (browsers, mobile apps, API callers) and servers. HTTPS is HTTP transmitted over a connection secured by TLS (Transport Layer Security). Both protocols appear in nearly every Web, API, login, and system administration workflow. For **network security**, understanding HTTP/HTTPS helps analyze traffic, spot eavesdropping or server-spoofing risks, design TLS termination points, and configure appropriate defensive layers.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Đặt HTTP, HTTPS, TLS, TCP, UDP, QUIC và IP vào đúng vị trí trong mô hình OSI và ngăn xếp TCP/IP.
-2. Đọc một HTTP request/response, giải thích ý nghĩa method, URL, header, body và mã trạng thái.
-3. Mô tả các bước kết nối HTTPS, cách chứng chỉ số xác thực máy chủ và phạm vi bảo vệ của TLS.
-4. Phân biệt HTTP/1.1, HTTP/2 và HTTP/3, đặc biệt là giao thức vận chuyển bên dưới.
-5. Chọn các biện pháp bảo vệ cookie, session, HTTP header, reverse proxy và kiểm tra lưu lượng khi xử lý sự cố.
+1. Place HTTP, HTTPS, TLS, TCP, UDP, QUIC, and IP accurately in the OSI model and TCP/IP stack.
+2. Read an HTTP request/response and explain method, URL, headers, body, and status codes.
+3. Describe HTTPS connection steps, how digital certificates authenticate servers, and the protection scope of TLS.
+4. Distinguish HTTP/1.1, HTTP/2, and HTTP/3, especially their underlying transport protocols.
+5. Select protections for cookies, sessions, HTTP headers, reverse proxies, and traffic inspection during troubleshooting.
 
-## 2. HTTP nằm ở đâu trong mô hình OSI?
+## 2. Where Does HTTP Sit in the OSI Model?
 
-HTTP là giao thức ở **tầng ứng dụng (Application, tầng 7)** của OSI. Trong ngăn xếp TCP/IP, HTTP thuộc tầng ứng dụng; bên dưới là các thành phần vận chuyển và mạng.
+HTTP is an **Application Layer (Layer 7)** protocol in the OSI model. In the TCP/IP stack, HTTP belongs to the application layer, supported underneath by transport and network components.
 
-| Thành phần | Vai trò | Liên hệ với HTTP/HTTPS |
+| Component | Role | Relationship to HTTP/HTTPS |
 | --- | --- | --- |
-| Tầng ứng dụng OSI / TCP/IP | Quy tắc trao đổi dữ liệu giữa các chương trình | HTTP quy định request, response, method, header, status và ngữ nghĩa tài nguyên |
-| TLS | Mã hóa, bảo đảm toàn vẹn và xác thực đầu cuối kết nối | HTTPS sử dụng TLS để bảo vệ dữ liệu HTTP; TLS không khớp cứng với một tầng OSI duy nhất |
-| TCP (tầng vận chuyển) | Truyền byte đáng tin cậy, có thứ tự | HTTP/1.1 và HTTP/2 thông dụng chạy trên TCP |
-| QUIC trên UDP (tầng vận chuyển) | Kết nối bảo mật và nhiều luồng truyền độc lập | HTTP/3 dùng QUIC; TLS 1.3 được tích hợp vào quá trình thiết lập QUIC |
-| IP (tầng mạng) | Định địa chỉ và định tuyến gói tin | Chuyển gói giữa client, router, firewall và server |
-| Ethernet/Wi-Fi (tầng liên kết) | Truyền frame trên liên kết cục bộ | Mang các gói IP qua mạng có dây hoặc không dây |
+| OSI / TCP/IP Application Layer | Rules for program-to-program data exchange | HTTP defines requests, responses, methods, headers, statuses, and resource semantics |
+| TLS | Encryption, integrity, and endpoint authentication | HTTPS uses TLS to protect HTTP data; TLS does not map rigidly to a single OSI layer |
+| TCP (Transport Layer) | Reliable, ordered byte delivery | Common HTTP/1.1 and HTTP/2 run over TCP |
+| QUIC over UDP (Transport Layer) | Secure connection and independent multiplexed streams | HTTP/3 uses QUIC; TLS 1.3 is integrated into QUIC connection setup |
+| IP (Network Layer) | Packet addressing and routing | Delivers packets across clients, routers, firewalls, and servers |
+| Ethernet/Wi-Fi (Data Link Layer) | Frame delivery on local links | Carries IP packets over wired or wireless networks |
 
-Minh họa các ngăn xếp thường gặp:
+Illustrating common stacks:
 
 ~~~text
-HTTP/1.1 và HTTP/2                  HTTP/3
+HTTP/1.1 and HTTP/2                 HTTP/3
 ┌─────────────────────┐             ┌─────────────────────┐
 │ HTTP                │             │ HTTP                │
 ├─────────────────────┤             ├─────────────────────┤
-│ TLS (khi dùng HTTPS)│             │ QUIC + TLS 1.3      │
+│ TLS (when HTTPS)    │             │ QUIC + TLS 1.3      │
 ├─────────────────────┤             ├─────────────────────┤
 │ TCP                 │             │ UDP                 │
 ├─────────────────────┤             ├─────────────────────┤
@@ -40,15 +40,15 @@ HTTP/1.1 và HTTP/2                  HTTP/3
 └─────────────────────┘             └─────────────────────┘
 ~~~
 
-**Phân biệt với DNS:** DNS giúp tìm địa chỉ IP tương ứng với tên miền trước khi kết nối, nhưng DNS là một giao thức khác HTTP. Truy vấn DNS truyền thống có thể lộ tên miền; DNS over HTTPS (DoH) hoặc DNS over TLS (DoT) là các cơ chế bảo vệ riêng.
+**Distinction from DNS:** DNS resolves domain names to IP addresses prior to connection, but DNS is a separate protocol from HTTP. Traditional DNS queries can leak domain names; DNS over HTTPS (DoH) or DNS over TLS (DoT) are separate protection mechanisms.
 
-## 3. HTTP hoạt động như thế nào?
+## 3. How Does HTTP Work?
 
-### 3.1. Mô hình request–response
+### 3.1. Request–Response Model
 
-Client tạo một yêu cầu chỉ rõ hành động muốn làm với tài nguyên, chẳng hạn đọc danh sách sản phẩm, tải ảnh hoặc gửi biểu mẫu. Server xử lý và trả một phản hồi kèm mã trạng thái và có thể có nội dung.
+A client builds a request specifying the action to perform on a resource—such as listing products, fetching an image, or submitting a form. The server processes it and returns a response with a status code and optional body.
 
-Ví dụ dạng văn bản của **HTTP/1.1**:
+Text-based **HTTP/1.1** example:
 
 ~~~http
 GET /api/products?page=2 HTTP/1.1
@@ -66,165 +66,165 @@ Cache-Control: public, max-age=60
 {"items":[{"id":101,"name":"Router"}],"page":2}
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **Method GET** yêu cầu lấy biểu diễn của tài nguyên.
-- **Path /api/products** xác định tài nguyên trên server; **query page=2** bổ sung tham số.
-- **Host** chỉ tên máy chủ đích, quan trọng khi nhiều website dùng chung địa chỉ IP.
-- **Accept** cho biết client muốn nhận định dạng nào; **Content-Type** mô tả định dạng của body phản hồi.
-- **200 OK** báo yêu cầu thành công; **Cache-Control** hướng dẫn việc lưu cache.
-- Dòng trống ngăn cách phần header với body. HTTP có thể truyền văn bản, JSON, ảnh, video và dữ liệu nhị phân; không chỉ truyền HTML.
+- **Method GET** requests a representation of the resource.
+- **Path /api/products** identifies the server resource; **query page=2** supplies parameters.
+- **Host** specifies the target server hostname, vital when multiple websites share one IP address.
+- **Accept** indicates preferred response formats; **Content-Type** describes the response body format.
+- **200 OK** signals success; **Cache-Control** guides caching behavior.
+- A blank line separates headers from the body. HTTP can transfer text, JSON, images, video, and binary data—not only HTML.
 
-Các ví dụ ở trên thể hiện cú pháp HTTP/1.1 để dễ đọc. HTTP/2 và HTTP/3 trao đổi thông tin tương đương bằng **frame nhị phân**, không truyền nguyên văn dòng mở đầu như HTTP/1.1.
+The examples above show HTTP/1.1 text syntax for readability. HTTP/2 and HTTP/3 exchange equivalent information using **binary frames**, rather than transmitting plain-text start lines like HTTP/1.1.
 
-### 3.2. URL, method và tính chất thao tác
+### 3.2. URLs, Methods, and Operation Properties
 
-Một URL như **https://shop.example.test:443/api/products?page=2** có scheme (https), hostname, port tùy chọn, path và query. Fragment sau dấu # được xử lý ở client và không được gửi trong HTTP request thông thường. Với HTTPS, path, query, header và body được mã hóa trong quá trình truyền; nhưng hostname có thể vẫn bị suy đoán từ DNS, địa chỉ IP hay thông tin bắt tay TLS.
+A URL like **https://shop.example.test:443/api/products?page=2** contains scheme (`https`), hostname, optional port, path, and query. Any fragment after `#` is handled client-side and not sent in standard HTTP requests. With HTTPS, path, query, headers, and body are encrypted in transit; however, the hostname may still be inferred from DNS, IP addresses, or TLS handshake metadata.
 
-| Method | Mục đích thông dụng | Safe? | Idempotent? |
+| Method | Common Purpose | Safe? | Idempotent? |
 | --- | --- | --- | --- |
-| GET | Đọc tài nguyên | Có | Có |
-| HEAD | Lấy metadata/header như GET nhưng không có body phản hồi | Có | Có |
-| OPTIONS | Hỏi khả năng giao tiếp/các tùy chọn | Có | Có |
-| POST | Gửi dữ liệu để server xử lý, thường tạo tác vụ hoặc tài nguyên | Không | Không bảo đảm |
-| PUT | Tạo/thay thế trạng thái của tài nguyên tại URI xác định | Không | Có |
-| PATCH | Chỉnh sửa một phần tài nguyên | Không | Không bảo đảm |
-| DELETE | Yêu cầu xóa tài nguyên | Không | Có |
+| GET | Read a resource | Yes | Yes |
+| HEAD | Fetch metadata/headers like GET without a response body | Yes | Yes |
+| OPTIONS | Query communication capabilities/options | Yes | Yes |
+| POST | Submit data for processing, often creating actions or resources | No | Not guaranteed |
+| PUT | Create or replace resource state at a specific URI | No | Yes |
+| PATCH | Partially modify a resource | No | Not guaranteed |
+| DELETE | Request resource deletion | No | Yes |
 
-**Safe** nghĩa là ngữ nghĩa method không yêu cầu thay đổi trạng thái ứng dụng; **idempotent** nghĩa là lặp cùng một yêu cầu có cùng *tác động dự định* lên trạng thái server như thực hiện một lần. Idempotent không đồng nghĩa phản hồi lặp luôn có cùng status: DELETE lần đầu có thể trả 204, lần sau trả 404. Triển khai server vẫn phải tuân thủ các ngữ nghĩa này; một API viết sai có thể gây thay đổi dữ liệu qua GET.
+**Safe** means method semantics do not call for altering application state; **idempotent** means repeating the identical request has the same *intended effect* on server state as executing it once. Idempotent does not mean repeated responses always return the same status code: the first DELETE may return 204, the next 404. Server implementations must still honor these semantics; a poorly written API can mutate data on GET.
 
-### 3.3. Nhóm mã trạng thái HTTP
+### 3.3. HTTP Status Code Groups
 
-| Nhóm / mã | Diễn giải | Điều cần chú ý |
+| Group / Code | Interpretation | Key Considerations |
 | --- | --- | --- |
-| 1xx | Thông tin trung gian | Ví dụ 100 Continue |
-| 200, 201, 204 | Thành công, tạo mới, thành công nhưng không có nội dung trả về | 204 không có response body |
-| 301, 302, 307, 308 | Chuyển hướng | 307/308 giữ nguyên method khi chuyển hướng; 301/302 có thể được client đổi POST thành GET |
-| 304 | Nội dung cache còn hợp lệ | Thường dùng với ETag/If-None-Match hoặc Last-Modified/If-Modified-Since |
-| 400, 401, 403, 404, 405 | Request sai, cần xác thực, bị cấm, không tìm thấy, method không hỗ trợ | 401 khác 403; không dùng 403 thay cho kiểm tra quyền truy cập |
-| 408, 429 | Hết thời gian yêu cầu, quá nhiều yêu cầu | 429 thường đi kèm chính sách giới hạn tốc độ |
-| 500, 502, 503, 504 | Lỗi server, upstream không hợp lệ, tạm không phục vụ, gateway hết thời gian | Hữu ích khi điều tra proxy, load balancer và ứng dụng |
+| 1xx | Informational | E.g., 100 Continue |
+| 200, 201, 204 | Success, created, success with no response body | 204 carries no response body |
+| 301, 302, 307, 308 | Redirect | 307/308 preserve method on redirect; 301/302 may see clients change POST to GET |
+| 304 | Cached content remains valid | Often paired with ETag/If-None-Match or Last-Modified/If-Modified-Since |
+| 400, 401, 403, 404, 405 | Bad request, auth needed, forbidden, not found, method not allowed | 401 differs from 403; do not substitute 403 for proper access checks |
+| 408, 429 | Request timeout, too many requests | 429 usually accompanies rate-limiting policies |
+| 500, 502, 503, 504 | Server error, bad gateway/upstream, unavailable, gateway timeout | Helpful when investigating proxies, load balancers, and apps |
 
-Không nên coi status 200 là bằng chứng giao dịch an toàn. Một endpoint có thể trả 200 nhưng làm lộ dữ liệu do kiểm tra phân quyền sai.
+Do not treat status 200 as proof of a secure transaction. An endpoint can return 200 while leaking data due to flawed authorization checks.
 
-### 3.4. HTTP có trạng thái hay không?
+### 3.4. Is HTTP Stateful or Stateless?
 
-Về bản chất HTTP là giao thức **stateless**: mỗi request có thể được hiểu độc lập. Ứng dụng vẫn triển khai phiên đăng nhập bằng cookie, session ID, token hoặc kho lưu trạng thái phía server. Sự khác biệt này đặc biệt quan trọng khi thiết kế bảo mật: việc có HTTPS không đồng nghĩa session được quản lý đúng.
+Fundamentally, HTTP is **stateless**: each request can be understood independently. Applications still build login sessions using cookies, session IDs, tokens, or server-side state stores. This distinction matters for security design: using HTTPS does not guarantee sessions are managed safely.
 
-## 4. HTTPS bổ sung điều gì?
+## 4. What Does HTTPS Add?
 
-Với kết nối HTTPS hợp lệ, TLS cung cấp ba tính chất chính:
+On a valid HTTPS connection, TLS provides three main properties:
 
-1. **Bí mật (confidentiality):** người nghe lén trên đường truyền không thể trực tiếp đọc nội dung HTTP.
-2. **Toàn vẹn (integrity):** phát hiện việc sửa đổi dữ liệu được bảo vệ trong quá trình truyền.
-3. **Xác thực máy chủ (server authentication):** client kiểm tra chứng chỉ để xác nhận đầu kết nối có quyền sử dụng tên miền yêu cầu, theo chuỗi tin cậy của CA (Certificate Authority).
+1. **Confidentiality:** eavesdroppers on the wire cannot directly read HTTP contents.
+2. **Integrity:** tampering with protected data in transit is detected.
+3. **Server authentication:** the client validates a certificate to verify the peer is authorized for the requested domain under a trusted CA (Certificate Authority) chain.
 
-HTTPS thường dùng cổng **443**; HTTP không mã hóa thường dùng cổng **80**. Đây là cổng mặc định, không phải ràng buộc bắt buộc. Chẳng hạn, HTTPS có thể chạy trên cổng 8443.
+HTTPS typically uses port **443**; unencrypted HTTP typically uses port **80**. These are defaults, not strict rules—HTTPS can run on port 8443, for instance.
 
-| Tiêu chí | HTTP truyền trực tiếp (thường là http://) | HTTPS (https://) |
+| Criterion | Plain HTTP (usually http://) | HTTPS (https://) |
 | --- | --- | --- |
-| Nội dung truyền trên mạng | Có thể bị đọc hoặc sửa bởi bên trung gian | Được TLS mã hóa và kiểm tra toàn vẹn |
-| Xác thực danh tính server bằng chứng chỉ | Không có trong HTTP truyền trực tiếp | Có, nếu client xác minh chứng chỉ hợp lệ |
-| Nguy cơ nghe lén mật khẩu/cookie | Cao khi truyền thông tin nhạy cảm | Giảm đáng kể trên đường truyền |
-| Chống XSS, SQL injection, CSRF, lỗi phân quyền | Không | Cũng không; cần cơ chế bảo vệ tầng ứng dụng riêng |
-| Cổng mặc định | 80 | 443 |
+| Network payload content | Readable or modifiable by intermediaries | Encrypted and integrity-checked by TLS |
+| Server identity check via certificates | Absent in plain HTTP | Present when the client properly validates certificates |
+| Password/cookie sniffing risk | High when sending sensitive data | Greatly reduced in transit |
+| Protects against XSS, SQL injection, CSRF, authz bugs | No | Also no; requires separate application-layer defenses |
+| Default port | 80 | 443 |
 
-**Giới hạn của HTTPS:** TLS bảo vệ kết nối giữa các điểm kết thúc TLS. Nó không bảo đảm website là đáng tin về nội dung, không che hoàn toàn danh tính đích đến (địa chỉ IP, đôi khi DNS/SNI), không chống phần mềm độc hại trên thiết bị đầu cuối và không tự ngăn được dữ liệu bị lộ từ ứng dụng sau khi giải mã.
+**HTTPS limitations:** TLS protects connections between TLS termination points. It does not guarantee a site's content is benign, completely hide the destination (IP address, sometimes DNS/SNI), stop malware on endpoints, or prevent app-level data leaks after decryption.
 
-### 4.1. Trình tự truy cập một website HTTPS
+### 4.1. Sequence of Visiting an HTTPS Website
 
-Ví dụ client truy cập https://portal.example.test:
+Example client accessing `https://portal.example.test`:
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Trình duyệt
+    participant C as Browser
     participant D as DNS
-    participant S as Máy chủ / Reverse proxy
-    C->>D: Tra cứu portal.example.test
-    D-->>C: Trả địa chỉ IP
-    Note over C,S: HTTP/1.1 hoặc 2: kết nối TCP
-    Note over C,S: HTTP/3: QUIC trên UDP
-    C->>S: Khởi tạo TLS và đề xuất giao thức
-    S-->>C: Chứng chỉ, tham số bảo mật
-    Note over C: Kiểm tra hostname, CA, hiệu lực chứng chỉ
-    C->>S: HTTP request trong kênh đã bảo vệ
-    S-->>C: HTTP response trong kênh đã bảo vệ
+    participant S as Server / Reverse proxy
+    C->>D: Query portal.example.test
+    D-->>C: Return IP address
+    Note over C,S: HTTP/1.1 or 2: TCP connection
+    Note over C,S: HTTP/3: QUIC over UDP
+    C->>S: Initiate TLS and propose protocols
+    S-->>C: Certificate, security parameters
+    Note over C: Verify hostname, CA chain, cert validity
+    C->>S: HTTP request inside protected channel
+    S-->>C: HTTP response inside protected channel
 ~~~
 
-Các bước quan trọng:
+Key steps:
 
-1. Client xác định tên miền và địa chỉ đích (có thể sử dụng cache DNS).
-2. Client thiết lập kết nối vận chuyển. Với HTTP/1.1 hoặc HTTP/2 thông dụng, đó là TCP; với HTTP/3, đó là QUIC qua UDP.
-3. TLS thương lượng thuật toán và khóa phiên, đồng thời cung cấp chứng chỉ máy chủ. Client kiểm tra chuỗi CA tin cậy, thời hạn, tên miền trong trường **Subject Alternative Name (SAN)** và các điều kiện xác minh liên quan.
-4. Client chỉ nên gửi thông tin nhạy cảm khi việc xác minh thành công. Với HTTP/2 qua TLS, giao thức thường được thương lượng bằng **ALPN** (ví dụ h2); HTTP/3 sử dụng QUIC với ALPN h3.
-5. Các bản tin HTTP đi trong kênh đã bảo vệ. Trong TLS 1.3, khóa phiên được sinh từ quá trình thỏa thuận khóa; chứng chỉ giúp xác thực, chứ không phải được dùng để mã hóa mọi byte HTTP bằng khóa công khai.
+1. The client resolves the domain name to a target address (possibly via DNS cache).
+2. The client establishes transport connectivity: TCP for standard HTTP/1.1 or HTTP/2; QUIC over UDP for HTTP/3.
+3. TLS negotiates algorithms and session keys while presenting the server certificate. The client checks the trusted CA chain, validity period, domain in **Subject Alternative Name (SAN)**, and related validation rules.
+4. The client should send sensitive data only after verification succeeds. In HTTP/2 over TLS, protocol selection typically uses **ALPN** (e.g., `h2`); HTTP/3 uses QUIC with ALPN `h3`.
+5. HTTP messages traverse the protected channel. In TLS 1.3, session keys derive from key agreement; certificates provide authentication rather than encrypting every HTTP byte with the public key.
 
-Nếu chứng chỉ hết hạn, sai hostname hoặc không thuộc chuỗi tin cậy, trình duyệt có thể cảnh báo hoặc chặn truy cập. Việc bỏ qua cảnh báo chứng chỉ trên hệ thống thật làm mất một phần quan trọng của cơ chế chống giả mạo.
+If a certificate is expired, mismatches the hostname, or lacks a trusted chain, browsers warn or block access. Bypassing certificate warnings on real systems disables a critical anti-spoofing safeguard.
 
-### 4.2. TLS 1.2, TLS 1.3 và chứng chỉ
+### 4.2. TLS 1.2, TLS 1.3, and Certificates
 
-- **TLS 1.3** là lựa chọn ưu tiên cho kết nối hiện đại; TLS 1.2 vẫn có thể cần cho tính tương thích nếu được cấu hình an toàn.
-- Không nên cho phép SSL cũ, TLS 1.0 hoặc TLS 1.1 trên dịch vụ công khai hiện đại.
-- Chứng chỉ cần có hostname đúng, thời hạn hợp lệ, khóa riêng được bảo vệ, chuỗi CA được cấu hình đầy đủ và cơ chế gia hạn/giám sát trước khi hết hạn.
-- Có thể sử dụng **mTLS (mutual TLS)** khi *cả client và server* đều xác thực chứng chỉ; đây là lựa chọn cho một số kết nối nội bộ hoặc API đối tác, không phải yêu cầu mặc định của HTTPS công cộng.
-- Sau khi reverse proxy hoặc load balancer kết thúc TLS, kết nối từ proxy đến backend là **một chặng riêng**: cần đánh giá và bảo vệ chặng đó, nhất là khi vượt mạng hoặc vùng tin cậy.
+- **TLS 1.3** is preferred for modern connections; TLS 1.2 may still be needed for compatibility when hardened securely.
+- Legacy SSL, TLS 1.0, and TLS 1.1 should not be enabled on modern public services.
+- Certificates require accurate hostnames, valid lifetimes, protected private keys, complete CA chains, and renewal/expiry monitoring.
+- **mTLS (mutual TLS)** can be used when *both client and server* verify certificates; this suits certain internal links or partner APIs rather than standard public HTTPS.
+- After a reverse proxy or load balancer terminates TLS, the proxy-to-backend link is a **separate hop**: assess and protect that hop, especially across networks or trust boundaries.
 
-## 5. HTTP/1.1, HTTP/2 và HTTP/3 khác nhau ra sao?
+## 5. How Do HTTP/1.1, HTTP/2, and HTTP/3 Differ?
 
-| Phiên bản | Giao thức vận chuyển thông dụng | Đặc điểm chính | Lưu ý an ninh / vận hành |
+| Version | Typical Transport | Key Features | Security / Operational Notes |
 | --- | --- | --- | --- |
-| HTTP/1.1 | TCP; thêm TLS nếu dùng HTTPS | Bản tin dạng văn bản, kết nối duy trì, mỗi kết nối xử lý yêu cầu theo thứ tự; có thể mở nhiều kết nối | Dễ phân tích request dạng văn bản khi không mã hóa |
-| HTTP/2 | TCP + TLS trên trình duyệt thông dụng | Frame nhị phân; nhiều stream cùng kết nối; nén header HPACK | Nhiều stream vẫn chia sẻ một TCP, nên mất gói ở TCP có thể cản các stream |
-| HTTP/3 | QUIC qua UDP, tích hợp TLS 1.3 | Nhiều stream độc lập ở lớp QUIC; giảm ảnh hưởng mất gói giữa các stream | Cần chính sách firewall/giám sát cho UDP; thiết bị chỉ nhìn TCP/443 có thể bỏ sót lưu lượng |
+| HTTP/1.1 | TCP; plus TLS for HTTPS | Text messages, persistent connections, sequential per-connection handling; may open multiple connections | Plain-text requests easy to read when unencrypted |
+| HTTP/2 | TCP + TLS in common browsers | Binary frames; multiple streams per connection; HPACK header compression | Multiple streams share one TCP connection, so TCP packet loss can stall streams |
+| HTTP/3 | QUIC over UDP with built-in TLS 1.3 | Independent QUIC streams; reduces cross-stream loss impact | Requires firewall/monitoring rules for UDP; tools watching only TCP/443 may miss traffic |
 
-Chú ý:
+Notes:
 
-- HTTP/2 có chế độ **h2c** không dùng TLS trong một số môi trường, nhưng trình duyệt thông thường dùng HTTP/2 qua HTTPS.
-- HTTP/3 dựa trên QUIC và bắt buộc có bảo vệ mật mã tương ứng; không phải HTTP/2 đơn giản chuyển sang UDP.
-- HTTP/3 có thể được quảng bá qua **Alt-Svc** hoặc cơ chế khám phá phù hợp; client có thể dùng HTTP/2 hoặc HTTP/1.1 nếu không dùng được HTTP/3.
-- Phiên bản HTTP không quyết định quyền truy cập hay độ an toàn của logic ứng dụng; các kiểm soát phân quyền, logging, giới hạn tốc độ vẫn phải thực hiện.
+- HTTP/2 has an unencrypted **h2c** mode in certain environments, but standard browsers use HTTP/2 over HTTPS.
+- HTTP/3 builds on QUIC and mandates corresponding cryptographic protection; it is not merely HTTP/2 moved to UDP.
+- HTTP/3 can be advertised via **Alt-Svc** or compatible discovery; clients can fall back to HTTP/2 or HTTP/1.1 when HTTP/3 is unavailable.
+- HTTP version does not enforce access rights or application logic security; authorization, logging, and rate limiting remain mandatory.
 
-## 6. Các header và cơ chế bảo mật thường gặp
+## 6. Common Security Headers and Mechanisms
 
-### 6.1. Cookie và phiên đăng nhập
+### 6.1. Cookies and Login Sessions
 
-Một server có thể trả header:
+A server may return:
 
 ~~~http
 Set-Cookie: session_id=<opaque_value>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-| Thuộc tính | Ý nghĩa | Giới hạn |
+| Attribute | Meaning | Limitations |
 | --- | --- | --- |
-| Secure | Trình duyệt chỉ gửi cookie qua kết nối bảo mật (với một số ngoại lệ môi trường cục bộ) | Không mã hóa cookie ở nơi lưu trữ hoặc tại server |
-| HttpOnly | JavaScript trên trang không trực tiếp đọc được cookie | XSS vẫn có thể kích hoạt request thay mặt người dùng |
-| SameSite=Lax/Strict | Hạn chế một số tình huống gửi cookie xuyên site | Không thay thế toàn bộ biện pháp chống CSRF |
-| Path và Domain | Xác định phạm vi cookie được gửi | Phải giới hạn chặt để giảm chia sẻ phiên không cần thiết |
-| Max-Age / Expires | Xác định thời hạn cookie | Session phía server vẫn cần hạn dùng và cơ chế thu hồi |
+| Secure | Browser sends cookie only over secure connections (with some local exceptions) | Does not encrypt the cookie in storage or at the server |
+| HttpOnly | Page JavaScript cannot directly read the cookie | XSS can still trigger requests on the user's behalf |
+| SameSite=Lax/Strict | Restricts certain cross-site cookie transmissions | Does not fully replace CSRF defenses |
+| Path and Domain | Controls scope where cookie is sent | Must be tightly scoped to avoid unintended session sharing |
+| Max-Age / Expires | Sets cookie lifetime | Server-side sessions still need expiration and revocation |
 
-Không truyền session ID, access token hoặc mật khẩu trong URL query vì URL có thể xuất hiện trong lịch sử trình duyệt, log proxy, công cụ giám sát hoặc liên kết được chia sẻ. Nên dùng thời hạn token phù hợp, xoay/thu hồi khi cần và kiểm soát phân quyền **trên từng request**.
+Never pass session IDs, access tokens, or passwords in URL query strings, as URLs appear in browser history, proxy logs, monitoring tools, and shared links. Use appropriate token lifetimes, rotate/revoke as needed, and verify authorization **on every request**.
 
-### 6.2. HSTS và chuyển hướng HTTP sang HTTPS
+### 6.2. HSTS and HTTP-to-HTTPS Redirects
 
-Một cấu hình web thường chuyển từ http:// sang https://. Tuy nhiên, request HTTP đầu tiên vẫn có thể bị bên trung gian tác động. **HTTP Strict Transport Security (HSTS)** hướng dẫn trình duyệt ưu tiên HTTPS trong các lần truy cập tiếp theo sau khi đã nhận chính sách hợp lệ qua HTTPS.
+Websites often redirect `http://` to `https://`. However, the initial HTTP request can still be tampered with by an intermediary. **HTTP Strict Transport Security (HSTS)** instructs browsers to prefer HTTPS on subsequent visits after receiving a valid policy over HTTPS.
 
 ~~~http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ~~~
 
-Ví dụ này yêu cầu áp dụng chính sách trong một năm cho cả các subdomain. Chỉ bật **includeSubDomains** sau khi kiểm tra mọi subdomain liên quan đều hỗ trợ HTTPS; cân nhắc kỹ trước khi tham gia danh sách **HSTS preload**. Header HSTS gửi qua HTTP không thiết lập được chính sách HSTS đáng tin cậy; preload có thể bảo vệ ngay lần truy cập đầu ở trình duyệt hỗ trợ.
+This example enforces the policy for one year across subdomains. Enable **includeSubDomains** only after verifying all relevant subdomains support HTTPS; evaluate carefully before submitting to **HSTS preload** lists. An HSTS header sent over plain HTTP cannot establish a trusted HSTS policy; preloading can protect even the very first visit in supporting browsers.
 
-### 6.3. Một số header khác
+### 6.3. Other Security Headers
 
-| Header | Công dụng | Điều cần tránh hiểu nhầm |
+| Header | Purpose | Misconceptions to Avoid |
 | --- | --- | --- |
-| Content-Security-Policy | Giới hạn nguồn script, style và tài nguyên được tải; hỗ trợ giảm tác động của XSS | Không thay thế kiểm tra dữ liệu và mã hóa đầu ra |
-| X-Content-Type-Options: nosniff | Giảm hành vi suy đoán MIME type ở trình duyệt | Không phải hệ thống quét mã độc |
-| Cache-Control: no-store | Yêu cầu cache không lưu phản hồi, hữu ích với nội dung nhạy cảm | Không xóa bản sao đã nằm trong log hoặc ứng dụng |
-| Referrer-Policy | Điều chỉnh mức thông tin Referer truyền sang nơi khác | Không thay thế bảo vệ dữ liệu trong URL |
-| Access-Control-Allow-Origin | Khai báo origin được phép đọc phản hồi theo cơ chế CORS của trình duyệt | **CORS không phải** cơ chế xác thực hoặc phân quyền API |
+| Content-Security-Policy | Restricts allowed script, style, and resource origins; helps mitigate XSS impact | Does not replace input validation and output encoding |
+| X-Content-Type-Options: nosniff | Curbs browser MIME-type sniffing | Not a malware scanner |
+| Cache-Control: no-store | Instructs caches not to store responses, useful for sensitive data | Does not purge copies already written to logs or apps |
+| Referrer-Policy | Controls how much Referer info is sent across navigations | Does not replace keeping secrets out of URLs |
+| Access-Control-Allow-Origin | Declares origins permitted by browser CORS to read responses | **CORS is not** an API authentication or authorization mechanism |
 
-Ví dụ về phản hồi mang dữ liệu cá nhân:
+Example response containing personal data:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -235,52 +235,52 @@ X-Content-Type-Options: nosniff
 {"userId":42,"displayName":"Example User"}
 ~~~
 
-Đối với API được gọi từ trình duyệt, cần kết hợp CORS theo danh sách origin được phép, kiểm soát CSRF khi dùng xác thực dựa trên cookie và xác thực/phân quyền độc lập ở backend.
+For browser-called APIs, combine allowlisted CORS origins, CSRF protections when using cookie auth, and independent backend authentication/authorization.
 
-## 7. Phân tích đe dọa: HTTPS giải quyết được gì?
+## 7. Threat Analysis: What Does HTTPS Solve?
 
-| Tình huống | Rủi ro | Biện pháp và phạm vi |
+| Scenario | Risk | Mitigations and Scope |
 | --- | --- | --- |
-| Người lạ bắt gói trên Wi-Fi | Đọc mật khẩu, session hoặc nội dung nếu dùng HTTP thuần | HTTPS/TLS hợp lệ che nội dung và phát hiện sửa đổi trên đường truyền |
-| Kẻ tấn công giả mạo server hoặc chèn phản hồi | Đánh cắp thông tin, thay nội dung trang | Kiểm tra chứng chỉ, hostname và HSTS; không bỏ qua cảnh báo TLS |
-| Hạ cấp kết nối về HTTP | Lộ request trước khi được chuyển sang HTTPS | HSTS, preload khi phù hợp, luôn dùng URL HTTPS cho đường dẫn nhạy cảm |
-| Cookie phiên bị lạm dụng | Chiếm phiên khi cookie lộ hoặc bị đánh cắp | Secure, HttpOnly, SameSite, thời hạn, chống CSRF và thu hồi session |
-| XSS, SQL injection, truy cập sai quyền | Mất dữ liệu ngay trên ứng dụng dù TLS đúng | Mã hóa đầu ra, truy vấn có tham số, kiểm tra quyền phía server, CSP |
-| TLS kết thúc ở load balancer, backend truyền HTTP qua mạng khác | Dữ liệu lộ trên chặng proxy–backend | Bảo vệ mạng nội bộ, phân đoạn, kiểm soát proxy và dùng TLS/mTLS giữa các chặng khi cần |
-| Firewall chỉ kiểm tra TCP/443 | Không nhìn thấy HTTP/3 qua UDP/443 | Chính sách và giám sát bổ sung cho QUIC/UDP; kiểm soát theo mục tiêu bảo mật |
-| Log chứa URL, cookie, Authorization | Rò rỉ bí mật từ hệ thống giám sát | Ẩn/redact dữ liệu nhạy cảm; giới hạn truy cập và thời gian giữ log |
+| Stranger sniffing on Wi-Fi | Reads passwords, sessions, or payloads over plain HTTP | Valid HTTPS/TLS hides payload contents and detects tampering in transit |
+| Attacker spoofs server or injects responses | Credential theft, page tampering | Verify certificates, hostnames, and HSTS; never ignore TLS warnings |
+| Connection downgraded to HTTP | Exposes requests prior to HTTPS upgrade | HSTS, preload where suitable, always use HTTPS URLs for sensitive paths |
+| Session cookie abused | Account takeover if cookie leaks or is stolen | Secure, HttpOnly, SameSite, timeouts, CSRF protection, session revocation |
+| XSS, SQL injection, broken authorization | Data loss inside the app despite proper TLS | Output encoding, parameterized queries, server-side authz checks, CSP |
+| TLS ends at load balancer, plain HTTP to backend | Data exposed on proxy–backend hop | Protect internal networks, segment, harden proxies, use TLS/mTLS across hops when needed |
+| Firewall inspects only TCP/443 | Blind to HTTP/3 over UDP/443 | Add policy and monitoring for QUIC/UDP aligned with security goals |
+| Logs store URLs, cookies, Authorization headers | Secrets leak via monitoring systems | Mask/redact sensitive data; restrict log access and retention |
 
-Một điểm dễ nhầm: HTTPS mã hóa **nội dung** trao đổi, nhưng không bảo đảm ẩn mọi metadata lưu lượng. Địa chỉ IP, kích thước gói, thời gian kết nối và đôi khi tên miền qua DNS/SNI vẫn có thể bị quan sát. Các cơ chế như DoH/DoT hoặc Encrypted ClientHello (ECH) có thể giảm một phần thông tin lộ ra trong điều kiện triển khai hỗ trợ, nhưng không tạo ra tính ẩn danh hoàn toàn.
+A common point of confusion: HTTPS encrypts **exchanged content**, but does not guarantee hiding all traffic metadata. IP addresses, packet sizes, timing, and sometimes domains via DNS/SNI remain observable. Mechanisms like DoH/DoT or Encrypted ClientHello (ECH) reduce some exposure where supported, without providing complete anonymity.
 
-## 8. Vai trò của HTTP/HTTPS trong kiến trúc phòng vệ mạng
+## 8. Role of HTTP/HTTPS in Network Defense Architecture
 
-Một hệ thống thực tế có thể gồm người dùng, firewall, WAF, reverse proxy và nhiều backend:
+A real system often includes users, firewalls, WAFs, reverse proxies, and multiple backends:
 
 ~~~mermaid
 flowchart LR
-    C[Trình duyệt hoặc ứng dụng] -->|HTTPS| F[Firewall / WAF]
+    C[Browser or App] -->|HTTPS| F[Firewall / WAF]
     F -->|HTTPS| P[Reverse proxy / Load balancer]
-    P -->|HTTP hoặc HTTPS nội bộ| A[Application API]
-    A --> D[(Cơ sở dữ liệu)]
+    P -->|Internal HTTP or HTTPS| A[Application API]
+    A --> D[(Database)]
 ~~~
 
-Ở sơ đồ này, firewall tầng mạng có thể lọc theo địa chỉ IP/cổng mà không cần giải mã HTTP. WAF chỉ có thể phân tích nội dung HTTP khi được đặt tại điểm kết thúc TLS hoặc có khả năng giải mã hợp lệ. Nếu WAF kết thúc TLS rồi mã hóa lại tới reverse proxy, kết nối WAF–proxy là một chặng TLS riêng cần được cấu hình và kiểm tra.
+In this diagram, a network firewall filters by IP/port without decrypting HTTP. A WAF can only inspect HTTP contents when placed at a TLS termination point or authorized to decrypt. If the WAF terminates TLS and re-encrypts to the reverse proxy, the WAF–proxy link is a separate TLS hop to configure and monitor.
 
-Ở kiến trúc này, cần trả lời rõ:
+In such architectures, explicitly answer:
 
-1. **TLS kết thúc ở đâu?** Nếu tại reverse proxy, đoạn sau proxy phải có chính sách bảo vệ tương xứng với phân đoạn mạng và độ nhạy dữ liệu.
-2. **Ai xác thực và phân quyền?** Firewall/WAF giúp lọc lưu lượng, nhưng ứng dụng vẫn chịu trách nhiệm quyết định từng người dùng được truy cập tài nguyên nào.
-3. **Header nào đáng tin?** Các header chuyển tiếp như X-Forwarded-For và X-Forwarded-Proto chỉ được tin khi do proxy đáng tin kiểm soát; không tin giá trị do client tự gửi trực tiếp.
-4. **Giám sát ở đâu?** Khi mã hóa đầu cuối, thiết bị mạng trung gian thường chỉ thấy metadata. Muốn đọc log HTTP phải dựa vào điểm kết thúc TLS hoặc telemetry của ứng dụng đã được cho phép.
-5. **Ranh giới tin cậy nằm ở đâu?** Nên phân đoạn hệ thống công khai, API nội bộ, quản trị và dữ liệu; áp dụng nguyên tắc ít quyền, rate limiting và cơ chế phát hiện truy cập bất thường.
+1. **Where does TLS terminate?** If at the reverse proxy, the segment behind the proxy needs protections commensurate with network segmentation and data sensitivity.
+2. **Who authenticates and authorizes?** Firewalls/WAFs filter traffic, yet the application remains responsible for deciding which user can access which resource.
+3. **Which headers are trusted?** Forwarding headers like `X-Forwarded-For` and `X-Forwarded-Proto` should only be trusted when controlled by trusted proxies; never trust values supplied directly by clients.
+4. **Where is monitoring placed?** With end-to-end encryption, intermediate network appliances mostly see metadata. Reading HTTP logs requires telemetry at TLS termination points or inside authorized applications.
+5. **Where are trust boundaries?** Segment public systems, internal APIs, administration, and data; apply least privilege, rate limiting, and anomaly detection.
 
-HTTPS là lớp bảo vệ truyền thông rất quan trọng, nhưng phải phối hợp với firewall, IDS/IPS, WAF, quản lý danh tính, bảo vệ DNS và thiết kế mạng an toàn để hình thành phòng vệ nhiều lớp.
+HTTPS is a vital transport protection layer, but must work alongside firewalls, IDS/IPS, WAFs, identity management, DNS protection, and secure network design to form defense in depth.
 
-## 9. Thực hành đọc và kiểm tra kết nối
+## 9. Hands-on Connection Inspection Practice
 
-Các lệnh sau dùng website công khai **example.org** để minh họa. Kết quả phụ thuộc server, môi trường mạng và phiên bản công cụ; không cần đoán trước chính xác status hay phiên bản được thương lượng.
+The commands below use public website **example.org** for illustration. Output varies with server, network, and tool versions; do not assume exact status codes or negotiated versions beforehand.
 
-### Bài thực hành A: Quan sát header và chuyển hướng
+### Lab A: Inspecting Headers and Redirects
 
 ~~~bash
 curl -I http://example.org
@@ -288,14 +288,14 @@ curl -I https://example.org
 curl -IL http://example.org
 ~~~
 
-Quan sát:
+Observe:
 
-- Dòng trạng thái phản hồi thuộc nhóm 2xx, 3xx hay 4xx?
-- Nếu có chuyển hướng, header **Location** trỏ tới URL dùng scheme nào?
-- Có xuất hiện **Strict-Transport-Security**, **Cache-Control** hoặc các header an ninh khác không?
-- **-I** gửi yêu cầu HEAD; **-L** theo các bước chuyển hướng. Không phải máy chủ nào cũng cấu hình chuyển hướng hoặc HSTS giống nhau.
+- Is the response status line 2xx, 3xx, or 4xx?
+- If redirected, which URL scheme does the **Location** header point to?
+- Are **Strict-Transport-Security**, **Cache-Control**, or other security headers present?
+- **-I** sends a HEAD request; **-L** follows redirects. Not all servers configure identical redirects or HSTS headers.
 
-### Bài thực hành B: Kiểm tra TLS và phiên bản HTTP
+### Lab B: Checking TLS and HTTP Version
 
 ~~~bash
 curl -vI https://example.org
@@ -303,11 +303,11 @@ curl --http1.1 -I https://example.org
 curl --http2 -I https://example.org
 ~~~
 
-Đọc output verbose để xác định việc xác minh chứng chỉ, phiên bản TLS và giao thức HTTP được dùng nếu công cụ có hiển thị. Tùy bản build, curl có thể không hỗ trợ HTTP/2 hoặc HTTP/3; lỗi thiếu hỗ trợ giao thức ở client không chứng minh server gặp lỗi. Tránh chia sẻ log verbose có chứa cookie, token hay thông tin nội bộ.
+Read verbose output to check certificate verification, TLS version, and HTTP protocol negotiated if shown. Depending on build, `curl` may lack HTTP/2 or HTTP/3 support; client-side lack of support does not prove a server fault. Avoid sharing verbose logs containing cookies, tokens, or internal details.
 
-### Bài thực hành C: Đọc lưu lượng trong Wireshark
+### Lab C: Reading Traffic in Wireshark
 
-Với lưu lượng do chính bạn tạo ra hoặc được phép phân tích, thử các display filter:
+On traffic you generated or are authorized to inspect, try display filters:
 
 ~~~text
 http
@@ -317,50 +317,50 @@ udp.port == 443
 quic
 ~~~
 
-So sánh ba trường hợp:
+Compare three cases:
 
-1. HTTP/1.1 không mã hóa: có thể thấy request line và nhiều header khi lưu lượng không được bảo vệ ở tầng khác.
-2. HTTPS qua TCP: thấy kết nối TCP và một số thông tin bắt tay TLS, nhưng không đọc trực tiếp URL path, cookie và body bên trong TLS.
-3. HTTP/3: thấy UDP/QUIC; chỉ lọc TCP/443 sẽ bỏ qua một phần lưu lượng HTTPS hiện đại.
+1. Unencrypted HTTP/1.1: request lines and many headers are visible unless protected at another layer.
+2. HTTPS over TCP: TCP connections and partial TLS handshake details are visible, while URL paths, cookies, and bodies inside TLS are unreadable.
+3. HTTP/3: UDP/QUIC appears; filtering only TCP/443 misses part of modern HTTPS traffic.
 
-Trong Developer Tools của trình duyệt, người dùng tại đầu cuối vẫn xem được method, status, header và nội dung response đã giải mã do chính trình duyệt nhận. Điều này không mâu thuẫn với việc người nghe lén trung gian không đọc được dữ liệu TLS.
+In browser Developer Tools, the endpoint user can still inspect decrypted methods, statuses, headers, and response bodies received by the browser. This does not contradict the fact that passive network eavesdroppers cannot read TLS-encrypted traffic.
 
-## 10. Một số tình huống xử lý sự cố
+## 10. Troubleshooting Scenarios
 
-**Tình huống 1 — Trình duyệt báo chứng chỉ không khớp tên miền.** Kiểm tra hostname người dùng truy cập với SAN trên chứng chỉ, cấu hình virtual host và reverse proxy. Không hướng dẫn người dùng bấm bỏ qua cảnh báo để tiếp tục đăng nhập.
+**Scenario 1 — Browser warns certificate does not match domain name.** Compare the visited hostname with certificate SANs, virtual host settings, and reverse proxy configs. Never tell users to click past warnings to log in.
 
-**Tình huống 2 — Trang HTTPS tải không đầy đủ.** Kiểm tra lỗi *mixed content*: trang dùng HTTPS nhưng tải script, ảnh hoặc tài nguyên qua HTTP. Nâng đường dẫn tài nguyên sang HTTPS và kiểm tra CSP; trình duyệt có thể chặn một số dạng nội dung trộn.
+**Scenario 2 — HTTPS page loads partially.** Check for *mixed content*: an HTTPS page loading scripts, images, or assets over HTTP. Upgrade asset URLs to HTTPS and review CSP; browsers may block mixed active content.
 
-**Tình huống 3 — Lỗi 502 hoặc 504 sau reverse proxy.** Xác minh upstream, DNS nội bộ, cổng, thời gian phản hồi, firewall và TLS giữa các chặng. Đây thường là lỗi giao tiếp với backend, không đủ chứng cứ để kết luận chứng chỉ phía client sai.
+**Scenario 3 — 502 or 504 errors behind a reverse proxy.** Inspect upstreams, internal DNS, ports, response latency, firewalls, and inter-hop TLS. These usually reflect proxy–backend communication issues, not proof of a client-side certificate error.
 
-**Tình huống 4 — HTTP/2 hoạt động nhưng HTTP/3 không dùng được.** Kiểm tra hỗ trợ QUIC của client và server, chính sách UDP/443, firewall và thông tin quảng bá giao thức. Client có thể tự chuyển về HTTP/2/HTTP/1.1.
+**Scenario 4 — HTTP/2 works while HTTP/3 fails.** Check client/server QUIC support, UDP/443 policies, firewalls, and protocol advertisement. Clients may fall back automatically to HTTP/2 or HTTP/1.1.
 
-**Tình huống 5 — API dùng HTTPS nhưng người dùng xem được dữ liệu của người khác.** Kiểm tra authorization ở mọi API và đối tượng dữ liệu. Đây là lỗi phân quyền tầng ứng dụng; TLS chỉ bảo vệ đường truyền đến API.
+**Scenario 5 — API uses HTTPS, yet users can view others' data.** Audit authorization across every API and data object. This is an application-layer authorization flaw; TLS only protects transport to the API.
 
-## 11. Kiểm tra kiến thức và vận dụng
+## 11. Knowledge Check and Application
 
-**Câu hỏi 1.** HTTPS có nghĩa mọi dữ liệu giữa trình duyệt và cơ sở dữ liệu đều được mã hóa không?
+**Question 1.** Does HTTPS mean all data between the browser and database is encrypted?
 
-*Gợi ý:* Không nhất thiết. HTTPS bảo vệ các chặng có TLS. Phải xem nơi kết thúc TLS và cách ứng dụng kết nối tới backend/database.
+*Hint:* Not necessarily. HTTPS protects hops using TLS. Check where TLS terminates and how the application connects to backends and databases.
 
-**Câu hỏi 2.** Vì sao GET thường được coi là idempotent, nhưng POST không được bảo đảm idempotent?
+**Question 2.** Why is GET generally considered idempotent while POST is not guaranteed idempotent?
 
-*Gợi ý:* Đọc cùng tài nguyên lặp lại không tạo thêm tác động dự định; POST có thể tạo thêm đơn hàng hoặc giao dịch mỗi lần gửi. Một API có thể bổ sung idempotency key cho POST, nhưng đó là cơ chế của ứng dụng.
+*Hint:* Reading the same resource repeatedly creates no additional intended side effect; POST can create another order or transaction each time. An API can add idempotency keys to POST, which is an application-level mechanism.
 
-**Câu hỏi 3.** Khi bắt được gói UDP/443, có thể kết luận đó là HTTP/3 không?
+**Question 3.** If you capture UDP/443 packets, can you conclude they are HTTP/3?
 
-*Gợi ý:* Không. Cổng chỉ là dấu hiệu; cần nhận diện giao thức QUIC và, nếu có thông tin thích hợp, ngữ cảnh thương lượng ứng dụng.
+*Hint:* No. Port numbers are merely hints; you need QUIC identification and, where available, application-negotiation context.
 
-**Câu hỏi 4.** Vì sao bật Secure và HttpOnly cho cookie vẫn chưa đủ chống chiếm quyền phiên?
+**Question 4.** Why are Secure and HttpOnly flags on cookies insufficient to stop session hijacking?
 
-*Gợi ý:* Còn rủi ro CSRF, XSS thực thi thao tác thay người dùng, session bị lộ từ server, token không hết hạn hoặc lỗi phân quyền; cần các biện pháp phối hợp.
+*Hint:* Risks remain from CSRF, XSS executing actions on the user's behalf, server-side session leaks, non-expiring tokens, or authorization flaws; coordinated defenses are needed.
 
-**Bài tập thiết kế.** Một doanh nghiệp có website công khai, API xử lý đơn hàng và dịch vụ dữ liệu nội bộ. Hãy vẽ các chặng từ trình duyệt qua reverse proxy đến API; đánh dấu nơi TLS kết thúc, nơi áp dụng xác thực/phân quyền, vị trí firewall/WAF và nơi thu thập log. Đề xuất cách phát hiện lỗi chứng chỉ, chuyển hướng sai, truy cập bất thường và API phản hồi 5xx, đồng thời bảo vệ bí mật không lọt vào log.
+**Design exercise.** An enterprise runs a public website, an order-processing API, and an internal data service. Diagram the hops from browser through reverse proxy to API; mark TLS termination points, authentication/authorization enforcement, firewall/WAF placement, and log collection points. Propose how to detect certificate errors, bad redirects, anomalous access, and 5xx API errors while keeping secrets out of logs.
 
-## 12. Những điểm cần ghi nhớ
+## 12. Key Takeaways
 
-- **HTTP** xác định ngữ nghĩa request–response ở tầng ứng dụng; **HTTPS** sử dụng TLS để bảo vệ các bản tin HTTP khi truyền.
-- **HTTP/1.1 và HTTP/2** thường dựa trên TCP; **HTTP/3** chạy trên QUIC qua UDP và sử dụng TLS 1.3.
-- HTTPS bảo vệ tính bí mật, toàn vẹn và xác thực máy chủ khi chứng chỉ được kiểm tra đúng; nó không thay thế phân quyền, chống XSS/CSRF, quản lý session hoặc bảo vệ backend.
-- HSTS, cookie Secure/HttpOnly/SameSite, CSP và cấu hình TLS an toàn là các lớp phòng vệ bổ trợ, mỗi lớp giải quyết một nhóm rủi ro riêng.
-- Khi điều tra lưu lượng, hãy xác định **phiên bản HTTP, chặng kết thúc TLS, cổng/giao thức vận chuyển, ranh giới tin cậy và log ứng dụng** trước khi kết luận nguyên nhân sự cố.
+- **HTTP** defines application-layer request–response semantics; **HTTPS** uses TLS to protect HTTP messages in transit.
+- **HTTP/1.1 and HTTP/2** typically run over TCP; **HTTP/3** runs over QUIC/UDP using TLS 1.3.
+- HTTPS provides confidentiality, integrity, and server authentication when certificates are validated; it does not replace authorization, XSS/CSRF defenses, session management, or backend security.
+- HSTS, Secure/HttpOnly/SameSite cookies, CSP, and hardened TLS configurations are complementary layers addressing distinct threat classes.
+- When investigating traffic, determine **HTTP version, TLS termination hops, transport ports/protocols, trust boundaries, and app logs** before concluding root causes.

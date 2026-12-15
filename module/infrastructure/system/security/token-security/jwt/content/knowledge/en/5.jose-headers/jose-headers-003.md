@@ -1,23 +1,23 @@
-# `cty` trong JOSE Header và cách nhận diện nội dung JWT lồng nhau
+# `cty` in the JOSE Header and Identifying Nested JWT Content
 
-## 1. Vì sao cần nhận diện nội dung bên trong JWT?
+## 1. Why Must Inner JWT Content Be Identified?
 
-JSON Web Token (JWT) thường mang một Claims Set được bảo vệ bằng JSON Web Signature (JWS) hoặc JSON Web Encryption (JWE). Trong một số giao thức, một đối tượng JWT còn được đặt bên trong payload của một JWT khác. Cách kết hợp này gọi là **Nested JWT** (JWT lồng nhau).
+A JSON Web Token (JWT) typically carries a Claims Set protected by JSON Web Signature (JWS) or JSON Web Encryption (JWE). In some protocols, one JWT object is placed inside the payload of another JWT. This combination is called a **Nested JWT**.
 
-Ví dụ phổ biến là ký JWT trước rồi mã hóa JWT đã ký:
+A common pattern is to sign a JWT first and then encrypt the signed JWT:
 
-- JWT bên trong là JWS, cung cấp chữ ký để bên nhận kiểm tra nguồn phát hành và tính toàn vẹn.
-- JWT bên ngoài là JWE, bảo vệ tính bí mật của nội dung trên đường truyền và khi lưu trữ.
+- The inner JWT is a JWS, providing a signature so the recipient can verify the issuer and integrity.
+- The outer JWT is a JWE, protecting content confidentiality in transit and at rest.
 
-Khi nhận được JWE, bên xử lý cần biết payload sau giải mã là Claims Set JSON thông thường hay là một JWT khác cần tiếp tục xử lý. Tham số JOSE Header **`cty` (content type)** được dùng để mô tả kiểu nội dung bên trong. Theo quy tắc JWT tại RFC 7519, khi sử dụng nested signing hoặc encryption và một JWT được mang bên trong JWT khác, `cty` phải có giá trị `JWT`.
+Upon receiving a JWE, the processor needs to know whether the decrypted payload is a regular JSON Claims Set or another JWT requiring further processing. The JOSE Header parameter **`cty` (content type)** is used to describe the type of the inner content. Under JWT rules in RFC 7519, when nested signing or encryption is used and a JWT is carried inside another JWT, `cty` must have the value `JWT`.
 
-Điều cần nhớ: `cty` giúp nhận diện cấu trúc nội dung; nó **không xác minh chữ ký, không giải mã, không xác nhận issuer và không cấp quyền**. Bên nhận phải xác thực lớp ngoài trước khi tin thông tin về nội dung, sau đó xử lý lớp bên trong theo chính sách riêng.
+Remember: `cty` identifies structural content; it **does not verify signatures, decrypt, confirm the issuer, or grant permissions**. The recipient must authenticate the outer layer before trusting information about the content, then process the inner layer according to its own policy.
 
-## 2. `cty` là gì?
+## 2. What Is `cty`?
 
-`cty` là tham số **Content Type** trong JOSE Header, mô tả kiểu nội dung được mang trong payload của đối tượng JOSE. JWT sử dụng tham số này để biểu đạt cấu trúc khi có JWT lồng nhau.
+`cty` is the **Content Type** parameter in the JOSE Header, describing the type of content carried in the payload of a JOSE object. JWT uses this parameter to express structure when JWTs are nested.
 
-Ví dụ protected header của một JWE chứa JWS:
+Example protected header of a JWE containing a JWS:
 
 ```json
 {
@@ -28,20 +28,20 @@ Ví dụ protected header của một JWE chứa JWS:
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `alg`: thuật toán quản lý hoặc thỏa thuận khóa của JWE.
-- `enc`: thuật toán mã hóa nội dung của JWE.
-- `cty: "JWT"`: payload sau khi giải mã là một JWT khác.
-- `kid`: gợi ý chọn khóa trong tập khóa đã được cấu hình tin cậy.
+- `alg`: key management or key agreement algorithm of the JWE.
+- `enc`: content encryption algorithm of the JWE.
+- `cty: "JWT"`: the decrypted payload is another JWT.
+- `kid`: lookup hint to select a key from the preconfigured trusted key set.
 
-Sau khi giải mã và xác thực JWE thành công, payload có thể là một JWS Compact:
+After successfully decrypting and authenticating the JWE, the payload may be a JWS Compact token:
 
 ```text
 BASE64URL(protected-header).BASE64URL(payload).BASE64URL(signature)
 ```
 
-Header của JWS bên trong có thể là:
+The inner JWS header might be:
 
 ```json
 {
@@ -51,66 +51,66 @@ Header của JWS bên trong có thể là:
 }
 ```
 
-Trong ví dụ này, `cty` ở lớp JWE nói rằng nội dung bên trong là một JWT; `typ` ở lớp JWS mô tả loại/profile của JWT bên trong. Hai trường giải quyết hai câu hỏi khác nhau.
+In this example, `cty` on the JWE layer states that the inner content is a JWT; `typ` on the JWS layer describes the type/profile of that inner JWT. The two fields answer two different questions.
 
-### Quy tắc `cty` trong JWT
+### `cty` Rules in JWT
 
-RFC 7519 quy định:
+RFC 7519 specifies:
 
-- Khi **không** dùng nested signing hoặc nested encryption, việc sử dụng `cty` trong JWT thông thường không được khuyến nghị.
-- Khi dùng nested signing hoặc encryption và một JWT được chứa trong JWT khác, `cty` **phải hiện diện** và giá trị phải là `JWT`.
-- Tên media type không phân biệt chữ hoa/chữ thường, nhưng RFC khuyến nghị viết `JWT` bằng chữ hoa để tương thích với các triển khai cũ.
+- When nested signing or nested encryption is **not** used, using `cty` in an ordinary JWT is not recommended.
+- When nested signing or encryption is used and a JWT is contained inside another JWT, `cty` **must be present** and its value must be `JWT`.
+- Media type names are case-insensitive, though the RFC recommends writing `JWT` in uppercase for compatibility with legacy implementations.
 
-Vì vậy, `cty: "JWT"` không phải một trường bắt buộc cho mọi JWT. Nó có ý nghĩa đặc biệt khi payload là một JWT lồng bên trong. Một profile ứng dụng có thể đặt thêm yêu cầu riêng, nhưng không nên tự diễn giải `cty` theo quy ước không được các bên tham gia thống nhất.
+Thus, `cty: "JWT"` is not a mandatory field for every JWT. It has a specific role when the payload is a nested JWT. An application profile may impose additional requirements, but `cty` should not be interpreted under conventions not agreed upon by the participating parties.
 
-## 3. Phân biệt `cty` với `typ`
+## 3. Distinguishing `cty` from `typ`
 
-Hai tham số đều liên quan đến kiểu dữ liệu nhưng mô tả hai lớp khác nhau:
+Both parameters relate to data types, but they describe two different layers:
 
-| Tham số | Câu hỏi được trả lời | Ví dụ |
+| Parameter | Question Answered | Examples |
 | --- | --- | --- |
-| `typ` (*type*) | Đối tượng JOSE/JWT hoàn chỉnh này thuộc loại nào? | `JWT`, `at+jwt`, `dpop+jwt` |
-| `cty` (*content type*) | Payload bên trong đối tượng JOSE có kiểu nội dung gì? | `JWT` khi payload là một JWT khác |
+| `typ` (*type*) | What type is this **complete JOSE/JWT object**? | `JWT`, `at+jwt`, `dpop+jwt` |
+| `cty` (*content type*) | What content type is the **payload inside the JOSE object**? | `JWT` when the payload is another JWT |
 
-Minh họa một JWT lồng nhau:
+Illustration of a nested JWT:
 
 ```text
-JWE bên ngoài
-  typ: loại đối tượng bên ngoài (nếu profile quy định)
+Outer JWE
+  typ: outer object type (if specified by profile)
   cty: JWT
-  payload sau giải mã:
-    JWS bên trong
+  decrypted payload:
+    Inner JWS
       typ: at+jwt
       payload: Claims Set
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- `cty: "JWT"` ở header JWE cho biết payload là một JWT khác.
-- `typ: "at+jwt"` ở header JWS cho biết JWT bên trong là access token theo profile tương ứng.
-- `cty` không thay thế `typ`, và `typ` không cho biết có một lớp JWT bên trong hay không.
+- `cty: "JWT"` in the JWE header indicates the payload is another JWT.
+- `typ: "at+jwt"` in the JWS header indicates the inner JWT is an access token per the corresponding profile.
+- `cty` does not replace `typ`, and `typ` does not indicate whether an inner JWT layer exists.
 
-Không được suy luận rằng `cty: "JWT"` đồng nghĩa với access token. JWT bên trong có thể là ID token, access token, security event token hoặc một profile khác. Bên nhận phải kiểm tra `typ` và toàn bộ chính sách của lớp bên trong.
+Never infer that `cty: "JWT"` implies an access token. The inner JWT could be an ID token, access token, security event token, or another profile. The recipient must verify `typ` and the full policy of the inner layer.
 
-## 4. Các cấu trúc JWT lồng nhau
+## 4. Nested JWT Structures
 
-### 4.1. Ký trước, mã hóa sau (JWS bên trong JWE)
+### 4.1. Sign First, Encrypt Second (JWS Inside JWE)
 
-Đây là cấu trúc thường gặp khi cần vừa xác minh người phát hành vừa giữ bí mật nội dung:
+This is a common structure when both issuer verification and content confidentiality are required:
 
 ```mermaid
 flowchart TD
-    A["Claims Set JSON"] --> B["Tạo JWS bằng khóa ký của issuer"]
+    A["JSON Claims Set"] --> B["Create JWS with issuer signing key"]
     B --> C["JWS Compact"]
-    C --> D["Mã hóa JWS thành JWE"]
-    D --> E["JWE Compact gửi tới bên nhận"]
-    E --> F["Bên nhận xác thực và giải mã JWE"]
-    F --> G["Lấy JWS bên trong"]
-    G --> H["Xác minh chữ ký JWS"]
-    H --> I["Kiểm tra claims và mục đích token"]
+    C --> D["Encrypt JWS into JWE"]
+    D --> E["Send JWE Compact to recipient"]
+    E --> F["Recipient authenticates and decrypts JWE"]
+    F --> G["Extract inner JWS"]
+    G --> H["Verify JWS signature"]
+    H --> I["Validate claims and token purpose"]
 ```
 
-Header JWE bên ngoài:
+Outer JWE header:
 
 ```json
 {
@@ -121,7 +121,7 @@ Header JWE bên ngoài:
 }
 ```
 
-JWS bên trong:
+Inner JWS:
 
 ```json
 {
@@ -131,50 +131,50 @@ JWS bên trong:
 }
 ```
 
-Trình tự xử lý:
+Processing sequence:
 
-1. Bên nhận kiểm tra cấu trúc JWE và đối chiếu `alg`, `enc`, `kid` với chính sách đã cấu hình.
-2. Bên nhận dùng khóa giải mã phù hợp để giải mã và kiểm tra xác thực toàn vẹn của JWE.
-3. Chỉ sau khi JWE hợp lệ, bên nhận mới tin protected header của lớp ngoài và diễn giải `cty: "JWT"`.
-4. Payload sau giải mã phải là một JWT đúng định dạng mà profile mong đợi, ở ví dụ này là JWS.
-5. Bên nhận xác minh chữ ký JWS bằng khóa công khai của issuer đáng tin cậy.
-6. Sau khi chữ ký hợp lệ, bên nhận kiểm tra issuer, audience, thời hạn, loại token và các quy tắc cấp quyền.
+1. The recipient validates the JWE structure and checks `alg`, `enc`, and `kid` against configured policy.
+2. The recipient uses the appropriate decryption key to decrypt and verify the integrity authentication of the JWE.
+3. Only after the JWE is valid does the recipient trust the outer protected header and interpret `cty: "JWT"`.
+4. The decrypted payload must be a well-formed JWT of the format expected by the profile—in this example, a JWS.
+5. The recipient verifies the JWS signature using the trusted issuer's public key.
+6. After the signature is valid, the recipient validates issuer, audience, lifetime, token type, and authorization rules.
 
-JWE bảo vệ tính bí mật và tính toàn vẹn của ciphertext theo cơ chế mã hóa có xác thực. Tuy nhiên, **giải mã JWE thành công không tự chứng minh ai là người phát hành**. Với mô hình mã hóa khóa công khai, bất kỳ ai có khóa công khai của người nhận đều có thể tạo ciphertext gửi cho người nhận. Chữ ký JWS bên trong cung cấp bằng chứng về bên ký theo khóa đã tin cậy.
+JWE protects confidentiality and ciphertext integrity via authenticated encryption. However, **successful JWE decryption does not by itself prove who issued the token**. In public-key encryption, anyone holding the recipient's public key can create a ciphertext for that recipient. The inner JWS signature provides proof of the signer under a trusted key.
 
-### 4.2. Mã hóa trước, ký sau (JWE bên trong JWS)
+### 4.2. Encrypt First, Sign Second (JWE Inside JWS)
 
-Một giao thức cũng có thể đặt một JWE bên trong payload của JWS:
+A protocol may also place a JWE inside the payload of a JWS:
 
 ```text
 Claims Set
-  -> mã hóa thành JWE
-  -> ký đối tượng JWE thành JWS bên ngoài
-  -> gửi JWS
+  -> encrypt into JWE
+  -> sign the JWE object into an outer JWS
+  -> send JWS
 ```
 
-Ở cấu trúc này, chữ ký ngoài bảo vệ chính chuỗi JWE và cho phép bên nhận xác minh chữ ký trước khi giải mã lớp trong. Nếu payload JWS là một JWT khác, header JWS bên ngoài phải dùng `cty: "JWT"` theo quy tắc nested JWT. Sau khi xác minh chữ ký ngoài, bên nhận mới giải mã JWE bên trong theo chính sách của nó.
+In this structure, the outer signature protects the JWE string itself and allows the recipient to verify the signature before decrypting the inner layer. Because the JWS payload is another JWT, the outer JWS header must use `cty: "JWT"` under nested JWT rules. After verifying the outer signature, the recipient decrypts the inner JWE according to its own policy.
 
-Hai thứ tự có mục đích và thuộc tính khác nhau:
+The two orderings have different goals and properties:
 
-| Cấu trúc | Xử lý phía nhận | Đặc điểm |
+| Structure | Recipient Processing | Characteristics |
 | --- | --- | --- |
-| JWS bên trong, JWE bên ngoài | Giải mã/xác thực JWE trước, sau đó xác minh JWS | Chữ ký nằm trong lớp mã hóa; nội dung và chữ ký được che khỏi người quan sát không có khóa giải mã |
-| JWE bên trong, JWS bên ngoài | Xác minh JWS trước, sau đó giải mã JWE | Có thể xác minh bên ký trước khi giải mã; đối tượng JWE được ký ở lớp ngoài |
+| JWS inside, JWE outside | Decrypt/authenticate JWE first, then verify JWS | The signature sits inside the encryption layer; content and signature are hidden from observers without the decryption key |
+| JWE inside, JWS outside | Verify JWS first, then decrypt JWE | Allows verifying the signer before decrypting; the JWE object is signed on the outer layer |
 
-Không tự động thử cả hai thứ tự để “tìm cách giải mã được”. Endpoint hoặc profile phải quy định trước cấu trúc được chấp nhận. Tự động dò cấu trúc làm tăng nguy cơ nhầm loại token, downgrade và khác biệt xử lý giữa các thành phần.
+Do not automatically try both orderings to "see which one decodes." Each endpoint or profile must mandate the accepted structure upfront. Auto-detecting structures increases risks of token type confusion, downgrade, and parser differentials across components.
 
-## 5. Khi nào cần có `cty`?
+## 5. When Is `cty` Needed?
 
-| Nội dung payload | Có phải nested JWT? | Cách xử lý `cty` |
+| Payload Content | Is It a Nested JWT? | How to Handle `cty` |
 | --- | --- | --- |
-| Claims Set JSON thông thường | Không | Theo JWT tổng quát, không khuyến nghị thêm `cty` chỉ để nói payload là JSON |
-| Một JWS Compact JWT | Có | Đặt `cty: "JWT"` ở header của JWT lớp ngoài |
-| Một JWE Compact JWT | Có | Đặt `cty: "JWT"` ở header của JWT lớp ngoài |
-| Một JWT được đặt bên trong nhiều lớp JWT | Có | Mỗi lớp mang một JWT khác cần mô tả nội dung theo cấu trúc/profile; xác định rõ thứ tự và giới hạn độ sâu |
-| Văn bản, dữ liệu nhị phân hoặc nội dung không phải JWT | Không phải nested JWT | Chỉ dùng content type khác khi giao thức JOSE cụ thể định nghĩa và các bên thống nhất; không giả mạo `JWT` |
+| Regular JSON Claims Set | No | Under general JWT rules, adding `cty` just to say the payload is JSON is not recommended |
+| A JWS Compact JWT | Yes | Set `cty: "JWT"` in the outer JWT header |
+| A JWE Compact JWT | Yes | Set `cty: "JWT"` in the outer JWT header |
+| A JWT nested across multiple JWT layers | Yes | Each layer carrying another JWT must describe its content per structure/profile; define explicit order and depth limits |
+| Text, binary data, or non-JWT content | Not a nested JWT | Use another content type only when defined by a specific JOSE protocol and agreed upon by all parties; never fake `JWT` |
 
-Ví dụ JWE chỉ mã hóa Claims Set JSON:
+Example of a JWE encrypting only a JSON Claims Set:
 
 ```json
 {
@@ -184,62 +184,62 @@ Ví dụ JWE chỉ mã hóa Claims Set JSON:
 }
 ```
 
-Payload sau giải mã là JSON chứa claim, không phải chuỗi JWS/JWE khác. Đây không phải nested JWT chỉ vì nội dung là JSON hoặc vì đối tượng ngoài là JWE. Không thêm `cty: "JWT"` trong trường hợp này.
+The decrypted payload is JSON containing claims, not another JWS/JWE string. This is not a nested JWT simply because the content is JSON or because the outer object is a JWE. Do not add `cty: "JWT"` in this case.
 
-Ngược lại, nếu header khai `cty: "JWT"` nhưng payload sau khi xác thực/giải mã không phải JWT đúng định dạng, bên nhận phải từ chối. Không được coi `cty` là bằng chứng rằng payload chắc chắn có cấu trúc JWT.
+Conversely, if the header declares `cty: "JWT"` but the authenticated/decrypted payload is not a valid JWT, the recipient must reject it. Never treat `cty` as proof that the payload genuinely has JWT structure.
 
-## 6. Bảo vệ và tin cậy `cty`
+## 6. Protecting and Trusting `cty`
 
-`cty` nằm trong JOSE Header. Mức độ tin cậy của nó phụ thuộc vào cách header được bảo vệ:
+`cty` lives in the JOSE Header. Its trustworthiness depends on how the header is protected:
 
-- **JWS Compact:** protected header là một phần của dữ liệu được ký. Chỉ tin `cty` sau khi chữ ký JWS hợp lệ.
-- **JWE Compact:** protected header được đưa vào dữ liệu xác thực bổ sung (AAD) của JWE. Chỉ tin `cty` sau khi giải mã và kiểm tra authentication tag thành công.
-- **JWS/JWE JSON Serialization:** có thể tồn tại protected header và unprotected header. Nếu quyết định xử lý bảo mật phụ thuộc vào `cty`, hãy yêu cầu nó nằm trong protected header. Giá trị ở phần unprotected có thể bị sửa mà không làm hỏng chữ ký hoặc tag xác thực.
+- **JWS Compact:** the protected header is part of the signed data. Trust `cty` only after the JWS signature is valid.
+- **JWE Compact:** the protected header is included in the JWE Additional Authenticated Data (AAD). Trust `cty` only after decryption and authentication tag verification succeed.
+- **JWS/JWE JSON Serialization:** both protected and unprotected headers may exist. If security-relevant processing depends on `cty`, require it to reside in the protected header. Values in the unprotected section can be altered without invalidating the signature or authentication tag.
 
-Không dùng `cty` chưa được xác thực để quyết định tải khóa, chọn issuer, cấp quyền hoặc thực hiện hành động nhạy cảm. Có thể parse header trước để kiểm tra cú pháp và định tuyến tới một profile đã cấu hình, nhưng mọi quyết định tin cậy phải chờ xác minh lớp mật mã tương ứng.
+Never use an unauthenticated `cty` to fetch keys, choose issuers, grant permissions, or perform sensitive actions. The header may be parsed beforehand for syntax checks and routing into a configured profile, but every trust decision must wait until the corresponding cryptographic layer is verified.
 
-Các quy tắc bổ sung:
+Additional rules:
 
-1. Chọn cấu trúc JWT dự kiến từ endpoint hoặc profile tin cậy, không chọn tùy ý theo `cty` do người gửi khai báo.
-2. Yêu cầu `cty: "JWT"` ở đúng lớp ngoài khi profile sử dụng nested JWT.
-3. Sau khi xác thực lớp ngoài, kiểm tra payload thật sự là dạng JWT mà profile quy định.
-4. Xác minh độc lập từng lớp: thuật toán, khóa, issuer, audience, thời hạn và mục đích sử dụng.
-5. Từ chối header có tham số trùng lặp, mâu thuẫn hoặc phần mở rộng `crit` chưa được hỗ trợ.
-6. Đặt giới hạn kích thước token và độ sâu lồng nhau để tránh tiêu hao tài nguyên hoặc đệ quy không giới hạn.
+1. Select the expected JWT structure from the trusted endpoint or profile, never arbitrarily based on sender-declared `cty`.
+2. Require `cty: "JWT"` on the proper outer layer when the profile uses nested JWTs.
+3. After authenticating the outer layer, verify that the payload is actually the JWT representation required by the profile.
+4. Verify each layer independently: algorithm, key, issuer, audience, lifetime, and intended use.
+5. Reject headers with duplicate/conflicting parameters or unsupported `crit` extensions.
+6. Enforce token size limits and nesting depth limits to avoid resource exhaustion or unbounded recursion.
 
-## 7. Quy trình xử lý JWS bên trong JWE
+## 7. Processing Flow for JWS Inside JWE
 
-Giả sử một API chỉ nhận access token được ký bởi issuer tin cậy rồi mã hóa cho API đó. Profile quy định rõ:
+Suppose an API only accepts access tokens signed by a trusted issuer and then encrypted for that API. The profile explicitly mandates:
 
-- Lớp ngoài phải là JWE Compact.
-- `alg` và `enc` thuộc allowlist của API.
-- `cty` của JWE phải là `JWT`.
-- Payload sau giải mã phải là JWS Compact.
-- JWS bên trong phải có `typ: "at+jwt"`, thuật toán ký và issuer nằm trong chính sách.
+- The outer layer must be JWE Compact.
+- `alg` and `enc` belong to the API's allowlist.
+- The JWE's `cty` must be `JWT`.
+- The decrypted payload must be JWS Compact.
+- The inner JWS must have `typ: "at+jwt"`, with signing algorithm and issuer within policy.
 
 ```mermaid
 flowchart TD
-    A["Nhận token tại endpoint"] --> B["Chọn profile nested JWT từ cấu hình tin cậy"]
-    B --> C["Parse JWE Compact và protected header"]
-    C --> D{"alg, enc nằm trong allowlist?"}
-    D -- Không --> X["Từ chối"]
-    D -- Có --> E["Giải mã và xác thực JWE"]
-    E --> F{"Tag xác thực hợp lệ?"}
-    F -- Không --> X
-    F -- Có --> G{"cty = JWT?"}
-    G -- Không --> X
-    G -- Có --> H["Parse payload thành JWS theo profile"]
-    H --> I["Kiểm tra typ, alg và khóa ký tin cậy"]
-    I --> J["Xác minh chữ ký JWS"]
-    J --> K{"Chữ ký hợp lệ?"}
-    K -- Không --> X
-    K -- Có --> L["Kiểm tra iss, aud, exp, nbf và quyền"]
-    L --> M{"Claims và mục đích hợp lệ?"}
-    M -- Không --> X
-    M -- Có --> N["Chấp nhận đúng ngữ cảnh API"]
+    A["Receive token at endpoint"] --> B["Select nested JWT profile from trusted config"]
+    B --> C["Parse JWE Compact and protected header"]
+    C --> D{"alg, enc in allowlist?"}
+    D -- No --> X["Reject"]
+    D -- Yes --> E["Decrypt and authenticate JWE"]
+    E --> F{"Authentication tag valid?"}
+    F -- No --> X
+    F -- Yes --> G{"cty = JWT?"}
+    G -- No --> X
+    G -- Yes --> H["Parse payload as JWS per profile"]
+    H --> I["Check typ, alg, and trusted signing key"]
+    I --> J["Verify JWS signature"]
+    J --> K{"Signature valid?"}
+    K -- No --> X
+    K -- Yes --> L["Validate iss, aud, exp, nbf, and permissions"]
+    L --> M{"Claims and purpose valid?"}
+    M -- No --> X
+    M -- Yes --> N["Accept for the API context"]
 ```
 
-Mã giả:
+Pseudocode:
 
 ```text
 function verifyNestedAccessToken(token, endpoint):
@@ -276,57 +276,57 @@ function verifyNestedAccessToken(token, endpoint):
     return claims
 ```
 
-Đây là mã giả mô tả các điều kiện an toàn, không phải API của một thư viện cụ thể. Việc parse protected header có thể diễn ra trước khi xác thực để kiểm tra cú pháp và chọn khóa trong tập đã cấu hình; không được tin nội dung header hoặc payload trước khi bước mật mã tương ứng thành công.
+This pseudocode expresses security conditions, not a specific library API. Parsing the protected header may occur before authentication to validate syntax and select a key from the configured set; neither header contents nor payload may be trusted until the corresponding cryptographic step succeeds.
 
-## 8. Các lỗi thường gặp
+## 8. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Xem `cty: "JWT"` là bằng chứng payload hợp lệ | Kẻ gửi có thể khai kiểu nội dung sai hoặc gửi payload không phải JWT | Xác thực lớp ngoài rồi kiểm tra định dạng và nội dung thực |
-| Bỏ qua `cty` trong profile nested JWT | Không nhận diện đúng cấu trúc hoặc xử lý sai lớp payload | Bắt buộc `cty: "JWT"` theo RFC 7519 khi dùng nested JWT |
-| Đặt `cty` trong unprotected header nhưng vẫn tin nó | Giá trị có thể bị thay đổi mà không làm hỏng bảo vệ mật mã | Đặt `cty` trong protected header khi nó quyết định cách xử lý |
-| Dùng `typ` thay cho `cty` | Nhầm loại đối tượng bên ngoài với loại nội dung bên trong | Kiểm tra đúng trường ở đúng lớp |
-| Cho rằng giải mã JWE chứng minh issuer | Chấp nhận nhầm dữ liệu do người khác mã hóa cho người nhận | Xác minh chữ ký JWS bên trong hoặc cơ chế xác thực nguồn phát hành đã được profile quy định |
-| Tự dò JWS/JWE và thứ tự lồng nhau | Tạo đường xử lý mơ hồ, có thể dẫn tới downgrade hoặc khác biệt triển khai | Quy định một cấu trúc cụ thể cho từng endpoint/profile |
-| Chỉ xác minh lớp ngoài | Claim hoặc chữ ký của JWT bên trong có thể không được kiểm tra | Xác minh đầy đủ từng lớp trước khi tin claims |
-| Không giới hạn độ sâu và kích thước | Có thể tiêu hao bộ nhớ, CPU hoặc stack | Giới hạn kích thước token, số lớp lồng và thời gian xử lý |
-| Chấp nhận JWT bên trong mà không kiểm tra mục đích | ID token, refresh token hoặc proof token có thể bị dùng nhầm làm access token | Kiểm tra `typ`, issuer, audience và claim theo profile |
+| Treating `cty: "JWT"` as proof of a valid payload | Sender can declare a false content type or send non-JWT data | Authenticate the outer layer, then validate the actual format and content |
+| Omitting `cty` in a nested JWT profile | Structure is misidentified or payload layers are mishandled | Require `cty: "JWT"` per RFC 7519 when using nested JWTs |
+| Placing `cty` in an unprotected header while still trusting it | Value can be altered without breaking cryptographic protection | Place `cty` in the protected header when processing relies on it |
+| Using `typ` instead of `cty` | Confusing outer object type with inner content type | Validate the right field on the right layer |
+| Assuming JWE decryption proves the issuer | Mistakenly accepting data encrypted for the recipient by someone else | Verify the inner JWS signature or the profile's issuer authentication mechanism |
+| Auto-detecting JWS/JWE and nesting order | Creates ambiguous processing paths, risking downgrade or implementation differences | Mandate a single structure per endpoint/profile |
+| Verifying only the outer layer | Inner JWT claims or signature may go unchecked | Fully verify every layer before trusting claims |
+| Failing to limit depth and size | Potential memory, CPU, or stack exhaustion | Enforce limits on token size, nesting depth, and processing time |
+| Accepting the inner JWT without checking purpose | ID tokens, refresh tokens, or proof tokens may be misused as access tokens | Check `typ`, issuer, audience, and claims per profile |
 
-## 9. Bộ ca kiểm thử cho nested JWT
+## 9. Test Suite for Nested JWTs
 
-Giả sử endpoint chỉ chấp nhận cấu trúc JWS bên trong JWE, `cty: "JWT"`, JWE được mã hóa cho endpoint và JWS được ký bởi issuer đã cấu hình.
+Suppose an endpoint only accepts JWS inside JWE, `cty: "JWT"`, with the JWE encrypted for the endpoint and the JWS signed by a configured issuer.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| JWE hợp lệ, tag xác thực đúng, `cty: "JWT"`, payload là JWS hợp lệ, claims đúng profile | **Chấp nhận** |
-| JWE có `cty` bị thiếu | **Từ chối** vì vi phạm profile nested JWT |
-| JWE có `cty` khác `JWT` | **Từ chối** |
-| `cty: "JWT"` nhưng payload sau giải mã là Claims Set JSON trực tiếp | **Từ chối** vì cấu trúc không khớp |
-| JWE có authentication tag sai | **Từ chối** trước khi xử lý payload bên trong |
-| JWE dùng `alg` hoặc `enc` ngoài allowlist | **Từ chối** |
-| JWE hợp lệ nhưng JWS bên trong bị sai định dạng | **Từ chối** |
-| JWS bên trong có chữ ký sai hoặc khóa không tin cậy | **Từ chối** |
-| JWS hợp lệ nhưng `typ` là ID token thay vì access token | **Từ chối** |
-| JWS hợp lệ nhưng sai issuer, audience hoặc đã hết hạn | **Từ chối** |
-| `cty` chỉ xuất hiện trong unprotected header trong khi profile yêu cầu header được bảo vệ | **Từ chối** |
-| Token lồng sâu hơn giới hạn cấu hình | **Từ chối** |
-| Endpoint chỉ nhận JWE chứa JWS nhưng nhận JWS chứa JWE | **Từ chối** |
+| Valid JWE, valid auth tag, `cty: "JWT"`, payload is valid JWS, claims match profile | **Accept** |
+| JWE missing `cty` | **Reject** (violates nested JWT profile) |
+| JWE with `cty` other than `JWT` | **Reject** |
+| `cty: "JWT"` but decrypted payload is directly a JSON Claims Set | **Reject** (structure mismatch) |
+| JWE with invalid authentication tag | **Reject** before processing inner payload |
+| JWE using `alg` or `enc` outside allowlist | **Reject** |
+| Valid JWE but malformed inner JWS | **Reject** |
+| Inner JWS with invalid signature or untrusted key | **Reject** |
+| Valid JWS but `typ` is ID token rather than access token | **Reject** |
+| Valid JWS but wrong issuer, wrong audience, or expired | **Reject** |
+| `cty` appears only in unprotected header when profile requires protected header | **Reject** |
+| Token nested deeper than configured limit | **Reject** |
+| Endpoint expecting JWE containing JWS receives JWS containing JWE | **Reject** |
 
-Nên kiểm thử cả trường hợp token hợp lệ ở từng lớp riêng nhưng kết hợp sai thứ tự. Việc một JWS hợp lệ và một JWE hợp lệ không đảm bảo rằng cấu trúc kết hợp của chúng phù hợp với endpoint.
+Also test cases where each individual layer is valid on its own but combined in the wrong order. A valid JWS and a valid JWE do not guarantee that their combined structure fits the endpoint.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- `cty` mô tả **kiểu nội dung payload** của đối tượng JOSE; `typ` mô tả loại đối tượng JOSE/JWT hoàn chỉnh.
-- Theo quy tắc JWT tại RFC 7519, khi dùng nested signing/encryption và JWT nằm trong JWT khác, `cty` phải có giá trị `JWT`.
-- `cty: "JWT"` chỉ báo cấu trúc dự kiến; bên nhận vẫn phải kiểm tra payload thực sự là JWT hợp lệ.
-- Với JWS bên trong JWE, bên nhận xác thực/giải mã JWE trước rồi xác minh chữ ký JWS bên trong.
-- Giải mã JWE thành công không tự chứng minh danh tính issuer; xác minh chữ ký hoặc cơ chế xác thực nguồn phát hành là bước riêng.
-- Chỉ tin `cty` sau khi lớp bảo vệ tương ứng thành công; nếu quyết định bảo mật phụ thuộc vào `cty`, đặt nó trong protected header.
-- Mỗi lớp cần chính sách thuật toán, khóa, issuer, audience, thời hạn và mục đích sử dụng riêng; giới hạn độ sâu lồng nhau.
+- `cty` describes the **payload content type** of a JOSE object; `typ` describes the complete JOSE/JWT object type.
+- Under RFC 7519 JWT rules, when nested signing/encryption is used and a JWT resides inside another JWT, `cty` must have the value `JWT`.
+- `cty: "JWT"` only signals the expected structure; the recipient must still verify that the payload is genuinely a valid JWT.
+- For JWS inside JWE, the recipient authenticates/decrypts the JWE first and then verifies the inner JWS signature.
+- Successful JWE decryption does not by itself prove issuer identity; signature verification or another issuer authentication mechanism is a separate step.
+- Trust `cty` only after the corresponding protection layer succeeds; if security decisions depend on `cty`, place it in the protected header.
+- Each layer requires its own policy for algorithms, keys, issuer, audience, lifetime, and intended use; enforce nesting depth limits.
 
-### Tài liệu chuẩn tham khảo
+### Standards References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): protected header, payload và xác minh chữ ký.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): cấu trúc JWE, protected header, AAD và xác thực nội dung.
-- [RFC 7519 — JSON Web Token (JWT), mục 5.2 và 7.2](https://www.rfc-editor.org/rfc/rfc7519): ý nghĩa `cty`, nested JWT và quy trình xác minh.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): phân tách loại JWT và xác minh theo ngữ cảnh.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): protected header, payload, and signature verification.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE structure, protected header, AAD, and content authentication.
+- [RFC 7519 — JSON Web Token (JWT), Sections 5.2 and 7.2](https://www.rfc-editor.org/rfc/rfc7519): meaning of `cty`, nested JWTs, and verification procedure.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): separating JWT types and context-aware verification.

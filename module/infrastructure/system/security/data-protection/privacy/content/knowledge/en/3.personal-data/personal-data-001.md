@@ -1,68 +1,68 @@
-# Định nghĩa dữ liệu cá nhân
+# Definition of Personal Data
 
-**Chương:** Dữ liệu cá nhân  
-**Module:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu, từ xác định mục đích, giảm thiểu thu thập, thông báo minh bạch và bảo đảm quyền của chủ thể dữ liệu đến chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+**Chapter:** Personal Data  
+**Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire data lifecycle, from purpose specification, collection minimization, transparent notice, and upholding data subject rights to sharing, retention, deletion, and privacy impact assessments.
 
-Khi xây dựng một hệ thống, chúng ta dễ nhận ra họ tên, số điện thoại hay số giấy tờ là dữ liệu cá nhân. Nhưng còn mã học viên, địa chỉ IP, lịch sử xem bài giảng, kết quả một mô hình dự đoán hoặc một bảng thống kê chỉ có ba người thì sao? Câu trả lời không nằm ở việc trường dữ liệu có tên “full_name” hay không. Điều quan trọng là **thông tin có liên quan đến một cá nhân đã được xác định hoặc có thể được xác định hay không, xét trong bối cảnh xử lý thực tế**.
+When building a system, it is easy to recognize full names, phone numbers, or ID document numbers as personal data. But what about a learner ID, an IP address, lecture viewing history, the output of a prediction model, or a summary table with only three people? The answer does not depend on whether a data field is named “full_name”. What matters is **whether the information relates to an identified or identifiable individual, considered in the actual processing context**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Diễn giải định nghĩa dữ liệu cá nhân bằng những tiêu chí có thể áp dụng khi thiết kế sản phẩm và kiểm kê dữ liệu.
-2. Phân biệt dữ liệu nhận diện **trực tiếp** và **gián tiếp**, cùng vai trò của thông tin bổ sung trong khả năng định danh.
-3. Xác định dữ liệu cá nhân trong các tình huống như log, cookie, mã giả, hồ sơ người dùng, dữ liệu suy luận, dữ liệu công khai và thống kê tổng hợp.
-4. Phân biệt thông tin cá nhân nói chung với những nhóm dữ liệu có thể đòi hỏi bảo vệ tăng cường; hiểu giới hạn của việc xóa tên, băm, mã hóa và giả danh.
-5. Áp dụng tiêu chí phân loại để giảm dữ liệu thu thập, lựa chọn cơ chế truy cập, thời hạn lưu giữ và cách đáp ứng yêu cầu của chủ thể dữ liệu.
+1. Interpret the definition of personal data using criteria applicable during product design and data inventory.
+2. Distinguish between **direct** and **indirect** identification data, along with the role of additional information in identifiability.
+3. Identify personal data in scenarios such as logs, cookies, pseudonymous IDs, user profiles, inferred data, public data, and aggregated statistics.
+4. Distinguish general personal information from categories of data that may require enhanced protection; understand the limits of removing names, hashing, encryption, and pseudonymization.
+5. Apply classification criteria to minimize collected data, select access mechanisms, set retention periods, and handle data subject requests.
 
-> **Lưu ý về phạm vi pháp lý:** Pháp luật từng quốc gia, ngành và thời điểm có thể sử dụng câu chữ, danh mục và ngoại lệ khác nhau. Bài này trình bày cách hiểu mang tính nền tảng và thực hành. Khi xử lý thực tế, phải kiểm tra định nghĩa, phân nhóm, căn cứ xử lý và nghĩa vụ trong quy định đang áp dụng; không dùng ví dụ trong bài như một kết luận pháp lý cho mọi trường hợp.
+> **Legal scope note:** Laws in different countries, sectors, and periods may use different wording, categories, and exceptions. This lesson presents a foundational and practical understanding. In real-world processing, you must verify the definitions, classifications, legal bases, and obligations under applicable regulations; do not treat examples in this lesson as a legal conclusion for every case.
 
-## 2. Định nghĩa làm việc: ba yếu tố phải xem cùng nhau
+## 2. Working Definition: Three Elements to Consider Together
 
-**Dữ liệu cá nhân (personal data)** là thông tin **liên quan đến một cá nhân** đã được nhận diện hoặc **có thể nhận diện**, trực tiếp hay gián tiếp, trong bối cảnh và bằng những phương tiện xác định danh tính có thể được sử dụng một cách hợp lý. Thông tin có thể tồn tại dưới dạng văn bản, số, hình ảnh, âm thanh, dấu vết thiết bị, sự kiện hệ thống hoặc kết quả suy luận.
+**Personal data** is information **relating to an individual** who is identified or **identifiable**, directly or indirectly, in the context and by means of identification that may reasonably be used. Information may exist in the form of text, numbers, images, audio, device traces, system events, or inferred outputs.
 
-Ba câu hỏi sau giúp phân tích một mục dữ liệu:
+The following three questions help analyze a data item:
 
-| Câu hỏi | Giải thích | Ví dụ |
+| Question | Explanation | Example |
 |---|---|---|
-| **1. Có liên quan đến một con người không?** | Thông tin có mô tả, đánh giá, ảnh hưởng đến hoặc được dùng để ra quyết định về một cá nhân không? | Điểm kiểm tra, yêu cầu hỗ trợ, nhận xét về khả năng học tập của một học viên. |
-| **2. Người đó đã được nhận diện chưa?** | Thông tin có chỉ ra người cụ thể ngay trong bản ghi hoặc trong hệ thống liên quan không? | Email cá nhân liên kết với tài khoản; bản ghi kết quả kèm mã học viên có bảng ánh xạ. |
-| **3. Nếu chưa, có thể nhận diện hợp lý không?** | Có thể dùng mã định danh, dữ liệu khác, quyền truy cập, khả năng liên kết hoặc phân tích để xác định người không? | Chuỗi hoạt động với ID trình duyệt cố định có thể liên kết với tài khoản khi người dùng đăng nhập. |
+| **1. Does it relate to a person?** | Does the information describe, evaluate, affect, or serve as input to a decision about an individual? | Test scores, support tickets, remarks on a learner's study capability. |
+| **2. Is that person already identified?** | Does the information point to a specific person directly in the record or in a related system? | A personal email linked to an account; a score record with a learner ID that has a mapping table. |
+| **3. If not, are they reasonably identifiable?** | Can identifiers, other data, access permissions, linkage capabilities, or analytics be used to determine who the person is? | An activity sequence with a persistent browser ID that can be linked to an account when the user logs in. |
 
-Các yếu tố này không phải ba điều kiện độc lập phải cùng mang giá trị “có”. Câu hỏi thứ hai và thứ ba là hai nhánh **đã nhận diện hoặc có thể nhận diện**; yếu tố xuyên suốt là sự liên quan đến cá nhân.
+These elements are not three independent conditions that must all evaluate to “yes”. The second and third questions are two branches of **identified or identifiable**; the overarching element is relation to an individual.
 
-### “Liên quan đến” rộng hơn việc gọi tên một người
+### “Relating to” is broader than naming a person
 
-Thông tin có thể liên quan đến cá nhân vì:
+Information can relate to an individual because of:
 
-- **Nội dung:** dữ liệu trực tiếp nói về họ, như tên, địa chỉ liên hệ, điểm thi, lịch sử mua hàng.
-- **Mục đích sử dụng:** tổ chức thu thập hoặc phân tích thông tin để đánh giá, theo dõi hay tác động đến họ; ví dụ một chuỗi click dùng để dự đoán nguy cơ bỏ học.
-- **Hệ quả:** dữ liệu được sử dụng để đưa ra quyết định ảnh hưởng đến người đó, kể cả khi bản ghi ban đầu chỉ chứa một mã.
+- **Content:** data directly about them, such as name, contact address, exam scores, purchase history.
+- **Purpose of use:** the organization collects or analyzes information to evaluate, monitor, or influence them; for example, a clickstream used to predict dropout risk.
+- **Result/Impact:** data is used to make decisions affecting that person, even if the initial record only contains an ID.
 
-Ví dụ, tên khóa học “An toàn dữ liệu cơ bản” trong danh mục khóa học không phải thông tin về một cá nhân cụ thể. Nhưng bản ghi “học viên #572 đã đăng ký khóa An toàn dữ liệu cơ bản” có thể là dữ liệu cá nhân nếu mã #572 được gắn với một người.
+For example, the course title “Basic Data Security” in a course catalog is not information about a specific individual. However, the record “learner #572 enrolled in Basic Data Security” may be personal data if ID #572 is tied to a person.
 
-### “Có thể nhận diện” không đòi hỏi phải biết tên thật ngay lập tức
+### “Identifiable” does not require knowing the real name immediately
 
-Một người có thể được **phân biệt ổn định** với người khác qua một định danh thiết bị, mã khách hàng hoặc tài khoản, dù hệ thống phân tích không biết họ tên. Khả năng nhận diện cần xem xét nguồn dữ liệu bổ sung có thể sử dụng hợp lý, chi phí, thời gian, khả năng kỹ thuật và các điều kiện truy cập thực tế. Không nên khẳng định một tập dữ liệu vô danh chỉ vì nhóm đang xem nó chưa được cấp quyền xem bảng ánh xạ.
+A person can be **consistently distinguished** from others via a device identifier, customer code, or account, even if the analytics system does not know their full name. Identifiability must consider reasonably usable additional data sources, cost, time, technical capabilities, and actual access conditions. One should not claim a dataset is anonymous merely because the team viewing it has not been granted access to the mapping table.
 
-Ngược lại, cũng không mặc nhiên kết luận mọi chuỗi ký tự ngẫu nhiên là dữ liệu cá nhân: phải xem chuỗi đó có gắn với người hoặc có thể được liên kết hợp lý với người nào trong bối cảnh sử dụng không.
+Conversely, one should not automatically conclude every random string is personal data: it is necessary to examine whether that string is tied to a person or can reasonably be linked to someone in the context of use.
 
-## 3. Nhận diện trực tiếp và gián tiếp
+## 3. Direct and Indirect Identification
 
-| Loại dấu hiệu | Ví dụ | Điều cần kiểm tra |
+| Indicator Type | Example | What to Check |
 |---|---|---|
-| **Định danh trực tiếp** | Họ tên kết hợp thông tin phân biệt, email cá nhân, số điện thoại cá nhân, số giấy tờ, ảnh nhận diện rõ khuôn mặt. | Một trường riêng lẻ có đủ phân biệt một người chưa; dữ liệu có thuộc nhóm cần bảo vệ đặc biệt không? |
-| **Định danh tài khoản** | user_id, learner_id, mã khách hàng, ID đăng ký, tên tài khoản. | Có bảng ánh xạ, hệ thống đăng nhập hoặc đầu mối có khả năng truy về cá nhân không? |
-| **Định danh thiết bị và mạng** | Cookie ID, advertising ID, địa chỉ IP, mã thiết bị hoặc session ID. | Có gắn với người dùng hay hộ gia đình, được theo dõi qua thời gian hoặc liên kết với thông tin đăng nhập không? |
-| **Dấu hiệu vị trí / thời gian / hành vi** | Vị trí chính xác, lịch sử di chuyển, giờ truy cập, tổ hợp các sự kiện học tập hiếm gặp. | Khi kết hợp nhiều trường có thể phân biệt, tìm lại hoặc suy ra danh tính một người không? |
-| **Dấu hiệu sinh trắc** | Khuôn mặt, giọng nói, mẫu vân tay dùng cho nhận dạng; đặc trưng sinh trắc được trích xuất. | Có đang được dùng để xác minh/nhận dạng không; quy định nào điều chỉnh việc xử lý? |
-| **Thông tin tạo ra từ mô hình** | Điểm rủi ro bỏ học, nhóm sở thích, hồ sơ dự đoán mức độ tập trung gắn với tài khoản. | Kết quả có đang mô tả hoặc ảnh hưởng đến một người cụ thể không? |
+| **Direct identifiers** | Full name combined with distinguishing information, personal email, personal phone number, ID document number, clear facial recognition photo. | Is a single field sufficient to distinguish a person; does the data belong to a category requiring special protection? |
+| **Account identifiers** | user_id, learner_id, customer code, registration ID, username. | Is there a mapping table, login system, or contact point capable of tracing back to an individual? |
+| **Device and network identifiers** | Cookie ID, advertising ID, IP address, device ID, or session ID. | Is it tied to a user or household, tracked over time, or linked to login credentials? |
+| **Location / time / behavioral indicators** | Precise location, movement history, access times, rare combinations of learning events. | When combined across multiple fields, can they distinguish, re-locate, or infer a person's identity? |
+| **Biometric indicators** | Face, voice, fingerprint templates used for recognition; extracted biometric features. | Is it being used for verification/identification; which regulations govern its processing? |
+| **Model-generated information** | Dropout risk score, interest segment, predicted focus profile tied to an account. | Does the output describe or affect a specific person? |
 
-**Trực tiếp** và **gián tiếp** mô tả cách liên kết thông tin với cá nhân, không phải hai mức độ “có được bảo vệ” hay “không cần bảo vệ”. Dữ liệu gián tiếp vẫn có thể là dữ liệu cá nhân và vẫn cần nguyên tắc xử lý phù hợp.
+**Direct** and **indirect** describe how information links to an individual, not two tiers of “protected” versus “unprotected”. Indirect data can still be personal data and still requires appropriate processing principles.
 
-### Tình huống: một mã học viên
+### Scenario: a learner ID
 
-Giả sử hệ thống ghi:
+Suppose a system records:
 
 ~~~json
 {
@@ -73,150 +73,150 @@ Giả sử hệ thống ghi:
 }
 ~~~
 
-Nếu hệ thống quản lý tài khoản có bản ghi nối **LRN-82F4** với học viên An, toàn bộ bản ghi tiến độ trên có liên quan đến một cá nhân đã có thể xác định. Việc không gửi họ tên sang dịch vụ học tập là một biện pháp giảm rủi ro hữu ích, nhưng không khiến lịch sử học tự động thành dữ liệu ẩn danh.
+If the account management system has a record linking **LRN-82F4** to learner An, the entire progress record above relates to an identifiable individual. Not sending the full name to the learning service is a useful risk-reduction measure, but it does not automatically turn learning history into anonymous data.
 
-Thậm chí khi bảng ánh xạ nằm ở một dịch vụ khác, cần xem ai có khả năng ghép dữ liệu, quy trình ghép và các nguồn đối chiếu khác. Việc định danh là vấn đề **quan hệ giữa dữ liệu, cá nhân và bối cảnh**, không phải thuộc tính cố định của mỗi cột.
+Even when the mapping table resides in another service, it is necessary to look at who has the capability to join the data, the joining process, and other reference sources. Identification is a matter of **the relationship between data, individual, and context**, not a fixed property of each column.
 
-## 4. Ví dụ phân loại trong sản phẩm và hạ tầng
+## 4. Classification Examples in Products and Infrastructure
 
-| Thông tin | Đánh giá ban đầu | Lý do |
+| Information | Initial Assessment | Reason |
 |---|---|---|
-| Địa chỉ email riêng của học viên | **Dữ liệu cá nhân** | Gắn trực tiếp hoặc giúp liên hệ/xác định cá nhân. |
-| Họ và tên đầy đủ kèm mã sinh viên | **Dữ liệu cá nhân** | Xác định hoặc giúp xác định người cụ thể. |
-| Điểm bài kiểm tra gắn với learner_id | **Dữ liệu cá nhân** | Mô tả học viên có thể nhận diện qua tài khoản. |
-| Địa chỉ IP lưu cùng timestamp và user_id | **Dữ liệu cá nhân** | Có khả năng liên hệ hoạt động với người dùng. |
-| Cookie ID cố định trên trình duyệt | **Cần đánh giá như dữ liệu cá nhân** nếu cho phép theo dõi hoặc liên kết hành vi với người dùng | Không có họ tên vẫn có thể phân biệt và liên kết một người theo thời gian. |
-| Nội dung một ticket hỗ trợ | **Có thể chứa dữ liệu cá nhân** | Có email, tình huống cá nhân, tệp đính kèm hoặc thông tin người khác. |
-| Ảnh chụp màn hình giao diện chứa tên người dùng | **Dữ liệu cá nhân** đối với phần có thể liên kết đến cá nhân | File ảnh và cả bản sao trong công cụ quản lý lỗi cần kiểm soát. |
-| Tên giảng viên công khai trên website | **Có thể là dữ liệu cá nhân** | Đã công khai không làm mất mối liên hệ với cá nhân. |
-| Email chung \`support@example.org\` không gắn cá nhân | **Không nhất thiết là dữ liệu cá nhân** | Xem hộp thư thực tế có đại diện cho hoặc bị liên kết với người cụ thể không. |
-| Tên doanh nghiệp và mã số doanh nghiệp | **Không mặc nhiên là dữ liệu cá nhân** | Thông tin về pháp nhân; nhưng dữ liệu cá nhân của người đại diện, chủ sở hữu có thể xuất hiện kèm theo. |
-| Số lượng người hoàn thành khóa A: 1.284 | **Thường là thống kê tổng hợp** | Chưa nhận diện cá nhân nếu không có cách liên kết hợp lý với họ. |
-| Số người đỗ lớp đặc biệt gồm đúng một học viên | **Có nguy cơ là dữ liệu cá nhân** | Bối cảnh lớp có thể tiết lộ kết quả của cá nhân duy nhất. |
-| Cấu hình máy chủ \`max_connections=200\` | **Thông thường không phải dữ liệu cá nhân** | Mô tả hệ thống, chưa gắn với người cụ thể. |
-| Văn bản phản hồi học viên, đã bỏ tên nhưng còn chi tiết nghề nghiệp và sự kiện hiếm | **Có thể vẫn là dữ liệu cá nhân** | Có nguy cơ tái nhận diện từ các dấu hiệu nội dung. |
+| Learner's personal email address | **Personal data** | Directly tied to or helps contact/identify an individual. |
+| Full name with student ID | **Personal data** | Identifies or helps identify a specific person. |
+| Quiz score tied to learner_id | **Personal data** | Describes a learner identifiable via an account. |
+| IP address stored with timestamp and user_id | **Personal data** | Capable of associating activity with a user. |
+| Persistent browser Cookie ID | **Needs to be evaluated as personal data** if it enables tracking or linking behavior to a user | Even without a full name, it can distinguish and link a person over time. |
+| Support ticket content | **May contain personal data** | Contains email, personal situations, attachments, or third-party information. |
+| UI screenshot containing username | **Personal data** for portions linkable to an individual | Image files and copies in bug-tracking tools require control. |
+| Instructor's name published on website | **May be personal data** | Being public does not sever the link to the individual. |
+| Generic email \`support@example.org\` not tied to an individual | **Not necessarily personal data** | Check whether the actual mailbox represents or gets linked to a specific person. |
+| Company name and business registration number | **Not inherently personal data** | Information about a legal entity; however, personal data of representatives or owners may appear alongside it. |
+| Number of people completing Course A: 1,284 | **Usually aggregated statistics** | Does not identify individuals if there is no reasonable way to link back to them. |
+| Number of passers in a special class with exactly one learner | **At risk of being personal data** | Class context can reveal the outcome of the sole individual. |
+| Server configuration \`max_connections=200\` | **Normally not personal data** | Describes the system, not tied to a specific person. |
+| Learner feedback text, name removed but occupation and rare events remain | **May still be personal data** | Risk of re-identification from content cues. |
 
-Trong thực hành kiểm kê, không nên đánh giá một nhóm trường chỉ dựa vào tên cột. Cần xem **giá trị thực tế**, **dữ liệu đi kèm**, **ngữ cảnh nghiệp vụ**, **khả năng liên kết** và **người có quyền truy cập**.
+In inventory practice, one should not evaluate a group of fields solely by column names. It is necessary to inspect **actual values**, **accompanying data**, **business context**, **linkability**, and **who has access**.
 
-## 5. Dữ liệu cá nhân cơ bản và dữ liệu cần bảo vệ tăng cường
+## 5. Basic Personal Data and Data Requiring Enhanced Protection
 
-Khái niệm **dữ liệu cá nhân** trả lời câu hỏi “có liên quan đến một người đã hoặc có thể nhận diện không?”. Việc phân nhóm theo **mức độ nhạy cảm** trả lời thêm câu hỏi “nếu sử dụng sai hoặc bị lộ, thông tin có thể gây tổn hại đáng kể như thế nào và phải tuân thủ nghĩa vụ bổ sung nào?”.
+The concept of **personal data** answers the question “does it relate to an identified or identifiable person?”. Categorization by **sensitivity level** further answers “if misused or disclosed, how significantly could the information cause harm and what additional obligations must be met?”.
 
-Các nhóm thường cần xem xét kỹ hơn, tùy pháp luật áp dụng, bao gồm:
+Categories that typically require closer scrutiny, depending on applicable law, include:
 
-- Dữ liệu sức khỏe, bệnh án hoặc thông tin khuyết tật.
-- Dữ liệu sinh trắc dùng để nhận dạng duy nhất một người.
-- Dữ liệu tài chính, tài khoản hoặc lịch sử giao dịch trong những trường hợp được điều chỉnh.
-- Thông tin đời sống riêng tư, niềm tin, quan điểm hoặc những thuộc tính được pháp luật phân loại là nhạy cảm.
-- Dữ liệu vị trí chính xác hoặc lịch sử di chuyển chi tiết.
-- Dữ liệu về trẻ em hoặc các nhóm dễ bị tổn thương, vốn có thể yêu cầu bảo vệ và cơ chế đồng ý/đại diện đặc thù.
+- Health data, medical records, or disability information.
+- Biometric data used to uniquely identify a person.
+- Financial, account, or transaction history data in regulated contexts.
+- Information on private life, beliefs, opinions, or attributes classified as sensitive by law.
+- Precise location data or detailed movement history.
+- Data about children or vulnerable groups, which may require specific protections and consent/representation mechanisms.
 
-Danh sách trên là **những nhóm cần rà soát**, không phải danh mục pháp lý đóng áp dụng cho tất cả khu vực. Một trường “ngày sinh” hoặc “địa chỉ IP” có thể có yêu cầu khác nhau theo ngữ cảnh; sự nhạy cảm đôi khi xuất hiện khi **kết hợp** nhiều trường hoặc khi suy luận ra đặc điểm riêng tư.
+The list above represents **categories requiring review**, not a closed legal list applicable across all jurisdictions. A “date of birth” or “IP address” field may carry different requirements depending on context; sensitivity sometimes emerges when **combining** multiple fields or inferring private characteristics.
 
-**Ví dụ:** tiến độ học một khóa kỹ thuật thường là dữ liệu cá nhân nếu gắn với học viên. Nhưng tên khóa học và mẫu hành vi cũng có thể vô tình tiết lộ thông tin sức khỏe hay một hoàn cảnh riêng tư của người học. Vì vậy, chỉ phân loại dựa vào tiêu đề bảng dữ liệu là chưa đủ.
+**Example:** learning progress in a technical course is usually personal data if tied to a learner. However, course titles and behavioral patterns can also inadvertently reveal health information or a learner's private circumstances. Therefore, classifying solely based on database table titles is insufficient.
 
-## 6. Giả danh, ẩn danh, mã hóa và dữ liệu tổng hợp
+## 6. Pseudonymization, Anonymization, Encryption, and Aggregated Data
 
-Những khái niệm này cần được phân biệt khi đánh giá một hệ thống có đang xử lý dữ liệu cá nhân hay không.
+These concepts must be distinguished when assessing whether a system processes personal data.
 
-| Khái niệm | Ví dụ | Hệ quả đối với việc phân loại |
+| Concept | Example | Implication for Classification |
 |---|---|---|
-| **Giả danh (pseudonymization)** | Thay email bằng mã học viên và giữ bảng ánh xạ ở hệ thống khác với quyền truy cập giới hạn. | Giảm khả năng nhận diện trực tiếp, nhưng thường **vẫn là dữ liệu cá nhân** vì có thể liên kết trở lại. |
-| **Ẩn danh (anonymization)** | Xử lý và đánh giá để không thể nhận diện lại cá nhân bằng những phương tiện có khả năng được sử dụng một cách hợp lý trong bối cảnh. | Nếu thực sự đã ẩn danh đáp ứng tiêu chí áp dụng, dữ liệu kết quả có thể không còn là dữ liệu cá nhân; phải đánh giá cả nguy cơ liên kết và tái nhận diện. |
-| **Mã hóa (encryption)** | Mã hóa cơ sở dữ liệu, lưu khóa giải mã ở dịch vụ chuyên dụng. | Bên có khả năng giải mã vẫn xử lý thông tin liên quan đến cá nhân; **mã hóa không đồng nghĩa ẩn danh**. |
-| **Băm (hashing)** | Băm email thành một giá trị hex cố định để nối bảng. | Email có tập giá trị dễ đoán hoặc có thể được đối chiếu; **băm đơn thuần không bảo đảm ẩn danh**. |
-| **Che bớt dữ liệu (masking)** | Hiển thị \`a***@example.org\` cho nhân viên hỗ trợ. | Hạn chế lộ thông tin trên giao diện; dữ liệu gốc vẫn tồn tại, có thể vẫn nhận diện được người. |
-| **Tổng hợp (aggregation)** | Thống kê tỷ lệ hoàn thành theo một nhóm 500 học viên. | Có thể giảm khả năng nhận diện, nhưng cần rà soát nhóm nhỏ, bộ lọc giao nhau và phép suy luận ngược. |
+| **Pseudonymization** | Replacing email with a learner ID and keeping the mapping table in another system with restricted access. | Reduces direct identifiability, but usually **remains personal data** because it can be linked back. |
+| **Anonymization** | Processing and assessing so individuals can no longer be re-identified by means reasonably likely to be used in context. | If truly anonymized meeting applicable criteria, the resulting data may no longer be personal data; linkage and re-identification risks must be evaluated. |
+| **Encryption** | Encrypting the database, storing decryption keys in a dedicated service. | Parties capable of decrypting still process information relating to individuals; **encryption does not equal anonymization**. |
+| **Hashing** | Hashing email into a fixed hex value for table joins. | Emails have predictable value spaces or can be matched; **simple hashing does not guarantee anonymity**. |
+| **Masking** | Displaying \`a***@example.org\` to support staff. | Limits exposure on the UI; underlying data still exists and may still identify the person. |
+| **Aggregation** | Statistics on completion rates for a cohort of 500 learners. | Can reduce identifiability, but small groups, intersecting filters, and reverse inference must be reviewed. |
 
-### Thế nào là “ẩn danh đủ tốt”?
+### What makes “good enough anonymization”?
 
-Không thể chỉ xóa cột họ tên rồi tuyên bố dữ liệu đã ẩn danh. Cần xem ít nhất ba nguy cơ:
+One cannot simply delete the full name column and declare the data anonymized. At least three risks must be examined:
 
-1. **Phân biệt một cá nhân (singling out):** một bản ghi hoặc chuỗi hoạt động có thể được tách ra là của cùng một người không?
-2. **Liên kết (linkability):** có thể ghép các bản ghi giữa nhiều tập dữ liệu hoặc với dữ liệu bên ngoài không?
-3. **Suy luận (inference):** có thể rút ra thông tin về một người cụ thể, kể cả từ thống kê, không?
+1. **Singling out:** can a record or sequence of activities be isolated as belonging to the same person?
+2. **Linkability:** can records be joined across multiple datasets or with external data?
+3. **Inference:** can information about a specific person be deduced, even from statistics?
 
-Khả năng tái nhận diện phụ thuộc công nghệ, dữ liệu có sẵn, quy mô mẫu và người có thể tiếp cận dữ liệu. Vì vậy việc đánh giá không dừng ở kỹ thuật biến đổi ban đầu; nó có thể cần được xem xét lại khi nguồn dữ liệu, công nghệ hoặc cách chia sẻ thay đổi.
+Re-identification capability depends on technology, available data, sample size, and who can access the data. Therefore, assessment does not stop at the initial transformation technique; it may need to be revisited when data sources, technologies, or sharing practices change.
 
-### Ví dụ: báo cáo kết quả học
+### Example: learning outcome report
 
-Nhóm phân tích xuất báo cáo theo phòng ban:
+The analytics team exports a report by department:
 
-| Phòng ban | Số học viên | Số hoàn thành khóa |
+| Department | Learners | Course Completions |
 |---|---:|---:|
 | A | 128 | 95 |
 | B | 1 | 1 |
 | C | 76 | 49 |
 
-Dù không có họ tên, dòng phòng ban **B** có thể tiết lộ kết quả của đúng một người nếu người đọc biết nhân sự phòng ban đó. Việc xuất báo cáo tổng hợp không tự đảm bảo ẩn danh. Có thể cân nhắc gộp nhóm, giảm chi tiết, đặt ngưỡng tối thiểu và hạn chế các bộ lọc làm xuất hiện nhóm quá nhỏ, tùy yêu cầu phân tích thực tế.
+Even without names, row **B** can reveal the outcome of that single person if the reader knows the staff of that department. Exporting an aggregated report does not automatically guarantee anonymity. One can consider grouping, reducing granularity, setting minimum thresholds, and restricting filters that produce overly small groups, depending on actual analytical needs.
 
-## 7. Dữ liệu suy luận và dữ liệu tạo mới vẫn có thể là dữ liệu cá nhân
+## 7. Inferred Data and Newly Generated Data Can Still Be Personal Data
 
-Không phải mọi dữ liệu cá nhân đều do người dùng tự nhập. Hệ thống có thể **quan sát**, **tính toán** hoặc **suy luận** thông tin về một người:
+Not all personal data is self-entered by users. A system can **observe**, **compute**, or **infer** information about a person:
 
-- Từ nhật ký đăng nhập: “người này thường học vào ban đêm”.
-- Từ bài làm: “học viên có thể gặp khó khăn với nội dung về bảo mật”.
-- Từ mô hình dự đoán: “xác suất bỏ khóa học là 0,82”.
-- Từ phản hồi văn bản: “người dùng có biểu hiện bức xúc với dịch vụ”.
+- From login logs: “this person usually studies at night”.
+- From coursework: “learner may be struggling with security content”.
+- From a predictive model: “dropout probability is 0.82”.
+- From text feedback: “user appears frustrated with the service”.
 
-Nếu các kết luận này được gắn với một cá nhân đã hoặc có thể nhận diện, chúng thường cần được xem xét như dữ liệu cá nhân. Chúng không thoát khỏi phạm vi bảo vệ chỉ vì là **đầu ra của thuật toán**, khác với dữ liệu đầu vào hoặc có vẻ mang tính ước lượng.
+If these conclusions are tied to an identified or identifiable individual, they generally need to be treated as personal data. They do not fall outside the scope of protection merely because they are **algorithmic outputs**, differ from input data, or appear probabilistic.
 
-Cần phân biệt thêm:
+Further distinctions should be made:
 
-- **Dữ liệu quan sát:** sự kiện hệ thống ghi nhận, ví dụ thời điểm xem bài giảng.
-- **Dữ liệu do người dùng cung cấp:** thông tin hồ sơ, câu trả lời khảo sát.
-- **Dữ liệu suy luận:** nhãn, điểm số hoặc dự đoán được rút ra từ thông tin khác.
-- **Dữ liệu dẫn xuất:** chỉ số tính toán như số ngày học liên tiếp hay tỷ lệ hoàn thành.
+- **Observed data:** system-recorded events, such as lecture viewing timestamps.
+- **User-provided data:** profile details, survey responses.
+- **Inferred data:** labels, scores, or predictions derived from other information.
+- **Derived data:** computed metrics such as consecutive study days or completion rate.
 
-Nguồn gốc khác nhau có thể ảnh hưởng yêu cầu về minh bạch, độ chính xác, thời hạn lưu và quyền của cá nhân, nhưng không tự quyết định dữ liệu có phải là dữ liệu cá nhân hay không.
+Different origins may affect requirements for transparency, accuracy, retention periods, and individual rights, but do not independently determine whether data is personal data.
 
-## 8. Phân loại theo bối cảnh: một trường dữ liệu có thể đổi ý nghĩa
+## 8. Contextual Classification: A Data Field Can Change Meaning
 
-Xét chuỗi \`2026-11-12 09:20\`:
+Consider the string \`2026-11-12 09:20\`:
 
-- Trong bản lịch phát hành hệ thống, đó chỉ là một thời điểm.
-- Khi nằm trong bản ghi “học viên LRN-82F4 đăng nhập lúc 09:20”, nó trở thành một phần lịch sử hoạt động của cá nhân.
-- Khi nằm trong báo cáo “có 130 lượt đăng nhập trong khung 9–10 giờ” và không thể phân biệt người dùng bằng phương tiện hợp lý, nó có thể chỉ còn mang tính thống kê.
+- In a system release schedule, it is just a point in time.
+- When inside the record “learner LRN-82F4 logged in at 09:20”, it becomes part of an individual's activity history.
+- When inside a report “130 logins occurred between 9–10 AM” and users cannot be distinguished by reasonable means, it may remain purely statistical.
 
-Tương tự, tên một doanh nghiệp có thể là thông tin về pháp nhân; nhưng tên, số điện thoại cá nhân và hoạt động của **người đại diện** doanh nghiệp vẫn có thể là dữ liệu cá nhân. Địa chỉ email dùng chung có thể không xác định cá nhân, còn email theo dạng tên người có thể dễ dàng liên kết với người cụ thể.
+Similarly, a company name may be information about a legal entity; yet the name, personal phone number, and activities of the company's **representative** can still be personal data. A shared email address might not identify an individual, whereas an email formatted with a person's name can easily link to a specific person.
 
-Việc đánh giá cần xét **toàn bộ luồng xử lý**, không chỉ góc nhìn của một dịch vụ nhỏ. Dịch vụ phân tích chỉ thấy mã giả có thể vẫn tạo hồ sơ cá nhân khi hệ thống vận hành ghép mã giả ấy về tài khoản; bên khác có dữ liệu bổ trợ có thể tái nhận diện dữ liệu từng được coi là “đã bỏ tên”.
+Assessment must examine the **entire processing flow**, not just the perspective of a single microservice. An analytics service that only sees pseudonymous IDs may still build personal profiles when the operational system maps those IDs back to accounts; another party with auxiliary data may re-identify data once considered “de-identified”.
 
 ~~~mermaid
 flowchart TD
-    A["Một trường hoặc tập dữ liệu"] --> B{"Có nói về / tác động đến cá nhân?"}
-    B -->|"Không"| C["Thường không phải dữ liệu cá nhân trong bối cảnh này"]
-    B -->|"Có"| D{"Đã nhận diện một người?"}
-    D -->|"Có"| E["Xử lý như dữ liệu cá nhân"]
-    D -->|"Chưa"| F{"Có thể nhận diện hợp lý qua liên kết / ngữ cảnh?"}
-    F -->|"Có"| E
-    F -->|"Chưa có bằng chứng"| G["Đánh giá nguồn phụ trợ, khả năng tái nhận diện và lưu kết quả phân loại"]
-    G --> H["Rà soát lại khi bối cảnh thay đổi"]
+    A["A field or dataset"] --> B{"Does it describe / impact an individual?"}
+    B -->|"No"| C["Usually not personal data in this context"]
+    B -->|"Yes"| D{"Is a person already identified?"}
+    D -->|"Yes"| E["Treat as personal data"]
+    D -->|"Not yet"| F{"Reasonably identifiable via linkage / context?"}
+    F -->|"Yes"| E
+    F -->|"No evidence yet"| G["Assess auxiliary sources, re-identification risk, and document classification"]
+    G --> H["Re-review when context changes"]
 ~~~
 
-Sơ đồ là **quy trình nhận diện sơ bộ**, không thay thế việc đánh giá theo định nghĩa pháp lý cụ thể. Nếu chưa chắc, đừng vội gán “không phải dữ liệu cá nhân” chỉ vì trường dữ liệu trông có vẻ kỹ thuật.
+The diagram is a **preliminary identification workflow**, not a substitute for assessment against specific legal definitions. When uncertain, do not rush to label something “not personal data” just because a field looks technical.
 
-## 9. Hệ quả trực tiếp đối với thiết kế và quản trị dữ liệu
+## 9. Direct Implications for Design and Data Governance
 
-Phân loại đúng dữ liệu cá nhân là bước đầu cho các quyết định xuyên suốt vòng đời:
+Properly classifying personal data is the first step for lifecycle-wide decisions:
 
-| Giai đoạn | Cần làm sau khi nhận diện dữ liệu cá nhân | Ví dụ |
+| Stage | Actions Needed After Identifying Personal Data | Example |
 |---|---|---|
-| **Xác định mục đích** | Mô tả dữ liệu được sử dụng để làm gì, căn cứ xử lý theo quy định áp dụng. | Thu email cho tài khoản khác với dùng email gửi tin tiếp thị. |
-| **Thiết kế (Privacy by Design)** | Đánh giá sự cần thiết và các lựa chọn ít xâm phạm trước khi thiết kế schema/API. | Chỉ lưu tiến độ theo mã học viên, không thêm ngày sinh nếu tính năng không cần. |
-| **Mặc định (Privacy by Default)** | Giới hạn phạm vi truy cập và chia sẻ từ đầu. | Không công khai điểm số cá nhân trên bảng xếp hạng mặc định. |
-| **Thu thập / thông báo** | Giảm tối đa trường cần lấy và giải thích hoạt động xử lý một cách dễ hiểu. | Thông báo nhật ký hành vi được dùng cho gợi ý khóa học nếu có xử lý tương ứng. |
-| **Lưu trữ / sử dụng** | Áp dụng phân quyền, bảo mật, chất lượng dữ liệu, ghi nhận hoạt động cần thiết. | Chỉ nhân sự đúng nhiệm vụ mới xem lịch sử học gắn với danh tính. |
-| **Chia sẻ** | Xác định bên nhận, vai trò, hợp đồng/chỉ dẫn phù hợp, điều kiện chuyển dữ liệu và thông tin người dùng cần biết. | Nhà cung cấp phân tích chỉ nhận các trường cần cho mục đích đã xác định. |
-| **Lưu giữ / xóa** | Ấn định thời hạn hoặc tiêu chí thời hạn; quản lý bản sao, xóa hay xử lý dữ liệu khi phù hợp. | Có quy tắc hết hạn cho log truy cập và bản sao trên kho phân tích. |
-| **Quyền của chủ thể** | Có khả năng tìm, sửa, xuất, hạn chế hoặc xóa dữ liệu thuộc phạm vi yêu cầu hợp lệ. | Khi học viên yêu cầu xem dữ liệu, phải tra cả lịch sử học và hồ sơ gợi ý tương ứng. |
-| **Đánh giá tác động** | Xác định rủi ro đối với cá nhân, xem nhu cầu thực hiện PIA/DPIA theo tính chất xử lý và pháp luật. | Gợi ý học tập thông thường khác với mô hình dùng dữ liệu sức khỏe để phân loại người học. |
+| **Purpose specification** | Describe what the data is used for and the processing basis under applicable rules. | Collecting email for an account differs from using email for marketing newsletters. |
+| **Design (Privacy by Design)** | Assess necessity and less intrusive options before designing schemas/APIs. | Store progress only by learner ID; do not add date of birth if the feature does not need it. |
+| **Defaults (Privacy by Default)** | Limit access and sharing scope from the start. | Do not publicly display individual scores on a default leaderboard. |
+| **Collection / Notice** | Minimize fields collected and explain processing activities clearly. | Notify users that behavioral logs are used for course recommendations if such processing occurs. |
+| **Storage / Use** | Apply access control, security, data quality, and necessary activity logging. | Only staff with appropriate duties can view learning history tied to identity. |
+| **Sharing** | Identify recipients, roles, appropriate contracts/instructions, data transfer conditions, and information users need to know. | Analytics providers receive only fields needed for the specified purpose. |
+| **Retention / Deletion** | Set retention periods or criteria; manage copies, delete or otherwise dispose of data when appropriate. | Enforce expiration rules for access logs and copies in analytics warehouses. |
+| **Subject rights** | Enable locating, correcting, exporting, restricting, or deleting data within valid request scope. | When a learner requests access to data, query both learning history and corresponding recommendation profiles. |
+| **Impact assessment** | Identify risks to individuals, evaluate need for PIA/DPIA based on processing nature and law. | Standard learning recommendations differ from a model using health data to classify learners. |
 
-### Bản đồ dữ liệu là công cụ thiết yếu
+### Data mapping is an essential tool
 
-Một danh mục dữ liệu cá nhân trong hệ thống nên ghi được: **tên dữ liệu**, **mục đích**, **nguồn thu**, **đối tượng liên quan**, **khả năng định danh**, **mức độ nhạy cảm theo khung áp dụng**, **nơi lưu**, **bên truy cập/nhận**, **thời hạn lưu**, **quy trình xóa** và **đầu mối phụ trách**.
+A personal data inventory in a system should record: **data name**, **purpose**, **collection source**, **data subjects**, **identifiability**, **sensitivity level under applicable framework**, **storage location**, **accessing/receiving parties**, **retention period**, **deletion process**, and **responsible owner**.
 
-Ví dụ một mô tả tối giản, chỉ để minh họa cấu trúc:
+Example of a minimal description, purely to illustrate structure:
 
 ~~~yaml
 data_element: learner_progress
@@ -232,70 +232,70 @@ controls:
   - role_based_access
   - separation_of_identity_mapping
   - retention_review
-notes: "Xác định căn cứ xử lý, thời hạn và nghĩa vụ thực tế theo quy định áp dụng."
+notes: "Determine legal basis, retention period, and actual obligations under applicable regulations."
 ~~~
 
-Các tên khóa và giá trị ở đây là ví dụ kỹ thuật, **không phải một schema tuân thủ pháp luật**. Không nên sao chép như cấu hình sản xuất khi chưa xác định chính sách và các quyết định kiểm soát cụ thể.
+The key names and values here are technical examples, **not a legal compliance schema**. They should not be copied as production configuration without defining concrete policies and control decisions.
 
-## 10. Những nhầm lẫn phổ biến
+## 10. Common Misconceptions
 
-**“Không có họ tên là đã ẩn danh.”** Sai. Mã tài khoản, tổ hợp địa điểm-thời gian, cookie và các dấu hiệu hành vi vẫn có thể định danh gián tiếp.
+**“No full name means it is anonymous.”** False. Account IDs, location-time combinations, cookies, and behavioral indicators can still identify indirectly.
 
-**“Thông tin công khai không phải dữ liệu cá nhân.”** Sai. Một người có thể công khai danh tính, nhưng dữ liệu về họ vẫn liên quan đến họ; tính công khai không tự tạo quyền sử dụng vô hạn.
+**“Public information is not personal data.”** False. A person may publish their identity, yet data about them still relates to them; publicity does not automatically grant unlimited usage rights.
 
-**“Dữ liệu do AI suy ra không phải dữ liệu cá nhân vì người dùng chưa cung cấp.”** Sai. Nếu kết quả dự đoán nói về một học viên có thể nhận diện, kết quả đó vẫn có thể là dữ liệu cá nhân.
+**“Data inferred by AI is not personal data because the user didn't provide it.”** False. If a prediction describes an identifiable learner, that output can still be personal data.
 
-**“Mã hóa hoặc băm là biến dữ liệu thành ẩn danh.”** Sai. Mã hóa còn giải mã được; băm các giá trị dễ đoán có thể bị đối chiếu; giả danh có thể nối lại với danh tính.
+**“Encrypting or hashing turns data into anonymous data.”** False. Encrypted data can be decrypted; hashes of predictable values can be matched; pseudonyms can be linked back to identities.
 
-**“Mọi dữ liệu cá nhân đều nhạy cảm như nhau.”** Sai. Mức độ rủi ro và phân loại theo luật có thể khác, nhưng dữ liệu ít nhạy cảm hơn vẫn cần được xử lý đúng mục đích và có biện pháp tương ứng.
+**“All personal data is equally sensitive.”** False. Risk levels and legal classifications may vary, though less sensitive data still requires lawful purpose-bound processing and proportionate safeguards.
 
-**“Dữ liệu thống kê luôn là vô danh.”** Sai. Báo cáo có nhóm quá nhỏ hoặc nhiều chiều lọc có thể để lộ dữ liệu của một người.
+**“Statistical data is always anonymous.”** False. Reports with overly small groups or many filter dimensions can expose a single person's data.
 
-**“Bên cung cấp dịch vụ chỉ thấy mã người dùng nên hoàn toàn không xử lý dữ liệu cá nhân.”** Chưa chắc. Phải xem khả năng liên kết, vai trò, chỉ dẫn và toàn bộ bối cảnh hệ thống.
+**“The service provider only sees user IDs, so it processes no personal data at all.”** Not necessarily. Linkability, roles, instructions, and the full system context must be examined.
 
-**“Nếu thu thập được bằng kỹ thuật thì có thể sử dụng cho mọi mục đích.”** Sai. Việc phân loại dữ liệu là bước đầu; sử dụng hợp lệ còn đòi hỏi mục đích rõ ràng, căn cứ xử lý, minh bạch và các nghĩa vụ liên quan.
+**“If it can be collected technically, it can be used for any purpose.”** False. Data classification is only the first step; valid use also requires a clear purpose, processing basis, transparency, and related obligations.
 
-## 11. Tình huống thực hành có lời giải
+## 11. Practice Scenario with Solutions
 
-Nền tảng học trực tuyến muốn gửi gợi ý học tập theo nhu cầu của từng học viên. Nhóm dữ liệu đang xem năm nguồn:
+An online learning platform wants to send tailored learning recommendations to each learner. The data team is reviewing five sources:
 
-1. Bảng \`users\` có email, tên và mã học viên.
-2. Bảng \`lesson_events\` chỉ có mã học viên, bài học, timestamp và trạng thái hoàn thành.
-3. Log HTTP có địa chỉ IP, user agent, đường dẫn bài học, timestamp; một số log có session ID.
-4. Báo cáo toàn hệ thống “12.400 lượt hoàn thành bài học trong tháng”.
-5. Báo cáo một lớp học chỉ có đúng một người đạt chứng chỉ.
+1. Table \`users\` containing email, name, and learner ID.
+2. Table \`lesson_events\` containing only learner ID, lesson, timestamp, and completion status.
+3. HTTP logs containing IP address, user agent, lesson path, timestamp; some logs include session ID.
+4. System-wide report: “12,400 lesson completions this month”.
+5. Report for a class where only one person earned a certificate.
 
-**Câu hỏi A — Nguồn nào chứa hoặc có nguy cơ chứa dữ liệu cá nhân?**
+**Question A — Which sources contain or risk containing personal data?**
 
-- **(1): Có.** Dữ liệu gắn với học viên, có định danh trực tiếp.
-- **(2): Có.** Mã học viên có thể được nối với bảng \`users\`, và lịch sử tiến độ mô tả một người cụ thể.
-- **(3): Có thể có, cần xử lý thận trọng như dữ liệu cá nhân trong bối cảnh liên kết.** Session ID, IP, timestamp và đường dẫn có thể giúp phân biệt hoặc xác định hành vi của học viên khi kết hợp với dữ liệu đăng nhập.
-- **(4): Có thể chỉ là thống kê tổng hợp.** Nếu không có khả năng nhận diện hợp lý qua thông tin khác, báo cáo này có thể không còn là dữ liệu cá nhân.
-- **(5): Có nguy cơ tiết lộ dữ liệu cá nhân.** Người biết danh sách lớp có thể suy ra kết quả của cá nhân duy nhất.
+- **(1): Yes.** Data tied to learners, containing direct identifiers.
+- **(2): Yes.** Learner ID can be joined with \`users\`, and progress history describes a specific person.
+- **(3): Likely yes; handle cautiously as personal data in a linkage context.** Session ID, IP, timestamp, and path can distinguish or identify a learner's behavior when combined with login data.
+- **(4): Likely aggregated statistics only.** If there is no reasonable identifiability through other information, this report may no longer be personal data.
+- **(5): Risks disclosing personal data.** Anyone knowing the class roster can deduce the outcome of the sole individual.
 
-**Câu hỏi B — Chỉ đổi mã học viên trong nguồn (2) thành chuỗi ngẫu nhiên thì đã ẩn danh chưa?**
+**Question B — Is changing the learner ID in source (2) to a random string enough for anonymization?**
 
-**Chưa đủ.** Nếu còn bảng ánh xạ hoặc có thể nối bản ghi với tài khoản, đó có thể chỉ là **giả danh**. Phải kiểm tra khả năng liên kết và tái nhận diện trong bối cảnh của cả hệ thống.
+**Not enough.** If a mapping table remains or records can be joined to accounts, it may only be **pseudonymization**. Linkability and re-identification must be checked across the entire system context.
 
-**Câu hỏi C — Có nên đưa cả (1), (2), (3), (4), (5) sang dịch vụ gợi ý không?**
+**Question C — Should all of (1), (2), (3), (4), and (5) be sent to the recommendation service?**
 
-**Không mặc nhiên.** Trước hết cần xác định mục đích chính xác. Với gợi ý dựa trên tiến độ, có thể chỉ cần mã học viên và dữ liệu học phù hợp từ (2), tùy thiết kế; email, toàn bộ log HTTP và kết quả lớp rất nhỏ chưa chắc cần thiết. Cần xác định căn cứ xử lý, thông báo, cách chia sẻ, thời hạn lưu và kiểm soát truy cập trước khi triển khai.
+**Not by default.** First define the exact purpose. For progress-based recommendations, learner ID and relevant learning data from (2) might suffice depending on design; emails, full HTTP logs, and tiny class results are unlikely necessary. Legal basis, notice, sharing terms, retention, and access controls must be established before deployment.
 
-**Câu hỏi D — Nếu dịch vụ gợi ý tạo điểm “nguy cơ bỏ học”, điểm này là dữ liệu gì?**
+**Question D — If the recommendation service generates a “dropout risk” score, what kind of data is this?**
 
-Đó là **dữ liệu suy luận**; khi gắn với một học viên có thể nhận diện, nó có thể là **dữ liệu cá nhân**. Nhóm sản phẩm cần xem rủi ro sai lệch, quyền của người học, mức minh bạch và việc dùng điểm số trong quyết định.
+It is **inferred data**; when tied to an identifiable learner, it can be **personal data**. The product team must consider bias risks, learner rights, transparency, and how the score is used in decisions.
 
-## 12. Danh sách tự kiểm khi phân loại một tập dữ liệu
+## 12. Self-Check List When Classifying a Dataset
 
-Trước khi kết luận, người phụ trách có thể tự kiểm:
+Before concluding, the responsible owner can check:
 
-- [ ] Tập dữ liệu có mô tả, đánh giá, theo dõi hoặc ảnh hưởng đến **một cá nhân** không?
-- [ ] Có trường nhận diện trực tiếp hoặc ID có thể gắn với tài khoản, thiết bị, phiên truy cập không?
-- [ ] Có hệ thống khác, bảng ánh xạ, người quản trị hoặc nguồn dữ liệu phụ trợ có thể nối về cá nhân không?
-- [ ] Có nguy cơ suy ra cá nhân từ tổ hợp thuộc tính hiếm, dấu thời gian, vị trí hoặc nhóm thống kê quá nhỏ không?
-- [ ] Đã phân biệt dữ liệu **giả danh**, **mã hóa**, **băm**, **tổng hợp** với dữ liệu **thực sự ẩn danh** chưa?
-- [ ] Đã xác định mức nhạy cảm và nghĩa vụ đặc thù theo quy định áp dụng chưa?
-- [ ] Đã ghi mục đích, sự cần thiết, các bên nhận, thời hạn lưu và cơ chế xử lý quyền của chủ thể dữ liệu chưa?
-- [ ] Đã có người chịu trách nhiệm rà soát phân loại khi thêm dữ liệu, tính năng hoặc đối tác mới chưa?
+- [ ] Does the dataset describe, evaluate, track, or affect **an individual**?
+- [ ] Are there direct identifiers or IDs linkable to accounts, devices, or sessions?
+- [ ] Are there other systems, mapping tables, administrators, or auxiliary data sources that can trace back to an individual?
+- [ ] Is there a risk of deducing an individual from rare attribute combinations, timestamps, locations, or overly small statistical groups?
+- [ ] Have **pseudonymized**, **encrypted**, **hashed**, and **aggregated** data been distinguished from **truly anonymized** data?
+- [ ] Have sensitivity levels and specific obligations under applicable regulations been identified?
+- [ ] Have purpose, necessity, recipients, retention periods, and mechanisms for handling data subject rights been documented?
+- [ ] Is someone assigned to review classification when new data, features, or partners are added?
 
-**Điểm cần nhớ:** Định nghĩa dữ liệu cá nhân không bị giới hạn bởi một danh sách trường như họ tên, email hay số điện thoại. Một thông tin thuộc phạm vi này khi nó liên quan đến **cá nhân đã được nhận diện hoặc có thể nhận diện hợp lý trong bối cảnh xử lý**. Nhận diện đúng là tiền đề để thực hiện giảm thiểu thu thập, Privacy by Design, minh bạch, quản lý chia sẻ, lưu giữ, xóa dữ liệu và bảo vệ quyền của chủ thể dữ liệu một cách nhất quán.
+**Key takeaway:** The definition of personal data is not bounded by a field list like name, email, or phone number. Information falls within this scope when it relates to an **identified or reasonably identifiable individual in the processing context**. Accurate identification is the prerequisite for consistently implementing collection minimization, Privacy by Design, transparency, sharing governance, retention, deletion, and protection of data subject rights.

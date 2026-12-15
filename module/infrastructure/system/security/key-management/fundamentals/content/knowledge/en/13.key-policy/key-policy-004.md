@@ -1,44 +1,44 @@
-# Key storage policy: Chính sách lưu trữ khóa mật mã an toàn
+# Key storage policy: Secure cryptographic key storage policies
 
-Một hệ thống Java dùng AES-GCM mã hóa hồ sơ khách hàng, HMAC xác thực yêu cầu và Ed25519 ký tài liệu. Nhóm phát triển đã lựa chọn thuật toán đúng, nhưng lại lưu **DEK bản rõ trong database**, **private signing key dưới dạng PEM trong container image**, còn **KEK được chép sang nhiều máy để phòng khi KMS ngừng hoạt động**. Hệ thống có thể tạo ra ciphertext và chữ ký hợp lệ về mặt toán học, nhưng **kiến trúc lưu trữ khóa đã làm mất đi phần lớn giá trị của mật mã**.
+A Java system uses AES-GCM to encrypt customer records, HMAC to authenticate requests, and Ed25519 to sign documents. The development team chose the right algorithms, yet stored **plaintext DEKs in the database**, **the private signing key as a PEM file inside the container image**, and **copied the KEK to multiple machines in case KMS went down**. The system can produce mathematically valid ciphertexts and signatures, yet **its key storage architecture has erased most of the cryptography's value**.
 
-**Key storage policy (chính sách lưu trữ khóa)** là tập hợp các quy tắc xác định **vật liệu khóa nào được giữ ở đâu, dưới hình thức gì, ai có quyền truy cập/sử dụng/xuất/khôi phục, trong bao lâu, bằng phương pháp bảo vệ nào và với bằng chứng kiểm toán nào**. Chính sách phải bao phủ bản sao khóa trong bộ nhớ, tệp cấu hình, database, kho bí mật, KMS/HSM, bản sao lưu, thiết bị dự phòng và các môi trường chạy ứng dụng.
+**Key storage policy** is the set of rules defining **which key material is stored where, in what form, who may access/use/export/recover it, for how long, with what protection methods, and with what audit evidence**. Policy must cover key copies in memory, configuration files, databases, secret stores, KMS/HSM, backups, standby devices, and application runtime environments.
 
-Trong chương **Key policy** của mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chủ đề này gắn trực tiếp với vòng đời **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**, đồng thời kết nối AES-GCM, RSA/Ed25519, chữ ký số, HMAC, KDF, envelope encryption, IAM và audit. **Lưu trữ an toàn** không chỉ là bật mã hóa ổ đĩa; điều quyết định là có bảo vệ đúng **key material**, **ranh giới tin cậy** và **quyền thực hiện phép toán mật mã** hay không.
+In the **Key policy** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, this topic connects directly to the lifecycle **generate -> provision -> store -> use -> rotate -> revoke -> destroy**, linking AES-GCM, RSA/Ed25519, digital signatures, HMAC, KDFs, envelope encryption, IAM, and auditing. **Secure storage** is not merely turning on disk encryption; what matters is protecting **key material**, **trust boundaries**, and **permission to perform cryptographic operations**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **key material**, **key metadata**, **key identifier**, **wrapped key**, **plaintext DEK**, **KEK**, **private/public key** và các secret trung gian.
-2. Thiết kế chính sách lưu trữ theo **mức độ nhạy cảm, purpose, tenant, environment, cryptoperiod và threat model**.
-3. Giải thích khi nào nên dùng **KMS/HSM non-exportable**, key handle, key wrapping, encrypted keystore và bộ nhớ tiến trình.
-4. Áp dụng **envelope encryption** mà không lưu nhầm DEK bản rõ cùng ciphertext hoặc dùng sai AES-GCM nonce/AAD.
-5. Xác lập quyền **Create, Encrypt, Decrypt, Sign, Wrap, Unwrap, Export, Rotate, Disable và Destroy** theo nguyên tắc tối thiểu.
-6. Thiết kế backup/restore, rotation và hủy khóa sao cho không làm mất dữ liệu hoặc tạo bản sao bí mật không kiểm soát.
-7. Xây dựng policy kiểm thử được trong Java 17, hiểu ranh giới giữa **metadata policy gate** và enforcement thực ở KMS/HSM.
+1. Distinguish **key material**, **key metadata**, **key identifier**, **wrapped key**, **plaintext DEK**, **KEK**, **private/public key**, and intermediate secrets.
+2. Design a storage policy by **sensitivity level, purpose, tenant, environment, cryptoperiod, and threat model**.
+3. Explain when to use **non-exportable KMS/HSM keys**, key handles, key wrapping, encrypted keystores, and process memory.
+4. Apply **envelope encryption** without mistakenly storing plaintext DEKs alongside ciphertexts or misusing AES-GCM nonces/AAD.
+5. Establish **Create, Encrypt, Decrypt, Sign, Wrap, Unwrap, Export, Rotate, Disable, and Destroy** permissions under least privilege.
+6. Design backup/restore, rotation, and key destruction without losing data or creating uncontrolled secret copies.
+7. Build testable policy in Java 17, understanding the boundary between a **metadata policy gate** and actual enforcement in KMS/HSM.
 
-## 2. Chính sách lưu trữ bảo vệ đối tượng nào?
+## 2. What objects does a storage policy protect?
 
-Một chương trình không chỉ có một loại khóa. Trước tiên phải **kiểm kê loại material và điều kiện sử dụng**.
+An application rarely has only one key type. Start by **inventorying material types and usage conditions**.
 
-| Loại dữ liệu | Ví dụ | Nhạy cảm? | Hướng lưu trữ |
+| Data type | Example | Sensitive? | Storage direction |
 |---|---|---|---|
-| **Root key / master key / KEK** | Khóa bảo vệ những khóa con hoặc DEK | **Rất cao** | KMS/HSM hoặc ranh giới bảo vệ có mức assurance phù hợp; hạn chế/không xuất |
-| **DEK bản rõ** | AES-256 key dùng mã hóa một tập dữ liệu | **Cao** | Chỉ xuất hiện nơi thực hiện mật mã, thời gian tối thiểu; không lưu dạng bản rõ trong DB/log |
-| **Wrapped/encrypted DEK** | DEK được bảo vệ dưới KEK | Nhạy cảm nhưng đã được bảo vệ | Có thể lưu kèm ciphertext theo thiết kế, quyền truy cập và integrity phù hợp |
-| **Private signing key** | Ed25519, ECDSA hoặc RSA-PSS private key | **Rất cao** | Ưu tiên non-exportable trong KMS/HSM cho signing service |
-| **Public verification key** | Public key/JWKS để Verify signature | Thông thường **không bí mật** | Có thể công bố, nhưng **nguồn tin cậy và tính toàn vẹn** phải được xác minh |
-| **HMAC key** | Secret của webhook/API MAC | **Cao** | Secret store/KMS/HSM theo khả năng; giới hạn principal và purpose |
-| **KDF root, IKM, PRK, OKM** | Root secret và khóa dẫn xuất bằng HKDF | **Cao** | Root được cô lập; PRK/OKM không log và giữ ít lâu; kiểm soát DeriveKey |
-| **Ephemeral private key/session secret** | X25519 private scalar hoặc khóa phiên | **Cao** | Giới hạn phạm vi phiên/bộ nhớ, hủy bản sao khi hết nhu cầu |
-| **Password/pepper** | User password tạm thời, pepper đăng nhập | **Cao** | Password verifier dùng password hashing; pepper ở kho bí mật có chính sách riêng |
-| **Key ID/version/state/purpose** | KMS resource ID, rotation metadata | Thường không phải secret | Registry có integrity, authorization, audit và khả năng tra cứu lịch sử |
-| **Certificate, salt, nonce** | X.509, HKDF salt, GCM nonce | Thường không bí mật | Phải đúng định dạng/nguồn/tính duy nhất theo thuật toán |
+| **Root key / master key / KEK** | Key protecting child keys or DEKs | **Very high** | KMS/HSM or boundary with suitable assurance; restricted/non-exportable |
+| **Plaintext DEK** | AES-256 key encrypting a dataset | **High** | Present only where crypto runs, for minimal time; never persisted in plaintext in DB/logs |
+| **Wrapped/encrypted DEK** | DEK protected under a KEK | Sensitive but protected | May be stored alongside ciphertext per design, access control, and integrity |
+| **Private signing key** | Ed25519, ECDSA, or RSA-PSS private key | **Very high** | Prefer non-exportable inside KMS/HSM for signing services |
+| **Public verification key** | Public key/JWKS for Verify signature | Usually **non-secret** | Can be published, yet **trust source and integrity** must be verified |
+| **HMAC key** | Secret for webhook/API MAC | **High** | Secret store/KMS/HSM per capability; restrict principal and purpose |
+| **KDF root, IKM, PRK, OKM** | Root secret and HKDF-derived keys | **High** | Isolate root; never log PRK/OKM and keep short-lived; control DeriveKey |
+| **Ephemeral private key/session secret** | X25519 private scalar or session key | **High** | Scope to session/memory, wipe copies when no longer needed |
+| **Password/pepper** | Temporary user password, login pepper | **High** | Password verifiers use password hashing; pepper sits in secret store with dedicated policy |
+| **Key ID/version/state/purpose** | KMS resource ID, rotation metadata | Usually non-secret | Registry needs integrity, authorization, auditing, and historical lookup |
+| **Certificate, salt, nonce** | X.509, HKDF salt, GCM nonce | Usually non-secret | Must satisfy format/origin/uniqueness per algorithm |
 
-**Không được lưu khóa bí mật trong một hệ thống chỉ vì hệ thống đó đã mã hóa ở tầng đĩa.** Nếu database chứa cả ciphertext và khóa giải mã bản rõ, việc chiếm quyền đọc database có thể làm mất cả hai lớp bảo vệ. Nếu HSM giữ KEK nhưng một bản sao KEK xuất ra tệp log, tính non-exportable trong HSM không còn giải quyết được rủi ro bản sao đó.
+**Never store secret keys in a system merely because that system uses disk encryption.** If a database holds both ciphertext and the plaintext decryption key, read compromise of the database defeats both layers. If an HSM holds a KEK yet a copy of that KEK is written to a log file, non-exportability inside the HSM no longer mitigates the risk of that leaked copy.
 
-### 2.1. Key material khác key metadata
+### 2.1. Key material vs. key metadata
 
 ~~~text
 Key inventory record:
@@ -51,158 +51,158 @@ Key inventory record:
     exportPolicy  = "DENY"
 
 Private key bytes:
-    chỉ nằm trong ranh giới mật mã được phê duyệt
-    không nằm trong inventory record, source code hoặc log
+    reside only inside the approved cryptographic boundary
+    never reside in inventory records, source code, or logs
 ~~~
 
-Key ID, alias, owner, policy reference và vòng đời là **metadata** để quản trị. Metadata thường không cần giữ bí mật như private key nhưng cần được **bảo vệ tính toàn vẹn**, vì sửa **keyId**, **tenant**, **state** hoặc **policyRef** có thể làm ứng dụng chọn sai khóa hoặc vượt quyền.
+Key ID, alias, owner, policy reference, and lifecycle are **metadata** for governance. Metadata usually does not require secrecy like private keys, yet must have its **integrity protected**, because tampering with **keyId**, **tenant**, **state**, or **policyRef** can trick an application into choosing the wrong key or bypassing authorization.
 
-### 2.2. Những câu hỏi chính sách phải trả lời
+### 2.2. Questions the policy must answer
 
-- **Ai sở hữu?** Application, tenant, bộ phận chịu trách nhiệm, hệ thống quản trị.
-- **Khóa dùng làm gì?** Encrypt/Decrypt, Sign/Verify, Wrap/Unwrap, MAC hoặc DeriveKey.
-- **Khóa ở đâu?** KMS/HSM, vault, encrypted keystore, database, memory, backup, thiết bị đối tác.
-- **Có xuất được không?** Raw export, wrapped export, public-key export và backup có ngữ nghĩa khác nhau.
-- **Ai được gọi phép toán?** Workload identity, human operator, break-glass principal.
-- **Thời gian sử dụng?** Cryptoperiod, TTL cho derived key/cache và điều kiện retire/rotate.
-- **Làm sao khôi phục?** Key version, wrapped DEK, restore procedure, backup/escrow được phép.
-- **Làm sao chứng minh?** Policy version, audit actor/operation, provider state, kiểm thử từ chối và bằng chứng hủy.
+- **Who owns it?** Application, tenant, accountable department, governance system.
+- **What is the key used for?** Encrypt/Decrypt, Sign/Verify, Wrap/Unwrap, MAC, or DeriveKey.
+- **Where does the key live?** KMS/HSM, vault, encrypted keystore, database, memory, backups, partner devices.
+- **Can it be exported?** Raw export, wrapped export, public-key export, and backups carry different semantics.
+- **Who can invoke operations?** Workload identity, human operator, break-glass principal.
+- **How long is it used?** Cryptoperiod, TTL for derived keys/caches, and retire/rotate conditions.
+- **How is it recovered?** Key version, wrapped DEK, restore procedures, permitted backup/escrow.
+- **How is it proven?** Policy version, audited actor/operation, provider state, negative tests, and destruction evidence.
 
-## 3. Bốn nguyên tắc nền tảng
+## 3. Four foundational principles
 
-### 3.1. Phân loại trước khi chọn nơi lưu trữ
+### 3.1. Classify before choosing storage
 
-**Không nên áp một quy tắc đồng nhất cho mọi loại khóa.** Root KEK bảo vệ hàng triệu DEK cần mức kiểm soát khác một khóa phiên chỉ sống vài giây. Public key của đối tác cần **authenticity** nhiều hơn confidentiality. Mật khẩu do người dùng chọn cần password hashing, không phải chỉ đặt trong một biến môi trường.
+**Never apply one uniform rule to all key types.** A root KEK protecting millions of DEKs needs different controls than a session key living a few seconds. A partner's public key needs **authenticity** rather than confidentiality. Human-chosen passwords need password hashing, not just sitting in an environment variable.
 
-Một policy tốt mô tả **risk tier** theo impact của compromise và phạm vi dữ liệu:
+A good policy defines **risk tiers** based on compromise impact and data scope:
 
-| Risk tier minh họa | Khóa điển hình | Yêu cầu |
+| Illustrative risk tier | Typical keys | Requirements |
 |---|---|---|
-| **Critical** | Root/KEK tập trung, signing CA/issuer private key | Ranh giới KMS/HSM được phê duyệt, non-exportable nếu có thể, quyền tách biệt, audit mạnh |
-| **High** | Tenant KEK, HMAC signing secret, private encryption key | KMS/HSM/secret service theo threat model, quản lý vòng đời và quyền chặt |
-| **Restricted ephemeral** | Plaintext DEK, PRK/OKM, session secret | Chỉ hiện diện trong phạm vi thực thi được phép, hạn chế sao chép, cleanup best effort |
-| **Public integrity-sensitive** | Public key, certificate, key ID/registry metadata | Nguồn tin cậy, kiểm tra integrity, thay đổi có kiểm soát |
+| **Critical** | Centralized root/KEK, signing CA/issuer private key | Approved KMS/HSM boundary, non-exportable if possible, separated duties, strong audit |
+| **High** | Tenant KEK, HMAC signing secret, private encryption key | KMS/HSM/secret service per threat model, lifecycle governance, tight permissions |
+| **Restricted ephemeral** | Plaintext DEK, PRK/OKM, session secret | Present only inside authorized execution scope, limit copies, best-effort cleanup |
+| **Public integrity-sensitive** | Public key, certificate, key ID/registry metadata | Trusted source, integrity checks, controlled updates |
 
-**Tier chỉ là ví dụ thiết kế**, không phải phân hạng chuẩn áp dụng toàn cầu. Quyết định cuối cùng cần có threat model và chính sách tổ chức.
+**Tiers are design examples**, not universal classifications. Final decisions require a threat model and organizational policy.
 
-### 3.2. Tách khóa bảo vệ khỏi dữ liệu cần bảo vệ
+### 3.2. Separate protecting keys from protected data
 
-**Envelope encryption** tách **DEK** (mã hóa dữ liệu) khỏi **KEK** (bọc DEK). Database có thể giữ ciphertext và wrapped DEK trong cùng record, còn KEK được giữ tại KMS/HSM theo policy.
+**Envelope encryption** separates the **DEK** (encrypts data) from the **KEK** (wraps the DEK). The database may store ciphertext and wrapped DEK in the same record while the KEK remains in KMS/HSM per policy.
 
-Tách lớp chỉ hữu ích khi **quyền Decrypt/Unwrap KEK không được cấp vô hạn** cho bất kỳ workload nào đọc được database. Nếu mọi service có quyền đọc ciphertext đều có thể Unwrap mọi DEK, ranh giới bảo vệ yếu đi.
+Separation helps only when **KEK Decrypt/Unwrap permissions are not granted indiscriminately** to every workload that can read the database. If every service able to read ciphertext can unwrap every DEK, the protective boundary weakens.
 
-### 3.3. Giảm khả năng xuất raw key và thời gian sống của bản rõ
+### 3.3. Minimize raw key export and plaintext lifetime
 
-Ưu tiên **key handle/non-exportable key** cho root/KEK và private signing key khi khả năng provider và yêu cầu nghiệp vụ phù hợp. Với plaintext DEK cần dùng local AES-GCM, kiểm soát **thời điểm xuất, nơi xuất, TTL, vùng nhớ, số bản sao và quyền của caller**.
+Prefer **key handles/non-exportable keys** for root/KEKs and private signing keys when provider capabilities and business needs align. For plaintext DEKs required for local AES-GCM, control **when exported, where exported, TTL, memory scope, copy count, and caller permissions**.
 
-Non-exportable **không có nghĩa không thể lạm dụng khóa**. Một principal có quyền Sign hoặc Decrypt quá rộng vẫn có thể yêu cầu HSM/KMS thực hiện thao tác trái phép dù không biết key bytes.
+Non-exportable **does not mean the key cannot be abused**. A principal with overly broad Sign or Decrypt permissions can still compel the HSM/KMS to perform unauthorized operations without knowing key bytes.
 
-### 3.4. Policy phải có enforcement và bằng chứng
+### 3.4. Policy requires enforcement and evidence
 
-Một tệp chính sách ghi **DENY_EXPORT** không tự ngăn lập trình viên gọi một API export nếu provider vẫn cho phép. Phải kiểm tra chính sách **ở ranh giới thực hiện hành động**, ví dụ key attributes trong HSM, IAM/key policy tại KMS, workload authorization và inventory control plane.
+A policy file saying **DENY_EXPORT** will not stop a developer from calling an export API if the provider permits it. Enforce policy **at the execution boundary**, such as HSM key attributes, KMS IAM/key policies, workload authorization, and the inventory control plane.
 
-**Enforcement**, **monitoring**, **đánh giá ngoại lệ** và **kiểm thử khôi phục** quan trọng hơn việc chỉ có tài liệu chính sách.
+**Enforcement**, **monitoring**, **exception reviews**, and **recovery testing** matter far more than having a policy document alone.
 
-## 4. Chọn nơi lưu trữ: KMS, HSM, keystore, vault và memory
+## 4. Choosing storage: KMS, HSM, keystore, vault, and memory
 
-| Nơi lưu | Điểm mạnh | Giới hạn/rủi ro | Phù hợp khi |
+| Storage location | Strengths | Limits/risks | Suitable when |
 |---|---|---|---|
-| **HSM chuyên dụng** | Khóa có thể non-exportable; phép toán trong ranh giới mật mã chuyên biệt | Chi phí, latency, HA, API/algorithm support, backup policy và vận hành | Root, signing key, KEK có yêu cầu assurance cao |
-| **Managed KMS** | Key policy, IAM, rotation và audit được dịch vụ hỗ trợ | Có thể trả plaintext DEK, còn phụ thuộc cloud account và quyền API | Envelope encryption, quản lý KEK theo tổ chức |
-| **Secrets manager/vault** | Cấp secret cho workload, versioning/lease/audit theo sản phẩm | Nhiều sản phẩm trả raw secret ra process; không tương đương HSM | Secret ứng dụng, HMAC key khi policy cho phép |
-| **Encrypted keystore file** | Có thể vận hành offline, hỗ trợ một số provider Java | File và password/key bảo vệ file là hai bí mật cần quản lý; backup và filesystem ACL | Workload cục bộ, legacy hoặc yêu cầu offline có đánh giá |
-| **Database lưu wrapped key** | Gắn key reference/ciphertext, quản lý theo đối tượng | Không bảo vệ nếu unwrap permission quá rộng hoặc metadata bị tráo | Wrapped DEK/PKI metadata, không phải raw KEK |
-| **Process memory** | Cần thiết cho một số phép toán local | Heap dump, native copies, GC, cache, RCE/host compromise | Secret/DEK tạm, lifetime tối thiểu |
-| **Tệp PEM/JSON bản rõ** | Dễ thao tác | Secret bị lộ qua image, backup, log, permission lỗi | **Không nên dùng** cho private/secret key production |
-| **Mã nguồn/container image/Git** | Không phải secure key storage | Rò rỉ qua clone, build cache, artifact và lịch sử commit | **Không được** chứa raw secret/private key |
-| **Environment variable** | Dễ inject trong một số hệ thống | Có thể lộ qua diagnostic, child process, config dump, quyền runtime | Chỉ khi policy chấp nhận rủi ro và không có lựa chọn tốt hơn |
+| **Dedicated HSM** | Keys can be non-exportable; operations stay inside specialized cryptographic boundary | Cost, latency, HA, API/algorithm support, backup policy, and operations | Root, signing keys, KEKs needing high assurance |
+| **Managed KMS** | Service-supported key policies, IAM, rotation, and audit | May return plaintext DEKs; depends on cloud account and API permissions | Envelope encryption, enterprise KEK management |
+| **Secrets manager/vault** | Issues secrets to workloads; product-dependent versioning/leases/auditing | Many products return raw secrets to processes; not equivalent to HSM | Application secrets, HMAC keys when policy allows |
+| **Encrypted keystore file** | Operates offline, supported by various Java providers | Both file and file password/key are secrets to manage; backups and filesystem ACLs | Local workloads, legacy, or assessed offline needs |
+| **Database storing wrapped keys** | Couples key reference/ciphertext, per-object management | Offers no protection if unwrap permissions are too broad or metadata is swapped | Wrapped DEK/PKI metadata, never raw KEKs |
+| **Process memory** | Necessary for certain local operations | Heap dumps, native copies, GC, caches, RCE/host compromise | Ephemeral secrets/DEKs with minimal lifetime |
+| **Plaintext PEM/JSON file** | Easy to handle | Secrets leak via images, backups, logs, permission errors | **Should not be used** for production private/secret keys |
+| **Source code/container image/Git** | Not secure key storage | Leaks via clones, build caches, artifacts, commit history | **Must never** contain raw secrets/private keys |
+| **Environment variable** | Easy to inject in some platforms | Can leak via diagnostics, child processes, config dumps, runtime access | Only when policy accepts risk and no better option exists |
 
-**Không mặc định mọi KMS/HSM giống nhau:** một provider có thể hỗ trợ **GenerateDataKey**, một provider khác chỉ có **Encrypt/Decrypt/Sign**, HSM có thể yêu cầu PKCS#11 attributes và session khác nhau. Mọi tuyên bố về **non-exportability, backup, import, rotation, deletion và vùng tồn tại raw key** đều phải được xác minh trong contract cụ thể.
+**Never assume all KMS/HSM offerings behave identically:** one provider supports **GenerateDataKey**, another only offers **Encrypt/Decrypt/Sign**, and HSMs vary in PKCS#11 attributes and sessions. Every claim about **non-exportability, backup, import, rotation, deletion, and raw key residency** must be verified against the specific contract.
 
-### 4.1. Non-exportable là một thuộc tính, không phải trạng thái an toàn tuyệt đối
+### 4.1. Non-exportable is an attribute, not absolute security
 
-Một private key non-exportable có thể vẫn bị lạm dụng bởi **Sign oracle** nếu IAM/policy cho phép caller không đáng tin ký những bytes tùy ý. Tương tự, khóa KEK non-exportable vẫn có thể bị dùng để **Unwrap** những DEK trái phép nếu principal có quyền quá rộng.
+A non-exportable private key can still be abused as a **Sign oracle** if IAM/policy lets an untrusted caller sign arbitrary bytes. Similarly, a non-exportable KEK can still be used to **Unwrap** unauthorized DEKs if a principal holds excessive rights.
 
-Policy phải bảo vệ hai tài sản riêng:
+Policy must protect two distinct assets:
 
-1. **Tính bí mật của key material:** không export, backup/restore có bảo vệ, giới hạn bản sao.
-2. **Quyền sử dụng key material:** ai được Sign, Decrypt, DeriveKey, Unwrap, trong tenant/purpose/context nào.
+1. **Confidentiality of key material:** no export, protected backup/restore, limited copies.
+2. **Authority to use key material:** who may Sign, Decrypt, DeriveKey, Unwrap, and under which tenant/purpose/context.
 
-### 4.2. Encrypted keystore không thay thế quản trị password
+### 4.2. Encrypted keystores do not replace password management
 
-Nếu ứng dụng lưu private key trong một **PKCS#12/keystore** có mật khẩu, vẫn phải giải quyết:
+If an application stores a private key in a password-protected **PKCS#12/keystore**, it must still resolve:
 
-- Password của keystore đến từ đâu? Có hardcode trong mã nguồn, config hoặc environment không?
-- Ai có quyền đọc file keystore, snapshot, bản sao lưu và password?
-- Khi load keystore, private key có xuất hiện dưới dạng object có thể export trong JVM không?
-- Có phân tách keystore theo môi trường/tenant hoặc purpose không?
-- Có cách thay password, thay key, backup, restore và ghi audit không?
+- Where does the keystore password come from? Is it hard-coded in source, config, or environment?
+- Who can read the keystore file, snapshots, backups, and password?
+- When loading the keystore, does the private key become an exportable object inside the JVM?
+- Are keystores separated by environment/tenant or purpose?
+- How are passwords changed, keys rotated, backed up, restored, and audited?
 
-**Keystore file bị mã hóa + password nằm cạnh file với cùng quyền đọc** thường là một ranh giới bảo vệ yếu khi host bị chiếm. Với yêu cầu cao, giữ key trong KMS/HSM và dùng handle sẽ giảm phần key material phải đưa vào process.
+**An encrypted keystore file + password stored next to it with identical read permissions** offers a weak boundary once a host is compromised. For higher assurance, holding keys in KMS/HSM via handles reduces key material entering the process.
 
-### 4.3. Ứng dụng Java và giới hạn zeroization
+### 4.3. Java applications and zeroization limits
 
-Với **byte[]** và **char[]**, có thể ghi đè những mảng do caller sở hữu trong **finally**; tuy nhiên **SecretKeySpec**, **KeyStore**, **Mac**, **Cipher**, native provider hoặc JVM có thể giữ bản sao khác. **String** không có API hủy nội dung đáng tin. **System.gc()** không phải biện pháp xóa khóa.
+With **byte[]** and **char[]**, caller-owned arrays can be overwritten in a **finally** block; however, **SecretKeySpec**, **KeyStore**, **Mac**, **Cipher**, native providers, or the JVM may retain other copies. **String** has no reliable content-wiping API. **System.gc()** is not a key-erasure mechanism.
 
-Tránh chuyển raw key sang **Base64 String, toString, JSON serialization, exception message hoặc trace** trừ khi một giao thức bắt buộc và đã có cơ chế quản lý bản sao. Nếu cần xử lý raw DEK trong JVM, đặt giới hạn lifetime, log redaction, dump policy, phân quyền host và incident response.
+Avoid converting raw keys into **Base64 Strings, toString, JSON serialization, exception messages, or traces** unless a protocol mandates it and copy management exists. When raw DEKs must be handled in the JVM, enforce lifetime limits, log redaction, dump policies, host permissions, and incident response.
 
-## 5. Data at rest, in transit, in use và backup
+## 5. Data at rest, in transit, in use, and backups
 
-Chính sách lưu trữ chỉ đủ khi bao phủ **mọi trạng thái có thể chứa material**, không chỉ database chính.
+A storage policy is complete only when covering **every state that can hold material**, not just the primary database.
 
-| Trạng thái | Nguy cơ | Kiểm soát cần đánh giá |
+| State | Threat | Controls to evaluate |
 |---|---|---|
-| **At rest** | File, database, disk/snapshot chứa key bytes | Wrap/encrypt key, KMS/HSM, ACL, storage encryption, metadata integrity |
-| **In transit** | Secret bị lộ khi truyền qua mạng hoặc service boundary | Kênh bảo mật/authenticated channel, mTLS/TLS phù hợp, giới hạn người nhận |
-| **In use** | Heap/native memory, RCE, debug, cache | Key handle nếu có thể, least privilege, thời gian sống ngắn, hạn chế dump |
-| **Backup/replica** | Material được sao chép ngoài policy hoặc hủy không hết | Backup encryption, độc lập quyền, kiểm tra restore, retention và deletion |
-| **Development/CI** | Khóa production xuất hiện trong build/test pipeline | Tách môi trường, secret injection phù hợp, không commit/log secret |
-| **Disposal** | Key vẫn còn trong cache, swap, snapshot, HSM backup | Quy trình destroy/crypto-erasure với inventory dependency và bằng chứng |
+| **At rest** | Files, databases, disks/snapshots holding key bytes | Wrap/encrypt keys, KMS/HSM, ACLs, storage encryption, metadata integrity |
+| **In transit** | Secret exposed over network or service boundaries | Secure/authenticated channels, proper mTLS/TLS, recipient limits |
+| **In use** | Heap/native memory, RCE, debugging, caches | Key handles where possible, least privilege, short lifetimes, dump restrictions |
+| **Backup/replica** | Material copied outside policy or incompletely destroyed | Backup encryption, independent permissions, restore tests, retention, and deletion |
+| **Development/CI** | Production keys appearing in build/test pipelines | Environment separation, safe secret injection, no committed/logged secrets |
+| **Disposal** | Keys lingering in caches, swap, snapshots, HSM backups | Destruction/crypto-erasure procedures with dependency inventory and evidence |
 
-Một host có **full-disk encryption** có thể bảo vệ dữ liệu khi ổ bị lấy vật lý, nhưng **không tự bảo vệ key material trước người có quyền đọc sau khi hệ thống boot**. Mô hình kiểm soát phải xét cả quyền runtime, sự cố credential và thao tác KMS.
+A host with **full-disk encryption** protects against physical drive theft, yet **does not protect key material from anyone with read access after the system boots**. Controls must address runtime permissions, credential compromise, and KMS operations.
 
-## 6. Envelope encryption đúng với storage policy
+## 6. Envelope encryption aligned with storage policy
 
-Một mô hình phổ biến:
+A common pattern:
 
 ~~~mermaid
 sequenceDiagram
     participant App as Application
-    participant KMS as KMS/HSM quản lý KEK
+    participant KMS as KMS/HSM managing KEK
     participant DB as Storage
-    App->>KMS: Xin cấp DEK hoặc wrap DEK theo quyền
-    KMS-->>App: DEK tạm + wrapped DEK
+    App->>KMS: Request DEK issuance or DEK wrap per permissions
+    KMS-->>App: Ephemeral DEK + wrapped DEK
     App->>App: AES-GCM Encrypt(payload, DEK, nonce, AAD)
-    App->>DB: Lưu ciphertext, tag, nonce, wrapped DEK, keyRef
-    App->>App: Hủy best-effort bản sao plaintext DEK
-    Note over KMS: KEK không xuất raw material
-    App->>DB: Đọc bản ghi theo quyền truy cập
+    App->>DB: Store ciphertext, tag, nonce, wrapped DEK, keyRef
+    App->>App: Best-effort wipe of plaintext DEK copy
+    Note over KMS: KEK never exports raw material
+    App->>DB: Read record per access permissions
     DB-->>App: Ciphertext + envelope metadata
-    App->>KMS: Decrypt/Unwrap wrapped DEK đúng context
-    KMS-->>App: Plaintext DEK theo policy
-    App->>App: AES-GCM Verify tag rồi mới dùng plaintext
+    App->>KMS: Decrypt/Unwrap wrapped DEK with matching context
+    KMS-->>App: Plaintext DEK per policy
+    App->>App: AES-GCM Verify tag before using plaintext
 ~~~
 
-Sơ đồ là **một pattern minh họa**, không phải hợp đồng API chung cho mọi provider. Một số KMS hỗ trợ **GenerateDataKey**, một số yêu cầu caller tự sinh DEK và gọi **WrapKey/Encrypt**, một số giữ DEK bên trong crypto service. Chính sách phải nêu rõ **nơi có plaintext DEK và nơi có KEK** ở từng biến thể.
+This diagram is an **illustrative pattern**, not a universal API contract across all providers. Some KMS platforms support **GenerateDataKey**, some require the caller to generate the DEK and call **WrapKey/Encrypt**, and others keep the DEK inside a crypto service. Policy must explicitly state **where plaintext DEKs and KEKs exist** in each variant.
 
-### 6.1. Storage requirements cho mỗi thành phần
+### 6.1. Storage requirements per component
 
-| Thành phần | Nơi lưu hợp lý | Không nên |
+| Component | Appropriate storage | Avoid |
 |---|---|---|
-| **KEK** | KMS/HSM/approved key boundary, non-exportable khi phù hợp | Commit file raw KEK hoặc chép cho mọi ứng dụng |
-| **Plaintext DEK** | Bộ nhớ của tiến trình được cấp quyền, TTL ngắn hoặc ranh giới crypto service | Lưu thường trực cạnh ciphertext |
-| **Wrapped DEK** | Database/object storage cùng envelope, có keyRef và policy | Giả định nó không cần quản lý vì đã được wrap |
-| **Nonce AES-GCM** | Metadata của bản mã, đảm bảo duy nhất **với cùng DEK** | Dùng cố định hoặc lặp lại trên cùng DEK |
-| **AAD** | Có thể lưu/tái dựng từ metadata và ngữ cảnh đáng tin | Tin tenant ID do người gọi tự khai để bỏ qua IAM |
-| **Key ID/version** | Metadata có integrity và khả năng resolve lâu dài | Chỉ lưu alias động; thay version mà không migrate đúng |
+| **KEK** | KMS/HSM/approved key boundary, non-exportable when appropriate | Committing raw KEK files or copying across every application |
+| **Plaintext DEK** | Authorized process memory, short TTL, or inside crypto service boundary | Storing persistently next to ciphertext |
+| **Wrapped DEK** | Database/object storage inside envelope, with keyRef and policy | Assuming it needs no governance because it is wrapped |
+| **AES-GCM nonce** | Ciphertext metadata, guaranteed unique **under the same DEK** | Using fixed or repeated nonces under the same DEK |
+| **AAD** | Stored or reconstructed from trusted metadata and context | Trusting caller-supplied tenant IDs to bypass IAM |
+| **Key ID/version** | Integrity-protected metadata resolvable long-term | Storing only dynamic aliases; changing versions without migrating properly |
 
-### 6.2. AAD, nonce và key version
+### 6.2. AAD, nonces, and key versions
 
-AES-GCM yêu cầu **nonce không được tái sử dụng với cùng một AES key**. Nonce 96 bit là lựa chọn phổ biến, nhưng việc lấy ngẫu nhiên không làm xác suất trùng bằng 0. Ứng dụng nhiều instance phải quản lý nonce toàn bộ phạm vi của DEK và giới hạn số lượt encrypt theo thiết kế.
+AES-GCM requires that **nonces never be reused with the same AES key**. A 96-bit nonce is common, yet random generation does not drop collision probability to zero. Multi-instance apps must manage nonces across the DEK's entire scope and bound encryption counts by design.
 
-AAD có thể ràng buộc **tenant, record ID, algorithm, schema version, purpose**. Nếu đưa **wrapping key version** vào AAD payload, việc rewrap DEK từ KEK-v3 sang v4 mà chỉ sửa metadata sẽ làm **GCM tag không khớp**. Thiết kế cần phân ranh giới giữa **payload AAD** và **metadata của lớp wrapping**, xác thực đúng cả hai theo giao thức. Không tự thay một trường JSON rồi coi dữ liệu đã migrate an toàn.
+AAD can bind **tenant, record ID, algorithm, schema version, purpose**. If **wrapping key version** is included in the payload AAD, rewrapping the DEK from KEK-v3 to v4 by merely editing metadata will cause a **GCM tag mismatch**. Designs must separate **payload AAD** from **wrapping-layer metadata**, authenticating both per protocol. Never edit a JSON field and assume data migrated safely.
 
-### 6.3. Rewrap khác re-encrypt
+### 6.3. Rewrap vs. re-encrypt
 
 ~~~text
 Payload ciphertext = AES-GCM(DEK-v7, plaintext, nonce, AAD)
@@ -210,20 +210,20 @@ Wrapped DEK v3     = Wrap(KEK-v3, DEK-v7)
 
 Rotate KEK:
     Wrapped DEK v4 = Wrap(KEK-v4, DEK-v7)
-    Payload có thể giữ nguyên nếu AAD/policy tương thích.
+    Payload can remain unchanged if AAD/policy are compatible.
 
 Rotate DEK:
-    DEK-v8 được tạo mới
-    Payload phải decrypt và re-encrypt bằng DEK-v8 để thay DEK.
+    Fresh DEK-v8 is generated
+    Payload must be decrypted and re-encrypted with DEK-v8 to replace the DEK.
 ~~~
 
-Nếu **DEK đã lộ**, chỉ rewrap bằng KEK mới **không khắc phục lộ DEK**. Nếu **KEK đã lộ**, cần khoanh vùng mọi DEK đã được wrap và đánh giá ciphertext/hệ quả. Storage policy phải phân biệt trường hợp nào cần **rewrap**, **re-encrypt**, **revoke** hoặc **rotate signing key**.
+If a **DEK leaks**, merely rewrapping it with a new KEK **does not remediate the DEK exposure**. If a **KEK leaks**, isolate all wrapped DEKs and assess impacted ciphertexts/consequences. Storage policy must distinguish when to **rewrap**, **re-encrypt**, **revoke**, or **rotate signing keys**.
 
-## 7. Viết storage policy thành các điều kiện có thể kiểm tra
+## 7. Writing storage policy as testable conditions
 
-Một tài liệu nói “khóa quan trọng phải được bảo vệ” quá mơ hồ để kiểm tra. Chính sách khả thi cần mô tả **thuộc tính khóa, điều kiện lưu trữ, quyền dùng, ngoại lệ và bằng chứng**.
+A document saying "important keys must be protected" is too vague to verify. Actionable policy specifies **key attributes, storage conditions, usage rights, exceptions, and evidence**.
 
-Ví dụ **schema minh họa**, không phải cấu hình thực của KMS hay chuẩn chung:
+Example **illustrative schema**, not real KMS config or a universal standard:
 
 ~~~yaml
 policyId: crypto-key-storage-production-v1
@@ -261,98 +261,98 @@ exceptions:
   audit: REQUIRED
 ~~~
 
-**Không áp schema trên trực tiếp vào một nhà cung cấp** mà chưa ánh xạ được các thuộc tính thực. Chẳng hạn **APPROVED_KMS** là một loại tài sản theo chính sách nội bộ; KMS có thể không hỗ trợ tính năng **DeriveKey**, non-exportable hay key usage như mong đợi. **maxLocalKeyLifetimeSeconds** là một giới hạn vận hành cần thiết kế thực thi, không phải thuộc tính tự có trong Java byte array.
+**Never apply the schema above directly to a provider** without mapping actual capabilities. For example, **APPROVED_KMS** is an internal policy category; a KMS may not support **DeriveKey**, non-exportability, or key usage flags as assumed. **maxLocalKeyLifetimeSeconds** is an operational limit requiring deliberate enforcement, not an intrinsic property of a Java byte array.
 
-### 7.1. Ma trận kiểm soát bắt buộc
+### 7.1. Mandatory control matrix
 
-| Điều kiện | Root/KEK | Private signing key | HMAC key | DEK dùng local AES-GCM |
+| Condition | Root/KEK | Private signing key | HMAC key | DEK for local AES-GCM |
 |---|---|---|---|---|
-| Xác thực owner, tenant, environment | Bắt buộc | Bắt buộc | Bắt buộc | Bắt buộc |
-| Tham chiếu immutable key ID/version | Bắt buộc | Bắt buộc | Bắt buộc | Bắt buộc để restore |
-| Không lưu raw material trong Git/CI/log | Bắt buộc | Bắt buộc | Bắt buộc | Bắt buộc |
-| Non-exportable trong KMS/HSM | Ưu tiên/bắt buộc theo tier | Ưu tiên/bắt buộc theo tier | Nếu provider/policy cho phép | Không luôn khả thi nếu mã hóa tại ứng dụng |
-| Phạm vi operations | Wrap/Unwrap/Derive theo purpose | Sign, không Decrypt | Generate/Verify MAC | Encrypt/Decrypt với DEK |
-| Kiểm soát bản sao trong memory | Khi tồn tại | Khi tồn tại | Khi tồn tại | **Đặc biệt quan trọng** |
-| Backup, restore và rotation | Theo recovery policy | Theo ký và xác minh lịch sử | Theo thời gian chấp nhận MAC | Theo ciphertext dependency |
-| Audit sử dụng và thay đổi policy | Bắt buộc | Bắt buộc | Bắt buộc | Bắt buộc tại ranh giới liên quan |
+| Verified owner, tenant, environment | Mandatory | Mandatory | Mandatory | Mandatory |
+| Immutable key ID/version reference | Mandatory | Mandatory | Mandatory | Mandatory for restore |
+| No raw material in Git/CI/logs | Mandatory | Mandatory | Mandatory | Mandatory |
+| Non-exportable in KMS/HSM | Preferred/mandatory by tier | Preferred/mandatory by tier | If provider/policy permits | Not always feasible if app encrypts locally |
+| Operation scope | Wrap/Unwrap/Derive per purpose | Sign, never Decrypt | Generate/Verify MAC | Encrypt/Decrypt with DEK |
+| Memory copy control | When present | When present | When present | **Especially critical** |
+| Backups, restores, and rotation | Per recovery policy | Per signing and historical verification | Per MAC acceptance window | Per ciphertext dependencies |
+| Auditing of usage and policy changes | Mandatory | Mandatory | Mandatory | Mandatory at relevant boundaries |
 
-**Non-exportable** cần được đánh giá cùng nhu cầu **HA, DR, key backup và hủy**. Một HSM có thể hỗ trợ sao lưu key material trong **wrapped/secure backup domain** dù không cho ứng dụng xuất private key bản rõ. Không được suy từ chữ non-exportable rằng không có backup hoặc không thể di chuyển vật liệu qua quy trình thiết bị được phê duyệt.
+**Non-exportable** must be evaluated alongside **HA, DR, key backups, and destruction** needs. An HSM may support backing up key material within a **wrapped/secure backup domain** even while disallowing plaintext private key export to apps. Never infer from "non-exportable" that backups are impossible or material cannot move via approved device procedures.
 
-### 7.2. Quy tắc chọn khóa khi có nhiều version
+### 7.2. Key selection rules with multiple versions
 
-**Mã hóa/ký mới:** chọn key version đang được phép thực hiện tác vụ, từ registry/alias đã được quản lý và ghi lại **resolved key ID/version thực tế**.
+**New encryption/signing:** select the key version currently permitted for that task from a managed registry/alias and record the **actual resolved key ID/version**.
 
-**Giải mã/Verify lịch sử:** dùng reference version đã được xác thực và chính sách tương ứng. Nếu khóa đã retire, có thể tồn tại đường **decrypt-only** hoặc **verify-only** theo mục đích, nhưng không mặc định rằng một key ở trạng thái Suspended vẫn được Unwrap.
+**Historical decryption/verification:** use the verified version reference and matching policy. Once a key retires, a **decrypt-only** or **verify-only** path may exist per purpose, yet never assume a Suspended key may still be unwrapped.
 
-**Cấm alias làm nguồn thật duy nhất cho ciphertext cũ:** alias thay đổi khi rotation; chỉ giữ alias có thể làm mất khả năng chọn đúng material đã bảo vệ bản ghi trước đó.
+**Prohibit aliases as sole truth for old ciphertexts:** aliases shift on rotation; storing only an alias risks losing the ability to pick the exact material that protected prior records.
 
-## 8. IAM, phân quyền và separation of duties
+## 8. IAM, authorization, and separation of duties
 
-Storage policy phải kiểm soát **người/ứng dụng có thể điều khiển phép toán** chứ không chỉ tập trung khóa được đặt ở đâu.
+Storage policy must control **who/which applications can invoke operations**, not just where keys reside.
 
-| Principal minh họa | Quyền cần thiết | Quyền nên tránh |
+| Illustrative principal | Required permissions | Permissions to avoid |
 |---|---|---|
-| **Billing signing service** | Sign bằng key được cấp cho billing, đúng tenant/purpose | Export private key, DestroyKey, Sign bằng root key khác |
-| **Customer data service** | GenerateDataKey/Decrypt wrapped DEK theo scope bản ghi | Unwrap toàn bộ tenant không liên quan, sửa IAM key policy |
-| **Security key administrator** | Tạo, rotate, disable và review policy theo quy trình | Mặc định được giải mã mọi dữ liệu khách hàng |
-| **Auditor** | Đọc audit metadata, key state, policy history | Đọc raw key, gọi Sign/Decrypt chỉ vì có quyền xem log |
-| **Backup operator** | Chạy backup/restore được kiểm soát và phê duyệt | Raw key export ngoài ranh giới và tự xóa key |
-| **Incident responder** | Emergency suspend/revoke theo scope được cấp | Tự động reactivate khóa đã bị xác nhận compromised |
+| **Billing signing service** | Sign using billing-assigned key, right tenant/purpose | Export private key, DestroyKey, Sign with other root keys |
+| **Customer data service** | GenerateDataKey/Decrypt wrapped DEK within record scope | Unwrap unrelated tenants, modify IAM key policy |
+| **Security key administrator** | Create, rotate, disable, and review policies per workflow | Default permission to decrypt all customer data |
+| **Auditor** | Read audit metadata, key state, policy history | Read raw keys, call Sign/Decrypt just because of log access |
+| **Backup operator** | Run controlled, approved backups/restores | Out-of-boundary raw key export and unilateral key deletion |
+| **Incident responder** | Emergency suspend/revoke within granted scope | Unilaterally reactivate confirmed compromised keys |
 
-### 8.1. Các nguyên tắc quan trọng
+### 8.1. Key principles
 
-1. **Least privilege:** cấp đúng thao tác, key ID/version, tenant, environment và thời hạn cần thiết.
-2. **Separation of duties:** người đổi key policy/alias không tự động có quyền dùng private key hoặc đọc plaintext; quyết định nhạy cảm có thể cần hai người phê duyệt.
-3. **Workload identity:** tránh chia sẻ một master credential cho mọi microservice; cấp danh tính riêng có thể thu hồi.
-4. **Purpose binding:** private signing key không được dùng cho RSA decryption chỉ vì thuật toán có cùng họ RSA.
-5. **Business authorization:** KMS có thể cho Sign, nhưng Signing Service phải kiểm tra hóa đơn/tài liệu **đã được duyệt** trước khi ký; tránh signing oracle.
-6. **Tenant isolation:** đối chiếu tenant từ danh tính và quyền truy cập bản ghi; không tin mỗi trường tenantId hoặc keyId do client tự cung cấp.
-7. **Key state enforcement:** chặn dùng khóa Suspended/Disabled/Compromised theo policy ở điểm thực hiện mật mã.
-8. **Break-glass:** quy trình cấp quyền khẩn cấp có TTL, approval, phạm vi giới hạn, ghi audit và rà soát hậu kiểm.
+1. **Least privilege:** grant only needed operations, key ID/version, tenant, environment, and duration.
+2. **Separation of duties:** whoever alters key policies/aliases does not automatically gain private key usage or plaintext read rights; sensitive decisions may require dual approval.
+3. **Workload identity:** avoid sharing one master credential across microservices; issue distinct revocable identities.
+4. **Purpose binding:** private signing keys must not perform RSA decryption simply because both belong to the RSA family.
+5. **Business authorization:** KMS may allow Sign, yet Signing Service must verify the invoice/document **is approved** before signing; avoid signing oracles.
+6. **Tenant isolation:** verify tenant from authenticated identity and record access permissions; never trust client-supplied tenantId or keyId alone.
+7. **Key state enforcement:** block Suspended/Disabled/Compromised keys per policy at cryptographic execution points.
+8. **Break-glass:** emergency access workflows with TTL, approval, narrow scope, auditing, and post-incident review.
 
-### 8.2. Encryption context và AAD không phải IAM
+### 8.2. Encryption context and AAD are not IAM
 
-Một KMS có thể hỗ trợ **encryption context**; AES-GCM có **AAD**. Chúng có thể ràng buộc metadata như tenant, record ID hoặc key purpose để ngăn tráo ngữ cảnh. Nhưng một field tenantId do attacker tự gửi **không đủ để xác thực quyền truy cập**. Phải lấy tenant từ nguồn tin cậy và kiểm tra quyền bản ghi trước khi gọi Unwrap/Decrypt.
+A KMS may support **encryption context**; AES-GCM has **AAD**. They bind metadata such as tenant, record ID, or key purpose to prevent context swapping. Yet an attacker-supplied tenantId field **cannot authenticate access rights**. Obtain the tenant from a trusted source and verify record permissions before calling Unwrap/Decrypt.
 
-Một tài khoản được phép gọi **KMS Decrypt trên mọi khóa** có thể trở thành **confused deputy** nếu application dùng keyId từ request để giải mã hộ người dùng khác. Storage policy và IAM phải cùng ngăn đường này.
+An account allowed to call **KMS Decrypt on all keys** becomes a **confused deputy** if the application uses a request-supplied keyId to decrypt on another user's behalf. Storage policy and IAM must jointly close that path.
 
-## 9. Kiểm toán chính sách lưu trữ khóa
+## 9. Auditing key storage policy
 
-Key inventory cho biết khóa tồn tại; **audit trail** cho biết các thao tác và thay đổi policy đã diễn ra. Cần phân biệt **administrative events** và **cryptographic-use events**.
+Key inventory tells you a key exists; the **audit trail** shows which operations and policy changes occurred. Distinguish **administrative events** from **cryptographic-use events**.
 
-### 9.1. Các sự kiện nên ghi
+### 9.1. Events to record
 
-| Loại sự kiện | Metadata hữu ích |
+| Event type | Useful metadata |
 |---|---|
 | **Create/Import key** | actor, keyId/version, owner, purpose, provider, approval, time |
 | **Grant/Revoke permission** | principal, policy revision, scope, reason, approver |
 | **Encrypt/Decrypt/Wrap/Unwrap/Sign/MAC** | keyId/version, workload, operation, tenant, result, request ID |
 | **Export/Backup/Restore** | approval, key class, destination/security domain, outcome |
-| **Rotate/Alias switch** | old/new key reference, effective time, dependency plan |
+| **Rotate/Alias switch** | old/new key references, effective time, dependency plan |
 | **Suspend/Disable/Destroy** | incident/ticket, actor, effective state, approval, evidence |
 | **KMS/HSM provider change** | module/firmware/config version, key mapping, audit reference |
 
-**Không log:** raw DEK/KEK/private key, PRK, root secret, plaintext của khách hàng, password, bearer token hoặc nội dung tài liệu nhạy cảm. Audit bản thân có thể tiết lộ tenant, key ID hoặc cấu trúc hệ thống nên cũng cần **phân quyền, retention, integrity và bảo vệ đường ghi**.
+**Never log:** raw DEKs/KEKs/private keys, PRKs, root secrets, customer plaintext, passwords, bearer tokens, or sensitive document contents. Audit logs themselves can reveal tenants, key IDs, or architecture, so they also require **access control, retention, integrity, and write-path protection**.
 
-### 9.2. Bằng chứng kiểm thử policy
+### 9.2. Policy testing evidence
 
-Một báo cáo tuân thủ nên trả lời:
+A compliance report should answer:
 
-- Có thể tạo một private signing key production **ngoài kho đã phê duyệt** không?
-- Một workload được quyền Encrypt có vô tình được **Export** hoặc **DestroyKey** không?
-- Khi đặt key ở **SUSPENDED**, lệnh Sign/Unwrap thực tế có bị chặn trên data plane không?
-- Key ID/version trong inventory có tương ứng **resource thực** ở KMS/HSM và alias hiện hành không?
-- Những DEK plaintext đã cấp cho ứng dụng tồn tại bao lâu và được cleanup/cache/invalidate ra sao?
-- Bản sao lưu khóa có được mã hóa, hạn chế quyền và thử restore định kỳ trong môi trường tách biệt không?
-- Khi hủy, có xác minh **backup, replica, key export và các nhánh derived keys** không?
+- Can a production private signing key be created **outside approved stores**?
+- Could a workload granted Encrypt accidentally gain **Export** or **DestroyKey**?
+- When a key is placed in **SUSPENDED**, are Sign/Unwrap commands actually blocked on the data plane?
+- Do key IDs/versions in inventory match **real resources** in KMS/HSM and active aliases?
+- How long do plaintext DEKs issued to apps live, and how are they cleaned up/cached/invalidated?
+- Are key backups encrypted, access-restricted, and periodically restore-tested in isolated environments?
+- On destruction, were **backups, replicas, key exports, and derived-key branches** verified?
 
-**Tài liệu policy không đủ thay cho bằng chứng enforcement.** Reconciliation định kỳ giữa registry, provider inventory và audit giúp phát hiện policy drift, orphaned keys và key usage trái mục đích.
+**Policy documents do not substitute for enforcement evidence.** Periodic reconciliation across the registry, provider inventory, and audits uncovers policy drift, orphaned keys, and off-purpose key usage.
 
-## 10. Java 17: Mô hình kiểm tra Key storage policy trước khi dùng khóa
+## 10. Java 17: Modeling key storage policy checks before key use
 
-Ví dụ sau không lưu hoặc xuất **bất kỳ raw key material** nào. Thay vào đó, nó mô hình hóa **metadata của khóa**, nơi lưu, trạng thái, purpose, tenant và quyền của caller. Một **policy gate** sẽ từ chối cấu hình yếu trước khi một ứng dụng gọi KMS/HSM.
+The following example neither stores nor exports **any raw key material**. Instead, it models **key metadata**, storage location, state, purpose, tenant, and caller permissions. A **policy gate** rejects weak configurations before an application invokes KMS/HSM.
 
-**Chú ý:** đây là mô hình đào tạo, **không phải IAM thật hay data-plane enforcement**. Trong production, cùng quyết định phải được thực thi tại provider/crypto gateway và được audit; một boolean truyền vào hàm không thay thế bằng chứng danh tính hoặc quyền bản ghi.
+**Note:** this is a training model, **not real IAM or data-plane enforcement**. In production, the same decisions must be enforced at the provider/crypto gateway and audited; passing a boolean into a method does not replace proof of identity or record permissions.
 
 ~~~java
 import java.util.Set;
@@ -419,7 +419,7 @@ public final class KeyStoragePolicyDemo {
             return new Decision(false, "OPERATION_NOT_ALLOWED");
         }
 
-        // Ràng buộc loại khóa với mục đích mật mã.
+        // Bind key kind to cryptographic purpose.
         boolean kindSupportsOperation = switch (key.kind()) {
             case ROOT_KEK -> request.operation() == Operation.WRAP
                     || request.operation() == Operation.UNWRAP;
@@ -439,7 +439,7 @@ public final class KeyStoragePolicyDemo {
                 key.location() == Location.KMS
                 || key.location() == Location.HSM;
 
-        // Policy minh họa cho khóa dài hạn có độ nhạy cao.
+        // Illustrative policy for long-lived high-sensitivity keys.
         if (key.kind() == Kind.ROOT_KEK
                 || key.kind() == Kind.PRIVATE_SIGNING
                 || key.kind() == Kind.HMAC_KEY) {
@@ -448,7 +448,7 @@ public final class KeyStoragePolicyDemo {
             }
         }
 
-        // DEK được phép nằm tạm trong memory hoặc ranh giới KMS/HSM.
+        // DEK may reside briefly in memory or inside KMS/HSM boundary.
         if (key.kind() == Kind.DATA_KEY) {
             if (key.location() == Location.PROCESS_MEMORY) {
                 if (key.localLifetimeSeconds() <= 0
@@ -506,14 +506,14 @@ public final class KeyStoragePolicyDemo {
 }
 ~~~
 
-Lưu thành **KeyStoragePolicyDemo.java** và chạy với JDK 17+:
+Save as **KeyStoragePolicyDemo.java** and run with JDK 17+:
 
 ~~~bash
 javac KeyStoragePolicyDemo.java
 java KeyStoragePolicyDemo
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 HSM signing: true / ALLOW
@@ -524,258 +524,258 @@ Old DEK decrypt: true / ALLOW
 Old DEK encrypt: false / DECRYPT_ONLY
 ~~~
 
-### 10.1. Những gì demo chưa thể đảm bảo
+### 10.1. What the demo cannot guarantee yet
 
-1. **Không chứa key material:** không chứng minh HSM đã giữ private key non-exportable; chỉ kiểm tra metadata do chương trình tạo.
-2. **Không có IAM thật:** thuộc tính identityVerified/iamAllowed/resourceAllowed được **giả lập**. Production phải lấy danh tính và quyền từ nguồn xác thực độc lập.
-3. **Không có KMS API:** policy gate không ngăn một ứng dụng khác gọi thẳng KMS nếu key policy vẫn cho phép. Phải chặn ở enforcement point.
-4. **Không có TTL thực thi:** localLifetimeSeconds là metadata; chưa có cache invalidation, timer hoặc giới hạn bộ nhớ.
-5. **DECRYPT_ONLY là quy ước demo:** không phải mọi KMS đều có trạng thái đó. Suspended/Compromised có thể phải cấm mọi thao tác bí mật.
-6. **Không đánh giá thuật toán/entropy:** các key ID chỉ là định danh; bên tạo khóa phải dùng key-generation provider và CSPRNG đúng chính sách.
-7. **Không có concurrency/consistency:** inventory phải được version hóa; update policy và key state cần xử lý race giữa kiểm tra và phép toán.
-8. **Không có backup, zeroization và audit:** các kiểm soát này cần được thực hiện ở tầng phù hợp.
-9. **Không có exception workflow:** production muốn giữ một HMAC key trong secret vault được phê duyệt có thể cần rule khác; không được tự nới rule để pass test.
-10. **Không chứng nhận storage security:** để đạt assurance cần đánh giá provider, kiến trúc, IAM, cách cấp key, data plane và restore.
+1. **Contains no key material:** does not prove the HSM kept the private key non-exportable; only checks program-constructed metadata.
+2. **No real IAM:** identityVerified/iamAllowed/resourceAllowed are **simulated**. Production must derive identity and permissions from independent authentication sources.
+3. **No KMS API:** the policy gate cannot stop another application from calling KMS directly if key policies still permit it. Block at the enforcement point.
+4. **No enforced TTL:** localLifetimeSeconds is metadata only; no cache invalidation, timer, or memory eviction is implemented.
+5. **DECRYPT_ONLY is a demo convention:** not all KMS platforms have that state. Suspended/Compromised may need to block all secret operations.
+6. **No algorithm/entropy evaluation:** key IDs are identifiers only; key creators must use policy-compliant providers and CSPRNGs.
+7. **No concurrency/consistency:** inventory must be versioned; policy and state updates must handle races between check and operation.
+8. **No backup, zeroization, or auditing:** these controls must be built at the appropriate layers.
+9. **No exception workflow:** production needing an HMAC key in an approved secret vault may require a distinct rule; never weaken rules just to pass tests.
+10. **Does not certify storage security:** assurance requires assessing provider, architecture, IAM, key provisioning, data plane, and restores.
 
-## 11. Backup, khôi phục thảm họa và hủy khóa
+## 11. Backups, disaster recovery, and key destruction
 
-**Một khóa được bảo vệ tuyệt đối nhưng không có phương án khôi phục phù hợp có thể khiến dữ liệu mất vĩnh viễn.** Ngược lại, một chính sách sao lưu khóa không kiểm soát có thể tạo nhiều đường lấy raw material, làm vô hiệu hóa mục tiêu non-exportable hoặc hủy khóa.
+**An ultra-protected key with no viable recovery plan can cause permanent data loss.** Conversely, an uncontrolled key backup policy can multiply paths to raw material, defeating non-exportability or key destruction.
 
-### 11.1. Bảo vệ khóa trong backup
+### 11.1. Protecting keys in backups
 
-Một kế hoạch backup/DR phải xác định:
+A backup/DR plan must specify:
 
-1. **Vật liệu nào được backup?** Root/KEK, phiên bản của khóa, wrapped DEK, certificate, key metadata, audit và policy.
-2. **Hình thức backup:** key material được wrap, secure HSM backup, replicated KMS key hoặc chỉ backup ciphertext/metadata tùy provider.
-3. **Ai được khôi phục:** quyền BackupKey khác quyền RestoreKey, khác quyền Decrypt và DestroyKey.
-4. **Đích lưu:** vùng/partition/account/quốc gia, mã hóa tại rest và transit, phân quyền độc lập, immutability nếu phù hợp.
-5. **Mất mát có thể chấp nhận:** Recovery Point Objective/Recovery Time Objective và nguy cơ phụ thuộc một provider/region.
-6. **Key version và mapping:** restore đúng identity/material cần thiết để decrypt bản mã lịch sử, không tạo nhầm key ID mới trỏ tới material khác.
-7. **Kiểm tra restore:** có thể giải mã một bản ghi mẫu cũ/verify một chữ ký mẫu bằng quyền được phê duyệt không?
-8. **Retention và destruction:** sau khi hủy khóa chính, những bản backup nào còn chứa material và được phép giữ bao lâu?
+1. **Which materials are backed up?** Root/KEKs, key versions, wrapped DEKs, certificates, key metadata, audits, and policies.
+2. **Backup form:** wrapped key material, secure HSM backup, replicated KMS keys, or backing up only ciphertext/metadata per provider.
+3. **Who may restore:** BackupKey permission differs from RestoreKey, which differs from Decrypt and DestroyKey.
+4. **Storage destination:** region/partition/account/country, at-rest and in-transit encryption, independent permissions, immutability if suitable.
+5. **Acceptable loss:** Recovery Point Objective/Recovery Time Objective and single-provider/region concentration risk.
+6. **Key versions and mapping:** restore exact identities/material needed for historical ciphertexts without accidentally minting a new key ID pointing to different material.
+7. **Restore testing:** can an authorized principal actually decrypt an old sample record or verify a sample signature?
+8. **Retention and destruction:** after destroying the primary key, which backups still hold material and how long may they remain?
 
-**Không giả định backup là có thể xuất raw KEK.** Một HSM có thể sao lưu trong **security domain được bảo vệ** và không cung cấp byte bản rõ cho ứng dụng; một cloud KMS có thể có replication/restore semantics khác. Storage policy phải tôn trọng hợp đồng provider và yêu cầu compliance.
+**Never assume backups mean exporting a raw KEK.** An HSM may back up inside a **protected security domain** without exposing plaintext bytes to applications; a cloud KMS may have different replication/restore semantics. Storage policy must honor provider contracts and compliance needs.
 
-### 11.2. Encryption key escrow và recovery
+### 11.2. Encryption key escrow and recovery
 
-Một số tổ chức có yêu cầu **key escrow** hoặc quy trình khôi phục đặc biệt cho dữ liệu dài hạn. Đây là mục tiêu về **khả năng sẵn sàng/tuân thủ**, nhưng đồng thời tạo thêm bản sao bí mật hoặc thêm chủ thể có quyền khôi phục.
+Some organizations require **key escrow** or specialized recovery workflows for long-lived data. This serves **availability/compliance**, yet introduces additional secret copies or recovery-authorized principals.
 
-Nếu áp dụng, phải xác định **khi nào được dùng, ai phê duyệt, mấy người cần phối hợp, đường truy cập có TTL, dữ liệu nào được phục hồi, cách audit và cách hủy bản sao sau xử lý**. Không tự chia khóa thành các chuỗi con tùy tiện rồi coi đó là secret sharing an toàn; nếu cần chia sẻ khóa theo ngưỡng, dùng **giao thức/provider được kiểm chứng**.
+If adopted, define **when it may be used, who approves, how many people must participate, TTL on access paths, which data is recovered, how it is audited, and how copies are destroyed afterward**. Never split keys into arbitrary plaintext substrings and call that secure secret sharing; when threshold sharing is needed, use **verified protocols/providers**.
 
-### 11.3. Hủy khóa khác xóa metadata
+### 11.3. Key destruction vs. metadata deletion
 
 ~~~text
-Xóa dòng key inventory   != hủy key material trong KMS/HSM
-Disable key API          != hủy bản sao raw key đã xuất
-Wipe local byte[]        != xóa mọi bản sao trong JVM/backup
-Rotate KEK               != thay DEK đã lộ
-Hủy một derived key      != crypto-erasure nếu root còn cho rederive
+Deleting key inventory row  != destroying key material in KMS/HSM
+Disabling key API           != destroying exported raw key copies
+Wiping local byte[]         != erasing all copies in JVM/backups
+Rotating KEK                != replacing a compromised DEK
+Destroying one derived key  != crypto-erasure if root still allows re-derivation
 ~~~
 
-**Crypto-erasure** đòi hỏi loại bỏ khả năng khôi phục những key material thực sự cần để giải mã, xét cả **backup, cache, replicated KMS, escrow, snapshots và key hierarchy**. Trước khi hủy, cần dependency inventory cho ciphertext, wrapped DEK, chữ ký và pháp lý/lưu trữ. Hủy quá sớm có thể khiến dữ liệu không còn giải mã được; hủy quá muộn làm tăng exposure.
+**Crypto-erasure** requires eliminating the ability to recover key material actually needed for decryption, accounting for **backups, caches, replicated KMS, escrow, snapshots, and key hierarchies**. Before destroying, build a dependency inventory covering ciphertexts, wrapped DEKs, signatures, and legal/retention holds. Destroying too early makes data unreadable; destroying too late prolongs exposure.
 
-## 12. Vòng đời khóa và thay đổi chính sách lưu trữ
+## 12. Key lifecycle and storage policy changes
 
 ~~~mermaid
 flowchart TD
-    A["Generate/Import key qua nguồn được chấp thuận"] --> B["Classify: kind, purpose, owner, tenant"]
-    B --> C["Chọn KMS/HSM/vault hoặc approved ephemeral location"]
-    C --> D["Đăng ký keyId/version, export controls, IAM"]
-    D --> E["Activate và dùng theo policy có audit"]
-    E --> F["Giám sát TTL/cache, key use, backup và cryptoperiod"]
-    F --> G["Rotate: tạo material/version mới"]
-    G --> H["Chuyển Encrypt/Sign mới; xử lý dữ liệu cũ"]
-    H --> I["Retire/Disable/Revoke nếu phù hợp"]
-    I --> J["Xác minh phụ thuộc/retention/restore"]
-    J --> K["Destroy và kiểm soát backup/copies"]
+    A["Generate/Import key via approved source"] --> B["Classify: kind, purpose, owner, tenant"]
+    B --> C["Select KMS/HSM/vault or approved ephemeral location"]
+    C --> D["Register keyId/version, export controls, IAM"]
+    D --> E["Activate and use per audited policy"]
+    E --> F["Monitor TTL/cache, key use, backups, and cryptoperiod"]
+    F --> G["Rotate: create new material/version"]
+    G --> H["Switch new Encrypt/Sign; handle legacy data"]
+    H --> I["Retire/Disable/Revoke as appropriate"]
+    I --> J["Verify dependencies/retention/restore"]
+    J --> K["Destroy and govern backups/copies"]
 ~~~
 
-### 12.1. Key generation và provisioning
+### 12.1. Key generation and provisioning
 
-Khóa AES/HMAC hoặc private key phải được tạo bằng **CSPRNG/key generator được phê duyệt** hoặc bên trong KMS/HSM theo policy. Với cặp RSA/EC/Ed25519, không tự sinh seed từ timestamp/PID. **Key ID** chỉ nhận diện khóa, không làm key material mạnh lên.
+AES/HMAC keys or private keys must be created with an **approved CSPRNG/key generator** or inside KMS/HSM per policy. For RSA/EC/Ed25519 pairs, never seed from timestamps/PIDs. A **Key ID** only identifies a key; it does not strengthen key material.
 
-Khi provisioning, đặt đúng **purpose, owner, tenant, key state, cryptoperiod, export attributes và grants**. Môi trường test và production nên có **key boundary và quyền khác nhau**; không dùng cùng một root KEK cho môi trường test để tiện chạy integration test.
+At provisioning, set **purpose, owner, tenant, key state, cryptoperiod, export attributes, and grants** accurately. Test and production environments need **distinct key boundaries and permissions**; never share a root KEK with test environments just for integration test convenience.
 
-### 12.2. Storage trong khi sử dụng
+### 12.2. Storage during active use
 
-Giới hạn cached DEK, key handle, private key object và session secret. Cache có thể cải thiện hiệu năng nhưng làm tăng thời gian material có thể bị thu thập từ memory. Định nghĩa **TTL, max entries, principal scope, invalidation sau revoke/rotate và fail behavior**.
+Limit cached DEKs, key handles, private key objects, and session secrets. Caching improves performance yet extends how long material can be harvested from memory. Define **TTL, max entries, principal scope, invalidation on revoke/rotate, and failure behavior**.
 
-Một **HSM key non-exportable** có thể vẫn được dùng qua một session đang mở; một **local DEK** đã unwrap có thể tiếp tục Encrypt/Decrypt dù KEK ở KMS đã bị suspended. Phải hiểu thời điểm enforcement có hiệu lực trên các bản sao và phiên đã cấp.
+A **non-exportable HSM key** may still work through an open session; a **local DEK** already unwrapped can keep encrypting/decrypting even after the KMS KEK is suspended. Understand exactly when enforcement takes effect across cached copies and active sessions.
 
 ### 12.3. Rotation
 
-| Khóa | Chiến lược | Tác động |
+| Key | Strategy | Impact |
 |---|---|---|
-| **KEK** | Tạo version mới, chuyển Wrap mới, rewrap DEK cũ nếu yêu cầu | Có thể không cần re-encrypt payload nếu cùng DEK và AAD không đổi |
-| **DEK** | Tạo DEK mới, dùng cho ciphertext mới hoặc re-encrypt dữ liệu cũ | Phải cập nhật nonce, tag và metadata đúng bản mã |
-| **Private signing key** | Ký mới bằng key mới, phát hành public key/certificate tin cậy | Public key cũ có thể vẫn cần Verify chữ ký lịch sử |
-| **HMAC key** | Chuyển MAC mới sang key version mới, quản lý thời hạn chấp nhận tag cũ | Bên nhận cần chọn đúng key version và chống replay |
-| **KDF root** | Tạo root mới, version hóa salt/info/KDF scheme | Derived keys cũ không tự chuyển sang root mới |
+| **KEK** | Create new version, switch new Wrap operations, rewrap old DEKs if required | May avoid re-encrypting payloads if DEK and AAD stay unchanged |
+| **DEK** | Create new DEK, use for new ciphertexts or re-encrypt old data | Must update nonces, tags, and metadata per ciphertext |
+| **Private signing key** | Sign new items with new key, publish trusted public key/certificate | Old public key may still be needed to Verify historical signatures |
+| **HMAC key** | Switch new MACs to new key version, govern acceptance window for old tags | Receiver must pick right key version and enforce anti-replay |
+| **KDF root** | Create new root, version salt/info/KDF scheme | Old derived keys do not automatically migrate to the new root |
 
-**Khi rotate một khóa đã lộ**, không nên chỉ cập nhật alias hoặc dùng cùng vật liệu khóa với ID mới. Kế hoạch phải xét phạm vi dữ liệu/chữ ký đã bị ảnh hưởng, revoked trust, session/token cache và loại migration cần thiết.
+**When rotating a compromised key**, do not just update an alias or reuse the same key material under a new ID. The plan must evaluate affected data/signatures, revoked trust, session/token caches, and required migrations.
 
-### 12.4. Suspension, compromise và destruction
+### 12.4. Suspension, compromise, and destruction
 
-**Suspended/Disabled** là trạng thái/quyền chặn API theo policy; material có thể vẫn tồn tại. **Compromised** là tình huống mất niềm tin vào bí mật hoặc quyền sử dụng; cần quy trình thay thế, không đơn thuần mở lại sau timeout. **Destroyed** nói về việc hủy material trong phạm vi được quản lý, nhưng vẫn cần xét bản sao ngoài ranh giới.
+**Suspended/Disabled** is a state/permission blocking APIs per policy; material may still exist. **Compromised** means loss of confidence in secrecy or usage control; it demands a replacement workflow rather than re-enabling after a timeout. **Destroyed** refers to erasing material within the managed scope, while still requiring assessment of out-of-boundary copies.
 
-Đối với một private key nghi bị lộ, chặn Sign ở KMS không ngăn một đối thủ có bản sao tạo chữ ký offline. Cần phối hợp với **public-key trust, certificate revocation, JWKS, token/session revocation và thông báo đối tác** khi thích hợp.
+For a private key suspected leaked, blocking Sign at KMS does not stop an adversary holding a copy from signing offline. Coordinate with **public-key trust, certificate revocation, JWKS, token/session revocation, and partner notifications** as appropriate.
 
-## 13. Incident response: Khi chính sách lưu trữ bị vi phạm
+## 13. Incident response: When storage policy is violated
 
-### 13.1. Bốn tình huống cần phân biệt
+### 13.1. Four scenarios to distinguish
 
-| Sự cố | Tác động chính | Phản ứng ưu tiên |
+| Incident | Primary impact | Priority response |
 |---|---|---|
-| **Plaintext DEK xuất hiện trong log** | Có thể giải mã những ciphertext dùng DEK đó nếu attacker cũng có ciphertext | Cô lập log, thu hồi quyền, đánh giá thay DEK và re-encrypt |
-| **KEK/root secret bị lộ** | Có thể ảnh hưởng nhiều wrapped/derived DEK | Disable/rotate root/KEK, khoanh vùng nhánh, đánh giá toàn bộ DEK và ciphertext |
-| **Private signing key bị export trái phép** | Có thể tạo chữ ký giả ngoài KMS | Chặn Sign, rotate/revoke, kiểm tra tin cậy chữ ký/token và thông báo bên phụ thuộc |
-| **Workload có quyền Unwrap quá rộng nhưng không lộ KEK** | Lạm dụng API và truy cập DEK trái phép | Thu hồi credential/grants, audit operation, giảm quyền và khoanh vùng dữ liệu |
+| **Plaintext DEK appears in logs** | Ciphertexts under that DEK can be decrypted if attacker also has ciphertexts | Isolate logs, revoke access, evaluate DEK replacement and re-encryption |
+| **KEK/root secret leaked** | Multiple wrapped/derived DEKs may be exposed | Disable/rotate root/KEK, isolate branches, assess all DEKs and ciphertexts |
+| **Private signing key exported unauthorizedly** | Forged signatures can be generated outside KMS | Block Sign, rotate/revoke, audit signature/token trust, notify relying parties |
+| **Workload holds overly broad Unwrap without KEK leak** | API abuse and unauthorized DEK access | Revoke credentials/grants, audit operations, tighten permissions, scope affected data |
 
-**Sự cố lộ quyền sử dụng khóa vẫn nghiêm trọng dù không có raw key export.** Nếu một principal đã gọi Decrypt trái phép và thu được plaintext, chỉ rotate KEK sau đó không bảo đảm dữ liệu đã bị truy cập được giữ bí mật.
+**Key usage compromise remains severe even with zero raw key export.** If a principal called Decrypt unauthorizedly and obtained plaintext, rotating the KEK afterward does not restore secrecy of data already read.
 
-### 13.2. Quy trình xử lý
+### 13.2. Response procedure
 
-1. **Phát hiện và cô lập:** khóa quyền độc hại, tạm dừng thao tác nhạy cảm tại enforcement point, kiểm soát access tới logs/snapshots.
-2. **Định danh:** lấy key ID/version, material type, owner, tenant, provider, exportability, bản sao và time window.
-3. **Đánh giá tác động:** plaintext DEK/KEK/private key có bị sao chép không, những người/ứng dụng nào có quyền và dữ liệu nào bị ảnh hưởng?
-4. **Chọn hành động:** revoke credential, disable key, rotate, rewrap, re-encrypt, revoke certificate/JWKS/token hoặc đóng phiên.
-5. **Khôi phục an toàn:** provision key mới qua nguồn entropy được chấp thuận, kiểm tra quyền và backup, thử restore/migration theo runbook.
-6. **Audit và hậu kiểm:** bảo toàn chứng cứ, cập nhật controls/detection; **không** đưa raw secret vào ticket hoặc bản tường trình.
+1. **Detect and isolate:** lock down malicious permissions, pause sensitive operations at enforcement points, restrict access to logs/snapshots.
+2. **Identify:** collect key ID/version, material type, owner, tenant, provider, exportability, copies, and time window.
+3. **Assess impact:** could plaintext DEK/KEK/private keys have been copied, which people/apps had access, and which data is affected?
+4. **Select actions:** revoke credentials, disable keys, rotate, rewrap, re-encrypt, revoke certificates/JWKS/tokens, or terminate sessions.
+5. **Recover safely:** provision fresh keys via approved entropy sources, verify permissions and backups, test restore/migration per runbook.
+6. **Audit and post-mortem:** preserve evidence, update controls/detection; **never** put raw secrets into tickets or post-mortem reports.
 
-### 13.3. Không dùng đường khôi phục làm lỗ hổng mới
+### 13.3. Never let recovery paths become new vulnerabilities
 
-Một quy trình emergency cho phép mọi người xuất KEK bản rõ để khôi phục có thể tạo rủi ro lớn hơn sự cố ban đầu. Quyền khẩn cấp cần **tạm thời, scope hẹp, được phê duyệt, dùng đúng API/provider, có giám sát và bị thu hồi sau xử lý**. Không để đường break-glass tự động được dùng làm fallback khi KMS timeout.
+An emergency workflow allowing everyone to export plaintext KEKs for recovery can create worse risk than the original incident. Emergency access must be **temporary, narrowly scoped, approved, using proper provider APIs, monitored, and revoked afterward**. Never fall back automatically to break-glass paths during KMS timeouts.
 
-## 14. Threat model: Lỗi thiết kế storage policy phổ biến
+## 14. Threat model: Common storage policy design mistakes
 
-| Lỗi | Hậu quả | Biện pháp |
+| Mistake | Consequence | Countermeasure |
 |---|---|---|
-| Private key trong Git hoặc container image | Lộ qua commit/build cache và mọi bản sao triển khai | KMS/HSM, không commit key material, rotate nếu lộ |
-| DEK bản rõ lưu cạnh ciphertext | Mất ranh giới bí mật khi database bị đọc | Envelope encryption, wrapped DEK, KEK tách quyền |
-| KEK non-exportable nhưng Unwrap grants quá rộng | Mọi principal được cấp quyền có thể lấy nhiều DEK | IAM theo tenant/purpose/context, audit và quota |
-| Keystore password nằm cùng file với cùng quyền | Host compromise mở cả keystore và password | Secret injection/isolated store, tối thiểu quyền |
-| Log Base64(privateKey) để debug | Credential dài hạn bị nhân bản vào telemetry | Không log secret; secret scanning và incident response |
-| HMAC key dùng chung test và production | Mất phân tách miền tin cậy | Environment-specific key hierarchy |
-| Một signing key dùng đồng thời Decrypt và Sign | Vi phạm key purpose và mở rộng bề mặt tấn công | Separate key purpose, algorithm allowlist |
-| Không version hóa key ID khi rotate | Mất khả năng resolve khóa lịch sử | Immutable key/version reference, registry và dependency |
-| Không kiểm soát AES-GCM nonce theo DEK | Nonce reuse phá tính bảo mật dù key lưu an toàn | Nonce uniqueness toàn phạm vi, invocation limits |
-| Cho request tự chọn tenant/key ID để Unwrap | Cross-tenant access, confused deputy | Authenticate/authorize record, key policy, encryption context |
-| Root KDF bị lộ nhưng chỉ đổi HKDF info | Đối thủ vẫn có thể derive các key con | Root mới, re-encrypt/rotate nhánh ảnh hưởng |
-| Backup chứa raw key ở nơi không bảo vệ | Có đường lấy key ngoài KMS/HSM | Backup domain bảo vệ, quyền độc lập, retention |
-| Xóa key inventory thay vì key material | Khóa vẫn còn trong HSM hoặc backup | Destruction API và xác minh bản sao |
-| Hủy KEK khi vẫn còn wrapped DEK cũ | Mất khả năng giải mã dữ liệu | Dependency inventory, restore test, migration |
-| Chỉ kiểm tra policy ở UI | Service khác gọi thẳng KMS vẫn thực hiện thao tác | Enforcement tại crypto gateway/KMS/HSM |
-| Thu hồi KMS permission nhưng quên DEK cache | Workload vẫn có thể decrypt offline | Cache invalidation, dừng workload/phiên và TTL |
-| Audit ghi key ID nhưng không có key version | Không biết material thực dùng lúc sự cố | Log resolved keyId/version và provider scope |
+| Private keys in Git or container images | Exposed via commit/build caches and every deployed replica | KMS/HSM, never commit key material, rotate if leaked |
+| Plaintext DEKs stored alongside ciphertexts | Secrecy boundary fails upon database read | Envelope encryption, wrapped DEKs, separated KEK permissions |
+| Non-exportable KEK with overly broad Unwrap grants | Any authorized principal can harvest many DEKs | Tenant/purpose/context-scoped IAM, auditing, and quotas |
+| Keystore password next to keystore with same ACL | Host compromise unlocks both keystore and password | Secret injection/isolated stores, least privilege |
+| Logging Base64(privateKey) for debugging | Long-lived credential replicated into telemetry | Never log secrets; secret scanning and incident response |
+| Sharing HMAC key between test and production | Breaks trust domain isolation | Environment-specific key hierarchies |
+| Same signing key used for both Decrypt and Sign | Violates key purpose and expands attack surface | Separate key purposes, algorithm allowlist |
+| Not versioning key IDs on rotation | Loses ability to resolve historical keys | Immutable key/version references, registry, and dependencies |
+| No per-DEK AES-GCM nonce control | Nonce reuse breaks security despite safe key storage | Global uniqueness per DEK, invocation limits |
+| Letting requests choose tenant/key ID for Unwrap | Cross-tenant access, confused deputy | Authenticate/authorize records, key policies, encryption context |
+| Root KDF leaked yet only changing HKDF info | Adversary can still derive child keys | New root, re-encrypt/rotate impacted branches |
+| Backups holding raw keys in unprotected locations | Exfiltration path bypassing KMS/HSM | Protected backup domain, independent permissions, retention |
+| Deleting inventory row instead of key material | Key persists inside HSM or backups | Destruction APIs and copy verification |
+| Destroying KEK while old wrapped DEKs remain | Data becomes undecryptable | Dependency inventory, restore tests, migration |
+| Enforcing policy only in UI | Other services call KMS directly | Enforce at crypto gateway/KMS/HSM |
+| Revoking KMS permissions while forgetting DEK cache | Workloads continue decrypting offline | Cache invalidation, terminate workloads/sessions, TTLs |
+| Audit logs key ID without key version | Cannot identify exact material used during incident | Log resolved keyId/version and provider scope |
 
-## 15. Case study: Chính sách lưu trữ khóa cho nền tảng giao dịch
+## 15. Case study: Key storage policy for a transaction platform
 
-Một nền tảng có **Billing Service**, **Customer Data Service**, **Auth Service** và **KMS/HSM**. Billing ký hóa đơn bằng Ed25519, Customer Data mã hóa hồ sơ bằng AES-GCM, Auth phát JWT ký số và một tích hợp webhook dùng HMAC.
+A platform runs **Billing Service**, **Customer Data Service**, **Auth Service**, and **KMS/HSM**. Billing signs invoices with Ed25519, Customer Data encrypts records with AES-GCM, Auth issues signed JWTs, and a webhook integration uses HMAC.
 
-### 15.1. Thiết kế ban đầu có vấn đề
+### 15.1. Flawed initial design
 
-- Billing lưu private key PEM trong container image để tránh độ trễ gọi Sign qua HSM.
-- Customer Data lưu plaintext DEK và ciphertext trong cùng database.
-- Auth dùng chung một signing key cho staging và production.
-- HMAC key được đặt trong config file và truyền qua nhiều nhóm vận hành.
-- Không có mapping key ID/version, nên mỗi lần rotate có nguy cơ làm lỗi Verify hoặc Decrypt lịch sử.
+- Billing baked PEM private keys into container images to avoid HSM signing latency.
+- Customer Data stored plaintext DEKs and ciphertexts in the same database.
+- Auth shared one signing key across staging and production.
+- HMAC keys sat in config files shared across multiple ops teams.
+- Key ID/version mappings were missing, so every rotation risked breaking historical Verify or Decrypt.
 
-### 15.2. Áp dụng storage policy theo từng lớp
+### 15.2. Applying storage policy layer by layer
 
-1. **Inventory:** tạo logical key family cho từng purpose, owner, environment và tenant; ghi key ID/version/algorithm/state/policy reference.
-2. **Billing signing key:** tạo private signing key non-exportable trong KMS/HSM được chấp thuận; Billing chỉ có quyền Sign cho tài liệu được duyệt, không Export/Destroy.
-3. **Public-key trust:** công bố public key/certificate từ nguồn tin cậy, dùng version/kid đúng issuer; giữ khả năng Verify tài liệu lịch sử theo policy.
-4. **Customer data:** chuyển sang per-object/random DEK được wrap bởi tenant KEK, lưu wrapped DEK, nonce và ciphertext/tag trong envelope; không lưu raw DEK.
-5. **IAM:** Customer Data chỉ Unwrap đúng tenant/resource và kiểm tra bản ghi trước khi gọi KMS; một service role toàn cục không tự được Decrypt mọi tenant.
-6. **AES-GCM:** nonce unique per DEK, AAD ràng buộc record/tenant/context theo schema nhất quán, có version và migration strategy.
-7. **Auth:** tách signing key giữa môi trường, theo dõi JWKS cache và TTL; rotation không làm mất public key cần Verify token chưa hết hạn trừ khi có sự cố.
-8. **Webhook HMAC:** secret được cấp qua service có policy/rotation; không để trong Git, log hay config image, không dùng làm private signing key bất đối xứng.
-9. **Backup:** kiểm tra KMS/HSM provider backup domain, inventory dependency và restore test; không mở raw key export đại trà để dự phòng.
-10. **Audit:** ghi Sign/Decrypt/Unwrap, principal, tenant, key version, policy outcome, ticket rotation; không ghi material hoặc dữ liệu khách hàng.
-11. **Incident response:** nếu private key/DEK/KEK lộ, đánh giá phạm vi và thay material tương ứng, không chỉ đổi alias hoặc rewrap nguyên DEK đã lộ.
+1. **Inventory:** define logical key families per purpose, owner, environment, and tenant; record key ID/version/algorithm/state/policy reference.
+2. **Billing signing key:** create non-exportable private signing key inside approved KMS/HSM; Billing only gets Sign permission on approved documents, never Export/Destroy.
+3. **Public-key trust:** publish public keys/certificates from trusted sources using issuer-bound version/kid; preserve historical document Verify capability per policy.
+4. **Customer data:** migrate to per-object/random DEKs wrapped by tenant KEKs; store wrapped DEKs, nonces, and ciphertexts/tags in envelopes; never persist raw DEKs.
+5. **IAM:** Customer Data only unwraps for its authorized tenant/resource after verifying record access before calling KMS; no global service role gets blanket Decrypt across tenants.
+6. **AES-GCM:** per-DEK unique nonces, AAD binding record/tenant/context in a consistent schema, with versioning and migration strategy.
+7. **Auth:** separate signing keys per environment, govern JWKS caching and TTLs; rotations retain public keys needed to verify unexpired tokens unless an incident requires revocation.
+8. **Webhook HMAC:** issue secrets via a policy/rotation-managed service; exclude from Git, logs, or image configs; never repurpose as asymmetric signing keys.
+9. **Backups:** verify KMS/HSM provider backup domains, dependency inventories, and restore drills; never open blanket raw key exports for backups.
+10. **Auditing:** log Sign/Decrypt/Unwrap, principal, tenant, key version, policy outcome, and rotation tickets; never log key material or customer data.
+11. **Incident response:** if a private key/DEK/KEK leaks, assess scope and replace corresponding material—never just flip aliases or rewrap an already exposed DEK.
 
-### 15.3. Chỉ số vận hành để chứng minh chính sách có hiệu lực
+### 15.3. Operational metrics proving policy effectiveness
 
-Có thể theo dõi:
+Track:
 
-- **Tỷ lệ critical private keys** được quản lý trong ranh giới KMS/HSM đã phê duyệt và đáp ứng export policy.
-- **Số principal có quyền Export/Decrypt/Sign rộng** ngoài policy được phê duyệt.
-- **Số khóa không có owner, purpose, version hoặc inventory record**.
-- **Số key version đã đến hạn rotate** và phụ thuộc ciphertext/chữ ký còn mở.
-- **Số lần deny do policy**, thay đổi policy không có approval và các lần break-glass.
-- **Tình trạng backup restore tests**, việc phát hiện keystore/password cùng chỗ và orphaned key material.
+- **Percentage of critical private keys** managed inside approved KMS/HSM boundaries meeting export policies.
+- **Count of principals with broad Export/Decrypt/Sign** outside approved policy.
+- **Count of keys lacking owner, purpose, version, or inventory record**.
+- **Count of key versions due for rotation** with open ciphertext/signature dependencies.
+- **Policy denial counts**, unapproved policy changes, and break-glass invocations.
+- **Backup restore test status**, co-located keystore/password detections, and orphaned key material.
 
-Các số liệu này giúp kiểm tra thực chất; một dashboard báo “100% encrypted at rest” không có nghĩa toàn bộ private key đã được bảo vệ trước lạm dụng API hoặc bản sao không kiểm soát.
+These metrics measure real enforcement; a dashboard reporting "100% encrypted at rest" does not mean private keys are safe from API abuse or uncontrolled copies.
 
-## 16. Checklist kiểm tra Key storage policy trước production
+## 16. Pre-production key storage policy checklist
 
-1. **Classification:** đã phân biệt root/KEK, DEK, private/public key, HMAC secret, IKM/PRK/OKM và metadata?
-2. **Storage boundary:** mỗi key class có approved provider/location, non-exportability/backup capability được xác minh?
-3. **No plaintext persistence:** có bảo đảm không lưu raw KEK/DEK/private key trong DB, Git, image, log, CI artifact hoặc snapshot trái policy?
-4. **Trust và identity:** public key/JWKS/certificate được xác thực nguồn và có key ID/version theo issuer?
-5. **Key usage:** purpose, algorithm, state, owner và tenant được kiểm tra trước Sign/Decrypt/Unwrap?
-6. **IAM:** workload có danh tính riêng, least privilege theo key và operation, không có quyền Export/Destroy không cần thiết?
-7. **Encryption context/AAD:** có ràng buộc đúng tenant/record/version và không thay authorization bằng metadata do caller tự gửi?
-8. **Envelope:** DEK và KEK tách bạch, wrapped DEK lưu đúng, key version lịch sử được resolve chính xác?
-9. **Nonce/cryptography:** AES-GCM dùng nonce không trùng theo DEK; Sign/Verify, HMAC/KDF dùng đúng algorithm và key purpose?
-10. **Memory:** plaintext DEK/session secret sống tối thiểu, có cache policy, xử lý dump và cleanup best effort?
-11. **Backup/recovery:** backup được bảo vệ, có approval, retention, DR/restore tests và không lộ material qua đường khôi phục?
-12. **Rotation:** có phân biệt rewrap KEK, re-encrypt DEK, signing-key rotation và root-KDF rotation?
-13. **Revocation/destruction:** có xử lý các bản sao đã xuất, backup, derived key, cached DEK và dữ liệu lịch sử trước khi hủy?
-14. **Audit:** ghi actor, key ID/version, operation, outcome, policy revision và reason mà không ghi secret?
-15. **Enforcement:** policy có được chặn tại KMS/HSM/crypto gateway, được test cả các đường gọi trực tiếp?
-16. **Exceptions:** mọi ngoại lệ có owner, lý do, approval, TTL, phạm vi và phương án thay thế về đúng policy?
-17. **Reconciliation:** đối soát key inventory với provider/alias/IAM để phát hiện orphaned keys và policy drift?
-18. **Incident response:** có runbook riêng cho lộ DEK, KEK, private signing key, HMAC secret và lạm dụng API?
+1. **Classification:** are root/KEKs, DEKs, private/public keys, HMAC secrets, IKM/PRK/OKM, and metadata distinguished?
+2. **Storage boundary:** does each key class have an approved provider/location with verified non-exportability/backup capabilities?
+3. **No plaintext persistence:** are raw KEKs/DEKs/private keys prevented from persisting in DBs, Git, images, logs, CI artifacts, or unauthorized snapshots?
+4. **Trust and identity:** are public keys/JWKS/certificates source-authenticated with issuer-bound key IDs/versions?
+5. **Key usage:** are purpose, algorithm, state, owner, and tenant verified before Sign/Decrypt/Unwrap?
+6. **IAM:** do workloads have distinct identities and least-privilege permissions per key/operation without unnecessary Export/Destroy?
+7. **Encryption context/AAD:** do they bind tenant/record/version properly without substituting caller-supplied metadata for authorization?
+8. **Envelope:** are DEKs and KEKs separated, wrapped DEKs stored cleanly, and historical key versions resolved accurately?
+9. **Nonce/cryptography:** does AES-GCM enforce non-repeating nonces per DEK, and do Sign/Verify and HMAC/KDF use approved algorithms and key purposes?
+10. **Memory:** do plaintext DEKs/session secrets have minimal lifetimes, cache policies, dump controls, and best-effort cleanup?
+11. **Backup/recovery:** are backups protected, with approvals, retention, DR/restore tests, and no material leaks along recovery paths?
+12. **Rotation:** are KEK rewrap, DEK re-encrypt, signing-key rotation, and root-KDF rotation distinguished?
+13. **Revocation/destruction:** are exported copies, backups, derived keys, cached DEKs, and historical data handled before destruction?
+14. **Audit:** are actor, key ID/version, operation, outcome, policy revision, and reason logged without secrets?
+15. **Enforcement:** is policy blocked at KMS/HSM/crypto gateways and tested against direct call paths?
+16. **Exceptions:** does every exception have an owner, rationale, approval, TTL, scope, and remediation path back to compliance?
+17. **Reconciliation:** is key inventory reconciled against providers/aliases/IAM to catch orphaned keys and policy drift?
+18. **Incident response:** are separate runbooks ready for leaked DEKs, KEKs, private signing keys, HMAC secrets, and API abuse?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**Câu 1.** Database đã bật disk encryption, nên có thể lưu DEK bản rõ cùng ciphertext được không?
+**Q1.** A database already has disk encryption enabled; can plaintext DEKs be stored alongside ciphertexts?
 
-**Trả lời:** **Không nên.** Disk encryption không tạo ra ranh giới độc lập khi attacker có quyền đọc database đang chạy. Nên dùng envelope encryption hoặc cơ chế bảo vệ key material phù hợp.
+**Answer:** **No.** Disk encryption does not create an independent boundary when an attacker has read access to the running database. Use envelope encryption or an appropriate key protection mechanism.
 
-**Câu 2.** Private key trong HSM non-exportable có đồng nghĩa workload không thể bị lạm dụng để ký tài liệu giả?
+**Q2.** Does a non-exportable private key inside an HSM guarantee workloads cannot abuse it to sign forged documents?
 
-**Trả lời:** **Không.** Workload có quyền Sign có thể trở thành signing oracle. Cần IAM, purpose, kiểm tra nghiệp vụ, hạn mức và audit.
+**Answer:** **No.** A workload with Sign permissions can become a signing oracle. IAM, purpose binding, business checks, quotas, and auditing are required.
 
-**Câu 3.** Wrapped DEK có thể lưu cùng ciphertext không?
+**Q3.** Can a wrapped DEK be stored alongside ciphertext?
 
-**Trả lời:** **Có thể**, đây là pattern của envelope encryption khi KEK được bảo vệ tách biệt, Unwrap được phân quyền và envelope metadata được xử lý đúng.
+**Answer:** **Yes**, this is the standard envelope encryption pattern when the KEK is protected separately, Unwrap is authorized, and envelope metadata is handled properly.
 
-**Câu 4.** Rotate KEK có bắt buộc re-encrypt toàn bộ plaintext không?
+**Q4.** Does rotating a KEK always require re-encrypting all plaintext?
 
-**Trả lời:** **Không nhất thiết.** Có thể rewrap DEK dưới KEK mới trong một thiết kế tương thích AAD. Nếu DEK đã lộ hoặc đổi DEK, phải xem xét re-encrypt.
+**Answer:** **Not necessarily.** DEKs can be rewrapped under the new KEK in an AAD-compatible design. If a DEK leaked or DEKs are replaced, re-encryption must be evaluated.
 
-**Câu 5.** Khóa bị disable trong KMS có làm plaintext DEK đã cấp cho JVM biến mất không?
+**Q5.** Does disabling a key in KMS remove plaintext DEKs already issued to a JVM?
 
-**Trả lời:** **Không.** Cached/plaintext DEK đã xuất có thể tiếp tục được dùng; cần TTL, invalidation, workload/session control và chính sách dữ liệu.
+**Answer:** **No.** Cached/exported plaintext DEKs can still be used; TTLs, invalidation, workload/session controls, and data policies are needed.
 
-**Câu 6.** Một file PKCS#12 được đặt mật khẩu và password nằm ngay cùng thư mục với file. Có tự đáp ứng storage policy cho critical private key không?
+**Q6.** A password-protected PKCS#12 file sits in the same directory as its password file. Does this satisfy storage policy for critical private keys?
 
-**Trả lời:** **Không.** Phải xét người có quyền đọc cả file và password, runtime exposure, backup và assurance; với yêu cầu cao nên cân nhắc KMS/HSM non-exportable.
+**Answer:** **No.** Anyone with read access to both files gains the key, plus runtime exposure, backups, and assurance gaps; for high requirements, consider non-exportable KMS/HSM keys.
 
-**Câu 7.** Nếu root HKDF vẫn còn, xóa một derived DEK khỏi JVM đã bảo đảm crypto-erasure chưa?
+**Q7.** If an HKDF root remains intact, does deleting a derived DEK from the JVM achieve crypto-erasure?
 
-**Trả lời:** **Chưa.** Root, salt/info và version còn có thể dẫn xuất lại cùng khóa. Hủy dữ liệu cần đánh giá toàn bộ đường phục hồi key material.
+**Answer:** **No.** The root, salt/info, and version can re-derive the exact same key. Data destruction requires evaluating all key material recovery paths.
 
-**Câu 8.** Public verification key có cần giữ bí mật như private signing key không?
+**Q8.** Must public verification keys be kept secret like private signing keys?
 
-**Trả lời:** **Không.** Public key có thể công bố, nhưng phải bảo vệ **nguồn tin cậy, tính toàn vẹn, liên kết issuer và key version**.
+**Answer:** **No.** Public keys may be published, yet **trust source, integrity, issuer binding, and key version** must be protected.
 
-**Câu 9.** Nếu chỉ đổi key alias trong KMS, dữ liệu cũ đã được rotate chưa?
+**Q9.** If only a key alias changes in KMS, has old data been rotated?
 
-**Trả lời:** **Không.** Dữ liệu cũ vẫn phụ thuộc DEK/KEK đã dùng lúc mã hóa, trừ khi có rewrap hoặc re-encrypt thực sự.
+**Answer:** **No.** Old data still depends on the DEK/KEK used at encryption time unless actual rewrapping or re-encryption occurs.
 
-**Câu 10.** Khi backup khóa đã có, có thể xóa key material chính ngay mà không thử restore không?
+**Q10.** Once key backups exist, can primary key material be deleted immediately without testing restores?
 
-**Trả lời:** **Không.** Phải kiểm tra restore, quyền/định danh khóa, phụ thuộc ciphertext/chữ ký và retention. Hủy khóa quá sớm có thể gây mất dữ liệu vĩnh viễn.
+**Answer:** **No.** Verify restores, key permissions/identities, ciphertext/signature dependencies, and retention. Premature deletion can cause permanent data loss.
 
-**Câu 11.** Key policy trong YAML ghi DENY_EXPORT. Đã đủ để bảo đảm không thể export khóa chưa?
+**Q11.** A YAML key policy states `DENY_EXPORT`. Is that enough to guarantee keys cannot be exported?
 
-**Trả lời:** **Chưa.** Cần enforcement ở provider/key attributes/IAM, cùng kiểm thử từ chối và audit các đường truy cập thực tế.
+**Answer:** **No.** Enforcement is required in provider/key attributes/IAM, plus negative tests and auditing of actual access paths.
 
-**Câu 12.** Một key storage policy an toàn có thể chỉ tập trung vào confidentiality của key bytes không?
+**Q12.** Can a secure key storage policy focus solely on confidentiality of key bytes?
 
-**Trả lời:** **Không.** Cần bảo vệ cả **quyền dùng khóa, tính toàn vẹn metadata, backup/recovery, vòng đời, trạng thái, audit và khả năng ứng phó**.
+**Answer:** **No.** It must also protect **key usage rights, metadata integrity, backup/recovery, lifecycle, state, auditing, and incident response**.
 
-**Điểm cốt lõi:** **Key storage policy** là một hợp đồng kiểm soát đầy đủ vòng đời **key material và quyền sử dụng nó**, không chỉ là quy định “mã hóa khóa khi lưu trên đĩa”. Một thiết kế an toàn cần phân loại khóa, ưu tiên **KMS/HSM với export controls phù hợp**, dùng **envelope encryption** cho DEK, giới hạn raw key trong memory, áp dụng **least-privilege IAM và policy ở enforcement point**, quản lý **key ID/version, backup, rotation, thu hồi, hủy và audit**. Chính sách chỉ đáng tin khi **được kiểm thử, đối soát và có bằng chứng vận hành**.
+**Core takeaway:** **Key storage policy** is a comprehensive contract governing the lifecycle of **key material and its usage rights**, not merely a rule to "encrypt keys on disk." A secure design requires classifying keys, preferring **KMS/HSM with proper export controls**, using **envelope encryption** for DEKs, minimizing raw keys in memory, enforcing **least-privilege IAM and policy at enforcement points**, and managing **key IDs/versions, backups, rotation, revocation, destruction, and auditing**. Policy is trustworthy only when **tested, reconciled, and backed by operational evidence**.

@@ -1,191 +1,191 @@
 # Authentication data
 
-## 1. Dữ liệu xác thực là gì và vì sao phải kiểm kê riêng?
+## 1. What is authentication data, and why must it be inventoried separately?
 
-Một nền tảng học trực tuyến cho phép học viên đăng nhập bằng mật khẩu, ứng dụng xác thực đa yếu tố (MFA), hoặc tài khoản của nhà cung cấp định danh. Để hoạt động, hệ thống có thể xử lý email đăng nhập, bản băm mật khẩu, định danh passkey, mã xác minh một lần, session cookie, refresh token, bản ghi đăng nhập thất bại và thông tin phục hồi tài khoản.
+An online learning platform lets students sign in with a password, a multi-factor authentication (MFA) app, or an identity provider account. To operate, the system may process login emails, password hashes, passkey identifiers, one-time verification codes, session cookies, refresh tokens, failed login records, and account recovery information.
 
-Các dữ liệu này không giống nhau về độ nhạy cảm, mục đích và vòng đời. **Lộ một địa chỉ email** có thể gây xâm phạm quyền riêng tư và tạo cơ sở cho phishing; **lộ mật khẩu hoặc bearer token còn hiệu lực** có thể trực tiếp dẫn đến chiếm quyền; **sửa sai thuộc tính trạng thái MFA hoặc khóa công khai đã đăng ký** có thể làm hỏng quyết định xác thực ngay cả khi không có bí mật nào bị đọc.
+These items differ in sensitivity, purpose, and lifecycle. **Exposing an email address** can violate privacy and enable phishing; **exposing an active password or bearer token** can directly lead to account takeover; **improperly modifying an MFA status attribute or registered public key** can break authentication decisions even without reading any secret.
 
-**Authentication data (dữ liệu xác thực)** là dữ liệu được thu thập, tạo ra hoặc xử lý nhằm **kiểm tra lời khẳng định về danh tính hoặc tính hợp lệ của một phiên/chủ thể truy cập**. Nhóm này bao gồm:
+**Authentication data** is data collected, generated, or processed to **verify an assertion of identity or the validity of an accessing session/subject**. This category includes:
 
-- **Bí mật hoặc yếu tố xác thực:** mật khẩu được người dùng nhập, khóa bí mật được thiết bị/dịch vụ dùng trong giao thức, giá trị OTP đang hiệu lực.
-- **Bộ xác minh và tham chiếu:** bản băm mật khẩu đúng chuẩn, khóa công khai của passkey, định danh credential, thông tin đăng ký MFA.
-- **Chứng cứ và token phiên:** session ID, access token, refresh token, thông tin ràng buộc thiết bị hoặc phiên.
-- **Metadata an ninh:** thời điểm xác thực, phương thức, kết quả, trạng thái khóa, sự kiện đặt lại yếu tố xác thực, các tín hiệu chống lạm dụng cần thiết.
-- **Dữ liệu khôi phục:** mã khôi phục một lần, yêu cầu reset, yếu tố hoặc quy trình chứng minh quyền kiểm soát tài khoản.
+- **Secrets or authentication factors:** user-entered passwords, secret keys used by devices/services in protocols, and active OTP values.
+- **Verifiers and references:** properly salted password hashes, passkey public keys, credential identifiers, and MFA enrollment metadata.
+- **Session assertions and tokens:** session IDs, access tokens, refresh tokens, and device/session binding data.
+- **Security metadata:** authentication timestamps, methods, outcomes, lock status, factor reset events, and necessary anti-abuse signals.
+- **Recovery data:** one-time recovery codes, reset requests, and factors or workflows proving account control.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, kiểm kê và phân loại nhóm dữ liệu này giúp quyết định **trường nào được phép thu, trường nào cần lưu dưới dạng bộ xác minh thay vì bí mật gốc, ai có thể sử dụng, dữ liệu nào không được vào log, giữ bao lâu và xử lý thế nào ở cache, bản sao, backup và môi trường kiểm thử**.
+Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, inventorying and classifying this data category helps decide **which fields may be collected, which must be stored as verifiers rather than raw secrets, who can use them, what must stay out of logs, how long they are kept, and how they are handled in caches, copies, backups, and test environments**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt dữ liệu **định danh**, **xác thực**, **phân quyền** và **nhật ký an ninh** dù chúng thường xuất hiện cùng một luồng.
-2. Phân loại mật khẩu, password hash, token, session, MFA, passkey và dữ liệu liên kết định danh theo mức độ bí mật và tác động nếu bị sửa.
-3. Xây dựng inventory và data flow cho dữ liệu xác thực với owner, mục đích, nhãn, nguồn/đích và retention.
-4. Áp dụng minimization để không thu bí mật, yếu tố sinh trắc, lịch sử thiết bị hoặc thông tin cá nhân dư thừa.
-5. Thiết kế xử lý an toàn cho đăng ký, đăng nhập, reset, chuyển đổi MFA, phiên, liên kết SSO và kết thúc tài khoản.
-6. Xác định biện pháp bảo vệ cho logging, telemetry, event, backup, data warehouse và test.
-7. Đánh giá rủi ro chiếm quyền, sửa trạng thái xác thực, token replay và việc xóa/thu hồi chưa hoàn tất.
+1. Distinguish **identity**, **authentication**, **authorization**, and **security audit** data, even though they often appear in the same flow.
+2. Classify passwords, password hashes, tokens, sessions, MFA, passkeys, and federated identity data by secrecy level and modification impact.
+3. Build an inventory and data flow for authentication data with owners, purposes, labels, sources/destinations, and retention.
+4. Apply minimization so redundant secrets, biometrics, device histories, or personal info are not collected.
+5. Design secure handling across registration, login, reset, MFA changes, sessions, SSO linking, and account closure.
+6. Define safeguards for logging, telemetry, events, backups, data warehouses, and tests.
+7. Assess risks of account takeover, authentication state tampering, token replay, and incomplete deletion/revocation.
 
-## 2. Phân biệt identity, authentication và authorization
+## 2. Distinguishing Identity, Authentication, and Authorization
 
-Ba khái niệm thường bị trộn lẫn:
+Three concepts are frequently conflated:
 
-| Khái niệm | Câu hỏi | Dữ liệu minh họa |
+| Concept | Question | Illustrative Data |
 | --- | --- | --- |
-| **Identity — định danh** | Chủ thể đang được tham chiếu là ai trong hệ thống? | `learner_id`, tên hiển thị, tài khoản liên kết |
-| **Authentication — xác thực** | Có đủ chứng cứ chủ thể hiện tại kiểm soát danh tính/credential đã đăng ký không? | Bộ xác minh mật khẩu, passkey challenge, session/token hợp lệ |
-| **Authorization — phân quyền** | Chủ thể đã xác thực được phép làm gì với tài nguyên nào trong ngữ cảnh hiện tại? | Role, scope, policy, quyền theo khóa học/tenant |
+| **Identity** | Which subject is being referenced in the system? | `learner_id`, display name, linked account |
+| **Authentication** | Is there sufficient evidence that the current subject controls the registered identity/credential? | Password verifier, passkey challenge, valid session/token |
+| **Authorization** | What is the authenticated subject permitted to do on which resource in the current context? | Roles, scopes, policies, course/tenant permissions |
 
-Một email có thể được dùng làm **định danh đăng nhập**, nhưng chỉ biết email chưa chứng minh người gọi sở hữu tài khoản. Một access token hợp lệ có thể cung cấp ngữ cảnh đã xác thực, nhưng **không tự cho phép đọc mọi tài nguyên**. Backend vẫn cần kiểm tra quyền cho từng thao tác, ví dụ học viên chỉ được xem hồ sơ và tiến độ được phép.
+An email may serve as a **login identifier**, yet knowing the email alone does not prove the caller owns the account. A valid access token provides authenticated context, yet **does not automatically grant read access to every resource**. The backend must still enforce permissions per operation—for instance, ensuring students only view permitted profiles and progress.
 
-### 2.1. Bốn lớp dữ liệu trong một lần đăng nhập
+### 2.1. Four Data Layers in a Login Event
 
 ```mermaid
 flowchart LR
-    USER["Người dùng / authenticator"]
+    USER["User / authenticator"]
     AUTH["Authentication service"]
     VER[("Credential verifier store")]
     SESSION[("Session / token state")]
     APP["Business API / policy"]
-    AUDIT[("Security audit đã lọc")]
-    USER -->|"username + bằng chứng xác thực"| AUTH
-    AUTH -->|"đọc verifier / credential metadata"| VER
-    AUTH -->|"tạo hoặc gia hạn phiên"| SESSION
-    SESSION -->|"ngữ cảnh phiên đáng tin"| APP
-    AUTH -->|"kết quả, phương thức, request ID"| AUDIT
-    APP -->|"kiểm tra quyền riêng"| APP
+    AUDIT[("Filtered security audit")]
+    USER -->|"username + authentication proof"| AUTH
+    AUTH -->|"read verifier / credential metadata"| VER
+    AUTH -->|"create or extend session"| SESSION
+    SESSION -->|"trusted session context"| APP
+    AUTH -->|"outcome, method, request ID"| AUDIT
+    APP -->|"separate authorization check"| APP
 ```
 
-Sơ đồ là khái niệm; không nhất thiết mọi hệ thống dùng một kho credential riêng. Quan trọng là các đường dữ liệu được **giới hạn theo mục đích**: Business API không cần nhận mật khẩu gốc; service phân tích sản phẩm không cần token phiên; hệ thống audit không nên lưu nội dung yếu tố xác thực.
+This diagram is conceptual; not every system uses a separate credential store. What matters is that data paths are **purpose-restricted**: Business APIs do not need raw passwords; product analytics services do not need session tokens; audit systems should not store authentication factor values.
 
-### 2.2. Credential, authenticator và verifier
+### 2.2. Credential, Authenticator, and Verifier
 
-- **Authenticator:** phương tiện hoặc thành phần dùng để chứng minh quyền kiểm soát, ví dụ thiết bị chứa khóa riêng cho passkey, ứng dụng sinh mã TOTP hoặc một mật khẩu mà người dùng biết.
-- **Credential:** dữ liệu ràng buộc một authenticator với tài khoản, hoặc chứng cứ có thể được kiểm tra theo giao thức. Nghĩa cụ thể phụ thuộc cơ chế.
-- **Verifier:** dịch vụ hoặc dữ liệu cần thiết để kiểm tra chứng cứ, như password hash, khóa công khai đăng ký hoặc thông tin xác minh yếu tố.
+- **Authenticator:** a means or component used to prove control, such as a device holding a private key for a passkey, a TOTP-generating app, or a password known by the user.
+- **Credential:** data binding an authenticator to an account, or proof verifiable under a protocol. The exact meaning depends on the mechanism.
+- **Verifier:** the service or data needed to validate proof, such as a password hash, registered public key, or factor verification details.
 
-Không phải mọi credential đều là bí mật có thể sử dụng như bearer token. Khóa công khai passkey có thể được lưu để xác minh chữ ký, trong khi khóa riêng được thiết kế để nằm ở authenticator. Mức bảo vệ giữa **tính bí mật của giá trị** và **tính toàn vẹn của liên kết credential–tài khoản** phải được đánh giá riêng.
+Not every credential is a secret usable as a bearer token. A passkey public key can be stored to verify signatures, while the private key stays on the authenticator. Protection levels for **value confidentiality** and **integrity of the credential–account binding** must be evaluated separately.
 
-## 3. Taxonomy dữ liệu xác thực
+## 3. Authentication Data Taxonomy
 
-Một inventory thực tế nên chia nhóm nhỏ thay vì gán toàn bộ thành `auth_data`.
+A practical inventory should subdivide into smaller groups instead of labeling everything `auth_data`.
 
-| Nhóm | Ví dụ | Vai trò | Rủi ro chính |
+| Group | Examples | Role | Primary Risks |
 | --- | --- | --- | --- |
-| **User-entered secret** | Mật khẩu đang nhập, mã khôi phục được trình ra | Chứng minh quyền kiểm soát | Lộ giá trị cho phép thử hoặc chiếm quyền |
-| **Stored verifier** | Salted password hash; metadata thuật toán và work factor | Xác minh lần đăng nhập sau | Offline guessing nếu kho verifier bị lộ; sửa verifier gây chiếm quyền |
-| **One-time challenge** | OTP, liên kết reset, nonce/challenge | Chứng minh trong một luồng ngắn hạn | Replay, dùng lại, đoán mã, lộ qua URL/log |
-| **MFA credential** | TOTP secret được bảo vệ, trạng thái đăng ký MFA, bộ xác minh recovery code | Bổ sung yếu tố xác thực/phục hồi | Vượt MFA hoặc làm mất khả năng phục hồi |
-| **Public-key credential** | Public key, credential ID, trạng thái đăng ký passkey | Kiểm tra chữ ký của authenticator | Gán khóa sai cho tài khoản, xóa/sửa trái phép |
-| **Session data** | Session ID, cookie phiên, trạng thái đăng nhập, thời điểm hết hạn | Duy trì phiên đã xác thực | Hijacking, fixation, reuse, không thu hồi đúng |
-| **Token data** | OAuth access token, refresh token, API token | Mang quyền truy cập theo giao thức | Bearer token bị đánh cắp và replay |
-| **Federated identity metadata** | Issuer, subject, audience, thời điểm xác thực, claims cần thiết | Liên kết đăng nhập từ IdP/SSO | Tin nhầm issuer/subject, nhận claims thừa, token bị xử lý sai |
-| **Authentication events** | Đăng nhập thành công/thất bại, đổi MFA, khóa tài khoản | Điều tra và phát hiện lạm dụng | Lộ lịch sử truy cập, sai audit, lưu quá lâu |
-| **Risk signals** | IP, thiết bị, nhịp yêu cầu, dấu hiệu bất thường | Chống tấn công, đánh giá rủi ro | Theo dõi quá mức, sai suy luận, dữ liệu nhạy cảm lan rộng |
+| **User-entered secret** | Submitted password, presented recovery code | Proving control | Exposure allows guessing or takeover |
+| **Stored verifier** | Salted password hash; algorithm and work factor metadata | Verifying future logins | Offline guessing if verifier store leaks; tampering enables takeover |
+| **One-time challenge** | OTP, reset link, nonce/challenge | Proving control in a short-lived flow | Replay, reuse, code guessing, leakage via URLs/logs |
+| **MFA credential** | Protected TOTP secret, MFA enrollment state, recovery code verifier | Additional authentication/recovery factor | MFA bypass or loss of recovery capability |
+| **Public-key credential** | Public key, credential ID, passkey enrollment state | Verifying authenticator signatures | Binding wrong key to an account, unauthorized deletion/modification |
+| **Session data** | Session ID, session cookie, login state, expiration timestamp | Maintaining an authenticated session | Hijacking, fixation, reuse, improper revocation |
+| **Token data** | OAuth access token, refresh token, API token | Carrying access rights per protocol | Stolen bearer tokens and replay |
+| **Federated identity metadata** | Issuer, subject, audience, auth time, required claims | Linking login from IdP/SSO | Trusting wrong issuer/subject, receiving excess claims, mishandling tokens |
+| **Authentication events** | Successful/failed logins, MFA changes, account locks | Investigation and abuse detection | Exposing access history, falsified audits, excessive retention |
+| **Risk signals** | IP, device, request cadence, anomaly indicators | Attack mitigation, risk evaluation | Over-tracking, flawed inferences, spreading sensitive data |
 
-**Lưu ý phân loại:** đây là danh mục kỹ thuật, không phải quy định pháp lý hay nhãn bảo mật cố định. Ví dụ IP và identifier thiết bị có thể là dữ liệu cá nhân trong bối cảnh nhất định; token còn hạn cần được bảo vệ như bí mật truy cập; một khóa công khai có thể không bí mật nhưng cần bảo vệ mạnh khỏi sửa đổi.
+**Classification note:** this is a technical taxonomy, not a legal rule or fixed security label. For instance, IPs and device identifiers may be personal data in certain contexts; active tokens must be protected as access secrets; a public key may not be secret yet requires strong protection against modification.
 
-## 4. Phân loại mức độ bảo vệ theo Confidentiality và Integrity
+## 4. Classifying Protection Levels by Confidentiality and Integrity
 
-### 4.1. Không gắn một nhãn duy nhất cho tất cả
+### 4.1. Do Not Apply a Single Label to Everything
 
-Một taxonomy minh họa có thể gồm:
+An illustrative taxonomy might include:
 
-- `PUBLIC`: dữ liệu công khai theo quyết định được phép công bố.
-- `INTERNAL`: dữ liệu vận hành chỉ dành cho phạm vi nội bộ đã xác định.
-- `CONFIDENTIAL`: dữ liệu cá nhân hoặc nghiệp vụ cần quyền truy cập giới hạn.
-- `RESTRICTED`: bí mật truy cập và dữ liệu có hậu quả nghiêm trọng nếu lộ hoặc bị sửa.
+- `PUBLIC`: data explicitly approved for public release.
+- `INTERNAL`: operational data intended strictly for defined internal scope.
+- `CONFIDENTIAL`: personal or business data requiring restricted access.
+- `RESTRICTED`: access secrets and data with severe consequences if exposed or tampered with.
 
-Nhãn cuối cùng do chính sách tổ chức quyết định. Bảng sau nhấn mạnh rằng **confidentiality impact** và **integrity impact** có thể khác nhau.
+Final labels are determined by organizational policy. The table below highlights how **confidentiality impact** and **integrity impact** can differ.
 
-| Dữ liệu | Yêu cầu bí mật | Yêu cầu toàn vẹn | Giải thích |
+| Data Item | Confidentiality Requirement | Integrity Requirement | Explanation |
 | --- | --- | --- | --- |
-| Mật khẩu gốc trong lúc xử lý | Rất cao | Cao | Lộ có thể cho phép chiếm quyền; phải hạn chế vòng đời |
-| Bản băm mật khẩu có salt | Cao | Rất cao | Lộ hỗ trợ đoán offline; bị sửa có thể thay đổi cách đăng nhập |
-| Refresh token còn hiệu lực | Rất cao | Rất cao | Có thể tạo access token mới nếu không có kiểm soát khác |
-| Session cookie/ID còn hiệu lực | Rất cao | Cao | Có thể bị dùng để chiếm phiên |
-| TOTP secret | Rất cao | Rất cao | Lộ làm suy yếu yếu tố bổ sung; sửa làm mất/chiếm khả năng xác thực |
-| Recovery code chưa sử dụng | Rất cao | Rất cao | Có thể vượt phương thức MFA/phục hồi thông thường |
-| Public key passkey | Không nhất thiết bí mật | Rất cao | Đăng ký hoặc gán sai khóa cho tài khoản làm hỏng xác thực |
-| Credential ID | Phụ thuộc khả năng liên kết | Cao | Cần đúng liên kết giữa tài khoản, credential và relying party |
-| Audit đổi MFA | Hạn chế theo dữ liệu cá nhân | Rất cao | Sửa/xóa dấu vết cản trở phát hiện chiếm quyền |
-| Trạng thái tài khoản bị khóa | Trung bình hoặc cao tùy ngữ cảnh | Rất cao | Bị sửa có thể tạo truy cập trái phép hoặc từ chối truy cập |
+| Raw password during processing | Very high | High | Exposure allows takeover; must restrict lifespan |
+| Salted password hash | High | Very high | Exposure enables offline guessing; tampering alters login validation |
+| Active refresh token | Very high | Very high | Can mint new access tokens unless otherwise constrained |
+| Active session cookie/ID | Very high | High | Can be used to hijack a session |
+| TOTP secret | Very high | Very high | Exposure weakens the second factor; tampering disables/hijacks auth |
+| Unused recovery code | Very high | Very high | Can bypass standard MFA/recovery steps |
+| Passkey public key | Not necessarily secret | Very high | Registering or binding the wrong key breaks authentication |
+| Credential ID | Depends on linkability | High | Requires accurate binding across account, credential, and relying party |
+| MFA change audit | Restricted per personal data | Very high | Altering/deleting trails hinders takeover detection |
+| Account locked status | Medium or high by context | Very high | Tampering can allow unauthorized access or cause denial of access |
 
-Không nên tự động công khai public key/credential ID chỉ vì bản thân khóa công khai không phải bí mật. Metadata có thể liên kết người dùng, thiết bị và các hoạt động. Ngược lại, việc mã hóa một dữ liệu không làm mất nghĩa vụ gắn nhãn và quản lý retention.
+Do not automatically make public keys or credential IDs public simply because the public key itself is not a secret. Metadata can link users, devices, and activities. Conversely, encrypting data does not remove the duty to classify it and manage retention.
 
-### 4.2. Metadata điều khiển xác thực cũng nhạy cảm
+### 4.2. Authentication Control Metadata Is Also Sensitive
 
-Các thuộc tính như `mfa_enabled`, `credential_revoked_at`, `password_reset_required`, `session_version`, `failed_attempt_count` và `trusted_device_state` có thể quyết định ai được đăng nhập. Nếu chúng bị chỉnh trái phép, hệ thống có thể cho phép bỏ qua bước xác minh hoặc khóa nhầm tài khoản.
+Attributes such as `mfa_enabled`, `credential_revoked_at`, `password_reset_required`, `session_version`, `failed_attempt_count`, and `trusted_device_state` can determine who gets to sign in. If modified without authorization, the system may bypass verification steps or falsely lock accounts.
 
-Vì vậy phải kiểm soát quyền **ghi** và nguồn cập nhật, không chỉ che dữ liệu khi hiển thị. Sự kiện bật/tắt MFA, thêm credential và reset tài khoản thường cần audit có bằng chứng, cảnh báo thích hợp và xác minh lại danh tính theo rủi ro.
+Therefore, control **write** permissions and update sources, not just display masking. Enabling/disabling MFA, adding credentials, and resetting accounts typically require auditable proof, appropriate alerts, and risk-based re-authentication.
 
-## 5. Dữ liệu xác thực nào thực sự cần thu?
+## 5. What Authentication Data Truly Needs to Be Collected?
 
-Mỗi phương thức xác thực nên có **hợp đồng dữ liệu theo mục đích**, tránh “cứ thu tất cả các yếu tố để sau này dùng”.
+Each authentication method should have a **purpose-bound data contract**, avoiding "collect every factor just in case we need it later."
 
-### 5.1. Bảng mục đích–dữ liệu
+### 5.1. Purpose–Data Matrix
 
-| Mục đích | Dữ liệu cần xem xét | Dữ liệu không nên mặc định yêu cầu | Khi nào thu? |
+| Purpose | Data to Consider | Data Not Collected by Default | When to Collect? |
 | --- | --- | --- | --- |
-| Đăng nhập bằng mật khẩu | Định danh đăng nhập, mật khẩu do người dùng cung cấp để xác minh | Ngày sinh, địa chỉ nhà, nghề nghiệp | Tại bước đăng nhập |
-| Tạo tài khoản có mật khẩu | Thông tin tài khoản, mật khẩu để tạo verifier | Giấy tờ tùy thân nếu không có yêu cầu riêng | Khi chọn phương thức này |
-| Đăng nhập bằng passkey | Credential ID, public key đã đăng ký, challenge và kết quả xác minh | Mật khẩu riêng của ứng dụng, ảnh sinh trắc của người dùng | Khi đăng ký và dùng passkey |
-| MFA bằng TOTP | Thông tin đăng ký yếu tố, secret được bảo vệ, mã ngắn hạn để xác minh | Nội dung lưu trữ cá nhân trên thiết bị | Khi người dùng kích hoạt MFA |
-| Email magic link | Địa chỉ email, token/tham chiếu hết hạn, trạng thái sử dụng | Mật khẩu nếu phương thức không yêu cầu | Khi người dùng yêu cầu liên kết |
-| SSO/OIDC | Issuer, subject, claims cần thiết, kết quả kiểm tra token | Toàn bộ profile/contacts từ IdP | Khi đăng nhập liên kết |
-| Phát hiện brute-force | Lượt thất bại, tốc độ, metadata kỹ thuật có giới hạn | Toàn bộ nội dung request, lịch sử vị trí chính xác vô thời hạn | Khi phát sinh sự kiện an ninh |
-| Phục hồi tài khoản | Chứng cứ phục hồi phù hợp với rủi ro | Hỏi thêm bí mật tĩnh không cần thiết hoặc ảnh giấy tờ mặc định | Khi bắt đầu quy trình phục hồi |
+| Password login | Login identifier, user-provided password for verification | Date of birth, home address, occupation | At login step |
+| Password-based account creation | Account info, password to generate verifier | ID document unless specifically required | When choosing this method |
+| Passkey login | Credential ID, registered public key, challenge, and verification result | App-specific password, user biometric images | At passkey registration and use |
+| TOTP MFA | Factor enrollment details, protected secret, short-lived code for verification | Personal contents stored on device | When user enables MFA |
+| Email magic link | Email address, expiring token/reference, usage state | Password if method does not require one | When user requests a link |
+| SSO/OIDC | Issuer, subject, necessary claims, token validation result | Full profile/contacts from IdP | Upon federated login |
+| Brute-force detection | Failed attempts, rate, limited technical metadata | Full request bodies, precise location history indefinitely | When security events occur |
+| Account recovery | Risk-appropriate recovery proof | Unnecessary static secrets or default ID photos | When initiating recovery workflow |
 
-Một hệ thống có thể cần nhiều hơn một yếu tố vì rủi ro hoặc nghĩa vụ thật sự; **tối thiểu hóa không có nghĩa bỏ MFA hoặc loại bỏ tín hiệu an ninh thiết yếu**. Nhưng nếu sản phẩm dùng SSO và không có đăng nhập mật khẩu nội bộ, không nên thu mật khẩu riêng chỉ vì thư viện có sẵn trường password.
+A system may require more than one factor due to genuine risk or obligations; **minimization does not mean dropping MFA or removing essential security signals**. However, if a product uses SSO without local password login, do not collect a separate password simply because a library includes a password field.
 
-### 5.2. Progressive enrollment
+### 5.2. Progressive Enrollment
 
-Người học có thể tạo tài khoản bằng email hoặc phương thức phù hợp, rồi đăng ký passkey/MFA tại bước rõ ràng; hệ thống không nhất thiết yêu cầu số điện thoại, ảnh giấy tờ và câu hỏi bảo mật ngay khi đăng ký.
+Learners can create an account via email or an appropriate method, then enroll a passkey/MFA at an explicit step; the system does not necessarily need phone numbers, document photos, and security questions at initial registration.
 
-Khi thêm yếu tố mới, cần giải thích lợi ích, xác minh lại tài khoản nếu cần và cung cấp đường phục hồi an toàn. Đừng làm “thu ít” thành “không thể lấy lại tài khoản” khi mất thiết bị. **Khả năng phục hồi và khả năng chống chiếm quyền** là các yêu cầu cần cân bằng theo mô hình rủi ro.
+When adding a new factor, explain its benefit, re-verify the account if needed, and provide a safe recovery path. Do not turn "collecting less" into "unable to recover an account" when a device is lost. **Recoverability and takeover resistance** must be balanced against the risk model.
 
-### 5.3. Không dùng thông tin cá nhân ít biến động làm bí mật mặc định
+### 5.3. Do Not Use Static Personal Info as Default Secrets
 
-Ngày sinh, địa chỉ nhà, tên cha mẹ hoặc trường dữ liệu dễ tra cứu có thể không phải chứng cứ đủ mạnh cho việc xác thực. Thu thêm câu hỏi bảo mật tĩnh có thể làm tăng dữ liệu cá nhân nhưng vẫn không tăng bảo vệ tương xứng.
+Date of birth, home address, parents' names, or easily looked-up fields may not be sufficiently strong proof for authentication. Collecting extra static security questions increases personal data exposure without providing commensurate protection.
 
-Nếu hệ thống hiện hữu còn dùng cơ chế như vậy, cần đánh giá chuyển sang phương thức phục hồi an toàn hơn theo chính sách; không tự thêm một danh sách thông tin cá nhân “chỉ biết chủ tài khoản” khi độ bí mật không được bảo đảm.
+If legacy systems still use such mechanisms, evaluate migrating to safer recovery methods per policy; do not invent a list of personal facts "only the account owner knows" when secrecy cannot be assured.
 
-## 6. Vòng đời của một password
+## 6. Lifecycle of a Password
 
-### 6.1. Mật khẩu gốc không phải dữ liệu cần lưu để “sử dụng sau”
+### 6.1. Raw Passwords Are Not Data to Store for "Future Use"
 
-Đường xử lý khái niệm:
+Conceptual processing path:
 
 ```mermaid
 flowchart LR
-    CLIENT["Giao diện nhập password"]
-    TLS["Kênh bảo vệ truyền tải"]
+    CLIENT["Password entry UI"]
+    TLS["Protected transport channel"]
     VERIFY["Auth service / password verifier"]
     STORE[("Password hash + salt/params")]
-    RESULT["Quyết định xác thực"]
-    CLIENT -->|"password ngắn hạn"| TLS
+    RESULT["Authentication decision"]
+    CLIENT -->|"ephemeral password"| TLS
     TLS --> VERIFY
-    VERIFY -->|"đọc verifier"| STORE
+    VERIFY -->|"read verifier"| STORE
     VERIFY --> RESULT
 ```
 
-Ứng dụng cần nhận giá trị gốc đủ lâu để kiểm tra mật khẩu, nhưng **không cần lưu giá trị gốc, gửi sang analytics, xuất ra log, email hay trả lại client**. Password reset nên thiết lập verifier mới thông qua luồng xác minh, không gửi lại mật khẩu cũ cho người dùng.
+The application needs the raw value long enough to check the password, yet **must never store the raw value, send it to analytics, output it to logs, email it, or return it to clients**. Password resets should establish a new verifier through a verified flow rather than sending back the old password.
 
-### 6.2. Hash cho mật khẩu khác hash dữ liệu thông thường
+### 6.2. Password Hashing Differs from General Data Hashing
 
-Không lưu plaintext, mã hóa có thể giải mã để lấy lại mật khẩu, hoặc hash nhanh không có cơ chế chống đoán phù hợp. Nên dùng cơ chế **password hashing thích hợp** theo hướng dẫn bảo mật hiện hành, như Argon2id hoặc phương án được tổ chức chấp thuận, với salt riêng, cấu hình chi phí thích hợp và cơ chế nâng cấp khi cần.
+Do not store plaintext, reversible encryption capable of recovering passwords, or fast hashes lacking proper guessing resistance. Use **proper password hashing** per current security guidance, such as Argon2id or an organization-approved scheme, with unique per-password salts, suitable cost parameters, and an upgrade path when needed.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- **Salt** không cần bí mật; nó giúp làm khác verifier giữa các mật khẩu giống nhau và hỗ trợ chống tấn công bảng tính sẵn.
-- **Work factor/cost** cần theo năng lực hệ thống, hướng dẫn bảo mật và rủi ro; không dùng một con số bất biến cho mọi hệ thống.
-- **Pepper**, nếu áp dụng, phải được quản lý như bí mật độc lập trong cơ chế quản lý khóa/phần bí mật; không để ngay trong cùng cơ sở dữ liệu mật khẩu.
-- **So sánh verifier** nên do thư viện có bảo đảm xử lý phù hợp thực hiện; tránh tự xây dựng thuật toán hash hoặc so sánh bí mật thủ công.
-- **Credential store** cần quyền đọc/ghi tối thiểu, log truy cập có kiểm soát và kế hoạch thay đổi thuật toán khi cần.
+- **Salt** does not need to be secret; it differentiates verifiers across identical passwords and helps resist precomputed table attacks.
+- **Work factor/cost** must align with system capacity, security guidelines, and risk; do not hardcode a permanent constant for every system.
+- **Pepper**, if used, must be managed as an independent secret in a key/secrets manager; do not store it in the same password database.
+- **Verifier comparison** should be handled by a library providing appropriate comparison behavior; avoid writing custom hash schemes or manual secret comparisons.
+- **Credential store** requires minimal read/write access, controlled access logging, and a plan for algorithm migration when necessary.
 
-Trong ứng dụng Spring Boot sử dụng Spring Security, ví dụ minh họa về cách dùng giao diện `PasswordEncoder`:
+In a Spring Boot application using Spring Security, an illustrative example of using the `PasswordEncoder` interface:
 
 ```java
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -196,8 +196,8 @@ public final class PasswordExample {
             PasswordEncoderFactories.createDelegatingPasswordEncoder();
 
     public String createStoredVerifier(String rawPassword) {
-        // Chỉ dùng trong quy trình đăng ký/đổi mật khẩu đã xác thực.
-        // Không ghi rawPassword hoặc giá trị verifier vào log.
+        // Use only in authenticated registration/password-change flows.
+        // Never write rawPassword or verifier values to logs.
         return encoder.encode(rawPassword);
     }
 
@@ -207,169 +207,169 @@ public final class PasswordExample {
 }
 ```
 
-Đây là **minh họa API**, không phải cấu hình triển khai đầy đủ. Cần kiểm tra encoder mặc định thực tế của phiên bản thư viện, cấu hình thuật toán/cost được tổ chức phê duyệt, xác thực người gọi, kiểm soát brute-force, xử lý lỗi thống nhất và việc nâng cấp verifier. Không mặc định rằng dùng một factory là hoàn tất an ninh mật khẩu.
+This is an **API illustration**, not a complete deployment configuration. Check the actual default encoder of your library version, organization-approved algorithm/cost settings, caller authentication, brute-force controls, uniform error handling, and verifier upgrades. Do not assume using a factory completes password security.
 
-### 6.3. Retention của verifier
+### 6.3. Verifier Retention
 
-Verifier có thể cần tồn tại khi tài khoản dùng đăng nhập mật khẩu. Khi người dùng đổi phương thức, reset hoặc đóng tài khoản, xác định có còn mục đích và nghĩa vụ giữ verifier cũ không; không tích lũy lịch sử hash mật khẩu vô hạn “để phòng điều tra”.
+Verifiers may need to exist while the account uses password login. When a user switches methods, resets, or closes an account, determine whether any purpose or obligation remains to retain old verifiers; do not accumulate password hash histories indefinitely "for investigation."
 
-Nếu chính sách cần ngăn dùng lại mật khẩu, phải đánh giá phương pháp và vòng đời của dữ liệu đối chiếu riêng, không lưu mật khẩu gốc. Đối với tài khoản bị khóa hoặc bị nghi chiếm quyền, retention và bằng chứng điều tra có thể có ngoại lệ được quản trị, nhưng không tự chuyển thành lý do giữ mọi credential mãi mãi.
+If policy requires preventing password reuse, evaluate the comparison method and lifecycle of that reference data separately without storing raw passwords. For locked or suspected compromised accounts, retention and forensic evidence may have governed exceptions, which should not turn into an excuse to keep all credentials forever.
 
-## 7. MFA và dữ liệu phục hồi
+## 7. MFA and Recovery Data
 
-### 7.1. TOTP: bí mật dài hạn khác với mã ngắn hạn
+### 7.1. TOTP: Long-Lived Secrets vs. Short-Lived Codes
 
-TOTP thường dựa trên bí mật được chia sẻ giữa ứng dụng xác thực và verifier. Giá trị secret đó có khả năng giúp sinh mã xác thực nên cần **bảo vệ mạnh khi lưu**, hạn chế hệ thống/nhân sự có thể truy cập, không gửi qua analytics hoặc log.
+TOTP typically relies on a shared secret between the authenticator app and verifier. Because that secret can generate valid authentication codes, it requires **strong protection at rest**, restricted system/personnel access, and exclusion from analytics and logs.
 
-Mã TOTP người dùng nhập có giá trị trong cửa sổ thời gian ngắn, không phải dữ liệu cần lưu lâu dài. Hệ thống cần kiểm tra giới hạn thử, thời gian chấp nhận và các biện pháp chống sử dụng lại khi giao thức và rủi ro yêu cầu; không hiển thị secret sau khi hoàn tất đăng ký chỉ để tiện cho người dùng.
+The TOTP code entered by the user is valid over a short time window and is not data to retain long-term. The system must enforce attempt limits, acceptance windows, and replay prevention where required by protocol and risk; do not display the secret again after enrollment merely for convenience.
 
-### 7.2. Recovery code và backup factor
+### 7.2. Recovery Codes and Backup Factors
 
-Recovery code có thể dùng để khôi phục quyền truy cập khi người dùng mất authenticator. Vì nó có thể mở đường vượt bước xác thực thường ngày, phải được xem như bí mật cao:
+Recovery codes restore access when users lose their authenticator. Because they can bypass regular authentication steps, treat them as high-value secrets:
 
-- Sinh bằng nguồn ngẫu nhiên an toàn, giới hạn số lượng và mục đích.
-- Hiển thị/cung cấp qua luồng được bảo vệ; không tự gửi trong log hoặc email thông thường.
-- Lưu bộ xác minh phù hợp thay vì plaintext nếu phương thức cho phép.
-- Một code chỉ được sử dụng theo quy tắc một lần; đánh dấu đã dùng bằng thao tác nguyên tử.
-- Có quy trình thu hồi và phát lại bộ mã khi người dùng chứng minh quyền kiểm soát tài khoản.
+- Generate using a secure random source, limiting count and scope.
+- Display/deliver via a protected flow; never send automatically in logs or regular emails.
+- Store an appropriate verifier instead of plaintext where the method allows.
+- Enforce single-use rules; mark codes consumed atomically.
+- Provide workflows to revoke and reissue code sets once account control is proven.
 
-Không lưu recovery code trong hệ thống báo cáo hoặc data warehouse. Nếu cần audit, log sự kiện “recovery code used”, tài khoản, thời điểm và kết quả theo chính sách, **không log giá trị code**.
+Never store recovery codes in reporting systems or data warehouses. For auditing, log the "recovery code used" event, account, timestamp, and outcome per policy—**never log the code value**.
 
-### 7.3. SMS/email OTP và rủi ro riêng
+### 7.3. SMS/Email OTP and Distinct Risks
 
-Mã gửi qua SMS hoặc email có thể phù hợp với một số trường hợp và hạn chế thực tế, nhưng mức chống phishing, chiếm kênh, chuyển SIM hoặc email bị xâm nhập khác với phương thức ràng buộc mật mã và nguồn xác thực khác. Không nên trình bày tất cả MFA như có độ mạnh ngang nhau.
+Codes sent via SMS or email may fit certain constraints and practical scenarios, but their resistance to phishing, channel hijacking, SIM swapping, or compromised email differs from cryptographically bound methods and other authenticators. Do not present all MFA methods as having equal strength.
 
-Quyết định dùng số điện thoại cũng là quyết định thu thập dữ liệu cá nhân: có cần cho phương thức đã chọn không, có phương thức thay thế phù hợp không, và số điện thoại có bị gửi cho bên nhận ngoài mục đích không?
+Choosing to use a phone number is also a personal data collection decision: is it necessary for the chosen method, are there suitable alternatives, and will the phone number be sent to unintended recipients?
 
-### 7.4. Thay đổi yếu tố xác thực là thao tác nhạy cảm
+### 7.4. Changing Authentication Factors Is a Sensitive Operation
 
-Thêm passkey mới, tắt MFA, thay email khôi phục hoặc cấp lại recovery code có thể quyết định quyền kiểm soát tài khoản. Cần kiểm tra:
+Adding a new passkey, disabling MFA, changing recovery emails, or reissuing recovery codes can decide account control. Verify:
 
-1. Chủ thể hiện tại đã xác thực ở mức phù hợp với thao tác nhạy cảm chưa?
-2. Có cần xác minh lại bằng yếu tố độc lập hoặc cơ chế phục hồi không?
-3. Credential mới được gắn đúng tài khoản và relying party không?
-4. Có gửi thông báo bảo mật qua kênh thích hợp không?
-5. Có ghi audit và theo dõi hành vi bất thường, không lộ bí mật không?
+1. Has the current subject authenticated at an assurance level suited for a sensitive operation?
+2. Is re-verification required via an independent factor or recovery mechanism?
+3. Is the new credential bound to the right account and relying party?
+4. Is a security notification sent via an appropriate channel?
+5. Are audit logs and anomaly monitoring recorded without exposing secrets?
 
-Không cho một request với `mfaEnabled=false` tự sửa trạng thái MFA mà không qua policy và xác minh backend.
+Never allow a request with `mfaEnabled=false` to alter MFA state without backend policy checks and verification.
 
-## 8. Passkey/WebAuthn và dữ liệu sinh trắc
+## 8. Passkeys/WebAuthn and Biometric Data
 
-Passkey dựa trên cơ chế khóa công khai và giao thức xác thực phù hợp. Trong một luồng WebAuthn, relying party thường lưu **public key và metadata cần thiết**; authenticator giữ khóa riêng và thực hiện thao tác có thể yêu cầu người dùng mở khóa thiết bị.
+Passkeys rely on public-key cryptography and standardized authentication protocols. In a WebAuthn flow, the relying party typically stores the **public key and required metadata**; the authenticator holds the private key and performs operations that may require unlocking the device.
 
-**Một hiểu nhầm quan trọng:** đăng nhập bằng passkey có thể sử dụng vân tay/khuôn mặt hoặc PIN tại thiết bị, nhưng ứng dụng web thường **không cần nhận và lưu ảnh vân tay hoặc mẫu khuôn mặt** để xác minh chữ ký WebAuthn. Việc xác minh người dùng tại authenticator và dữ liệu mà relying party nhận là hai lớp khác nhau.
+**A crucial misconception:** signing in with a passkey may use a fingerprint, face, or PIN on the device, yet the web application typically **does not need to receive or store fingerprint images or facial templates** to verify a WebAuthn signature. Local user verification on the authenticator and the data received by the relying party are two distinct layers.
 
-### 8.1. Inventory tối thiểu cho credential kiểu public key
+### 8.1. Minimal Inventory for Public-Key Credentials
 
-| Thuộc tính | Mục đích | Lưu ý |
+| Attribute | Purpose | Notes |
 | --- | --- | --- |
-| `user_id` | Liên kết credential với tài khoản | Kiểm soát owner và truy cập |
-| `credential_id` | Tìm credential đã đăng ký | Có khả năng liên kết, không mặc nhiên công khai |
-| `public_key` | Xác minh assertion/chữ ký | Cần integrity rất cao |
-| `created_at` và trạng thái | Quản lý thêm/thu hồi credential | Chỉ thu metadata thực sự dùng |
-| `sign_count` hoặc metadata giao thức nếu có | Đánh giá một số tín hiệu theo đặc tả và thiết bị | Không giả định mọi authenticator đều tăng counter như nhau |
-| `transports`/`aaguid` nếu cần | Hỗ trợ thao tác hoặc policy cụ thể | Đánh giá tính cần thiết và khả năng liên kết |
-| `last_used_at` nếu dùng | Quản lý credential và phát hiện bất thường | Có retention và mục đích rõ ràng |
+| `user_id` | Links credential to account | Control ownership and access |
+| `credential_id` | Looks up registered credential | Linkable; do not make public by default |
+| `public_key` | Verifies assertion/signature | Requires very high integrity |
+| `created_at` and status | Manages adding/revoking credentials | Collect only genuinely used metadata |
+| `sign_count` or protocol metadata if present | Evaluates certain signals per spec and device | Do not assume all authenticators increment counters identically |
+| `transports`/`aaguid` if needed | Supports specific operations or policies | Assess necessity and linkability |
+| `last_used_at` if used | Credential management and anomaly detection | Clear retention and purpose required |
 
-Không cần lưu mọi thông tin về thiết bị, cảm biến hoặc khả năng định danh người dùng chỉ vì giao thức có thể cung cấp metadata. Tôn trọng giới hạn quyền riêng tư và khả năng ràng buộc của các loại authenticator.
+Do not store every detail about devices, sensors, or user-identifying attributes simply because the protocol can supply metadata. Respect privacy limits and binding properties across authenticator types.
 
-### 8.2. Flow và kiểm tra quan trọng
+### 8.2. Key Flow and Checks
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser / Authenticator
     participant RP as Relying Party
     participant DB as Credential store
-    U->>RP: Yêu cầu xác thực
-    RP-->>B: Challenge và tùy chọn giao thức
-    B->>B: Authenticator xác minh người dùng nếu cần
-    B-->>RP: Assertion chứa chữ ký và thông tin xác minh
-    RP->>DB: Lấy public key đã đăng ký
-    DB-->>RP: Verifier và metadata
-    RP->>RP: Kiểm tra challenge, origin, RP ID, chữ ký, policy
-    RP-->>U: Kết quả và phiên theo chính sách
+    U->>RP: Request authentication
+    RP-->>B: Challenge and protocol options
+    B->>B: Authenticator verifies user if needed
+    B-->>RP: Assertion with signature and verification data
+    RP->>DB: Fetch registered public key
+    DB-->>RP: Verifier and metadata
+    RP->>RP: Verify challenge, origin, RP ID, signature, policy
+    RP-->>U: Outcome and policy-based session
 ```
 
-Thực tế phải dùng thư viện triển khai WebAuthn đáng tin cậy và tuân thủ đặc tả giao thức, thay vì tự viết một phép so sánh chữ ký đơn giản. **Credential ID hoặc public key bị thay trái phép** có thể phá vỡ liên kết tài khoản ngay cả khi không lộ khóa riêng.
+In practice, use a trusted WebAuthn implementation library compliant with protocol specifications rather than writing a simple signature check yourself. **Unauthorized replacement of a credential ID or public key** can compromise account binding even if no private key is exposed.
 
-## 9. Session, access token và refresh token
+## 9. Sessions, Access Tokens, and Refresh Tokens
 
-### 9.1. Phân biệt ba nhóm
+### 9.1. Distinguishing the Three Groups
 
-- **Session ID/cookie phiên:** định danh hoặc chứng cứ để server tra phiên; nếu là bearer credential, người giữ có thể được nhận diện như phiên đó.
-- **Access token:** chứng cứ truy cập tài nguyên theo scope/audience/thời hạn và điều kiện hệ thống xác minh.
-- **Refresh token:** cho phép yêu cầu access token mới theo giao thức; thường có vòng đời và tác động rủi ro khác access token.
+- **Session ID/cookie:** an identifier or proof allowing the server to look up a session; if it is a bearer credential, its holder may be recognized as that session.
+- **Access token:** proof of resource access per scope/audience/expiration and server-verified conditions.
+- **Refresh token:** permits requesting new access tokens per protocol; typically has a different lifecycle and risk impact than an access token.
 
-Một token JWT có cấu trúc đọc được không đồng nghĩa dữ liệu trong nó đã được mã hóa. **JWT có chữ ký thông thường vẫn có payload có thể đọc**; không đưa mật khẩu, OTP, số giấy tờ hay thông tin cá nhân không cần thiết vào claims. Nếu có yêu cầu bảo mật nội dung, phải thiết kế cơ chế phù hợp riêng.
+A readable JWT structure does not mean the data inside is encrypted. **Standard signed JWTs have readable payloads**; do not place passwords, OTPs, document numbers, or unnecessary personal data in claims. If payload confidentiality is required, design a dedicated protection mechanism.
 
-### 9.2. Quy tắc tối thiểu hóa claims
+### 9.2. Claim Minimization Rules
 
-| Claim/metadata | Khi nào cần | Không nên suy diễn |
+| Claim/Metadata | When Needed | Do Not Infer |
 | --- | --- | --- |
-| `sub` | Định danh chủ thể theo issuer | Không dùng làm quyền truy cập toàn cục mặc định |
-| `iss` | Xác minh nơi phát hành | Không tin token từ issuer bất kỳ |
-| `aud` | Xác định đối tượng nhận dự kiến | Không dùng token của dịch vụ A tại dịch vụ B |
-| `exp`, `iat`, `nbf` nếu áp dụng | Quản lý tính hợp lệ theo thời gian | Không bỏ kiểm tra đồng hồ/cửa sổ hợp lệ |
-| `scope` hoặc claim quyền cần thiết | Hạn chế thao tác được yêu cầu | Không thay backend authorization trên tài nguyên |
-| `jti` hoặc ID được thiết kế | Liên kết/revocation/dedup nếu cần | Không thu định danh vô hạn nếu không có mục đích |
-| Email, tên, nhóm, role | Chỉ khi consumer thực sự cần và được phép | Không nhồi toàn bộ hồ sơ cá nhân |
+| `sub` | Identifies subject per issuer | Do not use as global default access permission |
+| `iss` | Verifies token issuer | Do not trust tokens from arbitrary issuers |
+| `aud` | Identifies intended recipient | Do not accept service A's token at service B |
+| `exp`, `iat`, `nbf` if applicable | Manages time validity | Do not skip clock/validity window checks |
+| `scope` or necessary permission claims | Constrains requested operations | Does not replace backend resource authorization |
+| `jti` or designed ID | Correlation/revocation/dedup if needed | Do not collect unbounded identifiers without purpose |
+| Email, name, groups, roles | Only when the consumer truly needs and is authorized for them | Do not stuff entire personal profiles |
 
-Mỗi consumer cần xác minh token theo **thuật toán được cấu hình tin cậy, chữ ký/khóa, issuer, audience, thời gian và điều kiện giao thức**, không chỉ decode JSON. Tránh cơ chế tự chọn thuật toán theo header chưa được kiểm soát.
+Every consumer must verify tokens using **trusted configured algorithms, keys/signatures, issuer, audience, timestamps, and protocol conditions**, rather than merely decoding JSON. Avoid mechanisms that dynamically select algorithms from unverified headers.
 
-### 9.3. Bảo vệ token trong client và server
+### 9.3. Protecting Tokens on Client and Server
 
-Trên ứng dụng web, cân nhắc cookie có các thuộc tính `Secure`, `HttpOnly` và `SameSite` thích hợp nếu dùng cookie; đánh giá nguy cơ CSRF và cách phòng vệ phù hợp với kiến trúc. Không coi `HttpOnly` là biện pháp chống mọi hình thức XSS hoặc cho phép bỏ qua kiểm soát nội dung.
+In web applications, consider cookies with appropriate `Secure`, `HttpOnly`, and `SameSite` attributes when using cookies; evaluate CSRF risks and mitigations suited to your architecture. Do not treat `HttpOnly` as protection against all XSS or as permission to skip content security controls.
 
-Ở backend:
+On the backend:
 
-- Giới hạn audience, scope và hạn sử dụng theo mục đích.
-- Quản lý token/secret khi lưu, cân nhắc chỉ lưu bộ xác minh/định danh tham chiếu nếu phù hợp.
-- Refresh token rotation và cơ chế phát hiện reuse có thể được áp dụng theo thiết kế được phê duyệt; kiểm tra cả trường hợp race/thiết bị nhiều phiên.
-- Khi logout, đổi mật khẩu, thu hồi credential hoặc phát hiện chiếm quyền, xác định cách vô hiệu phiên và token liên quan. Không giả định mọi access token tự biến mất ngay khi database đổi trạng thái.
-- Token không được xuất vào URL, log, analytics, error report, tệp test hoặc thông báo hỗ trợ khi không có lý do đặc biệt được kiểm soát.
+- Restrict audience, scope, and expiration by purpose.
+- Protect stored tokens/secrets; consider storing only verifiers/reference IDs where appropriate.
+- Refresh token rotation and reuse detection can be applied per approved design; test race conditions and multi-device sessions.
+- Upon logout, password change, credential revocation, or suspected takeover, define how related sessions and tokens are invalidated. Do not assume all access tokens vanish immediately when a database state changes.
+- Tokens must not appear in URLs, logs, analytics, error reports, test files, or support messages without strictly controlled justification.
 
-### 9.4. API key và khóa dịch vụ
+### 9.4. API Keys and Service Keys
 
-API key, client secret và credential của workload cũng là dữ liệu xác thực hoặc bí mật truy cập. Không nên đặt trực tiếp trong mã nguồn hoặc file cấu hình được chia sẻ. Dùng cơ chế quản lý bí mật, phạm vi quyền tối thiểu, rotation/revocation và audit phù hợp.
+API keys, client secrets, and workload credentials are also authentication data or access secrets. Never hardcode them in source code or shared configuration files. Use secrets management, least-privilege scopes, rotation/revocation, and appropriate auditing.
 
-Nếu API key phải được người dùng nhìn thấy một lần khi tạo, có thể lưu verifier thay vì giá trị gốc nếu giao thức và kiến trúc cho phép. Cần thiết kế cách người dùng nhận diện khóa (ví dụ prefix không đủ để dùng như secret) và thu hồi khóa; không lưu bản đầy đủ trong hệ thống hỗ trợ chỉ để nhân viên đọc lại.
+If an API key must be shown once to a user at creation, store a verifier rather than the raw value if the protocol and architecture allow. Design a way for users to identify keys (such as a non-secret prefix) and revoke them; do not store full keys in support tools just so agents can read them back.
 
-## 10. SSO và dữ liệu liên kết từ Identity Provider
+## 10. SSO and Federated Data from Identity Providers
 
-Federated login có thể giúp ứng dụng không phải xử lý mật khẩu của một nhà cung cấp khác. Đổi lại, ứng dụng nhận thông tin định danh và assertion/token từ Identity Provider (IdP).
+Federated login spares the application from handling passwords for another provider. In return, the application receives identity assertions/tokens from the Identity Provider (IdP).
 
-### 10.1. Không thu toàn bộ claims chỉ vì IdP cung cấp
+### 10.1. Do Not Collect All Claims Simply Because the IdP Sends Them
 
-Ví dụ nền tảng học tập chỉ cần biết một người dùng được liên kết với tài khoản nào. Có thể cần `issuer` và `subject`, cùng một số thuộc tính cần cho hiển thị hoặc quy trình liên hệ. Các claims như ngày sinh, địa chỉ, tổ chức, số điện thoại hoặc nhóm rộng không mặc nhiên cần lưu.
+For instance, a learning platform may only need to know which account a user maps to. It may need `issuer` and `subject`, plus a few attributes for display or contact flows. Claims like date of birth, address, organization, phone number, or broad group memberships do not automatically need storage.
 
-Sự khác biệt quan trọng:
+An important distinction:
 
-- **Token nhận để xác minh:** được xử lý đủ để kiểm tra giao thức.
-- **Claims cần cho chức năng:** được trích và sử dụng theo purpose contract.
-- **Claims không cần:** không lưu, không đưa vào session dài hạn, không ghi log.
+- **Token received for verification:** processed sufficiently to validate the protocol.
+- **Claims needed for features:** extracted and used per purpose contract.
+- **Unneeded claims:** not stored, not placed in long-lived sessions, and not logged.
 
-### 10.2. Liên kết tài khoản phải đúng danh tính
+### 10.2. Account Linking Must Match the Right Identity
 
-Không nên liên kết hai tài khoản chỉ vì email trùng mà chưa đánh giá trạng thái email được xác minh, issuer và điều kiện tin cậy. Trong các giao thức như OIDC, **`iss` kết hợp `sub`** là thành phần định danh đáng chú ý trong phạm vi nhà cung cấp; cần dùng thư viện chính thức để xác minh token và các tham số chống tấn công luồng đăng nhập như `state`/`nonce` khi áp dụng.
+Do not link two accounts solely on matching emails without evaluating email verification status, issuer, and trust conditions. In protocols like OIDC, **`iss` combined with `sub`** is the primary identifier within a provider's scope; use official libraries to verify tokens and login flow protections like `state`/`nonce` where applicable.
 
-Khi người dùng ngừng dùng SSO hoặc tách liên kết, xác định dữ liệu federation nào cần thu hồi/xóa, phiên nào còn hoạt động và liệu ứng dụng có còn đường xác thực/phục hồi an toàn không.
+When a user stops using SSO or unlinks an account, determine which federation data must be revoked/deleted, which sessions remain active, and whether the user still has a safe authentication/recovery path.
 
-## 11. Data flow và inventory cho Authentication data
+## 11. Data Flow and Inventory for Authentication Data
 
-### 11.1. Mô hình vòng đời
+### 11.1. Lifecycle Model
 
 ```mermaid
 flowchart TD
-    A["Đăng ký tài khoản / phương thức xác thực"]
-    B["Xác minh và tạo verifier/credential metadata"]
-    C[("Kho dữ liệu xác thực")]
-    D["Đăng nhập hoặc xác thực lại"]
-    E["Tạo session / token có giới hạn"]
-    F["Business API kiểm tra authorization"]
-    G[("Security audit có lọc dữ liệu")]
-    H["Đổi, thu hồi, recovery, logout"]
-    I["Retention / xóa / xử lý backup"]
+    A["Account / auth method registration"]
+    B["Verify and create verifier/credential metadata"]
+    C[("Authentication data store")]
+    D["Login or re-authentication"]
+    E["Create scoped session / token"]
+    F["Business API checks authorization"]
+    G[("Filtered security audit")]
+    H["Change, revoke, recovery, logout"]
+    I["Retention / deletion / backup handling"]
     A --> B --> C
     C --> D --> E --> F
     D --> G
@@ -380,25 +380,25 @@ flowchart TD
     E --> I
 ```
 
-Đường lưu, truyền và quyết định sẽ khác nhau giữa mật khẩu, MFA, passkey và IdP. Không nên gộp tất cả trường vào một đối tượng `User` được serialize sang từng service.
+Storage, transit, and decision paths differ across passwords, MFA, passkeys, and IdPs. Avoid bundling all fields into one `User` object serialized across every service.
 
-### 11.2. Danh mục tài sản cần rà soát
+### 11.2. Asset Checklist to Review
 
-| Asset | Dữ liệu liên quan | Owner minh họa | Kiểm tra quan trọng |
+| Asset | Related Data | Illustrative Owner | Key Checks |
 | --- | --- | --- | --- |
-| Credential store | Password verifier, public key, MFA metadata | Identity team | Quyền ghi, mã hóa/bảo vệ bí mật, backup |
-| Session store | Session ID hoặc tham chiếu, thời hạn, trạng thái | Identity platform | TTL, revocation, khả năng bị chiếm phiên |
-| Token issuer | Khóa ký, cấu hình issuer/audience, token metadata | Security/identity | Quản lý khóa, rotation, quyền phát hành |
-| Notification provider | Địa chỉ nhận, nội dung xác minh cần thiết | Identity integration owner | Giới hạn payload và thời hạn |
-| Security log | Kết quả, request ID, event type, trạng thái | Security operations | Không chứa secret/token, bảo vệ integrity |
-| Analytics | Số lần đăng nhập, xu hướng lỗi tổng hợp | Analytics owner | Tránh mang dữ liệu xác thực cấp người dùng không cần thiết |
-| Helpdesk | Ticket phục hồi và trạng thái xác minh | Support owner | Nhân viên không xem mật khẩu/OTP, chống social engineering |
-| Backup / snapshot | Bản sao credential store và metadata | Infrastructure owner | Mã hóa, quyền restore, trạng thái thu hồi sau phục hồi |
-| Dev/test | Credential giả lập, tài khoản test | Engineering | Không dùng secret sản xuất, không copy verifier thật tùy tiện |
+| Credential store | Password verifiers, public keys, MFA metadata | Identity team | Write permissions, encryption/secret protection, backups |
+| Session store | Session IDs or references, expiration, status | Identity platform | TTL, revocation, session hijacking resilience |
+| Token issuer | Signing keys, issuer/audience config, token metadata | Security/identity | Key management, rotation, issuance permissions |
+| Notification provider | Recipient address, necessary verification content | Identity integration owner | Payload limits and lifespan |
+| Security log | Outcome, request ID, event type, status | Security operations | No secrets/tokens, integrity protection |
+| Analytics | Login counts, aggregate failure trends | Analytics owner | Avoid unnecessary user-level auth data |
+| Helpdesk | Recovery tickets and verification status | Support owner | Staff cannot view passwords/OTPs; social engineering defenses |
+| Backup / snapshot | Copies of credential store and metadata | Infrastructure owner | Encryption, restore permissions, post-restore revocation status |
+| Dev/test | Mock credentials, test accounts | Engineering | No production secrets, no arbitrary copying of real verifiers |
 
-Một hệ thống có thể có nhà cung cấp xác thực bên ngoài, thay vì các tài sản tự quản lý. Khi đó phải kiểm kê data flow và trách nhiệm với nhà cung cấp, không mặc định rằng “đã outsource nên không còn dữ liệu xác thực”.
+A system may rely on an external authentication provider instead of self-managed assets. Even then, inventory data flows and vendor responsibilities rather than assuming "outsourced means no authentication data remains."
 
-### 11.3. Mẫu catalog cho từng trường
+### 11.3. Per-Field Catalog Template
 
 ```yaml
 authentication_data_catalog:
@@ -430,20 +430,20 @@ authentication_data_catalog:
       raw_secret_logged: false
 ```
 
-Các nhãn và policy ở đây là **ví dụ**. `AUTH_INTEGRITY_CRITICAL` minh họa tag về tác động integrity, không phải level tự có trong taxonomy mọi tổ chức. Metadata catalog nên lưu **tên trường, owner, đường luồng và quy tắc**, không chứa giá trị mật khẩu, token hay secret thực tế.
+The labels and policies here are **examples**. `AUTH_INTEGRITY_CRITICAL` illustrates an integrity-impact tag, not a built-in level in every organization's taxonomy. The metadata catalog should store **field names, owners, flow paths, and rules**—never actual passwords, tokens, or secrets.
 
-## 12. Minimization trong logs, metrics và anti-abuse
+## 12. Minimization in Logs, Metrics, and Anti-Abuse
 
-### 12.1. Đừng “log mọi thứ cho tiện debug”
+### 12.1. Do Not "Log Everything for Easy Debugging"
 
-Một lỗi thường gặp:
+A common mistake:
 
 ```java
-// Không làm: request có thể chứa mật khẩu, mã MFA, bearer token.
+// Avoid: request may contain passwords, MFA codes, or bearer tokens.
 log.info("login request: {}", loginRequest);
 ```
 
-Thay bằng một sự kiện an ninh có trường được cho phép:
+Replace with a security event containing only allowlisted fields:
 
 ```java
 log.info(
@@ -455,246 +455,246 @@ log.info(
 );
 ```
 
-Những định danh và thời điểm vẫn có thể cho phép truy vết hoạt động cá nhân; cần hạn chế quyền và retention. Nếu lưu `user_id` cho phát hiện tấn công, xác định mục đích, phạm vi và người xem thay vì mặc định công bố cho mọi nhóm phân tích.
+Identifiers and timestamps can still allow tracing individual activity; restrict access and retention accordingly. If storing `user_id` for attack detection, define the purpose, scope, and viewers rather than exposing it to all analytics teams by default.
 
-Không ghi vào log hoặc analytics:
+Do not write to logs or analytics:
 
-- Mật khẩu gốc, OTP, recovery code, TOTP seed.
-- Session cookie, refresh token, bearer access token còn hiệu lực.
-- Toàn bộ header `Authorization`, URL chứa reset token, body đăng nhập.
-- Private key, signing secret, client secret.
-- Trạng thái hoặc nội dung định danh nhạy cảm không phục vụ điều tra đã xác định.
+- Raw passwords, OTPs, recovery codes, or TOTP seeds.
+- Session cookies, refresh tokens, or active bearer access tokens.
+- Full `Authorization` headers, URLs containing reset tokens, or login bodies.
+- Private keys, signing secrets, or client secrets.
+- Sensitive identity statuses or contents not serving a defined investigation purpose.
 
-**Đừng chỉ lọc trong code nghiệp vụ.** Reverse proxy, APM, tracing, exception handler, request logging middleware, API gateway và công cụ hỗ trợ khách hàng cũng cần được kiểm tra.
+**Do not filter solely in business code.** Reverse proxies, APM, tracing, exception handlers, request logging middleware, API gateways, and customer support tools must also be inspected.
 
-### 12.2. Tín hiệu rủi ro cần được cân đối
+### 12.2. Balancing Risk Signals
 
-Thống kê đăng nhập thất bại, tốc độ thử, thuộc tính địa chỉ mạng hoặc thiết bị có thể cần cho chống brute-force, credential stuffing và phát hiện chiếm quyền. Nhưng dữ liệu đó cũng có thể tạo lịch sử giám sát:
+Failed login statistics, attempt rates, and network or device attributes can be necessary for brute-force prevention, credential stuffing defense, and takeover detection. However, that data can also build a surveillance history:
 
-| Mục đích | Thuộc tính có thể cần | Câu hỏi minimization |
+| Purpose | Attributes Potentially Needed | Minimization Questions |
 | --- | --- | --- |
-| Giới hạn thử đăng nhập | Số lần thất bại, khóa định danh phù hợp, cửa sổ thời gian | Cần lưu mọi request chi tiết hay chỉ bộ đếm có TTL? |
-| Phát hiện truy cập bất thường | Dấu hiệu thay đổi thiết bị/mạng và ngữ cảnh truy cập | Có cần fingerprint dài hạn hoặc GPS chính xác không? |
-| Điều tra chiếm quyền | Event ID, tài khoản, hành động, thời điểm, kết quả | Cần giữ nguyên payload hay chỉ audit có cấu trúc? |
-| Báo cáo sức khỏe hệ thống auth | Số đăng nhập thành công/thất bại theo giờ | Có thể phát số liệu tổng hợp thay vì user-level event không? |
+| Login rate limiting | Failure counts, appropriate identifier key, time window | Must every detailed request be stored, or just TTL counters? |
+| Anomaly detection | Device/network change signals and access context | Is a long-term fingerprint or exact GPS truly required? |
+| Takeover investigation | Event ID, account, action, timestamp, outcome | Is raw payload needed, or only structured audit? |
+| Auth health reporting | Hourly successful/failed login counts | Can aggregate counts be emitted instead of user-level events? |
 
-Không nên thu mọi thông số thiết bị “để phòng khi có gian lận”. Nếu hệ thống cần tín hiệu an ninh cụ thể, cần định nghĩa rủi ro, phương thức kiểm tra tính hiệu quả, thời hạn và giới hạn truy cập. Các quy định về dữ liệu cá nhân và truyền dữ liệu cũng phải được xem xét khi áp dụng.
+Do not collect every device attribute "just in case of fraud." When specific security signals are needed, document the risk, effectiveness checks, retention period, and access limits. Applicable personal data and data-transfer rules must also be reviewed.
 
-## 13. Retention, revocation và xóa Authentication data
+## 13. Retention, Revocation, and Deletion of Authentication Data
 
-### 13.1. Không có một thời hạn cho mọi loại
+### 13.1. One Duration Does Not Fit All Types
 
-| Loại | Sự kiện vòng đời quan trọng | Hành động cần đánh giá |
+| Type | Key Lifecycle Events | Actions to Evaluate |
 | --- | --- | --- |
-| Password verifier | Đổi mật khẩu, bỏ phương thức, đóng tài khoản | Thay, vô hiệu hoặc xóa theo chính sách; không giữ plaintext |
-| OTP/reset token | Dùng xong, hết hạn, reset bị hủy | Hết hiệu lực, không được dùng lại, xóa bản tạm |
-| TOTP seed | Hủy MFA, thay authenticator | Thu hồi/loại bí mật cũ, rà soát bản sao |
-| Recovery code | Đã dùng, thu hồi, phát lại bộ mã | Vô hiệu từng mã/bộ mã theo quy tắc |
-| Passkey credential metadata | Xóa passkey hoặc đóng tài khoản | Không chấp nhận assertion với credential đã thu hồi |
-| Session | Logout, expiry, đổi mật khẩu hoặc sự kiện nguy cơ | Vô hiệu phiên liên quan theo policy |
-| Access/refresh token | Hết hạn, logout, rotation, reuse/compromise | Giới hạn sử dụng và thu hồi theo kiến trúc |
-| Security audit | Hết mục đích điều tra/retention | Xóa hoặc giảm định danh theo chính sách, xét ngoại lệ hợp lệ |
-| Risk signal | Hết cửa sổ phát hiện/đối soát | Xóa bộ đếm/dữ liệu chi tiết quá hạn |
+| Password verifier | Password change, method removal, account closure | Replace, invalidate, or delete per policy; never retain plaintext |
+| OTP/reset token | Consumed, expired, reset canceled | Invalidate, prevent reuse, remove temporary copies |
+| TOTP seed | MFA disabled, authenticator replaced | Revoke/remove old secret, audit copies |
+| Recovery code | Used, revoked, code set reissued | Invalidate individual codes/sets per rules |
+| Passkey credential metadata | Passkey deleted or account closed | Reject assertions using revoked credentials |
+| Session | Logout, expiry, password change, or risk event | Invalidate related sessions per policy |
+| Access/refresh token | Expiry, logout, rotation, reuse/compromise | Restrict usage and revoke per architecture |
+| Security audit | Investigation/retention period ends | Delete or de-identify per policy, noting valid exceptions |
+| Risk signal | Detection/reconciliation window ends | Purge expired counters and granular details |
 
-Các quy tắc cụ thể phụ thuộc cơ chế xác thực, kiến trúc, yêu cầu an ninh và nghĩa vụ. Không nên đưa ra số ngày cố định hoặc hứa “mọi token bị xóa ngay” khi token tự chứa có thể còn hợp lệ cho đến khi hết hạn hoặc cơ chế thu hồi có hiệu lực.
+Specific rules depend on the authentication mechanism, architecture, security requirements, and obligations. Avoid citing fixed day counts or promising "all tokens deleted immediately" when self-contained tokens may remain valid until expiration or revocation mechanisms take effect.
 
-### 13.2. Logout, revoke và delete khác nhau
+### 13.2. Logout, Revoke, and Delete Are Different
 
-- **Logout:** kết thúc phiên người dùng đang dùng theo thiết kế.
-- **Revoke:** khiến credential/token/phiên không còn được chấp nhận theo cơ chế xác minh.
-- **Delete:** xử lý dữ liệu lưu trữ trong hệ thống theo chính sách.
+- **Logout:** ends the user's active session per design.
+- **Revoke:** causes a credential/token/session to no longer be accepted by verification logic.
+- **Delete:** removes or disposes of stored data in the system per policy.
 
-Xóa một hàng database không bảo đảm mọi bản sao của bearer token đang còn được hệ thống khác chấp nhận; đổi mật khẩu cũng không mặc định làm hết hiệu lực mọi token nếu chưa có cơ chế như session version, revocation list hoặc thời hạn phù hợp.
+Deleting a database row does not guarantee all copies of a bearer token stop being accepted by other services; changing a password does not automatically invalidate all tokens without mechanisms such as session versions, revocation lists, or short expirations.
 
-Khi một tài khoản bị nghi chiếm quyền, quy trình có thể cần vô hiệu nhiều phiên, làm mới credential, thu hồi refresh token và kiểm tra thay đổi yếu tố MFA. Những thao tác đó cần audit nhưng không đưa bí mật vào log.
+When an account is suspected of compromise, procedures may require invalidating multiple sessions, rotating credentials, revoking refresh tokens, and inspecting MFA factor changes. These actions require auditing without logging secrets.
 
-### 13.3. Backup và trạng thái thu hồi sau restore
+### 13.3. Backups and Post-Restore Revocation State
 
-Đây là rủi ro dễ bỏ sót: backup cũ chứa verifier hoặc trạng thái credential **trước khi bị thu hồi**. Nếu khôi phục snapshot mà không đối chiếu các thay đổi sau đó, hệ thống có thể chấp nhận credential đã bị hủy hoặc tái xuất hiện tài khoản đã đóng.
+This risk is easily missed: old backups contain verifiers or credential states **from before they were revoked**. Restoring a snapshot without reconciling subsequent changes can allow revoked credentials back in or resurrect closed accounts.
 
-Cần thiết kế:
+Design for:
 
-1. Xác định tuổi và nguồn tin cậy của bản backup.
-2. Kiểm tra integrity của backup và các bất biến dữ liệu sau restore.
-3. Đối chiếu/áp lại các sự kiện thu hồi, đổi mật khẩu, vô hiệu MFA, khóa tài khoản và yêu cầu xóa phát sinh sau snapshot.
-4. Giới hạn truy cập hệ thống restore trước khi đưa vào hoạt động công khai.
-5. Theo dõi bản sao lưu hết hạn, tệp export, cache và test environment có chứa credential hoặc verifier cũ.
+1. Determining the age and trustworthiness of backups.
+2. Verifying backup integrity and post-restore data invariants.
+3. Reconciling/replaying revocations, password changes, MFA removals, account locks, and deletion requests occurring after the snapshot.
+4. Restricting access to the restored system before exposing it publicly.
+5. Tracking expired backups, export files, caches, and test environments holding old credentials or verifiers.
 
-Không coi “backup có mã hóa” là đủ; cần kiểm soát **việc khôi phục một trạng thái an ninh đã lỗi thời**.
+Do not assume "encrypted backups" suffice; you must control **restoring an outdated security state**.
 
-### 13.4. Yêu cầu xóa tài khoản và bằng chứng an ninh
+### 13.4. Account Deletion Requests and Security Evidence
 
-Khi có yêu cầu xóa hợp lệ, cần xác định dữ liệu xác thực đang nằm ở kho nào, token nào cần thu hồi, liên kết IdP nào cần xử lý, credential public key nào cần bỏ và liệu security log nào còn căn cứ giữ theo chính sách/nghĩa vụ.
+Upon a valid deletion request, determine which stores hold authentication data, which tokens need revocation, which IdP links need handling, which public-key credentials must be removed, and whether any security logs still have a policy/obligation basis for retention.
 
-Mỗi nhóm có thể có cách xử lý khác nhau. Không xóa tùy tiện bằng chứng bắt buộc hoặc tuyên bố hoàn tất khi backup/đối tác còn trạng thái chưa được giải quyết. Ngược lại, không dùng lý do “giữ log an ninh” để giữ toàn bộ bí mật xác thực hoặc mọi lịch sử tài khoản vô thời hạn.
+Each category may follow different rules. Do not arbitrarily delete required evidence or claim completion while backups/partners retain unresolved state. Conversely, do not invoke "security log retention" to keep all authentication secrets or full account histories indefinitely.
 
-## 14. Dữ liệu xác thực trong phát triển và kiểm thử
+## 14. Authentication Data in Development and Testing
 
-### 14.1. Không sử dụng credential thật như fixture
+### 14.1. Never Use Real Credentials as Fixtures
 
-Không đưa mật khẩu, token, seed MFA, private key hoặc bản sao production chứa verifier thật vào repository, notebook, test report hoặc file chia sẻ. Bản test nên sử dụng:
+Never place real passwords, tokens, MFA seeds, private keys, or production copies containing real verifiers in repositories, notebooks, test reports, or shared files. Tests should use:
 
-- Tài khoản và secret **dùng riêng cho test**, không truy cập môi trường thật.
-- Token giả lập hoặc token phát bởi hệ thống test, audience/scope tách biệt.
-- Cặp khóa public/private chỉ dành cho kiểm thử, quản lý vòng đời thích hợp.
-- Dữ liệu tài khoản tổng hợp, không chứa ID, email hoặc thiết bị thật nếu không cần.
-- Ca lỗi mô phỏng reset, expiry, revoke và replay mà không sử dụng thông tin thật của người dùng.
+- Accounts and secrets **dedicated solely to testing**, with no access to real environments.
+- Mock tokens or tokens issued by test systems with isolated audiences/scopes.
+- Public/private key pairs dedicated exclusively to testing, with proper lifecycle management.
+- Synthetic account data omitting real IDs, emails, or devices unless required.
+- Failure cases simulating resets, expirations, revocations, and replays without using real user info.
 
-Nếu đã phát hiện credential thật trong source hoặc log, cần thực hiện quy trình ứng phó tương ứng: **thu hồi/rotation và điều tra phạm vi**, không chỉ xóa dòng khỏi commit mới. Lịch sử repository và bản sao downstream có thể vẫn lưu bí mật.
+If real credentials are discovered in source code or logs, execute the appropriate incident response: **revoke/rotate and investigate scope**, rather than merely deleting the line in a new commit. Repository history and downstream copies may still hold the secret.
 
-### 14.2. Ma trận ca kiểm thử quan trọng
+### 14.2. Key Test Case Matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Mật khẩu đúng/sai | Chỉ quyết định xác thực, không log giá trị gốc |
-| Thử nhiều lần thất bại | Cơ chế giới hạn/giám sát theo chính sách không bị vượt |
-| OTP hết hạn hoặc đã sử dụng | Bị từ chối; không tái dùng |
-| Recovery code dùng hai lần | Lần sau không còn hiệu lực |
-| TOTP seed bị thay/hủy | Bộ xác minh cũ không còn được chấp nhận |
-| Passkey bị thu hồi | Assertion từ credential cũ bị từ chối |
-| Token sai `iss`/`aud`/chữ ký/`exp` | Không được dùng để truy cập |
-| Logout / revoke refresh token | Cơ chế làm mới và phiên tuân thủ chính sách vô hiệu |
-| Restore snapshot cũ | Không khôi phục quyền đã thu hồi ngoài chính sách |
-| Truy cập log/analytics | Không chứa password, OTP, token hoặc seed |
-| API cập nhật MFA thiếu xác minh | Không cho phép thay đổi |
-| Consumer nhận event cấp tài khoản lặp | Không tạo credential hoặc trạng thái trùng sai |
+| Valid/invalid password | Produces only auth decision; raw value never logged |
+| Multiple failed attempts | Policy rate-limiting/monitoring controls cannot be bypassed |
+| Expired or already-used OTP | Rejected; cannot be reused |
+| Recovery code used twice | Second attempt fails |
+| TOTP seed replaced/disabled | Old verifier no longer accepted |
+| Revoked passkey | Assertions from old credential rejected |
+| Token with wrong `iss`/`aud`/signature/`exp` | Cannot be used for access |
+| Logout / refresh token revocation | Refresh flows and sessions honor invalidation policy |
+| Old snapshot restored | Revoked permissions are not restored outside policy |
+| Log/analytics inspection | Contains no passwords, OTPs, tokens, or seeds |
+| Unverified MFA update API call | Modification denied |
+| Consumer receives duplicate account provisioning event | Does not create duplicate credentials or corrupted state |
 
-Kiểm thử bảo mật cần sử dụng môi trường và dữ liệu được ủy quyền. Không chạy hoạt động thử đoán mật khẩu vào tài khoản người dùng thật ngoài phạm vi được phép.
+Security testing must use authorized environments and data. Never run password-guessing tests against real user accounts outside authorized scope.
 
-## 15. Tình huống thực hành: nền tảng học có password, MFA và SSO
+## 15. Practice Scenario: Learning Platform with Password, MFA, and SSO
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Ứng dụng hiện có:
+The application currently has:
 
 - `learners`: `learner_id`, `email`, `display_name`.
-- `password_credentials`: verifier, thuật toán/metadata và trạng thái.
-- `mfa_credentials`: loại MFA, thông tin đăng ký, bộ xác minh/secret được bảo vệ.
-- `sessions`: tham chiếu phiên, trạng thái, hạn và metadata kỹ thuật cần thiết.
-- `auth_events`: đăng nhập, reset, đổi MFA, vô hiệu tài khoản.
-- Đăng nhập SSO qua một Identity Provider đã được tổ chức phê duyệt.
-- Kho báo cáo số lượt đăng nhập để theo dõi tính ổn định hệ thống.
+- `password_credentials`: verifier, algorithm/metadata, and status.
+- `mfa_credentials`: MFA type, enrollment info, protected verifier/secret.
+- `sessions`: session reference, status, expiry, and necessary technical metadata.
+- `auth_events`: logins, resets, MFA changes, account locks.
+- SSO login via an organization-approved Identity Provider.
+- A reporting store tracking login counts to monitor system stability.
 
-Nhóm sản phẩm đề xuất sao chép toàn bộ đối tượng tài khoản, danh sách credential và IP lịch sử vào data warehouse “để tiện phân tích”. Nhóm hỗ trợ muốn đọc lại mật khẩu hoặc mã MFA khi học viên bị khóa tài khoản.
+The product team proposes copying the entire account object, credential list, and historical IPs into the data warehouse "for convenient analysis." The support team wants to read back passwords or MFA codes when students lock themselves out.
 
-### 15.2. Phân loại và quyết định tối thiểu hóa
+### 15.2. Classification and Minimization Decisions
 
-| Đề xuất | Đánh giá | Phương án phù hợp hơn |
+| Proposal | Assessment | Better Approach |
 | --- | --- | --- |
-| Cho helpdesk xem mật khẩu cũ | Không cần và không nên có khả năng lấy plaintext | Quy trình reset/khôi phục có xác minh, không tiết lộ secret |
-| Gửi verifier và TOTP seed sang warehouse | Vượt mục đích báo cáo ổn định hệ thống | Chỉ tổng hợp số đăng nhập, lỗi và loại phương thức nếu cần |
-| Lưu IP chính xác của mọi phiên mãi mãi | Chưa có mục đích và retention cụ thể | Xác định tín hiệu chống lạm dụng cần thiết, cửa sổ và quyền |
-| Lưu private key passkey trên backend | Trái với mô hình xác thực dự kiến | Lưu public key/metadata cần thiết tại relying party |
-| Lưu toàn bộ claims IdP | Không chứng minh mọi claim đều cần | Chỉ giữ issuer, subject và thuộc tính nghiệp vụ thật sự cần |
-| Log header `Authorization` để debug | Tạo nguy cơ lộ bearer token | Log event ID, request ID, outcome và mã lỗi an toàn |
-| Dùng mật khẩu production trong test | Tạo đường lộ credential | Test identity và credential riêng, data synthetic |
-| Giữ token đã revoke trong backup không có kế hoạch restore | Có nguy cơ tái mở quyền | Hạn backup, đối chiếu trạng thái thu hồi sau restore |
+| Let helpdesk view old passwords | Unnecessary and systems should not be able to retrieve plaintext | Verified reset/recovery workflow without exposing secrets |
+| Send verifiers and TOTP seeds to warehouse | Exceeds system stability reporting purpose | Aggregate login counts, errors, and method types only if needed |
+| Store exact IPs of every session forever | Lacks specific purpose and retention | Define needed anti-abuse signals, window, and permissions |
+| Store passkey private keys on backend | Violates intended authentication model | Store only necessary public key/metadata at the relying party |
+| Store all IdP claims | Fails to justify necessity of all claims | Retain only issuer, subject, and genuinely needed business attributes |
+| Log `Authorization` header for debug | Creates bearer token exposure risk | Log event ID, request ID, outcome, and safe error codes |
+| Use production passwords in tests | Creates credential leak path | Separate test identities/credentials, synthetic data |
+| Keep revoked tokens in backups without restore plan | Risks re-enabling revoked access | Backup expiration, reconcile revocations post-restore |
 
-### 15.3. Thiết kế các luồng tách biệt
+### 15.3. Designing Isolated Flows
 
 ```mermaid
 flowchart LR
-    USER["Người học"]
+    USER["Learner"]
     AUTH["Identity service"]
     CRED[("Credential store")]
     SESS[("Session store")]
     AUDIT[("Auth audit")]
-    METRIC["Bộ tổng hợp metrics"]
+    METRIC["Metrics aggregator"]
     BI["Dashboard"]
-    IDP["IdP được tin cậy"]
-    USER -->|"mật khẩu/passkey proof/MFA theo phương thức"| AUTH
-    IDP -->|"token/claims cần xác minh"| AUTH
-    AUTH <-->|"verifier/metadata, không gửi password gốc"| CRED
-    AUTH -->|"phiên có giới hạn"| SESS
+    IDP["Trusted IdP"]
+    USER -->|"password/passkey proof/MFA per method"| AUTH
+    IDP -->|"tokens/claims for verification"| AUTH
+    AUTH <-->|"verifiers/metadata, no raw passwords"| CRED
+    AUTH -->|"scoped session"| SESS
     AUTH -->|"event type, outcome, request ID"| AUDIT
-    AUDIT -->|"thống kê đã giảm định danh"| METRIC
-    METRIC -->|"số đếm theo giờ/phương thức"| BI
+    AUDIT -->|"de-identified stats"| METRIC
+    METRIC -->|"hourly/method counts"| BI
 ```
 
-Điểm cần kiểm chứng khi triển khai: không có token/secret trong log; ACL trên credential store cho phép ít workload nhất; trạng thái credential được bảo vệ integrity; dashboard chỉ nhận dữ liệu phù hợp; luồng xóa và revoke cập nhật cả session, backup và hệ thống downstream.
+Points to verify at implementation: no tokens/secrets in logs; ACLs on the credential store restricted to minimal workloads; credential states protected for integrity; dashboards receive only appropriate data; deletion and revocation flows update sessions, backups, and downstream systems.
 
-### 15.4. Hai sự cố mô phỏng
+### 15.4. Two Simulated Incidents
 
-**Sự cố A — token xuất hiện trong error log.** Một exception handler ghi nguyên header HTTP. Khi một request lỗi, access token được đưa sang nền tảng APM của bên thứ ba.
+**Incident A — Token appears in error logs.** An exception handler logs raw HTTP headers. When a request fails, an access token is sent to a third-party APM platform.
 
-Biện pháp xử lý: nhận diện luồng log và đối tượng ảnh hưởng, giới hạn truy cập log, thu hồi token nếu cần và còn hiệu lực, cấu hình lọc header nhạy cảm trước nơi nhận, đánh giá retention/xóa ở log provider và cập nhật test chống tái diễn. Không kết luận đã khắc phục chỉ vì sửa code ghi log; các bản log đã phát sinh phải được xem xét.
+Response steps: identify the log stream and affected subjects, restrict log access, revoke tokens if needed and still active, configure sensitive header filtering upstream of the sink, evaluate retention/deletion at the log provider, and add regression tests. Do not declare the issue resolved solely by patching logging code; existing generated logs must be remediated.
 
-**Sự cố B — passkey cũ hoạt động trở lại sau restore.** Người học đã thu hồi một passkey nhưng snapshot cũ được phục hồi sau sự cố database. Hệ thống bỏ qua các sự kiện thu hồi sau thời điểm snapshot.
+**Incident B — Old passkey works again after restore.** A learner revoked a passkey, but an old snapshot was restored after a database outage. The system missed revocation events occurring after the snapshot timestamp.
 
-Biện pháp xử lý: chặn xác thực từ trạng thái chưa đối soát, áp lại các thay đổi/biện pháp thu hồi đáng tin cậy, xác minh credential còn hiệu lực, rà soát phiên đã tạo và thêm bài test restore. Đây là vấn đề **integrity của trạng thái xác thực**, không chỉ bảo mật backup.
+Response steps: block authentication against unreconciled state, reapply trusted revocation changes/events, verify active credentials, inspect issued sessions, and add restore tests. This is an **authentication state integrity** issue, not just backup confidentiality.
 
-### 15.5. Kế hoạch triển khai gợi ý
+### 15.5. Suggested Implementation Plan
 
-1. Kiểm kê mọi phương thức xác thực và tài sản liên quan, kể cả SSO provider, cache, log, backup, email/SMS provider.
-2. Gắn mục đích và owner cho từng trường; phân loại confidentiality và integrity.
-3. Kiểm tra input/output schema từng flow; bỏ bí mật khỏi payload không cần thiết.
-4. Cấu hình credential verification và session/token theo các thư viện/giao thức được tổ chức phê duyệt.
-5. Thiết lập kiểm soát đổi MFA, cấp/revoke credential, recovery và audit.
-6. Chọn các chỉ số an ninh cần cho giám sát; giới hạn độ hạt và retention.
-7. Kiểm thử lại các ca replay, token expiry, account takeover và restore.
-8. Lập quy trình đáp ứng yêu cầu xóa, tài khoản đóng và credential lộ.
+1. Inventory all authentication methods and related assets, including SSO providers, caches, logs, backups, and email/SMS providers.
+2. Assign purposes and owners per field; classify confidentiality and integrity.
+3. Review input/output schemas per flow; strip unnecessary secrets from payloads.
+4. Configure credential verification and sessions/tokens using organization-approved libraries/protocols.
+5. Establish controls for MFA changes, credential issuance/revocation, recovery, and auditing.
+6. Select necessary security monitoring metrics; restrict granularity and retention.
+7. Test replay, token expiry, account takeover, and restore cases.
+8. Document workflows for deletion requests, closed accounts, and exposed credentials.
 
-## 16. Các lỗi thiết kế thường gặp
+## 16. Common Design Pitfalls
 
-| Hiểu nhầm | Hậu quả | Cách hiểu đúng |
+| Misconception | Consequence | Correct Understanding |
 | --- | --- | --- |
-| “Password hash không phải bí mật nên công khai được.” | Có thể bị đoán offline, còn dữ liệu liên kết tài khoản | Bảo vệ verifier và dùng thuật toán hashing phù hợp |
-| “Hash SHA-256 đơn thuần đủ lưu password.” | Hash nhanh không được thiết kế để chống đoán mật khẩu | Dùng password hashing chuyên dụng có salt và cost |
-| “Mật khẩu mã hóa có thể giải mã để gửi cho user là tiện nhất.” | Ứng dụng nắm plaintext có thể bị lộ | Dùng verifier một chiều và reset qua quy trình |
-| “MFA nào cũng chống phishing như nhau.” | Một số kênh có thể bị chiếm, mã bị lừa nhập | Đánh giá độ mạnh theo giao thức và bối cảnh |
-| “Passkey có vân tay nên server phải lưu mẫu vân tay.” | Thu dữ liệu sinh trắc dư thừa và tăng rủi ro | Relying party thường chỉ cần public-key credential và bằng chứng giao thức |
-| “Public key không bí mật nên ai cũng được sửa.” | Credential liên kết sai có thể mở quyền trái phép | Bảo vệ integrity và quyền ghi credential store |
-| “JWT đã ký là payload được mã hóa.” | Claims có thể bị đọc từ token | Không đưa dữ liệu nhạy cảm không cần vào claims |
-| “Decode được JWT nghĩa là xác thực thành công.” | Có thể chấp nhận token giả/sai audience | Phải xác minh chữ ký và điều kiện giao thức |
-| “Logout tự thu hồi mọi access token.” | Một số token có thể còn hợp lệ đến hạn | Thiết kế revocation/session semantics rõ |
-| “Đổi mật khẩu không liên quan tới phiên hiện có.” | Phiên bị chiếm có thể tiếp tục hoạt động | Đánh giá vô hiệu phiên/token theo policy |
-| “Để tiện debug cứ log toàn bộ login request.” | Rò rỉ password, OTP, token, secret | Log metadata an toàn, lọc ở mọi tầng |
-| “Lưu fingerprint thiết bị vô thời hạn giúp an toàn.” | Theo dõi quá mức và tăng dữ liệu cá nhân | Chỉ thu tín hiệu có căn cứ, giữ theo thời hạn |
-| “Khôi phục DB cũ là đủ lấy lại auth.” | Credential đã thu hồi có thể hoạt động trở lại | Đối chiếu sự kiện thay đổi/revoke sau snapshot |
-| “Dùng token thật trong test giúp đáng tin hơn.” | Tạo đường truy cập từ test vào production | Tách hoàn toàn dữ liệu xác thực và môi trường |
+| "Password hashes aren't secrets, so they can be public." | Vulnerable to offline guessing; still contains account linkage | Protect verifiers and use proper password hashing |
+| "Plain SHA-256 is enough to store passwords." | Fast hashes are not designed to resist password guessing | Use dedicated password hashing with salt and cost factor |
+| "Encrypting passwords so we can decrypt and send them to users is most convenient." | Application holds recoverable plaintext vulnerable to leakage | Use one-way verifiers and verified reset flows |
+| "All MFA protects equally against phishing." | Some channels can be hijacked or codes phished | Assess strength by protocol and context |
+| "Passkeys use fingerprints, so the server must store fingerprint templates." | Collects excessive biometric data and raises risk | Relying parties typically need only public-key credentials and protocol proofs |
+| "Public keys aren't secret, so anyone can update them." | Maliciously bound credentials can grant unauthorized access | Protect integrity and write access to credential stores |
+| "Signed JWT means the payload is encrypted." | Claims can be read directly from the token | Keep unnecessary sensitive data out of claims |
+| "Decoding a JWT means authentication succeeded." | May accept forged tokens or wrong audiences | Verify signatures and protocol conditions |
+| "Logout automatically revokes every access token." | Self-contained tokens may stay valid until expiry | Design clear revocation/session semantics |
+| "Changing a password doesn't affect existing sessions." | Compromised sessions can remain active | Evaluate invalidating sessions/tokens per policy |
+| "To debug easily, just log the whole login request." | Leaks passwords, OTPs, tokens, and secrets | Log safe metadata; filter at every layer |
+| "Storing device fingerprints indefinitely makes things safer." | Over-tracking and unnecessary personal data accumulation | Collect only justified signals; retain within limits |
+| "Restoring an old DB is enough to restore auth." | Revoked credentials can become active again | Reconcile change/revocation events after the snapshot |
+| "Using real tokens in tests makes them more realistic." | Creates an access path from test into production | Fully isolate authentication data and environments |
 
-## 17. Bài tập tự thực hành
+## 17. Self-Practice Exercise
 
-Một doanh nghiệp triển khai cổng học nội bộ cho nhân viên và đối tác. Nhân viên đăng nhập qua SSO; đối tác dùng email và mật khẩu, có TOTP tùy lựa chọn chính sách. Khi đăng nhập thành công hệ thống cấp phiên trình duyệt và access token cho một số API. Dịch vụ hỗ trợ muốn có báo cáo lỗi đăng nhập theo ngày và nhóm người dùng.
+An enterprise deploys an internal learning portal for employees and partners. Employees sign in via SSO; partners use email and password, with TOTP depending on policy options. Upon login, the system issues a browser session and access tokens for several APIs. Support wants a daily login error report broken down by user group.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Liệt kê tối thiểu 12 loại dữ liệu liên quan tới xác thực và tách chúng thành secret, verifier, credential metadata, session/token, identity claim và audit.
-2. Nêu đối tượng nào thực sự cần lưu password verifier và vì sao nhân viên dùng SSO không nhất thiết cần password nội bộ.
-3. Đánh giá tác động confidentiality và integrity riêng cho: TOTP seed, refresh token, public key passkey, `mfa_enabled` và sự kiện reset.
-4. Vẽ data flow từ browser/IdP đến auth service, credential store, session store, API và audit.
-5. Xác định dữ liệu tối thiểu cho dashboard lỗi đăng nhập, tránh copy token, verifier và email từng người.
-6. Xây dựng chính sách ngắn gọn cho việc bật/tắt MFA, đổi phương thức phục hồi và khóa phiên sau sự cố.
-7. Thiết kế ca test cho token sai audience, OTP dùng lại, replay sự kiện, revoke credential và restore snapshot cũ.
-8. Cho biết sẽ xử lý như thế nào nếu phát hiện token production xuất hiện trong log APM và môi trường test.
-9. Đề xuất các retention trigger khác nhau cho reset token, session, security audit và credential đã bị thu hồi.
-10. Nêu các dữ liệu **không nên thu** dù hệ thống kỹ thuật có khả năng lấy được.
+1. List at least 12 authentication-related data types and group them into secrets, verifiers, credential metadata, sessions/tokens, identity claims, and audits.
+2. Identify who genuinely needs stored password verifiers and why SSO employees do not necessarily need local passwords.
+3. Assess confidentiality and integrity impact separately for: TOTP seed, refresh token, passkey public key, `mfa_enabled`, and reset events.
+4. Draw a data flow from browser/IdP to auth service, credential store, session store, API, and audit.
+5. Define minimal data for the login failure dashboard without copying tokens, verifiers, or individual emails.
+6. Draft a concise policy for enabling/disabling MFA, changing recovery methods, and locking sessions after incidents.
+7. Design test cases for wrong-audience tokens, OTP reuse, event replay, credential revocation, and old snapshot restore.
+8. Describe how to respond if production tokens are found in APM logs and test environments.
+9. Propose distinct retention triggers for reset tokens, sessions, security audits, and revoked credentials.
+10. List data that **should not be collected** even when the system is technically capable of capturing it.
 
-**Gợi ý đối chiếu:** dữ liệu để **quyết định đăng nhập** khác dữ liệu cần cho **báo cáo hoạt động auth**. Dashboard thường cần số đếm, phương thức và trạng thái theo kỳ; không cần token, seed hoặc verifier. Public key không phải bí mật tương tự private key nhưng phải được bảo vệ integrity. Khi một phương thức bị hủy, cần xem xét cả session/token, cache, backup và trạng thái downstream, không chỉ xóa một hàng credential.
+**Reference guidance:** data for **making login decisions** differs from data needed for **auth activity reporting**. Dashboards typically need counts, methods, and statuses by period—not tokens, seeds, or verifiers. Public keys are not secrets like private keys, yet require integrity protection. When revoking a method, inspect sessions/tokens, caches, backups, and downstream states rather than deleting a single credential row.
 
-### Checklist kiểm kê và bảo vệ Authentication data
+### Authentication Data Inventory and Protection Checklist
 
-- [ ] Đã phân biệt identity, authentication, authorization và security audit.
-- [ ] Đã kiểm kê mọi phương thức đăng nhập, MFA, recovery, SSO, API key và workload credential.
-- [ ] Mỗi trường có owner, mục đích, nguồn, đích, mức nhạy cảm và thời hạn phù hợp.
-- [ ] Mật khẩu gốc, OTP, recovery code, private key và token không được log hoặc đưa vào analytics.
-- [ ] Password verifier dùng cơ chế chuyên dụng, không lưu plaintext hoặc hash nhanh không phù hợp.
-- [ ] Public key và trạng thái credential có bảo vệ integrity và quyền ghi tối thiểu.
-- [ ] OTP/reset token có expiry, chống replay và quy tắc dùng lại phù hợp.
-- [ ] MFA enrollment/disable/recovery có xác minh và audit cho thao tác nhạy cảm.
-- [ ] Token/session giới hạn audience, scope, expiry và có cơ chế revoke theo kiến trúc.
-- [ ] API kiểm tra authorization riêng, không suy ra quyền chỉ từ đăng nhập thành công.
-- [ ] Claims từ IdP được kiểm tra và chỉ giữ những trường cần cho chức năng.
-- [ ] Risk signals được thu và lưu có mục đích, không theo dõi quá mức.
-- [ ] Log, APM, gateway, queue, backup và file export đã được rà soát đường rò bí mật.
-- [ ] Test/dev dùng credential riêng, không sao chép verifier/secret sản xuất tùy tiện.
-- [ ] Có quy trình ứng phó lộ credential, rotation, thu hồi phiên và kiểm tra backup/restore.
-- [ ] Đã kiểm tra xóa tài khoản, hết retention và ngoại lệ lưu giữ có thẩm quyền.
+- [ ] Distinguished identity, authentication, authorization, and security audit data.
+- [ ] Inventoried all login methods, MFA, recovery, SSO, API keys, and workload credentials.
+- [ ] Assigned owner, purpose, source, destination, sensitivity level, and retention per field.
+- [ ] Excluded raw passwords, OTPs, recovery codes, private keys, and tokens from logs and analytics.
+- [ ] Password verifiers use dedicated hashing; no plaintext or unsuitable fast hashes stored.
+- [ ] Public keys and credential states have integrity protection and least-privilege write access.
+- [ ] OTPs/reset tokens have expiration, replay protection, and single-use enforcement.
+- [ ] MFA enrollment/disable/recovery requires verification and audits sensitive actions.
+- [ ] Tokens/sessions enforce audience, scope, expiry, and architecture-appropriate revocation.
+- [ ] APIs perform separate authorization checks instead of inferring rights from login alone.
+- [ ] IdP claims are validated and only feature-necessary fields are retained.
+- [ ] Risk signals are collected and stored purposefully without excessive tracking.
+- [ ] Logs, APM, gateways, queues, backups, and exports reviewed for secret leakage paths.
+- [ ] Test/dev use dedicated credentials; no arbitrary copying of production verifiers/secrets.
+- [ ] Incident procedures exist for exposed credentials, rotation, session revocation, and backup/restore checks.
+- [ ] Account deletion, retention expiration, and authorized retention exceptions are verified.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Authentication data không phải một nhóm đồng nhất.** Mật khẩu, verifier, public key, MFA secret, bearer token, session, dữ liệu federation và audit khác nhau về cách sử dụng, nhu cầu bí mật, rủi ro bị sửa và thời hạn tồn tại. Một thiết kế an toàn phải bảo vệ **bí mật cần giữ**, **tính toàn vẹn của credential và trạng thái xác thực**, đồng thời tránh thu thập hoặc chia sẻ dữ liệu không liên quan.
+**Authentication data is not a uniform category.** Passwords, verifiers, public keys, MFA secrets, bearer tokens, sessions, federation data, and audits differ in usage, secrecy needs, modification risks, and lifespans. A secure design must protect **secrets that must stay confidential**, **integrity of credentials and authentication states**, and avoid collecting or sharing unrelated data.
 
-Trong `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, hãy đi theo chuỗi: **kiểm kê credential và luồng xác thực → phân loại theo confidentiality/integrity → xác định mục đích và dữ liệu tối thiểu → giảm secret phải lưu/nhận → giới hạn chia sẻ và log → quản lý session/revocation → retention, xóa và kiểm tra backup/test**. Nếu một trường không cần cho quyết định xác thực, vận hành an ninh hoặc nghĩa vụ cụ thể, hãy đánh giá loại bỏ hoặc xử lý ít chi tiết hơn.
+In `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, follow the chain: **inventory credentials and auth flows -> classify by confidentiality/integrity -> define purpose and minimal data -> reduce secrets stored/received -> limit sharing and logging -> manage sessions/revocation -> enforce retention, deletion, and backup/test verification**. If a field is unnecessary for authentication decisions, security operations, or specific obligations, evaluate removing it or processing it with less detail.
 
-**Tài liệu tham khảo định hướng:** NIST SP 800-63 về định danh và xác thực số; OWASP Authentication Cheat Sheet, Password Storage Cheat Sheet, Session Management Cheat Sheet và Logging Cheat Sheet; các đặc tả WebAuthn, OAuth 2.0/OIDC cho phương thức tương ứng; NIST Privacy Framework cho quản trị rủi ro dữ liệu cá nhân. Các ví dụ, nhãn và mã trong bài nhằm phục vụ học tập; khi triển khai phải kiểm tra phiên bản chuẩn, hướng dẫn an ninh và chính sách áp dụng cho hệ thống thực tế.
+**Directional references:** NIST SP 800-63 on digital identity and authentication; OWASP Authentication Cheat Sheet, Password Storage Cheat Sheet, Session Management Cheat Sheet, and Logging Cheat Sheet; WebAuthn and OAuth 2.0/OIDC specifications for respective methods; NIST Privacy Framework for personal data risk governance. Examples, labels, and code in this lesson are for educational purposes; real implementations must verify applicable standard versions, security guidance, and organizational policies.

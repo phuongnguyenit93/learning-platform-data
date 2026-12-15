@@ -1,67 +1,67 @@
-# Trạng thái tài khoản bị tạm đình chỉ
+# Suspended Account State
 
-## 1. Suspended account state nghĩa là gì?
+## 1. What Does Suspended Account State Mean?
 
-**Suspended — tạm đình chỉ — là trạng thái mà quyền sử dụng tài khoản bị hạn chế bởi một quyết định còn hiệu lực của hệ thống hoặc người có thẩm quyền.** Người dùng có thể vẫn nhớ mật khẩu, sở hữu passkey và chứng minh được quyền kiểm soát tài khoản, nhưng chưa được phép sử dụng tài khoản như bình thường.
+**Suspended is a state in which the right to use an account is restricted by an active decision of the system or an authorized party.** The user may still remember their password, possess their passkey, and prove control of the account, yet still not be allowed to use the account normally.
 
-Điểm cốt lõi là tách hai câu hỏi:
+The core point is separating two questions:
 
-1. Người yêu cầu có đủ bằng chứng để được coi là bên có quyền kiểm soát tài khoản không?
-2. Tài khoản hiện có được phép thực hiện hành động đang yêu cầu không?
+1. Does the requester have enough evidence to be treated as having control of the account?
+2. Is the account currently permitted to perform the requested action?
 
-Xác thực hoặc khôi phục thành công có thể trả lời câu hỏi thứ nhất trong phạm vi của quy trình. Nó không tự xóa quyết định đình chỉ để trả lời câu hỏi thứ hai.
+Successful authentication or recovery can answer the first question within the flow's scope. It does not automatically erase the suspension decision to answer the second question.
 
-Ví dụ, tài khoản bị tạm đình chỉ do nghi bị chiếm đoạt. Chủ tài khoản nhận mã dự phòng và đặt mật khẩu mới thành công. Hệ thống vẫn có thể cần hoàn tất xử lý yếu tố bị lộ, phiên cũ hoặc một bước xét duyệt trước khi cho truy cập đầy đủ. Nếu đồng thời có một quyết định đình chỉ khác do quản trị tổ chức, việc xử lý sự cố bảo mật không tự gỡ quyết định đó.
+For example, an account is suspended due to suspected compromise. The account owner receives a backup code and successfully sets a new password. The system may still need to finish handling compromised factors, old sessions, or a review step before allowing full access. If another suspension decision by an organization administrator exists at the same time, resolving the security incident does not automatically lift that decision.
 
-Bài học thuộc chương **Account State Model**, trong phạm vi thiết kế khôi phục tài khoản khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Trọng tâm là mô hình hóa `SUSPENDED` sao cho khôi phục giúp người dùng hợp lệ lấy lại khả năng xác thực mà vẫn giữ đúng các hạn chế đang có hiệu lực.
+This lesson belongs to the **Account State Model** chapter, within the scope of designing account recovery when a user loses a password, MFA, passkey, or authentication device. The focus is modeling `SUSPENDED` so recovery helps legitimate users regain authentication capability while still upholding active restrictions.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Phân biệt đình chỉ tài khoản với khóa đăng nhập, mất yếu tố xác thực và hết hạn phiên.
-- Xác định thao tác nào bị chặn, thao tác nào có thể được phép trong lúc đình chỉ.
-- Tách trạng thái tài khoản khỏi trạng thái yêu cầu khôi phục và thông tin xác thực.
-- Mô tả điều kiện vào, điều kiện ra và thẩm quyền gỡ đình chỉ.
-- Giải thích vì sao đổi mật khẩu hoặc thu hồi phiên riêng lẻ chưa đủ để thực thi trạng thái này.
+- Distinguish account suspension from login locks, lost authentication factors, and session expiration.
+- Identify which operations are blocked and which may be permitted during suspension.
+- Separate account state from recovery request state and credential state.
+- Describe entry conditions, exit conditions, and authority to lift a suspension.
+- Explain why password changes or session revocation alone are not enough to enforce this state.
 
-## 2. Phân biệt với các trạng thái dễ nhầm
+## 2. Distinguishing from Commonly Confused States
 
-Tên trạng thái có thể khác giữa các sản phẩm. Vì vậy, cần định nghĩa hành vi thay vì chỉ chọn một từ trong enum.
+State names may differ across products. Therefore, define behaviors rather than merely picking a word from an enum.
 
-| Tình huống hoặc trạng thái | Ý nghĩa thường gặp | Quan hệ với khôi phục tài khoản |
+| Situation or state | Common meaning | Relationship to account recovery |
 | --- | --- | --- |
-| Không nhớ mật khẩu | Người dùng thiếu một thông tin xác thực có thể sử dụng | Có thể cần đặt lại mật khẩu; tài khoản chưa chắc bị đình chỉ |
-| Mất MFA hoặc thiết bị | Người dùng không hoàn tất được phương thức xác thực thông thường | Có thể cần thay yếu tố; không tự làm tài khoản bị đình chỉ |
-| Login locked hoặc rate limited | Một đường đăng nhập bị khóa hoặc giới hạn do thử sai hay tín hiệu lạm dụng | Có điều kiện mở khóa riêng; không nhất thiết thay đổi trạng thái toàn tài khoản |
-| Suspended | Có một quyết định hạn chế sử dụng tài khoản còn hiệu lực | Khôi phục phải tôn trọng quyết định này và không tự mở lại quyền |
-| Disabled hoặc deactivated | Tài khoản bị vô hiệu hóa theo mô hình quản trị hoặc lựa chọn người dùng | Cần quy tắc kích hoạt lại riêng; không suy ra từ tên gọi rằng giống `SUSPENDED` |
-| Deleted | Tài khoản đã đi vào trạng thái xóa theo vòng đời dữ liệu | Quyền khôi phục thông tin xác thực không được tự làm sống lại tài khoản |
-| Session expired | Một phiên hết hiệu lực | Có thể chỉ cần đăng nhập lại nếu tài khoản và các điều kiện khác cho phép |
-| Recovery pending | Một yêu cầu khôi phục đang được xử lý | Là trạng thái của yêu cầu; không mặc nhiên là trạng thái đình chỉ của tài khoản |
+| Forgotten password | User lacks a usable credential | May need a password reset; account is not necessarily suspended |
+| Lost MFA or device | User cannot complete normal authentication method | May need factor replacement; does not automatically make the account suspended |
+| Login locked or rate limited | A login path is locked or throttled due to failed attempts or abuse signals | Has its own unlock conditions; does not necessarily change whole-account state |
+| Suspended | An active decision restricts account usage | Recovery must respect this decision and not automatically reopen access |
+| Disabled or deactivated | Account disabled under an administrative model or user choice | Requires separate reactivation rules; do not infer from the name that it matches `SUSPENDED` |
+| Deleted | Account has entered deletion under the data lifecycle | Credential recovery rights must not automatically revive the account |
+| Session expired | A session is no longer valid | May only need re-login if the account and other conditions permit |
+| Recovery pending | A recovery request is being processed | Is a request state; does not implicitly represent an account suspension state |
 
-Chữ “tạm” không có nghĩa mọi đình chỉ đều có thời hạn cố định hoặc tự hết sau một khoảng thời gian. Một quyết định có thể kéo dài đến khi đủ điều kiện xem xét. Nếu sản phẩm hỗ trợ tự hết hạn, thời điểm và điều kiện áp dụng phải được mô tả rõ.
+The word "suspended" ("tạm đình chỉ") does not mean every suspension has a fixed duration or automatically ends after some time. A decision can persist until review conditions are met. If a product supports auto-expiration, the timing and applicable conditions must be clearly specified.
 
-Ngược lại, không nên dùng `SUSPENDED` như một tên chung cho mọi lỗi không đăng nhập được. Làm vậy khiến nhóm phát triển không biết người dùng cần lấy lại mật khẩu, chờ giới hạn tần suất hay giải quyết một quyết định quản trị.
+Conversely, do not use `SUSPENDED` as a catch-all name for every sign-in failure. Doing so leaves engineering teams unable to tell whether the user needs to recover a password, wait out a rate limit, or resolve an administrative decision.
 
-## 3. Tách những trục trạng thái khác nhau
+## 3. Separating Distinct State Axes
 
-### 3.1. Bốn đối tượng cần phân biệt
+### 3.1. Four Objects to Distinguish
 
-Một tài khoản bị đình chỉ vẫn có thể có mật khẩu hợp lệ và một yêu cầu khôi phục đang chờ. Các trạng thái này cùng tồn tại vì chúng mô tả những đối tượng khác nhau.
+A suspended account can still have a valid password and a pending recovery request. These states coexist because they describe different objects.
 
-| Đối tượng | Trạng thái minh họa | Câu hỏi được trả lời |
+| Object | Illustrative states | Question answered |
 | --- | --- | --- |
-| Tài khoản và chính sách truy cập | Bình thường, bị đình chỉ, bị vô hiệu hóa, đã xóa | Tài khoản được sử dụng trong phạm vi nào? |
-| Thông tin xác thực | Còn hiệu lực, bị thu hồi, cần thay thế | Có được chấp nhận để xác thực không? |
-| Yêu cầu khôi phục | Đã tạo, đang xác minh, được cho phép, hoàn tất, hết hạn | Quy trình khôi phục đã đến đâu và được thực hiện thao tác nào? |
-| Phiên hoặc token truy cập | Hợp lệ theo cơ chế, bị hạn chế, bị thu hồi, hết hạn | Quyền truy cập đã cấp còn được sử dụng thế nào? |
+| Account and access policy | Normal, suspended, disabled, deleted | Within what scope is the account allowed to be used? |
+| Credentials | Valid, revoked, needs replacement | Is it accepted for authentication? |
+| Recovery request | Created, verifying, authorized, completed, expired | Where is the recovery workflow and what actions are permitted? |
+| Session or access token | Mechanism-valid, restricted, revoked, expired | How can already-granted access still be used? |
 
-`recovery_request.status = COMPLETED` không kéo theo `account.state = ACTIVE`. Hai thay đổi chỉ được liên kết nếu một chính sách riêng cho phép, với điều kiện được kiểm tra rõ ràng.
+`recovery_request.status = COMPLETED` does not imply `account.state = ACTIVE`. Two changes may be linked only if a separate policy allows it, with explicitly checked conditions.
 
-### 3.2. Một tài khoản có thể chịu nhiều quyết định hạn chế
+### 3.2. An Account Can Be Subject to Multiple Restrictive Decisions
 
-Một cờ `suspended = true` có thể cho biết cần chặn truy cập, nhưng không giải thích ai được phép bỏ chặn và vì sao. Khi có nhiều lý do, thao tác đặt cờ thành `false` dễ xóa nhầm hạn chế của bên khác.
+A `suspended = true` flag can indicate access should be blocked, but cannot explain who is permitted to unblock it and why. When multiple reasons exist, setting the flag to `false` can easily delete another party's restriction by mistake.
 
-Một cách mô hình hóa là giữ các **hold — quyết định hạn chế** còn hiệu lực và suy ra trạng thái truy cập từ chúng:
+One modeling approach is retaining active **holds** (restrictive decisions) and deriving effective access state from them:
 
 ```text
 account_id: A-EXAMPLE-73
@@ -77,288 +77,288 @@ active_holds:
     owner: ORGANIZATION_ADMIN
 ```
 
-Đây là mô hình khái niệm, không phải cấu trúc bắt buộc. `ENABLED` mô tả vòng đời nền của tài khoản; `SUSPENDED` là trạng thái truy cập hiệu lực do các hạn chế đang tồn tại. Nếu chọn một cột trạng thái duy nhất, hệ thống vẫn cần lưu đủ lý do và thẩm quyền để tránh gỡ nhầm.
+This is a conceptual model, not a mandatory structure. `ENABLED` describes the account's baseline lifecycle; `SUSPENDED` is the effective access state caused by existing holds. If a single status column is chosen, the system still needs to store enough reason and authority metadata to avoid accidental removal.
 
-Trong ví dụ, nhóm bảo mật xử lý xong sự cố chỉ được giải phóng hạn chế thuộc thẩm quyền của mình. Hạn chế của quản trị tổ chức còn hiệu lực thì tài khoản vẫn chưa trở lại sử dụng bình thường.
+In the example, once the security team finishes handling the incident, it may release only the hold within its authority. While the organization admin's hold remains active, the account still does not return to normal usage.
 
-## 4. Lý do đình chỉ và phạm vi hạn chế
+## 4. Suspension Reasons and Restriction Scope
 
-### 4.1. Lý do là đầu vào cho chính sách
+### 4.1. Reason Is Input to Policy
 
-Các lý do minh họa có thể gồm nghi chiếm đoạt tài khoản, phát hiện hành vi lạm dụng, yêu cầu quản trị tổ chức hoặc chờ một bước xem xét. Mỗi dịch vụ cần định nghĩa lý do phù hợp với mô hình của mình.
+Illustrative reasons may include suspected account takeover, detected abuse, organization admin request, or awaiting a review step. Each service must define reasons appropriate to its model.
 
-Lý do không chỉ dùng để hiển thị thông báo. Nó ảnh hưởng đến:
+A reason is not only for displaying messages. It affects:
 
-- Thao tác nào còn được phép trong khi đình chỉ.
-- Bằng chứng nào cần để thực hiện khôi phục.
-- Kênh liên hệ nào còn đáng tin nếu có dấu hiệu xâm nhập.
-- Ai được phép xét duyệt hoặc gỡ hạn chế.
-- Điều kiện xử lý phiên, yếu tố cũ và quyền sau đó.
+- Which operations remain allowed during suspension.
+- What evidence is needed to perform recovery.
+- Which contact channels remain trustworthy if there are indicators of compromise.
+- Who is allowed to review or lift the restriction.
+- Conditions for handling sessions, old factors, and subsequent permissions.
 
-Không nên trả toàn bộ mã rủi ro, tín hiệu phát hiện hoặc ghi chú điều tra cho người chưa xác thực. Giao diện cần cung cấp hướng xử lý phù hợp mà không tiết lộ dữ liệu tài khoản hoặc cách né kiểm soát.
+Do not return full risk codes, detection signals, or investigation notes to unauthenticated parties. The UI must provide appropriate guidance without leaking account data or ways to evade controls.
 
-### 4.2. Ma trận hành động cho một chính sách minh họa
+### 4.2. Action Matrix for an Illustrative Policy
 
-Ví dụ sau giả định đình chỉ chặn sử dụng nghiệp vụ bình thường, nhưng dịch vụ vẫn có một đường hỗ trợ và khôi phục giới hạn. Đây không phải cấu hình mặc định cho mọi sản phẩm.
+The following example assumes suspension blocks ordinary business usage, while the service still offers a limited support and recovery path. This is not the default configuration for every product.
 
-| Hành động | Khi tài khoản bị đình chỉ | Điều kiện cần làm rõ |
+| Action | When the account is suspended | Conditions to clarify |
 | --- | --- | --- |
-| Dùng phiên thường để đọc hoặc sửa dữ liệu nghiệp vụ | Bị chặn theo chính sách đình chỉ của ví dụ | Kiểm tra ở nơi phục vụ tài nguyên, không chỉ tại màn hình đăng nhập |
-| Xin một phiên truy cập đầy đủ mới | Không được cấp | Mật khẩu hoặc passkey đúng chưa đủ để vượt trạng thái tài khoản |
-| Gửi yêu cầu khôi phục | Có thể được tiếp nhận theo chính sách | Phản hồi tránh dò tài khoản; tiếp nhận chưa phải cho phép thay đổi |
-| Xác minh bằng chứng cho khôi phục | Có thể cho phép trong phạm vi giới hạn | Không tự tạo phiên thường hoặc gỡ các hạn chế |
-| Đặt mật khẩu mới | Có thể cho phép nếu chính sách của các hạn chế cho phép | Đổi thông tin xác thực, giữ nguyên các quyết định đình chỉ |
-| Thay MFA hoặc đăng ký passkey mới | Không mặc nhiên được phép | Cần quyền riêng cho đúng thao tác và bằng chứng tương ứng |
-| Đổi email khôi phục | Thao tác nhạy cảm, không tự được cấp theo quyền đổi mật khẩu | Cần xét khả năng kênh cũ bị chiếm và quyền gắn kênh mới |
-| Xem thông báo trạng thái hoặc gửi đề nghị xem xét | Có thể qua đường hạn chế | Chỉ tiết lộ thông tin mà chủ thể hiện tại được phép biết |
-| Tạo khóa API hoặc cấp quyền quản trị | Bị chặn trong ví dụ | Đường khôi phục không được trở thành cách tăng quyền |
-| Gỡ đình chỉ | Chỉ người hoặc cơ chế có thẩm quyền | Cần điều kiện và dấu vết quyết định riêng |
+| Use normal session to read or edit business data | Blocked per the example's suspension policy | Enforce where resources are served, not only on the login screen |
+| Request a new full access session | Not granted | Correct password or passkey is insufficient to override account state |
+| Submit a recovery request | May be accepted per policy | Response avoids account enumeration; acceptance is not permission to make changes |
+| Verify evidence for recovery | May be permitted within a limited scope | Does not automatically create normal sessions or lift restrictions |
+| Set a new password | May be permitted if the holds' policies allow | Changes the credential while preserving suspension decisions |
+| Replace MFA or enroll a new passkey | Not implicitly permitted | Requires separate permission for the exact operation and matching evidence |
+| Change recovery email | Sensitive operation, not automatically granted by password-change permission | Must consider compromise of old channel and permission to attach a new one |
+| View status notice or submit review appeal | Possible via a restricted path | Disclose only information the current actor is permitted to see |
+| Create API keys or grant admin permissions | Blocked in the example | Recovery paths must not become privilege escalation paths |
+| Lift suspension | Only authorized persons or mechanisms | Requires separate conditions and decision audit trail |
 
-Một sản phẩm có thể cho tài khoản bị đình chỉ truy cập một số dữ liệu ở chế độ chỉ đọc. Khi đó, phải chỉ rõ tài nguyên và hành động được phép. Từ “chỉ đọc” không tự bảo đảm an toàn nếu API xuất dữ liệu nhạy cảm vẫn mở rộng hơn dự định.
+A product may allow suspended accounts read-only access to certain data. In that case, the permitted resources and actions must be specified. The phrase "read-only" does not guarantee safety if an API exporting sensitive data remains broader than intended.
 
-## 5. Khi nào tài khoản đi vào trạng thái đình chỉ?
+## 5. When Does an Account Enter the Suspended State?
 
-### 5.1. Quyết định vào trạng thái phải có căn cứ và thẩm quyền
+### 5.1. Entry Decisions Must Have Basis and Authority
 
-Đình chỉ có thể được áp dụng bởi một cơ chế phát hiện đáp ứng điều kiện chính sách hoặc bởi một chủ thể quản trị có quyền. Bản ghi quyết định cần đủ để biết tài khoản nào bị tác động, lý do, phạm vi, bên ra quyết định và thời điểm.
+Suspension may be applied by a detection mechanism meeting policy criteria or by an authorized administrative actor. The decision record must be sufficient to know which account was affected, the reason, scope, decision maker, and timestamp.
 
-Nếu có thời điểm xem xét hoặc hết hạn, chúng cần được lưu và diễn giải nhất quán. Thời điểm “cần xem xét lại” khác với thời điểm “tự động bỏ hạn chế”. Không nên dùng cùng một trường rồi để các thành phần hiểu khác nhau.
+If a review or expiration timestamp exists, it must be stored and interpreted consistently. A "review-by" timestamp differs from an "auto-remove restriction" timestamp. Do not use the same field and leave different components to interpret it differently.
 
-### 5.2. Yêu cầu khôi phục không tự là căn cứ đình chỉ
+### 5.2. A Recovery Request Is Not by Itself Grounds for Suspension
 
-Người chưa xác thực có thể biết định danh và khởi tạo yêu cầu khôi phục cho tài khoản của người khác. Nếu mỗi yêu cầu tự đình chỉ tài khoản hoặc thu hồi toàn bộ phiên, kẻ tấn công có thể gây mất truy cập cho nạn nhân mà không có bằng chứng sở hữu.
+Unauthenticated parties may know an identifier and initiate a recovery request for someone else's account. If every request automatically suspended the account or revoked all sessions, an attacker could cause loss of access for victims without proof of ownership.
 
-Tín hiệu lạm dụng có thể dẫn tới giới hạn tần suất, kiểm tra bổ sung hoặc một quyết định bảo vệ theo chính sách. Tuy nhiên, cần phân biệt việc tiếp nhận yêu cầu với căn cứ đủ để hạn chế tài khoản. Không được mặc định rằng người bắt đầu khôi phục có quyền điều khiển trạng thái của tài khoản đích.
+Abuse signals can trigger rate limits, additional checks, or a protective decision under policy. However, accepting a request must be distinguished from having sufficient grounds to restrict the account. Never assume the party starting recovery has authority to control the target account's state.
 
-### 5.3. Đình chỉ có hiệu lực với quyền đã cấp
+### 5.3. Suspension Takes Effect on Already-Granted Access
 
-Thay một trường dữ liệu chưa đủ nếu các API tiếp tục chấp nhận phiên đã phát hành mà không kiểm tra hạn chế hiện tại. Cần xác định cách thực thi với phiên trình duyệt, ứng dụng di động, token dài hạn và các đường truy cập khác trong phạm vi tài khoản.
+Changing a database field is not enough if APIs continue accepting issued sessions without checking current restrictions. You must specify how enforcement applies to browser sessions, mobile apps, long-lived tokens, and other access paths within the account's scope.
 
-Nếu có độ trễ truyền trạng thái, đặc tả phải nêu rõ giới hạn đó. Không tuyên bố tài khoản đã bị chặn ở mọi nơi ngay lập tức khi các dịch vụ vẫn có thể dùng dữ liệu trạng thái cũ.
+If state propagation has latency, the specification must explicitly state that limit. Do not claim the account is blocked everywhere immediately while services can still act on stale state data.
 
-## 6. Luồng khôi phục trong lúc tài khoản bị đình chỉ
+## 6. Recovery Flows While the Account Is Suspended
 
-### 6.1. Mục tiêu: khôi phục đúng khả năng, giữ đúng hạn chế
+### 6.1. Goal: Recover the Right Capability, Preserve the Right Restrictions
 
-Giả sử chính sách cho phép tài khoản đang bị đình chỉ đặt lại mật khẩu để giảm nguy cơ từ mật khẩu bị lộ. Kết quả đúng là mật khẩu được thay, token khôi phục được xử lý và các chính sách phiên tương ứng được áp dụng. Không có bước ngầm chuyển tài khoản về hoạt động bình thường.
+Suppose policy permits a suspended account to reset its password to mitigate risk from an exposed password. The right outcome is that the password is changed, the recovery token is consumed, and corresponding session policies are applied. There is no implicit step transitioning the account back to normal operation.
 
 ```mermaid
 flowchart TD
-    A[Tài khoản đang bị đình chỉ] --> R[Tiếp nhận yêu cầu khôi phục]
-    R --> P{Chính sách cho phép thao tác này?}
-    P -->|Không| N[Từ chối hoặc chuyển xử lý phù hợp]
-    P -->|Có| V[Kiểm tra bằng chứng và rủi ro]
-    V --> D{Đủ điều kiện?}
-    D -->|Chưa đủ| W[Chờ, xét duyệt hoặc kết thúc]
-    D -->|Đủ| C[Thực hiện thay đổi được cấp phép]
-    C --> S[Áp dụng chính sách phiên và thông tin xác thực]
-    S --> H[Giữ các quyết định đình chỉ còn hiệu lực]
-    H --> E[Thông báo kết quả khôi phục]
+    A[Account is suspended] --> R[Receive recovery request]
+    R --> P{Does policy allow this operation?}
+    P -->|No| N[Reject or route to appropriate handling]
+    P -->|Yes| V[Check evidence and risk]
+    V --> D{Conditions met?}
+    D -->|Not yet| W[Wait, review, or terminate]
+    D -->|Met| C[Apply authorized change]
+    C --> S[Apply session and credential policies]
+    S --> H[Preserve active suspension decisions]
+    H --> E[Notify recovery outcome]
 ```
 
-Việc xem xét gỡ đình chỉ là một quyết định riêng sau hoặc bên cạnh luồng trên. Không phải mọi yêu cầu đều phải xét duyệt thủ công; điều đó phụ thuộc chính sách.
+Evaluating whether to lift the suspension is a separate decision after or alongside the flow above. Not every request requires manual review; that depends on policy.
 
-### 6.2. Mất mật khẩu, MFA và passkey có phạm vi khác nhau
+### 6.2. Lost Password, MFA, and Passkey Have Different Scopes
 
-| Sự cố | Thao tác có thể cần | Điều không được tự suy ra |
+| Incident | Action that may be needed | What must not be assumed |
 | --- | --- | --- |
-| Quên mật khẩu | Đặt mật khẩu mới sau khi đủ bằng chứng | Mật khẩu mới làm mất hiệu lực lý do đình chỉ |
-| Mất ứng dụng MFA | Thay yếu tố theo quy trình được phép | Biết mật khẩu là đủ gỡ MFA và mở lại tài khoản |
-| Mất thiết bị có passkey | Dùng khóa khác hoặc quy trình khôi phục phù hợp để đăng ký lại | Đăng ký passkey mới đồng nghĩa được bỏ mọi hạn chế |
-| Thiết bị có thể bị người khác sử dụng | Xử lý thông tin xác thực và phiên liên quan | Chỉ thêm yếu tố mới là đã loại bỏ mọi quyền truy cập cũ |
-| Email khôi phục có thể bị chiếm | Xét đường chứng minh và liên hệ khác theo chính sách | Gửi thêm mã vào cùng email tạo bằng chứng độc lập |
+| Forgotten password | Set new password after sufficient evidence | New password invalidates the suspension reason |
+| Lost MFA app | Replace factor via permitted workflow | Knowing the password suffices to remove MFA and reopen the account |
+| Lost device with passkey | Use another key or appropriate recovery flow to re-enroll | Enrolling a new passkey means all restrictions are lifted |
+| Device may have been used by someone else | Handle affected credentials and sessions | Merely adding a new factor removes all old access |
+| Recovery email may be compromised | Evaluate alternative proof and contact paths per policy | Sending another code to the same email creates independent evidence |
 
-Ngay cả khi bằng chứng đủ cho một thao tác, các quyết định đình chỉ vẫn có thể không cho phép thao tác ấy ở thời điểm hiện tại. Điều kiện hoàn tất là sự kết hợp của quyền khôi phục và chính sách tài khoản hiện hành.
+Even when evidence suffices for an operation, suspension decisions may still disallow that operation at the current time. Completion conditions are the combination of recovery permission and current account policy.
 
-### 6.3. Phiên khôi phục là quyền giới hạn
+### 6.3. Recovery Sessions Are Limited Permissions
 
-Một dịch vụ có thể dùng phiên riêng cho việc nhập bằng chứng, đặt mật khẩu hoặc đăng ký lại yếu tố. Phiên này phải được ràng buộc với tài khoản, mục đích và hành động cụ thể. Nó không được kế thừa toàn bộ quyền nghiệp vụ chỉ vì người dùng đã hoàn tất một bước xác minh.
+A service may use a separate session for entering evidence, setting a password, or re-enrolling a factor. This session must be bound to the specific account, purpose, and action. It must not inherit full business permissions merely because the user completed a verification step.
 
-Nếu tài khoản bị đình chỉ chỉ được mở trang trạng thái và đặt mật khẩu, các API tương ứng phải kiểm tra giới hạn đó. Ẩn menu hoặc đưa người dùng đến một trang đặc biệt không tạo ra ranh giới phân quyền.
+If a suspended account is only allowed to open a status page and set a password, the corresponding APIs must enforce that limit. Hiding menus or routing users to a dedicated page does not create an authorization boundary.
 
-## 7. Điều kiện gỡ đình chỉ
+## 7. Conditions for Lifting a Suspension
 
-### 7.1. Khôi phục thành công có thể là điều kiện cần trong một chính sách
+### 7.1. Successful Recovery Can Be a Necessary Condition in a Policy
 
-Đối với hạn chế do nghi bị chiếm đoạt, chính sách có thể yêu cầu xác minh quyền kiểm soát, thay thông tin xác thực bị ảnh hưởng và xử lý các phiên liên quan. Hoàn tất các việc đó có thể làm đủ một phần hoặc toàn bộ điều kiện để cơ chế có thẩm quyền xem xét gỡ hạn chế bảo mật.
+For holds caused by suspected compromise, policy may require verifying control, changing affected credentials, and handling related sessions. Completing those tasks may satisfy part or all of the conditions for an authorized mechanism to review lifting the security hold.
 
-Tuy nhiên, nếu lý do đình chỉ là một quyết định quản trị tổ chức hoặc hành vi lạm dụng còn chưa được giải quyết, đặt lại mật khẩu không trả lời câu hỏi đó. Người dùng cũng không được đổi đường xác thực để né quyết định đang áp dụng cho tài khoản.
+However, if the suspension reason is an organization admin decision or unresolved abuse, resetting the password does not answer that question. Users also must not switch authentication paths to evade a decision currently applied to the account.
 
-### 7.2. Gỡ đúng quyết định thuộc thẩm quyền
+### 7.2. Lifting Only the Decision Within Authority
 
-Một thao tác gỡ hạn chế cần xác định:
+A restriction-removal operation needs to identify:
 
-- Quyết định nào đang được giải phóng và chủ thể nào có quyền làm việc đó.
-- Điều kiện nào đã được đáp ứng, dựa trên bằng chứng hoặc kết quả xử lý nào.
-- Có hạn chế khác, trạng thái vô hiệu hóa hoặc trạng thái xóa nào vẫn ngăn truy cập không.
-- Chính sách cho lần đăng nhập tiếp theo và hành động nhạy cảm sau đó là gì.
+- Which decision is being released and which actor has authority to do so.
+- Which conditions were met, based on what evidence or remediation outcome.
+- Whether other holds, disabled states, or deleted states still prevent access.
+- What policy governs the next sign-in and sensitive actions afterward.
 
-Không nên thực hiện lệnh chung “đặt tài khoản thành ACTIVE” sau mỗi lần hỗ trợ người dùng. Cần đánh giá trạng thái hiệu lực từ những điều kiện hiện còn đúng.
+Do not run a generic "set account to ACTIVE" command after every user support interaction. Effective state must be evaluated from the conditions currently still holding true.
 
-### 7.3. Không hồi sinh bí mật hoặc phiên đã bị thu hồi
+### 7.3. Do Not Revive Revoked Secrets or Sessions
 
-Gỡ đình chỉ không tự làm mật khẩu cũ, passkey đã vô hiệu hóa, mã dự phòng đã dùng hoặc token đã thu hồi hợp lệ trở lại. Các đối tượng đó có vòng đời riêng.
+Lifting a suspension does not automatically make old passwords, disabled passkeys, used backup codes, or revoked tokens valid again. Those objects have their own lifecycles.
 
-Nếu chính sách yêu cầu đăng nhập lại bằng phương thức hiện còn hợp lệ, việc mở lại tài khoản chỉ cho phép bắt đầu quá trình ấy. Không nhất thiết chuyển phiên khôi phục thành phiên đầy đủ hoặc khôi phục mọi phiên trước khi đình chỉ.
+If policy requires signing in again with a currently valid method, reopening the account only allows starting that process. Do not automatically turn a recovery session into a full session or restore all pre-suspension sessions.
 
-## 8. Thực thi trạng thái ở nơi cấp và sử dụng quyền
+## 8. Enforcing State Where Permissions Are Issued and Used
 
-### 8.1. Kiểm tra tại đăng nhập chưa đủ
+### 8.1. Checking at Login Is Not Enough
 
-Một người có thể đã có phiên trước khi tài khoản bị đình chỉ. Nếu chỉ chặn màn hình đăng nhập, họ vẫn có thể gọi API bằng phiên đó.
+Someone may already hold a session created before the account was suspended. If only the login screen is blocked, they can still call APIs using that session.
 
-Các điểm cần áp dụng chính sách có thể gồm:
+Policy enforcement points may include:
 
-- Cấp phiên hoặc token mới.
-- Làm mới quyền truy cập bằng refresh token.
-- Xử lý yêu cầu nghiệp vụ bằng phiên hoặc access token hiện có.
-- Hoàn tất thao tác khôi phục hoặc thay thông tin xác thực.
-- Các đường truy cập đại diện cho tài khoản như khóa API, nếu thuộc phạm vi đình chỉ.
+- Issuing new sessions or tokens.
+- Refreshing access using refresh tokens.
+- Processing business requests with existing sessions or access tokens.
+- Completing recovery operations or credential changes.
+- Access paths acting on behalf of the account such as API keys, if within suspension scope.
 
-Không phải mọi hệ thống có cùng kiến trúc. Điều quan trọng là các đường sử dụng quyền trong phạm vi đình chỉ đều phải tuân theo cùng một quyết định hiệu lực.
+Not every system shares the same architecture. What matters is that paths exercising permissions within the suspension scope all obey the same effective decision.
 
-### 8.2. Thu hồi và kiểm tra trạng thái bổ trợ cho nhau
+### 8.2. Revocation and State Checks Complement Each Other
 
-Thu hồi refresh token ngăn việc xin token mới theo cơ chế đó, nhưng không nhất thiết vô hiệu hóa ngay access token đã cấp. Với token tự chứa, chữ ký hợp lệ chỉ cho biết token đáp ứng kiểm tra mật mã tương ứng, chưa bảo đảm tài khoản hiện được phép sử dụng mọi quyền trong token.
+Revoking refresh tokens stops minting new tokens via that mechanism, but does not necessarily invalidate already-issued access tokens immediately. With self-contained tokens, a valid signature shows only that the token passes the corresponding cryptographic check, not that the account is currently allowed to use all permissions in the token.
 
-Hệ thống có thể kết hợp trạng thái phiên ở máy chủ, kiểm tra trạng thái tài khoản, phiên bản bảo mật, danh sách thu hồi hoặc thời hạn phù hợp. Lựa chọn cụ thể cần nêu được phạm vi và độ trễ thực thi.
+A system may combine server-side session state, account state checks, security versions, revocation lists, or suitable lifetimes. Specific choices must state their enforcement scope and delay.
 
-Một trường phiên bản bảo mật chỉ có tác dụng nếu nơi chấp nhận quyền thực sự so sánh nó với trạng thái có thẩm quyền hoặc một cơ chế đồng bộ đáp ứng yêu cầu. Thêm số phiên bản vào token rồi không kiểm tra không làm đình chỉ có hiệu lực.
+A security version field is effective only if permission-accepting points actually compare it against authoritative state or a synchronization mechanism meeting requirements. Adding a version number to a token without checking it does not make suspension effective.
 
-### 8.3. Đăng nhập liên kết không vượt trạng thái cục bộ
+### 8.3. Federated Login Does Not Override Local State
 
-Người dùng có thể xác thực thành công tại nhà cung cấp danh tính bên ngoài. Ứng dụng vẫn cần kiểm tra trạng thái tài khoản và chính sách cục bộ trước khi cấp hoặc cho sử dụng quyền.
+A user may authenticate successfully at an external identity provider while the application account is suspended. The application still needs to check local account state and policy before issuing or allowing use of permissions.
 
-Ngược lại, đình chỉ một tài khoản cục bộ không có nghĩa ứng dụng đã đình chỉ toàn bộ tài khoản tại nhà cung cấp danh tính hoặc các dịch vụ khác. Phạm vi trách nhiệm phải được xác định rõ.
+Conversely, suspending a local account does not mean the application suspended the entire account at the identity provider or other services. Responsibility boundaries must be clearly defined.
 
-## 9. Tính nhất quán khi trạng thái thay đổi giữa chừng
+## 9. Consistency When State Changes Mid-Flow
 
-### 9.1. Quyền được xem xét hôm trước chưa chắc còn đủ hôm nay
+### 9.1. Permissions Reviewed Yesterday May Not Suffice Today
 
-Một yêu cầu khôi phục có thể được khởi tạo khi tài khoản hoạt động bình thường, nhưng trước lúc hoàn tất, tài khoản bị đình chỉ. Nếu bước cuối chỉ tin quyết định cũ, nó có thể cấp quyền trái với chính sách hiện tại.
+A recovery request may be initiated while the account is operating normally, yet before completion the account gets suspended. If the final step trusts only the earlier decision, it may grant permissions contrary to current policy.
 
-Trường hợp ngược lại cũng cần xử lý: tài khoản vừa được gỡ một hạn chế nhưng lại có hạn chế mới từ một nguồn khác. Một bản ghi xét duyệt cũ không được ghi đè trạng thái mới hơn.
+The reverse case also requires handling: an account just had one restriction lifted, yet gained a new restriction from another source. A stale review record must not overwrite a newer state.
 
-Vì vậy, bước thực hiện thay đổi phải kiểm tra lại điều kiện hiện hành và xử lý cạnh tranh nhất quán. Giao diện đã hiển thị nút “Hoàn tất” không chứng minh các điều kiện vẫn còn đúng.
+Therefore, the change-execution step must re-check current conditions and handle concurrency consistently. The UI displaying a "Complete" button does not prove conditions still hold.
 
-### 9.2. Minh họa quyết định hoàn tất một thao tác
+### 9.2. Illustrating the Completion Decision of an Operation
 
 ```text
 begin transaction
-    đọc và bảo vệ tính nhất quán của tài khoản, yêu cầu và quyền khôi phục
-    kiểm tra tài khoản đích và mục đích của yêu cầu
-    kiểm tra token chưa hết hạn, chưa dùng và chưa bị vô hiệu hóa
-    đánh giá các hạn chế hiện hành cho đúng hành động đang yêu cầu
-    nếu không được phép: không thực hiện thay đổi
-    nếu được phép:
-        thực hiện đúng thay đổi thông tin xác thực đã cấp quyền
-        tiêu thụ quyền dùng một lần trong cùng ranh giới nhất quán
-        giữ nguyên các quyết định đình chỉ chưa được giải phóng
-        ghi sự kiện và công việc xử lý phiên theo chính sách
+    read and protect consistency of account, request, and recovery grant
+    verify target account and request purpose
+    verify token is unexpired, unused, and unrevoked
+    evaluate active restrictions for the exact requested action
+    if not permitted: make no changes
+    if permitted:
+        perform only the authorized credential change
+        consume the single-use grant within the same consistency boundary
+        preserve unreleased suspension decisions
+        record event and session-handling work per policy
 commit
 ```
 
-Đây là mã giả mô tả yêu cầu, không phải triển khai giao dịch cho mọi kiến trúc. Có thể dùng khóa, điều kiện cập nhật theo phiên bản hoặc cơ chế tương đương. Thao tác gỡ đình chỉ cần kiểm tra thẩm quyền và điều kiện riêng, không được gộp vào nhánh đổi mật khẩu chỉ vì tiện.
+This is pseudocode describing requirements, not a transaction implementation for every architecture. Locks, version-conditional updates, or equivalent mechanisms may be used. Lifting a suspension must check separate authority and conditions, and must not be folded into the password-change branch merely for convenience.
 
-Với các hệ thống tách dịch vụ, thay đổi thông tin xác thực, thu hồi phiên và gửi thông báo có thể không nằm trong cùng một giao dịch dữ liệu. Khi đó cần cơ chế giao việc bền vững, xử lý lặp an toàn và trạng thái trung gian phù hợp. Chỉ thông báo hoàn tất những cam kết mà hệ thống đã thực sự đáp ứng.
+In systems split across services, credential changes, session revocation, and notification delivery may not share the same database transaction. In that case, reliable job delivery, idempotent retry handling, and appropriate intermediate states are needed. Announce completion only for guarantees the system has actually fulfilled.
 
-## 10. Ví dụ xuyên suốt: hai lý do đình chỉ cùng tồn tại
+## 10. End-to-End Example: Two Coexisting Suspension Reasons
 
-### 10.1. Bối cảnh
+### 10.1. Context
 
-Tài khoản của Hương bị đặt hai hạn chế. Nhóm bảo mật đình chỉ do nghi điện thoại bị người khác sử dụng. Quản trị tổ chức cũng đang đình chỉ quyền sử dụng ứng dụng của tài khoản theo một quyết định riêng. Hương mất thiết bị chứa OTP nhưng còn mã dự phòng được lưu riêng.
+Huong's account has two holds placed on it. The security team suspended it because they suspect her phone is being used by someone else. The organization admin also suspended the account's application usage rights in a separate decision. Huong lost the device containing her OTP, but still has backup codes stored separately.
 
-Chính sách của ví dụ cho phép Hương đi qua đường khôi phục giới hạn, thay thông tin xác thực bị ảnh hưởng và không sử dụng dữ liệu nghiệp vụ trong lúc đình chỉ.
+The example's policy allows Huong to go through a limited recovery path, replace the affected credential, and not use business data during suspension.
 
-### 10.2. Diễn biến mong đợi
+### 10.2. Expected Progression
 
-| Mốc | Sự kiện | Trạng thái và kết quả đúng |
+| Milestone | Event | State and correct outcome |
 | --- | --- | --- |
-| T0 | Hai hạn chế còn hiệu lực | Trạng thái truy cập là `SUSPENDED`; các đường nghiệp vụ thuộc phạm vi bị chặn |
-| T1 | Hương tạo yêu cầu thay OTP | Yêu cầu ở trạng thái đang xác minh; không tự gỡ hoặc tạo thêm đình chỉ chỉ vì có yêu cầu |
-| T2 | Bằng chứng đáp ứng chính sách | Cấp quyền giới hạn cho thao tác thay OTP, chưa cấp phiên thường |
-| T3 | Thay OTP và xử lý yếu tố, phiên liên quan | Yêu cầu khôi phục hoàn tất theo điều kiện; các hạn chế tài khoản vẫn được giữ |
-| T4 | Nhóm bảo mật xác nhận đủ điều kiện xử lý sự cố | Chỉ giải phóng hạn chế bảo mật thuộc thẩm quyền của nhóm |
-| T5 | Hạn chế quản trị tổ chức vẫn tồn tại | Tài khoản vẫn `SUSPENDED`, dù Hương đã có OTP mới |
-| T6 | Quản trị tổ chức giải phóng hạn chế theo quy trình | Nếu không còn điều kiện chặn khác, tài khoản có thể được phép đăng nhập lại theo chính sách |
+| T0 | Two holds active | Effective access state is `SUSPENDED`; scoped business paths are blocked |
+| T1 | Huong creates an OTP replacement request | Request is in verifying state; do not automatically lift or add suspensions merely due to request |
+| T2 | Evidence meets policy | Grant limited permission for OTP replacement only; do not issue a normal session |
+| T3 | Replace OTP and handle related factors and sessions | Recovery request completes per conditions; account holds remain preserved |
+| T4 | Security team confirms incident remediation conditions met | Release only the security hold within the team's authority |
+| T5 | Organization admin hold still exists | Account remains `SUSPENDED`, even though Huong has a new OTP |
+| T6 | Organization admin releases hold per workflow | If no other blocking conditions remain, account may be allowed to sign in again per policy |
 
-Tại T3, thông báo phù hợp là “Đã thay phương thức xác thực; tài khoản vẫn đang bị hạn chế sử dụng” nếu chủ thể được phép biết thông tin này. Thông báo “Tài khoản đã được mở lại” sẽ mô tả sai kết quả.
+At T3, an appropriate message is "Authentication method replaced; account remains restricted from use" if the actor is allowed to see that information. A message saying "Account reopened" would misstate the result.
 
-Nếu trong lúc T2 đến T3 xuất hiện một hạn chế mới không cho phép thay yếu tố, bước cuối phải xét chính sách mới. Không được chỉ dựa vào quyền tạm thời đã tạo trước đó để bỏ qua quyết định hiện hành.
+If between T2 and T3 a new hold appears disallowing factor replacement, the final step must evaluate the new policy. Do not rely solely on a previously created temporary grant to bypass current decisions.
 
-### 10.3. Sai lầm cần tránh trong ví dụ
+### 10.3. Mistakes to Avoid in the Example
 
-Một đoạn xử lý “đổi OTP thành công thì đặt `suspended = false`” sẽ vô tình bỏ cả hạn chế quản trị. Lỗi này xuất phát từ việc coi hoàn tất khôi phục và được phép sử dụng tài khoản là cùng một sự kiện.
+A handler saying "on OTP change success, set `suspended = false`" would accidentally drop the admin hold as well. This bug stems from treating recovery completion and permission to use the account as the same event.
 
-Tương tự, gỡ đình chỉ rồi tái kích hoạt mọi phiên cũ có thể đưa thiết bị bị mất trở lại sử dụng. Cần giữ trạng thái thu hồi của các phiên và thông tin xác thực đã xử lý trước đó.
+Similarly, lifting a suspension and then reactivating all old sessions could bring a lost device back into use. Revocation states of previously handled sessions and credentials must be preserved.
 
-## 11. Những lỗi mô hình hóa thường gặp
+## 11. Common Modeling Mistakes
 
-| Lỗi | Hệ quả | Nguyên tắc xử lý |
+| Mistake | Consequence | Design principle |
 | --- | --- | --- |
-| Một cờ đình chỉ không lưu lý do hoặc thẩm quyền | Không biết ai được gỡ, dễ xóa nhầm hạn chế | Lưu quyết định và điều kiện giải phóng đủ rõ |
-| Mọi yêu cầu quên mật khẩu đều đình chỉ tài khoản | Người ngoài có thể gây mất truy cập cho nạn nhân | Tách tiếp nhận yêu cầu khỏi quyết định hạn chế tài khoản |
-| Hoàn tất đặt mật khẩu tự chuyển tài khoản thành hoạt động | Khôi phục trở thành đường vượt quyết định đình chỉ | Tách thay thông tin xác thực khỏi gỡ hạn chế |
-| Chỉ chặn lần đăng nhập mới | Phiên và token cũ vẫn dùng được ngoài dự định | Thực thi tại các nơi cấp và sử dụng quyền liên quan |
-| Gỡ một lý do là xóa mọi lý do | Một bên giải phóng hạn chế ngoài thẩm quyền | Đánh giá tất cả quyết định còn hiệu lực |
-| Tin quyết định được lưu từ đầu luồng | Thay đổi trạng thái giữa chừng bị bỏ qua | Kiểm tra điều kiện hiện tại khi thực hiện thao tác |
-| Cho phiên khôi phục gọi mọi API | Người có quyền hẹp được quyền sử dụng đầy đủ | Ràng buộc tài khoản, mục đích và phạm vi tại máy chủ |
-| Gỡ đình chỉ làm token đã dùng hợp lệ trở lại | Bí mật cũ có thể được tái sử dụng | Giữ vòng đời độc lập của token, phiên và thông tin xác thực |
-| Gửi toàn bộ lý do nội bộ cho bên chưa xác thực | Lộ trạng thái tài khoản hoặc tín hiệu phát hiện | Cung cấp thông tin theo mức xác thực và quyền hiện có |
+| A suspension flag storing no reason or authority | Unknown who may lift it; easy to delete restrictions by mistake | Store decisions and release conditions explicitly |
+| Every forgot-password request suspends the account | Outsiders can cause loss of access for victims | Separate request intake from account restriction decisions |
+| Password reset completion automatically sets account active | Recovery becomes a bypass around suspension decisions | Separate credential changes from lifting restrictions |
+| Blocking only new sign-ins | Old sessions and tokens still work unexpectedly | Enforce at relevant permission issuance and usage points |
+| Lifting one reason deletes all reasons | One party releases holds outside its authority | Evaluate all currently active decisions |
+| Trusting a decision cached from the start of the flow | Mid-flow state changes are ignored | Re-check current conditions when executing the operation |
+| Allowing recovery sessions to call all APIs | Narrowly authorized actor gets full usage rights | Bind account, purpose, and scope server-side |
+| Lifting suspension makes used tokens valid again | Old secrets can be reused | Maintain independent lifecycles for tokens, sessions, and credentials |
+| Sending full internal reasons to unauthenticated parties | Leaks account state or detection signals | Provide information commensurate with current authentication level and permissions |
 
-## 12. Đặc tả cần trả lời được những gì?
+## 12. What Must the Specification Answer?
 
-Một đặc tả tốt không dừng ở câu “tài khoản suspended thì không đăng nhập được”. Cần làm rõ:
+A good specification does not stop at "a suspended account cannot log in." It must clarify:
 
-1. **Ý nghĩa:** những quyết định nào tạo trạng thái này, chúng chặn toàn tài khoản hay một phạm vi cụ thể?
-2. **Điểm thực thi:** phiên cũ, refresh token, API và đường truy cập liên kết được xử lý ra sao?
-3. **Ngoại lệ được phép:** trang trạng thái, đề nghị xem xét hoặc thao tác khôi phục nào có thể tiếp tục?
-4. **Bằng chứng:** điều gì đủ để thực hiện từng thao tác khôi phục trong lúc bị đình chỉ?
-5. **Thẩm quyền:** ai được giải phóng từng hạn chế và điều kiện nào phải đáp ứng?
-6. **Tính nhất quán:** xử lý thế nào nếu tài khoản thay đổi trạng thái khi yêu cầu còn đang chạy?
-7. **Kết quả:** khi nào được coi là hoàn tất khôi phục, khi nào mới được sử dụng tài khoản bình thường?
-8. **Truy vết:** ghi sự kiện đình chỉ, khôi phục, giải phóng và xử lý phiên thế nào mà không lưu bí mật?
+1. **Semantics:** which decisions create this state, and do they block the whole account or a specific scope?
+2. **Enforcement points:** how are old sessions, refresh tokens, APIs, and federated access paths handled?
+3. **Allowed exceptions:** which status pages, review appeals, or recovery actions may proceed?
+4. **Evidence:** what suffices to perform each recovery action while suspended?
+5. **Authority:** who may release each hold and what conditions must be met?
+6. **Consistency:** how are changes in account state while a request is in flight handled?
+7. **Outcome:** when is recovery considered complete, and when is normal account usage permitted?
+8. **Traceability:** how are suspension, recovery, release, and session-handling events logged without storing secrets?
 
-Các tình huống cần được dự liệu bao gồm mật khẩu đúng nhưng tài khoản bị đình chỉ, liên kết khôi phục được phát hành trước một hạn chế mới, nhiều hạn chế cùng tồn tại và yêu cầu hoàn tất được gửi lại sau lỗi mạng. Đây là các tình huống giúp làm rõ hành vi mong đợi, không phải tên trạng thái mới cần thêm một cách máy móc.
+Scenarios to anticipate include a correct password while the account is suspended, a recovery link issued prior to a new hold, multiple coexisting holds, and completion requests retried after network errors. These scenarios clarify expected behavior, rather than being new state names to add mechanically.
 
-## 13. Tự kiểm tra hiểu biết
+## 13. Self-Check
 
-### Tình huống 1: Đặt mật khẩu mới thành công
+### Scenario 1: New Password Set Successfully
 
-Tài khoản bị đình chỉ bởi quản trị tổ chức. Người dùng đặt mật khẩu mới thành công qua đường được phép. Có nên tự chuyển tài khoản về `ACTIVE` không?
+An account is suspended by an organization administrator. The user successfully sets a new password via an allowed path. Should the account automatically transition to `ACTIVE`?
 
-**Gợi ý trả lời:** Không. Quyền đặt lại mật khẩu không đồng nghĩa quyền gỡ quyết định quản trị. Tài khoản chỉ được sử dụng theo chính sách sau khi hạn chế tương ứng được giải phóng bởi cơ chế có thẩm quyền.
+**Suggested answer:** No. Permission to reset a password does not mean permission to lift an administrative decision. The account may be used under policy only after the corresponding hold is released by an authorized mechanism.
 
-### Tình huống 2: Phiên được tạo trước đình chỉ
+### Scenario 2: Session Created Before Suspension
 
-Hệ thống từ chối mọi đăng nhập mới, nhưng token được cấp trước đó vẫn gọi được API nghiệp vụ. Có thể nói trạng thái đình chỉ đã được thực thi đầy đủ theo chính sách chặn nghiệp vụ không?
+The system rejects all new logins, yet a previously issued token can still call business APIs. Can the suspension state be said to be fully enforced under a business-blocking policy?
 
-**Gợi ý trả lời:** Chưa thể. Cần kiểm tra các nơi sử dụng quyền đã cấp, cơ chế thu hồi và độ trễ cập nhật. Chặn cấp phiên mới chỉ xử lý một phần đường truy cập.
+**Suggested answer:** Not yet. You must check all points where issued permissions are used, revocation mechanisms, and update latency. Blocking new session issuance handles only part of the access paths.
 
-### Tình huống 3: Gỡ một trong hai hạn chế
+### Scenario 3: Lifting One of Two Holds
 
-Nhóm bảo mật giải quyết xong sự cố, còn hạn chế của quản trị vẫn hiệu lực. Trạng thái truy cập có nên trở lại bình thường không?
+The security team resolves the incident, while the admin hold remains active. Should access return to normal?
 
-**Gợi ý trả lời:** Không. Gỡ một quyết định không làm mất hiệu lực quyết định khác. Cần tính trạng thái truy cập dựa trên các điều kiện còn tồn tại.
+**Suggested answer:** No. Lifting one decision does not invalidate another. Effective access state must be computed from all remaining conditions.
 
-### Tình huống 4: Tài khoản bị đình chỉ giữa luồng
+### Scenario 4: Account Suspended Mid-Flow
 
-Người dùng đã nhận token thay MFA, nhưng trước lúc hoàn tất xuất hiện một hạn chế không cho phép thay yếu tố. Token còn hạn có đủ để tiếp tục không?
+The user received an MFA replacement token, yet before completion a new hold appears disallowing factor changes. Does an unexpired token suffice to proceed?
 
-**Gợi ý trả lời:** Không tự động đủ. Còn hạn chỉ là một điều kiện. Bước thực hiện phải áp dụng chính sách hiện tại cho đúng hành động và tài khoản.
+**Suggested answer:** Not automatically. Being unexpired is only one condition. The execution step must apply current policy to the exact action and account.
 
-### Tình huống 5: Người ngoài gửi yêu cầu khôi phục
+### Scenario 5: Outsider Submits Recovery Requests
 
-Một người biết email nạn nhân và gửi nhiều yêu cầu quên mật khẩu. Có nên mỗi lần đều đình chỉ tài khoản và thu hồi mọi phiên không?
+Someone knows a victim's email and submits many forgot-password requests. Should the system suspend the account and revoke all sessions each time?
 
-**Gợi ý trả lời:** Không nên coi việc gửi yêu cầu là quyền gây thay đổi đó. Cần kiểm soát lạm dụng và đánh giá rủi ro theo chính sách, tránh tạo công cụ gây mất truy cập cho người dùng hợp lệ.
+**Suggested answer:** Submitting a request should not be treated as permission to cause that change. Apply abuse controls and risk assessment per policy to avoid creating a tool to deny access to legitimate users.
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key Takeaways
 
-- `SUSPENDED` nói về quyền sử dụng tài khoản đang bị hạn chế; người dùng vẫn có thể có thông tin xác thực hợp lệ.
-- Tài khoản, yêu cầu khôi phục, thông tin xác thực và phiên có các trục trạng thái riêng.
-- Khôi phục thành công không tự gỡ đình chỉ, thay đổi vai trò hoặc mở lại toàn bộ quyền nghiệp vụ.
-- Mỗi quyết định hạn chế cần có lý do, phạm vi, thẩm quyền và điều kiện giải phóng rõ ràng.
-- Kiểm soát phải có hiệu lực tại các đường cấp và sử dụng quyền, kể cả quyền đã cấp trước đình chỉ.
-- Bước hoàn tất khôi phục phải xét trạng thái hiện hành và không ghi đè quyết định mới hơn.
-- Gỡ đình chỉ không làm sống lại token, phiên hoặc thông tin xác thực đã bị thu hồi.
+- `SUSPENDED` is about account usage rights being restricted; the user may still possess valid credentials.
+- Accounts, recovery requests, credentials, and sessions have separate state axes.
+- Successful recovery does not automatically lift a suspension, change roles, or reopen all business permissions.
+- Every restrictive decision needs a clear reason, scope, authority, and release condition.
+- Controls must be effective at permission issuance and usage paths, including permissions issued before suspension.
+- Recovery completion steps must evaluate current state and not overwrite newer decisions.
+- Lifting a suspension does not revive revoked tokens, sessions, or credentials.

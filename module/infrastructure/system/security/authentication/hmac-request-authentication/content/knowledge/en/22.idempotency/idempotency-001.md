@@ -1,36 +1,36 @@
-# Idempotency là gì trong HTTP API và HMAC request authentication?
+# What Is Idempotency in HTTP APIs and HMAC Request Authentication?
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Idempotency**, *idempotency* (tính lũy đẳng) là khả năng thực hiện một thao tác nhiều lần mà **tác động dự định lên trạng thái hệ thống** vẫn như khi thực hiện một lần. Trong HTTP API, khái niệm này đặc biệt quan trọng khi client **không biết request đầu đã được xử lý hay chưa** vì timeout, lỗi kết nối hoặc mất response, rồi cần gửi lại request.
+In the **Idempotency** chapter, *idempotency* is the ability to perform an operation multiple times while the **intended effect on system state** remains the same as performing it once. In HTTP APIs, this concept is especially important when the client **does not know whether the first request was processed** due to a timeout, connection error, or lost response, and therefore needs to resend the request.
 
-Bài thuộc module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`: thiết kế xác thực HTTP request bằng **HMAC với shared secret**, dựng **canonical request** từ method, URI, header/body theo hợp đồng, xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt **authentication** với **authorization**.
+This lesson belongs to the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module: designing HTTP request authentication using **HMAC with a shared secret**, constructing a **canonical request** from the method, URI, and headers/body per the contract, verifying signatures, preventing replay with timestamp/nonce, managing key rotation, testing proxies/gateways, and distinguishing **authentication** from **authorization**.
 
-Học xong, bạn có thể:
+After completing this lesson, you can:
 
-- Nêu định nghĩa **idempotency** và phân biệt nó với **safe method**, **replay protection**, **deduplication**, **at-most-once** và tuyên bố “exactly once”.
-- Giải thích vì sao `GET`, `PUT`, `DELETE` được HTTP định nghĩa với những semantics khác `POST`; không đánh đồng thuộc tính của method với kết quả triển khai backend.
-- Chỉ ra những rủi ro khi **response bị mất sau khi server commit**, đặc biệt với thanh toán, tạo đơn hàng, gửi email hoặc phát sự kiện.
-- Thiết kế **Idempotency-Key** theo **logical operation**, phạm vi principal/audience, request fingerprint, thời hạn lưu kết quả và xử lý nhiều request đồng thời.
-- Đưa Idempotency-Key vào **canonical request HMAC**, nhưng vẫn tạo **timestamp, nonce và MAC mới** cho từng signed attempt.
-- Minh họa cách dùng **Java 17** kiểm tra HMAC, chống nonce replay và mô phỏng idempotency khi client retry sau timeout.
-- Nhận diện ranh giới giữa **kỹ thuật chống lặp**, transaction, key rotation, proxy/gateway, authorization và những hạn chế khi triển khai đa node.
+- State the definition of **idempotency** and distinguish it from **safe methods**, **replay protection**, **deduplication**, **at-most-once**, and "exactly once" claims.
+- Explain why `GET`, `PUT`, and `DELETE` are defined by HTTP with different semantics than `POST`; avoid equating method properties with backend implementation outcomes.
+- Point out the risks when a **response is lost after the server commits**, especially for payments, order creation, sending emails, or emitting events.
+- Design an **Idempotency-Key** per **logical operation**, principal/audience scope, request fingerprint, result retention period, and handling of concurrent requests.
+- Include the Idempotency-Key in the **HMAC canonical request**, while still generating a **fresh timestamp, nonce, and MAC** for each signed attempt.
+- Illustrate how to use **Java 17** to verify HMAC, prevent nonce replay, and simulate idempotency when a client retries after a timeout.
+- Identify the boundaries between **anti-duplication mechanisms**, transactions, key rotation, proxies/gateways, authorization, and limitations in multi-node deployments.
 
-## 1. Định nghĩa: idempotent nghĩa là gì?
+## 1. Definition: What Does Idempotent Mean?
 
-Trong toán học, một phép biến đổi `f` được gọi là idempotent nếu:
+In mathematics, a transformation `f` is called idempotent if:
 
 ```text
 f(f(x)) = f(x)
 ```
 
-Ví dụ, đặt giá trị của một trường thành `ACTIVE` hai lần có thể để lại cùng trạng thái cuối như đặt một lần. Ngược lại, **cộng thêm 1** hai lần thì không cho kết quả giống cộng một lần.
+For example, setting a field's value to `ACTIVE` twice can leave the same final state as setting it once. Conversely, **adding 1** twice does not produce the same result as adding it once.
 
-Trong HTTP, `RFC 9110` dùng cách hiểu gắn với **tác động dự định (*intended effect*) lên server**: nhiều request giống nhau được gửi liên tiếp có cùng tác động dự định như một request. Điều này **không bắt buộc** status code, response body, access log, audit event hay chi phí mạng phải hoàn toàn giống nhau giữa các lần gửi.
+In HTTP, `RFC 9110` defines this in terms of the **intended effect on the server**: multiple identical requests sent consecutively have the same intended effect as a single request. This **does not require** the status code, response body, access logs, audit events, or network cost to be completely identical across submissions.
 
-### 1.1. Ví dụ trực quan
+### 1.1. An Intuitive Example
 
-Giả sử tài nguyên có trạng thái ban đầu:
+Suppose a resource has an initial state:
 
 ```json
 {
@@ -40,105 +40,105 @@ Giả sử tài nguyên có trạng thái ban đầu:
 }
 ```
 
-Hai cách xử lý:
+Two ways of handling it:
 
 ```text
 (A) PUT /v1/files/file-123/state
     {"state":"ACTIVE"}
 
-    Lần 1 -> state=ACTIVE
-    Lần 2 -> state=ACTIVE
-    Lần 3 -> state=ACTIVE
+    Attempt 1 -> state=ACTIVE
+    Attempt 2 -> state=ACTIVE
+    Attempt 3 -> state=ACTIVE
 
-    Tác động dự định cuối cùng: state=ACTIVE
+    Final intended effect: state=ACTIVE
 
 (B) POST /v1/files/file-123/increment-retry-count
     {}
 
-    Lần 1 -> retryCount=1
-    Lần 2 -> retryCount=2
-    Lần 3 -> retryCount=3
+    Attempt 1 -> retryCount=1
+    Attempt 2 -> retryCount=2
+    Attempt 3 -> retryCount=3
 
-    Tác động dự định cuối cùng bị cộng dồn.
+    The final intended effect accumulates.
 ```
 
-Đoạn trên là **minh họa về semantics**; khi xây API thật, việc chọn `PUT` hay `POST` còn phải đúng mô hình tài nguyên và HTTP contract. Một endpoint tên `/state` không tự bảo đảm idempotency nếu handler thực thi side effect mới không mong muốn mỗi lần nhận.
+The snippet above **illustrates semantics**; when building real APIs, choosing `PUT` or `POST` also has to match the resource model and HTTP contract. An endpoint named `/state` does not automatically guarantee idempotency if its handler executes unwanted new side effects on every receipt.
 
-### 1.2. Idempotency không có nghĩa “server không làm gì ở lần thứ hai”
+### 1.2. Idempotency Does Not Mean "The Server Does Nothing on the Second Attempt"
 
-Một `PUT` có thể được server xử lý nhiều lần và:
+A `PUT` can be processed multiple times by the server and:
 
-- Ghi access log cho từng request.
-- Cập nhật chỉ số monitoring.
-- Trả `201 Created` ở lần đầu, `200 OK` hoặc `204 No Content` ở lần sau.
-- Thực hiện một số hoạt động kiểm tra, tạo audit record theo chính sách.
+- Write an access log for each request.
+- Update monitoring metrics.
+- Return `201 Created` on the first attempt, and `200 OK` or `204 No Content` on subsequent attempts.
+- Perform certain validation checks or create audit records according to policy.
 
-Vì thế, **idempotent** chủ yếu nói về **tác động dự định theo HTTP semantics**, không đồng nghĩa **tổng thể mọi side effect và mọi response giống hệt nhau**. Nếu một thao tác có tác động không được phép lặp (như trừ tiền), cần cơ chế idempotency nghiệp vụ rõ hơn.
+Therefore, **idempotent** primarily refers to the **intended effect under HTTP semantics**, not that **all overall side effects and all responses are identical**. If an operation has an effect that must not be repeated (such as debiting funds), a clearer business idempotency mechanism is required.
 
-### 1.3. Tác động “đặt trạng thái” khác “tạo thêm”
+### 1.3. "Setting State" vs. "Creating Another"
 
-| Ý định | Hành vi khi gửi hai lần | Có tính idempotent theo thiết kế? |
+| Intent | Behavior when sent twice | Idempotent by design? |
 | --- | --- | --- |
-| Đặt `state=ACTIVE` cho cùng resource | Cùng trạng thái đích | Thường có nếu handler đúng semantics. |
-| Thay toàn bộ representation tại cùng URI bằng `PUT` | Cùng representation mục tiêu | Có theo HTTP semantics của `PUT`, có thể cần precondition để tránh ghi đè phiên bản mới. |
-| Xóa resource bằng `DELETE` | Tài nguyên mục tiêu vẫn không còn tồn tại | Idempotent về **tác động dự định**; response có thể khác. |
-| Tăng bộ đếm thêm 1 | Hai lần tăng thành 2 | **Không**. |
-| Tạo đơn hàng mới từ payload giống nhau | Có thể tạo hai order | **Không**, nếu không có bảo vệ nghiệp vụ. |
-| Chuyển 120.000 VND hai lần | Có nguy cơ trừ tiền hai lần | **Không**, trừ khi API có idempotency contract và backend bảo vệ. |
+| Set `state=ACTIVE` on the same resource | Same target state | Usually yes, if the handler follows the semantics. |
+| Replace the entire representation at the same URI with `PUT` | Same target representation | Yes under `PUT` HTTP semantics; may need a precondition to avoid overwriting a newer version. |
+| Delete a resource with `DELETE` | Target resource still no longer exists | Idempotent in **intended effect**; the response may differ. |
+| Increment a counter by 1 | Two increments result in 2 | **No**. |
+| Create a new order from an identical payload | May create two orders | **No**, without business-level protection. |
+| Transfer 120,000 VND twice | Risk of debiting twice | **No**, unless the API has an idempotency contract and backend protection. |
 
-**Điểm cần nhớ:** Cùng nội dung request là một dấu hiệu nhưng **không đủ** xác định hai request có phải cùng một logical operation không. Người dùng có thể **cố ý mua cùng sản phẩm hai lần**. Hệ thống phải phân biệt “retry của giao dịch cũ” với “giao dịch mới có dữ liệu trùng”.
+**Key takeaway:** Identical request content is a signal, but **is not sufficient** to determine whether two requests belong to the same logical operation. A user may **intentionally buy the same product twice**. The system must distinguish a "retry of an old transaction" from a "new transaction with identical data."
 
-## 2. Safe, idempotent và cacheable là ba khái niệm khác nhau
+## 2. Safe, Idempotent, and Cacheable Are Three Distinct Concepts
 
-### 2.1. HTTP method có semantics riêng
+### 2.1. HTTP Methods Have Distinct Semantics
 
-Theo HTTP semantics:
+Under HTTP semantics:
 
-| Method | Safe? | Idempotent theo chuẩn? | Bình luận |
+| Method | Safe? | Idempotent per standard? | Notes |
 | --- | --- | --- | --- |
-| `GET` | **Có** | **Có** | Dùng đọc representation; client không yêu cầu thay đổi trạng thái. |
-| `HEAD` | **Có** | **Có** | Như GET về semantics đọc nhưng không gửi response content. |
-| `OPTIONS` | **Có** | **Có** | Truy vấn khả năng/giao tiếp. |
-| `TRACE` | **Có** theo semantics | **Có** | Thường bị vô hiệu trên hệ thống vì lý do bảo mật; không liên quan trực tiếp API nghiệp vụ. |
-| `PUT` | **Không** | **Có** | Tạo/thay thế trạng thái tài nguyên tại URI xác định. |
-| `DELETE` | **Không** | **Có** | Yêu cầu loại bỏ liên kết/tài nguyên mục tiêu theo semantics API. |
-| `POST` | **Không** | **Không được bảo đảm** | Cho server xử lý theo semantics riêng; có thể tạo resource/giao dịch. |
-| `PATCH` | **Không được chuẩn HTTP bảo đảm** | **Không được bảo đảm** | Có thể thiết kế thao tác patch idempotent, nhưng phụ thuộc patch document và logic. |
+| `GET` | **Yes** | **Yes** | Used to read a representation; the client does not request a state change. |
+| `HEAD` | **Yes** | **Yes** | Same read semantics as GET, but without sending a response content body. |
+| `OPTIONS` | **Yes** | **Yes** | Queries capabilities/communication options. |
+| `TRACE` | **Yes** by semantics | **Yes** | Often disabled on systems for security reasons; not directly related to business APIs. |
+| `PUT` | **No** | **Yes** | Creates/replaces resource state at a specified URI. |
+| `DELETE` | **No** | **Yes** | Requests removal of the target association/resource per API semantics. |
+| `POST` | **No** | **Not guaranteed** | Lets the server process per its own semantics; may create resources/transactions. |
+| `PATCH` | **Not guaranteed by HTTP standard** | **Not guaranteed** | Can be designed as an idempotent patch operation, depending on the patch document and logic. |
 
-**Safe** nghĩa là client không yêu cầu tạo **tác động thay đổi trạng thái**; server vẫn có thể ghi log, metric. **Idempotent** nghĩa là nhiều yêu cầu giống nhau có **cùng tác động dự định** như một yêu cầu. **Cacheable** là tính chất riêng liên quan khả năng tái sử dụng response theo HTTP cache rules, không suy ra từ idempotency.
+**Safe** means the client does not request a **state-changing effect**; the server may still record logs and metrics. **Idempotent** means multiple identical requests have the **same intended effect** as a single request. **Cacheable** is a separate property concerning whether a response can be reused under HTTP cache rules, and does not follow from idempotency.
 
-Lưu ý: một implementation **có thể vi phạm** semantics, chẳng hạn `GET /transfer?amount=...` làm trừ tiền. Đó là thiết kế nguy hiểm; việc method tên `GET` không biến giao dịch thành safe về thực tế.
+Note: an implementation **can violate** these semantics—for example, `GET /transfer?amount=...` debiting funds. That is a dangerous design; naming the method `GET` does not make the transaction safe in practice.
 
-### 2.2. PUT/DELETE idempotent vẫn cần kiểm soát đồng thời
+### 2.2. Idempotent PUT/DELETE Still Need Concurrency Control
 
-Ví dụ:
+Example:
 
 ```text
 T1: PUT /v1/files/123   -> content A
 T2: PUT /v1/files/123   -> content B
-T3: Retry PUT cũ        -> content A
+T3: Retry old PUT       -> content A
 ```
 
-Request ở T3 giống T1 nhưng diễn ra **sau một thay đổi khác**, và có thể **ghi đè** B. HTTP idempotency của PUT **không giải quyết lost update/concurrency**. Cần dùng **ETag/If-Match**, version number, precondition hoặc chính sách ứng dụng.
+The request at T3 is identical to T1 but arrives **after another change**, and can **overwrite** B. HTTP idempotency of PUT **does not solve lost updates/concurrency**. You need **ETag/If-Match**, version numbers, preconditions, or application policies.
 
-Tương tự, DELETE idempotent không có nghĩa lặp lại DELETE sẽ luôn trả cùng status. Lần đầu có thể `204`, lần sau `404` hoặc `410` tùy API, dù tài nguyên đã bị xóa theo tác động dự định. Không mặc định HTTP status khác nhau chứng minh DELETE không idempotent.
+Similarly, DELETE being idempotent does not mean repeating DELETE will always return the same status. The first call might return `204`, and subsequent calls `404` or `410` depending on the API, even though the resource was deleted as intended. Do not assume that different HTTP status codes prove DELETE is non-idempotent.
 
-### 2.3. POST có thể trở nên idempotent ở tầng nghiệp vụ
+### 2.3. POST Can Become Idempotent at the Business Layer
 
-Đối với:
+For:
 
 ```http
 POST /v1/payouts?tenant=merchant-42
 Idempotency-Key: operation-abc
 ```
 
-Server **có thể công bố** rằng mọi attempt có cùng Idempotency-Key và cùng nội dung thao tác trong cùng phạm vi sẽ chỉ tạo **một payout**. Đây là **idempotency của API contract**, không làm `POST` trở thành method idempotent theo semantics chung của HTTP.
+The server **can publish a contract** stating that all attempts with the same Idempotency-Key and the same operation content within the same scope will create **at most one payout**. This is **idempotency of the API contract**; it does not make `POST` an idempotent method under general HTTP semantics.
 
-**Chỉ gắn header `Idempotency-Key` không đủ.** Server phải thực sự lưu/cưỡng chế trạng thái giao dịch và có chính sách xử lý trùng, race, crash/recovery và thời hạn giữ kết quả.
+**Merely attaching the `Idempotency-Key` header is not enough.** The server must actually store/enforce transaction state and define policies for duplicates, races, crash/recovery, and result retention periods.
 
-## 3. Vấn đề thực tế: response bị mất sau khi server đã commit
+## 3. Real-World Problem: Response Lost After Server Commit
 
-Giả sử client tạo payout trị giá 120.000 VND:
+Suppose a client creates a payout worth 120,000 VND:
 
 ```mermaid
 sequenceDiagram
@@ -147,127 +147,127 @@ sequenceDiagram
     participant G as API Gateway
     participant A as HMAC Verifier
     participant D as Payment Service / DB
-    C->>G: POST payout (request đã ký HMAC)
-    G->>A: Request đến đúng bytes đã ký
+    C->>G: POST payout (HMAC-signed request)
+    G->>A: Request arrives with exact signed bytes
     A->>A: Verify MAC, timestamp, nonce
     A->>D: Create payout
-    D->>D: Commit transaction thành công
+    D->>D: Commit transaction successfully
     D-->>A: Result payout-123, 201
-    A--x C: Response bị mất do timeout/network error
-    Note over C: Client không biết server đã commit
+    A--x C: Response lost due to timeout/network error
+    Note over C: Client does not know server committed
 ```
 
-Khi client không nhận response, **timeout không chứng minh request đã thất bại**. Nó có thể chưa tới server, đã được nhận nhưng chưa xử lý, hoặc đã tạo giao dịch thành công và chỉ mất phản hồi.
+When the client receives no response, **a timeout does not prove the request failed**. It might not have reached the server, might have been received but not yet processed, or might have created the transaction successfully and merely lost the response.
 
-Nếu client gửi lại một `POST` có nonce/HMAC mới nhưng server tạo một payout mới, có thể xảy ra:
+If the client resends a `POST` with a new nonce/HMAC and the server creates a new payout, the following can happen:
 
 ```text
-Attempt #1: payout-123 -> đã trừ 120.000 VND
-Attempt #2: payout-124 -> lại trừ 120.000 VND
+Attempt #1: payout-123 -> debited 120,000 VND
+Attempt #2: payout-124 -> debited 120,000 VND again
 ```
 
-Đó là rủi ro **duplicate side effect**. Để giải quyết, cần một **định danh thao tác logic** xuyên các attempt và một cơ chế server-side nhận ra **cùng thao tác đã xử lý**.
+That is the risk of a **duplicate side effect**. To solve it, we need a **logical operation identifier** across attempts and a server-side mechanism to recognize **the same already-processed operation**.
 
-### 3.1. Idempotency-Key biểu diễn điều gì?
+### 3.1. What Does Idempotency-Key Represent?
 
-`Idempotency-Key` là một token do client tạo cho **một thao tác nghiệp vụ logic**.
+`Idempotency-Key` is a client-generated token for **one logical business operation**.
 
-Ví dụ:
+Example:
 
 ```text
-Một lần người dùng nhấn "Thanh toán":
+User clicks "Pay" once:
     operationId = K
     attempt 1 (network request) -> K
     attempt 2 (retry)           -> K
     attempt 3 (retry)           -> K
 
-Một lần người dùng thanh toán khác, dù số tiền giống nhau:
-    operationId = K2 (mới, khác K)
+User makes another payment, even with the same amount:
+    operationId = K2 (new, different from K)
 ```
 
-Server sử dụng K để biết các attempt là **cùng một operation**, và phân biệt operation K2 mới dù payload trùng. Key nên có entropy cao để giảm đoán/trùng; **không sử dụng key như credential hay bằng chứng phân quyền**.
+The server uses K to recognize that these attempts belong to **the same operation**, and to distinguish a new operation K2 even when the payload is identical. Keys should have high entropy to reduce guessing/collisions; **do not use the key as a credential or proof of authorization**.
 
-Ví dụ tạo 16 byte ngẫu nhiên bằng `SecureRandom` rồi Base64URL không padding tạo token **22 ký tự**, nhưng API thật có thể quy định format khác (UUID, chuỗi allowlist, chiều dài khác). Client phải theo đúng hợp đồng của API.
+For example, generating 16 random bytes with `SecureRandom` and encoding them as unpadded Base64URL yields a **22-character** token, though real APIs may specify other formats (UUID, allowlisted strings, different lengths). Clients must follow the exact API contract.
 
-### 3.2. Vì sao chỉ so sánh payload không đủ?
+### 3.2. Why Comparing Payloads Alone Is Insufficient
 
-Hai request cùng payload `{"amount":120000}` có thể là:
+Two requests with the same payload `{"amount":120000}` can be:
 
-- Một retry của lần thanh toán cũ do response bị mất.
-- Hai thao tác thanh toán **có chủ đích**, cùng người nhận và cùng số tiền.
-- Hai người dùng/client khác nhau cùng tạo payout hợp lệ.
+- A retry of an earlier payment due to a lost response.
+- Two **intentional** payment operations with the same recipient and amount.
+- Two different users/clients validly creating payouts.
 
-Nếu server “cứ payload giống nhau thì bỏ request thứ hai”, nó sẽ **từ chối nhầm thao tác hợp lệ**. Vì vậy cần **Idempotency-Key** để client tuyên bố ý định “đây là cùng logical operation”, và dùng **request fingerprint** để kiểm tra rằng một key không bị tái sử dụng cho operation khác.
+If a server simply "drops the second request whenever the payload matches," it will **wrongly reject valid operations**. Therefore, an **Idempotency-Key** is needed so the client declares the intent "this is the same logical operation," alongside a **request fingerprint** to verify that a key is not reused for a different operation.
 
-## 4. Idempotency, nonce và HMAC bảo vệ những điều khác nhau
+## 4. Idempotency, Nonce, and HMAC Protect Different Things
 
-Bài học này thuộc **HMAC request authentication**, nên phải đặt ba cơ chế đúng lớp:
+This lesson belongs to **HMAC request authentication**, so the three mechanisms must be placed in their proper layers:
 
-| Lớp | Giá trị/primitive | Câu hỏi được trả lời | Điều không giải quyết |
+| Layer | Value/primitive | Question answered | What it does not solve |
 | --- | --- | --- | --- |
-| HMAC authentication | Shared secret + canonical request + MAC | Request có được ký bằng credential được đăng ký và các trường có bị sửa không? | Client có được phép trên resource hay không; request đã gửi trước đó chưa. |
-| Timestamp freshness | Epoch seconds đã ký | Request có đủ mới theo server clock không? | Request đã dùng trong window chưa. |
-| **Nonce replay protection** | Nonce mới **mỗi signed attempt**, atomic claim | Cùng signed attempt có bị phát lại không? | Hai attempt **khác nonce** có phải cùng business operation không. |
-| **Business idempotency** | **Idempotency-Key ổn định** + fingerprint + stored outcome | Các attempt có phải cùng logical operation và side effect có bị tạo lặp không? | Chữ ký/secret có đúng không; principal có quyền không. |
-| Authorization | Principal/tenant/action/resource | Credential đã xác thực có quyền thực thi/đọc kết quả không? | Không tự chống replay hoặc business duplication. |
+| HMAC authentication | Shared secret + canonical request + MAC | Was the request signed with a registered credential, and were covered fields untampered? | Whether the client is authorized on the resource; whether the request was sent before. |
+| Timestamp freshness | Signed epoch seconds | Is the request fresh enough relative to the server clock? | Whether the request was already used within the window. |
+| **Nonce replay protection** | Fresh nonce **per signed attempt**, atomic claim | Is the same signed attempt being replayed? | Whether two attempts **with different nonces** belong to the same business operation. |
+| **Business idempotency** | **Stable Idempotency-Key** + fingerprint + stored outcome | Do the attempts belong to the same logical operation, and would side effects be duplicated? | Whether the signature/secret is valid; whether the principal is authorized. |
+| Authorization | Principal/tenant/action/resource | Does the authenticated credential have permission to execute/read the result? | Does not by itself prevent replay or business duplication. |
 
-### 4.1. Sai lầm: dùng nonce làm Idempotency-Key
+### 4.1. Mistake: Using a Nonce as the Idempotency-Key
 
-Nonce HMAC được thiết kế **mới cho mỗi attempt**, nên:
+An HMAC nonce is designed to be **fresh for every attempt**, so:
 
 ```text
 Attempt 1: nonce = N1
-Attempt 2: nonce = N2    (retry đúng cách)
+Attempt 2: nonce = N2    (proper retry)
 ```
 
-Nếu server coi nonce là khóa idempotency thì attempt 2 trông giống **thao tác mới**, có thể gây double payout. Ngược lại, nếu client cố **giữ nonce cũ** để biểu diễn cùng operation, replay store sẽ chặn request đã được claim; HMAC/timestamp cũ có thể hết hạn.
+If the server treats the nonce as the idempotency key, attempt 2 looks like a **new operation**, potentially causing a double payout. Conversely, if the client tries to **keep the old nonce** to represent the same operation, the replay store will block the already-claimed request, and the old HMAC/timestamp may also expire.
 
-Thiết kế đúng:
+Correct design:
 
 ```text
-logical operation id = K   (ổn định qua retry)
+logical operation id = K   (stable across retries)
 
 attempt1 = { K, T1, N1, HMAC1 }
 attempt2 = { K, T2, N2, HMAC2 }
 
 nonceStore:
-  N1 chỉ claim một lần
-  N2 chỉ claim một lần
+  N1 claimed only once
+  N2 claimed only once
 
 idempotencyStore:
-  K -> cùng fingerprint F -> cùng operation/result
+  K -> same fingerprint F -> same operation/result
 ```
 
-Timestamp có thể **trùng giá trị số giây** nếu hai attempt trong cùng một giây; nonce vẫn phải mới. HMAC phải được **tính lại** theo timestamp và nonce thực tế của attempt mới.
+The timestamp can **have the same integer second value** if two attempts occur within the same second; the nonce must still be fresh. The HMAC must be **recomputed** over the actual timestamp and nonce of the new attempt.
 
-### 4.2. Vì sao phải ký Idempotency-Key?
+### 4.2. Why Must Idempotency-Key Be Signed?
 
-Nếu business handler sử dụng `Idempotency-Key` nhưng trường đó **không nằm trong canonical request** và không được bảo vệ qua trust boundary, một bên có thể đổi/bỏ key mà **MAC trên các trường khác vẫn khớp**. Hậu quả: server có thể tạo operation thứ hai hoặc lấy nhầm trạng thái của operation khác.
+If the business handler uses `Idempotency-Key` but that field **is not in the canonical request** and is not protected across the trust boundary, a party can alter or strip the key while **the MAC over the other fields still matches**. Consequence: the server could create a second operation or mistakenly retrieve the state of another operation.
 
-Do đó, trong hợp đồng HMAC của bài:
+Therefore, in this lesson's HMAC contract:
 
-- Method, raw target, header ảnh hưởng semantics, body hash, timestamp và nonce đều được ký.
-- **Idempotency-Key cũng được ký**, bởi nó ảnh hưởng cách server quyết định có thực thi operation hay không.
-- Server tạo authenticated principal từ registry, không tin `X-Client-Id` hoặc `X-Tenant` chỉ vì được gửi dưới dạng text.
-- Backend phải dùng **chính effective request đã được xác minh**; không ký tenant A nhưng xử lý tenant B sau gateway rewrite.
+- Method, raw target, headers affecting semantics, body hash, timestamp, and nonce are all signed.
+- **`Idempotency-Key` is also signed**, because it affects whether the server decides to execute the operation.
+- The server derives the authenticated principal from the registry, rather than trusting `X-Client-Id` or `X-Tenant` merely because they were sent as text.
+- The backend must use **the exact verified effective request**; do not sign tenant A while processing tenant B after a gateway rewrite.
 
-**MAC đúng không tự chứng minh Idempotency-Key chưa từng được dùng.** Đó là việc của idempotency registry.
+**A valid MAC does not by itself prove that an Idempotency-Key has never been used.** That is the job of the idempotency registry.
 
-### 4.3. Tính idempotent khác “exactly once”
+### 4.3. Idempotency Differs from "Exactly Once"
 
-Cần phân biệt ít nhất ba phạm vi:
+At least three scopes must be distinguished:
 
-1. **At-most-once acceptance** của một nonce: một signed attempt được claim tối đa một lần trong một consistency domain và replay horizon.
-2. **At-most-once business effect** cho một operation key: hệ thống cố đảm bảo không trừ tiền hai lần trong các attempt cùng operation.
-3. **Exactly-once end-to-end**: một tuyên bố rộng hơn, đòi hỏi phối hợp client, network, nhiều service, datastore và side effects; không có được chỉ nhờ một key/value cache.
+1. **At-most-once acceptance** of a nonce: a signed attempt is claimed at most once within a consistency domain and replay horizon.
+2. **At-most-once business effect** for an operation key: the system strives to ensure funds are not debited twice across attempts of the same operation.
+3. **Exactly-once end-to-end**: a broader claim requiring coordination across client, network, multiple services, datastores, and side effects; it cannot be achieved from a single key/value cache alone.
 
-Một request có thể đã được ghi nonce nhưng process crash **trước khi** tạo payout: request cũ bị reject, operation chưa hoàn thành. Điều này cho thấy “nonce đã claim đúng một lần” **không có nghĩa business operation đã xảy ra đúng một lần**. Hệ thống cần cơ chế retry mới/tra cứu/reconciliation để phục hồi.
+A request might have its nonce recorded, and then the process crashes **before** creating the payout: the old request is rejected, and the operation is incomplete. This shows that "nonce claimed exactly once" **does not mean the business operation occurred once**. The system needs fresh retries, status lookup, or reconciliation to recover.
 
-## 5. Thiết kế Idempotency-Key và phạm vi nhận diện
+## 5. Designing Idempotency-Key and Identification Scope
 
-### 5.1. Sinh key một lần cho logical operation
+### 5.1. Generate the Key Once per Logical Operation
 
-Một cách tạo token Java 17:
+One way to generate a token in Java 17:
 
 ```java
 import java.security.SecureRandom;
@@ -279,37 +279,37 @@ rng.nextBytes(bytes);
 
 String idempotencyKey = Base64.getUrlEncoder()
         .withoutPadding().encodeToString(bytes);
-// Giữ "idempotencyKey" cho mọi retry CÙNG logical operation.
+// Keep "idempotencyKey" for all retries of the SAME logical operation.
 ```
 
-Không tạo key mới ở mỗi attempt. Không dùng timestamp milliseconds làm key nếu nó có nguy cơ trùng giữa nhiều request, restart hoặc instance. Token 128 bit CSPRNG là cách tạo thực tế; mức entropy và format cụ thể phụ thuộc threat model/API contract.
+Do not generate a new key on every attempt. Do not use millisecond timestamps as keys if there is a risk of collision across concurrent requests, restarts, or instances. A 128-bit CSPRNG token is a practical approach; exact entropy and format depend on the threat model and API contract.
 
-**Key không phải secret:** bên khác nhìn thấy key không được vì thế có quyền đọc kết quả hoặc truy cập tenant. Server vẫn kiểm tra HMAC, principal và authorization cho mỗi attempt.
+**The key is not a secret:** another party seeing the key must not thereby gain permission to read results or access a tenant. The server still checks HMAC, principal, and authorization on every attempt.
 
-### 5.2. Scope key theo principal, audience và nghiệp vụ
+### 5.2. Scope the Key by Principal, Audience, and Business Context
 
-Một lựa chọn:
+One option:
 
 ```text
 storeKey = (audience, authenticatedPrincipalId, idempotencyKey)
 ```
 
-Có thể bổ sung namespace theo **operation type** nếu contract quy định key chỉ duy nhất trong mỗi operation type; nếu không, key tái sử dụng giữa nhiều route phải được phát hiện và trả conflict. Việc tách theo path/method mà không có fingerprint kiểm tra có thể vô tình cho phép một key đại diện nhiều side effect độc lập.
+You can add a namespace by **operation type** if the contract specifies keys are unique per operation type; otherwise, reusing a key across routes must be detected and return a conflict. Separating by path/method without a fingerprint check can accidentally allow one key to represent multiple independent side effects.
 
-Không scope chỉ theo raw `X-Client-Id` khi chưa xác thực, cũng không scope mỗi lần theo `keyId` nếu **key rotation** vẫn thuộc cùng principal: cùng operation với key cũ và key mới phải được nhận ra là cùng operation.
+Do not scope solely by an unauthenticated raw `X-Client-Id`, and do not scope per `keyId` if **key rotation** stays within the same principal: the same operation using the old key and the new key must be recognized as the same operation.
 
-Ví dụ hệ thống có audience `payments-api-prod` và client `payout-worker-prod`:
+For example, a system with audience `payments-api-prod` and client `payout-worker-prod`:
 
 ```text
 (payments-api-prod, payout-worker-prod, K) -> payout operation P
-(payments-api-prod, another-client, K)    -> namespace khác
+(payments-api-prod, another-client, K)    -> different namespace
 ```
 
-Đây là các nhãn **minh họa**: cần dùng audience nhất quán trong mọi thành phần thực tế. Nếu key được dùng trong nhiều tenant của một client, fingerprint phải ràng buộc **tenant/resource/action**, tránh lộ hoặc reuse kết quả giữa tenants.
+These are **illustrative** labels: use consistent audiences across all real components. If a key is used across multiple tenants of one client, the fingerprint must bind **tenant/resource/action** to prevent cross-tenant leakage or reuse of results.
 
-### 5.3. Fingerprint là gì?
+### 5.3. What Is a Fingerprint?
 
-*Request fingerprint* là đại diện có độ ổn định cao của **nội dung nghiệp vụ không đổi** giữa các attempt. Ví dụ:
+A *request fingerprint* is a highly stable representation of the **invariant business content** across attempts. For example:
 
 ```text
 operationInput = [
@@ -325,79 +325,79 @@ operationInput = [
 fingerprint = SHA256(UTF8(canonicalStableOperationInput))
 ```
 
-Với cùng logical operation, các giá trị này ổn định. **Không đưa nonce, timestamp, signature hoặc key ID** vào fingerprint: chúng thay đổi theo signed attempt mới hoặc trong key rotation. Nếu có những header hoặc option ảnh hưởng **business semantics** như currency, settlement mode, beneficiary ID, precondition, API version, chúng cũng phải được đưa vào fingerprint hoặc ràng buộc chắc chắn qua body/target/version.
+For the same logical operation, these values remain stable. **Do not include nonce, timestamp, signature, or key ID** in the fingerprint: they change on new signed attempts or during key rotation. If there are headers or options affecting **business semantics**—such as currency, settlement mode, beneficiary ID, preconditions, or API version—they must also be included in the fingerprint or strictly bound via body/target/version.
 
-Một hash SHA-256 chỉ giúp fingerprint nhỏ và dễ so khớp; **nó không có khóa và không thay HMAC**, cũng không tự đảm bảo side effect nguyên tử.
+A SHA-256 hash only keeps the fingerprint compact and easy to compare; **it has no secret key and does not replace HMAC**, nor does it automatically guarantee atomic side effects.
 
-### 5.4. Khi cùng key được gửi với nội dung khác
+### 5.4. When the Same Key Is Sent with Different Content
 
-| Idempotency-Key | Fingerprint | Hành vi mong đợi |
+| Idempotency-Key | Fingerprint | Expected behavior |
 | --- | --- | --- |
-| `K1` mới | `F1` | Đăng ký operation và bắt đầu xử lý. |
-| `K1` lần hai | `F1` | Trả trạng thái/kết quả của **cùng operation**, không tạo thêm. |
-| `K1` lần ba | `F2` | **Conflict**, ví dụ `409`, không thực thi như một operation mới. |
-| `K2` mới | `F1` | **Operation khác** theo intent client, có thể tạo side effect mới nếu được phép. |
+| New `K1` | `F1` | Register the operation and begin processing. |
+| Second `K1` | `F1` | Return the status/result of the **same operation**; do not create another. |
+| Third `K1` | `F2` | **Conflict**, e.g. `409`; do not execute as a new operation. |
+| New `K2` | `F1` | **Different operation** per client intent; may create a new side effect if authorized. |
 
-Không tự động coi mọi payload giống nhau là duplicate. Không âm thầm sửa fingerprint để “match” key đã tồn tại. Nếu client thay đổi amount trong khi retry và giữ key cũ, server phải từ chối theo contract; muốn đổi amount cần một **operation mới** hoặc một endpoint cập nhật được thiết kế riêng.
+Do not automatically treat every identical payload as a duplicate. Do not silently adjust the fingerprint to "match" an existing key. If the client changes the amount while retrying with the old key, the server must reject per contract; changing the amount requires a **new operation** or a dedicated update endpoint.
 
-## 6. Idempotency registry: trạng thái và kết quả phải được lưu nhất quán
+## 6. Idempotency Registry: State and Results Must Be Stored Consistently
 
-Idempotency-Key chỉ có ý nghĩa khi **server** triển khai một **bộ nhớ nhận diện operation** đủ bền vững và nhất quán. Cơ chế thường lưu:
+An Idempotency-Key is meaningful only when the **server** implements an **operation-tracking store** that is sufficiently durable and consistent. The mechanism typically stores:
 
 ```text
 IdempotencyRecord {
     storeKey          = (audience, authenticatedPrincipal, idempotencyKey)
     fingerprint       = hash(stable business request fields)
     status            = IN_PROGRESS | COMPLETED | FAILED_FINAL | RECOVERING
-    businessOperation = payout-123 hoặc order-456
-    resultStatus      = HTTP status đã chốt theo hợp đồng
-    resultBody        = representation của kết quả được phép lưu
+    businessOperation = payout-123 or order-456
+    resultStatus      = finalized HTTP status per contract
+    resultBody        = representation of allowed stored result
     createdAt
     updatedAt
     expiresAt
 }
 ```
 
-Một quy trình mẫu:
+A sample flow:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> NEW: Chưa có key
+    [*] --> NEW: Key absent
     NEW --> IN_PROGRESS: Atomic reserve key + fingerprint
-    IN_PROGRESS --> COMPLETED: Business commit + lưu kết quả
-    IN_PROGRESS --> FAILED_FINAL: Lỗi nghiệp vụ cuối cùng theo contract
-    IN_PROGRESS --> RECOVERING: Crash/timeout không rõ commit
-    RECOVERING --> COMPLETED: Reconcile thấy commit thành công
-    RECOVERING --> IN_PROGRESS: Tiếp tục theo transaction an toàn
-    COMPLETED --> COMPLETED: Retry cùng key và fingerprint: stored outcome
-    FAILED_FINAL --> FAILED_FINAL: Trả lỗi đã chốt theo contract
+    IN_PROGRESS --> COMPLETED: Business commit + save result
+    IN_PROGRESS --> FAILED_FINAL: Terminal business error per contract
+    IN_PROGRESS --> RECOVERING: Crash/timeout with unknown commit
+    RECOVERING --> COMPLETED: Reconcile finds commit succeeded
+    RECOVERING --> IN_PROGRESS: Continue under safe transaction
+    COMPLETED --> COMPLETED: Retry same key and fingerprint: stored outcome
+    FAILED_FINAL --> FAILED_FINAL: Return finalized error per contract
 ```
 
-**Quan trọng:** Đây là state machine **minh họa**. Các API có thể lựa chọn cách xử lý lỗi, trạng thái, TTL và response khác nhau; phải có hợp đồng rõ với client.
+**Important:** This is an **illustrative** state machine. APIs may choose different error handling, states, TTLs, and responses; there must be a clear contract with the client.
 
-### 6.1. Bốn trường hợp server phải xử lý
+### 6.1. Four Cases the Server Must Handle
 
-Với cùng authenticated principal và Idempotency-Key:
+For the same authenticated principal and Idempotency-Key:
 
-1. **Chưa có record:** kiểm tra fingerprint và quyền, rồi **reserve key nguyên tử** trước khi side effect được kích hoạt.
-2. **Record COMPLETED, fingerprint giống:** trả kết quả đã chốt (có thể status/body trước đó), **không commit lần thứ hai**.
-3. **Record IN_PROGRESS, fingerprint giống:** không chạy một operation song song; trả `202 Accepted`, `409 Conflict` với mã “in progress”, chỉ dẫn `Retry-After` hoặc API poll tùy contract.
-4. **Record tồn tại nhưng fingerprint khác:** trả lỗi **idempotency conflict**, thường `409 Conflict`, không thực thi request thay thế.
+1. **No record yet:** verify the fingerprint and permissions, then **atomically reserve the key** before any side effect is triggered.
+2. **Record `COMPLETED`, same fingerprint:** return the finalized result (possibly the prior status/body), **do not commit a second time**.
+3. **Record `IN_PROGRESS`, same fingerprint:** do not run a parallel operation; return `202 Accepted`, `409 Conflict` with an "in progress" code, a `Retry-After` hint, or a polling endpoint depending on the contract.
+4. **Record exists, different fingerprint:** return an **idempotency conflict** error, typically `409 Conflict`, without executing the replacement request.
 
-Ngoài ra, **FAILED_FINAL** và **RECOVERING** cần chính sách riêng. Một lỗi `400` do payload business invalid có thể được coi là kết quả kết thúc và được lưu theo contract; một lỗi `503` do datastore tạm thời thường không nên mặc định chốt như một thất bại nghiệp vụ vĩnh viễn. Không có một bộ quy tắc cache mọi lỗi chung cho tất cả dịch vụ.
+Additionally, **`FAILED_FINAL`** and **`RECOVERING`** require dedicated policies. A `400` error due to an invalid business payload may be treated as a terminal result and stored per contract; a `503` due to temporary datastore unavailability generally should not be locked in by default as a permanent business failure. There is no single universal error-caching rule for all services.
 
-### 6.2. Không dùng `GET` rồi `INSERT` tách rời
+### 6.2. Do Not Use Separate `GET` Then `INSERT`
 
-Một anti-pattern thường gặp:
+A common anti-pattern:
 
 ```text
 if (idempotencyCache.get(K) == null) {
-    createPayout();               # Có thể tạo giao dịch
+    createPayout();               # Can create a transaction
     idempotencyCache.put(K, result);
 }
 ```
 
-Khi hai request cùng đến:
+When two requests arrive concurrently:
 
 ```text
 Node A: GET K -> missing
@@ -407,14 +407,14 @@ Node B: INSERT payout-124
 Node A: PUT K -> payout-123
 Node B: PUT K -> payout-124
 
-=> Hai payout đã được tạo; cache chỉ còn nhớ một kết quả.
+=> Two payouts were created; the cache only remembers one result.
 ```
 
-Phải dùng cơ chế **đặt chỗ/unique constraint nguyên tử** hoặc transaction có guarantee đủ mạnh. Dùng `synchronized` trong Java chỉ khóa thread trong **một JVM**, không bảo vệ nhiều pod/node. Redis atomic SET NX có thể giúp claim key trên primary, nhưng **không tự bảo đảm** side effect thanh toán, kết quả lưu và Redis update là một transaction xuyên hệ thống.
+You must use an **atomic reservation/unique constraint** mechanism or a transaction with sufficiently strong guarantees. Using `synchronized` in Java locks threads only within **a single JVM**, not across multiple pods/nodes. Redis atomic `SET NX` can help claim a key on a primary, but **does not automatically make** the payment side effect, stored result, and Redis update a single cross-system transaction.
 
-### 6.3. Mô hình database transaction
+### 6.3. Database Transaction Model
 
-Ví dụ **sơ đồ tham khảo**, không phải SQL độc lập có thể triển khai ngay:
+An **illustrative schema**, not standalone production-ready SQL:
 
 ```sql
 CREATE TABLE idempotent_operation (
@@ -429,7 +429,7 @@ CREATE TABLE idempotent_operation (
     PRIMARY KEY (audience, principal_id, operation_key)
 );
 
--- Trong một transaction có isolation/lock và unique key rõ:
+-- Within a transaction with clear isolation/locking and unique key:
 INSERT INTO idempotent_operation
     (audience, principal_id, operation_key,
      fingerprint, status, created_at, expires_at)
@@ -439,49 +439,49 @@ VALUES
 ON CONFLICT DO NOTHING;
 ```
 
-**Đừng hiểu `ON CONFLICT DO NOTHING` đồng nghĩa thao tác hoàn thành.** Nó chỉ xác định reservation có thắng hay không. Nếu record đã tồn tại, server phải đọc fingerprint/status **theo cùng chính sách isolation**, rồi quyết định conflict, in-progress, hay trả outcome đã lưu.
+**Do not interpret `ON CONFLICT DO NOTHING` as meaning the operation completed.** It only determines whether the reservation won. If the record already exists, the server must read the fingerprint/status **under the same isolation policy**, and then decide between conflict, in-progress, or returning the stored outcome.
 
-Đối với payment/order trong **cùng database**, nên thiết kế transaction liên kết **business effect** với **idempotency record hoặc business operation ID duy nhất**. Nếu payout thực hiện ở hệ thống thứ ba, transaction local không thể tự bao trùm external transfer; cần **transactional outbox, idempotent downstream API, state machine và reconciliation**.
+For payments/orders in the **same database**, design the transaction to link the **business effect** with the **idempotency record or a unique business operation ID**. If the payout executes on a third-party system, a local transaction cannot automatically span the external transfer; you need a **transactional outbox, idempotent downstream APIs, a state machine, and reconciliation**.
 
-### 6.4. Crash sau commit nhưng trước khi lưu kết quả
-
-```text
-T1: API tạo payout và external system đã commit.
-T2: API crash trước khi cập nhật idempotency record = COMPLETED.
-T3: Client retry cùng K.
-```
-
-Nếu server nhìn thấy `IN_PROGRESS` rồi “xóa key để thử lại từ đầu”, nó có thể tạo payout thứ hai. Phải có **business operation reference** và cơ chế **reconcile** với trạng thái payout đã commit. Khi không chắc chắn, an toàn hơn là trả `IN_PROGRESS`/`RECOVERING` theo contract, không tạo effect mới mà không có bằng chứng.
-
-Một thực hành thiết kế tốt là dùng business operation ID độc lập có **unique constraint**, kết nối với Idempotency-Key; khi retry, hệ thống kiểm tra operation đó trước khi phát lệnh side effect mới.
-
-### 6.5. TTL của Idempotency-Key khác TTL nonce
-
-Giả sử HMAC freshness window là `P=300s`, `F=60s` và nonce TTL ví dụ **370 giây**. Thời gian client cần retry/reconcile business operation **có thể dài hơn nhiều**: hàng phút, giờ hoặc ngày tùy API.
+### 6.4. Crash After Commit but Before Saving the Result
 
 ```text
-Nonce TTL:       che phủ thời gian một signed attempt còn có thể replay.
-Idempotency TTL: che phủ thời gian các attempt của một operation có thể tới
-                 + nghĩa vụ nghiệp vụ/kiểm toán/retention theo hợp đồng.
+T1: API creates payout and external system has committed.
+T2: API crashes before updating idempotency record = COMPLETED.
+T3: Client retries with the same K.
 ```
 
-Không dùng TTL nonce ngắn làm TTL idempotency mặc định. Sau khi idempotency record hết hạn, cùng key có thể bị xem là **operation mới** nếu contract cho phép. API phải **công bố retention/horizon** để client không giả định key an toàn vô hạn.
+If the server sees `IN_PROGRESS` and "deletes the key to start over," it can create a second payout. There must be a **business operation reference** and a **reconciliation** mechanism with the committed payout state. When uncertain, it is safer to return `IN_PROGRESS`/`RECOVERING` per contract rather than creating a new effect without proof.
 
-Với dữ liệu thanh toán và những tác động không đảo ngược, ngoài cache idempotency còn nên có **business transaction reference/unique constraint** có vòng đời phù hợp với yêu cầu nghiệp vụ; xóa cache không được khiến thanh toán cũ “biến mất”.
+A good design practice is using an independent business operation ID with a **unique constraint**, linked to the Idempotency-Key; on retry, the system checks that operation before issuing a new side-effect command.
 
-### 6.6. Phạm vi consistency và multi-region
+### 6.5. Idempotency-Key TTL Differs from Nonce TTL
 
-Nếu `Region A` và `Region B` cùng nhận request có key K nhưng dùng **hai idempotency store độc lập**, cả hai có thể tạo operation mới. Không giải quyết bằng cách “mỗi region dùng cache nhanh”, sticky routing yếu hoặc replication eventual không có xung đột rõ.
+Suppose the HMAC freshness window is `P=300s`, `F=60s`, and the nonce TTL is, for example, **370 seconds**. The period during which a client needs to retry or reconcile a business operation **can be much longer**: minutes, hours, or days depending on the API.
 
-Tùy yêu cầu, có thể dùng **một authority** cho mỗi storeKey, database có unique constraint và consistency mạnh, quorum/linearizable service, hoặc downstream ledger bảo đảm idempotent theo business transaction ID. Khi partition/failover, cân nhắc **fail closed/IN_PROGRESS** thay vì cho phép hai region commit độc lập.
+```text
+Nonce TTL:       covers the time during which a signed attempt could still be replayed.
+Idempotency TTL: covers the time during which attempts for an operation may arrive
+                 + business/audit/retention obligations per contract.
+```
 
-Redis `SET NX` nguyên tử trên một primary nhưng **replication bất đồng bộ và failover** có thể làm mất record đã ACK; nếu nghiệp vụ đòi at-most-once mạnh sau failover thì phải chọn datastore/architecture phù hợp. Không tuyên bố “exactly once” chỉ từ việc một lần `SET NX` trả OK.
+Do not use the short nonce TTL as the default idempotency TTL. After an idempotency record expires, the same key may be treated as a **new operation** if the contract allows. The API must **publish its retention/horizon** so clients do not assume keys remain safe indefinitely.
 
-## 7. Hợp đồng HMAC và Idempotency-Key cho API mẫu
+For payment data and irreversible effects, in addition to the idempotency cache, there should be a **business transaction reference/unique constraint** with a lifecycle matching business requirements; expiring the cache must not make old payments "disappear."
 
-Để tự chứa, bài định nghĩa một giao thức học tập có version **`idempotency-v1`**. Đây **không** phải chuẩn mặc định áp dụng cho mọi API HMAC. Client và server phải triển khai **đúng một hợp đồng**.
+### 6.6. Consistency Scope and Multi-Region
 
-Request minh họa:
+If `Region A` and `Region B` both receive a request with key K while using **two independent idempotency stores**, both can create a new operation. Do not solve this with "each region uses a fast cache," weak sticky routing, or eventual replication without explicit conflict resolution.
+
+Depending on requirements, you can use **a single authority** per storeKey, a database with unique constraints and strong consistency, a quorum/linearizable service, or a downstream ledger guaranteeing idempotency by business transaction ID. During partitions/failovers, consider **failing closed / `IN_PROGRESS`** instead of letting two regions commit independently.
+
+Redis `SET NX` is atomic on a single primary, but **asynchronous replication and failover** can lose acknowledged records; if the business requires strong at-most-once across failovers, choose a suitable datastore and architecture. Do not claim "exactly once" merely because a single `SET NX` returns OK.
+
+## 7. HMAC and Idempotency-Key Contract for the Sample API
+
+To be self-contained, this lesson defines a learning protocol versioned **`idempotency-v1`**. This is **not** a default standard applicable to every HMAC API. Client and server must implement **the exact same contract**.
+
+Illustrative request:
 
 ```http
 POST /v1/payouts?tenant=merchant-42 HTTP/1.1
@@ -498,9 +498,9 @@ X-Signature: <hmac-sha256-base64url>
 {"amount":120000,"currency":"VND"}
 ```
 
-Các chuỗi trong dấu `<...>` là placeholder. Không gửi **shared secret** vào header. Endpoint là một `POST` có tác động nghiệp vụ, nhưng API ví dụ thêm **idempotency contract** cho từng operation.
+Strings in `<...>` are placeholders. Do not send the **shared secret** in headers. The endpoint is a `POST` with a business side effect, but the example API adds a per-operation **idempotency contract**.
 
-### 7.1. Canonical request gồm 12 dòng
+### 7.1. The 12-Line Canonical Request
 
 ```text
 HMAC-SHA256
@@ -517,41 +517,41 @@ application/json
 <nonce-22-chars>
 ```
 
-| Dòng | Trường | Quy tắc |
+| Line | Field | Rule |
 | --- | --- | --- |
-| 1 | `HMAC-SHA256` | Nhãn thuật toán; Java dùng `HmacSHA256`. |
-| 2 | `idempotency-v1` | Khóa version và canonical contract. |
-| 3 | `payments-api-prod` | Audience đáng tin, kiểm tra trong registry. |
-| 4 | Client ID | `X-Client-Id`, thuộc credential và được ký. |
-| 5 | Key ID | `X-Key-Id`, được ký và dùng tra đúng secret. |
-| 6 | Method `POST` | Ràng buộc operation và tránh method substitution. |
-| 7 | Raw target | `/v1/payouts?tenant=[A-Za-z0-9_-]{1,64}` chính xác. |
-| 8 | `application/json` | Content-Type được ký, chỉ một giá trị hợp lệ. |
-| 9 | Body hash | Base64URL không padding của SHA-256 **exact body bytes**. |
-| **10** | **Idempotency-Key** | **Ổn định qua retry của cùng logical operation**. |
-| 11 | Timestamp | Epoch seconds, lấy lúc ký attempt. |
-| 12 | Nonce | 16 byte CSPRNG, mới ở **mỗi signed attempt**. |
+| 1 | `HMAC-SHA256` | Algorithm label; Java uses `HmacSHA256`. |
+| 2 | `idempotency-v1` | Locks the version and canonical contract. |
+| 3 | `payments-api-prod` | Trusted audience, verified against the registry. |
+| 4 | Client ID | `X-Client-Id`, part of credential lookup and signed. |
+| 5 | Key ID | `X-Key-Id`, signed and used to look up the right secret. |
+| 6 | Method `POST` | Binds the operation and prevents method substitution. |
+| 7 | Raw target | Exact `/v1/payouts?tenant=[A-Za-z0-9_-]{1,64}`. |
+| 8 | `application/json` | Signed Content-Type, only one valid value. |
+| 9 | Body hash | Unpadded Base64URL of SHA-256 over **exact body bytes**. |
+| **10** | **Idempotency-Key** | **Stable across retries of the same logical operation**. |
+| 11 | Timestamp | Epoch seconds, taken when signing the attempt. |
+| 12 | Nonce | 16 CSPRNG bytes, fresh on **every signed attempt**. |
 
-Các dòng text được nối bằng **một LF (`\n`)**, không có LF cuối. Dùng **UTF-8** cho canonical string và **SHA-256 trên byte body thực nhận**; không tự parse JSON rồi serialize lại trước khi hash. Không có JSON canonicalization đặc biệt trong hợp đồng mẫu.
+The text lines are joined by **a single LF (`\n`)**, with no trailing LF. Use **UTF-8** for the canonical string and **SHA-256 over the exact received body bytes**; do not parse JSON and re-serialize it before hashing. There is no special JSON canonicalization in the sample contract.
 
-### 7.2. Quy tắc định dạng và xác minh
+### 7.2. Formatting and Verification Rules
 
-1. Chỉ `POST /v1/payouts?tenant={id}`; tenant ID dùng allowlist ASCII, không nhận query trùng/unknown/encoded delimiter, route rewrite hoặc method override ngoài hợp đồng.
-2. Chỉ `Content-Type: application/json`; Content-Encoding vắng mặt hoặc `identity`. Header quan trọng phải có **đúng một giá trị** và không có CR/LF.
-3. Client/key ID: `[A-Za-z0-9_-]{1,64}`. Server tra secret theo `(clientId, keyId)` trong credential registry, đối chiếu `payments-api-prod`, algorithm/contract và trạng thái `ACTIVE/RETIRING/REVOKED`.
-4. Idempotency-Key và nonce: **16 byte ngẫu nhiên**, Base64URL không padding **22 ký tự**, strict-decode và re-encode để loại biểu diễn noncanonical.
-5. Timestamp: Unix epoch seconds decimal canonical, được server đối chiếu clock theo freshness window, ví dụ `past=300s` và `future=60s`.
-6. Body hash: SHA-256 đúng body bytes, xuất Base64URL **43 ký tự**. Nếu có `X-Content-SHA256`, server **tự tính** digest và so sánh với giá trị đã nhận.
-7. Signature: HMAC-SHA256 raw **32 byte**, Base64URL không padding **43 ký tự**. Server strict-decode và so sánh MAC bytes với `MessageDigest.isEqual`.
-8. **Nonce claim** sau khi HMAC hợp lệ, qua kho dùng chung với atomic put-if-absent; TTL bao phủ `P+F+margin` (ví dụ **370s**).
-9. **Authorization** dựa trên authenticated principal, tenant/action/resource thực, không dùng Idempotency-Key làm quyền truy cập.
-10. **Idempotency** dựa trên storeKey và fingerprint ổn định; server không xử lý double payout khi nonce/timestamp/key ID của attempt thay đổi.
+1. Only `POST /v1/payouts?tenant={id}`; tenant ID uses an ASCII allowlist, rejecting duplicate/unknown/encoded delimiter queries, route rewrites, or method overrides outside the contract.
+2. Only `Content-Type: application/json`; Content-Encoding must be absent or `identity`. Critical headers must have **exactly one value** and no CR/LF.
+3. Client/key ID: `[A-Za-z0-9_-]{1,64}`. The server looks up the secret by `(clientId, keyId)` in the credential registry, verifying `payments-api-prod`, algorithm/contract, and `ACTIVE/RETIRING/REVOKED` state.
+4. Idempotency-Key and nonce: **16 random bytes**, unpadded Base64URL **22 characters**, strict-decoded and re-encoded to reject noncanonical representations.
+5. Timestamp: canonical decimal Unix epoch seconds, checked by the server against its clock within the freshness window, e.g., `past=300s` and `future=60s`.
+6. Body hash: SHA-256 of the exact body bytes, output as **43-character** Base64URL. If `X-Content-SHA256` is present, the server **recomputes** the digest and compares it against the received value.
+7. Signature: raw **32-byte** HMAC-SHA256, unpadded Base64URL **43 characters**. The server strict-decodes it and compares MAC bytes with `MessageDigest.isEqual`.
+8. **Nonce claim** occurs after HMAC validation, via a shared store with atomic put-if-absent; TTL covers `P+F+margin` (e.g., **370s**).
+9. **Authorization** is based on the authenticated principal and actual tenant/action/resource; never use Idempotency-Key as access control.
+10. **Idempotency** is based on storeKey and the stable fingerprint; the server does not execute a double payout when an attempt's nonce, timestamp, or key ID changes.
 
-`Idempotency-Key` và nonce được ký **nhưng có tuổi thọ khác nhau**. Không cho client gửi một canonical string thay cho request thực tế; verifier phải tự dựng canonical từ method, raw URI, headers và body tại trust boundary.
+Both `Idempotency-Key` and nonce are signed, **but they have different lifetimes**. Never let the client send a canonical string instead of the actual request; the verifier must construct the canonical string from method, raw URI, headers, and body at the trust boundary.
 
-### 7.3. Fingerprint theo version `payout-operation-v1`
+### 7.3. Fingerprint Under Version `payout-operation-v1`
 
-Ví dụ này chọn:
+This example chooses:
 
 ```text
 stableOperationText = join(LF, [
@@ -567,11 +567,11 @@ stableOperationText = join(LF, [
 fingerprint = Base64URL_NoPadding(SHA256(UTF8(stableOperationText)))
 ```
 
-Với mọi retry hợp lệ, **Idempotency-Key và fingerprint ổn định**, còn `timestamp, nonce, signature` thay đổi. Nếu key rotation khiến `keyId` đổi nhưng principal/operation vẫn như cũ, fingerprint không đổi.
+Across all valid retries, **Idempotency-Key and fingerprint remain stable**, whereas `timestamp, nonce, signature` change. If key rotation changes `keyId` while the principal and operation stay the same, the fingerprint does not change.
 
-Ở hệ thống thật, fingerprint phải bao gồm **mọi thành phần được phép ảnh hưởng đến side effect**: schema version, route identity, tenant, currency, beneficiary, headers/flags xử lý, điều kiện ghi đè, v.v. Nếu không, hai request **khác nghĩa nghiệp vụ** có thể trùng fingerprint và bị nhận lầm là một operation.
+In a real system, the fingerprint must include **every component permitted to affect the side effect**: schema version, route identity, tenant, currency, beneficiary, processing headers/flags, overwrite conditions, etc. Otherwise, two **semantically different** requests could share a fingerprint and be mistaken for one operation.
 
-### 7.4. Ví dụ retry có chữ ký mới
+### 7.4. Example of a Retry with a Fresh Signature
 
 ```mermaid
 sequenceDiagram
@@ -582,59 +582,59 @@ sequenceDiagram
     participant I as Idempotency Store
     participant D as Business DB
     C->>V: POST signed attempt 1: K, T1, N1, MAC1
-    V->>V: Verify body hash, MAC và timestamp
+    V->>V: Verify body hash, MAC, and timestamp
     V->>N: Claim N1 (atomic)
     N-->>V: CLAIMED
     V->>I: Reserve K + fingerprint F
     I-->>V: New operation
     V->>D: Commit payout
     D-->>I: COMPLETE + stored result
-    V--x C: Response bị mất
-    Note over C: Không thể kết luận payout chưa tạo
-    C->>C: Backoff, giữ K/body/URI, tạo T2/N2/MAC2
+    V--x C: Response lost
+    Note over C: Cannot conclude payout was not created
+    C->>C: Backoff, keep K/body/URI, create T2/N2/MAC2
     C->>V: POST signed attempt 2: K, T2, N2, MAC2
     V->>V: Verify attempt 2
     V->>N: Claim N2 (atomic)
     N-->>V: CLAIMED
     V->>I: Lookup K + fingerprint F
     I-->>V: COMPLETED; stored result
-    V-->>C: Trả lại kết quả; KHÔNG tạo payout thứ hai
+    V-->>C: Return stored result; DO NOT create a second payout
 ```
 
-Bảng hành vi:
+Behavior table:
 
-| Nhận xét server | Quyết định |
+| Server observation | Decision |
 | --- | --- |
-| Request đã ký bị phát lại **nguyên nonce** | **REPLAYED** ở tầng chống replay. |
-| Request ký lại có **nonce mới**, cùng K/F | Đi tới idempotency registry, trả **cùng kết quả** nếu COMPLETED. |
-| Request ký lại có nonce mới nhưng giữ K, đổi amount | HMAC vẫn có thể đúng; **fingerprint mismatch → 409**. |
-| Cùng amount/body nhưng **K mới** | Được coi là logical operation khác; có thể tạo payout mới nếu được phép. |
-| MAC đúng nhưng tenant ngoài quyền | **403** ở authorization; không lấy idempotency cache làm bypass quyền. |
+| Signed request replayed **with the same nonce** | **REPLAYED** at the anti-replay layer. |
+| Re-signed request with a **new nonce**, same K/F | Proceeds to the idempotency registry; returns **same result** if COMPLETED. |
+| Re-signed request with new nonce, same K, changed amount | HMAC may still pass; **fingerprint mismatch → 409**. |
+| Same amount/body, but **new K** | Treated as a different logical operation; may create a new payout if authorized. |
+| Valid MAC, but unauthorized tenant | **403** at authorization; never use the idempotency cache to bypass permissions. |
 
-### 7.5. Đăng ký Idempotency-Key không phải công việc của client
+### 7.5. Registering Idempotency-Key Is Not the Client's Job
 
-Client **sinh và giữ** key, nhưng **server** chịu trách nhiệm lưu phạm vi/key/fingerprint/result nguyên tử, phục hồi khi crash và dọn dữ liệu theo contract. Nếu server không triển khai dedup, sự có mặt của header không làm request trở nên idempotent. Chúng ta không thể “bảo đảm chính xác một payout” chỉ từ SDK retry logic.
+The client **generates and retains** the key, while the **server** is responsible for atomically storing scope/key/fingerprint/result, recovering from crashes, and cleaning up data per contract. If the server does not implement deduplication, the presence of the header does not make requests idempotent. You cannot "guarantee at most one payout" from SDK retry logic alone.
 
-## 8. Java 17: retry HMAC nhưng chỉ tạo một payout
+## 8. Java 17: Retry HMAC While Creating Only One Payout
 
-Ví dụ **`IdempotencyHmacDemo.java`** sau chỉ dùng JDK 17+. Nó mô phỏng **một signer/client và một server** với shared secret được cung cấp sẵn. Mục tiêu chính không phải viết HTTP server mà là hiểu idempotency trong một luồng HMAC có timestamp/nonce.
+The following **`IdempotencyHmacDemo.java`** example uses only JDK 17+. It simulates **a signer/client and a server** with a pre-provisioned shared secret. The main goal is not to write an HTTP server, but to understand idempotency in an HMAC flow with timestamps and nonces.
 
-Chương trình sẽ:
+The program will:
 
-1. Sinh secret 32 byte, nonce 16 byte và **một Idempotency-Key 16 byte** bằng `SecureRandom`.
-2. Ký request đầu với method/URI/body và Idempotency-Key đã chọn.
-3. Server xác minh HMAC, timestamp, claim nonce rồi tạo payout giả lập và lưu kết quả.
-4. Client **làm mất response đầu** trên phía mình, rồi ký **attempt thứ hai** với nonce mới, timestamp lấy lại từ `Clock`, nhưng **giữ nguyên key và body**.
-5. Server nhận lại cùng operation key/fingerprint nên **trả stored result**, counter payout vẫn bằng 1.
-6. Phát lại attempt cũ → từ chối **nonce replay**.
-7. Ký request với body khác nhưng giữ Idempotency-Key → **409 Conflict**.
-8. Tạo Idempotency-Key **mới** cho cùng payload → một logical operation mới, có thể tăng counter.
-9. Thử hai attempt đồng thời mang **cùng operation key nhưng nonce khác** → hai MAC hợp lệ, chỉ **một business effect** được tạo trong mock.
-10. Kiểm tra client ký hợp lệ cho tenant ngoài quyền → bị từ chối **authorization**, không tạo payout.
+1. Generate a 32-byte secret, 16-byte nonce, and **one 16-byte Idempotency-Key** using `SecureRandom`.
+2. Sign the first request with the chosen method/URI/body and Idempotency-Key.
+3. Have the server verify HMAC, timestamp, claim the nonce, create a simulated payout, and store the result.
+4. Have the client **drop the first response** on its side, then sign a **second attempt** with a new nonce and a timestamp from `Clock`, while **keeping the key and body unchanged**.
+5. Have the server recognize the same operation key/fingerprint and **return the stored result**, keeping the payout counter at 1.
+6. Replay the old attempt → rejected as **nonce replay**.
+7. Sign a request with a different body while keeping the Idempotency-Key → **409 Conflict**.
+8. Create a **new** Idempotency-Key for the same payload → a new logical operation, which can increment the counter.
+9. Run two concurrent attempts carrying **the same operation key but different nonces** → two valid MACs, only **one business effect** created in the mock.
+10. Test a validly signed client targeting an unauthorized tenant → rejected by **authorization**, no payout created.
 
-**Lưu ý:** `MockServer` cố tình dùng `ConcurrentHashMap.compute` và `AtomicInteger` để mô phỏng một consistency domain trong **một JVM**. Không được suy rằng bộ nhớ chung, một map hay counter trong Java giải quyết double payment qua nhiều pod/region, database crash hoặc external payment provider.
+**Note:** `MockServer` deliberately uses `ConcurrentHashMap.compute` and `AtomicInteger` to simulate a consistency domain within **a single JVM**. Do not infer that shared memory, a single map, or a Java counter solves double payments across multiple pods/regions, database crashes, or external payment providers.
 
-### 8.1. Chương trình Java hoàn chỉnh
+### 8.1. Complete Java Program
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -661,6 +661,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 public final class IdempotencyHmacDemo {
+    private static final String VERSION = "hmac-idempotency-v1";
     private static final String AUDIENCE = "payments-api-prod";
     private static final String CLIENT_ID = "payout-worker-prod";
     private static final String KEY_ID = "key-2026-11";
@@ -688,7 +689,7 @@ public final class IdempotencyHmacDemo {
             body = Objects.requireNonNull(body, "body").clone();
         }
         @Override public byte[] body() {
-            return body.clone(); // Tránh caller sửa body sau khi ký.
+            return body.clone(); // Prevent caller from mutating body after signing.
         }
     }
 
@@ -765,7 +766,7 @@ public final class IdempotencyHmacDemo {
                 op.clientId(), op.keyId(), op.method(),
                 op.rawTarget(), op.contentType(), bodyHash,
                 op.idempotencyKey(), request.timestamp(), request.nonce());
-        // 12 dòng UTF-8, LF, không LF cuối.
+        // 12 lines UTF-8, LF, no trailing LF.
     }
 
     static byte[] mac(byte[] secret, String canonical)
@@ -781,7 +782,7 @@ public final class IdempotencyHmacDemo {
             throws GeneralSecurityException {
         String time = Long.toString(
                 Instant.now(clock).getEpochSecond());
-        String nonce = newToken(rng); // MỚI cho từng attempt.
+        String nonce = newToken(rng); // NEW for every attempt.
         String bodyHash = hashText(op.body());
         SignedAttempt unsigned = new SignedAttempt(
                 op, time, nonce, bodyHash, "");
@@ -812,8 +813,8 @@ public final class IdempotencyHmacDemo {
 
     static String fingerprint(Operation op, String actualBodyHash)
             throws GeneralSecurityException {
-        // Các trường ỔN ĐỊNH theo logical operation.
-        // Không có timestamp, nonce, MAC hoặc keyId.
+        // Fields STABLE across a logical operation.
+        // No timestamp, nonce, MAC, or keyId.
         String stable = String.join("\n",
                 "payout-operation-v1", AUDIENCE, op.clientId(),
                 op.method(), op.rawTarget(), op.contentType(),
@@ -826,7 +827,7 @@ public final class IdempotencyHmacDemo {
         private final byte[] activeSecret;
         private final Clock clock;
 
-        // Chỉ chung trong 1 JVM. Không phải distributed replay store.
+        // Shared only within 1 JVM. Not a distributed replay store.
         private final Set<String> usedNonces =
                 ConcurrentHashMap.newKeySet();
         private final ConcurrentMap<String, Stored> completed =
@@ -847,7 +848,7 @@ public final class IdempotencyHmacDemo {
             }
             Operation op = attempt.operation();
 
-            // Demo registry: một client/key ACTIVE cho audience cố định.
+            // Demo registry: one ACTIVE client/key for fixed audience.
             if (!CLIENT_ID.equals(op.clientId())
                     || !KEY_ID.equals(op.keyId())
                     || !checkMac(attempt, activeSecret)) {
@@ -872,7 +873,7 @@ public final class IdempotencyHmacDemo {
                 return new Reply(401, "replayed-nonce", false);
             }
 
-            // Mock authorization: client được phép merchant-42.
+            // Mock authorization: client is allowed on merchant-42.
             if (!"/v1/payouts?tenant=merchant-42".equals(op.rawTarget())) {
                 return new Reply(403, "forbidden-tenant", false);
             }
@@ -884,7 +885,7 @@ public final class IdempotencyHmacDemo {
             AtomicBoolean createdNow = new AtomicBoolean(false);
             Stored stored = completed.compute(key, (ignored, previous) -> {
                 if (previous != null) {
-                    return previous;  // Không tạo payout thứ hai.
+                    return previous;  // Do not create a second payout.
                 }
                 createdNow.set(true);
                 int sequence = payouts.incrementAndGet();
@@ -903,7 +904,7 @@ public final class IdempotencyHmacDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        long now = 1_700_000_000L; // Test fixture cố định.
+        long now = 1_700_000_000L; // Fixed test fixture.
         Clock clock = Clock.fixed(
                 Instant.ofEpochSecond(now), ZoneOffset.UTC);
         SecureRandom random = new SecureRandom();
@@ -917,12 +918,12 @@ public final class IdempotencyHmacDemo {
                 CLIENT_ID, KEY_ID, "POST",
                 "/v1/payouts?tenant=merchant-42",
                 "application/json", originalBody,
-                newToken(random)); // Chỉ sinh một lần cho operation.
+                newToken(random)); // Generated only once per operation.
 
         MockServer server = new MockServer(secret, clock);
         SignedAttempt first = sign(op, secret, clock, random);
         Reply lost = server.receive(first);
-        // Cố tình KHÔNG chuyển "lost" tới logic của client.
+        // Intentionally DO NOT pass "lost" to client logic.
         System.out.println("First committed: " + (lost.status() == 201));
 
         SignedAttempt retry = sign(op, secret, clock, random);
@@ -946,7 +947,7 @@ public final class IdempotencyHmacDemo {
                 op.contentType(),
                 "{\"amount\":240000,\"currency\":\"VND\"}"
                     .getBytes(StandardCharsets.UTF_8),
-                op.idempotencyKey()); // Sai: cùng key, payload khác!
+                op.idempotencyKey()); // Wrong: same key, different payload!
         Reply conflict = server.receive(
                 sign(changed, secret, clock, random));
         System.out.println("Changed payload conflict: "
@@ -954,7 +955,7 @@ public final class IdempotencyHmacDemo {
         System.out.println("Payout count after conflict: "
                 + server.createdCount());
 
-        // Cùng body nhưng operation ID mới -> business operation mới.
+        // Same body, but new operation ID -> new business operation.
         Operation secondPurchase = new Operation(
                 CLIENT_ID, KEY_ID, op.method(), op.rawTarget(),
                 op.contentType(), op.body(), newToken(random));
@@ -966,7 +967,7 @@ public final class IdempotencyHmacDemo {
         System.out.println("Payout count after new operation: "
                 + server.createdCount());
 
-        // Hai signed attempts có nonce mới, cùng business key.
+        // Two signed attempts with fresh nonces, same business key.
         Operation concurrentOp = new Operation(
                 CLIENT_ID, KEY_ID, op.method(), op.rawTarget(),
                 op.contentType(), op.body(), newToken(random));
@@ -1014,7 +1015,7 @@ public final class IdempotencyHmacDemo {
 }
 ```
 
-Kết quả kỳ vọng (giá trị nonce thực tế ngẫu nhiên, các assertion vẫn giữ):
+Expected output (actual nonce values are random, assertions hold):
 
 ```text
 First committed: true
@@ -1032,44 +1033,44 @@ Concurrent created count: 1
 Other tenant forbidden: true
 ```
 
-### 8.2. Giải thích những điểm then chốt trong code
+### 8.2. Key Points in the Code Explained
 
-**`Operation` là snapshot nghiệp vụ:** bản ghi chứa method, URI, byte body và Idempotency-Key **giữ nguyên**. Constructor clone byte array để hạn chế lỗi mutable body. Trong production, tệp/stream lớn cần immutable snapshot hoặc spool có quota; không hash file A rồi gửi file B.
+**`Operation` is a business snapshot:** the record holds the **unchanged** method, URI, body bytes, and Idempotency-Key. The constructor clones the byte array to reduce mutable-body bugs. In production, large files/streams need immutable snapshots or quota-bounded spooling; do not hash file A and send file B.
 
-**`sign(...)` tạo một signed attempt mới:** timestamp được lấy bằng `Clock`, nonce mới bằng `SecureRandom`, body hash và MAC được tính lại. Timestamp có thể trùng số giây nếu retry nhanh; nonce mới là điều kiện cần. Không phát lại cùng `X-Signature`/nonce để “retry thành công”.
+**`sign(...)` creates a new signed attempt:** the timestamp is taken from `Clock`, a fresh nonce is generated with `SecureRandom`, and the body hash and MAC are recomputed. The timestamp may fall in the same integer second on fast retries; a fresh nonce is mandatory. Never replay the same `X-Signature`/nonce to "make a retry succeed."
 
-**`checkMac(...)` tự tính body digest**, strict-decode MAC Base64URL thành **32 byte**, so bằng `MessageDigest.isEqual`. Nó không nhận một canonical string do client tự khai. Server cũng phải kiểm tra actual HTTP request ở adapter thật, không mặc định mọi trường text trong record Java là đã parse an toàn.
+**`checkMac(...)` recomputes the body digest itself**, strict-decodes the Base64URL MAC into **32 bytes**, and compares with `MessageDigest.isEqual`. It does not accept a client-supplied canonical string. The server must also validate the actual HTTP request in a real adapter, rather than assuming all text fields in a Java record are safely parsed.
 
-**`usedNonces` mô phỏng replay protection cục bộ:** trong một JVM nó từ chối dùng lại nonce. Nhưng không có TTL, persistence, failover hay đồng bộ nhiều node. Production cần **atomic claim** trong shared store, TTL che phủ cửa sổ timestamp và fail closed khi store không sẵn sàng.
+**`usedNonces` simulates local replay protection:** within a single JVM it rejects nonce reuse. However, it has no TTL, persistence, failover, or multi-node synchronization. Production requires an **atomic claim** in a shared store, a TTL covering the timestamp window, and failing closed when the store is unavailable.
 
-**`completed.compute(...)` mô phỏng atomic dedup trong một map:** side effect `payouts.incrementAndGet()` chỉ là một counter **trong bộ nhớ cùng JVM**. Không đặt một external payment call vào mapping function rồi mặc định có atomic transaction với database; khi chạy nhiều instance, crash hoặc network partition, kiến trúc này **không bảo đảm** at-most-once business effect.
+**`completed.compute(...)` simulates atomic deduplication in one map:** the `payouts.incrementAndGet()` side effect is only a counter **in memory within the same JVM**. Do not put an external payment call inside the mapping function and assume an atomic database transaction; across multiple instances, crashes, or network partitions, this architecture **does not guarantee** an at-most-once business effect.
 
-**`recovered.reused()` là dấu hiệu kết quả từ cache:** trong hệ thống thực, ngoài kiểm tra fingerprint, phải kiểm tra authorization hiện tại trước khi trả stored result có dữ liệu nhạy cảm. Dữ liệu lưu phải được ràng buộc đúng authenticated principal/audience.
+**`recovered.reused()` signals a cached result:** in a real system, in addition to checking the fingerprint, you must check current authorization before returning a stored result containing sensitive data. Stored data must be bound to the proper authenticated principal and audience.
 
-**`Two attempts authenticated`** trong ví dụ là cách diễn đạt rút gọn: server trả `201` cho cả hai signed attempts có nonce riêng, nhưng **một kết quả được tái sử dụng**. Khác với việc gửi lại **chính một signed attempt**, bị `REPLAYED` khi nonce đã được claim.
+**`Two attempts authenticated`** in the example is shorthand: the server returns `201` for both signed attempts with distinct nonces, but **one result is reused**. This differs from resending **the exact same signed attempt**, which returns `REPLAYED` once the nonce is claimed.
 
-### 8.3. Giới hạn rõ của demo
+### 8.3. Explicit Limitations of the Demo
 
-Ví dụ không phải HTTP server đầy đủ và **chưa** thực hiện:
+The example is not a full HTTP server and **does not** implement:
 
-- Parser HTTP framing và duplicate header; Content-Encoding/URI rewrite thực tế.
-- Credential registry hỗ trợ nhiều key và key rotation; secret manager.
-- Timestamp kiểm tra với clock server đa node được đồng bộ; nonce store có TTL 370s và atomic claim phân tán.
-- Durable/idempotent business transaction, in-progress state, crash recovery, outbox hoặc reconciliation.
-- Rate limit, deadline, client retry/backoff, idempotency record expiry, log audit và privacy.
-- Authorization phức tạp theo tenant, resource object, currency, payout recipient và quyền thay đổi theo thời gian.
+- HTTP framing and duplicate-header parsing; real Content-Encoding/URI rewrites.
+- A credential registry supporting multiple keys and key rotation; a secret manager.
+- Timestamp checks against a synchronized multi-node server clock; a nonce store with 370s TTL and distributed atomic claims.
+- Durable/idempotent business transactions, in-progress states, crash recovery, outbox, or reconciliation.
+- Rate limiting, deadlines, client retry/backoff, idempotency record expiry, audit logging, and privacy controls.
+- Complex authorization by tenant, resource object, currency, payout recipient, and permissions changing over time.
 
-Chính các thành phần này cần được hoàn thiện và kiểm thử trước khi triển khai thực tế. Demo chỉ minh họa **ý nghĩa idempotency** và ranh giới giữa HMAC/nonce và business dedup.
+These components must be built and tested before real deployment. The demo only illustrates the **meaning of idempotency** and the boundary between HMAC/nonce and business deduplication.
 
-## 9. Cách retry một HTTP request có HMAC và Idempotency-Key
+## 9. How to Retry an HTTP Request with HMAC and Idempotency-Key
 
-### 9.1. Chuỗi thao tác phía client
+### 9.1. Client-Side Operation Sequence
 
-Một retry policy có kiểm soát:
+A controlled retry policy:
 
 ```text
 logicalOperation = {
-  idempotencyKey = K,  # Sinh một lần
+  idempotencyKey = K,  # Generated once
   method, uri, contentType, immutableBody
 }
 
@@ -1078,7 +1079,7 @@ for each allowed attempt:
      wait(backoff + jitter, subject to Retry-After/deadline)
 
   timestamp = clock.nowEpochSeconds()
-  nonce = SecureRandom(16 bytes)       # Mới mỗi attempt
+  nonce = SecureRandom(16 bytes)       # Fresh on every attempt
   canonical = buildFromOperationAndAttempt(...)
   signature = HMAC(secretForActiveKey, canonical)
 
@@ -1088,64 +1089,64 @@ for each allowed attempt:
   else -> stop or reconcile unknown outcome
 ```
 
-**Ký sau khi chờ**: nếu ký trước `Retry-After` 5 phút rồi mới gửi, timestamp có thể hết cửa sổ ngay lúc retry. HTTP client/proxy phải không tự phát lại nguyên raw request đã ký với nonce cũ ở một tầng thấp mà signer không biết.
+**Sign after waiting:** if you sign before a 5-minute `Retry-After` wait and send afterward, the timestamp may already be outside the freshness window at retry time. HTTP clients/proxies must not automatically replay the raw signed request with an old nonce at a lower layer without the signer's knowledge.
 
-### 9.2. Khi nào được retry?
+### 9.2. When Is Retrying Allowed?
 
-| Tình huống | Khuyến nghị theo contract |
+| Situation | Recommendation per contract |
 | --- | --- |
-| Timeout trước khi request rời client | Có thể gửi signed attempt mới trong giới hạn policy. |
-| Timeout/đứt mạng sau khi request được gửi | **Kết quả chưa biết**; chỉ retry POST nếu có idempotency/reconciliation bảo đảm. |
-| `429 Too Many Requests` | Chờ `Retry-After` và áp rate limit; ký lại sau chờ. |
-| `502/503/504` | Có thể retry sau backoff nếu API hỗ trợ idempotency. |
-| `500` | Không suy ra chưa có side effect; cần hợp đồng rõ. |
-| `400` do payload/schema | Không retry request lỗi y nguyên. |
-| `401` credential/MAC không hợp lệ | Không retry vô hạn hoặc thử key ngẫu nhiên; sửa credential/clock theo kênh đáng tin. |
-| `403` không có quyền | Không retry như lỗi mạng; MAC mới không tạo quyền. |
-| `409` fingerprint mismatch | **Không retry** cùng key/body đã thay; xử lý lỗi idempotency. |
-| Operation `IN_PROGRESS` | Chờ theo API policy, poll trạng thái hoặc Retry-After; không tạo operation mới. |
-| Redirect `307/308` | Nếu đích được phép, phải ký lại **URI thực tế** và kiểm tra audience/credential; không forward secret sang host lạ. |
+| Timeout before the request leaves the client | May send a new signed attempt within policy limits. |
+| Timeout/disconnect after the request was sent | **Unknown outcome**; retry POST only when idempotency/reconciliation guarantees apply. |
+| `429 Too Many Requests` | Wait per `Retry-After` and apply rate limiting; re-sign after waiting. |
+| `502/503/504` | May retry after backoff if the API supports idempotency. |
+| `500` | Do not infer no side effect occurred; requires an explicit contract. |
+| `400` due to payload/schema | Do not retry the exact same erroneous request. |
+| `401` invalid credential/MAC | Do not retry indefinitely or try random keys; fix credential/clock via a trusted channel. |
+| `403` unauthorized | Do not retry as a network error; a new MAC does not grant permission. |
+| `409` fingerprint mismatch | **Do not retry** with the same key and altered body; handle the idempotency error. |
+| Operation `IN_PROGRESS` | Wait per API policy, poll status, or honor `Retry-After`; do not create a new operation. |
+| Redirect `307/308` | If the destination is permitted, re-sign the **actual target URI** and verify audience/credential; do not forward secrets to unknown hosts. |
 
-Không có một danh sách status **tự động retry** hợp lệ cho mọi API. POST tạo tiền, chuyển tiền và gửi thông báo có side effect phải có **ngân sách retry, deadline**, và cách biết trạng thái operation khi outcome không rõ.
+There is no universal list of statuses **safe to auto-retry** for every API. POSTs that create money, transfer funds, or send notifications with side effects must have a **retry budget, deadline**, and a way to check operation status when the outcome is unknown.
 
-### 9.3. Exponential backoff, jitter và retry storm
+### 9.3. Exponential Backoff, Jitter, and Retry Storms
 
-Một cấu hình ví dụ: tối đa **3 attempts** tính cả request đầu, backoff cơ bản 200 ms, cap 2 s, **full jitter**. Trước mỗi retry:
+An example configuration: at most **3 attempts** including the initial request, 200 ms base backoff, 2 s cap, **full jitter**. Before each retry:
 
 ```text
-retryNumber = 1 hoặc 2
+retryNumber = 1 or 2
 maximumDelay = min(2000ms, 200ms * 2^(retryNumber - 1))
 delay = random(0..maximumDelay)
 wait(delay)
 signNewAttemptWithCurrentTimestampAndFreshNonce()
 ```
 
-`Retry-After` của server (delta-seconds hoặc HTTP-date) và deadline caller có thể khiến phải chờ lâu hơn hoặc **không retry nữa**. Jitter giảm khả năng nhiều client cùng retry tạo **retry storm**; không giải quyết business idempotency.
+A server's `Retry-After` (delta-seconds or HTTP-date) and the caller's deadline may require waiting longer or **stopping retries**. Jitter reduces the likelihood of many clients retrying in lockstep to cause a **retry storm**; it does not solve business idempotency.
 
-### 9.4. Retry khác replay ở chính xác chỗ nào?
+### 9.4. Where Exactly Does Retry Differ from Replay?
 
 ```text
 Replay:
   Same (method, URI, body, K, timestamp, nonce, signature)
-  => nonce store từ chối attempt đã dùng.
+  => nonce store rejects the already-used attempt.
 
 Legitimate retry:
   Same (method, URI, body, K)
   New (timestamp/current time, nonce, signature)
-  => HMAC + nonce có thể đạt; idempotency store trả cùng operation.
+  => HMAC + nonce can pass; idempotency store returns the same operation.
 
 New business action:
-  New K, may have same body
-  => Được coi là operation mới nếu authorization/business policy cho phép.
+  New K, may have the same body
+  => Treated as a new operation if authorization/business policy permits.
 ```
 
-Client phải quyết định **khi nào người dùng thực sự yêu cầu thao tác mới**. Nếu UI gửi hai sự kiện thanh toán độc lập với K khác nhau nhưng người dùng chỉ muốn trả một lần, backend không thể tự đoán hai K là cùng intent; cần kiểm soát ở tầng ứng dụng/transaction.
+The client must decide **when the user actually requested a new action**. If the UI sends two independent payment events with different Ks when the user only meant to pay once, the backend cannot guess that two Ks represent the same intent; controls are needed at the application/transaction layer.
 
-## 10. Idempotency qua gateway, key rotation và authorization
+## 10. Idempotency Across Gateways, Key Rotation, and Authorization
 
-### 10.1. Gateway phải giữ nguyên các thành phần định danh operation
+### 10.1. Gateways Must Preserve Operation-Identifying Components
 
-Giả sử client ký:
+Suppose the client signs:
 
 ```text
 POST /public/v1/payouts?tenant=merchant-42
@@ -1153,7 +1154,7 @@ Idempotency-Key: K
 Body SHA-256: Fbody
 ```
 
-Gateway chuyển đến backend:
+The gateway forwards to the backend:
 
 ```text
 POST /internal/v1/payouts?tenant=merchant-42
@@ -1161,41 +1162,41 @@ Idempotency-Key: K
 Body SHA-256: Fbody
 ```
 
-Nếu HMAC được tính lại ở backend **sau path rewrite** trong khi client ký raw URI **trước rewrite**, chữ ký sẽ không khớp. Nếu server idempotency dùng **internal URI** còn gateway/verifier dùng **external URI**, fingerprint cũng có nguy cơ lệch hoặc nhập nhằng qua nhiều service.
+If HMAC is recomputed at the backend **after a path rewrite** while the client signed the raw URI **before rewrite**, the signature will fail. If server idempotency uses the **internal URI** while the gateway/verifier uses the **external URI**, the fingerprint also risks diverging or becoming ambiguous across services.
 
-Cách xử lý:
+How to handle this:
 
-- **Verify tại gateway trước khi rewrite** rồi chuyển authenticated principal, effective operation và signed input đã xác minh qua kênh nội bộ có bảo vệ; backend phải được thiết kế để chỉ tin metadata do gateway thiết lập.
-- Hoặc **verify tại backend bằng raw target gốc đáng tin** được bảo toàn/đóng gói qua cơ chế chống giả mạo; không lấy `X-Original-URI` do internet tự khai.
-- Chuẩn hóa identity của operation trong fingerprint **theo hợp đồng thống nhất**, không tùy ý thay raw/external/internal path giữa các phiên bản.
-- Dùng một **validated representation** xuyên các lớp hoặc chứng minh các parser/route transformations tương thích bằng test.
-- Nếu gateway thêm/xóa `Idempotency-Key`, đổi body bytes hoặc Content-Type **sau khi ký**, MAC phải sai hoặc thay đổi đó phải bị cấm theo trust-boundary contract.
+- **Verify at the gateway before rewriting** and pass the authenticated principal, effective operation, and verified signed input over a protected internal channel; the backend must be designed to trust only gateway-established metadata.
+- Or **verify at the backend using the trusted original raw target** preserved/encapsulated via a tamper-proof mechanism; do not trust an internet-supplied `X-Original-URI`.
+- Standardize operation identity in the fingerprint **per a unified contract**, without arbitrarily switching between raw/external/internal paths across versions.
+- Use a single **validated representation** across layers or verify with tests that parsers and route transformations are compatible.
+- If the gateway adds/removes `Idempotency-Key`, modifies body bytes, or alters Content-Type **after signing**, the MAC must fail or such changes must be forbidden by the trust-boundary contract.
 
-Không “chữa” lỗi canonical bằng cách bỏ Idempotency-Key, URI hoặc body hash ra khỏi chữ ký. Điều đó có thể cho phép dữ liệu ảnh hưởng side effect **không được HMAC bảo vệ**.
+Do not "fix" canonical mismatches by removing Idempotency-Key, URI, or body hash from the signature. That could leave data affecting side effects **unprotected by HMAC**.
 
-### 10.2. Hai phương pháp xác minh HMAC
+### 10.2. Two Approaches to HMAC Verification
 
 ```mermaid
 flowchart TD
-    A["HTTP client gửi signed request K/T1/N1"] --> G["Gateway"]
-    G --> V{"Vị trí HMAC verifier?"}
-    V -->|Gateway| E["Verify signed bytes tại edge"]
+    A["HTTP client sends signed request K/T1/N1"] --> G["Gateway"]
+    G --> V{"Where is HMAC verifier?"}
+    V -->|Gateway| E["Verify signed bytes at edge"]
     E --> P["Trusted principal + validated operation"]
     P --> B["Backend + idempotency store"]
-    V -->|Backend| O["Bảo toàn signed raw URI/header/body qua gateway"]
-    O --> S["Backend verify HMAC/nonce"]
+    V -->|Backend| O["Preserve signed raw URI/header/body through gateway"]
+    O --> S["Backend verifies HMAC/nonce"]
     S --> B
     B --> I{"StoreKey K + fingerprint"}
     I -->|New| C["Atomic reserve + execute"]
-    I -->|Completed| R["Authorize và trả stored result"]
-    I -->|Conflict| X["409, không execute"]
+    I -->|Completed| R["Authorize and return stored result"]
+    I -->|Conflict| X["409, do not execute"]
 ```
 
-Đặc biệt, nếu một request được xác minh ở gateway, backend **không được** chấp nhận header `X-Authenticated-Client` do chính client internet gửi. Edge phải xóa các header nội bộ không đáng tin trước khi thiết lập thông tin authenticated principal, và hai tầng phải giao tiếp qua kênh có xác thực/toàn vẹn.
+Specifically, if a request is verified at the gateway, the backend **must not** accept an `X-Authenticated-Client` header sent directly by an internet client. The edge must strip untrusted internal headers before setting authenticated principal information, and the two tiers must communicate over an authenticated, integrity-protected channel.
 
-### 10.3. Key rotation không được biến một retry thành operation mới
+### 10.3. Key Rotation Must Not Turn a Retry into a New Operation
 
-Giả sử một logical operation K được ký bằng key cũ lần đầu và key mới ở lần retry:
+Suppose a logical operation K is signed with the old key on the first attempt and the new key on a retry:
 
 ```text
 Attempt 1:
@@ -1207,36 +1208,36 @@ Attempt 2:
   idempotencyKey=K
 ```
 
-Mỗi attempt phải được xác minh bằng **đúng secret** theo `(clientId, keyId)`, với trạng thái key phù hợp. Tuy nhiên idempotency store nên scope theo **authenticated principal/audience/operation key ổn định**; không chỉ theo key ID, vì key rotation sẽ khiến operation bị coi là mới và có thể lặp side effect.
+Each attempt must be verified using the **exact secret** for `(clientId, keyId)`, with an appropriate key state. However, the idempotency store should be scoped by **authenticated principal/audience/stable operation key**, not solely by key ID, because key rotation would otherwise make the operation look new and risk repeating side effects.
 
-- Key `ACTIVE` hoặc `RETIRING` trong overlap hữu hạn có thể hợp lệ theo chính sách.
-- Key `REVOKED` phải bị từ chối dù MAC bằng secret cũ vẫn khớp toán học.
-- Khóa mới phải có secret **độc lập**, không chỉ đổi tên key ID.
-- Nếu key mới thực sự thuộc **principal khác** hoặc scope đã đổi, phải đánh giá lại quyền; không “mượn” Idempotency-Key để chuyển kết quả giữa danh tính khác nhau.
+- `ACTIVE` or `RETIRING` keys within a bounded overlap may be valid per policy.
+- `REVOKED` keys must be rejected even if the MAC mathematically matches the old secret.
+- A new key must have an **independent secret**, not just a renamed key ID.
+- If the new key actually belongs to a **different principal** or its scope changed, permissions must be re-evaluated; do not "borrow" an Idempotency-Key to transfer results across different identities.
 
-### 10.4. Không dùng stored result để vượt qua authorization
+### 10.4. Do Not Use Stored Results to Bypass Authorization
 
-Một lỗi nghiêm trọng:
+A severe flaw:
 
 ```text
 if (idempotencyRecordExists(K)) {
-    return storedSensitiveResult; // Sai: chưa authenticate/authorize caller.
+    return storedSensitiveResult; // Wrong: caller not authenticated/authorized.
 }
 ```
 
-Đúng hơn, **mọi attempt** phải đi qua xác thực credential/HMAC và chính sách replay theo contract. Khi có record K, backend phải:
+Instead, **every attempt** must pass credential/HMAC authentication and replay policy per contract. When record K exists, the backend must:
 
-1. Bảo đảm người gọi có **cùng principal/audience** hoặc đủ quyền tương ứng theo phạm vi API.
-2. Xác minh fingerprint của **operation thực nhận** khớp bản ghi.
-3. Kiểm tra **authorization hiện tại** trước khi trả kết quả nhạy cảm hoặc tiếp tục xử lý.
-4. Không cho một client khác truy cập payout chỉ bằng cách đoán/thu thập Idempotency-Key.
-5. Không coi MAC đúng cho `merchant-99` đồng nghĩa client có quyền trên tenant đó.
+1. Ensure the caller has the **same principal/audience** or sufficient permissions under the API scope.
+2. Verify that the fingerprint of the **actual received operation** matches the stored record.
+3. Check **current authorization** before returning sensitive results or continuing processing.
+4. Prevent another client from accessing a payout merely by guessing/harvesting an Idempotency-Key.
+5. Never treat a valid MAC for `merchant-99` as implying the client has permissions on that tenant.
 
-HMAC là **authentication**; Idempotency-Key biểu diễn **operation identity**; authorization quyết định **principal được phép thao tác hoặc đọc kết quả** hay không. Ba khái niệm độc lập.
+HMAC is **authentication**; Idempotency-Key represents **operation identity**; authorization decides whether the **principal is permitted to perform the operation or read the result**. These are three independent concepts.
 
-### 10.5. Hệ thống nhiều region và các downstream side effects
+### 10.5. Multi-Region Systems and Downstream Side Effects
 
-Một hệ thống thanh toán có thể gồm:
+A payment system might look like:
 
 ```text
 HTTP API -> Idempotency Registry -> Orders DB
@@ -1245,147 +1246,143 @@ HTTP API -> Idempotency Registry -> Orders DB
                                 -> Email Sender
 ```
 
-Dù chỉ tạo một row order, vẫn có thể:
+Even if only one order row is created, the system can still:
 
-- Gọi payment provider hai lần nếu external request không có idempotency key.
-- Phát event hai lần nếu không có transactional outbox hoặc event-level dedup.
-- Gửi hai email nếu consumer xử lý lại event nhưng không idempotent.
-- Tạo charge hai lần khi retry sau timeout ở provider dù local DB ghi một order.
+- Call the payment provider twice if the external request lacks an idempotency key.
+- Publish an event twice if there is no transactional outbox or event-level deduplication.
+- Send two emails if the consumer reprocesses an event without being idempotent.
+- Create a double charge on retry after a provider timeout even though the local DB recorded one order.
 
-Vì thế idempotency phải được đánh giá **trên từng hiệu ứng cần không lặp**, từ ingress tới downstream. Với payment provider, cần tuân **contract idempotency của chính provider**, thường dùng một downstream operation key ổn định và reconciliation. Với event-driven architecture, có thể dùng **outbox/inbox, unique event ID và idempotent consumer** để quản lý giao hàng lặp.
+Therefore, idempotency must be evaluated **for every effect that must not repeat**, from ingress to downstream. For a payment provider, follow the **provider's own idempotency contract**, typically using a stable downstream operation key and reconciliation. For event-driven architectures, use **outbox/inbox, unique event IDs, and idempotent consumers** to handle duplicate delivery.
 
-Không giả định “message broker exactly-once” sẽ tự bao trùm một external API call, database khác hoặc email đã được gửi; semantics thường có phạm vi cụ thể.
+Do not assume "message broker exactly-once" automatically covers an external API call, another database, or a sent email; delivery semantics usually have specific scopes.
 
-## 11. Những lỗi thường gặp và cách phòng tránh
+## 11. Common Mistakes and How to Prevent Them
 
-| Sai lầm | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Remedy |
 | --- | --- | --- |
-| Chỉ dựa vào `POST` kèm HMAC | Mỗi POST mới có nonce mới vẫn có thể tạo charge mới. | Idempotency-Key + durable business dedup. |
-| Dùng nonce làm operation ID | Retry hợp lệ có nonce khác, mất liên kết operation. | Key ổn định qua retry, nonce mới mỗi attempt. |
-| Phát lại request đã ký cũ | Nonce bị reject/hết cửa sổ thời gian. | Tạo timestamp/nonce/MAC mới sát lúc gửi. |
-| Sinh Idempotency-Key mới cho mỗi retry | Server hiểu thành các operation khác nhau. | Sinh key một lần cho logical operation. |
-| Dedupe theo raw payload duy nhất | Hai giao dịch có chủ đích nhưng payload trùng bị gộp nhầm. | Key thể hiện client intent + fingerprint. |
-| Cùng key nhưng khác amount vẫn được chạy | Giao dịch mới có thể ghi đè/tiếp tục sai result. | Fingerprint mismatch → conflict. |
-| Lưu key trong cache JVM từng pod | Nhiều node không nhìn thấy record nhau. | Shared authoritative idempotency registry. |
-| `GET` rồi `INSERT` không atomic | Hai request đồng thời đều thấy missing. | Unique constraint/atomic reservation. |
-| Cache key sau khi external payout commit | Crash tạo khoảng trống dẫn đến double payout. | Transactional state machine, stable business ref và reconciliation. |
-| TTL idempotency chỉ bằng nonce TTL | Key hết quá sớm, retry muộn tạo giao dịch mới. | Retention theo retry horizon và nghĩa vụ nghiệp vụ. |
-| Key scope theo `keyId` | Rotation có thể tạo operation lần hai. | Scope theo authenticated principal và audience. |
-| Không ký `Idempotency-Key` | Header ảnh hưởng business behavior có thể bị thay ngoài MAC. | Ràng buộc key vào canonical request. |
-| Fingerprint thiếu tenant/beneficiary/flag | Hai operation khác nghĩa bị coi là một. | Versioned fingerprint bao phủ mọi yếu tố business. |
-| Trả cached result trước khi authenticate/authorize | Lộ dữ liệu giữa principals/tenants. | Xác thực từng attempt và kiểm tra quyền hiện tại. |
-| Proxy rewrite path/body trước verifier | MAC/fingerprint không phản ánh cùng operation. | Chọn trust boundary, thống nhất canonical/operation identity. |
-| Retry vô hạn với `429/503` | Gây retry storm và quá tải dịch vụ đang lỗi. | Backoff, jitter, Retry-After, max attempts và deadline. |
-| Tin Redis primary ACK là bảo đảm mạnh qua failover | Bản ghi có thể mất trong async replication. | Chọn consistency/durability đúng threat model. |
-| Tin “exactly once” ở một thành phần là đủ | Side effect downstream vẫn có thể bị gửi hai lần. | Idempotency end-to-end theo từng hệ thống/phạm vi. |
+| Relying solely on `POST` with HMAC | Every new POST with a new nonce can still create a new charge. | Idempotency-Key + durable business deduplication. |
+| Using the nonce as the operation ID | Valid retries have a different nonce, losing the operation link. | Stable key across retries, fresh nonce per attempt. |
+| Replaying the old signed request | Nonce is rejected or outside the time window. | Generate fresh timestamp/nonce/MAC close to send time. |
+| Generating a new Idempotency-Key on each retry | Server treats each as a distinct operation. | Generate key once per logical operation. |
+| Deduplicating by raw payload alone | Two intentional transactions with identical payloads are wrongly merged. | Key expressing client intent + fingerprint. |
+| Executing the same key with a different amount | New transaction may overwrite or proceed with wrong result. | Fingerprint mismatch → conflict. |
+| Storing keys in per-pod JVM cache | Multiple nodes do not see each other's records. | Shared authoritative idempotency registry. |
+| Non-atomic `GET` then `INSERT` | Two concurrent requests both see missing. | Unique constraint / atomic reservation. |
+| Caching key after external payout commits | Crash leaves a window causing double payout. | Transactional state machine, stable business ref, and reconciliation. |
+| Setting idempotency TTL equal to nonce TTL | Key expires too early; late retries create new transactions. | Retention matching retry horizon and business obligations. |
+| Scoping key by `keyId` | Rotation can execute the operation a second time. | Scope by authenticated principal and audience. |
+| Not signing `Idempotency-Key` | Header affecting business behavior can be altered outside the MAC. | Bind the key into the canonical request. |
+| Fingerprint omitting tenant/beneficiary/flags | Two semantically different operations are treated as one. | Versioned fingerprint covering all business factors. |
+| Returning cached result before authenticate/authorize | Data leakage across principals/tenants. | Authenticate every attempt and verify current permissions. |
+| Proxy rewrites path/body before verifier | MAC/fingerprint no longer reflect the same operation. | Choose trust boundary, align canonical/operation identity. |
+| Infinite retries on `429/503` | Causes retry storms and overloads failing services. | Backoff, jitter, Retry-After, max attempts, and deadlines. |
+| Treating Redis primary ACK as strong across failovers | Records may be lost during async replication. | Pick consistency/durability matching the threat model. |
+| Assuming "exactly once" in one component suffices | Downstream side effects can still be sent twice. | End-to-end idempotency per system and scope. |
 
-### 11.1. Không lạm dụng “return cached response”
+### 11.1. Do Not Overuse "Return Cached Response"
 
-Một cache response không gắn với transaction có thể trả kết quả sai hoặc cũ. Với operation đã COMPLETED, API cần công bố có trả **đúng status/body gốc**, representation mới nhất, hay một operation reference để poll. Nếu data nhạy cảm, việc replay stored result còn phải tuân **authorization và data retention policy**.
+A cached response uncoupled from transactions can return stale or wrong results. For a `COMPLETED` operation, the API must publish whether it returns the **exact original status/body**, the latest representation, or an operation reference to poll. For sensitive data, replaying stored results must also obey **authorization and data retention policies**.
 
-Với operation `IN_PROGRESS`, không nên trả một `201` “thành công” khi chưa có commit chắc chắn. Nếu outcome chưa biết, phải biểu diễn trạng thái chưa biết một cách trung thực, giữ khả năng reconcile.
+For an `IN_PROGRESS` operation, do not return a `201` "success" before a definite commit. If the outcome is unknown, represent the unknown state honestly and preserve the ability to reconcile.
 
-### 11.2. Trách nhiệm của API provider và client SDK
+### 11.2. Responsibilities of the API Provider and Client SDK
 
-**API provider** phải triển khai uniqueness/fingerprint/result store, atomicity và error contract. **Client SDK** chịu trách nhiệm sinh key cho operation, giữ nguyên qua retry, tạo signed attempt mới, tôn trọng backoff và không chuyển key qua audience khác.
+The **API provider** must implement uniqueness/fingerprint/result storage, atomicity, and the error contract. The **client SDK** is responsible for generating the key for the operation, keeping it unchanged across retries, creating fresh signed attempts, respecting backoff, and never reusing keys across audiences.
 
-Nếu chỉ client có Idempotency-Key mà server bỏ qua, **không có bảo đảm chống double side effect**. Nếu chỉ server có idempotency policy mà SDK sinh key mới mỗi retry, cũng không đạt mục tiêu.
+If only the client sends an Idempotency-Key while the server ignores it, **there is no protection against double side effects**. If only the server enforces an idempotency policy while the SDK generates a new key on every retry, the goal is likewise defeated.
 
-## 12. Ma trận kiểm thử Idempotency kết hợp HMAC
+## 12. Idempotency + HMAC Testing Matrix
 
-Bộ kiểm thử nên quan sát **HTTP request, authentication result, nonce claim, operation key/fingerprint, trạng thái business commit và response**, không chỉ nhìn status `2xx`.
+The test suite should observe **the HTTP request, authentication result, nonce claim, operation key/fingerprint, business commit state, and response**—not just `2xx` status codes.
 
-| Trường hợp | Đầu vào/điều kiện | Kết quả mong đợi |
+| Case | Input/condition | Expected result |
 | --- | --- | --- |
-| POST lần đầu | K mới, F mới, MAC/nonce hợp lệ | Tạo operation một lần, lưu outcome. |
-| Response bị mất sau commit | Retry K/F cũ, timestamp/nonce/MAC mới | Trả stored result, **không commit lại**. |
-| Replay nguyên request | Timestamp/nonce/MAC không đổi, đã claim | Chặn replay ngay tại nonce store. |
-| Retry trong cùng một giây | Timestamp giống, nonce mới | HMAC attempt mới, có thể hợp lệ; K/F không đổi. |
-| Cùng K, payload khác | Amount khác, HMAC mới hợp lệ | **Fingerprint conflict**, thường `409`. |
-| Cùng payload, K mới | Client cố ý tạo operation mới | Có thể tạo side effect mới nếu policy/authorization cho phép. |
-| Không có Idempotency-Key | POST endpoint yêu cầu key | Reject theo contract; không âm thầm chạy như request không bảo vệ. |
-| Token key sai format | Header dài/quá ngắn/noncanonical | Reject schema trước business execution. |
-| Header Idempotency-Key trùng | Hai giá trị, một có thể đã được ký | Reject, không chọn bản đầu/cuối. |
-| Header key bị đổi sau ký | K bị thay, giữ MAC cũ | HMAC fail, không thực thi operation. |
-| URI đổi sau ký | Tenant, path hoặc query khác | HMAC fail hoặc grammar reject. |
-| Client ký body khác với body thực gửi | SHA-256 mismatch | Authentication fail. |
-| Cùng K/F đang `IN_PROGRESS` | Hai requests khác nonce đến gần nhau | Chỉ một reservation/processing; request còn lại chờ/nhận in-progress. |
-| Hai node đồng thời cùng K/F | HMAC/nonce đều đúng | Một business commit theo consistency domain. |
-| Crash sau business commit | Idempotency result chưa được ghi | Recover/reconcile; không double payout. |
-| Crash sau reserve nhưng trước commit | Record kẹt `IN_PROGRESS` | Lease/recovery; không xóa key bừa rồi chạy trùng. |
-| Key rotation A → B | Cùng principal, K/F, nonce/MAC mới | Không tạo operation mới chỉ vì key ID thay. |
-| Key A đã `REVOKED` | MAC toán học khớp secret A | Từ chối authentication dù stored result tồn tại. |
-| Client mất quyền sau attempt đầu | Retry cùng K/F | Authz hiện tại quyết định đọc kết quả/hành động. |
-| Client khác dùng K trùng | Principal khác có credential hợp lệ | Không đọc cached result của client trước. |
-| Different tenant cùng key | cùng clientId nhưng tenant khác | Fingerprint mismatch hoặc namespace policy reject. |
-| Gateway rewrite URI | Signed target khác effective target | MAC fail hoặc verify ở đúng trust boundary; không bypass. |
-| Redis/DB timeout | Kết quả reservation không rõ | Fail closed hoặc in-progress/recovery; không khởi tạo operation mới tùy tiện. |
-| Multi-region active-active | Cùng K tới hai region | Không có double commit nhờ global authority/strong business uniqueness. |
-| Nonce store không sẵn sàng | HMAC có thể đúng | Fail closed cho authentication; không bypass. |
-| Retry sau Idempotency-Key hết hạn | K đã bị expire theo contract | Hành vi phải được công bố; dùng business reference để tránh duplicate ngoài ý muốn. |
-| Outbox/consumer redelivery | Một event giao nhiều lần | Idempotent downstream effect, không gửi charge/email trùng. |
+| First POST | New K, new F, valid MAC/nonce | Creates the operation once, stores outcome. |
+| Response lost after commit | Retry old K/F, new timestamp/nonce/MAC | Returns stored result, **does not re-commit**. |
+| Exact request replay | Unchanged timestamp/nonce/MAC, already claimed | Replay blocked at the nonce store. |
+| Retry within the same second | Same timestamp, new nonce | New HMAC attempt, can be valid; K/F unchanged. |
+| Same K, different payload | Different amount, valid new HMAC | **Fingerprint conflict**, typically `409`. |
+| Same payload, new K | Client intentionally creates a new operation | May create a new side effect if policy/authorization permits. |
+| Missing Idempotency-Key | POST endpoint requiring key | Rejected per contract; never silently executed unprotected. |
+| Malformed key token | Header too long/too short/noncanonical | Rejected by schema before business execution. |
+| Duplicate Idempotency-Key header | Two values, one possibly signed | Rejected; never pick first/last. |
+| Key header altered after signing | K changed, old MAC kept | HMAC fails, operation not executed. |
+| URI altered after signing | Different tenant, path, or query | HMAC fails or grammar rejects. |
+| Client signs different body than sent | SHA-256 mismatch | Authentication fails. |
+| Same K/F currently `IN_PROGRESS` | Two requests with different nonces arrive close together | Only one reservation/processing; other waits or gets in-progress. |
+| Two nodes concurrently same K/F | Both HMAC/nonce valid | Single business commit within consistency domain. |
+| Crash after business commit | Idempotency result not yet recorded | Recover/reconcile; no double payout. |
+| Crash after reserve, before commit | Record stuck in `IN_PROGRESS` | Lease/recovery; do not blindly delete key and double-run. |
+| Key rotation A → B | Same principal, K/F, fresh nonce/MAC | Does not create a new operation merely because key ID changed. |
+| Key A is `REVOKED` | MAC mathematically matches secret A | Authentication rejected even if stored result exists. |
+| Client loses permission after first attempt | Retry same K/F | Current authz governs reading results/actions. |
+| Different client uses colliding K | Different principal with valid credential | Cannot read the prior client's cached result. |
+| Different tenant same key | Same clientId, different tenant | Fingerprint mismatch or namespace policy rejects. |
+| Gateway rewrites URI | Signed target differs from effective target | MAC fails or verified at proper trust boundary; no bypass. |
+| Redis/DB timeout | Reservation outcome unknown | Fail closed or in-progress/recovery; do not arbitrarily start new operation. |
+| Multi-region active-active | Same K arrives at two regions | No double commit via global authority/strong business uniqueness. |
+| Nonce store unavailable | HMAC may be valid | Fail closed for authentication; no bypass. |
+| Retry after Idempotency-Key expires | K expired per contract | Behavior must be documented; use business references to avoid unintended duplicates. |
+| Outbox/consumer redelivery | One event delivered multiple times | Idempotent downstream effect, no duplicate charges/emails. |
 
-### 12.1. Test vector liên ngôn ngữ
+### 12.1. Cross-Language Test Vectors
 
-Bên cạnh integration tests, hãy công bố test vector cố định với **secret giả**:
+Alongside integration tests, publish fixed test vectors using **dummy secrets**:
 
-- Client ID, key ID, audience, contract `idempotency-v1`, method, raw request-target và Content-Type.
-- Exact body UTF-8 bytes, SHA-256 body raw hex/Base64URL.
-- Cùng một Idempotency-Key K của 16 byte, **hai timestamp và nonce** cho attempt 1/2.
-- Canonical request **12 dòng UTF-8**, LF không LF cuối; có thể thêm canonical bytes dạng hex.
-- HMAC-SHA256 raw MAC bytes và Base64URL signature mong đợi cho **từng attempt**.
-- Stable fingerprint dựa trên `payout-operation-v1`, chứng minh F không đổi khi timestamp/nonce/key ID thay trong cùng principal/operation.
-- Test case conflict khi body hoặc tenant thay nhưng K giữ nguyên; invalid format, revoked key, nonce replay và authz denied.
+- Client ID, key ID, audience, `idempotency-v1` contract, method, raw request-target, and Content-Type.
+- Exact UTF-8 body bytes, raw hex/Base64URL body SHA-256.
+- Same 16-byte Idempotency-Key K, **two timestamps and nonces** for attempts 1 and 2.
+- **12-line UTF-8** canonical request, LF with no trailing LF; optionally canonical bytes in hex.
+- Expected raw HMAC-SHA256 MAC bytes and Base64URL signature for **each attempt**.
+- Stable fingerprint based on `payout-operation-v1`, proving F stays constant when timestamp/nonce/key ID change for the same principal/operation.
+- Conflict test cases where body or tenant changes while K stays fixed; invalid formats, revoked keys, nonce replays, and authz denials.
 
-Không đưa secret production, PAN/card details, tài khoản ngân hàng hoặc payload nhạy cảm vào tài liệu/test vector.
+Never put production secrets, PAN/card details, bank accounts, or sensitive payloads in documentation or test vectors.
 
-## 13. Bài thực hành từng bước
+## 13. Step-by-Step Lab Exercise
 
-Xây dựng API giả lập **`POST /v1/payouts?tenant={tenantId}`** với idempotency và HMAC-SHA256:
+Build a mock API **`POST /v1/payouts?tenant={tenantId}`** with idempotency and HMAC-SHA256:
 
-1. **Định nghĩa logical operation:** một payout duy nhất; ghi rõ điều gì là “cùng thao tác” và dữ liệu nghiệp vụ nào không được phép thay khi retry.
-2. **Cấp credential:** `SecureRandom` sinh shared secret 32 byte, đặt client ID/key ID và audience vào registry thử nghiệm; không gửi secret qua HTTP.
-3. **Sinh Idempotency-Key:** một lần 16 byte CSPRNG/Base64URL, giữ xuyên mọi retry của cùng operation; nonce sinh riêng mỗi attempt.
-4. **Viết canonical signer:** 12 dòng `idempotency-v1` gồm algorithm/version/audience/client/key/method/raw URI/Content-Type/body hash/operation key/timestamp/nonce. SHA-256 body và HMAC-SHA256 bằng JCA.
-5. **Viết HTTP verifier:** reject duplicate headers/framing sai, kiểm tra credential/key status, timestamp window `P=300,F=60`, strict-decode signature, so MAC qua `MessageDigest.isEqual`.
-6. **Thêm nonce store:** atomic claim theo audience/authenticated principal/nonce; TTL đủ `P+F+margin` (ví dụ 370s), fail closed khi không xác nhận được claim.
-7. **Thêm idempotency registry:** unique `(audience, principal, K)`; fingerprint versioned bao phủ tenant, method, raw URI, Content-Type, body digest và các field business khác.
-8. **Tạo trạng thái `IN_PROGRESS`/`COMPLETED`/`RECOVERING`:** cùng K/F không chạy hai operation; khác F trả conflict. Thiết kế reservation/transaction bền vững và recovery.
-9. **Mô phỏng lost response:** server đã commit payout nhưng client không nhận 201; ký lại với nonce/MAC mới nhưng cùng K; xác nhận chỉ một payout và kết quả cũ được trả lại.
-10. **Kiểm thử concurrency:** gửi hai signed attempts có cùng K/F và nonce khác nhau đến hai server process thật; xác nhận một business commit khi cả hai tranh chấp.
-11. **Kiểm thử các lỗi:** thay amount, body hash, tenant, key ID, duplicate Idempotency-Key, nonce cũ và key revoked; phân biệt HMAC invalid, replay, fingerprint conflict và authz denied.
-12. **Key rotation và proxy:** đổi key trong retry, giữ principal/K; thử gateway rewrite path/query/body để kiểm tra contract/trust boundary.
-13. **Downstream:** giả lập provider timeout sau commit và event redelivery, thêm business reference/outbox/inbox và reconciliation để tránh side effect lặp xuyên service.
-14. **Đo và quan sát:** theo dõi idempotency hit/miss/conflict/in-progress, claim nonce, latency, race, stored-result retention và tỷ lệ recovery; không log secrets.
+1. **Define the logical operation:** a single payout; specify what constitutes "the same operation" and which business fields must not change on retry.
+2. **Provision credentials:** use `SecureRandom` to generate a 32-byte shared secret, register client ID/key ID and audience in a test registry; never send the secret over HTTP.
+3. **Generate Idempotency-Key:** once as 16 CSPRNG bytes / Base64URL, retained across all retries of the same operation; generate a fresh nonce per attempt.
+4. **Write the canonical signer:** 12-line `idempotency-v1` with algorithm/version/audience/client/key/method/raw URI/Content-Type/body hash/operation key/timestamp/nonce. Body SHA-256 and HMAC-SHA256 via JCA.
+5. **Write the HTTP verifier:** reject duplicate headers/bad framing, verify credential/key status, timestamp window `P=300,F=60`, strict-decode signature, compare MAC using `MessageDigest.isEqual`.
+6. **Add the nonce store:** atomic claim by audience/authenticated principal/nonce; TTL covering `P+F+margin` (e.g., 370s), failing closed if the claim cannot be confirmed.
+7. **Add the idempotency registry:** unique `(audience, principal, K)`; versioned fingerprint covering tenant, method, raw URI, Content-Type, body digest, and other business fields.
+8. **Implement `IN_PROGRESS`/`COMPLETED`/`RECOVERING` states:** same K/F never runs two operations; different F returns conflict. Design durable reservation/transactions and recovery.
+9. **Simulate lost response:** server commits the payout, client drops the 201; re-sign with fresh nonce/MAC and same K; verify only one payout exists and the old result is returned.
+10. **Test concurrency:** send two signed attempts with the same K/F and different nonces to two real server processes; verify one business commit when both contend.
+11. **Test error cases:** alter amount, body hash, tenant, key ID, duplicate Idempotency-Key, old nonce, and revoked key; distinguish invalid HMAC, replay, fingerprint conflict, and authz denied.
+12. **Key rotation and proxy:** rotate keys during retry while keeping principal/K; test gateway path/query/body rewrites to verify the contract/trust boundary.
+13. **Downstream:** simulate provider timeout after commit and event redelivery; add business references/outbox/inbox and reconciliation to prevent repeated cross-service side effects.
+14. **Measure and observe:** track idempotency hit/miss/conflict/in-progress, nonce claims, latency, races, stored-result retention, and recovery rate; do not log secrets.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- Vì sao `PUT` và `DELETE` được HTTP xem là idempotent nhưng có thể trả response khác nhau giữa hai request giống hệt?
-- Một `POST` có thể được làm idempotent ở tầng API dù bản thân POST không được chuẩn HTTP bảo đảm idempotent không?
-- Vì sao timeout sau khi gửi POST không chứng minh server chưa tạo payout?
-- Tại sao cùng body nhưng Idempotency-Key mới có thể được coi là thao tác hợp lệ **khác**?
-- Vì sao một retry HMAC phải sinh nonce/chữ ký mới nhưng lại phải **giữ Idempotency-Key**?
-- Tại sao Idempotency-Key phải được MAC bảo vệ nếu handler dùng nó để bỏ qua side effect?
-- Fingerprint có nên chứa timestamp, nonce, signature hoặc key ID không? Vì sao?
-- Hai node cùng thấy key missing rồi cùng commit có thể xảy ra như thế nào? Unique constraint/transaction giúp gì?
-- Nếu server crash sau payout commit nhưng trước cập nhật idempotency record, vì sao không được xóa key rồi tự chạy lại?
-- Key rotation có thể gây double payout nếu idempotency store scope theo key ID ra sao?
-- MAC đúng và cached result tồn tại có chứng minh client hiện tại được xem nội dung payout không?
-- Điều gì còn cần kiểm tra khi payment provider hoặc event consumer có thể xử lý lại một yêu cầu?
+- Why are `PUT` and `DELETE` considered idempotent by HTTP yet able to return different responses for two identical requests?
+- Can a `POST` be made idempotent at the API layer even though POST itself is not guaranteed idempotent by the HTTP standard?
+- Why does a timeout after sending a POST not prove that the server did not create the payout?
+- Why can the same body with a new Idempotency-Key be treated as a **different** valid operation?
+- Why must an HMAC retry generate a fresh nonce and signature while **keeping the Idempotency-Key**?
+- Why must Idempotency-Key be protected by the MAC if the handler uses it to skip side effects?
+- Should the fingerprint include timestamp, nonce, signature, or key ID? Why?
+- How can two nodes both observe a missing key and both commit? How do unique constraints/transactions help?
+- If the server crashes after committing a payout but before updating the idempotency record, why must you not delete the key and re-run?
+- How can key rotation cause a double payout if the idempotency store is scoped by key ID?
+- Does a valid MAC plus an existing cached result prove the current client is authorized to view the payout details?
+- What else must be checked when a payment provider or event consumer might reprocess a request?
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- **RFC 9110 — HTTP Semantics:** safe/idempotent methods, GET/PUT/DELETE/POST, conditional requests, status code và retry.
+- **RFC 9110 — HTTP Semantics:** safe/idempotent methods, GET/PUT/DELETE/POST, conditional requests, status codes, and retries.
 - **RFC 6585 — Additional HTTP Status Codes:** `429 Too Many Requests`.
-- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication:** MAC dùng shared secret.
-- **RFC 4648 — The Base16, Base32, and Base64 Data Encodings:** Base64URL không padding cho nonce, Idempotency-Key, body digest và signature.
-- **Java SE API — `java.security.SecureRandom`, `java.security.MessageDigest`, `javax.crypto.Mac`, `javax.crypto.spec.SecretKeySpec`:** sinh token, body SHA-256 và HMAC-SHA256.
-- **Java SE API — `java.time.Clock`, `java.util.concurrent.ConcurrentHashMap`, `java.util.concurrent.atomic.AtomicInteger`:** mô phỏng thời gian, concurrency và idempotency trong một JVM.
-- **PostgreSQL documentation — Unique Constraints, Transaction Isolation, INSERT ON CONFLICT:** mẫu bảo vệ duplicate operation qua unique key và transaction.
-- **Tài liệu API nhà cung cấp đang tích hợp:** mỗi hệ thống có định dạng/retention Idempotency-Key, trạng thái in-progress, conflict và quy tắc trả stored result riêng. Không áp đặt `idempotency-v1` của bài như chuẩn bắt buộc cho mọi API.
+- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication:** MAC using a shared secret.
+- **RFC 4648 — The Base16, Base32, and Base64 Data Encodings:** unpadded Base64URL for nonce, Idempotency-Key, body digest, and signature.
+- **Java SE API — `java.security.SecureRandom`, `java.security.MessageDigest`, `javax.crypto.Mac`, `javax.crypto.spec.SecretKeySpec`:** token generation, body SHA-256, and HMAC-SHA256.
+- **Java SE API — `java.time.Clock`, `java.util.concurrent.ConcurrentHashMap`, `java.util.concurrent.atomic.AtomicInteger`:** simulating time, concurrency, and idempotency within a single JVM.
+- **PostgreSQL documentation — Unique Constraints, Transaction Isolation, INSERT ON CONFLICT:** patterns for protecting duplicate operations via unique keys and transactions.
+- **API documentation of the provider being integrated:** each system has its own Idempotency-Key format/retention, in-progress states, conflict rules, and stored-result rules. Do not impose this lesson's `idempotency-v1` as a mandatory standard for all APIs.
 
-**Kết luận:** **Idempotency** là khả năng **lặp một thao tác mà không nhân đôi tác động dự định**. Với HTTP API có HMAC, timestamp và nonce chặn một **signed attempt** bị replay, còn Idempotency-Key, fingerprint và cơ chế lưu kết quả nguyên tử bảo vệ **cùng logical business operation** xuyên nhiều signed attempts. Khi kết hợp với canonical request đúng byte, key rotation, proxy/gateway trust boundary, authorization, transaction và recovery, hệ thống mới có cơ sở xử lý retry an toàn mà không tạo trùng giao dịch khi response bị mất.
-
-
-
-
+**Conclusion:** **Idempotency** is the ability to **repeat an operation without duplicating its intended effect**. For HTTP APIs with HMAC, timestamps and nonces prevent a **signed attempt** from being replayed, while an Idempotency-Key, fingerprint, and atomic result storage protect **the same logical business operation** across multiple signed attempts. Only when combined with byte-exact canonical requests, key rotation, proxy/gateway trust boundaries, authorization, transactions, and recovery does a system have the foundation to handle retries safely without duplicating transactions when responses are lost.

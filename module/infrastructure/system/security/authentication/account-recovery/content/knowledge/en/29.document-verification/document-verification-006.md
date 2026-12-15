@@ -1,136 +1,136 @@
 # Document verification vendor
 
-Nhà cung cấp xác minh giấy tờ (document verification vendor) cung cấp công nghệ hoặc dịch vụ vận hành để thu thập, kiểm tra giấy tờ và trả về bằng chứng về danh tính. Trong luồng khôi phục tài khoản, dịch vụ này có thể hỗ trợ người dùng đã mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Tuy nhiên, một kết quả xác minh danh tính đạt yêu cầu chỉ là đầu vào cho quyết định khôi phục của hệ thống.
+A document verification vendor provides technology or operational services to capture, inspect identity documents, and return evidence about identity. In an account recovery flow, this service can assist users who have lost their password, MFA, passkey, or authentication device. However, a passing identity verification result is only an input to the system's recovery decision.
 
-Bài học tập trung vào cách xác định trách nhiệm của nhà cung cấp, lựa chọn năng lực phù hợp và tích hợp kết quả vào luồng khôi phục an toàn. Các mô hình dữ liệu, trạng thái và chính sách bên dưới là thiết kế minh họa của hệ thống khôi phục, không phải giao thức chung hay cam kết tính năng của mọi vendor.
+This lesson focuses on how to define vendor responsibilities, select suitable capabilities, and integrate results into a secure recovery flow. The data models, states, and policies below are illustrative designs for a recovery system, not a universal protocol or a feature guarantee across all vendors.
 
-## 1. Phân biệt danh tính đã xác minh và quyền sở hữu tài khoản
+## 1. Distinguish verified identity from account ownership
 
-Có ba câu hỏi độc lập cần trả lời:
+Three independent questions must be answered:
 
-1. **Giấy tờ có đáng tin không?** Ví dụ: loại giấy tờ được hỗ trợ, thông tin có nhất quán, có dấu hiệu bị sửa hay không.
-2. **Người đang thực hiện có liên hệ với giấy tờ không?** Tùy sản phẩm và cấu hình, có thể cần đối chiếu khuôn mặt, kiểm tra sự hiện diện hoặc người vận hành xem xét.
-3. **Danh tính đó có quyền khôi phục tài khoản mục tiêu không?** Đây là trách nhiệm của nền tảng sở hữu tài khoản.
+1. **Is the document trustworthy?** For example: is the document type supported, is the data consistent, and are there signs of tampering?
+2. **Is the person performing the flow connected to the document?** Depending on the product and configuration, this may require face matching, presence checks, or operator review.
+3. **Does that identity have recovery rights to the target account?** This is the responsibility of the platform owning the account.
 
-Một vendor có thể trả lời tốt hai câu hỏi đầu mà vẫn không có dữ liệu để trả lời câu hỏi thứ ba. Người tấn công sử dụng giấy tờ thật của chính mình vẫn có thể vượt qua bước xác minh danh tính. Điều đó không trao cho họ quyền thay MFA của một tài khoản khác.
+A vendor can answer the first two questions well and still lack the data to answer the third. An attacker using their own genuine document can still pass identity verification. That does not grant them rights to change MFA on someone else's account.
 
-Ví dụ, tài khoản được tạo bằng email và chưa từng có danh tính pháp lý được xác minh. Người yêu cầu khôi phục nộp giấy tờ mang tên giống tên hiển thị của tài khoản. Hai tên giống nhau không tạo thành bằng chứng liên kết đủ mạnh: tên hiển thị có thể tự khai, trùng tên hoặc đã bị sửa. Hệ thống cần một phương án chứng minh quyền sở hữu khác hoặc quy trình xem xét riêng; không được tự biến tên hiển thị thành danh tính đã xác minh trước đây.
+For example, an account was created with an email address and has never had a verified legal identity. A recovery requester submits a document whose name matches the account's display name. Two matching names do not constitute sufficiently strong binding evidence: display names can be self-chosen, duplicated, or previously modified. The system needs another ownership-proof option or a dedicated review flow; it must never treat a display name as a previously verified identity.
 
-Nếu tài khoản đã có hồ sơ danh tính được xác minh từ trước, hệ thống có thể đối chiếu theo chính sách và nguồn dữ liệu đáng tin đó. Cần xử lý việc đổi tên, giấy tờ mới và khác biệt cách viết bằng quy trình có bằng chứng. Không tự động ghi đè hồ sơ cũ bằng thông tin mới do chính người đang xin khôi phục cung cấp.
+If the account already has a previously verified identity profile, the system can match against that policy and trusted data source. Name changes, new documents, and spelling differences must be handled through an evidence-backed workflow. Never automatically overwrite old profiles with new data provided by the person currently requesting recovery.
 
-## 2. Vendor có thể đảm nhiệm phần nào?
+## 2. Which parts can a vendor handle?
 
-Phạm vi dịch vụ cần được xác định theo từng năng lực, thay vì một nhãn chung như “eKYC đạt”.
+Service scope should be defined by specific capability rather than a generic label like "eKYC passed."
 
-| Năng lực | Giá trị trong khôi phục | Điều cần làm rõ |
+| Capability | Value in recovery | What to clarify |
 | --- | --- | --- |
-| Nhận dạng và trích xuất thông tin | Giảm nhập liệu, hỗ trợ đối chiếu hồ sơ | Trích xuất đúng chữ không chứng minh giấy tờ thật |
-| Kiểm tra giấy tờ | Phát hiện một số dấu hiệu không hợp lệ hoặc giả mạo | Loại giấy tờ, phiên bản, quốc gia và giới hạn kiểm tra |
-| Đối chiếu người với giấy tờ | Bổ sung bằng chứng liên hệ giữa người và ảnh trên giấy tờ | Điều kiện chụp, sai số, cách xử lý kết quả không chắc chắn |
-| Kiểm tra sự hiện diện và nguồn thu nhận | Giảm một số dạng trình chiếu, phát lại hoặc đưa dữ liệu giả vào luồng chụp | Kịch bản được đánh giá, giới hạn của SDK và thiết bị hỗ trợ |
-| Xem xét thủ công | Xử lý trường hợp khó hoặc ngoại lệ | Quyền truy cập của nhân sự, thời gian xử lý, dấu vết quyết định |
-| Quản lý phiên và kết quả | Giúp ứng dụng tích hợp một quy trình bất đồng bộ | API tra cứu, webhook, trạng thái, phiên bản và khả năng truy vết |
+| Recognition and data extraction | Reduces manual entry, supports profile matching | Reading text accurately does not prove the document is genuine |
+| Document checks | Detects certain signs of invalidity or forgery | Document types, versions, countries, and check limitations |
+| Person-to-document matching | Adds evidence linking the person to the document photo | Capture conditions, error rates, handling of uncertain results |
+| Presence and capture-source checks | Reduces some forms of screen display, replay, or media injection | Evaluated scenarios, SDK limits, and supported devices |
+| Manual review | Handles difficult or exceptional cases | Staff access permissions, turnaround times, decision trails |
+| Session and result management | Helps the app integrate an asynchronous workflow | Lookup APIs, webhooks, states, versioning, and traceability |
 
-Không mặc định một gói kiểm tra giấy tờ đã bao gồm mọi bước trong bảng. Một vendor có nhiều cấu hình kiểm tra; kết quả “thành công” phải được hiểu theo cấu hình thực tế đã chạy.
+Do not assume a document check package includes every row in the table. A vendor offers multiple inspection configurations; a "successful" outcome must be interpreted according to the actual configuration executed.
 
-Ví dụ cụ thể về mô hình phiên: Stripe Identity mô tả `VerificationSession` để theo dõi quy trình kiểm tra và cung cấp kết quả. Tài liệu cũng nêu client secret là dữ liệu nhạy cảm, không được ghi log hoặc đưa vào URL. Đây là đặc điểm của tích hợp Stripe, không phải tên trường bắt buộc cho các vendor khác. [Tài liệu Verification Sessions của Stripe](https://docs.stripe.com/identity/verification-sessions).
+A concrete example of a session model: Stripe Identity describes a `VerificationSession` to track the inspection flow and provide outcomes. Its documentation also notes that the client secret is sensitive data and must not be logged or placed in URLs. This is specific to Stripe's integration, not a mandatory field name for other vendors. [Stripe Verification Sessions documentation](https://docs.stripe.com/identity/verification-sessions).
 
-## 3. Xác định yêu cầu trước khi so sánh nhà cung cấp
+## 3. Define requirements before comparing providers
 
-Trước khi xem demo, đội sản phẩm và bảo mật cần thống nhất các câu hỏi sau:
+Before viewing demos, product and security teams need to align on these questions:
 
-- Những tình huống mất quyền truy cập nào được phép sử dụng xác minh giấy tờ?
-- Tài khoản mục tiêu có hồ sơ danh tính đáng tin để đối chiếu hay chưa?
-- Các nhóm người dùng sử dụng giấy tờ, ngôn ngữ và thiết bị nào?
-- Hành động sau khôi phục nhạy cảm đến mức nào: đặt mật khẩu, gỡ MFA, thêm passkey hay truy cập tài sản?
-- Dữ liệu nào thực sự cần thu thập và có thể được xử lý ở đâu?
-- Khi người dùng không có giấy tờ phù hợp hoặc không thể chụp ảnh, phương án tiếp cận thay thế là gì?
-- Ai chịu trách nhiệm xử lý khiếu nại, nghi ngờ gian lận và sự cố nhà cung cấp?
+- Which loss-of-access scenarios are permitted to use document verification?
+- Does the target account already have a trusted identity profile for comparison?
+- Which documents, languages, and devices do the user groups rely on?
+- How sensitive are post-recovery actions: setting a password, removing MFA, adding a passkey, or accessing assets?
+- Which data is truly necessary to collect, and where may it be processed?
+- When users lack a qualifying document or cannot capture photos, what is the accessible fallback?
+- Who is responsible for handling appeals, suspected fraud, and vendor outages?
 
-Không nên yêu cầu mọi người dùng nộp giấy tờ chỉ vì đã mua dịch vụ. Thu thập thêm dữ liệu nhạy cảm tạo thêm chi phí và nghĩa vụ vận hành, trong khi chưa chắc cải thiện bằng chứng sở hữu tài khoản.
+Do not require every user to submit documents simply because a service was purchased. Collecting more sensitive data adds cost and operational obligations without necessarily improving proof of account ownership.
 
-Một chính sách có thể ưu tiên recovery code, thiết bị còn đăng nhập hoặc yếu tố dự phòng đủ tin cậy trước, rồi mới cân nhắc giấy tờ khi phù hợp với mô hình tài khoản. Việc chọn nhánh phải do máy chủ quyết định theo chính sách; người yêu cầu không được tự chọn một nhánh yếu hơn để né kiểm soát.
+A policy may prioritize recovery codes, still-signed-in devices, or sufficiently trusted backup factors first, considering documents only when appropriate for the account model. Route selection must be decided server-side per policy; requesters must not pick a weaker route to bypass controls.
 
-## 4. Đánh giá vendor bằng tiêu chí có thể kiểm chứng
+## 4. Evaluate vendors using verifiable criteria
 
-### 4.1. Đặt điều kiện bắt buộc trước điểm số
+### 4.1. Set mandatory requirements before scoring
 
-Các điều kiện bắt buộc có thể gồm: hỗ trợ nhóm giấy tờ mục tiêu, khả năng xác thực thông báo kết quả, phân tách môi trường thử nghiệm và thật, kiểm soát truy cập nhân sự, cơ chế xóa dữ liệu và phương án khi dịch vụ gián đoạn.
+Mandatory requirements may include: support for target document groups, authenticated result notifications, separation of test and production environments, staff access controls, data deletion mechanisms, and outage fallback options.
 
-Nếu một yêu cầu bắt buộc chưa đạt, giá thấp hoặc trải nghiệm đẹp không bù được thiếu sót đó. Khi một vendor không cung cấp cơ chế webhook phù hợp, có thể đánh giá phương án chỉ dùng API máy chủ đã xác thực để tra cứu; không được coi thông báo chưa xác thực là kết quả tin cậy.
+If a mandatory requirement is unmet, low pricing or sleek UX cannot compensate for that gap. When a vendor lacks an adequate webhook mechanism, an option using only authenticated server-to-server APIs to poll results can be evaluated; unauthenticated notifications must never be treated as trusted results.
 
-Sau các điều kiện bắt buộc, có thể chấm điểm những tiêu chí như độ phủ, trải nghiệm, độ trễ, chất lượng xử lý ngoại lệ, khả năng tích hợp và tổng chi phí. Trọng số phải phản ánh người dùng và rủi ro của sản phẩm, không lấy trực tiếp từ tài liệu bán hàng.
+After mandatory criteria, score criteria such as coverage, UX, latency, exception-handling quality, integration ergonomics, and total cost. Weights must reflect the product's users and risks rather than copying vendor marketing materials.
 
-### 4.2. Làm rõ mẫu số của các chỉ số
+### 4.2. Clarify denominators of metrics
 
-| Chỉ số | Cách hiểu cần thống nhất |
+| Metric | Alignment needed |
 | --- | --- |
-| Chấp nhận sai | Trong tập trường hợp không hợp lệ hoặc gian lận đã được xác định, bao nhiêu trường hợp được chấp nhận |
-| Từ chối sai | Trong tập người dùng hợp lệ đã được xác định, bao nhiêu người bị từ chối |
-| Tỷ lệ hoàn thành | Trong số người bắt đầu, bao nhiêu người hoàn tất; tách người bỏ cuộc khỏi người bị đánh trượt |
-| Thời gian có kết quả | Tính từ mốc nào, có bao gồm chụp lại và xem xét thủ công không |
-| Tỷ lệ xem xét thủ công | Bao nhiêu phiên cần người xử lý và tồn đọng bao lâu |
-| Chi phí khôi phục thành công | Bao gồm phiên thất bại, thử lại, hỗ trợ và vận hành liên quan |
+| False acceptance | Among identified invalid or fraudulent cases, how many were accepted |
+| False rejection | Among identified legitimate users, how many were rejected |
+| Completion rate | Among those who started, how many finished; separate drop-offs from failed checks |
+| Time to result | Measured from which milestone, and does it include retakes and manual review |
+| Manual review rate | How many sessions require human review and how long queues back up |
+| Cost per successful recovery | Includes failed sessions, retries, support, and related operations |
 
-Một con số “độ chính xác” gộp không cho biết hệ thống có chấp nhận nhầm người gian lận hay gây khó cho người hợp lệ. Mẫu đánh giá cần phản ánh giấy tờ, điều kiện ánh sáng, camera, ngôn ngữ và nhu cầu tiếp cận thực tế. Các nhóm ít mẫu phải được ghi nhận là chưa đủ bằng chứng, thay vì kết luận chắc chắn từ tỷ lệ đẹp.
+A single blended "accuracy" figure does not reveal whether the system mistakenly accepts fraudsters or blocks legitimate users. Evaluation samples must reflect real documents, lighting conditions, cameras, languages, and accessibility needs. Low-sample segments must be marked as insufficient evidence rather than drawing firm conclusions from flattering percentages.
 
-Đặc biệt, tỷ lệ vendor cho qua khác với tỷ lệ khôi phục đúng chủ tài khoản. Đội vận hành cần theo dõi khiếu nại và sự cố sau khôi phục để hiểu kết quả cuối cùng của toàn luồng. Thiết kế phép đo này phải bảo vệ dữ liệu cá nhân và sử dụng bộ dữ liệu được phép xử lý.
+Notably, vendor pass rate differs from legitimate account-owner recovery rate. Operations teams must track post-recovery complaints and incidents to understand end-to-end flow outcomes. Measuring this must protect personal data and use authorized datasets.
 
-### 4.3. Xác định bằng chứng và trách nhiệm trong hợp đồng
+### 4.3. Specify evidence and responsibilities in contracts
 
-Cần biết ai là đơn vị xử lý dữ liệu, những bên phụ trợ nào có thể tham gia, dữ liệu có thể đi qua khu vực nào và nhân sự nào có thể truy cập. Các tuyên bố chứng nhận cần được đối chiếu đúng phạm vi dịch vụ, thời hạn và bằng chứng hỗ trợ; một chứng nhận không tự bảo đảm luồng khôi phục của ứng dụng là an toàn.
+Identify who acts as data processor, which sub-processors may participate, which regions data may traverse, and which personnel can access it. Certification claims must be checked against exact service scope, validity periods, and supporting evidence; a certification alone does not guarantee the application's recovery flow is secure.
 
-Phải làm rõ cơ chế thông báo sự cố, thay đổi thuật toán hoặc cấu hình, thay đổi phiên bản API, hỗ trợ điều tra, xuất dữ liệu và kết thúc hợp đồng. Thời hạn lưu giữ và yêu cầu pháp lý cần được xác định theo bối cảnh triển khai, không lấy một số ngày cố định làm quy tắc cho mọi sản phẩm.
+Clarify incident notification mechanisms, algorithm or configuration changes, API versioning changes, investigation support, data export, and contract termination. Retention periods and legal requirements must be determined by deployment context rather than using a fixed day count as a universal rule.
 
-## 5. Chọn cách thu thập dữ liệu và xác định ranh giới tin cậy
+## 5. Choose capture integration mode and define trust boundaries
 
-Có ba cách tích hợp thường gặp về mặt kiến trúc:
+Architecturally, three integration patterns are common:
 
-| Cách thu thập | Lợi ích có thể có | Trách nhiệm cần đánh giá |
+| Capture approach | Potential benefits | Responsibilities to evaluate |
 | --- | --- | --- |
-| Trang thu thập do vendor lưu trữ | Giảm phần giao diện và xử lý ảnh trong ứng dụng | Chuyển hướng đúng miền, liên kết phiên, thông báo cho người dùng, giới hạn tùy biến |
-| SDK nhúng trong ứng dụng | Trải nghiệm liền mạch, hỗ trợ quy trình chụp | Quyền camera, hành vi SDK, phiên bản phụ thuộc, dữ liệu truyền đi |
-| Ứng dụng nhận tệp rồi gửi API | Chủ động giao diện và luồng dữ liệu | Tiếp nhận tệp không tin cậy, lưu trữ ảnh, kiểm soát truy cập và vòng đời bản sao |
+| Vendor-hosted capture page | Reduces UI and image processing inside the app | Correct domain redirects, session binding, user notices, customization limits |
+| In-app embedded SDK | Seamless experience, guided capture workflow | Camera permissions, SDK behavior, dependency versions, outbound data |
+| App receives files and calls API | Full control over UI and data flow | Untrusted file intake, image storage, access control, copy lifecycle |
 
-Trang hosted không loại bỏ trách nhiệm quản lý dữ liệu của nền tảng. SDK cũng không làm thiết bị phía người dùng trở thành môi trường đáng tin tuyệt đối. Trong cả ba cách, quyết định khôi phục vẫn nằm ở máy chủ của nền tảng.
+A hosted page does not eliminate the platform's data-governance responsibilities. An SDK also does not turn the user's device into a fully trusted environment. In all three modes, the recovery decision stays on the platform's server.
 
-Các ranh giới tối thiểu cần bảo vệ gồm trình duyệt với backend khôi phục, backend với API vendor, webhook với bộ tiếp nhận sự kiện, và cổng quản trị vendor với nhân sự vận hành. Khóa API đặc quyền và khóa xác minh webhook được quản lý phía máy chủ, tách theo môi trường và phạm vi quyền. Token dành cho frontend chỉ có quyền tối thiểu cần cho phiên cụ thể.
+Minimum boundaries requiring protection include browser to recovery backend, backend to vendor API, webhooks to event receiver, and vendor admin portal to operations staff. Privileged API keys and webhook verification secrets are managed server-side, separated by environment and permission scope. Frontend tokens hold only the minimum privileges needed for a specific session.
 
-## 6. Luồng tích hợp minh họa
+## 6. Illustrative integration flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người yêu cầu
-    participant R as Backend khôi phục
+    participant U as Requester
+    participant R as Recovery Backend
     participant V as Vendor
-    participant P as Bộ quyết định khôi phục
-    U->>R: Mở yêu cầu khôi phục
-    R->>R: Kiểm tra điều kiện, chống lạm dụng
-    R->>V: Tạo phiên bằng khóa máy chủ
-    V-->>R: Mã phiên và thông tin bắt đầu thu thập
-    R->>R: Lưu liên kết phiên với yêu cầu hiện tại
-    R-->>U: Quyền bắt đầu phiên có giới hạn
-    U->>V: Cung cấp bằng chứng theo quy trình
-    V-->>R: Thông báo kết quả bất đồng bộ
-    R->>R: Xác thực, ghi bền vững, loại tác động trùng
-    R->>V: Tra cứu kết quả qua API đã xác thực
-    V-->>R: Kết quả và cấu hình kiểm tra
-    R->>P: Bằng chứng cùng dữ liệu liên kết tài khoản
-    P-->>R: Chờ, từ chối, xem xét hoặc cho phép bước kế tiếp
-    R-->>U: Trạng thái khôi phục từ backend
+    participant P as Recovery Decision Engine
+    U->>R: Open recovery request
+    R->>R: Check eligibility, abuse controls
+    R->>V: Create session with server key
+    V-->>R: Session ID and capture start info
+    R->>R: Persist session binding to current request
+    R-->>U: Scoped permission to start session
+    U->>V: Provide evidence per workflow
+    V-->>R: Asynchronous result notification
+    R->>R: Authenticate, durably persist, deduplicate effects
+    R->>V: Retrieve result via authenticated API
+    V-->>R: Outcome and executed check configuration
+    R->>P: Evidence plus account-binding data
+    P-->>R: Wait, reject, review, or permit next step
+    R-->>U: Recovery status from backend
 ```
 
-### 6.1. Tạo yêu cầu trước, tạo phiên vendor sau
+### 6.1. Create the request first, then the vendor session
 
-Backend cần tạo một yêu cầu khôi phục nội bộ, xác định tài khoản mục tiêu và mức rủi ro trước khi mở phiên xác minh. Phiên tiếp tục của người yêu cầu là phiên khôi phục hạn chế, không phải phiên đăng nhập đầy đủ.
+The backend must create an internal recovery request, determine the target account, and assess risk before opening a verification session. The requester's continuation session is a restricted recovery session, not a full login session.
 
-Mỗi lần tạo phiên vendor cần có một mã thao tác ổn định để xử lý trường hợp gọi API bị timeout. Nếu vendor hỗ trợ idempotency, sử dụng theo hợp đồng của họ. Nếu chưa biết thao tác trước thành công hay chưa, cần đối soát trạng thái; không lập tức tạo hàng loạt phiên mới và phát sinh nhiều khoản phí.
+Each vendor session creation needs a stable operation key to handle API timeouts. If the vendor supports idempotency, use it per their contract. When unsure whether a prior call succeeded, reconcile state; do not immediately spin up numerous new sessions and incur duplicate charges.
 
-Một thiết kế có thể chỉ cho phép một phiên đang có hiệu lực trên mỗi lần thử khôi phục. Người dùng cần chụp lại thì tiếp tục phiên hiện tại khi vendor hỗ trợ và chính sách cho phép. Khi cần thay phiên, phiên trước phải được đánh dấu hết hiệu lực đối với yêu cầu nội bộ.
+A design may allow only one active session per recovery attempt. Users needing a retake continue the current session when supported by the vendor and permitted by policy. When a replacement session is needed, the prior session must be marked invalidated for the internal request.
 
-### 6.2. Lưu liên kết phía máy chủ
+### 6.2. Persist bindings server-side
 
-Thông tin tối thiểu minh họa:
+Illustrative minimal attributes:
 
 ```text
 VerificationBinding
@@ -147,38 +147,38 @@ VerificationBinding
   bindingState
 ```
 
-`vendorSessionId` phải được tra về liên kết do máy chủ đã tạo. Không lấy `accountId` từ query string quay về trình duyệt hoặc từ một trường tùy ý do frontend gửi rồi cập nhật trực tiếp tài khoản đó.
+`vendorSessionId` must resolve back to the server-created binding. Never read `accountId` from a redirect query string or an arbitrary frontend-submitted field and update that account directly.
 
-`recoveryAttemptVersion` phân biệt lần thử hiện tại với lần thử đã bị hủy hoặc thay thế. `expectedVerificationProfile` giúp phát hiện việc chạy thiếu kiểm tra cần thiết hoặc áp dụng nhầm cấu hình. `vendorTenantId` và `environment` ngăn kết quả từ tenant khác hoặc sandbox đi vào luồng thật.
+`recoveryAttemptVersion` distinguishes the current attempt from cancelled or superseded ones. `expectedVerificationProfile` helps catch missing mandatory checks or misapplied configurations. `vendorTenantId` and `environment` prevent results from other tenants or sandboxes from entering production flows.
 
-Mã tham chiếu gửi sang vendor nên là định danh mờ, chỉ mang dữ liệu cần thiết. Có một trường metadata không có nghĩa là nên đưa email, số giấy tờ hoặc toàn bộ hồ sơ tài khoản vào đó.
+References sent to the vendor should be opaque identifiers carrying only necessary data. Having a metadata field does not mean you should stuff emails, document numbers, or full account profiles into it.
 
-### 6.3. Không lấy trang quay về làm bằng chứng hoàn thành
+### 6.3. Never treat the return page as proof of completion
 
-Người dùng có thể quay về ứng dụng khi vendor còn xử lý, đóng tab hoặc tự sửa URL. Một tham số như `verified=true` chỉ là dữ liệu phía client.
+Users can return to the app while the vendor is still processing, close the tab, or alter the URL. A parameter like `verified=true` is purely client-side data.
 
-Trang kết quả phải hỏi backend về trạng thái yêu cầu khôi phục đã được ràng buộc với phiên hạn chế của người yêu cầu. Chuyển hướng chỉ phục vụ trải nghiệm. Nền tảng cần một nguồn kết quả đáng tin từ máy chủ để quyết định bước tiếp theo.
+The return page must query the backend for the status of the recovery request bound to the requester's restricted session. Redirects serve UX only. The platform needs an authoritative server-side result source to decide next steps.
 
-Stripe mô tả kiểm tra danh tính là quy trình bất đồng bộ, có các sự kiện thay đổi trạng thái và webhook để ứng dụng nhận kết quả. Khi tích hợp cụ thể, phải sử dụng đúng tên trạng thái và sự kiện của phiên bản API đang dùng. [Tài liệu xử lý kết quả xác minh của Stripe](https://docs.stripe.com/identity/handle-verification-outcomes).
+Stripe describes identity verification as an asynchronous workflow with status-change events and webhooks for applications to receive results. In concrete integrations, use the exact state and event names of the API version in use. [Stripe handle verification outcomes documentation](https://docs.stripe.com/identity/handle-verification-outcomes).
 
-## 7. Tiếp nhận webhook mà không mở đường cấp quyền sai
+## 7. Ingest webhooks without opening wrong authorization paths
 
-Webhook là dữ liệu đi qua mạng và phải được xác thực theo cơ chế của vendor. Chữ ký hợp lệ xác nhận nguồn gửi theo cơ chế đó; nó không tự chứng minh yêu cầu khôi phục còn hiệu lực hoặc danh tính đúng với tài khoản mục tiêu.
+Webhooks travel across the network and must be authenticated per the vendor's mechanism. A valid signature confirms origin under that mechanism; it does not prove the recovery request is still valid or the identity matches the target account.
 
-Quy trình tiếp nhận nên thực hiện các việc sau:
+The ingestion pipeline should perform the following:
 
-1. Giới hạn kích thước và tài nguyên xử lý request; giữ nguyên nội dung gốc nếu giao thức chữ ký yêu cầu.
-2. Xác minh chữ ký, khóa, thời gian và các điều kiện chống phát lại theo đúng tài liệu vendor. Không tự đặt tên header hoặc thuật toán thay cho giao thức thật.
-3. Kiểm tra loại sự kiện, môi trường và tenant; nhận diện phiên qua liên kết nội bộ.
-4. Lưu sự kiện đã xác thực vào inbox bền vững với khóa duy nhất, chẳng hạn bộ `(vendor, tenant, environment, eventId)`.
-5. Chỉ phản hồi nhận thành công sau khi đã lưu bền vững hoặc biết chắc sự kiện trùng đã được lưu. Nếu lưu thất bại, phản hồi theo hợp đồng retry thay vì âm thầm bỏ mất kết quả.
-6. Xử lý nghiệp vụ qua worker nội bộ và cơ chế đối soát; không gỡ MFA ngay trong endpoint webhook.
+1. Bound request size and processing resources; preserve raw payloads if the signature protocol requires it.
+2. Verify signatures, keys, timestamps, and replay-protection conditions per vendor documentation. Never invent header names or algorithms instead of the real protocol.
+3. Verify event type, environment, and tenant; resolve the session via internal bindings.
+4. Persist authenticated events in a durable inbox with a unique key, such as `(vendor, tenant, environment, eventId)`.
+5. Acknowledge success only after durable persistence or confirming a duplicate event is already saved. If persistence fails, respond per the retry contract rather than silently dropping the outcome.
+6. Run business processing via internal workers and reconciliation; never remove MFA directly inside the webhook endpoint.
 
-Cách xác minh cần giữ nguyên byte đầu vào là yêu cầu cụ thể trong nhiều giao thức ký. Ví dụ, tài liệu Stripe yêu cầu truyền raw request body, giá trị `Stripe-Signature` và endpoint secret vào hàm xác minh tương ứng. Không parse JSON rồi tuần tự hóa lại trước khi kiểm chữ ký. [Tài liệu quản lý webhook và xử lý lỗi chữ ký của Stripe](https://docs.stripe.com/events/manage-webhook-endpoints).
+Verifying with raw input bytes intact is an explicit requirement in many signing protocols. For example, Stripe's documentation requires passing the raw request body, `Stripe-Signature` header value, and endpoint secret into the verification function. Never parse JSON and re-serialize it before verifying signatures. [Stripe manage webhook endpoints documentation](https://docs.stripe.com/events/manage-webhook-endpoints).
 
-### 7.1. Tách nhận sự kiện và áp dụng bằng chứng
+### 7.1. Separate event ingestion from evidence application
 
-Pseudocode dưới đây diễn tả ranh giới trách nhiệm, không phải mã có thể chạy trực tiếp với một SDK:
+The pseudocode below illustrates responsibility boundaries, not runnable code against a specific SDK:
 
 ```text
 receiveWebhook(rawBody, headers):
@@ -189,7 +189,7 @@ receiveWebhook(rawBody, headers):
     transaction:
         insert inbox(event.key, minimizedEventData)
             with uniqueness constraint on event.key
-        # Nếu trùng, giữ nguyên sự kiện đã lưu.
+        # If duplicate, preserve the already stored event.
     acknowledge according to vendor contract
 
 processInbox(eventKey):
@@ -211,105 +211,105 @@ processInbox(eventKey):
         mark inbox item processed
 ```
 
-Việc tra cứu API diễn ra ngoài transaction dài; sau đó phải kiểm tra lại trạng thái nội bộ trong transaction vì người dùng có thể hủy yêu cầu trong lúc chờ mạng. Nếu bước xử lý lỗi, sự kiện vẫn còn để retry. Ghi bằng chứng, đánh dấu xử lý và lập outbox cần có tính nhất quán để tránh mất việc hoặc áp dụng lặp.
+API retrieval runs outside the long transaction; internal state must then be re-checked inside the transaction because the user might cancel the request during the network call. If processing fails, the event remains for retry. Writing evidence, marking processed, and enqueueing the outbox must be consistent to prevent lost work or duplicate application.
 
-Tra cứu lại API là một lựa chọn thiết kế trong ví dụ này nhằm lấy trạng thái máy chủ có thẩm quyền. Nếu vendor dùng hợp đồng sự kiện khác, adapter phải xác định rõ nguồn kết quả chuẩn, quy tắc phiên bản và cách xử lý cập nhật. Không mặc định API nào cũng trả trạng thái mới nhất ngay sau webhook.
+Re-fetching via API is a design choice in this example to retrieve authoritative server state. If a vendor uses a different event contract, the adapter must clarify the canonical result source, versioning rules, and update handling. Do not assume every API returns the latest state immediately after a webhook.
 
-### 7.2. Xử lý trùng, đến muộn và sai thứ tự
+### 7.2. Handle duplicates, late arrivals, and out-of-order events
 
-Có thể nhận cùng một sự kiện nhiều lần, hai sự kiện khác nhau cho một phiên hoặc kết quả cũ sau khi yêu cầu đã bị hủy. Không dùng thứ tự request đến làm thứ tự nghiệp vụ duy nhất.
+The same event may arrive multiple times, two distinct events may arrive for one session, or an old result may arrive after request cancellation. Never rely on arrival order as the sole business ordering.
 
-Persona công bố rằng thứ tự webhook nhận được có thể khác thứ tự tạo sự kiện và có cơ chế thử gửi lại. Vì vậy, tích hợp với dịch vụ này cần tính đến sự kiện lặp và sai thứ tự; các vendor khác phải được kiểm tra theo hợp đồng riêng. [Tài liệu webhook của Persona](https://docs.withpersona.com/webhooks).
+Persona documents that webhook delivery order may differ from event creation order and that retries occur. Thus, integrations with this service must account for duplicate and out-of-order events; other vendors must be checked against their own contracts. [Persona webhooks documentation](https://docs.withpersona.com/webhooks).
 
-Ngoài chống trùng theo event ID, trạng thái yêu cầu và hành động cấp quyền cũng phải idempotent. Hai sự kiện khác ID vẫn không được cấp hai recovery grant. Sự kiện thành công đến muộn có thể được lưu phục vụ truy vết theo chính sách, nhưng không mở lại một yêu cầu đã hết hạn hay bị hủy.
+Beyond deduplicating by event ID, request state and grant issuance must also be idempotent. Two events with different IDs must still never issue two recovery grants. Late passing events may be logged for audit per policy, but must not reopen an expired or cancelled request.
 
-## 8. Chuẩn hóa kết quả mà vẫn giữ ý nghĩa
+## 8. Normalize outcomes while preserving meaning
 
-Một adapter có thể chuyển kết quả vendor thành các trạng thái bằng chứng nội bộ:
+An adapter can translate vendor outcomes into internal evidence statuses:
 
-| Trạng thái nội bộ minh họa | Ý nghĩa | Hành vi khôi phục |
+| Illustrative internal status | Meaning | Recovery behavior |
 | --- | --- | --- |
-| `PENDING` | Chưa có kết quả đầy đủ | Tiếp tục chờ trong thời hạn cho phép |
-| `ACTION_REQUIRED` | Cần bổ sung thông tin hoặc chụp lại | Hướng dẫn trong giới hạn thử lại |
-| `PASSED` | Các kiểm tra yêu cầu đã đạt | Chuyển bằng chứng sang bộ quyết định |
-| `FAILED` | Không đạt theo kiểm tra đã chạy | Xử lý theo lý do và chính sách |
-| `REVIEW_REQUIRED` | Kết quả chưa đủ để quyết định tự động | Chuyển quy trình xem xét phù hợp |
-| `UNAVAILABLE` | Không xác định được do sự cố kỹ thuật | Giữ yêu cầu chưa được phê duyệt |
+| `PENDING` | Full result not yet available | Continue waiting within allowed deadline |
+| `ACTION_REQUIRED` | Additional info or retake needed | Guide within retry limits |
+| `PASSED` | Required checks satisfied | Forward evidence to decision engine |
+| `FAILED` | Failed executed checks | Handle per reason and policy |
+| `REVIEW_REQUIRED` | Result insufficient for automated decision | Route to appropriate review workflow |
+| `UNAVAILABLE` | Undetermined due to technical issue | Keep request unapproved |
 
-Các trạng thái này do ứng dụng định nghĩa; không ánh xạ theo tên gần giống rồi giả định cùng nghĩa. Đặc biệt, “đã gửi xong”, “đã xử lý xong” hoặc HTTP `200` không tự có nghĩa giấy tờ đã vượt qua kiểm tra.
+These statuses are application-defined; do not map by similar-sounding names and assume identical semantics. In particular, "submitted," "processing complete," or HTTP `200` does not mean the document passed verification.
 
-Bản ghi bằng chứng nên giữ thời điểm kiểm tra, phiên vendor, mã cấu hình, phiên bản API hoặc chính sách có liên quan, nhóm kiểm tra đã chạy và mã lý do đã chuẩn hóa. Không cần sao chép mọi dữ liệu sinh trắc học hoặc nội dung giấy tờ để chứng minh một quyết định đã diễn ra.
+Evidence records should retain inspection timestamp, vendor session, configuration ID, relevant API or policy version, executed check groups, and normalized reason codes. Copying all biometric data or document contents is unnecessary to prove a decision occurred.
 
-Điểm số giữa hai vendor có thể khác thang đo, tập dữ liệu và ý nghĩa. Không lấy một ngưỡng của vendor A áp cho vendor B chỉ vì cả hai đều trả số từ 0 đến 100. Cần ánh xạ đã được đánh giá và có phiên bản; thiếu dữ liệu thì dùng trạng thái chưa đủ bằng chứng.
+Scores across two vendors may differ in scale, calibration dataset, and meaning. Never apply a threshold from vendor A to vendor B simply because both return 0 to 100. Use evaluated, versioned mappings; when data is missing, fall back to an insufficient-evidence status.
 
-## 9. Từ bằng chứng đến quyết định khôi phục
+## 9. From evidence to recovery decision
 
-Một mô hình suy luận minh họa là:
+An illustrative reasoning model is:
 
 ```text
-Đủ điều kiện đi tiếp =
-    bằng chứng vendor đạt đúng kiểm tra yêu cầu
-    VÀ liên kết danh tính với tài khoản đủ tin cậy
-    VÀ yêu cầu cùng lần thử còn hiệu lực
-    VÀ chính sách rủi ro hiện tại cho phép
+Eligible to proceed =
+    vendor evidence satisfies exact required checks
+    AND trusted identity binding to account
+    AND request and attempt remain active
+    AND current risk policy permits
 ```
 
-Biểu thức này giúp làm rõ các cổng kiểm soát; không phải công thức tính điểm chuẩn cho mọi hệ thống.
+This expression clarifies control gates; it is not a universal scoring formula for every system.
 
-Ví dụ, người dùng có giấy tờ hợp lệ và liên kết với hồ sơ cũ, nhưng tài khoản vừa có yêu cầu thay email khôi phục từ một thiết bị lạ. Bộ quyết định có thể yêu cầu thời gian chờ, thông báo tới kênh đã có trước đó hoặc người có thẩm quyền xem xét. Một nhân viên hỗ trợ không được tự bỏ các cổng đó chỉ vì dashboard vendor hiển thị màu xanh.
+For example, a user has a valid document matching an old profile, yet the account just received a recovery-email change request from an unfamiliar device. The decision engine may require a waiting period, notifications to previously established channels, or authorized human review. A support agent must not bypass those gates simply because the vendor dashboard shows green.
 
-Nếu đủ điều kiện, hệ thống có thể cấp một **recovery grant giới hạn mục đích**, thời hạn ngắn và dùng một lần. Grant phải ràng buộc với yêu cầu, tài khoản, phiên tiếp tục hợp lệ và hành động được phép, chẳng hạn thiết lập yếu tố xác thực mới. Mã phiên vendor hoặc ảnh chụp kết quả không đóng vai trò recovery token.
+If eligible, the system may issue a **purpose-scoped recovery grant**, short-lived and single-use. The grant must bind to the request, account, valid continuation session, and permitted action, such as setting up a new authentication factor. Vendor session IDs or result screenshots never act as recovery tokens.
 
-Việc tiêu thụ grant và thay đổi yếu tố cần có tính nguyên tử hoặc cơ chế tương đương để tránh hai request cùng dùng một quyền. Chính sách khôi phục cũng phải xử lý các phiên cũ, refresh token, recovery token đang tồn tại và thông báo bảo mật. Tín hiệu vendor không nên trực tiếp tạo phiên đăng nhập đầy đủ hoặc tự động gỡ mọi yếu tố xác thực.
+Grant consumption and factor changes must be atomic or equivalent to prevent two requests from using one privilege. Recovery policies must also handle old sessions, refresh tokens, existing recovery tokens, and security notifications. Vendor signals should never directly open a full login session or automatically strip all authentication factors.
 
-## 10. Giảm dữ liệu nhạy cảm và quyền truy cập
+## 10. Minimize sensitive data and access rights
 
-Lập bản đồ dữ liệu cho cả đường chính lẫn các bản sao: ảnh ở thiết bị, dữ liệu truyền sang vendor, kết quả trong webhook, inbox, hệ thống log, công cụ hỗ trợ, bản xuất dashboard và bản sao lưu. Không chỉ kiểm tra cơ sở dữ liệu nghiệp vụ.
+Map data across both the primary path and copies: on-device photos, payloads sent to the vendor, webhook results, inboxes, log systems, support tools, dashboard exports, and backups. Do not inspect only the primary business database.
 
-Các lựa chọn thiết kế cần cân nhắc gồm:
+Design choices to consider include:
 
-- Thu thập đúng thông tin cần cho mục đích khôi phục và giải thích cho người dùng trước khi bắt đầu.
-- Ưu tiên không đưa ảnh giấy tờ, ảnh khuôn mặt, số giấy tờ đầy đủ hoặc client token vào log, analytics và ticket hỗ trợ.
-- Khi cần lưu dữ liệu nhạy cảm, tách kho, mã hóa, giới hạn quyền và đặt thời hạn phù hợp cho từng loại dữ liệu.
-- Cấu hình payload webhook tối thiểu nếu vendor hỗ trợ; dữ liệu sự kiện đã lưu cũng phải có vòng đời.
-- Cấp quyền cổng quản trị theo vai trò, bảo vệ tài khoản nhân sự và theo dõi truy cập hoặc xuất dữ liệu.
-- Làm rõ cách yêu cầu xóa được thực thi với nhà cung cấp, bên phụ trợ và các bản sao theo hợp đồng.
+- Collect only the information needed for recovery and explain this to users beforehand.
+- Prefer excluding document photos, facial photos, full document numbers, or client tokens from logs, analytics, and support tickets.
+- Where sensitive data must be stored, isolate storage, encrypt, restrict access, and enforce appropriate retention periods per data type.
+- Configure minimal webhook payloads if supported by the vendor; stored event data also needs a lifecycle.
+- Grant admin portal access by role, protect staff accounts, and monitor access or exports.
+- Clarify how deletion requests propagate to the vendor, sub-processors, and contractual copies.
 
-Giá trị băm thông thường của một số giấy tờ có miền giá trị dễ đoán không làm dữ liệu đó trở thành vô danh. Nếu cần một định danh đối chiếu, phải đánh giá mô hình tấn công, quản lý khóa và mục đích sử dụng; vẫn quản lý dữ liệu theo mức độ nhạy cảm thích hợp.
+Standard hashes of document numbers with guessable domains do not render that data anonymous. If a matching index is needed, assess the threat model, key management, and intended purpose; continue governing the data at an appropriate sensitivity level.
 
-Thời hạn lưu ảnh gốc có thể khác thời hạn lưu dấu vết quyết định đã giảm dữ liệu. Một thiết kế cần biết bằng chứng nào đủ để xử lý tranh chấp sau khi ảnh đã được xóa, thay vì mặc định lưu ảnh vô thời hạn để tiện điều tra.
+Retention for raw images can differ from retention for minimized decision trails. A design must define which evidence suffices to handle disputes after images are deleted, rather than keeping images indefinitely for investigative convenience.
 
-## 11. Vận hành khi vendor lỗi hoặc cần thay thế
+## 11. Operating when vendors fail or require replacement
 
-### 11.1. Sự cố không trở thành quyền bỏ qua
+### 11.1. Outages never become bypass privileges
 
-Timeout, lỗi API, hạn mức hoặc webhook chậm phải dẫn tới trạng thái chờ hoặc chưa xác định. Không coi “không thấy lỗi giấy tờ” là “giấy tờ hợp lệ”, và không tự hạ xuống xác minh bằng câu hỏi bí mật chỉ vì vendor đang gián đoạn.
+Timeouts, API errors, rate limits, or delayed webhooks must lead to a pending or indeterminate state. Never treat "no document errors observed" as "valid document," and never downgrade to secret-question verification merely because a vendor is down.
 
-Cần có timeout theo giai đoạn, retry có backoff và giới hạn, cơ chế ngắt gọi khi dịch vụ lỗi kéo dài, đối soát các phiên mắc kẹt và thông tin rõ ràng cho người dùng. Việc thử lại phải xét chi phí, giới hạn của vendor và trạng thái của lần gọi trước.
+Implement staged timeouts, bounded retries with backoff, circuit breakers for prolonged outages, reconciliation for stuck sessions, and clear user messaging. Retries must account for cost, vendor rate limits, and prior call status.
 
-Nếu có nhánh hỗ trợ thay thế, nhánh đó phải được thiết kế và phê duyệt theo mô hình rủi ro riêng. Nhân viên vận hành không tự tạo ngoại lệ trong lúc sự cố. Người dùng không thể sử dụng giấy tờ cần có đường tiếp cận phù hợp, nhưng đường đó cũng phải chứng minh được quyền sở hữu tài khoản.
+If an alternative support branch exists, it must be designed and approved under its own risk model. Operations staff must not invent ad-hoc exceptions during an outage. Users unable to use documents need an accessible path, yet that path must still prove account ownership.
 
-### 11.2. Theo dõi tín hiệu của toàn luồng
+### 11.2. Monitor end-to-end flow signals
 
-Các chỉ số hữu ích gồm độ trễ có kết quả, tỷ lệ lỗi API, tỷ lệ webhook không xác thực, backlog inbox, phiên quá hạn, số lần thử trên một yêu cầu, tỷ lệ xem xét thủ công và khiếu nại sau khôi phục. Báo cáo cần tách theo môi trường và nhóm người dùng phù hợp, đồng thời tránh để dữ liệu phân tích làm lộ danh tính.
+Useful metrics include time-to-result, API error rates, unauthenticated webhook rates, inbox backlog, expired sessions, attempts per request, manual review rates, and post-recovery complaints. Dashboards should slice by environment and appropriate user cohorts while preventing analytics data from exposing identities.
 
-Hạn mức nên xét nhiều chiều như tài khoản, yêu cầu, phiên và nguồn truy cập. Chỉ giới hạn theo IP có thể ảnh hưởng người dùng chung mạng; chỉ giới hạn theo tài khoản có thể bị lợi dụng để gây gián đoạn cho nạn nhân. Việc thu thập thêm tín hiệu chống lạm dụng cũng phải có mục đích và thời hạn lưu rõ ràng.
+Rate limits should consider multiple dimensions such as account, request, session, and access source. IP-only limits affect users sharing networks; account-only limits can be abused to disrupt victims. Collecting additional anti-abuse signals also requires clear purpose and retention limits.
 
-### 11.3. Chuẩn bị khả năng chuyển nhà cung cấp
+### 11.3. Prepare for provider switching
 
-Adapter giúp tách giao thức vendor khỏi bộ quyết định, nhưng không bảo đảm thay thế tương đương. Khi chuyển vendor cần đánh giá lại ý nghĩa trạng thái, kiểm tra bắt buộc, nhóm giấy tờ, sai số, hành vi webhook và xử lý dữ liệu.
+Adapters decouple vendor protocols from the decision engine, but do not guarantee drop-in equivalence. Switching vendors requires re-evaluating status semantics, mandatory checks, document coverage, error rates, webhook behavior, and data handling.
 
-Không để người yêu cầu liên tục chuyển vendor để tìm nơi dễ vượt qua nhất. Số lần thử và quyết định sử dụng nhà cung cấp cần được quản lý ở cấp yêu cầu khôi phục. Với phiên đang chạy, phải có chính sách tiếp tục hoặc hủy rõ ràng; kết quả từ phiên cũ không được vô tình áp dụng cho phiên mới.
+Do not let requesters cycle through vendors to find the easiest one to pass. Attempt counts and provider selection must be governed at the recovery-request level. For in-flight sessions, define clear continuation or cancellation policies; outcomes from an old session must never inadvertently apply to a new one.
 
-## 12. Ví dụ quyết định xuyên suốt
+## 12. End-to-end decision example
 
-Một người dùng mất điện thoại chứa ứng dụng MFA và không còn recovery code. Tài khoản trước đây có hồ sơ danh tính đã xác minh. Backend cho phép mở phiên xác minh giấy tờ sau khi kiểm tra điều kiện và chống lạm dụng.
+A user loses the phone containing their MFA app and no longer has recovery codes. The account previously had a verified identity profile. The backend permits opening a document verification session after eligibility and abuse checks.
 
-1. Hệ thống tạo yêu cầu `R1`, lần thử `A1`, rồi lưu phiên vendor `V1` gắn với tài khoản và cấu hình kiểm tra bắt buộc.
-2. Người dùng hoàn thành quy trình. Trang quay về hiển thị đang xử lý dựa trên trạng thái backend.
-3. Vendor gửi kết quả đạt. Backend xác thực, lưu inbox và lấy kết quả theo giao thức máy chủ.
-4. Bộ xử lý xác nhận `R1/A1/V1` còn hiệu lực, các kiểm tra đã chạy đúng cấu hình, và danh tính có liên kết đáng tin với hồ sơ trước đó.
-5. Bộ quyết định xét rủi ro và các yêu cầu bảo vệ bổ sung. Chỉ khi đủ điều kiện, backend cấp quyền giới hạn cho việc thiết lập yếu tố mới.
-6. Sau khi quyền đó được tiêu thụ thành công, hệ thống xử lý phiên theo chính sách và gửi thông báo bảo mật qua các kênh phù hợp đã được xác lập trước.
+1. The system creates request `R1`, attempt `A1`, and persists vendor session `V1` bound to the account and required inspection profile.
+2. The user completes the flow. The return page displays processing status based on backend state.
+3. The vendor sends a passing notification. The backend authenticates it, persists to the inbox, and retrieves the result per server protocol.
+4. The processor confirms `R1/A1/V1` remains valid, checks ran under the right configuration, and the identity links reliably to the prior profile.
+5. The decision engine evaluates risk and additional safeguards. Only when all conditions pass does the backend grant scoped permission to enroll a new factor.
+6. After that permission is successfully consumed, the system handles sessions per policy and sends security notifications via appropriate pre-established channels.
 
-Nếu người dùng đã hủy `R1` trước bước 3, webhook đạt đến sau không mở lại yêu cầu. Nếu giấy tờ là thật nhưng không khớp liên kết danh tính đáng tin, không cấp quyền khôi phục. Nếu vendor gián đoạn, yêu cầu ở trạng thái chưa đủ bằng chứng. Những kết quả này thể hiện đúng vai trò của nhà cung cấp: cung cấp bằng chứng chuyên môn trong một quy trình mà nền tảng vẫn chịu trách nhiệm về quyền khôi phục tài khoản.
+If the user cancelled `R1` before step 3, a passing webhook arriving later does not reopen the request. If the document is genuine yet fails trusted identity binding, no recovery privilege is granted. If the vendor suffers an outage, the request remains in an insufficient-evidence state. These outcomes reflect the vendor's true role: providing specialized evidence inside a workflow where the platform retains responsibility for account recovery authorization.

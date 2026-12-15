@@ -1,123 +1,123 @@
-# Xác định lifecycle event khi thiết kế chương trình IAM
+# Defining Lifecycle Events in IAM Program Design
 
-Trong **Identity and Access Management (IAM)**, một nhân viên được tuyển dụng, chuyển phòng ban hoặc nghỉ việc không tự làm thay đổi quyền ở mọi hệ thống. Chương trình IAM cần biết **điều gì đã xảy ra, nguồn nào xác nhận, khi nào thay đổi có hiệu lực và phải thực hiện hành động gì**. Những thông tin đó được mô tả bằng *lifecycle event* — sự kiện vòng đời danh tính.
+In **Identity and Access Management (IAM)**, an employee being hired, transferring departments, or leaving does not automatically update permissions across every system. The IAM program needs to know **what happened, which source confirmed it, when the change takes effect, and what actions must be executed**. That information is represented by a *lifecycle event* — an identity lifecycle event.
 
-Ví dụ, HRIS ghi nhận ngày 01/06 rằng một nhân viên sẽ gia nhập công ty ngày 15/06. Nếu hệ thống IAM coi thời điểm tạo hồ sơ là ngày bắt đầu làm việc, tài khoản và quyền có thể được kích hoạt quá sớm. Ngược lại, nếu HRIS xác nhận nhân viên nghỉ việc ngay lập tức nhưng bộ cấp quyền chỉ đồng bộ qua một tác vụ chạy ban đêm, quyền truy cập có thể tồn dư nhiều giờ.
+For example, HRIS records on 01/06 that an employee will join the company on 15/06. If the IAM system treats record creation time as the start date, accounts and permissions could be activated too early. Conversely, if HRIS confirms an immediate employee termination while the provisioner syncs only via an overnight batch job, access could linger for hours.
 
-Bài học thuộc chương **Thiết kế chương trình IAM** trong module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Trọng tâm là xác định những sự kiện dẫn dắt mô hình **Joiner–Mover–Leaver (JML)**, kết nối nguồn danh tính với IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và quy trình thu hồi quyền thực tế.
+This lesson belongs to the **IAM Program Design** chapter in module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`. Its focus is defining the events driving the **Joiner–Mover–Leaver (JML)** model, connecting identity sources with IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and actual permission revocation workflows.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **sự kiện nghiệp vụ**, **trạng thái danh tính**, **lệnh điều phối** và **kết quả thực thi**.
-2. Thiết kế danh mục lifecycle event cho nhân viên, nhà thầu, đối tác, tài khoản dịch vụ và workload.
-3. Định nghĩa hợp đồng sự kiện có khóa nguồn, ID, phiên bản, thời gian phát sinh/hiệu lực và dấu vết kiểm toán.
-4. Xử lý sự kiện trùng, đến trễ, sai thứ tự, được lên lịch trong tương lai hoặc bị hủy/thay thế.
-5. Ánh xạ sự kiện JML thành hành động cấp/đổi/thu hồi quyền, có xác nhận từ hệ thống đích.
-6. Đo được độ trễ, tỷ lệ thất bại và những quyền truy cập còn tồn dư sau sự kiện vòng đời.
+1. Distinguish between **business events**, **identity states**, **orchestration commands**, and **execution results**.
+2. Design a lifecycle event catalog for employees, contractors, partners, service accounts, and workloads.
+3. Define event contracts with source keys, IDs, versions, occurrence/effective timestamps, and audit trails.
+4. Handle duplicate, late, out-of-order, future-scheduled, or cancelled/superseded events.
+5. Map JML events to grant/modify/revoke actions with target-system confirmation.
+6. Measure latency, failure rates, and residual access remaining after lifecycle events.
 
-## 2. Lifecycle event là gì?
+## 2. What Is a Lifecycle Event?
 
-**Lifecycle event** là thông báo có cấu trúc rằng một sự kiện có ý nghĩa đối với vòng đời danh tính hoặc quan hệ của danh tính với tổ chức **đã xảy ra hoặc đã được xác nhận sẽ có hiệu lực**. Sự kiện thường do một hệ thống có thẩm quyền phát hành, chẳng hạn HRIS cho nhân viên, hệ thống quản lý hợp đồng cho nhà thầu hoặc service catalog cho workload.
+A **lifecycle event** is a structured notification that an event meaningful to an identity's lifecycle or its relationship with the organization **has occurred or has been confirmed to take effect**. Events are typically emitted by an authoritative system, such as HRIS for employees, a contract management system for contractors, or a service catalog for workloads.
 
-Ví dụ:
+Examples:
 
-- `EMPLOYMENT_START_SCHEDULED`: quan hệ lao động đã được xác nhận, ngày bắt đầu nằm trong tương lai.
-- `EMPLOYMENT_STARTED`: quan hệ lao động chính thức có hiệu lực.
-- `ORGANIZATIONAL_ASSIGNMENT_CHANGED`: phòng ban, chức năng, người quản lý hoặc đơn vị công tác đã thay đổi.
-- `EMPLOYMENT_TERMINATED`: quan hệ lao động kết thúc tại một thời điểm hiệu lực cụ thể.
-- `CONTRACT_END_CHANGED`: ngày kết thúc hợp đồng của nhà thầu được điều chỉnh.
-- `SECURITY_HOLD_PLACED`: danh tính bị đặt hạn chế truy cập bởi quy trình bảo mật có thẩm quyền.
-- `WORKLOAD_RETIRED`: workload hoặc dịch vụ đã kết thúc vòng đời hoạt động.
+- `EMPLOYMENT_START_SCHEDULED`: employment relationship is confirmed, with a future start date.
+- `EMPLOYMENT_STARTED`: employment relationship officially takes effect.
+- `ORGANIZATIONAL_ASSIGNMENT_CHANGED`: department, function, manager, or work unit has changed.
+- `EMPLOYMENT_TERMINATED`: employment relationship ends at a specific effective time.
+- `CONTRACT_END_CHANGED`: a contractor's contract end date is adjusted.
+- `SECURITY_HOLD_PLACED`: an access restriction is placed on the identity by an authorized security process.
+- `WORKLOAD_RETIRED`: a workload or service has reached the end of its operational lifecycle.
 
-**Sự kiện không đồng nghĩa với lệnh.** “Nhà thầu đã hết hợp đồng” là một dữ kiện nghiệp vụ; “vô hiệu hóa tài khoản SaaS” là lệnh mà IAM phát ra dựa trên dữ kiện và chính sách. “SaaS xác nhận account đã disabled” là kết quả thực thi. Phân biệt ba bước này giúp biết chính xác tiến trình đã hoàn tất hay đang dừng ở đâu.
+**An event is not synonymous with a command.** "The contractor's contract has ended" is a business fact; "disable the SaaS account" is a command IAM issues based on facts and policy. "SaaS confirmed the account is disabled" is an execution result. Separating these three steps shows precisely whether a process is complete or where it is stuck.
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| **Business event** | Điều gì đã xảy ra hoặc được xác nhận? | HRIS phát sự kiện hợp đồng kết thúc. |
-| **Identity lifecycle state** | Hiện quan hệ/danh tính ở trạng thái nào? | `ACTIVE`, `SUSPENDED`, `TERMINATED`. |
-| **Lifecycle policy decision** | IAM cần làm gì theo quy định? | Thu hồi role và chặn đăng nhập khi Leaver có hiệu lực. |
-| **Provisioning command** | Yêu cầu hành động nào được gửi tới đích? | `DisableAccount` hoặc `RemoveEntitlement`. |
-| **Execution result** | Hệ thống đích đã thực hiện đến đâu? | `CONFIRMED`, `FAILED` hoặc `PENDING`. |
-| **Reconciliation finding** | Trạng thái thực tế đã khớp mong muốn chưa? | Account vẫn active dù Leaver đã có hiệu lực. |
+| **Business event** | What happened or was confirmed? | HRIS emits a contract-termination event. |
+| **Identity lifecycle state** | What state is the relationship/identity currently in? | `ACTIVE`, `SUSPENDED`, `TERMINATED`. |
+| **Lifecycle policy decision** | What must IAM do per rules? | Revoke roles and block sign-in when Leaver takes effect. |
+| **Provisioning command** | What action request is sent to the target? | `DisableAccount` or `RemoveEntitlement`. |
+| **Execution result** | How far did the target system execute it? | `CONFIRMED`, `FAILED`, or `PENDING`. |
+| **Reconciliation finding** | Does actual state match desired state? | Account is still active even though Leaver is effective. |
 
-Một chương trình có thể dùng sự kiện thay đổi thuộc tính hoặc snapshot toàn bộ bản ghi nguồn. Dù triển khai kiểu nào, cần giải thích được **ý nghĩa nghiệp vụ** của thay đổi và có cách xác nhận trạng thái hiện hành để tránh quyết định dựa vào một thông báo thiếu bối cảnh.
+A program may use attribute-change events or full snapshots of source records. Whichever implementation is chosen, it must explain the **business meaning** of the change and verify current state to avoid deciding based on a notification lacking context.
 
-## 3. Lập danh mục lifecycle event theo nhóm danh tính
+## 3. Building a Lifecycle Event Catalog by Identity Group
 
-Một danh mục tốt không bắt đầu từ tên API của IdP hay thao tác SCIM. Nó bắt đầu từ **những biến cố làm thay đổi tính hợp lệ, phạm vi công việc hoặc quyền truy cập**.
+A good catalog does not start from IdP API names or SCIM operations. It starts from **events that change eligibility, job scope, or access rights**.
 
-### 3.1. Nhân viên
+### 3.1. Employees
 
-| Event nghiệp vụ | Nguồn có thẩm quyền thường gặp | Ý nghĩa | Phản ứng IAM |
+| Business Event | Common Authoritative Source | Meaning | IAM Response |
 |---|---|---|---|
-| `EMPLOYMENT_START_SCHEDULED` | HRIS | Đã có quyết định tuyển dụng và ngày bắt đầu. | Tạo hồ sơ nội bộ; chuẩn bị account theo chính sách nhưng chưa mặc định bật truy cập. |
-| `EMPLOYMENT_STARTED` | HRIS | Đã đến thời điểm quan hệ có hiệu lực. | Kiểm tra điều kiện, cấp baseline và role được phê duyệt. |
-| `ORGANIZATIONAL_ASSIGNMENT_CHANGED` | HRIS | Thay đổi bộ phận, người quản lý, chức danh, địa điểm. | Tính lại RBAC/ABAC; thu hồi quyền cũ, xem xét cấp quyền mới. |
-| `EMPLOYMENT_SUSPENDED` | HRIS hoặc quy trình có thẩm quyền | Quan hệ tạm thời bị đình chỉ theo chính sách. | Xác định hạn chế truy cập, thời gian và đường khôi phục. |
-| `EMPLOYMENT_TERMINATION_SCHEDULED` | HRIS | Có kế hoạch kết thúc quan hệ vào thời điểm tương lai. | Lên lịch thu hồi; kiểm tra mốc hiệu lực và ngoại lệ đã duyệt. |
-| `EMPLOYMENT_TERMINATED` | HRIS | Quan hệ kết thúc có hiệu lực. | Chặn truy cập, gỡ entitlement, vô hiệu hóa account và đối soát. |
-| `EMPLOYMENT_REINSTATED` | HRIS | Quan hệ được phục hồi hoặc có quyết định tuyển lại. | Xác minh lại danh tính, chính sách và phê duyệt; không tự phục hồi mọi quyền cũ. |
+| `EMPLOYMENT_START_SCHEDULED` | HRIS | Hiring decision and start date exist. | Create internal profile; prepare accounts per policy without enabling access by default. |
+| `EMPLOYMENT_STARTED` | HRIS | Relationship effective time has arrived. | Check eligibility; grant baseline and approved roles. |
+| `ORGANIZATIONAL_ASSIGNMENT_CHANGED` | HRIS | Department, manager, title, or location changed. | Recalculate RBAC/ABAC; revoke old permissions, evaluate granting new ones. |
+| `EMPLOYMENT_SUSPENDED` | HRIS or authorized process | Relationship temporarily suspended per policy. | Determine access restrictions, duration, and recovery path. |
+| `EMPLOYMENT_TERMINATION_SCHEDULED` | HRIS | Relationship planned to end at a future time. | Schedule revocation; verify effective milestone and approved exceptions. |
+| `EMPLOYMENT_TERMINATED` | HRIS | Relationship termination takes effect. | Block access, remove entitlements, disable accounts, and reconcile. |
+| `EMPLOYMENT_REINSTATED` | HRIS | Relationship restored or rehire decided. | Re-verify identity, policies, and approvals; do not auto-restore all old permissions. |
 
-Tên event ở đây là **đề xuất danh mục chuẩn hóa**, không phải tên bắt buộc mà mọi HRIS phải phát. Hệ thống nguồn có thể chỉ gửi `employeeStatusChanged` hoặc snapshot; lớp tiếp nhận IAM phải ánh xạ chính xác sang ngữ nghĩa nội bộ.
+Event names here are a **suggested standardized catalog**, not mandatory names every HRIS must emit. A source system may only send `employeeStatusChanged` or snapshots; the IAM ingestion layer must map them accurately to internal semantics.
 
-**Không suy từ mọi thay đổi nhân sự rằng quyền phải đổi.** Ví dụ thay số điện thoại liên hệ có thể chỉ cần cập nhật thông tin, trong khi thay bộ phận có thể thay toàn bộ entitlement. Hợp đồng sự kiện cần nêu **các trường nào ảnh hưởng tới chính sách truy cập**.
+**Do not infer from every HR change that permissions must change.** For instance, updating a contact phone number may only update profile info, whereas changing departments may change all entitlements. The event contract must list **which fields affect access policies**.
 
-### 3.2. Nhà thầu và đối tác
+### 3.2. Contractors and Partners
 
-| Event | Nguồn thường gặp | Lưu ý thiết kế |
+| Event | Common Source | Design Notes |
 |---|---|---|
-| `CONTRACT_APPROVED` | VMS/hệ thống hợp đồng | Có hợp đồng đã duyệt chưa đồng nghĩa đến ngày được phép truy cập. |
-| `CONTRACT_STARTED` | VMS | Kích hoạt đúng scope và thời gian đã phê duyệt. |
-| `CONTRACT_SCOPE_CHANGED` | VMS/owner hợp đồng | Tính lại quyền theo dự án, đơn vị bảo trợ hoặc phạm vi dịch vụ. |
-| `CONTRACT_END_CHANGED` | VMS | Hủy/lập lại lịch thu hồi nếu ngày kết thúc thay đổi; phải có version. |
-| `CONTRACT_EXPIRED` hoặc `CONTRACT_TERMINATED` | VMS | Thu hồi theo mốc hiệu lực; kết thúc sớm cần được xử lý ưu tiên. |
-| `SPONSOR_CHANGED` | Hệ thống quản lý người bảo trợ | Rà soát owner phê duyệt; không tự gia hạn hợp đồng. |
-| `PARTNER_RELATIONSHIP_ENDED` | Partner registry | Chấm dứt quyền của tài khoản/nhóm thuộc quan hệ đối tác theo phạm vi xác định. |
+| `CONTRACT_APPROVED` | VMS / contract system | An approved contract does not mean the access start date has arrived. |
+| `CONTRACT_STARTED` | VMS | Activate exact approved scope and timeframe. |
+| `CONTRACT_SCOPE_CHANGED` | VMS / contract owner | Recalculate permissions by project, sponsoring unit, or service scope. |
+| `CONTRACT_END_CHANGED` | VMS | Cancel/reschedule revocation if end date changes; must be versioned. |
+| `CONTRACT_EXPIRED` or `CONTRACT_TERMINATED` | VMS | Revoke per effective milestone; early termination requires priority handling. |
+| `SPONSOR_CHANGED` | Sponsor management system | Review approval owner; do not auto-extend the contract. |
+| `PARTNER_RELATIONSHIP_ENDED` | Partner registry | Terminate permissions of accounts/groups belonging to the partner relationship within defined scope. |
 
-Ngày hợp đồng kết thúc nên được hiểu theo định nghĩa nghiệp vụ đã thống nhất. Ví dụ `endAt` là mốc **đầu tiên mà quyền không còn hợp lệ** giúp tránh mơ hồ “còn được truy cập hết ngày 30/09 hay không”. Nếu nguồn cung cấp ngày không kèm giờ, phải quy định múi giờ, giờ kết thúc và phép chuyển đổi rõ ràng.
+Contract end dates should follow an agreed business definition. For example, defining `endAt` as the **first instant when access is no longer valid** avoids ambiguity over "still allowed through the end of 30/09 or not." If the source provides date-only values without time, explicitly define timezone, cutoff hour, and conversion rules.
 
-### 3.3. Service account và workload identity
+### 3.3. Service Accounts and Workload Identities
 
-Danh tính phi con người có vòng đời tách biệt với ngày tuyển dụng hoặc nghỉ việc của kỹ sư:
+Non-human identities have a lifecycle separate from an engineer's hire or termination dates:
 
-| Event | Nguồn | Tác động dự kiến |
+| Event | Source | Expected Impact |
 |---|---|---|
-| `SERVICE_REGISTERED` | Service catalog | Ghi nhận service ID, owner, môi trường và mục đích. |
-| `WORKLOAD_DEPLOYED` | Hệ thống triển khai/cloud orchestration | Cấp workload identity và quyền tối thiểu cho workload được xác minh. |
-| `SERVICE_OWNER_CHANGED` | Service catalog | Rà soát quyền, quy trình phê duyệt và trách nhiệm credential. |
-| `WORKLOAD_SCOPE_CHANGED` | Deployment/infrastructure catalog | Tính lại quyền theo môi trường, resource và nhiệm vụ mới. |
-| `CREDENTIAL_COMPROMISED` | Hệ thống bảo mật | Cô lập/thu hồi credential liên quan theo quy trình khẩn cấp. |
-| `WORKLOAD_RETIRED` | Hệ thống triển khai/service catalog | Thu hồi role, token/credential và tài khoản không còn cần thiết. |
+| `SERVICE_REGISTERED` | Service catalog | Record service ID, owner, environment, and purpose. |
+| `WORKLOAD_DEPLOYED` | Deployment / cloud orchestration | Issue workload identity and minimal permissions for verified workload. |
+| `SERVICE_OWNER_CHANGED` | Service catalog | Review permissions, approval workflows, and credential accountability. |
+| `WORKLOAD_SCOPE_CHANGED` | Deployment / infrastructure catalog | Recalculate permissions per new environment, resources, and tasks. |
+| `CREDENTIAL_COMPROMISED` | Security system | Quarantine/revoke affected credentials per emergency procedure. |
+| `WORKLOAD_RETIRED` | Deployment / service catalog | Revoke roles, tokens/credentials, and accounts no longer needed. |
 
-Khi nhân viên sở hữu service account nghỉ việc, sự kiện Leaver có thể kích hoạt **chuyển chủ sở hữu và đánh giá credential**, nhưng không đủ để khẳng định workload cũng đã kết thúc. Nguồn có thẩm quyền của workload mới quyết định vòng đời dịch vụ.
+When an employee owning a service account leaves, the Leaver event may trigger **ownership transfer and credential evaluation**, but is not sufficient to conclude the workload has also ended. Only the workload's authoritative source governs the service lifecycle.
 
-### 3.4. Sự kiện bảo mật và rà soát quyền
+### 3.4. Security and Access Review Events
 
-Một số event liên quan IAM không thuộc trực tiếp quy trình nhân sự:
+Some IAM-relevant events do not come directly from HR workflows:
 
-- `SECURITY_HOLD_PLACED` và `SECURITY_HOLD_RELEASED`: đặt/gỡ hạn chế truy cập theo thẩm quyền của bộ phận an ninh.
-- `ACCESS_REVIEW_REVOKE_APPROVED`: owner kết luận entitlement không còn cần thiết; IAM phát lệnh thu hồi.
-- `PRIVILEGED_GRANT_EXPIRED`: quyền đặc biệt đến hạn phải được thu hồi.
-- `ACCOUNT_COMPROMISE_DETECTED`: tín hiệu sự cố thúc đẩy các hành động ứng phó.
+- `SECURITY_HOLD_PLACED` and `SECURITY_HOLD_RELEASED`: place/lift access restrictions under security authority.
+- `ACCESS_REVIEW_REVOKE_APPROVED`: owner concludes an entitlement is no longer needed; IAM issues revocation commands.
+- `PRIVILEGED_GRANT_EXPIRED`: special privilege reaches expiration and must be revoked.
+- `ACCOUNT_COMPROMISE_DETECTED`: incident signal driving response actions.
 
-Các sự kiện này **không được tự động ghi đè** trạng thái nhân sự. Ví dụ HRIS vẫn báo `ACTIVE` thì không vì vậy gỡ `securityHold=true`; mỗi loại dữ liệu có nguồn và owner riêng.
+These events **must not automatically overwrite** HR status. For example, HRIS still reporting `ACTIVE` does not clear `securityHold=true`; each data type has its own source and owner.
 
-## 4. Xác định ranh giới sự kiện và ngữ nghĩa chính xác
+## 4. Defining Event Boundaries and Exact Semantics
 
-Một event dễ hiểu phải mô tả **một sự thật đã xác nhận**. Có bốn câu hỏi phải thống nhất với owner nguồn:
+A clear event must describe **a confirmed fact**. Four questions must be agreed upon with the source owner:
 
-1. **Sự kiện xảy ra khi nào?** Ngày nhập liệu, ngày phê duyệt, ngày nghiệp vụ có hiệu lực có thể khác nhau.
-2. **Sự kiện đại diện cho sự thật gì?** Hồ sơ được tạo, quyết định được phê duyệt hay quan hệ đã bắt đầu?
-3. **Điều gì có thể thay đổi sau đó?** Lịch bắt đầu/nghỉ việc có thể bị hoãn, hủy hoặc chỉnh; sự kiện cần cách thay thế và liên kết.
-4. **Sự kiện áp dụng cho đối tượng nào?** Một con người có thể đồng thời có quan hệ nhân viên và nhà thầu, hoặc nhiều hợp đồng độc lập.
+1. **When did the event happen?** Data entry date, approval date, and business effective date may differ.
+2. **What fact does the event represent?** Record created, decision approved, or relationship started?
+3. **What can change afterward?** Scheduled start/termination dates may be postponed, cancelled, or edited; events need replacement and linking mechanisms.
+4. **Whom does the event apply to?** One human can simultaneously hold employee and contractor relationships, or multiple independent contracts.
 
-Ví dụ, `EMPLOYMENT_TERMINATION_SCHEDULED` khác với `EMPLOYMENT_TERMINATED`. Sự kiện thứ nhất có thể kích hoạt chuẩn bị danh sách account, tạo kế hoạch thu hồi và đặt lịch; sự kiện thứ hai xác nhận kết thúc theo mốc hiệu lực. Nếu HRIS không phát loại thứ hai, IAM cần **hợp đồng chuyển trạng thái dựa trên mốc có thẩm quyền** và cơ chế tái xác nhận trước khi thi hành.
+For example, `EMPLOYMENT_TERMINATION_SCHEDULED` differs from `EMPLOYMENT_TERMINATED`. The first can trigger preparing the account list, building a revocation plan, and scheduling; the second confirms termination at the effective milestone. If HRIS does not emit the second type, IAM needs a **state-transition contract based on authoritative milestones** and a re-verification mechanism before execution.
 
-### Event nghiệp vụ hay event thay đổi thuộc tính?
+### Business Events or Attribute-Change Events?
 
-Hai cách thường gặp:
+Two common patterns:
 
 **Business event:**
 
@@ -141,31 +141,31 @@ Hai cách thường gặp:
 }
 ~~~
 
-Business event trình bày ý nghĩa rõ hơn; attribute event thường đơn giản hơn cho nguồn phát nhưng đòi hỏi IAM đọc lại trạng thái nguồn, đánh giá thay đổi và xác định ý nghĩa JML. Không nên từ chối một mô hình chỉ vì tên event khác nhau, miễn **hợp đồng dữ liệu và quy tắc ra quyết định được kiểm thử**.
+Business events express semantics more clearly; attribute events are often simpler for producers yet require IAM to read back source state, evaluate diffs, and determine JML meaning. Do not reject a model solely over event naming differences, as long as **data contracts and decision rules are tested**.
 
-## 5. Hợp đồng dữ liệu lifecycle event
+## 5. Lifecycle Event Data Contract
 
-Mỗi event nên có **envelope** (vỏ thông điệp) chung, cộng phần payload theo loại. Một hợp đồng tối thiểu gồm:
+Each event should have a common **envelope** plus a type-specific payload. A minimal contract includes:
 
-| Trường | Mục đích | Lưu ý |
+| Field | Purpose | Notes |
 |---|---|---|
-| `eventId` | Định danh duy nhất cho lần phát hành sự kiện. | Dùng để phát hiện bản sao trong phạm vi nguồn. |
-| `eventType` | Tên nghiệp vụ ổn định. | Có catalog và phiên bản schema. |
-| `schemaVersion` | Phiên bản định dạng. | Thay đổi breaking cần quy trình nâng cấp. |
-| `source.system` | Hệ thống phát hành được xác thực. | Không tin tự do vào tên nguồn trong payload. |
-| `source.recordId` | Khóa đối tượng ở nguồn. | Kết hợp source system để liên kết identity. |
-| `source.version` / `sequence` | Thứ tự của các thay đổi cho cùng đối tượng. | Tránh áp bản cũ đè bản mới. |
-| `subjectType` | Employee, contractor, partner, service, workload... | Điều khiển đúng bộ chính sách. |
-| `occurredAt` | Khi sự kiện/biến cố được ghi nhận. | Phân biệt với thời điểm có hiệu lực. |
-| `effectiveAt` | Khi điều kiện nghiệp vụ bắt đầu có hiệu lực. | Dùng cho lập lịch và thời điểm thu hồi. |
-| `publishedAt` | Khi hệ thống nguồn đưa event ra luồng. | Hỗ trợ đo độ trễ vận chuyển. |
-| `correlationId` | Liên hệ chuỗi xử lý xuyên hệ thống. | Liên kết event → lệnh → xác nhận. |
-| `causationId` / `supersedesEventId` | Event nào dẫn tới hoặc bị thay thế. | Hữu ích cho thay lịch và replay. |
-| `payload` | Thuộc tính nghiệp vụ cần thiết. | Hạn chế PII, mô tả schema và trường bắt buộc. |
+| `eventId` | Unique identifier for this event emission. | Used to detect duplicates within source scope. |
+| `eventType` | Stable business event name. | Backed by a catalog and schema versions. |
+| `schemaVersion` | Format version. | Breaking changes require an upgrade procedure. |
+| `source.system` | Authenticated issuing system. | Do not blindly trust source names inside payloads. |
+| `source.recordId` | Object key at the source. | Combined with source system to correlate identity. |
+| `source.version` / `sequence` | Order of changes for the same object. | Prevents stale updates from overwriting newer state. |
+| `subjectType` | Employee, contractor, partner, service, workload, etc. | Routes to the right policy set. |
+| `occurredAt` | When the event/incident was recorded. | Distinguished from effective time. |
+| `effectiveAt` | When the business condition takes effect. | Used for scheduling and revocation timing. |
+| `publishedAt` | When the source system emitted the event to the stream. | Helps measure transport latency. |
+| `correlationId` | Links processing chain across systems. | Connects event → command → confirmation. |
+| `causationId` / `supersedesEventId` | Which event caused or was replaced by this one. | Useful for rescheduling and replay. |
+| `payload` | Necessary business attributes. | Minimize PII; document schema and required fields. |
 
-Ba mốc **`occurredAt`, `effectiveAt` và `publishedAt`** không được dùng lẫn nhau. Ngoài ra, IAM có thể ghi `receivedAt` khi nhận, `processedAt` khi quyết định xong và `verifiedAt` khi đích xác nhận để đo chính xác độ trễ từng phần.
+The three timestamps **`occurredAt`, `effectiveAt`, and `publishedAt`** must not be used interchangeably. In addition, IAM can record `receivedAt` on receipt, `processedAt` when decision completes, and `verifiedAt` when target confirms to measure each stage's latency accurately.
 
-### Ví dụ hợp đồng cho sự kiện Mover
+### Example Contract for a Mover Event
 
 ~~~json
 {
@@ -190,27 +190,27 @@ Ba mốc **`occurredAt`, `effectiveAt` và `publishedAt`** không được dùng
 }
 ~~~
 
-Ví dụ mô tả một quyết định thay đổi phòng ban được ghi ngày 01/06 nhưng có hiệu lực ngày 15/06. IAM có thể lập kế hoạch từ sớm, song **không được áp role mới ngay** chỉ vì đã nhận event. Khi đến hạn, cần kiểm tra lịch thay đổi vẫn còn hợp lệ, rồi áp chênh lệch quyền và đối soát.
+This example describes a department transfer recorded on 01/06 but effective on 15/06. IAM may plan ahead early, yet **must not apply the new role immediately** merely because the event arrived. When due, verify that the scheduled change is still valid, then apply the permission diff and reconcile.
 
-### Cách quản trị hợp đồng với hệ thống nguồn
+### How to Govern Contracts with Source Systems
 
-Trước khi tích hợp, IAM và owner nguồn cần thống nhất:
+Before integrating, IAM and source owners must agree on:
 
-- Các `eventType` và trường bắt buộc; định nghĩa rõ điều kiện tạo event.
-- Cơ chế xác thực và ủy quyền hệ thống phát; bảo vệ đường truyền và chống giả mạo.
-- Sự ổn định của source record ID và nguyên tắc không tái sử dụng ID.
-- Cách nguồn cấp version/sequence, phát event sửa sai và hủy lịch.
-- Ký hiệu thời gian (ISO 8601 có offset hoặc UTC), quy tắc múi giờ và tính chính xác timestamp.
-- Dung sai trễ, độ ưu tiên sự kiện khẩn cấp, SLA, retry, replay và lịch đối soát.
-- Cách giới hạn dữ liệu cá nhân, thời hạn lưu giữ và quyền truy cập nhật ký.
+- Valid `eventType` values and required fields; clear event-emission triggers.
+- Producer authentication and authorization mechanisms; transport protection and anti-spoofing.
+- Stability of source record IDs and non-reuse rules.
+- How the source provides versions/sequences and emits corrections or schedule cancellations.
+- Time notation (ISO 8601 with offset or UTC), timezone rules, and timestamp accuracy.
+- Latency tolerances, priority for emergency events, SLAs, retries, replays, and reconciliation schedules.
+- Personal data minimization, retention limits, and log access controls.
 
-**Không đưa bản ghi nhân sự đầy đủ vào mọi event nếu không cần.** IAM chỉ cần dữ liệu tối thiểu đủ để xác định danh tính, tác động và chính sách, hoặc tham chiếu tới bản ghi nguồn đã được xác thực.
+**Do not include full HR records in every event unnecessarily.** IAM needs only the minimal data required to identify the subject, impact, and policies, or a reference to an authenticated source record.
 
-## 6. Mô hình trạng thái danh tính và chuyển trạng thái
+## 6. Identity State Model and State Transitions
 
-Một sự kiện không phải bản thân trạng thái; nó có thể **kích hoạt một chuyển trạng thái** sau khi kiểm tra điều kiện.
+An event is not the state itself; it can **trigger a state transition** after checking conditions.
 
-Ví dụ giản lược cho một **quan hệ lao động**:
+Simplified example for an **employment relationship**:
 
 ~~~mermaid
 stateDiagram-v2
@@ -225,44 +225,44 @@ stateDiagram-v2
     Cancelled --> [*]
 ~~~
 
-Sơ đồ không áp dụng nguyên xi cho mọi tổ chức. Đặc biệt:
+This diagram does not fit every organization verbatim. Specifically:
 
-- Một người có thể có **nhiều quan hệ** (nhân viên, nhà thầu, đối tác) trong các thời kỳ khác nhau. Trạng thái của mỗi quan hệ cần được theo dõi độc lập.
-- Tuyển dụng lại có thể là **quan hệ mới** với ID nguồn hoặc hợp đồng mới. Không nên tự khôi phục toàn bộ entitlement của lần làm việc trước.
-- `securityHold` có thể là **trạng thái hạn chế truy cập độc lập** với trạng thái lao động, tránh làm mất ý nghĩa khi HRIS cập nhật.
-- `OnHold` có thể có nhiều nguyên nhân. Chính sách nghỉ phép, đình chỉ hoặc tạm ngừng truy cập có thể khác nhau theo tổ chức.
+- One person can hold **multiple relationships** (employee, contractor, partner) across different periods. Each relationship's state must be tracked independently.
+- A rehire may be a **new relationship** with a new source ID or contract. Do not automatically restore all entitlements from previous employment.
+- `securityHold` can be an **access restriction state independent** of employment status, preventing loss of meaning when HRIS updates.
+- `OnHold` can have many causes. Policies for leave of absence, suspension, or temporary access pause vary by organization.
 
-### Trạng thái nghiệp vụ và trạng thái thực thi
+### Business State vs. Execution State
 
-Sau event Leaver, quan hệ có thể là `ENDED`, trong khi việc thu hồi quyền ở hệ thống SaaS vẫn đang `PENDING` do API lỗi. Đó là hai sự thật cùng tồn tại:
+After a Leaver event, the relationship may be `ENDED`, while permission revocation in a SaaS system is still `PENDING` due to an API error. Those are two coexisting truths:
 
 ~~~text
 Relationship state  = ENDED
 Desired access      = DISABLED
 Provisioning status = RETRYING
-Target account      = ACTIVE   <- sai lệch cần khắc phục
+Target account      = ACTIVE   <- drift requiring remediation
 ~~~
 
-Không được chờ API hoàn tất mới đổi trạng thái quan hệ nghiệp vụ. Đồng thời không được đánh dấu yêu cầu thu hồi là hoàn tất khi quyền ở đích vẫn còn.
+Do not wait for the API to finish before updating the business relationship state. Likewise, do not mark the revocation request complete while permissions still exist at the target.
 
-## 7. Chuyển lifecycle event thành hành động JML
+## 7. Translating Lifecycle Events into JML Actions
 
-### 7.1. Joiner — chuẩn bị và kích hoạt đúng thời điểm
+### 7.1. Joiner — Preparing and Activating on Time
 
-Một event bắt đầu quan hệ có thể đi qua các bước:
+A relationship-start event may pass through these steps:
 
-1. Xác minh nguồn và khóa định danh; kiểm tra bản ghi chưa được xử lý/trùng người.
-2. Xác định thời điểm bắt đầu và các điều kiện bắt buộc (xác minh danh tính, phê duyệt, bảo mật).
-3. Tạo identity nội bộ và lập kế hoạch account thuộc phạm vi.
-4. Tính entitlement cơ sở từ RBAC/ABAC, tạo yêu cầu phê duyệt cho role nhạy cảm.
-5. Tạo hoặc chuẩn bị account theo chính sách; kích hoạt truy cập chỉ khi đủ điều kiện.
-6. Đọc lại trạng thái tài khoản, role và phiên đăng nhập ở đích; ghi audit.
+1. Verify source and identifier key; check that the record is not already processed/duplicated.
+2. Determine the start time and mandatory prerequisites (identity verification, approvals, security checks).
+3. Create internal identity and plan accounts in scope.
+4. Calculate baseline entitlements from RBAC/ABAC and generate approval requests for sensitive roles.
+5. Create or prepare accounts per policy; activate access only when eligible.
+6. Read back account status, roles, and login sessions at targets; record audit.
 
-Một lời mời nhận việc hoặc bản ghi HRIS được nhập sớm **không tự động cấp quyền**. Account có thể được chuẩn bị trước, nhưng chính sách cần phân biệt `PREPARED` và `ACTIVE`.
+An offer letter or an early HRIS record **does not automatically grant access**. Accounts may be pre-staged, but policy must distinguish `PREPARED` from `ACTIVE`.
 
-### 7.2. Mover — đánh giá lại quyền, không chỉ thêm nhóm
+### 7.2. Mover — Re-evaluating Permissions, Not Just Adding Groups
 
-Khi event thay đổi phòng ban, dự án, manager, vai trò công việc hoặc tenant có hiệu lực, IAM phải tính lại **trạng thái quyền mong muốn** theo các chính sách đã duyệt:
+When an event changing department, project, manager, job role, or tenant takes effect, IAM must recalculate **desired permission state** per approved policies:
 
 ~~~text
 desired = evaluateCurrentPolicies(identity, newAuthoritativeFacts)
@@ -276,75 +276,75 @@ executeRiskAwareChangePlan(toRevoke, toGrant)
 readBackTargetStatesAndRecordEvidence()
 ~~~
 
-Đây là giả mã định hướng. Trong thực tế cần giữ **nguồn gốc của từng entitlement**: nếu quyền được cấp đồng thời từ hai role hợp lệ, không được gỡ chỉ vì một role kết thúc. Các quyền trực tiếp ngoài role catalog cần được phát hiện và rà soát riêng.
+This is directional pseudocode. In practice, retain the **provenance of each entitlement**: if a permission is granted simultaneously by two valid roles, do not remove it just because one role ends. Direct permissions outside the role catalog must be detected and reviewed separately.
 
-Ví dụ chuyển từ người phê duyệt chi sang người thực hiện thanh toán, nếu **Separation of Duties (SoD)** cấm giữ hai quyền, phải chặn xung đột trong khoảng chuyển tiếp. Có thể cần thu hồi và xác minh quyền duyệt cũ trước khi kích hoạt quyền thanh toán mới.
+For example, moving from expense approver to payment executor: if **Separation of Duties (SoD)** forbids holding both permissions, the conflict must be blocked during transition. Revoking and verifying removal of the old approval right may be required before activating the new payment right.
 
-### 7.3. Leaver — thu hồi quyền có xác nhận
+### 7.3. Leaver — Verified Revocation
 
-Event Leaver có thẩm quyền phải dẫn tới kế hoạch thu hồi trên **mọi account thuộc scope**:
+An authoritative Leaver event must produce a revocation plan across **every account in scope**:
 
-- Chặn đăng nhập ở IdP và ngắt phiên/token khi nền tảng hỗ trợ.
-- Thu hồi assignment, group và entitlement qua SCIM/API, PAM hoặc quy trình có bằng chứng.
-- Kiểm tra tài khoản cục bộ, quyền cấp trực tiếp và credential gắn với cá nhân.
-- Đối soát bằng dữ liệu đọc lại từ từng hệ thống đích.
-- Ghi nhận và chuyển xử lý lỗi hoặc đối tượng chưa thể thu hồi.
+- Block sign-in at the IdP and terminate sessions/tokens where supported by platforms.
+- Revoke assignments, groups, and entitlements via SCIM/API, PAM, or evidenced workflows.
+- Inspect local accounts, directly granted permissions, and personally bound credentials.
+- Reconcile using readback data from each target system.
+- Record and escalate errors or items that cannot yet be revoked.
 
-**SSO** kiểm soát đường đăng nhập liên kết, **SCIM** hỗ trợ thao tác tài khoản, còn **RBAC/ABAC** xác định quyền nên có; không cơ chế nào riêng lẻ chứng minh toàn bộ quyền đã được thu hồi. Một tài khoản SaaS bị vô hiệu hóa nhưng token riêng hoặc khóa API chưa hết hiệu lực vẫn có thể là vấn đề cần xử lý.
+**SSO** controls federated login paths, **SCIM** assists with account operations, and **RBAC/ABAC** defines expected permissions; no single mechanism alone proves all permissions are revoked. A disabled SaaS account with an unexpired personal token or API key can still remain an exposure to resolve.
 
-### 7.4. Hạn chế bảo mật khẩn cấp
+### 7.4. Emergency Security Restrictions
 
-`SECURITY_HOLD_PLACED` có thể đòi hỏi chặn truy cập **ngay khi xác nhận** và ưu tiên cao hơn các event thay đổi phòng ban thông thường. Chỉ nguồn có thẩm quyền bảo mật mới được phát `SECURITY_HOLD_RELEASED`. Một event HRIS `ACTIVE` đến sau không được tự gỡ trạng thái khóa.
+`SECURITY_HOLD_PLACED` may require blocking access **immediately upon confirmation** and taking precedence over standard department-change events. Only an authorized security source may emit `SECURITY_HOLD_RELEASED`. A subsequent HRIS `ACTIVE` event must not automatically lift the lock.
 
-Đồng thời phải tránh coi event khóa bảo mật là nghỉ việc: có thể cần giữ quan hệ nhân sự và account phục vụ điều tra/khôi phục, chỉ hạn chế truy cập cho đến khi được phép.
+At the same time, avoid treating a security hold as termination: HR relationships and accounts may need to be preserved for investigation/recovery, merely restricting access until authorized.
 
-## 8. Event-driven architecture và đường đối soát
+## 8. Event-Driven Architecture and Reconciliation Path
 
 ~~~mermaid
 flowchart TD
-    SRC["HRIS / VMS / Service Catalog / Security"] --> VAL["Tiếp nhận event<br/>xác thực + schema + version"]
-    VAL --> LOG["Inbox / event ledger<br/>dedupe + nguồn gốc"]
-    LOG --> STATE["Kiểm tra trạng thái hiện hành<br/>và thời điểm hiệu lực"]
+    SRC["HRIS / VMS / Service Catalog / Security"] --> VAL["Event ingestion<br/>auth + schema + version"]
+    VAL --> LOG["Inbox / event ledger<br/>dedupe + provenance"]
+    LOG --> STATE["Check current state<br/>and effective time"]
     STATE --> POLICY["JML policy<br/>RBAC / ABAC / SoD"]
     POLICY --> PLAN["Action plan + transactional outbox"]
     PLAN --> IDP["IdP / SSO<br/>account, session"]
     PLAN --> APP["SCIM / API / PAM / ticket<br/>entitlement, credential"]
-    IDP --> VERIFY["Đọc lại trạng thái ở đích"]
+    IDP --> VERIFY["Read back state at targets"]
     APP --> VERIFY
     VERIFY --> AUDIT["Audit / evidence / alert"]
-    VERIFY --> RECON{"Drift còn tồn tại?"}
-    RECON -- "Có" --> PLAN
-    RECON -- "Không" --> DONE["Đánh dấu action confirmed"]
+    VERIFY --> RECON{"Drift still exists?"}
+    RECON -- "Yes" --> PLAN
+    RECON -- "No" --> DONE["Mark action confirmed"]
     LOG --> RECON
 ~~~
 
-Luồng minh họa tách:
+The illustrative flow separates:
 
-1. **Input event:** dữ kiện nghiệp vụ từ nguồn có thẩm quyền.
-2. **Decision:** đánh giá lại trạng thái danh tính và chính sách.
-3. **Command:** phát yêu cầu thay đổi tài khoản/quyền.
-4. **Confirmation:** kiểm tra hệ thống đích và hoàn tất hay báo lỗi.
-5. **Reconciliation:** kiểm tra lại định kỳ khi có khả năng event hoặc phản hồi bị mất.
+1. **Input event:** business facts from authoritative sources.
+2. **Decision:** re-evaluate identity state and policies.
+3. **Command:** emit account/permission change requests.
+4. **Confirmation:** check target systems and complete or flag errors.
+5. **Reconciliation:** re-check periodically in case events or responses were lost.
 
-Event-driven giúp giảm độ trễ JML; **đối soát toàn lượng định kỳ** vẫn cần để phát hiện event bị bỏ sót, tài khoản tạo ngoài luồng hoặc entitlement drift. Không nên giả định hạ tầng message đảm bảo xử lý **exactly once** từ đầu đến cuối khi nhiều hệ thống đích và API cùng tham gia.
+Event-driven processing reduces JML latency; **periodic full reconciliation** remains necessary to detect missed events, out-of-band accounts, or entitlement drift. Never assume messaging infrastructure guarantees **exactly-once** end-to-end processing when multiple target systems and APIs are involved.
 
-## 9. Xử lý sự kiện trùng, mất, đến trễ hoặc sai thứ tự
+## 9. Handling Duplicate, Lost, Late, or Out-of-Order Events
 
-Một thiết kế lifecycle event tốt phải coi những trường hợp này là bình thường trong hệ thống phân tán.
+A sound lifecycle event design treats these cases as normal in distributed systems.
 
-| Sự cố | Nguy cơ | Biện pháp |
+| Incident | Risk | Mitigation |
 |---|---|---|
-| **Event gửi lặp** | Tạo trùng account, gửi nhiều yêu cầu hoặc ghi log sai. | Dedupe theo `(sourceSystem, eventId)`; lệnh idempotent theo action ID. |
-| **Event cũ đến sau event mới** | Khôi phục phòng ban hoặc trạng thái cũ. | So sánh version/sequence theo đúng source record; từ chối áp bản lạc hậu. |
-| **Event bị mất** | IAM giữ quyền dù HRIS/VMS đã chấm dứt quan hệ. | Snapshot/reconciliation định kỳ, phát hiện version gap, cơ chế replay. |
-| **Event từ nguồn không hợp lệ** | Giả mạo thông tin hoặc cấp/thu hồi sai quyền. | Xác thực nguồn, ủy quyền loại event và schema validation. |
-| **Event thiếu trường bắt buộc** | Không liên kết được danh tính hoặc quyết định sai. | Đưa vào hàng lỗi có cảnh báo và owner, không âm thầm chấp nhận. |
-| **Nguồn không có version** | Không xác định thứ tự cập nhật chính xác. | Thỏa thuận cơ chế thay thế như snapshot sequence hoặc tra cứu trạng thái hiện hành có kiểm chứng. |
-| **API đích thành công nhưng phản hồi thất lạc** | Gửi lại thành nhiều hành động ngoài ý muốn. | Idempotency key, kiểm tra trạng thái đích trước/sau retry. |
-| **Event có hiệu lực tương lai bị thay đổi** | Thực thi một kế hoạch cũ vào ngày sai. | Schedule có version, hủy/thay kế hoạch và xác minh lại khi đến hạn. |
-| **Hai nguồn gửi giá trị xung đột** | Nguồn phụ ghi đè dữ liệu có thẩm quyền. | Ma trận authority theo thuộc tính, cảnh báo và đối soát; không “last write wins” tùy ý. |
+| **Duplicate event** | Duplicate accounts created, multiple requests sent, or corrupted logs. | Dedupe by `(sourceSystem, eventId)`; idempotent commands by action ID. |
+| **Older event arrives after newer event** | Restores old department or old status. | Compare version/sequence per source record; reject stale updates. |
+| **Lost event** | IAM retains access even though HRIS/VMS terminated the relationship. | Periodic snapshots/reconciliation, version-gap detection, replay mechanisms. |
+| **Event from invalid source** | Spoofed data or wrongful permission grants/revocations. | Source authentication, event-type authorization, and schema validation. |
+| **Event missing required fields** | Cannot correlate identity or makes wrong decisions. | Route to error queue with alerts and owners; never silently accept. |
+| **Source lacks versioning** | Cannot accurately determine update ordering. | Agree on alternatives such as snapshot sequences or verified live state lookups. |
+| **Target API succeeds but response lost** | Retries cause unintended repeated operations. | Idempotency keys; inspect target state before/after retries. |
+| **Future-effective event modified** | Executes an outdated plan on the wrong date. | Versioned schedules; cancel/replace plans and re-verify when due. |
+| **Two sources send conflicting values** | Secondary source overwrites authoritative data. | Attribute-level authority matrix, alerts, and reconciliation; no arbitrary "last write wins." |
 
-### Mẫu xử lý với inbox và outbox
+### Processing Pattern with Inbox and Outbox
 
 ~~~text
 onEvent(event):
@@ -364,7 +364,7 @@ onEvent(event):
 
         if event.version == record.acceptedVersion:
             resolveReplayOrVersionConflict(event, record)
-            # Không tự ghi đè nếu cùng version nhưng payload khác
+            # Do not overwrite blindly if same version has different payload
 
         proposed = validateLifecycleTransition(record, event)
         saveEventAndUpdateDesiredState(proposed)
@@ -372,91 +372,91 @@ onEvent(event):
         inbox.markAccepted(event)
     commit()
 
-    # Worker ngoài transaction gửi action, retry và readback riêng.
+    # Worker outside transaction dispatches actions, retries, and reads back separately.
     dispatchOutboxAndReconcile()
 ~~~
 
-Đoạn mã là **giả mã mô tả trách nhiệm**, không phải thư viện chạy trực tiếp. Với event có hiệu lực trong tương lai, `saveEventAndUpdateDesiredState` phải lưu lịch cùng version thay vì kích hoạt quyền ngay. Các lệnh outbox nên có action ID ổn định để retry không gây hiệu ứng ngoài ý muốn.
+This snippet is **pseudocode illustrating responsibilities**, not a runnable library. For future-effective events, `saveEventAndUpdateDesiredState` must store the schedule along with its version rather than activating access immediately. Outbox commands should carry stable action IDs so retries do not cause unintended side effects.
 
-**Transactional outbox** giúp tránh tình trạng database đã ghi trạng thái mới nhưng lệnh gửi connector bị mất. Ngược lại, lệnh gửi thành công rồi worker bị dừng cũng phải có cách đọc lại trạng thái và tránh áp thao tác gây hại nhiều lần.
+**Transactional outbox** avoids recording new state in the database while losing connector commands. Conversely, if a command succeeds and the worker crashes, there must be a way to read back state and avoid repeatedly applying destructive operations.
 
-### Dedupe và ordering không chỉ theo event timestamp
+### Dedupe and Ordering Not Based Solely on Event Timestamps
 
-Timestamp có thể bị lệch đồng hồ hoặc event đến muộn. Nếu nguồn có version tăng đơn điệu trên một record, version thường thích hợp hơn thời điểm nhận để xác định thứ tự thay đổi. Không nên giả định version của HRIS và VMS có thể so sánh trực tiếp; chúng thuộc hai namespace khác nhau. Khi hai nguồn đồng quản lý thuộc tính khác nhau, cần ma trận thẩm quyền thay vì chỉ so một số phiên bản toàn cục.
+Timestamps can suffer clock skew or delayed arrivals. If a source provides a monotonically increasing version per record, version is generally preferable to receipt time for determining change order. Do not assume HRIS and VMS versions are directly comparable; they belong to separate namespaces. When two sources co-manage different attributes, an authority matrix is required instead of comparing a single global version number.
 
-## 10. Lập lịch và thay đổi event có hiệu lực tương lai
+## 10. Scheduling and Modifying Future-Effective Events
 
-Sự kiện JML đặc biệt dễ mắc lỗi vì có thể được **công bố trước nhưng có hiệu lực sau**.
+JML events are especially prone to bugs because they can be **published early while taking effect later**.
 
-Giả sử:
+Suppose:
 
-| Thời điểm | Thông báo | Điều IAM nên làm |
+| Timestamp | Notification | What IAM Should Do |
 |---|---|---|
-| 01/06 09:00 | Nhận lịch nhân viên chuyển Finance → Engineering ngày 15/06 | Lưu kế hoạch, kiểm tra SoD và phê duyệt cần thiết. |
-| 10/06 16:00 | HRIS hoãn ngày chuyển sang 01/07 với version mới | Hủy/thay lịch cũ, giữ quyền hiện hành đúng chính sách. |
-| 15/06 00:00 | Bộ lập lịch cũ kích hoạt nhầm | Phải bị chặn vì kế hoạch đã bị thay thế. |
-| 01/07 00:00 | Đến thời điểm hiệu lực mới | Kiểm tra version, trạng thái mới nhất, rồi áp chênh lệch quyền. |
+| 01/06 09:00 | Receives schedule for employee moving Finance → Engineering on 15/06 | Save plan, check SoD and required approvals. |
+| 10/06 16:00 | HRIS postpones transfer to 01/07 with new version | Cancel/replace old schedule; keep current permissions per policy. |
+| 15/06 00:00 | Old scheduler triggers by mistake | Must be blocked because the plan was superseded. |
+| 01/07 00:00 | New effective time arrives | Verify version and latest status, then apply permission diff. |
 
-Để thực hiện an toàn:
+To execute safely:
 
-1. Lưu **source record + version + effectiveAt + trạng thái lịch**.
-2. Event sửa ngày phải có cơ chế xác định kế hoạch bị thay thế.
-3. Trước khi chạy lịch, truy vấn trạng thái/phiên bản hiện hành hoặc bằng chứng nguồn đủ mới.
-4. Thao tác thu hồi/cấp quyền phải có thứ tự phù hợp với rủi ro và SoD.
-5. Mọi kết quả phải được ghi vào audit cùng phiên bản sự kiện gây ra hành động.
+1. Store **source record + version + effectiveAt + schedule status**.
+2. Date-revision events must provide a mechanism to identify superseded plans.
+3. Before running a scheduled job, query current state/version or sufficiently fresh source evidence.
+4. Revocation/grant actions must follow an order safe for risk and SoD.
+5. Every result must be logged in audit alongside the event version that triggered the action.
 
-### Múi giờ và ranh giới thời gian
+### Timezones and Time Boundaries
 
-Nếu HRIS chỉ cho ngày `2026-09-30`, hệ thống phải biết ngày đó có nghĩa **được truy cập hết ngày 30/09** hay **không còn truy cập từ đầu ngày 30/09**. Chuyển ngày thành một instant không mơ hồ (kèm timezone của quan hệ/cơ sở làm việc và quy tắc DST nếu áp dụng) trước khi lập lịch.
+If HRIS provides only a date `2026-09-30`, the system must know whether that date means **access permitted until the end of 30/09** or **no access starting at the beginning of 30/09**. Convert dates into an unambiguous instant (including the relationship/workplace timezone and DST rules where applicable) before scheduling.
 
-Một mẫu hợp đồng tốt cho thời điểm hết hạn là trường `endExclusiveAt`: khi `now >= endExclusiveAt` thì quan hệ không còn hiệu lực. Giá trị có offset UTC cụ thể giúp tránh chạy sai khi các hệ thống nằm ở nhiều múi giờ.
+A strong contract pattern for expirations is an `endExclusiveAt` field: when `now >= endExclusiveAt`, the relationship is no longer valid. Explicit UTC-offset values prevent misfires when systems span multiple timezones.
 
-## 11. Sự kiện JML và IdP, SSO, SCIM, RBAC/ABAC
+## 11. JML Events and IdP, SSO, SCIM, RBAC/ABAC
 
-Lifecycle event là **nguồn kích hoạt quyết định**, không phải bản thân cơ chế truy cập:
+Lifecycle events are **decision triggers**, not the access mechanism itself:
 
-| Thành phần | Nhận thông tin từ event như thế nào? | Kiểm soát cần có |
+| Component | How It Receives Information from Events | Required Controls |
 |---|---|---|
-| **Identity registry / IGA** | Chuẩn hóa khóa nguồn, lưu trạng thái, quyết định policy và quyền mong muốn. | Correlation, ownership, trạng thái vòng đời, audit. |
-| **IdP** | Nhận lệnh tạo/khóa account, cập nhật group, ngắt phiên hoặc yêu cầu MFA. | Không nhận event HRIS `ACTIVE` làm lý do tự gỡ security hold. |
-| **SSO** | Tài khoản và claim đã thay đổi ảnh hưởng phiên/đăng nhập liên kết. | Token cũ hoặc local login có thể tồn tại; cần kiểm tra vòng đời phiên. |
-| **SCIM / provisioning API** | Nhận lệnh tạo/sửa/vô hiệu hóa user hoặc group tại SaaS. | Retry, readback, trạng thái thực tế, idempotency. |
-| **RBAC** | Tính lại role theo nhóm nhiệm vụ và thuộc tính đã xác nhận. | Quy tắc gán role, phê duyệt, thu hồi role cũ và SoD. |
-| **ABAC** | Thay đổi thuộc tính có thể làm đổi quyết định truy cập ngay tại API. | Độ mới nguồn, cache/claim, PEP phải thực thi giới hạn tài nguyên. |
-| **PAM / cloud IAM** | Thu hồi hoặc thay thời hạn nâng quyền đặc biệt khi event có hiệu lực. | Kiểm tra quyền trực tiếp, session, JIT và audit. |
-| **Audit / SIEM** | Nhận event, lệnh, kết quả và sai lệch. | Correlation ID, bằng chứng và bảo vệ dữ liệu nhạy cảm. |
+| **Identity registry / IGA** | Normalizes source keys, stores state, evaluates policies and desired access. | Correlation, ownership, lifecycle state, audit. |
+| **IdP** | Receives commands to create/lock accounts, update groups, terminate sessions, or require MFA. | Do not treat HRIS `ACTIVE` events as grounds to auto-clear security holds. |
+| **SSO** | Changed accounts and claims affect sessions/federated sign-ins. | Old tokens or local logins may persist; session lifecycles must be checked. |
+| **SCIM / provisioning API** | Receives commands to create/modify/disable users or groups in SaaS. | Retries, readback, actual state, idempotency. |
+| **RBAC** | Recalculates roles by duty group and confirmed attributes. | Role assignment rules, approvals, revoking old roles, and SoD. |
+| **ABAC** | Attribute changes can immediately alter access decisions at APIs. | Source freshness, caches/claims; PEP must enforce resource limits. |
+| **PAM / cloud IAM** | Revokes or adjusts expiration of special elevations when events take effect. | Check direct permissions, sessions, JIT, and audit. |
+| **Audit / SIEM** | Receives events, commands, outcomes, and drift. | Correlation IDs, evidence, and sensitive-data protection. |
 
-Ví dụ một sự kiện `ORGANIZATIONAL_ASSIGNMENT_CHANGED` đổi `departmentId` từ Finance sang Engineering. RBAC có thể gỡ role `FINANCE_ANALYST`, ABAC có thể chặn truy cập dữ liệu tài chính theo thuộc tính mới, IdP cập nhật claim/group và ứng dụng SaaS nhận lệnh SCIM. Nếu API vẫn giữ role cũ do lỗi, **runtime ABAC và lớp đối soát** phải giúp giảm rủi ro quyền tồn dư.
+For example, an `ORGANIZATIONAL_ASSIGNMENT_CHANGED` event switches `departmentId` from Finance to Engineering. RBAC may remove `FINANCE_ANALYST`, ABAC may block financial data reads per new attributes, the IdP updates claims/groups, and SaaS apps receive SCIM commands. If an API still retains the old role due to an error, **runtime ABAC and the reconciliation layer** help mitigate residual access risk.
 
-## 12. Sự kiện nhạy cảm, quyền thu hồi khẩn cấp và tình huống xung đột
+## 12. Sensitive Events, Emergency Revocations, and Conflict Scenarios
 
-### Tình huống A — Nguồn nhân sự vẫn ACTIVE, SOC đã khóa truy cập
+### Scenario A — HR Source Is Still ACTIVE, SOC Locked Access
 
-SOC phát `SECURITY_HOLD_PLACED` vì nghi ngờ account bị chiếm đoạt. Sau đó HRIS gửi sự kiện cập nhật phòng ban với trạng thái nhân viên `ACTIVE`.
+SOC emits `SECURITY_HOLD_PLACED` due to suspected account compromise. Later, HRIS sends a department update event with employee status `ACTIVE`.
 
-**Cách xử lý:** IAM chấp nhận thay đổi phòng ban thuộc thẩm quyền HRIS nhưng giữ khóa truy cập thuộc thẩm quyền bảo mật. Chỉ `SECURITY_HOLD_RELEASED` hợp lệ từ quy trình SOC mới được gỡ khóa. Event thay đổi nhân sự không tự quyết định rằng thiết bị/tài khoản đã an toàn.
+**Handling:** IAM accepts the department change under HRIS authority while preserving the access lock under security authority. Only a valid `SECURITY_HOLD_RELEASED` from the SOC workflow may lift the lock. HR update events do not independently determine that the device/account is safe.
 
-### Tình huống B — Nhà thầu được gia hạn sau khi lịch hết hạn đã tạo
+### Scenario B — Contractor Extended After Expiration Schedule Was Created
 
-VMS phát `CONTRACT_END_CHANGED` với `endExclusiveAt` ngày 01/10. Sau đó hợp đồng được gia hạn đến 01/11 nhưng event mới tới chậm.
+VMS emits `CONTRACT_END_CHANGED` with `endExclusiveAt` on 01/10. Later, the contract is extended to 01/11, but the new event arrives at IAM late.
 
-**Cách xử lý:** lệnh thu hồi đã lên lịch phải ghi rõ version hợp đồng. Khi đến hạn, IAM kiểm tra version/trạng thái hiện hành và quyết định theo nguồn có thẩm quyền. Nếu thay đổi vẫn chưa xác minh được, không tự mặc định gia hạn; cần chính sách xử lý bất định dựa trên rủi ro, có cảnh báo và đường xử lý khẩn cấp được phê duyệt.
+**Handling:** scheduled revocation commands must record the contract version. When due, IAM checks current version/state and decides based on the authoritative source. If the change remains unverified, do not auto-extend by default; a risk-based uncertainty policy with alerts and approved emergency paths is needed.
 
-### Tình huống C — Nhân viên nghỉ việc, đồng thời đang là owner của service account
+### Scenario C — Departing Employee Who Owns a Service Account
 
-HRIS phát `EMPLOYMENT_TERMINATED`. Tài khoản người dùng và quyền cá nhân cần thu hồi; catalog dịch vụ vẫn cho thấy robot đồng bộ dữ liệu đang được sử dụng.
+HRIS emits `EMPLOYMENT_TERMINATED`. The user's personal account and rights must be revoked; the service catalog still shows the data-sync robot in use.
 
-**Cách xử lý:** tạo hành động **chuyển giao owner/credential review** cho dịch vụ, xử lý credential gắn với nhân viên theo chính sách. Không tự suy ra `WORKLOAD_RETIRED` từ sự kiện Leaver của cá nhân. Việc xóa robot phụ thuộc nguồn vòng đời dịch vụ và đánh giá vận hành.
+**Handling:** create an **owner transfer / credential review** action for the service and handle employee-bound credentials per policy. Do not infer `WORKLOAD_RETIRED` from an individual's Leaver event. Deleting the robot depends on the service lifecycle source and operational assessment.
 
-### Tình huống D — Event Leaver đã ghi nhận, connector SaaS lỗi
+### Scenario D — Leaver Event Recorded, SaaS Connector Fails
 
-IAM chặn đăng nhập ở IdP nhưng SaaS không trả xác nhận vô hiệu hóa, trong khi user local vẫn hiện `ACTIVE`.
+IAM blocks login at the IdP, but SaaS fails to return disable confirmation while the local user still shows `ACTIVE`.
 
-**Cách xử lý:** trạng thái nghiệp vụ đã kết thúc; lệnh thu hồi SaaS phải ở `FAILED` hoặc `RETRYING`, được retry có kiểm soát và đưa vào xử lý rủi ro. Không báo hoàn tất Leaver chỉ vì hàng đợi đã phát lệnh. Cần bằng chứng đọc lại tại SaaS hoặc biện pháp cô lập thay thế được phê duyệt.
+**Handling:** the business state has ended; the SaaS revocation command must stay in `FAILED` or `RETRYING`, undergo controlled retries, and enter risk remediation. Do not report Leaver complete merely because the queue dispatched the command. Target readback evidence or an approved compensating isolation measure is required.
 
-## 13. Kết quả thực thi: mô hình theo dõi action và reconciliation
+## 13. Execution Results: Action Tracking and Reconciliation Model
 
-Một lifecycle event có thể sinh nhiều hành động song song hoặc tuần tự. Cần có **mã riêng cho từng action** và trạng thái xác minh:
+One lifecycle event can spawn many parallel or sequential actions. Each **action needs its own ID** and verification state:
 
 ~~~text
 Lifecycle event:
@@ -474,152 +474,152 @@ Overall:
   ACCESS_REVOCATION = INCOMPLETE
 ~~~
 
-Hành động có thể có vòng đời: `PLANNED` → `DISPATCHED` → `IN_PROGRESS` → `CONFIRMED`, hoặc đi qua `FAILED` / `RETRYING` / `EXCEPTION`. Trạng thái `CONFIRMED` nên đi kèm **bằng chứng đích**: native account ID, trạng thái quyền đọc lại, timestamp, nguồn xác nhận hoặc chứng cứ thao tác thủ công có người chịu trách nhiệm.
+Actions can follow a lifecycle: `PLANNED` → `DISPATCHED` → `IN_PROGRESS` → `CONFIRMED`, or route through `FAILED` / `RETRYING` / `EXCEPTION`. The `CONFIRMED` state should carry **target evidence**: native account ID, readback permission status, timestamp, confirmation source, or accountable manual action proof.
 
-### Ghi nhận trạng thái mong muốn và trạng thái thực tế
+### Recording Desired State vs. Actual State
 
-| Khía cạnh | Ví dụ sau Leaver |
+| Aspect | Example After Leaver |
 |---|---|
-| **Nguồn nghiệp vụ** | HRIS xác nhận kết thúc quan hệ lúc 18:00 ngày 30/09. |
-| **Desired state** | IdP và account SaaS không còn quyền; các role cloud đã thu hồi. |
-| **Observed state** | IdP disabled; SaaS B vẫn active; role cloud đã gỡ. |
-| **Drift** | SaaS B active trái với desired state. |
-| **Hành động khắc phục** | Retry, ticket có owner/SLA, chặn kênh bổ sung nếu khả dụng, theo dõi đến khi xác nhận. |
+| **Business source** | HRIS confirms relationship end at 18:00 on 30/09. |
+| **Desired state** | IdP and SaaS accounts hold no access; cloud roles revoked. |
+| **Observed state** | IdP disabled; SaaS B still active; cloud roles removed. |
+| **Drift** | SaaS B active contradicts desired state. |
+| **Remediation** | Retry, ticket with owner/SLA, block auxiliary channels if available, track until confirmed. |
 
-**Kết thúc việc gửi lệnh** và **hoàn tất hành động tại đích** là hai dấu mốc khác nhau. Việc lưu cả hai cho phép báo cáo chính xác thời gian tồn dư quyền.
+**Command dispatch completion** and **target action completion** are two distinct milestones. Recording both allows accurate reporting of residual access duration.
 
-## 14. Kiểm thử hợp đồng và luồng event
+## 14. Testing Event Contracts and Flows
 
-Mỗi event type cần kiểm thử cả **ngữ nghĩa nghiệp vụ** và **xử lý kỹ thuật**:
+Every event type must be tested for both **business semantics** and **technical handling**:
 
-| Ca kiểm thử | Dữ kiện | Kết quả kỳ vọng |
+| Test Case | Facts | Expected Outcome |
 |---|---|---|
-| Joiner có hiệu lực tương lai | HRIS báo bắt đầu ngày 15/06, hiện tại 01/06 | Lên kế hoạch đúng mốc; chưa bật truy cập sớm ngoài chính sách. |
-| Mover bình thường | Department Finance → Engineering | Gỡ role cũ, cấp role mới có phê duyệt và đối soát. |
-| Mover có SoD | Quyền thanh toán mới xung đột với quyền phê duyệt cũ | Không có khoảng thời gian giữ cả hai quyền trái policy. |
-| Event lặp | Hai bản sao cùng `eventId` | Chỉ một bản được ghi nhận là có hiệu lực; không tạo account trùng. |
-| Event sai thứ tự | Version 18 đến trước version 17 | Version cũ không ghi đè trạng thái mới. |
-| Cùng version, payload khác | Hai event nguồn không nhất quán | Ghi lỗi và chuyển owner xử lý, không tự chọn ngẫu nhiên. |
-| Hủy lịch tương lai | Joiner/Mover/Leaver đã lập lịch được thay thế | Tác vụ lịch cũ không còn hiệu lực, bản mới được ghi nhận. |
-| Thiếu khóa nguồn | Event không có `source.recordId` | Từ chối hoặc đưa vào hàng lỗi; không tự đoán danh tính. |
-| Nhà thầu hết hạn | `now >= endExclusiveAt` | Thu hồi tài khoản và quyền đúng thời điểm. |
-| Security hold | SOC khóa, HRIS vẫn ACTIVE | Truy cập tiếp tục bị chặn cho đến khi SOC gỡ khóa hợp lệ. |
-| Workload owner nghỉ | HRIS phát Leaver | Kiểm tra/chuyển owner dịch vụ; không tự xóa workload còn hoạt động. |
-| Connector trả lỗi | SCIM disable thất bại | Action chưa confirmed; cảnh báo, retry và đối soát. |
-| Ghi lệnh thành công, mất phản hồi | API đã đổi nhưng worker bị dừng | Retry an toàn và đọc lại đích; không thao tác gây hại lặp vô hạn. |
-| Token còn hạn | Role thu hồi nhưng token cũ vẫn có claim | Hệ thống nhạy cảm không cho phép dựa trên quyền đã hết hiệu lực. |
-| Source mất kết nối | Không nhận được feed HRIS | Cảnh báo freshness; không coi mất feed là tất cả nhân viên đã nghỉ. |
+| Future-effective Joiner | HRIS reports start on 15/06; today is 01/06 | Scheduled accurately; access not enabled early outside policy. |
+| Standard Mover | Department Finance → Engineering | Old roles removed, new roles granted with approval and reconciled. |
+| Mover with SoD | New payment right conflicts with old approval right | No overlap window holding both conflicting rights contrary to policy. |
+| Duplicate event | Two copies with same `eventId` | Only one takes effect; no duplicate account created. |
+| Out-of-order event | Version 18 arrives before version 17 | Older version does not overwrite newer state. |
+| Same version, different payload | Two inconsistent source events | Log error and escalate to owner; never pick randomly. |
+| Future schedule cancelled | Scheduled Joiner/Mover/Leaver is superseded | Old scheduled task invalidated; new plan recorded. |
+| Missing source key | Event lacks `source.recordId` | Reject or route to error queue; never guess identity. |
+| Contractor expired | `now >= endExclusiveAt` | Account and permissions revoked on time. |
+| Security hold | SOC locks while HRIS remains ACTIVE | Access remains blocked until SOC validly lifts lock. |
+| Workload owner leaves | HRIS emits Leaver | Review/transfer service owner; do not auto-delete active workload. |
+| Connector error | SCIM disable fails | Action unconfirmed; alert, retry, and reconcile. |
+| Command succeeded, response lost | API mutated but worker crashed | Safe retry and target readback; no infinite destructive loops. |
+| Unexpired token | Role revoked, yet old token still has claims | Sensitive systems do not permit based on expired authority. |
+| Source disconnected | HRIS feed missing | Freshness alert; do not treat feed loss as everyone terminating. |
 
-**Không chỉ kiểm thử handler** nhận event. Kiểm thử end-to-end phải chứng minh account ở ứng dụng đã thay đổi, API từ chối quyền không còn hợp lệ và lệnh thu hồi có bằng chứng xác nhận. Với ca không thể tự động hóa, cần kiểm tra cả SLA, owner và tính đầy đủ của chứng cứ thủ công.
+**Do not test only the event-receiving handler.** End-to-end tests must prove the application account changed, APIs reject invalidated rights, and revocation commands have confirmation evidence. For unautomated cases, also test SLAs, owners, and completeness of manual evidence.
 
-## 15. Vận hành, đo lường và kiểm toán lifecycle event
+## 15. Operating, Measuring, and Auditing Lifecycle Events
 
-Các chỉ số nên tách **luồng event** khỏi **kết quả truy cập**:
+Metrics should separate **event pipeline health** from **access outcomes**:
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| **Event delivery latency** | Khoảng từ `publishedAt` đến `receivedAt`. |
-| **Event processing latency** | Khoảng từ nhận event đến quyết định và lưu action plan. |
-| **Event backlog / dead-letter rate** | Sự kiện đang chờ, không hợp lệ hoặc không xử lý được. |
-| **Duplicate/stale event rate** | Tỷ lệ bản sao hoặc version lạc hậu, cho biết chất lượng nguồn/luồng. |
-| **Scheduled event accuracy** | Tỷ lệ hành động xảy ra đúng thời điểm có hiệu lực đã được phê duyệt. |
-| **Joiner provisioning completion** | Tài khoản và role cần thiết đã được xác minh, không chỉ đã gửi lệnh. |
-| **Mover entitlement drift** | Quyền cũ còn lại hoặc quyền mới cấp sai sau thay đổi vai trò. |
-| **Leaver deprovision latency** | Thời gian từ thời điểm Leaver hiệu lực đến khi các quyền bắt buộc tại đích được xác minh thu hồi; theo dõi cả trường hợp quá SLA. |
-| **Orphan account count** | Account không thể liên kết với identity/service owner hợp lệ. |
-| **Action confirmation rate** | Phần trăm hành động provisioning/thu hồi có bằng chứng đích và không còn drift. |
+| **Event delivery latency** | Interval from `publishedAt` to `receivedAt`. |
+| **Event processing latency** | Interval from event receipt to decision and saving action plan. |
+| **Event backlog / dead-letter rate** | Events waiting, invalid, or unprocessable. |
+| **Duplicate/stale event rate** | Ratio of duplicates or stale versions, indicating source/stream quality. |
+| **Scheduled event accuracy** | Percentage of actions executing at the approved effective time. |
+| **Joiner provisioning completion** | Required accounts and roles verified, not merely dispatched. |
+| **Mover entitlement drift** | Old permissions remaining or wrong new permissions granted after role change. |
+| **Leaver deprovision latency** | Time from effective Leaver timestamp until required target permissions are verified revoked; track SLA breaches too. |
+| **Orphan account count** | Accounts uncorrelatable to a valid identity/service owner. |
+| **Action confirmation rate** | Percentage of provisioning/revocation actions with target evidence and zero drift. |
 
-Ví dụ, một Leaver có `effectiveAt=18:00`, IAM nhận lúc `18:01`, gửi lệnh lúc `18:02`, nhưng SaaS chỉ xác nhận đã thu hồi quyền lúc `18:20`. Độ trễ **nhận event** là 1 phút, còn độ trễ **thu hồi thực tế** là 20 phút. Khi đánh giá mức độ an toàn, không được lấy độ trễ gửi lệnh thay cho độ trễ quyền thực tế còn tồn tại.
+For example, a Leaver has `effectiveAt=18:00`, IAM receives at `18:01`, sends command at `18:02`, but SaaS confirms revocation only at `18:20`. **Event receipt lag** is 1 minute, whereas **actual revocation lag** is 20 minutes. When assessing security posture, never substitute command-dispatch lag for how long actual permissions persisted.
 
-### Bằng chứng cần lưu
+### Required Evidence to Retain
 
-Để kiểm toán một lifecycle event, cần truy ra:
+To audit a lifecycle event, it must be possible to trace:
 
-1. Nguồn phát, khóa định danh, event ID, type, version và các thời điểm liên quan.
-2. Quy tắc JML/role/policy nào đã được áp dụng và phiên bản của chúng.
-3. Account, hệ thống đích và entitlement nào nằm trong phạm vi tác động.
-4. Lệnh nào được gửi, có retry/ngoại lệ không và ai chấp thuận ngoại lệ.
-5. Trạng thái đọc lại từ đích, thời điểm xác nhận và kết quả đối soát.
-6. Người hoặc đội nào sở hữu ticket, cảnh báo hoặc việc thu hồi chưa hoàn tất.
+1. Source issuer, identifier key, event ID, type, version, and associated timestamps.
+2. Which JML/role/policy rules were applied and their versions.
+3. Which accounts, target systems, and entitlements were in impact scope.
+4. Which commands were sent, whether retries/exceptions occurred, and who approved exceptions.
+5. State read back from targets, confirmation time, and reconciliation outcomes.
+6. Which person or team owns any tickets, alerts, or incomplete revocations.
 
-Nhật ký phải hạn chế PII và tránh chứa password, session token hay secret. Khi truyền hoặc lưu event, dùng cơ chế xác thực/ủy quyền nguồn, kiểm soát truy cập, bảo vệ tính toàn vẹn và chính sách lưu giữ phù hợp.
+Logs must minimize PII and avoid containing passwords, session tokens, or secrets. When transmitting or storing events, use source authentication/authorization, access controls, integrity protection, and appropriate retention policies.
 
-## 16. Quy trình xác định lifecycle event cho một chương trình IAM
+## 16. Process for Defining Lifecycle Events in an IAM Program
 
-Một nhóm triển khai có thể áp dụng quy trình sau:
+An implementation team can apply the following steps:
 
-1. **Liệt kê identity và account scope.** Ghi rõ nhân viên, nhà thầu, đối tác, tài khoản đặc quyền, service account, workload và hệ thống/tenant liên quan.
-2. **Xác định nguồn có thẩm quyền.** Với từng loại quan hệ, thống nhất hệ thống và owner được phép phát sinh trạng thái bắt đầu, thay đổi, kết thúc, khóa/khôi phục.
-3. **Lập event catalog.** Định nghĩa event name, ý nghĩa, điều kiện phát, payload, version, thời điểm có hiệu lực và trường hợp hủy/sửa.
-4. **Vẽ state transition.** Quy định trạng thái hợp lệ, đường chuyển, trường hợp không hợp lệ, event trùng, tuyển lại và quan hệ chồng lấp.
-5. **Ánh xạ policy và action plan.** Với mỗi event, chỉ rõ RBAC/ABAC, quyền nào cần cấp/thu hồi, phê duyệt/SoD và yêu cầu đối soát.
-6. **Thiết kế hợp đồng tích hợp.** Xác thực nguồn, schema, ordering, idempotency, retry, outbox/inbox, scheduler và reconciliation.
-7. **Diễn tập tình huống thực tế.** Joiner tương lai, Mover xung đột, Leaver khẩn cấp, nhà thầu gia hạn, owner dịch vụ nghỉ, connector lỗi.
-8. **Vận hành và cải tiến.** Theo dõi SLA, backlog, lỗi version, drift, quyền tồn dư, review owner và kiểm toán định kỳ.
+1. **List identities and account scope.** Document employees, contractors, partners, privileged accounts, service accounts, workloads, and related systems/tenants.
+2. **Determine authoritative sources.** For each relationship type, agree on the system and owner authorized to emit start, change, termination, and lock/restore states.
+3. **Build the event catalog.** Define event names, meanings, emission conditions, payloads, versions, effective timestamps, and cancellation/correction cases.
+4. **Draw state transitions.** Specify valid states, transitions, invalid cases, duplicate events, rehires, and overlapping relationships.
+5. **Map policies and action plans.** For each event, specify RBAC/ABAC, permissions to grant/revoke, approvals/SoD, and reconciliation requirements.
+6. **Design integration contracts.** Source authentication, schemas, ordering, idempotency, retries, outbox/inbox, scheduler, and reconciliation.
+7. **Rehearse realistic scenarios.** Future Joiner, conflicting Mover, emergency Leaver, extended contractor, departing service owner, connector failure.
+8. **Operate and improve.** Monitor SLAs, backlogs, version errors, drift, residual access, owner reviews, and periodic audits.
 
-### Mẫu bảng đặc tả event catalog
+### Sample Event Catalog Specification Table
 
-| Thuộc tính | Ví dụ cho `CONTRACT_TERMINATED` |
+| Attribute | Example for `CONTRACT_TERMINATED` |
 |---|---|
-| **Business meaning** | Hợp đồng nhà thầu chấm dứt và quyền theo hợp đồng không còn hiệu lực. |
-| **Authorized source** | VMS, thuộc owner quản lý hợp đồng. |
-| **Identity key** | `(VMS, contractId)` liên kết tới identity nội bộ. |
+| **Business meaning** | Contractor contract ends and contract-based access is no longer valid. |
+| **Authorized source** | VMS, under contract management owner. |
+| **Identity key** | `(VMS, contractId)` linked to internal identity. |
 | **Required payload** | `contractId`, `effectiveAt`, `sourceVersion`, `eventId`, `sponsorId`. |
-| **State transition** | `ACTIVE → TERMINATED` cho quan hệ hợp đồng. |
-| **Policy impact** | Dừng quyền theo hợp đồng; giữ quyền khác chỉ khi có quan hệ độc lập hợp lệ. |
-| **Target scope** | Account, role, session, credential được liên kết với hợp đồng. |
-| **Completion proof** | Quyền ở mọi đích cần thu hồi đã được xác minh; lỗi được theo dõi. |
-| **Exception handling** | Retry, alert, ticket và biện pháp hạn chế bổ sung theo mức rủi ro. |
+| **State transition** | `ACTIVE → TERMINATED` for the contract relationship. |
+| **Policy impact** | Stop contract-based permissions; keep other access only if a valid independent relationship exists. |
+| **Target scope** | Accounts, roles, sessions, and credentials linked to the contract. |
+| **Completion proof** | Permissions across all targets requiring revocation are verified; failures are tracked. |
+| **Exception handling** | Retries, alerts, tickets, and additional compensating controls per risk level. |
 
-## 17. Những sai lầm phổ biến
+## 17. Common Pitfalls
 
-- **Lấy thời điểm tạo hồ sơ làm thời điểm hiệu lực:** kích hoạt tài khoản trước ngày bắt đầu hoặc thu hồi sai ngày nghỉ việc.
-- **Không phân biệt event và command:** coi gửi `DisableAccount` là bằng chứng HRIS đã kết thúc quan hệ hoặc quyền đích đã bị vô hiệu hóa.
-- **Không có ID và version:** sự kiện trùng/sai thứ tự tạo account trùng hoặc phục hồi quyền cũ.
-- **Dùng “last write wins” với nhiều nguồn:** trạng thái phụ có thể ghi đè dữ liệu của nguồn có thẩm quyền.
-- **Không hỗ trợ thay lịch tương lai:** tác vụ Leaver hoặc Mover cũ vẫn chạy dù ngày hiệu lực đã đổi.
-- **Định nghĩa mọi thay đổi HRIS là Mover:** gây cấp lại/thu hồi quyền không cần thiết và khó kiểm toán.
-- **Chỉ cập nhật IdP:** bỏ qua account local, quyền trực tiếp ở cloud, token và ứng dụng không dùng SCIM.
-- **Không xem lại SoD khi Mover:** có thời điểm đồng thời giữ quyền mới và quyền cũ xung đột.
-- **Xóa service account vì owner nhân sự nghỉ:** có thể làm dừng workload hợp lệ và không giải quyết đầy đủ vấn đề chuyển owner.
-- **Đánh dấu Leaver hoàn tất khi action được gửi:** chưa xác minh quyền ở đích, không đo được quyền tồn dư.
-- **Thiếu reconciliation:** event bị mất hoặc quyền cấp ngoài luồng không được phát hiện.
-- **Không quản trị schema/version và PII:** thay đổi nguồn làm hỏng handler hoặc log tiết lộ dữ liệu nhạy cảm.
+- **Treating record creation time as effective time:** activating accounts before start date or revoking on the wrong termination date.
+- **Failing to distinguish events from commands:** treating sending `DisableAccount` as proof that HRIS ended the relationship or target rights are disabled.
+- **Lacking IDs and versions:** duplicate/out-of-order events create duplicate accounts or restore old permissions.
+- **Using "last write wins" across multiple sources:** secondary states overwrite data from authoritative sources.
+- **Not supporting future schedule edits:** old Leaver or Mover jobs still run even though effective dates changed.
+- **Defining every HRIS change as a Mover:** triggers unnecessary permission re-provisioning/revocation and complicates audits.
+- **Updating only the IdP:** skips local accounts, direct cloud permissions, tokens, and non-SCIM apps.
+- **Skipping SoD checks during Mover:** creates windows holding conflicting old and new permissions simultaneously.
+- **Deleting service accounts because the HR owner left:** can halt valid workloads without properly resolving ownership transfer.
+- **Marking Leaver complete when actions are sent:** fails to verify target rights and cannot measure residual access.
+- **Lacking reconciliation:** missed events or out-of-band grants go undetected.
+- **Neglecting schema/version and PII governance:** source changes break handlers or logs expose sensitive data.
 
-## 18. Bài tập thực hành: thiết kế event catalog cho IAM
+## 18. Practical Exercise: Designing an Event Catalog for IAM
 
-Một doanh nghiệp quản lý 500 nhân viên, 60 nhà thầu, ba ứng dụng SaaS, IdP dùng SSO, một hệ thống ERP có account local, cloud production và robot CI/CD. HRIS hỗ trợ event theo từng thay đổi, VMS phát sự kiện hợp đồng có ngày kết thúc, còn service catalog lưu owner của robot.
+An enterprise manages 500 employees, 60 contractors, three SaaS apps, an IdP using SSO, an ERP system with local accounts, production cloud, and CI/CD robots. HRIS supports per-change events, VMS emits contract events with end dates, and the service catalog stores robot owners.
 
-Trong cùng tháng có các trường hợp:
+Within the same month, these cases occur:
 
-1. Nhân viên A được tạo hồ sơ ngày 01/06, bắt đầu làm việc ngày 15/06.
-2. Nhân viên B được thông báo chuyển Finance → Engineering ngày 20/06, sau đó HRIS đổi sang 25/06.
-3. Nhà thầu C kết thúc hợp đồng ngày 30/06 và gia hạn trước hạn nhưng event mới đến IAM chậm.
-4. Quản trị viên D bị khóa bảo mật lúc 10:00 trong khi HRIS vẫn báo `ACTIVE`.
-5. Nhân viên E nghỉ việc và đang là owner của robot CI/CD vẫn chạy ở production.
-6. IdP đã vô hiệu hóa account của E nhưng ERP local còn `ACTIVE` do lỗi kết nối.
+1. Employee A's record is created on 01/06 and starts work on 15/06.
+2. Employee B is announced to move Finance → Engineering on 20/06, then HRIS changes it to 25/06.
+3. Contractor C's contract ends on 30/06 and is renewed beforehand, but the new event arrives at IAM late.
+4. Administrator D receives a security hold at 10:00 while HRIS still reports `ACTIVE`.
+5. Employee E terminates and is the owner of a CI/CD robot still running in production.
+6. The IdP disables E's account, yet local ERP remains `ACTIVE` due to a connection error.
 
-**Yêu cầu:**
+**Requirements:**
 
-- Lập event catalog tối thiểu sáu loại event với nguồn có thẩm quyền, khóa nguồn, `effectiveAt`, payload bắt buộc, hành động dự kiến và bằng chứng hoàn thành.
-- Vẽ state machine cho quan hệ nhân viên; chỉ ra `securityHold` độc lập với trạng thái lao động.
-- Viết JSON minh họa một event Mover có hiệu lực tương lai và một event sửa lịch với source version cao hơn.
-- Thiết kế dedupe và ordering: event trùng ID, version thấp hơn, version bằng nhau nhưng payload khác và event đến sai thứ tự.
-- Cho biết event nào dẫn tới gỡ role trong RBAC/ABAC, chặn phiên SSO, gửi lệnh SCIM, xử lý tài khoản ERP local và chuyển owner robot.
-- Nêu điều kiện kết luận Leaver hoàn tất khi một ứng dụng đích đang lỗi.
-- Đề xuất ít nhất năm ca kiểm thử và ba chỉ số đo thời gian xử lý, trễ thu hồi và drift.
+- Build an event catalog of at least six event types with authoritative source, source key, `effectiveAt`, required payload, expected actions, and completion evidence.
+- Draw a state machine for employee relationships; show `securityHold` independent of employment status.
+- Write JSON illustrating a future-effective Mover event and a rescheduling event with a higher source version.
+- Design dedupe and ordering: duplicate ID, lower version, equal version with different payload, and out-of-order arrival.
+- Indicate which events lead to removing RBAC/ABAC roles, blocking SSO sessions, sending SCIM commands, handling local ERP accounts, and transferring robot ownership.
+- State the criteria for concluding Leaver complete when one target application is failing.
+- Propose at least five test cases and three metrics measuring processing time, revocation lag, and drift.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-Một thiết kế lifecycle event có thể đưa vào triển khai cần chứng minh:
+A lifecycle event design ready for implementation must demonstrate:
 
-- Mỗi event có **ý nghĩa nghiệp vụ**, nguồn, owner và điều kiện phát rõ ràng.
-- Identity/relationship được liên kết bằng khóa ổn định, có event ID và cơ chế phiên bản.
-- Thời điểm nhận, phát sinh và hiệu lực được phân biệt; lịch tương lai có thể thay thế/hủy.
-- Handler xử lý an toàn khi event trùng, trễ, sai thứ tự, thiếu dữ liệu hoặc connector lỗi.
-- Chính sách JML xác định rõ hành động cấp, sửa, khóa, thu hồi; đặc quyền và workload có quy tắc phù hợp.
-- Trạng thái nghiệp vụ, action đang chạy và trạng thái quyền thực tế tại đích được theo dõi riêng.
-- Có bằng chứng đối soát, cảnh báo và owner cho mọi quyền còn tồn dư hoặc yêu cầu chưa hoàn tất.
-- Audit có thể truy ngược từ event nguồn đến chính sách, lệnh và xác nhận ở hệ thống đích.
+- Every event has clear **business meaning**, source, owner, and emission conditions.
+- Identities/relationships are linked via stable keys, with event IDs and versioning mechanisms.
+- Receipt, occurrence, and effective timestamps are distinguished; future schedules can be replaced/cancelled.
+- Handlers safely process duplicate, late, out-of-order, missing-data, or connector-error events.
+- JML policies clearly specify grant, modify, lock, and revoke actions; privileged and workload accounts have appropriate rules.
+- Business state, in-flight actions, and actual target permission state are tracked separately.
+- Reconciliation evidence, alerts, and owners exist for any residual access or incomplete requests.
+- Auditing can trace backward from target confirmation to commands, policies, and source events.
 
-**Lifecycle event là cầu nối có thể kiểm chứng giữa thay đổi nghiệp vụ và thay đổi quyền truy cập.** Khi nguồn, ngữ nghĩa, thời điểm hiệu lực, phiên bản, hành động JML và xác nhận tại đích được thiết kế rõ ràng, chương trình IAM có thể phản ứng chính xác với Joiner–Mover–Leaver, giảm quyền tồn dư và giải thích được toàn bộ lịch sử cấp hoặc thu hồi quyền.
+**Lifecycle events are the verifiable bridge between business changes and access changes.** When sources, semantics, effective times, versions, JML actions, and target confirmations are clearly designed, the IAM program can respond accurately to Joiner–Mover–Leaver, reduce residual access, and explain the full history of every grant or revocation.

@@ -1,19 +1,19 @@
-# Tạo resource server kiểm tra issuer và audience
+# Build a Resource Server That Validates Issuer and Audience
 
-## 1. Mục tiêu dự án
+## 1. Project Objectives
 
-Trong dự án này, bạn xây dựng một REST API dùng Spring Security Resource Server để nhận JWT access token và chỉ chấp nhận token được phát hành bởi issuer tin cậy, còn hiệu lực và có audience dành cho API. Sau khi xác thực token, API tiếp tục kiểm tra scope trước khi cho phép thao tác.
+In this project, you build a REST API using Spring Security Resource Server to accept JWT access tokens and accept only tokens issued by a trusted issuer, within their validity window, and carrying the audience intended for the API. After authenticating the token, the API checks scopes before permitting operations.
 
-Đây là bài thực hành trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Trọng tâm là mô hình tin cậy giữa Authorization Server và Resource Server: resource server tin chữ ký từ khóa công khai được công bố bởi issuer đã cấu hình, xác minh claim issuer/audience/time, rồi mới dùng scope để phân quyền. Việc giải mã payload JWT bằng mắt hoặc chỉ kiểm tra một claim không đủ để xác thực token.
+This is a hands-on exercise in the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. The focus is the trust model between the Authorization Server and Resource Server: the resource server trusts signatures from public keys published by the configured issuer, validates issuer/audience/time claims, and only then uses scopes for authorization. Visually decoding a JWT payload or checking a single claim is insufficient to validate a token.
 
-Sau dự án, bạn sẽ có một API với các hành vi:
+After this project, you will have an API with the following behaviors:
 
-- JWT có chữ ký hợp lệ, issuer đúng, audience đúng và còn hiệu lực: qua bước xác thực.
-- JWT sai chữ ký, issuer sai, audience sai, hết hạn hoặc chưa đến thời điểm hiệu lực: bị từ chối với lỗi xác thực.
-- JWT hợp lệ nhưng thiếu scope: bị từ chối ở bước phân quyền.
-- JWT hợp lệ và đủ scope: được phép gọi endpoint tương ứng.
+- JWT with valid signature, correct issuer, correct audience, and within validity period: passes authentication.
+- JWT with invalid signature, wrong issuer, wrong audience, expired, or before its valid-from timestamp: rejected with an authentication error.
+- Valid JWT missing the required scope: rejected at the authorization step.
+- Valid JWT with sufficient scope: permitted to call the corresponding endpoint.
 
-## 2. Kiến trúc và luồng tin cậy
+## 2. Architecture and Trust Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -24,54 +24,54 @@ sequenceDiagram
     C->>A: OAuth authorization flow
     A-->>C: JWT access token
     C->>R: Request + Bearer token
-    R->>J: Lấy public key theo kid (cache miss/refresh)
+    R->>J: Fetch public key by kid (cache miss/refresh)
     J-->>R: JWKS public keys
     R->>R: Verify signature, issuer, exp, nbf, audience
     R->>R: Check scope / endpoint policy
-    alt Token hợp lệ và đủ quyền
+    alt Token valid and authorized
         R-->>C: 200 OK
-    else Token không hợp lệ
+    else Token invalid
         R-->>C: 401 Unauthorized
-    else Token hợp lệ nhưng thiếu quyền
+    else Token valid but unauthorized
         R-->>C: 403 Forbidden
     end
 ~~~
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Authorization Server (AS) | Xác thực client/user, áp dụng authorization policy và phát hành access token |
-| JWT access token | Mang claims đã được issuer ký, gồm issuer, subject, audience, thời hạn và scope |
-| JWKS endpoint | Công bố public keys để resource server xác minh chữ ký |
-| Resource Server (RS) | Xác minh chữ ký/claims và quyết định quyền truy cập API |
-| API client | Lấy token theo OAuth flow được cấp phép và gửi Bearer token tới đúng resource |
+| Authorization Server (AS) | Authenticates clients/users, enforces authorization policy, and issues access tokens |
+| JWT access token | Carries issuer-signed claims, including issuer, subject, audience, lifetime, and scopes |
+| JWKS endpoint | Publishes public keys so the resource server can verify signatures |
+| Resource Server (RS) | Verifies signatures/claims and decides API access permissions |
+| API client | Obtains tokens via permitted OAuth flows and sends Bearer tokens to the right resource |
 
-**Issuer** xác định bên phát hành token. Giá trị claim **iss** phải khớp chính xác issuer mà resource server tin cậy. **Audience** xác định resource server hoặc nhóm tài nguyên được phép nhận token. Một token có issuer đúng nhưng audience sai vẫn phải bị từ chối. Scope trả lời câu hỏi token được phép thực hiện hành động nào trong resource đã xác định.
+**Issuer** identifies the party that issued the token. The **iss** claim value must match the exact issuer trusted by the resource server. **Audience** identifies the resource server or resource group permitted to accept the token. A token with the right issuer but wrong audience must still be rejected. Scope answers which actions the token is allowed to perform within the identified resource.
 
-## 3. Chuẩn bị môi trường
+## 3. Environment Setup
 
-Yêu cầu:
+Requirements:
 
-- Java 17 trở lên.
-- Maven hoặc Gradle.
-- Spring Boot 3.x và Spring Security Resource Server tương thích.
-- Một Authorization Server thử nghiệm có thể phát JWT access token và công bố metadata/JWKS, ví dụ Keycloak hoặc một OAuth/OIDC provider trong môi trường development.
-- Giá trị issuer URI chính xác và audience mà API dự án sẽ chấp nhận.
+- Java 17 or higher.
+- Maven or Gradle.
+- Spring Boot 3.x and compatible Spring Security Resource Server.
+- A test Authorization Server capable of issuing JWT access tokens and publishing metadata/JWKS, such as Keycloak or a development OAuth/OIDC provider.
+- The exact issuer URI and audience the project API will accept.
 
-Giá trị mẫu:
+Sample values:
 
-| Cấu hình | Giá trị |
+| Configuration | Value |
 | --- | --- |
 | Issuer URI | **https://idp.example.test/realms/token-lab** |
 | Audience | **orders-api** |
-| Scope đọc | **orders.read** |
-| Scope quản trị | **orders.admin** |
+| Read scope | **orders.read** |
+| Admin scope | **orders.admin** |
 | API | **GET /api/orders**, **GET /api/admin** |
 
-Hostname và giá trị trên chỉ là placeholder. Hãy thay bằng giá trị của Authorization Server thử nghiệm. Issuer URI phải giống claim **iss** trong access token, bao gồm scheme, hostname, path và dấu gạch chéo cuối nếu issuer công bố như vậy.
+The hostname and values above are placeholders. Replace them with values from your test Authorization Server. The issuer URI must match the **iss** claim in the access token, including scheme, hostname, path, and trailing slash if the issuer publishes one.
 
-### 3.1 Tạo project Spring Boot
+### 3.1 Create a Spring Boot Project
 
-Tạo project có các dependency:
+Create a project with the dependencies:
 
 ~~~text
 Spring Web
@@ -81,7 +81,7 @@ Spring Boot Starter Test
 Spring Security Test
 ~~~
 
-Nếu dùng Maven, phần dependency chính có dạng:
+If using Maven, the core dependencies section looks like:
 
 ~~~xml
 <dependencies>
@@ -110,9 +110,9 @@ Nếu dùng Maven, phần dependency chính có dạng:
 </dependencies>
 ~~~
 
-Để Spring Boot BOM quản lý phiên bản tương thích; không trộn tùy ý các phiên bản Spring Security khác nhau.
+Let the Spring Boot BOM manage compatible versions; do not arbitrarily mix different Spring Security versions.
 
-Cấu trúc thư mục đề xuất:
+Recommended directory structure:
 
 ~~~text
 token-resource-server/
@@ -131,9 +131,9 @@ token-resource-server/
         web/ApiAuthorizationTest.java
 ~~~
 
-## 4. Cấu hình issuer và audience
+## 4. Configure Issuer and Audience
 
-Tạo file **application.yml**:
+Create **application.yml**:
 
 ~~~yaml
 server:
@@ -151,13 +151,13 @@ security:
     audience: orders-api
 ~~~
 
-Spring Security dùng issuer URI để khám phá metadata và JWKS endpoint của Authorization Server. Resource server lấy public key phù hợp với **kid** trong JWT, xác minh chữ ký và áp dụng các validator mặc định. Ta sẽ bổ sung audience validator vì không được mặc định giả định rằng mọi cấu hình JWT decoder đều đã kiểm tra audience theo nhu cầu của API.
+Spring Security uses the issuer URI to discover the Authorization Server's metadata and JWKS endpoint. The resource server fetches the public key matching **kid** in the JWT, verifies the signature, and applies default validators. We will add an audience validator because we must never assume every JWT decoder configuration already checks the audience required by our API.
 
-Giá trị **issuer-uri** là cấu hình tin cậy. Không lấy issuer từ header/body do API client gửi. Nếu issuer thay đổi, đó là thay đổi trust configuration cần được review và triển khai có kiểm soát.
+The **issuer-uri** value is a trust configuration. Do not take the issuer from headers/bodies sent by the API client. If the issuer changes, that is a trust configuration change requiring review and controlled deployment.
 
-## 5. Viết AudienceValidator
+## 5. Write AudienceValidator
 
-Tạo lớp **AudienceValidator.java**:
+Create **AudienceValidator.java**:
 
 ~~~java
 package com.example.tokenapi.security;
@@ -193,13 +193,13 @@ public final class AudienceValidator implements OAuth2TokenValidator<Jwt> {
 }
 ~~~
 
-Validator này yêu cầu audience của JWT chứa chính xác giá trị **orders-api**. JWT có nhiều audience vẫn có thể hợp lệ nếu policy của API cho phép và danh sách có chứa audience cần thiết. Nếu hệ thống yêu cầu chỉ có một audience duy nhất, hãy bổ sung quy tắc đó một cách rõ ràng.
+This validator requires the JWT audience to contain the exact value **orders-api**. A JWT with multiple audiences can still be valid if the API's policy permits it and the list contains the required audience. If the system requires a single exclusive audience, add that rule explicitly.
 
-Không dùng so khớp substring trên chuỗi ghép, vì có thể nhận nhầm audience khác. **Jwt.getAudience()** trả danh sách audience đã được decoder parse theo cấu trúc JWT.
+Do not use substring matching on a concatenated string, as that can falsely accept a different audience. **Jwt.getAudience()** returns the audience list parsed by the decoder according to the JWT structure.
 
-## 6. Cấu hình JwtDecoder kiểm tra issuer, thời hạn và audience
+## 6. Configure JwtDecoder to Validate Issuer, Lifetime, and Audience
 
-Tạo **SecurityConfig.java**:
+Create **SecurityConfig.java**:
 
 ~~~java
 package com.example.tokenapi.config;
@@ -264,15 +264,15 @@ public class SecurityConfig {
 }
 ~~~
 
-**JwtValidators.createDefaultWithIssuer(issuerUri)** áp dụng các kiểm tra mặc định gồm issuer và thời gian hiệu lực như **exp/nbf**. **AudienceValidator** bổ sung điều kiện audience. **NimbusJwtDecoder** xác minh chữ ký bằng public key lấy từ issuer metadata/JWKS.
+**JwtValidators.createDefaultWithIssuer(issuerUri)** applies default checks including issuer and validity timestamps such as **exp/nbf**. **AudienceValidator** adds the audience check. **NimbusJwtDecoder** verifies the signature using public keys retrieved from issuer metadata/JWKS.
 
-Trong ví dụ, CSRF được tắt vì API chỉ xác thực bằng Bearer token trong Authorization header và không dùng cookie/session authentication. Nếu ứng dụng đồng thời nhận credential tự động gửi bằng cookie, không áp dụng cấu hình này một cách máy móc; cần giữ CSRF defense phù hợp.
+In the example, CSRF is disabled because the API authenticates exclusively via Bearer tokens in the Authorization header and does not use cookie/session authentication. If the application also accepts credentials automatically sent via cookies, do not apply this configuration blindly; retain appropriate CSRF defenses.
 
-Mặc định Spring Security ánh xạ scope trong claim **scope** hoặc **scp** thành authority có tiền tố **SCOPE_**. Ví dụ **orders.read** thành **SCOPE_orders.read**. Nếu issuer có schema khác, phải cấu hình converter riêng và kiểm thử mapping.
+By default, Spring Security maps scopes in the **scope** or **scp** claim into authorities prefixed with **SCOPE_**. For example, **orders.read** becomes **SCOPE_orders.read**. If the issuer uses a different schema, configure a custom converter and test the mapping.
 
-## 7. Tạo endpoint được bảo vệ
+## 7. Create Protected Endpoints
 
-Tạo **ApiController.java**:
+Create **ApiController.java**:
 
 ~~~java
 package com.example.tokenapi.web;
@@ -300,19 +300,19 @@ public class ApiController {
 }
 ~~~
 
-Endpoint **/api/orders** yêu cầu scope **orders.read**. Endpoint **/api/admin** yêu cầu scope **orders.admin**. Cả hai đều chịu sự kiểm tra issuer, thời hạn và audience trước khi đến bước scope authorization.
+The **/api/orders** endpoint requires the **orders.read** scope. The **/api/admin** endpoint requires the **orders.admin** scope. Both undergo issuer, lifetime, and audience validation before reaching scope authorization.
 
-## 8. Cấu hình Authorization Server thử nghiệm
+## 8. Configure the Test Authorization Server
 
-Trên Authorization Server, tạo client/resource phù hợp và cấu hình phát hành JWT access token. Cần bảo đảm:
+On the Authorization Server, create appropriate clients/resources and configure JWT access token issuance. Ensure that:
 
-- Issuer của token đúng với issuer URI trong resource server.
-- JWT được ký bằng key mà public key tương ứng được công bố trong JWKS.
-- Token có audience chứa **orders-api**.
-- Token có scope **orders.read** hoặc **orders.admin** theo quyền được cấp.
-- Token có **exp** và các thời điểm cần thiết.
+- The token's issuer matches the issuer URI in the resource server.
+- The JWT is signed with a key whose corresponding public key is published in JWKS.
+- The token's audience contains **orders-api**.
+- The token contains **orders.read** or **orders.admin** scopes according to granted permissions.
+- The token contains **exp** and required timestamps.
 
-Payload minh họa sau khi decode để quan sát:
+Illustrative payload when decoded for inspection:
 
 ~~~json
 {
@@ -325,41 +325,41 @@ Payload minh họa sau khi decode để quan sát:
 }
 ~~~
 
-Payload này chỉ là ví dụ cấu trúc, không phải token có thể sử dụng. Decode JWT chỉ giúp quan sát claims; nó **không xác minh chữ ký**. Resource server phải xác minh chữ ký bằng public key tin cậy trước khi sử dụng claims.
+This payload is only a structural example, not a usable token. Decoding a JWT only lets you inspect claims; it **does not verify the signature**. The resource server must verify the signature using a trusted public key before using claims.
 
-Nếu Authorization Server không tự thêm audience tùy chỉnh, hãy cấu hình audience mapper/resource indicator theo khả năng của nhà cung cấp. Không sửa payload JWT sau khi phát hành; mọi thay đổi làm chữ ký không còn hợp lệ.
+If the Authorization Server does not automatically add a custom audience, configure an audience mapper/resource indicator per the provider's capabilities. Do not modify a JWT payload after issuance; any change invalidates the signature.
 
-## 9. Chạy và gọi API
+## 9. Run and Call the API
 
-Khởi động resource server:
+Start the resource server:
 
 ~~~bash
 mvn spring-boot:run
 ~~~
 
-Lấy access token từ Authorization Server thử nghiệm theo grant phù hợp với client. Không đặt client secret trong source code hoặc command history; dùng secret manager hoặc biến môi trường được bảo vệ. Sau đó gọi:
+Obtain an access token from the test Authorization Server using the grant appropriate for the client. Do not put client secrets in source code or command history; use a secret manager or protected environment variables. Then call:
 
 ~~~bash
 curl -i http://localhost:8080/api/orders \
   -H "Authorization: Bearer ACCESS_TOKEN_PLACEHOLDER"
 ~~~
 
-Kết quả mong đợi khi token hợp lệ, audience đúng và có scope đọc là **200 OK**.
+The expected result when the token is valid, has the right audience, and carries the read scope is **200 OK**.
 
-Gọi endpoint admin bằng token chỉ có scope đọc:
+Call the admin endpoint with a token that only has the read scope:
 
 ~~~bash
 curl -i http://localhost:8080/api/admin \
   -H "Authorization: Bearer ACCESS_TOKEN_WITH_ORDERS_READ"
 ~~~
 
-Kết quả mong đợi là **403 Forbidden**. Token đã xác thực nhưng thiếu authority **SCOPE_orders.admin**.
+The expected result is **403 Forbidden**. The token authenticated successfully but lacks the **SCOPE_orders.admin** authority.
 
-Gọi API bằng token có issuer sai hoặc audience không chứa **orders-api** sẽ bị từ chối xác thực, thường là **401 Unauthorized**. Không dùng token thật trong ảnh chụp, log, ticket hoặc bài nộp.
+Calling the API with a token that has the wrong issuer or an audience not containing **orders-api** will be rejected at authentication, typically with **401 Unauthorized**. Do not use real tokens in screenshots, logs, tickets, or submissions.
 
-## 10. Kiểm thử AudienceValidator
+## 10. Test AudienceValidator
 
-Tạo **AudienceValidatorTest.java** để kiểm tra logic audience độc lập:
+Create **AudienceValidatorTest.java** to test the audience logic independently:
 
 ~~~java
 package com.example.tokenapi.security;
@@ -410,13 +410,13 @@ class AudienceValidatorTest {
 }
 ~~~
 
-Các test này chỉ kiểm tra audience validator trên một đối tượng Jwt đã được tạo sẵn. Chúng **không kiểm tra chữ ký, issuer hoặc expiry**. Những kiểm tra đó thuộc trách nhiệm của decoder và cần được xác minh bằng test tích hợp ở bước tiếp theo.
+These tests check only the audience validator against a pre-built `Jwt` object. They **do not verify signature, issuer, or expiry**. Those checks belong to the decoder and must be verified with integration tests in the next step.
 
-## 11. Kiểm thử JwtDecoder bằng JWT ký thật trong test
+## 11. Test JwtDecoder with Real Signed JWTs in Tests
 
-Để chứng minh decoder thực sự xác minh chữ ký, issuer, audience và thời hạn, tạo một RSA key pair riêng trong test. Private key chỉ tồn tại trong test process; public key được dùng để cấu hình decoder. Không dùng signing key production.
+To prove the decoder actually verifies signature, issuer, audience, and lifetime, generate a separate RSA key pair in the test. The private key exists only within the test process; the public key configures the decoder. Never use production signing keys.
 
-Ví dụ **JwtDecoderIntegrationTest.java**:
+Example **JwtDecoderIntegrationTest.java**:
 
 ~~~java
 package com.example.tokenapi.security;
@@ -568,11 +568,11 @@ class JwtDecoderIntegrationTest {
 }
 ~~~
 
-Test này dùng decoder với public key được biết trước để kiểm tra xác minh chữ ký và validator. Trong production, decoder dùng issuer discovery/JWKS như cấu hình ở phần 6; không hardcode public key của test vào ứng dụng. Bổ sung test chữ ký sai bằng cách ký token với một key pair khác và xác nhận decoder từ chối.
+This test uses a decoder with a known public key to verify signature checking and validators. In production, the decoder uses issuer discovery/JWKS as configured in Section 6; do not hardcode test public keys into the application. Add an invalid-signature test by signing a token with a different key pair and confirming the decoder rejects it.
 
-## 12. Kiểm thử scope ở HTTP layer
+## 12. Test Scopes at the HTTP Layer
 
-Spring Security Test cung cấp request post-processor **jwt()** để tạo Authentication giả lập. Nó hữu ích để kiểm tra endpoint authorization mà không cần gọi Authorization Server:
+Spring Security Test provides the **jwt()** request post-processor to create a simulated `Authentication`. It is useful for testing endpoint authorization without calling the Authorization Server:
 
 ~~~java
 @Test
@@ -592,63 +592,63 @@ void allowsOrdersEndpointWhenTokenHasReadScope() throws Exception {
 }
 ~~~
 
-**Lưu ý quan trọng:** **jwt()** tạo principal đã xác thực cho test và bỏ qua bước decode/verify JWT thực tế. Vì vậy, các test trên chỉ chứng minh quy tắc scope của endpoint. Chúng không chứng minh issuer, audience, signature hoặc expiry được kiểm tra. Dùng **JwtDecoderIntegrationTest** hoặc test HTTP với token ký thật để xác minh decoder; dùng **jwt()** cho authorization layer.
+**Important note:** **jwt()** creates an authenticated principal for testing and skips actual JWT decoding/verification. Therefore, the tests above only prove endpoint scope rules. They do not prove issuer, audience, signature, or expiry are checked. Use **JwtDecoderIntegrationTest** or HTTP tests with real signed tokens to verify the decoder; use **jwt()** for the authorization layer.
 
-## 13. Kiểm thử end-to-end với Authorization Server
+## 13. End-to-End Testing with the Authorization Server
 
-Sau khi unit và integration test cục bộ đạt, kết nối với Authorization Server thử nghiệm:
+Once local unit and integration tests pass, connect to the test Authorization Server:
 
-1. Đăng ký client phù hợp và cấp scope **orders.read**.
-2. Cấu hình audience mapper để access token có **orders-api**.
-3. Lấy token qua OAuth flow được phép.
-4. Gọi **GET /api/orders**; kỳ vọng 200.
-5. Lấy token có issuer đúng nhưng audience khác; gọi API và kỳ vọng 401.
-6. Lấy token có audience đúng nhưng issuer khác; gọi API và kỳ vọng 401.
-7. Lấy token hợp lệ nhưng chỉ có scope không liên quan; gọi API và kỳ vọng 403.
-8. Chờ token hết hạn hoặc dùng fixture token expired; xác nhận API trả 401.
-9. Xác minh resource server tải được JWKS và xử lý key rotation theo cache policy.
+1. Register an appropriate client and grant the **orders.read** scope.
+2. Configure an audience mapper so the access token contains **orders-api**.
+3. Obtain a token via a permitted OAuth flow.
+4. Call **GET /api/orders**; expect 200.
+5. Obtain a token with the right issuer but a different audience; call the API and expect 401.
+6. Obtain a token with the right audience but a different issuer; call the API and expect 401.
+7. Obtain a valid token carrying only an unrelated scope; call the API and expect 403.
+8. Wait for the token to expire or use an expired token fixture; verify the API returns 401.
+9. Verify the resource server loads JWKS and handles key rotation per cache policy.
 
-Khi tạo token âm, dùng client/realm thử nghiệm riêng. Không sửa token đã ký để thay issuer/audience vì chữ ký sẽ sai; nếu muốn cô lập riêng validator issuer/audience, dùng test ký thật như phần 11.
+When creating negative tokens, use a dedicated test client/realm. Do not edit a signed token to alter issuer/audience because the signature will fail; if you want to isolate issuer/audience validators specifically, use real-signed tests as in Section 11.
 
-## 14. Chẩn đoán lỗi thường gặp
+## 14. Diagnosing Common Failures
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Mọi request đều 401 | Issuer URI sai, discovery/JWKS không truy cập được, signature/key không khớp | So sánh iss chính xác, kiểm tra TLS/network và JWKS kid |
-| Token đúng issuer vẫn 401 | Audience thiếu hoặc sai | Xem aud của token test và cấu hình audience |
-| Token đúng issuer/audience vẫn 401 | exp đã qua, nbf ở tương lai, clock skew hoặc chữ ký sai | Kiểm tra thời gian UTC, NTP và decoder error |
-| Token hợp lệ nhưng 403 | Scope thiếu hoặc claim mapping sai | Kiểm tra granted scope và authority mapping |
-| JWKS key mới không được nhận | Cache chưa refresh hoặc kid không tồn tại | Kiểm tra JWKS cache, key rotation và overlap |
-| Test MockMvc pass nhưng production 401 | jwt() test đã bỏ qua decoder thật | Bổ sung decoder/integration test với JWT ký thật |
-| Token ID token bị gửi đến API | Client nhầm ID token với access token | Chỉ dùng access token có audience của resource API |
+| Every request returns 401 | Wrong issuer URI, discovery/JWKS unreachable, signature/key mismatch | Compare exact `iss`, check TLS/network, and JWKS `kid` |
+| Token with right issuer still returns 401 | Audience missing or wrong | Inspect `aud` of the test token and audience configuration |
+| Token with right issuer/audience still returns 401 | `exp` passed, `nbf` in the future, clock skew, or invalid signature | Check UTC time, NTP, and decoder error |
+| Valid token returns 403 | Missing scope or wrong claim mapping | Check granted scopes and authority mapping |
+| New JWKS key not recognized | Cache not refreshed or `kid` missing | Check JWKS cache, key rotation, and overlap |
+| MockMvc test passes but production returns 401 | `jwt()` test bypassed real decoder | Add decoder/integration tests with real signed JWTs |
+| ID token sent to API | Client confused ID token with access token | Use only access tokens carrying the resource API's audience |
 
-Không ghi Authorization header hoặc raw JWT vào log để chẩn đoán. Có thể log correlation ID, issuer alias, audience alias, kid, reason code và status theo allowlist. Claim subject có thể là dữ liệu cá nhân; chỉ ghi khi thật sự cần và theo chính sách dữ liệu.
+Do not log Authorization headers or raw JWTs for diagnosis. You may log correlation IDs, issuer aliases, audience aliases, `kid`, reason codes, and status per allow-list. The subject claim may be personal data; log it only when genuinely needed and per data policy.
 
-## 15. Tiêu chí hoàn thành dự án
+## 15. Project Completion Criteria
 
-- [ ] Project khởi động được với Spring Boot và Resource Server dependency.
-- [ ] Resource server dùng issuer URI cấu hình cố định, tin cậy.
-- [ ] JWT signature được xác minh bằng public key từ issuer/JWKS.
-- [ ] Claim issuer được so khớp chính xác.
-- [ ] Claim exp/nbf được kiểm tra.
-- [ ] Audience phải chứa **orders-api**.
-- [ ] Endpoint orders yêu cầu **SCOPE_orders.read**.
-- [ ] Endpoint admin yêu cầu **SCOPE_orders.admin**.
-- [ ] Token sai issuer, audience, chữ ký hoặc thời hạn bị từ chối.
-- [ ] Token hợp lệ nhưng thiếu scope bị từ chối với 403 theo hợp đồng.
-- [ ] Có unit test cho AudienceValidator.
-- [ ] Có decoder integration test dùng JWT ký thật và RSA test key.
-- [ ] Hiểu rõ jwt() MockMvc không kiểm tra decoder thật.
-- [ ] Không ghi token/secret vào source control, log hoặc test report.
+- [ ] Project starts with Spring Boot and Resource Server dependencies.
+- [ ] Resource server uses a fixed, trusted configured issuer URI.
+- [ ] JWT signature is verified using public keys from issuer/JWKS.
+- [ ] Issuer claim is matched exactly.
+- [ ] `exp`/`nbf` claims are validated.
+- [ ] Audience must contain **orders-api**.
+- [ ] Orders endpoint requires **SCOPE_orders.read**.
+- [ ] Admin endpoint requires **SCOPE_orders.admin**.
+- [ ] Tokens with wrong issuer, audience, signature, or lifetime are rejected.
+- [ ] Valid tokens missing scopes are rejected with 403 per contract.
+- [ ] Unit tests exist for `AudienceValidator`.
+- [ ] Decoder integration tests exist using real signed JWTs and RSA test keys.
+- [ ] Clear understanding that MockMvc `jwt()` does not test the real decoder.
+- [ ] No tokens/secrets committed to source control, logs, or test reports.
 
-## Tài liệu tham khảo
+## References
 
-- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** profile claim và cách sử dụng JWT access token.
-- **RFC 7519 — JSON Web Token (JWT):** cấu trúc JWT và registered claims như iss, sub, aud, exp, nbf.
-- **RFC 8725 — JSON Web Token Best Current Practices:** xác minh thuật toán, issuer, audience và các lưu ý bảo mật JWT.
-- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** metadata discovery của Authorization Server.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** audience/resource và scope khi phát hành token cho service khác.
-- **Spring Security Reference — OAuth 2.0 Resource Server JWT:** cấu hình issuer, JWKS, JwtDecoder và token validators.
-- **Spring Security Reference — Testing OAuth 2.0:** kiểm thử authorization với MockMvc request post-processors.
+- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** claim profiles and usage of JWT access tokens.
+- **RFC 7519 — JSON Web Token (JWT):** JWT structure and registered claims such as `iss`, `sub`, `aud`, `exp`, `nbf`.
+- **RFC 8725 — JSON Web Token Best Current Practices:** validating algorithms, issuer, audience, and JWT security considerations.
+- **RFC 8414 — OAuth 2.0 Authorization Server Metadata:** Authorization Server metadata discovery.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** audience/resource and scope when issuing tokens for other services.
+- **Spring Security Reference — OAuth 2.0 Resource Server JWT:** configuring issuer, JWKS, `JwtDecoder`, and token validators.
+- **Spring Security Reference — Testing OAuth 2.0:** testing authorization with MockMvc request post-processors.
 
-Resource server chỉ nên chấp nhận JWT khi chữ ký được xác minh bằng key thuộc issuer tin cậy, issuer và audience đúng, thời hạn hợp lệ và scope đáp ứng endpoint policy. Dự án hoàn tất khi cả decoder test lẫn authorization test đều chứng minh được các ranh giới đó; một test principal giả lập không thay thế kiểm thử xác minh token thật.
+A resource server should accept a JWT only when the signature is verified using keys belonging to a trusted issuer, issuer and audience match, lifetime is valid, and scopes satisfy endpoint policy. The project is complete when both decoder tests and authorization tests prove those boundaries; a simulated test principal does not replace real token verification testing.

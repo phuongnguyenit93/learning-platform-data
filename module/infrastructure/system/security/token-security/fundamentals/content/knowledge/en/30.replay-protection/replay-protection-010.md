@@ -1,103 +1,103 @@
-# Detect reuse
+# Detect Reuse
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Định nghĩa **reuse** và **replay** trong hệ thống token bảo mật, phân biệt **dùng lại hợp lệ** với **phát lại trái phép**.
-- Hiểu cơ chế **refresh token rotation** và việc phát hiện refresh token đã sử dụng lại (**refresh token reuse detection**) theo **token family / grant**.
-- Phân biệt trạng thái **active, consumed, revoked, expired, unknown**; không coi mọi request thất bại là bằng chứng chắc chắn có kẻ tấn công.
-- Thiết kế thao tác **consume-once nguyên tử** để hai request đồng thời không thể cùng đổi một refresh token hoặc authorization code.
-- Nắm vai trò của **DPoP proof jti, iat, htm, htu, ath, nonce** và kho chống phát lại theo thời gian (**replay cache**).
-- Phân biệt **access-token jti, refresh-token family ID, DPoP jti, authorization code ID và HTTP idempotency key**; những định danh này không có cùng ý nghĩa.
-- Giải thích vì sao **chữ ký JWT, JWE encryption, TLS và expiration** không tự ngăn Bearer credential bị sao chép và sử dụng lại.
-- Xử lý lỗi mạng, retry, client nhiều tab, nhiều replica, clock skew và eventual consistency mà không làm suy yếu chính sách bảo mật.
-- Thiết kế data model, transaction SQL, Java pseudocode, observability, incident response, negative tests và checklist triển khai.
-- Vận dụng phát hiện reuse đúng với OAuth 2.0/OIDC, access token, refresh token, DPoP/mTLS và phân quyền Resource Server.
+- Define **reuse** and **replay** in token security systems, distinguishing **legitimate reuse** from **unauthorized replay**.
+- Understand **refresh token rotation** and **refresh token reuse detection** per **token family / grant**.
+- Distinguish **active, consumed, revoked, expired, and unknown** states; never treat every failed request as conclusive proof of an attacker.
+- Design **atomic consume-once** operations so two concurrent requests cannot both exchange the same refresh token or authorization code.
+- Grasp the roles of **DPoP proof `jti`, `iat`, `htm`, `htu`, `ath`, `nonce`** and a time-bounded **replay cache**.
+- Distinguish **access-token `jti`, refresh-token family ID, DPoP `jti`, authorization code ID, and HTTP idempotency key**; these identifiers do not share the same semantics.
+- Explain why **JWT signatures, JWE encryption, TLS, and expiration** do not automatically prevent copied Bearer credentials from being reused.
+- Handle network errors, retries, multi-tab clients, multiple replicas, clock skew, and eventual consistency without weakening security policy.
+- Design data models, SQL transactions, Java pseudocode, observability, incident response, negative tests, and an implementation checklist.
+- Apply reuse detection properly with OAuth 2.0/OIDC, access tokens, refresh tokens, DPoP/mTLS, and Resource Server authorization.
 
-## 1. Detect reuse nghĩa là gì?
+## 1. What Does "Detect Reuse" Mean?
 
-**Reuse** nghĩa là cùng một token hoặc bằng chứng xác thực được trình lại. Nó chỉ trở thành **replay đáng ngờ** khi giao thức, trạng thái và ngữ cảnh yêu cầu credential hoặc proof đó **không được tái sử dụng như vậy**.
+**Reuse** means presenting the same token or authentication evidence again. It becomes **suspicious replay** only when the protocol, state, and context dictate that the credential or proof **must not be reused in that manner**.
 
-Hãy xét ba thao tác:
+Consider three operations:
 
-1. **Dashboard gọi GET /orders hai lần bằng cùng Bearer access token còn hạn:** có thể hoàn toàn bình thường.
-2. **Client đổi refresh token RT-1 và nhận RT-2, sau đó RT-1 lại được gửi đến token endpoint:** thường là reuse đáng ngờ theo chính sách refresh token rotation.
-3. **Một DPoP proof JWT có cùng jti được gửi lại trong thời gian chống replay:** cần bị phát hiện/từ chối theo quy tắc DPoP.
+1. **Dashboard calls `GET /orders` twice with the same unexpired Bearer access token:** may be completely normal.
+2. **Client exchanges refresh token `RT-1` for `RT-2`, and then `RT-1` is submitted to the token endpoint again:** usually suspicious reuse under a refresh token rotation policy.
+3. **A DPoP proof JWT with the same `jti` is re-sent within the anti-replay window:** must be detected and rejected per DPoP rules.
 
-Vì thế không thể có một hàm chung kiểu:
+Therefore, there can be no universal function like:
 
 ~~~text
 if tokenSeenBefore(token):
     rejectAndRevokeAll()
 ~~~
 
-Cách trên sẽ làm hỏng OAuth Bearer access token hợp lệ và có thể gây denial-of-service.
+That approach breaks legitimate OAuth Bearer access tokens and can cause denial of service.
 
-**Detect reuse phải được định nghĩa theo loại credential, one-time semantics, trust boundary, cửa sổ thời gian và hậu quả mong muốn.**
+**Reuse detection must be defined by credential type, one-time semantics, trust boundaries, time windows, and intended consequences.**
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Vật liệu được trình | Dùng lại có bình thường không? | Reuse detection nên làm gì? |
+| Presented Material | Is Reuse Normal? | What Should Reuse Detection Do? |
 | --- | --- | --- |
-| **Bearer access token** | Có, nhiều HTTP requests trong thời hạn và audience hợp lệ. | Không coi chỉ việc xuất hiện lại là compromise; dùng risk signals, sender-binding và revocation khi cần. |
-| **Refresh token đang ACTIVE** | Có thể dùng để refresh một lần nếu hệ thống áp rotation. | Consume nguyên tử, phát RT kế tiếp, chuyển RT cũ sang CONSUMED. |
-| **Refresh token đã CONSUMED** | Không, theo rotation strict. | Từ chối; kích hoạt chính sách compromise/revoke family theo threat model. |
-| **Authorization code** | Không; code được redeem tối đa một lần. | Atomic one-time redemption; từ chối code redeem lại. |
-| **DPoP proof JWT** | Không được phát lại cùng jti trong validation window. | Kiểm proof và dùng dedup cache nguyên tử. |
-| **OIDC nonce** | Ràng một authentication response với transaction cụ thể. | Kiểm nonce gắn state/transaction; không biến nonce thành global token one-time một cách tùy tiện. |
-| **Idempotency key của HTTP business request** | Có thể được gửi lại cho cùng một operation/retry. | Trả kết quả tương ứng theo contract, tránh thực hiện side effect lần hai. |
-| **mTLS-bound access token** | Có thể gọi nhiều request hợp lệ. | Kiểm certificate binding ở từng request, không yêu cầu access token single-use. |
+| **Bearer access token** | Yes, across many HTTP requests within valid lifetime and audience. | Do not treat reappearance alone as compromise; use risk signals, sender-binding, and revocation when needed. |
+| **ACTIVE refresh token** | May be used to refresh once if the system applies rotation. | Atomically consume, issue next RT, transition old RT to `CONSUMED`. |
+| **CONSUMED refresh token** | No, under strict rotation. | Reject; trigger compromise/family-revocation policy per threat model. |
+| **Authorization code** | No; codes are redeemed at most once. | Atomic one-time redemption; reject re-redemption. |
+| **DPoP proof JWT** | Must not replay the same `jti` inside the validation window. | Verify proof and use an atomic deduplication cache. |
+| **OIDC `nonce`** | Binds an authentication response to a specific transaction. | Verify `nonce` bound to `state`/transaction; do not turn `nonce` into an arbitrary global one-time token. |
+| **HTTP business idempotency key** | Can be re-sent for the same operation/retry. | Return the corresponding result per contract, avoiding a second side effect. |
+| **mTLS-bound access token** | Can serve multiple valid requests. | Check certificate binding on every request; do not require single-use access tokens. |
 
-## 2. Threat model: attacker có gì và muốn làm gì?
+## 2. Threat Model: What Does the Attacker Have and Want?
 
-Giả sử hệ thống có:
+Suppose the system includes:
 
-- **Authorization Server (AS)** cấp access token (AT) và refresh token (RT).
-- **OAuth client** là ứng dụng Dashboard hoặc service backend.
-- **Resource Server (RS)** là Orders API.
-- **Người dùng** có quyền orders:read, không có orders:approve.
-- **Attacker** có thể lấy token từ log, browser storage, malware, request capture hoặc server bị xâm nhập.
+- **Authorization Server (AS)** issuing access tokens (AT) and refresh tokens (RT).
+- **OAuth client** (a Dashboard app or backend service).
+- **Resource Server (RS)** (Orders API).
+- **User** holding `orders:read` permission, not `orders:approve`.
+- **Attacker** able to obtain tokens from logs, browser storage, malware, request captures, or a compromised server.
 
-Mục tiêu của attacker có thể là:
+The attacker's goals may include:
 
-- Dùng AT bị đánh cắp để gọi API cho đến khi hết hạn.
-- Dùng RT bị đánh cắp để liên tục đổi AT mới hoặc duy trì phiên.
-- Phát lại một authorization code hoặc DPoP proof.
-- Đánh lừa hệ thống bằng hai request đồng thời để cùng tiêu thụ một credential chỉ được dùng một lần.
-- Tạo false-positive reuse để gây gián đoạn session của người dùng.
-- Lợi dụng replay cache không nhất quán giữa các replica, cửa sổ grace quá rộng hoặc lỗi network retry.
+- Using a stolen AT to call APIs until it expires.
+- Using a stolen RT to continuously mint fresh ATs or sustain a session.
+- Replaying an authorization code or DPoP proof.
+- Tricking the system with two concurrent requests so both consume a single-use credential.
+- Triggering false-positive reuse to disrupt legitimate user sessions.
+- Exploiting inconsistent replay caches across replicas, overly wide grace windows, or network retry flaws.
 
 ~~~mermaid
 flowchart LR
     AS["Authorization Server"] -->|"AT / RT"| C["OAuth Client"]
     C -->|"Bearer AT"| RS["Orders API"]
     C -->|"RT refresh request"| AS
-    X["Attacker lấy bản sao RT"] -.->|"Trình lại RT đã dùng"| AS
-    Y["Attacker lấy DPoP proof"] -.->|"Phát lại proof"| RS
+    X["Attacker steals RT copy"] -.->|"Re-presents used RT"| AS
+    Y["Attacker captures DPoP proof"] -.->|"Replays proof"| RS
     AS --> DET["Refresh reuse detector / family state"]
     RS --> PROOF["DPoP verification + replay cache"]
 ~~~
 
-### Lớp bảo vệ bổ trợ
+### Complementary Defense Layers
 
-| Lớp | Bảo vệ được | Không tự bảo vệ |
+| Layer | Protects Against | Does Not Automatically Protect Against |
 | --- | --- | --- |
-| **TLS** | Chống nghe lén/sửa trên transport khi cấu hình đúng. | Token bị copy từ endpoint, memory hoặc log. |
-| **JWT/JWS signature** | Phát hiện claims bị sửa, chứng thực nguồn ký theo key trust. | Replay nguyên Bearer token. |
-| **JWE encryption** | Giữ bí mật claims theo recipient/key trust. | Dùng lại nguyên chuỗi Bearer JWE. |
-| **exp / nbf** | Giới hạn khoảng hiệu lực của token. | Dùng lại nhiều lần trong thời gian còn hiệu lực. |
-| **Refresh token rotation** | Biến RT cũ thành credential đã tiêu thụ; giúp phát hiện bản sao RT. | Ngăn tuyệt đối cuộc gọi dùng RT bị đánh cắp **trước** client hợp lệ. |
-| **DPoP/mTLS binding** | Ràng AT với key/certificate bên gọi theo profile. | Mọi dạng compromise khi attacker chiếm cả token và private key/client runtime. |
-| **Token revocation/introspection** | Có thể chặn AT/RT/grant trước khi hết hạn theo kiến trúc. | Tự đồng bộ tức thì với mọi RS cache nếu không thiết kế propagation. |
+| **TLS** | Eavesdropping/tampering in transit when properly configured. | Tokens copied from endpoints, memory, or logs. |
+| **JWT/JWS signature** | Detects altered claims; authenticates signing origin per key trust. | Replaying an unmodified Bearer token. |
+| **JWE encryption** | Keeps claims confidential per recipient/key trust. | Reusing the exact Bearer JWE string. |
+| **`exp` / `nbf`** | Bounds the token's validity window. | Repeated use while still within the validity period. |
+| **Refresh token rotation** | Turns the old RT into a consumed credential; helps detect copied RTs. | Completely stopping a stolen RT from being used **before** the legitimate client. |
+| **DPoP/mTLS binding** | Binds AT to the caller's key/certificate per profile. | Compromise where the attacker steals both token and private key / client runtime. |
+| **Token revocation / introspection** | Can block AT/RT/grant before expiry depending on architecture. | Automatic instant sync to every RS cache unless propagation is designed. |
 
-**Không có một cơ chế đơn lẻ giải quyết toàn bộ replay risk.** Cần biết attacker có chỉ token, hay cả sender private key/secret và quyền gọi authorization server.
+**No single control eliminates all replay risk.** You must analyze whether the attacker holds only the token, or also the sender private key/secret and authorization-server access.
 
-## 3. Reuse và replay không đồng nghĩa
+## 3. Reuse and Replay Are Not Synonymous
 
-**Reuse** mô tả hành vi lặp. **Replay attack** là cố ý sử dụng lại một credential, proof hoặc thông điệp đã hợp lệ để vượt mục tiêu freshness hoặc ownership của protocol.
+**Reuse** describes repeated presentation. A **replay attack** is the deliberate reuse of an already-valid credential, proof, or message to defeat freshness or ownership goals of a protocol.
 
-Ví dụ Bearer AT:
+Bearer AT example:
 
 ~~~http
 GET /api/orders/123 HTTP/1.1
@@ -105,9 +105,9 @@ Host: orders.example.test
 Authorization: Bearer EXAMPLE_ACCESS_TOKEN
 ~~~
 
-Một client hợp lệ có thể gửi request này nhiều lần. Nếu API gắn **used=true** lên AT và chặn request thứ hai, nó đã tự đặt semantics one-time không có trong mô hình Bearer thông thường.
+A legitimate client can send this request many times. If the API sets `used=true` on the AT and blocks the second request, it invents one-time semantics absent from ordinary Bearer tokens.
 
-Nhưng với RT rotation:
+With RT rotation, however:
 
 ~~~http
 POST /oauth/token HTTP/1.1
@@ -117,20 +117,20 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=EXAMPLE_RT1
 ~~~
 
-Nếu RT1 đã đổi thành RT2, request trên xuất hiện lại có thể là:
+Once `RT1` has been exchanged for `RT2`, that request reappearing could stem from:
 
-- Attacker dùng bản RT1 bị đánh cắp.
-- Client gửi retry sau khi mất response chứa RT2.
-- Hai tab/process của cùng client vô tình cùng refresh bằng RT1.
-- Proxy hoặc retry library lặp POST không kiểm soát.
-- Client vẫn giữ bản RT1 vì không lưu RT2 thành công.
-- Lỗi server rollback/replication khiến trạng thái RT1 không nhất quán.
+- An attacker using a stolen copy of `RT1`.
+- The client retrying after losing the response containing `RT2`.
+- Two tabs/processes of the same client accidentally refreshing with `RT1` together.
+- A proxy or retry library blindly repeating a `POST`.
+- The client still holding `RT1` because persisting `RT2` failed.
+- A server rollback or replication bug leaving `RT1`'s state inconsistent.
 
-**Phát hiện reuse không tự cho biết ai là attacker.** Nó là một tín hiệu để kích hoạt hành động bảo mật, audit và phục hồi hợp lý.
+**Detecting reuse does not identify the attacker by itself.** It is a signal triggering security actions, auditing, and appropriate recovery.
 
-### Reuse signal khác compromise verdict
+### Reuse Signal vs. Compromise Verdict
 
-Một hệ thống có thể ghi:
+A system might record:
 
 ~~~text
 signal: REFRESH_TOKEN_REUSE_DETECTED
@@ -140,61 +140,61 @@ cause: unknown until investigation
 action: revoke active family according to policy
 ~~~
 
-Không ghi log kiểu **"user đã bị hack"** như kết luận pháp lý/kỹ thuật chắc chắn chỉ từ một request lặp.
+Never log statements like **"user was definitely hacked"** as a forensic certainty from a single repeated request.
 
-## 4. Refresh token rotation: nền tảng detect reuse
+## 4. Refresh Token Rotation: The Foundation for Detecting Reuse
 
-**Refresh token** cho phép client xin access token mới tại AS mà không cần bắt người dùng đăng nhập lại mỗi lần. Nó thường có giá trị lâu hơn AT, nên RT bị lộ có thể nguy hiểm.
+A **refresh token** lets a client request fresh access tokens at the AS without forcing the user to log in every time. Because it usually outlives an AT, an exposed RT can be dangerous.
 
-**Refresh token rotation** thay RT mỗi lần refresh thành công:
+**Refresh token rotation** replaces the RT on every successful refresh:
 
 ~~~text
-RT1 --refresh thành công--> RT2
+RT1 --successful refresh--> RT2
 RT1: CONSUMED
 RT2: ACTIVE
 
-RT2 --refresh thành công--> RT3
+RT2 --successful refresh--> RT3
 RT2: CONSUMED
 RT3: ACTIVE
 ~~~
 
-Theo OAuth 2.0 Security Best Current Practice (RFC 9700), đối với public clients, refresh tokens cần được **sender-constrained hoặc sử dụng refresh token rotation** để phát hiện replay, khi AS phát RT.
+Per OAuth 2.0 Security Best Current Practice (RFC 9700), for public clients, refresh tokens must be **sender-constrained or use refresh token rotation** to detect replay whenever the AS issues RTs.
 
-### Luồng tuần tự
+### Sequence Flow
 
 ~~~mermaid
 sequenceDiagram
     participant C as Legitimate Client
     participant AS as Authorization Server
     participant DB as Token/Grant State Store
-    participant X as Attacker giữ bản sao RT1
+    participant X as Attacker holding RT1 copy
 
     C->>AS: refresh_token=RT1
-    AS->>DB: Atomic consume RT1 nếu ACTIVE
+    AS->>DB: Atomic consume RT1 if ACTIVE
     DB-->>AS: RT1 CONSUMED, issue RT2 ACTIVE
     AS-->>C: AT2 + RT2
     X->>AS: refresh_token=RT1 (reused)
     AS->>DB: Lookup RT1 = CONSUMED
     DB-->>AS: REUSE_DETECTED
-    AS->>DB: Revoke active token family/grant theo policy
+    AS->>DB: Revoke active token family/grant per policy
     AS-->>X: invalid_grant
     C->>AS: refresh_token=RT2
-    AS-->>C: invalid_grant nếu family đã revoked
+    AS-->>C: invalid_grant if family was revoked
 ~~~
 
-Tại sao có thể phải revoke cả **active family**? Nếu attacker và client cùng sở hữu RT1, AS thường **không thể phân biệt bên nào đã đổi RT1 trước**. RT2 có thể nằm trong tay attacker. Khi phát hiện RT1 reuse, việc chỉ chặn RT1 có thể vẫn để bản RT2 đã bị attacker chiếm tiếp tục sinh token.
+Why might the entire **active family** need revocation? If both attacker and client held `RT1`, the AS usually **cannot tell who exchanged `RT1` first**. `RT2` could be in the attacker's hands. Blocking only `RT1` upon detecting `RT1` reuse would let an attacker holding `RT2` keep minting tokens.
 
-### Ba đặc tính quan trọng
+### Three Essential Properties
 
-1. **One-time transition:** RT ở trạng thái ACTIVE chỉ được tiêu thụ thành công một lần.
-2. **Family lineage:** AS liên kết RT1→RT2→RT3 với một grant/token family để ứng phó khi reuse.
-3. **Atomicity:** hai request đồng thời không thể đều thắng và phát hai RT successor hợp lệ từ cùng RT1.
+1. **One-time transition:** an `ACTIVE` RT can transition to consumed successfully at most once.
+2. **Family lineage:** the AS links `RT1→RT2→RT3` to a grant/token family to respond upon reuse.
+3. **Atomicity:** two concurrent requests can never both win and issue two valid RT successors from the same `RT1`.
 
-**Rotation không có family state và revoke policy rõ thường chỉ là cấp token mới, chưa đủ để detect reuse đúng nghĩa.**
+**Rotation without family state and an explicit revocation policy is often just issuing new tokens—insufficient for true reuse detection.**
 
-## 5. Token family / grant và liên kết chuỗi
+## 5. Token Family / Grant and Chain Lineage
 
-Một **token family** biểu thị các RT được phát nối tiếp cho cùng một authorization grant hoặc session policy.
+A **token family** represents the sequential RTs issued for the same authorization grant or session policy.
 
 ~~~mermaid
 flowchart LR
@@ -202,65 +202,65 @@ flowchart LR
     A --> B["RT2: CONSUMED"]
     B --> C["RT3: ACTIVE"]
     C --> D["RT4: FUTURE"]
-    X["Reuse RT1 hoặc RT2"] -.-> R["Mark family F COMPROMISED/REVOKED"]
+    X["Reuse RT1 or RT2"] -.-> R["Mark family F COMPROMISED/REVOKED"]
     R -.-> C
 ~~~
 
-**RT4: FUTURE** chỉ minh họa successor tiềm năng, không phải một credential đã được cấp khi RT3 chưa refresh.
+**RT4: FUTURE** illustrates a potential future successor only, not an issued credential while `RT3` has not yet refreshed.
 
-### Những trường nên quản lý
+### Fields Worth Managing
 
-| Thành phần | Dữ liệu | Tác dụng |
+| Field | Data | Purpose |
 | --- | --- | --- |
-| **family_id** | ID ngẫu nhiên/không dự đoán được hoặc DB ID nội bộ. | Gom token trong cùng grant lineage. |
-| **grant_id** | Authorization grant đã xác minh. | Gắn client, user, consent, scope, audience. |
-| **client_id** | Client được cấp RT. | Ngăn RT dùng bởi client khác. |
-| **subject/tenant** | User hoặc workload, khi profile có. | Incident scoping, account/tenant separation. |
-| **RT identity/digest** | HMAC/hash lookup của RT đủ entropy. | Tra token mà không lưu raw RT trong database. |
-| **parent_id / successor_id** | Liên kết token rotation. | Biết token đã tiêu thụ, xác định active descendant. |
-| **status** | ACTIVE, CONSUMED, REVOKED, EXPIRED. | Thực thi one-time semantics và reuse detection. |
-| **issued_at / consumed_at** | Mốc issuance/consume. | Forensics, retries, race analysis. |
-| **family_expires_at** | Lifetime tối đa của grant/RT family. | Ngăn rotation kéo dài quyền vô hạn. |
-| **sender binding** | DPoP/mTLS/client identity khi áp dụng. | Kiểm credential có đúng holder không. |
-| **reason / incident** | REUSE_DETECTED, USER_LOGOUT, ADMIN_REVOKE... | Phân biệt nguyên nhân revoke. |
+| **`family_id`** | Random/unpredictable ID or internal DB ID. | Groups tokens along the same grant lineage. |
+| **`grant_id`** | Verified authorization grant. | Links client, user, consent, scope, and audience. |
+| **`client_id`** | Client issued the RT. | Stops another client from using the RT. |
+| **`subject/tenant`** | User or workload, when present in profile. | Incident scoping and account/tenant isolation. |
+| **RT identity/digest** | HMAC/hash lookup of high-entropy RT. | Looks up tokens without storing raw RTs in the DB. |
+| **`parent_id` / `successor_id`** | Rotation linkage. | Tracks consumed tokens and identifies the active descendant. |
+| **`status`** | `ACTIVE`, `CONSUMED`, `REVOKED`, `EXPIRED`. | Enforces one-time semantics and reuse detection. |
+| **`issued_at` / `consumed_at`** | Issuance/consumption timestamps. | Forensics, retries, race analysis. |
+| **`family_expires_at`** | Maximum lifetime of grant/RT family. | Stops rotation from extending access indefinitely. |
+| **`sender binding`** | DPoP/mTLS/client identity where applied. | Checks that the credential comes from the rightful holder. |
+| **`reason / incident`** | `REUSE_DETECTED`, `USER_LOGOUT`, `ADMIN_REVOKE`... | Distinguishes revocation causes. |
 
-Từng JWT/RT được gắn lineage **ở AS storage**. Không để client tự gửi family_id rồi dùng làm authority để revoke family của người khác.
+Each JWT/RT's lineage is tracked **in AS storage**. Never let a client self-submit `family_id` as authority to revoke someone else's family.
 
-### Hạn chế vòng đời family
+### Bounding Family Lifetime
 
-Một token mới có thể được cấp sau mỗi lần refresh, nhưng hệ thống cần chính sách:
+A fresh token may be issued on each refresh, yet the system needs a policy:
 
 ~~~text
 family.absoluteExpiry = grantStart + maximumRefreshLifetime
 successorExpiry = min(now + perTokenLifetime, family.absoluteExpiry)
 ~~~
 
-Đây là **ví dụ policy**, không phải một thời hạn bắt buộc của RFC. Việc cấp successor **không được tự kéo dài vô hạn thời hạn cuối** nếu chính sách có lifetime tuyệt đối.
+This is an **example policy**, not a mandatory RFC limit. Issuing a successor **must not extend the final deadline indefinitely** when an absolute lifetime policy exists.
 
-### Family khác account session toàn cục
+### Family vs. Global Account Session
 
-Một user có thể đăng nhập từ điện thoại, browser và BFF với **ba grants/token families** khác nhau. Reuse một family không nhất thiết phải logout toàn bộ thiết bị nếu risk policy không yêu cầu. Ngược lại, compromise lan rộng có thể cần account-wide response.
+One user may log in from a phone, browser, and BFF with **three distinct grants/token families**. Reuse in one family does not automatically require logging out every device unless risk policy demands it. Conversely, widespread compromise may warrant an account-wide response.
 
-**Phạm vi revoke phải có quy tắc rõ:** token bị lặp, active descendant, whole family, grant hoặc account/session ở mức rộng hơn.
+**Revocation scope needs clear rules:** re-presented token, active descendant, entire family, grant, or broader account/session.
 
-## 6. Tín hiệu reuse và hệ quả
+## 6. Reuse Signals and Outcomes
 
-| Kết quả tra RT | Diễn giải | Hành động thường phù hợp |
+| RT Lookup Outcome | Interpretation | Typical Appropriate Action |
 | --- | --- | --- |
-| **ACTIVE** | Token có thể đổi nếu mọi điều kiện khác đạt. | Atomic consume + issue successor. |
-| **CONSUMED** | Token đã được đổi một lần. | Reuse signal; từ chối; revoke family theo chính sách strict rotation. |
-| **REVOKED** | Token/grant đã bị vô hiệu trước đó. | Từ chối; không tạo successor; audit. |
-| **EXPIRED** | Credential quá thời hạn. | Từ chối; không mặc định đây là reuse compromise. |
-| **UNKNOWN** | Không tìm thấy trong trusted store. | Từ chối; tránh dò token existence; không tự đoán family. |
-| **WRONG_CLIENT** | Token gắn client khác. | Từ chối; security signal; không để attacker revoke family tùy ý. |
-| **BINDING_MISMATCH** | Sai proof of possession/certificate. | Từ chối, audit; áp compromise policy theo threat model. |
-| **FAMILY_COMPROMISED** | Family đã bị đánh dấu reuse/compromise. | Từ chối mọi descendant theo family state. |
+| **`ACTIVE`** | Token may be exchanged if all other conditions pass. | Atomic consume + issue successor. |
+| **`CONSUMED`** | Token was already exchanged once. | Reuse signal; reject; revoke family per strict rotation policy. |
+| **`REVOKED`** | Token/grant was previously invalidated. | Reject; issue no successor; audit. |
+| **`EXPIRED`** | Credential past expiration. | Reject; do not assume reuse compromise by default. |
+| **`UNKNOWN`** | Not found in trusted store. | Reject; prevent token existence probing; do not guess family. |
+| **`WRONG_CLIENT`** | Token bound to another client. | Reject; security signal; do not let attacker arbitrarily revoke family. |
+| **`BINDING_MISMATCH`** | Invalid proof of possession / certificate. | Reject, audit; apply compromise policy per threat model. |
+| **`FAMILY_COMPROMISED`** | Family already flagged for reuse/compromise. | Reject all descendants per family state. |
 
-**Không cung cấp status chi tiết cho client không tin cậy** như “token đã được dùng ở thiết bị khác”. OAuth token endpoint thường trả lỗi chung như **invalid_grant** cho invalid RT. Chi tiết được giữ trong telemetry có phân quyền.
+**Never return detailed internal status to untrusted clients** such as "token was already used on another device." The OAuth token endpoint normally returns a generic error like **`invalid_grant`** for invalid RTs. Keep details in access-controlled telemetry.
 
-## 7. Kỹ thuật lưu RT: bảo vệ raw token và khả năng tra cứu
+## 7. RT Storage Techniques: Protecting Raw Tokens and Lookup Ability
 
-Một RT nên được sinh từ CSPRNG đủ entropy. Với opaque RT, AS có thể chỉ lưu **digest tra cứu** thay vì raw token:
+An RT should be generated from a CSPRNG with high entropy. For opaque RTs, the AS can store only a **lookup digest** rather than the raw token:
 
 ~~~text
 rawRefreshToken <- CSPRNG(high entropy bytes)
@@ -269,44 +269,44 @@ store lookupDigest + family metadata
 return rawRefreshToken only to authorized client
 ~~~
 
-HMAC lookup secret là một lựa chọn vận hành hữu ích để tránh dùng raw RT trong database. Nếu token đủ entropy, SHA-256(token) cho lookup cũng có thể phù hợp tùy threat model; HMAC giúp tách fingerprint khỏi các bên không có secret.
+An HMAC lookup secret is a practical operational choice to avoid keeping raw RTs in the database. If the token has high entropy, `SHA-256(token)` for lookup can also work depending on threat model; HMAC isolates fingerprints from parties lacking the secret.
 
-### Điều không nên làm
+### What Not to Do
 
-- Không lưu raw RT vào access logs, metrics labels, crash reports hoặc ticket.
-- Không dùng password người dùng làm RT hoặc HMAC secret.
-- Không dùng một chuỗi RT ngắn, có thể dự đoán để rồi hy vọng hash sẽ cứu.
-- Không tái dùng HMAC lookup secret cho JWT signing, password hashing hay webhook MAC.
-- Không gửi family_id nhạy cảm làm quyền thao tác revoke nếu không đối chiếu grant/client.
-- Không cho phép SQL/Redis logs chứa RT raw trong câu lệnh.
-- Không chỉ xóa mọi record RT cũ: cần giữ **tombstone/used-token evidence** đủ theo security retention để nhận ra reuse trong khoảng liên quan.
+- Never log raw RTs in access logs, metric labels, crash reports, or tickets.
+- Never use a user's password as an RT or HMAC secret.
+- Never generate a short, predictable RT string and hope hashing saves it.
+- Never reuse the HMAC lookup secret for JWT signing, password hashing, or webhook MACs.
+- Never treat a sensitive `family_id` as authorization to revoke without verifying the grant/client.
+- Never allow SQL/Redis logs to record raw RTs in queries.
+- Never simply delete every old RT record: retain **tombstones / used-token evidence** per security retention to catch reuse within the relevant window.
 
-### Tombstone và retention
+### Tombstones and Retention
 
-Nếu record RT1 bị xóa ngay khi đổi thành RT2, khi attacker gửi RT1 lần nữa, AS chỉ thấy **UNKNOWN** và không biết family nào cần revoke.
+If `RT1`'s record is deleted immediately upon rotating to `RT2`, when an attacker sends `RT1` again, the AS sees only **`UNKNOWN`** and has no idea which family to revoke.
 
-Cần giữ một trong các cơ chế:
+Retain one of:
 
-- CONSUMED record và family_id.
-- Tombstone ánh xạ RT digest → family_id/status.
-- Một authenticated lineage/reuse ledger tương đương.
+- `CONSUMED` records and `family_id`.
+- A tombstone mapping `RT digest → family_id/status`.
+- An equivalent authenticated lineage/reuse ledger.
 
-**Retention phải bao phủ khoảng thời gian RT cũ có thể bị phát lại** theo threat model, nhưng cũng phải theo chính sách privacy/retention. Không lưu raw token chỉ vì muốn detect reuse.
+**Retention must cover the period an old RT could be replayed** under your threat model while obeying privacy/retention rules. Never store raw tokens just to detect reuse.
 
-## 8. Atomic consume: điều kiện bắt buộc để phát hiện reuse
+## 8. Atomic Consume: Mandatory Prerequisite for Reuse Detection
 
-Giả sử hai request **A và B** gửi RT1 gần như cùng lúc:
+Suppose two requests **A and B** submit `RT1` nearly simultaneously:
 
 ~~~text
-T1: A đọc RT1.status = ACTIVE.
-T2: B đọc RT1.status = ACTIVE.
-T3: A phát RT2 và đánh dấu RT1 CONSUMED.
-T4: B phát RT3 và đánh dấu RT1 CONSUMED.
+T1: A reads RT1.status = ACTIVE.
+T2: B reads RT1.status = ACTIVE.
+T3: A issues RT2 and marks RT1 CONSUMED.
+T4: B issues RT3 and marks RT1 CONSUMED.
 ~~~
 
-Nếu transaction không được thiết kế đúng, **hai successor RT2 và RT3 có thể cùng hợp lệ**, phá semantics one-time của refresh token rotation.
+Without proper transaction design, **both `RT2` and `RT3` can become valid**, breaking the one-time semantics of refresh token rotation.
 
-### State transition mong muốn
+### Desired State Transitions
 
 ~~~mermaid
 stateDiagram-v2
@@ -320,21 +320,21 @@ stateDiagram-v2
     EXPIRED --> [*]
 ~~~
 
-Trong mô hình này, **REUSE_DETECTED có thể chỉ là event/result**, không nhất thiết phải là trạng thái lưu riêng cho token; record token vẫn ở CONSUMED và family chuyển COMPROMISED/REVOKED.
+In this model, **`REUSE_DETECTED` can simply be an event/outcome**, not necessarily a persisted token state; the token record remains `CONSUMED` and the family moves to `COMPROMISED`/`REVOKED`.
 
-### Nguyên tắc
+### Principles
 
-- **Một RT ACTIVE có tối đa một lần chuyển thành CONSUMED thành công.**
-- Việc tạo successor, ghi parent-child lineage và cập nhật family state phải có tính **atomic/transactional** phù hợp.
-- Không trả RT2 cho client **trước khi** state của RT1 và RT2 được commit bền vững.
-- Khi thấy RT1 đã CONSUMED, phải kích hoạt nhánh reuse một cách nhất quán giữa các replicas.
-- Nếu một transaction rollback, RT1 không được chuyển CONSUMED trong khi RT2 đã có thể được sử dụng, và ngược lại.
+- **An `ACTIVE` RT can transition to `CONSUMED` successfully at most once.**
+- Creating the successor, recording parent-child lineage, and updating family state must have appropriate **atomic/transactional** guarantees.
+- Never return `RT2` to the client **before** the state of `RT1` and `RT2` commits durably.
+- When seeing `RT1` already `CONSUMED`, trigger the reuse branch consistently across replicas.
+- If a transaction rolls back, `RT1` must not remain `CONSUMED` while `RT2` is usable, or vice versa.
 
-**Một Redis GET + SET tách rời hoặc một UPDATE không có điều kiện đủ chặt có thể tạo race.** Cần atomic compare-and-set, database transaction hoặc script có semantics phù hợp.
+**A separate Redis `GET` + `SET` or an insufficiently constrained `UPDATE` can race.** Use atomic compare-and-set, database transactions, or scripts with matching semantics.
 
-## 9. Data model tối thiểu cho refresh token family
+## 9. Minimal Data Model for Refresh Token Families
 
-Schema minh họa (PostgreSQL-like) cho opaque RT lookup. Đây là **mẫu thiết kế để học**, cần điều chỉnh constraints, indexes, retention và consistency thực tế.
+Illustrative schema (PostgreSQL-like) for opaque RT lookups. This is a **learning design pattern**; adapt constraints, indexes, retention, and consistency to production.
 
 ~~~sql
 CREATE TABLE refresh_families (
@@ -368,47 +368,47 @@ CREATE TABLE refresh_tokens (
     successor_token_id UUID
 );
 
--- Mỗi family có tối đa một RT ACTIVE.
+-- Each family has at most one ACTIVE RT.
 CREATE UNIQUE INDEX one_active_rt_per_family
 ON refresh_tokens (family_id)
 WHERE state = 'ACTIVE';
 
--- Cùng một parent không được có hai successors.
+-- One parent cannot produce two successors.
 CREATE UNIQUE INDEX one_successor_per_parent
 ON refresh_tokens (parent_token_id)
 WHERE parent_token_id IS NOT NULL;
 ~~~
 
-### Điều gì chưa có trong schema minh họa?
+### What Is Missing from the Illustrative Schema?
 
-- Key version cho token lookup HMAC và chiến lược rotate lookup secret.
-- Partitioning/tombstone retention, indexes theo issued_at/consumed_at.
+- Key version for the token lookup HMAC and a lookup-secret rotation strategy.
+- Partitioning/tombstone retention, indexes on `issued_at`/`consumed_at`.
 - Sender-constrained RT metadata (DPoP/mTLS, certificate thumbprint).
-- Consent/scopes/resource authorization và refresh token lifetime bounds.
-- Multi-region writes, fencing hoặc globally linearizable family state.
-- Encryption at rest, audit event outbox và transaction isolation.
-- Phân quyền DB để resource server không đọc refresh token records.
+- Consent/scopes/resource authorization and refresh token lifetime bounds.
+- Multi-region writes, fencing, or globally linearizable family state.
+- Encryption at rest, audit event outbox, and transaction isolation.
+- DB privilege separation so resource servers cannot read refresh token records.
 
-**Schema không phải “production-ready DDL”.** Nó minh họa quan hệ family/parent/status/lookup cần để detect reuse.
+**This schema is not "production-ready DDL."** It illustrates the family/parent/status/lookup relationships required to detect reuse.
 
-### Tại sao cần unique indexes?
+### Why Are Unique Indexes Needed?
 
-- Unique token digest ngăn lookup ambiguity.
-- Unique active RT per family ngăn tồn tại hai descendant đang hoạt động.
-- Unique parent_token_id ngăn một parent sinh hai successor trong concurrent transactions.
+- A unique token digest prevents lookup ambiguity.
+- A unique active RT per family prevents two active descendants from coexisting.
+- A unique `parent_token_id` prevents one parent from spawning two successors under concurrent transactions.
 
-**Constraint hỗ trợ transaction; nó không thay kiểm token client binding và family state.**
+**Constraints reinforce transactions; they do not replace checking client binding and family state.**
 
-## 10. SQL transaction: consume RT1 và tạo RT2
+## 10. SQL Transaction: Consuming `RT1` and Issuing `RT2`
 
-Một cách an toàn là **khóa family row trước**, sau đó khóa token row, kiểm trạng thái và cập nhật successor cùng một transaction. Ví dụ giản lược:
+A safe approach **locks the family row first**, then locks the token row, inspects state, and inserts the successor within one transaction. Simplified example:
 
 ~~~sql
 BEGIN;
 
--- Ứng dụng đã tìm token row qua lookup digest và xác thực
--- các điều kiện client/grant/sender-bound context.
--- Lock family theo một thứ tự thống nhất trên mọi code paths.
+-- Application already located the token row via lookup digest and
+-- validated client/grant/sender-bound context.
+-- Lock family in a consistent order across all code paths.
 SELECT family_id, state, absolute_expires_at, current_token_id
 FROM refresh_families
 WHERE family_id = :family_id
@@ -420,22 +420,22 @@ WHERE token_id = :presented_token_id
   AND family_id = :family_id
 FOR UPDATE;
 
--- Branch trong application:
+-- Branch in application:
 -- a) family != ACTIVE -> DENY
 -- b) token == CONSUMED -> REUSE DETECTED
 -- c) token != ACTIVE / expired / wrong current token -> DENY
--- d) token ACTIVE + valid binding -> tiếp tục
+-- d) token ACTIVE + valid binding -> proceed
 
--- Sau khi kiểm (d), RT1 ngừng ACTIVE trước khi tạo RT2:
+-- After checking (d), RT1 stops being ACTIVE before creating RT2:
 UPDATE refresh_tokens
 SET state = 'CONSUMED',
     consumed_at = CURRENT_TIMESTAMP
 WHERE token_id = :presented_token_id
   AND state = 'ACTIVE';
 
--- Bắt buộc affected_rows = 1, nếu không ROLLBACK/handle race.
--- Raw RT2 phải được sinh bằng CSPRNG ở application;
--- database chỉ lưu lookup digest, không lưu RT2 plaintext.
+-- Must assert affected_rows = 1; otherwise ROLLBACK/handle race.
+-- Raw RT2 must be generated by CSPRNG in the application;
+-- database stores only the lookup digest, never plaintext RT2.
 INSERT INTO refresh_tokens (
     token_id, family_id, parent_token_id, token_lookup_hmac,
     state, issued_at, expires_at
@@ -454,25 +454,25 @@ SET current_token_id = :rt2_id,
 WHERE family_id = :family_id
   AND state = 'ACTIVE';
 
--- Bắt buộc affected_rows = 1.
+-- Must assert affected_rows = 1.
 COMMIT;
 ~~~
 
-Sau **COMMIT** thành công, AS mới có thể trả **AT2 và RT2** cho client. Access token có thể đã được ký ở bước trước nhưng **không được công bố** cho caller nếu transaction thất bại.
+Only after a successful **COMMIT** may the AS return **`AT2` and `RT2`** to the client. The access token may have been signed earlier, yet **must never be released** to the caller if the transaction fails.
 
-### Khi request B đến đồng thời
+### When Concurrent Request B Arrives
 
-Request B khóa cùng family và chờ. Khi request A commit, B thấy RT1 ở trạng thái CONSUMED. B phải xử lý **reuse event** theo policy, chứ không tạo successor mới.
+Request B blocks on the same family lock. Once request A commits, B sees `RT1` in `CONSUMED` state. B must run the **reuse event** path per policy rather than minting a new successor.
 
-Nếu hệ thống muốn tách **unexpected retry** và **compromise**, cần giao thức và cơ chế nhận diện retries được thiết kế riêng; không đơn giản cho CONSUMED RT đổi thêm một lần theo thời gian grace mà không đánh giá rủi ro.
+If the system wants to separate **unexpected retries** from **compromise**, it needs a specifically designed retry protocol and recognition mechanism—never naively let a `CONSUMED` RT exchange once more during a grace window without risk review.
 
-### Reuse branch và revoke family
+### Reuse Branch and Revoking the Family
 
-Phần ứng dụng khi đã khóa family:
+Application step once the family is locked:
 
 ~~~sql
--- Pseudocode SQL; chỉ chạy khi xác định token thuộc family
--- và điều kiện reuse được xác thực theo policy.
+-- SQL pseudocode; run only after confirming the token belongs to the family
+-- and reuse conditions are verified per policy.
 UPDATE refresh_families
 SET state = 'COMPROMISED',
     revoked_at = CURRENT_TIMESTAMP,
@@ -486,19 +486,19 @@ SET state = 'REVOKED'
 WHERE family_id = :family_id
   AND state = 'ACTIVE';
 
--- Ghi audit/outbox event trong cùng transaction.
--- COMMIT, sau đó response invalid_grant.
+-- Record audit/outbox event in the same transaction.
+-- COMMIT, then respond with invalid_grant.
 ~~~
 
-**Không cho một unknown RT string tự chỉ định family_id của nạn nhân và revoke family đó.** Phải tra digest → token record → family đã tồn tại, kiểm client/context và chống abuse. Bất kỳ ai giữ được bản RT cũ có thể cố ý gây family revoke; đó là một phần trade-off của replay detection, cần bảo vệ storage và rate-limit.
+**Never allow an unknown RT string to self-declare a victim's `family_id` and revoke that family.** Look up digest → existing token record → family, verify client/context, and rate-limit abuse. Anyone holding a real old RT can intentionally replay it to force family revocation; that is an inherent trade-off of replay detection, requiring storage protection and rate limits.
 
-### Family lock ordering
+### Family Lock Ordering
 
-Mọi flow thay đổi RT family (refresh, logout, admin revoke, reuse handling) phải dùng **consistent lock ordering** để giảm deadlock: thường khóa family trước rồi token. Nếu các flow khác khóa ngược, hệ thống có thể deadlock dưới tải thật.
+Every flow modifying an RT family (refresh, logout, admin revocation, reuse handling) must follow **consistent lock ordering** to avoid deadlocks—typically locking the family first and then the token. If different flows lock in reverse order, deadlocks will occur under real load.
 
-## 11. Refresh request: HTTP và kết quả lỗi
+## 11. Refresh Request: HTTP and Error Responses
 
-Request (giá trị giả không dùng được):
+Request (fictional unusable values):
 
 ~~~http
 POST /oauth/token HTTP/1.1
@@ -508,9 +508,9 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=EXAMPLE_REFRESH_TOKEN
 ~~~
 
-Với confidential client, còn phải **authenticate client** theo phương thức đã đăng ký. Với public client, áp sender-constraining hoặc rotation theo chính sách AS, kiểm client binding và các điều kiện refresh. Các giá trị ví dụ không phải credential thật.
+For confidential clients, also **authenticate the client** per registered method. For public clients, enforce sender-constraining or rotation per AS policy, verify client binding, and check refresh conditions. Sample values are not real credentials.
 
-### Refresh thành công
+### Successful Refresh
 
 ~~~http
 HTTP/1.1 200 OK
@@ -526,9 +526,9 @@ Pragma: no-cache
 }
 ~~~
 
-Nếu AS phát rotation, client **phải thay RT cũ bằng RT mới một cách bền vững và an toàn**. Không tiếp tục dùng RT1 cho lần refresh tiếp theo.
+If the AS performs rotation, the client **must durably and securely replace the old RT with the new RT**. Never continue sending `RT1` on the next refresh.
 
-### Refresh token đã sử dụng lại
+### Reused Refresh Token
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -540,82 +540,82 @@ Cache-Control: no-store
 }
 ~~~
 
-Không cần trả các thông tin như **family_id, client IP trước đó, user identity, RT successor token ID hoặc nguyên nhân security cụ thể** cho người trình token. Những dữ kiện đó thuộc audit nội bộ.
+Never return details such as **`family_id`, previous client IP, user identity, successor RT token ID, or the specific security reason** to the token presenter. Keep those details in internal audits.
 
-### Điều quan trọng sau invalid_grant
+### Important Steps After `invalid_grant`
 
-- Client hợp lệ nên xóa credential family bị từ chối và kích hoạt **reauthentication/recovery** phù hợp.
-- Không loop retry vô hạn với RT cũ.
-- Không tự chuyển sang password grant hoặc một bypass flow kém an toàn.
-- Nếu server đã revoke whole family, những RT successors của family ấy phải bị chặn, dù client còn giữ RT2.
+- A legitimate client should clear the rejected credential family and trigger appropriate **re-authentication/recovery**.
+- Never loop indefinitely retrying the old RT.
+- Never silently downgrade to password grant or a less secure bypass flow.
+- Once the server revokes the whole family, successor RTs in that family must also be blocked, even if the client still holds `RT2`.
 
-## 12. Mất response khi refresh: source của false-positive reuse
+## 12. Lost Response During Refresh: Source of False-Positive Reuse
 
-Một lỗi thực tế:
+A real-world failure:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant AS as AS
     participant DB as RT family store
-    C->>AS: Refresh bằng RT1
+    C->>AS: Refresh with RT1
     AS->>DB: RT1 CONSUMED, RT2 ACTIVE (COMMIT)
-    AS--xC: Response AT2 + RT2 bị mất trên mạng
-    C->>AS: Retry POST với RT1
-    AS->>DB: RT1 đã CONSUMED
+    AS--xC: Response AT2 + RT2 lost on network
+    C->>AS: Retry POST with RT1
+    AS->>DB: RT1 already CONSUMED
     DB-->>AS: REUSE_DETECTED
-    AS-->>C: invalid_grant; family có thể bị revoke
+    AS-->>C: invalid_grant; family may be revoked
 ~~~
 
-**Server không thể biết chắc đó là retry của client hợp lệ hay attacker có bản RT1** chỉ từ RT1. Đây là một ranh giới tin cậy cố hữu của bearer RT rotation.
+**The server cannot tell for certain whether this is a legitimate client retry or an attacker holding `RT1`** from `RT1` alone. That is an inherent trust boundary of bearer RT rotation.
 
-### Biện pháp phía client
+### Client-Side Mitigations
 
-1. Dùng **single-flight refresh**: nhiều requests cần token mới cùng chờ một refresh operation.
-2. Đồng bộ việc cập nhật RT giữa tabs/processes theo platform (nếu có).
-3. Không để HTTP client tự động retry POST token endpoint mà không có contract.
-4. Lưu RT2 an toàn và **atomic** trước khi sử dụng RT2 cho lần refresh kế tiếp.
-5. Không giữ bản RT1 trong storage lâu hơn cần thiết.
-6. Nếu gặp invalid_grant, dừng refresh loop và yêu cầu reauthentication khi phù hợp.
-7. Kiểm vùng lỗi mobile/offline/background service cùng refresh một session.
+1. Use **single-flight refresh**: multiple requests needing a fresh token await a single refresh operation.
+2. Synchronize RT updates across tabs/processes per platform (where available).
+3. Never let the HTTP client automatically retry `POST` to the token endpoint without an explicit contract.
+4. Persist `RT2` securely and **atomically** before using `RT2` for the next refresh.
+5. Never retain `RT1` in storage longer than necessary.
+6. Upon receiving `invalid_grant`, stop the refresh loop and prompt re-authentication where appropriate.
+7. Audit mobile/offline/background-service edge cases that might refresh the same session concurrently.
 
-### Grace period: lợi và hại
+### Grace Period: Pros and Cons
 
-Một số hệ thống cân nhắc grace period ngắn để giảm false positives do network loss hoặc concurrent refresh.
+Some systems consider a short grace period to cut down false positives from network loss or concurrent refreshes.
 
-**Rủi ro:** nếu cho RT1 đã tiêu thụ được dùng lại trong grace mà không có binding bảo vệ, attacker giữ RT1 cũng có thể refresh trong khoảng đó và né reuse detection.
+**Risk:** letting a consumed `RT1` be reused during a grace window without protective bindings allows an attacker holding `RT1` to refresh during that window as well and evade reuse detection.
 
-Các phương án cần security review:
+Options requiring security review:
 
-- **Không cho grace** và chấp nhận reauthentication khi retry không an toàn.
-- Một **idempotent refresh retry protocol** gắn với cùng authenticated client/sender key và operation ID đáng tin, có cache response bảo vệ nghiêm ngặt.
-- Dùng **sender-constrained refresh tokens** để giảm khả năng bản RT bị copy sử dụng bởi bên không giữ key.
-- Thiết kế response recovery riêng thay vì phát hai successors độc lập.
+- **No grace period**, accepting re-authentication when retries are unsafe.
+- An **idempotent refresh retry protocol** tightly bound to the authenticated client / sender key and a trustworthy operation ID, serving a strictly protected cached response.
+- **Sender-constrained refresh tokens** to make copied RTs unusable without the key.
+- A dedicated response-recovery mechanism rather than minting two independent successors.
 
-**Không có một grace window “mặc định an toàn” áp dụng cho mọi OAuth client.** Nếu xây grace, phải phân tích người tấn công có thể biết cả token và idempotency key/request headers hay không.
+**There is no "safe by default" grace window valid for all OAuth clients.** If building one, analyze whether an attacker could obtain both the token and the idempotency key / request headers.
 
-## 13. Idempotency khác với phát hiện reuse
+## 13. Idempotency Differs from Reuse Detection
 
-Trong nghiệp vụ, idempotency giúp **lặp cùng operation mà không nhân đôi side effect**. Trong bảo mật credential, một giá trị one-time thường yêu cầu **request thứ hai bị từ chối**.
+In business logic, idempotency lets you **repeat an operation without duplicating side effects**. In credential security, a one-time value usually requires **rejecting the second request**.
 
-| Khái niệm | Dùng để | Ví dụ |
+| Concept | Purpose | Example |
 | --- | --- | --- |
-| **Refresh token rotation** | Phát RT successor mới, chặn credential cũ. | RT1 dùng lần hai → invalid_grant/reuse signal. |
-| **Authorization code one-time** | Chặn code được redeem nhiều lần. | Code1 redeem lần hai → fail. |
-| **DPoP proof jti** | Chống dùng lại cùng proof trong replay window. | JTI của một proof được trình lại → fail. |
-| **HTTP idempotency key** | Nhận diện retry cùng một business operation. | POST /orders lặp với cùng key → không tạo order thứ hai. |
+| **Refresh token rotation** | Issues a new RT successor, blocks old credential. | `RT1` used twice → `invalid_grant`/reuse signal. |
+| **One-time authorization code** | Prevents exchanging a code multiple times. | `Code1` redeemed twice → fails. |
+| **DPoP proof `jti`** | Prevents reusing the same proof inside the replay window. | Re-presented proof JTI → fails. |
+| **HTTP idempotency key** | Identifies retries of the same business operation. | Repeated `POST /orders` with same key → does not create a second order. |
 
-Không đơn giản dùng một **Idempotency-Key** do client tự đặt để đổi lại RT1 đã CONSUMED mà không có kiểm sender binding và một recovery contract an toàn. Nếu attacker copy được request đầy đủ, nó có thể copy cả idempotency key.
+Never blindly let a client-supplied **`Idempotency-Key`** re-exchange an already-`CONSUMED` `RT1` without verifying sender binding and a secure recovery contract. If an attacker copied the full request, they copied the idempotency key too.
 
-### Business POST khác token refresh
+### Business POSTs Differ from Token Refreshes
 
-Order service có thể trả cùng kết quả tạo đơn khi client gửi lại cùng idempotency key, nhưng vẫn phải kiểm **authorization và token validity của mỗi request**.
+An Order service can return the same order-creation result when a client re-sends the same idempotency key, yet must still check **authorization and token validity on every request**.
 
-**Idempotency không cho phép bỏ qua OAuth authentication.** Một idempotency key không phải Bearer credential, và không phải bằng chứng rằng caller hiện tại là người đã thực hiện request gốc.
+**Idempotency never permits skipping OAuth authentication.** An idempotency key is not a Bearer credential, nor proof that the current caller initiated the original request.
 
-## 14. Phạm vi phát hiện reuse theo từng lớp
+## 14. Scope of Reuse Detection Across Layers
 
-Có ít nhất ba nơi có thể xử lý reuse:
+Reuse is handled in at least three places:
 
 ~~~mermaid
 flowchart TD
@@ -627,60 +627,60 @@ flowchart TD
     APP --> IDEMP["Business idempotency / duplicate event tracking"]
 ~~~
 
-- **AS** chịu trách nhiệm refresh token family và authorization code state.
-- **RS** chịu trách nhiệm sender proof/replay validation cho HTTP request nếu dùng DPoP, kiểm AT issuer/aud/scope/expiry.
-- **Business API** chịu trách nhiệm idempotency của hành động nghiệp vụ, ví dụ thanh toán hoặc duyệt đơn.
+- **AS** owns refresh token families and authorization code state.
+- **RS** owns sender proof / replay validation for HTTP requests when using DPoP, plus verifying AT issuer/`aud`/scope/expiry.
+- **Business API** owns idempotency of business actions such as payments or order approvals.
 
-Không để một **global "token reuse cache"** làm cả ba việc mà không phân biệt key, TTL, semantics và hậu quả.
+Never build one **global "token reuse cache"** to do all three jobs without separating keys, TTLs, semantics, and consequences.
 
-### Ví dụ Orders API
+### Orders API Example
 
-Một user có AT scope orders:read gọi GET /orders ba lần: **chấp nhận** nếu mọi lần đều đúng authorization.
+A user with an AT carrying `orders:read` calls `GET /orders` three times: **allowed** if all calls pass authorization.
 
-Cùng user gọi POST /orders với cùng idempotency key hai lần: API có thể bảo đảm tạo **một order**, nhưng vẫn kiểm AT/request permissions.
+The same user calls `POST /orders` twice with the same idempotency key: the API can guarantee creating **one order**, while still validating AT/request permissions.
 
-Cùng RT1 được gửi hai lần tại AS sau rotation: AS xử lý **refresh reuse**, không phải Orders API.
+The same `RT1` sent twice to the AS after rotation: the AS handles **refresh reuse**, not the Orders API.
 
-Cùng DPoP proof jti được gửi hai lần đến RS: RS xử lý **proof replay**, không nhất thiết revoke cả RT family ngay.
+The same DPoP proof `jti` sent twice to the RS: the RS handles **proof replay**, without necessarily revoking the entire RT family immediately.
 
-## 15. Không chỉ dựa vào địa chỉ IP hoặc User-Agent
+## 15. Never Rely Solely on IP Address or User-Agent
 
-Attacker có thể gửi từ:
+An attacker may send requests from:
 
-- Cùng mạng NAT, VPN hoặc proxy với client hợp lệ.
-- Địa chỉ IP khác vì mobile roaming.
-- Browser/User-Agent giống client thật.
-- Một server/extension đã bị chiếm và có thể dùng cùng session context.
+- The same NAT, VPN, or proxy as the legitimate client.
+- A different IP address due to mobile roaming.
+- A Browser/User-Agent identical to the real client.
+- A compromised server or extension sharing the same session context.
 
-Một heuristic:
+A heuristic like:
 
 ~~~text
 if same refresh token from new IP:
     definitely attacker
 ~~~
 
-là sai. IP/UA/ASN/device signals có thể bổ trợ **risk scoring**, nhưng không thay được **cryptographic sender binding** hoặc trạng thái one-time.
+is wrong. IP/UA/ASN/device signals can inform **risk scoring**, yet never replace **cryptographic sender binding** or one-time state.
 
-### Risk signals có giá trị gì?
+### Which Risk Signals Are Valuable?
 
-- Cùng RT đã CONSUMED được gửi từ nhiều địa lý/network khác nhau.
-- DPoP proof bị lặp với cùng jti/htm/htu.
-- Repeated invalid_grant trên nhiều client/grants.
-- Refresh token dùng sai client binding hoặc từ automation không mong đợi.
-- Mẫu AT sử dụng ở audience hoặc endpoint bất thường.
-- User/reporting về logout đột ngột sau family revoke.
+- The same `CONSUMED` RT arriving from distinct geographies/networks.
+- Repeated DPoP proofs with matching `jti`/`htm`/`htu`.
+- Repeated `invalid_grant` errors across clients/grants.
+- Refresh tokens presented with wrong client bindings or unexpected automation.
+- AT usage patterns targeting unusual audiences or endpoints.
+- Users reporting sudden logouts following family revocation.
 
-Những tín hiệu này giúp điều tra/điều chỉnh chính sách; phải cân nhắc **false positive, privacy, retention và tỷ lệ tấn công chủ động gây revoke**.
+These signals aid investigation and policy tuning; weigh **false positives, privacy, retention, and deliberate revocation-DoS attacks**.
 
-**Không xem IP như một định danh bảo mật ổn định cho OAuth session.**
+**Never treat an IP address as a stable security identity for an OAuth session.**
 
-## 16. DPoP proof replay: jti không phải refresh token family
+## 16. DPoP Proof Replay: `jti` Is Not a Refresh Token Family
 
-**DPoP — Demonstrating Proof of Possession** (RFC 9449) là cơ chế OAuth sender-constraining sử dụng **chữ ký bất đối xứng của client** cho một request cụ thể.
+**DPoP — Demonstrating Proof of Possession** (RFC 9449) is an OAuth sender-constraining mechanism using a **client asymmetric signature** bound to a specific request.
 
-Khác một Bearer token, request dùng DPoP-bound access token cần proof cho thấy caller có private key được ràng với token.
+Unlike a Bearer token, a request carrying a DPoP-bound access token needs a proof showing the caller holds the private key bound to the token.
 
-Một DPoP proof thường là JWT có header:
+A DPoP proof is typically a JWT with header:
 
 ~~~json
 {
@@ -695,9 +695,9 @@ Một DPoP proof thường là JWT có header:
 }
 ~~~
 
-Public JWK x/y ở đây chỉ là placeholder, không tạo thành một public key hợp lệ. Private key **không được nằm trong DPoP header**.
+Public JWK `x`/`y` here are placeholders and do not form a valid public key. The private key **must never appear inside the DPoP header**.
 
-Claims minh họa khi gọi Orders API:
+Illustrative claims when calling Orders API:
 
 ~~~json
 {
@@ -709,35 +709,35 @@ Claims minh họa khi gọi Orders API:
 }
 ~~~
 
-Giá trị **iat** chỉ minh họa; server phải dùng thời gian hiện tại của môi trường và chính sách freshness để xác minh. **ath** trong request đến Resource Server ràng proof với access token đi kèm; nó được tính theo RFC 9449, không là chuỗi tùy ý.
+The **`iat`** value is illustrative; the server must validate against current environment time and its freshness policy. **`ath`** in requests to a Resource Server binds the proof to the accompanying access token; it is computed per RFC 9449, not an arbitrary string.
 
-### Các trường quan trọng
+### Key Fields
 
-| Thành phần | Ý nghĩa | Kiểm tra chính |
+| Component | Meaning | Key Check |
 | --- | --- | --- |
-| **typ=dpop+jwt** | Đánh dấu DPoP proof JWT. | Không chấp nhận JWT type khác. |
-| **alg** | Thuật toán signature bất đối xứng được profile hỗ trợ. | Không chấp nhận none/HS256 và alg ngoài policy. |
-| **jwk** | Public key dùng verify proof. | Dạng public key hợp lệ, không có private fields. |
-| **jti** | Định danh duy nhất cho từng proof JWT. | Chặn dùng lại cùng jti trong replay window theo key/realm. |
-| **htm** | HTTP method. | Khớp method của request hiện tại. |
-| **htu** | HTTP target URI theo quy tắc DPoP. | Khớp URI hiện tại theo RFC normalization, không nhầm proxy host. |
-| **iat** | Proof issued-at time. | Nằm trong acceptable freshness window; giới hạn skew. |
-| **ath** | Access token hash trong proof gửi RS. | Phải khớp access token của request. |
-| **nonce** | Server-issued challenge khi policy yêu cầu. | Phải đúng nonce, thời hạn và replay/issuance policy. |
+| **`typ=dpop+jwt`** | Identifies a DPoP proof JWT. | Reject any other JWT type. |
+| **`alg`** | Profile-supported asymmetric signature algorithm. | Reject `none`/`HS256` and disallowed algorithms. |
+| **`jwk`** | Public key used to verify proof. | Valid public key format; no private fields. |
+| **`jti`** | Unique identifier per proof JWT. | Block reusing the same `jti` inside the replay window per key/realm. |
+| **`htm`** | HTTP method. | Matches the current request's method. |
+| **`htu`** | Target HTTP URI per DPoP rules. | Matches current URI per RFC normalization; do not mistake proxy host. |
+| **`iat`** | Proof issued-at time. | Lies within acceptable freshness window; bounded skew. |
+| **`ath`** | Access token hash in RS proofs. | Must match the request's access token. |
+| **`nonce`** | Server-issued challenge when required by policy. | Must match valid nonce, expiry, and replay/issuance policy. |
 
-### Token endpoint khác Resource Server
+### Token Endpoint vs. Resource Server
 
-DPoP proof ở **AS token endpoint** ràng phương thức và URI của token request, và có thể có server nonce. Nó không tự bắt buộc **ath** như khi client trình access token đến Resource Server.
+A DPoP proof at the **AS token endpoint** binds the token request's method and URI and may carry a server nonce. It does not require **`ath`** the way a client presenting an access token to a Resource Server does.
 
-DPoP proof ở **RS** cần kiểm binding với **access token** thông qua ath và public key thumbprint liên kết với confirmation claim của token theo profile.
+A DPoP proof at an **RS** must check binding to the **access token** via `ath` and the public key thumbprint linked to the token's confirmation claim per profile.
 
-**Không gán cùng một rule về ath/nonce cho mọi DPoP endpoint mà bỏ qua những khác biệt đã được RFC định nghĩa.**
+**Never apply a single blanket rule for `ath`/nonce across all DPoP endpoints while ignoring RFC-defined differences.**
 
-## 17. DPoP jti replay cache và atomic uniqueness
+## 17. DPoP `jti` Replay Cache and Atomic Uniqueness
 
-Một proof JWT có chữ ký đúng **vẫn có thể bị replay nguyên xi** nếu server không lưu trạng thái jti đã thấy trong khoảng thời gian được phép.
+A validly signed proof JWT **can still be replayed verbatim** unless the server records seen `jti` values for the duration of the acceptance window.
 
-### Luồng verify
+### Verification Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -752,7 +752,7 @@ sequenceDiagram
     KEY-->>RS: Valid current-request proof
     RS->>CACHE: Atomically insert (realm,jkt,jti) if absent
     CACHE-->>RS: Inserted, first use
-    RS-->>C: Authorized result theo scope/permission
+    RS-->>C: Authorized result per scope/permission
     C->>RS: Replay same AT + proof P1
     RS->>KEY: Verify proof/binding
     KEY-->>RS: Structurally valid
@@ -761,11 +761,11 @@ sequenceDiagram
     RS-->>C: Reject replayed proof
 ~~~
 
-Trong thực tế, authentication/authorization cũng còn kiểm issuer, audience, token type, expiry, access token status và business permission. Sơ đồ tập trung vào điểm **detect reuse của proof**.
+In practice, authentication/authorization also validates issuer, audience, token type, expiry, access token status, and business permissions. The diagram focuses on **detecting proof reuse**.
 
-### Replay key gồm những gì?
+### What Goes into the Replay Key?
 
-Một thiết kế có thể dùng:
+One possible design:
 
 ~~~text
 replayKey = HMAC_SHA256(
@@ -774,25 +774,25 @@ replayKey = HMAC_SHA256(
 )
 ~~~
 
-Đây là **cách tạo cache key nội bộ minh họa**, không phải công thức RFC bắt buộc. Khi dùng phép nối, phải định nghĩa encoding/length-prefix hoặc domain separation để tránh ambiguity. **realmId** cần phản ánh phạm vi RS/AS có yêu cầu uniqueness chung. Nếu cùng DPoP key dùng với nhiều service, mỗi service có thể có own replay state theo trust boundary và RFC profile.
+This is an **illustrative internal cache-key formula**, not a mandatory RFC format. When concatenating, specify length-prefixed encoding or domain separation to prevent ambiguity. **`realmId`** must reflect the scope of RS/AS sharing uniqueness requirements. If the same DPoP key accesses multiple services, each service may maintain its own replay state per trust boundary and RFC profile.
 
-**Đừng dùng chỉ jti làm global cache key nếu không tính đến key/realm**, vì hai client có thể vô tình hoặc cố ý chọn cùng jti. Ngược lại, không ràng uniqueness quá hẹp theo full URL nếu policy yêu cầu jti không lặp trong cùng key/window; attacker có thể thử replay trên endpoint khác để né cache.
+**Never use bare `jti` as a global cache key ignoring key/realm**, as two clients could collide by accident or design. Conversely, do not scope uniqueness narrowly by full URL if policy demands `jti` uniqueness across endpoints for the same key/window; an attacker could replay on another endpoint to bypass the cache.
 
-### Atomic SET-if-absent
+### Atomic SET-If-Absent
 
-Ví dụ khái niệm Redis:
+Conceptual Redis example:
 
 ~~~text
 SET replay:<opaque_digest> seen NX PX <ttl_milliseconds>
 ~~~
 
-- **NX:** thành công chỉ khi cache key chưa tồn tại.
-- **PX:** expiry của replay record theo milliseconds.
-- Hai request đồng thời có cùng replayKey: đúng một insert thắng nếu cả hai truy cập **cùng atomic authority**.
-- Khi insert thất bại vì key đã tồn tại: từ chối proof bị phát lại.
-- Khi cache unavailable: không được tự coi proof là mới.
+- **`NX`:** succeeds only if the cache key does not exist yet.
+- **`PX`:** replay record expiration in milliseconds.
+- Two concurrent requests with the same `replayKey`: exactly one insert wins if both hit the **same atomic authority**.
+- When insert fails because the key exists: reject the replayed proof.
+- When the cache is unavailable: never assume the proof is fresh.
 
-**Không dùng GET rồi SET tách rời**:
+**Never use separate `GET` then `SET`**:
 
 ~~~text
 if redis.get(key) is null:
@@ -800,13 +800,13 @@ if redis.get(key) is null:
     accept()
 ~~~
 
-Hai requests có thể cùng đọc null trước khi cả hai ghi. Thay bằng **single atomic insert** hoặc một unique constraint/transaction tương đương.
+Two requests can both read `null` before either writes. Replace with a **single atomic insert** or an equivalent unique constraint / transaction.
 
-### TTL của replay record
+### Replay Record TTL
 
-Không gán bừa TTL là **access token lifetime**. TTL cần dựa trên **proof acceptance window**, timestamp skew, server nonce semantics, phân phối giữa các replica và khả năng clock drift.
+Do not blindly set TTL to the **access token lifetime**. Base TTL on the **proof acceptance window**, timestamp skew, server nonce semantics, cross-replica distribution, and potential clock drift.
 
-Ví dụ:
+Example:
 
 ~~~text
 proof accepted only if:
@@ -819,101 +819,101 @@ replay record retention:
     again while it still passes freshness/nonce checks
 ~~~
 
-Nếu replay record hết hạn **trước khi proof vẫn được coi là fresh**, cùng proof có thể được chấp nhận lần nữa. Nếu TTL quá dài không giới hạn, cache có thể tiêu thụ bộ nhớ không cần thiết.
+If the replay record expires **while the proof is still considered fresh**, the same proof can be accepted again. If TTL is unboundedly long, the cache wastes memory unnecessarily.
 
-### Chỉ đánh dấu jti sau xác thực proof
+### Mark `jti` Only After Proof Verification
 
-Một attacker có thể gửi proof giả chứa jti mà họ đoán được. Nếu server ghi jti vào cache **trước khi verify signature/binding**, attacker có thể gây cache poisoning/DoS.
+An attacker could send forged proofs containing guessed `jti`s. If the server writes `jti` into the cache **before verifying signature/binding**, the attacker can cause cache poisoning / DoS.
 
-Hợp lý hơn:
+Better order:
 
-1. Parse kích thước và syntax có giới hạn.
-2. Verify proof signature/alg/public JWK.
-3. Verify htm/htu/iat/ath/nonce và key binding.
-4. **Atomic insert replay key** ngay trước khi chấp nhận proof.
-5. Kiểm authorization và thực thi request theo contract.
+1. Parse with bounded size and syntax.
+2. Verify proof signature, `alg`, and public JWK.
+3. Verify `htm`/`htu`/`iat`/`ath`/nonce and key binding.
+4. **Atomically insert the replay key** right before accepting the proof.
+5. Check authorization and execute the request per contract.
 
-Thứ tự có thể được tối ưu theo thư viện nhưng không được chấp nhận một proof chưa có **uniqueness decision** khi policy bắt buộc one-time jti.
+Ordering may be optimized per library, yet no proof may be accepted without a **uniqueness decision** when policy mandates one-time `jti`.
 
-## 18. DPoP nonce và replay window không thay nhau
+## 18. DPoP `nonce` and Replay Windows Do Not Replace Each Other
 
-Một Resource Server/AS có thể yêu cầu **server-provided DPoP nonce** theo RFC 9449.
+A Resource Server / AS may require a **server-provided DPoP nonce** per RFC 9449.
 
-Vì sao cần nonce?
+Why require a nonce?
 
-- Hỗ trợ freshness được bên nhận kiểm soát.
-- Giảm phụ thuộc vào đồng hồ client.
-- Giúp hạn chế một số hình thức pre-generated proofs hoặc clock-skew issues.
-- Cung cấp thêm context chống replay khi implementation đúng.
+- Provides receiver-controlled freshness.
+- Reduces reliance on client clocks.
+- Helps curb certain pre-generated proofs and clock-skew issues.
+- Supplies additional anti-replay context when implemented properly.
 
-Nhưng **nonce không tự làm jti uniqueness không cần thiết**. Nếu nonce có thể được dùng cho nhiều requests trong một khoảng, attacker có thể phát lại chính proof chứa nonce hợp lệ.
+However, **a nonce alone does not make `jti` uniqueness unnecessary**. If a nonce can be reused across multiple requests within a window, an attacker can replay the exact proof carrying that valid nonce.
 
-### Nonce challenge theo profile
+### Nonce Challenge Flow per Profile
 
 ~~~text
-1. RS/AS yêu cầu nonce.
-2. Client nhận challenge và server-provided nonce.
-3. Client tạo DPoP proof mới có nonce đó.
-4. Server kiểm nonce validity + method/URI/time/key binding.
-5. Server vẫn kiểm jti reuse trong acceptance policy.
+1. RS/AS requires a nonce.
+2. Client receives challenge and server-provided nonce.
+3. Client builds a fresh DPoP proof containing that nonce.
+4. Server verifies nonce validity + method/URI/time/key binding.
+5. Server still checks jti reuse per acceptance policy.
 ~~~
 
-Không nhầm server DPoP nonce với **OIDC nonce của authentication transaction**. Hai giá trị cùng tên nhưng mục đích, nơi tạo và quy tắc xác minh khác nhau.
+Do not confuse a server DPoP nonce with an **OIDC authentication-transaction `nonce`**. Both share a name yet differ in purpose, origin, and verification rules.
 
-### Một DPoP proof không được tái sử dụng cho nhiều requests
+### One DPoP Proof Must Never Be Reused Across Requests
 
-Client nên tạo **proof mới với jti mới cho mỗi HTTP request cần DPoP**, kể cả khi dùng cùng access token và cùng private key.
+The client must generate a **fresh proof with a fresh `jti` for every HTTP request requiring DPoP**, even when reusing the same access token and private key.
 
-Client không nên cache một proof JWT rồi gắn cho nhiều API calls chỉ vì proof còn trong time window.
+Clients must never cache a proof JWT and attach it to multiple API calls simply because the proof remains inside its time window.
 
-## 19. Sender-binding: mTLS và DPoP khác một replay list
+## 19. Sender Binding: mTLS and DPoP Differ from a Replay List
 
-### DPoP-bound access token
+### DPoP-Bound Access Token
 
-Một access token có thể mang public key thumbprint dưới **cnf.jkt** theo profile. RS cần kiểm DPoP proof key tương ứng, access-token hash, request binding và proof replay.
+An access token can carry a public-key thumbprint under **`cnf.jkt`** per profile. The RS must verify the matching DPoP proof key, access-token hash, request binding, and proof replay.
 
-Khi attacker chỉ có raw access token nhưng không có DPoP private key, AT bị copy **không đủ** để gọi RS nếu sender-constraining được enforce đúng.
+When an attacker holds only the raw access token without the DPoP private key, the copied AT **is insufficient** to call the RS if sender-constraining is enforced properly.
 
-### mTLS certificate-bound access token
+### mTLS Certificate-Bound Access Token
 
-Với RFC 8705, access token có thể bị ràng với client certificate, thường qua confirmation claim như **cnf.x5t#S256**. RS kiểm TLS client certificate thực sự của request phù hợp token binding.
+Under RFC 8705, an access token can be bound to a client certificate, typically via a confirmation claim such as **`cnf.x5t#S256`**. The RS verifies that the request's actual TLS client certificate matches the token binding.
 
-Không đánh dấu mTLS-bound AT **single-use**: client hợp lệ có thể gọi nhiều requests với cùng AT và certificate. mTLS giảm replay bởi attacker **chỉ lấy được token**, không ngăn attacker có cả token và private key/certificate hoặc chiếm được client runtime.
+Never mark an mTLS-bound AT **single-use**: legitimate clients can make multiple requests using the same AT and certificate. mTLS prevents replay by an attacker **holding only the token**, not an attacker holding both the token and the certificate private key or controlling the client runtime.
 
-### So sánh
+### Comparison
 
-| Cơ chế | Dữ liệu kiểm ở request | Reuse semantics |
+| Mechanism | What Is Checked on Request | Reuse Semantics |
 | --- | --- | --- |
-| **Bearer AT** | Token validity, issuer/aud/scope/expiry. | Token có thể dùng nhiều lần. |
-| **DPoP AT** | AT + mỗi request một proof có signature, htm/htu/ath/iat/jti và nonce nếu yêu cầu. | AT có thể dùng nhiều lần; **proof jti** cần freshness/anti-replay. |
-| **mTLS-bound AT** | AT + TLS client certificate khớp binding. | AT và certificate dùng nhiều requests; cần đúng holder. |
-| **Rotating RT** | RT + client/sender binding + active family state. | Mỗi RT chỉ được consume một lần. |
+| **Bearer AT** | Token validity, issuer/`aud`/scope/expiry. | Token can be used many times. |
+| **DPoP AT** | AT + per-request proof with signature, `htm`/`htu`/`ath`/`iat`/`jti`, and nonce if required. | AT can be used many times; **proof `jti`** requires freshness/anti-replay. |
+| **mTLS-bound AT** | AT + TLS client certificate matching binding. | AT and certificate work across many requests; requires rightful holder. |
+| **Rotating RT** | RT + client/sender binding + active family state. | Each RT can be consumed at most once. |
 
-**Không biến sender-binding thành thay thế cho authorization.** RS vẫn kiểm đúng aud, scope, principal, tenant và permission với từng request.
+**Never turn sender-binding into a substitute for authorization.** The RS still checks `aud`, scope, principal, tenant, and permissions on every request.
 
-## 20. Authorization code: reuse là code interception/redeem sai
+## 20. Authorization Codes: Reuse Signals Code Interception or Faulty Redemption
 
-Trong OAuth 2.0 Authorization Code Flow, một **authorization code** là credential ngắn hạn và **one-time**.
+In the OAuth 2.0 Authorization Code Flow, an **authorization code** is a short-lived, **one-time** credential.
 
 ~~~text
-AS phát authorization code CODE1
-Client đổi CODE1 tại token endpoint
-AS đánh dấu CODE1 consumed
-Client/attacker gửi lại CODE1
-AS từ chối, không cấp token lần hai
+AS issues authorization code CODE1
+Client exchanges CODE1 at token endpoint
+AS marks CODE1 consumed
+Client/attacker re-sends CODE1
+AS rejects, issues no second set of tokens
 ~~~
 
-### Atomic redemption
+### Atomic Redemption
 
-Giống RT rotation, phải bảo đảm:
+Like RT rotation, ensure:
 
-- Code chưa hết hạn.
-- Code thuộc đúng client_id và redirect_uri theo protocol.
-- Client authentication/PKCE verifier đúng theo authorization transaction.
-- Code được **redeem tối đa một lần**.
-- Code state transition và token issuance có consistency phù hợp.
+- Code has not expired.
+- Code belongs to the exact `client_id` and `redirect_uri` per protocol.
+- Client authentication / PKCE verifier matches the authorization transaction.
+- Code is **redeemed at most once**.
+- Code state transition and token issuance maintain proper consistency.
 
-Một cơ chế giả định:
+Hypothetical mechanism:
 
 ~~~sql
 UPDATE authorization_codes
@@ -925,96 +925,96 @@ WHERE code_lookup_digest = :digest
   AND client_id = :client_id;
 ~~~
 
-Nếu affected_rows = 0, không phát AT/RT. Trong triển khai thật, cần lock/transaction để kiểm thêm PKCE, redirect_uri, issuer và grant trước commit; không dựa chỉ vào một UPDATE minh họa.
+If `affected_rows = 0`, issue no AT/RT. In real implementations, use locking/transactions to also validate PKCE, `redirect_uri`, issuer, and grant before committing; do not rely solely on an illustrative `UPDATE`.
 
-### PKCE không thay one-time code
+### PKCE Does Not Replace One-Time Codes
 
-PKCE buộc bên đổi code chứng minh sở hữu **code_verifier** tương ứng challenge trong authorization request. PKCE giúp chống code interception/substitution theo threat model, nhưng **AS vẫn phải ngăn code redeem hai lần**.
+PKCE requires the party exchanging the code to prove possession of the **`code_verifier`** matching the authorization request's challenge. PKCE defends against code interception/substitution under the threat model, yet **the AS must still prevent redeeming the code twice**.
 
-Ngược lại, code one-time không tự thay PKCE: attacker lấy code chưa sử dụng có thể cố redeem trước client nếu không có proof ràng buộc phù hợp.
+Conversely, a one-time code does not replace PKCE: an attacker capturing an unused code can attempt to redeem it before the client unless bound by appropriate proof.
 
-### Code reuse vs RT reuse
+### Code Reuse vs. RT Reuse
 
-| Khía cạnh | Authorization code | Rotating refresh token |
+| Aspect | Authorization Code | Rotating Refresh Token |
 | --- | --- | --- |
-| Lifetime | Rất ngắn. | Thường dài hơn. |
-| Mục đích | Đổi token một lần sau authorization. | Xin token mới trong grant còn hợp lệ. |
-| Replay response | Từ chối redeem lại; xử lý grant theo OAuth security policy. | Từ chối RT đã CONSUMED; thường revoke active family vì nghi cả chain bị lộ. |
-| Binding | Client, redirect_uri, PKCE, issuer/transaction. | Client, family, scopes, sender proof khi có. |
-| RT lineage | Chưa có RT successor history. | Có parent/child/family state. |
+| Lifetime | Very short. | Typically longer. |
+| Purpose | Single token exchange after authorization. | Obtain fresh tokens within an active grant. |
+| Replay response | Reject re-redemption; handle grant per OAuth security policy. | Reject `CONSUMED` RT; usually revoke active family on suspected chain exposure. |
+| Binding | Client, `redirect_uri`, PKCE, issuer/transaction. | Client, family, scopes, sender proof when used. |
+| RT lineage | No RT successor history yet. | Parent/child/family state. |
 
-Đừng áp dụng cùng một “family revoke” thuật toán cho authorization code nếu code đó chưa sinh RT family hoặc semantics khác.
+Do not blindly apply the same "family revoke" algorithm to an authorization code when no RT family has been minted or semantics differ.
 
-## 21. OIDC nonce, state và jti: các định danh không thể trộn
+## 21. OIDC `nonce`, `state`, and `jti`: Identifiers That Must Not Be Mixed
 
-### OIDC nonce
+### OIDC `nonce`
 
-**nonce** trong OpenID Connect dùng để liên kết ID token với authentication request và giảm replay/substitution của authentication response. RP kiểm nonce nhận được với transaction đã lưu theo OIDC profile.
+**`nonce`** in OpenID Connect links an ID token to an authentication request to mitigate replay/substitution of authentication responses. The RP compares the received `nonce` with the stored transaction per the OIDC profile.
 
-Nếu RP có nhiều tab, nonce cần được ràng với từng authorization transaction, không dùng một global nonce có thể bị ghi đè.
+If an RP supports multiple tabs, bind `nonce` to each authorization transaction rather than using one global `nonce` that can be overwritten.
 
-### OAuth state
+### OAuth `state`
 
-**state** liên kết authorization response với request được client tạo, giúp chống CSRF và response injection khi triển khai đúng. State không phải DPoP jti hay RT family ID.
+**`state`** correlates an authorization response with the client-initiated request, helping stop CSRF and response injection when implemented properly. `state` is not a DPoP `jti` or an RT family ID.
 
-### JWT jti
+### JWT `jti`
 
-**jti** là một JWT ID claim có thể giúp phân biệt token và hỗ trợ denylist/telemetry, nhưng:
+**`jti`** is a JWT ID claim useful for distinguishing tokens and supporting denylists/telemetry, yet:
 
-- **jti trong access token không tự biến AT thành single-use**.
-- Không có cơ chế state/registry nào tự xuất hiện chỉ vì JWT chứa jti.
-- Một attacker sở hữu signing key có thể tạo JWT giả với jti khác; denylist từng jti không khắc phục lộ key.
-- **DPoP proof jti** có anti-replay semantics cụ thể theo RFC 9449, khác JWT ID thông thường.
+- **`jti` inside an access token does not turn the AT into single-use**.
+- No state or registry exists automatically just because a JWT contains `jti`.
+- An attacker holding a signing key can mint forged JWTs with different `jti`s; per-`jti` denylists cannot cure key compromise.
+- **DPoP proof `jti`** carries explicit anti-replay semantics under RFC 9449, distinct from generic JWT IDs.
 
-### Bảng tổng hợp
+### Summary Table
 
-| Giá trị | Ai tạo | Phạm vi kiểm |
+| Value | Creator | Verification Scope |
 | --- | --- | --- |
-| **OIDC nonce** | RP/client trong authentication request. | Authentication transaction và ID token. |
-| **OAuth state** | Client trước authorization request. | Authorization response correlation. |
+| **OIDC `nonce`** | RP/client in authentication request. | Authentication transaction and ID token. |
+| **OAuth `state`** | Client before authorization request. | Authorization response correlation. |
 | **Authorization code ID** | AS. | One-time code redemption. |
-| **RT family ID** | AS. | Grant/refresh token lineage. |
-| **RT opaque lookup digest** | AS từ random token. | Tra credential và trạng thái rotation. |
-| **AT jti** | AS theo JWT profile. | Token ID; có thể dùng denylist, không mặc định one-time. |
-| **DPoP jti** | Client khi ký proof. | Uniqueness trong acceptance window với key/realm. |
-| **HTTP Idempotency-Key** | Caller theo API contract. | Nhận diện retry của operation; không tự là auth proof. |
+| **RT family ID** | AS. | Grant / refresh token lineage. |
+| **RT opaque lookup digest** | AS from random token. | Credential lookup and rotation state. |
+| **AT `jti`** | AS per JWT profile. | Token ID; usable for denylists, not one-time by default. |
+| **DPoP `jti`** | Client when signing proof. | Uniqueness inside acceptance window per key/realm. |
+| **HTTP `Idempotency-Key`** | Caller per API contract. | Identifies operation retries; not an auth proof by itself. |
 
-## 22. Replay detection và access-token semantics
+## 22. Reuse Detection and Access-Token Semantics
 
-Một access token có thể là JWT, opaque token hoặc JWE. Những định dạng này không quyết định nó có one-time semantics hay không.
+An access token may be a JWT, an opaque token, or a JWE. Its format does not dictate whether it has one-time semantics.
 
-### JWT access token
+### JWT Access Token
 
-RS có thể xác minh chữ ký offline, kiểm issuer/audience/exp/scope và grant/permission. Nếu là Bearer AT thông thường, nhiều requests dùng cùng token là hợp lệ.
+An RS can verify signatures offline and check issuer, audience, `exp`, scope, and grant/permissions. For ordinary Bearer ATs, multiple requests using the same token are valid.
 
-Một heuristic:
+A heuristic like:
 
 ~~~text
 if same JWT jti seen twice within one hour:
     revoke user session
 ~~~
 
-dễ gây false positives. Nếu muốn áp **single-use AT** trong một hệ thống chuyên biệt, cần profile/hợp đồng riêng và thiết kế state phân tán, retry semantics, cache/DoS risk. Đừng mặc định đó là hành vi OAuth.
+easily triggers false positives. If a specialized system truly requires **single-use ATs**, it needs an explicit profile/contract plus distributed state, retry semantics, and cache/DoS analysis. Never assume that is default OAuth behavior.
 
-### Opaque access token
+### Opaque Access Token
 
-RS có thể gửi opaque token tới **introspection endpoint** theo RFC 7662 để biết active/scope/audience theo AS policy. Việc introspect cùng token nhiều lần cũng là bình thường.
+An RS can submit an opaque token to the **introspection endpoint** per RFC 7662 to obtain `active`/scope/audience per AS policy. Introspecting the same token multiple times is normal.
 
-**Introspection active=true không chứng minh token chưa từng được dùng trước đó.** Nó chỉ trả thông tin trạng thái theo context/protocol. Muốn detect use-once cần dữ liệu nghiệp vụ hoặc policy riêng.
+**Introspection `active=true` does not prove a token was never used before.** It reports status per context/protocol. Detecting single-use requires dedicated business data or policy.
 
-### Encrypted JWE token
+### Encrypted JWE Token
 
-JWE có confidentiality và authenticated decryption, nhưng nếu là Bearer, attacker có raw JWE vẫn có thể replay đến intended RS trong thời hạn hợp lệ. Không cần biết plaintext.
+JWE provides confidentiality and authenticated decryption, yet if used as Bearer, an attacker holding the raw JWE can still replay it to the intended RS within its validity period without reading the plaintext.
 
-### High-risk transaction binding
+### High-Risk Transaction Binding
 
-Với những operation như chuyển tiền hoặc phê duyệt quan trọng, có thể cần thêm **transaction-specific nonce, user reauthentication, proof of possession, operation idempotency và server-side authorization**.
+For operations such as money transfers or critical approvals, you may also require **transaction-specific nonces, user re-authentication, proof of possession, operation idempotency, and server-side authorization**.
 
-Điều đó **khác** với biến toàn bộ OAuth access tokens thành single-use. Hãy ràng freshness vào **hành động rủi ro cao**, không áp một luật reuse mơ hồ cho mọi GET API.
+That **differs** from turning all OAuth access tokens into single-use credentials. Bind freshness to **high-risk actions**, rather than applying a vague reuse ban to every `GET` API.
 
-## 23. Java: mô hình trạng thái refresh reuse
+## 23. Java: Refresh Reuse Decision Model
 
-Đoạn Java 17 sau minh họa **decision layer**, không tự triển khai OAuth token endpoint. Repository phải dùng transaction, row locking/compare-and-set và family lifecycle đúng như phần SQL phía trên.
+The Java 17 snippet below illustrates a **decision layer**, not a full OAuth token endpoint. The repository must enforce transactions, row locking/compare-and-set, and family lifecycle as shown in the SQL section above.
 
 ~~~java
 import java.time.Instant;
@@ -1062,8 +1062,8 @@ public final class RefreshReuseDecisionModel {
         Objects.requireNonNull(context);
         Objects.requireNonNull(now);
 
-        // Không tự revoke family khi caller không chứng minh
-        // đúng client/binding theo protocol và risk policy.
+        // Do not revoke family if caller fails to prove
+        // matching client/binding per protocol and risk policy.
         if (!context.clientId().equals(authenticatedClientId)
                 || !senderBindingVerified) {
             return Action.DENY_INVALID_GRANT;
@@ -1090,28 +1090,28 @@ public final class RefreshReuseDecisionModel {
 }
 ~~~
 
-**Quan trọng:** kết quả CONSUME_AND_ROTATE **chưa bảo đảm** một lần consume đã thành công. Nó phải được thực thi trong **atomic transaction**. Hai threads có thể cùng nhận decision CONSUME_AND_ROTATE từ snapshots cũ; database lock/CAS/unique constraints mới là nơi quyết định ai thắng.
+**Important:** returning `CONSUME_AND_ROTATE` **does not yet guarantee** a single successful consumption. It must execute inside an **atomic transaction**. Two threads can both obtain `CONSUME_AND_ROTATE` from stale snapshots; database locks, CAS, and unique constraints decide the winner.
 
-### Những gì phải nằm ở service/repository thật
+### What Must Live in the Real Service/Repository
 
-- Digest lookup từ RT raw có đủ entropy, không lấy tokenId/familyId tự khai.
-- Client authentication hoặc public-client binding theo protocol.
-- DPoP/mTLS sender proof khi RT bị ràng với key.
-- Row lock/CAS + family state + successor unique constraint.
-- Token generation bằng CSPRNG, lưu digest/lineage cùng transaction.
-- Audit/outbox event khi reuse hoặc family compromise.
-- Không gửi successor/AT mới khi transaction commit không thành công.
-- TTL/retention/absolute expiry và security monitoring.
-- Trả invalid_grant cho client, không lộ internal status/family IDs.
-- Kiểm concurrent cases và timeout/response-loss behavior.
+- Lookup digest derived from a high-entropy raw RT, never self-asserted `tokenId`/`familyId`.
+- Client authentication or public-client binding per protocol.
+- DPoP/mTLS sender proof when the RT is key-bound.
+- Row lock/CAS + family state + unique successor constraint.
+- CSPRNG token generation, persisting digest/lineage in the same transaction.
+- Audit/outbox events upon reuse or family compromise.
+- Never returning the new successor/AT if transaction commit fails.
+- TTL/retention/absolute expiry and security monitoring.
+- Returning `invalid_grant` to the client without exposing internal status or family IDs.
+- Testing concurrent cases and timeout/response-loss behavior.
 
-### Một cảnh báo về invalid client context
+### Warning About Invalid Client Context
 
-**Đừng cho attacker gửi RT bất kỳ cùng client_id của nạn nhân rồi vô hiệu mọi family mà họ đoán được.** Phải tra credential thực sự từ token digest, kiểm grant/client binding trước khi cho operation tác động tới family. Đối với **public client**, client_id không phải một bí mật; nếu attacker có bản RT thật, họ vẫn có thể kích hoạt reuse signal. Sender-constraining, rate limiting và review policy giảm rủi ro nhưng không loại hoàn toàn khả năng gây DoS.
+**Never let an attacker submit an arbitrary RT with a victim's `client_id` and invalidate any family they guess.** Always look up the actual credential from its token digest and verify grant/client binding before affecting a family. For **public clients**, `client_id` is not a secret; if an attacker holds a real RT, they can still trigger the reuse signal. Sender-constraining, rate limiting, and review policies reduce risk without completely eliminating revocation DoS.
 
-## 24. Java/Spring: replay cache cho DPoP jti
+## 24. Java/Spring: Replay Cache for DPoP `jti`
 
-Ví dụ sử dụng Spring Data Redis, giả định một component khác đã **verify hoàn chỉnh proof** và cung cấp một record chỉ được tạo từ bằng chứng đáng tin:
+Example using Spring Data Redis, assuming another component has **fully verified the proof** and produced a record constructible only from trusted evidence:
 
 ~~~java
 import java.time.Duration;
@@ -1141,17 +1141,17 @@ public final class DpopJtiReplayGuard {
     }
 
     public void requireUnused(VerifiedProof proof) {
-        // Trong production, tạo opaque key bằng HMAC trên
+        // In production, build an opaque key using HMAC over
         // length-prefixed realm | thumbprint | jti,
-        // với secret dành riêng cho cache-key derivation.
-        // Hàm helper phải chống ambiguity và giới hạn input size.
+        // with a secret dedicated to cache-key derivation.
+        // Helper must prevent ambiguity and bound input sizes.
         String replayKey = ReplayKeyDerivation.deriveOpaqueKey(
                 proof.realm(),
                 proof.verifiedJwkThumbprint(),
                 proof.jti()
         );
 
-        // Redis SET key "seen" NX PX ttl tương đương.
+        // Equivalent to Redis SET key "seen" NX PX ttl.
         Boolean firstUse = redis.opsForValue().setIfAbsent(
                 replayKey,
                 "seen",
@@ -1168,15 +1168,15 @@ public final class DpopJtiReplayGuard {
 }
 ~~~
 
-**ReplayKeyDerivation là helper giả định**, không nằm trong đoạn mã; phải triển khai bằng HMAC hoặc encoding không mơ hồ và đã được kiểm thử. Vì vậy ví dụ là **khung tích hợp**, chưa phải một class compile độc lập.
+**`ReplayKeyDerivation` is a hypothetical helper** omitted from this snippet; implement it with HMAC or unambiguous encoding and test it thoroughly. Thus, the example is an **integration skeleton**, not a standalone compiling class.
 
-### Vì sao duration 11 phút chỉ là ví dụ?
+### Why Is the 11-Minute Duration Only an Example?
 
-Nó minh họa một policy có acceptance window khoảng 5 phút với skew và margin, nhưng **không là thông số DPoP bắt buộc**. TTL phải được tính sao cho một proof bị chấp nhận không bao giờ được chấp nhận lại **trong suốt khoảng nó còn vượt qua freshness/nonce tests**.
+It illustrates a policy with roughly a 5-minute acceptance window plus skew and margin, **not a mandatory DPoP parameter**. Compute TTL so an accepted proof can never be re-accepted **as long as it still passes freshness/nonce tests**.
 
-Một proof có iat sai giờ hoặc nằm ngoài window phải bị từ chối **trước khi ghi cache**; cache không thay kiểm iat.
+A proof with a wrong `iat` or outside the window must be rejected **before writing to the cache**; the cache does not replace `iat` checks.
 
-### Cần kiểm gì trước khi gọi guard?
+### What Must Be Checked Before Calling the Guard?
 
 ~~~text
 parse DPoP proof under size/alg/typ policy
@@ -1191,26 +1191,26 @@ then call requireUnused(verifiedProof)
 then enforce scopes/resource permission and process request
 ~~~
 
-Bên nhận có thể tối ưu thứ tự để giảm CPU trước khi làm đầy cache, nhưng **không được chấp nhận proof chưa đi qua uniqueness check** khi policy yêu cầu.
+The receiver can optimize ordering to cut CPU before filling the cache, yet **must never accept a proof without a uniqueness check** when required by policy.
 
-### Nếu replay store lỗi
+### When the Replay Store Errors
 
-Không biến cache timeout thành:
+Never turn a cache timeout into:
 
 ~~~text
 if redisTimeout:
     assumeProofIsFresh = true
 ~~~
 
-Với sender-bound high-security endpoint, thường phải **fail closed hoặc áp fallback đã được security policy phê duyệt**; có thể trả lỗi tạm thời để client retry với **proof mới**, nhưng không tự tắt replay protection.
+For sender-bound high-security endpoints, **fail closed or apply a security-approved fallback**; return a transient error so the client retries with a **fresh proof**, never disabling anti-replay silently.
 
-## 25. Client-side single-flight để tránh double refresh
+## 25. Client-Side Single-Flight to Avoid Double Refresh
 
-Một ứng dụng client có thể có mười HTTP requests đồng thời và AT vừa hết hạn. Nếu cả mười luồng đều dùng RT1 để refresh, AS có thể thấy **reuse liên tục**.
+A client application might fire ten concurrent HTTP requests right as the AT expires. If all ten threads submit `RT1` to refresh, the AS sees **repeated reuse**.
 
-Giải pháp là **chỉ một refresh operation cho một client session tại một thời điểm**.
+The solution is **at most one in-flight refresh operation per client session at a time**.
 
-Mã giả Java:
+Java pseudocode:
 
 ~~~java
 import java.util.Objects;
@@ -1234,8 +1234,8 @@ public final class SingleFlightRefresh {
             return inFlight;
         }
 
-        // Giao diện minh họa: real code cần xử lý supplier
-        // throwing synchronously, network failure và safe storage.
+        // Illustrative interface: real code must handle supplier
+        // throwing synchronously, network failures, and safe storage.
         CompletableFuture<TokenPair> started =
                 startNetworkRefresh.get();
 
@@ -1245,24 +1245,24 @@ public final class SingleFlightRefresh {
 }
 ~~~
 
-### Hạn chế quan trọng
+### Important Limitations
 
-- Đây chỉ là **single-flight trong một JVM object**, không chia sẻ giữa hai browser tabs, hai app processes, hai mobile devices hoặc nhiều BFF instances.
-- Thread/concurrency correctness cần được kiểm trong real client; method chỉ minh họa nguyên tắc không tạo nhiều in-flight refresh operations cùng lúc.
-- Sau successful refresh, **RT mới phải được lưu bền vững/an toàn trước lần refresh kế tiếp**.
-- Sau invalid_grant/reuse-trigger, không retry vô hạn.
-- Nếu cùng một user có nhiều device sessions, tốt hơn là mỗi session có **grant/family riêng** thay vì chia sẻ raw RT.
-- Trong browser, web storage/IPC/lock APIs phải được cân nhắc theo security threat model; không đặt RT vào storage dễ bị XSS đọc chỉ để đồng bộ.
+- This provides **single-flight within a single JVM object**; it is not shared across two browser tabs, two app processes, two mobile devices, or multiple BFF instances.
+- Thread/concurrency correctness must be tested in the real client; the method merely illustrates coalescing overlapping refresh attempts.
+- After a successful refresh, **the new RT must be durably/safely stored before the next refresh**.
+- After `invalid_grant`/reuse-trigger, never retry endlessly.
+- If the same user has multiple device sessions, give each session its **own grant/family** instead of sharing raw RTs.
+- In browsers, storage/IPC/lock APIs must fit the security threat model; never put RTs in XSS-readable storage solely for synchronization.
 
-### Vì sao không gắn một global lock ở server?
+### Why Not Rely on a Single Global Server Lock Instead?
 
-Server phải **vẫn kiểm atomic family state** dù client đã single-flight. Client có thể bị lỗi, bị chiếm, có nhiều replicas hoặc cố tình gửi concurrent requests.
+The server **must still verify atomic family state** even when the client uses single-flight. Clients can have bugs, be compromised, run multiple replicas, or intentionally fire concurrent requests.
 
-**Single-flight giảm false positives; transactional consume-once bảo vệ protocol invariant.**
+**Single-flight cuts false positives; transactional consume-once protects the protocol invariant.**
 
-## 26. Nhiều AS replicas và nhiều vùng địa lý
+## 26. Multiple AS Replicas and Multiple Geographic Regions
 
-Trong production có thể có:
+Production deployments may look like:
 
 ~~~text
 AS replica A ----\
@@ -1274,54 +1274,54 @@ RS region Y -------+--> DPoP replay state
 RS region Z ------/
 ~~~
 
-### RT family cần một nguồn trạng thái có tính nhất quán mạnh
+### RT Families Require a Strongly Consistent State Source
 
-Nếu AS region X và Y cùng chấp nhận RT1 tại **hai bản sao database eventual-consistency**, cả hai có thể cho rằng RT1 ACTIVE và phát RT2, RT3.
+If AS regions X and Y both accept `RT1` against **two eventually consistent database replicas**, both can see `RT1` as `ACTIVE` and issue `RT2` and `RT3`.
 
-Để bảo đảm consume-once cần một trong những thiết kế có bằng chứng về tính nhất quán:
+Guaranteeing consume-once requires a design with proven consistency:
 
-- **Strongly consistent/serializable transaction** hoặc row lock trên authoritative primary.
-- **Compare-and-swap/conditional write** có atomic guarantees thực sự trên partition owner.
-- **Single-writer ownership** theo family với routing/fencing khi failover.
-- **Consensus-backed state** khi cần writes multi-region.
+- **Strongly consistent / serializable transactions** or row locks on an authoritative primary.
+- **Compare-and-swap / conditional writes** with genuine atomic guarantees on the partition owner.
+- **Single-writer ownership** per family with routing/fencing on failover.
+- **Consensus-backed state** when multi-region writes are needed.
 
-**Không chỉ bật replication rồi mặc định đạt one-time semantics.** Một vùng bị network partition phải có chính sách fail closed/route hoặc không phát successor khi không thể xác minh state authoritative.
+**Never turn on replication and assume one-time semantics automatically follow.** A region isolated by a network partition needs a fail-closed or routing policy rather than issuing successors without authoritative verification.
 
-### DPoP replay cache cần atomicity theo realm
+### DPoP Replay Caches Need Atomicity per Realm
 
-Nếu cùng DPoP proof có thể đến RS ở region X rồi được load balancer gửi sang Y, replay cache cục bộ của X **không đủ**.
+If the same DPoP proof can reach an RS in region X and then get load-balanced to region Y, a local replay cache in X **is not enough**.
 
-Cần:
+You need:
 
-- Shared atomic state hoặc partitioning có routing đáng tin để cùng key/realm dùng một authority.
-- Replay record TTL đủ cho proof acceptance window.
-- Health/fail-closed policy khi replay cache không kết nối.
-- Replication/failover behavior rõ: promotion mất recent cache writes có thể mở replay window.
-- Không tin session stickiness như bảo đảm security nếu attacker có thể chọn khác region/hostname.
+- Shared atomic state or partitioning with reliable routing so one authority governs the same key/realm.
+- Replay record TTLs covering the proof acceptance window.
+- Health/fail-closed policy when the replay cache is unreachable.
+- Clear replication/failover behavior: promoting a replica missing recent cache writes can reopen a replay window.
+- Never rely on session stickiness as a security boundary if attackers can target another region or hostname.
 
-### Tái áp dụng stale state sau recovery
+### Reapplying Stale State After Recovery
 
-Một snapshot cũ có thể cho RT1 ACTIVE dù primary đã đánh dấu CONSUMED. Khôi phục snapshot mà không replay transaction log/tombstones sẽ khiến token cũ được đổi lần nữa.
+An old snapshot may show `RT1` as `ACTIVE` even though the primary marked it `CONSUMED`. Restoring a snapshot without replaying transaction logs/tombstones lets old tokens be exchanged again.
 
-**Disaster recovery cũng phải giữ semantics one-time** hoặc fail closed và buộc reauthentication cho các families không xác định an toàn.
+**Disaster recovery must also preserve one-time semantics** or fail closed and force re-authentication for families whose safety cannot be verified.
 
-## 27. Transaction ordering, crash và outbox
+## 27. Transaction Ordering, Crashes, and Outbox
 
-Một luồng refresh có thể thất bại vào nhiều thời điểm:
+A refresh flow can fail at several points:
 
-| Điểm lỗi | Hậu quả có thể gặp | Cách xử lý |
+| Failure Point | Possible Consequence | Mitigation |
 | --- | --- | --- |
-| Trước khi consume RT1 | RT1 vẫn ACTIVE. | Cho phép request hợp lệ retry theo protocol. |
-| Sau khi consume nhưng trước successor insert | Trạng thái không nhất quán nếu không có transaction. | Một transaction rollback tất cả. |
-| Sau successor insert nhưng trước commit | RT2 chưa bền vững. | Không gửi RT2 cho client trước commit. |
-| Commit xong, response mất | Client còn RT1; retry có thể bị coi reuse. | Client single-flight, recovery/reauth policy; không nới grace tùy tiện. |
-| Commit xong, audit event publish lỗi | Reuse signal/telemetry có thể bị mất nếu publish trực tiếp. | Transactional outbox hoặc durable event mechanism. |
-| Reuse detected nhưng family revoke không commit | Attacker có thể tiếp tục với RT2. | Revoke family phải commit atomic với incident state khi policy yêu cầu. |
-| Family revoke commit, RS cache vẫn nhận AT cũ | AT chưa bị chặn ngay ở RS. | TTL/denylist/introspection theo revocation SLA. |
+| Before consuming `RT1` | `RT1` remains `ACTIVE`. | Allow legitimate retry per protocol. |
+| After consume, before successor insert | Inconsistent state if non-transactional. | Single transaction rolls back everything. |
+| After successor insert, before commit | `RT2` not yet durable. | Never send `RT2` to client before commit. |
+| Committed, response lost | Client still holds `RT1`; retry may look like reuse. | Client single-flight, recovery/reauth policy; never add arbitrary grace periods. |
+| Committed, audit event publish fails | Reuse signal/telemetry lost if published directly. | Transactional outbox or durable event mechanism. |
+| Reuse detected, family revocation fails to commit | Attacker can keep using `RT2`. | Family revocation must commit atomically with incident state per policy. |
+| Family revocation committed, RS cache still accepts old AT | AT not immediately blocked at RS. | TTL/denylist/introspection per revocation SLA. |
 
-### Transactional outbox
+### Transactional Outbox
 
-Khi detect reuse, cần ghi trạng thái family và event **trong cùng database transaction**:
+When reuse is detected, record family state and the event **inside the same database transaction**:
 
 ~~~text
 BEGIN
@@ -1336,26 +1336,26 @@ separate publisher:
   mark delivered idempotently
 ~~~
 
-Một event được deliver nhiều lần phải được consumer xử lý idempotent. Dùng **family_id + generation + event_id** để tránh ghi đè một trạng thái revocation mới bằng event cũ.
+Events delivered multiple times must be processed idempotently by consumers. Use **`family_id + generation + event_id`** so an older event never overwrites a newer revocation state.
 
-### Không gắn quyền truy cập vào broker ACK
+### Never Tie Access Decisions to a Broker ACK
 
-Broker thông báo đã nhận event không có nghĩa Resource Server đã thực sự chặn AT; phải đo **applied state**, nhất là nếu AS muốn ngăn AT cũ tiếp tục dùng sau RT family compromise.
+A message broker acknowledging receipt does not mean Resource Servers have actually blocked the AT; measure **applied state**, especially when blocking old ATs after RT family compromise.
 
-## 28. Reuse detection sau khi refresh token bị revoke
+## 28. Reuse Detection After a Refresh Token Is Revoked
 
-Một câu hỏi quan trọng: **sau khi family được revoke, AS còn cần tra các token cũ không?**
+An important question: **after a family is revoked, does the AS still need to look up old tokens?**
 
-Nếu hệ thống xóa toàn bộ RT rows ngay, những request gửi RT1/RT2 sau đó có thể trở thành UNKNOWN. Điều này giảm khả năng:
+If the system deletes all RT rows immediately, subsequent requests sending `RT1`/`RT2` turn into `UNKNOWN`. That impairs your ability to:
 
-- Phát hiện ongoing malicious replay.
-- Xác định family/incident nào đang bị tấn công.
-- Đo tần suất attacker thử dùng RT cũ.
-- Chặn một số cách làm sống lại token qua stale state/backup.
+- Detect ongoing malicious replay.
+- Identify which family/incident is under attack.
+- Measure how frequently attackers retry old RTs.
+- Prevent certain token resurrection bugs via stale state/backups.
 
-### Tombstone có mục đích
+### Purposeful Tombstones
 
-Có thể giữ:
+You can retain:
 
 ~~~text
 lookupDigest
@@ -1366,29 +1366,29 @@ retentionUntil
 incidentId
 ~~~
 
-Tombstone nên được truy cập theo **quyền tối thiểu** và xóa sau retention policy. Không cần lưu RT raw.
+Tombstones should obey **least-privilege access** and be purged after the retention window. Raw RTs never need to be kept.
 
-### Nhưng không giữ dữ liệu mãi mãi
+### Never Retain Data Forever
 
-Reuse audit có thể liên quan subject, client_id, IP, device và user behavior. Cần data minimization, hạn quyền và retention phù hợp. Không biến token-family registry thành kho tracking cá nhân vô thời hạn.
+Reuse audits can link subject, `client_id`, IP, device, and user behavior. Apply data minimization, strict ACLs, and bounded retention. Never turn the token-family registry into an indefinite personal tracking store.
 
-### Reuse không có nghĩa tự động account takeover
+### Reuse Does Not Automatically Mean Account Takeover
 
-Một RT đã dùng xuất hiện lại có thể đến từ retry, bug của app hoặc tấn công. Hệ thống có thể phải revoke family để an toàn, nhưng thông báo/incident classification nên phản ánh **credential replay observed**, không gán kết luận chắc chắn user bị chiếm đoạt.
+A used RT reappearing can come from retries, app bugs, or attacks. The system may still need to revoke the family for safety, yet notifications and incident classifications should report **credential replay observed** rather than claiming confirmed user compromise.
 
-## 29. Phản ứng sau detect reuse: scope vừa đủ
+## 29. Post-Detection Response: Proportionate Scope
 
-Một playbook bảo mật nên phân biệt:
+A security playbook should distinguish:
 
-1. **Từ chối credential bị dùng lại.**
-2. **Chặn active descendant/family** theo strict rotation policy.
-3. **Chặn AT còn hiệu lực** nếu AS/RS có state/denylist/introspection và yêu cầu.
-4. **Vô hiệu grant/session hoặc yêu cầu reauthentication** theo mức rủi ro.
-5. **Đánh giá nguy cơ compromise rộng hơn:** client secret, RT family khác, DPoP key, device.
-6. **Thông báo và phục hồi UX** phù hợp: người dùng cần login lại, session ở thiết bị khác có thể không bị ảnh hưởng.
-7. **Audit, rate limit, anomaly detection** không làm lộ raw tokens.
+1. **Reject the reused credential.**
+2. **Block active descendants/family** per strict rotation policy.
+3. **Block unexpired ATs** if AS/RS state/denylist/introspection is available and required.
+4. **Invalidate grant/session or require re-authentication** based on risk.
+5. **Assess broader compromise risk:** client secrets, other RT families, DPoP keys, devices.
+6. **Appropriate user notification and UX recovery:** prompt user to re-login; other device sessions need not be disrupted unnecessarily.
+7. **Audit, rate limit, and anomaly detection** without leaking raw tokens.
 
-### Ví dụ response nội bộ
+### Internal Response Example
 
 ~~~json
 {
@@ -1402,29 +1402,29 @@ Một playbook bảo mật nên phân biệt:
 }
 ~~~
 
-Đây là **event schema nội bộ giả định**, không phải OAuth error response. Nó không nên chứa RT raw, full AT, cookies hoặc private signing material.
+This is a **fictional internal event schema**, not an OAuth error response. It must not contain raw RTs, full ATs, cookies, or private signing material.
 
-### Không tạo DoS bằng auto-revoke không kiểm soát
+### Never Create DoS Through Unchecked Auto-Revocation
 
-Nếu API nhận một chuỗi RT không tồn tại mà vẫn cho caller chỉ định family_id để revoke family, attacker có thể gây logout cho nhiều người.
+If an API accepts a nonexistent RT string and lets the caller supply a `family_id` to revoke that family, an attacker can log out arbitrary users.
 
-Dù RT cũ thật là credential khó đoán, một attacker đã lấy được RT1 có thể cố ý phát lại để làm family bị revoke. Cần bảo vệ RT ở client, giới hạn rate, kiểm context và có user recovery an toàn.
+Even though real old RTs are hard to guess, an attacker holding `RT1` can deliberately replay it to force family revocation. Protect RTs on clients, rate-limit, validate context, and provide smooth user recovery.
 
-## 30. Các lớp authorization vẫn cần sau replay detection
+## 30. Authorization Layers Still Needed After Replay Detection
 
-Ngay cả khi DPoP/RT/authorization code reuse detection hoạt động đúng, hệ thống vẫn cần:
+Even when DPoP/RT/authorization-code reuse detection works properly, the system still requires:
 
-- **AS** giới hạn client, grant, scope, audience, refresh token lifetime và client authentication.
-- **RS** verify JWT signature hoặc introspection, issuer, audience, token type, exp/nbf.
-- **RS** kiểm exact scopes và permission trên tenant/resource/action.
-- **TLS**, client storage và log redaction.
-- **Token revocation** khi cần chặn Bearer AT trước exp.
-- **Sender-constraining** theo threat model.
-- **Business idempotency** cho hoạt động có side effects và transaction binding khi cần.
+- **AS** restricting clients, grants, scopes, audiences, refresh token lifetimes, and client authentication.
+- **RS** verifying JWT signatures or introspection, issuer, audience, token type, and `exp`/`nbf`.
+- **RS** enforcing exact scopes and permissions on tenant/resource/action.
+- **TLS**, client storage protection, and log redaction.
+- **Token revocation** when Bearer ATs must be stopped before `exp`.
+- **Sender-constraining** per threat model.
+- **Business idempotency** for side-effecting operations and transaction binding when needed.
 
-**Một request có DPoP proof chưa bị reuse không tự có quyền duyệt đơn.** Nó chỉ chứng minh freshness/possession theo protocol; quyền của caller vẫn phụ thuộc grant và policy.
+**A request with an un-replayed DPoP proof does not automatically gain permission to approve an order.** It proves only protocol freshness/possession; caller permissions still depend on the grant and policy.
 
-### Ví dụ Orders
+### Orders Example
 
 ~~~text
 DPoP proof P-new: valid signature, fresh jti
@@ -1433,14 +1433,14 @@ Scope: orders:read
 Request: POST /orders/123/approve
 
 Outcome: DENY
-Reason: thiếu orders:approve / business permission
+Reason: missing orders:approve / business permission
 ~~~
 
-Phát hiện replay và authorization là **hai hệ thống kiểm tra bổ sung**.
+Reuse detection and authorization are **two complementary checking systems**.
 
-## 31. Observability: đo reuse mà không ghi raw token
+## 31. Observability: Measuring Reuse Without Logging Raw Tokens
 
-Reuse detection tốt cần quan sát **tỷ lệ, phạm vi và thời gian phản ứng**. Có thể theo dõi các event nội bộ:
+Effective reuse detection tracks **rates, scope, and response times**. Internal events to track include:
 
 ~~~text
 RT_ROTATION_SUCCEEDED
@@ -1464,26 +1464,26 @@ AUTHORIZATION_CODE_REPLAY_REJECTED
 TOKEN_REVOCATION_PROPAGATION_LAG
 ~~~
 
-Đây chỉ là tên event minh họa, **không phải mã lỗi OAuth chuẩn**.
+These are illustrative event names, **not standard OAuth error codes**.
 
-### Metrics nên có
+### Metrics to Track
 
-| Metric | Câu hỏi điều tra |
+| Metric | Investigative Question |
 | --- | --- |
-| **rt_rotation_success_rate** | Client refresh có hoạt động bình thường không? |
-| **rt_reuse_rate** | Bao nhiêu RT đã CONSUMED bị trình lại? |
-| **family_compromise_rate** | Bao nhiêu grants cần buộc reauthenticate? |
-| **retry_after_response_loss** | Có dấu hiệu client retry vì mất response? |
-| **concurrent_refresh_conflict** | Client single-flight hoặc row lock có vấn đề? |
-| **invalid_grant_by_client_version** | Một bản client mới có tạo false positives không? |
-| **dpop_replay_reject_rate** | Proof jti được dùng lại thường xuyên không? |
-| **dpop_iat_skew_distribution** | Clocks/nonce policy có gây từ chối nhầm? |
-| **replay_cache_insert_latency** | Shared store có làm tăng API latency? |
-| **replay_cache_unavailable_rate** | Store outage có khiến fail-closed rộng? |
-| **multi_region_state_lag** | State family/replay có bị trễ đồng bộ? |
-| **token_revocation_enforcement_lag** | Sau family revoke, AT còn được RS nhận trong bao lâu? |
+| **`rt_rotation_success_rate`** | Are client refreshes succeeding normally? |
+| **`rt_reuse_rate`** | How many `CONSUMED` RTs are being re-presented? |
+| **`family_compromise_rate`** | How many grants are forcing re-authentication? |
+| **`retry_after_response_loss`** | Are there signs of clients retrying after lost responses? |
+| **`concurrent_refresh_conflict`** | Is client single-flight or row locking having issues? |
+| **`invalid_grant_by_client_version`** | Is a new client build causing false positives? |
+| **`dpop_replay_reject_rate`** | Are proof `jti`s being reused frequently? |
+| **`dpop_iat_skew_distribution`** | Are clocks/nonce policies causing false rejections? |
+| **`replay_cache_insert_latency`** | Is the shared store adding API latency? |
+| **`replay_cache_unavailable_rate`** | Are store outages causing widespread fail-closed errors? |
+| **`multi_region_state_lag`** | Is family/replay state lagging in synchronization? |
+| **`token_revocation_enforcement_lag`** | After family revocation, how long do RSs keep accepting ATs? |
 
-### Log mẫu an toàn
+### Safe Sample Log
 
 ~~~json
 {
@@ -1499,250 +1499,250 @@ TOKEN_REVOCATION_PROPAGATION_LAG
 }
 ~~~
 
-**Không log raw RT/AT, DPoP private key, unredacted Authorization header, access-token-bearing JWE hay complete proof JWT** nếu không có mục đích bảo mật đặc biệt và kiểm soát được phê duyệt.
+**Never log raw RTs/ATs, DPoP private keys, unredacted `Authorization` headers, AT-bearing JWEs, or complete proof JWTs** unless explicitly approved for a specialized security workflow with strict controls.
 
-### Cẩn trọng với fingerprint trong log
+### Caution with Fingerprints in Logs
 
-Nếu cần liên kết các sự kiện của một token, có thể dùng:
+If you need to correlate events for one token, you can use:
 
 ~~~text
 auditFingerprint = HMAC_SHA256(auditSecret, tokenBytes)
 ~~~
 
-Fingerprint vẫn có thể liên kết hoạt động của user/client và cần privacy/retention policy. Không dùng một secret HMAC chung cho audit, JWT signing và DPoP cache derivation. Không in ra raw token trong lúc tính fingerprint.
+A fingerprint can still correlate user/client activity and needs a privacy/retention policy. Never share one HMAC secret across auditing, JWT signing, and DPoP cache derivation. Never print raw tokens while computing the fingerprint.
 
-### Giám sát false positives
+### Monitoring False Positives
 
-Một đợt tăng invalid_grant và RT reuse ngay sau deploy thường gợi ý bug retry, multi-tab/session storage, KMS latency hoặc network outages. Không tự kết luận có một làn sóng account takeover nếu chưa điều tra.
+A sudden surge in `invalid_grant` and RT reuse right after a deploy typically points to a retry bug, multi-tab/session storage issue, KMS latency, or network outages. Never declare a wave of account takeovers without investigating.
 
-Cần cân bằng **security containment** với **khả năng phục hồi**: việc buộc reauthenticate trên diện rộng cũng là một tác động vận hành cần đo và truyền thông rõ.
+Balance **security containment** with **resilience**: forcing mass re-authentication carries operational impact that must be measured and communicated clearly.
 
-## 32. Tình huống thực tế
+## 32. Real-World Scenarios
 
-### Case A — Attacker dùng RT1 sau khi client đã nhận RT2
+### Case A — Attacker Uses `RT1` After Client Received `RT2`
 
-**Bối cảnh:** Dashboard đổi RT1→RT2 thành công. Sau đó attacker có bản RT1 gửi refresh.
+**Context:** Dashboard successfully rotates `RT1→RT2`. Afterward, an attacker holding a copy of `RT1` sends a refresh request.
 
-**Hành vi đúng:** AS xác định RT1 ở trạng thái CONSUMED, trả invalid_grant, ghi reuse signal và revoke family/active RT2 theo strict rotation policy. Nếu cần, revoke các AT liên quan theo kiến trúc và yêu cầu reauthentication.
+**Correct behavior:** AS finds `RT1` in `CONSUMED` state, returns `invalid_grant`, logs the reuse signal, and revokes the family / active `RT2` per strict rotation policy. If needed, revoke related ATs per architecture and require re-authentication.
 
-**Điểm cốt lõi:** không chỉ từ chối RT1; RT2 có thể thuộc về attacker nếu không biết ai đã thắng lần đổi trước.
+**Core point:** do not merely reject `RT1`; `RT2` could belong to an attacker whenever we cannot know who won the previous exchange.
 
-### Case B — Attacker refresh trước client hợp lệ
+### Case B — Attacker Refreshes Before Legitimate Client
 
-**Bối cảnh:** Attacker copy RT1 khi token còn ACTIVE rồi sử dụng nó đầu tiên. Attacker nhận RT2. Client dùng RT1 sau đó.
+**Context:** Attacker copies `RT1` while still `ACTIVE` and exchanges it first, receiving `RT2`. The legitimate client sends `RT1` afterward.
 
-**Hành vi đúng:** request đầu tiên có thể trông hợp lệ nếu RT chỉ là Bearer; request thứ hai tạo reuse signal. AS revoke family RT2 và không để attacker tiếp tục refresh.
+**Correct behavior:** the first request looks valid if the RT is merely Bearer; the second request triggers the reuse signal. The AS revokes the `RT2` family and stops the attacker from refreshing further.
 
-**Giới hạn:** trước khi client trình RT1 lần hai, AS có thể chưa phát hiện copy. **Sender-constrained RT** giảm rủi ro nếu attacker không có binding key.
+**Limitation:** until the client presents `RT1` the second time, the AS may not notice the theft. **Sender-constrained RTs** mitigate the risk when the attacker lacks the binding key.
 
-### Case C — Lỗi response loss tạo false-positive
+### Case C — Lost Response Causes a False Positive
 
-**Bối cảnh:** AS đã commit RT1→RT2, nhưng response bị mất. Client tự retry RT1, làm family bị revoke.
+**Context:** AS commits `RT1→RT2`, yet the response is lost. The client retries `RT1`, triggering family revocation.
 
-**Hành vi đúng:** AS giữ invariant strict, không phát successor thứ hai. Client chuyển sang recovery/reauthentication. Team xem xét single-flight, HTTP retries, lưu RT mới và, nếu cần, một idempotent recovery protocol có security review.
+**Correct behavior:** AS preserves its strict invariant and never mints a second successor. The client transitions to recovery/re-authentication. The team evaluates single-flight, HTTP retries, new RT persistence, and—if needed—a security-reviewed idempotent recovery protocol.
 
-**Điểm cốt lõi:** đừng mở cửa “RT cũ dùng lại trong 60 giây” tùy tiện mà không đánh giá attacker có thể sở hữu bản RT cũ.
+**Core point:** never arbitrarily allow "old RTs work for 60 seconds" without evaluating whether an attacker holds the old RT.
 
-### Case D — Hai tab browser cùng refresh
+### Case D — Two Browser Tabs Refresh Together
 
-**Bối cảnh:** Hai tabs có cùng RT1 trong storage. Tab A và B cùng gửi refresh.
+**Context:** Two tabs read `RT1` from storage. Tab A and Tab B both fire refresh requests.
 
-**Hành vi đúng:** AS atomic consume-once; không phát hai RT successors. Ở client nên có coordinator/single-flight và storage update tránh stale RT. Nếu strict policy đánh dấu B là reuse và revoke family, đó là trade-off UX/security phải được hiểu trước.
+**Correct behavior:** AS enforces atomic consume-once and never mints two RT successors. On the client, use coordination/single-flight and storage updates avoiding stale RTs. If strict policy marks B as reuse and revokes the family, that UX/security trade-off must be understood upfront.
 
-### Case E — Multi-region AS đều thấy RT1 ACTIVE
+### Case E — Multi-Region ASs Both See `RT1` as `ACTIVE`
 
-**Bối cảnh:** Region A và B dùng database eventual-consistency, cả hai nhận RT1 gần như đồng thời.
+**Context:** Regions A and B share an eventually consistent database; both receive `RT1` nearly simultaneously.
 
-**Rủi ro:** mỗi bên cấp một successor; attacker có thể giữ một branch mà client không biết.
+**Risk:** each side mints a successor; an attacker may hold a branch unknown to the client.
 
-**Khắc phục:** authoritative CAS/transaction hoặc single-writer routing với fencing; mất consistency thì fail closed. Chỉ dùng Redis/DB replication thông thường không mặc định đảm bảo one-time.
+**Fix:** authoritative CAS/transaction or single-writer routing with fencing; fail closed on lost consistency. Ordinary Redis/DB replication does not guarantee single use by default.
 
-### Case F — Cùng DPoP proof gửi tới hai RS replicas
+### Case F — Same DPoP Proof Sent to Two RS Replicas
 
-**Bối cảnh:** Attacker lấy một DPoP proof hợp lệ P1 và gửi đồng thời tới replica A và B. Cả hai chỉ có local in-memory Set.
+**Context:** Attacker captures valid DPoP proof `P1` and sends it concurrently to replicas A and B, each holding only a local in-memory `Set`.
 
-**Rủi ro:** cả hai cho P1 là mới và xử lý request.
+**Risk:** both think `P1` is fresh and process the request.
 
-**Khắc phục:** shared atomic replay state theo realm hoặc routing có security guarantee, một **SET NX** thắng duy nhất. Bất kỳ failover/snapshot nào cũng không được làm stale proof được nhận lại trong acceptance window.
+**Fix:** shared atomic replay state per realm or routing with security guarantees, with a single **`SET NX`** winner. No failover or snapshot restore may resurrect a stale proof inside the acceptance window.
 
-### Case G — DPoP proof đúng chữ ký nhưng sai URL
+### Case G — Validly Signed DPoP Proof with Wrong URL
 
-**Bối cảnh:** Proof P1 ký cho GET /api/orders, attacker gắn nó vào POST /api/orders/123/approve.
+**Context:** Proof `P1` was signed for `GET /api/orders`, and the attacker attaches it to `POST /api/orders/123/approve`.
 
-**Hành vi đúng:** RS từ chối vì htm/htu không khớp, không cần kết luận reuse. Ngay cả với proof fresh, AT scope orders:read vẫn không đủ để approve.
+**Correct behavior:** RS rejects due to `htm`/`htu` mismatch without needing to claim reuse. Even with a fresh proof, an AT with `orders:read` still lacks approval permission.
 
-### Case H — Client dùng lại DPoP jti do lỗi SDK
+### Case H — Client Reuses DPoP `jti` Due to SDK Bug
 
-**Bối cảnh:** SDK tạo jti khi khởi động và dùng cùng jti cho 100 requests với proof signatures khác nhau.
+**Context:** An SDK generates `jti` once at startup and reuses it across 100 requests with different proof signatures.
 
-**Hành vi đúng:** RS phát hiện reuse jti theo public key/realm/acceptance window, từ chối proofs về sau. SDK phải tạo **jti duy nhất cho mỗi proof**, không dùng một jti per session.
+**Correct behavior:** RS detects `jti` reuse per public key/realm/acceptance window and rejects subsequent proofs. The SDK must generate a **unique `jti` for every proof**, never one `jti` per session.
 
-### Case I — Replay cache ở Redis bị lỗi
+### Case I — Redis Replay Cache Fails
 
-**Bối cảnh:** Redis không reachable; RS đã verify proof signature, nhưng không thể ghi replay marker.
+**Context:** Redis is unreachable; RS verified the proof signature yet cannot write the replay marker.
 
-**Hành vi đúng:** RS không tự bỏ qua uniqueness. Theo security policy, fail closed hoặc dùng trusted fallback có atomic guarantees. Có thể trả lỗi tạm thời; client tạo proof mới khi retry.
+**Correct behavior:** RS must not skip uniqueness. Per security policy, fail closed or use a trusted fallback with atomic guarantees. Return a transient error; the client mints a fresh proof on retry.
 
-**Không chấp nhận mọi proof** chỉ vì cache có vấn đề trong khi endpoint yêu cầu DPoP anti-replay.
+**Never allow every proof through** just because the cache has an outage when the endpoint requires DPoP anti-replay.
 
-### Case J — Authorization code được đổi hai lần
+### Case J — Authorization Code Exchanged Twice
 
-**Bối cảnh:** Client đã redeem CODE1 hợp lệ bằng PKCE. Attacker gửi lại CODE1, thậm chí có được code_verifier.
+**Context:** Client validly redeemed `CODE1` using PKCE. Attacker replays `CODE1`, even holding `code_verifier`.
 
-**Hành vi đúng:** AS thấy code đã CONSUMED, từ chối. PKCE đúng không cấp quyền redeem lại code.
+**Correct behavior:** AS sees code `CONSUMED` and rejects. A valid PKCE verifier never grants permission to re-redeem a code.
 
-### Case K — Bearer access token gọi GET nhiều lần
+### Case K — Bearer Access Token Makes Repeated GETs
 
-**Bối cảnh:** Dashboard dùng cùng AT để tải Orders list và chi tiết 5 lần.
+**Context:** Dashboard reuses the same AT to load the Orders list and details 5 times.
 
-**Hành vi đúng:** RS có thể chấp nhận cả 5 lần nếu AT và quyền hợp lệ. **Không coi repeated AT jti là compromise** theo mô hình Bearer thông thường.
+**Correct behavior:** RS can accept all 5 calls if the AT and permissions are valid. **Never treat repeated AT `jti` as compromise** under normal Bearer semantics.
 
-### Case L — Một IP lạ xuất hiện sau roaming
+### Case L — Unfamiliar IP Appears After Roaming
 
-**Bối cảnh:** Mobile user chuyển từ Wi-Fi sang cellular, gửi refresh từ IP khác.
+**Context:** Mobile user switches from Wi-Fi to cellular and refreshes from a different IP.
 
-**Hành vi đúng:** IP thay đổi có thể là risk signal, không đủ kết luận reuse. RT vẫn phải được kiểm client binding, family state và proof khi áp dụng.
+**Correct behavior:** IP change may be a risk signal, not proof of reuse. The RT must still pass client binding, family state, and proof checks if applicable.
 
-### Case M — Session logout nhưng RT cũ được dùng
+### Case M — Session Logged Out, Old RT Still Sent
 
-**Bối cảnh:** User logout, AS revoke RT family. Một process background cố refresh bằng RT cũ.
+**Context:** User logs out, AS revokes the RT family. A background process tries refreshing with the old RT.
 
-**Hành vi đúng:** invalid_grant, không cấp successor. Security telemetry phân biệt **REVOKED_BY_LOGOUT** với **CONSUMED_TOKEN_REUSE** để tránh báo giả incident compromise.
+**Correct behavior:** `invalid_grant`, no successor issued. Security telemetry distinguishes **`REVOKED_BY_LOGOUT`** from **`CONSUMED_TOKEN_REUSE`** to avoid false compromise alerts.
 
-### Case N — RT row bị xóa ngay sau consume
+### Case N — RT Row Deleted Immediately on Consume
 
-**Bối cảnh:** AS chỉ giữ active RT, xóa RT1 record khi cấp RT2. Attacker trình RT1 lần hai.
+**Context:** AS retains only active RTs and deletes `RT1` when issuing `RT2`. Attacker presents `RT1` a second time.
 
-**Rủi ro:** AS chỉ thấy UNKNOWN, không biết family RT2 cần revoke.
+**Risk:** AS sees only `UNKNOWN` and does not know to revoke the `RT2` family.
 
-**Khắc phục:** giữ used-token tombstone/lineage trong thời gian security policy phù hợp để nhận diện reuse.
+**Fix:** keep used-token tombstones/lineage for an appropriate security-policy duration to detect reuse.
 
-### Case O — Compromise cả RT và DPoP private key
+### Case O — Compromise of Both RT and DPoP Private Key
 
-**Bối cảnh:** Attacker chiếm client runtime, lấy RT cùng sender private key.
+**Context:** Attacker compromises client runtime and steals RT along with sender private key.
 
-**Rủi ro:** Sender-constraining không ngăn attacker nếu họ có cả token lẫn key. Rotation/replay detection, runtime protection, rate limits, monitoring và grant revocation vẫn cần.
+**Risk:** Sender-constraining cannot stop an attacker holding both token and key. Rotation/replay detection, runtime protection, rate limits, monitoring, and grant revocation remain essential.
 
-**Điểm cốt lõi:** possession proof không chứng minh thiết bị sạch hoặc user đang hiện diện.
+**Core point:** possession proof does not prove a clean device or user presence.
 
-### Case P — Reuse event nhưng RS vẫn nhận AT cũ
+### Case P — Reuse Event While RS Still Accepts Old AT
 
-**Bối cảnh:** AS revoke RT family vì reuse, nhưng Orders RS verify JWT AT offline, AT còn hạn.
+**Context:** AS revokes RT family upon `RT1` reuse, yet Orders RS verifies JWT ATs offline and the AT has not expired.
 
-**Rủi ro:** attacker vẫn có thể dùng AT cho đến khi hết hạn nếu RS không có revocation state.
+**Risk:** attacker can keep using the AT until expiry unless the RS checks revocation state.
 
-**Khắc phục:** đo revocation SLA, cân nhắc AT TTL ngắn, denylist/introspection/token version và sender binding khi cần. **Revoke RT family không tự làm signed JWT access token mất hiệu lực ở mọi RS.**
+**Fix:** define revocation SLA, use short AT TTLs, denylists/introspection/token versions, and sender binding as needed. **Revoking an RT family does not automatically invalidate signed JWT access tokens at every RS.**
 
-### Case Q — Global dedup khóa theo jti đơn lẻ
+### Case Q — Global Dedup Keyed by Bare `jti`
 
-**Bối cảnh:** Hai clients DPoP có cùng jti do random collision hoặc cố tình chọn giống nhau; server dùng global Redis key chỉ là jti.
+**Context:** Two DPoP clients happen to share a `jti` (by random collision or deliberate choice); the server uses a global Redis key containing only `jti`.
 
-**Rủi ro:** client A có thể làm proof của B bị từ chối.
+**Risk:** client A can cause client B's proof to be rejected.
 
-**Khắc phục:** replay key chứa **verified key thumbprint và realm**, dùng canonical/length-prefixed encoding và atomic dedup. Không coi jti là global unique identifier đã xác thực.
+**Fix:** replay keys include **verified key thumbprint and realm**, using canonical/length-prefixed encoding and atomic dedup. Never treat `jti` as a globally unique authenticated ID.
 
-### Case R — Business idempotency bị nhầm với DPoP proof reuse
+### Case R — Business Idempotency Confused with DPoP Proof Reuse
 
-**Bối cảnh:** Client gửi lại POST /orders cùng idempotency key hợp lệ nhưng tạo DPoP proof mới với jti mới.
+**Context:** Client resends `POST /orders` with a valid idempotency key while generating a new DPoP proof with a fresh `jti`.
 
-**Hành vi đúng:** RS verify DPoP proof mới, business layer trả cùng order result theo idempotency contract mà không tạo order mới.
+**Correct behavior:** RS verifies the fresh DPoP proof, and the business layer returns the same order result per idempotency contract without creating a new order.
 
-Nếu client gửi lại **chính proof cũ** với cùng idempotency key, RS phải xử lý proof replay theo policy trước, không cho idempotency bypass authentication.
+If the client resends the **exact old proof** with the same idempotency key, the RS must reject the proof replay per policy first, never letting idempotency bypass authentication.
 
-### Case S — DPoP proof của token cũ đi cùng AT mới
+### Case S — Old Token's DPoP Proof Paired with New AT
 
-**Bối cảnh:** Client refresh AT nhưng tái sử dụng DPoP proof từ request trước, có **ath** tương ứng AT cũ.
+**Context:** Client refreshes its AT yet reuses a DPoP proof from a previous request carrying the old AT's **`ath`**.
 
-**Hành vi đúng:** RS từ chối do ath mismatch và/hoặc jti replay. Client phải tạo proof mới theo AT hiện tại.
+**Correct behavior:** RS rejects due to `ath` mismatch and/or `jti` replay. The client must mint a fresh proof matching the current AT.
 
-### Case T — ID token nonce từ tab khác
+### Case T — ID Token `nonce` from Another Tab
 
-**Bối cảnh:** Hai OIDC authentication flows chạy đồng thời, RP lưu một nonce global và ghi đè transaction cũ.
+**Context:** Two OIDC authentication flows run concurrently; the RP stores a single global `nonce`, overwriting the first transaction.
 
-**Rủi ro:** RP có thể từ chối hợp lệ hoặc không phát hiện token response substitution nếu kiểm sai.
+**Risk:** RP may wrongly reject a legitimate login or fail to catch token response substitution.
 
-**Khắc phục:** ràng state, nonce, issuer, client và transaction context; không trộn OIDC nonce với DPoP jti hoặc RT family state.
+**Fix:** bind `state`, `nonce`, issuer, client, and transaction context per flow; never mix OIDC `nonce` with DPoP `jti` or RT family state.
 
-## 33. Negative tests cho detect reuse
+## 33. Negative Tests for Reuse Detection
 
-Các test dùng **opaque tokens/proofs giả, test signing keys và grants được phép**, không sao chép credential production. Khi test phát lại request, nên đo cả **HTTP result, database state, event log, outbox và trạng thái của successor**, không chỉ status code.
+Tests must use **synthetic opaque tokens/proofs, test signing keys, and authorized test grants**—never copied production credentials. When testing replayed requests, assert **HTTP outcomes, database state, event logs, outbox records, and successor state**, not status codes alone.
 
-| Kiểm thử | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected Result |
 | --- | --- | --- |
-| **RT first use** | RT1 ACTIVE, client/binding đúng. | Một transaction consume RT1, cấp RT2 ACTIVE và AT mới. |
-| **RT second use** | RT1 CONSUMED được trình lại. | invalid_grant, reuse event/family action theo policy. |
-| **RT family active descendant** | Sau RT1 reuse, client thử RT2. | RT2 bị từ chối nếu family đã COMPROMISED/REVOKED. |
-| **RT unknown** | Chuỗi RT không tồn tại. | invalid_grant, không tiết lộ family info. |
-| **RT expired** | RT hết hạn chưa từng sử dụng. | invalid_grant; không tự coi là credential reuse. |
-| **RT already revoked** | User logout rồi retry. | invalid_grant, không phát token mới. |
-| **RT family expired** | RT riêng còn thời gian nhưng absolute family expiry đã qua. | Từ chối. |
-| **RT wrong client** | Client B trình RT cấp cho A. | Từ chối, không cấp successor. |
-| **RT wrong DPoP key** | RT bị sender-constrained nhưng proof key khác. | Từ chối binding; audit theo risk. |
-| **RT wrong mTLS cert** | Client cert không khớp bound RT. | Từ chối. |
-| **RT lineage** | RT1→RT2→RT3. | Mỗi parent có tối đa một successor. |
-| **Concurrent RT1 from two threads** | Hai calls song song cùng RT1. | Chỉ một successful consume/commit. |
-| **Concurrent RT1 across AS replicas** | A và B cùng đọc RT1. | Global authority đảm bảo chỉ một winner. |
-| **Multi-region eventual writes** | Hai regions thiếu CAS/consensus. | Test phát hiện vi phạm one-time; không deploy. |
-| **Transaction rollback** | Lỗi sau consume nhưng trước insert successor. | Không mất RT1 hay tạo RT2 nửa chừng. |
-| **Commit then lost response** | Client không nhận RT2, retry RT1. | Strict policy không phát successor thứ hai; UX recovery được xác định. |
-| **Client single-flight** | Mười requests đòi refresh cùng lúc. | Chỉ một refresh network operation từ session. |
-| **Multi-tab race** | Hai tabs dùng cùng RT1. | Server atomic; client coordination giảm false-positive. |
-| **HTTP auto-retry POST** | Network library tự retry refresh. | Phát hiện/kiểm soát; không âm thầm nới semantics. |
-| **Grace without binding** | RT1 được dùng nhiều lần trong 30 giây. | Security review từ chối nếu attacker cũng có thể khai thác. |
-| **Idempotency key copied** | Attacker copy full RT request và retry key. | Không dùng idempotency key một mình làm proof holder. |
-| **RT stale replica snapshot** | Replica đọc RT1 ACTIVE sau consume. | Không được tạo RT successor mới. |
-| **RT restore from backup** | Restore trước thời điểm RT1 consumed. | Recovery không làm RT1 sống lại; fail closed/reauth. |
-| **RT unique digest** | Hai tokens có cùng lookup digest record. | Unique constraint ngăn ambiguity. |
-| **RT parent unique successor** | Cố insert RT2 và RT3 cùng parent RT1. | Unique constraint từ chối branch thứ hai. |
-| **RT active per family** | Cố có hai ACTIVE descendants trong một family. | Unique constraint hoặc transactional policy ngăn. |
-| **RT raw in DB/logs** | Audit, SQL logs ghi raw RT. | Phát hiện và redact; xử lý leakage. |
-| **RT tombstone missing** | Xóa RT1 ngay khi consumed rồi thử RT1. | Test phát hiện mất reuse/family lookup. |
-| **RT unknown family injection** | Caller gửi family_id của nạn nhân mà không có token thật. | Không revoke family theo input chưa xác thực. |
-| **RT rate-limit abuse** | Nhiều invalid_grant với RT giả. | Rate-limit/monitor, không enumeration. |
-| **RT family revoke transaction fail** | Reuse event ghi nhưng active descendant chưa revoke. | Không báo family contained; rollback/retry an toàn. |
-| **Outbox duplication** | Publish cùng event hai lần. | Consumer idempotent, không undo state. |
-| **Out-of-order family event** | Generation cũ đến sau revoked generation. | Không chuyển family về ACTIVE. |
-| **AT still valid after RT revoke** | RS verify JWT offline. | Test ghi nhận SLA; dùng denylist/introspection nếu policy yêu cầu chặn sớm. |
-| **AT reused twice normally** | Bearer AT gọi GET hai lần. | Không tự chặn chỉ vì seen jti. |
-| **AT wrong audience** | Orders AT gửi Payments. | Từ chối recipient validation. |
-| **AT expired** | AT quá exp. | Từ chối dù token chưa từng được dùng. |
-| **AT insufficient scope** | orders:read gọi approve. | Từ chối authorization. |
-| **AT cross-tenant** | AT hợp lệ đọc order tenant khác. | Từ chối business permission. |
-| **DPoP first proof** | Proof hợp lệ, jti mới. | Atomic cache insert thành công. |
-| **DPoP identical replay** | Gửi nguyên proof lần hai. | Từ chối jti reuse. |
-| **DPoP simultaneous duplicate** | Hai replicas xử lý cùng jti. | Chỉ một atomic insert thành công. |
-| **DPoP jti same, different keys** | Hai clients có jti trùng nhưng key khác. | Không tạo collision sai trong cache scope. |
-| **DPoP same key/jti, different URI** | Cố bypass bằng URL khác. | Không bỏ qua uniqueness trong realm; htu cũng được kiểm. |
-| **DPoP wrong htm** | Proof cho GET gửi POST. | Từ chối. |
-| **DPoP wrong htu** | Proof cho /orders gửi /payments. | Từ chối. |
-| **DPoP incorrect ath** | Proof gắn AT1 nhưng request mang AT2. | Từ chối. |
-| **DPoP expired iat** | Proof quá cũ. | Từ chối freshness, không cần chờ cache. |
-| **DPoP future iat** | Proof vượt skew cho phép. | Từ chối. |
-| **DPoP missing nonce** | Server policy yêu cầu nonce. | Reject/challenge theo RFC profile. |
-| **DPoP reused nonce + jti** | Proof có nonce vẫn hợp lệ nhưng jti lặp. | Từ chối reuse. |
-| **DPoP wrong signature** | Header/jti đúng nhưng chữ ký sai. | Từ chối, không poison cache. |
-| **DPoP untrusted private JWK** | Header chứa private fields. | Từ chối proof theo profile. |
-| **DPoP alg=none/HS256** | Proof không dùng asymmetric alg hợp lệ. | Từ chối. |
-| **DPoP public key mismatch** | Proof key thumbprint không khớp cnf.jkt. | Từ chối token binding. |
-| **DPoP cache unavailable** | Redis/DB timeout. | Fail closed hoặc approved fallback, không fail-open. |
-| **DPoP cache TTL too short** | Marker hết hạn khi proof còn fresh. | Test phát hiện proof được nhận lại, sửa retention. |
-| **DPoP cache poisoning** | Attacker gửi proof giả có jti dự đoán. | Không ghi marker khi signature/binding chưa đạt. |
-| **DPoP replica failover** | Cache failover làm mất recent entries. | Không cho replay pass trong acceptance window. |
-| **DPoP proxy path mismatch** | RS thấy internal URI khác public HTTP target. | Normalization/trust proxy config theo RFC, không nới bỏ htu. |
-| **mTLS AT repeated use** | Bound AT gọi hai API requests đúng certificate. | Có thể hợp lệ cả hai; không áp single-use. |
-| **mTLS wrong cert** | Bound AT gắn certificate A, request dùng B. | Từ chối. |
-| **Authorization code first use** | Redeem code đúng client/PKCE. | Cấp token một lần. |
-| **Authorization code second use** | Redeem lại code đã CONSUMED. | Từ chối, không phát token mới. |
-| **Authorization code concurrent redeem** | Hai requests cùng code/verifier. | Chỉ một thành công nhờ atomic state. |
-| **Authorization code wrong verifier** | PKCE không khớp challenge. | Từ chối. |
-| **OIDC nonce mismatch** | ID token thuộc flow/tab khác. | RP từ chối theo transaction binding. |
-| **OIDC state mismatch** | Authorization response không khớp stored request. | Client từ chối. |
-| **Business idempotent retry** | POST /orders lặp key nhưng DPoP proof mới. | Một business side effect, mỗi request vẫn auth đầy đủ. |
-| **Business idempotency bypass** | POST lặp key, proof cũ replay. | DPoP layer từ chối trước business idempotency. |
-| **Metrics contain raw RT** | Label/log chứa bearer token. | Phát hiện leakage; không deploy. |
-| **High reuse from client update** | New client build tăng RT reuse. | Alert/debug concurrency bug, không kết luận compromise vô chứng cứ. |
+| **RT first use** | `RT1` `ACTIVE`, valid client/binding. | One transaction consumes `RT1`, issues `RT2` `ACTIVE` and new AT. |
+| **RT second use** | `CONSUMED` `RT1` re-presented. | `invalid_grant`, reuse event / family action per policy. |
+| **RT family active descendant** | After `RT1` reuse, client tries `RT2`. | `RT2` rejected if family became `COMPROMISED`/`REVOKED`. |
+| **RT unknown** | Nonexistent RT string. | `invalid_grant`, leaks no family info. |
+| **RT expired** | Unused RT past expiry. | `invalid_grant`; not misclassified as credential reuse. |
+| **RT already revoked** | User logs out, then retries. | `invalid_grant`, no new tokens issued. |
+| **RT family expired** | Individual RT still has time left, yet absolute family expiry passed. | Reject. |
+| **RT wrong client** | Client B presents RT issued to A. | Reject; no successor issued. |
+| **RT wrong DPoP key** | Sender-constrained RT with mismatched proof key. | Reject binding; audit per risk. |
+| **RT wrong mTLS cert** | Client certificate mismatches bound RT. | Reject. |
+| **RT lineage** | `RT1→RT2→RT3`. | Each parent has at most one successor. |
+| **Concurrent `RT1` from two threads** | Two parallel calls with `RT1`. | Only one consumes/commits successfully. |
+| **Concurrent `RT1` across AS replicas** | A and B both read `RT1`. | Global authority guarantees only one winner. |
+| **Multi-region eventual writes** | Two regions lack CAS/consensus. | Test catches one-time violation; block deployment. |
+| **Transaction rollback** | Error after consume, before successor insert. | Neither loses `RT1` nor leaves partial `RT2`. |
+| **Commit then lost response** | Client misses `RT2`, retries `RT1`. | Strict policy mints no second successor; UX recovery defined. |
+| **Client single-flight** | Ten requests need refresh at once. | Client runtime sends only one network refresh. |
+| **Multi-tab race** | Two tabs share `RT1`. | Server atomic; client coordination cuts false positives. |
+| **HTTP auto-retry POST** | Network library auto-retries refresh. | Detected/controlled; never silently relaxes semantics. |
+| **Unbound grace window** | `RT1` works repeatedly for 30 seconds. | Security review rejects if attackers can exploit it too. |
+| **Copied idempotency key** | Attacker copies full RT request and retry key. | Never accept idempotency key alone as holder proof. |
+| **RT stale replica snapshot** | Replica reads `RT1` `ACTIVE` post-consume. | Must never create a new RT successor. |
+| **RT restore from backup** | Restore prior to `RT1` consumption. | Recovery never revives `RT1`; fail closed / re-auth. |
+| **RT unique digest** | Two tokens produce colliding lookup digest. | Unique constraint prevents ambiguity. |
+| **RT unique parent successor** | Attempt inserting `RT2` and `RT3` with parent `RT1`. | Unique constraint rejects second branch. |
+| **One active RT per family** | Attempt two `ACTIVE` descendants in one family. | Unique constraint or transactional policy blocks. |
+| **Raw RT in DB/logs** | Audit or SQL logs print raw RT. | Detect, redact, and remediate leakage. |
+| **Missing RT tombstone** | Delete `RT1` upon consume, then resend `RT1`. | Test catches lost reuse/family lookup. |
+| **Unknown RT family injection** | Caller sends victim's `family_id` without real token. | Never revoke family on unauthenticated input. |
+| **RT rate-limit abuse** | Flood of `invalid_grant` with bogus RTs. | Rate-limit/monitor; prevent enumeration. |
+| **RT family revoke transaction fails** | Reuse event logged while active descendant stays unrevoked. | Do not report family contained; roll back / retry safely. |
+| **Outbox duplication** | Same event published twice. | Consumer is idempotent; never undoes state. |
+| **Out-of-order family event** | Old generation arrives after revoked generation. | Never flips family back to `ACTIVE`. |
+| **AT valid after RT revoke** | RS validates JWT offline. | Test records SLA; add denylist/introspection if early block required. |
+| **Normal repeated AT use** | Bearer AT calls GET twice. | Do not block solely for seen `jti`. |
+| **AT wrong audience** | Orders AT sent to Payments. | Recipient validation rejects. |
+| **AT expired** | AT past `exp`. | Reject even if token was never used. |
+| **AT insufficient scope** | `orders:read` calls approve. | Authorization rejects. |
+| **AT cross-tenant** | Valid AT reads another tenant's order. | Business permission rejects. |
+| **DPoP first proof** | Valid proof, fresh `jti`. | Atomic cache insert succeeds. |
+| **DPoP identical replay** | Exact proof sent a second time. | Reject `jti` reuse. |
+| **DPoP simultaneous duplicate** | Two replicas process same `jti`. | Only one atomic insert succeeds. |
+| **DPoP same `jti`, different keys** | Two clients collide on `jti` with distinct keys. | No false collision across cache scopes. |
+| **DPoP same key/`jti`, different URI** | Attempt bypass via another URL. | Enforce uniqueness across realm; `htu` also verified. |
+| **DPoP wrong `htm`** | GET proof sent on POST. | Reject. |
+| **DPoP wrong `htu`** | Proof for `/orders` sent to `/payments`. | Reject. |
+| **DPoP incorrect `ath`** | Proof bound to `AT1` sent with `AT2`. | Reject. |
+| **DPoP expired `iat`** | Proof too old. | Reject freshness without needing cache lookup. |
+| **DPoP future `iat`** | Proof exceeds allowed skew. | Reject. |
+| **DPoP missing nonce** | Server policy mandates nonce. | Reject/challenge per RFC profile. |
+| **DPoP reused nonce + `jti`** | Proof has still-valid nonce yet repeats `jti`. | Reject reuse. |
+| **DPoP bad signature** | Valid header/`jti` with invalid signature. | Reject without poisoning cache. |
+| **DPoP untrusted private JWK** | Header embeds private fields. | Reject proof per profile. |
+| **DPoP `alg=none`/`HS256`** | Proof omits valid asymmetric alg. | Reject. |
+| **DPoP public key mismatch** | Proof key thumbprint mismatches `cnf.jkt`. | Reject token binding. |
+| **DPoP cache unavailable** | Redis/DB timeout. | Fail closed or approved fallback; never fail open. |
+| **DPoP cache TTL too short** | Marker expires while proof remains fresh. | Test catches re-acceptance; fix retention. |
+| **DPoP cache poisoning** | Attacker sends forged proof with guessed `jti`. | Never write marker before signature/binding passes. |
+| **DPoP replica failover** | Cache failover loses recent entries. | Never allow replay inside acceptance window. |
+| **DPoP proxy path mismatch** | RS sees internal URI differing from public HTTP target. | Fix normalization/proxy trust per RFC; never disable `htu`. |
+| **mTLS AT repeated use** | Bound AT makes two API calls with right cert. | Both succeed; do not impose single use. |
+| **mTLS wrong cert** | AT bound to cert A, request presents B. | Reject. |
+| **Authorization code first use** | Redeem code with matching client/PKCE. | Issues tokens once. |
+| **Authorization code second use** | Re-redeem `CONSUMED` code. | Reject; mint no new tokens. |
+| **Authorization code concurrent redeem** | Two requests with same code/verifier. | Only one succeeds via atomic state. |
+| **Authorization code wrong verifier** | PKCE mismatches challenge. | Reject. |
+| **OIDC `nonce` mismatch** | ID token from another flow/tab. | RP rejects via transaction binding. |
+| **OIDC `state` mismatch** | Authorization response mismatches stored request. | Client rejects. |
+| **Business idempotent retry** | Repeated `POST /orders` key with fresh DPoP proof. | One business side effect; each request still fully authenticated. |
+| **Business idempotency bypass** | Repeated key with replayed old proof. | DPoP layer rejects before business idempotency. |
+| **Metrics contain raw RT** | Labels/logs expose bearer tokens. | Detect leakage; block deployment. |
+| **High reuse from client update** | New client build spikes RT reuse. | Alert/debug concurrency bug; never assume compromise without evidence. |
 
-### Ma trận tối thiểu cho CI và pre-production
+### Minimum CI and Pre-Production Matrix
 
 ~~~text
 1. RT1 first consume -> exactly one RT2 active.
@@ -1757,72 +1757,72 @@ Các test dùng **opaque tokens/proofs giả, test signing keys và grants đư�
 10. Replay state store unavailable -> no bypass/fail-open.
 ~~~
 
-## 34. Checklist production cho “Detect reuse”
+## 34. Production Checklist for "Detect Reuse"
 
-1. **Token type:** Đã phân biệt access token, refresh token, authorization code và DPoP proof?
-2. **Semantics:** One-time policy chỉ áp đúng credential cần one-time?
-3. **Bearer AT:** Không coi AT jti xuất hiện lại là tự động compromise?
-4. **Refresh rotation:** Mỗi RT chỉ có tối đa một successful consume?
-5. **Family lineage:** Có liên kết parent/successor/family/grant một cách đáng tin?
-6. **State:** ACTIVE, CONSUMED, REVOKED, EXPIRED và UNKNOWN được phân biệt?
-7. **Atomicity:** Có DB transaction/CAS/unique constraints, không GET-then-SET race?
-8. **Concurrent requests:** Hai AS replicas không thể cùng cấp hai successors?
-9. **Multi-region:** Có authoritative writes hoặc fencing/consensus khi cần?
-10. **Family revoke:** Reuse RT đã CONSUMED có thể revoke active descendant theo policy?
-11. **Retention:** Giữ used-token tombstones đủ để detect reuse, không lưu raw RT?
-12. **RT entropy:** RT sinh bằng CSPRNG, không đoán được?
-13. **RT lookup:** Lưu digest/HMAC tra cứu an toàn, key separation và ACL?
-14. **Client binding:** Kiểm client authentication/client_id và grants đúng?
-15. **Sender binding:** Với RT/AT bị bound, có kiểm DPoP/mTLS proof theo profile?
-16. **RT absolute expiry:** Rotation không kéo dài grant vô hạn ngoài chính sách?
-17. **Client single-flight:** Có tránh đồng thời refresh trong cùng session?
-18. **Multi-tab/process:** Có phối hợp hoặc grant separation thích hợp?
-19. **Network retries:** Không tự retry POST refresh không có contract?
-20. **Lost response:** Có UX/recovery an toàn khi RT1 consumed nhưng RT2 response mất?
-21. **Grace policy:** Nếu có, đã review attacker replay risk và sender binding?
-22. **DPoP signature:** Chỉ nhận asymmetric signature/typ/public JWK hợp lệ?
-23. **DPoP jkt:** Proof key được ràng với AT confirmation/thumbprint?
-24. **DPoP htm/htu:** Gắn đúng method/target URI với reverse proxy config?
-25. **DPoP ath:** Ràng proof tới AT được trình ở RS?
-26. **DPoP iat:** Có freshness/skew window hữu hạn?
-27. **DPoP nonce:** Khi AS/RS yêu cầu, có kiểm challenge và validity?
-28. **DPoP jti:** Mỗi proof có jti mới, server chặn reuse trong window?
-29. **Replay cache:** SET-if-absent nguyên tử và shared đúng realm/replicas?
-30. **Replay key:** Ràng verified key thumbprint + jti + realm, không tin raw header làm identity?
-31. **Cache TTL:** Marker còn ít nhất tới khi proof không thể được chấp nhận?
-32. **Cache failure:** Không fail-open khi replay store không hoạt động?
-33. **Cache poisoning:** Chỉ insert marker sau verify signature/binding?
-34. **Authorization code:** Redeem tối đa một lần, PKCE/client/redirect binding đúng?
-35. **OIDC state/nonce:** Gắn với authentication transaction, không dùng global mutable nonce?
-36. **Idempotency:** Business operation retries không bypass authentication hoặc reuse policy?
-37. **Authorization:** RS kiểm issuer/audience/type/exp/scope/tenant/permission độc lập?
-38. **Revocation:** AT/grant/RT family state có propagation/SLA khi cần?
-39. **Audit:** Có family event, proof replay metrics mà không log raw credentials?
-40. **Detection scope:** Không tự revoke account-wide chỉ vì một family khi policy không yêu cầu?
-41. **False positives:** Có theo dõi retry/network/client bug, không gán chắc chắn attacker?
-42. **Incident response:** Có logout/reauth/recovery phù hợp client và user?
-43. **Privacy:** Token fingerprints, device/IP signals có retention/access controls?
-44. **Security tests:** Có concurrent, stale replica, duplicate event, lost response, cache outage và rollback tests?
-45. **Operational readiness:** SLO, dashboards, alerts, outbox và playbook đã được thử trong pre-production?
+1. **Token types:** Clearly separated access tokens, refresh tokens, authorization codes, and DPoP proofs?
+2. **Semantics:** Single-use policy applied only to credentials requiring single use?
+3. **Bearer AT:** Repeated AT `jti` is not treated as automatic compromise?
+4. **Refresh rotation:** Each RT permits at most one successful consumption?
+5. **Family lineage:** Reliable parent/successor/family/grant tracking?
+6. **States:** `ACTIVE`, `CONSUMED`, `REVOKED`, `EXPIRED`, and `UNKNOWN` distinctly handled?
+7. **Atomicity:** DB transactions/CAS/unique constraints used—no `GET`-then-`SET` races?
+8. **Concurrent requests:** Two AS replicas cannot both mint two successors?
+9. **Multi-region:** Authoritative writes or fencing/consensus enforced where required?
+10. **Family revocation:** Reusing a `CONSUMED` RT revokes active descendants per policy?
+11. **Retention:** Used-token tombstones kept long enough to detect reuse without storing raw RTs?
+12. **RT entropy:** RTs generated via CSPRNG, unpredictable?
+13. **RT lookup:** Secure digests/HMACs stored with key separation and ACLs?
+14. **Client binding:** Client authentication/`client_id` and grants properly verified?
+15. **Sender binding:** For bound RTs/ATs, DPoP/mTLS proofs verified per profile?
+16. **RT absolute expiry:** Rotation cannot extend grants infinitely beyond policy?
+17. **Client single-flight:** Prevents concurrent refreshes inside the same session?
+18. **Multi-tab/process:** Appropriate coordination or grant separation?
+19. **Network retries:** No blind automatic retries on refresh POSTs without a contract?
+20. **Lost responses:** Safe UX/recovery when `RT1` was consumed yet `RT2` response was lost?
+21. **Grace policy:** If any exists, analyzed for attacker replay risk and sender binding?
+22. **DPoP signature:** Only valid asymmetric signatures/`typ`/public JWKs accepted?
+23. **DPoP `jkt`:** Proof key matched against AT confirmation/thumbprint?
+24. **DPoP `htm`/`htu`:** Properly matched to method/target URI with reverse-proxy config?
+25. **DPoP `ath`:** Binds proof to the AT presented at the RS?
+26. **DPoP `iat`:** Bounded freshness/skew window enforced?
+27. **DPoP nonce:** Challenge and validity verified when required by AS/RS?
+28. **DPoP `jti`:** Every proof gets a fresh `jti`; server blocks reuse inside window?
+29. **Replay cache:** Atomic `SET`-if-absent shared across the right realm/replicas?
+30. **Replay key:** Keyed by verified thumbprint + `jti` + realm; never trust raw headers as identity?
+31. **Cache TTL:** Markers persist at least until the proof can no longer be accepted?
+32. **Cache failure:** Never fails open when the replay store is down?
+33. **Cache poisoning:** Markers inserted only after signature and binding pass?
+34. **Authorization code:** Redeemed at most once with proper PKCE/client/redirect bindings?
+35. **OIDC `state`/`nonce`:** Bound to authentication transaction, never a global mutable nonce?
+36. **Idempotency:** Business operation retries never bypass authentication or reuse policy?
+37. **Authorization:** RS independently checks issuer/audience/type/`exp`/scope/tenant/permissions?
+38. **Revocation:** AT/grant/RT family state meets propagation SLA where required?
+39. **Audit:** Family events and proof-replay metrics recorded without logging raw credentials?
+40. **Detection scope:** Never blindly revoke account-wide over one family unless policy mandates?
+41. **False positives:** Monitor retries/network/client bugs without assuming every event is an attacker?
+42. **Incident response:** Appropriate logout/re-auth/recovery for clients and users?
+43. **Privacy:** Token fingerprints and device/IP signals governed by retention and access controls?
+44. **Security tests:** Concurrent, stale replica, duplicate event, lost response, cache outage, and rollback tests in place?
+45. **Operational readiness:** SLOs, dashboards, alerts, outboxes, and playbooks tested pre-production?
 
-## 35. Bài tập vận dụng
+## 35. Applied Exercises
 
-### Bài tập 1 — Phân biệt Bearer AT reuse và RT reuse
+### Exercise 1 — Distinguishing Bearer AT Reuse from RT Reuse
 
-Một client gửi cùng access token AT1 ba lần để tải danh sách Orders và chi tiết đơn hàng. Sau đó client đổi refresh token RT1 thành RT2. Một request khác gửi RT1 lại.
+A client sends the same access token `AT1` three times to fetch the Orders list and order details. Later, the client exchanges refresh token `RT1` for `RT2`. Another request resubmits `RT1`.
 
-**Câu hỏi:** Trường hợp nào bắt buộc coi là reuse đáng ngờ?
+**Question:** Which case must be treated as suspicious reuse?
 
-**Phân tích:**
+**Analysis:**
 
-- Các request mang AT1 có thể hợp lệ vì AT thường là **multi-use Bearer credential**. RS kiểm issuer, audience, exp, scope và permission ở từng request.
-- RT1 sau rotation đã CONSUMED, nên request mới với RT1 kích hoạt **refresh reuse** theo strict rotation policy.
-- Family có thể cần revoke vì AS không chứng minh được RT2 thuộc attacker hay client nếu cả hai từng giữ RT1.
-- Việc RT1 reuse xảy ra không tự chứng minh AT1 đã bị copy; cần xem risk và token revocation requirements.
+- Requests carrying `AT1` can be completely valid because ATs are normally **multi-use Bearer credentials**. The RS checks issuer, audience, `exp`, scope, and permissions on each call.
+- `RT1` became `CONSUMED` upon rotation, so a new request with `RT1` triggers **refresh reuse** under strict rotation policy.
+- The family may need revocation because the AS cannot prove whether `RT2` belongs to the attacker or the client if both held `RT1`.
+- Seeing `RT1` reused does not automatically prove `AT1` was copied; evaluate risk and token revocation needs.
 
-### Bài tập 2 — Concurrency trong database
+### Exercise 2 — Database Concurrency
 
-Hai token requests A và B gửi RT1 tại hai AS replicas. Hệ thống dùng:
+Two token requests A and B submit `RT1` to two AS replicas. The system uses:
 
 ~~~text
 read RT1.status
@@ -1831,53 +1831,53 @@ if ACTIVE:
     update RT1.status = CONSUMED
 ~~~
 
-**Câu hỏi:** Vì sao dễ sinh hai successors và cần sửa gì?
+**Question:** Why can this spawn two successors, and what must be fixed?
 
-**Phân tích:** A và B có thể cùng đọc ACTIVE trước khi transaction của bên kia commit. Cần **atomic state transition**: lock family/token hoặc conditional compare-and-set với database constraints, một authoritative write path, và update state/insert successor trong cùng transaction. Chỉ một request thắng; request kia không được phát RT successor thứ hai.
+**Analysis:** A and B can both read `ACTIVE` before the other's transaction commits. You need an **atomic state transition**: lock the family/token or use conditional compare-and-set with database constraints, a single authoritative write path, and update state plus insert the successor inside one transaction. Only one request wins; the other must issue no second RT successor.
 
-### Bài tập 3 — Có nên bật grace period?
+### Exercise 3 — Should a Grace Period Be Enabled?
 
-Một team đề xuất cho phép RT1 tiếp tục refresh trong 45 giây sau khi RT2 đã được cấp để giảm lỗi khi mạng chập chờn.
+A team proposes letting `RT1` continue refreshing for 45 seconds after `RT2` was issued to reduce errors on flaky networks.
 
-**Câu hỏi:** Quyết định này có an toàn không?
+**Question:** Is this decision safe?
 
-**Phân tích:** Không mặc định. Attacker có RT1 có thể dùng trong 45 giây, có nguy cơ lấy AT/RT mà server không phát hiện reuse. Nếu cần phục hồi, hãy đánh giá sender-constrained RT, client single-flight và giao thức idempotent recovery gắn với authenticated holder/key/operation; không mở grace chỉ bằng một timestamp.
+**Analysis:** Not by default. An attacker holding `RT1` can use it during those 45 seconds, risking obtaining AT/RTs without triggering reuse detection. For recovery, evaluate sender-constrained RTs, client single-flight, and an idempotent recovery protocol bound to the authenticated holder/key/operation rather than opening a bare timestamp grace window.
 
-### Bài tập 4 — DPoP proof replay ở hai vùng
+### Exercise 4 — DPoP Proof Replay Across Two Regions
 
-RS region A và B dùng hai Redis caches riêng. Attacker gửi cùng DPoP proof jti=J1 đến hai regions trong khoảng iat còn hợp lệ. Mỗi cache chưa thấy J1.
+RS regions A and B run two separate Redis caches. An attacker sends the same DPoP proof `jti=J1` to both regions within its valid `iat` window. Neither cache has seen `J1`.
 
-**Câu hỏi:** Có vi phạm mục tiêu replay protection không?
+**Question:** Does this violate anti-replay goals?
 
-**Phân tích:** Có, nếu cùng proof được chấp nhận ở cả hai nơi trong một replay realm. Cần shared atomic dedup authority hoặc routing/fencing có bảo đảm thật; khi store không khả dụng phải fail closed hoặc theo fallback được review. DPoP signature đúng **không** chứng minh proof chưa từng được dùng.
+**Analysis:** Yes, if the same proof is accepted in both places within one replay realm. You need a shared atomic deduplication authority or routing/fencing with real guarantees; when the store is unavailable, fail closed or apply a reviewed fallback. A valid DPoP signature **does not** prove the proof has never been used.
 
-### Bài tập 5 — DPoP proof mới cho một business retry
+### Exercise 5 — Fresh DPoP Proof for a Business Retry
 
-Client gửi POST /orders với idempotency key K và DPoP proof P1. Network mất response. Client gửi lại cùng idempotency key K nhưng tạo DPoP proof P2 với jti mới.
+A client sends `POST /orders` with idempotency key `K` and DPoP proof `P1`. The network drops the response. The client resends the same idempotency key `K` with a new DPoP proof `P2` carrying a fresh `jti`.
 
-**Câu hỏi:** API có nên tạo order thứ hai không?
+**Question:** Should the API create a second order?
 
-**Phân tích:** Không, nếu idempotency contract đã ràng operation K với cùng authenticated principal và request semantics. RS vẫn phải xác minh **P2** cùng AT/permission; business layer trả kết quả tương ứng mà không tạo side effect mới. Nếu client tái sử dụng chính P1, DPoP replay check phải từ chối theo policy.
+**Analysis:** No, provided the idempotency contract binds operation `K` to the same authenticated principal and request semantics. The RS still must validate **`P2`**, AT, and permissions; the business layer returns the matching result without creating a new side effect. If the client reused `P1` itself, DPoP replay checking must reject it per policy.
 
-### Bài tập 6 — Token family bị đánh dấu compromised, AT vẫn còn hạn
+### Exercise 6 — Token Family Flagged Compromised While AT Remains Valid
 
-AS đã revoke RT family khi thấy RT1 reuse. Orders API vẫn chấp nhận JWT AT phát trước incident vì RS verify signature offline và exp chưa tới.
+The AS revokes an RT family upon seeing `RT1` reuse. Orders API continues accepting a JWT AT issued before the incident because the RS verifies signatures offline and `exp` has not passed.
 
-**Câu hỏi:** Có phải lỗi của chữ ký JWT không?
+**Question:** Is this a flaw in JWT signatures?
 
-**Phân tích:** Không. JWT signature và expiry chỉ chứng minh claims được bảo vệ và token còn trong thời hạn. Nếu chính sách yêu cầu chặn AT trước exp, cần một **revocation/denylist/introspection/version mechanism** ở RS, cùng propagation SLO hoặc dùng AT ngắn hạn/sender-binding phù hợp. Không được mặc định revoke RT tự sửa JWT offline.
+**Analysis:** No. JWT signatures and expiry only prove claims integrity and that the token is within its lifetime. If policy demands blocking ATs prior to `exp`, the RS needs a **revocation/denylist/introspection/version mechanism** with a propagation SLA, or shorter AT TTLs and sender binding. Never assume revoking an RT automatically stops offline JWTs.
 
-### Bài tập 7 — OIDC nonce bị lặp giữa tabs
+### Exercise 7 — OIDC `nonce` Overwritten Across Tabs
 
-Dashboard mở đồng thời hai luồng đăng nhập. App dùng biến toàn cục lastNonce, khiến transaction thứ nhất bị ghi đè bởi nonce của transaction thứ hai.
+Dashboard starts two simultaneous login flows. The app uses a global variable `lastNonce`, overwriting the first transaction's nonce with the second's.
 
-**Câu hỏi:** Cách thiết kế đúng?
+**Question:** What is the right design?
 
-**Phân tích:** Lưu **state-keyed authentication transaction**, mỗi transaction có nonce và issuer/client binding riêng. Khi nhận authorization response, kiểm state rồi đối chiếu nonce của ID token theo transaction tương ứng. Không dùng nonce của DPoP hoặc RT family như một giá trị thay thế.
+**Analysis:** Store **state-keyed authentication transactions**, each with its own `nonce` and issuer/client bindings. On receiving the authorization response, verify `state` and compare the ID token's `nonce` against the matching transaction. Never substitute DPoP nonces or RT families here.
 
-### Bài tập 8 — Một refresh token vô danh gây logout
+### Exercise 8 — Anonymous Refresh Token Triggers Logout
 
-API cho caller gửi:
+An API lets callers send:
 
 ~~~json
 {
@@ -1886,48 +1886,48 @@ API cho caller gửi:
 }
 ~~~
 
-và tự revoke family_id theo body khi lookup token thất bại.
+and revokes `family_id` from the request body when the token lookup fails.
 
-**Câu hỏi:** Đây có phải reuse detection đúng không?
+**Question:** Is this proper reuse detection?
 
-**Phân tích:** Không. Caller không được tự chỉ định family nạn nhân như authority. AS phải xác thực/tra RT digest để xác định family gắn với credential thật, kiểm client/binding và chỉ thực hiện hành động theo trusted state. Một chuỗi unknown token không được phép tạo broad family revoke.
+**Analysis:** No. Callers must never self-declare a victim's family as authority. The AS must authenticate/look up the RT digest to identify the family tied to a real credential, check client/binding, and act solely on trusted state. An unknown token string must never trigger broad family revocation.
 
-### Tự đánh giá với cây quyết định
+### Self-Check Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Nhận token / proof / request lặp"] --> B{"Loại credential là gì?"}
-    B -->|Bearer AT| C["Kiểm issuer, aud, exp, scope, sender proof khi có"]
-    C --> D["Không tự coi repeated AT là compromise"]
-    B -->|Rotating RT| E{"RT state sau atomic lookup?"}
-    E -->|ACTIVE| F["Consume once và phát successor trong transaction"]
-    E -->|CONSUMED| G["Reuse signal + family response theo policy"]
-    E -->|Khác| H["invalid_grant + audit phù hợp"]
-    B -->|DPoP proof| I{"Chữ ký/binding/freshness đúng?"}
-    I -->|Không| J["Reject proof"]
-    I -->|Có| K{"Atomic jti insert lần đầu?"}
-    K -->|Không| J
-    K -->|Có| L["Tiếp tục API authorization"]
+    A["Receive repeated token / proof / request"] --> B{"What credential type is it?"}
+    B -->|Bearer AT| C["Check issuer, aud, exp, scope, sender proof if used"]
+    C --> D["Do not treat repeated AT alone as compromise"]
+    B -->|Rotating RT| E{"RT state after atomic lookup?"}
+    E -->|ACTIVE| F["Consume once and issue successor in transaction"]
+    E -->|CONSUMED| G["Reuse signal + family response per policy"]
+    E -->|Other| H["invalid_grant + appropriate audit"]
+    B -->|DPoP proof| I{"Signature/binding/freshness valid?"}
+    I -->|No| J["Reject proof"]
+    I -->|Yes| K{"Atomic jti insert first use?"}
+    K -->|No| J
+    K -->|Yes| L["Proceed to API authorization"]
     B -->|Authorization code| M["Atomic one-time redeem + PKCE/client binding"]
-    B -->|Business retry| N["Xác thực mới + idempotency business contract"]
+    B -->|Business retry| N["Fresh authentication + business idempotency contract"]
 ~~~
 
-## Kết luận
+## Conclusion
 
-**Detect reuse** không có nghĩa cấm mọi token xuất hiện hai lần. Điều quan trọng là xác định **credential nào được phép dùng nhiều lần, credential nào chỉ được tiêu thụ một lần và proof nào phải mới cho từng request**.
+**Detecting reuse** does not mean banning every token that appears twice. What matters is defining **which credentials can be used multiple times, which can be consumed only once, and which proofs must be fresh per request**.
 
-- **Bearer access token** thường dùng được trên nhiều request hợp lệ; lặp AT hoặc jti không tự chứng minh tấn công.
-- **Refresh token rotation** tạo một chuỗi RT trong cùng family. Nếu một RT đã CONSUMED được trình lại, AS ghi nhận **reuse signal**, từ chối và xử lý active descendant/family theo security policy.
-- **Atomic consume-once** là bắt buộc: hai requests đồng thời không được cùng phát hai successor tokens. Transaction/unique constraints/CAS, cùng một nguồn trạng thái authoritative và recovery có kiểm soát quyết định hiệu quả thật.
-- **Mất response, multi-tab, tự động HTTP retry và multi-region inconsistency** có thể tạo reuse signal hoặc phá invariant. Client single-flight giúp giảm lỗi, nhưng không thay server-side atomicity.
-- **DPoP proof** dùng chữ ký gắn với key và request; RS/AS còn phải kiểm **jti freshness/replay cache, iat, htm, htu, ath, nonce và key binding** theo profile. Một proof mới cần jti mới.
-- **Authorization code** có one-time redemption riêng; **OIDC state/nonce, AT jti và business idempotency key** có mục đích khác, không thể thay nhau.
-- **DPoP/mTLS sender-constraining, TLS, token TTL, scope/audience restrictions và revocation** bổ trợ cho reuse detection, không tự thay chính sách authorization.
-- Reuse event là **bằng chứng credential/proof được trình lại**, không tự xác nhận chính xác ai tấn công. Incident response nên kết hợp containment, audit, giới hạn dữ liệu, theo dõi false positives và đường phục hồi cho client hợp lệ.
+- **Bearer access tokens** normally serve multiple valid requests; repeating an AT or its `jti` does not prove an attack by itself.
+- **Refresh token rotation** builds an RT chain within a family. When a `CONSUMED` RT is re-presented, the AS records a **reuse signal**, denies it, and handles active descendants/the family per security policy.
+- **Atomic consume-once** is mandatory: two concurrent requests must never mint two successor tokens. Transactions, unique constraints, CAS, an authoritative state source, and controlled recovery determine real effectiveness.
+- **Lost responses, multi-tab clients, automatic HTTP retries, and multi-region inconsistency** can trigger false reuse signals or break invariants. Client single-flight cuts errors, yet never replaces server-side atomicity.
+- **DPoP proofs** use signatures bound to a key and request; RS/AS must still verify **`jti` freshness/replay cache, `iat`, `htm`, `htu`, `ath`, nonce, and key binding** per profile. Every new proof needs a new `jti`.
+- **Authorization codes** have their own single-use redemption; **OIDC `state`/`nonce`, AT `jti`, and business idempotency keys** serve distinct purposes and cannot substitute for one another.
+- **DPoP/mTLS sender-constraining, TLS, token TTLs, scope/audience restrictions, and revocation** complement reuse detection without replacing authorization policy.
+- A reuse event is **evidence that a credential/proof was re-presented**, not definitive identification of the attacker. Incident response combines containment, auditing, data minimization, false-positive tracking, and recovery paths for legitimate clients.
 
-Một hệ thống token bảo mật đáng tin phải bảo đảm **tính nguyên tử, kiểm tra đúng trust boundary, trạng thái chống replay được chia sẻ nhất quán, xử lý retry có ý thức về bảo mật và khả năng chứng minh tác động của hành động revoke tại những thành phần cần thiết**.
+A trustworthy token security system ensures **atomicity, proper trust-boundary validation, consistently shared anti-replay state, security-aware retry handling, and verifiable revocation enforcement wherever needed**.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749)
 - [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750)
@@ -1945,10 +1945,3 @@ Một hệ thống token bảo mật đáng tin phải bảo đảm **tính nguy
 - [OWASP OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html)
 - [OWASP JSON Web Token Cheat Sheet for Java](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html)
 - [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
-
-
-
-
-
-
-

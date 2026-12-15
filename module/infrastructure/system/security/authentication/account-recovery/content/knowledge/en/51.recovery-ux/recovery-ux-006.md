@@ -1,63 +1,63 @@
-# Recovery cancellation experience — Trải nghiệm hủy yêu cầu khôi phục
+# Recovery cancellation experience — Account recovery cancellation experience
 
-Người dùng có thể muốn dừng khôi phục vì đã nhớ mật khẩu, tìm lại thiết bị, chọn nhầm tài khoản hoặc nhận ra mình không gửi yêu cầu. Một nút “Hủy” có vẻ đơn giản, nhưng kết quả của nó phụ thuộc vào trạng thái thực tế: yêu cầu còn đang chờ, đã có quyền đặt lại hay thay đổi tài khoản đã hoàn tất.
+Users may want to stop recovery because they remembered their password, found their device, chose the wrong account, or realized they did not submit the request. A “Cancel” button seems simple, but its outcome depends on the actual state: whether the request is still pending, reset authorization has already been granted, or the account change has already completed.
 
-Trong module SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, trải nghiệm hủy cần giúp người dùng hiểu **đang hủy điều gì, việc hủy đã có hiệu lực chưa và có thể làm gì tiếp theo**. Máy chủ phải thực thi cùng ý nghĩa đó đối với token, quyền khôi phục và các thay đổi đang diễn ra.
+In the SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY module, the cancellation experience needs to help users understand **what is being cancelled, whether cancellation has taken effect, and what can be done next**. The server must enforce the same semantics for tokens, recovery permissions, and in-progress changes.
 
-Các trạng thái, endpoint và mẫu nội dung trong bài là một phương án thiết kế minh họa. Chúng không phải chính sách bắt buộc cho mọi sản phẩm.
+The states, endpoints, and content samples in this article represent an illustrative design approach. They are not mandatory policy for every product.
 
-## 1. Phân biệt rời trang, hủy yêu cầu và báo cáo sự cố
+## 1. Distinguishing leaving the page, cancelling a request, and reporting an incident
 
-Ba hành động này thường xuất hiện gần nhau nhưng có tác dụng khác nhau:
+These three actions often appear near each other but have different effects:
 
-| Hành động | Ý nghĩa đối với người dùng | Tác động hệ thống cần xác định |
+| Action | Meaning to the user | System impact that must be defined |
 | --- | --- | --- |
-| Quay về đăng nhập hoặc đóng trang | Không tiếp tục thao tác tại màn hình hiện tại | Không mặc định thu hồi yêu cầu |
-| Hủy yêu cầu khôi phục | Muốn chấm dứt một giao dịch khôi phục cụ thể | Chuyển trạng thái và vô hiệu hóa quyền thuộc giao dịch đó |
-| Tôi không yêu cầu việc này | Báo khả năng có hoạt động không được mong muốn | Có thể mở quy trình bảo vệ tài khoản theo chính sách riêng |
-| Đổi phương thức | Muốn tiếp tục bằng nhánh khác | Chuyển nhánh được phép, không nhất thiết hủy toàn bộ yêu cầu |
-| Hoàn tác thay đổi đã xong | Muốn khôi phục trạng thái trước thay đổi | Là một thao tác nhạy cảm khác, không phải hủy yêu cầu đang chờ |
+| Return to sign in or close page | Stop interacting on the current screen | Does not implicitly revoke the request |
+| Cancel recovery request | Want to terminate a specific recovery transaction | Transition state and invalidate permissions belonging to that transaction |
+| I did not request this | Report possible unwanted activity | May open an account protection workflow per separate policy |
+| Switch method | Want to continue via another branch | Switch to a permitted branch, not necessarily cancelling the whole request |
+| Undo completed change | Want to restore pre-change state | A different sensitive operation, not cancelling a pending request |
 
-Nếu liên kết chỉ điều hướng về đăng nhập, đặt nhãn “Quay về đăng nhập”. Không dùng nhãn “Hủy yêu cầu” nếu backend không thực hiện thay đổi trạng thái.
+If a link only navigates back to sign in, label it “Return to sign in”. Do not use the label “Cancel request” if the backend performs no state change.
 
-Ngược lại, nếu nút thật sự thu hồi quyền khôi phục, cần nói rõ người dùng sẽ phải bắt đầu một yêu cầu mới nếu muốn tiếp tục sau đó.
+Conversely, if a button truly revokes recovery permissions, clearly state that the user will have to start a new request if they want to continue later.
 
-Đóng hộp thoại xác nhận cũng khác với hủy yêu cầu. Escape hoặc nút đóng chỉ nên đóng phần xác nhận; chúng không tự gửi thao tác hủy.
+Closing a confirmation dialog also differs from cancelling a request. Pressing Escape or the close button should only close the confirmation prompt; they must not automatically submit a cancellation.
 
-## 2. Xác định phạm vi trước khi viết thông điệp
+## 2. Define scope before writing messages
 
-Trong phương án của bài, thao tác hủy nhắm đến **một recovery request**, không phải toàn bộ tài khoản.
+In this article's approach, the cancellation action targets **one recovery request**, not the entire account.
 
-Một yêu cầu có thể chứa:
+A request may contain:
 
-- Token hoặc mã được phát hành cho yêu cầu đó.
-- Kết quả xác minh đang chờ xử lý.
-- Quyền có giới hạn để đặt lại mật khẩu hoặc đăng ký lại authenticator.
-- Tác vụ gửi thông báo hoặc quy trình hỗ trợ liên quan.
+- Tokens or codes issued for that request.
+- Pending verification results.
+- Limited authorization to reset a password or re-enroll an authenticator.
+- Notification tasks or related support workflows.
 
-Sau khi hủy thành công, những quyền dùng để tiếp tục giao dịch phải hết hiệu lực theo trạng thái đã lưu. Việc xóa một ô mã trên màn hình không đạt được kết quả này.
+After successful cancellation, permissions used to continue the transaction must become invalid according to the stored state. Clearing a code box on the screen does not achieve this result.
 
-Các giới hạn cần nói rõ:
+Boundaries to state clearly:
 
-| Điều có thể nằm trong phạm vi hủy | Điều không tự xảy ra chỉ vì hủy |
+| What can be within cancellation scope | What does not automatically happen just from cancelling |
 | --- | --- |
-| Chấm dứt giao dịch đang chờ | Xóa tài khoản |
-| Ngăn token thuộc giao dịch tiếp tục cấp quyền | Thu hồi mọi session đăng nhập của tài khoản |
-| Ngăn kết quả xác minh cũ làm giao dịch tiến lên | Đảo ngược mật khẩu đã được cập nhật thành công |
-| Ghi nhận kết quả hủy | Thu hồi thư đã đến hộp thư người dùng |
-| Dừng hoặc bỏ qua tác vụ còn có thể ngăn | Xóa mọi bằng chứng kiểm toán |
+| Terminate a pending transaction | Delete the account |
+| Prevent tokens belonging to the transaction from continuing to grant access | Revoke all login sessions of the account |
+| Prevent old verification results from advancing the transaction | Revert a password that has already been updated successfully |
+| Record the cancellation outcome | Recall emails that already reached the user's mailbox |
+| Stop or skip tasks that can still be prevented | Erase all audit evidence |
 
-Nếu sản phẩm có một thao tác mạnh hơn như “Dừng mọi yêu cầu khôi phục”, nó cần quyền hạn, phạm vi và nội dung giải thích riêng. Không mở rộng một nút hủy thông thường thành thao tác đó.
+If a product has a stronger action such as “Stop all recovery requests”, it needs separate authorization, scope, and explanatory text. Do not expand an ordinary cancel button into that operation.
 
-### Ví dụ
+### Example
 
-Lan tạo yêu cầu R1 rồi tìm lại khóa bảo mật. Hủy R1 nên khiến token của R1 không còn dùng để khôi phục. Nó không tự làm mất hiệu lực khóa bảo mật vừa tìm lại hoặc đăng xuất mọi thiết bị đang hoạt động.
+Lan creates request R1 and then finds her security key. Cancelling R1 should make R1's token no longer usable for recovery. It does not automatically invalidate the security key she just found or sign out all active devices.
 
-Nếu Lan đồng thời có yêu cầu R2, tác động đến R2 phải theo chính sách rõ ràng. Trong mô hình minh họa này, hủy R1 không tự hủy R2.
+If Lan also has request R2 at the same time, the impact on R2 must follow a clear policy. In this illustrative model, cancelling R1 does not automatically cancel R2.
 
-## 3. Mô hình trạng thái giúp giao diện nói đúng
+## 3. A state model that helps the UI speak truthfully
 
-Một mô hình rút gọn:
+A simplified model:
 
 ```mermaid
 stateDiagram-v2
@@ -79,87 +79,87 @@ stateDiagram-v2
     EXPIRED --> [*]
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Trạng thái | Mô tả | Cách xử lý hủy trong ví dụ |
+| State | Description | How cancellation is handled in the example |
 | --- | --- | --- |
-| `REQUESTED` | Đã tiếp nhận yêu cầu | Cho hủy nếu người gọi có quyền |
-| `VERIFYING` | Đang thu thập hoặc đánh giá bằng chứng | Cho hủy; kết quả đến muộn không được mở lại |
-| `AUTHORIZED` | Được phép thực hiện thay đổi cụ thể, chưa hoàn tất | Cho hủy trước khi thay đổi được ghi nhận |
-| `CANCELLED` | Giao dịch đã bị chấm dứt | Không tạo thêm tác động khi gửi lại cùng ý định |
-| `COMPLETED` | Thay đổi đã hoàn tất | Không thể coi hủy là hoàn tác |
-| `EXPIRED` | Giao dịch hết thời hạn | Không tiếp tục; giải thích trạng thái phù hợp |
+| `REQUESTED` | Request accepted | Allow cancel if caller is authorized |
+| `VERIFYING` | Collecting or evaluating evidence | Allow cancel; late results must not reopen it |
+| `AUTHORIZED` | Permitted to perform specific change, not yet completed | Allow cancel before the change is recorded |
+| `CANCELLED` | Transaction terminated | Do not cause additional effects when re-sending the same intent |
+| `COMPLETED` | Change completed | Cancellation cannot be treated as an undo |
+| `EXPIRED` | Transaction expired | Cannot continue; explain appropriate state |
 
-`AUTHORIZED` không đồng nghĩa có một phiên đăng nhập đầy đủ quyền. Nó có thể chỉ là quyền đặt lại một loại thông tin xác thực trong một giao dịch.
+`AUTHORIZED` does not equal a full-privilege login session. It may only be permission to reset one type of credential within one transaction.
 
-Các trạng thái thực tế có thể nhiều hơn, đặc biệt với hỗ trợ thủ công hoặc nhiều dịch vụ. Điều quan trọng là không để frontend tự suy ra “đã hủy” từ việc trang không còn hiển thị form.
+Actual states may be more numerous, especially with manual support or multiple services. What matters is not letting the frontend infer “cancelled” just because the page no longer displays the form.
 
-Không có chuyển trạng thái từ `CANCELLED` về `AUTHORIZED` trong mô hình này. Người dùng muốn tiếp tục phải đi theo một yêu cầu mới được phép.
+There is no state transition from `CANCELLED` back to `AUTHORIZED` in this model. Users who want to proceed must go through a newly authorized request.
 
-## 4. Đặt hành động hủy ở nơi dễ tìm
+## 4. Placing the cancel action where it is easy to find
 
-Hủy nên dễ phát hiện tại những bước mà giao dịch còn có thể dừng, nhưng không làm người dùng nhầm với hành động xác minh hoặc hoàn tất.
+Cancellation should be easy to spot at steps where the transaction can still be stopped, without confusing users with verification or completion actions.
 
-Ví dụ bố trí:
-
-```text
-Xác minh quyền truy cập
-
-[Mã khôi phục                         ]
-[Xác minh mã]
-
-Chọn phương thức khác
-Hủy yêu cầu khôi phục
-```
-
-Các lựa chọn thiết kế:
-
-- Dùng nhãn đầy đủ như “Hủy yêu cầu khôi phục” khi một từ “Hủy” có thể chỉ đóng form.
-- Không đặt hành động hủy ở vị trí rất dễ bấm nhầm sát nút xác minh.
-- Không che giấu hủy trong nhiều lớp menu.
-- Cho thao tác được bằng bàn phím và có focus nhìn thấy.
-- Giữ cùng ý nghĩa của nhãn trên web, ứng dụng và thông báo liên quan.
-- Khi người dùng đang chờ xác minh thủ công, vẫn giải thích liệu hủy có khả dụng ở trạng thái đó hay không.
-
-Không cần đưa một nút hủy giao dịch vào trang chưa tạo giao dịch. Ở màn hình nhập email ban đầu, liên kết quay về đăng nhập có thể là đủ.
-
-Nếu thao tác chỉ là bỏ phần nhập chưa gửi, một hộp thoại cảnh báo dài có thể gây phiền không cần thiết. Xác nhận nên tương xứng với tác động thật.
-
-## 5. Xác nhận bằng hệ quả cụ thể
-
-Một hộp xác nhận hữu ích cần trả lời:
-
-1. Yêu cầu nào sẽ dừng?
-2. Những liên kết hoặc mã nào không còn dùng được?
-3. Muốn tiếp tục sau đó thì phải làm gì?
-4. Hành động này có hoàn tác thay đổi đã xong không?
-
-Mẫu cho yêu cầu còn đang hoạt động:
+Example layout:
 
 ```text
-Hủy yêu cầu khôi phục này?
+Verify access
 
-Các mã và quyền khôi phục thuộc yêu cầu này sẽ không còn dùng được.
-Nếu muốn khôi phục sau đó, bạn cần bắt đầu một yêu cầu mới.
+[Recovery code                        ]
+[Verify code]
 
-[Tiếp tục khôi phục]  [Hủy yêu cầu]
+Choose another method
+Cancel recovery request
 ```
 
-Không dùng nhãn “Có” và “Không” khi người dùng phải nhớ lại câu hỏi để biết tác dụng. Không yêu cầu chọn một lý do bắt buộc nếu lý do đó không cần để quyết định hủy.
+Design choices:
 
-Nếu cung cấp mục lý do để cải thiện sản phẩm, nên để tùy chọn và tránh thu thập bí mật. “Tôi không yêu cầu việc này” có thể cần một đường báo cáo riêng thay vì chỉ trở thành một giá trị thống kê.
+- Use a full label such as “Cancel recovery request” when a single word “Cancel” could mean only closing the form.
+- Do not place the cancel action in a spot very prone to misclicks right next to the verify button.
+- Do not hide cancellation inside multiple layers of menus.
+- Make it keyboard-operable with visible focus.
+- Keep the same label meaning across web, app, and related notifications.
+- When the user is waiting for manual verification, still explain whether cancellation is available in that state.
 
-### Trang xác nhận đơn giản bằng HTML
+There is no need to put a transaction cancel button on a page that has not created a transaction. On the initial email entry screen, a back-to-sign-in link may suffice.
 
-Ví dụ dùng một trang riêng, không phụ thuộc JavaScript để mở modal:
+If the action is merely discarding unsent input, a long warning dialog can cause unnecessary friction. Confirmation should be proportional to the real impact.
+
+## 5. Confirm with concrete consequences
+
+A useful confirmation box needs to answer:
+
+1. Which request will stop?
+2. Which links or codes will no longer be usable?
+3. What must be done to continue later?
+4. Does this action undo an already-completed change?
+
+Template for an active request:
+
+```text
+Cancel this recovery request?
+
+Codes and recovery permissions belonging to this request will no longer be usable.
+If you want to recover later, you will need to start a new request.
+
+[Continue recovery]  [Cancel request]
+```
+
+Do not use “Yes” and “No” labels when the user has to re-read the question to know the effect. Do not require selecting a mandatory reason if that reason is not needed to decide cancellation.
+
+If offering a reason field for product improvement, make it optional and avoid collecting secrets. “I did not request this” may need a separate reporting path rather than becoming merely a statistical value.
+
+### Simple HTML confirmation page
+
+Example using a dedicated page, without relying on JavaScript to open a modal:
 
 ```html
 <main>
-  <h1>Hủy yêu cầu khôi phục này?</h1>
+  <h1>Cancel this recovery request?</h1>
 
   <p id="cancel-consequence">
-    Nếu hủy thành công, các mã và quyền khôi phục thuộc yêu cầu này
-    sẽ không còn dùng được. Bạn cần tạo yêu cầu mới nếu muốn tiếp tục.
+    If cancelled successfully, codes and recovery permissions belonging to this request
+    will no longer be usable. You will need to create a new request if you want to continue.
   </p>
 
   <form action="/account-recovery/cancel"
@@ -172,98 +172,98 @@ Ví dụ dùng một trang riêng, không phụ thuộc JavaScript để mở mo
            name="requestId"
            value="{{REQUEST_ID}}">
 
-    <button type="submit">Hủy yêu cầu</button>
+    <button type="submit">Cancel request</button>
   </form>
 
   <p>
-    <a href="{{CONTINUE_URL}}">Tiếp tục khôi phục</a>
+    <a href="{{CONTINUE_URL}}">Continue recovery</a>
   </p>
 </main>
 ```
 
-Các placeholder phải do máy chủ render và escape theo ngữ cảnh. `CONTINUE_URL` phải là đích được ứng dụng cho phép, không phải redirect tùy ý do người gọi truyền.
+Placeholders must be server-rendered and contextually escaped. `CONTINUE_URL` must be an application-allowed destination, not an arbitrary redirect passed by the caller.
 
-`requestId` trong hidden input chỉ định đối tượng muốn thao tác; nó không chứng minh người gửi có quyền. Backend phải đối chiếu với ngữ cảnh đã được cấp và kiểm tra lại trạng thái.
+`requestId` in the hidden input specifies the target object; it does not prove the sender has authorization. The backend must verify against the issued context and re-check state.
 
-Nếu dùng modal, cần đưa focus vào nội dung thích hợp khi mở, giữ trình tự Tab trong modal, cho đóng bằng Escape và trả focus hợp lý khi đóng. [W3C APG: Modal Dialog](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)
+If using a modal, move focus to appropriate content when opened, trap Tab order inside the modal, allow closing with Escape, and return focus appropriately when closed. [W3C APG: Modal Dialog](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)
 
-Đóng modal phải giữ yêu cầu hiện tại như trước, trừ khi người dùng đã chủ động gửi và máy chủ đã thực hiện hủy.
+Closing the modal must leave the current request as before, unless the user actively submitted and the server executed the cancellation.
 
-## 6. Ai được hủy và hủy bằng chứng nào?
+## 6. Who can cancel and with what proof?
 
-Một endpoint công khai chỉ cần email để hủy mọi recovery request sẽ tạo cơ hội cản trở chủ tài khoản. Biết email không phải bằng chứng sở hữu.
+A public endpoint requiring only an email to cancel all recovery requests creates a denial-of-service opportunity against the account owner. Knowing an email is not proof of ownership.
 
-Có thể có các nguồn quyền khác nhau:
+There can be different authorization sources:
 
-| Nguồn quyền | Phạm vi minh họa |
+| Authorization source | Illustrative scope |
 | --- | --- |
-| Ngữ cảnh của người khởi tạo yêu cầu | Hủy đúng giao dịch mà ngữ cảnh đó quản lý |
-| Phiên chủ tài khoản có mức xác thực phù hợp | Thao tác theo chính sách quản lý yêu cầu của tài khoản |
-| Capability chỉ dành cho hủy | Chỉ hủy giao dịch đã ràng buộc, không đặt lại thông tin |
-| Nhân viên hỗ trợ | Thao tác trong quy trình có phân quyền và kiểm toán |
+| Context of the request initiator | Cancel only the transaction managed by that context |
+| Account owner session with appropriate assurance level | Act according to the account's request management policy |
+| Cancel-only capability | Cancel only the bound transaction, do not reset credentials |
+| Support staff | Act within a role-based and audited workflow |
 
-Không được suy từ “có quyền hủy R1” thành “có quyền xem hoặc thay đổi toàn bộ tài khoản”.
+Do not infer from “authorized to cancel R1” to “authorized to view or modify the entire account”.
 
-Trong phương án dùng capability, cần ràng buộc tối thiểu:
+In a capability-based approach, bind at minimum:
 
-- Mục đích là hủy, không phải xác minh để đặt mật khẩu.
-- Đúng request và đối tượng liên quan.
-- Thời hạn và quy tắc sử dụng lại.
-- Phạm vi dữ liệu được phép hiển thị.
-- Trạng thái giao dịch mà hành động còn có thể áp dụng.
+- Purpose is cancellation, not verification to set a password.
+- Exact request and associated target.
+- Expiration and reuse rules.
+- Scope of data permitted to be displayed.
+- Transaction states in which the action can still apply.
 
-Một token dùng để đặt lại mật khẩu không nên được mặc nhiên chấp nhận ở mọi API chỉ vì nó cùng liên quan recovery. Việc kiểm tra purpose hoặc scope phải rõ.
+A token used to reset a password should not be implicitly accepted by every API merely because it also relates to recovery. Checking `purpose` or `scope` must be explicit.
 
-Cũng không nên cho người khởi tạo một yêu cầu yếu có quyền khóa tài khoản hoặc hủy giao dịch độc lập của chủ tài khoản. Quyền hủy phải tương xứng với bằng chứng và tác động.
+Also do not give the initiator of a weak request the authority to lock the account or cancel the account owner's independent transactions. Cancellation rights must be proportional to the evidence and impact.
 
-## 7. Mở liên kết không đồng nghĩa xác nhận hủy
+## 7. Opening a link does not equal confirming cancellation
 
-Một liên kết email có thể được mở bởi công cụ xem trước hoặc bộ quét bảo mật. Nếu truy cập GET lập tức hủy, người dùng có thể mất yêu cầu dù chưa chủ động làm gì.
+An email link may be opened by preview tools or security scanners. If a GET access immediately cancels, the user can lose their request without actively doing anything.
 
-Phương án trong bài:
+Approach in this article:
 
 ```text
-Mở liên kết
-    → Hiện trang giải thích và xác nhận
-    → Người dùng chọn “Hủy yêu cầu”
-    → Gửi POST có ngữ cảnh hợp lệ
-    → Máy chủ quyết định và trả kết quả
+Open link
+    → Show explanation and confirmation page
+    → User selects “Cancel request”
+    → Submit POST with valid context
+    → Server decides and returns result
 ```
 
-Theo HTTP, safe methods có ngữ nghĩa về cơ bản chỉ đọc; GET không phù hợp để người gọi yêu cầu một thay đổi trạng thái như hủy giao dịch. [RFC 9110: Safe Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1)
+Under HTTP, safe methods have essentially read-only semantics; GET is not appropriate for a caller to request a state change such as cancelling a transaction. [RFC 9110: Safe Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1)
 
-Nếu quyền hạn dựa trên cookie của trình duyệt, thao tác thay đổi trạng thái cần cơ chế chống CSRF phù hợp. Một nút xác nhận trên giao diện không tự thay thế việc kiểm tra ở máy chủ. [OWASP: CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
+If authorization relies on browser cookies, state-changing operations need appropriate CSRF protection. A confirmation button in the UI does not replace server-side checks. [OWASP: CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
 
-Đối với liên kết có capability, không đưa bí mật vào analytics, log tùy tiện hoặc nội dung có thể rò sang bên thứ ba. Trang đích cần chính sách xử lý URL, tài nguyên và referrer phù hợp.
+For capability-bearing links, do not put secrets into analytics, arbitrary logs, or content that could leak to third parties. The landing page needs appropriate URL, asset, and referrer handling policies.
 
-Không dùng trang hủy để tự động xác nhận rằng một email có tài khoản. Khi capability không hợp lệ hoặc người gọi chưa được phép xem chi tiết, phản hồi nên theo hợp đồng không tiết lộ thông tin riêng.
+Do not use the cancellation page to automatically confirm that an email has an account. When a capability is invalid or the caller is not yet authorized to view details, responses should follow a non-disclosure contract.
 
-## 8. Hủy phải cạnh tranh an toàn với hoàn tất
+## 8. Cancellation must race safely against completion
 
-Tình huống khó nhất: tab A gửi hủy, trong khi tab B vừa xác minh xong và gửi thay đổi mật khẩu.
+The hardest scenario: Tab A submits a cancellation while Tab B just finished verifying and submits a password change.
 
-Không thể giải quyết chỉ bằng cách ẩn nút ở tab A. Cả hai request có thể đã đến server.
+This cannot be solved merely by hiding the button in Tab A. Both requests may already have reached the server.
 
-Trong mô hình dùng một cơ sở dữ liệu giao dịch, cả hủy và hoàn tất phải tuân thủ cùng cơ chế đồng bộ trên recovery request:
+In a model using a transactional database, both cancellation and completion must obey the same synchronization mechanism on the recovery request:
 
 ```text
-Bắt đầu transaction
-    → Xác thực và kiểm tra quyền cho đúng request
-    → Đọc/khóa request hoặc dùng điều kiện phiên bản tương đương
-    → Xác định trạng thái hiện tại và thời hạn
-    → Áp dụng đúng một chuyển trạng thái được phép
-    → Ghi thay đổi liên quan, kiểm toán và sự kiện cần phát
-Kết thúc transaction
+Begin transaction
+    → Authenticate and check authorization for the exact request
+    → Read/lock request or use equivalent version condition
+    → Determine current state and expiration
+    → Apply exactly one permitted state transition
+    → Write related changes, audit records, and events to emit
+Commit transaction
 ```
 
-Hai kết quả hợp lệ:
+Two valid outcomes:
 
-| Thứ tự có hiệu lực tại máy chủ | Kết quả |
+| Effective order at server | Result |
 | --- | --- |
-| Hủy được ghi nhận trước | Request thành `CANCELLED`; hoàn tất sau đó bị từ chối |
-| Hoàn tất được ghi nhận trước | Request thành `COMPLETED`; hủy không được mô tả là đã chặn thay đổi |
+| Cancellation recorded first | Request becomes `CANCELLED`; subsequent completion is rejected |
+| Completion recorded first | Request becomes `COMPLETED`; cancellation must not be described as having blocked the change |
 
-Minh họa một cập nhật có điều kiện:
+Illustration of a conditional update:
 
 ```sql
 UPDATE recovery_request
@@ -276,51 +276,51 @@ WHERE id = :requestId
   AND version = :expectedVersion;
 ```
 
-Câu SQL chỉ minh họa kiểm soát trạng thái và phiên bản. Nó không tự thực hiện xác thực, kiểm tra quyền hoặc thu hồi mọi quyền liên quan.
+This SQL statement only illustrates state and version control. It does not by itself perform authentication, authorization checks, or revocation of all related grants.
 
-Nếu không có hàng nào được cập nhật, không được kết luận “đã hủy”. Backend cần đọc lại trong ngữ cảnh được phép để phân biệt trạng thái đã đổi, đã hủy, đã hoàn tất hoặc hết hạn.
+If no row is updated, do not conclude “cancelled”. The backend needs to re-read within an authorized context to distinguish a changed state, already cancelled, already completed, or expired.
 
-Việc vô hiệu hóa grant và ghi trạng thái cần có tính nguyên tử thích hợp. Một thiết kế khác là mọi thao tác dùng grant đều đối chiếu trạng thái request trong cùng cơ chế nhất quán trước khi thay đổi tài khoản. Chỉ kiểm tra một lần ở đầu luồng rồi bỏ qua trạng thái khi hoàn tất sẽ không bảo vệ được trước hủy đồng thời.
+Invalidating grants and recording state require appropriate atomicity. Another design is for every grant-consuming operation to verify the request state within the same consistency mechanism before modifying the account. Checking once at the start of the flow and ignoring state at completion will not protect against concurrent cancellation.
 
-Ở mô hình transaction minh họa, ghi credential mới và chuyển `COMPLETED` phải cùng thuộc ranh giới có thể xác định thắng/thua với hủy. Nếu thay đổi nằm ở dịch vụ bên ngoài, cần thêm giao thức điều phối và trạng thái trung gian; không thể bê nguyên một câu UPDATE sang rồi khẳng định toàn bộ quy trình đã dừng.
+In the illustrative transaction model, writing the new credential and transitioning to `COMPLETED` must belong to the same boundary that determines win/loss against cancellation. If the change lives in an external service, an orchestration protocol and intermediate states are needed; one cannot simply copy an UPDATE statement and claim the entire process stopped.
 
-## 9. Tác vụ nền và kết quả đến muộn
+## 9. Background tasks and late-arriving results
 
-Khi người dùng hủy, hệ thống có thể đã:
+When the user cancels, the system may already have:
 
-- Xếp hàng gửi email.
-- Bắt đầu kiểm tra bằng chứng.
-- Tạo yêu cầu xác minh thủ công.
-- Gửi phản hồi đến một thiết bị khác.
+- Queued an email to send.
+- Started checking evidence.
+- Created a manual verification request.
+- Sent a response to another device.
 
-Không phải mọi tác vụ đều thu hồi được ngay lập tức. Trải nghiệm phải dựa trên điều hệ thống có thể bảo đảm.
+Not every task can be recalled immediately. The experience must be grounded in what the system can guarantee.
 
-| Tác vụ | Cách xử lý trong thiết kế này |
+| Task | Handling in this design |
 | --- | --- |
-| Email chưa gửi và còn ngăn được | Có thể dừng tác vụ |
-| Email đã gửi | Không thể lấy lại thư; quyền recovery bên trong phải không còn dùng được |
-| Kết quả xác minh đến sau hủy | Không chuyển request trở lại trạng thái hoạt động |
-| Nhân viên đang xử lý | Thấy trạng thái đã hủy trước khi đưa ra quyết định |
-| Sự kiện được giao lại | Xử lý theo trạng thái và định danh sự kiện, không tạo lại quyền |
+| Unsent email that can still be intercepted | Task can be stopped |
+| Already sent email | Cannot recall the message; recovery permissions inside must no longer work |
+| Verification result arriving after cancellation | Must not transition request back to an active state |
+| Staff currently reviewing | Sees cancelled state before making a decision |
+| Redelivered event | Process according to state and event ID, do not re-create permissions |
 
-Thông điệp nên nói “Các mã thuộc yêu cầu này không còn dùng được” khi backend bảo đảm điều đó, thay vì “Bạn sẽ không nhận thêm bất kỳ email nào” nếu hàng đợi gửi thư chưa thể ngừng tuyệt đối.
+Messages should say “Codes belonging to this request are no longer usable” when the backend guarantees that, rather than “You will not receive any more emails” if the mail queue cannot be halted absolutely.
 
-Trong kiến trúc dùng sự kiện, có thể ghi một sự kiện hủy cùng transaction rồi chuyển qua outbox. Consumer vẫn phải kiểm tra tính liên quan và trạng thái cần thiết; việc phát sự kiện không có nghĩa mọi dịch vụ đã xử lý ngay.
+In an event-driven architecture, a cancellation event can be written in the same transaction and published via an outbox. Consumers still have to check relevance and required state; publishing an event does not mean every service has processed it immediately.
 
-Những liên kết cũ phải được máy chủ đánh giá lại. Không phụ thuộc vào việc trình duyệt đã xóa màn hình hoặc email đã bị người dùng xóa.
+Old links must be re-evaluated by the server. Do not rely on the browser having cleared the screen or the user having deleted the email.
 
-## 10. Phản hồi rõ khi mạng chậm hoặc kết quả chưa chắc chắn
+## 10. Clear feedback when the network is slow or the outcome is uncertain
 
-Một mô hình giao diện:
+A UI state model:
 
 ```text
-Chờ xác nhận
-    → Đang gửi yêu cầu hủy
-    → Đã hủy / Không thể hủy vì đã hoàn tất / Đã hết hiệu lực
-    → Hoặc: Chưa xác định được kết quả do mất phản hồi
+Awaiting confirmation
+    → Submitting cancellation request
+    → Cancelled / Cannot cancel because already completed / Expired
+    → Or: Unable to determine outcome due to lost response
 ```
 
-Mẫu phản hồi thành công trong ngữ cảnh đã được phép:
+Sample success response in an authorized context:
 
 ```json
 {
@@ -334,7 +334,7 @@ Mẫu phản hồi thành công trong ngữ cảnh đã được phép:
 }
 ```
 
-Mẫu khi hoàn tất đã thắng trước:
+Sample when completion won first:
 
 ```json
 {
@@ -347,104 +347,104 @@ Mẫu khi hoàn tất đã thắng trước:
 }
 ```
 
-Chỉ cung cấp chi tiết khi quyền hiện tại cho phép. API công khai không được dùng các trạng thái này để giúp người lạ suy ra tình hình của một tài khoản.
+Only provide details when current authorization permits. Public APIs must not use these states to let strangers infer the status of an account.
 
-Các quy tắc giao diện:
+UI rules:
 
-- Trong lúc chờ, hiển thị “Đang gửi yêu cầu hủy”, chưa hiển thị “Đã hủy”.
-- Chống submit lặp ở client để giảm thao tác thừa; backend vẫn phải chịu được gửi lại.
-- Nếu mất phản hồi, dùng “Chưa xác định được kết quả hủy. Kiểm tra lại trạng thái trước khi tiếp tục”.
-- Không đóng trang và báo thành công chỉ vì request đã được gửi.
-- Có thể cho kiểm tra lại trạng thái bằng ngữ cảnh có phạm vi phù hợp.
-- Nếu phản hồi là `202` cho xử lý bất đồng bộ, chỉ nói đã tiếp nhận; đợi kết quả cuối mới nói đã hủy.
+- While waiting, show “Submitting cancellation request”, not yet “Cancelled”.
+- Prevent duplicate submits in the client to reduce redundant actions; the backend must still tolerate re-submissions.
+- If the response is lost, use “Unable to determine cancellation outcome. Check status before continuing”.
+- Do not close the page and report success just because the request was sent.
+- Allow re-checking status using a suitably scoped context.
+- If the response is `202` for asynchronous processing, only say accepted; wait for the final outcome before saying cancelled.
 
-Tính idempotent về tác động nghĩa là gửi lại cùng ý định không tạo thêm chuyển trạng thái hoặc khôi phục quyền đã hủy. Nó không có nghĩa mọi token một lần phải được chấp nhận mãi mãi.
+Idempotency of effect means re-sending the same intent does not cause another state transition or restore revoked authorization. It does not mean every one-time token must be accepted forever.
 
-Có thể giữ một ngữ cảnh xem biên nhận có giới hạn để người dùng kiểm tra kết quả. Ngữ cảnh đó không được tiếp tục cấp quyền xác minh hoặc đặt lại. Nếu không còn đủ quyền để xem, dùng thông điệp phù hợp thay vì bịa trạng thái thành công.
+A limited receipt-viewing context can be kept so the user can check the outcome. That context must not continue granting verification or reset permissions. If sufficient authorization to view no longer exists, use an appropriate message instead of fabricating a success state.
 
-## 11. Nội dung cho từng kết quả
+## 11. Content for each outcome
 
-| Kết quả thật | Mẫu nội dung | Hành động tiếp |
+| Actual outcome | Content sample | Next action |
 | --- | --- | --- |
-| Đã hủy trước khi hoàn tất | Yêu cầu này đã bị hủy. Các mã và quyền khôi phục thuộc yêu cầu không còn dùng được | Về đăng nhập hoặc bắt đầu yêu cầu mới |
-| Đã hủy từ trước | Yêu cầu này đã được hủy | Hiện đường tiếp phù hợp, không tạo lại |
-| Đã hết hiệu lực | Yêu cầu này không còn hiệu lực | Bắt đầu lại theo chính sách |
-| Thay đổi đã hoàn tất | Không thể hủy yêu cầu vì thay đổi đã hoàn tất | Hướng dẫn bảo vệ tài khoản hoặc thao tác tiếp phù hợp |
-| Không thể xác định kết quả | Chưa nhận được kết quả xác nhận | Kiểm tra lại qua đường được phép |
-| Không có ngữ cảnh hợp lệ | Không thể sử dụng đường dẫn này để xử lý yêu cầu | Trợ giúp chung, tránh lộ dữ liệu |
+| Cancelled before completion | This request has been cancelled. Codes and recovery permissions for this request are no longer usable | Return to sign in or start a new request |
+| Already cancelled previously | This request has already been cancelled | Show appropriate next path, do not recreate |
+| Expired | This request is no longer valid | Start over per policy |
+| Change already completed | Cannot cancel request because the change has already completed | Account protection guidance or appropriate next step |
+| Unable to determine outcome | Confirmation result not yet received | Check again via permitted path |
+| No valid context | Cannot use this link to process the request | General help, avoid data leakage |
 
-Một kết quả hủy không nên khẳng định “Mật khẩu của bạn chưa thay đổi” trên toàn tài khoản. Một giao dịch khác có thể vừa thay đổi mật khẩu. Nên mô tả phạm vi cụ thể: yêu cầu này đã dừng trước khi hoàn tất.
+A cancellation outcome should not assert “Your password has not changed” across the whole account. Another transaction might have just changed the password. Describe the specific scope instead: this request was stopped before completion.
 
-Thông báo trạng thái tại chỗ có thể dùng `role="status"` để công nghệ hỗ trợ nhận biết mà không buộc chuyển focus. [W3C: Status Messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html)
+In-place status notices can use `role="status"` so assistive technologies recognize them without forcing a focus change. [W3C: Status Messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html)
 
-Nếu chuyển sang một màn hình kết quả mới, cung cấp heading rõ và vị trí focus phù hợp. Tránh vừa focus cả khối kết quả vừa phát lặp lại toàn bộ nội dung qua live region.
+If transitioning to a new result screen, provide a clear heading and appropriate focus placement. Avoid both focusing the entire result block and broadcasting all of its content repeatedly via a live region.
 
-Không tự chuyển trang quá nhanh khiến người dùng chưa đọc được kết quả. Liên kết “Đi đến đăng nhập” giúp họ chủ động tiếp tục.
+Do not redirect too quickly before the user can read the result. A “Go to sign in” link lets them proceed intentionally.
 
-## 12. “Tôi không yêu cầu việc này” cần một đường riêng
+## 12. “I did not request this” needs its own path
 
-Người nhận email recovery có thể không phải người khởi tạo. Họ cần hiểu liệu:
+The recipient of a recovery email may not be the initiator. They need to understand whether:
 
-- Chỉ có một yêu cầu chưa hoàn tất.
-- Đã có thay đổi tài khoản.
-- Cần thực hiện bước bảo vệ nào tiếp theo.
+- There is only an incomplete request.
+- An account change has already occurred.
+- What protection steps need to be taken next.
 
-Tuy nhiên, không dùng một lượt bấm yếu làm căn cứ tự động thay đổi mọi bảo mật của tài khoản.
+However, do not use a weak click as the basis for automatically altering all account security settings.
 
-Trong thiết kế minh họa:
+In the illustrative design:
 
-1. Liên kết báo cáo mở trang giải thích, không thực hiện thay đổi nhạy cảm bằng GET.
-2. Capability hoặc phiên được kiểm tra với phạm vi tương ứng.
-3. Hủy giao dịch được xử lý nếu còn khả dụng.
-4. Báo cáo nghi vấn được ghi nhận riêng.
-5. Những hành động như thu hồi session hoặc kiểm tra authenticator đi theo chính sách bảo vệ tài khoản.
+1. The report link opens an explanatory page rather than making sensitive changes via GET.
+2. The capability or session is checked with the corresponding scope.
+3. Transaction cancellation is processed if still available.
+4. The suspicious report is recorded separately.
+5. Actions like revoking sessions or checking authenticators follow account protection policy.
 
-Không hứa rằng “Bấm hủy là tài khoản hoàn toàn an toàn”. Một attacker có thể đã có phiên đăng nhập hoặc thực hiện thay đổi khác.
+Do not promise “Clicking cancel makes the account completely safe”. An attacker may already have a sign-in session or have made another change.
 
-OWASP lưu ý rằng khôi phục tài khoản nghi bị xâm phạm có thể cần xem xét session, authenticator và thông tin recovery ngoài việc đổi mật khẩu. [OWASP: Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP notes that recovering a suspected compromised account may require reviewing sessions, authenticators, and recovery info beyond changing the password. [OWASP: Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Cũng tránh để người không có quyền liên tục khởi tạo rồi hủy nhằm cản trở chủ tài khoản. Quyền hủy và biện pháp chống lạm dụng phải giới hạn đúng phạm vi; báo cáo nghi vấn không tự cấp quyền khóa tài khoản của người khác.
+Also avoid letting unauthorized parties repeatedly initiate and cancel requests to obstruct the account owner. Cancellation permissions and anti-abuse measures must be properly scoped; a suspicious-activity report does not automatically grant permission to lock someone else's account.
 
-## 13. Sau khi hủy: bắt đầu lại và xử lý dữ liệu
+## 13. After cancellation: starting over and data handling
 
-Một nút “Hoàn tác hủy” dễ tạo kỳ vọng rằng mã cũ dùng lại được. Trong mô hình terminal state của bài, muốn tiếp tục phải tạo yêu cầu mới.
+An “Undo cancel” button easily creates the expectation that old codes can be reused. In this article's terminal-state model, continuing requires creating a new request.
 
-Yêu cầu mới cần:
+A new request needs:
 
-- Một định danh giao dịch mới.
-- Bí mật và thời hạn mới nếu được phép phát hành.
-- Các kiểm soát rủi ro và giới hạn yêu cầu đang áp dụng.
-- Điều kiện xác minh phù hợp với trạng thái hiện tại.
+- A new transaction identifier.
+- New secrets and expiration if issuance is permitted.
+- Applicable risk controls and request limits.
+- Verification conditions matching the current state.
 
-Không phục hồi grant cũ chỉ vì người dùng nhấn quay lại trình duyệt. Nếu sản phẩm tái sử dụng một bằng chứng còn hợp lệ theo chính sách, đó phải là quyết định rõ của backend, không phải việc trang giữ lại một cờ `verified=true`.
+Do not restore an old grant just because the user pressed browser Back. If the product reuses still-valid evidence per policy, that must be an explicit backend decision, not the page retaining a `verified=true` flag.
 
-Về dữ liệu:
+Regarding data:
 
-| Dữ liệu | Hướng xử lý |
+| Data | Handling direction |
 | --- | --- |
-| Mã đang nhập hoặc mật khẩu mới chưa gửi | Xóa khỏi trạng thái giao diện khi kết thúc phù hợp |
-| Grant dùng để thay đổi tài khoản | Vô hiệu hóa theo request đã hủy |
-| Kết quả xác minh đến sau | Không dùng để mở lại giao dịch |
-| Log kiểm toán cần thiết | Giữ theo chính sách, không nhầm hủy với xóa lịch sử |
-| Hồ sơ hoặc giấy tờ đã gửi | Xử lý theo chính sách lưu giữ; không hứa xóa tức thì nếu chưa có cơ chế |
+| Code being entered or unsent new password | Clear from UI state when ending appropriately |
+| Grant used to modify the account | Invalidate per the cancelled request |
+| Late-arriving verification result | Do not use to reopen the transaction |
+| Required audit logs | Retain per policy; do not confuse cancellation with erasing history |
+| Submitted case or identity documents | Handle per retention policy; do not promise immediate deletion without a mechanism |
 
-Không ghi raw token, mã dự phòng hoặc nội dung giấy tờ vào sự kiện “người dùng bấm hủy”. Nếu cần phân tích trải nghiệm, dùng dữ liệu tối thiểu như giai đoạn, kết quả hủy và lỗi kỹ thuật đã loại bỏ bí mật.
+Do not log raw tokens, backup codes, or document contents into a “user clicked cancel” event. If experience analytics are needed, use minimal data such as stage, cancellation outcome, and technical errors stripped of secrets.
 
-## 14. Những tình huống giúp làm rõ thiết kế
+## 14. Scenarios that help clarify the design
 
-| Tình huống | Hành vi cần đạt |
+| Scenario | Required behavior |
 | --- | --- |
-| Người dùng chỉ quay về đăng nhập | Không nói yêu cầu đã bị thu hồi nếu chưa hủy |
-| Escape tại hộp xác nhận | Đóng hộp thoại, không gửi hủy |
-| Gửi hủy hai lần | Không phát sinh hai thay đổi hoặc tạo quyền mới |
-| Mất phản hồi sau khi gửi | Hiển thị kết quả chưa chắc chắn và có đường kiểm tra |
-| Tab khác đang hoàn tất | Máy chủ xác định một thứ tự có hiệu lực rõ |
-| Email đến sau khi hủy | Liên kết hoặc mã không thể tiếp tục giao dịch |
-| Kết quả xác minh đến muộn | Không hồi sinh request đã hủy |
-| Người nhận không khởi tạo | Có đường báo cáo và bảo vệ phù hợp |
-| Request đã hoàn tất | Không trình bày hủy như thao tác hoàn tác |
-| Người dùng đổi ý sau hủy | Bắt đầu yêu cầu mới theo chính sách |
-| Có nhiều recovery request | Phạm vi tác động được giải thích và thực thi chính xác |
-| Trang kết quả mở bằng bàn phím | Có heading, focus và hành động tiếp có thể thao tác |
+| User only returns to sign in | Do not say the request was revoked if it was not cancelled |
+| Escape on confirmation dialog | Close dialog, do not send cancellation |
+| Submitting cancellation twice | Do not produce two state changes or create new permissions |
+| Lost response after submission | Show uncertain outcome and provide a way to check |
+| Another tab is completing | Server determines one clear effective order |
+| Email arrives after cancellation | Link or code cannot continue the transaction |
+| Late verification result arrives | Do not resurrect the cancelled request |
+| Non-initiator recipient | Provide appropriate reporting and protection path |
+| Request already completed | Do not present cancellation as an undo operation |
+| User changes mind after cancelling | Start a new request per policy |
+| Multiple recovery requests exist | Impact scope is explained and enforced accurately |
+| Result page opened via keyboard | Has heading, focus, and operable next action |
 
-Trải nghiệm hủy đáng tin cậy cần sự nhất quán giữa nhãn nút, quyền thao tác, trạng thái máy chủ và nội dung kết quả. Người dùng chỉ nên được thông báo “đã hủy” khi hệ thống thực sự bảo đảm giao dịch đó không còn tiếp tục theo quyền khôi phục đã cấp.
+A trustworthy cancellation experience requires consistency across button labels, action authorization, server state, and outcome messaging. Users should only be told “cancelled” when the system genuinely guarantees that the transaction can no longer proceed under the issued recovery permissions.

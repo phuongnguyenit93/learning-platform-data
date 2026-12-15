@@ -1,123 +1,123 @@
-# Quy tắc phân tách trách nhiệm (Segregation of Duties) trong IAM
+# Segregation of Duties (SoD) Rules in IAM
 
-**Segregation of Duties (SoD)**, hay **phân tách trách nhiệm**, là nguyên tắc kiểm soát nhằm ngăn một chủ thể có thể tự mình thực hiện trọn vẹn những bước công việc **xung đột hoặc có khả năng che giấu sai phạm**. Trong quản lý danh tính và truy cập (Identity and Access Management — IAM), **quy tắc SoD** xác định các vai trò, quyền, hành động hoặc quan hệ nghiệp vụ **không được kết hợp** trong những điều kiện nhất định.
+**Segregation of Duties (SoD)** is a control principle aimed at preventing a single principal from independently executing all steps of a workflow that **conflict or could allow misconduct to be concealed**. Within Identity and Access Management (IAM), an **SoD rule** defines roles, permissions, actions, or business relationships that **must not be combined** under specified conditions.
 
-Ví dụ, nhân viên có thể **tạo yêu cầu thanh toán** nhưng không được **tự phê duyệt chính yêu cầu đó**. Một người quản trị có thể tạo tài khoản, nhưng việc cấp đặc quyền cao cho chính mình cần có phê duyệt độc lập. Quy tắc không chỉ giúp giảm gian lận: nó còn phòng lỗi vận hành, kiểm soát thay đổi nhạy cảm và tạo bằng chứng kiểm toán đáng tin.
+For example, an employee may **create a payment request** but must not **self-approve that same request**. An administrator may create accounts, yet granting high privileges to themselves requires independent approval. The rule does more than reduce fraud: it prevents operational errors, controls sensitive changes, and produces reliable audit evidence.
 
-Trong module **Identity Lifecycle** của IAM, SoD gắn với vòng đời **Joiner–Mover–Leaver (JML)**. Người mới phải được kiểm tra xung đột trước khi cấp role; người chuyển công việc phải bị thu hồi quyền cũ; người đã nghỉ phải mất các đường truy cập còn tồn dư. SoD cần phối hợp **IdP/SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, access request, approval, access review và audit**.
+In the **Identity Lifecycle** module of IAM, SoD is tied to the **Joiner–Mover–Leaver (JML)** lifecycle. A Joiner must be checked for conflicts before roles are granted; a Mover must have prior permissions revoked; a Leaver must lose any residual access paths. SoD requires coordination across **IdP/SSO, SCIM, RBAC/ABAC, service accounts, access requests, approvals, access reviews, and audit**.
 
-## 1. Quy tắc SoD kiểm soát điều gì?
+## 1. What do SoD rules control?
 
-Một quy tắc SoD mô tả **tổ hợp quyền hoặc hành động xung đột**, phạm vi áp dụng và cách xử lý. Nó thường trả lời:
+An SoD rule describes a **conflicting combination of permissions or actions**, its scope of applicability, and how it is handled. It typically answers:
 
-1. **Ai?** Một identity, account, người dùng có nhiều account, đối tác hay workload.
-2. **Được làm gì?** Các permission, role và thao tác nghiệp vụ cụ thể.
-3. **Trên tài nguyên nào?** Tài khoản ngân hàng, hóa đơn, hợp đồng, tài nguyên cloud hoặc tenant.
-4. **Khi nào xung đột?** Khi cùng được gán role, cùng kích hoạt trong phiên hay thực hiện hai bước trên cùng giao dịch.
-5. **Hậu quả?** Chặn cấp quyền, từ chối giao dịch, yêu cầu điều chỉnh hoặc ngoại lệ được phê duyệt.
-6. **Ai chịu trách nhiệm?** Process owner, data owner, Security/IAM và người phê duyệt ngoại lệ.
+1. **Who?** An identity, account, user with multiple accounts, partner, or workload.
+2. **What can they do?** Specific permissions, roles, and business operations.
+3. **On which resources?** Bank accounts, invoices, contracts, cloud resources, or tenants.
+4. **When does the conflict occur?** When roles are assigned together, activated simultaneously in a session, or when two steps are performed on the same transaction.
+5. **What is the consequence?** Block the grant, deny the transaction, require remediation, or require an approved exception.
+6. **Who is accountable?** Process owner, data owner, Security/IAM, and exception approver.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Business duty** | Trách nhiệm trong quy trình nghiệp vụ | Tạo đề nghị mua hàng |
-| **Permission** | Quyền cho một hành động | `purchase-order.approve` |
-| **Role** | Tập permission theo nhiệm vụ | `purchasing-approver` |
-| **SoD conflict** | Tổ hợp quyền/hành động không được phép | Vừa tạo vừa duyệt cùng giao dịch |
-| **SoD rule** | Chính sách biểu diễn xung đột và phạm vi | Creator không được là approver của đơn do mình tạo |
-| **Violation** | Trạng thái hoặc hành động vi phạm rule | User thực hiện tự phê duyệt |
-| **Mitigation** | Kiểm soát bù trừ khi ngoại lệ hợp lệ | Phê duyệt độc lập, giám sát tăng cường |
-| **Exception** | Quyết định chấp nhận rủi ro trong giới hạn | Ủy quyền có thời hạn cho kỳ ứng cứu |
+| **Business duty** | Responsibility within a business process | Create a purchase requisition |
+| **Permission** | Right to perform a single action | `purchase-order.approve` |
+| **Role** | Set of permissions grouped by duty | `purchasing-approver` |
+| **SoD conflict** | Disallowed combination of permissions/actions | Both creating and approving the same transaction |
+| **SoD rule** | Policy expressing the conflict and scope | A creator must not be the approver of an order they created |
+| **Violation** | State or action that breaches a rule | User performs self-approval |
+| **Mitigation** | Compensating control when an exception is valid | Independent approval, enhanced monitoring |
+| **Exception** | Time- and scope-bounded risk acceptance decision | Time-bound delegation for an incident recovery window |
 
-**SoD không đồng nghĩa “một người không được có nhiều role”.** Người dùng có thể hợp lệ với nhiều vai trò không xung đột. Quy tắc cần được thiết kế **đúng chức năng và tài nguyên**; cấm tùy tiện mọi tổ hợp sẽ làm giảm năng suất và tạo động cơ dùng tài khoản ngoài quản trị.
+**SoD does not mean "one person may not hold multiple roles."** A user can legitimately hold multiple non-conflicting roles. Rules must be designed **precisely around functions and resources**; arbitrarily forbidding every combination reduces productivity and creates incentives to use unmanaged accounts.
 
-## 2. Tại sao cần phân tách trách nhiệm?
+## 2. Why is Segregation of Duties needed?
 
-Khi một người có thể đề xuất, phê duyệt, thực thi và che giấu cùng một hoạt động, nguy cơ gian lận hoặc sai sót khó bị phát hiện tăng lên.
+When one person can propose, approve, execute, and conceal the same activity, the risk of fraud or undetected errors increases.
 
-| Quy trình | Tổ hợp rủi ro | Biện pháp phân tách |
+| Process | Risky Combination | Segregation Measure |
 | --- | --- | --- |
-| **Thanh toán** | Tạo và tự duyệt khoản thanh toán | Creator khác approver trên cùng giao dịch |
-| **Mua sắm** | Tạo nhà cung cấp và duyệt thanh toán tới họ | Tách quản trị vendor khỏi quyết định thanh toán |
-| **IAM** | Tự đề nghị rồi tự duyệt role admin | Approval độc lập, policy chặn self-approval |
-| **Triển khai phần mềm** | Tự viết, tự duyệt và tự triển khai thay đổi nhạy cảm | Peer review và quyền triển khai được kiểm soát |
-| **Kiểm toán** | Vừa sửa vừa xóa dấu vết audit | Tách quyền vận hành khỏi quản trị log |
-| **Sao lưu/phục hồi** | Có thể thay đổi dữ liệu nguồn và xóa mọi bản sao | Giới hạn quyền xóa, phân tách quản trị backup |
+| **Payments** | Create and self-approve a payment | Creator differs from approver on the same transaction |
+| **Procurement** | Create a vendor and approve payments to them | Separate vendor administration from payment decisions |
+| **IAM** | Self-request and self-approve an admin role | Independent approval, policy blocking self-approval |
+| **Software deployment** | Author, self-approve, and self-deploy sensitive changes | Peer review and controlled deployment permissions |
+| **Audit** | Modify records and delete audit trails | Separate operational permissions from log administration |
+| **Backup/recovery** | Modify source data and delete all backup copies | Restrict deletion rights, segregate backup administration |
 
-SoD làm giảm **khả năng một chủ thể đơn lẻ hoàn tất chuỗi hành động rủi ro**. Tuy nhiên, nó không loại bỏ hoàn toàn rủi ro thông đồng giữa nhiều người; cần bổ sung audit, giới hạn đặc quyền, phê duyệt và giám sát.
+SoD reduces the **ability of a single principal to complete a risky chain of actions**. However, it does not eliminate collusion risk among multiple individuals; it must be complemented by audit, privilege limits, approvals, and monitoring.
 
-## 3. Static SoD, Dynamic SoD và kiểm soát theo giao dịch
+## 3. Static SoD, Dynamic SoD, and Transaction-Level Controls
 
-Cần phân biệt các lớp quy tắc vì chúng được thực thi tại những thời điểm khác nhau.
+It is important to distinguish rule layers because they are enforced at different times.
 
-| Loại | Điều bị hạn chế | Thời điểm kiểm tra | Ví dụ |
+| Type | What Is Restricted | When Checked | Example |
 | --- | --- | --- | --- |
-| **Static Separation of Duties (SSD)** | Một subject không được đồng thời **được gán** các role xung đột | Khi cấp/gỡ role và trong recertification | Không đồng thời có `vendor-maintainer` và `vendor-payment-approver` trong phạm vi cấm |
-| **Dynamic Separation of Duties (DSD)** | Không được đồng thời **kích hoạt** các role xung đột trong ngữ cảnh được định nghĩa | Khi tạo phiên, chọn role hoặc kích hoạt đặc quyền | Không bật hai vai trò tác nghiệp xung đột trong cùng phiên |
-| **Transaction-level SoD** | Không được thực hiện hai bước xung đột đối với cùng một đối tượng/giao dịch | Khi API xử lý từng hành động | Người tạo hóa đơn không được phê duyệt hóa đơn ấy |
-| **Workflow/approval SoD** | Người yêu cầu, phê duyệt, provision hoặc kiểm tra không được kiêm nhiệm trái policy | Trong access request, approval và vận hành | Không tự duyệt cấp quyền admin cho chính mình |
+| **Static Separation of Duties (SSD)** | A subject must not simultaneously **be assigned** conflicting roles | During role grant/removal and recertification | Must not concurrently hold `vendor-maintainer` and `vendor-payment-approver` within the restricted scope |
+| **Dynamic Separation of Duties (DSD)** | Conflicting roles must not be **activated** simultaneously within a defined context | During session creation, role selection, or privilege activation | Do not enable two conflicting operational roles in the same session |
+| **Transaction-level SoD** | Conflicting steps must not be performed on the same object/transaction | When the API processes each action | An invoice creator must not approve that invoice |
+| **Workflow/approval SoD** | Requester, approver, provisioner, or reviewer roles must not overlap in violation of policy | During access requests, approvals, and operations | Do not self-approve an admin access grant for oneself |
 
 ### Static SoD (SSD)
 
-SSD là biện pháp **ngăn từ gốc** những tổ hợp assignment không được phép. Ví dụ chính sách cấm một người đồng thời có quyền quản lý thông tin tài khoản nhà cung cấp và quyền duyệt thanh toán cho nhà cung cấp đó.
+SSD is a **preventive-at-source** control against disallowed assignment combinations. For example, a policy prohibits a single person from concurrently holding permissions to manage vendor bank account details and permissions to approve payments to that vendor.
 
-Khi xin role mới, IAM phải tính **tập quyền hiệu lực sau khi cấp** (gồm nhóm, kế thừa role, gán trực tiếp) rồi kiểm tra conflict matrix. Chỉ so tên role mới với role của một hệ thống có thể bỏ sót xung đột liên ứng dụng.
+When a new role is requested, IAM must compute the **post-grant effective permissions** (including groups, role inheritance, and direct assignments) and then evaluate the conflict matrix. Comparing only the new role name against roles in a single system can miss cross-application conflicts.
 
 ### Dynamic SoD (DSD)
 
-DSD có thể cho phép một người **đủ điều kiện với nhiều role**, nhưng không cho sử dụng đồng thời trong phiên theo quy tắc. Ví dụ người trực vận hành vừa đủ điều kiện thao tác xử lý sự cố vừa đủ điều kiện đánh giá kết quả, song chính sách có thể hạn chế việc kích hoạt cùng lúc.
+DSD may allow a person to be **eligible for multiple roles**, while disallowing simultaneous activation in a session per policy. For example, an on-call operator may be eligible both to execute incident remediation actions and to review outcomes, yet policy may restrict activating both at once.
 
-**DSD không tự ngăn hành vi tự duyệt qua hai phiên liên tiếp.** Nếu nghiệp vụ cấm một người tạo và phê duyệt cùng giao dịch thì phải có kiểm tra **ở cấp đối tượng**, không dựa riêng vào trạng thái kích hoạt role.
+**DSD alone does not prevent self-approval across two consecutive sessions.** If business policy prohibits one person from creating and approving the same transaction, **object-level** checks are required rather than relying solely on role activation state.
 
 ### Transaction-level SoD
 
-API có thể từ chối `approve` nếu `resource.created_by == subject.identity_id`, ngay cả khi người dùng có role `approver`. Điều này có thể phối hợp với kiểm soát phiên và SSD, thay vì thay thế chúng.
+An API can deny `approve` if `resource.created_by == subject.identity_id`, even when the user holds the `approver` role. This works alongside session controls and SSD rather than replacing them.
 
-## 4. Xây dựng một quy tắc SoD rõ ràng
+## 4. Constructing a Clear SoD Rule
 
-Một rule có thể được mô tả bằng những trường sau:
+A rule can be described using the following fields:
 
-| Trường | Ý nghĩa | Ví dụ minh họa |
+| Field | Meaning | Illustrative Example |
 | --- | --- | --- |
-| `ruleId` | Định danh ổn định | `sod-payment-creator-approver` |
-| `description` | Lý do nghiệp vụ | Tránh tự phê duyệt thanh toán |
-| `conflictingDuties` | Hai hoặc nhiều nhiệm vụ xung đột | Create payment, approve payment |
-| `scope` | Tenant, công ty, account hoặc giao dịch | Cùng tenant và cùng payment |
-| `constraintType` | SSD, DSD hoặc transaction-level | Transaction-level |
-| `riskLevel` | Rủi ro khi vi phạm | High |
-| `ruleOwner` | Chủ quy trình chịu trách nhiệm | Finance control owner |
-| `effectiveFrom/Until` | Thời gian chính sách có hiệu lực | Theo quy trình thay đổi |
-| `exceptionPolicy` | Điều kiện ngoại lệ và kiểm soát bù trừ | Approval độc lập có thời hạn |
-| `version` | Phiên bản để audit | `2026.11` |
+| `ruleId` | Stable identifier | `sod-payment-creator-approver` |
+| `description` | Business rationale | Prevent self-approval of payments |
+| `conflictingDuties` | Two or more conflicting duties | Create payment, approve payment |
+| `scope` | Tenant, company, account, or transaction | Same tenant and same payment |
+| `constraintType` | SSD, DSD, or transaction-level | Transaction-level |
+| `riskLevel` | Risk upon violation | High |
+| `ruleOwner` | Accountable process owner | Finance control owner |
+| `effectiveFrom/Until` | Policy validity window | Per change management process |
+| `exceptionPolicy` | Exception conditions and compensating controls | Time-bound independent approval |
+| `version` | Version for audit | `2026.11` |
 
-Các trường là **mô hình minh họa**, không phải schema chuẩn SCIM hay một định dạng chính sách bắt buộc.
+These fields are an **illustrative model**, not a standard SCIM schema or mandatory policy format.
 
-Một rule cần giải thích rõ **tại sao hai nhiệm vụ xung đột**. Chỉ ghi “Role A không đi cùng Role B” mà không có owner, phạm vi và tác động sẽ khiến việc xử lý ngoại lệ hoặc thay đổi role trở nên tùy tiện.
+A rule must clearly explain **why two duties conflict**. Writing only "Role A cannot go with Role B" without an owner, scope, or impact makes exception handling or role changes arbitrary.
 
-## 5. Mô hình đánh giá SoD trong IAM
+## 5. SoD Evaluation Model in IAM
 
 ```mermaid
 flowchart TD
-    A[HRIS / hợp đồng / workload inventory] --> I[IAM/IGA và identity correlation]
-    B[Role, group, ACL, entitlement tại đích] --> I
-    I --> R[Tính effective permissions]
-    R --> P[SoD policy: SSD, DSD và nghiệp vụ]
-    P --> D{Có xung đột?}
-    D -->|Không| G[Tiếp tục approval/provision theo policy]
-    D -->|Có| X[Chặn hoặc yêu cầu xử lý ngoại lệ]
-    G --> T[Ứng dụng/API thực thi quyền]
-    X --> E[Owner đánh giá rủi ro, điều chỉnh quyền]
-    T --> L[Reconciliation, audit và review]
+    A[HRIS / contracts / workload inventory] --> I[IAM/IGA and identity correlation]
+    B[Roles, groups, ACLs, target entitlements] --> I
+    I --> R[Compute effective permissions]
+    R --> P[SoD policy: SSD, DSD, and business rules]
+    P --> D{Conflict?}
+    D -->|No| G[Proceed with approval/provisioning per policy]
+    D -->|Yes| X[Block or require exception handling]
+    G --> T[Application/API enforces permissions]
+    X --> E[Owner assesses risk, adjusts permissions]
+    T --> L[Reconciliation, audit, and review]
     E --> L
     L --> I
 ```
 
-Quy trình cần có **nguồn quyền quan sát tại đích**. Một permission có thể đến từ membership nhóm lồng nhau, role kế thừa, account phụ, ACL trực tiếp hoặc role cục bộ được cấp ngoài IAM.
+The flow requires **observed permission sources at targets**. A permission may come from nested group membership, inherited roles, secondary accounts, direct ACLs, or local roles granted outside IAM.
 
-**Approval và provisioning chỉ là một phần của SoD.** Một quyết định `Approve` không làm cho tổ hợp xung đột trở nên hợp lệ nếu policy cấm, và một API không được chỉ tin vào việc IAM đã từng phê duyệt.
+**Approval and provisioning are only part of SoD.** An `Approve` decision does not make a prohibited conflict valid if policy forbids it, and an API must not rely solely on the fact that IAM previously approved a request.
 
-## 6. Ví dụ quy tắc ở cấp giao dịch
+## 6. Transaction-Level Rule Example
 
-Xét nghiệp vụ phê duyệt khoản thanh toán:
+Consider the business operation of approving a payment:
 
 ```text
 PERMIT approve_payment IF
@@ -130,235 +130,235 @@ PERMIT approve_payment IF
 ELSE DENY
 ```
 
-Đây là **giả mã**. Thuộc tính `created_by_identity_id` phải được lưu bởi hệ thống nghiệp vụ, không cho client gửi tùy ý rồi tự xác định người tạo. Hạn mức, role, tenant và lifecycle status cũng phải đến từ nguồn tin cậy.
+This is **pseudocode**. The `created_by_identity_id` attribute must be recorded by the business system, never accepted from arbitrary client input to determine the creator. Limits, roles, tenant, and lifecycle status must also come from trusted sources.
 
-Lưu ý: Một người không có permission `payment-approver` phải bị từ chối trước dù không phải người tạo. Một người có role hợp lệ vẫn bị từ chối nếu chính họ tạo giao dịch. **RBAC và kiểm tra SoD ở cấp đối tượng cần cùng đúng**.
+Note: Someone without the `payment-approver` permission must be denied first even if they are not the creator. Someone holding a valid role is still denied if they created the transaction themselves. **RBAC and object-level SoD checks must both be correct.**
 
-## 7. SoD conflict matrix
+## 7. SoD Conflict Matrix
 
-**Ma trận xung đột** là công cụ để định nghĩa và kiểm tra những tập nhiệm vụ/role không được phép kết hợp:
+A **conflict matrix** is a tool to define and check sets of duties/roles that must not be combined:
 
-| Quyền A | Quyền B | Điều kiện xung đột | Hướng kiểm soát |
+| Permission A | Permission B | Conflict Condition | Control Direction |
 | --- | --- | --- | --- |
-| Tạo thanh toán | Duyệt thanh toán | Cùng giao dịch, theo chính sách | Transaction SoD; có thể thêm SSD |
-| Quản lý vendor | Duyệt chi trả vendor | Cùng đơn vị hoặc nhà cung cấp | SSD hoặc xét theo resource |
-| Tạo user | Duyệt admin access | Yêu cầu do chính mình khởi tạo | Approval SoD |
-| Sửa security policy | Vô hiệu/xóa audit log | Trong cùng phạm vi bảo vệ | SSD, giới hạn đặc quyền và log độc lập |
-| Viết thay đổi production | Tự duyệt release | Với cùng change request | Workflow SoD |
-| Quản trị backup | Xóa toàn bộ backup và log | Cùng hệ thống phục hồi | Tách vai trò, cần phê duyệt độc lập |
+| Create payment | Approve payment | Same transaction, per policy | Transaction SoD; optionally add SSD |
+| Manage vendor | Approve vendor payout | Same entity or vendor | SSD or resource-scoped evaluation |
+| Create user | Approve admin access | Request initiated by self | Approval SoD |
+| Modify security policy | Disable/delete audit logs | Within the same protection boundary | SSD, privilege limits, and independent logs |
+| Author production change | Self-approve release | For the same change request | Workflow SoD |
+| Administer backups | Delete all backups and logs | Same recovery system | Segregate roles, require independent approval |
 
-Không phải mọi cặp trên đều cần cấm tuyệt đối ở mọi tổ chức. Chủ quy trình phải xác định **mức rủi ro, ranh giới tài nguyên, điều kiện cụ thể và khả năng kiểm soát bù trừ** trước khi đưa vào policy.
+Not every pair above must be banned unconditionally in every organization. The process owner must define **risk level, resource boundaries, specific conditions, and viable compensating controls** before codifying them into policy.
 
-**Không thiết kế conflict matrix chỉ theo tên role.** Khi một role được thêm permission mới, những xung đột trước đây có thể thay đổi mà tên role vẫn giữ nguyên.
+**Do not design a conflict matrix solely by role name.** When a new permission is added to an existing role, prior conflicts can change while the role name stays the same.
 
-## 8. SoD và least privilege
+## 8. SoD and Least Privilege
 
-**Least privilege** đòi hỏi mỗi chủ thể chỉ có quyền cần thiết. **SoD** đòi hỏi một số tổ hợp quyền không được tập trung vào cùng chủ thể hoặc cùng giao dịch, ngay cả khi từng quyền có thể có lý do nghiệp vụ riêng.
+**Least privilege** requires each principal to hold only the permissions needed. **SoD** requires that certain combinations of permissions not be concentrated in the same principal or on the same transaction, even when each permission has its own business justification.
 
-Ví dụ một trưởng nhóm vừa có trách nhiệm tạo yêu cầu mua hàng vừa kiểm soát ngân sách. Từng trách nhiệm có thể là hợp lệ, nhưng **tự phê duyệt yêu cầu của mình** vẫn có thể bị cấm.
+For example, a team lead may be responsible both for creating purchase requests and overseeing budgets. Each duty may be legitimate, yet **self-approving their own request** can still be prohibited.
 
-Để giảm vi phạm:
+To reduce violations:
 
-1. Tạo role theo chức năng đủ hẹp.
-2. Tránh role composite có permission mâu thuẫn.
-3. Dùng ABAC giới hạn theo tenant, dự án và đối tượng.
-4. Dùng JIT/JEA/PAM với quyền đặc biệt có thời hạn khi phù hợp.
-5. Phân định người yêu cầu, người duyệt, người provision và người kiểm tra.
-6. Kiểm tra conflict trên **effective permission**, không chỉ assignment trực tiếp.
+1. Create roles with sufficiently narrow functional scope.
+2. Avoid composite roles containing conflicting permissions.
+3. Use ABAC scoped by tenant, project, and object.
+4. Use JIT/JEA/PAM with time-bound privileges where appropriate.
+5. Separate requester, approver, provisioner, and reviewer responsibilities.
+6. Check conflicts against **effective permissions**, not only direct assignments.
 
-**JIT không tự giải quyết SoD.** Một quyền xung đột tồn tại trong 30 phút vẫn có thể đủ để tự tạo và duyệt một giao dịch; phải giới hạn hành vi ở cấp nghiệp vụ.
+**JIT does not automatically solve SoD.** A conflicting privilege active for 30 minutes can still be enough to create and self-approve a transaction; actions must be constrained at the business layer.
 
-## 9. Kiểm tra SoD trong Access request và approval workflow
+## 9. SoD Checks in Access Request and Approval Workflows
 
-Khi người dùng yêu cầu một entitlement mới, hệ thống cần:
+When a user requests a new entitlement, the system should:
 
-1. Xác nhận **requester** và **beneficiary** (có thể là hai người khác nhau).
-2. Xác minh resource/tenant và quyền thực tế mà entitlement mang lại.
-3. Tính quyền hiệu lực hiện có của beneficiary, kể cả role kế thừa.
-4. Tính quyền giả định **nếu yêu cầu được cấp**.
-5. Đánh giá SoD theo phiên bản rule hiện hành.
-6. Nếu xung đột, **Reject**, đề xuất role khác hoặc chuyển tuyến ngoại lệ có thẩm quyền.
-7. Nếu không xung đột, tiếp tục các bước approval khác; không tự động kết luận đủ điều kiện.
-8. Trước provisioning, **đánh giá lại** vì quyền, trạng thái JML và dữ liệu có thể đã thay đổi.
-9. Sau provisioning, readback và audit.
+1. Verify the **requester** and **beneficiary** (who may be different people).
+2. Verify the resource/tenant and actual permissions conferred by the entitlement.
+3. Compute the beneficiary's current effective permissions, including inherited roles.
+4. Compute hypothetical permissions **if the request is granted**.
+5. Evaluate SoD against the active rule version.
+6. If a conflict exists, **Reject**, suggest an alternative role, or route to an authorized exception path.
+7. If no conflict exists, continue through remaining approval steps; do not automatically conclude eligibility.
+8. Before provisioning, **re-evaluate** because permissions, JML state, and data may have changed.
+9. After provisioning, perform readback and audit.
 
-Một người có thể tự gửi request nhưng **không được tự phê duyệt quyền nhạy cảm của mình** nếu chính sách SoD cấm. Approver phải được tra cứu từ owner/policy đáng tin, không dựa vào `approverId` do client tự gửi.
+A person may submit a request for themselves, but **must not self-approve sensitive access for themselves** if SoD policy forbids it. Approvers must be resolved from trusted owners/policy, not from a client-supplied `approverId`.
 
-## 10. Joiner: ngăn xung đột trước khi cấp quyền ban đầu
+## 10. Joiner: Preventing Conflicts Before Initial Granting
 
-Khi **Joiner**, IAM tính bộ quyền **birthright** từ nguồn HRIS hoặc quan hệ có thẩm quyền. Nếu một business role gom những permission xung đột, việc cấp tự động có thể tạo rủi ro ngay ngày đầu.
+For a **Joiner**, IAM computes **birthright** access from the HRIS or authoritative relationship source. If a business role bundles conflicting permissions, automated provisioning can introduce risk on day one.
 
-Ví dụ:
-- Nhân viên Finance được cấp `invoice-preparer` để tạo chứng từ.
-- Quyền `invoice-approver` yêu cầu đánh giá độc lập.
-- Nếu người đó đồng thời đủ điều kiện cho cả hai role, engine SoD xác định chính sách **cấm gán đồng thời** hoặc **cấm tự phê duyệt** tùy thiết kế.
-- Workflow phải ghi rõ quyết định, owner và phạm vi.
+Example:
+- A Finance employee is granted `invoice-preparer` to create vouchers.
+- The `invoice-approver` permission requires independent review.
+- If the person is simultaneously eligible for both roles, the SoD engine enforces a policy **forbidding concurrent assignment** or **forbidding self-approval** depending on design.
+- The workflow must record the decision, owner, and scope.
 
-**Không cấp quyền quá sớm chỉ vì account đã được provision trước ngày bắt đầu.** Trạng thái identity, eligibility và ngày hiệu lực phải được đánh giá tại thời điểm quyền thực sự có hiệu lực.
+**Do not grant permissions prematurely simply because an account was provisioned before the start date.** Identity status, eligibility, and effective date must be evaluated at the time the access actually takes effect.
 
-## 11. Mover: phát hiện role accumulation và xung đột mới
+## 11. Mover: Detecting Role Accumulation and New Conflicts
 
-**Mover** thường làm xuất hiện SoD violation khi người dùng được cấp role mới nhưng role cũ chưa bị gỡ.
+**Mover** transitions frequently cause SoD violations when a user is granted a new role without removing the old role.
 
-| Trước Mover | Vai trò mới | Xung đột có thể phát sinh | Biện pháp |
+| Before Mover | New Role | Potential Conflict | Mitigation |
 | --- | --- | --- | --- |
-| `payment-creator` | `payment-approver` | Hai bước của chu trình thanh toán | Gỡ role cũ, áp dụng transaction SoD |
-| `developer` | `production-release-approver` | Tự duyệt thay đổi do mình viết | Kiểm soát change ownership |
-| `support-operator` | `security-auditor` | Tác nghiệp rồi tự kiểm tra dấu vết | Thu hồi quyền vận hành không còn cần |
-| Quyền dự án A | Quyền kiểm toán dự án A | Vừa cập nhật vừa phê duyệt nguồn dữ liệu | Xem xét role/scope theo dự án |
+| `payment-creator` | `payment-approver` | Two steps of the payment cycle | Remove old role, enforce transaction SoD |
+| `developer` | `production-release-approver` | Self-approve changes authored by self | Enforce change ownership controls |
+| `support-operator` | `security-auditor` | Operate and self-audit trails | Revoke operational rights no longer needed |
+| Project A access | Project A audit access | Both update and approve source data | Review role/scope per project |
 
-Quy trình Mover an toàn là **tính lại desired entitlements**, không chỉ thêm quyền mới. Nếu có thời gian bàn giao, ngoại lệ cần owner, lý do, thời hạn và kiểm soát bù trừ.
+A safe Mover workflow **recomputes desired entitlements** rather than only adding new permissions. If a handover overlap window is needed, the exception requires an owner, justification, expiry, and compensating controls.
 
-**Chỉ gỡ nhóm tại IdP chưa chắc gỡ role cục bộ tại ứng dụng**. Cần reconciliation và kiểm tra permission thực tế tại ERP, CRM, Git platform hoặc API đích.
+**Removing a group in the IdP does not guarantee removing local roles in the target application.** Reconciliation and verification of actual permissions in the ERP, CRM, Git platform, or target API are required.
 
-## 12. Leaver: thu hồi quyền không chờ chu kỳ SoD review
+## 12. Leaver: Revoking Access Without Waiting for an SoD Review Cycle
 
-Khi nhân viên hoặc partner đã **Leaver**, các quyền nghiệp vụ không còn căn cứ phải được thu hồi theo thời điểm chấm dứt. SoD không phải là lý do để duy trì quyền trái phép hoặc trì hoãn deprovisioning.
+When an employee or partner becomes a **Leaver**, business permissions lacking an ongoing basis must be revoked as of the termination effective time. SoD is never a reason to retain unauthorized access or delay deprovisioning.
 
-Những việc cần thực hiện:
+Actions required:
 
-- Disable identity/account ở IdP hoặc directory để ngăn đăng nhập mới.
-- Thu hồi role/group/ACL qua SCIM, connector hoặc API đích.
-- Gỡ quyền approval, delegation và các nhiệm vụ kiểm soát liên quan.
-- Kiểm tra account phụ, account đặc quyền và credential độc lập.
-- Xử lý session, refresh/access token theo khả năng của ứng dụng.
-- Đọc lại trạng thái entitlement và thử hành động bị cấm.
-- Ghi kết quả thu hồi, owner và những sai lệch đang cần remediation.
+- Disable the identity/account in the IdP or directory to block new sign-ins.
+- Revoke roles/groups/ACLs via SCIM, connectors, or target APIs.
+- Remove approval authority, delegations, and related control duties.
+- Check secondary accounts, privileged accounts, and standalone credentials.
+- Handle sessions and refresh/access tokens according to application capabilities.
+- Read back entitlement state and verify prohibited actions are blocked.
+- Record revocation outcomes, owners, and discrepancies requiring remediation.
 
-**Disable SSO không tự chấm dứt mọi phiên ứng dụng; SCIM `active=false` không tự thu hồi tất cả token hoặc quyền cục bộ.** Chỉ được kết luận hoàn tất khi các đường truy cập liên quan đã được xử lý và kiểm chứng theo chính sách.
+**Disabling SSO does not automatically terminate all application sessions; SCIM `active=false` does not automatically revoke all tokens or local permissions.** Completion may be declared only after relevant access paths have been handled and verified per policy.
 
-## 13. Phát hiện xung đột xuyên hệ thống
+## 13. Detecting Cross-System Conflicts
 
-Một nhiệm vụ nghiệp vụ có thể trải qua nhiều ứng dụng: quản lý vendor trong CRM, tạo thanh toán trong ERP và phê duyệt chuyển tiền ở một cổng ngân hàng. Nếu chỉ kiểm tra SoD **trong từng ứng dụng riêng lẻ**, tổ hợp xung đột có thể bị bỏ sót.
+A single business duty may span multiple applications: managing vendors in a CRM, creating payments in an ERP, and approving wire transfers in a banking portal. Checking SoD **within each application in isolation** can miss conflicting combinations.
 
 ```mermaid
 flowchart LR
-    I[Identity ổn định] --> C[CRM: vendor-maintainer]
+    I[Stable Identity] --> C[CRM: vendor-maintainer]
     I --> E[ERP: payment-preparer]
     I --> B[Bank portal: payment-approver]
-    C --> S[SoD analytics toàn quy trình]
+    C --> S[End-to-end process SoD analytics]
     E --> S
     B --> S
-    S --> D{Conflict theo cùng phạm vi nghiệp vụ?}
-    D -->|Có| R[Risk owner đánh giá / xử lý]
-    D -->|Không| K[Tiếp tục giám sát]
+    S --> D{Conflict within same business scope?}
+    D -->|Yes| R[Risk owner assesses / remediates]
+    D -->|No| K[Continue monitoring]
 ```
 
-Để phát hiện đúng cần:
+Accurate detection requires:
 
-- Correlate account từ nhiều ứng dụng về một **identity ID**.
-- Ánh xạ technical entitlement sang **business duty** thống nhất.
-- Xác định cùng pháp nhân, tenant, dự án, tài khoản hoặc transaction.
-- Tính quyền trực tiếp và quyền qua group/role hierarchy.
-- Phân biệt **quyền có thể thực hiện** với **hành động thực tế đã thực hiện**.
-- Ghi nguồn, phiên bản rule và độ mới dữ liệu.
+- Correlating accounts across applications to a single **identity ID**.
+- Mapping technical entitlements to unified **business duties**.
+- Resolving matching legal entity, tenant, project, account, or transaction.
+- Computing direct permissions and permissions via group/role hierarchies.
+- Distinguishing **capability to act** from **actual executed actions**.
+- Recording source, rule version, and data freshness.
 
-Một ma trận chỉ có tên role mà thiếu context thường gây nhiều false positive hoặc bỏ sót vi phạm thực sự.
+A matrix containing only role names without context typically causes excessive false positives or misses real violations.
 
-## 14. Dynamic SoD và kiểm tra tại thời điểm thực thi
+## 14. Dynamic SoD and Runtime Enforcement
 
-Một người được phép kích hoạt role approver theo ca trực chưa có nghĩa được phê duyệt mọi giao dịch. **API nghiệp vụ** phải thực thi kiểm tra theo dữ liệu nguồn đáng tin.
+Being permitted to activate an approver role for a shift does not mean being permitted to approve every transaction. The **business API** must enforce checks against trusted source data.
 
-Ví dụ một thao tác `approveInvoice(invoiceId)` cần kiểm tra:
+For example, an `approveInvoice(invoiceId)` operation should verify:
 
-- Subject đã xác thực, còn active và có quyền `invoice.approve`.
-- Invoice thuộc tenant và phạm vi dữ liệu được giao.
-- Subject không phải người tạo giao dịch nếu chính sách cấm.
-- Hạn mức và trạng thái hóa đơn còn hợp lệ.
-- Không có quyết định phê duyệt trước đó gây xung đột.
-- Các kiểm soát tính toàn vẹn giao dịch và ghi log còn hoạt động.
+- Subject is authenticated, active, and holds `invoice.approve`.
+- Invoice belongs to the assigned tenant and data scope.
+- Subject is not the transaction creator if policy forbids it.
+- Approval limit and invoice status remain valid.
+- No conflicting prior approval decision exists.
+- Transaction integrity controls and audit logging are active.
 
-**Không dựa vào client để khai `createdBy`**. Server phải đọc dữ liệu giao dịch và identity ổn định. Nếu chỉ kiểm tra ở UI, kẻ tấn công có thể gọi API trực tiếp để vượt quy trình.
+**Do not rely on the client to supply `createdBy`.** The server must read transaction data and the stable identity. Enforcing checks only in the UI lets an attacker call the API directly to bypass the workflow.
 
-## 15. Ngoại lệ SoD và kiểm soát bù trừ
+## 15. SoD Exceptions and Compensating Controls
 
-Không phải tổ chức nào cũng có đủ nhân sự để phân tách mọi nhiệm vụ. Trong tình huống khẩn cấp hoặc doanh nghiệp nhỏ, chính sách có thể cho phép **ngoại lệ được phê duyệt có thời hạn**, kèm kiểm soát bù trừ.
+Not every organization has enough staff to segregate every duty. In emergencies or small organizations, policy may permit **time-bound approved exceptions** paired with compensating controls.
 
-| Biện pháp | Mục đích | Giới hạn |
+| Control | Purpose | Limitation |
 | --- | --- | --- |
-| Approval độc lập | Người có thẩm quyền chấp nhận rủi ro | Không hợp thức hóa hành động bị cấm tuyệt đối |
-| Thời hạn JIT | Giảm thời gian giữ quyền | Không tự ngăn tự duyệt giao dịch |
-| Giới hạn scope | Hạn chế tài nguyên/giao dịch có thể tác động | Cần enforcement phía server |
-| Giám sát phiên | Có bằng chứng thao tác | Không thay thế ngăn chặn |
-| Đối chiếu hậu kiểm | Người thứ hai kiểm tra giao dịch | Chỉ phát hiện sau khi thao tác xảy ra |
-| Dual control | Hai bên cùng phê duyệt hành động | Cần kiểm tra tính độc lập thực sự |
-| Alert độ ưu tiên cao | Phát hiện sử dụng bất thường | Cần có đội phản hồi |
+| Independent approval | Authorized owner accepts the risk | Does not legitimize strictly prohibited actions |
+| JIT duration | Reduces time privileges are held | Does not prevent self-approval of a transaction |
+| Scope restriction | Limits target resources/transactions | Requires server-side enforcement |
+| Session monitoring | Provides evidence of actions taken | Does not replace prevention |
+| Post-action reconciliation | Second person reviews transactions | Detects only after the action occurred |
+| Dual control | Two parties jointly approve an action | Requires verifying genuine independence |
+| High-priority alerting | Detects anomalous usage | Requires an operational response team |
 
-Mỗi ngoại lệ cần ghi **rule ID, subject, entitlement, resource, lý do, owner, người chấp thuận, ngày hết hạn và kết quả hậu kiểm**.
+Every exception must record **rule ID, subject, entitlement, resource, justification, owner, approver, expiration date, and post-review outcome**.
 
-**Không biến ngoại lệ thành role vĩnh viễn**, không tự động cho phép chỉ vì approver vắng mặt và không dùng một cờ `emergency=true` không được xác thực để bỏ qua policy.
+**Do not turn exceptions into permanent roles**, do not auto-allow simply because an approver is absent, and do not rely on an unverified `emergency=true` flag to bypass policy.
 
-## 16. Break-glass privilege và SoD
+## 16. Break-Glass Privilege and SoD
 
-**Break-glass** là cơ chế khẩn cấp để phục hồi quyền kiểm soát khi đường quản trị thông thường bị hỏng. Nó có thể cần đặc quyền rộng hơn JIT thường ngày, nhưng phải được thiết kế riêng:
+**Break-glass** is an emergency mechanism to restore control when normal administrative paths fail. It may require broader privileges than everyday JIT, but must be purpose-built:
 
-1. Xác định tiêu chí sự cố và người có thẩm quyền kích hoạt.
-2. Bảo vệ credential hoặc cơ chế truy cập dự phòng độc lập.
-3. Ghi incident ID và giám sát mọi lần sử dụng.
-4. Giới hạn hành động phục hồi khi khả thi.
-5. Có approval/dual control hoặc hậu kiểm độc lập theo policy.
-6. Kết thúc phiên, thu hồi quyền/secret liên quan và kiểm tra trạng thái.
-7. Rà soát nguyên nhân và cập nhật quy tắc.
+1. Define incident criteria and authorized activators.
+2. Protect backup credentials or recovery access mechanisms independently.
+3. Record the incident ID and monitor every use.
+4. Scope actions to recovery where feasible.
+5. Require approval/dual control or independent post-review per policy.
+6. End the session, revoke related permissions/secrets, and verify state.
+7. Review root cause and update rules.
 
-**Break-glass không có nghĩa SoD bị bỏ vĩnh viễn.** Nếu việc ngăn chặn trước không khả thi vì tình huống khẩn cấp, tổ chức phải áp dụng biện pháp bù trừ tương xứng và chứng minh đã trả quyền về trạng thái an toàn.
+**Break-glass does not mean SoD is permanently waived.** If prevention is infeasible during an emergency, the organization must apply proportionate compensating controls and prove access has been returned to a safe state.
 
-## 17. SoD với partner và service/workload identity
+## 17. SoD for Partner and Service/Workload Identities
 
-### Partner identity
+### Partner Identity
 
-Một người được xác thực qua IdP của đối tác vẫn cần authorization theo **partner ID, hợp đồng, tenant, sponsor và role thực tế**. Nếu partner được quyền tạo yêu cầu trong hệ thống của doanh nghiệp nhưng không được tự phê duyệt, SoD phải hoạt động tại ứng dụng đích, không chỉ ở IdP đối tác.
+A user authenticated through a partner IdP still requires authorization based on **partner ID, contract, tenant, sponsor, and actual roles**. If a partner is permitted to create requests in the enterprise system but must not self-approve them, SoD must operate at the target application, not solely at the partner IdP.
 
-Khi hợp đồng kết thúc, quyền liên quan phải bị thu hồi dù partner IdP tiếp tục xác thực người dùng. Không dùng quyền nhóm B2B chung để bỏ qua phân tách trách nhiệm của từng tenant.
+When a contract ends, associated access must be revoked even if the partner IdP continues authenticating the user. Do not use shared B2B group permissions to bypass per-tenant segregation of duties.
 
-### Service account và workload
+### Service Accounts and Workloads
 
-Một automation có thể tạo yêu cầu rồi gửi sang hệ thống khác. Nếu cùng một workload credential vừa **tạo**, vừa **duyệt** và **thực thi thanh toán**, SoD nghiệp vụ có thể bị vô hiệu mặc dù không có human user nào sở hữu cả hai role.
+An automation workflow may create a request and submit it to another system. If the same workload credential both **creates**, **approves**, and **executes payment**, business SoD can be defeated even when no human user holds both roles.
 
-Các kiểm soát gồm:
+Controls include:
 
-- Mỗi workload có identity và owner rõ ràng.
-- Phân tách dịch vụ tạo yêu cầu và dịch vụ chấp thuận/phát hành theo mức rủi ro.
-- Không dùng chung token `admin` giữa pipeline, môi trường hoặc hệ thống.
-- Giới hạn scope, audience, môi trường và thời hạn credential.
-- Kiểm tra ai có quyền sửa pipeline hoặc secret để tránh vượt SoD gián tiếp.
-- Khi owner kỹ thuật Mover/Leaver, chuyển ownership và thu hồi quyền cá nhân đối với credential.
+- Each workload has an explicit identity and owner.
+- Separate request-creating services from approving/releasing services according to risk.
+- Do not share `admin` tokens across pipelines, environments, or systems.
+- Restrict credential scope, audience, environment, and lifetime.
+- Audit who can modify pipelines or secrets to prevent indirect SoD bypass.
+- When a technical owner undergoes Mover/Leaver, transfer ownership and revoke personal access to credentials.
 
-**SoD không chỉ áp dụng cho con người**; nó áp dụng cho khả năng thực hiện một chuỗi nhiệm vụ rủi ro, kể cả thông qua automation.
+**SoD applies not only to humans**; it applies to the ability to execute a risky sequence of duties, including through automation.
 
-## 18. IdP, SSO, SCIM và thực thi SoD
+## 18. IdP, SSO, SCIM, and SoD Enforcement
 
-| Thành phần | Đóng góp | Giới hạn |
+| Component | Contribution | Limitation |
 | --- | --- | --- |
-| **HRIS / contract source** | Trạng thái quan hệ và vai trò nghiệp vụ | Không biết mọi quyền ứng dụng |
-| **IdP / AD** | Account, group và một số claim | Có thể thiếu role cục bộ |
-| **SSO/OIDC/SAML** | Xác thực liên kết và claim theo trust | Không tự ngăn xung đột giao dịch |
-| **SCIM / connector** | Provision/deprovision user, group theo hỗ trợ | Không phải policy engine SoD chung |
-| **RBAC / ABAC / PBAC** | Mô hình hóa role, thuộc tính và policy | Phải được enforcement thực tế tại API |
-| **IAM/IGA** | SoD analysis trước cấp, review định kỳ | Cần observed state và mapping chuẩn |
-| **Application PEP** | Chặn hành động xung đột tại tài nguyên | Phải dùng dữ liệu giao dịch tin cậy |
-| **Audit / reconciliation** | Phát hiện sai lệch và bằng chứng | Không thay thế quyết định từ chối |
+| **HRIS / contract source** | Relationship status and business role | Does not know all application permissions |
+| **IdP / AD** | Accounts, groups, and some claims | May lack local application roles |
+| **SSO/OIDC/SAML** | Federated authentication and trusted claims | Does not prevent transaction conflicts |
+| **SCIM / connector** | Provision/deprovision users and groups where supported | Not a general SoD policy engine |
+| **RBAC / ABAC / PBAC** | Models roles, attributes, and policies | Must be enforced at the API |
+| **IAM/IGA** | Pre-grant SoD analysis, periodic reviews | Needs observed state and accurate mappings |
+| **Application PEP** | Blocks conflicting actions at the resource | Must use trusted transaction data |
+| **Audit / reconciliation** | Detects drift and provides evidence | Does not replace deny decisions |
 
-**ID token OIDC không phải access token cho API**. Access token hoặc session hợp lệ cũng chưa đủ để cho phép thao tác nếu rule SoD tại tài nguyên yêu cầu từ chối.
+**An OIDC ID token is not an API access token.** Even a valid access token or session is insufficient to permit an operation if the SoD rule at the resource requires denial.
 
-## 19. SoD trong Access review và recertification
+## 19. SoD in Access Reviews and Recertification
 
-Các chiến dịch review cần phát hiện không chỉ “quyền này còn cần không” mà còn “**tổ hợp quyền hiện tại có xung đột không**”.
+Review campaigns must detect not only "is this access still needed?" but also "**does the current permission set conflict?**"
 
-Ví dụ:
+Example:
 
-| Identity | Quyền A | Quyền B | Đánh giá |
+| Identity | Permission A | Permission B | Assessment |
 | --- | --- | --- | --- |
-| Lan | `payment-creator` | `payment-approver` | Kiểm tra SSD và transaction SoD |
-| Minh | `developer` | `release-approver` | Kiểm tra chính sách cùng change |
-| Hòa | `audit-reader` | `audit-log-deleter` | Quyền xóa log có thể xung đột |
-| Workload R | `invoice.create` | `invoice.approve` | Cần phân tách automation |
-| Partner X | `contract.request` | `contract.approve` | Kiểm tra phạm vi partner/tenant |
+| Lan | `payment-creator` | `payment-approver` | Check SSD and transaction SoD |
+| Minh | `developer` | `release-approver` | Check same-change policy |
+| Hoa | `audit-reader` | `audit-log-deleter` | Log deletion permission may conflict |
+| Workload R | `invoice.create` | `invoice.approve` | Requires automation segregation |
+| Partner X | `contract.request` | `contract.approve` | Check partner/tenant scope |
 
-Reviewer cần nhìn thấy **đường nhận quyền**, nguồn account và ngoại lệ đang hiệu lực. Nếu chọn Remove một quyền xung đột, hệ thống phải **deprovision, readback và xác minh** ở đích.
+Reviewers must see the **grant path**, account source, and active exceptions. If Remove is selected for a conflicting permission, the system must **deprovision, read back, and verify** at the target.
 
-**100% item review đã được duyệt không đồng nghĩa 100% SoD violation đã được khắc phục**. Phải tách decision khỏi verified remediation.
+**100% of review items approved does not mean 100% of SoD violations are remediated.** Decisions must be separated from verified remediation.
 
-## 20. Reconciliation và xử lý vi phạm SoD
+## 20. Reconciliation and SoD Violation Remediation
 
 ```text
 observed = effective_entitlements(identity, all_target_accounts)
@@ -371,96 +371,96 @@ for each conflict:
     verify_effective_access()
 ```
 
-Đây là giả mã tư duy, không phải code có thể chạy trực tiếp. Trong thực tế còn cần SoD theo **giao dịch đã thực hiện** bên cạnh entitlement snapshot.
+This is conceptual pseudocode, not runnable code. In practice, SoD on **executed transactions** is also needed alongside entitlement snapshots.
 
-Quy trình chuẩn:
+Standard workflow:
 
-1. Thu thập observed permissions từ IdP/AD và ứng dụng đích.
-2. Liên kết đúng account với identity, bao gồm account đặc quyền phụ.
-3. Tính role hierarchy, nested group, direct grant và quyền từ policy.
-4. Áp dụng conflict matrix theo scope và rule version.
-5. Ưu tiên vi phạm có khả năng sửa/xóa dữ liệu hoặc che log.
-6. Phân công owner; đánh giá thay role, giảm scope hoặc thu hồi quyền.
-7. Thực hiện deprovision và xử lý phiên/token cần thiết.
-8. Readback và negative authorization test ở hệ thống rủi ro cao.
-9. Ghi bằng chứng, ngoại lệ, SLA và kiểm tra lại trong đợt tiếp theo.
+1. Collect observed permissions from IdP/AD and target applications.
+2. Correlate accounts accurately to identities, including secondary privileged accounts.
+3. Resolve role hierarchies, nested groups, direct grants, and policy-derived rights.
+4. Apply the conflict matrix by scope and rule version.
+5. Prioritize violations that allow modifying/deleting data or hiding logs.
+6. Assign an owner; evaluate replacing roles, narrowing scope, or revoking access.
+7. Execute deprovisioning and handle necessary sessions/tokens.
+8. Perform readback and negative authorization tests on high-risk systems.
+9. Record evidence, exceptions, SLA, and recheck in the next cycle.
 
-**Connector báo thành công không chứng minh quyền đã mất hiệu lực**, đặc biệt nếu còn role gán cục bộ, token tự chứa hoặc phiên cache claim cũ.
+**Connector success does not prove access has ceased to be effective**, especially if local role assignments, self-contained tokens, or cached claims remain.
 
-## 21. Các lỗi thiết kế SoD phổ biến
+## 21. Common SoD Design Mistakes
 
-| Sai lầm | Hậu quả | Khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ so tên role | Bỏ sót quyền kế thừa hoặc permission mới | Tính effective permissions |
-| Cấm quá rộng, không xét scope | Nhiều false positive và tắc nghiệp vụ | Xác định tenant/giao dịch/đơn vị |
-| Chỉ kiểm SSD | Tự duyệt qua phiên hoặc giao dịch | Kết hợp DSD và transaction controls |
-| Chỉ kiểm trước cấp quyền | Xung đột xuất hiện sau Mover hoặc đổi role | Event-driven và periodic re-evaluation |
-| Cho tự phê duyệt ngoại lệ | Mất kiểm soát độc lập | Phân tách approver theo policy |
-| Không liên kết account phụ | Người dùng có quyền xung đột ở nhiều account | Identity correlation |
-| Không kiểm tra workflow automation | Workload có thể thực hiện cả hai bước | Service identity và policy theo nhiệm vụ |
-| Không xử lý session/token sau revoke | Vi phạm vẫn thực thi được | Revoke/TTL và authorization hiện hành |
-| Không lưu version của rule | Khó giải thích quyết định lịch sử | Policy versioning và audit |
-| Chỉ báo cáo số conflict phát hiện | Không biết conflict đã bị xử lý chưa | Verified remediation và SLA |
+| Comparing only role names | Misses inherited rights or new permissions | Compute effective permissions |
+| Overly broad bans ignoring scope | High false positives and business bottlenecks | Scope by tenant/transaction/unit |
+| Checking only SSD | Self-approval across sessions or transactions | Combine DSD and transaction controls |
+| Checking only pre-grant | Conflicts emerge after Mover or role changes | Event-driven and periodic re-evaluation |
+| Allowing self-approval of exceptions | Loss of independent control | Separate approver per policy |
+| Not linking secondary accounts | Users hold conflicting rights across accounts | Identity correlation |
+| Ignoring workflow automation | Workloads execute both steps | Service identities and duty-based policies |
+| Not handling sessions/tokens after revoke | Violations remain executable | Revoke/TTL and current-state authorization |
+| Not storing rule versions | Hard to explain historical decisions | Policy versioning and audit |
+| Reporting only conflict counts | Unknown whether conflicts were resolved | Verified remediation and SLAs |
 
-Một quy tắc quá nhiều false positive sẽ khiến người dùng tìm đường vòng. Cần điều chỉnh rule theo quy trình nghiệp vụ thực, nhưng **không được giảm kiểm soát chỉ để làm đẹp số liệu**.
+A rule producing too many false positives drives users to workarounds. Rules must be tuned to real business processes, **without weakening controls merely to improve metrics**.
 
-## 22. Kiểm thử quy tắc SoD
+## 22. Testing SoD Rules
 
-Một bộ kiểm thử nên bao gồm:
+A test suite should include:
 
-| Tình huống | Kết quả mong muốn |
+| Scenario | Expected Outcome |
 | --- | --- |
-| User có role creator, xin thêm role approver bị cấm SSD | Reject hoặc chuyển xử lý theo rule |
-| User có hai role hợp lệ nhưng không được kích hoạt đồng thời | DSD chặn kích hoạt xung đột |
-| User tạo rồi tự duyệt cùng giao dịch trong hai phiên | Transaction SoD từ chối |
-| User thuộc nested group cấp quyền approver | Conflict detection nhận ra quyền gián tiếp |
-| Role bị thêm permission nhạy cảm | Re-evaluate những người đang giữ role |
-| Mover vẫn giữ quyền cũ | Phát hiện và revoke quyền tồn dư |
-| Leaver có session cũ | API không tiếp tục chấp nhận hành động trái policy |
-| Partner ở tenant A yêu cầu giao dịch tenant B | Từ chối trước hoặc cùng kiểm SoD |
-| Workload tạo và duyệt cùng giao dịch | Chặn theo policy nghiệp vụ |
-| Approver tự duyệt quyền admin cho mình | Workflow từ chối theo approval SoD |
-| Ngoại lệ quá hạn | Không tiếp tục cấp/kích hoạt quyền |
-| Connector gỡ role nhưng token cũ còn tác dụng | Negative test phát hiện cần xử lý phiên/token |
+| User holds creator role, requests SSD-prohibited approver role | Reject or route per rule |
+| User holds two valid roles not allowed concurrently | DSD blocks conflicting activation |
+| User creates and self-approves same transaction across two sessions | Transaction SoD denies |
+| User belongs to nested group granting approver rights | Conflict detection catches indirect access |
+| Sensitive permission added to an existing role | Re-evaluate current holders of the role |
+| Mover retains old permissions | Detect and revoke residual rights |
+| Leaver has an existing session | API stops accepting policy-violating actions |
+| Partner in tenant A requests tenant B transaction | Deny before or alongside SoD check |
+| Workload creates and approves same transaction | Block per business policy |
+| Approver self-approves admin access for themselves | Workflow denies per approval SoD |
+| Expired exception | Do not continue granting/activating access |
+| Connector removes role but old token remains accepted | Negative test catches session/token gap |
 
-Kiểm thử phải bao gồm **API trực tiếp, thay đổi JML giữa lúc duyệt và cấp quyền, sự kiện đồng thời, cache policy và dữ liệu thiếu**. Không chỉ kiểm thử màn hình ẩn nút phê duyệt.
+Testing must cover **direct APIs, JML changes between approval and provisioning, concurrent events, policy caches, and missing data**—not just UI tests that hide an approve button.
 
-## 23. Audit và chỉ số quản trị SoD
+## 23. Audit and SoD Governance Metrics
 
-Một bản ghi kiểm toán nên có **rule ID/version, identity ID, account, entitlement/role, resource scope, xung đột, thời điểm, quyết định, owner, approval/exception, lệnh remediation và kết quả readback**. Đối với giao dịch, cần correlation ID liên kết creator, approver và resource.
+An audit record should include **rule ID/version, identity ID, account, entitlement/role, resource scope, conflict, timestamp, decision, owner, approval/exception, remediation command, and readback result**. For transactions, a correlation ID linking creator, approver, and resource is required.
 
-Không ghi plaintext password, OTP, access/refresh token, API key, cookie hoặc secret vào audit log. Phân quyền và bảo vệ tính toàn vẹn của log để người có đặc quyền nghiệp vụ không tự xóa dấu vết.
+Never log plaintext passwords, OTPs, access/refresh tokens, API keys, cookies, or secrets in audit logs. Restrict permissions and protect log integrity so business-privileged users cannot erase their own trails.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- **Active SoD conflicts:** số tổ hợp quyền xung đột đang hoạt động.
-- **High-risk conflicts:** số xung đột có tác động lớn chưa xử lý.
-- **Prevented toxic combinations:** số lần yêu cầu cấp quyền bị chặn vì rule.
-- **Exception count/age:** số ngoại lệ và tuổi ngoại lệ.
-- **Expired exceptions:** ngoại lệ quá hạn còn hiệu lực.
-- **Remediation latency:** thời gian từ phát hiện đến thu hồi quyền thực tế.
-- **Verified resolution rate:** tỷ lệ conflict đã được kiểm chứng không còn.
-- **Mover-induced conflict rate:** tỷ lệ xung đột do đổi vai trò.
-- **Transaction-level SoD denials:** số hành động tự duyệt bị từ chối.
-- **Orphan/uncorrelated accounts:** account chưa liên kết identity để phân tích.
-- **Cross-application coverage:** mức bao phủ hệ thống tham gia quy trình nghiệp vụ.
+- **Active SoD conflicts:** number of active conflicting permission combinations.
+- **High-risk conflicts:** number of unresolved high-impact conflicts.
+- **Prevented toxic combinations:** number of access requests blocked by rules.
+- **Exception count/age:** number and age of exceptions.
+- **Expired exceptions:** expired exceptions still in effect.
+- **Remediation latency:** time from detection to actual access revocation.
+- **Verified resolution rate:** percentage of conflicts verified no longer present.
+- **Mover-induced conflict rate:** rate of conflicts introduced by role changes.
+- **Transaction-level SoD denials:** number of self-approval actions denied.
+- **Orphan/uncorrelated accounts:** accounts not linked to identities for analysis.
+- **Cross-application coverage:** proportion of systems participating in business processes that are covered.
 
-Không nên đánh giá thành công chỉ theo việc số conflict được báo cáo giảm. Số lượng thấp có thể do **thiếu dữ liệu quan sát**, chứ không phải quyền thực sự an toàn.
+Success must not be judged solely by a drop in reported conflicts. Low counts can reflect **missing observational data**, not genuinely safe access.
 
-## 24. Tình huống tự kiểm tra
+## 24. Self-Check Scenarios
 
-**Tình huống A:** Người dùng có role `payment-creator` và `payment-approver` nhưng công ty chỉ cấm tự duyệt giao dịch của mình. Có nhất thiết phải từ chối assignment thứ hai không? **Không nhất thiết** nếu policy chọn transaction SoD thay vì SSD; nhưng phải kiểm tra đúng yêu cầu tổ chức và thực thi tại API.
+**Scenario A:** A user holds `payment-creator` and `payment-approver`, but the company only prohibits self-approving one's own transactions. Is it mandatory to reject the second assignment? **Not necessarily** if policy chooses transaction SoD over SSD; however, organizational requirements must be checked and enforced at the API.
 
-**Tình huống B:** Công ty có DSD cấm kích hoạt đồng thời creator và approver trong cùng phiên. Người dùng mở hai phiên để tự duyệt. DSD đã đủ chưa? **Chưa.** Cần transaction-level kiểm tra người tạo và người duyệt.
+**Scenario B:** A company has DSD forbidding simultaneous activation of creator and approver in the same session. A user opens two sessions to self-approve. Is DSD sufficient? **No.** Transaction-level checks comparing creator and approver are required.
 
-**Tình huống C:** Nhân viên Mover sang vị trí approver nhưng vẫn có role creator cũ. Có thể chỉ phê duyệt role mới không? **Không.** Phải đánh giá xung đột và thu hồi quyền không còn căn cứ.
+**Scenario C:** A Mover employee transitions to an approver position while still holding the old creator role. Can only the new role be approved? **No.** Conflicts must be evaluated and ungrounded rights revoked.
 
-**Tình huống D:** Group `Finance-Managers` được nest vào `Payment-Approvers`. Một user có conflict qua nhóm lồng nhau. Có thể bỏ qua vì không trực tiếp được gán role không? **Không.** Phải xét effective permissions.
+**Scenario D:** Group `Finance-Managers` is nested into `Payment-Approvers`. A user has a conflict via the nested group. Can it be ignored because the role is not directly assigned? **No.** Effective permissions must be evaluated.
 
-**Tình huống E:** Service account có thể tự tạo và phê duyệt yêu cầu thanh toán. Đây có phải SoD violation không? **Có thể có**, vì SoD phải áp dụng theo khả năng thực hiện chuỗi hành động của workload, tùy policy nghiệp vụ.
+**Scenario E:** A service account can create and approve payment requests. Is this an SoD violation? **Potentially yes**, because SoD applies to a workload's ability to execute a conflicting action chain, depending on business policy.
 
-**Tình huống F:** Reviewer chọn Remove quyền xung đột nhưng ERP vẫn chấp nhận token cũ. Có thể đóng vi phạm không? **Chưa.** Cần kiểm chứng quyền hiệu lực và xử lý session/token theo thiết kế.
+**Scenario F:** A reviewer selects Remove for a conflicting permission, yet the ERP still accepts an old token. Can the violation be closed? **Not yet.** Effective permissions must be verified and sessions/tokens handled per design.
 
-## Ghi nhớ
+## Takeaways
 
-**Quy tắc phân tách trách nhiệm (SoD)** giúp ngăn **một chủ thể tự thực hiện các nhiệm vụ xung đột**, gồm kiểm soát **Static SoD**, **Dynamic SoD**, **SoD theo giao dịch** và **SoD trong approval workflow**. Thiết kế chính xác cần **business duty, role/permission mapping, phạm vi tài nguyên, nguồn dữ liệu tin cậy, conflict matrix, owner, ngoại lệ có thời hạn và thực thi tại API**. Trong vòng đời **Joiner–Mover–Leaver**, cần kiểm tra trước khi cấp, đánh giá lại khi đổi nhiệm vụ, thu hồi khi không còn căn cứ và **xác minh quyền thực tế tại hệ thống đích**. Kết hợp **IdP/SSO, SCIM, RBAC/ABAC, quản trị service identity, access review, audit và reconciliation** để SoD không chỉ là ma trận trên giấy mà trở thành kiểm soát chống quyền truy cập và hành động rủi ro.
+**Segregation of Duties (SoD) rules** prevent **a single principal from executing conflicting duties**, spanning **Static SoD**, **Dynamic SoD**, **transaction-level SoD**, and **approval-workflow SoD**. Sound design requires **business duties, role/permission mappings, resource scopes, trusted data sources, a conflict matrix, owners, time-bound exceptions, and API enforcement**. Across the **Joiner–Mover–Leaver** lifecycle, check before granting, re-evaluate upon duty changes, revoke when basis ends, and **verify effective access at target systems**. Combine **IdP/SSO, SCIM, RBAC/ABAC, service identity governance, access reviews, audit, and reconciliation** so SoD becomes an active control against risky access and actions rather than a paper matrix.

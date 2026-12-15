@@ -1,374 +1,374 @@
-# Failback: chuyển dịch vụ trở lại môi trường mục tiêu một cách an toàn và có bằng chứng
+# Failback: Safely Returning Services to Target Environments with Evidence
 
-## 1. Failback là gì?
+## 1. What Is Failback?
 
-**Failback** là quá trình chuyển hoạt động của một dịch vụ từ môi trường đang phục vụ sau khi failover (hoặc sau một sự kiện khôi phục) về **môi trường mục tiêu** đã được sửa chữa, đồng bộ và xác minh đủ điều kiện tiếp nhận. Môi trường mục tiêu thường là site/region chính ban đầu, nhưng cũng có thể là một môi trường đích mới do kiến trúc hoặc quyết định kinh doanh thay đổi.
+**Failback** is the process of transitioning a service's operations from the environment serving after a failover (or after a recovery event) back to a **target environment** that has been repaired, synchronized, and verified ready to take over. The target environment is usually the original primary site/region, though it may also be a new target environment due to architectural changes or business decisions.
 
-Điểm khó của failback không phải là bật lại máy chủ cũ. Trong lúc chạy ở môi trường dự phòng, người dùng và hệ thống có thể đã tạo **giao dịch mới, thay đổi trạng thái, phát hành token, ghi file, cập nhật hàng đợi và thay đổi quyền**. Nếu chuyển traffic về môi trường cũ mà chưa xử lý các thay đổi đó, hệ thống có thể mất dữ liệu, ghi đè cập nhật hợp lệ, phục vụ kết quả cũ, xử lý giao dịch hai lần hoặc phá vỡ phân quyền.
+The hard part of failback is not turning old servers back on. While running in the standby environment, users and systems may have generated **new transactions, state changes, issued tokens, written files, updated queues, and modified permissions**. Switching traffic back to the old environment without handling those changes can cause data loss, overwrite valid updates, serve stale results, double-process transactions, or break authorization.
 
-Trong chương **Disaster recovery** thuộc module **SECURITY_SECURITY_ASSURANCE**, failback là hoạt động phải được đánh giá bằng **bằng chứng**: rủi ro, yêu cầu bảo mật, security controls, tiêu chí phục hồi, kiểm thử, audit và kết quả khắc phục. Một quy trình failback tốt chứng minh dịch vụ sau chuyển đổi **đúng về dữ liệu, đủ về chức năng, an toàn về quyền truy cập và quan sát được**, trong phạm vi kịch bản đã kiểm chứng.
+In the **Disaster recovery** chapter of the **SECURITY_SECURITY_ASSURANCE** module, failback is an activity that must be assessed with **evidence**: risks, security requirements, security controls, recovery criteria, testing, auditing, and remediation results. A sound failback process proves that post-switchover the service is **accurate in data, complete in functionality, secure in access control, and observable**, within the scope of tested scenarios.
 
-### Ví dụ mở đầu
+### Opening Example
 
-Nền tảng thanh toán có vùng chính A và vùng dự phòng B. Sau sự cố tại A, đội vận hành chuyển sang B. Trong 10 giờ tiếp theo, khách hàng hoàn thành 35.000 giao dịch tại B. A được sửa chữa và hoạt động trở lại.
+A payment platform has primary region A and standby region B. Following an outage in A, operations failed over to B. Over the next 10 hours, customers completed 35,000 transactions in B. A is repaired and comes back online.
 
-Nếu chỉ đổi DNS trỏ về A, bản ghi tại A có thể thiếu 35.000 giao dịch; một số đơn hàng đã thu tiền sẽ hiển thị chưa thanh toán. Nếu cho A và B cùng nhận ghi mà không có cơ chế đồng bộ nhiều writer được thiết kế phù hợp, hai trạng thái có thể mâu thuẫn. **Failback an toàn** cần xác lập B đang là nguồn dữ liệu có thẩm quyền, chuyển các cập nhật đã xác nhận từ B về A, kiểm tra tính nhất quán, ngăn tình trạng đồng thời có hai nơi ghi trái phép, sau đó mới chuyển lưu lượng.
+Simply pointing DNS back to A could leave A missing those 35,000 transactions; paid orders might show as unpaid. Allowing both A and B to accept writes without a properly designed multi-writer sync mechanism can create conflicting states. **Safe failback** requires establishing B as the authoritative data source, transferring committed updates from B back to A, checking consistency, preventing unauthorized dual writers, and only then shifting traffic.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt failover, failback, rollback, restore, switchover và fail-forward.
-2. Nhận diện các nguồn dữ liệu có thẩm quyền sau failover và những thay đổi phải đồng bộ ngược.
-3. Thiết kế kế hoạch failback với điều kiện tiền đề, bước chuyển dữ liệu, fencing, traffic cutover, security gates và rollback.
-4. Đo ảnh hưởng tới RTO, RPO, dữ liệu đã xác nhận và thời gian gián đoạn được cho phép.
-5. Kiểm thử các tình huống split-brain, replication lag, thao tác retry, schema drift, quyền truy cập và lỗi trong lúc chuyển.
-6. Lưu evidence đủ để reviewer độc lập đánh giá những gì đã chứng minh và các rủi ro còn lại.
+1. Distinguish failover, failback, rollback, restore, switchover, and fail-forward.
+2. Identify authoritative data sources post-failover and changes requiring reverse synchronization.
+3. Design a failback plan with preconditions, data transfer steps, fencing, traffic cutover, security gates, and rollback.
+4. Measure impacts on RTO, RPO, committed data, and permitted downtime.
+5. Test split-brain, replication lag, retries, schema drift, access permissions, and mid-transition failures.
+6. Retain sufficient evidence for an independent reviewer to evaluate what was proven and residual risks.
 
-## 2. Thuật ngữ và vị trí của failback trong vòng đời DR
+## 2. Terminology and Failback's Place in the DR Lifecycle
 
-| Thuật ngữ | Mục đích | Điều kiện cần lưu ý |
+| Term | Purpose | Key Conditions to Watch |
 | --- | --- | --- |
-| **Failover** | Chuyển hoạt động sang môi trường dự phòng khi nơi phục vụ ban đầu không còn đáp ứng yêu cầu | Dự phòng phải đủ dữ liệu, năng lực và quyền để chạy an toàn |
-| **Failback** | Chuyển hoạt động từ nơi đang chạy sau failover về môi trường mục tiêu đã sẵn sàng | Cần đối soát thay đổi trong thời gian dự phòng và cutover có kiểm soát |
-| **Planned switchover** | Chuyển vai trò phục vụ theo kế hoạch khi cả hai bên còn hoạt động | Có thể dùng kỹ thuật tương tự failback, thường chủ động điều phối |
-| **Rollback** | Quay lại một phiên bản cấu hình hoặc trạng thái trước khi đổi | Rollback ứng dụng không đồng nghĩa đảo ngược an toàn mọi giao dịch dữ liệu |
-| **Restore** | Khôi phục dữ liệu/hệ thống từ bản sao hoặc log | Restore không tự biến nơi khôi phục thành nguồn có thẩm quyền |
-| **Fail-forward** | Ổn định hoạt động lâu dài ở site mới thay vì trở lại site cũ | Có thể là lựa chọn phù hợp nếu site cũ không còn đáng tin hoặc không cần thiết |
+| **Failover** | Shift operations to a standby environment when the original serving location can no longer meet requirements | Standby must have adequate data, capacity, and privileges to run safely |
+| **Failback** | Shift operations from the post-failover serving location back to a ready target environment | Requires reconciling changes made during standby operation and controlled cutover |
+| **Planned switchover** | Proactively transfer serving roles on schedule while both sides remain operational | Can use techniques similar to failback, usually coordinated proactively |
+| **Rollback** | Revert to a previous configuration version or pre-change state | Application rollback does not automatically reverse all data transactions safely |
+| **Restore** | Recover data/systems from backups or logs | Restoring does not automatically make the target the authoritative source |
+| **Fail-forward** | Stabilize long-term operations in the new site instead of returning to the old site | May be appropriate if the old site is no longer trusted or no longer needed |
 
-Một chu trình tham khảo:
+A reference cycle:
 
 ```mermaid
 flowchart LR
-    A["Bình thường: A phục vụ, B dự phòng"] --> B["Sự cố tại A"]
-    B --> C["Failover: B phục vụ"]
-    C --> D["Sửa và xác minh A"]
-    D --> E["Đồng bộ, đối soát B sang A"]
-    E --> F["Failback: A phục vụ"]
-    F --> G["Giám sát và duy trì B dự phòng"]
-    D --> H["Quyết định fail-forward: giữ B làm chính"]
+    A["Normal: A serving, B standby"] --> B["Incident at A"]
+    B --> C["Failover: B serving"]
+    C --> D["Repair and verify A"]
+    D --> E["Sync and reconcile B to A"]
+    E --> F["Failback: A serving"]
+    F --> G["Monitor and maintain B as standby"]
+    D --> H["Fail-forward decision: keep B as primary"]
 ```
 
-**Failback không phải lúc nào cũng là bước bắt buộc.** Khi môi trường dự phòng đã đáp ứng lâu dài các yêu cầu nghiệp vụ, hoặc A vẫn có rủi ro chưa được xử lý, tổ chức có thể chọn B làm môi trường chính mới. Quyết định thuộc business/technical owner và các bên chịu trách nhiệm rủi ro theo chính sách, dựa trên chi phí, tính an toàn, khả năng phục hồi và phụ thuộc.
+**Failback is not always mandatory.** When the standby environment already meets long-term business requirements, or A retains unresolved risks, the organization may choose B as the new primary. That decision belongs to business/technical owners and risk-accountable parties per policy, weighing cost, security, resilience, and dependencies.
 
-Điểm nhấn của failback: môi trường đang phục vụ **B** tiếp tục là nguồn sự thật trong khi chuẩn bị A. A không tự trở thành primary chỉ vì đã khởi động trở lại.
+Key takeaway of failback: the currently serving environment **B** remains the source of truth while A is prepared. A does not automatically become primary just by booting back up.
 
-## 3. Xác định trạng thái hiện tại trước khi lập kế hoạch
+## 3. Assessing Current State Before Planning
 
-Cùng một tên “failback” nhưng điều kiện khởi điểm có thể khác rất xa:
+Despite sharing the name "failback," starting conditions can differ dramatically:
 
-| Tình huống | Trạng thái thực tế | Hệ quả với kế hoạch |
+| Situation | Actual State | Impact on Plan |
 | --- | --- | --- |
-| A mất hoàn toàn rồi khôi phục từ backup | A có dữ liệu cũ hoặc chưa đầy đủ | Phải đồng bộ/rebuild từ nguồn hợp lệ tại B hoặc nhật ký giao dịch |
-| A còn chạy nhưng từng bị cô lập mạng | Có nguy cơ A vẫn nhận ghi qua đường cũ | Kiểm chứng fencing và phát hiện split-brain |
-| B nhận ghi trong nhiều giờ | Giao dịch mới chỉ có ở B | Thiết kế reverse replication và cutover tới recovery point hợp lệ |
-| B chỉ chạy read-only | Không có dữ liệu nghiệp vụ mới tại B, nhưng có thể vẫn có state khác | Đơn giản hơn, song vẫn cần kiểm tra cấu hình, phiên và log |
-| A bị ransomware hoặc kẻ tấn công chiếm quyền | Tính tin cậy của A và bản sao liên quan chưa được xác minh | Phải làm sạch/khôi phục môi trường tin cậy trước khi chuyển |
-| A thay kiến trúc trong thời gian B phục vụ | Schema, runtime, policy hoặc key khác nhau | Cần migration và kiểm tra tương thích hai chiều |
+| A suffered total loss and restored from backup | A holds stale or incomplete data | Must sync/rebuild from authoritative source at B or transaction logs |
+| A kept running but experienced network partition | Risk that A kept accepting writes via old paths | Verify fencing and detect split-brain |
+| B accepted writes for hours | New transactions exist only at B | Design reverse replication and cutover to a valid recovery point |
+| B ran read-only only | No new business data at B, though other state may differ | Simpler, yet still verify configs, sessions, and logs |
+| A hit by ransomware or attacker compromise | Trustworthiness of A and related copies is unverified | Must clean/rebuild a trusted environment before switching |
+| A's architecture changed while B served | Schemas, runtimes, policies, or keys differ | Requires migrations and bidirectional compatibility checks |
 
-### 3.1. Inventory tại thời điểm bắt đầu
+### 3.1. Starting-Point Inventory
 
-Một bảng hiện trạng cần ít nhất:
+A status inventory requires at least:
 
-- **Nơi đang nhận lưu lượng:** các endpoint, load balancer, DNS, CDN, queue consumer, service mesh route và job scheduler thực tế.
-- **Nơi nhận ghi:** database leader, object store, key-value store, event broker, idempotency store, hệ thống quản trị user/role.
-- **Nguồn chân lý:** site nào chứa những cập nhật đã xác nhận mới nhất, cách xác minh và những nguồn độc lập để đối soát.
-- **Trạng thái bảo mật:** mức tin cậy của A, B; IAM, KMS, certificate, secrets, audit và EDR; lý do sự cố đã được xử lý tới đâu.
-- **Nguồn lực:** capacity ở A, giới hạn quota, tính sẵn sàng của nhà cung cấp, người trực và kênh liên lạc.
-- **Mốc đo:** thời điểm bắt đầu, RTO/RPO theo kịch bản, maintenance window, sự cố hiện hữu và lượng giao dịch đang xử lý.
-- **Giới hạn:** những nguồn log bị mất, thành phần chưa kiểm chứng, phiên bản không tương thích hoặc nợ kỹ thuật đang chấp nhận.
+- **Where traffic flows:** actual endpoints, load balancers, DNS, CDNs, queue consumers, service mesh routes, and job schedulers.
+- **Where writes land:** database leaders, object stores, key-value stores, event brokers, idempotency stores, user/role management systems.
+- **Source of truth:** which site holds the latest committed updates, how to verify, and independent sources for reconciliation.
+- **Security state:** trust level of A and B; IAM, KMS, certificates, secrets, auditing, and EDR; how far incident remediation has progressed.
+- **Resources:** capacity at A, quota limits, provider availability, on-call staff, and communication channels.
+- **Measurement baselines:** start timestamps, scenario RTO/RPO, maintenance windows, active incidents, and in-flight transaction volumes.
+- **Limitations:** missing log sources, unverified components, incompatible versions, or accepted technical debt.
 
-Đối chiếu inventory với control plane và telemetry hiện tại; không chỉ dựa trên sơ đồ kiến trúc có thể đã lỗi thời.
+Reconcile the inventory against the live control plane and telemetry rather than relying solely on potentially outdated architecture diagrams.
 
-## 4. Các mục tiêu phục hồi liên quan failback
+## 4. Recovery Objectives Related to Failback
 
-**RTO** (Recovery Time Objective) là mục tiêu khôi phục khả năng nghiệp vụ đến mức chấp nhận được sau gián đoạn. **RPO** (Recovery Point Objective) biểu thị giới hạn chênh lệch dữ liệu có thể chấp nhận khi phục hồi. Các mục tiêu này cần xuất phát từ BIA, mức quan trọng của dịch vụ và phê duyệt nghiệp vụ.
+**RTO** (Recovery Time Objective) is the target time to restore a business capability to an acceptable level after disruption. **RPO** (Recovery Point Objective) expresses the acceptable data divergence boundary during recovery. These targets should originate from the BIA, service criticality, and business approvals.
 
-Một failover đầu tiên có thể đã đạt RTO. Khi sau đó chuyển từ B về A, đội ngũ vẫn cần đặt **mục tiêu thời gian gián đoạn cho planned failback** (cutover outage budget) và **mục tiêu mất dữ liệu cho đợt chuyển**. Không tự động sử dụng lại hoặc diễn giải RTO của sự cố ban đầu thành một cam kết cho tất cả thao tác failback.
+An initial failover may have met its RTO. When subsequently transitioning from B back to A, teams still need to set a **planned failback downtime target** (cutover outage budget) and a **transition data-loss target**. Do not automatically reuse or interpret the original outage's RTO as a commitment for every failback operation.
 
-| Chỉ tiêu | Câu hỏi trong failback |
+| Metric | Question During Failback |
 | --- | --- |
-| **RPO theo dữ liệu** | Có cập nhật đã được xác nhận tại B nào bị thiếu ở A sau cutover không? |
-| **Cutover downtime budget** | Người dùng có thể chịu tạm dừng ghi/truy cập bao lâu trong khi đồng bộ cuối cùng? |
-| **Business recovery objective** | Mức chức năng tối thiểu và năng lực giao dịch nào phải hoạt động tại A trước khi công bố hoàn tất? |
-| **Data integrity objective** | Ledger, phiên giao dịch, quan hệ dữ liệu và thứ tự sự kiện có nhất quán? |
-| **Security acceptance criteria** | IAM, mã hóa, audit, network policy và phân tách tenant có hoạt động tương đương hoặc an toàn hơn? |
-| **Rollback window** | Trong điều kiện nào có thể quay lại B và cần xử lý những ghi mới tại A ra sao? |
+| **Data RPO** | Are any updates committed at B missing at A post-cutover? |
+| **Cutover downtime budget** | How long can users tolerate paused writes/access during final sync? |
+| **Business recovery objective** | What minimum functionality and transaction capacity must work at A before declaring completion? |
+| **Data integrity objective** | Are ledgers, transaction sessions, data relations, and event ordering consistent? |
+| **Security acceptance criteria** | Do IAM, encryption, auditing, network policies, and tenant isolation operate at parity or higher safety? |
+| **Rollback window** | Under what conditions can we revert to B, and how must new writes at A be handled? |
 
-### 4.1. Ví dụ về RPO thực chất
+### 4.1. Example of Substantive RPO
 
-Hệ thống thanh toán yêu cầu **không mất giao dịch đã xác nhận**. Nếu trong 10 giờ tại B có 35.000 thanh toán thành công, việc A còn thiếu bất kỳ giao dịch đã được khách hàng nhận xác nhận đều vi phạm điều kiện đó, dù RPO tính theo “số phút” trông có vẻ nhỏ.
+A payment system requires **zero loss of committed transactions**. If 35,000 successful payments occurred at B over 10 hours, A missing even a single customer-acknowledged transaction violates that rule, even if RPO measured in "minutes" looks small.
 
-Đối với báo cáo phân tích có thể tính lại, chấp nhận chậm 15 phút dữ liệu có thể là hợp lý nếu BIA cho phép. Nhưng **một RPO chung** không thay thế cam kết về tính đúng đắn của từng loại dữ liệu. Phân nhóm dữ liệu trước khi kiểm thử.
+For recalculable analytics reports, accepting 15 minutes of data lag may be reasonable if the BIA permits. Yet a **single blanket RPO** cannot substitute for correctness guarantees per data type. Classify data before testing.
 
-### 4.2. Downtime khác với dữ liệu bị mất
+### 4.2. Downtime Differs from Lost Data
 
-Một kế hoạch có thể tạm ngừng ghi 5 phút để bảo đảm không mất giao dịch, hoặc dùng replication và cutover gần như liên tục. Hai phương án có trade-off khác nhau về độ phức tạp và rủi ro. Không chọn tự động “zero downtime” nếu nó khiến hai nơi ghi đồng thời mà không có consistency model được thiết kế, kiểm chứng và chấp nhận.
+A plan might pause writes for 5 minutes to guarantee zero lost transactions, or use replication and near-continuous cutover. Both approaches carry distinct complexity and risk trade-offs. Never automatically pick "zero downtime" if it causes dual concurrent writes without a designed, tested, and accepted consistency model.
 
-## 5. Nguồn dữ liệu có thẩm quyền và nguyên tắc tránh split-brain
+## 5. Authoritative Data Sources and Split-Brain Prevention Principles
 
-Trong khi B đang là nơi phục vụ, B hoặc **nguồn nghiệp vụ độc lập được chỉ định** phải được dùng làm tham chiếu cho các cập nhật hợp lệ. A sau khi khởi động trở lại có thể chứa dữ liệu đúng **ở quá khứ**, nhưng đã lỗi thời so với giao dịch mới tại B.
+While B is serving, B or a **designated independent business source** must serve as the reference for valid updates. Once A boots back up, it may hold data valid **in the past**, yet stale compared to new transactions at B.
 
-### 5.1. Split-brain là gì?
+### 5.1. What Is Split-Brain?
 
-**Split-brain** xảy ra khi hai thành phần cùng tin mình có quyền ghi/điều phối độc quyền, tạo ra những quyết định hoặc dữ liệu mâu thuẫn. Ví dụ A trở lại sau network partition, tự kích hoạt leader cũ, trong khi B vẫn xử lý giao dịch.
+**Split-brain** occurs when two components simultaneously believe they hold exclusive write/control authority, creating conflicting decisions or data. For instance, A returns from a network partition and reactivates its old leader while B continues processing transactions.
 
 ```mermaid
 flowchart TB
     U["Clients / jobs / integrations"] --> R["Routing + write authority"]
     R --> B["B: active writer, epoch 42"]
-    R -. "Không cho ghi" .-> A["A: standby, epoch cũ"]
-    B --> S["Replication có kiểm soát B → A"]
+    R -. "Writes blocked" .-> A["A: standby, old epoch"]
+    B --> S["Controlled replication B → A"]
     S --> A
-    F["Quorum / fencing / lease được kiểm chứng"] --> R
+    F["Verified quorum / fencing / lease"] --> R
 ```
 
-Sơ đồ minh họa **kiến trúc một writer có fencing**. Số `epoch` chỉ là ví dụ; triển khai thật cần cơ chế bền vững từ database/consensus/control plane. Chỉ lưu giá trị `is_primary=true` trong memory hoặc gọi script đổi DNS không đủ chống split-brain khi có partition.
+The diagram illustrates a **single-writer architecture with fencing**. The `epoch` number is illustrative only; real implementations need durable mechanisms from the database/consensus/control plane. Storing `is_primary=true` only in memory or running a DNS script does not prevent split-brain during partitions.
 
-### 5.2. Các biện pháp phòng tránh
+### 5.2. Preventive Measures
 
-1. **Single-writer invariant:** tại một thời điểm, chỉ writer có thẩm quyền được xác nhận commit các giao dịch thuộc phạm vi được bảo vệ, trừ khi hệ thống có mô hình multi-writer được thiết kế riêng.
-2. **Fencing:** vô hiệu đường ghi hoặc quyền truy cập của leader cũ trước khi cấp quyền writer mới; có thể dùng fencing token/epoch, storage lease, quorum hoặc cơ chế native của hệ thống.
-3. **Leader election/quorum:** chỉ node giành quyền theo giao thức được kiểm chứng mới thực hiện thao tác cần tính nhất quán.
-4. **Storage-level checks:** nơi nhận ghi phải kiểm chứng token/epoch hoặc quyền được cấp; chỉ chặn request tại load balancer có thể không ngăn background job, cron hay worker cũ.
-5. **Traffic ownership:** client, API gateway, service mesh, queue consumer, scheduler và integration phải chuyển theo cùng quyết định nguồn có thẩm quyền.
-6. **Thử partition:** test A bất ngờ trở lại giữa failback, mất kết nối tới bộ điều phối, hoặc client giữ kết nối cũ để xác minh không phát sinh double writer.
+1. **Single-writer invariant:** at any moment, only the authoritative writer can confirm commits within the protected scope, unless the system has a dedicated multi-writer model.
+2. **Fencing:** disable write paths or access rights of the old leader before granting new writer authority; this may use fencing tokens/epochs, storage leases, quorum, or native mechanisms.
+3. **Leader election/quorum:** only a node winning authority via a verified protocol performs consistency-critical operations.
+4. **Storage-level checks:** write targets must validate issued tokens/epochs or permissions; blocking requests only at a load balancer may fail to stop background jobs, cron, or old workers.
+5. **Traffic ownership:** clients, API gateways, service meshes, queue consumers, schedulers, and integrations must follow the same authoritative-source decision.
+6. **Partition testing:** test A unexpectedly reappearing mid-failback, losing connectivity to coordinators, or clients holding stale connections to verify no dual writers emerge.
 
-Đừng coi replication hai chiều là cách sửa split-brain tự động. Khi cùng đối tượng bị sửa tại A và B, “last write wins” có thể âm thầm xóa giao dịch hợp lệ; đồng hồ sai hoặc thứ tự event không rõ làm vấn đề nghiêm trọng hơn. Cần consistency/conflict model theo nghiệp vụ.
+Do not treat bidirectional replication as an automatic split-brain fix. When the same object is modified in both A and B, "last write wins" can silently drop valid transactions; clock skew or unclear event ordering worsens the issue. A business-aligned consistency/conflict model is required.
 
-## 6. Lập bản đồ trạng thái cần đồng bộ ngược
+## 6. Mapping State Requiring Reverse Synchronization
 
-Một failback chỉ đồng bộ database chính rất dễ bỏ qua trạng thái nằm ở thành phần khác:
+A failback that syncs only the primary database easily misses state residing elsewhere:
 
-| Loại trạng thái | Ví dụ phát sinh khi B active | Yêu cầu khi failback |
+| State Type | Examples Generated While B Is Active | Failback Requirement |
 | --- | --- | --- |
-| **Transactional database** | Đơn hàng, ledger, quyền người dùng | Đồng bộ những commit hợp lệ và đối soát nhất quán |
-| **Event log / outbox** | Event `payment_confirmed` chưa gửi | Giữ thứ tự, idempotency và mốc đã xử lý |
-| **Queue/stream** | Message chờ, consumer offset, dead-letter | Phân biệt message đã xử lý, đang xử lý, có thể replay |
-| **Idempotency store** | Token chống ghi giao dịch trùng | Di chuyển hoặc tái tạo theo hợp đồng ứng dụng |
-| **Object storage** | Tài liệu mới, file upload, artifact | Kiểm tra phiên bản, checksum, metadata và quyền |
-| **Session/identity state** | Session/token, revoke list, thay đổi role | Tránh mở lại phiên đã bị thu hồi hoặc quyền cũ |
-| **Configuration/feature flags** | Policy mới, cấu hình endpoints, certificate | Quản lý cấu hình có phê duyệt và kiểm tra drift |
-| **Secrets/KMS** | Key rotation, key version, encryption context | Đảm bảo giải mã được dữ liệu và quyền không mở rộng |
-| **Scheduler/worker state** | Job đã chạy, lịch thanh toán, notification gửi | Tránh chạy lại công việc đã hoàn tất |
-| **Cache/search index** | Cache nóng, kết quả tìm kiếm và analytics | Xác định có thể rebuild hay cần đồng bộ; invalidate dữ liệu cũ |
-| **Audit/security telemetry** | Log truy cập dữ liệu, IAM, thay đổi trong B | Giữ timeline, retention và evidence điều tra |
+| **Transactional database** | Orders, ledgers, user privileges | Sync valid commits and reconcile consistently |
+| **Event log / outbox** | Undispatched `payment_confirmed` events | Preserve ordering, idempotency, and processed checkpoints |
+| **Queues/streams** | Pending messages, consumer offsets, dead-letter queues | Distinguish processed, in-flight, and replayable messages |
+| **Idempotency store** | Tokens preventing duplicate transaction writes | Migrate or reconstruct per application contract |
+| **Object storage** | New documents, uploaded files, artifacts | Check versions, checksums, metadata, and permissions |
+| **Session/identity state** | Sessions/tokens, revocation lists, role changes | Avoid reopening revoked sessions or stale permissions |
+| **Configuration/feature flags** | New policies, endpoint configs, certificates | Approved config management and drift checks |
+| **Secrets/KMS** | Key rotations, key versions, encryption contexts | Ensure data decrypts and permissions do not broaden |
+| **Scheduler/worker state** | Executed jobs, billing schedules, sent notifications | Avoid re-running completed work |
+| **Caches/search indexes** | Warm caches, search results, analytics | Determine rebuild vs. sync; invalidate stale data |
+| **Audit/security telemetry** | Data access logs, IAM, changes during B | Preserve timelines, retention, and forensic evidence |
 
-### 6.1. Snapshot + change data capture (CDC)
+### 6.1. Snapshot + Change Data Capture (CDC)
 
-Một chiến lược thường gặp là:
+A common strategy is:
 
-1. Lấy snapshot nền từ nguồn có thẩm quyền ở B và ghi mốc nhất quán.
-2. Chuyển snapshot/restore sang A theo công cụ phù hợp.
-3. Dùng database log hoặc CDC để phát các cập nhật tiếp sau snapshot từ B sang A.
-4. Theo dõi replication lag, sai lệch schema, dữ liệu bị từ chối và những thay đổi không thể áp dụng.
-5. Ở cutover, tạo hàng rào ghi, đợi A bắt kịp tới một mốc commit có thể kiểm chứng, sau đó mới chuyển vai trò.
+1. Take a baseline snapshot from the authoritative source at B and record a consistent milestone.
+2. Transfer/restore the snapshot to A using appropriate tooling.
+3. Use database logs or CDC to stream subsequent updates post-snapshot from B to A.
+4. Monitor replication lag, schema discrepancies, rejected rows, and unapplicable changes.
+5. At cutover, establish a write barrier, wait for A to catch up to a verifiable commit watermark, then transfer roles.
 
-Không phải database nào cũng hỗ trợ reverse replication trực tiếp hoặc chạy CDC với cùng tính chất. Cần nghiên cứu cơ chế **của hệ thống đang dùng**, compatibility của schema và tiêu chí snapshot consistency; không tự viết script sao chép từng hàng rồi giả định sẽ không mất cập nhật đồng thời.
+Not all databases support direct reverse replication or CDC with identical semantics. Study the mechanisms **of the specific system in use**, schema compatibility, and snapshot consistency criteria; never write custom row-by-row copy scripts assuming concurrent updates will not be missed.
 
-### 6.2. Backup, replication và reconciliation có vai trò khác nhau
+### 6.2. Backups, Replication, and Reconciliation Serve Different Roles
 
-- **Backup/restore:** dựng lại trạng thái đã lưu; hữu ích khi A hỏng nhưng có thể chậm hơn dữ liệu tại B.
-- **Replication/CDC:** di chuyển cập nhật giữa các điểm lưu trữ; cần đo lag, bảo đảm thứ tự và tính hợp lệ.
-- **Reconciliation:** so sánh trạng thái với nguồn độc lập hoặc invariant nghiệp vụ; phát hiện transaction missing/duplicate, inconsistency.
-- **Business replay:** tái dựng kết quả từ event đáng tin cậy và quy tắc idempotency; cần bảo đảm event đầy đủ và có thể tái thực hiện an toàn.
+- **Backup/restore:** rebuilds saved state; useful when A is damaged but can lag behind live data at B.
+- **Replication/CDC:** moves updates between stores; requires measuring lag, preserving order, and checking validity.
+- **Reconciliation:** compares state against independent sources or business invariants; catches missing/duplicate transactions and inconsistencies.
+- **Business replay:** reconstructs outcomes from trusted events and idempotency rules; requires complete events that are safe to re-execute.
 
-Chỉ thấy hai row count bằng nhau **không chứng minh** dữ liệu giống nhau: một bản ghi bị mất và một bản ghi bị nhân đôi có thể làm tổng bằng nhau. Dùng khóa nghiệp vụ, checksum ở phạm vi phù hợp, mốc commit, tổng số tiền theo ledger, đối soát với đối tác và test trường hợp bất thường.
+Equal row counts alone **do not prove** identical data: one missing record and one duplicate record yield the same total. Use business keys, scoped checksums, commit watermarks, ledger sums, partner reconciliation, and anomaly tests.
 
-## 7. Ba chiến lược failback thường gặp
+## 7. Three Common Failback Strategies
 
-### 7.1. Planned cutover với tạm ngừng ghi ngắn
+### 7.1. Planned Cutover with Brief Write Pause
 
-**Phù hợp:** dịch vụ cho phép thời gian bảo trì nhỏ, dữ liệu cần một writer và đội ngũ có thể điều phối đồng bộ cuối cùng.
+**Suitable when:** the service allows a short maintenance window, data requires a single writer, and teams can coordinate final sync.
 
-1. B tiếp tục xử lý bình thường; A được build sạch và nhận replication.
-2. Xác minh A theo chế độ read-only và test nghiệp vụ giới hạn.
-3. Công bố maintenance/đóng nhận ghi mới tại B; drain request và worker.
-4. Xác nhận mọi giao dịch trước hàng rào ghi đã commit/abort rõ trạng thái.
-5. Chờ A bắt kịp watermark cuối và đối soát dữ liệu.
-6. Fencing B khỏi quyền writer; promote A theo công cụ native.
-7. Chuyển traffic và chạy canary; mở ghi có kiểm soát.
-8. Theo dõi, xử lý lỗi và quyết định khi nào B trở lại trạng thái standby.
+1. B continues serving normally; A is built cleanly and receives replication.
+2. Verify A in read-only mode with limited business tests.
+3. Announce maintenance / pause new writes at B; drain requests and workers.
+4. Confirm every transaction before the write barrier has a clear committed/aborted state.
+5. Wait for A to reach the final watermark and reconcile data.
+6. Fence B from write authority; promote A via native tooling.
+7. Shift traffic and run canaries; open writes under control.
+8. Monitor, resolve errors, and decide when B returns to standby state.
 
-Ưu điểm là dễ chứng minh single-writer hơn. Nhược điểm là có thể gây tạm dừng ghi; thời gian này cần được đo từ góc nhìn người dùng.
+Advantage: easier to prove single-writer safety. Drawback: causes a write pause, which must be measured from the user's perspective.
 
-### 7.2. Near-zero interruption cutover
+### 7.2. Near-Zero Interruption Cutover
 
-**Phù hợp:** hệ thống được thiết kế, kiểm thử để giữ luồng giao dịch khi chuyển. Có thể cần dual-read, queue buffering, service-level idempotency, log replication nhanh và chuyển leader nguyên tử theo cơ chế datastore.
+**Suitable when:** systems are designed and tested to sustain transaction flow during transition. May require dual-reads, queue buffering, service-level idempotency, fast log replication, and atomic leader handoff via datastore mechanics.
 
-Đổi traffic trong vài giây chỉ thành công khi **nguồn dữ liệu và write authority** cũng được chuyển nhất quán. Không tự tạo dual-write tùy tiện chỉ để đạt “zero downtime”; các vấn đề write ordering, conflict resolution, retry và lỗi mạng có thể khiến rủi ro dữ liệu lớn hơn thời gian bảo trì dự kiến.
+Switching traffic in seconds succeeds only when **data sources and write authority** also transfer consistently. Do not cobble together arbitrary dual-writes just to claim "zero downtime"; write ordering, conflict resolution, retries, and network faults can create data risks exceeding planned maintenance downtime.
 
-### 7.3. Rebuild/reseed rồi failback
+### 7.3. Rebuild/Reseed Then Failback
 
-**Phù hợp:** A từng bị xâm nhập, hỏng dữ liệu, cấu hình không còn tin cậy hoặc quá lệch phiên bản.
+**Suitable when:** A was compromised, data was corrupted, configs are untrusted, or versions drifted substantially.
 
-Tạo A từ image/IaC/baseline đáng tin, kiểm tra root of trust và secret, restore/reseed dữ liệu từ nguồn được xác nhận, sau đó mới đồng bộ các cập nhật. Nếu B cũng từng chịu tác động an ninh, cần điều tra xem đâu là **điểm sạch**; không sao chép malware và policy yếu từ B về A.
+Build A from trusted images/IaC/baselines, verify roots of trust and secrets, restore/reseed data from an approved source, then sync updates. If B also experienced security exposure, investigate to find a **clean point**; never copy malware and weak policies from B back to A.
 
-| Tiêu chí lựa chọn | Planned pause | Near-zero | Rebuild/reseed |
+| Selection Criterion | Planned Pause | Near-Zero | Rebuild/Reseed |
 | --- | --- | --- | --- |
-| Khả năng chấp nhận dừng ghi | Có | Rất hạn chế | Phụ thuộc thời điểm cutover |
-| Độ phức tạp dữ liệu | Thường dễ kiểm soát hơn | Cao: handoff, consistency, retry | Cao ở restore và xác nhận nguồn sạch |
-| Rủi ro phổ biến | Pause kéo dài vì replication lag | Split-brain, lost/duplicate writes | Khôi phục trạng thái hoặc cấu hình không đúng |
-| Bằng chứng then chốt | Fence + watermark + reconciliation | Atomic authority switch + transaction tests | Provenance, restore validation, security checks |
+| Tolerance for write pause | Yes | Very limited | Depends on cutover phase |
+| Data complexity | Often easier to control | High: handoff, consistency, retries | High in restoration and clean-source proof |
+| Common risks | Prolonged pause due to replication lag | Split-brain, lost/duplicate writes | Restoring wrong state or configs |
+| Key evidence | Fence + watermark + reconciliation | Atomic authority switch + transaction tests | Provenance, restore validation, security checks |
 
-Chiến lược có thể kết hợp: rebuild A, sync B→A, rồi planned cutover với pause ngắn.
+Strategies can combine: rebuild A, sync B→A, then perform a planned cutover with a brief pause.
 
-## 8. Điều kiện phải đạt trước khi cho phép failback
+## 8. Conditions Required Before Authorizing Failback
 
-Có thể dùng **gates** thay vì dựa vào cảm giác “A có vẻ ổn”. Owner từng gate phải xác nhận và giữ bằng chứng.
+Use **gates** rather than gut feelings that "A looks fine." Each gate's owner must sign off and retain evidence.
 
-| Gate | Câu hỏi bắt buộc | Bằng chứng |
+| Gate | Mandatory Question | Evidence |
 | --- | --- | --- |
-| **G1 — Root cause** | Sự cố làm A mất khả năng phục vụ đã được xử lý hoặc còn rủi ro nào được chấp nhận? | Incident finding, remediation, quyết định có thẩm quyền |
-| **G2 — Trust** | Hạ tầng A đủ tin cậy, không chứa mã độc/cấu hình bị chiếm quyền? | Build provenance, image scan, IAM diff, forensic kết luận phù hợp |
-| **G3 — Capacity** | A có đủ năng lực cho tải hiện tại và tăng đột biến? | Load/performance tests, quota, autoscaling checks |
-| **G4 — Data authority** | Đã nhận diện rõ nguồn commit hợp lệ và trạng thái đang đồng bộ? | Replication topology, commit watermark, source inventory |
-| **G5 — Data integrity** | Không mất/trùng dữ liệu đã xác nhận vượt mức được phê duyệt? | Reconciliation theo đối tượng/giao dịch, exception list |
-| **G6 — Write fencing** | A/B có khả năng duy trì một writer có thẩm quyền? | Lease/epoch logs, partition test, ACL và job gating |
-| **G7 — Security** | Xác thực, phân quyền, mã hóa, khóa, audit và tenant isolation còn hoạt động? | Security regression tests, audit queries, policy snapshots |
-| **G8 — Operations** | Có runbook, owner, đường rollback/fail-forward và liên lạc ngoài băng? | Change record, dry run, on-call, rollback rehearsal |
-| **G9 — Observability** | Có quan sát được transaction success, lag, queue, dữ liệu và dấu hiệu tấn công? | Dashboard, synthetic tests, log health |
-| **G10 — Approval** | Business/incident/security owner có chấp nhận thời điểm và rủi ro còn lại? | Decision record và trạng thái từng gate |
+| **G1 — Root cause** | Has the outage root cause at A been fixed, or what residual risk is accepted? | Incident findings, remediation, authorized decision |
+| **G2 — Trust** | Is A's infrastructure trustworthy, free of malware/compromised configs? | Build provenance, image scans, IAM diffs, appropriate forensic conclusions |
+| **G3 — Capacity** | Does A have sufficient capacity for current load and bursts? | Load/performance tests, quotas, autoscaling checks |
+| **G4 — Data authority** | Are the valid commit source and synchronization state clearly identified? | Replication topology, commit watermarks, source inventory |
+| **G5 — Data integrity** | Are there zero lost/duplicate committed records beyond approved limits? | Object/transaction-level reconciliation, exception lists |
+| **G6 — Write fencing** | Can A/B enforce a single authoritative writer? | Lease/epoch logs, partition tests, ACLs, and job gating |
+| **G7 — Security** | Do authentication, authorization, encryption, keys, auditing, and tenant isolation still work? | Security regression tests, audit queries, policy snapshots |
+| **G8 — Operations** | Are runbooks, owners, rollback/fail-forward paths, and out-of-band comms ready? | Change records, dry runs, on-call, rollback rehearsals |
+| **G9 — Observability** | Can transaction success, lag, queues, data, and attack indicators be observed? | Dashboards, synthetic tests, log health |
+| **G10 — Approval** | Do business/incident/security owners accept timing and residual risks? | Decision records and per-gate statuses |
 
-Nếu một gate không đạt, lựa chọn có thể là **chưa failback**, giữ B phục vụ, tiếp tục read-only tại A hoặc lựa chọn fail-forward. Nếu phải chấp nhận một ngoại lệ, người phê duyệt, phạm vi, thời hạn và biện pháp bù trừ phải được ghi rõ; không gắn nhãn PASS cho test chưa đạt.
+If a gate fails, options include **delaying failback**, keeping B serving, keeping A read-only, or choosing fail-forward. If an exception must be granted, record the approver, scope, expiration, and compensating controls; never mark an unmet test as PASS.
 
-## 9. Runbook failback theo trạng thái
+## 9. State-Based Failback Runbook
 
-Một runbook an toàn cần có **đầu vào, hành động, điều kiện dừng, kiểm tra, người chịu trách nhiệm và hồ sơ bằng chứng** cho từng bước. Ví dụ state machine:
+A safe runbook requires **inputs, actions, stop conditions, checks, accountable owners, and evidence records** per step. Example state machine:
 
 ```mermaid
 flowchart TD
-    A["B phục vụ; A đang được sửa"] --> B["PREPARE: xác minh trust/capacity/dependencies"]
-    B --> C["SYNC: B → A và đối soát"]
-    C --> D{"Data, security, operations gates đạt?"}
-    D -- "Không" --> X["HOLD: giữ B phục vụ; mở finding"]
-    D -- "Có" --> E["QUIESCE: dừng ghi mới và drain in-flight"]
-    E --> F["FINAL SYNC: watermark + kiểm tra consistency"]
-    F --> G{"Mốc dữ liệu và fencing đã xác nhận?"}
-    G -- "Không" --> X
-    G -- "Có" --> H["CUTOVER: cấp writer A, chuyển routing"]
-    H --> I["VERIFY: canary nghiệp vụ và security"]
-    I --> J{"Đạt điều kiện nghiệm thu?"}
-    J -- "Có" --> K["STABILIZE: quan sát, thiết lập standby B"]
-    J -- "Không" --> L["CONTAIN: chặn ghi/đánh giá rollback hay fail-forward"]
+    A["B serving; A under repair"] --> B["PREPARE: verify trust/capacity/dependencies"]
+    B --> C["SYNC: B → A and reconcile"]
+    C --> D{"Data, security, operations gates pass?"}
+    D -- "No" --> X["HOLD: keep B serving; open finding"]
+    D -- "Yes" --> E["QUIESCE: pause new writes and drain in-flight"]
+    E --> F["FINAL SYNC: watermark + consistency checks"]
+    F --> G{"Data point and fencing confirmed?"}
+    G -- "No" --> X
+    G -- "Yes" --> H["CUTOVER: grant A writer, shift routing"]
+    H --> I["VERIFY: business and security canaries"]
+    I --> J{"Meets acceptance criteria?"}
+    J -- "Yes" --> K["STABILIZE: monitor, configure B as standby"]
+    J -- "No" --> L["CONTAIN: block writes / evaluate rollback vs. fail-forward"]
     L --> X
 ```
 
-Ở đây mũi tên từ `CONTAIN` về `HOLD` là bước **tái đánh giá**, không phải lệnh tự động chuyển mọi giao dịch về B. Sau khi A đã nhận ghi, rollback phải xử lý cập nhật mới ở A; thao tác đơn giản đảo DNS có thể gây mất dữ liệu. Phải có thủ tục riêng và kiểm chứng tính khả thi tại thời điểm đó.
+Here the arrow from `CONTAIN` to `HOLD` represents **re-evaluation**, not an automatic command shifting all transactions back to B. Once A has accepted writes, rollback must handle new updates at A; simply flipping DNS can lose data. Dedicated procedures and feasibility checks at that moment are mandatory.
 
-### 9.1. Giai đoạn chuẩn bị
+### 9.1. Preparation Phase
 
-- Đánh giá B đang phục vụ: mức tải, độ ổn định, trạng thái commit và nguồn log; nếu B không ổn định, điều chỉnh chiến lược theo rủi ro.
-- Khóa/phê duyệt các thay đổi không cần thiết đối với schema, IAM, network, secrets và deployment trong maintenance window.
-- Kiểm tra A: phiên bản ứng dụng, cấu hình, schema, trust, KMS, certificate, storage, backup/restore và kết nối tới các bên thứ ba.
-- Đồng bộ thời gian, xác định transaction watermark hoặc log position, chọn nguồn dữ liệu đối soát; thống nhất đơn vị đo.
-- Chuẩn bị thông báo người dùng, runbook, incident/change ID, kênh chỉ huy, người ra quyết định Go/No-Go.
+- Assess serving site B: load, stability, commit state, and log sources; if B is unstable, adjust strategy by risk.
+- Freeze/approve unnecessary changes to schemas, IAM, networking, secrets, and deployments during the maintenance window.
+- Inspect A: application versions, configs, schemas, trust, KMS, certificates, storage, backup/restore, and third-party connectivity.
+- Sync clocks, define transaction watermarks or log positions, choose reconciliation sources, and standardize metrics.
+- Prepare user notices, runbooks, incident/change IDs, command channels, and Go/No-Go decision-makers.
 
-### 9.2. Giai đoạn đồng bộ và kiểm thử trước cutover
+### 9.2. Sync and Pre-Cutover Testing Phase
 
-- Chuyển snapshot nền hoặc dựng lại A khi cần; chỉ cho phép những quyền truy cập tối thiểu.
-- Bật replication/CDC B→A theo cách hỗ trợ của datastore, đo lượng thay đổi chưa chuyển và lỗi áp dụng.
-- Đối soát theo nhóm dữ liệu (ledger, outbox, role binding, session/revoke, object); tách những record chưa quyết định.
-- Kiểm tra ứng dụng trên A ở chế độ **không tạo tác dụng phụ không mong muốn**; không gửi email/charge thật khi chạy canary.
-- Thử phân quyền, key decryption, log delivery, network segmentation và truy cập trái phép bị từ chối.
+- Transfer baseline snapshot or rebuild A as needed; grant only least-privilege access.
+- Enable B→A replication/CDC using datastore-supported mechanics; measure unapplied changes and apply errors.
+- Reconcile by data group (ledgers, outbox, role bindings, sessions/revocations, objects); isolate unresolved records.
+- Test applications on A in a mode **producing zero unintended side effects**; never send real emails/charges during canaries.
+- Test authorization, key decryption, log delivery, network segmentation, and denial of unauthorized access.
 
-### 9.3. Giai đoạn cutover
+### 9.3. Cutover Phase
 
-1. Incident/change lead xác nhận Go dựa trên gate và rủi ro hiện tại.
-2. Tạm dừng ghi mới ở gateway/ứng dụng và các background worker; để các in-flight transaction hoàn tất hoặc ghi lại trạng thái pending một cách có thể đối soát.
-3. Ghi `cutover_barrier` với mốc commit cuối có thẩm quyền tại B; đợi A áp dụng đầy đủ tới mốc này.
-4. Thực thi **fencing** đối với quyền ghi tại B và kiểm tra hiệu lực ở đường ghi dữ liệu, không chỉ ở routing.
-5. Promote A theo giao thức native của datastore. Xác minh leader/epoch/quorum và khả năng ghi hợp lệ bằng test kiểm soát.
-6. Chuyển traffic từng phần hoặc toàn phần theo thiết kế (LB, service mesh, DNS, workers, scheduler, ingress, partner callback).
-7. Chạy synthetic business transaction và security canary, theo dõi lỗi, độ trễ, duplicate, authorization, audit.
-8. Chỉ công bố hoàn tất khi đạt tiêu chí chức năng tối thiểu và người có thẩm quyền chấp thuận.
+1. Incident/change lead confirms Go based on gates and current risk.
+2. Pause new writes at gateways/apps and background workers; let in-flight transactions finish or record pending states in a reconcilable way.
+3. Record `cutover_barrier` at B's latest authoritative commit point; wait for A to apply completely up to that point.
+4. Enforce **fencing** on write authority at B and verify enforcement on the data write path, not just routing.
+5. Promote A via the datastore's native protocol. Verify leader/epoch/quorum and valid write capability with controlled tests.
+6. Shift traffic partially or fully per design (LBs, service meshes, DNS, workers, schedulers, ingress, partner callbacks).
+7. Run synthetic business transactions and security canaries; monitor errors, latency, duplicates, authorization, and auditing.
+8. Declare completion only when minimum functional criteria are met and authorized owners approve.
 
-Nếu dùng DNS, TTL và cache phía client có thể khiến lưu lượng còn đến B sau khi đổi bản ghi; hệ thống phải xử lý dứt khoát (redirect an toàn hoặc từ chối ghi tại B) và giám sát request còn sót. Cần cập nhật cấu hình các integration và callback, không giả định DNS là đường routing duy nhất.
+If using DNS, client TTLs and caches may still route traffic to B after record updates; systems must handle lingering requests decisively (safe redirects or write rejections at B) and monitor stragglers. Update integration and callback configs rather than assuming DNS is the only routing path.
 
-### 9.4. Giai đoạn ổn định sau cutover
+### 9.4. Post-Cutover Stabilization Phase
 
-- Giữ quan sát tăng cường trong một khoảng do BIA/risk policy xác lập.
-- Đối soát giao dịch được commit trong và ngay sau cutover, đặc biệt đối tượng retry, event/outbox và trạng thái giao dịch mơ hồ.
-- Xác nhận B đã thành standby theo chính sách, nhận replication theo **chiều mới** và không nhận ghi trái phép.
-- Đánh giá mức độ thay đổi của audit logs, IAM, secrets, performance và luồng ứng dụng.
-- Khôi phục các job/feature tạm dừng theo thứ tự; chốt mốc đạt dịch vụ thông thường, khi nào kết thúc heightened monitoring.
-- Ghi sai lệch, lỗi phát sinh, thời điểm hoàn thành thực tế và các finding chưa xử lý.
+- Maintain heightened observation for a window defined by BIA/risk policy.
+- Reconcile transactions committed during and right after cutover, especially retries, events/outbox, and ambiguous transaction states.
+- Confirm B has become standby per policy, receives replication in the **new direction**, and rejects unauthorized writes.
+- Assess changes in audit logs, IAM, secrets, performance, and application flows.
+- Resume paused jobs/features in order; lock in milestones for normal service and end of heightened monitoring.
+- Document deviations, errors encountered, actual completion timestamps, and unresolved findings.
 
-## 10. Khi failback gặp lỗi: rollback, hold và fail-forward
+## 10. When Failback Fails: Rollback, Hold, and Fail-Forward
 
-Không có kế hoạch failback an toàn nếu chỉ có một nút “switch back”. Cần quyết định trước **lỗi ở giai đoạn nào và đã có writer mới hay chưa**.
+No failback plan is safe if it has only a "switch back" button. Decide upfront based on **which stage failed and whether a new writer has accepted commits**.
 
-| Giai đoạn lỗi | Ví dụ | Hành động nên xem xét |
+| Failure Stage | Example | Action to Consider |
 | --- | --- | --- |
-| Trước quiesce | A fail security check | Dừng kế hoạch; B tiếp tục phục vụ |
-| Trong sync | CDC không áp dụng được do schema drift | Giữ B làm writer, giải quyết drift, chạy lại validation |
-| Sau quiesce nhưng trước promote | A không bắt kịp watermark | Nếu an toàn, mở lại B theo quy trình; ghi outage thực tế |
-| Sau promote nhưng trước ghi nghiệp vụ ở A | Routing/canary lỗi | Quyết định chuyển lại B sau khi kiểm chứng A chưa có commit cần bảo toàn |
-| **Sau khi A đã nhận commit mới** | Database A hỏng, B còn trạng thái cũ | Không đảo routing về B trước khi xác định/di chuyển cập nhật mới từ A |
-| Phát hiện dấu hiệu A vẫn compromise | IAM/EDR báo tài khoản lạ | Cô lập A, xử lý incident và khôi phục từ nguồn tin cậy |
+| Before quiesce | A fails security checks | Halt plan; B keeps serving |
+| During sync | CDC fails to apply due to schema drift | Keep B as writer, resolve drift, re-run validation |
+| After quiesce, before promote | A fails to catch up to watermark | If safe, reopen B per procedure; log actual outage |
+| After promote, before business writes at A | Routing/canary failure | Consider reverting to B after proving A has no commits needing preservation |
+| **After A accepted new commits** | Database A corrupts while B holds old state | Do not flip routing back to B before identifying/migrating new updates from A |
+| Signs A remains compromised | IAM/EDR alerts unknown accounts | Isolate A, handle incident, and recover from trusted source |
 
-### 10.1. Mốc không thể đảo chiều một cách đơn giản
+### 10.1. Point of No Simple Rollback
 
-Trước khi A nhận ghi, quay lại B có thể tương đối đơn giản nếu đã kiểm soát traffic và hàng rào ghi. **Sau khi A xác nhận giao dịch mới**, B đã cũ. Mọi thao tác chuyển về B cần chiến lược tái đồng bộ A→B hoặc một cơ chế khôi phục khác có thể giữ được những commit cần bảo toàn.
+Before A accepts writes, reverting to B can be relatively straightforward if traffic and write barriers are controlled. **Once A confirms new transactions**, B is stale. Any return to B requires an A→B resync strategy or an alternate recovery mechanism capable of preserving committed updates.
 
-Vì vậy, runbook nên mô tả **point of no simple rollback** và ngưỡng dừng/phê duyệt theo từng giai đoạn. Nếu một hành động dữ liệu không thể đảo ngược, cần kiểm tra điều kiện trước khi thực hiện và dự phòng hợp lệ.
+Therefore, runbooks should define the **point of no simple rollback** and stop/approval thresholds at each phase. Before irreversible data actions, verify preconditions and valid contingencies.
 
-### 10.2. Không lấy tính sẵn sàng để hợp lý hóa dữ liệu sai
+### 10.2. Never Use Availability to Justify Wrong Data
 
-Nếu chỉ có hai lựa chọn “mở lại thanh toán trên dữ liệu có thể sai” và “duy trì read-only tới khi đối soát”, business owner có thể phải chọn tạm dừng chức năng ghi theo các security invariants đã phê duyệt. Tình huống vượt thời gian mục tiêu phải được ghi **FAIL hoặc exception theo tiêu chí**, không thay đổi định nghĩa để biến kết quả thành PASS.
+If forced between "reopening payments on potentially wrong data" and "staying read-only until reconciled," the business owner may have to pause writes under approved security invariants. Exceeding target downtime must be logged as **FAIL or an exception per criteria**, never altering definitions to convert results into PASS.
 
-## 11. Bảo mật trong failback: trust, IAM, KMS và audit
+## 11. Security in Failback: Trust, IAM, KMS, and Auditing
 
-Failback có thể tái kích hoạt những control từng lỗi hoặc bị attacker khai thác. Tính đúng đắn của dữ liệu và cấu hình bảo mật phải là điều kiện độc lập với việc máy chủ hoạt động.
+Failback can reactivate controls that previously failed or were exploited by attackers. Data correctness and security configuration must stand as independent requirements alongside server uptime.
 
-### 11.1. Security gates bắt buộc cân nhắc
+### 11.1. Mandatory Security Gates to Consider
 
-| Control | Nguy cơ | Kiểm tra |
+| Control | Risk | Verification |
 | --- | --- | --- |
-| **IAM/role** | A dùng quyền cũ, revive account đã thu hồi | Diff role/group, kiểm tra token/session revoke và quyền cloud |
-| **Secrets/KMS** | A không có key mới hoặc dùng key bị lộ | Kiểm tra key version, rotation, decrypt authorized và deny unauthorized |
-| **Network segmentation** | Mở kết nối không cần thiết khi failback | Firewall/security group/IaC diff, scan đường truy cập đã duyệt |
-| **Data classification** | Dữ liệu production vào vùng không đủ kiểm soát | Region/tenant restrictions, encryption, retention, access audit |
-| **Application security** | A quay về bản có lỗ hổng hoặc cấu hình yếu | Artifact provenance, version parity, security regression |
-| **Logging/detection** | Audit mất trong khoảng chuyển trạng thái | Event thử, kiểm tra last-seen, correlation, retention, alert |
-| **Identity continuity** | Session/token cũ sống lại sau restore | Revoke state, token lifetime, auth assurance và kiểm thử logout/revocation |
-| **Supply chain** | Restore image, package hoặc backup không đáng tin | Kiểm tra checksum/signature từ nguồn tin cậy, scan và review |
-| **Isolation** | Cache, session hoặc routing nhầm tenant | Negative test xuyên tenant và kiểm tra scope dữ liệu |
+| **IAM/roles** | A uses stale privileges, resurrects revoked accounts | Diff roles/groups, check token/session revocations and cloud rights |
+| **Secrets/KMS** | A lacks new keys or uses compromised keys | Verify key versions, rotation, authorized decrypt and unauthorized deny |
+| **Network segmentation** | Unneeded connectivity opened during failback | Firewall/security group/IaC diffs, scan approved access paths |
+| **Data classification** | Production data enters inadequately controlled zones | Region/tenant restrictions, encryption, retention, access audits |
+| **Application security** | A reverts to vulnerable versions or weak configs | Artifact provenance, version parity, security regression |
+| **Logging/detection** | Auditing lost during state transition | Canary events, last-seen checks, correlation, retention, alerts |
+| **Identity continuity** | Old sessions/tokens revive after restore | Revocation state, token lifetimes, auth assurance, and logout/revocation tests |
+| **Supply chain** | Restoring untrusted images, packages, or backups | Checksums/signatures from trusted sources, scans, and reviews |
+| **Isolation** | Caches, sessions, or routing cross tenant boundaries | Cross-tenant negative tests and data scope checks |
 
-### 11.2. Nếu DR xuất phát từ tấn công
+### 11.2. If DR Originated from an Attack
 
-Sự cố do mã độc, thay đổi IAM trái phép hay lộ khóa **không giống** outage hạ tầng thông thường. Môi trường A cần được thiết lập từ nguồn đáng tin, vá nguyên nhân, vô hiệu credential có nguy cơ bị chiếm và kiểm tra các điểm persistence. Đừng dùng “replication đã hoàn tất” để kết luận hệ thống sạch: replica có thể chỉ đang chứa bản sao của dữ liệu hoặc malware đã bị thao túng.
+Incidents caused by malware, unauthorized IAM changes, or key leaks **differ from** ordinary infrastructure outages. Environment A must be rebuilt from trusted sources, root causes patched, potentially compromised credentials revoked, and persistence mechanisms checked. Never treat "replication completed" as proof of cleanliness: replicas may merely mirror tampered data or malware.
 
-Khi nghi ngờ B bị ảnh hưởng, đội incident response phải xác định dữ liệu/timestamp đủ sạch và kênh làm việc an toàn. Nếu không thể xác nhận trust, điều kiện failback chưa đạt; tình trạng rủi ro và người chấp thuận phải được ghi.
+When B is suspected affected, incident response must determine clean data/timestamps and secure channels. If trust cannot be confirmed, failback prerequisites are unmet; risk status and approvers must be recorded.
 
-### 11.3. Audit chính hoạt động failback
+### 11.3. Auditing Failback Activities
 
-Một quy trình kiểm chứng được phải ghi:
+A verifiable process must record:
 
-- Ai khởi xướng và phê duyệt change, tại sao thực hiện, thời điểm Go/No-Go.
-- Ai thay quyền writer, cấu hình routing, IAM và replication; trước/sau thay đổi.
-- Event ID và phiên bản tooling/runbook, mốc commit dữ liệu và kết quả đối soát.
-- Cảnh báo mất nguồn log, quyền truy cập đặc quyền, thao tác break-glass.
-- Ai xác nhận các security gates và business acceptance; ngoại lệ, rủi ro tồn dư.
-- Các bước quay lại, hoãn hoặc chuyển hướng xử lý; lý do và bằng chứng.
+- Who initiated and approved the change, why it occurred, Go/No-Go timestamps.
+- Who altered write authority, routing configs, IAM, and replication; before/after states.
+- Event IDs, tooling/runbook versions, data commit milestones, and reconciliation results.
+- Alerts for lost log sources, privileged access, break-glass actions.
+- Who signed off on security gates and business acceptance; exceptions and residual risks.
+- Rollback, hold, or pivot steps; rationale and evidence.
 
-Log sự kiện failback phải được chuyển tới kho có kiểm soát quyền/retention, phù hợp với việc A/B có thể không còn đáng tin trong suốt sự cố. Không ghi token/credential hay dữ liệu khách hàng nhạy cảm vào ticket vận hành.
+Failback event logs should ship to a repository with proper access control and retention, accounting for the possibility that A or B was untrusted during the incident. Never record tokens/credentials or sensitive customer data in operational tickets.
 
-## 12. Ví dụ xuyên suốt: SaaS thanh toán trở lại region A
+## 12. End-to-End Example: Payment SaaS Returning to Region A
 
-### 12.1. Bối cảnh và yêu cầu
+### 12.1. Context and Requirements
 
-Nền tảng SaaS đa tenant có:
+A multi-tenant SaaS platform has:
 
-- **Region A:** môi trường chính trước sự cố.
-- **Region B:** đã được promote thành primary trong lúc region A ngừng.
-- **Database giao dịch:** chứa order/payment state, ledger và idempotency keys.
-- **Queue/outbox:** truyền event sang hệ thống thông báo và đối soát với nhà cung cấp thanh toán.
-- **IAM/KMS:** định danh, phân quyền, mã hóa và audit dùng chung một số thành phần.
+- **Region A:** primary environment prior to the outage.
+- **Region B:** promoted to primary while region A was down.
+- **Transactional database:** holds order/payment states, ledgers, and idempotency keys.
+- **Queues/outbox:** emits events to notifications and payment provider reconciliation.
+- **IAM/KMS:** identity, permissions, encryption, and auditing with some shared components.
 
-BIA nội bộ giả định đặt yêu cầu **không làm mất giao dịch đã xác nhận**, cho phép **tạm ngừng tạo giao dịch mới tối đa 10 phút trong planned cutover** và bắt buộc đối soát với payment provider. Đây là **giả định bài học**, không phải tiêu chuẩn chung. B đang phục vụ 35.000 giao dịch mới kể từ khi failover.
+Hypothetical internal BIA requires **zero loss of committed transactions**, permits **pausing new transaction creation for at most 10 minutes during planned cutover**, and mandates reconciliation with the payment provider. These are **lesson assumptions**, not universal standards. B has served 35,000 new transactions since failover.
 
-### 12.2. Luồng failback dự kiến
+### 12.2. Planned Failback Flow
 
 ```mermaid
 sequenceDiagram
@@ -378,38 +378,38 @@ sequenceDiagram
     participant A as Region A - standby
     participant LB as Traffic control
     participant QA as Business + Security QA
-    IC->>DB: Xác nhận source B và recovery baseline
+    IC->>DB: Confirm source B and recovery baseline
     B->>DB: Snapshot / log changes
-    DB->>A: Đồng bộ và cập nhật đến gần hiện tại
-    QA->>A: Kiểm tra dữ liệu, IAM, KMS, audit, capacity
-    QA-->>IC: Gates đạt hoặc báo sai lệch
-    IC->>B: Tạm dừng ghi, drain in-flight
-    B->>DB: Đóng băng tại watermark W
-    DB->>A: Áp dụng đủ đến W và đối soát
-    IC->>DB: Fence B, promote A qua cơ chế native
-    IC->>LB: Chuyển lưu lượng về A
-    LB->>A: Canary và traffic tăng dần
-    QA->>A: Kiểm thử nghiệp vụ + tenant isolation
-    QA-->>IC: Nghiệm thu hoặc đề xuất hold/rollback
+    DB->>A: Sync and catch up near present
+    QA->>A: Check data, IAM, KMS, auditing, capacity
+    QA-->>IC: Gates pass or report discrepancies
+    IC->>B: Pause writes, drain in-flight
+    B->>DB: Freeze at watermark W
+    DB->>A: Apply up to W and reconcile
+    IC->>DB: Fence B, promote A via native mechanism
+    IC->>LB: Shift traffic back to A
+    LB->>A: Canary and gradual traffic ramp
+    QA->>A: Business + tenant isolation tests
+    QA-->>IC: Sign off or recommend hold/rollback
 ```
 
-Sơ đồ mô tả ý định và thứ tự hoạt động, không thay thế cơ chế nhất quán hoặc lựa chọn lệnh cụ thể theo loại database. Từng bước phải có mốc đo và điều kiện dừng.
+The diagram illustrates intent and sequence; it does not replace datastore-specific consistency mechanisms or commands. Every step requires measurement milestones and stop conditions.
 
-### 12.3. Kiểm tra consistency của ledger
+### 12.3. Verifying Ledger Consistency
 
-Giả sử đầu B có 35.000 giao dịch mới, nhưng **số lượng đơn thuần** không đủ. Bảng đối soát cần kiểm tra:
+Suppose B has 35,000 new transactions, yet **raw counts alone** are insufficient. A reconciliation table must verify:
 
-| Điều cần chứng minh | Nguồn đối chiếu |
+| What Must Be Proven | Cross-Check Source |
 | --- | --- |
-| Tất cả payment đã xác nhận tại B tồn tại đúng một lần ở A | Payment IDs, ledger entries, customer confirmations |
-| Không có order bị áp trạng thái sai/đảo ngược | Order state machine, audit transition history |
-| Retry/callback từ payment provider không tạo charge trùng | Idempotency keys, provider reference, outbox delivery |
-| Role thay đổi trong thời gian B active đã sang A | IAM audit, identity/authorization state |
-| Secret/key rotation được áp dụng hợp lệ | KMS key versions, secret store audit |
-| Queue consumer offset và DLQ không gây gửi lặp | Broker metrics, delivery IDs, business idempotency |
-| Đúng tenant và không lộ dữ liệu ngoài phạm vi | Authorization negative tests, sample kiểm thử cách ly |
+| Every confirmed payment at B exists exactly once at A | Payment IDs, ledger entries, customer confirmations |
+| No order has a wrong/reverted state | Order state machine, audit transition history |
+| Retries/callbacks from payment provider create no duplicate charges | Idempotency keys, provider references, outbox deliveries |
+| Role changes made while B was active migrated to A | IAM audits, identity/authorization state |
+| Secret/key rotations applied validly | KMS key versions, secret store audits |
+| Queue consumer offsets and DLQs cause no duplicate dispatches | Broker metrics, delivery IDs, business idempotency |
+| Tenant accuracy and zero cross-scope leakage | Authorization negative tests, isolation test samples |
 
-Một phép kiểm thử mã giả để đánh giá **tập ID đã xác nhận**, có thể hỗ trợ reconciliation (cần dùng snapshot nhất quán và công cụ truy vấn thật trong triển khai):
+Pseudocode check evaluating the **confirmed ID set** to aid reconciliation (use consistent snapshots and real query tooling in practice):
 
 ```text
 confirmed_B = set(payment_ids confirmed and durable at barrier W in B)
@@ -425,38 +425,38 @@ ASSERT sums and states match independent provider references
 ASSERT all required authz/key/audit changes are represented
 ```
 
-Đối soát cần phân biệt `pending`, `unknown`, `settled`, `refunded` hoặc trạng thái tương ứng của nghiệp vụ. Không thể đồng nhất mọi khác biệt dữ liệu thành lỗi hay tự động xóa record “unexpected” mà thiếu kiểm tra.
+Reconciliation must distinguish `pending`, `unknown`, `settled`, `refunded`, or equivalent business states. Never treat every mismatch identically as an error or automatically delete "unexpected" records without investigation.
 
-### 12.4. Timeline minh họa
+### 12.4. Illustrative Timeline
 
-| Mốc UTC | Việc thực hiện | Bằng chứng cần ghi |
+| UTC Milestone | Action | Evidence to Record |
 | --- | --- | --- |
-| 08:00 | B tiếp tục phục vụ, A đã sửa xong | Incident status, A trust/capacity verification |
-| 08:15 | Đồng bộ B→A, bắt đầu theo dõi lag | Snapshot/checkpoint, replication metrics |
-| 09:00 | Đối soát sơ bộ, security checks | Report theo payment IDs, IAM/KMS/audit tests |
-| 09:20 | Go quyết định, thông báo maintenance | Approval, change ID, communications |
-| 09:25 | Tạm dừng ghi B, drain request | In-flight count, barrier preparation |
-| 09:27 | Chốt watermark W, đồng bộ cuối và fence B | Commit position, fencing proof |
-| 09:29 | Promote A và chuyển traffic | Datastore leader/epoch, routing change audit |
-| 09:32 | Canary nghiệp vụ + security đạt | Transaction IDs, authorization tests, audit log |
-| 09:34 | Mở dần lưu lượng, giám sát | Error rate, latency, duplicate/missing checks |
-| 10:00 | Xác nhận ổn định và standby topology | Business acceptance, B replica configuration |
+| 08:00 | B keeps serving; A repair completed | Incident status, A trust/capacity verification |
+| 08:15 | Start B→A sync, monitor lag | Snapshots/checkpoints, replication metrics |
+| 09:00 | Preliminary reconciliation, security checks | Report by payment IDs, IAM/KMS/audit tests |
+| 09:20 | Go decision, announce maintenance | Approval, change ID, communications |
+| 09:25 | Pause writes at B, drain requests | In-flight counts, barrier preparation |
+| 09:27 | Lock watermark W, final sync, fence B | Commit position, fencing proof |
+| 09:29 | Promote A and shift traffic | Datastore leader/epoch, routing change audit |
+| 09:32 | Business + security canaries pass | Transaction IDs, authorization tests, audit logs |
+| 09:34 | Gradually ramp traffic, monitor | Error rates, latency, duplicate/missing checks |
+| 10:00 | Confirm stability and standby topology | Business acceptance, B replica configuration |
 
-Các giờ trên chỉ để minh họa. **Khoảng tạm dừng từ 09:25 đến 09:34 là 9 phút** trong kịch bản này nếu chỉ mở ghi đầy đủ lúc 09:34 và không có gián đoạn khác. Kết quả có thể đáp ứng cutover downtime budget 10 phút **nếu** nguồn đo xác nhận hành trình khách hàng và các security gates đều đạt. Điều đó **không tự chứng minh** không mất giao dịch; phải có kết quả reconciliation thực tế và việc không có giao dịch trùng.
+Times above are illustrative only. **The pause from 09:25 to 09:34 is 9 minutes** in this scenario if full writes reopen at 09:34 with no other interruption. This can satisfy a 10-minute cutover downtime budget **if** measurements confirm the customer journey and all security gates pass. That **does not automatically prove** zero lost transactions; actual reconciliation results and absence of duplicates are required.
 
-### 12.5. Phân biệt kết quả kỹ thuật và assurance claim
+### 12.5. Distinguishing Technical Outcomes from Assurance Claims
 
-**Câu chưa đủ bằng chứng:** “Failback hoàn tất vì traffic về A và dashboard xanh.”
+**Insufficiently evidenced statement:** "Failback completed because traffic is back on A and dashboards are green."
 
-**Câu có cấu trúc kiểm chứng:**
+**Verifiable structured statement:**
 
-> Trong đợt failback thử nghiệm có ID và thời điểm xác định, dịch vụ checkout đã chuyển nguồn phục vụ từ region B về A. Tại barrier W, tất cả payment ID đã xác nhận trong tập đối soát được tìm thấy ở A mà không có ledger entry trùng; canary giao dịch và kiểm tra tenant isolation, IAM, KMS, audit đạt. Thời gian tạm dừng ghi được đo từ lúc ngừng nhận giao dịch tới khi mở lại an toàn. Bài thử chưa bao gồm trường hợp payment provider đồng thời ngừng và chưa kiểm chứng split-brain dưới network partition toàn diện.
+> In the failback exercise with designated ID and timestamp, the checkout service transitioned serving authority from region B to A. At barrier W, all confirmed payment IDs in the reconciliation set were found at A with zero duplicate ledger entries; transaction canaries and tenant isolation, IAM, KMS, and auditing checks passed. Write-pause duration was measured from rejecting new transactions until safely reopening. The test excluded simultaneous payment provider outage and did not verify split-brain under full network partition.
 
-Đây là **mẫu phát biểu**, không phải kết quả của hệ thống thật. Reviewer cần có test-run ID, nguồn đo, record gốc, phạm vi và chữ ký/approval trước khi chấp nhận claim.
+This is a **sample statement**, not a result from a real system. Reviewers need test-run IDs, measurement sources, raw records, scope, and signatures/approvals before accepting claims.
 
-## 13. Mẫu runbook và tiêu chí Go/No-Go
+## 13. Runbook Template and Go/No-Go Criteria
 
-Một runbook có thể chứa bảng hành động để tránh bỏ sót bước khi đang xử lý áp lực. Ví dụ minh họa:
+A runbook can include action checklists to avoid skipping steps under pressure. Illustrative example:
 
 ```yaml
 runbook_id: DR-FAILBACK-006
@@ -501,144 +501,144 @@ post_cutover:
   - handover_and_business_signoff
 ```
 
-Các tên trường và giá trị trên chỉ là **đặc tả quy trình**, không phải cấu hình thực thi. Đặc biệt, `source_writer_fenced` phải được **kiểm chứng bằng cơ chế thật**; chỉ đánh dấu checkbox không tạo ra hàng rào dữ liệu.
+Field names and values above are **process specifications**, not executable configurations. In particular, `source_writer_fenced` must be **verified via real mechanisms**; checking a box alone creates no data fence.
 
-### Mẫu bằng chứng cho mỗi gate
+### Sample Evidence per Gate
 
-| Gate | Giải thích PASS | Evidence cụ thể |
+| Gate | PASS Explanation | Concrete Evidence |
 | --- | --- | --- |
-| Replication | A áp dụng tới watermark W, không còn unapplied change liên quan | Replication position, lag, apply-error metrics |
-| Reconciliation | Không thiếu giao dịch đã xác nhận và không vi phạm invariant | Danh sách mẫu/IDs đã bảo vệ, báo cáo đối soát |
-| Fencing | B không commit được giao dịch mới sau chuyển writer | Epoch/lease log, test ghi bị từ chối tại B |
-| Traffic | Tỷ lệ chuyển về A đạt mục tiêu; đường cũ không còn writer | LB/DNS/service mesh metrics, callback/job audit |
-| Security | Tất cả security invariants trong phạm vi đạt | IAM negative tests, secret access, audit log IDs |
-| Business | Chức năng tối thiểu an toàn dùng được | Synthetic transaction và business owner approval |
-| Operations | Có owner, rollback plan và monitoring hoạt động | Change record, alert tests, review status |
+| Replication | A applied up to watermark W with zero relevant unapplied changes | Replication positions, lag, apply-error metrics |
+| Reconciliation | Zero missing committed transactions and zero invariant violations | Sample/ID protection lists, reconciliation report |
+| Fencing | B cannot commit new transactions after writer handoff | Epoch/lease logs, write-rejection test at B |
+| Traffic | Target shift ratio to A met; old paths hold no writers | LB/DNS/service mesh metrics, callback/job audits |
+| Security | All in-scope security invariants passed | IAM negative tests, secret access, audit log IDs |
+| Business | Minimum safe functionality usable | Synthetic transactions and business owner approval |
+| Operations | Owners, rollback plans, and monitoring active | Change records, alert tests, review status |
 
-## 14. Kiểm thử failback: phải có ca thành công và ca thất bại
+## 14. Testing Failback: Include Both Happy and Failure Cases
 
-Một bài diễn tập chỉ kiểm tra “trả trang web thành công” không chứng minh failback. Cần test cả dữ liệu, đường ghi, lỗi mạng, IAM và hành vi khi kế hoạch bị dừng giữa chừng.
+An exercise checking only "webpage returns successfully" does not prove failback. Test data, write paths, network faults, IAM, and mid-plan aborts.
 
-### 14.1. Ma trận test có mục tiêu assurance
+### 14.1. Assurance-Targeted Test Matrix
 
-| Test ID | Kịch bản | Kỳ vọng | Bằng chứng |
+| Test ID | Scenario | Expectation | Evidence |
 | --- | --- | --- | --- |
-| **FB-01** | B có giao dịch mới sau failover; đồng bộ về A | Mọi commit được xác nhận đều được chuyển/đối soát theo policy | Watermark, IDs, ledger diff |
-| **FB-02** | In-flight request tại thời điểm pause | Commit/abort có thể xác minh; retry không tạo duplicate | Traces, idempotency keys, provider references |
-| **FB-03** | A tái gia nhập mạng khi B còn writer | A không tự phục hồi quyền ghi cũ | Fencing/epoch logs, negative write test |
-| **FB-04** | Reverse replication chậm hoặc lỗi | Dừng trước cutover, B tiếp tục phục vụ hoặc hành động theo runbook | Lag/error alert, decision record |
-| **FB-05** | Schema A/B không tương thích | Gate từ chối, không tự động bỏ bản ghi lỗi | Compatibility test, apply-error samples |
-| **FB-06** | IAM A còn quyền cũ đã bị thu hồi trên B | Từ chối truy cập trái phép sau chuyển | IAM diff, authz negative tests |
-| **FB-07** | Secret đã rotate khi B phục vụ | A dùng key version hợp lệ và không hồi sinh secret cũ | KMS/secret audit, decrypt/deny checks |
-| **FB-08** | DNS cache giữ client ở B sau cutover | Không phát sinh commit trái phép tại B | Routing logs, rejected-write records |
-| **FB-09** | A hỏng ngay sau khi nhận giao dịch mới | Không đảo traffic về B khi chưa xử lý những commit mới | Hold/escalation log, recovery design assessment |
-| **FB-10** | Audit collector ngừng trong cutover | Không tuyên bố PASS; có cảnh báo suy giảm và xử lý | Collector health, sample event ID, incident record |
-| **FB-11** | Data reconciliation phát hiện missing IDs | Không mở ghi tại A theo kế hoạch nếu vi phạm mục tiêu | Mismatch report, Go/No-Go |
-| **FB-12** | Khôi phục xong A và chuyển B thành standby | Topology chiều mới đúng, chỉ một writer | Replica status, ACL/leader, smoke test |
-| **FB-13** | Cross-tenant access trong chế độ dự phòng | Mọi truy cập sai tenant bị chặn | Authorization test với dữ liệu giả |
-| **FB-14** | Failback khi control plane/nhà cung cấp phụ thuộc chưa phục hồi | Không khẳng định hoàn tất nếu dependency bắt buộc chưa sẵn sàng | Dependency inventory, readiness checks |
+| **FB-01** | B generated new transactions post-failover; sync to A | All confirmed commits transferred/reconciled per policy | Watermarks, IDs, ledger diffs |
+| **FB-02** | In-flight requests at pause moment | Verifiable commit/abort; retries create no duplicates | Traces, idempotency keys, provider references |
+| **FB-03** | A rejoins network while B is still writer | A does not reclaim old write authority | Fencing/epoch logs, negative write tests |
+| **FB-04** | Reverse replication lags or errors | Halt before cutover; B keeps serving or follows runbook | Lag/error alerts, decision records |
+| **FB-05** | A/B schema incompatibility | Gate rejects; does not silently drop error records | Compatibility tests, apply-error samples |
+| **FB-06** | A's IAM still holds privileges revoked on B | Unauthorized access denied post-transition | IAM diffs, authz negative tests |
+| **FB-07** | Secrets rotated while B served | A uses valid key versions and does not resurrect old secrets | KMS/secret audits, decrypt/deny checks |
+| **FB-08** | DNS cache keeps clients hitting B post-cutover | No unauthorized commits happen at B | Routing logs, rejected-write records |
+| **FB-09** | A fails immediately after accepting new transactions | Do not flip traffic back to B before handling new commits | Hold/escalation logs, recovery design assessment |
+| **FB-10** | Audit collector stops during cutover | Do not declare PASS; alert degradation and handle | Collector health, sample event IDs, incident records |
+| **FB-11** | Data reconciliation finds missing IDs | Do not open writes at A as planned if objective violated | Mismatch report, Go/No-Go |
+| **FB-12** | A restored and B transitioned to standby | New topology direction accurate, single writer only | Replica status, ACL/leader, smoke tests |
+| **FB-13** | Cross-tenant access in standby mode | All wrong-tenant access blocked | Authorization tests with synthetic data |
+| **FB-14** | Failback while dependent control plane/provider unrecovered | Do not claim completion while mandatory dependency unready | Dependency inventory, readiness checks |
 
-Tùy mức trọng yếu của dịch vụ, có thể dùng simulation, staging tương đương production, chaos engineering có giới hạn, DR game day và production exercise được phê duyệt. Ghi **môi trường, phiên bản, tải, dữ liệu, phạm vi sự cố và giới hạn**; kết quả staging không tự động chứng minh chịu được outage toàn region với lưu lượng production.
+Depending on service criticality, use simulations, production-equivalent staging, bounded chaos engineering, DR game days, and approved production exercises. Record **environment, versions, load, data, incident scope, and limitations**; staging results do not automatically prove survival under full-region production outage traffic.
 
-### 14.2. Kiểm tra invariant thay vì chỉ so snapshot
+### 14.2. Checking Invariants Rather Than Snapshots Alone
 
-Những invariant hữu ích với hệ thống giao dịch:
+Useful invariants for transactional systems:
 
-- Mỗi business transaction được xác nhận có **một** kết quả ghi sổ có thẩm quyền.
-- Không có record của tenant A xuất hiện trong truy vấn được ủy quyền chỉ cho tenant B.
-- Những role hoặc token đã thu hồi không sống lại sau restore/cutover.
-- Không có hai writer trái phép cùng commit trong khoảng chuyển đổi.
-- Sự kiện audit quan trọng từ đầu tới cuối cutover được thu thập trong phạm vi chính sách.
-- Dữ liệu restore được giải mã bằng key được phê duyệt; key cũ không được kích hoạt trái phép.
-- Các message phải replay được xử lý idempotent và có bằng chứng khi message bị reject.
+- Each confirmed business transaction has **one** authoritative ledger outcome.
+- No record from tenant A appears in queries authorized only for tenant B.
+- Revoked roles or tokens do not revive after restore/cutover.
+- No two unauthorized writers commit concurrently during transition.
+- Critical audit events end-to-end across cutover are captured within policy scope.
+- Restored data decrypts with approved keys; old keys cannot be activated illicitly.
+- Replayed messages are handled idempotently with evidence when messages are rejected.
 
-Nếu hệ thống sử dụng mô hình multi-writer chính thức, invariant “một writer” phải được thay bằng **quy tắc consistency/conflict resolution được thiết kế** phù hợp; không áp đặt một chiến lược duy nhất cho mọi database.
+If a system formally uses a multi-writer model, replace the "single writer" invariant with properly **designed consistency/conflict resolution rules**; do not force one strategy onto every database.
 
-## 15. Chất lượng đo lường và bằng chứng security assurance
+## 15. Measurement Quality and Security Assurance Evidence
 
-Trong SECURITY_SECURITY_ASSURANCE, failback cần liên kết **yêu cầu → control → phép thử → kết quả → người phê duyệt → tồn tại cần sửa**.
+In SECURITY_SECURITY_ASSURANCE, failback must link **requirement → control → test → result → approver → open findings**.
 
-| Yêu cầu | Control/thiết kế | Phép đo/bằng chứng | Phát hiện cần xử lý |
+| Requirement | Control / Design | Measurement / Evidence | Findings Requiring Action |
 | --- | --- | --- | --- |
-| Không mất giao dịch đã xác nhận | Reverse replication + barrier + reconciliation | Commit IDs/ledger đối chiếu giữa B và A | Missing/duplicate phải dừng Go |
-| Không có split-brain | Fencing/epoch/consensus | Leader logs + thử ghi từ B bị từ chối | Dual writer là lỗi nghiêm trọng |
-| Không phục hồi quyền trái phép | IAM/secret sync + negative test | Audit của revoke và access deny tại A | Quyền stale cần chặn failback |
-| Không tắt audit trong chuyển đổi | Collector health + event kiểm thử | End-to-end event ID và ingest latency | Thiếu log quan trọng gây suy giảm assurance |
-| Đáp ứng giới hạn gián đoạn | Cutover đo theo giao dịch người dùng | User-facing outage start/end; synthetic canary | Vượt budget cần finding/communication |
-| Đúng khả năng nghiệp vụ | Business validation + owner signoff | Checkout, status, refund/reconcile test | Health 200 nhưng nghiệp vụ lỗi |
-| Chuyển topology ổn định | Standby B và replication chiều mới | Replica lag, ACL, leader position | Sai topology có thể phá lần DR sau |
-| Có thể điều tra và lặp lại | Versioned runbook, change record, logs | Timeline, config diff, test report, approval | Thiếu evidence → chưa đủ kết luận |
+| Zero loss of committed transactions | Reverse replication + barrier + reconciliation | Commit IDs/ledgers reconciled between B and A | Missing/duplicates must halt Go |
+| Zero split-brain | Fencing/epoch/consensus | Leader logs + write attempts at B rejected | Dual writers are critical failures |
+| Zero restored unauthorized privileges | IAM/secret sync + negative tests | Revocation audits and access denials at A | Stale privileges must block failback |
+| No audit gaps during transition | Collector health + test events | End-to-end event IDs and ingest latency | Missing critical logs degrade assurance |
+| Meet downtime limits | Cutover measured by user transactions | User-facing outage start/end; synthetic canaries | Exceeding budget requires finding/comms |
+| Accurate business capability | Business validation + owner sign-off | Checkout, status, refund/reconcile tests | HTTP 200 with broken business logic fails |
+| Stable topology handoff | Standby B and new-direction replication | Replica lag, ACLs, leader positions | Broken topology risks the next DR |
+| Auditable and repeatable | Versioned runbooks, change records, logs | Timelines, config diffs, test reports, approvals | Missing evidence → inconclusive |
 
-### 15.1. Metric cần theo dõi
+### 15.1. Metrics to Track
 
-| Metric | Cách đọc đúng |
+| Metric | Proper Interpretation |
 | --- | --- |
-| **Reverse replication lag** | Chênh lệch giữa commit hiện tại tại B và applied position tại A; phải theo dõi cả lỗi apply |
-| **Unapplied change count/bytes** | Khối lượng dữ liệu còn cần chuyển; bằng 0 chưa chắc data integrity đã đúng |
-| **In-flight writes tại barrier** | Số giao dịch đang thực thi chưa quyết định commit/abort |
-| **Effective cutover downtime** | Thời gian tính từ lúc người dùng không còn thể hoàn tất chức năng cốt lõi đến khi phục vụ lại an toàn |
-| **Data reconciliation mismatch** | Số/loại record thiếu, trùng, lệch trạng thái trên tập đối soát xác định |
-| **Authorization regression failures** | Truy cập trái phép được phép sau restore hoặc token đã revoke được dùng lại |
-| **Data-source freshness** | Độ tươi của log, IAM, KMS, payment/provider audit; thiếu nguồn có thể che giấu lỗi |
-| **Post-cutover transaction error rate** | Theo tenant, request type, provider và thời gian; tránh số trung bình che nhóm lỗi |
-| **New standby readiness** | B đã nhận replication chiều mới, đủ khả năng dùng cho lần failover tiếp theo |
+| **Reverse replication lag** | Gap between current commit at B and applied position at A; also monitor apply errors |
+| **Unapplied change count/bytes** | Volume remaining to transfer; hitting 0 does not guarantee data integrity |
+| **In-flight writes at barrier** | Active transactions whose commit/abort outcome is unresolved |
+| **Effective cutover downtime** | Duration from when users can no longer complete core functions until safe restoration |
+| **Data reconciliation mismatch** | Count/types of missing, duplicate, or state-mismatched records in the reconciliation set |
+| **Authorization regression failures** | Unauthorized access permitted post-restore or revoked tokens accepted |
+| **Data-source freshness** | Freshness of logs, IAM, KMS, payment/provider audits; missing sources hide defects |
+| **Post-cutover transaction error rate** | Broken down by tenant, request type, provider, and time; avoid averages hiding failures |
+| **New standby readiness** | B receives new-direction replication and is ready for the next failover |
 
-Metric phải có nguồn, thời điểm đo, đơn vị, owner, ngưỡng đã phê duyệt và cách phản ứng khi vượt ngưỡng. **Tổng request success tăng không chứng minh consistency** nếu các giao dịch sai vẫn trả HTTP 200.
+Metrics require sources, measurement times, units, owners, approved thresholds, and breach responses. **Rising total request success does not prove consistency** if corrupted transactions return HTTP 200.
 
-### 15.2. Mẫu báo cáo một lần failback
+### 15.2. Sample Failback Report Outline
 
-Một báo cáo có thể gồm:
+A report may include:
 
-1. **Phạm vi:** service, environment, source/target, incident/change ID, mục tiêu và nguyên nhân failback.
-2. **Điều kiện ban đầu:** topology, trust status, dữ liệu/giao dịch khi B phục vụ và dependency.
-3. **Kế hoạch và phê duyệt:** chiến lược, mốc thời gian, owner, Go/No-Go gates, stop/rollback conditions.
-4. **Bằng chứng thực thi:** thay đổi cấu hình, leader/epoch, watermark, replication, routing, audit trail.
-5. **Kiểm tra dữ liệu:** reconciliation IDs, transaction invariants, error list và cách xử lý.
-6. **Kiểm tra bảo mật:** IAM, KMS, policy, tenant isolation, nguồn log và những ngoại lệ còn lại.
-7. **Kết quả nghiệp vụ:** thời gian gián đoạn thực, chức năng tối thiểu, khách hàng/tenant chịu tác động.
-8. **Giới hạn:** kịch bản chưa thử, tình huống không mô phỏng được hoặc dữ liệu thiếu.
-9. **Kết luận và follow-up:** PASS/FAIL/CONDITIONAL theo tiêu chí đã duyệt, owner, deadline, quyết định risk acceptance và lịch re-test.
+1. **Scope:** service, environment, source/target, incident/change ID, objectives, and failback trigger.
+2. **Initial conditions:** topology, trust status, data/transactions during B's service, and dependencies.
+3. **Plan and approvals:** strategy, schedule, owners, Go/No-Go gates, stop/rollback conditions.
+4. **Execution evidence:** config changes, leader/epoch, watermarks, replication, routing, audit trail.
+5. **Data verification:** reconciliation IDs, transaction invariants, error lists, and resolution.
+6. **Security verification:** IAM, KMS, policies, tenant isolation, log sources, and remaining exceptions.
+7. **Business outcomes:** actual downtime, minimum functionality, impacted customers/tenants.
+8. **Limitations:** untested scenarios, unsimulated conditions, or missing data.
+9. **Conclusion and follow-up:** PASS/FAIL/CONDITIONAL per approved criteria, owners, deadlines, risk acceptance decisions, and re-test dates.
 
-### 15.3. Mức độ khẳng định phải tương xứng bằng chứng
+### 15.3. Claims Must Match Evidence
 
-| Phát biểu | Có thể chứng minh bằng gì? | Điều chưa chứng minh |
+| Statement | What Can Prove It | What Remains Unproven |
 | --- | --- | --- |
-| “A đã online” | Host health và capacity monitor | Bất kỳ dữ liệu hoặc giao dịch nào đã đồng bộ |
-| “Reverse replication bắt kịp” | Watermark/source-target positions | Không mất/trùng giao dịch ngoài phạm vi log |
-| “Canary checkout thành công” | Test giao dịch mẫu và log | Mọi tenant/loại giao dịch đều chính xác |
-| “Bị chặn double writer trong test” | Fence event, thử ghi từ node cũ | Tất cả kịch bản partition chưa được thử |
-| “Failback đạt điều kiện trong drill” | Report đầy đủ gate, dữ liệu, security, chức năng và giới hạn | Tương lai sẽ luôn đạt dưới mọi outage |
+| "A is online" | Host health and capacity monitors | Whether any data or transactions synced |
+| "Reverse replication caught up" | Watermarks/source-target positions | Zero lost/duplicate transactions outside log scope |
+| "Checkout canary succeeded" | Sample test transactions and logs | Every tenant/transaction type is accurate |
+| "Dual writers blocked in test" | Fence events, write attempts from old node | All untested network partition scenarios |
+| "Failback met criteria in drill" | Full report of gates, data, security, function, and limits | Future failbacks will always pass any outage |
 
-Một kết quả **PASS có phạm vi** đáng tin hơn khẳng định tuyệt đối không thể kiểm chứng.
+A **scoped PASS** is far more credible than an unverifiable absolute claim.
 
-## 16. Bài tập thực hành
+## 16. Practical Exercise
 
-Bạn là kỹ sư tham gia chương trình security assurance của một dịch vụ thanh toán đa tenant. Sau sự cố tại region A, team đã chạy region B trong 12 giờ; B có các payment ID mới và thay đổi IAM. A đã được phục hồi từ backup trước sự cố, nhưng đội vận hành chưa kiểm chứng reverse replication. Cả hai region cùng chia sẻ một nhà cung cấp DNS. Trong thời gian hoạt động tại B, token admin từng bị thu hồi và key mã hóa đã rotate.
+You are an engineer in the security assurance program for a multi-tenant payment service. After an incident in region A, the team ran region B for 12 hours; B accumulated new payment IDs and IAM changes. A was restored from a pre-incident backup, but operations has not tested reverse replication. Both regions share a single DNS provider. While running in B, an admin token was revoked and encryption keys were rotated.
 
-Business owner đưa ra các yêu cầu **giả định của bài tập**: không mất giao dịch đã xác nhận; planned cutover tối đa 10 phút; service sau failback phải cho phép thanh toán hợp lệ, kiểm tra trạng thái giao dịch và không truy cập được dữ liệu tenant khác.
+The business owner sets **hypothetical exercise requirements**: zero loss of committed transactions; maximum 10-minute planned cutover; post-failback service must permit valid payments, transaction status lookups, and block access to other tenants' data.
 
-Hãy thiết kế và giải thích:
+Design and explain:
 
-1. **Nguồn có thẩm quyền:** database, idempotency, outbox, IAM và KMS ở đâu đang mang trạng thái mới? Điều nào vẫn chưa xác minh?
-2. **Dependency map:** xác định hard/soft dependency và ít nhất ba rủi ro lỗi chung hoặc trạng thái bị bỏ sót.
-3. **Chiến lược failback:** planned pause, near-zero hay rebuild; lý do chọn theo BIA và năng lực kỹ thuật.
-4. **Watermark và fencing:** biểu diễn thứ tự bước để B ngừng nhận ghi, A bắt kịp, chuyển leader và thay routing.
-5. **RPO/integrity:** đề xuất phép đối soát payment IDs, idempotency keys và provider references; giải thích vì sao row count không đủ.
-6. **Security gates:** cách bảo đảm revoke token ở B được giữ trên A, key mới giải mã hợp lệ, logging còn đầy đủ, tenant isolation đúng.
-7. **Test âm tính:** chứng minh B không thể commit sau fencing; test A bị network partition và A nhận callback trùng.
-8. **Rollback plan:** phân biệt nếu lỗi xảy ra trước A nhận ghi với sau khi A đã tạo commit mới.
-9. **Evidence/assurance:** nêu artifact, người phê duyệt, stop conditions, metric và giới hạn kết luận; mô tả trường hợp nào phải ghi FAIL dù RTO/cutover time trông đạt.
+1. **Authoritative sources:** where do databases, idempotency, outbox, IAM, and KMS hold the latest state? What remains unverified?
+2. **Dependency map:** identify hard/soft dependencies and at least three common-mode failure risks or overlooked states.
+3. **Failback strategy:** planned pause, near-zero, or rebuild; justify based on BIA and technical capability.
+4. **Watermarks and fencing:** illustrate step sequencing so B stops accepting writes, A catches up, leadership transfers, and routing updates.
+5. **RPO/integrity:** propose reconciliation checks for payment IDs, idempotency keys, and provider references; explain why row counts fall short.
+6. **Security gates:** how to ensure token revocations at B persist on A, new keys decrypt validly, logging stays intact, and tenant isolation holds.
+7. **Negative tests:** prove B cannot commit after fencing; test A experiencing network partition and A receiving duplicate callbacks.
+8. **Rollback plan:** distinguish failures before A accepts writes from failures after A creates new commits.
+9. **Evidence/assurance:** list artifacts, approvers, stop conditions, metrics, and conclusion limits; state when FAIL must be recorded even if RTO/cutover duration looks met.
 
-### Gợi ý đáp án khung
+### Reference Answer Outline
 
-- Xem **B là active source** tới khi cutover được chấp thuận và commit cuối ở B đã có mốc xác minh.
-- Cần reverse sync B→A cho các dữ liệu có thay đổi; dùng cơ chế nhất quán native với datastore và test tính tương thích trước chuyển.
-- Sau khi dừng ghi B, cần **drain → barrier → catch-up → reconcile → fence B → promote A → switch routing → business/security verify**.
-- Nếu phát hiện missing committed payment hoặc A cho phép token đã revoke, **không tuyên bố đạt** dù canary HTTP thành công.
-- Sau khi A tạo commit mới, rollback về B phải xét đồng bộ dữ liệu mới; đảo DNS không còn là thao tác đủ an toàn.
+- Treat **B as the active source** until cutover is approved and B's final commit has a verified milestone.
+- Reverse sync B→A for modified data using datastore-native consistency mechanics and test compatibility beforehand.
+- After pausing writes at B: **drain → barrier → catch-up → reconcile → fence B → promote A → switch routing → business/security verify**.
+- If missing committed payments are found or A accepts a revoked token, **do not declare PASS** even if HTTP canaries succeed.
+- Once A creates new commits, rolling back to B must account for syncing new data; flipping DNS alone is no longer safe.
 
-Tiêu chí đạt bài: người review có thể theo bản thiết kế từ **rủi ro và business objective → dữ liệu cần bảo vệ → control → thứ tự thao tác → kiểm thử → evidence → kết luận có giới hạn**, và biết chính xác khi nào cần hoãn failback.
+Exercise pass criteria: reviewers can trace the design from **risk and business objectives → data to protect → controls → operation sequence → testing → evidence → scoped conclusion**, and know precisely when to hold failback.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**Failback là một sự kiện chuyển giao quyền phục vụ và nguồn dữ liệu có thẩm quyền**, với rủi ro lớn ở dữ liệu thay đổi sau failover. Để thực hiện an toàn, phải nhận diện source of truth, đồng bộ ngược và đối soát, tránh split-brain bằng fencing/leader control, bảo vệ IAM/KMS/audit, kiểm tra giao dịch thực và có kế hoạch dừng/khôi phục khi sai lệch. Trong module **SECURITY_SECURITY_ASSURANCE**, chất lượng failback được chứng minh bởi **test, log, commit watermark, reconciliation, security gates, quyết định có trách nhiệm và giới hạn của bằng chứng**, giúp tổ chức cải tiến disaster recovery liên tục.
+**Failback is a transfer of serving authority and authoritative data ownership**, carrying major risk around data modified post-failover. To execute safely, identify the source of truth, reverse-sync and reconcile, prevent split-brain via fencing/leader controls, protect IAM/KMS/auditing, verify real transactions, and prepare stop/recovery plans for discrepancies. Within **SECURITY_SECURITY_ASSURANCE**, failback quality is proven through **tests, logs, commit watermarks, reconciliation, security gates, accountable decisions, and documented evidence limits**, driving continuous disaster recovery improvement.

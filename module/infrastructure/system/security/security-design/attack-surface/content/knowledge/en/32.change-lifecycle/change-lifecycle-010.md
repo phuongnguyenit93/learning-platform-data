@@ -1,488 +1,487 @@
-# Thu hồi credential trong vòng đời thay đổi
+# Revoking credentials in the change lifecycle
 
-> Chương: Change và lifecycle  
-> Đề bài: Revoke credential
+> Chapter: Change and lifecycle  
+> Topic: Revoke credential
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích credential là gì, phân biệt thu hồi, xoay vòng, hết hạn và vô hiệu hóa danh tính.
-- Nhận diện các sự kiện thay đổi cần kích hoạt thu hồi credential.
-- Xác định đầy đủ credential, principal, phiên đăng nhập, token và phụ thuộc liên quan.
-- Lập kế hoạch thu hồi an toàn, bao gồm phát hành credential thay thế, chuyển đổi workload và vô hiệu hóa credential cũ.
-- Xử lý khẩn cấp khi credential bị lộ hoặc có dấu hiệu bị lạm dụng.
-- Kiểm chứng hiệu lực thu hồi trên hệ thống phát hành, cache, session, replica và workload đang chạy.
-- Lưu bằng chứng, cập nhật inventory và đóng thay đổi theo quy trình quản lý vòng đời.
+- Explain what a credential is, and distinguish revocation, rotation, expiration, and identity disablement.
+- Identify change events that must trigger credential revocation.
+- Identify all related credentials, principals, login sessions, tokens, and dependencies.
+- Plan safe revocation, including issuing replacement credentials, migrating workloads, and disabling old credentials.
+- Respond urgently when credentials are exposed or show signs of abuse.
+- Verify revocation effectiveness across issuing systems, caches, sessions, replicas, and running workloads.
+- Retain evidence, update inventory, and close changes following lifecycle procedures.
 
-## 1. Credential và thu hồi credential
+## 1. Credentials and credential revocation
 
-Credential là thông tin hoặc vật chứng được dùng để xác thực một principal, hoặc để chứng minh quyền truy cập trong một hệ thống. Credential có thể là mật khẩu, API key, access token, refresh token, SSH key, private key, client certificate, database password, cloud access key, signing key hoặc bí mật dùng giữa các workload.
+A credential is information or an artifact used to authenticate a principal or prove access rights in a system. Credentials may be passwords, API keys, access tokens, refresh tokens, SSH keys, private keys, client certificates, database passwords, cloud access keys, signing keys, or secrets used between workloads.
 
-Thu hồi credential (credential revocation) là hành động làm cho credential không còn được chấp nhận để xác thực hoặc cấp quyền. Khi thu hồi thành công, các request mới sử dụng credential đó phải bị từ chối theo cơ chế của hệ thống. Với credential đã tạo ra session hoặc token khác, cần xem xét thu hồi cả các vật chứng dẫn xuất và phiên đang hoạt động.
+Credential revocation is the action of rendering a credential no longer accepted for authentication or authorization. Once revocation succeeds, new requests using that credential must be rejected by the system's mechanisms. For credentials that have spawned other sessions or tokens, revoking derived artifacts and active sessions must also be evaluated.
 
-Thu hồi là một phần của vòng đời thay đổi vì credential có thể trở nên không còn phù hợp khi:
+Revocation is part of the change lifecycle because credentials can become invalid or unnecessary when:
 
-- Nhân sự rời tổ chức hoặc thay đổi vai trò.
-- Nhà cung cấp, đối tác hoặc tài khoản dịch vụ chấm dứt quan hệ.
-- Ứng dụng, service, máy chủ hoặc môi trường được ngừng hoạt động.
-- Credential bị lộ, bị sao chép hoặc có dấu hiệu bị sử dụng trái phép.
-- Quyền truy cập, phạm vi hoặc ranh giới tin cậy thay đổi.
-- Một credential được thay thế trong đợt xoay vòng định kỳ.
-- Hợp đồng, chứng thư, khóa ký hoặc quyền truy cập tạm thời hết hiệu lực.
+- Personnel leave the organization or change roles.
+- A vendor, partner, or service account relationship ends.
+- An application, service, server, or environment is retired.
+- A credential is exposed, copied, or shows signs of unauthorized use.
+- Access permissions, scope, or trust boundaries change.
+- A credential is replaced during scheduled rotation.
+- A contract, certificate, signing key, or temporary access expires.
 
-Credential tồn tại lâu hơn nhu cầu sử dụng sẽ tạo ra một đường truy cập không cần thiết. Thu hồi đúng lúc giúp giảm bề mặt tấn công, hạn chế khả năng mạo danh và ngăn quyền cũ tiếp tục được sử dụng sau thay đổi.
+Credentials that outlive their required use create an unnecessary access path. Timely revocation reduces the attack surface, limits impersonation, and prevents old permissions from continuing to be used after a change.
 
-## 2. Phân biệt thu hồi, xoay vòng, hết hạn và vô hiệu hóa
+## 2. Distinguishing revocation, rotation, expiration, and disablement
 
-Các thao tác này liên quan nhưng có ý nghĩa khác nhau.
+These operations are related but carry distinct meanings.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Revoke (thu hồi) | Làm credential hiện tại không còn được chấp nhận | Thu hồi API key bị lộ |
-| Rotate (xoay vòng) | Thay credential bằng một credential mới, sau đó loại bỏ credential cũ | Cấp secret mới cho database service |
-| Expire (hết hạn) | Credential tự mất hiệu lực sau thời điểm hoặc thời lượng xác định | Access token sống 15 phút |
-| Disable identity (vô hiệu hóa danh tính) | Ngăn principal đăng nhập hoặc sử dụng quyền theo chính sách hệ thống | Disable tài khoản nhân viên |
-| Terminate session (kết thúc phiên) | Hủy phiên đã xác thực đang tồn tại | Revoke session cookie |
-| Remove authorization (gỡ quyền) | Loại bỏ quyền được cấp cho principal | Gỡ role binding khỏi service account |
+| Revoke | Make the current credential no longer accepted | Revoke an exposed API key |
+| Rotate | Replace a credential with a new one, then remove the old credential | Issue a new secret for a database service |
+| Expire | Credential automatically loses validity after a defined time or duration | Access token lives for 15 minutes |
+| Disable identity | Prevent a principal from logging in or using permissions per system policy | Disable an employee account |
+| Terminate session | Cancel an existing authenticated session | Revoke a session cookie |
+| Remove authorization | Remove permissions granted to a principal | Remove role binding from a service account |
 
-Vô hiệu hóa tài khoản không phải lúc nào cũng thu hồi được API token đã phát hành trước đó. Xóa một API key khỏi secret manager cũng không làm key mất hiệu lực nếu hệ thống đích vẫn chấp nhận nó. Thay mật khẩu cũng không đảm bảo các phiên đăng nhập hiện tại đã bị kết thúc.
+Disabling an account does not always revoke previously issued API tokens. Deleting an API key from a secret manager does not invalidate the key if the target system still accepts it. Changing a password does not guarantee existing login sessions have been terminated.
 
-Vì vậy, kế hoạch thu hồi phải xác định đúng cơ chế ở từng hệ thống: credential issuer, identity provider, resource server, session store, gateway, cache và workload sử dụng credential.
+Therefore, a revocation plan must identify the exact mechanism in each system: credential issuer, identity provider, resource server, session store, gateway, cache, and workloads consuming the credential.
 
-## 3. Các loại credential và cơ chế thu hồi
+## 3. Credential types and revocation mechanisms
 
-| Loại credential | Cơ chế thu hồi thường dùng | Điểm cần kiểm tra |
+| Credential type | Common revocation mechanism | Points to check |
 |---|---|---|
-| Mật khẩu người dùng | Đặt lại mật khẩu, khóa tài khoản hoặc vô hiệu hóa đăng nhập | Session, token và phương thức đăng nhập dự phòng |
-| API key | Disable/delete key tại hệ thống phát hành | Replica, cache, ứng dụng và log sử dụng key |
-| OAuth access token | Token introspection, denylist hoặc thời hạn ngắn | Resource server có kiểm tra trạng thái hay không |
-| OAuth refresh token | Revoke token/family và chấm dứt grant | Access token đã phát hành từ refresh token |
-| Session cookie | Xóa session phía server, rotate session ID hoặc revoke session family | Nhiều thiết bị, session store và cache |
-| SSH public key | Gỡ key khỏi authorized_keys hoặc hệ thống quản lý tập trung | Bastion, automation, authorized_keys phân tán |
-| TLS/client certificate | Thu hồi certificate qua CA, CRL hoặc OCSP; loại bỏ trust | Cache OCSP, trust store và thời gian cập nhật |
-| Cloud access key | Disable/delete access key tại IAM | Session tạm thời đã assume role và workload cache |
-| Database credential | Đổi password, revoke login hoặc role | Connection pool và kết nối đang mở |
-| Signing/encryption key | Ngừng tin cậy, rotate key, cập nhật verifier hoặc key policy | Artifact đã ký, dữ liệu cũ và quy trình chuyển đổi |
-| Service account token | Revoke/rotate token hoặc thay identity binding | Pod, job, workload và token đã phát hành |
-| Personal access token | Revoke token tại hệ thống quản lý | Automation, Git remote, CI/CD và integration |
+| User password | Reset password, lock account, or disable login | Sessions, tokens, and fallback login methods |
+| API key | Disable/delete key at issuing system | Replicas, caches, applications, and key usage logs |
+| OAuth access token | Token introspection, denylist, or short lifetime | Whether resource servers check token state |
+| OAuth refresh token | Revoke token/family and terminate grant | Access tokens already issued from the refresh token |
+| Session cookie | Delete server-side session, rotate session ID, or revoke session family | Multiple devices, session stores, and caches |
+| SSH public key | Remove key from authorized_keys or centralized management | Bastions, automation, distributed authorized_keys |
+| TLS/client certificate | Revoke certificate via CA, CRL, or OCSP; remove trust | OCSP cache, trust stores, and update intervals |
+| Cloud access key | Disable/delete access key in IAM | Temporary sessions already assumed and workload caches |
+| Database credential | Change password, revoke login or role | Connection pools and open connections |
+| Signing/encryption key | Stop trusting, rotate key, update verifiers or key policies | Signed artifacts, legacy data, and transition workflow |
+| Service account token | Revoke/rotate token or change identity binding | Pods, jobs, workloads, and issued tokens |
+| Personal access token | Revoke token in management system | Automation, Git remotes, CI/CD, and integrations |
 
-Không phải mọi nền tảng đều hỗ trợ thu hồi tức thời. Một số access token là JWT tự chứa và được resource server xác minh ngoại tuyến; chúng có thể tiếp tục hợp lệ đến khi hết hạn nếu không có introspection hoặc denylist. Một số cloud session tạm thời vẫn tồn tại đến thời điểm hết hạn dù access key gốc đã bị disable. Cần hiểu giới hạn của từng cơ chế trước khi tuyên bố thu hồi hoàn tất.
+Not all platforms support instant revocation. Some access tokens are self-contained JWTs verified offline by resource servers; they may remain valid until expiration without introspection or a denylist. Some temporary cloud sessions persist until expiry even after the root access key is disabled. Understand each mechanism's limits before declaring revocation complete.
 
-## 4. Sự kiện thay đổi kích hoạt thu hồi
+## 4. Change events that trigger revocation
 
-Thu hồi credential cần được gắn vào quy trình quản lý thay đổi, nhân sự, tài sản và ứng phó sự cố.
+Credential revocation must be tied to change, HR, asset, and incident response processes.
 
-### Thay đổi nhân sự và đối tác
+### Personnel and partner changes
 
-- Nhân viên nghỉ việc, chuyển nhóm hoặc thay đổi phạm vi nhiệm vụ.
-- Tài khoản nhà thầu hoặc đối tác kết thúc hợp đồng.
-- Quyền truy cập tạm thời hết thời hạn.
-- Tài khoản dùng chung được thay bằng danh tính cá nhân hoặc workload identity.
-- Có dấu hiệu credential bị chia sẻ ngoài phạm vi được phép.
+- Employees depart, switch teams, or change job scope.
+- Contractor or partner accounts reach contract end.
+- Temporary access expires.
+- Shared accounts are replaced by individual or workload identities.
+- Indicators show credentials shared outside permitted scope.
 
-Khi nhân sự rời tổ chức, xác định cả tài khoản chính, tài khoản quản trị, SSH key, token cá nhân, session, thiết bị tin cậy và credential được lưu trong công cụ phát triển.
+When personnel depart, identify primary accounts, admin accounts, SSH keys, personal tokens, sessions, trusted devices, and credentials stored in developer tools.
 
-### Thay đổi hệ thống và dịch vụ
+### System and service changes
 
-- Service hoặc ứng dụng được retire.
-- Workload chuyển sang identity provider hoặc secret manager mới.
-- Database, API hoặc endpoint thay đổi cơ chế xác thực.
-- Môi trường dev/test được tách khỏi production.
-- Quyền truy cập hoặc ranh giới tin cậy bị thu hẹp.
-- Pipeline, runner, host hoặc thiết bị được thay thế.
-- Nhà cung cấp thay đổi hoặc chấm dứt tích hợp.
+- A service or application is retired.
+- Workloads move to a new identity provider or secret manager.
+- Databases, APIs, or endpoints change authentication mechanisms.
+- Dev/test environments are separated from production.
+- Access permissions or trust boundaries are narrowed.
+- Pipelines, runners, hosts, or devices are replaced.
+- Vendors change or terminate integrations.
 
-### Sự kiện bảo mật
+### Security events
 
-- Secret xuất hiện trong repository, image, log, ticket hoặc build artifact.
-- Có đăng nhập bất thường, truy cập từ vị trí hoặc thiết bị không mong đợi.
-- Endpoint hoặc máy chủ lưu credential bị xâm nhập.
-- Credential bị gửi nhầm cho người nhận không được phép.
-- Phát hiện malware hoặc hành vi trích xuất secret.
-- Có chỉ báo khai thác liên quan đến hệ thống phát hành token.
+- Secrets appear in repositories, images, logs, tickets, or build artifacts.
+- Anomalous logins or access from unexpected locations or devices occur.
+- Endpoints or servers storing credentials are compromised.
+- Credentials are mistakenly sent to unauthorized recipients.
+- Malware or secret-exfiltration behavior is detected.
+- Indicators of exploitation target the token-issuing system.
 
-Trong tình huống nghi bị lộ, không chờ đến lịch xoay vòng thông thường. Thực hiện quy trình ứng phó sự cố và thu hồi theo mức độ khẩn cấp.
+In suspected exposure situations, do not wait for the normal rotation schedule. Execute the incident response workflow and revoke according to urgency.
 
-## 5. Inventory credential và quan hệ phụ thuộc
+## 5. Credential inventory and dependency relationships
 
-Không thể thu hồi an toàn nếu không biết credential nào đang tồn tại, ai sở hữu và thành phần nào sử dụng nó. Tổ chức nên duy trì inventory metadata của credential mà không lưu giá trị secret dạng rõ.
+Safe revocation is impossible without knowing which credentials exist, who owns them, and which components consume them. Organizations should maintain credential metadata inventory without storing plaintext secret values.
 
-Thông tin tối thiểu:
+Minimum fields:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Credential ID | Định danh nội bộ hoặc ID do issuer cấp |
-| Credential type | API key, certificate, token, SSH key, password... |
-| Principal | User, service account, workload identity hoặc client |
-| Issuer | Hệ thống tạo và quản lý credential |
-| Consumer | Ứng dụng, job, host, pipeline hoặc integration sử dụng |
-| Scope/permissions | Quyền và tài nguyên credential có thể truy cập |
+| Credential ID | Internal identifier or issuer-assigned ID |
+| Credential type | API key, certificate, token, SSH key, password, etc. |
+| Principal | User, service account, workload identity, or client |
+| Issuer | System creating and managing the credential |
+| Consumer | Application, job, host, pipeline, or integration using it |
+| Scope/permissions | Permissions and resources the credential can access |
 | Environment | Dev, test, staging, production |
-| Owner | Nhóm chịu trách nhiệm |
-| Created/last used | Thời điểm tạo và lần sử dụng gần nhất |
-| Expiration | Thời điểm hết hạn hoặc thời lượng hiệu lực |
+| Owner | Accountable team |
+| Created/last used | Creation timestamp and most recent usage |
+| Expiration | Expiration timestamp or validity duration |
 | Dependencies | Secret store, cache, connection pool, replica, session |
-| Revocation method | API hoặc quy trình dùng để thu hồi |
-| Rotation/review date | Lịch xoay vòng và rà soát |
+| Revocation method | API or procedure used to revoke |
+| Rotation/review date | Rotation and review schedule |
 | Status | Active, staged, revoked, expired, exception |
 
-Inventory cần giữ metadata như fingerprint certificate hoặc key ID, không lưu private key, password hay token thực tế. Log và ticket chỉ nên chứa ID hoặc phần nhận diện đã che, không ghi giá trị credential.
+Inventories should keep metadata such as certificate fingerprints or key IDs, never actual private keys, passwords, or tokens. Logs and tickets should contain only IDs or masked identifiers, never credential values.
 
-Đối với credential dùng chung, xác định từng consumer trước khi thay đổi. Nếu một key được dùng bởi nhiều service, việc thu hồi đột ngột có thể gây gián đoạn diện rộng. Đây cũng là dấu hiệu cần tách credential theo workload trong lần thay đổi tiếp theo.
+For shared credentials, identify each consumer before making changes. If a key is used by multiple services, abrupt revocation can cause wide outages. This is also a signal to separate credentials per workload in the next change.
 
-## 6. Quy trình thu hồi có kiểm soát
+## 6. Controlled revocation workflow
 
-Với thay đổi thông thường, áp dụng quy trình có kế hoạch để giảm nguy cơ ngắt dịch vụ.
+For routine changes, apply a planned workflow to minimize service disruption risk.
 
-### Bước 1: Xác định lý do và phạm vi
+### Step 1: Identify rationale and scope
 
-Ghi rõ sự kiện kích hoạt, credential cần thu hồi, principal, consumer, môi trường, quyền, tài nguyên và owner. Xác định đây là thay đổi định kỳ, thay đổi kiến trúc, offboarding hay sự cố bảo mật.
+Document the triggering event, credential to revoke, principal, consumers, environment, permissions, resources, and owner. Determine whether this is a scheduled change, architectural change, offboarding, or security incident.
 
-### Bước 2: Xác minh quyền sở hữu và dependency
+### Step 2: Verify ownership and dependencies
 
-Đối chiếu inventory, secret manager, cấu hình ứng dụng, pipeline, audit log và xác nhận từ owner. Tìm mọi nơi credential được sử dụng, kể cả job định kỳ, failover, backup và môi trường DR.
+Cross-check inventory, secret managers, application configs, pipelines, audit logs, and owner confirmations. Find every place the credential is used, including periodic jobs, failover, backups, and DR environments.
 
-Không tìm kiếm bằng cách in toàn bộ secret ra terminal hoặc log. Dùng secret ID, key ID, fingerprint, tên biến cấu hình và metadata.
+Do not search by printing full secrets to terminals or logs. Use secret IDs, key IDs, fingerprints, config variable names, and metadata.
 
-### Bước 3: Đánh giá tác động
+### Step 3: Assess impact
 
-Xác định request, job, tích hợp hoặc người dùng có thể bị ảnh hưởng. Đánh giá khả năng phát hành credential mới, thời gian propagation, thời gian tồn tại session và khả năng rollback.
+Identify requests, jobs, integrations, or users potentially affected. Assess ability to issue new credentials, propagation times, session lifetimes, and rollback capability.
 
-### Bước 4: Chuẩn bị credential thay thế nếu cần
+### Step 4: Prepare replacement credentials if needed
 
-Tạo credential mới với quyền tối thiểu, thời hạn phù hợp và owner rõ ràng. Lưu vào secret manager hoặc cơ chế cấp phát được phê duyệt. Không gửi secret qua chat, email không mã hóa hoặc ticket.
+Create a new credential with least privilege, appropriate lifetime, and clear owner. Store it in an approved secret manager or provisioning mechanism. Never send secrets via chat, unencrypted email, or tickets.
 
-### Bước 5: Chuyển consumer sang credential mới
+### Step 5: Migrate consumers to the new credential
 
-Cập nhật ứng dụng, workload, pipeline, connection pool và integration. Với hệ thống có nhiều replica, triển khai theo từng nhóm hoặc rolling update. Xác minh consumer mới xác thực thành công bằng credential mới.
+Update applications, workloads, pipelines, connection pools, and integrations. For multi-replica systems, deploy in batches or rolling updates. Verify consumers authenticate successfully using the new credential.
 
-### Bước 6: Thu hồi credential cũ
+### Step 6: Revoke the old credential
 
-Disable hoặc revoke tại issuer; xóa khỏi nơi cấp phát và cấu hình sử dụng; revoke session hoặc token dẫn xuất khi cần. Nếu có cơ chế denylist hoặc token introspection, cập nhật theo quy trình.
+Disable or revoke at the issuer; remove from distribution points and active configs; revoke derived sessions or tokens as needed. If a denylist or token introspection mechanism exists, update it per procedure.
 
-### Bước 7: Kiểm chứng
+### Step 7: Verify
 
-Thử xác thực bằng credential cũ trong môi trường và cách thức kiểm tra được phê duyệt. Kết quả cần cho thấy credential cũ bị từ chối. Xác minh credential mới hoạt động và workload không còn sử dụng credential cũ.
+Attempt authentication with the old credential within an approved test scope and method. Results must show the old credential is rejected. Verify the new credential works and workloads no longer use the old credential.
 
-### Bước 8: Theo dõi và đóng thay đổi
+### Step 8: Monitor and close the change
 
-Theo dõi lỗi xác thực, retry, job thất bại, cảnh báo và audit log. Cập nhật inventory, ticket, sơ đồ phụ thuộc và trạng thái credential. Đóng thay đổi khi bằng chứng đầy đủ.
+Monitor authentication errors, retries, failed jobs, alerts, and audit logs. Update inventory, tickets, dependency diagrams, and credential status. Close the change when evidence is complete.
 
-## 7. Thu hồi khẩn cấp khi credential bị lộ
+## 7. Emergency revocation when credentials are exposed
 
-Khi có bằng chứng credential bị lộ hoặc đang bị lạm dụng, ưu tiên ngăn truy cập trái phép. Không trì hoãn thu hồi chỉ để giữ quy trình chuyển đổi thông thường.
+When evidence shows a credential is exposed or actively abused, prioritize blocking unauthorized access. Do not delay revocation merely to preserve routine transition workflows.
 
-Quy trình phản ứng:
+Response workflow:
 
-1. Ghi nhận sự kiện, credential ID, principal, issuer và hệ thống liên quan.
-2. Đánh giá quyền và tài nguyên credential có thể truy cập.
-3. Thu hồi hoặc disable credential tại issuer bằng quyền ứng phó đã chuẩn bị.
-4. Revoke session, refresh token, certificate hoặc token dẫn xuất theo khả năng nền tảng.
-5. Chặn hoặc giới hạn đường truy cập bổ sung nếu cần, ví dụ disable principal hoặc cô lập workload.
-6. Xoay vòng các secret khác có thể đã bị lộ cùng nguồn.
-7. Kiểm tra audit log để xác định lần sử dụng bất thường và phạm vi ảnh hưởng.
-8. Cấp credential mới sau khi đã xác minh consumer và môi trường sạch.
-9. Theo dõi việc sử dụng credential cũ và xác nhận các request bị từ chối.
-10. Lưu bằng chứng, nguyên nhân gốc và hành động phòng ngừa tái diễn.
+1. Record the event, credential ID, principal, issuer, and related systems.
+2. Assess permissions and resources the credential can access.
+3. Revoke or disable the credential at the issuer using prepared response permissions.
+4. Revoke derived sessions, refresh tokens, certificates, or tokens per platform capabilities.
+5. Block or restrict additional access paths if needed, such as disabling the principal or isolating workloads.
+6. Rotate other secrets that may have been exposed from the same source.
+7. Inspect audit logs to identify anomalous usage and impact scope.
+8. Issue new credentials after verifying consumers and a clean environment.
+9. Monitor usage of the old credential and confirm requests are rejected.
+10. Retain evidence, root cause, and recurrence-prevention actions.
 
-Nếu một credential có quyền rất rộng, xem xét tạm thời disable principal hoặc thu hẹp quyền trước khi hoàn tất điều tra. Quyết định cần dựa trên tác động của việc ngắt truy cập và mức độ nguy hiểm của việc credential tiếp tục hoạt động.
+If a credential holds very broad permissions, consider temporarily disabling the principal or narrowing permissions before finishing the investigation. Decisions must weigh service disruption impact against the danger of the credential remaining active.
 
-Không xóa log hoặc dấu vết của credential bị lộ. Bảo toàn bằng chứng theo quy trình incident response. Không ghi lại secret thực tế vào báo cáo sự cố.
+Do not delete logs or traces of an exposed credential. Preserve evidence per incident response procedures. Never record actual secret values in incident reports.
 
-## 8. Thu hồi token, session và credential dẫn xuất
+## 8. Revoking tokens, sessions, and derived credentials
 
-Một credential gốc có thể cấp ra nhiều vật chứng khác. Thu hồi credential gốc chưa chắc đã làm tất cả vật chứng đó mất hiệu lực.
+A root credential may issue many other artifacts. Revoking the root credential does not necessarily invalidate all those artifacts.
 
-### OAuth access token và refresh token
+### OAuth access tokens and refresh tokens
 
-- Revoke refresh token hoặc token family để ngăn cấp access token mới.
-- Kiểm tra resource server có introspection hoặc denylist không.
-- Với JWT tự xác thực, xem xét thời gian hết hạn, key rotation và cơ chế thu hồi bổ sung.
-- Nếu token có scope rộng hoặc nghi bị lạm dụng, có thể cần revoke grant hoặc session liên quan.
-- Xác minh ứng dụng không tiếp tục dùng token đã cache.
+- Revoke refresh tokens or token families to prevent issuing new access tokens.
+- Check whether resource servers support introspection or denylists.
+- For self-validating JWTs, consider expiration time, key rotation, and additional revocation controls.
+- If tokens have broad scope or suspected abuse, revoking the related grant or session may be necessary.
+- Verify applications do not keep using cached tokens.
 
-Access token ngắn hạn giảm khoảng thời gian token bị lộ có thể được sử dụng. Tuy nhiên, refresh token có thể duy trì quyền truy cập lâu hơn nếu không được bảo vệ và thu hồi đúng cách.
+Short-lived access tokens reduce the window in which an exposed token can be used. However, refresh tokens can preserve access much longer unless properly protected and revoked.
 
-### Session cookie
+### Session cookies
 
-Xóa session phía server, revoke toàn bộ session của principal hoặc tăng session version để buộc phiên cũ không còn hợp lệ. Xóa cookie ở trình duyệt không đủ nếu server vẫn chấp nhận session ID cũ.
+Delete server-side sessions, revoke all sessions for the principal, or increment session version to invalidate old sessions. Clearing browser cookies is insufficient if the server still accepts the old session ID.
 
 ### Cloud temporary credentials
 
-Disable access key dài hạn không nhất thiết hủy các session tạm thời đã được cấp. Kiểm tra thời hạn session, trust policy, session revocation hoặc deny policy theo khả năng của nền tảng. Với vai trò có quyền cao, ưu tiên cơ chế ngăn session cũ tiếp tục truy cập và kiểm tra audit log.
+Disabling long-lived access keys does not necessarily cancel already-issued temporary sessions. Check session lifetime, trust policies, session revocation, or deny policies per platform capabilities. For high-privilege roles, prefer mechanisms that stop old sessions from continuing access and inspect audit logs.
 
-### SSH key và certificate
+### SSH keys and certificates
 
-Gỡ public key khỏi tất cả điểm xác thực, bao gồm bastion, authorized_keys, automation và hệ thống quản lý tập trung. Với certificate, cập nhật trạng thái thu hồi tại CA và kiểm tra verifier có sử dụng CRL/OCSP hoặc cơ chế trust cập nhật kịp thời không.
+Remove public keys from all authentication points, including bastions, authorized_keys, automation, and centralized management systems. For certificates, update revocation status at the CA and verify verifiers check CRL/OCSP or timely trust updates.
 
-## 9. Thu hồi API key và secret của workload
+## 9. Revoking API keys and workload secrets
 
-API key thường được lưu trong secret manager và phân phối tới nhiều consumer. Thu hồi cần phối hợp giữa issuer và các consumer.
+API keys are often stored in secret managers and distributed to multiple consumers. Revocation requires coordination between the issuer and consumers.
 
-Quy trình gợi ý:
+Recommended workflow:
 
-- Xác định key ID, principal, scope và endpoint chấp nhận key.
-- Liệt kê consumer theo inventory, cấu hình và log.
-- Tạo key mới với scope tối thiểu nếu dịch vụ cần tiếp tục hoạt động.
-- Cập nhật secret version trong secret manager.
-- Triển khai consumer để đọc secret mới; xác nhận mọi replica đã cập nhật.
-- Disable key cũ tại API provider.
-- Xác minh request dùng key cũ bị từ chối.
-- Xóa bản sao cũ khỏi cấu hình, pipeline variable, file và cache có thể kiểm soát.
-- Theo dõi request lỗi và log xác thực sau thay đổi.
+- Identify key ID, principal, scope, and endpoints accepting the key.
+- List consumers via inventory, configs, and logs.
+- Create a new key with minimal scope if the service must remain operational.
+- Update the secret version in the secret manager.
+- Deploy consumers to read the new secret; confirm all replicas updated.
+- Disable the old key at the API provider.
+- Verify requests using the old key are rejected.
+- Remove old copies from controllable configs, pipeline variables, files, and caches.
+- Monitor failed requests and authentication logs post-change.
 
-Với hệ thống hỗ trợ hai key đồng thời, có thể dùng giai đoạn overlap ngắn để chuyển đổi. Thời gian overlap phải có giới hạn và được ghi lại. Khi hoàn tất, disable key cũ ngay; không giữ hai key hoạt động vô thời hạn vì điều đó làm tăng số credential có thể bị lạm dụng.
+For systems supporting two active keys simultaneously, a short overlap window can support migration. Overlap duration must be bounded and documented. Once complete, disable the old key immediately; never leave two keys active indefinitely, as that increases the number of abusable credentials.
 
-## 10. Thu hồi database credential và kết nối đang mở
+## 10. Revoking database credentials and open connections
 
-Thay password database không luôn kết thúc các kết nối đã xác thực. Connection pool có thể giữ session đang mở và tiếp tục thực hiện truy vấn bằng quyền đã cấp.
+Changing a database password does not always terminate already-authenticated connections. Connection pools may hold open sessions and continue running queries with granted permissions.
 
-Khi thu hồi:
+When revoking:
 
-1. Xác định database role, principal, client và connection pool sử dụng credential.
-2. Tạo credential hoặc role mới nếu cần duy trì hoạt động.
-3. Cập nhật secret manager và triển khai consumer.
-4. Revoke login hoặc đổi credential cũ.
-5. Kết thúc session hiện hữu theo chính sách và quyền quản trị phù hợp.
-6. Xác minh connection pool tái kết nối bằng credential mới.
-7. Kiểm tra log để bảo đảm credential cũ không còn được chấp nhận.
+1. Identify database roles, principals, clients, and connection pools using the credential.
+2. Create a new credential or role if operations must continue.
+3. Update the secret manager and deploy consumers.
+4. Revoke login or change the old credential.
+5. Terminate existing sessions per policy and appropriate admin privileges.
+6. Verify connection pools reconnect using the new credential.
+7. Check logs to ensure the old credential is no longer accepted.
 
-Nếu database role dùng chung cho nhiều service, cân nhắc tách role theo workload. Không kết thúc toàn bộ kết nối production khi chưa hiểu tác động; dùng quy trình rolling hoặc maintenance window khi mức độ sự cố cho phép. Với credential bị lộ đang bị lạm dụng, thực hiện containment khẩn cấp theo incident response.
+If a database role is shared across services, consider separating roles per workload. Do not terminate all production connections without understanding impact; use rolling updates or maintenance windows when incident severity allows. For exposed credentials under active abuse, execute urgent containment per incident response.
 
-## 11. Thu hồi certificate và khóa mật mã
+## 11. Revoking certificates and cryptographic keys
 
-Certificate và key có thể bảo vệ TLS, xác thực client, ký artifact hoặc mã hóa dữ liệu. Thu hồi cần phân biệt certificate, private key, CA trust và dữ liệu đã được tạo trước đó.
+Certificates and keys may protect TLS, client authentication, artifact signing, or data encryption. Revocation must distinguish certificates, private keys, CA trust, and previously created data.
 
-Đối với certificate:
+For certificates:
 
-- Xác định serial number, issuer, subject, SAN, thời hạn và consumer.
-- Phát hành certificate thay thế nếu dịch vụ cần tiếp tục.
-- Thu hồi certificate tại CA bằng lý do phù hợp.
-- Cập nhật CRL hoặc OCSP và kiểm tra verifier thực sự kiểm tra trạng thái.
-- Loại bỏ certificate khỏi trust store, gateway, load balancer và workload không còn cần.
-- Theo dõi lỗi handshake và kết nối còn sử dụng certificate cũ.
+- Identify serial number, issuer, subject, SANs, validity period, and consumers.
+- Issue a replacement certificate if the service must continue.
+- Revoke the certificate at the CA with an appropriate reason code.
+- Update CRL or OCSP and verify verifiers actually check revocation status.
+- Remove the certificate from trust stores, gateways, load balancers, and workloads where no longer needed.
+- Monitor handshake errors and connections still using the old certificate.
 
-Đối với signing key, cần xác định verifier tin cậy key nào, artifact nào đã được ký và cách chuyển sang key mới. Đối với encryption key, không xóa key đang cần để giải mã dữ liệu đã mã hóa. Cần phân biệt ngừng dùng để mã hóa mới, thu hồi quyền sử dụng, disable key và hủy key theo quy trình quản lý khóa.
+For signing keys, identify which verifiers trust which keys, which artifacts are already signed, and how to transition to the new key. For encryption keys, never delete keys still needed to decrypt existing data. Distinguish stopping use for new encryption, revoking usage rights, disabling keys, and destroying keys per key management workflows.
 
-Hủy khóa mã hóa không thể đảo ngược có thể khiến dữ liệu mất khả năng giải mã. Đây là thay đổi có tác động cao, cần xác nhận backup, retention, yêu cầu pháp lý và kế hoạch khôi phục trước khi thực hiện.
+Irreversible destruction of encryption keys can render data permanently undecryptable. This is a high-impact change requiring confirmation of backups, retention, legal obligations, and recovery plans before execution.
 
-## 12. Tự động hóa thu hồi trong vòng đời thay đổi
+## 12. Automating revocation in the change lifecycle
 
-Tự động hóa giúp giảm credential mồ côi và rút ngắn thời gian phản ứng. Tuy nhiên, workflow phải có nguồn sự kiện tin cậy, quyền thực thi tối thiểu, audit log và cơ chế xử lý lỗi.
+Automation reduces orphaned credentials and shortens response time. However, workflows must have trusted event sources, least-privilege execution rights, audit logs, and error handling.
 
-Các trigger thường dùng:
+Common triggers:
 
-- HR/offboarding phát sự kiện tài khoản kết thúc.
-- Service catalog đánh dấu service retired.
-- Hệ thống IAM phát hiện quyền tạm thời hết hạn.
-- Secret manager phát hiện credential quá hạn hoặc đến lịch rotation.
-- Incident response xác nhận secret bị lộ.
-- CMDB hoặc cloud event cho biết tài sản bị thay thế.
-- Chủ sở hữu phê duyệt thay đổi principal hoặc phạm vi quyền.
+- HR/offboarding emits an account termination event.
+- Service catalog marks a service retired.
+- IAM system detects temporary access expiration.
+- Secret manager detects overdue credentials or rotation schedules.
+- Incident response confirms secret exposure.
+- CMDB or cloud events indicate an asset was replaced.
+- Owner approves principal or permission-scope changes.
 
-Một workflow tự động có thể:
+An automated workflow might look like:
 
 ```mermaid
 flowchart TD
-    A["Sự kiện thay đổi"] --> B["Xác định principal và credential"]
-    B --> C["Đối chiếu owner, consumer, scope"]
-    C --> D{"Khẩn cấp?"}
-    D -- "Có" --> E["Disable / revoke ngay"]
-    D -- "Không" --> F["Cấp credential thay thế"]
-    F --> G["Chuyển consumer và kiểm tra"]
-    G --> H["Revoke credential cũ"]
-    E --> I["Revoke session/token dẫn xuất"]
+    A["Change event"] --> B["Identify principal and credentials"]
+    B --> C["Reconcile owner, consumers, scope"]
+    C --> D{"Urgent?"}
+    D -- "Yes" --> E["Disable / revoke immediately"]
+    D -- "No" --> F["Issue replacement credential"]
+    F --> G["Migrate consumers and test"]
+    G --> H["Revoke old credential"]
+    E --> I["Revoke derived sessions/tokens"]
     H --> I
-    I --> J["Kiểm thử từ chối và kiểm tra log"]
-    J --> K["Cập nhật inventory, đóng change"]
+    I --> J["Test rejection and inspect logs"]
+    J --> K["Update inventory, close change"]
 ```
 
-Không để một event thiếu định danh tự động xóa credential hàng loạt. Nếu mapping không chắc chắn, chuyển sang trạng thái cần xác minh hoặc quy trình phê duyệt. Các hành động khẩn cấp cần có quyền break-glass được kiểm soát và lưu dấu.
+Never allow an event lacking clear identifiers to automatically delete credentials in bulk. If mapping is uncertain, route to a verification state or approval workflow. Emergency actions require controlled, logged break-glass permissions.
 
-## 13. Kiểm chứng thu hồi
+## 13. Verifying revocation
 
-Một thao tác revoke API trả về thành công chỉ chứng minh issuer đã nhận yêu cầu. Cần xác minh resource server và consumer thực sự từ chối credential cũ.
+A revocation API returning success proves only that the issuer received the request. You must verify that resource servers and consumers actually reject the old credential.
 
-Ma trận kiểm tra:
+Verification matrix:
 
-| Kiểm tra | Cách thực hiện | Kết quả mong đợi |
+| Check | How to perform | Expected outcome |
 |---|---|---|
-| Issuer status | Tra cứu credential ID tại issuer | Revoked/disabled |
-| Authentication | Thử request kiểm soát bằng credential cũ | Bị từ chối |
-| Replacement | Dùng credential mới từ consumer đại diện | Thành công theo scope mới |
-| Session | Kiểm tra session cũ | Bị hủy hoặc hết hiệu lực theo policy |
-| Refresh token | Thử refresh bằng token cũ | Bị từ chối |
-| Cache | Kiểm tra gateway, secret cache và replica | Không còn sử dụng credential cũ |
-| Runtime | Kiểm tra process, Pod, job và connection pool | Đã chuyển sang credential mới |
-| Audit | Tìm lần dùng credential sau thời điểm revoke | Không có sử dụng hợp lệ; request cũ bị ghi nhận từ chối |
-| Dependency | Kiểm tra backup, DR và integration | Không còn consumer phụ thuộc credential cũ |
+| Issuer status | Look up credential ID at issuer | Revoked/disabled |
+| Authentication | Send controlled test request with old credential | Rejected |
+| Replacement | Use new credential from representative consumer | Succeeds within new scope |
+| Session | Check old session | Canceled or invalidated per policy |
+| Refresh token | Attempt refresh with old token | Rejected |
+| Cache | Inspect gateway, secret cache, and replicas | No longer using old credential |
+| Runtime | Inspect processes, pods, jobs, and connection pools | Switched to new credential |
+| Audit | Search for credential usage post-revocation | No valid use; old requests logged as rejected |
+| Dependencies | Check backups, DR, and integrations | No consumers remain dependent on old credential |
 
-Thử credential cũ chỉ trong môi trường và phạm vi được phép. Không đưa token thật vào command history, ticket hoặc log. Có thể dùng client kiểm thử có khả năng che giá trị credential và chỉ lưu HTTP status, request ID cùng thời điểm.
+Test old credentials only in approved environments and scopes. Never put real tokens into command histories, tickets, or logs. Use a test client capable of masking credential values and record only HTTP status, request ID, and timestamp.
 
-Đối với token JWT tự chứa, thử request đến resource server là cần thiết để xác minh hành vi thực tế. Kiểm tra token signature hoặc trạng thái trong issuer riêng lẻ không chứng minh mọi resource server đã ngừng chấp nhận token đó.
+For self-contained JWTs, sending a test request to the resource server is necessary to verify actual behavior. Checking token signatures or issuer status alone does not prove all resource servers have stopped accepting that token.
 
-## 14. Thời gian propagation và giới hạn thu hồi
+## 14. Propagation delay and revocation limits
 
-Thu hồi có thể không tức thời do cache, replication, session store, gateway hoặc verifier hoạt động độc lập.
+Revocation may not be instantaneous due to caches, replication, session stores, gateways, or independent verifiers.
 
-Các yếu tố cần đo:
+Factors to measure:
 
-- Thời gian issuer cập nhật trạng thái.
-- Thời gian replica nhận thay đổi.
-- TTL của cache hoặc session.
-- Thời gian token còn hiệu lực.
-- Chu kỳ đồng bộ CRL/OCSP.
-- Thời gian rolling restart hoặc cập nhật workload.
-- Kết nối dài hạn và connection pool.
-- Verifier ngoại tuyến hoặc không kiểm tra trạng thái thu hồi.
+- Time for the issuer to update state.
+- Time for replicas to receive changes.
+- Cache or session TTLs.
+- Remaining token lifetime.
+- CRL/OCSP synchronization intervals.
+- Rolling restart or workload update times.
+- Long-lived connections and connection pools.
+- Offline verifiers or those not checking revocation status.
 
-Đặt mục tiêu propagation theo loại credential và mức độ rủi ro. Credential có quyền cao hoặc đang bị lộ cần cơ chế thu hồi nhanh hơn. Với token có thời hạn dài, cân nhắc giảm lifetime, introspection hoặc denylist theo kiến trúc.
+Set propagation targets by credential type and risk level. High-privilege or exposed credentials require faster revocation mechanisms. For long-lived tokens, consider shortening lifetimes, introspection, or architectural denylists.
 
-Nếu nền tảng không hỗ trợ thu hồi ngay, dùng biện pháp giảm thiểu bổ sung như disable principal, thu hẹp policy, chặn đường truy cập, rotate signing key theo kế hoạch hoặc cô lập workload. Ghi rõ thời gian còn rủi ro và người chịu trách nhiệm.
+If a platform does not support immediate revocation, apply additional mitigations such as disabling the principal, narrowing policies, blocking access paths, rotating signing keys per plan, or isolating workloads. Document the remaining exposure window and accountable owner.
 
-## 15. Rollback, continuity và tránh lockout
+## 15. Rollback, continuity, and avoiding lockouts
 
-Thu hồi credential có thể làm gián đoạn dịch vụ nếu dependency bị bỏ sót. Kế hoạch thay đổi cần cân bằng continuity với yêu cầu ngăn credential cũ tiếp tục hoạt động.
+Revoking credentials can disrupt services if dependencies are missed. Change plans must balance continuity with preventing old credentials from continuing to operate.
 
-Với thay đổi có kế hoạch:
+For planned changes:
 
-- Tạo credential thay thế trước khi vô hiệu hóa credential cũ.
-- Kiểm tra quyền mới không rộng hơn yêu cầu.
-- Cập nhật từng consumer hoặc replica.
-- Xác nhận health check, job và tích hợp.
-- Revoke credential cũ sau khi chuyển đổi.
-- Theo dõi và giữ khả năng khôi phục bằng credential mới hoặc quy trình cấp phát lại.
+- Create replacement credentials before disabling old credentials.
+- Verify new permissions are no broader than required.
+- Update consumers or replicas incrementally.
+- Confirm health checks, jobs, and integrations.
+- Revoke old credentials after cutover.
+- Monitor and retain recovery capability via new credentials or re-issuance processes.
 
-Không rollback bằng cách bật lại credential đã bị lộ hoặc bị thu hồi vì lý do bảo mật. Nếu credential mới gây lỗi, cấp một credential thay thế khác, sửa cấu hình hoặc khôi phục workload theo phương án an toàn. Với credential cũ bị nghi xâm phạm, ưu tiên containment hơn continuity và phối hợp incident commander/owner để quyết định.
+Never roll back by re-enabling a credential that was exposed or revoked for security reasons. If the new credential causes errors, issue another replacement credential, fix configs, or recover workloads safely. For credentials suspected of compromise, prioritize containment over continuity and coordinate with the incident commander/owner.
 
-Đối với offboarding, bảo đảm có tài khoản quản trị dự phòng được kiểm soát để tránh tự khóa tổ chức. Tài khoản khẩn cấp phải có owner, MFA, giám sát và kiểm tra định kỳ.
+For offboarding, ensure controlled backup administrative accounts exist to avoid locking out the organization. Emergency accounts must have owners, MFA, monitoring, and periodic testing.
 
-## 16. Quản lý bằng chứng và audit trail
+## 16. Evidence management and audit trails
 
-Bằng chứng thu hồi cần đủ để người khác xác minh được hành động đã diễn ra và tác động thực tế.
+Revocation evidence must suffice for others to verify the action occurred and its actual effect.
 
-Ghi nhận:
+Record:
 
-- Change/incident ID và lý do thu hồi.
-- Credential ID hoặc fingerprint, không ghi secret thực tế.
-- Principal, issuer, consumer và owner.
-- Thời điểm yêu cầu, thời điểm issuer xác nhận và thời điểm xác minh tại resource server.
-- API/action đã thực hiện và kết quả.
-- Credential thay thế và phạm vi quyền mới.
-- Session/token dẫn xuất đã xử lý.
-- Kết quả kiểm thử credential cũ và mới.
-- Các consumer, replica hoặc cache đã kiểm tra.
-- Ngoại lệ, propagation delay và rủi ro còn lại.
-- Người thực hiện, người phê duyệt và người xác minh.
+- Change/incident ID and revocation rationale.
+- Credential ID or fingerprint, never the actual secret.
+- Principal, issuer, consumers, and owner.
+- Request timestamp, issuer confirmation timestamp, and resource-server verification timestamp.
+- API/actions executed and results.
+- Replacement credential and new permission scope.
+- Derived sessions/tokens handled.
+- Test results for old and new credentials.
+- Consumers, replicas, or caches inspected.
+- Exceptions, propagation delay, and residual risk.
+- Implementer, approver, and verifier.
 
-Log phải được bảo vệ khỏi sửa đổi trái phép và chỉ cấp quyền truy cập theo nhu cầu. Không ghi password, access token, refresh token, private key hoặc secret dạng rõ. Nếu cần đối chiếu, dùng credential ID, key ID hoặc fingerprint.
+Logs must be tamper-protected with need-to-know access controls. Never log plaintext passwords, access tokens, refresh tokens, private keys, or secrets. Use credential IDs, key IDs, or fingerprints for correlation.
 
-## 17. Chỉ số theo dõi
+## 17. Tracking metrics
 
-Các chỉ số giúp đánh giá hiệu quả quản lý vòng đời credential:
+Metrics help evaluate credential lifecycle management effectiveness:
 
-- Số credential active không có owner.
-- Số credential không có lần sử dụng hợp lệ trong cửa sổ rà soát.
-- Tỷ lệ credential có expiration hoặc lịch review rõ ràng.
-- Thời gian trung vị từ sự kiện offboarding đến khi thu hồi hoàn tất.
-- Thời gian từ phát hiện lộ secret đến khi issuer và resource server từ chối.
-- Tỷ lệ consumer chuyển sang credential mới trước khi credential cũ bị revoke trong thay đổi có kế hoạch.
-- Số session/token dẫn xuất chưa được xử lý sau thu hồi.
-- Số request tiếp tục dùng credential cũ sau thời điểm revoke.
-- Số ngoại lệ quá hạn.
-- Tỷ lệ thay đổi có bằng chứng kiểm chứng và audit trail đầy đủ.
-- Tỷ lệ service dùng credential riêng theo workload thay vì key dùng chung.
+- Number of active credentials without an owner.
+- Number of credentials with no valid usage within the review window.
+- Percentage of credentials with explicit expiration or review schedules.
+- Median time from offboarding event to completed revocation.
+- Time from secret exposure detection to rejection at issuer and resource servers.
+- Percentage of consumers migrated to new credentials before old ones are revoked in planned changes.
+- Number of unhandled derived sessions/tokens post-revocation.
+- Number of requests continuing to use old credentials post-revocation.
+- Number of overdue exceptions.
+- Percentage of changes with complete verification evidence and audit trails.
+- Percentage of services using dedicated per-workload credentials instead of shared keys.
 
-Không chỉ đo số credential bị xóa. Thu hồi có thể không hiệu quả nếu secret còn hoạt động ở issuer khác, token dẫn xuất còn hiệu lực hoặc consumer vẫn dùng bản sao cũ.
+Do not measure only the count of deleted credentials. Revocation can still be ineffective if secrets remain active at another issuer, derived tokens stay valid, or consumers continue using old copies.
 
-## 18. Lỗi thường gặp
+## 18. Common mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Xóa secret khỏi vault nhưng không revoke tại issuer | Credential vẫn được hệ thống đích chấp nhận | Revoke/disable tại nguồn xác thực |
-| Disable user nhưng giữ session | Phiên cũ tiếp tục hoạt động | Revoke session và token dẫn xuất |
-| Đổi password nhưng không kết thúc kết nối | Connection pool tiếp tục sử dụng phiên đã xác thực | Revoke role/session và kiểm tra pool |
-| Chỉ rotate mà không revoke key cũ | Hai credential cùng hoạt động vô thời hạn | Đặt thời gian overlap và xác minh revoke |
-| Không tìm đủ consumer | Job hoặc service phụ thuộc bị gián đoạn | Dùng inventory, logs và owner xác nhận |
-| Thu hồi certificate nhưng verifier không kiểm tra trạng thái | Certificate cũ vẫn được chấp nhận | Kiểm tra CRL/OCSP, trust store và cache |
-| Log giá trị secret trong ticket | Tạo thêm bản sao credential có thể bị lộ | Dùng ID/fingerprint và che dữ liệu |
-| Revoke token gốc nhưng quên refresh token | Token mới tiếp tục được cấp | Revoke grant hoặc token family |
-| Dùng lại credential bị lộ để rollback | Khôi phục đường truy cập cho kẻ tấn công | Cấp credential mới và khôi phục an toàn |
-| Không xác minh propagation | Một số replica vẫn chấp nhận credential cũ | Kiểm tra từng verifier, region và cache |
-| Không cập nhật inventory | Credential mồ côi tái xuất hiện | Cập nhật lifecycle và owner sau thay đổi |
+| Deleting secret from vault without revoking at issuer | Credential still accepted by target systems | Revoke/disable at the authentication source |
+| Disabling user while leaving sessions active | Old sessions keep working | Revoke sessions and derived tokens |
+| Changing password without closing connections | Connection pools keep using authenticated sessions | Revoke roles/sessions and check pools |
+| Rotating without revoking old key | Both credentials stay active indefinitely | Set overlap window and verify revocation |
+| Missing consumers | Dependent jobs or services break | Use inventory, logs, and owner confirmation |
+| Revoking certificate when verifier skips status checks | Old certificate still accepted | Check CRL/OCSP, trust stores, and caches |
+| Logging secret value in tickets | Creates extra exposed credential copies | Use ID/fingerprint and redact data |
+| Revoking root token while forgetting refresh tokens | New tokens keep getting issued | Revoke grant or token family |
+| Reusing exposed credential for rollback | Restores attacker access path | Issue new credential and recover safely |
+| Failing to verify propagation | Some replicas still accept old credentials | Check every verifier, region, and cache |
+| Failing to update inventory | Orphaned credentials reappear | Update lifecycle and owner post-change |
 
-## 19. Checklist thực hiện
+## 19. Execution checklist
 
-### Trước khi thu hồi
+### Before revocation
 
-- [ ] Xác định sự kiện thay đổi và lý do thu hồi.
-- [ ] Xác định credential ID, principal, issuer, scope và môi trường.
-- [ ] Liệt kê mọi consumer, session, token dẫn xuất, cache và replica.
-- [ ] Xác định owner và người phê duyệt.
-- [ ] Đánh giá mức độ khẩn cấp và tác động continuity.
-- [ ] Chuẩn bị credential thay thế nếu hệ thống cần tiếp tục hoạt động.
-- [ ] Xác định cơ chế revoke và thời gian propagation.
+- [ ] Identify change event and revocation rationale.
+- [ ] Identify credential ID, principal, issuer, scope, and environment.
+- [ ] List all consumers, sessions, derived tokens, caches, and replicas.
+- [ ] Identify owner and approver.
+- [ ] Assess urgency and continuity impact.
+- [ ] Prepare replacement credential if the system must stay operational.
+- [ ] Determine revocation mechanism and propagation delay.
 
-### Trong khi thu hồi
+### During revocation
 
-- [ ] Cập nhật consumer sang credential mới theo kế hoạch.
-- [ ] Xác minh consumer hoạt động bằng credential mới.
-- [ ] Revoke/disable credential cũ tại issuer.
-- [ ] Revoke session, refresh token hoặc certificate liên quan.
-- [ ] Xóa bản sao credential cũ khỏi cấu hình và secret store theo quy trình.
-- [ ] Không ghi giá trị secret vào log hoặc ticket.
+- [ ] Update consumers to the new credential per plan.
+- [ ] Verify consumers operate with the new credential.
+- [ ] Revoke/disable the old credential at the issuer.
+- [ ] Revoke related sessions, refresh tokens, or certificates.
+- [ ] Remove old credential copies from configs and secret stores per procedure.
+- [ ] Do not log secret values in logs or tickets.
 
-### Sau khi thu hồi
+### After revocation
 
-- [ ] Kiểm thử credential cũ bị từ chối.
-- [ ] Xác minh credential mới chỉ có scope cần thiết.
-- [ ] Kiểm tra cache, replica, workload và kết nối đang mở.
-- [ ] Rà soát audit log sau thời điểm thu hồi.
-- [ ] Cập nhật inventory và trạng thái lifecycle.
-- [ ] Ghi bằng chứng, ngoại lệ và rủi ro còn lại.
-- [ ] Đóng change/incident khi tiêu chí hoàn thành đạt.
+- [ ] Test that the old credential is rejected.
+- [ ] Verify the new credential holds only required scope.
+- [ ] Check caches, replicas, workloads, and open connections.
+- [ ] Review audit logs after the revocation timestamp.
+- [ ] Update inventory and lifecycle status.
+- [ ] Record evidence, exceptions, and residual risk.
+- [ ] Close change/incident when completion criteria are met.
 
-## 20. Bài tập thực hành
+## 20. Practical exercises
 
-**Bài tập 1: Lập inventory credential**
+**Exercise 1: Build a credential inventory**
 
-Chọn một service trong môi trường thử nghiệm. Liệt kê credential ID, issuer, principal, scope, consumer, owner, expiration và cách revoke. Không đưa giá trị secret vào tài liệu.
+Select a service in a test environment. List credential ID, issuer, principal, scope, consumers, owner, expiration, and revocation method. Do not include secret values in the document.
 
-**Bài tập 2: Lập kế hoạch rotate và revoke API key**
+**Exercise 2: Plan API key rotation and revocation**
 
-Giả lập một API key được dùng bởi ba replica. Thiết kế bước cấp key mới, cập nhật từng replica, xác minh hoạt động, revoke key cũ và kiểm tra request từ key cũ bị từ chối.
+Simulate an API key used by three replicas. Design steps to issue a new key, update each replica, verify operation, revoke the old key, and test that requests with the old key are rejected.
 
-**Bài tập 3: Thu hồi token và session**
+**Exercise 3: Token and session revocation**
 
-Mô tả luồng OAuth gồm access token, refresh token và session cookie. Xác định thành phần nào phải revoke, giới hạn của JWT tự chứa và cách xác minh resource server không còn chấp nhận token cũ.
+Describe an OAuth flow involving access tokens, refresh tokens, and session cookies. Identify which components must be revoked, limitations of self-contained JWTs, and how to verify resource servers stop accepting old tokens.
 
-**Bài tập 4: Xử lý secret bị lộ**
+**Exercise 4: Handle an exposed secret**
 
-Giả lập secret test bị đưa vào repository. Viết trình tự containment, revoke, kiểm tra log, xoay vòng secret liên quan, loại bỏ secret khỏi build và xác minh không còn consumer dùng credential cũ.
+Simulate a test secret committed into a repository. Write the sequence for containment, revocation, log inspection, rotating related secrets, removing the secret from builds, and verifying no consumers use the old credential.
 
-**Bài tập 5: Đóng change bằng bằng chứng**
+**Exercise 5: Close a change with evidence**
 
-Tạo checklist kiểm chứng cho một certificate hoặc database credential. Ghi lại issuer response, kết quả xác thực cũ/mới, propagation time, audit log và trạng thái inventory.
+Create a verification checklist for a certificate or database credential. Record issuer response, old/new auth test results, propagation time, audit logs, and inventory status.
 
-**Tiêu chí hoàn thành**
+**Completion criteria**
 
-Người học hoàn thành khi có thể xác định đầy đủ credential và dependency, chọn đúng cơ chế thu hồi, duy trì hoạt động bằng credential thay thế khi phù hợp, xử lý token/session dẫn xuất, chứng minh credential cũ bị từ chối và lưu được audit trail.
+Learners complete the lesson when they can identify all credentials and dependencies, select the right revocation mechanism, maintain operations with replacement credentials where appropriate, handle derived tokens/sessions, prove old credentials are rejected, and preserve an audit trail.
 
-## Thuật ngữ
+## Glossary
 
-- **Credential:** Vật chứng hoặc thông tin được dùng để xác thực principal.
-- **Issuer:** Hệ thống phát hành và quản lý credential.
-- **Principal:** Danh tính đang yêu cầu truy cập.
-- **Revocation:** Hành động làm credential không còn được chấp nhận.
-- **Rotation:** Thay credential hiện tại bằng credential mới và loại bỏ credential cũ.
-- **Access token:** Token được dùng để truy cập resource server.
-- **Refresh token:** Token dùng để yêu cầu cấp access token mới.
-- **Session revocation:** Hủy phiên đã xác thực để phiên cũ không còn được chấp nhận.
-- **CRL:** Certificate Revocation List, danh sách certificate đã bị thu hồi.
-- **OCSP:** Online Certificate Status Protocol, cơ chế truy vấn trạng thái certificate.
-- **Propagation delay:** Khoảng thời gian thay đổi trạng thái cần để lan tới các thành phần xác minh.
-- **Break-glass access:** Quyền truy cập khẩn cấp được kiểm soát, giám sát và ghi nhận.
+- **Credential:** Artifact or information used to authenticate a principal.
+- **Issuer:** System that issues and manages credentials.
+- **Principal:** Identity requesting access.
+- **Revocation:** Action making a credential no longer accepted.
+- **Rotation:** Replacing a current credential with a new one and removing the old one.
+- **Access token:** Token used to access a resource server.
+- **Refresh token:** Token used to request new access tokens.
+- **Session revocation:** Canceling an authenticated session so the old session is no longer accepted.
+- **CRL:** Certificate Revocation List, a list of revoked certificates.
+- **OCSP:** Online Certificate Status Protocol, a mechanism to query certificate status.
+- **Propagation delay:** Time required for a status change to reach verifying components.
+- **Break-glass access:** Controlled, monitored, and logged emergency access.
 
-Thu hồi credential chỉ hoàn tất khi hệ thống phát hành đã vô hiệu hóa vật chứng, các phiên hoặc token dẫn xuất được xử lý theo chính sách, consumer không còn sử dụng bản cũ và kiểm thử xác nhận request bằng credential cũ bị từ chối. Gắn các bước này vào vòng đời thay đổi giúp tổ chức loại bỏ quyền truy cập không còn cần thiết và duy trì khả năng truy vết khi có sự cố.
-
+Credential revocation is complete only when the issuing system has invalidated the artifact, derived sessions or tokens are handled per policy, consumers no longer use the old copy, and testing confirms requests with the old credential are rejected. Embedding these steps into the change lifecycle helps organizations eliminate unneeded access and preserve traceability during incidents.

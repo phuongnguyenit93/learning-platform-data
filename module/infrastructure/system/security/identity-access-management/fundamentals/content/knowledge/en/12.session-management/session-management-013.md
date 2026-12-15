@@ -1,164 +1,164 @@
-# Session store — Kho trạng thái phiên xác thực
+# Session Store — Authenticated Session State Store
 
-## 1. Session store là gì?
+## 1. What Is a Session Store?
 
-Một người dùng đăng nhập trên node A của ứng dụng. Request tiếp theo được load balancer chuyển sang node B. Nếu trạng thái đăng nhập chỉ nằm trong bộ nhớ của A, B có thể không biết người dùng đã xác thực hoặc có thể đọc một trạng thái khác với A.
+A user logs in on node A of an application. The next request is routed by a load balancer to node B. If login state resides solely in A's memory, B may not know the user authenticated or may read a different state from A.
 
-**Session store** là nơi lưu và quản lý trạng thái phiên mà máy chủ sử dụng để tiếp tục nhận diện ngữ cảnh đã xác thực qua nhiều request. Kho này có thể nằm trong tiến trình, cơ sở dữ liệu, một hệ thống lưu trữ dùng chung hoặc được cung cấp bởi framework. Điều cần thiết kế không chỉ là vị trí lưu, mà còn là ý nghĩa và tính nhất quán của các thao tác tạo, đọc, cập nhật, hết hạn và thu hồi.
+A **session store** is where session state is stored and managed so the server can continue recognizing an authenticated context across multiple requests. This store may live in-process, in a database, in a shared storage system, or be provided by a framework. What requires design is not only storage placement, but also the semantics and consistency of create, read, update, expire, and revoke operations.
 
-Trong nền tảng IAM, session store kết nối kết quả xác thực với quản lý phiên, MFA, trạng thái tài khoản, SSO và kiểm toán. Nó giúp trả lời phiên thuộc ai, được cấp theo mục đích nào, còn hiệu lực hay không và đã bị thu hồi chưa. Việc có một bản ghi phiên không tự chứng minh người dùng có quyền thực hiện mọi thao tác; RBAC, ABAC và nguyên tắc ít quyền nhất vẫn được áp dụng theo chính sách hiện tại.
+In an IAM platform, the session store connects authentication results with session management, MFA, account status, SSO, and auditing. It helps answer who owns a session, what purpose it was issued for, whether it remains valid, and whether it has been revoked. Having a session record does not by itself prove the user has permission to perform every operation; RBAC, ABAC, and the principle of least privilege still apply per current policy.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt session token, session record, kho tài khoản và bộ nhớ phía trình duyệt.
-- Chọn dữ liệu cần lưu mà không đưa thêm bí mật vào kho phiên.
-- Thiết kế đọc, cập nhật hoạt động và thu hồi có kiểm soát đồng thời.
-- Phân tích đánh đổi của bộ nhớ cục bộ, cơ sở dữ liệu và Redis.
-- Phân biệt TTL, hiệu lực logic, cache và độ bền của quyết định thu hồi.
-- Xác định hành vi khi kho phiên lỗi, failover hoặc phục hồi từ bản sao cũ.
+- Distinguish session tokens, session records, account stores, and browser storage.
+- Select data to store without introducing extra secrets into the session store.
+- Design reads, activity updates, and revocations with concurrency control.
+- Analyze trade-offs of local memory, relational databases, and Redis.
+- Distinguish TTL, logical validity, caching, and durability of revocation decisions.
+- Define behavior during session store failures, failover, or recovery from stale replicas/backups.
 
-## 2. Phân biệt token và trạng thái phiên
+## 2. Distinguishing Tokens and Session State
 
-### 2.1. Hai phía của một phiên dùng opaque token
+### 2.1. Two Sides of a Session Using Opaque Tokens
 
 ```mermaid
 flowchart LR
-    A[Trình duyệt giữ token trong cookie] --> B[Ứng dụng nhận và kiểm tra token]
-    B --> C[Tạo khóa tra cứu hoặc kiểm tra verifier]
+    A[Browser holds token in cookie] --> B[Application receives and validates token]
+    B --> C[Derive lookup key or verify verifier]
     C --> D[Session store]
-    D --> E[Trạng thái phiên, thời hạn và ngữ cảnh xác thực]
-    E --> F[Kiểm tra tài khoản và quyền cho request]
+    D --> E[Session state, lifetime, and auth context]
+    E --> F[Check account and permissions for request]
 ```
 
-Token là bằng chứng mà client xuất trình. Session record là dữ liệu máy chủ dùng để đánh giá bằng chứng đó. Hai thứ liên quan nhưng không bắt buộc có cùng biểu diễn hoặc cùng thời gian tồn tại vật lý.
+A token is the evidence presented by the client. A session record is the data the server uses to evaluate that evidence. The two are related, yet do not necessarily share the same representation or physical lifetime.
 
-| Thành phần | Vai trò | Không nên nhầm với |
+| Component | Role | Should Not Be Confused With |
 |---|---|---|
-| Session token | Bí mật cho phép tham chiếu hoặc chứng minh quyền sử dụng phiên | ID kiểm toán có thể công khai trong hệ thống nội bộ. |
-| Session record | Trạng thái, thời hạn và ngữ cảnh xác thực của phiên | Toàn bộ hồ sơ và quyền vĩnh viễn của tài khoản. |
-| Session store | Nơi thực thi các thao tác trên trạng thái phiên | Chỉ một cache dữ liệu không ảnh hưởng bảo mật. |
-| Kho tài khoản/credential | Quản lý danh tính, password verifier, authenticator và trạng thái tài khoản | Một phiên cụ thể trên một thiết bị. |
-| Browser local/session storage | Cơ chế lưu dữ liệu ở client | Kho trạng thái xác thực có thẩm quyền của backend. |
+| Session token | Secret allowing reference or proof of right to use session | An audit ID safe to expose in internal systems. |
+| Session record | State, lifetime, and authentication context of the session | The entire profile and permanent permissions of the account. |
+| Session store | Where operations on session state are enforced | Merely a data cache with no security impact. |
+| Account/credential store | Manages identities, password verifiers, authenticators, and account status | A specific session on a single device. |
+| Browser local/session storage | Client-side data storage mechanism | The authoritative backend authentication state store. |
 
-### 2.2. Không có bản ghi hợp lệ thì không tự tạo quyền truy cập
+### 2.2. Without a Valid Record, Never Auto-Create Access Privileges
 
-Với thiết kế phiên phía server, một token lạ hoặc bản ghi không còn tồn tại không được tự biến thành phiên đã xác thực. Nếu ứng dụng cần phiên ẩn danh mới, phiên đó phải được tạo với quyền và mục đích riêng.
+In a server-side session design, an unfamiliar token or nonexistent record must never automatically become an authenticated session. If the application needs a new anonymous session, that session must be created with its own permissions and purpose.
 
-Việc tin một session ID do client tự chọn có thể làm mất kiểm soát quá trình cấp phiên. Máy chủ cần dùng cơ chế tạo và kiểm tra phù hợp của framework hoặc thành phần xác thực đã được thiết kế, thay vì chỉ lấy ID đầu vào làm khóa rồi điền user ID từ request.
+Trusting a client-chosen session ID can cause loss of control over session issuance. The server must use proper generation and validation mechanisms of the framework or designed authentication component, rather than taking an input ID as a key and filling in the user ID from the request.
 
-### 2.3. JWT không làm mọi trạng thái biến mất
+### 2.3. JWTs Do Not Make All State Disappear
 
-Một access token tự chứa claim có thể được kiểm tra mà không tra kho session trong mỗi request. Tuy nhiên, nếu hệ thống cần thu hồi ngay, giới hạn phiên, kiểm tra trạng thái tài khoản hoặc refresh token có vòng đời riêng, một dạng trạng thái vẫn có thể cần tồn tại.
+An access token carrying self-contained claims can be verified without querying a session store on every request. However, if the system needs immediate revocation, session limits, account status checks, or refresh tokens with independent lifecycles, some form of state may still need to exist.
 
-Không gọi mọi hệ thống dùng JWT là hoàn toàn không có trạng thái. Cần chỉ rõ trạng thái nào được lưu, ai sở hữu và nơi tiêu thụ token biết quyết định thu hồi bằng cách nào.
+Do not call every system using JWTs completely stateless. Specify clearly what state is stored, who owns it, and how token consumers learn of revocation decisions.
 
-## 3. Bản ghi phiên nên chứa gì?
+## 3. What Should a Session Record Contain?
 
-### 3.1. Các nhóm dữ liệu cốt lõi
+### 3.1. Core Data Groups
 
-| Nhóm | Trường minh họa | Mục đích |
+| Group | Illustrative Fields | Purpose |
 |---|---|---|
-| Định danh nội bộ | `session_ref`, `tenant_ref`, `subject_ref` | Phân biệt phiên và chủ thể trong đúng namespace. |
-| Tra cứu bí mật | `token_verifier` hoặc cấu trúc tương đương | Xác minh token mà không nhất thiết lưu raw token. |
-| Vòng đời | `created_at`, `last_activity_at`, các deadline | Áp dụng timeout và quản lý tài nguyên. |
-| Trạng thái | `ACTIVE`, `REVOKED`, lý do thu hồi | Quyết định có tiếp tục chấp nhận phiên không. |
-| Ngữ cảnh xác thực | Phương thức đã dùng, thời điểm xác thực và MFA | Đánh giá độ mới và mức bằng chứng của phiên. |
-| Mục đích | `NORMAL`, `RECOVERY`, `STEP_UP` theo thiết kế | Tránh dùng một phiên hạn chế như phiên toàn quyền. |
-| Kiểm soát đồng thời | `record_version`, `auth_epoch` nếu áp dụng | Chống ghi đè và đối chiếu trạng thái tài khoản. |
-| Tương quan | Tham chiếu sự kiện và chính sách | Điều tra và giải thích quyết định. |
+| Internal identifiers | `session_ref`, `tenant_ref`, `subject_ref` | Distinguish sessions and subjects in the right namespace. |
+| Secret lookup | `token_verifier` or equivalent structure | Verify tokens without necessarily storing raw tokens. |
+| Lifecycle | `created_at`, `last_activity_at`, deadlines | Enforce timeouts and manage resources. |
+| Status | `ACTIVE`, `REVOKED`, revocation reason | Decide whether to continue accepting the session. |
+| Auth context | Methods used, authentication and MFA times | Evaluate freshness and evidence level of the session. |
+| Purpose | `NORMAL`, `RECOVERY`, `STEP_UP` per design | Avoid using a restricted session like a full-privilege session. |
+| Concurrency control | `record_version`, `auth_epoch` if applicable | Prevent overwrites and cross-check account status. |
+| Correlation | Event and policy references | Investigate and explain decisions. |
 
-Đây là mô hình tham khảo, không phải schema bắt buộc. Chỉ lưu các trường cần cho hành vi đã xác định. Dữ liệu phụ như tên thiết bị, IP hoặc user-agent cần được đánh giá về độ tin cậy, kích thước và khả năng liên kết danh tính.
+This is a reference model, not a mandatory schema. Store only fields needed for defined behavior. Auxiliary data such as device name, IP, or user-agent must be evaluated for reliability, size, and identity-linking capability.
 
-### 3.2. Những dữ liệu không nên đưa vào session store
+### 3.2. Data That Should Not Enter the Session Store
 
-Không giữ mật khẩu dạng rõ, OTP, TOTP seed, recovery code hoặc toàn bộ request đăng nhập. Kho phiên không cần những bí mật đó chỉ để biết một phiên đã hoàn tất xác thực.
+Do not store plaintext passwords, OTPs, TOTP seeds, recovery codes, or full login requests. The session store does not need those secrets merely to know a session completed authentication.
 
-Không serialize cả entity người dùng và đồ thị đối tượng liên quan. Điều đó làm tăng dung lượng, dữ liệu nhạy cảm, nguy cơ lỗi deserialization và sự phụ thuộc giữa các phiên bản ứng dụng.
+Do not serialize entire user entities and related object graphs. Doing so increases storage size, sensitive data exposure, deserialization risk, and coupling across application versions.
 
-Nếu cần lưu access/refresh token cho một kiến trúc backend-for-frontend, đó là quyết định quản lý bí mật có phạm vi rõ ràng. Không coi việc chúng nằm trong “session” là lý do bỏ qua mã hóa, quyền đọc và vòng đời tương ứng.
+If storing access/refresh tokens is needed for a backend-for-frontend architecture, that is a clearly scoped secret-management decision. Do not treat sitting inside a "session" as a reason to skip encryption, read permissions, and corresponding lifecycles.
 
-### 3.3. Role được lưu trong phiên có thể lỗi thời
+### 3.3. Roles Stored in Sessions Can Go Stale
 
-Một bản chụp role giúp giảm tra cứu nhưng có thể tiếp tục cho phép quyền đã bị thu hồi. Cần chọn cách cập nhật, kiểm tra version quyền hoặc đọc chính sách tại nơi có thẩm quyền theo mức rủi ro.
+A role snapshot reduces lookups, yet can continue permitting revoked privileges. Choose an update strategy, permission version checks, or reading policy at the authoritative source according to risk level.
 
-`auth_epoch` của tài khoản cũng chỉ có tác dụng nếu các nơi chấp nhận phiên thực sự đối chiếu nó với giá trị hiện tại. Lưu một cột version rồi không kiểm tra không tạo ra cơ chế logout toàn bộ.
+An account's `auth_epoch` is also only effective if session-accepting components actually compare it against the current value. Storing a version column without checking it does not create a global logout mechanism.
 
-## 4. Bảo vệ token và verifier
+## 4. Protecting Tokens and Verifiers
 
-### 4.1. Token phiên là bí mật có thể bị sử dụng lại
+### 4.1. Session Tokens Are Reusable Secrets
 
-Nếu cookie chứa bearer token của phiên, người lấy được giá trị đó có thể thử dùng nó mà không nhập lại mật khẩu. Entropy cao chống đoán giá trị; nó không bảo vệ một token đã bị đọc trực tiếp từ log hoặc kho dữ liệu.
+If a cookie contains a session's bearer token, someone obtaining that value can attempt to use it without re-entering a password. High entropy prevents guessing the value; it does not protect a token read directly from logs or a data store.
 
-[OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#server-side-session-token-storage) mô tả lưu verifier một chiều để giảm tác động của việc chỉ bị đọc kho phiên. Cách này không bảo vệ khi cookie bị lấy cắp, bản ghi bị sửa hoặc chính ứng dụng bị chiếm. Các ranh giới bảo vệ cần được giữ riêng khi đánh giá thiết kế.
+[OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#server-side-session-token-storage) describes storing a one-way verifier to mitigate the impact of read-only session store exposure. This approach does not protect against a stolen cookie, modified records, or compromise of the application itself. Protection boundaries must be kept distinct when evaluating a design.
 
-### 4.2. Hai thiết kế tra cứu minh họa
+### 4.2. Two Illustrative Lookup Designs
 
-| Thiết kế | Client giữ | Server lưu | Điều kiện quan trọng |
+| Design | Client Holds | Server Stores | Key Conditions |
 |---|---|---|---|
-| Băm token làm khóa tra cứu | Token ngẫu nhiên đủ dài | Hash của token và session record | Không chấp nhận hash thay cho token tại API. |
-| Tách ID và secret | Lookup ID cùng secret ngẫu nhiên độc lập | ID, verifier của secret và session record | Lookup ID đơn lẻ không chứng minh quyền dùng phiên. |
+| Hash token as lookup key | Sufficiently long random token | Hash of token and session record | Never accept the hash in place of the token at APIs. |
+| Separate ID and secret | Lookup ID plus independent random secret | ID, verifier of secret, and session record | Lookup ID alone does not prove right to use session. |
 
-Ví dụ thiết kế có thể dùng bí mật 32 byte ngẫu nhiên từ CSPRNG, tức 256 bit, rồi biểu diễn phù hợp để chuyển qua cookie. Đây là lựa chọn minh họa; độ an toàn còn phụ thuộc cách sinh, vận chuyển, lưu và kiểm tra.
+A design example may use a 32-byte random secret from a CSPRNG, i.e., 256 bits, encoded suitably for cookie transport. This is an illustrative choice; security still depends on generation, transport, storage, and verification.
 
-Với bí mật ngẫu nhiên entropy cao, có thể dùng hàm băm mật mã phù hợp để tạo verifier. Không suy rộng sang mật khẩu yếu do người dùng chọn, vốn cần KDF lưu trữ khác. Nếu dùng HMAC, cần có quản lý khóa và phương án khi khóa bị lộ hoặc thay đổi.
+With high-entropy random secrets, an appropriate cryptographic hash function can be used to create the verifier. Do not extrapolate this to weak user-chosen passwords, which require different storage KDFs. If using HMAC, key management and plans for key exposure or rotation are needed.
 
-### 4.3. Ràng buộc với ngữ cảnh và tránh rò rỉ
+### 4.3. Context Binding and Avoiding Leaks
 
-Định dạng token, chuẩn hóa và cách băm phải nhất quán. Nếu đưa tenant hoặc domain phân tách vào thông điệp băm, dùng encoding không nhập nhằng. Trong mô hình tách ID/secret, xác minh secret bằng cơ chế so sánh thích hợp và lấy subject từ bản ghi đã kiểm chứng.
+Token format, normalization, and hashing must be consistent. If including tenant or domain separation in the hashed message, use unambiguous encoding. In the separate ID/secret model, verify the secret using an appropriate comparison mechanism and take the subject from the verified record.
 
-Không dùng raw token làm `session_ref` trong audit hoặc nhãn metric. Verifier cũng không cần xuất hiện trong log. Nếu verifier là khóa của session store, người đọc kho có thể thấy khóa đó; thiết kế API phải luôn đòi bằng chứng gốc, không nhận khóa nội bộ như một credential tương đương.
+Do not use raw tokens as `session_ref` in audits or metric labels. Verifiers also need not appear in logs. If the verifier is the session store key, readers of the store can see that key; API design must always require the original evidence, never accepting internal keys as equivalent credentials.
 
-Cookie chứa bí mật cần các thuộc tính bảo vệ và phạm vi phù hợp, đồng thời đường truyền được bảo vệ. Bảo vệ cookie và bảo vệ session store bổ sung cho nhau; không thể thay thế bằng việc chỉ mã hóa cơ sở dữ liệu.
+Cookies carrying secrets need protective attributes and appropriate scope, alongside a protected transport channel. Cookie protection and session store protection complement each other; neither can be replaced merely by database encryption.
 
-## 5. Chọn nơi lưu và hiểu đánh đổi
+## 5. Choosing Storage and Understanding Trade-Offs
 
-| Phương án | Điểm thuận lợi | Rủi ro hoặc trách nhiệm cần giải quyết |
+| Option | Advantages | Risks or Responsibilities to Address |
 |---|---|---|
-| Bộ nhớ trong một tiến trình | Đơn giản, truy cập nhanh | Mất khi restart, không chia sẻ tự động giữa node. |
-| Bộ nhớ với sticky session | Giảm chuyển phiên giữa node trong luồng bình thường | Không thay cho chia sẻ hoặc khôi phục khi node chết. |
-| Cơ sở dữ liệu quan hệ | Có transaction, truy vấn và ràng buộc dữ liệu | Độ trễ, số lần ghi hoạt động và quản lý dữ liệu hết hạn. |
-| Kho in-memory dùng chung như Redis | Phù hợp truy cập nhanh và TTL | Cần tính nguyên tử, giới hạn bộ nhớ, persistence và hành vi failover. |
-| Nguồn chính cùng cache | Có thể giảm tải đọc | Cache có thể chấp nhận trạng thái cũ sau thu hồi. |
-| Dịch vụ quản lý phiên chuyên trách | Tập trung chính sách và thao tác | Thêm phụ thuộc mạng, năng lực vận hành và ranh giới tin cậy. |
+| In-process memory | Simple, fast access | Lost on restart, not automatically shared across nodes. |
+| Memory with sticky sessions | Reduces session movement across nodes in normal flow | Does not replace sharing or recovery when a node dies. |
+| Relational database | Transactions, queries, and data constraints | Latency, activity write volume, and managing expired data. |
+| Shared in-memory store like Redis | Suited for fast access and TTL | Needs atomicity, memory bounds, persistence, and failover behavior. |
+| Primary source with cache | Can reduce read load | Cache may accept stale state after revocation. |
+| Dedicated session management service | Centralizes policies and operations | Adds network dependency, operational overhead, and trust boundaries. |
 
-Không chọn công nghệ chỉ vì “session cần nhanh”. Cần biết yêu cầu về độ trễ thu hồi, mất dữ liệu được chấp nhận, quy mô, phân vùng tenant và tác động khi toàn bộ phiên bị mất.
+Do not choose technology merely because "sessions need to be fast." One must know requirements for revocation latency, acceptable data loss, scale, tenant partitioning, and impact if all sessions are lost.
 
-Với một hệ thống nhỏ, framework và cơ chế lưu tích hợp có thể đã phù hợp. Với hệ thống nhiều node, cần xác minh chính xác repository đang được dùng, không suy ra phiên đã chia sẻ chỉ vì các node đọc cùng kho tài khoản.
+For a small system, the framework and built-in storage may already suffice. For a multi-node system, verify the exact repository in use; do not assume sessions are shared simply because nodes read the same account database.
 
-## 6. Những thao tác cần có hợp đồng rõ ràng
+## 6. Operations Needing Explicit Contracts
 
-### 6.1. Tạo và đọc phiên
+### 6.1. Creating and Reading Sessions
 
-| Thao tác | Bảo đảm cần xác định |
+| Operation | Guarantees to Define |
 |---|---|
-| `create` | ID/bí mật do nguồn được phép sinh; không ghi đè phiên trùng ngoài thiết kế. |
-| `lookup` | Tách không tìm thấy với kho không sẵn sàng; ràng buộc đúng ngữ cảnh. |
-| `touch` | Chỉ cập nhật hoạt động khi phiên vẫn hợp lệ; không làm sống lại phiên cũ. |
-| `revoke` | Sau xác nhận thành công, nơi tiêu thụ biết quyết định trong giới hạn đã chọn. |
-| `rotate` | Quản lý quan hệ giữa token mới và token cũ, kể cả request đồng thời. |
-| `listBySubject` | Chỉ hiện phiên thuộc đúng chủ thể và tenant; hiểu độ mới của chỉ mục. |
-| `revokeAll` | Bao phủ phiên đang có và trường hợp tạo phiên đồng thời theo định nghĩa. |
-| `cleanup` | Dọn dữ liệu không còn cần mà không thay cho kiểm tra hiệu lực logic. |
+| `create` | ID/secret generated by authorized source; no overwriting colliding sessions contrary to design. |
+| `lookup` | Separate not-found from store-unavailable; bind right context. |
+| `touch` | Update activity only while session remains valid; never revive old sessions. |
+| `revoke` | After success confirmation, consumers learn decision within chosen bounds. |
+| `rotate` | Manage relationship between new and old tokens, including concurrent requests. |
+| `listBySubject` | Show only sessions of the right subject and tenant; understand index freshness. |
+| `revokeAll` | Cover existing sessions and concurrent session creation as defined. |
+| `cleanup` | Purge no-longer-needed data without replacing logical validity checks. |
 
-Tạo session record cần hoàn tất đủ bền vững theo mô hình trước khi trả cookie thành công. Nếu cookie đã trả nhưng bản ghi chưa được ghi, request tiếp theo có thể thất bại; nếu hệ thống tự nhận lại dữ liệu client để “khôi phục”, nó có thể tạo đường bỏ qua xác thực.
+Creating a session record must finish durably enough per the model before returning a success cookie. If the cookie is returned before the record is written, the next request may fail; if the system accepts client data back to "recover," it can open an authentication bypass.
 
-### 6.2. Touch không phải ghi lại toàn bộ snapshot
+### 6.2. Touch Is Not Overwriting the Entire Snapshot
 
-Giả sử request A đọc phiên version 5. Trong lúc đó, request B logout và thu hồi phiên. Nếu A ghi lại toàn bộ snapshot version 5 để cập nhật thời gian, nó có thể vô tình ghi `ACTIVE` trở lại.
+Suppose request A reads session version 5. Meanwhile, request B logs out and revokes the session. If A writes back the entire version 5 snapshot to update the timestamp, it can inadvertently write `ACTIVE` back.
 
 ```text
-sai:
-    đọc session -> sửa lastActivity -> ghi đè toàn bộ object
+wrong:
+    read session -> modify lastActivity -> overwrite entire object
 
-cần bảo đảm:
-    kiểm tra trạng thái và version tại thao tác cập nhật
-    chỉ sửa các trường được phép
-    không tạo mới nếu phiên đã mất hoặc không còn hiệu lực
+must ensure:
+    check status and version at update operation
+    modify only permitted fields
+    never recreate if session is missing or no longer valid
 ```
 
-Thao tác phải kiểm tra deadline cũ trước khi kéo dài idle. Không đặt `last_activity_at = now` rồi mới đánh giá phiên đã hết hạn hay chưa.
+The operation must check the old deadline before extending idle. Do not set `last_activity_at = now` first and evaluate whether the session expired afterward.
 
-### 6.3. Hợp đồng repository minh họa bằng Java 17
+### 6.3. Illustrative Repository Contract in Java 17
 
 ```java
 import java.time.Duration;
@@ -183,19 +183,19 @@ public interface SessionStore {
         INACTIVE
     }
 
-    // Optional.empty() chỉ biểu diễn không có bản ghi theo hợp đồng.
+    // Optional.empty() solely represents absence of a record per contract.
     Optional<Snapshot> findByVerifier(String verifier)
             throws StoreUnavailableException;
 
-    // Kiểm tra tồn tại, version, thu hồi và deadline trong cùng thao tác.
-    // Không được tạo lại bản ghi đã mất; không kéo dài absoluteDeadline.
+    // Check existence, version, revocation, and deadlines in the same operation.
+    // Must not recreate missing records; must not extend absoluteDeadline.
     TouchResult touchIfActive(
             String verifier,
             long expectedVersion,
             Instant requestTime,
             Duration idleWindow) throws StoreUnavailableException;
 
-    // Tác động được ràng buộc với chủ thể và tenant đã được xác minh.
+    // Effect is bound to verified subject and tenant.
     void revoke(
             UUID sessionRef,
             String tenantRef,
@@ -209,232 +209,232 @@ public interface SessionStore {
 }
 ```
 
-Đây là một phần hợp đồng, chưa phải triển khai session manager hoàn chỉnh. Dữ liệu snapshot cần được kiểm tra schema và miền giá trị khi đọc; các tham số thời gian phải từ máy chủ và chính sách tin cậy. Client không được truyền verifier nội bộ, subject hoặc version rồi tự được công nhận là chủ phiên.
+This is a partial contract, not a complete session manager implementation. Snapshot data must be validated for schema and value ranges on read; time parameters must come from trusted server and policy sources. Clients must never pass internal verifiers, subjects, or versions and automatically be recognized as session owners.
 
-`VERSION_CONFLICT` yêu cầu đọc lại hoặc xử lý theo chính sách có giới hạn. Nó không phải kết quả xác thực thành công. `StoreUnavailableException` cũng không được chuyển thành `Optional.empty()` rồi tự tạo phiên xác thực mới.
+`VERSION_CONFLICT` requires re-reading or bounded policy handling. It is not a successful authentication result. `StoreUnavailableException` must also never be turned into `Optional.empty()` and then used to auto-create a new authenticated session.
 
-Lớp service vẫn cần kiểm tra timeout, trạng thái tài khoản, mục đích phiên, độ mới MFA và quyền của request. Một `touch` thành công chỉ bảo đảm điều mà hợp đồng cập nhật định nghĩa, không thay thế toàn bộ quyết định cấp quyền.
+The service layer still needs to check timeouts, account status, session purpose, MFA freshness, and request permissions. A successful `touch` only guarantees what the update contract defines, not the entire authorization decision.
 
-## 7. Timeout và TTL trong kho phiên
+## 7. Timeouts and TTL in the Session Store
 
-### 7.1. Hiệu lực logic và thời gian giữ dữ liệu
+### 7.1. Logical Validity vs. Data Retention Time
 
-Một bản ghi còn tồn tại chưa chắc còn hợp lệ. Phiên có thể đã hết idle, hết giới hạn cứng, bị thu hồi hoặc không còn đáp ứng trạng thái tài khoản. Đường truy cập cần đánh giá các điều kiện đó, không chỉ kiểm tra khóa có tồn tại.
+A record still existing does not guarantee it is still valid. The session may have hit idle expiration, hit its hard limit, been revoked, or no longer meet account status. The access path must evaluate those conditions, not merely check key existence.
 
-Với một mô hình có hai deadline:
+In a model with two deadlines:
 
 ```text
 idleDeadline = lastQualifiedActivityAt + idleTimeout
 absoluteDeadline = sessionStartedAt + absoluteTimeout
 effectiveDeadline = min(idleDeadline, absoluteDeadline)
 
-now >= effectiveDeadline -> không chấp nhận phiên
+now >= effectiveDeadline -> reject session
 ```
 
-TTL giúp dọn dữ liệu và có thể hỗ trợ thực thi thời hạn, nhưng cần phù hợp deadline đã xác định. Việc luôn đặt lại TTL bằng cả cửa sổ idle có thể giữ dữ liệu hoặc quyền vượt giới hạn absolute nếu không kiểm tra giới hạn đó.
+TTL helps clean up data and can assist time-limit enforcement, yet must align with defined deadlines. Always resetting TTL to the full idle window can keep data or privileges past the absolute limit if that limit is not checked.
 
-Không dùng thời điểm sửa một field bất kỳ làm hoạt động người dùng. Cập nhật metadata, polling hoặc thao tác nền cần theo định nghĩa hoạt động đã chọn. Nếu framework tự touch mọi request, cần phối hợp cơ chế đó với chính sách nghiệp vụ.
+Do not treat modifying any arbitrary field as user activity. Metadata updates, polling, or background operations must follow the chosen activity definition. If the framework automatically touches every request, coordinate that mechanism with business policy.
 
-### 7.2. Ghi bản ghi và thời hạn cần nhất quán
+### 7.2. Writing Records and Lifetimes Must Be Consistent
 
-Thứ tự “ghi phiên rồi đặt TTL” bằng hai thao tác độc lập có thể để lại bản ghi không có thời hạn nếu tiến trình dừng giữa chừng. Chọn lệnh hoặc giao dịch phù hợp để tạo đủ trạng thái và điều kiện hết hạn theo thiết kế.
+A sequence of "write session then set TTL" as two independent operations can leave a record with no expiration if the process crashes midway. Choose commands or transactions that create both state and expiration conditions atomically as designed.
 
-Với Redis, [tài liệu EXPIRE](https://redis.io/docs/latest/commands/expire/) nêu rằng ghi đè nội dung khóa bằng các lệnh như `SET` có thể làm mất thời hạn; cập nhật field hash bằng `HSET` giữ thời hạn hiện có. Vì vậy cần kiểm tra lệnh và tùy chọn mà client/framework thực sự dùng, không giả định mọi cập nhật đều giữ TTL.
+With Redis, the [EXPIRE documentation](https://redis.io/docs/latest/commands/expire/) notes that overwriting a key's contents with commands like `SET` can clear its expiration; updating hash fields with `HSET` preserves existing expiration. Therefore, verify the exact commands and options the client/framework actually uses, rather than assuming every update preserves TTL.
 
-Giữ TTL cũ cũng chưa chắc đúng khi hoạt động hợp lệ cần kéo dài idle. Bộ cập nhật phải tính thời gian còn lại, kiểm tra trạng thái và điều chỉnh thời hạn theo hợp đồng. Không khắc phục mất TTL bằng cách gia hạn mọi khóa không điều kiện.
+Preserving the old TTL is also not necessarily right when valid activity needs to extend idle. Updaters must compute remaining time, check state, and adjust expiration per contract. Do not fix lost TTLs by unconditionally extending every key.
 
-### 7.3. Dữ liệu phụ và chỉ mục phiên
+### 7.3. Auxiliary Data and Session Indexes
 
-Chỉ mục `subject -> các session_ref` hỗ trợ màn hình quản lý thiết bị và tìm phiên cần thu hồi. Khi session record hết hạn, chỉ mục có thể còn phần tử cũ; khi tạo chỉ mục lỗi, nó có thể thiếu phiên mới.
+An index `subject -> session_refs` supports device management screens and finding sessions to revoke. When a session record expires, the index may retain stale entries; when index creation fails, it may miss new sessions.
 
-Nếu chỉ mục được thiết kế eventual consistency, phải coi nó là công cụ tra cứu có giới hạn. Không dùng nó làm bằng chứng duy nhất rằng đã thu hồi mọi phiên. Có thể cần cơ chế đối chiếu, dọn phần tử mồ côi hoặc nguồn kiểm soát khác cho quyết định thu hồi toàn bộ.
+If an index is designed with eventual consistency, treat it as a bounded lookup tool. Never use it as sole proof that all sessions were revoked. Reconciliation, orphan cleanup, or another control source may be needed for global revocation decisions.
 
-Sự kiện hết hạn của kho dữ liệu cũng không nên được xem như nhật ký bảo mật bền vững nếu cơ chế đó không có bảo đảm tương ứng. Ghi audit cho hành động quan trọng qua luồng riêng thay vì chỉ lắng nghe khóa biến mất.
+Data store expiration events should also not be treated as durable security logs unless that mechanism carries corresponding guarantees. Emit audits for critical actions via dedicated paths rather than solely listening for keys disappearing.
 
-## 8. Logout, rotation và thu hồi toàn bộ
+## 8. Logout, Rotation, and Global Revocation
 
-### 8.1. Logout một phiên
+### 8.1. Logging Out a Single Session
 
-Một thiết kế có thể xóa bản ghi allowlist hoặc đánh dấu thu hồi. Phải biết các cache, replica và nơi kiểm tra phiên nhận thay đổi bằng cách nào. Xóa cookie trên trình duyệt chỉ là một phần của trải nghiệm logout.
+A design may delete an allowlist record or mark it revoked. One must know how caches, replicas, and session checkers receive the change. Deleting browser cookies is only part of the logout experience.
 
-Lệnh thu hồi cần được ràng buộc với chủ thể và tenant đã xác minh. Người dùng được đăng xuất phiên của mình không có nghĩa được thu hồi phiên bất kỳ khi đoán được `session_ref`.
+Revocation commands must be bound to the verified subject and tenant. A user being allowed to log out of their own session does not mean they can revoke an arbitrary session by guessing `session_ref`.
 
-Thao tác logout nên xử lý lặp an toàn: gửi lại yêu cầu không được tạo phiên mới hoặc đưa phiên cũ trở lại hoạt động. Cũng không báo đã bảo đảm thu hồi toàn hệ thống nếu chỉ xóa thành công một bản sao cục bộ.
+Logout operations should be idempotent: re-sending the request must not create a new session or bring an old session back to active. Also do not report guaranteed system-wide revocation if only a local copy was successfully deleted.
 
-### 8.2. Rotation token
+### 8.2. Token Rotation
 
-Khi đổi token, cần xác định có giữ một phiên logic và deadline gốc hay tạo phiên mới do xác thực mới. Đổi bí mật để bảo vệ phiên không tự làm mốc xác thực hoặc tuổi phiên bắt đầu lại.
+When rotating tokens, define whether to keep a single logical session and original deadlines or create a new session from fresh authentication. Rotating secrets to protect a session does not inherently restart authentication timestamps or session age.
 
-Nếu cho token cũ một khoảng chuyển tiếp, nó vẫn có thể được dùng trong khoảng đó theo các điều kiện đã chọn. Nếu không có khoảng chuyển tiếp, request đang dùng token cũ có thể bị từ chối. Cần xử lý rõ request đồng thời, response đến sai thứ tự và cookie cũ ghi đè cookie mới.
+If granting the old token a handoff window, it can still be used during that window under selected conditions. If there is no handoff window, in-flight requests using the old token may be rejected. Concurrent requests, out-of-order responses, and old cookies overwriting new cookies must be handled explicitly.
 
-Việc tạo token mới và vô hiệu token cũ phải dùng bảo đảm lưu trữ phù hợp. Hai thao tác độc lập có thể để cả hai cùng hoạt động hoặc khiến người dùng không có phiên hợp lệ sau lỗi giữa chừng.
+Creating the new token and invalidating the old token must use appropriate storage guarantees. Two independent operations can leave both active or leave the user without a valid session after a mid-step failure.
 
-### 8.3. Logout toàn bộ và `auth_epoch`
+### 8.3. Global Logout and `auth_epoch`
 
-Một mô hình lưu version xác thực trên tài khoản và ghi version đó vào mỗi phiên:
+One model stores an authentication version on the account and records that version on each session:
 
 ```text
-Tài khoản: auth_epoch=12
-Phiên A: auth_epoch=12
-Phiên B: auth_epoch=12
+Account: auth_epoch=12
+Session A: auth_epoch=12
+Session B: auth_epoch=12
 
-Logout toàn bộ:
-    tăng auth_epoch của tài khoản lên 13
+Global logout:
+    increment account's auth_epoch to 13
 
-Kiểm tra phiên:
-    epoch của phiên phải phù hợp epoch hiện tại của tài khoản
+Session check:
+    session's epoch must match account's current epoch
 ```
 
-Mô hình này có thể hỗ trợ vô hiệu phiên cũ mà không đợi xóa từng bản ghi. Tuy nhiên, version tài khoản phải được đọc với độ mới phù hợp, và mọi nơi chấp nhận phiên phải thực thi phép kiểm tra. Cache epoch cũ có thể kéo dài cửa sổ chấp nhận phiên.
+This model can assist invalidating old sessions without waiting to delete every individual record. However, the account version must be read with appropriate freshness, and every session-accepting point must enforce the check. Stale epoch caches can widen the session acceptance window.
 
-Cần xử lý việc đăng nhập đồng thời với logout toàn bộ. Một phiên được cấp từ bằng chứng trước quyết định thu hồi có thể phải bị từ chối dù được ghi muộn. Quy trình cấp và version dùng cho phiên cần tuân theo chính sách thứ tự đã xác định, thay vì chỉ lấy epoch mới để gắn cho bất kỳ yêu cầu xác thực cũ nào.
+Logins concurrent with global logout must be handled. A session issued from evidence prior to the revocation decision may need to be rejected even if written later. Issuance flows and the version used for a session must follow defined ordering policies, rather than grabbing the new epoch to stamp onto any old authentication request.
 
-`auth_epoch` là mẫu thiết kế ứng dụng, không phải một claim chuẩn tự được mọi nhà cung cấp SSO hoặc resource server hiểu. Nó cũng không tự thu hồi OAuth token, phiên ở IdP hoặc workload credential nếu các hệ thống đó không gắn với cơ chế này.
+`auth_epoch` is an application design pattern, not a standard claim automatically understood by every SSO provider or resource server. It also does not automatically revoke OAuth tokens, IdP sessions, or workload credentials unless those systems are integrated with this mechanism.
 
-## 9. Cache, replica và failover
+## 9. Caches, Replicas, and Failover
 
-### 9.1. Đọc nhanh có thể chấp nhận trạng thái cũ
+### 9.1. Fast Reads Can Accept Stale State
 
-Nếu node B cache phiên `ACTIVE` trong khi node A đã thu hồi ở nguồn chính, B có thể tiếp tục cho phép truy cập đến khi cache được cập nhật hoặc hết hạn. Cần xác định cửa sổ này có được chấp nhận cho từng loại thao tác hay không.
+If node B caches an `ACTIVE` session while node A revoked it at the primary source, B can continue allowing access until the cache updates or expires. Determine whether this window is acceptable for each operation type.
 
-Invalidation qua message giúp giảm độ trễ nhưng không tự bảo đảm mọi node đã nhận. Có thể cần TTL cache ngắn, version hoặc kiểm tra nguồn chính cho hành động nhạy cảm. Không dùng việc đã phát message làm bằng chứng tất cả nơi thực thi đã áp dụng.
+Message-based invalidation reduces latency yet does not guarantee every node received it. Short cache TTLs, versions, or primary-source checks for sensitive actions may be needed. Do not use having published a message as proof all enforcement points have applied it.
 
-Đọc từ replica cũng có thể thấy dữ liệu cũ sau một lần cập nhật hoặc thu hồi. Hợp đồng repository phải nêu nguồn đọc và bảo đảm độ mới, thay vì chỉ khai báo `find()` rồi để từng client chọn ngẫu nhiên node.
+Reading from replicas can also observe stale data after an update or revocation. Repository contracts must specify read sources and freshness guarantees, rather than merely declaring `find()` and letting clients pick random nodes.
 
-### 9.2. Tính nguyên tử khác với độ bền qua failover
+### 9.2. Atomicity Differs from Durability Across Failover
 
-Một thao tác nguyên tử trên node hiện tại giải quyết xen kẽ giữa các lệnh tại phạm vi đó. Nó không tự chứng minh quyết định đã được lưu đủ bền hoặc sẽ xuất hiện trên node được bầu lên sau lỗi.
+An atomic operation on the current node resolves interleaving among commands within that scope. It does not by itself prove the decision was persisted durably or will appear on a node promoted after failure.
 
-[Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/) sử dụng replication bất đồng bộ theo mặc định. Tài liệu cũng giải thích việc chờ replica xác nhận bằng `WAIT` không biến tập Redis thành một hệ thống nhất quán mạnh và vẫn có những tình huống mất ghi khi failover.
+[Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/) uses asynchronous replication by default. Documentation also explains that waiting for replica acknowledgments with `WAIT` does not turn a Redis setup into a strongly consistent system and write-loss scenarios during failover still exist.
 
-Hệ quả đối với session store cần được đánh giá cụ thể:
+Consequences for the session store must be evaluated specifically:
 
-| Dữ liệu mất hoặc cũ | Hệ quả có thể xảy ra |
+| Lost or Stale Data | Potential Consequence |
 |---|---|
-| Mất bản ghi phiên mới | Người dùng cần xác thực lại hoặc nhận lỗi phiên. |
-| Mất thao tác thu hồi/xóa phiên | Bản ghi cũ có thể xuất hiện lại và được chấp nhận nếu không có kiểm soát bổ sung. |
-| Mất mốc hoạt động gần nhất | Phiên có thể hết sớm theo mốc cũ. |
-| Mất thay đổi epoch hoặc chính sách | Phiên không còn phù hợp có thể vượt qua kiểm tra dùng trạng thái cũ. |
+| Loss of new session record | User must reauthenticate or receives session error. |
+| Loss of session revocation/deletion | Old record may reappear and be accepted without extra controls. |
+| Loss of most recent activity timestamp | Session may expire early based on stale timestamp. |
+| Loss of epoch or policy change | No-longer-eligible session may pass checks using stale state. |
 
-Không đồng nhất “có replica” với “không bao giờ mất quyết định thu hồi”. Cần chọn cấu hình và nguồn dữ liệu theo bảo đảm mong muốn, đo hành vi khi lỗi và xác định cách hạn chế truy cập khi không biết trạng thái đủ mới.
+Do not equate "has replicas" with "never loses revocation decisions." Choose configurations and data sources per desired guarantees, measure failure behavior, and define how to restrict access when sufficiently fresh state is unknown.
 
-### 9.3. Phục hồi từ backup không được làm sống lại phiên ngoài ý muốn
+### 9.3. Restoring from Backup Must Not Unintentionally Revive Sessions
 
-Một bản sao lưu có thể chứa phiên trước thời điểm logout hoặc sự cố. Nạp lại bản sao rồi chấp nhận ngay mọi phiên trong đó có thể phục hồi cả quyền truy cập đã thu hồi.
+A backup may contain sessions from before logout or an incident. Reloading a backup and immediately accepting every session inside it can restore revoked access rights.
 
-Kế hoạch khôi phục cần xác định có hủy toàn bộ phiên phục hồi, dùng một generation/epoch hiện tại được giữ đáng tin cậy, hay áp dụng cơ chế đối chiếu khác. Nguồn dùng để phân biệt phiên cũ cũng phải được bảo vệ và có mức nhất quán cần thiết.
+Recovery plans must specify whether to invalidate all restored sessions, rely on a reliably preserved current generation/epoch, or apply another reconciliation mechanism. The source used to distinguish old sessions must also be protected and carry necessary consistency.
 
-Không tự dựng lại phiên xác thực từ lịch sử đăng nhập hoặc kho tài khoản khi session record mất. Dữ liệu cho biết “đã từng đăng nhập” không chứng minh token đang gửi vẫn được phép truy cập.
+Never reconstruct authenticated sessions from login history or account stores when session records are lost. Data showing "previously logged in" does not prove a presented token is still authorized for access.
 
-### 9.4. Allowlist và denylist có lỗi khác nhau
+### 9.4. Allowlists and Denylists Fail Differently
 
-Trong mô hình allowlist, thiếu bản ghi thường dẫn đến không chấp nhận phiên. Trong mô hình denylist cho token tự chứa, thiếu bản ghi thu hồi có thể khiến token vẫn được chấp nhận nếu các kiểm tra khác đạt.
+In an allowlist model, a missing record usually leads to rejecting the session. In a denylist model for self-contained tokens, a missing revocation record can leave the token accepted if other checks pass.
 
-Vì thế, cùng một sự kiện xóa dữ liệu hoặc lỗi cache có thể tạo kết quả bảo mật khác nhau. Cần xác định kho đang lưu quyền còn hiệu lực hay các ngoại lệ bị thu hồi, rồi chọn hành vi lỗi phù hợp.
+Thus, the same data-loss event or cache failure can produce different security outcomes. Identify whether the store holds valid privileges or revoked exceptions, then choose appropriate failure behavior.
 
-## 10. Bảo mật và giới hạn tài nguyên
+## 10. Security and Resource Limits
 
-### 10.1. Quyền truy cập kho
+### 10.1. Store Access Permissions
 
-Chỉ những dịch vụ cần thiết mới được đọc hoặc ghi session record. Tách quyền hỗ trợ tra cứu thiết bị khỏi quyền đọc bí mật hoặc sửa trạng thái xác thực. Bảo vệ mạng, xác thực client của kho, đường truyền, bản sao và dữ liệu lưu theo mô hình rủi ro.
+Only necessary services may read or write session records. Separate support permissions to look up devices from permissions to read secrets or modify authentication state. Protect network paths, store client authentication, transport, backups, and data at rest according to risk model.
 
-Không dùng chung tài khoản quản trị kho cho mọi ứng dụng. Nếu nhiều tenant hoặc môi trường cùng chia sẻ hạ tầng, namespace và kiểm tra truy cập phải ngăn đọc nhầm hoặc ghi chéo. Prefix khóa tự nó không phải cơ chế phân quyền đầy đủ.
+Do not share one store admin account across all applications. If multiple tenants or environments share infrastructure, namespaces and access controls must prevent misreads or cross-writes. Key prefixes alone are not a complete authorization mechanism.
 
-Thao tác quét toàn bộ key, xuất dump và truy cập công cụ chẩn đoán cũng cần được kiểm soát. Verifier một chiều giảm tác động của một số kiểu đọc dữ liệu, nhưng thông tin phiên, subject và hoạt động vẫn có giá trị nhạy cảm.
+Full-key scans, dump exports, and diagnostic tool access must also be controlled. One-way verifiers mitigate certain data-read impacts, yet session info, subjects, and activity remain sensitive.
 
-### 10.2. Schema và serialization
+### 10.2. Schemas and Serialization
 
-Dùng schema có giới hạn, kiểu dữ liệu rõ và phiên bản để quản lý nâng cấp. Khi gặp record sai schema, không mặc định role quản trị, deadline tương lai hoặc trạng thái đã xác thực.
+Use bounded schemas, explicit data types, and versioning to manage upgrades. When encountering a malformed record, never default to admin roles, future deadlines, or authenticated status.
 
-Tránh cơ chế deserialize đối tượng tùy ý từ dữ liệu có thể bị tác động. Chỉ parse các trường được định nghĩa, giới hạn kích thước và xác minh tính toàn vẹn hoặc nguồn dữ liệu theo thiết kế. Mã hóa dữ liệu lưu không tự bảo vệ khỏi mọi lỗi giải mã hoặc sửa bản ghi.
+Avoid arbitrary object deserialization from influenceable data. Parse only defined fields, bound sizes, and verify integrity or data provenance per design. Encryption at rest does not protect against all decoding bugs or record tampering.
 
-Nâng cấp nhiều phiên bản ứng dụng cần tương thích đọc/ghi đã định nghĩa. Một node cũ không được ghi lại record và làm mất trường thu hồi hoặc version mà node mới vừa thêm.
+Upgrading multiple application versions requires defined read/write compatibility. An old node must not rewrite a record and strip revocation or version fields newly added by a newer node.
 
-### 10.3. Bộ nhớ, eviction và số lượng phiên
+### 10.3. Memory, Eviction, and Session Counts
 
-Kho phiên cần giới hạn dung lượng, kích thước record và số phiên theo chính sách. Một ứng dụng có thể vô tình tạo session cho mọi request ẩn danh hoặc static asset, làm tăng tải mà không có nhu cầu xác thực tương ứng.
+The session store needs limits on total capacity, record size, and session counts per policy. An application can inadvertently create sessions for every anonymous request or static asset, increasing load without matching authentication needs.
 
-Nếu kho dùng eviction, việc mất một phiên hợp lệ có thể buộc người dùng đăng nhập lại. Không xử lý eviction bằng cách cho phép token không có record đi tiếp. Cần theo dõi và lựa chọn cơ chế vận hành phù hợp vai trò của kho.
+If the store uses eviction, losing a valid session can force users to log in again. Never handle eviction by allowing tokens without records to proceed. Monitor and select operational configurations suited to the store's role.
 
-Giới hạn số phiên mỗi tài khoản cũng cần thao tác nhất quán. Hai lần đăng nhập đồng thời không được vượt chính sách chỉ vì cùng đọc thấy số phiên hiện tại còn thấp, nếu giới hạn đó là yêu cầu bắt buộc.
+Per-account session count limits also require consistent operations. Two concurrent logins must not exceed policy merely because both read a low current count, if that limit is a mandatory requirement.
 
-## 11. Theo dõi vận hành và kiểm toán
+## 11. Operational Monitoring and Auditing
 
-Theo dõi độ trễ và lỗi đọc/ghi, xung đột version, cache hit, eviction, dung lượng, TTL bất thường, độ trễ replication và kết quả thu hồi. Chỉ số cần phục vụ một câu hỏi cụ thể: hệ thống đang chậm, mất trạng thái hay chấp nhận dữ liệu cũ?
+Track read/write latency and errors, version conflicts, cache hits, evictions, capacity, anomalous TTLs, replication lag, and revocation outcomes. Metrics must answer a specific question: is the system slow, losing state, or accepting stale data?
 
-Tách các kết quả sau trong quan sát nội bộ:
+Separate the following outcomes in internal observability:
 
-- Không có session record theo hợp đồng.
-- Bản ghi có nhưng hết hạn hoặc bị thu hồi.
-- Kho dữ liệu không sẵn sàng.
-- Record sai schema hoặc không qua kiểm tra ngữ cảnh.
-- Quyền nghiệp vụ không đủ dù phiên hợp lệ.
+- No session record per contract.
+- Record exists but expired or revoked.
+- Data store unavailable.
+- Malformed schema or failed context validation.
+- Insufficient business permissions despite valid session.
 
-Client không nhất thiết được biết mọi chi tiết nội bộ, nhưng vận hành cần phân biệt chúng để tránh chẩn đoán sai. Chẳng hạn, lỗi kho tăng đột ngột không nên bị báo cáo như một đợt người dùng tự logout.
+Clients do not necessarily need all internal details, yet operations must distinguish them to avoid misdiagnosis. For example, a spike in store errors should not be reported as a wave of users logging themselves out.
 
-Audit có thể ghi tạo phiên, đổi token, thu hồi và thay đổi trạng thái quan trọng bằng `session_ref` không cấp quyền. Không ghi raw token hoặc verifier. Nếu cần bằng chứng thu hồi bền vững, chọn luồng audit phù hợp thay vì chỉ dựa vào log debug của client Redis.
+Audits can log session creation, token rotation, revocation, and critical state changes using non-privilege-granting `session_ref`. Never log raw tokens or verifiers. If durable revocation proof is needed, choose an appropriate audit pipeline rather than relying on Redis client debug logs.
 
-Metric nên có nhãn hữu hạn như thao tác, kết quả và vùng triển khai. Không dùng token, session ID, email hay subject ID làm nhãn tăng không giới hạn.
+Metrics should have bounded labels such as operation, outcome, and deployment region. Do not use tokens, session IDs, emails, or subject IDs as unbounded labels.
 
-## 12. Tình huống xuyên suốt: ba node và một lần logout
+## 12. End-to-End Scenario: Three Nodes and One Logout
 
-Một ứng dụng có ba node A, B, C; session store dùng một primary, một replica và cache cục bộ. Người dùng đăng nhập ở A rồi chọn logout ở B.
+An application has three nodes A, B, C; the session store uses one primary, one replica, and local caches. A user logs in on A and then selects logout on B.
 
-| Mốc | Tình huống | Điều thiết kế cần giải quyết |
+| Milestone | Scenario | Design Question to Resolve |
 |---|---|---|
-| T0 | A tạo phiên và trả cookie | Bản ghi cùng thời hạn đã được ghi đúng mức bảo đảm chưa? |
-| T1 | C đọc và cache phiên đang hoạt động | Cache được giữ bao lâu và tham gia thu hồi thế nào? |
-| T2 | B thu hồi ở primary | Kết quả trả cho người dùng bảo đảm phạm vi nào? |
-| T3 | C nhận request mang token cũ | Có từ chối theo cửa sổ nhất quán đã định không? |
-| T4 | Primary lỗi trước khi quyết định thu hồi được phản ánh đầy đủ | Node được nâng lên có thể giữ trạng thái cũ không? |
-| T5 | Hệ thống phục hồi | Điều kiện nào ngăn phiên cũ tự hoạt động lại? |
+| T0 | A creates session and returns cookie | Were the record and deadlines persisted at the right guarantee level? |
+| T1 | C reads and caches active session | How long is cache held and how does it participate in revocation? |
+| T2 | B revokes at primary | What scope does the response returned to the user guarantee? |
+| T3 | C receives request carrying old token | Does it reject within the defined consistency window? |
+| T4 | Primary fails before revocation decision fully propagates | Can the promoted node hold stale state? |
+| T5 | System recovers | What condition prevents old sessions from reactivating on their own? |
 
-Nếu chỉ kiểm tra luồng bình thường, nhóm phát triển có thể kết luận logout đã hoạt động vì request tiếp theo trên B bị từ chối. Nhưng C và trạng thái sau failover mới cho biết phạm vi bảo đảm thực sự.
+Testing only the happy path can lead the development team to conclude logout worked because the next request on B was denied. Yet C and post-failover state reveal the true guarantee scope.
 
-Một thiết kế chấp nhận độ trễ ngắn cần nêu rõ giới hạn và cách đo. Một thiết kế yêu cầu thu hồi chặt hơn cho thao tác đặc quyền phải có nguồn kiểm tra và chiến lược nhất quán tương ứng; không thể đạt chỉ bằng việc đổi tên phương thức thành `revokeImmediately()`.
+A design accepting brief latency must state clear bounds and how they are measured. A design requiring tighter revocation for privileged actions must have a corresponding verification source and consistency strategy; it cannot be achieved merely by renaming a method `revokeImmediately()`.
 
-## 13. Các tình huống cần kiểm chứng khi triển khai
+## 13. Scenarios to Verify During Implementation
 
-| Tình huống | Kết quả mong đợi |
-|---|---|
-| Request đi qua các node khác nhau | Nhận diện đúng cùng phiên và chính sách. |
-| Client gửi token tự tạo hoặc chỉ gửi lookup ID | Không được coi là phiên đã xác thực. |
-| Cookie và tenant không phù hợp ngữ cảnh | Không đọc hoặc cấp quyền theo bản ghi của tenant khác. |
-| Bản ghi quá deadline nhưng chưa được dọn | Request bị từ chối theo thời gian logic. |
-| Touch đồng thời với logout | Không phục hồi trạng thái hoạt động. |
-| Hai request cập nhật hoạt động ngược thứ tự | Không làm lùi mốc hoặc vượt absolute deadline. |
-| Ghi record nhưng lỗi đặt thời hạn | Không để phiên có hiệu lực ngoài chính sách. |
-| Ghi đè dữ liệu bằng lệnh làm mất TTL | Được phát hiện hoặc ngăn bởi adapter và kiểm tra phù hợp. |
-| Rotation có request dùng token cũ | Hành vi đúng với quy tắc chuyển tiếp đã định. |
-| Logout toàn bộ đồng thời với đăng nhập | Phiên được cấp tuân theo đúng căn cứ và version. |
-| Chỉ mục theo tài khoản bị thiếu hoặc thừa | Không tuyên bố thu hồi đầy đủ chỉ dựa trên chỉ mục lỗi. |
-| Cache hoặc replica chưa nhận quyết định mới | Cửa sổ không nhất quán được giới hạn và quan sát. |
-| Failover sau thao tác thu hồi | Bảo đảm đã chọn được kiểm tra bằng hành vi thực tế. |
-| Nạp lại snapshot cũ | Không tự chấp nhận lại phiên đã bị loại ngoài thiết kế. |
-| Kho phiên mất kết nối | Không mặc định cho phép hoặc tự tạo phiên xác thực. |
-| Bật logging, dump lỗi và tracing | Không xuất hiện token, verifier hoặc dữ liệu credential khác. |
-| Nâng cấp nhiều phiên bản ứng dụng | Không mất trường trạng thái hoặc suy giảm kiểm tra. |
+| Scenario | Expected Outcome |
+| --- | --- |
+| Requests traverse different nodes | Correctly recognizes the same session and policy. |
+| Client sends self-crafted token or only lookup ID | Not treated as an authenticated session. |
+| Cookie and tenant mismatch context | Does not read or authorize from another tenant's record. |
+| Record past deadline yet uncleaned | Request rejected per logical time. |
+| Touch concurrent with logout | Does not restore active state. |
+| Two requests update activity out of order | Does not move milestone backward or exceed absolute deadline. |
+| Writing record succeeds yet setting expiration fails | Does not leave session valid outside policy. |
+| Overwriting data with command that clears TTL | Detected or prevented by adapter and appropriate checks. |
+| Rotation has requests using old token | Behavior matches defined handoff rules. |
+| Global logout concurrent with login | Issued session obeys proper basis and version. |
+| Per-account index missing or over-populated | Does not claim complete revocation based solely on faulty index. |
+| Cache or replica has not received new decision | Inconsistency window is bounded and observed. |
+| Failover after revocation | Selected guarantees verified by actual behavior. |
+| Reloading stale snapshot | Does not auto-reaccept excluded sessions contrary to design. |
+| Session store disconnects | Does not default to allowing or auto-creating authenticated sessions. |
+| Logging, error dumps, and tracing enabled | No tokens, verifiers, or other credential data appear. |
+| Multi-version application upgrade | Does not lose state fields or degrade checks. |
 
-Các tình huống có thể dùng token giả lập, đồng hồ kiểm soát được và công cụ tạo lỗi trong môi trường kiểm thử. Không đưa credential phiên thật của người dùng vào dữ liệu minh họa hoặc báo cáo công khai.
+Scenarios can use simulated tokens, controllable clocks, and fault-injection tools in test environments. Never place real user session credentials in illustrative data or public reports.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Chỉ lưu phiên trong memory nhưng nghĩ các node đã chia sẻ | Hành vi đăng nhập không nhất quán | Xác minh repository và topology thực tế. |
-| Xem session store như cache có thể bỏ qua | Thiếu trạng thái vẫn được cấp quyền | Định nghĩa nó là nguồn quyết định theo kiến trúc. |
-| Lưu raw token ở mọi khóa/log | Việc đọc dữ liệu có thể cho phép replay | Giảm bản sao bí mật và dùng verifier khi phù hợp. |
-| Touch bằng cách ghi lại snapshot cũ | Có thể làm sống lại phiên thu hồi | Cập nhật có điều kiện và version. |
-| Dùng TTL trượt mà không có giới hạn cứng | Phiên hoạt động kéo dài ngoài ý định | Kiểm tra deadline gốc và thời hạn còn lại. |
-| Đọc replica để thu hồi ngay mà không đánh giá độ trễ | Chấp nhận trạng thái cũ | Chọn nguồn đọc theo bảo đảm cần có. |
-| Cho rằng replication hoặc lệnh chờ xác nhận loại bỏ mọi mất ghi | Đánh giá sai khả năng phục hồi phiên cũ | Phân biệt nguyên tử, độ bền và nhất quán qua failover. |
-| Backup phiên rồi nạp lại như dữ liệu thông thường | Có thể phục hồi quyền đã thu hồi | Có chính sách khôi phục và kiểm tra thế hệ phiên. |
-| Dùng role snapshot vô thời hạn | Quyền bị thu hồi vẫn có thể dùng | Kiểm tra chính sách hoặc version quyền. |
+| Storing sessions only in memory while assuming nodes share | Inconsistent login behavior | Verify actual repository and topology. |
+| Treating session store as an ignorable cache | Privileges granted when state is missing | Define it as an architectural decision source. |
+| Storing raw tokens in every key/log | Data read access enables replay | Minimize secret copies and use verifiers when appropriate. |
+| Touching by overwriting stale snapshot | Can revive revoked sessions | Use conditional updates and versions. |
+| Sliding TTL with no hard limit | Sessions live past intent | Check original deadlines and remaining lifetime. |
+| Reading replicas for immediate revocation without latency check | Accepts stale state | Choose read sources per required guarantees. |
+| Assuming replication or wait commands eliminate all write loss | Misjudges old-session revival risk | Distinguish atomicity, durability, and failover consistency. |
+| Backing up sessions and reloading as normal data | Can restore revoked privileges | Have recovery policies and session generation checks. |
+| Using role snapshots indefinitely | Revoked permissions stay usable | Check policy or permission versions. |
 
-## 15. Bài tập thiết kế
+## 15. Design Exercise
 
-Một nền tảng học tập chạy trên bốn node và có cổng quản trị đặc quyền. Phiên dùng opaque cookie, có idle timeout, giới hạn cứng, màn hình liệt kê thiết bị và chức năng logout toàn bộ. Nhóm dự kiến dùng Redis cùng cache cục bộ để giảm độ trễ.
+A learning platform runs on four nodes and has a privileged admin portal. Sessions use opaque cookies, with idle timeout, hard limits, a device-listing screen, and global logout. The team plans to use Redis alongside local caches to reduce latency.
 
-Hãy đề xuất session record, cách tạo khóa tra cứu, nguồn kiểm tra trạng thái tài khoản và hợp đồng cho `touch`, `revoke`, `revokeAll`. Làm rõ phần dữ liệu nào có thẩm quyền, phần nào chỉ là chỉ mục hoặc cache và bí mật nào không được ghi log.
+Propose the session record, how lookup keys are created, the source for checking account status, and contracts for `touch`, `revoke`, and `revokeAll`. Clarify which data is authoritative, which is merely index or cache, and which secrets must not be logged.
 
-Tiếp theo, mô tả hành vi khi primary lỗi ngay sau logout, một cache còn trạng thái cũ và hệ thống được khôi phục từ snapshot trước sự cố. Thiết kế cần giải thích bằng chứng nào đủ để nói phiên đã bị chặn trong phạm vi đã chọn, thay vì chỉ liệt kê công nghệ lưu trữ.
+Next, describe behavior when the primary fails right after logout, a cache holds stale state, and the system restores from a pre-incident snapshot. The design must explain what evidence suffices to state a session is blocked within the chosen scope, rather than merely listing storage technologies.

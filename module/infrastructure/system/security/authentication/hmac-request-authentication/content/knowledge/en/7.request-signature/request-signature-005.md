@@ -1,14 +1,14 @@
-# Signature prefix
+# Signature Prefix
 
-> **Chương:** Request signature  
-> **Chủ đề:** Tiền tố (*prefix*) ở giá trị chữ ký HMAC của HTTP request: ý nghĩa, cách định dạng, cách kiểm tra, quản lý phiên bản và những lỗi an toàn thường gặp.  
-> **Bối cảnh:** Xác thực HTTP request bằng shared secret và canonical request bao gồm phương thức, URI, header hoặc body theo hợp đồng ký. Bài học dùng Java 17, kết nối với timestamp/nonce chống replay, key rotation, kiểm thử proxy/gateway và phân biệt xác thực với phân quyền.
+> **Chapter:** Request signature  
+> **Topic:** Prefixes (*prefix*) in HTTP request HMAC signature values: meaning, formatting, validation, version management, and common security pitfalls.  
+> **Context:** HTTP request authentication using a shared secret and a canonical request containing method, URI, headers, or body per the signing contract. This lesson uses Java 17 and connects to timestamp/nonce replay protection, key rotation, proxy/gateway testing, and distinguishing authentication from authorization.
 
-## 1. Signature prefix là gì?
+## 1. What Is a Signature Prefix?
 
-Khi client gửi mã xác thực HMAC trong HTTP header, API thường không gửi trực tiếp dãy bytes nhị phân của MAC. Thay vào đó, client **mã hóa MAC** thành chuỗi (ví dụ hex hoặc Base64URL), rồi có thể đặt một **tiền tố** trước chuỗi đó để chỉ ra định dạng hoặc phiên bản của giao thức ký.
+When a client sends an HMAC authentication code in an HTTP header, APIs typically do not send raw binary MAC bytes directly. Instead, the client **encodes the MAC** into a string (such as hex or Base64URL) and may prepend a **prefix** before that string to indicate the format or signing protocol version.
 
-Ví dụ một hợp đồng minh họa:
+Example illustrative contract:
 
 ```http
 POST /v1/orders?mode=commit HTTP/1.1
@@ -18,44 +18,44 @@ X-Client-Id: partner-01
 X-Key-Id: key-2026-11
 X-Timestamp: 1795800000
 X-Nonce: jGQxAvUBWtpDx4qxKJiZ4Q
-X-Request-Signature: hmac-sha256-v1=<64-ky-tu-hex-chu-thuong>
+X-Request-Signature: hmac-sha256-v1=<64-lowercase-hex-chars>
 
 {"orderId":"ORD-1024","amount":200000}
 ```
 
-Trường `X-Request-Signature` được định nghĩa:
+The `X-Request-Signature` field is defined as:
 
 ```text
 signature-value = "hmac-sha256-v1=" + lowercase_hex(hmac_tag)
 hmac_tag        = HMAC_SHA256(shared_secret, canonical_request_bytes)
 ```
 
-Trong đó:
+Where:
 
-- **`hmac-sha256-v1=`** là *signature prefix*, một chuỗi ASCII cố định gồm định danh thuật toán/phiên bản và dấu phân cách `=`.
-- **64 ký tự hex chữ thường phía sau** là biểu diễn của tag HMAC-SHA256 đầy đủ **32 bytes**.
-- **`X-Request-Signature`** là tên header do hợp đồng API chọn; tên header và tiền tố là hai khái niệm khác nhau.
-- **`X-Key-Id`** dùng để định vị secret theo client và chính sách rotation; key ID **không phải** signature prefix.
+- **`hmac-sha256-v1=`** is the *signature prefix*, a fixed ASCII string containing the algorithm/version identifier and the `=` delimiter.
+- **The 64 lowercase hex characters following it** represent the full **32-byte** HMAC-SHA256 tag.
+- **`X-Request-Signature`** is the header name chosen by the API contract; header name and prefix are two different concepts.
+- **`X-Key-Id`** locates the secret per client and rotation policy; key ID is **not** a signature prefix.
 
-Các tên và định dạng trên là **ví dụ của một giao thức tự thiết kế**, không phải định dạng HTTP áp dụng cho mọi API. Trong hệ thống khác, tiền tố có thể trông như `sha256=`, `v1=`, `HMAC-SHA256 ` hoặc nằm trong một trường có cấu trúc hơn. Không được trộn các dạng đó nếu hợp đồng không quy định.
+These names and formats are **an example of a custom protocol**, not an HTTP format applied across all APIs. In another system, a prefix might look like `sha256=`, `v1=`, `HMAC-SHA256 `, or sit inside a more structured field. Never mix such formats unless the contract specifies it.
 
-**Mục tiêu:** Người học cần biết chính xác prefix đang biểu thị điều gì, parse prefix mà không để kẻ gửi điều khiển thuật toán xác minh, ràng buộc phiên bản với canonical request và key policy, đồng thời viết và kiểm thử mã Java 17 có thể sử dụng làm lõi xác minh.
+**Objective:** Learners need to know precisely what a prefix denotes, parse prefixes without letting the sender dictate the verification algorithm, bind versions to the canonical request and key policy, and write and test Java 17 code suitable as a verification core.
 
-## 2. Vì sao cần signature prefix?
+## 2. Why Is a Signature Prefix Needed?
 
-Tiền tố hỗ trợ **mô tả định dạng** và **định tuyến xử lý giao thức**, giúp giảm mơ hồ khi nhiều bên trao đổi chữ ký.
+Prefixes assist with **format description** and **protocol handling dispatch**, reducing ambiguity when multiple parties exchange signatures.
 
-| Mục đích | Prefix hỗ trợ ra sao | Giới hạn cần nhớ |
+| Purpose | How a prefix helps | Limits to keep in mind |
 | --- | --- | --- |
-| Nhận biết kiểu tag | `hmac-sha256-v1=` cho biết phía sau là hex của HMAC-SHA256 theo v1 | Không chứng minh tag hợp lệ |
-| Nhận biết phiên bản | `v1=` cho phép phân biệt một cấu trúc chữ ký với phiên bản khác | Version chỉ đáng tin khi được **policy server** cho phép và xác minh đúng |
-| Tránh nhầm encoding | Hợp đồng chỉ rõ 64 hex thay vì Base64URL 43 ký tự | Parser phải kiểm tra độ dài, alphabet, chữ hoa/thường |
-| Hỗ trợ nâng cấp giao thức | Có thể cùng tồn tại v1/v2 trong thời gian chuyển đổi có kiểm soát | Không chấp nhận version cũ vô thời hạn; không cho downgrade tùy ý |
-| Quan sát vận hành | Có thể ghi log phiên bản giao thức được phép mà không ghi tag | Không log toàn bộ chữ ký hay secret |
+| Identifying tag type | `hmac-sha256-v1=` indicates lowercase hex of HMAC-SHA256 v1 follows | Does not prove the tag is valid |
+| Identifying version | `v1=` distinguishes one signature structure from another | Version is only trustworthy when permitted by **server policy** and properly verified |
+| Avoiding encoding confusion | Contract specifies 64 hex chars rather than 43-char Base64URL | Parser must check length, alphabet, and casing |
+| Supporting protocol upgrades | Allows v1/v2 coexistence during controlled migration windows | Never accept old versions indefinitely; disallow arbitrary downgrade |
+| Operational observability | Allows logging allowed protocol versions without logging the tag | Never log full signatures or secrets |
 
-Điểm mấu chốt: **prefix là dữ liệu do bên gửi khai báo**, có thể bị sửa. Nếu server tin tiền tố và chạy bất cứ thuật toán nào client yêu cầu, nó mở ra nguy cơ *algorithm confusion* hoặc *downgrade*.
+Key point: **a prefix is sender-asserted data**, which can be tampered with. If the server trusts the prefix and executes whatever algorithm the client requests, it introduces *algorithm confusion* or *downgrade* risks.
 
-Ví dụ thiết kế yếu:
+Example of a weak design:
 
 ```text
 if signature startsWith("sha1="):
@@ -63,29 +63,29 @@ if signature startsWith("sha1="):
 else if signature startsWith("sha256="):
     verify_with_HMAC_SHA256(...)
 else:
-    accept_legacy_unsigned_request(...)   // LỖ HỔNG
+    accept_legacy_unsigned_request(...)   // VULNERABILITY
 ```
 
-Ngay cả khi không có nhánh chấp nhận request không ký, việc tiếp tục cho phép thuật toán không còn được phê duyệt hoặc định dạng cũ có thể phá vỡ chính sách bảo mật. **Hợp đồng server** phải quyết định client/key/endpoint được phép dùng phiên bản nào; prefix chỉ là đầu vào để kiểm tra **có khớp** hợp đồng đó không.
+Even without a branch accepting unsigned requests, continuing to permit unapproved algorithms or legacy formats can break security policy. **The server contract** must decide which version a client/key/endpoint may use; the prefix is merely input checked **for conformance** against that contract.
 
-## 3. Phân biệt ba loại tiền tố thường bị nhầm lẫn
+## 3. Distinguishing Three Commonly Confused Prefixes
 
-### 3.1 Prefix ở giá trị header chữ ký
+### 3.1 Prefix in the signature header value
 
-Ví dụ:
+Example:
 
 ```text
 X-Request-Signature: hmac-sha256-v1=<hex-tag>
                          └── prefix ──┘  └─ tag ─┘
 ```
 
-Đây là *format prefix*, xuất hiện **ngoài kết quả HMAC nhị phân**. Bên xác minh phải loại phần prefix theo đúng cú pháp rồi chuyển phần tag từ hex thành bytes để so sánh.
+This is a *format prefix*, appearing **outside the binary HMAC output**. The verifier must strip the prefix per exact syntax and decode the hex tag into bytes for comparison.
 
-Chỉ cắt prefix đúng định dạng đã đăng ký. Không được loại bỏ tùy ý mọi đoạn trước `=`, rồi cố đoán thuật toán từ độ dài tag.
+Strip only the exact registered prefix. Never strip arbitrary text before `=` and try to guess the algorithm from tag length.
 
-### 3.2 Domain/version prefix bên trong canonical request
+### 3.2 Domain/version prefix inside the canonical request
 
-Một giao thức cũng có thể quy định **dòng đầu** của dữ liệu được ký:
+A protocol may also specify a **first line** inside the signed data:
 
 ```text
 request-hmac-v1
@@ -95,56 +95,56 @@ POST
 ...
 ```
 
-`request-hmac-v1` là một nhãn phiên bản/ngữ cảnh nằm **trong bytes được HMAC bảo vệ**. Nó giúp ràng buộc tag với một hợp đồng cụ thể; đây cũng là một dạng *domain separation* theo giao thức khi các bên định nghĩa nhất quán.
+`request-hmac-v1` is a version/context label **inside the bytes protected by HMAC**. It binds the tag to a specific contract; this also acts as protocol-level *domain separation* when defined consistently by both parties.
 
-**Hai prefix không đồng nghĩa:**
+**The two prefixes are not synonymous:**
 
-- `hmac-sha256-v1=` ở header giúp parser nhận dạng định dạng chữ ký nhận được.
-- `request-hmac-v1` trong canonical bytes trở thành đầu vào HMAC; bên không biết secret không thể tự tạo tag hợp lệ cho canonical bytes đã đổi.
+- `hmac-sha256-v1=` in the header helps the parser recognize the received signature format.
+- `request-hmac-v1` in the canonical bytes becomes HMAC input; a party lacking the secret cannot forge a valid tag for modified canonical bytes.
 
-Nhãn nằm trong canonical request không thay thế việc kiểm tra audience, key, đường dẫn hoặc phân quyền. Khi tái sử dụng key giữa các giao thức (thực tế nên tránh), domain separation càng quan trọng để hạn chế việc mang tag từ ngữ cảnh này sang ngữ cảnh khác.
+A label inside the canonical request does not replace checking audience, key, path, or authorization. Whenever keys are reused across protocols (which should be avoided in practice), domain separation becomes even more critical to restrict cross-context tag replay.
 
-### 3.3 Signature prefix không phải credential, secret hay key ID
+### 3.3 A signature prefix is not a credential, secret, or key ID
 
-| Trường | Vai trò | Ai có thể biết? |
+| Field | Role | Who may know it? |
 | --- | --- | --- |
-| Prefix như `hmac-sha256-v1=` | Định dạng/phiên bản chữ ký | Công khai |
-| `X-Key-Id: key-2026-11` | Tìm phiên bản secret được phép | Thường công khai trong request |
-| Shared secret | Khóa dùng tính HMAC | Chỉ các bên được cấp quyền |
-| MAC/tag | Mã kiểm tra được tạo từ secret và canonical bytes | Có thể truyền qua HTTP header; không nên log rộng rãi |
-| Timestamp và nonce | Ngữ cảnh chống replay | Có thể truyền công khai nhưng **phải được ký** |
+| Prefix like `hmac-sha256-v1=` | Signature format/version | Public |
+| `X-Key-Id: key-2026-11` | Locate permitted secret version | Usually public in request |
+| Shared secret | Key used to compute HMAC | Only authorized parties |
+| MAC/tag | Verification code computed from secret and canonical bytes | Transmissible via HTTP header; avoid broad logging |
+| Timestamp and nonce | Anti-replay context | Transmissible publicly, **must be signed** |
 
-Không coi prefix như token bí mật. HMAC cung cấp xác thực theo secret; prefix chỉ mô tả cách trình bày và cách chọn hợp đồng kiểm tra.
+Never treat a prefix as a secret token. HMAC provides secret-based authentication; the prefix only describes presentation and verification contract selection.
 
-## 4. Định nghĩa hợp đồng prefix chặt chẽ
+## 4. Defining a Strict Prefix Contract
 
-Một API nên ghi rõ **grammar**, encoding, cách dựng canonical request, thuật toán, key policy và quy tắc từ chối. Giả sử endpoint `POST /v1/orders` cho phép đúng profile `HMAC-SHA256 v1`.
+An API should clearly document **grammar**, encoding, canonical request construction, algorithm, key policy, and rejection rules. Suppose endpoint `POST /v1/orders` permits exclusively the `HMAC-SHA256 v1` profile.
 
-### 4.1 Grammar của header chữ ký
+### 4.1 Signature header grammar
 
-Ví dụ hợp đồng:
+Contract example:
 
 ```text
 HEADER_NAME  = "X-Request-Signature"
 PREFIX       = "hmac-sha256-v1="
-TAG_ENCODING = 64 ký tự hex chữ thường [0-9a-f]
+TAG_ENCODING = 64 lowercase hex chars [0-9a-f]
 VALUE        = PREFIX + TAG_ENCODING
 TAG_BYTES    = 32
 ```
 
-Các quyết định cần ghi tường minh:
+Decisions to document explicitly:
 
-1. **Tên header** theo quy tắc HTTP là không phân biệt chữ hoa/chữ thường; **giá trị prefix** được xử lý **đúng từng ký tự** theo hợp đồng.
-2. Chỉ chấp nhận **một** giá trị header chữ ký. Nếu nhận header lặp, giá trị list bị gộp bằng dấu phẩy, hoặc nhiều định dạng mơ hồ thì từ chối trước xác minh.
-3. Không chấp nhận whitespace bên trong giá trị, dấu `=` thừa, ký tự ngoài `[0-9a-f]`, chuỗi quá dài, newline hoặc dữ liệu đính kèm sau tag. Nếu framework đã chuẩn hóa optional whitespace ở ranh giới HTTP, phải nhất quán về quy tắc đó; không tự `trim()` tùy tiện ở nhiều lớp.
-4. Chỉ cho phép **hex chữ thường**. Nếu cần Base64URL, hãy đặc tả thành **một profile khác** với alphabet, padding và chiều dài chính xác, thay vì chấp nhận cả hai bằng cách đoán.
-5. Không nhận tag bị cắt ngắn nếu giao thức yêu cầu tag đầy đủ; không nhận tiền tố không xác định.
+1. **Header name** is case-insensitive per HTTP rules; **prefix value** is matched **character-for-character** per contract.
+2. Accept only **one** signature header value. Reject duplicate headers, comma-merged list values, or ambiguous formats prior to verification.
+3. Disallow internal whitespace, extra `=` signs, characters outside `[0-9a-f]`, oversized strings, newlines, or trailing data after the tag. If a framework normalizes optional whitespace at the HTTP boundary, stay consistent on that rule; never `trim()` arbitrarily across multiple layers.
+4. Permit only **lowercase hex**. If Base64URL is needed, specify it as **a separate profile** with exact alphabet, padding, and length rather than accepting both by guessing.
+5. Reject truncated tags if the protocol mandates a full tag; reject unknown prefixes.
 
-**Lưu ý cú pháp:** `<64-ky-tu-hex-chu-thuong>` trong ví dụ HTTP là placeholder, không phải chữ ký có thể xác minh. Chữ ký thực cần chứa chính xác 64 ký tự hex tương ứng tag 32 bytes.
+**Syntax note:** `<64-lowercase-hex-chars>` in the HTTP example is a placeholder, not a verifiable signature. An actual signature must contain exactly 64 hex characters corresponding to a 32-byte tag.
 
-### 4.2 Hợp đồng bytes được ký
+### 4.2 Signed bytes contract
 
-Để prefix `hmac-sha256-v1=` có ý nghĩa, các bên phải biết HMAC ký dữ liệu nào. Ví dụ:
+For the `hmac-sha256-v1=` prefix to have meaning, both sides must know which data HMAC signs. Example:
 
 ```text
 canonical-v1 = UTF8(
@@ -161,91 +161,91 @@ canonical-v1 = UTF8(
 )
 ```
 
-Trong đó:
+Where:
 
-- `METHOD` là HTTP method theo hợp đồng, ví dụ `POST`.
-- `RAW_TARGET` là path cộng query ở **ranh giới tin cậy nơi xác minh**, ví dụ `/v1/orders?mode=commit`; quy tắc percent-encoding, đường dẫn, query lặp phải được định nghĩa rõ.
-- `CONTENT_TYPE` trong ví dụ được cố định là `application/json`; nếu hỗ trợ thêm định dạng phải có quy tắc chính xác.
-- `CLIENT_ID`, `KEY_ID` và audience ràng buộc request với key/policy phù hợp; không coi client tự khai là đã được chứng thực trước khi MAC khớp.
-- `TIMESTAMP` và `NONCE` nằm trong dữ liệu ký để được kiểm tra chống replay.
-- `BODY_SHA256_HEX` là SHA-256 hex chữ thường của **bytes body thực nhận** theo hợp đồng, không phải hash của JSON đã parse rồi serialize lại.
+- `METHOD` is the HTTP method per contract, e.g., `POST`.
+- `RAW_TARGET` is path plus query at **the trusted verification boundary**, e.g., `/v1/orders?mode=commit`; percent-encoding, path, and duplicate query rules must be clearly defined.
+- `CONTENT_TYPE` in the example is fixed to `application/json`; supporting additional types requires exact rules.
+- `CLIENT_ID`, `KEY_ID`, and audience bind the request to the proper key/policy; never treat client-claimed values as authenticated before the MAC matches.
+- `TIMESTAMP` and `NONCE` reside in the signed data to be checked against replay.
+- `BODY_SHA256_HEX` is the lowercase hex SHA-256 of the **actually received body bytes** per contract, not the hash of parsed and re-serialized JSON.
 
-Chuỗi sử dụng byte LF `0x0A` giữa các dòng và **không** có LF cuối. Các field phải bị giới hạn ký tự hợp lệ; nếu chúng chứa CR/LF thì không được cho phá cấu trúc dòng. Những header/metadata khác ảnh hưởng đến routing, tenant, encoding hoặc nghiệp vụ phải được ký thêm hoặc ràng buộc đáng tin tại gateway.
+The string uses LF byte `0x0A` between lines and **no** trailing LF. Fields must be restricted to valid characters; if they contain CR/LF they must not break line structure. Other headers/metadata affecting routing, tenant, encoding, or business logic must also be signed or reliably bound at the gateway.
 
-Công thức cuối cùng:
+Final formula:
 
 ```text
 tag_bytes = HMAC_SHA256(shared_secret, canonical-v1)
 signature_header = "hmac-sha256-v1=" + lowercase_hex(tag_bytes)
 ```
 
-HMAC không thể tự biết HTTP method, URI, query hoặc header nào phải được ký; **canonical contract** mới quyết định điều đó.
+HMAC cannot infer which HTTP method, URI, query, or headers must be signed; the **canonical contract** determines that.
 
-### 4.3 Ràng buộc prefix với phiên bản một cách an toàn
+### 4.3 Safely binding prefix to version
 
-Giả sử hệ thống hỗ trợ một lộ trình nâng cấp. Không nên để client chọn v2 chỉ vì gửi prefix v2; server cần kiểm tra:
+Suppose the system supports an upgrade path. Never let the client pick v2 simply by sending a v2 prefix; the server must check:
 
 ```text
 (clientId, keyId, audience, endpoint)
     -> allowed signing profiles
-    -> canonical format được phép
-    -> MAC algorithm được phép
-    -> key hiệu lực cho profile đó
+    -> allowed canonical format
+    -> allowed MAC algorithm
+    -> active key for that profile
 ```
 
-Sau khi chọn/kiểm tra profile, xác minh MAC phải dùng đúng canonical bytes **có nhãn version tương ứng**. Nếu một profile mới thay thuật toán, encoding hoặc các field được ký, hãy công bố version mới và bộ test vector. Tách secret theo giao thức/đích nếu khả thi.
+After selecting/validating the profile, MAC verification must use the canonical bytes **carrying the matching version label**. If a new profile alters the algorithm, encoding, or signed fields, publish a new version and test vector suite. Isolate secrets by protocol/audience whenever feasible.
 
-Đổi prefix `hmac-sha256-v1=` thành `hmac-sha256-v2=` không tự tạo chữ ký v2: server phải có đặc tả v2 và đối chiếu key policy; các bytes canonical v2 khác phải được ký lại. Không âm thầm chấp nhận lại v1 khi xác minh v2 thất bại.
+Changing the prefix `hmac-sha256-v1=` to `hmac-sha256-v2=` does not create a v2 signature: the server must have a v2 specification and enforce key policy; differing v2 canonical bytes must be re-signed. Never silently accept v1 when v2 verification fails.
 
-## 5. Quy trình xác minh signature prefix
+## 5. Signature Prefix Verification Workflow
 
 ```mermaid
 flowchart TD
-    A["HTTP request tới verifier"] --> B{"Một signature header, đúng cấu trúc?"}
-    B -->|Không| R["Từ chối"]
-    B -->|Có| C["Lấy profile được phép từ endpoint / client / key policy"]
-    C --> D{"Prefix và encoding khớp profile?"}
-    D -->|Không| R
-    D -->|Có| E["Decode tag thành bytes, kiểm tra độ dài"]
-    E --> F["Dựng canonical request đúng version"]
-    F --> G["Tra key đang hiệu lực"]
-    G --> H["HMAC-SHA256 với key đó"]
-    H --> I{"So sánh tag bytes"}
-    I -->|Sai| R
-    I -->|Đúng| J{"Timestamp được ký còn hợp lệ?"}
-    J -->|Không| R
-    J -->|Có| K["Claim signed nonce nguyên tử"]
-    K --> L{"Nonce mới và store an toàn?"}
-    L -->|"Trùng / lỗi store"| R
-    L -->|Có| M["Kiểm tra phân quyền"]
-    M --> N["Xử lý nghiệp vụ và idempotency"]
+    A["HTTP request reaches verifier"] --> B{"Single signature header, valid structure?"}
+    B -->|No| R["Reject"]
+    B -->|Yes| C["Resolve allowed profile from endpoint / client / key policy"]
+    C --> D{"Prefix and encoding match profile?"}
+    D -->|No| R
+    D -->|Yes| E["Decode tag into bytes, validate length"]
+    E --> F["Build version-specific canonical request"]
+    F --> G["Look up active key"]
+    G --> H["HMAC-SHA256 with that key"]
+    H --> I{"Compare tag bytes"}
+    I -->|Mismatch| R
+    I -->|Match| J{"Is signed timestamp still valid?"}
+    J -->|No| R
+    J -->|Yes| K["Atomically claim signed nonce"]
+    K --> L{"Nonce fresh and store healthy?"}
+    L -->|"Duplicate / store error"| R
+    L -->|Yes| M["Check authorization"]
+    M --> N["Execute business logic and idempotency"]
 ```
 
-**Thứ tự an toàn cần bảo đảm:** malformed prefix phải bị từ chối; key phải thuộc đúng client/endpoint; MAC phải khớp; timestamp/nonce phải được ký và xác minh; phân quyền thuộc lớp sau. Thứ tự kiểm tra định dạng so với key lookup có thể được tối ưu theo kiến trúc, nhưng không được cho phép một request tiếp tục nghiệp vụ khi bất kỳ kiểm tra bắt buộc nào thất bại.
+**Safe ordering invariants:** malformed prefixes must be rejected; the key must belong to the proper client/endpoint; the MAC must match; timestamp/nonce must be signed and verified; authorization belongs to a subsequent layer. Checking format before vs. after key lookup can be optimized per architecture, yet no request may proceed to business execution if any mandatory check fails.
 
-### 5.1 Các lỗi parsing thường gặp
+### 5.1 Common parsing errors
 
-| Input gửi đến | Lỗi | Kết quả theo hợp đồng ví dụ |
+| Incoming input | Issue | Outcome under example contract |
 | --- | --- | --- |
-| `hmac-sha256-v1=<64hex>` | Đúng prefix, đúng alphabet/độ dài | Chuyển sang kiểm tra MAC; chưa kết luận hợp lệ |
-| `<64hex>` | Thiếu prefix | Từ chối |
-| `HMAC-SHA256-V1=<64hex>` | Sai chữ hoa/thường | Từ chối |
-| `hmac-sha256-v2=<64hex>` | Version không được endpoint cho phép | Từ chối |
-| `hmac-sha1-v1=<40hex>` | Thuật toán không được phép | Từ chối |
-| `hmac-sha256-v1=<63hex>` | Tag thiếu một ký tự | Từ chối |
-| `hmac-sha256-v1=<64HEX>` | Hex chữ hoa trái với profile | Từ chối |
-| `hmac-sha256-v1=<64hex>, hmac-sha256-v1=<64hex>` | Header bị gộp/đa giá trị | Từ chối |
-| `hmac-sha256-v1= <64hex>` | Khoảng trắng thừa trong giá trị | Từ chối |
-| `hmac-sha256-v1=<64hex>extra` | Dữ liệu thừa sau tag | Từ chối |
-| Hai header `X-Request-Signature` | Nhập nhằng có thể khác parser | Từ chối trước khi parse tag |
+| `hmac-sha256-v1=<64hex>` | Valid prefix, valid alphabet/length | Proceed to MAC check; not yet valid |
+| `<64hex>` | Missing prefix | Reject |
+| `HMAC-SHA256-V1=<64hex>` | Wrong casing | Reject |
+| `hmac-sha256-v2=<64hex>` | Version not permitted by endpoint | Reject |
+| `hmac-sha1-v1=<40hex>` | Disallowed algorithm | Reject |
+| `hmac-sha256-v1=<63hex>` | Tag short by one char | Reject |
+| `hmac-sha256-v1=<64HEX>` | Uppercase hex violates profile | Reject |
+| `hmac-sha256-v1=<64hex>, hmac-sha256-v1=<64hex>` | Merged/multi-value header | Reject |
+| `hmac-sha256-v1= <64hex>` | Extra whitespace in value | Reject |
+| `hmac-sha256-v1=<64hex>extra` | Trailing data after tag | Reject |
+| Two `X-Request-Signature` headers | Ambiguity that may vary by parser | Reject before parsing tag |
 
-Trong bảng, các nhóm ký tự nằm giữa dấu `<...>` chỉ minh họa kích thước và dạng dữ liệu, không phải tag thật. Đừng dùng regex cho phép khớp một phần như `find()` trên chuỗi có tiền tố/hậu tố tùy ý; cần **khớp toàn bộ giá trị**.
+In the table, character groups inside `<...>` illustrate size and shape only, not real tags. Do not use partial-matching regex like `find()` over strings with arbitrary prefixes/suffixes; require a **full-string match**.
 
-## 6. Ví dụ Java 17: ký, parse và xác minh prefix
+## 6. Java 17 Example: Signing, Parsing, and Verifying Prefixes
 
-Ví dụ tập trung vào `Signature prefix`; nó dùng **một profile duy nhất**, không có fallback thuật toán. Mỗi lần ký dùng một instance `Mac` mới. Tag được mã hóa hex chữ thường và parse lại thành bytes trước khi so sánh.
+The example focuses on `Signature prefix`; it uses **a single profile**, with no algorithm fallback. Each signing call uses a fresh `Mac` instance. The tag is lowercase hex-encoded and parsed back into bytes before comparison.
 
-Lưu mã sau thành `SignaturePrefixDemo.java`:
+Save the code below as `SignaturePrefixDemo.java`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -275,9 +275,9 @@ public final class SignaturePrefixDemo {
             String nonce, byte[] rawBody)
             throws GeneralSecurityException {
 
-        // Ví dụ tối thiểu: giới hạn trường theo hợp đồng.
-        // Production phải xác định thêm header lặp, giới hạn size,
-        // percent-encoding, query, body encoding và trust boundary.
+        // Minimal example: restrict fields per contract.
+        // Production must also enforce duplicate headers, size limits,
+        // percent-encoding, query, body encoding, and trust boundary.
         if (!"POST".equals(method)
                 || !"application/json".equals(contentType)
                 || rawBody == null) {
@@ -332,7 +332,7 @@ public final class SignaturePrefixDemo {
             return false;
         }
 
-        // Hợp đồng chỉ nhận lowercase hex, đúng 64 ký tự.
+        // Contract accepts only lowercase hex, exact 64 chars.
         for (int i = PREFIX.length(); i < value.length(); i++) {
             char c = value.charAt(i);
             if (!((c >= '0' && c <= '9')
@@ -352,7 +352,7 @@ public final class SignaturePrefixDemo {
         byte[] supplied = HexFormat.of().parseHex(hex);
         byte[] expected = hmac(secret, canonical);
 
-        // So sánh tag bytes, tránh tự viết vòng lặp dừng sớm.
+        // Compare tag bytes; avoid hand-rolled early-exit loops.
         return MessageDigest.isEqual(expected, supplied);
     }
 
@@ -397,21 +397,21 @@ public final class SignaturePrefixDemo {
         System.out.println("Tampered target valid: "
                 + verify(demoSecret, changed, signatureHeader));
 
-        // Chỉ HMAC: gửi lại nguyên request vẫn có MAC hợp lệ.
+        // HMAC alone: re-sending exact request still has valid MAC.
         System.out.println("Exact replay MAC valid: "
                 + verify(demoSecret, canonical, signatureHeader));
     }
 }
 ```
 
-Chạy bằng JDK 17:
+Run with JDK 17:
 
 ```bash
 javac SignaturePrefixDemo.java
 java SignaturePrefixDemo
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 Original valid: true
@@ -421,131 +421,131 @@ Tampered target valid: false
 Exact replay MAC valid: true
 ```
 
-Diễn giải:
+Interpretation:
 
-- **Original valid:** Prefix đúng cú pháp, tag đúng key và đúng canonical bytes.
-- **No prefix / Wrong prefix:** Dù phần tag có thể là tag gốc hợp lệ, giá trị header không tuân thủ profile nên bị từ chối ngay.
-- **Tampered target:** Thay query làm canonical bytes khác, tag cũ không còn hợp lệ.
-- **Exact replay MAC valid:** HMAC không biết request đã dùng trước đó. Cần thêm timestamp và nonce store.
+- **Original valid:** Prefix is syntactically valid, tag matches key and canonical bytes.
+- **No prefix / Wrong prefix:** Even if the tag portion is the valid original tag, the header value violates the profile and is rejected immediately.
+- **Tampered target:** Changing the query alters canonical bytes, so the old tag is no longer valid.
+- **Exact replay MAC valid:** HMAC does not know whether the request was used earlier. Timestamp and a nonce store must be added.
 
-**Giới hạn của ví dụ:** `demoSecret` chỉ để chạy thử; ứng dụng thật phải lấy đúng secret đang có hiệu lực của client/key ID. Phương thức `verify` chỉ xử lý giá trị của **một** header đã được HTTP adapter kiểm tra là duy nhất; nó không tự phát hiện duplicate headers, xác minh timestamp/nonce, chống replay, phân quyền hay chuẩn hóa proxy. Với hệ thống production, dữ liệu tiếp tục xử lý phải là chính body/target đã được xác minh.
+**Limitations of the example:** `demoSecret` is for testing only; a real application must fetch the active secret for the client/key ID. `verify` processes only a **single** header value already checked for uniqueness by the HTTP adapter; it does not detect duplicate headers, validate timestamp/nonce, prevent replay, enforce authorization, or normalize proxies. In production, downstream processing must consume the exact verified body/target.
 
-### 6.1 Vì sao không dùng equals hoặc parse lỏng?
+### 6.1 Why avoid equals or loose parsing?
 
-Không dùng:
+Do not use:
 
 ```java
-// Sai: chỉ kiểm tra prefix, bỏ qua tag.
+// Wrong: checks only prefix, skips tag.
 if (signatureHeader.startsWith("hmac-sha256-v1=")) {
     allowRequest();
 }
 
-// Sai: bỏ prefix nào cũng được rồi so tag.
+// Wrong: strips any prefix and compares tag.
 String rawTag = signatureHeader.substring(
         signatureHeader.indexOf('=') + 1);
 ```
 
-Prefix không phải chứng cứ xác thực; MAC phải được tính lại bằng secret. Mã hóa hex chỉ là lớp biểu diễn; cần parse chính xác rồi so sánh bytes bằng API phù hợp như `MessageDigest.isEqual`. Không nên dùng phép so sánh tự viết dừng ngay tại byte sai, vì có thể để lộ chênh lệch thời gian.
+A prefix is not authentication proof; the MAC must be recomputed using the secret. Hex encoding is merely a presentation layer; parse strictly and compare bytes with an appropriate API like `MessageDigest.isEqual`. Never write a custom comparison loop that returns early on the first mismatched byte, as it can leak timing differences.
 
-### 6.2 Phân biệt lỗi format với MAC sai
+### 6.2 Distinguishing format errors from MAC mismatches
 
-Một request có prefix sai có thể bị chặn **trước** khi dùng tài nguyên HMAC, nhưng không nên lộ quá nhiều chi tiết xác thực qua response công khai. Có thể chuẩn hóa lỗi ngoại vi như `401 Unauthorized` hoặc `400 Bad Request` theo hợp đồng API; log nội bộ mã nguyên nhân: `SIGNATURE_FORMAT_INVALID`, `SIGNING_PROFILE_NOT_ALLOWED`, `KEY_NOT_FOUND`, `MAC_MISMATCH`, `REPLAY_DETECTED` hoặc `REPLAY_STORE_UNAVAILABLE`.
+A request with a malformed prefix can be blocked **before** spending HMAC resources, though public responses must not leak too many authentication details. Standardize external errors as `401 Unauthorized` or `400 Bad Request` per API contract; log internal reason codes: `SIGNATURE_FORMAT_INVALID`, `SIGNING_PROFILE_NOT_ALLOWED`, `KEY_NOT_FOUND`, `MAC_MISMATCH`, `REPLAY_DETECTED`, or `REPLAY_STORE_UNAVAILABLE`.
 
-Không log shared secret, expected tag, full received tag hoặc body nhạy cảm để debug. Log có kiểm soát có thể gồm client ID, key ID, profile đã chọn, correlation ID và thời gian xử lý.
+Never log shared secrets, expected tags, full received tags, or sensitive bodies for debugging. Controlled logs may include client ID, key ID, selected profile, correlation ID, and processing duration.
 
-## 7. Signature prefix khi nâng cấp giao thức và rotate key
+## 7. Signature Prefix During Protocol Upgrades and Key Rotation
 
-Hai việc thường diễn ra cùng thời gian nhưng khác bản chất:
+Two activities often happen around the same time yet differ in nature:
 
-- **Key rotation:** thay secret, thường đồng thời đổi `X-Key-Id`; nếu canonical format/algorithm không đổi, prefix có thể giữ nguyên `hmac-sha256-v1=`.
-- **Signature profile migration:** thay cấu trúc canonical request, cách mã hóa tag hoặc thuật toán HMAC; thường cần version/prefix mới, chính sách chấp nhận song song có thời hạn và test vector.
+- **Key rotation:** replacing the secret, usually updating `X-Key-Id` at the same time; if the canonical format/algorithm does not change, the prefix can stay `hmac-sha256-v1=`.
+- **Signature profile migration:** changing canonical request structure, tag encoding, or HMAC algorithm; usually requires a new version/prefix, time-bounded parallel acceptance policy, and test vectors.
 
-| Tình huống | Prefix | Key ID | Cần làm gì? |
+| Scenario | Prefix | Key ID | What must be done? |
 | --- | --- | --- | --- |
-| Rotate secret nhưng giữ HMAC-SHA256 v1 | Không đổi | Đổi | Server tra đúng key ID, chỉ chấp nhận key còn hiệu lực |
-| Chuyển canonical v1 sang v2 | Đổi thành v2 | Có thể giữ hoặc đổi theo policy | Ký lại canonical bytes v2; không cho tự động fallback |
-| Đổi hex sang Base64URL | Nên version hóa định dạng | Có thể giữ | Đặc tả lại parser, chiều dài, alphabet và test vector |
-| Đổi thuật toán sang HMAC-SHA3-256 | Cần profile mới | Theo chính sách | Chọn provider/thuật toán được phép và migration rõ |
-| Key bị thu hồi | Dù prefix hợp lệ | Key cũ | Từ chối xác thực; prefix không vô hiệu hóa chính sách key |
+| Rotate secret while keeping HMAC-SHA256 v1 | Unchanged | Changed | Server looks up exact key ID, accepts only active keys |
+| Migrate canonical v1 to v2 | Changes to v2 | May keep or change per policy | Re-sign v2 canonical bytes; disallow automatic fallback |
+| Change hex to Base64URL | Should version format | May keep | Re-specify parser, length, alphabet, and test vectors |
+| Change algorithm to HMAC-SHA3-256 | Needs new profile | Per policy | Choose allowed provider/algorithm and clear migration |
+| Revoked key | Even with valid prefix | Old key | Reject authentication; prefix does not override key policy |
 
-Khi hỗ trợ đồng thời v1/v2, đừng viết logic “thử mọi phiên bản, thử mọi secret cho đến khi ra MAC đúng”. Nên lấy tập profile/key **được phép** cho client và endpoint từ phía server, giới hạn rõ, theo dõi thời hạn sunset; format header phải khớp đúng một profile. Chữ ký được tạo theo một profile cũ không được mặc nhiên tái sử dụng sang profile mới.
+When supporting v1/v2 concurrently, never write "try every version, try every secret until a MAC matches." Fetch the **allowed** profiles/keys for the client and endpoint server-side, set explicit bounds, track sunset dates, and ensure the header format matches exactly one profile. Signatures generated under an old profile must never be silently reused under a new profile.
 
-## 8. Prefix và chống replay, proxy/gateway, phân quyền
+## 8. Prefixes, Anti-Replay, Proxy/Gateway, and Authorization
 
-### 8.1 Prefix không phải anti-replay
+### 8.1 Prefix is not anti-replay
 
-Kẻ tấn công phát lại nguyên một request đã ký có cùng `hmac-sha256-v1=...` sẽ giữ nguyên MAC. Prefix không chứa trạng thái “đã dùng” và không chứng minh request mới.
+An attacker replaying an identical signed request with the same `hmac-sha256-v1=...` preserves a valid MAC. The prefix holds no "used" state and does not prove freshness.
 
-Cần **ký** timestamp và nonce, kiểm tra thời hạn và claim nonce duy nhất bằng thao tác nguyên tử trên replay store dùng chung. Với cửa sổ timestamp ±300 giây, nonce TTL phải bao phủ thời điểm request có thể tiếp tục hợp lệ (trong trường hợp xấu có thể gần 600 giây từ lần chấp nhận sớm), cộng margin phù hợp.
+You must **sign** timestamp and nonce, check freshness, and atomically claim a unique nonce in a shared replay store. With a ±300-second timestamp window, nonce TTL must cover the duration the request can remain acceptable (in the worst case nearly 600 seconds from earliest receipt), plus an appropriate margin.
 
-Nếu replay store timeout, kết quả không xác định hoặc mất khả năng lưu nonce, phải **fail closed** trước khi thực hiện nghiệp vụ. Mã lỗi format/prefix đúng không thể được dùng làm lý do bỏ qua replay gate.
+If the replay store times out, returns an indeterminate state, or cannot persist nonces, **fail closed** before running business logic. A valid format/prefix check must never serve as an excuse to skip the replay gate.
 
-### 8.2 Gateway có thể làm biến đổi header
+### 8.2 Gateways can transform headers
 
-Có hệ thống đặt verifier tại ingress, có hệ thống xác minh ở service sau proxy. Hai cấu hình cần thống nhất:
+Some architectures place the verifier at ingress; others verify in services behind a proxy. Both setups must align:
 
-- Gateway **không được bỏ** header chữ ký hoặc sửa giá trị `hmac-sha256-v1=...` nếu service còn cần xác minh nó.
-- HTTP header names không phân biệt chữ hoa/thường theo giao thức; **header values** cần được giữ đúng quy tắc profile. Không đổi prefix sang uppercase/lowercase trong proxy để “chuẩn hóa”.
-- Gateway có thể gộp header lặp hoặc chuyển HTTP/2 sang HTTP/1.1; bộ xác minh phải từ chối trường hợp nhiều chữ ký hoặc header nhập nhằng thay vì chọn tùy ý một giá trị.
-- Canonical request có thể lệch vì path rewrite, query encoding, header rewrite, body compression hoặc URL decoding, dù prefix vẫn giống hệt. Prefix đúng **không chứng minh** canonical bytes nhất quán.
-- Các header như `X-Original-URI`, `X-Forwarded-*` phải do proxy đáng tin làm sạch/tái tạo nếu được dùng để dựng canonical; client không được tự đưa dữ liệu không đáng tin vào ngữ cảnh xác thực.
+- The gateway **must not strip** the signature header or alter `hmac-sha256-v1=...` if downstream services still verify it.
+- HTTP header names are case-insensitive per protocol; **header values** must be preserved strictly per profile rules. Never let proxies uppercase/lowercase the prefix to "normalize."
+- Gateways may merge duplicate headers or translate HTTP/2 to HTTP/1.1; the verifier must reject multiple signatures or ambiguous headers rather than arbitrarily picking one value.
+- Canonical requests can diverge due to path rewrites, query encoding, header rewrites, body compression, or URL decoding, even when the prefix remains identical. A valid prefix **does not prove** consistent canonical bytes.
+- Headers like `X-Original-URI` and `X-Forwarded-*` must be sanitized/re-generated by a trusted proxy if used to build canonical requests; clients must never inject untrusted data into the verification context.
 
-Cần test direct-to-service và qua gateway, bao gồm HTTP/1.1 và HTTP/2, nhưng không log secret hoặc raw signature để so sánh. Có thể dùng test vector cố định với secret thử nghiệm tách khỏi production và digest chẩn đoán được kiểm soát.
+Test both direct-to-service and through-gateway paths, including HTTP/1.1 and HTTP/2, without logging secrets or raw signatures for comparison. Use fixed test vectors with test-only secrets isolated from production and controlled diagnostic digests.
 
-### 8.3 Xác thực không đồng nghĩa phân quyền
+### 8.3 Authentication does not equal authorization
 
-Một client biết secret hợp lệ có thể tạo prefix đúng và HMAC đúng cho request mà họ **không được phép** thực hiện, chẳng hạn truy cập tài nguyên của tenant khác. Vì thế bộ xác minh chỉ được chuyển danh tính đã chứng thực sang lớp authorization; API vẫn phải kiểm tra action, resource, tenant, hạn mức và chính sách nghiệp vụ.
+A client knowing a valid secret can craft a valid prefix and valid HMAC for a request they are **not permitted** to execute, such as accessing another tenant's resources. Therefore, the verifier must pass only the authenticated identity to the authorization layer; the API must still check action, resource, tenant, quotas, and business policies.
 
-Với thao tác có side effect như tạo thanh toán, client có thể ký request mới với nonce khác cho cùng giao dịch. Cần thêm **idempotency key** hoặc transaction ID được ràng buộc vào request và lưu kết quả đủ bền để tránh thực hiện hai lần. HMAC/prefix và nonce không tự đảm bảo exactly-once.
+For side-effecting operations like payment creation, a client can sign a new request with a fresh nonce for the same transaction. Add an **idempotency key** or transaction ID bound into the request and store outcomes durably to avoid double execution. HMAC/prefix and nonce do not by themselves guarantee exactly-once execution.
 
-## 9. Ma trận kiểm thử signature prefix
+## 9. Signature Prefix Test Matrix
 
-| Ca kiểm thử | Đầu vào | Kỳ vọng |
+| Test case | Input | Expected |
 | --- | --- | --- |
-| Đúng profile | Prefix v1 đúng, tag đầy đủ, key hợp lệ | Qua format và MAC; tiếp tục timestamp/nonce |
-| Không có header | Thiếu `X-Request-Signature` | Từ chối |
-| Prefix bị xóa | Chỉ còn 64 ký tự hex | Từ chối |
-| Thay đổi chữ hoa/thường | `HMAC-SHA256-V1=...` | Từ chối theo grammar |
-| Không có dấu `=` | `hmac-sha256-v1...` | Từ chối |
-| Unknown version | `hmac-sha256-v9=...` | Từ chối |
-| Downgrade | `hmac-sha1-v1=...` | Từ chối kể cả khi key tồn tại |
-| Hex uppercase | 64 ký tự `A-F/0-9` | Từ chối nếu hợp đồng chỉ cho lowercase |
-| Tag ngắn/dài | 63 hoặc 65 ký tự hex | Từ chối |
-| Ký tự không hợp lệ | Có `g`, khoảng trắng, dấu phẩy hoặc ký tự xuống dòng | Từ chối |
-| Duplicate header | Hai `X-Request-Signature` hoặc header bị gộp | Từ chối |
-| Tag sai | Prefix/độ dài đúng nhưng MAC khác | Từ chối xác thực |
-| Sửa method/URI/body đã ký | Giữ nguyên tag | MAC sai |
-| Thay client/key ID | Dùng key không được phép hoặc mapping khác | Từ chối key lookup hoặc MAC |
-| Version/algorithm mismatch | Client ký v1, server chỉ cho v2 | Từ chối, không fallback |
-| Replay nguyên request | Tag/prefix hợp lệ nhưng nonce đã dùng | Anti-replay từ chối |
-| Replay store lỗi | Không thể claim nonce | Fail closed, không chạy nghiệp vụ |
-| Proxy chuyển protocol | HTTP/1.1 ↔ HTTP/2, giữ/chuyển header | Prefix và canonical semantics đúng; nếu nhập nhằng thì từ chối |
-| Reverse proxy rewrite path | Raw target client/server khác hợp đồng | MAC sai hoặc request bị từ chối nhất quán |
-| Chữ ký hợp lệ, sai quyền | Client không có quyền trên resource | Authorization từ chối |
+| Valid profile | Valid v1 prefix, full tag, valid key | Passes format and MAC; proceeds to timestamp/nonce |
+| Missing header | Absent `X-Request-Signature` | Reject |
+| Stripped prefix | Only 64 hex chars | Reject |
+| Casing changed | `HMAC-SHA256-V1=...` | Reject per grammar |
+| Missing `=` | `hmac-sha256-v1...` | Reject |
+| Unknown version | `hmac-sha256-v9=...` | Reject |
+| Downgrade | `hmac-sha1-v1=...` | Reject even if key exists |
+| Uppercase hex | 64 chars `A-F/0-9` | Reject if contract allows lowercase only |
+| Short/long tag | 63 or 65 hex chars | Reject |
+| Invalid chars | Contains `g`, space, comma, or newline | Reject |
+| Duplicate header | Two `X-Request-Signature` headers or merged header | Reject |
+| Wrong tag | Valid prefix/length, wrong MAC | Reject authentication |
+| Signed method/URI/body modified | Keep original tag | MAC fails |
+| Swapped client/key ID | Disallowed key or different mapping | Reject key lookup or MAC |
+| Version/algorithm mismatch | Client signs v1, server allows only v2 | Reject, no fallback |
+| Verbatim replay | Valid tag/prefix, already-used nonce | Anti-replay rejects |
+| Replay store failure | Cannot claim nonce | Fail closed, do not run business logic |
+| Proxy protocol translation | HTTP/1.1 ↔ HTTP/2, preserves/translates headers | Prefix and canonical semantics hold; reject if ambiguous |
+| Reverse proxy path rewrite | Client/server raw targets differ from contract | MAC fails or request rejected consistently |
+| Valid signature, unauthorized | Client lacks permission on resource | Authorization denies |
 
-### 9.1 Thực hành có hướng dẫn
+### 9.1 Guided hands-on steps
 
-**Bước 1:** Thay `PREFIX` trong `SignaturePrefixDemo` thành `sha256=`, giữ MAC là HMAC-SHA256. Quan sát chữ ký có phần tag giống trước nhưng **giá trị header hoàn chỉnh khác**. Cần cập nhật đồng thời hợp đồng bên gửi và bên nhận.
+**Step 1:** Change `PREFIX` in `SignaturePrefixDemo` to `sha256=`, keeping MAC as HMAC-SHA256. Observe that the signature has the same tag portion yet a **different complete header value**. Sender and receiver contracts must be updated together.
 
-**Bước 2:** Giữ prefix v1 nhưng đổi `HexFormat.of().formatHex(tag)` sang Base64URL. Tìm lý do parser từ chối: nó đã cố định encoding và chiều dài theo v1. Nếu muốn hỗ trợ, hãy tạo profile/version mới và test vector.
+**Step 2:** Keep the v1 prefix but switch `HexFormat.of().formatHex(tag)` to Base64URL. Trace why the parser rejects it: it locked encoding and length to v1. To support it, create a new profile/version and test vectors.
 
-**Bước 3:** Bổ sung kiểm tra duplicate header ở adapter HTTP trước khi gọi `verify`. Kiểm tra trường hợp framework cung cấp một danh sách giá trị hoặc tự gộp dấu phẩy.
+**Step 3:** Add duplicate header checks in the HTTP adapter before calling `verify`. Test cases where the framework supplies a list of values or comma-merges them.
 
-**Bước 4:** Thiết kế profile v2 ký thêm header `X-Tenant-Id`. Khẳng định prefix/header v1 không được phép xác minh v2, dù client vẫn dùng cùng secret. Thiết kế mapping profile được phép ở server thay vì đọc algorithm tự do từ request.
+**Step 4:** Design a v2 profile that additionally signs header `X-Tenant-Id`. Verify that v1 prefix/headers are never permitted to verify v2, even when the client uses the same secret. Design a server-side allowed-profile mapping rather than reading arbitrary algorithms from the request.
 
-**Bước 5:** Bổ sung timestamp window và replay store nguyên tử. Gửi lại cùng request và quan sát: phần prefix và HMAC vẫn hợp lệ, nhưng nonce phải bị từ chối lần thứ hai.
+**Step 5:** Add a timestamp window and atomic replay store. Resend the same request and observe: prefix and HMAC still pass, yet the nonce must be rejected on the second attempt.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Prefix như `hmac-sha256-v1=` là secret, tag HMAC hay chỉ là phần biểu diễn giao thức?
-2. Vì sao server không nên dùng prefix từ client để tự động chọn bất kỳ thuật toán MAC nào?
-3. Sự khác biệt giữa prefix ở header `X-Request-Signature` và nhãn `request-hmac-v1` nằm trong canonical bytes là gì?
-4. Với tag HMAC-SHA256 đầy đủ 32 bytes, vì sao encoding hex yêu cầu chính xác 64 ký tự?
-5. Nếu cùng một tag nhưng client bỏ prefix, vì sao hợp đồng ví dụ phải từ chối?
-6. Trong key rotation, có bắt buộc đổi signature prefix mỗi lần đổi secret không?
-7. Nếu gateway đổi path nhưng giữ nguyên `X-Request-Signature`, vì sao MAC có thể không khớp?
-8. Prefix đúng và HMAC đúng có đủ chặn replay request nguyên vẹn không?
-9. Vì sao duplicate signature headers hoặc parser chỉ lấy header đầu tiên tạo rủi ro?
-10. Sau khi xác thực prefix, HMAC, timestamp và nonce thành công, server vẫn cần kiểm tra những quyền nào?
+1. Is a prefix like `hmac-sha256-v1=` a secret, an HMAC tag, or merely protocol presentation?
+2. Why should the server not use a client-sent prefix to dynamically pick arbitrary MAC algorithms?
+3. What is the difference between the prefix in `X-Request-Signature` and the label `request-hmac-v1` inside canonical bytes?
+4. For a full 32-byte HMAC-SHA256 tag, why does hex encoding require exactly 64 characters?
+5. If a client omits the prefix while keeping the exact same tag, why must the example contract reject it?
+6. During key rotation, is it mandatory to change the signature prefix every time the secret changes?
+7. If a gateway rewrites the path while keeping `X-Request-Signature` intact, why can the MAC mismatch?
+8. Are a valid prefix and valid HMAC enough to stop verbatim request replay?
+9. Why do duplicate signature headers or a parser taking only the first header create security risk?
+10. After verifying prefix, HMAC, timestamp, and nonce, what permissions must the server still check?
 
-**Điều cần ghi nhớ:** Signature prefix là **một phần của định dạng truyền mã xác thực**, hữu ích để định danh profile và kiểm tra cú pháp; bản thân nó không chứng minh request hợp lệ. Phải để server kiểm soát thuật toán/phiên bản được phép, parse prefix và tag chặt chẽ, ràng buộc version với canonical request, xác minh MAC bằng secret đúng, rồi kiểm tra chống replay và phân quyền độc lập.
+**Key thing to remember:** A signature prefix is **part of the authentication code's transport format**, useful for profile identification and syntax checks; by itself it proves nothing about request validity. Keep the server in control of allowed algorithms/versions, parse prefix and tag strictly, bind version to the canonical request, verify MAC with the proper secret, and then enforce anti-replay and authorization independently.

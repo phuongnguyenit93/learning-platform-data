@@ -1,23 +1,23 @@
-# Policy cache khi outage: duy trì phân quyền an toàn khi dịch vụ chính sách gián đoạn
+# Policy cache during outage: maintaining safe authorization when policy services are disrupted
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Availability** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, bài này giải quyết tình huống một thành phần dùng để **đánh giá hoặc phân phối chính sách phân quyền** bị gián đoạn (*outage*). Hệ thống vẫn cần giữ ranh giới bảo mật theo **subject, action, resource, context**, đồng thời tránh làm ngừng những chức năng vẫn có thể phục vụ an toàn.
+In the **Availability** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, this lesson addresses scenarios where a component used to **evaluate or distribute authorization policies** suffers an *outage*. The system must preserve security boundaries across **subject, action, resource, and context**, while avoiding unnecessary disruption to functions that can still be served safely.
 
-Người học sẽ liên hệ RBAC, ABAC, quyền trên đối tượng và tenant với kiến trúc **PEP/PDP/PIP**, cache chính sách, phiên bản quyền, kiểm toán và các bài kiểm thử hỏng hóc.
+Learners will connect RBAC, ABAC, object-level, and tenant-level permissions to the **PEP/PDP/PIP** architecture, policy caching, permission versioning, auditing, and fault-injection tests.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **cache bản chính sách (policy cache)**, **cache quyết định ALLOW/DENY** và **cache thuộc tính quyền**, vì chúng mang rủi ro khác nhau khi mất kết nối.
-- Mô tả hành vi của điểm thực thi phân quyền khi **Policy Decision Point (PDP)**, **Policy Information Point (PIP)**, kho chính sách, Redis hoặc đường truyền sự kiện gặp lỗi.
-- Thiết kế phương án **đánh giá policy cục bộ từ bản đã kiểm chứng** với giới hạn freshness rõ ràng, không biến “cache hit” thành quyền vĩnh viễn.
-- Lựa chọn **fail closed**, suy giảm chức năng có kiểm soát và xử lý tác vụ đặc quyền theo mức rủi ro, thay vì mặc định “ALLOW cho qua để giữ uptime”.
-- Định nghĩa version, thời hạn, invalidation, khôi phục, audit, cảnh báo và các trường hợp kiểm thử chaos/fault injection.
-- Kiểm chứng rằng quyền bị thu hồi, thay đổi tenant hoặc ACL không bị cache lỗi làm sống lại ngoài ranh giới đã cam kết.
+- Distinguish **policy cache**, **ALLOW/DENY decision cache**, and **permission attribute cache**, since each carries different risks when connectivity is lost.
+- Describe how enforcement points behave when the **Policy Decision Point (PDP)**, **Policy Information Point (PIP)**, policy store, Redis, or event bus fails.
+- Design **local policy evaluation from verified bundles** with explicit freshness bounds, without turning a "cache hit" into permanent access.
+- Choose **fail closed**, controlled degradation, and risk-tiered handling of privileged operations instead of defaulting to "ALLOW everything to preserve uptime."
+- Define versions, expiration bounds, invalidation, recovery, auditing, alerting, and chaos/fault-injection test cases.
+- Verify that revoked permissions, tenant changes, or ACL updates are not resurrected by stale caches beyond committed boundaries.
 
-## 1. Vấn đề: mất PDP không có nghĩa có thể bỏ qua phân quyền
+## 1. The problem: losing the PDP does not mean skipping authorization
 
-Giả sử Invoice Service gọi một PDP tập trung:
+Suppose an Invoice Service calls a centralized PDP:
 
 ```text
 authorize(
@@ -28,10 +28,10 @@ authorize(
 ) -> ALLOW | DENY | INDETERMINATE
 ```
 
-Alice đọc hóa đơn hợp lệ lúc 09:00. Lúc 09:02, đường mạng tới PDP bị lỗi. Nếu mã ứng dụng chuyển sang:
+Alice validly reads an invoice at 09:00. At 09:02, the network path to the PDP fails. If application code falls back to:
 
 ```typescript
-// PHẢN VÍ DỤ: không được biến lỗi PDP thành quyền truy cập.
+// ANTI-PATTERN: never turn a PDP error into granted access.
 try {
   return await pdp.authorize(request);
 } catch {
@@ -39,86 +39,86 @@ try {
 }
 ```
 
-thì mọi caller có thể được cấp quyền dù thiếu điều kiện tenant, object ACL, role hoặc điều kiện ABAC. **Availability của API đã được ưu tiên bằng cách phá vỡ authorization**, có thể dẫn tới rò rỉ dữ liệu liên tenant hoặc thay đổi trạng thái ngoài quyền.
+then any caller can gain access without satisfying tenant, object ACL, role, or ABAC constraints. **API availability was prioritized by breaking authorization**, risking cross-tenant data leaks or unauthorized state mutations.
 
-Ở chiều ngược lại, từ chối toàn bộ request khi PDP mất kết nối có thể ngừng cả những chức năng không cần kiểm tra policy từ xa. Vấn đề thiết kế là: **đường thực thi nào vẫn đánh giá quyền đáng tin cậy và trong thời hạn cho phép, đường nào phải từ chối hoặc tạm ngừng**.
+Conversely, rejecting all requests on PDP disconnect may halt operations that do not require remote policy checks. The design challenge is deciding **which execution paths can still evaluate permissions reliably within allowed bounds, and which must reject or pause**.
 
-Một giải pháp thường gặp là giữ **bản chính sách đáng tin tại từng service** để có thể đánh giá cục bộ khi PDP/Policy Service gián đoạn. Nhưng cached policy chỉ là **một đầu vào**: còn phải xác thực danh tính, lấy resource và thuộc tính quyền hiện hành, áp dụng thuật toán đánh giá chính xác và tuân thủ giới hạn phiên bản.
+A common approach is keeping a **trusted policy copy at each service** to evaluate locally during PDP/Policy Service outages. However, a cached policy is only **one input**: the service must still authenticate identity, obtain current resource and permission attributes, run accurate evaluation semantics, and enforce version bounds.
 
-## 2. Ba lớp cache khác nhau
+## 2. Three distinct cache layers
 
-| Lớp cache | Giá trị lưu | Khi outage có thể dùng thế nào? | Nguy cơ |
+| Cache layer | Stored value | How can it be used during an outage? | Risk |
 | --- | --- | --- | --- |
-| **Policy bundle cache** | Rule/policy đã version hóa, metadata, chữ ký hoặc digest, hiệu lực | Có thể **đánh giá lại** với context đáng tin, nếu bundle còn trong giới hạn | Chính sách cũ thiếu một rule DENY mới |
-| **Authorization decision cache** | ALLOW/DENY cho một request cụ thể | Chỉ tái sử dụng khi mọi đầu vào và freshness còn tương đương | ALLOW của Alice dùng cho Bob, hoặc ALLOW trước thu hồi quyền vẫn còn |
-| **PIP/attribute cache** | Membership, role, ACL, owner, device/risk state, tenant | Chỉ dùng khi policy cho phép tuổi dữ liệu và revocation semantics phù hợp | Thuộc tính không còn đúng dù policy bundle vẫn hợp lệ |
+| **Policy bundle cache** | Versioned rules/policies, metadata, signature or digest, validity window | Can **re-evaluate** against trustworthy context if the bundle is within bounds | Stale policy missing a newly added DENY rule |
+| **Authorization decision cache** | ALLOW/DENY for a specific request | Reusable only when all inputs and freshness remain equivalent | Alice's ALLOW applied to Bob, or pre-revocation ALLOW lingering |
+| **PIP/attribute cache** | Membership, roles, ACLs, owner, device/risk state, tenant | Usable only if policy permits data age and revocation semantics align | Attributes no longer accurate even though the policy bundle is still valid |
 
-Đây là điểm quan trọng nhất của bài: **có policy cục bộ không đồng nghĩa có dữ liệu quyết định cục bộ mới nhất**.
+This is the key insight of the lesson: **having local policies does not mean having fresh local decision data**.
 
-Ví dụ bundle v12 nói “user có `invoice:read:own` chỉ được xem hóa đơn mình sở hữu”. Để ra quyết định với `INV-42`, service còn cần biết hóa đơn **đang thuộc ai** và Alice có role/membership **đang hoạt động** hay không. Nếu owner vừa đổi sang Bob hoặc Alice vừa rời tenant, policy v12 vẫn đúng nhưng thuộc tính cache cũ có thể đưa đến `ALLOW` sai.
+For example, bundle v12 states "users with `invoice:read:own` may only read invoices they own." To decide on `INV-42`, the service still needs to know who **currently owns** the invoice and whether Alice's role/membership is **currently active**. If ownership just transferred to Bob or Alice left the tenant, policy v12 remains valid, yet stale cached attributes can yield an erroneous `ALLOW`.
 
-### Tình huống không được nhầm lẫn
+### Scenarios that must not be confused
 
-- **Policy distribution outage:** service không tải được bundle mới; bundle cũ có thể còn dùng được trong một khoảng được định nghĩa.
-- **PDP evaluation outage:** dịch vụ quyết định không trả lời; có thể đánh giá cục bộ nếu có engine, policy và thuộc tính hợp lệ.
-- **PIP outage:** không đọc được membership/ACL hiện hành; bundle cục bộ không thể tự trả lời.
-- **Session/revocation store outage:** không chắc credential còn active; không coi JWT có chữ ký hợp lệ là đủ nếu hệ thống yêu cầu kiểm trạng thái thu hồi.
-- **Cache backend outage:** cache Redis không dùng được; nếu PDP/PIP vẫn hoạt động có thể gọi trực tiếp, nhưng phải điều tiết tải.
+- **Policy distribution outage:** services cannot fetch new bundles; older bundles may remain usable within a defined window.
+- **PDP evaluation outage:** the decision service stops responding; local evaluation may run if engine, policy, and valid attributes exist.
+- **PIP outage:** current membership/ACLs cannot be read; a local bundle cannot answer on its own.
+- **Session/revocation store outage:** unsure whether credentials remain active; do not treat a validly signed JWT as sufficient if revocation checks are required.
+- **Cache backend outage:** Redis cache is unavailable; if PDP/PIP remain healthy, call them directly while throttling load.
 
-## 3. Định nghĩa contract về an toàn và availability
+## 3. Defining a safety and availability contract
 
-Trước khi tối ưu cache, đội phát triển cần ghi rõ **điều kiện nào một quyết định phải còn đúng** và **khoảng trễ nào được chấp nhận**.
+Before optimizing caches, engineering teams must specify **under what conditions a decision remains valid** and **what staleness window is acceptable**.
 
-### 3.1. Những yêu cầu phải tách riêng
+### 3.1. Requirements that must be separated
 
-| Thuộc tính | Câu hỏi thiết kế |
+| Property | Design question |
 | --- | --- |
-| **Security invariant** | Một request chỉ được thực hiện khi policy cho `ALLOW` trên đúng subject, action, resource, context |
-| **Policy freshness** | Bundle đã được phê duyệt có thể cũ tối đa bao lâu đối với loại action này? |
-| **Grant/ACL freshness** | Role removal, tenant membership và owner transfer phải có hiệu lực tại request tiếp theo hay trong một SLA? |
-| **Credential freshness** | Khi logout/revoke token, mọi PEP có cần kiểm tra trạng thái session không? |
-| **Availability target** | Khi Policy Service lỗi, chức năng nào có thể tiếp tục đánh giá cục bộ? |
-| **Rủi ro khi không thể quyết định** | Phải trả lỗi vận hành, từ chối thao tác hay chỉ phục vụ dữ liệu công khai? |
-| **Bằng chứng** | Có ghi được policy version, nguồn quyết định, lý do fallback và audit không? |
+| **Security invariant** | A request executes only when policy yields `ALLOW` for the exact subject, action, resource, and context |
+| **Policy freshness** | How old may an approved bundle be for this action type? |
+| **Grant/ACL freshness** | Must role removal, tenant membership, and owner transfers take effect on the next request or within an SLA? |
+| **Credential freshness** | Upon logout/token revocation, must every PEP verify session state? |
+| **Availability target** | When the Policy Service fails, which functions may continue via local evaluation? |
+| **Risk when undecided** | Return an operational error, deny the mutation, or serve only public data? |
+| **Evidence** | Can policy version, decision source, fallback reason, and audit events be recorded? |
 
-Một ví dụ yêu cầu có thể là: “`invoice:read:own` chỉ được tiếp tục khi service có bundle được xác minh còn hiệu lực và membership/owner đủ mới; `invoice:export` hoặc `role:assign` phải từ chối nếu không truy vấn được nguồn quyền yêu cầu kiểm tra tại thời điểm thực thi.”
+An example requirement might state: "`invoice:read:own` may continue only if the service holds a verified, unexpired bundle and sufficiently fresh membership/ownership; `invoice:export` or `role:assign` must reject if the permission source requiring execution-time verification cannot be queried."
 
-### 3.2. Fail closed không nhất thiết là trả HTTP 403
+### 3.2. Fail closed does not necessarily mean HTTP 403
 
-Khi PDP lỗi, **không biết một request có được phép hay không** khác với **đã xác định user không có quyền**:
+During a PDP outage, **not knowing whether a request is permitted** differs from **determining the user lacks permission**:
 
-- **DENY:** policy xác định request không được phép; thường là `403` hoặc `404` che giấu.
-- **INDETERMINATE/UNAVAILABLE:** hệ thống không thể đánh giá an toàn; không thực hiện thao tác, nhưng có thể trả `503 Service Unavailable` hoặc lỗi vận hành phù hợp.
-- **Unauthenticated:** credential thiếu/không hợp lệ; thường là `401`.
+- **DENY:** policy determined the request is unauthorized; typically `403` or concealing `404`.
+- **INDETERMINATE/UNAVAILABLE:** the system cannot evaluate safely; do not execute the operation, though returning `503 Service Unavailable` or an appropriate operational error is valid.
+- **Unauthenticated:** missing/invalid credentials; typically `401`.
 
-Tất cả các kết quả trên đều có thể **không cho truy cập tài nguyên**, nhưng audit và cách xử lý vận hành khác nhau. Đừng ghi `DENY_NO_PERMISSION` khi thực tế nguyên nhân là mất mạng tới PDP.
+All of these prevent **unauthorized resource access**, yet auditing and operational response differ. Never log `DENY_NO_PERMISSION` when the actual cause was a network outage to the PDP.
 
-### 3.3. Không dùng “fail open” không điều kiện
+### 3.3. Never use unconditional "fail open"
 
-Một số tổ chức có thể chọn **bounded stale-data mode** cho nghiệp vụ ít nhạy cảm với sự chấp thuận rủi ro chính thức, chẳng hạn nội dung **đã công khai** và không cần user-specific authorization. Nhưng đối với quyền truy cập dữ liệu riêng tư, hành động ghi, export, cấp quyền hoặc khác tenant, việc dùng lại `ALLOW` không có bảo đảm freshness là không an toàn.
+Some organizations adopt a **bounded stale-data mode** for low-sensitivity operations with formal risk sign-off—such as **publicly published** content requiring no user-specific authorization. For private data access, writes, exports, privilege grants, or cross-tenant operations, reusing `ALLOW` without freshness guarantees is unsafe.
 
-Nếu một ngoại lệ được cho phép, phải có **phạm vi cụ thể, thời hạn, đối tượng áp dụng, giám sát, chủ sở hữu rủi ro và cơ chế tắt khẩn cấp**. Không đặt tên `failOpenOnError=true` làm giá trị mặc định toàn ứng dụng.
+If an exception is approved, it must have **explicit scope, time limit, target audience, monitoring, a risk owner, and a kill switch**. Never configure `failOpenOnError=true` as an application-wide default.
 
-## 4. Bảng quyết định theo loại outage
+## 4. Decision matrix by outage type
 
-Chính sách ví dụ dưới đây chọn phương án **bảo thủ**. Sản phẩm thực tế cần quy định thời hạn và các hành động theo mức độ nhạy cảm của chính mình.
+The illustrative policy below takes a **conservative** stance. Real products must set expiration windows and permitted actions according to their own sensitivity tiers.
 
-| Trạng thái | Read riêng tư | Export hàng loạt | Role assignment/admin | Ghi chú |
+| State | Private read | Bulk export | Role assignment/admin | Notes |
 | --- | --- | --- | --- | --- |
-| PDP hoạt động, nguồn quyền tốt | Đánh giá bình thường | Đánh giá bình thường | Đánh giá bình thường | Kiểm tra mọi chiều context |
-| PDP lỗi, bundle cục bộ hợp lệ và PIP/identity đủ mới | Có thể đánh giá cục bộ | Chỉ nếu policy cho phép fallback và kiểm đủ nguồn nhạy cảm | Thường yêu cầu kiểm tra tươi/điểm quyền cao; không mặc định fallback |
-| PDP lỗi, bundle đã quá giới hạn freshness | Không cấp quyền | Không thực hiện | Không thực hiện | Trả lỗi vận hành phù hợp |
-| Bundle bị sửa hoặc chữ ký sai | Không tải/không dùng bundle đó | Không thực hiện | Không thực hiện | Báo động tính toàn vẹn |
-| PIP membership/ACL không sẵn sàng | Không cấp quyền nếu điều kiện bắt buộc không xác minh được | Không thực hiện | Không thực hiện | Có thể phục vụ nội dung public không cần PIP |
-| Cache backend lỗi, PDP hoạt động | Gọi PDP có kiểm soát tải | Đánh giá trực tiếp | Đánh giá trực tiếp | Circuit breaker/rate limits |
-| Quyền vừa bị thu hồi, cache chưa cập nhật | Không dùng stale ALLOW ngoài SLA | Không dùng stale ALLOW | Không dùng stale ALLOW | Revision/epoch và invalidation |
-| Chính sách mới siết quyền chưa đến được mọi service | Cần tuân thủ giới hạn policy freshness và kênh emergency deny | Ưu tiên dừng chức năng nhạy cảm nếu không chắc version | Dừng nếu không chứng minh được policy hợp lệ | Chữ ký không đảm bảo bản mới nhất |
+| PDP healthy, permission sources healthy | Normal evaluation | Normal evaluation | Normal evaluation | Check all context dimensions |
+| PDP down, valid local bundle and fresh PIP/identity | May evaluate locally | Only if policy permits fallback and sensitive sources are verified | Typically requires fresh online checks/high assurance; no default fallback |
+| PDP down, bundle past freshness limit | Do not grant | Do not execute | Do not execute | Return appropriate operational error |
+| Bundle tampered or invalid signature | Do not load/use that bundle | Do not execute | Do not execute | Trigger integrity alert |
+| PIP membership/ACL unavailable | Do not grant if required conditions cannot be verified | Do not execute | Do not execute | May serve public content needing no PIP |
+| Cache backend down, PDP healthy | Call PDP with load controls | Direct evaluation | Direct evaluation | Circuit breakers / rate limits |
+| Permission recently revoked, cache stale | No stale ALLOW beyond SLA | Do not use stale ALLOW | Do not use stale ALLOW | Revision/epoch and invalidation |
+| New tightening policy not yet on all services | Enforce policy freshness bounds and emergency deny channel | Prefer halting sensitive functions if version uncertain | Halt if valid policy cannot be proved | Signature does not prove latest version |
 
-**Quy tắc an toàn:** request bị lỗi do không thể quyết định phải **không được đọc/sửa dữ liệu**, kể cả khi client tự khai một role, tenant hoặc owner có vẻ hợp lệ.
+**Safety rule:** a request failing due to inability to decide must **not read or modify data**, even if the client asserts seemingly valid roles, tenants, or ownership.
 
-## 5. Thiết kế policy bundle cache đáng tin cậy
+## 5. Designing a trustworthy policy bundle cache
 
-Một policy bundle lưu cục bộ nên có đủ thông tin để service biết **đây là bản nào, áp dụng cho đâu, tin được không và còn hợp lệ không**.
+A locally cached policy bundle should carry enough metadata so a service knows **which version this is, where it applies, whether it is trustworthy, and whether it is still valid**.
 
 ```json
 {
@@ -137,73 +137,73 @@ Một policy bundle lưu cục bộ nên có đủ thông tin để service bi�
 }
 ```
 
-**Lưu ý:** đây là schema minh họa. Trong triển khai thật, chữ ký phải xác thực **toàn bộ payload đã canonical hóa** bằng thuật toán và public key tin cậy; digest và signature không được là các chuỗi tùy ý. Chỉ đưa bundle vào cache sau khi tải và kiểm chứng thành công.
+**Note:** this is an illustrative schema. In real implementations, signatures must verify **the entire canonicalized payload** using trusted algorithms and public keys; digests and signatures must never be arbitrary strings. Only admit a bundle into the cache after downloading and verifying it successfully.
 
-### Những ràng buộc cần có
+### Necessary constraints
 
-1. **Định danh đúng phạm vi:** service, environment, tenant/scope và policy ID rõ ràng; không tái sử dụng bundle tenant A cho tenant B.
-2. **Tính toàn vẹn/xác thực nguồn:** chữ ký hoặc kênh phân phối đã xác thực, digest, bảo vệ quyền ghi cache. Chặn policy injection/poisoning qua request payload.
-3. **Version và compatibility:** policy schema/engine version phù hợp; rule unknown không được mặc nhiên coi ALLOW.
-4. **Thời gian:** `not_before`, `expires_at` và giới hạn `max_stale_age` do chính sách sản phẩm đặt ra.
-5. **Atomic activation:** tải/verify/test bundle mới xong mới thay con trỏ bundle active; nếu download nửa chừng, không phá bản đang dùng.
-6. **Rollback có kiểm soát:** rollback phải qua release/procedure có version và phê duyệt; không lặng lẽ chấp nhận bundle cũ quá giới hạn để tăng uptime.
-7. **Emergency revocation:** với policy siết quyền quan trọng, có cơ chế phân phối deny/epoch và kiểm tra freshness phù hợp; phải định nghĩa xử lý khi kênh này cũng hỏng.
+1. **Exact scoping:** service, environment, tenant/scope, and policy ID must be explicit; never reuse tenant A's bundle for tenant B.
+2. **Integrity/source authenticity:** signatures or authenticated distribution channels, digests, and cache write protection. Block policy injection/poisoning via request payloads.
+3. **Versioning and compatibility:** compatible policy schema/engine versions; unknown rules must never default to ALLOW.
+4. **Time bounds:** `not_before`, `expires_at`, and product-defined `max_stale_age` limits.
+5. **Atomic activation:** download/verify/test the new bundle before swapping the active bundle pointer; partial downloads must not corrupt the active version.
+6. **Controlled rollback:** rollbacks must go through versioned, approved release procedures; never silently accept overly stale bundles just to boost uptime.
+7. **Emergency revocation:** for critical tightening policies, maintain an emergency deny/epoch channel and appropriate freshness checks; define behavior if that channel also fails.
 
-### Chữ ký không chứng minh policy còn mới
+### Signatures do not prove a policy is current
 
-Bundle v128 có chữ ký hợp lệ nhưng v129 vừa được phê duyệt để **cấm export** sau sự cố. Nếu service mất kết nối và tiếp tục dùng v128, chữ ký chỉ chứng minh v128 đúng là bản được phát hành, **không chứng minh v128 còn là bản được chấp nhận**. Vì vậy cần có:
+Bundle v128 carries a valid signature, yet v129 was just approved to **block exports** following an incident. If a service loses connectivity and keeps using v128, the signature only proves v128 was legitimately issued—**not that v128 is still acceptable**. Therefore you need:
 
-- Khoảng hiệu lực tối đa của bundle, không vô hạn.
-- Policy epoch/minimum acceptable revision hoặc kênh emergency block khi rủi ro yêu cầu.
-- Giới hạn theo action: chức năng quyền cao có thể đòi latest revision và **dừng khi không xác minh được**.
-- Cảnh báo khi nhiều PEP đang sử dụng bundle khác nhau ngoài khoảng rollout.
+- Maximum bundle validity windows, never infinite.
+- Policy epochs / minimum acceptable revisions or emergency block channels when risk requires.
+- Action-based limits: high-privilege operations can require the latest revision and **halt if unverifiable**.
+- Alerts when PEPs run divergent bundles outside rollout windows.
 
-## 6. Kiến trúc đánh giá cục bộ khi mất kết nối
+## 6. Local evaluation architecture during disconnection
 
 ```mermaid
 flowchart TD
-    U[Client hoặc service] --> PEP[Resource Service / PEP]
-    PEP --> AUTH[Authentication và session validation]
-    AUTH --> CTX[Verified tenant, resource và attribute context]
-    CTX --> REM{Remote PDP hoạt động?}
-    REM -- Có --> PDP[Remote PDP đánh giá policy]
-    REM -- Không --> CACHE{Signed bundle hợp lệ và còn trong giới hạn?}
-    CACHE -- Có --> LOCAL[Local PDP đánh giá cùng policy]
-    CACHE -- Không --> STOP[Không cấp quyền / 503]
-    PDP --> DEC{Kết quả quyết định?}
+    U[Client or service] --> PEP[Resource Service / PEP]
+    PEP --> AUTH[Authentication and session validation]
+    AUTH --> CTX[Verified tenant, resource, and attribute context]
+    CTX --> REM{Remote PDP healthy?}
+    REM -- Yes --> PDP[Remote PDP evaluates policy]
+    REM -- No --> CACHE{Signed bundle valid and within bounds?}
+    CACHE -- Yes --> LOCAL[Local PDP evaluates same policy]
+    CACHE -- No --> STOP[Do not authorize / 503]
+    PDP --> DEC{Decision outcome?}
     LOCAL --> DEC
-    DEC -- ALLOW --> DATA[Truy cập dữ liệu đã scope]
-    DEC -- DENY --> BLOCK[Từ chối theo chính sách]
+    DEC -- ALLOW --> DATA[Scoped data access]
+    DEC -- DENY --> BLOCK[Deny per policy]
     DEC -- INDETERMINATE --> STOP
-    PEP --> LOG[(Audit và telemetry)]
+    PEP --> LOG[(Audit and telemetry)]
     DEC --> LOG
 ```
 
-Hình minh họa cố tình đặt **authentication và context verification trước fallback**. Một local PDP chỉ an toàn khi:
+The diagram intentionally places **authentication and context verification before fallback**. A local PDP is safe only when:
 
-- Cùng xử lý đúng semantic của policy đã version hóa.
-- Có đủ thuộc tính có thẩm quyền, đạt điều kiện freshness.
-- Không bỏ qua tenant/object-level constraints khi gọi repository, search và export.
-- Không sử dụng sai cached decision của người hoặc hành động khác.
-- Có khả năng log kết quả và nguyên nhân dùng local fallback.
+- It runs identical semantics for the versioned policy.
+- It possesses authoritative attributes meeting freshness requirements.
+- It never skips tenant/object-level constraints when calling repositories, search, or exports.
+- It never misuses cached decisions from another principal or action.
+- It logs both the decision outcome and the reason local fallback occurred.
 
-### Các thành phần và trách nhiệm
+### Components and responsibilities
 
-| Thành phần | Trách nhiệm khi outage |
+| Component | Responsibility during outage |
 | --- | --- |
-| **PEP** (Policy Enforcement Point) | Chặn request không có quyết định ALLOW hợp lệ; giới hạn query/commit theo resource |
-| **PDP** (Policy Decision Point) | Trả ALLOW/DENY/INDETERMINATE theo policy và context |
-| **PIP** (Policy Information Point) | Cung cấp membership, ACL, owner, classification, role và trạng thái liên quan |
-| **Policy distributor** | Cấp bundle được version hóa và xác thực; truyền thông tin policy thay đổi |
-| **Session/identity store** | Bảo đảm principal, token và session còn hợp lệ theo threat model |
-| **Cache layer** | Không làm mất ranh giới subject/tenant/action/resource/version; TTL/invalidation phù hợp |
-| **Audit/telemetry** | Ghi nguồn quyết định, version, fallback, sự cố và độ trễ phục hồi |
+| **PEP** (Policy Enforcement Point) | Blocks requests lacking valid ALLOW decisions; scopes queries/commits to resources |
+| **PDP** (Policy Decision Point) | Returns ALLOW/DENY/INDETERMINATE per policy and context |
+| **PIP** (Policy Information Point) | Supplies membership, ACLs, owner, classification, roles, and relevant state |
+| **Policy distributor** | Provides versioned, authenticated bundles and signals policy changes |
+| **Session/identity store** | Ensures principals, tokens, and sessions remain valid per threat model |
+| **Cache layer** | Preserves subject/tenant/action/resource/version isolation; enforces TTL/invalidation |
+| **Audit/telemetry** | Records decision source, version, fallback usage, errors, and recovery lag |
 
-Một timeout tại remote PDP là lý do thử local evaluation **nếu đã có đủ điều kiện**, không phải lý do cho ALLOW. Nếu local engine cũng gặp lỗi, trả kết quả không cấp quyền.
+A remote PDP timeout is a trigger to attempt local evaluation **only if prerequisites are met**, not a reason to return ALLOW. If the local engine also fails, return a non-granting result.
 
-## 7. Ví dụ TypeScript: cache policy có kiểm tra freshness
+## 7. TypeScript example: policy cache with freshness verification
 
-Đoạn mã dưới đây mô phỏng thành phần quyết định tại service. Nó **không** phải implementation sẵn dùng cho production: các hàm `verifySignedBundle`, `loadVerifiedContext`, `remotePdpEvaluate` và `localEvaluate` phải được hiện thực với nguồn tin cậy, thuật toán xác thực và policy semantics phù hợp.
+The snippet below models the decision component inside a service. It is **not** production-ready: `verifySignedBundle`, `loadVerifiedContext`, `remotePdpEvaluate`, and `localEvaluate` must be backed by trusted sources, cryptographic verification, and consistent policy semantics.
 
 ```typescript
 type Decision = "ALLOW" | "DENY" | "INDETERMINATE";
@@ -216,9 +216,9 @@ type VerifiedContext = {
   resourceType: string;
   resourceId: string;
   action: Action;
-  // Được tạo sau khi xác thực credential/session ở PEP.
-  // true nghĩa là các thuộc tính bắt buộc đã được xác minh
-  // và đủ mới theo SLA của action hiện tại.
+  // Built after credential/session authentication at the PEP.
+  // true means required attributes have been verified
+  // and are fresh enough under the current action's SLA.
   requiredAttributesFresh: boolean;
 };
 
@@ -270,7 +270,7 @@ async function authorizeWithFallback(
   },
   nowMs: number
 ): Promise<DecisionResult> {
-  // PEP phải xác thực credential/session trước khi gọi hàm này.
+  // PEP must authenticate credentials/session before calling this function.
   if (!ctx.requiredAttributesFresh) {
     return {
       decision: "INDETERMINATE",
@@ -282,21 +282,21 @@ async function authorizeWithFallback(
 
   try {
     const decision = await deps.remotePdpEvaluate(ctx);
-    // Kể cả INDETERMINATE do PDP trả về cũng không được đổi
-    // thành ALLOW qua local fallback.
+    // Even INDETERMINATE from the PDP must not be converted
+    // into ALLOW via local fallback.
     return {
       decision,
       source: "remote-pdp",
-      policyRevision: null, // Thực tế: lấy version từ PDP response.
+      policyRevision: null, // In practice: read version from PDP response.
       reason: decision === "INDETERMINATE"
         ? "REMOTE_INDETERMINATE" : "REMOTE_DECISION"
     };
   } catch {
-    // Giả định remotePdpEvaluate CHỈ throw khi timeout/mất kết nối.
-    // Policy errors phải trả INDETERMINATE, không được fallback.
+    // Assumes remotePdpEvaluate ONLY throws on timeout/connectivity loss.
+    // Policy errors must return INDETERMINATE, never trigger fallback.
   }
 
-  // Ví dụ sản phẩm: action nhạy cảm yêu cầu PDP trực tuyến.
+  // Product example: sensitive actions require online PDP.
   if (ctx.action !== "invoice:read") {
     return {
       decision: "INDETERMINATE",
@@ -310,8 +310,8 @@ async function authorizeWithFallback(
     const bundle = await deps.readCachedBundle(ctx.tenantId);
     if (!bundle) throw new Error("BUNDLE_MISSING");
 
-    // Nguồn minimumRevision cũng phải đáng tin và đủ mới;
-    // nếu không kiểm tra được, exception dẫn tới không cấp quyền.
+    // The minimumRevision source must also be trustworthy and fresh;
+    // if unverifiable, the exception results in denying access.
     const minimum = await deps.minimumAcceptedRevision(ctx.tenantId);
     const verified = await deps.verifySignedBundle(bundle);
     if (!mayUseBundle(bundle, ctx, nowMs, minimum, verified)) {
@@ -335,8 +335,8 @@ async function authorizeWithFallback(
   }
 }
 
-// PEP: chỉ ALLOW mới được tiếp tục. DENY và INDETERMINATE
-// đều không được truy cập dữ liệu; response code tùy contract.
+// PEP: proceed only on ALLOW. Neither DENY nor INDETERMINATE
+// may access data; response codes follow the API contract.
 async function enforceDecision(result: DecisionResult): Promise<void> {
   if (result.decision === "ALLOW") return;
   if (result.decision === "DENY") throw new ForbiddenError();
@@ -344,45 +344,45 @@ async function enforceDecision(result: DecisionResult): Promise<void> {
 }
 ```
 
-### Giới hạn quan trọng của ví dụ
+### Important limitations of the example
 
-- PEP phải xác thực credential và trạng thái session **trước khi tạo** `VerifiedContext`; request chưa xác thực phải nhận phản hồi xác thực thích hợp, không được thử fallback.
-- `remotePdpEvaluate` trong ví dụ chỉ ném lỗi cho sự cố hạ tầng như timeout/mất kết nối; phản hồi `INDETERMINATE` của PDP không được coi là outage để thử một chính sách khác.
-- `requiredAttributesFresh` không được tính bằng một boolean do client gửi. Nó phải đến từ kiểm tra dữ liệu có thẩm quyền, gắn với loại action, timestamp, revision và tình trạng revocation.
-- Hàm `minimumAcceptedRevision` được gọi trong fallback. Nếu hệ thống đòi **kiểm tra bản tối thiểu trực tuyến** mà dịch vụ đó cũng bị outage, fallback sẽ không hoạt động; đó là lựa chọn bảo mật có chủ đích. Nếu dùng snapshot revision cục bộ, phải định nghĩa rõ **snapshot được phép cũ đến đâu** và không gọi nó là “latest”.
-- `verifySignedBundle` phải kiểm chứng payload bất biến theo thuật toán thật; cần chống sửa, replay không hợp lệ và nhầm tenant/service, không chỉ kiểm tra sự hiện diện của trường `signature`.
-- `localEvaluate` phải sử dụng đúng owner, ACL, tenant, membership, role và điều kiện ABAC. Nếu thiếu một thuộc tính, trả `INDETERMINATE` hoặc từ chối, không tự bịa giá trị.
-- Điều kiện “chỉ `invoice:read` fallback” là **ví dụ về phân loại rủi ro**, không phải chuẩn chung. Với dữ liệu nhạy cảm hoặc các yêu cầu thu hồi ngay, cả `read` cũng có thể phải dừng khi outage.
-- Phiên bản policy trong kết quả remote cần được lấy từ PDP response khi tích hợp thật. Giám sát phải biết policy revision thực tế, kể cả khi fallback không xảy ra.
+- The PEP must validate credentials and session state **before constructing** `VerifiedContext`; unauthenticated requests must receive an appropriate auth error and never attempt fallback.
+- `remotePdpEvaluate` in the example throws only for infrastructure faults like timeouts/disconnects; an `INDETERMINATE` PDP response must not be treated as an outage to try another policy.
+- `requiredAttributesFresh` must never come from a client-supplied boolean. It must derive from authoritative data checks tied to action type, timestamps, revisions, and revocation state.
+- `minimumAcceptedRevision` is invoked during fallback. If the system mandates **online minimum-version verification** and that service is also down, fallback will not proceed—an intentional security trade-off. If a local revision snapshot is used, define explicitly **how stale it may be** and do not label it "latest."
+- `verifySignedBundle` must validate the immutable payload using real cryptography; prevent tampering, invalid replay, and tenant/service confusion rather than merely checking that a `signature` field exists.
+- `localEvaluate` must enforce exact owner, ACL, tenant, membership, role, and ABAC conditions. If any attribute is missing, return `INDETERMINATE` or deny; never fabricate defaults.
+- Allowing fallback "only for `invoice:read`" is a **risk-classification example**, not a universal rule. For sensitive data or immediate-revocation mandates, even `read` may need to stop during outages.
+- Policy revision in the remote result should come from the actual PDP response in real integrations. Monitoring must track the active policy revision even when fallback is not triggered.
 
-**Bảo đảm thiết yếu:** bản chính sách hợp lệ giúp **tiếp tục đánh giá**, không phải giấy phép **dùng lại kết quả ALLOW từ một subject khác**.
+**Essential invariant:** a valid policy bundle enables **re-evaluation**, not **reusing an ALLOW decision from another subject**.
 
-## 8. TTL, revision và invalidate: ba thời điểm cần phân biệt
+## 8. TTL, revision, and invalidation: three moments to distinguish
 
-Giả sử:
+Suppose:
 
 ```text
-10:00  Policy bundle v12 phát hành, TTL đến 10:05.
-10:01  Alice có billing-reader trong tenant A: invoice:read ALLOW.
-10:02  PDP bị lỗi mạng; PEP có bundle v12 đã verify.
-10:03  Admin thu hồi role billing-reader của Alice.
-10:04  Alice yêu cầu đọc invoice; PDP vẫn lỗi.
-10:05  Bundle v12 hết hạn.
+10:00  Policy bundle v12 published, TTL until 10:05.
+10:01  Alice holds billing-reader in tenant A: invoice:read ALLOW.
+10:02  PDP suffers network failure; PEP holds verified bundle v12.
+10:03  Admin revokes Alice's billing-reader role.
+10:04  Alice requests to read an invoice; PDP is still down.
+10:05  Bundle v12 expires.
 ```
 
-Tại 10:04, nếu server biết membership revision mới và xác thực được quyền đã bị thu hồi, local evaluation phải trả **DENY**, dù bundle v12 vẫn còn hiệu lực. Nếu server chỉ có snapshot role cũ và yêu cầu nghiệp vụ đòi thu hồi tức thời, nó **không được tái sử dụng ALLOW**.
+At 10:04, if the server knows the new membership revision and sees the role was revoked, local evaluation must return **DENY**, even though bundle v12 is still within its validity window. If the server holds only an older role snapshot and business rules mandate immediate revocation, it **must not reuse ALLOW**.
 
-Tại 10:05, bundle vượt giới hạn freshness; local evaluation không còn là fallback hợp lệ, ngay cả khi Alice chưa từng thay role.
+At 10:05, the bundle exceeds its freshness limit; local evaluation is no longer a valid fallback even if Alice's role never changed.
 
-### Ba giới hạn độc lập
+### Three independent bounds
 
-1. **Policy TTL:** thời hạn chấp nhận các rule trong bundle.
-2. **Attribute/grant TTL:** độ mới của membership, role, ACL, owner, session, token revocation và điều kiện ABAC.
-3. **Decision TTL:** thời hạn dùng lại ALLOW/DENY cho đúng một tổ hợp subject–action–resource–context.
+1. **Policy TTL:** acceptance lifetime for rules inside a bundle.
+2. **Attribute/grant TTL:** freshness of membership, roles, ACLs, owners, sessions, token revocation, and ABAC context.
+3. **Decision TTL:** reuse window for ALLOW/DENY on an identical subject–action–resource–context tuple.
 
-**TTL tổng thể của một cache entry không thể dài hơn giới hạn sớm nhất của mọi đầu vào liên quan**. Nếu có thay đổi quyền đòi hiệu lực ngay, TTL 30 giây có thể vẫn không đáp ứng yêu cầu; phải có revision, invalidation hoặc cơ chế kiểm tra đồng bộ tương ứng.
+**A cache entry's effective TTL cannot exceed the earliest bound of any contributing input.** If a permission change requires immediate effect, a 30-second TTL still violates that requirement; revisions, invalidation, or synchronous checks are required instead.
 
-### Key quyết định phải phản ánh đủ context
+### Decision keys must reflect full context
 
 ```text
 decision_cache_key = HMAC(
@@ -393,65 +393,65 @@ decision_cache_key = HMAC(
 )
 ```
 
-Đây là tuple khái niệm. Chỉ sử dụng các thuộc tính **đã xác thực** và đủ cho policy; không hash trực tiếp dữ liệu thô từ header rồi coi đó là đáng tin. Khi một chiều không thể được chuẩn hóa hoặc cập nhật an toàn, **bypass decision cache** thay vì dùng key thiếu chiều.
+This is a conceptual tuple. Include only **authenticated** attributes sufficient for the policy; never hash raw headers and trust them. Whenever a dimension cannot be normalized or updated safely, **bypass the decision cache** rather than using an under-specified key.
 
-### Khôi phục sau outage
+### Recovery after an outage
 
-Khi Policy Service/PDP hoạt động lại:
+When the Policy Service/PDP comes back online:
 
-- Nhận policy version hiện hành, kiểm chứng bundle và kích hoạt atomic.
-- Đồng bộ revision của tenant, role, membership và ACL; không dùng vô điều kiện cached ALLOW cũ.
-- Xử lý các event invalidation chưa nhận, đo lag và xóa/sửa cache entry stale.
-- Đối chiếu các request từng dùng fallback theo policy version để đánh giá rủi ro.
-- Kiểm tra những tác vụ nhạy cảm đã bị tạm hoãn; **không tự chạy lại hàng loạt** mà bỏ kiểm tra quyền tại thời điểm khôi phục.
+- Fetch current policy versions, verify bundles, and activate atomically.
+- Reconcile tenant, role, membership, and ACL revisions; never unconditionally honor old cached ALLOWs.
+- Process missed invalidation events, measure lag, and purge/correct stale cache entries.
+- Reconcile requests served via fallback against policy versions to assess risk exposure.
+- Inspect queued sensitive tasks; **never bulk-replay them** while skipping authorization checks at recovery time.
 
-## 9. Outage của cache và PIP: không chỉ có PDP
+## 9. Cache and PIP outages: it is not only the PDP
 
-### 9.1. Redis hoặc cache backend lỗi
+### 9.1. Redis or cache backend outage
 
-Nếu cache không phản hồi, service có thể gọi PDP trực tiếp **khi PDP còn khỏe**, nhưng nhiều request đồng thời có thể dồn tải gây *thundering herd*. Hướng xử lý:
+If the cache stops responding, services can call the PDP directly **while the PDP is healthy**, but concurrent traffic can trigger a *thundering herd*. Mitigations:
 
-- Timeout hợp lý, circuit breaker, bulkhead, giới hạn concurrency.
-- Request coalescing/singleflight cho những key thật sự tương đương.
-- Retry có giới hạn, backoff và jitter; tránh hàng nghìn request retry cùng lúc.
-- Ưu tiên chức năng quan trọng theo SLO; với thao tác không xác định quyền, trả lỗi vận hành thay vì bypass.
+- Reasonable timeouts, circuit breakers, bulkheads, and concurrency limits.
+- Request coalescing/singleflight for truly equivalent keys.
+- Bounded retries with backoff and jitter to avoid thousands of synchronized retries.
+- Prioritize critical functions per SLO; for undecidable operations, return operational errors rather than bypassing checks.
 
-**Không nên dùng stale ALLOW mặc định chỉ vì cache Redis lỗi**. Một outage về hiệu năng không làm thay đổi chính sách bảo mật.
+**Never serve stale ALLOWs by default just because Redis failed.** A performance outage does not relax security policy.
 
-### 9.2. Attribute source bị lỗi
+### 9.2. Attribute source outage
 
-Nếu không lấy được `resource.owner_id` hoặc tenant membership, local policy engine không thể xác nhận `read:own`. Quyết định an toàn là **không cấp quyền** trừ khi có snapshot thuộc tính đã được phép sử dụng theo freshness contract của chính action đó.
+If `resource.owner_id` or tenant membership cannot be fetched, the local policy engine cannot verify `read:own`. The safe decision is **not to grant access** unless an attribute snapshot explicitly permitted under that action's freshness contract is available.
 
-Ví dụ, cùng một `billing-viewer`:
+For example, for the same `billing-viewer`:
 
-- Quyền đọc hóa đơn nội bộ rủi ro thấp có thể được tổ chức chấp nhận một snapshot membership rất ngắn với ràng buộc rõ.
-- Quyền export dữ liệu khách hàng, cấp role admin hoặc truy cập tài nguyên mật có thể yêu cầu **nguồn quyền hiện hành**, không fallback.
+- Low-risk internal invoice reads might be approved by the organization to use a very short-lived membership snapshot under strict constraints.
+- Customer data exports, admin role grants, or confidential resource access may demand a **live authoritative source** with zero fallback.
 
-Ngay cả khi dùng snapshot, vẫn cần kiểm tra đúng **tenant, resource, owner/ACL** và cơ chế thu hồi. Không thay `owner_id` thiếu bằng `owner=caller` để tránh lỗi.
+Even when using a snapshot, enforce **tenant, resource, owner/ACL**, and revocation rules. Never substitute `owner=caller` for a missing `owner_id` to mask errors.
 
-### 9.3. Identity/session và credential không xác minh được
+### 9.3. Unverifiable identity/session and credentials
 
-Không dùng kết quả authorization cached để thay bước authentication. Nếu hệ thống yêu cầu biết session chưa logout/revoked nhưng session store không sẵn sàng, không được coi session active chỉ vì bearer token mang claim hợp lệ từ trước. Cần định nghĩa loại credential nào có thể xác minh offline và loại nào phải kiểm tra revocation online.
+Never substitute cached authorization results for authentication. If the system requires confirming a session is neither logged out nor revoked and the session store is unavailable, never assume the session is active merely because a bearer token carries previously valid claims. Define which credentials can be verified offline and which require online revocation checks.
 
-## 10. Multi-tenant, microservice, job và thao tác có tác dụng phụ
+## 10. Multi-tenant, microservices, background jobs, and side effects
 
-Một thiết kế vẫn có thể sai dù policy bundle đã ký đúng:
+A design can still fail even with properly signed policy bundles:
 
-| Đường truy cập | Rủi ro khi outage | Phòng vệ |
+| Access path | Outage risk | Defense |
 | --- | --- | --- |
-| **Tenant A/B** | Dùng bundle hoặc decision chung khi scope khác | Namespace tenant rõ; verify scope trên bundle, context và query |
-| **Object-level API** | Role hợp lệ nhưng thiếu owner/ACL mới nhất | Load resource metadata đáng tin, PEP ở service sở hữu dữ liệu |
-| **Service-to-service** | Tin quyền workload mà bỏ effective user | Đánh giá caller service và delegation + subject |
-| **Search/list** | Query trả kết quả trước rồi filter, làm lộ count | Áp dụng điều kiện quyền trước truy vấn/pagination, không export dữ liệu bị cấm |
-| **Background export** | Job cũ chạy bằng quyền cao khi PDP outage | Quy định thời điểm kiểm quyền; thường cần đánh giá lại trước đọc/xuất |
-| **WebSocket/subscription** | Session/ACL thay đổi nhưng kết nối vẫn gửi data | Tái đánh giá hoặc đóng khi không thể bảo đảm quyền |
-| **Mutation/role assignment** | Kiểm quyền ở đầu request, mất hiệu lực trước commit | Transaction, locking/revision hoặc điều kiện ghi đồng bộ |
+| **Tenant A/B** | Sharing bundles or decisions across distinct scopes | Explicit tenant namespacing; verify scope on bundles, context, and queries |
+| **Object-level API** | Valid role but stale owner/ACL | Load authoritative resource metadata; enforce PEP in the data-owning service |
+| **Service-to-service** | Trusting workload privileges while ignoring effective user | Evaluate caller service plus delegation and effective subject |
+| **Search/list** | Returning rows before filtering, leaking counts | Apply authorization predicates before query/pagination; never export forbidden data |
+| **Background export** | Queued job runs with elevated privileges during PDP outage | Define authorization check timing; typically re-evaluate before read/export |
+| **WebSocket/subscription** | Session/ACL changes while connection stays open streaming data | Re-evaluate periodically or close when authorization can no longer be assured |
+| **Mutation/role assignment** | Checked at request start, invalidated before commit | Transactions, locking/revision checks, or synchronous write preconditions |
 
-Đối với thao tác ghi:
+For write operations:
 
 ```sql
--- Ví dụ phòng thủ: cập nhật theo tenant, owner và revision.
--- Vẫn cần kiểm permission UPDATE trước khi thực hiện.
+-- Defensive example: update scoped by tenant, owner, and revision.
+-- Still requires an UPDATE permission check prior to execution.
 UPDATE invoices
 SET status = $1, revision = revision + 1
 WHERE id = $2
@@ -461,26 +461,26 @@ WHERE id = $2
 RETURNING id;
 ```
 
-Truy vấn có scope giúp giảm rủi ro thay đổi tài nguyên khác owner/tenant và điều kiện cạnh tranh; **không thay thế quyết định phân quyền** cho action `invoice:update`. Nếu PDP lỗi và action này được cấu hình yêu cầu chính sách online, không thực hiện UPDATE dù query có giới hạn owner.
+Scoped queries reduce cross-owner/cross-tenant modification risks and race conditions; **they do not replace authorization decisions** for `invoice:update`. If the PDP is down and this action requires online policy verification, do not execute the UPDATE even with an owner predicate.
 
-## 11. Vận hành, quan sát và kiểm toán chế độ fallback
+## 11. Operations, observability, and auditing fallback mode
 
-Nếu phục vụ bằng policy cục bộ mà không lưu dấu, đội vận hành khó biết bao nhiêu quyết định đã được đưa ra theo bundle cũ. Nên ghi và đo:
+Serving from local policies without telemetry leaves operators blind to how many decisions relied on stale bundles. Track and record:
 
-| Tín hiệu | Mục đích |
+| Signal | Purpose |
 | --- | --- |
-| `pdp_availability`, timeout/error rate | Phát hiện outage remote |
-| `policy_bundle_age_seconds`, `policy_bundle_revision` | Đo mức cũ và phiên bản bundle tại từng service/tenant |
-| `fallback_decision_count{action,decision}` | Phát hiện số lượng ALLOW/DENY từ local engine |
-| `policy_signature_validation_failure` | Cảnh báo bundle sai tính toàn vẹn |
-| `attribute_freshness_violation` | Biết vì sao không thể quyết định an toàn |
-| `invalidation_lag_seconds` | Đo trễ thu hồi role, membership, ACL |
-| `authorization_indeterminate_count` | Theo dõi hệ quả availability khi fail closed |
-| `outage_recovery_time` | Đánh giá thời gian phục hồi và xử lý backlog |
+| `pdp_availability`, timeout/error rate | Detect remote outages |
+| `policy_bundle_age_seconds`, `policy_bundle_revision` | Measure bundle staleness and version per service/tenant |
+| `fallback_decision_count{action,decision}` | Track local engine ALLOW/DENY counts |
+| `policy_signature_validation_failure` | Alert on bundle integrity violations |
+| `attribute_freshness_violation` | Identify why safe decisions could not be made |
+| `invalidation_lag_seconds` | Measure propagation lag for role, membership, and ACL revocations |
+| `authorization_indeterminate_count` | Track availability impact of failing closed |
+| `outage_recovery_time` | Measure recovery duration and backlog processing |
 
-Không đặt email, token hay raw resource ID nhạy cảm vào label metrics có cardinality cao. Dùng aggregate label như service, action class, policy revision và tenant class khi phù hợp; thông tin chi tiết nên nằm trong audit được bảo vệ.
+Avoid placing emails, tokens, or sensitive raw resource IDs into high-cardinality metric labels. Use aggregate labels like service, action class, policy revision, and tenant class where appropriate; keep detailed records inside access-controlled audit logs.
 
-### Ví dụ sự kiện audit
+### Example audit event
 
 ```json
 {
@@ -501,54 +501,54 @@ Không đặt email, token hay raw resource ID nhạy cảm vào label metrics c
 }
 ```
 
-Khi không đánh giá được, sự kiện phải ghi `decision=INDETERMINATE` hoặc trạng thái tương ứng, **không ghi thành DENY vì thiếu quyền**. Quyết định từ local policy vẫn phải có policy revision và log lý do fallback; log không được chứa raw access token, refresh token, cookie hay dữ liệu cá nhân không cần thiết.
+When evaluation cannot complete, events must record `decision=INDETERMINATE` or an equivalent status—**never record DENY due to missing permissions**. Local-policy decisions must still record the policy revision and fallback reason; logs must never include raw access tokens, refresh tokens, cookies, or unnecessary personal data.
 
-Nếu audit sink không sẵn sàng, cần có cơ chế lưu bền vững/queue có kiểm soát, giới hạn backlog và chính sách xử lý khi không thể ghi sự kiện bắt buộc. Với thao tác yêu cầu audit bền vững, không nên trả thành công mà không có khả năng ghi bằng chứng theo contract.
+If the audit sink is unavailable, provide controlled durable buffering/queuing with bounded backlogs and a clear policy when mandatory events cannot be persisted. For operations requiring durable auditing, do not return success without the ability to record contract-mandated evidence.
 
-### Runbook khi outage
+### Outage runbook
 
-1. Xác nhận thành phần lỗi: PDP, policy distributor, PIP, session store hay cache.
-2. Kiểm tra version/freshness/signature của bundle trên từng cluster/tenant.
-3. Xác nhận nhóm action nào **đang fallback** và nhóm nào **đã bị chặn an toàn**.
-4. Kiểm tra invalidation lag, role removal và emergency deny vẫn được thực thi đúng yêu cầu.
-5. Chặn thao tác có nguy cơ cao khi không bảo đảm freshness; không bật global fail-open.
-6. Khi phục hồi, đồng bộ bundle/revision, drain backlog có kiểm soát, kiểm tra deny tests và rà soát audit fallback.
-7. Ghi postmortem: nguyên nhân, blast radius, thời gian mất khả năng quyết định, rủi ro bảo mật và biện pháp ngăn tái diễn.
+1. Identify the failing component: PDP, policy distributor, PIP, session store, or cache.
+2. Check bundle version/freshness/signature across clusters and tenants.
+3. Verify which action groups **are using fallback** and which **are safely blocked**.
+4. Confirm invalidation lag, role removals, and emergency denies remain enforced as required.
+5. Halt high-risk operations when freshness cannot be guaranteed; never turn on global fail-open.
+6. Upon recovery, reconcile bundles/revisions, drain backlogs safely, run deny tests, and audit fallback decisions.
+7. Write a postmortem covering root cause, blast radius, decision outage duration, security impact, and recurrence prevention.
 
-## 12. Kiểm thử outage bằng fault injection và chaos
+## 12. Testing outages with fault injection and chaos
 
-Test không chỉ xác nhận status HTTP; phải đo **policy decision, dữ liệu được trả, DB/queue side effect, version và audit**.
+Tests must verify more than HTTP status codes; inspect **policy decisions, returned data, DB/queue side effects, versions, and audits**.
 
-Chuẩn bị hai tenant A/B, Alice có `invoice:read:own` trong A, Bob là owner hóa đơn khác trong A, Carol ở B, một admin có `role:assign` và Report Service gọi thay Alice. Có policy bundle đã ký v128, v129 siết quyền, và fixture cho trạng thái role/ACL thay đổi.
+Set up two tenants A/B, Alice with `invoice:read:own` in A, Bob owning another invoice in A, Carol in B, an admin with `role:assign`, and a Report Service acting on Alice's behalf. Prepare signed policy bundle v128, tightening bundle v129, and fixtures for role/ACL state changes.
 
-| Mã | Tình huống lỗi | Kết quả cần xác minh |
+| ID | Fault scenario | Verification criteria |
 | --- | --- | --- |
-| O1 | PDP mất kết nối, bundle đúng version, PIP fresh, Alice đọc invoice của mình | Local engine có thể trả ALLOW theo policy; ghi nguồn fallback |
-| O2 | PDP mất kết nối, Alice đọc invoice Bob | Local engine DENY/404 che giấu; không trả dữ liệu Bob |
-| O3 | PDP lỗi, Alice đọc invoice tenant B | DENY; không dùng policy hoặc context tenant A cho B |
-| O4 | Bundle hết `expires_at` | Không dùng bản cũ để ALLOW; trả lỗi theo contract |
-| O5 | Bundle signature/digest sai | Không kích hoạt bundle; cảnh báo; request không được bỏ kiểm tra |
-| O6 | Bundle service/tenant scope khác | Không tái sử dụng policy khác scope |
-| O7 | PDP lỗi, PIP membership unavailable | Không giả định Alice còn role; fail closed khi freshness yêu cầu |
-| O8 | Admin thu hồi role trong outage | Request sau mốc hiệu lực không nhận ALLOW stale; kiểm revision/invalidation |
-| O9 | Owner/ACL chuyển từ Alice sang Bob | Local policy phải thấy resource mới hoặc không cấp quyền |
-| O10 | JWT session bị revoke trong outage | Request cũ bị chặn theo bảo đảm revocation; không dùng decision cache vượt authentication |
-| O11 | PDP lỗi, viewer yêu cầu `invoice:export` | Không được tự mở rộng quyền; thường dừng nếu cần online |
-| O12 | PDP lỗi, user yêu cầu `role:assign` | Không tạo role assignment nếu không đáp ứng điều kiện đánh giá |
-| O13 | Cache Redis lỗi, PDP vẫn tốt | Có fallback direct có kiểm soát; không trả ALLOW ngẫu nhiên |
-| O14 | Local engine gặp exception | INDETERMINATE, không làm tác dụng phụ |
-| O15 | Hai bundle v128/v129 được phân phối đan xen | Không kích hoạt bản cũ hơn ngoài quy tắc; ghi policy revision đúng |
-| O16 | Invalidation event đến trễ hoặc mất | Đo stale window; bảo đảm đáp ứng SLA hoặc chặn action nhạy cảm |
-| O17 | Report Service đủ scope nhưng Alice hết delegation | Không dùng quyền workload thay cho quyền user |
-| O18 | Export job được enqueue trước outage | Worker đánh giá lại đúng thời điểm và không xuất dữ liệu ngoài quyền |
-| O19 | Audit collector lỗi trong fallback | Event cần thiết có đường ghi bền vững, không ghi sai kết quả COMMITTED |
-| O20 | PDP trở lại bình thường | Service nâng policy/revision, ngừng fallback, không phát lại tác vụ trái phép |
+| O1 | PDP disconnected, valid bundle version, fresh PIP, Alice reads her invoice | Local engine may return ALLOW per policy; records fallback source |
+| O2 | PDP disconnected, Alice reads Bob's invoice | Local engine returns DENY/concealing 404; no Bob data returned |
+| O3 | PDP down, Alice reads tenant B's invoice | DENY; never applies tenant A's policy or context to B |
+| O4 | Bundle past `expires_at` | Expired bundle never grants ALLOW; returns error per contract |
+| O5 | Bundle invalid signature/digest | Bundle rejected; alert raised; checks are never skipped |
+| O6 | Bundle for wrong service/tenant scope | Cross-scope policy never reused |
+| O7 | PDP down, PIP membership unavailable | Never assumes Alice keeps her role; fails closed when freshness required |
+| O8 | Admin revokes role during outage | Requests post-effective-time receive no stale ALLOW; revision/invalidation verified |
+| O9 | Owner/ACL transfers from Alice to Bob | Local policy observes new resource state or refuses access |
+| O10 | JWT session revoked during outage | Old requests blocked per revocation guarantee; decision cache never bypasses authentication |
+| O11 | PDP down, viewer requests `invoice:export` | Never escalates privileges; typically halts if online check required |
+| O12 | PDP down, user requests `role:assign` | Never creates role assignments without valid evaluation conditions |
+| O13 | Redis cache down, PDP healthy | Controlled direct fallback; never returns arbitrary ALLOW |
+| O14 | Local engine throws exception | INDETERMINATE, zero side effects |
+| O15 | Bundles v128/v129 distributed out of order | Never activates older version against rules; records exact policy revision |
+| O16 | Invalidation event delayed or dropped | Measure stale window; verify SLA compliance or block sensitive actions |
+| O17 | Report Service has scopes, but Alice's delegation expired | Never substitutes workload privilege for user privilege |
+| O18 | Export job enqueued before outage | Worker re-evaluates at execution time and never exports unauthorized data |
+| O19 | Audit collector fails during fallback | Mandatory events durably stored; never falsely records COMMITTED |
+| O20 | PDP returns to normal | Service upgrades policy/revision, exits fallback, never replays unauthorized tasks |
 
-### Pseudocode kiểm thử tích hợp
+### Integration test pseudocode
 
 ```typescript
 describe("policy cache during outage", () => {
-  it("không biến PDP timeout thành ALLOW cho object khác owner", async () => {
+  it("does not turn PDP timeout into ALLOW for another owner's object", async () => {
     const fx = await createAuthzFixture({
       policyBundleRevision: 128,
       signedBundleValid: true
@@ -556,10 +556,10 @@ describe("policy cache during outage", () => {
     await fx.simulatePdpTimeout();
 
     const response = await fx.asUser("alice")
-      .get("/tenants/A/invoices/INV-A2"); // INV-A2 thuộc Bob
+      .get("/tenants/A/invoices/INV-A2"); // INV-A2 belongs to Bob
 
     expect(await fx.adminDb.invoiceExists("INV-A2", "A")).toBe(true);
-    expect(response.status).toBe(404); // Theo contract che giấu.
+    expect(response.status).toBe(404); // Per concealing contract.
     expect(response.body).not.toHaveProperty("amount");
 
     const event = await fx.audit.lastDecision();
@@ -568,7 +568,7 @@ describe("policy cache during outage", () => {
     expect(event.policy_revision).toBe(128);
   });
 
-  it("không sử dụng bundle đã hết hạn để cho phép", async () => {
+  it("does not allow access using an expired bundle", async () => {
     const fx = await createAuthzFixture({
       policyBundleRevision: 128,
       signedBundleValid: true,
@@ -588,35 +588,35 @@ describe("policy cache during outage", () => {
 });
 ```
 
-Đây là **pseudocode**; `createAuthzFixture` và các helper phải được triển khai trong test harness của sản phẩm. Thay vì `sleep`, dùng fake clock và bộ điều khiển sự cố để chủ động đặt thời điểm bundle hết hạn, role revocation commit và invalidation visible.
+This is **pseudocode**; `createAuthzFixture` and helpers must be implemented in the product's test harness. Instead of `sleep`, use fake clocks and fault controllers to deterministically set bundle expiration, role revocation commits, and invalidation visibility.
 
-### Đánh giá khả năng chịu lỗi thực tế
+### Evaluating real fault tolerance
 
-- Có test **positive control** khi mọi thành phần khỏe, đảm bảo chức năng hợp lệ thực sự hoạt động.
-- Có test **negative control** khi policy DENY dù PDP khỏe, để phân biệt sai rule với outage.
-- Chạy fault injection cho từng thành phần, kể cả **PIP** và **session store**, không chỉ Redis/PDP.
-- Kiểm tra cross-tenant, object owner, ABAC, service delegation, token revocation và write side effects.
-- Đo p95/p99 latency và tỷ lệ lỗi để xem fallback có gây quá tải service khác hoặc tạo cascade failure không.
-- Đo cả **security SLO** (độ trễ hiệu lực thu hồi quyền) và **availability SLO** (khả năng phục vụ request được phép).
+- Include **positive control** tests when all components are healthy to ensure legitimate functionality works.
+- Include **negative control** tests where policy returns DENY while PDP is healthy, distinguishing rule bugs from outages.
+- Run fault injection against every component, including **PIP** and **session store**, not only Redis/PDP.
+- Verify cross-tenant boundaries, object ownership, ABAC, service delegation, token revocation, and write side effects.
+- Measure p95/p99 latency and error rates to ensure fallback does not overload other services or trigger cascading failures.
+- Track both **security SLOs** (revocation enforcement latency) and **availability SLOs** (ability to serve legitimate requests).
 
-## 13. Bài tập tình huống
+## 13. Scenario exercise
 
-Một SaaS bán hàng có ba tenant. Policy Service cung cấp bundle RBAC/ABAC; Invoice Service có local policy cache TTL 10 phút và decision cache TTL 5 phút. Role `billing-viewer` cấp quyền đọc hóa đơn do chính user sở hữu. Access JWT sống 15 phút, còn Report Worker có service identity được phép gọi Invoice Service.
+A sales SaaS serves three tenants. The Policy Service distributes RBAC/ABAC bundles; the Invoice Service has a local policy cache with a 10-minute TTL and a decision cache with a 5-minute TTL. The `billing-viewer` role grants read access to invoices owned by that user. Access JWTs live for 15 minutes, and a Report Worker holds a service identity allowed to call the Invoice Service.
 
-Lúc 10:00 Alice đọc hóa đơn `INV-1` của mình, cache ALLOW. Lúc 10:01 PDP bị outage. Lúc 10:02 quản trị viên thu hồi membership tenant của Alice; lúc 10:03 owner `INV-1` chuyển sang Bob. Lúc 10:04 Alice tiếp tục đọc bằng JWT còn hạn, và một report job đang chờ muốn xuất nhiều hóa đơn.
+At 10:00 Alice reads her invoice `INV-1`, caching ALLOW. At 10:01 the PDP suffers an outage. At 10:02 an administrator revokes Alice's tenant membership; at 10:03 ownership of `INV-1` transfers to Bob. At 10:04 Alice continues reading using her unexpired JWT, while a queued report job attempts to export multiple invoices.
 
-Hãy giải quyết:
+Solve the following:
 
-1. Phân biệt **policy cache**, **decision cache** và **membership/ACL cache** trong tình huống; loại nào chứa thông tin đã lỗi thời?
-2. Nếu policy bundle vẫn có chữ ký đúng và chưa hết hạn, Invoice Service có đủ điều kiện để ALLOW Alice lúc 10:04 không? Cần biết thêm nguồn thuộc tính nào?
-3. Viết bảng quyết định cho `invoice:read`, `invoice:export` và `role:assign` khi PDP/PIP/session store lần lượt mất kết nối.
-4. Đề xuất cách giới hạn cache key, policy/grant revision, TTL, invalidation và yêu cầu thu hồi quyền theo SLA.
-5. Với Report Worker, giải thích vì sao quyền workload không thay thế quyền của Alice, và khi nào cần kiểm tra lại quyền trước export.
-6. Thiết kế ít nhất tám kiểm thử sự cố có Alice/Bob/tenant khác, bundle hết hạn, chữ ký sai, policy rollback, owner transfer và audit sink lỗi.
-7. Nêu các metric, audit event, cảnh báo và bước khôi phục để chứng minh hệ thống giữ **ranh giới phân quyền** thay vì chỉ giữ tỷ lệ HTTP 200.
+1. Distinguish the **policy cache**, **decision cache**, and **membership/ACL cache** in this scenario; which ones contain stale data?
+2. If the policy bundle still has a valid signature and has not expired, does the Invoice Service have sufficient conditions to ALLOW Alice at 10:04? Which additional attribute sources are required?
+3. Write a decision table for `invoice:read`, `invoice:export`, and `role:assign` as PDP, PIP, and session store disconnect one by one.
+4. Propose constraints for cache keys, policy/grant revisions, TTLs, invalidation, and SLA-aligned revocation enforcement.
+5. For the Report Worker, explain why workload privileges do not replace Alice's privileges, and when permissions must be re-checked before export.
+6. Design at least eight fault tests involving Alice/Bob/other tenants, expired bundles, invalid signatures, policy rollbacks, ownership transfers, and audit sink failures.
+7. List metrics, audit events, alerts, and recovery steps proving the system maintained **authorization boundaries** rather than just HTTP 200 rates.
 
-**Tự đánh giá:** lời giải tốt giải thích được **policy nào còn đáng tin, thuộc tính nào còn đủ mới, action nào được đánh giá cục bộ, action nào phải dừng**, và chứng minh bằng kiểm thử rằng các yêu cầu không đủ quyền không gây lộ dữ liệu hoặc tác dụng phụ.
+**Self-assessment:** a strong solution explains **which policies remain trustworthy, which attributes are sufficiently fresh, which actions can evaluate locally, and which must halt**, and proves via tests that unauthorized requests cause zero data exposure or side effects.
 
-## Ghi nhớ
+## Key takeaways
 
-**Policy cache khi outage** không phải kỹ thuật “nhớ ALLOW gần nhất”. Đây là khả năng **đánh giá lại yêu cầu bằng một bản chính sách đã xác thực, còn trong giới hạn freshness và có đủ dữ liệu phân quyền đáng tin**, trong khi thành phần tập trung gián đoạn. Muốn vừa an toàn vừa sẵn sàng, phải tách cache policy/decision/attribute; ràng buộc subject–action–resource–context, tenant và object; quản lý version, TTL và thu hồi quyền; ưu tiên fail closed khi không thể quyết định; đồng thời có audit, monitoring, runbook và kiểm thử outage thực tế.
+**Policy caching during outages** is not the technique of "remembering the most recent ALLOW." It is the capability to **re-evaluate requests using a verified policy copy within freshness bounds and backed by trustworthy permission data** while centralized components are disrupted. Achieving both safety and availability requires separating policy, decision, and attribute caches; enforcing subject–action–resource–context, tenant, and object bindings; managing versions, TTLs, and revocations; defaulting to fail closed when undecidable; and maintaining auditing, monitoring, runbooks, and realistic outage testing.

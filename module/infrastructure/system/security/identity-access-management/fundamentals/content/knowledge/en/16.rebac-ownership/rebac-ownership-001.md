@@ -1,48 +1,48 @@
 # Relationship-Based Access Control
 
-## 1. ReBAC giải quyết bài toán gì?
+## 1. What Problem Does ReBAC Solve?
 
-Trong một ứng dụng cộng tác, câu hỏi phân quyền thường gắn với một tài nguyên cụ thể: “Lan có được sửa tài liệu kế hoạch này không?”, “Thành viên nhóm thiết kế có được xem tài liệu của dự án Phoenix không?”, hoặc “Ai được thay đổi người sở hữu tài liệu?”. Một vai trò chung như `EMPLOYEE` chưa đủ để trả lời những câu hỏi đó.
+In a collaborative application, authorization questions are often tied to a specific resource: “Can Lan edit this planning document?”, “Can members of the design group view documents of project Phoenix?”, or “Who can change the document owner?”. A coarse-grained role such as `EMPLOYEE` is not enough to answer these questions.
 
-Relationship-Based Access Control, viết tắt là **ReBAC**, là cách mô hình hóa phân quyền dựa trên quan hệ giữa chủ thể, tài nguyên và các đối tượng liên quan. Quyền của một người có thể đến trực tiếp từ quan hệ với tài liệu, hoặc gián tiếp qua nhóm, dự án và những đường suy diễn được chính sách cho phép. OpenFGA mô tả bài toán kiểm tra theo dạng người dùng có quan hệ phù hợp với một đối tượng hay không; mô hình quyết định quan hệ nào thể hiện quyền thực hiện hành động. [Nguồn: OpenFGA — Get Started with Modeling](https://openfga.dev/docs/modeling/getting-started).
+Relationship-Based Access Control, abbreviated **ReBAC**, is a way of modeling authorization based on relationships among subjects, resources, and related objects. A person's permissions can come directly from a relationship with a document, or indirectly through groups, projects, and derivation paths allowed by policy. OpenFGA describes the check problem in terms of whether a user has a qualifying relationship with an object; the model determines which relationships represent permission to perform an action. [Source: OpenFGA — Get Started with Modeling](https://openfga.dev/docs/modeling/getting-started).
 
-Ví dụ, nghiệp vụ của một hệ thống quản lý tài liệu có thể quy định:
+For example, the business rules of a document management system might specify:
 
-- Người sở hữu tài liệu được xem, sửa, chia sẻ và xóa tài liệu.
-- Người được giao quan hệ editor được xem và sửa tài liệu.
-- Thành viên dự án được xem tài liệu thuộc dự án.
-- Người chỉ được chia sẻ quyền viewer được xem tài liệu đó.
+- Document owners can view, edit, share, and delete the document.
+- Users assigned the editor relation can view and edit the document.
+- Project members can view documents belonging to the project.
+- Users granted only viewer access can view that document.
 
-Một người có thể là editor ở tài liệu A, viewer ở tài liệu B và hoàn toàn không có quyền ở tài liệu C. ReBAC biểu diễn những phạm vi này bằng quan hệ trên từng đối tượng thay vì đòi hỏi một vai trò toàn hệ thống cho mỗi tổ hợp người và tài nguyên.
+A person may be an editor on document A, a viewer on document B, and have no access at all on document C. ReBAC expresses these scopes via relationships on each object instead of requiring a system-wide role for every person-and-resource combination.
 
-Trong IAM, ReBAC thuộc phần **authorization**. Nó sử dụng danh tính đã được xác thực để quyết định truy cập. Nó không thay thế đăng nhập, MFA, quản lý phiên hay quy trình cấp phát và thu hồi tài khoản.
+In IAM, ReBAC belongs to **authorization**. It uses an authenticated identity to make access decisions. It does not replace sign-in, MFA, session management, or account provisioning and deprovisioning workflows.
 
-## 2. Những thành phần của một mô hình ReBAC
+## 2. Components of a ReBAC Model
 
-### 2.1. Chủ thể, tài nguyên, quan hệ và hành động
+### 2.1. Subject, Resource, Relation, and Action
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| Subject hoặc principal | Danh tính đang yêu cầu thực hiện hành động | `user:lan`, một danh tính workload |
-| Object hoặc resource | Đối tượng được bảo vệ | `document:acme/plan` |
-| Relation | Quan hệ được khai báo trong mô hình | `owner`, `editor`, `member`, `project` |
-| Action hoặc permission | Hành động nghiệp vụ cần được cho phép | `can_view`, `can_edit`, `can_share` |
-| Authorization model | Các kiểu đối tượng và quy tắc suy quyền | Editor có quyền sửa và xem |
-| Relationship data | Những quan hệ cụ thể đang tồn tại | Lan là editor của tài liệu kế hoạch |
+| Subject or principal | Identity requesting to perform an action | `user:lan`, a workload identity |
+| Object or resource | Protected target object | `document:acme/plan` |
+| Relation | Relationship declared in the model | `owner`, `editor`, `member`, `project` |
+| Action or permission | Business action that needs authorization | `can_view`, `can_edit`, `can_share` |
+| Authorization model | Object types and permission derivation rules | Editor has edit and view permissions |
+| Relationship data | Specific relationships that currently exist | Lan is an editor of the planning document |
 
-Không phải quan hệ nào cũng nối trực tiếp một người với tài nguyên. Quan hệ `project` có thể nối tài liệu với dự án; quan hệ `member` nối người với nhóm. Mô hình kết hợp chúng để suy ra quyền truy cập cuối cùng.
+Not every relationship connects a person directly to a resource. The `project` relation may connect a document to a project; the `member` relation connects a person to a group. The model combines them to derive the final access permissions.
 
-Một đồ thị nghiệp vụ có thể chứa nhiều loại cạnh như “đã bình luận”, “đã xem” hoặc “được gắn thẻ”. Chúng chỉ ảnh hưởng đến phân quyền nếu chính sách quy định như vậy. Việc hai đối tượng có liên hệ trong cơ sở dữ liệu không tự tạo ra quyền truy cập.
+A business graph may contain many edge types such as “commented on”, “viewed”, or “tagged”. They affect authorization only if the policy specifies so. The mere fact that two objects are linked in a database does not automatically grant access.
 
-### 2.2. Relationship tuple
+### 2.2. Relationship Tuple
 
-Một quan hệ thường được biểu diễn bằng tuple có ba thành phần. Bài này dùng ký hiệu:
+A relationship is typically represented by a tuple with three components. This lesson uses the notation:
 
 ```text
 object#relation@subject
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 document:acme/plan#owner@user:thao
@@ -50,9 +50,9 @@ document:acme/plan#editor@user:lan
 group:acme/design#member@user:minh
 ```
 
-Dòng đầu có nghĩa là Thảo có quan hệ owner với tài liệu kế hoạch. Dòng thứ ba có nghĩa là Minh thuộc nhóm thiết kế.
+The first line means Thao has the owner relation with the planning document. The third line means Minh belongs to the design group.
 
-Đây là ký hiệu trình bày, không phải định dạng API dùng chung cho mọi sản phẩm. Với API nhận ba trường riêng, cùng quan hệ editor có thể được biểu diễn như sau:
+This is a presentation notation, not a universal API format across all products. With an API taking three separate fields, the same editor relationship can be represented as follows:
 
 ```json
 {
@@ -62,29 +62,29 @@ Dòng đầu có nghĩa là Thảo có quan hệ owner với tài liệu kế ho
 }
 ```
 
-Thứ tự các trường JSON không quan trọng; ý nghĩa của từng trường phải đúng với hệ thống đang sử dụng. Một số sản phẩm gọi trường chủ thể là `subject`, sản phẩm khác dùng `user`.
+The order of JSON fields does not matter; the meaning of each field must match the system in use. Some products call the subject field `subject`, while others use `user`.
 
-### 2.3. Kiểu đối tượng là một phần của ý nghĩa
+### 2.3. Object Type Is Part of the Meaning
 
-`user:42`, `group:42` và `document:42` là những đối tượng khác nhau. Chỉ dùng số `42` mà không có kiểu hoặc namespace sẽ dễ gây nhầm lẫn giữa các miền dữ liệu.
+`user:42`, `group:42`, and `document:42` are distinct objects. Using just the number `42` without a type or namespace easily causes confusion across data domains.
 
-Mô hình cũng cần giới hạn loại chủ thể được gán cho mỗi quan hệ. Chẳng hạn:
+The model also needs to restrict the types of subjects assignable to each relation. For example:
 
-- `document.owner` chấp nhận một user.
-- `document.project` chấp nhận một project.
-- `group.member` chấp nhận một user trong ví dụ đơn giản này.
+- `document.owner` accepts a user.
+- `document.project` accepts a project.
+- `group.member` accepts a user in this simple example.
 
-Giới hạn kiểu giúp phát hiện tuple không hợp lệ, nhưng chưa đảm bảo mọi bất biến nghiệp vụ. “Mỗi tài liệu chỉ có một owner” hay “tài liệu chỉ thuộc một dự án” vẫn có thể cần ràng buộc bổ sung ở quy trình ghi dữ liệu.
+Type restrictions help catch invalid tuples, but they do not yet guarantee all business invariants. Rules like “each document has only one owner” or “a document belongs to only one project” may still require additional constraints in the data-write workflow.
 
-## 3. Phân biệt quan hệ được lưu và quyền được suy ra
+## 3. Distinguishing Stored Relationships from Derived Permissions
 
-Giả sử có tuple:
+Suppose the following tuple exists:
 
 ```text
 document:acme/plan#editor@user:lan
 ```
 
-Tuple này mô tả một sự kiện trong dữ liệu phân quyền: Lan là editor của tài liệu. Để biết Lan có được xem hay không, cần đọc mô hình:
+This tuple describes a fact in the authorization data: Lan is an editor of the document. To know whether Lan can view it, we must consult the model:
 
 ```text
 can_view = viewer OR editor OR owner
@@ -92,62 +92,62 @@ can_edit = editor OR owner
 can_share = owner
 ```
 
-Theo mô hình đó, Lan được xem và sửa, nhưng chưa được chia sẻ. Tên `editor` không tự động mang ý nghĩa cố định giữa mọi ứng dụng; chính sách mới quyết định editor làm được gì.
+Under that model, Lan can view and edit, but cannot share. The name `editor` does not automatically carry a fixed meaning across all applications; policy is what decides what an editor can do.
 
-Có thể nhìn quyết định dưới dạng:
+Decisions can be viewed in the form:
 
 ```text
 decision = evaluate(model, relationship_data, subject, permission, object)
 ```
 
-Công thức khái niệm này nhấn mạnh rằng **mô hình và dữ liệu quan hệ phải đi cùng nhau**. Cùng một tập tuple nhưng mô hình khác có thể tạo ra quyền khác. Cùng một mô hình nhưng thành viên nhóm thay đổi cũng có thể làm quyết định thay đổi.
+This conceptual formula emphasizes that **the model and relationship data must go together**. The same set of tuples under a different model can produce different permissions. With the same model, changes in group membership can also change the decision.
 
-Trong các hệ thống dùng relation để biểu diễn cả quyền, `can_view` có thể là một relation được tính toán. Cách đặt tên khác nhau giữa sản phẩm không làm mất sự phân biệt quan trọng: đâu là dữ liệu được cấp trực tiếp và đâu là kết quả được suy ra.
+In systems that use relations to represent permissions as well, `can_view` may be a computed relation. Naming differences across products do not erase an important distinction: what is directly granted data versus what is a derived result.
 
-Tách hai lớp này còn giúp hạn chế đường cấp quyền ngoài ý muốn. Nếu `can_share` chỉ được suy ra từ owner, API ghi tuple không nên cho phép người gọi tùy tiện thêm một tuple `can_share` trực tiếp để bỏ qua quy trình quản lý owner.
+Separating these two layers also helps prevent unintended permission-granting paths. If `can_share` is derived solely from owner, the tuple-writing API should not allow callers to arbitrarily insert a direct `can_share` tuple to bypass the owner management workflow.
 
-## 4. Userset: cấp quyền cho một tập người thông qua quan hệ
+## 4. Userset: Granting Permissions to a Set of Users via a Relationship
 
-Nếu cần cho toàn bộ thành viên nhóm thiết kế tham gia dự án, việc sao chép từng người thành một grant riêng sẽ tạo thêm dữ liệu phải duy trì. ReBAC có thể tham chiếu đến tập người đang có một quan hệ với đối tượng nhóm.
+If all members of the design group need to join a project, duplicating each person into a separate grant creates extra data that must be maintained. ReBAC can reference the set of people holding a relationship with a group object.
 
-Trong ký hiệu của OpenFGA:
+In OpenFGA notation:
 
 ```text
 group:acme/design#member
 ```
 
-là userset gồm những người có quan hệ member với nhóm đó. Userset được biểu diễn bằng `object#relation`; nó cho phép một quan hệ trên tài nguyên tham chiếu đến một tập người. [Nguồn: OpenFGA — Usersets](https://openfga.dev/docs/modeling/building-blocks/usersets).
+is the userset consisting of people who have the member relation with that group. A userset is represented by `object#relation`; it allows a relation on a resource to reference a set of users. [Source: OpenFGA — Usersets](https://openfga.dev/docs/modeling/building-blocks/usersets).
 
-Ví dụ:
+Example:
 
 ```text
 group:acme/design#member@user:minh
 project:acme/phoenix#member@group:acme/design#member
 ```
 
-Minh là thành viên nhóm thiết kế, và tập thành viên nhóm thiết kế được gán làm thành viên dự án Phoenix. Theo chính sách cho phép đường suy diễn này, Minh là thành viên dự án.
+Minh is a member of the design group, and the design group's member set is assigned as a member of project Phoenix. Under a policy that allows this derivation path, Minh is a project member.
 
-Ở đây, `group:acme/design` và `group:acme/design#member` không đồng nghĩa. Giá trị thứ nhất chỉ đối tượng nhóm; giá trị thứ hai chỉ tập thành viên của nhóm. Viết nhầm có thể làm tuple bị từ chối hoặc mang nghĩa khác với dự định.
+Here, `group:acme/design` and `group:acme/design#member` are not synonymous. The first value refers to the group object; the second refers to the set of members of the group. Writing the wrong one can cause the tuple to be rejected or carry a different meaning than intended.
 
-Khi Minh rời nhóm, ứng dụng không nhất thiết phải tìm và xóa một grant thành viên dự án riêng của Minh nếu quyền đó chỉ đến qua userset. Tuy nhiên, nếu Minh còn một grant trực tiếp hoặc một đường đi khác, các quyền qua đường đó vẫn có thể tồn tại.
+When Minh leaves the group, the application does not necessarily have to find and delete an individual project-member grant for Minh if that permission only came through the userset. However, if Minh still holds a direct grant or another path, permissions through that path can still exist.
 
-## 5. Ví dụ xuyên suốt: nhóm, dự án và tài liệu
+## 5. End-to-End Example: Groups, Projects, and Documents
 
-### 5.1. Chính sách nghiệp vụ của ví dụ
+### 5.1. Business Policy of the Example
 
-Hệ thống giả định có ba loại đối tượng nghiệp vụ là group, project và document, cùng kiểu user. Ta chọn các quy tắc sau:
+Suppose the system has three business object types—group, project, and document—along with the user type. We choose the following rules:
 
-1. Thành viên một nhóm có thể trở thành thành viên dự án thông qua nhóm đó.
-2. Thành viên dự án được xem các tài liệu liên kết với dự án.
-3. Editor của tài liệu được xem và sửa tài liệu.
-4. Owner của tài liệu được xem, sửa, chia sẻ và xóa tài liệu.
-5. Thành viên dự án không tự động có quyền sửa, chia sẻ hoặc xóa tài liệu.
+1. Members of a group can become project members through that group.
+2. Project members can view documents linked to the project.
+3. Document editors can view and edit the document.
+4. Document owners can view, edit, share, and delete the document.
+5. Project members do not automatically have permission to edit, share, or delete documents.
 
-Quy tắc thứ năm là một quyết định nghiệp vụ có chủ ý. Dự án khác có thể muốn chính sách khác; cần sửa mô hình và kiểm tra ảnh hưởng thay vì suy diễn từ tên quan hệ.
+The fifth rule is an intentional business decision. Another project might want a different policy; the model should be modified and its impact tested rather than inferring behavior from relation names.
 
-### 5.2. Dữ liệu quan hệ
+### 5.2. Relationship Data
 
-Ta có dữ liệu giả định:
+Assume the following hypothetical data:
 
 ```text
 group:acme/design#member@user:lan
@@ -161,28 +161,28 @@ document:acme/plan#editor@user:lan
 document:acme/plan#viewer@user:bao
 ```
 
-Các tiền tố `acme/` giúp người đọc nhìn thấy phạm vi tổ chức trong ID. Chúng chưa tự thực thi cách ly tenant; phần kiểm tra tenant vẫn phải được thiết kế và thực hiện.
+The `acme/` prefixes help human readers see the organization scope in the IDs. They do not enforce tenant isolation on their own; tenant checks still must be designed and implemented.
 
-### 5.3. Nhìn bằng đồ thị
+### 5.3. Graph View
 
 ```mermaid
 flowchart LR
     Lan["user:lan"] -->|member| Design["group:acme/design"]
     Minh["user:minh"] -->|member| Design
-    Design -->|"member qua userset"| Phoenix["project:acme/phoenix"]
-    Phoenix -->|"project của tài liệu"| Plan["document:acme/plan"]
+    Design -->|"member via userset"| Phoenix["project:acme/phoenix"]
+    Phoenix -->|"document's project"| Plan["document:acme/plan"]
     Lan -->|editor| Plan
     Thao["user:thao"] -->|owner| Plan
     Bao["user:bao"] -->|viewer| Plan
 ```
 
-Các mũi tên trong sơ đồ được vẽ theo hướng diễn giải từ người đến tài nguyên để dễ đọc. Tuple `document#project@project` vẫn lưu quan hệ project trên đối tượng document như đã trình bày ở trên.
+The arrows in the diagram are drawn in the direction of interpretation from person to resource for readability. The tuple `document#project@project` still stores the project relation on the document object as presented above.
 
-Sơ đồ giúp thấy các đường liên hệ, nhưng một đường nối bất kỳ chưa đủ để trả lời allow. Với yêu cầu sửa tài liệu, chính sách phải cho phép đúng loại đường suy diễn đó.
+The diagram helps reveal connection paths, but any arbitrary path is not enough to answer allow. For an edit request, the policy must allow that exact kind of derivation path.
 
-### 5.4. Mô hình minh họa bằng OpenFGA DSL
+### 5.4. Illustrative Model in OpenFGA DSL
 
-Ví dụ sau dùng ngôn ngữ mô hình của OpenFGA để thể hiện chính sách vừa chọn. Đây là ví dụ học thuật; bài không triển khai server hay SDK.
+The following example uses OpenFGA's modeling language to express the chosen policy. This is an educational example; the lesson does not deploy a server or SDK.
 
 ```text
 model
@@ -211,18 +211,18 @@ type document
     define can_delete: owner
 ```
 
-Ý nghĩa của những thành phần chính:
+Meaning of the key elements:
 
-- `[user, group#member]` cho phép gán một người trực tiếp hoặc tham chiếu đến tập member của một nhóm.
-- `member from project` lấy các đối tượng project liên quan đến tài liệu rồi xét quan hệ member trên các project đó.
-- `can_view` có nhiều đường cho phép, được kết hợp bằng `or`.
-- `can_share` được suy ra từ owner, không có khai báo cho phép gán trực tiếp.
+- `[user, group#member]` allows assigning a person directly or referencing the member set of a group.
+- `member from project` retrieves the project objects associated with the document and then evaluates the member relation on those projects.
+- `can_view` has multiple allow paths, combined with `or`.
+- `can_share` is derived from owner, with no declaration allowing direct assignment.
 
-Quan hệ giữa đối tượng cha và con chỉ tạo kế thừa quyền khi mô hình có quy tắc tương ứng. Tài liệu OpenFGA về parent-child cũng phân biệt liên kết giữa đối tượng với chính sách cho phép quan hệ ở đối tượng cha ảnh hưởng đến đối tượng con. [Nguồn: OpenFGA — Parent-Child Objects](https://openfga.dev/docs/modeling/parent-child).
+Parent-child object relationships create permission inheritance only when the model has corresponding rules. OpenFGA's documentation on parent-child objects also distinguishes object links from policies that allow a relation on a parent object to affect a child object. [Source: OpenFGA — Parent-Child Objects](https://openfga.dev/docs/modeling/parent-child).
 
-### 5.5. Suy ra một quyết định cụ thể
+### 5.5. Deriving a Specific Decision
 
-Yêu cầu:
+Request:
 
 ```text
 subject    = user:minh
@@ -230,123 +230,123 @@ permission = can_view
 object     = document:acme/plan
 ```
 
-Quá trình giải thích theo dữ liệu trên:
+Explanation trace against the data above:
 
-1. Minh không có grant viewer, editor hoặc owner trực tiếp trên tài liệu.
-2. Tài liệu có quan hệ project với dự án Phoenix.
-3. Dự án nhận tập member của nhóm thiết kế làm member.
-4. Minh thuộc nhóm thiết kế.
-5. Nhánh `member from project` thỏa mãn, nên Minh được xem.
+1. Minh has no direct viewer, editor, or owner grant on the document.
+2. The document has a project relation to project Phoenix.
+3. The project accepts the design group's member set as member.
+4. Minh belongs to the design group.
+5. The `member from project` branch is satisfied, so Minh can view.
 
-Với `can_edit`, mô hình chỉ xét editor hoặc owner của tài liệu. Minh không có một trong hai quan hệ đó nên không được sửa, mặc dù vẫn là thành viên dự án.
+For `can_edit`, the model checks only the document's editor or owner. Minh holds neither relation and therefore cannot edit, even though Minh is still a project member.
 
-### 5.6. Các kết quả mong đợi
+### 5.6. Expected Results
 
-| Người dùng | Xem | Sửa | Chia sẻ | Xóa | Cơ sở |
+| User | View | Edit | Share | Delete | Basis |
 | --- | --- | --- | --- | --- | --- |
-| Thảo | Có | Có | Có | Có | Owner trực tiếp |
-| Lan | Có | Có | Không | Không | Editor trực tiếp; đồng thời thuộc dự án |
-| Minh | Có | Không | Không | Không | Member dự án qua nhóm |
-| Bảo | Có | Không | Không | Không | Viewer trực tiếp |
-| Vy, không có quan hệ liên quan | Không | Không | Không | Không | Không có nhánh cho phép |
+| Thao | Yes | Yes | Yes | Yes | Direct owner |
+| Lan | Yes | Yes | No | No | Direct editor; also belongs to project |
+| Minh | Yes | No | No | No | Project member via group |
+| Bao | Yes | No | No | No | Direct viewer |
+| Vy, no relevant relations | No | No | No | No | No qualifying allow branch |
 
-Bảng mô tả quyền trên đúng `document:acme/plan`. Không thể dùng kết quả này để kết luận Lan được sửa mọi tài liệu trong Acme.
+The table describes permissions specifically for `document:acme/plan`. This result cannot be used to conclude that Lan can edit every document in Acme.
 
-## 6. Phép hợp, phép giao và điều kiện loại trừ
+## 6. Union, Intersection, and Exclusion Conditions
 
-### 6.1. Hợp: có ít nhất một đường cho phép
+### 6.1. Union: At Least One Qualifying Path
 
-Trong ví dụ:
+In the example:
 
 ```text
 can_edit = editor OR owner
 ```
 
-Người dùng chỉ cần thuộc một trong hai tập. Nếu một người vừa là editor vừa là owner, quyền sửa vẫn là một kết quả allow; không cần cộng hay nhân “số quyền”.
+The user only needs to belong to one of the two sets. If a person is both editor and owner, edit permission is still a single allow outcome; there is no addition or multiplication of “permission counts”.
 
-Hệ quả quan trọng khi thu hồi: xóa một đường cấp quyền chưa chắc làm kết quả chuyển thành deny.
+An important consequence for revocation: deleting one permission-granting path does not necessarily flip the decision to deny.
 
-### 6.2. Giao: phải thỏa mãn nhiều tập
+### 6.2. Intersection: Must Satisfy Multiple Sets
 
-Một quy tắc khác có thể yêu cầu:
+Another rule might require:
 
 ```text
 can_download = can_view AND active_employee
 ```
 
-Đây là biểu thức khái niệm về giao tập hợp. Cách viết cụ thể phụ thuộc hệ thống và nơi lưu quan hệ `active_employee`.
+This is a conceptual expression for set intersection. The exact syntax depends on the system and where the `active_employee` relation is stored.
 
-Một người được chia sẻ tài liệu nhưng không còn là nhân viên hoạt động sẽ không thỏa mãn quy tắc tải xuống này. Ngược lại, chỉ là nhân viên hoạt động cũng chưa đủ nếu người đó không có quyền xem.
+A person with whom a document was shared but who is no longer an active employee will not satisfy this download rule. Conversely, merely being an active employee is not sufficient if that person does not have view permission.
 
-Cần xác định rõ quy tắc có áp dụng cho khách ngoài tổ chức không. Một điều kiện giao quá rộng có thể vô tình chặn toàn bộ người dùng khách hợp lệ.
+It must be clearly defined whether the rule applies to external guests. An overly broad intersection condition can accidentally block all legitimate guest users.
 
-### 6.3. Loại trừ và deny
+### 6.3. Exclusion and Deny
 
-Một số engine hỗ trợ phép trừ tập hợp hoặc blocklist, chẳng hạn về mặt khái niệm:
+Some engines support set difference or blocklists, for example conceptually:
 
 ```text
 can_view = potential_viewers EXCEPT blocked_users
 ```
 
-Không nên suy rằng mọi ReBAC engine đều có cùng cú pháp, thứ tự ưu tiên hoặc ngữ nghĩa deny. Nếu dùng loại trừ, cần xác định nó áp dụng lên toàn bộ tập được phép hay chỉ một nhánh của biểu thức.
+One should not assume every ReBAC engine shares the same syntax, precedence order, or deny semantics. If exclusion is used, determine whether it applies to the entire allowed set or only one branch of the expression.
 
-Ví dụ, loại blocked khỏi nhánh viewer nhưng vẫn cho phép qua nhánh editor có thể khác hoàn toàn với yêu cầu nghiệp vụ “người bị block không được xem bằng bất kỳ đường nào”.
+For example, excluding blocked users from the viewer branch while still allowing access via the editor branch can differ completely from a business requirement stating “blocked users cannot view via any path”.
 
-Với mô hình ở phần 5, ta chỉ dùng các nhánh cho phép. Không có quy tắc allow phù hợp thì kết quả kiểm tra là không được cấp quyền; chưa có một blocklist riêng trong mô hình đó.
+In the model in section 5, we use only allow branches. Without a matching allow rule, the check result is not granted; there is not yet a separate blocklist in that model.
 
-## 7. ReBAC liên hệ thế nào với RBAC, ABAC và ACL?
+## 7. How Does ReBAC Relate to RBAC, ABAC, and ACL?
 
-| Cách tiếp cận | Điểm thường được dùng để diễn đạt chính sách | Ví dụ |
+| Approach | Typical Focus for Expressing Policy | Example |
 | --- | --- | --- |
-| RBAC | Vai trò và các quyền gắn với vai trò, trong một phạm vi xác định | Maintainer của repository được merge |
-| ABAC | Thuộc tính của chủ thể, tài nguyên và ngữ cảnh | Nhân viên đúng phòng ban, thiết bị đạt yêu cầu |
-| ReBAC | Quan hệ và các quy tắc suy diễn qua đối tượng liên quan | Thành viên dự án được xem tài liệu thuộc dự án |
-| ACL | Các mục cấp quyền gắn với tài nguyên | Tài liệu này cấp read cho Lan, write cho Minh |
+| RBAC | Roles and permissions attached to roles within a defined scope | Repository maintainer can merge |
+| ABAC | Attributes of subject, resource, and context | Employee in the right department, compliant device |
+| ReBAC | Relationships and derivation rules across related objects | Project member can view documents belonging to the project |
+| ACL | Permission entries attached to a resource | This document grants read to Lan, write to Minh |
 
-Các cách tiếp cận này có thể kết hợp. Một ACL đơn giản có thể được biểu diễn bằng quan hệ trực tiếp; một vai trò theo dự án có thể là quan hệ `project.maintainer`; một điều kiện về thời gian có thể bổ sung vào quyết định dựa trên quan hệ.
+These approaches can be combined. A simple ACL can be represented by direct relationships; a project-scoped role can be a `project.maintainer` relation; a time condition can be added to a relationship-based decision.
 
-Sự khác biệt hữu ích nằm ở cách mô hình hóa bài toán, không nằm ở việc sản phẩm dùng nhãn nào. Một hệ thống gọi là RBAC vẫn có thể hỗ trợ vai trò theo tài nguyên và kế thừa. Một hệ thống gọi là ReBAC vẫn phải có chính sách rõ ràng để biến quan hệ thành quyền.
+The useful distinction lies in how the problem is modeled, not in what label a product uses. A system called RBAC may still support resource-scoped roles and inheritance. A system called ReBAC must still have an explicit policy to turn relationships into permissions.
 
-Ví dụ kết hợp:
+Combined example:
 
 ```text
-Được xuất báo cáo nếu:
-  có quan hệ cho phép đọc báo cáo
-  AND tài khoản còn hoạt động
-  AND phiên đáp ứng yêu cầu xác thực tăng cường
+Can export report if:
+  has relationship allowing reading the report
+  AND account is active
+  AND session meets step-up authentication requirements
 ```
 
-Quan hệ giải thích vì sao người dùng liên quan đến báo cáo. Các điều kiện về tài khoản và phiên kiểm soát những yêu cầu bổ sung. Việc người dùng đã hoàn thành MFA không tự chứng minh họ có quyền đối với một tài nguyên cụ thể.
+The relationship explains why the user is connected to the report. Account and session conditions enforce additional requirements. Having completed MFA does not by itself prove the user has permission on a specific resource.
 
-## 8. Ownership là một quan hệ cần chính sách riêng
+## 8. Ownership Is a Relationship Requiring Its Own Policy
 
-Trong ví dụ, owner có nhiều quyền nhất đối với tài liệu. Điều đó xuất phát từ các định nghĩa `can_view`, `can_edit`, `can_share` và `can_delete`.
+In the example, owner has the most permissions on the document. That comes from the definitions of `can_view`, `can_edit`, `can_share`, and `can_delete`.
 
-Owner không nhất thiết đồng nghĩa với:
+Owner is not necessarily synonymous with:
 
-- Người tạo bản ghi.
-- Người thanh toán.
-- Người chịu trách nhiệm nghiệp vụ.
-- Quản trị viên toàn hệ thống.
-- Chủ sở hữu của mọi tài nguyên nằm bên dưới.
+- Record creator.
+- Billing payer.
+- Business accountable person.
+- System-wide administrator.
+- Owner of every underlying resource.
 
-Một nhân viên có thể tạo tài liệu thay mặt dự án nhưng tài liệu thuộc tổ chức. Một account bị vô hiệu hóa cũng có thể vẫn xuất hiện trong lịch sử tạo tài liệu. Vì vậy, trường `created_by` và quan hệ owner cần được phân biệt nếu nghiệp vụ của chúng khác nhau.
+An employee may create a document on behalf of a project while the document belongs to the organization. A deactivated account may also still appear in the document creation history. Therefore, the `created_by` field and the owner relationship must be distinguished if their business semantics differ.
 
-Quá trình chuyển ownership cần trả lời ai được khởi tạo, người nhận có hợp lệ không, có cần chấp thuận không và tại thời điểm nào quyền cũ bị thu hồi. Nếu yêu cầu chỉ có một owner, cần giữ bất biến đó khi có hai yêu cầu chuyển đồng thời.
+The ownership transfer process must answer who can initiate it, whether the recipient is valid, whether acceptance is required, and at what point old permissions are revoked. If the requirement is a single owner, that invariant must be preserved under two concurrent transfer requests.
 
-Ví dụ DSL ở phần 5 chỉ hạn chế owner về kiểu user. Nó chưa tự đảm bảo đúng một owner, chưa triển khai quy trình chuyển quyền và chưa quy định cách xử lý owner bị khóa tài khoản.
+The DSL example in section 5 only restricts owner to the user type. It does not automatically guarantee exactly one owner, implement a transfer workflow, or specify how to handle a locked owner account.
 
-## 9. Tích hợp với luồng xử lý của ứng dụng
+## 9. Integrating with Application Processing Flows
 
-### 9.1. Danh tính phải đến từ nguồn đã xác thực
+### 9.1. Identity Must Come from an Authenticated Source
 
-Backend không lấy `userId` do trình duyệt gửi rồi coi đó là danh tính đã chứng minh. Principal cần được lấy từ cơ chế xác thực đáng tin cậy, ví dụ phiên được backend xác minh hoặc token đã được kiểm tra đầy đủ.
+The backend must not take a `userId` sent by the browser and treat it as a proven identity. The principal must come from a trustworthy authentication mechanism, such as a backend-verified session or a thoroughly validated token.
 
-Tương tự, client không được tự gửi một tuple “tôi là owner” để làm dữ kiện tin cậy cho yêu cầu hiện tại. Mọi quan hệ ảnh hưởng đến quyền phải có nguồn và quy trình ghi được kiểm soát.
+Similarly, the client must not self-submit a tuple saying “I am the owner” as trusted evidence for the current request. Every relationship affecting permissions must have a controlled source and write workflow.
 
-### 9.2. Kiểm tra đúng permission trên đúng tài nguyên
+### 9.2. Check the Right Permission on the Right Resource
 
-Mã giả sau diễn tả thứ tự xử lý cho một yêu cầu đọc tài liệu:
+The following pseudocode illustrates the processing order for a document read request:
 
 ```text
 principal = authentication.requirePrincipal()
@@ -368,219 +368,219 @@ if decision is not ALLOW:
 return repository.readContent(document.id)
 ```
 
-Đây là mã giả độc lập sản phẩm. Phần metadata nội bộ được dùng để xác định tài nguyên và tenant; ứng dụng chưa trả nội dung tài liệu cho người gọi trước khi quyết định quyền.
+This is product-agnostic pseudocode. Internal metadata is used to identify the resource and tenant; the application does not return document content to the caller before the authorization decision.
 
-Với yêu cầu cập nhật, kiểm tra `can_edit` thay vì tái sử dụng `can_view`. Với thay đổi chia sẻ, kiểm tra quyền quản lý chia sẻ. Quyền đọc không mặc nhiên bao hàm mọi thao tác khác.
+For update requests, check `can_edit` instead of reusing `can_view`. For sharing changes, check share management permission. Read permission does not implicitly entail any other operation.
 
-### 9.3. Kiểm tra ở điểm thực thi nghiệp vụ
+### 9.3. Enforce at the Business Execution Point
 
-Ẩn nút “Xóa” trên giao diện giúp trải nghiệm rõ ràng, nhưng API xóa vẫn phải kiểm tra quyền. Các đường gọi khác như job nền, API nội bộ, xuất dữ liệu và tải file cũng cần áp dụng chính sách tương ứng.
+Hiding the “Delete” button in the UI makes the experience clearer, but the delete API must still check permissions. Other invocation paths such as background jobs, internal APIs, data exports, and file downloads also need to enforce corresponding policies.
 
-Nếu một job nền thực hiện thay người dùng, cần xác định rõ nó dùng quyền của người dùng, quyền workload hay một cơ chế ủy quyền có giới hạn. Không nên mặc định một service account có quyền rộng được phép làm mọi yêu cầu mà client gửi đến.
+If a background job acts on behalf of a user, clearly define whether it uses the user's permissions, workload permissions, or a bounded delegation mechanism. A broadly privileged service account should not by default be allowed to carry out every request a client submits.
 
-### 9.4. Phân biệt deny với không xác định được quyết định
+### 9.4. Distinguish Deny from Indeterminate Decisions
 
-Engine có thể trả deny, lỗi mạng, timeout hoặc lỗi mô hình. Với tài nguyên được bảo vệ trong ví dụ này, chỉ kết quả allow rõ ràng mới cho phép trả dữ liệu.
+The engine may return deny, network errors, timeouts, or model errors. For the protected resource in this example, only an explicit allow result permits returning data.
 
-Về vận hành, deny nghiệp vụ và lỗi hạ tầng cần được ghi nhận khác nhau để điều tra. Ứng dụng có thể trả lỗi dịch vụ phù hợp khi engine không sẵn sàng, thay vì gắn nhãn người dùng “không có quyền” cho mọi trường hợp.
+Operationally, business denies and infrastructure errors should be logged differently for investigation. The application may return an appropriate service error when the engine is unavailable, rather than labeling the user “unauthorized” in every case.
 
-Chính sách về việc trả 403 hay che giấu sự tồn tại tài nguyên bằng phản hồi khác còn tùy API. Dù chọn cách nào, không trả nội dung hoặc metadata nhạy cảm trước khi hoàn tất kiểm soát truy cập.
+Whether to return 403 or conceal resource existence with another response depends on the API policy. Regardless of the choice, do not return sensitive content or metadata before completing access control.
 
-## 10. Ai được phép thay đổi đồ thị quan hệ?
+## 10. Who Is Allowed to Modify the Relationship Graph?
 
-Một mô hình đọc quyền có thể đúng nhưng hệ thống vẫn bị vượt quyền nếu API ghi quan hệ không được bảo vệ.
+A permission-reading model can be correct while the system is still bypassed if the relationship-writing API is unprotected.
 
-Giả sử Lan là editor. Theo chính sách ở phần 5, Lan được sửa nội dung nhưng không được chia sẻ. Nếu backend cho Lan gọi một API ghi tuple bất kỳ, Lan có thể tự thêm:
+Suppose Lan is an editor. Under the policy in section 5, Lan can edit content but cannot share. If the backend allows Lan to call an arbitrary tuple-writing API, Lan can add:
 
 ```text
 document:acme/plan#owner@user:lan
 ```
 
-Sau đó engine sẽ tính toán đúng theo dữ liệu mới và cho Lan quyền owner. Sai sót nằm ở quy trình cho phép sửa dữ liệu phân quyền.
+The engine will then evaluate accurately according to the new data and grant Lan owner permissions. The flaw lies in the workflow that allowed modifying authorization data.
 
-Một yêu cầu ghi tuple cần kiểm soát ít nhất những vấn đề nghiệp vụ sau:
+A tuple-write request must enforce at least the following business checks:
 
-- Người gọi có quyền thực hiện loại thay đổi quan hệ này không?
-- Đối tượng và chủ thể có tồn tại, còn hoạt động và thuộc phạm vi được phép không?
-- Quan hệ có đúng kiểu và đúng giới hạn của mô hình không?
-- Thay đổi có vi phạm bất biến như một owner hay một project không?
-- Những quyền gián tiếp nào sẽ được cấp hoặc thu hồi?
+- Does the caller have permission to make this type of relationship change?
+- Do the object and subject exist, remain active, and fall within an allowed scope?
+- Does the relationship match the model's types and constraints?
+- Does the change violate invariants such as a single owner or a single project?
+- Which indirect permissions will be granted or revoked?
 
-Quan hệ tưởng như cấu trúc cũng có thể thay đổi quyền. Chuyển tài liệu sang dự án khác có thể cấp quyền xem cho toàn bộ thành viên dự án mới. Sửa membership của nhóm có thể ảnh hưởng đến nhiều tài nguyên đang tham chiếu nhóm đó.
+Even structural-looking relationships can alter permissions. Moving a document to another project can grant view access to all members of the new project. Editing group membership can affect many resources referencing that group.
 
-Vì vậy, API “di chuyển tài liệu”, “thêm thành viên nhóm” và “chuyển chủ sở hữu” đều cần được xem như thao tác có ảnh hưởng đến phân quyền.
+Therefore, APIs for “move document”, “add group member”, and “transfer ownership” must all be treated as authorization-impacting operations.
 
-## 11. Thu hồi quyền: phải xét tất cả các đường cấp quyền
+## 11. Revoking Permissions: All Granting Paths Must Be Considered
 
-Quay lại Lan trong ví dụ. Lan xem được tài liệu qua hai đường:
+Returning to Lan in the example, Lan can view the document through two paths:
 
 ```text
-Đường A: Lan → editor của tài liệu → can_view
-Đường B: Lan → member nhóm → member dự án → can_view
+Path A: Lan → document editor → can_view
+Path B: Lan → group member → project member → can_view
 ```
 
-Nếu chỉ xóa tuple editor:
+If only the editor tuple is deleted:
 
 ```text
 document:acme/plan#editor@user:lan
 ```
 
-thì Lan mất quyền sửa nhưng vẫn được xem qua membership dự án.
+then Lan loses edit permission but can still view via project membership.
 
-Nếu chỉ xóa Lan khỏi nhóm, Lan vẫn được xem và sửa nhờ editor trực tiếp. Muốn loại bỏ toàn bộ quyền trên tài liệu phải xét các đường cấp quyền còn tồn tại và chính sách của từng đường.
+If Lan is only removed from the group, Lan can still view and edit thanks to direct editor. Removing all permissions on the document requires evaluating all remaining granting paths and the policy of each path.
 
-Điều này cũng áp dụng khi người dùng rời công ty. Quy trình offboarding có thể cần khóa danh tính, kết thúc phiên, thu hồi token và xử lý các quan hệ liên quan. Chỉ xóa một membership không đảm bảo rằng mọi grant trực tiếp đã biến mất.
+This also applies when a user leaves the company. The offboarding workflow may need to lock the identity, terminate sessions, revoke tokens, and handle related relationships. Simply removing one membership does not guarantee all direct grants have disappeared.
 
-Không nên lưu toàn bộ quyền chi tiết vào một token sống lâu rồi coi chúng là đúng đến khi token hết hạn. Những thay đổi trong đồ thị quan hệ có thể khiến ảnh chụp quyền trong token trở nên cũ. Nếu dùng cơ chế đó, phải xác định rõ thời gian quyền cũ còn hiệu lực và cách đáp ứng yêu cầu thu hồi.
+Fine-grained permissions should not be stored in a long-lived token and treated as valid until token expiration. Changes in the relationship graph can make the permission snapshot inside the token stale. If such a mechanism is used, define how long stale permissions may remain valid and how revocation requirements are satisfied.
 
-## 12. Tính nhất quán và khoảng thời gian giữa kiểm tra với sử dụng
+## 12. Consistency and the Window Between Check and Use
 
-### 12.1. Cache có thể giữ quyết định cũ
+### 12.1. Caches Can Hold Stale Decisions
 
-Giả sử hệ thống vừa thu hồi quyền của Bảo, nhưng một cache còn giữ kết quả allow trước đó. Trong thời gian cache chưa cập nhật, Bảo có thể vẫn được chấp nhận nếu luồng kiểm tra tiếp tục dùng kết quả cũ.
+Suppose the system has just revoked Bao's access, but a cache still holds a previous allow result. While the cache is not yet updated, Bao may still be accepted if the checking flow continues using the old result.
 
-Một khóa cache quyết định thường cần phân biệt ít nhất principal, permission, object và phạm vi mô hình/tenant. Các điều kiện ngữ cảnh có ảnh hưởng đến quyết định cũng phải được xét; chỉ dùng `documentId` làm khóa là không đủ.
+A decision cache key typically needs to distinguish at least principal, permission, object, and model/tenant scope. Context conditions affecting the decision must also be considered; using only `documentId` as a key is insufficient.
 
-Trong OpenFGA, tài liệu hiện hành mô tả chế độ `MINIMIZE_LATENCY` có thể dùng cache, còn `HIGHER_CONSISTENCY` bỏ qua cache để truy vấn cơ sở dữ liệu. Đây là bảo đảm của một lựa chọn truy vấn cụ thể, không nên diễn dịch thành bảo đảm giao dịch toàn cục cho mọi hệ thống liên quan. [Nguồn: OpenFGA — Query Consistency Modes](https://openfga.dev/docs/interacting/consistency).
+In OpenFGA, current documentation describes that the `MINIMIZE_LATENCY` mode may use caching, while `HIGHER_CONSISTENCY` bypasses the cache to query the database. This is a guarantee of a specific query option and should not be interpreted as a global transactional guarantee across all related systems. [Source: OpenFGA — Query Consistency Modes](https://openfga.dev/docs/interacting/consistency).
 
-Khi thiết kế thu hồi, cần xác định thời gian chậm tối đa chấp nhận được, cách vô hiệu hóa cache và hành động nào phải yêu cầu dữ liệu mới hơn. Việc tăng TTL để cải thiện hiệu năng luôn cần được đánh giá cùng yêu cầu thu hồi.
+When designing revocation, define the maximum acceptable delay, how caches are invalidated, and which actions must require fresher data. Increasing TTL to improve performance always needs to be evaluated alongside revocation requirements.
 
-### 12.2. Dữ liệu nghiệp vụ và quan hệ có thể lệch nhau
+### 12.2. Business Data and Relationships Can Diverge
 
-Một lần tạo tài liệu thường cần ghi bản ghi nghiệp vụ và thiết lập owner. Nếu hai thao tác thuộc hai kho dữ liệu khác nhau, một thao tác có thể thành công còn thao tác kia thất bại.
+Creating a document typically requires writing the business record and establishing the owner. If the two operations belong to two different data stores, one may succeed while the other fails.
 
-Hệ thống có thể chọn trạng thái tài liệu chưa sẵn sàng cho đến khi quan hệ được tạo xong, hoặc dùng cơ chế đồng bộ có retry và đối soát. Khi dùng outbox, cần nhớ nó hỗ trợ chuyển sự kiện đáng tin cậy nhưng không tự biến hai hệ thống thành một giao dịch đồng bộ.
+The system may choose to keep the document in a not-ready state until relationship creation completes, or use a synchronization mechanism with retries and reconciliation. When using an outbox, remember it supports reliable event delivery but does not turn two systems into one synchronous transaction.
 
-Chỉ ghi log “đã gửi sự kiện cấp quyền” chưa chứng minh engine đã nhận và áp dụng quan hệ. Với thu hồi quyền, cần xác định mốc nào mới được xem là hoàn tất và cách xử lý trong thời gian đồng bộ.
+Merely logging “permission grant event sent” does not prove the engine received and applied the relationship. For permission revocation, define which milestone counts as complete and how the synchronization window is handled.
 
 ### 12.3. TOCTOU
 
-Time-of-check to time-of-use xuất hiện khi trạng thái đổi giữa lúc kiểm tra quyền và lúc thực hiện hành động.
+Time-of-check to time-of-use occurs when state changes between checking permission and performing the action.
 
-Ví dụ:
+Example:
 
 ```text
-t1: kiểm tra thấy Thảo được chuyển owner
-t2: một yêu cầu khác chuyển owner khỏi Thảo
-t3: yêu cầu ban đầu tiếp tục ghi thay đổi dựa trên quyết định ở t1
+t1: check sees Thao is allowed to transfer owner
+t2: another request transfers owner away from Thao
+t3: original request proceeds to write the change based on the t1 decision
 ```
 
-Tùy mức độ quan trọng, ứng dụng có thể cần kiểm soát phiên bản tài nguyên, kiểm tra lại gần điểm ghi, khóa hoặc cơ chế giao dịch phù hợp. Một lần gọi engine trước đó không tự bảo vệ bất biến trước mọi thay đổi đồng thời.
+Depending on criticality, the application may need resource version checks, re-checking near the write point, locking, or an appropriate transactional mechanism. An earlier call to the engine does not by itself protect invariants against concurrent modifications.
 
-Zanzibar là một công trình quan trọng về hệ thống phân quyền bằng quan hệ, trong đó tính nhất quán giữa thay đổi ACL và nội dung đối tượng là một mục tiêu thiết kế rõ ràng. Các bảo đảm này đến từ kiến trúc của hệ thống, không phải chỉ từ việc chọn tên mô hình ReBAC. [Nguồn: Pang và cộng sự — Zanzibar, USENIX ATC 2019](https://www.usenix.org/conference/atc19/presentation/pang).
+Zanzibar is a landmark work on relationship-based authorization systems in which consistency between ACL changes and object content is an explicit design goal. These guarantees come from the system's architecture, not merely from adopting the ReBAC model name. [Source: Pang et al. — Zanzibar, USENIX ATC 2019](https://www.usenix.org/conference/atc19/presentation/pang).
 
-## 13. Cách ly tenant và giới hạn kế thừa
+## 13. Tenant Isolation and Inheritance Limits
 
-### 13.1. Namespace chưa thay thế kiểm soát tenant
+### 13.1. Namespaces Do Not Replace Tenant Controls
 
-Các ID như `document:acme/plan` giúp tránh va chạm và thuận tiện tra cứu. Nhưng nếu một API vẫn cho phép ghi:
+IDs like `document:acme/plan` help prevent collisions and make lookups convenient. However, if an API still allows writing:
 
 ```text
 project:acme/phoenix#member@group:other-company/design#member
 ```
 
-thì nhóm thuộc tổ chức khác có thể nhận quyền theo mô hình. Chuỗi `acme/` không tự ngăn tuple này.
+then a group belonging to another organization can receive permissions under the model. The string `acme/` does not block this tuple on its own.
 
-Cần kiểm tra tenant trong quy trình tạo quan hệ, xác thực phạm vi tài nguyên trong yêu cầu và giới hạn quyền truy cập kho phân quyền. Nếu nghiệp vụ cho phép cộng tác liên tổ chức, phải biểu diễn ngoại lệ đó rõ ràng thay vì vô tình cho mọi quan hệ xuyên tenant.
+Tenant checks must be performed in the relationship-creation workflow, resource scope must be validated in requests, and access to the authorization store must be restricted. If business rules allow cross-organization collaboration, that exception must be modeled explicitly instead of inadvertently allowing arbitrary cross-tenant relationships.
 
-Danh tính cũng cần được ánh xạ về ID chuẩn. Nếu hai nhà cung cấp danh tính có cùng giá trị subject cục bộ, ứng dụng không được gộp họ chỉ vì cùng chuỗi đó. Việc ánh xạ phải tính đến nguồn phát hành danh tính.
+Identities must also be mapped to canonical IDs. If two identity providers have the same local subject value, the application must not merge them solely because of that matching string. Mapping must account for the identity issuer.
 
-### 13.2. Quan hệ cấu trúc không tự quyết định kế thừa
+### 13.2. Structural Relationships Do Not Decide Inheritance Automatically
 
-Với mô hình phần 5, mọi member dự án được xem tài liệu có liên kết project. Nếu nghiệp vụ muốn một tài liệu riêng tư nằm trong dự án nhưng không kế thừa quyền xem, mô hình hiện tại chưa đáp ứng.
+In the section 5 model, every project member can view documents linked to the project. If the business wants a private document inside the project that does not inherit view access, the current model does not yet support it.
 
-Có thể phải tách quan hệ phục vụ tổ chức dữ liệu khỏi quan hệ dùng để kế thừa quyền, hoặc bổ sung một cách biểu diễn tài liệu riêng tư phù hợp. Chỉ thêm cột `private=true` vào database sẽ không làm engine đổi kết quả nếu cột đó không tham gia quyết định.
+It may be necessary to separate relationships used for data organization from relationships used for permission inheritance, or add an appropriate representation for private documents. Simply adding a `private=true` column to the database will not change engine results if that column does not participate in the decision.
 
-Khi có cây thư mục, cần xác định:
+When a folder tree exists, determine:
 
-- Quyền nào được kế thừa xuống con?
-- Có được ngắt kế thừa không?
-- Di chuyển thư mục làm thay đổi quyền vào thời điểm nào?
-- Quyền chia sẻ trên con có thể rộng hơn cha không?
+- Which permissions are inherited down to children?
+- Can inheritance be broken?
+- When does moving a folder change permissions?
+- Can sharing permissions on a child be broader than on the parent?
 
-Đối với nghiệp vụ yêu cầu cấu trúc cây, quy trình ghi cũng cần ngăn chu trình. Cơ chế chống lặp của engine không thay thế bất biến nghiệp vụ về cây thư mục.
+For business cases requiring a tree structure, the write workflow must also prevent cycles. The engine's loop-protection mechanism does not replace business invariants for the folder tree.
 
-## 14. Truy vấn danh sách, giải thích và kiểm toán
+## 14. List Queries, Explanations, and Auditing
 
-### 14.1. Kiểm tra một đối tượng và tìm các đối tượng được phép xem
+### 14.1. Checking One Object vs. Finding Viewable Objects
 
-Kiểm tra:
-
-```text
-Minh có được xem tài liệu X không?
-```
-
-khác với:
+Checking:
 
 ```text
-Minh được xem những tài liệu nào?
+Can Minh view document X?
 ```
 
-Yêu cầu thứ hai ảnh hưởng đến tìm kiếm, phân trang và bộ lọc danh sách. Một hệ thống có thể dùng truy vấn tài nguyên được phép truy cập, lọc truy vấn dữ liệu theo tập kết quả, hoặc kiểm tra theo lô với chiến lược phù hợp.
-
-Không nên trả danh sách tên tài liệu, tổng số kết quả hoặc đoạn trích nhạy cảm cho client rồi mới ẩn những mục không có quyền ở giao diện. Những dữ liệu phụ đó cũng có thể làm lộ thông tin.
-
-Nếu lọc quyền sau khi lấy từng trang, cần xử lý trường hợp trang thưa, thiếu kết quả và tổng số không đúng theo quyền. Khi trả nội dung chi tiết, vẫn cần bảo đảm quyền phù hợp tại thời điểm thực thi vì kết quả danh sách trước đó có thể đã cũ.
-
-### 14.2. Giải thích một kết quả
-
-Một lời giải thích có ích cho quản trị viên có thể là:
+differs from:
 
 ```text
-Minh được xem tài liệu kế hoạch
-vì Minh thuộc nhóm thiết kế,
-nhóm thiết kế là thành viên dự án Phoenix,
-và tài liệu kế hoạch kế thừa quyền xem từ thành viên dự án.
+Which documents can Minh view?
 ```
 
-Không phải engine nào cũng trả về đầy đủ đường giải thích. Nếu sản phẩm hỗ trợ chức năng này, cần giới hạn ai được xem vì membership nhóm và cấu trúc tài nguyên có thể là dữ liệu nhạy cảm.
+The second requirement affects search, pagination, and list filters. A system may query accessible resources, filter data queries by the result set, or perform batched checks with an appropriate strategy.
 
-Ngoài ra, một đường giải thích không chứng minh đó là đường cấp quyền duy nhất. Điều này đặc biệt quan trọng khi dùng kết quả giải thích để xử lý yêu cầu thu hồi.
+One should not return a list of document titles, total result counts, or sensitive snippets to the client and only hide unauthorized items in the UI. Such secondary data can also leak information.
 
-### 14.3. Kiểm toán thay đổi và quyết định
+If filtering permissions after fetching each page, handle sparse pages, missing results, and permission-inaccurate totals. When returning detailed content, still ensure appropriate permissions at execution time because earlier list results may already be stale.
 
-Log thay đổi quan hệ nên giúp xác định ai thay đổi, thay đổi gì, trên tài nguyên nào, trong tenant nào và thông qua quy trình nào. Log quyết định có thể ghi principal, hành động, tài nguyên, kết quả, mã tương quan và phiên bản mô hình nếu có.
+### 14.2. Explaining a Result
 
-Không đưa token, session secret hoặc toàn bộ dữ liệu nhạy cảm vào log. Độ chi tiết và thời gian lưu cần phù hợp nhu cầu điều tra và quy định bảo vệ dữ liệu của hệ thống.
-
-Việc thêm một người vào nhóm lớn có thể cấp quyền đến nhiều tài nguyên mà không có tuple trực tiếp nào trên từng tài liệu thay đổi. Vì vậy, kiểm toán chỉ theo grant trực tiếp trên tài liệu sẽ bỏ sót một phần thay đổi quyền thực tế.
-
-## 15. Hiệu năng và vòng đời mô hình
-
-Số lượng tuple chỉ là một yếu tố. Độ sâu kế thừa, số nhánh phải xét, nhóm lồng nhau và loại truy vấn cũng ảnh hưởng đến chi phí đánh giá.
-
-Một mô hình có nhiều nhánh `or` có thể cần tìm nhiều đường trước khi kết luận deny. Một truy vấn liệt kê tất cả tài nguyên có thể tốn kém hơn một phép kiểm tra trên đúng một tài nguyên. Vì vậy, cần đo theo các yêu cầu nghiệp vụ thực tế, bao gồm cả trường hợp bị từ chối.
-
-Những hướng thiết kế thường hữu ích gồm đặt giới hạn có ý nghĩa cho cấu trúc nghiệp vụ, tránh quan hệ không cần thiết, dùng truy vấn theo lô khi phù hợp và theo dõi độ trễ ở các mức phân vị. Không nên tự nới quyền khi truy vấn vượt giới hạn hoặc timeout để “giữ hệ thống chạy”.
-
-Thay đổi mô hình cũng là thay đổi hành vi phân quyền. Ví dụ:
+A useful explanation for an administrator might be:
 
 ```text
-Trước: can_edit = editor OR owner
-Sau:   can_edit = editor OR owner OR member from project
+Minh can view the planning document
+because Minh belongs to the design group,
+the design group is a member of project Phoenix,
+and the planning document inherits view permission from project members.
 ```
 
-Sau thay đổi này, Minh có thể được sửa tài liệu dù dữ liệu tuple chưa đổi. Một quy trình triển khai mô hình cần đánh giá những quyền được mở rộng hoặc thu hẹp, sử dụng phiên bản xác định và có cách xử lý quay lui phù hợp.
+Not every engine returns full explanation paths. If a product supports this feature, restrict who can view it because group memberships and resource structures can be sensitive data.
 
-Quay lui mô hình không nhất thiết xử lý được mọi hậu quả của các thay đổi quan hệ đã ghi trong thời gian phiên bản mới hoạt động. Cần xét tương thích giữa phiên bản mô hình và dữ liệu hiện có.
+Furthermore, one explanation path does not prove it is the only granting path. This is especially important when using explanation results to handle revocation requests.
 
-## 16. Tự kiểm tra bằng các tình huống nghiệp vụ
+### 14.3. Auditing Changes and Decisions
 
-Những tình huống dưới đây giúp người học tự suy luận trên mô hình phần 5. Chúng không phải báo cáo đã chạy thử một hệ thống.
+Relationship change logs should identify who made the change, what changed, on which resource, in which tenant, and through which workflow. Decision logs can record principal, action, resource, outcome, correlation ID, and model version if available.
 
-| Tình huống | Kết quả dự kiến | Điều cần giải thích |
+Do not put tokens, session secrets, or full sensitive data into logs. Granularity and retention periods should match investigative needs and the system's data protection rules.
+
+Adding one person to a large group can grant permissions to many resources without any direct tuple on individual documents changing. Therefore, auditing only direct grants on documents will miss part of actual permission changes.
+
+## 15. Performance and Model Lifecycle
+
+Tuple count is only one factor. Inheritance depth, number of branches to evaluate, nested groups, and query type also affect evaluation cost.
+
+A model with many `or` branches may need to explore multiple paths before concluding deny. A query listing all resources can be more expensive than checking a single specific resource. Therefore, measure against real business workloads, including denied cases.
+
+Generally useful design practices include setting meaningful limits on business structures, avoiding unnecessary relationships, using batched queries where appropriate, and tracking latency percentiles. Do not automatically relax permissions when queries hit limits or time out just to “keep the system running”.
+
+Changing the model is also changing authorization behavior. For example:
+
+```text
+Before: can_edit = editor OR owner
+After:  can_edit = editor OR owner OR member from project
+```
+
+After this change, Minh can edit documents even though tuple data has not changed. A model deployment process must evaluate which permissions are broadened or narrowed, use deterministic versioning, and have an appropriate rollback strategy.
+
+Rolling back a model does not necessarily undo all consequences of relationship changes written while the new version was active. Compatibility between model versions and existing data must be evaluated.
+
+## 16. Self-Check with Business Scenarios
+
+The scenarios below help learners reason on the section 5 model. They are not reports of having tested a live system.
+
+| Scenario | Expected Outcome | Point to Explain |
 | --- | --- | --- |
-| Minh xem tài liệu kế hoạch | Cho phép | Đường qua nhóm và dự án |
-| Minh sửa tài liệu kế hoạch | Từ chối | Member dự án không nằm trong can_edit |
-| Lan sửa tài liệu sau khi rời nhóm thiết kế | Vẫn cho phép | Editor trực tiếp còn tồn tại |
-| Xóa editor của Lan nhưng Lan vẫn thuộc nhóm | Lan vẫn xem được, không sửa được | Quyền xem còn đường qua dự án |
-| Bảo chia sẻ tài liệu cho người khác | Từ chối | Viewer không có can_share |
-| Vy đoán đúng ID tài liệu | Từ chối | Biết ID không tạo quan hệ |
-| Đổi project của tài liệu | Phải tính lại người được xem | Tập member dự án thay đổi |
-| Engine timeout khi yêu cầu đọc | Không trả tài liệu từ luồng kiểm tra này | Chưa có quyết định allow |
-| API cố thêm nhóm tenant khác vào dự án | Bị chặn nếu nghiệp vụ cấm cộng tác xuyên tenant | Ràng buộc tenant ở quy trình ghi |
-| Cùng lúc có hai yêu cầu chuyển owner | Phải giữ bất biến ownership | Mô hình kiểu dữ liệu chưa giải quyết đồng thời |
+| Minh views the planning document | Allow | Path via group and project |
+| Minh edits the planning document | Deny | Project member is not in can_edit |
+| Lan edits the document after leaving the design group | Still allow | Direct editor still exists |
+| Delete Lan's editor while Lan stays in the group | Lan can still view, cannot edit | View permission still has path via project |
+| Bao shares the document with someone else | Deny | Viewer does not have can_share |
+| Vy guesses the exact document ID | Deny | Knowing an ID does not create a relationship |
+| Change the document's project | Must recompute who can view | Project member set changes |
+| Engine times out on a read request | Do not return the document from this check flow | No allow decision obtained |
+| API attempts to add another tenant's group to the project | Blocked if business rules forbid cross-tenant collaboration | Tenant constraint in write workflow |
+| Two concurrent requests to transfer owner | Must preserve ownership invariant | Data-type model alone does not solve concurrency |
 
-Một bài tập tiếp theo là thêm yêu cầu “người được xem chưa chắc được tải xuống”. Hãy xác định có cần một permission riêng không, các quan hệ nào được đưa vào permission đó và các kênh trả dữ liệu nào phải kiểm tra nó.
+A follow-up exercise is to add the requirement “someone who can view is not necessarily allowed to download”. Determine whether a separate permission is needed, which relations are included in that permission, and which data-returning channels must check it.
 
-Khi đọc hoặc thiết kế một mô hình ReBAC, hãy luôn chỉ ra được ba phần: dữ liệu quan hệ đang tồn tại, quy tắc suy quyền được áp dụng và điểm backend thực thi quyết định. Ba phần đó giúp giải thích vì sao một yêu cầu được chấp nhận, cũng như xác định cần thay đổi ở đâu khi quyền truy cập không đúng với nghiệp vụ.
+When reading or designing a ReBAC model, always identify three parts: the relationship data that exists, the permission-derivation rules applied, and the backend point enforcing the decision. Those three parts help explain why a request is accepted as well as pinpoint where to change things when access does not match business requirements.

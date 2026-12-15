@@ -1,77 +1,77 @@
-# First-party và third-party client trong OAuth 2.0
+# First-party and third-party clients in OAuth 2.0
 
-Một ngân hàng có ứng dụng mobile của chính mình và đồng thời cho phép một ứng dụng quản lý chi tiêu bên ngoài, sau khi người dùng chấp thuận, đọc lịch sử giao dịch. Cả hai ứng dụng đều có thể là **OAuth 2.0 client**, dùng cùng authorization server (AS) và gọi cùng một resource server (RS). Tuy nhiên, **quan hệ sở hữu, mục đích sử dụng dữ liệu, quyền được đăng ký và ranh giới tin cậy** của chúng rất khác nhau.
+A bank operates its own mobile application while also allowing an external personal-finance application, once the user consents, to read transaction history. Both applications can act as **OAuth 2.0 clients**, talk to the same authorization server (AS), and call the same resource server (RS). However, their **ownership relationships, data usage purposes, registrable permissions, and trust boundaries** differ substantially.
 
-Ứng dụng do ngân hàng phát triển thường được gọi là **first-party client** đối với hệ sinh thái ngân hàng. Ứng dụng bên ngoài thường được gọi là **third-party client**. Hai nhãn này giúp mô tả **mối quan hệ giữa tổ chức cung cấp tài nguyên/dịch vụ và ứng dụng**, nhưng **không tự nói client có thể giữ bí mật hay được cấp những scope nào**. Một third-party backend có thể là confidential client xác thực mạnh; một first-party SPA vẫn là public client không thể giữ `client_secret` an toàn trong mã JavaScript.
+The application developed by the bank is commonly called a **first-party client** relative to the bank's ecosystem. The external application is commonly called a **third-party client**. These two labels describe the **relationship between the organization providing resources/services and the application**, yet **do not by themselves tell you whether a client can keep secrets or which scopes it may receive**. A third-party backend can be a confidential client with strong authentication; a first-party SPA remains a public client unable to keep a `client_secret` safe inside JavaScript code.
 
-Trong chương **OAuth2 roles** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, bài học phân biệt hai mô hình client qua vòng đời token: OAuth 2.0/OIDC, access token và refresh token, JWT và opaque token, claims, scope, audience, phát hành, lưu trữ, xác minh, thu hồi và những biện pháp ngăn token bị đánh cắp/phát lại. Đích đến là hiểu **ai được tin ở ranh giới nào**, chứ không phải gắn nhãn «nội bộ = an toàn» hoặc «bên thứ ba = không đáng tin» một cách máy móc.
+In the **OAuth2 roles** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, this lesson distinguishes both client models across the token lifecycle: OAuth 2.0/OIDC, access tokens and refresh tokens, JWT and opaque tokens, claims, scope, audience, issuance, storage, verification, revocation, and defenses against token theft/replay. The goal is understanding **whom to trust at which boundary**, rather than mechanically labeling "internal = safe" or "third-party = untrusted".
 
-> **Quy tắc trọng tâm:** *first-party/third-party* là quan hệ kinh doanh và vận hành; *public/confidential* là khả năng bảo vệ/xác thực client; *scope/audience/consent/policy* quyết định quyền token; **RS luôn phải xác minh access token và quyền tài nguyên**. Không nhóm khái niệm nào có thể thay thế nhóm khác.
+> **Core rule:** *first-party/third-party* describes a business and operational relationship; *public/confidential* describes client credential protection and authentication capability; *scope/audience/consent/policy* governs token permissions; **the RS must always verify access tokens and resource permissions**. No concept group can substitute for another.
 
-## 1. Nhắc lại bốn vai trò chuẩn của OAuth 2.0
+## 1. Reviewing the four standard OAuth 2.0 roles
 
-RFC 6749 mô tả bốn vai trò cốt lõi:
+RFC 6749 describes four core roles:
 
-| Vai trò | Trách nhiệm chính | Ví dụ trong hệ sinh thái ngân hàng |
+| Role | Primary responsibility | Example in a banking ecosystem |
 | --- | --- | --- |
-| **Resource owner** | Chủ thể có khả năng cho phép truy cập tài nguyên được bảo vệ; thường là người dùng | Khách hàng sở hữu dữ liệu tài khoản |
-| **Client** | Ứng dụng yêu cầu quyền truy cập tài nguyên thay mặt chủ thể hoặc theo grant khác | App ngân hàng, ứng dụng quản lý chi tiêu, dịch vụ batch |
-| **Authorization server (AS)** | Xác thực/ủy quyền theo grant và chính sách, phát access token; có thể phát refresh token | `https://auth.bank.example.test` |
-| **Resource server (RS)** | Lưu/điều khiển tài nguyên, kiểm tra access token và quyền thực thi | `accounts-api`, `payments-api` |
+| **Resource owner** | Entity capable of granting access to protected resources; typically a user | Customer owning account data |
+| **Client** | Application requesting access to resources on behalf of a principal or under another grant | Bank app, budgeting app, batch service |
+| **Authorization server (AS)** | Authenticates/authorizes per grant and policy, issues access tokens; may issue refresh tokens | `https://auth.bank.example.test` |
+| **Resource server (RS)** | Stores/controls resources, validates access tokens and execution permissions | `accounts-api`, `payments-api` |
 
-**OAuth 2.0 không định nghĩa "first-party" và "third-party" như hai loại client xác thực tương đương `public` và `confidential`.** Vì vậy không có công thức chuẩn `client_type=first_party` tự mang ngữ nghĩa bảo mật trong giao thức. Một authorization server có thể dùng metadata riêng như `owner_organization`, `trust_tier` hay `consent_policy`, nhưng đó là **chính sách sản phẩm/tổ chức**, không phải phép kiểm token tự có của OAuth.
+**OAuth 2.0 does not define "first-party" and "third-party" as formal client authentication classes parallel to `public` and `confidential`.** Consequently, there is no standard protocol setting `client_type=first_party` carrying automatic security semantics. An authorization server may track internal metadata such as `owner_organization`, `trust_tier`, or `consent_policy`, yet those are **product/organizational policies**, not built-in OAuth token checks.
 
-**OIDC** bổ sung tầng xác thực danh tính: client trong OIDC còn được gọi là **Relying Party (RP)**, và AS hỗ trợ OIDC là **OpenID Provider (OP)**. Client có thể yêu cầu `openid` để nhận ID token dành cho **chính client**, khác với access token dành cho API.
+**OIDC** adds an identity authentication layer: the client in OIDC is also called a **Relying Party (RP)**, and an OIDC-capable AS is an **OpenID Provider (OP)**. A client can request `openid` to receive an ID token intended for **the client itself**, distinct from an access token intended for APIs.
 
-### 1.1. "Party" phụ thuộc quan hệ đang xét
+### 1.1. "Party" depends on the relationship being evaluated
 
-Một tổ chức có thể là first-party trong ngữ cảnh này và third-party trong ngữ cảnh khác:
+An organization can be first-party in one context and third-party in another:
 
 ```text
-Ngân hàng A
+Bank A
   AS/OP: auth.bank-a.example.test
   RS:    accounts.bank-a.example.test
-  Client: mobile-bank-a               -> First-party với A
+  Client: mobile-bank-a               -> First-party to A
 
-Công ty Fintech B
-  Client: budget-app-b                -> Third-party với A
-  Khi B cung cấp API cho chính hệ thống B:
-  Client: finance-dashboard-b        -> First-party với B
+Fintech Company B
+  Client: budget-app-b                -> Third-party to A
+  When B provides APIs for B's own system:
+  Client: finance-dashboard-b        -> First-party to B
 ```
 
-Từ «first-party» chỉ có ý nghĩa khi biết **first-party đối với ai và tài nguyên nào**. Nó không phải thuộc tính vĩnh viễn của một app, không thể suy ra chỉ từ domain, có logo chung hay được đặt trong cùng một mạng.
+The term "first-party" is only meaningful once you know **first-party with respect to whom and which resources**. It is not a permanent property of an app, nor can it be inferred solely from a domain, shared logo, or shared network placement.
 
-## 2. First-party client là gì?
+## 2. What is a first-party client?
 
-Trong cách dùng phổ biến, **first-party client** là ứng dụng do **chính tổ chức sở hữu/vận hành dịch vụ và tài nguyên** xây dựng hoặc kiểm soát để người dùng làm việc với hệ thống của họ.
+In common usage, a **first-party client** is an application built or controlled by the **same organization that owns/operates the service and resources** so users can work with their system.
 
-Ví dụ:
+Examples:
 
-- SPA quản lý đơn hàng do nền tảng thương mại điện tử phát triển, gọi `orders-api` của nền tảng.
-- Ứng dụng mobile chính thức của ngân hàng, xin quyền từ AS ngân hàng để gọi API ngân hàng.
-- Web backend quản trị nội bộ do tổ chức quản lý, dùng token với audience `admin-api`.
-- Dịch vụ batch do tổ chức sở hữu, dùng `client_credentials` để gọi API nội bộ theo service principal.
+- An order management SPA built by an e-commerce platform, calling the platform's `orders-api`.
+- A bank's official mobile app requesting authorization from the bank's AS to call banking APIs.
+- An internal administrative web backend managed by the organization, using tokens with audience `admin-api`.
+- An organization-owned batch service using `client_credentials` to call internal APIs under a service principal.
 
-Các ví dụ **không đồng nghĩa mọi first-party client có chung loại client**. SPA/mobile là public client theo khả năng giữ bí mật; web backend/batch có thể là confidential client nếu bảo vệ credential được.
+These examples **do not mean all first-party clients share the same client type**. SPAs/mobile apps are public clients based on secret-keeping ability; web backends/batches can be confidential clients if they can safeguard credentials.
 
-### 2.1. First-party có được bỏ consent không?
+### 2.1. Can first-party clients skip consent?
 
-Trong một số hệ thống, AS **có thể** giản lược hoặc không hiển thị consent UI cho ứng dụng first-party do tổ chức vận hành và quyền sử dụng được xác lập qua quan hệ dịch vụ/chính sách. Nhưng đây là **quyết định theo policy, pháp lý và trải nghiệm**, không phải quy tắc bắt buộc của OAuth 2.0.
+In some systems, the AS **may** simplify or omit a consent UI for organization-operated first-party apps where usage rights are already established through the service relationship and policy. However, this is a **policy, legal, and UX decision**, not a mandatory OAuth 2.0 rule.
 
-Ví dụ, một app ngân hàng chính thức có thể không cần yêu cầu người dùng chấp thuận lặp lại để xem số dư của chính họ. Nhưng khi app xin quyền truy cập dữ liệu cực kỳ nhạy cảm, chia sẻ với bên khác hoặc thực hiện giao dịch đặc quyền, tổ chức vẫn có thể cần consent rõ ràng, xác thực mạnh hoặc phê duyệt nghiệp vụ.
+For example, an official banking app might not repeatedly ask the user to approve viewing their own balance. Yet when the app requests access to highly sensitive data, sharing with external parties, or privileged transactions, the organization may still require explicit consent, strong authentication, or business approval.
 
-**First-party không có nghĩa:**
+**First-party does not mean:**
 
-- Được xin `*` hoặc scope quản trị tùy ý.
-- Được bỏ qua `aud`, `iss`, chữ ký JWT, `exp` hoặc kiểm tra owner/tenant.
-- Có thể cất `client_secret` vào SPA/mobile.
-- Có thể lấy ID token gọi resource server như access token.
-- Không cần bảo vệ refresh token, CSRF hoặc replay.
-- Không cần đăng ký redirect URI, PKCE hay xác thực client theo loại client.
+- Allowed to request `*` or arbitrary administrative scopes.
+- Allowed to skip `aud`, `iss`, JWT signatures, `exp`, or owner/tenant checks.
+- Allowed to store `client_secret` inside an SPA/mobile app.
+- Allowed to send ID tokens to resource servers as access tokens.
+- Exempt from refresh token, CSRF, or replay protections.
+- Exempt from redirect URI registration, PKCE, or client-type-appropriate authentication.
 
-### 2.2. Tách các ứng dụng first-party thành client registration riêng
+### 2.2. Separating first-party apps into distinct client registrations
 
-Một tổ chức có thể sở hữu cả mobile app, SPA, BFF và backend admin, nhưng không nên nhất thiết cấp **cùng một `client_id` và cùng tập quyền**.
+An organization may own a mobile app, SPA, BFF, and admin backend, yet should not necessarily grant them **the same `client_id` and same permission set**.
 
 ```text
 client_id=shop-spa          -> public; orders:read, orders:create
@@ -81,80 +81,80 @@ client_id=admin-console     -> confidential; orders:read, orders:refund
 client_id=inventory-batch   -> confidential; inventory:sync (service principal)
 ```
 
-Tách registration giúp quản lý redirect URI, grant types, client authentication, scopes tối đa, token lifetime và thu hồi từng ứng dụng. Việc các client «cùng công ty» không phải lý do để dùng một credential dài hạn cho tất cả.
+Separating registrations allows managing redirect URIs, grant types, client authentication, maximum scopes, token lifetimes, and per-app revocation. Apps being "in the same company" is no excuse to share a single long-lived credential across all of them.
 
-## 3. Third-party client là gì?
+## 3. What is a third-party client?
 
-**Third-party client** là ứng dụng do một **tổ chức hoặc chủ thể khác** với bên cung cấp API/tài nguyên quản lý, sử dụng OAuth để xin quyền truy cập theo chính sách AS.
+A **third-party client** is an application managed by an **organization or entity separate** from the API/resource provider, using OAuth to request access under AS policy.
 
-Ví dụ:
+Examples:
 
-- Ứng dụng lập ngân sách do đối tác phát triển, xin `accounts:read` từ AS ngân hàng thay mặt khách hàng.
-- Ứng dụng lịch bên ngoài xin đọc lịch người dùng từ nền tảng lịch.
-- Dịch vụ vận chuyển của đối tác xin đọc thông tin đơn hàng được phép từ nền tảng thương mại.
-- Hệ thống kế toán của đối tác gọi API qua một confidential client đã được đăng ký và được cấp quyền dịch vụ hoặc delegated authorization.
+- A partner-developed budgeting app requesting `accounts:read` from a bank's AS on a customer's behalf.
+- An external calendar app requesting to read a user's calendar from a calendar platform.
+- A partner shipping service requesting permitted order details from a commerce platform.
+- A partner accounting system calling APIs via a registered confidential client granted service or delegated authorization.
 
-Third-party không nhất thiết là «ứng dụng ác ý». Nó có thể được kiểm toán, ký hợp đồng, dùng mTLS, `private_key_jwt` và được AS đăng ký chính thức. Nhưng **ranh giới kiểm soát giữa hai tổ chức** khác nhau, khiến bảo vệ dữ liệu, consent, audit và giới hạn quyền cần được thiết kế rõ.
+Third-party does not mean "malicious app". It may be audited, under contract, using mTLS or `private_key_jwt`, and formally registered with the AS. Still, **control boundaries between two organizations** differ, requiring explicit design for data protection, consent, auditing, and permission boundaries.
 
-### 3.1. Third-party không tự là resource owner
+### 3.1. A third-party client does not become the resource owner
 
-Khi khách hàng cấp quyền đọc giao dịch cho app tài chính B, **khách hàng vẫn là resource owner** trong mô hình delegated authorization; B chỉ là **client được cấp phạm vi quyền cụ thể**. B không trở thành chủ tài khoản và không được thực hiện thao tác ngoài grant.
+When a customer grants transaction-read access to finance app B, **the customer remains the resource owner** in delegated authorization; B is solely a **client granted a specific scope of access**. B does not become the account owner and must not act outside the grant.
 
-Điều kiện cần phân biệt:
+Distinguish these stages:
 
 ```text
-Khách hàng đăng nhập tại AS ngân hàng    -> authentication
-Người dùng đồng ý cấp scope cho app B     -> delegated authorization
-AS cấp access token aud=accounts-api     -> token issuance
-App B gọi accounts-api                   -> token presentation
-RS kiểm token + scope + account owner    -> resource authorization
+Customer logs in at bank AS                 -> authentication
+User consents to scopes for app B           -> delegated authorization
+AS issues access token aud=accounts-api     -> token issuance
+App B calls accounts-api                    -> token presentation
+RS checks token + scope + account owner     -> resource authorization
 ```
 
-Người dùng bấm «Đồng ý» không thể cấp cho B một quyền **người dùng chưa sở hữu**, không thể bỏ qua hạn mức pháp lý hoặc làm mất quyền kiểm tra của RS.
+Clicking "Allow" cannot grant B a permission **the user does not hold**, bypass legal limits, or eliminate RS checks.
 
-### 3.2. Third-party và app marketplace/plugin
+### 3.2. Third-party clients and app marketplaces/plugins
 
-Một ứng dụng nằm trong marketplace của nền tảng vẫn có thể là **third-party** nếu nhà phát triển bên ngoài sở hữu và vận hành nó. Việc nền tảng duyệt listing hoặc đối tác mang nhãn «verified» có thể làm tăng độ tin cậy vận hành, nhưng **không tự thay đổi** client từ public thành confidential, không chứng minh mọi request hợp lệ và không làm scope trở nên vô hạn.
+An application listed in a platform's marketplace can still be **third-party** if an external developer owns and operates it. Platform listing review or a "verified" badge increases operational assurance, yet **does not turn** a public client into confidential, prove every request valid, or make scopes unlimited.
 
-Với các app do vendor xây theo hợp đồng nhưng được vận hành hoàn toàn bởi tổ chức cung cấp API, việc gắn nhãn first/third có thể tùy định nghĩa quản trị. Cần ghi rõ **bên nào giữ credential, xử lý dữ liệu, vận hành hạ tầng và chịu trách nhiệm khi có sự cố**.
+For vendor-built apps contracted by yet wholly operated by the API-providing organization, first/third labeling depends on governance definitions. Document clearly **which party holds credentials, processes data, operates infrastructure, and bears incident responsibility**.
 
-## 4. First-party/third-party khác public/confidential như thế nào?
+## 4. How does first-party/third-party differ from public/confidential?
 
-Đây là hai trục **độc lập**:
+These are two **independent** axes:
 
 | | **Public client** | **Confidential client** |
 | --- | --- | --- |
-| **First-party** | SPA/mobile chính thức của tổ chức: không giữ bí mật client nhúng trong app an toàn | BFF/web backend/admin service do chính tổ chức vận hành và bảo vệ credential |
-| **Third-party** | Mobile app/desktop/SPA do đối tác phát triển: không giữ `client_secret` an toàn | Backend đối tác giữ secret/private key và xác thực với AS theo hợp đồng |
+| **First-party** | Organization's official SPA/mobile app: cannot safely keep embedded client secrets | BFF/web backend/admin service operated by the organization with protected credentials |
+| **Third-party** | Partner-built mobile/desktop/SPA: cannot safely keep `client_secret` | Partner backend keeping secrets/private keys and authenticating to the AS per contract |
 
-**Public/confidential** là phân loại liên quan năng lực bảo vệ credential và phương thức xác thực client. **First/third-party** là phân loại theo quan hệ sở hữu và mức kiểm soát/tin cậy của tổ chức.
+**Public/confidential** classifies credential protection capability and client authentication methods. **First/third-party** classifies organizational ownership and control/trust level.
 
-### 4.1. `client_id` có phải secret không?
+### 4.1. Is `client_id` a secret?
 
-**Không.** `client_id` là định danh client; public client có thể trình nó công khai. Một kẻ tấn công có thể copy `client_id` của SPA chính thức rồi tạo request. `client_id` **không đủ** để chứng minh request thực sự đến từ app chính chủ.
+**No.** `client_id` is a client identifier; public clients present it openly. An attacker can copy the official SPA's `client_id` and craft requests. `client_id` **is insufficient** to prove a request came from the legitimate app.
 
-AS phải dựa vào cơ chế phù hợp như **authorization code + PKCE**, redirect URI, user authentication, state, client registration, chính sách, và với confidential client là **client authentication** bằng phương thức đã cấu hình.
+The AS must rely on appropriate mechanisms like **authorization code + PKCE**, redirect URIs, user authentication, state, client registration, policies, and—for confidential clients—**client authentication** via configured methods.
 
-**Không chấp nhận logic:**
+**Reject logic like:**
 
 ```java
-// SAI: client_id được khai trong request không chứng minh quyền first-party.
+// WRONG: a request-supplied client_id does not prove first-party privilege.
 if ("bank-mobile".equals(request.clientId())) {
     return issueTokenWithScope("accounts:*");
 }
 ```
 
-Đây là lỗ hổng tự nâng quyền nếu AS coi danh xưng ứng dụng thay cho kiểm tra grant, resource owner, policy và các ràng buộc client.
+This creates a self-escalation vulnerability if the AS treats application naming as a substitute for verifying grants, resource owners, policies, and client bindings.
 
-### 4.2. Confidential client cũng không có quyền vô điều kiện
+### 4.2. Confidential clients do not hold unconditional privileges either
 
-Một third-party backend có thể sử dụng `private_key_jwt` hoặc mTLS để chứng minh danh tính client. Điều đó chỉ trả lời **ai đang gọi AS**, không tự trả lời **client có được đọc tài khoản của user-123 hay hoàn tiền cho Order 42 hay không**.
+A third-party backend can use `private_key_jwt` or mTLS to prove its client identity. That only answers **who is calling the AS**, not **whether the client may read `user-123`'s account or refund Order 42**.
 
-Một confidential first-party backend cũng có thể bị compromise; private key bị lộ, cấu hình scope quá rộng hoặc token forwarding sai audience vẫn là rủi ro thực tế.
+A confidential first-party backend can also be compromised; leaked private keys, overly broad scope configs, and wrong-audience token forwarding remain real risks.
 
-### 4.3. First-party không giống "trusted application" theo mặc định
+### 4.3. First-party does not mean "trusted application" by default
 
-AS có thể duy trì trust tiers như:
+An AS may maintain trust tiers like:
 
 ```text
 owner_relationship: FIRST_PARTY | THIRD_PARTY
@@ -163,11 +163,11 @@ data_access_tier: BASIC | SENSITIVE | RESTRICTED
 consent_requirement: ALWAYS | CONDITIONAL | EXEMPT_BY_POLICY
 ```
 
-Đây là **metadata quản trị minh họa**, không phải enum bắt buộc của OAuth. Từng quyết định cấp token phải dựa vào tất cả thông tin liên quan, không chỉ một nhãn `FIRST_PARTY`.
+This is **illustrative governance metadata**, not a mandatory OAuth enum. Every token issuance decision must consider all relevant inputs, never just a `FIRST_PARTY` flag.
 
-## 5. So sánh ba tình huống cùng một authorization server
+## 5. Comparing three scenarios on the same authorization server
 
-Giả sử một nền tảng có:
+Suppose a platform has:
 
 ```text
 Authorization Server: https://auth.shop.example.test
@@ -175,59 +175,59 @@ Resource Server:      https://api.shop.example.test/orders
 Logical audience:     orders-api
 ```
 
-| Client | Quan hệ | Client type | Luồng điển hình | Scope được xem xét |
+| Client | Relationship | Client type | Typical flow | Scopes considered |
 | --- | --- | --- | --- | --- |
 | `shop-spa` | First-party | Public | Authorization code + PKCE | `orders:read`, `orders:create` |
-| `partner-accounting` | Third-party | Confidential backend | Authorization code với xác thực client và PKCE theo chính sách | `orders:read` sau ủy quyền/consent |
-| `warehouse-sync` | First-party service | Confidential | `client_credentials` | `inventory:sync` cho service principal |
+| `partner-accounting` | Third-party | Confidential backend | Authorization code with client authentication and PKCE per policy | `orders:read` after authorization/consent |
+| `warehouse-sync` | First-party service | Confidential | `client_credentials` | `inventory:sync` for service principal |
 
-Một third-party mobile client có thể là public và dùng authorization code + PKCE như `shop-spa`. Một third-party backend xử lý sự kiện theo hợp đồng có thể dùng `client_credentials` nếu AS cho phép. **Không có ánh xạ cứng "third-party = authorization code" hoặc "first-party = client credentials".**
+A third-party mobile client can be public and use authorization code + PKCE just like `shop-spa`. A contracted third-party event-processing backend can use `client_credentials` if the AS allows it. **There is no rigid mapping "third-party = authorization code" or "first-party = client credentials".**
 
-### 5.1. Vì sao tách grant theo nhu cầu?
+### 5.1. Why pick grants by need?
 
-- **Authorization code + PKCE:** thích hợp khi cần người dùng đăng nhập/ủy quyền thông qua browser hoặc system browser; AS quản lý người dùng/consent.
-- **Client credentials:** dành cho client truy cập với **quyền của chính nó**, không biểu diễn một lần người dùng cuối trực tiếp đồng ý trong grant đó.
-- **Refresh token grant:** xin access token mới từ AS theo phạm vi grant còn hiệu lực; không mở quyền mới ngoài grant.
-- **Token exchange/delegation:** nếu được AS hỗ trợ, nhận token cho resource/service đích với giới hạn quyền được ủy quyền.
+- **Authorization code + PKCE:** suited when user login/authorization via browser or system browser is needed; the AS manages users/consent.
+- **Client credentials:** intended for a client accessing under **its own permissions**, not representing direct end-user consent in that grant.
+- **Refresh token grant:** obtains new access tokens from the AS within an active grant's bounds; never expands permissions beyond the grant.
+- **Token exchange/delegation:** when supported by AS, obtains tokens for downstream resources/services bounded by delegated rights.
 
-**Không dùng password grant/Resource Owner Password Credentials** để third-party app thu mật khẩu người dùng như một cách «đơn giản hóa» OAuth. OAuth security BCP hiện đại khuyến nghị không sử dụng grant này; nó làm mất lợi ích tách client khỏi credential người dùng. Implicit flow cũng không nên là lựa chọn mặc định cho ứng dụng mới khi có authorization code + PKCE.
+**Never use the password grant / Resource Owner Password Credentials** for third-party apps to collect user passwords as a way to "simplify" OAuth. Modern OAuth security BCP strongly discourages this grant; it destroys the separation between clients and user credentials. Implicit flow should likewise not be the default choice for new applications when authorization code + PKCE is available.
 
-## 6. Luồng third-party delegated authorization
+## 6. Third-party delegated authorization flow
 
-Khi người dùng muốn nối app kế toán bên ngoài vào dữ liệu đơn hàng, luồng điển hình:
+When a user connects an external accounting app to order data, a typical flow is:
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng (resource owner)
+    actor U as User (resource owner)
     participant C as Partner Accounting (third-party client)
     participant B as User Agent / Browser
     participant AS as Authorization Server
     participant RS as orders-api
 
-    U->>C: Chọn "Kết nối tài khoản"
-    C->>C: Tạo state, PKCE verifier/challenge
-    C-->>B: Redirect tới AS với client_id, scope, resource, state, PKCE
+    U->>C: Selects "Connect account"
+    C->>C: Generates state, PKCE verifier/challenge
+    C-->>B: Redirects to AS with client_id, scope, resource, state, PKCE
     B->>AS: Authorization request
-    AS->>U: Xác thực và hiển thị consent nếu chính sách yêu cầu
-    U-->>AS: Chấp thuận phạm vi được trình bày
-    AS->>AS: Kiểm client registration, grant, consent, user rights
-    AS-->>B: Redirect với authorization code + state
-    B->>C: Callback tới redirect URI đã đăng ký
-    C->>C: Kiểm state, binding và issuer response theo profile
-    C->>AS: Đổi code + code_verifier + client authentication
+    AS->>U: Authenticates and shows consent if policy requires
+    U-->>AS: Approves presented scopes
+    AS->>AS: Verifies client registration, grant, consent, user rights
+    AS-->>B: Redirects with authorization code + state
+    B->>C: Callback to registered redirect URI
+    C->>C: Checks state, binding, and issuer response per profile
+    C->>AS: Exchanges code + code_verifier + client authentication
     AS-->>C: Access token aud=orders-api, granted scope
     C->>RS: GET /orders?mine=true + access token
-    RS->>RS: Validate token + aud + scope + tenant/owner
-    RS-->>C: Chỉ dữ liệu được phép
+    RS->>RS: Validates token + aud + scope + tenant/owner
+    RS-->>C: Only permitted data
 ```
 
-Trong authorization code flow, **authorization code** đi qua browser tới client, còn access token được AS phát ở token endpoint. Với confidential backend, token exchange diễn ra qua server-side connection sau khi xác thực client; với public client, PKCE bảo vệ việc đổi code theo khả năng của client.
+In authorization code flow, the **authorization code** travels through the browser to the client, while access tokens are issued by the AS at the token endpoint. With a confidential backend, token exchange happens over a server-side connection after client authentication; with public clients, PKCE protects code exchange within client capabilities.
 
-**Không yêu cầu người dùng nhập mật khẩu ngân hàng ngay trong form của third-party client**. User authentication nên diễn ra ở AS/OP theo luồng đăng nhập thích hợp, để third-party không trực tiếp sở hữu mật khẩu của người dùng.
+**Never ask the user to enter their bank password directly inside a third-party client form.** User authentication must occur at the AS/OP through the proper login flow so third parties never directly possess user passwords.
 
-### 6.1. Các tham số authorization request
+### 6.1. Authorization request parameters
 
-Ví dụ URL được trình bày thành nhiều dòng để dễ đọc; trong HTTP thực, tham số cần URL-encode đúng:
+URL wrapped onto multiple lines for readability; in real HTTP, parameters must be properly URL-encoded:
 
 ```text
 GET https://auth.shop.example.test/authorize
@@ -241,33 +241,33 @@ GET https://auth.shop.example.test/authorize
   &code_challenge_method=S256
 ```
 
-Đây là **request minh họa**:
+This is an **illustrative request**:
 
-- `scope=orders:read` chỉ là **phạm vi yêu cầu**, không bảo đảm đã được cấp.
-- `resource` là resource indicator theo **RFC 8707** nếu AS hỗ trợ, không phải tham số tự tạo để thay đổi `aud` sau khi token đã phát hành.
-- `state` phải chống đoán và được **ràng buộc với phiên/request khởi tạo**; kiểm khi callback quay lại.
-- `code_challenge` được suy ra từ `code_verifier` bí mật tạm thời của lần yêu cầu, không dùng chuỗi hardcoded.
-- Redirect URI phải khớp registration và tuân theo chính sách AS; không để client đổi sang host bất kỳ bằng tham số tùy ý.
+- `scope=orders:read` is only the **requested scope**, not a guarantee it was granted.
+- `resource` is a resource indicator per **RFC 8707** if supported by the AS, not a self-crafted parameter to alter `aud` after token issuance.
+- `state` must be unguessable and **bound to the initiating session/request**; verified upon callback.
+- `code_challenge` is derived from the ephemeral secret `code_verifier` of that request, never a hardcoded string.
+- Redirect URI must match registration and comply with AS policy; never let clients swap to arbitrary hosts via ad-hoc parameters.
 
-Trong các profile OIDC, request có thể thêm `openid`, `nonce` và các tham số nhận dạng khác. **OIDC ID token** được client xác minh cho login, không được đưa vào `Authorization: Bearer` gọi `orders-api`.
+In OIDC profiles, requests can include `openid`, `nonce`, and other identity parameters. **OIDC ID tokens** are verified by the client for login, never sent in `Authorization: Bearer` to `orders-api`.
 
-### 6.2. Consent UI không thay kiểm tra quyền của AS/RS
+### 6.2. Consent UI does not replace AS/RS permission checks
 
-Khi third-party xin:
+When a third party requests:
 
 ```text
 scope = orders:read orders:refund
 ```
 
-AS có thể từ chối `orders:refund` vì client không nằm trong allowlist, người dùng không có quyền, yêu cầu cần step-up hoặc chính sách bảo mật không cho phép. Ngay cả khi consent UI hiển thị và user đồng ý, AS cũng phải bảo đảm **granted scopes không vượt quyền được phép**.
+The AS may deny `orders:refund` if the client is not allowlisted, the user lacks permissions, step-up is needed, or security policy forbids it. Even if a consent UI renders and the user clicks Allow, the AS must guarantee **granted scopes never exceed permitted rights**.
 
-Trường hợp AS cấp scope nhỏ hơn request, client phải tôn trọng tập **thực sự được cấp**, không giả định đã nhận cả hai quyền.
+If the AS issues fewer scopes than requested, the client must honor the **actually granted** set rather than assuming both permissions were granted.
 
-## 7. Scope, audience và claims cho hai loại quan hệ client
+## 7. Scope, audience, and claims across both client relationships
 
-### 7.1. Mô hình ba tập scope
+### 7.1. Three-set scope model
 
-Một cách mô hình hóa đơn giản:
+A simple way to model this:
 
 ```text
 GrantedScopes ⊆ RequestedScopes
@@ -276,22 +276,22 @@ GrantedScopes ⊆ RequestedScopes
                 ∩ ResourcePolicyScopes
 ```
 
-Đây là **mô hình giảng dạy**, không phải thuật toán bắt buộc của chuẩn. Nếu client không gửi `scope`, AS có thể dùng default scope hoặc từ chối theo policy. Với `client_credentials` không có resource owner đang cấp delegated consent trong request, thay điều kiện quyền của người dùng bằng **quyền của service principal/client**.
+This is a **teaching model**, not a mandatory standard algorithm. If the client omits `scope`, the AS may apply a default scope or reject per policy. For `client_credentials` without an end-user resource owner granting delegated consent in the request, substitute **service principal/client permissions** for user rights.
 
-First-party có thể được đăng ký scope rộng hơn third-party theo lý do nghiệp vụ, nhưng **không nên dùng cùng một claim scope với nghĩa mâu thuẫn** giữa client.
+First-party clients may be registered for broader scopes than third-party clients for business reasons, yet **never reuse the same scope string with contradictory meanings** across clients.
 
-| Scope ví dụ | First-party app | Third-party partner | Kiểm tra cuối tại RS |
+| Example scope | First-party app | Third-party partner | Final check at RS |
 | --- | --- | --- | --- |
-| `orders:read` | Có thể được cho phép theo policy | Có thể được cấp sau consent/contract | Có quyền đọc đơn nào, thuộc tenant nào? |
-| `orders:create` | Có thể được cấp cho luồng đặt hàng | Chỉ nếu có nhu cầu và policy cho phép | Hạn mức, trạng thái giỏ, quyền người mua |
-| `orders:refund` | Chỉ client/role đủ điều kiện, có thể cần step-up | Thường hạn chế nghiêm ngặt hoặc không cấp | Quyền hoàn tiền, hạn mức, approvals |
-| `inventory:sync` | Service nội bộ có thể xin | Partner tích hợp có thể xin nếu có hợp đồng | Service principal và dữ liệu nào được đồng bộ |
+| `orders:read` | May be permitted per policy | May be granted after consent/contract | Which orders can be read, and in which tenant? |
+| `orders:create` | May be granted for checkout flows | Only if needed and policy allows | Limits, cart state, buyer permissions |
+| `orders:refund` | Only eligible clients/roles, may need step-up | Typically strictly limited or withheld | Refund rights, limits, approvals |
+| `inventory:sync` | Internal service may request | Integration partner may request if contracted | Service principal and which data may sync |
 
-Không suy ra «first-party có `orders:read`» thì toàn bộ nhân viên/người dùng được xem mọi đơn. **Scope là điều kiện cần nhưng không thay thế kiểm tra owner, tenant, row-level policy và ngữ cảnh hành động.**
+Never conclude "first-party has `orders:read`" means every employee/user can view every order. **Scope is a necessary condition, not a replacement for owner, tenant, row-level policies, and action context.**
 
-### 7.2. Audience khác với client ID
+### 7.2. Audience differs from client ID
 
-Ví dụ payload **JWT access token** rút gọn:
+Abbreviated **JWT access token** payload example:
 
 ```json
 {
@@ -305,41 +305,41 @@ Ví dụ payload **JWT access token** rút gọn:
 }
 ```
 
-Đây là JSON minh họa, **không phải token được ký**. Với RS:
+This is illustrative JSON, **not a signed token**. To the RS:
 
-- `iss`: authorization server đã phát hành token.
-- `aud`: token dành cho `orders-api`, không tự dùng được ở `payments-api`.
-- `client_id`: client đã xin token là `partner-accounting`.
-- `sub`: người dùng/chủ thể theo profile; không phải định danh của API.
-- `scope`: hành động được cấp theo contract, không tự là quyền trên mọi Order.
-- `exp`: thời hạn token; không nói refresh token còn dùng đến bao giờ.
+- `iss`: authorization server that issued the token.
+- `aud`: token targets `orders-api`, not directly usable at `payments-api`.
+- `client_id`: the client that requested the token is `partner-accounting`.
+- `sub`: user/principal per profile; not the API identifier.
+- `scope`: granted actions per contract, not permission on every Order.
+- `exp`: token expiration; does not state how long a refresh token remains valid.
 
-Nếu AS phát **JWT access token theo RFC 9068**, cần có JOSE header và claims bắt buộc đúng profile, không chỉ các claim rút gọn trên. RS phải kiểm chữ ký, thuật toán/khóa tin cậy, `iss`, `aud`, `typ`, thời hạn và schema.
+If the AS issues **JWT access tokens per RFC 9068**, the JOSE header and mandatory claims must match the profile, not just the abbreviated claims above. The RS must verify signature, trusted algorithm/key, `iss`, `aud`, `typ`, lifetime, and schema.
 
-**`client_id=shop-spa` không tự là bằng chứng first-party.** RS có thể có policy theo client registration đã được AS xác minh, nhưng không được tin `X-Client-Id` hoặc `client_id` do client tự đưa trong body/header API request.
+**`client_id=shop-spa` is not proof of first-party status by itself.** An RS may enforce policies referencing the AS-verified client registration, yet must never trust `X-Client-Id` or `client_id` self-supplied by the client in an API request body/header.
 
-### 7.3. Third-party có được dùng access token ở API khác không?
+### 7.3. Can a third party use an access token on another API?
 
-Không, trừ khi **token được cấp cho audience đó** và chính sách phù hợp. Một token có `aud=orders-api` không được trình tới `payments-api` chỉ vì cùng issuer hoặc vì partner có hợp đồng với cả hai API.
+No, unless **the token was issued for that audience** and policy permits it. A token with `aud=orders-api` must not be presented to `payments-api` merely because they share an issuer or the partner has contracts for both APIs.
 
-Nếu client cần gọi nhiều API, AS có thể cấp token riêng theo resource hoặc theo profile multi-audience được thiết kế rõ. Việc giữ **audience hẹp** thường giúp giảm phạm vi tác động khi token bị lộ.
+If a client needs to call multiple APIs, the AS can issue separate per-resource tokens or use a well-defined multi-audience profile. Keeping **audiences narrow** usually reduces blast radius when a token leaks.
 
-### 7.4. Role là thuộc tính của ai?
+### 7.4. Whose attribute is a role?
 
-Cần phân biệt:
+Keep distinct:
 
-1. **OAuth role**: client, AS, RS, resource owner — vai trò trong giao thức.
-2. **Business role**: `ADMIN`, `ACCOUNTANT`, `SUPPORT` — thuộc tính nghiệp vụ của user/service.
-3. **Client relation**: first-party/third-party — quan hệ tổ chức.
-4. **Client authentication class**: public/confidential — khả năng bảo vệ credential.
+1. **OAuth role**: client, AS, RS, resource owner — roles within the protocol.
+2. **Business role**: `ADMIN`, `ACCOUNTANT`, `SUPPORT` — business attributes of users/services.
+3. **Client relation**: first-party/third-party — organizational relationship.
+4. **Client authentication class**: public/confidential — credential protection capability.
 
-Một third-party client **không được tự thêm** `role=ADMIN` vào token và đòi RS tin. Nếu access token có role/permission claims, chúng phải được phát từ nguồn có thẩm quyền, được xác minh và **được RS diễn giải theo policy**. Đừng tạo quy tắc «client thuộc first-party thì mọi `role` gửi lên đều đáng tin».
+A third-party client **cannot inject** `role=ADMIN` into a token and demand the RS trust it. If access tokens carry role/permission claims, they must originate from an authoritative source, be verified, and **be interpreted by the RS per policy**. Never create a rule "first-party client means any sent `role` is trustworthy".
 
-## 8. OIDC: client của AS và bên sử dụng ID token
+## 8. OIDC: AS client and consumer of the ID token
 
-OAuth 2.0 tập trung vào **ủy quyền truy cập tài nguyên**; OIDC thêm giao thức **xác thực danh tính**.
+OAuth 2.0 focuses on **resource access authorization**; OIDC adds an **identity authentication** protocol.
 
-Một first-party web app có thể là **OIDC RP** đăng nhập người dùng bằng OP của tổ chức. Một third-party service cũng có thể là RP khi người dùng chọn «Sign in with ...». Trong cả hai trường hợp, ID token:
+A first-party web app can be an **OIDC RP** signing users in via the organization's OP. A third-party service can also be an RP when users choose "Sign in with ...". In either case, an ID token:
 
 ```json
 {
@@ -352,30 +352,30 @@ Một first-party web app có thể là **OIDC RP** đăng nhập người dùng
 }
 ```
 
-được phát hành cho **client/RP có `client_id` tương ứng**, không phải access token dành cho `orders-api`. RP phải xác minh theo OIDC Core: issuer, signature, audience, expiry, `nonce` khi áp dụng và các ràng buộc profile.
+is issued for the **client/RP with the matching `client_id`**, not an access token for `orders-api`. The RP must verify per OIDC Core: issuer, signature, audience, expiry, `nonce` when applicable, and profile constraints.
 
-Các scope OIDC như `openid`, `profile`, `email` nói về dịch vụ định danh và claims người dùng. Chúng **không tự là quyền** gọi API nghiệp vụ.
+OIDC scopes like `openid`, `profile`, and `email` relate to identity services and user claims. They **are not permissions** to call business APIs.
 
-### 8.1. «Sign in with» không đồng nghĩa delegated API access
+### 8.1. "Sign in with" does not equate to delegated API access
 
-Khi người dùng đăng nhập vào third-party app bằng OP của nền tảng, app có thể biết người dùng đã được OP xác thực và nhận claims được phép. Điều đó **không có nghĩa** app được quyền đọc lịch sử đơn hàng hay thanh toán từ các RS của nền tảng.
+When a user logs into a third-party app using the platform's OP, the app learns the user authenticated at the OP and receives allowed claims. That **does not mean** the app is authorized to read order history or payments from the platform's RSs.
 
-Muốn truy cập resource, client cần **access token** có audience/scope phù hợp và grant cho phép; RS vẫn kiểm quyền tài nguyên.
+To access resources, the client needs an **access token** with the appropriate audience/scope and an authorized grant; the RS still enforces resource permissions.
 
-### 8.2. `offline_access` và refresh token
+### 8.2. `offline_access` and refresh tokens
 
-Third-party có thể yêu cầu `offline_access` trong OIDC khi muốn hoạt động lúc người dùng không hiện diện. Nhưng scope này **không bảo đảm AS sẽ cấp refresh token**; quyết định còn phụ thuộc client type, grant, consent và chính sách OP.
+A third party may request `offline_access` in OIDC when wishing to operate while the user is absent. Yet this scope **does not guarantee the AS will issue a refresh token**; the decision still depends on client type, grant, consent, and OP policy.
 
-Với first-party cũng vậy: được tổ chức sở hữu **không làm refresh token vĩnh viễn**. AS cần absolute/idle expiry, rotation hoặc sender constraint khi phù hợp và cơ chế revocation.
+The same holds for first-party apps: being organization-owned **does not make refresh tokens eternal**. The AS needs absolute/idle expiry, rotation or sender constraints where appropriate, and revocation mechanisms.
 
-## 9. Phát hành và quản lý quyền theo client registration
+## 9. Issuing and managing permissions per client registration
 
-AS cần ghi nhận **ai vận hành client** và **client có thể được cấp gì** trước khi xử lý token request. Đối với third-party, quy trình đăng ký thường cần thêm thông tin về bên cung cấp app, redirect URI, cách xử lý dữ liệu, điều khoản hợp đồng, liên hệ bảo mật và chính sách consent.
+The AS must record **who operates the client** and **what the client may be issued** before handling token requests. For third parties, registration typically captures extra details about the provider, redirect URIs, data handling, contractual terms, security contacts, and consent policies.
 
-Ví dụ **pseudoconfiguration**:
+Illustrative **pseudoconfiguration**:
 
 ```yaml
-# Chỉ minh họa policy, không phải cấu hình OAuth chuẩn của một AS.
+# Illustrative policy only, not a standard OAuth configuration for a specific AS.
 clients:
   shop-spa:
     relationship: first_party
@@ -413,49 +413,49 @@ clients:
     consent_policy: not_user_delegated
 ```
 
-Các giá trị này **không phải enum/config chuẩn** có thể copy chạy ngay. AS thực tế sẽ dùng schema/framework riêng. Điểm cần thấy là `relationship` chỉ là **một input cho policy**; `oauth_type`, authentication method, grant, redirect URI, scope, audience, consent và token lifetime phải được quản lý độc lập.
+These values are **not standard enums/configs** to copy and run directly. Real AS implementations use their own schemas/frameworks. The key point is that `relationship` is only **one policy input**; `oauth_type`, authentication method, grants, redirect URIs, scopes, audience, consent, and token lifetimes must each be managed independently.
 
-### 9.1. Client verification và đăng ký đối tác
+### 9.1. Client verification and partner onboarding
 
-Một third-party client có thể phải qua:
+A third-party client may undergo:
 
-- Xác minh tên tổ chức, quyền sở hữu domain/redirect URI, liên hệ bảo mật và mục đích sử dụng dữ liệu.
-- Review scope nhạy cảm, cách bảo quản refresh token và quy trình xóa dữ liệu.
-- Hợp đồng, audit, hạn mức/rate limit hoặc kiểm soát môi trường sandbox/production.
-- Quy trình cấp và thay khóa client authentication; phát hiện token reuse, thu hồi client bị compromise.
+- Verifying organization identity, domain/redirect URI ownership, security contacts, and data usage purpose.
+- Reviewing sensitive scopes, refresh token storage practices, and data deletion workflows.
+- Contracts, audits, quotas/rate limits, or sandbox/production environment gates.
+- Processes for issuing and rotating client authentication keys; detecting token reuse and revoking compromised clients.
 
-Những bước này cải thiện **governance**, nhưng vẫn không biến external client thành nguồn đáng tin tuyệt đối. AS/RS phải **thực thi bằng kỹ thuật** giới hạn đã phê duyệt ở mỗi luồng cần thiết.
+These steps strengthen **governance**, yet do not make an external client an unconditionally trusted source. AS/RS must **technically enforce** approved limits on every applicable flow.
 
-### 9.2. App verification không thay consent hay resource policy
+### 9.2. App verification does not replace consent or resource policy
 
-Một app được phê duyệt có thể nhận scope `orders:read`, nhưng chỉ để đọc những tài nguyên user/contract cho phép. Nếu access token bị trình tới đơn của tenant khác, RS phải từ chối dù `client_id` thuộc một partner đã kiểm toán.
+An approved app may obtain scope `orders:read`, yet only to read resources permitted by the user and contract. If an access token is presented for another tenant's order, the RS must deny it even if `client_id` belongs to an audited partner.
 
-## 10. Client authentication không phải resource authorization
+## 10. Client authentication is not resource authorization
 
-Với confidential client, AS có thể yêu cầu:
+For confidential clients, the AS may require:
 
-| Phương thức | Bằng chứng client | Rủi ro cần kiểm soát |
+| Method | Client proof | Risks to control |
 | --- | --- | --- |
-| `client_secret_basic` hoặc phương thức secret phù hợp | Bí mật client gửi an toàn tới token endpoint | Secret rò trong log/config; rotation và giới hạn truy cập |
-| `private_key_jwt` | Assertion ký bởi private key được đăng ký cho client | Bảo vệ khóa, kiểm issuer/audience/time/`jti` của client assertion |
-| mTLS client authentication | Chứng chỉ client tin cậy và proof tại TLS handshake | PKI, renewal, proxy termination và xác minh chứng chỉ |
+| `client_secret_basic` or suitable secret method | Client secret sent safely to token endpoint | Secret leaked in logs/configs; rotation and access control |
+| `private_key_jwt` | Assertion signed by client's registered private key | Key protection, checking issuer/audience/time/`jti` of client assertion |
+| mTLS client authentication | Trusted client certificate and proof in TLS handshake | PKI, renewal, proxy termination, and certificate validation |
 
-Public client không thể biến thành confidential chỉ vì được nhà cung cấp API gọi là first-party. Một `client_secret` nhúng trong bundle JavaScript, native app binary hay source công khai **không có khả năng bảo mật như secret phía backend**.
+A public client cannot become confidential simply because the API provider labels it first-party. A `client_secret` embedded in a JavaScript bundle, native app binary, or public source **cannot provide backend-grade confidentiality**.
 
-Để tránh nhầm lẫn:
+To avoid confusion:
 
 ```text
-Client authenticated?          -> AS biết caller là registered client nào.
-Grant/consent allowed?         -> Client được xin quyền gì và cho chủ thể nào?
-Access token audience valid?   -> RS này có phải đích của token không?
-Scope/resource policy valid?   -> Request này có được thao tác trên object không?
+Client authenticated?          -> AS knows which registered client is calling.
+Grant/consent allowed?         -> What permissions can the client ask, and for which principal?
+Access token audience valid?   -> Is this RS the intended target of the token?
+Scope/resource policy valid?   -> Is this request permitted to act on the object?
 ```
 
-Chỉ khi **tất cả ràng buộc liên quan đạt** mới được thực hiện thao tác.
+Only when **all relevant constraints pass** may the operation proceed.
 
-## 11. Mô hình policy Java: không nâng quyền dựa vào first-party
+## 11. Java policy model: never escalate based on first-party status
 
-Đoạn dưới là **pseudocode Java**, các interface dùng để mô tả trách nhiệm của AS chứ không phải API có sẵn của một framework:
+The snippet below is **Java pseudocode**; interfaces illustrate AS responsibilities rather than an existing framework API:
 
 ```java
 TokenGrant authorizeClient(
@@ -464,12 +464,12 @@ TokenGrant authorizeClient(
     Set<String> requestedScopes,
     Resource requestedResource
 ) {
-    // 1. Client/grant authentication đúng theo loại client.
+    // 1. Client/grant authentication matching client type.
     clientPolicy.requireRegisteredAndEnabled(client);
     clientPolicy.requireAllowedGrant(client, grant.type());
     clientSecurity.verifyPerClientType(client, grant);
 
-    // 2. Đích/token scope không được do client tự quyết.
+    // 2. Target/token scope cannot be unilaterally decided by the client.
     resourcePolicy.requireAllowedResource(client, requestedResource);
     Set<String> requestedOrDefault = requestedScopes.isEmpty()
         ? scopePolicy.defaultsFor(client, grant, requestedResource)
@@ -479,7 +479,7 @@ TokenGrant authorizeClient(
         throw invalidScope();
     }
 
-    // 3. Policy được đánh giá độc lập với nhãn first-party.
+    // 3. Policies evaluated independently of first-party label.
     Set<String> allowedByGrant = grantPolicy.allowedScopes(
         client, grant, requestedResource
     );
@@ -497,10 +497,10 @@ TokenGrant authorizeClient(
         consentedOrExempt
     );
 
-    // Một AS có thể từ chối toàn bộ nếu không thể cấp scope được yêu cầu.
+    // An AS may reject outright if requested scopes cannot be granted.
     tokenPolicy.requireValidGrantForToken(client, grant, granted);
 
-    // Chỉ AS phát token với aud/scope/lifetime đã quyết định.
+    // Only the AS issues tokens with decided aud/scope/lifetime.
     return tokenIssuer.issue(
         grant.subjectOrClientPrincipal(),
         client.registeredClientId(),
@@ -511,11 +511,11 @@ TokenGrant authorizeClient(
 }
 ```
 
-Ở đây `consentPolicy.authorizedScopes` phải **tự diễn giải** delegated vs non-delegated grant. Với `client_credentials`, không giả định có resource owner đang đồng ý trực tiếp; policy cho service principal sẽ là nguồn cấp quyền. Với first-party, `consentPolicy` có thể quy định exempt trong những điều kiện cụ thể — không đồng nghĩa quyền luôn được cấp.
+Here `consentPolicy.authorizedScopes` must **interpret** delegated vs. non-delegated grants properly. For `client_credentials`, do not assume a resource owner directly consented; policy for the service principal supplies authorization. For first-party apps, `consentPolicy` may allow exemptions under defined conditions—never meaning permissions are always granted.
 
-**Không copy đoạn code thành AS production**: xử lý authorization code, PKCE, redirect URI, replay prevention, client authentication, token issuance và security logging cần framework hoặc implementation đã được kiểm thử theo profile OAuth/OIDC áp dụng.
+**Never copy this code into a production AS**: handling authorization codes, PKCE, redirect URIs, replay prevention, client authentication, token issuance, and security logging requires vetted frameworks or implementations matching the applicable OAuth/OIDC profile.
 
-### 11.1. Validation tại resource server vẫn độc lập
+### 11.1. Resource server validation remains independent
 
 ```java
 Response getOrder(String rawAccessToken, String orderId) {
@@ -533,7 +533,7 @@ Response getOrder(String rawAccessToken, String orderId) {
         return notFound();
     }
 
-    // Không phân biệt cho phép toàn bộ vì client first-party.
+    // Never grant blanket access just because client is first-party.
     if (!tenantPolicy.matches(token, order)
             || !authorization.canRead(token.subject(), order)) {
         return forbidden("not_authorized_for_resource");
@@ -542,148 +542,148 @@ Response getOrder(String rawAccessToken, String orderId) {
 }
 ```
 
-Ví dụ giả định token đại diện người dùng. Với access token được cấp theo `client_credentials`, `subject` có thể là service principal và policy phải đánh giá quyền dịch vụ, không tự gán service thành user. `verifier.verify` phải xác thực đầy đủ chữ ký JWT hoặc introspection opaque, issuer/audience/type/time theo hợp đồng.
+This example assumes a user-representing token. For an access token issued via `client_credentials`, `subject` may be a service principal and policy must evaluate service permissions rather than treating the service as a user. `verifier.verify` must thoroughly verify JWT signatures or opaque introspection, issuer/audience/type/time per contract.
 
-## 12. Access token, refresh token và lưu trữ ở hai mô hình
+## 12. Access tokens, refresh tokens, and storage in both models
 
-| Yếu tố | First-party client | Third-party client |
+| Factor | First-party client | Third-party client |
 | --- | --- | --- |
-| Access token | Phải được bảo vệ dù tổ chức sở hữu client | Phải được bảo vệ; token lộ qua partner có thể gây truy cập sai quyền |
-| Refresh token | AS quyết định có cấp; rotation, expiry, revoke theo chính sách | Chỉ cấp khi cần/được phép; thường cần kiểm soát mạnh lifecycle, consent và audit |
-| JWT vs opaque | Do AS/RS chọn; client không tự suy claim nếu token opaque | Tương tự, không được phụ thuộc payload access token không có contract |
-| Client secret | Chỉ giữ ở thành phần confidential có khả năng bảo vệ | Third-party confidential phải bảo vệ secret/private key tại hệ thống riêng |
-| SPA/mobile | Public client dù «chính thức»; PKCE, secure storage, chống XSS/malware | Public client dù đã được duyệt; cần cùng lớp bảo vệ thích hợp |
-| Token audience | Chỉ gọi RS nằm trong `aud` được cấp | Không được dùng token của tài nguyên A để gọi tài nguyên B |
-| Logging/telemetry | Không ghi raw token vào log, URL hoặc trace | Tương tự; cần kiểm toán chia sẻ dữ liệu và sự cố đối tác |
+| Access token | Must be protected even though the organization owns the client | Must be protected; leaks via a partner can cause unauthorized access |
+| Refresh token | AS decides issuance; rotation, expiry, revocation per policy | Issue only when needed/permitted; usually requires strong lifecycle, consent, and audit controls |
+| JWT vs. opaque | Chosen by AS/RS; client must not infer claims if token is opaque | Same; never depend on access token payloads without a contract |
+| Client secret | Stored only in confidential components capable of protecting it | Confidential third party must protect secrets/private keys in its own systems |
+| SPA/mobile | Public client even if "official"; PKCE, secure storage, XSS/malware defenses | Public client even if approved; requires the same appropriate protections |
+| Token audience | Call only RSs present in granted `aud` | Never use a token for resource A to call resource B |
+| Logging/telemetry | Never write raw tokens to logs, URLs, or traces | Same; requires auditing data sharing and partner incidents |
 
-### 12.1. Nên giữ token ở đâu?
+### 12.1. Where should tokens be kept?
 
-- **Web backend/BFF:** ưu tiên giữ access/refresh token **server-side** trong kho được bảo vệ; browser sử dụng session cookie `Secure; HttpOnly; SameSite` phù hợp. Backend vẫn phải chống CSRF vì browser tự gửi session cookie.
-- **SPA:** nếu ứng dụng thao tác với token trong JavaScript, cần threat model XSS. `localStorage` không miễn nhiễm XSS; `HttpOnly` cookie giảm khả năng script đọc token nhưng vẫn tạo bề mặt CSRF với các endpoint dùng cookie.
-- **Native mobile:** dùng các khả năng lưu trữ được bảo vệ của hệ điều hành như Keychain/Keystore, tránh nhúng secret có thể trích xuất trong binary.
-- **Backend third-party:** khóa ký client và refresh token chỉ nằm tại backend đối tác, có phân quyền/rotation, không gửi chúng tới frontend hoặc nhân viên không liên quan.
+- **Web backend/BFF:** prefer keeping access/refresh tokens **server-side** in a protected vault; the browser uses a `Secure; HttpOnly; SameSite` session cookie. The backend must still defend against CSRF since the browser sends session cookies automatically.
+- **SPA:** if the app handles tokens in JavaScript, model XSS threats. `localStorage` is not immune to XSS; `HttpOnly` cookies reduce script-read exposure yet still introduce CSRF surface on cookie-authenticated endpoints.
+- **Native mobile:** use OS-protected storage like Keychain/Keystore and avoid embedding extractable secrets in binaries.
+- **Third-party backend:** client signing keys and refresh tokens stay solely on the partner backend with access controls/rotation—never sent to frontends or unrelated staff.
 
-**Không nên lựa chọn storage chỉ theo nhãn first-party/third-party**. Loại client, thành phần nào có quyền truy cập token, threat model XSS/CSRF và khả năng thu hồi mới quyết định.
+**Never choose token storage based solely on first-party/third-party labels.** Client type, which components access tokens, XSS/CSRF threat models, and revocation needs dictate the choice.
 
-### 12.2. Refresh token rotation và thời gian sống
+### 12.2. Refresh token rotation and lifetime
 
-Với public client, OAuth 2.0 Security Best Current Practice (RFC 9700) yêu cầu AS dùng cơ chế bảo vệ **sender-constrained refresh token hoặc refresh token rotation** để phát hiện/hạn chế replay. Với confidential client, vẫn cần xem xét bảo vệ credential, client binding, expiry và thu hồi.
+For public clients, OAuth 2.0 Security Best Current Practice (RFC 9700) requires the AS to protect refresh tokens via **sender-constrained refresh tokens or refresh token rotation** to detect/limit replay. For confidential clients, still enforce credential protection, client binding, expiry, and revocation.
 
-Một cách triển khai có rotation:
+One rotation approach:
 
 ```text
-R0 được cấp -> refresh hợp lệ -> AS cấp R1, R0 consumed
-R1 được dùng -> AS cấp R2, R1 consumed
-R0/R1 xuất hiện lại -> từ chối, đánh giá reuse/family revoke
+R0 issued -> valid refresh -> AS issues R1, R0 consumed
+R1 used   -> AS issues R2, R1 consumed
+R0/R1 reappears -> reject, evaluate reuse/family revocation
 ```
 
-AS cần kiểm **absolute expiry**, **inactivity expiry** và trạng thái token family theo chính sách. Rotation **không tự mở rộng grant hoặc deadline tuyệt đối**, và việc revoke refresh token **không mặc nhiên vô hiệu hóa tức thời mọi access token JWT** còn hạn nếu RS không có cơ chế trạng thái bổ sung.
+The AS must enforce **absolute expiry**, **inactivity expiry**, and token family state per policy. Rotation **does not automatically extend the grant or absolute deadline**, and revoking a refresh token **does not immediately invalidate all unexpired JWT access tokens** unless the RS implements supplementary state checks.
 
-### 12.3. DPoP, mTLS và token bị đánh cắp
+### 12.3. DPoP, mTLS, and stolen tokens
 
-Một access token dạng **bearer** bị lộ có thể bị dùng lại tới khi hết hạn/thu hồi trong phạm vi audience/scope đã cấp. Điều này xảy ra với cả first-party và third-party.
+A leaked **bearer** access token can be replayed until expiration/revocation within its granted audience/scope. This applies equally to first-party and third-party clients.
 
-AS có thể phát **sender-constrained token** bằng DPoP (RFC 9449) hoặc mTLS (RFC 8705) khi kiến trúc hỗ trợ, hạn chế kẻ chỉ sở hữu chuỗi token mà không có khóa riêng. Tuy nhiên:
+The AS can issue **sender-constrained tokens** using DPoP (RFC 9449) or mTLS (RFC 8705) when architecture supports it, blocking attackers holding only the token string without the private key. However:
 
-- Ràng buộc sender **không thay** kiểm tra `aud` hay `scope`.
-- DPoP proof phải được kiểm theo request, time, method/URI, key binding và chống replay `jti`; không cache «proof hợp lệ» cho mọi request.
-- mTLS chứng minh quyền sở hữu private key trong TLS handshake, không thể chỉ chuyển header certificate tự khai giữa proxy/service rồi coi đã xác thực.
-- Token bị lộ trong cùng môi trường có private key vẫn có rủi ro; cần storage, phát hiện bất thường, revoke và rate limit.
+- Sender binding **does not replace** `aud` or `scope` checks.
+- DPoP proofs must be checked per request, time, method/URI, key binding, and `jti` anti-replay; never cache "valid proof" across requests.
+- mTLS proves possession of the private key during the TLS handshake; never pass self-asserted certificate headers across proxies/services and treat them as authenticated.
+- Tokens compromised inside the same environment holding the private key remain at risk; storage, anomaly detection, revocation, and rate limiting are still needed.
 
-## 13. Rủi ro thường gặp với third-party
+## 13. Common risks with third-party clients
 
-### 13.1. Consent phishing và yêu cầu quyền quá rộng
+### 13.1. Consent phishing and over-scoped requests
 
-Một client đối tác có thể xin nhiều scope hơn mục đích người dùng dự kiến. Nếu AS chỉ hiển thị nút «Cho phép» mà không có thông tin về ứng dụng, dữ liệu, phạm vi và hậu quả, người dùng dễ cấp quyền ngoài mong đợi.
+A partner client may request broader scopes than the user expects. If the AS only shows an "Allow" button without clarifying the app, data, scope, and consequences, users are easily tricked into granting excessive access.
 
-Biện pháp:
+Mitigations:
 
-- Hiển thị danh tính app/đơn vị vận hành và scope bằng ngôn ngữ dễ hiểu, đúng với quyền thật.
-- Phân loại scope nhạy cảm, yêu cầu review/verification và step-up khi phù hợp.
-- Dùng **least privilege** và consent có thể thu hồi.
-- Không để UI nhận `client_name`, logo hoặc `scope_description` hoàn toàn từ tham số request chưa được xác thực mà không kiểm registration.
+- Clearly display app/operator identity and scopes in plain language matching actual permissions.
+- Classify sensitive scopes, requiring review/verification and step-up when appropriate.
+- Enforce **least privilege** and revocable consent.
+- Never populate `client_name`, logo, or `scope_description` directly from unverified request parameters without checking registration.
 
-### 13.2. Redirect URI và code interception
+### 13.2. Redirect URIs and code interception
 
-Third-party client thường có redirect URI tại domain do đối tác kiểm soát. Nếu AS chấp nhận wildcard hoặc open redirect không kiểm soát, authorization code có thể bị đưa tới endpoint attacker.
+Third-party clients typically have redirect URIs on partner-controlled domains. If the AS permits wildcards or unchecked open redirects, authorization codes can be sent to an attacker's endpoint.
 
-- Đăng ký và so khớp redirect URI theo quy tắc OAuth BCP/profile.
-- Dùng authorization code + PKCE `S256`.
-- Bảo vệ `state`/session binding; thêm issuer check (ví dụ `iss` trong authorization response theo RFC 9207) khi thích hợp để chống mix-up.
-- Tránh gửi access token trong URL fragment/query theo flow không cần thiết; không lộ code/token qua log, history, referrer.
-- Backend confidential client còn phải xác thực tại token endpoint.
+- Register and match redirect URIs per OAuth BCP/profile rules.
+- Use authorization code + PKCE `S256`.
+- Protect `state`/session binding; add issuer checks (e.g., `iss` in authorization responses per RFC 9207) where appropriate to prevent mix-up.
+- Avoid placing access tokens in URL fragments/queries via unnecessary flows; prevent code/token leaks in logs, history, and referrers.
+- Confidential client backends must also authenticate at the token endpoint.
 
-**PKCE và `state` không đồng nghĩa**: PKCE ràng buộc code với client tạo challenge; state ràng buộc authorization response với request và phiên người dùng. Một số profile có thể đưa ra cơ chế thay thế tương đương, nhưng không được loại bỏ phòng thủ CSRF chỉ vì «client thuộc first-party».
+**PKCE and `state` are not synonymous**: PKCE binds the code to the client that created the challenge; `state` binds the authorization response to the user's request and session. Some profiles specify equivalent alternatives, yet CSRF defenses must never be dropped just because "the client is first-party".
 
-### 13.3. Compromised partner và rủi ro chuỗi cung ứng
+### 13.3. Compromised partners and supply-chain risks
 
-Khi backend third-party bị xâm nhập, attacker có thể đánh cắp **client secret/private key**, access token và refresh token của nhiều người dùng. Điều này khác với sự cố một user lộ token.
+When a third-party backend is breached, attackers can steal **client secrets/private keys**, access tokens, and refresh tokens belonging to many users. This differs from a single user leaking their own token.
 
-AS/nhà cung cấp API cần có khả năng:
+The AS/API provider must be able to:
 
-- Vô hiệu hóa từng `client_id`/credential, thu hồi grant hoặc token family liên quan.
-- Thay khóa và yêu cầu partner đăng ký credential mới.
-- Giảm scope/giới hạn audience/lifetime, rate limit và phát hiện lưu lượng bất thường.
-- Thông báo, kiểm toán và rà soát quyền dữ liệu được cấp cho đối tác.
+- Disable individual `client_id`/credentials and revoke associated grants or token families.
+- Rotate keys and require partners to register new credentials.
+- Narrow scopes, restrict audiences/lifetimes, rate-limit, and detect anomalous traffic.
+- Notify, audit, and review data permissions granted to the partner.
 
-Ngay cả ứng dụng first-party cũng có **supply-chain risk** (CI/CD, thư viện, malware), vì vậy nội bộ không được miễn các kiểm soát tương đương chỉ nhờ chung tổ chức.
+First-party applications also face **supply-chain risks** (CI/CD, libraries, malware), so internal apps must never be exempted from equivalent controls merely for sharing an organization.
 
-### 13.4. Data sharing và trách nhiệm ngoài giao thức
+### 13.4. Data sharing and out-of-protocol responsibilities
 
-OAuth quyết định **client có thể truy cập tài nguyên qua API khi đáp ứng chính sách**; nó không tự điều khiển dữ liệu đã được đối tác tải về sẽ bị lưu bao lâu, chia sẻ cho ai hoặc xóa khi người dùng rút quyền. Với third-party, cần chính sách hợp đồng, quyền riêng tư, data minimization, hạn lưu, audit và quy trình revoke/erase ngoài giao thức OAuth.
+OAuth governs whether **a client can access resources through an API under policy**; it does not directly control how long a partner stores downloaded data, with whom they share it, or whether they delete it when a user withdraws consent. For third parties, establish contracts, privacy policies, data minimization, retention limits, audits, and revocation/erasure workflows outside the OAuth protocol.
 
-**Revocation ngăn truy cập token trong tương lai theo mức hiệu lực của kiến trúc**; nó không thể thu hồi dữ liệu mà client đã nhận trước đó nếu không có quy trình quản lý dữ liệu riêng.
+**Revocation blocks future token access within the architecture's enforcement latency**; it cannot recall data the client already fetched without separate data-governance processes.
 
-## 14. Rủi ro thường gặp với first-party
+## 14. Common risks with first-party clients
 
-### 14.1. «Cùng công ty» nên bỏ kiểm tra token ở API
+### 14.1. "Same company" so skip API token checks
 
-Một microservice nội bộ có thể chấp nhận header `X-User-Id` do gateway gửi. Nếu service có đường gọi trực tiếp, attacker hoặc workload bị chiếm có thể tự khai user/role.
+An internal microservice might trust an `X-User-Id` header set by the gateway. If the service can be called directly, an attacker or compromised workload can spoof any user/role.
 
-Giải pháp: API gateway strip các header danh tính do client gửi, xác minh token đúng issuer/audience/type, rồi dùng **signed internal assertion** hoặc kênh service identity mTLS được xác thực theo trust model. Service vẫn cần authorization trên tài nguyên.
+Solution: the API gateway strips client-supplied identity headers, verifies tokens for exact issuer/audience/type, and uses **signed internal assertions** or authenticated mTLS service identities per the trust model. The service still enforces resource authorization.
 
-### 14.2. Chia sẻ một token cho mọi API
+### 14.2. Sharing one token across all APIs
 
-First-party app có thể gọi cả `orders-api` và `billing-api`. Token có `aud=orders-api` không được mặc nhiên forward tới `billing-api`. Dùng resource indicators (RFC 8707), token riêng hoặc token exchange (RFC 8693) nếu hỗ trợ để giới hạn audience và scope.
+A first-party app may call both `orders-api` and `billing-api`. A token with `aud=orders-api` must never be forwarded by default to `billing-api`. Use resource indicators (RFC 8707), separate tokens, or token exchange (RFC 8693) when supported to bound audience and scope.
 
-### 14.3. Hardcode client secret trong mobile/SPA
+### 14.3. Hardcoding client secrets in mobile/SPA
 
-Vì ứng dụng là «chính thức», đội phát triển có thể đưa `client_secret` vào mobile bundle hoặc JavaScript. Kẻ tấn công có thể trích xuất secret; AS không được xem nó như bằng chứng confidential client.
+Because an app is "official", developers might embed `client_secret` in a mobile bundle or JavaScript. Attackers can extract the secret; the AS must never treat it as proof of a confidential client.
 
-Nên phân loại mobile/SPA là **public client**, dùng authorization code + PKCE và các bảo vệ client/thiết bị phù hợp. Nếu cần confidential client, đưa thành phần giữ secret sang backend/BFF.
+Classify mobile/SPA apps as **public clients**, apply authorization code + PKCE, and enforce appropriate client/device protections. If a confidential client is required, move the secret-holding component to a backend/BFF.
 
-### 14.4. Dùng quyền quản trị được truyền từ frontend
+### 14.4. Trusting admin privileges sent from the frontend
 
-Một endpoint `POST /refund` không được tin `role=ADMIN` hoặc `is_first_party=true` do frontend gửi. Dù client là first-party, dữ liệu từ browser vẫn nằm ở **trust boundary không đáng tin**. Quyết định quyền phải dựa trên token/context đã xác minh và dữ liệu nghiệp vụ ở backend.
+An endpoint `POST /refund` must never trust `role=ADMIN` or `is_first_party=true` sent by the frontend. Even for first-party clients, data from a browser crosses an **untrusted boundary**. Authorization decisions must rely on verified tokens/context and backend business data.
 
-## 15. Các anti-pattern cần tránh
+## 15. Anti-patterns to avoid
 
-| Sai lầm | Vì sao nguy hiểm? | Cách đúng |
+| Mistake | Why is it dangerous? | Correct practice |
 | --- | --- | --- |
-| First-party = confidential | SPA/mobile không giữ secret an toàn | Xác định public/confidential theo khả năng thực tế |
-| Third-party = public | Backend đối tác có thể xác thực bằng khóa/chứng chỉ | Phân loại client type độc lập với quan hệ tổ chức |
-| Chỉ cần `client_id` khớp app chính thức | `client_id` là định danh công khai | Áp dụng grant, PKCE, redirect binding và policy |
-| Client first-party luôn được `admin:*` | Vượt least privilege | Allowed scopes theo từng registration và grant |
-| Third-party được cấp scope nào user bấm đồng ý | User không thể cấp quyền mình không có | AS kiểm client allowed scopes, user, resource policy |
-| Confidential client có client secret nên được đọc mọi user | Client authentication không phải user authorization | Kiểm delegated grant/consent hoặc service principal |
-| AS bỏ `state`/PKCE cho first-party | Login CSRF/code injection/interception | Bảo vệ flow theo threat model và OAuth BCP |
-| Third-party thu mật khẩu user để lấy token | Lộ credential và phá separation of concerns | Redirect tới AS với code + PKCE |
-| Dùng ID token gọi API | ID token dành cho RP, sai token purpose | Dùng access token đúng audience và scope |
-| Chỉ xác minh `iss` rồi bỏ `aud` | Token của API khác được dùng nhầm | RS kiểm audience của chính mình |
-| Forward access token qua mọi microservice | Lộ bearer token, sai audience | Token đích riêng/exchange hoặc assertion được bảo vệ |
-| Chỉ ẩn nút UI thay vì check scope ở API | Client có thể gọi API trực tiếp | Enforce scope/tenant/owner/resource state ở RS |
-| Refresh token không giới hạn hoặc không revoke | Token lộ có thể xin access token lâu dài | Expiry, rotation/sender constraint, revocation |
-| Bên thứ ba đã verified nên miễn mọi audit | Partner vẫn có thể compromise hoặc vượt mục đích dữ liệu | Monitoring, review, contract và incident response |
-| Coi consent withdrawal làm xóa mọi data đã tải | OAuth revoke không truy hồi dữ liệu đã sao chép | Quy trình xóa/retention ngoài giao thức |
-| First-party cùng domain nên không cần CSRF | Cookie tự gửi; subdomain same-site có thể bị chiếm | SameSite + CSRF token/Origin và chống XSS |
-| Cho service `client_credentials` giả làm user | Token service principal không là user login | Policy service rõ, delegation nếu cần user context |
-| Nghĩ token ký JWT không cần revocation policy | JWT offline có thể được dùng tới `exp` | TTL, kiểm quyền động, introspection/denylist nếu cần |
+| First-party = confidential | SPAs/mobile apps cannot keep secrets safe | Determine public/confidential by actual capability |
+| Third-party = public | Partner backends can authenticate with keys/certificates | Classify client type independently of organizational relationship |
+| Matching `client_id` suffices for official apps | `client_id` is a public identifier | Enforce grants, PKCE, redirect binding, and policy |
+| First-party clients always get `admin:*` | Violates least privilege | Allowed scopes per registration and grant |
+| Third parties receive whatever scopes the user clicks Allow on | Users cannot grant permissions they do not have | AS enforces client allowed scopes, user, and resource policy |
+| Confidential client with secret can read all users | Client authentication is not user authorization | Verify delegated grant/consent or service principal |
+| AS omits `state`/PKCE for first-party | Login CSRF/code injection/interception | Protect flows per threat model and OAuth BCP |
+| Third party collects user passwords to get tokens | Exposes credentials and breaks separation of concerns | Redirect to AS with code + PKCE |
+| Using ID tokens to call APIs | ID tokens target the RP, wrong token purpose | Use access tokens with right audience and scope |
+| Verifying only `iss` and skipping `aud` | Tokens for other APIs are accepted erroneously | Each RS validates its own audience |
+| Forwarding access tokens across every microservice | Exposes bearer tokens, wrong audiences | Target-specific tokens/exchange or protected assertions |
+| Only hiding UI buttons instead of checking scope at API | Clients can invoke APIs directly | Enforce scope/tenant/owner/resource state at RS |
+| Unbounded or unrevocable refresh tokens | Stolen tokens keep minting access tokens indefinitely | Expiry, rotation/sender constraints, revocation |
+| Verified third parties exempt from audits | Partners can still be breached or misuse data | Monitoring, reviews, contracts, and incident response |
+| Assuming consent withdrawal deletes already-downloaded data | OAuth revocation does not retroactively wipe copies | Out-of-band erasure/retention workflows |
+| Same-domain first-party needs no CSRF protection | Cookies auto-attach; subdomains can be compromised | SameSite + CSRF token/Origin and XSS defenses |
+| Letting `client_credentials` services impersonate users | Service principal tokens are not user logins | Clear service policy; use delegation if user context is needed |
+| Assuming signed JWTs need no revocation policy | Offline JWTs remain usable until `exp` | Short TTL, dynamic permission checks, introspection/denylist if needed |
 
-## 16. Case study: ngân hàng và ứng dụng lập ngân sách
+## 16. Case study: bank and budgeting application
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Ngân hàng `Bank-A` vận hành AS, API tài khoản và ứng dụng mobile chính thức. Đối tác `Budget-B` muốn cung cấp tính năng phân loại chi tiêu cho người dùng ngân hàng.
+`Bank-A` operates an AS, an accounts API, and an official mobile app. Partner `Budget-B` wants to offer expense categorization for bank users.
 
 ```text
 Bank-A
@@ -695,93 +695,93 @@ Budget-B
   Third-party client: budget-b-backend
   Redirect: https://budget-b.example.net/oauth/callback
 
-Người dùng U: chủ tài khoản được phép đọc qua API
+User U: account owner permitted to read via API
 ```
 
-Yêu cầu nghiệp vụ: `Budget-B` chỉ đọc giao dịch từ những tài khoản user đã cấp quyền, không được chuyển tiền.
+Business requirement: `Budget-B` may only read transactions from accounts the user authorized, never transfer funds.
 
-### 16.2. Thiết kế phù hợp
+### 16.2. Proper design
 
-1. Bank-A đăng ký `budget-b-backend` làm confidential third-party client, xác minh tổ chức/redirect URI và giới hạn scope `accounts:read`.
-2. Người dùng khởi tạo kết nối từ Budget-B, được chuyển tới AS Bank-A qua authorization code flow và PKCE.
-3. AS xác thực user, hiển thị consent phù hợp và chỉ cấp quyền đọc nếu user/policy cho phép.
-4. Budget-B backend xác thực tại token endpoint, nhận access token **`aud=accounts-api`**, có `scope=accounts:read` và lifetime thích hợp.
-5. Budget-B chỉ gọi `accounts-api`. RS xác minh chữ ký hoặc opaque introspection, issuer, audience, scope, thời hạn và account owner.
-6. Nếu được cấp refresh token, Budget-B cất tại backend, quản lý rotation, expiry và client binding. Không đưa refresh token tới browser.
-7. Khi user ngắt kết nối, Bank-A thu hồi grant/token tương ứng theo chính sách; Budget-B dừng đồng bộ và xử lý dữ liệu đã nhận theo quy định.
+1. Bank-A registers `budget-b-backend` as a confidential third-party client, verifies organization/redirect URI, and restricts scope to `accounts:read`.
+2. The user initiates connection from Budget-B and is redirected to Bank-A's AS via authorization code flow with PKCE.
+3. The AS authenticates the user, presents accurate consent, and grants read permission only if user/policy permits.
+4. Budget-B's backend authenticates at the token endpoint and receives an access token with **`aud=accounts-api`**, `scope=accounts:read`, and an appropriate lifetime.
+5. Budget-B calls only `accounts-api`. The RS validates signature or opaque introspection, issuer, audience, scope, lifetime, and account ownership.
+6. If issued a refresh token, Budget-B stores it on its backend with rotation, expiry, and client binding—never sending it to the browser.
+7. When the user disconnects, Bank-A revokes the corresponding grant/tokens per policy; Budget-B stops syncing and handles previously fetched data per regulations.
 
-### 16.3. Tình huống từ chối
+### 16.3. Denial scenarios
 
-| Tình huống | Kết quả bảo mật |
+| Scenario | Security outcome |
 | --- | --- |
-| Budget-B xin thêm `payments:write` ngoài registration | AS không cấp ngoài policy |
-| Budget-B gửi access token đúng issuer nhưng `aud=accounts-api` sang payments API | Payments API từ chối sai audience |
-| Budget-B sửa JSON JWT để thêm `accounts:admin` | Chữ ký không hợp lệ; RS từ chối |
-| Budget-B có `accounts:read` nhưng đọc tài khoản của user khác | RS từ chối theo quyền đối tượng |
-| User rút consent, refresh token chưa tới absolute expiry | AS từ chối refresh theo trạng thái grant |
-| Confidential client secret bị lộ | Bank-A có thể revoke/rotate credential và grant theo playbook |
-| Budget-B giữ dữ liệu đã xuất sau revoke | Cần quy trình quản lý dữ liệu ngoài OAuth; revoke token không xóa bản sao |
+| Budget-B additionally requests `payments:write` outside registration | AS denies outside policy |
+| Budget-B sends access token with valid issuer but `aud=accounts-api` to payments API | Payments API rejects wrong audience |
+| Budget-B edits JWT JSON to add `accounts:admin` | Invalid signature; RS rejects |
+| Budget-B holds `accounts:read` but tries to read another user's account | RS rejects per object permissions |
+| User withdraws consent before refresh token reaches absolute expiry | AS rejects refresh per grant state |
+| Confidential client secret is leaked | Bank-A revokes/rotates credentials and grants per playbook |
+| Budget-B retains exported data after revocation | Requires data governance outside OAuth; token revocation does not delete copies |
 
-### 16.4. Khi nào mô hình first-party khác?
+### 16.4. How does the first-party model differ?
 
-Nếu `bank-a-mobile` thực hiện chức năng xem số dư, AS có thể đơn giản hóa consent theo chính sách first-party. Nhưng app mobile vẫn là **public client**, cần PKCE, bảo vệ token trên thiết bị, audience/scope chính xác và kiểm quyền tài khoản tại RS. Một «app chính thức» bị reverse-engineer hoặc bị malware chiếm vẫn có thể làm lộ access token như bất cứ public client nào.
+When `bank-a-mobile` views balances, the AS may streamline consent under first-party policy. Yet the mobile app remains a **public client**, requiring PKCE, on-device token protection, exact audience/scope, and account permission enforcement at the RS. An "official app" that gets reverse-engineered or compromised by malware can leak access tokens just like any other public client.
 
-## 17. Ma trận kiểm thử cho first-party và third-party
+## 17. Test matrix for first-party and third-party clients
 
-| Ca kiểm thử | Điều kiện | Kỳ vọng |
+| Test case | Condition | Expected outcome |
 | --- | --- | --- |
-| First-party SPA đăng ký public | `client_id=shop-spa`, code + PKCE hợp lệ | AS xử lý theo grant/policy, không đòi embedded secret |
-| Third-party SPA đăng ký public | Client bên ngoài có PKCE và redirect hợp lệ | Có thể được cấp theo chính sách, không mặc định từ chối chỉ vì third-party |
-| Third-party backend confidential | Xác thực private-key JWT/mTLS đúng | AS biết client; quyền vẫn phụ thuộc grant/consent |
-| First-party backend confidential | Xác thực client đúng | Không mặc định cấp scope quản trị |
-| Sao chép `client_id` của app chính thức | Request không có session/grant/PKCE hợp lệ | Không tự cấp token/quyền first-party |
-| Nhúng `client_secret` vào SPA | Credential bị đọc từ bundle | Không được coi là confidential secret an toàn |
-| Third-party xin scope ngoài allowed | `accounts:read payments:write` | AS từ chối hoặc không cấp scope ngoài policy |
-| User consent nhưng user không có quyền | User xin ủy quyền trên tài khoản khác | Không cấp quyền ngoài user/resource policy |
-| AS cấp scope nhỏ hơn requested | Chỉ cấp `accounts:read` | Client dùng đúng granted scope, không giả định phần bị cắt |
-| Authorization code không có PKCE đúng | Sai/missing `code_verifier` theo profile | Không đổi được code |
-| Redirect URI không khớp | Attacker đưa redirect host khác | AS từ chối |
-| OAuth callback `state` sai | Code/response bị gắn sai phiên | RP/client từ chối |
-| Client dùng password grant để thu mật khẩu | Third-party xin username/password trực tiếp | Không hỗ trợ trong thiết kế BCP mới |
-| First-party nhận ID token | `aud=shop-spa` | Client xác minh OIDC; không dùng ID token gọi API |
-| Third-party nhận ID token | `aud=partner-accounting` | RP xác minh OIDC; không tự có quyền API |
-| Access token sai issuer | `iss` không được RS tin | RS từ chối |
-| Access token sai audience | `aud=payments-api` tại `accounts-api` | RS từ chối |
-| JWT bị sửa scope | Thay `scope` không có chữ ký hợp lệ | RS từ chối |
-| Opaque token `active=false` | AS đã thu hồi | RS từ chối |
-| Opaque token thiếu resource binding | Introspection chỉ `active=true`, contract không xác nhận audience | RS không được tự coi hợp lệ cho mọi API |
-| Token đúng scope, sai owner | Tài khoản thuộc user khác | RS từ chối quyền tài nguyên |
-| Service token `client_credentials` | Không có user trực tiếp cấp consent | Xử lý theo service principal policy |
-| Token bị dùng lại ở đúng audience | Bearer token bị lộ trước expiry | Rủi ro replay tồn tại; TTL/sender binding/revoke phải giảm thiểu |
-| Refresh token cũ sau rotation | Trình lại token đã consumed | AS từ chối, xử lý reuse theo policy |
-| Third-party bị disable | Client registration bị khóa | Không cấp token/refresh mới trái policy |
-| First-party app bị compromise | Internal service/token credentials bị đánh cắp | Áp dụng thu hồi và incident response, không miễn vì first-party |
-| Partner mất consent | User rút quyền sau khi dữ liệu đã được tải | Dừng truy cập mới và áp dụng data retention/erasure policy |
-| Gateway chuyển token sai resource | Token của AS đúng nhưng `aud` khác RS | Không forward/bypass audience; RS từ chối |
+| First-party SPA registered public | `client_id=shop-spa`, valid code + PKCE | AS handles per grant/policy, without demanding embedded secret |
+| Third-party SPA registered public | External client with valid PKCE and redirect | May be issued per policy; never blindly rejected just for being third-party |
+| Third-party confidential backend | Valid private-key JWT/mTLS auth | AS identifies client; permissions still depend on grant/consent |
+| First-party confidential backend | Valid client auth | Does not automatically grant administrative scopes |
+| Copying official app's `client_id` | Request lacks valid session/grant/PKCE | Does not obtain first-party tokens/permissions |
+| Embedding `client_secret` in SPA | Credential readable in bundle | Not treated as a safe confidential secret |
+| Third party requests scope outside allowed | `accounts:read payments:write` | AS rejects or withholds out-of-policy scope |
+| User consents yet lacks permission | User tries to authorize access to another's account | Does not grant access beyond user/resource policy |
+| AS issues narrower scope than requested | Grants only `accounts:read` | Client uses only granted scope without assuming dropped scopes |
+| Authorization code missing valid PKCE | Wrong/missing `code_verifier` per profile | Cannot exchange code |
+| Redirect URI mismatch | Attacker passes redirect to another host | AS rejects |
+| Wrong OAuth callback `state` | Code/response tied to wrong session | RP/client rejects |
+| Client uses password grant to collect passwords | Third party asks directly for username/password | Disallowed in modern BCP designs |
+| First party receives ID token | `aud=shop-spa` | Client verifies OIDC; never uses ID token to call APIs |
+| Third party receives ID token | `aud=partner-accounting` | RP verifies OIDC; gains no automatic API access |
+| Access token wrong issuer | `iss` untrusted by RS | RS rejects |
+| Access token wrong audience | `aud=payments-api` sent to `accounts-api` | RS rejects |
+| JWT scope tampered | Modified `scope` without valid signature | RS rejects |
+| Opaque token `active=false` | Revoked by AS | RS rejects |
+| Opaque token lacks resource binding | Introspection returns only `active=true`, contract does not confirm audience | RS does not blindly treat as valid for any API |
+| Token right scope, wrong owner | Account belongs to another user | RS rejects resource access |
+| Service token `client_credentials` | No end user directly consenting | Enforced per service principal policy |
+| Stolen token replayed at right audience | Bearer token leaked before expiry | Replay risk exists; TTL/sender binding/revocation must mitigate |
+| Old refresh token after rotation | Re-presenting consumed token | AS rejects and handles reuse per policy |
+| Third party disabled | Client registration locked | Blocks new tokens/refreshes outside policy |
+| First-party app breached | Internal service/token credentials stolen | Apply revocation and incident response; no exemption for first-party |
+| Partner loses consent | User withdraws permission after data was fetched | Stop new access and enforce retention/erasure policy |
+| Gateway forwards wrong-resource token | Token from right AS but `aud` differs from RS | Never forward/bypass audience; RS rejects |
 
-Để kiểm thử đáng tin, cần dùng **authorization server/resource server thật hoặc môi trường kiểm thử tương đương**, token đã được ký hợp lệ và token giả mạo. Không chỉ thay đổi JSON payload rồi kiểm so sánh chuỗi. Test public/confidential, consent, grant, audience, revocation và quyền owner/tenant cần độc lập để chỉ ra nguồn lỗi cụ thể.
+For reliable testing, use a **real authorization server/resource server or equivalent test harness**, genuinely signed tokens, and forged tokens—never merely mutate JSON payloads and run string comparisons. Test public/confidential status, consent, grants, audiences, revocation, and owner/tenant checks independently to pinpoint exact failure sources.
 
-## 18. Checklist thiết kế và vận hành
+## 18. Design and operations checklist
 
-1. **Định nghĩa party theo ngữ cảnh:** first-party/third-party đối với AS/RS/tổ chức nào? Ai sở hữu, vận hành và xử lý dữ liệu?
-2. **Không nhầm trục phân loại:** app là public hay confidential dựa trên khả năng bảo vệ credential, độc lập với quan hệ sở hữu?
-3. **Tách client registrations:** mỗi SPA/mobile/backend/partner có `client_id`, grant, redirect URI, authentication method, scope và resource hợp lý?
-4. **Authorization flow an toàn:** public client dùng code + PKCE; confidential client xác thực tại token endpoint, kiểm redirect/state/issuer binding theo profile?
-5. **Scope/audience tối thiểu:** AS giới hạn requested → allowed → granted; phát access token cho đúng RS; không dùng chung token sai audience?
-6. **Consent theo policy:** rõ app, người vận hành, dữ liệu và hành động; không coi click consent thay quyền user hoặc hợp đồng?
-7. **OIDC đúng vai trò:** RP xác minh ID token có `aud=client_id`; RS dùng access token đúng audience, type, issuer và expiry?
-8. **API authorization:** RS kiểm scope, client/principal nếu cần, owner, tenant, hạn mức và trạng thái resource; không tin role do browser gửi?
-9. **Refresh/token lifetime:** chính sách phát, lưu, rotation/sender constraint, absolute/idle expiry và revocation phù hợp loại client và rủi ro?
-10. **Storage:** backend giữ secret/refresh token server-side; SPA/mobile không nhúng client secret; cookie session có CSRF/XSS protection và `SameSite` phù hợp?
-11. **Incident response:** có thể revoke từng client/grant/token family, thay khóa, điều tra token theft/replay và phản ánh revoke tới RS trong độ trễ đã định?
-12. **Third-party governance:** có review scope nhạy cảm, audit, hợp đồng, data minimization và quy trình ngắt kết nối/xóa dữ liệu?
-13. **Gateway/microservice:** không tin identity headers do client tự khai, không bỏ `aud` ở hop nội bộ, dùng token exchange/internal assertion khi cần?
-14. **Observability/test:** không log raw token, có metric grant/consent/revoke; negative tests bao phủ client type, relation, scope, aud, redirect, PKCE và object-level authorization?
+1. **Define party by context:** first-party/third-party relative to which AS/RS/organization? Who owns, operates, and processes data?
+2. **Do not conflate classification axes:** is the app public or confidential based on credential-protection capability, independent of ownership?
+3. **Separate client registrations:** does each SPA/mobile/backend/partner have its own `client_id`, grants, redirect URIs, auth methods, scopes, and resources?
+4. **Secure authorization flows:** do public clients use code + PKCE, and confidential clients authenticate at the token endpoint with redirect/state/issuer binding per profile?
+5. **Minimal scope/audience:** does the AS bound requested → allowed → granted, issue tokens to exact RSs, and avoid sharing tokens across mismatched audiences?
+6. **Policy-driven consent:** are app, operator, data, and actions clear, never treating a consent click as overriding user rights or contracts?
+7. **Proper OIDC roles:** does the RP validate ID tokens with `aud=client_id`, while RSs consume access tokens with valid audience, type, issuer, and expiry?
+8. **API authorization:** does the RS verify scope, client/principal if needed, owner, tenant, limits, and resource state—never trusting browser-sent roles?
+9. **Refresh/token lifetimes:** are issuance, storage, rotation/sender constraints, absolute/idle expiry, and revocation suited to client type and risk?
+10. **Storage:** do backends hold secrets/refresh tokens server-side, SPAs/mobile apps avoid embedded secrets, and session cookies apply CSRF/XSS defenses and suitable `SameSite`?
+11. **Incident response:** can individual clients/grants/token families be revoked, keys rotated, token theft/replay investigated, and revocations propagated to RSs within target latency?
+12. **Third-party governance:** are sensitive scope reviews, audits, contracts, data minimization, and disconnect/erasure workflows in place?
+13. **Gateway/microservices:** never trust client-asserted identity headers, never skip `aud` on internal hops, and use token exchange/internal assertions when needed?
+14. **Observability/testing:** avoid logging raw tokens, track grant/consent/revoke metrics, and cover client type, relation, scope, aud, redirect, PKCE, and object-level authorization with negative tests?
 
-## Tổng kết
+## Summary
 
-**First-party client** và **third-party client** mô tả quan hệ giữa ứng dụng với tổ chức sở hữu/vận hành tài nguyên, **không phải hai loại bảo mật được OAuth 2.0 xác nhận tự động**. Cả hai đều là client trong mô hình bốn vai trò OAuth; mỗi client còn phải được phân loại **public/confidential**, đăng ký grant, redirect URI, quyền và phương thức xác thực đúng. First-party có thể được tổ chức áp dụng consent giản lược nhưng **không được bỏ kiểm tra token hoặc nâng quyền tự động**. Third-party có thể là confidential và được cấp quyền hợp lệ sau khi AS kiểm registration, grant, consent và policy; nhưng không trở thành resource owner.
+**First-party client** and **third-party client** describe an application's relationship to the organization owning/operating the resources, **not two security classes automatically validated by OAuth 2.0**. Both are clients in the four-role OAuth model; each client must still be classified as **public or confidential** and registered with proper grants, redirect URIs, permissions, and authentication methods. First-party clients may receive streamlined consent under organizational policy, yet **must never bypass token checks or auto-escalate privileges**. Third-party clients can be confidential and legitimately authorized once the AS verifies registration, grant, consent, and policy, yet never become resource owners.
 
-Trong cả hai mô hình, **authorization server là nơi quyết định phát hành**, access token có **issuer, audience, scope và thời hạn**, còn **resource server xác minh token và thực thi quyền trên tài nguyên thật**. Refresh token phải được bảo vệ, giới hạn, rotate/thu hồi theo rủi ro; OIDC ID token dùng cho client chứ không thay access token. Điều cần nhớ là **quan hệ tổ chức tạo ngữ cảnh chính sách, không thay thế cryptographic validation, least privilege, consent, token storage và chống theft/replay**.
+In both models, **the authorization server governs issuance**, access tokens carry **issuer, audience, scope, and lifetime**, and **the resource server verifies tokens and enforces permissions on real resources**. Refresh tokens must be protected, bounded, rotated/revoked by risk; OIDC ID tokens serve the client rather than replacing access tokens. Remember that **organizational relationships provide policy context—they never replace cryptographic validation, least privilege, consent, secure token storage, and theft/replay defenses**.
 
-**Tài liệu tham khảo:** RFC 6749 (The OAuth 2.0 Authorization Framework, Roles, Client Types, Client Registration và Grants); RFC 7636 (Proof Key for Code Exchange); RFC 9700 (Best Current Practice for OAuth 2.0 Security); RFC 6750 (Bearer Token Usage); RFC 8707 (Resource Indicators for OAuth 2.0); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); RFC 7662 (Token Introspection); RFC 7009 (Token Revocation); RFC 8693 (Token Exchange); RFC 8705 (OAuth 2.0 Mutual-TLS); RFC 9449 (DPoP); RFC 9207 (Authorization Server Issuer Identification); OpenID Connect Core 1.0.
+**References:** RFC 6749 (The OAuth 2.0 Authorization Framework: Roles, Client Types, Client Registration, and Grants); RFC 7636 (Proof Key for Code Exchange); RFC 9700 (Best Current Practice for OAuth 2.0 Security); RFC 6750 (Bearer Token Usage); RFC 8707 (Resource Indicators for OAuth 2.0); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); RFC 7662 (Token Introspection); RFC 7009 (Token Revocation); RFC 8693 (Token Exchange); RFC 8705 (OAuth 2.0 Mutual-TLS); RFC 9449 (DPoP); RFC 9207 (Authorization Server Issuer Identification); OpenID Connect Core 1.0.

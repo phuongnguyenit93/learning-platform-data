@@ -1,51 +1,51 @@
-# Danh sách thu hồi theo jti và thời hạn lưu trạng thái
+# `jti`-Based Revocation Lists and State Retention Lifetimes
 
-## 1. Vì sao JWT cần cơ chế thu hồi?
+## 1. Why Do JWTs Need a Revocation Mechanism?
 
-Trong module **SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)**, JWT thường được xác minh bằng chữ ký hoặc giải mã mà không cần truy vấn trạng thái phiên ở mọi request. Cách này giảm phụ thuộc vào trạng thái phía server, nhưng tạo ra một vấn đề: sau khi token được phát hành, việc logout hoặc khóa tài khoản không tự làm token mất hiệu lực.
+In the **SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)** module, JWTs are commonly verified via signature validation or decryption without querying session state on every request. This reduces dependency on server-side state, but creates a problem: once a token is issued, user logout or account lockout does not automatically invalidate it.
 
-**JWT có chữ ký hợp lệ không đồng nghĩa token chưa bị thu hồi.** Xác minh mật mã và kiểm tra trạng thái thu hồi là hai bước riêng biệt.
+**A JWT with a valid signature does not mean the token has not been revoked.** Cryptographic verification and revocation-status checking are two separate steps.
 
-Một **revocation list** (danh sách thu hồi, thường triển khai như denylist) lưu định danh của các token đã bị vô hiệu hóa. Bên xác minh kiểm tra JWT có nằm trong danh sách hay không. Với JWT có claim `jti`, hệ thống có thể dùng `jti` kết hợp issuer để nhận diện chính xác token.
+A **revocation list** (often implemented as a denylist) stores identifiers of invalidated tokens. The verifier checks whether an incoming JWT appears on the list. When a JWT includes the `jti` claim, the system can combine `jti` with the issuer to uniquely identify the token.
 
-Danh sách thu hồi cho phép vô hiệu hóa token trước thời điểm hết hạn, nhưng thêm một bước tra cứu trạng thái và yêu cầu kho dữ liệu có tính sẵn sàng, nhất quán cùng chính sách lưu trữ phù hợp.
+Revocation lists enable invalidating tokens prior to expiration, at the cost of an extra state lookup and requiring a datastore with appropriate availability, consistency, and retention policies.
 
-## 2. Revocation list hoạt động như thế nào?
+## 2. How Does a Revocation List Work?
 
-Một luồng xử lý thông thường:
+A typical processing flow:
 
-1. Issuer phát hành JWT có claim `jti` duy nhất và claim `exp`.
-2. Khi có sự kiện thu hồi, hệ thống xác thực quyền thu hồi và ghi định danh token vào revocation store.
-3. Bên nhận xác minh chữ ký/MAC hoặc giải mã JWE theo profile.
-4. Bên nhận kiểm tra issuer, thời hạn và các claim bắt buộc.
-5. Bên nhận tra cứu cặp issuer và `jti` trong revocation store.
-6. Nếu có bản ghi thu hồi còn hiệu lực, từ chối token; nếu không, tiếp tục kiểm tra quyền.
+1. The issuer mints a JWT containing a unique `jti` claim and an `exp` claim.
+2. Upon a revocation event, the system authenticates revocation authority and writes the token identifier into the revocation store.
+3. The recipient verifies the signature/MAC or decrypts the JWE per profile.
+4. The recipient validates issuer, expiration, and required claims.
+5. The recipient looks up the `(issuer, jti)` pair in the revocation store.
+6. If a valid revocation entry exists, reject the token; otherwise proceed to authorization checks.
 
 ```mermaid
 flowchart TD
-    A["Nhận JWT"] --> B["Xác minh chữ ký/MAC hoặc giải mã JWE"]
-    B --> C{"Mật mã hợp lệ?"}
-    C -->|Không| X["Từ chối"]
-    C -->|Có| D["Kiểm tra issuer, exp và claims"]
-    D --> E["Tạo khóa issuer + jti"]
-    E --> F["Tra revocation store"]
-    F --> G{"Đã bị thu hồi?"}
-    G -->|Có| X
-    G -->|Không| H["Kiểm tra audience và quyền"]
-    H --> I["Chấp nhận nếu mọi điều kiện đạt"]
+    A["Receive JWT"] --> B["Verify signature/MAC or decrypt JWE"]
+    B --> C{"Cryptography valid?"}
+    C -->|No| X["Reject"]
+    C -->|Yes| D["Validate issuer, exp, and claims"]
+    D --> E["Build issuer + jti key"]
+    E --> F["Query revocation store"]
+    F --> G{"Revoked?"}
+    G -->|Yes| X
+    G -->|No| H["Check audience and permissions"]
+    H --> I["Accept if all conditions pass"]
 ```
 
-Không tin `iss` hoặc `jti` từ token chưa được xác minh để quyết định issuer nào được phép truy vấn hoặc ghi trạng thái. Có thể dùng dữ liệu chưa xác minh để định tuyến sơ bộ tới cấu hình issuer trong allowlist, nhưng phải xác minh mật mã và đối chiếu issuer chính xác trước khi tin claims.
+Never trust `iss` or `jti` from an unverified token to decide which issuer is allowed to query or write state. Unverified metadata may be used for preliminary routing to an allowlisted issuer configuration, but cryptographic verification and exact issuer matching must succeed before trusting any claims.
 
-Lưu ý về JWE: giải mã JWE và xác minh Authentication Tag bảo vệ nội dung đối với recipient, nhưng tự nó không chứng minh ai đã tạo JWE. Nếu revocation policy dựa vào issuer để nhận diện nguồn phát hành, profile phải yêu cầu chữ ký JWS bên trong hoặc một cơ chế xác thực nguồn gốc/kênh phát hành đáng tin cậy tương đương.
+Note on JWE: decrypting a JWE and verifying its Authentication Tag protects confidentiality and integrity for the recipient, but does not by itself prove who created the JWE. If a revocation policy relies on `issuer` to identify the token source, the profile must require an inner JWS signature or an equivalent trusted origin/channel authentication mechanism.
 
-## 3. Claim jti và định danh token
+## 3. The `jti` Claim and Token Identification
 
-`jti` (*JWT ID*) là claim định danh JWT. RFC 7519 định nghĩa nó là định danh duy nhất cho token; issuer phải chọn giá trị sao cho xác suất trùng lặp không đáng kể. `jti` là tùy chọn trong JWT nói chung, nhưng profile muốn thu hồi từng token bằng denylist nên yêu cầu claim này.
+`jti` (*JWT ID*) is the JWT identifier claim. RFC 7519 defines it as a unique identifier for the token; the issuer must select values such that the probability of collision is negligible. `jti` is optional in JWTs generally, but any profile supporting per-token denylist revocation should require it.
 
-RFC 7519 cũng yêu cầu ngăn va chạm `jti` giữa các issuer khác nhau khi ứng dụng dùng nhiều issuer. Dù vậy, lưu khóa theo cặp issuer và `jti` vẫn là biện pháp phòng thủ bổ sung: nó cô lập trust domain, giảm tác động khi cấu hình issuer sai và làm rõ phạm vi của mỗi bản ghi.
+RFC 7519 also requires preventing `jti` collisions across distinct issuers when an application supports multiple issuers. Even so, keying revocation entries by `(issuer, jti)` provides defense in depth: it isolates trust domains, limits damage from issuer misconfiguration, and clarifies the scope of each entry.
 
-Ví dụ Claims Set:
+Example Claims Set:
 
 ```json
 {
@@ -58,35 +58,35 @@ Ví dụ Claims Set:
 }
 ```
 
-Nguyên tắc thiết kế:
+Design principles:
 
-- Mỗi token cần thu hồi độc lập phải có `jti` riêng.
-- Không tái sử dụng `jti` cho token mới.
-- `jti` là định danh, không phải bí mật hoặc bằng chứng xác thực.
-- Giới hạn kiểu dữ liệu, độ dài và encoding của `jti`.
-- Không nhúng thông tin cá nhân vào `jti`; ưu tiên giá trị ngẫu nhiên/opaque.
-- Namespace theo issuer vì hai issuer độc lập có thể dùng cùng chuỗi `jti`.
+- Every token requiring independent revocation must carry its own `jti`.
+- Never reuse a `jti` for a new token.
+- `jti` is an identifier, not a secret or authentication proof.
+- Constrain data type, length, and encoding of `jti`.
+- Never embed personal data in `jti`; prefer random/opaque values.
+- Namespace by issuer because two independent issuers may generate identical `jti` strings.
 
-Khóa logic nên là cặp giá trị trusted issuer và jti. Trong hệ thống nhiều tenant, có thể cần thêm trust domain/tenant theo cấu hình. Không dùng issuer hoặc tenant do client tự khai báo mà chưa đối chiếu với nguồn tin cậy.
+The logical key should be the pair of trusted `issuer` and `jti`. In multi-tenant systems, a configured trust domain or tenant may also be required. Never accept an issuer or tenant self-asserted by the client without matching against trusted configuration.
 
-## 4. Thiết kế bản ghi thu hồi
+## 4. Designing Revocation Records
 
-Một bản ghi có thể chứa:
+A record may include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| issuer / trust domain | Namespace của token |
-| jti hoặc digest của jti | Định danh token bị thu hồi |
-| revokedAt | Thời điểm ghi nhận thu hồi |
-| retainUntil | Thời điểm không còn cần giữ trạng thái |
-| reasonCode | Mã lý do thu hồi, tránh chứa dữ liệu nhạy cảm |
-| revokedBy / source | Nguồn yêu cầu thu hồi nếu cần audit |
+| issuer / trust domain | Token namespace |
+| `jti` or digest of `jti` | Identifier of the revoked token |
+| `revokedAt` | Timestamp when revocation was recorded |
+| `retainUntil` | Timestamp after which state retention is no longer required |
+| `reasonCode` | Revocation reason code, avoiding sensitive data |
+| `revokedBy` / source | Requester/source for audit purposes if needed |
 
-Không nên lưu toàn bộ JWT trong revocation list. Token có thể chứa claims nhạy cảm và bản thân nó là bearer credential. Lưu token đầy đủ làm tăng hậu quả nếu kho trạng thái hoặc log bị lộ.
+Never store the full raw JWT in the revocation list. A token may contain sensitive claims and is itself a bearer credential. Storing full tokens increases blast radius if the state store or logs are exposed.
 
-Có thể lưu issuer và `jti` trực tiếp nếu kho được bảo vệ. Nếu muốn giảm khả năng lộ giá trị `jti` trong bản ghi hoặc log, có thể lưu digest như HMAC-SHA-256 trên biểu diễn chuẩn hóa của issuer và `jti` bằng khóa nội bộ. Dùng hai trường riêng hoặc cách mã hóa tuple không mơ hồ; không nối chuỗi tùy tiện nếu delimiter có thể xuất hiện trong dữ liệu.
+`issuer` and `jti` can be stored directly if the store is secured. To minimize exposure of raw `jti` values in records or logs, store a keyed digest such as HMAC-SHA-256 over a canonicalized tuple of `issuer` and `jti` using an internal key. Use two separate fields or unambiguous tuple encoding; never concatenate strings arbitrarily if delimiters can appear in input values.
 
-Ví dụ schema:
+Example schema:
 
 ```json
 {
@@ -98,93 +98,93 @@ Ví dụ schema:
 }
 ```
 
-Nên đặt unique key trên định danh thu hồi gồm issuer và digest jti. Thao tác revoke nên idempotent: request lặp không tạo bản ghi trùng và không vô tình rút ngắn thời hạn lưu.
+Enforce a unique key on the revocation identifier combining issuer and `jti` digest. Revocation operations should be idempotent: repeated requests must not create duplicate entries or accidentally shorten retention.
 
-## 5. Tính thời hạn lưu bản ghi từ exp
+## 5. Computing Record Retention Lifetime From `exp`
 
-Mục tiêu là giữ trạng thái thu hồi ít nhất cho tới khi token không còn được bên xác minh chấp nhận.
+The goal is retaining revocation state at least until verifiers will no longer accept the token.
 
-`exp` trong JWT là NumericDate, biểu diễn thời điểm hết hạn theo số giây kể từ Unix epoch. Theo RFC 7519, token không được chấp nhận tại hoặc sau thời điểm hết hạn; profile có thể cho phép một khoảng clock-skew nhỏ để xử lý sai lệch đồng hồ.
+`exp` in a JWT is a `NumericDate`, representing expiration time in seconds since the Unix epoch. Per RFC 7519, a token must not be accepted on or after its expiration time; a profile may allow a small clock-skew leeway to absorb clock drift.
 
-Nếu profile cho phép clock-skew tối đa là `L` giây, thời điểm cuối cùng token có thể được chấp nhận là:
+If the profile allows a maximum clock skew of `L` seconds, the latest time the token can be accepted is:
 
 ```text
 retainUntil = exp + L
 ```
 
-Tại thời điểm thu hồi `now`, TTL còn lại:
+At revocation time `now`, the remaining TTL is:
 
 ```text
 ttlSeconds = max(0, retainUntil - now)
 ```
 
-Nếu datastore nhận TTL theo số nguyên giây, nên làm tròn lên để tránh xóa bản ghi sớm:
+If the datastore expects integer seconds for TTL, round up to avoid premature deletion:
 
 ```text
 ttlSeconds = ceil(max(0, exp + clockSkew - now))
 ```
 
-Ví dụ:
+Example:
 
-| Giá trị | Thời điểm |
+| Value | Time |
 | --- | ---: |
-| exp | 12:00:00 |
-| Clock-skew được cho phép | 60 giây |
-| retainUntil | 12:01:00 |
-| Thời điểm thu hồi | 11:40:00 |
-| TTL cần lưu xấp xỉ | 21 phút |
+| `exp` | 12:00:00 |
+| Allowed clock skew | 60 seconds |
+| `retainUntil` | 12:01:00 |
+| Revocation time | 11:40:00 |
+| Required storage TTL (approx.) | 21 minutes |
 
-Nếu token đã hết thời hạn chấp nhận khi ghi thu hồi, không cần tạo bản ghi mới. Nếu hệ thống có quy tắc thời gian riêng, phải dùng cùng quy tắc ở bước xác minh và bước tính TTL.
+If the token is already past its acceptance boundary at revocation time, no new entry is needed. If the system uses custom timing rules, apply identical rules during verification and TTL calculation.
 
-### 5.1. Không quên clock-skew
+### 5.1. Do Not Forget Clock Skew
 
-Nếu bên xác minh chấp nhận token thêm 60 giây sau `exp` nhưng revocation store xóa bản ghi đúng tại `exp`, token đã bị thu hồi có thể được chấp nhận trong khoảng clock-skew còn lại. Vì vậy, thời hạn lưu phải bao phủ toàn bộ khoảng token còn có thể được chấp nhận.
+If verifiers accept tokens for up to 60 seconds past `exp` while the revocation store evicts entries right at `exp`, a revoked token could be accepted during that remaining clock-skew window. Therefore, retention lifetime must cover the entire period in which the token could still be accepted.
 
-### 5.2. TTL vật lý và thời hạn logic
+### 5.2. Physical TTL vs. Logical Expiration
 
-TTL tự động của datastore thường dọn dữ liệu bất đồng bộ. Bản ghi có thể còn tồn tại sau TTL; điều này thường không ảnh hưởng nếu hệ thống chỉ coi bản ghi có `retainUntil > now` là trạng thái có hiệu lực.
+Automatic datastore TTL eviction typically runs asynchronously. An entry may linger briefly past its TTL; this is generally harmless as long as the system treats entries with `retainUntil > now` as active revocations.
 
-Điều quan trọng là datastore không xóa bản ghi trước `retainUntil`. Cần hiểu độ chính xác và đơn vị TTL của datastore; có thể lưu thêm thời điểm hết hạn logic để kiểm tra khi đọc.
+Crucially, the datastore must never purge an entry before `retainUntil`. Understand your datastore's TTL precision and units, and store the logical expiration timestamp to validate on read.
 
-## 6. Nếu token thiếu jti hoặc exp thì sao?
+## 6. What If a Token Lacks `jti` or `exp`?
 
-### 6.1. Thiếu jti
+### 6.1. Missing `jti`
 
-Nếu token không có `jti`, hệ thống không thể thu hồi chính xác token đó bằng định danh per-token.
+If a token lacks `jti`, the system cannot precisely revoke that single token via a per-token identifier.
 
-Các lựa chọn:
+Options:
 
-- Profile yêu cầu per-token revocation thì bắt buộc `jti` phải có và từ chối token thiếu claim.
-- Nếu cần thu hồi cả phiên, dùng claim phiên như `sid` hoặc định danh phiên được quản lý riêng.
-- Có thể dùng subject/session version để vô hiệu hóa nhiều token, nhưng phải kiểm tra trạng thái tương ứng trên mỗi request.
+- Profiles requiring per-token revocation must mandate `jti` and reject tokens missing it.
+- To revoke an entire session, use a session claim such as `sid` or a separately managed session identifier.
+- A subject/session version can invalidate groups of tokens, requiring a state check per request.
 
-Không tự tạo `jti` ở phía xác minh rồi coi nó là định danh đã được issuer ký; giá trị đó không nằm trong token và không thể nhận diện nhất quán ở request sau.
+Never synthesize a `jti` on the verifier side and treat it as an issuer-signed identifier; that value is absent from the token and cannot be recognized consistently on subsequent requests.
 
-### 6.2. Thiếu exp
+### 6.2. Missing `exp`
 
-Nếu token không có `exp`, không thể tính thời hạn lưu tự nhiên từ claim hết hạn. Denylist có thể phải giữ bản ghi vô thời hạn để bảo đảm token không bị chấp nhận trở lại.
+If a token lacks `exp`, a natural retention boundary cannot be computed from expiration. A denylist may have to keep the entry indefinitely to prevent the token from ever being re-accepted.
 
-Với token cần thu hồi, thiết kế an toàn hơn là yêu cầu `exp` trong profile. Nếu giao thức đặc biệt không có `exp`, phải định nghĩa giới hạn tuổi tối đa dựa trên claim/thời điểm phát hành đã xác thực hoặc trạng thái phiên phía server. Không đặt TTL ngắn tùy tiện rồi xóa bản ghi khi token vẫn có thể được chấp nhận.
+For revocable tokens, a safer design is mandating `exp` in the profile. If a specialized protocol omits `exp`, define a maximum age limit based on verified issuance claims or server-side session state. Never assign an arbitrary short TTL and delete entries while the token could still be accepted.
 
-### 6.3. exp sai kiểu hoặc không hợp lệ
+### 6.3. Wrong Type or Invalid `exp`
 
-Nếu `exp` không phải NumericDate hợp lệ, bên xác minh phải từ chối token theo profile. Không dùng giá trị mặc định dễ dãi để tính TTL.
+If `exp` is not a valid `NumericDate`, the verifier must reject the token per profile. Never fall back to a permissive default to compute TTL.
 
-## 7. Quy trình ghi nhận thu hồi
+## 7. Revocation Recording Workflow
 
-Một endpoint hoặc quy trình quản trị thu hồi nên:
+A revocation endpoint or administrative workflow should:
 
-1. Xác thực người gọi hoặc hệ thống yêu cầu thu hồi.
-2. Xác minh JWT và lấy issuer/subject/jti/exp từ token đã được xác thực.
-3. Kiểm tra người gọi có quyền thu hồi token đó hoặc phiên tương ứng.
-4. Tính `retainUntil` từ `exp` và clock-skew policy.
-5. Nếu token đã hết thời hạn chấp nhận, kết thúc idempotently mà không cần lưu entry.
-6. Ghi bản ghi với unique key gồm issuer và jti hoặc digest tương ứng.
-7. Đảm bảo trạng thái được nhìn thấy theo mức nhất quán mà hệ thống cam kết.
-8. Ghi audit event tối thiểu, không ghi raw JWT hoặc refresh token.
-9. Trả kết quả không làm lộ thông tin về token của người khác.
+1. Authenticate the caller or system requesting revocation.
+2. Verify the JWT and extract `issuer`/`subject`/`jti`/`exp` from the validated token.
+3. Verify the caller is authorized to revoke that token or corresponding session.
+4. Compute `retainUntil` from `exp` and the clock-skew policy.
+5. If the token is already past its acceptance window, complete idempotently without storing an entry.
+6. Insert the record keyed uniquely by `issuer` and `jti` (or its digest).
+7. Ensure state visibility meets the system's consistency commitment.
+8. Emit a minimal audit event without logging raw JWTs or refresh tokens.
+9. Return a response that does not leak information about another user's tokens.
 
-Mã giả:
+Pseudocode:
 
 ```text
 function revokeJwt(compactToken, caller):
@@ -209,22 +209,22 @@ function revokeJwt(compactToken, caller):
     return success
 ```
 
-Đây là mã giả mô tả quy trình. Nếu dùng OAuth 2.0 Token Revocation Endpoint theo RFC 7009, endpoint và phản hồi phải tuân theo RFC đó. Không tạo endpoint nhận token tùy ý mà bỏ qua xác thực client, quyền sở hữu token hoặc chính sách chống lạm dụng.
+This pseudocode outlines the workflow. If implementing an OAuth 2.0 Token Revocation Endpoint per RFC 7009, endpoint behavior and responses must follow that RFC. Never expose an endpoint accepting arbitrary tokens while skipping client authentication, token ownership checks, or abuse controls.
 
-## 8. Quy trình kiểm tra thu hồi khi nhận JWT
+## 8. Revocation Checking Workflow Upon Receiving a JWT
 
-Bên xác minh nên thực hiện:
+The verifier should perform:
 
-1. Kiểm tra serialization và cấu trúc JWT theo profile.
-2. Xác minh chữ ký/MAC hoặc giải mã JWE và xác thực Authentication Tag.
-3. Kiểm tra issuer, audience, thời hạn và các claim bắt buộc.
-4. Yêu cầu `jti` nếu profile dùng per-token revocation.
-5. Tạo khóa tra cứu theo issuer và `jti`.
-6. Tra revocation store.
-7. Nếu có bản ghi thu hồi còn hiệu lực, từ chối token.
-8. Nếu không bị thu hồi, tiếp tục kiểm tra scope/role và authorization.
+1. Check JWT serialization and structure per profile.
+2. Verify the signature/MAC or decrypt the JWE and validate the Authentication Tag.
+3. Validate issuer, audience, expiration, and required claims.
+4. Require `jti` if the profile uses per-token revocation.
+5. Construct the lookup key from `issuer` and `jti`.
+6. Query the revocation store.
+7. If an active revocation record exists, reject the token.
+8. If unrevoked, continue validating scopes/roles and authorization.
 
-Mã giả:
+Pseudocode:
 
 ```text
 function validateAccessToken(token, expectedIssuer, expectedAudience):
@@ -243,265 +243,265 @@ function validateAccessToken(token, expectedIssuer, expectedAudience):
     return jwt
 ```
 
-Không tra cứu revocation store chỉ bằng `jti` chưa xác minh. Nếu token chưa qua bước xác minh, kẻ tấn công có thể gửi giá trị tùy ý để gây tải lookup hoặc lợi dụng namespace sai.
+Never query the revocation store using an unverified `jti`. Without prior verification, an attacker could supply arbitrary values to generate lookup load or target incorrect namespaces.
 
-### 8.1. Kiểm tra trên mọi request hay chỉ khi đăng nhập?
+### 8.1. Check on Every Request or Only at Login?
 
-Nếu yêu cầu thu hồi có hiệu lực gần như ngay lập tức, bên nhận phải kiểm tra trạng thái trên mỗi request được bảo vệ hoặc dùng cơ chế phân phối trạng thái có bảo đảm tương đương. Chỉ kiểm tra lúc đăng nhập rồi giữ kết quả trong session dài sẽ làm giảm hiệu lực thu hồi.
+If revocation must take effect nearly immediately, the recipient must check status on every protected request or use a state-distribution mechanism with equivalent guarantees. Checking only at login and caching the outcome in a long-lived session undermines revocation.
 
-Với thao tác rủi ro cao, có thể kiểm tra lại trạng thái ngay trước thao tác quan trọng. Không thể thu hồi ngược một request đã được chấp nhận và thực thi xong.
+For high-risk actions, re-check state immediately prior to sensitive operations. An action already accepted and committed cannot be retroactively revoked.
 
-## 9. Cache kết quả tra cứu và vấn đề nhất quán
+## 9. Caching Lookup Results and Consistency Issues
 
-Revocation lookup có thể trở thành chi phí đáng kể khi hệ thống xử lý nhiều request. Cache giúp giảm tải nhưng ảnh hưởng tới thời gian thu hồi.
+Revocation lookups can become a significant cost at high request volumes. Caching lowers load, but affects revocation propagation time.
 
-### 9.1. Cache trạng thái đã thu hồi
+### 9.1. Caching Revoked Status
 
-Cache kết quả **đã thu hồi** thường an toàn hơn cache kết quả chưa thu hồi. Khi token đã được xác nhận revoked, giữ kết quả đó tới `retainUntil` giúp từ chối nhanh. Nếu cần gỡ trạng thái thu hồi, quy trình đó phải được định nghĩa riêng và có invalidation rõ ràng.
+Caching **revoked** results is generally safer than caching unrevoked results. Once a token is confirmed revoked, retaining that result until `retainUntil` enables fast rejection. If un-revoking is ever supported, it requires a dedicated workflow and explicit cache invalidation.
 
-### 9.2. Cache trạng thái chưa thu hồi
+### 9.2. Caching Unrevoked Status
 
-Cache kết quả **chưa bị thu hồi** có thể làm chậm hiệu lực của thao tác revoke:
+Caching **unrevoked** (negative) results can delay revocation enforcement:
 
-1. Instance A kiểm tra token và cache kết quả “chưa thu hồi” trong 2 phút.
-2. Quản trị viên thu hồi token.
-3. Instance A tiếp tục dùng cache cũ trong thời gian còn lại.
+1. Instance A checks a token and caches "not revoked" for 2 minutes.
+2. An administrator revokes the token.
+3. Instance A continues honoring its stale cache for the remainder of the TTL.
 
-Nếu yêu cầu thu hồi nhanh, không cache kết quả âm hoặc đặt TTL rất ngắn và có invalidation đáng tin cậy. Pub/sub có thể giảm độ trễ nhưng cần xử lý event bị mất, consumer ngắt kết nối và khởi động lại.
+If fast revocation is required, avoid negative caching or use a very short TTL paired with reliable invalidation. Pub/sub reduces latency, but requires handling dropped events, disconnected consumers, and node restarts.
 
-### 9.3. Nhiều instance và nhiều vùng
+### 9.3. Multiple Instances and Multiple Regions
 
-Nếu dữ liệu thu hồi được sao chép bất đồng bộ, một vùng có thể chưa nhìn thấy bản ghi mới và vẫn chấp nhận token đã thu hồi.
+If revocation data replicates asynchronously, another region may not yet see a new entry and continue accepting a revoked token.
 
-Lựa chọn phụ thuộc yêu cầu:
+Options depend on requirements:
 
-- Dùng kho có read-after-write hoặc consistency mạnh cho trạng thái nhạy cảm.
-- Dùng nguồn ghi/đọc authoritative hoặc định tuyến kiểm tra tới cùng trust domain.
-- Phân phối invalidation event và có cơ chế đối soát khi event bị mất.
-- Định nghĩa rõ độ trễ thu hồi tối đa mà hệ thống chấp nhận.
+- Use a store offering read-after-write or strong consistency for sensitive state.
+- Query an authoritative source or route checks to the owning trust domain.
+- Broadcast invalidation events with periodic reconciliation for missed events.
+- Define the maximum acceptable revocation propagation delay explicitly.
 
-Không tuyên bố “thu hồi tức thì” nếu kiến trúc có cache âm hoặc replication bất đồng bộ mà không có giới hạn độ trễ.
+Never claim "instant revocation" if the architecture relies on negative caches or asynchronous replication without bounded latency.
 
-## 10. Fail-open hay fail-closed khi revocation store lỗi?
+## 10. Fail-Open or Fail-Closed When the Revocation Store Fails?
 
-Nếu revocation store không truy cập được, bên xác minh không biết token có bị thu hồi hay không. Đây là quyết định bảo mật và availability cần được xác định trong profile.
+If the revocation store is unreachable, the verifier cannot tell whether a token has been revoked. This is a security-versus-availability trade-off that must be specified in the profile.
 
-| Chính sách | Hành vi | Đánh đổi |
+| Policy | Behavior | Trade-off |
 | --- | --- | --- |
-| **Fail-closed** | Không xác minh được trạng thái thì từ chối request | Bảo vệ tốt hơn nhưng lỗi store có thể làm gián đoạn dịch vụ |
-| **Fail-open** | Bỏ qua kiểm tra thu hồi và tiếp tục nếu các kiểm tra khác đạt | Tăng availability nhưng có thể chấp nhận token đã thu hồi |
-| **Grace mode có giới hạn** | Dùng cache/trạng thái gần nhất trong khoảng được quy định | Cần giới hạn tuổi, loại lỗi và phạm vi token |
+| **Fail-closed** | Reject requests when revocation status cannot be verified | Stronger security, but store outages disrupt service |
+| **Fail-open** | Skip revocation check and proceed if other checks pass | Higher availability, but risks accepting revoked tokens |
+| **Bounded grace mode** | Rely on recent cached state within a defined window | Must bound cache age, failure modes, and eligible token scope |
 
-Với thao tác nhạy cảm như thay đổi thông tin bảo mật, thanh toán hoặc quản trị, fail-closed thường phù hợp hơn. Nếu nghiệp vụ buộc phải fail-open, cần giới hạn thời gian, scope và loại endpoint; ghi nhận trạng thái suy giảm và cảnh báo.
+For sensitive operations such as security setting changes, payments, or administration, fail-closed is usually appropriate. Where business needs force fail-open, bound the duration, scopes, and eligible endpoints, while logging degraded state and alerting.
 
-Không nhầm “không tìm thấy bản ghi” với “không thể truy cập store”. Không có entry là trạng thái chưa thu hồi; timeout hoặc lỗi kết nối là trạng thái không xác định.
+Do not confuse "entry not found" with "store unreachable." No entry means not revoked; timeouts or connection failures represent an unknown state.
 
-## 11. Thu hồi một token và thu hồi cả phiên
+## 11. Single-Token Revocation vs. Session-Wide Revocation
 
-`jti` nhận diện **một JWT cụ thể**. Nếu người dùng có nhiều access token, thu hồi một `jti` không tự động thu hồi các token khác.
+`jti` identifies **one specific JWT**. If a user holds multiple access tokens, revoking one `jti` does not revoke the others.
 
-| Mục tiêu | Cơ chế phù hợp |
+| Goal | Appropriate Mechanism |
 | --- | --- |
-| Thu hồi một access token | Denylist theo issuer và jti |
-| Thu hồi một refresh token | Revocation theo định danh refresh token và chính sách rotation |
-| Thu hồi toàn bộ token của một session | Session identifier như `sid` hoặc session version được kiểm tra phía server |
-| Thu hồi toàn bộ phiên của một user | User/session version hoặc trạng thái tài khoản |
-| Thu hồi khóa ký bị xâm phạm | Key-level trust policy và loại bỏ khóa khỏi tập được chấp nhận |
+| Revoke one access token | Denylist by `issuer` and `jti` |
+| Revoke one refresh token | Revocation by refresh token ID and rotation policy |
+| Revoke all tokens in a session | Session identifier such as `sid` or server-checked session version |
+| Revoke all sessions of a user | User/session version or account status |
+| Revoke a compromised signing key | Key-level trust policy removing the key from accepted key sets |
 
-Nếu cần thu hồi cả session, có thể đưa claim `sid` vào token và duy trì trạng thái phiên phía server. Khi logout hoặc phát hiện xâm nhập, vô hiệu hóa session identifier; các token gắn với session đó sẽ bị từ chối theo profile.
+To revoke an entire session, include a `sid` claim in tokens and maintain server-side session state. Upon logout or detected intrusion, invalidate the session identifier so all tokens tied to it are rejected per profile.
 
-Không dùng một `jti` chung cho mọi access token của cùng người dùng nếu yêu cầu thu hồi từng token. Điều đó làm mất khả năng phân biệt từng lần phát hành.
+Never share one `jti` across multiple access tokens for the same user if per-token revocation is needed; doing so eliminates the ability to distinguish individual issuances.
 
-## 12. Phân biệt thu hồi với chống replay
+## 12. Distinguishing Revocation From Replay Prevention
 
-Revocation list và replay detection có liên quan nhưng không giống nhau:
+Revocation lists and replay detection are related, but not identical:
 
-- **Revocation:** đánh dấu token không còn được chấp nhận từ một thời điểm trở đi.
-- **Replay prevention:** ngăn một thông điệp hoặc proof hợp lệ bị sử dụng lặp lại ngoài quy tắc giao thức.
+- **Revocation:** marks a token as no longer accepted from a given point onward.
+- **Replay prevention:** stops a valid message or proof from being reused repeatedly outside protocol rules.
 
-Một denylist theo `jti` không tự ngăn replay trước khi token bị thu hồi. Token bearer bị sao chép vẫn có thể được dùng nhiều lần cho tới khi hết hạn hoặc bị thu hồi.
+A `jti`-based denylist does not prevent replay before the token is revoked. A copied bearer token can be reused freely until it expires or is explicitly revoked.
 
-Nếu giao thức yêu cầu token chỉ dùng một lần, hệ thống cần lưu trạng thái đã sử dụng và thực hiện thao tác kiểm tra/đánh dấu nguyên tử để tránh hai request đồng thời cùng vượt qua. Với DPoP hoặc proof-of-possession, cần xác minh proof, nonce/replay window và các ràng buộc theo RFC tương ứng; chỉ có `jti` của access token là chưa đủ.
+If a protocol requires one-time tokens, the system must persist consumed state and execute an atomic check-and-mark transition so two concurrent requests cannot both pass. With DPoP or proof-of-possession, validate the proof, nonce/replay window, and bindings per the applicable RFC; access token `jti` alone is not sufficient.
 
-## 13. Bảo vệ revocation store
+## 13. Protecting the Revocation Store
 
-Revocation store là thành phần của hệ thống xác minh. Nếu kẻ tấn công có thể sửa hoặc xóa bản ghi, họ có thể làm token đã thu hồi được chấp nhận trở lại. Nếu có thể ghi tùy ý, họ có thể làm token hợp lệ bị từ chối hàng loạt.
+The revocation store is part of the verification trust boundary. If an attacker can edit or delete records, they can make revoked tokens acceptable again. If they can insert arbitrary records, they can cause mass denial of service against legitimate tokens.
 
-Các biện pháp cần có:
+Required controls:
 
-- Chỉ thành phần được ủy quyền mới được ghi/xóa trạng thái thu hồi.
-- Phân quyền đọc/ghi riêng; validator thường chỉ cần quyền đọc.
-- Bảo vệ kết nối tới store và thông tin xác thực.
-- Bảo vệ dữ liệu lưu trữ và bản sao lưu theo chính sách dữ liệu.
-- Audit thao tác thu hồi, phục hồi và xóa bản ghi.
-- Rate limit endpoint thu hồi để tránh bị dùng làm công cụ từ chối dịch vụ.
-- Không ghi raw JWT, access token hoặc refresh token vào log.
-- Kiểm tra định dạng và giới hạn độ dài `iss`, `jti` trước khi tạo key.
-- Chống sửa/xóa trái phép và phát hiện thay đổi bất thường về số lượng entry.
+- Only authorized components may write or delete revocation state.
+- Separate read and write permissions; verifiers generally need read-only access.
+- Secure connections and credentials to the store.
+- Protect stored data and backups per data protection policy.
+- Audit all revocation, restoration, and deletion operations.
+- Rate-limit revocation endpoints to prevent abuse as a denial-of-service vector.
+- Never log raw JWTs, access tokens, or refresh tokens.
+- Validate format and bound lengths of `iss` and `jti` before constructing keys.
+- Protect against unauthorized tampering/deletion and monitor for anomalous entry count spikes.
 
-Request thu hồi phải được xác thực và kiểm tra quyền sở hữu/ủy quyền. Không cho phép người dùng thu hồi token của chủ thể khác chỉ bằng cách gửi `jti` mà họ tự chọn.
+Revocation requests must be authenticated and checked for ownership/authorization. Never let a user revoke another subject's token simply by submitting an arbitrary `jti`.
 
-## 14. Dung lượng và hiệu năng
+## 14. Capacity and Performance
 
-TTL giúp giới hạn dung lượng vì mỗi token bị thu hồi chỉ cần tồn tại tới khi token không còn được chấp nhận.
+TTLs bound storage growth because each revoked token entry only needs to persist until the token can no longer be accepted.
 
-Ước lượng đơn giản:
+Simple estimate:
 
 ```text
 activeRevocationEntries
     ≈ revocationsPerSecond × averageRetentionSeconds
 ```
 
-Ví dụ, nếu hệ thống ghi nhận trung bình 20 lần thu hồi mỗi giây và thời gian lưu trung bình là 3.600 giây:
+For example, if the system averages 20 revocations per second and an average retention of 3,600 seconds:
 
 ```text
 20 × 3600 = 72,000 active entries
 ```
 
-Đây là ước lượng gần đúng; dung lượng thực tế còn phụ thuộc kích thước key/value, index, replication, metadata audit và phân bố thời hạn token.
+This is a rough approximation; actual capacity also depends on key/value sizes, indexes, replication, audit metadata, and token lifetime distributions.
 
-Để vận hành ổn định:
+For stable operations:
 
-- Dùng TTL tự động để dọn entry hết hạn.
-- Giới hạn kích thước `jti` và issuer.
-- Dùng index/primary key phù hợp với issuer và jti.
-- Tránh quét toàn bộ danh sách để kiểm tra từng request.
-- Theo dõi số entry đang hoạt động, tốc độ ghi, tốc độ lookup và độ trễ.
-- Dùng batch/cleanup nền nếu datastore không có TTL phù hợp.
-- Không xóa entry trước `retainUntil` chỉ để giảm dung lượng.
+- Use automatic TTL expiration to clean up expired entries.
+- Cap the size of `jti` and `issuer`.
+- Index/key properly by `issuer` and `jti`.
+- Avoid full-list scans on every request.
+- Monitor active entry counts, write rates, lookup rates, and latency.
+- Run background cleanup batches if the datastore lacks native TTL support.
+- Never evict entries before `retainUntil` solely to save space.
 
-Nếu tốc độ thu hồi lớn, tính dung lượng theo peak rate và thời hạn token tối đa, không chỉ dựa trên trung bình.
+For high-revocation workloads, size capacity using peak revocation rates and maximum token lifetimes rather than averages alone.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-### 15.1. Lưu bản ghi thu hồi vô thời hạn
+### 15.1. Retaining Revocation Entries Indefinitely
 
-Điều này làm denylist tăng mãi dù token đã hết hạn từ lâu.
+This causes the denylist to grow forever even after tokens expired long ago.
 
-**Cách xử lý:** tính `retainUntil` từ `exp` và clock-skew; dùng TTL phù hợp và kiểm tra thời hạn logic.
+**Fix:** calculate `retainUntil` from `exp` plus clock skew; use proper TTLs and check logical expiration.
 
-### 15.2. TTL ngắn hơn thời gian token còn có thể được chấp nhận
+### 15.2. TTL Shorter Than the Token's Acceptance Window
 
-Nếu hệ thống cho phép clock-skew nhưng TTL không cộng leeway, token có thể được chấp nhận sau khi entry bị xóa.
+If verifiers allow clock skew but TTL omits leeway, tokens can become accepted again after the entry is purged.
 
-**Cách xử lý:** dùng `exp + maximumAcceptedClockSkew` làm mốc giữ trạng thái.
+**Fix:** use `exp + maximumAcceptedClockSkew` as the retention boundary.
 
-### 15.3. Chỉ dùng jti, bỏ qua issuer
+### 15.3. Keying Only by `jti` Without `issuer`
 
-Hai issuer có thể dùng cùng giá trị `jti`; key collision làm thu hồi nhầm token.
+Two issuers may emit identical `jti` values; key collisions cause cross-issuer false revocations.
 
-**Cách xử lý:** namespace theo issuer/trust domain và xác minh issuer trước khi tra cứu.
+**Fix:** namespace by issuer/trust domain and verify issuer before lookup.
 
-### 15.4. Chấp nhận token không có jti
+### 15.4. Accepting Tokens Without `jti`
 
-Hệ thống không thể tra cứu chính xác một token không có định danh.
+The system cannot precisely look up a token that lacks an identifier.
 
-**Cách xử lý:** bắt buộc `jti` trong profile cần per-token revocation hoặc dùng cơ chế session-level được định nghĩa riêng.
+**Fix:** mandate `jti` in profiles needing per-token revocation, or use a separately defined session-level mechanism.
 
-### 15.5. Dùng cache âm quá lâu
+### 15.5. Overly Long Negative Caching
 
-Cache “chưa thu hồi” cũ có thể tiếp tục chấp nhận token sau khi entry mới được ghi.
+Stale "not revoked" caches allow tokens to continue passing after revocation has been recorded.
 
-**Cách xử lý:** không cache âm nếu cần thu hồi tức thì; nếu cache, đặt TTL rất ngắn và có invalidation/consistency guarantee.
+**Fix:** disable negative caching when immediate revocation is needed; otherwise keep TTL very short with invalidation/consistency guarantees.
 
-### 15.6. Fail-open mà không có giới hạn
+### 15.6. Unbounded Fail-Open Behavior
 
-Khi store lỗi, hệ thống bỏ qua mọi trạng thái thu hồi và tiếp tục chấp nhận token trong thời gian không xác định.
+When the store fails, the system bypasses all revocation checks and keeps accepting tokens indefinitely.
 
-**Cách xử lý:** định nghĩa fail policy theo mức rủi ro, giới hạn thời gian suy giảm, ghi log và cảnh báo.
+**Fix:** define risk-based failure policies, cap degraded mode duration, log, and alert.
 
-### 15.7. Tin jti trước khi xác minh JWT
+### 15.7. Trusting `jti` Before Verifying the JWT
 
-Kẻ tấn công có thể gửi token giả với `iss` hoặc `jti` tùy ý để tạo tải lookup hoặc tác động tới namespace.
+An attacker can submit forged tokens with arbitrary `iss` or `jti` values to trigger lookup load or abuse wrong namespaces.
 
-**Cách xử lý:** xác minh mật mã và issuer theo trust configuration trước khi dùng claims cho quyết định bảo mật.
+**Fix:** perform cryptographic and trusted-issuer verification before using claims in security decisions.
 
-### 15.8. Nghĩ rằng thu hồi một jti sẽ logout mọi thiết bị
+### 15.8. Assuming Revoking One `jti` Logs Out All Devices
 
-Mỗi token có thể có `jti` riêng; thu hồi một token không tự động vô hiệu hóa token khác.
+Each token can have a distinct `jti`; revoking one token does not invalidate others.
 
-**Cách xử lý:** dùng session identifier, token family hoặc version trạng thái nếu nghiệp vụ cần thu hồi theo phiên/tài khoản.
+**Fix:** use session identifiers, token families, or version state when session/account-wide revocation is required.
 
-## 16. Kịch bản kiểm thử
+## 16. Test Scenarios
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| JWT có `jti` chưa bị thu hồi và chữ ký hợp lệ | Tiếp tục kiểm tra claims/authorization |
-| JWT có issuer và jti trong denylist | Từ chối |
-| Hai issuer dùng cùng `jti` | Thu hồi một issuer không ảnh hưởng issuer còn lại |
-| Token bị thu hồi sát thời điểm `exp` | Entry được giữ tới `exp + leeway` |
-| Token đã hết thời gian chấp nhận trước khi revoke | Không cần tạo entry mới |
-| Token thiếu `jti` trong profile bắt buộc | Từ chối |
-| Token thiếu `exp` trong profile yêu cầu expiration | Từ chối |
-| `exp` sai kiểu hoặc không hợp lệ | Từ chối, không tính TTL bằng giá trị mặc định |
-| Revoke cùng token nhiều lần | Kết quả idempotent, không tạo entry trùng |
-| Store timeout | Áp dụng fail-open/closed/grace policy đã cấu hình |
-| Cache âm còn hiệu lực sau khi revoke | Phát hiện độ trễ và xác nhận invalidation/TTL đáp ứng SLA |
-| Hai replica đọc trạng thái sau khi revoke | Kết quả nhất quán theo cam kết độ trễ thu hồi |
-| Người không có quyền gọi revoke | Từ chối và không ghi entry |
-| Token đã thu hồi nhưng chữ ký không hợp lệ | Từ chối ở bước xác minh mật mã; không tin claims chưa xác minh |
-| Một session có nhiều token | Thu hồi một `jti` chỉ chặn token đó; session revoke chặn các token thuộc session theo profile |
+| JWT with unrevoked `jti` and valid signature | Proceeds to claims/authorization checks |
+| JWT whose issuer and `jti` are in denylist | Rejected |
+| Two issuers using identical `jti` | Revoking under one issuer does not affect the other |
+| Token revoked near `exp` | Entry retained until `exp + leeway` |
+| Token already past acceptance window before revoke | No new entry required |
+| Token missing `jti` in required profile | Rejected |
+| Token missing `exp` in profile requiring expiration | Rejected |
+| Wrong type or invalid `exp` | Rejected; no default TTL fallback |
+| Revoking same token multiple times | Idempotent outcome; no duplicate entries |
+| Store timeout | Configured fail-open/closed/grace policy enforced |
+| Active negative cache after revocation | Delay measured and confirmed within SLA via invalidation/TTL |
+| Two replicas reading state post-revoke | Consistent results within committed revocation latency |
+| Unauthorized caller invokes revoke | Rejected without writing an entry |
+| Revoked token with invalid signature | Rejected at cryptographic verification; unverified claims never trusted |
+| Multiple tokens in one session | Revoking one `jti` blocks only that token; session revoke blocks session tokens per profile |
 
-## 17. Checklist thiết kế
+## 17. Design Checklist
 
-- [ ] Profile yêu cầu `jti` cho token cần thu hồi riêng lẻ.
-- [ ] Mỗi lần phát hành token có `jti` riêng và không tái sử dụng.
-- [ ] Khóa revocation store bao gồm issuer/trust domain và `jti`.
-- [ ] JWT được xác minh mật mã và issuer trước khi tin `jti`/`exp`.
-- [ ] Không lưu raw JWT hoặc refresh token trong denylist.
-- [ ] Có unique constraint và thao tác revoke idempotent.
-- [ ] Bản ghi có `revokedAt` và `retainUntil` rõ ràng.
-- [ ] TTL được tính từ `exp + clockSkew`, không xóa sớm.
-- [ ] Profile định nghĩa xử lý token thiếu `jti` hoặc `exp`.
-- [ ] Kiểm tra trạng thái ở mọi request cần bảo đảm hiệu lực thu hồi.
-- [ ] Cache âm có TTL rất ngắn hoặc bị vô hiệu hóa khi có revoke event.
-- [ ] Có consistency policy cho nhiều instance/region và SLA độ trễ thu hồi.
-- [ ] Có fail-open/fail-closed policy rõ ràng khi store không khả dụng.
-- [ ] Bảo vệ quyền ghi/xóa, kết nối, audit và backup của revocation store.
-- [ ] Có cơ chế session/family revoke nếu cần thu hồi nhiều token cùng lúc.
-- [ ] Không nhầm revocation với replay prevention.
-- [ ] Theo dõi số entry, TTL, lookup latency, lỗi store và độ trễ propagation.
+- [ ] Profile mandates `jti` for individually revocable tokens.
+- [ ] Every token issuance gets a distinct `jti` that is never reused.
+- [ ] Revocation store key includes issuer/trust domain and `jti`.
+- [ ] JWTs undergo cryptographic and issuer verification before trusting `jti`/`exp`.
+- [ ] Raw JWTs or refresh tokens are never stored in the denylist.
+- [ ] Unique constraints and idempotent revocation writes are enforced.
+- [ ] Records clearly store `revokedAt` and `retainUntil`.
+- [ ] TTL is calculated from `exp + clockSkew` with no premature eviction.
+- [ ] Profile defines handling for missing `jti` or `exp`.
+- [ ] Status is checked on every request requiring revocation guarantees.
+- [ ] Negative caches use very short TTLs or are invalidated by revocation events.
+- [ ] Multi-instance/multi-region consistency policies and revocation latency SLAs are defined.
+- [ ] Clear fail-open/fail-closed policies govern store unavailability.
+- [ ] Revocation store write/delete permissions, connections, audits, and backups are protected.
+- [ ] Session/family revocation exists if multiple tokens must be revoked together.
+- [ ] Revocation is not confused with replay prevention.
+- [ ] Entry count, TTLs, lookup latency, store errors, and propagation delay are monitored.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Câu 1.** Claim `jti` dùng để làm gì?
+**Question 1.** What is the `jti` claim used for?
 
-**Đáp án:** Định danh duy nhất một JWT để có thể tham chiếu, thu hồi hoặc áp dụng chính sách chống replay theo profile.
+**Answer:** Uniquely identifying a JWT so it can be referenced, revoked, or subjected to replay-prevention policies per profile.
 
-**Câu 2.** Vì sao revocation key nên gồm cả `iss` và `jti`?
+**Question 2.** Why should the revocation key include both `iss` and `jti`?
 
-**Đáp án:** Vì hai issuer khác nhau có thể dùng cùng chuỗi `jti`; namespace theo issuer tránh thu hồi nhầm token.
+**Answer:** Because two different issuers can generate identical `jti` strings; namespacing by issuer prevents accidental cross-issuer revocations.
 
-**Câu 3.** Bản ghi thu hồi nên được giữ tới thời điểm nào?
+**Question 3.** Until when should a revocation record be retained?
 
-**Đáp án:** Ít nhất tới khi token không còn được chấp nhận: thông thường là `exp` cộng clock-skew tối đa của profile.
+**Answer:** At least until the token can no longer be accepted: typically `exp` plus the profile's maximum clock skew.
 
-**Câu 4.** Có nên lưu toàn bộ JWT trong revocation store không?
+**Question 4.** Should the full JWT be stored in the revocation store?
 
-**Đáp án:** Không. Nên lưu issuer và `jti` hoặc digest tương ứng; raw JWT là bearer credential và có thể chứa dữ liệu nhạy cảm.
+**Answer:** No. Store `issuer` and `jti` (or a digest); raw JWTs are bearer credentials and may contain sensitive data.
 
-**Câu 5.** Token thiếu `jti` có thể được thu hồi riêng lẻ bằng denylist theo `jti` không?
+**Question 5.** Can a token lacking `jti` be individually revoked via a `jti` denylist?
 
-**Đáp án:** Không. Profile cần per-token revocation phải yêu cầu `jti`, hoặc dùng một cơ chế session-level khác.
+**Answer:** No. Profiles requiring per-token revocation must mandate `jti`, or else use a different session-level mechanism.
 
-**Câu 6.** Vì sao cache kết quả “chưa thu hồi” có thể nguy hiểm?
+**Question 6.** Why can caching "not revoked" results be dangerous?
 
-**Đáp án:** Vì cache cũ có thể tiếp tục cho phép token sau khi trạng thái thu hồi đã được ghi.
+**Answer:** Because stale caches can continue permitting tokens after revocation state has been written.
 
-**Câu 7.** Revocation list có ngăn replay token trước khi token bị thu hồi không?
+**Question 7.** Does a revocation list prevent token replay before the token is revoked?
 
-**Đáp án:** Không. Nó chỉ chặn token sau khi trạng thái thu hồi được ghi và nhìn thấy; replay prevention cần cơ chế riêng.
+**Answer:** No. It only blocks tokens after revocation state is recorded and observed; replay prevention requires separate mechanisms.
 
-**Câu 8.** Khi revocation store lỗi, fail-open có ý nghĩa gì?
+**Question 8.** When the revocation store fails, what does fail-open mean?
 
-**Đáp án:** Hệ thống bỏ qua kiểm tra thu hồi và có thể tiếp tục chấp nhận token; điều này tăng availability nhưng có nguy cơ chấp nhận token đã bị thu hồi.
+**Answer:** The system skips the revocation check and may continue accepting tokens; this preserves availability at the risk of accepting revoked tokens.
 
-## 19. Tài liệu chuẩn tham khảo
+## 19. Standard References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): định nghĩa `jti`, `exp`, `iss` và các claim JWT.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác minh JWT an toàn, kiểm soát issuer, thuật toán và ngữ cảnh token.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): giao thức thu hồi access token và refresh token tại authorization server.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): truy vấn trạng thái token qua introspection endpoint.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ngữ nghĩa HTTP có liên quan tới endpoint và phản hồi dịch vụ.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): defines `jti`, `exp`, `iss`, and JWT claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): secure JWT validation, issuer, algorithm, and token context controls.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): protocol for revoking access tokens and refresh tokens at the authorization server.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): querying token status via the introspection endpoint.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP semantics relevant to endpoints and service responses.
 
-**Ghi nhớ:** Danh sách thu hồi theo `jti` cho phép vô hiệu hóa một JWT trước `exp`, nhưng cần namespace theo issuer và chỉ dùng claims sau khi xác minh. Giữ bản ghi tới `exp` cộng clock-skew tối đa; không lưu raw token; kiểm soát cache âm và tính nhất quán giữa các instance. Nếu cần thu hồi cả phiên, dùng session/family identifier; nếu cần chống replay, bổ sung cơ chế riêng.
+**Key takeaway:** A `jti`-based revocation list allows invalidating a JWT before `exp`, provided keys are namespaced by issuer and claims are only used after verification. Retain records until `exp` plus maximum clock skew; never store raw tokens; control negative caching and cross-instance consistency. When session-wide revocation is required, use session/family identifiers; when replay prevention is required, add dedicated controls.

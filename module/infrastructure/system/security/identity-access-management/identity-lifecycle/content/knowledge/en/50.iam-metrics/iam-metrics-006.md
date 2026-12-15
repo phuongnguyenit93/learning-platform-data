@@ -1,48 +1,48 @@
-# Số quyền thừa trong IAM: xác định, đo lường và giảm quyền truy cập tồn dư
+# Excessive Permission Count in IAM: Identifying, Measuring, and Reducing Residual Access
 
-**Số quyền thừa** (*excessive permission count*) là số quyền truy cập **đang có hiệu lực nhưng không còn cơ sở nghiệp vụ hoặc chính sách hợp lệ để chủ thể tiếp tục nắm giữ**, trong một phạm vi và thời điểm đo xác định. Chỉ số này giúp phát hiện tình trạng *overprivilege* (được cấp nhiều quyền hơn mức cần thiết), **privilege creep** (tích lũy quyền qua thời gian) và **residual access** (quyền đáng lẽ đã thu hồi nhưng vẫn còn).
+**Excessive permission count** is the number of access permissions **currently effective yet lacking a valid business or policy basis for the subject to continue holding them**, within a defined scope and measurement point in time. This metric helps detect *overprivilege* (being granted more permissions than needed), **privilege creep** (accumulation of permissions over time), and **residual access** (permissions that should have been revoked yet remain).
 
-Trong chủ đề **IAM metrics** của mô-đun `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`, phép đo phải gắn với vòng đời danh tính **Joiner–Mover–Leaver (JML)**: quyền được cấp khi gia nhập, thay đổi khi chuyển vai trò và phải thu hồi khi không còn hợp lệ. Nguồn dữ liệu liên quan đến hệ thống nhân sự, **Identity Provider (IdP)**, **Single Sign-On (SSO)**, **SCIM**, chính sách **RBAC/ABAC**, tài khoản dịch vụ, kiểm toán và đối soát ứng dụng đích.
+Within the **IAM metrics** topic of the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` module, measurement must tie to the **Joiner–Mover–Leaver (JML)** identity lifecycle: permissions granted on onboarding, changed on role transfer, and revoked when no longer valid. Data sources involve HR systems, the **Identity Provider (IdP)**, **Single Sign-On (SSO)**, **SCIM**, **RBAC/ABAC** policies, service accounts, audits, and target application reconciliation.
 
-Đếm quyền thừa không chỉ là tìm các account lâu ngày không đăng nhập. Một người có thể dùng account thường xuyên nhưng vẫn nắm quyền quản trị vượt nhu cầu; ngược lại, quyền chưa được sử dụng gần đây vẫn có thể cần thiết cho ca trực khẩn cấp hợp lệ. Vì vậy, cần **xác minh quyền hiệu lực, đối chiếu nhu cầu đã được phê duyệt và lưu bằng chứng đánh giá**.
+Counting excessive permissions is not merely finding accounts that have not logged in for a long time. A person may use an account regularly while still holding administrative permissions beyond need; conversely, a permission not used recently may still be necessary for a valid emergency on-call rotation. Therefore, it is necessary to **verify effective permissions, reconcile against approved needs, and retain assessment evidence**.
 
-## 1. Phân biệt quyền được cấp, quyền hiệu lực và quyền thừa
+## 1. Distinguishing assigned grants, effective permissions, and excessive permissions
 
-Trong IAM, một **identity** là chủ thể cần quản lý; **account** là bản ghi tại một ứng dụng; **role/group/policy** là cơ chế biểu diễn hoặc cấp quyền; **entitlement/permission** là khả năng thực hiện một hành động trên tài nguyên theo điều kiện nhất định.
+In IAM, an **identity** is a managed subject; an **account** is a record in an application; a **role/group/policy** is a mechanism to represent or grant access; and an **entitlement/permission** is the capability to perform an action on a resource under specific conditions.
 
-Ví dụ, identity `H-120` có account ở hệ thống báo cáo, thuộc nhóm `analyst` và được phép đọc dashboard. Nếu nhóm `analyst` vô tình được gán thêm quyền `delete_report`, quyền đó có thể trở thành quyền thừa của `H-120`.
+For example, identity `H-120` has an account in the reporting system, belongs to the `analyst` group, and is permitted to read dashboards. If the `analyst` group is accidentally assigned `delete_report`, that permission can become an excessive permission for `H-120`.
 
-Cần phân biệt:
+Key distinctions:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Assigned grant** | Một đường cấp quyền trực tiếp hoặc gián tiếp | Người dùng thuộc nhóm `analyst` |
-| **Effective permission** | Khả năng truy cập thực tế sau khi xét role, kế thừa, policy và điều kiện | Có thể gọi API `DELETE /reports/{id}` trong một phạm vi |
-| **Required/authorized permission** | Quyền cần thiết và được phép theo vai trò, nhiệm vụ, phê duyệt, ngoại lệ | `read_report` trên dự án A |
-| **Excessive permission** | Quyền hiệu lực đã xác nhận vượt quá tập được phép/cần thiết | `delete_report` không thuộc trách nhiệm của người dùng |
-| **Unused permission** | Quyền không quan sát thấy hoạt động sử dụng trong khoảng thời gian đo | Không có log gọi `delete_report` suốt 90 ngày |
+| **Assigned grant** | A direct or indirect permission grant path | User belongs to the `analyst` group |
+| **Effective permission** | Actual access capability after evaluating roles, inheritance, policies, and conditions | Can call `DELETE /reports/{id}` within a scope |
+| **Required/authorized permission** | Permission needed and allowed per role, duties, approvals, and exceptions | `read_report` on project A |
+| **Excessive permission** | Effective permission confirmed to exceed the allowed/needed set | `delete_report` outside the user's responsibilities |
+| **Unused permission** | Permission with no observed usage activity during the measurement window | No logged `delete_report` calls over 90 days |
 
-**Quyền chưa dùng là dấu hiệu cần rà soát, không tự động là quyền thừa.** Thời gian quan sát có thể không bao phủ kỳ chốt sổ, ca trực, quy trình dự phòng hoặc API không ghi log đầy đủ.
+**Unused permissions are a signal for review, not automatically excessive permissions.** The observation window may not cover period-end closings, on-call shifts, backup procedures, or APIs without complete logging.
 
-Tương tự, **nhiều role không đồng nghĩa nhiều quyền thừa**. Một role có thể chứa quyền trùng với role khác; một quyền có thể được cấp qua nhiều đường. Phép đo cần thống nhất đang đếm **khả năng truy cập thực tế** hay **đường cấp phát cần gỡ**, vì hai số phục vụ hai mục đích khác nhau.
+Similarly, **many roles do not automatically mean many excessive permissions**. One role may contain permissions overlapping with another role; one permission may be granted via multiple paths. Measurement must agree on whether it counts **actual access capabilities** or **grant paths needing removal**, because the two numbers serve different purposes.
 
-## 2. Xác định phạm vi và đơn vị đếm
+## 2. Defining scope and counting unit
 
-Một dashboard quyền thừa chỉ có ý nghĩa nếu trả lời được:
+An excessive-permission dashboard is meaningful only if it answers:
 
-1. **Đếm chủ thể nào?** Nhân viên, nhà thầu, đối tác, admin, service account, workload identity, bot hay toàn bộ?
-2. **Đếm tài nguyên nào?** Ứng dụng SaaS, cloud, cơ sở dữ liệu, thư mục, API, secret, repository, tài nguyên production?
-3. **Đếm loại quyền nào?** Quyền đọc/ghi/xóa, quyền quản trị, vai trò, membership nhóm, policy cloud, hành động đặc quyền, quyền truy cập tạm?
-4. **Đếm theo đơn vị nào?** Một quyền hiệu lực trên một tài nguyên cho một identity hay một bản ghi grant trực tiếp/gián tiếp?
-5. **Chốt tại thời điểm nào?** Ngày giờ, múi giờ, phiên bản role/policy và tình trạng ngoại lệ hợp lệ lúc đó.
+1. **Which subjects are counted?** Employees, contractors, partners, admins, service accounts, workload identities, bots, or all?
+2. **Which resources are counted?** SaaS apps, cloud, databases, directories, APIs, secrets, repositories, or production resources?
+3. **Which permission types are counted?** Read/write/delete permissions, admin privileges, roles, group memberships, cloud policies, privileged actions, or temporary access?
+4. **By which unit?** One effective permission on a resource for an identity, or one direct/indirect grant record?
+5. **At what cutoff time?** Date, time, time zone, role/policy version, and active exception status at that moment.
 
-Đối với **số quyền thừa chính**, nên bắt đầu bằng đơn vị **một bộ (identity, tài nguyên/phạm vi, hành động hoặc entitlement hiệu lực)**. Mỗi bộ được đếm tối đa **một lần tại một snapshot**, bất kể có bao nhiêu group hoặc role cùng tạo ra quyền ấy.
+For the **primary excessive permission count**, start with the unit of **one tuple of (identity, resource/scope, action or effective entitlement)**. Each tuple is counted at most **once per snapshot**, regardless of how many groups or roles jointly produce that permission.
 
-Ví dụ, một nhân viên có quyền `export_customer` qua hai group khác nhau. Nếu quyền hiệu lực này không hợp lệ, **số quyền thừa theo khả năng truy cập tăng 1**. Để thu hồi triệt để có thể cần xử lý **2 đường cấp phát**; đó là chỉ số *redundant/excessive grant paths* riêng.
+For example, an employee has `export_customer` permission through two different groups. If this effective permission is invalid, **excessive permission count by access capability increases by 1**. Complete revocation may require addressing **2 grant paths**; that belongs to a separate *redundant/excessive grant paths* metric.
 
-Với quyền có điều kiện, bộ đếm cần phản ánh đủ ngữ cảnh: `read:data` ở dự án A không tương đương `read:data` trên toàn tổ chức; `delete` ở môi trường thử nghiệm khác `delete` trong production. Không cộng một chuỗi tên quyền trống ngữ cảnh rồi kết luận.
+For conditional permissions, the counter must capture sufficient context: `read:data` in project A is not equivalent to `read:data` organization-wide; `delete` in a test environment differs from `delete` in production. Do not sum contextless permission name strings and draw conclusions.
 
-Có thể dùng khóa logic minh họa:
+An illustrative logical key can be used:
 
 ```text
 effective_permission_key =
@@ -54,27 +54,27 @@ effective_permission_key =
   + relevant_policy_context
 ```
 
-Đây là **mô hình khóa tham khảo**, không phải schema bắt buộc. `relevant_policy_context` chỉ cần các điều kiện ảnh hưởng kết luận, ví dụ tenant, nhãn dữ liệu, thời gian hiệu lực hoặc đặc tính thiết bị. Với ABAC động, có thể phải báo cáo theo **kịch bản quyền được đánh giá** thay vì khẳng định một identity luôn có quyền trong mọi ngữ cảnh.
+This is a **reference key model**, not a mandatory schema. `relevant_policy_context` only needs conditions affecting the outcome, such as tenant, data label, validity window, or device attributes. With dynamic ABAC, reporting may have to be framed by **evaluated access scenarios** rather than claiming an identity always holds a permission in every context.
 
-### Ba trạng thái phải phân biệt khi đánh giá
+### Three states to distinguish during assessment
 
-| Phân loại | Điều kiện | Cách đưa vào KPI |
+| Classification | Condition | How included in KPI |
 |---|---|---|
-| **Confirmed excessive** | Quyền đang có hiệu lực, đã đối chiếu đủ chính sách/nhu cầu và xác nhận không hợp lệ | Tính vào số quyền thừa |
-| **Candidate / pending review** | Có dấu hiệu bất thường nhưng chưa đủ bằng chứng hoặc chưa có reviewer có thẩm quyền | Báo cáo riêng, không tự khẳng định đã xác nhận thừa |
-| **Authorized / valid exception** | Quyền có cơ sở hợp lệ, hoặc ngoại lệ được phê duyệt đúng hạn và đúng phạm vi | Không tính là quyền thừa trong thời gian hợp lệ |
+| **Confirmed excessive** | Permission is effective, fully reconciled against policy/need, and confirmed invalid | Included in excessive permission count |
+| **Candidate / pending review** | Anomaly signs present, yet insufficient evidence or lacks an authorized reviewer | Reported separately; do not claim as confirmed excessive |
+| **Authorized / valid exception** | Permission has valid basis, or timely, properly scoped approved exception | Not counted as excessive while valid |
 
-Ngoại lệ không được là nhãn vô thời hạn. Nó phải có **người duyệt, lý do, phạm vi quyền, thời gian hết hạn và kiểm soát bù trừ** khi chính sách yêu cầu. Quyền theo ngoại lệ **hết hạn** cần được đánh giá lại; nếu vẫn hiệu lực mà không có phê duyệt hợp lệ, nó có thể chuyển thành quyền thừa đã xác nhận.
+An exception must not be an indefinite label. It must have an **approver, rationale, permission scope, expiration time, and compensating controls** when policy requires. Permissions under **expired** exceptions must be reassessed; if still effective without valid approval, they may transition to confirmed excessive.
 
-## 3. Công thức tính số quyền thừa
+## 3. Excessive permission count formula
 
-Tại thời điểm \(t\), gọi:
+At time \(t\), let:
 
-- \(E(t)\): tập các **bộ quyền hiệu lực duy nhất** trong phạm vi đo.
-- \(A(t)\): tập các quyền có **cơ sở nghiệp vụ/chính sách hợp lệ** tại cùng thời điểm và ngữ cảnh, bao gồm ngoại lệ còn hiệu lực đúng điều kiện.
-- \(X(t)\): tập các quyền **đã xác minh** thuộc \(E(t)\) nhưng không thuộc \(A(t)\).
+- \(E(t)\): set of **unique effective permission tuples** in measurement scope.
+- \(A(t)\): set of permissions with **valid business/policy basis** at the same time and context, including valid exceptions meeting conditions.
+- \(X(t)\): set of permissions **verified** to belong to \(E(t)\) but not to \(A(t)\).
 
-Trong điều kiện đã đánh giá đầy đủ và biểu diễn quyền cùng cấp độ chi tiết:
+Under complete assessment and uniform permission granularity:
 
 \[
 X(t)=E(t)\setminus A(t)
@@ -84,7 +84,7 @@ X(t)=E(t)\setminus A(t)
 \boxed{N_{\text{excess}}(t)=|X(t)|}
 \]
 
-Đây là **số quyền thừa tuyệt đối**, không phải phần trăm. Để so sánh qua các kỳ có quy mô khác nhau, có thể dùng thêm:
+This is an **absolute excessive permission count**, not a percentage. To compare across periods of differing scale, you can additionally use:
 
 \[
 R_{\text{excess}}(t)=
@@ -92,9 +92,9 @@ R_{\text{excess}}(t)=
 \times100\%
 \]
 
-Trong thực tế, không phải mọi quyền đều đã được đánh giá. Vì vậy, phép trừ tập hợp \(E\setminus A\) chỉ cho kết luận **đã xác nhận** khi tập \(A\) đủ đầy và đáng tin. Nếu có quyền chưa xác định được cơ sở hợp lệ, **không mặc định chúng là thừa chỉ vì thiếu dữ liệu**; gắn trạng thái `pending_review`.
+In practice, not every permission has been assessed yet. Thus, the set difference \(E\setminus A\) yields **confirmed** findings only when set \(A\) is complete and reliable. If permissions lack verified valid basis, **do not default them to excessive simply due to missing data**; assign `pending_review`.
 
-Nên báo cáo thêm:
+Also report:
 
 \[
 R_{\text{assessment coverage}}=
@@ -103,129 +103,129 @@ R_{\text{assessment coverage}}=
 \times100\%
 \]
 
-Với tỷ lệ quyền thừa **trong tập đã đánh giá**, mẫu số chỉ chứa các quyền đã được phân loại hợp lệ; trên dashboard phải ghi rõ để tránh gây hiểu nhầm rằng con số đại diện toàn hệ thống. Khi mẫu số bằng 0, hiển thị **N/A** thay vì 0% hoặc 100%.
+For the excessive rate **within the assessed set**, the denominator contains only validly classified permissions; the dashboard must state this clearly to avoid misleading readers into thinking the figure represents the entire system. When the denominator is 0, display **N/A** instead of 0% or 100%.
 
-### Ví dụ tính toán: 4 identity, 9 quyền hiệu lực
+### Calculation example: 4 identities, 9 effective permissions
 
-Một doanh nghiệp kiểm kê tại cùng thời điểm và đã được reviewer có thẩm quyền xác nhận toàn bộ các quyền sau:
+An enterprise inventories at the same point in time and has authorized reviewers confirm all permissions below:
 
-| Identity | Quyền hiệu lực tại tài nguyên tương ứng | Quyền có cơ sở hợp lệ | Số quyền thừa |
+| Identity | Effective permissions on respective resources | Permissions with valid basis | Excessive count |
 |---|---|---|---:|
-| **An** — nhân viên hỗ trợ | `read_ticket`, `edit_ticket`, `export_customer` | `read_ticket`, `edit_ticket` | **1** |
-| **Bình** — nhân viên báo cáo | `read_report`, `admin_user` | `read_report` | **1** |
-| **svc-monitor** — tài khoản dịch vụ | `read_metrics`, `write_logs`, `delete_backup` | `read_metrics`, `write_logs` | **1** |
-| **Chi** — nhân viên hỗ trợ | `read_ticket` | `read_ticket` | **0** |
-| **Tổng** | **9 bộ quyền hiệu lực** | **6 bộ quyền hợp lệ** | **3** |
+| **An** — support staff | `read_ticket`, `edit_ticket`, `export_customer` | `read_ticket`, `edit_ticket` | **1** |
+| **Bình** — reporting staff | `read_report`, `admin_user` | `read_report` | **1** |
+| **svc-monitor** — service account | `read_metrics`, `write_logs`, `delete_backup` | `read_metrics`, `write_logs` | **1** |
+| **Chi** — support staff | `read_ticket` | `read_ticket` | **0** |
+| **Total** | **9 effective permission tuples** | **6 valid permission tuples** | **3** |
 
-Giả định mỗi quyền trong bảng là một bộ quyền hiệu lực đã chuẩn hóa gồm hành động và phạm vi tương ứng; không có quyền trùng do nhiều grant path, không có ngoại lệ còn hiệu lực, và tất cả đều đã được đánh giá.
+Assume each permission in the table is a normalized effective permission tuple containing the corresponding action and scope; there are no duplicates across grant paths, no active exceptions, and all have been assessed.
 
-Kết quả:
+Results:
 
-- **Số quyền thừa = 3**: `export_customer` của An, `admin_user` của Bình và `delete_backup` của `svc-monitor`.
-- **Tỷ lệ quyền thừa trong tập đã đánh giá = 3/9 × 100% ≈ 33,33%**.
-- **Số identity có ít nhất một quyền thừa = 3/4**.
-- **Tỷ lệ identity bị ảnh hưởng = 3/4 × 100% = 75%**.
+- **Excessive permission count = 3**: An's `export_customer`, Bình's `admin_user`, and `svc-monitor`'s `delete_backup`.
+- **Excessive rate among assessed permissions = 3/9 × 100% ≈ 33.33%**.
+- **Identities with at least one excessive permission = 3/4**.
+- **Affected identity rate = 3/4 × 100% = 75%**.
 
-Ba quyền thừa **không nhất thiết có cùng mức rủi ro**. Quyền `delete_backup` của service account có thể tạo khả năng xóa bản sao lưu quan trọng; quyền `admin_user` cho phép thao tác đặc quyền. Tỷ lệ 33,33% chỉ đo quy mô quyền, không phải xác suất xảy ra sự cố hay mức thiệt hại.
+The three excessive permissions **do not necessarily carry equal risk**. A service account's `delete_backup` permission could enable deleting critical backups; `admin_user` permits privileged operations. The 33.33% rate measures permission volume, not incident probability or damage severity.
 
-## 4. Tại sao quyền thừa phát sinh trong vòng đời JML?
+## 4. Why do excessive permissions arise in the JML lifecycle?
 
-### Joiner: quyền mặc định quá rộng
+### Joiner: overly broad default permissions
 
-Khi người mới gia nhập, HRIS hoặc nguồn định danh được xác minh kích hoạt tạo identity tại IdP. SSO kết nối xác thực và SCIM/API cấp account tới ứng dụng. Nếu **RBAC** gắn role mặc định quá rộng, người mới có thể nhận cả quyền chưa cần cho vị trí.
+When a new person joins, HRIS or a verified identity source triggers identity creation in the IdP. SSO connects authentication and SCIM/APIs provision accounts to applications. If **RBAC** binds overly broad default roles, new joiners may receive permissions not yet needed for their position.
 
-Ví dụ, mọi nhân viên nhóm phân tích được gán `analytics_admin` vì cấu hình cũ thay vì `analytics_reader`. Việc provisioning thành công không nói gì về **tính tối thiểu của quyền**. Phải đối chiếu entitlement thực tế với chính sách chức danh, dự án, mức dữ liệu và phê duyệt.
+For example, every Analytics team member is assigned `analytics_admin` due to legacy configuration instead of `analytics_reader`. Successful provisioning says nothing about **least privilege**. Actual entitlements must be reconciled against job-title, project, data-tier, and approval policies.
 
-### Mover: giữ quyền cũ sau khi đổi vai trò
+### Mover: retaining old permissions after role changes
 
-Đây là nguồn phổ biến của *privilege creep*. Khi một người chuyển từ hỗ trợ khách hàng sang tài chính, hệ thống cấp vai trò mới nhưng quên gỡ quyền xuất dữ liệu khách hàng của nhóm cũ. Quyền cũ vẫn có hiệu lực ở ứng dụng đích dù thuộc tính nhân sự đã thay đổi.
+This is a common source of *privilege creep*. When a person transfers from Customer Support to Finance, the system grants new roles yet forgets to remove the old team's customer-data export permission. The old permission remains effective in the target application even though HR attributes changed.
 
-Trong **ABAC**, thuộc tính như department, project, employment status và location có thể làm thay đổi quyết định truy cập động; nhưng nếu ứng dụng đích lưu vai trò hoặc account cục bộ và không đồng bộ lại, quyền cũ vẫn tồn tại.
+In **ABAC**, attributes such as department, project, employment status, and location can alter dynamic access decisions; however, if the target application stores local roles or accounts and fails to resync, old permissions persist.
 
-Một quy trình Mover đầy đủ cần hai phía: **cấp đủ quyền mới** và **xác minh thu hồi quyền cũ**. Chỉ số số quyền thừa giúp nhận diện phần quyền bị tích lũy sau mỗi lần chuyển vai trò.
+A complete Mover workflow requires both sides: **granting sufficient new permissions** and **verifying revocation of old permissions**. The excessive permission count helps identify permissions accumulated after each role change.
 
-### Leaver: quyền còn sống sau thời điểm kết thúc
+### Leaver: permissions still alive after termination
 
-Khi một người nghỉ việc, mục tiêu thường là chấm dứt khả năng truy cập theo thời điểm hiệu lực. IdP có thể đã đặt identity thành `disabled`, nhưng một ứng dụng legacy vẫn giữ account cục bộ hoặc token độc lập; chúng cần được đối soát với nguồn nhân sự và danh sách account đích.
+When a person leaves, the goal is usually terminating access capability by the effective timestamp. The IdP may have set the identity to `disabled`, yet a legacy application still holds a local account or independent token; these must be reconciled against HR sources and target account lists.
 
-**Quyền của người đã nghỉ việc vẫn hiệu lực** là dấu hiệu rủi ro nghiêm trọng. Tùy chính sách và mục tiêu báo cáo, có thể đưa các quyền này vào số quyền thừa hoặc nhóm **residual access after Leaver** riêng để không che khuất sự kiện cần xử lý khẩn cấp. Cần nhất quán về phạm vi khi phân kỳ thống kê.
+**Permissions of departed personnel remaining effective** are a severe risk indicator. Depending on policy and reporting goals, these permissions can be included in excessive permissions or tracked in a dedicated **residual access after Leaver** group so urgent remediation cases are not obscured. Maintain consistent scope across reporting periods.
 
-### Danh tính phi con người: service account và workload identity
+### Non-human identities: service accounts and workload identities
 
-Service account, robot và workload identity thường ít thay đổi chủ sở hữu trên giấy nhưng quyền có thể tồn tại lâu. Ví dụ, một service chỉ đọc log có vai trò cloud với quyền xóa storage, hoặc workload đã ngừng chạy vẫn giữ khóa API.
+Service accounts, bots, and workload identities rarely change owners on paper, yet permissions can persist long-term. For example, a log-reading service holds a cloud role with storage-delete rights, or a decommissioned workload retains an API key.
 
-Cần gắn **business owner / technical owner**, mục đích sử dụng, tài nguyên phụ thuộc, thời hạn và chính sách luân chuyển credential. Chỉ số số quyền thừa nên phân tách NHI vì mật độ quyền, cách xác thực và cơ chế sử dụng khác tài khoản con người. Không kết luận account dịch vụ dư quyền chỉ vì không có `last_login` theo cơ chế đăng nhập của người dùng.
+Bind a **business owner / technical owner**, intended purpose, dependent resources, expiration, and credential rotation policy. Excessive permission counts should break out NHIs because permission density, authentication methods, and usage patterns differ from human accounts. Do not conclude a service account has excessive permissions simply because it lacks a human-style `last_login`.
 
-## 5. Xác định quyền hiệu lực qua IdP, SSO, SCIM, RBAC và ABAC
+## 5. Determining effective permissions across IdP, SSO, SCIM, RBAC, and ABAC
 
-Một nhóm IAM không thể đếm đủ quyền thừa chỉ bằng cách lấy danh sách role của IdP. Cần dựng **bức tranh quyền hiệu lực tại tài nguyên đích**.
+An IAM team cannot fully count excessive permissions merely by pulling IdP role lists. You must construct **the picture of effective permissions at target resources**.
 
 ```mermaid
 flowchart TD
-    A[HRIS / nguồn nhân sự, đối tác] --> D[Kho identity chuẩn và trạng thái JML]
-    B[IdP / nhóm / vai trò / SSO] --> E[Phân giải grant path và quyền hiệu lực]
+    A[HRIS / HR and partner sources] --> D[Canonical identity store and JML state]
+    B[IdP / groups / roles / SSO] --> E[Resolve grant paths and effective permissions]
     C[Service inventory / workload owner] --> D
-    F[SCIM / API / account ứng dụng đích] --> E
-    G[RBAC / ABAC / policy / điều kiện] --> E
-    D --> H[Đối chiếu quyền với nhu cầu và phê duyệt]
+    F[SCIM / API / target app accounts] --> E
+    G[RBAC / ABAC / policies / conditions] --> E
+    D --> H[Reconcile permissions against need and approvals]
     E --> H
-    I[Role baseline / exception / access review] --> H
-    H --> J{Kết quả đánh giá}
-    J -->|Hợp lệ| K[Authorized]
-    J -->|Chưa đủ bằng chứng| L[Pending review]
-    J -->|Đã xác nhận thừa| M[Confirmed excessive]
-    M --> N[Thu hồi / giảm quyền / đối soát lại]
-    N --> O[Snapshot KPI và bằng chứng kiểm toán]
+    I[Role baseline / exceptions / access reviews] --> H
+    H --> J{Assessment result}
+    J -->|Valid| K[Authorized]
+    J -->|Insufficient evidence| L[Pending review]
+    J -->|Confirmed excessive| M[Confirmed excessive]
+    M --> N[Revoke / reduce permissions / re-reconcile]
+    N --> O[KPI snapshot and audit evidence]
     K --> O
     L --> O
 ```
 
-**RBAC:** tính quyền kế thừa từ role, nhóm lồng nhau và policy liên quan. Khi một quyền xuất hiện qua nhiều grant path, phải phân biệt việc **đếm quyền hiệu lực** với **đếm đường cần gỡ**.
+**RBAC:** compute inherited permissions from roles, nested groups, and associated policies. When a permission appears through multiple grant paths, distinguish **counting effective permissions** from **counting paths to remove**.
 
-**ABAC:** xem xét điều kiện và thuộc tính khi policy được thực thi. Quyền `read_document` chỉ khi `department == Finance` không tương đương quyền đọc toàn bộ tài liệu. Để đánh giá, phải cố định **ngữ cảnh** hoặc dùng cách biểu diễn quyền theo điều kiện/phạm vi. Không kết luận chỉ từ chuỗi action mà bỏ qua điều kiện.
+**ABAC:** consider conditions and attributes when policies execute. `read_document` only when `department == Finance` is not equivalent to reading all documents. To assess, fix a **context** or represent permissions along with their conditions/scopes. Do not conclude from action strings alone while ignoring conditions.
 
-**SSO:** cho biết kênh xác thực hoặc liên kết danh tính, nhưng không chứng minh mọi quyền nội bộ ứng dụng đích. **SCIM** hỗ trợ cấp và gỡ account/group; độ trễ và lỗi đồng bộ có thể làm quyền hiệu lực khác với dự định của IdP.
+**SSO:** shows authentication channels or identity federation, yet does not prove all internal permissions in target applications. **SCIM** assists granting and removing accounts/groups; latency and sync errors can cause effective permissions to diverge from IdP intent.
 
-**Ứng dụng đích:** là nguồn đối soát cần thiết cho local accounts, permission trực tiếp, token/API key, cloud IAM, database grants và ngoại lệ ngoài IdP. Nếu một ứng dụng không cung cấp API liệt kê quyền, có thể phải sử dụng export định kỳ hoặc cơ chế kiểm toán thủ công có xác minh.
+**Target applications:** essential reconciliation sources for local accounts, direct permissions, tokens/API keys, cloud IAM, database grants, and out-of-IdP exceptions. If an application lacks an API to list permissions, periodic exports or verified manual audits may be needed.
 
-## 6. Đánh giá quyền thừa bằng bằng chứng
+## 6. Assessing excessive permissions with evidence
 
-Một quyền chỉ nên chuyển sang **confirmed excessive** sau khi xác minh các yếu tố cần thiết. Có thể tổ chức thành quy trình:
+A permission should transition to **confirmed excessive** only after verifying required factors. This can be organized as a workflow:
 
-1. **Chụp snapshot quyền hiệu lực:** lưu thời điểm, source, account, entitlement, role/grant path và thông tin scope, context.
-2. **Đối soát chủ thể chuẩn:** liên kết account tới identity hoặc service owner; phân loại account mồ côi hay identity không có owner để điều tra.
-3. **Kiểm tra baseline và chính sách:** vai trò công việc, nhiệm vụ hiện tại, phạm vi dự án, cấp dữ liệu, SoD, quyền tối thiểu.
-4. **Kiểm tra phê duyệt/ngoại lệ:** ai duyệt, khi nào, mức quyền, lý do, deadline và điều kiện hết hạn.
-5. **Xem usage như tín hiệu bổ sung:** log, thời gian quan sát, tần suất xử lý nghiệp vụ, chức năng dự phòng; tránh tự suy luận `unused = excessive`.
-6. **Người có thẩm quyền xác nhận:** line manager, application owner, data owner hoặc security reviewer phù hợp loại quyền.
-7. **Tạo remediation task:** xóa entitlement, giảm role, thay credential hoặc chấm dứt account, có deadline và người phụ trách.
-8. **Đối soát sau sửa:** đọc lại trạng thái hệ thống đích để bảo đảm quyền thực sự không còn hiệu lực, lưu bằng chứng.
+1. **Snapshot effective permissions:** record timestamp, source, account, entitlement, role/grant path, plus scope and context information.
+2. **Reconcile canonical subject:** link accounts to identities or service owners; classify orphan accounts or ownerless identities for investigation.
+3. **Check baseline and policies:** job role, current duties, project scope, data tier, SoD, least privilege.
+4. **Check approvals/exceptions:** who approved, when, permission level, rationale, deadline, and expiration conditions.
+5. **Treat usage as a supplemental signal:** logs, observation window, business cycle frequency, backup duties; avoid inferring `unused = excessive`.
+6. **Authorized reviewer confirmation:** line manager, application owner, data owner, or security reviewer appropriate for the permission type.
+7. **Create remediation task:** remove entitlement, downgrade role, rotate credential, or terminate account, with deadline and accountable owner.
+8. **Post-remediation reconciliation:** read back target system state to ensure the permission is genuinely no longer effective, and retain evidence.
 
-Đối với quyền đặc quyền, một reviewer đơn lẻ có thể chưa đủ; chính sách có thể yêu cầu đối chiếu độc lập, phân tách nhiệm vụ hoặc phê duyệt nhiều cấp. **Không dùng KPI để tự động tước quyền ngay khi phát hiện dấu hiệu** nếu chưa đánh giá tác động nghiệp vụ và các tình huống an toàn vận hành, trừ các quy trình vô hiệu hóa khẩn cấp đã được phê duyệt sẵn.
+For privileged permissions, a single reviewer may not suffice; policy may require independent reconciliation, segregation of duties, or multi-tier approval. **Do not use KPIs to automatically strip permissions immediately upon detecting signals** without assessing business impact and operational safety, except in pre-approved emergency disablement runbooks.
 
-Bảng sau minh họa sự khác biệt giữa **nghi ngờ** và **kết luận**:
+The table below illustrates the difference between **suspicion** and **conclusion**:
 
-| Tín hiệu | Có thể gợi ý điều gì? | Cần thêm gì trước khi kết luận? |
+| Signal | What might it suggest? | What else is needed before concluding? |
 |---|---|---|
-| Không dùng entitlement 90 ngày | Quyền có thể không cần thiết | Chu kỳ nghiệp vụ, dữ liệu log, ca trực khẩn cấp, owner xác nhận |
-| Có quyền admin dù role là `viewer` | Sai baseline hoặc cấu hình | Kiểm tra task, phê duyệt, exception hợp lệ và quyền hiệu lực thực |
-| Người đổi phòng ban nhưng còn role cũ | Privilege creep | Xác định role có còn cần cho nhiệm vụ chuyển tiếp đã được phê duyệt |
-| Identity đã disabled nhưng account đích active | Deprovisioning chưa hoàn tất | Khả năng đăng nhập/token, chính sách Leaver và đối soát account |
-| Service account không có owner | Lỗ hổng quản trị và accountability | Xác minh hệ thống phụ thuộc, nguồn tạo account và quyền thực tế |
-| Role có wildcard `*` | Phạm vi tiềm năng rất rộng | Xét resource scope, explicit deny, policy boundary và điều kiện thực thi |
+| Entitlement unused for 90 days | Permission may be unnecessary | Business cycles, log completeness, on-call shifts, owner confirmation |
+| Admin rights despite `viewer` role | Baseline or config error | Check tasks, approvals, valid exceptions, and actual effective permissions |
+| User transferred departments yet keeps old role | Privilege creep | Determine whether role is still needed for approved transition duties |
+| Identity disabled yet target account active | Incomplete deprovisioning | Login/token usability, Leaver policy, and account reconciliation |
+| Service account lacks owner | Governance and accountability gap | Verify dependent systems, account origin, and actual permissions |
+| Role has wildcard `*` | Very broad potential scope | Examine resource scope, explicit denies, policy boundaries, and execution conditions |
 
-## 7. SQL: đếm quyền thừa đã xác nhận và độ bao phủ đánh giá
+## 7. SQL: counting confirmed excessive permissions and assessment coverage
 
-Giả sử tổ chức đã xây dựng bảng snapshot `iam_permission_assessment_snapshot` trong PostgreSQL. **Mỗi dòng đại diện cho một bộ quyền hiệu lực duy nhất tại một `snapshot_at`** và chứa:
+Suppose the organization has built a PostgreSQL snapshot table `iam_permission_assessment_snapshot`. **Each row represents one unique effective permission tuple at a given `snapshot_at`** and contains:
 
-- `effective_permission_key`: khóa quyền đã chuẩn hóa (identity, tài nguyên, action, scope, context).
+- `effective_permission_key`: normalized permission key (identity, resource, action, scope, context).
 - `identity_id`, `identity_type`, `target_system`.
 - `snapshot_at`, `in_scope`, `effective`.
-- `assessment_status` thuộc một trong `authorized`, `approved_exception`, `confirmed_excess`, `pending_review`.
+- `assessment_status` in `authorized`, `approved_exception`, `confirmed_excess`, or `pending_review`.
 
-Giả định pipeline đã xác minh hiệu lực, kiểm tra **ngoại lệ còn thời hạn** tại snapshot và xử lý grant path trùng. Nếu chưa có bằng chứng đủ để khẳng định, trường phải là `pending_review`, không tự gán `confirmed_excess` bằng phép nối thiếu khóa.
+Assume the pipeline has verified effectiveness, checked **unexpired exceptions** at the snapshot, and deduplicated grant paths. If evidence is insufficient to confirm, the field must be `pending_review`, never forced to `confirmed_excess` by an unkeyed join.
 
-Ví dụ lấy snapshot tại 14:00 ngày 23/11/2026, giờ Việt Nam:
+Example taking a snapshot at 14:00 on November 23, 2026, Vietnam time:
 
 ```sql
 WITH effective_scoped AS (
@@ -281,40 +281,40 @@ FROM counts
 ORDER BY identity_type;
 ```
 
-Truy vấn trả lời: đã đánh giá bao nhiêu quyền hiệu lực, **xác nhận thừa bao nhiêu**, có bao nhiêu danh tính bị ảnh hưởng và phần trăm trong tập đã đánh giá. Hai điểm cần lưu ý:
+The query answers: how many effective permissions were assessed, **how many were confirmed excessive**, how many identities are affected, and the percentage within the assessed set. Two points to note:
 
-- **Ràng buộc duy nhất:** `(snapshot_at, effective_permission_key)` phải không trùng. Nếu có nhiều bản ghi event, nhiều nguồn hoặc nhiều đường cấp phát, cần chuẩn hóa **trước** khi chạy `COUNT(*)`.
-- **Độ bao phủ:** khi `pending_review` lớn, tỷ lệ thừa trong tập đã đánh giá không đại diện toàn bộ. Phải hiển thị `assessment_coverage_pct` cùng KPI để người xem không diễn giải sai.
+- **Uniqueness constraint:** `(snapshot_at, effective_permission_key)` must have no duplicates. If there are multiple event records, multiple sources, or multiple grant paths, normalize **before** running `COUNT(*)`.
+- **Coverage:** when `pending_review` is large, the excessive rate among assessed permissions does not represent the entire set. Display `assessment_coverage_pct` alongside the KPI so viewers do not misinterpret it.
 
-SQL không tự chứng minh quyền nào thực sự thừa; nó chỉ tổng hợp các **kết luận đánh giá đã có bằng chứng**. Những trường hợp không thể phân giải đầy đủ ABAC, quyền kế thừa, scope cloud hoặc tài khoản ngoài IdP cần được đưa vào hàng đợi đối soát.
+SQL does not by itself prove which permissions are truly excessive; it only aggregates **evidenced assessment conclusions**. Cases where ABAC, inherited permissions, cloud scopes, or out-of-IdP accounts cannot be fully resolved must go into a reconciliation queue.
 
-### Theo dõi tồn đọng và lịch sử
+### Tracking backlog and history
 
-Để biết chương trình giảm quyền thừa có tiến bộ hay không, hãy lưu cùng một định nghĩa theo từng snapshot. Khi một quyền đã được thu hồi, lưu **remediation event** với `requested_at`, `due_at`, `verified_at` và bằng chứng tại hệ thống đích. Sự kiện này cho phép đo thời gian thu hồi và tồn đọng đã quá hạn.
+To know whether an excessive-permission reduction program is progressing, store the same definition across snapshots. When a permission is revoked, store a **remediation event** with `requested_at`, `due_at`, `verified_at`, and target-system evidence. This event enables measuring revocation time and overdue backlog.
 
-Không xóa hoàn toàn lịch sử quyền thừa khi quyền được gỡ: giữ audit evidence theo chính sách. Một đồ thị KPI giảm mạnh có thể là kết quả tốt, nhưng cũng có thể do mất connector, thay scope, lọc sai account hoặc biến quyền chưa đánh giá thành “không có”. Do đó, báo cáo cần kèm coverage, số hệ thống được quét và thay đổi quy tắc phân loại.
+Do not completely delete excessive-permission history when a permission is removed: retain audit evidence per policy. A sharply dropping KPI chart may be a good result, or it may stem from a lost connector, scope change, bad account filter, or turning unassessed permissions into "none." Therefore, reports need to include coverage, scanned system count, and classification rule changes.
 
-## 8. Ưu tiên xử lý quyền thừa theo rủi ro
+## 8. Prioritizing excessive permission remediation by risk
 
-Không phải mọi quyền thừa đều có hậu quả như nhau. Khi không thể xử lý đồng thời, nên sắp xếp theo:
+Not all excessive permissions have equal consequences. When they cannot be handled simultaneously, sort by:
 
-| Yếu tố | Gợi ý mức ưu tiên cao |
+| Factor | High-priority indicators |
 |---|---|
-| **Độ nhạy tài nguyên** | Dữ liệu cá nhân, tài chính, bí mật, production, bản sao lưu |
-| **Mức hành động** | Quản trị người dùng, cấp quyền tiếp, xóa dữ liệu, thay đổi policy |
-| **Mức phơi bày** | Truy cập qua Internet, key tồn tại lâu, thiếu MFA hoặc điều kiện truy cập |
-| **Tư cách chủ thể** | Đã nghỉ việc, nhà thầu hết hợp đồng, NHI không có owner |
-| **Khả năng lạm dụng lan truyền** | Một quyền có thể tạo grant mới hoặc truy cập nhiều hệ thống |
-| **Trùng lặp/đường cấp phát** | Nhiều role/group cấp cùng quyền khiến thu hồi một đường chưa đủ |
-| **Bằng chứng lạm dụng hoặc vi phạm SoD** | Sử dụng bất thường, quyền xung đột nhiệm vụ, điều tra sự cố |
+| **Resource sensitivity** | Personal data, financial data, secrets, production, backups |
+| **Action level** | User administration, onward privilege granting, data deletion, policy changes |
+| **Exposure level** | Internet-facing access, long-lived keys, missing MFA or access conditions |
+| **Subject status** | Departed employee, expired contractor, ownerless NHI |
+| **Privilege escalation / lateral spread** | One permission can create new grants or reach many systems |
+| **Redundancy / grant paths** | Multiple roles/groups granting the same permission, so removing one path is insufficient |
+| **Abuse signals or SoD violations** | Anomalous usage, conflicting-duty permissions, incident investigations |
 
-Có thể xây dựng điểm rủi ro nội bộ dựa trên các yếu tố này, nhưng **không tự gán hệ số hay tuyên bố ngưỡng phổ quát** khi chưa có mô hình được phê duyệt. Số lượng quyền thừa là KPI quy mô; điểm rủi ro là công cụ ưu tiên; hai thứ nên được công bố riêng.
+An internal risk score can be constructed from these factors, yet **do not assign arbitrary weights or claim universal thresholds** without an approved model. Excessive permission count is a scale KPI; risk score is a prioritization tool; both should be published separately.
 
-**Ví dụ:** Ba quyền thừa trong mục 3 gồm quyền export dữ liệu khách hàng, quyền admin tài khoản và quyền xóa backup của service account. Dù số lượng chỉ là ba, nhóm vận hành có thể ưu tiên kiểm tra quyền xóa backup và quyền admin vì tác động tiềm năng lớn, đồng thời bảo đảm việc giảm quyền không làm gián đoạn service thiết yếu.
+**Example:** The three excessive permissions in section 3 include customer-data export, account admin, and a service account's backup deletion. Although the count is only three, operations may prioritize checking backup deletion and admin permissions because of high potential impact, while ensuring privilege reduction does not disrupt essential services.
 
-## 9. Theo dõi sửa sai và đánh giá hiệu quả
+## 9. Tracking remediation and evaluating effectiveness
 
-Với mỗi quyền thừa đã xác nhận, lập mục xử lý có thông tin identity/owner, hệ thống đích, entitlement, đường cấp phát, deadline, mức rủi ro, thay đổi dự kiến và tiêu chí xác minh. Quy trình thông thường:
+For each confirmed excessive permission, create a remediation item containing identity/owner info, target system, entitlement, grant path, deadline, risk tier, planned change, and verification criteria. Typical flow:
 
 ```text
 Confirmed excessive
@@ -325,65 +325,65 @@ Confirmed excessive
   -> close with evidence
 ```
 
-Nếu quyền vẫn xuất hiện qua một nhóm lồng nhau hoặc policy thứ hai, chưa thể đóng remediation dù một grant đã bị gỡ. Nếu quyền là đặc quyền khẩn cấp cần thiết cho kịch bản dự phòng, hãy chuyển sang mô hình kiểm soát thích hợp (ví dụ yêu cầu kích hoạt theo thời gian, giám sát và phê duyệt), thay vì giữ đặc quyền thường trực không rõ hạn.
+If the permission still appears through a nested group or secondary policy, remediation cannot be closed even though one grant was removed. If the permission is an emergency privilege needed for contingency scenarios, transition it to an appropriate control model (e.g., time-bound activation requests, monitoring, and approval) rather than leaving standing privileges open-ended.
 
-Các chỉ số bổ sung nên đi cùng `N_excess`:
+Supporting metrics to pair with `N_excess`:
 
-| Chỉ số | Câu hỏi trả lời |
+| Metric | Question answered |
 |---|---|
-| **Assessment coverage** | Bao nhiêu quyền hiệu lực thuộc phạm vi đã được đánh giá đủ bằng chứng? |
-| **Affected identity count** | Bao nhiêu danh tính có ít nhất một quyền thừa? |
-| **Privileged excessive count** | Bao nhiêu quyền thừa là quyền quản trị/đặc quyền? |
-| **Confirmed excess by target** | Ứng dụng hoặc tenant nào có nhiều quyền thừa nhất? |
-| **Remediation completion rate** | Bao nhiêu hành động giảm quyền đã được xác minh hoàn tất? |
-| **On-time remediation rate** | Bao nhiêu hành động được xử lý trước hoặc đúng hạn? |
-| **Overdue excess count / age** | Bao nhiêu quyền đã xác nhận thừa vẫn hiệu lực và quá hạn xử lý? |
-| **Residual access after Leaver** | Bao nhiêu quyền vẫn có hiệu lực sau mốc thu hồi bắt buộc của người đã rời tổ chức? |
-| **SoD conflict count** | Bao nhiêu tổ hợp quyền hiệu lực vi phạm quy tắc phân tách nhiệm vụ? |
+| **Assessment coverage** | How many in-scope effective permissions have been assessed with sufficient evidence? |
+| **Affected identity count** | How many identities hold at least one excessive permission? |
+| **Privileged excessive count** | How many excessive permissions are administrative/privileged? |
+| **Confirmed excess by target** | Which application or tenant has the most excessive permissions? |
+| **Remediation completion rate** | How many privilege-reduction actions have been verified complete? |
+| **On-time remediation rate** | How many actions were processed on or before the deadline? |
+| **Overdue excess count / age** | How many confirmed excessive permissions remain effective and past due? |
+| **Residual access after Leaver** | How many permissions remain effective past mandatory revocation milestones for departed users? |
+| **SoD conflict count** | How many effective permission combinations violate segregation-of-duties rules? |
 
-Cần tránh so sánh trực tiếp **số quyền thừa tuyệt đối** giữa hai đơn vị có quy mô và coverage khác nhau. Có thể phân tích thêm tỷ lệ trong tập đã đánh giá, cơ cấu mức rủi ro, tốc độ remediation và xu hướng sau các đợt Mover/Leaver lớn.
+Avoid directly comparing **absolute excessive counts** between two units with different sizes and coverage. You can additionally analyze the excessive rate within assessed permissions, risk-tier composition, remediation velocity, and trends following major Mover/Leaver waves.
 
-## 10. Những sai lầm thường gặp
+## 10. Common mistakes
 
-1. **Đếm tất cả quyền không dùng trong 30/90 ngày là thừa:** bỏ qua ngữ cảnh, nhiệm vụ định kỳ và log không đầy đủ.
-2. **Đếm số role/grant thay cho quyền hiệu lực:** dễ đếm đôi quyền kế thừa hoặc bỏ qua scope và điều kiện.
-3. **Chỉ xem IdP:** không phát hiện account cục bộ, quyền ứng dụng, cloud policy và token độc lập.
-4. **Coi ABAC như role tĩnh:** bỏ qua thuộc tính, điều kiện, hiệu lực thời gian và phạm vi tài nguyên.
-5. **Xem quyền chưa phân loại là chắc chắn thừa:** thiếu dữ liệu hoặc thiếu owner phải thể hiện thành `pending_review`.
-6. **Bỏ qua quyền của Mover/Leaver:** quyền cũ tồn dư dù identity hiện tại đã đổi role hoặc bị disabled.
-7. **Không xét tài khoản dịch vụ/workload:** secret, khóa API, chứng chỉ và service principal có thể tồn tại lâu.
-8. **Không kiểm tra nhiều đường cấp phát:** gỡ một group nhưng quyền vẫn còn qua group khác.
-9. **Đóng task khi lệnh SCIM thành công:** chưa chắc quyền hiệu lực ở hệ thống đích đã bị gỡ.
-10. **KPI giảm vì phạm vi quét bị thu hẹp:** connector lỗi hoặc đổi quy tắc có thể làm số giảm giả tạo.
-11. **Không giữ bằng chứng phê duyệt ngoại lệ:** quyền nhạy cảm có thể bị giữ lại vô thời hạn.
-12. **Chỉ theo dõi số đếm mà bỏ qua mức nguy hiểm:** một quyền đặc quyền thừa có thể nghiêm trọng hơn nhiều quyền đọc thông thường.
+1. **Counting all permissions unused in 30/90 days as excessive:** ignores context, periodic duties, and incomplete logs.
+2. **Counting roles/grants instead of effective permissions:** easily double-counts inherited rights or omits scopes and conditions.
+3. **Looking only at the IdP:** misses local accounts, app-level permissions, cloud policies, and standalone tokens.
+4. **Treating ABAC like static roles:** ignores attributes, conditions, time validity, and resource scope.
+5. **Treating unclassified permissions as definitely excessive:** missing data or missing owners must be represented as `pending_review`.
+6. **Ignoring Mover/Leaver permissions:** old permissions persist even though the current identity changed roles or is disabled.
+7. **Omitting service/workload accounts:** secrets, API keys, certificates, and service principals can persist long-term.
+8. **Failing to check multiple grant paths:** removing one group while the permission persists via another group.
+9. **Closing tasks upon SCIM command success:** does not guarantee effective permissions at the target system were removed.
+10. **KPI drops because scan scope shrank:** broken connectors or rule changes can artificially lower counts.
+11. **Not retaining exception approval evidence:** sensitive permissions may be kept indefinitely.
+12. **Tracking only counts while ignoring severity:** one excessive privileged permission can be more severe than many standard read permissions.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-**Câu 1.** Một nhân viên có quyền `delete_report` qua hai group. Quyền đó đã được xác nhận là không phù hợp. Nếu KPI đếm quyền hiệu lực theo identity–resource–action, số quyền thừa tăng mấy?
+**Question 1.** An employee has `delete_report` through two groups. That permission is confirmed inappropriate. If the KPI counts effective permissions by identity–resource–action, by how much does the excessive permission count increase?
 
-**Đáp án:** Tăng **1** bộ quyền hiệu lực, dù có **2 đường cấp phát** cần kiểm tra/thu hồi.
+**Answer:** Increases by **1** effective permission tuple, even though there are **2 grant paths** to inspect/revoke.
 
-**Câu 2.** Trong một snapshot có 100 bộ quyền hiệu lực. Đã đánh giá được 80 bộ, phát hiện 12 bộ confirmed excessive; 20 bộ còn pending. Hãy tính coverage và tỷ lệ quyền thừa trong tập đã đánh giá.
+**Question 2.** A snapshot contains 100 effective permission tuples. 80 have been assessed, finding 12 confirmed excessive; 20 remain pending. Calculate assessment coverage and the excessive rate within the assessed set.
 
-**Đáp án:** Assessment coverage = \(80/100=80\%\). Tỷ lệ thừa trong tập đã đánh giá = \(12/80=15\%\). Không tự kết luận 20 bộ pending đều thừa hay đều hợp lệ.
+**Answer:** Assessment coverage = \(80/100=80\%\). Excessive rate among assessed = \(12/80=15\%\). Do not assume the 20 pending tuples are all excessive or all valid.
 
-**Câu 3.** Một tài khoản service chưa từng đăng nhập theo phương thức username/password trong 90 ngày, nhưng vẫn gọi API bằng workload token. Có thể kết luận quyền của nó là thừa không?
+**Question 3.** A service account has not logged in via username/password in 90 days, yet still calls APIs using a workload token. Can its permissions be concluded excessive?
 
-**Đáp án:** **Không.** Cần kiểm tra hoạt động API, dependency, owner và phạm vi quyền thực tế.
+**Answer:** **No.** Inspect API activity, dependencies, owner, and actual permission scope.
 
-**Câu 4.** Một nhân viên đã đổi từ nhóm hỗ trợ sang nhóm phân tích. Quyền xuất dữ liệu khách hàng của vai trò cũ vẫn có hiệu lực, không có phê duyệt chuyển tiếp. Quyền này thuộc loại vấn đề nào?
+**Question 4.** An employee transferred from Support to Analytics. The old role's customer-data export permission remains effective with no transition approval. What category of issue does this permission fall into?
 
-**Đáp án:** Có dấu hiệu **privilege creep/residual access khi Mover**; sau khi đối chiếu đầy đủ với vai trò mới và chính sách, có thể xác nhận là **quyền thừa**, tạo tác vụ thu hồi và kiểm chứng.
+**Answer:** Sign of **Mover privilege creep / residual access**; after full reconciliation against the new role and policy, it can be confirmed as **excessive permission**, generating a revocation task and verification.
 
-**Câu 5.** SCIM báo đã xóa membership `admin`, nhưng người dùng vẫn có quyền admin nhờ policy trực tiếp. Đã hoàn tất remediation chưa?
+**Question 5.** SCIM reports deleting `admin` membership, yet the user still has admin rights via a direct policy. Is remediation complete?
 
-**Đáp án:** **Chưa**, nếu tiêu chí là không còn quyền admin hiệu lực. Phải đối soát tất cả grant path và xác minh quyền thật sự bị chặn.
+**Answer:** **Not yet**, if the criterion is having no effective admin permission. All grant paths must be reconciled and actual blocking verified.
 
-**Câu 6.** Tháng trước xác nhận 40 quyền thừa trên 1.000 quyền đã đánh giá; tháng này xác nhận 20 quyền thừa trên 200 quyền đã đánh giá do nhiều connector ngừng hoạt động. Có thể kết luận tình hình cải thiện vì 20 nhỏ hơn 40?
+**Question 6.** Last month 40 excessive permissions were confirmed out of 1,000 assessed; this month 20 excessive permissions were confirmed out of 200 assessed because several connectors stopped working. Can we conclude things improved because 20 is smaller than 40?
 
-**Đáp án:** **Không.** Coverage suy giảm; tỷ lệ trong phần đã đánh giá lần lượt là \(40/1000=4\%\) và \(20/200=10\%\). Cần khôi phục phạm vi quét và so sánh trên cùng định nghĩa, cùng mức coverage trước khi kết luận xu hướng.
+**Answer:** **No.** Coverage dropped; the rates among assessed permissions are \(40/1000=4\%\) and \(20/200=10\%\) respectively. Restore scan coverage and compare on the same definition and coverage before concluding a trend.
 
-## Ghi nhớ
+## Key takeaways
 
-**Số quyền thừa** là **số bộ quyền hiệu lực đã được xác nhận vượt quá nhu cầu hoặc chính sách hợp lệ** trong một snapshot và phạm vi đo rõ ràng. Để đo đúng, phải chuẩn hóa identity–account–permission, phân giải quyền từ role/group/RBAC/ABAC và ứng dụng đích, loại đếm đôi, phân biệt **confirmed excessive** với **pending review**, đối soát phê duyệt và ngoại lệ còn hiệu lực. Chỉ số cần theo dõi cùng **assessment coverage**, mức rủi ro, số identity bị ảnh hưởng và trạng thái **remediation đã xác minh**. Trong vòng đời Joiner–Mover–Leaver, đo và giảm quyền thừa giúp hạn chế privilege creep, thu hồi quyền tồn dư và tăng khả năng kiểm toán IAM.
+**Excessive permission count** is the **number of effective permission tuples confirmed to exceed valid need or policy** within a clear snapshot and measurement scope. To measure accurately, normalize identity–account–permission, resolve permissions from roles/groups/RBAC/ABAC and target applications, prevent double counting, distinguish **confirmed excessive** from **pending review**, and reconcile approvals and active exceptions. Track the metric alongside **assessment coverage**, risk tiers, affected identity counts, and **verified remediation** status. Across the Joiner–Mover–Leaver lifecycle, measuring and reducing excessive permissions curbs privilege creep, removes residual access, and strengthens IAM auditability.

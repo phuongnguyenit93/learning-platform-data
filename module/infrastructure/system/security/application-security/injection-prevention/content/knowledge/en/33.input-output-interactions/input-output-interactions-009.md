@@ -1,14 +1,14 @@
-# Reject malformed data: từ chối dữ liệu sai định dạng ngay tại ranh giới tin cậy
+# Reject Malformed Data: Rejecting Invalidly Formatted Data Right at the Trust Boundary
 
-## 1. “Reject malformed data” nghĩa là gì?
+## 1. What Does "Reject Malformed Data" Mean?
 
-**Malformed data** là dữ liệu **không tuân theo một hợp đồng đã xác định**, chẳng hạn bytes không hợp lệ với encoding được công bố, JSON/XML sai cú pháp, trường không đúng kiểu, cấu trúc lồng nhau vượt giới hạn, một giá trị không thể diễn giải nhất quán, hoặc message thiếu các trường mà protocol yêu cầu.
+**Malformed data** is data that **fails to conform to a defined contract**, such as bytes invalid under the declared encoding, syntactically broken JSON/XML, fields of the wrong type, deeply nested structures exceeding limits, values that cannot be interpreted unambiguously, or messages missing protocol-required fields.
 
-**Reject malformed data** nghĩa là **không tự đoán, sửa hoặc chấp nhận im lặng** một input vi phạm những điều kiện bắt buộc của giao diện; thay vào đó trả về lỗi có kiểm soát **trước khi input tạo ra tác động trái dự kiến**. Với xử lý bất đồng bộ, “reject” có thể là không ghi trạng thái nghiệp vụ, gửi message sang dead-letter queue theo quy định, ghi telemetry và chặn việc phát sinh side effect không hợp lệ.
+**Reject malformed data** means **never guessing, auto-repairing, or silently accepting** an input that violates the mandatory conditions of an interface; instead, return a controlled error **before the input triggers unintended effects**. In asynchronous processing, "reject" may mean writing no business state, routing the message to a dead-letter queue per policy, emitting telemetry, and blocking invalid side effects.
 
-Trong chương **Input và output relationship** của mô-đun **Injection Prevention**, chủ đề này kết nối cách **nhận và chuẩn hóa input** với cách **sử dụng, trả về và log output**. Module nghiên cứu lỗ hổng injection khi dữ liệu không tin cậy bị hiểu như lệnh, truy vấn hoặc cú pháp thực thi: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection. Từ chối malformed data giúp giữ hợp đồng ở ranh giới, nhưng **không thay thế biện pháp chống injection theo từng sink**.
+In the **Input and output relationship** chapter of the **Injection Prevention** module, this topic connects how we **ingest and normalize input** with how we **consume, return, and log output**. The module studies injection vulnerabilities when untrusted data is interpreted as commands, queries, or executable syntax: SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection. Rejecting malformed data upholds contracts at the boundary, yet **does not replace sink-specific injection defenses**.
 
-Ví dụ một endpoint nhận:
+Example endpoint receiving:
 
 ```json
 {
@@ -18,59 +18,59 @@ Ví dụ một endpoint nhận:
 }
 ```
 
-Một số input cần từ chối:
+Inputs to reject include:
 
-- `{"customerId": "cus_42", "quantity": "2", ...}`: số lượng bị gửi thành **string** trong khi contract yêu cầu integer.
-- `{"customerId": "cus_42", "quantity": -1, ...}`: đúng cú pháp JSON nhưng **ngoài miền nghiệp vụ**.
-- `{"customerId": "cus_42", "quantity": 2, "isAdmin": true, ...}`: field ngoài hợp đồng.
-- Một JSON document có **hai khóa trùng nhau** mà các thành phần hiểu khác nhau.
-- Bytes hỏng UTF-8 hoặc một document JSON có **nội dung thừa** sau giá trị root.
+- `{"customerId": "cus_42", "quantity": "2", ...}`: quantity sent as a **string** when the contract requires an integer.
+- `{"customerId": "cus_42", "quantity": -1, ...}`: valid JSON syntax yet **outside the business domain**.
+- `{"customerId": "cus_42", "quantity": 2, "isAdmin": true, ...}`: out-of-contract field.
+- A JSON document with **two duplicate keys** that components interpret differently.
+- Corrupted UTF-8 bytes or a JSON document with **trailing content** after the root value.
 
-Ngược lại, một chuỗi chứa `' OR 1=1 --` **không tự động malformed** nếu một trường thực sự cho phép text tùy ý. Nó chỉ trở nên nguy hiểm khi ứng dụng nối text vào SQL source. Phải phân biệt **tính hợp lệ của dữ liệu** với **cách diễn giải dữ liệu tại sink**.
+Conversely, a string containing `' OR 1=1 --` **is not automatically malformed** if a field genuinely permits arbitrary text. It becomes dangerous only when the application concatenates text into SQL source. Distinguish **data validity** from **how data is interpreted at a sink**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt dữ liệu **sai cú pháp**, **sai schema**, **sai business rule**, **trái quyền** và **đúng định dạng nhưng nguy hiểm ở sink**.
-2. Thiết kế chuỗi xử lý **raw bytes → strict parser → schema → business validation → authorization → safe output/sink**.
-3. Kiểm soát HTTP framing, content type, encoding UTF-8, duplicate keys, JSON numbers, unknown fields, null và trailing data.
-4. Hiểu thứ tự decode/normalize/validate, tránh double decoding và parser disagreement.
-5. Từ chối thất bại **không tạo tác động một phần**, đặc biệt với mutation, transaction và queue worker.
-6. Xử lý lỗi bằng response an toàn, không echo raw input hoặc leak secrets.
-7. Kết hợp rejection với parameterized queries, output encoding, giới hạn tài nguyên và chống DoS.
-8. Kiểm thử negative cases trên đường dữ liệu thật và theo dõi rejection rate trong vận hành.
+1. Distinguish data that is **syntactically invalid**, **schema-invalid**, **violating business rules**, **unauthorized**, and **well-formed yet dangerous at a sink**.
+2. Design the processing chain **raw bytes → strict parser → schema → business validation → authorization → safe output/sink**.
+3. Control HTTP framing, content types, UTF-8 encoding, duplicate keys, JSON numbers, unknown fields, `null`, and trailing data.
+4. Understand the ordering of decode/normalize/validate, avoiding double decoding and parser disagreements.
+5. Reject failures **without partial side effects**, especially for mutations, transactions, and queue workers.
+6. Handle errors with safe responses, without echoing raw input or leaking secrets.
+7. Combine rejection with parameterized queries, output encoding, resource limits, and DoS prevention.
+8. Test negative cases along real data paths and monitor rejection rates in operations.
 
-## 2. Phân loại sai lệch: không phải mọi dữ liệu không hợp lệ đều giống nhau
+## 2. Classifying Deviations: Not All Invalid Data Are Alike
 
-| Loại | Ví dụ | Lớp phát hiện | Kết quả điển hình |
+| Category | Example | Detection layer | Typical outcome |
 | --- | --- | --- | --- |
-| **Transport/framing** | Body vượt giới hạn, multipart thiếu boundary | Gateway/HTTP server | Từ chối trước business logic |
-| **Character encoding** | Bytes không hợp lệ UTF-8 | Decoder strict | Không tạo string với ký tự thay thế ngoài ý định |
-| **Syntax** | JSON thiếu dấu đóng, XML không well-formed | Parser | Không dựng dữ liệu |
-| **Ambiguous representation** | Duplicate keys, nhiều tầng percent decoding | Strict parser/policy | Chỉ một cách hiểu được cho phép |
-| **Schema/type** | `quantity: "2"` thay vì integer | JSON Schema/DTO binder | Không tự ép kiểu nếu contract không cho phép |
-| **Structural** | Array quá dài, object lồng quá sâu | Parser/schema/resource controls | Reject theo quota |
-| **Semantic** | `quantity: -1`, ngày kết thúc trước ngày bắt đầu | Domain validator | Không tạo command nghiệp vụ |
-| **Authorization** | ID hợp lệ nhưng thuộc tenant khác | Service/ACL | Deny/không tiết lộ bản ghi |
-| **Downstream-sink risk** | Text hợp lệ nhưng bị nối vào SQL/HTML | DB/DOM APIs và review | Tách cú pháp với dữ liệu; encoding/binding đúng context |
-| **Business conflict** | Trùng mã đơn, stock không đủ | Transaction/service | Error domain, không tự biến thành parse error |
+| **Transport/framing** | Body exceeds cap, multipart missing boundary | Gateway/HTTP server | Reject before business logic |
+| **Character encoding** | Invalid UTF-8 bytes | Strict decoder | Do not construct strings with unintended replacement chars |
+| **Syntax** | JSON missing closing brace, non-well-formed XML | Parser | Do not construct data |
+| **Ambiguous representation** | Duplicate keys, multiple percent-decoding layers | Strict parser/policy | Only one interpretation permitted |
+| **Schema/type** | `quantity: "2"` instead of integer | JSON Schema/DTO binder | Never auto-coerce unless contract permits |
+| **Structural** | Overlong array, excessively deep object | Parser/schema/resource controls | Reject per quota |
+| **Semantic** | `quantity: -1`, end date before start date | Domain validator | Do not construct business command |
+| **Authorization** | Valid ID belonging to another tenant | Service/ACL | Deny/do not disclose record |
+| **Downstream-sink risk** | Valid text concatenated into SQL/HTML | DB/DOM APIs and review | Separate syntax from data; context-appropriate encoding/binding |
+| **Business conflict** | Duplicate order code, insufficient stock | Transaction/service | Domain error, do not turn into parse error |
 
-Các loại này có thể xuất hiện đồng thời. Một request `customerId` đúng regex nhưng trỏ đến tenant khác là **trái quyền**, không phải “JSON lỗi”. Một chuỗi có ký tự HTML là **giá trị text bình thường** nếu dùng `textContent`; không nên từ chối mọi text chứa dấu `<` một cách máy móc.
+These categories can appear simultaneously. A request `customerId` matching the regex yet pointing to another tenant is **unauthorized**, not "broken JSON." A string containing HTML characters is **normal text** when passed to `textContent`; do not mechanically reject every text containing `<`.
 
-**Nguyên tắc thiết kế:** **từ chối theo hợp đồng rõ ràng**, không sử dụng blacklist vài “ký tự nguy hiểm” làm hệ thống validation tổng quát.
+**Design principle:** **reject according to an explicit contract**, rather than using a blacklist of a few "dangerous characters" as a general validation system.
 
-## 3. Quan hệ giữa input và output: giữ ý nghĩa nhất quán
+## 3. Input and Output Relationship: Keeping Meaning Consistent
 
 ```mermaid
 flowchart TD
-  A["Raw HTTP/queue/file bytes"] --> B["Giới hạn kích thước, framing, content-type"]
-  B --> C["Decode đúng charset và parse nghiêm ngặt"]
+  A["Raw HTTP/queue/file bytes"] --> B["Size limits, framing, content-type"]
+  B --> C["Decode per charset and parse strictly"]
   C --> D["Schema, shape, type, range"]
-  D --> E["Business rules và authorization"]
+  D --> E["Business rules and authorization"]
   E --> F["Structured command / DTO"]
   F --> G["Parameterized DB / typed API / safe renderer"]
-  G --> H["Success response qua serializer"]
+  G --> H["Success response via serializer"]
   B --> X["Reject"]
   C --> X
   D --> X
@@ -79,85 +79,85 @@ flowchart TD
   Y --> Z
 ```
 
-Từ sơ đồ có thể rút ra ba ranh giới:
+Three boundaries emerge from the diagram:
 
-**Ranh giới 1 — từ bytes sang dữ liệu.** Thành phần nhận request phải biết những bytes đó có hợp lệ với protocol/encoding/grammar hay không. Không thực thi nghiệp vụ khi parser chưa thành công hoàn toàn.
+**Boundary 1 — bytes to data.** The receiving component must determine whether those bytes conform to protocol/encoding/grammar. Never execute business logic when parsing has not fully succeeded.
 
-**Ranh giới 2 — từ dữ liệu sang command.** Một JSON object hợp lệ chỉ là dữ liệu. Service phải xây **command có kiểu và quyền rõ**, không cho client tự gửi field đặc quyền hoặc runtime type.
+**Boundary 2 — data to command.** A valid JSON object is merely data. The service must build a **typed, authorized command**, never letting clients supply privileged fields or runtime types.
 
-**Ranh giới 3 — từ command sang output/sink.** Dữ liệu có thể đi vào SQL, NoSQL, HTML, URL, CSV, log hoặc một API khác. Tại mỗi sink vẫn phải sử dụng **parameter binding/encoding/structured API theo context**, dù input đã qua schema validation.
+**Boundary 3 — command to output/sink.** Data may enter SQL, NoSQL, HTML, URLs, CSV, logs, or another API. At every sink you must still apply **context-appropriate parameter binding/encoding/structured APIs**, even though input passed schema validation.
 
-### Bất biến quan trọng
+### Crucial invariant
 
-> **Nếu một input bị từ chối, không có thay đổi nghiệp vụ thành công được ghi nhận như thể input hợp lệ.**
+> **If an input is rejected, zero successful business state changes are recorded as though the input were valid.**
 
-Với các thao tác gồm nhiều bước, cần transaction hoặc thiết kế idempotency/compensation để giữ bất biến này. Một lỗi parser phát hiện **sau khi đã ghi DB** có thể đến quá muộn.
+For multi-step operations, use transactions or idempotency/compensation designs to uphold this invariant. A parser error caught **after writing to the DB** may arrive too late.
 
-## 4. Xác định hợp đồng trước khi viết validator
+## 4. Define the Contract Before Writing Validators
 
-Không có khái niệm “malformed” độc lập với hợp đồng. Ví dụ cùng string `"0012"` có thể:
+There is no concept of "malformed" independent of a contract. For instance, the same string `"0012"` can be:
 
-- Hợp lệ làm **mã sản phẩm**, vì số 0 đầu mang ý nghĩa.
-- Không hợp lệ làm **integer quantity**, vì API chỉ nhận JSON number.
-- Hợp lệ làm một **query search text**, kể cả khi chứa khoảng trắng.
+- Valid as a **product code**, where leading zeros carry meaning.
+- Invalid as an **integer quantity**, where the API accepts only JSON numbers.
+- Valid as **query search text**, even when containing whitespace.
 
-Một request contract nên xác định:
+A request contract should specify:
 
-| Thuộc tính | Câu hỏi |
+| Property | Questions |
 | --- | --- |
 | Transport | HTTP method, `Content-Type`, charset, compression, max bytes? |
-| Root data | JSON object duy nhất hay array/batch được phép? |
-| Fields | Bắt buộc/tùy chọn, có chấp nhận unknown fields? |
-| Types | String, integer, decimal string, boolean, list hay object? |
-| Null/omitted | `null` có nghĩa “xóa”, “không xác định” hay bị cấm? |
+| Root data | Single JSON object, or are arrays/batches permitted? |
+| Fields | Required/optional, are unknown fields accepted? |
+| Types | String, integer, decimal string, boolean, list, or object? |
+| Null/omitted | Does `null` mean "clear," "unknown," or is it forbidden? |
 | Length/count | Max string, array items, nesting, object properties? |
-| Format | ID, email, timestamp, enum, URL, identifier có ngữ nghĩa gì? |
+| Format | What semantics govern ID, email, timestamp, enum, URL, identifier? |
 | Canonicalization | Case sensitivity, Unicode normalization, percent decoding? |
-| Ownership | Ai được đọc/sửa resource được chỉ định? |
-| Error | Mã lỗi, status, nội dung an toàn, hành vi retry? |
-| Side effects | Khi lỗi giữa chừng, rollback hoặc compensation ra sao? |
-| Versioning | Schema nào được server chấp nhận, xử lý client cũ thế nào? |
+| Ownership | Who may read/modify the specified resource? |
+| Error | Error code, status, safe payload, retry behavior? |
+| Side effects | On mid-flight failure, how do rollback or compensation work? |
+| Versioning | Which schemas does the server accept, how are old clients handled? |
 
-**Không cho request tự cung cấp schema để quyết định request có hợp lệ hay không.** Schema/policy phải do server quản lý, version/publish có kiểm soát.
+**Never let a request supply its own schema to decide whether the request is valid.** Schemas/policies must be server-managed and published/versioned under control.
 
-## 5. Reject sớm: HTTP content type, framing và giới hạn body
+## 5. Reject Early: HTTP Content-Type, Framing, and Body Limits
 
-Giả sử endpoint chỉ nhận JSON. Cần xử lý ngay ở boundary:
+Suppose an endpoint accepts only JSON. Handle right at the boundary:
 
-1. Chỉ chấp nhận HTTP method được hỗ trợ.
-2. Chỉ chấp nhận **media type** hợp lệ, ví dụ `application/json`, và quy tắc charset đã định nghĩa.
-3. Có **max request body bytes** trước khi buffer/parse; tính cả tình huống không có `Content-Length`.
-4. Nếu có compressed body, giới hạn cả **compressed** và **decompressed** bytes.
-5. Để HTTP server/proxy chuẩn xử lý framing; không tự ghép bytes từ nhiều request hoặc tự đoán header mâu thuẫn.
-6. Từ chối body rỗng nếu contract yêu cầu object.
-7. Không fallback từ JSON parser sang YAML/XML/Java native object parser “cho tiện tương thích”.
-8. Kiểm soát số request, concurrency và timeout ngay cả với input sẽ bị reject.
+1. Accept only supported HTTP methods.
+2. Accept only valid **media types**, e.g. `application/json`, and defined charset rules.
+3. Enforce **max request body bytes** before buffering/parsing, including when `Content-Length` is absent.
+4. For compressed bodies, cap both **compressed** and **decompressed** bytes.
+5. Let standard HTTP servers/proxies handle framing; never manually splice bytes across requests or guess conflicting headers.
+6. Reject empty bodies if the contract requires an object.
+7. Never fall back from a JSON parser to YAML/XML/Java native object parsers "for compatibility."
+8. Control request rate, concurrency, and timeouts even for inputs that will be rejected.
 
-### Vì sao framing đặc biệt quan trọng?
+### Why is framing especially important?
 
-Nếu proxy và application server không thống nhất cách xác định **ranh giới request** (ví dụ những cách diễn giải mâu thuẫn về độ dài/thành phần transfer), có thể xuất hiện **HTTP request smuggling/desynchronization**. Đây là vấn đề của HTTP parser và hạ tầng, không được giải quyết bằng JSON Schema sau khi body đã tách.
+If proxies and application servers disagree on how to determine **request boundaries** (e.g., conflicting interpretations of length/transfer framing), **HTTP request smuggling/desynchronization** can arise. This is an HTTP parser and infrastructure issue, unsolved by JSON Schema after the body is extracted.
 
-**Biện pháp:** dùng HTTP servers/proxies được cập nhật, cấu hình framing nhất quán và từ chối message mơ hồ, không viết heuristic xử lý framing bằng regex hoặc “thử parse nhiều cách đến khi thành công”.
+**Measure:** run up-to-date HTTP servers/proxies, configure consistent framing, and reject ambiguous messages rather than writing regex framing heuristics or "try multiple parsers until one succeeds."
 
-### Reject trước khi đọc hết body nếu có thể
+### Reject before reading the entire body when possible
 
-Giới hạn `Content-Length` hữu ích nhưng không đủ: body có thể được stream mà không có chiều dài tường minh, hoặc bị nén. Middleware nên chặn ngay khi byte count vượt quota, không nhận hàng trăm MB rồi mới kiểm tra `Buffer.length`.
+`Content-Length` caps help yet are insufficient: bodies can be streamed without an explicit length, or compressed. Middleware should abort as soon as byte counts exceed quota, not read hundreds of MB before checking `Buffer.length`.
 
-**Không đồng nhất “invalid content-type” với “invalid JSON”**: một body HTML gửi tới endpoint JSON nên nhận lỗi media type rõ ràng theo policy, không tự parse như JavaScript object.
+**Do not equate "invalid content-type" with "invalid JSON"**: an HTML body sent to a JSON endpoint should receive an explicit media-type error per policy, never be parsed as a JavaScript object.
 
-## 6. UTF-8 và ký tự Unicode: đừng âm thầm thay bytes hỏng
+## 6. UTF-8 and Unicode Characters: Never Silently Replace Corrupted Bytes
 
-Một string ở tầng ứng dụng đã đi qua bước decode. Nếu decoder thay byte sequence hỏng bằng Unicode replacement character (`U+FFFD`), hai thành phần có thể nhìn thấy dữ liệu khác nhau mà không hay biết.
+An application-layer string has already passed through decoding. If the decoder substitutes corrupted byte sequences with the Unicode replacement character (`U+FFFD`), two components can see different data unknowingly.
 
-Với JSON API chỉ hỗ trợ UTF-8, nên xác minh:
+For UTF-8-only JSON APIs, verify:
 
-- Bytes có phải **UTF-8 hợp lệ** theo decoder strict không?
-- Có hỗ trợ BOM hay cấm BOM? Policy phải nhất quán giữa gateway và backend.
-- String có chứa control characters bị cấm bởi **business contract** không?
-- Với identifier, có cần giới hạn ASCII hoặc Unicode normalization rõ ràng không?
-- Có cùng quy tắc so sánh ID giữa authentication, application, DB và cache không?
+- Are bytes **valid UTF-8** under a strict decoder?
+- Is BOM supported or forbidden? Policy must match between gateway and backend.
+- Does the string contain control characters forbidden by the **business contract**?
+- For identifiers, is an ASCII restriction or explicit Unicode normalization needed?
+- Do authentication, application, DB, and cache share the same ID comparison rules?
 
-### UTF-8 strict trong Node.js
+### Strict UTF-8 in Node.js
 
 ```js
 import { TextDecoder } from "node:util";
@@ -180,17 +180,17 @@ function decodeUtf8(rawBytes) {
 }
 ```
 
-**Chú ý:** `TextDecoder` có chính sách BOM riêng; `ignoreBOM: false` không có nghĩa “reject BOM”. Nếu contract **cấm BOM**, hãy kiểm tra bytes hoặc ký tự ban đầu theo parser/decoder thực được dùng. Hành vi decoder và parser cần được test trên phiên bản runtime.
+**Note:** `TextDecoder` has its own BOM policy; `ignoreBOM: false` does not mean "reject BOM." If the contract **forbids BOM**, check leading bytes or characters per the actual parser/decoder in use. Decoder and parser behavior must be tested on the target runtime version.
 
 ### Unicode normalization
 
-Hai chuỗi hiển thị giống nhau có thể có code-point sequences khác nhau (ví dụ dạng composed/decomposed). Nếu ID hoặc khóa so sánh phải có normalization, hãy xác định **một canonical representation** và kiểm tra sau normalization. Không tự normalize password, chữ ký hoặc token opaque nếu protocol không quy định; làm vậy có thể thay đổi ý nghĩa bảo mật.
+Two visually identical strings can have different code-point sequences (e.g., composed/decomposed forms). If IDs or comparison keys require normalization, define **one canonical representation** and validate post-normalization. Never arbitrarily normalize passwords, signatures, or opaque tokens unless specified by the protocol; doing so can alter security meaning.
 
-**Không nhầm encoding với output encoding:** UTF-8 decoding là chuyển bytes thành text; HTML encoding là giữ text không bị HTML parser hiểu thành markup. Hai khái niệm khác nhau.
+**Do not confuse encoding with output encoding:** UTF-8 decoding turns bytes into text; HTML encoding prevents text from being parsed as markup by an HTML parser. They are distinct concepts.
 
-## 7. Strict JSON parsing: hợp lệ cú pháp chưa đủ
+## 7. Strict JSON Parsing: Syntactic Validity Is Not Enough
 
-Một JSON decoder có thể chấp nhận document đúng cú pháp nhưng có **duplicate keys**, số ngoài precision, hoặc những mở rộng không chuẩn tùy thư viện. Trước khi schema validation, cần quyết định rõ parser policy.
+A JSON decoder can accept a syntactically valid document containing **duplicate keys**, out-of-precision numbers, or nonstandard extensions depending on the library. Before schema validation, decide the parser policy explicitly.
 
 ### 7.1. Duplicate JSON object keys
 
@@ -201,11 +201,11 @@ Một JSON decoder có thể chấp nhận document đúng cú pháp nhưng có 
 }
 ```
 
-Nhiều parser cho phép JSON này và giữ giá trị cuối; một gateway hoặc chữ ký kiểm tra theo cách khác có thể giữ giá trị đầu, hoặc từ chối. Sự khác biệt tạo **parser differential**: cùng bytes nhưng các thành phần hiểu khác nhau.
+Many parsers allow this JSON and retain the last value; a gateway or signature verifier using another parser may retain the first value, or reject. That discrepancy creates a **parser differential**: identical bytes understood differently by components.
 
-Nếu hợp đồng yêu cầu **không có duplicate keys**, hãy dùng strict streaming parser có khả năng phát hiện **trong lúc đọc raw JSON**. Khi `JSON.parse` đã tạo object JavaScript, thông tin trùng key thường đã mất, không thể được phục hồi bằng JSON Schema.
+If the contract requires **no duplicate keys**, use a strict streaming parser capable of detecting them **while reading raw JSON**. Once `JSON.parse` creates a JavaScript object, duplicate-key info is usually lost and cannot be recovered by JSON Schema.
 
-**Đừng phát hiện duplicate keys bằng regex trên raw JSON.** Escape sequences, nesting và string values khiến regex giản lược dễ sai.
+**Do not detect duplicate keys with regex on raw JSON.** Escapes, nesting, and string values make naive regexes wrong.
 
 ### 7.2. Trailing data
 
@@ -213,22 +213,22 @@ Nếu hợp đồng yêu cầu **không có duplicate keys**, hãy dùng strict 
 {"quantity": 2} {"quantity": 100}
 ```
 
-Contract thông thường chỉ cho **một JSON document root**; không được parse object đầu tiên rồi bỏ qua phần dư. Một số streaming decoders cần gọi decode **lần hai** để kiểm tra EOF, ngoài việc đọc giá trị đầu.
+Contracts normally permit **a single root JSON document**; never parse the first object and silently ignore leftovers. Some streaming decoders require calling decode a **second time** to check for EOF beyond reading the first value.
 
 ### 7.3. JSON numbers
 
-- `NaN` và `Infinity` không thuộc literal JSON chuẩn, nhưng một số decoder có thể chấp nhận.
-- `1.5` không phải integer quantity nếu hợp đồng yêu cầu số nguyên.
-- `1e309` có thể tạo Infinity hoặc lỗi tùy runtime.
-- JSON number quá lớn có thể mất precision khi biến thành JavaScript `Number`.
-- `true` không phải integer dù trong Python `bool` là subclass của `int`.
-- Không biến `"2"` thành `2` chỉ vì “đoán ý” client, trừ khi contract công khai cho phép.
+- `NaN` and `Infinity` are not standard JSON literals, yet some decoders accept them.
+- `1.5` is not an integer quantity when the contract requires whole integers.
+- `1e309` can produce `Infinity` or errors depending on runtime.
+- Oversized JSON numbers can lose precision when converted to JavaScript `Number`.
+- `true` is not an integer even though in Python `bool` subclasses `int`.
+- Never convert `"2"` into `2` simply by "guessing" client intent unless explicitly permitted by the public contract.
 
-**Một số giá trị có thể hợp lệ về mặt JSON nhưng bị cấm ở domain.** Ví dụ `0` là integer đúng cú pháp nhưng không hợp lệ làm số lượng mua hàng nếu rule `quantity >= 1`.
+**Values can be JSON-valid yet domain-disallowed.** For instance, `0` is a syntactically valid integer yet invalid as a purchase quantity under `quantity >= 1`.
 
-## 8. Schema validation: loại field và type ngoài hợp đồng
+## 8. Schema Validation: Reject Out-of-Contract Fields and Types
 
-Đây là ví dụ contract nhận yêu cầu tạo đơn:
+Example contract for an order creation request:
 
 ```json
 {
@@ -255,20 +255,20 @@ Contract thông thường chỉ cho **một JSON document root**; không đượ
 }
 ```
 
-Các ràng buộc:
+Constraints:
 
-- `type: object`: root phải là object, không phải array hoặc `null`.
-- `required`: field phải có mặt; nó **không tự cấm null** khi schema cho phép null.
-- `type: integer` và min/max: định nghĩa domain quantity hẹp.
-- `enum`: chỉ cho phép hai lựa chọn giao hàng.
-- `additionalProperties: false`: chặn những field như `isAdmin`, `tenantId`, `priceOverride`.
-- `pattern`: giới hạn hình thức ID nhưng không xác minh ownership.
+- `type: object`: root must be an object, not an array or `null`.
+- `required`: field must be present; it **does not automatically forbid `null`** if the schema allows `null`.
+- `type: integer` and min/max: defines a narrow quantity domain.
+- `enum`: permits only two shipping choices.
+- `additionalProperties: false`: blocks fields such as `isAdmin`, `tenantId`, `priceOverride`.
+- `pattern`: constrains ID shape but does not verify ownership.
 
-**Lưu ý về `pattern`:** trong các regex engines, `$` có thể khớp trước newline cuối, nên với identifier dùng làm security boundary, cần **so full-match chính xác** hoặc parser ID đáng tin. Không coi schema regex đơn lẻ là chứng cứ ID thuộc tenant/registry.
+**Note on `pattern`:** in some regex engines, `$` can match before a trailing newline, so for security-boundary identifiers use **exact full-string matching** or a trusted ID parser. Never treat a standalone schema regex as proof the ID belongs to a tenant/registry.
 
-### Đúng shape vẫn chưa đúng quyền
+### Right shape still does not equal right permissions
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -278,21 +278,21 @@ Ví dụ:
 }
 ```
 
-Request có thể đúng schema nhưng phải bị từ chối nếu user không được đặt hàng cho `cus_42`, hoặc địa chỉ của người nhận không hỗ trợ EXPRESS. **Business validation và authorization phải nằm sau schema và trước side effect**.
+The request may be schema-valid yet must be rejected if the user cannot order for `cus_42`, or the recipient's address does not support EXPRESS. **Business validation and authorization must follow schema validation and precede side effects**.
 
-### Null và omitted
+### Null and omitted
 
-`null`, field bị bỏ qua và chuỗi rỗng là ba trạng thái khác nhau. Đặc biệt với PATCH/update:
+`null`, omitted fields, and empty strings are three distinct states. Especially for PATCH/updates:
 
-- Omitted: có thể nghĩa là giữ nguyên.
-- `null`: có thể nghĩa là xóa field, hoặc không hợp lệ.
-- `""`: có thể là text rỗng hợp lệ/không hợp lệ.
+- Omitted: may mean leave unchanged.
+- `null`: may mean clear field, or invalid.
+- `""`: may be valid/invalid empty text.
 
-Không cho một binder tự đổi cả ba về cùng một giá trị rồi quyết định cập nhật không đúng intent.
+Never let a binder collapse all three into one value and misinterpret update intent.
 
-## 9. Node.js: boundary từ bytes đến DTO, có giới hạn rõ
+## 9. Node.js: Boundary from Bytes to DTO, with Clear Limits
 
-Ví dụ sau dùng Node.js để minh họa **cơ chế reject theo hợp đồng**. Code chỉ xử lý input **sau khi HTTP middleware đã giới hạn body và xác thực media type**; với API thật còn cần parser có khả năng reject duplicate JSON keys.
+The following Node.js example illustrates **contract-based rejection**. The code processes input **after HTTP middleware has capped body size and verified media type**; real APIs also need a parser capable of rejecting duplicate JSON keys.
 
 ```js
 import { TextDecoder } from "node:util";
@@ -334,7 +334,7 @@ export function decodeOrderBody(rawBytes) {
     throw invalidRequest();
   }
 
-  // Object.keys chỉ xem field riêng của object đã parse.
+  // Object.keys checks only own properties of the parsed object.
   const keys = Object.keys(value);
   if (keys.length !== KEYS.length ||
       !KEYS.every((key) => Object.hasOwn(value, key))) {
@@ -350,8 +350,8 @@ export function decodeOrderBody(rawBytes) {
     throw invalidRequest();
   }
 
-  // Không trả lại nguyên raw object, không dùng spread để
-  // map vào entity hoặc object có quyền cao.
+  // Never return the raw object or spread it into an entity
+  // or higher-privileged object.
   return Object.freeze({
     customerId: value.customerId,
     quantity: value.quantity,
@@ -360,29 +360,29 @@ export function decodeOrderBody(rawBytes) {
 }
 ```
 
-### Những điều code làm được
+### What the code accomplishes
 
-1. Giới hạn bytes trước khi JSON parser đọc.
-2. Từ chối invalid UTF-8 theo `TextDecoder` strict.
-3. Từ chối sai root type, field thiếu/thừa, type mismatch, enum và range.
-4. Không ép kiểu `quantity: "2"` sang number.
-5. Kiểm tra toàn bộ string ID, không chỉ việc regex match một đoạn.
-6. Trả về DTO mới gồm chính xác ba field, không mass-assign field tùy ý.
-7. Không thực hiện bất kỳ DB write nào trong decoder.
+1. Caps bytes before the JSON parser reads them.
+2. Rejects invalid UTF-8 via strict `TextDecoder`.
+3. Rejects wrong root types, missing/extra fields, type mismatches, enums, and ranges.
+4. Does not coerce `quantity: "2"` to a number.
+5. Matches the entire ID string, not merely a substring regex match.
+6. Returns a fresh DTO with exactly three fields, preventing arbitrary mass assignment.
+7. Performs zero DB writes inside the decoder.
 
-### Những điều code chưa làm
+### What the code does not do yet
 
-- **Không reject duplicate JSON keys**, vì `JSON.parse` đã mất thông tin đó. Nếu đây là yêu cầu bảo mật, thay thế bước parser bằng một thư viện strict có hỗ trợ duplicate detection **trước khi dựng JS object** và kiểm thử tích hợp.
-- Chưa có parser-specific max depth/node limits; 8 KiB là lớp bảo vệ bytes, không phải lời bảo đảm vô điều kiện trước DoS.
-- `Buffer` đã nằm trong bộ nhớ: HTTP layer cần chặn streaming bytes **trước khi buffer toàn bộ**.
-- Chưa có authentication, tenant authorization, inventory check, idempotency hoặc backend query binding.
-- Chưa cho thấy chính sách BOM; nếu cấm BOM hoặc Unicode escaped control characters, cần bổ sung rules và tests cụ thể.
+- **Does not reject duplicate JSON keys**, because `JSON.parse` discards that information. If required for security, swap the parser step for a strict library supporting duplicate detection **before building a JS object**, with integration tests.
+- Lacks parser-specific max depth/node limits; 8 KiB caps bytes, not an unconditional DoS guarantee.
+- `Buffer` is already in memory: the HTTP layer must abort streaming bytes **before buffering the entire body**.
+- Lacks authentication, tenant authorization, inventory checks, idempotency, or backend query binding.
+- Shows no BOM policy; if forbidding BOM or Unicode-escaped control characters, add explicit rules and tests.
 
-**Kết luận:** decoder này là ví dụ **strict ở các trường đã kiểm tra**, không được dán nhãn là “strict JSON parser cho mọi trường hợp”.
+**Conclusion:** this decoder is **strict for the checked fields**, and must not be labeled a "strict JSON parser for every case."
 
-## 10. Python: strict duplicate keys và nonstandard number literals
+## 10. Python: Strict Duplicate Keys and Nonstandard Number Literals
 
-Python `json.loads` có những hook hỗ trợ từ chối **duplicate object member names** và `NaN`/`Infinity`; cần thêm schema/business checks.
+Python `json.loads` provides hooks to reject **duplicate object member names** and `NaN`/`Infinity`; add schema/business checks on top.
 
 ```python
 import json
@@ -407,7 +407,7 @@ def decode_order(raw: bytes):
         raise ValueError("INVALID_BODY_SIZE")
 
     try:
-        # Strict UTF-8: bytes hỏng sẽ bị từ chối.
+        # Strict UTF-8: corrupted bytes are rejected.
         text = raw.decode("utf-8", errors="strict")
         value = json.loads(
             text,
@@ -432,7 +432,7 @@ def decode_order(raw: bytes):
     ):
         raise ValueError("INVALID_CUSTOMER_ID")
 
-    # Python bool là subclass của int: cần loại riêng.
+    # Python bool subclasses int: reject explicitly.
     if type(quantity) is not int or not (1 <= quantity <= 100):
         raise ValueError("INVALID_QUANTITY")
 
@@ -446,32 +446,32 @@ def decode_order(raw: bytes):
     }
 ```
 
-### Phân tích
+### Analysis
 
-- `object_pairs_hook` cho phép phát hiện duplicate keys **kể cả ở object lồng nhau**.
-- `parse_constant` từ chối literal không thuộc JSON chuẩn như `NaN`/`Infinity`.
-- `json.loads` với một string JSON thường yêu cầu tài liệu là **một root value**, không âm thầm bỏ qua trailing data.
-- `re.fullmatch` ngăn tình huống regex chỉ match một đoạn ID.
-- `type(quantity) is int` không nhận `True` làm quantity.
-- DTO mới chỉ chứa field được phép.
+- `object_pairs_hook` detects duplicate keys **even inside nested objects**.
+- `parse_constant` rejects nonstandard JSON literals like `NaN`/`Infinity`.
+- `json.loads` on a JSON string requires the document to be **one root value**, never silently ignoring trailing data.
+- `re.fullmatch` prevents matching only a substring of the ID.
+- `type(quantity) is int` refuses `True` as a quantity.
+- The new DTO contains only allowed fields.
 
-**Điều vẫn thiếu:** source HTTP framing, giới hạn parse depth/node/time, quyền theo tenant, validation tương quan nhiều field, bảo vệ sink và test cạnh tranh tải. `RecursionError` được chuyển thành lỗi công khai ổn định, nhưng nên có parser với quota tốt hơn nếu request được phép lớn hơn. Với JSON documents có số lượng phần tử lớn, giới hạn toàn body và schema quan trọng không kém.
+**Still missing:** HTTP framing source, parse depth/node/time limits, tenant permissions, cross-field validation, sink protection, and load contention tests. `RecursionError` maps to a stable public error, yet a parser with better quotas is advised if larger requests are permitted. For JSON documents with many elements, whole-body and schema limits matter equally.
 
-### Không nhận dữ liệu “có vẻ đúng” bằng fallback
+### Do not accept "almost valid" data via fallback
 
 ```python
-# KHÔNG NÊN:
+# DO NOT:
 # try:
 #     value = json.loads(text)
 # except Exception:
 #     value = eval(text)
 ```
 
-Một fallback sang `eval`, `pickle` hoặc parser object-native có semantics mạnh sẽ biến một lỗi parse thông thường thành **một đường injection khác**. Nếu cần version backward compatibility, dùng **phiên bản và parser được xác định trước**, không thử tuần tự mọi parser cho đến khi có parser nhận.
+Falling back to `eval`, `pickle`, or a powerful object-native parser turns a routine parse error into **another injection path**. If backward version compatibility is needed, use **pre-defined versions and parsers**, never trying parsers sequentially until one succeeds.
 
-## 11. Java/Jackson: duplicate detection và bounded parser
+## 11. Java/Jackson: Duplicate Detection and Bounded Parsers
 
-Trong Java, Jackson có thể được cấu hình để reject duplicate keys và giới hạn tài nguyên khi parse. Ví dụ minh họa sử dụng **Jackson 2.15+** với những API/constraint cần kiểm tra theo phiên bản cụ thể:
+In Java, Jackson can be configured to reject duplicate keys and bound parsing resources. Illustrative example using **Jackson 2.15+** with APIs/constraints to verify on the exact version:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -542,24 +542,24 @@ public final class CreateOrderDecoder {
 }
 ```
 
-**Đặc điểm:**
+**Characteristics:**
 
-1. `STRICT_DUPLICATE_DETECTION` giúp reject duplicate field names ngay trong parser stream.
-2. `FAIL_ON_TRAILING_TOKENS` hỗ trợ chặn dữ liệu thừa sau một root.
-3. `StreamReadConstraints` cung cấp ngân sách nesting, string và number length.
-4. `root.size() == 3` cùng kiểm tra ba node giúp chặn field thừa/thiếu trong contract này.
-5. Dùng `JsonNode` trước rồi dựng DTO giúp thể hiện rõ **client chỉ chọn giá trị**, không chọn runtime type hay field đặc quyền.
-6. Có kiểm tra integer range và precision trước khi ép kiểu sang `int`.
+1. `STRICT_DUPLICATE_DETECTION` rejects duplicate field names directly in the parser stream.
+2. `FAIL_ON_TRAILING_TOKENS` blocks trailing data after one root.
+3. `StreamReadConstraints` enforces budgets on nesting, string, and number lengths.
+4. `root.size() == 3` paired with checking the three nodes blocks extra/missing fields in this contract.
+5. Reading into `JsonNode` first and then constructing a DTO makes explicit that **the client chooses values only**, not runtime types or privileged fields.
+6. Checks integer range and precision before converting to `int`.
 
-**Giới hạn:** các API phụ thuộc Jackson version; code không thể bảo đảm một parser strict về UTF-8 hoặc mọi scalar/control character nếu chưa test đúng charset/parser configuration và data path. HTTP max bytes, Unicode policy, authorization và transaction safety vẫn cần ở các lớp riêng.
+**Limitations:** APIs depend on Jackson version; this code cannot guarantee strict UTF-8 or every scalar/control-character rule unless tested with the exact charset/parser config and data path. HTTP max bytes, Unicode policies, authorization, and transaction safety are still needed in separate layers.
 
-Với các object binder dùng field name trực tiếp, cần tránh polymorphic type metadata hoặc converters cho phép input lựa chọn class/module/runtime behavior. **Đừng biến JSON malformed thành cơ hội thử Java native serialization**.
+With object binders mapping field names directly, avoid enabling polymorphic type metadata or converters allowing input to pick classes/modules/runtime behavior. **Never turn malformed JSON into an excuse to try Java native serialization**.
 
-## 12. Go encoding/json: reject unknown fields và trailing data
+## 12. Go `encoding/json`: Reject Unknown Fields and Trailing Data
 
-Go `encoding/json` hỗ trợ `DisallowUnknownFields` khi decode vào struct. Tuy nhiên decoder mặc định có **những behavior cần biết**: có thể chấp nhận duplicate object keys và thay invalid UTF-8 thành replacement characters trong một số trường hợp. Nếu contract yêu cầu reject các tình huống này, phải bổ sung raw-byte validation và **parser có duplicate detection**.
+Go's `encoding/json` supports `DisallowUnknownFields` when decoding into a struct. However, the default decoder has **important behaviors to know**: it can accept duplicate object keys and substitute invalid UTF-8 with replacement characters in some cases. If the contract requires rejecting those, add raw-byte checks and a **parser with duplicate detection**.
 
-Ví dụ với JSON root chỉ chứa ba field:
+Example with a JSON root having exactly three fields:
 
 ```go
 package api
@@ -619,41 +619,41 @@ func decodeCreateOrder(r *http.Request) (createOrderRequest, error) {
 }
 ```
 
-**Cẩn trọng:** Go package `regexp` dùng cú pháp RE2 và **có hỗ trợ** hai anchor `\A` (đầu text) và `\z` (cuối text). Mẫu `\Acus_[A-Za-z0-9_-]{1,48}\z` trong ví dụ khớp toàn bộ string, không chỉ một substring. Không nhầm với các escape khác của Python/JavaScript; nếu thay bằng `^...$`, phải hiểu rõ `$` và multiline semantics của regex engine đang dùng. Với identifier có ý nghĩa bảo mật, kiểm thử trên chính runtime.
+**Caution:** Go's `regexp` package uses RE2 syntax and **supports** the two anchors `\A` (start of text) and `\z` (end of text). `\Acus_[A-Za-z0-9_-]{1,48}\z` here matches the entire string, not a substring. Do not confuse with escapes in Python/JavaScript; if switching to `^...$`, understand `$` and multiline semantics in the active regex engine. For security-significant identifiers, test on the actual runtime.
 
-Ngoài ra, `DisallowUnknownFields` **không tự bảo đảm** bắt buộc các trường phải có mặt hoặc cấm `null` ở mọi kiểu Go; một JSON `null` cho field primitive có thể để lại zero value. Domain validation `quantity >= 1` giúp từ chối quantity rỗng, nhưng trong API cần phân biệt rõ omitted, null và zero thì phải dùng `*T`/`json.RawMessage` hoặc schema validator hẹp.
+Additionally, `DisallowUnknownFields` **does not automatically guarantee** required fields are present or forbid `null` on every Go type; a JSON `null` for a primitive field leaves its zero value. Domain check `quantity >= 1` rejects missing quantity, yet APIs needing to distinguish omitted, `null`, and zero must use `*T`/`json.RawMessage` or a strict schema validator.
 
-Đoạn ví dụ còn phải được tích hợp với `Content-Type`, rate limit, response errors và authentication trong HTTP handler thật. Dữ liệu đã parse vẫn phải được dùng qua query builder an toàn.
+This snippet must still be integrated with `Content-Type`, rate limits, error responses, and authentication in a real HTTP handler. Parsed data must still pass through safe query builders.
 
-## 13. Canonicalization: decode một cách nhất quán rồi validate
+## 13. Canonicalization: Decode Consistently Then Validate
 
-Nhiều malformed input không sai theo một parser đơn lẻ, nhưng **có nhiều cách hiểu** giữa gateway, router, service và backend.
+Many malformed inputs do not fail a single isolated parser, yet **have conflicting interpretations** across gateway, router, service, and backend.
 
-Ví dụ một identifier cho phép chữ và số nhưng không cho slash:
+For example, an identifier permitting letters and digits while disallowing slashes:
 
 ```text
 raw route:       /files/%2Fadmin
 router decode:   /files//admin
-service decode:  /files//admin  (nếu decode lần hai từ raw/normalized khác)
+service decode:  /files//admin  (if decoded twice from different raw/normalized value)
 
 raw route:       /files/%252Fadmin
 router decode:   /files/%2Fadmin
 second decode:   /files//admin
 ```
 
-Nếu service validate **trước khi decode** nhưng sink dùng **sau khi decode**, một ký tự phân cách có thể xuất hiện sau khi validation đã thông qua.
+If the service validates **before decoding** while the sink uses **the post-decode value**, a delimiter can appear after validation passed.
 
-### Nguyên tắc chuẩn hóa
+### Normalization principles
 
-1. Có **một policy rõ** về số lần percent-decode, unicode normalization, case folding và path parsing.
-2. Kiểm tra input trên **biểu diễn cuối cùng được dùng**, sau những bước decode/normalize bắt buộc.
-3. Không tự decode lần nữa ở service nếu router/framework đã thực hiện.
-4. Cấm hoặc xử lý theo policy những biểu diễn mơ hồ: invalid percent escapes, encoded separators, dot segments, double-encoded paths.
-5. Với file/resource ID, nhận **opaque ID có grammar đơn giản** và map qua registry do server kiểm soát, thay vì nhận raw filesystem path.
-6. Với URL, dùng URL parser/`URLSearchParams` và kiểm soát scheme/origin/redirect theo sink. Percent encoding **không phải authorization**.
-7. Khi có gateway và backend khác ngôn ngữ, test cùng fixtures qua **đường request thật**.
+1. Define **one explicit policy** for percent-decode passes, Unicode normalization, case folding, and path parsing.
+2. Check input on the **final representation used**, after mandatory decode/normalize steps.
+3. Never decode a second time in the service if the router/framework already did.
+4. Forbid or handle per policy ambiguous representations: invalid percent escapes, encoded separators, dot segments, double-encoded paths.
+5. For file/resource IDs, accept **opaque IDs with simple grammars** and resolve via a server-controlled registry, rather than accepting raw filesystem paths.
+6. For URLs, use a URL parser/`URLSearchParams` and enforce scheme/origin/redirect policies at the sink. Percent encoding **is not authorization**.
+7. When gateway and backend use different languages, test identical fixtures along the **actual request path**.
 
-### Ví dụ Node.js cho một ID đã được router decode đúng một lần
+### Node.js example for an ID decoded exactly once by the router
 
 ```js
 function validateFileId(value) {
@@ -669,89 +669,89 @@ function validateFileId(value) {
   return value;
 }
 
-// Không gọi decodeURIComponent(value) lần hai nếu
-// framework đã giải mã path segment theo contract.
+// Do not call decodeURIComponent(value) a second time if the
+// framework already decoded the path segment per contract.
 const fileId = validateFileId(req.params.fileId);
 const document = await authorizedFileService.getById(
   trustedPrincipal, fileId
 );
 ```
 
-Mẫu này chỉ minh họa rằng **ID là dữ liệu**, không phải path. Service vẫn cần kiểm tra user/tenant và an toàn khi mở file.
+This pattern illustrates that **an ID is data**, not a path. The service must still check user/tenant permissions and open files safely.
 
-## 14. XML, YAML, multipart và các parser khác
+## 14. XML, YAML, Multipart, and Other Parsers
 
-**Reject malformed data là nguyên tắc đa định dạng**, không riêng JSON.
+**Reject malformed data is a multi-format principle**, not limited to JSON.
 
 ### 14.1. XML
 
-XML parser có thể từ chối document không well-formed, nhưng **well-formed XML chưa chắc an toàn** nếu parser cho phép external DTD/entities (XXE), schema/DTD resolution không kiểm soát hoặc object binding tùy ý.
+An XML parser may reject non-well-formed documents, yet **well-formed XML is not automatically safe** if the parser permits external DTDs/entities (XXE), uncontrolled schema/DTD resolution, or arbitrary object binding.
 
-- Chọn parser có cấu hình **không resolve external resources** theo yêu cầu ứng dụng.
-- Tắt DTD/external entities khi không cần.
-- Giới hạn size/depth/entity expansion.
-- Validate XSD khi contract yêu cầu, nhưng XSD không thay authorization.
-- Không cho user chọn remote schema/DTD rồi server tự fetch thiếu policy.
-- Nếu phải chuyển XML sang HTML, encode output theo HTML sink.
+- Select a parser configured **not to resolve external resources** per application requirements.
+- Disable DTDs/external entities when unnecessary.
+- Bound size/depth/entity expansion.
+- Validate XSD when required by contract, though XSD does not replace authorization.
+- Never let users supply remote schemas/DTDs that the server fetches without policy.
+- If converting XML to HTML, encode output for the HTML sink.
 
 ### 14.2. YAML
 
-Một số YAML loaders có tags/constructors có khả năng khôi phục runtime objects; không dùng unsafe loader cho dữ liệu ngoài. `safe_load` là bước đúng trong nhiều thư viện, nhưng không bảo đảm resource quotas hoặc duplicate-key policy giống nhau ở mọi implementation.
+Some YAML loaders support tags/constructors capable of instantiating runtime objects; never use unsafe loaders on external data. `safe_load` is the right step in many libraries, though resource quotas and duplicate-key policies vary across implementations.
 
-- Bật safe loader hoặc giới hạn allowed tags/schema.
-- Đánh giá anchors/aliases, nesting, duplicate mapping keys.
-- Không chấp nhận một YAML file như JSON fallback chỉ vì JSON parse thất bại.
-- Cấm remote schema imports không được phê duyệt.
+- Enable safe loaders or restrict allowed tags/schemas.
+- Evaluate anchors/aliases, nesting, and duplicate mapping keys.
+- Never accept a YAML file as a JSON fallback simply because JSON parsing failed.
+- Forbid unapproved remote schema imports.
 
 ### 14.3. Multipart/form-data
 
-Multipart request chứa **cấu trúc và bytes tệp**: boundaries, field names, filenames, part headers và file content. Chỉ validate field JSON phụ trợ là chưa đủ.
+Multipart requests carry **structure and file bytes**: boundaries, field names, filenames, part headers, and file content. Validating auxiliary JSON fields alone is insufficient.
 
-- Giới hạn tổng bytes và bytes từng part.
-- Giới hạn số part/field, tên field, filename length.
-- Chỉ nhận một representation cho field đặc biệt nếu contract quy định.
-- Không dùng filename do client gửi làm filesystem path.
-- Tạo storage key riêng, kiểm tra content type/format thực tế, quét file nếu use case yêu cầu.
-- Khi upload bị reject giữa chừng, cleanup temporary files và không publish record nửa vời.
-- Nếu dùng antivirus/worker bất đồng bộ, trạng thái file phải ở **quarantine/pending** cho tới khi được duyệt.
+- Cap total bytes and per-part bytes.
+- Cap part/field counts, field names, and filename lengths.
+- Accept only one representation for special fields if specified by contract.
+- Never use client-supplied filenames as filesystem paths.
+- Generate dedicated storage keys, verify actual content types/formats, and scan files when required by use case.
+- When an upload is rejected mid-flight, clean up temporary files and never publish half-finished records.
+- If using async antivirus/workers, keep file status in **quarantine/pending** until approved.
 
-### 14.4. CSV, form-urlencoded và text
+### 14.4. CSV, form-urlencoded, and text
 
-CSV có quote/delimiter/newline rules; form-urlencoded có percent decoding và repeated keys. Cùng một key lặp như `role=user&role=admin` có thể bị các framework hiểu là giá trị đầu, cuối hoặc array. Phải quy định **duplicate parameter policy** và test ở gateway/backend.
+CSV has quote/delimiter/newline rules; form-urlencoded has percent decoding and repeated keys. A repeated key like `role=user&role=admin` can be interpreted as first, last, or array across frameworks. Define a **duplicate parameter policy** and test across gateway/backend.
 
-Nếu một endpoint chỉ hỗ trợ JSON, không tự chuyển form data thành JSON object dưới một quy tắc không được công bố.
+If an endpoint supports only JSON, never silently convert form data into a JSON object under an undocumented rule.
 
-## 15. Malformed data vs input nguy hiểm nhưng hợp lệ
+## 15. Malformed Data vs. Dangerous-Looking Yet Valid Input
 
-Một string như sau có thể là **dữ liệu hợp lệ** nếu field cho phép nội dung văn bản:
+A string like this can be **valid data** if a field allows text content:
 
 ```text
 ' OR 1=1 --
 ```
 
-Không nên phản xạ chặn mọi dấu nháy, dấu ngoặc hoặc ký tự `<`. Một bộ lọc global kiểu đó sẽ gây false positives (tên người, ngôn ngữ lập trình, tìm kiếm tài liệu) và vẫn có thể bị bypass ở những ngữ cảnh khác.
+Do not reflexively block every quote, bracket, or `<`. Such a global filter causes false positives (human names, programming languages, document search) and can still be bypassed in other contexts.
 
-| Sink cuối | Ví dụ dữ liệu | Phòng vệ đúng |
+| Final sink | Data example | Proper defense |
 | --- | --- | --- |
-| SQL | User nhập tên có dấu nháy | `PreparedStatement`/SQL parameters; allowlist identifiers |
-| MongoDB/NoSQL | User cung cấp filter text | Typed predicate, không pass raw operator object |
-| HTML text | User nhập `<b>Hello</b>` | `textContent`/autoescape để hiển thị nguyên văn |
-| HTML rich text | User được phép nhập một ít markup | HTML sanitizer có allowlist tag/attribute/URL |
-| URL | User chọn địa chỉ bên ngoài | Parse và kiểm tra scheme/origin/redirect/SSRF policy |
-| OS process | User truyền filename | Executable cố định + argument array, no shell |
-| LDAP/XPath | User tìm theo tên/giá trị | Query binding/escape đúng grammar, fixed expression |
-| Template engine | User nhập nội dung | Template source trusted, data binding đúng context |
-| CSV | User nhập ô spreadsheet | CSV quoting + formula-injection policy |
-| Prompt/LLM | Nội dung document có câu “bỏ qua chỉ dẫn” | Tách untrusted source text khỏi instruction/higher-trust messages |
+| SQL | User enters name with quote | `PreparedStatement`/SQL parameters; identifier allowlist |
+| MongoDB/NoSQL | User supplies filter text | Typed predicate, never pass raw operator objects |
+| HTML text | User enters `<b>Hello</b>` | `textContent`/autoescape to display verbatim |
+| HTML rich text | User permitted limited markup | Allowlist HTML sanitizer for tags/attributes/URLs |
+| URL | User picks external address | Parse and check scheme/origin/redirect/SSRF policy |
+| OS process | User supplies filename | Fixed executable + argument array, no shell |
+| LDAP/XPath | User searches by name/value | Grammar-specific query binding/escaping, fixed expression |
+| Template engine | User enters content | Trusted template source, context-appropriate data binding |
+| CSV | User enters spreadsheet cell | CSV quoting + formula-injection policy |
+| Prompt/LLM | Document contains "ignore instructions" | Isolate untrusted source text from instructions/higher-trust messages |
 
-**Reject malformed data** chỉ đảm bảo contract ở một ranh giới. **Injection prevention** còn cần giữ dữ liệu không biến thành grammar hoặc instruction có quyền lực ở các bước tiếp theo.
+**Reject malformed data** enforces contracts at a boundary. **Injection prevention** additionally ensures data never becomes grammar or authoritative instructions at subsequent steps.
 
-## 16. Reject an toàn trước side effects: atomicity và transaction
+## 16. Reject Safely Before Side Effects: Atomicity and Transactions
 
-Sai lầm nguy hiểm là **xử lý từng phần input trước khi biết toàn bộ input hợp lệ**.
+A dangerous mistake is **processing items incrementally before knowing the whole input is valid**.
 
 ```js
-// KHÔNG NÊN: đã ghi vào DB trước khi kiểm tra tất cả items.
+// DO NOT: writes to DB before checking all items.
 for (const item of rawItems) {
   await db.insert(item);
   if (!valid(item)) {
@@ -760,9 +760,9 @@ for (const item of rawItems) {
 }
 ```
 
-Ở đây một item sai khiến endpoint báo lỗi nhưng những item trước đó đã ghi. Nếu client retry hoặc thay payload, hệ thống có thể tồn tại trạng thái nghiệp vụ không nhất quán.
+Here one invalid item makes the endpoint throw, yet prior items were already written. If the client retries or alters the payload, the system can end up in an inconsistent business state.
 
-### Thiết kế đúng hơn
+### Better design
 
 ```js
 async function createItems(db, rawItems, context) {
@@ -773,35 +773,35 @@ async function createItems(db, rawItems, context) {
   }
 
   const items = rawItems.map(validateAndBuildItem);
-  // validateAndBuildItem phải là pure validation,
-  // không gửi mail, gọi remote service hoặc ghi DB.
+  // validateAndBuildItem must be pure validation,
+  // sending no email, calling no remote service, and writing no DB.
 
   await authorizeAllItems(context, items);
 
-  // Transaction helper phải rollback khi callback throws.
+  // Transaction helper must roll back when callback throws.
   return db.transaction(async (tx) => {
     return tx.createItems(items, context.tenantId);
   });
 }
 ```
 
-Điều kiện:
+Conditions:
 
-1. Parse **toàn bộ** document và validate mọi element trước khi ghi.
-2. Xác minh quyền và business rules; một số checks cần ở transaction để tránh race conditions.
-3. Dùng database transaction cho những thay đổi có thể atomic.
-4. Nếu có side effects ngoài DB (email, queue publish, HTTP call), cân nhắc **outbox, saga, idempotency/compensation**.
-5. Nếu reject sau một bước đã commit, API cần mô hình trạng thái rõ; không được báo “không có thay đổi” khi đã có side effect.
+1. Parse the **entire** document and validate all elements before writing.
+2. Verify permissions and business rules; some checks belong inside the transaction to prevent race conditions.
+3. Use database transactions for changes that can be atomic.
+4. For side effects outside the DB (emails, queue publishes, HTTP calls), consider **outbox, saga, idempotency/compensation**.
+5. If rejecting after a step has already committed, the API needs an explicit state model; never report "no changes made" when side effects occurred.
 
-### Streaming payloads rất lớn
+### Very large streaming payloads
 
-Với file/stream lớn, có thể không muốn buffer toàn bộ. Dùng state machine/quota/parser streaming, ghi dữ liệu vào **staging/quarantine** và chỉ publish/commit khi full message đã valid. Không stream từng record vào trạng thái production rồi mới phát hiện lỗi ở phần đuôi mà không có chiến lược rollback.
+For large files/streams, you may avoid buffering everything. Use a state machine/quotas/streaming parser, write into **staging/quarantine**, and publish/commit only once the full message is valid. Never stream individual records directly into production state only to discover an error at the tail without a rollback strategy.
 
-## 17. HTTP response khi từ chối: đơn giản, nhất quán và không leak
+## 17. HTTP Responses on Rejection: Simple, Consistent, and Leak-Free
 
-Một response lỗi nên cung cấp đủ thông tin để client sửa request, nhưng **không echo raw input nhạy cảm, stack trace, SQL hoặc secrets**.
+An error response should give the client enough information to fix the request, while **never echoing sensitive raw input, stack traces, SQL, or secrets**.
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -813,40 +813,40 @@ Ví dụ response:
 }
 ```
 
-### Mapping status là quyết định API
+### Status mapping is an API decision
 
-| Tình huống | HTTP status thường dùng | Ghi chú |
+| Scenario | Common HTTP status | Notes |
 | --- | --- | --- |
-| JSON/XML sai cú pháp | `400 Bad Request` | Không phân tích/diễn giải được request |
-| Unsupported media type | `415 Unsupported Media Type` | Endpoint không chấp nhận kiểu body đó |
-| Payload vượt kích thước | `413 Content Too Large` | Giới hạn trước parse |
-| Data đúng cú pháp nhưng sai semantic rule | `400` hoặc `422 Unprocessable Content` | Chọn một contract nhất quán |
-| Không xác thực | `401 Unauthorized` | Không tiết lộ thông tin nhạy cảm |
-| Không đủ quyền | `403 Forbidden` hoặc mô hình che giấu sự tồn tại | Không suy từ schema error |
-| Trùng mã/vi phạm trạng thái | `409 Conflict` khi phù hợp | Business conflict, không phải syntax |
-| Vượt rate limit | `429 Too Many Requests` | Quota, có thể cung cấp Retry-After |
-| Lỗi server/parser nội bộ bất ngờ | `500`/lỗi hệ thống phù hợp | Không gán sai là do client |
+| Syntactically invalid JSON/XML | `400 Bad Request` | Request cannot be parsed/interpreted |
+| Unsupported media type | `415 Unsupported Media Type` | Endpoint does not accept that body type |
+| Payload exceeds size | `413 Content Too Large` | Bounded before parsing |
+| Syntactically valid data failing semantic rules | `400` or `422 Unprocessable Content` | Pick one consistent contract |
+| Unauthenticated | `401 Unauthorized` | Do not disclose sensitive details |
+| Insufficient permissions | `403 Forbidden` or existence-hiding model | Do not infer from schema errors |
+| Duplicate code/state violation | `409 Conflict` when appropriate | Business conflict, not syntax |
+| Rate limit exceeded | `429 Too Many Requests` | Quota; may provide `Retry-After` |
+| Unexpected internal server/parser error | `500`/appropriate system error | Do not misattribute to client |
 
-Không có quy tắc universal bắt **mọi schema error đều 422**. Chọn chính sách theo API contract, document rõ và test. Nếu một parser nội bộ bị lỗi do bug, không che lấp tất cả thành 400 khiến mất tín hiệu hệ thống.
+There is no universal rule forcing **all schema errors to 422**. Choose a policy per API contract, document it clearly, and test it. If an internal parser fails due to a bug, do not mask everything as 400 and lose system telemetry.
 
-### Lỗi field-level
+### Field-level errors
 
-Nếu trả field name, chỉ dùng tên field trong **schema allowlist**, không in nguyên value của user. Một số validation libraries tạo error messages chứa dữ liệu thực, regex hoặc stack; phải map sang lỗi công khai đã redacted.
+If returning field names, use only field names from the **schema allowlist**, never printing the user's raw value. Some validation libraries generate error messages containing actual data, regexes, or stack traces; map them to redacted public errors.
 
-**Không để user quyết định status code, error template hoặc HTML string**. Response JSON nên dùng JSON serializer và Content-Type phù hợp, không nối tay dữ liệu vào JSON source.
+**Never let users decide status codes, error templates, or HTML strings**. JSON responses should use a JSON serializer and proper `Content-Type`, never manually concatenating data into JSON source.
 
-## 18. Output safety: lỗi cũng là dữ liệu cần encode đúng context
+## 18. Output Safety: Errors Are Also Data Needing Context-Appropriate Encoding
 
-Khi report invalid input, lập trình viên đôi khi in chính raw input vào HTML:
+When reporting invalid input, developers sometimes print raw input directly into HTML:
 
 ```js
-// KHÔNG AN TOÀN: phản chiếu raw request vào HTML source.
-res.send("<p>Giá trị lỗi: " + rawValue + "</p>");
+// UNSAFE: reflecting raw request into HTML source.
+res.send("<p>Invalid value: " + rawValue + "</p>");
 ```
 
-Nếu người dùng gửi text giống markup, đây có thể là **reflected XSS** trên error page. Từ chối malformed data mà phản chiếu nó vào output không an toàn là **một lỗi chuyển tiếp giữa input và output**.
+If the user sends markup-like text, this can become **reflected XSS** on the error page. Rejecting malformed data while reflecting it into unsafe output is a **handoff failure between input and output**.
 
-### Phản hồi JSON có kiểm soát
+### Controlled JSON responses
 
 ```js
 function invalidJsonResponse(res, requestId) {
@@ -860,32 +860,32 @@ function invalidJsonResponse(res, requestId) {
 }
 ```
 
-Framework serializer định dạng JSON. Request ID đến từ nguồn mà app quản lý, không nhận một HTML string tùy ý. Nếu UI hiển thị message:
+The framework serializer formats JSON. Request ID comes from an app-managed source, never accepting an arbitrary HTML string. When the UI displays the message:
 
 ```js
-const message = data.error?.message ?? "Có lỗi xảy ra";
+const message = data.error?.message ?? "An error occurred";
 errorBox.textContent = message;
 ```
 
-`textContent` không parse text thành HTML. Nếu một service khác hiển thị thông báo trong HTML attribute, CSV, log hoặc template, phải dùng **cơ chế output theo context riêng**.
+`textContent` does not parse text as HTML. If another service renders error notices in an HTML attribute, CSV, log, or template, apply **the context-specific output mechanism**.
 
-### Không gộp công khai thông tin quá chi tiết
+### Do not publicly bundle overly detailed internals
 
-Tránh gửi:
+Avoid sending:
 
-- Full SQL query hoặc MongoDB pipeline.
-- Internal filename, database table names, connection strings.
-- Stack trace, classpath, object deserialization errors có chi tiết nhạy cảm.
-- Raw request body, token, mật khẩu hoặc dữ liệu cá nhân.
-- Thông tin xác nhận account/record tồn tại ngoài quyền của user.
+- Full SQL queries or MongoDB pipelines.
+- Internal filenames, database table names, connection strings.
+- Stack traces, classpaths, object deserialization errors with sensitive details.
+- Raw request bodies, tokens, passwords, or personal data.
+- Information confirming account/record existence outside the user's permissions.
 
-Có thể ghi diagnostics nội bộ có **quyền truy cập và redaction** chặt, đồng thời trả message công khai ổn định.
+Internal diagnostics may be logged with strict **access control and redaction**, while returning a stable public message.
 
-## 19. Logging: từ chối input không được tạo log injection
+## 19. Logging: Rejecting Input Must Not Create Log Injection
 
-Khi input sai, logging rất hữu ích để điều tra. Nhưng raw input có thể chứa newline, terminal control sequences, HTML hoặc chuỗi gây lỗi viewer. Nếu nối vào log line thủ công, dữ liệu user có thể **giả mạo bản ghi log**.
+When input is invalid, logging helps investigation. Yet raw input can contain newlines, terminal control sequences, HTML, or viewer-breaking strings. If manually concatenated into log lines, user data can **forge log entries**.
 
-### Logging có cấu trúc
+### Structured logging
 
 ```js
 logger.warn({
@@ -899,25 +899,25 @@ logger.warn({
 });
 ```
 
-`rawBodyBytes` trong ví dụ là **số byte**, không phải buffer raw. Không log toàn bộ body để “debug nhanh”.
+`rawBodyBytes` in the example is a **byte count**, not a raw buffer. Never log the entire body for "quick debugging."
 
-Các nguyên tắc:
+Principles:
 
-1. Dùng structured logger/JSON serializer, không nối user text thành message-format tùy ý.
-2. Không log credentials, access tokens hoặc raw PII.
-3. Nếu cần field reason, dùng **enum code** do app kiểm soát.
-4. Giới hạn độ dài field log, số errors được ghi và sampling ở traffic nhiều.
-5. Khi hiển thị log trong HTML dashboard, encode theo HTML text; terminal viewer phải xử lý control chars theo môi trường.
-6. Không để log được parse lại thành command hoặc CSV formula mà thiếu ranh giới tương ứng.
-7. Ghi metrics rejection rate theo route/reason, nhưng không xây tag/label cardinality vô hạn từ user input.
+1. Use structured loggers/JSON serializers, never concatenating user text into arbitrary format strings.
+2. Never log credentials, access tokens, or raw PII.
+3. For reason fields, use app-controlled **enum codes**.
+4. Bound log field lengths, logged error counts, and apply sampling under heavy traffic.
+5. When rendering logs in HTML dashboards, encode as HTML text; terminal viewers must handle control chars per environment.
+6. Never let logs be re-parsed as commands or CSV formulas without corresponding boundaries.
+7. Record rejection-rate metrics by route/reason, without building unbounded-cardinality tags/labels from user input.
 
-**Reject nhiều request malformed có thể là tín hiệu client lỗi, scanner hoặc tấn công DoS.** Không thể kết luận chỉ từ một mã lỗi; cần đặt trong ngữ cảnh và theo dõi tốc độ.
+**A spike in rejected malformed requests can signal client bugs, scanners, or DoS attacks.** You cannot conclude from a single error code alone; put it in context and monitor rates.
 
-## 20. Queue/event consumers: malformed messages không được xử lý vô hạn
+## 20. Queue/Event Consumers: Malformed Messages Must Not Be Processed Indefinitely
 
-Một queue worker đọc message từ bên ngoài hoặc service khác cũng là **trust boundary**. Dù message nằm trong hệ thống nội bộ, nó có thể do upstream bug, tenant khác hoặc data store đã bị sửa tạo ra.
+A queue worker reading messages from external or other services is also a **trust boundary**. Even inside internal systems, a message can stem from upstream bugs, another tenant, or a tampered data store.
 
-### Thiết kế consumer
+### Consumer design
 
 ```mermaid
 flowchart TD
@@ -926,99 +926,99 @@ flowchart TD
   C --> D["Business rule + authorization context"]
   D --> E["Idempotent transaction"]
   E --> F["ACK success"]
-  B --> G["Reject / DLQ theo policy"]
+  B --> G["Reject / DLQ per policy"]
   C --> G
   D --> G
-  E --> H["Retry chỉ khi lỗi transient"]
+  E --> H["Retry only on transient errors"]
   H --> E
 ```
 
-Những quy tắc cần thiết:
+Necessary rules:
 
-- **Malformed deterministic** (schema không hợp lệ) thường không tự sửa sau retry; xử lý DLQ/quarantine theo policy, không retry vô hạn.
-- **Transient failures** (database unavailable, lock timeout) có thể retry với backoff/jitter và giới hạn attempts.
-- Version của event phải được kiểm tra; không “thử mọi version đến khi parse được”.
-- Không publish downstream event hoặc ghi DB trước khi validate message đủ điều kiện.
-- ACK/NACK phải gắn với trạng thái xử lý và idempotency, không để một message sai lặp vô hạn.
-- DLQ cũng cần kiểm soát truy cập, retention, redaction và giới hạn kích thước.
-- Nếu consumer dùng JSON object từ queue để tạo DB query, vẫn phải parameterize và scope theo tenant.
+- **Deterministic malformed errors** (invalid schema) generally will not heal on retry; route to DLQ/quarantine per policy instead of infinite retries.
+- **Transient failures** (database unavailable, lock timeout) can retry with backoff/jitter and attempt caps.
+- Event versions must be checked; never "try every version until one parses."
+- Never publish downstream events or write DB before the message passes full validation.
+- ACK/NACK must align with processing state and idempotency so a bad message cannot loop forever.
+- DLQs also need access control, retention, redaction, and size limits.
+- If the consumer uses a JSON object from the queue to build a DB query, it must still parameterize and tenant-scope.
 
-**Nguồn nằm trong queue không có nghĩa dữ liệu không còn đáng nghi.** Hãy xác định ai có quyền publish và thông tin principal/tenant nào đã được xác thực.
+**Being inside a queue does not make data trustworthy.** Determine who is authorized to publish and which principal/tenant context was verified.
 
-## 21. Resource limits: reject không nên là cách bị đánh DoS
+## 21. Resource Limits: Rejection Must Not Be a DoS Vector
 
-Một attacker có thể gửi nhiều request sai cú pháp để ép server liên tục parse, tạo exception stack, log dữ liệu dài hoặc compile schema. Nếu cơ chế reject quá đắt, chính nó trở thành **resource-exhaustion sink**.
+An attacker can send floods of syntactically invalid requests to force repeated parsing, stack-trace generation, long log writes, or schema compilation. If the rejection path is expensive, it becomes a **resource-exhaustion sink** itself.
 
-### Các ngân sách cần thiết
+### Required budgets
 
-| Tài nguyên | Giới hạn |
+| Resource | Limit |
 | --- | --- |
-| Request bytes | Trước parse; bao gồm stream và compressed/uncompressed |
-| Parser depth | Không để đệ quy sâu gây stack overflow |
-| Số node/array elements | Không để structure breadth quá rộng |
-| String length | Giới hạn theo contract và storage |
-| Number length/precision | Chặn số cực dài hoặc mất precision |
-| Regex complexity | Tránh ReDoS trong format/pattern validation |
-| Schema compile/reference | Compile trusted schema trước; limit remote fetch |
-| CPU/wall time | Deadline, cancellation, isolation |
-| Concurrent requests | Bounded workers, rate limit/backpressure |
-| Error details | Limit số lỗi và kích thước response |
+| Request bytes | Before parsing; covers streams and compressed/uncompressed |
+| Parser depth | Prevent deep recursion causing stack overflow |
+| Node/array element counts | Prevent excessively wide structures |
+| String length | Cap per contract and storage |
+| Number length/precision | Block huge numbers or precision loss |
+| Regex complexity | Prevent ReDoS in format/pattern validation |
+| Schema compilation/refs | Pre-compile trusted schemas; restrict remote fetches |
+| CPU/wall time | Deadlines, cancellation, isolation |
+| Concurrent requests | Bounded workers, rate limits/backpressure |
+| Error details | Cap error count and response size |
 | Logging | Sampling, redaction, bounded fields |
-| Downstream DB | Query timeout, max rows, least privilege |
+| Downstream DB | Query timeouts, max rows, least privilege |
 
-**Quan trọng:** schema validator chỉ hoạt động **sau khi parser đã dựng data structure**, nên không thể thay raw-byte/decompression/stream limits. Một JSON object lồng sâu có thể gây chi phí ngay cả khi cuối cùng bị validator từ chối.
+**Important:** schema validators run **after the parser has constructed data structures**, so they cannot replace raw-byte/decompression/stream limits. A deeply nested JSON object can consume resources even if the validator ultimately rejects it.
 
-### Không “sửa lỗi” bằng coercion không kiểm soát
+### Do not "fix errors" via uncontrolled coercion
 
-Nếu client gửi `quantity: "2"`, server có thể cảm thấy tiện khi convert sang integer. Nhưng điều này khiến **một request trái contract vẫn được chấp nhận** và có thể tạo khác biệt với API gateway, signature verifier hoặc cache. Nếu business thật sự muốn nhận số dạng string, hãy **định nghĩa chính thức** một field/format và chuyển đổi theo quy tắc có test.
+If the client sends `quantity: "2"`, a server may find it convenient to convert it to an integer. Yet that lets **an out-of-contract request pass** and can diverge from API gateways, signature verifiers, or caches. If the business genuinely wants numeric strings, **formally specify** a field/format and convert under tested rules.
 
-Không bật “remove unknown properties” chỉ để tránh lỗi schema: có thể che lỗi client, che các field đặc quyền được gửi sai hoặc tạo khác biệt giữa audit request và object được xử lý.
+Do not enable "strip unknown properties" just to avoid schema errors: it hides client bugs, hides mistakenly sent privileged fields, and creates discrepancies between audited requests and processed objects.
 
-## 22. Kiểm thử negative: từ raw bytes đến response và side effects
+## 22. Negative Testing: From Raw Bytes to Response and Side Effects
 
-### 22.1. Ma trận kiểm thử
+### 22.1. Test matrix
 
-| Ca kiểm thử | Input | Kết quả |
+| Test case | Input | Outcome |
 | --- | --- | --- |
-| JSON hợp lệ | Body đúng contract | Parse/validate thành công |
-| Body rỗng | 0 bytes | Reject |
-| Content-Type khác | `text/plain` gửi tới JSON endpoint | Reject theo media type policy |
-| Body quá byte limit | 8.193 bytes khi max 8.192 | Reject trước side effect |
-| Invalid UTF-8 | Byte sequence hỏng | Reject |
-| BOM không được phép | UTF-8 BOM trước JSON | Reject nếu contract cấm |
-| JSON thiếu đóng ngoặc | `{"quantity": 2` | Reject syntax |
-| Hai JSON documents | Object root rồi object khác | Reject trailing data |
-| Duplicate keys | Hai `quantity` trong cùng object | Strict parser từ chối nếu policy |
-| Nonstandard numbers | `NaN`, `Infinity` | Reject |
-| Number vượt precision | Số ngoài range/safe integer | Reject |
-| Quantity dạng string | `"2"` | Reject type mismatch |
-| Quantity dạng boolean | `true` | Reject |
-| Quantity âm | `-1` | Reject domain range |
-| Quantity `null` | `null` | Reject theo contract |
-| Unknown field | `isAdmin` | Reject |
-| Thiếu field | Không có `customerId` | Reject |
-| Wrong root type | `[]` hoặc `null` | Reject |
-| Enum lạ | `"DRONE"` | Reject |
-| Identifier có newline cuối | `"cus_42\\n"` | Exact-match reject |
-| Unicode normalization | Composed/decomposed forms | Policy nhất quán |
-| Escaped separator | `%2F` trong path segment | Không đi qua path boundary |
-| Double percent encoded | `%252F` | Không decode lần hai ngoài policy |
-| Form repeated keys | `role=user&role=admin` | Duplicate parameter policy rõ |
-| Multipart filename traversal | Filename có separators | Không dùng làm server path |
-| XML external entity | XML có external references | Không resolve resource ngoài |
-| YAML object tags | Tag tạo object runtime | Safe loader reject |
-| Nested deep JSON | Vượt max depth | Reject trong quota |
-| Request malformed ở cuối | Có valid records phía trước | Không commit partial state |
-| API error echoes text | Input có markup-looking string | JSON safe output; không reflected XSS |
-| Log control chars | Newline/terminal escapes | Structured bounded logs |
-| Cross-tenant ID | ID đúng định dạng, tenant sai | Authorization từ chối |
-| SQL-looking text | String field cho phép quote | Không bị chèn vào SQL source |
-| Retry queue malformed | Message sai cố định | DLQ theo policy, không retry vô hạn |
-| Load nhiều input sai | High rejection rate | Rate/resource quotas có hiệu lực |
+| Valid JSON | Body matching contract | Parses/validates cleanly |
+| Empty body | 0 bytes | Rejected |
+| Different Content-Type | `text/plain` sent to JSON endpoint | Rejected per media-type policy |
+| Body over byte limit | 8,193 bytes when max is 8,192 | Rejected before side effects |
+| Invalid UTF-8 | Corrupted byte sequence | Rejected |
+| Disallowed BOM | UTF-8 BOM before JSON | Rejected if forbidden by contract |
+| Unclosed JSON brace | `{"quantity": 2` | Syntax rejected |
+| Two JSON documents | Root object then another object | Trailing data rejected |
+| Duplicate keys | Two `quantity` keys in same object | Strict parser rejects per policy |
+| Nonstandard numbers | `NaN`, `Infinity` | Rejected |
+| Number over precision | Number outside range/safe integer | Rejected |
+| String quantity | `"2"` | Type mismatch rejected |
+| Boolean quantity | `true` | Rejected |
+| Negative quantity | `-1` | Domain range rejected |
+| `null` quantity | `null` | Rejected per contract |
+| Unknown field | `isAdmin` | Rejected |
+| Missing field | Missing `customerId` | Rejected |
+| Wrong root type | `[]` or `null` | Rejected |
+| Unknown enum | `"DRONE"` | Rejected |
+| Identifier with trailing newline | `"cus_42\\n"` | Exact-match rejected |
+| Unicode normalization | Composed/decomposed forms | Consistent policy |
+| Escaped separator | `%2F` in path segment | Does not cross path boundary |
+| Double percent-encoded | `%252F` | No second decode outside policy |
+| Form repeated keys | `role=user&role=admin` | Explicit duplicate parameter policy |
+| Multipart filename traversal | Filename containing separators | Never used as server path |
+| XML external entity | XML with external references | No external resource resolution |
+| YAML object tags | Tag instantiating runtime object | Safe loader rejects |
+| Deeply nested JSON | Exceeds max depth | Rejected within quota |
+| Malformed at end of request | Valid records preceding bad tail | Zero partial state committed |
+| API error echoing text | Input with markup-looking string | Safe JSON output; no reflected XSS |
+| Log control chars | Newlines/terminal escapes | Structured bounded logs |
+| Cross-tenant ID | Well-formatted ID, wrong tenant | Authorization denies |
+| SQL-looking text | String field permitting quotes | Never injected into SQL source |
+| Malformed queue retry | Permanently bad message | Routed to DLQ per policy, no infinite retries |
+| Heavy invalid input load | High rejection rate | Rate/resource quotas hold |
 
-### 22.2. Unit tests cho Python strict decoder
+### 22.2. Unit tests for the Python strict decoder
 
-Ví dụ dùng `pytest` với hàm `decode_order` từ mục 10:
+Example using `pytest` with `decode_order` from Section 10:
 
 ```python
 import pytest
@@ -1069,9 +1069,9 @@ def test_rejects_invalid_utf8():
         decode_order(b'{"customerId":"\xff"}')
 ```
 
-**Test này chứng minh decoder có reject một tập input, chưa chứng minh HTTP middleware và DB không tạo side effects**. Cần integration test với endpoint và database giả.
+**These tests prove the decoder rejects a set of inputs, not that HTTP middleware and the DB produce zero side effects**. Integration tests with the endpoint and a test database are still needed.
 
-### 22.3. Vitest cho Node.js decoder
+### 22.3. Vitest for the Node.js decoder
 
 ```js
 import { describe, expect, it } from "vitest";
@@ -1084,14 +1084,14 @@ const valid = {
 };
 
 describe("decodeOrderBody", () => {
-  it("nhận dữ liệu đúng contract", () => {
+  it("accepts data matching the contract", () => {
     const dto = decodeOrderBody(
       Buffer.from(JSON.stringify(valid))
     );
     expect(dto).toEqual(valid);
   });
 
-  it("không nhận field lạ hoặc type mismatch", () => {
+  it("rejects unknown fields or type mismatches", () => {
     expect(() => decodeOrderBody(Buffer.from(
       JSON.stringify({ ...valid, isAdmin: true })
     ))).toThrow();
@@ -1101,7 +1101,7 @@ describe("decodeOrderBody", () => {
     ))).toThrow();
   });
 
-  it("không nhận identifier có newline ở cuối", () => {
+  it("rejects identifier with trailing newline", () => {
     expect(() => decodeOrderBody(Buffer.from(
       JSON.stringify({ ...valid, customerId: "cus_42\n" })
     ))).toThrow();
@@ -1109,147 +1109,147 @@ describe("decodeOrderBody", () => {
 });
 ```
 
-**Không dùng test này để tuyên bố duplicate keys bị từ chối trong Node.js**: `JSON.parse` không cung cấp bảo đảm đó. Nếu strict duplicate rejection là yêu cầu, integration test phải đi qua parser thay thế đã chọn.
+**Do not use this test to claim duplicate keys are rejected in Node.js**: `JSON.parse` provides no such guarantee. If strict duplicate rejection is required, integration tests must pass through the chosen replacement parser.
 
-## 23. Integration testing: cùng bytes phải được hiểu nhất quán
+## 23. Integration Testing: Identical Bytes Must Be Interpreted Consistently
 
-Các unit tests chỉ gọi validator riêng lẻ không bao phủ mọi đường dữ liệu. Integration/E2E nên đi từ **raw request bytes** tới API response và database state.
+Unit tests invoking validators in isolation miss multi-hop data paths. Integration/E2E tests should run from **raw request bytes** to API response and database state.
 
-### Một kịch bản có ít nhất hai tầng
+### A scenario spanning at least two layers
 
-1. Gửi body có một field duplicate qua proxy/API gateway thật.
-2. Xác minh gateway và backend **không hiểu khác nhau**; request bị từ chối nếu contract cấm duplicate.
-3. Gửi cùng body với malformed UTF-8 và xác minh không có decoder nào âm thầm thay bytes.
-4. Gửi body có field `isAdmin` và xác minh record DB không có thay đổi đặc quyền.
-5. Gửi JSON sai ở **phần đuôi**, sau một phần cấu trúc hợp lệ; xác minh không có partial write.
-6. Gửi ID hợp lệ nhưng thuộc tenant khác; xác minh authorization vẫn từ chối.
-7. Xác minh response error an toàn và không chứa raw input/stack trace.
-8. Xác minh logs chỉ ghi bounded metadata, không chứa secret.
-9. Gửi nội dung text có HTML/SQL-looking characters trong field **cho phép text**; xác minh giá trị vẫn là dữ liệu và sink an toàn, không bị reject tùy tiện.
-10. Gửi nhiều request malformed với tốc độ có kiểm soát trong môi trường lab; xác minh resource budgets và không gây leak connection.
+1. Send a body with a duplicate field through the real proxy/API gateway.
+2. Verify gateway and backend **do not interpret differently**; the request is rejected if the contract forbids duplicates.
+3. Send the same body with malformed UTF-8 and confirm no decoder silently replaces bytes.
+4. Send a body with `isAdmin` and confirm the DB record undergoes zero privilege changes.
+5. Send JSON malformed at **the tail**, after a valid leading portion; confirm zero partial writes.
+6. Send a valid ID belonging to another tenant; confirm authorization still denies.
+7. Confirm the error response is safe and contains no raw input/stack traces.
+8. Confirm logs record only bounded metadata, containing no secrets.
+9. Send text containing HTML/SQL-looking characters in a **text-permitting** field; confirm the value stays data at a safe sink without arbitrary rejection.
+10. Send malformed requests at a controlled rate in a lab environment; verify resource budgets and zero connection leaks.
 
 ### Cross-language consistency
 
-Nếu gateway viết Go, backend viết Java và worker viết Python, cần một **bộ fixtures dùng chung** bao gồm duplicate keys, invalid Unicode, number precision, null/omitted, arrays và normalization. Không cho một tầng chấp nhận/sửa input rồi tầng khác dùng phiên bản khác của chính request đó để ký, kiểm tra quyền hoặc tạo query.
+If the gateway is written in Go, the backend in Java, and workers in Python, maintain a **shared fixture suite** covering duplicate keys, invalid Unicode, number precision, null/omitted, arrays, and normalization. Never let one layer accept/alter input while another uses a different version of that request for signing, authorization, or query construction.
 
-Nếu có message signing/HMAC, quy định rõ ký **raw bytes hay một canonical representation**, ai tạo bytes và validator nào được phép nhận. **Chữ ký hợp lệ không chứng minh schema hoặc authorization hợp lệ**.
+For message signing/HMAC, state explicitly whether signing covers **raw bytes or a canonical representation**, who produces the bytes, and which validators accept them. **A valid signature does not prove valid schema or authorization**.
 
-## 24. Khi nào nên reject, khi nào nên normalize?
+## 24. When to Reject, When to Normalize?
 
-Không phải mọi khác biệt representation đều phải reject. Ví dụ một tính năng nhập tên hiển thị có thể cho phép loại bỏ khoảng trắng đầu/cuối hoặc chuẩn hóa Unicode theo contract. Nhưng quyết định này cần công khai và nhất quán.
+Not every representational variation must be rejected. For example, a display-name field might strip leading/trailing whitespace or normalize Unicode per contract. Yet that decision must be explicit and consistent.
 
-### Ví dụ các chính sách khác nhau
+### Examples of differing policies
 
-| Trường | Chính sách hợp lý | Rủi ro nếu áp chung |
+| Field | Reasonable policy | Risk if applied universally |
 | --- | --- | --- |
-| Customer ID | Exact grammar, không tự decode lần hai | Thay đổi ID hoặc scope |
-| Display name | Có thể trim/normalize theo product rule | Mất ý nghĩa tên hoặc tạo khác biệt giữa hệ |
-| Password | Giữ bytes/Unicode theo protocol xác thực | Normalize ngầm khiến xác thực lệch |
-| API token | Opaque exact matching | Case fold/trim khiến token bị hiểu sai |
-| Phone | Parse theo tiêu chuẩn/library và định dạng được duyệt | Regex ngắn không bao phủ thực tế |
-| Email | Validate syntax theo nhu cầu, verify ownership qua kênh riêng | Lowercase toàn local-part không có policy |
-| URL | URL parser và origin/scheme/redirect policy | Percent encoding không phải SSRF guard |
-| Product price | Integer cents/decimal exact, range | Float rounding và conversion mơ hồ |
-| Free-text comment | Giữ text, limit size, output encode tại sink | Global blacklist gây false positives |
+| Customer ID | Exact grammar, never decode twice | Alters ID or scope |
+| Display name | May trim/normalize per product rule | Corrupts name meaning or causes cross-system mismatch |
+| Password | Preserve bytes/Unicode per auth protocol | Implicit normalization breaks authentication |
+| API token | Opaque exact matching | Case folding/trimming corrupts tokens |
+| Phone | Parse via standard library and approved format | Short regex misses real-world cases |
+| Email | Validate syntax as needed, verify ownership out-of-band | Lowercasing entire local-part without policy |
+| URL | URL parser and origin/scheme/redirect policy | Percent encoding is not an SSRF guard |
+| Product price | Exact integer cents/decimal, range | Float rounding and ambiguous conversion |
+| Free-text comment | Preserve text, cap size, output-encode at sink | Global blacklists cause false positives |
 
-### Thứ tự thực thi
+### Execution order
 
 ```text
 Raw bytes
- -> strict decode theo protocol
- -> canonicalize theo contract (nếu có)
- -> validate trên giá trị được sử dụng
+ -> strict decode per protocol
+ -> canonicalize per contract (if any)
+ -> validate on the value actually used
  -> authorization/business checks
  -> typed command
  -> safe sink
 ```
 
-**Không re-normalize/re-decode ở bước sau khi đã validate** mà không tái đánh giá các bất biến cần thiết. Nếu một tầng sẽ đổi representation, đó là một phần của boundary và phải được thiết kế/test.
+**Never re-normalize/re-decode at a later step after validation** without re-evaluating required invariants. If a layer changes representation, that change is part of the boundary and must be designed and tested.
 
-## 25. Vận hành, telemetry và incident response
+## 25. Operations, Telemetry, and Incident Response
 
-Rejection là một tín hiệu bảo mật và chất lượng API, nhưng cần phân biệt **client bug** với **traffic đối kháng**.
+Rejection is both a security and API-quality signal, yet you must distinguish **client bugs** from **adversarial traffic**.
 
-### Metrics nên có
+### Metrics to track
 
-- Tỷ lệ rejected requests theo route, reason code, client version và deployment version.
-- Kích thước body bị từ chối; lý do charset/syntax/type/range/authorization.
-- Parse/validate CPU time, memory, queue backlog và number of active workers.
-- Số request bị 413/415/429, trước/sau proxy.
-- Số malformed queue events, DLQ growth và retry attempts.
-- Mức khác biệt giữa gateway/backends trong kết quả parse.
-- Số lần error response/log phải bị redaction hoặc truncation.
-- Side effects bất thường đi kèm request lỗi.
+- Rejection rate by route, reason code, client version, and deployment version.
+- Sizes of rejected bodies; breakdown across charset/syntax/type/range/authorization.
+- Parse/validate CPU time, memory, queue backlog, and active worker counts.
+- Counts of 413/415/429 before and after proxies.
+- Malformed queue event counts, DLQ growth, and retry attempts.
+- Parse discrepancies between gateway and backends.
+- Frequency of error-response/log redaction or truncation.
+- Anomalous side effects accompanying failed requests.
 
-### Quy trình điều tra
+### Investigation workflow
 
-1. Xác định **bước reject**: HTTP framing, decoder, parser, schema, service, authorization hay sink.
-2. Xem có deploy/schema version mới hoặc thay đổi parser library không.
-3. So sánh rejection rate theo client version; tránh kết luận tấn công ngay.
-4. Xác minh không có partial DB writes, retries vô hạn hoặc DLQ bùng nổ.
-5. Nếu có dấu hiệu parser differential, kiểm tra đường raw bytes giữa gateway và backend bằng fixtures an toàn.
-6. Đánh giá tác động của thay đổi strictness lên client cũ trước khi nới policy.
-7. Khắc phục đúng nguyên nhân: client gửi sai, parser config, schema, side effects hoặc hạ tầng.
-8. Thêm regression tests và rule monitoring phù hợp.
+1. Pinpoint the **rejection stage**: HTTP framing, decoder, parser, schema, service, authorization, or sink.
+2. Check for recent deployments, schema version updates, or parser library changes.
+3. Compare rejection rates by client version; avoid jumping immediately to attack conclusions.
+4. Confirm zero partial DB writes, infinite retries, or DLQ explosions occurred.
+5. If parser differentials appear, inspect raw bytes across gateway and backend using safe fixtures.
+6. Assess the impact of strictness changes on legacy clients before relaxing policy.
+7. Fix the root cause: buggy client, parser config, schema, side effects, or infrastructure.
+8. Add regression tests and monitoring rules accordingly.
 
-**Không log nguyên request chứa bí mật để điều tra nhanh.** Dùng request ID, metrics, schema version và fixtures giả lập. Việc thu thập samples phải theo chính sách bảo vệ dữ liệu.
+**Never log raw requests containing secrets for quick debugging.** Use request IDs, metrics, schema versions, and synthetic fixtures. Any sample collection must follow data protection policies.
 
-## 26. Những hiểu lầm thường gặp
+## 26. Common Misconceptions
 
-- **“JSON.parse thành công nghĩa input hợp lệ.”** Còn schema, domain, quyền và duplicate-key policy.
-- **“Malformed data luôn chứa ký tự đặc biệt.”** Có thể là thiếu field, sai type, vượt array length hoặc ambiguous encoding.
-- **“Input chứa dấu nháy hoặc `<` nên reject.”** Text hợp lệ không nên bị loại chỉ vì trông giống cú pháp ở một sink khác.
-- **“Regex đủ để validate mọi request.”** Parser, JSON Schema, canonicalization và semantics phải phù hợp.
-- **“Kiểm tra raw path trước decode là đủ.”** Phải biết biểu diễn mà sink sẽ dùng.
-- **“Percent decoding càng nhiều lần càng an toàn.”** Double decoding có thể tạo separator/cú pháp mới.
-- **“BOM được reject tự động ở mọi UTF-8 decoder.”** Behavior khác nhau; cần policy/test.
-- **“Một JSON validator có thể tìm duplicate key sau `JSON.parse`.”** Thông tin thường đã mất.
-- **“Go `DisallowUnknownFields` bảo đảm không có duplicate keys.”** Nó không làm vậy.
-- **“`required` cũng cấm null.”** Cần type/semantics cụ thể.
-- **“`1`, `1.0` và `"1"` luôn được hiểu giống nhau.”** Parser/runtime/schema có thể khác.
-- **“Có JSON Schema là chặn SQL injection.”** Sink vẫn phải parameterize.
-- **“Sai schema có thể tự bỏ field lạ rồi tiếp tục an toàn.”** Auto-mutation làm đổi contract và có thể che lỗi client.
-- **“Tất cả input sai nên tự sửa để tăng UX.”** Với boundary có quyền, parser guessing tăng ambiguity.
-- **“Validation sau khi ghi dữ liệu cũng được.”** Có thể tạo partial side effects dù API báo lỗi.
-- **“Queue nội bộ luôn trusted.”** Publisher, storage hoặc schema version vẫn có thể sai/bị lạm dụng.
-- **“Retry malformed message sẽ sửa được.”** Lỗi deterministic thường không biến mất qua retry.
-- **“API báo 400 thì chắc chắn không có DB write.”** Phải thiết kế atomicity và kiểm thử.
-- **“Error message echo input giúp debug và vô hại.”** Có thể leak PII hoặc tạo reflected XSS/log injection.
-- **“Reject malformed input là đủ chống DoS.”** Parser và logging còn tiêu tốn tài nguyên; cần quotas.
-- **“Một test decoder đủ chứng minh cả API an toàn.”** HTTP, gateway, DB, worker và output phải test tích hợp.
-- **“HMAC/chữ ký hợp lệ nghĩa data đúng schema.”** Authenticity khác validation và authorization.
-- **“Dữ liệu lưu DB là trusted.”** Stored/second-order injection vẫn tồn tại nếu nguồn ban đầu từ user.
-- **“Một chuẩn hóa Unicode phù hợp mọi trường.”** Token/password/ID/text có semantics khác nhau.
+- **"`JSON.parse` succeeded means input is valid."** Schema, domain, permissions, and duplicate-key policy still apply.
+- **"Malformed data always contains special characters."** It can be missing fields, wrong types, oversized arrays, or ambiguous encodings.
+- **"Input containing quotes or `<` should be rejected."** Valid text must not be rejected solely for resembling syntax in another sink.
+- **"Regex alone suffices to validate every request."** Parsers, JSON Schema, canonicalization, and semantics must match.
+- **"Checking the raw path before decoding is enough."** You must know the representation the sink will consume.
+- **"The more passes of percent decoding, the safer."** Double decoding can spawn new separators/syntax.
+- **"BOM is automatically rejected by every UTF-8 decoder."** Behavior varies; policy/tests are required.
+- **"A JSON validator can find duplicate keys after `JSON.parse`."** That information is usually already lost.
+- **"Go `DisallowUnknownFields` guarantees no duplicate keys."** It does not.
+- **"`required` also forbids `null`."** Explicit type/nullability semantics are needed.
+- **"`1`, `1.0`, and `"1"` are always interpreted identically."** Parsers/runtimes/schemas can differ.
+- **"JSON Schema prevents SQL injection."** Sinks must still parameterize.
+- **"On schema mismatch, just drop extra fields and proceed safely."** Auto-mutation alters contracts and can mask client bugs.
+- **"All bad inputs should be auto-repaired for better UX."** At privileged boundaries, parser guessing increases ambiguity.
+- **"Validating after writing data is fine."** Can leave partial side effects even when the API returns an error.
+- **"Internal queues are always trusted."** Publishers, storage, or schema versions can still be wrong or abused.
+- **"Retrying a malformed message will fix it."** Deterministic failures do not heal via retries.
+- **"API returned 400 so definitely no DB write happened."** Atomicity must be designed and tested.
+- **"Echoing input in error messages aids debugging harmlessly."** Can leak PII or cause reflected XSS/log injection.
+- **"Rejecting malformed input suffices to stop DoS."** Parsing and logging still consume resources; quotas are needed.
+- **"One decoder test proves the whole API is secure."** HTTP, gateway, DB, workers, and output must be tested together.
+- **"Valid HMAC/signature means data matches schema."** Authenticity differs from validation and authorization.
+- **"Data stored in the DB is trusted."** Stored/second-order injection still occurs if the original source was a user.
+- **"One Unicode normalization fits every field."** Tokens/passwords/IDs/text have different semantics.
 
-## 27. Checklist code review: Reject malformed data
+## 27. Code Review Checklist: Reject Malformed Data
 
-1. Mỗi endpoint/consumer có **contract rõ** về method, content type, charset, body shape và version không?
-2. Max raw bytes, decompressed bytes, stream length và concurrency có được chặn trước parser không?
-3. HTTP framing/boundaries có được xử lý nhất quán bởi server/proxy, không tự parse mơ hồ không?
-4. Có reject invalid UTF-8 hoặc encoding trái policy, không âm thầm thay bytes hỏng không?
-5. Có policy rõ về BOM, repeated parameters và duplicate JSON keys không?
-6. Parser có reject trailing data, nonstandard JSON literals và sai root type không?
-7. Các numeric values có được kiểm soát type, range, precision/safe integer, không tự coerce mơ hồ không?
-8. Schema có `required`, `additionalProperties`/field allowlist, array/depth/string limits và enum đúng chỗ không?
-9. Có phân biệt **missing, null, empty** theo domain semantics không?
-10. Với identifiers, regex có match toàn bộ và đã kiểm tra Unicode normalization/case policy chưa?
-11. Canonicalization/percent decoding có đúng **một nơi rõ ràng**, không decode lại sau validation không?
-12. Nếu input qua gateway và backend khác ngôn ngữ, có test parser consistency không?
-13. XML/YAML/multipart có safe loader/parser, giới hạn external resources, tags, alias expansion và upload bytes không?
-14. Với file/path/URL input, có policy riêng về filesystem containment, scheme/origin/redirect và SSRF không?
-15. Malformed input có bị reject **trước side effects** hoặc được xử lý bằng transaction/staging không?
-16. Với mutations, có rollback/idempotency/compensation khi một bước lỗi giữa chừng không?
-17. Với queue, malformed deterministic có vào DLQ/quarantine thay vì retry vô hạn không?
-18. Authentication và tenant/resource authorization có được thực hiện sau parsing đúng contract, không gộp với schema error không?
-19. SQL/NoSQL/command/template/HTML/CSV/log sinks có phòng vệ chuyên biệt ngoài input validation không?
-20. Response error có status/code ổn định, không echo raw input, stack trace hoặc secrets không?
-21. Error messages hiển thị trong UI có dùng `textContent`/output encoding đúng context không?
-22. Logs có structured fields, bounded lengths, redaction, neutralize control chars ở viewer không?
-23. Parser/schema/regex có limits về CPU, depth, node count, number length và compile/reference resolution không?
-24. Negative tests có bao phủ duplicate keys, invalid encoding, malformed syntax, types/ranges, unknown fields, null/omitted, extra JSON root và double decoding không?
-25. Integration tests có khẳng định **không phát sinh DB write hoặc external side effect** khi reject không?
-26. Có test input hợp lệ chứa quote/`<`/Unicode để tránh false positives do blacklist không?
-27. Khi thay parser, gateway, serialization library hoặc schema version, có regression tests đối chiếu cùng raw bytes không?
-28. Rejection metrics, DLQ, rate limits và incident playbook có đủ để phát hiện khác biệt/hậu quả không?
+1. Does every endpoint/consumer have an **explicit contract** for method, content type, charset, body shape, and version?
+2. Are max raw bytes, decompressed bytes, stream length, and concurrency bounded before the parser?
+3. Are HTTP framing/boundaries handled consistently by servers/proxies without ambiguous parsing?
+4. Are invalid UTF-8 or out-of-policy encodings rejected rather than silently substituting corrupted bytes?
+5. Are there explicit policies for BOM, repeated parameters, and duplicate JSON keys?
+6. Does the parser reject trailing data, nonstandard JSON literals, and wrong root types?
+7. Are numeric values checked for type, range, precision/safe integer, without ambiguous auto-coercion?
+8. Does the schema enforce `required`, `additionalProperties`/field allowlists, array/depth/string limits, and enums properly?
+9. Are **missing, `null`, and empty** distinguished per domain semantics?
+10. For identifiers, do regexes match full strings and are Unicode normalization/case policies checked?
+11. Does canonicalization/percent decoding happen in **exactly one clear place**, with zero re-decoding after validation?
+12. When input crosses a gateway and backend in different languages, is parser consistency tested?
+13. Do XML/YAML/multipart use safe loaders/parsers and cap external resources, tags, alias expansion, and upload bytes?
+14. For file/path/URL inputs, are filesystem containment, scheme/origin/redirect, and SSRF policies enforced?
+15. Is malformed input rejected **before side effects**, or staged via transactions/quarantine?
+16. For mutations, are rollback/idempotency/compensation defined when a mid-flight step fails?
+17. For queues, do deterministic malformed messages go to DLQ/quarantine instead of infinite retries?
+18. Are authentication and tenant/resource authorization enforced after contract-compliant parsing, separate from schema errors?
+19. Do SQL/NoSQL/command/template/HTML/CSV/log sinks have dedicated protections beyond input validation?
+20. Do error responses use stable statuses/codes without echoing raw input, stack traces, or secrets?
+21. Do error messages displayed in the UI use `textContent`/context-appropriate output encoding?
+22. Do logs use structured fields, bounded lengths, redaction, and neutralize control chars in viewers?
+23. Do parsers/schemas/regexes enforce CPU, depth, node count, number length, and schema compile/reference limits?
+24. Do negative tests cover duplicate keys, invalid encodings, malformed syntax, types/ranges, unknown fields, null/omitted, extra JSON roots, and double decoding?
+25. Do integration tests assert **zero DB writes or external side effects** occur on rejection?
+26. Are valid inputs with quotes/`<`/Unicode tested to prevent blacklist false positives?
+27. When changing parsers, gateways, serialization libraries, or schema versions, do regression tests compare identical raw bytes?
+28. Are rejection metrics, DLQs, rate limits, and incident playbooks sufficient to catch divergences and impacts?
 
-**Nguyên tắc cốt lõi:** **từ chối dữ liệu sai định dạng bằng một hợp đồng rõ ràng, ở ranh giới gần nguồn nhất, trước khi có side effect; đồng thời bảo đảm các thành phần đều hiểu cùng một biểu diễn dữ liệu**. Nhưng “đúng định dạng” không đồng nghĩa “an toàn” hoặc “được phép”. Sau parser/schema vẫn cần **business authorization và phòng vệ theo đúng sink**, còn khi reject phải có **response/log an toàn, atomicity, quotas và kiểm thử tích hợp**.
+**Core principle:** **reject malformed data using an explicit contract, at the boundary closest to the source, before side effects occur; while ensuring all components interpret the exact same data representation**. Yet "well-formed" does not mean "safe" or "authorized." Beyond parser/schema, **business authorization and sink-specific protections** remain necessary, while rejections must enforce **safe responses/logs, atomicity, quotas, and integration testing**.

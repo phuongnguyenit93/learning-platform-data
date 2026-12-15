@@ -1,33 +1,33 @@
-# Encryption at rest: mã hóa dữ liệu lưu trữ trong hệ thống mật khẩu
+# Encryption at Rest: Encrypting Stored Data in Password Systems
 
-## 1. Encryption at rest giải quyết vấn đề gì?
+## 1. What Problem Does Encryption at Rest Solve?
 
-Trong chương **Database**, bài **“Encryption at rest”** tập trung vào việc bảo vệ dữ liệu khi nó **đang được lưu trên đĩa, volume, snapshot, bản sao lưu hoặc các phương tiện lưu trữ lâu dài**, thay vì chỉ bảo vệ dữ liệu khi gửi qua mạng.
+Within the **Database** chapter, the article **"Encryption at Rest"** focuses on protecting data while it **resides on disks, volumes, snapshots, backups, or persistent storage media**, rather than only protecting data sent over the network.
 
-Một hệ thống xác thực thường lưu nhiều loại dữ liệu: **password hash**, salt, thông số KDF, thông tin tài khoản, trạng thái phiên, dữ liệu recovery, audit và đôi khi cả khóa hoặc secret thuộc ứng dụng. Nếu ổ đĩa bị lấy cắp, snapshot bị chia sẻ sai hoặc backup bị sao chép trái phép, kẻ tấn công có thể đọc được file lưu trữ. **Encryption at rest** nhằm làm cho những byte đã mã hóa không thể đọc được nếu người lấy dữ liệu **không có khóa giải mã phù hợp**.
+An authentication system typically stores many kinds of data: **password hashes**, salts, KDF parameters, account details, session state, recovery data, audit records, and sometimes application keys or secrets. If a drive is stolen, a snapshot is mis-shared, or a backup is copied without authorization, attackers can read the raw storage files. **Encryption at rest** aims to render those encrypted bytes unreadable to anyone **lacking the proper decryption key**.
 
-Tuy nhiên, bài học quan trọng nhất trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** là: **mã hóa dữ liệu khi lưu trữ không thay thế việc lưu mật khẩu bằng password hashing chuyên dụng**. Module này hướng dẫn lưu và xác minh password trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh **Argon2id, bcrypt, scrypt, PBKDF2**, dùng salt, work factor và bảo vệ luồng đăng nhập.
+However, the most important lesson in the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module is this: **encrypting data at rest does not replace storing passwords with dedicated password hashing**. This module teaches how to store and verify passwords against offline guessing, distinguish password hashing from standard encryption, compare **Argon2id, bcrypt, scrypt, PBKDF2**, and apply salts, work factors, and login flow protections.
 
-Một database có mã hóa toàn đĩa vẫn có thể phục vụ câu lệnh `SELECT password_hash` cho một ứng dụng hoặc tài khoản DB có quyền đọc. Nếu bản sao **đã giải mã** của password hashes bị lấy đi, đối thủ vẫn có thể thử đoán ngoại tuyến dựa trên scheme, salt và cost của từng record. Hai lớp bảo vệ phải được đánh giá riêng.
+A database with full-disk encryption will still serve `SELECT password_hash` results to an authorized application or DB account. If a **decrypted** copy of password hashes is exfiltrated, an adversary can still run offline guessing attacks using each record's scheme, salt, and cost. Both defensive layers must be evaluated separately.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this article, you will be able to:
 
-1. Phân biệt **encryption at rest**, **encryption in transit**, **encryption in use** và **password hashing**.
-2. Giải thích lớp mã hóa ổ đĩa/volume, TDE của database, mã hóa backup và mã hóa trường ở ứng dụng.
-3. Lập threat model cho ổ đĩa, snapshot, backup, read replica, database export và tài khoản DB bị chiếm.
-4. Nhận biết trường hợp **TDE bảo vệ được** và trường hợp TDE **không ngăn được truy vấn SQL hợp lệ nhưng trái mục đích**.
-5. Hiểu khái niệm **AEAD, key encryption key (KEK), data encryption key (DEK), envelope encryption**.
-6. Áp dụng nguyên tắc quản lý nonce, AAD, authentication tag và khóa phiên bản mà không tự chế thuật toán.
-7. Thiết kế quyền KMS/HSM, rotation, rewrap, re-encryption và khôi phục sau sự cố.
-8. Kiểm tra điểm rò rỉ ở transaction logs/WAL, temporary files, crash dumps, exports và telemetry.
-9. Phân biệt **salt công khai**, **pepper bí mật** và **khóa mã hóa** trong hệ thống xác thực.
-10. Xây dựng checklist, test matrix và chỉ số để chứng minh bảo vệ thực sự, không chỉ đánh dấu một checkbox “encryption enabled”.
+1. Distinguish **encryption at rest**, **encryption in transit**, **encryption in use**, and **password hashing**.
+2. Explain disk/volume encryption, database TDE, backup encryption, and application-layer field encryption.
+3. Build threat models covering disks, snapshots, backups, read replicas, database exports, and compromised DB accounts.
+4. Identify scenarios where **TDE protects** versus where TDE **cannot stop valid but abusive SQL queries**.
+5. Understand **AEAD, key encryption keys (KEKs), data encryption keys (DEKs), and envelope encryption**.
+6. Apply rules for managing nonces, AAD, authentication tags, and key versions without inventing algorithms.
+7. Design KMS/HSM permissions, rotation, rewrapping, re-encryption, and post-incident recovery.
+8. Inspect leak vectors in transaction logs/WAL, temporary files, crash dumps, exports, and telemetry.
+9. Distinguish **public salts**, **secret pepper**, and **encryption keys** in authentication systems.
+10. Build checklists, test matrices, and metrics that prove real protection rather than ticking an "encryption enabled" checkbox.
 
-### 1.2. Một tình huống khởi đầu
+### 1.2. An Opening Scenario
 
-Giả sử một nền tảng chạy PostgreSQL trên volume được mã hóa. Ứng dụng lưu:
+Suppose a platform runs PostgreSQL on an encrypted volume. The application stores:
 
 ```text
 user_id, email, password_hash, password_scheme, created_at
@@ -38,39 +38,39 @@ argon2id,
 2026-11-01T10:00:00Z
 ```
 
-Dòng dữ liệu là **minh họa**, không phải credential thật. Volume encryption giúp người ngoài không đọc thẳng các block của ổ đĩa đã mã hóa khi họ chỉ có file/thiết bị ở trạng thái khóa. Nhưng khi database chạy bình thường, ứng dụng được cấp quyền có thể truy vấn và nhận **password hash đã được database giải mã ở tầng lưu trữ**. Password hash vẫn phải có salt riêng, cost phù hợp và được xác minh bằng KDF chuyên dụng.
+This row is **illustrative**, not a real credential. Volume encryption prevents outsiders from directly reading blocks off an encrypted disk when they only possess locked files or hardware. Yet while the database runs normally, an authorized application can query and receive **password hashes already decrypted by the database at the storage layer**. Password hashes must still use individual salts, appropriate costs, and dedicated KDF verification.
 
-## 2. Phân biệt dữ liệu nghỉ, truyền tải, sử dụng và dẫn xuất mật khẩu
+## 2. Comparing Data at Rest, in Transit, in Use, and Password Derivation
 
-| Cơ chế | Đối tượng/ranh giới | Bảo vệ trước | Không tự bảo vệ trước |
+| Mechanism | Target / Boundary | Protects Against | Does Not Automatically Protect Against |
 |---|---|---|---|
-| **Encryption at rest** | Byte trên disk, volume, database file, snapshot, backup | Mất phương tiện lưu trữ hoặc bản sao ciphertext không có key | SQL query qua DB đang mở, app bị chiếm, key bị lộ |
-| **Encryption in transit** | Dữ liệu từ client đến server hoặc giữa các service | Nghe lén/sửa đổi lưu lượng trên đường truyền khi TLS được cấu hình đúng | Endpoint thu thập plaintext, log, malware |
-| **Encryption in use** | Dữ liệu trong quá trình xử lý, có thể gồm confidential computing chuyên biệt | Một số threat model liên quan memory/host, tùy công nghệ | Không tự động bảo vệ mọi memory access hoặc code bị chiếm |
-| **Password hashing** | Password verifier lưu trong credential store | Hạn chế tốc độ đoán offline khi hash DB bị lộ | Password bị phishing, plaintext trong runtime, token bị lấy |
-| **MFA / passkey** | Xác thực bổ sung hoặc khóa công khai theo RP | Nhiều dạng account takeover từ password đơn lẻ | SQL injection đọc DB, lộ stored data, token/session theft |
-| **Token hashing/secret management** | Reset token, API token, key material | Lộ verifier token, quyền truy cập secret tùy thiết kế | Sai cách phát hành, log, TTL và thu hồi |
+| **Encryption at rest** | Bytes on disk, volumes, DB files, snapshots, backups | Stolen storage media or ciphertext copies without keys | SQL queries against unlocked DB, compromised app, exposed keys |
+| **Encryption in transit** | Data from client to server or between services | Network eavesdropping/tampering when TLS is properly configured | Endpoints capturing plaintext, logs, malware |
+| **Encryption in use** | Data during processing, potentially specialized confidential computing | Certain memory/host threat models, depending on technology | All memory access or compromised code automatically |
+| **Password hashing** | Password verifiers stored in credential stores | Slows offline guessing when hash DB is leaked | Phished passwords, runtime plaintext, stolen tokens |
+| **MFA / passkeys** | Additional factors or RP-bound public keys | Many password-only account takeovers | SQL injection reading DB, stored data leaks, token/session theft |
+| **Token hashing/secret management** | Reset tokens, API tokens, key material | Token verifier leaks, secret access depending on design | Bad issuance, logging, TTL, and revocation |
 
-**At rest không có nghĩa “dữ liệu trong mọi tình huống đều ở dạng mã hóa”.** Khi database đã được mở khóa để phục vụ truy vấn, một số tầng mã hóa như TDE có thể giải mã các trang dữ liệu một cách trong suốt trước khi ứng dụng đọc kết quả.
+**At rest does not mean "data stays encrypted in every situation."** Once a database is unlocked to serve queries, storage layers like TDE transparently decrypt data pages before the application reads query results.
 
-### 2.1. Password hashing không phải encryption
+### 2.1. Password Hashing Is Not Encryption
 
-**Mã hóa thông thường** có một khóa và thao tác giải mã. **Password hashing** được thiết kế để từ password ứng viên tạo/verifiy một kết quả dẫn xuất **một chiều** có chi phí, không cần và không được cung cấp chức năng “giải mã mật khẩu”.
+**Standard encryption** involves a key and a decryption operation. **Password hashing** is designed to produce/verify a costly **one-way** derived value from a candidate password, with neither the need nor any mechanism to "decrypt the password."
 
-Ví dụ sai:
+Wrong example:
 
 ```text
-# KHÔNG NÊN LƯU PASSWORD NGƯỜI DÙNG NHƯ SAU
+# DO NOT STORE USER PASSWORDS LIKE THIS
 password_ciphertext = AES_Encrypt(database_key, plaintext_password)
-# Login: AES_Decrypt(...) -> so sánh password gốc
+# Login: AES_Decrypt(...) -> compare original password
 ```
 
-Nếu khóa bị lộ, rất nhiều mật khẩu có thể bị giải mã trực tiếp. Password hash đúng chuẩn không có khóa giải mã plaintext; đối thủ phải **đoán ứng viên** và trả chi phí KDF tương ứng.
+If the key is exposed, large numbers of passwords can be decrypted directly. Proper password hashes have no key to recover plaintext; adversaries must **guess candidates** and pay the KDF cost per guess.
 
-Ví dụ đúng về mô hình:
+Sound conceptual model:
 
 ```text
-Khi đặt password:
+When setting a password:
   hash_record = PasswordKDF.hash(
       password,
       fresh_random_salt,
@@ -78,232 +78,232 @@ Khi đặt password:
   )
   database.store(hash_record)
 
-Khi login:
+At login:
   record = database.get_password_hash(user_id)
   ok = PasswordKDF.verify(record, candidate_password)
-  nếu ok: tiếp tục account/MFA/session policy
+  if ok: continue account/MFA/session policy
 ```
 
-Trong triển khai thật, dùng API `hash`/`verify` của thư viện được bảo trì. Không tự ghép salt, thuật toán hay so sánh digest bằng mã tự viết khi thư viện cung cấp chức năng an toàn hơn.
+In real implementations, use the `hash`/`verify` APIs of a maintained library. Do not manually piece together salts, algorithms, or digest comparisons with custom code when libraries provide safer primitives.
 
-### 2.2. Có thể mã hóa database chứa password hash không?
+### 2.2. Should a Database Containing Password Hashes Also Be Encrypted?
 
-**Có.** Password hash + salt/cost và thông tin tài khoản vẫn là dữ liệu cần bảo vệ. Database encryption at rest bổ sung một lớp chống việc mất disk, backup hoặc snapshot ở trạng thái ciphertext.
+**Yes.** Password hashes + salts/costs and account info remain sensitive data worth protecting. Database encryption at rest adds a layer against physical disk, backup, or snapshot loss while in ciphertext form.
 
-Nhưng không được vì đã bật TDE mà chuyển sang `SHA256(password)` hoặc plaintext. **Layered defense:** password KDF bảo vệ khi **stored verifier đã bị lấy ở dạng sử dụng được**, còn encryption at rest bảo vệ khi **chỉ phương tiện lưu trữ bị lấy mà khóa không bị lấy**.
+Never switch to `SHA256(password)` or plaintext simply because TDE is enabled. **Layered defense:** password KDFs protect when **usable stored verifiers are extracted**, whereas encryption at rest protects when **only storage media are taken without the keys**.
 
-## 3. Threat model: kẻ tấn công nắm được thứ gì?
+## 3. Threat Model: What Does the Attacker Actually Hold?
 
-Để đánh giá hiệu quả encryption at rest, không chỉ hỏi “đã bật AES-256 chưa?”, mà phải xác định **dữ liệu đối thủ có** và **khóa giải mã có nằm trong phạm vi bị chiếm hay không**.
+To judge encryption at rest, do not merely ask "is AES-256 enabled?"—determine **what data the adversary holds** and **whether decryption keys lie within the compromised boundary**.
 
-### 3.1. Ma trận kịch bản
+### 3.1. Scenario Matrix
 
-| Tình huống | Kẻ tấn công có gì? | Encryption at rest có ích? | Lớp bảo vệ khác vẫn cần |
+| Scenario | What Does the Attacker Have? | Does Encryption at Rest Help? | Other Protections Still Needed |
 |---|---|---|---|
-| Mất ổ SSD tháo khỏi server đã tắt | Ciphertext block, không có key và không còn phiên mở khóa | **Rất hữu ích** nếu khóa được quản lý tách biệt | Xóa key, boot policy, backup security |
-| Lộ bản snapshot chỉ gồm ciphertext | Snapshot encrypted không có quyền KMS | **Hữu ích** nếu key/policy không lộ | IAM, KMS, audit |
-| Backup được export thành file plaintext | Dữ liệu đã được DB giải mã trước khi export | **Không đủ**; TDE của volume nguồn không bao phủ file mới | Mã hóa backup/export riêng |
-| SQL injection trên DB đang chạy | Khả năng thực thi truy vấn và đọc kết quả | **Thường không ngăn được** khi DB đã tự giải mã | Parameterized queries, least privilege, app-level auth |
-| DB account có quyền `SELECT` bị lộ | Truy vấn dữ liệu qua DB | **Không đủ** đối với TDE | DB IAM, row-level access, application-layer field encryption nếu phù hợp |
-| App server bị chiếm và có quyền KMS decrypt | SQL results cùng quyền xin giải mã | **Hạn chế**, tùy tách quyền/bảo vệ key | Isolation, KMS policy, segmentation, monitoring |
-| Object storage backup lộ nhưng backup riêng đã mã hóa | Ciphertext và không có backup DEK/KEK | **Có ích** | Phân quyền key, retention, integrity |
-| Full core dump của Auth service bị lộ | Có thể chứa plaintext password, token và key trong RAM | **Không tự ngăn được** | Secret lifetime, crash policy, reporter allowlist |
-| Khóa mã hóa và ciphertext cùng bị lộ | Đối thủ có cả dữ liệu và cách giải mã | **Có thể thất bại hoàn toàn** đối với dữ liệu ấy | Key separation, rotation, incident response |
-| DB dump chứa password hash đã giải mã | Scheme, salt/cost và digest | TDE nguồn **không chặn offline cracking** | Argon2id/bcrypt/scrypt/PBKDF2, password quality, MFA |
+| SSD stolen from powered-off server | Ciphertext blocks, no keys and no unlocked session | **Very helpful** if keys are managed separately | Key erasure, boot policy, backup security |
+| Ciphertext-only snapshot leaked | Encrypted snapshot without KMS permissions | **Helpful** if keys/policies are uncompromised | IAM, KMS, auditing |
+| Backup exported as plaintext file | Data already decrypted by DB prior to export | **Insufficient**; source volume TDE does not cover the new file | Dedicated backup/export encryption |
+| SQL injection on running DB | Ability to execute queries and read results | **Usually does not stop** once DB transparently decrypts | Parameterized queries, least privilege, app-level auth |
+| DB account with `SELECT` compromised | Ability to query data through the DB | **Insufficient** for TDE | DB IAM, row-level access, app-layer field encryption where fitting |
+| App server compromised with KMS decrypt access | SQL results plus permission to request decryption | **Limited**, depending on key isolation/access split | Isolation, KMS policies, segmentation, monitoring |
+| Object-storage backup leaked, separately encrypted | Ciphertext without backup DEK/KEK | **Helpful** | Key permissions, retention, integrity |
+| Full core dump of Auth service leaked | May contain plaintext passwords, tokens, and keys in RAM | **Cannot stop automatically** | Secret lifetimes, crash policies, reporter allowlists |
+| Encryption key and ciphertext both leaked | Adversary has both data and decryption capability | **Can fail completely** for that data | Key separation, rotation, incident response |
+| DB dump containing decrypted password hashes | Scheme, salt/cost, and digests | Source TDE **cannot stop offline cracking** | Argon2id/bcrypt/scrypt/PBKDF2, password quality, MFA |
 
-### 3.2. Kẻ có quyền truy vấn khác kẻ có file đĩa
+### 3.2. Query Access Differs from Disk File Access
 
-Đây là sự phân biệt quan trọng:
+This distinction is essential:
 
-- **Storage thief:** lấy block/snapshot/file vật lý; không nhất thiết có quyền điều hành DB. Volume/TDE thường bảo vệ tốt nếu key không ở cùng phạm vi.
-- **Authorized-but-compromised DB session:** truy vấn thông qua database đang hoạt động. TDE có thể giải mã trong suốt và trả dữ liệu cho session đó.
-- **Application compromise:** mã độc trong process có thể thấy dữ liệu sau khi giải mã, hoặc gọi KMS bằng danh tính của service nếu service có quyền.
-- **Key management compromise:** ảnh hưởng toàn bộ phạm vi dữ liệu dưới key và có thể kéo dài qua nhiều bản backup.
+- **Storage thief:** obtains physical blocks/snapshots/files; does not necessarily hold DB operator rights. Volume/TDE typically protects well if keys live outside the same boundary.
+- **Authorized-but-compromised DB session:** queries through a running database. TDE may decrypt transparently and return data to that session.
+- **Application compromise:** malicious code inside the process sees decrypted data or calls KMS using the service's identity if authorized.
+- **Key management compromise:** impacts the entire scope of data under that key and can span multiple backups.
 
-**Tuyên bố “TDE bảo vệ trước SQL injection” thường sai ranh giới.** TDE không tự sửa query injection, phân quyền ứng dụng hay truy cập DB hợp lệ.
+**Claiming "TDE protects against SQL injection" usually misstates the boundary.** TDE does not fix query injection, application authorization, or valid DB access.
 
-### 3.3. Tại sao lại cần nhiều lớp?
+### 3.3. Why Are Multiple Layers Needed?
 
-Mỗi lớp bảo vệ có thể thất bại trong những điều kiện khác nhau:
+Every defensive layer can fail under different conditions:
 
 ```mermaid
 flowchart TD
-    A["Dữ liệu người dùng/password verifier"]
-    B["Password KDF + salt riêng và cost"]
-    C["DB access control + query an toàn"]
+    A["User data / password verifiers"]
+    B["Password KDF + per-hash salt and cost"]
+    C["DB access control + safe queries"]
     D["Encryption at rest: volume/TDE/backup"]
-    E["KMS/HSM + chính sách khóa"]
-    F["IAM, logging tối thiểu, monitoring"]
-    G["Snapshot hoặc ổ đĩa bị lấy"]
-    H["SQL injection/DB credential bị lấy"]
-    I["App/key compromise"]
+    E["KMS/HSM + key policies"]
+    F["IAM, minimal logging, monitoring"]
+    G["Stolen snapshot or disk"]
+    H["SQL injection / stolen DB credentials"]
+    I["App / key compromise"]
     A --> B
     A --> C
     A --> D --> E
     C --> F
-    D -. "Chống đọc block nếu không có key" .-> G
-    C -. "Giảm quyền đọc DB" .-> H
-    E -. "Giảm phạm vi và quyền key" .-> I
+    D -. "Blocks raw block reads without key" .-> G
+    C -. "Reduces DB read privileges" .-> H
+    E -. "Limits key scope and access" .-> I
 ```
 
-Sơ đồ biểu thị các **lớp phòng vệ**, không phải một chuỗi biến đổi trong đó password hash được “mã hóa nhiều lớp” theo thứ tự bắt buộc. Kiến trúc thực tế có thể kết hợp chúng ở nhiều tầng khác nhau.
+The diagram depicts **defensive layers**, not a transformation chain where password hashes are "multi-encrypted" in a strict pipeline. Real architectures combine these controls across tiers.
 
-## 4. Ba cấp độ encryption at rest thường gặp
+## 4. Three Common Tiers of Encryption at Rest
 
-### 4.1. Full-disk / block-volume encryption
+### 4.1. Full-Disk / Block-Volume Encryption
 
-Cơ chế này mã hóa **block lưu trữ** ở tầng ổ đĩa/volume. Ví dụ điển hình là volume encryption do hệ điều hành hoặc nền tảng cloud quản lý.
+This encrypts **storage blocks** at the disk/volume tier, such as OS-managed or cloud-managed volume encryption.
 
-**Ưu điểm:**
+**Advantages:**
 
-- Ít thay đổi code và schema database.
-- Bao phủ nhiều file dữ liệu đặt trên cùng volume.
-- Thường thuận tiện cho backup/snapshot tích hợp với nền tảng nếu cấu hình đúng.
-- Giúp bảo vệ dữ liệu khi thiết bị lưu trữ bị tháo hoặc snapshot ở dạng ciphertext bị lấy.
+- Minimal changes to application code and database schemas.
+- Covers multiple data files placed on the same volume.
+- Often integrates smoothly with platform backups/snapshots when configured properly.
+- Protects data if storage hardware is removed or ciphertext snapshots are taken.
 
-**Giới hạn:**
+**Limitations:**
 
-- Khi volume đã mount/unlock, process có quyền đọc filesystem thường thấy byte plaintext.
-- Không tự phân biệt người được phép đọc cột `email` và cột nhạy cảm khác.
-- Không tự bảo đảm các bản dump/export/backup lưu **ngoài volume** cũng được mã hóa.
-- Không bảo vệ khi key hoặc quyền unlock volume bị chiếm.
+- Once mounted/unlocked, processes with filesystem read rights typically see plaintext bytes.
+- Cannot distinguish a caller permitted to read `email` from sensitive columns.
+- Does not guarantee dumps/exports/backups stored **outside the volume** are encrypted.
+- Offers no protection if unlock keys or volume-unlock rights are compromised.
 
-### 4.2. Transparent Data Encryption (TDE) của database
+### 4.2. Database Transparent Data Encryption (TDE)
 
-TDE là tên thường dùng cho chức năng mã hóa file hoặc page ở tầng database, tùy engine/edition và sản phẩm. Cách hiện thực không giống nhau giữa các hệ CSDL; không nên khẳng định mọi PostgreSQL/MySQL/SQL Server/Oracle/cloud managed database dùng cùng API hoặc cùng phạm vi file.
+TDE is a common name for database-layer file or page encryption, varying by engine, edition, and vendor. Implementations differ across DBMS products; never assume PostgreSQL, MySQL, SQL Server, Oracle, or managed cloud databases share identical APIs or file coverage.
 
-**Đặc trưng thường gặp:**
+**Common characteristics:**
 
-- Engine ghi dữ liệu lên đĩa ở dạng đã mã hóa và đọc/giải mã trong quá trình phục vụ truy vấn.
-- Ứng dụng có thể dùng SQL gần như không đổi.
-- Có cơ chế quản lý master key, database encryption key hoặc tích hợp KMS.
-- Một số engine bảo vệ data files, log hoặc temporary files khác nhau; phải kiểm tra documentation/version.
+- Engine writes encrypted data to disk and decrypts on read while serving queries.
+- Applications can run SQL virtually unchanged.
+- Manages master keys, database encryption keys, or KMS integrations.
+- Engines differ in how they cover data files, logs, or temporary files; check exact documentation and versions.
 
-**Ranh giới:** sau khi engine giải mã page để thực thi query, user/session có quyền vẫn có thể nhận plaintext của cột được truy vấn. TDE **không thay row-level authorization hoặc chống SQL injection**.
+**Boundary:** after the engine decrypts pages to execute a query, authorized users/sessions still receive plaintext column values. TDE **does not replace row-level authorization or SQL injection defenses**.
 
-### 4.3. Application-level / field-level encryption
+### 4.3. Application-Level / Field-Level Encryption
 
-Ứng dụng mã hóa **giá trị của một số trường** trước khi đưa vào database. Ví dụ cột `recovery_contact`, một document nhạy cảm hoặc thông tin cá nhân đặc biệt có thể được bảo vệ bằng AEAD do ứng dụng kiểm soát.
+The application encrypts **specific field values** before writing to the database. For example, a `recovery_contact` column, a sensitive document, or special personal data can be protected with application-controlled AEAD.
 
-**Ưu điểm tiềm năng:**
+**Potential advantages:**
 
-- Database hoặc người có quyền `SELECT` nhưng **không có quyền decrypt** có thể chỉ thấy ciphertext.
-- Có thể dùng key per tenant, per data class hoặc per record để giảm phạm vi ảnh hưởng.
-- Có thể tách quyền operator DB và quyền đọc dữ liệu gốc, nếu hạ tầng khóa thực sự phân tách.
+- The database or users with `SELECT` privileges who **lack decrypt permissions** see only ciphertext.
+- Supports per-tenant, per-data-class, or per-record keys to shrink blast radius.
+- Can separate DB operator access from reading raw sensitive data if key infrastructure is truly isolated.
 
-**Chi phí và giới hạn:**
+**Costs and limitations:**
 
-- Ứng dụng phải quản lý key, encryption metadata, lỗi giải mã, schema và rotation.
-- Truy vấn tìm kiếm, sort, index, uniqueness và aggregation trên ciphertext có thể khó hoặc mất chức năng.
-- Ứng dụng hoặc worker được phép giải mã vẫn có thể bị xâm nhập.
-- Phần mềm thứ ba/analytics cần quyền đọc dữ liệu sẽ đòi hỏi thiết kế phân quyền kỹ hơn.
-- Không nên dùng nó để **mã hóa có thể đảo ngược mật khẩu tài khoản** thay password KDF.
+- The application must handle keys, encryption metadata, decryption errors, schemas, and rotation.
+- Searching, sorting, indexing, uniqueness checks, and aggregation on ciphertext become difficult or impossible.
+- Applications or workers authorized to decrypt can still be compromised.
+- Third-party analytics tools needing data access require careful permission design.
+- Must not be used to **reversibly encrypt account passwords** in place of a password KDF.
 
-### 4.4. So sánh nhanh
+### 4.4. Quick Comparison
 
-| Tiêu chí | Volume encryption | TDE | Application field-level encryption |
+| Criterion | Volume Encryption | TDE | Application Field-Level Encryption |
 |---|---|---|---|
-| Tầng triển khai | OS/cloud block storage | Database engine/managed DB | Application/service |
-| Thay code ứng dụng | Thường rất ít | Thường ít | Nhiều hơn, cần schema và key handling |
-| Giữ SQL query bình thường | Có | Thường có | Có hạn chế cho field ciphertext |
-| Bảo vệ khi mất raw disk | Có nếu key không lộ | Có nếu phạm vi đúng | Có cho field được mã hóa |
-| Bảo vệ trước DB `SELECT` trái phép | Không | Thường không | Có thể, nếu DB actor không có decrypt key |
-| Key management | OS/cloud/storage platform | DB/KMS/hệ thống quản lý key | App + KMS/HSM/secret management |
-| Vấn đề rotation | Volume/key lifecycle | DB master/data key lifecycle | DEK/KEK version và data migration |
-| Phụ thuộc phân quyền ứng dụng | Vẫn cần | Vẫn cần | Rất cần, nhất là decrypt path |
+| Deployment layer | OS/cloud block storage | Database engine/managed DB | Application/service |
+| App code changes | Usually minimal | Usually minimal | Substantial; needs schema and key handling |
+| Normal SQL queries preserved | Yes | Usually yes | Restricted for ciphertext fields |
+| Protects raw disk theft | Yes if keys unexposed | Yes if file scope covered | Yes for encrypted fields |
+| Protects unauthorized DB `SELECT` | No | Usually no | Possible if DB actor lacks decrypt key |
+| Key management | OS/cloud/storage platform | DB/KMS/key management system | App + KMS/HSM/secret management |
+| Rotation concerns | Volume/key lifecycle | DB master/data key lifecycle | DEK/KEK versioning and data migration |
+| Reliance on app permissions | Still needed | Still needed | Crucial, especially along decrypt path |
 
-Không nhất thiết phải chọn **chính xác một** cấp độ. Nhiều hệ thống dùng volume/TDE cho toàn kho và field encryption cho một số cột rủi ro cao. Nhưng lớp bổ sung phải có lợi ích tương xứng với complexity và khả năng vận hành.
+You do not have to pick **just one** tier. Many systems use volume/TDE for the whole store plus field encryption on select high-risk columns. Any added layer should justify its complexity and operational overhead.
 
-## 5. Những nơi dễ bị bỏ sót ngoài bảng dữ liệu chính
+## 5. Easily Overlooked Locations Beyond Primary Data Tables
 
-Một database không chỉ có một file table data. Khi triển khai, cần lập bản đồ những bản sao có thể sinh ra:
+A database is more than one table data file. When deploying encryption, map every copy that can be generated:
 
-- **Write-ahead log (WAL), redo/transaction log:** có thể chứa hình thức biểu diễn dữ liệu khác hoặc ghi lại thay đổi, tùy engine.
-- **Temporary files:** sort/hash join/spill ra disk, query temp table hoặc index build.
-- **Database exports:** `pg_dump`, logical backup, CSV export, admin UI download, data warehouse sync.
-- **Snapshots và read replicas:** được tạo ở region, account hoặc tenant khác.
-- **Backup incremental/full và log shipping:** có lifetime dài, rotation/key khác nguồn.
-- **Change data capture (CDC):** một stream message có thể chứa giá trị cột đã giải mã.
-- **Application logs/APM:** ORM debug, SQL bind parameters, exception context.
-- **Crash dumps/heap snapshots:** có thể chứa plaintext password ứng viên, bearer token hoặc DEK trong memory.
-- **Object storage và attachment:** data exports đính kèm ticket, báo cáo điều tra.
-- **Caches/search indexes:** Redis, full-text search, OLAP hoặc cache application có thể giữ bản sao plaintext.
-- **Staging/test:** dữ liệu production được copy để tái hiện lỗi, nhưng khóa/quyền yếu hơn.
+- **Write-ahead logs (WAL), redo/transaction logs:** may store alternate representations of data or change records depending on the engine.
+- **Temporary files:** sort/hash-join spills to disk, query temp tables, or index builds.
+- **Database exports:** `pg_dump`, logical backups, CSV exports, admin UI downloads, data warehouse syncs.
+- **Snapshots and read replicas:** created in other regions, accounts, or tenants.
+- **Incremental/full backups and log shipping:** long lifetimes and differing key rotation cycles from primary.
+- **Change data capture (CDC):** stream messages may carry decrypted column values.
+- **Application logs/APM:** ORM debug logs, SQL bind parameters, exception contexts.
+- **Crash dumps/heap snapshots:** may hold plaintext candidate passwords, bearer tokens, or DEKs in memory.
+- **Object storage and attachments:** data exports attached to tickets or investigation reports.
+- **Caches/search indexes:** Redis, full-text search, OLAP, or app caches keeping plaintext copies.
+- **Staging/test:** production data copied for debugging into environments with weaker keys/permissions.
 
-### 5.1. Mã hóa “source DB” không đồng nghĩa mọi bản sao được bảo vệ
+### 5.1. Encrypting the "Source DB" Does Not Automatically Protect All Copies
 
-Nếu volume chính được mã hóa nhưng lệnh export sinh file `users.csv` **ở dạng rõ**, file mới không tự nhận bảo vệ từ volume ban đầu khi được chuyển sang nơi khác.
+If the primary volume is encrypted yet an export job creates `users.csv` **in plaintext**, that new file inherits no protection from the original volume once moved elsewhere.
 
-Ngược lại, backup application-level được mã hóa riêng bằng key có thể tiếp tục bảo vệ dữ liệu dù rời khỏi storage gốc. Luôn kiểm tra **định dạng cuối cùng của dữ liệu ở điểm lưu trữ/nhận**.
+Conversely, an application-level backup encrypted with its own key continues protecting data even outside original storage. Always inspect the **final format of data at every storage and destination point**.
 
-### 5.2. Snapshot và quyền KMS phải đi cùng nhau
+### 5.2. Snapshots and KMS Permissions Must Be Evaluated Together
 
-Một snapshot đã mã hóa chỉ hữu ích nếu đối thủ lấy snapshot **không đồng thời được phép sử dụng key giải mã**. Nếu policy cho cả một role quyền `snapshot:read` và `kms:decrypt` trên cùng tập khóa, ranh giới bảo vệ có thể yếu hơn kỳ vọng.
+An encrypted snapshot helps only if an adversary obtaining the snapshot **cannot also use the decryption key**. If a policy grants one role both `snapshot:read` and `kms:decrypt` on the same keys, the protective boundary may be weaker than assumed.
 
-Cần audit quyền copy/share snapshot, restore, decrypt, key grants, key aliases, backup operators và cross-account/region replication. KMS key name hoặc “customer-managed” không tự bảo đảm đúng least privilege.
+Audit permissions for copying/sharing snapshots, restoring, decrypting, key grants, key aliases, backup operators, and cross-account/region replication. A KMS key name or "customer-managed" label does not guarantee least privilege.
 
-## 6. KMS, HSM và ranh giới của khóa
+## 6. KMS, HSM, and Key Boundaries
 
-### 6.1. Bốn khái niệm không nên trộn lẫn
+### 6.1. Four Concepts That Must Not Be Mixed Up
 
-- **Plaintext:** dữ liệu gốc trước khi mã hóa.
-- **Data encryption key (DEK):** khóa đối xứng dùng để mã hóa trực tiếp dữ liệu, ví dụ qua AES-GCM.
-- **Key encryption key (KEK):** khóa dùng để wrap/encrypt DEK.
-- **Key Management Service (KMS):** dịch vụ cung cấp quyền, audit, lifecycle và thao tác quản lý khóa; có thể dựa vào HSM tùy nhà cung cấp/kiểu key.
+- **Plaintext:** original data before encryption.
+- **Data encryption key (DEK):** symmetric key used directly to encrypt data, e.g., via AES-GCM.
+- **Key encryption key (KEK):** key used to wrap/encrypt DEKs.
+- **Key Management Service (KMS):** service providing access controls, auditing, lifecycles, and key operations; may be HSM-backed depending on provider/key type.
 
-**HSM** là phần cứng/chức năng bảo vệ khóa và thực hiện phép mật mã theo chính sách. Nhưng không phải cứ gọi API HSM/KMS nghĩa là plaintext DEK **không bao giờ** vào memory ứng dụng: một số mô hình envelope encryption cho ứng dụng lấy DEK plaintext để mã hóa cục bộ.
+An **HSM** is hardware/functionality protecting keys and performing cryptographic operations per policy. Yet calling a KMS/HSM API does not mean the plaintext DEK **never** enters application memory: several envelope encryption models give the application the plaintext DEK to encrypt locally.
 
-### 6.2. Ai được phép decrypt?
+### 6.2. Who Should Be Allowed to Decrypt?
 
-Cần thiết kế danh tính riêng:
+Design distinct identities:
 
-1. **Database engine/storage:** có quyền truy cập key cho TDE hoặc volume khi cần khởi động/đọc.
-2. **Auth service:** có quyền xem password hash cho verify; thông thường **không cần giải mã mật khẩu gốc**.
-3. **Profile/recovery service:** chỉ decrypt trường cụ thể khi có authorization.
-4. **Backup/restore job:** quyền mã hóa, sao lưu, khôi phục theo phạm vi; không mặc định decrypt mọi dữ liệu production.
-5. **DB administrator:** vận hành schema/backup; nếu có field encryption và tách key tốt, có thể không có decrypt permission của field dữ liệu nhạy cảm.
-6. **Security operations:** có quyền audit/rotation được kiểm soát, không cần đọc plaintext hàng loạt.
+1. **Database engine/storage:** authorized to access TDE or volume keys on startup/reads.
+2. **Auth service:** authorized to view password hashes for verification; normally **never needs to decrypt original passwords**.
+3. **Profile/recovery service:** decrypts only specific fields when authorized.
+4. **Backup/restore jobs:** scoped encryption, backup, and restore rights; never blanket-decrypting all production data by default.
+5. **DB administrators:** manage schemas/backups; with good field encryption and key separation, they can lack decrypt rights on sensitive fields.
+6. **Security operations:** controlled audit/rotation rights without needing bulk plaintext reads.
 
-Tách **quyền đọc ciphertext** khỏi **quyền gọi decrypt** là giá trị lớn của một số thiết kế field-level encryption. Nhưng nếu ứng dụng bị chiếm có cả hai quyền, kẻ tấn công có thể khai thác khả năng giải mã của ứng dụng.
+Separating **ciphertext read access** from **decrypt call permissions** is a major benefit of field-level encryption. However, if a compromised application holds both privileges, attackers can abuse the app's decryption path.
 
-### 6.3. Không lưu khóa cạnh ciphertext thiếu phân tách
+### 6.3. Never Store Keys Next to Ciphertext Without Isolation
 
-Mô hình sau tự triệt tiêu mục tiêu tách khóa:
+This pattern defeats key separation entirely:
 
 ```text
 users table:
   encrypted_recovery_data
-  encryption_key_plaintext  <-- cùng DB và cùng backup!
+  encryption_key_plaintext  <-- same DB and same backup!
 ```
 
-Một người lấy backup có cả dữ liệu lẫn key. DEK có thể được lưu **đã wrap** bằng KEK nằm ở KMS/HSM với chính sách truy cập tách biệt; ciphertext và wrapped DEK có thể nằm gần nhau, nhưng **KEK nguyên bản** không được nằm cùng dump dữ liệu.
+Anyone grabbing a backup gets both data and key. A DEK can be stored **wrapped** under a KEK held in KMS/HSM with isolated access policies; ciphertext and wrapped DEKs may sit near one another, while the **raw KEK** must never appear in data dumps.
 
-### 6.4. Salt, pepper và encryption key là ba vai trò khác nhau
+### 6.4. Salt, Pepper, and Encryption Keys Play Three Different Roles
 
-| Thành phần | Có phải bí mật? | Dùng cho việc gì? |
+| Component | Is It Secret? | What Is It Used For? |
 |---|---|---|
-| **Salt** của password KDF | Thông thường **không** | Làm mỗi verifier độc lập, giảm precomputation/cross-account optimization |
-| **Pepper** của cơ chế password | **Có** | Bổ sung secret server-side nếu thiết kế áp dụng |
-| **DEK** | **Có** | Mã hóa/giải mã data field hoặc object |
-| **KEK** | **Có** | Bảo vệ DEK và vận hành key lifecycle |
-| **Authentication tag** của AEAD | Không cần giữ bí mật | Kiểm tra tính toàn vẹn/xác thực ciphertext |
-| **Nonce/IV** của AEAD | Thường không cần bí mật | Đảm bảo thuật toán hoạt động an toàn với quy tắc uniqueness |
+| Password KDF **salt** | Normally **no** | Makes each verifier independent, reducing precomputation/cross-account optimizations |
+| Password **pepper** | **Yes** | Adds a server-side secret if adopted by design |
+| **DEK** | **Yes** | Encrypts/decrypts data fields or objects |
+| **KEK** | **Yes** | Protects DEKs and governs key lifecycle |
+| AEAD **authentication tag** | Does not need secrecy | Verifies integrity/authenticity of ciphertext |
+| AEAD **nonce/IV** | Usually does not need secrecy | Ensures safe cipher operation under uniqueness rules |
 
-**Không đặt salt trong KMS** để “bảo mật hơn”; salt của password hash không phải key. Ngược lại, không đặt pepper/KMS credential trong cột `salt` và nghĩ rằng đó là một secret đúng cách.
+**Do not put salts in KMS** to "make them more secure"; a password hash salt is not a key. Conversely, never place pepper or KMS credentials inside a `salt` column thinking that makes them properly protected secrets.
 
-## 7. Mã hóa có xác thực: vì sao AEAD quan trọng?
+## 7. Authenticated Encryption: Why AEAD Matters
 
-Khi xây **field-level encryption**, việc giữ bí mật dữ liệu chưa đủ; ứng dụng còn phải phát hiện dữ liệu bị **sửa đổi** trong DB, backup hoặc trên đường lưu trữ.
+When building **field-level encryption**, keeping data confidential is not enough; the application must also detect whether data was **tampered with** in the DB, backups, or storage paths.
 
-Một lớp mã hóa thông dụng trong ứng dụng hiện đại là **Authenticated Encryption with Associated Data (AEAD)**, ví dụ **AES-GCM** hoặc **ChaCha20-Poly1305** từ thư viện đã được đánh giá.
+A standard primitive in modern applications is **Authenticated Encryption with Associated Data (AEAD)**, such as **AES-GCM** or **ChaCha20-Poly1305** from an evaluated library.
 
-### 7.1. Các thành phần của một record AEAD
+### 7.1. Components of an AEAD Record
 
 ```text
 plaintext
   + DEK (secret)
-  + nonce (theo quy tắc thuật toán, không tái dùng nguy hiểm)
-  + AAD (metadata cần ràng buộc, không mã hóa)
+  + nonce (per algorithm rules, never dangerously reused)
+  + AAD (bound metadata, unencrypted)
       |
       v
 Authenticated Encryption
@@ -311,90 +311,90 @@ Authenticated Encryption
       +--> ciphertext
       +--> authentication tag
 
-Storage có thể chứa: key_id + nonce + ciphertext + tag + AAD context
+Storage may hold: key_id + nonce + ciphertext + tag + AAD context
 ```
 
-- **Ciphertext:** dữ liệu đã được mã hóa.
-- **Tag:** dùng để phát hiện thay đổi ciphertext/AAD/key/nonce sai; giải mã thất bại nếu xác thực không thành công.
-- **Nonce:** trong AES-GCM thường dùng nonce 96 bit theo một chiến lược đảm bảo **không trùng dưới cùng key**.
-- **AAD (Additional Authenticated Data):** thông tin không cần bí mật nhưng phải được ràng buộc với ciphertext, ví dụ `tenant_id`, `record_id`, `field_name`, schema version.
-- **Key ID/version:** cho phép chọn đúng key khi decrypt và hỗ trợ rotation; bản thân key ID không phải key.
+- **Ciphertext:** encrypted data.
+- **Tag:** detects modified ciphertext/AAD or wrong key/nonce; decryption fails if verification fails.
+- **Nonce:** AES-GCM typically uses a 96-bit nonce with a strategy guaranteeing **no reuse under the same key**.
+- **AAD (Additional Authenticated Data):** non-secret context bound to the ciphertext, e.g., `tenant_id`, `record_id`, `field_name`, schema version.
+- **Key ID/version:** identifies the right key for decryption and supports rotation; key ID itself is not a secret key.
 
-### 7.2. Nonce reuse có thể phá bảo mật
+### 7.2. Nonce Reuse Can Break Security
 
-**Tái sử dụng cùng nonce với cùng key trong AES-GCM là lỗi nghiêm trọng.** Nó có thể phá tính bí mật và tính toàn vẹn của dữ liệu dưới các điều kiện nhất định. Không tạo nonce từ timestamp có độ phân giải thấp, `user_id % 1000` hoặc bộ đếm được reset sau restart mà không có thiết kế chống trùng.
+**Reusing the same nonce with the same key in AES-GCM is a critical failure.** It can compromise both confidentiality and integrity under certain conditions. Never build nonces from low-resolution timestamps, `user_id % 1000`, or counters that reset on restart without collision-prevention design.
 
-Với nonce ngẫu nhiên 96 bit, vẫn cần đánh giá **ngân sách số lần mã hóa trên một key**, xác suất collision và hướng dẫn thư viện/chuẩn. Đối với workload lớn, chiến lược nonce/counter hoặc key rotation cần được thiết kế riêng; không nói “random 12 byte luôn an toàn vô hạn”.
+Even with 96-bit random nonces, evaluate the **encryption budget per key**, collision probability, and library/standard guidance. For high-volume workloads, design dedicated nonce/counter or key rotation strategies rather than claiming "12 random bytes are infinitely safe."
 
-### 7.3. AAD ngăn tráo ciphertext giữa các hàng/cột
+### 7.3. AAD Prevents Ciphertext Swapping Across Rows or Columns
 
-Ví dụ nếu hai record dùng cùng key và cấu trúc, kẻ có quyền sửa DB có thể cố sao chép ciphertext từ tài khoản A sang tài khoản B. Nếu AAD ràng buộc `tenant_id`, `record_id` và `field_name`, việc đem ciphertext sang vị trí khác sẽ khiến xác minh tag **thất bại** khi decrypt theo AAD mong đợi.
+If two records share the same key and layout, an attacker with DB write access could copy ciphertext from account A into account B. If AAD binds `tenant_id`, `record_id`, and `field_name`, moving ciphertext elsewhere causes tag verification to **fail** when decrypting with the expected AAD.
 
-**AAD phải được tạo từ ngữ cảnh đáng tin** của record được truy xuất, không lấy từ một field tùy ý do attacker gửi rồi mặc nhiên coi là chuẩn. Không phải mọi metadata đều cần AAD; lựa chọn phải theo threat model và lifecycle của row (ví dụ đổi primary key có thể làm dữ liệu không decrypt được nếu chưa re-encrypt).
+**AAD must be constructed from trusted context** of the retrieved record, never blindly accepted from an attacker-supplied field. Not every piece of metadata belongs in AAD; choose fields based on the threat model and row lifecycle (for instance, changing a primary key can make records undecryptable unless re-encrypted).
 
-### 7.4. Không tự thiết kế “AES + SHA-256” tùy tiện
+### 7.4. Do Not Invent Ad-Hoc "AES + SHA-256" Constructions
 
-Đừng tự nối `AES-CTR(plaintext)` rồi `SHA256(ciphertext)` để tạo “tag”: một digest không khóa không thể xác thực dữ liệu như MAC/AEAD đúng chuẩn.
+Do not glue `AES-CTR(plaintext)` with `SHA256(ciphertext)` to create a "tag": an unkeyed digest cannot authenticate data like a proper MAC/AEAD construction.
 
-Hãy dùng thư viện có AEAD được bảo trì, xác minh return của decrypt, từ chối ciphertext/tag malformed và phân loại lỗi mà không log plaintext/key/ciphertext dài không cần thiết.
+Use a maintained AEAD library, check decryption return status, reject malformed ciphertexts/tags, and classify errors without logging plaintext, keys, or long ciphertexts unnecessarily.
 
-## 8. Envelope encryption: dùng DEK để mã hóa dữ liệu và KEK để bảo vệ DEK
+## 8. Envelope Encryption: DEKs for Data, KEKs to Protect DEKs
 
-**Envelope encryption** thường được dùng khi ứng dụng cần mã hóa một field hoặc object nhưng không muốn đưa plaintext encryption key vào database.
+**Envelope encryption** is commonly used when an application must encrypt fields or objects without storing plaintext encryption keys in the database.
 
-### 8.1. Quy trình mã hóa
+### 8.1. Encryption Workflow
 
-1. Ứng dụng hoặc KMS tạo một **DEK ngẫu nhiên** theo thuật toán/độ dài được phê duyệt.
-2. Dữ liệu được mã hóa bằng DEK, thường qua AEAD.
-3. DEK được **wrap/encrypt** dưới một KEK được quản lý trong KMS/HSM.
-4. Database lưu **ciphertext + nonce/tag + wrapped DEK + key ID + metadata**, không lưu plaintext DEK.
-5. Khi cần đọc, ứng dụng có quyền gọi KMS unwrap DEK, giải mã AEAD và kiểm tra tag/AAD.
-6. Plaintext DEK tồn tại trong memory ứng dụng trong cửa sổ giải mã; cần giảm lifetime, copy và quyền truy cập.
+1. The application or KMS generates a **random DEK** matching an approved algorithm and key length.
+2. Data is encrypted using the DEK, typically via AEAD.
+3. The DEK is **wrapped/encrypted** under a KEK managed inside KMS/HSM.
+4. The database stores **ciphertext + nonce/tag + wrapped DEK + key ID + metadata**, never the plaintext DEK.
+5. When reading, an authorized application calls KMS to unwrap the DEK, decrypts via AEAD, and verifies tag/AAD.
+6. The plaintext DEK resides in application memory during the decryption window; minimize its lifetime, copies, and exposure.
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng
+    participant A as Application
     participant K as KMS/Key service
     participant DB as Database
-    A->>K: Sinh/ủy quyền DEK và wrap dưới KEK
-    K-->>A: DEK plaintext tạm + wrapped DEK
-    A->>A: AEAD encrypt dữ liệu với nonce + AAD
-    A->>DB: Lưu ciphertext/tag/nonce/wrapped DEK/key ID
-    DB-->>A: Commit thành công
-    Note over A,K: Quyền dùng KEK tách khỏi quyền đọc DB
-    A->>DB: Đọc ciphertext và metadata
+    A->>K: Generate/authorize DEK and wrap under KEK
+    K-->>A: Temporary plaintext DEK + wrapped DEK
+    A->>A: AEAD encrypt data with nonce + AAD
+    A->>DB: Store ciphertext/tag/nonce/wrapped DEK/key ID
+    DB-->>A: Commit succeeded
+    Note over A,K: KEK permissions separated from DB read permissions
+    A->>DB: Read ciphertext and metadata
     DB-->>A: Ciphertext + wrapped DEK
-    A->>K: Yêu cầu unwrap theo quyền và context
-    K-->>A: DEK plaintext tạm nếu được phép
-    A->>A: AEAD decrypt và verify tag/AAD
+    A->>K: Request unwrap per permissions and context
+    K-->>A: Temporary plaintext DEK if authorized
+    A->>A: AEAD decrypt and verify tag/AAD
 ```
 
-Đây là **một mô hình**, không phải một API chuẩn duy nhất. Một số KMS cung cấp **GenerateDataKey** trả về cả plaintext DEK và encrypted DEK, một số có API `encrypt/decrypt` với quy tắc payload riêng. Thiết kế phải theo provider/runtime thực tế.
+This is a **conceptual model**, not one universal API. Some KMS providers offer `GenerateDataKey` returning both plaintext and encrypted DEKs, while others expose `encrypt/decrypt` APIs with specific payload rules. Adapt designs to actual provider and runtime behavior.
 
-### 8.2. Nên dùng một DEK cho bao nhiêu dữ liệu?
+### 8.2. How Much Data Should Share One DEK?
 
-Có nhiều chiến lược:
+Several strategies exist:
 
-- **Một DEK cho từng record/object:** phạm vi key hẹp, dễ quản lý nonce trong một số thiết kế, nhưng metadata và KMS operations có thể lớn.
-- **Một DEK cho tenant hoặc nhóm dữ liệu:** giảm overhead, nhưng nếu DEK lộ thì nhiều record bị ảnh hưởng; nonce uniqueness và rotation phải được quản lý nghiêm ngặt.
-- **Một DEK theo phiên/batch:** cân bằng overhead và blast radius; yêu cầu kế hoạch khóa/nonce/kết thúc batch.
-- **Key derivation dưới secret master:** có thể phù hợp trong thiết kế được thẩm định, nhưng không tự tạo scheme KDF cho encryption key khi chưa hiểu miền sử dụng.
+- **One DEK per record/object:** narrow key scope, simpler nonce management in some designs, though metadata and KMS call volume can be high.
+- **One DEK per tenant or data group:** lowers overhead, yet a leaked DEK impacts many records; nonce uniqueness and rotation must be strictly controlled.
+- **One DEK per session/batch:** balances overhead and blast radius; requires key/nonce/batch-closure planning.
+- **Key derivation under a master secret:** viable in reviewed designs, though never invent a custom encryption-key KDF without deep domain analysis.
 
-Với AES-GCM, dùng DEK riêng cho từng record và thực hiện một lần mã hóa trên mỗi DEK có thể đơn giản hóa quản lý nonce uniqueness. Tuy nhiên re-encrypt, cập nhật field và retry vẫn cần tạo DEK/nonce đúng quy tắc, không tái sử dụng một cặp key+nonce khi encrypt lại nội dung khác.
+With AES-GCM, using a dedicated DEK per record and performing a single encryption per DEK simplifies nonce uniqueness. Even then, re-encryption, field updates, and retries must follow proper DEK/nonce rules—never reuse a key+nonce pair when encrypting different content.
 
-### 8.3. Key caching có đánh đổi
+### 8.3. Trade-Offs of Key Caching
 
-Nếu mỗi lần đọc cần gọi KMS, hệ thống có thể chịu latency/cost và phụ thuộc availability. Một số ứng dụng cache DEK đã unwrap trong memory với TTL nhỏ. Điều này giảm KMS load nhưng làm tăng **lifetime của plaintext key trong process**, nguy cơ heap/crash dump và khả năng decryption khi ứng dụng bị xâm nhập.
+Calling KMS on every read incurs latency, cost, and availability coupling. Some applications cache unwrapped DEKs in memory with a short TTL. This reduces KMS load yet extends **plaintext key lifetime inside the process**, raising heap/crash-dump exposure and decryption risk if compromised.
 
-Không có quy tắc “cache DEK luôn sai” hoặc “cache DEK luôn tốt”. Cần xác định threat model, TTL, giới hạn số key, isolation và khả năng revoke trên KMS **có hiệu lực với key đã cache hay không**.
+There is no absolute rule that "caching DEKs is always wrong" or "always right." Evaluate the threat model, TTL, key count caps, isolation, and whether KMS key revocation **takes effect against cached keys**.
 
-## 9. Thực hành Python: mã hóa một trường bằng AES-GCM và KMS giả định
+## 9. Python Practice: Encrypting a Field with AES-GCM and a Mock KMS
 
-Ví dụ dưới đây minh họa **phân tách DEK/KEK**, dùng AEAD có nonce và AAD. Nó **không tạo KMS thật**, không lưu database thật và không dùng password/credential production. Các hàm `wrap_key` và `unwrap_key` là giao diện trừu tượng phải được triển khai bằng KMS/HSM được phê duyệt.
+The example below demonstrates **DEK/KEK separation** using AEAD with nonces and AAD. It **does not implement a real KMS**, real DB persistence, or production credentials. `wrap_key` and `unwrap_key` are abstract interfaces that must be backed by an approved KMS/HSM.
 
 ```python
-# Python minh họa cấu trúc, yêu cầu thư viện "cryptography".
-# Không sao chép thẳng thành endpoint production.
+# Illustrative Python structure; requires the "cryptography" library.
+# Do not copy verbatim into a production endpoint.
 import base64
 import json
 import os
@@ -410,7 +410,7 @@ def b64d(value: str) -> bytes:
     return base64.b64decode(value, validate=True)
 
 def make_aad(tenant_id: str, record_id: str) -> bytes:
-    # Canonical encoding phải được version hóa và cố định.
+    # Canonical encoding must be versioned and deterministic.
     fields = {
         "field": "recovery_contact",
         "record_id": record_id,
@@ -431,16 +431,16 @@ def encrypt_recovery_contact(
     if len(plaintext) > 16_384:
         raise ValueError("Input exceeds approved field limit")
 
-    # Một DEK ngẫu nhiên riêng cho record này.
+    # Fresh random DEK dedicated to this record.
     dek = AESGCM.generate_key(bit_length=256)
-    nonce = os.urandom(12)  # 96-bit nonce; đúng một encrypt/DEK.
+    nonce = os.urandom(12)  # 96-bit nonce; strictly one encrypt per DEK.
     aad = make_aad(tenant_id, record_id)
     ciphertext_and_tag = AESGCM(dek).encrypt(
         nonce, plaintext, aad
     )
 
-    # KMS phải kiểm tra quyền, key ID và encryption context.
-    # Không lưu plaintext DEK vào database hoặc log.
+    # KMS must verify permissions, key ID, and encryption context.
+    # Never store plaintext DEK in database or logs.
     wrapped_dek = kms.wrap_key(
         key_id=KEY_ID,
         key_bytes=dek,
@@ -464,11 +464,11 @@ def decrypt_recovery_contact(
     record_id: str,
     kms
 ) -> bytes:
-    # Authorization cho tenant/record phải xảy ra TRƯỚC bước này.
+    # Authorization for tenant/record must occur BEFORE this step.
     if stored["schema_version"] != SCHEMA_VERSION:
         raise ValueError("Unsupported encrypted record format")
     if stored["key_id"] != KEY_ID:
-        # Production có key registry/version được phê duyệt.
+        # Production needs an approved key registry/version list.
         raise ValueError("Key ID outside approved policy")
 
     dek = kms.unwrap_key(
@@ -486,178 +486,178 @@ def decrypt_recovery_contact(
     )
     return plaintext
 
-# Không print plaintext, DEK, wrapped key hay token.
-# Không có KMS adapter ở đây: code là một hợp đồng thiết kế.
+# Never print plaintext, DEK, wrapped key, or tokens.
+# No KMS adapter here: this code is a design contract.
 ```
 
-### 9.1. Vì sao ví dụ dùng AAD ràng buộc record?
+### 9.1. Why Does the Example Bind the Record via AAD?
 
-`tenant_id`, `record_id`, tên trường và schema version được đưa vào AAD khi encrypt. Khi decrypt, ứng dụng tạo lại AAD từ **ngữ cảnh record đã được xác thực**. Nếu ciphertext của người A bị sao chép sang record B mà `record_id` khác, giải mã với AAD của B sẽ thất bại.
+`tenant_id`, `record_id`, field name, and schema version go into AAD during encryption. During decryption, the application reconstructs AAD from the **authenticated record context**. If person A's ciphertext is copied onto record B with a different `record_id`, decrypting with B's AAD fails.
 
-**Nhưng:** AAD không tự thực hiện authorization. Nếu server cho attacker chọn `tenant_id` hoặc `record_id` rồi dùng chúng để truy xuất dữ liệu không thuộc quyền, cần có **kiểm tra quyền độc lập** trước khi gọi KMS. Tag hợp lệ không chứng minh người gọi được phép xem plaintext.
+**However:** AAD does not perform authorization on its own. If the server lets an attacker pick `tenant_id` or `record_id` to look up unauthorized records, **independent authorization checks** are needed before calling KMS. A valid tag does not prove the caller is authorized to view the plaintext.
 
-### 9.2. Vì sao hàm mã hóa chỉ nhận bytes?
+### 9.2. Why Does the Encryption Function Take Only `bytes`?
 
-Một secret hoặc trường dữ liệu cần encoding rõ ràng. Nếu một service mã hóa UTF-8 nhưng service khác cố giải mã như UTF-16 hoặc tự `trim`, dữ liệu có thể biến đổi ngoài ý muốn. Nên xác định một encoding/schema version và test compatibility.
+A secret or data field needs explicit encoding. If one service encodes UTF-8 while another decodes UTF-16 or silently runs `trim`, data can mutate unexpectedly. Define one encoding/schema version and test compatibility.
 
-### 9.3. Những giới hạn của mã minh họa
+### 9.3. Limitations of the Illustrative Code
 
-- Mã chưa có KMS thật, DB transaction, retry và parser limit đầy đủ.
-- `KEY_ID` cố định chỉ để minh họa; production cần key registry và hỗ trợ record có key version cũ.
-- `os.urandom(12)` là nonce ngẫu nhiên 96 bit; vì mỗi record dùng **DEK mới và một lần encrypt**, ví dụ tránh tái dùng key+nonce. Với reuse một DEK cho nhiều record phải có chiến lược nonce riêng.
-- KMS `wrap_key` có thể trả lỗi sau khi AES đã mã hóa; không nên lưu record ở trạng thái thiếu wrapped key. Transaction và retry phải được xử lý.
-- DEK plaintext xuất hiện trong memory và có thể còn trong bản sao runtime; Python không bảo đảm zeroization. Không chụp raw heap dump từ service nhạy cảm.
-- KMS adapter phải ràng buộc `encryption_context` cả khi wrap và unwrap, đồng thời kiểm soát quyền.
-- Không cho người dùng tự cung cấp arbitrary `key_id`/KMS ARN khiến ứng dụng dùng key ngoài policy.
-- Giải mã gặp tag sai phải **fail closed**, không trả dữ liệu bị sửa hay fallback sang plaintext.
-- Không log raw exception/locals/đối tượng `stored` khi decrypt lỗi.
-- Phạm vi được minh họa là **trường recovery contact**, không phải mật khẩu tài khoản.
+- Lacks a real KMS, DB transactions, retries, and full parser bounds.
+- Hardcoded `KEY_ID` is illustrative only; production requires a key registry supporting older key versions.
+- `os.urandom(12)` is a 96-bit random nonce; because each record uses a **fresh DEK and single encryption**, key+nonce reuse is avoided. Reusing one DEK across multiple records requires a dedicated nonce strategy.
+- KMS `wrap_key` can fail after AES encryption; never persist a record missing its wrapped key. Transactions and retries must be handled properly.
+- Plaintext DEK exists in memory and may linger in runtime copies; Python does not guarantee zeroization. Never take raw heap dumps from sensitive services.
+- The KMS adapter must bind `encryption_context` on both wrap and unwrap, alongside permission enforcement.
+- Never allow users to supply arbitrary `key_id`/KMS ARNs causing the app to use out-of-policy keys.
+- Tag verification failures must **fail closed**—never return altered data or fall back to plaintext.
+- Never log raw exceptions/locals/the `stored` object on decryption errors.
+- The illustrated scope is a **recovery contact field**, not an account password.
 
-### 9.4. Vì sao không mã hóa mật khẩu tài khoản theo mẫu này?
+### 9.4. Why Not Encrypt Account Passwords Using This Pattern?
 
-Nếu trường `plaintext` ở ví dụ là mật khẩu người dùng và backend lưu ciphertext có thể decrypt, key KMS bị lộ có thể làm lộ **tất cả password nguyên văn** được lưu theo key đó. Đó không phải thiết kế password verification phù hợp.
+If `plaintext` in this example were a user password and the backend stored decryptable ciphertext, a compromised KMS key could expose **every plaintext password** stored under that key. That is not an appropriate password verification design.
 
-Đối với mật khẩu đăng nhập, sử dụng **Argon2id/bcrypt/scrypt/PBKDF2** có salt riêng và cost đã benchmark. Envelope encryption phù hợp hơn cho **dữ liệu mà nghiệp vụ thật sự cần lấy lại nguyên văn**, chẳng hạn contact details hoặc tài liệu, sau khi đã đánh giá quyền và khả năng truy vấn.
+For login passwords, use **Argon2id/bcrypt/scrypt/PBKDF2** with individual salts and benchmarked costs. Envelope encryption suits **data the business genuinely needs to recover in original form**, such as contact details or documents, after evaluating permissions and query needs.
 
-## 10. Index, search và phân tích dữ liệu bị ảnh hưởng như thế nào?
+## 10. How Are Indexes, Search, and Analytics Affected?
 
-Mã hóa field-level có thể làm thay đổi đáng kể chức năng database.
+Field-level encryption can substantially alter database capabilities.
 
-### 10.1. Ciphertext không giữ được phép so sánh plaintext
+### 10.1. Ciphertext Does Not Preserve Plaintext Equality
 
-Với AEAD và nonce ngẫu nhiên, cùng một plaintext được mã hóa nhiều lần thường cho ciphertext **khác nhau**. Điều này tốt cho việc tránh lộ **equality pattern**, nhưng khiến những truy vấn như:
+With AEAD and random nonces, encrypting the same plaintext multiple times yields **different** ciphertexts. This prevents leaking **equality patterns**, yet makes queries like:
 
 ```sql
--- Truy vấn plaintext không hoạt động trực tiếp trên
--- recovery_contact_ciphertext đã mã hóa AEAD.
+-- Plaintext lookups do not work directly against
+-- AEAD-encrypted recovery_contact_ciphertext.
 SELECT user_id
 FROM accounts
 WHERE recovery_contact_ciphertext = :email_plaintext;
 ```
 
-không có ý nghĩa như so sánh email nguyên bản. Không thể lấy ciphertext đã mã hóa bằng nonce mới rồi so equality để tìm row cũ.
+meaningless compared to matching raw emails. You cannot encrypt with a fresh nonce and test equality to find an existing row.
 
-### 10.2. Các phương án tùy yêu cầu tìm kiếm
+### 10.2. Options Based on Search Requirements
 
-- **Giải mã sau khi lọc tập row nhỏ** bằng tenant/account ID đã được xác minh; thích hợp khi không cần search toàn bộ dữ liệu.
-- **Blind index** như HMAC với key riêng trên giá trị đã chuẩn hóa: hỗ trợ so khớp trong một số thiết kế, nhưng có rủi ro lộ equality/frequency và cần quản lý index key, normalization, rotation.
-- **Tách metadata tối thiểu không nhạy cảm** để lọc trước khi decrypt nếu được phép.
-- **Dùng một dịch vụ tìm kiếm được cấp quyền và bảo vệ tương đương** nếu yêu cầu truy vấn phức tạp, tránh tạo search index plaintext không kiểm soát.
+- **Decrypt after filtering a small row set** by verified tenant/account ID; suits cases without global search needs.
+- **Blind index** such as keyed HMAC over normalized values: enables equality matching in certain designs, though it leaks equality/frequency and requires key, normalization, and rotation management.
+- **Extract minimal non-sensitive metadata** for pre-filtering before decryption if permitted.
+- **Use an equivalently authorized and protected search service** for complex queries, avoiding uncontrolled plaintext search indexes.
 
-**Deterministic encryption** cho kết quả lặp đối với cùng plaintext có thể hỗ trợ equality search nhưng **lộ mẫu trùng lặp**; với dữ liệu ít giá trị khả dĩ như trạng thái giới tính, mã vùng hoặc flag, tần suất có thể tiết lộ nhiều thông tin. Không dùng deterministic encryption như “AES-GCM với nonce cố định”: đây là thiết kế nguy hiểm.
+**Deterministic encryption** produces identical ciphertext for identical plaintext to allow equality searches, yet **leaks duplicate patterns**; for low-cardinality domains like gender, region code, or boolean flags, frequency reveals substantial information. Never simulate deterministic encryption with "AES-GCM using a fixed nonce": that design is dangerous.
 
-### 10.3. Blind index không phải mật mã miễn phí
+### 10.3. A Blind Index Is Not Free Cryptography
 
-Một HMAC index hỗ trợ equality query, nhưng:
+An HMAC index enables equality queries, yet:
 
-- Phải giữ key bí mật riêng khỏi DB.
-- Cần chuẩn hóa đầu vào nhất quán, có version.
-- Không bảo vệ hoàn toàn khỏi phân tích tần suất và metadata.
-- Key rotation có thể yêu cầu xây dựng lại index.
-- Không phù hợp để tự động hóa lookup password yếu bằng cách lưu `HMAC(password)` làm index trong analytics.
+- Requires keeping its secret key separate from the DB.
+- Requires consistent, versioned input normalization.
+- Does not fully protect against frequency and metadata analysis.
+- Key rotation may require rebuilding the index.
+- Unsuitable for automating weak-password lookups by storing `HMAC(password)` as an analytics index.
 
-Quyết định thêm index mới nên được security và data engineering đánh giá. Không lưu plaintext copy “để query nhanh hơn” rồi tuyên bố dữ liệu đã mã hóa at rest.
+Adding new indexes should be reviewed by security and data engineering. Never store plaintext copies "for faster queries" while still claiming data is encrypted at rest.
 
-### 10.4. Phân quyền giải mã có thể thay đổi ứng dụng
+### 10.4. Decrypt Permissions Can Reshape Applications
 
-Nếu một worker chỉ cần kiểm tra sự tồn tại của account, đừng cấp quyền giải mã hồ sơ PII đầy đủ. Nếu một report cần dữ liệu thống kê, hãy cân nhắc aggregate/minimization trước khi decrypt hàng triệu record.
+If a worker only needs to verify account existence, do not grant it permission to decrypt full PII profiles. If a report needs aggregate statistics, consider aggregating/minimizing rather than decrypting millions of records.
 
-**Decrypt privilege** phải gắn với business purpose, account/tenant authorization và audit. Đưa ciphertext vào DB không tự biến mọi lệnh `decrypt_all()` thành hành vi hợp lệ.
+**Decrypt privilege** must be tied to business purpose, account/tenant authorization, and auditing. Storing ciphertext in a DB does not make arbitrary `decrypt_all()` calls legitimate.
 
-## 11. Key lifecycle: tạo, cấp quyền, xoay vòng và hủy
+## 11. Key Lifecycle: Creation, Authorization, Rotation, and Destruction
 
-### 11.1. Vòng đời một key
+### 11.1. Lifecycle of a Key
 
 ```mermaid
 flowchart TD
-    A["Tạo key trong KMS/HSM theo chính sách"]
-    B["Gắn key ID, owner, scope, algorithm"]
-    C["Cấp quyền encrypt/decrypt theo service identity"]
-    D["Encrypt/unwrap với audit và context"]
-    E["Theo dõi usage, phát hiện hành vi bất thường"]
-    F{"Cần rotate/revoke?"}
-    G["Tạo key version mới, đổi default cho ghi mới"]
-    H["Rewrap DEK hoặc re-encrypt dữ liệu khi cần"]
-    I["Kiểm tra restore, replica và legacy decrypt"]
-    J["Disable key cũ theo kế hoạch"]
-    K["Destroy key khi hết retention và đã xác minh"]
+    A["Create key in KMS/HSM per policy"]
+    B["Attach key ID, owner, scope, algorithm"]
+    C["Grant encrypt/decrypt by service identity"]
+    D["Encrypt/unwrap with auditing and context"]
+    E["Monitor usage, detect anomalous behavior"]
+    F{"Rotate/revoke needed?"}
+    G["Create new key version, update default for new writes"]
+    H["Rewrap DEKs or re-encrypt data as needed"]
+    I["Verify restores, replicas, and legacy decrypt"]
+    J["Disable old key per schedule"]
+    K["Destroy key after retention expires and verified"]
     A --> B --> C --> D --> E --> F
-    F -- "Chưa" --> D
-    F -- "Có" --> G --> H --> I --> J --> K
+    F -- "Not yet" --> D
+    F -- "Yes" --> G --> H --> I --> J --> K
 ```
 
-Không nên xóa key cũ ngay khi đổi key alias nếu vẫn còn backup, snapshot hoặc record chỉ decrypt được bằng key cũ. Việc hủy key có thể làm dữ liệu **không thể khôi phục**.
+Do not immediately delete an old key upon switching key aliases if backups, snapshots, or records remain decryptable only by the old key. Premature key destruction renders data **unrecoverable**.
 
-### 11.2. Rewrap DEK khác re-encrypt data
+### 11.2. Rewrapping DEKs Differs from Re-Encrypting Data
 
-- **Rewrap:** giải bọc hoặc chuyển đổi **wrapped DEK** từ KEK cũ sang KEK mới, giữ nguyên plaintext DEK và ciphertext của data field. Thường nhẹ hơn và có thể dùng provider key re-encryption API.
-- **Re-encrypt:** giải mã data rồi mã hóa lại bằng **DEK mới/nonce mới**, cập nhật ciphertext và metadata. Chi phí IO/CPU và phạm vi truy cập plaintext lớn hơn.
-- **Rotate key material trong KMS:** tùy provider có thể là đổi version KEK trong backend và vẫn hỗ trợ decrypt ciphertext cũ; không đồng nghĩa đã thay DEK của mọi row.
+- **Rewrap:** unwraps or transforms the **wrapped DEK** from old KEK to new KEK, keeping the plaintext DEK and field ciphertext unchanged. Lighter-weight and can use provider key re-encryption APIs.
+- **Re-encrypt:** decrypts data and encrypts anew with a **fresh DEK/nonce**, updating ciphertext and metadata. Incurs higher IO/CPU cost and broader plaintext exposure.
+- **Rotating key material in KMS:** depending on provider, may create a new backend KEK version while still decrypting older ciphertexts; it does not mean every row's DEK changed.
 
-Nếu **DEK plaintext** đã bị lộ, chỉ rewrap DEK dưới KEK mới **không làm DEK cũ bí mật trở lại**. Phải xem xét re-encrypt dữ liệu với DEK mới và đánh giá cả bản snapshot cũ đã lộ.
+If a **plaintext DEK** was exposed, merely rewrapping that DEK under a new KEK **does not make the old DEK secret again**. Consider re-encrypting data with fresh DEKs and assess previously exposed snapshots.
 
-Nếu **KEK bị nghi lộ**, cần đánh giá mức kẻ tấn công có thể dùng KEK đó giải mã wrapped DEK hiện hữu, có nắm database snapshot hay không, cũng như chính sách rotate/revoke.
+If a **KEK is suspected compromised**, evaluate to what extent an attacker could unwrap existing DEKs with it, whether they possess DB snapshots, as well as rotation/revocation policies.
 
-### 11.3. Khi restore dữ liệu từ backup cũ
+### 11.3. Restoring Data from Old Backups
 
-Một backup ciphertext từ hai năm trước có thể dùng key version không còn là key mặc định. Disaster recovery phải có kế hoạch:
+A two-year-old ciphertext backup may use a key version that is no longer the default. Disaster recovery plans must:
 
-- Lưu giữ **khả năng decrypt** những version vẫn nằm trong retention hợp lệ.
-- Giới hạn IAM của restore environment; không chia sẻ quyền production rộng.
-- Xác minh key alias/region/account và wrapped DEK metadata đầy đủ.
-- Test restore định kỳ bằng dữ liệu synthetic hoặc môi trường được phép.
-- Sau restore, không tự bật API nhạy cảm trước khi kiểm tra quyền và session state.
+- Preserve **decrypt capability** for key versions within valid retention windows.
+- Restrict restore-environment IAM; avoid sharing broad production rights.
+- Verify full key alias/region/account and wrapped DEK metadata.
+- Periodically test restores with synthetic data or in authorized environments.
+- After restore, never enable sensitive APIs before verifying permissions and session state.
 
-Không thiết kế rotation mà chỉ test “encrypt/decrypt bản ghi vừa tạo”. Hệ thống phải **đọc được dữ liệu lịch sử** trong thời hạn cần giữ.
+Do not design rotation while testing only "encrypt/decrypt a freshly created record." The system must **read historical data** throughout the required retention period.
 
-### 11.4. Hủy key là hành động rủi ro cao
+### 11.4. Key Destruction Is High-Risk
 
-Khi key bị hủy thực sự, ciphertext có thể trở thành không thể giải mã. Đây có thể là chủ đích khi xóa dữ liệu theo thiết kế *crypto-shredding*, nhưng không nên coi xóa key là cách xóa pháp lý/tuyệt đối trong mọi trường hợp.
+Once a key is truly destroyed, corresponding ciphertext becomes undecryptable. While intentional for *crypto-shredding* data erasure designs, key deletion should not be treated as absolute legal/complete erasure in all situations.
 
-Cần xem các bản sao plaintext đã được export, logs, caches, backup có key khác, bản sao DEK trong memory và chính sách retention. Hủy key trong KMS không xóa những bản plaintext đã được tạo bên ngoài KMS.
+Account for previously exported plaintext copies, logs, caches, backups under different keys, in-memory DEK copies, and retention rules. Destroying a key in KMS does not erase plaintext copies already written outside KMS.
 
-## 12. Encryption at rest cho backup, snapshot và disaster recovery
+## 12. Encryption at Rest for Backups, Snapshots, and Disaster Recovery
 
-### 12.1. Những loại backup khác nhau
+### 12.1. Different Types of Backups
 
-| Kiểu sao lưu | Điều cần xác minh |
+| Backup Type | What to Verify |
 |---|---|
-| **Physical snapshot** | Snapshot ở dạng ciphertext? Key nào giải mã? Ai có quyền restore/copy/share? |
-| **Logical SQL export** | File đầu ra có plaintext sau khi DB đọc dữ liệu không? Có lớp backup encryption riêng không? |
-| **Continuous WAL/PITR archive** | Log được mã hóa ở đâu? Có giữ key đủ lâu cho restore tại thời điểm bất kỳ? |
-| **Cross-region replication** | Key region khác, trust account, grants và failover policy |
-| **Read replica** | Disk/TDE của replica có bật không? Ai có DB credentials? |
-| **Data warehouse/CDC sink** | Dữ liệu đã được giải mã trước khi stream? Encryption/privacy của sink? |
-| **Developer support snapshot** | Có dùng real production data không, key và retention có tương xứng không? |
+| **Physical snapshot** | Is the snapshot ciphertext? Which key decrypts it? Who can restore/copy/share? |
+| **Logical SQL export** | Is output plaintext after DB reads data? Is there a separate backup encryption layer? |
+| **Continuous WAL/PITR archive** | Where are logs encrypted? Are keys kept long enough for arbitrary point-in-time restore? |
+| **Cross-region replication** | Cross-region keys, account trust, grants, and failover policies |
+| **Read replicas** | Is disk/TDE enabled on replicas? Who holds DB credentials? |
+| **Data warehouse/CDC sink** | Was data decrypted prior to streaming? Encryption/privacy of the sink? |
+| **Developer support snapshot** | Does it use real production data, and do keys/retention match? |
 
-Một **logical dump** được tạo qua SQL có thể chứa password hash, email hoặc recovery metadata **ở dạng rõ trong file dump**, dù underlying disk TDE luôn bật. Do đó phải mã hóa file backup/export ở một tầng phù hợp và quản lý key riêng.
+A **logical dump** created via SQL may contain password hashes, emails, or recovery metadata **in plaintext inside the dump file**, even when underlying disk TDE is always on. Encrypt backup/export files at an appropriate tier with separate key management.
 
-### 12.2. Đừng nhầm encrypted backup với verified restore
+### 12.2. Do Not Confuse Encrypted Backups with Verified Restores
 
-Một backup được mã hóa nhưng không restore được là rủi ro availability. Cần kiểm thử cả:
+An encrypted backup that cannot be restored is an availability failure. Test all of:
 
-1. Đọc/giải mã backup bằng key đúng.
-2. Khôi phục database nhất quán về một thời điểm đã chọn.
-3. Kiểm tra role/grants, kết nối DB và ứng dụng.
-4. Xác minh password hash được preserve nguyên vẹn, gồm scheme/salt/cost.
-5. Kiểm thử login synthetic bằng `verify`, không dùng password thật.
-6. Kiểm tra rotation: backup cũ vẫn restore được sau thay key.
-7. Kiểm tra KMS outage và quy trình khôi phục thay thế đã phê duyệt.
+1. Reading/decrypting the backup with the proper key.
+2. Restoring the database consistently to a chosen point in time.
+3. Checking roles/grants, DB connectivity, and application health.
+4. Confirming password hashes stayed intact, including scheme/salt/cost.
+5. Testing synthetic logins via `verify`, without real passwords.
+6. Testing rotation: older backups still restore after key changes.
+7. Testing KMS outages and approved alternate recovery workflows.
 
-### 12.3. Blast radius của backup key
+### 12.3. Blast Radius of Backup Keys
 
-Nếu nhiều backup/tenant dùng cùng một KEK có quyền rộng, một lần lộ quyền KMS có thể cho phép đọc nhiều năm dữ liệu. Có thể phân vùng key theo tenant, môi trường, region hoặc data class để giảm phạm vi thiệt hại, với đánh đổi tăng complexity, cost và số bản key phải quản lý.
+If many backups/tenants share one broad-permission KEK, one KMS compromise can expose years of data. Keys can be partitioned by tenant, environment, region, or data class to limit damage—at the trade-off of higher complexity, cost, and key count.
 
-Không dùng **development key** để mã hóa backup production hoặc gửi backup production sang môi trường test có quyền giải mã lỏng hơn.
+Never use **development keys** to encrypt production backups, or send production backups to test environments with looser decryption rights.
 
-## 13. Password database: cần mã hóa gì và vẫn phải hash gì?
+## 13. Password Databases: What Needs Encryption and What Must Still Be Hashed?
 
-### 13.1. Bảng credential mẫu
+### 13.1. Sample Credential Table
 
-Một thiết kế cơ bản có thể lưu:
+A baseline design might store:
 
 ```sql
--- Cấu trúc minh họa, không áp đặt schema cho mọi DB.
+-- Illustrative structure, not prescribing a schema for all DBs.
 CREATE TABLE password_credentials (
     user_id BIGINT PRIMARY KEY,
     scheme VARCHAR(32) NOT NULL,
@@ -668,38 +668,38 @@ CREATE TABLE password_credentials (
 );
 ```
 
-`encoded_hash` tự mô tả hoặc các cột metadata phải đủ để verify bằng **salt và cost đã tạo record**. Khi đặt password mới, dùng salt riêng mới và profile KDF được phê duyệt.
+A self-describing `encoded_hash` or metadata columns must suffice to verify with the **salt and cost that created the record**. When setting a new password, use a fresh unique salt and an approved KDF profile.
 
-Volume/TDE có thể mã hóa **physical storage** chứa bảng này. Kẻ lấy raw disk không có key khó đọc nội dung. Nhưng Auth service với quyền DB vẫn đọc được encoded hashes để verify, và dump logical có thể chứa chúng. Password hash cần **đủ mạnh độc lập với TDE**.
+Volume/TDE encrypts the **physical storage** holding this table, making raw disk theft without keys ineffective. Still, the Auth service with DB access reads encoded hashes to verify, and logical dumps may contain them. Password hashes must be **strong independently of TDE**.
 
-### 13.2. Có nên mã hóa thêm toàn bộ encoded password hash ở application layer?
+### 13.2. Should Whole Encoded Password Hashes Also Be Encrypted at the Application Layer?
 
-Có thể có tổ chức muốn mã hóa stored hash thêm một lớp vì threat model cụ thể. Nhưng phải cân nhắc:
+Some organizations encrypt stored hashes with an extra layer for specific threat models. Consider the trade-offs:
 
-- Auth service cần **decrypt encoded hash trước khi verify**; ứng dụng bị chiếm hoặc có quyền decrypt vẫn đọc được hash.
-- Mỗi login cần KMS call hoặc key cache, thêm latency, availability dependency và key lifecycle.
-- Một sự cố KMS có thể khiến toàn bộ user **không thể login**, dù password DB vẫn hoạt động.
-- Nếu key bị lộ cùng DB dump, lớp mã hóa thêm có thể mất giá trị.
-- Cấu hình sai có thể làm mất khả năng nâng hash, reset hoặc khôi phục backup.
-- Trong nhiều hệ thống, TDE + password KDF đúng chuẩn + quyền DB chặt mang lại cân bằng tốt hơn so với custom field encryption cho hash.
+- The Auth service must **decrypt encoded hashes before verification**; a compromised app or caller with decrypt rights still reads the hashes.
+- Every login requires a KMS call or key cache, adding latency, availability dependency, and key lifecycle complexity.
+- A KMS outage could block **every user from logging in**, even while the password DB works.
+- If keys leak alongside a DB dump, the extra encryption layer loses value.
+- Misconfiguration can break hash upgrades, resets, or backup restores.
+- In many systems, TDE + proper password KDF + tight DB permissions strike a better balance than custom field encryption for hashes.
 
-**Không khẳng định field-encrypt password hash luôn sai**, nhưng nó phải có threat model, review, backup/rotation và benchmark rõ. Không dùng một lớp AES tự viết để che việc password hash còn là MD5 hoặc SHA-1 nhanh.
+**Do not claim field-encrypting password hashes is always wrong**, yet require a clear threat model, review, backup/rotation plan, and benchmarks. Never use a custom AES wrapper to hide that password hashes are still fast MD5 or SHA-1.
 
-### 13.3. Pepper có cùng vai trò với key mã hóa DB không?
+### 13.3. Does Pepper Serve the Same Role as DB Encryption Keys?
 
-Không. Pepper là bí mật server-side có thể tham gia quá trình tạo/verify password verifier; key TDE/DEK dùng để mã hóa dữ liệu lưu trữ. Chúng có **quyền, mục đích và vòng đời** khác nhau, không nên dùng chung một secret “cho tiện”.
+No. Pepper is a server-side secret that may participate in creating/verifying password verifiers; TDE/DEK keys encrypt stored data. They have distinct **permissions, purposes, and lifecycles** and must not share one secret "for convenience."
 
-Nếu đã dùng pepper, cần đánh giá nó có được bảo vệ riêng khỏi hash database hay không, có xuất hiện trong crash dump không, và có thể rotate mà không khóa toàn bộ user không. Pepper vẫn **không thay** salt riêng và KDF cost.
+If using pepper, verify it is isolated from the hash database, absent from crash dumps, and rotatable without locking out all users. Pepper still **does not replace** per-hash salts and KDF costs.
 
-### 13.4. Đừng lưu mật khẩu bằng AES vì muốn “lấy lại cho người dùng”
+### 13.4. Do Not Store Passwords with AES Just to "Retrieve Them for Users"
 
-Một hệ thống cung cấp tính năng **“xem lại mật khẩu hiện tại”** ở backend thường cho thấy mật khẩu có thể được giải mã hoặc lưu rõ. Điều này làm tăng rủi ro lộ nhiều mật khẩu khi key/admin account bị chiếm.
+A backend offering a **"view current password"** feature typically indicates passwords are stored in decryptable form or plaintext. This increases mass password exposure if keys or admin accounts are compromised.
 
-Luồng phù hợp là **đặt lại password** sau khi xác minh quyền, tạo hash mới với salt/cost mới, không gửi hoặc hiển thị password hiện tại từ database. Nếu người dùng muốn lưu password của chính họ, đó là vai trò của **password manager/vault** thiết kế cho người dùng, không phải tính năng giải mã password của Auth service.
+The right flow is **password reset** after authorization verification, creating a new hash with fresh salt/cost—never emailing or displaying current passwords from the database. Letting users save their own passwords is the role of a user-side **password manager/vault**, not an Auth service decryption feature.
 
-## 14. Luồng đọc/ghi phải giữ ranh giới rõ ràng
+## 14. Read/Write Flows Must Keep Clear Boundaries
 
-### 14.1. Khi ghi dữ liệu
+### 14.1. Writing Data
 
 ```mermaid
 sequenceDiagram
@@ -707,146 +707,146 @@ sequenceDiagram
     participant A as Application
     participant K as KMS
     participant DB as Database/TDE
-    U->>A: Dữ liệu nhạy cảm qua TLS
+    U->>A: Sensitive data over TLS
     A->>A: Authorization, validation, data minimization
-    A->>K: Xin DEK/wrap hoặc encrypt theo policy
-    K-->>A: Key material/handle theo hợp đồng
+    A->>K: Request DEK/wrap or encrypt per policy
+    K-->>A: Key material/handle per contract
     A->>A: AEAD encrypt (nonce + AAD + tag)
-    A->>DB: Ghi ciphertext + metadata
-    DB->>DB: TDE/volume encrypt khi ghi storage
+    A->>DB: Write ciphertext + metadata
+    DB->>DB: TDE/volume encrypt when writing storage
     DB-->>A: Commit result
 ```
 
-Nếu là **password mới**, thay bước AEAD encrypt dữ liệu cần lưu bằng **password KDF hash + salt/cost mới**; không cần dùng application AEAD để lưu password có thể giải mã.
+For a **new password**, replace the AEAD data-encryption step with a **password KDF hash + fresh salt/cost**; do not use application AEAD to store decryptable passwords.
 
-### 14.2. Khi đọc dữ liệu
+### 14.2. Reading Data
 
-1. Xác minh danh tính và **quyền xem đúng record/field** trước.
-2. Truy vấn ciphertext với quyền DB tối thiểu.
-3. Kiểm tra metadata version, key ID, nonce/tag/AAD format.
-4. Xin unwrap/decrypt từ KMS theo service identity và context phù hợp.
-5. Verify AEAD tag trước khi sử dụng plaintext.
-6. Dùng plaintext trong phạm vi nghiệp vụ nhỏ nhất; không log/ghi queue ngoài.
-7. Ghi audit ở mức event code, identity và purpose cần thiết, không ghi secret.
+1. Verify identity and **authorization to view the specific record/field** first.
+2. Query ciphertext using least-privilege DB access.
+3. Validate metadata version, key ID, and nonce/tag/AAD formats.
+4. Request unwrap/decrypt from KMS under the service identity and proper context.
+5. Verify the AEAD tag before consuming plaintext.
+6. Use plaintext strictly within minimal business scope; avoid logging or queueing externally.
+7. Emit audit metadata (event code, identity, purpose) without secrets.
 
-### 14.3. Khi giải mã thất bại
+### 14.3. When Decryption Fails
 
-Một lỗi authentication tag có thể do ciphertext bị sửa, sai key/nonce/AAD, record bị tráo hoặc corruption. Không trả dữ liệu đã giải mã một phần, không thử fallback sang plaintext.
+An authentication tag error may stem from modified ciphertext, wrong key/nonce/AAD, swapped records, or corruption. Never return partially decrypted data and never fall back to plaintext.
 
-Không log `plaintext`, raw key hay toàn bộ object đã chứa secret để “dễ debug”. Có thể ghi `DECRYPT_TAG_INVALID`, `KEY_UNAVAILABLE`, `FORMAT_UNSUPPORTED`, record correlation ID đã phân quyền và key version (không có key material). Phân loại lỗi còn phục vụ incident detection, nhưng response cho người dùng không nên lộ key/tenant existence.
+Never log `plaintext`, raw keys, or entire secret-bearing objects to "make debugging easier." You may log `DECRYPT_TAG_INVALID`, `KEY_UNAVAILABLE`, `FORMAT_UNSUPPORTED`, an authorized record correlation ID, and key version (without key material). Error classification also aids incident detection, while user-facing responses must not reveal key or tenant existence.
 
-### 14.4. Transaction và retry
+### 14.4. Transactions and Retries
 
-Nếu ứng dụng mã hóa dữ liệu rồi ghi DB thất bại, retry có thể dùng lại ciphertext **không đổi** khi nghiệp vụ cho phép. Nếu **mã hóa lại nội dung khác**, phải bảo đảm không tái sử dụng cặp key+nonce cũ.
+If the application encrypts data and the DB write fails, a retry may reuse the **exact same** ciphertext if business logic permits. When **re-encrypting different content**, ensure an old key+nonce pair is never reused.
 
-Khi update một field đã mã hóa, nên dùng **credential/data version** hoặc transaction để tránh lost update, xử lý key rotation đồng thời và không ghi metadata của một version với ciphertext của version khác.
+When updating an encrypted field, use a **credential/data version** or transaction to prevent lost updates, handle concurrent key rotation, and avoid mixing metadata from one version with ciphertext from another.
 
-## 15. Hệ thống phân tán: phân quyền key theo service, tenant và môi trường
+## 15. Distributed Systems: Scoping Keys by Service, Tenant, and Environment
 
-### 15.1. Không cấp `kms:decrypt` cho mọi người chỉ vì app dùng encryption
+### 15.1. Do Not Grant `kms:decrypt` Broadly Just Because the App Uses Encryption
 
-Cần tách:
+Separate:
 
-- Service được phép **encrypt** dữ liệu mới.
-- Service được phép **decrypt** một class/tenant/field cụ thể.
-- Backup job được phép **copy ciphertext** nhưng không nhất thiết decrypt.
-- Key administrator được phép rotate/quản trị policy nhưng không nhất thiết xem plaintext data.
-- Auditor được phép đọc metadata/audit, không được xem key hoặc decrypted record.
+- Services allowed to **encrypt** new data.
+- Services allowed to **decrypt** a specific data class/tenant/field.
+- Backup jobs allowed to **copy ciphertext** without necessarily decrypting.
+- Key administrators allowed to rotate/manage policies without reading plaintext data.
+- Auditors allowed to read metadata/audits without keys or decrypted records.
 
-Nhiều nền tảng hỗ trợ service account, role và **encryption context**. Sử dụng chúng để ràng buộc hành động với `tenant_id`, `data_class`, `purpose` theo hỗ trợ thật của nhà cung cấp; không tự coi encryption context là một lớp authorization độc lập đủ mạnh.
+Many platforms support service accounts, roles, and **encryption context**. Use them to bind operations to `tenant_id`, `data_class`, and `purpose` as supported by the provider; do not treat encryption context alone as a strong independent authorization layer.
 
-### 15.2. Tách môi trường development, staging, production
+### 15.2. Separating Development, Staging, and Production Environments
 
-Production key và production ciphertext không nên được đưa tới dev/staging thiếu kiểm soát chỉ vì muốn debug. Nếu phải test migration/restore, ưu tiên dữ liệu **synthetic** và key riêng; nếu có data production đã ẩn danh thì vẫn phải đánh giá khả năng tái nhận diện và phạm vi key.
+Production keys and production ciphertext should not enter unguarded dev/staging environments merely for debugging. When testing migrations/restores, prefer **synthetic** data and dedicated keys; if anonymized production data is used, evaluate re-identification risk and key scope.
 
-Không cho service development mượn quyền decrypt production qua shared KMS role. Tách account/project, key policy, logs, backup retention và operator permissions theo mức bảo vệ.
+Never lend production decrypt access to development services via shared KMS roles. Isolate accounts/projects, key policies, logs, backup retention, and operator permissions according to protection tiers.
 
-### 15.3. Multi-tenant và blast radius
+### 15.3. Multi-Tenancy and Blast Radius
 
-Một lỗi authorization ở tầng ứng dụng có thể dẫn đến data leak dù ciphertext được mã hóa AEAD đúng. Phải xác minh **tenant binding** trước đọc/ghi; AAD có thể hỗ trợ ngăn tráo ciphertext nhưng không thay access control.
+An application-layer authorization bug can cause a data leak even when ciphertext uses proper AEAD. Verify **tenant binding** before reads/writes; AAD helps block ciphertext swapping but does not replace access control.
 
-Có thể chia key theo tenant hoặc data class để giới hạn số record bị ảnh hưởng khi một key/role lộ. Tuy vậy điều này tăng số lượng key, API calls và khả năng lỗi restore/rotation. Chọn phân vùng dựa trên threat model và khả năng vận hành, không dùng “mỗi record một KMS key” như mặc định duy nhất.
+Keys can be partitioned by tenant or data class to bound affected records if one key/role is compromised. Still, that raises key counts, API calls, and restore/rotation error risk. Choose partitioning based on threat model and operational capacity rather than defaulting to "one KMS key per record."
 
-### 15.4. KMS outage và khả năng đăng nhập
+### 15.4. KMS Outages and Login Availability
 
-Khi KMS tạm thời không sẵn sàng:
+When KMS becomes temporarily unavailable:
 
-- Volume/TDE đã mở có thể tiếp tục hoạt động trong một thời gian hoặc có thể bị ảnh hưởng lúc restart, tùy engine/provider; **không được giả định** luôn giống nhau.
-- Application field decrypt có thể thất bại nếu không có DEK hợp lệ được cache.
-- Backup restore hoặc key rotation có thể bị chặn.
-- Nếu password hash bị mã hóa ở field layer và **mỗi verify cần decrypt**, login cũng có thể bị ảnh hưởng.
+- Unlocked volumes/TDE may continue operating for some time or be affected upon restart depending on engine/provider; **never assume** identical behavior.
+- Application field decryption may fail if valid cached DEKs are unavailable.
+- Backup restores or key rotations may be blocked.
+- If password hashes are field-encrypted and **every verify requires decryption**, logins may also fail.
 
-Không giải quyết outage bằng cách **ghi plaintext thay vì ciphertext** hoặc **bỏ password verification**. Cần chính sách fail closed, retry hữu hạn, circuit breaker phù hợp và runbook khôi phục khóa đã kiểm thử.
+Never mitigate an outage by **writing plaintext instead of ciphertext** or **skipping password verification**. Maintain fail-closed policies, bounded retries, circuit breakers, and tested key recovery runbooks.
 
-## 16. Khi dữ liệu bị lộ: encryption at rest giảm rủi ro đến mức nào?
+## 16. After Data Exposure: How Much Does Encryption at Rest Reduce Risk?
 
-Một quyết định về sự cố không thể chỉ dựa vào câu “database đã bật encryption”. Cần xác định **tập dữ liệu bị lộ là ciphertext hay plaintext**, key có bị chiếm và những truy cập nào thực sự xảy ra.
+Incident decisions cannot rest on "database encryption was turned on." Determine **whether exposed artifacts were ciphertext or plaintext**, whether keys were compromised, and what accesses actually occurred.
 
-### 16.1. Phân loại hiện vật bị lấy
+### 16.1. Classifying Exposed Artifacts
 
-| Hiện vật bị lộ | Câu hỏi điều tra | Nguy cơ cần đánh giá |
+| Exposed Artifact | Investigation Question | Risks to Assess |
 |---|---|---|
-| Raw encrypted volume snapshot | Snapshot có thực sự ở dạng ciphertext? Đối thủ có key grant không? | Rủi ro thấp hơn nếu key còn tách biệt, nhưng metadata cũng có thể nhạy cảm |
-| Logical DB dump sau khi engine decrypt | Dump chứa `password_hash`, PII hoặc token gì? | Offline password guessing, lộ PII và credential metadata |
-| Encrypted field values + wrapped DEKs | Có quyền unwrap hoặc KEK bị lộ không? | Phạm vi theo key, tenant, AAD, KMS grants |
-| Database read-only account | DB engine có trả plaintext dưới TDE không? | TDE thường không ngăn đọc các cột được cấp quyền |
-| KMS credentials/service identity | Quyền decrypt với key nào? Có dữ liệu ciphertext đi kèm không? | Có thể giải mã hàng loạt, tùy policy |
-| Backup file không mã hóa | Được export từ DB ở dạng gì và lưu tại đâu? | Có thể lộ toàn bộ dữ liệu đã giải mã |
-| Process dump/heap snapshot | Có DEK, password ứng viên, bearer token trong RAM? | Rò rỉ runtime nằm ngoài phạm vi at-rest |
-| Encryption audit log | Có request và key ID/access pattern nào bất thường? | Tín hiệu xác minh và khoanh vùng, không thay bằng chứng đầy đủ |
+| Raw encrypted volume snapshot | Was the snapshot truly ciphertext? Did the adversary have key grants? | Lower risk if keys stayed isolated, though metadata may still be sensitive |
+| Logical DB dump after engine decryption | What `password_hash`, PII, or tokens are in the dump? | Offline password guessing, leaked PII and credential metadata |
+| Encrypted field values + wrapped DEKs | Were unwrap rights or KEKs compromised? | Scope by key, tenant, AAD, KMS grants |
+| Read-only database account | Does the DB engine return plaintext under TDE? | TDE normally does not stop reading granted columns |
+| KMS credentials/service identity | Which keys had decrypt rights? Was matching ciphertext also taken? | Potential bulk decryption depending on policy |
+| Unencrypted backup file | How was it exported from DB and where stored? | May expose full decrypted dataset |
+| Process dump/heap snapshot | Are DEKs, candidate passwords, or bearer tokens in RAM? | Runtime exposure outside at-rest boundaries |
+| Encryption audit logs | Any anomalous requests, key IDs, or access patterns? | Verification and scoping signals, not complete proof alone |
 
-### 16.2. Ví dụ đánh giá theo hai trường hợp
+### 16.2. Evaluation Across Two Example Cases
 
-**Trường hợp A — ổ đĩa mã hóa bị lấy, key còn an toàn:** đối thủ chỉ có ciphertext từ volume, không có KEK/DEK hoặc môi trường mở khóa tương ứng. Layer at-rest có thể ngăn đọc dữ liệu lưu trữ, nếu thuật toán/cấu hình/quyền đúng. Vẫn phải kiểm tra có bản plaintext export hoặc core dump nào đi kèm không.
+**Case A — encrypted drive stolen, keys safe:** adversary holds only volume ciphertext, without KEKs/DEKs or the unlocked host environment. The at-rest layer can block reading stored data if algorithms/configs/permissions were sound. Still check whether plaintext exports or core dumps accompanied it.
 
-**Trường hợp B — SQL injection lấy logical export:** đối thủ có dữ liệu mà database trả về sau TDE, bao gồm encoded password hashes. Lúc này TDE **không chặn được** dữ liệu export, đối thủ có thể thực hiện offline guessing và khai thác PII. Password KDF, MFA/passkeys, chống lạm dụng và quy trình sự cố mới là lớp tiếp theo.
+**Case B — SQL injection extracts logical export:** adversary obtains data returned by the database behind TDE, including encoded password hashes. Here TDE **does not block** the export, allowing offline guessing and PII abuse. Password KDFs, MFA/passkeys, abuse defenses, and incident response become the next lines of defense.
 
-### 16.3. Hash database bị lộ thì phải làm gì?
+### 16.3. What to Do If a Hash Database Is Exposed?
 
-Nếu dump chứa password hashes ở dạng sử dụng được:
+If a dump contains usable password hashes:
 
-1. Xác định scheme, salt/cost/version và số account bị ảnh hưởng.
-2. Đánh giá thuật toán nhanh/legacy, mật khẩu yếu và dữ liệu đã có thể bị đối thủ đoán.
-3. Phối hợp incident response, mật khẩu cần đặt lại, MFA/passkey và phát hiện credential stuffing.
-4. Thu hồi session/refresh token theo threat model, nhất là nếu có token đi kèm.
-5. Nâng KDF profile cho credential mới và thực hiện verify-then-rehash/reset có kiểm soát.
-6. Kiểm tra backup snapshot cũ: rehash record hiện tại **không xóa bản dump đối thủ đã lấy**.
-7. Không ghi hoặc gửi full password hashes cho các hệ thống analytics để “điều tra nhanh”.
+1. Identify schemes, salts/costs/versions, and affected account counts.
+2. Assess fast/legacy algorithms, weak passwords, and likely cracked records.
+3. Coordinate incident response, forced resets, MFA/passkeys, and credential-stuffing detection.
+4. Revoke sessions/refresh tokens per threat model, especially if tokens were included.
+5. Upgrade KDF profiles for new credentials and run controlled verify-then-rehash or resets.
+6. Check old backup snapshots: rehashing current records **does not delete dumps already stolen**.
+7. Never send full password hashes into analytics tools for "quick investigation."
 
-Với plaintext password, mức rủi ro khác và có thể nghiêm trọng hơn; **không dùng lý luận “KDF rất chậm” để giảm mức độ của plaintext leak**.
+With plaintext passwords, risk is different and potentially severe; **never argue "the KDF is very slow" to downplay a plaintext leak**.
 
-## 17. Thiết kế quyền và bằng chứng kiểm soát để kiểm toán
+## 17. Designing Permissions and Control Evidence for Auditing
 
-### 17.1. Bản đồ kiểm soát cần chứng minh
+### 17.1. Control Map to Demonstrate
 
-Một quy trình review nên yêu cầu bằng chứng cho:
+A review process should require evidence for:
 
-- Những database/volumes/backups **đang bật mã hóa thật**.
-- Algorithm/key management được nhà cung cấp hỗ trợ và cấu hình theo chính sách.
-- KMS key owner, key policy, grants, người có quyền decrypt/rotate/delete.
-- Snapshot/export/replica/CDC có cùng cấp bảo vệ.
-- Audit về create snapshot, restore, decrypt, key policy changes, object access.
-- Khả năng key rotation và backup restore đã được diễn tập.
-- Các exception: môi trường nào chưa mã hóa và thời hạn khắc phục.
-- Trạng thái password KDF ở mức scheme/cost/salt/legacy account count.
-- Bằng chứng logs/crash reporters không xuất password, token hoặc raw DEK.
+- Which databases/volumes/backups **actually have encryption enabled**.
+- Algorithms/key management supported by providers and configured per policy.
+- KMS key owners, key policies, grants, and principals allowed to decrypt/rotate/delete.
+- Snapshots/exports/replicas/CDC carrying matching protection levels.
+- Audits covering snapshot creation, restores, decryption, key policy edits, and object access.
+- Rehearsed key rotation and backup restore capabilities.
+- Documented exceptions: unencrypted environments and remediation timelines.
+- Password KDF status by scheme/cost/salt/legacy account count.
+- Proof that logs/crash reporters do not emit passwords, tokens, or raw DEKs.
 
-Một screenshot có dòng “Encryption: Enabled” là **tín hiệu cấu hình**, không phải bằng chứng đầy đủ rằng mọi copy đã được mã hóa hoặc key access đã được giới hạn.
+A screenshot showing "Encryption: Enabled" is a **configuration indicator**, not proof that every copy is encrypted or key access is constrained.
 
-### 17.2. Chú ý tách nhiệm vụ
+### 17.2. Separation of Duties
 
-Nếu cùng một role có thể **export plaintext dữ liệu, decrypt toàn bộ ciphertext và disable audit**, tác động khi role bị chiếm sẽ rất lớn. Có thể phân tách:
+If one role can **export plaintext data, decrypt all ciphertexts, and disable auditing**, compromising that role has massive blast radius. Separate:
 
-- Data operator quản lý DB availability, không có quyền decrypt field PII hàng loạt.
-- Key administrator quản lý lifecycle nhưng không có quyền đọc dữ liệu trong DB.
-- Application identity decrypt theo tenant/purpose.
-- Security auditor kiểm tra policy và access events, không được dùng secret.
+- Data operators managing DB availability without bulk PII field decryption rights.
+- Key administrators managing lifecycles without reading DB rows.
+- Application identities decrypting scoped by tenant/purpose.
+- Security auditors reviewing policies and access events without handling secrets.
 
-**Tách quyền** có thể bị phá nếu app role được cấp quá rộng hoặc mọi người cùng có quyền impersonate app role. Cần kiểm tra quyền gián tiếp và workload identity, không chỉ danh sách user được gán role trực tiếp.
+**Separation of duties** breaks if an app role is overly broad or everyone can impersonate the app role. Audit indirect permissions and workload identities, not only direct role assignments.
 
-### 17.3. Tương quan audit nhưng không log bí mật
+### 17.3. Correlating Audits Without Logging Secrets
 
-Ghi các sự kiện:
+Record events such as:
 
 ```text
 ENCRYPTION_KEY_CREATED
@@ -863,301 +863,301 @@ KEY_ROTATION_COMPLETED
 TAG_VERIFICATION_FAILED
 ```
 
-Các event dùng **key ID, purpose, principal/role và correlation ID** ở mức cần thiết, không chứa plaintext password, raw DEK, refresh token hoặc full SQL data. Audit dữ liệu nhạy cảm phải có phân quyền, retention và chống sửa đổi phù hợp.
+Events use **key ID, purpose, principal/role, and correlation ID** at minimal detail—never plaintext passwords, raw DEKs, refresh tokens, or full SQL data. Sensitive audit data requires proper access control, retention, and tamper protection.
 
-### 17.4. Không nhầm compliance checklist với độ an toàn tuyệt đối
+### 17.4. Never Confuse Compliance Checkboxes with Absolute Security
 
-Một yêu cầu tuân thủ có thể đòi at-rest encryption, nhưng không vì thế mà bỏ qua threat model: một SQL injection đã trả plaintext không tự biến mất bởi một compliance checkbox. Đánh giá kết quả phải kết hợp **cấu hình, quyền, kiểm thử thực tế và lớp password hashing**.
+A compliance rule may mandate at-rest encryption, yet threat models still apply: a SQL injection returning plaintext does not vanish because of a compliance checkbox. Evaluate results by combining **configuration, permissions, practical testing, and password hashing**.
 
-## 18. Hiệu năng và availability khi bật encryption
+## 18. Performance and Availability When Enabling Encryption
 
-Mã hóa dữ liệu có chi phí CPU/IO/KMS, tùy tầng triển khai và khả năng hardware acceleration. Nhiều cloud volume/database hỗ trợ encryption với overhead nhỏ trong workload thường gặp, nhưng không nên khẳng định mọi nơi bằng 0.
+Data encryption carries CPU/IO/KMS overhead depending on tier and hardware acceleration. Many cloud volumes/databases deliver low overhead in common workloads, yet claiming zero impact everywhere is inaccurate.
 
-### 18.1. Các nguồn chi phí
+### 18.1. Sources of Overhead
 
-| Tầng | Nguồn overhead có thể có | Cách đo |
+| Layer | Possible Overhead Sources | How to Measure |
 |---|---|---|
-| Volume encryption | Crypto trên IO path, block access, key mount/unlock | Latency/IOPS throughput trước–sau theo tải |
-| TDE | DB page encryption, cache/read/write/log behavior | Query p95/p99, checkpoint, WAL, CPU, restart |
-| Field AEAD | Encrypt/decrypt mỗi record, data conversion | Độ trễ request theo kích thước payload |
-| Envelope encryption | Xin/unwrap DEK, KMS quota/network calls | KMS latency, error, throttle, key cache hit |
-| Key rotation | Rewrap/re-encrypt, IO, KMS/API quota | Job progress, DB locks, CPU, throughput |
-| Restore backup | Decrypt backup, tải key lịch sử, data copy | RTO/RPO thực tế, restore success |
-| KDF password | Argon2id/bcrypt/scrypt/PBKDF2 trước login | KDF RAM/CPU p95/p99, concurrency và queue |
+| Volume encryption | Crypto on IO path, block access, key mount/unlock | Before/after latency and IOPS throughput under load |
+| TDE | DB page encryption, cache/read/write/log behavior | Query p95/p99, checkpoints, WAL, CPU, restarts |
+| Field AEAD | Per-record encrypt/decrypt, data conversion | Request latency by payload size |
+| Envelope encryption | Fetching/unwrapping DEKs, KMS quotas/network calls | KMS latency, errors, throttling, key cache hit rate |
+| Key rotation | Rewrapping/re-encrypting, IO, KMS/API quotas | Job progress, DB locks, CPU, throughput |
+| Backup restore | Decrypting backups, loading historical keys, data copy | Actual RTO/RPO, restore success |
+| Password KDF | Argon2id/bcrypt/scrypt/PBKDF2 prior to login | KDF RAM/CPU p95/p99, concurrency, and queues |
 
-**Password KDF** và **data encryption** có mục đích khác nhau. Nếu password login bị chậm khi bật field encryption cho thông tin người dùng, cần tách độ trễ KDF, DB read, KMS unwrap và session issuance để biết bottleneck thực.
+**Password KDFs** and **data encryption** serve different purposes. If login slows down when enabling field encryption for user data, measure KDF, DB reads, KMS unwrapping, and session issuance separately to locate the real bottleneck.
 
-### 18.2. KMS unavailable phải xử lý thế nào?
+### 18.2. How to Handle KMS Unavailability
 
-- Không chuyển thành **ghi plaintext** nếu KMS/field encryption bị lỗi.
-- Không tự cho phép đọc field đã mã hóa mà không xác minh tag.
-- Không cấp session khi đường password verify không thể hoàn thành theo chính sách.
-- Có retry có giới hạn, backoff/jitter, circuit breaker và thông báo tạm thời phù hợp.
-- Giữ việc kiểm soát slot/queue để tránh retry storm làm KMS và Auth service quá tải.
-- Không cấp quyền `kms:decrypt` rộng hơn chỉ để “khắc phục lỗi”.
+- Never switch to **writing plaintext** when KMS/field encryption fails.
+- Never allow reading encrypted fields without verifying tags.
+- Never issue sessions when password verification cannot complete per policy.
+- Use bounded retries, backoff/jitter, circuit breakers, and clear temporary error messages.
+- Control slots/queues so retry storms do not overload KMS and Auth services.
+- Never broaden `kms:decrypt` permissions just to "fix errors."
 
-Một số workload có thể tiếp tục phục vụ tính năng **không cần decrypt** trong outage. Điều này phải được định nghĩa theo business capability, không gọi “fail open” cho đường đọc data nhạy cảm.
+Some workloads may keep serving features **not requiring decryption** during an outage. Define this per business capability rather than letting sensitive read paths "fail open."
 
-### 18.3. Key rotation lớn có thể gây write amplification
+### 18.3. Large Key Rotations Can Trigger Write Amplification
 
-Nếu đổi DEK và re-encrypt hàng triệu row, database phải đọc ciphertext, giải mã, mã hóa lại và ghi phiên bản mới. Có thể phát sinh WAL/replication lag, lock contention, IOPS và KMS call spike.
+Rotating DEKs and re-encrypting millions of rows forces the DB to read ciphertext, decrypt, re-encrypt, and write new versions—creating WAL/replication lag, lock contention, IOPS spikes, and KMS call surges.
 
-Dùng **bounded concurrency, batch size, checkpoint, idempotency và CAS/version** để điều tiết tải. Không để rotation job làm nghẽn login/password reset. Tách mục tiêu **rewrap KEK** khỏi **re-encrypt toàn bộ data** trước khi quyết định chi phí.
+Use **bounded concurrency, batching, checkpoints, idempotency, and CAS/versioning** to throttle load. Never let rotation jobs starve logins or password resets. Separate **KEK rewrapping** goals from **full data re-encryption** before committing to the cost.
 
-### 18.4. Chỉ số để theo dõi
+### 18.4. Metrics to Monitor
 
-- Tỷ lệ field đã được mã hóa theo schema version.
-- Tỷ lệ truy cập key/decrypt được cho phép và bị từ chối.
-- KMS request latency, throttle và outage.
-- AEAD tag failure rate, phân biệt lỗi data với lỗi key.
-- Backup encryption coverage và tỷ lệ restore drill thành công.
-- Số trường hợp export/replica không nằm trong chính sách.
-- KDF/credential profile coverage, đặc biệt legacy password hashes còn được đăng nhập.
-- Latency p95/p99 login, recovery và read/write nhạy cảm.
-- Số lần key rotation thất bại, rewrap pending, key cũ còn dữ liệu phụ thuộc.
+- Percentage of fields encrypted by schema version.
+- Allowed versus denied key/decryption access rates.
+- KMS request latency, throttling, and outages.
+- AEAD tag failure rate, separating data corruption from key errors.
+- Backup encryption coverage and restore drill pass rate.
+- Count of out-of-policy exports or replicas.
+- KDF/credential profile coverage, especially legacy password hashes still logging in.
+- p95/p99 latency for login, recovery, and sensitive reads/writes.
+- Failed key rotations, pending rewraps, and legacy keys still tied to live data.
 
-## 19. Migration: từ database không mã hóa sang encryption at rest
+## 19. Migration: From an Unencrypted Database to Encryption at Rest
 
-Một hệ thống đã hoạt động có thể cần nâng từ **plaintext storage** sang volume/TDE hoặc field-level encryption. Không nên làm thay đổi hàng loạt dữ liệu production mà không có kế hoạch backup/restore.
+A live system may need upgrading from **plaintext storage** to volume/TDE or field-level encryption. Never mutate bulk production data without backup and restore plans.
 
-### 19.1. Quy trình chuẩn bị
+### 19.1. Preparation Workflow
 
-1. **Kiểm kê** table, files, WAL, snapshots, backups, exports, CDC, read replicas.
-2. **Phân loại data**: password hash, PII, reset token, encrypted fields, audit.
-3. **Chốt threat model** và tầng encryption cần bật.
-4. **Tạo key/role/KMS policy** ở môi trường phù hợp, test decrypt permissions.
-5. **Test restore** và chiến lược rotation trên dữ liệu synthetic.
-6. **Benchmark** IO/CPU/KMS quotas và sự thay đổi latency.
-7. **Lập kế hoạch rollout** theo instance/volume/table hoặc cohort, có rollback hợp lệ.
-8. **Kiểm tra mọi data path** trong lúc migration: old/new node, replica, export và app version.
+1. **Inventory** tables, files, WAL, snapshots, backups, exports, CDC, and read replicas.
+2. **Classify data:** password hashes, PII, reset tokens, encrypted fields, audits.
+3. **Lock down threat model** and target encryption tiers.
+4. **Provision keys/roles/KMS policies** in proper environments and test decrypt rights.
+5. **Test restores** and rotation strategies on synthetic data.
+6. **Benchmark** IO/CPU/KMS quotas and latency changes.
+7. **Plan rollout** by instance/volume/table or cohort with viable rollbacks.
+8. **Verify all data paths** mid-migration: old/new nodes, replicas, exports, and app versions.
 
-### 19.2. Bật TDE/volume có thể cần thao tác hạ tầng
+### 19.2. Enabling TDE/Volume Encryption May Require Infrastructure Operations
 
-Một số engine/provider cho phép bật mã hóa bằng cách tạo volume/snapshot mới và migrate, một số có tính năng TDE được quản lý với quy trình riêng. Không tự đưa ra lệnh SQL hoặc cấu hình chung cho mọi database.
+Some engines/providers enable encryption by provisioning a new encrypted volume/snapshot and migrating, while others offer managed TDE workflows. Never assume generic SQL or configuration commands apply across all databases.
 
-**Trước khi thao tác**, cần kiểm tra tài liệu và phiên bản của DB/OS/cloud hiện tại, có kế hoạch downtime/rollback, tính tương thích của backup và phương thức di trú. Việc đổi khóa hoặc thay volume ở production cần được thực hiện bởi nhóm có quyền vận hành phù hợp.
+**Before acting**, check current DB/OS/cloud documentation and versions, downtime/rollback plans, backup compatibility, and migration methods. Production key or volume changes should be executed by operators with appropriate authority.
 
-### 19.3. Field-level encryption migration
+### 19.3. Field-Level Encryption Migration
 
-Nếu một cột trước đó lưu plaintext:
+If a column previously stored plaintext:
 
 ```text
-Trạng thái cũ:
+Old state:
   recovery_contact_plaintext
 
-Trạng thái chuyển:
-  recovery_contact_plaintext (chỉ đọc migration có kiểm soát)
+Transition state:
+  recovery_contact_plaintext (controlled migration read-only)
   recovery_contact_ciphertext
   encryption_key_id / wrapped_dek / nonce / schema_version
 
-Trạng thái mới:
-  chỉ ciphertext + metadata; xóa plaintext theo chính sách
+New state:
+  ciphertext + metadata only; purge plaintext per policy
 ```
 
-Một lộ trình có thể:
+A workable path:
 
-1. Tạo schema mới.
-2. Deploy code có thể đọc cả format cũ/mới nhưng **ghi mới chỉ format encrypted**.
-3. Batch re-encrypt bản ghi cũ theo quota, với key/nonce mới và AAD đã được định nghĩa.
-4. Cập nhật có điều kiện để tránh ghi đè thay đổi đồng thời.
-5. Kiểm thử đọc/ghi, replay, rollback và AEAD tag verification.
-6. Chỉ đóng đường đọc plaintext khi mọi record active đã nâng hoặc đã có trạng thái xử lý.
-7. Xóa plaintext column, backup/export chứa plaintext theo retention, và audit những nơi chưa thể xóa.
+1. Create the new schema.
+2. Deploy code reading both old/new formats while **writing new records strictly encrypted**.
+3. Batch re-encrypt older records within quota using fresh keys/nonces and defined AAD.
+4. Use conditional updates to avoid overwriting concurrent modifications.
+5. Test reads/writes, replay, rollback, and AEAD tag verification.
+6. Close the plaintext read path only once all active records are upgraded or dispositioned.
+7. Remove plaintext columns and plaintext-containing backups/exports per retention, auditing what cannot yet be purged.
 
-**Cảnh báo:** drop cột plaintext không bảo đảm bản plaintext đã biến mất khỏi WAL, snapshot, bản sao lưu hoặc storage pages cũ. Cần chính sách xóa, retention và quản lý media/backup phù hợp.
+**Warning:** dropping a plaintext column does not guarantee plaintext disappeared from WAL, snapshots, backups, or old storage pages. Enforce erasure, retention, and media/backup lifecycle policies.
 
-### 19.4. Migration encryption không thay migration password hash
+### 19.4. Encryption Migration Does Not Replace Password Hash Migration
 
-Nếu password hash legacy vẫn là MD5/SHA-1 nhanh, bật TDE **không làm stored verifier trở thành Argon2id**. Hai kế hoạch có thể song song, nhưng cần tách:
+If legacy password hashes are still fast MD5/SHA-1, enabling TDE **does not turn stored verifiers into Argon2id**. Both efforts can run concurrently, yet remain distinct:
 
-- **Migrate storage encryption:** bảo vệ byte trên disk và các bản copy.
-- **Migrate password KDF:** thay cách tạo và verify hash từ password hợp lệ hoặc reset, có salt/cost mới.
-- **Migrate recovery/session:** điều chỉnh token, MFA/passkeys và khả năng thu hồi theo threat model.
+- **Storage encryption migration:** protects bytes on disk and in copies.
+- **Password KDF migration:** upgrades hash creation/verification from verified passwords or resets with new salts/costs.
+- **Recovery/session migration:** adjusts tokens, MFA/passkeys, and revocation capabilities per threat model.
 
-Nếu chỉ bật TDE mà bỏ KDF, một logical SQL dump vẫn có thể bị dò offline với chi phí của hash cũ.
+Enabling TDE while leaving weak KDFs untouched still leaves logical SQL dumps vulnerable to cheap offline guessing.
 
-## 20. Case study: “Đã bật TDE” nhưng vẫn lộ password hash
+## 20. Case Study: "TDE Was Enabled," Yet Password Hashes Still Leaked
 
-Một dịch vụ giả định chạy DB quan hệ managed cloud với:
+A hypothetical service runs a cloud managed relational DB with:
 
-- TDE/volume encryption đã bật cho primary database.
-- Bảng `password_credentials` còn nhiều bcrypt cost thấp và một số `SHA256(password)` legacy.
-- Auth service truy cập DB bằng tài khoản quá rộng, có quyền đọc cả tài khoản và bảng recovery.
-- Một endpoint có SQL injection làm xuất được dữ liệu từ database đang hoạt động.
-- Đội hỗ trợ tạo logical backup để điều tra rồi tải CSV lên object storage chưa bật mã hóa/ACL phù hợp.
-- Nhóm vận hành tin rằng “TDE đã bảo vệ toàn bộ DB” và không ưu tiên điều tra nguy cơ offline guessing.
+- TDE/volume encryption enabled on the primary database.
+- `password_credentials` still holding many low-cost bcrypt hashes and some legacy `SHA256(password)` records.
+- Auth service connecting via an overly privileged DB account allowed to read both account and recovery tables.
+- A SQL injection endpoint allowing extraction from the running database.
+- Support engineers creating a logical backup for troubleshooting and uploading the CSV to object storage lacking proper encryption/ACLs.
+- Operations believing "TDE protected the whole DB" and deprioritizing offline guessing risk.
 
-### 20.1. Nguyên nhân gốc
+### 20.1. Root Causes
 
-**Sai lầm 1 — nhầm lớp bảo vệ:** TDE bảo vệ block trên disk, không ngăn DB giải mã dữ liệu cho câu SQL được thực thi.
+**Mistake 1 — confusing protection layers:** TDE protects disk blocks, not data returned by the DB for executed SQL.
 
-**Sai lầm 2 — quyền DB quá rộng:** ứng dụng có thể đọc nhiều hơn dữ liệu cần dùng cho một request.
+**Mistake 2 — overly broad DB permissions:** the application can read far more data than a request needs.
 
-**Sai lầm 3 — legacy password hashing:** `SHA256(password)` không có work factor, nên đối thủ có logical dump có thể đoán offline nhanh.
+**Mistake 3 — legacy password hashing:** `SHA256(password)` has no work factor, enabling fast offline guessing from a logical dump.
 
-**Sai lầm 4 — export không được quản lý:** file CSV chứa dữ liệu đã được giải mã, lại được đưa ra nơi không có encryption/key policy/retention tương xứng.
+**Mistake 4 — unmanaged exports:** CSV files hold decrypted data placed where encryption, key policies, and retention fail to match.
 
-**Sai lầm 5 — thiếu inventory:** không xác định export, backups và object storage cũng là nơi giữ dữ liệu cần bảo vệ.
+**Mistake 5 — missing inventory:** exports, backups, and object storage were not recognized as sensitive data stores.
 
-### 20.2. Các bước khắc phục
+### 20.2. Remediation Steps
 
-1. Vá SQL injection bằng **parameterized queries**, review data-access layer và kiểm thử đầu vào.
-2. Giảm DB privileges theo account và service; tách quyền đọc credential khỏi nghiệp vụ khác.
-3. Chặn công cụ export tự do; quản lý logical backups với encryption/IAM/retention riêng.
-4. Điều tra phạm vi dump bị lộ; đánh giá password scheme/cost và dữ liệu PII.
-5. Chuyển hash legacy sang KDF chuyên dụng bằng verify-then-rehash hoặc reset được kiểm soát, không tự “bọc” digest cũ rồi coi đã di trú sạch.
-6. Chọn target KDF profile theo benchmark CPU/RAM và bảo vệ KDF concurrency.
-7. Kiểm tra MFA/passkeys, password reset, account takeover và session revocation.
-8. Kiểm tra TDE, snapshot, cross-region backup và các role có quyền KMS decrypt.
-9. Đo coverage cả **password KDF** lẫn **encryption at rest**, không gộp chúng thành một điểm.
+1. Patch SQL injection with **parameterized queries**, audit the data-access layer, and test inputs.
+2. Restrict DB privileges per account and service; isolate credential reads from unrelated workflows.
+3. Lock down ad-hoc export tools; enforce separate encryption/IAM/retention on logical backups.
+4. Scope the exposed dump; inspect password schemes/costs and PII.
+5. Migrate legacy hashes to a dedicated KDF via verify-then-rehash or controlled resets—never "wrap" old digests and pretend migration is clean.
+6. Select target KDF profiles by CPU/RAM benchmarks and guard KDF concurrency.
+7. Audit MFA/passkeys, password resets, account takeover indicators, and session revocation.
+8. Inspect TDE, snapshots, cross-region backups, and roles with KMS decrypt grants.
+9. Track coverage for both **password KDFs** and **encryption at rest** separately rather than collapsing them into one score.
 
-### 20.3. Kết quả mong muốn
+### 20.3. Desired Outcome
 
-Đội vận hành phải trả lời được hai câu riêng biệt:
+Operations should answer two separate questions:
 
-- Nếu kẻ tấn công chỉ lấy **raw disk/snapshot encrypted**, họ có key để đọc nội dung không?
-- Nếu kẻ tấn công lấy **logical password hash dump**, mức chi phí dò đoán offline của từng verifier là gì và lớp bảo vệ login/recovery còn lại ra sao?
+- If attackers take only **raw encrypted disks/snapshots**, do they hold keys to read them?
+- If attackers obtain a **logical password hash dump**, what is the offline guessing cost of every verifier, and how strong are remaining login/recovery defenses?
 
-Nếu hai câu có câu trả lời khác nhau, đó là bình thường: **hai loại công nghệ giải quyết hai threat model khác nhau**.
+It is normal for those two questions to have different answers: **two technologies address two distinct threat models**.
 
-## 21. Ma trận kiểm thử và xác minh
+## 21. Test and Verification Matrix
 
-### 21.1. Kiểm thử at-rest encryption
+### 21.1. Testing At-Rest Encryption
 
-| Kiểm thử | Kỳ vọng an toàn |
+| Test | Security Expectation |
 |---|---|
-| Volume được tháo/mất key | Không thể đọc dữ liệu từ ciphertext bằng đường khôi phục trái phép |
-| Snapshot được copy sang account khác | Không thể restore/decrypt khi thiếu key grant phù hợp |
-| Logical SQL export | File đầu ra được phân loại/mã hóa riêng; không dựa vào TDE nguồn |
-| Read replica/cross-region | Encryption policy và key permission ở đúng vùng/account |
-| Backup theo lịch/PITR | WAL/log và snapshots thuộc phạm vi mã hóa, restore test thành công |
-| Database crash/log/temporary files | Không xuất plaintext vào kho ngoài phạm vi kiểm soát |
-| KMS key bị disabled trong môi trường test | Hệ thống fail theo thiết kế, không ghi plaintext fallback |
-| Key rotation qua nhiều version | Data cũ vẫn decrypt được đúng thời hạn; key mới dùng cho ghi mới |
-| Record AEAD bị sửa ciphertext/tag | Decrypt fail, không trả dữ liệu |
-| Record bị tráo `tenant_id`/`record_id` | AAD/authorization ngăn cross-tenant substitution |
-| Nonce generation/retry | Không reuse nguy hiểm key+nonce; metadata nhất quán |
-| Data migration backfill | Không còn plaintext active/đường đọc plaintext không được phê duyệt |
-| Read/write performance | p95/p99, KMS/DB latency và retry trong guardrail |
-| KMS audit | Có thể xác định principal, action, scope; không log raw key |
-| Restore backup key cũ | Khôi phục thành công ở sandbox được phép với quyền tối thiểu |
+| Volume detached / key missing | Cannot read data from ciphertext via unauthorized recovery paths |
+| Snapshot copied to another account | Cannot restore/decrypt without proper key grants |
+| Logical SQL export | Output file classified/encrypted separately; does not rely on source TDE |
+| Read replica/cross-region | Encryption policies and key permissions apply in target region/account |
+| Scheduled backups/PITR | WAL/logs and snapshots covered by encryption; restore test succeeds |
+| DB crash/logs/temporary files | No plaintext written to uncontrolled stores |
+| KMS key disabled in test env | System fails per design; no plaintext fallback |
+| Key rotation across versions | Old data remains decryptable within retention; new key used for writes |
+| AEAD ciphertext/tag tampered | Decryption fails, returns no data |
+| Record `tenant_id`/`record_id` swapped | AAD/authorization stops cross-tenant substitution |
+| Nonce generation/retries | No dangerous key+nonce reuse; metadata stays consistent |
+| Data migration backfill | No active plaintext or unapproved plaintext read paths remain |
+| Read/write performance | p95/p99, KMS/DB latency, and retries stay within guardrails |
+| KMS auditing | Principal, action, scope identifiable; raw keys never logged |
+| Restoring old-key backups | Succeeds in authorized sandbox with least privilege |
 
-### 21.2. Kiểm thử password hashing và authentication
+### 21.2. Testing Password Hashing and Authentication
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expectation |
 |---|---|
-| Password mới | KDF chuyên dụng + salt riêng + cost đã phê duyệt |
-| Password cũ | Verify bằng salt/cost đã lưu, rehash khi đủ điều kiện |
-| Hash record malformed | Fail an toàn, không chấp nhận thông số KDF ngoài policy |
-| DB dump giả định bị lộ | KDF còn chống offline guessing theo giả định được công bố |
-| Đổi/reset password | Xác minh quyền, tạo hash mới, revocation theo chính sách |
-| SQL injection synthetic | Không cho lấy nhiều hơn quyền, dùng query parameter |
-| KMS/TDE outage | Không bỏ qua password verification hoặc mở plaintext fallback |
-| Export/logging | Không ghi plaintext password, pepper, JWT, reset token hay full hash |
-| Browser/mobile | TLS, không gửi secret vào analytics/session replay |
-| Session after password change | Token được từ chối theo auth epoch/expiry/revocation đã thiết kế |
+| New password | Dedicated KDF + per-hash salt + approved cost |
+| Old password | Verifies with stored salt/cost, rehashes when eligible |
+| Malformed hash record | Fails safely, never accepts out-of-policy KDF parameters |
+| Hypothetical leaked DB dump | KDF still resists offline guessing per stated assumptions |
+| Password change/reset | Authorization checked, new hash generated, revocation per policy |
+| Synthetic SQL injection | Cannot access beyond scope; parameterized queries |
+| KMS/TDE outage | Never skips password verification or opens plaintext fallback |
+| Exports/logging | Never writes plaintext passwords, pepper, JWTs, reset tokens, or full hashes |
+| Browser/mobile | TLS enforced, no secrets sent to analytics/session replay |
+| Sessions after password change | Tokens rejected per designed auth epoch/expiry/revocation |
 
-### 21.3. Vì sao không thử với credential thật?
+### 21.3. Why Never Test with Real Credentials?
 
-Dùng **dữ liệu synthetic** và tài khoản test. Đừng xuất password hash của người dùng hoặc tạo dump production gửi cho vendor chỉ để chứng minh mã hóa. Một thử nghiệm bảo mật làm phát tán credential thật có thể tạo sự cố mới.
+Use **synthetic data** and test accounts. Never export real user password hashes or hand production dumps to vendors merely to prove encryption works. Security testing that scatters real credentials can trigger an incident itself.
 
-Kiểm chứng nên ưu tiên điều kiện có thể quan sát **mà không cần biết mật khẩu nguyên văn**: metadata scheme/salt/cost, quyền KMS, audit, file encryption state, synthetic restore và kết quả KDF verify trên credential giả.
+Verification should favor properties observable **without knowing plaintext passwords**: scheme/salt/cost metadata, KMS permissions, audits, file encryption status, synthetic restores, and KDF verification results on synthetic credentials.
 
-### 21.4. Không thể chứng minh tất cả nguy cơ chỉ bằng “không thấy plaintext trong một snapshot”
+### 21.4. You Cannot Prove Everything Just by "Not Seeing Plaintext in One Snapshot"
 
-Một phép grep không tìm thấy password trong ciphertext có thể là dấu hiệu mong đợi, nhưng không chứng minh:
+Running grep and finding no passwords in ciphertext is expected, yet it does not prove:
 
-- Khóa không bị lộ hoặc cấp quyền sai.
-- Logical export/CDC không có bản plaintext khác.
-- KMS key rotation sẽ giữ dữ liệu đọc được.
-- TDE ngăn SQL injection.
-- Password hashes có đủ work factor.
-- Crash dump không chứa token/password.
+- Keys are unexposed or properly restricted.
+- Logical exports/CDC lack plaintext copies.
+- KMS key rotation preserves readability.
+- TDE blocks SQL injection.
+- Password hashes carry adequate work factors.
+- Crash dumps omit tokens/passwords.
 
-Phải kiểm tra **end-to-end control plane, data plane và vòng đời bản sao**.
+Test **end-to-end across control plane, data plane, and copy lifecycles**.
 
-## 22. Những nhầm lẫn phổ biến
+## 22. Common Misconceptions
 
-| Nhầm lẫn | Giải thích đúng |
+| Misconception | Accurate Explanation |
 |---|---|
-| “Bật TDE thì không cần bcrypt/Argon2id” | TDE bảo vệ storage; password KDF bảo vệ verifier khỏi dò offline |
-| “Encryption at rest ngăn SQL injection” | SQL trên DB đang mở thường nhận dữ liệu đã giải mã |
-| “AES-256 cho password tốt hơn password hash” | Nếu có thể decrypt password, key lộ có thể lộ hàng loạt plaintext |
-| “Salt chính là encryption key” | Salt không cần bí mật; key/pepper phải bảo vệ riêng |
-| “Có KMS là khóa không vào RAM” | Envelope encryption có thể nhận plaintext DEK trong process |
-| “Key ở cùng DB là ổn vì database đã mã hóa” | Người lấy DB và key có thể giải mã |
-| “Mọi backup tự mã hóa vì source DB bật TDE” | Logical export có thể là plaintext, cần bảo vệ riêng |
-| “Full disk encryption bảo vệ khi máy đang unlock” | Process có quyền đọc có thể thấy plaintext file |
-| “Một minidump không thể chứa DEK/token” | Vùng nhớ được chụp có thể chứa key và secret |
-| “Cùng nonce AES-GCM dùng lại không sao” | Nonce reuse dưới cùng key có thể phá bí mật/toàn vẹn |
-| “Authentication tag là hash của plaintext” | AEAD tag phải được tạo/xác minh theo thuật toán và key đúng |
-| “AAD không cần server authorization” | AAD ràng buộc context, không quyết định quyền truy cập |
-| “Mã hóa ngẫu nhiên vẫn search equality trực tiếp” | Ciphertext thay đổi theo nonce; cần thiết kế query khác |
-| “Deterministic encryption không rò thông tin” | Có thể lộ equality/frequency, đặc biệt miền giá trị nhỏ |
-| “Rewrap DEK là đổi cả DEK đã lộ” | Rewrap chỉ thay lớp bảo vệ key; DEK lộ cần đánh giá re-encrypt |
-| “Rotate KEK xong có thể hủy key cũ ngay” | Backup/record cũ có thể không decrypt được |
-| “Xóa cột plaintext xóa hết bản sao” | WAL/snapshot/backup/export có thể vẫn chứa plaintext |
-| “Key được gọi là customer-managed luôn an toàn hơn” | IAM, grants, rotation, backup và blast radius quyết định thực tế |
-| “Mọi data class cần một key chung cho đơn giản” | Key chung làm tăng blast radius; tách theo rủi ro có thể phù hợp |
-| “Passkey làm database encryption không cần thiết” | PII, session/recovery data và backup vẫn cần bảo vệ |
+| "Enabling TDE means we don't need bcrypt/Argon2id" | TDE protects storage; password KDFs defend verifiers against offline guessing |
+| "Encryption at rest blocks SQL injection" | SQL on an open DB usually receives decrypted data |
+| "AES-256 for passwords beats password hashing" | If passwords are decryptable, a leaked key exposes mass plaintext |
+| "Salt itself is an encryption key" | Salt is non-secret; keys/pepper require separate protection |
+| "Using KMS means keys never enter RAM" | Envelope encryption often delivers plaintext DEKs to processes |
+| "Keeping keys in the same DB is fine because the DB is encrypted" | Anyone taking both DB and key can decrypt |
+| "All backups auto-encrypt because source DB uses TDE" | Logical exports can be plaintext and need separate protection |
+| "Full-disk encryption protects while unlocked" | Processes with read access see plaintext files |
+| "A minidump can't hold DEKs/tokens" | Captured memory regions can contain keys and secrets |
+| "Reusing an AES-GCM nonce is harmless" | Nonce reuse under the same key can break confidentiality and integrity |
+| "An authentication tag is a hash of plaintext" | AEAD tags must be computed/verified with the right algorithm and key |
+| "AAD removes the need for server authorization" | AAD binds context, not access rights |
+| "Randomized encryption still supports direct equality search" | Ciphertexts vary per nonce; different query designs are needed |
+| "Deterministic encryption leaks nothing" | Leaks equality/frequency, especially on small value domains |
+| "Rewrapping a DEK replaces a leaked DEK" | Rewrapping only changes key protection; leaked DEKs call for re-encryption |
+| "After rotating KEK, delete the old key right away" | Old backups/records may become undecryptable |
+| "Dropping a plaintext column erases all copies" | WAL/snapshots/backups/exports may still hold plaintext |
+| "Customer-managed keys are automatically safer" | IAM, grants, rotation, backups, and blast radius determine real security |
+| "One shared key for all data classes is simpler and fine" | Shared keys enlarge blast radius; partitioning by risk may fit better |
+| "Passkeys make database encryption unnecessary" | PII, session/recovery data, and backups still need protection |
 
-## 23. Checklist triển khai và câu hỏi tự kiểm tra
+## 23. Implementation Checklist and Self-Check Questions
 
-### 23.1. Checklist threat model và thiết kế
+### 23.1. Threat Model and Design Checklist
 
-- [ ] Đã xác định tài sản cần bảo vệ: password hash, PII, recovery metadata, session tokens và backup.
-- [ ] Phân biệt storage thief, DB SQL reader, app compromise và KMS key compromise.
-- [ ] Chọn volume/TDE/field encryption dựa trên threat model, không chỉ tính năng có sẵn.
-- [ ] Mọi password credential dùng Argon2id/bcrypt/scrypt/PBKDF2 với salt/cost được phê duyệt; không lưu password bằng mã hóa có thể đảo ngược.
-- [ ] Đã lập bản đồ WAL/logs, temporary files, snapshots, logical exports, CDC, replicas và analytics.
-- [ ] Quyền DB và decrypt được tách theo service/tenant/data class khi cần.
-- [ ] KEK/DEK được bảo vệ và quản lý key ID/version đúng; không lưu plaintext key cùng dữ liệu.
-- [ ] Nếu dùng AEAD, thuật toán từ thư viện chuẩn, nonce unique theo key, tag được verify, AAD ràng buộc ngữ cảnh cần thiết.
-- [ ] Không sử dụng AES-GCM với nonce cố định để tạo deterministic encryption.
-- [ ] Có thiết kế index/search cho field ciphertext, đánh giá equality/frequency leakage.
-- [ ] Có response an toàn khi decrypt/tag/KMS lỗi, không plaintext fallback.
+- [ ] Identified assets to protect: password hashes, PII, recovery metadata, session tokens, and backups.
+- [ ] Distinguished storage thieves, DB SQL readers, app compromises, and KMS key compromises.
+- [ ] Selected volume/TDE/field encryption based on threat model, not just available toggles.
+- [ ] All password credentials use Argon2id/bcrypt/scrypt/PBKDF2 with approved salts/costs; never reversibly encrypted.
+- [ ] Mapped WAL/logs, temporary files, snapshots, logical exports, CDC, replicas, and analytics.
+- [ ] Separated DB and decrypt permissions by service/tenant/data class as needed.
+- [ ] Protected KEKs/DEKs and managed key IDs/versions properly; never stored plaintext keys with data.
+- [ ] Where AEAD is used, standard-library algorithms, per-key unique nonces, verified tags, and context-binding AAD.
+- [ ] Never use AES-GCM with a fixed nonce to fake deterministic encryption.
+- [ ] Designed search/indexing for ciphertext fields accounting for equality/frequency leakage.
+- [ ] Implemented safe failures on decrypt/tag/KMS errors with zero plaintext fallback.
 
-### 23.2. Checklist vận hành
+### 23.2. Operations Checklist
 
-- [ ] TDE/volume encryption thực sự bật ở primary, backup, replica và region theo policy.
-- [ ] Logical export được mã hóa riêng và không tải lên bucket công khai.
-- [ ] KMS grants, key administrators, decrypt callers và snapshot sharing được audit định kỳ.
-- [ ] Key rotation phân biệt KEK rewrap với DEK re-encryption; không hủy key cũ quá sớm.
-- [ ] Backup restore và PITR được diễn tập với key version cũ trên môi trường được phép.
-- [ ] Đo p95/p99 KMS, DB, decrypt và password KDF riêng biệt.
-- [ ] Migration dùng version/CAS và bounded concurrency; không gây sập Auth service.
-- [ ] Logs/APM/crash reports không chứa password ứng viên, raw DEK, pepper, token hay full hash.
-- [ ] Có cảnh báo decrypt bất thường, key policy change, snapshot share và export trái phép.
-- [ ] Có runbook cho KMS outage, key compromise, ciphertext corruption và database dump leak.
-- [ ] Data retention và backup lifecycle giải quyết bản sao plaintext cũ sau migration.
-- [ ] Test đầy đủ với synthetic credentials, không dùng dump production chưa được phê duyệt.
+- [ ] TDE/volume encryption genuinely active across primaries, backups, replicas, and regions per policy.
+- [ ] Logical exports separately encrypted and never uploaded to public buckets.
+- [ ] KMS grants, key administrators, decrypt callers, and snapshot shares audited regularly.
+- [ ] Key rotation distinguishes KEK rewrapping from DEK re-encryption; old keys not destroyed prematurely.
+- [ ] Backup restores and PITR rehearsed with older key versions in authorized environments.
+- [ ] p95/p99 measured separately for KMS, DB, decryption, and password KDF.
+- [ ] Migrations use versioning/CAS and bounded concurrency without crashing Auth services.
+- [ ] Logs/APM/crash reports exclude candidate passwords, raw DEKs, pepper, tokens, and full hashes.
+- [ ] Alerts configured for anomalous decrypts, key policy edits, snapshot shares, and unauthorized exports.
+- [ ] Runbooks ready for KMS outages, key compromises, ciphertext corruption, and DB dump leaks.
+- [ ] Data retention and backup lifecycles address historical plaintext copies post-migration.
+- [ ] Full testing uses synthetic credentials, never unapproved production dumps.
 
-### 23.3. Câu hỏi tự kiểm tra
+### 23.3. Self-Check Questions
 
-1. Encryption at rest bảo vệ trước loại kẻ tấn công nào và không bảo vệ trước loại nào?
-2. Vì sao một database bật TDE vẫn có thể trả password hashes qua câu SQL `SELECT`?
-3. Password hashing khác encryption thông thường thế nào về khả năng đảo ngược?
-4. Vì sao password mới phải dùng KDF chuyên dụng dù toàn volume đã mã hóa?
-5. Sự khác biệt giữa volume encryption, TDE và field-level encryption là gì?
-6. Một logical SQL dump có tự được mã hóa khi primary DB bật TDE không?
-7. KEK, DEK và wrapped DEK có vai trò khác nhau như thế nào?
-8. Vì sao không được lưu plaintext DEK/KEK trong cùng backup với ciphertext?
-9. Một KMS có thể trả plaintext DEK cho ứng dụng không? Điều đó tạo rủi ro gì với memory dump?
-10. AEAD giải quyết thêm vấn đề gì so với mã hóa chỉ giữ bí mật?
-11. Nonce AES-GCM tái sử dụng dưới cùng key nguy hiểm như thế nào?
-12. AAD có thể giúp ngăn tráo ciphertext giữa các tenant/row ra sao?
-13. Vì sao AAD không thay thế authorization theo tài khoản?
-14. Mã hóa field bằng nonce ngẫu nhiên ảnh hưởng tới equality search thế nào?
-15. Blind index có những giới hạn và rủi ro gì?
-16. Rewrap DEK khác re-encrypt data như thế nào?
-17. Nếu plaintext DEK từng bị lộ, chỉ đổi KEK có đủ không?
-18. Vì sao không thể hủy key cũ ngay sau rotation nếu backup cũ vẫn cần restore?
-19. Khi KMS unavailable, những cách fallback nào là không an toàn?
-20. Vì sao xóa cột plaintext chưa bảo đảm dữ liệu đã biến mất khỏi WAL và snapshot?
-21. Password salt, pepper và data encryption key có mục đích và độ bí mật khác nhau ra sao?
-22. Khi database dump đã giải mã bị lộ, các lớp bảo vệ nào còn quan trọng nhất?
-23. Làm thế nào phân biệt account-level password hash coverage và encrypted-storage coverage?
-24. Những nguồn rò rỉ nào còn tồn tại ngoài encrypted data files?
-25. Làm thế nào kiểm thử encryption at rest mà không phải phát tán password/hash thật?
+1. What attacker types does encryption at rest stop, and which does it not stop?
+2. Why can a TDE-enabled database still return password hashes via SQL `SELECT`?
+3. How does password hashing differ from standard encryption regarding reversibility?
+4. Why must new passwords use a dedicated KDF even when the entire volume is encrypted?
+5. What are the differences among volume encryption, TDE, and field-level encryption?
+6. Is a logical SQL dump automatically encrypted when the primary DB runs TDE?
+7. How do KEK, DEK, and wrapped DEK differ in role?
+8. Why must plaintext DEKs/KEKs never reside in the same backup as ciphertext?
+9. Can a KMS return a plaintext DEK to an application? What memory-dump risk does that create?
+10. What extra problem does AEAD solve beyond confidentiality-only encryption?
+11. How dangerous is reusing an AES-GCM nonce under the same key?
+12. How can AAD prevent swapping ciphertexts across tenants or rows?
+13. Why does AAD not replace account-level authorization?
+14. How does randomized-nonce field encryption affect equality searches?
+15. What limitations and risks come with blind indexes?
+16. How does rewrapping a DEK differ from re-encrypting data?
+17. If a plaintext DEK was once exposed, is rotating only the KEK enough?
+18. Why cannot old keys be destroyed immediately after rotation if old backups still need restoring?
+19. During a KMS outage, which fallback approaches are unsafe?
+20. Why does dropping a plaintext column not guarantee data disappeared from WAL and snapshots?
+21. How do password salts, pepper, and data encryption keys differ in purpose and secrecy?
+22. When a decrypted database dump leaks, which remaining defenses matter most?
+23. How do you distinguish account-level password hash coverage from encrypted-storage coverage?
+24. What leak paths exist beyond encrypted data files?
+25. How can you test encryption at rest without exposing real passwords/hashes?
 
-**Ghi nhớ:** **Encryption at rest và password hashing là hai lớp bảo vệ độc lập nhưng bổ sung cho nhau.** Volume/TDE và mã hóa backup giúp bảo vệ dữ liệu khi phương tiện lưu trữ hoặc bản sao ciphertext bị lấy mà khóa không bị lộ; field-level AEAD có thể bảo vệ thêm một số trường trước người chỉ có quyền đọc database nhưng không có quyền decrypt. Tuy vậy, SQL injection, ứng dụng bị chiếm, export plaintext, core dump và key compromise vẫn cần các phòng vệ riêng. Password tài khoản phải được lưu bằng **Argon2id, bcrypt, scrypt hoặc PBKDF2 với salt riêng và cost phù hợp**, không lưu bằng encryption có thể giải mã. Kết quả an toàn phụ thuộc **quản lý khóa, quyền truy cập, bản sao lưu, khôi phục, rotation, giám sát và kiểm thử thực tế**, chứ không chỉ vào việc đánh dấu “encryption enabled”.
+**Key takeaway:** **Encryption at rest and password hashing are independent yet complementary defensive layers.** Volume/TDE and backup encryption protect data when storage media or ciphertext copies are stolen without keys; field-level AEAD can further protect selected fields against database-only readers lacking decrypt rights. Even so, SQL injection, compromised apps, plaintext exports, core dumps, and key compromises require their own defenses. Account passwords must be stored via **Argon2id, bcrypt, scrypt, or PBKDF2 with individual salts and proper costs**, never decryptable encryption. Real security depends on **key management, access controls, backups, recovery, rotation, monitoring, and real testing**, not simply checking an "encryption enabled" box.

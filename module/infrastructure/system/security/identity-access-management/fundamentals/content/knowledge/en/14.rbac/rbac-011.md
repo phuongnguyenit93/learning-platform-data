@@ -1,135 +1,135 @@
-# Role review — Rà soát vai trò và quyền truy cập trong RBAC
+# Role review — Reviewing roles and access permissions in RBAC
 
-## 1. Một role từng hợp lý có thể trở nên quá rộng
+## 1. A once-reasonable role can become too broad
 
-Một nhóm hỗ trợ khách hàng dùng role `BILLING_SUPPORT` để xem trạng thái hóa đơn. Theo thời gian, role được bổ sung quyền export để xử lý một chiến dịch, quyền hoàn tiền để hỗ trợ sự cố và quyền quản lý người dùng cho một công việc tạm thời.
+A customer support team uses the `BILLING_SUPPORT` role to view invoice status. Over time, the role gets export permission added for a campaign, refund permission for incident support, and user management permission for a temporary task.
 
-Các công việc tạm thời đã kết thúc, nhưng quyền vẫn còn. Một số nhân viên đã chuyển nhóm cũng tiếp tục giữ role qua group cũ.
+The temporary tasks ended, yet the permissions remained. Several employees who transferred teams also kept the role through an old group.
 
-Khi nhìn danh sách role, hệ thống có vẻ được tổ chức tốt. Khi nhìn khả năng thực tế, một nhân viên hỗ trợ có thể thao tác vượt xa nhiệm vụ hiện tại.
+Looking at the role list, the system seems well organized. Looking at actual capabilities, a support agent can perform actions far beyond their current duties.
 
-**Role review** là quá trình đánh giá có căn cứ xem một role còn phù hợp với chức năng nghiệp vụ hay không, những khả năng nào thực sự được cấp qua role, ai hoặc workload nào còn cần role đó và thay đổi nào phải được thực hiện.
+**Role review** is the evidence-based process of evaluating whether a role still matches its business function, which capabilities are actually granted through it, which people or workloads still need that role, and what changes must be carried out.
 
-Trong mô hình RBAC, quan hệ người dùng–role, permission–role và role hierarchy giúp tổ chức việc quản lý quyền. Tài liệu NIST nhấn mạnh rằng role còn liên quan đến quyền kế thừa và các ràng buộc sử dụng; vì vậy, rà soát không thể chỉ nhìn tên role. [NIST — RBAC FAQ](https://csrc.nist.gov/projects/role-based-access-control/faqs).
+In RBAC, user–role, permission–role, and role hierarchy relationships organize permission management. NIST documentation notes that roles also involve inherited permissions and usage constraints; therefore, reviews cannot look only at role names. [NIST — RBAC FAQ](https://csrc.nist.gov/projects/role-based-access-control/faqs).
 
-Mục tiêu của bài là giúp bạn tổ chức một lượt rà soát tạo ra quyết định cụ thể, có người chịu trách nhiệm và có bằng chứng thay đổi đã có hiệu lực.
+This lesson aims to help you organize a review that yields concrete decisions, accountable owners, and evidence that changes took effect.
 
-## 2. Phân biệt ba đối tượng cần rà soát
+## 2. Distinguishing three objects to review
 
-### 2.1. Định nghĩa role
+### 2.1. Role definition
 
-Câu hỏi là: **role này nên chứa những khả năng nào?**
+The question is: **which capabilities should this role contain?**
 
-Cần xem xét:
+Examine:
 
-- Mục đích nghiệp vụ và chủ sở hữu.
-- Permission được gán trực tiếp.
-- Role được kế thừa và các permission đến từ kế thừa.
-- Phạm vi tài nguyên, tenant, môi trường hoặc dự án.
-- Điều kiện sử dụng, giới hạn thời gian và quan hệ với các role xung đột.
-- Khả năng quản trị quyền, ủy quyền hoặc chuyển sang danh tính khác.
+- Business purpose and owner.
+- Directly assigned permissions.
+- Inherited roles and permissions arriving via inheritance.
+- Resource, tenant, environment, or project scopes.
+- Usage conditions, time limits, and relationships to conflicting roles.
+- Capabilities to administer permissions, delegate, or pivot to other identities.
 
-Nếu role hỗ trợ có permission quản trị IAM không còn phục vụ nhiệm vụ, việc chỉ xác nhận danh sách nhân viên hỗ trợ không sửa được phần quyền dư trong role.
+If a support role holds IAM administration permissions that no longer serve its duty, merely certifying the list of support staff will not fix the excess permissions inside the role.
 
-### 2.2. Assignment của role
+### 2.2. Role assignment
 
-Câu hỏi là: **chủ thể này còn cần giữ role trong phạm vi này hay không?**
+The question is: **does this subject still need to hold this role in this scope?**
 
-Một assignment cần được hiểu đầy đủ:
+An assignment must be understood completely:
 
 ```text
-chủ thể + role + phạm vi + nguồn cấp + điều kiện hiệu lực
+subject + role + scope + grant source + validity conditions
 ```
 
-Ví dụ:
+For example:
 
 ```text
 subject: user-lan
 role: BILLING_SUPPORT
 scope: tenant-acme / production
 source: group-customer-support
-validity: đang có hiệu lực
+validity: currently effective
 ```
 
-Hai người giữ cùng role có thể cần quyết định khác nhau. Lan đang làm hỗ trợ nên có thể tiếp tục cần quyền; Minh đã chuyển sang nhân sự nên có thể không còn cần assignment đó.
+Two people holding the same role may need different decisions. Lan still works in support and may continue needing access; Minh transferred to HR and may no longer need that assignment.
 
-### 2.3. Cơ chế tạo và duy trì assignment
+### 2.3. Mechanisms creating and maintaining assignments
 
-Câu hỏi là: **vì sao role tiếp tục được cấp, và điều kiện cấp còn đúng không?**
+The question is: **why does the role keep being granted, and are the granting rules still right?**
 
-Nếu một job đồng bộ tự thêm mọi thành viên phòng ban vào group, việc xóa assignment thủ công có thể chỉ có hiệu lực đến lần đồng bộ tiếp theo. Cần rà soát mapping nguồn, quy tắc membership, quy trình gia hạn và owner của cơ chế cấp.
+If a sync job automatically adds all department members to a group, deleting an assignment manually may last only until the next sync run. Review source mappings, membership rules, renewal workflows, and owners of the granting mechanism.
 
-| Đối tượng rà soát | Ví dụ phát hiện | Hướng xử lý |
+| Review target | Example finding | Direction to address |
 | --- | --- | --- |
-| Định nghĩa role | BILLING_SUPPORT có quyền hoàn tiền không còn cần | Thu hẹp hoặc tách role |
-| Assignment | Nhân viên đổi bộ phận vẫn giữ BILLING_SUPPORT | Gỡ đúng nguồn assignment |
-| Cơ chế cấp | Job đồng bộ cấp role cho cả nhân viên đã rời nhiệm vụ | Sửa điều kiện hoặc mapping nguồn |
+| Role definition | BILLING_SUPPORT holds unneeded refund rights | Narrow or split the role |
+| Assignment | Transferred staff still hold BILLING_SUPPORT | Remove from the right assignment source |
+| Granting mechanism | Sync job grants role to staff who left the duty | Fix conditions or source mapping |
 
-Một đợt review có thể bao gồm cả ba, nhưng cần xác định rõ quyết định nào tác động vào đối tượng nào. Gỡ quyền của một người và xóa một permission khỏi role dùng chung có phạm vi ảnh hưởng rất khác nhau.
+A review cycle can cover all three, yet you must identify clearly which decision acts on which target. Removing one person's access and deleting a permission from a shared role have very different blast radii.
 
-Microsoft Entra mô tả access review như cơ chế rà soát membership, quyền truy cập ứng dụng và role assignment để đánh giá quyền tiếp tục được giữ. Đây là ví dụ triển khai của một nền tảng; phạm vi role catalog và quyền nghiệp vụ của ứng dụng vẫn cần được xác định riêng. [Microsoft Learn — What are access reviews?](https://learn.microsoft.com/en-us/entra/id-governance/access-reviews-overview).
+Microsoft Entra describes access reviews as a mechanism for reviewing memberships, application access, and role assignments to assess continued retention. This is one platform's implementation example; application-specific role catalogs and business permissions still require separate definition. [Microsoft Learn — What are access reviews?](https://learn.microsoft.com/en-us/entra/id-governance/access-reviews-overview).
 
-## 3. Vì sao role bị lệch khỏi nhu cầu ban đầu?
+## 3. Why do roles drift away from original needs?
 
-### 3.1. Permission creep trong role
+### 3.1. Permission creep within a role
 
-Một role có thể được thêm quyền nhiều lần để giải quyết nhu cầu ngắn hạn. Nếu không có thời hạn hoặc lượt rà soát sau đó, nó dần trở thành gói quyền tổng hợp.
+A role can have permissions added repeatedly to address short-term needs. Without expiration or follow-up reviews, it gradually turns into a catch-all bundle.
 
 ```text
-Vai trò ban đầu:
-  xem tóm tắt hóa đơn
+Original role:
+  view invoice summary
 
-Sau chiến dịch:
-  + xuất dữ liệu
+After campaign:
+  + export data
 
-Sau sự cố:
-  + hoàn tiền
+After incident:
+  + issue refunds
 
-Sau hỗ trợ quản trị:
-  + cấp role cho người khác
+After admin assistance:
+  + assign roles to others
 ```
 
-Không có một thay đổi đơn lẻ nào mang tên “biến nhân viên hỗ trợ thành quản trị viên”, nhưng khả năng cuối cùng có thể gần với quản trị.
+No single change was titled "turn support staff into administrators," yet the final capability set approaches administration.
 
-### 3.2. Membership creep ở người dùng
+### 3.2. Membership creep on users
 
-Một người nhận role khi vào dự án A, thêm role khi hỗ trợ dự án B, rồi nhận role của vị trí mới. Nếu chỉ cấp thêm mà không đánh giá quyền cũ, tập quyền hiệu lực tăng theo lịch sử công việc.
+Someone receives roles when joining project A, gains roles helping project B, and then gets roles for a new job. If permissions are only added without evaluating old ones, effective permissions grow with career history.
 
-Trạng thái nhân sự còn hoạt động chỉ trả lời người đó còn thuộc tổ chức. Nó chưa chứng minh mọi assignment đang giữ đều cần thiết.
+Active HR employment status only answers whether the person is still in the organization. It does not prove every retained assignment is needed.
 
-### 3.3. Hierarchy hoặc role tổng hợp thay đổi
+### 3.3. Hierarchy or composite roles change
 
-Role cha có thể được sửa mà các role kế thừa không đổi tên:
+A parent role may be modified without any inheriting role changing its name:
 
 ```text
 BILLING_SUPPORT
-       │ kế thừa
+       │ inherits
        ▼
 LEGACY_BILLING_OPERATIONS
-       ├── đọc hóa đơn
+       ├── read invoices
        ├── export
-       └── hoàn tiền
+       └── refund
 ```
 
-Reviewer chỉ xem permission trực tiếp của BILLING_SUPPORT có thể bỏ sót export và hoàn tiền.
+A reviewer inspecting only direct permissions of BILLING_SUPPORT can miss export and refund.
 
-### 3.4. Nghiệp vụ và tài nguyên đã thay đổi
+### 3.4. Business operations and resources have changed
 
-Một nhóm cần quyền đọc dữ liệu khi hệ thống còn nhỏ. Sau đó, tài nguyên chứa thêm dữ liệu nhạy cảm hoặc được mở rộng sang nhiều tenant. Cùng một policy cũ có thể nay mang rủi ro lớn hơn.
+A group needed read access when the system was small. Later, resources accumulated sensitive data or expanded across multiple tenants. The same old policy now carries higher risk.
 
-Quyền dùng wildcard cũng cần xem xét khi API hoặc tập tài nguyên phát triển. Một biểu thức cho phép toàn bộ một nhóm action có thể tự bao phủ chức năng mới theo semantics của nền tảng.
+Wildcard permissions also need re-examination as APIs or resource collections grow. An expression permitting a whole action group can automatically cover new features under platform semantics.
 
-### 3.5. Role không còn owner
+### 3.5. Ownerless roles
 
-Dự án đã kết thúc, đội sở hữu giải thể hoặc người duyệt cũ rời công ty. Role vẫn tồn tại và có thành viên, nhưng không ai có đủ trách nhiệm lẫn bối cảnh để giải thích vì sao nó còn cần.
+The project ended, the owning team disbanded, or the former approver left the company. The role still exists with members, yet nobody has both accountability and context to explain why it is still needed.
 
-“Không biết ai sở hữu” là một phát hiện cần xử lý. Nó không phải bằng chứng để tự động xác nhận giữ nguyên role.
+"Unknown owner" is a finding requiring action. It is not proof to automatically rubber-stamp keeping the role.
 
-## 4. Định nghĩa phạm vi để tránh rà soát nhầm
+## 4. Defining scope to avoid reviewing the wrong target
 
-### 4.1. Dùng định danh ổn định
+### 4.1. Use stable identifiers
 
-Tên hiển thị như `Support` không đủ phân biệt role ở hai hệ thống hoặc hai tenant. Một đơn vị rà soát có thể cần:
+Display names like `Support` are insufficient to distinguish roles across two systems or two tenants. A review unit may require:
 
 ```text
 systemId
@@ -140,129 +140,129 @@ subjectId
 sourceId
 ```
 
-Tùy mô hình, một số thành phần có thể nằm ở cấp review thay vì từng item. Điều quan trọng là quyết định không bị áp dụng sang role hoặc assignment khác có cùng tên.
+Depending on the model, some fields may sit at the review level rather than per item. What matters is not applying a decision to a different role or assignment sharing the same name.
 
-Đổi tên role không làm thay đổi mọi khả năng của nó. Ngược lại, giữ nguyên tên role cũng không bảo đảm permission chưa đổi.
+Renaming a role does not alter its capabilities. Conversely, keeping the same role name does not guarantee its permissions have not changed.
 
-### 4.2. Phân biệt quyền được cấp, quyền có thể kích hoạt và quyền đang sử dụng
+### 4.2. Distinguish granted, activatable, and currently used permissions
 
-Một người chưa kích hoạt role đặc quyền trong tháng này vẫn có thể được phép kích hoạt khi muốn. Nếu review chỉ xem phiên hiện tại, khả năng đặc quyền đó sẽ bị bỏ sót.
+Someone who has not activated a privileged role this month may still be eligible to activate it whenever desired. If a review looks only at current sessions, that privileged capability is missed.
 
-Một workload không có phiên đăng nhập tương tác vẫn có thể sử dụng credential hoặc nhận token tự động. Vì vậy, dữ liệu “last interactive login” không thể đại diện cho mọi loại danh tính.
+A workload with no interactive login sessions can still use credentials or obtain tokens automatically. Therefore, "last interactive login" data cannot represent every identity type.
 
-Cần định nghĩa trong phạm vi review:
+Define within review scope:
 
-| Loại thông tin | Câu hỏi |
+| Information category | Question |
 | --- | --- |
-| Assignment đang có hiệu lực | Chủ thể hiện được cấp quyền gì? |
-| Khả năng kích hoạt hoặc nhận quyền | Chủ thể có thể lấy thêm khả năng nào theo cơ chế hiện tại? |
-| Phiên, token, credential đã phát | Quyền nào còn có thể được chấp nhận tại nơi sử dụng? |
-| Hành vi quan sát được | Những thao tác nào đã thực sự xuất hiện trong dữ liệu theo dõi? |
+| Effective active assignments | Which permissions is the subject currently granted? |
+| Activation or acquisition capability | Which extra capabilities can the subject obtain under current mechanisms? |
+| Issued sessions, tokens, credentials | Which permissions might still be accepted at usage points? |
+| Observed behavior | Which operations actually appeared in tracking data? |
 
-### 4.3. Quyền hiệu lực không phải lúc nào cũng là hợp đơn giản
+### 4.3. Effective permissions are not always a simple union
 
-Trong một mô hình RBAC đơn giản, có thể mở rộng role hierarchy rồi hợp permission để mô tả khả năng được cấp. Một nền tảng thực tế còn có điều kiện, policy trên tài nguyên, explicit deny, boundary hoặc quy tắc ủy quyền riêng.
+In a simple RBAC model, you can expand role hierarchy and union permissions to describe granted capabilities. A real platform also has conditions, resource policies, explicit denies, boundaries, or custom delegation rules.
 
-Vì vậy, cần phân biệt:
+Thus, distinguish:
 
 ```text
-Permission xuất hiện trong cấu hình
+Permissions appearing in configuration
         ↓
-Khả năng được ủy quyền theo semantics của nền tảng
+Authorized capabilities under platform semantics
         ↓
-Yêu cầu cụ thể được nơi thực thi cho phép trong một ngữ cảnh
+Specific requests permitted by enforcement points in a context
 ```
 
-Đếm permission hữu ích để kiểm kê, nhưng không đủ chứng minh ai có thể truy cập dữ liệu nào. Nếu công cụ chỉ dựng tập quyền gần đúng, báo cáo cần nêu rõ giới hạn đó.
+Counting permissions is useful for inventory, yet insufficient to prove who can access which data. If a tool only builds an approximate permission set, the report must state that limitation clearly.
 
-### 4.4. Giữ dấu vết nguồn cấp
+### 4.4. Preserve grant-source provenance
 
-Giả sử Lan nhận cùng role qua hai nguồn:
+Suppose Lan receives the same role via two sources:
 
 ```text
-Assignment trực tiếp:        BILLING_SUPPORT
+Direct assignment:          BILLING_SUPPORT
 Group customer-support-old: BILLING_SUPPORT
 ```
 
-Gỡ một nguồn chưa chắc làm mất quyền. Reviewer cần thấy cả khả năng hiệu lực lẫn đường dẫn tạo ra nó.
+Removing one source may not remove the permission. Reviewers need to see both effective capabilities and the paths producing them.
 
-Đối với nhóm lồng nhau, một quan hệ membership ở xa vẫn có thể ảnh hưởng role ở ứng dụng đích. Việc rà soát cần theo đúng mapping mà hệ thống đích sử dụng, thay vì mặc định mọi nền tảng đều mở rộng group giống nhau.
+For nested groups, a distant membership link can still affect roles in target applications. Reviews must follow the exact mapping used by the target system, rather than assuming every platform expands groups identically.
 
-## 5. Ai nên chịu trách nhiệm quyết định?
+## 5. Who should own decisions?
 
-Một reviewer cần hiểu cả nhu cầu nghiệp vụ lẫn phạm vi tác động của quyền. Người quản lý trực tiếp có thể biết Lan đang làm việc gì nhưng chưa chắc hiểu permission `iam:grant-role`. Chủ hệ thống có thể hiểu permission nhưng không biết Lan đã chuyển nhóm.
+A reviewer needs to understand both business need and permission impact. A direct manager may know what Lan is working on without understanding `iam:grant-role`. A system owner may understand the permission without knowing Lan changed teams.
 
-Có thể phân vai theo loại quyết định:
+Responsibilities can be divided by decision type:
 
-| Vai trò trong review | Trách nhiệm minh họa |
+| Review role | Illustrative responsibility |
 | --- | --- |
-| Chủ sở hữu role | Xác nhận role phục vụ chức năng nào và permission nào phù hợp |
-| Chủ sở hữu tài nguyên hoặc dịch vụ | Đánh giá hậu quả truy cập và yêu cầu bảo vệ tài nguyên |
-| Quản lý hoặc người giao nhiệm vụ | Xác nhận người dùng còn cần assignment |
-| Chủ sở hữu workload | Giải thích nhu cầu của service account, job hoặc pipeline |
-| Nhóm IAM/vận hành | Tạo dữ liệu, thực hiện thay đổi đã được duyệt và xác minh kỹ thuật |
-| Nhóm an ninh hoặc kiểm soát nội bộ | Xem xét rủi ro, xung đột và bằng chứng theo phạm vi được giao |
+| Role owner | Confirms which function the role serves and which permissions fit |
+| Resource or service owner | Assesses access consequences and resource protection requirements |
+| Manager or task assigner | Confirms whether the user still needs the assignment |
+| Workload owner | Explains the needs of service accounts, jobs, or pipelines |
+| IAM/operations team | Generates data, executes approved changes, and verifies technically |
+| Security or internal control team | Reviews risks, conflicts, and evidence within assigned scope |
 
-Một người có thể đảm nhiệm nhiều trách nhiệm nếu mô hình tổ chức cho phép. Với quyết định nhạy cảm, cần cân nhắc tính độc lập và tránh tự xác nhận quyền đặc biệt của chính mình.
+One person may hold multiple responsibilities if organizational structure permits. For sensitive decisions, consider independence and avoid self-certifying one's own special permissions.
 
-### 5.1. Giao đủ thông tin để reviewer có thể quyết định
+### 5.1. Give reviewers enough context to decide
 
-Một danh sách gồm tên người và tên role dễ dẫn đến việc chọn “giữ nguyên” hàng loạt. Reviewer cần biết:
+A list containing only person names and role names encourages bulk "keep" clicks. Reviewers need to know:
 
-- Role cho phép những thao tác nghiệp vụ nào.
-- Phạm vi tài nguyên và dữ liệu bị ảnh hưởng.
-- Quyền đến từ đâu và còn nguồn nào khác.
-- Nhiệm vụ hoặc lý do cấp ban đầu.
-- Bằng chứng sử dụng cùng giới hạn của bằng chứng.
-- Điều gì sẽ thay đổi nếu gỡ quyền.
-- Mục nào cần owner khác hoặc cần thêm thông tin.
+- Which business operations the role permits.
+- Affected resource and data scope.
+- Where the permission comes from and whether other sources exist.
+- Original task or granting justification.
+- Usage evidence along with limitations of that evidence.
+- What changes if access is removed.
+- Which items require another owner or more information.
 
-Không cần đưa toàn bộ policy thô cho người chỉ đánh giá nhu cầu nhân sự. Có thể trình bày ngôn ngữ nghiệp vụ và cho phép xem chi tiết kỹ thuật khi cần.
+There is no need to dump raw policies onto someone only evaluating HR need. Present business language while allowing drill-down to technical details when needed.
 
-### 5.2. Không có phản hồi phải có cách xử lý rõ
+### 5.2. Non-response must have explicit handling
 
-Không phản hồi không đồng nghĩa với việc nhu cầu được xác nhận. Hệ thống cần quy định cách nhắc việc, chuyển người xử lý, đánh dấu quá hạn hoặc áp dụng quyết định mặc định đã được tổ chức phê duyệt.
+No response does not equal confirmed need. The system must define reminders, escalation, overdue marking, or organization-approved default actions.
 
-Cách mặc định có thể khác nhau theo rủi ro và yêu cầu vận hành. Không nên tự tạo quy tắc chung “im lặng là giữ” hoặc “im lặng là xóa” mà không biết tác động của đối tượng đang rà soát.
+Default handling can vary by risk and operational need. Do not invent blanket rules like "silence keeps" or "silence deletes" without knowing the impact on the reviewed target.
 
-Một item thiếu bằng chứng hoặc thiếu reviewer phù hợp nên được ghi nhận đúng trạng thái, thay vì tính như đã xác nhận hợp lệ.
+An item lacking evidence or a suitable reviewer should be recorded with its accurate status rather than counted as validly certified.
 
-## 6. Khi nào cần rà soát?
+## 6. When should reviews happen?
 
-### 6.1. Kết hợp chu kỳ và sự kiện
+### 6.1. Combine periodic cycles and events
 
-Rà soát định kỳ giúp phát hiện quyền cũ còn sót. Rà soát theo sự kiện giúp xử lý những thay đổi không nên chờ đến chu kỳ tiếp theo.
+Periodic reviews catch leftover stale permissions. Event-driven reviews address changes that should not wait until the next cycle.
 
-Các sự kiện thường cần xem xét:
+Events typically warranting review include:
 
 ```text
-Người dùng chuyển vị trí hoặc rời tổ chức
-Nhân sự bên ngoài kết thúc hợp đồng
-Dự án hoặc workload ngừng hoạt động
-Role được thêm permission nhạy cảm
-Hierarchy hoặc mapping group thay đổi
-Tài nguyên mở rộng sang dữ liệu nhạy cảm hơn
-Phát hiện sự cố hoặc đường leo thang quyền
-Owner của role hoặc dịch vụ thay đổi
+User changes roles or leaves the organization
+External personnel finish their contract
+Project or workload is decommissioned
+Role gains a sensitive permission
+Hierarchy or group mapping changes
+Resources expand to hold more sensitive data
+Incident or privilege-escalation path detected
+Owner of a role or service changes
 ```
 
-Không có một chu kỳ duy nhất phù hợp mọi role. Quyền quản trị production, quyền đọc tài liệu công khai và quyền của job chạy cuối quý có đặc điểm khác nhau.
+No single cadence fits every role. Production admin rights, public document reading, and quarter-end batch job rights have different characteristics.
 
-Nếu dùng các mốc như mỗi tháng hoặc mỗi quý, cần trình bày chúng là lựa chọn trong chính sách của tổ chức, có cơ sở về rủi ro và vận hành. Bài học không đặt ra một lịch bắt buộc chung.
+If using milestones like monthly or quarterly, state them as organizational policy choices backed by risk and operational rationale. This lesson does not prescribe a universal mandatory schedule.
 
-### 6.2. Rà soát định kỳ không thay thế thu hồi theo sự kiện
+### 6.2. Periodic review does not replace event-driven revocation
 
-Một người rời tổ chức không nên tiếp tục giữ quyền chỉ vì lượt review quý chưa bắt đầu. Quy trình vòng đời danh tính phải thực hiện thay đổi cần thiết khi sự kiện xảy ra.
+Someone leaving the organization must not keep permissions until the quarterly review begins. Identity lifecycle processes must execute needed changes when the event happens.
 
-Role review đóng vai trò xác nhận và phát hiện sai lệch của các quy trình cấp/thu hồi. Nó không phải lý do trì hoãn việc xử lý các sự kiện đã biết.
+Role review acts as verification and drift detection for provisioning/revocation workflows. It is not an excuse to delay handling known events.
 
-Hướng dẫn IAM của AWS khuyến nghị thường xuyên rà soát và loại bỏ danh tính, role, permission, policy và credential không còn được sử dụng. Việc áp dụng cần xét đúng semantics và công cụ của AWS khi hệ thống sử dụng nền tảng đó. [AWS — Security best practices in IAM](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html).
+AWS IAM guidance recommends regularly reviewing and removing unused identities, roles, permissions, policies, and credentials. Applying it requires matching AWS semantics and tooling when using that platform. [AWS — Security best practices in IAM](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html).
 
-## 7. Thu thập bằng chứng đủ để giải thích quyết định
+## 7. Gathering evidence sufficient to explain decisions
 
-### 7.1. Chụp một trạng thái có thể định vị lại
+### 7.1. Capture a locatable state snapshot
 
-Một lượt review cần biết mình đang đánh giá phiên bản nào của role và assignment:
+A review needs to know which version of roles and assignments it evaluated:
 
 ```yaml
 reviewId: REVIEW-BILLING-731
@@ -278,133 +278,133 @@ observationWindow:
   to: 2026-11-26T00:00:00Z
 ```
 
-Đây là mô hình dữ liệu minh họa; thời điểm và cửa sổ quan sát được chọn cho tình huống, không phải yêu cầu chung.
+This is an illustrative data model; timestamps and observation windows are chosen for the scenario, not universal requirements.
 
-Phiên bản hoặc hash giúp phát hiện dữ liệu đã đổi. Chúng không thay thế bản chụp nội dung cần thiết để giải thích reviewer đã nhìn thấy gì. Nếu chỉ lưu một hash mà không có cách truy xuất trạng thái tương ứng, điều tra sau này có thể không đủ dữ liệu.
+Versions or hashes detect data drift. They do not replace capturing the content needed to explain what the reviewer actually saw. Storing only a hash without a way to retrieve the corresponding state may leave later investigations short of data.
 
-### 7.2. Các nhóm bằng chứng
+### 7.2. Evidence categories
 
-| Nhóm dữ liệu | Nội dung cần xem |
+| Data category | What to examine |
 | --- | --- |
-| Mục đích role | Chức năng, owner, người phê duyệt, mô tả nhiệm vụ |
-| Định nghĩa quyền | Action, resource, điều kiện, role kế thừa, quyền quản trị |
-| Assignment | Chủ thể, phạm vi, nguồn cấp, thời hạn và trạng thái |
-| Vòng đời chủ thể | Vị trí, dự án, hợp đồng, owner workload |
-| Dữ liệu sử dụng | Hoạt động theo role hoặc danh tính, cửa sổ quan sát, độ phủ |
-| Ràng buộc | SSD/DSD có liên quan, giới hạn nghiệp vụ, điều kiện kích hoạt |
-| Phụ thuộc vận hành | Job hiếm chạy, quy trình phục hồi, kế hoạch bàn giao |
-| Thay đổi gần đây | Thêm permission, sửa hierarchy, mở rộng tài nguyên |
+| Role purpose | Function, owner, approver, duty description |
+| Permission definition | Actions, resources, conditions, inherited roles, admin rights |
+| Assignment | Subject, scope, grant source, duration, and status |
+| Subject lifecycle | Position, project, contract, workload owner |
+| Usage data | Activity by role or identity, observation window, coverage |
+| Constraints | Relevant SSD/DSD, business limits, activation conditions |
+| Operational dependencies | Rarely run jobs, recovery procedures, handover plans |
+| Recent changes | Added permissions, hierarchy edits, resource expansion |
 
-Cần chú ý quyền điều khiển role khác. Một role có thể không trực tiếp đọc dữ liệu nhạy cảm nhưng được phép sửa policy, đổi nhóm, phát credential hoặc triển khai mã dưới danh tính có quyền đọc.
+Pay close attention to permissions that control other roles. A role might not read sensitive data directly yet be allowed to edit policies, change groups, issue credentials, or deploy code under an identity with read access.
 
-### 7.3. “Không thấy dùng” là tín hiệu, chưa phải kết luận
+### 7.3. "Not observed in use" is a signal, not a conclusion
 
-Một job chạy cuối quý có thể không tạo hoạt động trong cửa sổ 30 ngày. Một tài khoản phục hồi sự cố có thể ít dùng nhưng vẫn có mục đích được phê duyệt. Log cũng có thể chưa bật cho một dịch vụ hoặc chưa bao phủ đúng loại thao tác.
+A quarter-end job may generate zero activity in a 30-day window. An incident recovery account may be rarely used yet serve an approved purpose. Logging may also be disabled for a service or fail to cover the right operation types.
 
-Ngược lại, một permission đã từng được sử dụng không có nghĩa nó còn cần. Hoạt động có thể thuộc chiến dịch đã kết thúc, hoặc là dấu hiệu lạm dụng cần điều tra.
+Conversely, a permission having been used does not mean it is still needed. Activity could belong to a finished campaign or be a sign of misuse warranting investigation.
 
-Cần tách các câu hỏi:
+Separate the questions:
 
 ```text
-Có quyền không?
-Có hoạt động được quan sát không?
-Hoạt động đó thành công hay chỉ là một lần thử?
-Hoạt động đó phục vụ nhiệm vụ còn hiệu lực không?
-Bằng chứng có bao phủ đầy đủ khoảng thời gian và loại truy cập không?
+Is the permission held?
+Was activity observed?
+Did that activity succeed or was it only an attempt?
+Did that activity serve a still-valid duty?
+Does the evidence fully cover the time range and access types?
 ```
 
-IAM Access Analyzer của AWS sử dụng thông tin truy cập gần nhất để tạo phát hiện về quyền không sử dụng trong phạm vi được hỗ trợ. Phát hiện của công cụ là dữ liệu hỗ trợ review; quyết định nghiệp vụ còn cần owner và bối cảnh. [AWS — How IAM Access Analyzer findings work](https://docs.aws.amazon.com/IAM/latest/UserGuide/access-analyzer-concepts.html).
+AWS IAM Access Analyzer uses recent access information to generate findings on unused permissions within supported scopes. Tool findings support review; business decisions still require owners and context. [AWS — How IAM Access Analyzer findings work](https://docs.aws.amazon.com/IAM/latest/UserGuide/access-analyzer-concepts.html).
 
-### 7.4. Không suy nhu cầu của mọi người từ hoạt động của cả nhóm
+### 7.4. Do not infer everyone's need from the group's activity
 
-Role có một trăm thành viên và một người sử dụng quyền export không có nghĩa cả một trăm người cần export. Cũng không thể kết luận một thành viên không dùng role chỉ vì log chưa phân biệt được nguồn cấp giữa nhiều role trùng permission.
+A role having a hundred members where one person uses export permission does not mean all hundred need export. Nor can you conclude a member does not use a role if logs fail to distinguish grant sources across multiple roles with overlapping permissions.
 
-Khi độ phân giải của dữ liệu không đủ, nên ghi nhận giới hạn và thu thập thêm bằng chứng. Không nên biến một phép suy đoán thành số liệu xác nhận nhu cầu.
+When data granularity is insufficient, note the limitation and gather further evidence. Never turn a guess into a metric certifying need.
 
-## 8. Từ bằng chứng đến quyết định cụ thể
+## 8. From evidence to concrete decisions
 
-Một quyết định hữu ích phải chỉ rõ đối tượng, hành động, lý do và người chịu trách nhiệm. “Đã review role hỗ trợ” chưa đủ để biết cần thay đổi gì.
+A useful decision must state target, action, reason, and accountable owner. "Reviewed support role" does not say what needs changing.
 
-### 8.1. Quyết định với định nghĩa role
+### 8.1. Decisions on role definitions
 
-| Quyết định | Khi nào phù hợp | Phạm vi cần chú ý |
+| Decision | When appropriate | Scope to watch |
 | --- | --- | --- |
-| Giữ định nghĩa | Permission, scope và điều kiện vẫn khớp chức năng | Xác nhận đúng phiên bản đã đánh giá |
-| Thu hẹp role | Có action hoặc phạm vi tài nguyên không còn cần | Có thể ảnh hưởng mọi assignment sử dụng role |
-| Tách role | Một role đang gom nhiều nhiệm vụ có đối tượng sử dụng khác nhau | Cần mapping và kế hoạch chuyển assignment |
-| Hợp nhất role | Các role có mục đích và semantics tương đương | Phải xét điều kiện, scope, hierarchy và ràng buộc |
-| Ngừng cấp mới, đưa vào giai đoạn loại bỏ | Role không còn phù hợp nhưng còn phụ thuộc cần chuyển đổi | Phải theo dõi tiến độ xử lý thành viên và tài nguyên liên quan |
-| Cần thêm bằng chứng | Chưa biết nhu cầu hoặc tác động | Chưa thể coi là đã xác nhận role hợp lệ |
+| Retain definition | Permissions, scope, and conditions still match function | Confirm exact evaluated version |
+| Narrow role | Actions or resource scopes are no longer needed | Can affect all assignments using the role |
+| Split role | One role bundles duties with different audiences | Requires mapping and assignment migration plan |
+| Merge roles | Roles have equivalent purpose and semantics | Must check conditions, scope, hierarchy, and constraints |
+| Deprecate and phase out | Role is obsolete yet dependencies need migration | Must track progress on members and resources |
+| Needs more evidence | Need or impact is unknown | Cannot yet be counted as certified valid |
 
-Hai role có cùng danh sách action chưa chắc tương đương. Chúng có thể khác tài nguyên, điều kiện kích hoạt, owner hoặc vị trí trong hierarchy. Hợp nhất chỉ dựa vào tên hay số permission có thể mở rộng quyền.
+Two roles with the same action list are not necessarily equivalent. They may differ in resources, activation conditions, owner, or hierarchy position. Merging based solely on name or permission count can widen access.
 
-### 8.2. Quyết định với assignment
+### 8.2. Decisions on assignments
 
-Các quyết định thường gặp gồm giữ assignment, gỡ assignment, chuyển sang role hẹp hơn, giới hạn thời hạn hoặc yêu cầu thêm thông tin.
+Common decisions include retain assignment, remove assignment, move to a narrower role, set expiration, or request more info.
 
-Mỗi quyết định cần được gắn với đúng nguồn cấp. Nếu assignment đến từ group, cần xác định nên thay membership, thay mapping group-role hay điều chỉnh thiết kế khác. Ba thao tác này ảnh hưởng các đối tượng khác nhau.
+Each decision must attach to the right grant source. If an assignment comes from a group, decide whether to alter membership, change the group-role mapping, or adjust another part of the design. Those three operations affect different populations.
 
-Ví dụ:
+For example:
 
 ```text
-Phát hiện:
-  Minh chuyển từ nhóm hỗ trợ sang nhân sự.
+Finding:
+  Minh transferred from support to HR.
 
-Quyết định:
-  Gỡ nguồn cấp BILLING_SUPPORT qua group customer-support-old
-  cho user-minh trong tenant acme.
+Decision:
+  Remove the BILLING_SUPPORT grant source via group customer-support-old
+  for user-minh in tenant acme.
 
-Lý do:
-  Nhiệm vụ hỗ trợ đã kết thúc.
+Reason:
+  Support duties have ended.
 
-Không suy ra:
-  Xóa BILLING_SUPPORT khỏi toàn bộ hệ thống.
+Do not infer:
+  Deleting BILLING_SUPPORT from the entire system.
 ```
 
-### 8.3. Kết quả review và kết quả thực thi là hai trạng thái
+### 8.3. Review outcome and execution outcome are two states
 
-Một quyết định “gỡ” có thể đã được duyệt nhưng chưa được thực hiện do lỗi đồng bộ. Một thao tác ghi đã thành công tại IdP có thể chưa đến ứng dụng đích.
+A "remove" decision may be approved yet unexecuted due to sync failure. A write succeeding at the IdP may not have reached the target application yet.
 
-Có thể quản lý luồng trạng thái như sau:
+State flow can be managed as follows:
 
 ```mermaid
 flowchart TD
-    A["Chụp dữ liệu và xác định phạm vi"] --> B["Reviewer đánh giá"]
-    B --> C{"Đủ bằng chứng?"}
-    C -- "Chưa" --> D["Bổ sung thông tin hoặc chuyển owner"]
+    A["Capture data and define scope"] --> B["Reviewer evaluates"]
+    B --> C{"Sufficient evidence?"}
+    C -- "Not yet" --> D["Add info or reassign owner"]
     D --> B
-    C -- "Có" --> E["Lưu quyết định và lý do"]
-    E --> F["Kiểm tra dữ liệu chưa đổi so với quyết định"]
-    F --> G{"Còn khớp?"}
-    G -- "Không" --> H["Đánh giá lại trạng thái mới"]
+    C -- "Yes" --> E["Save decision and reason"]
+    E --> F["Verify data has not changed since decision"]
+    F --> G{"Still matches?"}
+    G -- "No" --> H["Re-evaluate new state"]
     H --> B
-    G -- "Có" --> I["Thực hiện thay đổi được duyệt"]
-    I --> J["Đọc lại và xác minh quyền hiệu lực"]
-    J --> K["Đóng phần việc đã đạt điều kiện"]
+    G -- "Yes" --> I["Execute approved change"]
+    I --> J["Read back and verify effective permissions"]
+    J --> K["Close items meeting conditions"]
 ```
 
-Không nên gom mọi trạng thái vào một cờ `reviewed = true`. Ít nhất cần phân biệt đã có quyết định, đang thực hiện, thực hiện thất bại và đã xác minh kết quả.
+Do not collapse all states into a single `reviewed = true` flag. At minimum distinguish decided, executing, execution failed, and outcome verified.
 
-## 9. Không áp dụng quyết định cũ lên dữ liệu đã thay đổi
+## 9. Do not apply stale decisions to changed data
 
-Giả sử reviewer xác nhận role ở phiên bản 12 chỉ chứa quyền đọc. Trước khi hệ thống đóng review, một quản trị viên thêm quyền hoàn tiền ở phiên bản 13.
+Suppose a reviewer certifies a role at version 12 containing only read rights. Before the system closes the review, an administrator adds refund rights at version 13.
 
-Nếu hệ thống ghi nhận “role đã được xác nhận” mà không kiểm tra phiên bản, bằng chứng review đã bị áp dụng cho một định nghĩa khác với điều reviewer từng xem.
+If the system records "role certified" without checking versions, review evidence has been applied to a different definition than the reviewer saw.
 
-Tương tự, reviewer có thể duyệt gỡ một assignment cũ, nhưng assignment đã được thay thế bằng một nguồn cấp khác phục vụ nhiệm vụ mới. Dùng tên người và tên role để tìm rồi xóa tại thời điểm chạy có thể tác động sai đối tượng.
+Similarly, a reviewer might approve removing an old assignment, while that assignment was already replaced by another grant source for a new duty. Searching and deleting by person name and role name at runtime could hit the wrong object.
 
-### 9.1. Ví dụ Java: bảo vệ quyết định trên cùng trạng thái
+### 9.1. Java example: guarding decisions against the same state
 
-Ví dụ sau dùng Java 17 trở lên. Nó minh họa một cổng kiểm tra trước khi áp dụng quyết định trên **một assignment**, chưa phải hệ thống review hoàn chỉnh.
+The following example uses Java 17 or later. It illustrates a pre-application guard for decisions on **a single assignment**, not a full review system.
 
-Các giả định:
+Assumptions:
 
-- Target và decision được server tạo, lưu và nạp từ nguồn đã kiểm soát.
-- Người đưa ra quyết định đã được kiểm tra quyền review đúng phạm vi.
-- `assignmentVersion` thay đổi khi bản assignment đang xét thay đổi.
-- `rolePolicyVersion` đại diện phiên bản cấu hình role được dùng trong lượt đánh giá.
-- Dữ liệu hiện tại được đọc cùng cơ chế nhất quán mà bước ghi sẽ tuân theo.
-- Thời hạn quyết định là một tham số của chính sách, không phải hằng số chung cho mọi tổ chức.
+- Target and decision are server-created, stored, and loaded from controlled sources.
+- The decision-maker has already been verified for review rights in the right scope.
+- `assignmentVersion` increments when the assignment under review changes.
+- `rolePolicyVersion` represents the role configuration version used during evaluation.
+- Current data is read under the same consistency mechanism the write step obeys.
+- Decision validity limit is a policy parameter, not a universal constant for every organization.
 
 ```java
 import java.time.Duration;
@@ -513,57 +513,57 @@ final class ReviewDecisionGuard {
 }
 ```
 
-Cổng kiểm tra này từ chối quyết định thiếu bằng chứng, target không khớp, phiên bản đã đổi hoặc snapshot quá cũ theo tham số chính sách. Nó không tự quyết định người dùng còn cần quyền hay không; điều đó thuộc quá trình đánh giá.
+This guard rejects decisions lacking evidence, mismatched targets, changed versions, or snapshots exceeding the policy age limit. It does not decide whether the user still needs access; that belongs to evaluation.
 
-Mốc quá hạn trong ví dụ được tính từ lúc chụp snapshot. Tại đúng thời điểm hết hạn, quyết định không còn được áp dụng. Nếu hệ thống chọn cách tính khác, chẳng hạn từ lúc reviewer quyết định, cần ghi rõ và triển khai nhất quán.
+The expiration deadline in the example is measured from snapshot capture. Exactly at expiration, the decision can no longer be applied. If a system chooses another calculation, such as from decision time, state it explicitly and implement consistently.
 
-### 9.2. Kiểm tra phiên bản phải gắn với bước ghi
+### 9.2. Version checks must bind to the write step
 
-Nếu kiểm tra xong rồi một tiến trình khác sửa assignment trước lúc xóa, vẫn có thể xảy ra sai lệch. Bước ghi cần dùng transaction, compare-and-set hoặc cơ chế tương đương để bảo đảm đúng phiên bản đã được kiểm tra.
+If checking happens and then another process modifies the assignment before deletion, drift can still happen. The write step needs a transaction, compare-and-set, or equivalent mechanism ensuring the exact checked version is acted upon.
 
-Một luồng minh họa:
-
-```text
-Nạp quyết định đã lưu
-  → đọc và bảo vệ assignment cần thay đổi
-  → kiểm tra target và phiên bản
-  → áp dụng đúng quyết định trên nguồn cấp đã chỉ định
-  → ghi kết quả thực thi
-  → commit theo cơ chế nhất quán
-  → xác minh tại các nơi liên quan
-```
-
-Với nhiều hệ thống không có giao dịch chung, cần tiến trình theo dõi từng kết quả, nhận diện lỗi và có thể tiếp tục an toàn. Không nên ghi thành công toàn bộ chỉ vì một hệ thống nguồn đã nhận yêu cầu.
-
-### 9.3. Phiên bản của một dòng chưa bao phủ mọi phụ thuộc
-
-Một assignment đến từ group còn phụ thuộc membership và mapping. Một role kế thừa còn phụ thuộc catalog hierarchy và permission của role bên dưới.
-
-Nếu các thay đổi đó không làm `rolePolicyVersion` hoặc phiên bản bằng chứng thay đổi, cổng kiểm tra đơn giản trên chưa phát hiện đủ dữ liệu cũ.
-
-Thiết kế thực tế cần xác định tập phụ thuộc và cách phát hiện sự thay đổi của chúng. Có thể dùng snapshot tổng hợp, phiên bản cấu hình, tập hash có provenance hoặc cơ chế đọc nhất quán phù hợp. Không nên coi hai con số phiên bản trong ví dụ là giải pháp tự động cho mọi đồ thị quyền.
-
-## 10. Thực hiện thay đổi mà vẫn giữ đúng phạm vi
-
-### 10.1. Sửa role dùng chung phải xét toàn bộ tập ảnh hưởng
-
-Gỡ permission khỏi một role có thể ảnh hưởng mọi người dùng, group, workload hoặc role cấp trên đang sử dụng nó.
-
-Trước thay đổi, cần xác định:
+An illustrative flow:
 
 ```text
-Role đang sửa
-  → role nào kế thừa nó
-  → assignment nào đi đến các role đó
-  → tài nguyên và nhiệm vụ nào phụ thuộc
-  → hành vi cần tiếp tục được phép và hành vi cần bị chặn
+Load saved decision
+  → read and protect assignment to modify
+  → verify target and versions
+  → apply exact decision on designated grant source
+  → record execution outcome
+  → commit under consistency mechanism
+  → verify across related points
 ```
 
-Thay đổi ở một tenant không nên vô tình sửa role toàn cục dùng cho tenant khác. Nếu catalog dùng role chung, cần biết điều kiện và scope nằm ở đâu trước khi áp dụng.
+Across multiple systems lacking a shared transaction, use a workflow tracking each outcome, detecting failures, and resuming safely. Do not mark total success merely because one source system accepted the request.
 
-### 10.2. Tách role cần chuyển assignment có chủ đích
+### 9.3. A single row version does not cover all dependencies
 
-Một role quá rộng có thể được tách thành:
+An assignment coming from a group also depends on membership and mapping. An inherited role also depends on hierarchy catalog and permissions of junior roles.
+
+If those changes do not update `rolePolicyVersion` or evidence version, the simple guard above will not catch stale data fully.
+
+Real designs must identify dependency sets and how changes to them are detected. Aggregate snapshots, configuration versions, provenance-backed hash sets, or consistent reads can be used. Do not treat the two version numbers in the example as an automatic solution for every permission graph.
+
+## 10. Executing changes while preserving right scope
+
+### 10.1. Modifying a shared role must consider the full impact set
+
+Removing a permission from a role can affect every user, group, workload, or senior role using it.
+
+Before changing, identify:
+
+```text
+Role being modified
+  → which roles inherit it
+  → which assignments reach those roles
+  → which resources and tasks depend on them
+  → which behaviors must remain allowed and which must be blocked
+```
+
+A change for one tenant must not accidentally alter a global role used by other tenants. If the catalog uses shared roles, know where conditions and scopes live before applying.
+
+### 10.2. Splitting a role requires intentional assignment migration
+
+An overly broad role can be split into:
 
 ```text
 BILLING_SUPPORT_CORE
@@ -571,37 +571,37 @@ BILLING_REPORT_EXPORTER
 BILLING_REFUND_OPERATOR
 ```
 
-Tạo ba role mới chưa làm giảm quyền của ai. Nếu mọi người vẫn giữ role cũ hoặc được cấp cả ba role mới, phạm vi quyền có thể không thay đổi.
+Creating three new roles reduces no one's permissions by itself. If everyone keeps the old role or receives all three new roles, permission scope may remain unchanged.
 
-Cần gán role đích theo nhiệm vụ đã được xác nhận, gỡ nguồn role cũ và xác minh không còn đường kế thừa hoặc ủy quyền duy trì khả năng dư thừa.
+Assign target roles per verified duty, remove the old role source, and verify no remaining inheritance or delegation path keeps excess capabilities alive.
 
-Trong giai đoạn chuyển đổi, phải kiểm soát khoảng thời gian người dùng có đồng thời role cũ và role mới. Trình tự cần được chọn theo yêu cầu vận hành và ràng buộc như separation of duties.
+During transition, control the overlap window where users hold both old and new roles. Ordering must follow operational needs and constraints such as separation of duties.
 
-### 10.3. Xác minh cả nguồn quản lý và nơi thực thi
+### 10.3. Verify both management source and enforcement points
 
-Một bằng chứng xác minh đầy đủ theo phạm vi có thể bao gồm:
+Complete scope-appropriate verification evidence may include:
 
-- Role hoặc assignment tại nguồn đã có trạng thái đúng.
-- Mapping/group không tự cấp lại quyền đã gỡ.
-- Ứng dụng đích đã nhận thay đổi.
-- Token, phiên hoặc cache cũ được xử lý theo yêu cầu thu hồi.
-- Yêu cầu ngoài quyền đích bị từ chối tại điểm thực thi.
-- Tác vụ nghiệp vụ còn hợp lệ tiếp tục hoạt động.
-- Lỗi hoặc ngoại lệ còn lại được ghi nhận đúng trạng thái.
+- Role or assignment at the source reflects the target state.
+- Mappings/groups do not re-grant removed permissions.
+- Target applications received the change.
+- Stale tokens, sessions, or caches are handled per revocation requirements.
+- Out-of-scope requests are denied at enforcement points.
+- Still-valid business tasks continue working.
+- Remaining errors or exceptions are recorded with accurate status.
 
-Không nhất thiết mọi review đều cần gọi thử mọi API production. Cách xác minh phải phù hợp rủi ro và nền tảng; cần có bằng chứng đủ cho điều được tuyên bố đã hoàn tất.
+Not every review needs live probing of every production API. Verification methods should fit risk and platform; sufficient evidence is needed for whatever is declared complete.
 
-### 10.4. Khôi phục thay đổi cũng cần giới hạn
+### 10.4. Rolling back changes also needs bounds
 
-Một thay đổi quyền có thể làm lộ ra phụ thuộc chưa được ghi nhận. Cần có cách khôi phục trong phạm vi phù hợp, kèm owner và thời hạn xử lý nguyên nhân.
+A permission change can uncover undocumented dependencies. Have a scoped rollback path with an owner and a deadline to address the root cause.
 
-Nếu phải cấp lại một quyền để duy trì nghiệp vụ, hãy ghi nhận vì sao quyết định ban đầu cần điều chỉnh và quyền nào thực sự thiếu. Việc trả lại toàn bộ role quản trị rộng mà không theo dõi sẽ làm mất kết quả thu hẹp quyền.
+If a permission must be restored to keep business running, document why the original decision needed adjustment and which exact permission was missing. Handing back the entire broad admin role without tracking erases the narrowing effort.
 
-## 11. Tình huống vận dụng: rà soát BILLING_SUPPORT
+## 11. Applied scenario: reviewing BILLING_SUPPORT
 
-### 11.1. Trạng thái thu thập được
+### 11.1. Collected state
 
-Giả sử role BILLING_SUPPORT có quyền đọc tóm tắt hóa đơn trực tiếp và kế thừa một role cũ:
+Suppose BILLING_SUPPORT has direct read-summary invoice permissions and inherits an old role:
 
 ```text
 BILLING_SUPPORT
@@ -612,118 +612,118 @@ BILLING_SUPPORT
        └── iam:assign-role
 ```
 
-Role đang có 24 chủ thể:
+The role currently has 24 subjects:
 
 ```text
-19 nhân viên hỗ trợ đang làm đúng nhiệm vụ
- 2 nhân viên đã chuyển bộ phận
- 2 tài khoản nhà thầu đã kết thúc công việc
- 1 service account tạo báo cáo cuối quý
+19 support agents performing matching duties
+ 2 employees who transferred departments
+ 2 contractor accounts whose engagement ended
+ 1 service account generating quarter-end reports
 ```
 
-Đây là dữ liệu giả định cho bài học. Không nên dùng các con số này làm ngưỡng hoặc tỷ lệ chuẩn.
+This is hypothetical lesson data. Do not treat these counts as standard thresholds or ratios.
 
-### 11.2. Đọc bằng chứng theo từng câu hỏi
+### 11.2. Reading evidence per question
 
-Với định nghĩa role, owner xác nhận nhiệm vụ hỗ trợ chỉ cần xem mã, trạng thái và tổng tiền của hóa đơn trong phạm vi ticket được giao. Export, hoàn tiền và cấp role không thuộc chức năng đó.
+For the role definition, the owner confirms support duties only require viewing invoice ID, status, and total amount within assigned tickets. Export, refund, and role assignment are outside that function.
 
-Với assignment, quản lý xác nhận hai người chuyển bộ phận không còn xử lý ticket. Hai tài khoản nhà thầu cũng không còn lý do tiếp tục giữ quyền.
+For assignments, managers confirm the two transferred staff no longer handle tickets. The two contractor accounts also have no remaining basis to keep access.
 
-Với service account, owner ứng dụng xác nhận job cuối quý cần xuất một tập dữ liệu báo cáo. Nó không cần hoàn tiền hoặc quản trị IAM.
+For the service account, the application owner confirms the quarter-end job needs to export a reporting dataset. It does not need refunds or IAM administration.
 
-Log của một nhân viên có thao tác hoàn tiền trong một sự cố trước đây. Điều này chứng minh có hoạt động đã xảy ra trong dữ liệu quan sát, nhưng không đủ để kết luận mọi nhân viên hỗ trợ cần giữ quyền hoàn tiền mãi về sau.
+Logs for one employee show a refund operation during an earlier incident. That proves the activity occurred in observed data, not that all support staff should keep refund permissions forever.
 
-### 11.3. Các quyết định khác nhau cho từng đối tượng
+### 11.3. Distinct decisions for each target
 
-| Đối tượng | Quyết định minh họa | Lý do |
+| Target | Illustrative decision | Reason |
 | --- | --- | --- |
-| Định nghĩa role hỗ trợ | Dùng role hẹp cho chức năng đọc tóm tắt và bỏ đường kế thừa quản trị | Khớp nhiệm vụ hỗ trợ hiện hành |
-| 19 nhân viên hỗ trợ | Chuyển sang quyền hỗ trợ hẹp trong phạm vi phù hợp | Còn nhu cầu nghiệp vụ |
-| 2 người chuyển bộ phận | Gỡ assignment hỗ trợ từ đúng nguồn cấp | Nhiệm vụ cũ đã kết thúc |
-| 2 tài khoản nhà thầu | Thu hồi quyền và xử lý vòng đời tài khoản theo chính sách | Công việc đã kết thúc |
-| Service account báo cáo | Dùng role báo cáo riêng cho tài nguyên đầu vào/đầu ra cần thiết | Nhu cầu export khác nhiệm vụ hỗ trợ |
-| Role cũ | Chặn cấp mới và loại bỏ sau khi chuyển hết phụ thuộc đã xác minh | Tránh duy trì gói quyền rộng |
+| Support role definition | Use a narrow role for summary reads and drop admin inheritance | Matches current support duty |
+| 19 support agents | Migrate to narrow support rights in right scope | Ongoing business need |
+| 2 transferred staff | Remove support assignment from exact grant source | Old duty ended |
+| 2 contractor accounts | Revoke access and process account lifecycle per policy | Engagement ended |
+| Reporting service account | Use dedicated reporting role for needed input/output resources | Export need differs from support duty |
+| Old role | Block new grants and retire after migrating verified dependencies | Avoid keeping broad permission bundles |
 
-Nếu quyền hoàn tiền khẩn cấp vẫn cần cho một số nhân sự, nó cần đi qua một thiết kế riêng đã được phê duyệt. Không nên giữ quyền đó cho toàn bộ nhóm chỉ vì một lần từng được sử dụng.
+If emergency refund rights are still needed for certain staff, that must go through a separate approved design. Never keep that permission for the whole team just because it was used once.
 
-### 11.4. Điều kiện để đóng phần việc
+### 11.4. Conditions to close the work
 
-Cần xác minh nhân viên còn nhiệm vụ hỗ trợ đọc được đúng dữ liệu, nhưng không thể gọi export, refund hoặc quản trị quyền thông qua role hỗ trợ.
+Verify agents with ongoing support duties can read the right data, yet cannot invoke export, refund, or permission admin via the support role.
 
-Service account báo cáo cần hoạt động được theo lịch và phạm vi đã xác nhận. Vì job chạy cuối quý, cách kiểm chứng phải xét chu kỳ hoặc môi trường kiểm tra phù hợp; không thể coi “không lỗi trong vài ngày” là đủ bằng chứng.
+The reporting service account must run on schedule within its confirmed scope. Because the job runs quarterly, verification must account for the cycle or a suitable test environment; "no errors for a few days" is insufficient evidence.
 
-Các chủ thể bị gỡ phải không còn quyền qua nguồn trực tiếp, group hoặc role kế thừa khác trong phạm vi được review. Token/cache cần được xử lý theo thiết kế thu hồi.
+Removed subjects must hold no remaining access via direct grants, groups, or other inherited roles within the reviewed scope. Tokens/caches must be handled per revocation design.
 
-Chỉ khi mọi phần việc có kết quả tương ứng mới có thể tuyên bố đã hoàn tất đúng phạm vi. Nếu còn một ứng dụng đích chưa nhận thay đổi, cần ghi nhận phần đó còn mở.
+Only when every work item has matching verification can completion be declared within scope. If one target app has not yet received the change, record that piece as still open.
 
-## 12. Role của workload cần một cách đọc khác role của người dùng
+## 12. Workload roles need a different reading than user roles
 
-Role review thường tập trung vào nhân viên và quên service account, pipeline, job định kỳ hoặc danh tính workload.
+Role reviews often focus on employees while forgetting service accounts, pipelines, scheduled jobs, or workload identities.
 
-Với workload, cần biết:
+For workloads, determine:
 
-| Câu hỏi | Ví dụ bằng chứng |
+| Question | Example evidence |
 | --- | --- |
-| Ai chịu trách nhiệm? | Owner dịch vụ và nhóm vận hành hiện hành |
-| Workload còn tồn tại không? | Deployment, scheduler, repository và trạng thái vận hành |
-| Cần làm gì? | API được gọi, dữ liệu đầu vào/đầu ra, chu kỳ chạy |
-| Được chạy ở đâu? | Môi trường, namespace, project hoặc account |
-| Có thể lấy credential nào? | Trust relationship và điều kiện phát credential |
-| Ai có thể điều khiển nó? | Quyền sửa pipeline, image, command hoặc runtime identity |
-| Có phụ thuộc hiếm chạy không? | Job cuối kỳ, phục hồi, đối soát, bàn giao |
+| Who is accountable? | Current service owner and ops team |
+| Does the workload still exist? | Deployment, scheduler, repository, and operational status |
+| What must it do? | Called APIs, input/output data, run schedule |
+| Where does it run? | Environment, namespace, project, or account |
+| Which credentials can it obtain? | Trust relationships and credential issuance conditions |
+| Who can steer it? | Rights to edit pipelines, images, commands, or runtime identity |
+| Are there rare-run dependencies? | Period-end jobs, recovery, reconciliation, handover |
 
-Một workload có quyền đọc nhỏ nhưng được phép chuyển sang role quản trị vẫn cần được đánh giá trên đường quyền rộng hơn. Một pipeline không giữ credential thường trực vẫn có thể nhận credential mạnh nếu trust policy cho phép.
+A workload with small read permissions that is permitted to assume an admin role must still be evaluated along the broader permission path. A pipeline holding no standing credentials can still obtain strong credentials if trust policy allows it.
 
-Xóa role của workload chỉ vì không có đăng nhập tương tác là đọc sai loại bằng chứng. Giữ role chỉ vì workload còn được deploy cũng chưa chứng minh mọi permission đều cần.
+Deleting a workload's role simply because it has no interactive logins is reading the wrong kind of evidence. Keeping a role merely because the workload is still deployed also does not prove every permission is needed.
 
-## 13. Đo lường kết quả của role review
+## 13. Measuring role review outcomes
 
-Số người đã nhấn nút quyết định không phản ánh đầy đủ hiệu quả kiểm soát. Cần phân biệt độ phủ đánh giá với kết quả xử lý.
+The number of people who clicked decision buttons does not fully reflect control effectiveness. Distinguish review coverage from remediation outcomes.
 
-Một số chỉ số có ích:
+Useful metrics include:
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 | --- | --- |
-| Độ phủ owner | Tỷ lệ role trong phạm vi có owner hợp lệ |
-| Độ phủ quyết định | Tỷ lệ item đã có quyết định đủ căn cứ trên tổng item phải rà soát |
-| Độ phủ thực thi | Tỷ lệ quyết định cần thay đổi đã được thực hiện |
-| Độ phủ xác minh | Tỷ lệ thay đổi đã có bằng chứng đạt trạng thái đích |
-| Việc quá hạn | Item thiếu reviewer, thiếu bằng chứng hoặc chưa xử lý đúng hạn |
-| Quyền cấp lại | Trường hợp quyền bị gỡ nhưng xuất hiện lại qua nguồn cũ |
-| Tác động nghiệp vụ | Nhiệm vụ hợp lệ bị gián đoạn do quyết định hoặc triển khai thiếu |
-| Sai lệch sau review | Role/assignment thay đổi nhưng chưa được đánh giá theo yêu cầu |
+| Owner coverage | Share of roles in scope with a valid owner |
+| Decision coverage | Share of items with evidence-backed decisions out of total items to review |
+| Execution coverage | Share of change decisions that were executed |
+| Verification coverage | Share of changes with evidence reaching target state |
+| Overdue items | Items lacking reviewer, lacking evidence, or unhandled past deadline |
+| Re-granted access | Cases where removed permissions reappeared from an old source |
+| Business impact | Legitimate duties disrupted by wrong decisions or incomplete rollout |
+| Post-review drift | Roles/assignments changed without undergoing required evaluation |
 
-Mẫu số phải rõ ràng. Một báo cáo chỉ lấy các item đã xử lý làm mẫu số sẽ che những item bị bỏ sót. Item ở trạng thái cần thêm bằng chứng không nên được tính như đã xác nhận giữ quyền.
+The denominator must be explicit. A report using only processed items as the denominator hides skipped items. Items marked as needing more evidence should not be counted as certified retain decisions.
 
-Không có một tỷ lệ thu hồi cao luôn là tốt. Thu hồi quá mức có thể làm gián đoạn nhiệm vụ hợp lệ; giữ lại mọi quyền cũng có thể phản ánh đánh giá thiếu căn cứ. Cần đọc số liệu cùng chất lượng quyết định và trạng thái sau thực thi.
+A high revocation rate is not always good. Over-revocation disrupts legitimate duties; keeping everything can reflect ungrounded approvals. Read numbers alongside decision quality and post-execution state.
 
-## 14. Những sai lầm làm review trở thành thủ tục
+## 14. Mistakes that turn review into a formality
 
-| Sai lầm | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 | --- | --- | --- |
-| Chỉ xem tên role | Bỏ sót permission và phạm vi thực tế | Trình bày khả năng nghiệp vụ, role kế thừa và điều kiện |
-| Chỉ xác nhận thành viên | Role vẫn chứa quyền dư cho mọi người | Rà soát cả định nghĩa role |
-| Chỉ xem permission trực tiếp | Bỏ sót quyền qua hierarchy | Mở rộng đúng theo mô hình của nền tảng |
-| Xóa quyền theo một nguồn | Quyền còn qua group hoặc assignment khác | Theo dõi provenance và quyền hiệu lực |
-| Tự động xóa mọi quyền không dùng gần đây | Làm hỏng job ít chạy hoặc tác vụ phục hồi | Kết hợp dữ liệu sử dụng với owner và chu kỳ nghiệp vụ |
-| Thấy có sử dụng thì giữ mãi | Hợp thức hóa nhu cầu đã kết thúc | Xác nhận mục đích hiện tại |
-| Xác nhận snapshot cũ sau khi role đổi | Reviewer chưa đánh giá quyền mới | Phát hiện thay đổi và đưa lại phần liên quan vào review |
-| Tạo role hẹp nhưng giữ role rộng | Khả năng của người dùng không giảm | Chuyển assignment và đóng đường cấp cũ |
-| Ghi “hoàn tất” khi mới lưu quyết định | Không biết thay đổi đã có hiệu lực chưa | Theo dõi thực thi và xác minh riêng |
-| Thiếu owner thì mặc định giữ nguyên | Role không ai chịu trách nhiệm tiếp tục tồn tại | Chuyển xử lý và áp dụng chính sách quá hạn rõ ràng |
-| Chỉ rà soát tài khoản người dùng | Bỏ sót khả năng mạnh của workload | Bao phủ cả danh tính máy và đường điều khiển chúng |
+| Looking only at role names | Misses actual permissions and scope | Show business capabilities, inherited roles, and conditions |
+| Certifying only members | Role still holds excess rights for everyone | Review role definitions too |
+| Looking only at direct permissions | Misses permissions via hierarchy | Expand accurately per platform model |
+| Removing permission from one source | Permission remains via group or another assignment | Track provenance and effective permissions |
+| Auto-removing all recently unused rights | Breaks rare-run jobs or recovery tasks | Combine usage data with owners and business cycles |
+| Keeping everything seen used | Perpetuates ended needs | Confirm current purpose |
+| Certifying stale snapshot after role changed | Reviewer never evaluated new permissions | Detect drift and route changed items back to review |
+| Creating narrow role while keeping broad role | User capabilities do not shrink | Migrate assignments and close old grant paths |
+| Marking "done" once decision is saved | Unknown whether change took effect | Track execution and verify separately |
+| Missing owner defaults to keeping | Unowned roles persist indefinitely | Escalate and apply explicit overdue policies |
+| Reviewing only human user accounts | Misses strong workload capabilities | Cover machine identities and who can steer them |
 
-## 15. Những điểm cần nắm vững
+## 15. Key takeaways
 
-Role review cần trả lời ba câu hỏi: role còn chứa đúng khả năng không, chủ thể còn cần assignment không và cơ chế cấp quyền có tiếp tục tạo đúng kết quả không.
+Role reviews must answer three questions: does the role still contain the right capabilities, does the subject still need the assignment, and do provisioning mechanisms continue producing right outcomes?
 
-Một quyết định đáng tin cậy phải dựa trên dữ liệu được định vị rõ, có xét role kế thừa, phạm vi tài nguyên, nguồn cấp và giới hạn của bằng chứng sử dụng. Người ra quyết định cần đủ bối cảnh để giải thích vì sao giữ, gỡ, sửa hoặc yêu cầu thêm thông tin.
+Reliable decisions rely on clearly located data accounting for inherited roles, resource scopes, grant sources, and limits of usage evidence. Decision-makers need sufficient context to explain why access is retained, removed, modified, or held for more information.
 
-Kết quả review chỉ chuyển thành thay đổi quyền khi được thực thi trên đúng đối tượng và đúng trạng thái đã đánh giá. Việc xác minh tại nguồn và nơi thực thi giúp phân biệt một quyết định đã lưu với một ranh giới truy cập đã được điều chỉnh.
+Review outcomes translate into permission changes only when executed on the exact reviewed target and state. Verifying at both source and enforcement points distinguishes a saved decision from an adjusted access boundary.
 
-## Tài liệu tham khảo
+## References
 
-- [NIST CSRC — Role Based Access Control FAQ](https://csrc.nist.gov/projects/role-based-access-control/faqs): nền tảng về quan hệ người dùng, role, permission, hierarchy và ràng buộc.
-- [Microsoft Learn — What are access reviews?](https://learn.microsoft.com/en-us/entra/id-governance/access-reviews-overview): ví dụ quản trị việc rà soát membership, quyền ứng dụng và role assignment.
-- [AWS IAM — Security best practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html): hướng dẫn rà soát danh tính, role, permission, policy và credential.
-- [AWS IAM — Understand how IAM Access Analyzer findings work](https://docs.aws.amazon.com/IAM/latest/UserGuide/access-analyzer-concepts.html): phạm vi và dữ liệu của các phát hiện phân tích truy cập.
+- [NIST CSRC — Role Based Access Control FAQ](https://csrc.nist.gov/projects/role-based-access-control/faqs): foundations on user, role, permission, hierarchy, and constraint relationships.
+- [Microsoft Learn — What are access reviews?](https://learn.microsoft.com/en-us/entra/id-governance/access-reviews-overview): governance example for reviewing memberships, app access, and role assignments.
+- [AWS IAM — Security best practices](https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html): guidance on reviewing identities, roles, permissions, policies, and credentials.
+- [AWS IAM — Understand how IAM Access Analyzer findings work](https://docs.aws.amazon.com/IAM/latest/UserGuide/access-analyzer-concepts.html): scope and data behind access analysis findings.

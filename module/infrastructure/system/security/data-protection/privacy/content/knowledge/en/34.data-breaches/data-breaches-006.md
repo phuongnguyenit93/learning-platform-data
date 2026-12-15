@@ -1,215 +1,215 @@
-# Xác định phạm vi chủ thể bị ảnh hưởng khi xảy ra sự cố dữ liệu
+# Determining the scope of affected data subjects in a data incident
 
-> **Chương:** Sự cố và vi phạm dữ liệu  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập và thông báo minh bạch đến thực hiện quyền của chủ thể dữ liệu, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Data Incidents and Breaches  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle, from purpose definition, data minimization, and transparent notice to exercising data subject rights, Privacy by Design, sharing governance, retention, data deletion, and privacy impact assessments.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **chủ thể dữ liệu bị ảnh hưởng** là ai và vì sao số bản ghi, số tài khoản, số tệp hoặc số lượt truy cập không đồng nghĩa số người bị ảnh hưởng.
-2. Tổ chức điều tra có thể kiểm chứng để xác định **dữ liệu nào, thuộc ai, ở hệ thống nào và bị tác động trong khoảng thời gian nào**.
-3. Phân biệt **đã xác nhận bị ảnh hưởng, có khả năng bị ảnh hưởng, chưa đủ căn cứ kết luận và đã được loại trừ bằng bằng chứng**.
-4. Kết hợp bằng chứng truy cập, phiên bản dữ liệu, quan hệ giữa các bảng, bản sao, bên xử lý dữ liệu và log để lập danh sách chủ thể có kiểm soát.
-5. Đếm người không trùng, giải quyết trường hợp thiếu ánh xạ, ước lượng phạm vi với giả định rõ ràng, cập nhật kết luận khi xuất hiện chứng cứ mới.
-6. Bảo vệ dữ liệu trong quá trình điều tra và chuyển kết quả đủ tin cậy cho đánh giá rủi ro, quyết định thông báo, khắc phục và hậu kiểm.
+1. Explain who **affected data subjects** are and why record counts, account counts, file counts, or access counts do not equal the number of affected individuals.
+2. Organize a verifiable investigation to determine **which data, belonging to whom, in which systems, and affected during which timeframe**.
+3. Distinguish among **confirmed affected, potentially affected, undetermined due to insufficient basis, and excluded by evidence**.
+4. Combine access evidence, data versions, cross-table relationships, copies, data processors, and logs to build a controlled subject list.
+5. Deduplicate individuals, handle missing mappings, estimate scope with explicit assumptions, and update conclusions as new evidence emerges.
+6. Protect data during the investigation and hand off sufficiently reliable results for risk assessment, notification decisions, remediation, and post-incident review.
 
-## 2. “Phạm vi chủ thể bị ảnh hưởng” thực sự là gì?
+## 2. What is the "scope of affected data subjects" actually?
 
-Một sự cố dữ liệu có thể liên quan tới **tính bí mật**, **tính toàn vẹn** hoặc **tính sẵn sàng** của dữ liệu cá nhân:
+A data incident can involve the **confidentiality**, **integrity**, or **availability** of personal data:
 
-- **Bí mật:** Người không được phép có khả năng truy cập, xem, sao chép hoặc nhận dữ liệu cá nhân.
-- **Toàn vẹn:** Dữ liệu cá nhân bị sửa, xóa, ghi sai hoặc không còn đáng tin cậy.
-- **Sẵn sàng:** Dữ liệu không thể truy cập hoặc sử dụng đúng lúc, có thể làm gián đoạn quyền lợi hay dịch vụ thiết yếu của cá nhân.
+- **Confidentiality:** Unauthorized parties are able to access, view, copy, or receive personal data.
+- **Integrity:** Personal data is altered, deleted, miswritten, or rendered untrustworthy.
+- **Availability:** Data cannot be accessed or used in time, potentially disrupting an individual's rights or essential services.
 
-Theo GDPR, định nghĩa *personal data breach* tại Điều 4(12) bao gồm vi phạm an toàn dẫn đến phá hủy, mất, thay đổi, tiết lộ hoặc truy cập trái phép hay bất hợp pháp đối với dữ liệu cá nhân được truyền, lưu trữ hoặc xử lý. **Không cần chứng minh đã có tệp bị tải xuống mới bắt đầu đánh giá nguy cơ ảnh hưởng.** Luật và nghĩa vụ thông báo tại từng nơi có thể dùng tiêu chí riêng; cần kiểm tra phạm vi pháp lý áp dụng.
+Under the GDPR, the definition of *personal data breach* in Article 4(12) encompasses a breach of security leading to the accidental or unlawful destruction, loss, alteration, unauthorized disclosure of, or access to, personal data transmitted, stored, or otherwise processed. **Proof that a file was downloaded is not required before starting an impact risk assessment.** Local laws and notification duties may apply different criteria; verify the applicable legal jurisdiction.
 
-**Phạm vi chủ thể bị ảnh hưởng** là tập hợp những người mà dữ liệu cá nhân liên quan đến họ đã, hoặc theo bằng chứng hiện có có thể đã, bị tác động bởi một kịch bản sự cố cụ thể. Kết luận này luôn có **mốc thời gian, phạm vi hệ thống, loại dữ liệu, giả định và mức độ tin cậy**.
+**Scope of affected data subjects** is the set of individuals whose associated personal data has been, or based on available evidence may have been, impacted by a specific incident scenario. This conclusion always carries **timestamps, system scope, data categories, assumptions, and a confidence level**.
 
-Ví dụ hư cấu: một kho lưu trữ có 50.000 tệp. Điều đó **không** có nghĩa 50.000 người bị ảnh hưởng, vì một người có thể có nhiều tệp, một tệp có thể chứa thông tin của nhiều người, một số tệp là bản sao, và một số tệp có thể nằm ngoài phần tài nguyên mà sự cố tác động.
+Fictitious example: a storage repository holds 50,000 files. That does **not** mean 50,000 people were affected, because one person may have multiple files, one file may contain multiple people's details, some files are duplicates, and some files may lie outside the resources impacted by the incident.
 
-### 2.1. Đơn vị đếm phải được xác định trước
+### 2.1. Counting units must be defined upfront
 
-| Đơn vị | Ví dụ | Vì sao không được nhầm với “người bị ảnh hưởng” |
+| Unit | Example | Why it must not be confused with "affected individuals" |
 |---|---|---|
-| **Bản ghi** | Dòng giao dịch, dòng sự kiện | Một người có nhiều dòng; một dòng có thể chứa thông tin nhiều người |
-| **Tài khoản** | Tài khoản khách hàng hoặc ứng dụng | Một người có nhiều tài khoản; tài khoản chung có thể gắn nhiều người |
-| **Tệp** | Hóa đơn, hồ sơ, ảnh, bản sao lưu | Một tệp chứa nhiều người hoặc nhiều bản sao cho một người |
-| **Thiết bị/phiên** | Điện thoại, session, cookie | Có thể dùng chung hoặc thay đổi; chưa đủ xác định cá nhân |
-| **Chủ thể dữ liệu** | Cá nhân có dữ liệu liên quan bị tác động | Đơn vị cần xác định, có thể gồm khách hàng, nhân viên và bên thứ ba |
-| **Lượt truy cập** | Request đọc API, truy vấn database | Không cho biết ngay số bản ghi hoặc số người duy nhất |
+| **Record** | Transaction row, event row | One person has many rows; one row may contain multiple people's details |
+| **Account** | Customer or app account | One person has multiple accounts; shared accounts may tie to multiple people |
+| **File** | Invoice, profile, photo, backup | One file holds many people or many duplicates for one person |
+| **Device/session** | Phone, session, cookie | May be shared or rotated; insufficient alone to identify an individual |
+| **Data subject** | Individual whose associated data is impacted | The target unit to determine; may include customers, employees, and third parties |
+| **Access event** | API read request, database query | Does not immediately tell the number of records or unique individuals |
 
-**Câu hỏi gốc:** *Những cá nhân nào có dữ liệu nằm trong phạm vi tác động?* Hãy phân biệt câu hỏi này với *bao nhiêu bản ghi đã truy xuất* và *đã chứng minh bên tấn công xem chính xác bản ghi nào*.
+**Root question:** *Which individuals have data within the impact zone?* Distinguish this question from *how many records were retrieved* and *which exact records were proven viewed by an attacker*.
 
-## 3. Bắt đầu từ định nghĩa sự cố và cửa sổ ảnh hưởng
+## 3. Starting from incident definition and impact window
 
-Trước khi truy vấn dữ liệu, nhóm ứng cứu cần mô tả **ranh giới đã biết** của sự cố.
+Before querying data, the response team must describe the **known boundaries** of the incident.
 
-Ví dụ: một khóa truy cập tới bucket lưu trữ bị lộ từ 09:10 đến 11:40 UTC, nhưng log chỉ đủ tin cậy từ 09:30. Không nên tự động coi toàn bộ thời gian trước 09:30 là an toàn; khoảng thiếu log phải được ghi là **chưa rõ**.
+Example: an access key to a storage bucket was exposed from 09:10 to 11:40 UTC, yet reliable logs exist only from 09:30 onward. Never automatically treat the entire period before 09:30 as safe; any log-gap interval must be recorded as **unknown**.
 
-Bảng điều tra ban đầu:
+Initial investigation table:
 
-| Thuộc tính | Câu hỏi cần làm rõ | Bằng chứng gợi ý |
+| Attribute | Questions to clarify | Suggested evidence |
 |---|---|---|
-| **Thời điểm** | Lỗ hổng hoặc quyền truy cập bất thường bắt đầu/kết thúc lúc nào? | Audit log, thay đổi IAM, deployment, rotation key, ảnh chụp cấu hình |
-| **Ranh giới tài nguyên** | Bucket, database, API, tenant, bảng, collection, vùng nào? | Danh mục tài nguyên, ACL, chính sách mạng, inventory, snapshot |
-| **Cơ chế sự cố** | Đọc trái phép, chia sẻ nhầm, mã độc, sửa dữ liệu, mất khóa hay mất khả năng truy cập? | Sự kiện truy cập, báo cáo bảo mật, kết quả forensic, cảnh báo |
-| **Quyền có thể sử dụng** | Chủ thể truy cập có thể liệt kê, đọc, tải xuống, sửa hoặc xóa gì? | Policy ở thời điểm xảy ra sự cố, quyền vai trò, khóa và scope |
-| **Dữ liệu chứa trong vùng tác động** | Có loại PII nào, của ai, tính đến phiên bản nào? | Data catalog, phân loại dữ liệu, schema, manifest, sao lưu |
-| **Tính đầy đủ bằng chứng** | Có log bị thiếu, xóa, lấy mẫu, lệch đồng hồ hoặc bị thay đổi không? | Chính sách ghi log, tính toàn vẹn, thời gian lưu, đối chiếu nguồn khác |
+| **Timeframe** | When did the vulnerability or anomalous access start/end? | Audit logs, IAM changes, deployments, key rotations, config snapshots |
+| **Resource boundary** | Which buckets, databases, APIs, tenants, tables, collections, or regions? | Resource catalogs, ACLs, network policies, inventories, snapshots |
+| **Incident mechanism** | Unauthorized read, mis-sharing, malware, data tampering, lost key, or loss of access? | Access events, security reports, forensic findings, alerts |
+| **Usable permissions** | What could the accessing actor list, read, download, modify, or delete? | Policies at incident time, role permissions, keys, and scopes |
+| **Data inside impact zone** | Which PII categories, whose, and as of which version? | Data catalogs, data classifications, schemas, manifests, backups |
+| **Evidence completeness** | Are logs missing, deleted, sampled, clock-skewed, or altered? | Logging policies, integrity checks, retention windows, cross-source reconciliation |
 
-### 3.1. Đừng nhầm mốc phát hiện với mốc bắt đầu
+### 3.1. Do not confuse detection time with start time
 
-**Thời điểm phát hiện** là lúc tổ chức nhận biết sự cố. **Thời điểm bắt đầu** có thể trước đó. **Thời điểm ngăn chặn/khắc phục** có thể muộn hơn và không đồng nghĩa mọi bản sao hoặc token đã hết hiệu lực. Cần tách các mốc trên trong hồ sơ.
+**Detection time** is when the organization became aware of the incident. **Start time** may be earlier. **Containment/remediation time** may be later and does not automatically mean every copy or token has expired. Keep these milestones distinct in the case record.
 
-### 3.2. Bắt đầu bằng phạm vi nghi ngờ, rồi thu hẹp theo chứng cứ
+### 3.2. Start from suspected scope, then narrow with evidence
 
-Nếu không thể chứng minh mọi request đã được ghi nhận, đừng kết luận “chỉ có 15 người” vì chỉ tìm thấy 15 dòng truy cập. Nhóm có thể lập **tập ứng viên bị tác động** dựa trên quyền và tài nguyên thực sự có thể bị tiếp cận, rồi đánh giá phần nào có bằng chứng xác nhận hoặc loại trừ.
+If you cannot prove every request was logged, do not conclude "only 15 people" just because 15 access lines were found. The team can build a **candidate affected set** based on permissions and resources genuinely reachable, then evaluate which subset has confirming or excluding evidence.
 
-Ngược lại, cũng không nên tuyên bố toàn bộ khách hàng bị ảnh hưởng khi cấu hình, phạm vi tenant và manifest chứng minh đáng tin cậy rằng một hệ thống tách biệt không hề nằm trong vùng tác động.
+Conversely, never claim all customers were affected when configurations, tenant boundaries, and manifests reliably prove a segregated system lay entirely outside the impact zone.
 
-## 4. Năm lớp phạm vi cần xác định
+## 4. Five layers of scope to determine
 
-Có thể chia bài toán điều tra thành năm lớp liên kết:
+The investigation problem can be split into five linked layers:
 
-1. **Phạm vi kỹ thuật:** Hệ thống, dịch vụ, tài nguyên, quyền và thời gian chịu tác động.
-2. **Phạm vi đối tượng dữ liệu:** Bảng, tệp, record, object version, snapshot, hàng đợi hoặc bản sao liên quan.
-3. **Phạm vi chủ thể:** Cá nhân có dữ liệu trong những đối tượng đó, kể cả cá nhân không có tài khoản.
-4. **Phạm vi nội dung:** Loại dữ liệu đã hoặc có thể bị ảnh hưởng; mức nhạy cảm, khả năng lạm dụng, độ chính xác và độ mới.
-5. **Phạm vi kết quả:** Danh sách đã xác nhận, danh sách có khả năng, phần chưa rõ, phần loại trừ và lý do.
+1. **Technical scope:** Impacted systems, services, resources, permissions, and timeframes.
+2. **Data object scope:** Involved tables, files, records, object versions, snapshots, queues, or copies.
+3. **Subject scope:** Individuals whose data appears in those objects, including individuals without accounts.
+4. **Content scope:** Data categories that were or could be impacted; sensitivity, misuse potential, accuracy, and freshness.
+5. **Outcome scope:** Confirmed list, likely list, unknown portion, excluded portion, and rationale.
 
 ~~~mermaid
 flowchart TD
-    A["Sự cố được phát hiện"] --> B["Xác lập cửa sổ thời gian và quyền bị tác động"]
-    B --> C["Xác định hệ thống, tenant, tài nguyên và phiên bản dữ liệu"]
-    C --> D["Lập tập record/file ứng viên theo bằng chứng"]
-    D --> E["Đối chiếu quan hệ record với các cá nhân"]
-    E --> F{"Ánh xạ có đầy đủ và tin cậy?"}
-    F -->|Có| G["Khử trùng lặp chủ thể theo khóa chuẩn"]
-    F -->|Không| H["Giữ nhóm chưa xác định; làm rõ ánh xạ và ước lượng"]
-    G --> I["Phân nhóm xác nhận / có khả năng / loại trừ"]
+    A["Incident detected"] --> B["Establish time window and affected permissions"]
+    B --> C["Identify systems, tenants, resources, and data versions"]
+    C --> D["Build candidate record/file set from evidence"]
+    D --> E["Resolve record relationships to individuals"]
+    E --> F{"Mapping complete and reliable?"}
+    F -->|Yes| G["Deduplicate subjects by canonical key"]
+    F -->|No| H["Retain undetermined group; clarify mapping and estimate"]
+    G --> I["Classify confirmed / likely / excluded"]
     H --> I
-    I --> J["Đánh giá dữ liệu, tác động và quyết định thông báo"]
-    J --> K["Cập nhật theo chứng cứ mới, lưu vết phiên bản kết luận"]
+    I --> J["Assess data, impact, and notification decisions"]
+    J --> K["Update with new evidence, version conclusion history"]
 ~~~
 
-**Mọi mũi tên cần gắn với bằng chứng hoặc giả định được tài liệu hóa.** Không suy phạm vi chủ thể từ một bảng đếm duy nhất khi dữ liệu có nhiều quan hệ hoặc đã qua các bước biến đổi.
+**Every arrow must tie to evidence or documented assumptions.** Never infer subject scope from a single table count when data spans multiple relationships or has undergone transformations.
 
-## 5. Xây dựng bản đồ dữ liệu trước khi đếm
+## 5. Build a data map before counting
 
-Một luồng nghiệp vụ tưởng chỉ có khách hàng trực tiếp thường chứa thông tin của nhiều nhóm người:
+A business flow seemingly involving only direct customers often holds information on multiple groups of people:
 
-- **Người đăng ký/tài khoản:** chủ tài khoản, người sử dụng dịch vụ.
-- **Người nhận hoặc bên liên quan:** người giao nhận, người nhận quà, người liên hệ khẩn cấp.
-- **Người có mặt trong nội dung:** người xuất hiện trong ảnh, tài liệu hoặc bản ghi âm.
-- **Nhân viên/đối tác:** người hỗ trợ, nhà cung cấp, nhân sự nội bộ có tên/email trong ticket.
-- **Trẻ em hoặc người dễ bị tổn thương:** xuất hiện trong hồ sơ học tập, sức khỏe hoặc liên hệ gia đình.
+- **Registrants/account holders:** account owners, service users.
+- **Recipients or related parties:** delivery recipients, gift recipients, emergency contacts.
+- **People appearing in content:** individuals appearing in photos, documents, or audio recordings.
+- **Employees/partners:** support agents, vendors, internal staff whose names/emails appear in tickets.
+- **Children or vulnerable individuals:** appearing in education, health, or family contact records.
 
-Một file hóa đơn có thể chứa người mua, người nhận hàng, người xuất hóa đơn và người liên hệ của đối tác. Nếu chỉ lấy chủ tài khoản, phạm vi có thể **thiếu các chủ thể khác**.
+A single invoice file may contain the buyer, delivery recipient, issuer, and partner contact. Pulling only account owners risks **missing other data subjects**.
 
-Bảng kiểm kê luồng dữ liệu nên có:
+A data-flow inventory table should include:
 
-| Thành phần | Dữ liệu có thể chứa | Ai liên quan | Dấu vết cần tìm |
+| Component | Data potentially held | Who is involved | Traces to inspect |
 |---|---|---|---|
-| Database nghiệp vụ | Hồ sơ tài khoản, đơn hàng, đối tượng tham chiếu | Khách, người nhận, nhân viên | Schema, quan hệ lịch sử, audit, snapshot |
-| Object storage | Tệp đính kèm, hồ sơ, ảnh, PDF | Người tải lên và người xuất hiện trong tài liệu | Manifest, object version, phân loại nội dung |
-| Search index | Bản sao phục vụ tìm kiếm | Nhiều cá nhân trong bản ghi đã index | Cấu hình index, thời gian đồng bộ, lịch sử reindex |
-| Cache | Bản sao hoặc phiên truy cập | Người có hồ sơ được cache | Phạm vi cache, TTL, bản sao phân tán |
-| Log/trace | ID tài khoản, URL, error context, IP, request | Người dùng, nhân viên, bên thứ ba | Retention, fields, sampling, quyền truy cập |
-| Backup/export | Bản lưu lịch sử, CSV, kết quả ETL | Chủ thể trong từng phiên bản dữ liệu | Thời điểm snapshot, điểm đến, người nhận |
-| Nhà cung cấp xử lý | Analytics, chăm sóc khách hàng, gửi email, lưu trữ | Người có dữ liệu được chuyển | Hợp đồng, dữ liệu gửi, kiểm toán, xác nhận bên nhận |
+| Business database | Account profiles, orders, referenced entities | Customers, recipients, staff | Schemas, historical relations, audits, snapshots |
+| Object storage | Attachments, profiles, photos, PDFs | Uploaders and people appearing in documents | Manifests, object versions, content classification |
+| Search index | Copies for search | Multiple individuals in indexed records | Index configs, sync times, reindex history |
+| Cache | Cached copies or access sessions | People whose profiles were cached | Cache scope, TTL, distributed replicas |
+| Logs/traces | Account IDs, URLs, error context, IPs, requests | Users, staff, third parties | Retention, fields, sampling, access rights |
+| Backups/exports | Historical archives, CSVs, ETL outputs | Subjects in each data version | Snapshot timestamps, destinations, recipients |
+| Processing vendors | Analytics, customer care, email delivery, storage | People whose data was transferred | Contracts, transmitted payloads, audits, recipient confirmations |
 
-### 5.1. Dữ liệu hiện tại khác dữ liệu tại thời điểm sự cố
+### 5.1. Current data differs from data at incident time
 
-Một đơn hàng hôm nay có thể đã đổi người nhận, địa chỉ hoặc trạng thái kể từ khi bị lộ. Truy vấn **bảng hiện tại** để xác định ai trong **bản snapshot tuần trước** có thể cho kết quả sai. Cần dựa vào phiên bản dữ liệu, lịch sử quan hệ, CDC, event log hoặc snapshot tại mốc liên quan khi có thể.
+An order today may have changed recipient, address, or status since the exposure. Querying **current tables** to determine who was in **last week's snapshot** can produce wrong answers. Rely on data versions, relationship history, CDC, event logs, or point-in-time snapshots whenever possible.
 
-### 5.2. Dữ liệu phái sinh vẫn cần đánh giá
+### 5.2. Derived data still requires assessment
 
-Bản trích OCR, báo cáo phân tích, chỉ mục tìm kiếm, embedding, file xuất và dữ liệu tổng hợp có thể chứa hoặc cho phép suy luận thông tin cá nhân. Không loại trừ chúng chỉ vì đã được “xử lý” hoặc không còn có cột tên.
+OCR extracts, analytics reports, search indexes, embeddings, export files, and aggregated outputs may still contain or allow inference of personal information. Never exclude them merely because they were "processed" or lack a name column.
 
-## 6. Chia phạm vi thành bốn nhóm bằng chứng
+## 6. Divide scope into four evidence categories
 
-Hãy dùng từ ngữ có ý nghĩa rõ để tránh hứa chắc vượt chứng cứ.
+Use clear phrasing to avoid making promises beyond the evidence.
 
-| Nhóm | Định nghĩa làm việc | Ví dụ |
+| Category | Working definition | Example |
 |---|---|---|
-| **Đã xác nhận bị ảnh hưởng** | Có bằng chứng đủ tin cậy rằng dữ liệu của chủ thể bị tác động theo loại sự cố đang đánh giá. | Audit tin cậy ghi nhận đọc trái phép đối tượng chứa dữ liệu của người đó; hoặc có bằng chứng dữ liệu của họ bị sửa trái phép. |
-| **Có khả năng bị ảnh hưởng** | Dữ liệu thuộc vùng có thể bị tiếp cận/tác động, nhưng chưa đủ bằng chứng xác nhận theo từng người. | Bucket công khai trong thời gian xác định, không có log đủ đầy cho từng tệp. |
-| **Chưa xác định được** | Có phần record, ánh xạ hoặc khoảng thời gian thiếu dữ liệu khiến chưa thể đưa người cụ thể vào hoặc ra khỏi tập ảnh hưởng. | File cũ chỉ lưu số điện thoại không còn ánh xạ về danh tính hoặc thiếu manifest bản sao. |
-| **Đã loại trừ bằng bằng chứng** | Có căn cứ phù hợp chứng minh dữ liệu nằm ngoài vùng tác động. | Tenant được tách vật lý/logic với quyền độc lập đã kiểm chứng; snapshot được tạo sau khi quyền truy cập bị chặn. |
+| **Confirmed affected** | Sufficiently reliable evidence that the subject's data was impacted under the incident type evaluated. | Reliable audit records unauthorized read of an object holding their data; or evidence proves their data was altered without authorization. |
+| **Potentially affected** | Data lies within a potentially accessible/impacted zone, without individual-level confirmation yet. | Bucket public for a known window without complete per-file access logs. |
+| **Undetermined** | Missing records, mappings, or time intervals prevent placing specific people in or out of the affected set. | Legacy files storing only phone numbers with no remaining identity mapping or missing copy manifests. |
+| **Excluded by evidence** | Suitable basis proving data lay outside the impact zone. | Physically/logically isolated tenant with verified independent permissions; snapshot created after access was blocked. |
 
-**Điểm tinh tế:** “Chưa thấy bằng chứng truy cập” **không tương đương** “đã loại trừ”. Nhóm loại trừ cần căn cứ chủ động như ranh giới quyền, thời điểm hình thành dữ liệu hoặc tài nguyên không thể tiếp cận theo cơ chế sự cố đã xác minh.
+**Subtle point:** "No access evidence seen" is **not equivalent** to "excluded." Exclusion requires affirmative grounds such as permission boundaries, data creation timestamps, or resources unreachable under the verified incident mechanism.
 
-Kết luận phải ghi **phiên bản**: phạm vi lúc 11:00 có thể khác phạm vi lúc 16:00 khi nhận được audit log từ nhà cung cấp. Các nhóm trên là trạng thái điều tra, **không mặc nhiên thay thế định nghĩa pháp lý** về “bị ảnh hưởng” hoặc ngưỡng thông báo.
+Conclusions must carry a **version**: scope at 11:00 may differ from scope at 16:00 once vendor audit logs arrive. These categories are investigative statuses and **do not automatically replace legal definitions** of "affected" or notification thresholds.
 
-## 7. Thu thập và bảo vệ bằng chứng
+## 7. Collecting and protecting evidence
 
-Việc xác định phạm vi thường đòi hỏi kiểm tra dữ liệu nhạy cảm. Điều tra thiếu kiểm soát có thể vô tình tạo một kho PII mới.
+Scoping often requires inspecting sensitive data. Uncontrolled investigation can inadvertently create a secondary PII repository.
 
-### 7.1. Nguồn bằng chứng thường gặp
+### 7.1. Common evidence sources
 
-- Audit của IAM, gateway, API, database, storage, CDN và hệ thống quản lý khóa.
-- Quyền truy cập, vai trò, policy và cấu hình network tại **thời điểm sự cố**.
-- Nhật ký thực thi job, lịch sử ETL, hàng đợi, manifest export và phiên bản object.
-- Snapshots, bản sao lưu, dữ liệu CDC hoặc bản đồ quan hệ theo lịch sử.
-- Hệ thống cảnh báo, EDR/SIEM, sự kiện bảo mật, dữ liệu từ nhà cung cấp.
-- Báo cáo người dùng, đối tác hoặc bằng chứng hệ thống nhận dữ liệu.
+- Audits from IAM, gateways, APIs, databases, storage, CDNs, and key management systems.
+- Permissions, roles, policies, and network configurations at the **time of the incident**.
+- Job execution logs, ETL history, queues, export manifests, and object versions.
+- Snapshots, backups, CDC streams, or historical relationship maps.
+- Alerting systems, EDR/SIEM, security events, vendor-provided data.
+- User reports, partner notices, or evidence from data-receiving systems.
 
-### 7.2. Chất lượng và giới hạn bằng chứng
+### 7.2. Evidence quality and limitations
 
-Kiểm tra: log có đầy đủ không; đồng hồ các hệ thống có đồng bộ không; có sampling không; đã hết TTL chưa; có bị xóa/thay đổi bởi chính bên gây sự cố không; request thành công là truy cập nội dung hay chỉ liệt kê metadata; lệnh truy vấn trả bao nhiêu record; dữ liệu đã bị sửa từ thời điểm đó chưa.
+Check: are logs complete; are system clocks synchronized; is sampling enabled; has TTL expired; could the actor who caused the incident have deleted/modified logs; did a successful request access content or only list metadata; how many records did a query return; has data changed since then?
 
-Đối với truy cập vào object storage, **liệt kê bucket**, **đọc metadata** và **tải object** là những hành vi khác nhau. Log cần được diễn giải theo tính năng hệ thống thực tế. Một request hoàn tất cũng có thể không chứng minh đã xem tất cả nội dung; ngược lại, việc thiếu log do cấu hình không có chức năng audit không chứng minh không có truy cập.
+For object storage access, **listing a bucket**, **reading metadata**, and **downloading an object** are distinct actions. Logs must be interpreted according to actual system semantics. Even a completed request may not prove every byte of content was viewed; conversely, missing logs because auditing was disabled never proves zero access.
 
-### 7.3. Giữ tính toàn vẹn chứng cứ
+### 7.3. Maintaining evidence integrity
 
-Chỉ thu phần cần thiết, sao lưu bản gốc khi có yêu cầu điều tra và lưu **thời điểm, nguồn, người thu thập, phương pháp, giá trị kiểm tra toàn vẹn** nếu quy trình forensic yêu cầu. Dùng vùng phân tích cô lập, giới hạn truy cập theo vai trò và ghi dấu hoạt động tra cứu/xuất dữ liệu. Không chỉnh sửa bản gốc để thuận tiện lọc.
+Collect only what is needed, preserve originals when investigations require them, and log **timestamp, source, collector, method, and integrity checksums** if forensic procedures require them. Use an isolated analysis environment, enforce role-based access, and audit lookup/export actions. Never edit originals just for filtering convenience.
 
-Khi cần chuyển danh sách chủ thể cho bộ phận thông báo, hãy sử dụng kênh được phê duyệt, mã hóa và cơ chế kiểm soát truy cập; tránh gửi CSV chứa PII vào nhóm chat rộng hoặc đính kèm ticket công khai.
+When handing off a subject list to a notification team, use approved channels, encryption, and access controls; avoid dropping PII CSVs into broad chat groups or public tickets.
 
-## 8. Khớp record với người: một record có thể liên quan nhiều chủ thể
+## 8. Matching records to people: one record can involve multiple subjects
 
-Cách làm sai phổ biến là `COUNT(*)` trên một bảng, coi kết quả là số người. Phải tìm **quan hệ dữ liệu đúng tại thời điểm xảy ra sự cố**.
+A common mistake is running `COUNT(*)` on a table and treating the result as the headcount. You must find **the correct data relationships at incident time**.
 
-Ví dụ đơn hàng có thể gắn:
+For example, an order may link to:
 
-- Người đặt hàng.
-- Người nhận hàng (có thể không có tài khoản).
-- Người liên hệ hoặc đại diện thanh toán.
-- Người có dữ liệu trong ghi chú hoặc ảnh đính kèm.
+- The buyer.
+- The shipping recipient (who may have no account).
+- A contact person or billing representative.
+- Someone mentioned in free-text notes or attached images.
 
-Giả sử các tập người này lần lượt là `B`, `R` và `C`. Số cá nhân duy nhất cần tính là:
+Let these sets of individuals be `B`, `R`, and `C`. The number of unique individuals to compute is:
 
 \[
 N_{\text{distinct}} = |B \cup R \cup C|
 \]
 
-Không được tính \(|B| + |R| + |C|\) nếu có người xuất hiện ở nhiều vai trò, cũng không được chỉ tính \(|B|\) nếu đơn hàng chứa dữ liệu người nhận.
+Do not compute \(|B| + |R| + |C|\) if people appear in multiple roles, and do not count only \(|B|\) if orders contain recipient data.
 
-### 8.1. Chuẩn định danh cần được quản trị
+### 8.1. Canonical identifiers must be governed
 
-Ưu tiên một **khóa chủ thể nội bộ đáng tin cậy** từ hệ thống quản lý danh tính/dữ liệu, sau khi xác minh quan hệ và phạm vi tenant. Nếu có nhiều hệ thống, cần quy tắc hợp nhất nhân thân được phê duyệt, kiểm soát trường hợp nhiều tài khoản cùng người hoặc nhiều người chung một tài khoản.
+Prefer a **trusted internal subject key** from an identity/data management system after verifying relationships and tenant boundaries. Across multiple systems, apply approved identity-resolution rules, handling cases where one person owns multiple accounts or multiple people share one account.
 
-Không lấy email hoặc số điện thoại làm khóa hợp nhất duy nhất nếu dữ liệu có thể được dùng chung, thay đổi hoặc nhập sai. Cũng không coi `SHA256(email)` là ẩn danh hoặc là bằng chứng hai bản ghi chắc chắn thuộc một cá nhân.
+Never treat email or phone number as a sole merge key if values can be shared, recycled, or mistyped. Likewise, never treat `SHA256(email)` as anonymous or as proof that two records definitely belong to one individual.
 
-### 8.2. Xử lý chủ thể không có tài khoản
+### 8.2. Handling subjects without accounts
 
-Người nhận hàng, phụ huynh, người liên hệ khẩn cấp hoặc người xuất hiện trong hồ sơ có thể không có account ID. Hãy ghi nhận **nhóm chưa có định danh chuẩn** cùng số lượng record và khả năng có nhiều người trong một record. Chỉ hợp nhất khi có chứng cứ phù hợp; không tự gán một người cho mỗi số điện thoại hoặc địa chỉ.
+Shipping recipients, parents, emergency contacts, or individuals mentioned in records may lack an account ID. Record the **group lacking canonical IDs** alongside record counts and the possibility of multiple individuals per record. Merge only with proper evidence; never assume one person per phone number or address.
 
-### 8.3. Bảo toàn quan hệ tại thời điểm sự cố
+### 8.3. Preserving relationships at incident time
 
-Nếu một hồ sơ đổi chủ hoặc đơn hàng đổi người nhận, phép nối hiện tại có thể dẫn tới người không liên quan. Khi có lịch sử thay đổi, dùng `valid_from`, `valid_to` hoặc version của bản ghi để xác định chủ thể đã gắn với dữ liệu **trong snapshot thực tế bị tác động**.
+If a profile changed owners or an order changed recipients, joining against current tables may point to the wrong person. When change history exists, use `valid_from`, `valid_to`, or record versions to determine which subjects were linked **in the actual impacted snapshot**.
 
-## 9. Ví dụ SQL: lập tập chủ thể từ các đối tượng đã xác định
+## 9. SQL example: building a subject set from identified objects
 
-Mẫu sau minh họa tư duy *chỉ đọc*, không phải truy vấn có thể chạy nguyên vẹn trên mọi cơ sở dữ liệu. Giả định đã có:
+The template below illustrates *read-only* logic, not a query guaranteed to run unchanged on every database. Assume the following exist:
 
-- `incident_candidate_objects(incident_id, object_id, observed_at)`: đối tượng nằm trong phạm vi cần kiểm tra.
-- `object_subject_links(object_id, subject_id, role, valid_from, valid_to)`: quan hệ lịch sử giữa đối tượng và chủ thể.
-- `subject_id` là định danh chuẩn đã được kiểm tra trong phạm vi tenant/phân vùng liên quan.
+- `incident_candidate_objects(incident_id, object_id, observed_at)`: objects within inspection scope.
+- `object_subject_links(object_id, subject_id, role, valid_from, valid_to)`: historical links between objects and subjects.
+- `subject_id` is a canonical identifier verified within the relevant tenant/partition.
 
 ~~~sql
--- Mẫu đọc phục vụ phân tích, chạy trên snapshot được cấp quyền.
+-- Read-only analysis pattern, executed on an authorized snapshot.
 WITH links_at_incident AS (
     SELECT
         c.incident_id,
@@ -239,127 +239,127 @@ SELECT
     (SELECT COUNT(*) FROM unresolved) AS objects_needing_resolution;
 ~~~
 
-**Cách đọc kết quả:**
+**How to read the output:**
 
-- `distinct_resolved_subjects` chỉ đếm những người đã có khóa chủ thể được ánh xạ thành công trong dữ liệu và thời điểm đang xét.
-- `objects_needing_resolution` là số đối tượng có ít nhất một hàng chưa xác định, **không phải số người chưa xác định**. Một object có thể chứa nhiều người hoặc bản ghi liên quan nhiều vai trò.
-- Một object có thể có **cả một số chủ thể xác định được lẫn thông tin cá nhân chưa có ánh xạ** (chẳng hạn tên người trong file đính kèm). Vì vậy việc không có `NULL` trong bảng quan hệ **chưa chứng minh đã nhận diện hết người trong nội dung**.
-- `observed_at` phải phù hợp phiên bản thực sự bị ảnh hưởng. Nếu có nhiều object version hoặc snapshot, cần bổ sung khóa version/manifest và thời điểm hiệu lực.
-- Mẫu này chưa gồm quyền theo tenant, nội dung phi cấu trúc, ảnh, file và tính nhất quán snapshot; không đưa nguyên danh sách `subject_id` ra log, terminal hoặc báo cáo chia sẻ rộng.
+- `distinct_resolved_subjects` counts only individuals with a canonical subject key successfully mapped in the examined data and timestamp.
+- `objects_needing_resolution` is the count of objects with at least one unresolved row, **not the count of unresolved people**. One object may hold multiple people or rows tied to multiple roles.
+- An object may contain **both identified subjects and unmapped personal details** (such as a name inside an attachment). Therefore, having zero `NULL`s in the link table **does not prove every person in the content was identified**.
+- `observed_at` must match the actually impacted version. If multiple object versions or snapshots exist, include version/manifest keys and effective timestamps.
+- This pattern omits tenant authorization, unstructured content, images, files, and snapshot consistency; never print raw `subject_id` lists to logs, terminals, or broadly shared reports.
 
-Với lượng dữ liệu lớn, có thể thực thi trên bản sao phân tích cô lập, dùng bảng staging giới hạn quyền và lập kiểm tra chất lượng dữ liệu; không được sửa dữ liệu sản xuất hay mở truy cập không cần thiết.
+For large datasets, run on an isolated analytical replica using restricted staging tables and data-quality checks; never modify production data or open unnecessary access.
 
-## 10. Tính số người duy nhất và giới hạn ước lượng
+## 10. Counting unique individuals and bounding estimates
 
-Một báo cáo định lượng nên tách:
+A quantitative report should separate:
 
-- **Số người đã xác định:** chủ thể duy nhất được ánh xạ đáng tin cậy trong tập nghi ngờ hoặc bị ảnh hưởng.
-- **Số người xác nhận bị ảnh hưởng:** phần có bằng chứng đáp ứng tiêu chí xác nhận, tùy loại sự cố.
-- **Số người có khả năng bị ảnh hưởng:** phần được bao phủ bởi tài nguyên/quyền bị tác động nhưng chưa xác nhận truy cập riêng lẻ.
-- **Số đối tượng chưa ánh xạ:** tập cần điều tra tiếp, không tự chuyển thành số người.
-- **Cận dưới/cận trên có điều kiện:** chỉ đưa ra nếu có giả định rõ và dữ liệu hỗ trợ; đôi khi không thể xác định cận trên đáng tin cậy.
+- **Identified individuals:** unique subjects reliably mapped in the suspected or affected set.
+- **Confirmed affected individuals:** subset with evidence meeting confirmation criteria, per incident type.
+- **Potentially affected individuals:** subset covered by affected resources/permissions without per-person access confirmation.
+- **Unmapped objects:** set requiring further investigation, not automatically converted into headcount.
+- **Conditional lower/upper bounds:** provided only when explicit assumptions and supporting data exist; sometimes a reliable upper bound cannot be determined.
 
-### 10.1. Ví dụ số học với dữ liệu hư cấu
+### 10.1. Numerical example with fictitious data
 
-Một tập đơn hàng thuộc vùng nghi ngờ có:
+An order set within the suspected zone has:
 
-- 1.200 bản ghi đơn hàng.
-- 730 người mua duy nhất đã ánh xạ.
-- 180 người nhận duy nhất đã ánh xạ.
-- 45 người vừa là người mua vừa là người nhận.
-- 20 bản ghi chưa xác định được **một** người nhận cụ thể; giả định được xác minh là mỗi bản ghi đó chỉ chứa **tối đa một người nhận bổ sung** ngoài những người đã tính.
+- 1,200 order records.
+- 730 unique mapped buyers.
+- 180 unique mapped recipients.
+- 45 people who are both buyers and recipients.
+- 20 records missing **a** specific recipient ID; verified assumption is that each such record contains **at most one additional recipient** beyond those already counted.
 
-Với tập ánh xạ đã giải quyết:
+For the resolved mapping set:
 
 \[
 N_{\text{resolved}} = 730 + 180 - 45 = 865
 \]
 
-Nếu mỗi bản ghi trong 20 bản chưa giải quyết có nhiều nhất một người nhận mới và không còn nhóm chủ thể nào khác chưa ghi nhận, thì số người được liên kết với tập đơn hàng **nằm trong khoảng 865 đến 885** theo các giả định đó. Con số 885 là cận trên **có điều kiện**, không phải kết luận chắc chắn. Nếu mỗi tệp có thể chứa thông tin nhiều người trong phần ghi chú/đính kèm, hoặc danh sách quan hệ không đầy đủ, không được tiếp tục dùng cận trên này.
+If each of the 20 unresolved records holds at most one new recipient and no other unrecorded subject groups exist, the number of individuals linked to this order set **lies between 865 and 885** under those assumptions. The figure 885 is a **conditional** upper bound, not a guaranteed conclusion. If files could contain multiple people in notes/attachments, or if the relationship table is incomplete, this upper bound must no longer be used.
 
-Đối với việc tính **ai thực sự bị tác động**, còn phải xét tập record trong phạm vi có thể bị truy cập, tính đầy đủ của log và loại sự cố. Một phép đếm đối tượng chưa tự nó chứng minh đã có truy cập trái phép vào mọi record.
+As for counting **who was actually impacted**, you must also evaluate which records were reachable, log completeness, and incident type. An object count alone does not prove unauthorized access occurred against every record.
 
-### 10.2. Một số lỗi định lượng phổ biến
+### 10.2. Common quantification errors
 
-- Cộng số lượng từng hệ thống mà không khử trùng lặp người.
-- Dùng `COUNT(DISTINCT account_id)` trong khi một người có nhiều tài khoản hoặc hồ sơ gia đình.
-- Dùng bản dữ liệu hiện tại thay bản tại thời điểm xảy ra sự cố.
-- Loại bỏ toàn bộ hàng thiếu subject ID, khiến báo cáo có vẻ chắc chắn nhưng bị thiếu.
-- Báo một cận trên thiếu cơ sở về số người trong tệp phi cấu trúc.
-- Xem “số request có phản hồi HTTP 200” như “số người dữ liệu đã bị đọc”.
-- Coi không có bằng chứng trong log bị lấy mẫu hoặc thiếu thời kỳ lưu giữ là bằng chứng không có sự cố.
+- Summing counts across systems without deduplicating individuals.
+- Using `COUNT(DISTINCT account_id)` when one person holds multiple accounts or a family profile.
+- Using current data instead of data at the time of the incident.
+- Dropping all rows missing a subject ID, making the report look artificially precise while undercounting.
+- Reporting an unfounded upper bound on headcount inside unstructured files.
+- Treating "number of HTTP 200 requests" as "number of people whose data was read."
+- Treating absence of evidence in sampled logs or expired-retention windows as proof of no incident.
 
-## 11. Hệ thống nhiều tenant, bản sao và dữ liệu bên thứ ba
+## 11. Multi-tenant systems, replicas, and third-party data
 
-### 11.1. Kiểm tra ranh giới tenant
+### 11.1. Verifying tenant boundaries
 
-Nếu hệ thống đa khách hàng (multi-tenant), phải xác minh quyền và tài nguyên theo **cả tenant lẫn object**. Một khóa có quyền ở tenant A không tự động có quyền ở tenant B, nhưng kết luận phải dựa trên policy và cấu hình tại mốc xảy ra sự cố.
+In multi-tenant systems, verify permissions and resources by **both tenant and object**. A key authorized in tenant A does not automatically access tenant B, though conclusions must rely on policies and configs at incident time.
 
-Cẩn trọng với:
+Watch out for:
 
-- Bảng dùng chung chứa dữ liệu nhiều tenant nhưng chỉ tách bằng cột `tenant_id`.
-- Search index, cache hoặc data lake dùng chung.
-- Job export/sao lưu có quyền rộng hơn quyền trên API thông thường.
-- Sai lệch trong row-level security hoặc filter ở tầng ứng dụng.
-- Tài khoản dịch vụ có quyền đọc xuyên nhiều tenant.
+- Shared tables storing multiple tenants separated only by a `tenant_id` column.
+- Shared search indexes, caches, or data lakes.
+- Export/backup jobs holding broader permissions than normal API paths.
+- Bugs in row-level security or application-layer filters.
+- Service accounts with cross-tenant read permissions.
 
-### 11.2. Bản sao và pipeline dữ liệu
+### 11.2. Copies and data pipelines
 
-Một record có thể nằm trong database, cache, index, data warehouse, file xuất và backup. Khi tính số người, phải **khử trùng lặp người giữa các bản sao**; khi đánh giá bề mặt sự cố, phải liệt kê **mọi nơi bản sao tồn tại**.
+A record may exist in databases, caches, indexes, data warehouses, export files, and backups. When counting individuals, **deduplicate across copies**; when assessing incident surface, list **every location where copies reside**.
 
-Không tự coi bản backup bị mã hóa là cùng mức rủi ro với bản sao plaintext nếu khóa không bị ảnh hưởng và mã hóa được xác nhận phù hợp; cũng không khẳng định “không có rủi ro” chỉ vì có gắn nhãn encrypted. Cần xem tình trạng khóa, quyền và cơ chế sự cố.
+Do not treat an encrypted backup as carrying the same risk as a plaintext copy if keys were unaffected and encryption is verified sound; equally, do not assert "zero risk" merely because something carries an encrypted label. Inspect key status, permissions, and the incident mechanism.
 
-### 11.3. Dữ liệu do bên thứ ba xử lý
+### 11.3. Data processed by third parties
 
-Nếu sự cố ở nhà cung cấp, tổ chức có thể chưa có toàn bộ log hoặc danh sách người. Cần yêu cầu bên xử lý cung cấp phạm vi tài nguyên, mốc thời gian, loại dữ liệu, manifest/danh sách đối tượng và **mức độ tin cậy** của kết quả; xác minh bằng dữ liệu đã từng chuyển tới họ và các bản sao được phép lưu.
+When an incident happens at a vendor, the organization may lack full logs or subject lists. Request the processor to supply resource scope, timestamps, data categories, manifests/object lists, and **confidence levels**; verify against data previously sent to them and permitted retained copies.
 
-Phân biệt **nhà cung cấp nhận dữ liệu của người dùng** với **nhà cung cấp nhận báo cáo tổng hợp không còn dữ liệu liên quan cá nhân** theo đánh giá thực tế. Hợp đồng và chính sách không thay thế chứng cứ kỹ thuật về dữ liệu đã truyền.
+Distinguish **vendors receiving user data** from **vendors receiving aggregated reports devoid of individual-related data** based on actual inspection. Contracts and policies never replace technical evidence of transmitted data.
 
-## 12. Sự cố toàn vẹn và sẵn sàng: phạm vi khác với lộ dữ liệu
+## 12. Integrity and availability incidents: scoping differs from leaks
 
-Việc “ai bị ảnh hưởng” không chỉ phục vụ điều tra truy cập trái phép.
+Determining "who was affected" is not limited to unauthorized access investigations.
 
-### 12.1. Dữ liệu bị sửa sai
+### 12.1. Corrupted or altered data
 
-Nếu một job cập nhật nhầm trường địa chỉ, phạm vi là những người có bản ghi bị thay đổi hoặc có nguy cơ bị thay đổi, kể cả khi chưa có truy cập từ bên ngoài. Cần xác định:
+If a job mistakenly overwrites an address field, the scope covers individuals whose records were changed or risked being changed, even without external access. Determine:
 
-- Job chạy trên phiên bản dữ liệu nào, điều kiện lọc gì?
-- Có transaction rollback hoặc audit trước–sau đáng tin cậy không?
-- Bản ghi nào đã bị sửa thành công; bản ghi nào còn chưa rõ?
-- Quy trình nào dựa trên dữ liệu sai đã tạo ra quyết định hoặc thông báo tiếp theo?
+- Which data version and filter criteria did the job run against?
+- Are reliable transaction rollbacks or before/after audits available?
+- Which records were altered; which remain unclear?
+- Which downstream processes acted on wrong data to make decisions or send notices?
 
-Một trường địa chỉ bị sai có thể ảnh hưởng việc giao thuốc/hàng, nên tác động thực tế có thể lớn dù không hề xảy ra “rò rỉ”.
+A corrupted address field can disrupt medication or parcel delivery, creating real harm even though no "leak" occurred.
 
-### 12.2. Dữ liệu không thể truy cập
+### 12.2. Inaccessible data
 
-Nếu hồ sơ y tế, dữ liệu kế toán hoặc tài khoản quan trọng bị mất quyền truy cập, cần xác định cá nhân **không thể sử dụng dịch vụ hoặc thực hiện quyền đúng lúc**, dựa trên phạm vi dữ liệu, thời gian gián đoạn và hậu quả. Không đơn giản lấy số khách đã đăng nhập trong giờ outage làm toàn bộ số bị ảnh hưởng: người chưa đăng nhập cũng có thể phụ thuộc vào dữ liệu đó.
+If medical records, accounting data, or critical accounts lose availability, identify individuals **unable to use services or exercise rights on time**, based on data scope, outage duration, and consequences. Never simply equate affected users with those who logged in during the outage: people who did not log in may still depend on that data.
 
-### 12.3. Nhiều loại tác động trong một sự cố
+### 12.3. Multiple impact types in one incident
 
-Sự cố ransomware có thể đồng thời gây mất khả năng truy cập, sửa dữ liệu và nghi ngờ rút dữ liệu ra ngoài. Hãy duy trì **phạm vi theo từng loại tác động**, sau đó hợp nhất danh sách chủ thể để tránh đếm người nhiều lần, đồng thời vẫn giữ thông tin người nào chịu tác động gì.
+Ransomware can simultaneously cause loss of availability, data tampering, and suspected exfiltration. Maintain **scope per impact type**, then merge subject lists to avoid double-counting people while preserving who suffered which impact.
 
-## 13. Ưu tiên rủi ro mà không làm méo phạm vi
+## 13. Prioritizing risk without distorting scope
 
-Cần xác định loại dữ liệu trong tập ảnh hưởng: tên, thông tin liên hệ, định danh, dữ liệu xác thực, tài chính, sức khỏe, dữ liệu trẻ em, hành trình, dữ liệu quan hệ xã hội hoặc dữ liệu suy luận.
+Identify data categories in the impacted set: names, contact details, identifiers, authentication data, financial, health, children's data, travel/location history, social relationships, or inferred attributes.
 
-| Đặc điểm | Tại sao quan trọng |
+| Characteristic | Why it matters |
 |---|---|
-| **Độ nhạy và ngữ cảnh** | Một thông tin có thể rất nhạy cảm dù trường dữ liệu nhìn đơn giản, ví dụ tên người trong chương trình hỗ trợ sức khỏe |
-| **Mật khẩu/token/khóa** | Rủi ro chiếm tài khoản hoặc truy cập tiếp có thể cần hành động bảo vệ khẩn |
-| **Dữ liệu trẻ em** | Cần xét nguy cơ an toàn, phụ thuộc người chăm sóc và hệ quả dài hạn |
-| **Khả năng nhận diện** | Tổ hợp trường tưởng vô danh có thể được liên kết với thông tin phụ trợ |
-| **Thời lượng và tính mới** | Vị trí hiện tại, số liên hệ đang hoạt động hoặc thông tin tài chính mới có thể gây tác hại khác dữ liệu cũ |
-| **Mức phơi lộ** | Chỉ xem metadata, có khả năng đọc toàn bộ, xác nhận tải ra hay bị sửa có ý nghĩa khác nhau |
-| **Biện pháp bảo vệ** | Mã hóa thực sự có hiệu lực, khóa không bị lộ, token vô hiệu hóa hoặc dữ liệu đã được rút gọn có thể thay đổi đánh giá |
-| **Bối cảnh cá nhân** | Dữ liệu lộ có thể tạo rủi ro đặc biệt cho người dễ bị tổn thương, nhưng không phải lúc nào nhóm ứng cứu biết được điều này |
+| **Sensitivity and context** | An ordinary field can be highly sensitive in context, e.g., a name inside a health-support program |
+| **Passwords/tokens/keys** | Account takeover or continued access risks may demand urgent protective action |
+| **Children's data** | Requires assessing safety risks, guardian dependencies, and long-term consequences |
+| **Identifiability** | Combinations of seemingly anonymous fields can link to auxiliary datasets |
+| **Duration and recency** | Current location, active contact numbers, or fresh financial data carry different harm than stale data |
+| **Exposure level** | Metadata-only view, full readability, confirmed download, or alteration mean different things |
+| **Safeguards** | Truly effective encryption, uncompromised keys, revoked tokens, or redacted data can shift the assessment |
+| **Personal context** | Exposed data may pose heightened risk to vulnerable individuals, though responders may not always know this |
 
-**Không loại một người ra khỏi phạm vi chỉ vì dữ liệu của họ được đánh giá rủi ro thấp.** Phạm vi *ai có dữ liệu bị tác động* và đánh giá *mức độ rủi ro đối với người đó* là hai bước liên quan nhưng khác nhau.
+**Never exclude someone from scope merely because their data is rated low-risk.** Scoping *whose data was impacted* and assessing *risk level to those individuals* are two related yet distinct steps.
 
-## 14. Lập hồ sơ kết luận có thể kiểm toán
+## 14. Documenting auditable conclusions
 
-Một hồ sơ điều tra nên cho người khác tái lập cách đi từ bằng chứng đến danh sách chủ thể, nhưng **không cần đính kèm dữ liệu cá nhân thô vào bản báo cáo rộng**.
+An investigation record should let others reproduce how evidence led to the subject list, **without attaching raw personal data to broadly shared reports**.
 
-Mẫu gợi ý:
+Suggested template:
 
 ~~~yaml
 incident_id: INC-DEMO-2026-014
@@ -391,108 +391,108 @@ owner_role: "Incident response lead"
 review_needed: true
 ~~~
 
-**Tất cả tên, ID, thời điểm và số liệu trong YAML là hư cấu để minh họa cấu trúc.** `confirmed_subjects: null` có nghĩa chưa có số đáng tin cậy, không phải `0`. Trường `conditional_total_range` phải xóa hoặc sửa nếu giả định không còn đúng.
+**All names, IDs, timestamps, and figures in this YAML are fictitious to illustrate structure.** `confirmed_subjects: null` means no reliable confirmed number exists yet, not `0`. `conditional_total_range` must be removed or revised if assumptions no longer hold.
 
-### 14.1. Ghi nguồn cho từng kết luận
+### 14.1. Citing sources for every conclusion
 
-Đối với từng nhóm hoặc phạm vi, tài liệu hóa:
+For each group or scope segment, document:
 
-- **Kết luận:** Ví dụ “dữ liệu của nhóm X có thể đã bị truy cập”.
-- **Chứng cứ hỗ trợ:** Audit, quyền IAM, ảnh chụp cấu hình, file manifest hoặc bảng quan hệ lịch sử.
-- **Khoảng trống:** Log thiếu, file chưa phân loại, bên thứ ba chưa trả lời, dữ liệu chỉ có snapshot.
-- **Giả định:** Mối quan hệ 1:1, mỗi tệp một chủ thể, timezone đã chuẩn hóa.
-- **Người kiểm tra và thời điểm:** Ai phê duyệt bản đánh giá, cập nhật khi nào.
-- **Kế hoạch xác minh:** Kiểm tra nào sẽ giảm bất định.
+- **Conclusion:** e.g., "Group X's data may have been accessed."
+- **Supporting evidence:** audits, IAM permissions, config snapshots, file manifests, or historical relation tables.
+- **Gaps:** missing logs, unclassified files, pending vendor replies, snapshot-only visibility.
+- **Assumptions:** 1:1 relationships, one subject per file, normalized time zones.
+- **Reviewer and timestamp:** who approved the assessment and when it was updated.
+- **Verification plan:** which checks will reduce remaining uncertainty.
 
-Đừng tự thêm danh sách họ tên vào hồ sơ tổng hợp chỉ để báo cáo “dễ đọc hơn”. Danh sách chủ thể cần nằm tại vị trí được quản lý quyền riêng, có thể nối với hồ sơ đánh giá qua ID có kiểm soát.
+Never paste lists of full names into summary records just to make reports "easier to read." Subject lists belong in a separately permissioned location, linked to the assessment record via controlled IDs.
 
-## 15. Phối hợp giữa các vai trò trong sự cố
+## 15. Coordination across incident roles
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibilities |
 |---|---|
-| **Incident commander/điều phối sự cố** | Thống nhất mốc thời gian, phạm vi, yêu cầu bằng chứng và phiên bản kết luận |
-| **Nhóm bảo mật/forensic** | Đánh giá cơ chế truy cập/tác động, độ tin cậy log, quyền bị khai thác và chứng cứ kỹ thuật |
-| **Chủ hệ thống và kỹ sư dữ liệu** | Xác định schema, lineage, snapshot, ETL, bản sao, ánh xạ record–chủ thể |
-| **Chủ sản phẩm/nghiệp vụ** | Giải thích ai có dữ liệu trong hồ sơ, tác động của thay đổi dữ liệu và các quan hệ ngoài tài khoản |
-| **Nhóm quyền riêng tư/pháp chế** | Đánh giá nghĩa vụ theo luật, loại dữ liệu, rủi ro, việc thông báo và quyền của chủ thể |
-| **Đội liên hệ khách hàng** | Chuẩn bị kênh truyền thông an toàn, xác thực người nhận, tránh lộ thêm dữ liệu |
-| **Nhà cung cấp/bên xử lý** | Cung cấp dấu vết, danh mục dữ liệu nhận, phạm vi tác động và hành động khắc phục liên quan |
+| **Incident commander / coordinator** | Align timeline, scope, evidence requests, and conclusion versions |
+| **Security / forensics team** | Assess access/impact mechanism, log reliability, exploited permissions, and technical evidence |
+| **System owners and data engineers** | Identify schemas, lineage, snapshots, ETL, copies, and record-to-subject mappings |
+| **Product / business owners** | Explain whose data sits in records, business effects of altered data, and off-account relationships |
+| **Privacy / legal team** | Evaluate statutory obligations, data categories, risk, notifications, and subject rights |
+| **Customer communications team** | Prepare secure communication channels, verify recipients, avoid secondary leaks |
+| **Vendors / processors** | Supply traces, received data inventories, impact scope, and related remediation |
 
-Không có vai trò nào nên tự khẳng định số người chắc chắn từ một công cụ duy nhất. Phải đối chiếu giữa cơ chế sự cố, tập dữ liệu và ánh xạ cá nhân.
+No single role should assert a definitive headcount from one tool alone. Reconcile across incident mechanism, datasets, and individual mappings.
 
-## 16. Liên hệ với quyết định thông báo và quyền của chủ thể dữ liệu
+## 16. Connecting to notification decisions and data subject rights
 
-Kết quả xác định phạm vi hỗ trợ các quyết định về **cơ quan quản lý, cá nhân, đối tác và hoạt động khắc phục**, nhưng **không tự quyết định nghĩa vụ pháp lý**. Cần xem luật áp dụng, vai trò controller/processor, mức độ rủi ro, loại dữ liệu và mốc thời gian.
+Scoping results support decisions regarding **regulators, individuals, partners, and remediation**, yet **do not automatically determine legal obligations**. Evaluate applicable law, controller/processor roles, risk levels, data categories, and statutory clocks.
 
-Ví dụ, theo GDPR:
+For example, under the GDPR:
 
-- **Điều 33** quy định nghĩa vụ thông báo cơ quan giám sát khi đáp ứng điều kiện của điều luật; có mốc **72 giờ kể từ khi nhận biết** trong trường hợp áp dụng, với yêu cầu giải trình nếu chậm. Việc thông báo có thể được bổ sung theo giai đoạn nếu chưa có đủ thông tin.
-- **Điều 34** liên quan thông báo tới chủ thể dữ liệu khi vi phạm có khả năng gây **rủi ro cao** đối với quyền và tự do của họ, cùng các điều kiện/ngoại lệ trong điều luật.
+- **Article 33** sets out the duty to notify the supervisory authority when statutory conditions are met, with a **72-hour window from becoming aware** where applicable and justification required if delayed. Notifications may be provided in phases when full details are not yet available.
+- **Article 34** governs communicating to data subjects when a breach is likely to result in a **high risk** to their rights and freedoms, subject to statutory conditions/exemptions.
 
-Đây là ví dụ pháp lý **trong phạm vi GDPR**, không phải thời hạn chung cho mọi quốc gia, mọi sự cố hay mọi tổ chức. Tại Việt Nam và nơi khác, cần đối chiếu quy định hiện hành, thẩm quyền, loại sự cố và hướng dẫn pháp chế có liên quan.
+These are legal examples **within GDPR's scope**, not universal deadlines across every country, incident, or organization. In Vietnam and other jurisdictions, check currently effective regulations, competent authorities, incident categories, and applicable legal guidance.
 
-### 16.1. Đừng đợi số người hoàn hảo mới bắt đầu công việc cần thiết
+### 16.1. Do not wait for a perfect headcount to start essential actions
 
-Nếu chưa biết số chính xác, báo cáo nội bộ cần **nêu rõ phần đã biết, phần ước lượng và khoảng trống**. Nhóm phụ trách nghĩa vụ thông báo phải quyết định hành động theo thời hạn pháp lý và bằng chứng có được, đồng thời bổ sung đánh giá khi xuất hiện chứng cứ mới. Không tự kéo dài thời hạn chỉ để có một con số đẹp.
+If exact numbers are unknown, internal reports must **clearly state knowns, estimates, and gaps**. Teams overseeing notification obligations must decide actions per statutory deadlines and available evidence, updating assessments as new proof arrives. Never stall deadlines merely waiting for a tidy final number.
 
-### 16.2. Danh sách người liên hệ khác danh sách người bị ảnh hưởng
+### 16.2. Contact list differs from affected-person list
 
-Có người bị ảnh hưởng nhưng tổ chức không có địa chỉ liên hệ hiện hành; ngược lại, một tài khoản liên hệ có thể đại diện cho nhiều cá nhân. Khi chuẩn bị thông báo, cần tách:
+Some affected individuals lack a current contact address on file; conversely, one contact account may represent multiple individuals. When preparing notifications, separate:
 
-1. **Ai có dữ liệu bị tác động?**
-2. **Ai có thẩm quyền nhận thông tin?** (chẳng hạn đại diện hợp lệ của trẻ, người liên hệ đã xác minh)
-3. **Gửi qua kênh nào để tránh rò rỉ thêm?**
+1. **Whose data was impacted?**
+2. **Who is authorized to receive the notice?** (e.g., valid guardian of a child, verified contact)
+3. **Which channel avoids secondary leaks?**
 
-Không gửi nội dung chi tiết về dữ liệu của một người sang email chỉ vì nó xuất hiện cạnh hồ sơ mà chưa xác minh quyền nhận.
+Never send details of one person's data to an email address merely because it appeared near the record without verifying receipt authority.
 
-## 17. Tình huống thực hành: bản xuất đơn hàng chia sẻ sai quyền
+## 17. Practical scenario: mis-shared order export
 
-**Bối cảnh hư cấu:** Nhân viên chia sẻ nhầm thư mục báo cáo chứa danh sách đơn hàng cho một nhóm có quyền xem rộng hơn dự kiến. Hệ thống ghi nhận một số truy vấn tải tệp nhưng log trong 20 phút đầu không đầy đủ.
+**Fictitious context:** An employee accidentally shared a reporting folder containing an order list with a broader group than intended. The system logged several file download queries, though logs for the first 20 minutes are incomplete.
 
-### 17.1. Cách điều tra sai
+### 17.1. Wrong investigation approach
 
-Nhóm vận hành thấy **1.200 dòng đơn hàng** trong tệp rồi ghi ngay “1.200 khách hàng bị ảnh hưởng”; đồng thời tuyên bố chỉ 15 khách bị tác động do có 15 dòng log tải tài liệu.
+Operations sees **1,200 order rows** in the file and immediately writes "1,200 customers affected"; meanwhile someone else claims only 15 customers were impacted based on 15 file-download log lines.
 
-Hai kết luận đều thiếu căn cứ: số dòng không phải số người, còn 15 dòng log chưa phản ánh vùng thời gian thiếu và có thể chỉ là log request theo tệp.
+Both conclusions are unfounded: row count is not headcount, and 15 log lines omit the log-gap window and may reflect per-file request logs.
 
-### 17.2. Cách điều tra phù hợp
+### 17.2. Sound investigation approach
 
-1. **Khóa phạm vi quyền truy cập sai** theo quy trình ứng cứu, bảo toàn bằng chứng và xác định mốc hiệu lực cấu hình.
-2. **Xác định các tệp/phiên bản** thực tế đã có thể được xem trong thời gian quyền bị sai, gồm bản xuất mới, bản cũ, link chia sẻ hoặc bản sao cùng phạm vi.
-3. **Kiểm tra nội dung từng loại tệp**: thông tin người đặt, người nhận, địa chỉ, ghi chú, tệp đính kèm; xác định tập chủ thể có dữ liệu trong phạm vi.
-4. **Dùng ánh xạ tại thời điểm xuất** để hợp nhất người mua và người nhận, khử trùng lặp, giữ lại trường hợp thiếu ánh xạ.
-5. **Kiểm tra log và bằng chứng bổ trợ** để phân nhóm đã xác nhận truy cập, có khả năng và chưa rõ; không loại trừ khoảng 20 phút thiếu log.
-6. **Đánh giá loại dữ liệu và tác động** đến từng nhóm, kể cả người nhận không có tài khoản.
-7. **Báo cáo phiên bản** kèm con số rõ phạm vi: số người đã ánh xạ, số đối tượng chưa xử lý, giả định, phần chắc chắn và phần còn phải xác minh.
-8. **Chuyển đánh giá cho bộ phận quyền riêng tư/pháp chế** để quyết định thông báo và hành động bảo vệ cá nhân theo quy định.
-9. **Kiểm tra lại quy trình xuất và chia sẻ** để ngăn sự cố lặp lại; thiết lập thử nghiệm quyền truy cập và cảnh báo.
+1. **Lock down the improper sharing permissions** per response procedures, preserving evidence and recording configuration effective timestamps.
+2. **Identify all files/versions** actually viewable while permissions were wrong—new exports, older exports, shared links, or copies under the same scope.
+3. **Inspect contents per file type:** buyer details, recipients, addresses, notes, attachments; identify the set of subjects whose data appears in scope.
+4. **Use point-in-time mappings** at export generation to combine buyers and recipients, deduplicate, and retain unmapped cases.
+5. **Inspect logs and corroborating evidence** to separate confirmed-access, likely, and undetermined groups; do not exclude the 20-minute log-gap window.
+6. **Evaluate data types and impact** per group, including recipients without accounts.
+7. **Issue versioned reporting** with bounded numbers: mapped individuals, unresolved objects, assumptions, confirmed parts, and open verifications.
+8. **Hand off assessment to privacy/legal** to decide statutory notifications and individual protection measures.
+9. **Audit export and sharing workflows** to prevent recurrence; add authorization tests and alerts.
 
-### 17.3. Điều cần kết luận
+### 17.3. What should be concluded
 
-“Chúng tôi xác định được 865 người duy nhất trong nhóm hồ sơ có thể bị tiếp cận, còn 20 đối tượng cần làm rõ quan hệ” là một phát biểu **về phạm vi ứng viên** theo dữ liệu ví dụ. Nó không đồng nghĩa “865 người chắc chắn đã bị người ngoài đọc dữ liệu”. Khi có thêm chứng cứ, số liệu và cách phân loại phải được cập nhật.
+"We identified 865 unique individuals across the potentially accessible records, plus 20 objects requiring relationship clarification" is a statement **about candidate scope** based on the example data. It does not mean "865 people definitely had their data read by outsiders." As additional evidence arrives, counts and classifications must be updated.
 
-## 18. Kiểm thử chất lượng điều tra và kết quả đếm
+## 18. Testing investigation and counting quality
 
-### 18.1. Ma trận kiểm thử
+### 18.1. Test matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Một người có 10 giao dịch bị ảnh hưởng | Chỉ đếm **một cá nhân** trong tổng người duy nhất, nhưng giữ số giao dịch riêng |
-| Một đơn hàng có người mua và người nhận khác nhau | Cả hai đều được xét nếu dữ liệu của cả hai nằm trong vùng tác động |
-| Một người vừa mua vừa nhận hàng | Khử trùng lặp khi quan hệ được xác minh |
-| Một tệp có thông tin người thứ ba trong nội dung | Không giới hạn ánh xạ vào owner metadata |
-| Bản ghi lịch sử đổi chủ | Dùng quan hệ/phiên bản tại thời điểm bị ảnh hưởng |
-| Có bản sao dữ liệu trong nhiều hệ thống | Không cộng trùng người, nhưng ghi nhận đầy đủ các đường tác động |
-| Phạm vi nhiều tenant | Chỉ loại trừ tenant khi có bằng chứng kiểm chứng được về ranh giới |
-| Có khoảng thời gian log bị thiếu | Giữ trạng thái bất định; không coi “không có log” là “không có truy cập” |
-| Có người không có account ID | Giữ phần chưa ánh xạ và điều tra tiếp, không tự loại bỏ |
-| Đã ngăn chặn truy cập nhưng tệp vẫn còn ở bên nhận | Phạm vi/tác động tiếp tục được đánh giá theo dữ liệu đã chuyển, không coi ngăn chặn là xóa |
-| Lỗ hổng chỉ cho sửa bản ghi | Đánh giá chủ thể bị thay đổi dữ liệu, không chỉ truy xuất |
-| Một số hồ sơ đã mã hóa | Xác minh tình trạng khóa và biện pháp thực tế trước khi phân loại rủi ro |
+| One person has 10 affected transactions | Count **one individual** in unique headcount, while tracking transaction count separately |
+| One order has different buyer and recipient | Both considered if both persons' data lies in the impact zone |
+| One person is both buyer and recipient | Deduplicated once relationship is verified |
+| A file mentions third-party people in content | Mapping not restricted solely to owner metadata |
+| Record historically changed ownership | Use relationship/version at impacted time |
+| Data copies exist across multiple systems | Avoid double-counting people, yet document every exposure path |
+| Multi-tenant scope | Exclude tenants only with verifiable boundary evidence |
+| Log-gap interval exists | Keep uncertain status; never equate "no logs" with "no access" |
+| Individuals without account IDs exist | Retain unmapped segment and investigate further; never drop silently |
+| Access blocked yet file remains at recipient | Scope/impact continues reflecting transferred data; blocking is not deletion |
+| Bug only allowed record modification | Assess subjects whose data was altered, not only read exposure |
+| Subset of records was encrypted | Verify key status and actual controls before classifying risk |
 
-### 18.2. Kiểm tra phép đếm bằng dữ liệu giả
+### 18.2. Verifying counting logic with synthetic data
 
-Tạo bộ kiểm thử hư cấu:
+Build a fictitious test suite:
 
 ~~~text
 Record R1 -> Subject A (buyer), Subject B (recipient)
@@ -501,45 +501,45 @@ Record R3 -> Subject C (buyer), Subject unknown (recipient)
 Record R4 -> Subject B (buyer)
 ~~~
 
-Kết quả đúng cho phần ánh xạ được là **A, B, C = 3 người duy nhất**; thêm **1 quan hệ người nhận chưa xác định**. Không được tự báo “4 người” hay “5 người” khi chưa biết người nhận thứ hai là A/B/C hay người mới. Nếu hồ sơ R3 có tệp đính kèm chứa nhiều người khác, chỉ số thiếu ánh xạ phải phản ánh thêm phạm vi chưa được phân tích.
+The correct result for the mapped subset is **A, B, C = 3 unique individuals**, plus **1 undetermined recipient relationship**. Never report "4 people" or "5 people" without knowing whether the unknown recipient is A/B/C or a new person. If record R3 also has an attachment mentioning additional people, the unmapped indicator must reflect that unanalyzed scope.
 
-Bài test nên đối chiếu kết quả với cách đếm độc lập, kiểm tra biên thời gian, hợp nhất theo tenant, bản snapshot và quyền truy cập nơi chạy truy vấn.
+Tests should cross-check against independent counts, time-boundary edge cases, tenant consolidation, snapshots, and query execution permissions.
 
-### 18.3. Kiểm thử bảo mật của quy trình điều tra
+### 18.3. Testing investigation process security
 
-Xác minh người ngoài nhóm ứng cứu không thể tải bảng ánh xạ đầy đủ; danh sách chủ thể không bị ghi vào log; tệp tạm và bản xuất phân tích được quản lý TTL; thao tác tra cứu được audit; thông báo thử nghiệm gửi đến tài khoản giả; yêu cầu xóa/bảo toàn chứng cứ không phá hủy thông tin cần cho điều tra hợp lệ.
+Verify that staff outside the response team cannot download full mapping tables; subject lists are never written into logs; temporary analysis files and exports enforce TTLs; lookup actions are audited; test notices target synthetic accounts; and erasure/preservation requests do not destroy data needed for valid investigations.
 
-## 19. Checklist trước khi chốt phạm vi
+## 19. Pre-closure scoping checklist
 
-- [ ] Đã ghi rõ **loại sự cố**: bí mật, toàn vẹn, sẵn sàng hoặc kết hợp.
-- [ ] Có mốc thời gian bắt đầu khả dĩ, phát hiện, ngăn chặn và các khoảng trống bằng chứng.
-- [ ] Đã xác định phạm vi hệ thống, tenant, quyền, tài nguyên và phiên bản dữ liệu.
-- [ ] Có bản đồ bảng, object, bản sao, index, log, backup, export và bên xử lý liên quan.
-- [ ] Đã nhận diện **tất cả nhóm chủ thể**, kể cả người không có tài khoản và người xuất hiện trong nội dung.
-- [ ] Dùng quan hệ dữ liệu tại **thời điểm bị ảnh hưởng**, không chỉ trạng thái hiện tại.
-- [ ] Có quy tắc hợp nhất nhân thân đáng tin cậy; đếm người duy nhất, không nhầm bản ghi/tài khoản với người.
-- [ ] Không làm mất phần record/tệp thiếu ánh xạ; ghi rõ số đối tượng chưa giải quyết.
-- [ ] Đã tách **xác nhận, có khả năng, chưa rõ và loại trừ bằng bằng chứng**.
-- [ ] Mọi cận trên/cận dưới đều nêu giả định và giới hạn; không công bố độ chính xác giả.
-- [ ] Đã kiểm tra log thiếu, sampling, độ lệch thời gian, quyền tại thời điểm sự cố và chất lượng bằng chứng.
-- [ ] Đã phân loại dữ liệu và tác động cho các nhóm, kể cả dữ liệu trẻ em và thông tin nhạy cảm.
-- [ ] Bằng chứng và danh sách điều tra được bảo vệ theo nguyên tắc tối thiểu hóa, phân quyền và lưu giữ.
-- [ ] Có phiên bản đánh giá, người phê duyệt, nguồn chứng cứ, giả định và hạng mục cần xác minh tiếp.
-- [ ] Đã chuyển đủ thông tin cho nhóm quyền riêng tư/pháp chế để đánh giá nghĩa vụ thông báo trong thời hạn áp dụng.
-- [ ] Danh sách người nhận thông báo được xác minh quyền nhận, tách khỏi phép đếm người bị ảnh hưởng.
-- [ ] Có kế hoạch cập nhật phạm vi khi xuất hiện chứng cứ mới và khắc phục nguyên nhân sự cố.
+- [ ] **Incident type** explicitly recorded: confidentiality, integrity, availability, or combined.
+- [ ] Plausible start, detection, containment timestamps, and evidence gaps documented.
+- [ ] Systems, tenants, permissions, resources, and data versions scoped.
+- [ ] Map covers involved tables, objects, replicas, indexes, logs, backups, exports, and processors.
+- [ ] **All subject groups** identified, including non-account holders and people inside content.
+- [ ] Point-in-time relationships at the **impacted timestamp** used rather than current state alone.
+- [ ] Trusted identity-resolution rules applied; unique individuals counted without confusing records/accounts with people.
+- [ ] Unmapped records/files retained; unresolved object count explicitly reported.
+- [ ] **Confirmed, likely, unknown, and excluded by evidence** separated.
+- [ ] Every upper/lower bound states assumptions and limits; no false precision reported.
+- [ ] Log gaps, sampling, clock skew, permissions at incident time, and evidence quality checked.
+- [ ] Data categories and impacts classified across groups, including children's and sensitive data.
+- [ ] Evidence and investigation lists protected via minimization, access control, and retention rules.
+- [ ] Assessment versioned with approver, evidence sources, assumptions, and follow-up verification items.
+- [ ] Sufficient details handed off to privacy/legal to assess notification duties within applicable timelines.
+- [ ] Notification recipient list verified for receipt authority, separate from affected-person counting.
+- [ ] Plan in place to update scope upon new evidence and remediate root cause.
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-**Xác định phạm vi chủ thể bị ảnh hưởng là bài toán liên kết bằng chứng sự cố với dữ liệu cá nhân và con người thật.** Muốn trả lời “bao nhiêu người”, trước hết phải biết dữ liệu nào thuộc vùng tác động, phiên bản nào, quan hệ với những cá nhân nào và mức độ tin cậy của bằng chứng ra sao.
+**Determining the scope of affected data subjects is the task of linking incident evidence to personal data and real people.** Answering "how many people" requires first knowing which data falls inside the impact zone, which version, how it relates to individuals, and how reliable the evidence is.
 
-Hãy **đếm người duy nhất thay vì đếm dòng**, giữ các trường hợp chưa rõ, trình bày giả định và kết luận có phiên bản. Đồng thời bảo vệ danh sách điều tra như một tập dữ liệu cá nhân nhạy cảm mới. Kết quả có chất lượng giúp tổ chức ra quyết định ứng cứu, bảo vệ cá nhân, xem xét nghĩa vụ thông báo, xử lý quyền của chủ thể và cải thiện Privacy by Design trong toàn bộ vòng đời dữ liệu.
+**Count unique individuals rather than rows**, preserve unknowns, state assumptions, and version your conclusions. At the same time, protect investigation lists as a new sensitive personal dataset. High-quality scoping empowers organizations to make sound response decisions, protect individuals, assess notification obligations, handle subject rights, and strengthen Privacy by Design across the entire data lifecycle.
 
-### Tài liệu tham khảo định hướng
+### Guiding references
 
-- **GDPR — Quy định (EU) 2016/679**, Điều 4(12) (personal data breach), Điều 33 (thông báo cơ quan giám sát), Điều 34 (thông báo chủ thể dữ liệu), Điều 5 và Điều 25 (nguyên tắc xử lý và bảo vệ dữ liệu theo thiết kế): https://eur-lex.europa.eu/eli/reg/2016/679/oj
-- **NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations for Cybersecurity Risk Management:** khuôn khổ tổ chức và quản trị hoạt động ứng cứu sự cố: https://csrc.nist.gov/pubs/sp/800/61/r3/final
-- **NIST SP 800-122 — Guide to Protecting the Confidentiality of Personally Identifiable Information (PII):** nhận diện và bảo vệ thông tin cá nhân: https://doi.org/10.6028/NIST.SP.800-122
-- **NIST Privacy Framework:** xác định và quản trị rủi ro riêng tư trên vòng đời dữ liệu: https://www.nist.gov/privacy-framework
+- **GDPR — Regulation (EU) 2016/679**, Article 4(12) (personal data breach), Article 33 (notification to supervisory authority), Article 34 (communication to data subjects), Articles 5 and 25 (processing principles and data protection by design): https://eur-lex.europa.eu/eli/reg/2016/679/oj
+- **NIST SP 800-61 Rev. 3 — Incident Response Recommendations and Considerations for Cybersecurity Risk Management:** organizational and governance framework for incident response: https://csrc.nist.gov/pubs/sp/800/61/r3/final
+- **NIST SP 800-122 — Guide to Protecting the Confidentiality of Personally Identifiable Information (PII):** identifying and protecting personal information: https://doi.org/10.6028/NIST.SP.800-122
+- **NIST Privacy Framework:** identifying and managing privacy risk across the data lifecycle: https://www.nist.gov/privacy-framework
 
-Các nguồn trên dùng cho học tập và tham khảo phương pháp. Cách phân nhóm trong bài là mô hình điều tra thực hành; nghĩa vụ, định nghĩa và mốc thông báo chính thức phải được đối chiếu với quy định pháp luật có hiệu lực tại nơi và thời điểm sự cố xảy ra.
+These sources are for study and methodological reference. The categorization in this lesson is a practical investigative model; formal obligations, definitions, and notification milestones must be verified against laws in effect where and when an incident occurs.

@@ -1,52 +1,52 @@
-# Sinh AES key bằng SecureRandom
+# Generating an AES Key with SecureRandom
 
-Trong bài thực hành này, bạn sẽ tạo một khóa AES bằng nguồn ngẫu nhiên mật mã của Java, kiểm tra thuộc tính khóa và dùng khóa đó với AES-GCM để mã hóa rồi giải mã một thông điệp mẫu. Bài tập giúp bạn hiểu vai trò của SecureRandom, KeyGenerator, SecretKey và các tham số cần thiết khi sử dụng AES trong một ứng dụng Java.
+In this hands-on exercise, you will generate an AES key using Java's cryptographic random source, inspect key properties, and use that key with AES-GCM to encrypt and decrypt a sample message. The exercise helps you understand the role of `SecureRandom`, `KeyGenerator`, `SecretKey`, and the parameters required when using AES in a Java application.
 
-Bài học thuộc module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, tập trung vào vòng đời khóa mật mã từ tạo và cấp phát đến lưu trữ, sử dụng, xoay vòng và thu hồi. Trong hệ thống thực tế, việc sinh khóa chỉ là bước đầu: khóa còn cần được bảo vệ, phân quyền, kiểm toán và khôi phục theo chính sách.
+This lesson belongs to the `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` module, focusing on the cryptographic key lifecycle from generation and provisioning to storage, usage, rotation, and revocation. In real-world systems, key generation is only the first step: keys also need to be protected, access-controlled, audited, and recovered according to policy.
 
-## 1. Mục tiêu thực hành
+## 1. Exercise Objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích vì sao cần SecureRandom thay cho Random hoặc Math.random.
-- Sinh AES-256 key bằng KeyGenerator và SecureRandom.
-- Phân biệt KeyGenerator với cách tạo raw key bytes bằng SecureRandom.
-- Kiểm tra thuật toán và độ dài khóa mà không in key material.
-- Dùng AES/GCM/NoPadding để mã hóa và giải mã dữ liệu mẫu.
-- Xác minh dữ liệu bị sửa đổi sẽ không vượt qua kiểm tra authentication tag.
-- Nhận diện những phần cần bổ sung khi chuyển từ bài lab sang ứng dụng production.
+- Explain why `SecureRandom` is needed instead of `Random` or `Math.random`.
+- Generate an AES-256 key using `KeyGenerator` and `SecureRandom`.
+- Distinguish `KeyGenerator` from generating raw key bytes with `SecureRandom`.
+- Inspect the algorithm and key length without printing key material.
+- Use `AES/GCM/NoPadding` to encrypt and decrypt sample data.
+- Verify that modified data fails the authentication tag check.
+- Identify what needs to be added when moving from a lab exercise to a production application.
 
-## 2. Chuẩn bị môi trường
+## 2. Environment Setup
 
-Bạn cần:
+You need:
 
-- JDK 17 trở lên.
-- Một terminal có lệnh javac và java.
-- Một thư mục riêng để tạo file thực hành.
+- JDK 17 or higher.
+- A terminal with `javac` and `java` commands available.
+- A dedicated directory for creating the exercise files.
 
-Kiểm tra phiên bản Java:
+Check the Java version:
 
 ~~~bash
 java -version
 javac -version
 ~~~
 
-Ví dụ dưới đây dùng AES-256. Nếu runtime hoặc chính sách mật mã của môi trường không cho phép kích thước này, hãy kiểm tra cấu hình JDK/provider và yêu cầu triển khai. Có thể chạy biến thể AES-128 bằng cách đổi hằng số key size thành 128; không tự động hạ kích thước khóa trong ứng dụng production khi chưa có phê duyệt.
+The example below uses AES-256. If the runtime or cryptographic policy of your environment does not allow this size, check the JDK/provider configuration and deployment requirements. You can run an AES-128 variant by changing the key size constant to 128; do not automatically downgrade the key size in production applications without approval.
 
-## 3. Hiểu các thành phần sẽ sử dụng
+## 3. Understanding the Components to Be Used
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| SecureRandom | Cung cấp byte ngẫu nhiên phù hợp cho mục đích mật mã |
-| KeyGenerator | Sinh key object cho một thuật toán như AES |
-| SecretKey | Đại diện cho khóa bí mật dùng trong thao tác mật mã |
-| Cipher | Thực hiện mã hóa và giải mã |
-| GCMParameterSpec | Cấu hình độ dài authentication tag và nonce/IV cho GCM |
-| AEAD | Cơ chế vừa bảo vệ tính bí mật vừa xác thực ciphertext và additional authenticated data |
+| SecureRandom | Provides random bytes suitable for cryptographic purposes |
+| KeyGenerator | Generates a key object for an algorithm such as AES |
+| SecretKey | Represents a secret key used in cryptographic operations |
+| Cipher | Performs encryption and decryption |
+| GCMParameterSpec | Configures the authentication tag length and nonce/IV for GCM |
+| AEAD | Mechanism that both protects confidentiality and authenticates ciphertext and additional authenticated data |
 
-SecureRandom là một cryptographically secure pseudo-random number generator (CSPRNG). Provider của Java quản lý cơ chế seed và tạo số ngẫu nhiên. Thông thường, có thể khởi tạo bằng new SecureRandom(); không cần tự seed bằng thời gian hệ thống, PID hoặc dữ liệu dễ đoán.
+`SecureRandom` is a cryptographically secure pseudo-random number generator (CSPRNG). Java's provider manages the seeding and random number generation mechanism. Typically, you can instantiate it with `new SecureRandom()`; you do not need to manually seed it with system time, PID, or predictable data.
 
-KeyGenerator được khuyến nghị để tạo khóa AES vì nó tạo key object theo thuật toán và provider. Truyền SecureRandom vào init giúp chỉ định nguồn ngẫu nhiên dùng khi sinh khóa:
+`KeyGenerator` is recommended for creating AES keys because it produces a key object aligned with the algorithm and provider. Passing `SecureRandom` to `init` specifies the random source used during key generation:
 
 ~~~java
 SecureRandom random = new SecureRandom();
@@ -55,13 +55,13 @@ generator.init(256, random);
 SecretKey key = generator.generateKey();
 ~~~
 
-Không dùng java.util.Random hoặc Math.random để tạo key, nonce hay material mật mã. Các API đó không được thiết kế để chống dự đoán.
+Do not use `java.util.Random` or `Math.random` to generate keys, nonces, or cryptographic material. Those APIs are not designed to resist prediction.
 
-## 4. Tạo project lab
+## 4. Creating the Lab Project
 
-Tạo một thư mục mới, ví dụ aes-key-lab, rồi tạo file AesKeyGenerationLab.java với nội dung ở phần tiếp theo. Chỉ sử dụng dữ liệu mẫu trong bài tập; không đưa khóa sinh ra vào source control, ticket, log hoặc chat.
+Create a new directory, for example `aes-key-lab`, and then create the file `AesKeyGenerationLab.java` with the contents in the next section. Only use sample data in this exercise; do not put generated keys into source control, tickets, logs, or chat.
 
-## 5. Viết chương trình hoàn chỉnh
+## 5. Writing the Complete Program
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -171,18 +171,18 @@ public final class AesKeyGenerationLab {
 }
 ~~~
 
-Chương trình không in key bytes. Nó chỉ hiển thị tên thuật toán, độ dài khóa và kết quả kiểm tra. Đoạn mã xóa các buffer byte có thể truy cập sau khi dùng; đây là best effort, không phải bằng chứng rằng mọi bản sao trong heap hoặc bên trong provider đã bị zeroize. Với dữ liệu nhạy cảm, cần thiết kế quản lý bộ nhớ và nơi giữ khóa phù hợp hơn.
+The program does not print key bytes. It only displays the algorithm name, key length, and verification results. The code clears accessible byte buffers after use; this is best effort, not proof that every copy in the heap or inside the provider has been zeroized. For sensitive data, memory management and key storage locations must be designed more appropriately.
 
-## 6. Biên dịch và chạy
+## 6. Compiling and Running
 
-Từ thư mục chứa file:
+From the directory containing the file:
 
 ~~~bash
 javac AesKeyGenerationLab.java
 java AesKeyGenerationLab
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Algorithm: AES
@@ -191,18 +191,18 @@ AES-GCM round-trip: PASS
 Tamper detection: PASS
 ~~~
 
-Kết quả có thể khác về chi tiết lỗi giữa các JDK/provider. Nếu chương trình không chạy:
+Error details may vary across JDKs/providers. If the program fails to run:
 
-- NoSuchAlgorithmException: kiểm tra provider có hỗ trợ AES hoặc AES/GCM/NoPadding không.
-- InvalidKeyException: kiểm tra key size và policy mật mã của runtime.
-- InvalidAlgorithmParameterException: kiểm tra GCM nonce và tag length.
-- AEADBadTagException ở lần giải mã bình thường: kiểm tra nonce, AAD, ciphertext và key có khớp nhau không.
+- `NoSuchAlgorithmException`: check whether the provider supports `AES` or `AES/GCM/NoPadding`.
+- `InvalidKeyException`: check the key size and the runtime's cryptographic policy.
+- `InvalidAlgorithmParameterException`: check the GCM nonce and tag length.
+- `AEADBadTagException` on a normal decryption call: check whether the nonce, AAD, ciphertext, and key match.
 
-Nếu test tampering không ném AEADBadTagException, kiểm tra lại cách thay đổi ciphertext và bảo đảm chương trình đang dùng GCM cùng tag được xác thực.
+If the tampering test does not throw `AEADBadTagException`, check how the ciphertext was modified and ensure the program is using GCM with an authenticated tag.
 
-## 7. Cách tạo raw AES key bytes trực tiếp
+## 7. Generating Raw AES Key Bytes Directly
 
-KeyGenerator là lựa chọn ưu tiên trong ứng dụng Java. Để hiểu rõ SecureRandom tạo byte như thế nào, bạn có thể thử cách tạo raw key bytes rồi bọc thành SecretKey bằng SecretKeySpec:
+`KeyGenerator` is the preferred choice in Java applications. To understand how `SecureRandom` generates bytes, you can try generating raw key bytes and wrapping them into a `SecretKey` using `SecretKeySpec`:
 
 ~~~java
 import java.security.SecureRandom;
@@ -218,104 +218,104 @@ SecretKey key = new SecretKeySpec(rawKey, "AES");
 Arrays.fill(rawKey, (byte) 0);
 ~~~
 
-SecretKeySpec sao chép dữ liệu đầu vào để tạo key object, vì vậy xóa rawKey không bảo đảm xóa bản sao nội bộ của key object. Java cũng không bảo đảm zeroization tuyệt đối cho mọi bản sao trong heap. Cách này hữu ích để hiểu raw key material hoặc tích hợp API yêu cầu byte array; với code thông thường, ưu tiên KeyGenerator.
+`SecretKeySpec` copies the input data to create the key object, so clearing `rawKey` does not guarantee clearing the internal copy inside the key object. Java also does not guarantee absolute zeroization for all copies in the heap. This approach is useful for understanding raw key material or integrating with APIs that require a byte array; for general code, prefer `KeyGenerator`.
 
-Không lưu rawKey vào file, không in nó dưới dạng hexadecimal/base64 và không đưa nó vào exception message. Nếu cần lưu khóa, phải dùng một kho khóa được bảo vệ và quy trình quản lý riêng.
+Do not save `rawKey` to a file, do not print it in hexadecimal/base64 form, and do not include it in exception messages. If the key needs to be stored, use a protected key store and a separate management process.
 
-## 8. Vì sao nonce của AES-GCM cũng cần SecureRandom?
+## 8. Why Does the AES-GCM Nonce Also Need SecureRandom?
 
-AES-GCM cần nonce/IV cho mỗi lần mã hóa. Với cách dùng phổ biến, nonce dài 96 bit (12 byte). Nonce không phải secret key và thường có thể lưu cùng ciphertext, nhưng không được tái sử dụng cùng một nonce dưới cùng một key.
+AES-GCM requires a nonce/IV for each encryption operation. In common usage, the nonce is 96 bits (12 bytes) long. A nonce is not a secret key and can typically be stored alongside the ciphertext, but the same nonce must never be reused under the same key.
 
-Trong bài lab, nonce được tạo như sau:
+In this lab, the nonce is generated as follows:
 
 ~~~java
 byte[] nonce = new byte[12];
 secureRandom.nextBytes(nonce);
 ~~~
 
-Mỗi lần mã hóa mới bằng cùng một AES key phải dùng nonce mới. Với hệ thống có số lượng bản mã lớn hoặc nhiều instance, cần thiết kế quản lý nonce có xác suất va chạm phù hợp hoặc cơ chế cấp phát duy nhất theo quy mô. Chỉ gọi SecureRandom trong từng instance không thay thế việc đánh giá xác suất va chạm và quy mô sử dụng.
+Every new encryption using the same AES key must use a new nonce. For systems with a large volume of ciphertexts or multiple instances, nonce management must be designed with an appropriate collision probability or a unique allocation mechanism at scale. Simply calling `SecureRandom` in each instance does not replace evaluating collision probability and usage scale.
 
-Nonce cần được lưu cùng ciphertext để giải mã. AAD có thể dùng để ràng buộc metadata như tenant ID, record ID hoặc schema version mà không cần mã hóa các trường đó. AAD khi giải mã phải khớp chính xác với AAD khi mã hóa.
+The nonce needs to be stored with the ciphertext for decryption. AAD can be used to bind metadata such as tenant ID, record ID, or schema version without encrypting those fields. The AAD during decryption must match the AAD during encryption exactly.
 
-## 9. Các bài tập mở rộng
+## 9. Extension Exercises
 
-Thực hiện từng bài và ghi lại kết quả trong ghi chú lab:
+Complete each exercise and record the results in your lab notes:
 
-### Bài tập A — Thay đổi kích thước khóa
+### Exercise A — Change the Key Size
 
-- Đổi AES_KEY_BITS từ 256 thành 128.
-- Chạy lại chương trình và xác minh độ dài khóa là 128 bits.
-- Thử giá trị không hợp lệ như 100 bits và quan sát lỗi từ provider.
-- Giải thích vì sao ứng dụng nên validate cấu hình trước khi khởi động.
+- Change `AES_KEY_BITS` from 256 to 128.
+- Re-run the program and verify that the key length is 128 bits.
+- Try an invalid value such as 100 bits and observe the error from the provider.
+- Explain why an application should validate configuration before startup.
 
-### Bài tập B — Sinh hai khóa độc lập
+### Exercise B — Generate Two Independent Keys
 
-- Gọi generateAesKey hai lần với cùng SecureRandom instance.
-- So sánh hai key encoding trong bộ nhớ test.
-- Xác minh hai khóa không giống nhau.
-- Không in hoặc lưu hai key bytes.
+- Call `generateAesKey` twice with the same `SecureRandom` instance.
+- Compare the two key encodings in test memory.
+- Verify that the two keys are not identical.
+- Do not print or save the two key bytes.
 
-Lưu ý: một lần kiểm tra hai khóa khác nhau chỉ là smoke test, không chứng minh nguồn ngẫu nhiên có entropy tốt hoặc triển khai không có bias. Chất lượng CSPRNG cần dựa vào implementation/provider và quy trình đánh giá phù hợp.
+Note: checking once that two keys differ is only a smoke test; it does not prove that the random source has good entropy or that the implementation is free of bias. CSPRNG quality must rely on the implementation/provider and an appropriate evaluation process.
 
-### Bài tập C — Kiểm tra AAD
+### Exercise C — Verify AAD
 
-- Mã hóa với AAD là customer-record:v1.
-- Giải mã bằng đúng AAD và xác minh thành công.
-- Thử giải mã bằng AAD customer-record:v2.
-- Xác minh authentication tag không hợp lệ và dữ liệu bị từ chối.
+- Encrypt with AAD set to `customer-record:v1`.
+- Decrypt using the exact same AAD and verify success.
+- Try decrypting with AAD set to `customer-record:v2`.
+- Verify that the authentication tag is invalid and the data is rejected.
 
-### Bài tập D — Kiểm tra ciphertext bị thay đổi
+### Exercise D — Verify Tampered Ciphertext
 
-- Thay đổi một byte ciphertext.
-- Thử giải mã và quan sát AEADBadTagException.
-- Khôi phục ciphertext gốc và xác minh giải mã thành công.
-- Giải thích vì sao ứng dụng không được trả plaintext một phần khi xác thực tag thất bại.
+- Modify one byte of the ciphertext.
+- Attempt decryption and observe `AEADBadTagException`.
+- Restore the original ciphertext and verify decryption succeeds.
+- Explain why an application must not return partial plaintext when tag verification fails.
 
-### Bài tập E — Thử nhiều lần mã hóa
+### Exercise E — Test Multiple Encryptions
 
-- Dùng cùng một key để mã hóa nhiều thông điệp.
-- Tạo nonce mới cho mỗi lần.
-- Lưu nonce, ciphertext và tag trong cấu trúc dữ liệu test.
-- Giải mã từng bản mã và xác minh nội dung.
-- Đề xuất cách ứng dụng ngăn việc vô tình tái sử dụng nonce.
+- Use the same key to encrypt multiple messages.
+- Generate a new nonce for each operation.
+- Store the nonce, ciphertext, and tag in a test data structure.
+- Decrypt each ciphertext and verify the contents.
+- Propose how an application can prevent accidental nonce reuse.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Vì sao SecureRandom phù hợp để sinh key material hơn java.util.Random?
-2. KeyGenerator.init(256, secureRandom) có vai trò gì?
-3. 32 bytes tương ứng bao nhiêu bits?
-4. Vì sao không nên in key bytes để xác minh chương trình?
-5. AES-GCM bảo vệ những thuộc tính nào của dữ liệu?
-6. Điều gì xảy ra nếu nonce bị tái sử dụng với cùng một key?
-7. AAD khác plaintext được mã hóa như thế nào?
-8. Vì sao tampered ciphertext phải bị từ chối?
-9. Tại sao xóa byte array trong Java chỉ là best effort?
-10. Trong production, khi nào nên dùng KMS/HSM thay vì tự giữ AES key trong heap?
+1. Why is `SecureRandom` more suitable for generating key material than `java.util.Random`?
+2. What is the role of `KeyGenerator.init(256, secureRandom)`?
+3. How many bits do 32 bytes correspond to?
+4. Why should key bytes not be printed to verify the program?
+5. What properties of data does AES-GCM protect?
+6. What happens if a nonce is reused with the same key?
+7. How does AAD differ from encrypted plaintext?
+8. Why must tampered ciphertext be rejected?
+9. Why is clearing a byte array in Java only best effort?
+10. In production, when should a KMS/HSM be used instead of keeping an AES key in the heap?
 
-## 11. Tiêu chí hoàn thành
+## 11. Completion Criteria
 
-- [ ] Biên dịch được chương trình với JDK mục tiêu.
-- [ ] Sinh được AES key bằng KeyGenerator và SecureRandom.
-- [ ] Xác minh algorithm là AES và key size đúng cấu hình.
-- [ ] Không in, log hoặc commit key material.
-- [ ] AES-GCM round-trip trả lại đúng plaintext mẫu.
-- [ ] Ciphertext bị thay đổi bị phát hiện qua authentication tag.
-- [ ] AAD sai làm giải mã thất bại.
-- [ ] Mỗi lần mã hóa dùng nonce mới.
-- [ ] Giải thích được giới hạn của việc xóa byte array trong Java.
-- [ ] Hoàn thành ít nhất hai bài tập mở rộng.
+- [ ] Able to compile the program with the target JDK.
+- [ ] Able to generate an AES key using `KeyGenerator` and `SecureRandom`.
+- [ ] Verified that the algorithm is `AES` and the key size matches the configuration.
+- [ ] Did not print, log, or commit key material.
+- [ ] AES-GCM round-trip returns the exact sample plaintext.
+- [ ] Tampered ciphertext is detected via the authentication tag.
+- [ ] Wrong AAD causes decryption to fail.
+- [ ] Each encryption uses a new nonce.
+- [ ] Able to explain the limitations of clearing byte arrays in Java.
+- [ ] Completed at least two extension exercises.
 
-## 12. Đưa kiến thức vào ứng dụng thực tế
+## 12. Applying Knowledge to Real-World Systems
 
-Bài lab sinh key trong bộ nhớ của một tiến trình Java để học API. Trong production, không nên mặc định lưu key trong source code, file cấu hình, database hoặc log. Cần chọn mô hình lưu trữ phù hợp:
+This lab generates a key in the memory of a Java process to learn the API. In production, keys should not by default be stored in source code, configuration files, databases, or logs. An appropriate storage model must be selected:
 
-- Với ứng dụng nhỏ hoặc công cụ cục bộ, dùng KeyStore được bảo vệ, quản lý password riêng và giới hạn filesystem access.
-- Với hệ thống dịch vụ, cân nhắc KMS để quản lý key version, policy, audit và thao tác cryptographic.
-- Với yêu cầu bảo vệ key material bằng phần cứng, cân nhắc HSM và xác minh key attributes/non-extractability theo Security Policy.
-- Dùng workload identity và least privilege để cấp quyền cho đúng service.
-- Thiết kế backup/recovery, rotation, revoke và destruction trước khi triển khai.
-- Theo dõi audit event cho các thao tác tạo, dùng, đổi quyền và thu hồi key.
+- For small applications or local tools, use a protected `KeyStore`, manage the password separately, and restrict filesystem access.
+- For service-oriented systems, consider a KMS to manage key versions, policies, audits, and cryptographic operations.
+- For requirements that protect key material with hardware, consider an HSM and verify key attributes/non-extractability according to the Security Policy.
+- Use workload identity and least privilege to grant permissions to the right service.
+- Design backup/recovery, rotation, revocation, and destruction before deployment.
+- Monitor audit events for key creation, usage, permission changes, and revocation.
 
-Không dùng lại khóa mẫu của bài lab cho dữ liệu thật. Khi ứng dụng dùng KMS/HSM, có thể để dịch vụ tạo DEK, mã hóa dữ liệu bằng DEK trong ứng dụng và chỉ lưu encrypted DEK; KEK được quản lý trong KMS/HSM. Cần bảo vệ plaintext DEK trong thời gian tồn tại ở bộ nhớ và không ghi nó vào log.
+Do not reuse the sample key from this lab for real data. When an application uses a KMS/HSM, it can let the service generate a DEK, encrypt data with the DEK in the application, and store only the encrypted DEK; the KEK is managed in the KMS/HSM. Plaintext DEKs must be protected during their lifetime in memory and never written to logs.
 
-Hoàn thành bài tập khi bạn có thể sinh một AES key bằng SecureRandom, xác minh nó qua thao tác AES-GCM và giải thích được cách bảo vệ key material sau khi chương trình kết thúc. Đây là nền tảng để tiếp tục thực hành KeyStore, KMS/HSM, envelope encryption và key rotation trong các bài tiếp theo.
+The exercise is complete when you can generate an AES key with `SecureRandom`, verify it through an AES-GCM operation, and explain how to protect key material after the program ends. This provides the foundation for practicing `KeyStore`, KMS/HSM, envelope encryption, and key rotation in subsequent lessons.

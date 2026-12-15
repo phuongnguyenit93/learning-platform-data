@@ -1,60 +1,60 @@
-# Signing secret
+# Signing Secrets
 
-Trong chương **Secrets và key** của module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, bài học này giải thích signing secret và cách bảo vệ bí mật dùng để tạo mã xác thực thông điệp hoặc chữ ký cho request. Trong nhiều hệ thống, signing secret là khóa đối xứng dùng với HMAC; bên giữ secret có thể vừa tạo vừa xác minh mã xác thực. Vì vậy, signing secret cần được quản lý như một cryptographic key có quyền hạn rõ ràng. Cần phân biệt nó với private key của chữ ký số bất đối xứng, certificate công khai và các bí mật đăng nhập thông thường.
+In the **Secrets and Keys** chapter of the SECURITY_KEY_MANAGEMENT_FUNDAMENTALS module, this lesson explains signing secrets and how to protect secrets used to generate message authentication codes or request signatures. In many systems, a signing secret is a symmetric key used with HMAC; any party holding the secret can both generate and verify the authentication code. Consequently, a signing secret must be managed as a cryptographic key with clear access boundaries. It must be distinguished from asymmetric digital signature private keys, public certificates, and standard login secrets.
 
-## 1. Signing secret là gì?
+## 1. What Is a Signing Secret?
 
-**Signing secret** là một giá trị bí mật được dùng để tạo bằng chứng mật mã cho dữ liệu hoặc request. Trong mô hình phổ biến nhất, secret là khóa đối xứng đầu vào cho HMAC (Hash-based Message Authentication Code). Bên gửi dùng secret để tạo MAC; bên nhận có cùng secret để tính lại và xác minh MAC.
+A **signing secret** is a confidential value used to generate cryptographic proof for data or requests. In the most common model, the secret serves as the symmetric input key for HMAC (Hash-based Message Authentication Code). The sender uses the secret to generate a MAC; the receiver holds the same secret to recompute and verify the MAC.
 
-Signing secret thường xuất hiện trong:
+Signing secrets commonly appear in:
 
-- Webhook: nhà cung cấp ký nội dung sự kiện để hệ thống nhận kiểm tra nguồn gửi và tính toàn vẹn.
-- API request signing: client ký method, path, timestamp, nonce và nội dung request để server xác thực request.
-- JWT dùng thuật toán HS256, HS384 hoặc HS512: cùng một secret được dùng để ký và xác minh token.
-- Giao tiếp giữa các dịch vụ: hai service chia sẻ secret để tạo và kiểm tra HMAC.
-- File hoặc message authentication: tạo MAC để phát hiện nội dung bị sửa đổi.
+- Webhooks: the provider signs the event payload so the receiving system can verify the sender and integrity.
+- API request signing: the client signs the method, path, timestamp, nonce, and request body so the server can authenticate the request.
+- JWTs using `HS256`, `HS384`, or `HS512`: the same secret is used to sign and verify tokens.
+- Service-to-service communication: two services share a secret to generate and verify HMACs.
+- File or message authentication: generating a MAC to detect content tampering.
 
-Signing secret phải có entropy cao, được sinh bằng nguồn ngẫu nhiên mật mã và chỉ được phân phối cho thành phần cần ký hoặc xác minh. Không dùng mật khẩu người dùng, API token dễ đoán hoặc chuỗi cấu hình ngắn làm HMAC key.
+A signing secret must have high entropy, be generated using a cryptographic randomness source, and be distributed only to components that need to sign or verify. Never use user passwords, predictable API tokens, or short configuration strings as HMAC keys.
 
-## 2. Signing secret, HMAC key và private signing key
+## 2. Signing Secrets, HMAC Keys, and Private Signing Keys
 
-Từ “signature” đôi khi được dùng rộng trong tài liệu sản phẩm để chỉ HMAC. Về mặt mật mã, HMAC là message authentication code dùng khóa bí mật chung; chữ ký số bất đối xứng sử dụng private key để ký và public key để xác minh.
+The word "signature" is sometimes used loosely in product documentation to refer to HMAC. Cryptographically, HMAC is a message authentication code using a shared secret key, whereas asymmetric digital signatures use a private key to sign and a public key to verify.
 
-| Đặc điểm | HMAC signing secret | Asymmetric signing key pair |
+| Characteristic | HMAC Signing Secret | Asymmetric Signing Key Pair |
 |---|---|---|
-| Khóa tạo bằng chứng | Shared secret | Private key |
-| Khóa xác minh | Cùng shared secret | Public key tương ứng |
-| Ai có thể tạo chữ ký/MAC? | Bất kỳ bên nào có secret | Bên giữ private key |
-| Ai có thể xác minh? | Bên có secret | Bất kỳ bên nào có public key |
-| Có thể phân phối cho bên xác minh mà không cấp quyền ký? | Không | Có |
-| Phù hợp | Webhook, service-to-service, API request giữa các bên đã chia sẻ secret | Phát hành token cho nhiều verifier, code signing, document signing và xác minh công khai |
+| Key generating proof | Shared secret | Private key |
+| Verification key | Same shared secret | Corresponding public key |
+| Who can create a signature/MAC? | Any party holding the secret | The party holding the private key |
+| Who can verify? | Parties holding the secret | Any party with the public key |
+| Can be distributed to verifiers without granting signing rights? | No | Yes |
+| Suitable for | Webhooks, service-to-service, API requests between parties already sharing a secret | Issuing tokens to many verifiers, code signing, document signing, and public verification |
 
-HMAC cung cấp xác thực thông điệp và tính toàn vẹn giữa các bên cùng giữ secret. Nó không cung cấp non-repudiation: vì mọi bên có secret đều có thể tạo MAC hợp lệ, không thể chỉ dựa vào MAC để chứng minh duy nhất bên nào đã tạo thông điệp.
+HMAC provides message authentication and integrity among parties sharing the secret. It does not provide non-repudiation: because every party holding the secret can generate a valid MAC, a MAC alone cannot prove which specific party created the message.
 
-Với chữ ký số bất đối xứng, bên ký giữ private key; bên xác minh chỉ cần public key. Certificate có thể liên kết public key với danh tính thông qua CA. Certificate là dữ liệu công khai, không phải signing secret.
+With asymmetric digital signatures, the signer retains the private key; verifiers only need the public key. A certificate can bind the public key to an identity via a CA. Certificates are public data, not signing secrets.
 
-## 3. Signing secret là secret hay key?
+## 3. Is a Signing Secret a Secret or a Key?
 
-Signing secret vừa là một **secret** theo cách phân loại tài sản, vừa là một **cryptographic key** theo chức năng mật mã. Hai cách gọi mô tả hai khía cạnh:
+A signing secret is both a **secret** by asset classification and a **cryptographic key** by cryptographic function. The two terms emphasize two aspects:
 
-- “Secret” nhấn mạnh giá trị phải được giữ kín, kiểm soát truy cập và phân phối hạn chế.
-- “Key” nhấn mạnh nó tham gia thuật toán mật mã, có thuật toán, độ dài, mục đích, phiên bản và vòng đời.
+- "Secret" emphasizes that the value must be kept confidential, access-controlled, and tightly distributed.
+- "Key" emphasizes that it participates in a cryptographic algorithm and has an algorithm, length, purpose, version, and lifecycle.
 
-Do đó, signing secret cần được quản lý bằng quy trình key management: tạo, định danh, phân phối, sử dụng, giám sát, rotation, thu hồi và hủy. Chỉ lưu chuỗi secret trong một file cấu hình không phải là quản lý vòng đời đầy đủ.
+Therefore, signing secrets must be managed via a key management workflow: generation, identification, distribution, usage, monitoring, rotation, revocation, and destruction. Simply storing a secret string in a configuration file is not complete lifecycle management.
 
-Không dùng cùng một secret cho HMAC signing và mã hóa dữ liệu. Hai mục đích có yêu cầu và rủi ro khác nhau. Nếu cần tạo nhiều khóa từ một master secret, dùng KDF được thiết kế phù hợp và domain separation để tạo khóa riêng cho từng purpose.
+Do not use the same secret for both HMAC signing and data encryption. The two purposes have different requirements and risks. If multiple keys must be derived from a single master secret, use a properly designed KDF with domain separation to produce distinct keys for each purpose.
 
-## 4. HMAC hoạt động như thế nào?
+## 4. How HMAC Works
 
-HMAC kết hợp một hàm hash mật mã với khóa bí mật để tạo MAC. Với HMAC-SHA-256, đầu vào gồm secret key và message; kết quả là một tag có độ dài 256 bit.
+HMAC combines a cryptographic hash function with a secret key to produce a MAC. With HMAC-SHA-256, inputs consist of the secret key and the message; the result is a 256-bit tag.
 
 ~~~text
 tag = HMAC-SHA-256(signing_secret, message)
 ~~~
 
-Bên nhận dùng cùng secret và đúng message để tính tag dự kiến, sau đó so sánh với tag nhận được. Nếu message bị sửa hoặc secret không đúng, tag thường không khớp.
+The receiver uses the same secret and the exact message to compute the expected tag, then compares it with the received tag. If the message was altered or the secret is incorrect, the tags will normally not match.
 
-HMAC không mã hóa message. Nội dung vẫn có thể đọc được nếu không có lớp mã hóa khác. HMAC cũng không tự chống replay: một request hợp lệ có thể bị gửi lại nguyên vẹn nếu giao thức không ràng buộc timestamp, nonce, sequence number hoặc trạng thái đã xử lý.
+HMAC does not encrypt the message. The content remains readable unless another encryption layer is used. HMAC also does not inherently prevent replay: a valid request can be re-sent verbatim if the protocol does not bind timestamps, nonces, sequence numbers, or processed state.
 
 ~~~mermaid
 flowchart LR
@@ -63,20 +63,20 @@ flowchart LR
     B --> C
     C --> D[Message + MAC]
     D --> E[Receiver]
-    K2[Cùng signing secret] --> F[Tính HMAC lại]
+    K2[Same signing secret] --> F[Recompute HMAC]
     E --> F
-    F --> G{MAC khớp?}
-    G -->|Có| H[Chấp nhận tính toàn vẹn]
-    G -->|Không| I[Từ chối]
+    F --> G{MAC matches?}
+    G -->|Yes| H[Accept integrity]
+    G -->|No| I[Reject]
 ~~~
 
-Việc MAC khớp chỉ chứng minh message được tạo bởi một bên có secret và chưa bị thay đổi theo mô hình HMAC. Ứng dụng vẫn cần kiểm tra quyền nghiệp vụ, danh tính key owner, thời hạn, replay và các ràng buộc của request.
+A matching MAC only proves the message was created by a party holding the secret and has not been altered under the HMAC model. The application must still validate business permissions, key owner identity, expiration, replay protection, and request constraints.
 
-## 5. Tạo signing secret an toàn
+## 5. Generating Signing Secrets Securely
 
-Signing secret nên được tạo bằng CSPRNG, có độ dài đủ cho thuật toán và policy. Với HMAC-SHA-256, một khóa ngẫu nhiên 32 byte (256 bit) là lựa chọn thực tế phổ biến. Không dùng password, UUID không được thiết kế làm key, timestamp hoặc chuỗi do con người tự nghĩ.
+Signing secrets should be generated using a CSPRNG, with sufficient length for the algorithm and policy. For HMAC-SHA-256, a 32-byte (256-bit) random key is a common practical choice. Never use passwords, UUIDs not designed as keys, timestamps, or human-invented strings.
 
-Ví dụ tạo secret 32 byte trong Java:
+Example generating a 32-byte secret in Java:
 
 ~~~java
 import java.security.SecureRandom;
@@ -95,48 +95,48 @@ public final class SigningSecretGenerator {
 }
 ~~~
 
-Base64 chỉ là encoding để vận chuyển hoặc lưu trữ; nó không mã hóa và không bảo vệ secret. Khi lưu trong secret manager, cần dùng cơ chế bảo vệ của dịch vụ. Khi truyền secret cho đối tác, phải dùng kênh cấp phát đã xác thực và không gửi qua ticket, log hoặc chat thông thường.
+Base64 is only an encoding for transport or storage; it does not encrypt or protect the secret. When storing in a secret manager, use the service's protection mechanisms. When delivering the secret to a partner, use an authenticated provisioning channel and never send it over tickets, logs, or regular chat.
 
-Không tái sử dụng một signing secret cho nhiều khách hàng hoặc nhiều môi trường. Secret riêng cho từng integration, tenant hoặc consumer giúp thu hẹp phạm vi ảnh hưởng khi một bên bị xâm phạm và hỗ trợ thu hồi độc lập.
+Never reuse a single signing secret across multiple customers or multiple environments. Dedicated secrets per integration, tenant, or consumer narrow the blast radius if one party is compromised and support independent revocation.
 
-## 6. Lưu trữ và phân phối signing secret
+## 6. Storing and Distributing Signing Secrets
 
-Signing secret cần nằm trong kho bí mật có kiểm soát truy cập. Lựa chọn phụ thuộc nền tảng và yêu cầu bảo mật:
+Signing secrets must reside in an access-controlled secret store. Choices depend on the platform and security requirements:
 
-| Nơi lưu | Đặc điểm | Kiểm soát cần có |
+| Storage Location | Characteristics | Required Controls |
 |---|---|---|
-| Secret manager/vault | Cấp phát secret cho workload theo danh tính và policy | IAM tối thiểu, audit, versioning, rotation và giới hạn môi trường |
-| KMS/HSM | Có thể giữ key material không exportable và thực hiện HMAC/MAC bên trong dịch vụ | Quyền MAC/verify riêng, key policy, audit và khả năng provider tích hợp |
-| Encrypted configuration | Ứng dụng giải mã cấu hình khi khởi động | Bảo vệ wrapping key, quyền đọc file, log và pipeline triển khai |
-| Environment variable | Cách cấp cấu hình đơn giản cho process | Hạn chế quyền xem process environment, crash dump, diagnostics và log |
+| Secret manager/vault | Provisions secrets to workloads by identity and policy | Least-privilege IAM, auditing, versioning, rotation, and environment isolation |
+| KMS/HSM | Can keep key material non-exportable and execute HMAC/MAC inside the service | Separate MAC/verify permissions, key policies, auditing, and provider integration capability |
+| Encrypted configuration | Application decrypts configuration at startup | Protect wrapping keys, file read permissions, logs, and deployment pipelines |
+| Environment variable | Simple way to supply configuration to a process | Restrict process environment viewing, crash dumps, diagnostics, and logs |
 
-Không commit secret vào Git, source code, Dockerfile, image layer, file cấu hình mẫu hoặc CI log. Không ghi secret vào exception message, tracing span, telemetry hoặc debug output.
+Never commit secrets to Git, source code, Dockerfiles, image layers, sample config files, or CI logs. Never write secrets to exception messages, tracing spans, telemetry, or debug output.
 
-Phân phối secret cần xác định:
+Secret distribution must define:
 
-- Ai là owner và bên nào được phép ký/xác minh.
-- Secret ID hoặc key ID và phiên bản.
-- Thuật toán HMAC được phép.
-- Môi trường, tenant và phạm vi request.
-- Thời điểm bắt đầu/kết thúc hiệu lực.
-- Kênh cấp phát, xác nhận nhận secret và quy trình thu hồi.
+- Who the owner is and which parties are allowed to sign/verify.
+- Secret ID or key ID and version.
+- Permitted HMAC algorithm.
+- Environment, tenant, and request scope.
+- Activation and expiration times.
+- Provisioning channel, receipt confirmation, and revocation workflow.
 
-Nếu provider hỗ trợ HMAC bằng key handle trong HSM/KMS, ưu tiên thao tác bên trong thiết bị để tránh export raw secret. Tuy nhiên, cần xác minh provider hỗ trợ đúng thuật toán, operation và cách xác thực workload.
+If the provider supports HMAC via a key handle inside an HSM/KMS, prefer performing operations inside the device to avoid exporting the raw secret. However, verify that the provider supports the required algorithm, operation, and workload authentication method.
 
-## 7. Ký webhook bằng HMAC
+## 7. Signing Webhooks with HMAC
 
-Webhook thường gửi một payload tới endpoint của bên nhận. Nhà cung cấp có thể gửi kèm header chứa HMAC tag để bên nhận kiểm tra nội dung. Một giao thức webhook an toàn cần quy định rõ:
+Webhooks typically send a payload to a receiver's endpoint. The provider may include a header containing an HMAC tag so the receiver can verify the content. A secure webhook protocol must clearly specify:
 
-- Secret hoặc key ID nào được dùng.
-- Chính xác byte nào được ký: raw request body, timestamp cộng body hay một canonical representation.
-- Thuật toán HMAC và encoding của tag.
-- Tên header và quy tắc parse.
-- Cách xử lý timestamp, nonce và replay.
-- Cách rotation secret trong giai đoạn hai bên chuyển đổi.
+- Which secret or key ID is used.
+- Which exact bytes are signed: raw request body, timestamp plus body, or a canonical representation.
+- HMAC algorithm and tag encoding.
+- Header names and parsing rules.
+- Handling of timestamps, nonces, and replay protection.
+- How secret rotation works during a two-party transition window.
 
-Nếu nhà cung cấp ký raw body, bên nhận phải xác minh đúng byte body nhận được trước khi parse hoặc serialize lại JSON. Parse rồi serialize có thể thay đổi khoảng trắng, thứ tự thuộc tính hoặc encoding, làm HMAC khác dù dữ liệu logic có vẻ giống nhau.
+If the provider signs the raw body, the receiver must verify the exact body bytes received before parsing or re-serializing JSON. Parsing and re-serializing can alter whitespace, property ordering, or encoding, resulting in a different HMAC even when the logical data looks identical.
 
-Ví dụ Java xác minh HMAC-SHA-256 cho một payload đã nhận:
+Java example verifying HMAC-SHA-256 on a received payload:
 
 ~~~java
 import java.security.MessageDigest;
@@ -164,15 +164,15 @@ public final class WebhookVerifier {
 }
 ~~~
 
-Ví dụ giả định nhà cung cấp ký raw body và mã hóa tag bằng Base64. Trong production, cần xử lý Base64 sai định dạng, header trùng lặp, kích thước body, key ID, timestamp và lỗi provider. Không dùng thuật toán hoặc encoding do request tự chọn nếu nó không nằm trong allowlist.
+This example assumes the provider signs the raw body and encodes the tag in Base64. In production, handle malformed Base64, duplicate headers, body size limits, key IDs, timestamps, and provider errors. Do not accept an algorithm or encoding chosen by the request if it is not on an allowlist.
 
-Độ dài tag HMAC-SHA-256 đầy đủ là 32 byte. Nếu giao thức cho phép cắt ngắn tag, phải tuân thủ đúng độ dài và policy đã thống nhất; không tự cắt tag để giảm kích thước. Dùng MessageDigest.isEqual để so sánh hai giá trị có độ dài đã được kiểm tra, tránh so sánh chuỗi thông thường có thể dừng ở byte khác đầu tiên.
+The full HMAC-SHA-256 tag length is 32 bytes. If a protocol permits tag truncation, adhere strictly to the agreed length and policy; never truncate tags arbitrarily to save space. Use `MessageDigest.isEqual` to compare two length-checked values, avoiding ordinary string comparisons that may short-circuit at the first differing byte.
 
-## 8. Canonicalization khi ký API request
+## 8. Canonicalization When Signing API Requests
 
-API request signing thường cần ký nhiều thành phần hơn body để tránh kẻ tấn công thay đổi phương thức, đường dẫn hoặc tham số. Hai bên phải thống nhất một canonical request format.
+API request signing often needs to sign more components than the body to prevent attackers from altering the method, path, or parameters. Both parties must agree on a canonical request format.
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ~~~text
 HTTP_METHOD
@@ -184,196 +184,196 @@ NONCE
 KEY_ID
 ~~~
 
-Sau đó:
+Then:
 
 ~~~text
 signature = HMAC-SHA-256(signing_secret, canonical_request)
 ~~~
 
-Các quy tắc canonicalization phải được định nghĩa chính xác:
+Canonicalization rules must be defined precisely:
 
-- Method được chuẩn hóa theo quy tắc cố định, ví dụ chữ hoa.
-- Path có quy tắc percent-encoding và xử lý dấu slash nhất quán.
-- Query parameters có quy tắc sắp xếp, encoding và xử lý key lặp.
-- Content hash được tính trên đúng bytes của body.
-- Timestamp có định dạng, timezone và độ chính xác thống nhất.
-- Nonce có entropy hoặc uniqueness phù hợp và được server kiểm tra.
-- Header được chọn để ký phải có quy tắc trim/whitespace và xử lý trùng lặp.
+- Method normalized by a fixed rule, e.g., uppercase.
+- Path has consistent percent-encoding and slash-handling rules.
+- Query parameters have sorting, encoding, and duplicate-key handling rules.
+- Content hash computed over the exact body bytes.
+- Timestamp has a consistent format, timezone, and precision.
+- Nonce has sufficient entropy or uniqueness and is checked by the server.
+- Headers selected for signing must have trimming/whitespace and duplicate-handling rules.
 
-Không ký một chuỗi ghép tùy tiện mà không có delimiter hoặc encoding không mơ hồ. Hai message khác nhau không được phép tạo cùng canonical representation do nhập nhằng phân tách trường. Có thể dùng length-prefix, định dạng chuẩn hoặc separator đã được escape theo đặc tả.
+Never sign an arbitrary concatenated string without unambiguous delimiters or encoding. Two distinct messages must never produce the same canonical representation due to field-boundary ambiguity. Length-prefixing, canonical formats, or specification-escaped separators can be used.
 
-Server phải tự dựng canonical request từ request thực nhận và metadata đã kiểm tra, sau đó xác minh MAC. Không tin một canonical string do client gửi kèm mà server không tái tạo.
+The server must reconstruct the canonical request from the actually received request and validated metadata, then verify the MAC. Never trust a canonical string sent by the client without reconstructing it on the server.
 
-## 9. Signing secret trong JWT
+## 9. Signing Secrets in JWTs
 
-JWT có thể dùng thuật toán HMAC như HS256, HS384 hoặc HS512. Với HS256, cùng một secret được dùng để ký và xác minh JWT. Vì mọi verifier đều cần secret, mọi verifier cũng có khả năng tạo token hợp lệ.
+JWTs can use HMAC algorithms such as `HS256`, `HS384`, or `HS512`. With `HS256`, the same secret is used to sign and verify the JWT. Because every verifier needs the secret, every verifier also has the capability to mint valid tokens.
 
-Điều này tạo ra khác biệt kiến trúc:
+This creates an important architectural distinction:
 
-- HS256 phù hợp khi các thành phần tin cậy cùng một miền bảo mật và chấp nhận chia sẻ quyền ký.
-- RS256 hoặc ES256 dùng private key để ký và public key để xác minh; có thể phân phối public key tới nhiều verifier mà không cấp quyền phát hành token.
-- Nếu dùng thuật toán bất đối xứng, private key cần được bảo vệ trong KMS/HSM hoặc keystore phù hợp; public key có thể phân phối qua JWKS hoặc certificate theo giao thức.
+- `HS256` suits scenarios where trusted components share the same security domain and sharing signing privileges is acceptable.
+- `RS256` or `ES256` uses a private key to sign and a public key to verify; the public key can be distributed to many verifiers without granting token-issuance privileges.
+- If using asymmetric algorithms, the private key must be protected in a KMS/HSM or appropriate keystore; the public key can be distributed via JWKS or certificates per the protocol.
 
-Khi xác minh JWT:
+When verifying a JWT:
 
-1. Chọn thuật toán từ allowlist cấu hình phía server, không tin trường alg do token tự khai báo.
-2. Chọn đúng key theo issuer, audience và key ID đã được tin cậy.
-3. Xác minh chữ ký/MAC trước khi tin claims.
-4. Kiểm tra issuer, audience, expiration, not-before và các claim cần thiết.
-5. Áp dụng authorization riêng sau authentication.
+1. Select the algorithm from a server-configured allowlist; never trust the `alg` field declared by the token itself.
+2. Select the right key based on trusted issuer, audience, and key ID.
+3. Verify the signature/MAC before trusting claims.
+4. Validate issuer, audience, expiration, not-before, and required claims.
+5. Enforce authorization separately after authentication.
 
-Không dùng cùng một secret HS256 cho nhiều ứng dụng hoặc tenant nếu các miền đó không được phép phát hành token cho nhau. Nếu nhiều dịch vụ chỉ cần xác minh, cân nhắc chữ ký bất đối xứng để tránh phân phối signing secret rộng.
+Never share a single `HS256` secret across multiple applications or tenants if those domains are not permitted to issue tokens for one another. If multiple services only need verification, consider asymmetric signatures to avoid broad distribution of signing secrets.
 
-## 10. Chống replay và xác minh thời gian
+## 10. Replay Protection and Timestamp Verification
 
-Một HMAC hợp lệ có thể bị gửi lại. Kẻ tấn công không cần biết secret nếu họ thu thập được một request hợp lệ và gửi lại trong một ngữ cảnh mà server chấp nhận.
+A valid HMAC can be replayed. An attacker does not need to know the secret if they capture a valid request and resend it in a context accepted by the server.
 
-Các biện pháp thường dùng:
+Common countermeasures:
 
-- **Timestamp:** ký timestamp cùng request và chỉ chấp nhận trong một cửa sổ thời gian ngắn.
-- **Nonce:** yêu cầu nonce duy nhất cho mỗi request và lưu trạng thái đã dùng trong khoảng thời gian phù hợp.
-- **Sequence number:** dùng số thứ tự tăng dần khi giao thức có trạng thái.
-- **Idempotency key:** ngăn một thao tác nghiệp vụ bị thực hiện nhiều lần.
-- **Expiration:** giới hạn thời gian hợp lệ của token hoặc message.
-- **Request binding:** ký method, path, body hash, audience hoặc recipient để tránh chuyển request sang endpoint khác.
+- **Timestamp:** sign the timestamp with the request and accept only within a short time window.
+- **Nonce:** require a unique nonce per request and track used nonces for an appropriate window.
+- **Sequence number:** use monotonically increasing numbers when the protocol is stateful.
+- **Idempotency key:** prevent a business operation from being executed multiple times.
+- **Expiration:** bound the validity period of a token or message.
+- **Request binding:** sign method, path, body hash, audience, or recipient to prevent forwarding requests to another endpoint.
 
-Timestamp đơn lẻ không luôn ngăn replay trong cửa sổ cho phép. Nếu request có tác động tài chính hoặc không thể lặp, cần nonce/idempotency state ở server. Đồng hồ giữa các hệ thống cũng cần được đồng bộ và có chính sách skew rõ ràng.
+Timestamps alone do not always prevent replay within the allowed window. If a request has financial impact or must not be repeated, server-side nonce/idempotency state is required. Clocks across systems must also be synchronized with clear skew policies.
 
-## 11. Key ID, version và nhiều signing secret
+## 11. Key IDs, Versions, and Multiple Signing Secrets
 
-Hệ thống có thể cần nhiều secret cùng lúc để hỗ trợ nhiều đối tác, tenant hoặc giai đoạn rotation. Mỗi secret cần một định danh không bí mật, chẳng hạn key ID.
+A system may need multiple secrets simultaneously to support multiple partners, tenants, or rotation periods. Each secret needs a non-secret identifier, such as a key ID.
 
-Thông tin gắn với một signing key có thể gồm:
+Metadata attached to a signing key may include:
 
-- Key ID và version.
-- Algorithm, ví dụ HmacSHA256.
-- Owner, consumer hoặc tenant.
-- Mục đích và phạm vi request được phép ký.
-- Thời gian tạo, hiệu lực và thời điểm dự kiến retire.
-- Vị trí lưu trong secret manager/KMS/HSM.
-- Trạng thái active, verify-only, disabled, compromised hoặc destroyed.
+- Key ID and version.
+- Algorithm, e.g., `HmacSHA256`.
+- Owner, consumer, or tenant.
+- Purpose and permitted request scope for signing.
+- Creation time, validity period, and planned retirement time.
+- Storage location in secret manager/KMS/HSM.
+- Status: active, verify-only, disabled, compromised, or destroyed.
 
-Key ID giúp bên nhận chọn đúng secret mà không phải thử lần lượt mọi key. Key ID không được xem là bằng chứng tin cậy nếu client có thể tùy ý chỉ định ID; server phải ánh xạ ID vào owner, endpoint, tenant và policy đã đăng ký.
+A key ID allows the receiver to select the right secret without trying every key sequentially. A key ID must not be treated as trust proof if the client can specify an arbitrary ID; the server must map the ID to a registered owner, endpoint, tenant, and policy.
 
-Giới hạn số key được thử khi xác minh. Không cho request tùy ý làm server quét qua một danh sách key không giới hạn, vì điều đó có thể gây tăng tải và mở rộng khả năng xác minh nhầm miền.
+Limit the number of keys tried during verification. Do not allow arbitrary requests to force the server to scan an unbounded list of keys, as that can cause excessive load and expand the risk of verifying against the wrong domain.
 
-## 12. Signing secret rotation
+## 12. Signing Secret Rotation
 
-Rotation thay secret cũ bằng secret mới để giới hạn thời gian sử dụng và xử lý yêu cầu vận hành. Quy trình phải phối hợp giữa bên tạo MAC và tất cả bên xác minh.
+Rotation replaces an old secret with a new one to limit usage lifetime and meet operational requirements. The workflow must coordinate between the MAC generator and all verifiers.
 
-Một quy trình rotation có overlap:
+A rotation workflow with overlap:
 
-1. Tạo secret mới bằng CSPRNG hoặc tạo key object mới trong KMS/HSM.
-2. Gán key ID/version mới và cấu hình thuật toán, scope cùng thời điểm kích hoạt.
-3. Phân phối secret mới qua kênh đã xác thực tới các bên được phép.
-4. Cập nhật bên xác minh để chấp nhận key mới; có thể tạm thời chấp nhận key cũ trong giai đoạn overlap.
-5. Chuyển bên ký sang dùng key mới.
-6. Theo dõi request theo key ID để xác nhận không còn traffic dùng key cũ.
-7. Ngừng xác minh bằng key cũ và thu hồi quyền truy cập.
-8. Hủy secret cũ và các bản sao theo policy.
+1. Generate a new secret via CSPRNG or create a new key object in KMS/HSM.
+2. Assign a new key ID/version and configure the algorithm, scope, and activation time.
+3. Distribute the new secret over an authenticated channel to authorized parties.
+4. Update verifiers to accept the new key; temporarily continue accepting the old key during the overlap period.
+5. Switch the signer to use the new key.
+6. Monitor requests by key ID to confirm no traffic remains on the old key.
+7. Stop verifying with the old key and revoke access rights.
+8. Destroy the old secret and its copies per policy.
 
-Trong giai đoạn overlap, key cũ chỉ nên được giữ ở trạng thái verify-only nếu giao thức và hệ thống hỗ trợ. Không để bên ký tiếp tục tạo message mới bằng key cũ sau thời điểm cutover.
+During the overlap period, the old key should be kept in verify-only state if supported by the protocol and system. Do not allow signers to continue creating new messages with the old key after the cutover time.
 
-Không thể “re-sign” một request cũ chỉ bằng cách đổi key ID; tag cũ được tạo từ secret cũ. Nếu message còn cần xác minh, phải giữ key cũ trong thời gian retention có kiểm soát hoặc lưu bằng chứng xác minh theo thiết kế.
+An old request cannot be "re-signed" simply by changing its key ID; the old tag was generated from the old secret. If old messages still require verification, the old key must be retained for a controlled retention period or verification proof must be stored by design.
 
-## 13. Xử lý signing secret bị lộ
+## 13. Handling Compromised Signing Secrets
 
-Nếu signing secret bị lộ, kẻ tấn công có thể tạo HMAC hợp lệ hoặc JWT hợp lệ trong phạm vi secret đó. Cần coi đây là sự cố xác thực và làm mới niềm tin.
+If a signing secret is exposed, an attacker can forge valid HMACs or valid JWTs within the scope of that secret. Treat this as an authentication incident and re-establish trust.
 
-Các bước xử lý:
+Response steps:
 
-1. Xác định secret ID/version, owner, ứng dụng, tenant và các bên đã nhận secret.
-2. Chặn hoặc thu hồi quyền sử dụng secret bị ảnh hưởng; với KMS/HSM, disable key operation theo quy trình.
-3. Tạo secret mới và phân phối qua kênh an toàn.
-4. Chuyển các bên xác minh và ký sang key mới; không chấp nhận key cũ sau thời hạn khẩn cấp đã định.
-5. Kiểm tra log để xác định request, token hoặc webhook bất thường đã được ký bằng key bị lộ.
-6. Thu hồi token hoặc credential liên quan nếu có thể; xử lý session và hành động nghiệp vụ bị ảnh hưởng.
-7. Xác minh không còn bản secret trong source, build artifact, image, backup hoặc log có thể truy cập.
-8. Lưu audit và bằng chứng sự cố mà không sao chép secret vào báo cáo.
+1. Identify the secret ID/version, owner, applications, tenants, and parties that received the secret.
+2. Block or revoke usage rights for the affected secret; for KMS/HSM, disable key operations per procedure.
+3. Generate a new secret and distribute it via a secure channel.
+4. Switch verifiers and signers to the new key; stop accepting the old key after the defined emergency deadline.
+5. Inspect logs to identify anomalous requests, tokens, or webhooks signed with the compromised key.
+6. Revoke related tokens or credentials where possible; address affected sessions and business actions.
+7. Verify no copies of the secret remain in source, build artifacts, images, backups, or accessible logs.
+8. Retain audit and incident evidence without copying the secret into reports.
 
-Nếu secret dùng chung cho nhiều đối tác, phạm vi ảnh hưởng rộng hơn và việc rotation có thể cần phối hợp nhiều bên. Đây là lý do nên dùng secret riêng cho từng integration hoặc tenant khi khả thi.
+If a secret is shared across multiple partners, the impact scope is broader and rotation may require multi-party coordination. This is why separate secrets per integration or tenant should be used whenever feasible.
 
-## 14. Phân quyền và audit
+## 14. Authorization and Auditing
 
-Quyền sử dụng signing secret có thể tương đương quyền giả mạo một bên trong giao thức. Do đó, quyền lấy secret và quyền gọi thao tác ký cần được kiểm soát nghiêm.
+Permission to use a signing secret can be equivalent to the power to impersonate a party in the protocol. Therefore, permissions to retrieve the secret and invoke signing operations must be strictly controlled.
 
-- Chỉ cấp quyền cho workload identity hoặc operator có nhiệm vụ.
-- Tách quyền quản trị secret khỏi quyền sử dụng secret khi nền tảng hỗ trợ.
-- Ưu tiên API HMAC trong KMS/HSM để ứng dụng không cần đọc key bytes.
-- Giới hạn operation, key ID, tenant, context và môi trường.
-- Yêu cầu phê duyệt nhiều bên cho key có tác động lớn hoặc key dùng chung.
-- Ghi audit về principal, key ID, operation, thời điểm và kết quả.
-- Không ghi secret, raw key bytes, password hoặc payload nhạy cảm vào audit log.
-- Giám sát tần suất ký bất thường, sai MAC tăng đột biến và truy cập secret ngoài lịch.
+- Grant permissions only to authorized workload identities or operators.
+- Separate secret administration rights from secret usage rights where the platform supports it.
+- Prefer HMAC APIs inside KMS/HSM so applications do not need to read raw key bytes.
+- Restrict operations, key IDs, tenants, contexts, and environments.
+- Require multi-party approval for high-impact or shared keys.
+- Audit principal, key ID, operation, timestamp, and outcome.
+- Never log secrets, raw key bytes, passwords, or sensitive payloads in audit logs.
+- Monitor unusual signing frequencies, spikes in invalid MACs, and out-of-schedule secret access.
 
-Nếu một service có quyền gọi HMAC với secret trong KMS, tiến trình bị chiếm quyền vẫn có thể lạm dụng API ký. Non-exportable bảo vệ key material khỏi bị lấy ra, nhưng không tự ngăn sử dụng trái phép qua API. Cần authorization và giới hạn operation ở tầng dịch vụ.
+If a service has permission to invoke HMAC on a secret inside a KMS, a compromised process can still abuse the signing API. Non-exportability protects key material from extraction, but does not prevent unauthorized API usage. Service-layer authorization and operation limits remain necessary.
 
-## 15. Signing secret và encryption key
+## 15. Signing Secrets vs. Encryption Keys
 
-Signing secret dùng để tạo MAC, còn encryption key dùng để mã hóa/giải mã. Dù cả hai đều là cryptographic key, không nên tái sử dụng cùng một key cho cả hai mục đích.
+Signing secrets are used to generate MACs, whereas encryption keys are used to encrypt/decrypt. Even though both are cryptographic keys, the same key should not be reused for both purposes.
 
-| Tiêu chí | HMAC signing secret | Encryption key |
+| Criterion | HMAC Signing Secret | Encryption Key |
 |---|---|---|
-| Mục tiêu | Xác thực nguồn có secret và phát hiện sửa đổi | Bảo vệ tính bí mật của dữ liệu |
-| Phép toán | HMAC/MAC | Cipher encryption/decryption |
-| Bên nhận cần gì? | Cùng secret để xác minh MAC | Khóa giải mã hoặc cơ chế unwrap tương ứng |
-| Kết quả | Authentication tag | Ciphertext, thường kèm IV/nonce và tag nếu AEAD |
-| Rủi ro khi lộ | Có thể giả mạo message/token trong phạm vi key | Có thể giải mã dữ liệu hoặc mã hóa dữ liệu giả tùy quyền |
+| Objective | Authenticate a secret-holding source and detect tampering | Protect data confidentiality |
+| Operation | HMAC/MAC | Cipher encryption/decryption |
+| What receiver needs | Same secret to verify MAC | Decryption key or corresponding unwrap mechanism |
+| Output | Authentication tag | Ciphertext, often with IV/nonce and tag if AEAD |
+| Risk if exposed | Can forge messages/tokens within key scope | Can decrypt data or encrypt forged data depending on privileges |
 
-HMAC không cung cấp confidentiality. Nếu request chứa thông tin nhạy cảm, cần TLS và có thể cần mã hóa ở tầng ứng dụng. Không dùng HMAC như một cách mã hóa nội dung.
+HMAC does not provide confidentiality. If requests contain sensitive information, TLS and potentially application-layer encryption are required. Never use HMAC as a way to encrypt content.
 
-Nếu một master key cần sinh nhiều key con, dùng KDF chuẩn như HKDF với context/purpose riêng cho signing và encryption. Không chỉ cắt chuỗi hoặc dùng cùng bytes cho nhiều thuật toán.
+If one master key must produce multiple child keys, use a standard KDF such as HKDF with distinct context/purpose values for signing and encryption. Never simply slice bytes or reuse the same bytes across multiple algorithms.
 
-## 16. Lỗi thường gặp
+## 16. Common Mistakes
 
-- **Dùng password làm signing secret:** entropy thấp, dễ đoán và có thể bị dò offline.
-- **Dùng secret ngắn hoặc tự đặt:** không đủ sức chống brute force.
-- **Đưa secret vào source code hoặc image:** bí mật bị nhân bản qua repository và pipeline.
-- **Chia sẻ một secret cho mọi tenant:** compromise một tenant ảnh hưởng tới các tenant khác.
-- **Nhầm HMAC với chữ ký số:** bên xác minh có secret cũng có thể tạo MAC.
-- **Tin rằng HMAC mã hóa payload:** message vẫn có thể đọc được nếu không có encryption.
-- **Không canonicalize request:** sender và receiver ký các biểu diễn khác nhau hoặc attacker thay đổi trường không được ký.
-- **So sánh tag bằng toán tử chuỗi thông thường:** có thể tạo timing side channel.
-- **Không kiểm tra độ dài tag/encoding:** chấp nhận dữ liệu lỗi hoặc định dạng không mong muốn.
-- **Không chống replay:** request hợp lệ bị gửi lại để lặp hành động.
-- **Tin key ID do client tự khai:** có thể chọn nhầm miền key hoặc gây thử nhiều key.
-- **Rotate không có overlap hoặc kế hoạch cutover:** request hợp lệ bị từ chối hoặc key cũ tiếp tục được dùng quá lâu.
-- **Xóa key cũ trước khi hoàn tất migration:** message/token còn trong thời gian hợp lệ không thể xác minh.
-- **Cho rằng HSM ngăn mọi giả mạo:** ứng dụng bị chiếm quyền vẫn có thể gọi thao tác ký nếu được cấp quyền.
+- **Using a password as a signing secret:** low entropy, easy to guess, and vulnerable to offline cracking.
+- **Using short or manually chosen secrets:** insufficient resistance against brute force.
+- **Placing secrets in source code or images:** secrets get replicated across repositories and pipelines.
+- **Sharing one secret across all tenants:** compromising one tenant affects other tenants.
+- **Confusing HMAC with digital signatures:** verifiers holding the secret can also create MACs.
+- **Believing HMAC encrypts the payload:** messages remain readable without encryption.
+- **Not canonicalizing requests:** sender and receiver sign different representations, or attackers alter unsigned fields.
+- **Comparing tags with ordinary string operators:** can introduce a timing side channel.
+- **Not checking tag length/encoding:** accepts malformed data or unexpected formats.
+- **No replay protection:** valid requests are re-sent to repeat actions.
+- **Trusting client-declared key IDs:** can select the wrong key domain or trigger trying many keys.
+- **Rotating without overlap or cutover planning:** valid requests are rejected or old keys remain active too long.
+- **Deleting old keys before migration completes:** messages/tokens still within their validity window cannot be verified.
+- **Assuming an HSM prevents all forgery:** a compromised application can still call signing operations if authorized.
 
-## 17. Ví dụ luồng webhook end-to-end
+## 17. End-to-End Webhook Flow Example
 
-Một nhà cung cấp gửi webhook sự kiện thanh toán tới merchant. Hai bên đã cấp một HMAC secret riêng cho integration.
+A provider sends payment event webhooks to a merchant. Both parties have provisioned a dedicated HMAC secret for the integration.
 
-1. Nhà cung cấp tạo raw JSON body và timestamp.
-2. Nhà cung cấp dựng message theo đặc tả, ví dụ timestamp + dấu phân cách + raw body.
-3. Nhà cung cấp tính HMAC-SHA-256 bằng secret của integration.
-4. Nhà cung cấp gửi body, timestamp, key ID và tag trong header.
-5. Merchant kiểm tra key ID thuộc integration nào và lấy đúng secret version.
-6. Merchant kiểm tra timestamp nằm trong cửa sổ cho phép.
-7. Merchant tính lại HMAC trên đúng bytes và so sánh tag theo cách chống timing.
-8. Merchant kiểm tra nonce/event ID đã xử lý chưa và áp dụng idempotency.
-9. Chỉ sau khi MAC và replay checks đạt, merchant mới parse/ủy quyền xử lý sự kiện.
-10. Khi rotation, hai bên phân phối key mới, overlap có thời hạn, cutover và retire key cũ.
+1. The provider constructs the raw JSON body and timestamp.
+2. The provider builds the message per specification, e.g., timestamp + delimiter + raw body.
+3. The provider computes HMAC-SHA-256 using the integration's secret.
+4. The provider sends the body, timestamp, key ID, and tag in headers.
+5. The merchant checks which integration the key ID belongs to and retrieves the right secret version.
+6. The merchant validates that the timestamp falls within the allowed window.
+7. The merchant recomputes the HMAC over the exact bytes and compares the tag in a timing-safe manner.
+8. The merchant checks whether the nonce/event ID was already processed and enforces idempotency.
+9. Only after MAC and replay checks pass does the merchant parse/authorize event processing.
+10. During rotation, both sides distribute the new key, maintain a bounded overlap, cut over, and retire the old key.
 
-Nếu attacker sửa số tiền trong body, MAC không khớp. Nếu attacker gửi lại nguyên request hợp lệ, MAC vẫn khớp; timestamp, event ID và idempotency state giúp ngăn xử lý lặp. Nếu secret bị lộ, attacker có thể tạo webhook giả cho integration đó, vì vậy cần thu hồi và rotation ngay.
+If an attacker modifies the amount in the body, the MAC mismatches. If an attacker replays the exact valid request, the MAC still matches; timestamp, event ID, and idempotency state prevent duplicate processing. If the secret is exposed, the attacker can forge webhooks for that integration, requiring immediate revocation and rotation.
 
-## 18. Checklist vận hành signing secret
+## 18. Operational Checklist for Signing Secrets
 
-- [ ] Signing secret được xác định là HMAC/shared secret hay private signing key bất đối xứng.
-- [ ] Mục đích, owner, consumer, tenant và phạm vi request được ghi nhận.
-- [ ] Secret được tạo bằng CSPRNG với entropy phù hợp, không dùng password.
-- [ ] Mỗi integration/tenant/môi trường có key riêng khi cần tách blast radius.
-- [ ] Secret được lưu trong secret manager/KMS/HSM hoặc cơ chế đã được phê duyệt.
-- [ ] Không có secret trong source, image, CI log, ticket, chat hoặc telemetry.
-- [ ] Thuật toán HMAC được cố định theo allowlist và tag được kiểm tra đúng độ dài.
-- [ ] Canonicalization quy định chính xác bytes được ký.
-- [ ] Tag được so sánh bằng API chống timing phù hợp.
-- [ ] Request có timestamp, nonce hoặc idempotency để chống replay.
-- [ ] Key ID được ánh xạ tới owner và policy tin cậy phía server.
-- [ ] Rotation có version, overlap, cutover, verify-only và retire rõ ràng.
-- [ ] Có quy trình compromise response và thu hồi secret.
-- [ ] Audit ghi key ID/operation/principal nhưng không ghi secret hoặc payload nhạy cảm.
-- [ ] Signing secret được tách khỏi encryption key và các mục đích khác.
+- [ ] The signing secret is identified as an HMAC/shared secret or an asymmetric private signing key.
+- [ ] Purpose, owner, consumers, tenant, and request scope are documented.
+- [ ] The secret is generated using a CSPRNG with adequate entropy, not a password.
+- [ ] Each integration/tenant/environment has a separate key when blast-radius isolation is needed.
+- [ ] The secret is stored in an approved secret manager/KMS/HSM or mechanism.
+- [ ] No secrets appear in source, images, CI logs, tickets, chat, or telemetry.
+- [ ] HMAC algorithms are fixed by an allowlist and tags are checked for exact length.
+- [ ] Canonicalization specifies the exact bytes being signed.
+- [ ] Tags are compared using an appropriate timing-safe API.
+- [ ] Requests include timestamps, nonces, or idempotency for replay protection.
+- [ ] Key IDs are mapped to server-side owners and trust policies.
+- [ ] Rotation defines clear versions, overlap, cutover, verify-only, and retirement.
+- [ ] Compromise response and secret revocation procedures exist.
+- [ ] Audits log key ID/operation/principal without logging secrets or sensitive payloads.
+- [ ] Signing secrets are separated from encryption keys and other purposes.
 
-Signing secret là bí mật có quyền tạo bằng chứng xác thực cho message hoặc request. Với HMAC, mọi bên có secret đều có thể tạo và xác minh MAC, nên việc phân phối secret đồng nghĩa phân phối quyền ký. Quản lý an toàn cần tạo khóa ngẫu nhiên mạnh, tách biệt theo mục đích và miền tin cậy, bảo vệ bằng secret manager/KMS/HSM, xác minh message theo canonical format, chống replay và rotate có kế hoạch. Khi cần nhiều bên xác minh mà không trao quyền ký, nên cân nhắc chữ ký số bất đối xứng với private key được giữ riêng và public key được phân phối.
+A signing secret is a secret with the authority to create authentication proof for messages or requests. With HMAC, every party holding the secret can both generate and verify MACs, so distributing the secret means distributing signing authority. Secure management requires generating strong random keys, separating by purpose and trust domain, protecting via secret manager/KMS/HSM, verifying messages in canonical form, preventing replay, and rotating on a planned schedule. When many parties need to verify without being granted signing rights, consider asymmetric digital signatures with a privately held signing key and a distributed public key.

@@ -1,150 +1,150 @@
-# Sensitive field — Bảo vệ trường dữ liệu nhạy cảm bằng field-level authorization
+# Sensitive field — Protecting sensitive data fields with field-level authorization
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện **sensitive field** trong tài nguyên và xác định rủi ro nếu dữ liệu nhạy cảm bị đọc, sửa, suy luận, tải xuống hoặc ghi log ngoài quyền.
-2. Phân biệt **object-level authorization**, **function-level authorization** và **field-level authorization**; giải thích vì sao được phép đọc một object **không có nghĩa được đọc mọi field** của object đó.
-3. Thiết kế quyền **đọc**, **xem một phần/masking**, **sửa** và **tiết lộ có kiểm soát** cho từng nhóm field dựa trên subject, action, resource, context, role, tenant và quan hệ sở hữu.
-4. Enforce quyền field ở **server** với projection/DTO allowlist, validation đầu vào, truy vấn có điều kiện, transaction và các obligations; không dựa vào UI hoặc chỉ vào mã hóa dữ liệu.
-5. Kiểm thử **excessive data exposure**, **mass assignment**, quyền chéo tenant, rò dữ liệu qua list/search/export/GraphQL/log/cache, lỗi PDP/PIP và TOCTOU theo nguyên tắc **deny by default**.
+1. Identify a **sensitive field** in a resource and determine the risks if sensitive data is read, modified, inferred, downloaded, or logged without authorization.
+2. Distinguish **object-level authorization**, **function-level authorization**, and **field-level authorization**; explain why being allowed to read an object **does not mean being allowed to read every field** of that object.
+3. Design permissions for **reading**, **partial viewing/masking**, **editing**, and **controlled disclosure** per field group based on subject, action, resource, context, role, tenant, and ownership relationship.
+4. Enforce field permissions on the **server** using projection/DTO allowlists, input validation, conditional queries, transactions, and obligations; never rely on UI hiding or data encryption alone.
+5. Test for **excessive data exposure**, **mass assignment**, cross-tenant access, data leakage via list/search/export/GraphQL/logs/caches, PDP/PIP failures, and TOCTOU following the **deny by default** principle.
 
-## 1. Sensitive field là gì?
+## 1. What is a sensitive field?
 
-**Sensitive field** là một trường dữ liệu mà việc đọc, thay đổi, tiết lộ hoặc suy luận giá trị của nó cần được kiểm soát chặt hơn các trường thông thường, do ảnh hưởng tới quyền riêng tư, tài chính, an toàn, bí mật kinh doanh, tính toàn vẹn nghiệp vụ hoặc nghĩa vụ pháp lý.
+A **sensitive field** is a data field whose reading, modification, disclosure, or value inference requires tighter control than ordinary fields due to impacts on privacy, finances, safety, trade secrets, business integrity, or legal obligations.
 
-Ví dụ trong ứng dụng quản lý nhà cung cấp (*vendor*) nhiều tenant:
+Example in a multi-tenant *vendor* management application:
 
-| Field | Ví dụ giá trị | Rủi ro |
+| Field | Example value | Risk |
 | --- | --- | --- |
-| `displayName` | “Công ty Sao Bắc” | Thường là thông tin nghiệp vụ ít nhạy cảm trong tenant |
-| `contactEmail` | `contact@example.test` | Thông tin liên hệ; có thể là dữ liệu cá nhân |
-| `taxId` | Mã số thuế định danh | Có thể nhạy cảm theo chủ thể và bối cảnh |
-| `bankAccount` | Số tài khoản thanh toán đầy đủ | Lộ hoặc thay đổi có thể dẫn tới rủi ro tài chính |
-| `bankAccountLast4` | Bốn ký tự cuối của tài khoản | Dữ liệu rút gọn, vẫn có thể là tín hiệu nhạy cảm |
-| `riskNote` | Ghi chú thẩm định nội bộ | Bí mật nghiệp vụ, có thể gây hại nếu tiết lộ |
-| `tenantId` | `T-A` | Trường ranh giới bảo mật, không được sửa tùy ý |
-| `ownerId` | `user-minh` | Trường điều khiển quyền, rất nhạy cảm về **tính toàn vẹn** |
-| `status` | `draft` / `active` | Có thể điều khiển luồng phê duyệt, không nên sửa qua PATCH chung |
+| `displayName` | "Sao Bac Company" | Usually low-sensitivity business info within the tenant |
+| `contactEmail` | `contact@example.test` | Contact information; may be personal data |
+| `taxId` | Identifying tax number | Can be sensitive depending on subject and context |
+| `bankAccount` | Full payout account number | Disclosure or modification can cause financial risk |
+| `bankAccountLast4` | Last four characters of account | Truncated data, can still be a sensitive signal |
+| `riskNote` | Internal due-diligence notes | Business secret, harmful if disclosed |
+| `tenantId` | `T-A` | Security boundary field, must not be edited arbitrarily |
+| `ownerId` | `user-minh` | Access-controlling field, highly sensitive for **integrity** |
+| `status` | `draft` / `active` | Controls approval flows; should not be edited via general PATCH |
 
-**Nhạy cảm không chỉ là bí mật khi đọc.** `tenantId` hoặc `ownerId` có thể không phải bí mật trong mọi trường hợp, nhưng **việc cho client sửa** chúng có thể chuyển tài nguyên sang tenant khác hoặc tự chiếm ownership. Do đó, phải bảo vệ cả **confidentiality** (đọc) lẫn **integrity** (ghi).
+**Sensitivity is not only about secrecy on reads.** `tenantId` or `ownerId` may not be secret in every case, yet **letting clients modify** them can move a resource to another tenant or hijack ownership. Thus, both **confidentiality** (reads) and **integrity** (writes) must be protected.
 
-### Field-level authorization nằm ở đâu?
+### Where does field-level authorization sit?
 
-Trong mô hình phân quyền của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, quyết định dựa trên:
+In the authorization model of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, decisions rely on:
 
 ~~~text
-subject  = ai đang yêu cầu? (đã xác thực, role/membership nào?)
-action   = đang làm gì? (read, reveal, update, export...)
-resource = object nào? (vendor V-101, tenant T-A, owner Minh?)
-context  = hoàn cảnh nào? (mục đích dùng, step-up, case phê duyệt...)
-field    = thuộc tính nào của resource? (bankAccount, contactEmail...)
+subject  = who is requesting? (authenticated, which role/membership?)
+action   = what are they doing? (read, reveal, update, export...)
+resource = which object? (vendor V-101, tenant T-A, owner Minh?)
+context  = under what circumstances? (purpose of use, step-up, approval case...)
+field    = which property of the resource? (bankAccount, contactEmail...)
 
-Permit cho read vendor V-101 không tự thành Permit cho read bankAccount.
+Permit to read vendor V-101 does not automatically become Permit to read bankAccount.
 ~~~
 
-Ví dụ Minh là `editor` tại `T-A` và được đọc vendor `V-101`. Minh có thể nhận `displayName`; nhưng có thể **không được thấy `bankAccount` hoặc `riskNote`**, ngay cả khi cùng object, cùng tenant và cùng phiên đăng nhập.
+For example, Minh is an `editor` in `T-A` and is allowed to read vendor `V-101`. Minh may receive `displayName`, yet may **not be allowed to see `bankAccount` or `riskNote`**, even on the same object, in the same tenant, and within the same login session.
 
-## 2. Phân biệt các lớp phân quyền
+## 2. Distinguishing authorization layers
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Authentication** | Người gọi là ai? | Session xác thực actor là Minh |
-| **Function-level** | Có được gọi `vendor.read` hoặc `vendor.update` không? | Role `viewer`/`editor` có permission đọc vendor |
-| **Object-level** | Có được tiếp cận `V-101` không? | Membership active tại tenant thật của vendor |
-| **Field-level** | Có được đọc/sửa `bankAccount` của `V-101` không? | Chỉ finance trong phiên đã step-up và đủ mục đích |
-| **Context/ABAC** | Hạn chế theo trạng thái/mục đích/thiết bị/thời điểm? | Tài khoản chỉ được reveal cho xử lý chi trả |
-| **Enforcement** | Server thực sự gửi/ghi những trường nào? | JSON không chứa field bị Deny; PATCH từ chối field trái quyền |
+| **Authentication** | Who is the caller? | Session verifies actor is Minh |
+| **Function-level** | Is calling `vendor.read` or `vendor.update` allowed? | Role `viewer`/`editor` has vendor read permission |
+| **Object-level** | Is accessing `V-101` allowed? | Active membership in the vendor's real tenant |
+| **Field-level** | Is reading/editing `bankAccount` of `V-101` allowed? | Only finance in a stepped-up session with sufficient purpose |
+| **Context/ABAC** | Restrictions by state/purpose/device/time? | Account revealed only for payout processing |
+| **Enforcement** | Which fields does the server actually send/write? | JSON omits Denied fields; PATCH rejects unauthorized fields |
 
-**Được đọc một object không có nghĩa được đọc toàn bộ field.** Hơn nữa, có permission `vendor.update` cũng không đồng nghĩa được đổi `ownerId`, `tenantId`, `bankAccount` hoặc `status`.
+**Being allowed to read an object does not mean being allowed to read all fields.** Moreover, holding `vendor.update` permission does not mean being allowed to change `ownerId`, `tenantId`, `bankAccount`, or `status`.
 
-**Role không phải quyết định cuối cùng:** một finance officer tại tenant `T-A` không có quyền xem tài khoản thanh toán của vendor tại `T-B`. Một auditor có quyền đọc `riskNote` có thể chỉ được đọc khi đã được phân công một case kiểm toán hợp lệ.
+**Role is not the final determinant:** a finance officer in tenant `T-A` has no permission to view payout accounts of vendors in `T-B`. An auditor allowed to read `riskNote` might only read it when assigned a valid audit case.
 
-### Ba nguy cơ cần tách bạch
+### Three risks to separate
 
-- **Excessive data exposure:** API trả field nhạy cảm dù màn hình không sử dụng hoặc user không được phép xem.
-- **Mass assignment / over-posting:** API tự động ghi các key trong request body thành thuộc tính object mà user không được sửa.
-- **Broken object/function-level authorization:** user đọc hoặc thay đổi một object/action không thuộc quyền, rồi từ đó tiếp cận field nhạy cảm.
+- **Excessive data exposure:** API returns sensitive fields even though the UI does not use them or the user is not permitted to view them.
+- **Mass assignment / over-posting:** API automatically writes keys from the request body into object properties the user is not allowed to edit.
+- **Broken object/function-level authorization:** user reads or alters an unauthorized object/action, thereby reaching sensitive fields.
 
-Các lỗi có thể chồng lên nhau; sửa một lỗi không tự khắc phục những lỗi còn lại.
+Flaws can overlap; fixing one does not automatically fix the others.
 
-## 3. Phân loại field trước khi đặt policy
+## 3. Classifying fields before setting policy
 
-Không có bảng phân loại phù hợp cho mọi hệ thống. Nên dùng một taxonomy có chủ sở hữu và được phê duyệt, ví dụ:
+No single classification table fits every system. Use an owned and approved taxonomy, for example:
 
-| Mức minh họa | Đặc điểm | Biện pháp thường gặp |
+| Illustrative level | Characteristics | Typical controls |
 | --- | --- | --- |
-| **Internal/basic** | Thông tin cần cho hoạt động thông thường trong tenant | Read theo role + tenant + object scope |
-| **Confidential** | Thông tin liên hệ hoặc dữ liệu cá nhân, nghiệp vụ giới hạn | Field-level permission, masking, hạn chế mục đích |
-| **Restricted** | Số tài khoản đầy đủ, ghi chú đánh giá bí mật, thông tin ảnh hưởng lớn | Permission chuyên biệt, step-up, phê duyệt/justification, audit |
-| **Integrity-critical** | Owner, tenant, role, trạng thái phê duyệt | API/command riêng, conditional update, kiểm tra privilege |
+| **Internal/basic** | Info needed for routine tenant operations | Read by role + tenant + object scope |
+| **Confidential** | Contact info or personal/restricted business data | Field-level permission, masking, purpose limitation |
+| **Restricted** | Full account numbers, confidential assessment notes, high-impact info | Specialized permission, step-up, approval/justification, audit |
+| **Integrity-critical** | Owner, tenant, role, approval status | Dedicated API/command, conditional update, privilege checks |
 
-Một field có thể vừa **restricted về đọc** vừa **integrity-critical về ghi**. Ví dụ `bankAccount` cần bảo vệ cả khi tiết lộ và khi đổi số tài khoản thụ hưởng.
+A field can be both **restricted for reads** and **integrity-critical for writes**. For instance, `bankAccount` must be protected against both unauthorized disclosure and unauthorized modification of the beneficiary account number.
 
-### Catalog field minh họa
+### Illustrative field catalog
 
-| Field | Read cho role nào? | Write cho role nào? | Điều kiện quan trọng |
+| Field | Readable by which role? | Writable by which role? | Key conditions |
 | --- | --- | --- | --- |
-| `displayName` | Thành viên active có quyền đọc vendor | Editor là owner khi draft | Đúng tenant, object scope |
-| `contactEmail` | Owner được phân quyền; finance theo nghiệp vụ | Editor là owner khi draft | Không ghi log email dư thừa |
-| `taxId` | Finance phục vụ thẩm định được xác minh | Function `vendor.taxId.update` riêng | Mục đích/phiên bản tài liệu theo policy |
-| `bankAccountLast4` | Finance cho kiểm tra chi trả | Server tạo từ metadata an toàn | Không coi bốn ký tự cuối là dữ liệu vô hại tuyệt đối |
-| `bankAccount` đầy đủ | Function `vendor.bankAccount.reveal` riêng | `vendor.bankAccount.replace` riêng | Step-up, case hợp lệ, audit, chống replay |
-| `riskNote` | Auditor có case được phân công | Function `vendor.riskNote.write` riêng | Không tự mở cho owner/editor |
-| `ownerId` | Có thể chỉ hiển thị theo policy | `vendor.transferOwnership` | Không sửa qua `vendor.update` |
-| `tenantId` | Phạm vi nội bộ cần cho enforcement | Quy trình migration có ủy quyền | Bất biến trong PATCH thông thường |
+| `displayName` | Active member with vendor read permission | Editor who is owner while draft | Correct tenant, object scope |
+| `contactEmail` | Authorized owner; finance per workflow | Editor who is owner while draft | Do not log email unnecessarily |
+| `taxId` | Finance for verified due diligence | Separate `vendor.taxId.update` function | Purpose/document version per policy |
+| `bankAccountLast4` | Finance for payout verification | Server-generated from safe metadata | Do not treat last four characters as completely harmless |
+| `bankAccount` full | Separate `vendor.bankAccount.reveal` function | Separate `vendor.bankAccount.replace` | Step-up, valid case, audit, replay protection |
+| `riskNote` | Auditor with assigned case | Separate `vendor.riskNote.write` function | Not open by default to owner/editor |
+| `ownerId` | Displayable per policy | `vendor.transferOwnership` | Never editable via `vendor.update` |
+| `tenantId` | Internal scope required for enforcement | Authorized migration workflow | Immutable in regular PATCH |
 
-**Đây là policy giả định để học**, không phải mô hình bắt buộc của mọi công ty. Phân loại có thể phụ thuộc địa phương, lĩnh vực, loại chủ thể và hành vi sử dụng dữ liệu.
+**This is a hypothetical policy for learning**, not a mandatory model for every company. Classification can depend on jurisdiction, sector, subject type, and data usage behavior.
 
-## 4. Permission theo field: read, reveal, mask và update
+## 4. Per-field permissions: read, reveal, mask, and update
 
-Một field cần được kiểm soát theo **action cụ thể**, không phải một cờ `canAccessSensitiveData` chung cho mọi thao tác.
+A field must be controlled by **specific action**, not a single `canAccessSensitiveData` flag for every operation.
 
 ~~~text
-vendor.read                 -> đọc bản ghi với các field mặc định được phép
-vendor.contactEmail.read    -> đọc email nếu policy yêu cầu quyền riêng
-vendor.taxId.read           -> đọc mã số thuế trong mục đích cho phép
-vendor.bankAccount.viewLast4 -> xem một phần được tạo ở server
-vendor.bankAccount.reveal   -> tiết lộ đầy đủ sau điều kiện mạnh hơn
-vendor.bankAccount.replace  -> thay tài khoản, command nghiệp vụ riêng
-vendor.riskNote.read        -> xem ghi chú kiểm toán
-vendor.riskNote.write       -> sửa ghi chú có ủy quyền
-vendor.transferOwnership    -> thay owner, không phải field update thông thường
+vendor.read                   -> read record with permitted default fields
+vendor.contactEmail.read      -> read email if policy requires separate permission
+vendor.taxId.read             -> read tax ID under permitted purpose
+vendor.bankAccount.viewLast4  -> view server-generated partial value
+vendor.bankAccount.reveal     -> reveal full value under stricter conditions
+vendor.bankAccount.replace    -> replace account, separate business command
+vendor.riskNote.read          -> view audit notes
+vendor.riskNote.write         -> edit notes with authorization
+vendor.transferOwnership      -> change owner, not a regular field update
 ~~~
 
-Không nhất thiết tạo permission riêng cho **mọi field**: có thể nhóm các field cùng mức bảo vệ bằng field set và một permission. Tuy nhiên, các field có hậu quả riêng (như số tài khoản hoặc role) nên được **tách action** để review và audit rõ.
+It is not necessary to create a separate permission for **every single field**: fields sharing a protection level can be grouped into a field set under one permission. However, fields with distinct consequences (such as account numbers or roles) should have **separated actions** for clear review and auditing.
 
-### Masking không giống quyền đọc toàn bộ
+### Masking is not the same as full read permission
 
-Giả sử một user chỉ được thấy:
+Suppose a user is only allowed to see:
 
 ~~~json
 {
   "id": "V-101",
-  "displayName": "Công ty Sao Bắc",
+  "displayName": "Sao Bac Company",
   "bankAccountLast4": "1234"
 }
 ~~~
 
-Không được suy rằng người đó cũng có `vendor.bankAccount.reveal`. Việc hiển thị một phần là **projection/obligation độc lập**: server chỉ trả đúng dữ liệu có thể tiết lộ, không trả full number rồi nhờ browser che bằng dấu `*`.
+Never infer that this user also holds `vendor.bankAccount.reveal`. Partial display is an **independent projection/obligation**: the server returns only the disclosable data, rather than returning the full number and letting the browser mask it with `*` characters.
 
-Đặc biệt, cắt bốn ký tự cuối hoặc mask thủ công không đương nhiên là ẩn danh. Dữ liệu rút gọn vẫn có thể cho phép liên kết hồ sơ hoặc suy luận danh tính khi kết hợp nguồn khác. Độ mạnh của masking phải phù hợp mô hình đe dọa và quy định hiện hành.
+In particular, slicing the last four characters or masking manually does not automatically anonymize data. Truncated data can still allow record linkage or identity inference when combined with other sources. Masking strength must match the threat model and applicable regulations.
 
-### Read và write có thể cần người được cấp quyền khác nhau
+### Read and write may require differently authorized individuals
 
-Một finance reviewer có thể cần **xem một phần** số tài khoản để đối chiếu, nhưng không được **thay tài khoản**. Một nhóm payment operations có thể gửi yêu cầu thay, trong khi một reviewer độc lập phải xác nhận. Đây là trường hợp cần **separation of duties (SoD)**, không nên giải quyết bằng một permission `bankAccount.manage` quá rộng.
+A finance reviewer may need to **partially view** an account number to reconcile, yet must not **change the account**. A payment operations team might submit a replacement request while an independent reviewer must confirm it. This requires **separation of duties (SoD)** and should not be collapsed into an overly broad `bankAccount.manage` permission.
 
-## 5. Policy theo subject – action – resource – field – context
+## 5. Policy by subject – action – resource – field – context
 
-Giả sử:
+Suppose:
 
-- Minh là editor active tại tenant `T-A` và là owner của vendor `V-101`;
-- Lan là finance active tại `T-A`;
-- Hòa là auditor active tại `T-A` và có một case kiểm toán hợp lệ;
-- Hoa khác là editor tại `T-B`, không có membership ở `T-A`.
+- Minh is an active editor in tenant `T-A` and owner of vendor `V-101`;
+- Lan is active finance in `T-A`;
+- Hoa is an active auditor in `T-A` with a valid audit case;
+- Another Hoa is an editor in `T-B` with no membership in `T-A`.
 
-Policy minh họa:
+Illustrative policy:
 
 ~~~text
 PERMIT vendor.read.field(displayName)
@@ -153,87 +153,87 @@ PERMIT vendor.read.field(displayName)
   AND roleGrants(subject, vendor.tenantId, vendor.read)
 
 PERMIT vendor.read.field(contactEmail)
-  IF điều kiện vendor.read nói trên
+  IF vendor.read conditions above
   AND (vendor.ownerId == subject.id OR financeRole(subject, vendor.tenantId))
 
 PERMIT vendor.read.field(taxId)
-  IF điều kiện vendor.read nói trên
+  IF vendor.read conditions above
   AND financeRole(subject, vendor.tenantId)
   AND verifiedPurpose(context, "vendor-compliance")
   AND validReviewCase(context, vendor)
 
 PERMIT vendor.read.field(riskNote)
-  IF điều kiện vendor.read nói trên
+  IF vendor.read conditions above
   AND auditorRole(subject, vendor.tenantId)
   AND validAssignedAuditCase(subject, vendor, context)
 
 PERMIT vendor.bankAccount.reveal
-  IF active finance role đúng tenant
+  IF active finance role in right tenant
   AND verifiedPurpose(context, "payout-verify")
   AND validReviewCase(context, vendor)
   AND freshStepUp(subject, context)
-  AND các obligations bắt buộc được thực hiện
+  AND mandatory obligations are fulfilled
 
-OTHERWISE: không tiết lộ field.
+OTHERWISE: do not disclose field.
 ~~~
 
-Các ràng buộc **authentication, membership active và tenant isolation** phải được áp cho **mọi** nhánh Permit. Không viết biểu thức OR khiến `auditorRole` bỏ qua tenant hoặc khiến user có `taxId` của vendor khác chỉ vì có role finance.
+Constraints for **authentication, active membership, and tenant isolation** must apply to **every** Permit branch. Never write an OR expression that lets `auditorRole` bypass tenant checks or lets a user obtain `taxId` of another vendor solely due to having the finance role.
 
-### Context có nguồn tin cậy
+### Context from trusted sources
 
-| Thuộc tính | Nguồn nên dùng | Không được tin |
+| Attribute | Source to use | Untrusted |
 | --- | --- | --- |
-| `subject.id` | Session/token đã xác minh | `userId` trong request body |
-| `membership.role/status` | Kho membership theo tenant | `role=finance` do client gửi |
-| `vendor.tenantId/ownerId` | Database/resource repository | `tenantId`, `ownerId` do browser khai |
-| `context.verifiedPurpose` | Quy trình nghiệp vụ server xác nhận theo hợp đồng | Header `X-Purpose: payout-verify` không kiểm chứng |
-| `context.validReviewCase` | Case/workflow service với actor, object, tenant, hiệu lực | Chuỗi `caseId` bất kỳ do client gửi |
-| `context.stepUpVerified` | Authentication service xác nhận challenge còn hạn | Checkbox “đã xác thực” trên UI |
-| `fieldClassification` | Metadata/schema/catalog version đã review | Phân loại do caller tự đặt |
+| `subject.id` | Verified session/token | `userId` in request body |
+| `membership.role/status` | Tenant membership store | Client-sent `role=finance` |
+| `vendor.tenantId/ownerId` | Database/resource repository | Browser-declared `tenantId`, `ownerId` |
+| `context.verifiedPurpose` | Server-verified business workflow per contract | Unverified `X-Purpose: payout-verify` header |
+| `context.validReviewCase` | Case/workflow service verifying actor, object, tenant, validity | Arbitrary client-sent `caseId` string |
+| `context.stepUpVerified` | Authentication service confirming unexpired challenge | "Verified" checkbox on UI |
+| `fieldClassification` | Reviewed metadata/schema/catalog version | Caller-declared classification |
 
-**Có reason/mục đích tự khai không đủ:** user có thể ghi “kiểm toán” vào form. Nếu chính sách yêu cầu một case được phê duyệt, hệ thống phải tra cứu case thật, đúng actor, đúng resource/tenant và còn hiệu lực.
+**Self-declared reason/purpose is insufficient:** a user can type "audit" into a form. If policy requires an approved case, the system must look up the real case, matching actor, matching resource/tenant, and active validity.
 
-## 6. Nghĩa vụ (obligations) và cách xử lý Deny
+## 6. Obligations and handling Deny
 
-PDP có thể trả:
+The PDP may return:
 
-- **Permit** với tập field được phép và nghĩa vụ như `mask`, `audit`, `require-step-up`.
-- **Deny** đối với một field.
-- **NotApplicable** khi không có policy cho field/action.
-- **Indeterminate** khi thiếu dữ liệu hoặc xảy ra lỗi đánh giá.
+- **Permit** with the allowed field set and obligations such as `mask`, `audit`, `require-step-up`.
+- **Deny** for a field.
+- **NotApplicable** when no policy covers the field/action.
+- **Indeterminate** when data is missing or an evaluation error occurs.
 
-**PEP chỉ được trả field nếu nhận được Permit cuối cùng đáng tin cho field ấy và đáp ứng obligations.** Nếu policy yêu cầu masking, không được bỏ masking chỉ vì client biết tên field. Nếu policy yêu cầu audit trước khi reveal, thất bại ghi audit phải được xử lý theo hướng không tiết lộ.
+**The PEP may return a field only if it receives a trusted final Permit for that field and satisfies its obligations.** If policy requires masking, never drop masking just because the client knows the field name. If policy requires auditing before reveal, audit write failure must be handled in a non-disclosing manner.
 
-### Hai kiểu thất bại cần phân biệt
+### Two types of failure to distinguish
 
-| Tình huống | Hành vi đề xuất | Lý do |
+| Scenario | Recommended behavior | Rationale |
 | --- | --- | --- |
-| User không có permission xem `riskNote` | Bỏ field trong view được phép hoặc từ chối reveal riêng | Đây là Deny theo policy |
-| PIP không xác minh được role/case | Không trả `riskNote`/`bankAccount` | Không có căn cứ Permit đáng tin |
-| PDP unavailable khi quyết định toàn response phụ thuộc policy | Chặn response hoặc dùng chế độ giảm quyền **được định nghĩa sẵn** | Không tự suy đoán các field được phép |
-| Client yêu cầu reveal sau step-up thất bại | Không trả giá trị, có thể hướng dẫn challenge | Step-up chưa được đáp ứng |
-| Obligation mask/audit chưa thực hiện | Không tiết lộ dữ liệu yêu cầu obligation | Permit chưa đủ điều kiện thực thi |
-| Tài nguyên bị chuyển tenant hoặc quyền bị thu hồi | Tái đánh giá hoặc chặn theo chính sách độ mới | Không tái dùng quyết định stale |
+| User lacks permission to view `riskNote` | Omit field in allowed view or deny dedicated reveal | Policy-based Deny |
+| PIP cannot verify role/case | Do not return `riskNote`/`bankAccount` | No trustworthy Permit basis |
+| PDP unavailable when entire response depends on policy | Block response or use a **predefined** degraded mode | Do not guess allowed fields |
+| Client requests reveal after step-up fails | Do not return value; may guide challenge | Step-up unsatisfied |
+| Mask/audit obligation unfulfilled | Do not disclose data requiring the obligation | Permit conditions incomplete for enforcement |
+| Resource transferred tenant or permission revoked | Re-evaluate or block per freshness policy | Never reuse stale decisions |
 
-Đối với endpoint bản ghi tổng hợp, có thể thiết kế **partial projection**: vẫn trả `displayName` nếu field đó có Permit riêng, đồng thời bỏ `taxId`/`riskNote` khi Deny. Tuy nhiên, nếu **không xác minh được membership/tenant căn bản**, không được dùng partial projection như lối tắt cho người chưa được xác thực hoặc resource ngoài quyền.
+For composite record endpoints, **partial projection** may be designed: still return `displayName` if that field has its own Permit, while omitting `taxId`/`riskNote` when Denied. However, if **fundamental membership/tenant cannot be verified**, never use partial projection as a shortcut for unauthenticated callers or out-of-scope resources.
 
-### “Ẩn” field và “gửi null” không hoàn toàn giống nhau
+### "Omitting" a field vs. "sending null" are not identical
 
-Hai payload:
+Two payloads:
 
 ~~~json
-{ "displayName": "Công ty Sao Bắc" }
+{ "displayName": "Sao Bac Company" }
 ~~~
 
-và:
+and:
 
 ~~~json
-{ "displayName": "Công ty Sao Bắc", "riskNote": null }
+{ "displayName": "Sao Bac Company", "riskNote": null }
 ~~~
 
-có thể có ngữ nghĩa khác. Trả `null` có thể tiết lộ rằng một field nhạy cảm tồn tại nhưng không có giá trị, hoặc làm client hiểu sai “không có dữ liệu” với “không được xem”. Với dữ liệu bị Deny, một thiết kế phổ biến là **không đưa khóa đó vào response**; nếu API phải có schema cố định, cần quy ước biểu diễn riêng không tiết lộ chi tiết trái quyền và kiểm thử khả năng suy luận.
+can carry different semantics. Returning `null` can reveal that a sensitive field exists with no value, or cause the client to confuse "no data" with "not permitted to view." For Denied data, a common design is **excluding the key from the response**; if the API requires a fixed schema, define an explicit representation convention that does not leak unauthorized details and test for inference.
 
-## 7. Luồng đọc field nhạy cảm tại server
+## 7. Server-side sensitive field read flow
 
 ~~~mermaid
 sequenceDiagram
@@ -244,40 +244,40 @@ sequenceDiagram
     participant D as PDP
     C->>E: GET /vendors/V-101
     E->>E: Authenticate actor + map action
-    E->>R: Resolve V-101 với tenant thật
-    R-->>E: Metadata resource, field classification
-    E->>I: Load role + purpose/case đáng tin
-    I-->>E: Membership/context đã xác minh
-    E->>D: Quyền xem object và từng field
+    E->>R: Resolve V-101 with real tenant
+    R-->>E: Resource metadata, field classification
+    E->>I: Load trusted role + purpose/case
+    I-->>E: Verified membership/context
+    E->>D: Permission to view object and each field
     D-->>E: Final decisions + obligations
-    alt Được đọc một số field
-        E->>E: Build DTO allowlist, mask/audit
-        E-->>C: Chỉ field được Permit
-    else Không có Permit cho object
-        E-->>C: 403/404/503 phù hợp, không tiết lộ
+    alt Allowed to read some fields
+        E->>E: Build allowlist DTO, mask/audit
+        E-->>C: Only Permitted fields
+    else No Permit for object
+        E-->>C: Appropriate 403/404/503, no disclosure
     end
 ~~~
 
-Điểm quan trọng là **PEP xây dựng response từ tập field được cho phép**, thay vì serialize toàn bộ object rồi hy vọng UI không hiển thị trường nhạy cảm.
+The key point is that **the PEP builds the response from the permitted field set**, rather than serializing the entire object and hoping the UI hides sensitive fields.
 
-### Thiết kế an toàn: DTO/projection allowlist
+### Safe design: DTO/projection allowlist
 
 ~~~ts
-// KHÔNG AN TOÀN: trả tất cả thuộc tính từ entity nội bộ.
+// UNSAFE: returns all properties from internal entity.
 function unsafeVendorResponse(entity: any) {
   return { ...entity };
 }
 
-// CŨNG KHÔNG ĐỦ: ẩn ở browser, dữ liệu vẫn có trong Network tab.
+// ALSO INSUFFICIENT: hidden in browser, data still visible in Network tab.
 const vendor = await api.getVendor(id);
 if (!canViewAccount) hideAccountInUi(vendor.bankAccount);
 ~~~
 
-Response nên được tạo theo **schema bên ngoài có chủ đích**. Khi database thêm một field mới như `paymentToken`, field đó **không tự xuất hiện** trong API response.
+Responses should be built against an **intentional external schema**. When the database adds a new field like `paymentToken`, that field **does not automatically appear** in API responses.
 
-## 8. TypeScript: field-level read policy và projection
+## 8. TypeScript: field-level read policy and projection
 
-Ví dụ dùng model vendor, role, tenant và context đã được xác minh. Các type và hàm là mẫu để học, không phải bộ thư viện sản xuất có sẵn.
+This example uses verified vendor, role, tenant, and context models. The types and functions are learning patterns, not an off-the-shelf production library.
 
 ~~~ts
 type Role = "viewer" | "editor" | "finance" | "auditor";
@@ -341,13 +341,13 @@ function activeInResourceTenant(input: ReadInput): boolean {
 function canReadField(input: ReadInput, field: ReadableField): boolean {
   if (!activeInResourceTenant(input)) return false;
   const { actor, membership, vendor, context } = input;
-  // TypeScript biết membership không null ở nhánh sau guard,
-  // nhưng trong dự án có thể dùng explicit local guard riêng.
+  // TypeScript knows membership is non-null after the guard,
+  // though projects may use an explicit local guard.
   const role = membership!.role;
 
   switch (field) {
     case "displayName":
-      return true; // Policy ví dụ: thành viên active được đọc.
+      return true; // Example policy: active members can read.
     case "contactEmail":
       return vendor.ownerId === actor.id || role === "finance";
     case "taxId":
@@ -394,90 +394,90 @@ function toAuthorizedVendorView(input: ReadInput): VendorView | null {
   if (canReadField(input, "riskNote")) {
     view.riskNote = vendor.riskNote;
   }
-  // Không bao giờ đưa bankAccountCiphertext vào JSON mặc định.
+  // Never include bankAccountCiphertext in default JSON.
   return view;
 }
 ~~~
 
-### Vì sao code trên an toàn hơn spread object?
+### Why is this code safer than object spreading?
 
-1. Mỗi field đưa vào payload đều được liệt kê rõ.
-2. Các field không được Permit **không xuất hiện** như key.
-3. `bankAccountCiphertext` không có đường đi vào response mặc định.
-4. Khi data model thêm field mới, DTO **không tự mở rộng**.
-5. Mỗi nhánh có thể gắn với một test chính sách độc lập.
+1. Every field placed into the payload is explicitly listed.
+2. Unpermitted fields **do not appear** as keys.
+3. `bankAccountCiphertext` has no path into the default response.
+4. When the data model adds new fields, the DTO **does not automatically expand**.
+5. Each branch can be backed by an independent policy test.
 
-**Giới hạn quan trọng:** code giả định actor, membership, vendor và context đã được **xác thực, nạp đúng tenant và validate runtime**. TypeScript type không phải ranh giới an ninh đối với JSON không đáng tin. Việc trả `id` cũng chỉ hợp lệ vì hàm đã kiểm tenant/membership; nếu chính sách object-level chặt hơn, phải kiểm object trước và chỉ trả ID khi được Permit.
+**Important limitation:** the code assumes actor, membership, vendor, and context have been **authenticated, loaded with the right tenant, and runtime-validated**. TypeScript types are not a security boundary for untrusted JSON. Returning `id` is also valid only because the function checked tenant/membership; if object-level policy is stricter, check object permission first and return ID only when Permitted.
 
-Ngoài ra, role `finance` không tự có toàn bộ dữ liệu: `taxId` và `bankAccountLast4` còn yêu cầu **purpose/case** phù hợp. Điều kiện `validReviewCase` phải được PIP xác nhận đúng vendor/actor/tenant và còn hiệu lực, không được lấy từ cờ do client gửi.
+Furthermore, the `finance` role does not automatically get all data: `taxId` and `bankAccountLast4` also require matching **purpose/case**. The `validReviewCase` condition must be confirmed by the PIP for the exact vendor/actor/tenant and validity period—never taken from a client-sent flag.
 
-### Kết quả mẫu cho cùng vendor
+### Sample outputs for the same vendor
 
-Giả sử `V-101` thuộc `T-A`, owner Minh, dữ liệu có đủ các trường. Cùng một nguồn record:
+Suppose `V-101` belongs to `T-A`, owned by Minh, with all fields populated. From the same record source:
 
 ~~~json
 {
   "id": "V-101",
-  "displayName": "Công ty Sao Bắc",
+  "displayName": "Sao Bac Company",
   "contactEmail": "contact@example.test"
 }
 ~~~
 
-Đây có thể là view cho Minh là owner nhưng **không có** quyền đọc `taxId`, `bankAccountLast4` hay `riskNote`.
+This could be the view for Minh as owner, **without** permission to read `taxId`, `bankAccountLast4`, or `riskNote`.
 
 ~~~json
 {
   "id": "V-101",
-  "displayName": "Công ty Sao Bắc",
+  "displayName": "Sao Bac Company",
   "contactEmail": "contact@example.test",
   "taxId": "TAX-DEMO-42"
 }
 ~~~
 
-Đây có thể là view cho finance với case thẩm định hợp lệ và purpose `vendor-compliance`. **Không được suy** rằng finance cũng được thấy `riskNote`; đó là một policy khác.
+This could be the view for finance with a valid due-diligence case and `vendor-compliance` purpose. **Do not assume** finance also sees `riskNote`; that is governed by a different policy.
 
-## 9. Full reveal: action riêng cho dữ liệu rất nhạy cảm
+## 9. Full reveal: a dedicated action for highly sensitive data
 
-Đôi khi công việc đòi xem **số tài khoản thanh toán đầy đủ**. Không nên thêm trường này vào `GET /vendors/:id` chung và ẩn nó bằng CSS; nên có **command/reveal endpoint riêng** với điều kiện chặt.
+Occasionally, work requires viewing **the full payout account number**. Do not add this field to the general `GET /vendors/:id` endpoint and hide it with CSS; instead, provide a **separate command/reveal endpoint** with strict conditions.
 
 ~~~text
 POST /vendors/V-101/bank-account/reveal
 action = vendor.bankAccount.reveal
 
-Yêu cầu:
-  actor đã xác thực;
-  finance role active tại tenant của vendor;
-  case kiểm tra chi trả hợp lệ, gắn đúng vendor/actor/tenant;
-  purpose đã được server xác minh là payout-verify;
-  step-up còn hạn;
-  chính sách audit/approval được đáp ứng;
-  response không được cache công khai.
+Requirements:
+  actor is authenticated;
+  active finance role in the vendor's tenant;
+  valid payout review case bound to the exact vendor/actor/tenant;
+  server-verified purpose is payout-verify;
+  step-up is unexpired;
+  audit/approval policy is satisfied;
+  response must not be publicly cached.
 ~~~
 
-### Quy trình đề xuất
+### Recommended workflow
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu reveal bankAccount"] --> B["Xác thực actor và session"]
-    B --> C["Resolve vendor + tenant thật"]
+    A["Request reveal bankAccount"] --> B["Authenticate actor and session"]
+    B --> C["Resolve vendor + real tenant"]
     C --> D["PIP: finance role, case, purpose, step-up"]
     D --> E{"PDP final Permit?"}
-    E -->|Không| F["Không giải mã/không tiết lộ; audit"]
-    E -->|Có| G["Thực hiện obligations bắt buộc"]
-    G --> H{"Obligations đạt?"}
-    H -->|Không| F
-    H -->|Có| I["Giải mã có kiểm soát, trả tối thiểu"]
-    I --> J["No-store, audit execution, zeroize theo khả năng"]
+    E -->|No| F["Do not decrypt/disclose; audit"]
+    E -->|Yes| G["Execute mandatory obligations"]
+    G --> H{"Obligations met?"}
+    H -->|No| F
+    H -->|Yes| I["Controlled decryption, minimal response"]
+    I --> J["No-store, audit execution, zeroize where feasible"]
 ~~~
 
-**Giải mã chỉ nên diễn ra sau khi đã xác minh quyền tiết lộ**. Bằng chứng step-up cần đúng session/actor và còn thời hạn; dịch vụ quản lý khóa (KMS) nên chỉ cho workload được ủy quyền sử dụng khóa, với audit. Những kiểm soát này bổ sung field-level policy chứ không thay thế.
+**Decryption should occur only after disclosure permission is verified.** Step-up proof must match the session/actor and remain valid; Key Management Services (KMS) should restrict key usage to authorized workloads with auditing. These controls complement rather than replace field-level policy.
 
-### Skeleton TypeScript cho reveal
+### TypeScript skeleton for reveal
 
 ~~~ts
 async function revealBankAccount(request: Request, vendorId: string) {
-  // Ví dụ giả định: auth/db/pip/pdp/audit/crypto/response
-  // là các thành phần của hệ thống thật, không phải SDK mặc định.
+  // Hypothetical example: auth/db/pip/pdp/audit/crypto/response
+  // are real system components, not a default SDK.
   const actor = await requireAuthenticatedActor(request);
   const vendor = await db.findVendorById(vendorId);
   if (!vendor) return notFound();
@@ -508,7 +508,7 @@ async function revealBankAccount(request: Request, vendorId: string) {
     return forbiddenOrUnavailable(decision);
   }
 
-  // Ví dụ: audit là obligation bắt buộc trước tiết lộ.
+  // Example: audit is a mandatory obligation before disclosure.
   await auditMandatoryReveal({
     actorId: actor.id,
     vendorId: vendor.id,
@@ -516,7 +516,7 @@ async function revealBankAccount(request: Request, vendorId: string) {
     policyId: decision.policyId
   });
 
-  // Chỉ adapter được ủy quyền có thể giải mã giá trị.
+  // Only an authorized adapter may decrypt the value.
   const account = await cryptoService.decryptVendorAccount(vendor.id);
   return sensitiveJson(
     { bankAccount: account },
@@ -525,21 +525,21 @@ async function revealBankAccount(request: Request, vendorId: string) {
 }
 ~~~
 
-**Mẫu trên là sơ đồ luồng, không phải code production chạy độc lập.** Phải xử lý exception từ PIP/PDP/audit/crypto theo hướng **không tiết lộ khi thiếu Permit**, kiểm tra nguồn và scope quyết định, freshness, obligations và dữ liệu mã hóa. Phải xác định ranh giới transaction/thời điểm audit: ghi “đã yêu cầu reveal” chưa chắc chứng minh response đã đến client; khi lỗi transport không rõ trạng thái, cần log đủ để đối soát mà không ghi giá trị bí mật.
+**This pattern is a flow diagram, not standalone production code.** Exceptions from PIP/PDP/audit/crypto must be handled toward **no disclosure without Permit**; verify decision source and scope, freshness, obligations, and encrypted data. Define transaction boundaries and audit timing: logging "reveal requested" does not prove the response reached the client; on ambiguous transport failures, log enough for reconciliation without logging the secret value.
 
-### HTTP cache, CDN và trình duyệt
+### HTTP caching, CDNs, and browsers
 
-Trả `Cache-Control: no-store` giúp hạn chế lưu cache bởi các thành phần tuân thủ, nhưng **không ngăn người đã được Permit chụp màn hình hoặc sao chép dữ liệu**. Với dữ liệu nhạy cảm nên rà soát thêm CDN, reverse proxy, logging APM, instrumentation, browser history và nội dung lỗi. Mã hóa TLS bảo vệ dữ liệu trên đường truyền, **không tự quyết định ai được xem**.
+Returning `Cache-Control: no-store` helps curb caching by compliant components, yet **does not stop a Permitted user from taking screenshots or copying data**. For sensitive data, also audit CDNs, reverse proxies, APM logging, instrumentation, browser history, and error payloads. TLS encryption protects data in transit; **it does not decide who may view it**.
 
-## 10. Field-level write: chặn mass assignment
+## 10. Field-level write: blocking mass assignment
 
-Đọc trái quyền là một rủi ro, nhưng **ghi field trái quyền** cũng có thể phá vỡ logic ứng dụng.
+Unauthorized reading is one risk, but **unauthorized field writing** can also break application logic.
 
-Giả sử API cho editor sửa tên nhà cung cấp:
+Suppose an API lets an editor update a vendor's name:
 
 ~~~json
 {
-  "displayName": "Tên mới",
+  "displayName": "New Name",
   "ownerId": "user-attacker",
   "tenantId": "T-B",
   "bankAccount": "ACCOUNT-ATTACKER",
@@ -547,9 +547,9 @@ Giả sử API cho editor sửa tên nhà cung cấp:
 }
 ~~~
 
-Nếu handler gọi `db.update({ data: request.body })`, user có thể đổi owner, tenant, thông tin thanh toán hoặc trạng thái dù chỉ được quyền sửa `displayName`. Đây là **mass assignment / over-posting**.
+If the handler calls `db.update({ data: request.body })`, the user can alter owner, tenant, payout information, or status despite only having permission to edit `displayName`. This is **mass assignment / over-posting**.
 
-### Validation dựa trên allowlist
+### Allowlist-based validation
 
 ~~~ts
 type VendorContentPatch = {
@@ -572,7 +572,7 @@ function validateVendorContentPatch(body: unknown): VendorContentPatch {
   const keys = Object.keys(data);
   if (keys.length === 0) throw new Error("EMPTY_PATCH");
   if (keys.some(key => !ALLOWED_PATCH_KEYS.has(key))) {
-    // Từ chối field không được phép, không âm thầm ghi.
+    // Reject disallowed fields; never write silently.
     throw new Error("UNSUPPORTED_FIELD");
   }
 
@@ -593,7 +593,7 @@ function validateVendorContentPatch(body: unknown): VendorContentPatch {
         (typeof email !== "string" || email.length > 320)) {
       throw new Error("INVALID_CONTACT_EMAIL");
     }
-    // Production cần validation email theo yêu cầu nghiệp vụ.
+    // Production needs email validation matching business requirements.
     patch.contactEmail = email as string | null;
   }
 
@@ -601,9 +601,9 @@ function validateVendorContentPatch(body: unknown): VendorContentPatch {
 }
 ~~~
 
-**Allowlist trường** và **quyền thực hiện action** là hai kiểm soát khác nhau. Đoạn validation ngăn chỉnh `ownerId` hoặc `bankAccount` qua endpoint patch chung, nhưng chưa xác minh actor là editor hay owner. Handler phải làm cả hai.
+**Field allowlisting** and **permission to perform the action** are two distinct controls. The validation snippet blocks editing `ownerId` or `bankAccount` via the general patch endpoint, but has not yet verified the actor is an editor or owner. The handler must do both.
 
-### Một handler PATCH có kiểm soát
+### A controlled PATCH handler
 
 ~~~ts
 async function patchVendor(request: Request, vendorId: string) {
@@ -613,7 +613,7 @@ async function patchVendor(request: Request, vendorId: string) {
 
   const membership = await db.findMembership(
     actor.id,
-    vendor.tenantId // Lấy từ resource thật.
+    vendor.tenantId // Taken from real resource.
   );
 
   const canEdit = membership !== null &&
@@ -636,34 +636,34 @@ async function patchVendor(request: Request, vendorId: string) {
   });
   if (!updated) return conflictOrNotFound();
 
-  // Không trả entity updated thô: DTO đọc vẫn kiểm field-level.
+  // Do not return raw updated entity: read DTO still enforces field-level checks.
   return ok(await buildAuthorizedVendorView(actor, updated));
 }
 ~~~
 
-Ở đây các hàm `requireAuthenticatedActor`, `db`, `buildAuthorizedVendorView` và response là giao diện minh họa, cần implementation riêng. Code production phải xử lý lỗi PIP/database và audit bắt buộc theo hướng fail closed. Validation kiểu và quyền field-level riêng cho mỗi field vẫn cần thiết nếu về sau cho role khác sửa `contactEmail` nhưng không sửa `displayName`.
+Here `requireAuthenticatedActor`, `db`, `buildAuthorizedVendorView`, and responses are illustrative interfaces requiring dedicated implementations. Production code must handle PIP/database failures and mandatory audits by failing closed. Type validation and per-field write permissions remain necessary if another role is later permitted to edit `contactEmail` without editing `displayName`.
 
-### PATCH với `undefined`, `null` và key vắng mặt
+### PATCH with `undefined`, `null`, and absent keys
 
-Phải định nghĩa ngữ nghĩa rõ:
+Define clear semantics:
 
-- **Key vắng mặt:** giữ giá trị cũ.
-- **`contactEmail: null`:** xóa email nếu policy và validation cho phép.
-- **`displayName: null`:** từ chối nếu tên bắt buộc là string không rỗng.
-- **Field bị cấm:** từ chối hoặc bỏ qua theo hợp đồng rõ ràng; không được ghi field đó.
+- **Absent key:** preserve old value.
+- **`contactEmail: null`:** clear email if policy and validation allow.
+- **`displayName: null`:** reject if name must be a non-empty string.
+- **Forbidden field:** reject or strip per clear contract; never write that field.
 
-Không tự chuyển mọi giá trị `undefined`/`null` thành giá trị mặc định rồi tạo side effect ngoài yêu cầu.
+Never coerce all `undefined`/`null` values into defaults and cause unintended side effects.
 
-## 11. SQL: projection khi đọc và điều kiện khi ghi
+## 11. SQL: projection on read and conditions on write
 
-### Không dùng SELECT * cho response nhạy cảm
+### Do not use SELECT * for sensitive responses
 
 ~~~sql
--- CÓ RỦI RO nếu toàn bộ hàng được serialize thẳng ra response:
+-- RISKY if entire row is serialized directly into response:
 SELECT * FROM vendors WHERE id = :vendor_id;
 ~~~
 
-Một truy vấn chỉ chọn metadata cần thiết an toàn hơn:
+A query selecting only necessary metadata is safer:
 
 ~~~sql
 SELECT v.id, v.tenant_id, v.owner_id, v.status,
@@ -677,9 +677,9 @@ WHERE v.id = :vendor_id
   AND v.tenant_id = :verified_tenant_id;
 ~~~
 
-**Truy vấn có scope chưa đủ để cấp quyền field:** nó chỉ giới hạn hàng và lấy field nền. Đối với `contactEmail`, `taxId` hoặc `riskNote`, PEP/PDP phải kiểm tra quyền field tương ứng rồi mới quyết định truy xuất/serialize giá trị. Nếu API dùng một query nhiều field để đánh giá, không được gửi/raw log những field chưa được Permit.
+**A scoped query alone is insufficient to grant field permissions:** it only restricts rows and retrieves baseline fields. For `contactEmail`, `taxId`, or `riskNote`, the PEP/PDP must check the corresponding field permissions before fetching/serializing values. If the API uses a multi-field query for evaluation, never send or raw-log unpermitted fields.
 
-### Conditional UPDATE chống TOCTOU
+### Conditional UPDATE against TOCTOU
 
 ~~~sql
 UPDATE vendors AS v
@@ -701,63 +701,63 @@ WHERE v.id = :vendor_id
 RETURNING v.id, v.version;
 ~~~
 
-Câu lệnh minh họa chỉ sửa **`display_name`**. Nếu muốn sửa `contact_email`, phải thêm cột đó theo allowlist và policy, không thêm `owner_id`/`tenant_id`/`bank_account`. Nếu UPDATE trả **0 hàng**, không được báo đã sửa thành công.
+This illustrative statement modifies only **`display_name`**. To edit `contact_email`, add that column per allowlist and policy—never `owner_id`/`tenant_id`/`bank_account`. If the UPDATE returns **0 rows**, never report a successful edit.
 
-**Race condition:** owner, status, membership hoặc chính sách field có thể đổi sau khi đánh giá nhưng trước khi commit. SQL với version và điều kiện giúp giảm TOCTOU; với thu hồi membership đồng thời cần xác định isolation/lock hoặc cơ chế nhất quán phù hợp. Quyết định Permit trước đó không phải giấy phép vĩnh viễn để ghi.
+**Race condition:** owner, status, membership, or field policy can change after evaluation and before commit. SQL with version and conditions helps reduce TOCTOU; for concurrent membership revocation, determine appropriate isolation/locking or consistency mechanisms. A prior Permit decision is not a permanent license to write.
 
-### DB-level protection là phòng thủ bổ sung
+### DB-level protection is complementary defense
 
-Có thể kết hợp:
+You can combine:
 
-- **Row-Level Security (RLS):** hạn chế hàng theo tenant/subject.
-- **Column privilege / view:** chỉ cho một vai trò DB được SELECT những cột cần thiết.
-- **Stored procedure hoặc command API:** thực hiện action nhạy cảm qua lối đi có kiểm soát.
-- **Mã hóa theo cột:** giảm lộ dữ liệu khi backup/storage bị xem trái quyền.
-- **Audit database:** hỗ trợ truy vết việc truy vấn/đổi trường nhạy cảm.
+- **Row-Level Security (RLS):** restrict rows by tenant/subject.
+- **Column privileges / views:** grant a DB role SELECT only on required columns.
+- **Stored procedures or command APIs:** perform sensitive actions through controlled pathways.
+- **Column-level encryption:** reduce exposure if backups/storage are read without authorization.
+- **Database auditing:** support tracing queries/modifications on sensitive fields.
 
-Những cơ chế này không tự hiểu toàn bộ **role nghiệp vụ, mục đích, case, step-up** và obligations ở ứng dụng. Đặc biệt, service account được quyền SELECT một cột trong DB **không có nghĩa mọi user gọi service đều có quyền xem cột ấy**.
+These mechanisms do not inherently understand all application-level **business roles, purposes, cases, step-up**, and obligations. In particular, a service account having SELECT privilege on a DB column **does not mean every user calling the service is allowed to view that column**.
 
-## 12. Mã hóa, hashing, tokenization và masking khác field authorization
+## 12. How encryption, hashing, tokenization, and masking differ from field authorization
 
-| Cơ chế | Bảo vệ gì? | Không thay thế được điều gì? |
+| Mechanism | What does it protect? | What does it not replace? |
 | --- | --- | --- |
-| **Encryption at rest** | Giảm rủi ro khi file/backup/storage bị lộ | API vẫn có thể giải mã rồi trả cho người không có quyền |
-| **Encryption in transit (TLS)** | Bảo vệ kênh truyền khi thiết lập đúng | Không tự kiểm role/owner/field |
-| **Hashing một chiều** | Phù hợp một số giá trị chỉ cần kiểm tra đối chiếu | Không dùng nếu nghiệp vụ phải khôi phục số tài khoản đầy đủ |
-| **Tokenization** | Thay giá trị thật bằng token, hạn chế nơi lưu dữ liệu gốc | Dịch vụ giải token vẫn cần authorization |
-| **Masking/redaction** | Giới hạn phần dữ liệu người nhận nhìn thấy | Không bảo vệ nếu server đã gửi full value xuống client |
-| **Field-level authorization** | Quyết định ai được đọc/sửa field nào, khi nào | Không tự mã hóa khi lưu hoặc truyền |
-| **Data minimization** | Giảm lượng dữ liệu thu thập/trả ra | Vẫn phải kiểm quyền với dữ liệu còn lại |
+| **Encryption at rest** | Reduces risk if files/backups/storage leak | API may still decrypt and return to an unauthorized person |
+| **Encryption in transit (TLS)** | Protects transmission channel when properly configured | Does not check role/owner/field |
+| **One-way hashing** | Suits values needing only comparison checks | Unusable if business must recover full account number |
+| **Tokenization** | Replaces real value with token, limiting raw storage locations | Detokenization service still requires authorization |
+| **Masking/redaction** | Limits portion of data the recipient sees | No protection if server already sent full value to client |
+| **Field-level authorization** | Decides who may read/edit which field and when | Does not encrypt data at rest or in transit |
+| **Data minimization** | Reduces volume of data collected/returned | Remaining data still requires authorization checks |
 
-Vì thế, **“dữ liệu đã mã hóa” không phải lý do để bỏ qua field-level check**. Nếu endpoint decrypt và serialize giá trị, người dùng không có quyền vẫn có thể thấy plaintext.
+Thus, **"data is encrypted" is never a reason to skip field-level checks**. If the endpoint decrypts and serializes the value, an unauthorized user can still see plaintext.
 
-### Key management và phân tách nhiệm vụ
+### Key management and separation of duties
 
-Với field rất nhạy cảm, quyền dùng KMS/decrypt nên được giới hạn theo workload và operation. Mô hình hai lớp:
+For highly sensitive fields, KMS/decrypt permissions should be restricted per workload and operation. Two-layer model:
 
-1. PEP/PDP xác nhận **quyền nghiệp vụ** đối với actor, action, field, resource và context.
-2. Workload được ủy quyền mới có quyền **giải mã kỹ thuật** trong phạm vi tối thiểu để hoàn thành action.
+1. PEP/PDP confirms **business authorization** for actor, action, field, resource, and context.
+2. Only the authorized workload holds **technical decryption** privilege within the minimal scope needed to complete the action.
 
-Nếu kẻ tấn công lạm dụng một service account rộng quyền, lớp KMS/DB và audit giúp giảm tác động nhưng không cứu được một API cố ý trả giá trị cho caller trái quyền.
+If an attacker abuses an overly broad service account, KMS/DB layers and audits reduce blast radius, yet cannot rescue an API that intentionally returns values to unauthorized callers.
 
-## 13. Rò field qua các đường không hiển nhiên
+## 13. Leaking fields via non-obvious paths
 
-### 13.1. List, search, autocomplete và count
+### 13.1. List, search, autocomplete, and count
 
-Một endpoint `GET /vendors` có thể không trả `taxId` trực tiếp nhưng hỗ trợ filter `?taxId=...` hoặc sort theo `riskNote`. Cách phản hồi có thể cho attacker **suy luận dữ liệu nhạy cảm**.
+A `GET /vendors` endpoint might omit `taxId` directly yet support filtering `?taxId=...` or sorting by `riskNote`. Response behavior can let an attacker **infer sensitive data**.
 
-| Bề mặt | Cách rò có thể xảy ra | Kiểm soát |
+| Surface | How leakage can happen | Control |
 | --- | --- | --- |
-| Filter | Tìm vendor theo số tài khoản, suy ra tài khoản có tồn tại | Chỉ cho filter trên field được phép hoặc kênh tra cứu đặc biệt |
-| Sort | Thứ tự kết quả làm lộ giá trị/rank của field nhạy cảm | Giới hạn sort key theo policy |
-| Count/aggregate | Đếm bản ghi thỏa điều kiện sensitive | Scope kết quả và hạn chế aggregate |
-| Error | Exception chứa giá trị field hoặc SQL params | Redact lỗi và log theo chính sách |
-| Pagination | Đếm trước lọc làm lộ số bản ghi ngoài scope | Filter theo quyền trước count/page |
-| Preview/search snippet | Trích đoạn chứa `riskNote` hoặc `taxId` | Áp field-level policy cho snippet |
+| Filter | Searching vendor by account number, inferring account exists | Allow filtering only on permitted fields or dedicated lookup channels |
+| Sort | Result ordering reveals value/rank of sensitive field | Restrict sort keys per policy |
+| Count/aggregate | Counting records matching a sensitive condition | Scope results and restrict aggregates |
+| Error | Exception contains field value or SQL params | Redact errors and log per policy |
+| Pagination | Pre-filter counts expose out-of-scope record counts | Filter by permissions before counting/paging |
+| Preview/search snippet | Snippet contains `riskNote` or `taxId` | Apply field-level policy to snippets |
 
-Một filter chỉ nên xuất hiện trong truy vấn người dùng khi **người dùng có quyền dùng thông tin của field đó theo mục đích đã định**. Không được nghĩ “không trả field thì không thể lộ field”.
+A filter should appear in a user query only when **the user is authorized to use that field's information for the intended purpose**. Never assume "not returning the field means it cannot leak."
 
-### 13.2. GraphQL và nested resolver
+### 13.2. GraphQL and nested resolvers
 
 ~~~graphql
 query {
@@ -772,34 +772,34 @@ query {
 }
 ~~~
 
-Nếu schema expose `bankAccount` hoặc `riskNote`, mỗi **field resolver** phải enforce quyền, không chỉ kiểm tra `vendor` ở root. GraphQL introspection hoặc tên field không nhất thiết là bí mật; nguy cơ là resolver trả giá trị vì cho rằng parent đã được Permit.
+If the schema exposes `bankAccount` or `riskNote`, every **field resolver** must enforce permissions, not just check `vendor` at the root. GraphQL introspection or field names are not necessarily secret; the danger is resolvers returning values assuming the parent was Permitted.
 
-Một thiết kế có thể **không đưa field reveal cực nhạy cảm vào schema query chung**, thay bằng mutation/command chuyên biệt có step-up, audit và policy. Nếu dùng GraphQL directives như `@auth`, phải bảo đảm middleware áp dụng cho nested resolver, fragments, aliases và batch, không chỉ một đường code.
+One design option is **excluding ultra-sensitive reveal fields from the general query schema**, substituting dedicated mutations/commands with step-up, auditing, and policy. When using GraphQL directives like `@auth`, ensure middleware applies to nested resolvers, fragments, aliases, and batching—not just one code path.
 
 ### 13.3. JSON serialization, ORM, GraphQL DataLoader
 
-- Không trả entity ORM nguyên vẹn hoặc gọi `JSON.stringify(dbRecord)` trên object chứa secret.
-- Không dùng `...record` rồi xóa một số field theo blacklist dễ bỏ sót field mới.
-- Cache DataLoader hoặc object response theo **tenant/subject/field scope/policy version** khi dữ liệu phụ thuộc quyền; tránh cache object đã lộ full field rồi tái sử dụng cho viewer.
-- Kiểm tra serializer tự động có thể thêm nested property hoặc metadata không mong muốn.
+- Never return raw ORM entities or call `JSON.stringify(dbRecord)` on objects containing secrets.
+- Never use `...record` and strip a few fields via a blacklist that easily misses new fields.
+- Scope DataLoader or object response caches by **tenant/subject/field scope/policy version** when data depends on permissions; avoid caching full-field objects and reusing them for viewers.
+- Inspect automatic serializers that may attach nested properties or unwanted metadata.
 
-### 13.4. Export, CSV/PDF và background job
+### 13.4. Exports, CSV/PDF, and background jobs
 
-File báo cáo là **một đường xuất dữ liệu**. User có quyền đọc danh sách vendor chưa chắc được export `taxId`, `bankAccount` hoặc `riskNote`.
+Report files are **a data export path**. A user permitted to read a vendor list is not necessarily permitted to export `taxId`, `bankAccount`, or `riskNote`.
 
-Đối với job export:
+For export jobs:
 
-1. API kiểm function `vendor.export` và phạm vi object.
-2. Manifest export có **danh sách cột được phép**, actor/effective subject, tenant, purpose, policy version và thời hạn.
-3. Worker không dùng quyền kỹ thuật rộng để thêm cột; nếu cần tái đánh giá quyền khi chạy, làm rõ chính sách.
-4. File lưu ở bucket/kho có ACL, TTL, ký URL ngắn hạn; endpoint tải file cũng kiểm quyền.
-5. Header CSV/metadata, tên file, preview, logs và các bản sao tạm **không được chứa secret trái quyền**.
+1. API checks `vendor.export` function and object scope.
+2. Export manifest holds **permitted column list**, actor/effective subject, tenant, purpose, policy version, and expiration.
+3. Worker does not use broad technical privileges to add extra columns; if re-evaluating permissions at runtime, clarify policy.
+4. Files sit in buckets/stores with ACLs, TTLs, and short-lived signed URLs; download endpoints also check permissions.
+5. CSV headers/metadata, filenames, previews, logs, and temporary copies **must not contain unauthorized secrets**.
 
-CSV formula injection là rủi ro riêng khi xuất dữ liệu do người dùng nhập; cần escape phù hợp, nhưng **escape CSV không thay thế authorization cột**.
+CSV formula injection is a separate risk when exporting user-supplied data; escape appropriately, yet **CSV escaping does not replace column authorization**.
 
-### 13.5. Audit, telemetry, crash report và log
+### 13.5. Audit, telemetry, crash reports, and logs
 
-Log request/response body toàn phần có thể làm lộ dữ liệu ngay cả khi API response chuẩn đã được mask. Hãy dùng **structured audit**:
+Logging full request/response bodies can leak data even when standard API responses are masked. Use **structured auditing**:
 
 ~~~json
 {
@@ -817,69 +817,69 @@ Log request/response body toàn phần có thể làm lộ dữ liệu ngay cả
 }
 ~~~
 
-Lưu **tên field và quyết định**, không lưu **giá trị bankAccount**. Với delegation/impersonation, cần ghi actor thực và effective subject riêng. Reason nội bộ như thiếu role/case không nhất thiết phải gửi ra client vì có thể lộ existence hoặc phân loại của tài nguyên.
+Store **field names and decisions**, not **bankAccount values**. For delegation/impersonation, log real actor and effective subject separately. Internal reasons like missing role/case do not necessarily need to be sent to the client, as they can reveal resource existence or classification.
 
-## 14. Đổi quyền đọc một field theo thời gian
+## 14. Changing field read permissions over time
 
-Quyền field-level có thể thay đổi khi:
+Field-level permissions can change when:
 
-- user chuyển role hoặc membership bị suspended;
-- vendor đổi owner/tenant theo quy trình hợp lệ;
-- case kiểm toán hoàn tất, purpose không còn hợp lệ;
-- phiên step-up hết hạn;
-- classification của field/resource được nâng cấp;
-- policy version mới hạn chế khả năng reveal;
-- một export job đang chạy hoặc signed URL đã phát hành.
+- a user switches roles or membership is suspended;
+- a vendor changes owner/tenant via a valid workflow;
+- an audit case closes and the purpose is no longer valid;
+- a step-up session expires;
+- a field/resource classification is upgraded;
+- a new policy version restricts reveal capabilities;
+- an export job is running or a signed URL has been issued.
 
-**Permit cache phải có scope đúng**: actor, action, resource, tenant, field, context liên quan và policy version. Không dùng Permit đã cache cho `displayName` để đọc `bankAccount`. Với các action tiết lộ nhạy cảm, cân nhắc yêu cầu quyết định mới và không cache plaintext ở tầng phản hồi.
+**Permit caches must be properly scoped**: actor, action, resource, tenant, field, relevant context, and policy version. Never use a cached Permit for `displayName` to read `bankAccount`. For sensitive disclosure actions, consider requiring fresh decisions and avoiding plaintext caching at the response layer.
 
-### Thay đổi schema phải được xem là thay đổi bảo mật
+### Schema changes must be treated as security changes
 
-Khi developer thêm một field `bankRoutingNumber` vào entity, cần:
+When a developer adds a `bankRoutingNumber` field to an entity, they must:
 
-1. Phân loại và xác định data owner.
-2. Quyết định field có nằm trong API nào không.
-3. Gán policy read/write/mask/obligation.
-4. Thêm test positive và negative.
-5. Kiểm tra migration, cache, export, DataLoader và logging.
-6. Chỉ triển khai khi **không có default exposure** qua serializer tự động.
+1. Classify it and identify the data owner.
+2. Decide whether the field belongs in any API.
+3. Assign read/write/mask/obligation policies.
+4. Add positive and negative tests.
+5. Check migrations, caches, exports, DataLoaders, and logging.
+6. Deploy only when **there is no default exposure** via automatic serializers.
 
-Một catalog field được review giúp tránh việc thêm field mới làm mở rộng quyền của tất cả người dùng đang có permission `vendor.read`.
+A reviewed field catalog prevents adding new fields from widening permissions for everyone holding `vendor.read`.
 
-## 15. Ma trận kiểm thử field-level authorization
+## 15. Field-level authorization test matrix
 
-### Dữ liệu mẫu
+### Sample data
 
-- `V-101` thuộc `T-A`, owner Minh, status `draft`; có các field `displayName`, `contactEmail`, `taxId`, `bankAccountLast4`, `riskNote` và giá trị bank account mã hóa.
-- Minh: editor active của `T-A`, owner `V-101`.
-- Lan: finance active của `T-A`; có case `C-7` hợp lệ cho `V-101`.
-- Hòa: auditor active của `T-A`; có audit case `A-3` được phân công.
-- Bình: viewer active tại `T-A`.
-- Hoa: finance active tại `T-B`, **không** có membership ở `T-A`.
+- `V-101` belongs to `T-A`, owner Minh, status `draft`; has fields `displayName`, `contactEmail`, `taxId`, `bankAccountLast4`, `riskNote`, and encrypted bank account value.
+- Minh: active editor in `T-A`, owner of `V-101`.
+- Lan: active finance in `T-A`; holds valid case `C-7` for `V-101`.
+- Hoa: active auditor in `T-A`; holds assigned audit case `A-3`.
+- Binh: active viewer in `T-A`.
+- Hoa: active finance in `T-B`, **no** membership in `T-A`.
 
-| Request / context | Kết quả mong đợi | Điều phải chứng minh |
+| Request / context | Expected outcome | What must be proven |
 | --- | --- | --- |
-| Bình đọc `V-101` | Chỉ các field được cấp, ví dụ `displayName` | Không có `taxId`/`riskNote`/full account trong JSON |
-| Minh đọc `V-101` | `displayName`, `contactEmail` | Owner không tự xem mọi field |
-| Lan đọc `taxId` với purpose compliance và case `C-7` | Permit | Case đúng actor/vendor/tenant và còn hạn |
-| Lan đọc `taxId` với purpose general | Deny field | Role finance chưa đủ nếu thiếu mục đích |
-| Lan xem `bankAccountLast4` trong payout-review hợp lệ | Permit dạng rút gọn | Không suy ra full reveal |
-| Lan reveal `bankAccount` nhưng chưa step-up | Deny/challenge | Không giải mã hay gửi full value |
-| Lan reveal với case, purpose, step-up hợp lệ | Có thể Permit | Obligations audit và chính sách cuối cùng |
-| Hòa đọc `riskNote` với case `A-3` | Permit | Auditor có phân công hợp lệ |
-| Hòa đọc `riskNote` khi case hết hạn | Deny field | Không dùng grant cũ |
-| Minh đọc `riskNote` dù là owner | Deny field | Ownership không tự vượt policy auditor |
-| Hoa ở `T-B` đọc field của `V-101` | Deny | Tenant isolation áp trước cả field |
-| Bình gửi PATCH `bankAccount` | Deny và không cập nhật | Mass assignment không cho phép |
-| Minh PATCH `displayName` khi vendor draft | Permit nếu các điều kiện ghi còn đúng | Chỉ field allowlist được cập nhật |
-| Minh PATCH `ownerId` / `tenantId` | Từ chối | Không thay quan hệ quyền qua PATCH |
-| PIP timeout khi kiểm case | Không tiết lộ field phụ thuộc case | Không có evidence đáng tin |
-| PDP trả Permit cho field khác | Không dùng kết quả sai scope | Binding action/resource/field phải đúng |
-| Policy đổi sau khi export job được tạo | Theo rule freshness đã định | Không xuất thêm field sau khi bị thu hồi |
+| Binh reads `V-101` | Only granted fields, e.g., `displayName` | No `taxId`/`riskNote`/full account in JSON |
+| Minh reads `V-101` | `displayName`, `contactEmail` | Owner does not automatically view all fields |
+| Lan reads `taxId` with compliance purpose and case `C-7` | Permit | Case matches actor/vendor/tenant and is unexpired |
+| Lan reads `taxId` with general purpose | Deny field | Finance role alone is insufficient without purpose |
+| Lan views `bankAccountLast4` in valid payout-review | Permit truncated form | Does not imply full reveal |
+| Lan reveals `bankAccount` without step-up | Deny/challenge | Does not decrypt or send full value |
+| Lan reveals with valid case, purpose, step-up | May Permit | Audit obligations and final policy applied |
+| Hoa reads `riskNote` with case `A-3` | Permit | Auditor has valid assignment |
+| Hoa reads `riskNote` when case expired | Deny field | No stale grant usage |
+| Minh reads `riskNote` despite being owner | Deny field | Ownership does not override auditor policy |
+| Hoa in `T-B` reads fields of `V-101` | Deny | Tenant isolation applies before fields |
+| Binh sends PATCH `bankAccount` | Deny and do not update | Mass assignment disallowed |
+| Minh PATCHes `displayName` while vendor is draft | Permit if remaining write conditions hold | Only allowlisted field updated |
+| Minh PATCHes `ownerId` / `tenantId` | Rejected | Cannot alter authorization relations via PATCH |
+| PIP timeout when checking case | Do not disclose case-dependent fields | No trustworthy evidence |
+| PDP returns Permit for another field | Do not use mismatched-scope result | Action/resource/field binding must match |
+| Policy changes after export job creation | Follows defined freshness rule | Does not export additional fields after revocation |
 
-### Unit test TypeScript với `node:test`
+### TypeScript unit tests with `node:test`
 
-Giả định import các type và hàm ở mục 8 cùng policy test, ví dụ:
+Assumes importing types and functions from section 8 and test policy, e.g.:
 
 ~~~ts
 import test from "node:test";
@@ -897,7 +897,7 @@ const vendor: Vendor = {
   tenantId: "T-A",
   ownerId: "minh",
   status: "draft",
-  displayName: "Công ty Sao Bắc",
+  displayName: "Sao Bac Company",
   contactEmail: "contact@example.test",
   taxId: "TAX-DEMO-42",
   bankAccountCiphertext: "ENCRYPTED-DEMO-VALUE",
@@ -924,7 +924,7 @@ function view(
   });
 }
 
-test("editor owner chỉ thấy field được Permit", () => {
+test("editor owner sees only Permitted fields", () => {
   const result = view();
   assert.deepEqual(Object.keys(result!).sort(),
     ["id", "displayName", "contactEmail"].sort());
@@ -932,7 +932,7 @@ test("editor owner chỉ thấy field được Permit", () => {
   assert.equal("bankAccountCiphertext" in result!, false);
 });
 
-test("role finance với purpose/case hợp lệ mới đọc taxId", () => {
+test("finance role requires valid purpose/case to read taxId", () => {
   const result = view({
     membership: { ...editor, role: "finance" },
     context: {
@@ -946,7 +946,7 @@ test("role finance với purpose/case hợp lệ mới đọc taxId", () => {
   assert.equal("riskNote" in result!, false);
 });
 
-test("sai tenant hoặc membership suspended không có view", () => {
+test("wrong tenant or suspended membership gets no view", () => {
   assert.equal(view({
     membership: { ...editor, tenantId: "T-B" }
   }), null);
@@ -955,7 +955,7 @@ test("sai tenant hoặc membership suspended không có view", () => {
   }), null);
 });
 
-test("auditor không có case không thấy riskNote", () => {
+test("auditor without case does not see riskNote", () => {
   const result = view({
     membership: { ...editor, role: "auditor" },
     context: { ...basicContext, purpose: "audit" }
@@ -963,7 +963,7 @@ test("auditor không có case không thấy riskNote", () => {
   assert.equal("riskNote" in result!, false);
 });
 
-test("PATCH từ chối field owner, bankAccount, tenant", () => {
+test("PATCH rejects owner, bankAccount, tenant fields", () => {
   for (const key of ["ownerId", "bankAccount", "tenantId"]) {
     assert.throws(() =>
       validateVendorContentPatch({ [key]: "attacker-value" })
@@ -972,72 +972,72 @@ test("PATCH từ chối field owner, bankAccount, tenant", () => {
 });
 ~~~
 
-### Integration test cần kiểm những gì?
+### What should integration tests verify?
 
-Unit test chỉ chứng minh policy/projection tại chỗ; cần test qua API/service thật:
+Unit tests prove only local policy/projection logic; test through the real API/service:
 
-1. **HTTP response body:** tìm cả tên key lẫn giá trị bí mật, không chỉ so mã 403/200.
-2. **Database:** bản ghi không bị đổi field bị cấm khi PATCH lẫn field hợp lệ và field trái quyền.
-3. **GraphQL:** resolver nested, alias/fragment không bypass quyền field.
-4. **List/search/filter/count:** không trả hoặc suy ra field/đối tượng trái quyền.
-5. **Cache/CDN/DataLoader:** request của finance không làm viewer nhìn thấy response đã mở rộng.
-6. **Logs/traces/errors:** không chứa plaintext của field bị Deny hoặc giá trị nhạy cảm dư thừa.
-7. **Exports/file:** manifest cột chỉ chứa field được cấp; URL tải kiểm quyền và hết hạn.
-8. **Concurrency:** thu hồi role, case, owner hoặc đổi status giữa Permit và commit.
-9. **Fault injection:** timeout PIP/PDP/KMS/audit, malformed decision, binding sai action/field.
-10. **Serialization regression:** thêm field mới vào entity không làm nó xuất hiện tự động trong response.
+1. **HTTP response body:** check both key names and secret values, not just 403/200 codes.
+2. **Database:** record does not modify forbidden fields when PATCH mixes valid and unauthorized fields.
+3. **GraphQL:** nested resolvers, aliases/fragments do not bypass field permissions.
+4. **List/search/filter/count:** neither return nor infer unauthorized fields/objects.
+5. **Cache/CDN/DataLoader:** finance requests do not expose expanded responses to viewers.
+6. **Logs/traces/errors:** do not contain plaintext of Denied fields or redundant sensitive values.
+7. **Exports/files:** column manifest contains only granted fields; download URLs enforce permissions and expiration.
+8. **Concurrency:** revoking role, case, owner, or changing status between Permit and commit.
+9. **Fault injection:** PIP/PDP/KMS/audit timeouts, malformed decisions, mismatched action/field bindings.
+10. **Serialization regression:** adding a new field to the entity does not automatically expose it in responses.
 
-**Bất biến kiểm thử:** Không có Permit cuối cùng đúng **actor + action + resource + tenant + field + context** thì **không đọc, không ghi và không tiết lộ** field đó qua bất kỳ đường nào.
+**Testing invariant:** Without a valid final Permit matching **actor + action + resource + tenant + field + context**, **never read, write, or disclose** that field through any path.
 
-## 16. Những sai lầm thường gặp
+## 16. Common mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Được đọc vendor nghĩa là đọc mọi cột | Lộ `bankAccount`, `riskNote` | Policy từng field/field set |
-| Chỉ ẩn field ở UI | Trình duyệt vẫn nhận plaintext | Projection ở server |
-| Trả `{ ...entity }` cho API | Field mới tự lộ khi thêm schema | Response DTO allowlist |
-| Dùng blacklist xóa `password` nhưng quên `taxId` | Bỏ sót field nhạy cảm | Default deny, phân loại và allowlist |
-| Role finance ở tenant khác | Cross-tenant disclosure | Kiểm membership theo tenant resource |
-| Owner được đọc mọi field | Bỏ qua giới hạn nghiệp vụ, compliance | Kết hợp owner với permission/ABAC |
-| “Đã mã hóa trong DB” là đủ | API giải mã và trả trái quyền | Authorization trước decrypt/reveal |
-| Client gửi `purpose=compliance` là được | Giả mạo mục đích | Xác minh case/purpose tại server |
-| `canUpdateVendor` cho đổi cả owner | Mass assignment và privilege escalation | Allowlist field + action transfer riêng |
-| Đọc field qua GraphQL nested không kiểm | Rò dữ liệu đường phụ | Resolver/PEP dùng policy chung |
-| Cache response finance dùng cho viewer | Cross-user field leakage | Cache theo quyền/scope, hạn chế cache secret |
-| Log toàn bộ request/response | Secret rò qua telemetry | Redaction và structured audit |
-| Cho export `SELECT *` | Lộ hàng loạt cột | Column manifest và field-level policy |
-| Mặc định Permit khi policy unknown/PIP lỗi | Fail-open | Explicit allow, fail closed |
-| Chỉ test mã HTTP | Side effect hoặc body vẫn lộ | Kiểm DB, payload, log, queue, file |
+| Reading vendor means reading every column | Leaks `bankAccount`, `riskNote` | Per-field / field-set policy |
+| Hiding fields only in the UI | Browser still receives plaintext | Server-side projection |
+| Returning `{ ...entity }` from API | New fields leak on schema addition | Allowlist response DTO |
+| Blacklist stripping `password` while forgetting `taxId` | Misses sensitive fields | Default deny, classify, and allowlist |
+| Finance role from another tenant | Cross-tenant disclosure | Check membership against resource tenant |
+| Owner can read every field | Bypasses business limits, compliance | Combine owner with permission/ABAC |
+| "Encrypted in DB" is enough | API decrypts and returns unauthorized data | Authorize before decrypt/reveal |
+| Client sending `purpose=compliance` suffices | Purpose spoofing | Verify case/purpose on server |
+| `canUpdateVendor` allows changing owner too | Mass assignment and privilege escalation | Field allowlist + separate transfer action |
+| Reading field via unchecked nested GraphQL | Secondary-path data leak | Resolvers/PEP use shared policy |
+| Finance cached response reused for viewer | Cross-user field leakage | Cache by permission/scope; limit secret caching |
+| Logging full request/response | Secrets leak into telemetry | Redaction and structured audit |
+| Export runs `SELECT *` | Bulk column exposure | Column manifest and field-level policy |
+| Defaulting to Permit on unknown policy/PIP error | Fail-open | Explicit allow, fail closed |
+| Testing only HTTP codes | Side effects or body still leak | Inspect DB, payload, logs, queues, files |
 
-## 17. Bài tập thiết kế chính sách sensitive field
+## 17. Sensitive field policy design exercise
 
-Một ứng dụng nhân sự có:
+An HR application has:
 
-- `employee.displayName`, `department`: thông tin cần hiển thị cho nhân viên cùng doanh nghiệp.
-- `employee.personalEmail`, `homeAddress`: thông tin cá nhân cần hạn chế đọc.
-- `employee.salary`: thông tin tài chính rất nhạy cảm.
-- `employee.bankAccount`: tài khoản nhận lương, thay đổi cần quy trình kiểm soát.
-- `employee.managerId`, `tenantId`: dữ liệu quan hệ có ảnh hưởng tới phân quyền.
+- `employee.displayName`, `department`: information needed for display to employees in the same company.
+- `employee.personalEmail`, `homeAddress`: personal information requiring restricted reads.
+- `employee.salary`: highly sensitive financial information.
+- `employee.bankAccount`: payroll deposit account; changes require a controlled workflow.
+- `employee.managerId`, `tenantId`: relational data affecting authorization.
 
-Role:
+Roles:
 
-- `employee`: xem hồ sơ của chính mình theo phạm vi chính sách.
-- `manager`: xem dữ liệu công việc của thành viên báo cáo trực tiếp, **không tự xem salary**.
-- `payroll_officer`: xử lý lương theo tenant và kỳ thanh toán hợp lệ.
-- `hr_admin`: quản lý thông tin nhân sự được ủy quyền, không tự sửa bankAccount qua PATCH thông thường.
+- `employee`: views their own profile within policy scope.
+- `manager`: views work data of direct reports, **does not automatically view salary**.
+- `payroll_officer`: processes payroll per valid tenant and pay period.
+- `hr_admin`: manages authorized HR information, does not arbitrarily edit bankAccount via regular PATCH.
 
-### Nhiệm vụ
+### Tasks
 
-1. Lập bảng field classification, action đọc/ghi và role có thể được xem xét cấp permission.
-2. Định nghĩa rule `employee.salary.read` kết hợp role payroll, tenant, kỳ lương và mục đích nghiệp vụ.
-3. Vì sao được đọc hồ sơ nhân viên không tự cho phép đọc `salary`?
-4. Thiết kế endpoint đổi `bankAccount`: ai được đề xuất, ai xác nhận, cần step-up và audit gì?
-5. Trình bày response an toàn khi manager gọi `GET /employees/:id` và không có quyền xem salary.
-6. Viết ít nhất tám test âm, trong đó có khác tenant, manager không có quyền payroll, PIP timeout, mass assignment, list export và GraphQL nested field.
+1. Create a table of field classifications, read/write actions, and roles eligible to be considered for permissions.
+2. Define the `employee.salary.read` rule combining payroll role, tenant, pay period, and business purpose.
+3. Why does permission to read an employee record not automatically permit reading `salary`?
+4. Design the endpoint to change `bankAccount`: who proposes, who confirms, what step-up and auditing are needed?
+5. Show a safe response when a manager calls `GET /employees/:id` without salary view permission.
+6. Write at least eight negative tests, including cross-tenant, manager lacking payroll permission, PIP timeout, mass assignment, list export, and GraphQL nested fields.
 
-### Gợi ý giải pháp
+### Solution hints
 
-**Policy tham khảo:**
+**Reference policy:**
 
 ~~~text
 PERMIT employee.salary.read
@@ -1047,47 +1047,47 @@ PERMIT employee.salary.read
   AND role(subject, employee.tenantId) == payroll_officer
   AND activePayrollPeriod(context, employee)
   AND verifiedPurpose(context, "payroll-processing")
-  AND các nghĩa vụ audit/step-up theo policy đã đạt.
+  AND policy audit/step-up obligations are satisfied.
 
-DEFAULT: không tiết lộ salary.
+DEFAULT: do not disclose salary.
 ~~~
 
-Đây chỉ là ví dụ; một sản phẩm có thể cho chính nhân viên đọc lương của họ qua **rule riêng**, không phải tự động cho mọi role employee. Manager có thể thấy `displayName` và `department` khi quan hệ team hợp lệ, nhưng response **không chứa khóa `salary`**, kể cả dạng `null` nếu hợp đồng chọn cách bỏ field khi Deny.
+This is only an example; a product may let employees read their own salary through a **separate rule**, rather than automatically granting it to every `employee` role. A manager may see `displayName` and `department` when the team relationship is valid, yet the response **must not contain the `salary` key**, even as `null` if the contract omits Denied fields.
 
-Đổi tài khoản nhận lương nên là action `employee.bankAccount.replace` với xác minh actor, owner/membership, ngân hàng đích, step-up, confirmation/approval khi cần, kiểm toán và bảo vệ chống giao dịch lặp. Không cho `PATCH /employees/:id` chung nhận `bankAccount`, `managerId` hoặc `tenantId`.
+Changing the payroll account should be an `employee.bankAccount.replace` action verifying actor, owner/membership, destination bank, step-up, confirmation/approval when needed, auditing, and duplicate-transaction protection. Never allow general `PATCH /employees/:id` to accept `bankAccount`, `managerId`, or `tenantId`.
 
-Test nên gồm:
+Tests should include:
 
-- Manager cùng team nhưng không có `salary.read`: không thấy salary.
-- Payroll officer có role ở `T-B` gọi hồ sơ `T-A`: Deny.
-- Payroll officer thiếu kỳ lương/purpose hợp lệ: Deny.
-- Payroll role bị suspended hoặc case hết hạn: Deny.
-- Gửi body `salary` hoặc `bankAccount` qua PATCH chung: không cập nhật.
-- GraphQL nested `employee.salary` không trả plaintext khi root `employee` được Permit.
-- Export CSV không chứa salary khi permission export riêng không được cấp.
-- PIP/PDP hoặc audit obligation lỗi: không tiết lộ salary.
-- Cache chứa response payroll không dùng lại cho manager.
-- Thêm field mới `salaryBonus` không tự xuất hiện trong API.
+- Manager on the same team without `salary.read`: does not see salary.
+- Payroll officer with role in `T-B` calls `T-A` profile: Deny.
+- Payroll officer missing valid pay period/purpose: Deny.
+- Payroll role suspended or case expired: Deny.
+- Sending `salary` or `bankAccount` in general PATCH body: does not update.
+- GraphQL nested `employee.salary` does not return plaintext when root `employee` is Permitted.
+- CSV export excludes salary when separate export permission is absent.
+- PIP/PDP or audit obligation failure: does not disclose salary.
+- Cache containing payroll response is not reused for manager.
+- Adding a new field `salaryBonus` does not automatically expose it in the API.
 
-## 18. Checklist triển khai bảo vệ sensitive field
+## 18. Sensitive field protection implementation checklist
 
-- [ ] Có danh mục field, phân loại rủi ro đọc/ghi và owner nghiệp vụ chịu trách nhiệm.
-- [ ] Phân biệt function-level, object-level và field-level authorization; không suy quyền từ login hoặc role chung.
-- [ ] Có permission/policy cụ thể cho read, mask, reveal, update và export nếu cần.
-- [ ] Xác minh actor, role/membership ở tenant thật, owner và context bằng nguồn tin cậy.
-- [ ] Field nhạy cảm không xuất hiện mặc định trong response khi chưa có Permit.
-- [ ] DTO/projection ở server dùng allowlist; tránh `SELECT *` đưa thẳng ra JSON và object spread.
-- [ ] PATCH/PUT/mutation dùng schema validation và allowlist trường, chống mass assignment.
-- [ ] Trường integrity-critical (ownerId, tenantId, status, bankAccount) có action/command chuyên biệt.
-- [ ] Reveal nhạy cảm kiểm step-up, purpose/case, obligations, audit và no-store phù hợp.
-- [ ] Masking, mã hóa, tokenization và KMS không được nhầm với authorization.
-- [ ] Áp quyền lên GraphQL/nested resolver, list/search/filter/count, export và background job.
-- [ ] Không lộ field qua cache, log, exception, telemetry, signed URL hoặc file tạm.
-- [ ] Xác định freshness/revocation của role, case, policy, cache và các job.
-- [ ] Test sai role, sai tenant, sai owner, purpose thiếu, PDP/PIP lỗi, field mới và TOCTOU.
-- [ ] Test cả **body/keys**, side effect database, queue, object storage, audit — không chỉ status code.
-- [ ] Audit chỉ ghi metadata cần thiết, không lưu plaintext của field bị bảo vệ.
+- [ ] Maintain a field catalog, read/write risk classifications, and accountable business owners.
+- [ ] Distinguish function-level, object-level, and field-level authorization; never infer permission from login or broad roles.
+- [ ] Define specific permissions/policies for read, mask, reveal, update, and export as needed.
+- [ ] Verify actor, role/membership in the real tenant, owner, and context from trusted sources.
+- [ ] Sensitive fields do not appear by default in responses without a Permit.
+- [ ] Server-side DTOs/projections use allowlists; avoid `SELECT *` straight to JSON and object spreading.
+- [ ] PATCH/PUT/mutations use schema validation and field allowlists to prevent mass assignment.
+- [ ] Integrity-critical fields (`ownerId`, `tenantId`, `status`, `bankAccount`) have dedicated actions/commands.
+- [ ] Sensitive reveals verify step-up, purpose/case, obligations, auditing, and `no-store` appropriately.
+- [ ] Masking, encryption, tokenization, and KMS are not confused with authorization.
+- [ ] Enforce permissions across GraphQL/nested resolvers, list/search/filter/count, exports, and background jobs.
+- [ ] Prevent field leaks via caches, logs, exceptions, telemetry, signed URLs, or temporary files.
+- [ ] Define freshness/revocation for roles, cases, policies, caches, and jobs.
+- [ ] Test wrong role, wrong tenant, wrong owner, missing purpose, PDP/PIP errors, new fields, and TOCTOU.
+- [ ] Inspect **body/keys**, database side effects, queues, object storage, and audits—not just status codes.
+- [ ] Audits record only necessary metadata, never plaintext of protected fields.
 
-## 19. Ghi nhớ
+## 19. Key takeaways
 
-**Sensitive field phải được bảo vệ theo quyền đọc và quyền ghi riêng**, ngay cả khi người dùng đã xác thực và được Permit trên object. Policy cần xét **subject – action – resource – field – context**, dựa vào role/RBAC, thuộc tính/ABAC, ownership và tenant từ nguồn tin cậy. PEP tại server phải **chỉ tạo DTO từ những field có Permit**, kiểm obligations như masking, step-up/audit, và từ chối mọi field không được phép trong mutation để chống mass assignment. Mã hóa và ẩn UI không thay thế authorization; list, search, GraphQL, export, cache và log cũng phải tuân thủ cùng ranh giới dữ liệu. Khi không có Permit cuối cùng hợp lệ hoặc việc đánh giá gặp lỗi, hệ thống phải **deny by default / fail closed**, bảo đảm **không có giá trị sensitive field nào bị lộ hoặc thay đổi trái quyền**.
+**Sensitive fields must be protected with separate read and write permissions**, even when the user is authenticated and Permitted on the object. Policies must evaluate **subject – action – resource – field – context**, relying on roles/RBAC, attributes/ABAC, ownership, and tenant from trusted sources. Server-side PEPs must **build DTOs solely from Permitted fields**, verify obligations like masking and step-up/auditing, and reject all unauthorized fields in mutations to prevent mass assignment. Encryption and UI hiding do not replace authorization; lists, search, GraphQL, exports, caches, and logs must enforce the same data boundaries. Whenever a valid final Permit is absent or evaluation fails, the system must **deny by default / fail closed**, ensuring **no sensitive field value is ever disclosed or modified without authorization**.

@@ -1,10 +1,10 @@
-# Read-only account: Dùng tài khoản database chỉ đọc để giới hạn tác động của injection
+# Read-only account: Using a read-only database account to limit injection impact
 
-## 1. Vì sao tài khoản database chỉ đọc là một lớp phòng vệ quan trọng?
+## 1. Why is a read-only database account an important defense layer?
 
-Một ứng dụng web thường truy cập cơ sở dữ liệu qua **database account** hoặc **database role**. Tài khoản ấy có thể được cấp những quyền khác nhau: đọc bảng, ghi bản ghi, xóa dữ liệu, thay đổi schema, chạy stored procedure, tạo đối tượng hoặc quản lý người dùng.
+A web application typically accesses a database via a **database account** or **database role**. That account can be granted various permissions: reading tables, writing records, deleting data, altering schemas, running stored procedures, creating objects, or managing users.
 
-Giả sử hệ thống có một API báo cáo chỉ thực hiện:
+Suppose a system has a reporting API that only executes:
 
 ```sql
 SELECT id, status, created_at
@@ -12,163 +12,163 @@ FROM reporting.order_overview
 WHERE id = ?;
 ```
 
-Về nhu cầu nghiệp vụ, API **không cần** `INSERT`, `UPDATE`, `DELETE`, `DROP TABLE` hay quyền cấp phép cho tài khoản khác. Nếu nó kết nối bằng tài khoản quản trị hoặc tài khoản có toàn quyền với database, một lỗ hổng SQL injection có thể được khuếch đại thành tác động lớn hơn nhiều so với quyền mà API thực sự cần.
+In terms of business needs, the API **does not need** `INSERT`, `UPDATE`, `DELETE`, `DROP TABLE`, or permissions to grant privileges to other accounts. If it connects using an administrative account or an account with full database privileges, a SQL injection vulnerability could be amplified into an impact far greater than what the API actually requires.
 
-**Read-only account** trong bối cảnh này là **database principal được cấp một tập quyền chỉ đọc đủ để thực hiện các truy vấn hợp lệ**, không có các quyền sửa dữ liệu hoặc quản trị không cần thiết. Nó là một ứng dụng của nguyên tắc **least privilege** và **defense in depth**.
+A **read-only account** in this context is a **database principal granted a read-only set of permissions sufficient to execute valid queries**, without unnecessary data-modifying or administrative privileges. It is an application of the **least privilege** and **defense in depth** principles.
 
-Bài thuộc chương **Database layer** trong module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module nghiên cứu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi — bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection — cùng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Nội dung bài này tập trung vào **giới hạn quyền ở database**, đặc biệt là **giảm tác động khi một lỗi injection hoặc lỗi lập trình khác vẫn lọt qua ứng dụng**.
+This lesson belongs to the **Database layer** chapter in the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module studies injection vulnerabilities when untrusted data is interpreted as commands, queries, or executable syntax — including SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection — along with parameterization, output encoding, testing, and context-aware defenses. This lesson focuses on **restricting permissions at the database**, specifically **reducing impact when an injection flaw or other programming bug still slips past the application**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài, người học có thể:
+After this lesson, the learner can:
 
-1. Giải thích read-only account và sự khác nhau giữa **quyền database**, **read-only transaction**, **read replica** và một HTTP API chỉ cho phép đọc.
-2. Hiểu vì sao tài khoản chỉ đọc **giảm blast radius** nhưng **không chữa SQL injection**.
-3. Phân biệt quyền `SELECT` với các quyền `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, `EXECUTE`, quyền file/network và quyền quản trị.
-4. Thiết kế các database roles theo **use case, schema, view, column, row và tenant**.
-5. Cấp quyền có kiểm soát trong PostgreSQL, MySQL và SQL Server; hiểu trường hợp SQLite không có database account nội tại.
-6. Nhận diện **PUBLIC grants, role inheritance, default privileges, view ownership, SECURITY DEFINER và Row-Level Security (RLS)**.
-7. Tách read/write connection pools, credentials và migration/admin roles.
-8. Tạo kiểm thử tích cực/tiêu cực để chứng minh account chỉ có quyền cần thiết.
-9. Vận hành qua secrets manager, rotation, audit, monitoring và quy trình review quyền định kỳ.
-10. Kết hợp cơ chế này với prepared statements, typed queries, authorization, quotas và isolation.
+1. Explain a read-only account and the differences among **database privileges**, a **read-only transaction**, a **read replica**, and a read-only HTTP API.
+2. Understand why a read-only account **reduces blast radius** but **does not fix SQL injection**.
+3. Distinguish `SELECT` privileges from `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, `EXECUTE`, file/network privileges, and administrative rights.
+4. Design database roles by **use case, schema, view, column, row, and tenant**.
+5. Grant permissions in a controlled manner in PostgreSQL, MySQL, and SQL Server; understand the case of SQLite lacking built-in database accounts.
+6. Identify **PUBLIC grants, role inheritance, default privileges, view ownership, SECURITY DEFINER, and Row-Level Security (RLS)**.
+7. Separate read/write connection pools, credentials, and migration/admin roles.
+8. Create positive/negative tests proving the account only has necessary permissions.
+9. Operate via secrets managers, rotation, auditing, monitoring, and periodic permission review workflows.
+10. Combine this mechanism with prepared statements, typed queries, authorization, quotas, and isolation.
 
-## 2. Phân biệt ba mục tiêu bảo mật của database
+## 2. Distinguishing three database security goals
 
-Khi nói về rủi ro injection, cần phân biệt ba mục tiêu:
+When discussing injection risk, three goals must be distinguished:
 
-| Mục tiêu | Câu hỏi | Read-only account có tác dụng gì? |
+| Goal | Question | How does a read-only account help? |
 | --- | --- | --- |
-| **Confidentiality** — bí mật | Người dùng có đọc được dữ liệu không được phép? | Chỉ hạn chế phạm vi nếu quyền `SELECT`/view/row đã được giới hạn |
-| **Integrity** — toàn vẹn | Người dùng có sửa hoặc xóa dữ liệu trái phép? | Giảm nguy cơ nếu account thật sự không có quyền ghi |
-| **Availability** — khả dụng | Người dùng có làm DB hoặc API chậm, treo, quá tải? | **Không tự giải quyết**; truy vấn đọc vẫn có thể tốn CPU/I/O/locks |
+| **Confidentiality** | Can a user read unauthorized data? | Only limits scope if `SELECT`/view/row permissions are already restricted |
+| **Integrity** | Can a user modify or delete data without authorization? | Reduces risk if the account genuinely lacks write privileges |
+| **Availability** | Can a user make the DB or API slow, hung, or overloaded? | **Does not solve this automatically**; read queries can still consume CPU/I/O/locks |
 
-Tài khoản chỉ đọc phù hợp nhất để **giảm khả năng thay đổi dữ liệu**. Nhưng nếu tài khoản ấy có thể `SELECT` mọi bảng nhạy cảm, một SQL injection vẫn có thể làm lộ dữ liệu. Và nếu một truy vấn `SELECT` vô tình quét hàng triệu dòng hoặc gây khóa/tải lớn, DB vẫn có thể bị ảnh hưởng hiệu năng.
+A read-only account is best suited for **reducing the ability to alter data**. However, if that account can `SELECT` every sensitive table, a SQL injection can still expose data. And if a `SELECT` query inadvertently scans millions of rows or causes heavy locking/load, DB performance can still suffer.
 
-**Không gọi một endpoint “an toàn trước SQL injection” chỉ vì kết nối dùng read-only account.** Phải xem cả prepared statements và quyền.
+**Never call an endpoint "safe from SQL injection" merely because the connection uses a read-only account.** Both prepared statements and permissions must be examined.
 
-### 2.1. Tại sao đây là defense in depth, không phải phòng vệ duy nhất?
+### 2.1. Why is this defense in depth, not the sole defense?
 
-Phòng vệ chính cho SQL injection vẫn là **giữ dữ liệu tách khỏi cú pháp SQL** bằng parameterized queries/prepared statements, hoặc dùng typed query builders đúng cách. Read-only account giúp **giảm hậu quả** khi một đường code không tuân thủ nguyên tắc đó.
+The primary defense for SQL injection remains **keeping data separate from SQL syntax** via parameterized queries/prepared statements, or properly using typed query builders. A read-only account helps **limit the fallout** when a code path fails to follow that principle.
 
-Một kiến trúc tốt có thể đồng thời:
-- Validate input theo kiểu và nghiệp vụ.
-- Dùng bind parameters cho giá trị.
-- Allowlist những thành phần SQL không thể bind như tên cột/sort direction.
-- Đảm bảo authorization theo principal/tenant/resource.
-- Dùng database principal chỉ có quyền cần thiết.
-- Áp dụng query/transaction timeouts, quotas và monitoring.
+A sound architecture can simultaneously:
+- Validate input by type and business rules.
+- Use bind parameters for values.
+- Allowlist non-bindable SQL components such as column names and sort directions.
+- Enforce authorization by principal/tenant/resource.
+- Use a database principal with only necessary permissions.
+- Apply query/transaction timeouts, quotas, and monitoring.
 
-Mỗi lớp trả lời một câu hỏi khác nhau.
+Each layer answers a different question.
 
-## 3. Điều gì thực sự định nghĩa một “read-only account”?
+## 3. What actually defines a "read-only account"?
 
-**Tên tài khoản không tạo quyền.** Một database user tên `readonly_user` vẫn có thể ghi nếu có các grants hoặc inherited privileges phù hợp.
+**An account name does not create permissions.** A database user named `readonly_user` can still write if it holds corresponding grants or inherited privileges.
 
-Điều cần đánh giá là **effective privileges**:
-- Direct grants cho tài khoản.
-- Quyền được thừa hưởng qua role membership.
-- Quyền của những nhóm/roles mặc định như `PUBLIC`.
-- Quyền từ database/schema/table/view/column.
-- Quyền gọi stored procedures/functions và side effects của chúng.
-- Quyền tạo temporary objects, extensions, external connections hoặc truy cập file.
-- Quyền từ ownership, superuser/admin, `BYPASSRLS`, `SECURITY DEFINER`, impersonation hoặc role switching.
-- Những thay đổi do migrations, plugin hoặc policy ở môi trường chạy.
+What must be evaluated are **effective privileges**:
+- Direct grants to the account.
+- Privileges inherited via role membership.
+- Privileges of default groups/roles such as `PUBLIC`.
+- Privileges from database/schema/table/view/column levels.
+- Privileges to invoke stored procedures/functions and their side effects.
+- Privileges to create temporary objects, extensions, external connections, or access files.
+- Privileges from ownership, superuser/admin, `BYPASSRLS`, `SECURITY DEFINER`, impersonation, or role switching.
+- Changes introduced by migrations, plugins, or runtime environment policies.
 
-Không nên định nghĩa “read-only” chỉ bằng việc account **không được `GRANT UPDATE` trực tiếp**. Nó có thể được thừa hưởng từ một role khác, hoặc thông qua một routine có quyền cao hơn.
+Do not define "read-only" solely by the account **not having a direct `GRANT UPDATE`**. It may inherit rights from another role, or through a higher-privilege routine.
 
-### 3.1. Một account chỉ đọc tốt trông như thế nào?
+### 3.1. What does a well-designed read-only account look like?
 
-Ví dụ mô hình:
+Example model:
 
 ```text
 svc_reporting        (login role)
     |
     +-- reporting_reader (non-login capability role)
             |
-            +-- CONNECT tới database báo cáo
-            +-- USAGE schema reporting
-            +-- SELECT trên view báo cáo đã duyệt
+            +-- CONNECT to the reporting database
+            +-- USAGE on the reporting schema
+            +-- SELECT on approved reporting views
             |
-            +-- KHÔNG quyền DML/DDL/admin không cần thiết
+            +-- NO unnecessary DML/DDL/admin privileges
 ```
 
-Các quyền trên view đã duyệt được kiểm soát theo nhu cầu báo cáo, không tự áp `SELECT` lên mọi bảng trong database.
+Permissions on approved views are governed by reporting requirements, rather than blindly applying `SELECT` to all tables in the database.
 
-### 3.2. Tài khoản chỉ đọc phải được kiểm tra theo môi trường thật
+### 3.2. Read-only accounts must be verified in the real environment
 
-Grants có thể khác giữa:
+Grants can differ between:
 - Local development.
 - Integration/staging.
 - Production.
-- Primary database và read replica.
-- Database mới tạo từ backup.
+- Primary database and read replica.
+- A database freshly restored from backup.
 - Tenant-specific schemas.
-- Database sau migration.
+- Database state after migrations.
 
-Không suy quyền production chỉ từ một file cấu hình hoặc từ tên role trong code. Phải kiểm tra **effective permissions** trong đúng environment.
+Do not infer production permissions solely from a config file or a role name in code. Verify **effective permissions** in the exact target environment.
 
-## 4. Những khái niệm dễ nhầm
+## 4. Concepts easily confused
 
-| Cơ chế | Nó thực sự giới hạn gì? | Giới hạn |
+| Mechanism | What does it actually restrict? | Limitations |
 | --- | --- | --- |
-| **Read-only DB account/role** | Quyền DB principal được server cưỡng chế | Không ngăn mọi đọc trái quyền hoặc truy vấn tốn tài nguyên |
-| **Read-only transaction** | Những thao tác được phép trong transaction cụ thể theo DB | Không thay user grants; có thể không áp cho transaction khác |
-| **Read replica** | Môi trường replica phục vụ truy vấn đọc theo cơ chế DB | Không tự giải quyết quyền bảng/row; có thể có lag và giới hạn riêng |
-| **HTTP GET endpoint** | Semantics của web API nếu code tuân thủ | Không cưỡng chế DB account không ghi |
-| **SELECT-only SQL text** | Statement được ứng dụng định dùng | Nếu SQL injection đổi ý nghĩa, vẫn cần grants |
-| **Application role “viewer”** | Quyền nghiệp vụ trong app | Không tự đổi database role privileges |
-| **View** | Cách trình bày/giới hạn cột/hàng theo thiết kế | Owner rights, invoker/definer, RLS và functions cần review |
-| **RLS** | Quy tắc được DB thực thi cho rows | Không thay object-level grants và authn/authz ứng dụng |
+| **Read-only DB account/role** | DB principal privileges enforced by the server | Does not prevent all unauthorized reads or resource-heavy queries |
+| **Read-only transaction** | Operations allowed in a specific transaction per DB rules | Does not replace user grants; may not apply to other transactions |
+| **Read replica** | Replica environment serving read queries per DB mechanics | Does not automatically resolve table/row permissions; may have lag and specific limits |
+| **HTTP GET endpoint** | Web API semantics if code complies | Does not enforce that the DB account cannot write |
+| **SELECT-only SQL text** | Statement the application intends to run | If SQL injection alters meaning, grants still matter |
+| **Application role "viewer"** | Business permissions in the app | Does not automatically change database role privileges |
+| **View** | How columns/rows are presented/restricted by design | Owner rights, invoker/definer, RLS, and functions need review |
+| **RLS** | DB-enforced rules for rows | Does not replace object-level grants and app authn/authz |
 
-Một service có thể dùng đồng thời read-only account + transaction read-only + read replica. Đó là nhiều lớp, không phải một từ đồng nghĩa.
+A service can simultaneously use a read-only account + read-only transaction + read replica. Those are multiple layers, not synonyms.
 
-## 5. Threat model: lỗi injection đi qua service đọc dữ liệu
+## 5. Threat model: an injection bug passes through a data-reading service
 
-Giả sử ứng dụng có ba tác vụ:
-1. Người dùng xem báo cáo doanh thu.
-2. Người dùng tạo đơn hàng.
-3. Admin quản lý schema/migrations.
+Suppose an application has three tasks:
+1. Users view revenue reports.
+2. Users create orders.
+3. Admins manage schemas/migrations.
 
-Ba tác vụ này **không nên sử dụng cùng database credentials**.
+These three tasks **should not use the same database credentials**.
 
 ```mermaid
 flowchart TD
     A["Untrusted HTTP query / body"] --> B["API parser + type validation"]
-    B --> C{"Loại nghiệp vụ"}
-    C -->|"Báo cáo đọc"| D["Reporting service"]
-    C -->|"Tạo/sửa"| E["Write service"]
+    B --> C{"Operation type"}
+    C -->|"Read reporting"| D["Reporting service"]
+    C -->|"Create/modify"| E["Write service"]
     D --> F["Read-only connection pool"]
-    E --> G["Write connection pool riêng"]
+    E --> G["Separate write connection pool"]
     F --> H["SELECT approved views/tables"]
-    G --> I["Bounded INSERT/UPDATE theo quyền"]
-    J["Migration runner/DBA"] --> K["Admin credentials riêng"]
-    K --> L["DDL vào maintenance window"]
+    G --> I["Bounded INSERT/UPDATE per privileges"]
+    J["Migration runner/DBA"] --> K["Separate admin credentials"]
+    K --> L["DDL during maintenance window"]
     M["Prepared SQL + authz + quotas"] --> D
     M --> E
 ```
 
-Nếu một đường truy vấn báo cáo có SQL injection, **database vẫn phải từ chối các thao tác ngoài quyền của reporting account**. Điều đó có thể ngăn ghi/xóa dữ liệu trong DB nhưng không tự bảo vệ các bảng mà account vẫn đọc được.
+If a reporting query path has a SQL injection flaw, **the database must still reject operations outside the reporting account's privileges**. That can prevent writing/deleting data in the DB, but does not automatically protect tables the account is still permitted to read.
 
-### 5.1. Tập quyền tối thiểu phụ thuộc business capability
+### 5.1. Least-privilege set depends on business capability
 
-Không có một “read-only role chung cho mọi dịch vụ” an toàn tuyệt đối.
+There is no single universally safe "generic read-only role for all services".
 
-Ví dụ:
-- Trang public danh mục chỉ cần `SELECT` các sản phẩm đã publish.
-- Dashboard nội bộ chỉ cần các cột thống kê tổng hợp.
-- Dịch vụ billing cần xem invoices thuộc tenant hiện tại.
-- Support staff có thể xem ticket metadata nhưng không được đọc secrets/tokens.
-- Audit/report service có thể cần nhiều dữ liệu hơn nhưng phải được cấp đúng mục đích.
+For example:
+- A public catalog page only needs `SELECT` on published products.
+- An internal dashboard only needs aggregated statistics columns.
+- A billing service needs to view invoices belonging to the current tenant.
+- Support staff may view ticket metadata but must not read secrets/tokens.
+- An audit/report service may need broader data, but must be granted specifically for its purpose.
 
-**Read-only account phải được ràng buộc với đúng tập dữ liệu**, không chỉ động từ `SELECT`.
+**A read-only account must be bound to the right dataset**, not just the `SELECT` verb.
 
-## 6. SQL injection vẫn xảy ra trên account chỉ đọc
+## 6. SQL injection still occurs on a read-only account
 
-Một query sử dụng user input bằng cách nối chuỗi:
+A query using user input via string concatenation:
 
 ```python
-# KHÔNG NÊN: tạo SQL bằng string concatenation.
+# DO NOT DO THIS: building SQL via string concatenation.
 sql = (
     "SELECT id, status FROM orders "
     "WHERE customer_ref = '" + customer_ref + "'"
@@ -176,20 +176,20 @@ sql = (
 cursor.execute(sql)
 ```
 
-Nếu input chưa tin cậy được diễn giải như SQL syntax, ứng dụng có SQL injection ngay cả khi DB login không có quyền `UPDATE`.
+If untrusted input is interpreted as SQL syntax, the application has SQL injection even if the DB login lacks `UPDATE` rights.
 
-Khác biệt là **tác động được giới hạn bởi quyền database**:
-- `UPDATE`/`DELETE` các bảng bị cấm có thể thất bại.
-- `SELECT` các bảng đã cấp quyền vẫn có thể chạy.
-- Nếu account được phép xem PII/secrets, dữ liệu vẫn có thể bị lộ.
-- Những truy vấn tốn CPU/I/O hoặc trì hoãn có thể còn ảnh hưởng availability.
-- Một số routines/functions có side effects có thể vẫn được gọi nếu quyền cho phép.
+The difference is that **the impact is constrained by database privileges**:
+- `UPDATE`/`DELETE` on prohibited tables may fail.
+- `SELECT` on granted tables can still run.
+- If the account is allowed to view PII/secrets, data can still be leaked.
+- CPU/I/O-intensive or delayed queries can still affect availability.
+- Certain routines/functions with side effects may still be callable if privileges permit.
 
-**Đừng dừng ở “lệnh ghi bị permission denied” rồi coi lỗ hổng đã được xử lý.** Query injection và phạm vi đọc cần được sửa tận gốc.
+**Do not stop at "write commands got permission denied" and consider the vulnerability resolved.** Query injection and read scope must both be fixed at the root.
 
-## 7. Phòng vệ chính vẫn là parameterized queries
+## 7. Primary defense remains parameterized queries
 
-Ví dụ dùng Python với driver PostgreSQL `psycopg`:
+Python example with the PostgreSQL `psycopg` driver:
 
 ```python
 import os
@@ -197,11 +197,11 @@ import psycopg
 from uuid import UUID
 
 def get_order_status(order_id_text: str):
-    # Xác định kiểu nghiệp vụ trước khi gọi DB.
+    # Validate business type before calling DB.
     order_id = UUID(order_id_text)
 
-    # REPORTING_READ_DSN dùng credentials thuộc DB read role.
-    # Secret được cung cấp qua secret manager/runtime config.
+    # REPORTING_READ_DSN uses credentials belonging to the DB read role.
+    # Secret is supplied via secret manager/runtime config.
     with psycopg.connect(os.environ["REPORTING_READ_DSN"]) as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -215,25 +215,25 @@ def get_order_status(order_id_text: str):
             return cur.fetchone()
 ```
 
-Tại đây:
-- `UUID` kiểm tra ID theo data type.
-- `%s` và tuple arguments là **parameter binding của driver**.
-- SQL statement do developer quyết định.
-- Database connection dùng **credentials chỉ đọc**.
-- Service vẫn phải **authorization theo principal/tenant/resource** trước khi trả kết quả.
+Here:
+- `UUID` validates the ID against the expected data type.
+- `%s` and tuple arguments are **driver parameter binding**.
+- The SQL statement is determined by the developer.
+- The database connection uses **read-only credentials**.
+- The service must still enforce **authorization by principal/tenant/resource** before returning results.
 
-Với các driver khác, placeholder syntax thay đổi: `?`, `$1`, `@p1` hoặc dạng tên. Không nối các chuỗi placeholder theo input.
+With other drivers, placeholder syntax varies: `?`, `$1`, `@p1`, or named forms. Do not concatenate placeholder strings based on input.
 
-### 7.1. Không bind được tên bảng/cột theo cách bind values
+### 7.1. Table/column names cannot be bound the way values are bound
 
-Nếu cho user chọn sort field, đừng ghép raw string:
+If letting the user choose a sort field, do not concatenate a raw string:
 
 ```python
-# KHÔNG NÊN:
+# DO NOT DO THIS:
 sql = "SELECT ... ORDER BY " + user_sort
 ```
 
-Thay bằng **allowlist**:
+Replace with an **allowlist**:
 
 ```python
 SORT_COLUMNS = {
@@ -255,15 +255,15 @@ def build_order_clause(sort_key: str, direction: str) -> str:
     return "ORDER BY " + column + " " + sql_direction
 ```
 
-Đây chỉ là code dựng **một mảnh cú pháp từ các literal do server quy định**. Dữ liệu của người dùng không được đi vào SQL source. Nếu SQL composer/ORM có API expression/identifier an toàn, ưu tiên API đó.
+This only constructs **a syntax fragment from server-defined literals**. User data never enters SQL source. If the SQL composer/ORM provides a safe expression/identifier API, prefer that API.
 
-### 7.2. Read-only account là một lớp bổ sung
+### 7.2. A read-only account is a complementary layer
 
-Hàm có prepared statements vẫn nên dùng tài khoản đúng quyền. Ngược lại, tài khoản read-only không thay thế prepared statements. Khi một lớp xảy ra lỗi, lớp còn lại giúp giảm hậu quả.
+Functions using prepared statements should still use properly scoped accounts. Conversely, a read-only account does not replace prepared statements. When one layer fails, the other helps reduce fallout.
 
-## 8. Cấp quyền theo database → schema → object
+## 8. Grant permissions along database → schema → object
 
-Một hệ quản trị quan hệ có thể chia quyền thành nhiều tầng:
+A relational DBMS can divide permissions across multiple levels:
 
 ```text
 Database
@@ -275,23 +275,23 @@ Database
   └─ Administrative and server-level capabilities
 ```
 
-**Quyền chỉ đọc hữu ích nhất khi object set rõ ràng.** Một account được phép `SELECT` mọi bảng trong DB có thể thấy cả password hashes, token tables, audit logs hoặc dữ liệu của tenant khác.
+**Read-only permissions are most effective when the object set is explicit.** An account permitted to `SELECT` every table in the DB could view password hashes, token tables, audit logs, or other tenants' data.
 
-Nên ưu tiên:
-1. Xác định query/report endpoints.
-2. Xác định bảng/view/cột thực sự cần.
-3. Không dùng `SELECT *` cho report nếu chỉ cần vài cột.
-4. Tạo views hoặc reporting tables có dữ liệu đã lựa chọn khi phù hợp.
-5. Cấp `SELECT` theo **object set đã duyệt**.
-6. Hạn chế quyền ở các schema nhạy cảm khác.
-7. Test hành vi khi schema thay đổi.
-8. Thực thi row/tenant controls.
+Prioritize:
+1. Identify query/report endpoints.
+2. Identify the tables/views/columns genuinely needed.
+3. Do not use `SELECT *` for reports if only a few columns are needed.
+4. Create views or reporting tables containing selected data where appropriate.
+5. Grant `SELECT` on the **approved object set**.
+6. Restrict privileges on other sensitive schemas.
+7. Test behavior when schemas change.
+8. Enforce row/tenant controls.
 
-### 8.1. Column-level và view-level grants
+### 8.1. Column-level and view-level grants
 
-Một report có thể chỉ cần `order_id`, `status` và `created_at`, không cần địa chỉ giao hàng, email hay billing details.
+A report might only need `order_id`, `status`, and `created_at`, without needing shipping addresses, emails, or billing details.
 
-Một view được thiết kế rõ:
+A clearly designed view:
 
 ```sql
 CREATE VIEW reporting.order_overview AS
@@ -302,32 +302,32 @@ SELECT
 FROM app.orders;
 ```
 
-Đây là DDL do migration/admin chạy, **không phải reporting account**. Khi report role chỉ có quyền đọc view và không có quyền trực tiếp tới base table, bề mặt dữ liệu có thể giảm đáng kể.
+This is DDL run by migration/admin, **not the reporting account**. When the report role only has permission to read the view and has no direct privileges on the base table, the data exposure surface can be significantly reduced.
 
-**Lưu ý:** view có ngữ nghĩa quyền của **view owner/invoker**, khác giữa DB và phiên bản. Trong PostgreSQL, view mặc định liên quan quyền của view owner đối với underlying tables; `security_invoker` views là tùy chọn từ PostgreSQL 15, thay đổi cách áp quyền/RLS. Trong MySQL, `SQL SECURITY DEFINER/INVOKER` cũng cần review. Không giả định “view luôn an toàn theo quyền caller” trên mọi hệ DB.
+**Note:** views carry permission semantics of the **view owner/invoker**, which differ across DBs and versions. In PostgreSQL, views by default involve the view owner's privileges on underlying tables; `security_invoker` views are an option starting in PostgreSQL 15, changing how permissions/RLS apply. In MySQL, `SQL SECURITY DEFINER/INVOKER` also requires review. Do not assume "a view always enforces the caller's permissions" across all DBMSs.
 
-### 8.2. Column projection không tự là row-level authorization
+### 8.2. Column projection is not row-level authorization by itself
 
-View chỉ chọn vài cột nhưng vẫn có thể trả **mọi dòng** nếu không có row-scoping policy. Nếu tenant A và tenant B cùng dùng role, cần kiểm tra tenant ID/owner ở service và/hoặc DB RLS được thiết kế đúng.
+A view selecting only a few columns can still return **every row** if there is no row-scoping policy. If tenant A and tenant B share a role, tenant ID/owner checks must be enforced in the service and/or a properly designed DB RLS policy.
 
-## 9. PostgreSQL: mô hình login role và capability role
+## 9. PostgreSQL: login role and capability role pattern
 
-PostgreSQL quản lý quyền thông qua **roles**; role có thể có `LOGIN` hoặc `NOLOGIN`. Một thiết kế thuận tiện là tách:
+PostgreSQL manages permissions via **roles**; a role can have `LOGIN` or `NOLOGIN`. A convenient design separates:
 
-- **Capability role:** chứa tập GRANT read đã duyệt, không tự đăng nhập.
-- **Service login role:** ứng dụng kết nối bằng credentials riêng, chỉ thuộc capability role phù hợp.
-- **Migration/admin role:** sở hữu schema và có quyền DDL, dùng ngoài luồng request.
+- **Capability role:** holds the approved set of read GRANTs, cannot log in directly.
+- **Service login role:** application connects with separate credentials and belongs only to the appropriate capability role.
+- **Migration/admin role:** owns schemas and holds DDL rights, used outside the request path.
 
-### 9.1. Ví dụ grants hẹp trên một view đã duyệt
+### 9.1. Example of narrow grants on an approved view
 
-Các câu lệnh sau là **minh họa cho môi trường mới hoặc migration đã được review**. Không chạy nguyên xi trên production; tên role, schema và ownership phải phù hợp hệ thống thật.
+The following statements are **illustrative for a new environment or reviewed migration**. Do not run verbatim in production; role names, schemas, and ownership must match the real system.
 
 ```sql
--- Chạy với principal quản trị có quyền cần thiết.
+-- Run with an administrative principal having required privileges.
 CREATE ROLE reporting_reader NOLOGIN;
 
--- Login role được provisioning và nạp credentials qua secret manager.
--- Không viết password thật trong migration/source code.
+-- Login role provisioned and supplied credentials via secret manager.
+-- Do not write real passwords in migrations/source code.
 CREATE ROLE svc_reporting LOGIN;
 
 GRANT reporting_reader TO svc_reporting;
@@ -342,54 +342,54 @@ GRANT SELECT ON TABLE reporting.order_overview
     TO reporting_reader;
 ```
 
-Cần lưu ý:
-- `GRANT CONNECT` cho phép kết nối DB, **không tự cho phép đọc bảng**.
-- `USAGE` trên schema giúp truy cập object names theo quyền object.
-- `GRANT SELECT` ở đúng view là quyền đọc cụ thể.
-- `svc_reporting` phải **thực sự nhận effective privileges** từ membership theo chính sách inheritance/role settings.
-- Một role khác mà `svc_reporting` thuộc về có thể cấp thêm quyền; phải audit toàn bộ membership.
-- Role được dùng cho reporting **không nên có thuộc tính SUPERUSER, CREATEDB, CREATEROLE, REPLICATION hoặc BYPASSRLS**.
-- Không cấp quyền ghi, DDL, quyền cài extension hoặc điều khiển server.
+Keep in mind:
+- `GRANT CONNECT` allows connecting to the DB; **it does not automatically allow reading tables**.
+- `USAGE` on a schema enables accessing object names according to object privileges.
+- `GRANT SELECT` on the exact view is the specific read permission.
+- `svc_reporting` must **actually receive effective privileges** from membership per inheritance/role settings policy.
+- Another role that `svc_reporting` belongs to could grant extra privileges; all memberships must be audited.
+- Roles used for reporting **should not have SUPERUSER, CREATEDB, CREATEROLE, REPLICATION, or BYPASSRLS attributes**.
+- Do not grant write, DDL, extension installation, or server control privileges.
 
-**Chú ý phiên bản:** role membership/inheritance options của PostgreSQL có thay đổi chi tiết qua phiên bản; hãy xác minh effective privileges trên server đang triển khai thay vì chỉ đọc lời giải thích của `GRANT role`.
+**Version note:** PostgreSQL role membership/inheritance options have changed in detail across versions; verify effective privileges on the deployed server rather than relying solely on reading a `GRANT role` statement.
 
-### 9.2. Vì sao không dùng `GRANT SELECT ON ALL TABLES IN SCHEMA app` ngay?
+### 9.2. Why not immediately use `GRANT SELECT ON ALL TABLES IN SCHEMA app`?
 
-Câu lệnh:
+The statement:
 
 ```sql
--- Không nên dùng mặc định nếu schema chứa nhiều bảng riêng tư.
+-- Not recommended by default if the schema holds many private tables.
 GRANT SELECT ON ALL TABLES IN SCHEMA app
     TO reporting_reader;
 ```
 
-có thể cấp quyền trên **mọi bảng/view hiện có trong schema** (theo ngữ nghĩa quyền của DB), bao gồm những bảng không cần cho báo cáo. Nó không tự áp cho mọi bảng tương lai; default privileges là cơ chế khác.
+can grant permissions on **all existing tables/views in the schema** (according to DB permission semantics), including tables unneeded for reporting. It does not automatically apply to future tables; default privileges are a separate mechanism.
 
-Nếu thực sự cần tất cả dữ liệu trong một schema **chỉ dành cho báo cáo, đã được phân loại**, cấp quyền theo schema có thể hợp lý. Nhưng phải định nghĩa ranh giới schema và kiểm tra khi thêm object mới.
+If a schema **exclusively for classified reporting data** genuinely requires all its tables to be read, schema-level granting can be reasonable. However, schema boundaries must be defined and checked whenever new objects are added.
 
-### 9.3. Quyền trên objects mới
+### 9.3. Privileges on new objects
 
-PostgreSQL có cơ chế `ALTER DEFAULT PRIVILEGES` để quy định grants cho objects được tạo sau này bởi **một owner role cụ thể**.
+PostgreSQL has the `ALTER DEFAULT PRIVILEGES` mechanism to specify grants for objects created later by **a specific owner role**.
 
-Ví dụ:
+Example:
 
 ```sql
--- CHỈ dùng nếu policy cho phép tự cấp đọc tất cả bảng mới
--- do migration_owner tạo trong schema reporting.
+-- ONLY use if policy permits auto-granting read access on all new tables
+-- created by migration_owner in the reporting schema.
 ALTER DEFAULT PRIVILEGES
     FOR ROLE migration_owner
     IN SCHEMA reporting
 GRANT SELECT ON TABLES TO reporting_reader;
 ```
 
-Rủi ro: khi ai đó vô tình tạo bảng mới có dữ liệu nhạy cảm trong `reporting`, account báo cáo có thể được cấp quyền đọc ngay. Vì thế:
-- Với schema có mixed-sensitivity, ưu tiên **explicit GRANT per object**.
-- Nếu dùng default grants, gắn với owner/schema đúng và có regression tests.
-- Hãy nhớ `ALTER DEFAULT PRIVILEGES` có phạm vi **future objects** theo role tạo object; nó không retroactively cấp quyền cho mọi bảng cũ.
+Risk: if someone accidentally creates a new table with sensitive data in `reporting`, the reporting account may immediately receive read privileges. Therefore:
+- For mixed-sensitivity schemas, prefer **explicit GRANT per object**.
+- If using default grants, bind them to the right owner/schema and maintain regression tests.
+- Remember that `ALTER DEFAULT PRIVILEGES` scopes **future objects** by creating role; it does not retroactively grant privileges on existing tables.
 
-## 10. PostgreSQL: effective privilege không chỉ là các GRANT trực tiếp
+## 10. PostgreSQL: effective privileges are more than direct GRANTs
 
-Một account có thể có thêm quyền qua:
+An account can gain additional privileges via:
 - Role membership.
 - `PUBLIC` privileges.
 - Object ownership.
@@ -397,11 +397,11 @@ Một account có thể có thêm quyền qua:
 - Privileged predefined roles.
 - RLS bypass attributes.
 - Future default grants.
-- DDL/manual grants từ DBA hoặc migrations.
+- Manual DDL/grants from DBAs or migrations.
 
-### 10.1. Đánh giá bằng các privilege functions
+### 10.1. Evaluating with privilege functions
 
-Ví dụ SQL audit với tên object đã biết:
+Audit SQL example with known object names:
 
 ```sql
 SELECT
@@ -427,115 +427,115 @@ SELECT
   ) AS can_update_overview;
 ```
 
-Đây là **một vài câu hỏi**, không phải kiểm toán toàn bộ quyền của role. Nó không tự liệt kê mọi bảng có thể đọc hoặc mọi function mà role có thể gọi.
+These are **a few specific questions**, not a complete audit of a role's permissions. They do not automatically list every readable table or every callable function.
 
-Cần kiểm tra thêm:
+Also inspect:
 - Membership chains, role attributes.
-- Direct grants/inherited grants/public grants.
+- Direct grants / inherited grants / public grants.
 - Schema usage, function execution.
-- Base table access hoặc sensitive schemas.
+- Base table access or sensitive schemas.
 - Ability to assume a more powerful role.
-- RLS behavior thực tế của các bảng.
-- Quyền được grant ở mức database/server.
+- Actual RLS behavior on tables.
+- Privileges granted at the database/server level.
 
-### 10.2. `PUBLIC` có thể cấp quyền mà bạn không nhìn thấy ở user
+### 10.2. `PUBLIC` can grant privileges you do not see on the user
 
-Trong PostgreSQL, `PUBLIC` là nhóm đặc biệt bao gồm các roles theo ngữ nghĩa permission. Một số quyền mặc định hoặc các grants cũ có thể được cấp qua `PUBLIC`, ví dụ quyền thực thi functions tùy cấu hình.
+In PostgreSQL, `PUBLIC` is a special group encompassing all roles under permission semantics. Certain default privileges or legacy grants may be assigned via `PUBLIC`, such as function execution rights depending on configuration.
 
-Không đủ để chạy:
+It is insufficient to run:
 
 ```sql
 REVOKE UPDATE ON reporting.order_overview
 FROM svc_reporting;
 ```
 
-rồi kết luận account không thể ghi: nó vẫn có thể thừa hưởng quyền từ role khác hoặc có quyền qua ownership.
+and conclude the account cannot write: it could still inherit privileges from another role or hold rights through ownership.
 
-Ngoài ra, `REVOKE` một quyền trực tiếp **không loại** quyền tương tự được cấp qua role khác hoặc `PUBLIC`. Chính sách phải xem **effective privilege graph**.
+Moreover, `REVOKE` of a direct privilege **does not remove** the same privilege granted via another role or `PUBLIC`. Policy evaluation must examine the **effective privilege graph**.
 
-### 10.3. Không REVOKE toàn cục một cách mù quáng
+### 10.3. Do not blindly run global REVOKEs
 
-Các lệnh `REVOKE ... FROM PUBLIC` trên database/schema/functions có thể ảnh hưởng nhiều ứng dụng. Hãy:
-1. Đo quyền hiện tại.
-2. Xác định service phụ thuộc.
-3. Lập kế hoạch migration và rollback.
-4. Giới hạn sửa đổi theo object/schema chính xác.
-5. Test staging trước production.
-6. Tránh làm gãy ứng dụng hiện có.
+Commands like `REVOKE ... FROM PUBLIC` on databases/schemas/functions can break multiple applications. Instead:
+1. Measure current privileges.
+2. Identify dependent services.
+3. Plan migration and rollback.
+4. Scope changes to exact objects/schemas.
+5. Test in staging before production.
+6. Avoid breaking existing applications.
 
-**Least privilege không có nghĩa chạy một script REVOKE hàng loạt mà chưa hiểu phụ thuộc.**
+**Least privilege does not mean running a mass REVOKE script without understanding dependencies.**
 
-## 11. PostgreSQL: SELECT chưa chắc thuần đọc theo mọi đường
+## 11. PostgreSQL: SELECT is not guaranteed purely read-only along every path
 
-Một nhầm lẫn nguy hiểm:
+A dangerous misconception:
 
-> “Mọi câu lệnh bắt đầu bằng `SELECT` đều không có side effects.”
+> "Every statement starting with `SELECT` has no side effects."
 
-Trong nhiều hệ quản trị database, một query có thể gọi **functions**. Một function có thể đọc dữ liệu, tiêu tốn thời gian, dùng quyền cao hơn hoặc, nếu được định nghĩa/cấp quyền phù hợp, tạo side effects.
+In many database systems, a query can call **functions**. A function can read data, consume time, execute with higher privileges, or, if defined/granted accordingly, produce side effects.
 
-Trong PostgreSQL, cần xem:
-- Quyền `EXECUTE` trên functions.
-- Functions được đánh dấu `SECURITY DEFINER`.
+In PostgreSQL, examine:
+- `EXECUTE` privileges on functions.
+- Functions marked `SECURITY DEFINER`.
 - Privileged functions/extensions.
-- Những predefined roles cho quyền đọc file, thực thi chương trình hoặc những khả năng đặc biệt.
-- Ownership và search path trong các functions.
-- Các routines do application tạo có ghi dữ liệu hoặc kết nối hệ thống bên ngoài.
+- Predefined roles granting file reads, program execution, or special capabilities.
+- Ownership and search path inside functions.
+- Application-created routines that write data or connect to external systems.
 
-**Read-only transaction** có thể hạn chế một số kiểu ghi trong DB, nhưng không tự bảo đảm mọi routine ngoài DB là side-effect-free và không thay kiểm soát quyền của function.
+A **read-only transaction** can restrict certain types of in-DB writes, but does not automatically guarantee all routines outside the DB are side-effect-free and does not replace function permission controls.
 
-### 11.1. `SECURITY DEFINER` cần review đặc biệt
+### 11.1. `SECURITY DEFINER` requires special review
 
-Một `SECURITY DEFINER` function có thể thực thi với quyền của **function owner**, thay vì các quyền thông thường của caller ở những thao tác bên trong function.
+A `SECURITY DEFINER` function can execute with the privileges of the **function owner**, rather than the caller's normal privileges for operations inside the function.
 
-Điều này có mục đích hợp lệ: tạo một API database hẹp. Nhưng nếu function quá tổng quát hoặc có lỗi SQL injection, một caller chỉ đọc có thể tiếp cận quyền vượt ngoài tập `SELECT` trực tiếp.
+This serves a legitimate purpose: creating a narrow database API. However, if the function is overly generic or contains a SQL injection flaw, a read-only caller could reach privileges beyond its direct `SELECT` set.
 
-Kiểm tra:
-- Function owner có quyền nào?
-- Caller có `EXECUTE` không?
-- Function có ghép dynamic SQL không?
-- Search path có bị ảnh hưởng bởi caller không?
-- Input types và authorization có được xác nhận không?
-- Có side effects và khả năng gọi functions khác không?
-- Function có được gọi qua view/triggers hoặc SQL statements khác không?
+Check:
+- What privileges does the function owner have?
+- Does the caller have `EXECUTE`?
+- Does the function concatenate dynamic SQL?
+- Can the search path be influenced by the caller?
+- Are input types and authorization validated?
+- Are there side effects or calls to other functions?
+- Is the function invoked via views/triggers or other SQL statements?
 
-**Không mặc định mọi `SECURITY DEFINER` đều nguy hiểm**, nhưng phải có threat model và test.
+**Do not assume every `SECURITY DEFINER` is dangerous**, but it must have a threat model and tests.
 
-### 11.2. Default function EXECUTE và `PUBLIC`
+### 11.2. Default function EXECUTE and `PUBLIC`
 
-Trong PostgreSQL, một số function privileges có mặc định liên quan `PUBLIC`. Với các functions nhạy cảm do ứng dụng tạo, cần xem quyền `EXECUTE` ngay tại lúc provisioning/migration.
+In PostgreSQL, some function privileges have defaults involving `PUBLIC`. For sensitive application-created functions, review `EXECUTE` rights immediately at provisioning/migration time.
 
-Ví dụ policy quản lý bởi DBA:
+Example DBA-managed policy:
 
 ```sql
--- Minh họa trên đúng function đã được review.
+-- Illustrated on the exact reviewed function.
 REVOKE EXECUTE ON FUNCTION
     admin.rotate_sensitive_setting()
 FROM PUBLIC;
 ```
 
-Cú pháp function identity thực tế có thể cần **kiểu tham số** để xác định đúng overload. Câu lệnh chỉ là minh họa **thu hẹp quyền function cụ thể**, không phải khuyến nghị revoke bừa bãi mọi functions.
+Actual function identity syntax may require **parameter types** to specify the exact overload. This statement only illustrates **narrowing a specific function's privilege**, not a recommendation to indiscriminately revoke all functions.
 
-### 11.3. Functions, routines và network/file access
+### 11.3. Functions, routines, and network/file access
 
-Một account bị cấm DML vẫn có thể tạo tác động nếu được cấp quyền:
-- Chạy stored procedure có quyền cao hơn.
-- Đọc file/server-side resources qua chức năng đặc quyền.
-- Gọi external language extension hoặc network-enabled UDF.
-- Thực hiện những phép tính/truy vấn tiêu tốn CPU/I/O.
-- Gọi functions có side effects ngoài transaction.
+An account barred from DML can still cause impact if granted rights to:
+- Execute higher-privilege stored procedures.
+- Read server-side files/resources through privileged capabilities.
+- Invoke external language extensions or network-enabled UDFs.
+- Perform CPU/I/O-intensive computations/queries.
+- Call functions with side effects outside transactions.
 
-**Tên `SELECT` không đủ để suy ra “không tác động hệ thống”.** Cần giới hạn cả **capability surface**.
+**The keyword `SELECT` is not enough to infer "zero system impact".** The **capability surface** must also be bounded.
 
-## 12. PostgreSQL: RLS cho dữ liệu nhiều tenant
+## 12. PostgreSQL: RLS for multi-tenant data
 
-Tài khoản chỉ đọc không tự hạn chế **hàng nào** được đọc. Nếu bảng chứa records của nhiều tenant, một SQL injection trong service query có thể truy cập rows của tenant khác khi account có quyền `SELECT` toàn bảng.
+A read-only account does not automatically restrict **which rows** can be read. If a table holds records for multiple tenants, a SQL injection in a service query can access other tenants' rows when the account has `SELECT` on the whole table.
 
-PostgreSQL cung cấp **Row-Level Security (RLS)**, cho phép gắn policy với bảng.
+PostgreSQL provides **Row-Level Security (RLS)**, allowing policies to be attached to tables.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```sql
--- Chạy bằng owner/admin trong môi trường thiết kế phù hợp.
+-- Run by owner/admin in an appropriately designed environment.
 ALTER TABLE app.orders ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY orders_visible_to_tenant
@@ -545,60 +545,60 @@ TO tenant_reader
 USING (tenant_id = current_setting('app.tenant_id', true));
 ```
 
-**Cảnh báo quan trọng:** đây là ví dụ policy shape, **không phải thiết kế tenant isolation hoàn chỉnh**. `current_setting('app.tenant_id')` đọc một custom session setting; nếu caller bị SQL injection có khả năng thay đổi giá trị đó bằng SQL hoặc role settings, nó **không là danh tính tin cậy tuyệt đối**. Cần kiểm soát chặt việc thiết lập tenant context, role permissions, query paths và transaction boundaries.
+**Important warning:** this is an example policy shape, **not a complete tenant isolation design**. `current_setting('app.tenant_id')` reads a custom session setting; if a caller with SQL injection can change that value via SQL or role settings, it **is not an absolute trusted identity**. Tenant context setting, role permissions, query paths, and transaction boundaries must all be strictly controlled.
 
-Một mô hình mạnh hơn có thể dùng:
-- Database role/identity riêng theo tenant hoặc workload.
-- Bảng và policy dựa trên principal mà caller không tự giả mạo được.
-- RLS gắn với trusted server-side auth context được quản lý đúng.
-- Resource-level authorization trong application service.
-- View/repository scoping và negative tests với hai tenants.
+A stronger model may use:
+- Separate database roles/identities per tenant or workload.
+- Tables and policies based on principals that the caller cannot forge.
+- RLS tied to properly managed trusted server-side auth context.
+- Resource-level authorization in the application service.
+- View/repository scoping and negative tests with two tenants.
 
-### 12.1. Ownership và bypass RLS
+### 12.1. Ownership and RLS bypass
 
-Trên PostgreSQL:
-- Superusers và roles có `BYPASSRLS` có thể bypass RLS.
-- Table owner thường có behavior đặc biệt đối với RLS, có thể cần `FORCE ROW LEVEL SECURITY` nếu owner cũng phải chịu policy.
-- `SECURITY DEFINER` functions và views với quyền owner cần review riêng.
-- Một policy viết đúng nhưng account sở hữu table hoặc có quyền bypass có thể làm boundary không được cưỡng chế như mong đợi.
+In PostgreSQL:
+- Superusers and roles with `BYPASSRLS` can bypass RLS.
+- Table owners generally have special behavior regarding RLS and may require `FORCE ROW LEVEL SECURITY` if the owner must also be subject to the policy.
+- `SECURITY DEFINER` functions and views with owner privileges need separate review.
+- A well-written policy can fail to enforce the expected boundary if the account owns the table or holds bypass rights.
 
-Đừng cấp `BYPASSRLS`, superuser hoặc table ownership không cần thiết cho reporting login. **Test bằng chính effective role** của ứng dụng, không chỉ test bằng admin.
+Do not grant `BYPASSRLS`, superuser, or unnecessary table ownership to a reporting login. **Test with the application's actual effective role**, not just as admin.
 
-### 12.2. Không dùng RLS để bỏ quyền object-level
+### 12.2. Do not use RLS to omit object-level permissions
 
-RLS lọc rows theo policy; account vẫn cần `SELECT` trên object theo DB privilege model. Kết hợp object-level grants và row-level policy giúp giảm cả **bề mặt bảng** lẫn **bề mặt dữ liệu bên trong bảng**.
+RLS filters rows per policy; the account still requires `SELECT` on the object under the DB privilege model. Combining object-level grants and row-level policies reduces both **table surface** and **in-table data surface**.
 
-## 13. PostgreSQL: view ownership và `security_invoker`
+## 13. PostgreSQL: view ownership and `security_invoker`
 
-View là công cụ tốt để chỉ trả những cột cần cho report, nhưng bảo mật phụ thuộc cách database đánh giá quyền.
+Views are a good tool to return only columns needed for reports, but security depends on how the database evaluates permissions.
 
-Trong PostgreSQL, view thông thường được kiểm tra underlying-table privileges theo view owner ở các ngữ cảnh tương ứng. PostgreSQL 15+ hỗ trợ tùy chọn `security_invoker` để dùng quyền người gọi cho underlying references.
+In PostgreSQL, ordinary views check underlying-table privileges under the view owner in corresponding contexts. PostgreSQL 15+ supports the `security_invoker` option to use the caller's privileges for underlying references.
 
-Ví dụ:
+Example:
 
 ```sql
--- PostgreSQL 15+ minh họa cú pháp, không áp chung mọi version.
+-- PostgreSQL 15+ syntax illustration, not applicable to all versions.
 CREATE VIEW reporting.order_overview_invoker
 WITH (security_invoker = true) AS
 SELECT id, status, created_at
 FROM app.orders;
 ```
 
-Với view `security_invoker`, caller có thể cần quyền underlying tables; vậy không còn phù hợp nếu mục tiêu là **chỉ cho đọc view, cấm direct table access**. Không có cấu hình view nào đồng thời thỏa mọi yêu cầu một cách tự động.
+With a `security_invoker` view, the caller may need permissions on the underlying tables; thus it is no longer suitable if the goal is **grant view-only access and forbid direct table access**. No single view configuration automatically satisfies every requirement simultaneously.
 
-**Cách chọn đúng:**
-- Xác định nên dùng owner-rights view hay invoker-rights view.
-- Đánh giá view owner privileges, RLS context và underlying tables.
-- Không để view vô tình vượt tenant policy.
-- Dùng dedicated low-privilege view owner khi phù hợp.
-- Test quyền direct table vs view, row filtering và các functions được gọi.
-- Với dữ liệu cực nhạy cảm, cân nhắc materialized/reporting tables được dựng theo policy riêng thay vì mở trực tiếp base tables.
+**How to choose properly:**
+- Decide whether to use an owner-rights view or an invoker-rights view.
+- Evaluate view owner privileges, RLS context, and underlying tables.
+- Do not let a view inadvertently bypass tenant policies.
+- Use a dedicated low-privilege view owner when appropriate.
+- Test direct table vs. view access, row filtering, and called functions.
+- For highly sensitive data, consider materialized/reporting tables built under separate policies instead of exposing base tables directly.
 
-View không thay authorization của service.
+A view does not replace service-layer authorization.
 
-## 14. PostgreSQL: read-only transaction có ích nhưng là lớp khác
+## 14. PostgreSQL: read-only transactions are useful, yet a different layer
 
-PostgreSQL cho phép đặt một transaction read-only:
+PostgreSQL allows setting a transaction to read-only:
 
 ```sql
 BEGIN TRANSACTION READ ONLY;
@@ -610,30 +610,30 @@ WHERE id = $1;
 COMMIT;
 ```
 
-Đây là **transaction mode**, không phải GRANT. Một account có quyền ghi ở transaction khác vẫn có thể ghi khi transaction mode thay đổi theo quyền/cấu hình. Cài đặt session default read-only có thể hỗ trợ tránh thao tác ghi ngoài ý định, nhưng **không thay cách cấp quyền**.
+This is a **transaction mode**, not a GRANT. An account with write privileges in another transaction can still write when the transaction mode changes per privileges/configuration. A read-only session default can help prevent unintended writes, but **does not replace permission granting**.
 
-### 14.1. Vì sao không chỉ dùng `default_transaction_read_only`?
+### 14.1. Why not rely solely on `default_transaction_read_only`?
 
-Một session setting có thể được thay đổi ở những ngữ cảnh cho phép. Nếu kết nối vẫn dùng quyền ghi rộng, một SQL injection hoặc code path khác có thể thoát khỏi kỳ vọng “mặc định read-only” theo khả năng DB/runtime.
+A session setting can be changed in contexts where permitted. If the connection still uses broad write privileges, a SQL injection or another code path can escape the "read-only by default" expectation depending on DB/runtime capabilities.
 
-**Database authorization từ role grants** là ranh giới chính khi mục tiêu là ngăn read endpoint ghi các bảng nghiệp vụ.
+**Database authorization via role grants** is the primary boundary when the goal is preventing a read endpoint from writing business tables.
 
-### 14.2. Read-only transaction không thay query budget
+### 14.2. Read-only transactions do not replace query budgets
 
-`SELECT` vẫn có thể:
-- Quét bảng lớn.
-- Thực hiện joins hoặc sort tốn RAM.
-- Gây lock/wait contention tùy isolation level và statement.
-- Gọi functions hoặc xử lý dữ liệu lớn.
-- Giữ transaction mở quá lâu và cản trở vacuum/maintenance trong vài hệ DB.
+`SELECT` can still:
+- Scan large tables.
+- Perform memory-heavy joins or sorts.
+- Cause lock/wait contention depending on isolation level and statement.
+- Invoke functions or process large amounts of data.
+- Hold transactions open too long and impede vacuum/maintenance in some DBs.
 
-Cần statement timeout, idle transaction timeout, pool limits và resource management riêng.
+Separate statement timeouts, idle transaction timeouts, pool limits, and resource management are needed.
 
-## 15. Tách read pool và write pool
+## 15. Separate read pools and write pools
 
-Một service thực tế có thể cần cả đọc lẫn ghi. Lỗi thường gặp là dùng **một connection pool có quyền ghi** cho tất cả routes vì dễ cấu hình.
+A real service often needs both reads and writes. A common mistake is using **a single connection pool with write permissions** for all routes for configuration convenience.
 
-Thay vào đó:
+Instead:
 
 ```text
 GET /reports      -> REPORTING_READ_DSN -> reporting_reader
@@ -643,58 +643,58 @@ PATCH /orders/:id  -> WRITE_DSN         -> order_writer
 DB migrations      -> MIGRATION_DSN     -> schema_owner
 ```
 
-Lưu ý GET/POST ở đây chỉ biểu thị ý định routing; **HTTP method không xác định database permission**. Một POST tìm kiếm cũng có thể là read-only, còn GET được thiết kế sai vẫn có thể gây side effect. Quyền phải phân theo **business operation**, không chỉ method.
+Note that GET/POST here only indicate routing intent; **the HTTP method does not determine database permissions**. A search POST can be read-only, while a poorly designed GET can cause side effects. Privileges must be divided by **business operation**, not just HTTP method.
 
-### 15.1. Quy tắc vận hành pool
+### 15.1. Pool operational rules
 
-- Mỗi pool dùng **separate credentials**.
-- Connection factory cho read endpoints không tự fallback sang write pool khi hết connection.
-- Không log DSN có password.
-- Không dùng admin credentials trong application process.
-- Không ghi write credentials vào frontend/config client.
-- Pool có max connections và query timeout theo workload.
-- Đặt application name/connection tags không chứa PII.
-- Khi mất read replica, quyết định failover có kiểm soát — không tự rơi về admin/write credentials.
-- Test route mapping tới đúng pool qua connection identity.
+- Each pool uses **separate credentials**.
+- Connection factories for read endpoints do not automatically fall back to the write pool when connections are exhausted.
+- Do not log DSNs containing passwords.
+- Do not use admin credentials in the application process.
+- Do not put write credentials in frontend/client config.
+- Pools have max connections and query timeouts tailored to the workload.
+- Set non-PII application names/connection tags.
+- When a read replica is lost, handle failover in a controlled way — do not automatically fall back to admin/write credentials.
+- Test route-to-pool mapping via connection identity.
 
-### 15.2. Một service có quyền ghi vẫn cần ranh giới nội bộ
+### 15.2. A service with write access still needs internal boundaries
 
-Nếu read/write credentials đều hiện diện trong **cùng process**, một lỗ hổng nghiêm trọng như arbitrary code execution có thể tiếp cận cả hai. Tách pool giảm **accidental usage và injection blast radius tại từng connection**, nhưng không tương đương isolation giữa tiến trình.
+If both read and write credentials reside in **the same process**, a severe vulnerability like arbitrary code execution can access both. Separating pools reduces **accidental usage and injection blast radius per connection**, though it is not equivalent to inter-process isolation.
 
-Với workload nhạy cảm, có thể dùng services riêng hoặc credential broker để tiến trình báo cáo **không bao giờ nhận write secret**.
+For sensitive workloads, separate services or a credential broker can be used so the reporting component **never receives the write secret**.
 
-## 16. Secrets và session configuration
+## 16. Secrets and session configuration
 
-Read-only account vẫn là credential có giá trị: nó có thể đọc dữ liệu quan trọng.
+A read-only account is still a valuable credential: it can read important data.
 
-Nên:
-- Provision credentials qua secret manager hoặc hệ thống identity tương ứng.
-- Rotate định kỳ và khi nghi lộ.
-- Dùng TLS cho DB connections khi phù hợp.
-- Không lưu password trong git/migrations.
-- Không log connection strings.
-- Tách credentials theo service/environment.
-- Không dùng credential cá nhân của DBA trong automation.
-- Hạn connection sources/network access.
-- Đặt session defaults phù hợp mà không coi chúng thay GRANT.
-- Thu hồi credentials khi service bị xóa hoặc mất quyền.
+Best practices:
+- Provision credentials via a secret manager or corresponding identity system.
+- Rotate periodically and upon suspected exposure.
+- Use TLS for DB connections where appropriate.
+- Do not store passwords in git/migrations.
+- Do not log connection strings.
+- Separate credentials by service/environment.
+- Do not use a DBA's personal credentials in automation.
+- Restrict connection sources/network access.
+- Set appropriate session defaults without treating them as replacements for GRANTs.
+- Revoke credentials when a service is decommissioned or loses access.
 
-**Read-only không có nghĩa “secret này không quan trọng”.**
+**"Read-only" does not mean "this secret doesn't matter".**
 
-### 16.1. Role elevation và `SET ROLE`
+### 16.1. Role elevation and `SET ROLE`
 
-Một login role có thể được cấp quyền thành viên của những roles khác. Một số DB hỗ trợ chuyển role hoặc impersonation theo rule riêng. Nếu read login có thể chuyển sang một writer/admin role, mục tiêu least privilege có thể thất bại.
+A login role may be granted membership in other roles. Some DBs support role switching or impersonation under specific rules. If a read login can switch to a writer/admin role, the least-privilege objective can fail.
 
-Cần kiểm tra **effective role membership và khả năng assume role**, không chỉ câu lệnh `GRANT SELECT` trên một view.
+Inspect **effective role membership and the ability to assume roles**, not just a `GRANT SELECT` statement on a single view.
 
-## 17. MySQL: role đọc hẹp theo đối tượng
+## 17. MySQL: narrow read roles by object
 
-MySQL có account/role privileges khác PostgreSQL, nhưng nguyên tắc vẫn là **không cấp nhiều hơn những objects mà report cần**.
+MySQL has different account/role privileges from PostgreSQL, yet the principle remains **granting no more than the objects the report needs**.
 
-Ví dụ minh họa cho MySQL 8.0 với login account đã được provisioning:
+Illustrative example for MySQL 8.0 with a pre-provisioned login account:
 
 ```sql
--- Do DBA chạy; reporting view đã tồn tại.
+-- Run by DBA; reporting view already exists.
 CREATE ROLE 'reporting_reader';
 
 GRANT SELECT
@@ -708,52 +708,52 @@ SET DEFAULT ROLE 'reporting_reader'
 TO 'svc_reporting'@'apphost';
 ```
 
-**Không lấy hostname/account pattern trên làm mẫu production.** MySQL account identities gồm phần user/host theo cấu hình và ràng buộc mạng; phải dùng account đã được tạo đúng, TLS và network controls phù hợp.
+**Do not treat the hostname/account pattern above as a production template.** MySQL account identities include user/host parts per configuration and network constraints; use properly provisioned accounts, TLS, and appropriate network controls.
 
-### 17.1. Vì sao cần xem enabled/default roles?
+### 17.1. Why inspect enabled/default roles?
 
-Một role membership không tự cho biết role đó có **đang active trong session** hay không trong mọi cấu hình. MySQL hỗ trợ default roles và role activation.
+Role membership alone does not indicate whether that role is **currently active in a session** across all configurations. MySQL supports default roles and role activation.
 
-Cần test bằng session kết nối thực tế:
-- `CURRENT_USER()` và active roles theo API/phiên bản.
-- `SHOW GRANTS` cho account/role.
-- Một truy vấn SELECT được phép.
-- Truy vấn ngoài scope bị từ chối.
-- DML/DDL bị từ chối.
-- Stored routines không cho phép nâng quyền trái ý định.
+Test using an actual connected session:
+- `CURRENT_USER()` and active roles per API/version.
+- `SHOW GRANTS` for the account/role.
+- An allowed SELECT query.
+- Out-of-scope query denied.
+- DML/DDL denied.
+- Stored routines do not allow unintended privilege escalation.
 
-### 17.2. Không cấp các quyền ngoài SELECT nếu không cần
+### 17.2. Do not grant privileges beyond SELECT unnecessarily
 
-Cẩn trọng với:
+Be careful with:
 - `INSERT`/`UPDATE`/`DELETE`.
 - `CREATE`/`ALTER`/`DROP`.
-- `EXECUTE` trên routines.
-- `FILE` và quyền truy cập server-side file.
-- Quyền quản trị, replication hoặc user management.
-- `CREATE TEMPORARY TABLES` nếu mô hình thực sự cấm tạo đối tượng tạm.
-- Quyền rộng trên `*.*` hoặc toàn schema không được phân loại.
+- `EXECUTE` on routines.
+- `FILE` and server-side file access.
+- Administrative, replication, or user management privileges.
+- `CREATE TEMPORARY TABLES` if the model strictly forbids creating temporary objects.
+- Broad privileges on `*.*` or entire unclassified schemas.
 
-Không suy rằng mọi phiên bản MySQL/MariaDB có cùng mô hình role, view definer và administrative privileges. Xác minh tài liệu/khả năng của engine đang dùng.
+Do not assume all MySQL/MariaDB versions share identical role, view definer, and administrative privilege models. Verify documentation/capabilities of the engine in use.
 
-### 17.3. View `SQL SECURITY DEFINER` và `INVOKER`
+### 17.3. `SQL SECURITY DEFINER` and `INVOKER` views
 
-MySQL views hoặc routines có thể liên quan **DEFINER** và **INVOKER**. Nếu report login chỉ có quyền SELECT view nhưng view/routine chạy bằng quyền owner có scope quá rộng, có thể xuất hiện rò dữ liệu hoặc side effect.
+MySQL views or routines can involve **DEFINER** and **INVOKER**. If a report login only has SELECT on a view, but the view/routine runs with an overly broad owner's privileges, data leaks or side effects can occur.
 
 Review:
-- Definer account có còn tồn tại và có đúng quyền?
-- View có trả PII không cần thiết không?
-- Row/tenant filtering có đủ không?
-- Một routine có ghi dữ liệu không?
-- Có dynamic SQL hoặc quyền server-level được sử dụng không?
+- Does the definer account still exist and hold exact required privileges?
+- Does the view return unnecessary PII?
+- Is row/tenant filtering sufficient?
+- Does a routine write data?
+- Is dynamic SQL or server-level privilege used?
 
-## 18. SQL Server: `db_datareader` không phải luôn là least privilege
+## 18. SQL Server: `db_datareader` is not always least privilege
 
-Trong Microsoft SQL Server, một database role có sẵn như `db_datareader` có thể cho quyền đọc rộng trên các user tables/views theo semantics của SQL Server. Điều này thuận tiện nhưng **có thể quá rộng** cho một API chỉ cần vài trường báo cáo.
+In Microsoft SQL Server, a built-in database role like `db_datareader` can grant broad read access across user tables/views per SQL Server semantics. This is convenient, yet **can be too broad** for an API needing only a few reporting fields.
 
-Ví dụ grants hẹp:
+Example of narrow grants:
 
 ```sql
--- Trong đúng database, sau khi DBA đã tạo login/user.
+-- In the exact database, after DBA has created login/user.
 CREATE ROLE reporting_reader;
 
 GRANT SELECT ON OBJECT::reporting.order_overview
@@ -763,47 +763,47 @@ ALTER ROLE reporting_reader
 ADD MEMBER svc_reporting;
 ```
 
-SQL Server phân biệt server login và database user; cú pháp `CREATE USER ... FOR LOGIN ...` và mapping credentials cần được provisioning theo môi trường. Không dùng application account làm `db_owner` hoặc `sysadmin`.
+SQL Server distinguishes server logins and database users; `CREATE USER ... FOR LOGIN ...` syntax and credential mapping must be provisioned per environment. Do not make an application account `db_owner` or `sysadmin`.
 
-### 18.1. Kiểm tra cả database/server-level privileges
+### 18.1. Check both database- and server-level privileges
 
-Một account có thể bị cấp thêm quyền từ:
+An account can receive additional permissions from:
 - Fixed database roles.
 - Fixed server roles.
 - Ownership chaining.
 - `EXECUTE AS`/impersonation.
-- Stored procedures được cấp `EXECUTE`.
-- Cross-database access/linked server.
-- Các features đặc quyền do SQL Server instance bật.
+- Stored procedures granted `EXECUTE`.
+- Cross-database access/linked servers.
+- Privileged features enabled by the SQL Server instance.
 
-**Chỉ thấy `GRANT SELECT` trên một view không đủ** để kết luận toàn bộ account chỉ đọc.
+**Merely seeing `GRANT SELECT` on one view is not enough** to conclude the entire account is read-only.
 
-### 18.2. `db_denydatawriter` không phải giải pháp tổng thể
+### 18.2. `db_denydatawriter` is not a comprehensive solution
 
-Một fixed role có khả năng hạn chế write operations có thể hữu ích ở một số bối cảnh, nhưng không có nghĩa account chỉ đọc đúng **tập dữ liệu**. Nếu đồng thời nằm trong `db_datareader`, nó vẫn có quyền xem rộng. Ngoài ra, DDL, execute/impersonation và các đặc quyền khác còn cần review.
+A fixed role capable of restricting write operations can help in some contexts, but does not mean the account reads only **the right dataset**. If it is also in `db_datareader`, it still has broad viewing rights. Additionally, DDL, execute/impersonation, and other privileges still require review.
 
-Thiết kế ưu tiên là **grant chính xác theo nhu cầu**, không chỉ kết hợp hai fixed roles rồi gọi là least privilege.
+The preferred design is **granting precisely by need**, not combining two fixed roles and calling it least privilege.
 
-## 19. SQLite: không có database account như server RDBMS
+## 19. SQLite: no database accounts like server RDBMSs
 
-SQLite thường chạy dưới dạng **embedded database library** đọc/ghi một database file. Nó **không có hệ thống user/login/GRANT kiểu PostgreSQL hay SQL Server**.
+SQLite typically runs as an **embedded database library** reading/writing a database file. It **does not have a user/login/GRANT system like PostgreSQL or SQL Server**.
 
-Vì vậy không thể làm:
+Therefore, you cannot do:
 
 ```sql
--- KHÔNG phải cú pháp SQLite:
+-- NOT SQLite syntax:
 CREATE USER reporting_ro;
 GRANT SELECT ON orders TO reporting_ro;
 ```
 
-Để tạo một luồng chỉ đọc, ứng dụng có thể:
-- Mở database bằng **read-only connection mode** phù hợp.
-- Đặt file permissions theo OS.
-- Cô lập process/service chứa database file.
-- Dùng application authorization.
-- Hạn SQL statements/extensions và resource consumption.
+To create a read-only flow, the application can:
+- Open the database in an appropriate **read-only connection mode**.
+- Set file permissions at the OS level.
+- Isolate the process/service hosting the database file.
+- Use application authorization.
+- Limit SQL statements/extensions and resource consumption.
 
-Ví dụ Python:
+Python example:
 
 ```python
 import sqlite3
@@ -822,161 +822,161 @@ finally:
     conn.close()
 ```
 
-`mode=ro` yêu cầu mở database theo chế độ read-only của SQLite. Nó **không tạo database principal**, không phân quyền theo bảng hoặc tenant và không thay kiểm soát quyền file ở OS.
+`mode=ro` requests opening the database in SQLite's read-only mode. It **does not create a database principal**, does not segregate permissions by table or tenant, and does not replace OS-level file permission controls.
 
-### 19.1. Những lưu ý SQLite
+### 19.1. SQLite caveats
 
-- `PRAGMA query_only` có thể hạn chế thay đổi DB qua connection, nhưng không phải cơ chế cấp quyền user/server giống GRANT.
-- SQLite URI options có semantics cụ thể; không dùng `immutable=1` như “bật bảo mật” cho file có thể thay đổi — tùy chọn đó là một **giả định về tính bất biến** và có thể gây kết quả sai nếu file thực tế thay đổi.
-- Extension loading, application-defined SQL functions và file permissions phải được kiểm soát.
-- Nếu nhiều tenants dùng chung file, app phải tự thực thi row-level authorization.
-- Không để HTTP client cung cấp raw database filename, URI query options hoặc extension paths.
+- `PRAGMA query_only` can restrict DB changes over a connection, but is not a user/server privilege mechanism like GRANT.
+- SQLite URI options have specific semantics; do not use `immutable=1` as "turning on security" for a file that can change — that option is an **assumption of immutability** and can cause incorrect results if the file actually changes.
+- Extension loading, application-defined SQL functions, and file permissions must be controlled.
+- If multiple tenants share a file, the app must enforce row-level authorization itself.
+- Do not let an HTTP client supply raw database filenames, URI query options, or extension paths.
 
-## 20. Khi nào read replica bổ trợ read-only account?
+## 20. When does a read replica complement a read-only account?
 
-Một read replica có thể giảm tải primary và giúp bảo vệ integrity nếu replica không nhận các writes thông thường trong chế độ hoạt động. Nhưng:
+A read replica can offload the primary and help protect integrity if the replica does not accept normal writes in its operating mode. However:
 
-- Replica không tự giới hạn **SELECT permissions**.
-- Replication lag có thể khiến kết quả stale.
-- Failover có thể thay đổi vai trò node.
-- Session functions/temp objects có behavior DB-specific.
-- Truy vấn nặng vẫn có thể làm replica quá tải.
-- Quá nhiều replica connections cũng tạo resource pressure.
-- Nếu ứng dụng tự fallback sang primary với write credentials, lớp read-only bị suy yếu.
+- A replica does not automatically restrict **SELECT permissions**.
+- Replication lag can cause stale results.
+- Failover can change node roles.
+- Session functions/temp objects have DB-specific behavior.
+- Heavy queries can still overload the replica.
+- Too many replica connections also create resource pressure.
+- If the application automatically falls back to the primary with write credentials, the read-only layer is weakened.
 
-**Read-only account bảo vệ principal privileges. Read replica bảo vệ topology và workload isolation.** Dùng cả hai khi phù hợp, không thay thế lẫn nhau.
+**A read-only account protects principal privileges. A read replica protects topology and workload isolation.** Use both when appropriate, rather than substituting one for the other.
 
-### 20.1. “Đọc từ replica” khác “không có quyền ghi”
+### 20.1. "Reading from a replica" differs from "having no write permissions"
 
-Không nên chứng minh tài khoản chỉ đọc bằng việc nói “chúng tôi connect tới read replica”. Một ngày nào đó failover/replication reconfiguration có thể cho connection này đi tới primary. **Grant permissions vẫn cần đúng** ở principal tương ứng.
+Do not prove an account is read-only by saying "we connect to the read replica". Someday, failover/replication reconfiguration could route this connection to the primary. **Grant permissions still need to be right** on the corresponding principal.
 
-## 21. Ma trận quyền theo workload
+## 21. Permission matrix by workload
 
-Trước khi tạo tài khoản, hãy lập một **permission matrix** dựa trên nhu cầu nghiệp vụ thay vì cấp quyền theo sự thuận tiện.
+Before creating accounts, build a **permission matrix** based on business needs rather than granting for convenience.
 
-| Workload | Phạm vi đọc/ghi thật sự | Quyền thích hợp | Quyền không cần |
+| Workload | Actual read/write scope | Appropriate privileges | Unneeded privileges |
 | --- | --- | --- | --- |
-| Public catalog | Sản phẩm đã publish | `SELECT` scoped view | Private products, DML, admin |
-| Reporting API | Trạng thái/tổng hợp đơn hàng | `SELECT` reporting views | Raw secrets, write orders, DDL |
-| Customer dashboard | Dữ liệu của principal/tenant | `SELECT` + row/tenant controls | SELECT mọi tenant |
-| Search indexing | Các cột dùng để index | Read grants theo object | Manage users/roles |
-| Order creation | Ghi đơn theo business rules | Bounded DML account | Superuser, schema migrations |
-| Audit export | Audit records được phép xem | Limited SELECT/export scope | Đọc thông tin không liên quan |
-| Schema migration | Đổi cấu trúc bảng/schema | DDL owner riêng, chạy theo job | Application request credential |
-| Backup/restore | Backup được cấp quyền | Quyền backup chuyên biệt | Public web runtime access |
+| Public catalog | Published products | `SELECT` scoped view | Private products, DML, admin |
+| Reporting API | Order status/aggregates | `SELECT` reporting views | Raw secrets, write orders, DDL |
+| Customer dashboard | Principal/tenant's data | `SELECT` + row/tenant controls | SELECT all tenants |
+| Search indexing | Columns used for indexing | Read grants by object | Manage users/roles |
+| Order creation | Write orders per business rules | Bounded DML account | Superuser, schema migrations |
+| Audit export | Permitted audit records | Limited SELECT/export scope | Reading unrelated info |
+| Schema migration | Change table/schema structure | Separate DDL owner, run per job | Application request credential |
+| Backup/restore | Authorized backups | Dedicated backup privileges | Public web runtime access |
 
-Cần xác định **database principal nào thực hiện từng tác vụ**. Một endpoint HTTP `GET` không tự bảo đảm chỉ đọc; một request `POST` đôi khi chỉ chạy truy vấn tìm kiếm. Gán credentials theo **business capability và thao tác thực tế**, không theo tên method.
+Determine **which database principal performs each task**. An HTTP `GET` endpoint does not guarantee read-only behavior; a `POST` request sometimes only runs a search query. Assign credentials by **business capability and actual operation**, not method name.
 
-### 21.1. Dữ liệu tổng hợp cũng có thể nhạy cảm
+### 21.1. Aggregated data can also be sensitive
 
-Báo cáo chỉ có count/sum có thể làm lộ thông tin qua nhóm dữ liệu nhỏ, phép lọc quá linh hoạt hoặc so sánh kết quả nhiều lần. Vì vậy:
-- Hạn chế tập filter/sort/group được cung cấp.
-- Chỉ cấp dữ liệu cần thiết.
-- Áp tenant scoping.
-- Giới hạn result size và số truy vấn.
-- Khi cần, áp suppression/aggregation threshold để bảo vệ nhóm quá nhỏ.
+Reports containing only counts/sums can expose information through small cohorts, overly flexible filters, or repeated query comparisons. Therefore:
+- Restrict the set of offered filters/sorts/groups.
+- Provide only necessary data.
+- Apply tenant scoping.
+- Cap result sizes and query counts.
+- Where needed, apply suppression/aggregation thresholds to protect overly small groups.
 
-Một view tổng hợp giảm bề mặt dữ liệu nhưng không tự là **privacy guarantee**.
+An aggregated view shrinks the data surface, yet is not a **privacy guarantee** by itself.
 
-## 22. Confidentiality: quyền đọc rộng vẫn có thể lộ bí mật
+## 22. Confidentiality: broad read access can still expose secrets
 
-Một tài khoản không có `UPDATE`/`DELETE` nhưng được `SELECT` bảng chứa API keys, password hashes, PII và hóa đơn của mọi tenant vẫn có quyền đọc quá rộng đối với một API báo cáo.
+An account without `UPDATE`/`DELETE` that can `SELECT` tables holding API keys, password hashes, PII, and invoices of all tenants still has excessively broad read access for a reporting API.
 
-Với một lỗi SQL injection:
-- Các dữ liệu nằm trong quyền SELECT vẫn có thể bị truy vấn.
-- Thông tin có thể lộ qua nội dung response, error hoặc side channels.
-- Hạn quyền ghi không giảm được toàn bộ tác động bí mật.
+With a SQL injection flaw:
+- Data within SELECT privileges can still be queried.
+- Information can leak through response content, errors, or side channels.
+- Restricting write privileges does not eliminate all confidentiality impacts.
 
-**Phòng vệ theo nhiều lớp:**
-1. Prepared statements ngăn dữ liệu thành SQL syntax.
-2. Scope `SELECT` vào views/tables cần thiết.
-3. Không cấp reporting role quyền đọc secret tables.
+**Multi-layered defense:**
+1. Prepared statements keep data from becoming SQL syntax.
+2. Scope `SELECT` to necessary views/tables.
+3. Do not grant reporting roles read access to secret tables.
 4. Row-level/tenant-level authorization.
-5. Cấu hình views theo semantics owner/invoker phù hợp.
-6. Output field filtering và hạn export size.
-7. Audit access và dữ liệu trả về.
+5. Configure views with appropriate owner/invoker semantics.
+6. Output field filtering and export size caps.
+7. Audit access and returned data.
 
-Không xếp SQL injection là “không nghiêm trọng” chỉ vì account chỉ đọc.
+Do not classify SQL injection as "low severity" just because the account is read-only.
 
-## 23. Availability: `SELECT` vẫn có thể làm nghẽn database
+## 23. Availability: `SELECT` can still bottleneck the database
 
-Những câu lệnh chỉ đọc có thể:
-- Full table scan các bảng lớn.
-- Join nhiều bảng không có indexes phù hợp.
-- Sort, aggregate, regex hoặc xử lý JSON nặng.
-- Tạo result sets rất lớn.
-- Giữ transaction/snapshot lâu.
-- Mở quá nhiều DB connections.
-- Gây lock/wait contention tùy engine/isolation.
-- Gọi functions được cấp quyền tiêu tốn thời gian.
+Read-only statements can:
+- Full-table scan large tables.
+- Join multiple tables without supporting indexes.
+- Perform heavy sorts, aggregates, regexes, or JSON processing.
+- Produce huge result sets.
+- Hold transactions/snapshots open for a long time.
+- Open too many DB connections.
+- Cause lock/wait contention depending on engine/isolation.
+- Call privileged functions that consume time.
 
-### 23.1. Giới hạn tài nguyên thực thi
+### 23.1. Execution resource limits
 
-Cần kết hợp:
-- **Statement timeout** ở DB.
+Combine:
+- **Statement timeout** at the DB.
 - **Transaction/idle transaction timeout**.
-- **Pagination** và maximum page size.
+- **Pagination** and maximum page size.
 - **Result byte/row limits**.
-- **Connection pool size** và queue admission.
-- **Rate limit** theo principal/tenant.
-- **Query cost/plan review** cho search/report endpoints.
-- **Cancellation** từ application/driver tới DB.
-- **Retry budget** tránh tăng tải khi DB lỗi.
-- **Read replica/warehouse** khi phù hợp.
+- **Connection pool size** and queue admission.
+- **Rate limits** per principal/tenant.
+- **Query cost/plan review** for search/report endpoints.
+- **Cancellation** from application/driver to DB.
+- **Retry budget** to avoid amplifying load during DB errors.
+- **Read replica/warehouse** when appropriate.
 
-Một read-only transaction kéo dài có thể ảnh hưởng maintenance hoặc MVCC cleanup trong một số DB. Vì vậy **đóng transaction ngay khi không cần**.
+A long-running read-only transaction can affect maintenance or MVCC cleanup in some DBs. Therefore, **close transactions as soon as they are no longer needed**.
 
-### 23.2. HTTP timeout không tự dừng truy vấn DB
+### 23.2. HTTP timeouts do not automatically stop DB queries
 
-Nếu gateway đã timeout nhưng driver không cancel statement, query có thể vẫn chiếm DB CPU. Hãy test cancellation thực tế, không chỉ đặt một timer ở client. Timeout phải xuất hiện ở đúng **database execution boundary**.
+If the gateway times out yet the driver does not cancel the statement, the query may continue consuming DB CPU. Test actual cancellation rather than simply placing a timer on the client. Timeouts must take effect at the **database execution boundary**.
 
-## 24. Functions và procedures: rà soát quyền có side effects
+## 24. Functions and procedures: audit privileges with side effects
 
-Một account có quyền `SELECT` hạn chế nhưng vẫn `EXECUTE` được một stored procedure đặc quyền có thể gây tác động ngoài dự kiến. Đặc biệt cần kiểm tra:
+An account with restricted `SELECT` privileges that can still `EXECUTE` a privileged stored procedure can cause unintended impacts. Check especially:
 - PostgreSQL `SECURITY DEFINER` functions.
 - MySQL `SQL SECURITY DEFINER` routines.
-- SQL Server `EXECUTE AS` hoặc ownership chaining.
-- Extensions/custom functions có quyền file/network/process.
-- Routines với dynamic SQL.
-- Các operations server-level đặc biệt.
+- SQL Server `EXECUTE AS` or ownership chaining.
+- Extensions/custom functions with file/network/process privileges.
+- Routines with dynamic SQL.
+- Special server-level operations.
 
-**Không phải mọi function đều có side effects**, và không phải mọi database mặc định cho read role gọi các capabilities đó. Tuy nhiên, việc chỉ nhìn permissions trên bảng **bỏ sót một đường thực thi quan trọng**.
+**Not all functions have side effects**, and not every database lets a read role call such capabilities by default. However, looking only at table permissions **misses an important execution path**.
 
-### 24.1. Rà soát function-level grants
+### 24.1. Auditing function-level grants
 
-Đối với mọi routine mà reporting account có thể gọi:
-1. Xác định owner/definer.
-2. Xác định function có đọc, ghi hoặc gọi API ngoài không.
-3. Kiểm tra dynamic SQL có dùng parameter binding không.
-4. Xác định search path/identifier resolution.
-5. Review EXECUTE grants và PUBLIC access.
-6. Giới hạn quyền của function owner.
-7. Kiểm thử không có side effect ngoài business contract.
+For every routine callable by the reporting account:
+1. Identify the owner/definer.
+2. Determine whether the function reads, writes, or calls external APIs.
+3. Check whether dynamic SQL uses parameter binding.
+4. Check search path/identifier resolution.
+5. Review EXECUTE grants and PUBLIC access.
+6. Restrict the function owner's privileges.
+7. Test that no side effects occur outside the business contract.
 
-Một routine read-only được review kỹ có thể là **API database hẹp** hữu ích. Một routine tổng quát dùng quyền owner để làm nhiều việc có thể làm vô hiệu mục tiêu least privilege.
+A carefully reviewed read-only routine can be a useful **narrow database API**. A general-purpose routine using owner privileges to do many things can defeat the least-privilege goal.
 
-## 25. Temporary objects, server files và đặc quyền ít chú ý
+## 25. Temporary objects, server files, and overlooked privileges
 
-Một số DB cho phép tạo temporary tables hoặc temporary objects theo quy tắc riêng. Một số capabilities khác mở quyền đọc file trên server, quản lý extensions, liên kết database ngoài hoặc truy cập mạng.
+Some DBs allow creating temporary tables or temporary objects under specific rules. Other capabilities open server-side file reads, extension management, external database links, or network access.
 
-Vì vậy phải phân biệt:
-- **Không được sửa dữ liệu nghiệp vụ**.
-- **Không được tạo bất cứ object nào**.
-- **Không được làm thay đổi trạng thái ngoài DB**.
+Therefore, distinguish:
+- **Not allowed to modify business data**.
+- **Not allowed to create any objects**.
+- **Not allowed to alter state outside the DB**.
 
-Đây là ba policy có mức chặt khác nhau. Một account được gọi “read-only” trong sản phẩm có thể chỉ đáp ứng điều đầu tiên.
+These are three policies with different strictness levels. An account called "read-only" in a product might satisfy only the first.
 
-Nếu hệ thống yêu cầu cấm mọi thay đổi:
-- Kiểm tra `TEMP`/CREATE privileges theo engine.
-- Không cấp file/server-level capabilities.
-- Kiểm tra extensions và EXECUTE.
-- Dùng OS/process/container isolation khi cần.
-- Đặt query resource quotas.
-- Viết policy với phạm vi chính xác, không tuyên bố chung rằng `SELECT` không thể có side effect.
+If the system requires forbidding all modifications:
+- Check `TEMP`/CREATE privileges per engine.
+- Do not grant file/server-level capabilities.
+- Check extensions and EXECUTE.
+- Use OS/process/container isolation when needed.
+- Set query resource quotas.
+- Write policies with exact scope, without broadly claiming `SELECT` cannot have side effects.
 
-## 26. Row-level isolation và tenant identity
+## 26. Row-level isolation and tenant identity
 
-Một bảng nhiều tenant có thể chứa:
+A multi-tenant table might contain:
 
 ```text
 order_id   tenant_id   status
@@ -984,69 +984,69 @@ O-1        tenant-A    PAID
 O-2        tenant-B    NEW
 ```
 
-Reporting role được phép `SELECT` bảng này không tự biết request đến từ tenant A hay B. Nếu user A có thể thay WHERE clause bằng SQL injection, việc lọc tenant hoàn toàn ở query text có thể bị bypass.
+A reporting role permitted to `SELECT` this table does not inherently know whether a request comes from tenant A or B. If user A can alter the WHERE clause via SQL injection, filtering tenant purely in query text can be bypassed.
 
-**Cần kết hợp:**
-- Authentication: principal thật từ session/token hợp lệ.
-- Authorization: action/resource/tenant được xét từ trusted metadata.
-- Parameterized query: ngăn input thay SQL syntax.
-- RLS nếu phù hợp: DB-level row policy.
-- Role/pool isolation: account không bypass RLS và context không bị giả mạo.
-- Regression tests: tenant A không truy cập records B.
+**Combine:**
+- Authentication: real principal from a valid session/token.
+- Authorization: action/resource/tenant evaluated from trusted metadata.
+- Parameterized query: prevents input from altering SQL syntax.
+- RLS where appropriate: DB-level row policy.
+- Role/pool isolation: account does not bypass RLS and context cannot be forged.
+- Regression tests: tenant A cannot access B's records.
 
-### 26.1. Custom session variable có phải trusted tenant identity?
+### 26.1. Is a custom session variable a trusted tenant identity?
 
-Một số ứng dụng thiết lập `app.tenant_id` cho PostgreSQL session và để RLS đọc qua `current_setting`. Cách làm này có thể hữu ích nếu ứng dụng kiểm soát transaction context, nhưng một **custom GUC** có thể bị thay đổi qua những SQL paths mà caller được phép thực thi.
+Some applications set `app.tenant_id` on a PostgreSQL session and have RLS read it via `current_setting`. This can help when the application controls transaction context, yet a **custom GUC** can be modified through SQL paths the caller is allowed to execute.
 
-Nếu SQL injection cho phép chạy các câu lệnh thay đổi session settings, một policy chỉ dựa vào giá trị tự ghi có thể bị vượt qua.
+If SQL injection allows executing statements that alter session settings, a policy relying solely on a self-written value can be bypassed.
 
-**Bài học:** không coi session variable do SQL caller có thể thay là principal không thể giả mạo. Kết hợp role-level restrictions, RLS, trusted server identity và parameterization.
+**Lesson:** do not treat a session variable changeable by a SQL caller as an unforgeable principal. Combine role-level restrictions, RLS, trusted server identity, and parameterization.
 
-### 26.2. Session state và connection pool
+### 26.2. Session state and connection pools
 
-Khi connection pool được dùng bởi nhiều tenants:
-- Set tenant context trong đúng transaction.
-- Reset/rollback khi trả connection vào pool.
-- Không để request sau thừa hưởng role/search path/tenant setting.
-- Không tái sử dụng connection đồng thời giữa tenants.
-- Test cả error path và concurrent requests.
-- Với PostgreSQL `SET LOCAL`, hiểu nó giới hạn lifetime theo transaction nhưng **không tự biến giá trị thành credential chống giả mạo**.
+When a connection pool is shared by multiple tenants:
+- Set tenant context in the right transaction.
+- Reset/rollback when returning the connection to the pool.
+- Do not let a subsequent request inherit role/search path/tenant settings.
+- Do not reuse a connection concurrently across tenants.
+- Test both error paths and concurrent requests.
+- For PostgreSQL `SET LOCAL`, understand that it scopes lifetime to the transaction, but **does not automatically make the value an unforgeable credential**.
 
-## 27. Migration và privilege drift
+## 27. Migrations and privilege drift
 
-Một account được cấp quyền đúng hôm nay có thể có quyền quá rộng sau vài migrations.
+An account granted exact rights today can become overly broad after a few migrations.
 
-Nguồn privilege creep thường gặp:
-- DBA grant thêm role để sửa lỗi tạm thời.
-- Một migration cấp `SELECT ON ALL TABLES` quá rộng.
-- `ALTER DEFAULT PRIVILEGES` tự cấp quyền cho bảng nhạy cảm mới.
-- Một view owner đổi thành role có nhiều quyền hơn.
-- A function mới được PUBLIC EXECUTE.
-- Login bị thêm vào writer role.
-- Một schema vốn dành cho report trở thành nơi chứa PII.
+Common sources of privilege creep:
+- A DBA grants an extra role as a temporary fix.
+- A migration grants `SELECT ON ALL TABLES` too broadly.
+- `ALTER DEFAULT PRIVILEGES` automatically grants privileges on new sensitive tables.
+- A view owner is changed to a higher-privilege role.
+- A new function receives PUBLIC EXECUTE.
+- A login is added to a writer role.
+- A schema originally meant for reports becomes a place storing PII.
 
-### 27.1. Quy trình thay đổi grants
+### 27.1. Grant change workflow
 
-1. Nêu business reason cho từng object mới.
-2. Review data sensitivity và tenant scope.
-3. Migration tạo/sửa view hoặc bảng.
-4. Explicit GRANT vào capability role đã duyệt.
-5. So sánh default/PUBLIC grants, role inheritance và ownership.
-6. Test login read-only thật ở staging.
-7. Test DML/DDL/sensitive SELECT bị từ chối.
-8. Benchmark query plan/resource budgets.
-9. Deploy và theo dõi permission errors.
-10. Ghi nhận thay đổi trong permission manifest/IaC.
+1. State the business reason for each new object.
+2. Review data sensitivity and tenant scope.
+3. Migration creates/alters the view or table.
+4. Explicit GRANT to the approved capability role.
+5. Compare default/PUBLIC grants, role inheritance, and ownership.
+6. Test with the real read-only login in staging.
+7. Test that DML/DDL/sensitive SELECT are denied.
+8. Benchmark query plans/resource budgets.
+9. Deploy and monitor permission errors.
+10. Record the change in the permission manifest/IaC.
 
-Không sửa quyền production bằng thao tác thủ công rồi quên đưa vào source-controlled migrations.
+Do not modify production permissions manually and forget to capture them in source-controlled migrations.
 
-## 28. Kiểm thử theo effective login, không theo tên role
+## 28. Testing by effective login, not by role name
 
-Một test tốt phải chứng minh **tài khoản dịch vụ thật sự được phép đúng các truy vấn cần và bị từ chối các quyền không cần**.
+A good test must prove **the service account is actually allowed the exact queries needed and denied unneeded privileges**.
 
-### 28.1. Positive tests trước
+### 28.1. Positive tests first
 
-Ví dụ trên PostgreSQL staging:
+Example on PostgreSQL staging:
 
 ```sql
 SELECT id, status, created_at
@@ -1054,31 +1054,31 @@ FROM reporting.order_overview
 LIMIT 1;
 ```
 
-Kỳ vọng: đăng nhập thành công, schema/view accessible và query chạy dù bảng có thể trống.
+Expected: login succeeds, schema/view are accessible, and the query executes even if the table is empty.
 
-Nếu account không thể connect hoặc schema/view không tồn tại, negative tests “đều lỗi” không chứng minh least privilege.
+If the account cannot connect or the schema/view does not exist, negative tests "all failing" do not prove least privilege.
 
-### 28.2. Negative tests trên sandbox/test DB
+### 28.2. Negative tests in a sandbox/test DB
 
-Kiểm tra:
-- SELECT bảng secret/private ngoài phạm vi bị từ chối.
-- INSERT/UPDATE/DELETE trên business table bị từ chối.
-- CREATE/ALTER/DROP bị từ chối.
-- Không chuyển sang writer/admin role.
-- Không có EXECUTE trên routine side effects ngoài policy.
-- Không có đặc quyền file/extension/server không cần.
-- Tenant isolation và RLS không bị bypass.
-- Quyền không đổi sau reconnect/failover.
+Verify:
+- SELECT on out-of-scope secret/private tables is denied.
+- INSERT/UPDATE/DELETE on business tables is denied.
+- CREATE/ALTER/DROP is denied.
+- Cannot switch to a writer/admin role.
+- No EXECUTE on routines with out-of-policy side effects.
+- No unneeded file/extension/server privileges.
+- Tenant isolation and RLS are not bypassed.
+- Privileges do not change after reconnect/failover.
 
-**Không chạy thử các câu lệnh phá hủy trên production.** Nếu cấu hình sai và query bất ngờ thành công, kết quả có thể làm thay đổi dữ liệu thật.
+**Do not test destructive statements on production.** If misconfigured and a query unexpectedly succeeds, it can modify real data.
 
-### 28.3. Lỗi “view không updateable” không chứng minh permission
+### 28.3. A "view is not updatable" error does not prove permissions
 
-Một phép `UPDATE` trên view không updateable có thể bị từ chối do **view semantics**, dù account vẫn có quyền `UPDATE` trên bảng khác. Cần kiểm tra **privilege graph** và DML trên representative business objects ở môi trường test.
+An `UPDATE` on a non-updatable view can be rejected due to **view semantics**, even if the account still has `UPDATE` privileges on other tables. Check the **privilege graph** and test DML on representative business objects in the test environment.
 
-## 29. Python pytest: xác minh quyền đọc và quyền bị từ chối
+## 29. Python pytest: verifying read permissions and denied permissions
 
-Ví dụ sau dùng `psycopg` trên test PostgreSQL. Schema test gồm view `reporting.order_overview` và bảng `app.private_keys` mà account báo cáo không được đọc.
+The following example uses `psycopg` on a test PostgreSQL instance. The test schema includes the `reporting.order_overview` view and an `app.private_keys` table that the reporting account must not read.
 
 ```python
 import os
@@ -1118,29 +1118,29 @@ def test_cannot_update_business_table(read_conn):
     read_conn.rollback()
 ```
 
-**Điều kiện quan trọng:**
-- Chỉ chạy trên **database test** có dữ liệu giả và quyền thực tế tương đương production.
-- Nếu object không tồn tại, lỗi `UndefinedTable` khác `InsufficientPrivilege`; test phải fail, không được “pass vì có lỗi”.
-- Sau một lỗi statement, PostgreSQL transaction có thể cần rollback.
-- Nếu test update bất ngờ chạy vì account được cấp quyền quá rộng, nó có thể sửa dữ liệu trong sandbox — không thử trên production.
-- Nếu RLS ẩn rows thay vì raise lỗi, assert **không trả dữ liệu trái quyền** theo policy, không đòi mọi unauthorized read thành SQLSTATE 42501.
-- DDL/role changes nên kiểm tra kết hợp grants/catalog và sandbox tests, không phá schema thật.
+**Important conditions:**
+- Run only on a **test database** with fake data and production-equivalent actual permissions.
+- If an object does not exist, `UndefinedTable` differs from `InsufficientPrivilege`; the test must fail rather than "pass because an error occurred".
+- After a statement error, a PostgreSQL transaction may require rollback.
+- If an update test unexpectedly succeeds because the account was granted overly broad rights, it could modify data in the sandbox — never try it on production.
+- If RLS hides rows rather than raising an error, assert **no unauthorized data is returned** per policy, rather than expecting every unauthorized read to raise SQLSTATE 42501.
+- DDL/role changes should be checked via grants/catalog inspection and sandbox tests without breaking real schemas.
 
-### 29.1. Kiểm tra SQLSTATE và identity
+### 29.1. Checking SQLSTATE and identity
 
-PostgreSQL error `42501` là `insufficient_privilege` cho nhiều trường hợp. Dùng exception class/SQLSTATE phù hợp thay vì so khớp error message phụ thuộc locale.
+PostgreSQL error `42501` is `insufficient_privilege` in many cases. Use the appropriate exception class/SQLSTATE rather than matching locale-dependent error messages.
 
-Để nhận biết login/session context:
+To inspect login/session context:
 
 ```sql
 SELECT current_user, session_user, current_database();
 ```
 
-Các giá trị này không tự liệt kê hết effective grants. Với role switching, `current_user` và `session_user` có thể khác. Kiểm tra đúng query session/runtime, không lộ thông tin internal identity ra API công khai.
+These values do not list all effective grants. With role switching, `current_user` and `session_user` may differ. Verify the exact session/runtime query without exposing internal identity details to public APIs.
 
-## 30. Read/write pool: kiểm soát fallback và chia sẻ process
+## 30. Read/write pools: controlling fallback and process sharing
 
-Ví dụ các secret/config keys:
+Example secret/config keys:
 
 ```text
 REPORTING_READ_DSN -> svc_reporting  -> SELECT approved views
@@ -1148,91 +1148,91 @@ ORDER_WRITE_DSN    -> svc_orders     -> bounded DML
 MIGRATION_DSN      -> migration_job  -> schema DDL only when deployed
 ```
 
-Một read endpoint không nên tự fallback sang write connection khi read pool hết capacity, vì điều đó **thay đổi permission boundary** trong lúc lỗi.
+A read endpoint must not automatically fall back to a write connection when the read pool runs out of capacity, as doing so **alters the permission boundary** during failures.
 
-### 30.1. Nếu process giữ cả read và write credentials
+### 30.1. If a process holds both read and write credentials
 
-Một service có hai pools vẫn có write credential trong cùng process. SQL injection trong **một read connection** bị giới hạn bởi read role, nhưng **arbitrary code execution** trong process có thể truy cập writer secret. Hai mối đe dọa khác nhau.
+A service with two pools still holds the write credential in the same process. SQL injection in **a read connection** is bounded by the read role, but **arbitrary code execution** in the process can access the writer secret. Those are two different threats.
 
-Nếu muốn blast radius thấp hơn, tách service hoặc process để reporting component không nhận write credential từ đầu.
+To achieve a smaller blast radius, separate services or processes so the reporting component never receives the write credential in the first place.
 
-### 30.2. Fail-closed khi identity không đúng
+### 30.2. Fail-closed on identity mismatch
 
-Có thể kiểm tra khi khởi tạo read pool:
-- Kết nối dùng đúng service login.
-- Positive SELECT test thành công.
-- Writer/admin memberships không xuất hiện.
-- Không có RLS bypass.
-- Endpoint chỉ lấy connection từ read pool.
-- Session state được reset khi trả connection.
+Checks at read pool initialization can verify:
+- Connection uses the intended service login.
+- Positive SELECT test succeeds.
+- Writer/admin memberships are absent.
+- No RLS bypass exists.
+- Endpoints draw connections only from the read pool.
+- Session state is reset when returning connections.
 
-Nếu mismatch, dừng pool hoặc service thay vì tiếp tục với credential đặc quyền rộng. Vẫn phải audit định kỳ vì quyền có thể thay đổi sau startup.
+On mismatch, stop the pool or service rather than continuing with an overly privileged credential. Still audit periodically, as privileges can change after startup.
 
-## 31. Monitoring, audit và cảnh báo
+## 31. Monitoring, auditing, and alerting
 
-| Chỉ số | Giá trị quan sát | Lưu ý |
+| Metric | Observed value | Note |
 | --- | --- | --- |
-| Permission denied count | Phát hiện thao tác ngoài scope | Có thể là migration lỗi hoặc abuse |
-| Query p95/p99 latency | Phát hiện SELECT nặng | Chưa đủ chứng minh injection |
-| Statement timeout count | Query vượt resource budget | Cần phân biệt truy vấn hợp lệ |
-| Rows/bytes returned | Phát hiện export bất thường | Không log dữ liệu thô |
-| Connections by role/pool | Phát hiện pool pressure | Xác minh principal runtime |
-| Role membership/grant changes | Nhận biết privilege drift | Có change approval |
-| Sensitive view/table access | Quan sát vượt phạm vi | Tùy audit capability |
-| Tenant authz failures | Phát hiện cross-tenant attempts | Không lộ PII |
-| Replica lag/failover | Bảo đảm routing/consistency | Không tự thay role |
-| Function EXECUTE usage | Review special capabilities | Không log raw secrets |
+| Permission denied count | Detects out-of-scope operations | May indicate broken migration or abuse |
+| Query p95/p99 latency | Detects heavy SELECTs | Not sufficient alone to prove injection |
+| Statement timeout count | Queries exceeding resource budget | Distinguish legitimate queries |
+| Rows/bytes returned | Detects anomalous exports | Do not log raw data |
+| Connections by role/pool | Detects pool pressure | Verify runtime principal |
+| Role membership/grant changes | Identifies privilege drift | Requires change approval |
+| Sensitive view/table access | Observes out-of-scope reach | Depends on audit capabilities |
+| Tenant authz failures | Detects cross-tenant attempts | Do not leak PII |
+| Replica lag/failover | Ensures routing/consistency | Do not switch roles automatically |
+| Function EXECUTE usage | Reviews special capabilities | Do not log raw secrets |
 
-Logging an toàn nên ghi:
+Safe logging should record:
 - Correlation/request ID.
 - Operation name.
-- DB login/role identifier không chứa secret.
+- Non-secret DB login/role identifier.
 - SQL template fingerprint.
-- Query duration và row count.
+- Query duration and row count.
 - Error class/SQLSTATE.
-- Tenant/principal ID theo policy.
-- Event cấp/revoke quyền.
+- Tenant/principal ID per policy.
+- Grant/revoke privilege events.
 
-**Không log password, DSN chứa credentials, raw SQL parameters nhạy cảm hoặc toàn bộ report data.**
+**Do not log passwords, DSNs containing credentials, sensitive raw SQL parameters, or full report data.**
 
-## 32. Incident response khi SQL injection nằm trên read role
+## 32. Incident response when SQL injection hits a read role
 
-Nếu phát hiện injectable query ở báo cáo:
+If an injectable query is found in reporting:
 
-1. Khoanh vùng endpoint/query và khoảng thời gian.
-2. Fix SQL construction bằng parameterization/identifier allowlist.
-3. Kiểm tra login role/role inheritance/PUBLIC grants/ownership.
-4. Xác định tables/views/columns có thể đọc.
-5. Đánh giá confidential data exposure và cross-tenant leakage.
-6. Kiểm tra functions/routines/side effects và extra capabilities.
-7. Kiểm tra statement latency, CPU, locks và query volume.
-8. Rotate secret nếu có nguy cơ lộ credential.
-9. Chạy tests cho read-only permissions, authorization và injection regression.
-10. Ghi nhận timeline, dữ liệu ảnh hưởng, root cause và remedial controls.
+1. Isolate the endpoint/query and timeframe.
+2. Fix SQL construction with parameterization/identifier allowlists.
+3. Check the login role/role inheritance/PUBLIC grants/ownership.
+4. Determine which tables/views/columns were readable.
+5. Assess confidential data exposure and cross-tenant leakage.
+6. Check functions/routines/side effects and extra capabilities.
+7. Check statement latency, CPU, locks, and query volume.
+8. Rotate secrets if credential exposure is possible.
+9. Run tests for read-only permissions, authorization, and injection regression.
+10. Document timeline, affected data, root cause, and remedial controls.
 
-Không kết luận **“không bị ảnh hưởng vì không có quyền UPDATE”**. Một SQL injection trên `SELECT` vẫn có thể tác động confidentiality/availability.
+Do not conclude **"no impact because there is no UPDATE privilege"**. A SQL injection on `SELECT` can still impact confidentiality and availability.
 
-## 33. Case study: báo cáo đơn hàng đa tenant
+## 33. Case study: multi-tenant order reporting
 
-Một hệ thống có:
-- Tenant A và B.
-- Reporting API đọc đơn hàng.
-- Order API tạo/cập nhật đơn.
-- Migration job quản lý schema.
+A system has:
+- Tenants A and B.
+- A Reporting API reading orders.
+- An Order API creating/updating orders.
+- A Migration job managing schemas.
 
-### 33.1. Thiết kế yếu
+### 33.1. Weak design
 
 ```text
 web-service
-  └─ DATABASE_URL trỏ tới account gần như admin
+  └─ DATABASE_URL pointing to a near-admin account
        ├─ GET /reports
        ├─ POST /orders
        └─ PATCH /orders/:id
 ```
 
-Trong `GET /reports`, một developer dùng raw request filter để ghép SQL. Đây là **SQL injection** và việc dùng admin account làm hậu quả nghiêm trọng hơn.
+In `GET /reports`, a developer concatenates a raw request filter into SQL. This is **SQL injection**, and using an admin account makes the impact far worse.
 
-### 33.2. Thiết kế mục tiêu
+### 33.2. Target design
 
 ```mermaid
 flowchart TD
@@ -1249,19 +1249,19 @@ flowchart TD
     L --> E
 ```
 
-Nguyên tắc:
-- Read credentials chỉ có `SELECT` approved view.
-- Write credentials không có quyền DDL/admin.
-- Migration credentials không được cấp cho web runtime.
-- SQL values dùng bind parameters.
-- Dynamic sort field/direction có allowlist.
-- Tenant ID được lấy từ principal trusted.
-- RLS nếu dùng phải kiểm tra owner/bypass và session context.
-- Statement timeout, pagination, result limits.
-- Không expose PII columns không cần.
-- Pool role identity, permission drift và failover được giám sát.
+Principles:
+- Read credentials only have `SELECT` on approved views.
+- Write credentials have no DDL/admin rights.
+- Migration credentials are not provisioned to the web runtime.
+- SQL values use bind parameters.
+- Dynamic sort fields/directions are allowlisted.
+- Tenant ID is derived from the trusted principal.
+- If RLS is used, verify owner/bypass and session context.
+- Statement timeouts, pagination, result limits.
+- Do not expose unnecessary PII columns.
+- Pool role identity, permission drift, and failover are monitored.
 
-### 33.3. Repository minh họa
+### 33.3. Illustrative repository
 
 ```python
 from uuid import UUID
@@ -1274,7 +1274,7 @@ class OrderReportingRepository:
         order_id = UUID(order_id_text)
         tenant_id = principal.verified_tenant_id
 
-        # Principal/tenant phải được xác thực trước khi gọi.
+        # Principal/tenant must be authenticated before calling.
         if not principal.may_read_orders:
             raise PermissionError("Order read denied")
 
@@ -1292,137 +1292,135 @@ class OrderReportingRepository:
 ```
 
 **Caveats:**
-- `verified_tenant_id` và `may_read_orders` là thuộc tính của **trusted server principal**, không được nhận thẳng từ JSON request.
-- Policy thực tế có thể cần kiểm tra quyền **từng order** và state, không chỉ role chung.
-- View phải có `tenant_id` để filter; API response không nhất thiết expose cột này.
-- Query có bind parameters nhưng **không tự chống arbitrary SELECT** nếu code path khác vẫn injectable.
-- Read pool phải được gắn với đúng DB login; kiểm tra bằng integration tests.
-- RLS giúp củng cố nếu threat model cần chống query filter bị thay.
+- `verified_tenant_id` and `may_read_orders` are properties of a **trusted server principal**, never accepted directly from a JSON request.
+- Real policies may require checking **per-order** and state permissions, not just a general role.
+- The view must include `tenant_id` for filtering; the API response does not necessarily expose this column.
+- The query uses bind parameters, yet **does not automatically protect against arbitrary SELECTs** if another code path remains injectable.
+- The read pool must be bound to the right DB login; verify via integration tests.
+- RLS helps reinforce protection if the threat model requires defending against altered query filters.
 
-### 33.4. Kiểm thử case study
+### 33.4. Testing the case study
 
-1. Reporting SELECT view hợp lệ.
-2. Reporting không SELECT secret table.
-3. Reporting không INSERT/UPDATE/DELETE business tables.
-4. Không có quyền DDL/role switching.
-5. Tenant A không đọc được order của B.
-6. Dynamic sorting chỉ từ allowlist.
-7. Không rò PII columns khi view thay đổi.
-8. Query limits hoạt động.
-9. Credentials rotation và failover giữ đúng read role.
-10. Nested functions/views không tạo privilege escalation.
+1. Reporting SELECTs the valid view.
+2. Reporting cannot SELECT secret tables.
+3. Reporting cannot INSERT/UPDATE/DELETE business tables.
+4. No DDL/role switching privileges.
+5. Tenant A cannot read B's orders.
+6. Dynamic sorting comes only from allowlist.
+7. No PII columns leak when views change.
+8. Query limits function.
+9. Credential rotation and failover preserve the read role.
+10. Nested functions/views create no privilege escalation.
 
-## 34. Những hiểu lầm thường gặp
+## 34. Common misconceptions
 
-**“Tên user là readonly thì chắc chắn chỉ đọc.”** — Không đúng. Effective privilege graph và role membership mới quyết định.
+**"The username is readonly so it must be read-only."** — False. The effective privilege graph and role memberships determine actual rights.
 
-**“Bỏ UPDATE là hết SQL injection.”** — Không đúng. Injection vẫn có thể đọc dữ liệu trái quyền hoặc gây DoS.
+**"Removing UPDATE eliminates SQL injection."** — False. Injection can still read unauthorized data or cause DoS.
 
-**“Read-only transaction thay DB user grants.”** — Không đúng. Transaction mode khác authorization.
+**"Read-only transactions replace DB user grants."** — False. Transaction mode is not authorization.
 
-**“Read replica thay read-only account.”** — Không đúng. Replica/topology khác principal privileges.
+**"A read replica replaces a read-only account."** — False. Replica/topology is distinct from principal privileges.
 
-**“SELECT toàn schema là least privilege.”** — Chỉ phù hợp nếu toàn bộ schema đã được thiết kế theo đúng data classification; không nên mặc định.
+**"SELECT on an entire schema is least privilege."** — Appropriate only if the entire schema is designed around matching data classification; do not default to this.
 
-**“View luôn chạy với quyền caller.”** — Phụ thuộc owner/definer/invoker và DB/version.
+**"Views always execute with caller privileges."** — Depends on owner/definer/invoker semantics and DB/version.
 
-**“RLS luôn cưỡng chế cho cả admin/table owner.”** — Không đúng trên nhiều cấu hình; review bypass/owner semantics.
+**"RLS always enforces for admins and table owners too."** — False in many configurations; review bypass/owner semantics.
 
-**“Custom session tenant ID không thể bị giả mạo.”** — Không đúng nếu SQL caller có thể set biến đó.
+**"A custom session tenant ID cannot be spoofed."** — False if a SQL caller can set that variable.
 
-**“SELECT không bao giờ gây side effect.”** — Function/extension capabilities và resource consumption cần review.
+**"SELECT never causes side effects."** — Function/extension capabilities and resource consumption require review.
 
-**“REVOKE trên login là đủ.”** — Không nếu role khác/PUBLIC/ownership vẫn cấp quyền.
+**"REVOKE on the login is enough."** — Not if other roles/PUBLIC/ownership still grant the privilege.
 
-**“Không có DML thì account không thể tạo object tạm.”** — Không tự đúng, cần xem quyền TEMP/CREATE theo DB.
+**"Without DML, an account cannot create temporary objects."** — Not automatically true; check TEMP/CREATE rights per DB.
 
-**“Test UPDATE một non-updatable view bị lỗi nghĩa là role chỉ đọc.”** — Không chứng minh quyền trên các objects khác.
+**"A failed UPDATE test on a non-updatable view means the role is read-only."** — Does not prove privileges on other objects.
 
-**“SQLite có READONLY user và GRANT như PostgreSQL.”** — Không đúng; dùng OS/connection-level controls.
+**"SQLite has READONLY users and GRANTs like PostgreSQL."** — False; use OS/connection-level controls.
 
-**“DB permission denied là một SQL injection fix.”** — Không đúng; query construction vẫn phải sửa.
+**"DB permission denied is a SQL injection fix."** — False; query construction must still be fixed.
 
-## 35. Checklist review: read-only account
+## 35. Review checklist: read-only account
 
-1. Workload chỉ cần những queries/objects nào?
-2. Runtime DB engine/version là gì?
-3. Login/role thực tế được dùng ở production là ai?
-4. Login có trực tiếp/inherited/PUBLIC grants nào?
-5. Có SUPERUSER/admin/BYPASSRLS/ownership không cần không?
-6. CONNECT/USAGE/SELECT đã scope đúng database/schema/view/table?
-7. Có SELECT trên secret tables/PII columns ngoài mục đích không?
-8. View owner/definer/invoker và RLS semantics đã review chưa?
-9. Functions/routines nào được EXECUTE?
-10. Có quyền tạo objects, file/network/extension/admin capabilities không?
-11. Có thể chuyển sang writer/admin role không?
-12. Default privileges có mở rộng quyền khi tạo bảng mới không?
-13. SQL values đã parameterized?
-14. Dynamic identifiers/sort đã allowlist?
-15. Tenant ID có đến từ trusted principal không?
-16. RLS có bypass hoặc writable tenant-context risk không?
-17. Authorization xét subject/action/resource/tenant?
-18. Read/write/migration credentials và pools đã tách?
-19. Reporting process có cần giữ write secret không?
-20. Secrets được lưu/rotate/TLS/network policy đúng chưa?
-21. Có fail-closed nếu role/failover/pool mismatch?
-22. Statement timeout, result/page, connection/rate limits đã có?
-23. Transaction/session state có được reset?
-24. Positive SELECT test chạy bằng login thật?
-25. Negative tests với sensitive SELECT, DML/DDL/EXECUTE được chạy trên sandbox?
-26. Cross-tenant tests có kiểm tra data leakage không?
-27. Permission manifest/grant drift được audit định kỳ?
-28. Logs có tránh raw credentials/PII?
-29. Có incident plan cho injection dù chỉ đọc?
-30. Khi nâng DB version/schema, có regression tests?
+1. Exactly which queries/objects does the workload need?
+2. What is the runtime DB engine/version?
+3. Which login/role is actually used in production?
+4. What direct/inherited/PUBLIC grants does the login hold?
+5. Are there unnecessary SUPERUSER/admin/BYPASSRLS/ownership traits?
+6. Are CONNECT/USAGE/SELECT scoped to exact databases/schemas/views/tables?
+7. Is there SELECT access on secret tables/PII columns beyond purpose?
+8. Have view owner/definer/invoker and RLS semantics been reviewed?
+9. Which functions/routines are granted EXECUTE?
+10. Are there object creation, file/network/extension/admin capabilities?
+11. Can the account switch to a writer/admin role?
+12. Do default privileges widen access when new tables are created?
+13. Are SQL values parameterized?
+14. Are dynamic identifiers/sorts allowlisted?
+15. Does the tenant ID come from a trusted principal?
+16. Is there an RLS bypass or writable tenant-context risk?
+17. Does authorization check subject/action/resource/tenant?
+18. Are read/write/migration credentials and pools separated?
+19. Does the reporting process need to hold write secrets?
+20. Are secrets stored/rotated/TLS-protected/network-restricted properly?
+21. Does it fail closed on role/failover/pool mismatch?
+22. Are statement timeouts, result/page limits, and connection/rate limits in place?
+23. Is transaction/session state reset?
+24. Do positive SELECT tests run under the real login?
+25. Are negative tests for sensitive SELECT, DML/DDL/EXECUTE run in a sandbox?
+26. Do cross-tenant tests check for data leakage?
+27. Are permission manifests/grant drift audited periodically?
+28. Do logs avoid raw credentials/PII?
+29. Is there an incident plan for injection even when read-only?
+30. Are regression tests run when upgrading DB version/schema?
 
-Không kết luận “an toàn” chỉ vì ứng dụng kết nối bằng một user có tên `readonly`. **Phải chứng minh account có thể làm những gì và bị từ chối những gì**.
+Do not conclude "safe" just because the application connects as a user named `readonly`. **You must prove what the account can do and what it is denied.**
 
-## 36. Câu hỏi tự đánh giá
+## 36. Self-assessment questions
 
-1. Read-only account và read-only transaction khác nhau thế nào?
-2. Vì sao read replica không thay DB privilege scoping?
-3. Nếu account có SELECT trên secret table, rủi ro injection nào vẫn còn?
-4. Vì sao SQL parameterization vẫn bắt buộc khi account chỉ đọc?
-5. Role inheritance và PUBLIC ảnh hưởng quyền thực tế ra sao?
-6. `GRANT CONNECT` có cho quyền đọc mọi bảng không?
-7. Vì sao `SELECT ON ALL TABLES` có thể quá rộng?
-8. PostgreSQL default privileges áp cho objects hiện có hay tương lai?
-9. Vì sao stored function EXECUTE cần review?
-10. `SECURITY DEFINER` có thể đổi quyền thực thi thế nào?
-11. Tại sao view owner semantics ảnh hưởng RLS?
-12. RLS có thay object-level `SELECT` không?
-13. Vì sao writable tenant session variable không tự là trusted principal?
-14. Vì sao nên phân read và write pools/credentials?
-15. Trong cùng process có cả hai secrets, isolation đã đầy đủ chưa?
-16. SQL Server `db_datareader` có thể quá rộng khi nào?
-17. MySQL active/default roles cần test ra sao?
-18. SQLite có GRANT theo DB user không?
-19. `SELECT` có thể ảnh hưởng availability bằng những cách nào?
-20. Statement timeout khác HTTP timeout ra sao?
-21. Có nên kiểm thử DELETE/DROP trên production không?
-22. Vì sao negative tests cần có positive SELECT test?
-23. Lỗi “view không updateable” có đủ để chứng minh deny DML không?
-24. Có thể phát hiện privilege drift qua những chỉ số gì?
-25. Khi role được thêm vào group writer, test nào phát hiện?
-26. Một báo cáo tổng hợp có thể vẫn làm lộ data cá nhân không?
-27. Khi xảy ra SQL injection chỉ đọc, phải kiểm tra confidentiality thế nào?
-28. Những đảm bảo nào còn thiếu khi DB role đã least privilege?
+1. How do a read-only account and a read-only transaction differ?
+2. Why does a read replica not replace DB privilege scoping?
+3. If an account has SELECT on a secret table, what injection risks remain?
+4. Why is SQL parameterization still mandatory when an account is read-only?
+5. How do role inheritance and PUBLIC affect actual permissions?
+6. Does `GRANT CONNECT` grant permission to read all tables?
+7. Why can `SELECT ON ALL TABLES` be too broad?
+8. Do PostgreSQL default privileges apply to existing or future objects?
+9. Why does stored function EXECUTE require review?
+10. How can `SECURITY DEFINER` alter execution privileges?
+11. Why do view owner semantics affect RLS?
+12. Does RLS replace object-level `SELECT`?
+13. Why is a writable tenant session variable not automatically a trusted principal?
+14. Why should read and write pools/credentials be separated?
+15. When both secrets exist in the same process, is isolation complete?
+16. When can SQL Server `db_datareader` be overly broad?
+17. How should MySQL active/default roles be tested?
+18. Does SQLite have per-DB-user GRANTs?
+19. In what ways can `SELECT` impact availability?
+20. How does a statement timeout differ from an HTTP timeout?
+21. Should DELETE/DROP be tested on production?
+22. Why do negative tests need a positive SELECT test?
+23. Is a "view is not updatable" error enough to prove DML denial?
+24. Through what metrics can privilege drift be detected?
+25. When a role is added to a writer group, which test catches it?
+26. Can an aggregated report still leak personal data?
+27. When read-only SQL injection occurs, how must confidentiality be assessed?
+28. What guarantees are still missing once a DB role is least-privileged?
 
-## 37. Tổng kết
+## 37. Summary
 
-**Read-only account** là kiểm soát **least privilege tại database layer**, nhằm giới hạn một workload đọc dữ liệu vào những quyền cần thiết và ngăn nó có các quyền ghi/quản trị không liên quan. Giá trị quan trọng nhất là **giảm blast radius**, đặc biệt đối với toàn vẹn dữ liệu khi một lỗi SQL injection hoặc lập trình vẫn tồn tại.
+A **read-only account** is a **least-privilege control at the database layer**, aiming to confine a data-reading workload to necessary permissions and prevent it from holding unrelated write/administrative rights. Its key value is **reducing blast radius**, especially for data integrity when a SQL injection or coding bug persists.
 
-Tuy nhiên, nó **không ngăn SQL injection, không bảo vệ mọi dữ liệu mà account được SELECT, không thay resource/tenant authorization và không loại bỏ query DoS**. Cần kiểm soát cả roles inherited/PUBLIC, owner/definer functions, view semantics, RLS bypass, pool session state và special capabilities.
+However, it **does not prevent SQL injection, does not protect data the account is allowed to SELECT, does not replace resource/tenant authorization, and does not eliminate query DoS**. Inherited/PUBLIC roles, owner/definer functions, view semantics, RLS bypasses, pool session state, and special capabilities must all be controlled.
 
-Để triển khai:
-- Dùng **prepared statements** cho values và allowlist cho dynamic SQL identifiers.
-- Cấp **SELECT theo object/view/column** được phân loại thay vì toàn database.
-- Tách **read, write và migration credentials**.
-- Đặt **tenant/resource authorization** và RLS đúng threat model.
-- Giới hạn **query duration, result size, concurrency, pagination**.
-- Kiểm thử bằng **service login thật**, gồm positive SELECT và negative permissions trong sandbox.
-- Audit grants, secrets, migrations, failover và permission drift liên tục theo quy trình.
+To implement:
+- Use **prepared statements** for values and allowlists for dynamic SQL identifiers.
+- Grant **SELECT by classified object/view/column** rather than the whole database.
+- Separate **read, write, and migration credentials**.
+- Enforce **tenant/resource authorization** and RLS matching the threat model.
+- Cap **query duration, result size, concurrency, pagination**.
+- Test with the **real service login**, including positive SELECTs and negative permission checks in a sandbox.
+- Continuously audit grants, secrets, migrations, failover, and permission drift according to process.
 
-Câu hỏi quan trọng nhất khi code review: **“Nếu một request vẫn tìm được đường thực thi SQL không mong muốn, database principal ấy có thể đọc những dữ liệu nào, gọi những routines nào, thay đổi những đối tượng nào — và chúng ta đã kiểm chứng rằng mọi khả năng ngoài nhu cầu nghiệp vụ đều bị DB từ chối chưa?”**
-
-
+The most important question during code review: **"If a request still finds a way to execute unintended SQL, what data can that database principal read, which routines can it call, which objects can it alter — and have we verified that everything outside business need is denied by the DB?"**

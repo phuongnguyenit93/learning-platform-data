@@ -1,122 +1,122 @@
-# ReBAC và multi-tenant
+# ReBAC and Multi-Tenant
 
-## 1. Vì sao ReBAC cần ranh giới tenant?
+## 1. Why Does ReBAC Need Tenant Boundaries?
 
-Trong ứng dụng multi-tenant, nhiều khách hàng sử dụng chung một nền tảng nhưng dữ liệu và quyền quản trị của từng khách hàng phải được giới hạn theo thiết kế. Một tenant thường là một tổ chức khách hàng, workspace hoặc đơn vị được cấp một phạm vi vận hành riêng.
+In a multi-tenant application, multiple customers share one platform, yet each customer's data and administrative privileges must be constrained by design. A tenant is typically a customer organization, workspace, or unit granted its own operational scope.
 
-ReBAC (Relationship-Based Access Control) quyết định quyền dựa trên các quan hệ giữa danh tính và tài nguyên. Ví dụ:
+ReBAC (Relationship-Based Access Control) decides permissions based on relationships between identities and resources. For example:
 
 ~~~text
-Lan -> member của team Backend
-team Backend -> editor của tài liệu Thiết kế API
-=> Lan có quyền chỉnh sửa tài liệu
+Lan -> member of team Backend
+team Backend -> editor of API Design document
+=> Lan has edit permission on the document
 ~~~
 
-Trong ứng dụng một tổ chức, đường quan hệ này có thể đủ để diễn đạt yêu cầu nghiệp vụ. Trong ứng dụng nhiều tenant, còn phải biết Backend và tài liệu thuộc tổ chức nào, Lan đang hành động trong ngữ cảnh nào và đường quan hệ liên tenant có được cho phép hay không.
+In a single-organization app, this relationship path might suffice to express business rules. In a multi-tenant app, you must also know which organization Backend and the document belong to, which context Lan is acting in, and whether cross-tenant relationship paths are permitted.
 
-Một tuple hợp lệ về kiểu vẫn có thể vi phạm ranh giới tenant:
+A well-typed tuple can still violate tenant boundaries:
 
 ~~~text
 document:a-api-design#editor@team:b-backend#member
 ~~~
 
-Nếu tài liệu thuộc tenant A nhưng team thuộc tenant B, quan hệ trên có thể mở quyền từ một tổ chức sang tổ chức khác. Engine không nhất thiết coi đây là lỗi: nếu mô hình cho phép editor nhận team#member, tuple vẫn có thể đúng schema.
+If the document belongs to tenant A while the team belongs to tenant B, that relationship can open permissions from one organization to another. The engine does not necessarily consider this an error: if the model allows editor to accept team#member, the tuple can still pass schema validation.
 
-Bài học sử dụng một hệ thống quản lý tài liệu làm ví dụ. Mục tiêu là xây dựng quyền đủ chi tiết trong từng tenant, đồng thời giữ cho quan hệ giữa các tenant chỉ xuất hiện qua những luồng đã được thiết kế và phê duyệt.
+This lesson uses a document management system as an example. The goal is building sufficiently fine-grained permissions inside each tenant while ensuring relationships between tenants appear only through designed and approved flows.
 
-## 2. Phân biệt tenant, danh tính và ngữ cảnh truy cập
+## 2. Distinguishing Tenant, Identity, and Access Context
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| Tenant | Phạm vi dữ liệu và quản trị của khách hàng | organization:a |
-| Principal | Danh tính đang thực hiện yêu cầu | user:lan |
-| Tenant membership | Danh tính được tham gia tenant nào | Lan thuộc A và B |
-| Active tenant | Tenant được chọn và kiểm chứng cho request | Lan đang làm việc trong A |
-| Resource tenant | Tenant sở hữu tài nguyên | Tài liệu API thuộc A |
-| Relation | Quan hệ cụ thể dẫn tới quyền | Lan là editor qua team Backend |
-| Platform authority | Quyền vận hành ở cấp nền tảng | Tác vụ hỗ trợ được cấp phạm vi riêng |
+| Tenant | Customer data and administration scope | organization:a |
+| Principal | Identity executing the request | user:lan |
+| Tenant membership | Which tenants the identity may join | Lan belongs to A and B |
+| Active tenant | Tenant selected and verified for the request | Lan is working in A |
+| Resource tenant | Tenant owning the resource | API document belongs to A |
+| Relation | Concrete relationship leading to permission | Lan is editor via team Backend |
+| Platform authority | Platform-level operational permissions | Support task granted a dedicated scope |
 
-Một danh tính có thể thuộc nhiều tenant. Vì vậy, “người dùng đã đăng nhập” và “người dùng thuộc một tenant” đều chưa đủ để chứng minh quyền đối với một tài nguyên cụ thể.
+One identity can belong to multiple tenants. Thus, “user is logged in” and “user belongs to a tenant” are both insufficient to prove permission on a specific resource.
 
-Tenant cũng không nhất thiết bằng identity provider hoặc miền email. Hai khách hàng có thể cùng dùng một nhà cung cấp đăng nhập. Một tổ chức có thể dùng nhiều identity provider. Việc gộp hoặc liên kết tài khoản phải dựa vào ánh xạ danh tính được kiểm soát.
+A tenant also does not necessarily equal an identity provider or email domain. Two customers can share a login provider. One organization can use multiple identity providers. Merging or linking accounts must rely on controlled identity mapping.
 
-Nếu các nguồn danh tính có thể phát hành cùng một subject ID, backend cần chuẩn hóa danh tính theo nguồn phát hành và subject hoặc qua một ID nội bộ duy nhất. Không dùng email chưa xác minh làm khóa hợp nhất người dùng giữa các tenant.
+If identity sources can issue the same subject ID, the backend must canonicalize identities by issuer and subject or via a unique internal ID. Never use unverified emails as keys to merge users across tenants.
 
-### 2.1. Tenant do client chọn là đầu vào cần kiểm chứng
+### 2.1. Client-Selected Tenant Is an Input Requiring Verification
 
-Một URL như /tenants/a/documents/42 hoặc header X-Tenant-ID có thể giúp chọn phạm vi thao tác. Nó không chứng minh người gọi được hành động trong tenant đó.
+A URL like /tenants/a/documents/42 or header X-Tenant-ID can select the operational scope. It does not prove the caller is allowed to act inside that tenant.
 
-Backend phải ràng buộc lựa chọn này với danh tính đã xác thực và quyền tenant hiện hành. Với workload hoặc API key, cần kiểm tra tập tenant mà credential được phép phục vụ, thay vì giả lập một người dùng có membership.
+The backend must bind this selection to the authenticated identity and current tenant permissions. For workloads or API keys, check the set of tenants the credential is allowed to serve rather than faking a user with membership.
 
-OWASP khuyến nghị coi tenant ID do client gửi là giá trị lựa chọn và xác minh phạm vi được phép phía server. [OWASP Multi Tenant Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
+OWASP recommends treating client-sent tenant IDs as selection inputs and verifying permitted scope server-side. [OWASP Multi Tenant Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
 
-### 2.2. Active tenant khác tập mọi tenant có membership
+### 2.2. Active Tenant Differs from All Tenants with Membership
 
-Lan có thể là thành viên của A và B nhưng request hiện tại đang mở workspace B. Nếu sản phẩm quy định mỗi request chỉ làm việc trong một tenant, quyền của Lan ở A không được tự động sử dụng trong request của B.
+Lan may be a member of A and B while the current request has workspace B open. If the product specifies each request operates in one tenant at a time, Lan's permissions in A must not automatically apply in B's request.
 
-Ngữ cảnh này quan trọng với truy vấn danh sách, cache, thao tác hàng loạt và audit. Nó cũng tránh những trường hợp giao diện đang hiển thị B nhưng backend vô tình sử dụng quyền rộng hơn từ A.
+This context matters for list queries, caches, batch operations, and audits. It also prevents cases where the UI displays B while the backend accidentally applies broader permissions from A.
 
-Một endpoint tổng hợp nhiều tenant có thể tồn tại, nhưng cần được thiết kế rõ như một luồng khác, xác định phạm vi từng tài nguyên và quyền tương ứng.
+A multi-tenant aggregation endpoint can exist, yet must be designed explicitly as a different flow specifying per-resource scope and corresponding permissions.
 
-## 3. Ba nhóm điều kiện cần phối hợp
+## 3. Three Condition Groups That Must Work Together
 
-Đối với luồng nội bộ một tenant của bài học, có thể diễn đạt quyết định như sau:
+For this lesson's single-tenant internal flow, decisions can be expressed as:
 
 ~~~text
-Được thực hiện thao tác
-    = danh tính và phiên hợp lệ
-      AND ngữ cảnh tenant được kiểm chứng
-      AND tài nguyên thuộc tenant trong ngữ cảnh
-      AND tồn tại quyền ReBAC phù hợp trên tài nguyên
-      AND các điều kiện bổ sung của thao tác được đáp ứng
+Permitted to execute operation
+    = valid identity and session
+      AND verified tenant context
+      AND resource belongs to context tenant
+      AND valid ReBAC permission exists on the resource
+      AND additional operation conditions are met
 ~~~
 
-Những điều kiện này bảo vệ các khía cạnh khác nhau:
+These conditions protect different dimensions:
 
-- Tenant scope giới hạn request đang làm việc trên dữ liệu khách hàng nào.
-- ReBAC xác định quyền cụ thể bên trong phạm vi đó.
-- Trạng thái danh tính, mức bảo đảm phiên và điều kiện môi trường giới hạn việc sử dụng quyền.
+- Tenant scope limits which customer's data the request operates on.
+- ReBAC determines specific permissions inside that scope.
+- Identity status, session assurance level, and environmental conditions constrain permission usage.
 
-Nếu chỉ lọc cùng tenant, mọi member có thể bị cấp quá nhiều quyền trong tenant. Nếu chỉ kiểm tra graph mà bỏ ngữ cảnh, một user nhiều tenant có thể truy cập đúng tài nguyên nhưng trong request sai phạm vi.
+Filtering solely by same tenant can over-privilege every member inside the tenant. Checking only the graph without context lets a multi-tenant user access a legitimate resource inside the wrong request scope.
 
-Quy định “mọi tài nguyên trong bài có đúng một tenant chủ quản” là một bất biến nghiệp vụ. Mô hình dữ liệu và các API ghi cần bảo vệ bất biến ấy; không chỉ ghi nó trong tài liệu.
+The rule “every resource in this lesson has exactly one owning tenant” is a business invariant. Data models and write APIs must protect that invariant rather than merely stating it in documentation.
 
-## 4. Chọn cách tổ chức dữ liệu phân quyền
+## 4. Choosing How to Organize Authorization Data
 
-### 4.1. Một store dùng chung cho nhiều tenant
+### 4.1. One Shared Store for Multiple Tenants
 
-Các tenant cùng sử dụng một graph hoặc một store. Tenant, team và tài nguyên có ID phân biệt, còn ranh giới được thực thi qua mô hình, kiểm soát dữ liệu quan hệ và lớp ứng dụng.
+Tenants share one graph or one store. Tenants, teams, and resources have distinct IDs, while boundaries are enforced via the model, relationship data controls, and application layer.
 
-Ưu điểm là dễ biểu diễn danh tính toàn cục hoặc chia sẻ liên tổ chức trong cùng miền phân quyền. Thách thức là mọi đường ghi, truy vấn và công cụ quản trị đều phải giữ đúng tenant scope.
+The advantage is ease of expressing global identities or cross-organization sharing within the same authorization domain. The challenge is every write path, query, and admin tool must keep tenant scope intact.
 
-Một lỗi ghi quan hệ có thể ảnh hưởng nhiều khách hàng nếu credential có quyền ghi toàn store. Vì vậy, việc dùng store chung cần đi kèm kiểm soát actor, phạm vi object và những quan hệ được phép ghi.
+A single relationship-write bug can affect multiple customers if credentials have store-wide write access. Hence, using a shared store must pair with controls on actors, object scope, and writable relations.
 
-### 4.2. Tách store theo tenant
+### 4.2. Separate Store per Tenant
 
-Mỗi tenant có store riêng. Backend định tuyến request đến store dựa trên ánh xạ được quản trị.
+Each tenant has its own store. The backend routes requests to stores based on a governed mapping.
 
-Trong OpenFGA, store chứa các phiên bản model và tuple; dữ liệu ở store khác không tự tham gia vào cùng phép đánh giá. [Khái niệm Store của OpenFGA](https://openfga.dev/docs/concepts).
+In OpenFGA, a store holds model versions and tuples; data in other stores does not participate in the same evaluation. [OpenFGA Store Concept](https://openfga.dev/docs/concepts).
 
-Tách store giúp tạo một ranh giới dữ liệu phân quyền, nhưng không tự hoàn tất tenant isolation. Nếu backend lấy storeId tùy ý từ client hoặc dùng sai ánh xạ tenant -> store, nó vẫn có thể kiểm tra và đọc nhầm phạm vi.
+Separating stores creates a boundary for authorization data, yet does not complete tenant isolation by itself. If the backend accepts an arbitrary storeId from the client or misconfigures the tenant -> store mapping, it can still check and read the wrong scope.
 
-Tách store cũng không nhất thiết bằng tách database, credential hay hạ tầng vật lý. Cần phân biệt ranh giới logic trong engine với mức cách ly triển khai mà hệ thống thực sự cung cấp.
+Separating stores also does not automatically equal separating databases, credentials, or physical infrastructure. Distinguish logical boundaries inside the engine from deployment-level isolation actually provided by the system.
 
-### 4.3. So sánh lựa chọn
+### 4.3. Comparing Options
 
-| Tiêu chí | Store chung | Store theo tenant |
+| Criterion | Shared Store | Per-Tenant Store |
 | --- | --- | --- |
-| Quyền giữa các tenant | Có thể biểu diễn trong cùng graph nếu được thiết kế | Cần cơ chế cầu nối hoặc điều phối bên ngoài |
-| Quản lý model | Dễ dùng chung một model cho nhiều tenant | Cần theo dõi rollout model qua nhiều store |
-| Lỗi định tuyến | Phải giữ đúng object và tenant scope | Phải giữ đúng ánh xạ tenant tới store |
-| Lỗi ghi quan hệ | Có nguy cơ tạo cạnh sai giữa các tenant | Vẫn có nguy cơ ghi sai store bằng credential rộng |
-| Vận hành | Ít store hơn nhưng graph có phạm vi rộng | Nhiều đơn vị provisioning và theo dõi hơn |
-| Audit | Cần lọc tenant chính xác trong dữ liệu chung | Vẫn cần liên kết tenant, store và actor |
+| Cross-tenant permissions | Can be modeled in the same graph if designed | Requires external bridges or coordination |
+| Model management | Easy to share one model across tenants | Must track model rollouts across many stores |
+| Routing errors | Must preserve exact object and tenant scope | Must preserve exact tenant-to-store mapping |
+| Relationship write errors | Risk of creating invalid cross-tenant edges | Still risk of writing to wrong store with broad credentials |
+| Operations | Fewer stores but graph has broader blast radius | More provisioning and monitoring units |
+| Auditing | Needs accurate tenant filtering in shared data | Still needs to link tenant, store, and actor |
 
-Không có lựa chọn duy nhất phù hợp cho mọi hệ thống. Cần dựa vào yêu cầu chia sẻ, mức cách ly, quy mô vận hành và phạm vi quyền của dịch vụ quản trị.
+No single option fits every system. Choose based on sharing requirements, isolation level, operational scale, and admin service privilege scope.
 
-## 5. Mô hình minh họa cho truy cập nội bộ tenant
+## 5. Illustrative Model for Intra-Tenant Access
 
-Ví dụ dưới đây sử dụng cú pháp DSL của OpenFGA. Các quan hệ do bài học tự thiết kế; mô hình không thay thế việc kiểm tra các bất biến dữ liệu ở lớp ghi.
+The example below uses OpenFGA DSL syntax. Relations were designed for this lesson; the model does not replace checking data invariants in the write layer.
 
 ~~~text
 model
@@ -149,34 +149,34 @@ type document
     define can_share: owner and org_participant
 ~~~
 
-Đọc mô hình theo từng lớp:
+Reading the model layer by layer:
 
-1. Participant của organization là member hoặc admin của organization đó.
-2. Member có hiệu lực của team phải vừa được assigned_member, vừa là participant của organization gắn với team.
-3. Viewer, editor và owner xác định các đường cấp quyền trên document.
-4. Những quyền can_view, can_edit và can_share còn yêu cầu người dùng là participant của organization gắn với document.
+1. An organization participant is a member or admin of that organization.
+2. An effective team member must be both assigned_member and a participant of the organization tied to the team.
+3. Viewer, editor, and owner define permission paths on the document.
+4. can_view, can_edit, and can_share also require the user to be a participant of the organization tied to the document.
 
-Admin tổ chức được tính là participant, nhưng không tự có viewer của mọi tài liệu. Nếu nghiệp vụ cho admin quyền đọc hoặc quản trị toàn bộ tài liệu, cần thêm điều đó vào mô hình một cách rõ ràng.
+An organization admin counts as a participant, yet does not automatically get viewer on all documents. If business rules give admins permission to read or govern all documents, add that to the model explicitly.
 
-Owner của document có editor và viewer theo quy tắc của ví dụ. Tuy nhiên, owner rời organization sẽ không có các quyền can_* nếu không còn org_participant.
+A document owner has editor and viewer under the example's rules. However, an owner who leaves the organization will lose can_* permissions once no longer org_participant.
 
-### 5.1. Những bất biến mô hình chưa tự bảo đảm
+### 5.1. Invariants the Model Does Not Guarantee Automatically
 
-Cần kiểm soát ở dữ liệu và luồng ghi ít nhất các điều kiện:
+Enforce at least the following conditions in data and write flows:
 
 ~~~text
-Mỗi team thuộc đúng một organization.
-Mỗi document thuộc đúng một organization.
-Team được chia sẻ tài liệu nội bộ phải cùng organization với document.
-Chủ thể được cấp quan hệ phải đáp ứng quy định của tổ chức.
-Không có luồng ghi không được kiểm soát bỏ qua các điều kiện trên.
+Each team belongs to exactly one organization.
+Each document belongs to exactly one organization.
+A team shared on an internal document must belong to the same organization as the document.
+Subjects granted relationships must meet organizational rules.
+No uncontrolled write path bypasses these conditions.
 ~~~
 
-Khai báo organization: [organization] chỉ cho phép kiểu đối tượng tương ứng. Nó không tự đặt giới hạn “đúng một” tuple organization trên mỗi object.
+Declaring organization: [organization] allows only the corresponding object type. It does not enforce a limit of “exactly one” organization tuple per object.
 
-Nếu một document được gắn nhầm cả organization A và B, tập org_participant có thể mở rộng qua cả hai. Vì vậy, kiểm soát số lượng parent organization là một phần bảo vệ tenant boundary.
+If a document is mistakenly attached to both organizations A and B, the org_participant set can expand across both. Controlling parent organization cardinality is therefore part of protecting tenant boundaries.
 
-### 5.2. Dữ liệu hợp lệ ban đầu
+### 5.2. Initial Valid Data
 
 ~~~text
 organization:a#member@user:lan
@@ -195,7 +195,7 @@ document:a-api-design#owner@user:minh
 document:a-api-design#editor@team:a-backend#member
 ~~~
 
-Dạng object#relation@subject là ký hiệu dễ đọc cho tuple. Các ID có tiền tố a hoặc b chỉ để minh họa; engine không tự giải nghĩa chúng là tenant.
+The object#relation@subject form is readable notation for tuples. IDs with prefixes a or b are illustrative only; the engine does not interpret them as tenants on its own.
 
 ~~~mermaid
 flowchart LR
@@ -203,7 +203,7 @@ flowchart LR
     L -->|"member"| OB["organization B"]
     L -->|"assigned_member"| TA["team Backend A"]
     TA -->|"organization"| OA
-    TA -->|"member được cấp editor"| D["Tài liệu API A"]
+    TA -->|"member granted editor"| D["API Document A"]
     D -->|"organization"| OA
     M["Minh"] -->|"owner"| D
     B["Bảo"] -->|"member"| OB
@@ -211,26 +211,26 @@ flowchart LR
     TB -->|"organization"| OB
 ~~~
 
-### 5.3. Những kết quả theo graph
+### 5.3. Results According to the Graph
 
-| Câu hỏi | Kết quả |
+| Question | Result |
 | --- | --- |
-| Lan có member của team Backend A? | Có |
-| Lan có can_edit tài liệu API A? | Có |
-| Lan có can_share tài liệu API A? | Không |
-| Bảo có can_view tài liệu API A? | Không |
-| Minh có can_share tài liệu API A? | Có |
-| Bảo có được đọc mọi tài liệu B chỉ vì member B? | Không suy ra được từ model |
+| Is Lan a member of team Backend A? | Yes |
+| Does Lan have can_edit on API Document A? | Yes |
+| Does Lan have can_share on API Document A? | No |
+| Does Bảo have can_view on API Document A? | No |
+| Does Minh have can_share on API Document A? | Yes |
+| Can Bảo read all B documents just for being a member of B? | Not derived by the model |
 
-Lan được graph cấp quyền tài liệu A vì có đường qua team Backend A và là participant của A. Bảo chưa có đường hợp lệ tới tài liệu A.
+Lan receives document A permissions from the graph because Lan has a path via team Backend A and is a participant of A. Bảo has no valid path to document A.
 
-Những kết quả này chỉ là một phần quyết định thực thi. Model chưa sử dụng active tenant của request. Nếu Lan đang hành động trong ngữ cảnh B, lớp thực thi của luồng nội bộ vẫn phải ngăn truy cập tài liệu A theo hợp đồng đã chọn.
+These results are only part of the enforcement decision. The model does not yet use the request's active tenant. If Lan is acting in context B, the enforcement layer of the internal flow still must block access to document A per the chosen contract.
 
-## 6. Vì sao kiểm tra membership tenant vẫn chưa đủ?
+## 6. Why Checking Tenant Membership Still Is Not Enough
 
-### 6.1. Một người có thể thuộc nhiều tenant
+### 6.1. One Person Can Belong to Multiple Tenants
 
-Giả sử Hà là member của cả A và B nhưng chỉ được assigned_member của team Backend B. Hà chưa được chia sẻ trực tiếp hoặc gián tiếp tài liệu API A.
+Suppose Hà is a member of both A and B, yet is assigned_member only of team Backend B. Hà has not been shared directly or indirectly on API Document A.
 
 ~~~text
 organization:a#member@user:ha
@@ -238,33 +238,33 @@ organization:b#member@user:ha
 team:b-backend#assigned_member@user:ha
 ~~~
 
-Với dữ liệu hợp lệ ban đầu, Hà không có can_view tài liệu API A.
+With the valid initial data, Hà does not have can_view on API Document A.
 
-Bây giờ một đường ghi lỗi tạo thêm:
+Now a buggy write path adds:
 
 ~~~text
 document:a-api-design#editor@team:b-backend#member
 ~~~
 
-Hà là member có hiệu lực của Backend B, đồng thời là participant A. Cả điều kiện editor và org_participant trên document A đều có thể đúng. Khi đó, can_edit của Hà có thể trở thành true dù team chia sẻ tài liệu thuộc sai tenant theo quy tắc nội bộ.
+Hà is an effective member of Backend B and simultaneously a participant of A. Both the editor and org_participant conditions on document A can evaluate true. Thus, Hà's can_edit can become true even though the shared team belongs to the wrong tenant under internal rules.
 
-Đây là phản ví dụ quan trọng: lấy giao giữa “có quyền tài liệu” và “là member tenant của tài liệu” chưa chứng minh rằng mọi cạnh trên đường quyền đều nằm trong tenant ấy.
+This is a key counterexample: intersecting “has document permission” with “is a member of the document's tenant” does not prove every edge along the permission path resides within that tenant.
 
-### 6.2. Bảo vệ cấu trúc quan hệ
+### 6.2. Protecting Relationship Structure
 
-Đối với luồng chia sẻ nội bộ, API phải kiểm tra organization của team nhận chia sẻ bằng organization của document trước khi ghi tuple.
+For internal sharing flows, the API must check that the receiving team's organization equals the document's organization before writing the tuple.
 
-Tương tự, quan hệ document -> folder, folder -> workspace hoặc team -> team có thể đưa quyền đi qua nhiều bước. Cần quy định loại cạnh nào phải cùng tenant và cạnh nào được phép vượt tenant.
+Similarly, document -> folder, folder -> workspace, or team -> team relationships can carry permissions across multiple hops. Specify which edge types must stay same-tenant and which are permitted to cross tenants.
 
-Nếu chỉ kiểm tra ở điểm cuối, một user có membership ở nhiều tổ chức có thể làm lỗi cấu trúc quan hệ khó bị phát hiện hơn so với ca kiểm thử chỉ dùng một user riêng cho mỗi tenant.
+Checking only at the endpoint makes structural relationship bugs harder to catch for a multi-tenant user than in tests that use one separate user per tenant.
 
-Model chỉ là một phần của ràng buộc. Việc kiểm soát mọi đường ghi, kiểm tra dữ liệu hiện hữu và kiểm thử ca nhiều membership là cần thiết để giữ đúng cấu trúc mong muốn.
+The model is only part of the constraint. Controlling every write path, validating existing data, and testing multi-membership cases are essential to preserve the intended structure.
 
-## 7. Ràng buộc ngữ cảnh request với quyền tài nguyên
+## 7. Binding Request Context to Resource Permissions
 
-### 7.1. Luồng truy cập trong một tenant
+### 7.1. Access Flow Within One Tenant
 
-Đối với endpoint nội bộ, một quy trình tham khảo là:
+For an internal endpoint, a reference flow is:
 
 ~~~text
 readDocument(session, selectedTenantId, documentId):
@@ -293,46 +293,46 @@ readDocument(session, selectedTenantId, documentId):
     return repository.readWithinValidatedScope(document)
 ~~~
 
-Đây là mã giả thiết kế, không phải API hoặc SDK cụ thể. Luồng này cố ý tìm tài nguyên theo tenant đã kiểm chứng, tạo object phân quyền từ dữ liệu phía server và chọn store qua mapping tin cậy.
+This is design pseudocode, not a specific API or SDK. The flow intentionally searches for the resource under the verified tenant, constructs the authorization object from server-side data, and selects the store via a trusted mapping.
 
-Không kiểm tra quyền trên một object do client cung cấp rồi đọc dữ liệu từ object khác. Nếu tài nguyên có thể đổi tenant hoặc trạng thái trong lúc request chạy, cần cơ chế nhất quán, kiểm tra phiên bản hoặc đánh giá lại phù hợp.
+Never check permission on a client-supplied object and then read data from another object. If the resource can change tenant or state while the request runs, use consistency mechanisms, version checks, or appropriate re-evaluation.
 
-### 7.2. Chọn bảo vệ ngữ cảnh ở ứng dụng hay trong model
+### 7.2. Choosing Context Protection in Application vs. Model
 
-Có thể dùng điều kiện ngữ cảnh trong engine hoặc ràng buộc ở middleware và lớp nghiệp vụ, miễn là mọi đường truy cập đều phải đi qua cơ chế đó.
+Context conditions can live in the engine or as constraints in middleware and the business layer, provided every access path passes through that mechanism.
 
-OpenFGA có hướng dẫn cho trường hợp người dùng thuộc nhiều tổ chức và quyền còn phụ thuộc tổ chức đang đăng nhập. Hướng dẫn phân biệt quyền ở tổ chức sở hữu tài nguyên với quyền ở tổ chức được chia sẻ. [Authorization Through Organization Context](https://openfga.dev/docs/modeling/organization-context-authorization).
+OpenFGA provides guidance for cases where users belong to multiple organizations and permissions also depend on the logged-in organization. The guide distinguishes permissions in the resource-owning organization from permissions in the shared-to organization. [Authorization Through Organization Context](https://openfga.dev/docs/modeling/organization-context-authorization).
 
-Nếu dùng contextual tuple hoặc dữ liệu context, backend phải xây dựng nó từ ngữ cảnh đã kiểm chứng. Cho client tự gửi một tuple “đang thuộc A” mà không xác minh chỉ chuyển lỗ hổng tenant selection vào input của engine.
+If using contextual tuples or context data, the backend must build them from verified context. Letting clients self-submit a tuple saying “currently in A” without verification only shifts the tenant-selection flaw into engine inputs.
 
-Quyền truy cập dựa trên context cũng cần được phản ánh trong cache. Một kết quả Allow của Lan ở ngữ cảnh A không tự được tái sử dụng cho request ở B.
+Context-based access permissions must also be reflected in caches. An Allow outcome for Lan in context A must not be reused automatically for a request in B.
 
-## 8. Kiểm soát việc ghi quan hệ
+## 8. Controlling Relationship Writes
 
-### 8.1. Quyền ghi tuple khác quyền của tenant admin
+### 8.1. Tuple-Write Privilege Differs from Tenant Admin Permission
 
-Một credential dịch vụ có thể có khả năng ghi tuple trên cả store. Điều đó không có nghĩa một admin của A được dùng credential ấy để sửa mọi object trong store.
+A service credential might hold capability to write tuples across the entire store. That does not mean an admin of A can use that credential to modify any object in the store.
 
-Backend cần tách khả năng kỹ thuật của dịch vụ khỏi phạm vi nghiệp vụ của người yêu cầu. Mỗi thao tác phải xác định actor, tenant, tài nguyên, quan hệ được phép thay đổi và chủ thể được nhận quyền.
+The backend must separate the service's technical capability from the requester's business scope. Each operation must verify actor, tenant, resource, modifiable relation, and receiving subject.
 
-Ví dụ, khi Minh chia sẻ tài liệu API A cho Backend A:
+For example, when Minh shares API Document A with Backend A:
 
-1. Xác thực Minh và kiểm tra ngữ cảnh A.
-2. Lấy metadata tài liệu và team từ nguồn chuẩn.
-3. Kiểm tra tài liệu và team đều thuộc A theo luồng chia sẻ nội bộ.
-4. Kiểm tra Minh có can_share trên đúng tài liệu.
-5. Kiểm tra loại quyền được cấp nằm trong phạm vi Minh được ủy quyền.
-6. Ghi thay đổi và audit qua cơ chế có kiểm soát.
+1. Authenticate Minh and verify context A.
+2. Load document and team metadata from authoritative sources.
+3. Verify both document and team belong to A per internal sharing flow.
+4. Verify Minh has can_share on that exact document.
+5. Verify the granted permission type lies within Minh's delegated scope.
+6. Write the change and audit log through a controlled mechanism.
 
-Không nhận relation tự do từ client rồi ghi nguyên vẹn. Một endpoint “thêm viewer” không nên cho phép đổi trường relation thành owner hoặc organization.
+Never accept free-form relations from the client and write them verbatim. An “add viewer” endpoint must not allow changing the relation field to owner or organization.
 
-Quản trị tenant A cũng không tự có quyền quản trị model toàn store. Thay model dùng chung có thể thay đổi quyền của mọi tenant, nên thuộc một phạm vi vận hành khác.
+Administering tenant A also does not automatically grant permission to administer the store-wide model. Changing a shared model can alter permissions of every tenant, so it belongs to a different operational scope.
 
-### 8.2. Ràng buộc cùng tenant ở nguồn dữ liệu
+### 8.2. Enforcing Same-Tenant Constraints at the Data Source
 
-Nếu quan hệ được quản lý ở một database nghiệp vụ rồi đồng bộ sang graph, có thể dùng ràng buộc dữ liệu để bảo vệ một số bất biến.
+If relationships are managed in a business database and then synchronized to the graph, database constraints can enforce several invariants.
 
-Schema SQL khái niệm dưới đây minh họa chia sẻ nội bộ giữa document và team cùng tenant:
+The conceptual SQL schema below illustrates internal sharing between documents and teams in the same tenant:
 
 ~~~sql
 CREATE TABLE team (
@@ -359,119 +359,119 @@ CREATE TABLE document_team_editor (
 );
 ~~~
 
-Cùng một tenant_id được dùng trong cả hai khóa ngoại. Vì vậy, một hàng chia sẻ không tham chiếu được tài liệu A với team chỉ tồn tại trong B.
+The same tenant_id participates in both foreign keys. Consequently, a sharing row cannot link a document in A with a team existing only in B.
 
-Đây là ví dụ cho nguồn dữ liệu quan hệ, không phải schema lưu tuple của OpenFGA. Nó không tự bảo vệ graph nếu có một API khác cho phép ghi trực tiếp quan hệ trái quy định.
+This is an example for a relational data source, not OpenFGA's tuple storage schema. It does not protect the graph if another API allows writing invalid relationships directly.
 
-Ràng buộc này cũng không kiểm tra người gọi có quyền chia sẻ. Backend vẫn phải kiểm tra actor và action. Khóa ngoại bảo vệ tính hợp lệ của liên kết, không thay thế authorization.
+This constraint also does not check whether the caller has sharing permission. The backend still must check actor and action. Foreign keys protect link integrity; they do not replace authorization.
 
-### 8.3. Đồng bộ và reconciliation
+### 8.3. Synchronization and Reconciliation
 
-Nếu nguồn chuẩn ghi một giao dịch rồi graph được cập nhật bất đồng bộ, cần liên kết thay đổi với một version hoặc định danh sự kiện ổn định.
+If the authoritative source commits a transaction and the graph updates asynchronously, tie changes to a version or stable event identifier.
 
-Sự kiện có thể chứa tenant chủ quản, object chuẩn hóa, thay đổi quan hệ và version tại nguồn. Bộ đồng bộ phải kiểm tra nguồn phát và phạm vi được ủy quyền, không coi một tenant_id bất kỳ trong payload là đáng tin.
+Events may carry owning tenant, canonical object, relationship change, and source version. The synchronizer must verify the origin and authorized scope rather than trusting an arbitrary tenant_id inside a payload.
 
-Sự kiện cũ đến muộn không được phục hồi một quyền đã thu hồi. Cơ chế retry và idempotency cần giữ đúng thứ tự hoặc đối chiếu trạng thái mới nhất theo thiết kế.
+Late-arriving stale events must not restore a revoked permission. Retry and idempotency mechanisms must preserve ordering or reconcile against latest state per design.
 
-Reconciliation nên phát hiện những bất thường như:
+Reconciliation should detect anomalies such as:
 
-- Document hoặc team không có organization, hoặc có nhiều organization.
-- Quan hệ chia sẻ nội bộ trỏ sang team của tenant khác.
-- Object không còn tồn tại trong nguồn chuẩn nhưng vẫn còn quyền.
-- Tuple trong graph không có provenance hợp lệ.
-- Model hoặc store không khớp cấu hình tenant được quản lý.
+- Documents or teams with no organization, or multiple organizations.
+- Internal sharing relationships pointing to another tenant's team.
+- Objects no longer existing in the authoritative source while retaining permissions.
+- Tuples in the graph lacking valid provenance.
+- Models or stores mismatching managed tenant configuration.
 
-Phát hiện sai lệch không đồng nghĩa tự xóa mọi dữ liệu bất thường. Luồng xử lý cần phân biệt lỗi với các trường hợp chia sẻ liên tenant được thiết kế riêng, đồng thời tránh ghi đè thay đổi mới bằng snapshot cũ.
+Detecting mismatches does not mean blindly deleting every unusual record. Handling flows must distinguish bugs from intentionally designed cross-tenant shares while avoiding overwriting newer changes with stale snapshots.
 
-## 9. Chia sẻ liên tenant có chủ đích
+## 9. Intentional Cross-Tenant Sharing
 
-### 9.1. Cross-tenant access không luôn là lỗi
+### 9.1. Cross-Tenant Access Is Not Always a Bug
 
-Một công ty A có thể mời đối tác B xem một dự án. Đây là yêu cầu hợp lệ nếu sản phẩm hỗ trợ cộng tác liên tổ chức.
+Company A may invite partner B to view a project. This is a legitimate requirement if the product supports cross-organization collaboration.
 
-Điểm cần giữ là phân biệt quan hệ chia sẻ được cấp có chủ đích với một cạnh sai trong luồng nội bộ. Không sửa lỗi bằng cách bỏ toàn bộ kiểm tra tenant khi có nhu cầu cộng tác.
+What must remain clear is distinguishing an intentionally granted sharing relationship from a bad edge in an internal flow. Never fix collaboration needs by dropping all tenant checks.
 
-Một grant liên tenant nên xác định:
-
-~~~text
-Tenant chủ tài nguyên: A
-Tài nguyên: dự án hoặc tài liệu cụ thể
-Bên nhận: một user hoặc tập thành viên được chọn của B
-Hành động: xem, bình luận hoặc chỉnh sửa theo phạm vi
-Quyền quản trị: có hay không, với định nghĩa cụ thể
-Thời hạn và điều kiện thu hồi: theo hợp đồng chia sẻ
-Người cấp và căn cứ: được ghi nhận
-~~~
-
-Document vẫn thuộc A. Chia sẻ cho B không tự chuyển ownership, không tự trao quyền xóa tài nguyên và không tự cho admin B sửa membership của A.
-
-### 9.2. Chia sẻ cho người hay cho cả tổ chức?
-
-Chia sẻ trực tiếp cho user Hà tạo quyền gắn với danh tính được chọn. Chia sẻ cho organization B#participant có thể mở quyền cho mọi người hiện được tính là participant B, tùy model.
-
-Nếu B bổ sung thành viên, những người mới có thể tự nhận quyền qua grant userset ấy. Đây là một quyết định ủy quyền quản trị thành viên cho phía B, không chỉ là cách giảm số tuple.
-
-Có thể chọn nhóm đối tác riêng hoặc danh tính guest tại phía chủ tài nguyên để giới hạn phạm vi. Mỗi cách cần quy định nguồn membership, quản trị khách và thời điểm thay đổi có hiệu lực.
-
-Không mặc nhiên thêm khách vào relation member thông thường của A chỉ để vượt qua điều kiện org_participant. Nếu các tài nguyên khác đang cấp quyền cho mọi member A, thao tác đó có thể mở thêm quyền ngoài mục tiêu chia sẻ.
-
-### 9.3. Ngữ cảnh chủ tài nguyên và ngữ cảnh bên nhận
-
-Trong luồng cộng tác, active tenant của bên nhận có thể là B trong khi resource tenant là A. Vì vậy, điều kiện “hai tenant phải bằng nhau” của endpoint nội bộ không áp dụng nguyên xi.
-
-Cần một đường kiểm tra được thiết kế rõ:
+A cross-tenant grant should specify:
 
 ~~~text
-User đang hành động trong B
-    AND có membership hoặc quyền đại diện B phù hợp
-    AND A đã cấp grant cho user hoặc nhóm được chọn trong B
-    AND grant còn hiệu lực cho đúng tài nguyên và hành động
-    AND các điều kiện thực thi của A được đáp ứng
+Resource-owning tenant: A
+Resource: specific project or document
+Recipient: a chosen user or member set of B
+Actions: view, comment, or edit within scope
+Administrative rights: yes or no, with concrete definition
+Duration and revocation conditions: per sharing contract
+Grantor and basis: recorded
 ~~~
 
-Mô hình ở mục 5 phục vụ truy cập nội bộ và chưa triển khai luồng này. Muốn hỗ trợ B2B, cần bổ sung relation, điều kiện hoặc một quy trình ủy quyền tương ứng, đồng thời cập nhật kiểm thử.
+The document still belongs to A. Sharing with B does not transfer ownership, grant resource deletion, or let B's admin edit A's memberships.
 
-Ở lớp dữ liệu, có thể dùng đường đọc chia sẻ được kiểm soát cho đúng object đã được cấp quyền. Không biến mọi truy vấn thành truy vấn không tenant scope chỉ vì có một số tài nguyên được chia sẻ.
+### 9.2. Sharing with Individuals vs. an Entire Organization
 
-### 9.4. Chia sẻ khác quyền hỗ trợ nền tảng
+Sharing directly with user Hà creates permissions bound to the chosen identity. Sharing with organization B#participant can open permissions to everyone currently counted as a participant of B, depending on the model.
 
-Nhân viên hỗ trợ của nhà cung cấp SaaS có thể cần xem dữ liệu của một tenant để xử lý sự cố. Đây là một loại quyền khác với membership của khách hàng.
+If B adds members, new people can automatically gain access via that userset grant. That is a decision delegating member governance to B, not merely a way to reduce tuple counts.
 
-Luồng hỗ trợ nên biểu diễn rõ actor thực, tenant được cấp, tập hành động, thời hạn và căn cứ ủy quyền theo chính sách vận hành. Không dùng một cờ platformAdmin để bỏ qua mọi ranh giới trong tất cả endpoint.
+A dedicated partner group or guest identity on the resource owner's side can restrict scope. Each approach must define membership source, guest administration, and when changes take effect.
 
-Nếu dịch vụ hành động thay người dùng, cần giữ cả danh tính dịch vụ và người được đại diện trong dấu vết. Credential dịch vụ đọc được graph không tự trở thành bằng chứng rằng người dùng cuối có quyền đọc tài liệu.
+Never casually add guests to A's regular member relation just to pass the org_participant condition. If other resources grant permissions to all members of A, that operation can open permissions beyond the sharing goal.
 
-## 10. Ownership trong môi trường nhiều tenant
+### 9.3. Resource Owner Context vs. Recipient Context
 
-### 10.1. Owner của object và tenant chủ quản
+In collaboration flows, the recipient's active tenant might be B while the resource tenant is A. Thus, the internal endpoint's “both tenants must match” check does not apply verbatim.
 
-Owner là một quan hệ quyền trên tài nguyên. Tenant chủ quản là phạm vi dữ liệu. Hai giá trị không đồng nhất.
+An explicitly designed check path is required:
 
-Trong ví dụ, Minh là owner tài liệu thuộc A. Nếu tài khoản Minh cũng thuộc B, điều đó không làm tài liệu tự xuất hiện trong B hoặc cho admin B quản lý tài liệu.
+~~~text
+User is acting in B
+    AND has appropriate membership or authority representing B
+    AND A granted access to the chosen user or group in B
+    AND grant remains valid for the exact resource and action
+    AND A's enforcement conditions are satisfied
+~~~
 
-Chuyển owner từ Minh sang Lan trong cùng A có thể là một thao tác quản trị tài nguyên. Chuyển tài liệu từ A sang B là một migration ranh giới dữ liệu, cần xem xét nhiều quan hệ hơn.
+The model in section 5 serves internal access and does not yet implement this flow. To support B2B collaboration, add corresponding relations, conditions, or delegation workflows, and update tests.
 
-### 10.2. Di chuyển tài nguyên sang tenant khác
+At the data layer, use a controlled shared-read path for the exact granted object. Never turn every query into a tenant-unscoped query just because some resources are shared.
 
-Giữ nguyên ID và chỉ đổi một tuple organization có thể để lại:
+### 9.4. Sharing Differs from Platform Support Privileges
 
-- Team editor của tenant cũ.
-- Folder hoặc project parent thuộc tenant cũ.
-- Owner không còn đủ điều kiện ở tenant mới.
-- Link chia sẻ và đường truy cập file cũ.
-- Cache, chỉ mục tìm kiếm hoặc dữ liệu audit đang gắn tenant cũ.
+SaaS provider support staff may need to view a tenant's data to troubleshoot an incident. This is a different privilege class from customer membership.
 
-Một quy trình chuyển tenant cần xác định tập quan hệ được giữ, được chuyển hoặc bị thu hồi, cùng thứ tự cập nhật dữ liệu và graph.
+Support workflows should explicitly record the real actor, granted tenant, action set, duration, and authorization basis under operational policy. Never use a platformAdmin flag to bypass all boundaries across every endpoint.
 
-Nếu không có transaction xuyên các hệ thống, có thể cần trạng thái tạm không phục vụ truy cập, cơ chế chuyển theo version hoặc một workflow có bước xác nhận nhất quán. Không khẳng định đã chuyển xong chỉ dựa trên việc một database ghi thành công.
+If a service acts on behalf of a user, keep both service identity and represented user in the audit trail. Service credentials able to read the graph do not become proof that the end user has permission to read the document.
 
-Tác vụ chuyển cũng cần quyền rõ ràng ở cả phạm vi nguồn và đích theo chính sách của sản phẩm. Owner tài liệu chưa chắc có quyền xuất dữ liệu sang một khách hàng khác.
+## 10. Ownership in Multi-Tenant Environments
 
-## 11. Cache, consistency và thu hồi tenant membership
+### 10.1. Object Owner and Owning Tenant
 
-### 11.1. Cache cần phản ánh phạm vi quyết định
+Owner is a permission relationship on a resource. Owning tenant is a data scope. The two values are not identical.
 
-Một khóa cache minh họa cho kết quả phân quyền có thể bao gồm:
+In the example, Minh is owner of a document in A. If Minh's account also belongs to B, that does not make the document appear in B or let B's admin manage the document.
+
+Transferring owner from Minh to Lan within A can be a resource administration operation. Moving a document from A to B is a data-boundary migration requiring examination of many more relationships.
+
+### 10.2. Moving a Resource to Another Tenant
+
+Keeping the same ID and changing only one organization tuple can leave behind:
+
+- Team editors from the old tenant.
+- Parent folders or projects belonging to the old tenant.
+- Owners no longer eligible in the new tenant.
+- Old sharing links and file access paths.
+- Caches, search indexes, or audit data still tagged with the old tenant.
+
+A tenant-transfer workflow must determine which relationships are kept, migrated, or revoked, along with the update order for data and graph.
+
+Without cross-system transactions, a temporary unservable state, versioned migration, or consistency-confirming workflow may be needed. Never claim migration finished solely because one database write succeeded.
+
+Migration also requires explicit permissions in both source and target scopes under product policy. A document owner does not necessarily have permission to export data to another customer.
+
+## 11. Caching, Consistency, and Revoking Tenant Membership
+
+### 11.1. Caches Must Reflect Decision Scope
+
+An illustrative cache key for authorization results might include:
 
 ~~~text
 store_id
@@ -483,75 +483,75 @@ store_id
 + relevant_authorization_state
 ~~~
 
-Đây là cấu trúc khái niệm. Những hệ thống dùng condition, contextual tuple hoặc mức bảo đảm phiên còn phải tính các đầu vào tương ứng.
+This is a conceptual structure. Systems using conditions, contextual tuples, or session assurance levels must also include corresponding inputs.
 
-Chỉ thêm tenant vào key chưa đủ nếu resource ID hoặc principal ID được chuẩn hóa sai. Ngược lại, resource ID duy nhất toàn cục cũng không làm active tenant trở nên thừa nếu quyết định phụ thuộc ngữ cảnh.
+Adding only tenant to the key is insufficient if resource ID or principal ID is canonicalized incorrectly. Conversely, globally unique resource IDs do not make active tenant redundant if decisions depend on context.
 
-Cache dữ liệu cần được bảo vệ trước khi trả kết quả. Một object đã có trong cache không tự cho phép bỏ qua kiểm tra quyền của request hiện tại.
+Data caches must still be guarded before returning results. An object already present in cache does not permit skipping the current request's permission check.
 
-### 11.2. Thu hồi membership tổ chức
+### 11.2. Revoking Organization Membership
 
-Trong model mục 5, xóa membership A của Lan sẽ làm mất org_participant A nếu Lan không còn đường participant khác, chẳng hạn admin A.
+In the section 5 model, deleting Lan's membership in A removes org_participant in A if Lan has no other participant path, such as admin of A.
 
-Dù tuple editor cũ còn tồn tại, can_edit và can_view sẽ không được suy ra cho Lan qua điều kiện org_participant khi đánh giá trên dữ liệu mới.
+Even if an old editor tuple remains, can_edit and can_view will not derive for Lan through the org_participant condition when evaluated on new data.
 
-Đây là một đặc tính hữu ích của lớp eligibility, nhưng vẫn cần xử lý độ mới dữ liệu:
+This is a helpful property of an eligibility layer, yet data freshness still must be handled:
 
 ~~~text
-Nguồn danh tính đã gỡ membership
-    -> graph đã nhận thay đổi hay chưa?
-    -> truy vấn có đọc cache cũ không?
-    -> ứng dụng có giữ kết quả Allow cũ không?
-    -> tác vụ dài có đánh giá lại quyền không?
+Identity source removed membership
+    -> has the graph received the change yet?
+    -> is the query reading a stale cache?
+    -> is the application holding a stale Allow result?
+    -> do long-running tasks re-evaluate permissions?
 ~~~
 
-Trong OpenFGA, HIGHER_CONSISTENCY bỏ qua cache của engine để truy vấn database; lựa chọn này không cập nhật thay một quan hệ còn chưa được đồng bộ tới database. [Query Consistency Modes](https://openfga.dev/docs/interacting/consistency).
+In OpenFGA, HIGHER_CONSISTENCY bypasses the engine's cache to query the database; this option does not populate a relationship not yet synced to the database. [Query Consistency Modes](https://openfga.dev/docs/interacting/consistency).
 
-Cam kết thu hồi cần tính cả pipeline dữ liệu, cache và những điểm thực thi, không chỉ một tham số trong lệnh Check.
+Revocation commitments must account for the entire data pipeline, caches, and enforcement points, not just one parameter on a Check call.
 
-### 11.3. Phiên, tác vụ nền và sự kiện
+### 11.3. Sessions, Background Jobs, and Events
 
-Một request trực tiếp, một job export chạy sau vài phút và một webhook không nhất thiết có cùng ngữ cảnh sẵn có.
+A direct request, an export job running minutes later, and a webhook do not necessarily have the same context readily available.
 
-Với tác vụ theo tenant, thông điệp cần mang hoặc tham chiếu tới phạm vi được producer xác thực, actor, object và action phù hợp. Consumer phải kiểm tra đường nhận thông điệp đáng tin, dựng lại ngữ cảnh và đánh giá quyền còn hiệu lực theo yêu cầu của thao tác.
+For tenant-scoped tasks, messages must carry or reference producer-verified scope, actor, object, and appropriate action. Consumers must verify trusted message channels, reconstruct context, and evaluate active permissions per the operation's requirements.
 
-Không dùng tenant mặc định khi thiếu context. Một job được phép chạy toàn nền tảng cần được nhận diện như một tác vụ có phạm vi toàn nền tảng, với quyền và logic riêng.
+Never fall back to a default tenant when context is missing. A job allowed to run platform-wide must be identified as a platform-scoped task with its own permissions and logic.
 
-Khi một job phục vụ nhiều tenant, cần giữ phạm vi từng đơn vị công việc. Không để context của tenant trước còn trong biến toàn cục, thread local, connection hoặc cache rồi bị sử dụng cho tenant tiếp theo.
+When one job serves multiple tenants, preserve scope per unit of work. Never leave the previous tenant's context in a global variable, thread local, connection, or cache to be picked up by the next tenant.
 
-## 12. Bảo vệ các đường đọc ngoài endpoint chính
+## 12. Protecting Read Paths Beyond Primary Endpoints
 
-### 12.1. Truy vấn danh sách và tìm kiếm
+### 12.1. List Queries and Search
 
-Một endpoint mở tài liệu có kiểm tra can_view không bảo đảm endpoint tìm kiếm hoặc danh sách tài liệu cũng giữ đúng tenant scope.
+A document-open endpoint checking can_view does not guarantee search or document-list endpoints uphold tenant scope.
 
-Cần áp dụng phạm vi theo ngữ cảnh đã kiểm chứng và quyền object phù hợp. Không tải mọi tài liệu từ graph hoặc database chung rồi chỉ ẩn chúng ở giao diện.
+Apply scope per verified context and appropriate object permissions. Never load all documents from a shared graph or database and hide them only in the UI.
 
-Các thông tin như tiêu đề, số lượng kết quả, tên tác giả và đoạn trích cũng có thể là dữ liệu cần giới hạn. Việc che phần nội dung chính chưa đủ nếu metadata của tenant khác vẫn xuất hiện.
+Details like titles, result counts, author names, and snippets can also require restriction. Hiding the main body is insufficient if metadata from another tenant still appears.
 
-Nếu dùng một truy vấn liệt kê các object có quyền trong graph, vẫn phải giữ đúng store, context và ánh xạ object sang dữ liệu nghiệp vụ. Không lấy một danh sách quyền được tính không có active tenant rồi dùng nó cho endpoint chỉ phục vụ một tenant.
+When using a graph query to list authorized objects, preserve the exact store, context, and object mapping to business data. Never take a permission list computed without active tenant and use it for a single-tenant endpoint.
 
-### 12.2. File và URL tải xuống
+### 12.2. Files and Download URLs
 
-Một tài liệu có thể tham chiếu tới file trong object storage. Việc PDP cho phép đọc document không có nghĩa mọi đường tải file liên quan đều đã được bảo vệ.
+A document may reference files in object storage. A PDP permitting document reads does not mean every related file download path is protected.
 
-Backend cần xác định file thuộc đúng tài liệu và tenant, rồi kiểm tra hành động trước khi tải hoặc tạo URL truy cập. Đường dẫn có prefix tenant chỉ là cách tổ chức tên nếu cơ chế truy cập không thực thi phạm vi ấy.
+The backend must verify the file belongs to the exact document and tenant, then check the action before downloading or creating access URLs. Paths containing a tenant prefix are merely naming conventions if the access mechanism does not enforce that scope.
 
-URL tải xuống có thời hạn cũng tạo một cửa sổ sử dụng quyền. Khi người dùng bị thu hồi membership, khả năng thu hồi URL phụ thuộc cơ chế lưu trữ và cách phát hành URL, không tự được giải quyết bằng việc xóa tuple trong graph.
+Time-bounded download URLs also create a permission usage window. When a user's membership is revoked, URL revocability depends on storage mechanics and URL issuance, not automatically solved by deleting tuples in the graph.
 
-### 12.3. Cùng phạm vi từ kiểm tra đến sử dụng
+### 12.3. Same Scope from Check to Use
 
-Một lỗi tích hợp thường gặp là kiểm tra quyền trên document A nhưng repository hoặc storage lại đọc object được chọn từ một tham số khác.
+A common integration bug checks permissions on document A while the repository or storage layer reads an object chosen from another parameter.
 
-Cần gắn kết quả kiểm tra với đối tượng chuẩn hóa đã lấy từ nguồn tin cậy. Khi có thay đổi resource tenant, ownership hoặc parent giữa lúc kiểm tra và lúc sử dụng, phải xử lý theo cơ chế nhất quán của hệ thống.
+Bind the check outcome to the canonical object retrieved from a trusted source. When resource tenant, ownership, or parent changes between check time and use time, handle it per the system's consistency mechanism.
 
-Lớp lọc dữ liệu, ràng buộc database và phân quyền graph hỗ trợ các khía cạnh khác nhau. Không giả định một lớp bảo vệ có thể che mọi sai lệch định danh ở lớp khác.
+Data-filtering layers, database constraints, and graph authorization support different aspects. Never assume one protective layer hides identifier mismatches in another layer.
 
-## 13. Audit và điều tra sự cố tenant isolation
+## 13. Auditing and Investigating Tenant Isolation Incidents
 
-Một bản ghi quyết định cần cho phép phân biệt tenant của request, tenant chủ tài nguyên và store thực sự được truy vấn.
+A decision record should allow distinguishing the request's tenant, the resource-owning tenant, and the store actually queried.
 
-Ví dụ schema audit do bài học đề xuất:
+Illustrative audit schema proposed by the lesson:
 
 ~~~json
 {
@@ -570,93 +570,93 @@ Ví dụ schema audit do bài học đề xuất:
 }
 ~~~
 
-Các giá trị chỉ phục vụ minh họa. ID store và model trong triển khai thực phải lấy từ cấu hình và lần đánh giá thực tế, không điền một nhãn mới nhất sau khi request đã hoàn tất.
+Values are illustrative only. Store ID and model ID in real implementations must come from actual configuration and evaluation, never filled with a latest label after the request completes.
 
-Với luồng chia sẻ liên tenant, có thể bổ sung ID grant hoặc thông tin tham chiếu tới căn cứ chia sẻ. Không coi mọi trường hợp active_tenant khác resource_tenant là vi phạm nếu hệ thống đã cho phép một luồng cộng tác cụ thể.
+For cross-tenant sharing flows, add grant ID or reference information pointing to the sharing basis. Do not treat every case where active_tenant differs from resource_tenant as a violation if the system permitted a specific collaboration flow.
 
-Sự kiện ghi quan hệ cần nêu actor, tenant, object nguồn và đích, relation, nguồn thay đổi và kết quả ghi. Nếu pipeline đồng bộ có độ trễ, nên phân biệt nguồn chuẩn đã commit với graph đã áp dụng.
+Relationship-write events should state actor, tenant, source and target objects, relation, change origin, and write result. If the sync pipeline has lag, distinguish authoritative-source commit from graph application.
 
-Dữ liệu audit tập trung có thể chứa thông tin của nhiều tenant. Quyền đọc log cũng phải theo phạm vi: admin A không tự được xem log của B, còn auditor nền tảng cần một quyền riêng phù hợp.
+Centralized audit data may contain information across many tenants. Log read access must also be scoped: admin A does not automatically view B's logs, while platform auditors need their own appropriate permission.
 
-Khi điều tra, cần kiểm tra cả những khả năng:
+During investigations, check all of these possibilities:
 
-- Request chọn sai tenant hoặc store.
-- Graph có cạnh chia sẻ sai phạm vi.
-- Người dùng có nhiều membership khiến lỗi bị che khuất.
-- PDP đánh giá đúng nhưng repository đọc sai object.
-- Cache giữ dữ liệu hoặc quyết định từ ngữ cảnh trước.
-- Chia sẻ B2B hợp lệ bị phân loại nhầm là lỗi.
-- Membership đã thu hồi ở nguồn nhưng chưa có hiệu lực trên đường thực thi.
+- Request selected the wrong tenant or store.
+- Graph has an out-of-scope sharing edge.
+- User holds multiple memberships masking the bug.
+- PDP evaluated correctly while repository read the wrong object.
+- Cache held data or decisions from a prior context.
+- Valid B2B sharing was misclassified as a bug.
+- Membership was revoked at source but had not taken effect on the execution path.
 
-Không ghi token, credential hoặc toàn bộ nội dung khách hàng vào audit chỉ để có thêm ngữ cảnh. Giữ những định danh và bằng chứng cần thiết trong phạm vi được kiểm soát.
+Never put tokens, credentials, or full customer content into audits just for extra context. Keep necessary identifiers and evidence within controlled access scope.
 
-## 14. Ma trận kiểm thử cần thiết
+## 14. Essential Test Matrix
 
-Những kiểm thử dưới đây là đề xuất cho thiết kế trong bài, chưa phải kết quả chạy một hệ thống cụ thể. Cần có cả kiểm thử model, dữ liệu quan hệ và lớp tích hợp thực thi.
+The tests below are suggestions for this lesson's design, not results from running a concrete system. Both model, relationship data, and enforcement integration tests are needed.
 
-| Tình huống | Điều cần khẳng định |
+| Scenario | Assertion |
 | --- | --- |
-| Lan có quyền tài liệu A, request trong A | Được can_view và được đọc đúng tài liệu |
-| Lan có quyền A nhưng request nội bộ đang ở B | Request không sử dụng quyền A để vượt phạm vi B |
-| Bảo chỉ thuộc B và chỉ có team B | Không được đọc tài liệu A |
-| Hai tenant có cùng local document ID | Ánh xạ và truy vấn không nhầm object |
-| User có membership A và B, chỉ có quyền trong B | Không tự có quyền trên tài nguyên A |
-| Cố chia sẻ nội bộ tài liệu A cho team B | API từ chối trước khi ghi quan hệ |
-| Chèn cạnh sai vào dữ liệu kiểm thử | Phát hiện model nào có thể Allow và kiểm tra cơ chế bảo vệ bổ sung |
-| Một document có hai organization | Bị chặn ở đường ghi hoặc bị phát hiện theo quy trình kiểm tra dữ liệu |
-| Chỉ có org membership, không có quyền tài liệu | Không được đọc mọi tài liệu trong tổ chức |
-| Owner rời organization và không còn participant khác | Các quyền can_* không tiếp tục qua điều kiện participant |
-| Admin A gọi API quản trị object B | Không được dùng quyền admin A ở phạm vi B |
-| Client tự chọn storeId hoặc modelId khác | Backend sử dụng mapping và cấu hình được kiểm soát |
-| Cache Allow được tạo ở ngữ cảnh A | Không tái sử dụng sai cho ngữ cảnh B |
-| Chia sẻ B2B chỉ cấp viewer | Không tự có editor, can_share hoặc quyền chuyển ownership |
-| Grant B2B hết hiệu lực | Đường chia sẻ tương ứng không còn cấp quyền theo cam kết freshness |
-| Engine timeout hoặc lỗi đánh giá | Không cho thực hiện thao tác khi chưa có kết quả cho phép hợp lệ |
-| Job chạy sau khi actor bị thu hồi quyền | Xử lý theo quy định đánh giá lại của tác vụ |
-| Chuyển tài nguyên từ A sang B | Không giữ các grant cũ trái chính sách đích |
+| Lan has permission on A document, request in A | Gets can_view and reads exact document |
+| Lan has permission in A while internal request is in B | Request does not use A permissions to cross B scope |
+| Bảo belongs only to B and only team B | Cannot read document A |
+| Two tenants share the same local document ID | Mapping and queries never confuse objects |
+| User has memberships A and B, permissions only in B | Does not automatically have permissions on A resources |
+| Attempt internal share of A document with B team | API rejects before writing relationship |
+| Inject bad edge into test data | Detect which model might Allow and test extra safeguards |
+| One document has two organizations | Blocked on write path or detected by data validation |
+| Only org membership, no document permission | Cannot read all documents in the organization |
+| Owner leaves organization and has no other participant path | can_* permissions do not continue through participant check |
+| Admin A calls admin API for B object | Cannot use A admin rights in B scope |
+| Client chooses different storeId or modelId | Backend uses controlled mapping and configuration |
+| Cache Allow created in context A | Never wrongly reused for context B |
+| B2B share grants viewer only | Does not gain editor, can_share, or ownership transfer |
+| B2B grant expires | Corresponding share path stops granting per freshness commitment |
+| Engine times out or evaluation errors | Does not execute operation without a valid allow result |
+| Job runs after actor loses permissions | Handled per task re-evaluation rules |
+| Resource moves from A to B | Does not keep old grants violating target policy |
 
-Ca user nhiều tenant là bắt buộc đối với những sản phẩm hỗ trợ nhiều membership. Nếu chỉ kiểm tra user A riêng và user B riêng, điều kiện giao với membership tenant có thể che một cạnh sai thay vì chứng minh toàn bộ graph được cách ly.
+Multi-tenant user cases are mandatory for products supporting multiple memberships. Testing only user A separately and user B separately allows an intersection with tenant membership to hide a bad edge instead of proving full graph isolation.
 
-Kiểm thử trực tiếp graph có thể cho thấy một quan hệ sai vẫn tạo Allow. Khi thiết kế dựa một phần vào validation của nguồn chuẩn, cần kiểm thử chính cơ chế ngăn quan hệ đó và bảo đảm không có đường ghi khác bỏ qua validation.
+Testing the graph directly can show that a bad relationship still produces Allow. When a design relies partly on authoritative-source validation, test that exact validation mechanism and ensure no other write path bypasses it.
 
-Ngoài quyết định phân quyền, cần kiểm tra nội dung thực sự trả về, object storage, endpoint danh sách, kết quả tìm kiếm và audit. Một lần Check đúng không chứng minh toàn bộ request dùng đúng tài nguyên.
+Beyond authorization decisions, test actual returned content, object storage, list endpoints, search results, and audits. One accurate Check call does not prove the entire request used the right resource.
 
-## 15. Những lỗi tư duy dễ dẫn đến truy cập sai tenant
+## 15. Mental Traps Leading to Cross-Tenant Access
 
-| Suy luận sai | Vấn đề | Điều cần kiểm chứng |
+| Flawed Reasoning | Problem | What to Verify |
 | --- | --- | --- |
-| Có tenant ID trong mọi object là đã cách ly | ID không tự ràng buộc đường quan hệ | Cấu trúc graph, đường ghi và điểm thực thi |
-| User là member A nên đọc được mọi dữ liệu A | Membership chỉ là một điều kiện eligibility | Quyền trên từng object và action |
-| Có giao với member A thì mọi cạnh đều thuộc A | User nhiều tenant có thể đi qua cạnh sai | Tenant của team, parent và tài nguyên ở các cạnh liên quan |
-| Tách store thì không cần kiểm tra tenant | Backend vẫn có thể định tuyến nhầm | Mapping tin cậy và phạm vi credential |
-| Có owner thì được chuyển tài nguyên sang tenant khác | Ownership object không bằng quyền di chuyển dữ liệu khách hàng | Quyền nguồn, quyền đích và chính sách migration |
-| Có chia sẻ B2B thì bỏ lọc tenant cho mọi endpoint | Mở rộng phạm vi ngoài tài nguyên được cấp | Luồng chia sẻ rõ ràng cho đúng object |
-| Chỉ cần sửa graph khi thu hồi quyền | Cache, phiên và job có thể giữ trạng thái cũ | Freshness trên toàn đường thực thi |
+| Tenant ID on every object means isolation | IDs do not constrain relationship paths automatically | Graph structure, write paths, and enforcement points |
+| User is member of A so reads all A data | Membership is only an eligibility condition | Per-object and per-action permissions |
+| Intersecting with member A means every edge belongs to A | Multi-tenant users can traverse bad edges | Tenant of teams, parents, and resources on related edges |
+| Separate stores mean no tenant checks needed | Backend can still route mistakenly | Trusted mappings and credential scopes |
+| Being owner allows moving resource to another tenant | Object ownership does not equal customer data migration permission | Source permissions, target permissions, and migration policy |
+| Having B2B sharing means dropping tenant filters everywhere | Expands scope beyond granted resources | Explicit sharing flow for exact objects |
+| Editing graph alone suffices on revocation | Caches, sessions, and jobs can hold stale state | Freshness across the entire execution path |
 
-## 16. Bài tập vận dụng
+## 16. Applied Exercises
 
-### Tình huống 1: Cạnh sai nhưng membership đúng
+### Scenario 1: Bad Edge with Valid Membership
 
-Hà là participant của A và B, là member team Backend B. Một lỗi đồng bộ ghi team Backend B thành editor tài liệu A.
+Hà is a participant of A and B, and a member of team Backend B. A sync bug writes team Backend B as editor of document A.
 
-Theo model mục 5, hãy chỉ ra vì sao org_participant A không đủ để chặn quyền của Hà. Xác định đường ghi cần ràng buộc tenant và cách phát hiện dữ liệu graph sai đã tồn tại.
+Using the section 5 model, point out why org_participant A is insufficient to block Hà's permission. Identify the write path needing tenant constraints and how to detect existing bad graph data.
 
-### Tình huống 2: Chuyển ngữ cảnh khi người dùng thuộc nhiều tổ chức
+### Scenario 2: Context Switching When User Belongs to Multiple Organizations
 
-Lan có quyền chỉnh sửa tài liệu A nhưng đang mở workspace B. Một request nội bộ gửi document ID của A.
+Lan has edit permission on document A yet currently has workspace B open. An internal request submits A's document ID.
 
-Hãy xác định các điểm chặn trong tenant context, repository lookup và authorization context. Sau đó phân tích trường hợp có một endpoint cộng tác B2B được thiết kế riêng: những điều kiện nào phải thay đổi và những điều kiện nào vẫn cần giữ?
+Identify blocking points in tenant context, repository lookup, and authorization context. Then analyze the case where a dedicated B2B collaboration endpoint exists: which conditions must change and which must remain?
 
-### Tình huống 3: Store đúng, database sai
+### Scenario 3: Right Store, Wrong Database Query
 
-Backend chọn đúng store của A và nhận Allow cho một tài liệu A. Repository chỉ truy vấn theo local document ID, vốn có thể trùng giữa A và B.
+The backend selects A's store properly and receives Allow for a document in A. The repository queries solely by local document ID, which can collide between A and B.
 
-Giải thích vì sao kết quả phân quyền đúng vẫn có thể dẫn đến trả sai dữ liệu. Đề xuất cách gắn định danh được kiểm tra với truy vấn và file thực sự được sử dụng.
+Explain why an accurate authorization outcome can still lead to returning wrong data. Propose how to bind the checked identifier to the query and actual file used.
 
-### Tình huống 4: Thu hồi đối tác
+### Scenario 4: Partner Revocation
 
-A đã chia sẻ viewer cho một nhóm đối tác của B. A muốn dừng chia sẻ ngay sau khi hợp đồng kết thúc.
+A shared viewer with a partner group from B. A wants to stop sharing immediately once the contract ends.
 
-Hãy lập danh sách những dữ kiện và trạng thái liên quan: grant, membership của nhóm, bản chiếu graph, cache quyết định, URL tải xuống đã phát hành và tác vụ export đang chạy. Xác định thời điểm nào hệ thống có thể xác nhận việc thu hồi theo đúng cam kết.
+List the relevant facts and states: grant, group membership, graph projection, decision caches, issued download URLs, and running export tasks. Determine at which point the system can confirm revocation according to its commitments.
 
-ReBAC giúp biểu diễn quyền theo quan hệ tài nguyên một cách linh hoạt. Trong multi-tenant, tính linh hoạt đó cần đi cùng ranh giới dữ liệu rõ ràng: xác định đúng tenant, giữ đúng cấu trúc graph và thực thi trên chính đối tượng đã được kiểm tra.
+ReBAC flexibly expresses permissions by resource relationships. In multi-tenant systems, that flexibility must pair with clear data boundaries: identifying the right tenant, maintaining sound graph structure, and enforcing decisions on the exact object checked.

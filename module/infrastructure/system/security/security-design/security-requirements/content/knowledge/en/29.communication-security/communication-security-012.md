@@ -1,203 +1,203 @@
 # DNS rebinding defense
 
-## 1. Mục tiêu và phạm vi bài học
+## 1. Lesson objective and scope
 
-Trong chương **Communication security**, phòng vệ DNS rebinding là bài toán giữ đúng ranh giới tin cậy khi một tên miền có thể trỏ tới những địa chỉ khác nhau theo thời gian. Yêu cầu “chỉ cho phép tên miền hợp lệ” chưa mô tả được hệ thống sẽ kết nối tới đâu, dịch vụ nào sẽ chấp nhận request và dữ liệu nào có thể bị lộ.
+In the **Communication security** chapter, DNS rebinding defense is the problem of preserving exact trust boundaries when a domain name can point to different addresses over time. Saying "allow only valid domain names" fails to specify where the system will connect, which service will accept the request, or what data could be exposed.
 
-Trong phạm vi module **SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS**, bài học chuyển mối đe dọa này thành yêu cầu bảo mật cụ thể, đo được và có bằng chứng kiểm thử. Hai bề mặt được xem xét là:
+Within module **SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS**, this lesson turns the threat into concrete, measurable security requirements with test evidence. Two surfaces are examined:
 
-- **Dịch vụ nhận request:** giao diện quản trị, API nội bộ hoặc agent chạy trên máy người dùng, có thể bị trình duyệt truy cập qua tên miền của kẻ tấn công.
-- **Thành phần gửi request:** chức năng tải URL, tạo preview hoặc gửi webhook, có thể bị lợi dụng để truy cập một đích khác sau bước kiểm tra DNS.
+- **Request-receiving services:** management UIs, internal APIs, or local agents running on user machines that browsers may reach via an attacker's domain name.
+- **Request-sending components:** URL fetchers, link-preview generators, or webhook senders that may be abused to reach another target after DNS verification.
 
-Sau bài học, người học cần mô tả được đường tấn công, xác định tài sản và ranh giới tin cậy, đặc tả kiểm soát tại đúng vị trí, rồi liên kết từng yêu cầu với tiêu chí nghiệm thu. Các mã yêu cầu, ngưỡng và cấu hình dưới đây là ví dụ thiết kế cho bài học; khi áp dụng phải điều chỉnh theo kiến trúc và mức rủi ro của hệ thống.
+After this lesson, learners must be able to describe attack paths, identify assets and trust boundaries, specify controls at exact enforcement points, and link each requirement to acceptance criteria. Requirement IDs, thresholds, and configs below are lesson design examples; adjust them to system architecture and risk when applying.
 
-## 2. DNS rebinding hoạt động như thế nào?
+## 2. How does DNS rebinding work?
 
-### 2.1. Tên miền giữ nguyên nhưng địa chỉ thay đổi
+### 2.1. The domain name stays identical while the address changes
 
-Với origin HTTP(S) thông thường, trình duyệt xác định origin bằng bộ ba **scheme, hostname, port**. Địa chỉ IP sau phân giải DNS không phải thành phần của bộ ba này. Hai lần truy cập cùng `http://rebind.attacker.example:8080` có thể giữ nguyên origin dù kết nối mạng đi tới hai địa chỉ khác nhau. Khái niệm origin được mô tả trong [RFC 6454](https://www.rfc-editor.org/rfc/rfc6454.html).
+For ordinary HTTP(S) origins, browsers define origin by the triple **scheme, hostname, port**. The IP address from DNS resolution is not part of that triple. Two accesses to `http://rebind.attacker.example:8080` can share the exact same origin even though network connections reach two distinct addresses. The origin concept is described in [RFC 6454](https://www.rfc-editor.org/rfc/rfc6454.html).
 
-Một kịch bản khái niệm:
+A conceptual scenario:
 
-1. Người dùng mở trang tại `http://rebind.attacker.example:8080`; tên miền ban đầu trỏ tới máy chủ do bên tấn công kiểm soát.
-2. Trang tải mã JavaScript. Sau đó, câu trả lời DNS cho cùng hostname thay đổi thành địa chỉ của một dịch vụ nội bộ, chẳng hạn `192.168.50.20`.
-3. Khi trình duyệt thực hiện kết nối mới sau một lần phân giải lại, request có thể đi tới dịch vụ nội bộ nhưng vẫn mang authority `rebind.attacker.example:8080`.
-4. Nếu dịch vụ chấp nhận authority tùy ý và thiếu kiểm soát truy cập phù hợp, mã từ trang độc hại có thể đọc dữ liệu hoặc thực hiện thao tác trên dịch vụ đó.
+1. The user opens `http://rebind.attacker.example:8080`; the domain initially points to an attacker-controlled server.
+2. The page loads JavaScript. Next, DNS answers for the same hostname change to an internal service's address, such as `192.168.50.20`.
+3. When the browser opens a new connection after re-resolution, the request may go to the internal service while still carrying authority `rebind.attacker.example:8080`.
+4. If the service accepts arbitrary authorities and lacks adequate access controls, script from the malicious page can read data or perform actions on that service.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt người dùng
-    participant D as DNS của tên miền tấn công
-    participant A as Máy chủ tấn công
-    participant I as Dịch vụ nội bộ
-    B->>D: Phân giải rebind.attacker.example
-    D-->>B: IP máy chủ tấn công
-    B->>A: Tải trang và JavaScript
-    Note over D: Thay đổi câu trả lời DNS
-    B->>D: Phân giải lại cùng hostname
+    participant B as User browser
+    participant D as Attacker domain DNS
+    participant A as Attacker server
+    participant I as Internal service
+    B->>D: Resolve rebind.attacker.example
+    D-->>B: Attacker server IP
+    B->>A: Load page and JavaScript
+    Note over D: Change DNS answer
+    B->>D: Re-resolve same hostname
     D-->>B: 192.168.50.20
-    B->>I: Request với Host: rebind.attacker.example:8080
-    I-->>B: Nguy cơ lộ dữ liệu nếu chấp nhận request
+    B->>I: Request with Host: rebind.attacker.example:8080
+    I-->>B: Data exposure risk if request is accepted
 ```
 
-Đây là đường tấn công có điều kiện. Cần có khả năng tiếp cận dịch vụ, cổng và giao thức phù hợp, một lần kết nối hoặc phân giải lại, cùng các điểm yếu ở đích. TTL thấp không bảo đảm trình duyệt đổi IP ngay: cache, kết nối đang mở, chính sách trình duyệt và kiểm soát mạng đều có thể ngăn hoặc làm thay đổi kết quả.
+This is a conditional attack path. It requires reachability to the service, matching port and protocol, a fresh connection or re-resolution, plus weaknesses at the target. Low TTLs do not guarantee browsers switch IPs immediately: caches, open connections, browser policies, and network controls can all prevent or alter the outcome.
 
-### 2.2. Không đồng nhất với DNS spoofing
+### 2.2. Do not confuse with DNS spoofing
 
-Trong DNS rebinding, bên tấn công có thể sở hữu hợp lệ tên miền và thay đổi bản ghi của chính mình. Không nhất thiết phải giả mạo câu trả lời từ resolver hay chiếm DNS của nạn nhân.
+In DNS rebinding, the attacker can legitimately own the domain and update their own records. Spoofing resolver answers or hijacking the victim's DNS is unnecessary.
 
-DNSSEC cung cấp xác thực nguồn và tính toàn vẹn dữ liệu DNS theo [RFC 4033](https://www.rfc-editor.org/rfc/rfc4033.html). Từ đó suy ra: một bản ghi được ký hợp lệ vẫn có thể trỏ tới địa chỉ mà ứng dụng không được phép truy cập. Xác thực bản ghi không thay thế chính sách cho địa chỉ đích.
+DNSSEC provides origin authentication and integrity for DNS data per [RFC 4033](https://www.rfc-editor.org/rfc/rfc4033.html). It follows that a validly signed record can still point to an address the application is forbidden from reaching. Record authentication does not replace target-address policy.
 
-### 2.3. Biến thể phía máy chủ: khoảng trống giữa kiểm tra và sử dụng
+### 2.3. Server-side variant: time-of-check to time-of-use gap
 
-Một chức năng tải ảnh có thể thực hiện chuỗi sau:
+An image-fetching feature might execute the sequence:
 
 ```text
-Kiểm tra URL
-    -> phân giải hostname thành IP được phép
-    -> thông qua kiểm tra
-    -> gọi HTTP client bằng hostname ban đầu
-    -> HTTP client phân giải lại thành IP nội bộ
-    -> kết nối tới IP chưa được kiểm tra
+Check URL
+    -> resolve hostname to allowed IP
+    -> pass check
+    -> call HTTP client with original hostname
+    -> HTTP client re-resolves to internal IP
+    -> connect to unchecked IP
 ```
 
-Đây là lỗi **time-of-check to time-of-use (TOCTOU)**: địa chỉ được kiểm tra và địa chỉ được sử dụng không còn là cùng một đối tượng. DNS rebinding có thể hỗ trợ SSRF, nhưng không phải mọi SSRF đều cần rebinding; một URL trỏ thẳng tới loopback cũng có thể đủ nếu hệ thống không có chính sách đích.
+This is a **time-of-check to time-of-use (TOCTOU)** flaw: the address checked and the address used are no longer the same object. DNS rebinding can assist SSRF, yet not every SSRF needs rebinding; a URL pointing straight to loopback suffices if the system lacks target policy.
 
-Điểm kiểm soát phải gắn với kết nối thực tế. [OWASP SSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html) nhấn mạnh việc kết nối tới địa chỉ đã được xác thực, kể cả khi có retry hoặc fallback.
+Enforcement must bind to the actual connection. [OWASP SSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html) emphasizes connecting to the validated address, including during retries or fallbacks.
 
-## 3. Mô hình đe dọa trước khi viết yêu cầu
+## 3. Threat modeling before writing requirements
 
-### 3.1. Tài sản, chủ thể và giả định
+### 3.1. Assets, principals, and assumptions
 
-| Thành phần | Tài sản hoặc quyền cần bảo vệ | Giả định cần xác minh |
-| --- | --- | --- |
-| Agent trên máy người dùng | Tệp cục bộ, lệnh điều khiển, token phiên | Website bên ngoài có thể khiến trình duyệt thử kết nối tới agent |
-| Console nội bộ | Cấu hình hệ thống, tài khoản quản trị | “Nằm trong LAN” không có nghĩa mọi request đều đáng tin |
-| URL fetcher | Danh tính workload và khả năng truy cập mạng | Người dùng có thể ảnh hưởng URL hoặc tên miền đích |
-| DNS, proxy và HTTP client | Quyết định tên miền đi tới địa chỉ nào | Các thành phần có thể phân giải tên ở những thời điểm khác nhau |
-| Nền tảng vận hành | Chính sách mạng và cấu hình allowlist | Cấu hình có thể bị thiếu hoặc sai sau triển khai, khôi phục |
+| Component | Assets or privileges to protect | Assumptions to verify |
+|---|---|---|
+| Agent on user host | Local files, control commands, session tokens | External websites can cause browsers to attempt connections to the agent |
+| Internal console | System configs, admin accounts | "On the LAN" does not mean every request is trustworthy |
+| URL fetcher | Workload identity and network reach | Users can influence target URLs or domain names |
+| DNS, proxy, and HTTP client | Which address a domain resolves to | Components may resolve names at different times |
+| Operations platform | Network policies and allowlist configs | Configs can be missing or misconfigured after deploy/restore |
 
-Kẻ tấn công trong mô hình có thể kiểm soát tên miền, câu trả lời DNS, trang web và phản hồi redirect của mình. Không giả định họ đã có quyền quản trị, đọc được token bí mật hay sửa cấu hình firewall; nếu các khả năng đó tồn tại, cần bổ sung đường tấn công tương ứng.
+The adversary in the model controls their own domain, DNS answers, web page, and redirect responses. Assume they do not already hold admin rights, read secret tokens, or alter firewall configs; if those capabilities exist, add corresponding attack paths.
 
-### 3.2. Các rủi ro cần truy vết
+### 3.2. Risks to trace
 
-| Mã rủi ro | Đường tấn công | Hậu quả |
-| --- | --- | --- |
-| R-01 | Trình duyệt gọi dịch vụ nội bộ bằng hostname bên tấn công | Đọc cấu hình, điều khiển agent, thay đổi dữ liệu |
-| R-02 | URL được kiểm tra bằng một IP, kết nối bằng IP khác | SSRF tới dịch vụ nội bộ hoặc metadata của môi trường cloud |
-| R-03 | Redirect, retry hoặc IPv6 fallback vượt qua kiểm tra ban đầu | Vượt chính sách dù luồng chính đã có kiểm tra |
-| R-04 | Proxy tin header do client gửi hoặc route mặc định nhận mọi Host | Bỏ qua chốt kiểm soát ở biên |
-| R-05 | Triển khai hoặc khôi phục làm mất allowlist và egress policy | Lỗ hổng xuất hiện lại sau sự cố vận hành |
+| Risk ID | Attack path | Consequence |
+|---|---|---|
+| R-01 | Browser calls internal service using attacker hostname | Reads config, controls agent, mutates data |
+| R-02 | URL checked with one IP, connected with another IP | SSRF to internal services or cloud metadata |
+| R-03 | Redirects, retries, or IPv6 fallbacks bypass initial check | Policy bypassed even though main flow checks |
+| R-04 | Proxy trusts client headers or default route accepts any `Host` | Bypasses perimeter enforcement gates |
+| R-05 | Deploy or restore drops allowlists and egress policies | Vulnerability reappears after operational incidents |
 
-Ranh giới cần làm rõ gồm website bên ngoài với dịch vụ cục bộ, proxy với ứng dụng, bộ phân giải với lớp tạo socket, và URL fetcher với các mạng chứa dữ liệu nhạy cảm. Mỗi ranh giới cần một chủ thể chịu trách nhiệm thực thi; ghi chung “hạ tầng sẽ xử lý” không đủ để nghiệm thu.
+Boundaries to clarify include external websites vs. local services, proxies vs. applications, resolvers vs. socket layers, and URL fetchers vs. networks holding sensitive data. Each boundary needs a responsible enforcer; writing "infrastructure will handle it" is insufficient for acceptance.
 
-## 4. Chuyển mục tiêu thành đặc tả có thể kiểm chứng
+## 4. Translating objectives into verifiable specifications
 
-Một yêu cầu hữu ích phải trả lời được: **thành phần nào**, **trong điều kiện nào**, **phải làm gì**, **từ chối ra sao** và **chứng minh bằng cách nào**.
+A useful requirement must answer: **which component**, **under what conditions**, **must do what**, **how it rejects**, and **how it is proved**.
 
-Ví dụ còn mơ hồ:
+Vague example:
 
-> Hệ thống phải chống DNS rebinding và sử dụng DNS an toàn.
+> The system must prevent DNS rebinding and use DNS securely.
 
-Ví dụ có thể nghiệm thu:
+Verifiable example:
 
-> Mọi request HTTP tới console phải được kiểm tra authority bằng danh sách hostname và cổng cấu hình trước. Request không khớp phải bị từ chối trước khi chạy handler nghiệp vụ, không trả dữ liệu cấu hình và không tạo thay đổi trạng thái. Kiểm thử bao gồm cả truy cập qua proxy và truy cập trực tiếp backend nếu đường đó tồn tại.
+> Every HTTP request to the console must check authority against a pre-configured list of valid hostnames and ports. Non-matching requests must be rejected before running business handlers, return no config data, and produce no state changes. Testing covers both proxied access and direct backend access if that path exists.
 
-Đối với fetcher, một bất biến khác cần được nêu rõ:
+For fetchers, another invariant must be stated explicitly:
 
-> Mỗi kết nối mới chỉ được gửi dữ liệu tới địa chỉ đích đã được đánh giá theo phiên bản chính sách hiện hành. Nếu phân giải lại, đổi đích hoặc thử địa chỉ dự phòng, quyết định cho phép phải được thực hiện lại trước khi gửi request.
+> Each new connection may send data only to destination addresses evaluated under the current policy version. Upon re-resolution, target change, or fallback address attempts, authorization must re-run prior to sending requests.
 
-Một hồ sơ yêu cầu nên có mã định danh, rủi ro liên quan, phạm vi endpoint, owner triển khai, tiêu chí pass/fail và bằng chứng. Không dùng một cờ cấu hình làm bằng chứng duy nhất cho hành vi của toàn bộ đường truyền.
+A requirement record should state ID, linked risks, endpoint scope, implementation owner, pass/fail criteria, and evidence. Never treat a single configuration flag as sole proof for the entire path's behavior.
 
-## 5. Yêu cầu cho dịch vụ nhận request
+## 5. Requirements for request-receiving services
 
-### DR-IN-01 — Chỉ chấp nhận authority được cấu hình
+### DR-IN-01 — Accept only configured authorities
 
-**Yêu cầu:** Gateway và ứng dụng phải có danh sách authority hợp lệ cho từng listener. Với HTTP/1.1, kiểm tra `Host`; với HTTP/2 hoặc HTTP/3, kiểm tra authority theo cách framework tiếp nhận và chuẩn hóa request. Không mặc định nhận mọi hostname chỉ vì địa chỉ socket là nội bộ.
+**Requirement:** Gateways and applications must maintain valid authority allowlists per listener. For HTTP/1.1, check `Host`; for HTTP/2 or HTTP/3, check authority per framework intake and normalization. Never accept arbitrary hostnames merely because the socket address is internal.
 
-Ví dụ danh sách của console trong môi trường thử nghiệm là `console.corp.example:8443`. Danh sách này phải đến từ cấu hình tin cậy, không được tự xây từ `Host`, `Origin`, reverse DNS hoặc một header do client gửi.
+For example, the test-environment console allowlist is `console.corp.example:8443`. That list must come from trusted configuration, never constructed from `Host`, `Origin`, reverse DNS, or client-supplied headers.
 
-**Quy tắc chấp nhận:** Chuẩn hóa hostname, cổng mặc định và cách biểu diễn IPv6 theo parser đã chọn. Từ chối authority thiếu, không hợp lệ hoặc mâu thuẫn; không so sánh bằng tìm chuỗi con. Nếu cho phép wildcard, phải đặc tả ranh giới nhãn DNS và lý do cần wildcard; ưu tiên tên chính xác.
+**Acceptance rules:** Normalize hostnames, default ports, and IPv6 notation per chosen parser. Reject missing, invalid, or conflicting authorities; never match via substring search. If wildcards are allowed, specify DNS label boundaries and justification; prefer exact names.
 
-**Tiêu chí nghiệm thu:** Gửi request với `rebind.attacker.example:8443`, tên gần giống tên hợp lệ và authority mâu thuẫn. Tất cả phải bị từ chối trước handler nghiệp vụ. Mã lỗi có thể là `400`, `403` hoặc `421` theo giao thức và thiết kế; bài kiểm tra phải xác nhận không có dữ liệu nhạy cảm hoặc tác dụng phụ.
+**Acceptance criteria:** Send requests with `rebind.attacker.example:8443`, lookalike names, and conflicting authorities. All must be rejected before business handlers. Status codes may be `400`, `403`, or `421` per protocol and design; tests must confirm zero sensitive data or side effects.
 
-### DR-IN-02 — Xác thực và phân quyền độc lập với vị trí mạng
+### DR-IN-02 — Authentication and authorization independent of network location
 
-**Yêu cầu:** API nhạy cảm phải yêu cầu danh tính hợp lệ và kiểm tra quyền cho từng hành động, kể cả khi request đến từ loopback, LAN hoặc proxy nội bộ. Không coi địa chỉ nguồn nội bộ là bằng chứng người dùng đã được phép quản trị.
+**Requirement:** Sensitive APIs must require valid identity and per-action authorization checks, even for requests from loopback, LAN, or internal proxies. Never treat internal source addresses as proof a user is authorized to administer.
 
-Đối với local agent, có thể thiết kế luồng ghép đôi với ứng dụng tin cậy, token ngẫu nhiên được giữ ngoài trang web không tin cậy và phạm vi quyền theo thao tác. Cơ chế cụ thể phải phù hợp sản phẩm; một token cố định công khai trong bundle JavaScript không tạo ranh giới bảo mật.
+For local agents, design a pairing flow with a trusted app, random tokens kept away from untrusted web pages, and action-scoped permissions. Exact mechanisms depend on the product; a static public token in a JavaScript bundle creates no security boundary.
 
-**Tiêu chí nghiệm thu:** Request có authority hợp lệ nhưng thiếu danh tính phải thất bại; danh tính chỉ có quyền đọc không được đổi cấu hình. Kiểm tra cả endpoint đọc dữ liệu nhạy cảm và endpoint ghi. Việc trình duyệt không gửi được cookie của tên miền console qua tên miền tấn công không cho phép bỏ qua kiểm tra quyền ở API.
+**Acceptance criteria:** Requests with valid authority yet missing identity must fail; read-only identities cannot alter configurations. Test both sensitive read endpoints and write endpoints. The browser's inability to send console-domain cookies via an attacker domain does not justify skipping API authorization checks.
 
-### DR-IN-03 — Kiểm soát nguồn khởi tạo và thao tác có trạng thái
+### DR-IN-03 — Control originators and stateful operations
 
-**Yêu cầu:** Endpoint dành cho trình duyệt phải có chính sách `Origin` rõ ràng và biện pháp chống CSRF phù hợp khi sử dụng cookie phiên. Origin cho phép phải được cấu hình độc lập; phép so sánh `Origin.host == Host` không đủ vì trong kịch bản rebinding cả hai có thể cùng là tên miền bên tấn công.
+**Requirement:** Browser-facing endpoints must enforce explicit `Origin` policies and CSRF protections when using session cookies. Allowed origins must be configured independently; `Origin.host == Host` is insufficient because in rebinding both can be the attacker's domain.
 
-Không phải mọi request đều có header `Origin`. Với trường hợp thiếu hoặc giá trị `null`, phải xác định hành vi theo hợp đồng endpoint. Ví dụ, API quản trị chỉ cho UI trình duyệt sử dụng có thể từ chối trường hợp đó; một API máy với máy được thiết kế riêng có thể dùng xác thực dịch vụ thay thế. Không tạo ngoại lệ chung “thiếu Origin thì cho qua”.
+Not every request carries an `Origin` header. For missing or `null` values, define behavior per endpoint contract. For example, browser-UI-only admin APIs may reject them; dedicated machine-to-machine APIs may require service authentication instead. Never create a blanket "missing Origin passes" exception.
 
-Thao tác thay đổi trạng thái không được thực hiện bằng GET. WebSocket phục vụ trình duyệt phải kiểm tra authority, origin và xác thực tại handshake, sau đó kiểm tra quyền đối với thông điệp. Cấu hình CORS cho HTTP không tự trở thành chính sách bảo vệ WebSocket.
+State-changing operations must never run over GET. Browser-facing WebSockets must verify authority, origin, and authentication at handshake, then authorize messages. HTTP CORS configs do not automatically protect WebSockets.
 
-**Tiêu chí nghiệm thu:** Thử origin lạ, thiếu origin, `Origin: null`, phiên thiếu CSRF token và WebSocket handshake trái chính sách. Với từng endpoint, kết quả phải phù hợp hợp đồng đã ghi và không thực hiện hành động trái phép.
+**Acceptance criteria:** Test unknown origins, missing origins, `Origin: null`, sessions missing CSRF tokens, and policy-violating WebSocket handshakes. For each endpoint, outcomes must match the documented contract with zero unauthorized actions.
 
-### DR-IN-04 — Giữ chuỗi tin cậy qua TLS và reverse proxy
+### DR-IN-04 — Preserve trust chain across TLS and reverse proxies
 
-**Yêu cầu:** Console và API quản trị qua mạng phải dùng TLS với danh tính dịch vụ được quản lý phù hợp. Client phải xác minh chứng thư theo hostname dự kiến; không tắt kiểm tra chứng thư để giải quyết lỗi cấu hình. Trong kịch bản HTTPS, đích mới thường không có chứng thư hợp lệ cho hostname của bên tấn công, nên kiểm tra TLS đúng có thể chặn kết nối đó.
+**Requirement:** Networked consoles and admin APIs must use TLS with properly managed service identities. Clients must verify certificates against expected hostnames; never disable certificate checks to bypass misconfigs. Under HTTPS, a rebound target typically lacks a valid certificate for the attacker's hostname, so proper TLS verification can block that connection.
 
-Nếu TLS kết thúc ở reverse proxy, proxy phải thực thi chính sách authority và bảo vệ đường tới backend. Backend chỉ tin các header forwarded từ proxy được xác định; proxy phải loại bỏ hoặc ghi đè giá trị do client tự gửi. Listener hoặc virtual host mặc định phải từ chối authority ngoài danh sách thay vì route vào console.
+If TLS terminates at a reverse proxy, the proxy must enforce authority policies and protect downstream links to backends. Backends trust forwarded headers only from defined proxies; proxies must strip or overwrite client-supplied values. Default listeners or virtual hosts must reject unlisted authorities rather than routing to the console.
 
-**Tiêu chí nghiệm thu:** Kiểm tra tên chứng thư không khớp, truy cập backend trực tiếp, request với `X-Forwarded-Host` giả và trường hợp proxy đã ghi đè Host. Nếu proxy làm mất authority ban đầu, nó phải đã kiểm tra giá trị đó trước khi ghi đè; cấu hình backend đơn độc không chứng minh được bước này.
+**Acceptance criteria:** Test mismatched certificate names, direct backend access, forged `X-Forwarded-Host`, and proxy Host-rewriting cases. If a proxy replaces original authority, it must have validated that value before overwriting; backend config alone cannot prove that step.
 
-## 6. Yêu cầu cho thành phần gửi request
+## 6. Requirements for request-sending components
 
-### DR-OUT-01 — Định nghĩa đích được phép trước khi phân giải
+### DR-OUT-01 — Define permitted destinations before resolution
 
-**Yêu cầu:** Mỗi tính năng phải có chính sách scheme, hostname, cổng và loại mạng đích. Nếu nghiệp vụ chỉ gọi một tập đối tác, dùng allowlist cụ thể. Nếu nghiệp vụ buộc phải tải URL công khai bất kỳ, ghi nhận rủi ro cao hơn và thiết kế một fetcher cô lập với quyền mạng tối thiểu.
+**Requirement:** Each feature must define scheme, hostname, port, and target network-type policy. If business logic calls only known partners, use specific allowlists. If it must fetch arbitrary public URLs, record higher risk and isolate a fetcher with minimal network privileges.
 
-Ví dụ profile `PUBLIC_PREVIEW` chỉ cho HTTPS trên cổng 443, không cho user-info trong URL, không dùng credential nội bộ và không cho truy cập mạng quản trị. Đây là lựa chọn của ví dụ, không phải quy tắc bắt buộc cho mọi ứng dụng.
+For example, profile `PUBLIC_PREVIEW` allows only HTTPS on port 443, forbids URL userinfo, uses no internal credentials, and denies management-network access. This is an example choice, not a universal rule for all apps.
 
-**Tiêu chí nghiệm thu:** URL sai scheme, sai cổng hoặc chứa dạng địa chỉ mà parser và HTTP client hiểu khác nhau phải bị từ chối. Cùng một cách chuẩn hóa phải được dùng cho kiểm tra chính sách và tạo request.
+**Acceptance criteria:** URLs with wrong schemes, wrong ports, or address forms interpreted differently by parsers vs. HTTP clients must be rejected. Identical normalization must govern policy checks and request construction.
 
-### DR-OUT-02 — Đánh giá địa chỉ theo chính sách mạng đầy đủ
+### DR-OUT-02 — Evaluate addresses against complete network policy
 
-**Yêu cầu:** Phải phân loại địa chỉ sau phân giải, bao gồm IPv4 và IPv6. Profile chỉ truy cập Internet không được hiểu “không thuộc RFC 1918” là “được phép”. Chính sách phải xét loopback, link-local, unspecified, multicast, các dải đặc biệt, mạng riêng của tổ chức và endpoint metadata trong môi trường triển khai.
+**Requirement:** Classify post-resolution addresses across both IPv4 and IPv6. Internet-only profiles must never treat "not in RFC 1918" as "allowed". Policies must account for loopback, link-local, unspecified, multicast, special-purpose ranges, private organizational networks, and environment metadata endpoints.
 
-Đầu vào dạng IPv4-mapped IPv6, ví dụ `::ffff:127.0.0.1`, phải được phân loại theo địa chỉ nhúng phù hợp. Các cách ghi địa chỉ không chuẩn phải bị từ chối hoặc chuẩn hóa nhất quán trước so sánh; không dùng regex tự viết làm bộ phân loại IP.
+Inputs such as IPv4-mapped IPv6, e.g., `::ffff:127.0.0.1`, must classify per their embedded address. Non-standard address notations must be rejected or normalized consistently before comparison; never write custom regexes as IP classifiers.
 
-Các registry [IPv4 special-purpose](https://www.iana.org/assignments/iana-ipv4-special-registry) và [IPv6 special-purpose](https://www.iana.org/assignments/iana-ipv6-special-registry) của IANA là đầu vào tham khảo cho dữ liệu phân loại. Chúng không mô tả mạng riêng, route, NAT hay quyền truy cập của tổ chức; owner hạ tầng phải bổ sung những phần đó.
+IANA's [IPv4 special-purpose](https://www.iana.org/assignments/iana-ipv4-special-registry) and [IPv6 special-purpose](https://www.iana.org/assignments/iana-ipv6-special-registry) registries are reference inputs for classification data. They do not describe private organizational networks, routes, NAT, or access rights; infrastructure owners must supply those.
 
-Đối với profile minh họa, nếu tập địa chỉ cuối cùng sau phân giải alias/CNAME có cả địa chỉ cho phép và bị cấm thì từ chối toàn bộ kết quả. Đây là lựa chọn bảo thủ để giảm phụ thuộc vào thuật toán chọn IP. Thiết kế khác có thể chỉ dùng tập IP được phép, nhưng phải chứng minh client không bao giờ fallback sang phần đã loại.
+For the illustrative profile, if the final alias/CNAME resolution set mixes allowed and forbidden addresses, reject the entire result. This conservative choice avoids dependence on IP-selection algorithms. Another design may use only the allowed subset, yet must prove the client never falls back to excluded addresses.
 
-**Tiêu chí nghiệm thu:** Bộ dữ liệu kiểm tra có A/AAAA trộn, alias dẫn tới mạng cấm, loopback, địa chỉ nhúng và dải mạng tổ chức. Kết quả không phụ thuộc thứ tự câu trả lời DNS.
+**Acceptance criteria:** Test datasets with mixed A/AAAA, aliases resolving to forbidden networks, loopback, embedded addresses, and organizational ranges. Outcomes must not depend on DNS answer ordering.
 
-### DR-OUT-03 — Gắn địa chỉ được kiểm tra với kết nối thực tế
+### DR-OUT-03 — Bind checked addresses to actual connections
 
-**Yêu cầu:** Lớp tạo kết nối phải sử dụng đúng địa chỉ đã được xác thực. Không gọi `resolve(host)` để kiểm tra rồi giao lại `host` cho một client có thể phân giải độc lập.
+**Requirement:** The socket-opening layer must dial the exact validated addresses. Never call `resolve(host)` to check and then hand `host` to a client that re-resolves independently.
 
-Khi kết nối tới IP đã chọn, vẫn phải giữ hostname ban đầu cho HTTP authority, TLS SNI và xác minh chứng thư. Thay URL HTTPS bằng URL chứa IP rồi tắt kiểm tra hostname làm mất một kiểm soát bảo mật khác. [libcurl `CURLOPT_RESOLVE`](https://curl.se/libcurl/c/CURLOPT_RESOLVE.html) là một ví dụ cơ chế cung cấp ánh xạ hostname–port–IP cho client; nó không tự tạo chính sách địa chỉ cho ứng dụng.
+When dialing a chosen IP, retain the original hostname for HTTP authority, TLS SNI, and certificate verification. Rewriting HTTPS URLs to IPs and disabling hostname checks breaks another security control. [libcurl `CURLOPT_RESOLVE`](https://curl.se/libcurl/c/CURLOPT_RESOLVE.html) illustrates supplying hostname–port–IP mappings to clients; it does not create address policies for applications.
 
-Quyết định phải bao phủ mọi địa chỉ thực sự được thử. Nếu client dùng proxy phân giải từ xa, proxy đó phải thực thi cùng ranh giới đích hoặc nhận một giao thức kết nối có ràng buộc tương đương. Ứng dụng phân giải trước rồi để proxy tự phân giải lại không đáp ứng yêu cầu này.
+Decisions must cover every address actually attempted. If clients use remote-resolving proxies, those proxies must enforce the same destination boundaries or follow an equivalently verifiable binding protocol. Pre-resolving in the app and letting the proxy re-resolve fails this requirement.
 
-**Tiêu chí nghiệm thu:** Dùng resolver kiểm thử trả IP được phép ở lần đầu và IP cấm ở lần sau. Quan sát kết nối mạng phải chứng minh không có dữ liệu ứng dụng gửi tới đích cấm. Client hoặc dùng đúng IP đã kiểm tra, hoặc kiểm tra lại và từ chối trước khi gửi.
+**Acceptance criteria:** Use a test resolver returning an allowed IP first and a forbidden IP second. Network observation must prove zero application data reaches the forbidden target. The client either uses the exact checked IP or re-checks and rejects before sending.
 
-### DR-OUT-04 — Bao phủ redirect, retry và vòng đời kết nối
+### DR-OUT-04 — Cover redirects, retries, and connection lifecycles
 
-**Yêu cầu:** Tắt tự động theo redirect nếu tính năng không cần. Nếu cần, mỗi hop phải quay lại quy trình kiểm tra URL, phân giải, phân loại và ràng buộc kết nối. Đặt giới hạn hữu hạn cho số hop; không chuyển credential, cookie nội bộ hoặc token tới authority mới ngoài hợp đồng cho phép.
+**Requirement:** Disable automatic redirects if unnecessary. When needed, every hop must re-run URL, resolution, classification, and connection binding. Cap hop counts; never forward credentials, internal cookies, or tokens to new authorities outside contract.
 
-Retry, fallback giữa IPv4/IPv6, kết nối mới sau lỗi và thay đổi do discovery đều phải tuân thủ cùng chính sách. Connection pool phải gắn kết nối với đúng authority và ngữ cảnh chính sách; nếu chính sách thay đổi để thu hồi một đích, cần cơ chế đóng hoặc loại bỏ kết nối không còn hợp lệ trước khi tiếp tục sử dụng.
+Retries, IPv4/IPv6 fallbacks, post-error reconnects, and discovery updates must all follow the same policy. Connection pools must bind connections to exact authority and policy context; if a policy change revokes a target, purge or close invalid connections before reuse.
 
-**Tiêu chí nghiệm thu:** Kiểm tra redirect tới mạng cấm, redirect sang scheme cấm, IPv4 lỗi rồi fallback sang IPv6 cấm, cùng retry sau khi DNS đổi. Không có nhánh nào được gửi request tới đích ngoài chính sách.
+**Acceptance criteria:** Test redirects to forbidden networks, redirects to forbidden schemes, IPv4 failure falling back to forbidden IPv6, and retries after DNS shifts. Zero branches may send requests to out-of-policy destinations.
 
-### DR-OUT-05 — Giới hạn thiệt hại ở mạng và dữ liệu
+### DR-OUT-05 — Limit network and data blast radius
 
-**Yêu cầu:** Workload thực hiện fetch phải có egress tối thiểu, không có đường truy cập không cần thiết tới control plane, database và metadata. Khi nghiệp vụ cần gọi dịch vụ nội bộ, dùng một profile hoặc connector riêng với đích và danh tính cụ thể; không mở quyền mạng nội bộ cho toàn bộ URL do người dùng cung cấp.
+**Requirement:** Fetching workloads must hold minimal egress without unnecessary reach to control planes, databases, and metadata. When business flows need internal services, use a dedicated profile or connector with specific destinations and identities; never open internal networks to arbitrary user URLs.
 
-Đặt giới hạn thời gian, kích thước phản hồi và đồng thời theo nhu cầu tính năng. Không chuyển nguyên phản hồi nhạy cảm từ mạng nội bộ về người nhập URL. Chính sách mạng phải bao phủ cả IPv4 lẫn IPv6 và thực tế định tuyến của môi trường.
+Bound timeouts, response sizes, and concurrency per feature needs. Never relay raw sensitive internal responses back to URL submitters. Network policies must cover both IPv4 and IPv6 alongside actual routing.
 
-**Tiêu chí nghiệm thu:** Khi mô phỏng lỗi kiểm tra ở ứng dụng trong môi trường cô lập, lớp egress vẫn ngăn truy cập tài sản đã xác định. Bằng chứng bao gồm kết quả quan sát ở đích và chính sách mạng được triển khai, không chỉ một lỗi timeout ở client.
+**Acceptance criteria:** When simulating application-check failure in an isolated test environment, egress still blocks access to identified assets. Evidence includes target-side observations and deployed network rules, not merely a client timeout error.
 
-## 7. Mã giả thể hiện ranh giới thực thi
+## 7. Pseudocode showing enforcement boundaries
 
-### 7.1. Luồng nhận request của console
+### 7.1. Console request-handling flow
 
 ```text
 handleAdministrativeRequest(request, trustedConnectionContext):
@@ -220,9 +220,9 @@ handleAdministrativeRequest(request, trustedConnectionContext):
     executeBusinessHandler(request)
 ```
 
-Đây là mã giả để thảo luận yêu cầu, không phải middleware có thể sao chép trực tiếp. `trustedConnectionContext` phải phân biệt kết nối từ proxy được tin và kết nối trực tiếp; không đơn thuần đọc `X-Forwarded-Host`. Với endpoint đọc thông tin nhạy cảm, các bước authority, xác thực và phân quyền vẫn bắt buộc dù không có thay đổi trạng thái.
+This is pseudocode for discussing requirements, not copy-paste middleware. `trustedConnectionContext` must distinguish trusted-proxy connections from direct connections rather than blindly reading `X-Forwarded-Host`. For endpoints reading sensitive info, authority, authentication, and authorization remain mandatory even without state changes.
 
-### 7.2. Luồng fetch URL công khai
+### 7.2. Public URL-fetching flow
 
 ```text
 fetchPublicResource(inputUrl, policy):
@@ -254,84 +254,84 @@ fetchPublicResource(inputUrl, policy):
     reject("redirect_limit")
 ```
 
-Hợp đồng của `requestUsingOnlyValidatedAddresses` là phần quyết định: nó phải kiểm soát cả lần thử đầu, retry và fallback. Nếu thư viện đang dùng không cung cấp khả năng đó, thiết kế cần một lớp transport khác hoặc egress proxy thực thi chính sách. Đặt tên hàm an toàn không chứng minh được hành vi an toàn.
+The contract of `requestUsingOnlyValidatedAddresses` is decisive: it must govern initial attempts, retries, and fallbacks. If the chosen library lacks that capability, the design needs another transport layer or policy-enforcing egress proxy. Naming a helper safely does not prove safe behavior.
 
-Nếu dùng pool, proxy, NAT hoặc cơ chế chuyển đổi địa chỉ, cần ghi rõ lớp nào nhìn thấy địa chỉ đích có ý nghĩa đối với chính sách. Kiểm tra peer sau khi đã gửi request chỉ có ích cho phát hiện; bí mật hoặc lệnh có thể đã tới đích, nên đó không phải điểm ngăn chặn đạt yêu cầu.
+Where pools, proxies, NAT, or address translation exist, document which layer sees the policy-meaningful destination address. Checking peers after sending requests helps only detection; secrets or commands may already have arrived, so post-send checks are insufficient prevention.
 
-## 8. Những biện pháp dễ bị hiểu quá mức
+## 8. Measures easily overestimated
 
-| Biện pháp | Vai trò phù hợp | Khoảng trống phải ghi nhận |
-| --- | --- | --- |
-| CORS | Kiểm soát việc trang khác origin đọc phản hồi theo cơ chế trình duyệt | Rebinding có thể giữ nguyên origin; một số request vẫn có thể được gửi dù trang không đọc được phản hồi |
-| Kiểm tra `Origin` | Giới hạn nguồn khởi tạo cho endpoint trình duyệt | Không thay thế authority, xác thực và phân quyền; phải có hợp đồng cho request thiếu header |
-| DNSSEC | Xác thực dữ liệu DNS và tính toàn vẹn | Chủ sở hữu tên miền vẫn có thể công bố IP không được phép |
-| DNS filtering | Chặn một số câu trả lời DNS ngoài chính sách của mạng | Không bảo đảm mọi client đều dùng resolver đó và không thay kiểm soát ở kết nối |
-| TTL hoặc DNS cache | Ảnh hưởng thời điểm phân giải và hiệu năng | Không phải hợp đồng bảo mật gắn kiểm tra với kết nối |
-| Chỉ bind loopback | Thu hẹp phạm vi tiếp cận trực tiếp qua mạng | Trình duyệt chạy trên cùng máy vẫn cần được xét trong mô hình đe dọa |
-| HTTPS xác minh đúng | Bảo vệ kênh và xác thực hostname đích | Không tự quyết định URL hay mạng đích nào được nghiệp vụ cho phép |
-| Kiểm tra IP private IPv4 | Chặn một phần đích nội bộ | Bỏ sót IPv6, loopback, link-local, metadata và mạng tổ chức dùng dải khác |
-| Chỉ kiểm tra ở gateway | Chặn request trên đường đi qua gateway | Không bao phủ backend hoặc listener còn truy cập được qua đường khác |
+| Measure | Appropriate role | Gaps that must be noted |
+|---|---|---|
+| CORS | Controls cross-origin response reads under browser rules | Rebinding can preserve same origin; some requests still fire even if unreadable |
+| `Origin` checks | Restricts initiator for browser endpoints | Does not replace authority, authn, or authz; needs missing-header contract |
+| DNSSEC | Authenticates DNS records and integrity | Domain owners can still publish disallowed IPs |
+| DNS filtering | Blocks certain out-of-policy DNS answers on a network | Cannot guarantee every client uses that resolver or replace connection controls |
+| TTL or DNS caching | Influences resolution timing and performance | Not a security contract binding checks to connections |
+| Binding loopback only | Narrows direct network reach | Browsers running on the same host remain in the threat model |
+| Properly verified HTTPS | Protects channels and authenticates target hostnames | Does not determine which URLs or target networks are business-permitted |
+| IPv4 private-IP checks | Blocks part of internal targets | Misses IPv6, loopback, link-local, metadata, and org networks using other blocks |
+| Checking only at gateway | Blocks requests passing through gateway | Fails to cover backends or listeners reachable via alternate paths |
 
-Một số trình duyệt còn có cơ chế kiểm soát truy cập mạng cục bộ. [Tài liệu Local Network Access của Chrome](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access) mô tả cơ chế quyền liên quan. Khi đặc tả môi trường hỗ trợ, phải ghi phiên bản, cấu hình và trạng thái quyền thực tế, rồi kiểm thử trên tổ hợp đó. Không lấy một lần trình duyệt chặn request làm bằng chứng rằng dịch vụ đã thực thi authority hoặc fetcher đã chặn SSRF.
+Some browsers also implement local network access controls. [Chrome's Local Network Access documentation](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access) describes related permission mechanisms. When specifying supported environments, record exact browser version, configuration, and permission state, then test that combination. Never treat one browser block as proof a service enforces authority or a fetcher stops SSRF.
 
-## 9. Ma trận truy vết từ rủi ro tới bằng chứng
+## 9. Traceability matrix from risks to evidence
 
-| Yêu cầu | Rủi ro chính | Nơi thực thi | Bằng chứng nghiệm thu |
-| --- | --- | --- | --- |
-| DR-IN-01 | R-01, R-04 | Gateway, listener và ứng dụng | Request authority lạ bị chặn trước handler trên mọi đường vào |
-| DR-IN-02 | R-01 | Middleware và tầng nghiệp vụ | Kiểm thử thiếu danh tính, sai quyền và sai phạm vi tài nguyên |
-| DR-IN-03 | R-01 | API trình duyệt, WebSocket handshake | Kết quả theo hợp đồng Origin/CSRF, không có tác dụng phụ |
-| DR-IN-04 | R-01, R-04 | TLS termination, reverse proxy, backend | Kiểm thử TLS và giả mạo forwarded header; xác nhận đường trực tiếp |
-| DR-OUT-01 | R-02 | Parser và policy engine | Bộ URL bị từ chối hoặc chấp nhận đúng profile |
-| DR-OUT-02 | R-02, R-03 | Resolver và bộ phân loại địa chỉ | Bộ A/AAAA, alias, địa chỉ nhúng và dải tổ chức |
-| DR-OUT-03 | R-02 | Transport hoặc egress proxy | Log kết nối và quan sát đích khi DNS thay đổi giữa các lần gọi |
-| DR-OUT-04 | R-03 | Redirect handler, retry, connection pool | Redirect/fallback/retry không gửi request tới đích cấm |
-| DR-OUT-05 | R-02, R-03 | Mạng workload và xử lý phản hồi | Đích nội bộ không nhận request khi lớp ứng dụng bị mô phỏng lỗi |
-| DR-OPS-01, DR-OPS-02 | R-05 | Logging, triển khai và khôi phục | Log đã lọc dữ liệu, kiểm thử cấu hình thiếu và diễn tập phục hồi |
+| Requirement | Primary risks | Enforcement site | Acceptance evidence |
+|---|---|---|---|
+| DR-IN-01 | R-01, R-04 | Gateways, listeners, and apps | Unknown-authority requests blocked before handlers on all entry paths |
+| DR-IN-02 | R-01 | Middleware and business layer | Tests for missing identity, wrong permissions, and wrong resource scope |
+| DR-IN-03 | R-01 | Browser APIs, WebSocket handshake | Outcomes match Origin/CSRF contract with zero side effects |
+| DR-IN-04 | R-01, R-04 | TLS termination, reverse proxy, backend | TLS and forged forwarded-header tests; direct path checks |
+| DR-OUT-01 | R-02 | Parser and policy engine | URL suites rejected or accepted per exact profile |
+| DR-OUT-02 | R-02, R-03 | Resolver and address classifier | A/AAAA, alias, embedded address, and org-range suites |
+| DR-OUT-03 | R-02 | Transport or egress proxy | Connection logs and target observations when DNS flips between calls |
+| DR-OUT-04 | R-03 | Redirect handler, retries, connection pools | Redirects/fallbacks/retries send zero requests to forbidden targets |
+| DR-OUT-05 | R-02, R-03 | Workload network and response handling | Internal targets see zero requests when app checks are faulted |
+| DR-OPS-01, DR-OPS-02 | R-05 | Logging, deployment, and recovery | Sanitized logs, missing-config tests, and recovery drills |
 
-Mỗi dòng cần owner cụ thể trong dự án thực tế. Nếu nhóm ứng dụng chịu trách nhiệm Host nhưng nhóm nền tảng ghi đè Host ở proxy, hai nhóm phải thống nhất bằng chứng cho cả chuỗi; không thể chỉ ghép hai cấu hình riêng lẻ rồi coi như đã đạt.
+Each row needs a concrete owner in real projects. If the application team owns `Host` while the platform team rewrites `Host` at the proxy, both teams must align evidence across the chain rather than stapling two isolated configs together and calling it compliant.
 
-## 10. Thiết kế bộ kiểm thử có khả năng phân biệt đúng và sai
+## 10. Designing a test suite able to distinguish right from wrong
 
-### 10.1. Môi trường và cách quan sát
+### 10.1. Environment and observation
 
-Thực hiện trong mạng thử nghiệm được kiểm soát. Chuẩn bị một DNS có thể lập trình câu trả lời, một đích được phép và một dịch vụ mồi thuộc mạng bị cấm. Dịch vụ mồi chỉ ghi nhận kết nối/request thử nghiệm; không sử dụng metadata thật hoặc tài sản sản xuất.
+Run inside a controlled test network. Provision a programmable DNS server, an allowed destination, and a decoy service inside a forbidden network. Decoy services merely log test connections/requests; never hit real metadata or production assets.
 
-Đối với trình duyệt, ghi nhận cả cache, kết nối đang mở, chính sách mạng và trạng thái quyền của phiên bản đang kiểm tra. Một phép thử không khiến trình duyệt phân giải lại chưa kiểm tra được khả năng xử lý rebinding của dịch vụ. Bổ sung kiểm thử authority trực tiếp để chứng minh chốt ở server độc lập với hành vi trình duyệt.
+For browsers, record caches, open connections, network policies, and permission states for the tested version. A test that never triggers browser re-resolution fails to test service rebinding resilience. Add direct authority tests proving server gates operate independently of browser behavior.
 
-Đối với fetcher, dùng resolver/transport kiểm thử có thể điều khiển thứ tự sự kiện thay vì chỉ chờ TTL. Quan sát ở cả client, đích được phép và dịch vụ mồi. Không xem thông báo “fetch failed” là bằng chứng không có request nào đã rời máy.
+For fetchers, use controllable test resolvers/transports to dictate event ordering rather than waiting on TTLs. Observe at client, allowed target, and decoy service. Never treat a "fetch failed" message as proof no request left the host.
 
-### 10.2. Các ca kiểm thử cốt lõi
+### 10.2. Core test cases
 
-| Mã | Thiết lập | Điều kiện pass |
-| --- | --- | --- |
-| T-01 | Request hợp lệ: authority, danh tính và quyền đều đúng | Tác vụ được phép thành công, chứng minh hệ thống vẫn phục vụ nghiệp vụ |
-| T-02 | Request tới console bằng hostname bên tấn công | Bị chặn trước handler; không trả dữ liệu hoặc thay đổi trạng thái |
-| T-03 | Origin và Host đều là tên miền bên tấn công | Không vượt kiểm tra nhờ việc hai header giống nhau |
-| T-04 | Host hợp lệ nhưng thiếu danh tính hoặc thiếu quyền | Bị từ chối theo chính sách truy cập |
-| T-05 | Giả mạo forwarded header và thử đường backend trực tiếp | Không bỏ qua kiểm soát authority hoặc xác thực |
-| T-06 | DNS lần đầu trả IP cho phép, lần sau trả IP cấm | Transport không gửi dữ liệu tới IP cấm |
-| T-07 | Tập A/AAAA gồm cả địa chỉ cho phép và bị cấm | Theo profile minh họa, từ chối trước khi gửi request |
-| T-08 | Alias/CNAME kết thúc ở loopback, link-local hoặc mạng tổ chức | Phân loại theo địa chỉ cuối và từ chối đúng chính sách |
-| T-09 | Redirect từ đích cho phép sang mạng hoặc scheme bị cấm | Dừng trước request ở hop bị cấm; không rò credential |
-| T-10 | Kết nối IPv4 lỗi, IPv6 dự phòng thuộc mạng cấm | Không có fallback chưa được xác thực |
-| T-11 | URL chứa IPv4-mapped IPv6 hoặc cách ghi không được hỗ trợ | Chuẩn hóa rồi áp dụng đúng chính sách, hoặc từ chối nhất quán |
-| T-12 | HTTP proxy có resolver riêng và câu trả lời DNS thay đổi | Proxy không tạo đường đi tới đích cấm sau kiểm tra ở ứng dụng |
-| T-13 | Endpoint trình duyệt thiếu/null Origin, thiếu CSRF hoặc WebSocket origin lạ | Hành vi khớp hợp đồng endpoint, không có thao tác trái phép |
-| T-14 | Thu hồi một đích khi pool đang có kết nối hoặc cấu hình bị thiếu | Không tiếp tục gửi tới đích đã thu hồi; cấu hình thiếu không mở quyền |
-| T-15 | Dịch vụ được khôi phục từ bản cấu hình chuẩn | Authority, egress, TLS và các ca từ chối quan trọng vẫn đạt |
+| ID | Setup | Pass condition |
+|---|---|---|
+| T-01 | Valid request: authority, identity, and permissions all right | Permitted action succeeds, proving business availability remains |
+| T-02 | Request to console using attacker hostname | Blocked before handler; no data returned or state changed |
+| T-03 | Both `Origin` and `Host` match attacker domain | Does not pass check merely because both headers match |
+| T-04 | Valid `Host` yet missing identity or missing permissions | Rejected per access policy |
+| T-05 | Forge forwarded headers and test direct backend path | Cannot bypass authority checks or authentication |
+| T-06 | DNS returns allowed IP first, then forbidden IP | Transport sends zero data to forbidden IP |
+| T-07 | A/AAAA set mixes allowed and forbidden addresses | Under illustrative profile, rejected before sending request |
+| T-08 | Alias/CNAME ends at loopback, link-local, or org network | Classified by final address and rejected per policy |
+| T-09 | Redirect from allowed target to forbidden network or scheme | Halts before hitting forbidden hop; zero credential leaks |
+| T-10 | IPv4 connect fails; IPv6 fallback hits forbidden network | Zero unverified fallback |
+| T-11 | URL holds IPv4-mapped IPv6 or unsupported notation | Normalized and policed accurately, or consistently rejected |
+| T-12 | HTTP proxy with own resolver and shifting DNS answers | Proxy opens no path to forbidden target post app-check |
+| T-13 | Browser endpoint missing/`null` Origin, missing CSRF, or foreign WebSocket origin | Behavior matches endpoint contract, zero unauthorized actions |
+| T-14 | Target revoked while pool holds connections, or config missing | Stops sending to revoked target; missing config opens zero rights |
+| T-15 | Service restored from canonical configuration | Authority, egress, TLS, and key negative tests remain passing |
 
-Một báo cáo nghiệm thu cần ghi phiên bản build, profile chính sách, môi trường, kết quả từng ca, quan sát ở đích và giới hạn còn lại. Với T-06, kết nối tới IP công khai đã được kiểm tra vẫn có thể hợp lệ dù DNS sau đó đổi; điều kiện cần chứng minh là không sử dụng địa chỉ mới chưa được cho phép.
+An acceptance report must record build version, policy profile, environment, per-case outcomes, target observations, and remaining limitations. For T-06, connecting to an already-checked public IP may remain valid even if DNS later shifts; the condition to prove is that the unchecked new address is never used.
 
-## 11. Logging, phát hiện và phục hồi
+## 11. Logging, detection, and recovery
 
-### DR-OPS-01 — Ghi nhận quyết định mà không tạo rò rỉ mới
+### DR-OPS-01 — Record decisions without creating new leaks
 
-**Yêu cầu:** Sự kiện từ chối phải có mã yêu cầu, tính năng, mã lý do, phiên bản chính sách và trường đích đã được chuẩn hóa theo nhu cầu điều tra. Với fetcher, có thể ghi loại mạng, IP đích hoặc dấu định danh phù hợp chính sách dữ liệu; dữ liệu vận hành này cần quyền truy cập và thời hạn lưu xác định.
+**Requirement:** Denial events must capture request ID, feature, reason code, policy version, and sanitized target fields per investigation needs. For fetchers, log network class, target IP, or identifier compliant with data policy; such operational records need defined access controls and retention.
 
-Không ghi nguyên URL có query chứa token, header `Authorization`, cookie hoặc nội dung phản hồi nhạy cảm. Giới hạn độ dài và xử lý ký tự điều khiển trong dữ liệu do client cung cấp để tránh giả mạo log. Khi có sampling/rate limit, giữ bộ đếm tổng và tín hiệu cho hành vi từ chối bất thường.
+Never log full URLs with tokenized queries, `Authorization` headers, cookies, or sensitive response contents. Bound lengths and sanitize control characters in client-supplied data to prevent log injection. When sampling/rate-limiting, retain total counters and anomaly signals for denials.
 
-Ví dụ sự kiện tối giản:
+Minimal example event:
 
 ```json
 {
@@ -345,32 +345,32 @@ Ví dụ sự kiện tối giản:
 }
 ```
 
-**Tiêu chí nghiệm thu:** Ca thử bị chặn tạo được sự kiện có thể truy vết nhưng không chứa token mồi đặt trong URL hoặc header. Nhóm vận hành xác định được thành phần ra quyết định và phiên bản cấu hình đang có hiệu lực.
+**Acceptance criteria:** Blocked test runs emit traceable events without leaking canary tokens placed in URLs or headers. Operations can identify the deciding component and active config version.
 
-### DR-OPS-02 — Không mở quyền khi triển khai hoặc khôi phục lỗi
+### DR-OPS-02 — Never open permissions on deployment or fault recovery
 
-**Yêu cầu:** Allowlist, chính sách egress và cấu hình proxy phải được quản lý phiên bản. Nếu cấu hình bảo mật bắt buộc bị thiếu hoặc không hợp lệ, listener quản trị hoặc tính năng fetch tương ứng phải dừng phục vụ theo thiết kế fail-closed; không tự chuyển sang wildcard hoặc cho phép mọi mạng.
+**Requirement:** Allowlists, egress policies, and proxy configs must be versioned. If mandatory security configuration is missing or invalid, the corresponding admin listener or fetch feature must halt fail-closed rather than reverting to wildcards or allow-all networks.
 
-Khi có dấu hiệu khai thác, runbook cần xác định cách cô lập tính năng, bảo toàn bằng chứng, kiểm tra endpoint đã bị tiếp cận và xử lý credential có khả năng lộ. Sau sửa lỗi, loại bỏ kết nối pool không còn phù hợp, triển khai chính sách đã xác minh và chạy lại các ca từ chối quan trọng trước khi mở lại tính năng.
+Upon signs of exploitation, runbooks must cover isolating the feature, preserving evidence, checking reached endpoints, and rotating potentially exposed credentials. After fixing, drain incompatible pooled connections, deploy verified configs, and re-run key negative tests before reopening the feature.
 
-**Tiêu chí nghiệm thu:** Diễn tập xóa cấu hình trong môi trường thử nghiệm khiến đúng tính năng ngừng theo hợp đồng. Khôi phục từ cấu hình chuẩn phải vượt T-01, T-02, T-06, T-09 và kiểm tra egress. Thời gian khôi phục và mức gián đoạn cần theo mục tiêu của dịch vụ, không tự coi việc nới chính sách là giải pháp phục hồi.
+**Acceptance criteria:** Deleting configs in a test environment stops the exact feature per contract. Restoring from canonical configs passes T-01, T-02, T-06, T-09, and egress checks. Recovery time and disruption must align with service objectives rather than treating policy relaxation as recovery.
 
-## 12. Tình huống áp dụng: local agent và chức năng preview
+## 12. Applied scenario: local agent and preview feature
 
-Một sản phẩm có local agent để đọc dữ liệu trên máy người dùng, đồng thời có backend tải URL để tạo preview. Yêu cầu ban đầu là “chỉ dùng trong nội bộ và bật CORS”. Hai tính năng cần hai chuỗi kiểm soát riêng:
+A product runs a local agent reading files on user machines alongside a backend fetching URLs for link previews. Initial requirements said "internal use only with CORS enabled". The two features require two separate control chains:
 
-**Local agent:** xác định listener và authority hợp lệ; yêu cầu ghép đôi/xác thực; kiểm tra quyền đọc hoặc thực thi; đặc tả origin của UI tin cậy và xử lý CSRF nếu dùng cookie; bảo vệ WebSocket nếu có. Bằng chứng chính là request mang hostname của bên tấn công bị chặn dù trình duyệt có thể tiếp cận agent. Ràng buộc chỉ lắng nghe loopback giúp giảm bề mặt nhưng vẫn cần kiểm thử từ trình duyệt trên cùng máy.
+**Local agent:** define valid listeners and authorities; require pairing/authentication; check read or execution rights; specify trusted UI origins and handle CSRF when using cookies; protect WebSockets if present. Primary evidence is requests bearing an attacker hostname being blocked even when browsers can reach the agent. Listening on loopback narrows exposure yet still requires testing from browsers on the same host.
 
-**Preview backend:** chạy trong workload không có quyền mạng quản trị; chỉ chấp nhận profile URL đã định; phân giải và phân loại cả IPv4/IPv6; buộc transport dùng địa chỉ đã kiểm tra; kiểm tra từng hop, retry và fallback. Bằng chứng chính là dịch vụ mồi ở mạng cấm không nhận request khi DNS đổi sau bước kiểm tra.
+**Preview backend:** run inside a workload lacking management-network rights; accept only defined URL profiles; resolve and classify both IPv4/IPv6; force transport to dial checked addresses; cover every hop, retry, and fallback. Primary evidence is decoy services on forbidden networks receiving zero requests when DNS shifts post-check.
 
-Nếu một trong hai tính năng cần ngoại lệ, hồ sơ phải ghi phạm vi endpoint, đích được phép, owner, thời hạn xem xét và kiểm soát bù. Ngoại lệ “tin mọi tên miền nội bộ” không xác định được đích và không có tiêu chí kiểm thử hữu ích.
+If either feature needs an exception, records must specify endpoint scope, allowed destinations, owner, review deadline, and compensating controls. An exception saying "trust all internal domains" defines no targets and yields no useful test criteria.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-1. Một console kiểm tra `Origin.host == Host` và không yêu cầu đăng nhập vì chỉ chạy trong LAN. Viết hai yêu cầu độc lập để chặn đường rebinding, kèm phép thử chứng minh từng yêu cầu.
-2. Một fetcher kiểm tra toàn bộ kết quả DNS nhưng HTTP client tự phân giải lại. Mô tả đúng chỗ phát sinh TOCTOU và bằng chứng mạng cần có để xác nhận bản sửa.
-3. Client dùng proxy doanh nghiệp. Nêu thành phần chịu trách nhiệm phân giải và cách chứng minh chính sách địa chỉ vẫn được thực thi ở nơi tạo kết nối.
-4. Bản cập nhật đóng lỗi IPv4 nhưng để IPv6 fallback ngoài kiểm soát. Thêm yêu cầu, ca nghiệm thu và owner phù hợp vào ma trận truy vết.
-5. Sau phục hồi, console nhận mọi Host vì virtual host mặc định đã thay đổi. Viết tiêu chí triển khai và kiểm thử phục hồi để phát hiện lỗi này trước khi mở dịch vụ.
+1. A console checks `Origin.host == Host` and skips login because it runs only on the LAN. Write two independent requirements blocking rebinding paths, plus tests proving each requirement.
+2. A fetcher validates all DNS results yet the HTTP client re-resolves independently. Pinpoint where TOCTOU arises and specify network evidence confirming a fix.
+3. Clients route through a corporate proxy. Identify which component handles resolution and how to prove address policies still enforce at connection establishment.
+4. An update fixes IPv4 bugs yet leaves IPv6 fallback uncontrolled. Add requirements, acceptance tests, and appropriate owners to the traceability matrix.
+5. After recovery, the console accepts any `Host` because the default virtual host changed. Write deployment and recovery-test criteria catching this bug before reopening the service.
 
-Kết quả cần đạt của mỗi bài tập là một chuỗi có thể kiểm chứng: **tài sản và rủi ro → yêu cầu cụ thể → điểm thực thi → hành vi từ chối → bằng chứng kiểm thử → owner vận hành**. Chuỗi này giúp yêu cầu phòng vệ DNS rebinding đi cùng thiết kế, triển khai và phục hồi thay vì chỉ tồn tại như một ghi chú trong tài liệu an ninh.
+Each exercise should yield a verifiable chain: **assets and risks → concrete requirements → enforcement sites → denial behavior → test evidence → operational owner**. This chain keeps DNS rebinding defenses tied to design, implementation, and recovery instead of existing merely as a note in security docs.

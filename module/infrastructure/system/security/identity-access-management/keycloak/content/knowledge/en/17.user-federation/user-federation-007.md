@@ -1,75 +1,75 @@
-# LDAP mappers cho tên, email, nhóm và role
+# LDAP Mappers for Name, Email, Groups, and Roles
 
-Một kết nối LDAP thành công chỉ chứng minh Keycloak truy cập được thư mục. Để ứng dụng nhận đúng danh tính và quyền, Keycloak còn phải biết thuộc tính nào là họ tên, thuộc tính nào là email, đối tượng nào biểu diễn nhóm và quan hệ thành viên nào được chuyển thành quyền. LDAP mapper đảm nhiệm việc diễn giải đó trong User federation.
+A successful LDAP connection only proves Keycloak can reach the directory. For applications to receive accurate identities and permissions, Keycloak must also know which attribute is full name, which attribute is email, which objects represent groups, and which membership relationships convert into permissions. LDAP mappers perform that interpretation within User federation.
 
-Bài học này trình bày cách thiết kế và kiểm chứng các mapper cho tên, email, group và role trong Keycloak. Phạm vi áp dụng là quản lý danh tính tập trung, độc lập với ngôn ngữ lập trình hoặc nền tảng của ứng dụng sử dụng OIDC/SAML.
+This lesson explains how to design and verify mappers for name, email, groups, and roles in Keycloak. The scope is centralized identity management, independent of the programming language or platform of applications using OIDC/SAML.
 
-## 1. Xác định đúng vị trí của LDAP mapper
+## 1. Placing LDAP Mappers in the Architecture
 
-Một luồng dữ liệu điển hình có ba lớp:
+A typical data flow has three layers:
 
 ```mermaid
 flowchart LR
-    L[(LDAP hoặc Active Directory)] -->|LDAP mapper| U[Người dùng, thuộc tính, group và role trong Keycloak]
-    U -->|Protocol mapper và cấu hình client| T[Token OIDC hoặc assertion SAML]
-    T --> A[Ứng dụng kiểm tra danh tính và quyền]
+    L[(LDAP or Active Directory)] -->|LDAP Mapper| U[Users, Attributes, Groups, and Roles in Keycloak]
+    U -->|Protocol Mapper and Client Config| T[OIDC Token or SAML Assertion]
+    T --> A[Application Checks Identity and Permissions]
 ```
 
-LDAP mapper thuộc provider User Federation. Nó ánh xạ mô hình thư mục vào mô hình người dùng của Keycloak, hoặc hỗ trợ ghi ngược khi cấu hình cho phép.
+LDAP mappers belong to the User Federation provider. They map the directory model into Keycloak's user model, or support write-back when configuration allows.
 
-Protocol mapper thuộc cấu hình giao thức của client/client scope. Nó quyết định dữ liệu Keycloak nào được đưa vào token hoặc assertion. Vì vậy:
+Protocol mappers belong to client/client-scope protocol configuration. They determine which Keycloak data goes into tokens or assertions. Therefore:
 
-- Email đã xuất hiện trên hồ sơ Keycloak chưa chứng minh ứng dụng nhận được claim email trong mọi loại token.
-- Group đã được đồng bộ chưa có nghĩa token mặc nhiên chứa toàn bộ đường dẫn group.
-- Một role có trong realm chưa có nghĩa mọi client đều nhận role đó.
-- Có claim role trong token chưa thay thế việc ứng dụng kiểm tra chữ ký, issuer, audience, thời hạn và quyền phù hợp.
+- An email appearing on a Keycloak profile does not prove applications receive the email claim in every token type.
+- Synced groups do not mean tokens automatically contain full group paths.
+- A role existing in the realm does not mean every client receives that role.
+- Having a role claim in a token does not replace applications verifying signatures, issuer, audience, expiration, and appropriate permissions.
 
-Khi chẩn đoán lỗi, kiểm tra lần lượt từng lớp để biết dữ liệu sai từ LDAP, sai trong Keycloak hay chỉ thiếu ở token.
+When troubleshooting, inspect each layer sequentially to determine whether data is wrong in LDAP, wrong in Keycloak, or merely missing from tokens.
 
-## 2. Thiết kế từ schema và quyền sở hữu dữ liệu
+## 2. Design from Schema and Data Ownership
 
-Không bắt đầu bằng cách sao chép mapper từ một môi trường khác. Trước hết, xác định schema thực tế và phạm vi được phép đồng bộ.
+Do not start by copying mappers from another environment. First, determine the actual schema and the scope permitted for synchronization.
 
-Một bảng thiết kế mẫu:
+A sample design table:
 
-| Ý nghĩa nghiệp vụ | LDAP thông dụng | Trường đích tại Keycloak | Câu hỏi phải trả lời |
+| Business Meaning | Common LDAP Attribute | Target Field in Keycloak | Questions to Answer |
 |---|---|---|---|
-| Tên đăng nhập | `uid`, hoặc `sAMAccountName` với nhiều hệ thống AD | Username | Có duy nhất trong phạm vi provider/realm không? Có đổi được không? |
-| Tên gọi | `givenName` | First name | Có bắt buộc, có hỗ trợ Unicode không? |
-| Họ | `sn` | Last name | Dữ liệu có đúng theo quy ước tổ chức không? |
-| Email | `mail` | Email | Có nhiều giá trị không? Ai có quyền sửa? |
-| Tên nhóm | `cn` của đối tượng group | Group hoặc role được ánh xạ | Phạm vi tên có trùng nhau không? |
-| Thành viên nhóm | `member`, `uniqueMember`, `memberUid` hoặc thông tin thành viên phía user | Quan hệ user–group/user–role | Giá trị là DN hay tên định danh? Có nhóm lồng nhau không? |
+| Username | `uid`, or `sAMAccountName` in many AD setups | Username | Is it unique within provider/realm scope? Can it change? |
+| Given name | `givenName` | First name | Is it mandatory, does it support Unicode? |
+| Surname | `sn` | Last name | Does data follow organizational conventions? |
+| Email | `mail` | Email | Can it be multi-valued? Who may edit it? |
+| Group name | `cn` of group object | Mapped group or role | Could name scopes collide? |
+| Group membership | `member`, `uniqueMember`, `memberUid`, or user-side membership info | User–group/user–role relation | Are values DNs or identifier names? Are there nested groups? |
 
-Đây là các ví dụ phổ biến, không phải schema bắt buộc. Một thư mục có thể dùng thuộc tính tùy biến hoặc quy ước tên khác.
+These are common examples, not a mandatory schema. A directory may use custom attributes or different naming conventions.
 
-Cũng cần phân biệt ba khái niệm:
+Also distinguish three concepts:
 
-- **Tên đăng nhập** là giá trị người dùng nhập và có thể thay đổi theo chính sách.
-- **DN** là vị trí/tên phân biệt của đối tượng trong cây LDAP; chuyển OU hoặc đổi tên có thể làm DN đổi.
-- **Định danh ổn định của đối tượng** giúp provider liên kết cùng người dùng qua các lần đọc. Keycloak có cấu hình định danh LDAP theo loại thư mục; không nên tự thay thế bằng email hoặc họ tên chỉ vì các giá trị này dễ đọc.
+- **Username** is the value users enter and may change per policy.
+- **DN** is the object's location/distinguished name in the LDAP tree; moving OUs or renaming can change DN.
+- **Stable object identifier** helps the provider link the same user across reads. Keycloak has LDAP identifier settings per directory type; do not replace it with email or full name merely because those values are human-readable.
 
-LDAP mapper cho họ tên không phải công cụ định nghĩa lại căn cước ổn định của người dùng.
+LDAP mappers for names are not tools to redefine a user's stable identity.
 
-## 3. Mapper thuộc tính cho họ tên và email
+## 3. Attribute Mappers for Names and Email
 
-### 3.1. Cách đọc một user attribute mapper
+### 3.1. Reading a User Attribute Mapper
 
-Với mapper ánh xạ thuộc tính người dùng, các quyết định quan trọng thường gồm:
+For mappers mapping user attributes, key decisions typically include:
 
-| Quyết định | Ý nghĩa |
+| Decision | Meaning |
 |---|---|
-| Thuộc tính LDAP | Tên trường nguồn, chẳng hạn `givenName` hoặc `mail` |
-| Thuộc tính người dùng Keycloak | Trường đích, chẳng hạn first name, last name hoặc email |
-| Chỉ đọc hay cho phép ghi | Mapper có tham gia cập nhật LDAP hay không |
-| Luôn đọc giá trị từ LDAP | Khi đọc hồ sơ, có ưu tiên lấy giá trị trực tiếp từ LDAP thay vì chỉ dùng bản cục bộ không |
-| Bắt buộc tại LDAP | Thư mục có yêu cầu thuộc tính đó tồn tại khi ghi/tạo đối tượng không |
+| LDAP Attribute | Source field name, such as `givenName` or `mail` |
+| User Model Attribute | Target field, such as first name, last name, or email |
+| Read Only vs. Writable | Whether the mapper participates in updating LDAP |
+| Always Read Value From LDAP | When reading profiles, whether to read live from LDAP rather than relying solely on local stored values |
+| Is Mandatory in LDAP | Whether the directory requires the attribute to exist when writing/creating objects |
 
-Tên nhãn và lựa chọn cụ thể phụ thuộc phiên bản và loại mapper. Chúng phải được đọc cùng edit mode của provider, cấu hình import và schema LDAP. Không thể chỉ bật một ô trên mapper để vượt qua provider chỉ đọc hoặc quyền LDAP đang bị giới hạn.
+Exact labels and options depend on version and mapper type. Read them alongside the provider's edit mode, import config, and LDAP schema. You cannot simply toggle a switch on a mapper to bypass a read-only provider or restricted LDAP permissions.
 
-### 3.2. Tách givenName và sn thay vì đoán từ cn
+### 3.2. Separate `givenName` and `sn` Instead of Guessing from `cn`
 
-Giả sử LDAP có:
+Suppose LDAP contains:
 
 ```ldif
  dn: uid=linh.nguyen,ou=people,dc=example,dc=org
@@ -80,9 +80,9 @@ Giả sử LDAP có:
  mail: linh.nguyen@example.org
 ```
 
-Dấu cách đầu dòng trong ví dụ chỉ dùng để trình bày; đây là dữ liệu minh họa, không phải tệp import sẵn dùng.
+Leading spaces in the example are purely for presentation; this is illustrative data, not a ready-to-import file.
 
-Thiết kế ánh xạ mong muốn:
+Desired mapping design:
 
 ```text
 LDAP givenName  → Keycloak first name = Linh
@@ -90,280 +90,280 @@ LDAP sn         → Keycloak last name  = Nguyễn
 LDAP mail       → Keycloak email      = linh.nguyen@example.org
 ```
 
-Không nên mặc nhiên tách `cn` theo dấu cách để suy ra họ và tên. Tên người có thể chứa nhiều phần, thứ tự khác nhau hoặc ký tự không phải ASCII. Nếu thư mục chỉ có full name, hãy quyết định một quy tắc rõ ràng; một full-name mapper cũng cần được kiểm chứng theo dữ liệu thực tế và chiều ghi dự kiến.
+Do not assume splitting `cn` on spaces reliably derives first and last names. Personal names can have multiple parts, varying orderings, or non-ASCII characters. If the directory only provides full name, define a clear rule; a full-name mapper must also be verified against real data and intended write directions.
 
-Sau khi tạo provider, hãy kiểm kê các mapper được tạo sẵn. Tạo thêm mapper cùng ghi vào một trường có thể gây hành vi khó dự đoán hoặc làm người vận hành không biết mapper nào đang quyết định giá trị cuối cùng.
+After creating a provider, inventory the pre-created mappers. Adding extra mappers writing to the same field can cause unpredictable behavior or leave operators unsure which mapper dictates the final value.
 
-### 3.3. Email cần chính sách về giá trị và độ tin cậy
+### 3.3. Email Needs Value and Trust Policies
 
-Thuộc tính `mail` có thể thiếu, có nhiều giá trị hoặc không duy nhất tùy schema và chất lượng dữ liệu. Trước khi dùng email cho đăng nhập hoặc khôi phục tài khoản, cần xác định:
+The `mail` attribute may be missing, multi-valued, or non-unique depending on schema and data quality. Before using email for login or account recovery, determine:
 
-- Chọn giá trị nào nếu thuộc tính có nhiều giá trị.
-- Có cho phép nhiều người dùng cùng email trong realm không.
-- Email có thể bị sửa bởi chính người dùng hoặc một nhóm quản trị có phạm vi rộng không.
-- Khi nhân viên đổi tên hoặc chuyển đơn vị, email thay đổi theo quy trình nào.
-- Ứng dụng định danh người dùng bằng subject ổn định hay bằng email có thể đổi.
+- Which value to choose if the attribute holds multiple values.
+- Whether duplicate emails are permitted across users in the realm.
+- Whether email can be edited by users themselves or a broad admin group.
+- When an employee changes name or unit, which workflow updates email.
+- Whether applications identify users by stable subject or mutable email.
 
-Email có nguồn từ LDAP không tự chứng minh địa chỉ đó đã được xác minh theo yêu cầu của mọi ứng dụng. Chính sách tin cậy email và trạng thái email verified phải dựa trên cách tổ chức cấp, kiểm soát và xác nhận địa chỉ đó. Không đặt trạng thái xác minh chỉ để vượt qua một luồng đăng nhập đang lỗi mà chưa xem xét nguồn dữ liệu.
+An email sourced from LDAP does not prove the address is verified per every application's requirements. Email trust policy and email-verified status must reflect how the organization provisions, controls, and confirms addresses. Do not force verified status just to get past a failing login flow without reviewing the data source.
 
-### 3.4. Đường ghi phụ thuộc cả provider và mapper
+### 3.4. Write Paths Depend on Both Provider and Mappers
 
-Ví dụ, tổ chức muốn email luôn do hệ thống nhân sự quản lý:
+For example, the organization wants HR to always govern email:
 
 ```text
-Nguồn có thẩm quyền: LDAP
+Authoritative source: LDAP
 Provider: READ_ONLY
-Mapper mail: chỉ đọc; lựa chọn đọc phù hợp với yêu cầu cập nhật
-Thao tác tại Keycloak: không cho sửa email LDAP qua luồng tự phục vụ
+Mapper mail: read-only; read option aligned with update requirements
+Actions in Keycloak: disallow editing LDAP email via self-service flows
 ```
 
-Nếu chuyển sang writable để cho sửa số điện thoại, không nên vì vậy mở luôn mọi trường hồ sơ cho phép ghi. Cần duy trì chính sách riêng cho email, tên đăng nhập và các thuộc tính nhạy cảm.
+If switching to writable to allow editing phone numbers, do not open every profile field for writing as a side effect. Maintain separate policies for email, username, and sensitive attributes.
 
-Nếu dùng unsynced, thay đổi cục bộ có thể khác LDAP. Tuy nhiên mapper ưu tiên đọc LDAP vẫn có thể ảnh hưởng đến giá trị hiển thị. Phải kiểm chứng kết hợp cấu hình thay vì suy từ tên edit mode.
+If using unsynced, local edits can differ from LDAP. However, mappers configured to prioritize LDAP reads can still affect displayed values. Verify the combined configuration rather than inferring from the edit mode name alone.
 
-## 4. Group LDAP mapper: ánh xạ quan hệ thành viên
+## 4. Group LDAP Mapper: Mapping Membership Relationships
 
-Group mapper cần biết cả nơi tìm group và cách xác định thành viên. Chỉ biết tên nhóm `cn` là chưa đủ.
+A group mapper needs to know both where to find groups and how to identify members. Knowing only group name `cn` is insufficient.
 
-### 4.1. Hai mô hình thành viên thường gặp
+### 4.1. Two Common Membership Models
 
-**Nhóm lưu DN của thành viên:**
+**Groups storing member DNs:**
 
 ```text
 Group DN: cn=finance,ou=groups,dc=example,dc=org
 Object class: groupOfNames
-Thuộc tính tên: cn
-Thuộc tính thành viên: member
-Giá trị thành viên:
+Name attribute: cn
+Membership attribute: member
+Member value:
   uid=linh.nguyen,ou=people,dc=example,dc=org
 ```
 
-Ở đây, `member` chứa DN. Mapper phải hiểu đúng kiểu giá trị đó để liên kết với người dùng.
+Here, `member` contains a DN. The mapper must understand that value type to match it to users.
 
-**Nhóm lưu tên định danh của thành viên:**
+**Groups storing member identifier names:**
 
 ```text
 Group DN: cn=linux-users,ou=groups,dc=example,dc=org
 Object class: posixGroup
-Thuộc tính thành viên: memberUid
-Giá trị thành viên: linh.nguyen
-Thuộc tính đối chiếu phía user: uid
+Membership attribute: memberUid
+Member value: linh.nguyen
+User comparison attribute: uid
 ```
 
-Ở đây, `memberUid` chứa giá trị định danh, không phải DN. Nếu cấu hình mapper theo mô hình DN, người dùng có thể được import bình thường nhưng không nhận được group nào.
+Here, `memberUid` contains an identifier value, not a DN. Configuring the mapper for DN mode can allow users to import normally while receiving no groups at all.
 
-Một mô hình khác là `groupOfUniqueNames` với `uniqueMember`. Với Active Directory, quan hệ thường liên quan đến đối tượng group, thuộc tính `member` và thông tin `memberOf` phía user. Không thể đổi tên thuộc tính tùy ý rồi giả định ngữ nghĩa tương đương.
+Another model is `groupOfUniqueNames` with `uniqueMember`. With Active Directory, relationships typically involve group objects, the `member` attribute, and `memberOf` info on the user side. You cannot rename attributes arbitrarily and assume identical semantics.
 
-### 4.2. Những cấu hình cần khớp với nhau
+### 4.2. Settings That Must Align Together
 
-| Thành phần | Ví dụ | Lỗi khi cấu hình sai |
+| Component | Example | Failure When Misconfigured |
 |---|---|---|
-| Groups DN | `ou=groups,dc=example,dc=org` | Không tìm thấy group hoặc quét quá rộng |
-| Object class của group | `groupOfNames`, `posixGroup`, `group` | Tìm được đối tượng không đúng loại hoặc bỏ sót |
-| Thuộc tính tên group | `cn` | Tên rỗng, sai tên hoặc va chạm |
-| Thuộc tính thành viên | `member`, `uniqueMember`, `memberUid` | Có group nhưng không có thành viên |
-| Kiểu giá trị thành viên | DN hoặc giá trị định danh | Không khớp người dùng với group |
-| Thuộc tính đối chiếu phía user | Chẳng hạn `uid` khi thành viên lưu UID | Thành viên được nhận diện sai |
-| Phạm vi/filter | Chỉ nhóm thuộc ứng dụng hoặc đơn vị cần dùng | Import thừa và tăng rủi ro cấp quyền |
-| Vị trí group tại Keycloak | Một nhánh riêng, chẳng hạn `/directory` | Trùng với group do Keycloak quản lý |
+| Groups DN | `ou=groups,dc=example,dc=org` | Groups not found or scanned too broadly |
+| Group object classes | `groupOfNames`, `posixGroup`, `group` | Wrong object types matched or groups missed |
+| Group name attribute | `cn` | Empty names, wrong names, or collisions |
+| Membership attribute | `member`, `uniqueMember`, `memberUid` | Groups exist, but zero members |
+| Membership attribute type | DN or identifier value | Users fail to match groups |
+| Membership user LDAP attribute | e.g. `uid` when members store UIDs | Members misidentified |
+| Scope/filter | Only groups for target apps or units | Over-importing and increased authorization risk |
+| Target group location in Keycloak | A dedicated branch, e.g. `/directory` | Collisions with Keycloak-managed groups |
 
-Cấu hình minh họa về mặt logic:
+Logical illustrative configuration:
 
 ```text
 Mapper: ldap-corporate-groups
-Nguồn group: ou=groups,dc=example,dc=org
+Group source: ou=groups,dc=example,dc=org
 Object class: groupOfNames
-Tên group: cn
-Thành viên: member
-Kiểu thành viên: DN
-Nhánh đích Keycloak: /directory
-Quyền ghi LDAP: không cho phép
+Group name: cn
+Membership: member
+Membership type: DN
+Keycloak target branch: /directory
+LDAP write permission: disallowed
 ```
 
-Đây không phải payload REST có thể gửi trực tiếp. Giá trị thực cần chọn theo schema, phiên bản và giao diện cấu hình đang dùng.
+This is not a raw REST payload to send directly. Actual values must match your schema, version, and admin UI.
 
-### 4.3. Nhóm lồng nhau cần định nghĩa ngữ nghĩa rõ ràng
+### 4.3. Nested Groups Require Explicit Semantics
 
-Giả sử:
+Suppose:
 
 ```text
 finance-readers
-└── thành viên là group finance
-    └── thành viên là user linh.nguyen
+└── member is group finance
+    └── member is user linh.nguyen
 ```
 
-Có ít nhất ba câu hỏi khác nhau:
+There are at least three distinct questions:
 
-1. Người dùng có phải thành viên trực tiếp của `finance-readers` không?
-2. Có phải thành viên gián tiếp nếu xét quan hệ lồng nhau không?
-3. Keycloak sẽ biểu diễn quan hệ đó bằng cây group hay bằng tập thành viên được suy ra?
+1. Is the user a direct member of `finance-readers`?
+2. Are they an indirect member when considering nested relationships?
+3. Will Keycloak represent that relationship as a group tree or as derived memberships?
 
-Câu trả lời phụ thuộc cấu trúc LDAP, chiến lược truy vấn và lựa chọn mapper. Một thuộc tính `memberOf` không mặc nhiên cung cấp mọi quan hệ bắc cầu. Với AD, một số quan hệ như primary group cũng không được biểu diễn giống danh sách `memberOf` thông thường.
+The answer depends on LDAP structure, query strategy, and mapper choices. A single `memberOf` attribute does not automatically supply all transitive relationships. In AD, some relationships like primary group are also not represented like standard `memberOf` lists.
 
-Nếu bật xử lý đệ quy hoặc bảo toàn quan hệ group lồng nhau, phải kiểm tra cả kết quả và chi phí truy vấn. Cấu trúc lồng quá sâu, quan hệ vòng hoặc group lớn có thể làm tăng độ trễ và số lần truy cập thư mục.
+If enabling recursive resolution or preserving nested group hierarchy, verify both accuracy and query cost. Deeply nested structures, circular references, or large groups can increase latency and directory round-trips.
 
-Không suy rằng việc một group nằm dưới OU nào đó trong LDAP đồng nghĩa group đó là con của OU tương ứng trong cây group Keycloak. Cấu trúc tổ chức đối tượng và quan hệ thành viên là hai khái niệm khác nhau.
+Do not assume a group sitting under a particular OU in LDAP automatically makes it a child of a corresponding OU in Keycloak's group tree. Object organization structure and membership relationships are two distinct concepts.
 
-## 5. Role LDAP mapper: chuyển dữ liệu thư mục thành quyền
+## 5. Role LDAP Mapper: Turning Directory Data into Permissions
 
-Role mapper dùng dữ liệu LDAP để liên kết người dùng với role tại Keycloak. Một mẫu phổ biến là dùng nhóm LDAP biểu diễn quyền, sau đó ánh xạ các đối tượng hoặc quan hệ đó thành role.
+A role mapper uses LDAP data to associate users with roles in Keycloak. A common pattern uses LDAP groups to represent permissions, then maps those objects or relationships to roles.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Group Keycloak** dùng để tổ chức người dùng, có thể mang thuộc tính và role mapping.
-- **Realm role** biểu diễn role ở phạm vi realm.
-- **Client role** thuộc một client cụ thể, phù hợp khi quyền có ý nghĩa riêng đối với ứng dụng đó.
+- **Keycloak groups** organize users and can carry attributes and role mappings.
+- **Realm roles** represent roles at realm scope.
+- **Client roles** belong to a specific client, suitable when permissions have meaning specific to that application.
 
-Việc import một LDAP group không tự tạo ra một role cùng tên. Có thể chọn một trong hai thiết kế rõ ràng.
+Importing an LDAP group does not automatically create a role of the same name. Choose one of two clear designs.
 
-### 5.1. Ánh xạ LDAP group → Keycloak group → role ứng dụng
+### 5.1. Mapping LDAP Group → Keycloak Group → Application Role
 
-Ví dụ:
+Example:
 
 ```text
 LDAP group: app-billing-viewers
         ↓ group mapper
 Keycloak group: /directory/app-billing-viewers
-        ↓ role mapping do quản trị quyền cấu hình
-Client role của billing-api: invoice-view
+        ↓ role mapping configured by authorization admin
+Client role of billing-api: invoice-view
 ```
 
-Ưu điểm là tách mô hình tổ chức trong thư mục khỏi tên quyền cụ thể của ứng dụng. Một group có thể mang nhiều role theo chính sách được duyệt. Đổi tên role ứng dụng không nhất thiết phải đổi schema hoặc tên group LDAP.
+The advantage is decoupling organizational directory structure from exact application permission names. One group can hold multiple roles per approved policy. Renaming an application role does not necessarily require changing LDAP schemas or group names.
 
-Khi dùng mô hình này, phải quản lý cả hai mắt xích: thành viên LDAP và role mapping trên group Keycloak. Group có đúng thành viên nhưng thiếu role mapping thì ứng dụng vẫn không nhận quyền mong đợi.
+When using this model, both links must be managed: LDAP membership and role mappings on the Keycloak group. A group with accurate members but missing role mappings still leaves the application without expected permissions.
 
-### 5.2. Ánh xạ dữ liệu LDAP trực tiếp thành role
+### 5.2. Mapping LDAP Data Directly to Roles
 
-Ví dụ logic:
+Logical example:
 
 ```text
-Nguồn: các group thuộc ou=billing-access,ou=groups,dc=example,dc=org
-Tên role nguồn: thuộc tính cn
-Thành viên: member chứa DN
-Đích: client role thuộc billing-api
+Source: groups under ou=billing-access,ou=groups,dc=example,dc=org
+Source role name: cn attribute
+Membership: member containing DN
+Target: client roles belonging to billing-api
 ```
 
-Role mapper cần được cấu hình đúng phạm vi role: realm hoặc client đích. Không được nhầm client hiển thị trên giao diện với một tên role tự do. Tên role giống nhau ở hai client không làm chúng trở thành cùng một quyền.
+Role mappers must target the right role scope: realm or target client. Do not confuse the client displayed in the UI with a free-form role name. Identical role names under two clients do not make them the same permission.
 
-Mô hình trực tiếp giảm một lớp ánh xạ nhưng có thể làm tên và quy trình quản lý LDAP gắn chặt với quyền ứng dụng. Nó cũng mở một đường cấp quyền quan trọng: ai sửa được thành viên nhóm nguồn có thể ảnh hưởng đến quyền mà Keycloak cấp.
+The direct model removes a mapping layer, but can tightly couple LDAP naming and management workflows to application permissions. It also opens a major privilege-granting path: anyone who can alter source group membership can influence permissions Keycloak issues.
 
-### 5.3. Chặn đường cấp quyền ngoài dự kiến
+### 5.3. Blocking Unintended Privilege Grants
 
-Không ánh xạ toàn bộ group doanh nghiệp thành role ứng dụng chỉ vì thao tác đó thuận tiện. Đặc biệt, không để tên group không được kiểm soát quyết định tùy ý các quyền quản trị realm.
+Do not map all enterprise groups to application roles merely for convenience. In particular, never let uncontrolled group names dictate realm administrative privileges.
 
-Ví dụ một thiết kế có phạm vi rõ:
+Example of a clearly scoped design:
 
-| Nguồn LDAP | Đích Keycloak | Ai được quản lý thành viên |
+| LDAP Source | Keycloak Target | Who May Manage Membership |
 |---|---|---|
-| `app-billing-viewers` trong nhánh được chỉ định | `billing-api:invoice-view` | Nhóm quản trị truy cập billing |
-| `app-billing-approvers` trong cùng nhánh | `billing-api:invoice-approve` | Quy trình phê duyệt quyền có trách nhiệm rõ ràng |
-| Group phòng ban chung | Group tổ chức tại Keycloak, nếu cần | Quản trị danh bạ theo quy định |
+| `app-billing-viewers` in designated branch | `billing-api:invoice-view` | Billing access administration team |
+| `app-billing-approvers` in same branch | `billing-api:invoice-approve` | Accountable authorization approval workflow |
+| General department groups | Organizational groups in Keycloak, if needed | Directory administration per policy |
 
-Không suy ra thành viên phòng tài chính tự động có quyền duyệt hóa đơn nếu chưa có chính sách đó. Thuộc tính tổ chức và quyền thực hiện giao dịch cần được nối với nhau bằng quyết định có chủ đích.
+Do not infer that finance department members automatically have invoice approval rights unless that policy exists. Organizational attributes and transactional permissions must be connected through deliberate authorization decisions.
 
-## 6. Đọc chế độ của mapper cùng edit mode của provider
+## 6. Reading Mapper Modes Together with Provider Edit Mode
 
-Group mapper và role mapper có thể cung cấp các chế độ như `LDAP_ONLY`, `READ_ONLY` hoặc `IMPORT`, tùy loại mapper và phiên bản. Đây là cấu hình ở mức mapper, không phải ba edit mode `READ_ONLY`, `WRITABLE`, `UNSYNCED` ở mức provider.
+Group and role mappers may offer modes such as `LDAP_ONLY`, `READ_ONLY`, or `IMPORT`, depending on mapper type and version. These are mapper-level settings, not the three provider-level edit modes `READ_ONLY`, `WRITABLE`, and `UNSYNCED`.
 
-Ý nghĩa cần xem xét:
+Meanings to review:
 
-| Cách quản lý ở mức mapper | Mô hình hành vi cần hiểu |
+| Mapper-Level Management Approach | Behavioral Model to Understand |
 |---|---|
-| LDAP làm nơi lưu quan hệ thành viên | Quan hệ được đọc từ LDAP; đường sửa quan hệ có thể ghi về LDAP nếu toàn bộ cấu hình cho phép |
-| Đọc LDAP cùng dữ liệu cục bộ | Có thể hợp nhất quan hệ nguồn ngoài với quan hệ tại Keycloak; thêm quyền cục bộ không có nghĩa LDAP đã thay đổi |
-| Import quan hệ vào dữ liệu cục bộ | Quan hệ được đưa vào Keycloak theo luồng import/đồng bộ hỗ trợ; cần xác định khi nào dữ liệu nguồn được đọc lại |
+| LDAP stores membership relationships | Relationships are read from LDAP; edits may write back to LDAP if the entire configuration permits |
+| Read LDAP merged with local data | Can merge external source memberships with Keycloak local ones; adding local permissions does not mean LDAP changed |
+| Import memberships into local data | Relationships are brought into Keycloak via supported import/sync flows; define when source data is re-read |
 
-Với chế độ chỉ đọc có hợp nhất, việc xóa một quan hệ cục bộ không thể bảo đảm gỡ được quyền vẫn đang đến từ LDAP. Ngược lại, bỏ một thành viên tại LDAP chưa chắc loại bỏ một role được gán thêm trực tiếp tại Keycloak.
+In a read-only mode that merges data, deleting a local relationship cannot guarantee removing a permission still coming from LDAP. Conversely, removing a member in LDAP does not necessarily remove a role assigned directly in Keycloak.
 
-Ví dụ:
-
-```text
-User có invoice-view từ:
-  1. Group được ánh xạ từ LDAP
-  2. Role gán trực tiếp tại Keycloak
-
-Gỡ user khỏi LDAP group
-→ nguồn cấp quyền số 1 có thể mất sau khi cập nhật được quan sát
-→ nguồn cấp quyền số 2 vẫn còn
-```
-
-Khi cần thu hồi quyền, hãy kiểm kê toàn bộ nguồn cấp: role trực tiếp, group, composite role và mapper. Chỉ nhìn vào một nhóm LDAP có thể dẫn đến kết luận sai.
-
-Không chọn các chế độ có đường ghi LDAP nếu provider, quyền bind hoặc quy trình quản trị không cho phép. Việc bật quyền ghi ở một lớp không bảo đảm các lớp còn lại tương thích.
-
-## 7. Import, đồng bộ, cache và token tạo ra các mốc thời gian khác nhau
-
-Một thay đổi tại LDAP đi qua nhiều mốc:
+Example:
 
 ```text
-T0: LDAP đổi thành viên nhóm
-T1: Keycloak đọc hoặc đồng bộ được thay đổi
-T2: Dữ liệu người dùng/quyền thực tế tại Keycloak phản ánh thay đổi
-T3: Token mới được phát hành với claim tương ứng
-T4: Ứng dụng tiếp nhận và kiểm tra token mới
+User holds invoice-view from:
+  1. Group mapped from LDAP
+  2. Role assigned directly in Keycloak
+
+Remove user from LDAP group
+→ permission source #1 disappears once update is observed
+→ permission source #2 remains
 ```
 
-Các mốc có thể gần nhau hoặc cách nhau đáng kể tùy cấu hình. Không đưa ra cam kết “gỡ group là quyền mất ngay” nếu chưa đo toàn bộ đường đi.
+When revoking permissions, inventory all grant sources: direct roles, groups, composite roles, and mappers. Checking only a single LDAP group can lead to false conclusions.
 
-Một số điểm cần phân biệt:
+Do not select modes with LDAP write paths if provider, bind permissions, or governance processes forbid it. Enabling write permission in one layer does not ensure remaining layers are compatible.
 
-- Đồng bộ danh sách group/role và cập nhật thành viên người dùng không phải lúc nào cũng là cùng một thao tác.
-- Người dùng đã import có thể cần được đọc hoặc đồng bộ theo cơ chế phù hợp để thay đổi nguồn được phản ánh.
-- Mapper có thể đọc LDAP khi truy vấn hoặc dùng dữ liệu cục bộ, tùy chế độ.
-- Cache làm kết quả tạm thời khác với dữ liệu LDAP mới nhất.
-- Token đã phát hành giữ claim tại thời điểm phát hành; chỉnh LDAP không sửa lại token đã ký.
+## 7. Import, Sync, Cache, and Tokens Create Distinct Timelines
 
-Với quyền nhạy cảm, cần kết hợp chính sách token, phiên và quy trình thu hồi truy cập. Đồng bộ LDAP mapper là một phần của quy trình, không phải toàn bộ cơ chế thu hồi.
-
-## 8. Quy trình triển khai từng bước
-
-### Bước 1: chọn tài khoản thử nghiệm có dữ liệu đại diện
-
-Chuẩn bị các trường hợp:
-
-- Người dùng có tên tiếng Việt và đầy đủ họ tên.
-- Người dùng thiếu email hoặc có dữ liệu email không hợp lệ theo chính sách.
-- Người dùng thuộc một group trực tiếp.
-- Người dùng thuộc group lồng nhau nếu tổ chức dùng mô hình đó.
-- Người dùng không thuộc group quyền nào.
-- Người dùng thuộc hai nhóm có tên giống nhau ở các nhánh LDAP khác nhau, nếu thư mục cho phép tình huống đó.
-
-Không sử dụng tài khoản quản trị sản xuất để thử một ánh xạ quyền chưa được kiểm chứng.
-
-### Bước 2: chốt hợp đồng ánh xạ
-
-Ghi rõ cho từng mapper:
+A change in LDAP passes through multiple milestones:
 
 ```text
-Tên mapper:
-Loại mapper:
-DN/phạm vi nguồn:
-Object class và filter:
-Thuộc tính nguồn:
-Trường hoặc phạm vi đích:
-Quan hệ thành viên và kiểu giá trị:
-Nguồn có thẩm quyền:
-Được phép ghi hay không:
-Cơ chế cập nhật và yêu cầu độ trễ:
+T0: LDAP changes group membership
+T1: Keycloak reads or syncs the change
+T2: Effective user/permission data in Keycloak reflects the change
+T3: New token issued with corresponding claims
+T4: Application receives and checks the new token
 ```
 
-Một hợp đồng ngắn như vậy giúp người quản trị LDAP và Keycloak trao đổi cùng một mô hình thay vì chỉ so sánh ảnh chụp giao diện.
+These timestamps may be close together or far apart depending on configuration. Never promise "removing a group revokes access immediately" without measuring the entire path.
 
-### Bước 3: cấu hình thuộc tính trước, quyền sau
+Points to distinguish:
 
-Bắt đầu với họ tên và email để xác minh tìm đúng người dùng. Sau đó thêm group trong một phạm vi hẹp. Chỉ ánh xạ role sau khi đã xác nhận đúng quan hệ thành viên.
+- Syncing the list of groups/roles and updating a user's memberships are not always the exact same operation.
+- Imported users may need to be read or synced via appropriate mechanisms for source changes to appear.
+- Mappers may query LDAP on access or rely on local data, depending on mode.
+- Caching causes results to temporarily differ from the latest LDAP data.
+- Already-issued tokens hold claims as of issuance time; editing LDAP does not alter signed tokens.
 
-Nếu dùng dữ liệu cục bộ cùng LDAP, dành một nhánh group rõ ràng cho nguồn thư mục để giảm nguy cơ trùng tên hoặc sửa nhầm group do Keycloak quản lý.
+For sensitive permissions, combine token policies, sessions, and access revocation workflows. Syncing LDAP mappers is one part of the workflow, not the entire revocation mechanism.
 
-### Bước 4: kiểm tra dữ liệu bên trong Keycloak
+## 8. Step-by-Step Deployment Workflow
 
-Quan sát hồ sơ, group membership và role hiệu lực của tài khoản thử nghiệm. Không dừng ở việc thấy group hoặc role đã được tạo: phải kiểm tra đúng người dùng nhận đúng quan hệ.
+### Step 1: Select Test Accounts with Representative Data
 
-Đối với role, phân biệt role được gán trực tiếp với role thừa hưởng qua group hoặc composite. Điều này đặc biệt quan trọng khi kiểm tra thu hồi quyền.
+Prepare cases:
 
-### Bước 5: kiểm tra giao thức và ứng dụng
+- User with Vietnamese characters and full name.
+- User missing email or having policy-invalid email data.
+- User belonging to a direct group.
+- User belonging to nested groups if the organization uses them.
+- User belonging to no permission groups.
+- User belonging to two identically named groups in different LDAP branches, if the directory permits that situation.
 
-Lấy token hoặc assertion mới qua một client thử nghiệm được cấu hình phù hợp. Kiểm tra claim theo mục đích thực tế:
+Do not use production admin accounts to test unverified permission mappings.
+
+### Step 2: Lock the Mapping Contract
+
+Document for each mapper:
+
+```text
+Mapper name:
+Mapper type:
+Source DN/scope:
+Object class and filter:
+Source attribute:
+Target field or scope:
+Membership relation and value type:
+Authoritative source:
+Write permitted or not:
+Update mechanism and latency requirement:
+```
+
+A short contract like this lets LDAP and Keycloak administrators align on one model rather than comparing UI screenshots.
+
+### Step 3: Configure Attributes First, Permissions Second
+
+Start with full name and email to verify the right users are found. Then add groups in a narrow scope. Only map roles after confirming accurate membership relationships.
+
+If using local data alongside LDAP, dedicate a clear group branch for the directory source to reduce naming collisions or accidental edits to Keycloak-managed groups.
+
+### Step 4: Inspect Data Inside Keycloak
+
+Inspect the test account's profile, group memberships, and effective roles. Do not stop upon seeing groups or roles created: verify the right users receive the right relationships.
+
+For roles, distinguish directly assigned roles from roles inherited via groups or composites. This is especially critical when testing permission revocation.
+
+### Step 5: Verify Protocol and Application
+
+Fetch a new token or assertion through a properly configured test client. Verify claims against actual intent:
 
 ```json
 {
@@ -378,60 +378,60 @@ Lấy token hoặc assertion mới qua một client thử nghiệm được cấ
 }
 ```
 
-Đây là một phần payload minh họa của token OIDC. Các claim chỉ xuất hiện nếu client scope, protocol mapper và cấu hình phát hành token cho phép; không phải cấu trúc bảo đảm cho mọi token. SAML dùng cấu hình thuộc tính/assertion tương ứng.
+This is an illustrative snippet of an OIDC token payload. Claims appear only if client scopes, protocol mappers, and token issuance configs allow; it is not a guaranteed structure for every token. SAML uses corresponding attribute/assertion settings.
 
-Ứng dụng cần sử dụng đúng loại token và kiểm tra quyền thuộc đúng client, thay vì tìm một chuỗi tên role bất kỳ trong JSON.
+Applications must consume the right token type and check permissions belonging to the right client, rather than searching for an arbitrary role string anywhere in JSON.
 
-### Bước 6: kiểm tra thay đổi và thu hồi
+### Step 6: Test Changes and Revocation
 
-Đổi tên, thay email, thêm rồi gỡ thành viên LDAP. Đo thời gian đến khi Keycloak và token mới phản ánh thay đổi. Thử cả trường hợp LDAP tạm thời không truy cập được và quyền đọc không đủ để biết lỗi sẽ biểu hiện như thế nào.
+Rename, change email, and add then remove LDAP memberships. Measure time until Keycloak and new tokens reflect changes. Also test temporary LDAP unreachability and insufficient read rights to observe how errors surface.
 
-## 9. Ma trận kiểm chứng mapper
+## 9. Mapper Verification Matrix
 
-Bảng dưới là kế hoạch kiểm chứng, không phải kết quả đã chạy:
+The table below is a verification plan, not executed results:
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | Outcome to Verify |
 |---|---|
-| `givenName` và `sn` có Unicode | Họ tên trong hồ sơ và token không bị đảo hoặc mất ký tự |
-| `mail` rỗng | Luồng import/đăng nhập/hồ sơ xử lý theo chính sách đã chọn |
-| `mail` có nhiều giá trị | Giá trị được sử dụng là giá trị đã thống nhất, không dựa vào giả định thứ tự |
-| Hai mapper cùng đích email | Phát hiện xung đột và giữ thiết kế nguồn rõ ràng |
-| Group có `member` là DN | Đúng user nhận group; không nhận nhầm user cùng tên hiển thị |
-| Group có `memberUid` | Thuộc tính đối chiếu đúng; không diễn giải UID như DN |
-| Group lồng nhau | Quyền trực tiếp và gián tiếp đúng theo chính sách |
-| Group tên giống nhau ở hai nhánh | Không cấp quyền ngoài phạm vi hoặc va chạm đích |
-| Gỡ một thành viên LDAP | Quyền mất theo thời hạn đã đo; kiểm tra cả quyền gán cục bộ |
-| Sửa hồ sơ trong read-only | Không phát sinh ghi LDAP trái chính sách |
-| Sửa trong writable nhưng thiếu quyền LDAP | Lỗi rõ ràng, không báo cập nhật thành công giả |
-| Group đã có tại Keycloak, token thiếu claim | Kiểm tra protocol mapper/client scope riêng |
-| Token cũ vẫn có role | Phân biệt dữ liệu đã cập nhật với vòng đời token đã phát hành |
+| `givenName` and `sn` contain Unicode | Name in profile and token is not reversed or garbled |
+| Empty `mail` | Import/login/profile flows behave per chosen policy |
+| Multi-valued `mail` | Used value is the agreed one, not relying on ordering assumptions |
+| Two mappers targeting email | Conflict caught and clean source design preserved |
+| Group with DN `member` | Correct user gets group; no confusion with users sharing display name |
+| Group with `memberUid` | Comparison attribute matches; UID not parsed as DN |
+| Nested groups | Direct and indirect permissions match policy |
+| Same group name in two branches | No out-of-scope privilege grants or target collisions |
+| Remove an LDAP member | Permission drops within measured timeframe; verify local grants too |
+| Profile edit in read-only | No policy-violating LDAP writes occur |
+| Edit in writable lacking LDAP permissions | Clear failure, no fake update success reported |
+| Group present in Keycloak, missing from token | Inspect protocol mappers/client scopes separately |
+| Old token still holds role | Distinguish updated data from issued token lifecycle |
 
-Nên lưu kết quả dưới dạng trường hợp, cấu hình liên quan, thời điểm thao tác và quan sát ở từng lớp. Không ghi mật khẩu, token còn hiệu lực hoặc dữ liệu cá nhân không cần thiết vào báo cáo kiểm thử.
+Record results by test case, relevant config, operation timestamp, and observations per layer. Keep passwords, live tokens, and unnecessary personal data out of test reports.
 
-## 10. Chẩn đoán theo triệu chứng
+## 10. Troubleshooting by Symptom
 
-| Triệu chứng | Giả thuyết nên kiểm tra trước |
+| Symptom | Hypotheses to Check First |
 |---|---|
-| Có user nhưng không có họ tên/email | Sai tên thuộc tính, dữ liệu nguồn thiếu, mapper trùng hoặc không đúng đích |
-| Có group nhưng user không thuộc group | Sai membership attribute, sai kiểu DN/UID hoặc phạm vi truy vấn |
-| Chỉ có group trực tiếp | Chiến lược truy vấn chưa xử lý quan hệ lồng nhau theo yêu cầu |
-| Import quá nhiều group hoặc role | Groups/Roles DN và filter quá rộng |
-| Sửa trong Keycloak rồi giá trị cũ xuất hiện lại | Nguồn LDAP vẫn ưu tiên, mapper chỉ đọc hoặc đồng bộ ghi lại dữ liệu nguồn |
-| User vẫn có quyền sau khi rời LDAP group | Cache, thời điểm đồng bộ, token cũ hoặc một nguồn cấp quyền khác |
-| Role có trong Keycloak nhưng thiếu trong token | Client scope, protocol mapper, phạm vi role hoặc loại token |
-| Đổi tên/move đối tượng làm xuất hiện user mới | Kiểm tra cấu hình định danh ổn định và liên kết federation, không chỉ mapper tên |
+| User exists but lacks name/email | Wrong attribute name, missing source data, duplicate or mis-targeted mapper |
+| Group exists but user is not a member | Wrong membership attribute, wrong DN/UID type, or query scope |
+| Only direct groups appear | Query strategy does not resolve nested relationships as required |
+| Too many groups or roles imported | Groups/Roles DN and filters too broad |
+| Edited in Keycloak and old value came back | LDAP source still takes precedence, read-only mapper, or sync overwrote source data |
+| User retains permissions after leaving LDAP group | Cache, sync timing, old token, or another grant source |
+| Role exists in Keycloak but missing in token | Client scope, protocol mapper, role scope, or token type |
+| Renaming/moving object spawns a new user | Check stable identifier config and federation links, not just name mappers |
 
-Không sửa hàng loạt mapper cùng lúc khi chưa xác định lớp gây lỗi. Một thay đổi nhỏ có thể ảnh hưởng cả đăng nhập, thông tin hồ sơ và quyền của nhiều ứng dụng.
+Do not bulk-modify mappers simultaneously before isolating the failing layer. One small change can impact login, profile info, and permissions across multiple applications.
 
-## 11. Nguyên tắc vận hành lâu dài
+## 11. Long-Term Operational Principles
 
-Mapper là một phần của cấu hình bảo mật, cần được quản lý như các quyết định cấp quyền khác:
+Mappers are part of security configuration and must be governed like other authorization decisions:
 
-- Giới hạn quyền của tài khoản bind theo phạm vi đọc/ghi thực sự cần dùng.
-- Giới hạn nhánh và filter để không kéo toàn bộ danh bạ vào realm một cách vô tình.
-- Theo dõi lỗi truy vấn, lỗi đồng bộ, độ trễ và thay đổi số lượng người dùng/group/role bất thường.
-- Đánh giá hiệu năng với group lớn và cấu trúc lồng nhau trước khi mở rộng phạm vi.
-- Kiểm tra lại mapper sau khi thay schema, thay vendor, đổi edit mode hoặc nâng cấp hệ thống.
-- Giữ một bảng nguồn cấp quyền để việc thu hồi không phụ thuộc vào trí nhớ của người quản trị.
+- Limit bind account permissions to the read/write scope actually needed.
+- Scope branches and filters so an entire directory is not accidentally pulled into the realm.
+- Monitor query errors, sync failures, latency, and anomalous spikes in user/group/role counts.
+- Benchmark performance with large groups and nested hierarchies before expanding scope.
+- Re-verify mappers after schema changes, vendor switches, edit mode changes, or system upgrades.
+- Maintain a permission-source table so revocation never relies on an administrator's memory.
 
-Một LDAP mapper đúng không chỉ làm xuất hiện vài trường trong hồ sơ. Nó bảo toàn ý nghĩa danh tính, mô tả chính xác quan hệ thành viên và đưa quyền đến đúng ứng dụng theo một nguồn có thẩm quyền đã được xác định.
+A correct LDAP mapper does more than populate a few profile fields. It preserves identity semantics, accurately models memberships, and delivers permissions to the right applications from a clearly defined authoritative source.
